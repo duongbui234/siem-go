@@ -1,0 +1,10 @@
+/bin/
+coverage.out
+*.test
+*.prof
+/tmp/
+*.log
+*.jsonl
+.env
+.idea/
+.vscode/
