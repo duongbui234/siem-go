@@ -177,12 +177,98 @@ defer f.Close()   // chạy khi hàm return, kể cả return vì lỗi
 - Nhiều `defer` chạy ngược thứ tự khai báo (LIFO).
 - `panic` ≈ `throw` cho lỗi KHÔNG lường trước (bug). Không dùng cho lỗi nghiệp vụ. `recover` bắt panic, chỉ dùng ở ranh giới (ví dụ middleware HTTP để một request lỗi không làm sập cả server).
 
-## 9. Package và module
+## 9. Package, module và bố cục dự án
 
-- **Module** = một repo, khai báo trong `go.mod` (`module github.com/duongbui234/mini-siem`).
-- **Package** = một thư mục. Import theo đường dẫn: `github.com/duongbui234/mini-siem/internal/loggen`.
-- Thư mục tên `internal/` chỉ import được từ bên trong module cha: tạo ranh giới "không cho người ngoài dùng".
-- Không có import vòng: A import B thì B không được import A. Điều này ép bạn thiết kế lớp rõ ràng.
+### Đối chiếu bố cục với NestJS
+
+| Go | NestJS / Node | Vai trò |
+|---|---|---|
+| `go.mod` | `package.json` (`name`, `dependencies`) | khai báo module và thư viện phụ thuộc |
+| `go.sum` | `package-lock.json` | khoá phiên bản và checksum thư viện; có commit |
+| `Makefile` | `"scripts"` trong `package.json` | gom lệnh hay dùng: build, test, lint |
+| `cmd/<tên>/main.go` | `src/main.ts` (hoặc `apps/<tên>/src/main.ts` trong Nest monorepo) | điểm vào của **từng** chương trình |
+| `internal/` | `src/<module>/...` | logic dùng chung, compiler **cấm** người ngoài import |
+| `pkg/` (tuỳ dự án) | thư viện npm được publish | code cho phép người ngoài import; mini-siem không dùng |
+| `bin/` | `dist/` | kết quả build, có trong `.gitignore` |
+| (không có) | `node_modules/` | thư viện nằm chung ở `~/go/pkg/mod` |
+| (không có) | `tsconfig.json`, `.eslintrc`, `.prettierrc`, `nest-cli.json` | compiler, `gofmt`, `go vet` đi kèm, không cần cấu hình |
+
+Ngoài `go.mod` (bắt buộc) và `internal/` (compiler cưỡng chế), mọi thứ còn lại chỉ là **quy ước cộng đồng**. Go không có công cụ sinh khung kiểu `nest new`. Một dự án nhỏ có thể chỉ gồm `go.mod` + `main.go`. Bố cục `cmd/` + `internal/` phổ biến vì hợp với dự án nhiều chương trình như mini-siem (Kubernetes, Prometheus cũng dùng).
+
+### Module và `go.mod`
+
+```
+module github.com/duongbui234/mini-siem
+go 1.25.0
+require (
+    github.com/twmb/franz-go v1.18.0   // xuất hiện sau `go get`
+)
+```
+
+- **Module** = một repo. Dòng `module ...` giống `"name"`, nhưng còn là **tiền tố của mọi import**: `import "github.com/duongbui234/mini-siem/internal/parser"`. Go không có import tương đối kiểu `../parser`.
+- `go 1.25.0` ≈ `"engines": {"node": ">=20"}`.
+- `require` ≈ `dependencies`. Không tách `devDependencies`.
+- `go mod tidy` thêm thư viện còn thiếu và bỏ thư viện không dùng, dựa trên chính các câu `import` trong code. Nên chạy sau khi thêm hoặc xoá import.
+- **Không có `node_modules`**: thư viện tải về `~/go/pkg/mod`, dùng chung cho mọi dự án, mỗi phiên bản tải một lần và chỉ đọc.
+
+### Package
+
+- **Package** = một thư mục. Mọi file `.go` trong cùng thư mục phải khai báo cùng `package xxx` và **thấy nhau** mà không cần import (khác TS, nơi mỗi file là một module riêng).
+- Go không có `@Module()`, `providers`, `exports: [...]`. Ranh giới export là **chữ cái đầu viết HOA**: `Parse` public, `parse` private trong package.
+- Không có import vòng: A import B thì B không được import A. Điều này ép bạn thiết kế lớp rõ ràng (Nest cho phép vòng qua `forwardRef`, Go thì báo lỗi biên dịch).
+
+### `cmd/`: mỗi thư mục là một chương trình
+
+Dự án Nest thường là **một** app. Dự án Go thì mặc định đã giống monorepo: mỗi thư mục con trong `cmd/` chứa `package main` với `func main()`, build ra **một file thực thi riêng**.
+
+```
+cmd/
+  loggen/main.go      →  bin/loggen
+  collector/main.go   →  bin/collector     (ngày 2)
+  normalizer/main.go  →  bin/normalizer    (ngày 4)
+```
+
+mini-siem cần vậy vì mỗi khâu pipeline là một service riêng, scale và deploy độc lập.
+
+`main.go` đóng vai trò của `bootstrap()` + `AppModule`: đọc cấu hình, tạo các thành phần, nối chúng lại, rồi chạy. Go không có DI container, nên việc "inject" là tự gọi `NewXxx(...)` và truyền tham số bằng tay. Nhìn `main()` là thấy toàn bộ đồ thị phụ thuộc, không có phép màu.
+
+Quy ước: giữ `main` mỏng, logic để ở package khác để test được. mini-siem làm đúng như vậy ngay từ ngày 1: [`cmd/loggen/main.go`](../cmd/loggen/main.go) chỉ đọc cờ dòng lệnh, nối các thành phần và xử lý tắt chương trình; còn nguồn log, kịch bản, bộ mã hoá và toàn bộ test nằm trong [`internal/loggen/`](../internal/loggen/).
+
+### `internal/`: ranh giới do compiler bảo vệ
+
+> Package nằm trong `.../X/internal/...` chỉ được import bởi code nằm trong cây `.../X/`.
+
+Ai import `github.com/duongbui234/mini-siem/internal/parser` từ repo khác sẽ bị **lỗi biên dịch**. TS không có cơ chế tương đương thật sự; gần nhất là trường `"exports"` trong `package.json` hoặc rule ESLint `no-restricted-imports`, nhưng đó chỉ là cấu hình.
+
+Lý do cần: mọi package Go nằm trên GitHub đều có thể bị người khác import. Đặt vào `internal/` là tuyên bố "chi tiết triển khai, tôi sửa thoải mái mà không làm hỏng ai". Bên trong `internal/` chia **theo chức năng** (hiện có `internal/loggen`; sắp tới `internal/parser`, `internal/ecs`...), giống cách Nest chia module `users/`, `auth/`.
+
+### `Makefile`: thay cho `npm run`
+
+Go không có trình chạy script đi kèm, nên cộng đồng dùng **Make**, có sẵn trên mọi máy Unix. Gõ `make` không tham số để xem danh sách lệnh.
+
+| `make ...` | Tương đương Nest |
+|---|---|
+| `make build` | `npm run build` |
+| `make test` | `npm test` |
+| `make fmt` | `npm run format` (prettier) |
+| `make vet` | `npm run lint` |
+| `make check` | lint + test, chạy trước mỗi commit |
+| `make loggen` | `npm run start:dev` |
+
+Make không bắt buộc: gõ thẳng `go test -race ./...` cũng được. Makefile giúp cả nhóm và CI chạy cùng một lệnh với cùng cờ. Một số dự án dùng `Taskfile` hoặc `just` với cùng ý tưởng.
+
+Cú pháp cần biết: dòng lệnh dưới mỗi target **phải thụt bằng tab**, không phải dấu cách; `.PHONY` báo cho Make rằng target không phải tên file; `$$` trong Makefile là một ký tự `$` truyền xuống shell.
+
+### `bin/`: thay cho `dist/`
+
+- `go build -o bin/ ./cmd/...` sinh `bin/loggen`, `bin/collector`...
+- Khác `dist/`: `dist/` là JS, vẫn cần Node và `node_modules` mới chạy được. `bin/loggen` là **mã máy hoàn chỉnh**, đã chứa mọi thư viện, copy một file sang máy khác (cùng hệ điều hành và kiến trúc CPU) là chạy. Vì thế image Docker của Go chỉ khoảng 10MB, còn image Nest thường vài trăm MB.
+- Build cho máy khác chỉ cần đặt biến môi trường: `GOOS=linux GOARCH=arm64 go build ./cmd/loggen`.
+- Khi phát triển thường không cần `bin/`: `go run ./cmd/loggen` biên dịch tạm rồi chạy, giống `ts-node src/main.ts`.
+
+### Cú pháp `./...`
+
+`./...` nghĩa là "package ở thư mục này và mọi thư mục con". `go test ./...` chạy test toàn dự án; `go build ./cmd/...` build mọi chương trình trong `cmd/`. Đây là glob riêng của công cụ Go, không phải của shell.
 
 ## 10. Test
 

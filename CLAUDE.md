@@ -15,5 +15,6 @@ Dự án HỌC 30 ngày (25/11–24/12/2026). Người học quen TypeScript/Nes
 - Hạ tầng dùng cổng lệch khỏi mặc định (bảng cổng trong `docs/plan.md` §5); máy có Elasticsearch của dự án khác ở 9200.
 
 ## Tài liệu
+- Tổng quan kiến trúc, công nghệ, khái niệm: `docs/tong-quan.md`
 - Kế hoạch tổng và lịch: `docs/plan.md`
 - Go cho người viết TS: `docs/go-cho-dev-ts.md`
