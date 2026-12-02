@@ -34,20 +34,20 @@ func (SSHD) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 		Kind:     KindSSHD,
 	}
 
-	user := oneOf(rng, sshUsers)
-	ip := internalIP(rng)
-	port := ephemeralPort(rng)
+	user := oneOf(rng, sshUsers) // giả sử chọn "deploy"
+	ip := internalIP(rng)        // giả sử nhận "10.0.1.5"
+	port := ephemeralPort(rng)   // giả sử nhận 51514
 
 	// switch không cần `break`: Go không "rơi" xuống case sau (ngược với JS).
-	switch n := rng.IntN(100); {
+	switch n := rng.IntN(100); { // giả sử n = 70 ⇒ bỏ qua hai case đầu
 	case n < 40:
 		r.Message = fmt.Sprintf("Accepted publickey for %s from %s port %d ssh2: ED25519 SHA256:%s",
 			user, ip, port, fakeFingerprint(rng))
 	case n < 65:
 		r.Message = fmt.Sprintf("pam_unix(sshd:session): session opened for user %s(uid=%d) by (uid=0)",
 			user, 1000+rng.IntN(20))
-	case n < 85:
-		r.Message = fmt.Sprintf("Disconnected from user %s %s port %d", user, ip, port)
+	case n < 85: // 70 < 85 đúng ⇒ chạy case này rồi ra khỏi switch
+		r.Message = fmt.Sprintf("Disconnected from user %s %s port %d", user, ip, port) // "Disconnected from user deploy 10.0.1.5 port 51514"
 	case n < 95:
 		// Tiếng ồn nền: bot Internet thử mật khẩu.
 		r.Severity = SeverityNotice
@@ -65,7 +65,7 @@ func fakeFingerprint(rng *rand.Rand) string {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 	b := make([]byte, 43) // make cấp phát slice có sẵn độ dài 43, mọi phần tử = 0
 	for i := range b {    // `range` trên slice cho chỉ số (và giá trị nếu cần)
-		b[i] = alphabet[rng.IntN(len(alphabet))]
+		b[i] = alphabet[rng.IntN(len(alphabet))] // i = 0, nếu rút 2 ⇒ b[0] = 'C'
 	}
 	return string(b)
 }

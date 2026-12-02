@@ -98,5 +98,5 @@ type Record struct {
 // (không phải con trỏ `*Record`) nên method nhận một BẢN SAO của r: đọc thoải
 // mái, có sửa r cũng không ảnh hưởng bản gốc.
 func (r Record) Priority() int {
-	return int(r.Facility)*8 + int(r.Severity)
+	return int(r.Facility)*8 + int(r.Severity) // authpriv (10), info (6) ⇒ 10*8 + 6 = 86
 }

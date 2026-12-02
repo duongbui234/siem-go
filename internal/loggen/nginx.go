@@ -37,16 +37,16 @@ var (
 const nginxTimeLayout = "02/Jan/2006:15:04:05 -0700"
 
 func (Nginx) Next(t time.Time, tenant string, rng *rand.Rand) Record {
-	method := "GET"
-	path := oneOf(rng, nginxPaths)
-	if path == "/login" || path == "/api/cart" {
-		if rng.IntN(2) == 0 {
-			method = "POST"
+	method := "GET"                              // giá trị ban đầu
+	path := oneOf(rng, nginxPaths)               // giả sử chọn "/login"
+	if path == "/login" || path == "/api/cart" { // "/login" ⇒ vào nhánh này
+		if rng.IntN(2) == 0 { // giả sử rút 0 ⇒ đổi method
+			method = "POST" // request sẽ bắt đầu bằng "POST /login"
 		}
 	}
 
-	status, bytes := 200, 200+rng.IntN(20000) // gán nhiều biến một lúc
-	switch n := rng.IntN(100); {
+	status, bytes := 200, 200+rng.IntN(20000) // nếu rút 800 ⇒ status = 200, bytes = 1000
+	switch n := rng.IntN(100); {              // giả sử n = 13 ⇒ chỉ chạy case n < 14
 	case n < 3:
 		status, bytes = 500, 0
 	case n < 8:
@@ -54,7 +54,7 @@ func (Nginx) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 	case n < 12:
 		status, bytes = 304, 0
 	case n < 14:
-		status, bytes = 401, 54
+		status, bytes = 401, 54 // request "POST /login" có status 401 và 54 byte
 	}
 
 	return Record{
@@ -72,6 +72,7 @@ func (Nginx) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 // nginxLine dựng một dòng "combined". Dùng chung cho traffic thường và kịch
 // bản tấn công web, để hai loại có ĐÚNG cùng định dạng (parser không phân biệt được).
 func nginxLine(t time.Time, ip, method, path string, status, bytes int, referer, ua string) string {
+	// Với ip = "192.0.2.10", method = "POST", path = "/login", status = 401, bytes = 54:
 	return fmt.Sprintf(`%s - - [%s] "%s %s HTTP/1.1" %d %d "%s" "%s"`,
-		ip, t.Format(nginxTimeLayout), method, path, status, bytes, referer, ua)
+		ip, t.Format(nginxTimeLayout), method, path, status, bytes, referer, ua) // phần request: "POST /login HTTP/1.1" 401 54
 }

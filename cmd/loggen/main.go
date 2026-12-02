@@ -166,20 +166,21 @@ func writeAll(w io.Writer, truth io.Writer, enc loggen.Encoder, in <-chan loggen
 	}
 
 	buf := make([]byte, 0, 4096) // tái sử dụng cho MỌI bản ghi, xem chú thích ở Encoder
+	// Ví dụ enc là Raw, r là bản ghi nginx thường có Message = "ok", thống kê đang bằng 0.
 	for {
 		select {
-		case r, ok := <-in:
-			if !ok { // ok == false nghĩa là kênh đã đóng và đã cạn
+		case r, ok := <-in: // nhận được bản ghi ⇒ ok = true
+			if !ok { // Kênh đã cạn. Flush ghi phần còn trong buffer trước khi thoát.
 				return st, bw.Flush()
 			}
-			buf = enc.Encode(buf[:0], r)
-			buf = append(buf, '\n')
+			buf = enc.Encode(buf[:0], r) // buf[:0] đặt độ dài về 0; Raw nối Message ⇒ "ok"
+			buf = append(buf, '\n')      // "ok\n"
 			if _, err := bw.Write(buf); err != nil {
 				return st, fmt.Errorf("ghi log: %w", err) // %w bọc lỗi gốc, errors.Is/As vẫn thấy
 			}
-			st.total++
-			st.byKind[r.Kind]++
-			if r.Scenario != "" {
+			st.total++            // total: 0 ⇒ 1
+			st.byKind[r.Kind]++   // byKind["nginx"]: 0 ⇒ 1
+			if r.Scenario != "" { // bản ghi thường ⇒ Scenario rỗng, bỏ qua ground truth
 				st.byScenario[r.Scenario]++
 				if tw != nil {
 					if err := tw.Encode(truthLine{Time: r.Time, Tenant: r.Tenant, Host: r.Host, Kind: r.Kind, Scenario: r.Scenario}); err != nil {
@@ -283,9 +284,9 @@ func selectScenarios(list string) ([]loggen.Scenario, error) {
 // splitList tách "a, b,,c" thành [a b c].
 func splitList(s string) []string {
 	var out []string
-	for _, p := range strings.Split(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
+	for _, p := range strings.Split(s, ",") { // ["a", " b", "", "c"]
+		if p = strings.TrimSpace(p); p != "" { // " b" ⇒ "b"; "" ⇒ bỏ qua
+			out = append(out, p) // ["a"] ⇒ ["a", "b"] ⇒ ["a", "b", "c"]
 		}
 	}
 	return out

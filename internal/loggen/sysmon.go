@@ -75,23 +75,23 @@ func winHost(tenant string, rng *rand.Rand) string {
 }
 
 func (Sysmon) Next(t time.Time, tenant string, rng *rand.Rand) Record {
-	host := winHost(tenant, rng)
-	user := oneOf(rng, winUsers)
+	host := winHost(tenant, rng) // tenant = "acme", nếu rút 13 ⇒ "ACME-WS-014"
+	user := oneOf(rng, winUsers) // giả sử chọn "linh"
 
 	ev := sysmonEvent{
 		Hostname:   host,
 		SourceName: "Microsoft-Windows-Sysmon",
 		ProcessID:  1000 + rng.IntN(30000),
-		User:       strings.ToUpper(tenant) + `\` + user,
+		User:       strings.ToUpper(tenant) + `\` + user, // ACME\linh
 	}
 
-	if rng.IntN(100) < 70 {
-		p := oneOf(rng, sysmonNormalProcs)
+	if rng.IntN(100) < 70 { // giả sử rút 25 ⇒ chạy nhánh Process Create
+		p := oneOf(rng, sysmonNormalProcs) // giả sử chọn notepad
 		ev.EventID = 1
-		ev.Image = withUser(p.image, user)
-		ev.CommandLine = withUser(p.cmd, user)
-		ev.ParentImage = p.parent
-		ev.Hashes = "SHA256=" + fakeHex(rng, 64)
+		ev.Image = withUser(p.image, user)       // C:\Windows\System32\notepad.exe
+		ev.CommandLine = withUser(p.cmd, user)   // "notepad.exe" (gồm cả dấu nháy)
+		ev.ParentImage = p.parent                // C:\Windows\explorer.exe
+		ev.Hashes = "SHA256=" + fakeHex(rng, 64) // SHA256= rồi đến 64 ký tự hex
 	} else {
 		ev.EventID = 3
 		ev.Image = `C:\Program Files\Google\Chrome\Application\chrome.exe`
@@ -109,14 +109,15 @@ func (Sysmon) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 // sysmonRecord điền thời gian rồi đóng gói event thành Record. Dùng chung với
 // kịch bản tấn công để hai bên có cùng định dạng.
 func sysmonRecord(t time.Time, tenant, host string, ev sysmonEvent) Record {
-	ev.EventTime = t.Format("2006-01-02 15:04:05")
-	ev.UtcTime = t.UTC().Format("2006-01-02 15:04:05.000")
+	// Ví dụ t = 2026-11-25T09:15:02.123+07:00.
+	ev.EventTime = t.Format("2006-01-02 15:04:05")         // "2026-11-25 09:15:02"
+	ev.UtcTime = t.UTC().Format("2006-01-02 15:04:05.000") // "2026-11-25 02:15:02.123"
 
 	// json.Marshal trả ([]byte, error). Lỗi chỉ xảy ra với kiểu không mã hoá
 	// được (channel, func...). sysmonEvent chỉ có string và int nên không bao
 	// giờ lỗi. Gặp lỗi tức là có người sửa struct sai ⇒ panic (lỗi lập trình).
-	b, err := json.Marshal(ev)
-	if err != nil {
+	b, err := json.Marshal(ev) // b chứa JSON, ví dụ có "EventID":1 và "UtcTime":"2026-11-25 02:15:02.123"
+	if err != nil {            // mã hoá thành công ⇒ err = nil, bỏ qua nhánh này
 		panic(fmt.Sprintf("loggen: mã hoá sysmonEvent: %v", err))
 	}
 
@@ -134,10 +135,10 @@ func sysmonRecord(t time.Time, tenant, host string, ev sysmonEvent) Record {
 
 // withUser thay %s trong đường dẫn bằng tên user (nếu có).
 func withUser(s, user string) string {
-	if strings.Contains(s, "%s") {
-		return fmt.Sprintf(s, user)
+	if strings.Contains(s, "%s") { // "C:/Users/%s" ⇒ có, "notepad.exe" ⇒ không
+		return fmt.Sprintf(s, user) // user = "linh" ⇒ "C:/Users/linh"
 	}
-	return s
+	return s // "notepad.exe"
 }
 
 func fakeHex(rng *rand.Rand, n int) string {

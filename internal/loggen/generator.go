@@ -105,13 +105,13 @@ func (g *Generator) Run(ctx context.Context, out chan<- Record) {
 	// WaitGroup đếm số goroutine đang chạy; Wait() chặn tới khi tất cả xong.
 	// Giống `await Promise.all([...])`. wg.Go (Go 1.25) = wg.Add(1) + go func + defer wg.Done().
 	var wg sync.WaitGroup
-	perTenant := g.cfg.Rate / float64(len(g.cfg.Tenants))
-	for i, tenant := range g.cfg.Tenants {
+	perTenant := g.cfg.Rate / float64(len(g.cfg.Tenants)) // 300 EPS / 2 tenant = 150 EPS mỗi tenant
+	for i, tenant := range g.cfg.Tenants {                // ["acme", "globex"] ⇒ (0, "acme"), rồi (1, "globex")
 		// Từ Go 1.22 mỗi vòng lặp có biến i, tenant RIÊNG, nên closure bên dưới
 		// bắt đúng giá trị của vòng đó. (Trước 1.22 đây là bug kinh điển: mọi
 		// goroutine cùng thấy giá trị của vòng cuối.)
 		wg.Go(func() {
-			g.runTenant(ctx, uint64(i), tenant, perTenant, out)
+			g.runTenant(ctx, uint64(i), tenant, perTenant, out) // lượt đầu: idx = 0, tenant = "acme", rate = 150
 		})
 	}
 	wg.Wait()
@@ -141,16 +141,16 @@ func (g *Generator) runTenant(ctx context.Context, idx uint64, tenant string, ra
 		// nhánh đó. Giống Promise.race nhưng dùng lặp lại được trong vòng for.
 		var now time.Time
 		select {
-		case <-ctx.Done():
+		case <-ctx.Done(): // context bị huỷ ⇒ thoát runTenant
 			return
-		case now = <-ticker.C:
+		case now = <-ticker.C: // ví dụ tick đầu: now = 09:00:00.010
 		}
 
-		elapsed := min(now.Sub(last), maxCatchUp) // min dựng sẵn từ Go 1.21
-		last = now
-		owed += rate * elapsed.Seconds()
+		elapsed := min(now.Sub(last), maxCatchUp) // last = 09:00:00 ⇒ elapsed = 10ms
+		last = now                                // mốc cho lần sau: 09:00:00.010
+		owed += rate * elapsed.Seconds()          // rate = 150 ⇒ owed = 0 + 150*0.010 = 1.5
 
-		if !nextScenario.IsZero() && !now.Before(nextScenario) {
+		if !nextScenario.IsZero() && !now.Before(nextScenario) { // kịch bản tắt ⇒ bỏ qua khối này
 			sc := oneOf(rng, g.cfg.Scenarios)
 			pending = append(pending, sc.Build(now, tenant, rng)...)
 			// Sắp ổn định theo thời gian. Hàm so sánh trả âm/0/dương như sort() của JS.
@@ -158,25 +158,25 @@ func (g *Generator) runTenant(ctx context.Context, idx uint64, tenant string, ra
 			nextScenario = now.Add(jitter(g.cfg.ScenarioEvery, rng))
 		}
 
-		// Rải đều thời điểm của n bản ghi nền trong khoảng (now-elapsed, now],
-		// thay vì cho cả mẻ cùng một timestamp.
-		n := int(owed)
-		owed -= float64(n)
-		from := now.Add(-elapsed)
-		for i := range n {
-			t := from.Add(elapsed * time.Duration(i+1) / time.Duration(n))
+		// Giữ phần lẻ qua các tick để tenant có tốc độ dưới 1 bản ghi/tick vẫn phát đủ.
+		n := int(owed)            // owed = 1.5 ⇒ phát 1 bản ghi ở tick này
+		owed -= float64(n)        // owed = 0.5 ⇒ cộng tiếp ở tick sau
+		from := now.Add(-elapsed) // 09:00:00.010 - 10ms = 09:00:00
+		for i := range n {        // n = 1 ⇒ chỉ chạy với i = 0
+			// Rải đều timestamp trong (from, now] để các bản ghi cùng mẻ có thứ tự thời gian.
+			t := from.Add(elapsed * time.Duration(i+1) / time.Duration(n)) // 09:00:00 + 10ms*1/1 = 09:00:00.010
 
 			// Phát xen các bản ghi kịch bản đã tới giờ, để luồng của tenant luôn
 			// tăng dần theo thời gian (TestGenerator_ThoiGianTangDan kiểm tra điều này).
-			for len(pending) > 0 && !pending[0].Time.After(t) {
+			for len(pending) > 0 && !pending[0].Time.After(t) { // pending rỗng ⇒ đi thẳng tới pick
 				if !send(ctx, out, pending[0]) {
 					return
 				}
 				pending = pending[1:]
 			}
 
-			src := pick(g.cfg.Sources, g.totalWeight, rng)
-			if !send(ctx, out, src.Next(t, tenant, rng)) {
+			src := pick(g.cfg.Sources, g.totalWeight, rng) // ví dụ chọn Nginx
+			if !send(ctx, out, src.Next(t, tenant, rng)) { // gửi bản ghi nginx lúc 09:00:00.010
 				return
 			}
 		}
@@ -197,9 +197,9 @@ func (g *Generator) runTenant(ctx context.Context, idx uint64, tenant string, ra
 func send(ctx context.Context, out chan<- Record, r Record) bool {
 	select {
 	case out <- r:
-		return true
+		return true // kênh còn chỗ, context chưa huỷ ⇒ bản ghi đã được gửi
 	case <-ctx.Done():
-		return false
+		return false // kênh vẫn đầy khi context bị huỷ ⇒ thoát mà chưa gửi bản ghi
 	}
 }
 

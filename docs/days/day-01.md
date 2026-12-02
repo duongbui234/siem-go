@@ -203,6 +203,31 @@ Mỗi nguồn đặt tên trường một kiểu: sshd không có trường, ngi
 
 - **Go:** interface ngầm định, `struct{}` rỗng, trả `(Encoder, error)`, `fmt.Errorf`, `[]byte`, `append`, `strconv.AppendInt`, `time.AppendFormat`, layout thời gian `2006-01-02`, duyệt chuỗi theo byte.
 - **Thiết kế:** kiểu "append" để không cấp phát. Đọc kèm `TestEncoders_KhongCapPhat` và `BenchmarkRFC5424` trong `encode_test.go`.
+
+Lần theo `RFC5424.Encode` với `dst` rỗng, `FacilityAuthPriv = 10` và `SeverityInfo = 6`. Bản ghi có thời điểm `2026-11-25T09:15:02.123456789+07:00`, `Host = "acme-web-02"`, `App = "nginx"`, `PID = 0`, `Kind = KindNginx`, `Tenant = "acme]lab"` và `Message = "xin chào"`.
+
+```go
+dst = append(dst, '<')                              // <
+dst = strconv.AppendInt(dst, int64(r.Priority()), 10) // <86 vì 10*8 + 6 = 86
+dst = append(dst, ">1 "...)                          // <86>1 và một dấu cách
+dst = r.Time.AppendFormat(dst, "2006-01-02T15:04:05.000000Z07:00")
+// Nối 2026-11-25T09:15:02.123456+07:00, giữ sáu chữ số phần lẻ của giây.
+```
+
+Sau khi nối host và app, điều kiện `r.PID > 0` sai nên nhánh `else` nối `-`. Sau `Kind`, điều kiện `r.Tenant == ""` cũng sai nên nhánh `else` tạo khối structured data.
+
+```go
+dst = appendSDValue(dst, r.Tenant) // phần giá trị đang nối thành acme\]lab
+dst = append(dst, `"]`...)         // dấu ] này mới đóng khối structured data
+// r.Message != "" đúng nên hai dòng trong if chạy.
+dst = append(dst, ' ')          // thêm dấu cách giữa structured data và message
+dst = append(dst, r.Message...) // nối "xin chào" vào cuối
+```
+
+```text
+<86>1 2026-11-25T09:15:02.123456+07:00 acme-web-02 nginx - nginx [siem@32473 tenant="acme\]lab"] xin chào
+```
+
 - **Làm ngay:**
   ```sh
   go test -run '^$' -bench . -benchmem ./internal/loggen
@@ -213,6 +238,18 @@ Mỗi nguồn đặt tên trường một kiểu: sshd không có trường, ngi
 
 - **Go:** interface `Source`, con trỏ `*rand.Rand`, generics `oneOf[T any]`, `panic` dành cho lỗi lập trình, `var` cấp package.
 - **Thiết kế:** vì sao mỗi goroutine giữ rng riêng; chọn theo trọng số.
+
+Giả sử `rng.IntN(100)` trả về `12` với danh sách nguồn mặc định.
+
+```go
+n := rng.IntN(total) // total = 100, n = 12
+for _, ws := range sources {
+    if n < ws.Weight { // SSHD: 12 < 5 sai. Nginx: 7 < 50 đúng.
+        return ws.Source // chạy ở lượt Nginx, các nguồn sau không được duyệt
+    }
+    n -= ws.Weight // chạy ở lượt SSHD, n từ 12 còn 7
+}
+```
 
 ### 4.4 Các nguồn: `sshd.go`, `nginx.go`, `sysmon.go`, `firewall.go` (60 phút)
 
@@ -248,12 +285,41 @@ runTenant(acme)   runTenant(globex)       ← mỗi cái một goroutine, rng ri
 
 - **Go:** goroutine, `sync.WaitGroup` + `wg.Go`, `chan<-` và `<-chan`, `select`, `context`, `defer close(out)`, `time.Ticker`, `min` dựng sẵn, `slices.SortStableFunc`.
 - **Khái niệm pipeline:** token bucket (tính "nợ" theo thời gian), **backpressure** (channel đầy thì bên sinh chặn), **chống rò rỉ goroutine** (`send` luôn select cùng `ctx.Done()`), **ai đóng channel và khi nào**.
+
+Giả sử tổng tốc độ là `100 EPS`, chia cho hai tenant nên mỗi tenant có `rate = 50`. Xét hai tick đầu của `acme`, cách nhau đúng `10ms`, với kịch bản tắt.
+
+```go
+elapsed := min(now.Sub(last), maxCatchUp) // 10ms ở cả hai tick
+last = now                              // cập nhật mốc để tick sau lại đo 10ms
+owed += rate * elapsed.Seconds()         // tick 1: 0 + 0.5. Tick 2: 0.5 + 0.5.
+// Kịch bản tắt nên nextScenario.IsZero() là true và nhánh lên lịch bị bỏ qua.
+n := int(owed)     // tick 1: n = 0. Tick 2: n = 1.
+owed -= float64(n) // tick 1: giữ 0.5. Tick 2: còn 0.
+from := now.Add(-elapsed)
+for i := range n { // tick 1 bỏ qua, tick 2 chạy một lượt với i = 0
+    t := from.Add(elapsed * time.Duration(i+1) / time.Duration(n))
+    // tick 2: t = from + 10ms = now, nên bản ghi mang giờ của tick thứ hai.
+    // pending rỗng nên code đi tiếp tới pick và send.
+}
+```
+
+Nếu kênh còn chỗ và context chưa bị huỷ, `send` chọn `case out <- r` và trả `true`. Nếu kênh đầy, `send` chờ. Khi bấm Ctrl+C trong lúc kênh vẫn đầy, `case <-ctx.Done()` trả `false`, rồi `runTenant` thoát qua nhánh `if !send(...)`.
+
 - **Tự hỏi:** nếu `close(out)` đặt trong `runTenant` thay vì trong `Run` thì chuyện gì xảy ra?
 
 ### 4.7 `cmd/loggen/main.go` (30 phút)
 
 - **Go:** `package main`, mẫu `main()` gọi `run()`, `flag`, `slog`, `signal.NotifyContext`, `context.WithTimeout/WithCancel`, `bufio.Writer`, `json.Encoder`, `%w`, closure trả về hàm đóng.
 - **Thiết kế:** graceful shutdown. Lần theo đường đi khi bấm Ctrl+C: tín hiệu → ctx huỷ → runTenant thoát → wg.Wait xong → close(out) → vòng lặp writeAll thấy kênh đóng → flush → in thống kê → thoát mã 0.
+
+Giả sử `writeAll` dùng `Raw{}`, thống kê đang bằng 0 và còn một bản ghi nginx bình thường có `Message = "xin chào"` trong kênh. Trong lượt nhận đó, `ok = true` nên code bỏ qua `if !ok`. Sau khi ghi thành công vào buffer, `st.total` và `st.byKind[KindNginx]` đều lên `1`. `r.Scenario` rỗng nên nhánh ghi ground truth bị bỏ qua.
+
+```go
+buf = enc.Encode(buf[:0], r) // "xin chào", dùng lại vùng nhớ của buf
+buf = append(buf, '\n')      // "xin chào\n", đủ một dòng để bw.Write
+```
+
+Ở lượt nhận sau khi kênh đã đóng và cạn, `ok = false` nên `return st, bw.Flush()` chạy. Nếu dòng vẫn nằm trong buffer, `Flush` đẩy nó xuống đích ghi trước khi `writeAll` trả về.
 
 ### 4.8 Các file test (40 phút)
 

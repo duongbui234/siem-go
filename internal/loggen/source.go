@@ -43,14 +43,14 @@ func DefaultSources() []WeightedSource {
 }
 
 // pick chọn một phần tử theo trọng số. Thuật toán: rút số ngẫu nhiên trong
-// [0, tổng trọng số), rồi trừ dần cho tới khi rơi vào phần tử nào.
+// [0, tổng trọng số), rồi trừ dần để mỗi nguồn chiếm đúng số ô bằng trọng số của nó.
 func pick(sources []WeightedSource, total int, rng *rand.Rand) Source {
-	n := rng.IntN(total)
+	n := rng.IntN(total) // nguồn mặc định: total = 100; giả sử n = 12
 	for _, ws := range sources {
-		if n < ws.Weight {
-			return ws.Source
+		if n < ws.Weight { // SSHD: 12 < 5 sai. Nginx: 7 < 50 đúng.
+			return ws.Source // trả về Nginx ở lượt thứ hai
 		}
-		n -= ws.Weight
+		n -= ws.Weight // sau lượt SSHD: 12 - 5 = 7
 	}
 	// Không thể tới đây nếu total đúng là tổng trọng số. panic dành cho lỗi
 	// LẬP TRÌNH (bất biến bị vi phạm), không dùng cho lỗi bình thường như
@@ -64,13 +64,13 @@ func pick(sources []WeightedSource, total int, rng *rand.Rand) Source {
 // Slice `[]T` ≈ mảng động trong TS; khác ở chỗ slice là một "cửa sổ" nhìn vào
 // một mảng bên dưới (con trỏ, độ dài, sức chứa). Xem docs/go-cho-dev-ts.md.
 func oneOf[T any](rng *rand.Rand, xs []T) T {
-	return xs[rng.IntN(len(xs))]
+	return xs[rng.IntN(len(xs))] // xs = ["a", "b"], nếu rút 1 ⇒ trả về "b"
 }
 
 // hostName tạo tên máy theo tenant, ví dụ hostName("acme", "web", 2) = "acme-web-02".
 // %02d: số nguyên, đệm số 0 cho đủ 2 chữ số.
 func hostName(tenant, role string, n int) string {
-	return fmt.Sprintf("%s-%s-%02d", tenant, role, n)
+	return fmt.Sprintf("%s-%s-%02d", tenant, role, n) // "acme", "web", 2 ⇒ "acme-web-02"
 }
 
 // internalIP trả về IP trong mạng nội bộ 10.0.0.0/8 (RFC 1918).

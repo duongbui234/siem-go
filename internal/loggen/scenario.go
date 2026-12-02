@@ -38,11 +38,11 @@ func DefaultScenarios() []Scenario {
 // Trả về (giá trị, ok) là "comma ok idiom": thay cho việc trả undefined.
 func ScenarioByName(name string) (Scenario, bool) {
 	for _, s := range DefaultScenarios() {
-		if s.Name == name {
-			return s, true
+		if s.Name == name { // name = "port-scan" ⇒ khớp ở lượt thứ hai
+			return s, true // Scenario có Name = "port-scan", ok = true
 		}
 	}
-	return Scenario{}, false
+	return Scenario{}, false // name = "unknown" ⇒ không khớp, ok = false
 }
 
 // sshBruteforce: một IP ngoài thử mật khẩu dồn dập vào bastion (≈ 1 lần mỗi
@@ -62,7 +62,7 @@ func sshBruteforce(start time.Time, tenant string, rng *rand.Rand) []Record {
 	recs := make([]Record, 0, attempts+1)
 	t := start
 	for range attempts { // Go 1.22+: lặp đúng `attempts` lần, không cần biến đếm
-		t = t.Add(time.Duration(300+rng.IntN(700)) * time.Millisecond)
+		t = t.Add(time.Duration(300+rng.IntN(700)) * time.Millisecond) // t = 09:00:00, nếu rút 120 ⇒ 09:00:00.420
 		recs = append(recs, Record{
 			Time: t, Tenant: tenant, Host: host, App: "sshd", PID: 1000 + rng.IntN(60000),
 			Facility: FacilityAuthPriv, Severity: SeverityNotice, Kind: KindSSHD, Scenario: name,
@@ -101,13 +101,13 @@ func portScan(start time.Time, tenant string, rng *rand.Rand) []Record {
 	recs := make([]Record, 0, n)
 	t := start
 	for _, dpt := range ports[:n] { // ports[:n] là slice con: n phần tử đầu, KHÔNG sao chép
-		t = t.Add(time.Duration(20+rng.IntN(80)) * time.Millisecond)
+		t = t.Add(time.Duration(20+rng.IntN(80)) * time.Millisecond) // t = 09:00:00, nếu rút 10 ⇒ 09:00:00.030
 		r := firewallRecord(tenant, host, cefEvent{
 			time: t, sigID: "200", name: "traffic denied", severity: 3, action: "deny",
 			src: attacker, spt: ephemeralPort(rng), dst: target, dpt: dpt, proto: "TCP",
 		})
 		r.Scenario = "port-scan"
-		recs = append(recs, r)
+		recs = append(recs, r) // lượt đầu: [] ⇒ [r], phần tử đầu mang Time = 09:00:00.030
 	}
 	return recs
 }
@@ -143,7 +143,7 @@ func webAttack(start time.Time, tenant string, rng *rand.Rand) []Record {
 	recs := make([]Record, 0, n)
 	t := start
 	for range n {
-		t = t.Add(time.Duration(100+rng.IntN(400)) * time.Millisecond)
+		t = t.Add(time.Duration(100+rng.IntN(400)) * time.Millisecond) // t = 09:00:00, nếu rút 50 ⇒ 09:00:00.150
 		status, bytes := 404, 153
 		switch k := rng.IntN(10); {
 		case k < 5:
