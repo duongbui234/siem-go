@@ -1,120 +1,129 @@
-# Kế hoạch 30 ngày: Go backend cho pipeline log bảo mật
+# Kế hoạch sản phẩm mini-siem
 
-**Mục tiêu:** sau 30 ngày (25/11 – 24/12/2026), trả lời tự tin một vòng phỏng vấn hỏi đáp cho vị trí backend Go xây đường ống **thu thập → chuẩn hoá → lưu trữ → phân tích** log/sự kiện bảo mật, và làm được việc ngay khi vào.
+**Thay đổi 11/12/2026:** thay lịch học 30 ngày bằng kế hoạch phase của sản phẩm. Sửa theo: quyết định của ddevtk ngày 11/12/2026 (giữ repo, bỏ khung 30 ngày, đổi hướng sang sản phẩm thật) và Claude Doc "mini-siem: Quy trình xây dựng sản phẩm end to end". Lịch học cũ còn trong lịch sử git (commit `e7690d9`).
 
-**Trọng tâm do bên tuyển dụng gợi ý:** Elasticsearch, ClickHouse. Hàng đợi (Kafka) và collector học hết.
+**Phase hiện tại:** Phase 0 (Nền). Chưa viết mã sản phẩm cho tới khi Phase 0 thoát.
 
-**Mốc an toàn:** hết **ngày 14** là đủ kiến thức để đi phỏng vấn. Tuần 3–4 đào sâu cho công việc thật.
+## 1. Sản phẩm
 
----
+SIEM đa tenant viết bằng Go: nhận log và sự kiện bảo mật của nhiều khách hàng, chuẩn hoá về OCSF, lưu trữ, tra cứu, phát hiện tấn công và quản lý cảnh báo, vụ việc; nhận cảnh báo từ ext_edr.
 
-## 1. Cách học mỗi ngày (12 giờ)
+Bốn quyết định nền, sẽ thành ADR-0001 đến 0004 ở Phase 0:
 
-| Khung giờ | Việc | Ghi chú |
-|---|---|---|
-| ~3h | **Lý thuyết** trong `docs/days/day-XX.md` và các link đọc thêm | Đọc có ghi chép vào `notes/day-XX.md` |
-| ~4h | **Đọc code** theo thứ tự trong bài, chạy thử, đặt breakpoint, sửa thử | Code do Claude viết; mỗi ngày một git tag `day-XX` |
-| ~2h | **Thí nghiệm phá hỏng**: tắt broker, làm sập ES, gửi log rác... | Ghi lại quan sát: hệ thống phản ứng thế nào, vì sao |
-| ~1,5h | **Bài tự làm** (30–90 phút) | Bạn tự code, Claude review. Commit vào nhánh `bai-tap/day-XX` |
-| ~1,5h | **Tự trả lời câu hỏi phỏng vấn** của ngày, nói thành tiếng | Câu nào ấp úng thì ghi vào `notes/gaps.md` |
+| ADR | Quyết định |
+|---|---|
+| 0001 | Chỉ dùng ClickHouse làm kho sự kiện (bỏ Elasticsearch) |
+| 0002 | Lược đồ sự kiện theo OCSF |
+| 0003 | Tenant lấy từ danh tính kết nối (chứng chỉ mTLS hoặc token), không từ nội dung log |
+| 0004 | Kafka (client `franz-go`) thay Redpanda; PostgreSQL làm kho điều khiển |
 
-**Ngày ôn (7, 14, 21, 28):** không học mới. Ôn toàn bộ câu hỏi của tuần trong [`interview-qa.md`](interview-qa.md), rồi Claude đóng vai người phỏng vấn hỏi xoáy 60–90 phút. Lỗ hổng ghi vào `notes/gaps.md` để tuần sau bù.
+Kiến trúc chi tiết nằm trong bản định hướng kiến trúc enterprise (Claude Doc "mini-siem: định hướng kiến trúc enterprise") cho tới khi HLD và ADR được đưa vào `docs/`.
 
-**Cách nhờ Claude review:** mở phiên Claude Code trong `~/code/mini-siem`, gõ "review bài tập ngày X" hoặc "hỏi tôi như phỏng vấn về chủ đề Y".
+## 2. Vòng đời
 
-## 2. Quy ước repo
+Sáu giai đoạn, mỗi chỗ chuyển có một cổng phải qua:
 
 ```
-cmd/<tên>/main.go      mỗi thư mục là một chương trình (binary)
-internal/<package>/    logic, chỉ dùng trong module này
-proto/                 schema Protobuf (từ ngày 4)
-deploy/                docker-compose, cấu hình hạ tầng (từ ngày 3)
-docs/plan.md           file này
-docs/days/day-XX.md    bài học từng ngày
-docs/interview-qa.md   bộ câu hỏi phỏng vấn, tích luỹ theo ngày
-docs/go-cho-dev-ts.md  Go dành cho người viết TypeScript
-notes/                 ghi chép CỦA BẠN
+Khám phá ─G1─► Thiết kế ─G2─► Lát cắt mỏng ─G3─► Xây tăng dần ─G4─► Cứng hoá và beta ─G5─► GA và vận hành
 ```
 
-- Comment trong code bằng tiếng Việt, giải thích **vì sao**, so sánh với TS/Nest khi gặp khái niệm Go mới.
-- Hạ tầng dùng cổng **lệch khỏi mặc định** để không đụng các container đang chạy trên máy (Elasticsearch của dự án khác đang giữ 9200). Bảng cổng ở mục 5.
+Sau GA, tính năng mới quay lại vòng xây tăng dần qua RFC và ADR, không sửa thẳng vào `main`.
 
-## 3. Lịch chi tiết
+## 3. Tài liệu bắt buộc
 
-### Tuần 1: Go qua dự án, collector, Kafka
+Mỗi sơ đồ là mã trong repo (Structurizr DSL cho C4 và triển khai, Mermaid cho sequence, trạng thái, luồng dữ liệu). D1–D6 là điều kiện để vào Phase 1; phần còn lại viết khi phase cần.
 
-| Ngày | Ngày tháng | Chủ đề | Code (tag) | Kiến thức trọng tâm |
+| # | Tài liệu | Viết khi | Đường dẫn |
+|---|---|---|---|
+| D1 | Tầm nhìn và PRD | Phase 0 | `docs/01-tam-nhin-prd.md` |
+| D2 | Yêu cầu phi chức năng (NFR-xx có số và cách đo) | Phase 0 | `docs/02-yeu-cau-phi-chuc-nang.md` |
+| D3 | C4 mức 1 và 2 | Phase 0 | `docs/kien-truc/workspace.dsl` |
+| D4 | Mô hình tenant, ma trận đọc chéo | Phase 0 | `docs/04-mo-hinh-tenant.md` |
+| D5 | Mô hình mối đe doạ STRIDE (T-xx) | Phase 0, cập nhật mỗi LLD | `docs/05-mo-hinh-de-doa.md` |
+| D6 | ADR-0001 đến 0004 (mẫu MADR) | Phase 0 | `docs/adr/` |
+| D7 | Lược đồ dữ liệu (envelope Kafka, OCSF, DDL) | Phase 1 bản tối thiểu, đủ ở Phase 3 | `docs/06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md` |
+| D8 | Sequence có nhánh lỗi | Cùng LLD của luồng | trong từng LLD |
+| D9 | C4 mức 3 cho Ingest Gateway, Normalizer, Detection Engine | Khi viết LLD của container đó | `docs/kien-truc/workspace.dsl` |
+| D10 | Sơ đồ triển khai | Phase 1 (lab), Phase 7 (K8s) | `docs/kien-truc/workspace.dsl` |
+| D11 | Hợp đồng với ext_edr | Phase 1 bản 0.1, bản 1.0 ở Phase 6 | `docs/06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md` |
+| D12 | Runbook vận hành | Từ Phase 4, đủ ở Phase 7 | `docs/runbooks/` |
+
+Mã định danh dùng chung: NFR-xx, T-xx, ADR-xxxx, TD-xx, F-xx. Mỗi tài liệu có dòng **Thay đổi dd/mm/yyyy** và bảng "Việc còn mở" đánh số cố định.
+
+## 4. Kế hoạch phase
+
+Con số trong cột tiêu chí là đề xuất ban đầu; Phase 0 chốt chúng trong NFR, sau đó tiêu chí chỉ trích mã NFR-xx.
+
+| Phase | Mục tiêu | Bàn giao chính | Tiêu chí thoát | Phiên bản |
 |---|---|---|---|---|
-| 1 | 25/11 | Domain SIEM, định dạng log, Go nền tảng | `loggen`: 4 nguồn, 4 kịch bản, 3 định dạng | log/event/alert/incident, EPS; syslog 3164/5424, CEF, combined, Sysmon; package, struct, interface, slice, map, error, goroutine, channel, select, context, test |
-| 2 | 26/11 | Collector syslog | `collector`: UDP, TCP, TLS; LF và octet-counting framing; `loggen -target` | net.Listener, mỗi kết nối một goroutine, giới hạn kết nối, deadline, bufio.Scanner, TLS cơ bản, graceful shutdown |
-| 3 | 27/11 | Kafka (1): kiến trúc và producer | `deploy/` Kafka KRaft 3 broker + Kafka UI; collector → topic `raw` bằng `franz-go` | topic, partition, offset, replication, ISR, `acks`, `min.insync.replicas`, idempotent producer, batching (`linger`), nén, chọn key |
-| 4 | 28/11 | Kafka (2): consumer và schema | `normalizer` khung; `proto/` + `buf`; topic `events.normalized` | consumer group, commit offset, rebalance (eager và cooperative), at-least-once, xử lý trùng lặp, Protobuf, tương thích schema |
-| 5 | 29/11 | Parse và chuẩn hoá | parser syslog/nginx/sshd/CEF/Sysmon → ECS; làm giàu GeoIP | ECS (và OCSF), grok so với parser viết tay, fuzz test, đoán năm/múi giờ cho RFC 3164, MaxMind GeoLite2 |
-| 6 | 30/11 | Collector công nghiệp + độ tin cậy | Filebeat, Vector, Fluent Bit chạy song song; DLQ, retry, backoff | registry/checkpoint, xoay file, buffer bộ nhớ và đĩa, at-least-once đầu-cuối; so sánh 4 collector; OTel Collector |
-| 7 | 01/12 | **Ôn tuần 1 + phỏng vấn thử** | | |
+| 0. Nền | Biết xây gì, cho ai; khung repo chạy được | D1–D6; CI; Compose lab Kafka, ClickHouse, PostgreSQL | 4 ADR đầu Accepted; NFR có số; CI xanh trên `main`; `docker compose up` trên máy sạch dưới 5 phút | không phát hành |
+| 1. Lát cắt mỏng | Một sự kiện đi từ nguồn tới cảnh báo | Ingest Gateway syslog TLS + mTLS; parser sshd → OCSF Authentication; Event Sink; 1 luật theo lịch; cảnh báo lưu PostgreSQL; API đọc cảnh báo | Kịch bản brute force của `loggen` sinh đúng 1 cảnh báo; số Ack = số dòng trong kho; test E2E trong CI dưới 10 phút | v0.1.0 |
+| 2. Nhận log đầy đủ | Nhận mọi kênh, tenant này không làm nghẽn tenant khác | UDP, TCP, HTTP NDJSON, RELP; registry tenant trên PostgreSQL; hạn mức; backpressure | 50.000 EPS liên tục 30 phút, p99 tới Kafka dưới 1 giây; kill gateway giữa tải không mất sự kiện đã Ack; một tenant vượt hạn mức không làm tenant khác giảm quá 5% | v0.2.0 |
+| 3. Chuẩn hoá và kho | Mọi nguồn vào kho đúng lớp OCSF | Parser registry có phiên bản, GeoIP, DLQ, TTL | 100% kịch bản `loggen` vào đúng `class_uid`; bản ghi parse lỗi vẫn tra được; test cách ly tenant ở kho xanh | v0.3.0 |
+| 4. Truy cập và tra cứu | Analyst tra cứu đúng tenant được cấp | API Gateway, Identity & Access (MFA), kiểm toán, Event Search, console tối thiểu | Đọc chéo tenant trả rỗng hoặc 403 ở 100% ca; mọi tra cứu có kiểm toán; truy vấn 24 giờ dưới 3 giây p95 | v0.4.0 |
+| 5. Phát hiện | Bắt được tấn công, ít báo sai | Detection Engine theo lịch và tức thời, Sigma → SQL, vòng đời luật, IoC đối chiếu lùi | Recall 100% trên bộ hồi quy `loggen`; báo sai dưới ngưỡng NFR; engine dừng 10 phút thì chạy bù đủ | v0.5.0 |
+| 6. Cảnh báo, vụ việc, ext_edr | Xử lý vụ việc trọn vòng | Alert & Case Service, SLA, thông báo, hợp đồng ext_edr 1.0 | Gửi lại cùng cảnh báo 3 lần chỉ sinh 1 cảnh báo; đối chiếu `alert_id` khớp 100% | v0.6.0 |
+| 7. Vận hành và beta | Sống sót khi hỏng, chạy ở môi trường thật | Helm chart, HA, sao lưu và khôi phục, tầng lạnh, runbook, 1–2 tenant beta | Mất 1 node mỗi loại vẫn nhận và tra cứu; khôi phục đạt RPO/RTO; chaos test xanh 4 tuần liên tiếp | v1.0.0-beta.N |
+| 8. GA | Đưa vào vận hành được | Rà soát bảo mật độc lập, SBOM, ký image, tài liệu cài đặt, ma trận nghiệm thu | Mọi NFR có bằng chứng đo; không còn lỗi bảo mật mức Cao; sổ nợ không còn mục Đỏ | v1.0.0 |
 
-### Tuần 2: Elasticsearch và ClickHouse
+Quy tắc cho mọi phase:
 
-| Ngày | Ngày tháng | Chủ đề | Code (tag) | Kiến thức trọng tâm |
-|---|---|---|---|---|
-| 8 | 02/12 | ES (1): bên trong | ES 8 có TLS + Kibana; index template và mapping ECS | Lucene, inverted index, doc values, shard/replica, segment, refresh, flush, translog, merge; `keyword` và `text`; mapping explosion |
-| 9 | 03/12 | ES (2): ghi dữ liệu | `indexer-es`: bulk, xử lý lỗi từng item, 429 backoff; data stream, ILM | bulk sizing, `refresh_interval`, replica khi nạp, hot/warm/cold, rollover, chọn kích thước shard |
-| 10 | 04/12 | ES (3): truy vấn | `query-api` phần ES; câu truy vấn SOC | Query DSL, filter context và query context, aggregation, `search_after` và PIT, profile API, cụm 3 node (profile) |
-| 11 | 05/12 | ClickHouse (1) | ClickHouse + schema bảng log; `indexer-ch` insert theo lô | lưu theo cột, nén, MergeTree, primary key thưa, granule, `ORDER BY`, `PARTITION BY`, insert lô lớn, async insert |
-| 12 | 06/12 | ClickHouse (2) | TTL, materialized view, skip index, Kafka engine; cụm 2 shard + Keeper; benchmark ES và ClickHouse | ReplacingMergeTree, AggregatingMergeTree, LowCardinality, bloom filter index, Distributed, ReplicatedMergeTree, "too many parts" |
-| 13 | 07/12 | Đa tenant, bảo mật, giám sát; system design | mTLS collector, tenant từ chứng chỉ; Prometheus + Grafana | cô lập tenant (index/bảng, quota), mTLS, metrics pipeline (EPS, lag, lỗi); bài thiết kế SIEM 100k EPS |
-| 14 | 08/12 | **Ôn tuần 2 + phỏng vấn thử toàn diện** | | 🎯 Đủ để phỏng vấn |
+- Phase bắt đầu bằng LLD của phần đó và kết thúc bằng diễn tập lỗi ghi ở `docs/dien-tap/phase-N.md`.
+- Tuần cuối mỗi phase là tuần cứng hoá: không thêm tính năng, chỉ trả nợ, sửa lỗi, viết runbook, đo lại.
+- Tiêu chí thoát chưa xanh thì không sang phase sau. Nếu buộc phải sang, ghi tiêu chí chưa đạt thành mục nợ có hạn trả.
 
-### Tuần 3: Phát hiện, Threat Intel, hiệu năng
+## 5. Nhịp làm việc
 
-| Ngày | Ngày tháng | Chủ đề | Code (tag) | Kiến thức trọng tâm |
-|---|---|---|---|---|
-| 15 | 09/12 | Detector (1) | `detector`: rule ngưỡng và cửa sổ trượt; topic `alerts`; đối chiếu ground truth | cửa sổ tumbling/sliding/session, trạng thái theo khoá, event time và processing time, watermark, dữ liệu đến trễ |
-| 16 | 10/12 | Detector (2): Sigma và tương quan | biên dịch rule Sigma sang truy vấn ES/ClickHouse; tương quan nhiều bước | Sigma, MITRE ATT&CK, độ chính xác (precision) và độ phủ (recall) của rule, giảm báo động giả |
-| 17 | 11/12 | Threat Intelligence | đọc feed IOC (STIX/TAXII, MISP); bloom filter | IOC, STIX 2.1, TAXII, bloom filter (xác suất dương tính giả), cập nhật nóng không khoá |
-| 18 | 12/12 | Tracing phân tán | OpenTelemetry trace xuyên collector → indexer; Jaeger | trace/span, lan truyền context qua header Kafka, sampling; ba trụ cột log/metrics/trace |
-| 19 | 13/12 | Load test và tối ưu | bơm 50–100k EPS; `pprof`; tối ưu điểm nóng | profiling CPU/heap/goroutine, escape analysis, `sync.Pool`, thư viện JSON nhanh, GC tuning (`GOGC`, `GOMEMLIMIT`) |
-| 20 | 14/12 | Chaos test | kill broker/node ES/ClickHouse giữa tải; kiểm chứng không mất log | các ngữ nghĩa giao nhận đầu-cuối, idempotent sink, kiểm toán số lượng |
-| 21 | 15/12 | **Ôn tuần 3** | | |
+- Milestone trên GitHub là phase, mô tả milestone là tiêu chí thoát. Issue có nhãn loại (feat, bug, debt, docs, spike, security) và khu vực (ingest, normalize, store, search, detect, alert, iam, ops, contract-ext).
+- Chu kỳ 2 tuần: đầu chu kỳ chọn issue; cuối chu kỳ demo kịch bản tấn công của `loggen` với phần mới và ghi 5 dòng retro vào `docs/nhat-ky/AAAA-MM-DD.md`.
+- Spike có hạn tối đa 2 ngày, kết quả là một ADR hoặc một dòng trong LLD.
+- Trunk-based, nhánh ngắn `feat/...`, `fix/...`, `docs/...`, squash merge qua PR; Conventional Commits; tag chỉ cho bản phát hành `vX.Y.Z`.
+- Thay đổi chạm hợp đồng (API, lược đồ sự kiện, topic, envelope, hợp đồng ext_edr) cần RFC trong `docs/rfc/` và ADR trước khi viết mã. Đổi lược đồ theo expand, migrate, contract.
 
-### Tuần 4: Vận hành và triển khai
+## 6. Chất lượng, nợ kỹ thuật, fitness check
 
-| Ngày | Ngày tháng | Chủ đề | Code (tag) | Kiến thức trọng tâm |
-|---|---|---|---|---|
-| 22 | 16/12 | Đóng gói và CI | Dockerfile nhiều tầng, image distroless; GitHub Actions; `golangci-lint`; `testcontainers-go` | build tĩnh, image nhỏ, quét lỗ hổng image, test tích hợp trong CI |
-| 23 | 17/12 | Kubernetes cơ bản | `kind`; Helm chart cho các service | Pod, Deployment, StatefulSet, Service, ConfigMap/Secret, probe, HPA, PodDisruptionBudget |
-| 24 | 18/12 | Operator | Strimzi (Kafka), ECK (ES), Altinity (ClickHouse) | CRD, mô hình operator, nâng cấp cuộn (rolling upgrade) cho hệ có trạng thái |
-| 25 | 19/12 | Collector chuyên sâu | Vector transform (VRL); OTel Collector làm gateway | kiến trúc agent/aggregator, định tuyến theo tenant, lấy mẫu log |
-| 26 | 20/12 | Đọc mở rộng + eBPF | (tuỳ thời gian) agent eBPF đọc execve/connect bằng `cilium/ebpf` | OpenSearch so với ES; Flink, Kafka Streams so với tự viết; eBPF |
-| 27 | 21/12 | Hoàn thiện | README, sơ đồ kiến trúc, ADR; đẩy lên GitHub | viết tài liệu kỹ thuật |
-| 28 | 22/12 | **Ôn toàn khoá + phỏng vấn thử cuối kỳ** | | |
-| 29–30 | 23–24/12 | Dự phòng | bù ngày trễ | |
+- **PR xong khi:** `make check` và cổng CI xanh; có test cho đường bình thường và ít nhất một điểm hỏng; LLD và sơ đồ khớp mã; nợ mới vào sổ.
+- **Sổ nợ** ở `docs/no-ky-thuat.md`, mã TD-xx cố định, mức Đỏ/Vàng/Xanh. Khoảng 20% mỗi chu kỳ dành cho nợ; phase không thoát khi còn nợ Đỏ. Hai mục đầu: TD-01 registry tenant là tệp YAML ở Phase 1; TD-02 `loggen` gắn tenant trong STRUCTURED-DATA (phải trả trước khi viết test cách ly tenant).
+- **Fitness check** F-01 đến F-10 chạy tự động trong CI. Ba cái cốt lõi: F-03 đọc chéo tenant luôn bị từ chối, F-04 không mất dữ liệu sau Ack (kiểm toán số lượng), F-07 chất lượng phát hiện không giảm.
 
-**Nếu bị trễ:** cắt theo thứ tự ngày 26 → 25 → 24 → 18. **Không cắt** ngày 3–5, 8–12.
+## 7. Bảng cổng lab
 
-## 4. Thư viện chính
-
-| Việc | Thư viện | Vì sao |
-|---|---|---|
-| Kafka | `github.com/twmb/franz-go` | thuần Go, nhanh, hỗ trợ đầy đủ giao thức, được dùng rộng rãi |
-| Elasticsearch | `github.com/elastic/go-elasticsearch/v8` | client chính thức |
-| ClickHouse | `github.com/ClickHouse/clickhouse-go/v2` | client chính thức, hỗ trợ giao thức native và batch |
-| Log | `log/slog` (thư viện chuẩn) | chuẩn từ Go 1.21 |
-| Cấu hình | `github.com/knadh/koanf/v2` | gọn, nhiều nguồn (file, env, flag) |
-| Metrics | `github.com/prometheus/client_golang` | chuẩn thực tế |
-| Protobuf | `buf` + `google.golang.org/protobuf` | lint và kiểm tra breaking change của schema |
-| Test tích hợp | `github.com/testcontainers/testcontainers-go` | dựng Kafka/ES/ClickHouse thật trong test |
-
-## 5. Bảng cổng (dự kiến)
+Cổng lệch khỏi mặc định để không đụng container khác trên máy (Elasticsearch của dự án khác đang giữ 9200).
 
 | Dịch vụ | Cổng | Ghi chú |
 |---|---|---|
-| collector syslog UDP/TCP | 5514 | 514 cần quyền root |
-| collector syslog TLS | 6514 | cổng chuẩn của syslog-TLS (RFC 5425) |
+| Ingest syslog UDP/TCP | 5514 | 514 cần quyền root |
+| Ingest syslog TLS | 6514 | cổng chuẩn syslog-TLS (RFC 5425) |
 | Kafka broker 1–3 | 19092, 29092, 39092 | |
 | Kafka UI | 8085 | |
-| Elasticsearch | 9201 | 9200 đang bị dự án khác dùng |
-| Kibana | 5602 | |
 | ClickHouse HTTP/native | 8124 / 9001 | |
+| PostgreSQL | 5433 | |
 | Prometheus / Grafana | 9091 / 3001 | |
 | Jaeger UI | 16687 | |
+
+## 8. Thư viện chính
+
+| Việc | Thư viện |
+|---|---|
+| Kafka | `github.com/twmb/franz-go` |
+| ClickHouse | `github.com/ClickHouse/clickhouse-go/v2` |
+| PostgreSQL | `github.com/jackc/pgx/v5` |
+| Log | `log/slog` |
+| Cấu hình | `github.com/knadh/koanf/v2` |
+| Metrics | `github.com/prometheus/client_golang` |
+| Protobuf | `buf` + `google.golang.org/protobuf` |
+| Test tích hợp | `github.com/testcontainers/testcontainers-go` |
+
+## 9. Việc của Phase 0
+
+- [x] Chốt hướng repo: sản phẩm thật, bỏ khung học 30 ngày (11/12/2026)
+- [x] Sửa `CLAUDE.md` và `docs/plan.md` theo hướng sản phẩm
+- [ ] Sửa `README.md` và `docs/tong-quan.md`; chuyển `docs/days/`, `docs/interview-qa.md`, `docs/go-cho-dev-ts.md` vào `docs/hoc/`
+- [ ] Viết ADR-0001 đến 0004 và các con số quy mô trong NFR
+- [ ] Viết PRD một trang và NFR có mã
+- [ ] Viết `workspace.dsl` mức L1 và L2
+- [ ] Viết mô hình tenant và bảng STRIDE cho biên Internet → Ingest Gateway
+- [ ] Thêm GitHub Actions chạy `make check`, golangci-lint, govulncheck, lint Markdown
+- [ ] Dựng Compose lab Kafka, ClickHouse, PostgreSQL theo bảng cổng ở mục 7
+- [ ] Mở sổ nợ với TD-01, TD-02 và milestone cho Phase 0 đến 8
+- [ ] Viết LLD lát cắt mỏng và bản 0.1 lược đồ sự kiện để vào Phase 1
