@@ -3,6 +3,7 @@
 Tài liệu tra cứu, đọc kèm code. Không cần đọc hết một lần: gặp khái niệm nào trong code thì tra mục đó.
 
 Tài liệu ngoài nên mở sẵn:
+
 - [A Tour of Go](https://go.dev/tour/): bài tập tương tác, làm phần nào gặp trong code thì làm phần đó.
 - [Go by Example](https://gobyexample.com/): mỗi khái niệm một ví dụ ngắn.
 - [Effective Go](https://go.dev/doc/effective_go): cách viết Go "đúng chất".
@@ -12,33 +13,33 @@ Tài liệu ngoài nên mở sẵn:
 
 ## 1. Bảng đối chiếu nhanh
 
-| TypeScript / Node | Go | Ghi chú |
-|---|---|---|
-| `npm init`, `package.json` | `go mod init`, `go.mod` | `go.sum` ≈ `package-lock.json` |
-| `npm install x` | `go get x` | thư viện lưu ở `~/go/pkg/mod`, không có `node_modules` |
-| `npm run build` | `go build ./...` | ra MỘT file nhị phân chạy được, không cần cài runtime |
-| `ts-node main.ts` | `go run ./cmd/loggen` | |
-| Jest | `go test ./...` | có sẵn, không cần thư viện |
-| ESLint / Prettier | `go vet` / `gofmt` | gofmt không có tuỳ chọn: mọi người cùng một style |
-| `export` | Chữ cái đầu **viết HOA** | `Record` là public, `record` là private trong package |
-| `interface X { ... }` + `implements` | `type X interface { ... }`, **không** có implements | thoả mãn ngầm |
-| `class` | `struct` + method | không có kế thừa; dùng nhúng (embedding) và interface |
-| `constructor` | hàm `NewXxx(...)` theo quy ước | |
-| `throw` / `try-catch` | trả về `error`, kiểm tra `if err != nil` | `panic` chỉ cho lỗi lập trình |
-| `finally` | `defer` | |
-| `null` / `undefined` | `nil` (chỉ cho con trỏ, slice, map, chan, func, interface) | string, int không bao giờ nil |
-| `T[]` | `[]T` (slice) | |
-| `Record<K, V>` / `Map` | `map[K]V` | |
-| `Promise` / `async-await` | goroutine + channel | không có async/await |
-| `Promise.all` | `sync.WaitGroup` / `errgroup` | |
-| `Promise.race` | `select` | |
-| `AbortController` | `context.Context` | |
-| `setInterval` | `time.NewTicker` | |
-| `JSON.stringify` / `parse` | `json.Marshal` / `json.Unmarshal` | dùng struct tag `json:"ten"` |
-| decorator `@Expose()` | struct tag `` `json:"x"` `` | |
-| `enum` | `const` + `iota` | |
-| generics `<T>` | `[T any]` | |
-| template string `` `${a}` `` | `fmt.Sprintf("%s", a)` | backtick trong Go là chuỗi thô, không nội suy |
+| TypeScript / Node                        | Go                                                             | Ghi chú                                                         |
+| ---------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `npm init`, `package.json`           | `go mod init`, `go.mod`                                    | `go.sum` ≈ `package-lock.json`                              |
+| `npm install x`                        | `go get x`                                                   | thư viện lưu ở `~/go/pkg/mod`, không có `node_modules` |
+| `npm run build`                        | `go build ./...`                                             | ra MỘT file nhị phân chạy được, không cần cài runtime  |
+| `ts-node main.ts`                      | `go run ./cmd/loggen`                                        |                                                                  |
+| Jest                                     | `go test ./...`                                              | có sẵn, không cần thư viện                                 |
+| ESLint / Prettier                        | `go vet` / `gofmt`                                         | gofmt không có tuỳ chọn: mọi người cùng một style       |
+| `export`                               | Chữ cái đầu **viết HOA**                            | `Record` là public, `record` là private trong package      |
+| `interface X { ... }` + `implements` | `type X interface { ... }`, **không** có implements  | thoả mãn ngầm                                                 |
+| `class`                                | `struct` + method                                            | không có kế thừa; dùng nhúng (embedding) và interface     |
+| `constructor`                          | hàm `NewXxx(...)` theo quy ước                            |                                                                  |
+| `throw` / `try-catch`                | trả về `error`, kiểm tra `if err != nil`                | `panic` chỉ cho lỗi lập trình                              |
+| `finally`                              | `defer`                                                      |                                                                  |
+| `null` / `undefined`                 | `nil` (chỉ cho con trỏ, slice, map, chan, func, interface) | string, int không bao giờ nil                                  |
+| `T[]`                                  | `[]T` (slice)                                                |                                                                  |
+| `Record<K, V>` / `Map`               | `map[K]V`                                                    |                                                                  |
+| `Promise` / `async-await`            | goroutine + channel                                            | không có async/await                                           |
+| `Promise.all`                          | `sync.WaitGroup` / `errgroup`                              |                                                                  |
+| `Promise.race`                         | `select`                                                     |                                                                  |
+| `AbortController`                      | `context.Context`                                            |                                                                  |
+| `setInterval`                          | `time.NewTicker`                                             |                                                                  |
+| `JSON.stringify` / `parse`           | `json.Marshal` / `json.Unmarshal`                          | dùng struct tag `json:"ten"`                                  |
+| decorator `@Expose()`                  | struct tag `` `json:"x"` ``                                    |                                                                  |
+| `enum`                                 | `const` + `iota`                                           |                                                                  |
+| generics `<T>`                         | `[T any]`                                                    |                                                                  |
+| template string `` `${a}` ``             | `fmt.Sprintf("%s", a)`                                       | backtick trong Go là chuỗi thô, không nội suy               |
 
 ## 2. Biến và kiểu
 
@@ -94,6 +95,7 @@ p.Host = "web-02"            // Go tự hiểu là (*p).Host, không cần ->
 **Truyền giá trị và truyền con trỏ** là khác biệt lớn nhất với JS. Trong JS object luôn được truyền tham chiếu. Trong Go **mọi thứ được sao chép** khi gán hoặc truyền vào hàm, kể cả struct. Muốn dùng chung thì truyền con trỏ `*T`.
 
 Quy tắc chọn receiver:
+
 - Method cần sửa struct, hoặc struct lớn, hoặc chứa thứ không được sao chép (mutex) → `*T`.
 - Struct nhỏ, bất biến (như `Record`, `time.Time`) → `T`.
 - Trong một kiểu, giữ nhất quán: nếu một method dùng `*T` thì thường cho tất cả dùng `*T`.
@@ -155,12 +157,14 @@ case <-time.After(time.Second): // hết giờ
 ```
 
 So với Node:
+
 - Node: một luồng JS, đồng thời nhờ event loop, code bất đồng bộ phải `await`.
 - Go: code viết **tuần tự, đồng bộ** (đọc từ socket là chặn), nhưng chạy hàng nghìn goroutine **song song thật** trên mọi nhân CPU. Runtime tự đổi goroutine khi một cái đang chờ I/O.
 
 Hệ quả: Go có **data race** thật (hai goroutine cùng ghi một biến), điều mà JS không có. Luôn chạy test với `-race`. Bảo vệ dữ liệu chung bằng channel (truyền quyền sở hữu) hoặc `sync.Mutex`.
 
 Bốn quy tắc an toàn:
+
 1. Mọi goroutine phải có cách **dừng** (thường qua `ctx.Done()`), nếu không sẽ rò rỉ.
 2. Mọi thao tác có thể chặn mãi (gửi/nhận channel) nên `select` cùng `ctx.Done()`.
 3. Bên gửi đóng channel, và chỉ đóng khi chắc chắn không còn ai gửi.
@@ -181,17 +185,17 @@ defer f.Close()   // chạy khi hàm return, kể cả return vì lỗi
 
 ### Đối chiếu bố cục với NestJS
 
-| Go | NestJS / Node | Vai trò |
-|---|---|---|
-| `go.mod` | `package.json` (`name`, `dependencies`) | khai báo module và thư viện phụ thuộc |
-| `go.sum` | `package-lock.json` | khoá phiên bản và checksum thư viện; có commit |
-| `Makefile` | `"scripts"` trong `package.json` | gom lệnh hay dùng: build, test, lint |
-| `cmd/<tên>/main.go` | `src/main.ts` (hoặc `apps/<tên>/src/main.ts` trong Nest monorepo) | điểm vào của **từng** chương trình |
-| `internal/` | `src/<module>/...` | logic dùng chung, compiler **cấm** người ngoài import |
-| `pkg/` (tuỳ dự án) | thư viện npm được publish | code cho phép người ngoài import; mini-siem không dùng |
-| `bin/` | `dist/` | kết quả build, có trong `.gitignore` |
-| (không có) | `node_modules/` | thư viện nằm chung ở `~/go/pkg/mod` |
-| (không có) | `tsconfig.json`, `.eslintrc`, `.prettierrc`, `nest-cli.json` | compiler, `gofmt`, `go vet` đi kèm, không cần cấu hình |
+| Go                      | NestJS / Node                                                           | Vai trò                                                         |
+| ----------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `go.mod`              | `package.json` (`name`, `dependencies`)                           | khai báo module và thư viện phụ thuộc                      |
+| `go.sum`              | `package-lock.json`                                                   | khoá phiên bản và checksum thư viện; có commit            |
+| `Makefile`            | `"scripts"` trong `package.json`                                    | gom lệnh hay dùng: build, test, lint                           |
+| `cmd/<tên>/main.go`  | `src/main.ts` (hoặc `apps/<tên>/src/main.ts` trong Nest monorepo) | điểm vào của **từng** chương trình                 |
+| `internal/`           | `src/<module>/...`                                                    | logic dùng chung, compiler **cấm** người ngoài import |
+| `pkg/` (tuỳ dự án) | thư viện npm được publish                                          | code cho phép người ngoài import; mini-siem không dùng     |
+| `bin/`                | `dist/`                                                               | kết quả build, có trong `.gitignore`                        |
+| (không có)            | `node_modules/`                                                       | thư viện nằm chung ở `~/go/pkg/mod`                        |
+| (không có)            | `tsconfig.json`, `.eslintrc`, `.prettierrc`, `nest-cli.json`    | compiler, `gofmt`, `go vet` đi kèm, không cần cấu hình |
 
 Ngoài `go.mod` (bắt buộc) và `internal/` (compiler cưỡng chế), mọi thứ còn lại chỉ là **quy ước cộng đồng**. Go không có công cụ sinh khung kiểu `nest new`. Một dự án nhỏ có thể chỉ gồm `go.mod` + `main.go`. Bố cục `cmd/` + `internal/` phổ biến vì hợp với dự án nhiều chương trình như mini-siem (Kubernetes, Prometheus cũng dùng).
 
@@ -246,14 +250,14 @@ Lý do cần: mọi package Go nằm trên GitHub đều có thể bị người
 
 Go không có trình chạy script đi kèm, nên cộng đồng dùng **Make**, có sẵn trên mọi máy Unix. Gõ `make` không tham số để xem danh sách lệnh.
 
-| `make ...` | Tương đương Nest |
-|---|---|
-| `make build` | `npm run build` |
-| `make test` | `npm test` |
-| `make fmt` | `npm run format` (prettier) |
-| `make vet` | `npm run lint` |
-| `make check` | lint + test, chạy trước mỗi commit |
-| `make loggen` | `npm run start:dev` |
+| `make ...`    | Tương đương Nest                  |
+| --------------- | -------------------------------------- |
+| `make build`  | `npm run build`                      |
+| `make test`   | `npm test`                           |
+| `make fmt`    | `npm run format` (prettier)          |
+| `make vet`    | `npm run lint`                       |
+| `make check`  | lint + test, chạy trước mỗi commit |
+| `make loggen` | `npm run start:dev`                  |
 
 Make không bắt buộc: gõ thẳng `go test -race ./...` cũng được. Makefile giúp cả nhóm và CI chạy cùng một lệnh với cùng cờ. Một số dự án dùng `Taskfile` hoặc `just` với cùng ý tưởng.
 
@@ -281,16 +285,16 @@ func TestXxx(t *testing.T) {
 }
 ```
 
-| Lệnh | Việc |
-|---|---|
-| `go test ./...` | chạy mọi test |
-| `go test -run TestGenerator ./internal/loggen` | lọc theo tên (regex) |
-| `go test -v` | in chi tiết từng test |
-| `go test -race` | bật bộ dò data race |
-| `go test -count=1` | không dùng kết quả cache |
-| `go test -cover` | đo độ phủ |
-| `go test -bench . -benchmem` | chạy benchmark |
-| `go test -fuzz FuzzXxx` | fuzz test (ngày 5) |
+| Lệnh                                            | Việc                        |
+| ------------------------------------------------ | ---------------------------- |
+| `go test ./...`                                | chạy mọi test              |
+| `go test -run TestGenerator ./internal/loggen` | lọc theo tên (regex)       |
+| `go test -v`                                   | in chi tiết từng test      |
+| `go test -race`                                | bật bộ dò data race       |
+| `go test -count=1`                             | không dùng kết quả cache |
+| `go test -cover`                               | đo độ phủ                |
+| `go test -bench . -benchmem`                   | chạy benchmark              |
+| `go test -fuzz FuzzXxx`                        | fuzz test (ngày 5)          |
 
 ## 11. Các lỗi người mới hay gặp
 
