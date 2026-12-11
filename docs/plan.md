@@ -1,6 +1,6 @@
 # Kế hoạch sản phẩm mini-siem
 
-**Thay đổi 11/12/2026:** thay lịch học 30 ngày bằng kế hoạch phase của sản phẩm. Sửa theo: quyết định của ddevtk ngày 11/12/2026 (giữ repo, bỏ khung 30 ngày, đổi hướng sang sản phẩm thật) và Claude Doc "mini-siem: Quy trình xây dựng sản phẩm end to end". Lịch học cũ còn trong lịch sử git (commit `e7690d9`).
+**Thay đổi 11/12/2026:** thay lịch học 30 ngày bằng kế hoạch phase của sản phẩm. Sửa theo: quyết định của ddevtk ngày 11/12/2026 (giữ repo, bỏ khung 30 ngày, đổi hướng sang sản phẩm thật) và Claude Doc "mini-siem: Quy trình xây dựng sản phẩm end to end". Lịch học cũ lưu ở [`hoc/ke-hoach-30-ngay.md`](hoc/ke-hoach-30-ngay.md).
 
 **Phase hiện tại:** Phase 0 (Nền). Chưa viết mã sản phẩm cho tới khi Phase 0 thoát.
 
@@ -117,8 +117,8 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 ## 9. Việc của Phase 0
 
 - [x] Chốt hướng repo: sản phẩm thật, bỏ khung học 30 ngày (11/12/2026)
-- [x] Sửa `CLAUDE.md` và `docs/plan.md` theo hướng sản phẩm
-- [ ] Sửa `README.md` và `docs/tong-quan.md`; chuyển `docs/days/`, `docs/interview-qa.md`, `docs/go-cho-dev-ts.md` vào `docs/hoc/`
+- [x] Sửa `CLAUDE.md`, `docs/plan.md`, `README.md` và `docs/tong-quan.md` theo hướng sản phẩm
+- [x] Chuyển `docs/days/`, `docs/interview-qa.md`, `docs/go-cho-dev-ts.md`, lịch 30 ngày và tổng quan cũ vào `docs/hoc/`
 - [ ] Viết ADR-0001 đến 0004 và các con số quy mô trong NFR
 - [ ] Viết PRD một trang và NFR có mã
 - [ ] Viết `workspace.dsl` mức L1 và L2

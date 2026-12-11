@@ -37,4 +37,4 @@ Dùng chung trong tài liệu, issue, test và commit: NFR-xx (yêu cầu), T-xx
 
 ## Ranh giới
 - `notes/` là ghi chú riêng của ddevtk: chỉ đọc, không sửa nếu không được nhờ.
-- `docs/days/`, `docs/interview-qa.md`, `docs/go-cho-dev-ts.md` là tài liệu học cũ, sẽ chuyển vào `docs/hoc/`; không cập nhật chúng như tài liệu sản phẩm.
+- `docs/hoc/` là tài liệu học cũ (lịch 30 ngày, bài theo ngày, câu hỏi phỏng vấn, Go cho người viết TS): chỉ để tham khảo, không cập nhật chúng như tài liệu sản phẩm.

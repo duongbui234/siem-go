@@ -1,286 +1,228 @@
-# Tổng quan dự án mini-siem
+# Tổng quan sản phẩm mini-siem
 
-Đọc file này trước khi bắt đầu ngày 1 để có bức tranh toàn cảnh: hệ thống làm gì, gồm những khâu nào, dùng công nghệ gì, và các khái niệm cốt lõi sẽ gặp trong 30 ngày. Lịch chi tiết ở [plan.md](plan.md).
+**Thay đổi 11/12/2026:** viết lại từ tổng quan của dự án học 30 ngày sang tổng quan sản phẩm. Sửa theo: quyết định của ddevtk ngày 11/12/2026 và bản định hướng kiến trúc enterprise (Claude Doc "mini-siem: định hướng kiến trúc enterprise"). Bỏ Elasticsearch, chuyển ECS sang OCSF, tenant lấy từ danh tính kết nối. Chưa sửa theo: HLD và ADR-0001 đến 0004 chưa có trong `docs/`; khi có, tài liệu này chỉ còn là bản đọc nhanh và trỏ tới chúng.
 
-## 1. Bài toán: SIEM là gì?
+Tài liệu này cho bức tranh toàn cảnh: sản phẩm làm gì, cho ai, gồm những khâu nào và các nguyên tắc thiết kế. Kế hoạch phase ở [plan.md](plan.md). Các con số ở đây là đề xuất, sẽ chốt trong NFR ở Phase 0.
 
-**SIEM** (Security Information and Event Management) là hệ thống gom log từ mọi máy chủ, thiết bị mạng và ứng dụng trong công ty về một chỗ, rồi làm ba việc:
+## 1. Bài toán và người dùng
 
-1. **Lưu lại** để tra cứu sau này, vừa phục vụ điều tra sự cố vừa đáp ứng yêu cầu tuân thủ (thường phải giữ log 90 ngày đến 1 năm).
-2. **Tìm kiếm** nhanh, ví dụ: "IP 1.2.3.4 đã làm gì trong 7 ngày qua?"
-3. **Phát hiện tấn công** theo thời gian thực, ví dụ: "một IP đăng nhập SSH sai 50 lần trong 1 phút".
+mini-siem là SIEM cho đơn vị cung cấp dịch vụ SOC (SOCaaS, MDR): một hệ thống phục vụ nhiều khách hàng, mỗi khách là một **tenant**. Hệ thống nhận log của bên thứ ba (máy chủ, thiết bị mạng, firewall, Windows) với định dạng lỏng lẻo, và cảnh báo từ ext_edr.
 
-Ví dụ trong thực tế: Splunk, Elastic Security, Microsoft Sentinel, Wazuh. Vị trí backend Go mà dự án này chuẩn bị cho phụ trách phần "ống nước" của một hệ thống như vậy.
+- **Người dùng chính:** analyst SOC trực 24/7, trưởng ca, người viết luật.
+- **Người dùng phụ:** quản trị và người xem phía khách hàng, chỉ thấy dữ liệu của tenant mình.
 
-### Bốn khái niệm nền tảng cần phân biệt
+**Định vị:** SIEM đa tenant, lưu lâu với chi phí thấp nhờ ClickHouse nén theo cột, nhận cảnh báo ext_edr tự nhiên vì cùng lược đồ OCSF. Không cạnh tranh về số lượng connector với Splunk hay Elastic.
+
+**Trong phạm vi bản đầu:** nhận syslog UDP/TCP/TLS, RELP, HTTP, Kafka của khách, edge collector tại khách; parser sshd, sudo, nginx, Windows/Sysmon, CEF, LEEF, JSON; kho ClickHouse nhiều tầng; luật theo lịch, luật tức thời, Sigma, tương quan nhiều bước; cảnh báo, vụ việc, thông báo; Identity & Access, kiểm toán, API.
+
+**Ngoài phạm vi bản đầu:** agent riêng (dùng ext_edr hoặc Vector, Fluent Bit, Winlogbeat), SOAR, UEBA dùng học máy, tìm kiếm toàn văn kiểu Lucene đầy đủ, marketplace luật, báo cáo tuân thủ đầy đủ.
+
+### Khái niệm nền
 
 | Khái niệm | Là gì | Ví dụ |
 |---|---|---|
-| **Log** | Một dòng văn bản thô do hệ thống ghi ra | `Failed password for root from 1.2.3.4 port 22 ssh2` |
-| **Event** | Log đã được parse thành các trường có cấu trúc | `{source.ip: "1.2.3.4", user.name: "root", event.outcome: "failure"}` |
-| **Alert** | Một hoặc nhiều event khớp với một rule phát hiện | "Brute force SSH từ 1.2.3.4" |
-| **Incident** | Một hoặc nhiều alert được con người xác nhận là sự cố thật cần xử lý | "Máy web-01 bị chiếm quyền" |
+| **Log** | Một bản ghi thô do nguồn gửi tới | `Failed password for root from 1.2.3.4 port 22 ssh2` |
+| **Sự kiện** | Log đã parse và map sang một lớp OCSF | Lớp Authentication (3002), `src_endpoint.ip = 1.2.3.4`, `status = Failure` |
+| **Cảnh báo** | Một hoặc nhiều sự kiện khớp một luật | "Brute force SSH từ 1.2.3.4" |
+| **Vụ việc** | Một hoặc nhiều cảnh báo được analyst gộp lại để xử lý | "Máy web-01 bị chiếm quyền" |
 
-**EPS** (events per second) là đơn vị đo tải. Một công ty vừa có khoảng 5–50k EPS. Tuần 3 sẽ bơm thử 50–100k EPS.
+**EPS** (events per second) là đơn vị đo tải. Một SOC phục vụ 50 khách có thể nhận 50.000–200.000 EPS.
 
----
+## 2. Mục tiêu đề xuất
 
-## 2. Kiến trúc tổng thể
-
-Mọi SIEM đều đi theo chuỗi **thu thập → vận chuyển → chuẩn hoá → lưu trữ → phân tích**:
-
-```
- [Nguồn log]          [Thu thập]       [Vận chuyển]     [Chuẩn hoá]         [Lưu trữ]            [Phân tích]
- sshd, nginx,   ──►   collector   ──►  Kafka       ──►  normalizer   ──►   Elasticsearch  ──►   query-api
- firewall,            (syslog          topic "raw"      parse + ECS        ClickHouse           detector ─► alerts
- Sysmon               UDP/TCP/TLS)                      + GeoIP
- (loggen giả lập)                                       topic "events.normalized"
-```
-
-Hệ thống được chia thành nhiều chương trình nhỏ thay vì gộp làm một, vì mỗi khâu có đặc tính tải khác nhau:
-
-- **Collector** phải nhận log liên tục, không được chặn và không được làm mất log.
-- **Normalizer** tốn CPU vì phải parse chuỗi.
-- **Indexer** bị giới hạn bởi tốc độ ghi của database.
-- **Detector** phải giữ trạng thái, ví dụ đếm số lần sai mật khẩu theo từng IP.
-
-Khi tách riêng, mỗi khâu có thể scale độc lập, và một khâu chậm hoặc sập sẽ không kéo các khâu khác sập theo. Kafka ở giữa đóng vai trò **bộ đệm** để cách ly các khâu với nhau.
-
----
-
-## 3. Từng thành phần: công nghệ và khái niệm
-
-### 3.1. Nguồn log và định dạng (ngày 1: `loggen`)
-
-Log ngoài đời không có một chuẩn chung. Đây là bốn định dạng sẽ gặp:
-
-- **Syslog** là giao thức lâu đời nhất của Unix, có hai phiên bản:
-  - **RFC 3164** (bản cũ): `<34>Nov 25 10:00:00 web01 sshd[123]: ...`. Bản này thiếu năm và múi giờ, nên parser phải tự đoán. Đây là một câu phỏng vấn kinh điển.
-  - **RFC 5424** (bản mới): có timestamp ISO 8601 đầy đủ và có structured data.
-  - Con số `<34>` là **PRI**, bằng `facility × 8 + severity`.
-- **Nginx combined**: định dạng access log của web server, gồm IP, thời gian, request, status, user-agent.
-- **CEF** (Common Event Format) do ArcSight đặt ra và được các thiết bị bảo mật (firewall, IDS) dùng: `CEF:0|Vendor|Product|1.0|100|Blocked|5|src=1.2.3.4 dst=...`
-- **Sysmon**: log của Windows ghi tiến trình được tạo, kết nối mạng... Đây là nguồn chính để phát hiện mã độc trên máy trạm.
-
-`loggen` sinh ra log của cả bốn nguồn, rồi **trộn vào đó các kịch bản tấn công** như brute force SSH, quét web, di chuyển ngang... Chương trình cũng ghi lại "đáp án" (ground truth), để sau này kiểm chứng xem detector có bắt đúng hay không.
-
-### 3.2. Collector (ngày 2, 6)
-
-Collector là cổng nhận log từ các máy gửi về. Collector syslog tự viết nhận qua ba kênh:
-
-- **UDP**: nhanh, nhưng mất gói là mất luôn và không có cơ chế báo lại.
-- **TCP**: đáng tin cậy hơn. Vì TCP là một luồng byte liên tục nên phải giải quyết bài toán **framing**, tức tách các log riêng rẽ ra khỏi luồng đó. Có hai cách: cắt theo ký tự xuống dòng (LF), hoặc dùng **octet-counting** (mỗi log có tiền tố độ dài, ví dụ `57 <34>...`).
-- **TLS**: mã hoá đường truyền. Sang ngày 13 sẽ nâng lên **mTLS**, khi đó server xác thực ngược lại client và xác định tenant dựa vào chứng chỉ của client.
-
-Các khái niệm trọng tâm:
-
-- **Backpressure**: hệ thống làm gì khi phía sau chậm hơn phía trước.
-- **Giới hạn số kết nối** và **deadline**, để chống client treo kết nối mãi.
-- **Graceful shutdown**: khi tắt, phải xử lý nốt các log đang dở chứ không vứt bỏ.
-
-Ở ngày 6 sẽ chạy song song các collector công nghiệp để so sánh với bản tự viết:
-
-- **Filebeat** (của Elastic) đọc file log.
-- **Vector** (viết bằng Rust) rất nhanh và có ngôn ngữ biến đổi riêng là VRL.
-- **Fluent Bit** (viết bằng C) rất nhẹ, phổ biến trên Kubernetes.
-- **OpenTelemetry Collector** là chuẩn mở đang dần thống nhất cả log, metrics và trace.
-
-Khái niệm quan trọng ở đây là **registry/checkpoint**: collector ghi nhớ đã đọc file đến byte thứ bao nhiêu, để khi khởi động lại không đọc lại từ đầu mà cũng không bỏ sót.
-
-### 3.3. Kafka: xương sống vận chuyển (ngày 3, 4)
-
-**Kafka cần thiết vì đâu?** Nếu collector ghi thẳng vào Elasticsearch, thì khi ES chậm hoặc bảo trì, collector buộc phải hoặc chặn lại hoặc vứt log. Kafka là một **log phân tán lưu trên đĩa**, nên nó giữ được dữ liệu trong nhiều ngày. Nhờ đó phía sau có thể chậm, sập hay đọc lại thoải mái.
-
-Các khái niệm chính (rất hay bị hỏi khi phỏng vấn):
-
-| Khái niệm | Giải thích ngắn |
+| Chỉ tiêu | Đề xuất |
 |---|---|
-| **Topic** | Một "kênh" dữ liệu, ví dụ `raw`, `events.normalized`, `alerts` |
-| **Partition** | Topic được chia nhỏ thành nhiều partition để chạy song song. **Thứ tự chỉ được đảm bảo bên trong một partition** |
-| **Key** | Quyết định message vào partition nào. Ví dụ chọn key là IP nguồn thì mọi log của một IP vào cùng partition, nên giữ được thứ tự |
-| **Offset** | Vị trí của message trong partition. Consumer tự ghi nhớ mình đã đọc tới đâu |
-| **Replication, ISR** | Mỗi partition được sao chép sang nhiều broker. ISR là tập các bản sao đang theo kịp leader |
-| **`acks=all` + `min.insync.replicas`** | Quyết định khi nào producer coi là ghi thành công. Đây là sự đánh đổi giữa độ bền và độ trễ |
-| **Consumer group** | Nhiều consumer chia nhau các partition. **Rebalance** xảy ra khi có consumer vào hoặc ra khỏi nhóm |
-| **Idempotent producer** | Gửi lại một message cũng không bị ghi trùng trong Kafka |
-| **KRaft** | Chế độ chạy Kafka không cần ZooKeeper (chuẩn hiện nay) |
+| Tải bản đầu | 50.000 EPS liên tục, đỉnh 100.000 EPS trong 10 phút |
+| Dung lượng | khoảng 500 B mỗi sự kiện, tức khoảng 2,2 TB thô mỗi ngày ở 50.000 EPS |
+| Mất dữ liệu | 0 sự kiện mất sau khi đã Ack, trên kênh có Ack |
+| Trùng | Cho phép trùng khi ghi, bỏ trùng khi đọc |
+| Từ lúc nhận tới tra cứu được | ≤ 30 giây ở p99 |
+| Độ trễ phát hiện | Luật tức thời ≤ 10 giây, luật theo lịch ≤ 2 phút ở p99 |
+| Thời gian lưu | Theo gói của tenant: nóng 7–30 ngày, lạnh tới 180 ngày, lưu trữ dài hạn từ 1 năm |
+| Sẵn sàng | Một node bất kỳ hỏng thì vẫn nhận log và vẫn tra cứu |
 
-**Ba ngữ nghĩa giao nhận (delivery semantics)** là khái niệm xuyên suốt cả khoá học:
+Triển khai được ở hai dạng: cụm SaaS cho SOC trên Kubernetes, và cụm nhỏ tại khách bằng Docker Compose. Không phụ thuộc dịch vụ cloud bắt buộc.
 
-- **At-most-once**: có thể mất log, nhưng không bao giờ trùng.
-- **At-least-once**: không mất log, nhưng có thể trùng. Pipeline log thường chọn mức này, rồi xử lý trùng ở phía lưu trữ.
-- **Exactly-once**: không mất và không trùng. Rất khó đạt được trọn vẹn từ đầu đến cuối.
-
-Thư viện dùng là `franz-go`, một client Kafka viết thuần bằng Go.
-
-**Protobuf** (ngày 4) được dùng làm schema cho message giữa các service. So với JSON, Protobuf gọn hơn, nhanh hơn, có kiểu chặt chẽ, và có quy tắc **tương thích schema**: thêm trường mới không làm hỏng consumer cũ. Công cụ `buf` kiểm tra breaking change.
-
-### 3.4. Normalizer: parse và chuẩn hoá (ngày 5)
-
-Normalizer đọc log thô từ topic `raw`, parse từng định dạng, rồi đưa tất cả về **một schema chung**, cụ thể là **ECS** (Elastic Common Schema):
+## 3. Kiến trúc
 
 ```
-sshd:    "Failed password for root from 1.2.3.4"           ┐
-nginx:   "1.2.3.4 - - [...] GET /admin 403"                 ├─►  source.ip = 1.2.3.4
-CEF:     "src=1.2.3.4 ..."                                  ┘     (cùng một tên trường)
+nguồn log của tenant ─┐  syslog UDP/TCP/TLS · RELP · HTTP · edge collector
+ext_edr (CEF/LEEF) ───┤
+                      ▼
+               Ingest Gateway ── danh tính → tenant ── Tenant & Source Registry
+                      │ ingest.raw (Kafka)
+                      ▼
+                 Normalizer: parse → OCSF → GeoIP, tài sản, IoC
+                      │ events.norm (Kafka)
+          ┌───────────┼──────────────────────┐
+     Event Sink   Correlation Engine     Detection Engine (theo lịch, tức thời)
+          │            │                      │
+      ClickHouse       └────── alert ─────────┴──► Alert & Case Service (PostgreSQL)
+          │                                              │
+     Event Search ───── API Gateway + Identity & Access ─┘
+                                 │
+                            Web Console
 ```
 
-Chuẩn hoá quan trọng vì nhờ nó, một câu truy vấn hay một rule chỉ cần viết **một lần** là áp dụng được cho mọi nguồn log. **OCSF** là một chuẩn tương tự do AWS và Splunk khởi xướng.
-
-Ở bước này log còn được **làm giàu** (enrichment): tra IP trong cơ sở dữ liệu GeoIP (MaxMind) để biết IP đến từ quốc gia nào, thuộc ASN nào.
-
-Các khái niệm học thêm ở bước này:
-
-- **Grok** (parse bằng regex có đặt tên) so với **parser viết tay**: viết tay nhanh hơn nhiều nhưng tốn công hơn.
-- **Fuzz test**: ném dữ liệu rác ngẫu nhiên vào parser để tìm ra trường hợp làm nó panic.
-
-### 3.5. Elasticsearch: tìm kiếm (ngày 8–10, trọng tâm)
-
-ES là một **search engine** xây trên thư viện Lucene, rất mạnh khi cần tìm kiếm văn bản và lọc linh hoạt.
-
-**Cơ chế bên trong:**
-
-- **Inverted index** (chỉ mục đảo) ánh xạ từ "từ → danh sách document chứa từ đó", giống mục lục ở cuối sách. Nhờ vậy tìm kiếm full-text rất nhanh.
-- **Doc values** là dữ liệu lưu theo cột, dùng cho sort và aggregation.
-- **`text` và `keyword`**: trường `text` được tách thành từng từ để tìm kiếm; trường `keyword` được giữ nguyên để lọc chính xác và group by. Chọn sai kiểu là một lỗi kinh điển.
-- **Shard/replica**: một index được chia thành nhiều shard nằm rải trên các node, và mỗi shard có bản sao.
-- **Segment, refresh, flush, translog, merge**: đây là vòng đời của dữ liệu khi ghi vào ES. Nắm được nó thì giải thích được vì sao ES gần thời gian thực (near real-time, khoảng 1 giây) chứ không phải tức thì.
-- **Mapping explosion**: số lượng trường tăng vô hạn sẽ làm sập cluster. Rất hay gặp khi đẩy JSON tuỳ ý vào ES.
-
-**Ghi dữ liệu:**
-
-- Dùng **Bulk API** để ghi theo lô. Phải xử lý lỗi **từng item**, vì một lô có thể thành công một phần.
-- Khi gặp lỗi **429** (ES quá tải) thì phải **backoff**, tức lùi lại chờ rồi mới thử lại.
-
-**Quản lý vòng đời dữ liệu:**
-
-- Dùng **data stream** kết hợp **ILM** (Index Lifecycle Management).
-- Dữ liệu đi qua các tầng **hot → warm → cold → delete**: log mới nằm trên ổ SSD nhanh, log cũ chuyển sang ổ rẻ hơn, rồi cuối cùng bị xoá.
-
-**Truy vấn:**
-
-- **Query DSL** là ngôn ngữ truy vấn của ES, viết bằng JSON.
-- Cần phân biệt **filter context** (không tính điểm, có cache) với **query context** (có tính điểm liên quan).
-- **Aggregation** dùng để thống kê, ví dụ "top 10 IP bị chặn".
-- **`search_after` + PIT** dùng để phân trang sâu. Không dùng `from/size` cho trang sâu vì rất tốn tài nguyên.
-
-### 3.6. ClickHouse: phân tích (ngày 11–12, trọng tâm)
-
-ClickHouse là một **database phân tích lưu theo cột** (OLAP).
-
-**Vì sao lưu theo cột lại nhanh?** Một câu như "đếm số log theo quốc gia trong 30 ngày" chỉ cần đọc hai cột là `timestamp` và `country`, không phải đọc cả dòng. Dữ liệu cùng một cột lại giống nhau nên nén rất tốt, thường gấp 10–20 lần.
-
-**Các khái niệm chính:**
-
-- **MergeTree**: dữ liệu được ghi thành từng "part", rồi các part được gộp dần ở chế độ nền (khá giống Lucene). Insert từng dòng nhỏ lẻ sẽ sinh ra lỗi **"too many parts"**, vì vậy phải **insert theo lô lớn** hoặc dùng async insert.
-- **`ORDER BY`**: quyết định cách sắp xếp dữ liệu trên đĩa và tạo ra **primary key thưa** (sparse index), mỗi **granule** khoảng 8192 dòng. Chọn sai `ORDER BY` thì truy vấn chậm hàng chục lần.
-- **`PARTITION BY`**: thường chia theo ngày, để xoá dữ liệu cũ nhanh.
-- **TTL**: tự động xoá dữ liệu sau một khoảng thời gian.
-- **Materialized view**: tự tính trước các tổng hợp ngay khi insert.
-- **Skip index** (ví dụ bloom filter), **LowCardinality**, **ReplacingMergeTree** (khử trùng dữ liệu, rất hợp với at-least-once).
-- Khi chạy thành cụm: **Distributed table**, **ReplicatedMergeTree**, **ClickHouse Keeper**.
-
-**So sánh ES với ClickHouse** (câu hỏi phỏng vấn chắc chắn gặp; ngày 12 sẽ tự đo benchmark):
-
-| | Elasticsearch | ClickHouse |
+| Container | Việc | Dữ liệu |
 |---|---|---|
-| Mạnh về | Tìm kiếm full-text, truy vấn linh hoạt, schema mềm | Thống kê và tổng hợp trên khối dữ liệu khổng lồ |
-| Chi phí lưu trữ | Cao (index nhiều thứ) | Thấp (nén theo cột) |
-| Điểm yếu | Tốn RAM và đĩa; scale đắt | Tìm kiếm văn bản kém hơn; schema cứng hơn |
-| Trong SIEM | Điều tra, tìm kiếm | Lưu trữ dài hạn, dashboard, hunting trên dữ liệu lớn |
+| Ingest Gateway | Nhận mọi kênh; xác định tenant và nguồn từ danh tính kết nối; gán định danh; ghi `ingest.raw`; Ack sau khi Kafka xác nhận | Kafka |
+| Kafka Bridge | Đọc topic Kafka có sẵn của khách | Kafka |
+| Normalizer | Chọn parser theo nguồn, parse, map OCSF, làm giàu, ghi `events.norm`; parse lỗi vẫn giữ sự kiện | Kafka |
+| Event Sink | Ghi ClickHouse theo lô, commit offset sau khi ghi; DLQ có toạ độ gốc | ClickHouse |
+| Archiver | Xuất phân vùng cũ ra Parquet trên object storage, ghi danh mục | S3, PostgreSQL |
+| Detection Engine | Luật tức thời, luật theo lịch, đối chiếu lùi IoC | ClickHouse, PostgreSQL |
+| Correlation Engine | Tương quan luồng có trạng thái, checkpoint | Kafka, state store |
+| Alert & Case Service | Lưu cảnh báo, bỏ trùng, vụ việc, phân công, SLA | PostgreSQL |
+| Event Search | Tra cứu có giới hạn tài nguyên, việc chạy nền | ClickHouse |
+| Tenant & Source Registry | Tenant, gói, nguồn, chứng chỉ, token, parser gán cho nguồn | PostgreSQL |
+| API Gateway | Định tuyến, hỏi Identity & Access ở mỗi yêu cầu | |
+| Identity & Access | Phiên phía server, vai trò, phạm vi tenant, kiểm toán | PostgreSQL |
+| Integration Service | Email, chat, ticket, TIP, xuất sang hệ khác | PostgreSQL |
+| Web Console | Giao diện analyst và cổng khách hàng | |
 
-Nhiều hệ thống dùng **cả hai**, và đó cũng là lý do dự án có cả `indexer-es` lẫn `indexer-ch` cùng đọc một topic Kafka.
+**Topic:** `ingest.raw`, `events.norm`, `alert`, `ingest.raw.dlq`, `events.norm.dlq`, `source.heartbeat`. Khoá partition của `ingest.raw` và `events.norm` là `tenant_id|source_id`: giữ thứ tự theo nguồn và chia tải đều hơn khoá chỉ có tenant.
 
-### 3.7. Detector: phát hiện tấn công (ngày 15–17)
+Tách thành nhiều container vì mỗi khâu có đặc tính tải khác nhau: Ingest Gateway không được chặn, Normalizer tốn CPU, Event Sink bị giới hạn bởi tốc độ ghi, Detection Engine giữ trạng thái. Kafka ở giữa là bộ đệm để một khâu chậm hay sập không kéo khâu khác theo.
 
-**Rule dạng ngưỡng theo cửa sổ thời gian**, ví dụ: "hơn 20 lần đăng nhập SSH thất bại từ cùng một IP trong 1 phút".
+## 4. Các luồng chính
 
-Các khái niệm của **xử lý luồng (stream processing)**:
+### 4.1 Nhận log
 
-- **Các loại cửa sổ**: tumbling (cố định, không chồng nhau), sliding (trượt, chồng nhau), session (theo phiên hoạt động).
-- **Event time và processing time**: thời điểm sự kiện thực sự xảy ra khác với thời điểm hệ thống nhận được nó. Log có thể đến trễ vài phút.
-- **Watermark**: cách hệ thống quyết định "đã đủ dữ liệu để đóng cửa sổ".
+1. Nguồn mở kết nối. TLS, RELP, HTTP xác thực bằng chứng chỉ client hoặc token ingest; UDP và TCP thường chỉ nhận từ dải IP đã đăng ký cho nguồn.
+2. Ingest Gateway tra Registry (có cache): danh tính → `tenant_id`, `source_id`, parser mặc định, hạn mức. Không ra tenant thì từ chối và đếm.
+3. Tách bản ghi: LF hoặc octet-counting cho TCP/TLS (RFC 6587, RFC 5425), khung RELP, NDJSON cho HTTP. Giới hạn kích thước bản ghi.
+4. Gán `received_at`, `ingest_attempt_id`, `event_id`; gói bản ghi gốc nguyên vẹn vào envelope.
+5. Ghi `ingest.raw` với `acks=all` và idempotent producer.
+6. RELP và HTTP: Ack sau khi Kafka xác nhận. Syslog TCP/TLS không có Ack ứng dụng, chỉ có backpressure TCP.
 
-**Sigma** là định dạng rule phát hiện viết bằng YAML, độc lập với nền tảng. Dự án sẽ viết bộ biên dịch Sigma sang truy vấn ES/ClickHouse.
+**Quy tắc:**
 
-**MITRE ATT&CK** là bộ từ điển các kỹ thuật tấn công (ví dụ T1110 là Brute Force). Rule thường được gắn mã ATT&CK tương ứng.
+- Ack chỉ sau khi bus đã ghi.
+- **Không đọc tenant từ nội dung log.** Giá trị tenant trong STRUCTURED-DATA (nếu có) chỉ để đối chiếu và cảnh báo khi lệch.
+- Backpressure: khi bộ đệm producer đầy, ngừng đọc socket TCP, trả HTTP 429 kèm `Retry-After`, bỏ gói UDP có đếm theo tenant. Hạn mức và hàng đợi tách theo tenant để tenant này không chặn tenant khác.
+- Hạn mức theo tenant: EPS, byte mỗi giây, số kết nối.
+- **Giới hạn công bố:** UDP và syslog TLS không có Ack ứng dụng, nên gateway chết giữa chừng có thể mất phần đang trên đường. Nguồn cần chắc chắn thì dùng RELP, HTTP hoặc edge collector có đệm đĩa.
 
-**Tương quan (correlation)** là phát hiện chuỗi nhiều bước, ví dụ "brute force thành công, sau đó tạo tiến trình lạ, sau đó kết nối ra ngoài".
+### 4.2 Chuẩn hoá và làm giàu
 
-**Threat Intelligence:**
+1. Normalizer đọc `ingest.raw` theo consumer group.
+2. Chọn parser theo `source_id`, hoặc nhận dạng tự động (`CEF:`, `LEEF:`, `<PRI>1 `, JSON). Parser có phiên bản.
+3. Parse và map sang lớp OCSF; giữ bản gốc ở `raw_data`, trường không map được ở `unmapped`.
+4. Làm giàu: GeoIP, tài sản của tenant, nhãn IoC.
+5. Ghi `events.norm`, rồi commit offset `ingest.raw`.
 
-- **IOC** (Indicator of Compromise) là danh sách IP, domain hay hash đã biết là độc hại. Chúng được lấy từ các feed theo chuẩn **STIX/TAXII** hoặc từ **MISP**.
-- Để kiểm tra nhanh xem một IP có nằm trong danh sách hàng triệu IOC hay không, dùng **bloom filter**. Đây là cấu trúc dữ liệu xác suất: có thể báo nhầm là "có", nhưng không bao giờ báo nhầm là "không".
+Parse lỗi không phải lý do bỏ sự kiện: ghi lớp Base Event (`class_uid` 0) kèm `parse_error`, vẫn tra cứu được. DLQ chỉ dành cho bản ghi không giải mã được envelope, và ghi topic, partition, offset gốc.
 
-### 3.8. Quan sát hệ thống (observability, ngày 13, 18–20)
+Ba mốc thời gian trên mỗi sự kiện: `time` (lúc sự kiện xảy ra), `received_at` (lúc Ingest Gateway nhận), `ingest_time` (lúc ghi vào kho). RFC 3164 không có năm và múi giờ: lấy múi giờ theo cấu hình nguồn, không đoán.
 
-Ba trụ cột của observability:
+### 4.3 Ghi kho
 
-- **Metrics** với **Prometheus + Grafana**: đo EPS, **consumer lag** (consumer đang bị Kafka bỏ xa bao nhiêu message), tỉ lệ lỗi.
-- **Tracing** với **OpenTelemetry + Jaeger**: theo dõi một log đi qua từng service mất bao lâu. Trace context được truyền đi qua header của message Kafka.
-- **Log** của chính hệ thống, ghi bằng `log/slog`.
+Event Sink đọc `events.norm`, gom lô theo kích thước hoặc thời gian, INSERT một lô vào `events_raw` (materialized view chuyển sang `events`), rồi mới commit offset. Phải có test cho trường hợp một lô bị ClickHouse từ chối: offset không được vượt qua bản ghi chưa ghi.
 
-Các bài kiểm tra hiệu năng và độ bền:
+### 4.4 Phát hiện
 
-- **pprof** để tìm điểm nóng về CPU và bộ nhớ.
-- Tối ưu bằng `sync.Pool` và tinh chỉnh GC (`GOGC`, `GOMEMLIMIT`).
-- **Chaos test**: kill broker hoặc node database giữa lúc đang chịu tải, sau đó **kiểm toán số lượng** để chứng minh không mất log nào.
-
-**Đa tenant (multi-tenant)**: một SIEM phục vụ nhiều khách hàng thì phải cô lập dữ liệu giữa họ (tách theo index hoặc theo bảng) và đặt quota cho từng khách.
-
-### 3.9. Triển khai (tuần 4)
-
-- **Docker**: build nhiều tầng (multi-stage), dùng image distroless. Go biên dịch ra một file nhị phân tĩnh nên image chỉ còn khoảng 10–20MB.
-- **CI** với GitHub Actions, kết hợp `golangci-lint` và `testcontainers-go` (dựng Kafka/ES/ClickHouse thật ngay trong test).
-- **Kubernetes**: Deployment, StatefulSet, probe, HPA.
-- **Operator** (Strimzi, ECK, Altinity) để chạy các hệ có trạng thái trên Kubernetes.
-
----
-
-## 4. Go: sẽ học những gì, so với TypeScript
-
-Chi tiết hơn ở [go-cho-dev-ts.md](go-cho-dev-ts.md).
-
-| Go | Tương đương TS/Nest | Dùng ở đâu trong dự án |
+| Kiểu luật | Cách chạy | Dùng cho |
 |---|---|---|
-| `struct` + method | `class` (nhưng không có kế thừa) | Mọi nơi |
-| `interface` ngầm định | `interface`, nhưng không cần `implements` | `Source`, `Encoder`, `Parser`... |
-| `error` là giá trị trả về | `throw/try-catch` | Mọi nơi: `if err != nil` |
-| **goroutine** | `async` function, nhưng chạy song song thật trên nhiều lõi CPU | Mỗi kết nối TCP một goroutine |
-| **channel** | Gần giống một async queue hoặc RxJS Subject | Truyền log giữa các khâu, tạo backpressure |
-| `select` | `Promise.race` | Chờ dữ liệu hoặc chờ tín hiệu tắt |
-| `context.Context` | `AbortController` + request scope | Huỷ, timeout, graceful shutdown |
-| `slice`, `map` | `Array`, `Map` | |
-| Test table-driven, `-race` | Jest `test.each` | Bắt lỗi data race, thứ mà JS đơn luồng không có |
+| Tức thời | Materialized view lọc lúc ghi → bảng `signals`; engine đọc mỗi 1–2 giây | Một sự kiện khớp là đủ |
+| Theo lịch | Mỗi vài giây nhận lô luật đến hạn (`SELECT … FOR UPDATE SKIP LOCKED`), chạy SQL trên phần mới theo `ingest_time` | Ngưỡng, đếm, chuỗi trong cửa sổ (brute force, quét cổng) |
+| Tương quan luồng | Correlation Engine giữ trạng thái theo khoá thực thể, watermark theo thời gian sự kiện, checkpoint | Chuỗi nhiều bước cần độ trễ thấp |
 
-**Vì sao người ta dùng Go cho pipeline log?** Go có concurrency rẻ (hàng trăm nghìn goroutine), biên dịch ra một file nhị phân duy nhất, độ trễ do GC thấp, và có hệ sinh thái hạ tầng rất mạnh: Kubernetes, Prometheus, Beats, OTel Collector đều viết bằng Go.
+Làm luật theo lịch trước vì nó chạy lại được và không mất trạng thái khi khởi động lại. Mốc `ingest_time` đã xử lý của từng luật và tenant lưu ở PostgreSQL; khoảng không chạy được thì chạy bù.
 
----
+- Vòng đời luật: Nháp → Chạy thử (ghi kết quả, không cảnh báo) → Bật. Mọi phiên bản luật được lưu.
+- Luật bật theo tenant, có ngoại lệ theo tenant (máy quản trị, máy quét lỗ hổng).
+- Sigma là định dạng nhập luật, biên dịch sang SQL ClickHouse theo bảng mapping trường Sigma → OCSF. Luật không biên dịch được thì báo rõ lý do, không lặng lẽ bỏ điều kiện.
+- **Đo chất lượng:** `loggen` sinh ground truth cho từng kịch bản tấn công. Mỗi luật có kịch bản dương tính và âm tính; CI đo tỉ lệ bắt được và báo sai, chặn merge khi giảm.
 
-## 5. Theo chân một dòng log qua cả hệ thống
+### 4.5 Cảnh báo và vụ việc
 
-Lấy ví dụ một dòng log báo đăng nhập SSH sai mật khẩu:
+1. Engine ghi cảnh báo với `alert_id = hash(tenant_id, rule_id, rule_version, entity_key, window_start)`.
+2. Alert & Case Service upsert theo `alert_id` (bỏ trùng), gộp vào vụ việc đang mở theo luật gộp (cùng tenant, cùng thực thể, trong N giờ).
+3. Integration Service thông báo theo mức độ và lịch trực của tenant.
+4. Analyst nhận vụ việc, đổi trạng thái, ghi chú, đính kèm truy vấn bằng chứng, đóng với kết luận.
 
-1. `loggen` sinh ra dòng `<38>Nov 25 10:00:01 web01 sshd[812]: Failed password for root from 45.9.1.2 port 51234 ssh2` và gửi qua TCP.
-2. `collector` tách đúng dòng này ra khỏi luồng TCP, gắn thêm thời điểm nhận và IP của máy gửi, rồi produce vào topic `raw` với key là `web01`.
-3. Kafka ghi dòng log xuống đĩa và sao chép sang 3 broker. Lúc này log đã an toàn dù phía sau có sập.
-4. `normalizer` consume dòng log, parse thành ECS (`source.ip=45.9.1.2`, `event.outcome=failure`, `user.name=root`), làm giàu thêm `source.geo.country=NL`, rồi produce sang `events.normalized` dưới dạng Protobuf.
-5. `indexer-es` gom 5000 event thành một bulk request rồi ghi vào ES để phục vụ tìm kiếm. `indexer-ch` gom 100k event rồi insert một lần vào ClickHouse để lưu dài hạn và thống kê.
-6. `detector` đếm số lần thất bại theo `source.ip`. Khi vượt 20 lần trong 1 phút, nó produce một alert "SSH Brute Force (T1110)" vào topic `alerts`.
-7. Nhà phân tích SOC dùng `query-api` để hỏi: "45.9.1.2 còn làm gì khác không?"
-8. Prometheus thấy EPS tăng vọt, còn Jaeger cho biết log này mất 230ms để đi từ collector đến ES.
+Trạng thái vụ việc: Mới, Đang xử lý, Chờ khách, Đã xử lý, Cảnh báo sai; có hạn SLA. Mọi thay đổi trạng thái là một dòng kiểm toán.
 
----
+### 4.6 Tra cứu
 
-## 6. Các chủ đề xuyên suốt
+Event Search dùng tài khoản ClickHouse chỉ đọc, có row policy theo tenant, và luôn thêm điều kiện thời gian và tenant vào truy vấn sinh ra. Mỗi truy vấn có giới hạn thời gian chạy, số dòng đọc, bộ nhớ; có hạn mức theo người dùng và tenant. Truy vấn dài chạy nền, kết quả giữ 24 giờ. Mọi lần tra cứu ghi kiểm toán: ai, tenant nào, câu truy vấn, số dòng trả về.
 
-Nếu chỉ nhớ một điều, hãy nhớ rằng cả khoá học xoay quanh mấy câu hỏi sau, lặp lại ở mọi khâu:
+## 5. Mô hình đa tenant
 
-- **Mất hay trùng?** Đó là bài toán delivery semantics và idempotency.
-- **Phía sau chậm thì sao?** Đó là backpressure, buffer và retry/backoff.
-- **Ghi từng cái hay ghi theo lô?** Đó là đánh đổi giữa batching và độ trễ (ở Kafka `linger`, ở ES bulk, ở ClickHouse insert lô).
-- **Thứ tự có được giữ không?** Đó là chuyện partition và key.
-- **Scale ra sao?** Đó là partition, shard và consumer group.
-- **Biết hệ thống đang khoẻ hay ốm bằng cách nào?** Đó là metrics, lag và trace.
+| Lớp | Cách cách ly |
+|---|---|
+| Danh tính | `tenant_id` lấy từ chứng chỉ, token hoặc tài khoản người dùng; không từ payload |
+| Bus | Dùng chung topic, khoá có `tenant_id`; hạn mức producer theo tenant ở Ingest Gateway |
+| Kho | Bảng dùng chung, `tenant_id` đứng đầu `ORDER BY`; row policy ClickHouse; không `PARTITION BY` tenant vì sinh quá nhiều part |
+| Thời gian lưu | `expires_at` tính lúc ghi theo gói của tenant, TTL theo cột này |
+| Tính toán | Hạn mức truy vấn theo tenant; hàng đợi luật theo lịch chia công bằng giữa tenant |
+| Dữ liệu điều khiển | Mọi bảng PostgreSQL có `tenant_id`; truy vấn qua lớp truy cập bắt buộc tham số tenant |
+| Khách rất lớn | Shard hoặc cụm riêng, cùng lược đồ ("pool" mặc định, "silo" khi cần) |
 
-Bước tiếp theo: [days/day-01.md](days/day-01.md).
+Bộ test cách ly tenant chạy trong CI, thử đọc chéo qua API, Event Search, luật và xuất dữ liệu; mọi ca phải trả rỗng hoặc bị từ chối (fitness check F-03).
+
+## 6. Lược đồ và lưu trữ
+
+**OCSF:** lưu `ocsf_version` trên mỗi sự kiện. Lớp cần trước: Authentication (3002), Network Activity (4001), HTTP Activity (4002), Process Activity (1007), DNS Activity (4003), Detection Finding (2004). Trường riêng đặt dưới `siem.*` (`tenant_id`, `source_id`, `parser`, `parser_version`). ECS chỉ là một mapping khi xuất sang hệ dùng ECS.
+
+**Định danh và bỏ trùng:**
+
+| Kênh | `event_id` |
+|---|---|
+| Edge collector, HTTP có số thứ tự | SHA-256 của `tenant_id`, `source_id`, `queue_epoch`, `seq` |
+| HTTP không có số thứ tự | Khoá idempotency của lô do client gửi + vị trí trong lô |
+| Syslog trực tiếp | Gán tại Ingest Gateway từ `tenant_id`, `source_id`, `connection_id`, vị trí trong kết nối. Chỉ chống trùng do retry phía sau gateway |
+| ext_edr | Giữ nguyên định danh gốc trong `siem.origin_id` |
+
+Khi đọc, bỏ trùng logic bằng cách lấy bản sớm nhất theo `ingest_time` và `ingest_attempt_id`.
+
+**Tầng lưu trữ:**
+
+| Tầng | Nơi | Thời gian |
+|---|---|---|
+| Nóng | ClickHouse, SSD | Theo gói, 7–30 ngày |
+| Lạnh | ClickHouse, HDD hoặc S3 | Tới 180 ngày |
+| Lưu trữ dài hạn | Parquet trên object storage, có danh mục | Từ 1 năm |
+| Cảnh báo, vụ việc, kiểm toán | PostgreSQL | Từ 365 ngày |
+
+Tỉ lệ nén và dung lượng phải đo lại trên dữ liệu `loggen` ở quy mô lớn (Phase 3).
+
+## 7. An toàn của chính SIEM
+
+- **Vai trò:** Quản trị nền tảng, Trưởng ca SOC, Analyst, Người viết luật, Quản trị khách, Người xem của khách; mỗi vai trò gắn với một tập tenant.
+- **Đăng nhập:** phiên phía server, MFA; SSO OIDC/SAML ở phase sau. Token API theo tenant, có phạm vi, có hạn, xoay vòng.
+- **Kiểm toán:** đăng nhập, đổi quyền, đổi luật, tra cứu, xuất dữ liệu; bảng chỉ thêm, chuỗi băm theo ngày để phát hiện sửa.
+- **Mã hoá và cấu hình:** mTLS giữa mọi dịch vụ, mã hoá đĩa, khoá CA tách khỏi máy chạy dịch vụ; không tài khoản mặc định, bí mật ngoài image, quyền DB tách theo dịch vụ.
+- **Chuỗi cung ứng:** SCA, SBOM, ký image.
+- **Tự giám sát:** log của chính mini-siem vào một tenant nội bộ `platform`, có luật riêng.
+
+## 8. Theo chân một dòng log
+
+1. `loggen` gửi `<38>Nov 25 10:00:01 web01 sshd[812]: Failed password for root from 45.9.1.2 port 51234 ssh2` qua syslog TLS, bằng chứng chỉ client của nguồn `web01` thuộc tenant `acme`.
+2. Ingest Gateway xác thực chứng chỉ, tra Registry ra `tenant_id=acme`, `source_id=web01`, tách bản ghi theo octet-counting, gán `received_at` và `event_id`, rồi ghi `ingest.raw` với khoá `acme|web01`.
+3. Kafka ghi xuống đĩa và sao chép sang 3 broker. Từ đây log an toàn dù phía sau sập.
+4. Normalizer chọn parser sshd, map sang Authentication (3002): `src_endpoint.ip=45.9.1.2`, `user.name=root`, `status=Failure`; làm giàu quốc gia của IP; ghi `events.norm`.
+5. Event Sink gom lô rồi INSERT vào ClickHouse, sau đó mới commit offset.
+6. Luật theo lịch "5 lần đăng nhập SSH lỗi trong 5 phút" chạy trên phần mới theo `ingest_time` của tenant `acme`, vượt ngưỡng thì ghi cảnh báo với `alert_id` tất định.
+7. Alert & Case Service bỏ trùng, mở vụ việc, thông báo cho ca trực.
+8. Analyst của SOC, chỉ thấy tenant được cấp, tra cứu "45.9.1.2 còn làm gì khác không?" qua Event Search; câu truy vấn được ghi kiểm toán.
+
+Kịch bản này là tiêu chí thoát của Phase 1 (lát cắt mỏng).
+
+## 9. Các câu hỏi xuyên suốt
+
+Mỗi khâu đều phải trả lời được:
+
+- **Mất hay trùng?** Ack sau khi ghi bus, at-least-once, bỏ trùng khi đọc bằng định danh tất định.
+- **Phía sau chậm thì sao?** Backpressure, bộ đệm, retry có backoff, hạn mức theo tenant.
+- **Ghi từng cái hay theo lô?** Đánh đổi giữa batching và độ trễ (Kafka `linger`, INSERT lô ClickHouse).
+- **Thứ tự có được giữ không?** Theo nguồn, nhờ khoá `tenant_id|source_id`.
+- **Tenant này có thấy hay làm nghẽn tenant kia không?** Danh tính kết nối, row policy, hạn mức, test cách ly.
+- **Biết hệ thống khoẻ hay ốm bằng cách nào?** EPS, consumer lag, tỉ lệ parse lỗi, nguồn im lặng, trace.
+
+## 10. Đọc thêm
+
+- Kế hoạch phase, tài liệu bắt buộc, nhịp làm việc: [plan.md](plan.md)
+- Quy ước làm việc trong repo: [CLAUDE.md](../CLAUDE.md)
+- Go cho người viết TypeScript (tư liệu học): [hoc/go-cho-dev-ts.md](hoc/go-cho-dev-ts.md)

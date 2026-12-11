@@ -236,7 +236,7 @@ mini-siem cần vậy vì mỗi khâu pipeline là một service riêng, scale v
 
 `main.go` đóng vai trò của `bootstrap()` + `AppModule`: đọc cấu hình, tạo các thành phần, nối chúng lại, rồi chạy. Go không có DI container, nên việc "inject" là tự gọi `NewXxx(...)` và truyền tham số bằng tay. Nhìn `main()` là thấy toàn bộ đồ thị phụ thuộc, không có phép màu.
 
-Quy ước: giữ `main` mỏng, logic để ở package khác để test được. mini-siem làm đúng như vậy ngay từ ngày 1: [`cmd/loggen/main.go`](../cmd/loggen/main.go) chỉ đọc cờ dòng lệnh, nối các thành phần và xử lý tắt chương trình; còn nguồn log, kịch bản, bộ mã hoá và toàn bộ test nằm trong [`internal/loggen/`](../internal/loggen/).
+Quy ước: giữ `main` mỏng, logic để ở package khác để test được. mini-siem làm đúng như vậy ngay từ ngày 1: [`cmd/loggen/main.go`](../../cmd/loggen/main.go) chỉ đọc cờ dòng lệnh, nối các thành phần và xử lý tắt chương trình; còn nguồn log, kịch bản, bộ mã hoá và toàn bộ test nằm trong [`internal/loggen/`](../../internal/loggen/).
 
 ### `internal/`: ranh giới do compiler bảo vệ
 
