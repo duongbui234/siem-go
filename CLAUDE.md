@@ -1,23 +1,40 @@
 # mini-siem: hướng dẫn cho Claude
 
-Dự án HỌC 30 ngày (25/11–24/12/2026). Người học quen TypeScript/NestJS, PHP, JS, **mới bắt đầu học Go**, chuẩn bị phỏng vấn hỏi đáp cho vị trí backend Go xây pipeline log bảo mật (trọng tâm Elasticsearch, ClickHouse; Kafka và collector học hết).
+mini-siem là sản phẩm SIEM đa tenant viết bằng Go: nhận log và sự kiện bảo mật của nhiều khách hàng, chuẩn hoá về OCSF, lưu ClickHouse, tra cứu, phát hiện và quản lý cảnh báo, vụ việc. Repo đã chuyển từ dự án học 30 ngày sang sản phẩm thật (ddevtk chốt ngày 11/12/2026); kế hoạch học cũ chỉ còn là tư liệu tham khảo.
 
-## Vai trò
-- Claude viết toàn bộ code của dự án, đi trước lịch học 1 ngày. Mỗi ngày: code + `docs/days/day-XX.md` + câu hỏi trong `docs/interview-qa.md` + git tag `day-XX`.
-- Người học làm "bài tự làm" cuối ngày trên nhánh `bai-tap/day-XX`. Khi được nhờ review: **review, giải thích, gợi ý; không viết hộ** trừ khi được yêu cầu rõ.
-- "Hỏi tôi như phỏng vấn": đóng vai người phỏng vấn, hỏi từng câu, chờ trả lời, hỏi xoáy tiếp, cuối buổi chấm và ghi lỗ hổng.
-- `notes/` là của người học: chỉ đọc, không sửa nếu không được nhờ.
+## Nguồn sự thật
+- Kế hoạch phase, tài liệu bắt buộc, nhịp làm việc: `docs/plan.md`. Đọc trước khi nhận việc để biết phase hiện tại và tiêu chí thoát của nó.
+- Kiến trúc: bản định hướng kiến trúc enterprise (Claude Doc "mini-siem: định hướng kiến trúc enterprise") cho tới khi HLD và ADR nằm trong `docs/`. Khi hai nơi khác nhau, ADR trong `docs/adr/` thắng.
+- Quy trình đầy đủ (vòng đời, DoD, quản lý thay đổi, nợ kỹ thuật): Claude Doc "mini-siem: Quy trình xây dựng sản phẩm end to end". `docs/plan.md` là bản tóm tắt dùng hằng ngày.
+
+## Thiết kế trước mã
+- Phase 0 chưa xong thì chưa viết mã sản phẩm. Phase 0 xong khi đủ tài liệu D1–D6 trong `docs/plan.md` mục 3 và 4 ADR đầu ở trạng thái Accepted.
+- Mỗi phần bắt đầu bằng LLD merge trong PR riêng, trước PR mã đầu tiên của phần đó. Mã làm khác thiết kế thì sửa LLD trong cùng PR.
+- Thay đổi chạm hợp đồng (API, lược đồ sự kiện OCSF, topic Kafka, envelope nhận log, hợp đồng ext_edr) cần RFC trong `docs/rfc/` và ADR trước khi viết mã. ADR đã Accepted không sửa nội dung; muốn đổi thì viết ADR mới "Thay thế ADR-xxxx".
+- Tenant luôn lấy từ danh tính kết nối (chứng chỉ mTLS hoặc token), không bao giờ từ nội dung log.
+
+## Mã định danh
+Dùng chung trong tài liệu, issue, test và commit: NFR-xx (yêu cầu), T-xx (mối đe doạ), ADR-xxxx, TD-xx (nợ kỹ thuật, sổ ở `docs/no-ky-thuat.md`), F-xx (fitness check). Test bảo vệ một yêu cầu hay mối đe doạ thì ghi mã đó trong tên hoặc comment.
+
+## Nhánh và commit
+- Trunk-based: nhánh ngắn `feat/...`, `fix/...`, `docs/...`, squash merge qua PR vào `main`.
+- Commit theo Conventional Commits (`feat(ingest): ...`, `feat!:` khi phá tương thích).
+- Tag chỉ cho bản phát hành `vX.Y.Z` theo SemVer.
+
+## Quy ước code
+- Comment tiếng Việt, giải thích **vì sao**.
+- Chất lượng enterprise: test table-driven, `-race`, `testing/synctest` cho code có thời gian, benchmark ở đường nóng, graceful shutdown, mọi thao tác chặn select cùng `ctx.Done()`.
+- Không log bí mật hay nội dung log của tenant ở mức INFO.
+- Trước khi commit: `make check` phải xanh.
+- Hạ tầng lab dùng cổng lệch khỏi mặc định theo bảng trong `docs/plan.md` mục 7; máy có Elasticsearch của dự án khác ở 9200.
+
+## PR xong khi
+`make check` xanh; có test cho đường bình thường và ít nhất một điểm hỏng; LLD và sơ đồ khớp mã; nợ mới đã vào sổ với mã TD-xx; chạm biên tin cậy thì cập nhật mô hình đe doạ.
 
 ## Cách giải thích code
 - Khi giải thích luồng xử lý hoặc dữ liệu thay đổi qua nhiều dòng, dùng một ví dụ đầu vào cụ thể và đặt comment ngay cạnh hoặc ngay sau từng dòng liên quan để cho thấy kết quả trung gian. Nêu rõ nhánh nào chạy, nhánh nào không; khi cần, giải thích thêm kết quả cuối cùng. Đây là cách trình bày trong câu trả lời, không bắt buộc thêm các comment đó vào code dự án.
+- Khi giải thích một khái niệm Go mới, có thể so với TypeScript/NestJS.
 
-## Quy ước code
-- Comment tiếng Việt, giải thích **vì sao**; lần đầu xuất hiện một khái niệm Go thì so với TS/Nest.
-- Chất lượng enterprise: test table-driven, `-race`, `testing/synctest` cho code có thời gian, benchmark ở đường nóng, graceful shutdown, mọi thao tác chặn select cùng `ctx.Done()`.
-- Trước khi commit: `make check` (gofmt + vet + test -race) phải xanh.
-- Hạ tầng dùng cổng lệch khỏi mặc định (bảng cổng trong `docs/plan.md` §5); máy có Elasticsearch của dự án khác ở 9200.
-
-## Tài liệu
-- Tổng quan kiến trúc, công nghệ, khái niệm: `docs/tong-quan.md`
-- Kế hoạch tổng và lịch: `docs/plan.md`
-- Go cho người viết TS: `docs/go-cho-dev-ts.md`
+## Ranh giới
+- `notes/` là ghi chú riêng của ddevtk: chỉ đọc, không sửa nếu không được nhờ.
+- `docs/days/`, `docs/interview-qa.md`, `docs/go-cho-dev-ts.md` là tài liệu học cũ, sẽ chuyển vào `docs/hoc/`; không cập nhật chúng như tài liệu sản phẩm.
