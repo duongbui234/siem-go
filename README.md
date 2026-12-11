@@ -2,7 +2,7 @@
 
 SIEM đa tenant viết bằng Go: nhận log và sự kiện bảo mật của nhiều khách hàng (tenant), chuẩn hoá về OCSF, lưu trữ, tra cứu, phát hiện tấn công và quản lý cảnh báo, vụ việc. Nhận thêm cảnh báo từ ext_edr.
 
-Sản phẩm đang ở **Phase 0 (Nền)**: chốt yêu cầu, kiến trúc và quyết định nền trước khi viết mã sản phẩm. Kế hoạch phase, tài liệu bắt buộc và cách làm việc ở [`docs/plan.md`](docs/plan.md).
+Sản phẩm đang ở **Phase 0 (Nền)**: chốt yêu cầu, kiến trúc và quyết định nền trước khi viết mã sản phẩm. Kế hoạch phase, tài liệu bắt buộc và cách làm việc ở [`docs/plan.md`](docs/plan.md); việc cụ thể từng phase ở [`docs/07-ke-hoach-trien-khai.md`](docs/07-ke-hoach-trien-khai.md).
 
 ## Nguyên tắc nền
 
@@ -33,7 +33,7 @@ ext_edr (CEF/LEEF) ───┤
                                          Web Console
 ```
 
-Sơ đồ C4 đầy đủ sẽ nằm ở `docs/kien-truc/workspace.dsl` (Phase 0).
+Kiến trúc backend chi tiết (container, luồng có nhánh lỗi, topic Kafka, lược đồ ClickHouse và PostgreSQL, giao diện, HA, bảo mật) ở [`docs/03-kien-truc-backend.md`](docs/03-kien-truc-backend.md); thiết kế chi tiết từng thành phần ở [`docs/06-thiet-ke-chi-tiet/`](docs/06-thiet-ke-chi-tiet/README.md). Sơ đồ C4 dạng mã sẽ nằm ở `docs/kien-truc/workspace.dsl` (Phase 0).
 
 ## Lộ trình
 
@@ -46,7 +46,7 @@ Sơ đồ C4 đầy đủ sẽ nằm ở `docs/kien-truc/workspace.dsl` (Phase 0
 | 4 | Truy cập và tra cứu | v0.4.0 |
 | 5 | Phát hiện | v0.5.0 |
 | 6 | Cảnh báo, vụ việc, hợp đồng ext_edr | v0.6.0 |
-| 7 | Vận hành và beta | v1.0.0-beta |
+| 7 | Vận hành và beta | v1.0.0-beta.N |
 | 8 | GA | v1.0.0 |
 
 ## Hiện có

@@ -17,7 +17,7 @@ Bốn quyết định nền, sẽ thành ADR-0001 đến 0004 ở Phase 0:
 | 0003 | Tenant lấy từ danh tính kết nối (chứng chỉ mTLS hoặc token), không từ nội dung log |
 | 0004 | Kafka (client `franz-go`) thay Redpanda; PostgreSQL làm kho điều khiển |
 
-Kiến trúc chi tiết nằm trong bản định hướng kiến trúc enterprise (Claude Doc "mini-siem: định hướng kiến trúc enterprise") cho tới khi HLD và ADR được đưa vào `docs/`.
+Kiến trúc backend chi tiết (HLD) ở [`03-kien-truc-backend.md`](03-kien-truc-backend.md), thiết kế chi tiết từng thành phần (LLD) ở [`06-thiet-ke-chi-tiet/`](06-thiet-ke-chi-tiet/README.md), việc cụ thể theo phase ở [`07-ke-hoach-trien-khai.md`](07-ke-hoach-trien-khai.md). Bản định hướng kiến trúc enterprise (Claude Doc "mini-siem: định hướng kiến trúc enterprise") là nguồn của các quyết định còn mở ĐH#1..12.
 
 ## 2. Vòng đời
 
@@ -38,21 +38,24 @@ Mỗi sơ đồ là mã trong repo (Structurizr DSL cho C4 và triển khai, Mer
 | D1 | Tầm nhìn và PRD | Phase 0 | `docs/01-tam-nhin-prd.md` |
 | D2 | Yêu cầu phi chức năng (NFR-xx có số và cách đo) | Phase 0 | `docs/02-yeu-cau-phi-chuc-nang.md` |
 | D3 | C4 mức 1 và 2 | Phase 0 | `docs/kien-truc/workspace.dsl` |
+| HLD | Kiến trúc backend: container, luồng, topic, giao diện, HA, quan sát, bảo mật | Phase 0 (đã có bản nháp 0.1) | [`docs/03-kien-truc-backend.md`](03-kien-truc-backend.md) |
 | D4 | Mô hình tenant, ma trận đọc chéo | Phase 0 | `docs/04-mo-hinh-tenant.md` |
 | D5 | Mô hình mối đe doạ STRIDE (T-xx) | Phase 0, cập nhật mỗi LLD | `docs/05-mo-hinh-de-doa.md` |
 | D6 | ADR-0001 đến 0004 (mẫu MADR) | Phase 0 | `docs/adr/` |
-| D7 | Lược đồ dữ liệu (envelope Kafka, OCSF, DDL) | Phase 1 bản tối thiểu, đủ ở Phase 3 | `docs/06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md` |
+| D7 | Lược đồ dữ liệu (envelope Kafka, OCSF, DDL) | Phase 1 bản tối thiểu, đủ ở Phase 3 | [`docs/06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md`](06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md) (bản nháp 0.1) |
 | D8 | Sequence có nhánh lỗi | Cùng LLD của luồng | trong từng LLD |
 | D9 | C4 mức 3 cho Ingest Gateway, Normalizer, Detection Engine | Khi viết LLD của container đó | `docs/kien-truc/workspace.dsl` |
 | D10 | Sơ đồ triển khai | Phase 1 (lab), Phase 7 (K8s) | `docs/kien-truc/workspace.dsl` |
-| D11 | Hợp đồng với ext_edr | Phase 1 bản 0.1, bản 1.0 ở Phase 6 | `docs/06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md` |
+| D11 | Hợp đồng với ext_edr | Phase 1 bản 0.1, bản 1.0 ở Phase 6 | [`docs/06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md`](06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md) (bản 0.1) |
+| LLD | Thiết kế chi tiết từng thành phần (06-3 đến 06-8) | Đầu phase dùng nó | [`docs/06-thiet-ke-chi-tiet/`](06-thiet-ke-chi-tiet/README.md) (bản nháp 0.1) |
+| KH | Kế hoạch triển khai: việc đánh số, nghiệm thu, sổ nợ dự kiến | Phase 0, ước lại sau Phase 1 | [`docs/07-ke-hoach-trien-khai.md`](07-ke-hoach-trien-khai.md) |
 | D12 | Runbook vận hành | Từ Phase 4, đủ ở Phase 7 | `docs/runbooks/` |
 
 Mã định danh dùng chung: NFR-xx, T-xx, ADR-xxxx, TD-xx, F-xx. Mỗi tài liệu có dòng **Thay đổi dd/mm/yyyy** và bảng "Việc còn mở" đánh số cố định.
 
 ## 4. Kế hoạch phase
 
-Con số trong cột tiêu chí là đề xuất ban đầu; Phase 0 chốt chúng trong NFR, sau đó tiêu chí chỉ trích mã NFR-xx.
+Con số trong cột tiêu chí là đề xuất ban đầu; Phase 0 chốt chúng trong NFR, sau đó tiêu chí chỉ trích mã NFR-xx. Việc cụ thể của từng phase (mã 1.1, 1.2…, phụ thuộc, nghiệm thu, test) ở [`07-ke-hoach-trien-khai.md`](07-ke-hoach-trien-khai.md).
 
 | Phase | Mục tiêu | Bàn giao chính | Tiêu chí thoát | Phiên bản |
 |---|---|---|---|---|
@@ -100,6 +103,8 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 | PostgreSQL | 5433 | |
 | Prometheus / Grafana | 9091 / 3001 | |
 | Jaeger UI | 16687 | |
+| Ingest RELP | 2514 | đề xuất trong LLD 06-4 |
+| Ingest HTTPS (NDJSON, ext_edr) | 8443 | đề xuất trong LLD 06-4 |
 
 ## 8. Thư viện chính
 
@@ -126,4 +131,5 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [ ] Thêm GitHub Actions chạy `make check`, golangci-lint, govulncheck, lint Markdown
 - [ ] Dựng Compose lab Kafka, ClickHouse, PostgreSQL theo bảng cổng ở mục 7
 - [ ] Mở sổ nợ với TD-01, TD-02 và milestone cho Phase 0 đến 8
-- [ ] Viết LLD lát cắt mỏng và bản 0.1 lược đồ sự kiện để vào Phase 1
+- [x] Viết HLD, các LLD bản nháp 0.1 (gồm lược đồ sự kiện, hợp đồng ext_edr 0.1) và kế hoạch triển khai chi tiết (11/12/2026)
+- [ ] Duyệt HLD và các LLD của Phase 1 (việc 0.5 trong kế hoạch triển khai)

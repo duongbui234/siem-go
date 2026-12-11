@@ -1,0 +1,360 @@
+# 06-6. Phát hiện: Detection Engine, Sigma, IoC
+
+**HLD cha:** [03 mục 8.4, 8.10](../03-kien-truc-backend.md#84-phát-hiện-lld-06-6)
+
+**Trạng thái:** Bản nháp. Mục 3 (lập lịch, checkpoint) và mục 4 (cảnh báo, nén) cần duyệt trước Phase 1 với một luật SQL viết tay; phần còn lại trước Phase 5.
+
+**Thay đổi 11/12/2026:** bản đầu. DDL `detection` đã chạy thử trên PostgreSQL 16; SQL ClickHouse chưa chạy trên máy chủ thật.
+
+---
+
+## 1. Mục tiêu và ranh giới
+
+Detection Engine biến sự kiện trong kho thành cảnh báo trên topic `alert`. Nó:
+
+- quản lý thư viện luật, phiên bản, gán luật cho tenant, ngoại lệ, chế độ (Tắt, Chạy thử, Bật cảnh báo);
+- lập lịch và chạy luật theo lịch theo `ingest_time` với checkpoint và bảng khoảng trống;
+- sinh và quản lý materialized view cho luật tức thời, đọc bảng `signals`;
+- biên dịch Sigma sang SQL ClickHouse;
+- quản lý IoC và đối chiếu lùi.
+
+Không làm: lưu cảnh báo, gộp vụ việc, thông báo (06-7); tương quan luồng có trạng thái (Correlation Engine, sau 1.0).
+
+## 2. Kiểu luật
+
+| Kiểu | Ví dụ | Cách chạy | Độ trễ mục tiêu |
+|---|---|---|---|
+| Ngưỡng theo lịch | 5 lần SSH lỗi từ một IP trong 5 phút | SQL trên phần mới theo `ingest_time`, nhóm theo thực thể | NFR-04: p95 ≤ 2 phút |
+| Chuỗi đơn giản theo lịch | Quét cổng: một IP chạm > 50 cổng đích trong 1 phút | Như trên, `uniqExact(dst_port)` | như trên |
+| Một sự kiện | PowerShell có `-enc` | Tức thời (MV) | NFR-04: p95 ≤ 30 s |
+| Chuyển tiếp | Detection Finding từ ext_edr | Tức thời, dựng sẵn | như trên |
+| Đối chiếu lùi IoC | IP mới vào danh sách đen, tìm trong 30 ngày | Việc nền | trong 1 giờ **(tạm)** |
+
+## 3. Luật theo lịch
+
+### 3.1 Nhận việc
+
+Đơn vị việc là cặp (luật, tenant) với phiên bản đang gán. Worker nhận việc bằng **thuê có hạn** (lease) trong một giao dịch ngắn, chạy truy vấn ngoài giao dịch, rồi lưu kết quả. Cách này giữ ý `SKIP LOCKED` của ext_edr nhưng không giữ giao dịch PostgreSQL mở trong lúc ClickHouse chạy tới 30 s.
+
+```sql
+-- Nhận tối đa $3 việc đến hạn, mỗi tenant không quá $4 việc đang chạy.
+WITH due AS (
+    SELECT s.tenant_id, s.rule_id
+    FROM detection.schedule s
+    WHERE s.next_run_at <= now()
+      AND (s.leased_until IS NULL OR s.leased_until < now())
+      AND (SELECT count(*) FROM detection.schedule r
+           WHERE r.tenant_id = s.tenant_id AND r.leased_until > now()) < $4
+    ORDER BY s.next_run_at
+    FOR UPDATE SKIP LOCKED
+    LIMIT $3
+)
+UPDATE detection.schedule s
+SET leased_by = $1, leased_until = now() + $2::interval
+FROM due
+WHERE s.tenant_id = due.tenant_id AND s.rule_id = due.rule_id
+RETURNING s.tenant_id, s.rule_id, s.rule_version, s.checkpoint;
+```
+
+- Thời hạn thuê = 2 × timeout truy vấn (mặc định 60 s). Worker chết thì việc tự nhả khi hết hạn.
+- Ghi kết quả chỉ thành công nếu `leased_by` vẫn là worker đó (chống hai worker cùng ghi khi thuê đã hết hạn).
+
+### 3.2 Cửa sổ
+
+| Đại lượng | Giá trị |
+|---|---|
+| `from` | `checkpoint` (lần đầu: lúc bật luật) |
+| `to` | `min(now() − safety_lag, from + max_window)` |
+| `safety_lag` | 60 s mặc định, ≥ thời gian INSERT dài nhất của Event Sink + lệch đồng hồ (VM-3) |
+| `max_window` | 15 phút; khi chạy bù sau sự cố, mỗi lần chỉ xử lý tối đa 15 phút để truy vấn không quá lớn |
+| Lặp | Nếu `to < now() − safety_lag` sau khi chạy (đang chạy bù) thì đặt `next_run_at = now()` để chạy tiếp ngay |
+
+### 3.3 SQL mẫu: SSH brute force
+
+```sql
+SELECT
+    src_ip,
+    toStartOfInterval(time, INTERVAL 5 MINUTE) AS window_start,
+    uniqExact(event_id)                        AS event_count,
+    min(time)                                  AS first_time,
+    max(time)                                  AS last_time,
+    groupUniqArray(10)(user_name)              AS users,
+    groupArray(20)(event_id)                   AS sample_ids
+FROM siem.events
+WHERE tenant_id = {tenant:String}
+  AND class_uid = 3002
+  AND status_id = 2
+  AND time >= {lookback_from:DateTime64(3)}
+  AND ingest_time < {to:DateTime64(3)}
+GROUP BY src_ip, window_start
+HAVING event_count >= 5
+   AND max(ingest_time) >= {from:DateTime64(3)}
+ORDER BY window_start
+LIMIT {max_results:UInt32}
+```
+
+- `lookback_from = to − lookback` (lookback của luật, ở đây 1 giờ): đếm cả sự kiện cũ để ngưỡng đúng khi sự kiện đến rải rác.
+- `HAVING max(ingest_time) >= from`: chỉ phát cảnh báo cho nhóm có ít nhất một sự kiện mới, để không phát lại nhóm đã báo.
+- `ingest_time < to`: không đọc dòng mới hơn cửa sổ, để lần chạy sau thấy đúng các dòng đó.
+- `uniqExact(event_id)`: bản trùng không làm vượt ngưỡng (06-1 mục 7).
+- `tenant` là tham số; `chquery` còn đặt `SQL_siem_tenants` cho row policy.
+
+### 3.4 Lưu kết quả
+
+Thứ tự bắt buộc: produce mọi cảnh báo lên `alert` và chờ Kafka xác nhận → một giao dịch PostgreSQL cập nhật `checkpoint = to`, `next_run_at`, xoá thuê, ghi `suppressions`. Sập giữa hai bước thì lần sau chạy lại cùng cửa sổ, sinh lại cùng `alert_id`, Alert & Case bỏ trùng.
+
+Kết quả bằng `max_results`: phát `max_results` cảnh báo, ghi `detection.gaps` lý do `truncated`, tăng `siem_detect_truncated_total`. Truy vấn lỗi quá 3 lần liên tiếp cho một cửa sổ: ghi `gaps` lý do `query_failed`, đẩy checkpoint qua để luật không kẹt, và việc chạy bù (`siemctl detect backfill`) đọc bảng `gaps` để chạy lại khi ClickHouse hồi phục.
+
+## 4. Cảnh báo, `alert_id` và nén cảnh báo liên tiếp
+
+- `alert_id` theo [06-1 mục 3.3](06-1-luoc-do-su-kien.md#33-alert_id), `window_start` là đầu cửa sổ căn theo kích thước cửa sổ của luật.
+- Cửa sổ căn có thể cắt một đợt tấn công làm hai. Để không sinh hai cảnh báo cho một đợt, engine giữ **nén** theo (tenant, luật, thực thể): nếu thực thể đã có cảnh báo trong `suppress_for` (mặc định bằng 2 cửa sổ), cảnh báo mới dùng lại `alert_id` cũ và gia hạn nén. Alert & Case thấy cùng `alert_id` nên chỉ tăng `hit_count` và cập nhật `last_event_time`.
+- Nén được ghi trong cùng giao dịch với checkpoint, nên chạy lại một cửa sổ sau khi sập ra cùng kết quả: cửa sổ chưa lưu thì chưa có nén mới.
+
+## 5. Luật tức thời
+
+Detection Engine sinh một materialized view gom mọi luật tức thời đang bật:
+
+```sql
+CREATE MATERIALIZED VIEW siem.mv_signals_r42 TO siem.signals AS
+SELECT
+    tenant_id,
+    m.1 AS rule_id,
+    m.2 AS rule_version,
+    event_id,
+    time,
+    now64(3, 'UTC') AS ingest_time,
+    m.3 AS entity_key,
+    map('process_name', process_name, 'user_name', user_name) AS fields
+FROM siem.events_raw
+ARRAY JOIN arrayFilter(x -> x.1 != '', [
+    if(class_uid = 1007
+       AND tenant_id IN ('acme', 'globex')
+       AND match(process_cmd_line, '(?i)\\s-e(nc|ncodedcommand)?\\s'),
+       ('ps-encoded', toUInt32(2), concat('host:', lower(device_hostname))),
+       ('', toUInt32(0), '')),
+    if(class_uid = 2004 AND parser = 'ext-edr-alert',
+       ('ext-edr-passthrough', toUInt32(1), concat('ext:', JSONExtractString(ocsf_json, 'finding_info', 'uid'))),
+       ('', toUInt32(0), ''))
+]) AS m;
+```
+
+- Hậu tố `r42` là revision của tập luật tức thời. Đổi tập luật (bật, tắt, đổi ngoại lệ, đổi tenant gán): tạo `mv_signals_r43` trước, rồi xoá `mv_signals_r42`. Trong khoảng chồng nhau một sự kiện có thể vào `signals` hai lần; `alert_id` tất định nên vẫn là một cảnh báo.
+- Danh sách tenant và ngoại lệ được nhúng thành hằng số trong MV.
+- Đọc `signals`: mỗi tenant có con trỏ `ingest_time` riêng trong `detection.instant_cursor`, nhận theo cách thuê như mục 3.1, mỗi 1–2 s, cửa sổ `[cursor, now − 5 s)`.
+- Giới hạn: tối đa 50 luật tức thời **(tạm)** cho tới khi đo VM-4. Luật tức thời phải biên dịch được thành biểu thức trên cột của `events_raw` (không truy vấn con, không join).
+
+## 6. Biên dịch Sigma (ĐH#3)
+
+```mermaid
+flowchart LR
+    y["Sigma YAML"] --> p["Phân tích: logsource, detection, condition"]
+    p --> m["Map trường Sigma sang cột hoặc đường dẫn OCSF"]
+    m --> c["Sinh biểu thức WHERE"]
+    c --> k{"Có aggregation hoặc correlation?"}
+    k -- "không" --> i["Luật tức thời hoặc luật một sự kiện theo lịch"]
+    k -- "có" --> t["Luật ngưỡng theo lịch"]
+    m -- "trường không map được" --> e["Lỗi biên dịch có lý do"]
+```
+
+| Phần Sigma | Cách xử lý |
+|---|---|
+| `logsource` | Bảng ánh xạ sang `class_uid` (và `parser`): `process_creation` → 1007, `network_connection` → 4001, `product: linux, service: sshd` → 3002, `webserver` → 4002, `dns` → 4003 |
+| Trường | Bảng `sigma_field_map` theo logsource: `Image` → `process_name` (cột) hoặc `JSONExtractString(ocsf_json, 'process','file','path')`; `CommandLine` → `process_cmd_line`; `User` → `user_name`; `SourceIp`/`src_ip` → `src_ip` |
+| Toán tử | `contains`, `startswith`, `endswith`, `re`, `cidr`, `all`, `base64offset`, so sánh số. Chữ hoa thường theo chuẩn Sigma (không phân biệt) |
+| `condition` | `and`, `or`, `not`, `1 of selection_*`, `all of them` |
+| Correlation rules (`event_count`, `value_count`) | Luật ngưỡng theo lịch |
+| Không hỗ trợ | Báo lỗi rõ (trường không map, toán tử chưa có), **không** lặng lẽ bỏ điều kiện |
+
+- Viết bằng Go trong `internal/detect/sigma`; không gọi pySigma lúc chạy để giữ một ngôn ngữ, nhưng dùng bộ luật SigmaHQ làm tập kiểm: mục tiêu Phase 5 là biên dịch được ≥ 80% luật thuộc các logsource đã có parser, và mỗi lỗi biên dịch có lý do.
+- Giá trị trong luật luôn là tham số hoặc literal đã escape bằng hàm của `chquery`; không ghép chuỗi SQL tay.
+
+## 7. Vòng đời luật và chế độ theo tenant
+
+```mermaid
+stateDiagram-v2
+    [*] --> Nhap
+    Nhap --> ChayThu: biên dịch được
+    ChayThu --> BatCanhBao: người có quyền rule enable duyệt
+    ChayThu --> Nhap: sửa
+    BatCanhBao --> ChayThu: hạ chế độ
+    BatCanhBao --> Tat
+    ChayThu --> Tat
+    Tat --> ChayThu
+```
+
+- Phiên bản luật bất biến; sửa luật là tạo phiên bản mới. Gán luật cho tenant chọn phiên bản và chế độ.
+- Chạy thử: chạy như thật nhưng ghi `detection.test_results`, không produce `alert`. Console hiện số kết quả mỗi ngày để người viết luật ước báo sai trước khi bật.
+- Ngoại lệ theo tenant: danh sách điều kiện loại trừ (máy quản trị, máy quét lỗ hổng) gắn với gán luật, biên dịch thành `AND NOT (...)`.
+- Mọi thay đổi luật, phiên bản, gán, ngoại lệ có kiểm toán.
+
+## 8. IoC
+
+| Việc | Chi tiết |
+|---|---|
+| Nhập | REST (một cái, CSV), sau này MISP/TAXII qua Integration Service. Chuẩn hoá giá trị (IP chuẩn, domain chữ thường, bỏ dấu chấm cuối) |
+| Lưu | ClickHouse `siem.ioc` (06-1 mục 6.3), `version` tăng dần theo thời gian ghi; gỡ là ghi dòng `is_deleted=1` |
+| Khớp lúc nhận | Normalizer nạp tập hiệu lực của tenant mỗi 60 s (06-5 mục 2.4), gắn `ioc_labels`. Luật tức thời có sẵn `ioc-match` sinh cảnh báo khi `ioc_labels` không rỗng |
+| Đối chiếu lùi | Khi tenant có IoC mới, tạo việc trong `detection.backmatch_jobs`; chạy truy vấn `events` của tenant trong 30 ngày với danh sách giá trị mới, theo lô 1.000 giá trị; cảnh báo `origin=ORIGIN_IOC_BACKMATCH` |
+
+## 9. Dữ liệu PostgreSQL
+
+```sql
+CREATE SCHEMA IF NOT EXISTS detection;
+
+CREATE TABLE detection.rules (
+    rule_id      text PRIMARY KEY CHECK (rule_id ~ '^[a-z0-9][a-z0-9-]{2,63}$'),
+    name         text NOT NULL,
+    kind         text NOT NULL CHECK (kind IN ('scheduled', 'instant', 'passthrough')),
+    source       text NOT NULL CHECK (source IN ('native', 'sigma', 'builtin')),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    created_by   text NOT NULL
+);
+
+CREATE TABLE detection.rule_versions (
+    rule_id          text NOT NULL REFERENCES detection.rules,
+    version          integer NOT NULL CHECK (version > 0),
+    definition       text NOT NULL,                -- YAML Sigma hoặc định nghĩa native
+    compiled_sql     text,
+    compile_error    text,
+    severity         smallint NOT NULL CHECK (severity BETWEEN 1 AND 5),
+    mitre            text[] NOT NULL DEFAULT '{}',
+    interval_seconds integer NOT NULL DEFAULT 60,
+    window_seconds   integer NOT NULL DEFAULT 300,
+    lookback_seconds integer NOT NULL DEFAULT 3600,
+    suppress_seconds integer NOT NULL DEFAULT 600,
+    max_results      integer NOT NULL DEFAULT 100,
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    created_by       text NOT NULL,
+    PRIMARY KEY (rule_id, version),
+    CHECK ((compiled_sql IS NULL) <> (compile_error IS NULL))
+);
+
+CREATE TABLE detection.rule_bindings (
+    tenant_id    text NOT NULL,
+    rule_id      text NOT NULL,
+    rule_version integer NOT NULL,
+    mode         text NOT NULL CHECK (mode IN ('off', 'test', 'alert')),
+    exceptions   jsonb NOT NULL DEFAULT '[]',
+    updated_at   timestamptz NOT NULL DEFAULT now(),
+    updated_by   text NOT NULL,
+    row_version  bigint NOT NULL DEFAULT 1,
+    PRIMARY KEY (tenant_id, rule_id),
+    FOREIGN KEY (rule_id, rule_version) REFERENCES detection.rule_versions
+);
+
+CREATE TABLE detection.schedule (
+    tenant_id    text NOT NULL,
+    rule_id      text NOT NULL,
+    rule_version integer NOT NULL,
+    checkpoint   timestamptz NOT NULL,
+    next_run_at  timestamptz NOT NULL,
+    leased_by    text,
+    leased_until timestamptz,
+    last_run_at  timestamptz,
+    last_error   text,
+    PRIMARY KEY (tenant_id, rule_id),
+    FOREIGN KEY (tenant_id, rule_id) REFERENCES detection.rule_bindings ON DELETE CASCADE
+);
+CREATE INDEX schedule_due_idx ON detection.schedule (next_run_at);
+CREATE INDEX schedule_lease_idx ON detection.schedule (tenant_id, leased_until);
+
+CREATE TABLE detection.instant_cursor (
+    tenant_id    text PRIMARY KEY,
+    checkpoint   timestamptz NOT NULL,
+    leased_by    text,
+    leased_until timestamptz
+);
+
+CREATE TABLE detection.suppressions (
+    tenant_id    text NOT NULL,
+    rule_id      text NOT NULL,
+    entity_key   text NOT NULL,
+    alert_id     text NOT NULL,
+    window_start timestamptz NOT NULL,
+    until        timestamptz NOT NULL,
+    PRIMARY KEY (tenant_id, rule_id, entity_key)
+);
+
+CREATE TABLE detection.gaps (
+    tenant_id    text NOT NULL,
+    gap_id       uuid NOT NULL,
+    rule_id      text NOT NULL,
+    rule_version integer NOT NULL,
+    window_from  timestamptz NOT NULL,
+    window_to    timestamptz NOT NULL,
+    reason       text NOT NULL CHECK (reason IN ('query_failed', 'truncated', 'engine_down')),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    resolved_at  timestamptz,
+    PRIMARY KEY (tenant_id, gap_id)
+);
+CREATE INDEX gaps_open_idx ON detection.gaps (tenant_id, rule_id) WHERE resolved_at IS NULL;
+
+CREATE TABLE detection.test_results (
+    tenant_id    text NOT NULL,
+    rule_id      text NOT NULL,
+    rule_version integer NOT NULL,
+    result_id    uuid NOT NULL,
+    window_start timestamptz NOT NULL,
+    entity_key   text NOT NULL,
+    event_count  bigint NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, result_id)
+);
+
+CREATE TABLE detection.instant_rulesets (
+    revision    bigint PRIMARY KEY,
+    mv_name     text NOT NULL UNIQUE,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    status      text NOT NULL CHECK (status IN ('creating', 'active', 'retired', 'failed'))
+);
+
+CREATE TABLE detection.backmatch_jobs (
+    tenant_id    text NOT NULL,
+    job_id       uuid NOT NULL,
+    ioc_version  bigint NOT NULL,
+    status       text NOT NULL CHECK (status IN ('queued', 'running', 'done', 'failed')),
+    leased_by    text,
+    leased_until timestamptz,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    finished_at  timestamptz,
+    PRIMARY KEY (tenant_id, job_id)
+);
+```
+
+## 10. Đo chất lượng (F-07)
+
+| Thành phần | Việc |
+|---|---|
+| Kịch bản | `loggen` có `ssh-bruteforce`, `port-scan`, `web-attack`, `encoded-powershell`, cộng lưu lượng bình thường; ghi ground truth JSONL (`-truth`) gồm kịch bản, thực thể, khoảng thời gian |
+| Dương tính | Mỗi luật có ít nhất một kịch bản phải bắt được, ghi trong `test/detection/cases.yaml` |
+| Âm tính | Lưu lượng bình thường 1 giờ (seed cố định) không được sinh cảnh báo của luật đó; số báo sai cho phép mỗi luật ghi trong cùng tệp |
+| CI | E2E chạy toàn đường ống, so cảnh báo với ground truth, xuất recall và báo sai theo luật; recall giảm hoặc báo sai tăng so với nhánh chính thì chặn merge |
+
+## 11. Hành vi khi lỗi
+
+| Tình huống | Hành vi | Phát hiện bằng |
+|---|---|---|
+| ClickHouse lỗi tạm thời | Thử lại trong thời hạn thuê; hết thì nhả, lần sau chạy lại cùng cửa sổ | `siem_detect_job_errors_total` |
+| Lỗi 3 lần liên tiếp | Ghi `gaps`, đẩy checkpoint, cảnh báo vận hành | `siem_detect_gaps_total` |
+| Kafka `alert` không ghi được | Không lưu checkpoint; cửa sổ được chạy lại | `siem_detect_publish_errors_total` |
+| Engine dừng 10 phút | Khi chạy lại, mỗi luật chạy bù theo `max_window` cho tới khi bắt kịp; tiêu chí Phase 5: bắt kịp không mất cảnh báo | `siem_detect_job_lag_seconds` |
+| Luật mới biên dịch ra SQL quá nặng | Chạy thử bị giới hạn bởi profile `siem_reader`; vượt giới hạn ghi `compile_error` hoặc `last_error`, không bật được | `siem_detect_rule_limit_hits_total` |
+| Tạo MV mới lỗi | Giữ MV cũ, `instant_rulesets.status='failed'`, cảnh báo | log + metric |
+
+## 12. Tiêu chí xem xét trước khi viết mã
+
+| Tiêu chí | Đạt khi |
+|---|---|
+| Không mất cửa sổ | Test: kill worker giữa produce và lưu checkpoint → không thiếu cảnh báo, không trùng sau bỏ trùng |
+| Không đọc chéo tenant | Test: luật gán cho `acme` không sinh cảnh báo cho `globex` dù `globex` có sự kiện khớp |
+| Nén | Test: đợt brute force cắt qua ranh giới cửa sổ → đúng 1 cảnh báo, `hit_count` 2 |
+| Công bằng | Test: `acme` có 500 luật, `globex` có 5 → `globex` vẫn chạy đúng lịch (độ trễ < 2 × interval) |
+| Sigma | Bộ luật mẫu từ SigmaHQ biên dịch có báo cáo thành công và lỗi theo lý do |
+
+## 13. Việc còn mở
+
+1. ĐH#3: Sigma có phải ngôn ngữ luật duy nhất; nếu ext_edr cũng dùng Sigma thì chia sẻ bảng mapping trường.
+2. VM-3, VM-4 ở HLD.
+3. Luật chuỗi nhiều bước (A rồi B trong 10 phút) bằng SQL `windowFunnel` theo lịch, hay chờ Correlation Engine.
+4. Giới hạn số luật bật mỗi tenant theo gói dịch vụ.

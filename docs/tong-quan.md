@@ -224,5 +224,7 @@ Mỗi khâu đều phải trả lời được:
 ## 10. Đọc thêm
 
 - Kế hoạch phase, tài liệu bắt buộc, nhịp làm việc: [plan.md](plan.md)
+- Kiến trúc backend chi tiết: [03-kien-truc-backend.md](03-kien-truc-backend.md); thiết kế chi tiết từng thành phần: [06-thiet-ke-chi-tiet/](06-thiet-ke-chi-tiet/README.md)
+- Kế hoạch triển khai theo phase, việc đánh số: [07-ke-hoach-trien-khai.md](07-ke-hoach-trien-khai.md)
 - Quy ước làm việc trong repo: [CLAUDE.md](../CLAUDE.md)
 - Go cho người viết TypeScript (tư liệu học): [hoc/go-cho-dev-ts.md](hoc/go-cho-dev-ts.md)
