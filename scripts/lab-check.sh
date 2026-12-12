@@ -12,6 +12,7 @@
 #   4. Đủ 3 broker Kafka trong cụm, mỗi broker một rack.
 #   5. Topic mới tạo nhận đúng cấu hình bền của ADR-0004: RF 3, ISR đủ 3,
 #      min.insync.replicas=2, unclean.leader.election.enable=false.
+#   6. Topic của Phase 1 (scripts/lab-topics.sh) có mặt với số partition của HLD mục 9.
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -117,5 +118,12 @@ if kafka kafka-topics.sh --create --topic "$topic" --partitions 3 >/dev/null 2>&
 else
   bad "tạo topic thử" "không tạo được topic RF 3 (thiếu broker?)"
 fi
+
+# --- 6. Topic Phase 1 ----------------------------------------------------------
+for entry in ingest.raw:48 events.norm:48 signals:12 alert:12 ingest.raw.dlq:6 events.norm.dlq:6 sink.watermark:1; do
+  name=${entry%%:*} want=${entry##*:}
+  have=$(kafka kafka-topics.sh --describe --topic "$name" 2>/dev/null | sed -nE 's/.*PartitionCount: ([0-9]+).*/\1/p' | head -n1)
+  if [ "$have" = "$want" ]; then ok "topic $name ($want partition)"; else bad "topic $name" "muốn $want partition, thấy '${have}' (make lab-topics)"; fi
+done
 
 exit "$fail"

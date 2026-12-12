@@ -101,14 +101,18 @@ check: fmt-check toolchain-check proto vet lint vuln secrets docs-check test ## 
 LAB_COMPOSE = docker compose -f deploy/lab/compose.yaml
 
 .PHONY: lab-up
-lab-up: ## Dựng lab (Kafka 3 broker, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger) rồi kiểm
+lab-up: ## Dựng lab (Kafka 3 broker, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger), tạo topic rồi kiểm
 	@start=$$(date +%s); \
-	$(LAB_COMPOSE) up -d --wait --wait-timeout 300 && scripts/lab-check.sh; rc=$$?; \
+	$(LAB_COMPOSE) up -d --wait --wait-timeout 300 && scripts/lab-topics.sh && scripts/lab-check.sh; rc=$$?; \
 	echo "lab-up: $$(( $$(date +%s) - start )) giây"; exit $$rc
 
 .PHONY: lab-check
 lab-check: ## Kiểm lab đang chạy đúng thiết kế (cổng, phiên bản, cấu hình Kafka)
 	scripts/lab-check.sh
+
+.PHONY: lab-topics
+lab-topics: ## Tạo topic Kafka của Phase 1 theo HLD mục 9 (chạy lại an toàn)
+	scripts/lab-topics.sh
 
 .PHONY: lab-down
 lab-down: ## Dừng lab và xoá volume dữ liệu của lab

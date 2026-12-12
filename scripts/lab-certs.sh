@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sinh CA lab và chứng chỉ mẫu cho mTLS (việc 0.8): một chứng chỉ server cho Ingest
-# Gateway và một chứng chỉ client cho nguồn mẫu acme/web01 của registry YAML Phase 1
-# (06-4 mục 5.1). In vân tay SHA-256 để dán vào cert_fingerprint_sha256.
+# Gateway và chứng chỉ client cho nguồn mẫu acme/web01, globex/web01 (một chứng chỉ mỗi
+# tenant, spec Phase 1). In vân tay SHA-256 và viết Registry YAML Phase 1 (06-4 mục 5.1)
+# vào deploy/lab/certs/registry.yaml, để chạy ingest-gateway trên lab không phải dán tay.
 #
 # Khoá CA lab nằm trong tệp cục bộ, bị gitignore: chấp nhận cho lab, là nợ TD-07
 # (trả ở 7.7 bằng dịch vụ ký riêng). Chạy lại thì giữ CA cũ, chỉ sinh chứng chỉ còn thiếu,
@@ -48,6 +49,39 @@ issue "$dir/ingest" "/O=mini-siem lab/CN=ingest.lab" serverAuth "DNS:localhost,D
 # Tenant và nguồn KHÔNG đọc từ subject (ADR-0003): Registry tra theo vân tay.
 # Subject chỉ giúp người đọc nhận ra chứng chỉ.
 issue "$dir/sources/acme-web01" "/O=mini-siem lab/CN=acme web01" clientAuth
+issue "$dir/sources/globex-web01" "/O=mini-siem lab/CN=globex web01" clientAuth
 
-fp=$(openssl x509 -in "$dir/sources/acme-web01.crt" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
-echo "cert_fingerprint_sha256 của acme/web01: $fp"
+fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f'; }
+acme_fp=$(fingerprint "$dir/sources/acme-web01.crt")
+globex_fp=$(fingerprint "$dir/sources/globex-web01.crt")
+echo "cert_fingerprint_sha256 của acme/web01: $acme_fp"
+echo "cert_fingerprint_sha256 của globex/web01: $globex_fp"
+
+# Viết lại mỗi lần chạy: vân tay luôn khớp chứng chỉ đang có.
+cat >"$dir/registry.yaml" <<YAML
+# Registry YAML Phase 1 của lab (06-4 mục 5.1, TD-01), sinh bởi make lab-certs; không sửa tay.
+storage_classes:
+  - {storage_class: 0, name: standard-30d, hot_days: 7, retention_days: 30}
+tenants:
+  - tenant_id: acme
+    storage_class: 0
+    eps_limit: 5000
+    sources:
+      - source_id: web01
+        kind: linux-syslog
+        allowed_channels: [syslog_tls]
+        parser: sshd
+        timezone: Asia/Ho_Chi_Minh
+        cert_fingerprint_sha256: "$acme_fp"
+  - tenant_id: globex
+    storage_class: 0
+    eps_limit: 5000
+    sources:
+      - source_id: web01
+        kind: linux-syslog
+        allowed_channels: [syslog_tls]
+        parser: sshd
+        timezone: UTC
+        cert_fingerprint_sha256: "$globex_fp"
+YAML
+echo "đã viết: $dir/registry.yaml"
