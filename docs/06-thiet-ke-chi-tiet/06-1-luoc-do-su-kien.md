@@ -6,6 +6,8 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL PostgreSQL (`alertcase.outbox`) và protobuf đã chạy thử (PostgreSQL 16, `protoc` của `grpcio-tools`); DDL ClickHouse chưa chạy trên máy chủ thật, phải chạy lại khi chọn bản LTS (VM-1).
 
+**Thay đổi 12/12/2026 (3):** mục 6.2 thêm một dòng số đo spike 0.9; việc mở 1 đóng phần phiên bản OCSF; thêm việc mở 5 (`event_id` nhị phân). Sửa theo: ticket `.scratch/phase-0/issues/09-spike-clickhouse.md`.
+
 **Thay đổi 12/12/2026 (2):** mục 6.2 đánh dấu `ocsf_json String` và `unmapped_json String` là **(tạm)**, chờ [RFC-0001](../rfc/0001-kho-su-kien-cot-json.md) (cột `JSON` gốc, cột trích sinh từ một tệp nguồn); mục 5.1 thêm `metadata.tenant_uid` (luôn ghi đè từ envelope), `unmapped.claimed_format` và quy tắc khoá `siem.*` chỉ do Normalizer ghi (T-19, 06-5 mục 2.3). Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-8).
 
 **Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này, nguồn khi sửa ghi trong ngoặc: mục 3.1, công thức `event_id` kênh ext dùng `ext_match_id` → theo nội dung CEF (06-2 mục 4.3), thêm kênh OTLP (VM-15); mục 4, `go_package` từ `api/gen/…` sang `gen/…` (HLD mục 18), `siem.alert.v1.Alert` thêm `risk_score`, `signal_ids`, `mitre_tactics`, `ORIGIN_RISK_RULE` (06-10 mục 3.1), `Channel` thêm OTLP/HTTP; mục 5.7, ext_edr ánh xạ từ CEF (06-2 mục 4.1); mục 6.2, `tokenbf_v1` → text index (HLD mục 13, VM-11) và Event Sink ghi bảng local từng shard với `insert_quorum` (HLD mục 8.3); mục 6.3, DDL `signals` cũ của MV thay bằng 06-10 mục 3.2, thêm bảng `pipeline_counts` (HLD mục 8.13); mục 6.4, đối chiếu thiết lập row policy bắt buộc ở HLD mục 12.
@@ -505,6 +507,7 @@ FROM siem.events_raw;
 - `ORDER BY (tenant_id, toStartOfHour(time), class_uid, time)` **(tạm)**: truy vấn gần như luôn lọc tenant và khoảng thời gian, thường thêm lớp. Phase 3 đo với bộ truy vấn mẫu (VM-1), đổi trước khi có dữ liệu khách.
 - Luật theo lịch đọc theo `ingest_time`, không nằm trong khoá sắp xếp; index `minmax` trên `ingest_time` loại được hầu hết granule vì `ingest_time` gần với `received_at`.
 - `tokenbf_v1` trên `raw_data` cho tìm từ khoá; đủ hay không là ĐH#12.
+- **Số đo spike 0.9 (12/12/2026, 10 triệu dòng `loggen`, ClickHouse 26.8 một node):** 124 B/dòng trên đĩa, nén 8,2 lần, nạp 59 s; ba truy vấn theo tenant ≤ 8 ms, lọc trường chưa trích qua `JSONExtractString(ocsf_json, …)` 49 ms và đọc 234 MiB. Chi tiết và so với cột `JSON` ở [RFC-0001 mục Số đo](../rfc/0001-kho-su-kien-cot-json.md#số-đo-spike-09-12122026).
 - IP lưu `IPv6` (IPv4 dạng `::ffff:a.b.c.d`), giá trị `::` nghĩa là không có; tránh `Nullable` vì tốn thêm cột ẩn.
 
 ### 6.3 Bảng phục vụ phát hiện
@@ -665,7 +668,8 @@ Bên đọc outbox lấy việc bằng `SELECT … FOR UPDATE SKIP LOCKED LIMIT 
 
 ## 11. Việc còn mở
 
-1. Chọn phiên bản OCSF (1.3.0 hay mới hơn) và cách nâng phiên bản khi đã có dữ liệu.
+1. ~~Chọn phiên bản OCSF.~~ Đã chốt OCSF 1.10.0 (ADR-0002). Còn cách nâng phiên bản khi đã có dữ liệu.
 2. Cột trích sẵn đủ chưa cho các luật Sigma phổ biến; thêm cột theo thống kê trường dùng trong luật ở Phase 5.
 3. Có cần bảng tổng hợp theo giờ (số sự kiện theo tenant, nguồn, lớp) cho console và kiểm toán số lượng (F-04) không; nếu có thì dùng MV `SummingMergeTree`.
 4. VM-1, VM-5, VM-7 ở HLD.
+5. `event_id FixedString(32)` dạng hex chiếm 26% bảng ở spike 0.9 vì băm không nén được; đổi sang 16 byte nhị phân (`FixedString(16)` hoặc `UInt128`) trước khi có dữ liệu khách. Quyết ở việc 1.6 (migration ClickHouse Phase 1).

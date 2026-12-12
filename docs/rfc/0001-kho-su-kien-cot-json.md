@@ -6,6 +6,8 @@
 - **Chạm hợp đồng:** DDL ClickHouse (06-1 mục 6.2), protobuf `events.norm` (06-1 mục 4), danh mục trường của Event Search (06-8 mục 3.1), ánh xạ Sigma (06-9 `mappings/sigma-fields.yaml`)
 - **Nguồn:** [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) mục 2 (K-1 đến K-4)
 
+**Thay đổi 12/12/2026 (spike 0.9):** thêm mục Số đo spike 0.9 (10 triệu dòng, so DDL 06-1 với DDL của RFC). Sửa theo: 06-1 mục 6.2 và việc mở 5, HLD VM-1 và mục 13.2; ticket `.scratch/phase-0/issues/09-spike-clickhouse.md`.
+
 ## Tóm tắt
 
 Thay `ocsf_json String` và `unmapped_json String` của bảng `siem.events` bằng hai cột kiểu `JSON` gốc của ClickHouse: `event` giữ toàn bộ đối tượng OCSF, `unmapped` giữ trường parser chưa ánh xạ. Các đường dẫn hay lọc (user, IP, host, tiến trình, URL…) vẫn là cột có kiểu, được khai `SKIP` trong `event` để chỉ lưu một lần. Danh sách cột trích là **một tệp nguồn** (`schema/promoted.yaml`); DDL, MV, struct Go và danh mục trường của Event Search sinh từ tệp đó. Nâng thêm một đường dẫn sau này là `ADD COLUMN … MATERIALIZED`, chỉ đổi metadata. Chưa chốt: cần spike đo với dữ liệu nhiều tenant ở Phase 3.
@@ -246,6 +248,44 @@ FROM (SELECT *, CAST(event AS JSON) AS e FROM siem.events_raw);
 ## Rollout và rollback
 
 Quyết định trước Phase 3, khi bảng `events` chưa có dữ liệu khách. Phase 1 có thể chạy với DDL hiện tại của 06-1 (đánh dấu tạm); nếu RFC được chấp nhận, đổi DDL trước khi tiếp nhận tenant beta, không cần di cư dữ liệu thật.
+
+## Số đo spike 0.9 (12/12/2026)
+
+Đo bước đầu, chưa đủ để quyết RFC này (quyết sau spike nhiều tenant ở Phase 3, câu hỏi 1). Môi trường: ClickHouse 26.8.62.8 của lab, một node, máy dev 20 nhân; mỗi bảng sau `OPTIMIZE FINAL` còn một part.
+
+**Dữ liệu:** 10 triệu dòng `loggen` (seed 42), 5 tenant, nginx 50%, firewall CEF 30%, Sysmon 15%, sshd 5%; `raw_data` trung bình 315 byte (tổng 2,93 GiB). Thời gian dàn lại thành 50.000 EPS (200 giây). Một bộ chuyển dùng một lần (không phải Normalizer) ánh xạ sang OCSF xấp xỉ theo 06-1 mục 5. CEF của `loggen` không có tên luật, nên `firewall_rule.name` là trường tổng hợp từ hành động và cổng đích (`deny-smb`…). Hai bảng nạp từ cùng một bảng trung gian.
+
+- **A:** DDL 06-1 mục 6.2 (`ocsf_json String`, `tokenbf_v1` trên `raw_data`), bỏ TTL chuyển volume vì lab không có volume `cold`.
+- **B:** DDL của RFC này (cột `JSON`, text index trên `raw_data` và `process.cmd_line`).
+
+| Đại lượng | A (06-1) | B (RFC-0001) |
+|---|---|---|
+| Trên đĩa | 1,16 GiB (124 B/dòng) | 1,31 GiB (140 B/dòng) |
+| Dữ liệu nén, không tính skip index | 1,14 GiB | 0,97 GiB (−13%) |
+| Skip index | 22 MiB (`tokenbf_v1`) | 348 MiB (hai text index) |
+| Tỉ lệ nén (chưa nén ÷ nén) | 8,2 | 6,7 (B không lưu OCSF hai lần) |
+| Phần OCSF ngoài cột trích | `ocsf_json` 195 MiB | `event` 55 MiB cột gốc cộng các subcolumn |
+| Thời gian nạp 10 triệu dòng (`INSERT … SELECT`) | 59 s | 211 s |
+
+Truy vấn trên tenant `acme`, cửa sổ 24 giờ; trung vị 5 lần chạy ấm, lần lạnh sau khi xoá cache mark và cache dữ liệu của ClickHouse (không xoá page cache của OS). Hai bảng trả cùng số dòng ở cả 4 truy vấn.
+
+| Truy vấn | A ms (lạnh/ấm), byte đọc | B ms (lạnh/ấm), byte đọc |
+|---|---|---|
+| Q1 brute force: `class_uid = 3002 AND status_id = 2`, gom theo IP nguồn | 7 / 5, 3,3 MiB | 5 / 5, 3,3 MiB |
+| Q2 theo người dùng: `user.name = 'root'`, 100 dòng mới nhất kèm `raw_data` | 5 / 5, 4,0 MiB | 8 / 7, 3,2 MiB |
+| Q3 từ khoá hiếm trong `raw_data` (`powershell`, 2 dòng) | 8 / 8, 8,5 MiB | 5 / 5, 2,6 MiB |
+| Q4 trường chưa trích: `firewall_rule.name = 'deny-smb'`, gom theo IP | 57 / 49, 231 MiB | 13 / 11, 32 MiB |
+
+`EXPLAIN indexes = 1`: khoá chính chọn 245/1231 granule cho `acme`; ở Q3 `tokenbf_v1` còn 4 granule, text index còn 2. Q1 không có dòng kết quả vì kịch bản brute force của `loggen` ở dữ liệu này thưa (mỗi IP tối đa 2 lần sai); số dòng đọc vẫn đúng như truy vấn thật.
+
+**Nạp chậm vì cột `JSON`, không vì text index.** Trên 2 triệu dòng: A 11,2 s; B 39,8 s; B bỏ hai text index 37,2 s. `INSERT … SELECT` một luồng, gồm cả MV và ghi part: khoảng 5,6 µs/dòng (A) và 20 µs/dòng (B), tức ở 50.000 EPS khoảng 0,3 và 1 nhân CPU cho việc chuyển kiểu và ghi. Cần đo lại với Event Sink thật (lô qua `clickhouse-go`, VM-10).
+
+**Kết luận sơ bộ:**
+
+1. B đọc nhanh hơn rõ ở trường chưa trích (Q4: nhanh 4,5 lần, đọc ít hơn 7 lần), ngang A ở trường đã trích, và lưu phần OCSF gọn hơn.
+2. Giá của B: nạp tốn CPU gấp khoảng 3,5 lần, và text index chiếm khoảng 26% dung lượng bảng. Text index thay được `tokenbf_v1` về độ chọn lọc (câu hỏi 4), nhưng đắt hơn 16 lần về chỗ; cân nhắc chỉ giữ một text index (trên `raw_data`).
+3. Chưa đủ để chấp nhận: chưa đo nhiều tenant với `unmapped` khác nhau (câu hỏi 1), chưa đo nạp qua Event Sink.
+4. Phát hiện chung cho cả hai DDL: `event_id FixedString(32)` dạng hex chiếm 306 MiB (26% bảng A) vì băm không nén được; lưu 16 byte nhị phân (`FixedString(16)` hoặc `UInt128`) giảm một nửa phần này (06-1 việc mở 5). `ingest_attempt_id` chiếm 153 MiB vì spike sinh UUID khác nhau cho từng dòng; thật ra một lô dùng chung một giá trị nên nén tốt hơn nhiều.
 
 ## Câu hỏi còn mở
 

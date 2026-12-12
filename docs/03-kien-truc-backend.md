@@ -17,6 +17,8 @@
 (8) Đối soát đếm đầu-cuối, canary và Platform Monitor. Sửa theo: mục 7, 8.13, 9, 14.
 (9) Go 1.27; ràng buộc tuân thủ CMP-xx; hai lớp cách ly ClickHouse cụ thể hoá. Sửa theo: mục 3, 5, 12, 16. Chưa sửa theo: `go.mod` (việc 0.11 trong 07).
 
+**Thay đổi 12/12/2026 (8):** VM-1 và mục 13.2 ghi số đo spike 0.9. Sửa theo: ticket `.scratch/phase-0/issues/09-spike-clickhouse.md`.
+
 **Thay đổi 12/12/2026 (7):** mục 7: thêm Kafka Bridge vào bảng 7.1 (đã có trên sơ đồ, sau 1.0); nhãn sơ đồ dùng đúng tên container "Identity & Access", "Alert & Case Service"; C4 chính thức ở `docs/kien-truc/workspace.dsl`, `make docs-check` so tên container (F-10). Sửa theo: ticket `.scratch/phase-0/issues/03-c4-va-cong-kiem.md`.
 
 **Thay đổi 12/12/2026 (6):** mục 16 bỏ bảng T-01..T-20, trỏ về D5; D5 thêm T-21..T-24. Sửa theo: ticket `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
@@ -769,7 +771,7 @@ Cú pháp cụ thể ở 06-1, kiểm chứng trên bản ClickHouse chọn (VM-
 | Normalizer | ~4k EPS mỗi nhân **(tạm)** | 12–16 nhân + dự phòng |
 | Detection Matcher | **(tạm)** ước 20k EPS mỗi nhân với 200 luật nhờ chỉ mục theo `(tenant_id, class_uid)` | 3–4 nhân; đo ở VM-4 |
 
-Các hệ số nén và tốc độ parse là giả định; Phase 3 đo trên dữ liệu `loggen` và cập nhật bảng này. HLD 0.1 giả định nén ~8 lần; hạ xuống 5–6 lần vì giữ `raw_data` đầy đủ và text index chiếm thêm chỗ (benchmark của ClickHouse: từ ~9 lần xuống ~6 lần khi có text index, NC-3 mục 1.9). Text index còn làm giảm khoảng 50% thông lượng INSERT trong benchmark log 50 TB (NC-3 mục 1.4): VM-11 đo ở 100k EPS trước khi bật `idx_raw`.
+Các hệ số nén và tốc độ parse là giả định; Phase 3 đo trên dữ liệu `loggen` và cập nhật bảng này. Spike 0.9 (12/12/2026) đo được 124–140 B/sự kiện trên đĩa với log trung bình 315 byte, tức khoảng 1,1–1,2 TB/ngày cho 2 replica ở 50k EPS, cao hơn dòng ClickHouse ở trên; log 600 byte của giả định D2 sẽ còn lớn hơn. Chưa sửa bảng vì spike một node, một kiểu phân bố dữ liệu; ước lại ở VM-1 Phase 3. HLD 0.1 giả định nén ~8 lần; hạ xuống 5–6 lần vì giữ `raw_data` đầy đủ và text index chiếm thêm chỗ (benchmark của ClickHouse: từ ~9 lần xuống ~6 lần khi có text index, NC-3 mục 1.9). Text index còn làm giảm khoảng 50% thông lượng INSERT trong benchmark log 50 TB (NC-3 mục 1.4): VM-11 đo ở 100k EPS trước khi bật `idx_raw`.
 
 ## 14. Quan sát và SLO
 
@@ -911,7 +913,7 @@ deploy/{compose,helm,installer}/
 
 | Mã | Việc | Hạn |
 |---|---|---|
-| VM-1 | Trên ClickHouse 26.8 LTS (đã chốt ở ADR-0001), đo hệ số nén, tốc độ INSERT (có `insert_quorum`) trên dữ liệu `loggen`; kiểm mặc định thật bằng `system.settings` (`async_insert`, `max_partitions_per_insert_block`, `replicated_deduplication_window_seconds`) | Phase 3 |
+| VM-1 | Spike 0.9 (12/12/2026, một node, 10 triệu dòng): 124–140 B/dòng trên đĩa, nén 6,7–8,2 lần, truy vấn theo tenant ≤ 8 ms ([RFC-0001 mục Số đo](rfc/0001-kho-su-kien-cot-json.md#số-đo-spike-09-12122026)). Còn lại: trên ClickHouse 26.8 LTS (đã chốt ở ADR-0001), đo hệ số nén, tốc độ INSERT (có `insert_quorum`) trên dữ liệu `loggen`; kiểm mặc định thật bằng `system.settings` (`async_insert`, `max_partitions_per_insert_block`, `replicated_deduplication_window_seconds`) | Phase 3 |
 | VM-2 | Nguồn rất nóng dồn vào một partition. **Đã đưa vào bản nháp, chưa chốt:** số bucket theo nguồn trong Registry, khoá `tenant\|source\|bucket`, bucket theo `connection_id` (mục 9) | Phase 2 |
 | VM-3 | ~~Đo thời gian INSERT dài nhất để chốt `safety_lag`~~. **Đã đưa vào bản nháp, chưa chốt:** watermark từ Event Sink (mục 8.3, 8.4). Còn lại: đo biên lệch đồng hồ và tần suất W đứng yên ở 50k EPS | Phase 5 |
 | VM-4 | ~~Chi phí INSERT khi MV `mv_signals` có 50, 200 luật~~. Thay bằng: thông lượng Detection Matcher ở 100k EPS với 200 và 2.000 luật trên nhiều tenant; ngưỡng quay về phương án B (MV) của ADR-0006 | Phase 5 |
