@@ -4,6 +4,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 12/12/2026), gồm mục 7 và các seam ở mục 8.1.
 
+**Thay đổi 12/12/2026 (4):** commit thứ hai của ticket 02: `kafkax.Consumer.Close` gỡ chặn rebalance trước khi rời nhóm; `pgdb` bọc lỗi phân tích của pgx; golangci-lint chạy với build tag `integration`; job CI `integration` dựng lab trên runner; `make test-integration`. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
+
 **Thay đổi 12/12/2026 (3):** khớp mã commit đầu của ticket 02: tên hàm `NewSignalID`, `NewAlertID`, giá trị hex fixture `signal_id`; `MarshalJSON` che `RawLine`, `Secret` trong struct; `-list-targets`; `NewChecker(onReady)`. Sửa theo: 06-10 mục 2.4 (thêm cột hex); ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
 
 **Thay đổi 12/12/2026 (2):** ddevtk duyệt; việc mở 5 chốt: ticket 02 thêm job CI chạy test `integration` trên lab dựng ở runner. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
@@ -148,8 +150,8 @@ type Deps struct {
 ```
 
 - `kafkax.NewProducer(cfg)`: `acks=all`, producer idempotent; `ProduceSync(ctx, recs...)` trả lỗi đầu tiên và chỉ trả `nil` khi mọi bản ghi đã được xác nhận.
-- `kafkax.NewConsumer(cfg, group, topics)`: không tự commit; `Poll` chặn rebalance tới khi người gọi `Commit` hoặc `AllowRebalance`, để rebalance không cắt giữa một lô đang xử lý.
-- `pgdb.Open(ctx, dsn logging.Secret)`: pool `pgxpool`, ping với timeout khi mở.
+- `kafkax.NewConsumer(cfg, group, topics)`: không tự commit; `Poll` chặn rebalance tới khi người gọi `Commit` hoặc `AllowRebalance`, để rebalance không cắt giữa một lô đang xử lý. `Close` gỡ chặn trước khi rời nhóm: rời nhóm cũng là rebalance, nên `Close` sau một `Poll` chưa commit treo mãi (test integration bắt được, 12/12/2026).
+- `pgdb.Open(ctx, dsn logging.Secret)`: pool `pgxpool`, ping với timeout khi mở. Lỗi phân tích DSN của pgx đã thay mật khẩu bằng `xxxxx` nên được bọc nguyên; test T-17 đỏ nếu bản pgx sau thôi che.
 - `mini-siem -list-targets` in tên target đã đăng ký, mỗi dòng một tên, không cần cấu hình; `scripts/c4-check.sh` dùng nó cho F-10.
 - `health.NewChecker(onReady)`: `onReady` chạy đúng một lần khi mọi target đã sẵn sàng, để log mốc "ready"; mọi probe đăng ký trước khi target nào chạy, nếu không `/readyz` bật sớm.
 - Biên gói (depguard, F-01): `internal/app` là gói duy nhất import `internal/<container>`; `tenanttest` và `testkit` chỉ được import từ tệp `_test.go`; `internal/platform/...` không import gói nghiệp vụ.

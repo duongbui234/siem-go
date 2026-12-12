@@ -28,6 +28,10 @@ build: ## Biên dịch mọi chương trình trong cmd/ vào bin/
 test: ## Chạy unit test kèm race detector
 	$(GO) test -race -count=1 ./...
 
+.PHONY: test-integration
+test-integration: ## Test integration trên lab đang chạy (cần `make lab-up`)
+	$(GO) test -race -count=1 -tags integration -timeout 10m ./...
+
 .PHONY: cover
 cover: ## Đo độ phủ test, mở báo cáo HTML
 	$(GO) test -coverprofile=coverage.out ./...

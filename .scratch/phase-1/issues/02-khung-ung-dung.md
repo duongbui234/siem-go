@@ -1,6 +1,6 @@
 # 02: Khung ứng dụng: target, platform, tenant, ids, kafkax, pgx
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** platform
 
@@ -8,12 +8,28 @@
 
 **Blocked by:** None (can start immediately)
 
-- [ ] Registry target theo ADR-0005; `-target=all` và từng target; target lạ thì dừng với danh sách target hợp lệ. Phase 1 đăng ký sẵn tên năm target (thân rỗng tới ticket của nó)
-- [ ] Cấu hình koanf (`SIEM_*` rồi tệp), kiểm hợp lệ trước khi mở cổng; mỗi trường có comment (quy-tac-code mục 6)
-- [ ] Cổng quản trị `/healthz`, `/readyz`, `/metrics`; SIGTERM: `/readyz` 503 → ngừng nhận việc → làm xong việc dở → đóng phụ thuộc, trong hạn 30 s; test bằng `synctest`
-- [ ] slog JSON; kiểu `RawLine`, `Secret` tự che khi log (`LogValue`); test chứng minh giá trị không ra đầu ra log
-- [ ] `tenant.ID` chỉ tạo qua các hàm `From…` (quy-tac-code mục 8); linter hoặc test chặn chuyển kiểu từ chuỗi
-- [ ] `ids`: `event_id`, `signal_id` (16 byte đầu SHA-256), `alert_id` (hex 64); `TestEventIDFixtures`, `TestSignalIDFixtures` khớp fixture của 06-1 mục 3.1 và 06-10 mục 2.4
-- [ ] `kafkax` (franz-go): produce chờ xác nhận `acks=all`, consume theo partition, commit tới offset đã xử lý; test `integration` produce rồi consume khứ hồi trên lab với topic tên ngẫu nhiên
-- [ ] `pgx`: pool có timeout kết nối, đóng êm; `testkit` bắt đầu với Kafka và PostgreSQL của lab (tạo và dọn bằng `t.Cleanup`)
-- [ ] F-10 thêm kiểm: mỗi target đăng ký có container cùng tên trong DSL
+- [x] Registry target theo ADR-0005; `-target=all` và từng target; target lạ thì dừng với danh sách target hợp lệ. Phase 1 đăng ký sẵn tên năm target (thân rỗng tới ticket của nó)
+- [x] Cấu hình koanf (`SIEM_*` rồi tệp), kiểm hợp lệ trước khi mở cổng; mỗi trường có comment (quy-tac-code mục 6)
+- [x] Cổng quản trị `/healthz`, `/readyz`, `/metrics`; SIGTERM: `/readyz` 503 → ngừng nhận việc → làm xong việc dở → đóng phụ thuộc, trong hạn 30 s; test bằng `synctest`
+- [x] slog JSON; kiểu `RawLine`, `Secret` tự che khi log (`LogValue`); test chứng minh giá trị không ra đầu ra log
+- [x] `tenant.ID` chỉ tạo qua các hàm `From…` (quy-tac-code mục 8); linter hoặc test chặn chuyển kiểu từ chuỗi
+- [x] `ids`: `event_id`, `signal_id` (16 byte đầu SHA-256), `alert_id` (hex 64); `TestEventIDFixtures`, `TestSignalIDFixtures` khớp fixture của 06-1 mục 3.1 và 06-10 mục 2.4
+- [x] `kafkax` (franz-go): produce chờ xác nhận `acks=all`, consume theo partition, commit tới offset đã xử lý; test `integration` produce rồi consume khứ hồi trên lab với topic tên ngẫu nhiên
+- [x] `pgx`: pool có timeout kết nối, đóng êm; `testkit` bắt đầu với Kafka và PostgreSQL của lab (tạo và dọn bằng `t.Cleanup`)
+- [x] F-10 thêm kiểm: mỗi target đăng ký có container cùng tên trong DSL
+
+## Comments
+
+- 12/12/2026: phần khung không có LLD nên viết LLD 06-12 trước mã (`d950164`), ddevtk duyệt cùng sáu seam và job CI integration (`b525138`).
+- Commit 1 (`18d441e`): `internal/app`, `platform/config`, `logging`, `health`, `tenant`, `ids`, `cmd/mini-siem`. Tên target lấy từ `workspace.dsl`, nên Alert & Case là `alert-case`. Hàm dựng định danh tên `NewSignalID`, `NewAlertID` vì `SignalID` đã là tên kiểu.
+- Commit 2: `kafkax`, `pgdb`, `testkit`, `make test-integration`, job CI `integration`.
+- Lỗi do test hoặc chạy thử bắt được, đã sửa:
+  - `slog.Any` của struct có `Secret`, `RawLine` đi qua `encoding/json`, bỏ qua `LogValue`: DSN lộ nguyên văn, `RawLine` lộ dạng base64. Thêm `MarshalJSON` che (test đỏ trước).
+  - `siem_build_info` có giá trị 0 (chạy thử binary thấy; test cũ chỉ kiểm tên). Test siết lại, sửa `Set(1)`.
+  - Probe đăng ký xen kẽ với lúc chạy target: target đầu sẵn sàng sớm làm `/readyz` bật trước khi target sau có probe. Sửa: đăng ký mọi probe trước.
+  - `kafkax.Consumer.Close` treo ở `LeaveGroup` khi còn chặn rebalance (test integration timeout 60 s, stack goroutine chỉ ra). Sửa: gỡ chặn trước khi rời nhóm.
+- Điểm hỏng đã thử:
+  - F-10: đổi tên target `alert-case` thành `alertcase` thì `scripts/c4-check.sh` đỏ, nêu đúng tên lệch.
+  - depguard: một tệp không phải test import `tenanttest` thì lint đỏ (luật `testonly`).
+  - `-target=nope` thoát mã 2 kèm danh sách target hợp lệ; cấu hình sai thoát mã 2 trước khi mở cổng.
+- Benchmark `SyslogEventID`: khoảng 288 ns, 4 lần cấp phát mỗi `event_id` (máy dev).

@@ -1,6 +1,9 @@
 # .golangci.yml: cấu hình golangci-lint v2. Chạy: make lint.
 version: "2"
 
+run:
+  build-tags: [integration]    # lint cả test integration, dù `make test` không biên dịch chúng
+
 linters:
   default: standard            # errcheck, govet, ineffassign, staticcheck, unused
   enable:
