@@ -38,3 +38,17 @@ Dùng chung trong tài liệu, issue, test và commit: NFR-xx (yêu cầu), T-xx
 ## Ranh giới
 - `notes/` là ghi chú riêng của ddevtk: chỉ đọc, không sửa nếu không được nhờ.
 - `docs/hoc/` là tài liệu học cũ (lịch 30 ngày, bài theo ngày, câu hỏi phỏng vấn, Go cho người viết TS): chỉ để tham khảo, không cập nhật chúng như tài liệu sản phẩm.
+
+## Agent skills
+
+### Issue tracker
+
+Issue và spec là tệp markdown trong `.scratch/` (commit vào git), mỗi phase hoặc tính năng một thư mục. Xem `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Năm vai trò mặc định, ghi ở dòng `Status:` của từng tệp issue. Xem `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` và `docs/adr/` ở gốc repo. Xem `docs/agents/domain.md`.

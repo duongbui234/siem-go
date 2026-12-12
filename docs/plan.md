@@ -6,6 +6,8 @@
 
 **Thay đổi 12/12/2026 (2):** thêm [`GLOSSARY.md`](../GLOSSARY.md) làm nguồn thuật ngữ, [`docs/rfc/`](rfc/README.md) với RFC-0001 (draft), và việc chốt giấy phép ở mục 9. Sửa theo: [báo cáo nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) và phiên thống nhất thiết kế ngày 12/12/2026.
 
+**Thay đổi 12/12/2026 (3):** theo dõi việc bằng `.scratch/` thay milestone và issue GitHub (mục 5). Sửa theo: ddevtk chốt khi chạy `/setup-matt-pocock-skills`. Chưa sửa theo: nghiệm thu việc 0.10 trong `07-ke-hoach-trien-khai.md`.
+
 **Phase hiện tại:** Phase 0 (Nền). Chưa viết mã sản phẩm cho tới khi Phase 0 thoát.
 
 ## 1. Sản phẩm
@@ -94,7 +96,7 @@ Quy tắc cho mọi phase:
 
 ## 5. Nhịp làm việc
 
-- Milestone trên GitHub là phase, mô tả milestone là tiêu chí thoát. Issue có nhãn loại (feat, bug, debt, docs, spike, security) và khu vực (ingest, normalize, store, search, detect, alert, iam, ops, contract-ext).
+- Việc theo dõi bằng tệp markdown trong `.scratch/` ([docs/agents/issue-tracker.md](agents/issue-tracker.md)), không dùng GitHub Issues hay milestone: mỗi phase một thư mục `.scratch/phase-N/`, `spec.md` ghi tiêu chí thoát, mỗi việc một tệp có dòng `Status:`, `Loại:` (feat, bug, debt, docs, spike, security) và `Khu vực:` (ingest, normalize, store, search, detect, alert, iam, ops, contract-ext).
 - Chu kỳ 2 tuần: đầu chu kỳ chọn issue; cuối chu kỳ demo kịch bản tấn công của `loggen` với phần mới và ghi 5 dòng retro vào `docs/nhat-ky/AAAA-MM-DD.md`.
 - Spike có hạn tối đa 2 ngày, kết quả là một ADR hoặc một dòng trong LLD.
 - Trunk-based, nhánh ngắn `feat/...`, `fix/...`, `docs/...`, squash merge qua PR; Conventional Commits; tag chỉ cho bản phát hành `vX.Y.Z`.
