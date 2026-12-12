@@ -6,6 +6,8 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `archive` đã chạy thử trên PostgreSQL 16.
 
+**Thay đổi 12/12/2026 (4):** mục 3.1: một lô có thể thuộc nhiều shard (một partition chứa nhiều cặp tenant, nguồn), token khử trùng thêm `{shard}`. Sửa theo: HLD thay đổi (11); review ticket 05–16 (12/12/2026), ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
+
 **Thay đổi 12/12/2026 (3):** áp HLD 0.2 cho phần Phase 1. Mục 1, 3.1: Event Sink ghi `events_raw_local` trên shard đích với settings profile `siem_sink` (`insert_quorum`, `async_insert` tường minh), công bố watermark lên `sink.watermark`; dòng `safety_lag` thay bằng watermark. Mục 2.6, 3.3: Normalizer và Event Sink là target của binary `mini-siem` (ADR-0005), không có `cmd/` riêng. Mục 5: panic của một bản ghi vào DLQ với `stage` hậu tố `-panic` (quy-tac-code mục 3). Tên trường làm giàu thống nhất là `siem.asset.criticality` (việc mở 6 đóng). Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
 
 **Thay đổi 12/12/2026 (2):** `auto` chỉ chọn parser trong `allowed_parsers` của nguồn, định dạng tự khai giữ ở `unmapped.claimed_format` (mục 2.2); thêm quy tắc trường hệ thống (mục 2.3, T-19); parser được gán nhưng chưa có hiệu lực thì báo vận hành; hành vi khi lỗi chia theo nhóm lỗi. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-6, K-8, K-10) và 06-4 mục 5.3.
@@ -125,8 +127,8 @@ internal/normalize/
 | Số INSERT song song mỗi bản | 4 | Tránh quá nhiều part mới mỗi giây |
 
 - Một lô chỉ chứa bản ghi của một partition Kafka và là một dải offset liên tục.
-- Chọn shard bằng `cityHash64(tenant_id, source_id) % số_shard` từ cấu hình cụm; một partition Kafka luôn về cùng shard nên lô không bị chia. Phase 1 có một shard.
-- Ghi bằng giao thức native, `INSERT INTO siem.events_raw_local` trên shard đích, tài khoản `siem_sink` với settings profile cùng tên (06-1 mục 6.4): `async_insert` đặt tường minh (VM-10), `insert_quorum` bằng số replica (1 ở lab), `insert_deduplication_token` = hex SHA-256 của `events.norm|{partition}|{offset đầu}|{offset cuối}` (VM-7). Không ghi qua bảng `Distributed` vì INSERT vào đó chạy nền và mất được sau Ack (HLD mục 8.3).
+- Chọn shard bằng `cityHash64(tenant_id, source_id) % số_shard` từ cấu hình cụm. Một partition Kafka chứa nhiều cặp (tenant, nguồn) nên một lô có thể thuộc nhiều shard: chia lô theo shard, mỗi phần một INSERT, commit offset khi mọi phần đã thành công; phần đã ghi được thử lại cùng token nên không trùng. Phase 1 có một shard nên lô không bị chia.
+- Ghi bằng giao thức native, `INSERT INTO siem.events_raw_local` trên shard đích, tài khoản `siem_sink` với settings profile cùng tên (06-1 mục 6.4): `async_insert` đặt tường minh (VM-10), `insert_quorum` bằng số replica (1 ở lab), `insert_deduplication_token` = hex SHA-256 của `events.norm|{partition}|{offset đầu}|{offset cuối}|{shard}` (VM-7). Không ghi qua bảng `Distributed` vì INSERT vào đó chạy nền và mất được sau Ack (HLD mục 8.3).
 - **Watermark:** trước mỗi INSERT ghi nhận mốc bắt đầu; sau mỗi lô và ít nhất mỗi 5 s công bố lên `sink.watermark` (khoá `sink_instance_id`) mốc của INSERT cũ nhất còn chạy, hoặc giờ hiện tại khi không có INSERT nào. Detection dùng `min(W) − 5 s` làm cận trên cửa sổ (06-6 mục 3.2). Lý do và cách loại bản sink đã chết ở HLD mục 8.3. Test: watermark không bao giờ vượt mốc bắt đầu của một INSERT đang chạy (`synctest`, việc 1.7).
 - Thành công → commit offset cuối lô + 1.
 

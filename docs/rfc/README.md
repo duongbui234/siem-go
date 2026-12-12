@@ -1,8 +1,8 @@
 # RFC: đề xuất thay đổi chạm hợp đồng
 
-**Thay đổi 12/12/2026 (2):** trỏ tới khuôn `docs/mau/rfc.md`. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
+**Thay đổi 12/12/2026 (3):** RFC-0001 rejected sau spike 0.9. Sửa theo: ticket `.scratch/phase-0/issues/05-duyet-hld-va-lld-phase-1.md` Q5.
 
-**Thay đổi 12/12/2026 (2):** RFC-0001 rejected sau spike 0.9. Sửa theo: ticket `.scratch/phase-0/issues/05-duyet-hld-va-lld-phase-1.md` Q5.
+**Thay đổi 12/12/2026 (2):** trỏ tới khuôn `docs/mau/rfc.md`. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
 
 **Thay đổi 12/12/2026:** tạo thư mục và chỉ mục, RFC-0001 ở trạng thái draft.
 

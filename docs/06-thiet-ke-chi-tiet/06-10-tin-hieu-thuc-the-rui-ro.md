@@ -4,6 +4,8 @@
 
 **Trạng thái:** Bản nháp 0.1.
 
+**Thay đổi 12/12/2026 (4):** fixture `signal_id` dùng `anchor` là `event_id` 32 ký tự hex. Các "Chưa sửa theo" ở dòng đầu đã sửa ở ticket 14 (`be716c6`): 06-1 mục 4, 6.3; 06-6 mục 2, 4, 5, 9; 06-7 mục 3. Sửa theo: review ticket 05–16 (12/12/2026), ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
+
 **Thay đổi 12/12/2026 (3):** `signal_id` và `event_ids` dài 16 byte (ticket 05 Q4); `Alert` thêm `signal_id` của lần phát (Q1), đã áp vào 06-1 mục 4. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
 
 **Thay đổi 12/12/2026 (2):** chỉ thêm việc mở 6–8 từ [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md); nội dung chưa đổi. Thuật ngữ chế độ gán theo [GLOSSARY.md](../../GLOSSARY.md).
@@ -87,7 +89,7 @@ Fixture (giá trị hex tính khi viết mã đầu tiên, ghi vào `TestSignalI
 | Đầu vào |
 |---|
 | `siem-v1\|signal\|acme\|ssh-bruteforce\|3\|ip:45.9.1.2\|2026-11-25T10:00:00Z` |
-| `siem-v1\|signal\|acme\|ps-encoded\|2\|host:ws-023\|675b1b9cc1722078e1e30a469d45718f16e377933e343b1c24b8ef904b8e89a8` |
+| `siem-v1\|signal\|acme\|ps-encoded\|2\|host:ws-023\|675b1b9cc1722078e1e30a469d45718f` |
 
 ## 3. Dữ liệu
 

@@ -8,9 +8,9 @@
 
 **Thay đổi 12/12/2026 (3):** theo dõi việc bằng `.scratch/` thay milestone và issue GitHub (mục 5). Sửa theo: ddevtk chốt khi chạy `/setup-matt-pocock-skills`. Mục 5 cùng ngày: commit thẳng `main`, không PR. Nghiệm thu 0.10, 0.13 trong `07-ke-hoach-trien-khai.md` sửa theo.
 
-**Thay đổi 12/12/2026 (5):** Phase 0 thoát, phase hiện tại là Phase 1. Sửa theo: ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
-
 **Thay đổi 12/12/2026 (4):** mục 7 đổi ClickHouse native sang 19001, Ingest HTTPS sang 8444, thêm cổng OTLP của Jaeger. Sửa theo: grill Phase 0 vòng 1 Q6, việc 0.8.
+
+**Thay đổi 12/12/2026 (5):** Phase 0 thoát, phase hiện tại là Phase 1. Sửa theo: ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
 
 **Phase hiện tại:** Phase 1 (Lát cắt mỏng), từ 12/12/2026. Phase 0 thoát cùng ngày: bằng chứng ở ticket `.scratch/phase-0/issues/16-dong-phase-0.md`, retro ở [`nhat-ky/2026-12-12.md`](nhat-ky/2026-12-12.md).
 

@@ -6,6 +6,8 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL PostgreSQL (`alertcase.outbox`) và protobuf đã chạy thử (PostgreSQL 16, `protoc` của `grpcio-tools`); DDL ClickHouse chưa chạy trên máy chủ thật, phải chạy lại khi chọn bản LTS (VM-1).
 
+**Thay đổi 12/12/2026 (5):** chạy DDL mục 6.2–6.4 trên ClickHouse 26.8 của lab; sửa theo kết quả: `GRANT` mỗi lệnh một bảng, `deduplicate_insert = 'enable'` thay `insert_deduplicate` (26.x đè setting cũ), `siem_sink` thêm `SELECT` trên bảng Null nguồn của MV. `insert_quorum_timeout` 30 s, `CONST` (HLD mục 8.3 đòi dưới 60 s). Đường dẫn Replicated `/events_local`; migration ở `migrations/clickhouse/` và `migrations/postgres/<schema>/` theo HLD mục 18; mục 8 thêm schema `content`, `monitor`, `fleet` theo ADR-0010. Sửa theo: review ticket 05–16 (12/12/2026), ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
+
 **Thay đổi 12/12/2026 (4):** áp HLD 0.2 và vòng duyệt ticket 05. (1) Mục 3.1: `event_id` là 16 byte đầu của SHA-256, `FixedString(16)` (Q4); kênh ext_edr tính theo nội dung CEF (06-2 mục 4.3); thêm dòng OTLP **(tạm, VM-15)**; fixture tính lại; việc mở 5 đóng. (2) Mục 4: `go_package` sang `gen/…`; `Channel` thêm `CHANNEL_OTLP_HTTP`; `Alert` thêm `risk_score`, `signal_ids`, `mitre_tactics`, `signal_id` của lần phát (Q1), `ORIGIN_RISK_RULE`. (3) Mục 6: bảng local `events_raw_local`, `events_local` và `events` dạng `Distributed` cả ở một node; Event Sink ghi bảng local với `insert_quorum`; `tokenbf_v1` → text index; bỏ **(tạm)** của `ocsf_json` (RFC-0001 rejected, Q5); DDL `signals` cũ thay bằng 06-10 mục 3.2; thêm `pipeline_counts`; tài khoản ghi là `siem_sink`; row policy trên bảng local theo HLD mục 12 kèm `<secret>` của cụm. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`. Chưa sửa theo (không dùng ở Phase 1): mục 5.7 vẫn trỏ 06-2 mục 4.1, đủ cho Phase 6.
 
 **Thay đổi 12/12/2026 (3):** mục 6.2 thêm một dòng số đo spike 0.9; việc mở 1 đóng phần phiên bản OCSF; thêm việc mở 5 (`event_id` nhị phân). Sửa theo: ticket `.scratch/phase-0/issues/09-spike-clickhouse.md`.
@@ -367,7 +369,7 @@ Sysmon EventID 1 (Process Create) → `activity_id` 1 (Launch). `process.name`, 
 
 ## 6. DDL ClickHouse
 
-Mỗi bảng dữ liệu có một bảng `_local` trên từng shard và một bảng `Distributed` cùng tên không hậu tố để đọc. Event Sink ghi thẳng bảng `_local` của shard đích (HLD mục 8.3); dịch vụ đọc dùng bảng `Distributed`. Phase 1 chạy một node nhưng **giữ nguyên dạng này**: cụm `siem` một shard một replica khai báo ở mục 6.1, engine `MergeTree` thay `ReplicatedMergeTree`. Nhờ vậy `chquery`, row policy và tên bảng ở lab giống hệt cụm chuẩn; migration chỉ khác engine (việc 1.6). Migration nằm ở `deploy/clickhouse/migrations/`, chạy bằng tài khoản `siem_ddl`.
+Mỗi bảng dữ liệu có một bảng `_local` trên từng shard và một bảng `Distributed` cùng tên không hậu tố để đọc. Event Sink ghi thẳng bảng `_local` của shard đích (HLD mục 8.3); dịch vụ đọc dùng bảng `Distributed`. Phase 1 chạy một node nhưng **giữ nguyên dạng này**: cụm `siem` một shard một replica khai báo ở mục 6.1, engine `MergeTree` thay `ReplicatedMergeTree`. Nhờ vậy `chquery`, row policy và tên bảng ở lab giống hệt cụm chuẩn; migration chỉ khác engine (việc 1.6). Migration nằm ở `migrations/clickhouse/` (HLD mục 18), chạy bằng tài khoản `siem_ddl`.
 
 ### 6.1 Cấu hình máy chủ
 
@@ -501,7 +503,7 @@ CREATE TABLE siem.events_local
     INDEX idx_host device_hostname TYPE bloom_filter(0.01) GRANULARITY 4,
     INDEX idx_raw lower(raw_data) TYPE text(tokenizer = 'splitByNonAlpha')   -- VM-11
 )
-ENGINE = MergeTree   -- profile chuẩn: ReplicatedMergeTree('/clickhouse/tables/{shard}/events', '{replica}')
+ENGINE = MergeTree   -- profile chuẩn: ReplicatedMergeTree('/clickhouse/tables/{shard}/events_local', '{replica}')
 PARTITION BY (storage_class, toDate(received_at))
 ORDER BY (tenant_id, toStartOfHour(time), class_uid, time)
 TTL toDateTime(cold_at) TO VOLUME 'cold',
@@ -613,10 +615,10 @@ CREATE SETTINGS PROFILE IF NOT EXISTS siem_reader SETTINGS
 CREATE SETTINGS PROFILE IF NOT EXISTS siem_sink SETTINGS
     async_insert = 0 CONST,                                     -- VM-10 quyết bật hay tắt
     insert_quorum = 1 CONST,                                    -- 1 ở lab, 2 ở profile chuẩn
-    insert_quorum_timeout = 60000,
-    insert_deduplicate = 1 CONST,
+    insert_quorum_timeout = 30000 CONST,                        -- dưới 60 s (HLD mục 8.3)
+    deduplicate_insert = 'enable' CONST,                        -- 26.x: đè insert_deduplicate, async_insert_deduplicate
     deduplicate_blocks_in_dependent_materialized_views = 1 CONST,
-    max_execution_time = 30;
+    max_execution_time = 30 CONST;
 
 CREATE USER IF NOT EXISTS siem_sink    IDENTIFIED WITH sha256_password BY '...' SETTINGS PROFILE siem_sink;
 CREATE USER IF NOT EXISTS siem_search  IDENTIFIED WITH sha256_password BY '...' SETTINGS PROFILE siem_reader;
@@ -625,6 +627,8 @@ CREATE USER IF NOT EXISTS siem_archive IDENTIFIED WITH sha256_password BY '...';
 CREATE USER IF NOT EXISTS siem_monitor IDENTIFIED WITH sha256_password BY '...';
 
 GRANT INSERT ON siem.events_raw_local TO siem_sink;
+-- MV đòi người INSERT có SELECT trên bảng nguồn (đã thấy trên 26.8); bảng Null nên không đọc được dòng nào.
+GRANT SELECT ON siem.events_raw_local TO siem_sink;
 -- Đọc qua Distributed cần quyền trên cả bảng Distributed lẫn bảng local (máy từ xa kiểm theo người khởi tạo).
 GRANT SELECT ON siem.events TO siem_search, siem_detect, siem_archive;
 GRANT SELECT ON siem.events_local TO siem_search, siem_detect, siem_archive;
@@ -632,7 +636,8 @@ GRANT SELECT ON siem.events_restored TO siem_search;
 GRANT INSERT ON siem.events_restored TO siem_archive;
 GRANT SELECT, INSERT ON siem.ioc TO siem_detect;
 GRANT INSERT ON siem.pipeline_counts_local TO siem_monitor;
-GRANT SELECT ON siem.pipeline_counts, siem.pipeline_counts_local TO siem_monitor;
+GRANT SELECT ON siem.pipeline_counts TO siem_monitor;
+GRANT SELECT ON siem.pipeline_counts_local TO siem_monitor;
 -- Phase 5 (06-10 mục 3.2): INSERT signals_local cho siem_sink; SELECT signals, signals_local cho siem_detect, siem_search.
 
 -- Lớp phòng thủ thứ hai, trên bảng local: quên điều kiện tenant thì vẫn chỉ thấy tenant trong setting của phiên.
@@ -648,10 +653,11 @@ CREATE ROW POLICY IF NOT EXISTS archive_all ON siem.events_local USING 1 TO siem
 ```
 
 - Mật khẩu là chỗ giữ chỗ; giá trị thật nạp từ bí mật lúc triển khai, không nằm trong repo.
-- Materialized view chạy với quyền của người tạo (`SQL SECURITY DEFINER` trên bản hỗ trợ) để `siem_sink` không cần quyền trên `siem.events`.
+- Materialized view chạy với quyền của người tạo (`SQL SECURITY DEFINER`, mặc định cho MV ở 26.x) nên `siem_sink` không cần quyền trên `siem.events_local`. Người INSERT vẫn cần `SELECT` trên bảng nguồn `events_raw_local`; thiếu thì INSERT bị từ chối (đã thử trên 26.8).
 - Policy là PERMISSIVE: mỗi tài khoản đọc có đúng một policy trên mỗi bảng, nên lọc như RESTRICTIVE mà HLD mục 12 ghi; RESTRICTIVE đứng một mình (không có PERMISSIVE nào) có thể không cho thấy dòng nào tuỳ bản ClickHouse. Kiểm cả hai ở VM-5.
 - E2E của Phase 1 (việc 1.10) dùng đúng các tài khoản trên, không dùng `default`, để quyền và row policy được kiểm ngay từ lát cắt đầu (F-03).
 - Kiểm chứng trên bản LTS đã chọn: cú pháp `getSetting` với custom setting, hành vi của người dùng không có policy nào áp dụng (VM-5).
+- Đã chạy DDL mục 6.2–6.4 trên ClickHouse 26.8.62.8 của lab (12/12/2026, database thử, xoá sau): mọi lệnh chạy được sau hai sửa (`GRANT` một bảng mỗi lệnh; `deduplicate_insert` thay `insert_deduplicate`) và thêm `SELECT` cho `siem_sink`. Kết quả: INSERT hai lần cùng token ra 2 dòng, không phải 4; `siem_search` với `SQL_siem_tenants='acme'` chỉ thấy `acme`, không đặt thì thấy 0 dòng; đổi `readonly` hay `serialize_query_plan` bị từ chối; `siem_archive` thấy mọi tenant; text index trả đúng `hasToken`. Lab chưa có cấu hình mục 6.1 nên người dùng không có policy vẫn đọc hết: cấu hình `access_control_improvements` là bắt buộc, việc 1.6 nạp nó cùng migration. Chưa đo `EXPLAIN indexes = 1` (mục 10).
 
 ## 7. Hợp đồng đọc
 
@@ -675,7 +681,7 @@ Sau bước bỏ trùng mới sắp theo `time` để trả trang. Event Search 
 
 ## 8. Quy ước PostgreSQL
 
-- Database `siem`, mỗi dịch vụ một schema: `registry`, `detection`, `alertcase`, `iam`, `audit`, `search`, `integration`, `archive`.
+- Database `siem`, mỗi dịch vụ một schema: `registry`, `detection`, `alertcase`, `iam`, `audit`, `search`, `content`, `integration`, `archive`, `monitor`, sau 1.0 `fleet` (ADR-0010). Migration của mỗi schema ở `migrations/postgres/<schema>/`.
 - Mỗi dịch vụ một role đăng nhập `svc_<schema>`, `USAGE` và quyền DML trên schema của mình, `INSERT` trên `audit.audit_log`; không role dịch vụ nào có `UPDATE`, `DELETE` trên `audit`. Migration chạy bằng role `siem_migrate`.
 - Khoá chính bảng nghiệp vụ là `(tenant_id, <id>)`; `id` là UUIDv7 sinh trong ứng dụng (sắp được theo thời gian).
 - Cột thời gian là `timestamptz`, lưu UTC. Có `created_at`, `updated_at`; bảng sửa được có `row_version bigint` cho khoá lạc quan.

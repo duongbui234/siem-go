@@ -23,3 +23,7 @@ Bằng chứng 4 tiêu chí thoát (12/12/2026):
 4. **`make lab-up` trên máy sạch dưới 5 phút:** 123 s sau khi xoá image và volume của lab (ticket 08, ClickHouse 26.3, image ClickHouse lúc đó dùng chung với ext-lab nên không xoá); 25–26 s khi đã có image, với ClickHouse 26.8. Đo lại hôm nay không ra số "máy sạch" được: Docker dùng containerd snapshotter, xoá image chỉ xoá tham chiếu, lớp vẫn trong kho content dùng chung với dự án khác. Đánh giá: đạt, biên còn khoảng 177 s cho một image ClickHouse. Số đo trên runner sạch sẽ có ở việc 1.10 (E2E Compose trong CI); không ghi nợ.
 
 Tài liệu D1–D6 đủ (`plan.md` mục 3). Retro ở `docs/nhat-ky/2026-12-12.md`. Việc mang sang: quy trình kỹ thuật việc mở 6 (đối chiếu với Claude Doc quy trình) dời hạn sang tuần đầu Phase 1.
+
+ddevtk xác nhận giữ tiêu chí 4 là đạt, không ghi nợ (12/12/2026).
+
+Review hai trục sau khi đóng (code-review từ `ebf0365^`): các chỗ sửa ghi ở dòng Thay đổi "review ticket 05–16" của HLD (11), 06-1 (5), 06-5 (4), 06-10 (4), 06-2 (đóng Phase 0), `rfc/README.md`. Còn chờ ddevtk: ghi "Phần Phase 1 đã duyệt" cho 06-10 (Phase 1 dùng mục 2.4 và 9).
