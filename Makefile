@@ -3,6 +3,9 @@
 
 .DEFAULT_GOAL := help
 GO ?= go
+# gofmt của đúng toolchain mà go.mod chọn (GOTOOLCHAIN có thể tải bản mới hơn bản trên PATH),
+# để định dạng ở máy dev và ở CI không lệch nhau.
+GOFMT = $(shell $(GO) env GOROOT)/bin/gofmt
 
 .PHONY: help
 help: ## Liệt kê các lệnh
@@ -31,11 +34,11 @@ vet: ## Phân tích tĩnh bằng go vet
 
 .PHONY: fmt
 fmt: ## Định dạng code (gofmt)
-	gofmt -w .
+	$(GOFMT) -w .
 
 .PHONY: check
 check: ## fmt + vet + test: chạy trước mỗi commit
-	@test -z "$$(gofmt -l .)" || (echo "Chưa gofmt:"; gofmt -l .; exit 1)
+	@test -z "$$($(GOFMT) -l .)" || (echo "Chưa gofmt:"; $(GOFMT) -l .; exit 1)
 	$(GO) vet ./...
 	$(GO) test -race -count=1 ./...
 

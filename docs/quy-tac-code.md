@@ -2,6 +2,8 @@
 
 **Trạng thái:** Bản nháp 0.1, chờ ddevtk duyệt. Mọi quy tắc ở đây là đề xuất của người viết, chưa chốt.
 
+**Thay đổi 12/12/2026 (3):** mục 1 thêm module công cụ `tools/`, cách nâng Go và công cụ; repo đã ở Go 1.27.0, toolchain go1.27.5. Sửa theo: việc 0.11, ticket `.scratch/phase-0/issues/11-go-1-27.md`.
+
 **Thay đổi 12/12/2026 (2):** mục 3 thêm phân loại lỗi `internal/platform/errclass`; mục 4 thêm `OutageTracker` cho sự cố tạm thời; mục 8 thêm `tenant.FromJob` và quy tắc tenant của kết quả luật (T-20); mục 13 thêm việc mở cho khuyến nghị nano ngoài phạm vi Phase 0. Sửa theo: [báo cáo nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-18, K-20, K-37).
 
 **Thay đổi 12/12/2026:** bản đầu, rút từ báo cáo [quy trình kỹ thuật và ràng buộc](nghien-cuu/2026-12-11-quy-trinh-ky-thuat-va-rang-buoc.md) (NC-4) mục 2 và phần "Đề xuất" B. Chưa sửa theo: `CLAUDE.md` mục "Quy ước code" (trỏ tới tài liệu này); `go.mod` vẫn là Go 1.25 (việc 0.11 trong [07](07-ke-hoach-trien-khai.md)); `.golangci.yml` chưa có trong repo (mục 12 là bản mẫu).
@@ -39,6 +41,10 @@
 | Nâng bản vá | Trong 7 ngày khi bản vá có sửa lỗi bảo mật mà `govulncheck` báo chạm tới mã của repo; các bản vá khác gom vào lần nâng kế tiếp |
 | Kiểm trong CI | Job `toolchain-check` đọc danh sách bản phát hành chính thức và báo lỗi khi `toolchain` không thuộc hai bản chính mới nhất |
 | Không tự tải toolchain | CI và Dockerfile đặt `GOTOOLCHAIN=local`; máy dev để mặc định `auto` |
+
+**Module công cụ `tools/`:** công cụ Go dùng ở CI và máy dev được ghim bằng chỉ thị `tool` trong `tools/go.mod`, chạy bằng `go tool -modfile=tools/go.mod <tên>` (hiện có golangci-lint, govulncheck, actionlint). Mọi công cụ trong module phải build được cùng nhau theo MVS; công cụ nào kéo phụ thuộc xung đột (gitleaks) hoặc không viết bằng Go (zizmor, markdownlint, mermaid-cli, Structurizr) thì chạy bằng image chính thức ghim theo digest.
+
+**Cách nâng Go:** `go mod edit -go=1.X.0 -toolchain=go1.X.Y` ở gốc và trong `tools/`, `go mod tidy` ở cả hai, `make check`, rồi một commit riêng. Nâng công cụ: `go get -tool <đường dẫn>@<phiên bản>` trong `tools/` rồi `go mod tidy`. Makefile gọi `gofmt` của toolchain đang chọn, không gọi bản trên PATH.
 
 Dùng tính năng của bản Go mới chỉ khi `toolchain` đã nâng. Linter `modernize` gợi ý chỗ có thể dùng API mới của thư viện chuẩn.
 
