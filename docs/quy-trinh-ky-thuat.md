@@ -4,6 +4,8 @@
 
 **Thay đổi 12/12/2026:** bản đầu, rút từ báo cáo [quy trình kỹ thuật và ràng buộc](nghien-cuu/2026-12-11-quy-trinh-ky-thuat-va-rang-buoc.md) (NC-4) phần "Đề xuất" A, C, D, E, F. `docs/plan.md` mục 3 và 5 sửa cùng ngày. Chưa sửa theo: `CLAUDE.md` mục "Thiết kế trước mã" (trỏ tới mục 2 ở đây).
 
+**Thay đổi 12/12/2026 (6):** việc mở 6 dời hạn sang tuần đầu Phase 1. Sửa theo: ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
+
 **Thay đổi 12/12/2026 (5):** ddevtk duyệt, lên bản 1.0; việc mở 7 (bật báo lỗ hổng riêng tư khi repo public). Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
 
 **Thay đổi 12/12/2026 (4):** mục 2.2 trỏ tới khuôn ở `docs/mau/`; `SECURITY.md` đã có (mục 7.5). Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
@@ -412,5 +414,5 @@ Phase 0 chỉ có các bước đã có lệnh (mục 3.5); các bước khác c
 | 3 | Cách kiểm chữ ký cosign khi không có Internet (bundle Sigstore, gốc tin cậy đóng kèm); thử trên bản cài không Internet | Phase 7 |
 | 4 | Thời hạn hỗ trợ LTS (12 tháng là tạm); đối chiếu chính sách của Grafana, Elastic khi có nguồn | Trước 1.0 |
 | 5 | Danh sách giấy phép bị cấm trong binary phát hành cần pháp chế xác nhận | Phase 1 |
-| 6 | Đối chiếu tài liệu này với Claude Doc "Quy trình xây dựng sản phẩm end to end" (vòng đời, DoD, quản lý thay đổi) và sửa chỗ lệch | Phase 0 |
+| 6 | Đối chiếu tài liệu này với Claude Doc "Quy trình xây dựng sản phẩm end to end" (vòng đời, DoD, quản lý thay đổi) và sửa chỗ lệch. Chưa làm khi đóng Phase 0; dời hạn | Tuần đầu Phase 1 |
 | 7 | Bật báo lỗ hổng riêng tư của GitHub (`SECURITY.md`); GitHub chỉ cho bật trên repo public, repo đang private | Khi repo chuyển public |

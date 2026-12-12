@@ -2,7 +2,7 @@
 
 SIEM đa tenant viết bằng Go: nhận log và sự kiện bảo mật của nhiều khách hàng (tenant), chuẩn hoá về OCSF, lưu trữ, tra cứu, phát hiện tấn công và quản lý cảnh báo, vụ việc. Nhận thêm cảnh báo từ ext_edr.
 
-Sản phẩm đang ở **Phase 0 (Nền)**: chốt yêu cầu, kiến trúc và quyết định nền trước khi viết mã sản phẩm. Kế hoạch phase, tài liệu bắt buộc và cách làm việc ở [`docs/plan.md`](docs/plan.md); việc cụ thể từng phase ở [`docs/07-ke-hoach-trien-khai.md`](docs/07-ke-hoach-trien-khai.md).
+Sản phẩm đang ở **Phase 1 (Lát cắt mỏng)**: một dòng log đi từ `loggen` qua syslog TLS tới cảnh báo đọc được qua API. Phase 0 (yêu cầu, kiến trúc, quyết định nền) đã xong 12/12/2026. Kế hoạch phase, tài liệu bắt buộc và cách làm việc ở [`docs/plan.md`](docs/plan.md); việc cụ thể từng phase ở [`docs/07-ke-hoach-trien-khai.md`](docs/07-ke-hoach-trien-khai.md).
 
 ## Nguyên tắc nền
 

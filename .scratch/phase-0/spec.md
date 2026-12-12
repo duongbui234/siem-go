@@ -1,6 +1,6 @@
 # Phase 0: Nền
 
-Status: ready-for-agent
+Status: done
 Loại: docs
 Khu vực: ops
 
