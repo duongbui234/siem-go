@@ -21,15 +21,17 @@
 
 **Thay đổi 12/12/2026 (3):** việc 1.9 nghiệm thu theo `signal_id` (06-7 mục 3): bản phát lại không tăng `hit_count`. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
 
+**Thay đổi 13/12/2026 (5):** mục 1, 6 (việc 1.4), 16, 18 bỏ PR, nhãn issue và testcontainers còn sót ("CI mỗi PR" thành "CI mỗi lần push"): mỗi commit thẳng `main` chạm một khu vực, test medium chạy trên lab Compose qua `testkit`, mọi kích cỡ chạy mỗi lần push (quy-trinh-ky-thuat.md mục 3.4, 4.1, 8). Sửa theo: ticket `.scratch/phase-1/issues/14-doi-chieu-quy-trinh.md`.
+
 **Thay đổi 12/12/2026 (4):** Phase 1 tách thành ticket ở `.scratch/phase-1/` (spec và 14 ticket). Việc 1.6 thêm migration PostgreSQL và cấu hình máy chủ ClickHouse; 1.7 ghi `events_raw_local`; thêm 1.14 (đối chiếu quy trình, dời từ Phase 0). Sửa theo: `.scratch/phase-1/spec.md`.
 
 ---
 
 ## 1. Cách đọc và dùng
 
-- **Mã việc** `P.n` (ví dụ 2.4) là mã cố định: issue trên GitHub ghi mã này ở đầu tiêu đề, PR nhắc mã trong mô tả. Việc thêm sau lấy số tiếp theo, không đánh lại số.
-- **Cột "Nghiệm thu"** là điều kiện để đóng issue; phải đo được bằng test, metric hoặc tài liệu đã duyệt.
-- **LLD trước mã:** mỗi phase bắt đầu bằng việc duyệt LLD liên quan (việc `P.0`). Không mở PR mã của phần chưa có LLD đã duyệt.
+- **Mã việc** `P.n` (ví dụ 2.4) là mã cố định: ticket trong `.scratch/phase-N/issues/` ghi mã này, commit nhắc mã trong thân. Việc thêm sau lấy số tiếp theo, không đánh lại số.
+- **Cột "Nghiệm thu"** là điều kiện để đóng ticket; phải đo được bằng test, metric hoặc tài liệu đã duyệt.
+- **LLD trước mã:** mỗi phase bắt đầu bằng việc duyệt LLD liên quan (việc `P.0`). Không commit mã của phần chưa có LLD đã duyệt.
 - **Tuần cuối mỗi phase** là tuần cứng hoá: không thêm tính năng, chỉ sửa lỗi, trả nợ, chạy diễn tập và ghi `docs/dien-tap/phase-N.md`.
 - **Khoảng 20%** mỗi chu kỳ 2 tuần dành cho nợ (sổ ở `docs/no-ky-thuat.md`, mục 15).
 - Mã ở cột Phụ thuộc: `1.4` là việc khác; `ĐH#n`, `VM-n` là quyết định còn mở (HLD mục 19).
@@ -139,7 +141,7 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 | 1.1 | `loggen` gửi syslog TLS có chứng chỉ client, octet-counting; cờ `-tls-cert`, `-tls-key`, `-tls-ca`, `-addr` | 0.8 | Gửi được tới `openssl s_server` và tới gateway; ground truth không đổi | Unit, tích hợp với máy chủ TLS giả |
 | 1.2 | `internal/app` (đăng ký target, `-target=all`, ADR-0005), `internal/tenant`, `internal/platform`: cấu hình (koanf), log (slog, kiểu che `RawLine`, `Secret`), metric, `/healthz` `/readyz`, `kafkax`, `pgx`, `ids` | 0.7 | `TestEventIDFixtures` khớp 06-1 mục 3; mọi target chạy qua cùng binary `mini-siem`; chạy một target chỉ mở cổng của target đó | Unit |
 | 1.3 | `api/proto` cho `ingest`, `event`, `alert`, `signal`, `dlq`; `buf lint`, `buf breaking` trong CI (F-08 phần protobuf) | 0.5 | Sinh mã Go vào `gen/`, CI kiểm sinh lại không có diff; CI đỏ khi đổi số trường | CI |
-| 1.4 | Ingest Gateway: listener TLS + mTLS, framing octet-counting và LF, Registry YAML (TD-01), envelope, publisher `acks=all`; đếm Ack theo (tenant, giờ) | 1.2, 1.3 | Chứng chỉ lạ bị từ chối; Kafka dừng → gateway ngừng đọc socket, `/readyz` lỗi sau 30 s | Unit framing (có fuzz), tích hợp với Kafka testcontainers |
+| 1.4 | Ingest Gateway: listener TLS + mTLS, framing octet-counting và LF, Registry YAML (TD-01), envelope, publisher `acks=all`; đếm Ack theo (tenant, giờ) | 1.2, 1.3 | Chứng chỉ lạ bị từ chối; Kafka dừng → gateway ngừng đọc socket, `/readyz` lỗi sau 30 s | Unit framing (có fuzz), tích hợp với Kafka của lab Compose (`testkit`) |
 | 1.5 | Normalizer: vòng đọc theo partition, theo dõi offset, parser `syslog3164`, `syslog5424`, `sshd`, map Authentication, Base Event khi lỗi, tính thời gian lưu | 1.3 | Golden test cho 20 dòng sshd mẫu; bản ghi hỏng thành Base Event | Golden, tích hợp |
 | 1.6 | Migration ClickHouse (06-1 mục 6.1, 6.2, 6.4 bản một node), migration PostgreSQL (schema `detection`, `alertcase`, role theo ADR-0010) và gói `internal/storage/chquery` bắt buộc tham số tenant; depguard bật F-01, F-02 | 0.9 | Gói khác import `clickhouse-go` làm CI đỏ; mọi hàm đọc của `chquery` không gọi được khi thiếu tenant | Unit, CI |
 | 1.7 | Event Sink: gom lô, INSERT `events_raw_local` với settings profile `siem_sink` (một node: `insert_quorum=1`), commit sau khi ghi, chia đôi lô hỏng, DLQ, công bố watermark lên `sink.watermark` | 1.6 | Ca bắt buộc 06-5 mục 3.2 (lô 2 hỏng giữa lô 1 và 3) xanh; watermark không vượt mốc bắt đầu của INSERT đang chạy | Tích hợp ClickHouse thật, `synctest` cho watermark |
@@ -210,7 +212,7 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 | 4.6 | Việc nền, lưu kết quả 24 giờ, xuất có quyền riêng | 4.5 | Truy vấn 7 ngày chạy nền xong, đọc theo trang | Tích hợp |
 | 4.7 | API kiểm toán, niêm phong ngày, `siemctl audit verify` | 2.2 | Sửa một dòng trong DB → verify báo lệch đúng ngày, đúng tenant (KT-11) | Tích hợp |
 | 4.8 | Web Console tối thiểu: đăng nhập + MFA, danh sách cảnh báo, trang tra cứu **(công nghệ frontend chọn ở 4.0)** | 4.3, 4.5 | Đoạn D của kịch bản chạy trên console | E2E trình duyệt (Playwright) |
-| 4.9 | Bộ test cách ly đầy đủ F-03 qua API, Event Search, việc nền, con trỏ | 4.5, 4.6 | 100% ca rỗng hoặc 403/404, chạy mỗi PR | E2E |
+| 4.9 | Bộ test cách ly đầy đủ F-03 qua API, Event Search, việc nền, con trỏ | 4.5, 4.6 | 100% ca rỗng hoặc 403/404, chạy mỗi lần push | E2E |
 | 4.10 | Đo NFR-06 trên dữ liệu chuẩn (30 ngày `loggen` một tenant) | 4.5 | p95 < 3 s cho bộ truy vấn 24 giờ | Test tải |
 | 4.11 | Tuần cứng hoá, diễn tập, review bảo mật nội bộ biên API | tất cả | `docs/dien-tap/phase-4.md`; danh sách phát hiện review có chủ | |
 
@@ -314,21 +316,21 @@ Mỗi case có từ phase ghi ở cột Từ và chạy lại ở mọi phase sa
 
 | Mã | Case | Từ | Chạy ở |
 |---|---|---|---|
-| KT-01 | Đoạn A: brute force qua TLS → đúng 1 cảnh báo, F-04 khớp | 1 | CI mỗi PR |
-| KT-02 | Tenant giả trong nội dung → sự kiện vẫn thuộc tenant của danh tính | 2 | CI mỗi PR |
-| KT-03 | Lô bị từ chối giữa hai lô thành công → offset đúng, 1 bản DLQ | 1 | CI mỗi PR |
+| KT-01 | Đoạn A: brute force qua TLS → đúng 1 cảnh báo, F-04 khớp | 1 | CI mỗi lần push |
+| KT-02 | Tenant giả trong nội dung → sự kiện vẫn thuộc tenant của danh tính | 2 | CI mỗi lần push |
+| KT-03 | Lô bị từ chối giữa hai lô thành công → offset đúng, 1 bản DLQ | 1 | CI mỗi lần push |
 | KT-04 | Kill gateway khi RELP và HTTP đang gửi → không mất sau Ack | 2 | CI hằng đêm |
 | KT-05 | Tenant ồn ào → tenant khác giảm < 5% | 2 | CI hằng đêm |
-| KT-06 | Đọc chéo tenant qua mọi đường → rỗng hoặc 403/404 | 3 (kho), 4 (đầy đủ) | CI mỗi PR |
-| KT-07 | Bản ghi hỏng thành Base Event và tra cứu được | 3 | CI mỗi PR |
+| KT-06 | Đọc chéo tenant qua mọi đường → rỗng hoặc 403/404 | 3 (kho), 4 (đầy đủ) | CI mỗi lần push |
+| KT-07 | Bản ghi hỏng thành Base Event và tra cứu được | 3 | CI mỗi lần push |
 | KT-08 | Detection dừng 10 phút → bắt kịp, không thiếu cảnh báo | 5 | CI hằng đêm |
-| KT-09 | Cùng cảnh báo 3 lần → 1 cảnh báo | 1 (detection), 6 (ext_edr) | CI mỗi PR |
+| KT-09 | Cùng cảnh báo 3 lần → 1 cảnh báo | 1 (detection), 6 (ext_edr) | CI mỗi lần push |
 | KT-10 | Đối soát cảnh báo ext_edr (`externalId`) 100% theo bộ lọc của Alert sink | 6 | Diễn tập hằng tuần |
 | KT-11 | Sửa dòng kiểm toán → `audit verify` phát hiện | 4 | CI hằng đêm |
-| KT-12 | Thu hồi chứng chỉ → kết nối đóng ≤ 5 s | 2 | CI mỗi PR |
-| KT-13 | Gói nội dung sửa một byte hoặc ký bằng khoá tenant khác → bị từ chối (T-13) | 3 | CI mỗi PR |
+| KT-12 | Thu hồi chứng chỉ → kết nối đóng ≤ 5 s | 2 | CI mỗi lần push |
+| KT-13 | Gói nội dung sửa một byte hoặc ký bằng khoá tenant khác → bị từ chối (T-13) | 3 | CI mỗi lần push |
 | KT-14 | Luật panic hoặc quá giờ trong Matcher → Event Sink không chậm (T-16) | 5 | CI hằng đêm |
-| KT-15 | Chuỗi đánh dấu trong bản ghi không ra log, metric, span (T-17) | 1 | CI mỗi PR |
+| KT-15 | Chuỗi đánh dấu trong bản ghi không ra log, metric, span (T-17) | 1 | CI mỗi lần push |
 | KT-16 | Tắt Event Sink 10 phút → đối soát báo `missing > 0`, về 0 sau khi chạy lại; canary trễ được báo | 2 | CI hằng đêm |
 
 ## 17. Fitness check theo phase
@@ -348,12 +350,12 @@ Mỗi case có từ phase ghi ở cột Từ và chạy lại ở mọi phase sa
 | F-11 | Không lộ nội dung log của tenant ra log, metric, trace (T-17, KT-15) | 1 |
 | F-12 | Đối soát đầu-cuối `missing = 0` sau ân hạn (HLD mục 8.13) | 2 |
 
-## 18. Mã, PR và test
+## 18. Mã, commit và test
 
-- Cây thư mục theo [HLD mục 18](03-kien-truc-backend.md#18-tổ-chức-mã-go) và [quy-trinh-ky-thuat.md mục 3](quy-trinh-ky-thuat.md#3-tổ-chức-codebase); quy tắc code ở [quy-tac-code.md](quy-tac-code.md). Mỗi PR chỉ chạm một khu vực (nhãn issue), trừ PR đổi hợp đồng.
-- Test chia theo kích cỡ ([quy-trinh-ky-thuat.md mục 4](quy-trinh-ky-thuat.md#4-kiểm-thử)): small (mỗi PR), medium với testcontainers (mỗi PR, < 8 phút), large E2E Compose (mỗi PR cho KT đánh dấu "mỗi PR", phần còn lại hằng đêm); fuzz hằng đêm.
-- Test tải và diễn tập không chạy mỗi PR; kết quả ghi vào `docs/do-tai/` và `docs/dien-tap/` kèm commit đã đo.
-- Một việc trong bảng có thể là nhiều PR; issue đóng khi đủ cột Nghiệm thu.
+- Cây thư mục theo [HLD mục 18](03-kien-truc-backend.md#18-tổ-chức-mã-go) và [quy-trinh-ky-thuat.md mục 3](quy-trinh-ky-thuat.md#3-tổ-chức-codebase); quy tắc code ở [quy-tac-code.md](quy-tac-code.md). Làm một người nên commit thẳng `main` (quy-trinh-ky-thuat.md mục 3.4); mỗi commit chỉ chạm một khu vực (dòng `Khu vực:` của ticket), trừ commit đổi hợp đồng.
+- Test chia theo kích cỡ ([quy-trinh-ky-thuat.md mục 4](quy-trinh-ky-thuat.md#4-kiểm-thử)): small (mỗi lần push), medium trên lab Compose qua `internal/platform/testkit` (mỗi lần push, < 8 phút), large E2E Compose (mỗi lần push cho KT đánh dấu "mỗi lần push", phần còn lại hằng đêm); fuzz hằng đêm.
+- Test tải và diễn tập không chạy mỗi lần push; kết quả ghi vào `docs/do-tai/` và `docs/dien-tap/` kèm commit đã đo.
+- Một việc trong bảng có thể là nhiều commit; ticket trong `.scratch/` đóng khi đủ cột Nghiệm thu.
 
 ## 19. Việc còn mở của kế hoạch
 

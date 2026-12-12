@@ -14,6 +14,8 @@
 
 **Thay đổi 12/12/2026 (6):** mục 7 thêm cổng quản trị 9464; mục 8 test tích hợp dùng lab Compose. Sửa theo: LLD [06-12](06-thiet-ke-chi-tiet/06-12-nen-tang-ung-dung.md), ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
 
+**Thay đổi 13/12/2026 (7):** mục 5 thêm ba câu hỏi trước khi nhận tính năng mới; mục 6 "Việc xong khi" thêm các điểm của DoD mức commit mà bản cũ thiếu (metric và log có cấu trúc, che bí mật, comment tiếng Việt, sáu điểm khi chạm biên tin cậy, thay checklist mẫu PR đã bỏ) và trỏ DoD mức phase, phát hành. Sửa theo: Claude Doc quy trình mục 6.1, 5.5, 8; ticket `.scratch/phase-1/issues/14-doi-chieu-quy-trinh.md`.
+
 **Phase hiện tại:** Phase 1 (Lát cắt mỏng), từ 12/12/2026. Phase 0 thoát cùng ngày: bằng chứng ở ticket `.scratch/phase-0/issues/16-dong-phase-0.md`, retro ở [`nhat-ky/2026-12-12.md`](nhat-ky/2026-12-12.md).
 
 ## 1. Sản phẩm
@@ -106,11 +108,13 @@ Quy tắc cho mọi phase:
 - Chu kỳ 2 tuần: đầu chu kỳ chọn issue; cuối chu kỳ demo kịch bản tấn công của `loggen` với phần mới và ghi 5 dòng retro vào `docs/nhat-ky/AAAA-MM-DD.md`.
 - Spike có hạn tối đa 2 ngày, kết quả là một ADR hoặc một dòng trong LLD.
 - Làm một người: commit thẳng `main`, không nhánh, không PR; push ngay sau commit xanh, CI chạy khi push; Conventional Commits; tag chỉ cho bản phát hành `vX.Y.Z`. Claude là tác giả, ddevtk là người duyệt duy nhất. Có người thứ hai thì quay lại nhánh ngắn và PR ([quy-trinh-ky-thuat.md mục 3.4](quy-trinh-ky-thuat.md#34-quyền-sở-hữu)).
+- Tính năng mới chỉ vào phase khi trả lời được ba câu: phục vụ việc nào trong PRD, NFR-xx nào bị ảnh hưởng, phase nào gánh. Không trả lời được thì để ở "Sau GA".
 - Thay đổi chạm hợp đồng (API, lược đồ sự kiện, topic, envelope, định dạng gói nội dung, hợp đồng ext_edr) cần RFC trong `docs/rfc/` và ADR trước khi viết mã. Đổi lược đồ theo expand, migrate, contract. Ba bậc tài liệu, trạng thái RFC và 11 tiêu chí đủ thiết kế ở [quy-trinh-ky-thuat.md mục 2](quy-trinh-ky-thuat.md#2-thiết-kế-trước-mã).
 
 ## 6. Chất lượng, nợ kỹ thuật, fitness check
 
-- **Việc xong khi:** `make check` và cổng CI xanh; có test cho đường bình thường và ít nhất một điểm hỏng; LLD và sơ đồ khớp mã; nợ mới vào sổ.
+- **Việc xong khi** (mức commit hoặc ticket): `make check` và cổng CI xanh; có test cho đường bình thường và ít nhất một điểm hỏng; LLD và sơ đồ khớp mã; nợ mới vào sổ; đường mới có metric và log có cấu trúc, không log bí mật hay nội dung log của tenant ở INFO; comment tiếng Việt giải thích vì sao. Chạm biên tin cậy (Ingest Gateway, API, Identity & Access, Event Search, xuất dữ liệu) thì cập nhật mô hình đe doạ và ghi trong Comments của ticket đủ sáu điểm: kiểm đầu vào ở chỗ nhận, tenant lấy từ danh tính, giới hạn kích thước và thời gian, có kiểm toán, không log bí mật, có test cho ca bị từ chối.
+- **Phase xong, bản phát hành xong:** theo Claude Doc quy trình mục 8.2, 8.3 (tiêu chí thoát có link bằng chứng, diễn tập đã ghi, không nợ Đỏ, tài liệu khớp mã, tag và changelog; cổng phát hành ở [quy-trinh-ky-thuat.md mục 8](quy-trinh-ky-thuat.md#8-ci)).
 - **Sổ nợ** ở `docs/no-ky-thuat.md`, mã TD-xx cố định, mức Đỏ/Vàng/Xanh. Khoảng 20% mỗi chu kỳ dành cho nợ; phase không thoát khi còn nợ Đỏ. Hai mục đầu: TD-01 registry tenant là tệp YAML ở Phase 1; TD-02 `loggen` gắn tenant trong STRUCTURED-DATA (phải trả trước khi viết test cách ly tenant).
 - **Fitness check** F-01 đến F-12 chạy tự động trong CI (danh sách ở [07 mục 17](07-ke-hoach-trien-khai.md#17-fitness-check-theo-phase)). Ba cái cốt lõi: F-03 đọc chéo tenant luôn bị từ chối, F-04 không mất dữ liệu sau Ack (kiểm toán số lượng), F-07 chất lượng phát hiện không giảm.
 

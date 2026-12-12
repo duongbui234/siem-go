@@ -4,6 +4,8 @@
 
 **Thay đổi 12/12/2026:** bản đầu, rút từ báo cáo [quy trình kỹ thuật và ràng buộc](nghien-cuu/2026-12-11-quy-trinh-ky-thuat-va-rang-buoc.md) (NC-4) phần "Đề xuất" A, C, D, E, F. `docs/plan.md` mục 3 và 5 sửa cùng ngày. Chưa sửa theo: `CLAUDE.md` mục "Thiết kế trước mã" (trỏ tới mục 2 ở đây).
 
+**Thay đổi 13/12/2026 (9):** đóng việc mở 6: đối chiếu với Claude Doc quy trình xong. Vòng đời và quản lý thay đổi khớp (5 loại thay đổi của Claude Doc mục 6.1 ứng với 3 bậc ở mục 2.1); chỗ repo thiếu đã sửa ở `plan.md` mục 5, 6 và `07` mục 1, 6, 16, 18; chỗ Claude Doc cũ hơn repo và câu hỏi cho ddevtk ghi ở Comments của ticket. Sửa theo: ticket `.scratch/phase-1/issues/14-doi-chieu-quy-trinh.md`.
+
 **Thay đổi 13/12/2026 (8):** mục 3.1 thêm `internal/ids` (giữ tiền tố định danh, trước ghi ở `contract`). Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md` (code-review).
 
 **Thay đổi 12/12/2026 (7):** mục 3.1, 4: `testkit` dùng lab Compose thay testcontainers (ddevtk chốt seam Phase 1); gói PostgreSQL tên `pgdb` vì `pgx` trùng thư viện. Sửa theo: LLD [06-12](06-thiet-ke-chi-tiet/06-12-nen-tang-ung-dung.md), ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
@@ -419,5 +421,5 @@ Phase 0 chỉ có các bước đã có lệnh (mục 3.5); các bước khác c
 | 3 | Cách kiểm chữ ký cosign khi không có Internet (bundle Sigstore, gốc tin cậy đóng kèm); thử trên bản cài không Internet | Phase 7 |
 | 4 | Thời hạn hỗ trợ LTS (12 tháng là tạm); đối chiếu chính sách của Grafana, Elastic khi có nguồn | Trước 1.0 |
 | 5 | Danh sách giấy phép bị cấm trong binary phát hành cần pháp chế xác nhận | Phase 1 |
-| 6 | Đối chiếu tài liệu này với Claude Doc "Quy trình xây dựng sản phẩm end to end" (vòng đời, DoD, quản lý thay đổi) và sửa chỗ lệch. Chưa làm khi đóng Phase 0; dời hạn | Tuần đầu Phase 1 |
+| 6 | ~~Đối chiếu tài liệu này với Claude Doc "Quy trình xây dựng sản phẩm end to end" (vòng đời, DoD, quản lý thay đổi) và sửa chỗ lệch.~~ Xong 13/12/2026: danh sách lệch và chỗ Claude Doc cần sửa ở ticket `.scratch/phase-1/issues/14-doi-chieu-quy-trinh.md` | Xong |
 | 7 | Bật báo lỗ hổng riêng tư của GitHub (`SECURITY.md`); GitHub chỉ cho bật trên repo public, repo đang private | Khi repo chuyển public |
