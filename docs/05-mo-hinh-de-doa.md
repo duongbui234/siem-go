@@ -1,6 +1,6 @@
 # 05. Mô hình mối đe doạ mini-siem
 
-**Trạng thái:** Phần 1, chờ ddevtk duyệt. Đây là D5 ở [plan.md mục 3](plan.md#3-tài-liệu-bắt-buộc) và là **nguồn sự thật duy nhất** cho mã T-xx. Phần 1 gồm danh sách T-01..T-24 cùng nơi kiểm, và phân tích STRIDE cho biên **Internet → Ingest Gateway**. Các biên khác được phân tích khi viết LLD chạm tới chúng (phần 2 trở đi). LLD hay commit nào chạm biên tin cậy thì cập nhật tài liệu này (`CLAUDE.md`, "Việc xong khi").
+**Trạng thái:** Phần 1, Chấp nhận (ddevtk, 12/12/2026). Đây là D5 ở [plan.md mục 3](plan.md#3-tài-liệu-bắt-buộc) và là **nguồn sự thật duy nhất** cho mã T-xx. Phần 1 gồm danh sách T-01..T-24 cùng nơi kiểm, và phân tích STRIDE cho biên **Internet → Ingest Gateway**. Các biên khác được phân tích khi viết LLD chạm tới chúng (phần 2 trở đi). LLD hay commit nào chạm biên tin cậy thì cập nhật tài liệu này (`CLAUDE.md`, "Việc xong khi").
 
 **Thay đổi 12/12/2026:** bản đầu. Nhận T-01..T-20 từ [HLD](03-kien-truc-backend.md) mục 16, giữ mã và biện pháp; thêm loại STRIDE, biên, nơi kiểm, phase có kiểm. Phân tích STRIDE biên B1 thêm T-21..T-24. Sửa theo: HLD mục 16 chỉ còn trỏ về đây; 06-4 việc mở 7 và 8 (giới hạn trước xác thực, nén HTTP). Ticket: `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
 

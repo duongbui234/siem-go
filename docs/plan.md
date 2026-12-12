@@ -152,7 +152,7 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [x] Viết ADR-0001 đến 0004 và các con số quy mô trong NFR (12/12/2026)
 - [x] Viết PRD một trang và NFR có mã (12/12/2026, ddevtk duyệt)
 - [ ] Viết `workspace.dsl` mức L1 và L2
-- [x] Viết mô hình tenant và bảng STRIDE cho biên Internet → Ingest Gateway (12/12/2026, chờ ddevtk duyệt)
+- [x] Viết mô hình tenant và bảng STRIDE cho biên Internet → Ingest Gateway (12/12/2026, ddevtk duyệt)
 - [x] Thêm GitHub Actions chạy `make check`, golangci-lint, govulncheck, lint Markdown
 - [x] Dựng Compose lab Kafka, ClickHouse, PostgreSQL theo bảng cổng ở mục 7
 - [x] Mở sổ nợ với TD-01, TD-02, TD-10 và theo dõi việc Phase 0 trong `.scratch/phase-0/` (12/12/2026)

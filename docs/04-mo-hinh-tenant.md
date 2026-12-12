@@ -1,6 +1,6 @@
 # 04. Mô hình tenant mini-siem
 
-**Trạng thái:** Bản 1.0, chờ ddevtk duyệt. Đây là D4 ở [plan.md mục 3](plan.md#3-tài-liệu-bắt-buộc). Mọi LLD dùng chung mô hình này; LLD nào khác trang này thì sửa LLD. Thuật ngữ theo [`GLOSSARY.md`](../GLOSSARY.md); cơ chế cách ly theo từng lớp ở [HLD mục 12](03-kien-truc-backend.md#12-đa-tenant-cách-ly-ở-từng-lớp).
+**Trạng thái:** Bản 1.0, Chấp nhận (ddevtk, 12/12/2026). Đây là D4 ở [plan.md mục 3](plan.md#3-tài-liệu-bắt-buộc). Mọi LLD dùng chung mô hình này; LLD nào khác trang này thì sửa LLD. Thuật ngữ theo [`GLOSSARY.md`](../GLOSSARY.md); cơ chế cách ly theo từng lớp ở [HLD mục 12](03-kien-truc-backend.md#12-đa-tenant-cách-ly-ở-từng-lớp).
 
 **Thay đổi 12/12/2026:** bản đầu, từ grill Phase 0 vòng 3 (một đơn vị vận hành mỗi cụm, người dùng của tenant chỉ đọc và bình luận ở 1.0, vòng đời tenant ba trạng thái), [kiến trúc tổng thể mục 8](kien-truc-tong-the.md#8-tenant-và-dạng-triển-khai), HLD mục 12, 06-4 mục 5, 06-8 mục 2. Sửa theo: 06-8 mục 2.1 (người dùng của tenant có ở 1.0), 06-4 việc mở 6 (cột `status`), tong-quan mục 1 (câu "người dùng phụ"). Ticket: `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
 
@@ -71,7 +71,7 @@ stateDiagram-v2
     DaXoa: Đã xoá
 ```
 
-Xoá chỉ đi từ Tạm ngừng **(tạm)**, để việc huỷ dữ liệu không xảy ra khi tenant còn đang nhận log. Tenant nền tảng không có chuyển trạng thái nào.
+Xoá chỉ đi từ Tạm ngừng (ddevtk duyệt 12/12/2026), để việc huỷ dữ liệu không xảy ra khi tenant còn đang nhận log. Tenant nền tảng không có chuyển trạng thái nào.
 
 | Mặt | Hoạt động | Tenant tạm ngừng | Tenant đã xoá |
 |---|---|---|---|

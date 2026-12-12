@@ -1,6 +1,6 @@
 # 04: Mô hình tenant và STRIDE biên ngoài
 
-**Status:** ready-for-human
+**Status:** done
 **Loại:** docs
 **Khu vực:** iam, ingest
 
@@ -15,7 +15,7 @@
 - [x] Việc mở của 06-4 có mục đổi cột `suspended` sang `status`
 - [x] D5 phần 1 nhận T-01..T-20 từ HLD, giữ mã, thêm cột nơi kiểm (test, analyzer, fitness check)
 - [x] Câu "người dùng phụ" trong tổng quan được sửa cho rõ ranh giới
-- [ ] Dùng đúng thuật ngữ trong `GLOSSARY.md`; ddevtk duyệt bản viết
+- [x] Dùng đúng thuật ngữ trong `GLOSSARY.md`; ddevtk duyệt bản viết
 
 ## Comments
 
@@ -23,3 +23,4 @@
 - Sửa theo: 06-8 mục 2.1 (người dùng của tenant có ở 1.0, quyền mới `case:comment`), 06-4 việc mở 6–8, tong-quan mục 1 và danh sách vai trò.
 - Quyết định tạm cần ddevtk xem: xoá tenant chỉ đi từ Tạm ngừng; quản trị nền tảng không tự có quyền đọc sự kiện của tenant.
 - Chờ ddevtk duyệt D4 và D5 phần 1.
+- 12/12/2026: ddevtk duyệt D4 và D5 phần 1, gồm hai quyết định tạm (xoá chỉ từ Tạm ngừng; quản trị nền tảng không tự đọc dữ liệu tenant).
