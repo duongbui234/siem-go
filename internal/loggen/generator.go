@@ -46,29 +46,29 @@ type Generator struct {
 // Trả CON TRỎ (*Generator) để mọi nơi dùng chung một đối tượng, không sao chép.
 func New(cfg Config) (*Generator, error) {
 	if len(cfg.Tenants) == 0 {
-		return nil, errors.New("loggen: cần ít nhất một tenant")
+		return nil, errors.New("loggen: at least one tenant is required")
 	}
 	if slices.Contains(cfg.Tenants, "") {
-		return nil, errors.New("loggen: tên tenant không được rỗng")
+		return nil, errors.New("loggen: tenant name must not be empty")
 	}
 	if cfg.Rate <= 0 {
-		return nil, fmt.Errorf("loggen: rate phải > 0, nhận %v", cfg.Rate)
+		return nil, fmt.Errorf("loggen: rate must be > 0, got %v", cfg.Rate)
 	}
 	if len(cfg.Sources) == 0 {
-		return nil, errors.New("loggen: cần ít nhất một nguồn")
+		return nil, errors.New("loggen: at least one source is required")
 	}
 	total := 0
 	for _, s := range cfg.Sources {
 		if s.Weight <= 0 {
-			return nil, fmt.Errorf("loggen: trọng số của nguồn %s phải > 0", s.Source.Kind())
+			return nil, fmt.Errorf("loggen: weight of source %s must be > 0", s.Source.Kind())
 		}
 		total += s.Weight
 	}
 	if cfg.ScenarioEvery < 0 {
-		return nil, errors.New("loggen: ScenarioEvery không được âm")
+		return nil, errors.New("loggen: ScenarioEvery must not be negative")
 	}
 	if cfg.ScenarioEvery > 0 && len(cfg.Scenarios) == 0 {
-		return nil, errors.New("loggen: bật ScenarioEvery nhưng không có kịch bản nào")
+		return nil, errors.New("loggen: ScenarioEvery is set but no scenario is enabled")
 	}
 	return &Generator{cfg: cfg, totalWeight: total}, nil
 }

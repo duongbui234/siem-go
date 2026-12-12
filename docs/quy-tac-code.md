@@ -2,6 +2,8 @@
 
 **Trạng thái:** Bản nháp 0.1, chờ ddevtk duyệt. Mọi quy tắc ở đây là đề xuất của người viết, chưa chốt.
 
+**Thay đổi 12/12/2026 (5):** mục 7 chốt chuỗi lỗi và thông điệp log viết tiếng Anh, đóng mục 13 việc 1; `loggen` đổi theo. Sửa theo: ddevtk trả lời ngày 12/12/2026.
+
 **Thay đổi 12/12/2026 (4):** mục 12 thay bản mẫu bằng `.golangci.yml` thật của repo (thêm `exclusions.rules` cho `cmd/`, `loggen`, `fmt.Sprintf`); mục 13 việc 3 gần xong. Sửa theo: việc 0.7, ticket `.scratch/phase-0/issues/07-ci-va-make-check.md`.
 
 **Thay đổi 12/12/2026 (3):** mục 1 thêm module công cụ `tools/`, cách nâng Go và công cụ; repo đã ở Go 1.27.0, toolchain go1.27.5. Sửa theo: việc 0.11, ticket `.scratch/phase-0/issues/11-go-1-27.md`.
@@ -189,7 +191,7 @@ func (s Secret) Reveal() string { return string(s) }
 
 ## 7. Tên, gói và comment
 
-- **Mã viết bằng tiếng Anh** (tên, chuỗi lỗi, thông điệp log); **comment viết tiếng Việt**, giải thích vì sao (`CLAUDE.md`). Ví dụ ở mục 3 dùng chuỗi lỗi tiếng Việt chỉ để minh hoạ cách bọc; mã thật viết `fmt.Errorf("read source certificate %s: %w", sourceID, err)` (mục 13 việc mở 1).
+- **Mã viết bằng tiếng Anh** (tên, chuỗi lỗi, thông điệp log, thông báo lỗi API); **comment viết tiếng Việt**, giải thích vì sao (`CLAUDE.md`). ddevtk chốt ngày 12/12/2026: log của chính mini-siem được tra cứu bằng công cụ và luật viết theo tiếng Anh, và người vận hành bên ngoài đọc được. Thông điệp lỗi trong test (`t.Errorf`) được viết tiếng Việt. Ví dụ ở mục 3 dùng chuỗi lỗi tiếng Việt chỉ để minh hoạ cách bọc; mã thật viết `fmt.Errorf("read source certificate %s: %w", sourceID, err)` (mục 13 việc mở 1).
 - Tên gói: danh từ ngắn, chữ thường, không `util`, `common`, `helper`, `base`, `misc`. Tên trong gói không lặp tên gói: `registry.Service`, không `registry.RegistryService`.
 - Interface khai báo ở gói **dùng** nó, nhỏ (một vài phương thức); hàm trả kiểu cụ thể.
 - Kiểm tuân thủ interface lúc biên dịch: `var _ detect.Emitter = (*emitter)(nil)`.
@@ -370,7 +372,7 @@ Ngoài golangci-lint, CI chạy `govulncheck ./...`, `go vet -vettool` với ana
 
 | # | Việc | Hạn |
 |---|---|---|
-| 1 | Chuỗi lỗi và thông điệp log viết tiếng Anh (đề xuất, mục 7) hay tiếng Việt; ảnh hưởng tra cứu log của chính mini-siem và thông báo lỗi API | Phase 0 |
+| 1 | ~~Chuỗi lỗi và thông điệp log viết tiếng Anh hay tiếng Việt.~~ Đã chốt 12/12/2026: tiếng Anh (mục 7) | Xong |
 | 2 | Viết analyzer `tenantconv` (go/analysis) và nối vào `make lint` | Phase 1, trước mã đầu tiên đụng tenant |
 | 3 | Luật `forbidigo` `fmt.Sprintf` đã giới hạn vào gói truy vấn bằng `exclusions.rules` (12/12/2026); còn thử trên mã truy vấn thật | Phase 1 |
 | 4 | Ngưỡng và cấu hình `gosec`, `revive`, `gocritic` (luật nào tắt, vì sao) chốt sau khi chạy trên mã Phase 1 | Phase 1 |

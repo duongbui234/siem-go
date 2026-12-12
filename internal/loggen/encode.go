@@ -42,7 +42,7 @@ func NewEncoder(name string) (Encoder, error) {
 	}
 	// name = "json" ⇒ không khớp case nào, trả về encoder nil và lỗi có "json".
 	// %q in chuỗi kèm dấu nháy, tiện để thấy cả khoảng trắng thừa.
-	return nil, fmt.Errorf("loggen: không có encoder %q (chọn rfc5424|rfc3164|raw)", name)
+	return nil, fmt.Errorf("loggen: unknown encoder %q (choose rfc5424|rfc3164|raw)", name)
 }
 
 // RFC5424 là định dạng syslog "mới" (2009):

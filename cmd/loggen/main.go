@@ -128,7 +128,7 @@ func run() error {
 		truth = f
 	}
 
-	logger.Info("bắt đầu sinh log",
+	logger.Info("loggen started",
 		keyRate, *rate, keyTenants, *tenants, keyFormat, *format,
 		keyScenarioEvery, every.String(), keySeed, *seed)
 
@@ -187,7 +187,7 @@ func writeAll(w io.Writer, truth io.Writer, enc loggen.Encoder, in <-chan loggen
 			buf = enc.Encode(buf[:0], r) // buf[:0] đặt độ dài về 0; Raw nối Message ⇒ "ok"
 			buf = append(buf, '\n')      // "ok\n"
 			if _, err := bw.Write(buf); err != nil {
-				return st, fmt.Errorf("ghi log: %w", err) // %w bọc lỗi gốc, errors.Is/As vẫn thấy
+				return st, fmt.Errorf("write log: %w", err) // %w bọc lỗi gốc, errors.Is/As vẫn thấy
 			}
 			st.total++            // total: 0 ⇒ 1
 			st.byKind[r.Kind]++   // byKind["nginx"]: 0 ⇒ 1
@@ -195,7 +195,7 @@ func writeAll(w io.Writer, truth io.Writer, enc loggen.Encoder, in <-chan loggen
 				st.byScenario[r.Scenario]++
 				if tw != nil {
 					if err := tw.Encode(truthLine{Time: r.Time, Tenant: r.Tenant, Host: r.Host, Kind: r.Kind, Scenario: r.Scenario}); err != nil {
-						return st, fmt.Errorf("ghi ground truth: %w", err)
+						return st, fmt.Errorf("write ground truth: %w", err)
 					}
 				}
 			}
@@ -224,7 +224,7 @@ func (st stats) log(logger *slog.Logger) {
 	for _, s := range sortedKeys(st.byScenario) {
 		attrs = append(attrs, "scenario."+s, st.byScenario[s])
 	}
-	logger.Info("đã dừng", attrs...)
+	logger.Info("loggen stopped", attrs...)
 }
 
 // sortedKeys trả về khoá của map theo thứ tự tăng dần. Thứ tự duyệt map trong
@@ -267,11 +267,11 @@ func selectSources(list string) ([]loggen.WeightedSource, error) {
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("không có nguồn %q (chọn trong sshd,nginx,sysmon,firewall)", name)
+			return nil, fmt.Errorf("unknown source %q (choose from sshd,nginx,sysmon,firewall)", name)
 		}
 	}
 	if len(picked) == 0 {
-		return nil, errors.New("cần bật ít nhất một nguồn")
+		return nil, errors.New("at least one source must be enabled")
 	}
 	return picked, nil
 }
@@ -287,7 +287,7 @@ func selectScenarios(list string) ([]loggen.Scenario, error) {
 	for _, name := range splitList(list) {
 		s, ok := loggen.ScenarioByName(name)
 		if !ok {
-			return nil, fmt.Errorf("không có kịch bản %q", name)
+			return nil, fmt.Errorf("unknown scenario %q", name)
 		}
 		picked = append(picked, s)
 	}
