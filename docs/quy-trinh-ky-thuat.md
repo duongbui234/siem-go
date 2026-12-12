@@ -4,6 +4,8 @@
 
 **Thay đổi 12/12/2026:** bản đầu, rút từ báo cáo [quy trình kỹ thuật và ràng buộc](nghien-cuu/2026-12-11-quy-trinh-ky-thuat-va-rang-buoc.md) (NC-4) phần "Đề xuất" A, C, D, E, F. `docs/plan.md` mục 3 và 5 sửa cùng ngày. Chưa sửa theo: `CLAUDE.md` mục "Thiết kế trước mã" (trỏ tới mục 2 ở đây).
 
+**Thay đổi 12/12/2026 (4):** mục 2.2 trỏ tới khuôn ở `docs/mau/`; `SECURITY.md` đã có (mục 7.5). Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
+
 **Thay đổi 12/12/2026 (3):** mục 3.5, 8 ghi các cổng `make` của Phase 0 và cách ghim công cụ. Sửa theo: việc 0.7.
 
 **Thay đổi 12/12/2026 (2):** làm một người nên commit thẳng `main`, không nhánh, không PR; CI chạy khi push; Claude là tác giả, ddevtk là người duyệt duy nhất; bỏ CODEOWNERS và mẫu PR, 11 tiêu chí chuyển vào khuôn LLD và RFC; theo dõi việc bằng `.scratch/`. Sửa theo: grill Phase 0 vòng 1 Q1, Q4, vòng 2 Q1, vòng 3 Q1, Q2 (12/12/2026). Mục sửa: 2.1, 2.2, 2.5, 3.4, 3.5, 4, 8, 9.
@@ -69,7 +71,7 @@ stateDiagram-v2
 - RFC `accepted` không sửa nội dung lớn; đổi lớn là RFC mới, trạng thái RFC cũ thành `superseded`.
 - Mỗi RFC `accepted` sinh ít nhất một ADR (mục 2.3), và sửa LLD trong cùng commit hoặc commit kế tiếp.
 
-**Khuôn RFC:**
+**Khuôn RFC** (tệp chép được: [`mau/rfc.md`](mau/rfc.md); khuôn LLD: [`mau/lld.md`](mau/lld.md)):
 
 | Mục | Nội dung |
 |---|---|

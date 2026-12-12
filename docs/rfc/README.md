@@ -1,8 +1,10 @@
 # RFC: đề xuất thay đổi chạm hợp đồng
 
+**Thay đổi 12/12/2026 (2):** trỏ tới khuôn `docs/mau/rfc.md`. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
+
 **Thay đổi 12/12/2026:** tạo thư mục và chỉ mục, RFC-0001 ở trạng thái draft.
 
-Quy trình, trạng thái và khuôn ở [quy-trinh-ky-thuat.md mục 2.2](../quy-trinh-ky-thuat.md#22-rfc). RFC `accepted` sinh ít nhất một ADR và sửa LLD tương ứng.
+Quy trình và trạng thái ở [quy-trinh-ky-thuat.md mục 2.2](../quy-trinh-ky-thuat.md#22-rfc). Viết RFC mới bằng cách chép [khuôn RFC](../mau/rfc.md); khuôn mở đầu bằng 11 tiêu chí đủ thiết kế. RFC `accepted` sinh ít nhất một ADR và sửa LLD tương ứng.
 
 ## Chỉ mục
 

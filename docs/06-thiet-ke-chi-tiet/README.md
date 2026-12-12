@@ -1,5 +1,7 @@
 # 06. Thiết kế chi tiết (LLD)
 
+**Thay đổi 12/12/2026 (2):** mục Khuôn trỏ tới `docs/mau/lld.md`. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
+
 **Thay đổi 12/12/2026:** thêm 06-9, 06-10, 06-11 theo HLD 0.2; 06-2 viết lại thành hợp đồng 0.2 (CEF qua syslog TLS); các LLD 06-1, 06-3 đến 06-8 có dòng "Thay đổi 12/12/2026" liệt kê phần của HLD 0.2 chưa áp vào. Khuôn LLD thêm mục "Sẵn sàng vận hành" và danh sách 11 tiêu chí theo [quy-trinh-ky-thuat.md mục 2](../quy-trinh-ky-thuat.md#2-thiết-kế-trước-mã).
 
 LLD là tầng nằm giữa [HLD 03](../03-kien-truc-backend.md) và mã. Theo [CLAUDE.md](../../CLAUDE.md), mỗi phần phải có LLD được duyệt trước khi viết mã; đổi hợp đồng (protobuf, OpenAPI, DDL, mapping OCSF, hợp đồng ext_edr) cần RFC và ADR.
@@ -29,7 +31,7 @@ Các tài liệu này định nghĩa thứ mà nhiều thành phần dùng chung
 
 ## Khuôn của một LLD
 
-Mỗi LLD có các dòng đầu **HLD cha**, **Trạng thái**, **Thay đổi dd/mm/yyyy**, rồi các mục:
+LLD mới chép từ [khuôn LLD](../mau/lld.md); khuôn mở đầu bằng 11 tiêu chí đủ thiết kế dạng ô tích. Mỗi LLD có các dòng đầu **HLD cha**, **Trạng thái**, **Thay đổi dd/mm/yyyy**, rồi các mục:
 
 1. Mục tiêu và ranh giới (làm gì, không làm gì)
 2. Trình tự (sơ đồ và bảng bước)

@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 12/12/2026 (3):** mục Khuôn trỏ tới khuôn LLD và RFC ở `docs/mau/`. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
+
 **Thay đổi 12/12/2026 (2):** ADR-0001 đến 0004 chuyển sang Chấp nhận (ddevtk). Sửa theo: ticket `.scratch/phase-0/issues/01-chot-bon-adr-nen.md`.
 
 **Thay đổi 12/12/2026:** tạo thư mục, chỉ mục và khuôn; ADR-0001 đến 0009 ở trạng thái Đề xuất. Quy trình viết và duyệt ở [quy-trinh-ky-thuat.md mục 2.3](../quy-trinh-ky-thuat.md#23-adr).
@@ -29,6 +31,8 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0009](0009-chien-luoc-thu-thap.md) | Không agent riêng ở 1.0; collector OTel quản lý bằng OpAMP sau 1.0 | Đề xuất | ĐH#5, NC-2, NC-3 mục 4 |
 
 ## Khuôn
+
+ADR là kết luận; thiết kế chi tiết dùng [khuôn LLD](../mau/lld.md), đề xuất chạm hợp đồng dùng [khuôn RFC](../mau/rfc.md).
 
 Theo MADR 4.0, đổi tên mục sang tiếng Việt. Mục có dấu (tuỳ chọn) được bỏ khi không có gì để ghi.
 
