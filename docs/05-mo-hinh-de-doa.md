@@ -2,6 +2,8 @@
 
 **Trạng thái:** Phần 1, Chấp nhận (ddevtk, 12/12/2026). Đây là D5 ở [plan.md mục 3](plan.md#3-tài-liệu-bắt-buộc) và là **nguồn sự thật duy nhất** cho mã T-xx. Phần 1 gồm danh sách T-01..T-24 cùng nơi kiểm, và phân tích STRIDE cho biên **Internet → Ingest Gateway**. Các biên khác được phân tích khi viết LLD chạm tới chúng (phần 2 trở đi). LLD hay commit nào chạm biên tin cậy thì cập nhật tài liệu này (`CLAUDE.md`, "Việc xong khi").
 
+**Thay đổi 13/12/2026:** T-01, T-23 (phần framing), T-24 có kiểm tự động ở Ingest Gateway; T-22 có hạn chót bắt tay TLS 10 s, phần còn lại vẫn ở Phase 2. Cột "Nơi kiểm" ghi tên test. Sửa theo: ticket `.scratch/phase-1/issues/04-ingest-gateway.md`.
+
 **Thay đổi 12/12/2026:** bản đầu. Nhận T-01..T-20 từ [HLD](03-kien-truc-backend.md) mục 16, giữ mã và biện pháp; thêm loại STRIDE, biên, nơi kiểm, phase có kiểm. Phân tích STRIDE biên B1 thêm T-21..T-24. Sửa theo: HLD mục 16 chỉ còn trỏ về đây; 06-4 việc mở 7 và 8 (giới hạn trước xác thực, nén HTTP). Ticket: `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
 
 ## 1. Biên tin cậy
@@ -21,7 +23,7 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 
 | Mã | STRIDE | Biên | Mối đe doạ | Biện pháp | Nơi kiểm | Có kiểm từ |
 |---|---|---|---|---|---|---|
-| T-01 | S | B1 | Giả tenant bằng nội dung log | Tenant chỉ từ danh tính kết nối (ADR-0003, HLD mục 12) | Test 06-4 mục 8: chứng chỉ `acme` gửi `tenant="globex"` → sự kiện thuộc `acme`, `tenant_mismatch` tăng | Phase 1 |
+| T-01 | S | B1 | Giả tenant bằng nội dung log | Tenant chỉ từ danh tính kết nối (ADR-0003, HLD mục 12) | Test 06-4 mục 8: chứng chỉ `acme` gửi `tenant="globex"` → sự kiện thuộc `acme`, `tenant_mismatch` tăng (`TestGateway_SyslogTLSToIngestRaw_T01`, `TestFromPeerCertificate_T01`, `TestFromTLS_T01`, `TestBuild_TenantFromConnection_T01`) | Phase 1 |
 | T-02 | I | B2, B3 | Đọc chéo tenant qua tra cứu hoặc API | Bộ dựng truy vấn bắt buộc tenant, row policy, kiểm hai lớp ([D4](04-mo-hinh-tenant.md) mục 2) | F-02, F-03 | Phase 1 (F-02), Phase 3–4 (F-03) |
 | T-03 | D | B1 | Nguồn bị chiếm gửi lũ log | Hạn mức theo tenant và nguồn, backpressure, cảnh báo tăng đột biến | Test noisy neighbour (NFR-08) | Phase 2 |
 | T-04 | T, E | B1 → B2 | Chèn mã độc qua log hiển thị trên console | Console mã hoá đầu ra; ký tự điều khiển và ANSI được escape khi hiển thị, giữ nguyên trong kho | Test console với bộ chuỗi độc | Phase 4 |
@@ -42,9 +44,9 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 | T-19 | S, T | B1 | Giả trường hệ thống qua nội dung log hoặc parser (`metadata.tenant_uid`, khoá `siem.*`, định dạng tự khai để chọn parser khác) | Danh tính nguồn quyết định parser (`allowed_parsers`); cột hệ thống nằm trên envelope; Normalizer xoá `siem.*` từ log và ghi đè `metadata.tenant_uid`; kiểm gói từ chối parser ánh xạ vào `siem.*` (06-4 mục 5.3, 06-5 mục 2.3) | Test 06-4 mục 8 (`allowed_parsers`); test Normalizer | Phase 1 |
 | T-20 | T, E | Nội bộ | Luật ghi đè tenant hoặc nguồn trong dòng kết quả để cảnh báo rơi sang tenant khác | Tenant lấy từ việc phát hiện (`tenant.FromJob`); trình biên dịch từ chối alias trùng trường hệ thống; dòng lệch tenant bị bỏ và đếm (06-6 mục 3.5) | Test 06-6 mục 3.5 | Phase 1 |
 | T-21 | T, I | B1 | Nghe lén hoặc sửa log trên đường truyền | Qua Internet chỉ TLS 1.2/1.3 (syslog TLS, RELP-TLS, HTTPS); syslog UDP/TCP rõ chỉ ở listener mạng riêng (ADR-0003, cờ `private_network`) | Test cấu hình: listener UDP/TCP thiếu cờ hoặc nghe IP công cộng thì gateway không khởi động | Phase 2 |
-| T-22 | D | B1 | Cạn tài nguyên **trước khi xác thực**: nhiều kết nối treo ở bắt tay TLS, kết nối mở rồi không gửi (slowloris) | **(đề xuất)** Giới hạn số kết nối chưa xác thực theo IP nguồn và toàn gateway; hạn chót bắt tay TLS và đọc khung đầu; đóng kết nối nhàn rỗi | Test tải: 10.000 kết nối không bắt tay không làm nguồn hợp lệ bị từ chối | Phase 2 |
-| T-23 | D | B1 | Thân HTTP quá lớn hoặc bom giải nén | Giới hạn kích thước khung và bản ghi (`max_record_bytes`, octet-counting > 1 MiB thì đóng); **(đề xuất)** giới hạn thân request và giới hạn sau giải nén nếu bật nén HTTP | Fuzz test `framing`; test thân quá lớn | Phase 1 (framing), Phase 2 (HTTP) |
-| T-24 | R | B1 | Nguồn chối đã gửi một bản ghi, hoặc không truy được bản ghi về kết nối | Mỗi `RawRecord` mang `source_id`, `peer_addr`, `received_at`, `event_id` tất định; bộ đếm Ack theo (tenant, giờ) (06-1, 06-4 mục 8) | F-04 đối soát đếm; test envelope | Phase 1 |
+| T-22 | D | B1 | Cạn tài nguyên **trước khi xác thực**: nhiều kết nối treo ở bắt tay TLS, kết nối mở rồi không gửi (slowloris) | Hạn chót bắt tay TLS 10 s (có từ Phase 1); **(đề xuất)** giới hạn số kết nối chưa xác thực theo IP nguồn và toàn gateway; hạn chót đọc khung đầu; đóng kết nối nhàn rỗi | Test tải: 10.000 kết nối không bắt tay không làm nguồn hợp lệ bị từ chối | Phase 2 |
+| T-23 | D | B1 | Thân HTTP quá lớn hoặc bom giải nén | Giới hạn kích thước khung và bản ghi (`max_record_bytes`, octet-counting > 1 MiB thì đóng); **(đề xuất)** giới hạn thân request và giới hạn sau giải nén nếu bật nén HTTP | Fuzz test `framing` (`FuzzReader`); test thân quá lớn | Phase 1 (framing), Phase 2 (HTTP) |
+| T-24 | R | B1 | Nguồn chối đã gửi một bản ghi, hoặc không truy được bản ghi về kết nối | Mỗi `RawRecord` mang `source_id`, `peer_addr`, `received_at`, `event_id` tất định; bộ đếm Ack theo (tenant, giờ) (06-1, 06-4 mục 8) | F-04 đối soát đếm; test envelope (`TestBuild_TenantFromConnection_T01`), bộ đếm chỉ tăng sau Ack (`TestPublish_CountsOnlyAcked_F04`) | Phase 1 |
 
 ## 3. Phần 1: STRIDE biên B1 (Internet → Ingest Gateway)
 

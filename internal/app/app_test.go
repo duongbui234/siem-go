@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/duongbui234/mini-siem/internal/app"
 	"github.com/duongbui234/mini-siem/internal/platform/health"
+	"github.com/duongbui234/mini-siem/internal/platform/testkit"
 )
 
 // Seam: app.Run(ctx, args, env, …) với target giả (LLD 06-12 mục 8.1).
@@ -375,32 +378,55 @@ func TestRun_NewFailureClosesCreatedTargets(t *testing.T) {
 	}
 }
 
-// Target thật chưa cần phụ thuộc ngoài khởi động và tắt được từ bảng mặc định. Target đã có
-// thân thật (normalizer, cần Kafka và tệp Registry) được kiểm ở test integration của nó và ở
-// E2E -target=all (ticket 10); ở đây chỉ kiểm nó dừng sớm với lỗi rõ khi thiếu cấu hình.
+// Bảng target thật của Phase 1 khởi động được với -target=all: không trùng tên target
+// hay tên metric giữa các target (quy-tac-code mục 10).
+//
+// Không chạy trong synctest: ingest-gateway nghe socket TCP thật, mà chờ trên socket thật
+// không phải "chặn bền" của synctest. Kafka trỏ vào cổng không ai nghe: producer chưa kết nối
+// khi tạo, nên target vẫn khởi động và sẵn sàng; đường Kafka có test integration riêng.
 func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"ingest-gateway", "event-sink", "detection-scheduler", "alert-case"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				l := newPipeListener()
-				done := make(chan error, 1)
-				go func() {
-					done <- app.Run(ctx, []string{"-target=" + name}, nil, io.Discard,
-						app.WithListen(func(string) (net.Listener, error) { return l, nil }))
-				}()
-				synctest.Wait()
-				if code, _ := newAdmin(t, l).get("/readyz"); code != http.StatusOK {
-					t.Errorf("/readyz = %d với -target=%s, muốn 200", code, name)
-				}
-				cancel()
-				if err := <-done; err != nil {
-					t.Errorf("Run(-target=%s) = %v, muốn nil", name, err)
-				}
-			})
-		})
+	pki := testkit.NewPKI(t)
+	server := pki.Server(t)
+	registry := filepath.Join(t.TempDir(), "registry.yaml")
+	if err := os.WriteFile(registry, []byte("tenants: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{
+		"SIEM_KAFKA_BROKERS=127.0.0.1:1",
+		"SIEM_INGEST_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
+		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
+		"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,
+		"SIEM_INGEST_REGISTRY_FILE=" + registry,
+		"SIEM_NORMALIZER_REGISTRY_FILE=" + registry,
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	l := newPipeListener()
+	done := make(chan error, 1)
+	go func() {
+		done <- app.Run(ctx, []string{"-target=all"}, env, io.Discard,
+			app.WithListen(func(string) (net.Listener, error) { return l, nil }))
+	}()
+	a := newAdmin(t, l)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		code, body := a.get("/readyz")
+		if code == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("/readyz = %d %q sau 10 s với -target=all, muốn 200", code, body)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("Run(-target=all) trả về sớm: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run(-target=all) = %v, muốn nil", err)
 	}
 }
 

@@ -8,13 +8,20 @@ package tenant
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
 )
 
-// ErrInvalid báo giá trị không phải slug tenant hợp lệ.
-var ErrInvalid = errors.New("invalid tenant id")
+var (
+	// ErrInvalid báo giá trị không phải slug tenant hợp lệ.
+	ErrInvalid = errors.New("invalid tenant id")
+	// ErrUnverified báo kết nối TLS chưa có chứng chỉ client đã được xác minh theo CA.
+	ErrUnverified = errors.New("peer certificate not verified")
+)
 
 // slug theo 06-1 mục 3.1: không chứa "|" nên chuỗi ghép của định danh không mơ hồ.
 var slug = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
@@ -37,6 +44,27 @@ func (id ID) IsZero() bool { return id.v == "" }
 func FromRecordKey(key []byte) (ID, error) {
 	head, _, _ := bytes.Cut(key, []byte("|"))
 	return parse(string(head))
+}
+
+// FromPeerCertificate trả tenant của nguồn đã trình chứng chỉ client trên kết nối TLS cs
+// (Ingest Gateway, ADR-0003, T-01). Chỉ chấp nhận kết nối đã xác minh chuỗi chứng chỉ theo
+// CA (cs.VerifiedChains khác rỗng): cấu hình TLS lỡ tay không đòi chứng chỉ client thì hàm
+// từ chối chứ không tin chứng chỉ chưa kiểm.
+//
+// lookup tra Registry theo vân tay SHA-256 (hex chữ thường) của chứng chỉ lá và trả slug
+// tenant đã đăng ký cho vân tay đó. Tenant chỉ đến từ Registry, không bao giờ từ subject hay
+// SAN của chứng chỉ, càng không từ nội dung log. Lỗi của lookup được bọc nguyên để người gọi
+// phân biệt "danh tính lạ" với "Registry không trả lời".
+func FromPeerCertificate(cs tls.ConnectionState, lookup func(fingerprintSHA256 string) (string, error)) (ID, error) {
+	if len(cs.VerifiedChains) == 0 || len(cs.PeerCertificates) == 0 {
+		return ID{}, ErrUnverified
+	}
+	sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
+	slug, err := lookup(hex.EncodeToString(sum[:]))
+	if err != nil {
+		return ID{}, fmt.Errorf("resolve peer certificate: %w", err)
+	}
+	return parse(slug)
 }
 
 // parse là chỗ duy nhất tạo ID có giá trị; mọi hàm From… đi qua đây.

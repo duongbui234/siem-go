@@ -4,6 +4,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 12/12/2026), gồm mục 7 và các seam ở mục 8.1.
 
+**Thay đổi 13/12/2026 (6):** ticket 04 thêm vào nền tảng: `tenant.FromPeerCertificate` (mục 2.3); `kafkax.Producer.Produce` không chờ kèm callback và `Flush`, producer nén zstd, linger 5 ms (HLD mục 9, 06-4 mục 3); phần cấu hình `ingest.*` (mục 4.1); khoá log `source_id`, `reason`, `fingerprint`; `testkit.NewPKI` sinh CA tạm cho test mTLS. Test `-target=all` với target thật không còn chạy trong synctest vì `ingest-gateway` nghe socket thật. Việc mở 1 (`errclass`) dời sang ticket 07: gateway không tự quyết thử lại (franz-go thử lại lỗi tạm thời, callback chỉ nhận lỗi vĩnh viễn). Sửa theo: ticket `.scratch/phase-1/issues/04-ingest-gateway.md`.
+
 **Thay đổi 13/12/2026 (5):** sửa theo code-review ticket 02: `Service.Close(ctx)` và `Close` nằm trong hạn tắt; cổng quản trị có chủ, chết thì tiến trình tắt; mốc stopped ghi thời lượng tắt; không log ERROR khi đã trả lỗi; `logging.New` bỏ tham số target (khoá target từng bị gắn hai lần); `SIEM_KAFKA_BROKERS` tách theo dấu phẩy (trước đó thành một phần tử); `Poll` không bỏ bản ghi tốt khi một partition lỗi; `Consumer.Close(ctx)`; chính sách `AtStart`; luật depguard cho mọi gói container. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
 
 **Thay đổi 12/12/2026 (4):** commit thứ hai của ticket 02: `kafkax.Consumer.Close` gỡ chặn rebalance trước khi rời nhóm; `pgdb` bọc lỗi phân tích của pgx; golangci-lint chạy với build tag `integration`; job CI `integration` dựng lab trên runner; `make test-integration`. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
@@ -107,7 +109,7 @@ sequenceDiagram
 
 ### 2.3 Tenant
 
-Phần này không nhận dữ liệu từ ngoài. `tenant.ID` chỉ được tạo bằng các hàm `From…` của gói `tenant` (quy-tac-code mục 8). Ticket 02 có `FromRecordKey` (đọc lại khoá Kafka `tenant_id|…` do chính hệ thống ghi). `FromPeerCertificate`, `FromJob`, `FromClaims`, `FromIngestToken` thêm ở ticket của target dùng nó, cùng nơi danh tính được xác minh.
+Phần này không nhận dữ liệu từ ngoài. `tenant.ID` chỉ được tạo bằng các hàm `From…` của gói `tenant` (quy-tac-code mục 8). Ticket 02 có `FromRecordKey` (đọc lại khoá Kafka `tenant_id|…` do chính hệ thống ghi). Ticket 04 có `FromPeerCertificate(cs, lookup)`: chỉ nhận kết nối TLS đã xác minh chuỗi chứng chỉ, tra Registry theo vân tay SHA-256 của chứng chỉ lá; tenant không bao giờ đọc từ subject hay SAN. `FromJob`, `FromClaims`, `FromIngestToken` thêm ở ticket của target dùng nó, cùng nơi danh tính được xác minh.
 
 ## 3. Module Go
 
@@ -170,6 +172,7 @@ type Deps struct {
 | `shutdown_timeout` | `SIEM_SHUTDOWN_TIMEOUT` | `30s` | Hạn tắt, phải nhỏ hơn hạn chờ của nền tảng chạy; ≤ 0 là lỗi |
 | `kafka.brokers` | `SIEM_KAFKA_BROKERS` | không có | Danh sách `host:port` ngăn bởi dấu phẩy; target cần Kafka mà trống thì lỗi ở `New` |
 | `postgres.dsn` | `SIEM_POSTGRES_DSN` | không có | Kiểu `logging.Secret`; target cần PostgreSQL mà trống thì lỗi ở `New` |
+| `ingest.*` | `SIEM_INGEST_*` | xem 06-4 mục 7 | Phần của `ingest-gateway` (ticket 04) |
 
 Mỗi target thêm phần cấu hình của nó dưới khoá riêng (`ingest.*`, `sink.*`…) ở ticket của nó. Biến môi trường đè tệp, để triển khai đổi một giá trị mà không sửa tệp. Tóm tắt cấu hình được log INFO khi khởi động; `Secret` tự che.
 
@@ -243,7 +246,7 @@ Theo quy-tac-code mục 4: handler JSON ra stdout; `RawLine`, `Secret` che cả 
 
 ## 9. Việc còn mở
 
-1. `errclass` và `OutageTracker` (quy-tac-code mục 3, 4): thêm ở ticket 04, nơi đầu tiên phải phân biệt lỗi tạm thời.
+1. `errclass` và `OutageTracker` (quy-tac-code mục 3, 4): thêm ở ticket 07 (Event Sink), nơi đầu tiên tự quyết thử lại hay chia lô; ticket 04 không cần vì franz-go tự thử lại lỗi tạm thời của producer.
 2. Trace OpenTelemetry tới Jaeger lab: thêm ở ticket đầu tiên có span; ticket 13 (T-17) kiểm span nên phải có trước ticket 13.
 3. Nhóm target `ingest`, `pipeline`, `control`: Phase 7.
 4. Xác thực Kafka và ACL theo topic: Phase 7.

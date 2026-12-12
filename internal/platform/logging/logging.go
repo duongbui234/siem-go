@@ -13,23 +13,26 @@ import (
 
 // Khoá thuộc tính log dùng chung (snake_case, sloglint no-raw-keys).
 const (
-	KeyTarget     = "target"      // tên target đang ghi log
-	KeyInstanceID = "instance_id" // UUIDv7 sinh khi tiến trình khởi động
-	KeyTenantID   = "tenant_id"   // khi thao tác thuộc một tenant
-	KeyError      = "error"
-	KeyRecord     = "record" // giá trị RawLine
-	KeyToken      = "token"  // giá trị Secret
-	KeyConfig     = "config"
-	KeyAddr       = "addr"
-	KeyDuration   = "duration"
-	KeyLen        = "len"     // độ dài byte của RawLine
-	KeyContent    = "content" // chỗ của nội dung đã che
-	KeyParser     = "parser"  // tên parser của Normalizer
-	KeyTopic      = "topic"
-	KeyPartition  = "partition"
-	KeyOffset     = "offset"
-	KeyStack      = "stack" // stack của panic đã chặn; không chứa giá trị panic (T-17)
-	KeyCount      = "count"
+	KeyTarget      = "target"      // tên target đang ghi log
+	KeyInstanceID  = "instance_id" // UUIDv7 sinh khi tiến trình khởi động
+	KeyTenantID    = "tenant_id"   // khi thao tác thuộc một tenant
+	KeyError       = "error"
+	KeyRecord      = "record" // giá trị RawLine
+	KeyToken       = "token"  // giá trị Secret
+	KeyConfig      = "config"
+	KeyAddr        = "addr"
+	KeyDuration    = "duration"
+	KeyLen         = "len"     // độ dài byte của RawLine
+	KeyContent     = "content" // chỗ của nội dung đã che
+	KeyParser      = "parser"  // tên parser của Normalizer
+	KeyTopic       = "topic"
+	KeyPartition   = "partition"
+	KeyOffset      = "offset"
+	KeyStack       = "stack" // stack của panic đã chặn; không chứa giá trị panic (T-17)
+	KeyCount       = "count"
+	KeySourceID    = "source_id"
+	KeyReason      = "reason"      // lý do từ chối, cùng giá trị với nhãn reason của metric
+	KeyFingerprint = "fingerprint" // vân tay SHA-256 của chứng chỉ, không phải bí mật
 )
 
 const redacted = "[redacted]"

@@ -3,17 +3,22 @@ package app
 import (
 	"context"
 
+	"github.com/duongbui234/mini-siem/internal/ingest"
 	"github.com/duongbui234/mini-siem/internal/normalize"
 	"github.com/duongbui234/mini-siem/internal/platform/health"
 	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
 )
+
+func newIngestGateway(ctx context.Context, d Deps) (Service, error) {
+	return ingest.New(ctx, d.Config, d.Logger, d.Metrics)
+}
 
 // defaultTargets là bảng target của Phase 1. Bảng khai báo tường minh thay vì init() tự đăng ký
 // (quy-tac-code mục 6): nhìn một chỗ thấy đủ target, và F-10 so được với workspace.dsl.
 // Ticket 04–09 thay New của từng dòng bằng hàm tạo trong internal/<container>.
 func defaultTargets() []Target {
 	return []Target{
-		{Name: "ingest-gateway", New: newIdle}, // ticket 04
+		{Name: "ingest-gateway", New: newIngestGateway},
 		{Name: "normalizer", New: newNormalizer},
 		{Name: "event-sink", New: newIdle},          // ticket 07
 		{Name: "detection-scheduler", New: newIdle}, // ticket 08

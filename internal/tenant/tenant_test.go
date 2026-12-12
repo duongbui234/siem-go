@@ -1,6 +1,10 @@
 package tenant_test
 
 import (
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"testing"
 
@@ -56,5 +60,61 @@ func TestIDZero(t *testing.T) {
 	}
 	if got.IsZero() {
 		t.Errorf("FromRecordKey(acme|web01).IsZero() = true, muốn false")
+	}
+}
+
+// T-01: tenant chỉ đến từ Registry tra theo vân tay của chứng chỉ đã xác minh.
+func TestFromPeerCertificate_T01(t *testing.T) {
+	t.Parallel()
+	leaf := &x509.Certificate{Raw: []byte("chứng chỉ acme/web01")}
+	sum := sha256.Sum256(leaf.Raw)
+	fp := hex.EncodeToString(sum[:])
+	verified := tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
+	errRegistry := errors.New("registry down")
+	registry := func(got string) (string, error) {
+		if got != fp {
+			return "", errRegistry
+		}
+		return "acme", nil
+	}
+	tests := []struct {
+		name    string
+		cs      tls.ConnectionState
+		lookup  func(string) (string, error)
+		want    string
+		wantErr error
+	}{
+		{name: "chứng chỉ đã xác minh, có trong Registry", cs: verified, lookup: registry, want: "acme"},
+		{
+			name:    "có chứng chỉ nhưng chưa xác minh chuỗi",
+			cs:      tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}},
+			lookup:  registry,
+			wantErr: tenant.ErrUnverified,
+		},
+		{name: "không có chứng chỉ", cs: tls.ConnectionState{}, lookup: registry, wantErr: tenant.ErrUnverified},
+		{
+			name:    "Registry lỗi thì lỗi được bọc nguyên",
+			cs:      verified,
+			lookup:  func(string) (string, error) { return "", errRegistry },
+			wantErr: errRegistry,
+		},
+		{
+			name:    "Registry trả slug sai",
+			cs:      verified,
+			lookup:  func(string) (string, error) { return "Acme Corp", nil },
+			wantErr: tenant.ErrInvalid,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tenant.FromPeerCertificate(tt.cs, tt.lookup)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("FromPeerCertificate lỗi = %v, muốn %v", err, tt.wantErr)
+			}
+			if err == nil && got.String() != tt.want {
+				t.Errorf("FromPeerCertificate = %q, muốn %q", got.String(), tt.want)
+			}
+		})
 	}
 }

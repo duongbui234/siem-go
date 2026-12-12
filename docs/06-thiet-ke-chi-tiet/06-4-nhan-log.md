@@ -4,6 +4,8 @@
 
 **Trạng thái:** Bản nháp. Phần syslog TLS + mTLS và Registry dạng YAML (mục 2 dòng Syslog TLS, 3, 5.1, 6) đã duyệt cho Phase 1 (ddevtk, 12/12/2026, ticket 05); phần còn lại trước Phase 2.
 
+**Thay đổi 13/12/2026:** khớp mã Phase 1 của ticket 04. Mục 4: listener syslog TLS nằm ngay trong `internal/ingest` (một kênh; tách `listener/` khi có kênh thứ hai), Registry YAML là `identity.Static` trong `internal/ingest/identity` thay vì `internal/registry/yamlsource` (F-01 cấm gateway import gói của container Registry), chưa có `quota/` (Phase 2); `Publisher` có thêm `PublishWait` chặn cho TCP/TLS; `tenant.ID` của kết nối đi qua `tenant.FromPeerCertificate`. Mục 3: luật tách khung chi tiết, lý do từ chối, hạn bắt tay 10 s, bộ đếm Ack xuất thành `siem_ingest_acked_records_total{tenant,hour}`. Mục 5.1: tệp lab do `make lab-certs` sinh. Mục 7: cấu hình `ingest.*`, metric thêm. Mục 9: việc mở 9 (fuzz hằng đêm). Topic Phase 1 tạo bằng `make lab-topics`. Sửa theo: ticket `.scratch/phase-1/issues/04-ingest-gateway.md`.
+
 **Thay đổi 11/12/2026:** bản đầu. DDL `registry` đã chạy thử trên PostgreSQL 16.
 
 **Thay đổi 12/12/2026 (6):** mục 4: Ingest Gateway là target của binary `mini-siem` (ADR-0005). Phần Phase 1 đã duyệt. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
@@ -72,11 +74,22 @@ flowchart LR
 | Producer | Một client `franz-go` dùng chung, `ProducerLinger(5ms)`, `ProducerBatchCompression(zstd)`, `RequiredAcks(AllISRAcks)`, idempotent; callback xác nhận gắn với từng bản ghi |
 | Ack | RELP: trả `rsp` theo `txnr` khi bản ghi đó được xác nhận. HTTP: chờ mọi bản ghi của lô rồi trả `202`; một bản lỗi thì trả `503` cho cả lô (client gửi lại cùng `Idempotency-Key`, `event_id` không đổi) |
 
+**Phase 1 (mã ticket 04), chi tiết đã chốt:**
+
+- **Tách khung** (`internal/ingest/framing`): chọn kiểu theo byte đầu của từng khung như rsyslog (chữ số 1–9 là octet-counting, còn lại là LF), nên một kết nối trộn được hai kiểu. Dòng rỗng giữa các bản ghi LF bị bỏ. Bản ghi LF cuối không có ký tự LF trước khi nguồn đóng kết nối vẫn được nhận. Dòng LF dài quá 1 MiB cũng đóng kết nối như octet-counting. Luồng đứt giữa một khung octet-counting thì khung đó mất và đếm `siem_ingest_framing_errors_total`.
+- **Lý do từ chối** (nhãn `reason` của `siem_ingest_rejected_total`): `tls_handshake` (chứng chỉ lạ, hết hạn, không do CA ingest ký, không có chứng chỉ, hoặc quá hạn bắt tay 10 s), `unknown_identity`, `channel_not_allowed`, `unverified`, `registry_unavailable`. Bắt tay hỏng log DEBUG (máy quét Internet sinh rất nhiều); danh tính lạ log WARN kèm vân tay để người vận hành thêm vào Registry.
+- **`tenant_hint`**: đọc trong STRUCTURED-DATA của bản ghi RFC 5424, cắt còn 64 byte; khác tenant của danh tính thì tăng `siem_ingest_tenant_mismatch_total{tenant}`.
+- **Hàng đợi**: `Publish` trả `ErrBackpressure` ngay khi hàng đợi tenant đầy (cho HTTP 429 ở Phase 2); `PublishWait` chặn tới khi có chỗ, kết nối TCP/TLS dùng hàm này nên đầy là ngừng đọc socket. Một bản ghi lớn hơn cả giới hạn vẫn vào được khi hàng đợi rỗng.
+- **Bộ đếm Ack** theo (tenant, giờ UTC của `received_at`) chỉ tăng trong callback xác nhận của Kafka; xuất qua `/metrics` thành `siem_ingest_acked_records_total{tenant,hour}` (giữ 48 giờ) để F-04 và E2E đọc. Bản ghi lỗi vĩnh viễn không được đếm.
+- **Kafka không tới được**: franz-go thử lại lỗi tạm thời không giới hạn; bản ghi nằm trong hàng đợi có giới hạn, không bỏ. Có bản ghi chờ mà Kafka im lặng quá 30 s thì `/readyz` lỗi, hồi phục thì sẵn sàng lại.
+
 **Đóng gateway an toàn:** khi nhận SIGTERM, `/readyz` báo không sẵn sàng, ngừng nhận kết nối mới, chờ tối đa 20 s để producer xả hàng đợi, đóng kết nối còn lại. RELP và HTTP chưa Ack sẽ được nguồn gửi lại.
 
 ## 4. Module Go
 
 Target `ingest-gateway` của binary `mini-siem` (ADR-0005), đăng ký trong `internal/app`; không có `cmd/` riêng.
+
+Phase 1 (ticket 04) có: `internal/ingest` (target: `gateway.go`, `conn.go` là listener syslog TLS), `framing/`, `identity/` (gồm `Static` đọc Registry YAML, TD-01), `envelope/`, `publish/`. Registry YAML nằm trong `identity` vì F-01 cấm gateway import gói của container Registry; Phase 2 thay `Static` bằng client gRPC của Registry, giữ `Resolver`. Cây đầy đủ khi xong Phase 2:
 
 ```text
 internal/ingest/
@@ -104,10 +117,16 @@ type Resolver interface {
 }
 
 // publish.Publisher ghi một bản ghi và gọi done khi Kafka xác nhận hoặc lỗi.
-// Publish trả ErrBackpressure ngay khi hàng đợi của tenant đầy, không chặn.
+// Publish trả ErrBackpressure ngay khi hàng đợi của tenant đầy, không chặn;
+// PublishWait chặn tới khi có chỗ (TCP/TLS: ngừng đọc socket).
 type Publisher interface {
     Publish(ctx context.Context, rec *ingestv1.RawRecord, done func(error)) error
+    PublishWait(ctx context.Context, rec *ingestv1.RawRecord, done func(error)) error
 }
+
+// identity.FromTLS xác thực kết nối đã bắt tay: tenant đi qua tenant.FromPeerCertificate,
+// chỉ chấp nhận chứng chỉ đã xác minh chuỗi (VerifiedChains khác rỗng).
+func FromTLS(ctx context.Context, r Resolver, cs tls.ConnectionState, channel string) (Conn, error)
 ```
 
 ## 5. Dữ liệu
@@ -131,7 +150,9 @@ tenants:
         cert_fingerprint_sha256: "…"   # in ra bởi make lab-certs
 ```
 
-Trả TD-01 ở Phase 2: thay `yamlsource` bằng `store`, giữ nguyên interface `Resolver`.
+Trả TD-01 ở Phase 2: thay `identity.Static` bằng client của Registry (`store` phía Registry), giữ nguyên interface `Resolver`.
+
+Phase 1: tệp nạp một lần lúc khởi động, sai thì gateway không khởi động; trường lạ là lỗi (gõ sai tên trường không được âm thầm thành nguồn không ai kết nối được); một vân tay chỉ thuộc một nguồn; `max_record_bytes` mặc định 65536, trong khoảng 1024–1048576; `timezone` mặc định `UTC`. Trên lab, `make lab-certs` sinh `deploy/lab/certs/registry.yaml` (gitignore) với acme/web01 và globex/web01.
 
 ### 5.2 Phase 2: schema `registry`
 
@@ -302,7 +323,9 @@ Nhóm lỗi theo [quy-tac-code.md mục 3](../quy-tac-code.md#3-lỗi-panic-và-
 
 ## 7. Vận hành
 
-- Metric ở HLD mục 14; thêm `siem_registry_cache_entries`, `siem_ingest_queue_bytes{tenant}`.
+- Metric ở HLD mục 14; thêm `siem_registry_cache_entries`, `siem_ingest_queue_bytes{tenant}`. Phase 1 có thêm `siem_ingest_acked_records_total{tenant,hour}`, `siem_ingest_tenant_mismatch_total{tenant}`, `siem_ingest_truncated_total{tenant}`, `siem_ingest_framing_errors_total`, `siem_ingest_publish_errors_total`; `siem_ingest_records_total{tenant,channel}` và `siem_ingest_ack_seconds` chỉ tính bản ghi đã được Kafka xác nhận.
+- Cấu hình (`internal/platform/config`, biến môi trường `SIEM_INGEST_*`): `ingest.listen_addr` (mặc định `127.0.0.1:6514`), `ingest.tls_cert`, `ingest.tls_key`, `ingest.client_ca`, `ingest.registry_file` (bắt buộc khi chạy target), `ingest.topic` (mặc định `ingest.raw`), `ingest.queue_bytes` (mặc định 8 MiB), `ingest.gateway_id` (mặc định tên máy).
+- Topic Phase 1 (`ingest.raw`, `events.norm`, hai DLQ, `signals`, `alert`, `sink.watermark`) tạo bằng `make lab-topics` theo HLD mục 9; `make lab-up` gọi nó, `make lab-check` kiểm số partition.
 - Cảnh báo vận hành: `IngestKafkaStalled`, `IngestRejectSpike` (tỉ lệ từ chối > 1% trong 5 phút), `SourceSilent`, `TenantMismatchSeen`, `ClientCertExpiringSoon`.
 - Runbook: `docs/runbooks/ingest-kafka-stalled.md`, `docs/runbooks/source-silent.md`, `docs/runbooks/rotate-ingest-ca.md` (Phase 7).
 
@@ -329,3 +352,4 @@ Nhóm lỗi theo [quy-tac-code.md mục 3](../quy-tac-code.md#3-lỗi-panic-và-
 6. Đổi cột `suspended boolean` của `registry.tenants` sang `status` (`active`, `suspended`, `deleted`) theo vòng đời tenant ở [D4 mục 3](../04-mo-hinh-tenant.md#3-vòng-đời-tenant). Làm khi viết schema Registry ở Phase 2.
 7. T-22 ([D5](../05-mo-hinh-de-doa.md)): giới hạn số kết nối chưa xác thực theo IP nguồn và toàn gateway, hạn chót bắt tay TLS và đọc khung đầu, đóng kết nối nhàn rỗi; lỗi trả cho nguồn chỉ có mã lý do chung. Chốt con số ở Phase 2.
 8. T-23: HTTP NDJSON có nhận nén (`Content-Encoding: gzip`, `zstd`) không; nếu có thì giới hạn thân request và kích thước sau giải nén. Chốt ở Phase 2.
+9. Fuzz `framing` chạy dài trong CI hằng đêm (mục 8): Phase 1 có `FuzzReader` chạy các hạt giống trong `make test` và đã chạy tay; chưa có job hằng đêm. Thêm khi có workflow hằng đêm đầu tiên.

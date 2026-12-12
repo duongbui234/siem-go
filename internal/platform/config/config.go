@@ -37,6 +37,8 @@ type Config struct {
 	Postgres Postgres `koanf:"postgres"`
 	// Normalizer là phần riêng của target normalizer.
 	Normalizer Normalizer `koanf:"normalizer"`
+	// Ingest là phần của target ingest-gateway (LLD 06-4 mục 4).
+	Ingest Ingest `koanf:"ingest"`
 }
 
 // Normalizer cấu hình target normalizer (LLD 06-5 mục 2).
@@ -78,6 +80,29 @@ type Postgres struct {
 	DSN logging.Secret `koanf:"dsn"`
 }
 
+// Ingest cấu hình Ingest Gateway. Các tệp TLS và Registry chỉ bắt buộc khi chạy target
+// ingest-gateway: thiếu thì target báo lỗi ở New, tiến trình không khởi động.
+type Ingest struct {
+	// ListenAddr là host:port của listener syslog TLS, mặc định 127.0.0.1:6514 (plan.md mục 7);
+	// trong Compose đặt ":6514". Cổng bận thì target không khởi động.
+	ListenAddr string `koanf:"listen_addr"`
+	// TLSCert, TLSKey là chứng chỉ và khoá PEM của gateway (make lab-certs: ingest.crt, ingest.key).
+	TLSCert string `koanf:"tls_cert"`
+	TLSKey  string `koanf:"tls_key"`
+	// ClientCA là PEM của CA ingest ký chứng chỉ nguồn; chứng chỉ client không do CA này ký
+	// bị từ chối ở bước bắt tay.
+	ClientCA string `koanf:"client_ca"`
+	// RegistryFile là tệp Registry YAML của Phase 1 (06-4 mục 5.1, TD-01); sai thì không khởi động.
+	RegistryFile string `koanf:"registry_file"`
+	// Topic là topic Kafka nhận RawRecord, mặc định ingest.raw; test đặt topic tên ngẫu nhiên.
+	Topic string `koanf:"topic"`
+	// QueueBytes là giới hạn hàng đợi chờ Kafka xác nhận của mỗi tenant, byte; mặc định
+	// 8 MiB (06-4 mục 3). Đầy thì gateway ngừng đọc socket của tenant đó. Âm là lỗi.
+	QueueBytes int64 `koanf:"queue_bytes"`
+	// GatewayID ghi vào gateway_id của mỗi bản ghi; trống thì dùng tên máy.
+	GatewayID string `koanf:"gateway_id"`
+}
+
 // envKeys ánh xạ biến môi trường sang khoá cấu hình. Bảng tường minh thay vì suy từ dấu "_",
 // vì "shutdown_timeout" và "admin.addr" không phân biệt được bằng quy tắc thay ký tự.
 var envKeys = map[string]string{
@@ -88,12 +113,25 @@ var envKeys = map[string]string{
 	"SIEM_POSTGRES_DSN":     "postgres.dsn",
 
 	"SIEM_NORMALIZER_REGISTRY_FILE": "normalizer.registry_file",
+
+	"SIEM_INGEST_LISTEN_ADDR":   "ingest.listen_addr",
+	"SIEM_INGEST_TLS_CERT":      "ingest.tls_cert",
+	"SIEM_INGEST_TLS_KEY":       "ingest.tls_key",
+	"SIEM_INGEST_CLIENT_CA":     "ingest.client_ca",
+	"SIEM_INGEST_REGISTRY_FILE": "ingest.registry_file",
+	"SIEM_INGEST_TOPIC":         "ingest.topic",
+	"SIEM_INGEST_QUEUE_BYTES":   "ingest.queue_bytes",
+	"SIEM_INGEST_GATEWAY_ID":    "ingest.gateway_id",
 }
 
 var defaults = map[string]any{
 	"admin.addr":       "127.0.0.1:9464",
 	"log.level":        "info",
 	"shutdown_timeout": "30s",
+
+	"ingest.listen_addr": "127.0.0.1:6514",
+	"ingest.topic":       "ingest.raw",
+	"ingest.queue_bytes": 8 << 20,
 }
 
 // Load đọc cấu hình từ mặc định, tệp YAML path (bỏ qua khi rỗng) và env dạng "KEY=value",
@@ -155,6 +193,15 @@ func (c Config) validate() error {
 	}
 	if _, _, err := net.SplitHostPort(c.Admin.Addr); err != nil {
 		errs = append(errs, fmt.Errorf("admin.addr %q: want host:port", c.Admin.Addr))
+	}
+	if _, _, err := net.SplitHostPort(c.Ingest.ListenAddr); err != nil {
+		errs = append(errs, fmt.Errorf("ingest.listen_addr %q: want host:port", c.Ingest.ListenAddr))
+	}
+	if c.Ingest.Topic == "" {
+		errs = append(errs, errors.New("ingest.topic: must not be empty"))
+	}
+	if c.Ingest.QueueBytes < 0 {
+		errs = append(errs, fmt.Errorf("ingest.queue_bytes %d: must not be negative", c.Ingest.QueueBytes))
 	}
 	if slices.Contains(c.Kafka.Brokers, "") {
 		errs = append(errs, errors.New("kafka.brokers: empty entry"))

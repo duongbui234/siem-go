@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 )
@@ -47,11 +48,33 @@ func NewProducer(cfg Config) (*Producer, error) {
 	}
 	cl, err := kgo.NewClient(append(cfg.opts(),
 		kgo.RequiredAcks(kgo.AllISRAcks()), // idempotent là mặc định của franz-go và cần acks=all
+		// HLD mục 9: nén zstd; linger 5 ms (06-4 mục 3) đủ gom lô mà không thêm độ trễ Ack đáng kể.
+		kgo.ProducerBatchCompression(kgo.ZstdCompression()),
+		kgo.ProducerLinger(5*time.Millisecond),
 	)...)
 	if err != nil {
 		return nil, fmt.Errorf("create kafka producer: %w", err)
 	}
 	return &Producer{cl: cl}, nil
+}
+
+// Produce gửi rec không chờ; done được gọi đúng một lần khi rec đã được đủ bản sao xác nhận
+// (err nil) hoặc thất bại hẳn. Lỗi tạm thời (broker mất, thiếu ISR) được franz-go thử lại
+// không giới hạn, nên Kafka dừng thì done chưa được gọi: người gọi tự giới hạn số bản ghi
+// đang chờ (Ingest Gateway: hàng đợi theo tenant), không đệm vô hạn.
+//
+// ctx huỷ trước khi rec được gửi thì rec thất bại; muốn bản ghi đang chờ sống qua lúc tắt
+// thì truyền context.WithoutCancel và dùng Flush có hạn.
+func (p *Producer) Produce(ctx context.Context, rec *kgo.Record, done func(*kgo.Record, error)) {
+	p.cl.Produce(ctx, rec, done)
+}
+
+// Flush chờ mọi bản ghi đã Produce có kết quả, tới khi ctx hết hạn.
+func (p *Producer) Flush(ctx context.Context) error {
+	if err := p.cl.Flush(ctx); err != nil {
+		return fmt.Errorf("flush producer: %w", err)
+	}
+	return nil
 }
 
 // ProduceSync ghi recs và chờ tới khi từng bản ghi được xác nhận hoặc lỗi.

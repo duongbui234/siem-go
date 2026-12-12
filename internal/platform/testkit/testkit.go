@@ -1,6 +1,7 @@
 // Package testkit dựng phụ thuộc thật cho test integration trên lab Compose đang chạy
 // (`make lab-up`): mỗi test có topic, schema tên ngẫu nhiên riêng, dọn bằng t.Cleanup
-// (ddevtk chốt seam 12/12/2026, LLD 06-12 mục 1.3). Chỉ import từ tệp _test.go (depguard).
+// (ddevtk chốt seam 12/12/2026, LLD 06-12 mục 1.3), và CA tạm cho test mTLS (PKI, không cần
+// lab). Chỉ import từ tệp _test.go (depguard).
 //
 // Địa chỉ mặc định theo bảng cổng lab (plan.md mục 7); CI hay máy khác đổi bằng
 // SIEM_TEST_KAFKA_BROKERS, SIEM_TEST_POSTGRES_DSN.

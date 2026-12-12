@@ -21,6 +21,7 @@ func TestLoad(t *testing.T) {
 		Admin:           config.Admin{Addr: "127.0.0.1:9464"},
 		Log:             config.Log{Level: "info"},
 		ShutdownTimeout: 30 * time.Second,
+		Ingest:          config.Ingest{ListenAddr: "127.0.0.1:6514", Topic: "ingest.raw", QueueBytes: 8 << 20},
 	}
 	tests := []struct {
 		name string
@@ -48,6 +49,20 @@ func TestLoad(t *testing.T) {
 				c.ShutdownTimeout = 5 * time.Second
 				c.Postgres.DSN = logging.Secret("postgres://u:p@h/db")
 				c.Log.Level = "DEBUG"
+			},
+		},
+		{
+			name: "env của Ingest Gateway, số byte đọc từ chuỗi",
+			env: []string{
+				"SIEM_INGEST_LISTEN_ADDR=:6514", "SIEM_INGEST_TLS_CERT=/c/ingest.crt", "SIEM_INGEST_TLS_KEY=/c/ingest.key",
+				"SIEM_INGEST_CLIENT_CA=/c/ca.crt", "SIEM_INGEST_REGISTRY_FILE=/c/registry.yaml",
+				"SIEM_INGEST_TOPIC=t1", "SIEM_INGEST_QUEUE_BYTES=65536", "SIEM_INGEST_GATEWAY_ID=gw-1",
+			},
+			want: func(c *config.Config) {
+				c.Ingest = config.Ingest{
+					ListenAddr: ":6514", TLSCert: "/c/ingest.crt", TLSKey: "/c/ingest.key", ClientCA: "/c/ca.crt",
+					RegistryFile: "/c/registry.yaml", Topic: "t1", QueueBytes: 65536, GatewayID: "gw-1",
+				}
 			},
 		},
 		{
@@ -84,6 +99,11 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{name: "hạn tắt không dương", env: []string{"SIEM_SHUTDOWN_TIMEOUT=0s"}, wantKeys: []string{"shutdown_timeout"}},
 		{name: "địa chỉ quản trị thiếu cổng", env: []string{"SIEM_ADMIN_ADDR=localhost"}, wantKeys: []string{"admin.addr"}},
 		{name: "broker rỗng giữa danh sách", env: []string{"SIEM_KAFKA_BROKERS=a:1,,b:2"}, wantKeys: []string{"kafka.brokers"}},
+		{
+			name:     "cấu hình Ingest sai",
+			env:      []string{"SIEM_INGEST_LISTEN_ADDR=6514", "SIEM_INGEST_TOPIC=", "SIEM_INGEST_QUEUE_BYTES=-1"},
+			wantKeys: []string{"ingest.listen_addr", "ingest.topic", "ingest.queue_bytes"},
+		},
 		{
 			name:     "nhiều trường sai cùng lúc",
 			env:      []string{"SIEM_LOG_LEVEL=loud", "SIEM_ADMIN_ADDR=x", "SIEM_SHUTDOWN_TIMEOUT=-1s"},
