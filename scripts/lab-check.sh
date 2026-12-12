@@ -13,6 +13,8 @@
 #   5. Topic mới tạo nhận đúng cấu hình bền của ADR-0004: RF 3, ISR đủ 3,
 #      min.insync.replicas=2, unclean.leader.election.enable=false.
 #   6. Topic của Phase 1 (scripts/lab-topics.sh) có mặt với số partition của HLD mục 9.
+#   7. ClickHouse đã nạp cấu hình máy chủ của LLD 06-1 mục 6.1 (cụm siem, storage policy
+#      siem_tiered); thiếu thì row policy không chặn tài khoản chưa có policy (T-15).
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -65,6 +67,14 @@ check_version() { # tên, phiên bản mong đợi, phiên bản thật
 # Đọc tài khoản từ biến môi trường trong container, để script không chứa mật khẩu.
 ch=$("${compose[@]}" exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" -q "SELECT version()"' 2>/dev/null)
 check_version clickhouse "$(tag_of clickhouse/clickhouse-server)" "$ch"
+
+# --- 7. Cấu hình máy chủ ClickHouse (06-1 mục 6.1) -------------------------------
+# Đứng trước phần Kafka vì phần đó thoát sớm khi không broker nào chạy.
+chq() { "${compose[@]}" exec -T clickhouse sh -c "clickhouse-client --user \"\$CLICKHOUSE_USER\" --password \"\$CLICKHOUSE_PASSWORD\" -q \"$1\"" 2>/dev/null; }
+[ "$(chq "SELECT count() FROM system.clusters WHERE cluster = 'siem'")" = "1" ] \
+  && ok "clickhouse có cụm siem" || bad "clickhouse cụm siem" "chưa nạp deploy/clickhouse/config.d/siem.xml"
+[ "$(chq "SELECT count() FROM system.storage_policies WHERE policy_name = 'siem_tiered'")" = "2" ] \
+  && ok "clickhouse có storage policy siem_tiered" || bad "clickhouse storage policy" "thiếu siem_tiered"
 
 pg=$("${compose[@]}" exec -T postgres psql -U siem_lab -d siem -tAc 'SHOW server_version' 2>/dev/null | tr -d '[:space:]')
 check_version postgres "$(tag_of postgres)" "$pg"

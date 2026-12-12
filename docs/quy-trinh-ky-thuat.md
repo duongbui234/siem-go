@@ -4,6 +4,8 @@
 
 **Thay đổi 12/12/2026:** bản đầu, rút từ báo cáo [quy trình kỹ thuật và ràng buộc](nghien-cuu/2026-12-11-quy-trinh-ky-thuat-va-rang-buoc.md) (NC-4) phần "Đề xuất" A, C, D, E, F. `docs/plan.md` mục 3 và 5 sửa cùng ngày. Chưa sửa theo: `CLAUDE.md` mục "Thiết kế trước mã" (trỏ tới mục 2 ở đây).
 
+**Thay đổi 13/12/2026 (10):** mục 3.1: migration PostgreSQL theo khuôn một tệp của `goose` (`-- +goose Up`/`Down`) cộng `bootstrap.sql` cho role và schema, vì `goose` không đọc tệp `{up,down}` tách. Sửa theo: LLD 06-13 mục 4.2, ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
+
 **Thay đổi 13/12/2026 (9):** đóng việc mở 6: đối chiếu với Claude Doc quy trình xong. Vòng đời và quản lý thay đổi khớp (5 loại thay đổi của Claude Doc mục 6.1 ứng với 3 bậc ở mục 2.1); chỗ repo thiếu đã sửa ở `plan.md` mục 5, 6 và `07` mục 1, 6, 16, 18; chỗ Claude Doc cũ hơn repo và câu hỏi cho ddevtk ghi ở Comments của ticket. Sửa theo: ticket `.scratch/phase-1/issues/14-doi-chieu-quy-trinh.md`.
 
 **Thay đổi 13/12/2026 (8):** mục 3.1 thêm `internal/ids` (giữ tiền tố định danh, trước ghi ở `contract`). Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md` (code-review).
@@ -175,7 +177,7 @@ mini-siem/
 ├── gen/                            # mã sinh từ proto, commit vào repo, không sửa tay
 ├── content/                        # nội dung nhà cung cấp: parsers/, rules/, mappings/, lists/, tests/, regression.yaml
 ├── migrations/
-│   ├── postgres/<schema>/NNNN_ten.{up,down}.sql
+│   ├── postgres/bootstrap.sql, postgres/<schema>/NNNNN_ten.sql   # khuôn một tệp của goose (LLD 06-13)
 │   └── clickhouse/NNNN_ten.{up,down}.sql
 ├── test/
 │   ├── integration/                # nhiều container trong một tiến trình, phụ thuộc thật

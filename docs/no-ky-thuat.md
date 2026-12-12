@@ -1,5 +1,7 @@
 # Sổ nợ kỹ thuật
 
+**Thay đổi 13/12/2026 (3):** thêm TD-11 (tài khoản chạy migration). Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
+
 **Thay đổi 13/12/2026 (2):** TD-01 sinh thật ở ticket 04 (Ingest Gateway). Sửa theo: ticket `.scratch/phase-1/issues/04-ingest-gateway.md`.
 
 **Thay đổi 13/12/2026 (1):** thêm TD-09 (parser `syslog3164`, `syslog5424`, `sshd` viết bằng Go trong Normalizer). Sửa theo: ticket `.scratch/phase-1/issues/05-normalizer-va-parser-sshd.md`.
@@ -23,3 +25,4 @@ Khoảng 20% mỗi chu kỳ dành cho trả nợ (`plan.md` mục 6). Trả xong
 | TD-07 | Khoá CA lab nằm trong tệp cục bộ (`deploy/lab/certs/ca.key`, gitignore) | Lab cần mTLS ngay ở Phase 1, chưa có dịch vụ ký riêng hay HSM | 0.8 | 7.7 | Đỏ ở Phase 7 | Đang nợ |
 | TD-09 | Parser `syslog3164`, `syslog5424`, `sshd` viết bằng Go trong Normalizer (`internal/normalize/parsers`), gán thẳng cho nguồn, chưa qua gói nội dung; chưa có giới hạn 5 ms CPU mỗi bản ghi (06-5 mục 2.3) | Lát cắt mỏng Phase 1 cần dòng `sshd` thành OCSF trước khi có Content Service; parser Phase 1 chỉ dùng regex RE2 nên thời gian tuyến tính theo độ dài dòng | 1.5 | 3.1 | Đỏ ở Phase 3 | Đang nợ |
 | TD-10 | `go.mod` còn Go 1.25, đã hết hỗ trợ | Có sẵn từ thời dự án học | có sẵn | 0.11 | Đỏ ở Phase 0 | Đã trả 12/12/2026 (Go 1.27.0, toolchain go1.27.5; ticket 11) |
+| TD-11 | Migration ClickHouse chạy bằng tài khoản quản trị của lab, chưa có `siem_ddl`; bootstrap PostgreSQL chạy bằng superuser `siem_lab` (LLD 06-13 mục 1.2) | Lab một người vận hành; tách quyền cần installer và quản lý bí mật | 1.6 | 7.7 | Vàng | Đang nợ |

@@ -1,0 +1,57 @@
+// Package chconn mở kết nối clickhouse-go thô cho cây chquery. Nằm dưới internal/ để chỉ chquery
+// và chmigrate gọi được: kết nối thô chạy được SQL bất kỳ không qua kiểm tenant, nên gói ngoài
+// không được cầm nó (F-02, LLD 06-13 mục 3).
+package chconn
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/duongbui234/mini-siem/internal/platform/logging"
+)
+
+// DialTimeout là hạn mở kết nối và ping: ClickHouse chết thì báo lỗi sau chừng này, không treo.
+const DialTimeout = 5 * time.Second
+
+// ErrNoAddr là lỗi khi cấu hình không có địa chỉ.
+var ErrNoAddr = errors.New("clickhouse address not configured")
+
+// Options là phần cấu hình kết nối dùng chung của chquery và chmigrate.
+type Options struct {
+	Addr     []string
+	Database string // rỗng: database default của tài khoản
+	Username string
+	Password logging.Secret
+}
+
+// Dial mở pool và ping một lần trong hạn; lỗi thì đóng pool và trả lỗi.
+func Dial(ctx context.Context, o Options) (driver.Conn, error) {
+	if len(o.Addr) == 0 {
+		return nil, ErrNoAddr
+	}
+	conn, err := clickhouse.Open(&clickhouse.Options{
+		Addr: o.Addr,
+		Auth: clickhouse.Auth{
+			Database: o.Database,
+			Username: o.Username,
+			Password: o.Password.Reveal(),
+		},
+		DialTimeout: DialTimeout,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open clickhouse: %w", err)
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, DialTimeout)
+	defer cancel()
+	if err := conn.Ping(pingCtx); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("ping clickhouse %s: %w", strings.Join(o.Addr, ","), err)
+	}
+	return conn, nil
+}

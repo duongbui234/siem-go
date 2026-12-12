@@ -88,6 +88,8 @@ services:
       CLICKHOUSE_USER: siem_lab
       CLICKHOUSE_PASSWORD: lab-only-clickhouse
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+      # <secret> của cụm siem (deploy/clickhouse/config.d/siem.xml); giá trị lab công khai.
+      CLICKHOUSE_INTERSERVER_SECRET: lab-only-interserver
     ulimits:
       nofile: {soft: 262144, hard: 262144}
     healthcheck:
@@ -95,7 +97,10 @@ services:
       interval: 5s
       timeout: 5s
       retries: 24
-    volumes: ["clickhouse:/var/lib/clickhouse"]
+    # Cấu hình máy chủ 06-1 mục 6.1: cụm siem, đĩa hot/cold, tài khoản không row policy thấy 0 dòng.
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ../clickhouse/config.d/siem.xml:/etc/clickhouse-server/config.d/siem.xml:ro
 
   postgres:
     image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58

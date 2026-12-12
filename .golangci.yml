@@ -97,6 +97,12 @@ linters:
           deny:
             - pkg: github.com/ClickHouse/clickhouse-go
               desc: "mọi truy vấn ClickHouse qua internal/storage/chquery để bắt buộc tenant (F-02)"
+        chmigrate:
+          files: ["$all", "!**/internal/siemctl/**", "!**/internal/storage/chquery/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal/storage/chquery/chmigrate
+              desc: "chmigrate chạy DDL bằng tài khoản quản trị; chỉ siemctl dùng (LLD 06-13 mục 3)"
         # Mỗi container chỉ import gói của chính nó và phần dùng chung; chỉ internal/app ghép
         # các container lại (F-01, ADR-0005). Thêm container mới thì thêm một luật cùng dạng.
         ingest:

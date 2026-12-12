@@ -1,10 +1,11 @@
 // Package testkit dựng phụ thuộc thật cho test integration trên lab Compose đang chạy
-// (`make lab-up`): mỗi test có topic, schema tên ngẫu nhiên riêng, dọn bằng t.Cleanup
-// (ddevtk chốt seam 12/12/2026, LLD 06-12 mục 1.3), và CA tạm cho test mTLS (PKI, không cần
-// lab). Chỉ import từ tệp _test.go (depguard).
+// (`make lab-up`): mỗi test có topic, schema, database tên ngẫu nhiên riêng, dọn bằng t.Cleanup
+// (ddevtk chốt seam 12/12/2026, LLD 06-12 mục 1.3, LLD 06-13), và CA tạm cho test mTLS (PKI,
+// không cần lab). Chỉ import từ tệp _test.go (depguard).
 //
 // Địa chỉ mặc định theo bảng cổng lab (plan.md mục 7); CI hay máy khác đổi bằng
-// SIEM_TEST_KAFKA_BROKERS, SIEM_TEST_POSTGRES_DSN.
+// SIEM_TEST_KAFKA_BROKERS, SIEM_TEST_POSTGRES_DSN, SIEM_TEST_CLICKHOUSE_ADDR,
+// SIEM_TEST_CLICKHOUSE_HTTP.
 package testkit
 
 import (
@@ -121,6 +122,61 @@ func PostgresSchema(t testing.TB) (logging.Secret, string) {
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	return logging.Secret(u.String()), schema
+}
+
+// PostgresDatabase tạo database tên ngẫu nhiên, trả DSN quản trị trỏ vào nó, và xoá database
+// (WITH FORCE, cắt kết nối còn mở) khi test xong. Dùng cho test cần schema có tên cố định của
+// ADR-0010 (detection, alertcase) mà không đụng database siem dùng chung của lab. Role là của
+// cả cụm nên không dọn: bootstrap của LLD 06-13 tạo chúng lặp lại được.
+func PostgresDatabase(t testing.TB) (logging.Secret, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, PostgresDSN().Reveal())
+	if err != nil {
+		t.Fatalf("testkit.PostgresDatabase: kết nối: %v (%s)", err, labHint)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	name := Name(t, "test")
+	if _, err := conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+		t.Fatalf("testkit.PostgresDatabase: tạo %s: %v", name, err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+		defer cancel()
+		conn, err := pgx.Connect(ctx, PostgresDSN().Reveal())
+		if err != nil {
+			t.Logf("testkit.PostgresDatabase: kết nối để xoá %s: %v", name, err)
+			return
+		}
+		defer func() { _ = conn.Close(ctx) }()
+		if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+			t.Logf("testkit.PostgresDatabase: xoá %s: %v", name, err)
+		}
+	})
+	return withDatabase(t, PostgresDSN(), name), name
+}
+
+// PostgresDSNAs trả DSN tới database của dsn nhưng đăng nhập bằng user, password khác: test
+// quyền dùng nó để kết nối bằng role dịch vụ.
+func PostgresDSNAs(t testing.TB, dsn logging.Secret, user string, password logging.Secret) logging.Secret {
+	t.Helper()
+	u, err := url.Parse(dsn.Reveal())
+	if err != nil {
+		t.Fatalf("testkit.PostgresDSNAs: DSN không phải URL: %v", err)
+	}
+	u.User = url.UserPassword(user, password.Reveal())
+	return logging.Secret(u.String())
+}
+
+func withDatabase(t testing.TB, dsn logging.Secret, name string) logging.Secret {
+	t.Helper()
+	u, err := url.Parse(dsn.Reveal())
+	if err != nil {
+		t.Fatalf("testkit: DSN lab không phải URL: %v", err)
+	}
+	u.Path = "/" + name
+	return logging.Secret(u.String())
 }
 
 func envOr(name, def string) string {

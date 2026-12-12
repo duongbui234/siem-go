@@ -1,0 +1,296 @@
+// Package chmigrate áp tệp migration ClickHouse (migrations/clickhouse) lên một database
+// (LLD 06-13 mục 2.1, 4.1). Nằm trong cây chquery vì chỉ cây đó được import clickhouse-go (F-02);
+// depguard chỉ cho internal/siemctl import gói này.
+//
+// Thứ tự của Up: accounts.sql (tài khoản của cả máy chủ, không phiên bản, chạy mỗi lần), tạo
+// database và bảng phiên bản, rồi từng NNNN_*.up.sql chưa áp. ClickHouse không có giao dịch DDL,
+// nên mọi lệnh trong tệp phải chạy lại được (IF NOT EXISTS): hỏng giữa tệp thì chạy lại cả tệp.
+package chmigrate
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/mini-siem/internal/storage/chquery"
+	"github.com/duongbui234/mini-siem/internal/storage/chquery/internal/chconn"
+)
+
+const accountsFile = "accounts.sql"
+
+var (
+	// ErrBadDatabase là lỗi khi tên database không phải định danh đơn giản: tên được thay thẳng
+	// vào DDL, nên chỉ nhận chữ thường, số, gạch dưới.
+	ErrBadDatabase = errors.New("clickhouse database name must match ^[a-z_][a-z0-9_]*$")
+	// ErrMissingValue là lỗi khi tệp có chỗ giữ ${name} không có giá trị, thường là thiếu mật
+	// khẩu của một tài khoản trong accounts.sql.
+	ErrMissingValue = errors.New("missing value for migration placeholder")
+)
+
+var (
+	identRe       = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+	placeholderRe = regexp.MustCompile(`\$\{([a-z0-9_]+)\}`)
+	fileRe        = regexp.MustCompile(`^(\d{4})_[a-z0-9_]+\.(up|down)\.sql$`)
+)
+
+// Migrator giữ một kết nối quản trị tới ClickHouse và bộ tệp migration.
+type Migrator struct {
+	conn      driver.Conn
+	db        string
+	fsys      fs.FS
+	passwords map[string]logging.Secret
+	log       *slog.Logger
+}
+
+// New kết nối bằng tài khoản quản trị trong cfg (TD-11) và chuẩn bị áp tệp trong fsys lên
+// database cfg.Database. passwords theo tên tài khoản (siem_sink…); chỉ Up cần.
+func New(ctx context.Context, cfg chquery.Config, fsys fs.FS, passwords map[string]logging.Secret, log *slog.Logger) (*Migrator, error) {
+	if !identRe.MatchString(cfg.Database) {
+		return nil, ErrBadDatabase
+	}
+	// Kết nối không chọn database: database đích có thể chưa có.
+	conn, err := chconn.Dial(ctx, chconn.Options{Addr: cfg.Addr, Username: cfg.Username, Password: cfg.Password})
+	if err != nil {
+		return nil, err
+	}
+	return &Migrator{conn: conn, db: cfg.Database, fsys: fsys, passwords: passwords, log: log}, nil
+}
+
+// Close đóng kết nối.
+func (m *Migrator) Close() error { return m.conn.Close() }
+
+// Up chạy accounts.sql, tạo database và bảng phiên bản, rồi áp mọi tệp up chưa áp theo thứ tự
+// phiên bản. Trả danh sách phiên bản vừa áp (rỗng khi đã mới nhất).
+func (m *Migrator) Up(ctx context.Context) ([]int, error) {
+	files, err := m.scan()
+	if err != nil {
+		return nil, err
+	}
+	if err := m.runFile(ctx, accountsFile, m.accountVars()); err != nil {
+		return nil, err
+	}
+	if err := m.ensureVersionTable(ctx); err != nil {
+		return nil, err
+	}
+	applied, err := m.applied(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var done []int
+	for _, v := range files.versions {
+		if slices.Contains(applied, v) {
+			continue
+		}
+		if err := m.runFile(ctx, files.up[v], nil); err != nil {
+			return done, err
+		}
+		if err := m.record(ctx, v, true); err != nil {
+			return done, err
+		}
+		m.log.InfoContext(ctx, "clickhouse migration applied", logging.KeyFile, files.up[v])
+		done = append(done, v)
+	}
+	return done, nil
+}
+
+// Down gỡ phiên bản mới nhất đã áp và trả phiên bản đó; 0 khi không còn gì để gỡ.
+// Không gỡ tài khoản: chúng thuộc cả máy chủ, database khác có thể đang dùng.
+func (m *Migrator) Down(ctx context.Context) (int, error) {
+	files, err := m.scan()
+	if err != nil {
+		return 0, err
+	}
+	if err := m.ensureVersionTable(ctx); err != nil {
+		return 0, err
+	}
+	applied, err := m.applied(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(applied) == 0 {
+		return 0, nil
+	}
+	v := applied[len(applied)-1]
+	name, ok := files.down[v]
+	if !ok {
+		return 0, fmt.Errorf("clickhouse migration %04d has no down file", v)
+	}
+	if err := m.runFile(ctx, name, nil); err != nil {
+		return 0, err
+	}
+	if err := m.record(ctx, v, false); err != nil {
+		return 0, err
+	}
+	m.log.InfoContext(ctx, "clickhouse migration reverted", logging.KeyFile, name)
+	return v, nil
+}
+
+// Version trả các phiên bản đang áp, tăng dần.
+func (m *Migrator) Version(ctx context.Context) ([]int, error) {
+	if err := m.ensureVersionTable(ctx); err != nil {
+		return nil, err
+	}
+	return m.applied(ctx)
+}
+
+type fileSet struct {
+	versions []int
+	up, down map[int]string
+}
+
+// scan đọc tên tệp NNNN_ten.{up,down}.sql; mỗi phiên bản phải có đủ up và down.
+func (m *Migrator) scan() (fileSet, error) {
+	entries, err := fs.ReadDir(m.fsys, ".")
+	if err != nil {
+		return fileSet{}, fmt.Errorf("read clickhouse migrations: %w", err)
+	}
+	fsSet := fileSet{up: map[int]string{}, down: map[int]string{}}
+	for _, e := range entries {
+		match := fileRe.FindStringSubmatch(e.Name())
+		if match == nil {
+			continue
+		}
+		v, _ := strconv.Atoi(match[1]) // regex đã bảo đảm là số
+		if match[2] == "up" {
+			fsSet.up[v] = e.Name()
+		} else {
+			fsSet.down[v] = e.Name()
+		}
+	}
+	for v := range fsSet.up {
+		if _, ok := fsSet.down[v]; !ok {
+			return fileSet{}, fmt.Errorf("clickhouse migration %s has no down file", fsSet.up[v])
+		}
+		fsSet.versions = append(fsSet.versions, v)
+	}
+	for v, name := range fsSet.down {
+		if _, ok := fsSet.up[v]; !ok {
+			return fileSet{}, fmt.Errorf("clickhouse migration %s has no up file", name)
+		}
+	}
+	sort.Ints(fsSet.versions)
+	return fsSet, nil
+}
+
+// accountVars đổi mật khẩu thành SHA-256 hex cho chỗ giữ ${<tài khoản>_sha256}: mật khẩu rõ
+// không nằm trong SQL gửi đi (LLD 06-13 mục 1.3).
+func (m *Migrator) accountVars() map[string]string {
+	vars := make(map[string]string, len(m.passwords))
+	for account, pw := range m.passwords {
+		sum := sha256.Sum256([]byte(pw.Reveal()))
+		vars[account+"_sha256"] = hex.EncodeToString(sum[:])
+	}
+	return vars
+}
+
+func (m *Migrator) ensureVersionTable(ctx context.Context) error {
+	stmts := []string{
+		"CREATE DATABASE IF NOT EXISTS " + m.db,
+		// ReplacingMergeTree(at) giữ dòng mới nhất của mỗi phiên bản; down ghi applied = 0 thay
+		// vì xoá, vì DELETE của ClickHouse là mutation chạy nền.
+		"CREATE TABLE IF NOT EXISTS " + m.db + ".schema_migrations " +
+			"(version UInt32, applied UInt8, at DateTime64(9, 'UTC')) " +
+			"ENGINE = ReplacingMergeTree(at) ORDER BY version",
+	}
+	for _, s := range stmts {
+		if err := m.conn.Exec(ctx, s); err != nil {
+			return fmt.Errorf("create clickhouse version table: %w", err)
+		}
+	}
+	return nil
+}
+
+func (m *Migrator) applied(ctx context.Context) ([]int, error) {
+	rows, err := m.conn.Query(ctx, "SELECT version FROM "+m.db+".schema_migrations FINAL WHERE applied = 1 ORDER BY version")
+	if err != nil {
+		return nil, fmt.Errorf("read clickhouse versions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []int
+	for rows.Next() {
+		var v uint32
+		if err := rows.Scan(&v); err != nil {
+			return nil, fmt.Errorf("read clickhouse versions: %w", err)
+		}
+		out = append(out, int(v))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read clickhouse versions: %w", err)
+	}
+	return out, nil
+}
+
+func (m *Migrator) record(ctx context.Context, v int, applied bool) error {
+	flag := "0"
+	if applied {
+		flag = "1"
+	}
+	qctx := clickhouse.Context(ctx, clickhouse.WithParameters(clickhouse.Parameters{"v": strconv.Itoa(v), "applied": flag}))
+	err := m.conn.Exec(qctx, "INSERT INTO "+m.db+".schema_migrations SELECT {v:UInt32}, {applied:UInt8}, now64(9, 'UTC')")
+	if err != nil {
+		return fmt.Errorf("record clickhouse version %04d: %w", v, err)
+	}
+	return nil
+}
+
+// runFile thay chỗ giữ rồi chạy từng lệnh của tệp. Lỗi chỉ nêu tên tệp và số thứ tự lệnh, không
+// có câu SQL; giá trị băm của mật khẩu bị che nếu ClickHouse trích lại câu lệnh trong lỗi.
+func (m *Migrator) runFile(ctx context.Context, name string, extra map[string]string) error {
+	raw, err := fs.ReadFile(m.fsys, name)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", name, err)
+	}
+	vars := map[string]string{"db": m.db}
+	maps.Copy(vars, extra)
+	sql, err := substitute(string(raw), vars)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	for i, stmt := range Split(sql) {
+		if err := m.conn.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("%s statement %d: %s", name, i+1, redact(err.Error(), extra))
+		}
+	}
+	return nil
+}
+
+// substitute thay mọi ${name} bằng vars[name]; chỗ giữ không có giá trị là lỗi, để tệp mới cần
+// mật khẩu mới không chạy với chuỗi rỗng.
+func substitute(sql string, vars map[string]string) (string, error) {
+	var missing []string
+	out := placeholderRe.ReplaceAllStringFunc(sql, func(ph string) string {
+		key := placeholderRe.FindStringSubmatch(ph)[1]
+		v, ok := vars[key]
+		if !ok {
+			missing = append(missing, key)
+			return ph
+		}
+		return v
+	})
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return "", fmt.Errorf("%w: %s", ErrMissingValue, strings.Join(slices.Compact(missing), ", "))
+	}
+	return out, nil
+}
+
+func redact(msg string, secrets map[string]string) string {
+	for _, v := range secrets {
+		msg = strings.ReplaceAll(msg, v, "[REDACTED]")
+	}
+	return msg
+}

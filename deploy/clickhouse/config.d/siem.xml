@@ -1,0 +1,36 @@
+<!-- Cấu hình máy chủ ClickHouse của mini-siem (LLD 06-1 mục 6.1). Lab gắn tệp này vào
+     /etc/clickhouse-server/config.d/ (deploy/lab/compose.yaml); profile chuẩn dùng cùng tệp,
+     chỉ khác danh sách shard, replica và đĩa cold. -->
+<clickhouse>
+  <!-- Custom setting SQL_siem_tenants của row policy (mục 6.4). SQL_ cũng là mặc định của
+       ClickHouse; ghi tường minh để bản sau đổi mặc định không làm hỏng row policy. -->
+  <custom_settings_prefixes>SQL_</custom_settings_prefixes>
+  <storage_configuration>
+    <disks>
+      <hot><path>/var/lib/clickhouse/hot/</path></hot>
+      <!-- Profile chuẩn: HDD hoặc S3 (type s3). Lab: thư mục trên cùng volume. -->
+      <cold><path>/var/lib/clickhouse/cold/</path></cold>
+    </disks>
+    <policies>
+      <siem_tiered>
+        <volumes>
+          <hot><disk>hot</disk></hot>
+          <cold><disk>cold</disk></cold>
+        </volumes>
+      </siem_tiered>
+    </policies>
+  </storage_configuration>
+  <!-- Cụm siem: lab một shard một replica; profile chuẩn liệt kê đủ shard và replica.
+       <secret> làm máy từ xa chạy truy vấn bằng người dùng khởi tạo, nên row policy
+       của siem_search, siem_detect được áp ở từng shard (HLD mục 12; kiểm ở VM-5). -->
+  <remote_servers>
+    <siem>
+      <secret from_env="CLICKHOUSE_INTERSERVER_SECRET"/>
+      <shard><replica><host>localhost</host><port>9000</port></replica></shard>
+    </siem>
+  </remote_servers>
+  <!-- Người dùng không có row policy nào áp dụng thì không thấy dòng nào (mặc định là thấy hết). -->
+  <access_control_improvements>
+    <users_without_row_policies_can_read_rows>false</users_without_row_policies_can_read_rows>
+  </access_control_improvements>
+</clickhouse>

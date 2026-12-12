@@ -4,6 +4,8 @@
 
 **Trạng thái:** Bản nháp.
 
+**Thay đổi 13/12/2026 (2):** khớp mã: `chmigrate` là kiểu `Migrator` (`New`, `Up`, `Down`, `Version`); `pgmigrate` trả phiên bản từng schema; gói `chquery/internal/chconn` giữ kết nối thô; luật depguard `chmigrate`; `make migrate`, `make migrate-check`; `lab-check` kiểm cấu hình mục 6.1; khoá log `logging.KeyFile`. Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
+
 **Thay đổi 13/12/2026:** bản đầu, trước mã của ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`. DDL lấy nguyên từ 06-1 mục 6.2, 6.4; đã chạy trên ClickHouse 26.8.62.8 có cấu hình mục 6.1 (container tạm, 13/12/2026): chạy hai lần không lỗi, gỡ rồi áp lại được, `siem_search` với `SQL_siem_tenants='acme'` chỉ thấy `acme`, không đặt thấy 0 dòng, tài khoản mới không có policy thấy 0 dòng, đổi `readonly` hay `serialize_query_plan` bị từ chối. Sửa theo: quy-trinh-ky-thuat mục 3.1 (tệp migration PostgreSQL theo khuôn một tệp của `goose`, mục 4.2 dưới đây).
 
 ## Tiêu chí đủ thiết kế
@@ -100,6 +102,7 @@ internal/siemctl/                 # lệnh con, hiện có migrate up|down
 migrations/                       # tệp SQL và embed.FS (gói migrations)
 internal/storage/chquery/         # Client, Query, Rows; gói duy nhất import clickhouse-go (F-02)
 internal/storage/chquery/chmigrate/  # bộ chạy migration ClickHouse
+internal/storage/chquery/internal/chconn/  # mở kết nối clickhouse-go thô; chỉ cây chquery gọi được
 internal/platform/pgdb/pgmigrate/    # bootstrap PostgreSQL và goose
 internal/platform/testkit/        # thêm ClickHouseDatabase, PostgresDatabase
 ```
@@ -112,17 +115,20 @@ func (c *Client) Close() error
 type Params map[string]string        // giá trị dạng văn bản ClickHouse của từng {name:Type}
 type Rows interface{ Next() bool; Scan(dest ...any) error; Err() error; Close() error }
 
-// chmigrate
-func Up(ctx context.Context, c Conn, fsys fs.FS, v Vars) ([]int, error)
-func Down(ctx context.Context, c Conn, fsys fs.FS, v Vars) (int, error)
+// chmigrate: cfg.Database là database đích; kết nối không chọn database vì nó có thể chưa có.
+func New(ctx context.Context, cfg chquery.Config, fsys fs.FS, passwords map[string]logging.Secret, log *slog.Logger) (*Migrator, error)
+func (m *Migrator) Up(ctx context.Context) ([]int, error)   // phiên bản vừa áp
+func (m *Migrator) Down(ctx context.Context) (int, error)   // phiên bản vừa gỡ, 0 khi không còn
+func (m *Migrator) Version(ctx context.Context) ([]int, error)
 
-// pgmigrate
-func Up(ctx context.Context, adminDSN logging.Secret, fsys fs.FS, passwords map[string]logging.Secret) error
-func Down(ctx context.Context, adminDSN logging.Secret, fsys fs.FS) error
+// pgmigrate: trả phiên bản cuối của từng schema.
+func Up(ctx context.Context, adminDSN logging.Secret, fsys fs.FS, passwords map[string]logging.Secret, log *slog.Logger) (map[string]int64, error)
+func Down(ctx context.Context, adminDSN logging.Secret, fsys fs.FS, log *slog.Logger) (map[string]int64, error)
 ```
 
 - `Rows` là interface của `chquery`, nên gói gọi không phải import `clickhouse-go` (depguard F-02 đỏ nếu import).
-- `chmigrate` nằm dưới `chquery/` vì chỉ cây đó được import driver; `internal/siemctl` import `chmigrate`, `pgmigrate`, `migrations`.
+- Kết nối thô (`driver.Conn`) chỉ mở được qua `chquery/internal/chconn`: quy tắc `internal/` của Go chặn gói ngoài cây `chquery` cầm một kết nối chạy được SQL không qua kiểm tenant.
+- `chmigrate` nằm dưới `chquery/` vì chỉ cây đó được import driver; depguard (luật `chmigrate`) chỉ cho `internal/siemctl` import nó, vì nó chạy DDL bằng tài khoản quản trị. `internal/siemctl` import `chmigrate`, `pgmigrate`, `migrations`.
 - `forbidigo` cấm `fmt.Sprintf` khắp repo; tên database, mật khẩu băm thay vào DDL bằng `strings.Replacer` trên chỗ giữ đã biết, chỗ giữ lạ là lỗi.
 
 ## 4. Dữ liệu
@@ -155,7 +161,7 @@ Lệnh tách theo dấu `;` cuối dòng ngoài chuỗi và comment; mỗi lện
 | `SIEM_POSTGRES_ADMIN_DSN` | DSN quản trị tới database `siem` |
 | `SIEM_PASSWORD_<TÀI KHOẢN>` | Một biến cho mỗi tài khoản: `SIEM_SINK`, `SIEM_SEARCH`, `SIEM_DETECT`, `SIEM_ARCHIVE`, `SIEM_MONITOR`, `SVC_DETECTION`, `SVC_ALERTCASE` |
 
-`make migrate` đặt sẵn giá trị lab (mật khẩu công khai trong `config/known-public-secrets.txt`).
+`make migrate` đặt sẵn giá trị lab (mật khẩu công khai trong `config/known-public-secrets.txt`). `make migrate-check` chạy test lên, chạy lại, xuống, lên của `chmigrate`, `pgmigrate` trên database ngẫu nhiên (quy-trinh-ky-thuat mục 3.2). `scripts/lab-check.sh` kiểm thêm cụm `siem` và storage policy `siem_tiered` (cấu hình mục 6.1 đã nạp).
 
 ### 4.4 Cấu hình `chquery`
 

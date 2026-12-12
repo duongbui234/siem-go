@@ -2,7 +2,9 @@
 
 **Trạng thái:** Phần 1, Chấp nhận (ddevtk, 12/12/2026). Đây là D5 ở [plan.md mục 3](plan.md#3-tài-liệu-bắt-buộc) và là **nguồn sự thật duy nhất** cho mã T-xx. Phần 1 gồm danh sách T-01..T-24 cùng nơi kiểm, và phân tích STRIDE cho biên **Internet → Ingest Gateway**. Các biên khác được phân tích khi viết LLD chạm tới chúng (phần 2 trở đi). LLD hay commit nào chạm biên tin cậy thì cập nhật tài liệu này (`CLAUDE.md`, "Việc xong khi").
 
-**Thay đổi 13/12/2026:** T-01, T-23 (phần framing), T-24 có kiểm tự động ở Ingest Gateway; T-22 có hạn chót bắt tay TLS 10 s, phần còn lại vẫn ở Phase 2. Cột "Nơi kiểm" ghi tên test. Sửa theo: ticket `.scratch/phase-1/issues/04-ingest-gateway.md`.
+**Thay đổi 13/12/2026 (2):** T-15 có kiểm từ Phase 1: cấu hình `deploy/clickhouse/config.d/siem.xml` nạp vào lab, test tài khoản chưa có policy thấy 0 dòng. Mật khẩu tài khoản ClickHouse gửi dạng `sha256_hash` (T-11). Sửa theo: LLD 06-13, ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
+
+**Thay đổi 13/12/2026 (1):** T-01, T-23 (phần framing), T-24 có kiểm tự động ở Ingest Gateway; T-22 có hạn chót bắt tay TLS 10 s, phần còn lại vẫn ở Phase 2. Cột "Nơi kiểm" ghi tên test. Sửa theo: ticket `.scratch/phase-1/issues/04-ingest-gateway.md`.
 
 **Thay đổi 12/12/2026:** bản đầu. Nhận T-01..T-20 từ [HLD](03-kien-truc-backend.md) mục 16, giữ mã và biện pháp; thêm loại STRIDE, biên, nơi kiểm, phase có kiểm. Phân tích STRIDE biên B1 thêm T-21..T-24. Sửa theo: HLD mục 16 chỉ còn trỏ về đây; 06-4 việc mở 7 và 8 (giới hạn trước xác thực, nén HTTP). Ticket: `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
 
@@ -37,7 +39,7 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 | T-12 | I, E | B3 | Truy cập trực tiếp kho | ClickHouse, PostgreSQL, Kafka không mở ra ngoài mạng nội bộ; mỗi dịch vụ một tài khoản tối thiểu quyền | Lab: cổng chỉ trên 127.0.0.1 (`deploy/lab/compose.yaml`); Helm: NetworkPolicy (07 việc 7.1) | Phase 0 (lab), Phase 7 |
 | T-13 | T, E | B4 | Gói nội dung giả mạo hoặc bị sửa (parser, luật độc) | Gói ký Ed25519 có tách miền, khoá công khai ghim trong cấu hình; định danh bằng băm nội dung; `sequence` chặn quay lui; giải nén chỉ nhận tệp thường; kích hoạt có kiểm toán; test đi kèm phải qua (06-9) | Test chữ ký và nhập gói (06-9) | Phase 3 |
 | T-14 | S, E | B5 | Collector bị chiếm nhận cấu hình độc, hoặc giả máy chủ OpAMP | mTLS hai chiều; cấu hình ký bởi Fleet Manager; Supervisor chỉ nhận receiver trong danh sách cho phép (06-11) | Test Fleet Manager | Phase 9 (sau 1.0) |
-| T-15 | I | B3 | Tài khoản ClickHouse mới tạo thiếu row policy đọc được mọi tenant | `users_without_row_policies_can_read_rows = 0` hoặc `throw_on_unmatched_row_policies = 1` (HLD mục 12) | F-03, ca tài khoản chưa có policy đọc được 0 dòng | Phase 3 |
+| T-15 | I | B3 | Tài khoản ClickHouse mới tạo thiếu row policy đọc được mọi tenant | `users_without_row_policies_can_read_rows = 0` hoặc `throw_on_unmatched_row_policies = 1` (HLD mục 12) | F-03, ca tài khoản chưa có policy đọc được 0 dòng (`TestNoPolicyUserSeesNothing_T15`); `scripts/lab-check.sh` kiểm cấu hình máy chủ đã nạp | Phase 1 |
 | T-16 | D | Nội bộ | Luật độc hoặc lỗi làm dừng ghi kho của mọi tenant | Luật không nằm trên đường ghi (ADR-0006); giới hạn thời gian mỗi luật mỗi sự kiện; tự tạm tắt luật vượt giới hạn | Test tiêm luật hỏng (NFR-17) | Phase 5 |
 | T-17 | I | Vận hành | Rò nội dung log của tenant qua log, metric hoặc trace của mini-siem | Giá trị nhạy cảm qua kiểu có `LogValuer` tự che; log mức INFO không chứa payload (quy-tac-code mục 4) | F-11 | Phase 1 |
 | T-18 | I | B6 | Dữ liệu tenant lưu hoặc sao lưu ngoài vùng cho phép | `data_region` theo tenant, kiểm khi tạo tenant và khi cấu hình bucket (CMP-01) | Test cấu hình Registry | Phase 2 |
