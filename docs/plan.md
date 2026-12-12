@@ -12,6 +12,8 @@
 
 **Thay đổi 12/12/2026 (5):** Phase 0 thoát, phase hiện tại là Phase 1. Sửa theo: ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
 
+**Thay đổi 12/12/2026 (6):** mục 7 thêm cổng quản trị 9464; mục 8 test tích hợp dùng lab Compose. Sửa theo: LLD [06-12](06-thiet-ke-chi-tiet/06-12-nen-tang-ung-dung.md), ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
+
 **Phase hiện tại:** Phase 1 (Lát cắt mỏng), từ 12/12/2026. Phase 0 thoát cùng ngày: bằng chứng ở ticket `.scratch/phase-0/issues/16-dong-phase-0.md`, retro ở [`nhat-ky/2026-12-12.md`](nhat-ky/2026-12-12.md).
 
 ## 1. Sản phẩm
@@ -126,6 +128,7 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 | PostgreSQL | 5433 | |
 | Prometheus / Grafana | 9091 / 3001 | |
 | Jaeger UI | 16687 | |
+| Cổng quản trị của `mini-siem` (`/healthz`, `/readyz`, `/metrics`) | 9464 | chạy trên máy; trong Compose mỗi container dùng 9464 nội bộ |
 | Jaeger OTLP gRPC / HTTP | 14317 / 14318 | nơi các target mini-siem gửi trace trong lab |
 | Ingest RELP | 2514 | đề xuất trong LLD 06-4 |
 | Ingest HTTPS (NDJSON, OTLP/HTTP) | 8444 | đề xuất trong LLD 06-4, 06-11; 8443 do ext-lab giữ |
@@ -142,7 +145,7 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 | Cấu hình | `github.com/knadh/koanf/v2` |
 | Metrics | `github.com/prometheus/client_golang` |
 | Protobuf | `buf` + `google.golang.org/protobuf` |
-| Test tích hợp | `github.com/testcontainers/testcontainers-go` |
+| Test tích hợp | Lab Compose qua `internal/platform/testkit` (không dùng testcontainers, ddevtk chốt 12/12/2026) |
 | So sánh trong test | `github.com/google/go-cmp/cmp` (không dùng thư viện assert) |
 | Collector (cấu hình mẫu từ Phase 2) | OpenTelemetry Collector; `github.com/open-telemetry/opamp-go` cho Fleet Manager ở Phase 9 |
 

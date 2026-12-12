@@ -4,6 +4,8 @@
 
 **Thay đổi 12/12/2026:** bản đầu, rút từ báo cáo [quy trình kỹ thuật và ràng buộc](nghien-cuu/2026-12-11-quy-trinh-ky-thuat-va-rang-buoc.md) (NC-4) phần "Đề xuất" A, C, D, E, F. `docs/plan.md` mục 3 và 5 sửa cùng ngày. Chưa sửa theo: `CLAUDE.md` mục "Thiết kế trước mã" (trỏ tới mục 2 ở đây).
 
+**Thay đổi 12/12/2026 (7):** mục 3.1, 4: `testkit` dùng lab Compose thay testcontainers (ddevtk chốt seam Phase 1); gói PostgreSQL tên `pgdb` vì `pgx` trùng thư viện. Sửa theo: LLD [06-12](06-thiet-ke-chi-tiet/06-12-nen-tang-ung-dung.md), ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
+
 **Thay đổi 12/12/2026 (6):** việc mở 6 dời hạn sang tuần đầu Phase 1. Sửa theo: ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
 
 **Thay đổi 12/12/2026 (5):** ddevtk duyệt, lên bản 1.0; việc mở 7 (bật báo lỗ hổng riêng tư khi repo public). Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
@@ -160,8 +162,8 @@ mini-siem/
 │   ├── storage/chquery/            # client ClickHouse duy nhất, bắt buộc tenant (F-01, F-02)
 │   └── platform/                   # dùng chung, không chứa nghiệp vụ
 │       ├── config/  logging/  metrics/  tracing/  health/
-│       ├── kafkax/  pgx/  mtls/  outbox/  audit/  secret/
-│       └── testkit/                # dựng Kafka, ClickHouse, PostgreSQL bằng testcontainers cho test medium
+│       ├── kafkax/  pgdb/  mtls/  outbox/  audit/  secret/
+│       └── testkit/                # topic, database, schema tên ngẫu nhiên trên lab Compose cho test medium
 ├── api/
 │   ├── proto/siem/<miền>/v1/       # module buf; buf.yaml, buf.gen.yaml ở gốc
 │   └── openapi/v1.yaml             # REST công khai
@@ -241,7 +243,7 @@ Trong lúc chỉ có một người viết mã (ddevtk):
 | `make docs-check` | Mọi sơ đồ Mermaid trong tài liệu dựng được (mermaid-cli) | có |
 | `make toolchain-check` | `go`/`toolchain` của `go.mod` và `tools/go.mod` khớp nhau, khớp Go đang chạy, thuộc hai bản còn hỗ trợ | không |
 | `make test` | Test small, `-race` | không |
-| `make test-integration` | Test medium với testcontainers | có |
+| `make test-integration` | Test medium trên lab Compose (`make lab-up`) | có |
 | `make proto` | `buf lint`, `buf breaking` với `main`, sinh mã không có diff | không |
 | `make migrate-check` | Chạy migration lên, xuống, lên trên PostgreSQL và ClickHouse thật | có |
 | `make content-test` | `siemctl content lint`, `build`, `test` (06-9 mục 7) | có |
@@ -258,7 +260,7 @@ Phân loại theo tài nguyên test dùng (cách của Google), song song với 
 | Kích cỡ | Được dùng | Bắt buộc | Chạy |
 |---|---|---|---|
 | Small | Một tiến trình, không mạng, không ngủ thật | Test dạng bảng, `-race`; `testing/synctest` cho mọi mã có thời gian (lập lịch, watermark, SLA, retry, batch flush, hạn mức, suppression hết hạn) | Mỗi lần push |
-| Medium | Một máy, localhost, container | testcontainers với Kafka, ClickHouse, PostgreSQL thật; không mock cơ sở dữ liệu | Mỗi lần push, song song |
+| Medium | Một máy, localhost, container | Kafka, ClickHouse, PostgreSQL thật của lab Compose, mỗi test topic, database, schema riêng; không mock cơ sở dữ liệu | Mỗi lần push, song song |
 | Large | Nhiều tiến trình, Compose hoặc cụm | E2E với `loggen`; tải; chaos | Mỗi lần push (bản ngắn < 10 phút), đêm (đầy đủ), tuần (tải) |
 
 ### 4.2 Kỹ thuật bắt buộc

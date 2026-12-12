@@ -1,5 +1,7 @@
 # 06. Thiết kế chi tiết (LLD)
 
+**Thay đổi 12/12/2026 (4):** thêm 06-12 (nền tảng ứng dụng) vào nhóm Nền tảng. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
+
 **Thay đổi 12/12/2026 (3):** quy ước duyệt từng phần; phần Phase 1 của 06-1, 06-4, 06-5, 06-6, 06-7 đã duyệt sau khi áp HLD 0.2. Sửa theo: ticket `.scratch/phase-0/issues/05-duyet-hld-va-lld-phase-1.md`, ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
 
 **Thay đổi 12/12/2026 (2):** mục Khuôn trỏ tới `docs/mau/lld.md`. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
@@ -17,6 +19,7 @@ Các tài liệu này định nghĩa thứ mà nhiều thành phần dùng chung
 | [06-1 Lược đồ sự kiện và kho](06-1-luoc-do-su-kien.md) | Envelope, `event_id`, protobuf trên bus, mapping OCSF, DDL ClickHouse, quy ước PostgreSQL, hợp đồng đọc | 1 (phần sshd), 3 (đầy đủ) |
 | [06-2 Hợp đồng ext_edr](06-2-hop-dong-ext-edr.md) | CEF qua syslog TLS, khoá CEF, ánh xạ OCSF, mức độ, đối soát phía mini-siem | 6 (bản 0.2 từ Phase 0) |
 | [06-3 Giao diện API](06-3-giao-dien-api.md) | gRPC nội bộ, REST công khai, lỗi, phân trang, idempotency | 1 (Registry, alert đọc), 4 (đầy đủ) |
+| [06-12 Nền tảng ứng dụng](06-12-nen-tang-ung-dung.md) | Bảng target và vòng đời, cấu hình, log có che, cổng quản trị, `tenant.ID`, định danh tất định, `kafkax`, `pgdb`, `testkit` | 1 |
 
 ## Tính năng
 
