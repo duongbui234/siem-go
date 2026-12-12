@@ -1,6 +1,6 @@
 # 01. Tầm nhìn và PRD mini-siem
 
-**Trạng thái:** Bản 1.0, chờ ddevtk duyệt. Trang này trả lời "xây gì, cho ai" (D1 ở [plan.md mục 3](plan.md#3-tài-liệu-bắt-buộc)). Nó chỉ tổng hợp những gì đã có trong các tài liệu nguồn, không thêm tính năng mới. Con số chất lượng nằm ở [D2](02-yeu-cau-phi-chuc-nang.md). Thuật ngữ theo [`GLOSSARY.md`](../GLOSSARY.md).
+**Trạng thái:** Bản 1.0, Chấp nhận (ddevtk, 12/12/2026). Trang này trả lời "xây gì, cho ai" (D1 ở [plan.md mục 3](plan.md#3-tài-liệu-bắt-buộc)). Nó chỉ tổng hợp những gì đã có trong các tài liệu nguồn, không thêm tính năng mới. Con số chất lượng nằm ở [D2](02-yeu-cau-phi-chuc-nang.md). Thuật ngữ theo [`GLOSSARY.md`](../GLOSSARY.md).
 
 **Thay đổi 12/12/2026:** bản đầu, tổng hợp từ [tong-quan.md](tong-quan.md) mục 1, [kiến trúc tổng thể](kien-truc-tong-the.md) mục 1 và 8, [HLD](03-kien-truc-backend.md) mục 1–3, cùng các quyết định ở grill Phase 0 vòng 3 (12/12/2026). Khi nguồn khác nhau, trang này theo HLD 0.2 (bản mới hơn): Kafka Bridge và tương quan luồng có trạng thái nằm ngoài 1.0. Sửa theo: tong-quan mục 1 và 2 trỏ về đây và về D2. Ticket: `.scratch/phase-0/issues/02-prd-va-nfr.md`.
 
@@ -59,6 +59,6 @@ Agent riêng (endpoint dùng ext_edr, máy chủ dùng collector mở), collecto
 
 | # | Việc | Ở đâu | Hạn |
 |---|---|---|---|
-| 1 | 06-8 mục 2.1 còn ghi "Người xem của khách" là sau 1.0 và không có quyền bình luận; sửa theo quyết định vòng 3 (người dùng của tenant có ở 1.0, chỉ đọc và bình luận) | ticket 04 (mô hình tenant), ticket 14 | Phase 0 |
+| 1 | ~~06-8 mục 2.1 còn ghi "Người xem của khách" là sau 1.0.~~ Xong 12/12/2026: 06-8 sửa theo D4 | ticket 04 | Xong |
 | 2 | Cổng khách hàng tự phục vụ cho người dùng của tenant (ĐH#11) | kiến trúc tổng thể mục 14.2 việc 8 | Sau 1.0 |
 | 3 | Đơn vị vận hành thật đầu tiên và tenant beta | Phase 7 | Phase 7 |

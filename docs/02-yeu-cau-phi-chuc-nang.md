@@ -1,6 +1,6 @@
 # 02. Yêu cầu phi chức năng mini-siem
 
-**Trạng thái:** Bản 1.0, chờ ddevtk duyệt. Đây là **nguồn sự thật duy nhất** cho NFR (D2 ở [plan.md mục 3](plan.md#3-tài-liệu-bắt-buộc)). HLD, LLD, kế hoạch triển khai và test chỉ trích mã NFR-xx, không chép con số. Muốn đổi một con số thì sửa ở đây, ghi dòng Thay đổi, và nêu lý do (thường là một số đo).
+**Trạng thái:** Bản 1.0, Chấp nhận (ddevtk, 12/12/2026). Đây là **nguồn sự thật duy nhất** cho NFR (D2 ở [plan.md mục 3](plan.md#3-tài-liệu-bắt-buộc)). HLD, LLD, kế hoạch triển khai và test chỉ trích mã NFR-xx, không chép con số. Muốn đổi một con số thì sửa ở đây, ghi dòng Thay đổi, và nêu lý do (thường là một số đo).
 
 **Thay đổi 12/12/2026:** bản đầu. Nhận NFR-01..18 từ [HLD](03-kien-truc-backend.md) mục 2, giữ nguyên mã và con số; thêm điều kiện đo, phase có bằng chứng đầu tiên và giả định quy mô. Sửa theo: HLD mục 2 chỉ còn trỏ về đây; tong-quan mục 2 trỏ về đây; 07 việc 0.2 sửa "NFR-01..13" thành "NFR-01..18". Ticket: `.scratch/phase-0/issues/02-prd-va-nfr.md`.
 
