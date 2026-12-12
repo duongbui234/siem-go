@@ -1,0 +1,24 @@
+// Hợp đồng trên bus Kafka; nội dung theo LLD 06-1 mục 4, sửa ở đây thì sửa LLD cùng commit.
+// Vì bản N và N-1 chạy cùng lúc khi nâng cấp, chỉ được thêm trường với số mới: không đổi
+// kiểu, không dùng lại số, trường bỏ đi thì reserved cả số lẫn tên. buf breaking chặn (F-08).
+// Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
+
+syntax = "proto3";
+
+package siem.dlq.v1;
+
+option go_package = "github.com/duongbui234/mini-siem/gen/siem/dlq/v1;dlqv1";
+
+import "google/protobuf/timestamp.proto";
+
+message DeadLetter {
+  string source_topic = 1;
+  int32 source_partition = 2;
+  int64 source_offset = 3;
+  bytes key = 4;
+  bytes value = 5;                        // nguyên văn bản ghi gốc
+  string stage = 6;                       // "normalize" hoặc "sink"
+  string error = 7;
+  google.protobuf.Timestamp failed_at = 8;
+  string tenant_id = 9;                   // nếu đọc được từ khoá
+}

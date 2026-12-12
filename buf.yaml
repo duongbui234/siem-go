@@ -1,0 +1,12 @@
+# Module buf duy nhất của repo: hợp đồng protobuf trên bus Kafka (quy-trinh-ky-thuat.md mục 3.1).
+version: v2
+modules:
+  - path: api/proto
+lint:
+  use:
+    - STANDARD
+breaking:
+  # FILE là mức chặt nhất: bắt cả đổi số trường, đổi kiểu, xoá trường không reserved và đổi
+  # go_package (đổi đường import của gen/ cũng làm vỡ mã Go dùng nó).
+  use:
+    - FILE

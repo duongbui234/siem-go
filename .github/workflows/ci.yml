@@ -40,6 +40,9 @@ jobs:
             tools/go.sum
 
       - name: make check
+        env:
+          # Sau khi push, main đã là HEAD; buf breaking phải so với commit trước lần push (F-08).
+          PROTO_AGAINST_REF: ${{ github.event.before }}
         run: make check
 
   # Test integration (build tag `integration`) trên lab Compose dựng ngay trên runner, giống

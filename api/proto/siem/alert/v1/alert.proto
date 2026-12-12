@@ -1,0 +1,61 @@
+// Hợp đồng trên bus Kafka; nội dung theo LLD 06-1 mục 4, sửa ở đây thì sửa LLD cùng commit.
+// Vì bản N và N-1 chạy cùng lúc khi nâng cấp, chỉ được thêm trường với số mới: không đổi
+// kiểu, không dùng lại số, trường bỏ đi thì reserved cả số lẫn tên. buf breaking chặn (F-08).
+// Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
+
+syntax = "proto3";
+
+package siem.alert.v1;
+
+option go_package = "github.com/duongbui234/mini-siem/gen/siem/alert/v1;alertv1";
+
+import "google/protobuf/timestamp.proto";
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_LOW = 2;
+  SEVERITY_MEDIUM = 3;
+  SEVERITY_HIGH = 4;
+  SEVERITY_CRITICAL = 5;
+}
+
+enum Origin {
+  ORIGIN_UNSPECIFIED = 0;
+  ORIGIN_SCHEDULED_RULE = 1;
+  ORIGIN_INSTANT_RULE = 2;
+  ORIGIN_IOC_BACKMATCH = 3;
+  ORIGIN_CORRELATION = 4;
+  ORIGIN_EXT_EDR = 5;
+  ORIGIN_RISK_RULE = 6;                   // luật rủi ro theo thực thể (06-10 mục 4)
+}
+
+// Khoá Kafka: tenant_id.
+message Alert {
+  uint32 schema_version = 1;
+  string alert_id = 2;                    // hex, mục 3.3
+  string tenant_id = 3;
+  string rule_id = 4;
+  uint32 rule_version = 5;
+  string rule_name = 6;
+  Severity severity = 7;
+  string entity_key = 8;
+  google.protobuf.Timestamp window_start = 9;
+  google.protobuf.Timestamp window_end = 10;
+  google.protobuf.Timestamp first_event_time = 11;
+  google.protobuf.Timestamp last_event_time = 12;
+  uint64 event_count = 13;
+  repeated bytes sample_event_ids = 14;   // tối đa 20
+  map<string, string> fields = 15;        // giá trị nhóm, ví dụ user.name
+  repeated string mitre_techniques = 16;  // ví dụ T1110
+  Origin origin = 17;
+  string origin_ref = 18;                 // ext_alert_id với ORIGIN_EXT_EDR
+  google.protobuf.Timestamp detected_at = 19;
+  uint32 risk_score = 20;                 // 0–100 (06-10 mục 2.3)
+  repeated bytes signal_ids = 21;         // tín hiệu làm bằng chứng, tối đa 50, điểm cao trước
+  repeated string mitre_tactics = 22;     // ví dụ TA0006
+  bytes signal_id = 23;                   // 16 byte: tín hiệu của lần phát này (06-10 mục 2.4).
+                                          // Giữ nguyên khi chạy lại cùng cửa sổ, nên Alert & Case
+                                          // chỉ tăng hit_count khi signal_id mới (06-7 mục 3).
+                                          // Luật rủi ro tính cùng công thức với rule_id của chính nó.
+}

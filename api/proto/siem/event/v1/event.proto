@@ -1,0 +1,59 @@
+// Hợp đồng trên bus Kafka; nội dung theo LLD 06-1 mục 4, sửa ở đây thì sửa LLD cùng commit.
+// Vì bản N và N-1 chạy cùng lúc khi nâng cấp, chỉ được thêm trường với số mới: không đổi
+// kiểu, không dùng lại số, trường bỏ đi thì reserved cả số lẫn tên. buf breaking chặn (F-08).
+// Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
+
+syntax = "proto3";
+
+package siem.event.v1;
+
+option go_package = "github.com/duongbui234/mini-siem/gen/siem/event/v1;eventv1";
+
+import "google/protobuf/timestamp.proto";
+
+// Sự kiện đã chuẩn hoá. Khoá Kafka giữ nguyên "{tenant_id}|{source_id}".
+message NormalizedEvent {
+  uint32 schema_version = 1;              // hiện là 1
+  bytes event_id = 2;
+  string tenant_id = 3;
+  string source_id = 4;
+  string ingest_attempt_id = 5;
+  google.protobuf.Timestamp time = 6;
+  google.protobuf.Timestamp received_at = 7;
+  uint32 class_uid = 8;
+  uint32 category_uid = 9;
+  uint32 activity_id = 10;
+  uint64 type_uid = 11;
+  uint32 severity_id = 12;
+  uint32 status_id = 13;
+  string ocsf_version = 14;
+  string parser = 15;
+  string parser_version = 16;
+  uint32 storage_class = 17;
+  google.protobuf.Timestamp cold_at = 18;
+  google.protobuf.Timestamp expires_at = 19;
+  Columns columns = 20;
+  bytes ocsf_json = 21;                   // toàn bộ sự kiện OCSF, kể cả siem.*
+  bytes raw_data = 22;                    // bản ghi gốc
+  string unmapped_json = 23;
+  string parse_error = 24;
+  repeated string ioc_labels = 25;
+  bool time_suspect = 26;
+  string traceparent = 27;
+}
+
+// Cột trích sẵn để lọc nhanh trong ClickHouse. Rỗng nghĩa là không có.
+message Columns {
+  string user_name = 1;
+  bytes src_ip = 2;                       // 16 byte, IPv4 dạng IPv4-mapped
+  uint32 src_port = 3;
+  bytes dst_ip = 4;
+  uint32 dst_port = 5;
+  string device_hostname = 6;
+  string process_name = 7;
+  string process_cmd_line = 8;
+  string http_url = 9;
+  uint32 http_status = 10;
+  string dns_query = 11;
+  string src_country = 12;               // ISO 3166-1 alpha-2
+}

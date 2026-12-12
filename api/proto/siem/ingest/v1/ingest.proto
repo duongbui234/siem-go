@@ -1,0 +1,56 @@
+// Hợp đồng trên bus Kafka; nội dung theo LLD 06-1 mục 4, sửa ở đây thì sửa LLD cùng commit.
+// Vì bản N và N-1 chạy cùng lúc khi nâng cấp, chỉ được thêm trường với số mới: không đổi
+// kiểu, không dùng lại số, trường bỏ đi thì reserved cả số lẫn tên. buf breaking chặn (F-08).
+// Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
+
+syntax = "proto3";
+
+package siem.ingest.v1;
+
+option go_package = "github.com/duongbui234/mini-siem/gen/siem/ingest/v1;ingestv1";
+
+import "google/protobuf/timestamp.proto";
+
+enum Channel {
+  CHANNEL_UNSPECIFIED = 0;
+  CHANNEL_SYSLOG_UDP = 1;
+  CHANNEL_SYSLOG_TCP = 2;
+  CHANNEL_SYSLOG_TLS = 3;
+  CHANNEL_RELP = 4;
+  CHANNEL_HTTP = 5;
+  CHANNEL_EDGE = 6;
+  CHANNEL_KAFKA_BRIDGE = 7;
+  CHANNEL_OTLP_HTTP = 8;                  // OTLP/HTTP logs từ OTel Collector (ADR-0009)
+}
+
+// Một bản ghi gốc, đúng như nguồn gửi. Khoá Kafka: "{tenant_id}|{source_id}".
+message RawRecord {
+  uint32 envelope_version = 1;            // hiện là 1
+  bytes event_id = 2;                     // 16 byte, mục 3.1
+  string tenant_id = 3;                   // từ danh tính kết nối, không từ payload
+  string source_id = 4;
+  Channel channel = 5;
+  google.protobuf.Timestamp received_at = 6;
+  string ingest_attempt_id = 7;           // UUIDv7
+  string connection_id = 8;               // UUIDv7, rỗng với HTTP
+  uint64 record_index = 9;
+  bytes payload = 10;                     // bản ghi gốc nguyên vẹn, có thể đã cắt
+  bool truncated = 11;
+  uint32 original_size = 12;              // byte, trước khi cắt
+  string peer_addr = 13;                  // IP:cổng của nguồn
+  string gateway_id = 14;
+  string tenant_hint = 15;                // tenant đọc được trong payload, chỉ để đối chiếu
+  string traceparent = 16;                // W3C, rỗng nếu không lấy mẫu
+  string idempotency_key = 17;            // HTTP
+  uint64 queue_epoch = 18;                // edge collector
+  uint64 seq = 19;                        // edge collector
+}
+
+message SourceHeartbeat {
+  string tenant_id = 1;
+  string source_id = 2;
+  google.protobuf.Timestamp window_end = 3;   // cuối phút
+  uint64 records = 4;
+  uint64 bytes = 5;
+  string gateway_id = 6;
+}

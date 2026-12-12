@@ -6,6 +6,8 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL PostgreSQL (`alertcase.outbox`) và protobuf đã chạy thử (PostgreSQL 16, `protoc` của `grpcio-tools`); DDL ClickHouse chưa chạy trên máy chủ thật, phải chạy lại khi chọn bản LTS (VM-1).
 
+**Thay đổi 13/12/2026 (1):** mục 4: tệp `.proto` đã nằm ở `api/proto/siem/<miền>/v1/`, mã Go sinh ở `gen/` (commit), `make proto` chạy `buf lint` STANDARD, `buf breaking` mức `FILE` và kiểm `gen/` khớp; nội dung hợp đồng không đổi. `buf breaking` ở máy dev so với `main`; CI chạy sau khi push lên `main` nên so với commit trước lần push (`github.event.before`), vì lúc đó `main` đã là HEAD. Sửa theo: ticket `.scratch/phase-1/issues/03-protobuf-va-buf.md`.
+
 **Thay đổi 12/12/2026 (5):** chạy DDL mục 6.2–6.4 trên ClickHouse 26.8 của lab; sửa theo kết quả: `GRANT` mỗi lệnh một bảng, `deduplicate_insert = 'enable'` thay `insert_deduplicate` (26.x đè setting cũ), `siem_sink` thêm `SELECT` trên bảng Null nguồn của MV. `insert_quorum_timeout` 30 s, `CONST` (HLD mục 8.3 đòi dưới 60 s). Đường dẫn Replicated `/events_local`; migration ở `migrations/clickhouse/` và `migrations/postgres/<schema>/` theo HLD mục 18; mục 8 thêm schema `content`, `monitor`, `fleet` theo ADR-0010. Sửa theo: review ticket 05–16 (12/12/2026), ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
 
 **Thay đổi 12/12/2026 (4):** áp HLD 0.2 và vòng duyệt ticket 05. (1) Mục 3.1: `event_id` là 16 byte đầu của SHA-256, `FixedString(16)` (Q4); kênh ext_edr tính theo nội dung CEF (06-2 mục 4.3); thêm dòng OTLP **(tạm, VM-15)**; fixture tính lại; việc mở 5 đóng. (2) Mục 4: `go_package` sang `gen/…`; `Channel` thêm `CHANNEL_OTLP_HTTP`; `Alert` thêm `risk_score`, `signal_ids`, `mitre_tactics`, `signal_id` của lần phát (Q1), `ORIGIN_RISK_RULE`. (3) Mục 6: bảng local `events_raw_local`, `events_local` và `events` dạng `Distributed` cả ở một node; Event Sink ghi bảng local với `insert_quorum`; `tokenbf_v1` → text index; bỏ **(tạm)** của `ocsf_json` (RFC-0001 rejected, Q5); DDL `signals` cũ thay bằng 06-10 mục 3.2; thêm `pipeline_counts`; tài khoản ghi là `siem_sink`; row policy trên bảng local theo HLD mục 12 kèm `<secret>` của cụm. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`. Chưa sửa theo (không dùng ở Phase 1): mục 5.7 vẫn trỏ 06-2 mục 4.1, đủ cho Phase 6.
@@ -87,7 +89,7 @@ Fixture: `siem-v1|alert|acme|ssh-bruteforce|3|ip:45.9.1.2|2026-11-25T10:00:00Z` 
 
 ## 4. Protobuf trên bus
 
-Gói `siem.*.v1` nằm ở `api/proto/` khi bắt đầu Phase 1; bản dưới là nội dung hợp đồng. Quy tắc tiến hoá: chỉ thêm trường mới với số mới, không đổi kiểu, không dùng lại số; `buf breaking` chạy trong CI (F-08).
+Gói `siem.*.v1` nằm ở `api/proto/siem/<miền>/v1/`, mã Go sinh vào `gen/siem/<miền>/v1/` bằng `make proto-gen`; bản dưới là nội dung hợp đồng (tệp thật có thêm comment đầu tệp). Quy tắc tiến hoá: chỉ thêm trường mới với số mới, không đổi kiểu, không dùng lại số; `buf breaking` mức `FILE` chạy trong `make proto` ở máy dev và CI (F-08).
 
 ```protobuf
 // api/proto/siem/ingest/v1/ingest.proto

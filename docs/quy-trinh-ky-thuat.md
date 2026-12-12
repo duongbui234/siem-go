@@ -240,14 +240,14 @@ Trong lúc chỉ có một người viết mã (ddevtk):
 
 | Lệnh | Việc | Cần Docker |
 |---|---|---|
-| `make check` | Mọi bước CI chạy khi push (mục 8); Phase 0: `fmt-check`, `toolchain-check`, `vet`, `lint`, `vuln`, `secrets`, `docs-check`, `test` | có |
+| `make check` | Mọi bước CI chạy khi push (mục 8); hiện gồm `fmt-check`, `toolchain-check`, `proto`, `vet`, `lint`, `vuln`, `secrets`, `docs-check`, `test` | có |
 | `make lint` | `lint-go` (golangci-lint), `lint-md` (markdownlint, chỉ luật cấu trúc), `lint-actions` (actionlint, zizmor bắt buộc pin SHA) | có (Markdown, zizmor chạy bằng image) |
 | `make secrets` | gitleaks trên cây làm việc và toàn bộ lịch sử git | có |
 | `make docs-check` | Mọi sơ đồ Mermaid trong tài liệu dựng được (mermaid-cli) | có |
 | `make toolchain-check` | `go`/`toolchain` của `go.mod` và `tools/go.mod` khớp nhau, khớp Go đang chạy, thuộc hai bản còn hỗ trợ | không |
 | `make test` | Test small, `-race` | không |
 | `make test-integration` | Test medium trên lab Compose (`make lab-up`) | có |
-| `make proto` | `buf lint`, `buf breaking` với `main`, sinh mã không có diff | không |
+| `make proto` | `buf lint`, `buf breaking` với `main` (CI: với commit trước lần push), sinh mã không có diff; `make proto-gen` sinh lại `gen/` | không |
 | `make migrate-check` | Chạy migration lên, xuống, lên trên PostgreSQL và ClickHouse thật | có |
 | `make content-test` | `siemctl content lint`, `build`, `test` (06-9 mục 7) | có |
 | `make e2e` | Compose + kịch bản `loggen` ngắn (F-04, F-07) | có |

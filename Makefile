@@ -87,8 +87,16 @@ docs-check: ## Mọi sơ đồ Mermaid dựng được; C4 dạng mã hợp lệ
 toolchain-check: ## Phiên bản Go đi cùng nhau và còn được hỗ trợ
 	scripts/toolchain-check.sh
 
+.PHONY: proto
+proto: ## buf lint, buf breaking với main, gen/ khớp api/proto (F-08)
+	scripts/proto-check.sh
+
+.PHONY: proto-gen
+proto-gen: ## Sinh lại mã Go từ api/proto vào gen/ (commit gen/ cùng .proto)
+	$(GOTOOL) buf generate
+
 .PHONY: check
-check: fmt-check toolchain-check vet lint vuln secrets docs-check test ## Đúng tập kiểm CI chạy; chạy trước mỗi commit
+check: fmt-check toolchain-check proto vet lint vuln secrets docs-check test ## Đúng tập kiểm CI chạy; chạy trước mỗi commit
 
 LAB_COMPOSE = docker compose -f deploy/lab/compose.yaml
 

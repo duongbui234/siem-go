@@ -1,0 +1,13 @@
+# Sinh mã Go từ api/proto vào gen/ (commit vào repo; build không cần buf).
+# Plugin chạy qua `go tool` để phiên bản protoc-gen-go ghim trong tools/go.mod, khớp
+# google.golang.org/protobuf của go.mod sản phẩm; máy dev và CI sinh ra cùng byte.
+version: v2
+# Xoá gen/ trước khi sinh, để tệp sinh của proto đã xoá không sót lại mà CI không thấy.
+clean: true
+plugins:
+  - local: ["go", "tool", "-modfile=tools/go.mod", "protoc-gen-go"]
+    out: gen
+    opt:
+      - paths=source_relative
+inputs:
+  - directory: api/proto
