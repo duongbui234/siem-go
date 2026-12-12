@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 
+	"github.com/duongbui234/mini-siem/internal/normalize"
 	"github.com/duongbui234/mini-siem/internal/platform/health"
+	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
 )
 
 // defaultTargets là bảng target của Phase 1. Bảng khai báo tường minh thay vì init() tự đăng ký
@@ -11,8 +13,8 @@ import (
 // Ticket 04–09 thay New của từng dòng bằng hàm tạo trong internal/<container>.
 func defaultTargets() []Target {
 	return []Target{
-		{Name: "ingest-gateway", New: newIdle},      // ticket 04
-		{Name: "normalizer", New: newIdle},          // ticket 05
+		{Name: "ingest-gateway", New: newIdle}, // ticket 04
+		{Name: "normalizer", New: newNormalizer},
 		{Name: "event-sink", New: newIdle},          // ticket 07
 		{Name: "detection-scheduler", New: newIdle}, // ticket 08
 		{Name: "alert-case", New: newIdle},          // ticket 09
@@ -31,3 +33,11 @@ func (idle) Run(ctx context.Context, p *health.Probe) error {
 }
 
 func (idle) Close(context.Context) error { return nil }
+
+// newNormalizer tạo target normalizer (LLD 06-5 mục 2) từ cấu hình chung.
+func newNormalizer(_ context.Context, d Deps) (Service, error) {
+	return normalize.New(normalize.Config{
+		Kafka:        kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: "normalizer"},
+		RegistryFile: d.Config.Normalizer.RegistryFile,
+	}, d.Logger, d.Metrics)
+}

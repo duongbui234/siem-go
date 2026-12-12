@@ -6,6 +6,8 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `archive` đã chạy thử trên PostgreSQL 16.
 
+**Thay đổi 13/12/2026 (1):** khớp mã Normalizer Phase 1. (1) Mục 2.1: Phase 1 xử lý mỗi lô `Poll` tuần tự trong một vòng, produce toàn bộ đầu ra của lô (`events.norm` và DLQ) chờ xác nhận rồi commit cả lô; chưa có goroutine theo partition và cửa sổ offset đã xong, vì `kafkax.Consumer` chặn rebalance tới khi commit nên ngữ nghĩa "chỉ commit tới bản ghi đã xác nhận" vẫn giữ. Lỗi produce: thử lại có backoff, không commit, `/readyz` báo chưa sẵn sàng; khi tắt thử thêm một lần trong 10 s rồi bỏ lô (đọc lại sau). (2) Mục 2.3: `Parse` trả `(ocsf.Event, error)`, khi lỗi `Event` mang phần header đã đọc (thời gian, máy) để Base Event giữ chúng; bảng parser nằm trong `internal/normalize` (`NewNormalizer`), golden ở seam `Normalizer.Process` (`internal/normalize/testdata/sshd.in`, `sshd.golden.json`); giới hạn 5 ms CPU chưa làm (TD-09). Dòng `sshd` không phải xác thực (mở phiên, ngắt kết nối) thành Base Event `parse_error = "syntax"`. STRUCTURED-DATA của RFC 5424 không được map (có thể mang tenant tự khai, TD-02). (3) Mục 2.5: gói lưu trữ, parser và múi giờ của nguồn đọc từ cùng tệp Registry YAML với gateway (06-4 mục 5.1, TD-01) qua `internal/normalize/catalog`, khoá cấu hình `normalizer.registry_file`. (4) Mục 5: thêm bốn trường hợp vào DLQ stage `normalize` thay vì đoán: khoá Kafka không có tenant hợp lệ, `tenant_id`/`source_id` của envelope lệch khoá, `event_id` không đủ 16 byte, nguồn không có trong Registry của Normalizer (thiếu gói lưu trữ thì không tính được `expires_at`). `DeadLetter.error` là lý do cố định, không chứa nội dung bản ghi (T-17). (5) `ocsf_json` không thoát `<`, `>`, `&`. Sửa theo: ticket `.scratch/phase-1/issues/05-normalizer-va-parser-sshd.md`.
+
 **Thay đổi 12/12/2026 (4):** mục 3.1: một lô có thể thuộc nhiều shard (một partition chứa nhiều cặp tenant, nguồn), token khử trùng thêm `{shard}`. Sửa theo: HLD thay đổi (11); review ticket 05–16 (12/12/2026), ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
 
 **Thay đổi 12/12/2026 (3):** áp HLD 0.2 cho phần Phase 1. Mục 1, 3.1: Event Sink ghi `events_raw_local` trên shard đích với settings profile `siem_sink` (`insert_quorum`, `async_insert` tường minh), công bố watermark lên `sink.watermark`; dòng `safety_lag` thay bằng watermark. Mục 2.6, 3.3: Normalizer và Event Sink là target của binary `mini-siem` (ADR-0005), không có `cmd/` riêng. Mục 5: panic của một bản ghi vào DLQ với `stage` hậu tố `-panic` (quy-tac-code mục 3). Tên trường làm giàu thống nhất là `siem.asset.criticality` (việc mở 6 đóng). Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
@@ -106,12 +108,14 @@ Target `normalizer` của binary `mini-siem` (ADR-0005), đăng ký trong `inter
 
 ```text
 internal/normalize/
-  consume/        # vòng đọc theo partition, theo dõi offset
-  route/          # chọn parser (mục 2.2)
-  parsers/        # syslog3164, syslog5424, sshd, nginx, sysmon, cef, leef, json, extedr
+  normalize.go    # Normalizer.Process: một bản ghi → sự kiện hoặc DLQ; bảng parser
+  service.go      # target: vòng đọc, produce chờ xác nhận, commit (Phase 1, mục 2.1)
+  catalog/        # nguồn và gói lưu trữ từ Registry (Phase 1: tệp YAML, TD-01)
+  route/          # chọn parser khi nguồn để auto (mục 2.2), Phase 3
+  parsers/        # hợp đồng Parser; syslog/ (5424, 3164), sshd/; Phase 3: nginx, sysmon, cef, leef, json, extedr
   ocsf/           # kiểu OCSF dùng chung, dựng ocsf_json
-  enrich/         # geoip, asset, ioc
-  retention/      # tính storage_class, cold_at, expires_at
+  enrich/         # geoip, asset, ioc, Phase 3
+  retention/      # tính storage_class, cold_at, expires_at, time_suspect
 ```
 
 ## 3. Event Sink

@@ -1,0 +1,44 @@
+// Package parsers là hợp đồng giữa Normalizer và từng parser (06-5 mục 2.3). Mỗi parser một
+// gói con; Normalizer giữ bảng parser theo tên. Phase 1 có syslog5424, syslog3164, sshd viết
+// bằng Go (TD-09); Phase 3 thay bằng parser khai báo trong gói nội dung.
+package parsers
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/duongbui234/mini-siem/internal/normalize/ocsf"
+)
+
+// ErrSyntax báo bản ghi không theo định dạng parser chờ. Normalizer biến nó thành Base Event
+// với parse_error "syntax" (06-1 mục 5.6); lỗi khác của parser cũng thành Base Event, vì
+// thử lại cùng byte sẽ lỗi y hệt (nhóm Data, quy-tac-code mục 3).
+var ErrSyntax = errors.New("syntax")
+
+// Input là thứ parser được đọc. Không có tenant, nguồn hay định danh: parser không có chỗ
+// nào để ghi vào trường hệ thống (T-19, 06-5 mục 2.3 lớp 1).
+type Input struct {
+	Payload    []byte         // bản ghi gốc; parser chỉ đọc, không giữ lại sau Parse
+	Location   *time.Location // múi giờ cấu hình của nguồn, cho định dạng không có múi giờ
+	ReceivedAt time.Time      // lúc gateway nhận, để suy năm của RFC 3164
+}
+
+// Parser biến một bản ghi thành sự kiện OCSF. Parse không giữ trạng thái giữa các lần gọi.
+//
+// Khi Parse trả lỗi, Event vẫn có thể mang phần đã đọc được trước chỗ hỏng (Time,
+// Device.Hostname của header syslog), để Base Event không mất thông tin đó (06-1 mục 5.6).
+type Parser interface {
+	Name() string    // ví dụ "sshd"; khớp giá trị parser của nguồn trong Registry
+	Version() string // semver; đổi đầu ra là tăng minor trở lên và đổi golden cùng commit
+	Parse(ctx context.Context, in Input) (ocsf.Event, error)
+}
+
+// UnixMilli đổi thời điểm sang mili giây epoch của OCSF; thời điểm zero thành 0 để
+// Normalizer biết nguồn không ghi thời gian và dùng received_at.
+func UnixMilli(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}

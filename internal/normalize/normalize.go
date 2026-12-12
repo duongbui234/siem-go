@@ -1,0 +1,342 @@
+// Package normalize là target normalizer: bản ghi thô trên ingest.raw thành sự kiện OCSF trên
+// events.norm (LLD 06-5 mục 2). Bản ghi không parse được thành Base Event; bản ghi không đọc
+// được envelope hoặc làm parser panic vào ingest.raw.dlq. Không bản ghi nào bị bỏ mà không
+// để lại dấu vết (06-5 mục 5).
+//
+// Normalizer.Process là hàm thuần (không I/O) biến một bản ghi Kafka thành đúng một đầu ra;
+// Service quanh nó lo đọc, ghi và commit offset.
+package normalize
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	dlqv1 "github.com/duongbui234/mini-siem/gen/siem/dlq/v1"
+	eventv1 "github.com/duongbui234/mini-siem/gen/siem/event/v1"
+	ingestv1 "github.com/duongbui234/mini-siem/gen/siem/ingest/v1"
+	"github.com/duongbui234/mini-siem/internal/normalize/catalog"
+	"github.com/duongbui234/mini-siem/internal/normalize/ocsf"
+	"github.com/duongbui234/mini-siem/internal/normalize/parsers"
+	"github.com/duongbui234/mini-siem/internal/normalize/parsers/sshd"
+	"github.com/duongbui234/mini-siem/internal/normalize/parsers/syslog"
+	"github.com/duongbui234/mini-siem/internal/normalize/retention"
+	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/mini-siem/internal/tenant"
+)
+
+// Giai đoạn ghi vào DeadLetter.stage (06-1 mục 4, quy-tac-code mục 3).
+const (
+	StageNormalize = "normalize"
+	StagePanic     = "normalize-panic"
+)
+
+// Lý do parse_error của Base Event (06-1 mục 5.6).
+const (
+	ParseErrorNoParser = "no_parser"
+	ParseErrorSyntax   = "syntax"
+	ParseErrorTimeout  = "timeout"
+)
+
+// Lý do trong DeadLetter.error: chuỗi cố định, không bao giờ chứa nội dung bản ghi (T-17).
+const (
+	reasonKey      = "invalid record key"
+	reasonEnvelope = "decode envelope"
+	reasonMismatch = "envelope does not match record key"
+	reasonEventID  = "invalid event id"
+	reasonSource   = "source not in registry"
+	reasonPanic    = "parser panic"
+)
+
+// schemaVersion là NormalizedEvent.schema_version hiện tại (06-1 mục 4).
+const schemaVersion = 1
+
+// Sources tra cấu hình nguồn và gói lưu trữ; *catalog.Catalog thoả nó.
+type Sources interface {
+	Lookup(t tenant.ID, sourceID string) (catalog.Source, retention.Policy, bool)
+}
+
+// Record là một bản ghi đọc từ ingest.raw cùng toạ độ của nó.
+type Record struct {
+	Topic     string
+	Partition int32
+	Offset    int64
+	Key       []byte
+	Value     []byte
+}
+
+// Result là đầu ra của đúng một bản ghi: Event, hoặc DeadLetter khi bản ghi phải vào DLQ.
+type Result struct {
+	Event      *eventv1.NormalizedEvent
+	DeadLetter *dlqv1.DeadLetter
+}
+
+// Normalizer biến bản ghi thô thành sự kiện chuẩn hoá. Dùng đồng thời được.
+type Normalizer struct {
+	sources Sources
+	parsers map[string]parsers.Parser
+	now     func() time.Time
+	log     *slog.Logger
+	m       *Metrics
+}
+
+// Option chỉnh Normalizer.
+type Option func(*Normalizer)
+
+// WithParser thêm hoặc thay parser cùng tên. Dùng trong test để cài parser panic.
+func WithParser(p parsers.Parser) Option {
+	return func(n *Normalizer) { n.parsers[p.Name()] = p }
+}
+
+// WithClock thay đồng hồ ghi DeadLetter.failed_at.
+func WithClock(now func() time.Time) Option { return func(n *Normalizer) { n.now = now } }
+
+// WithLogger đặt logger cho dòng ERROR khi parser panic; mặc định bỏ log.
+func WithLogger(l *slog.Logger) Option { return func(n *Normalizer) { n.log = l } }
+
+// WithMetrics đặt metric đã đăng ký bằng NewMetrics; mặc định là metric không đăng ký.
+func WithMetrics(m *Metrics) Option { return func(n *Normalizer) { n.m = m } }
+
+// NewNormalizer tạo Normalizer với bảng parser Phase 1: syslog5424, syslog3164, sshd (TD-09).
+func NewNormalizer(src Sources, opts ...Option) *Normalizer {
+	n := &Normalizer{
+		sources: src,
+		parsers: map[string]parsers.Parser{},
+		now:     time.Now,
+		log:     slog.New(slog.DiscardHandler),
+	}
+	n.m, _ = NewMetrics(nil) // reg nil: không đăng ký nên không có lỗi
+	for _, p := range []parsers.Parser{syslog.New5424(), syslog.New3164(), sshd.Parser{}} {
+		n.parsers[p.Name()] = p
+	}
+	for _, o := range opts {
+		o(n)
+	}
+	return n
+}
+
+// Process biến một bản ghi ingest.raw thành đúng một đầu ra (06-5 mục 2.1):
+//   - khoá, envelope hỏng, hoặc nguồn không có trong Registry: DeadLetter stage "normalize";
+//   - parser panic: DeadLetter stage "normalize-panic", log ERROR không kèm nội dung bản ghi;
+//   - parser lỗi hoặc không có parser: Base Event có parse_error;
+//   - còn lại: sự kiện OCSF của parser.
+//
+// Tenant lấy từ khoá Kafka do gateway đặt từ danh tính đã xác minh (tenant.FromRecordKey);
+// envelope lệch khoá thì vào DLQ chứ không chọn một bên.
+func (n *Normalizer) Process(ctx context.Context, r Record) Result {
+	tid, err := tenant.FromRecordKey(r.Key)
+	if err != nil {
+		return n.dead(r, tenant.ID{}, StageNormalize, reasonKey)
+	}
+	_, keySource, _ := bytes.Cut(r.Key, []byte("|"))
+
+	var env ingestv1.RawRecord
+	if err := proto.Unmarshal(r.Value, &env); err != nil {
+		return n.dead(r, tid, StageNormalize, reasonEnvelope)
+	}
+	if env.GetTenantId() != tid.String() || env.GetSourceId() != string(keySource) {
+		return n.dead(r, tid, StageNormalize, reasonMismatch)
+	}
+	if len(env.GetEventId()) != 16 {
+		return n.dead(r, tid, StageNormalize, reasonEventID)
+	}
+	// Nguồn không có trong Registry của Normalizer: tệp của Normalizer và gateway lệch nhau.
+	// Không có gói lưu trữ thì không tính được expires_at, nên vào DLQ để phát lại sau khi sửa.
+	src, policy, ok := n.sources.Lookup(tid, env.GetSourceId())
+	if !ok {
+		return n.dead(r, tid, StageNormalize, reasonSource)
+	}
+
+	receivedAt := env.GetReceivedAt().AsTime()
+	ev, parserName, parserVersion, parseErr := ocsf.Event{}, "", "", ParseErrorNoParser
+	if p, ok := n.parsers[src.Parser]; ok {
+		parserName, parserVersion = p.Name(), p.Version()
+		var panicked bool
+		ev, panicked, err = n.safeParse(ctx, p, parsers.Input{Payload: env.GetPayload(), Location: src.Location, ReceivedAt: receivedAt}, r, tid)
+		if panicked {
+			return n.dead(r, tid, StagePanic, reasonPanic)
+		}
+		parseErr = parseErrorKind(err)
+	}
+	result := "event"
+	if parseErr != "" {
+		result = "base_event"
+		n.m.parseErrors.WithLabelValues(parserName, parseErr).Inc()
+		// Base Event giữ phần parser đã đọc được trước chỗ hỏng: thời gian, máy, header.
+		ev = ocsf.Event{Time: ev.Time, Device: ev.Device, Unmapped: ev.Unmapped}
+	}
+	n.m.records.WithLabelValues(result).Inc()
+	return Result{Event: n.build(&env, tid, ev, policy, parserName, parserVersion, parseErr)}
+}
+
+// safeParse gọi parser và chặn panic của riêng bản ghi này (quy-tac-code mục 3, ngoại lệ của
+// Normalizer): một dòng log lạ của một tenant không được dừng xử lý của mọi tenant (NFR-17).
+func (n *Normalizer) safeParse(ctx context.Context, p parsers.Parser, in parsers.Input, r Record, tid tenant.ID) (ev ocsf.Event, panicked bool, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			panicked = true
+			n.m.panics.WithLabelValues(StagePanic).Inc()
+			// Không ghi v: giá trị panic có thể chứa byte của bản ghi (T-17). Stack chỉ có
+			// tên hàm và địa chỉ, đủ để sửa parser.
+			n.log.ErrorContext(ctx, "parser panic",
+				logging.KeyParser, p.Name(),
+				logging.KeyTenantID, tid.String(),
+				logging.KeyPartition, r.Partition,
+				logging.KeyOffset, r.Offset,
+				logging.KeyStack, string(debug.Stack()))
+		}
+	}()
+	ev, err = p.Parse(ctx, in)
+	return ev, false, err
+}
+
+func parseErrorKind(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.DeadlineExceeded):
+		return ParseErrorTimeout
+	default:
+		// ErrSyntax và mọi lỗi khác của parser đều do dữ liệu (nhóm Data): thử lại vô ích.
+		return ParseErrorSyntax
+	}
+}
+
+// build điền trường hệ thống từ envelope và cấu hình rồi dựng NormalizedEvent. Mọi giá trị ở
+// đây ghi đè đầu ra của parser (T-19, 06-5 mục 2.3 lớp 1 và 3).
+func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event, policy retention.Policy, parserName, parserVersion, parseErr string) *eventv1.NormalizedEvent {
+	receivedAt := env.GetReceivedAt().AsTime()
+
+	// Lớp 2: khoá siem.* đến từ log bị xoá trước khi Normalizer ghi phần của nó.
+	for k := range ev.Unmapped {
+		if k == "siem" || strings.HasPrefix(k, "siem.") {
+			delete(ev.Unmapped, k)
+			n.m.reservedStripped.WithLabelValues(parserName).Inc()
+		}
+	}
+	if len(ev.Unmapped) == 0 {
+		ev.Unmapped = nil
+	}
+
+	eventTime := receivedAt
+	if ev.Time != 0 {
+		eventTime = time.UnixMilli(ev.Time).UTC()
+	}
+	ev.Time = eventTime.UnixMilli()
+	timeSuspect := policy.TimeSuspect(eventTime, receivedAt)
+
+	ev.Metadata.Version = ocsf.Version
+	ev.Metadata.UID = hex.EncodeToString(env.GetEventId())
+	ev.Metadata.TenantUID = tid.String() // lớp 3: luôn từ envelope
+	ev.Metadata.LogName = strings.ToLower(strings.TrimPrefix(env.GetChannel().String(), "CHANNEL_"))
+	ev.RawData = string(env.GetPayload())
+	ev.Siem = &ocsf.Siem{
+		TenantID:        tid.String(),
+		SourceID:        env.GetSourceId(),
+		Parser:          parserName,
+		ParserVersion:   parserVersion,
+		ReceivedAt:      receivedAt.UnixMilli(),
+		IngestAttemptID: env.GetIngestAttemptId(),
+		ParseError:      parseErr,
+		TimeSuspect:     timeSuspect,
+	}
+
+	return &eventv1.NormalizedEvent{
+		SchemaVersion:   schemaVersion,
+		EventId:         env.GetEventId(),
+		TenantId:        tid.String(),
+		SourceId:        env.GetSourceId(),
+		IngestAttemptId: env.GetIngestAttemptId(),
+		Time:            timestamppb.New(eventTime),
+		ReceivedAt:      env.GetReceivedAt(),
+		ClassUid:        ev.ClassUID,
+		CategoryUid:     ev.CategoryUID,
+		ActivityId:      ev.ActivityID,
+		TypeUid:         ev.TypeUID,
+		SeverityId:      ev.SeverityID,
+		StatusId:        ev.StatusID,
+		OcsfVersion:     ocsf.Version,
+		Parser:          parserName,
+		ParserVersion:   parserVersion,
+		StorageClass:    policy.StorageClass,
+		ColdAt:          timestamppb.New(policy.ColdAt(receivedAt)),
+		ExpiresAt:       timestamppb.New(policy.ExpiresAt(receivedAt)),
+		Columns:         columns(&ev),
+		OcsfJson:        marshal(ev),
+		RawData:         env.GetPayload(),
+		UnmappedJson:    unmappedJSON(ev.Unmapped),
+		ParseError:      parseErr,
+		TimeSuspect:     timeSuspect,
+		Traceparent:     env.GetTraceparent(),
+	}
+}
+
+// columns trích cột lọc nhanh (06-1 mục 5.2 "Cột trích").
+func columns(ev *ocsf.Event) *eventv1.Columns {
+	c := &eventv1.Columns{}
+	if ev.User != nil {
+		c.UserName = ev.User.Name
+	}
+	if ev.SrcEndpoint != nil {
+		if a, err := netip.ParseAddr(ev.SrcEndpoint.IP); err == nil {
+			ip := a.As16() // IPv4 thành dạng IPv4-mapped, khớp cột IPv6 của ClickHouse
+			c.SrcIp = ip[:]
+		}
+		c.SrcPort = ev.SrcEndpoint.Port
+	}
+	switch {
+	case ev.Device != nil:
+		c.DeviceHostname = ev.Device.Hostname
+	case ev.DstEndpoint != nil:
+		c.DeviceHostname = ev.DstEndpoint.Hostname
+	}
+	return c
+}
+
+// marshal ghi JSON không thoát < > &: raw_data syslog bắt đầu bằng "<PRI>", thoát HTML làm
+// cột khó đọc mà không được gì vì ocsf_json không bao giờ nhúng vào HTML.
+func marshal(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		// Chỉ có map[string]string, chuỗi và số: Encode không thể lỗi. Lỗi ở đây là lỗi lập trình.
+		panic(fmt.Sprintf("marshal ocsf event: %v", err))
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+}
+
+func unmappedJSON(m map[string]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	return string(marshal(m))
+}
+
+// dead dựng DeadLetter giữ nguyên khoá và giá trị gốc, để phát lại về ingest.raw sau khi sửa.
+func (n *Normalizer) dead(r Record, tid tenant.ID, stage, reason string) Result {
+	n.m.records.WithLabelValues("dlq").Inc()
+	n.m.dlq.WithLabelValues(TopicDLQ, stage).Inc()
+	return Result{DeadLetter: &dlqv1.DeadLetter{
+		SourceTopic:     r.Topic,
+		SourcePartition: r.Partition,
+		SourceOffset:    r.Offset,
+		Key:             r.Key,
+		Value:           r.Value,
+		Stage:           stage,
+		Error:           reason,
+		FailedAt:        timestamppb.New(n.now()),
+		TenantId:        tid.String(),
+	}}
+}

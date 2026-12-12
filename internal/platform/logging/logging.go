@@ -24,6 +24,12 @@ const (
 	KeyDuration   = "duration"
 	KeyLen        = "len"     // độ dài byte của RawLine
 	KeyContent    = "content" // chỗ của nội dung đã che
+	KeyParser     = "parser"  // tên parser của Normalizer
+	KeyTopic      = "topic"
+	KeyPartition  = "partition"
+	KeyOffset     = "offset"
+	KeyStack      = "stack" // stack của panic đã chặn; không chứa giá trị panic (T-17)
+	KeyCount      = "count"
 )
 
 const redacted = "[redacted]"

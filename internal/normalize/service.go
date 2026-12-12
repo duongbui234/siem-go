@@ -1,0 +1,207 @@
+package normalize
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/twmb/franz-go/pkg/kgo"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/duongbui234/mini-siem/internal/normalize/catalog"
+	"github.com/duongbui234/mini-siem/internal/platform/health"
+	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
+	"github.com/duongbui234/mini-siem/internal/platform/logging"
+)
+
+// Tên topic và consumer group theo HLD mục 9.
+const (
+	TopicInput  = "ingest.raw"
+	TopicOutput = "events.norm"
+	TopicDLQ    = "ingest.raw.dlq"
+	Group       = "normalizer"
+)
+
+const (
+	// drainTimeout là hạn cho lô dở khi tắt: produce lần cuối và commit (LLD 06-12 mục 2.2).
+	// Nhỏ hơn shutdown_timeout mặc định 30 s để còn thời gian Close.
+	drainTimeout = 10 * time.Second
+	// produceTimeout giới hạn một lần ProduceSync, để Kafka treo không giữ lô mãi mà được
+	// thử lại có backoff và báo chưa sẵn sàng.
+	produceTimeout = 30 * time.Second
+	maxBackoff     = 10 * time.Second
+)
+
+// Config là cấu hình của target normalizer.
+type Config struct {
+	Kafka kafkax.Config
+	// RegistryFile là tệp YAML Registry Phase 1 (06-4 mục 5.1, TD-01). Bắt buộc.
+	RegistryFile string
+	// Group, InputTopic, OutputTopic, DLQTopic đè tên mặc định; rỗng là dùng mặc định.
+	// Test integration đặt tên topic ngẫu nhiên của testkit.
+	Group, InputTopic, OutputTopic, DLQTopic string
+}
+
+// ErrNoRegistryFile là lỗi tạo target khi chưa cấu hình tệp Registry.
+var ErrNoRegistryFile = errors.New("normalizer registry file not configured")
+
+// Service là target normalizer đang chạy.
+type Service struct {
+	cons *kafkax.Consumer
+	prod *kafkax.Producer
+	n    *Normalizer
+	log  *slog.Logger
+	out  string
+	dlq  string
+}
+
+// New đọc Registry, đăng ký metric và tạo client Kafka. Chưa đọc gì: việc bắt đầu ở Run.
+func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option) (*Service, error) {
+	if cfg.RegistryFile == "" {
+		return nil, ErrNoRegistryFile
+	}
+	cat, err := catalog.Load(cfg.RegistryFile)
+	if err != nil {
+		return nil, err
+	}
+	m, err := NewMetrics(reg)
+	if err != nil {
+		return nil, err
+	}
+	in, out, dlq, group := or(cfg.InputTopic, TopicInput), or(cfg.OutputTopic, TopicOutput), or(cfg.DLQTopic, TopicDLQ), or(cfg.Group, Group)
+	if cfg.Kafka.ClientID == "" {
+		cfg.Kafka.ClientID = "normalizer"
+	}
+	prod, err := kafkax.NewProducer(cfg.Kafka)
+	if err != nil {
+		return nil, err
+	}
+	cons, err := kafkax.NewConsumer(cfg.Kafka, group, in)
+	if err != nil {
+		prod.Close()
+		return nil, err
+	}
+	opts = append([]Option{WithLogger(log), WithMetrics(m)}, opts...)
+	return &Service{cons: cons, prod: prod, n: NewNormalizer(cat, opts...), log: log, out: out, dlq: dlq}, nil
+}
+
+func or(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+// Run đọc ingest.raw tới khi ctx bị huỷ. Mỗi lô Poll được xử lý tuần tự theo thứ tự đọc (giữ
+// thứ tự theo partition), produce toàn bộ đầu ra và chờ Kafka xác nhận, rồi mới commit offset
+// của lô: sập giữa lô thì lô được đọc lại, event_id không đổi nên kho bỏ được bản trùng
+// (06-5 mục 2.1, F-04).
+func (s *Service) Run(ctx context.Context, p *health.Probe) error {
+	p.SetReady(true)
+	for {
+		recs, err := s.cons.Poll(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			// Lỗi fetch của một partition: franz-go tự thử lại; recs của partition khác vẫn
+			// phải xử lý (kafkax.Poll).
+			s.log.WarnContext(ctx, "poll ingest.raw", logging.KeyError, err)
+		}
+		if len(recs) == 0 {
+			s.cons.AllowRebalance()
+			continue
+		}
+		if err := s.handle(ctx, p, recs); err != nil {
+			return err
+		}
+	}
+}
+
+// handle xử lý một lô và commit. Trả nil kể cả khi bỏ lô lúc tắt: lô chưa commit sẽ được
+// đọc lại, không mất.
+func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Record) error {
+	out := make([]*kgo.Record, 0, len(recs))
+	for _, r := range recs {
+		res := s.n.Process(ctx, Record{Topic: r.Topic, Partition: r.Partition, Offset: r.Offset, Key: r.Key, Value: r.Value})
+		rec, err := s.encode(r.Key, res)
+		if err != nil {
+			return err
+		}
+		out = append(out, rec)
+	}
+
+	if !s.produce(ctx, p, out) {
+		s.cons.AllowRebalance()
+		return nil
+	}
+	// Đã bền ở events.norm hoặc DLQ: commit được kể cả khi đang tắt (LLD 06-12 mục 2.2).
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+	defer cancel()
+	if err := s.cons.Commit(cctx, recs...); err != nil {
+		// Không mất dữ liệu: lô sẽ được đọc lại và produce lại cùng event_id.
+		s.log.WarnContext(ctx, "commit ingest.raw offsets", logging.KeyError, err, logging.KeyCount, len(recs))
+	}
+	return nil
+}
+
+// produce ghi out và chờ xác nhận, thử lại có backoff tới khi thành công. Khi ctx bị huỷ, thử
+// thêm đúng một lần trong drainTimeout rồi bỏ; trả true khi mọi bản ghi đã bền.
+func (s *Service) produce(ctx context.Context, p *health.Probe, out []*kgo.Record) bool {
+	backoff := 100 * time.Millisecond
+	for {
+		limit := produceTimeout
+		if ctx.Err() != nil {
+			limit = drainTimeout
+		}
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+		err := s.prod.ProduceSync(pctx, out...)
+		cancel()
+		if err == nil {
+			p.SetReady(true)
+			return true
+		}
+		if ctx.Err() != nil {
+			s.log.WarnContext(ctx, "drop unconfirmed batch on shutdown", logging.KeyError, err, logging.KeyCount, len(out))
+			return false
+		}
+		// Kafka không nhận (Transient): dừng partition, không commit (06-5 mục 5).
+		p.SetReady(false)
+		s.log.WarnContext(ctx, "produce events.norm, retrying", logging.KeyError, err, logging.KeyDuration, backoff)
+		t := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+		case <-t.C:
+		}
+		backoff = min(backoff*2, maxBackoff)
+	}
+}
+
+// encode đổi Result thành bản ghi Kafka. Khoá giữ nguyên "tenant_id|source_id" (HLD mục 9),
+// để Event Sink và parser đa dòng về sau thấy cùng thứ tự theo nguồn.
+func (s *Service) encode(key []byte, res Result) (*kgo.Record, error) {
+	var (
+		msg   proto.Message = res.Event
+		topic               = s.out
+	)
+	if res.DeadLetter != nil {
+		msg, topic = res.DeadLetter, s.dlq
+	}
+	b, err := proto.Marshal(msg)
+	if err != nil {
+		return nil, fmt.Errorf("encode %s record: %w", topic, err)
+	}
+	return &kgo.Record{Topic: topic, Key: key, Value: b}, nil
+}
+
+// Close rời consumer group trong hạn của ctx rồi đóng producer. Run đã trả về nên không còn
+// bản ghi nào chờ xác nhận.
+func (s *Service) Close(ctx context.Context) error {
+	s.cons.Close(ctx)
+	s.prod.Close()
+	return nil
+}

@@ -375,27 +375,46 @@ func TestRun_NewFailureClosesCreatedTargets(t *testing.T) {
 	}
 }
 
-// Bảng target thật của Phase 1 khởi động được với -target=all: không trùng tên target
-// hay tên metric giữa các target (quy-tac-code mục 10).
+// Target thật chưa cần phụ thuộc ngoài khởi động và tắt được từ bảng mặc định. Target đã có
+// thân thật (normalizer, cần Kafka và tệp Registry) được kiểm ở test integration của nó và ở
+// E2E -target=all (ticket 10); ở đây chỉ kiểm nó dừng sớm với lỗi rõ khi thiếu cấu hình.
 func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		l := newPipeListener()
-		done := make(chan error, 1)
-		go func() {
-			done <- app.Run(ctx, []string{"-target=all"}, nil, io.Discard,
-				app.WithListen(func(string) (net.Listener, error) { return l, nil }))
-		}()
-		synctest.Wait()
-		if code, _ := newAdmin(t, l).get("/readyz"); code != http.StatusOK {
-			t.Errorf("/readyz = %d với -target=all, muốn 200", code)
-		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("Run(-target=all) = %v, muốn nil", err)
-		}
-	})
+	for _, name := range []string{"ingest-gateway", "event-sink", "detection-scheduler", "alert-case"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				l := newPipeListener()
+				done := make(chan error, 1)
+				go func() {
+					done <- app.Run(ctx, []string{"-target=" + name}, nil, io.Discard,
+						app.WithListen(func(string) (net.Listener, error) { return l, nil }))
+				}()
+				synctest.Wait()
+				if code, _ := newAdmin(t, l).get("/readyz"); code != http.StatusOK {
+					t.Errorf("/readyz = %d với -target=%s, muốn 200", code, name)
+				}
+				cancel()
+				if err := <-done; err != nil {
+					t.Errorf("Run(-target=%s) = %v, muốn nil", name, err)
+				}
+			})
+		})
+	}
+}
+
+// Normalizer thiếu tệp Registry thì không khởi động, mã thoát 1, trước khi mở cổng quản trị.
+func TestRun_NormalizerWithoutRegistryFileFails(t *testing.T) {
+	t.Parallel()
+	err := app.Run(t.Context(), []string{"-target=normalizer"}, []string{"SIEM_KAFKA_BROKERS=127.0.0.1:1"}, io.Discard,
+		app.WithListen(func(string) (net.Listener, error) {
+			t.Errorf("cổng quản trị được mở dù target không tạo được")
+			return newPipeListener(), nil
+		}))
+	if err == nil || app.ExitCode(err) != 1 || !strings.Contains(err.Error(), "registry file") {
+		t.Errorf("Run(-target=normalizer, không registry) = %v (mã %d), muốn lỗi nêu registry file, mã 1", err, app.ExitCode(err))
+	}
 }
 
 // -list-targets in tên target, mỗi dòng một tên, không cần cấu hình (F-10 đọc danh sách này).

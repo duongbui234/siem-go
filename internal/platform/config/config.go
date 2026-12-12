@@ -35,6 +35,16 @@ type Config struct {
 	Kafka Kafka `koanf:"kafka"`
 	// Postgres là kết nối PostgreSQL; chỉ bắt buộc với target dùng PostgreSQL.
 	Postgres Postgres `koanf:"postgres"`
+	// Normalizer là phần riêng của target normalizer.
+	Normalizer Normalizer `koanf:"normalizer"`
+}
+
+// Normalizer cấu hình target normalizer (LLD 06-5 mục 2).
+type Normalizer struct {
+	// RegistryFile là đường dẫn tệp YAML Registry Phase 1 (06-4 mục 5.1, TD-01), cùng tệp với
+	// Ingest Gateway. Không có mặc định; trống thì target normalizer báo lỗi ở New. Tệp sai
+	// (YAML hỏng, gói lưu trữ hay múi giờ không hợp lệ) thì target không khởi động.
+	RegistryFile string `koanf:"registry_file"`
 }
 
 // Admin cấu hình cổng quản trị.
@@ -76,6 +86,8 @@ var envKeys = map[string]string{
 	"SIEM_SHUTDOWN_TIMEOUT": "shutdown_timeout",
 	"SIEM_KAFKA_BROKERS":    "kafka.brokers",
 	"SIEM_POSTGRES_DSN":     "postgres.dsn",
+
+	"SIEM_NORMALIZER_REGISTRY_FILE": "normalizer.registry_file",
 }
 
 var defaults = map[string]any{
