@@ -17,6 +17,8 @@
 (8) Đối soát đếm đầu-cuối, canary và Platform Monitor. Sửa theo: mục 7, 8.13, 9, 14.
 (9) Go 1.27; ràng buộc tuân thủ CMP-xx; hai lớp cách ly ClickHouse cụ thể hoá. Sửa theo: mục 3, 5, 12, 16. Chưa sửa theo: `go.mod` (việc 0.11 trong 07).
 
+**Thay đổi 12/12/2026 (5):** mục 2 bỏ bảng NFR, trỏ về D2 ([02-yeu-cau-phi-chuc-nang.md](02-yeu-cau-phi-chuc-nang.md)); giới hạn công bố giữ ở đây. Sửa theo: ticket `.scratch/phase-0/issues/02-prd-va-nfr.md`.
+
 **Thay đổi 12/12/2026 (4):** mục 19.1: ADR-0001 đến 0004 đã Chấp nhận. Sửa theo: ticket 01 Phase 0.
 
 **Thay đổi 12/12/2026 (3):** giới hạn công bố thêm bản một máy (ADR-0004) và dải IP chỉ ở mạng riêng (ADR-0003); ClickHouse tối thiểu 26.8 LTS (ADR-0001), VM-1 chỉ còn đo; VM-13 đóng với OCSF 1.10.0. Sửa theo: grill Phase 0 vòng 2, ticket `.scratch/phase-0/issues/01-chot-bon-adr-nen.md`.
@@ -72,28 +74,7 @@ mini-siem là SIEM đa tenant cho đội SOC cung cấp dịch vụ giám sát (
 
 ## 2. Mục tiêu và giới hạn
 
-Các chỉ tiêu dưới đây là **đề xuất** để D2 ([02-yeu-cau-phi-chuc-nang.md](plan.md#3-tài-liệu-bắt-buộc)) nhận chính thức; giữ nguyên mã khi chuyển sang D2. Con số quy mô dựa trên giả định 50k EPS của ĐH#7.
-
-| Mã | Chỉ tiêu | Mức đề xuất | Đo bằng |
-|---|---|---|---|
-| NFR-01 | Thông lượng bền vững một cụm chuẩn | 50.000 EPS trong 30 phút, bản ghi trung bình 600 byte | `loggen` + Prometheus (F-06) |
-| NFR-02 | Độ trễ nhận | p99 từ lúc nhận tới khi Kafka xác nhận < 1 s | histogram `siem_ingest_ack_seconds` |
-| NFR-03 | Độ trễ tới khi tra cứu được | p95 ≤ 15 s, p99 ≤ 60 s từ `received_at` tới khi có trong `events` | probe tổng hợp (mục 14) |
-| NFR-04 | Độ trễ phát hiện | luật tức thời p95 ≤ 30 s; luật theo lịch p95 ≤ 2 phút, từ `received_at` tới cảnh báo | probe tổng hợp |
-| NFR-05 | Không mất sau Ack | 0 bản ghi mất khi mất 1 node bất kỳ loại nào | F-04, diễn tập |
-| NFR-06 | Tra cứu | truy vấn 24 giờ một tenant p95 < 3 s ở dữ liệu chuẩn | bộ truy vấn mẫu |
-| NFR-07 | Sẵn sàng nhận log | 99,9% theo tháng | probe tổng hợp |
-| NFR-08 | Tenant ồn ào | một tenant gửi gấp 5 lần hạn mức làm giảm thông lượng tenant khác < 5% | bài test noisy neighbour |
-| NFR-09 | Cách ly tenant | 0 ca đọc chéo thành công trong bộ test cách ly | F-03 |
-| NFR-10 | Kho điều khiển | RPO ≤ 5 phút, RTO ≤ 1 giờ cho PostgreSQL | diễn tập khôi phục |
-| NFR-11 | Kho sự kiện | mất 1 replica ClickHouse không mất dữ liệu, không dừng tra cứu | diễn tập |
-| NFR-12 | Kiểm toán | 100% lần đăng nhập, đổi quyền, đổi luật, tra cứu, xuất dữ liệu có dòng kiểm toán | test tích hợp |
-| NFR-13 | Chất lượng phát hiện | recall 100% trên kịch bản hồi quy; báo sai không tăng so với bản trước | F-07 |
-| NFR-14 | Cập nhật nội dung | gói nội dung đã kiểm chữ ký được áp dụng ở mọi Normalizer và Detection trong ≤ 5 phút; gói hỏng không làm dừng xử lý | test tích hợp, metric `siem_content_active_version` |
-| NFR-15 | Lưu trữ theo pháp lý | sự kiện của gói mặc định tra cứu được ≥ 12 tháng; Parquet đọc được ≥ 24 tháng (CMP-02) | diễn tập khôi phục |
-| NFR-16 | Cài tại chỗ | bản tại chỗ một tenant cài từ gói phát hành tới khi nhận log đầu tiên ≤ 30 phút trên máy đạt cấu hình tối thiểu | diễn tập cài đặt ở Phase 7 |
-| NFR-17 | Cô lập lỗi luật | một luật lỗi hoặc chậm không làm tăng độ trễ ghi kho (NFR-03) của bất kỳ tenant nào | test tiêm luật hỏng (06-6, ADR-0006) |
-| NFR-18 | Hiệu lực thu hồi | thu hồi chứng chỉ hoặc token nguồn có hiệu lực trên mọi gateway: p99 ≤ 5 s khi mọi gateway khoẻ, luôn ≤ 60 s; API chỉ báo `effective` khi có bằng chứng (06-4 mục 5.5) | histogram `siem_registry_revoke_effective_seconds`, test gateway treo |
+NFR-01..18 (mã, con số, điều kiện và cách đo) nằm ở [02-yeu-cau-phi-chuc-nang.md](02-yeu-cau-phi-chuc-nang.md), nguồn sự thật duy nhất. Tài liệu này chỉ trích mã NFR-xx. Giả định quy mô (50.000 EPS, log 600 byte, 200 tenant mỗi cụm chuẩn) ở D2 mục 1.
 
 **Giới hạn công bố** (phải ghi trong tài liệu cài đặt):
 

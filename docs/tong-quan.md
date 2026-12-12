@@ -2,6 +2,8 @@
 
 **Thay đổi 11/12/2026:** viết lại từ tổng quan của dự án học 30 ngày sang tổng quan sản phẩm. Sửa theo: quyết định của ddevtk ngày 11/12/2026 và bản định hướng kiến trúc enterprise (Claude Doc "mini-siem: định hướng kiến trúc enterprise"). Bỏ Elasticsearch, chuyển ECS sang OCSF, tenant lấy từ danh tính kết nối. Chưa sửa theo: HLD và ADR-0001 đến 0004 chưa có trong `docs/`; khi có, tài liệu này chỉ còn là bản đọc nhanh và trỏ tới chúng.
 
+**Thay đổi 12/12/2026 (2):** mục 2 bỏ bảng mục tiêu đề xuất (số liệu lệch với HLD 0.2, ví dụ 500 B so với 600 B mỗi sự kiện, ≤ 30 s so với p95 ≤ 15 s tới tra cứu), trỏ về D1 và D2. Sửa theo: ticket `.scratch/phase-0/issues/02-prd-va-nfr.md`.
+
 **Thay đổi 12/12/2026:** sửa dòng "Ngoài phạm vi bản đầu" theo ADR-0009 (Đề xuất): bỏ Vector, thêm OpenTelemetry Collector và Phase 9. Chưa sửa theo: mục 3 (sơ đồ và bảng thành phần còn một "Detection Engine"; HLD 0.2 mục 7 tách thành Detection Scheduler và Detection Matcher, thêm Content Service, Platform Monitor), mục 4 và 6 (kênh OTLP/HTTP và `event_id` của kênh đó). Kiến trúc tổng thể mới ở [kien-truc-tong-the.md](kien-truc-tong-the.md).
 
 **Thay đổi 12/12/2026 (2):** thuật ngữ chuyển sang [`GLOSSARY.md`](../GLOSSARY.md); bảng "Khái niệm nền" chỉ còn bản đọc nhanh, sửa dòng **Cảnh báo** cho khớp tầng tín hiệu (06-10). Sửa theo: báo cáo [nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) và phiên thống nhất thiết kế ngày 12/12/2026.
@@ -35,18 +37,9 @@ mini-siem là SIEM cho đơn vị cung cấp dịch vụ SOC (SOCaaS, MDR): mộ
 
 **EPS** (events per second) là đơn vị đo tải. Một SOC phục vụ 50 khách có thể nhận 50.000–200.000 EPS.
 
-## 2. Mục tiêu đề xuất
+## 2. Mục tiêu
 
-| Chỉ tiêu | Đề xuất |
-|---|---|
-| Tải bản đầu | 50.000 EPS liên tục, đỉnh 100.000 EPS trong 10 phút |
-| Dung lượng | khoảng 500 B mỗi sự kiện, tức khoảng 2,2 TB thô mỗi ngày ở 50.000 EPS |
-| Mất dữ liệu | 0 sự kiện mất sau khi đã Ack, trên kênh có Ack |
-| Trùng | Cho phép trùng khi ghi, bỏ trùng khi đọc |
-| Từ lúc nhận tới tra cứu được | ≤ 30 giây ở p99 |
-| Độ trễ phát hiện | Luật tức thời ≤ 10 giây, luật theo lịch ≤ 2 phút ở p99 |
-| Thời gian lưu | Theo gói của tenant: nóng 7–30 ngày, lạnh tới 180 ngày, lưu trữ dài hạn từ 1 năm |
-| Sẵn sàng | Một node bất kỳ hỏng thì vẫn nhận log và vẫn tra cứu |
+Con số chất lượng (thông lượng, độ trễ, mất dữ liệu, sẵn sàng, thời gian lưu) nằm ở [02-yeu-cau-phi-chuc-nang.md](02-yeu-cau-phi-chuc-nang.md) với mã NFR-xx; bảng đề xuất cũ ở mục này đã được thay bằng D2. Phạm vi chính thức của bản 1.0 nằm ở [01-tam-nhin-prd.md](01-tam-nhin-prd.md); khi danh sách ở mục 1 khác D1, D1 thắng.
 
 Triển khai được ở hai dạng: cụm SaaS cho SOC trên Kubernetes, và cụm nhỏ tại khách bằng Docker Compose. Không phụ thuộc dịch vụ cloud bắt buộc.
 

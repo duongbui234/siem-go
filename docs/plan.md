@@ -53,8 +53,8 @@ Mỗi sơ đồ là mã trong repo (Structurizr DSL cho C4 và triển khai, Mer
 
 | # | Tài liệu | Viết khi | Đường dẫn |
 |---|---|---|---|
-| D1 | Tầm nhìn và PRD | Phase 0 | `docs/01-tam-nhin-prd.md` |
-| D2 | Yêu cầu phi chức năng (NFR-xx có số và cách đo) | Phase 0 | `docs/02-yeu-cau-phi-chuc-nang.md` |
+| D1 | Tầm nhìn và PRD | Phase 0 | [`docs/01-tam-nhin-prd.md`](01-tam-nhin-prd.md) |
+| D2 | Yêu cầu phi chức năng (NFR-xx có số và cách đo) | Phase 0 | [`docs/02-yeu-cau-phi-chuc-nang.md`](02-yeu-cau-phi-chuc-nang.md) (nguồn sự thật duy nhất của NFR) |
 | D3 | C4 mức 1 và 2 | Phase 0 | `docs/kien-truc/workspace.dsl` |
 | KT | Kiến trúc tổng thể: khối K1–K13, luồng L1–L13, nguyên tắc NT-xx, ràng buộc CMP-xx | Phase 0 (đã có bản nháp 0.1) | [`docs/kien-truc-tong-the.md`](kien-truc-tong-the.md) |
 | HLD | Kiến trúc backend: container, luồng, topic, giao diện, HA, quan sát, bảo mật | Phase 0 (đã có bản nháp 0.2) | [`docs/03-kien-truc-backend.md`](03-kien-truc-backend.md) |
@@ -149,8 +149,8 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [x] Chốt hướng repo: sản phẩm thật, bỏ khung học 30 ngày (11/12/2026)
 - [x] Sửa `CLAUDE.md`, `docs/plan.md`, `README.md` và `docs/tong-quan.md` theo hướng sản phẩm
 - [x] Chuyển `docs/days/`, `docs/interview-qa.md`, `docs/go-cho-dev-ts.md`, lịch 30 ngày và tổng quan cũ vào `docs/hoc/`
-- [ ] Viết ADR-0001 đến 0004 và các con số quy mô trong NFR
-- [ ] Viết PRD một trang và NFR có mã
+- [x] Viết ADR-0001 đến 0004 và các con số quy mô trong NFR (12/12/2026)
+- [x] Viết PRD một trang và NFR có mã (12/12/2026, chờ ddevtk duyệt)
 - [ ] Viết `workspace.dsl` mức L1 và L2
 - [ ] Viết mô hình tenant và bảng STRIDE cho biên Internet → Ingest Gateway
 - [x] Thêm GitHub Actions chạy `make check`, golangci-lint, govulncheck, lint Markdown

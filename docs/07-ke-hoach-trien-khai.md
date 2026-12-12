@@ -107,7 +107,7 @@ Phase 4 và 5 có thể chạy song song một phần nếu đội có 3 ngườ
 | Việc | Mục tiêu và bàn giao | Phụ thuộc | Nghiệm thu | Test |
 |---|---|---|---|---|
 | 0.1 | ADR-0001..0004 trong `docs/adr/` (ClickHouse, OCSF, tenant từ danh tính, Kafka + PostgreSQL) | | 4 ADR ở trạng thái Accepted, có người duyệt và ngày | |
-| 0.2 | PRD một trang (D1) và NFR (D2), nhận NFR-01..13 từ HLD mục 2 | ĐH#7 | Mỗi NFR có con số và cách đo | |
+| 0.2 | PRD một trang (D1) và NFR (D2), nhận NFR-01..18 từ HLD mục 2 | ĐH#7 | Mỗi NFR có con số và cách đo | |
 | 0.3 | `docs/kien-truc/workspace.dsl` mức L1, L2 khớp HLD mục 6–7 (D3) | 0.1 | `structurizr validate` chạy trong CI (F-10) | CI |
 | 0.4 | Mô hình tenant (D4) và STRIDE biên Internet → Ingest Gateway (D5 phần 1), nhận T-01..T-12 | 0.1 | Mỗi T-xx có biện pháp và nơi kiểm | |
 | 0.5 | Duyệt HLD 03 và các LLD của Phase 1 (bảng mục 3) | | Trạng thái "Đã duyệt" ghi người duyệt | |
