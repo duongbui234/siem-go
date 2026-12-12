@@ -6,16 +6,28 @@ Ngôn ngữ chung của sản phẩm SIEM đa tenant mini-siem: mỗi từ ở �
 
 ## Tenant và nguồn
 
+**Đơn vị vận hành**:
+Tổ chức vận hành một cụm mini-siem và trực SOC cho các tenant của mình (MSSP, hoặc SOC nội bộ của một doanh nghiệp). Mỗi cụm có đúng một đơn vị vận hành; không có cấp nào nằm giữa đơn vị vận hành và tenant.
+_Tránh_: MSSP (khi nói chung), nhà cung cấp, tổ chức cha
+
 **Tenant**:
-Một khách hàng của đơn vị SOC; ranh giới cách ly dữ liệu, hạn mức và quyền truy cập.
+Một khách hàng của đơn vị vận hành; ranh giới cách ly dữ liệu, hạn mức và quyền truy cập.
 _Tránh_: khách (khi nói về ranh giới dữ liệu), tổ chức, account
+
+**Tenant tạm ngừng**:
+Tenant không được gửi log mới và không có luật nào chạy, nhưng dữ liệu cũ vẫn tra cứu được, cảnh báo và vụ việc đang mở vẫn xử lý được.
+_Tránh_: tenant bị khoá, tenant vô hiệu
+
+**Tenant đã xoá**:
+Tenant mà dữ liệu đã bị huỷ không khôi phục được; mã của nó không bao giờ được cấp lại.
+_Tránh_: tenant lưu trữ, tenant đã đóng
 
 **Nguồn**:
 Một bên gửi log đã đăng ký cho một tenant (máy chủ, firewall, collector, ext_edr), có danh tính riêng và danh sách parser được phép.
 _Tránh_: log source, thiết bị gửi, sender
 
 **Danh tính nguồn**:
-Thứ chứng minh một kết nối thuộc về một nguồn cụ thể: chứng chỉ client, token ingest hoặc dải IP đã đăng ký. Danh tính nguồn quyết định cả tenant lẫn nguồn của mọi bản ghi đi qua kết nối đó.
+Thứ chứng minh một kết nối thuộc về một nguồn cụ thể: chứng chỉ client hoặc token ingest. Dải IP đã đăng ký là danh tính yếu, chỉ được chấp nhận khi kết nối đi qua mạng riêng. Danh tính nguồn quyết định cả tenant lẫn nguồn của mọi bản ghi đi qua kết nối đó.
 _Tránh_: credential (khi nói chung chung), tenant_hint
 
 **Nguồn đã gỡ**:
@@ -25,6 +37,32 @@ _Tránh_: nguồn đã xoá
 **Định dạng tự khai**:
 Thông tin nguồn tự ghi trong nội dung về loại log của mình (APP-NAME syslog, tiền tố `CEF:`, header); chỉ là dữ liệu tham khảo, không bao giờ vượt quyền danh tính nguồn.
 _Tránh_: source type, sourcetype
+
+## Truy cập
+
+**Người dùng**:
+Một người đăng nhập vào mini-siem (analyst, quản trị tenant, quản trị nền tảng); có danh tính riêng và không thuộc riêng một tenant nào.
+_Tránh_: account, tài khoản (khi nói về người)
+
+**Người dùng của tenant**:
+Người dùng phía khách hàng, chỉ có vai trò trên đúng tenant của mình; xem cảnh báo, vụ việc, báo cáo và bình luận trên vụ việc, nhưng không cấu hình nguồn, luật hay người dùng.
+_Tránh_: khách hàng (khi nói về người đăng nhập), người dùng phụ
+
+**Vai trò**:
+Một tập quyền có tên, được gán cho một người dùng trên một tenant cụ thể.
+_Tránh_: nhóm, group
+
+**Tập tenant được cấp**:
+Các tenant mà một người dùng hay token có ít nhất một vai trò; mọi thao tác chỉ được chạm dữ liệu của các tenant trong tập này.
+_Tránh_: tenant hiện tại (khi người dùng có nhiều tenant)
+
+**Đọc chéo tenant**:
+Đọc được dữ liệu của một tenant nằm ngoài tập tenant được cấp; luôn là lỗi bảo mật. Tra cứu nhiều tenant cùng lúc trong tập được cấp không phải đọc chéo.
+_Tránh_: truy cập đa tenant (khi nói về lỗi)
+
+**Tenant nền tảng**:
+Tenant do chính mini-siem sở hữu, chứa log và kiểm toán của chính hệ thống; được cách ly như mọi tenant khác.
+_Tránh_: tenant hệ thống, tenant admin
 
 ## Dữ liệu
 
