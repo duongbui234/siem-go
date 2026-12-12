@@ -8,6 +8,8 @@
 
 **Thay đổi 12/12/2026 (3):** theo dõi việc bằng `.scratch/` thay milestone và issue GitHub (mục 5). Sửa theo: ddevtk chốt khi chạy `/setup-matt-pocock-skills`. Mục 5 cùng ngày: commit thẳng `main`, không PR. Nghiệm thu 0.10, 0.13 trong `07-ke-hoach-trien-khai.md` sửa theo.
 
+**Thay đổi 12/12/2026 (4):** mục 7 đổi ClickHouse native sang 19001, Ingest HTTPS sang 8444, thêm cổng OTLP của Jaeger. Sửa theo: grill Phase 0 vòng 1 Q6, việc 0.8.
+
 **Phase hiện tại:** Phase 0 (Nền). Chưa viết mã sản phẩm cho tới khi Phase 0 thoát.
 
 ## 1. Sản phẩm
@@ -110,20 +112,21 @@ Quy tắc cho mọi phase:
 
 ## 7. Bảng cổng lab
 
-Cổng lệch khỏi mặc định để không đụng container khác trên máy (Elasticsearch của dự án khác đang giữ 9200).
+Cổng lệch khỏi mặc định để không đụng container khác trên máy (Elasticsearch của dự án khác giữ 9200, flashsale giữ 5432, 9000, 9001, 9090, ext-lab giữ 8443). Mọi cổng lab chỉ nghe trên 127.0.0.1. `make lab-up` dựng các dịch vụ hạ tầng trong bảng (`deploy/lab/compose.yaml`) và `scripts/lab-check.sh` kiểm từng cổng; cổng Ingest dùng từ Phase 1.
 
 | Dịch vụ | Cổng | Ghi chú |
 |---|---|---|
 | Ingest syslog UDP/TCP | 5514 | 514 cần quyền root |
 | Ingest syslog TLS | 6514 | cổng chuẩn syslog-TLS (RFC 5425); ext_edr gửi CEF vào đây (06-2) |
 | Kafka broker 1–3 | 19092, 29092, 39092 | |
-| Kafka UI | 8085 | |
-| ClickHouse HTTP/native | 8124 / 9001 | |
+| Kafka UI | 8085 | chưa có trong lab; thêm khi cần |
+| ClickHouse HTTP/native | 8124 / 19001 | 9001 do MinIO của flashsale giữ |
 | PostgreSQL | 5433 | |
 | Prometheus / Grafana | 9091 / 3001 | |
 | Jaeger UI | 16687 | |
+| Jaeger OTLP gRPC / HTTP | 14317 / 14318 | nơi các target mini-siem gửi trace trong lab |
 | Ingest RELP | 2514 | đề xuất trong LLD 06-4 |
-| Ingest HTTPS (NDJSON, OTLP/HTTP) | 8443 | đề xuất trong LLD 06-4, 06-11 |
+| Ingest HTTPS (NDJSON, OTLP/HTTP) | 8444 | đề xuất trong LLD 06-4, 06-11; 8443 do ext-lab giữ |
 
 ## 8. Thư viện chính
 

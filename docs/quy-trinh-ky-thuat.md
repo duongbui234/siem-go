@@ -241,7 +241,7 @@ Trong lúc chỉ có một người viết mã (ddevtk):
 | `make content-test` | `siemctl content lint`, `build`, `test` (06-9 mục 7) | có |
 | `make e2e` | Compose + kịch bản `loggen` ngắn (F-04, F-07) | có |
 | `make vuln` | `govulncheck`, quét image | có |
-| `make lab-up`, `make lab-down`, `make lab-clean` | Lab Compose | có |
+| `make lab-up`, `make lab-check`, `make lab-down`, `make lab-certs` | Dựng lab rồi kiểm (`scripts/lab-check.sh`: service healthy, cổng, phiên bản, cấu hình bền Kafka), dọn lab kèm volume, sinh CA lab và chứng chỉ mẫu | có |
 
 ## 4. Kiểm thử
 

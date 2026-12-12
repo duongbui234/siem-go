@@ -8,3 +8,6 @@ coverage.out
 .env
 .idea/
 .vscode/
+
+# Khoá và chứng chỉ do make lab-certs sinh (TD-07); không bao giờ commit.
+/deploy/lab/certs/

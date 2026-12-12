@@ -84,6 +84,26 @@ toolchain-check: ## Phiên bản Go đi cùng nhau và còn được hỗ trợ
 .PHONY: check
 check: fmt-check toolchain-check vet lint vuln secrets docs-check test ## Đúng tập kiểm CI chạy; chạy trước mỗi commit
 
+LAB_COMPOSE = docker compose -f deploy/lab/compose.yaml
+
+.PHONY: lab-up
+lab-up: ## Dựng lab (Kafka 3 broker, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger) rồi kiểm
+	@start=$$(date +%s); \
+	$(LAB_COMPOSE) up -d --wait --wait-timeout 300 && scripts/lab-check.sh; rc=$$?; \
+	echo "lab-up: $$(( $$(date +%s) - start )) giây"; exit $$rc
+
+.PHONY: lab-check
+lab-check: ## Kiểm lab đang chạy đúng thiết kế (cổng, phiên bản, cấu hình Kafka)
+	scripts/lab-check.sh
+
+.PHONY: lab-down
+lab-down: ## Dừng lab và xoá volume dữ liệu của lab
+	$(LAB_COMPOSE) down --volumes --remove-orphans
+
+.PHONY: lab-certs
+lab-certs: ## Sinh CA lab và chứng chỉ mẫu cho mTLS vào deploy/lab/certs (gitignore)
+	scripts/lab-certs.sh
+
 .PHONY: loggen
 loggen: ## Sinh log mẫu 10 giây ra màn hình
 	$(GO) run ./cmd/loggen -rate 20 -duration 10s -scenario-every 3s

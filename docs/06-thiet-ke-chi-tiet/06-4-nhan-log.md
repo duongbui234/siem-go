@@ -8,6 +8,8 @@
 
 **Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 2, thêm kênh OTLP/HTTP (06-11 mục 2.1), ext_edr gửi CEF qua syslog TLS với một chứng chỉ mỗi bản cài thay HTTPS NDJSON (06-2 mục 2); mục 3, Gateway ghi số đếm vào `audit.counts` (HLD mục 8.13); mục 5.2, Registry thêm `data_region`, kênh nội dung của tenant, ngữ cảnh tài sản có khoảng hiệu lực, sức khoẻ nguồn theo lệch khối lượng (HLD mục 8.8); mục 9, việc đánh giá Vector thay bằng kiểm cấu hình OTel Collector (06-11 mục 2.3, ADR-0009).
 
+**Thay đổi 12/12/2026 (3):** cổng HTTPS của lab đổi từ 8443 sang 8444 (mục 2, việc mở 1). Sửa theo: việc 0.8.
+
 **Thay đổi 12/12/2026 (2):** danh tính nguồn quyết định cả tenant, nguồn và tập parser được phép (`allowed_parsers`, mục 5.3); gỡ nguồn là xoá mềm (`status = 'removed'`, mục 5.4); thu hồi thông tin xác thực có trạng thái hiệu lực đo được (`registry.gateway_state`, mục 5.5, NFR-18); token có tiền tố hiển thị; hành vi khi lỗi chia theo nhóm lỗi (quy-tac-code mục 3). Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-6, K-7, K-10) và phiên thống nhất thiết kế ngày 12/12/2026. Chạm hợp đồng `RegistryService` ở 06-3.
 
 ---
@@ -32,7 +34,7 @@
 | Syslog TCP | 5514/tcp | 514/tcp | IP nguồn trong dải đăng ký | Octet-counting nếu bắt đầu bằng chữ số, ngược lại LF (RFC 6587) | Không |
 | Syslog TLS | 6514 | 6514 | mTLS, chứng chỉ client của nguồn | Octet-counting (RFC 5425), chấp nhận LF | Không |
 | RELP | 2514 **(đề xuất thêm vào plan.md mục 7)** | 2514 | TLS + mTLS bắt buộc | Khung RELP | `rsp 200` sau Kafka |
-| HTTP NDJSON | 8443 **(đề xuất)** | 443 | mTLS hoặc token ingest | Dòng NDJSON | `202` sau Kafka |
+| HTTP NDJSON | 8444 **(đề xuất)** | 443 | mTLS hoặc token ingest | Dòng NDJSON | `202` sau Kafka |
 
 TLS: chỉ TLS 1.2 và 1.3, bộ mã theo cấu hình "intermediate" của Mozilla; chứng chỉ client phải do CA ingest ký, còn hạn, không bị thu hồi. Vân tay SHA-256 của chứng chỉ là khoá tra Registry.
 
@@ -310,7 +312,7 @@ Nhóm lỗi theo [quy-tac-code.md mục 3](../quy-tac-code.md#3-lỗi-panic-và-
 
 ## 9. Việc còn mở
 
-1. Thêm cổng RELP 2514 và HTTP 8443 vào bảng cổng lab ở plan.md mục 7.
+1. ~~Thêm cổng RELP 2514 và HTTP vào bảng cổng lab ở plan.md mục 7.~~ Xong 12/12/2026: RELP 2514, HTTPS 8444 (8443 do ext-lab giữ).
 2. UDP qua LB: L4 LB có giữ IP nguồn không (cần để xác thực theo dải IP). Phương án: DSR hoặc PROXY protocol v2 trên TCP; UDP đặt gateway ở mạng có IP thật.
 3. VM-2 nguồn rất nóng.
 4. Dịch vụ ký chứng chỉ: tự viết nhỏ hay dùng step-ca, Vault PKI. Chốt ở Phase 2.

@@ -376,4 +376,4 @@ Ngoài golangci-lint, CI chạy `govulncheck ./...`, `go vet -vettool` với ana
 | 4 | Ngưỡng và cấu hình `gosec`, `revive`, `gocritic` (luật nào tắt, vì sao) chốt sau khi chạy trên mã Phase 1 | Phase 1 |
 | 5 | Leader bằng PostgreSQL advisory lock phải mở trên kết nối riêng `pgx.Connect`, không lấy từ `pgxpool`; mất lease thì dừng và chờ việc của leader xong rồi mới thả kết nối (K-36 của [báo cáo nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md)) | Khi có thành phần đầu tiên cần leader |
 | 6 | Cắt chuỗi đến từ bên ngoài (log, preview) theo ranh giới rune, không theo byte, để không sinh UTF-8 hỏng (K-44) | Phase 1 |
-| 7 | Từ chối khởi động khi bí mật bằng giá trị mẫu đã công khai trong repo (`config/known-public-secrets.txt`, K-43) | Khi dựng Compose lab |
+| 7 | Từ chối khởi động khi bí mật bằng giá trị mẫu đã công khai trong repo (K-43). Danh sách `config/known-public-secrets.txt` đã có (mật khẩu lab, 12/12/2026); còn mã kiểm khi khởi động ở profile khác Lab | Phase 1 |

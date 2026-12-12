@@ -16,4 +16,5 @@ Khoảng 20% mỗi chu kỳ dành cho trả nợ (`plan.md` mục 6). Trả xong
 |---|---|---|---|---|---|---|
 | TD-01 | Registry tenant là tệp YAML, không phải PostgreSQL | Lát cắt mỏng Phase 1 cần tenant mà chưa cần Registry đầy đủ | 1.4 | 2.1 | Đỏ ở Phase 2 | Dự kiến |
 | TD-02 | `loggen` gắn tenant trong STRUCTURED-DATA của syslog, trái ADR-0003 | Có sẵn từ thời dự án học; chưa có gateway để gắn tenant theo danh tính | có sẵn | 2.8 | Đỏ ở Phase 2 (trước test cách ly tenant) | Đang nợ |
+| TD-07 | Khoá CA lab nằm trong tệp cục bộ (`deploy/lab/certs/ca.key`, gitignore) | Lab cần mTLS ngay ở Phase 1, chưa có dịch vụ ký riêng hay HSM | 0.8 | 7.7 | Đỏ ở Phase 7 | Đang nợ |
 | TD-10 | `go.mod` còn Go 1.25, đã hết hỗ trợ | Có sẵn từ thời dự án học | có sẵn | 0.11 | Đỏ ở Phase 0 | Đã trả 12/12/2026 (Go 1.27.0, toolchain go1.27.5; ticket 11) |

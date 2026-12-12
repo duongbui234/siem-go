@@ -4,6 +4,8 @@
 
 **Trạng thái:** Bản nháp 0.1. Phần A (cấu hình mẫu) dùng từ Phase 2; phần B (Fleet Manager) là thiết kế cho Phase 9, sau 1.0, viết sớm để hợp đồng nhận log của Phase 2 không phải đổi về sau.
 
+**Thay đổi 12/12/2026 (2):** ví dụ cấu hình dùng cổng HTTPS lab 8444. Sửa theo: việc 0.8.
+
 **Thay đổi 12/12/2026:** bản đầu, theo HLD 0.2 thay đổi (6). DDL `fleet` đã chạy thử trên PostgreSQL 16; cấu hình mẫu mục 2.2 chưa chạy (VM-6). Chưa sửa theo: 06-4 mục 2 (kênh OTLP/HTTP chưa có trong bảng kênh) và mục 9 (việc đánh giá Vector, VM-6 cũ).
 
 ---
@@ -57,7 +59,7 @@ processors:
 
 exporters:
   otlphttp:
-    endpoint: https://ingest.example.com:8443
+    endpoint: https://ingest.example.com:8444
     auth: {authenticator: bearertokenauth}
     compression: zstd
     sending_queue:

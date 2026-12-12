@@ -1,0 +1,167 @@
+# Lab mini-siem trên một máy (việc 0.8, ticket .scratch/phase-0/issues/08-compose-lab.md).
+# Dựng: make lab-up. Dọn: make lab-down. Cổng theo docs/plan.md mục 7.
+#
+# Vì sao như vậy:
+# - Project name riêng (mini-siem-lab) và cổng lệch mặc định để không đụng các
+#   dự án khác trên cùng máy (flashsale giữ 5432, 9000, 9001, 9090; ext-lab giữ 8443).
+# - Mọi cổng chỉ nghe trên 127.0.0.1: kho và bus không bao giờ mở ra mạng (T-12).
+# - Image ghim digest; tag chỉ để người đọc biết phiên bản.
+# - Kafka 3 broker với cấu hình bền của ADR-0004 (RF 3, min.insync.replicas=2,
+#   không bầu leader bẩn, mỗi broker một rack) để lab hành xử như profile chuẩn.
+#   Ba broker trên một máy vẫn là profile Lab: không cam kết NFR-05.
+# - Mật khẩu ở đây là giá trị lab công khai (danh sách ở config/known-public-secrets.txt);
+#   bản thật từ chối khởi động nếu gặp chúng (quy-tac-code.md mục 13 việc 7).
+name: mini-siem-lab
+
+x-kafka: &kafka
+  image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+    interval: 10s
+    timeout: 10s
+    retries: 12
+    start_period: 20s
+
+x-kafka-env: &kafka-env
+  CLUSTER_ID: WygL1klnWGSTMc0qB6zfsg
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+  # Cấu hình bền của ADR-0004, đặt ở broker để topic mới nhận mặc định đúng.
+  KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
+  KAFKA_MIN_INSYNC_REPLICAS: "2"
+  KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE: "false"
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+  # Topic chỉ tạo tường minh (migration topic ở Phase 1), không tạo ngầm khi produce nhầm tên.
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+  KAFKA_NUM_PARTITIONS: "3"
+  KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+
+services:
+  kafka-1:
+    <<: *kafka
+    hostname: kafka-1
+    ports: ["127.0.0.1:19092:19092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: "1"
+      KAFKA_BROKER_RACK: rack-1
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:9092,EXTERNAL://localhost:19092
+    volumes: ["kafka-1:/var/lib/kafka/data"]
+
+  kafka-2:
+    <<: *kafka
+    hostname: kafka-2
+    ports: ["127.0.0.1:29092:29092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: "2"
+      KAFKA_BROKER_RACK: rack-2
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:9092,EXTERNAL://localhost:29092
+    volumes: ["kafka-2:/var/lib/kafka/data"]
+
+  kafka-3:
+    <<: *kafka
+    hostname: kafka-3
+    ports: ["127.0.0.1:39092:39092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: "3"
+      KAFKA_BROKER_RACK: rack-3
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:39092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:9092,EXTERNAL://localhost:39092
+    volumes: ["kafka-3:/var/lib/kafka/data"]
+
+  clickhouse:
+    # 26.3 LTS là bản tối thiểu (ADR-0001).
+    image: clickhouse/clickhouse-server:26.3.77.6-alpine@sha256:b2bb44184efbe5ccdbbf829df6d10d0a1c2a82b437da1ead8d54a94faa751c06
+    restart: unless-stopped
+    ports: ["127.0.0.1:8124:8123", "127.0.0.1:19001:9000"]
+    environment:
+      CLICKHOUSE_USER: siem_lab
+      CLICKHOUSE_PASSWORD: lab-only-clickhouse
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    volumes: ["clickhouse:/var/lib/clickhouse"]
+
+  postgres:
+    image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    restart: unless-stopped
+    ports: ["127.0.0.1:5433:5432"]
+    environment:
+      POSTGRES_USER: siem_lab
+      POSTGRES_PASSWORD: lab-only-postgres
+      POSTGRES_DB: siem
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U siem_lab -d siem"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    # Từ PostgreSQL 18, image đặt dữ liệu dưới /var/lib/postgresql/<bản>/docker,
+    # nên gắn volume ở thư mục cha.
+    volumes: ["postgres:/var/lib/postgresql"]
+
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    restart: unless-stopped
+    ports: ["127.0.0.1:9091:9090"]
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro", "prometheus:/prometheus"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/ready >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  grafana:
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    restart: unless-stopped
+    ports: ["127.0.0.1:3001:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: lab-only-grafana
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes: ["./grafana/datasources.yaml:/etc/grafana/provisioning/datasources/lab.yaml:ro", "grafana:/var/lib/grafana"]
+    depends_on:
+      prometheus: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health | grep -q '\"database\": *\"ok\"'"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  jaeger:
+    # Jaeger v2 all-in-one, lưu trong bộ nhớ: đủ cho lab, mất trace khi khởi động lại.
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:16687:16686" # UI
+      - "127.0.0.1:14317:4317"  # OTLP gRPC
+      - "127.0.0.1:14318:4318"  # OTLP HTTP
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:16686/ >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+volumes:
+  kafka-1:
+  kafka-2:
+  kafka-3:
+  clickhouse:
+  postgres:
+  prometheus:
+  grafana:
