@@ -2,7 +2,9 @@
 
 **HLD cha:** [03 mục 7, 14, 17, 18](../03-kien-truc-backend.md#18-tổ-chức-mã-go); [ADR-0005](../adr/0005-mot-binary-nhieu-target.md); [quy-tac-code.md](../quy-tac-code.md) mục 3–8, 10, 11.
 
-**Trạng thái:** Bản nháp.
+**Trạng thái:** Đã duyệt (ddevtk, 12/12/2026), gồm mục 7 và các seam ở mục 8.1.
+
+**Thay đổi 12/12/2026 (2):** ddevtk duyệt; việc mở 5 chốt: ticket 02 thêm job CI chạy test `integration` trên lab dựng ở runner. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
 
 **Thay đổi 12/12/2026:** bản đầu, trước mã của ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`. Sửa theo: quy-trinh-ky-thuat.md mục 3.1 (`testkit` dùng lab thay testcontainers, gói `pgdb`), plan.md mục 7 (cổng quản trị), mục 8 (thư viện test tích hợp).
 
@@ -18,7 +20,7 @@
 - [x] 8. Kế hoạch test (mục 8)
 - [x] 9. Dung lượng (mục 7)
 - [x] 10. Câu hỏi còn mở không chặn mã (mục 9)
-- [ ] 11. Người duyệt thiết kế đã ký; người duyệt vận hành đã ký mục 7
+- [x] 11. Người duyệt thiết kế đã ký; người duyệt vận hành đã ký mục 7 (ddevtk, 12/12/2026)
 
 ## 1. Mục tiêu và ranh giới
 
@@ -234,4 +236,4 @@ Theo quy-tac-code mục 4: handler JSON ra stdout; khoá là hằng trong `loggi
 2. Trace OpenTelemetry tới Jaeger lab: thêm ở ticket đầu tiên có span; ticket 13 (T-17) kiểm span nên phải có trước ticket 13.
 3. Nhóm target `ingest`, `pipeline`, `control`: Phase 7.
 4. Xác thực Kafka và ACL theo topic: Phase 7.
-5. Chạy test `integration` trong CI: ticket 02 đề xuất job riêng dựng lab trên runner (ddevtk quyết khi duyệt LLD này); nếu không, chạy từ ticket 10.
+5. ~~Chạy test `integration` trong CI.~~ Chốt 12/12/2026: ticket 02 thêm job riêng dựng lab trên runner.
