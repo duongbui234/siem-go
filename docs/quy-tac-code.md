@@ -1,6 +1,8 @@
 # Quy tắc code mini-siem
 
-**Trạng thái:** Bản nháp 0.1, chờ ddevtk duyệt. Mọi quy tắc ở đây là đề xuất của người viết, chưa chốt.
+**Trạng thái:** Bản 1.0, Chấp nhận (ddevtk, 12/12/2026). Lựa chọn ghi **(tạm)** và bảng Việc còn mở vẫn chờ quyết định riêng.
+
+**Thay đổi 12/12/2026 (6):** ddevtk duyệt, lên bản 1.0. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
 
 **Thay đổi 12/12/2026 (5):** mục 7 chốt chuỗi lỗi và thông điệp log viết tiếng Anh, đóng mục 13 việc 1; `loggen` đổi theo. Sửa theo: ddevtk trả lời ngày 12/12/2026.
 

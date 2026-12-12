@@ -159,7 +159,7 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [x] Viết HLD, các LLD bản nháp 0.1 (gồm lược đồ sự kiện, hợp đồng ext_edr 0.1) và kế hoạch triển khai chi tiết (11/12/2026)
 - [ ] Duyệt HLD và các LLD của Phase 1 (việc 0.5 trong kế hoạch triển khai)
 - [x] Viết kiến trúc tổng thể, HLD 0.2, LLD 06-9..06-11, 06-2 bản 0.2, quy trình kỹ thuật, quy tắc code, ADR-0001..0009 bản Đề xuất (12/12/2026)
-- [ ] Duyệt ADR-0005..0009, quy trình kỹ thuật và quy tắc code (việc 0.12, 0.13)
+- [ ] Duyệt ADR-0005..0009, quy trình kỹ thuật và quy tắc code (việc 0.12, 0.13). Quy trình kỹ thuật và quy tắc code đã duyệt 12/12/2026; còn ADR-0005..0009
 - [x] Nâng Go 1.27 (việc 0.11)
 - [ ] Áp HLD 0.2 vào các LLD của Phase 1 (việc 0.14)
 - [ ] Mở hồ sơ câu hỏi pháp lý CMP-04, CMP-06 (việc 0.15)
