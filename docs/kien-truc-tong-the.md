@@ -2,6 +2,8 @@
 
 **Trạng thái:** Bản nháp 0.1, chờ ddevtk xem xét. Mọi lựa chọn ở đây là **đề xuất của người viết, chưa chốt**, trừ dòng nào ghi "Đã chốt" kèm nguồn. Lựa chọn nào được nhận thì đi qua ADR trong [`adr/`](adr/README.md).
 
+**Thay đổi 12/12/2026 (3):** mục 11.2 ghi người phụ trách và hạn của CMP-04, CMP-06, trỏ tới danh sách câu hỏi cho luật sư; mục 14.2 việc 3 đóng. Sửa theo: ticket `.scratch/phase-0/issues/15-giay-phep-va-phap-ly.md`.
+
 **Thay đổi 12/12/2026 (2):** mục 14.1 cập nhật ADR-0001 đến 0004 sang Chấp nhận. Sửa theo: ticket 01 Phase 0.
 
 **Thay đổi 12/12/2026:** bản đầu, viết sau bốn báo cáo nghiên cứu ngày 11/12/2026 trong [`nghien-cuu/`](nghien-cuu/). Sửa theo: không có tài liệu nào trước nó ở tầng này. Chưa sửa theo: [PRD (D1)](plan.md#3-tài-liệu-bắt-buộc) chưa có; `workspace.dsl` (D3) chưa có, sơ đồ ở đây là bản Mermaid tạm.
@@ -318,6 +320,8 @@ Nội dung là phần khách mua ngoài phần mềm. Nó đổi nhanh hơn ph�
 
 Danh sách CMP-xx lấy từ NC-4 mục G. Phần pháp lý Việt Nam dựa một phần vào bản đăng lại, **phải có luật sư xác nhận** trước khi trích trong tài liệu bán hàng hay hợp đồng (việc mở 1).
 
+**Mốc pháp lý CMP-04 và CMP-06:** người phụ trách **ddevtk**, hạn có câu trả lời của luật sư **trước Phase 7** (trước tenant beta đầu tiên). Câu hỏi ở [phap-ly/cau-hoi-luat-su.md](phap-ly/cau-hoi-luat-su.md).
+
 | Mã | Ràng buộc | Nguồn | Ảnh hưởng thiết kế |
 |---|---|---|---|
 | CMP-01 | Dữ liệu cá nhân và dữ liệu người dùng tạo ra của khách Việt Nam lưu tại Việt Nam | NĐ 333/2026 Điều 19 | `data_region` theo tenant; không sao lưu ra ngoài khi chưa có đánh giá chuyển dữ liệu (CTIA) |
@@ -386,9 +390,9 @@ Lộ trình theo [plan.md mục 4](plan.md#4-kế-hoạch-phase); kế hoạch c
 
 | # | Việc | Ảnh hưởng | Hạn |
 |---|---|---|---|
-| 1 | Luật sư xác nhận CMP-01..11, đặc biệt: SaaS SIEM là "sản phẩm" hay "dịch vụ" giám sát theo NĐ 332/2026; xung đột giữa xoá dữ liệu 20–30 ngày và lưu 12–24 tháng | Gói lưu trữ, mốc giấy phép, hợp đồng mẫu | Trước Phase 7 |
+| 1 | Luật sư xác nhận CMP-01..11 (câu hỏi ở [phap-ly/cau-hoi-luat-su.md](phap-ly/cau-hoi-luat-su.md), ddevtk phụ trách), đặc biệt: SaaS SIEM là "sản phẩm" hay "dịch vụ" giám sát theo NĐ 332/2026; xung đột giữa xoá dữ liệu 20–30 ngày và lưu 12–24 tháng | Gói lưu trữ, mốc giấy phép, hợp đồng mẫu | Trước Phase 7 |
 | 2 | Mô hình giá (theo GB, theo tài sản, theo gói) | Mức ưu tiên của lọc trước kho ở K4 | Trước Phase 3 |
-| 3 | Ghim phiên bản OCSF: 1.8 hay 1.10 (HLD 0.1 tạm 1.3.0) | Mapping, Sigma, xuất ra ngoài | ADR-0002, Phase 1 |
+| 3 | ~~Ghim phiên bản OCSF.~~ Đã chốt OCSF 1.10.0 (ADR-0002, 12/12/2026) | Mapping, Sigma, xuất ra ngoài | Xong |
 | 4 | Có bán vào EU không | CMP-10 | Trước Phase 8 |
 | 5 | Ngưỡng để làm bước 2 của mục 9: bao nhiêu khách cần collector có quản lý | Phase 9 | Sau beta |
 | 6 | Tách cụm theo `data_region` hay một cụm nhiều vùng | Triển khai SaaS | Trước Phase 7 |

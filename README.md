@@ -70,4 +70,8 @@ go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/tr
 
 ## Đóng góp
 
-Nhánh ngắn `feat/...`, `fix/...`, `docs/...`, squash merge qua PR vào `main`, commit theo Conventional Commits. Quy ước đầy đủ ở [`CLAUDE.md`](CLAUDE.md) và [`docs/plan.md`](docs/plan.md).
+Làm một người nên commit thẳng `main`, không nhánh, không PR; `make check` xanh trước mỗi commit, commit theo Conventional Commits. Quy ước đầy đủ ở [`CLAUDE.md`](CLAUDE.md) và [`docs/plan.md`](docs/plan.md). Báo lỗ hổng theo [`SECURITY.md`](SECURITY.md).
+
+## Giấy phép
+
+Độc quyền, mọi quyền được bảo lưu ([`LICENSE`](LICENSE)). Đây là giấy phép tạm trong lúc chờ luật sư; không có quyền sử dụng nào được cấp.
