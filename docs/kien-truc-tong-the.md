@@ -2,6 +2,8 @@
 
 **Trạng thái:** Bản nháp 0.1, chờ ddevtk xem xét. Mọi lựa chọn ở đây là **đề xuất của người viết, chưa chốt**, trừ dòng nào ghi "Đã chốt" kèm nguồn. Lựa chọn nào được nhận thì đi qua ADR trong [`adr/`](adr/README.md).
 
+**Thay đổi 12/12/2026 (2):** mục 14.1 cập nhật ADR-0001 đến 0004 sang Chấp nhận. Sửa theo: ticket 01 Phase 0.
+
 **Thay đổi 12/12/2026:** bản đầu, viết sau bốn báo cáo nghiên cứu ngày 11/12/2026 trong [`nghien-cuu/`](nghien-cuu/). Sửa theo: không có tài liệu nào trước nó ở tầng này. Chưa sửa theo: [PRD (D1)](plan.md#3-tài-liệu-bắt-buộc) chưa có; `workspace.dsl` (D3) chưa có, sơ đồ ở đây là bản Mermaid tạm.
 
 **Vị trí trong bộ tài liệu:** đây là tầng trên cùng, không chọn container hay thư viện cụ thể. [HLD 03](03-kien-truc-backend.md) chia các khối ở đây thành container, topic và bảng. [LLD 06](06-thiet-ke-chi-tiet/README.md) chia container thành gói, DDL và hành vi khi lỗi. [Quy trình kỹ thuật](quy-trinh-ky-thuat.md) và [quy tắc code](quy-tac-code.md) nói cách làm ra chúng.
@@ -370,10 +372,10 @@ Lộ trình theo [plan.md mục 4](plan.md#4-kế-hoạch-phase); kế hoạch c
 
 | ADR | Nội dung | Trạng thái |
 |---|---|---|
-| [0001](adr/0001-clickhouse-kho-su-kien.md) | ClickHouse là kho sự kiện duy nhất | Đề xuất (hướng đã chốt 11/12/2026) |
-| [0002](adr/0002-ocsf-mo-hinh-su-kien.md) | OCSF là mô hình ngữ nghĩa và hợp đồng của sự kiện | Đề xuất (hướng đã chốt 11/12/2026) |
-| [0003](adr/0003-tenant-tu-danh-tinh-ket-noi.md) | Tenant từ danh tính kết nối | Đề xuất (hướng đã chốt 11/12/2026) |
-| [0004](adr/0004-kafka-va-postgresql.md) | Apache Kafka làm bus, PostgreSQL làm kho điều khiển | Đề xuất (hướng đã chốt 11/12/2026) |
+| [0001](adr/0001-clickhouse-kho-su-kien.md) | ClickHouse là kho sự kiện duy nhất | Chấp nhận (ddevtk, 12/12/2026) |
+| [0002](adr/0002-ocsf-mo-hinh-su-kien.md) | OCSF là mô hình ngữ nghĩa và hợp đồng của sự kiện | Chấp nhận (ddevtk, 12/12/2026) |
+| [0003](adr/0003-tenant-tu-danh-tinh-ket-noi.md) | Tenant từ danh tính kết nối | Chấp nhận (ddevtk, 12/12/2026) |
+| [0004](adr/0004-kafka-va-postgresql.md) | Apache Kafka làm bus, PostgreSQL làm kho điều khiển | Chấp nhận (ddevtk, 12/12/2026) |
 | [0005](adr/0005-mot-binary-nhieu-target.md) | Một binary, nhiều target | Đề xuất |
 | [0006](adr/0006-bo-khop-tuc-thoi-bang-go.md) | Luật tức thời bằng bộ khớp Go đọc Kafka, bỏ MV gom luật | Đề xuất |
 | [0007](adr/0007-tang-tin-hieu-va-rui-ro.md) | Tầng tín hiệu và điểm rủi ro theo thực thể | Đề xuất |

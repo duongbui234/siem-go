@@ -1,6 +1,6 @@
 # ADR-0002. OCSF là mô hình ngữ nghĩa và hợp đồng của sự kiện
 
-- **Trạng thái:** Đề xuất. Hướng đã chốt (ddevtk, 11/12/2026); chờ duyệt văn bản này.
+- **Trạng thái:** Chấp nhận (ddevtk, 12/12/2026)
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
 

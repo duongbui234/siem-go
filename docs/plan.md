@@ -153,14 +153,14 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [ ] Viết PRD một trang và NFR có mã
 - [ ] Viết `workspace.dsl` mức L1 và L2
 - [ ] Viết mô hình tenant và bảng STRIDE cho biên Internet → Ingest Gateway
-- [ ] Thêm GitHub Actions chạy `make check`, golangci-lint, govulncheck, lint Markdown
-- [ ] Dựng Compose lab Kafka, ClickHouse, PostgreSQL theo bảng cổng ở mục 7
+- [x] Thêm GitHub Actions chạy `make check`, golangci-lint, govulncheck, lint Markdown
+- [x] Dựng Compose lab Kafka, ClickHouse, PostgreSQL theo bảng cổng ở mục 7
 - [x] Mở sổ nợ với TD-01, TD-02, TD-10 và theo dõi việc Phase 0 trong `.scratch/phase-0/` (12/12/2026)
 - [x] Viết HLD, các LLD bản nháp 0.1 (gồm lược đồ sự kiện, hợp đồng ext_edr 0.1) và kế hoạch triển khai chi tiết (11/12/2026)
 - [ ] Duyệt HLD và các LLD của Phase 1 (việc 0.5 trong kế hoạch triển khai)
 - [x] Viết kiến trúc tổng thể, HLD 0.2, LLD 06-9..06-11, 06-2 bản 0.2, quy trình kỹ thuật, quy tắc code, ADR-0001..0009 bản Đề xuất (12/12/2026)
 - [ ] Duyệt ADR-0005..0009, quy trình kỹ thuật và quy tắc code (việc 0.12, 0.13)
-- [ ] Nâng Go 1.27 (việc 0.11)
+- [x] Nâng Go 1.27 (việc 0.11)
 - [ ] Áp HLD 0.2 vào các LLD của Phase 1 (việc 0.14)
 - [ ] Mở hồ sơ câu hỏi pháp lý CMP-04, CMP-06 (việc 0.15)
 - [ ] Chốt giấy phép của mini-siem (`LICENSE`) trước khi tham khảo thêm mã của dự án khác; nano là AGPL-3.0, mới chỉ lấy ý tưởng

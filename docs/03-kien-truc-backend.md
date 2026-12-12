@@ -17,6 +17,8 @@
 (8) Đối soát đếm đầu-cuối, canary và Platform Monitor. Sửa theo: mục 7, 8.13, 9, 14.
 (9) Go 1.27; ràng buộc tuân thủ CMP-xx; hai lớp cách ly ClickHouse cụ thể hoá. Sửa theo: mục 3, 5, 12, 16. Chưa sửa theo: `go.mod` (việc 0.11 trong 07).
 
+**Thay đổi 12/12/2026 (4):** mục 19.1: ADR-0001 đến 0004 đã Chấp nhận. Sửa theo: ticket 01 Phase 0.
+
 **Thay đổi 12/12/2026 (3):** giới hạn công bố thêm bản một máy (ADR-0004) và dải IP chỉ ở mạng riêng (ADR-0003); ClickHouse tối thiểu 26.8 LTS (ADR-0001), VM-1 chỉ còn đo; VM-13 đóng với OCSF 1.10.0. Sửa theo: grill Phase 0 vòng 2, ticket `.scratch/phase-0/issues/01-chot-bon-adr-nen.md`.
 
 **Thay đổi 12/12/2026 (2):** sau [báo cáo nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) và phiên thống nhất thiết kế với ddevtk. Thêm NFR-18 (hiệu lực thu hồi thông tin xác thực), T-19 (giả trường hệ thống qua nội dung hoặc parser), T-20 (luật ghi đè tenant hoặc nguồn trong kết quả); T-05 và T-13 thêm biện pháp; mục 8.2 chọn parser trong `allowed_parsers`; mục 8.4 đổi "vòng đời luật" thành phiên bản luật và chế độ gán theo [GLOSSARY.md](../GLOSSARY.md). LLD đã sửa: 06-1, 06-3, 06-4, 06-5, 06-6, 06-8, 06-9; ADR-0003, 0006, 0008; RFC-0001 (draft) cho kho dùng cột `JSON`.
@@ -914,10 +916,10 @@ deploy/{compose,helm,installer}/
 
 | Quyết định | Trạng thái | ADR |
 |---|---|---|
-| ClickHouse là kho sự kiện duy nhất | Đã chốt hướng (ddevtk, 11/12/2026), chờ ADR Accepted | ADR-0001 |
-| OCSF là lược đồ chuẩn, trường riêng dưới `siem.*` | Đã chốt hướng, chờ ADR | ADR-0002 |
-| Tenant từ danh tính kết nối, không từ nội dung | Đã chốt hướng, chờ ADR | ADR-0003 |
-| Kafka làm bus, PostgreSQL làm kho điều khiển | Đã chốt hướng, chờ ADR | ADR-0004 |
+| ClickHouse là kho sự kiện duy nhất | Chấp nhận (ddevtk, 12/12/2026) | ADR-0001 |
+| OCSF là lược đồ chuẩn, trường riêng dưới `siem.*` | Chấp nhận (ddevtk, 12/12/2026) | ADR-0002 |
+| Tenant từ danh tính kết nối, không từ nội dung | Chấp nhận (ddevtk, 12/12/2026) | ADR-0003 |
+| Kafka làm bus, PostgreSQL làm kho điều khiển | Chấp nhận (ddevtk, 12/12/2026) | ADR-0004 |
 | Một binary nhiều target | Đề xuất (0.2) | ADR-0005 |
 | Luật tức thời bằng bộ khớp Go đọc Kafka, bỏ MV gom luật | Đề xuất (0.2); thay đề xuất "một MV gom" của 0.1 | ADR-0006 |
 | Tầng tín hiệu và luật rủi ro theo thực thể | Đề xuất (0.2) | ADR-0007 |

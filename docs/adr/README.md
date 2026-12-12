@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 12/12/2026 (2):** ADR-0001 đến 0004 chuyển sang Chấp nhận (ddevtk). Sửa theo: ticket `.scratch/phase-0/issues/01-chot-bon-adr-nen.md`.
+
 **Thay đổi 12/12/2026:** tạo thư mục, chỉ mục và khuôn; ADR-0001 đến 0009 ở trạng thái Đề xuất. Quy trình viết và duyệt ở [quy-trinh-ky-thuat.md mục 2.3](../quy-trinh-ky-thuat.md#23-adr).
 
 ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh, phương án, chọn gì, hệ quả, và cách máy kiểm việc tuân thủ. Thảo luận dài nằm ở RFC (`docs/rfc/`) hoặc báo cáo nghiên cứu (`docs/nghien-cuu/`); ADR trỏ tới đó.
@@ -16,10 +18,10 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 
 | ADR | Quyết định | Trạng thái | Nguồn |
 |---|---|---|---|
-| [0001](0001-clickhouse-kho-su-kien.md) | ClickHouse là kho sự kiện duy nhất | Đề xuất (hướng đã chốt 11/12/2026) | ĐH#1, NC-3 mục 1 |
-| [0002](0002-ocsf-mo-hinh-su-kien.md) | OCSF là mô hình ngữ nghĩa và hợp đồng của sự kiện | Đề xuất (hướng đã chốt 11/12/2026) | ĐH#2, NC-3 mục 6 |
-| [0003](0003-tenant-tu-danh-tinh-ket-noi.md) | Tenant lấy từ danh tính kết nối, không từ nội dung | Đề xuất (hướng đã chốt 11/12/2026) | T-01 |
-| [0004](0004-kafka-va-postgresql.md) | Apache Kafka làm bus, PostgreSQL làm kho điều khiển | Đề xuất (hướng đã chốt 11/12/2026) | ĐH#9, NC-3 mục 3 |
+| [0001](0001-clickhouse-kho-su-kien.md) | ClickHouse là kho sự kiện duy nhất | Chấp nhận (ddevtk, 12/12/2026) | ĐH#1, NC-3 mục 1 |
+| [0002](0002-ocsf-mo-hinh-su-kien.md) | OCSF là mô hình ngữ nghĩa và hợp đồng của sự kiện | Chấp nhận (ddevtk, 12/12/2026) | ĐH#2, NC-3 mục 6 |
+| [0003](0003-tenant-tu-danh-tinh-ket-noi.md) | Tenant lấy từ danh tính kết nối, không từ nội dung | Chấp nhận (ddevtk, 12/12/2026) | T-01 |
+| [0004](0004-kafka-va-postgresql.md) | Apache Kafka làm bus, PostgreSQL làm kho điều khiển | Chấp nhận (ddevtk, 12/12/2026) | ĐH#9, NC-3 mục 3 |
 | [0005](0005-mot-binary-nhieu-target.md) | Một binary, nhiều target | Đề xuất | NC-4 mục 3 |
 | [0006](0006-bo-khop-tuc-thoi-bang-go.md) | Luật tức thời bằng bộ khớp Go đọc Kafka, bỏ MV gom luật | Đề xuất | NC-3 mục 1.5, 5.2 |
 | [0007](0007-tang-tin-hieu-va-rui-ro.md) | Tầng tín hiệu và điểm rủi ro theo thực thể | Đề xuất | NC-1 mục 7, 10 |

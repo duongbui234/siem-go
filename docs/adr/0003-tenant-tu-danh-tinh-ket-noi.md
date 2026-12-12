@@ -1,6 +1,6 @@
 # ADR-0003. Tenant lấy từ danh tính kết nối, không từ nội dung
 
-- **Trạng thái:** Đề xuất. Hướng đã chốt (ddevtk, 11/12/2026); chờ duyệt văn bản này.
+- **Trạng thái:** Chấp nhận (ddevtk, 12/12/2026)
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
 
