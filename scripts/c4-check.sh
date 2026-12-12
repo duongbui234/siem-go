@@ -2,7 +2,9 @@
 # Kiểm mô hình C4 dạng mã (ticket 03, F-10):
 #  1. `structurizr validate`: DSL dựng được, mọi quan hệ trỏ tới phần tử có thật.
 #  2. Tên container trong DSL khớp đúng bảng 7.1 của HLD, để sơ đồ và HLD không trôi xa nhau.
-# Từ Phase 1, F-10 thêm bước so thuộc tính `target` với danh sách target trong `internal/app`.
+#  3. (Phase 1, ADR-0005) Mọi target đăng ký trong `internal/app` có container mang thuộc tính
+#     "target" cùng tên trong DSL. Phase 1 so tập con vì DSL có cả container của phase sau;
+#     khi đủ target ở 1.0 thì so bằng nhau, trừ container gắn thẻ "Sau 1.0".
 #
 # Dùng: scripts/c4-check.sh <image structurizr đã ghim digest>
 set -euo pipefail
@@ -39,3 +41,18 @@ if ! diff_out=$(diff <(echo "$dsl_names") <(echo "$hld_names")); then
   exit 1
 fi
 echo "c4-check: workspace hợp lệ, $(echo "$dsl_names" | wc -l) container khớp HLD bảng 7.1"
+
+# Bước 3. Dòng mẫu trong DSL: `"target" "event-sink"` → "event-sink".
+dsl_targets=$(grep -oE '"target" "[a-z0-9-]+"' "$dsl" | sed -E 's/.*"([a-z0-9-]+)"$/\1/' | sort)
+app_targets=$(go run ./cmd/mini-siem -list-targets | sort)
+if [ -z "$app_targets" ]; then
+  echo "c4-check: không đọc được danh sách target từ mini-siem -list-targets" >&2
+  exit 1
+fi
+missing=$(comm -23 <(echo "$app_targets") <(echo "$dsl_targets"))
+if [ -n "$missing" ]; then
+  echo "c4-check: target đăng ký trong internal/app nhưng không có trong $dsl:" >&2
+  echo "$missing" >&2
+  exit 1
+fi
+echo "c4-check: $(echo "$app_targets" | wc -l) target đăng ký đều có container trong DSL"

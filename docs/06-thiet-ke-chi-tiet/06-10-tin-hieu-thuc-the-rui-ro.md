@@ -4,6 +4,8 @@
 
 **Trạng thái:** Bản nháp 0.1. Mục 2.1 (chỉ chế độ `alert`), 2.4 (định danh), 3.1 (protobuf `Signal`, `Alert`) và 9 (`Emitter`) đã duyệt cho Phase 1 (ddevtk, 12/12/2026); phần còn lại trước Phase 5.
 
+**Thay đổi 12/12/2026 (6):** mục 2.4: fixture `signal_id` có giá trị hex, khớp `TestSignalIDFixtures`. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
+
 **Thay đổi 12/12/2026 (5):** ddevtk duyệt phần Phase 1 (mục 2.1, 2.4, 3.1, 9). Sửa theo: ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
 
 **Thay đổi 12/12/2026 (4):** fixture `signal_id` dùng `anchor` là `event_id` 32 ký tự hex. Các "Chưa sửa theo" ở dòng đầu đã sửa ở ticket 14 (`be716c6`): 06-1 mục 4, 6.3; 06-6 mục 2, 4, 5, 9; 06-7 mục 3. Sửa theo: review ticket 05–16 (12/12/2026), ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
@@ -86,12 +88,12 @@ siem-v1|signal|{tenant_id}|{rule_id}|{rule_version}|{entity_key}|{anchor}
 - `anchor` là `event_id` hex với luật một sự kiện, `window_start` RFC 3339 UTC với luật gộp.
 - Chạy lại cùng cửa sổ sau khi sập, hay Matcher xử lý lại cùng sự kiện sau rebalance, sinh lại cùng `signal_id`. Bản trùng bị bỏ khi đọc (mục 3.2).
 
-Fixture (giá trị hex tính khi viết mã đầu tiên, ghi vào `TestSignalIDFixtures` cùng PR):
+Fixture (`TestSignalIDFixtures`; tính lại bằng `printf '%s' "<đầu vào>" | sha256sum`, lấy 32 ký tự hex đầu):
 
-| Đầu vào |
-|---|
-| `siem-v1\|signal\|acme\|ssh-bruteforce\|3\|ip:45.9.1.2\|2026-11-25T10:00:00Z` |
-| `siem-v1\|signal\|acme\|ps-encoded\|2\|host:ws-023\|675b1b9cc1722078e1e30a469d45718f` |
+| Đầu vào | `signal_id` (hex) |
+|---|---|
+| `siem-v1\|signal\|acme\|ssh-bruteforce\|3\|ip:45.9.1.2\|2026-11-25T10:00:00Z` | `1d681e0a9e21b93c6de8bfd7256392a7` |
+| `siem-v1\|signal\|acme\|ps-encoded\|2\|host:ws-023\|675b1b9cc1722078e1e30a469d45718f` | `c38bf2659d5989cf85186e659dbd2abb` |
 
 ## 3. Dữ liệu
 

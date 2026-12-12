@@ -70,6 +70,20 @@ linters:
               desc: "token, khoá, định danh phải không đoán được; dùng crypto/rand"
             - pkg: math/rand/v2
               desc: "token, khoá, định danh phải không đoán được; dùng crypto/rand"
+        testonly:
+          files: ["$all", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal/tenant/tenanttest
+              desc: "chỉ dùng trong test; mã sản phẩm lấy tenant.ID từ danh tính đã xác minh (quy-tac-code.md mục 8)"
+            - pkg: github.com/duongbui234/mini-siem/internal/platform/testkit
+              desc: "chỉ dùng trong test integration (LLD 06-12 mục 3)"
+        platform:
+          files: ["**/internal/platform/**", "**/internal/tenant/**", "**/internal/ids/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal/app
+              desc: "nền tảng dùng chung không phụ thuộc vòng đời hay target (F-01)"
         clickhouse:
           files: ["$all", "!**/internal/storage/chquery/**"]
           list-mode: lax

@@ -1,0 +1,82 @@
+// Package logging là phần dùng chung để log an toàn (quy-tac-code mục 4, LLD 06-12 mục 4.2).
+//
+// Cách chống lộ nội dung log của tenant và bí mật (T-17) là kiểu dữ liệu, không phải sự cẩn
+// thận: mọi giá trị nhạy cảm mang kiểu RawLine hoặc Secret, hai kiểu này tự che khi đi vào
+// slog hay fmt. Khoá thuộc tính là hằng ở đây để log của mọi target dùng cùng tên.
+package logging
+
+import (
+	"io"
+	"log/slog"
+	"strconv"
+)
+
+// Khoá thuộc tính log dùng chung (snake_case, sloglint no-raw-keys).
+const (
+	KeyTarget     = "target"      // tên target đang ghi log
+	KeyInstanceID = "instance_id" // UUIDv7 sinh khi tiến trình khởi động
+	KeyTenantID   = "tenant_id"   // khi thao tác thuộc một tenant
+	KeyError      = "error"
+	KeyRecord     = "record" // giá trị RawLine
+	KeyToken      = "token"  // giá trị Secret
+	KeyConfig     = "config"
+	KeyAddr       = "addr"
+	KeyDuration   = "duration"
+	KeyLen        = "len"     // độ dài byte của RawLine
+	KeyContent    = "content" // chỗ của nội dung đã che
+)
+
+const redacted = "[redacted]"
+
+// New tạo logger JSON ghi ra w, kèm sẵn target và instance_id ở mọi dòng.
+// Logger được truyền xuống qua Deps; mã trong internal/ không dùng logger toàn cục.
+func New(w io.Writer, level slog.Level, target, instanceID string) *slog.Logger {
+	h := slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})
+	return slog.New(h).With(KeyTarget, target, KeyInstanceID, instanceID)
+}
+
+// RawLine là nội dung một bản ghi log của tenant, đúng như nguồn gửi.
+// Mọi chỗ giữ nội dung log của khách dùng kiểu này thay vì []byte, để một lệnh log
+// hay fmt vô tình đưa cả bản ghi vào cũng không làm rò dữ liệu (T-17).
+// Cần byte thật thì chuyển kiểu tường minh: []byte(r).
+type RawLine []byte
+
+// LogValue trả độ dài thay cho nội dung, đủ để chẩn đoán "bản ghi quá dài".
+func (r RawLine) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int(KeyLen, len(r)),
+		slog.String(KeyContent, redacted),
+	)
+}
+
+// String che nội dung khi RawLine bị in bằng fmt (%v, %s, %q, %x).
+func (RawLine) String() string { return redacted }
+
+// GoString che nội dung khi in bằng %#v.
+func (RawLine) GoString() string { return redacted }
+
+// MarshalJSON che nội dung khi RawLine nằm trong một struct đi qua encoding/json
+// (slog.Any của struct không gọi LogValue của trường con).
+func (r RawLine) MarshalJSON() ([]byte, error) {
+	return []byte(`{"` + KeyLen + `":` + strconv.Itoa(len(r)) + `,"` + KeyContent + `":"` + redacted + `"}`), nil
+}
+
+// Secret là một giá trị bí mật (token, mật khẩu, DSN) đọc từ cấu hình.
+// String, GoString và LogValue đều che, để cả fmt lẫn slog không in ra.
+type Secret string
+
+// String che giá trị khi Secret bị in bằng fmt.
+func (Secret) String() string { return redacted }
+
+// GoString che giá trị khi in bằng %#v.
+func (Secret) GoString() string { return redacted }
+
+// MarshalJSON che giá trị khi Secret nằm trong một struct đi qua encoding/json.
+func (Secret) MarshalJSON() ([]byte, error) { return []byte(`"` + redacted + `"`), nil }
+
+// LogValue che giá trị khi Secret đi vào slog.
+func (Secret) LogValue() slog.Value { return slog.StringValue(redacted) }
+
+// Reveal trả giá trị thật. Chỉ gọi ở đúng chỗ cần dùng bí mật (mở kết nối, dựng header),
+// không truyền kết quả đi xa hơn.
+func (s Secret) Reveal() string { return string(s) }
