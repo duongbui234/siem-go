@@ -26,4 +26,4 @@ Tài liệu D1–D6 đủ (`plan.md` mục 3). Retro ở `docs/nhat-ky/2026-12-1
 
 ddevtk xác nhận giữ tiêu chí 4 là đạt, không ghi nợ (12/12/2026).
 
-Review hai trục sau khi đóng (code-review từ `ebf0365^`): các chỗ sửa ghi ở dòng Thay đổi "review ticket 05–16" của HLD (11), 06-1 (5), 06-5 (4), 06-10 (4), 06-2 (đóng Phase 0), `rfc/README.md`. Còn chờ ddevtk: ghi "Phần Phase 1 đã duyệt" cho 06-10 (Phase 1 dùng mục 2.4 và 9).
+Review hai trục sau khi đóng (code-review từ `ebf0365^`): các chỗ sửa ghi ở dòng Thay đổi "review ticket 05–16" của HLD (11), 06-1 (5), 06-5 (4), 06-10 (4), 06-2 (đóng Phase 0), `rfc/README.md`. ddevtk duyệt phần Phase 1 của 06-10 (mục 2.1, 2.4, 3.1, 9), 12/12/2026.

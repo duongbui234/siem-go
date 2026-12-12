@@ -2,7 +2,9 @@
 
 **HLD cha:** [03 mục 8.4, 8.5](../03-kien-truc-backend.md#84-phát-hiện-lld-06-6-06-10); quyết định ở [ADR-0007](../adr/0007-tang-tin-hieu-va-rui-ro.md) (Đề xuất).
 
-**Trạng thái:** Bản nháp 0.1.
+**Trạng thái:** Bản nháp 0.1. Mục 2.1 (chỉ chế độ `alert`), 2.4 (định danh), 3.1 (protobuf `Signal`, `Alert`) và 9 (`Emitter`) đã duyệt cho Phase 1 (ddevtk, 12/12/2026); phần còn lại trước Phase 5.
+
+**Thay đổi 12/12/2026 (5):** ddevtk duyệt phần Phase 1 (mục 2.1, 2.4, 3.1, 9). Sửa theo: ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
 
 **Thay đổi 12/12/2026 (4):** fixture `signal_id` dùng `anchor` là `event_id` 32 ký tự hex. Các "Chưa sửa theo" ở dòng đầu đã sửa ở ticket 14 (`be716c6`): 06-1 mục 4, 6.3; 06-6 mục 2, 4, 5, 9; 06-7 mục 3. Sửa theo: review ticket 05–16 (12/12/2026), ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
 
