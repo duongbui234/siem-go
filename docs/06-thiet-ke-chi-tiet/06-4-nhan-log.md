@@ -8,6 +8,8 @@
 
 **Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 2, thêm kênh OTLP/HTTP (06-11 mục 2.1), ext_edr gửi CEF qua syslog TLS với một chứng chỉ mỗi bản cài thay HTTPS NDJSON (06-2 mục 2); mục 3, Gateway ghi số đếm vào `audit.counts` (HLD mục 8.13); mục 5.2, Registry thêm `data_region`, kênh nội dung của tenant, ngữ cảnh tài sản có khoảng hiệu lực, sức khoẻ nguồn theo lệch khối lượng (HLD mục 8.8); mục 9, việc đánh giá Vector thay bằng kiểm cấu hình OTel Collector (06-11 mục 2.3, ADR-0009).
 
+**Thay đổi 12/12/2026 (5):** việc mở 6 (cột `status` theo D4), 7 (T-22), 8 (T-23). Sửa theo: ticket `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
+
 **Thay đổi 12/12/2026 (4):** mục 2 thêm điều kiện mạng riêng cho listener UDP/TCP xác thực bằng dải IP (cờ `private_network`). Sửa theo: ADR-0003 thay đổi (3).
 
 **Thay đổi 12/12/2026 (3):** cổng HTTPS của lab đổi từ 8443 sang 8444 (mục 2, việc mở 1). Sửa theo: việc 0.8.
@@ -321,3 +323,6 @@ Nhóm lỗi theo [quy-tac-code.md mục 3](../quy-tac-code.md#3-lỗi-panic-và-
 3. VM-2 nguồn rất nóng.
 4. Dịch vụ ký chứng chỉ: tự viết nhỏ hay dùng step-ca, Vault PKI. Chốt ở Phase 2.
 5. Kiểm tra sức khoẻ nguồn lệch múi giờ (K-41 của báo cáo nano): cờ "múi giờ giả định" trên sự kiện và cảnh báo khi trung vị `time − received_at` gần một độ lệch múi giờ thật. Viết khi làm sức khoẻ nguồn ở Phase 2.
+6. Đổi cột `suspended boolean` của `registry.tenants` sang `status` (`active`, `suspended`, `deleted`) theo vòng đời tenant ở [D4 mục 3](../04-mo-hinh-tenant.md#3-vòng-đời-tenant). Làm khi viết schema Registry ở Phase 2.
+7. T-22 ([D5](../05-mo-hinh-de-doa.md)): giới hạn số kết nối chưa xác thực theo IP nguồn và toàn gateway, hạn chót bắt tay TLS và đọc khung đầu, đóng kết nối nhàn rỗi; lỗi trả cho nguồn chỉ có mã lý do chung. Chốt con số ở Phase 2.
+8. T-23: HTTP NDJSON có nhận nén (`Content-Encoding: gzip`, `zstd`) không; nếu có thì giới hạn thân request và kích thước sau giải nén. Chốt ở Phase 2.

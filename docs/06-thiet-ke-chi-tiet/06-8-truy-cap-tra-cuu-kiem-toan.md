@@ -6,6 +6,8 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `iam`, `audit`, `search` đã chạy thử trên PostgreSQL 16.
 
+**Thay đổi 12/12/2026 (3):** mục 2.1: người dùng của tenant có ở 1.0 với `alert:read`, `case:read`, `case:comment` (quyền mới, chỉ bình luận), `report:read`; quản trị của tenant vẫn sau 1.0. Sửa theo: D4, ticket `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
+
 **Thay đổi 12/12/2026 (2):** thêm mục 2.4 (tập tenant được cấp tính ở một gói `internal/authz/scope`, dùng chung cho đọc, đếm, xuất và sửa; đóng khi lỗi, không cache lỗi); tiêu chí F-03 phủ cả đường đếm và sửa; mục 8 thêm khuyến nghị nano cho Phase 4. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-26) và phiên thống nhất thiết kế ngày 12/12/2026.
 
 **Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 2.1, quyền mới `suppression:create`, `content:publish` (06-10 mục 5, 06-9 mục 6); mục 3.1 và việc mở về tìm văn bản, `tokenbf_v1` → text index với `hasAllTokens`, `hasAnyTokens` (HLD mục 13, VM-11); mục 3, trang thực thể theo tenant (06-10 mục 4).
@@ -29,8 +31,8 @@
 | Trưởng ca SOC | `case:*`, `alert:read`, `search:run`, `export:run`, `rule:enable` | tenant được gán |
 | Analyst | `case:read`, `case:write`, `alert:read`, `search:run` | tenant được gán |
 | Người viết luật | `rule:read`, `rule:write`, `search:run` | tenant được gán (chạy thử) |
-| Quản trị khách | `source:admin`, `user:admin` trong tenant của mình | một tenant (sau 1.0, ĐH#11) |
-| Người xem của khách | `case:read`, `alert:read` | một tenant (sau 1.0) |
+| Người dùng của tenant | `alert:read`, `case:read`, `case:comment`, `report:read` | đúng một tenant, có ở 1.0 ([D4 mục 2.1](../04-mo-hinh-tenant.md#21-ma-trận-theo-chủ-thể)) |
+| Quản trị của tenant | `source:admin`, `user:admin` trong tenant của mình | một tenant (sau 1.0, cổng tự phục vụ, ĐH#11) |
 
 Quyết định = có `role_binding` của chủ thể cho tenant đích mà vai trò chứa quyền được hỏi. Quyền nhạy cảm (`export:run`, `user:admin`, `tenant:admin`) yêu cầu phiên đã xác minh MFA trong 12 giờ gần nhất **(tạm)**.
 

@@ -2,7 +2,9 @@
 
 **Thay đổi 11/12/2026:** viết lại từ tổng quan của dự án học 30 ngày sang tổng quan sản phẩm. Sửa theo: quyết định của ddevtk ngày 11/12/2026 và bản định hướng kiến trúc enterprise (Claude Doc "mini-siem: định hướng kiến trúc enterprise"). Bỏ Elasticsearch, chuyển ECS sang OCSF, tenant lấy từ danh tính kết nối. Chưa sửa theo: HLD và ADR-0001 đến 0004 chưa có trong `docs/`; khi có, tài liệu này chỉ còn là bản đọc nhanh và trỏ tới chúng.
 
-**Thay đổi 12/12/2026 (2):** mục 2 bỏ bảng mục tiêu đề xuất (số liệu lệch với HLD 0.2, ví dụ 500 B so với 600 B mỗi sự kiện, ≤ 30 s so với p95 ≤ 15 s tới tra cứu), trỏ về D1 và D2. Sửa theo: ticket `.scratch/phase-0/issues/02-prd-va-nfr.md`.
+**Thay đổi 12/12/2026 (4):** mục 1 sửa câu "người dùng phụ" thành người dùng của tenant, tách khỏi cổng tự phục vụ; mục 6 sửa danh sách vai trò theo 06-8. Sửa theo: D4 ([04-mo-hinh-tenant.md](04-mo-hinh-tenant.md)).
+
+**Thay đổi 12/12/2026 (3):** mục 2 bỏ bảng mục tiêu đề xuất (số liệu lệch với HLD 0.2, ví dụ 500 B so với 600 B mỗi sự kiện, ≤ 30 s so với p95 ≤ 15 s tới tra cứu), trỏ về D1 và D2. Sửa theo: ticket `.scratch/phase-0/issues/02-prd-va-nfr.md`.
 
 **Thay đổi 12/12/2026:** sửa dòng "Ngoài phạm vi bản đầu" theo ADR-0009 (Đề xuất): bỏ Vector, thêm OpenTelemetry Collector và Phase 9. Chưa sửa theo: mục 3 (sơ đồ và bảng thành phần còn một "Detection Engine"; HLD 0.2 mục 7 tách thành Detection Scheduler và Detection Matcher, thêm Content Service, Platform Monitor), mục 4 và 6 (kênh OTLP/HTTP và `event_id` của kênh đó). Kiến trúc tổng thể mới ở [kien-truc-tong-the.md](kien-truc-tong-the.md).
 
@@ -15,7 +17,7 @@ Tài liệu này cho bức tranh toàn cảnh: sản phẩm làm gì, cho ai, g�
 mini-siem là SIEM cho đơn vị cung cấp dịch vụ SOC (SOCaaS, MDR): một hệ thống phục vụ nhiều khách hàng, mỗi khách là một **tenant**. Hệ thống nhận log của bên thứ ba (máy chủ, thiết bị mạng, firewall, Windows) với định dạng lỏng lẻo, và cảnh báo từ ext_edr.
 
 - **Người dùng chính:** analyst SOC trực 24/7, trưởng ca, người viết luật.
-- **Người dùng phụ:** quản trị và người xem phía khách hàng, chỉ thấy dữ liệu của tenant mình.
+- **Người dùng của tenant:** người phía khách hàng, đăng nhập cùng console ngay ở 1.0, chỉ có vai trò trên đúng tenant của mình: xem cảnh báo, vụ việc, báo cáo và bình luận trên vụ việc. Việc tự cấu hình nguồn và người dùng (cổng khách hàng tự phục vụ) nằm ngoài 1.0 (ĐH#11). Ma trận đầy đủ ở [04-mo-hinh-tenant.md](04-mo-hinh-tenant.md).
 
 **Định vị:** SIEM đa tenant, lưu lâu với chi phí thấp nhờ ClickHouse nén theo cột, nhận cảnh báo ext_edr tự nhiên vì cùng lược đồ OCSF. Không cạnh tranh về số lượng connector với Splunk hay Elastic.
 
@@ -190,7 +192,7 @@ Tỉ lệ nén và dung lượng phải đo lại trên dữ liệu `loggen` ở
 
 ## 7. An toàn của chính SIEM
 
-- **Vai trò:** Quản trị nền tảng, Trưởng ca SOC, Analyst, Người viết luật, Quản trị khách, Người xem của khách; mỗi vai trò gắn với một tập tenant.
+- **Vai trò:** Quản trị nền tảng, Trưởng ca SOC, Analyst, Người viết luật, Người dùng của tenant (có ở 1.0), Quản trị của tenant (sau 1.0); mỗi vai trò gắn với một tenant cụ thể.
 - **Đăng nhập:** phiên phía server, MFA; SSO OIDC/SAML ở phase sau. Token API theo tenant, có phạm vi, có hạn, xoay vòng.
 - **Kiểm toán:** đăng nhập, đổi quyền, đổi luật, tra cứu, xuất dữ liệu; bảng chỉ thêm, chuỗi băm theo ngày để phát hiện sửa.
 - **Mã hoá và cấu hình:** mTLS giữa mọi dịch vụ, mã hoá đĩa, khoá CA tách khỏi máy chạy dịch vụ; không tài khoản mặc định, bí mật ngoài image, quyền DB tách theo dịch vụ.

@@ -59,8 +59,8 @@ Mỗi sơ đồ là mã trong repo (Structurizr DSL cho C4 và triển khai, Mer
 | KT | Kiến trúc tổng thể: khối K1–K13, luồng L1–L13, nguyên tắc NT-xx, ràng buộc CMP-xx | Phase 0 (đã có bản nháp 0.1) | [`docs/kien-truc-tong-the.md`](kien-truc-tong-the.md) |
 | HLD | Kiến trúc backend: container, luồng, topic, giao diện, HA, quan sát, bảo mật | Phase 0 (đã có bản nháp 0.2) | [`docs/03-kien-truc-backend.md`](03-kien-truc-backend.md) |
 | QT | Quy trình kỹ thuật (bậc tài liệu, RFC, tổ chức codebase, test, phát hành, SRE, chuỗi cung ứng) và quy tắc code | Phase 0 (đã có bản nháp 0.1) | [`docs/quy-trinh-ky-thuat.md`](quy-trinh-ky-thuat.md), [`docs/quy-tac-code.md`](quy-tac-code.md) |
-| D4 | Mô hình tenant, ma trận đọc chéo | Phase 0 | `docs/04-mo-hinh-tenant.md` |
-| D5 | Mô hình mối đe doạ STRIDE (T-xx) | Phase 0, cập nhật mỗi LLD | `docs/05-mo-hinh-de-doa.md` |
+| D4 | Mô hình tenant, ma trận đọc chéo | Phase 0 | [`docs/04-mo-hinh-tenant.md`](04-mo-hinh-tenant.md) |
+| D5 | Mô hình mối đe doạ STRIDE (T-xx) | Phase 0, cập nhật mỗi LLD | [`docs/05-mo-hinh-de-doa.md`](05-mo-hinh-de-doa.md) (nguồn sự thật duy nhất của T-xx) |
 | D6 | ADR-0001 đến 0004 (mẫu MADR 4.0, có mục Xác nhận); ADR-0005 đến 0009 quyết cùng HLD 0.2 | Phase 0 | [`docs/adr/`](adr/README.md) (bản Đề xuất) |
 | D7 | Lược đồ dữ liệu (envelope Kafka, OCSF, DDL) | Phase 1 bản tối thiểu, đủ ở Phase 3 | [`docs/06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md`](06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md) (bản nháp 0.1) |
 | D8 | Sequence có nhánh lỗi | Cùng LLD của luồng | trong từng LLD |
@@ -150,9 +150,9 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [x] Sửa `CLAUDE.md`, `docs/plan.md`, `README.md` và `docs/tong-quan.md` theo hướng sản phẩm
 - [x] Chuyển `docs/days/`, `docs/interview-qa.md`, `docs/go-cho-dev-ts.md`, lịch 30 ngày và tổng quan cũ vào `docs/hoc/`
 - [x] Viết ADR-0001 đến 0004 và các con số quy mô trong NFR (12/12/2026)
-- [x] Viết PRD một trang và NFR có mã (12/12/2026, chờ ddevtk duyệt)
+- [x] Viết PRD một trang và NFR có mã (12/12/2026, ddevtk duyệt)
 - [ ] Viết `workspace.dsl` mức L1 và L2
-- [ ] Viết mô hình tenant và bảng STRIDE cho biên Internet → Ingest Gateway
+- [x] Viết mô hình tenant và bảng STRIDE cho biên Internet → Ingest Gateway (12/12/2026, chờ ddevtk duyệt)
 - [x] Thêm GitHub Actions chạy `make check`, golangci-lint, govulncheck, lint Markdown
 - [x] Dựng Compose lab Kafka, ClickHouse, PostgreSQL theo bảng cổng ở mục 7
 - [x] Mở sổ nợ với TD-01, TD-02, TD-10 và theo dõi việc Phase 0 trong `.scratch/phase-0/` (12/12/2026)

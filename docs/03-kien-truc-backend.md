@@ -17,6 +17,8 @@
 (8) Đối soát đếm đầu-cuối, canary và Platform Monitor. Sửa theo: mục 7, 8.13, 9, 14.
 (9) Go 1.27; ràng buộc tuân thủ CMP-xx; hai lớp cách ly ClickHouse cụ thể hoá. Sửa theo: mục 3, 5, 12, 16. Chưa sửa theo: `go.mod` (việc 0.11 trong 07).
 
+**Thay đổi 12/12/2026 (6):** mục 16 bỏ bảng T-01..T-20, trỏ về D5; D5 thêm T-21..T-24. Sửa theo: ticket `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
+
 **Thay đổi 12/12/2026 (5):** mục 2 bỏ bảng NFR, trỏ về D2 ([02-yeu-cau-phi-chuc-nang.md](02-yeu-cau-phi-chuc-nang.md)); giới hạn công bố giữ ở đây. Sửa theo: ticket `.scratch/phase-0/issues/02-prd-va-nfr.md`.
 
 **Thay đổi 12/12/2026 (4):** mục 19.1: ADR-0001 đến 0004 đã Chấp nhận. Sửa theo: ticket 01 Phase 0.
@@ -818,30 +820,7 @@ Các hệ số nén và tốc độ parse là giả định; Phase 3 đo trên d
 
 ## 16. An toàn của chính SIEM
 
-Mô hình đe doạ đầy đủ là D5 ([05-mo-hinh-de-doa.md](plan.md#3-tài-liệu-bắt-buộc)); bảng dưới là danh sách đề xuất để D5 nhận, giữ mã T-xx.
-
-| Mã | Mối đe doạ | Biện pháp trong kiến trúc |
-|---|---|---|
-| T-01 | Giả tenant bằng nội dung log | Tenant chỉ từ danh tính kết nối (mục 12) |
-| T-02 | Đọc chéo tenant qua tra cứu hoặc API | Bộ dựng truy vấn bắt buộc tenant, row policy, kiểm hai lớp, F-03 |
-| T-03 | Nguồn bị chiếm gửi lũ log | Hạn mức theo tenant và nguồn, backpressure, cảnh báo tăng đột biến |
-| T-04 | Chèn mã độc qua log hiển thị trên console | Console mã hoá đầu ra; ký tự điều khiển và ANSI được escape khi hiển thị, giữ nguyên trong kho |
-| T-05 | Lộ token ingest | Token có phạm vi một nguồn, hạn dùng, lưu băm, chỉ hiện một lần; thu hồi đẩy qua `WatchSources`, hiệu lực đo được qua `applied_revision` của từng gateway (NFR-18) |
-| T-06 | Analyst xuất dữ liệu trái phép | Hạn mức xuất, kiểm toán mọi lần xuất, cảnh báo xuất lớn |
-| T-07 | Sửa hoặc xoá kiểm toán | Bảng chỉ thêm (không cấp UPDATE, DELETE), chuỗi băm theo ngày, bản niêm phong gửi ra object storage |
-| T-08 | Luật độc làm cạn tài nguyên | Luật chạy với giới hạn như truy vấn nền; luật mới phải qua Chạy thử |
-| T-09 | Bản ghi độc làm treo parser | RE2, giới hạn kích thước và độ sâu, timeout mỗi bản ghi |
-| T-10 | Chuỗi cung ứng | Khoá phiên bản phụ thuộc, `govulncheck`, Trivy (F-09), SBOM, ký image |
-| T-11 | Lộ bí mật vận hành | Bí mật ngoài image, nạp từ Kubernetes Secret hoặc Vault, xoay vòng; không tài khoản mặc định |
-| T-12 | Truy cập trực tiếp kho | ClickHouse, PostgreSQL, Kafka không mở ra ngoài mạng nội bộ; mỗi dịch vụ một tài khoản tối thiểu quyền |
-| T-13 | Gói nội dung giả mạo hoặc bị sửa (parser, luật độc) | Gói ký Ed25519 có tách miền, khoá công khai ghim trong cấu hình; định danh bằng băm nội dung; `sequence` chặn quay lui và thay thế khi nhập, chỉ mục kênh có hạn; giải nén chỉ nhận tệp thường; kích hoạt có kiểm toán; test đi kèm phải qua (06-9) |
-| T-14 | Collector bị chiếm nhận cấu hình độc, hoặc kẻ tấn công giả máy chủ OpAMP | mTLS hai chiều; cấu hình ký bởi Fleet Manager; Supervisor chỉ nhận receiver trong danh sách cho phép (06-11, sau 1.0) |
-| T-15 | Tài khoản ClickHouse mới tạo thiếu row policy đọc được mọi tenant | `users_without_row_policies_can_read_rows = 0` hoặc `throw_on_unmatched_row_policies = 1`; F-03 có ca tài khoản chưa có policy (mục 12) |
-| T-16 | Luật độc hoặc lỗi làm dừng ghi kho của mọi tenant | Luật không nằm trên đường ghi (ADR-0006); giới hạn thời gian mỗi luật mỗi sự kiện; tự tạm tắt luật vượt giới hạn (NFR-17) |
-| T-17 | Rò nội dung log của tenant qua log, metric hoặc trace của chính mini-siem | Giá trị nhạy cảm qua kiểu có `LogValuer` tự che; test chứng minh log mức INFO không chứa payload (quy-tac-code.md mục 4) |
-| T-18 | Dữ liệu tenant bị lưu hoặc sao lưu ngoài vùng cho phép | `data_region` theo tenant, kiểm khi tạo tenant và khi cấu hình bucket (CMP-01) |
-| T-19 | Giả trường hệ thống qua nội dung log hoặc parser: đặt `metadata.tenant_uid`, khoá `siem.*`, hay dùng định dạng tự khai để đẩy bản ghi vào parser khác và tạo sự kiện lớp OCSF mà nguồn không sinh ra | Danh tính nguồn quyết định parser (`allowed_parsers`); cột hệ thống nằm trên envelope parser không chạm được; Normalizer xoá `siem.*` từ log và ghi đè `metadata.tenant_uid`; kiểm gói từ chối parser ánh xạ vào `siem.*` (06-4 mục 5.3, 06-5 mục 2.3) |
-| T-20 | Luật ghi đè tenant hoặc nguồn trong dòng kết quả để cảnh báo rơi sang tenant khác | Tenant lấy từ việc phát hiện (`tenant.FromJob`); trình biên dịch từ chối alias trùng trường hệ thống; dòng lệch tenant bị bỏ và đếm (06-6 mục 3.5) |
+Mã T-xx (mối đe doạ, loại STRIDE, biên, biện pháp, nơi kiểm) nằm ở [05-mo-hinh-de-doa.md](05-mo-hinh-de-doa.md), nguồn sự thật duy nhất; tài liệu này chỉ trích mã. Mô hình tenant và ma trận đọc chéo tenant ở [04-mo-hinh-tenant.md](04-mo-hinh-tenant.md).
 
 ## 17. Triển khai
 
