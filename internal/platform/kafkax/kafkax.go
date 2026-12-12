@@ -17,6 +17,9 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
+// ErrNoBrokers là lỗi tạo client khi cấu hình không có broker nào.
+var ErrNoBrokers = errors.New("kafka brokers not configured")
+
 // Config là phần cấu hình Kafka dùng chung.
 type Config struct {
 	// Brokers là danh sách host:port của cụm.
@@ -40,7 +43,7 @@ type Producer struct{ cl *kgo.Client }
 // lỗi hiện ở ProduceSync, để target tự báo chưa sẵn sàng thay vì không khởi động.
 func NewProducer(cfg Config) (*Producer, error) {
 	if len(cfg.Brokers) == 0 {
-		return nil, errors.New("kafka brokers not configured")
+		return nil, ErrNoBrokers
 	}
 	cl, err := kgo.NewClient(append(cfg.opts(),
 		kgo.RequiredAcks(kgo.AllISRAcks()), // idempotent là mặc định của franz-go và cần acks=all
@@ -60,7 +63,8 @@ func (p *Producer) ProduceSync(ctx context.Context, recs ...*kgo.Record) error {
 	return nil
 }
 
-// Close chờ bản ghi đang bay rồi đóng client.
+// Close đóng client. Bản ghi chưa được xác nhận bị huỷ, không được gửi nốt; người chỉ dùng
+// ProduceSync không có bản ghi nào như vậy, vì ProduceSync đã chờ xác nhận.
 func (p *Producer) Close() { p.cl.Close() }
 
 // Consumer đọc theo nhóm, commit tay.
@@ -69,7 +73,7 @@ type Consumer struct{ cl *kgo.Client }
 // NewConsumer tạo consumer trong group, đọc topics từ đầu khi nhóm chưa có offset.
 func NewConsumer(cfg Config, group string, topics ...string) (*Consumer, error) {
 	if len(cfg.Brokers) == 0 {
-		return nil, errors.New("kafka brokers not configured")
+		return nil, ErrNoBrokers
 	}
 	cl, err := kgo.NewClient(append(cfg.opts(),
 		kgo.ConsumerGroup(group),
@@ -87,6 +91,11 @@ func NewConsumer(cfg Config, group string, topics ...string) (*Consumer, error) 
 // Poll trả lô bản ghi kế tiếp, chặn tới khi có bản ghi hoặc ctx hết hạn. Sau Poll, rebalance
 // bị chặn tới khi người gọi Commit hoặc AllowRebalance; người gọi phải gọi một trong hai
 // trước Poll kế tiếp, nếu không nhóm không chia lại partition được.
+//
+// Lỗi fetch của một partition không bỏ bản ghi đã đọc được của partition khác: recs và err
+// có thể cùng khác rỗng. Người gọi xử lý recs như thường, rồi mới xét err. Bỏ recs là mất
+// dữ liệu, vì client đã đẩy vị trí đọc qua chúng và Commit lô sau sẽ nhảy qua (F-04).
+// Khi ctx hết hạn, Poll trả nil và lỗi của ctx.
 func (c *Consumer) Poll(ctx context.Context) ([]*kgo.Record, error) {
 	fetches := c.cl.PollFetches(ctx)
 	if err := ctx.Err(); err != nil {
@@ -97,11 +106,7 @@ func (c *Consumer) Poll(ctx context.Context) ([]*kgo.Record, error) {
 	fetches.EachError(func(topic string, partition int32, err error) {
 		errs = append(errs, fmt.Errorf("fetch %s[%d]: %w", topic, partition, err))
 	})
-	if len(errs) > 0 {
-		c.cl.AllowRebalance()
-		return nil, errors.Join(errs...)
-	}
-	return fetches.Records(), nil
+	return fetches.Records(), errors.Join(errs...)
 }
 
 // Commit ghi offset sau bản ghi cao nhất của mỗi partition trong recs, rồi cho phép rebalance.
@@ -118,10 +123,12 @@ func (c *Consumer) Commit(ctx context.Context, recs ...*kgo.Record) error {
 // sẽ đọc lại).
 func (c *Consumer) AllowRebalance() { c.cl.AllowRebalance() }
 
-// Close rời nhóm và đóng client. Offset chưa Commit không được ghi.
+// Close rời nhóm trong hạn của ctx rồi đóng client. Offset chưa Commit không được ghi.
 // Rời nhóm là một lần rebalance, nên phải gỡ chặn trước: nếu không, Close sau một Poll
-// chưa Commit treo mãi ở LeaveGroup (đã thấy ở test integration) và tắt êm quá hạn.
-func (c *Consumer) Close() {
+// chưa Commit treo mãi (test integration bắt được). ctx hết hạn thì bỏ việc rời nhóm cho
+// sạch; broker tự loại thành viên sau session timeout. Close nằm trong hạn tắt êm.
+func (c *Consumer) Close(ctx context.Context) {
 	c.cl.AllowRebalance()
+	_ = c.cl.LeaveGroupContext(ctx) // lỗi duy nhất là ctx hết hạn: rời nhóm không sạch, không mất dữ liệu
 	c.cl.Close()
 }

@@ -40,7 +40,7 @@ type Service interface {
 	// sẵn sàng nhận việc. Trả lỗi khi chưa bị huỷ nghĩa là target hỏng: cả tiến trình tắt.
 	Run(ctx context.Context, p *health.Probe) error
 	// Close đóng kết nối của target; app gọi sau khi Run đã trả về.
-	Close() error
+	Close(ctx context.Context) error
 }
 
 // Target là một dòng trong bảng target.
@@ -134,7 +134,10 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	if err != nil {
 		return fmt.Errorf("generate instance id: %w", err)
 	}
-	log := logging.New(stdout, cfg.LogLevel(), *targetFlag, instanceID.String())
+	// base không có khoá target: dòng của tiến trình mang giá trị -target, dòng của từng
+	// target mang tên target đó, mỗi dòng đúng một khoá (LLD 06-12 mục 4.2).
+	base := logging.New(stdout, cfg.LogLevel(), instanceID.String())
+	log := base.With(logging.KeyTarget, *targetFlag)
 	log.InfoContext(ctx, "starting", logging.KeyConfig, cfg)
 
 	buildInfo := prometheus.NewGauge(prometheus.GaugeOpts{
@@ -150,33 +153,38 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		buildInfo,
 	)
 
-	p := &process{log: log, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
-	if err := p.create(ctx, selected, Deps{Config: cfg, Logger: log, Metrics: reg}); err != nil {
+	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
+	if err := p.create(ctx, selected, Deps{Config: cfg, Logger: base, Metrics: reg}); err != nil {
 		return err
 	}
 	l, err := o.listen(cfg.Admin.Addr)
 	if err != nil {
-		p.closeAll(ctx, nil)
+		p.closeCreated(ctx)
 		return fmt.Errorf("listen admin %s: %w", cfg.Admin.Addr, err)
 	}
-	srv := p.serveAdmin(ctx, l, reg)
-	start := time.Now()
-	err = p.run(ctx, cfg.ShutdownTimeout)
-	_ = srv.Close() // cổng quản trị không còn ai cần sau khi tắt; lỗi đóng không đổi kết quả
-	log.InfoContext(ctx, "stopped", logging.KeyDuration, time.Since(start))
+	adm := serveAdmin(l, p.checker, reg)
+	err = p.run(ctx, adm.failed)
+	adm.stop()
+	log.InfoContext(ctx, "stopped", logging.KeyDuration, time.Since(p.stopping))
 	return err
 }
+
+// errExitedEarly là lỗi của target trả nil khi chưa ai yêu cầu tắt.
+var errExitedEarly = errors.New("exited before shutdown")
 
 // process giữ các target đang chạy trong một lần Run.
 type process struct {
 	log      *slog.Logger
 	checker  *health.Checker
+	timeout  time.Duration // hạn tắt êm, gồm cả chờ việc dở lẫn Close
 	services []running
+	stopping time.Time // lúc bắt đầu tắt; mốc "stopped" ghi thời lượng tính từ đây
 }
 
 type running struct {
 	name string
 	svc  Service
+	log  *slog.Logger // logger đã gắn target của riêng target này
 }
 
 type result struct {
@@ -186,35 +194,70 @@ type result struct {
 
 // create gọi New của từng target theo thứ tự; lỗi thì đóng các target đã tạo.
 func (p *process) create(ctx context.Context, ts []Target, d Deps) error {
+	base := d.Logger
 	for _, t := range ts {
 		td := d
-		td.Logger = d.Logger.With(logging.KeyTarget, t.Name)
+		td.Logger = base.With(logging.KeyTarget, t.Name)
 		svc, err := t.New(ctx, td)
 		if err != nil {
-			p.closeAll(ctx, nil)
+			p.closeCreated(ctx)
 			return fmt.Errorf("create target %s: %w", t.Name, err)
 		}
-		p.services = append(p.services, running{name: t.Name, svc: svc})
+		p.services = append(p.services, running{name: t.Name, svc: svc, log: td.Logger})
 	}
 	return nil
 }
 
-func (p *process) serveAdmin(ctx context.Context, l net.Listener, reg *prometheus.Registry) *http.Server {
-	mux := http.NewServeMux()
-	mux.Handle("/healthz", p.checker.Handler())
-	mux.Handle("/readyz", p.checker.Handler())
-	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			p.log.ErrorContext(ctx, "admin server stopped", logging.KeyError, err)
-		}
-	}()
-	return srv
+// closeCreated đóng mọi target đã tạo khi Run bỏ dở trước lúc chạy, trong hạn tắt.
+func (p *process) closeCreated(ctx context.Context) {
+	p.stopping = time.Now()
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.timeout)
+	defer cancel()
+	all := map[string]bool{}
+	for _, r := range p.services {
+		all[r.name] = true
+	}
+	p.closeReturned(closeCtx, all)
 }
 
-// run chạy mọi target tới khi ctx bị huỷ hoặc một target trả về, rồi tắt theo LLD 06-12 mục 2.2.
-func (p *process) run(ctx context.Context, timeout time.Duration) error {
+// adminServer là cổng quản trị đang phục vụ, có chủ: stop đóng nó và chờ goroutine Serve thoát.
+type adminServer struct {
+	srv    *http.Server
+	failed <-chan error // nhận lỗi khi Serve dừng mà không do stop
+	served chan struct{}
+}
+
+func serveAdmin(l net.Listener, c *health.Checker, reg *prometheus.Registry) *adminServer {
+	mux := http.NewServeMux()
+	mux.Handle("/healthz", c.Handler())
+	mux.Handle("/readyz", c.Handler())
+	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	failed := make(chan error, 1)
+	a := &adminServer{
+		srv:    &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second},
+		failed: failed,
+		served: make(chan struct{}),
+	}
+	go func() {
+		defer close(a.served)
+		if err := a.srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+			failed <- err
+		}
+	}()
+	return a
+}
+
+// stop đóng cổng quản trị và chờ goroutine Serve thoát. Đóng ngay, không chờ yêu cầu dở:
+// sau khi tắt không còn ai cần /readyz, và lỗi đóng không đổi kết quả của Run.
+func (a *adminServer) stop() {
+	_ = a.srv.Close()
+	<-a.served
+}
+
+// run chạy mọi target tới khi ctx bị huỷ, một target trả về, hoặc cổng quản trị chết; rồi
+// tắt theo LLD 06-12 mục 2.2. Hạn p.timeout tính từ lúc bắt đầu tắt, gồm cả Close.
+// Lỗi chỉ được trả về, không log: main in nó ra (quy-tac-code mục 3).
+func (p *process) run(ctx context.Context, adminFailed <-chan error) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan result, len(p.services))
@@ -232,24 +275,26 @@ func (p *process) run(ctx context.Context, timeout time.Duration) error {
 	done := map[string]bool{}
 	select {
 	case <-ctx.Done():
+	case err := <-adminFailed:
+		errs = append(errs, fmt.Errorf("admin server: %w", err))
 	case r := <-results:
 		// Target trả về khi chưa ai yêu cầu tắt là target hỏng, kể cả khi lỗi là nil.
 		done[r.name] = true
 		err := r.err
 		if err == nil {
-			err = errors.New("exited before shutdown")
+			err = errExitedEarly
 		}
 		errs = append(errs, fmt.Errorf("target %s: %w", r.name, err))
-		p.log.ErrorContext(ctx, "target failed, shutting down", logging.KeyTarget, r.name, logging.KeyError, err)
 	}
 
 	// Bước 1–2: /readyz 503 trước, rồi mới huỷ ctx để target ngừng nhận việc.
+	p.stopping = time.Now()
 	p.checker.ShuttingDown()
 	cancel()
+	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), p.timeout)
+	defer stop()
 
-	// Bước 3–5: chờ target làm xong việc dở, tối đa timeout.
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
+	// Bước 3–5: chờ target làm xong việc dở, rồi đóng, tất cả trong hạn.
 	for len(done) < len(p.services) {
 		select {
 		case r := <-results:
@@ -257,15 +302,17 @@ func (p *process) run(ctx context.Context, timeout time.Duration) error {
 			if r.err != nil {
 				errs = append(errs, fmt.Errorf("target %s: %w", r.name, r.err))
 			}
-		case <-timer.C:
-			hung := p.pending(done)
-			p.log.ErrorContext(ctx, "shutdown timed out", logging.KeyTarget, strings.Join(hung, ","))
-			errs = append(errs, fmt.Errorf("shutdown timed out after %s waiting for %s", timeout, strings.Join(hung, ",")))
-			p.closeAll(ctx, done)
+		case <-stopCtx.Done():
+			// Goroutine của target treo còn chạy, nhưng tiến trình thoát ngay sau khi Run trả về.
+			errs = append(errs, fmt.Errorf("shutdown timed out after %s waiting for %s", p.timeout, strings.Join(p.pending(done), ",")))
+			p.closeReturned(stopCtx, done)
 			return errors.Join(errs...)
 		}
 	}
-	p.closeAll(ctx, done)
+	p.closeReturned(stopCtx, done)
+	if err := stopCtx.Err(); err != nil {
+		errs = append(errs, fmt.Errorf("shutdown timed out after %s closing targets", p.timeout))
+	}
 	return errors.Join(errs...)
 }
 
@@ -280,15 +327,16 @@ func (p *process) pending(done map[string]bool) []string {
 	return names
 }
 
-// closeAll đóng target. Với only khác nil, chỉ đóng target đã trả về: đóng kết nối dưới chân
-// một target còn đang chạy có thể làm nó commit dở dang.
-func (p *process) closeAll(ctx context.Context, only map[string]bool) {
+// closeReturned đóng các target trong returned, theo thứ tự tạo. Target còn đang chạy không bị
+// đóng: đóng kết nối dưới chân nó có thể làm nó commit dở dang. Lỗi đóng chỉ log WARN: Run
+// đã có kết quả của nó, và một kết nối đóng không sạch không đổi được kết quả đó.
+func (p *process) closeReturned(ctx context.Context, returned map[string]bool) {
 	for _, r := range p.services {
-		if only != nil && !only[r.name] {
+		if !returned[r.name] {
 			continue
 		}
-		if err := r.svc.Close(); err != nil {
-			p.log.WarnContext(ctx, "close target", logging.KeyTarget, r.name, logging.KeyError, err)
+		if err := r.svc.Close(ctx); err != nil {
+			r.log.WarnContext(ctx, "close target", logging.KeyError, err)
 		}
 	}
 }

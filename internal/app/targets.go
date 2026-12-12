@@ -30,4 +30,4 @@ func (idle) Run(ctx context.Context, p *health.Probe) error {
 	return nil
 }
 
-func (idle) Close() error { return nil }
+func (idle) Close(context.Context) error { return nil }

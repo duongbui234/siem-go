@@ -18,11 +18,14 @@ import (
 // thì target báo lỗi sau chừng này, không treo lúc khởi động (LLD 06-12 mục 5).
 const connectTimeout = 5 * time.Second
 
+// ErrNoDSN là lỗi mở pool khi cấu hình không có DSN.
+var ErrNoDSN = errors.New("postgres dsn not configured")
+
 // Open tạo pool và ping một lần trong hạn; lỗi thì đóng pool và trả lỗi.
 // Người gọi đóng pool bằng Close khi target tắt.
 func Open(ctx context.Context, dsn logging.Secret) (*pgxpool.Pool, error) {
 	if dsn == "" {
-		return nil, errors.New("postgres dsn not configured")
+		return nil, ErrNoDSN
 	}
 	cfg, err := pgxpool.ParseConfig(dsn.Reveal())
 	if err != nil {

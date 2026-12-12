@@ -17,7 +17,7 @@ const marker = "MARKER-7f3a9c"
 func TestRedactsSensitiveTypes_T17(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	log := logging.New(&buf, slog.LevelInfo, "normalizer", "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b")
+	log := logging.New(&buf, slog.LevelInfo, "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b")
 
 	log.Info("record rejected",
 		logging.KeyRecord, logging.RawLine("Failed password for "+marker),
@@ -31,8 +31,8 @@ func TestRedactsSensitiveTypes_T17(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("đầu ra không phải JSON: %v\n%s", err, out)
 	}
-	if got["target"] != "normalizer" || got["instance_id"] != "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b" {
-		t.Errorf("thiếu thuộc tính target, instance_id: %s", out)
+	if got["instance_id"] != "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b" {
+		t.Errorf("thiếu thuộc tính instance_id: %s", out)
 	}
 	rec, ok := got["record"].(map[string]any)
 	if !ok || rec["len"] != float64(len("Failed password for "+marker)) {
@@ -59,7 +59,7 @@ func TestRedactsUnderFmt_T17(t *testing.T) {
 func TestLevelFilters(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	log := logging.New(&buf, slog.LevelWarn, "event-sink", "x")
+	log := logging.New(&buf, slog.LevelWarn, "x")
 	log.Info("batch written")
 	if buf.Len() != 0 {
 		t.Errorf("mức WARN vẫn ghi dòng INFO: %s", buf.String())
@@ -78,7 +78,7 @@ func TestSecretReveal(t *testing.T) {
 func TestRedactsNestedInStruct_T17(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	log := logging.New(&buf, slog.LevelInfo, "alert-case", "x")
+	log := logging.New(&buf, slog.LevelInfo, "x")
 	type postgres struct{ DSN logging.Secret }
 	type record struct{ Line logging.RawLine }
 	log.Info("starting", logging.KeyConfig, postgres{DSN: logging.Secret("postgres://u:" + marker + "@h/db")},

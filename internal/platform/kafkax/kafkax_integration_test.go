@@ -4,6 +4,7 @@ package kafkax_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func TestProduceSyncThenConsume(t *testing.T) {
 	}
 
 	c := newConsumer(t, testkit.Name(t, "group"), topic)
-	defer c.Close()
+	defer c.Close(context.Background())
 	got := values(pollN(t, c, 3))
 	if diff := cmp.Diff([]string{"rec-0", "rec-1", "rec-2"}, got); diff != "" {
 		t.Errorf("bản ghi đọc được (-muốn +nhận):\n%s", diff)
@@ -99,10 +100,10 @@ func TestConsumerResumesAfterCommittedOffset(t *testing.T) {
 	if err := first.Commit(t.Context(), got[1]); err != nil { // đã xử lý xong rec-0, rec-1
 		t.Fatalf("Commit: %v", err)
 	}
-	first.Close()
+	first.Close(t.Context())
 
 	second := newConsumer(t, group, topic)
-	defer second.Close()
+	defer second.Close(context.Background())
 	if diff := cmp.Diff([]string{"rec-2", "rec-3"}, values(pollN(t, second, 2))); diff != "" {
 		t.Errorf("sau khi khởi động lại (-muốn +nhận):\n%s", diff)
 	}
@@ -120,5 +121,40 @@ func TestProduceSyncUnreachableReturnsError(t *testing.T) {
 	defer cancel()
 	if err := p.ProduceSync(ctx, records("nowhere", 1)...); err == nil {
 		t.Errorf("ProduceSync tới broker không tồn tại = nil, muốn lỗi")
+	}
+}
+
+// Close sau một Poll chưa Commit (rebalance đang bị chặn) trả về trong hạn của ctx, không treo:
+// tắt êm của target phụ thuộc vào điều này (LLD 06-12 mục 2.2).
+func TestCloseAfterUncommittedPollIsBounded(t *testing.T) {
+	t.Parallel()
+	topic := testkit.Topic(t, 1)
+	p, err := kafkax.NewProducer(kafkax.Config{Brokers: testkit.KafkaBrokers()})
+	if err != nil {
+		t.Fatalf("NewProducer: %v", err)
+	}
+	defer p.Close()
+	if err := p.ProduceSync(t.Context(), records(topic, 1)...); err != nil {
+		t.Fatalf("ProduceSync: %v", err)
+	}
+	c := newConsumer(t, testkit.Name(t, "group"), topic)
+	pollN(t, c, 1)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	c.Close(ctx)
+	if elapsed := time.Since(start); elapsed > 6*time.Second {
+		t.Errorf("Close mất %v, muốn trong hạn 5s của ctx", elapsed)
+	}
+}
+
+func TestNewWithoutBrokers(t *testing.T) {
+	t.Parallel()
+	if _, err := kafkax.NewProducer(kafkax.Config{}); !errors.Is(err, kafkax.ErrNoBrokers) {
+		t.Errorf("NewProducer(không broker) = %v, muốn ErrNoBrokers", err)
+	}
+	if _, err := kafkax.NewConsumer(kafkax.Config{}, "g", "t"); !errors.Is(err, kafkax.ErrNoBrokers) {
+		t.Errorf("NewConsumer(không broker) = %v, muốn ErrNoBrokers", err)
 	}
 }

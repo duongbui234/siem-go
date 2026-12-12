@@ -33,3 +33,13 @@
   - depguard: một tệp không phải test import `tenanttest` thì lint đỏ (luật `testonly`).
   - `-target=nope` thoát mã 2 kèm danh sách target hợp lệ; cấu hình sai thoát mã 2 trước khi mở cổng.
 - Benchmark `SyslogEventID`: khoảng 288 ns, 4 lần cấp phát mỗi `event_id` (máy dev).
+- 13/12/2026, code-review hai trục (Standards, Spec) trên `d950164^..10eb4ee`, sửa ở commit sau `10eb4ee`. Lỗi thật, mỗi lỗi có test đỏ trước khi sửa:
+  - `SIEM_KAFKA_BROKERS=a:9092,b:9092` thành một phần tử (koanf không tự tách); gói `config` chưa có test nào.
+  - Khoá `target` lặp hai lần trong mỗi dòng log của target.
+  - Mốc `stopped` ghi thời gian sống của tiến trình thay vì thời lượng tắt.
+  - `Close` của target không có hạn, chạy sau khi hạn tắt đã hết; nay `Close(ctx)` nằm trong hạn.
+  - Cổng quản trị chết thì tiến trình chạy tiếp mà không có `/readyz`; nay tắt với lỗi. Goroutine `Serve` có chủ chờ.
+  - `process.run` vừa log ERROR vừa trả lỗi (quy-tac-code mục 3).
+  - `kafkax.Poll` bỏ cả lô khi một partition lỗi, kể cả bản ghi tốt đã qua vị trí đọc (F-04). Chưa có test tự động: lab không tạo được lỗi fetch một partition theo ý muốn.
+- Điểm hỏng depguard sau khi tổng quát hoá: `internal/normalize` import `internal/sink` bị chặn (luật `normalize`); `internal/platform/...` import `internal/app` bị chặn (luật `platform`).
+- Để lại cho ticket sau: đọc theo từng partition (ticket 07), kiểu riêng cho `alert_id` (ticket 08), test trùng metric khi target thật đăng ký metric (ticket 04).

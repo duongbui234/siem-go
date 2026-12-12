@@ -76,6 +76,13 @@ func (b *logBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
+// lines trả các dòng log thô.
+func (b *logBuffer) lines() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Collect(strings.Lines(b.buf.String()))
+}
+
 // messages trả trường msg của từng dòng log theo thứ tự.
 func (b *logBuffer) messages() []string {
 	b.mu.Lock()
@@ -131,6 +138,7 @@ type fakeService struct {
 	ready   chan struct{} // đóng thì target báo sẵn sàng
 	release chan struct{} // đóng thì target làm xong việc dở và trả về
 	runErr  error         // lỗi Run trả về ngay sau khi sẵn sàng (nil: chạy tới khi bị huỷ)
+	hangs   bool          // Close chỉ trả về khi ctx của nó hết hạn
 	stopped atomic.Bool   // ctx của target đã bị huỷ
 	closed  atomic.Bool
 }
@@ -154,7 +162,14 @@ func (s *fakeService) Run(ctx context.Context, p *health.Probe) error {
 	return nil
 }
 
-func (s *fakeService) Close() error { s.closed.Store(true); return nil }
+func (s *fakeService) Close(ctx context.Context) error {
+	s.closed.Store(true)
+	if s.hangs {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
 
 func target(name string, s *fakeService, newCalled *atomic.Bool) app.Target {
 	return app.Target{Name: name, New: func(context.Context, app.Deps) (app.Service, error) {
@@ -167,9 +182,14 @@ func target(name string, s *fakeService, newCalled *atomic.Bool) app.Target {
 
 // run chạy app.Run trong goroutine riêng và trả kênh nhận lỗi của nó.
 func run(ctx context.Context, l *pipeListener, args, env []string, targets ...app.Target) <-chan error {
+	return runLogged(ctx, l, io.Discard, args, env, targets...)
+}
+
+// runLogged như run nhưng ghi log vào w.
+func runLogged(ctx context.Context, l *pipeListener, w io.Writer, args, env []string, targets ...app.Target) <-chan error {
 	done := make(chan error, 1)
 	go func() {
-		done <- app.Run(ctx, args, env, io.Discard,
+		done <- app.Run(ctx, args, env, w,
 			app.WithTargets(targets...),
 			app.WithListen(func(string) (net.Listener, error) { return l, nil }))
 	}()
@@ -320,11 +340,18 @@ func TestRun_TargetFailureStopsProcess(t *testing.T) {
 		close(bad.ready)
 		close(good.ready)
 		close(good.release)
-		done := run(t.Context(), newPipeListener(), []string{"-target=all"}, nil,
+		logs := &logBuffer{}
+		done := runLogged(t.Context(), newPipeListener(), logs, []string{"-target=all"}, nil,
 			target("normalizer", bad, nil), target("event-sink", good, nil))
 		err := <-done
 		if !errors.Is(err, boom) {
 			t.Errorf("Run = %v, muốn bọc lỗi của target", err)
+		}
+		// Lỗi đã trả về cho main in ra; log thêm ERROR là báo một lỗi hai lần (quy-tac-code mục 3).
+		for _, line := range logs.lines() {
+			if strings.Contains(line, `"level":"ERROR"`) {
+				t.Errorf("Run vừa trả lỗi vừa log ERROR: %s", line)
+			}
 		}
 		if !good.stopped.Load() || !good.closed.Load() {
 			t.Errorf("target còn lại chưa bị dừng (%v) và đóng (%v)", good.stopped.Load(), good.closed.Load())
@@ -382,4 +409,127 @@ func TestRun_ListTargets(t *testing.T) {
 	if diff := cmp.Diff(want, out.String()); diff != "" {
 		t.Errorf("Run(-list-targets) (-muốn +nhận):\n%s", diff)
 	}
+}
+
+// Close của target cũng nằm trong hạn tắt: target đóng treo thì Run vẫn trả về đúng hạn
+// (quy-tac-code mục 5, 6).
+func TestRun_CloseIsBoundedByShutdownTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		svc := newFakeService()
+		svc.hangs = true
+		close(svc.ready)
+		done := run(ctx, newPipeListener(), []string{"-target=event-sink"}, []string{"SIEM_SHUTDOWN_TIMEOUT=10s"},
+			target("event-sink", svc, nil))
+		synctest.Wait()
+
+		start := time.Now()
+		cancel()
+		time.Sleep(4 * time.Second) // target làm việc dở 4 s, Close còn 6 s
+		close(svc.release)
+		err := <-done
+		if elapsed := time.Since(start); elapsed != 10*time.Second {
+			t.Errorf("Run trả về sau %v, muốn đúng 10s (Close treo bị cắt ở hạn tắt)", elapsed)
+		}
+		if app.ExitCode(err) != 1 || !strings.Contains(err.Error(), "timed out") {
+			t.Errorf("Run = %v, muốn lỗi quá hạn tắt, mã 1", err)
+		}
+	})
+}
+
+// Mỗi dòng log có đúng một khoá target: dòng của tiến trình mang giá trị -target, dòng của
+// một target mang tên target đó (LLD 06-12 mục 4.2).
+func TestRun_LogsCarryOneTargetKey(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		logs := &logBuffer{}
+		chatty := app.Target{Name: "normalizer", New: func(ctx context.Context, d app.Deps) (app.Service, error) {
+			d.Logger.InfoContext(ctx, "created")
+			svc := newFakeService()
+			close(svc.ready)
+			close(svc.release)
+			return svc, nil
+		}}
+		done := runLogged(ctx, newPipeListener(), logs, []string{"-target=all"}, nil, chatty)
+		synctest.Wait()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run = %v", err)
+		}
+		var got []string
+		for _, line := range logs.lines() {
+			if n := strings.Count(line, `"target":`); n != 1 {
+				t.Errorf("dòng log có %d khoá target, muốn 1: %s", n, line)
+			}
+			var rec struct{ Msg, Target string }
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatalf("dòng log không phải JSON: %s", line)
+			}
+			got = append(got, rec.Msg+"="+rec.Target)
+		}
+		want := []string{"starting=all", "created=normalizer", "ready=all", "stopped=all"}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("msg=target của từng dòng (-muốn +nhận):\n%s", diff)
+		}
+	})
+}
+
+// Mốc "stopped" ghi thời lượng tắt (từ lúc nhận tín hiệu tới khi xong), không phải thời gian
+// sống của tiến trình (LLD 06-12 mục 6).
+func TestRun_StoppedLogsShutdownDuration(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		logs := &logBuffer{}
+		svc := newFakeService()
+		close(svc.ready)
+		done := runLogged(ctx, newPipeListener(), logs, []string{"-target=normalizer"}, nil, target("normalizer", svc, nil))
+		time.Sleep(time.Hour) // tiến trình chạy một giờ
+		cancel()
+		time.Sleep(7 * time.Second) // việc dở mất 7 s
+		close(svc.release)
+		if err := <-done; err != nil {
+			t.Fatalf("Run = %v", err)
+		}
+		lines := logs.lines()
+		var rec struct {
+			Msg      string
+			Duration time.Duration
+		}
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &rec); err != nil || rec.Msg != "stopped" {
+			t.Fatalf("dòng log cuối = %s, muốn mốc stopped", lines[len(lines)-1])
+		}
+		if rec.Duration != 7*time.Second {
+			t.Errorf("stopped duration = %v, muốn 7s", rec.Duration)
+		}
+	})
+}
+
+// Cổng quản trị chết giữa chừng thì tiến trình tắt với lỗi, không chạy tiếp mà thiếu /readyz
+// và /metrics (bộ điều phối không còn biết nó sống hay chết).
+func TestRun_AdminServerFailureStopsProcess(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := newPipeListener()
+		svc := newFakeService()
+		close(svc.ready)
+		close(svc.release)
+		done := run(t.Context(), l, []string{"-target=normalizer"}, nil, target("normalizer", svc, nil))
+		synctest.Wait()
+		_ = l.Close() // listener hỏng: Serve trả net.ErrClosed
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if app.ExitCode(err) != 1 || !strings.Contains(err.Error(), "admin") {
+				t.Errorf("Run = %v, muốn lỗi nêu cổng quản trị, mã 1", err)
+			}
+		default:
+			t.Fatalf("Run vẫn chạy sau khi cổng quản trị chết")
+		}
+		if !svc.stopped.Load() || !svc.closed.Load() {
+			t.Errorf("target chưa được dừng (%v) và đóng (%v)", svc.stopped.Load(), svc.closed.Load())
+		}
+	})
 }

@@ -28,11 +28,13 @@ const (
 
 const redacted = "[redacted]"
 
-// New tạo logger JSON ghi ra w, kèm sẵn target và instance_id ở mọi dòng.
-// Logger được truyền xuống qua Deps; mã trong internal/ không dùng logger toàn cục.
-func New(w io.Writer, level slog.Level, target, instanceID string) *slog.Logger {
+// New tạo logger JSON ghi ra w, kèm sẵn instance_id ở mọi dòng. Khoá target do app gắn
+// bằng With, một lần cho mỗi logger: slog không gộp khoá trùng, gắn hai lần thì dòng JSON
+// có hai khoá target. Logger được truyền xuống qua Deps; mã trong internal/ không dùng
+// logger toàn cục.
+func New(w io.Writer, level slog.Level, instanceID string) *slog.Logger {
 	h := slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})
-	return slog.New(h).With(KeyTarget, target, KeyInstanceID, instanceID)
+	return slog.New(h).With(KeyInstanceID, instanceID)
 }
 
 // RawLine là nội dung một bản ghi log của tenant, đúng như nguồn gửi.

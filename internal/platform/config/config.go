@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,18 +47,24 @@ type Admin struct {
 // Log cấu hình log.
 type Log struct {
 	// Level là debug, info, warn hoặc error (không phân biệt hoa thường); mặc định info.
+	// Giá trị khác thì tiến trình không khởi động (mã 2). debug có thể ghi nhiều, chỉ bật
+	// khi điều tra; không mức nào ghi nội dung log của tenant (T-17).
 	Level string `koanf:"level"`
 }
 
 // Kafka cấu hình client Kafka.
 type Kafka struct {
-	// Brokers là danh sách host:port, biến môi trường ngăn bởi dấu phẩy.
+	// Brokers là danh sách host:port; trong biến môi trường ngăn bởi dấu phẩy, khoảng trắng
+	// quanh mỗi phần tử bị bỏ. Không có mặc định. Phần tử rỗng là lỗi khởi động; trống cả
+	// danh sách thì target cần Kafka báo lỗi ở New; sai địa chỉ thì target không sẵn sàng.
 	Brokers []string `koanf:"brokers"`
 }
 
 // Postgres cấu hình kết nối PostgreSQL.
 type Postgres struct {
-	// DSN là chuỗi kết nối; kiểu Secret để tóm tắt cấu hình trong log không lộ mật khẩu.
+	// DSN là chuỗi kết nối dạng URL postgres://; kiểu Secret để tóm tắt cấu hình trong log
+	// không lộ mật khẩu. Không có mặc định. Trống thì target cần PostgreSQL báo lỗi ở New;
+	// sai thì pgdb.Open trả lỗi sau tối đa 5 s và target không khởi động.
 	DSN logging.Secret `koanf:"dsn"`
 }
 
@@ -92,8 +99,19 @@ func Load(env []string, path string) (Config, error) {
 	fromEnv := map[string]any{}
 	for _, kv := range env {
 		name, value, ok := strings.Cut(kv, "=")
-		if key, known := envKeys[name]; ok && known {
-			fromEnv[key] = value
+		key, known := envKeys[name]
+		if !ok || !known {
+			continue
+		}
+		fromEnv[key] = value
+		if key == "kafka.brokers" {
+			// koanf không tự tách chuỗi thành []string: không tách thì cả "a:9092,b:9092"
+			// thành một broker (code-review ticket 02 bắt được).
+			brokers := strings.Split(value, ",")
+			for i := range brokers {
+				brokers[i] = strings.TrimSpace(brokers[i])
+			}
+			fromEnv[key] = brokers
 		}
 	}
 	if err := k.Load(confmap.Provider(fromEnv, "."), nil); err != nil {
@@ -125,6 +143,9 @@ func (c Config) validate() error {
 	}
 	if _, _, err := net.SplitHostPort(c.Admin.Addr); err != nil {
 		errs = append(errs, fmt.Errorf("admin.addr %q: want host:port", c.Admin.Addr))
+	}
+	if slices.Contains(c.Kafka.Brokers, "") {
+		errs = append(errs, errors.New("kafka.brokers: empty entry"))
 	}
 	return errors.Join(errs...)
 }

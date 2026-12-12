@@ -1,0 +1,126 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/duongbui234/mini-siem/internal/platform/config"
+	"github.com/duongbui234/mini-siem/internal/platform/logging"
+)
+
+// Seam: config.Load (LLD 06-12 mục 4.1).
+
+func TestLoad(t *testing.T) {
+	t.Parallel()
+	defaults := config.Config{
+		Admin:           config.Admin{Addr: "127.0.0.1:9464"},
+		Log:             config.Log{Level: "info"},
+		ShutdownTimeout: 30 * time.Second,
+	}
+	tests := []struct {
+		name string
+		env  []string
+		yaml string
+		want func(c *config.Config)
+	}{
+		{name: "mặc định", want: func(*config.Config) {}},
+		{
+			name: "env tách danh sách broker theo dấu phẩy",
+			env:  []string{"SIEM_KAFKA_BROKERS=a:9092, b:9092,c:9092"},
+			want: func(c *config.Config) { c.Kafka.Brokers = []string{"a:9092", "b:9092", "c:9092"} },
+		},
+		{
+			name: "tệp YAML đọc danh sách broker",
+			yaml: "kafka:\n  brokers: [x:1, y:2]\n",
+			want: func(c *config.Config) { c.Kafka.Brokers = []string{"x:1", "y:2"} },
+		},
+		{
+			name: "env đè tệp",
+			yaml: "admin:\n  addr: 0.0.0.0:1\nshutdown_timeout: 5s\n",
+			env:  []string{"SIEM_ADMIN_ADDR=:9464", "SIEM_POSTGRES_DSN=postgres://u:p@h/db", "SIEM_LOG_LEVEL=DEBUG"},
+			want: func(c *config.Config) {
+				c.Admin.Addr = ":9464"
+				c.ShutdownTimeout = 5 * time.Second
+				c.Postgres.DSN = logging.Secret("postgres://u:p@h/db")
+				c.Log.Level = "DEBUG"
+			},
+		},
+		{
+			name: "biến lạ và biến không có dấu bằng bị bỏ qua",
+			env:  []string{"HOME=/root", "SIEM_UNKNOWN=1", "SIEM_ADMIN_ADDR"},
+			want: func(*config.Config) {},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := config.Load(tt.env, writeYAML(t, tt.yaml))
+			if err != nil {
+				t.Fatalf("Load() lỗi = %v, muốn nil", err)
+			}
+			want := defaults
+			tt.want(&want)
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("Load() (-muốn +nhận):\n%s", diff)
+			}
+		})
+	}
+}
+
+// Cấu hình sai: một lỗi nêu đủ mọi trường sai, để người vận hành sửa một lượt.
+func TestLoadRejectsInvalid(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		env      []string
+		wantKeys []string
+	}{
+		{name: "mức log lạ", env: []string{"SIEM_LOG_LEVEL=loud"}, wantKeys: []string{"log.level"}},
+		{name: "hạn tắt không dương", env: []string{"SIEM_SHUTDOWN_TIMEOUT=0s"}, wantKeys: []string{"shutdown_timeout"}},
+		{name: "địa chỉ quản trị thiếu cổng", env: []string{"SIEM_ADMIN_ADDR=localhost"}, wantKeys: []string{"admin.addr"}},
+		{name: "broker rỗng giữa danh sách", env: []string{"SIEM_KAFKA_BROKERS=a:1,,b:2"}, wantKeys: []string{"kafka.brokers"}},
+		{
+			name:     "nhiều trường sai cùng lúc",
+			env:      []string{"SIEM_LOG_LEVEL=loud", "SIEM_ADMIN_ADDR=x", "SIEM_SHUTDOWN_TIMEOUT=-1s"},
+			wantKeys: []string{"log.level", "admin.addr", "shutdown_timeout"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := config.Load(tt.env, "")
+			if err == nil {
+				t.Fatalf("Load(%q) = nil, muốn lỗi", tt.env)
+			}
+			for _, k := range tt.wantKeys {
+				if !strings.Contains(err.Error(), k) {
+					t.Errorf("Load(%q) = %q, muốn nêu %s", tt.env, err, k)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadMissingFile(t *testing.T) {
+	t.Parallel()
+	if _, err := config.Load(nil, filepath.Join(t.TempDir(), "absent.yaml")); err == nil {
+		t.Errorf("Load(tệp không tồn tại) = nil, muốn lỗi")
+	}
+}
+
+func writeYAML(t *testing.T, content string) string {
+	t.Helper()
+	if content == "" {
+		return ""
+	}
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}

@@ -128,7 +128,7 @@ Dashboard Grafana v0 cho thấy đường ống đang chạy. Tuần cuối là 
 
 **Khung và module**
 
-- Một binary `mini-siem`, registry target trong `internal/app` (ADR-0005). Target Phase 1: `ingest-gateway`, `normalizer`, `event-sink`, `detection-scheduler`, `alertcase`. Không có `cmd/` riêng cho từng dịch vụ (06-4, 06-5 đã sửa theo).
+- Một binary `mini-siem`, registry target trong `internal/app` (ADR-0005). Target Phase 1: `ingest-gateway`, `normalizer`, `event-sink`, `detection-scheduler`, `alert-case` (tên lấy theo thuộc tính `target` trong `workspace.dsl`; gói Go vẫn là `internal/alertcase`). Không có `cmd/` riêng cho từng dịch vụ (06-4, 06-5 đã sửa theo).
 - Khung chung (việc 1.2), mỗi phần một gói sâu, giao diện nhỏ:
   - `tenant`: kiểu `tenant.ID` và các hàm tạo từ danh tính.
   - `platform`: cấu hình koanf, slog với kiểu che, metric Prometheus, cổng quản trị, vòng đời và tắt êm.

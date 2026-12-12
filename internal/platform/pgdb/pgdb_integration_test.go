@@ -4,6 +4,7 @@ package pgdb_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -72,5 +73,12 @@ func TestOpenRejectsMalformedDSNWithoutLeaking_T17(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), pw) {
 		t.Errorf("lỗi lộ mật khẩu: %v", err)
+	}
+}
+
+func TestOpenWithoutDSN(t *testing.T) {
+	t.Parallel()
+	if _, err := pgdb.Open(t.Context(), ""); !errors.Is(err, pgdb.ErrNoDSN) {
+		t.Errorf("Open(\"\") = %v, muốn ErrNoDSN", err)
 	}
 }

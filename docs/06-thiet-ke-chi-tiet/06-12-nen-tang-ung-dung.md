@@ -4,6 +4,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 12/12/2026), gồm mục 7 và các seam ở mục 8.1.
 
+**Thay đổi 13/12/2026 (5):** sửa theo code-review ticket 02: `Service.Close(ctx)` và `Close` nằm trong hạn tắt; cổng quản trị có chủ, chết thì tiến trình tắt; mốc stopped ghi thời lượng tắt; không log ERROR khi đã trả lỗi; `logging.New` bỏ tham số target (khoá target từng bị gắn hai lần); `SIEM_KAFKA_BROKERS` tách theo dấu phẩy (trước đó thành một phần tử); `Poll` không bỏ bản ghi tốt khi một partition lỗi; `Consumer.Close(ctx)`; chính sách `AtStart`; luật depguard cho mọi gói container. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
+
 **Thay đổi 12/12/2026 (4):** commit thứ hai của ticket 02: `kafkax.Consumer.Close` gỡ chặn rebalance trước khi rời nhóm; `pgdb` bọc lỗi phân tích của pgx; golangci-lint chạy với build tag `integration`; job CI `integration` dựng lab trên runner; `make test-integration`. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
 
 **Thay đổi 12/12/2026 (3):** khớp mã commit đầu của ticket 02: tên hàm `NewSignalID`, `NewAlertID`, giá trị hex fixture `signal_id`; `MarshalJSON` che `RawLine`, `Secret` trong struct; `-list-targets`; `NewChecker(onReady)`. Sửa theo: 06-10 mục 2.4 (thêm cột hex); ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
@@ -97,11 +99,11 @@ sequenceDiagram
 
 | # | Bước |
 |---|---|
-| 1 | Nhận SIGTERM (hoặc một target trả lỗi): `/readyz` trả 503 ngay |
+| 1 | Nhận SIGTERM (hoặc một target trả về, hoặc cổng quản trị chết): `/readyz` trả 503 ngay; hạn `shutdown_timeout` bắt đầu tính |
 | 2 | Huỷ `ctx` của các target: target ngừng nhận việc mới |
 | 3 | Target làm xong việc dở theo đúng ngữ nghĩa Ack và commit, với `context.WithoutCancel` và hạn riêng, rồi `Run` trả về |
-| 4 | Đóng phụ thuộc (`Close` của Service), đóng cổng quản trị |
-| 5 | Quá `shutdown_timeout` (mặc định 30 s) mà còn target chưa trả về: log ERROR tên target, mã thoát 1. Không commit thêm gì sau mốc này |
+| 4 | Đóng phụ thuộc (`Close(ctx)` của Service, `ctx` mang phần hạn còn lại), rồi đóng cổng quản trị và chờ goroutine phục vụ thoát |
+| 5 | Quá `shutdown_timeout` (mặc định 30 s, tính cả bước 3 và 4) mà còn target chưa trả về hoặc chưa đóng xong: `Run` trả lỗi nêu tên target, `main` in ra stderr, mã thoát 1. Không commit thêm gì sau mốc này |
 
 ### 2.3 Tenant
 
@@ -131,8 +133,8 @@ type Service interface {
     // Run chạy tới khi ctx bị huỷ, làm xong việc dở rồi trả về.
     // Gọi p.SetReady(true) khi sẵn sàng nhận việc; được hạ lại khi phụ thuộc chết.
     Run(ctx context.Context, p *health.Probe) error
-    // Close đóng kết nối của target, gọi sau khi Run đã trả về.
-    Close() error
+    // Close đóng kết nối của target, gọi sau khi Run đã trả về; trả về khi ctx hết hạn.
+    Close(ctx context.Context) error
 }
 
 // Target là một dòng trong bảng target.
@@ -150,11 +152,12 @@ type Deps struct {
 ```
 
 - `kafkax.NewProducer(cfg)`: `acks=all`, producer idempotent; `ProduceSync(ctx, recs...)` trả lỗi đầu tiên và chỉ trả `nil` khi mọi bản ghi đã được xác nhận.
-- `kafkax.NewConsumer(cfg, group, topics)`: không tự commit; `Poll` chặn rebalance tới khi người gọi `Commit` hoặc `AllowRebalance`, để rebalance không cắt giữa một lô đang xử lý. `Close` gỡ chặn trước khi rời nhóm: rời nhóm cũng là rebalance, nên `Close` sau một `Poll` chưa commit treo mãi (test integration bắt được, 12/12/2026).
-- `pgdb.Open(ctx, dsn logging.Secret)`: pool `pgxpool`, ping với timeout khi mở. Lỗi phân tích DSN của pgx đã thay mật khẩu bằng `xxxxx` nên được bọc nguyên; test T-17 đỏ nếu bản pgx sau thôi che.
+- `kafkax.NewConsumer(cfg, group, topics)`: không tự commit; nhóm chưa có offset đọc từ đầu topic (`AtStart`), vì bỏ qua bản ghi cũ là mất sự kiện; `Poll` chặn rebalance tới khi người gọi `Commit` hoặc `AllowRebalance`, để rebalance không cắt giữa một lô đang xử lý. `Poll` trả cả bản ghi đọc được lẫn lỗi fetch của partition hỏng: bỏ bản ghi là mất dữ liệu, vì client đã đẩy vị trí đọc qua chúng. `Close(ctx)` gỡ chặn rồi rời nhóm trong hạn của `ctx`: rời nhóm cũng là rebalance, nên `Close` sau một `Poll` chưa commit treo mãi nếu không gỡ (test integration bắt được, 12/12/2026). Không có broker thì `NewProducer`, `NewConsumer` trả `ErrNoBrokers`.
+- `pgdb.Open(ctx, dsn logging.Secret)`: pool `pgxpool`, ping với timeout khi mở. Lỗi phân tích DSN của pgx đã thay mật khẩu bằng `xxxxx` nên được bọc nguyên; test T-17 đỏ nếu bản pgx sau thôi che. DSN trống thì trả `ErrNoDSN`.
 - `mini-siem -list-targets` in tên target đã đăng ký, mỗi dòng một tên, không cần cấu hình; `scripts/c4-check.sh` dùng nó cho F-10.
 - `health.NewChecker(onReady)`: `onReady` chạy đúng một lần khi mọi target đã sẵn sàng, để log mốc "ready"; mọi probe đăng ký trước khi target nào chạy, nếu không `/readyz` bật sớm.
-- Biên gói (depguard, F-01): `internal/app` là gói duy nhất import `internal/<container>`; `tenanttest` và `testkit` chỉ được import từ tệp `_test.go`; `internal/platform/...` không import gói nghiệp vụ.
+- Biên gói (depguard, F-01): mỗi gói container trong cây quy-trinh-ky-thuat mục 3.1 có một luật chỉ cho import chính nó, `tenant`, `ids`, `contract`, `platform`, `gen` (và `storage/chquery` với container đọc ghi ClickHouse), nên chỉ `internal/app` ghép được các container; `tenanttest` và `testkit` chỉ được import từ tệp `_test.go`; `platform`, `tenant`, `ids` chỉ import lẫn nhau.
+- `logging.New(w, level, instanceID)` chỉ gắn `instance_id`; `app` gắn `target` bằng `With` đúng một lần cho mỗi logger (dòng của tiến trình mang giá trị `-target`, dòng của target mang tên target), vì slog không gộp khoá trùng.
 
 ## 4. Dữ liệu
 
@@ -191,17 +194,19 @@ Theo quy-tac-code mục 4: handler JSON ra stdout; `RawLine`, `Secret` che cả 
 | Tình huống | Hành vi | Phát hiện bằng |
 |---|---|---|
 | Cấu hình sai | Dừng trước khi mở cổng, liệt kê mọi trường sai, mã 2 | Test `app.Run` |
+| `SIEM_KAFKA_BROKERS` có phần tử rỗng (`a:1,,b:2`) | Lỗi cấu hình, mã 2 | Test `config.Load` |
 | Kafka không tới được khi `New` | Producer, consumer của franz-go tạo được mà chưa kết nối; target báo chưa sẵn sàng tới khi produce hoặc poll đầu tiên thành công | `/readyz` 503, log WARN |
 | Kafka mất khi đang chạy | `ProduceSync` trả lỗi có thể thử lại; target quyết định (ticket của nó) | Lỗi trả về, metric của target |
 | PostgreSQL không tới được khi `Open` | `Open` trả lỗi sau timeout (mặc định 5 s); target trả lỗi ở `New`, tiến trình thoát mã 1 để nền tảng chạy khởi động lại | Log ERROR, mã thoát |
-| Target treo khi tắt | Quá `shutdown_timeout` thì thoát mã 1, ghi tên target | Log ERROR |
+| Target treo khi tắt, hoặc `Close` treo | Quá `shutdown_timeout` thì `Run` trả lỗi nêu tên target, mã 1 | stderr, mã thoát |
+| Cổng quản trị chết khi đang chạy | Tắt như khi một target hỏng: không chạy tiếp khi bộ điều phối không còn thấy `/readyz` | stderr, mã thoát 1 |
 | Hai target đăng ký trùng tên metric | Panic của client_golang ở `New` khi chạy `-target=all` | Test khởi động `-target=all` |
 
 ## 6. Vận hành
 
 - Metric của nền tảng: `siem_build_info{version, target}`, collector Go và tiến trình của client_golang.
 - `/healthz` trả 200 khi tiến trình còn chạy vòng chính; `/readyz` theo mục 2.1 bước 8 và mục 2.2 bước 1.
-- Log INFO đúng ba mốc vòng đời: khởi động (kèm tóm tắt cấu hình đã che), sẵn sàng, đã tắt (kèm thời lượng tắt).
+- Log INFO đúng ba mốc vòng đời: khởi động (kèm tóm tắt cấu hình đã che), sẵn sàng, đã tắt (kèm thời lượng tắt, tính từ lúc bắt đầu tắt). Lỗi làm tiến trình dừng không log thêm ở mức ERROR: `Run` trả lỗi, `main` in ra stderr (quy-tac-code mục 3).
 
 ## 7. Sẵn sàng vận hành
 

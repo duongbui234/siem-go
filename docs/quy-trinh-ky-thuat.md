@@ -4,6 +4,8 @@
 
 **Thay đổi 12/12/2026:** bản đầu, rút từ báo cáo [quy trình kỹ thuật và ràng buộc](nghien-cuu/2026-12-11-quy-trinh-ky-thuat-va-rang-buoc.md) (NC-4) phần "Đề xuất" A, C, D, E, F. `docs/plan.md` mục 3 và 5 sửa cùng ngày. Chưa sửa theo: `CLAUDE.md` mục "Thiết kế trước mã" (trỏ tới mục 2 ở đây).
 
+**Thay đổi 13/12/2026 (8):** mục 3.1 thêm `internal/ids` (giữ tiền tố định danh, trước ghi ở `contract`). Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md` (code-review).
+
 **Thay đổi 12/12/2026 (7):** mục 3.1, 4: `testkit` dùng lab Compose thay testcontainers (ddevtk chốt seam Phase 1); gói PostgreSQL tên `pgdb` vì `pgx` trùng thư viện. Sửa theo: LLD [06-12](06-thiet-ke-chi-tiet/06-12-nen-tang-ung-dung.md), ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
 
 **Thay đổi 12/12/2026 (6):** việc mở 6 dời hạn sang tuần đầu Phase 1. Sửa theo: ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
@@ -157,8 +159,9 @@ mini-siem/
 │   ├── archive/                    # Archiver
 │   ├── monitor/                    # Platform Monitor: đối soát, canary
 │   ├── fleet/                      # Fleet Manager (Phase 9)
-│   ├── tenant/                     # kiểu TenantID; lấy từ danh tính kết nối, mang qua context
-│   ├── contract/                   # hằng số hợp đồng viết tay: tên topic, phiên bản envelope, mã lỗi, tiền tố định danh
+│   ├── tenant/                     # kiểu tenant.ID; lấy từ danh tính kết nối, mang qua context
+│   ├── ids/                        # event_id, signal_id, alert_id tất định, giữ tiền tố định danh (06-1 mục 3)
+│   ├── contract/                   # hằng số hợp đồng viết tay: tên topic, phiên bản envelope, mã lỗi
 │   ├── storage/chquery/            # client ClickHouse duy nhất, bắt buộc tenant (F-01, F-02)
 │   └── platform/                   # dùng chung, không chứa nghiệp vụ
 │       ├── config/  logging/  metrics/  tracing/  health/

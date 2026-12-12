@@ -85,14 +85,20 @@ linters:
           files: ["**/internal/platform/**", "**/internal/tenant/**", "**/internal/ids/**"]
           list-mode: lax
           deny:
-            - pkg: github.com/duongbui234/mini-siem/internal/app
-              desc: "nền tảng dùng chung không phụ thuộc vòng đời hay target (F-01)"
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "nền tảng dùng chung không phụ thuộc vòng đời, target hay nghiệp vụ (F-01, LLD 06-12 mục 3)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
         clickhouse:
           files: ["$all", "!**/internal/storage/chquery/**"]
           list-mode: lax
           deny:
             - pkg: github.com/ClickHouse/clickhouse-go
               desc: "mọi truy vấn ClickHouse qua internal/storage/chquery để bắt buộc tenant (F-02)"
+        # Mỗi container chỉ import gói của chính nó và phần dùng chung; chỉ internal/app ghép
+        # các container lại (F-01, ADR-0005). Thêm container mới thì thêm một luật cùng dạng.
         ingest:
           files: ["**/internal/ingest/**"]
           list-mode: lax
@@ -102,6 +108,168 @@ linters:
           allow:
             - github.com/duongbui234/mini-siem/internal/ingest
             - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/gen
+        normalize:
+          files: ["**/internal/normalize/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Normalizer không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/normalize
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/gen
+        sink:
+          files: ["**/internal/sink/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Event Sink không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/sink
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/internal/storage/chquery
+            - github.com/duongbui234/mini-siem/gen
+        detect:
+          files: ["**/internal/detect/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Detection không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/detect
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/internal/storage/chquery
+            - github.com/duongbui234/mini-siem/gen
+        alertcase:
+          files: ["**/internal/alertcase/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Alert & Case không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/alertcase
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/gen
+        search:
+          files: ["**/internal/search/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Event Search không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/search
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/internal/storage/chquery
+            - github.com/duongbui234/mini-siem/gen
+        registry:
+          files: ["**/internal/registry/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Registry không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/registry
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/gen
+        content:
+          files: ["**/internal/content/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Content Service không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/content
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/gen
+        iam:
+          files: ["**/internal/iam/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Identity & Access không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/iam
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/gen
+        integration:
+          files: ["**/internal/integration/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Integration không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/integration
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/gen
+        archive:
+          files: ["**/internal/archive/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Archiver không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/archive
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/internal/storage/chquery
+            - github.com/duongbui234/mini-siem/gen
+        monitor:
+          files: ["**/internal/monitor/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Platform Monitor không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/monitor
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/internal/storage/chquery
+            - github.com/duongbui234/mini-siem/gen
+        fleet:
+          files: ["**/internal/fleet/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Fleet Manager không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/fleet
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/ids
             - github.com/duongbui234/mini-siem/internal/contract
             - github.com/duongbui234/mini-siem/internal/platform
             - github.com/duongbui234/mini-siem/gen

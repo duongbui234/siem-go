@@ -13,11 +13,12 @@ import (
 // Checker gom trạng thái sẵn sàng của mọi target trong tiến trình.
 // Tiến trình sẵn sàng khi mọi target đã báo sẵn sàng và chưa bắt đầu tắt.
 type Checker struct {
-	mu           sync.Mutex
-	probes       []*Probe
+	onReady      func()    // chỉ đọc sau NewChecker
+	readyOnce    sync.Once // onReady chạy đúng một lần
 	shuttingDown atomic.Bool
-	onReady      func()
-	readyOnce    sync.Once
+
+	mu     sync.Mutex // mu bảo vệ probes; trạng thái từng Probe là atomic riêng của nó
+	probes []*Probe
 }
 
 // NewChecker tạo Checker chưa có target nào. onReady (có thể nil) được gọi đúng một lần,
