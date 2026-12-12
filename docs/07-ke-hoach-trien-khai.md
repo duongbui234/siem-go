@@ -339,7 +339,7 @@ Mỗi case có từ phase ghi ở cột Từ và chạy lại ở mọi phase sa
 | F-07 | Chất lượng phát hiện | 1 (một luật), 5 (đầy đủ) |
 | F-08 | Hợp đồng không vỡ (`buf breaking`, `oasdiff`, fixture) | 1 (protobuf), 4 (REST), 6 (ext_edr) |
 | F-09 | `govulncheck`, Trivy | 0 |
-| F-10 | `structurizr validate`, container trong DSL khớp danh sách target đăng ký trong `internal/app` (ADR-0005) | 0 |
+| F-10 | `structurizr validate` và tên container trong DSL khớp HLD bảng 7.1 (`scripts/c4-check.sh`, bật từ 0); container trong DSL khớp danh sách target đăng ký trong `internal/app` (ADR-0005, thêm ở 1) | 0 |
 | F-11 | Không lộ nội dung log của tenant ra log, metric, trace (T-17, KT-15) | 1 |
 | F-12 | Đối soát đầu-cuối `missing = 0` sau ân hạn (HLD mục 8.13) | 2 |
 

@@ -14,6 +14,7 @@ GITLEAKS_IMAGE     ?= ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cb
 ZIZMOR_IMAGE       ?= ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
 MARKDOWNLINT_IMAGE ?= davidanson/markdownlint-cli2:v0.24.2@sha256:c768e94d8bb161c449bde28f60656929ca1f02c3010a405f65c9cac71563a889
 MERMAID_IMAGE      ?= minlag/mermaid-cli:12.0.0@sha256:18938e53497376d524e04b1fc0bf7b6d61a491ce9ff7032bb2855d57155acb10
+STRUCTURIZR_IMAGE  ?= structurizr/structurizr:2026.10.26@sha256:8aebde645a7cc8d3b9e1e774cd6d75a84ce45d74ae70eb783876182fe7db31a2
 
 .PHONY: help
 help: ## Liệt kê các lệnh
@@ -74,8 +75,9 @@ secrets: ## gitleaks: cây làm việc và toàn bộ lịch sử git (T-11)
 	docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) git /repo --config /repo/.gitleaks.toml --redact --no-banner
 
 .PHONY: docs-check
-docs-check: ## Mọi sơ đồ Mermaid trong tài liệu dựng được
+docs-check: ## Mọi sơ đồ Mermaid dựng được; C4 dạng mã hợp lệ và khớp HLD (F-10)
 	scripts/mermaid-check.sh $(MERMAID_IMAGE)
+	scripts/c4-check.sh $(STRUCTURIZR_IMAGE)
 
 .PHONY: toolchain-check
 toolchain-check: ## Phiên bản Go đi cùng nhau và còn được hỗ trợ

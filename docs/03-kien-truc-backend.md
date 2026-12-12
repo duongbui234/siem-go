@@ -17,6 +17,8 @@
 (8) Đối soát đếm đầu-cuối, canary và Platform Monitor. Sửa theo: mục 7, 8.13, 9, 14.
 (9) Go 1.27; ràng buộc tuân thủ CMP-xx; hai lớp cách ly ClickHouse cụ thể hoá. Sửa theo: mục 3, 5, 12, 16. Chưa sửa theo: `go.mod` (việc 0.11 trong 07).
 
+**Thay đổi 12/12/2026 (7):** mục 7: thêm Kafka Bridge vào bảng 7.1 (đã có trên sơ đồ, sau 1.0); nhãn sơ đồ dùng đúng tên container "Identity & Access", "Alert & Case Service"; C4 chính thức ở `docs/kien-truc/workspace.dsl`, `make docs-check` so tên container (F-10). Sửa theo: ticket `.scratch/phase-0/issues/03-c4-va-cong-kiem.md`.
+
 **Thay đổi 12/12/2026 (6):** mục 16 bỏ bảng T-01..T-20, trỏ về D5; D5 thêm T-21..T-24. Sửa theo: ticket `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
 
 **Thay đổi 12/12/2026 (5):** mục 2 bỏ bảng NFR, trỏ về D2 ([02-yeu-cau-phi-chuc-nang.md](02-yeu-cau-phi-chuc-nang.md)); giới hạn công bố giữ ở đây. Sửa theo: ticket `.scratch/phase-0/issues/02-prd-va-nfr.md`.
@@ -201,11 +203,11 @@ flowchart TB
     subgraph ctl["Điều khiển"]
         reg["Tenant, Source và Asset Registry"]
         cnt["Content Service"]
-        iam["Identity và Access"]
+        iam["Identity & Access"]
         fleet["Fleet Manager<br/>sau 1.0"]
     end
     subgraph svc["Nghiệp vụ"]
-        ac["Alert và Case Service"]
+        ac["Alert & Case Service"]
         es["Event Search"]
         integ["Integration Service"]
         arch["Archiver"]
@@ -272,6 +274,7 @@ flowchart TB
 | Event Sink (K5) | `event-sink` | Gom lô, chọn shard, INSERT bảng local với quorum, commit offset sau khi ghi; ghi cả `signals`; công bố watermark; đếm đã ghi | Không | `events.norm`, `signals` | ClickHouse `events_local`, `signals_local`; `*.dlq`, `sink.watermark`, `audit.counts` | Theo partition | 1 |
 | Detection Scheduler (K6) | `detection-scheduler` | Lập lịch luật theo lịch, luật correlation và luật rủi ro; nén, giới hạn và suppression; đối chiếu lùi IoC; vòng đời luật; API luật | PostgreSQL (`detection`) | ClickHouse, PostgreSQL, `sink.watermark`, Content Service | `signals`, `alert`, PostgreSQL | Nhiều bản, chia việc bằng thuê có hạn | 1 (một luật), 5 (đầy đủ) |
 | Detection Matcher (K6) | `detection-matcher` | Khớp luật một sự kiện trên `events.norm` ngay khi đọc, cùng nén và giới hạn như Scheduler | Không (tập luật biên dịch trong RAM; nén ở PostgreSQL `detection`) | `events.norm`, Content Service | `signals`, `alert` | Theo partition | 5 |
+| Kafka Bridge (K2) | `kafka-bridge` | Đọc topic Kafka có sẵn của khách, gán tenant theo cấu hình kết nối (không theo nội dung), ghi `ingest.raw` | Offset của nhóm consumer bên khách | Kafka của khách | `ingest.raw` | Theo partition | sau 1.0 |
 | Correlation Engine (K6) | `correlation` | Tương quan luồng có trạng thái theo thực thể | State store (ĐH#10) | `events.norm` | `alert` | Theo partition | sau 1.0 |
 | Alert & Case Service (K7) | `alert-case` | Bỏ trùng cảnh báo, gộp vào vụ việc, phân công, SLA, ghi chú, bằng chứng; nhận yêu cầu suppression từ hàng đợi và chuyển cho Detection | PostgreSQL (`alertcase`) | `alert` | PostgreSQL, outbox | Consumer group + bản sao REST | 1 (tối thiểu), 6 |
 | Event Search (K8) | `event-search` | Dịch truy vấn sang SQL an toàn, giới hạn tài nguyên, việc chạy nền, trang thực thể, kiểm toán | PostgreSQL (`search`) cho việc nền | ClickHouse | PostgreSQL | Nhiều bản | 4 |
