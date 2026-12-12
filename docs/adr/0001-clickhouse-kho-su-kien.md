@@ -4,6 +4,8 @@
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
 
+**Thay đổi 12/12/2026 (2):** ghim bản tối thiểu là ClickHouse 26.8 LTS. Sửa theo: grill Phase 0 vòng 2 (12/12/2026) Q3 và câu trả lời của ddevtk cùng ngày (chọn 26.8 thay 26.3 vì cả hai là LTS và 26.8 được hỗ trợ lâu hơn).
+
 ## Bối cảnh và vấn đề
 
 mini-siem lưu sự kiện của hàng trăm tenant, mục tiêu 50k EPS liên tục, đỉnh 100k EPS, giữ tra cứu được ít nhất 12 tháng (CMP-02, NFR-15). Kho phải chạy luật ngưỡng và tương quan bằng truy vấn, tra cứu 24 giờ p95 dưới 3 giây, và cài được tại chỗ ở khách Việt Nam với đội vận hành nhỏ. Bản định hướng ban đầu cân nhắc Elasticsearch; câu hỏi là chọn một kho hay hai kho (một cho tìm kiếm văn bản, một cho phân tích).
@@ -26,7 +28,7 @@ mini-siem lưu sự kiện của hàng trăm tenant, mục tiêu 50k EPS liên t
 
 ## Quyết định
 
-Chọn **ClickHouse làm kho sự kiện duy nhất**, bản 26.x có text index (GA từ 26.2).
+Chọn **ClickHouse làm kho sự kiện duy nhất**, bản tối thiểu **26.8 LTS** (text index GA từ 26.2; 26.8 là bản LTS mới nhất lúc chốt). Chỉ chạy bản LTS; nâng giữa hai bản LTS là một commit riêng, chạy lại bộ đo của VM-1. VM-1 không còn chọn phiên bản, chỉ đo hiệu năng.
 
 ### Hệ quả
 
@@ -41,6 +43,7 @@ Chọn **ClickHouse làm kho sự kiện duy nhất**, bản 26.x có text index
 - F-02: chỉ `internal/storage/chquery` được import `github.com/ClickHouse/clickhouse-go` (`depguard`).
 - `depguard` cấm `github.com/elastic/go-elasticsearch` và `github.com/opensearch-project/opensearch-go` trong toàn repo, thông điệp trỏ ADR này.
 - F-06 đo thông lượng ghi và tra cứu ở 50k EPS có text index; số đo ghi vào VM-11.
+- Compose lab ghim `clickhouse/clickhouse-server:26.8.x` theo digest; `scripts/lab-check.sh` đỏ khi phiên bản đang chạy khác tag đã ghim. DDL của 06-1, 06-10 và RFC-0001 phải chạy được trên bản tối thiểu (RFC-0001 đã chạy trên 26.8.62.8 ngày 12/12/2026).
 
 ## Ưu nhược của từng phương án
 

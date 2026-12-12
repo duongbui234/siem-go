@@ -71,7 +71,7 @@ Vì đường đã `SKIP` không còn trong `event`, hợp đồng đọc (06-1 
 
 ## Hợp đồng
 
-DDL dưới đây đã chạy trên ClickHouse 26.3.77.6 (container tạm, một node, 12/12/2026). Chỉ gồm 13 cột trích để minh hoạ; bản thật sinh từ `promoted.yaml`. TTL, `storage_policy` và row policy giữ như 06-1 mục 6.2 và 6.4, lược ở đây.
+DDL dưới đây đã chạy trên ClickHouse 26.3.77.6 (container tạm) và chạy lại trên 26.8.62.8, bản tối thiểu theo ADR-0001 (ClickHouse của lab), cùng kết quả, một node, 12/12/2026. Chỉ gồm 13 cột trích để minh hoạ; bản thật sinh từ `promoted.yaml`. TTL, `storage_policy` và row policy giữ như 06-1 mục 6.2 và 6.4, lược ở đây.
 
 ```sql
 CREATE DATABASE IF NOT EXISTS siem;
@@ -255,4 +255,4 @@ Quyết định trước Phase 3, khi bảng `events` chưa có dữ liệu khá
 | 2 | `max_dynamic_paths` của `event` và `unmapped` bao nhiêu? | Từ spike câu 1 |
 | 3 | Đường dẫn nào vào danh sách `SKIP` ban đầu (không đổi được về sau)? | Từ bộ truy vấn VM-1 và trường của mọi luật trong `vendor-core`, chốt khi chấp nhận RFC |
 | 4 | Text index `splitByNonAlpha` có thay được `tokenbf_v1` cho ĐH#12? | Đo cùng spike (VM-11) |
-| 5 | Phiên bản ClickHouse tối thiểu | 26.3 chạy được DDL; ghi vào HLD bảng phiên bản khi chấp nhận |
+| 5 | ~~Phiên bản ClickHouse tối thiểu~~ | Đã chốt ở ADR-0001: 26.8 LTS, DDL chạy được; ghi vào HLD bảng phiên bản khi chấp nhận |

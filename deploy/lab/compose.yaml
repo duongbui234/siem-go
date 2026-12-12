@@ -80,8 +80,8 @@ services:
     volumes: ["kafka-3:/var/lib/kafka/data"]
 
   clickhouse:
-    # 26.3 LTS là bản tối thiểu (ADR-0001).
-    image: clickhouse/clickhouse-server:26.3.77.6-alpine@sha256:b2bb44184efbe5ccdbbf829df6d10d0a1c2a82b437da1ead8d54a94faa751c06
+    # 26.8 LTS là bản tối thiểu (ADR-0001).
+    image: clickhouse/clickhouse-server:26.8.62.8-alpine@sha256:ac676ad1e567aa1a925850ded53ee614052560cbcde772229b36439d98b1da81
     restart: unless-stopped
     ports: ["127.0.0.1:8124:8123", "127.0.0.1:19001:9000"]
     environment:

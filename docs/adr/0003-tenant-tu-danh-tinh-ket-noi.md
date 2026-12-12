@@ -4,6 +4,8 @@
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
 
+**Thay đổi 12/12/2026 (3):** dải IP đã đăng ký là danh tính yếu, chỉ dùng khi listener syslog UDP/TCP ở mạng riêng; 06-4 sửa theo. Sửa theo: grill Phase 0 vòng 2 (12/12/2026) Q2, gỡ mâu thuẫn với 06-4 mục 2.
+
 **Thay đổi 12/12/2026 (2):** mở rộng phạm vi: danh tính kết nối quyết định cả **nguồn và tập parser được phép**, không chỉ tenant; trường hệ thống không đặt được qua nội dung hay parser (T-19); tenant của kết quả luật lấy từ việc phát hiện (T-20). ADR còn ở trạng thái Đề xuất nên sửa thẳng. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) mục 3 và 4.6 (nano đi tới cùng nguyên tắc ở cấp nguồn sau lỗi thật: loại nguồn người gửi tự khai từng chọn được parser và giả được bản ghi kiểm toán).
 
 ## Bối cảnh và vấn đề
@@ -30,14 +32,15 @@ Chọn **tenant từ danh tính kết nối**. Tenant và nguồn xác định t
 - Trường hệ thống (`tenant_id`, `source_id`, khoá `siem.*`, `metadata.tenant_uid`…) chỉ do Normalizer ghi từ envelope; parser và nội dung không đặt được (T-19, 06-5 mục 2.3).
 - Tenant của tín hiệu và cảnh báo lấy từ việc phát hiện, không từ dòng kết quả của truy vấn luật (T-20, 06-6 mục 3.5).
 
- Giá trị tenant trong nội dung (nếu có) bị bỏ qua khi chọn tenant; lệch với danh tính thì đếm `siem_ingest_tenant_mismatch_total`. Nguồn chỉ gửi được syslog UDP không xác thực đi qua collector hoặc relay ở mạng khách (06-11), không nhận thẳng.
+ Giá trị tenant trong nội dung (nếu có) bị bỏ qua khi chọn tenant; lệch với danh tính thì đếm `siem_ingest_tenant_mismatch_total`. **Dải IP đã đăng ký là danh tính yếu**: chỉ được dùng khi listener syslog UDP/TCP nằm ở **mạng riêng** (bản tại chỗ, hoặc VPN site-to-site của tenant), nơi kẻ ngoài Internet không giả được IP nguồn. Listener nghe trên Internet chỉ nhận syslog TLS, RELP-TLS và HTTPS có mTLS hoặc token; thiết bị chỉ gửi được UDP từ xa phải đi qua collector hoặc relay ở mạng khách (06-11). Listener UDP/TCP chỉ bật được khi cấu hình đánh dấu `private_network: true`, và gateway từ chối khởi động nếu địa chỉ nghe của listener đó là IP công cộng (06-4 mục 2).
 
 ### Hệ quả
 
 - Tốt: một nguồn bị chiếm chỉ ghi được vào đúng tenant của nó; thu hồi một chứng chỉ hay token cắt đúng một nguồn.
 - Tốt: mọi lớp sau nhận tenant từ khoá Kafka do hệ thống ghi, không đọc lại từ nội dung.
 - Xấu: mỗi nguồn cần chứng chỉ hoặc token; cần quy trình cấp, xoay, thu hồi (Registry, HLD mục 8.8).
-- Xấu: thiết bị chỉ gửi được UDP phải đi qua collector, thêm một thành phần ở mạng khách.
+- Xấu: thiết bị chỉ gửi được UDP qua Internet phải đi qua collector, thêm một thành phần ở mạng khách.
+- Xấu: trên mạng riêng, ai chiếm được một máy trong dải IP của nguồn là gửi được log thay nguồn đó; chấp nhận vì phạm vi chỉ là một nguồn của một tenant, và đó là lý do dải IP bị gọi là danh tính yếu.
 - Xấu: `loggen` hiện gắn tenant trong STRUCTURED-DATA (TD-02); phải đổi trước test cách ly tenant.
 
 ### Xác nhận
@@ -46,6 +49,7 @@ Chọn **tenant từ danh tính kết nối**. Tenant và nguồn xác định t
 - Test T-01: bản ghi mang trường tenant khác danh tính vẫn vào tenant của danh tính, và `siem_ingest_tenant_mismatch_total` tăng.
 - Analyzer `tenantconv`: cấm chuyển kiểu `tenant.ID(s)` ngoài `internal/tenant` (quy-tac-code.md mục 8).
 - Test T-19: nguồn chỉ cho `nginx` gửi dòng APP-NAME `sshd` không sinh sự kiện lớp 3002; fuzz bản ghi chứa `siem.*` và `metadata.tenant_uid` không làm đổi trường hệ thống.
+- Test cấu hình: listener UDP hoặc TCP không có `private_network: true`, hoặc có cờ mà địa chỉ nghe là IP công cộng, làm gateway từ chối khởi động.
 - Test T-20: luật có alias `tenant_id` bị trình biên dịch từ chối; dòng kết quả lệch tenant bị bỏ.
 
 ## Ưu nhược của từng phương án

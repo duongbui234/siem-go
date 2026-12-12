@@ -4,6 +4,8 @@
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
 
+**Thay đổi 12/12/2026 (2):** khách tại chỗ chỉ có một máy chạy profile Lab và không được cam kết NFR-05; không thêm profile thứ ba. Sửa theo: grill Phase 0 vòng 2 (12/12/2026) Q5.
+
 ## Bối cảnh và vấn đề
 
 Ingest Gateway chỉ Ack cho nguồn sau khi bản ghi đã nằm bền ở một chỗ (NT-02, F-04). Chỗ đó phải chịu 100k EPS ở đỉnh, giữ dữ liệu vài ngày để Normalizer, Event Sink, Matcher đọc lại sau sự cố, và cho nhiều nhóm tiêu thụ độc lập. Ngoài dữ liệu sự kiện, hệ thống có trạng thái điều khiển (tenant, nguồn, luật, checkpoint, cảnh báo, vụ việc) cần giao dịch và ràng buộc.
@@ -38,6 +40,7 @@ Cấu hình bắt buộc, đặt tường minh để cấu hình xung đột là
 - Topic RF 3, `min.insync.replicas=2` (mặc định của Kafka là 1), `unclean.leader.election.enable=false`.
 - Producer `acks=all`, `enable.idempotence=true`.
 - Ba broker ở ba miền lỗi (`broker.rack`), vì Kafka không fsync mỗi lần ghi: độ bền dựa vào bản sao ở nhiều miền lỗi.
+- Khách tại chỗ chỉ có **một máy** thì chạy profile **Lab** (kể cả khi chạy ba broker trên máy đó) và **không được cam kết NFR-05**: mất máy là mất dữ liệu chưa sao lưu. Không có profile thứ ba "nhỏ", để NFR-05 chỉ có một nghĩa. Ghi trong giới hạn công bố của HLD mục 2.
 
 ### Hệ quả
 

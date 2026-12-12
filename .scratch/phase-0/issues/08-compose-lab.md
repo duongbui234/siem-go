@@ -25,3 +25,4 @@
 - Điểm hỏng 2: đổi cổng Grafana trong Compose sang 3002 thì script đỏ ở "cổng 3001 (grafana)" (và kiểm phiên bản Grafana, vì gọi qua cổng 3001). Đã khôi phục, lab xanh lại.
 - `make lab-certs` sinh CA ECDSA P-256, chứng chỉ server `ingest.lab` và chứng chỉ client mẫu `acme/web01`; khoá quyền 600, thư mục gitignore; chạy lại thì giữ CA cũ. Nợ TD-07 đã vào sổ.
 - gitleaks: allowlist đổi sang mẫu `(^|/)…` vì chế độ `dir` thấy đường dẫn tuyệt đối; script kiểm lab đọc mật khẩu ClickHouse từ biến môi trường trong container thay vì viết thẳng.
+- 12/12/2026 (sau khi đóng): lab chuyển sang ClickHouse 26.8.62.8 LTS theo quyết định của ddevtk ở ticket 01; `make lab-up` xanh trong 25 giây khi đã có image.

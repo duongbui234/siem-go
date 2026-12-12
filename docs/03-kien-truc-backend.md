@@ -17,6 +17,8 @@
 (8) Đối soát đếm đầu-cuối, canary và Platform Monitor. Sửa theo: mục 7, 8.13, 9, 14.
 (9) Go 1.27; ràng buộc tuân thủ CMP-xx; hai lớp cách ly ClickHouse cụ thể hoá. Sửa theo: mục 3, 5, 12, 16. Chưa sửa theo: `go.mod` (việc 0.11 trong 07).
 
+**Thay đổi 12/12/2026 (3):** giới hạn công bố thêm bản một máy (ADR-0004) và dải IP chỉ ở mạng riêng (ADR-0003); ClickHouse tối thiểu 26.8 LTS (ADR-0001), VM-1 chỉ còn đo; VM-13 đóng với OCSF 1.10.0. Sửa theo: grill Phase 0 vòng 2, ticket `.scratch/phase-0/issues/01-chot-bon-adr-nen.md`.
+
 **Thay đổi 12/12/2026 (2):** sau [báo cáo nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) và phiên thống nhất thiết kế với ddevtk. Thêm NFR-18 (hiệu lực thu hồi thông tin xác thực), T-19 (giả trường hệ thống qua nội dung hoặc parser), T-20 (luật ghi đè tenant hoặc nguồn trong kết quả); T-05 và T-13 thêm biện pháp; mục 8.2 chọn parser trong `allowed_parsers`; mục 8.4 đổi "vòng đời luật" thành phiên bản luật và chế độ gán theo [GLOSSARY.md](../GLOSSARY.md). LLD đã sửa: 06-1, 06-3, 06-4, 06-5, 06-6, 06-8, 06-9; ADR-0003, 0006, 0008; RFC-0001 (draft) cho kho dùng cột `JSON`.
 
 **Đọc cùng:** [kien-truc-tong-the.md](kien-truc-tong-the.md) (khối, luồng, nguyên tắc, ràng buộc), [tong-quan.md](tong-quan.md) (vì sao và khái niệm), [plan.md](plan.md) (phase và tài liệu bắt buộc), [06-thiet-ke-chi-tiet/](06-thiet-ke-chi-tiet/README.md) (LLD từng phần), [07-ke-hoach-trien-khai.md](07-ke-hoach-trien-khai.md) (việc cụ thể theo phase), [quy-trinh-ky-thuat.md](quy-trinh-ky-thuat.md) và [quy-tac-code.md](quy-tac-code.md) (cách làm).
@@ -94,6 +96,8 @@ Các chỉ tiêu dưới đây là **đề xuất** để D2 ([02-yeu-cau-phi-ch
 **Giới hạn công bố** (phải ghi trong tài liệu cài đặt):
 
 - Syslog UDP và syslog TCP/TLS không có Ack ứng dụng: gateway chết khi dữ liệu còn trong socket hoặc bộ đệm có thể mất phần đó. Nguồn cần chắc chắn dùng RELP, HTTP hoặc edge collector có đệm đĩa.
+- Bản tại chỗ trên một máy chạy profile Lab và không được cam kết NFR-05 (không mất sau Ack khi mất node): mất máy là mất dữ liệu chưa sao lưu (ADR-0004).
+- Syslog UDP/TCP xác thực bằng dải IP chỉ nhận ở listener trong mạng riêng; qua Internet chỉ nhận TLS, RELP-TLS, HTTPS hoặc qua collector (ADR-0003).
 - Bỏ trùng của syslog trực tiếp chỉ chống trùng do retry phía sau gateway. Nguồn gửi lại sau khi mất kết nối (kể cả RELP) có thể sinh bản trùng mà mini-siem không nhận ra.
 - Sự kiện có `time` lệch quá xa (`time` sau `received_at` hơn 1 giờ, hoặc trước hơn thời gian lưu) được giữ nhưng gắn cờ `siem.time_suspect`; luật theo lịch chạy theo `ingest_time` nên vẫn xét các sự kiện này.
 
@@ -134,7 +138,7 @@ Các chỉ tiêu dưới đây là **đề xuất** để D2 ([02-yeu-cau-phi-ch
 |---|---|---|
 | Ngôn ngữ | Go 1.27 | module `github.com/duongbui234/mini-siem`; một binary `mini-siem` (ADR-0005); toolchain nâng theo [quy-tac-code.md mục 1](quy-tac-code.md) |
 | Bus | Apache Kafka 4.4+, KRaft, client `franz-go` | `acks=all`, idempotent producer đặt tường minh để cấu hình xung đột gây lỗi khởi động thay vì tắt âm thầm (NC-3 mục 3.1) |
-| Kho sự kiện | ClickHouse 26.x (bản LTS chốt ở VM-1), client `clickhouse-go/v2` | ClickHouse Keeper 3 nút; text index (GA từ 26.2); mặc định 26.x đổi nên mọi setting ghi đều đặt tường minh (mục 8.3) |
+| Kho sự kiện | ClickHouse 26.8 LTS trở lên (ADR-0001), client `clickhouse-go/v2` | ClickHouse Keeper 3 nút; text index (GA từ 26.2); mặc định 26.x đổi nên mọi setting ghi đều đặt tường minh (mục 8.3) |
 | Collector tại khách | OpenTelemetry Collector contrib (cấu hình mẫu); sau 1.0 bản build rút gọn + Supervisor | Máy chủ OpAMP viết bằng `opamp-go` (06-11) |
 | Ký nội dung và image | Sigstore `cosign` (image), chữ ký Ed25519 cho gói nội dung (06-9) | Khoá ký gói nội dung có bản ngoại tuyến cho bản tại chỗ |
 | Kho điều khiển | PostgreSQL 16+, `pgx/v5` | một cụm, schema riêng cho mỗi dịch vụ **(tạm)** |
@@ -942,7 +946,7 @@ deploy/{compose,helm,installer}/
 
 | Mã | Việc | Hạn |
 |---|---|---|
-| VM-1 | Chọn bản ClickHouse 26.x LTS và đo hệ số nén, tốc độ INSERT (có `insert_quorum`) trên dữ liệu `loggen`; kiểm mặc định thật bằng `system.settings` (`async_insert`, `max_partitions_per_insert_block`, `replicated_deduplication_window_seconds`) | Phase 3 |
+| VM-1 | Trên ClickHouse 26.8 LTS (đã chốt ở ADR-0001), đo hệ số nén, tốc độ INSERT (có `insert_quorum`) trên dữ liệu `loggen`; kiểm mặc định thật bằng `system.settings` (`async_insert`, `max_partitions_per_insert_block`, `replicated_deduplication_window_seconds`) | Phase 3 |
 | VM-2 | Nguồn rất nóng dồn vào một partition. **Đã đưa vào bản nháp, chưa chốt:** số bucket theo nguồn trong Registry, khoá `tenant\|source\|bucket`, bucket theo `connection_id` (mục 9) | Phase 2 |
 | VM-3 | ~~Đo thời gian INSERT dài nhất để chốt `safety_lag`~~. **Đã đưa vào bản nháp, chưa chốt:** watermark từ Event Sink (mục 8.3, 8.4). Còn lại: đo biên lệch đồng hồ và tần suất W đứng yên ở 50k EPS | Phase 5 |
 | VM-4 | ~~Chi phí INSERT khi MV `mv_signals` có 50, 200 luật~~. Thay bằng: thông lượng Detection Matcher ở 100k EPS với 200 và 2.000 luật trên nhiều tenant; ngưỡng quay về phương án B (MV) của ADR-0006 | Phase 5 |
@@ -954,7 +958,7 @@ deploy/{compose,helm,installer}/
 | VM-10 | `async_insert = 1, wait_for_async_insert = 1` so với `async_insert = 0` và lô dài hơn: số part, độ trễ, CPU ở 50k EPS (NC-3 mục 1.6) | Phase 3 |
 | VM-11 | Chi phí text index `idx_raw` ở 100k EPS: thông lượng INSERT, dung lượng, p95 tra cứu; phương án lùi là chỉ index `observables` | Phase 3 |
 | VM-12 | Mất một replica làm dừng ghi vào shard khi `insert_quorum = 2`: chọn 3 replica, tự hạ quorum kèm cảnh báo, hay chấp nhận dừng ghi | Phase 7 |
-| VM-13 | Ghim phiên bản OCSF (1.8 hay 1.10) trong ADR-0002 | Phase 1 |
+| VM-13 | ~~Ghim phiên bản OCSF (1.8 hay 1.10) trong ADR-0002.~~ Đã chốt 12/12/2026: OCSF 1.10.0 | Xong |
 | VM-14 | Biên dịch Sigma correlation `temporal_ordered` sang `windowFunnel` đúng ngữ nghĩa: cần prototype | Phase 5 |
 | VM-15 | `event_id` cho kênh OTLP/HTTP: OTLP không có số thứ tự, nên tạm tính từ nội dung bản ghi (thời điểm, `observed_time`, body, thuộc tính, resource). Hai dòng giống hệt cùng thời điểm sẽ thành một; cần quyết chấp nhận hay yêu cầu processor gắn số thứ tự ở collector | Phase 2 |
 | VM-16 | Xoá phân vùng vì áp lực đĩa không được xoá kiểm toán: copy dòng kiểm toán sang `audit_archive`, kiểm đủ số rồi mới drop (K-40, báo cáo nano). Đưa vào 06-8 mục kiểm toán | Phase 4 |

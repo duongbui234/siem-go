@@ -23,7 +23,7 @@ ddevtk làm một mình, nên mọi thứ cần đủ chặt để thay cho ngư
 
 Sau Phase 0, ddevtk có:
 
-- Bốn ADR nền đã Chấp nhận, đã sửa theo vòng 2. ADR-0001: ClickHouse 26.3 LTS. ADR-0002: OCSF 1.10.0, cách lưu trung lập. ADR-0003: dải IP chỉ dùng trong mạng riêng. ADR-0004: một máy là profile Lab, không cam kết NFR-05.
+- Bốn ADR nền đã Chấp nhận, đã sửa theo vòng 2. ADR-0001: ClickHouse 26.8 LTS (ddevtk đổi từ 26.3 ngày 12/12/2026). ADR-0002: OCSF 1.10.0, cách lưu trung lập. ADR-0003: dải IP chỉ dùng trong mạng riêng. ADR-0004: một máy là profile Lab, không cam kết NFR-05.
 - PRD một trang (D1) và NFR có mã (D2), với giả định quy mô 50k EPS, bản ghi 600 byte, 200 tenant mỗi cụm chuẩn.
 - Mô hình tenant (D4), STRIDE cho biên Internet → Ingest Gateway (D5 phần 1), C4 mức 1 và 2 dạng mã.
 - Một lệnh `make check` chạy giống hệt ở máy và ở CI, chặn lỗi định dạng, lint, lỗ hổng, bí mật, tài liệu hỏng, sơ đồ hỏng, lệch toolchain.
@@ -63,7 +63,7 @@ Sau Phase 0, ddevtk có:
 
 21. Là ddevtk, tôi muốn `make lab-up` dựng Kafka 3 broker KRaft, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger trên một máy, để thử mọi thứ mà không dựng tay.
 22. Là ddevtk, tôi muốn lab dùng project name riêng và cổng theo bảng cổng, với ClickHouse native ở 19001 và Ingest HTTPS ở 8444, để không đụng flashsale và ext-lab đang chạy trên cùng máy.
-23. Là ddevtk, tôi muốn mọi image lab ghim theo digest (ClickHouse 26.3 LTS, PostgreSQL 18, Kafka 4.x mới nhất), để lab hôm nay và lab tháng sau giống nhau.
+23. Là ddevtk, tôi muốn mọi image lab ghim theo digest (ClickHouse 26.8 LTS, PostgreSQL 18, Kafka 4.x mới nhất), để lab hôm nay và lab tháng sau giống nhau.
 24. Là ddevtk, tôi muốn `make lab-up` tự kiểm sau khi dựng: mọi dịch vụ healthy, nghe đúng cổng, đúng phiên bản, Kafka áp RF 3 và `min.insync.replicas=2`, để biết lab đúng thiết kế chứ không chỉ "đã chạy".
 25. Là ddevtk, tôi muốn `make lab-up` báo tổng thời gian, để kiểm được tiêu chí thoát dưới 5 phút.
 26. Là ddevtk, tôi muốn `make lab-certs` sinh CA lab và chứng chỉ nguồn mẫu, để Phase 1 thử mTLS ngay.
@@ -117,7 +117,7 @@ Sau Phase 0, ddevtk có:
 
 - Một tệp Compose cho lab, project name `mini-siem-lab`. Cổng theo bảng ở `plan.md` mục 7 sau khi đổi ClickHouse native sang 19001 và Ingest HTTPS sang 8444; mọi chỗ trong tài liệu nhắc hai cổng cũ đều sửa.
 - Kafka 3 broker KRaft, cấu hình mặc định ở broker: `min.insync.replicas=2`, `default.replication.factor=3`, `unclean.leader.election.enable=false`, mỗi broker một `broker.rack` khác nhau.
-- ClickHouse một node 26.3 LTS; PostgreSQL 18; Prometheus, Grafana, Jaeger theo bảng cổng. Mọi image ghim digest.
+- ClickHouse một node 26.8 LTS; PostgreSQL 18; Prometheus, Grafana, Jaeger theo bảng cổng. Mọi image ghim digest.
 - Target kiểm lab là một script độc lập, gọi được riêng, và `make lab-up` gọi nó ở cuối. Script trả mã khác 0 khi bất kỳ kiểm nào hỏng, in rõ kiểm nào hỏng. Script tạo một topic thử rồi đọc lại cấu hình thật của topic, không chỉ đọc cấu hình broker.
 - `make lab-certs` sinh CA lab và chứng chỉ nguồn mẫu vào thư mục bị `.gitignore`; khoá CA lab không bao giờ được commit.
 
@@ -135,7 +135,7 @@ Sau Phase 0, ddevtk có:
 
 **ADR (0.1)**, sửa thẳng vì còn Đề xuất, rồi ddevtk duyệt chấp nhận:
 
-- ADR-0001: ghim ClickHouse 26.3 LTS làm bản tối thiểu; VM-1 chỉ còn đo hiệu năng.
+- ADR-0001: ghim ClickHouse 26.8 LTS làm bản tối thiểu; VM-1 chỉ còn đo hiệu năng.
 - ADR-0002: ghim OCSF 1.10.0, đóng VM-13; câu "phép chiếu phẳng" thành "cách lưu ở 06-1, đang xét lại ở RFC-0001".
 - ADR-0003: dải IP chỉ là danh tính khi listener UDP/TCP nằm ở mạng riêng (bản tại chỗ, VPN site-to-site của tenant). Trên Internet chỉ nhận TLS, RELP-TLS, HTTPS hoặc qua collector. 06-4 thêm cờ listener chỉ ở mạng riêng.
 - ADR-0004: khách tại chỗ một máy chạy profile Lab, công bố không cam kết NFR-05; không thêm profile thứ ba. Ghi vào giới hạn công bố của HLD.

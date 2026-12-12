@@ -8,6 +8,8 @@
 
 **Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 2, thêm kênh OTLP/HTTP (06-11 mục 2.1), ext_edr gửi CEF qua syslog TLS với một chứng chỉ mỗi bản cài thay HTTPS NDJSON (06-2 mục 2); mục 3, Gateway ghi số đếm vào `audit.counts` (HLD mục 8.13); mục 5.2, Registry thêm `data_region`, kênh nội dung của tenant, ngữ cảnh tài sản có khoảng hiệu lực, sức khoẻ nguồn theo lệch khối lượng (HLD mục 8.8); mục 9, việc đánh giá Vector thay bằng kiểm cấu hình OTel Collector (06-11 mục 2.3, ADR-0009).
 
+**Thay đổi 12/12/2026 (4):** mục 2 thêm điều kiện mạng riêng cho listener UDP/TCP xác thực bằng dải IP (cờ `private_network`). Sửa theo: ADR-0003 thay đổi (3).
+
 **Thay đổi 12/12/2026 (3):** cổng HTTPS của lab đổi từ 8443 sang 8444 (mục 2, việc mở 1). Sửa theo: việc 0.8.
 
 **Thay đổi 12/12/2026 (2):** danh tính nguồn quyết định cả tenant, nguồn và tập parser được phép (`allowed_parsers`, mục 5.3); gỡ nguồn là xoá mềm (`status = 'removed'`, mục 5.4); thu hồi thông tin xác thực có trạng thái hiệu lực đo được (`registry.gateway_state`, mục 5.5, NFR-18); token có tiền tố hiển thị; hành vi khi lỗi chia theo nhóm lỗi (quy-tac-code mục 3). Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-6, K-7, K-10) và phiên thống nhất thiết kế ngày 12/12/2026. Chạm hợp đồng `RegistryService` ở 06-3.
@@ -30,11 +32,13 @@
 
 | Kênh | Cổng lab | Cổng chuẩn | Xác thực | Tách bản ghi | Ack |
 |---|---|---|---|---|---|
-| Syslog UDP | 5514/udp | 514/udp | IP nguồn trong dải đăng ký | Một datagram một bản ghi | Không |
-| Syslog TCP | 5514/tcp | 514/tcp | IP nguồn trong dải đăng ký | Octet-counting nếu bắt đầu bằng chữ số, ngược lại LF (RFC 6587) | Không |
+| Syslog UDP | 5514/udp | 514/udp | IP nguồn trong dải đăng ký; chỉ listener ở mạng riêng (ADR-0003) | Một datagram một bản ghi | Không |
+| Syslog TCP | 5514/tcp | 514/tcp | IP nguồn trong dải đăng ký; chỉ listener ở mạng riêng (ADR-0003) | Octet-counting nếu bắt đầu bằng chữ số, ngược lại LF (RFC 6587) | Không |
 | Syslog TLS | 6514 | 6514 | mTLS, chứng chỉ client của nguồn | Octet-counting (RFC 5425), chấp nhận LF | Không |
 | RELP | 2514 **(đề xuất thêm vào plan.md mục 7)** | 2514 | TLS + mTLS bắt buộc | Khung RELP | `rsp 200` sau Kafka |
 | HTTP NDJSON | 8444 **(đề xuất)** | 443 | mTLS hoặc token ingest | Dòng NDJSON | `202` sau Kafka |
+
+**Listener UDP/TCP và mạng riêng (ADR-0003):** dải IP là danh tính yếu vì IP nguồn của UDP giả được dễ dàng. Listener `syslog_udp` và `syslog_tcp` chỉ bật được khi cấu hình có `private_network: true`; lúc khởi động, gateway từ chối chạy nếu địa chỉ nghe của listener đó là IP công cộng (không thuộc loopback, RFC 1918, RFC 6598, ULA `fc00::/7`). Cờ này là lời khẳng định của người vận hành rằng mạng phía trước listener là mạng riêng (bản tại chỗ, VPN site-to-site); máy không kiểm được điều đó, nên cờ phải được đặt tường minh, không có mặc định. Listener nghe trên Internet chỉ có `syslog_tls`, `relp`, `http`.
 
 TLS: chỉ TLS 1.2 và 1.3, bộ mã theo cấu hình "intermediate" của Mozilla; chứng chỉ client phải do CA ingest ký, còn hạn, không bị thu hồi. Vân tay SHA-256 của chứng chỉ là khoá tra Registry.
 
