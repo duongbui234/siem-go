@@ -82,7 +82,7 @@ func (RFC5424) Encode(dst []byte, r Record) []byte {
 	// Layout thời gian của Go là "ngày tham chiếu" Mon Jan 2 15:04:05 MST 2006
 	// (1-2-3-4-5-6-7), không dùng YYYY-MM-DD như moment/dayjs. Dễ nhầm lúc đầu!
 	dst = r.Time.AppendFormat(dst, "2006-01-02T15:04:05.000000Z07:00") // "<86>1 2026-11-25T09:15:02.123456+07:00"
-	
+
 	dst = append(dst, ' ')                            // đuôi "+07:00 "
 	dst = appendHeaderField(dst, r.Host, maxHostname) // đuôi "+07:00 srv"
 	dst = append(dst, ' ')                            // đuôi "srv "
@@ -147,7 +147,7 @@ func appendSDValue(dst []byte, s string) []byte {
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; c { // i = 0: 'a'. i = 1: ']'. i = 2: 'b'.
 		case '"', '\\', ']':
-			dst = append(dst, '\\', c) // i = 1: `tenant="a\]` ``... 
+			dst = append(dst, '\\', c) // i = 1: `tenant="a\]` ``...
 		default:
 			dst = append(dst, c) // i = 0: `tenant="a`. i = 2: `tenant="a\]b`.
 		}

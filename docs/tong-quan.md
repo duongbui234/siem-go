@@ -2,6 +2,10 @@
 
 **Thay đổi 11/12/2026:** viết lại từ tổng quan của dự án học 30 ngày sang tổng quan sản phẩm. Sửa theo: quyết định của ddevtk ngày 11/12/2026 và bản định hướng kiến trúc enterprise (Claude Doc "mini-siem: định hướng kiến trúc enterprise"). Bỏ Elasticsearch, chuyển ECS sang OCSF, tenant lấy từ danh tính kết nối. Chưa sửa theo: HLD và ADR-0001 đến 0004 chưa có trong `docs/`; khi có, tài liệu này chỉ còn là bản đọc nhanh và trỏ tới chúng.
 
+**Thay đổi 12/12/2026:** sửa dòng "Ngoài phạm vi bản đầu" theo ADR-0009 (Đề xuất): bỏ Vector, thêm OpenTelemetry Collector và Phase 9. Chưa sửa theo: mục 3 (sơ đồ và bảng thành phần còn một "Detection Engine"; HLD 0.2 mục 7 tách thành Detection Scheduler và Detection Matcher, thêm Content Service, Platform Monitor), mục 4 và 6 (kênh OTLP/HTTP và `event_id` của kênh đó). Kiến trúc tổng thể mới ở [kien-truc-tong-the.md](kien-truc-tong-the.md).
+
+**Thay đổi 12/12/2026 (2):** thuật ngữ chuyển sang [`GLOSSARY.md`](../GLOSSARY.md); bảng "Khái niệm nền" chỉ còn bản đọc nhanh, sửa dòng **Cảnh báo** cho khớp tầng tín hiệu (06-10). Sửa theo: báo cáo [nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) và phiên thống nhất thiết kế ngày 12/12/2026.
+
 Tài liệu này cho bức tranh toàn cảnh: sản phẩm làm gì, cho ai, gồm những khâu nào và các nguyên tắc thiết kế. Kế hoạch phase ở [plan.md](plan.md). Các con số ở đây là đề xuất, sẽ chốt trong NFR ở Phase 0.
 
 ## 1. Bài toán và người dùng
@@ -15,7 +19,7 @@ mini-siem là SIEM cho đơn vị cung cấp dịch vụ SOC (SOCaaS, MDR): mộ
 
 **Trong phạm vi bản đầu:** nhận syslog UDP/TCP/TLS, RELP, HTTP, Kafka của khách, edge collector tại khách; parser sshd, sudo, nginx, Windows/Sysmon, CEF, LEEF, JSON; kho ClickHouse nhiều tầng; luật theo lịch, luật tức thời, Sigma, tương quan nhiều bước; cảnh báo, vụ việc, thông báo; Identity & Access, kiểm toán, API.
 
-**Ngoài phạm vi bản đầu:** agent riêng (dùng ext_edr hoặc Vector, Fluent Bit, Winlogbeat), SOAR, UEBA dùng học máy, tìm kiếm toàn văn kiểu Lucene đầy đủ, marketplace luật, báo cáo tuân thủ đầy đủ.
+**Ngoài phạm vi bản đầu:** agent riêng (endpoint dùng ext_edr; log máy chủ và máy trạm thu bằng OpenTelemetry Collector, Fluent Bit hoặc rsyslog theo cấu hình mẫu của mini-siem; collector có quản lý qua OpAMP là Phase 9, sau 1.0, theo ADR-0009), SOAR, UEBA dùng học máy, tìm kiếm toàn văn kiểu Lucene đầy đủ, marketplace luật, báo cáo tuân thủ đầy đủ.
 
 ### Khái niệm nền
 
@@ -23,8 +27,11 @@ mini-siem là SIEM cho đơn vị cung cấp dịch vụ SOC (SOCaaS, MDR): mộ
 |---|---|---|
 | **Log** | Một bản ghi thô do nguồn gửi tới | `Failed password for root from 1.2.3.4 port 22 ssh2` |
 | **Sự kiện** | Log đã parse và map sang một lớp OCSF | Lớp Authentication (3002), `src_endpoint.ip = 1.2.3.4`, `status = Failure` |
-| **Cảnh báo** | Một hoặc nhiều sự kiện khớp một luật | "Brute force SSH từ 1.2.3.4" |
+| **Tín hiệu** | Một lần một luật khớp trên một thực thể | Luật SSH brute force khớp với `ip:1.2.3.4` |
+| **Cảnh báo** | Tín hiệu của luật gán ở chế độ Cảnh báo, hoặc kết quả của luật rủi ro, cần analyst xem | "Brute force SSH từ 1.2.3.4" |
 | **Vụ việc** | Một hoặc nhiều cảnh báo được analyst gộp lại để xử lý | "Máy web-01 bị chiếm quyền" |
+
+Định nghĩa đầy đủ và từ nên tránh ở [`GLOSSARY.md`](../GLOSSARY.md); khi hai nơi khác nhau, `GLOSSARY.md` thắng.
 
 **EPS** (events per second) là đơn vị đo tải. Một SOC phục vụ 50 khách có thể nhận 50.000–200.000 EPS.
 

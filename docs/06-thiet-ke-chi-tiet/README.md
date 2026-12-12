@@ -1,5 +1,7 @@
 # 06. Thiết kế chi tiết (LLD)
 
+**Thay đổi 12/12/2026:** thêm 06-9, 06-10, 06-11 theo HLD 0.2; 06-2 viết lại thành hợp đồng 0.2 (CEF qua syslog TLS); các LLD 06-1, 06-3 đến 06-8 có dòng "Thay đổi 12/12/2026" liệt kê phần của HLD 0.2 chưa áp vào. Khuôn LLD thêm mục "Sẵn sàng vận hành" và danh sách 11 tiêu chí theo [quy-trinh-ky-thuat.md mục 2](../quy-trinh-ky-thuat.md#2-thiết-kế-trước-mã).
+
 LLD là tầng nằm giữa [HLD 03](../03-kien-truc-backend.md) và mã. Theo [CLAUDE.md](../../CLAUDE.md), mỗi phần phải có LLD được duyệt trước khi viết mã; đổi hợp đồng (protobuf, OpenAPI, DDL, mapping OCSF, hợp đồng ext_edr) cần RFC và ADR.
 
 ## Nền tảng
@@ -9,7 +11,7 @@ Các tài liệu này định nghĩa thứ mà nhiều thành phần dùng chung
 | LLD | Nội dung | Phase cần bản duyệt |
 |---|---|---|
 | [06-1 Lược đồ sự kiện và kho](06-1-luoc-do-su-kien.md) | Envelope, `event_id`, protobuf trên bus, mapping OCSF, DDL ClickHouse, quy ước PostgreSQL, hợp đồng đọc | 1 (phần sshd), 3 (đầy đủ) |
-| [06-2 Hợp đồng ext_edr](06-2-hop-dong-ext-edr.md) | Kênh, trường, phiên bản hợp đồng, đối soát | 6 (bản 0.1 từ Phase 0) |
+| [06-2 Hợp đồng ext_edr](06-2-hop-dong-ext-edr.md) | CEF qua syslog TLS, khoá CEF, ánh xạ OCSF, mức độ, đối soát phía mini-siem | 6 (bản 0.2 từ Phase 0) |
 | [06-3 Giao diện API](06-3-giao-dien-api.md) | gRPC nội bộ, REST công khai, lỗi, phân trang, idempotency | 1 (Registry, alert đọc), 4 (đầy đủ) |
 
 ## Tính năng
@@ -21,6 +23,9 @@ Các tài liệu này định nghĩa thứ mà nhiều thành phần dùng chung
 | [06-6 Phát hiện](06-6-phat-hien.md) | Detection Engine, biên dịch Sigma, IoC | 1, 5 |
 | [06-7 Cảnh báo và vụ việc](06-7-canh-bao-vu-viec.md) | Alert & Case Service, Integration Service | 1, 6 |
 | [06-8 Truy cập, tra cứu, kiểm toán](06-8-truy-cap-tra-cuu-kiem-toan.md) | API Gateway, Identity & Access, Event Search, thư viện kiểm toán | 4 |
+| [06-9 Quản lý nội dung](06-9-quan-ly-noi-dung.md) | Content Service, định dạng `.siempack`, chữ ký, lớp và ghi đè, CI nội dung | 3 (parser khai báo), 5 (luật) |
+| [06-10 Tín hiệu, thực thể và rủi ro](06-10-tin-hieu-thuc-the-rui-ro.md) | Tầng tín hiệu, luật rủi ro, suppression, giới hạn cảnh báo, sức khoẻ luật | 5 |
+| [06-11 Quản lý collector](06-11-quan-ly-collector.md) | Cấu hình mẫu OTel Collector (Phase 2); Fleet Manager qua OpAMP | 2 (phần A), 9 (phần B) |
 
 ## Khuôn của một LLD
 
@@ -32,8 +37,11 @@ Mỗi LLD có các dòng đầu **HLD cha**, **Trạng thái**, **Thay đổi dd
 4. Dữ liệu (DDL, protobuf, cấu hình)
 5. Hành vi khi lỗi (bảng tình huống → hành vi → metric)
 6. Vận hành (metric, cảnh báo, runbook liên quan)
-7. Tiêu chí xem xét trước khi viết mã
-8. Việc còn mở
+7. Sẵn sàng vận hành (bảng câu hỏi ở [quy-trinh-ky-thuat.md mục 2.4](../quy-trinh-ky-thuat.md#24-sẵn-sàng-vận-hành); người duyệt khác tác giả)
+8. Tiêu chí xem xét trước khi viết mã (gồm 11 tiêu chí đủ thiết kế ở [quy-trinh-ky-thuat.md mục 2.5](../quy-trinh-ky-thuat.md#25-tiêu-chí-đủ-thiết-kế))
+9. Việc còn mở
+
+Các LLD viết trước 12/12/2026 chưa có mục 7; thêm khi sửa lần tới.
 
 **Trạng thái** chỉ có ba giá trị: Bản nháp, Đã duyệt (ghi người duyệt và ngày), Thay thế bởi (ghi tài liệu mới).
 
@@ -41,6 +49,6 @@ Mỗi LLD có các dòng đầu **HLD cha**, **Trạng thái**, **Thay đổi dd
 
 - Mọi bước trong sơ đồ có dòng tương ứng trong bảng bước, và ngược lại.
 - Mọi tình huống lỗi có metric hoặc log để phát hiện nó.
-- DDL và protobuf trong tài liệu đã chạy thử được (PostgreSQL bằng `psql`, protobuf bằng `protoc` và sau này `buf lint`; ClickHouse trên bản LTS đã chọn). Ở bản 0.1: PostgreSQL và protobuf đã chạy; ClickHouse chưa, chờ VM-1.
+- DDL và protobuf trong tài liệu đã chạy thử được (PostgreSQL bằng `psql`, protobuf bằng `protoc` và sau này `buf lint`; ClickHouse trên bản LTS đã chọn). Ở bản 0.1 (06-1 đến 06-8): PostgreSQL và protobuf đã chạy; ClickHouse chưa, chờ VM-1. Từ 12/12/2026 (06-9 đến 06-11): protobuf qua `buf lint` (STANDARD); DDL và SQL ClickHouse của 06-10 đã chạy trên ClickHouse 26.3 một node, chờ cụm nhiều shard (VM-1).
 - Mọi lựa chọn phụ thuộc quyết định còn mở ghi **(tạm)** kèm mã `ĐH#n` hoặc `VM-n`.
 - Tiêu chí xem xét đo được, không có chữ "nhanh", "ổn định" không kèm số.

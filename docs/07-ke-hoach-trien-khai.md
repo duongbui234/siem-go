@@ -2,9 +2,20 @@
 
 **Phạm vi:** việc cụ thể từ Phase 0 tới bản 1.0, đánh số theo phase (1.1, 1.2…), mỗi việc có bàn giao, phụ thuộc, tiêu chí nghiệm thu đo được và test.
 
-**Trạng thái:** Bản nháp 0.1. Thời lượng là **đề xuất** cho đội 2 người backend, thêm 1 người frontend bán thời gian từ Phase 4; ước lại sau Phase 1 bằng tốc độ thật.
+**Trạng thái:** Bản nháp 0.2. Thời lượng là **đề xuất** cho đội 2 người backend, thêm 1 người frontend bán thời gian từ Phase 4; ước lại sau Phase 1 bằng tốc độ thật.
 
 **Thay đổi 11/12/2026:** bản đầu, viết cùng [HLD 03](03-kien-truc-backend.md) và [LLD 06](06-thiet-ke-chi-tiet/README.md). Phase và tiêu chí thoát giữ nguyên như [plan.md mục 4](plan.md#4-kế-hoạch-phase); tài liệu này chia chúng thành việc.
+
+**Thay đổi 12/12/2026 (bản 0.2):** theo [HLD 0.2](03-kien-truc-backend.md), [quy-trinh-ky-thuat.md](quy-trinh-ky-thuat.md), [quy-tac-code.md](quy-tac-code.md) và ADR-0005..0009 (đều là đề xuất, chưa chốt). Số việc cũ giữ nguyên; việc mới lấy số kế tiếp trong phase và đặt trước tuần cứng hoá.
+(1) Phase 0 thêm 0.11 (Go 1.27), 0.12 (duyệt ADR-0005..0009), 0.13 (khung quy trình trong repo), 0.14 (áp HLD 0.2 vào LLD của Phase 1), 0.15 (mốc pháp lý CMP-04); 0.6 gửi 06-2 bản 0.2; 0.7 theo quy-tac-code.md mục 12.
+(2) Phase 1: 1.2 thêm `internal/app`, `internal/tenant`, kiểu che giá trị nhạy cảm; 1.3 sinh mã vào `gen/`; 1.7 công bố watermark; 1.8 dùng watermark và `Emitter`; thêm 1.13 (test T-17).
+(3) Phase 2: 2.4 thêm OTLP/HTTP; 2.10 đổi đánh giá Vector thành kiểm cấu hình mẫu OTel Collector, Fluent Bit (ADR-0009); thêm 2.13 (đối soát và canary).
+(4) Phase 3: 3.1 đổi thành parser khai báo trong gói nội dung; 3.3 thêm ngữ cảnh tài sản có khoảng hiệu lực; 3.6 thêm đo text index và `async_insert` (VM-10, VM-11); 3.9 đổi sang ghi bảng local với `insert_quorum`; thêm 3.12 (Content Service), 3.13 (ghim OCSF, VM-13).
+(5) Phase 5: 5.0 thêm 06-10; 5.1 lấy luật từ gói nội dung; 5.5 đổi MV thành Detection Matcher (ADR-0006); 5.7 thêm suppression và giới hạn cảnh báo; 5.9 đổi `safety_lag` thành biên watermark; thêm 5.11 (tầng tín hiệu, luật rủi ro), 5.12 (sức khoẻ luật).
+(6) Phase 6: 6.0, 6.4–6.6 theo hợp đồng ext_edr 0.2 (CEF qua syslog TLS, đối soát phía mini-siem); KT-10 đổi cách đếm.
+(7) Phase 8: 8.2, 8.6 theo quy-trinh-ky-thuat.md mục 5, 7. Thêm mục 20: Phase 9 (collector có quản lý, sau 1.0).
+(8) Mục 4, 14–19: thêm luồng 8.12–8.14, TD-09, TD-10, KT-13..KT-16, F-11, F-12; F-10 kiểm theo danh sách target.
+[plan.md](plan.md) mục 4 và 9 sửa cùng ngày.
 
 ---
 
@@ -41,11 +52,12 @@ Mọi phase demo cùng một câu chuyện, mỗi phase thêm một đoạn. K�
 | 3 | Chuẩn hoá và kho | v0.3.0 | 4 tuần | 06-1 đầy đủ, 06-5 mục 2–3 | 100% kịch bản `loggen` đúng `class_uid`; parse lỗi tra cứu được; test cách ly ở kho xanh |
 | 4 | Truy cập và tra cứu | v0.4.0 | 5 tuần | 06-3, 06-8 | Đọc chéo tenant 100% rỗng hoặc 403; mọi tra cứu có kiểm toán; 24 giờ < 3 s p95 |
 | 5 | Phát hiện | v0.5.0 | 5 tuần | 06-6 đầy đủ | Recall 100% trên kịch bản hồi quy; báo sai dưới NFR; engine dừng 10 phút bắt kịp |
-| 6 | Cảnh báo, vụ việc, ext_edr | v0.6.0 | 4 tuần | 06-7, 06-2 bản 1.0 | Cùng cảnh báo 3 lần → 1; đối chiếu cảnh báo ext_edr (`ext_alert_id` ↔ `alert_id`) khớp 100% |
+| 6 | Cảnh báo, vụ việc, ext_edr | v0.6.0 | 4 tuần | 06-7, 06-2 bản 1.0 | Cùng cảnh báo 3 lần → 1; đối chiếu cảnh báo ext_edr (`externalId` ↔ `alert_id`) khớp 100% theo bộ lọc của Alert sink |
 | 7 | Vận hành và beta | v1.0.0-beta.N | 5 tuần | 06-5 mục 4, tài liệu triển khai D10 | Mất 1 node mỗi loại không mất dữ liệu; đạt RPO/RTO; chaos xanh 4 tuần; 1–2 tenant beta |
 | 8 | Phát hành 1.0 | v1.0.0 | 3 tuần | | Mọi NFR có bằng chứng; không lỗi bảo mật mức Cao; không nợ Đỏ |
+| 9 | Collector có quản lý (sau 1.0) | v1.1.0 **(tạm)** | 6 tuần **(tạm)** | 06-11 phần B | Mục 20 |
 
-Tổng **(đề xuất)**: 36 tuần.
+Tổng **(đề xuất)** tới 1.0: 36 tuần, chưa tính các việc mới của bản 0.2 (ước lại sau Phase 1, mục 19 việc mở 6).
 
 ```mermaid
 gantt
@@ -84,6 +96,9 @@ Phase 4 và 5 có thể chạy song song một phần nếu đội có 3 ngườ
 | 8.9 ext_edr | 0.6, 6.4, 6.5 |
 | 8.10 IoC | 5.6 |
 | 8.11 Lưu trữ dài hạn | 7.4 |
+| 8.12 Nội dung | 3.1, 3.12, 5.1 |
+| 8.13 Đối soát và canary | 2.13 |
+| 8.14 Collector | 2.10, Phase 9 (mục 20) |
 
 ## 5. Phase 0: Nền (2 tuần)
 
@@ -94,13 +109,20 @@ Phase 4 và 5 có thể chạy song song một phần nếu đội có 3 ngườ
 | 0.3 | `docs/kien-truc/workspace.dsl` mức L1, L2 khớp HLD mục 6–7 (D3) | 0.1 | `structurizr validate` chạy trong CI (F-10) | CI |
 | 0.4 | Mô hình tenant (D4) và STRIDE biên Internet → Ingest Gateway (D5 phần 1), nhận T-01..T-12 | 0.1 | Mỗi T-xx có biện pháp và nơi kiểm | |
 | 0.5 | Duyệt HLD 03 và các LLD của Phase 1 (bảng mục 3) | | Trạng thái "Đã duyệt" ghi người duyệt | |
-| 0.6 | Gửi 06-2 bản 0.1 cho người phụ trách ext_edr, ghi phản hồi | | Có biên bản phản hồi, mở VM-8 bên ext_edr | |
-| 0.7 | CI GitHub Actions: `make check`, golangci-lint (có cấu hình depguard rỗng cho F-01), govulncheck (F-09), markdownlint, kiểm sơ đồ Mermaid dựng được | | PR mẫu chạy đủ các bước trong < 5 phút | CI |
+| 0.6 | Gửi 06-2 bản 0.2 (CEF qua syslog TLS) cho người phụ trách ext_edr, ghi phản hồi | | Có biên bản phản hồi về khoá CEF (06-2 mục 3.2) và việc mở 5 của 06-2 | |
+| 0.7 | CI GitHub Actions theo [quy-trinh-ky-thuat.md mục 8](quy-trinh-ky-thuat.md#8-ci): `make check`, golangci-lint với cấu hình ở [quy-tac-code.md mục 12](quy-tac-code.md#12-linter) (F-01), govulncheck (F-09), gitleaks, zizmor, actionlint, markdownlint, kiểm sơ đồ Mermaid dựng được, kiểm toolchain còn hỗ trợ | 0.11 | PR mẫu chạy đủ các bước trong < 5 phút; action pin theo SHA | CI |
 | 0.8 | Compose lab: Kafka 3 broker KRaft, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger theo bảng cổng; `make lab-up`, `make lab-down`, `make lab-certs` (CA lab và chứng chỉ nguồn mẫu) | | `make lab-up` từ máy sạch < 5 phút, mọi dịch vụ healthy | Script kiểm healthy |
 | 0.9 | Spike 2 ngày: nạp 10 triệu dòng `loggen` vào ClickHouse bằng DDL 06-1, đo nén và 3 truy vấn mẫu | 0.8 | Một dòng kết quả trong 06-1 và VM-1 | |
 | 0.10 | Mở sổ nợ (TD-01, TD-02), milestone Phase 0..8, nhãn issue | | Milestone có tiêu chí thoát trong mô tả | |
+| 0.11 | Nâng Go 1.27: `go.mod`, `tools/go.mod`, image build trong Dockerfile cùng `toolchain go1.27.x`; job `toolchain-check` | | `go version` trong CI là 1.27.x; CI đỏ khi ba chỗ lệch nhau | CI |
+| 0.12 | Duyệt ADR-0005..0009 cùng HLD 0.2: Chấp nhận, Từ chối hoặc sửa | 0.5 | Mỗi ADR có trạng thái cuối và người duyệt | |
+| 0.13 | Khung quy trình trong repo: duyệt `quy-trinh-ky-thuat.md`, `quy-tac-code.md`; `.github/pull_request_template.md` có 11 tiêu chí, `CODEOWNERS`, `SECURITY.md`, `docs/rfc/README.md`, `docs/adr/README.md` | 0.12 | Các tệp có trong `main`; PR mẫu hiện danh sách tiêu chí | |
+| 0.14 | Áp HLD 0.2 vào các LLD của Phase 1: 06-1 mục 3.1, 4, 6; 06-5 mục 3; 06-6 mục 3–4; 06-7 mục 3 (theo dòng "Thay đổi 12/12/2026" của từng LLD) | 0.12 | Không LLD nào của Phase 1 còn dòng "chưa sửa theo" cho phần Phase 1 dùng | |
+| 0.15 | Mốc pháp lý CMP-04 (giấy phép sản phẩm, dịch vụ giám sát an ninh mạng) và CMP-06 (DPIA): danh sách câu hỏi cho luật sư, hạn có câu trả lời | | Có người phụ trách và hạn trước Phase 7 | |
 
 **Diễn tập cuối phase:** không có (chưa có mã sản phẩm). Retro vào `docs/nhat-ky/`.
+
+**Nợ dự kiến phát sinh:** TD-10 có sẵn, trả ở 0.11 (mục 15).
 
 ## 6. Phase 1: Lát cắt mỏng (4 tuần, v0.1.0)
 
@@ -109,16 +131,17 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 | Việc | Mục tiêu và bàn giao | Phụ thuộc | Nghiệm thu | Test |
 |---|---|---|---|---|
 | 1.1 | `loggen` gửi syslog TLS có chứng chỉ client, octet-counting; cờ `-tls-cert`, `-tls-key`, `-tls-ca`, `-addr` | 0.8 | Gửi được tới `openssl s_server` và tới gateway; ground truth không đổi | Unit, tích hợp với máy chủ TLS giả |
-| 1.2 | `internal/platform`: cấu hình (koanf), log (slog), metric, `/healthz` `/readyz`, `kafkax`, `pgx`, `ids` | 0.7 | `TestEventIDFixtures` khớp 06-1 mục 3; mọi dịch vụ dùng chung khung `main` | Unit |
-| 1.3 | `api/proto` cho `ingest`, `event`, `alert`, `dlq`; `buf lint`, `buf breaking` trong CI (F-08 phần protobuf) | 0.5 | Sinh mã Go vào `api/gen`; CI đỏ khi đổi số trường | CI |
+| 1.2 | `internal/app` (đăng ký target, `-target=all`, ADR-0005), `internal/tenant`, `internal/platform`: cấu hình (koanf), log (slog, kiểu che `RawLine`, `Secret`), metric, `/healthz` `/readyz`, `kafkax`, `pgx`, `ids` | 0.7 | `TestEventIDFixtures` khớp 06-1 mục 3; mọi target chạy qua cùng binary `mini-siem`; chạy một target chỉ mở cổng của target đó | Unit |
+| 1.3 | `api/proto` cho `ingest`, `event`, `alert`, `signal`, `dlq`; `buf lint`, `buf breaking` trong CI (F-08 phần protobuf) | 0.5 | Sinh mã Go vào `gen/`, CI kiểm sinh lại không có diff; CI đỏ khi đổi số trường | CI |
 | 1.4 | Ingest Gateway: listener TLS + mTLS, framing octet-counting và LF, Registry YAML (TD-01), envelope, publisher `acks=all`; đếm Ack theo (tenant, giờ) | 1.2, 1.3 | Chứng chỉ lạ bị từ chối; Kafka dừng → gateway ngừng đọc socket, `/readyz` lỗi sau 30 s | Unit framing (có fuzz), tích hợp với Kafka testcontainers |
 | 1.5 | Normalizer: vòng đọc theo partition, theo dõi offset, parser `syslog3164`, `syslog5424`, `sshd`, map Authentication, Base Event khi lỗi, tính thời gian lưu | 1.3 | Golden test cho 20 dòng sshd mẫu; bản ghi hỏng thành Base Event | Golden, tích hợp |
 | 1.6 | Migration ClickHouse (06-1 mục 6.2, 6.4 bản một node) và gói `internal/storage/chquery` bắt buộc tham số tenant; depguard bật F-01, F-02 | 0.9 | Gói khác import `clickhouse-go` làm CI đỏ; mọi hàm đọc của `chquery` không gọi được khi thiếu tenant | Unit, CI |
-| 1.7 | Event Sink: gom lô, INSERT `events_raw`, commit sau khi ghi, chia đôi lô hỏng, DLQ | 1.6 | Ca bắt buộc 06-5 mục 3.2 (lô 2 hỏng giữa lô 1 và 3) xanh | Tích hợp ClickHouse thật |
-| 1.8 | Detection tối thiểu: `detection.schedule`, thuê có hạn, luật SSH brute force viết tay bằng SQL (TD-05), checkpoint, nén, produce `alert` | 1.6 | Kill worker giữa produce và lưu checkpoint → không thiếu, không thừa cảnh báo sau bỏ trùng | Tích hợp |
+| 1.7 | Event Sink: gom lô, INSERT `events_raw` với settings profile `siem_sink` (một node: `insert_quorum=1`), commit sau khi ghi, chia đôi lô hỏng, DLQ, công bố watermark lên `sink.watermark` | 1.6 | Ca bắt buộc 06-5 mục 3.2 (lô 2 hỏng giữa lô 1 và 3) xanh; watermark không vượt mốc bắt đầu của INSERT đang chạy | Tích hợp ClickHouse thật, `synctest` cho watermark |
+| 1.8 | Detection Scheduler tối thiểu: `detection.schedule`, thuê có hạn, cửa sổ theo watermark, luật SSH brute force viết tay bằng SQL (TD-05), checkpoint; đường ra qua `Emitter` (06-10 mục 9) produce `signals` và `alert` | 1.6, 1.7 | Kill worker giữa produce và lưu checkpoint → không thiếu, không thừa cảnh báo sau bỏ trùng; Event Sink dừng thì luật chờ, không bỏ sót | Tích hợp |
 | 1.9 | Alert & Case tối thiểu: đọc `alert`, upsert `alertcase.alerts`, `GET /v1/alerts` bằng token tĩnh (TD-04) | 1.3 | Cùng cảnh báo 3 lần → 1 dòng, `hit_count=3` | Unit, tích hợp PostgreSQL |
 | 1.10 | E2E trong CI: Compose một node (TD-03), `loggen` kịch bản `ssh-bruteforce` seed 42 → đúng 1 cảnh báo; kiểm toán số lượng F-04: số Ack = số dòng trong `events` sau bỏ trùng | 1.1–1.9 | Chạy < 10 phút trong CI, xanh 10 lần liên tiếp | E2E |
 | 1.11 | Dashboard Grafana v0: EPS, lag theo group, parse lỗi, cảnh báo, độ trễ Ack | 1.4–1.9 | Dashboard nằm trong repo, nạp tự động vào lab | Kiểm thủ công trong demo |
+| 1.13 | Test T-17 (`test/integration/logleak_test.go`, quy-tac-code.md mục 4) | 1.10 | Chuỗi đánh dấu trong bản ghi không xuất hiện trong log, metric, span (F-11) | E2E |
 | 1.12 | Tuần cứng hoá và diễn tập | tất cả | `docs/dien-tap/phase-1.md` có kết quả 3 ca dưới | Diễn tập |
 
 **Diễn tập Phase 1:** (a) kill Normalizer giữa lô; (b) kill Event Sink sau INSERT trước commit; (c) ClickHouse dừng 5 phút khi `loggen` đang gửi. Cả ba: F-04 khớp, đúng 1 cảnh báo.
@@ -133,14 +156,15 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 | 2.1 | Registry PostgreSQL: schema `registry`, gRPC `ResolveIdentity`, `GetSourceConfig`, `WatchSources`, REST tenant và nguồn (xác thực tạm bằng token quản trị, TD-06); trả TD-01 | 2.0 | Gateway và Normalizer chạy với Registry thật; YAML bị xoá | Tích hợp, test hợp đồng gRPC |
 | 2.2 | Thư viện kiểm toán `internal/platform/audit` và schema `audit` | 2.0 | Registry ghi kiểm toán trong cùng giao dịch; test giao dịch lỗi → không có dòng kiểm toán | Unit, tích hợp |
 | 2.3 | Thông tin xác thực nguồn: cấp chứng chỉ qua dịch vụ ký (VM 06-4 mục 9.4), token ingest, thu hồi đẩy qua `WatchSources` | 2.1 | Thu hồi → kết nối đóng trong ≤ 5 s | Tích hợp |
-| 2.4 | Kênh UDP, TCP, RELP (có Ack), HTTP `/v1/ingest/events` và `/v1/ingest/seq` với `Idempotency-Key` | 2.1 | Gửi lại lô HTTP cùng khoá → cùng `event_id`; RELP không Ack khi Kafka chậm | Unit, tích hợp, fuzz framing |
+| 2.4 | Kênh UDP, TCP, RELP (có Ack), HTTP `/v1/ingest/events` và `/v1/ingest/seq` với `Idempotency-Key`, OTLP/HTTP logs `/v1/logs` (06-11 mục 2.1; chốt VM-15) | 2.1 | Gửi lại lô HTTP cùng khoá → cùng `event_id`; RELP không Ack khi Kafka chậm; exporter `otlphttp` của OTel Collector nhận `200` chỉ sau khi Kafka xác nhận | Unit, tích hợp, fuzz framing và OTLP |
 | 2.5 | Hạn mức và hàng đợi theo tenant, backpressure theo kênh | 2.4 | NFR-08: `globex` gấp 5 hạn mức, `acme` giảm < 5% | Test tải noisy neighbour |
 | 2.6 | Nhiều gateway sau LB (Compose: HAProxy chế độ TCP), dừng an toàn SIGTERM | 2.4 | Rolling restart 3 gateway khi đang gửi RELP: không mất bản đã Ack | Diễn tập |
 | 2.7 | Nhịp tim nguồn, `source_health`, cảnh báo nguồn im lặng qua outbox | 2.1 | Dừng một nguồn → `SourceSilent` sau đúng `expected_interval_seconds` ± 1 phút | Tích hợp |
 | 2.8 | Trả TD-02: `loggen` không cần thẻ tenant; test tenant từ danh tính (T-01) | 2.4 | Chứng chỉ `acme` gửi `tenant="globex"` → sự kiện thuộc `acme`, `tenant_mismatch` tăng | E2E (KT-02) |
 | 2.9 | Bộ đo tải: `loggen` 50k EPS trong 30 phút, báo cáo NFR-01, NFR-02 (F-06) | 2.5 | Báo cáo trong `docs/do-tai/phase-2.md`; p99 Ack < 1 s | Test tải |
-| 2.10 | Đánh giá edge collector Vector theo profile mini-siem, gồm test VM-6 (bản ghi bị từ chối giữa hai lô thành công) | 2.4 | ADR cho ĐH#5 | Tích hợp |
+| 2.10 | Cấu hình mẫu OTel Collector (Linux, Windows) và Fluent Bit trong `deploy/collector/`, chạy bộ ca 06-11 mục 2.3 (VM-6); thay đánh giá Vector của bản 0.1 (ADR-0009) | 2.4 | Bốn ca 06-11 mục 2.3 xanh, `missing = 0`; job hằng đêm trong CI | Tích hợp, chaos |
 | 2.11 | Quyết định VM-2 (nguồn rất nóng) | 2.9 | Một dòng trong 06-4 | Test tải nguồn 20k EPS |
+| 2.13 | Đối soát và canary (HLD mục 8.13): Gateway, Normalizer, Sink ghi `audit.counts`; bảng `pipeline_counts`; Platform Monitor tính `missing`, gửi canary mỗi giây vào tenant `platform` | 2.4 | `missing = 0` sau ân hạn 15 phút trên tải 2.9; tắt Sink 10 phút → `missing > 0` được báo rồi về 0 sau khi Sink chạy lại (F-12) | Tích hợp, E2E |
 | 2.12 | Tuần cứng hoá và diễn tập | tất cả | `docs/dien-tap/phase-2.md` | |
 
 **Diễn tập Phase 2:** kill -9 một gateway giữa lúc 50k EPS (RELP và HTTP không mất sau Ack, F-04); một broker Kafka dừng; Registry dừng 10 phút (kết nối cũ chạy tiếp, nguồn mới bị từ chối).
@@ -150,16 +174,18 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 | Việc | Mục tiêu và bàn giao | Phụ thuộc | Nghiệm thu | Test |
 |---|---|---|---|---|
 | 3.0 | Duyệt 06-1 đầy đủ, 06-5 mục 2–3 | | Đã duyệt | |
-| 3.1 | Registry parser có phiên bản, tự nhận dạng; parser `nginx`, `sysmon`, `cef`, `leef`, `json` | 3.0 | Golden test mỗi parser; benchmark trong CI, chậm > 10% thì đỏ (F-05) | Golden, benchmark |
+| 3.1 | RFC ngữ pháp parser khai báo (06-9 việc mở 1); bước Go `syslog`, `cef`, `leef`, `json`, `kv`, `regex`…; parser `sshd` (trả TD-09), `nginx`, `sysmon`, `ext-edr-cef` viết dạng khai báo trong `content/` | 3.0 | Golden test mỗi parser chạy qua `siemctl content test`; benchmark trong CI, chậm > 10% thì đỏ (F-05) | Golden, benchmark, fuzz |
 | 3.2 | Mapping OCSF cho Network Activity, HTTP Activity, Process Activity, DNS Activity theo 06-1 mục 5 | 3.1 | 100% kịch bản `loggen` ra đúng `class_uid` | E2E |
-| 3.3 | Làm giàu GeoIP (giấy phép đã chốt) và tài sản theo tenant | 3.1 | Sự kiện có `src_country`; nạp lại tệp hỏng giữ bảng cũ | Unit, tích hợp |
+| 3.3 | Làm giàu GeoIP (giấy phép đã chốt) và ngữ cảnh tài sản theo tenant có khoảng hiệu lực (HLD mục 8.8 bước 6), gắn `siem.asset.criticality` theo thời gian sự kiện | 3.1 | Sự kiện có `src_country`; nạp lại tệp hỏng giữ bảng cũ; sự kiện trước `valid_from` không nhận ngữ cảnh mới | Unit, tích hợp |
 | 3.4 | DLQ cho hai topic, `siemctl dlq list`, `siemctl dlq replay` | 1.7 | Phát lại DLQ sau khi sửa parser ra sự kiện đúng, không trùng | Tích hợp |
 | 3.5 | Thời gian lưu: gói lưu trữ, TTL, volume lạnh | 2.1 | Dòng hết hạn bị xoá cả part; chuyển sang `cold` đúng ngày | Tích hợp có đồng hồ giả lập |
-| 3.6 | VM-1: chọn bản ClickHouse LTS, đo nén, chốt `ORDER BY` bằng bộ 10 truy vấn mẫu, cập nhật HLD mục 13.2 | 0.9 | Bảng số đo và `EXPLAIN indexes = 1` trong 06-1 | Test tải |
+| 3.6 | VM-1: chọn bản ClickHouse LTS, đo nén, chốt `ORDER BY` bằng bộ 10 truy vấn mẫu, cập nhật HLD mục 13.2; VM-10 (`async_insert`) và VM-11 (chi phí text index ở 100k EPS) | 0.9 | Bảng số đo và `EXPLAIN indexes = 1` trong 06-1; thông lượng INSERT có và không có `idx_raw` | Test tải |
 | 3.7 | VM-5 (row policy) và VM-7 (dedup token qua MV) | 3.6 | Kết luận trong 06-1; nếu row policy không chạy như thiết kế thì có phương án thay | Tích hợp |
 | 3.8 | Test cách ly ở kho (F-03 phần kho): `siem_search` và `siem_detect` không đọc được tenant khác dù SQL thiếu điều kiện | 3.7 | Bộ test chạy trong CI | Tích hợp |
-| 3.9 | Lược đồ chạy trên `ReplicatedMergeTree` + `Distributed` (2 replica trong Compose) | 3.6 | E2E xanh trên profile 2 replica | E2E |
+| 3.9 | Lược đồ chạy trên `ReplicatedMergeTree` (2 replica trong Compose); Event Sink ghi bảng local với `insert_quorum=2`, `Distributed` chỉ để đọc (HLD mục 8.3); VM-12 | 3.6 | E2E xanh trên profile 2 replica; tắt một replica → ghi dừng và Ack dừng, không mất sau Ack | E2E, chaos |
 | 3.10 | `siemctl events` tra nhanh cho vận hành (qua `chquery`, bắt buộc tenant) để tra parse lỗi trước khi có Event Search | 1.6 | Tìm được Base Event theo `parse_error` | Tích hợp |
+| 3.12 | Content Service (06-9): `.siempack`, kiểm chữ ký và băm, kích hoạt, quay lui, `WatchActivations`, bản lưu cục bộ; `siemctl content` (lint, build, test, pack, sign, push); khoá ký của nhà cung cấp | 3.1 | Ca 06-9 mục 12: gói sửa một byte bị từ chối (KT-13); kích hoạt khi 50k EPS không mất sự kiện, áp xong ≤ 5 phút (NFR-14) | Tích hợp, E2E |
+| 3.13 | VM-13: ghim phiên bản OCSF; test kiểm sự kiện mẫu theo tệp lược đồ đã ghim | 3.2 | Phiên bản ghi trong ADR-0002 và 06-1 | Unit |
 | 3.11 | Tuần cứng hoá và diễn tập | tất cả | `docs/dien-tap/phase-3.md` | |
 
 **Diễn tập Phase 3:** thả 1% bản ghi độc (JSON lồng sâu, regex bom, CEF sai) vào 50k EPS; thông lượng giảm < 10%, không partition nào treo.
@@ -187,16 +213,18 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 
 | Việc | Mục tiêu và bàn giao | Phụ thuộc | Nghiệm thu | Test |
 |---|---|---|---|---|
-| 5.0 | Duyệt 06-6 đầy đủ | | Đã duyệt | |
-| 5.1 | Thư viện luật: luật, phiên bản bất biến, gán theo tenant, REST, kiểm toán | 5.0, 4.3 | Sửa luật tạo phiên bản mới; cảnh báo ghi đúng phiên bản | Unit, tích hợp |
+| 5.0 | Duyệt 06-6 đầy đủ, 06-10, 06-9 phần luật | | Đã duyệt | |
+| 5.1 | Thư viện luật lấy từ gói nội dung: phiên bản bất biến, gán theo tenant, chế độ `test`/`signal`/`alert`/`off`, ghi đè tham số (06-9 mục 4), REST, kiểm toán | 5.0, 4.3, 3.12 | Sửa luật tạo phiên bản mới; cảnh báo ghi đúng phiên bản; ghi đè ngoài khoảng bị từ chối | Unit, tích hợp |
 | 5.2 | Bộ lập lịch đầy đủ: công bằng theo tenant, `gaps`, `max_window`, `siemctl detect backfill`; trả TD-05 | 5.1 | Test công bằng 06-6 mục 12 xanh | Tích hợp, tải |
 | 5.3 | Biên dịch Sigma: logsource, trường, toán tử, condition, correlation đơn giản | 5.1 | Báo cáo trên bộ SigmaHQ: ≥ 80% luật của logsource đã có parser biên dịch được, mọi lỗi có lý do | Unit, bộ luật mẫu |
 | 5.4 | Vòng đời luật: Nháp, Chạy thử (`test_results`), Bật; trang console | 5.1, 4.8 | Đoạn E: chạy thử hiện số kết quả mỗi ngày trước khi bật | E2E |
-| 5.5 | Luật tức thời: sinh MV gom, đổi revision không mất sự kiện, đọc `signals`; đo VM-4, ADR | 5.1 | Đổi tập luật khi đang 50k EPS: không thiếu cảnh báo; chi phí INSERT ở 50 luật ghi trong ADR | Tích hợp, tải |
+| 5.5 | Detection Matcher (ADR-0006): nhóm tiêu thụ `events.norm`, chỉ mục luật theo `(tenant_id, class_uid)`, giới hạn thời gian mỗi luật, tự tạm tắt; đo VM-4 | 5.1 | Đổi tập luật khi đang 50k EPS: không thiếu cảnh báo; luật panic hoặc chậm không làm giảm thông lượng Event Sink (KT-14) | Tích hợp, tải |
 | 5.6 | IoC: lưu, nhập CSV, nhãn ở Normalizer, luật `ioc-match`, đối chiếu lùi | 5.1, 3.3 | Đoạn E: IoC mới tìm ra sự kiện 3 ngày trước trong ≤ 1 giờ | E2E |
-| 5.7 | Ngoại lệ theo tenant | 5.1 | Máy quét lỗ hổng trong ngoại lệ không sinh cảnh báo quét cổng | Tích hợp |
+| 5.7 | Ngoại lệ theo tenant; suppression có hạn từ hàng đợi; giới hạn cảnh báo (06-10 mục 5, 6) | 5.1 | Máy quét lỗ hổng trong ngoại lệ không sinh cảnh báo quét cổng; suppression hết hạn ngừng áp ≤ 60 s; vượt giới hạn thì luật chuyển `test` | Tích hợp, `synctest` |
 | 5.8 | Đo chất lượng F-07: `test/detection/cases.yaml`, dương tính và âm tính, cổng CI | 5.2 | Recall 100% trên kịch bản hồi quy; báo sai mỗi luật ≤ ngưỡng trong `cases.yaml` | E2E |
-| 5.9 | VM-3: đo thời gian INSERT dài nhất, chốt `safety_lag` | 3.6 | Giá trị và số đo trong 06-6 | Test tải |
+| 5.9 | VM-3: đo độ trễ watermark và thời gian INSERT dài nhất, chốt biên lệch đồng hồ và ngưỡng loại sink im lặng | 3.6 | Giá trị và số đo trong 06-6 | Test tải |
+| 5.11 | Tầng tín hiệu và luật rủi ro (06-10, ADR-0007): Event Sink ghi `signals`, mẫu `risk-threshold`, `risk-multi-tactic`, `risk-critical-asset`, trang thực thể | 5.2, 5.5 | Ca 06-10 mục 12 xanh; F-07 báo số cảnh báo trước và sau khi bật tầng rủi ro, recall không giảm | Tích hợp, E2E |
+| 5.12 | Sức khoẻ luật (06-10 mục 7): `needs_attention`, luật im lặng bất thường, `rate_limited`, `matcher_disabled` trên trang luật | 5.11 | Luật tham chiếu lớp sự kiện tenant không có → `needs_attention` sau lần kiểm hằng ngày | Tích hợp |
 | 5.10 | Tuần cứng hoá và diễn tập | tất cả | `docs/dien-tap/phase-5.md` | |
 
 **Diễn tập Phase 5:** Detection Engine dừng 10 phút (bắt kịp, không thiếu cảnh báo, KT-08); ClickHouse dừng 20 phút (ghi `gaps`, backfill xong trong 30 phút sau khi hồi phục).
@@ -205,13 +233,13 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 
 | Việc | Mục tiêu và bàn giao | Phụ thuộc | Nghiệm thu | Test |
 |---|---|---|---|---|
-| 6.0 | Duyệt 06-7; chốt 06-2 bản 1.0 cùng người phụ trách ext_edr | VM-8 | Hai bên ký duyệt hợp đồng 1.0 | |
+| 6.0 | Duyệt 06-7; chốt 06-2 bản 1.0 cùng người phụ trách ext_edr | 06-2 việc mở 1, 5 | Hai bên ký duyệt hợp đồng 1.0, gồm khoá CEF bắt buộc | |
 | 6.1 | Vụ việc: gộp, máy trạng thái, SLA, ghi chú, bằng chứng, số vụ việc theo tenant | 6.0 | Bảng test gộp và chuyển trạng thái 06-7 mục 9 xanh | Unit, tích hợp |
 | 6.2 | REST vụ việc và màn hình hàng đợi, chi tiết vụ việc trên console | 6.1, 4.8 | Analyst xử lý trọn đoạn F trên console | E2E trình duyệt |
 | 6.3 | Integration Service: đọc outbox, email, webhook có HMAC, định tuyến theo giờ trực | 6.1 | Gửi lại sau lỗi không thành hai thông báo (cùng delivery id) | Tích hợp với SMTP giả và webhook giả |
-| 6.4 | ext_edr: JSON Schema, `POST /v1/ingest/ext-edr/alerts`, parser `ext-edr-alert`, luật `ext-edr-passthrough`, điểm cuối đối soát | 6.0, 5.5 | Gửi cùng lô 3 lần → 1 sự kiện, 1 cảnh báo (KT-09) | E2E |
-| 6.5 | Test hợp đồng chạy trong CI cả hai repo trên cùng fixture | 6.4 | Đổi fixture không qua RFC làm CI đỏ ở cả hai bên | CI |
-| 6.6 | Diễn tập đối soát 7 ngày với ext_edr lab | 6.4 | 100% `ext_alert_id` khớp (KT-10) | Diễn tập |
+| 6.4 | ext_edr theo hợp đồng 0.2/1.0: nguồn loại `ext-edr` (một chứng chỉ mỗi bản cài), parser `ext-edr-cef`, luật `ext-edr-passthrough`, nhận bản thử, bảng đối soát theo nguồn và ngày | 6.0, 5.5, 3.1 | Gửi cùng thông điệp 3 lần → 1 sự kiện, 1 cảnh báo (KT-09); các ca 06-2 mục 8 xanh | E2E |
+| 6.5 | Fixture CEF chung (06-2 mục 8) chạy trong CI cả hai repo, phía ext_edr qua bộ chuyển CEF của Alert Management và Alert sink | 6.4 | Đổi fixture không qua RFC làm CI đỏ ở cả hai bên | CI |
+| 6.6 | Diễn tập đối soát 7 ngày với ext_edr lab (06-2 mục 7) | 6.4 | Số `externalId` thành cảnh báo khớp 100% số cảnh báo ext_edr đã gửi theo bộ lọc; mọi chênh lệch có giải thích (KT-10) | Diễn tập |
 | 6.7 | Tự giám sát: log của mini-siem vào tenant `platform`, luật cho đăng nhập sai liên tục, đổi quyền ngoài giờ | 6.1 | Hai luật có kịch bản dương tính | E2E |
 | 6.8 | Tuần cứng hoá và diễn tập | tất cả | `docs/dien-tap/phase-6.md` | |
 
@@ -238,22 +266,22 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 | Việc | Mục tiêu và bàn giao | Phụ thuộc | Nghiệm thu | Test |
 |---|---|---|---|---|
 | 8.1 | Review bảo mật độc lập và kiểm thử xâm nhập | 7.x | Không còn lỗi mức Cao; lỗi Trung bình có kế hoạch | |
-| 8.2 | SBOM (syft), ký image (cosign), provenance | 7.1 | Mọi image phát hành có chữ ký kiểm được | CI |
+| 8.2 | Chuỗi cung ứng theo [quy-trinh-ky-thuat.md mục 7](quy-trinh-ky-thuat.md#7-an-ninh-chuỗi-cung-ứng-và-sdlc-an-toàn): SLSA Build L3, SBOM CycloneDX và SPDX, ký cosign cho image, binary, Helm chart; kiểm được khi không có Internet | 7.1 | Mọi hiện vật phát hành có chữ ký và provenance kiểm được, kể cả trên bản không Internet | CI |
 | 8.3 | Tài liệu cài đặt, nâng cấp; test nâng cấp từ bản beta có dữ liệu lên v1.0 | 7.1 | Nâng cấp không mất dữ liệu, migration expand/contract | E2E nâng cấp |
 | 8.4 | Ma trận nghiệm thu: mỗi NFR, T-xx, F-xx có bằng chứng (đường dẫn báo cáo) | tất cả | Không ô nào trống | |
 | 8.5 | Trả mọi nợ Đỏ, rà sổ nợ | | Không nợ Đỏ | |
-| 8.6 | Quy trình phát hành: changelog, chính sách phiên bản, thời gian hỗ trợ | | Tài liệu đã duyệt | |
+| 8.6 | `RELEASE.md` theo [quy-trinh-ky-thuat.md mục 5](quy-trinh-ky-thuat.md#5-phát-hành-và-tương-thích): nhánh release, backport, LTS, cam kết tương thích, ngày hết hỗ trợ; `SECURITY.md` với quy trình 24/72 giờ (CMP-10) | | Tài liệu đã duyệt; E2E nâng cấp và hạ cấp N−1 xanh | E2E |
 
 ## 14. Việc tích hợp ext_edr
 
 | Việc | Phase | Bên mini-siem | Bên ext_edr |
 |---|---|---|---|
-| 0.6 | 0 | Gửi 06-2 bản 0.1 | Phản hồi, mở việc `ext_match_id` (VM-8) |
-| 3.1 | 3 | Khung parser cho phép thêm `ext-edr-alert` sau | |
-| 6.0 | 6 | Chốt hợp đồng 1.0 | Ký duyệt, có `ext_match_id` |
-| 6.4 | 6 | Điểm cuối, parser, luật chuyển tiếp, đối soát | Cấu hình chứng chỉ theo tenant, gửi cảnh báo |
-| 6.5 | 6 | Fixture và JSON Schema dùng chung | Chạy bộ tạo thông điệp qua cùng schema |
-| 6.6 | 6 | Báo cáo đối soát | So danh sách đã gửi |
+| 0.6 | 0 | Gửi 06-2 bản 0.2 | Phản hồi về khoá CEF (06-2 mục 3.2) và điểm `cn1` |
+| 3.1 | 3 | Parser `ext-edr-cef` dạng khai báo trong gói nội dung | |
+| 6.0 | 6 | Chốt hợp đồng 1.0 | Ký duyệt; bộ chuyển CEF giữ các khoá bắt buộc |
+| 6.4 | 6 | Nguồn `ext-edr`, parser, luật chuyển tiếp, bản thử, bảng đối soát | Cấu hình đích SIEM, chứng chỉ cho mỗi bản cài, gửi bản thử |
+| 6.5 | 6 | Fixture CEF chung | Chạy bộ chuyển CEF (Go và VRL) qua cùng fixture (việc mở 6 của kế hoạch ext_edr) |
+| 6.6 | 6 | Báo cáo đối soát theo nguồn và ngày | Số cảnh báo đã gửi theo bộ lọc |
 | sau 1.0 | | Hợp đồng 1.1: đồng bộ trạng thái vụ việc ngược về | Nhận và dùng để tinh chỉnh luật |
 
 ## 15. Sổ nợ dự kiến
@@ -270,6 +298,8 @@ Mức: Đỏ chặn thoát phase ghi ở cột Trả; Vàng phải trả trướ
 | TD-06 | REST Registry dùng token quản trị tĩnh | 2.1 | 4.4 | Đỏ ở Phase 4 |
 | TD-07 | Khoá CA lab nằm trong tệp cục bộ | 0.8 | 7.7 | Đỏ ở Phase 7 |
 | TD-08 | Bộ đếm truy vấn đồng thời trong bộ nhớ từng bản Event Search | 4.5 | 7.2 | Vàng |
+| TD-09 | Parser `sshd` viết bằng Go trong Normalizer, chưa qua gói nội dung | 1.5 | 3.1 | Đỏ ở Phase 3 |
+| TD-10 | `go.mod` còn Go 1.25 đã hết hỗ trợ | có sẵn | 0.11 | Đỏ ở Phase 0 |
 
 ## 16. Bộ case chạy lại
 
@@ -286,9 +316,13 @@ Mỗi case có từ phase ghi ở cột Từ và chạy lại ở mọi phase sa
 | KT-07 | Bản ghi hỏng thành Base Event và tra cứu được | 3 | CI mỗi PR |
 | KT-08 | Detection dừng 10 phút → bắt kịp, không thiếu cảnh báo | 5 | CI hằng đêm |
 | KT-09 | Cùng cảnh báo 3 lần → 1 cảnh báo | 1 (detection), 6 (ext_edr) | CI mỗi PR |
-| KT-10 | Đối soát `ext_alert_id` 100% | 6 | Diễn tập hằng tuần |
+| KT-10 | Đối soát cảnh báo ext_edr (`externalId`) 100% theo bộ lọc của Alert sink | 6 | Diễn tập hằng tuần |
 | KT-11 | Sửa dòng kiểm toán → `audit verify` phát hiện | 4 | CI hằng đêm |
 | KT-12 | Thu hồi chứng chỉ → kết nối đóng ≤ 5 s | 2 | CI mỗi PR |
+| KT-13 | Gói nội dung sửa một byte hoặc ký bằng khoá tenant khác → bị từ chối (T-13) | 3 | CI mỗi PR |
+| KT-14 | Luật panic hoặc quá giờ trong Matcher → Event Sink không chậm (T-16) | 5 | CI hằng đêm |
+| KT-15 | Chuỗi đánh dấu trong bản ghi không ra log, metric, span (T-17) | 1 | CI mỗi PR |
+| KT-16 | Tắt Event Sink 10 phút → đối soát báo `missing > 0`, về 0 sau khi chạy lại; canary trễ được báo | 2 | CI hằng đêm |
 
 ## 17. Fitness check theo phase
 
@@ -303,12 +337,14 @@ Mỗi case có từ phase ghi ở cột Từ và chạy lại ở mọi phase sa
 | F-07 | Chất lượng phát hiện | 1 (một luật), 5 (đầy đủ) |
 | F-08 | Hợp đồng không vỡ (`buf breaking`, `oasdiff`, fixture) | 1 (protobuf), 4 (REST), 6 (ext_edr) |
 | F-09 | `govulncheck`, Trivy | 0 |
-| F-10 | `structurizr validate`, container trong DSL khớp `cmd/` | 0 |
+| F-10 | `structurizr validate`, container trong DSL khớp danh sách target đăng ký trong `internal/app` (ADR-0005) | 0 |
+| F-11 | Không lộ nội dung log của tenant ra log, metric, trace (T-17, KT-15) | 1 |
+| F-12 | Đối soát đầu-cuối `missing = 0` sau ân hạn (HLD mục 8.13) | 2 |
 
 ## 18. Mã, PR và test
 
-- Cây thư mục theo [HLD mục 18](03-kien-truc-backend.md#18-tổ-chức-mã-go). Mỗi PR chỉ chạm một khu vực (nhãn issue), trừ PR đổi hợp đồng.
-- Test có ba tầng: unit (mỗi PR), tích hợp với testcontainers (mỗi PR, < 8 phút), E2E Compose (mỗi PR cho KT đánh dấu "mỗi PR", phần còn lại hằng đêm).
+- Cây thư mục theo [HLD mục 18](03-kien-truc-backend.md#18-tổ-chức-mã-go) và [quy-trinh-ky-thuat.md mục 3](quy-trinh-ky-thuat.md#3-tổ-chức-codebase); quy tắc code ở [quy-tac-code.md](quy-tac-code.md). Mỗi PR chỉ chạm một khu vực (nhãn issue), trừ PR đổi hợp đồng.
+- Test chia theo kích cỡ ([quy-trinh-ky-thuat.md mục 4](quy-trinh-ky-thuat.md#4-kiểm-thử)): small (mỗi PR), medium với testcontainers (mỗi PR, < 8 phút), large E2E Compose (mỗi PR cho KT đánh dấu "mỗi PR", phần còn lại hằng đêm); fuzz hằng đêm.
 - Test tải và diễn tập không chạy mỗi PR; kết quả ghi vào `docs/do-tai/` và `docs/dien-tap/` kèm commit đã đo.
 - Một việc trong bảng có thể là nhiều PR; issue đóng khi đủ cột Nghiệm thu.
 
@@ -319,3 +355,19 @@ Mỗi case có từ phase ghi ở cột Từ và chạy lại ở mọi phase sa
 3. Có cần Phase 4 và 5 song song không, tuỳ số người.
 4. Tenant beta là ai và từ khi nào; ảnh hưởng ưu tiên giữa Phase 6 và 7.
 5. Quyết định ĐH#1..12 có hạn chốt ghi ở cột Phụ thuộc của việc dùng chúng; quyết định nào chưa có hạn thì phải chốt trước phase dùng nó.
+6. Bản 0.2 thêm việc vào Phase 0, 1, 2, 3, 5 (0.11–0.15, 1.13, 2.13, 3.12, 3.13, 5.11, 5.12) mà chưa đổi thời lượng; ước lại cùng việc mở 1.
+7. Phase 9 (mục 20) bắt đầu khi nào sau 1.0, và có làm trước Correlation (ĐH#10) không.
+
+## 20. Sau 1.0: Phase 9, collector có quản lý
+
+Thiết kế ở [06-11 phần B](06-thiet-ke-chi-tiet/06-11-quan-ly-collector.md#3-phần-b-kiến-trúc-quản-lý-phase-9), quyết định ở ADR-0009. Thời lượng **(tạm)** 6 tuần; ước lại khi bắt đầu.
+
+| Việc | Mục tiêu và bàn giao | Phụ thuộc | Nghiệm thu | Test |
+|---|---|---|---|---|
+| 9.0 | Duyệt 06-11 phần B; kiểm lại trạng thái OpAMP Supervisor (packages, restart trên Windows) | | Đã duyệt; 06-11 việc mở 1 có kết luận | |
+| 9.1 | Bản build collector bằng `ocb`, khoá phiên bản thành phần; ký, SBOM, provenance như binary chính | 9.0 | Bản build chỉ có thành phần ở 06-11 mục 3.1 | CI |
+| 9.2 | Fleet Manager: đăng ký bằng token và CSR, cấp chứng chỉ qua Registry, máy chủ OpAMP, schema `fleet` | 9.0 | Token hết hạn hoặc hết lượt bị từ chối; chứng chỉ thu hồi đóng kết nối ≤ 5 s | Tích hợp |
+| 9.3 | Cấu hình theo nhóm, danh sách cho phép, triển khai theo lô 5% | 9.2 | Cấu hình có exporter trỏ ra ngoài bị từ chối (T-14); cấu hình hỏng chỉ đến lô đầu và tự dừng | Tích hợp, E2E |
+| 9.4 | Trạng thái collector ghép OpAMP và `source.heartbeat`, trạng thái `silent` | 9.2 | Collector sống mà không gửi log → `silent` đúng ngưỡng | Tích hợp |
+| 9.5 | Trình cài MSI, deb, rpm; kho gói có ký | 9.1 | Cài trên máy sạch, đăng ký, gửi log trong ≤ 10 phút | E2E |
+| 9.6 | Tuần cứng hoá và diễn tập: tắt Fleet Manager 1 giờ khi 100 collector đang gửi | tất cả | `missing = 0` (06-11 mục 7) | Diễn tập |

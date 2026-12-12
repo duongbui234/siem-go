@@ -1,10 +1,14 @@
 # 06-6. Phát hiện: Detection Engine, Sigma, IoC
 
-**HLD cha:** [03 mục 8.4, 8.10](../03-kien-truc-backend.md#84-phát-hiện-lld-06-6)
+**HLD cha:** [03 mục 8.4, 8.10](../03-kien-truc-backend.md#84-phát-hiện-lld-06-6-06-10)
 
 **Trạng thái:** Bản nháp. Mục 3 (lập lịch, checkpoint) và mục 4 (cảnh báo, nén) cần duyệt trước Phase 1 với một luật SQL viết tay; phần còn lại trước Phase 5.
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `detection` đã chạy thử trên PostgreSQL 16; SQL ClickHouse chưa chạy trên máy chủ thật.
+
+**Thay đổi 12/12/2026 (2):** thêm mục 3.5 (tenant và nguồn của kết quả lấy từ việc, T-20); mục 7 tách **phiên bản luật** (Nháp, Phát hành) khỏi **chế độ gán** (Chạy thử, Tín hiệu, Cảnh báo, Tắt) theo [GLOSSARY.md](../../GLOSSARY.md) và 06-10 mục 2.1; mục 11 chia theo nhóm lỗi: lỗi `Transient` giữ checkpoint thay vì đẩy qua sau 3 lần; mục 13 thêm khuyến nghị nano để làm ở Phase 5. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-18, K-20) và phiên thống nhất thiết kế ngày 12/12/2026.
+
+**Thay đổi 12/12/2026:** sửa liên kết HLD cha theo tiêu đề mới của HLD mục 8.4; nội dung chưa sửa. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 1, Detection Engine tách thành hai target Detection Scheduler và Detection Matcher (HLD mục 7, ADR-0005); mục 2, thêm kiểu luật `risk` và chế độ `signal` (06-10 mục 2.1); mục 3.2, `safety_lag` → watermark (HLD mục 8.4); mục 4, cảnh báo sinh từ tín hiệu, mang `signal_ids`, `risk_score`, qua suppression và giới hạn (06-10 mục 5, 6); mục 5, MV `mv_signals` → bộ khớp Go (ADR-0006, HLD mục 8.4); mục 6, bảng ánh xạ Sigma chuyển vào gói nội dung (06-9 mục 3.3); mục 7, thư viện luật lấy từ gói nội dung và ghi đè theo tenant (06-9 mục 4); mục 9, thêm bảng `suppressions`, `rule_alert_rate`, `rule_health` (06-10 mục 3.3).
 
 ---
 
@@ -103,7 +107,20 @@ LIMIT {max_results:UInt32}
 
 Thứ tự bắt buộc: produce mọi cảnh báo lên `alert` và chờ Kafka xác nhận → một giao dịch PostgreSQL cập nhật `checkpoint = to`, `next_run_at`, xoá thuê, ghi `suppressions`. Sập giữa hai bước thì lần sau chạy lại cùng cửa sổ, sinh lại cùng `alert_id`, Alert & Case bỏ trùng.
 
-Kết quả bằng `max_results`: phát `max_results` cảnh báo, ghi `detection.gaps` lý do `truncated`, tăng `siem_detect_truncated_total`. Truy vấn lỗi quá 3 lần liên tiếp cho một cửa sổ: ghi `gaps` lý do `query_failed`, đẩy checkpoint qua để luật không kẹt, và việc chạy bù (`siemctl detect backfill`) đọc bảng `gaps` để chạy lại khi ClickHouse hồi phục.
+Kết quả bằng `max_results`: phát `max_results` cảnh báo, ghi `detection.gaps` lý do `truncated`, tăng `siem_detect_truncated_total` (cách giữ đủ thực thể khi tràn: mục 13 việc 6).
+
+Lỗi truy vấn theo nhóm của [quy-tac-code.md mục 3](../quy-tac-code.md#3-lỗi-panic-và-thoát-chương-trình):
+
+- `Transient` (ClickHouse khởi động lại, mất kết nối, quá tải): **không** đẩy checkpoint. Thử lại có backoff, theo dõi bằng `OutageTracker`; khi hồi phục, chạy bù theo lát `max_window` từ checkpoint cũ (mục 3.2). Một lần ClickHouse dừng không được biến thành khoảng trống phát hiện.
+- Không phải `Transient` (SQL sai, vượt giới hạn tài nguyên của profile, kiểu dữ liệu) lặp 3 lần liên tiếp cho một cửa sổ: ghi `gaps` lý do `query_failed`, đẩy checkpoint qua để luật không kẹt, đặt luật ở trạng thái lỗi kèm cảnh báo vận hành; `siemctl detect backfill` đọc bảng `gaps` để chạy lại sau khi sửa.
+
+### 3.5 Tenant và nguồn của kết quả
+
+Tenant của tín hiệu và cảnh báo lấy từ **việc phát hiện** đã nhận (`tenant.FromJob`, quy-tac-code mục 8), không bao giờ từ dòng kết quả của truy vấn (T-20). Lý do: SQL của luật do người viết luật hoặc gói nội dung cung cấp; một alias như `SELECT 'globex' AS tenant_id` không được làm cảnh báo rơi sang tenant khác. nano gặp đúng lỗi này với trường nguồn (báo cáo nano mục 4.6).
+
+- Trình biên dịch luật (Sigma → SQL, khối `sql` của 06-9 mục 3.3) từ chối luật có cột đầu ra, alias hay biểu thức gán tên `tenant_id`, `source_id` hoặc tên trường hệ thống khác (06-5 mục 2.3), trừ cột do chính trình biên dịch thêm.
+- Trình biên dịch tự thêm `tenant_id` và `source_id` lấy thẳng từ cột của bảng `events` vào SELECT. Lúc chạy, dòng có `tenant_id` khác tenant của việc bị bỏ, log ERROR, tăng `siem_detect_tenant_mismatch_total`; mỗi lần tăng là một bug.
+- Nguồn của tín hiệu là `source_id` của sự kiện gốc; luật gom nhiều sự kiện giữ danh sách các nguồn khác nhau.
 
 ## 4. Cảnh báo, `alert_id` và nén cảnh báo liên tiếp
 
@@ -169,22 +186,43 @@ flowchart LR
 - Viết bằng Go trong `internal/detect/sigma`; không gọi pySigma lúc chạy để giữ một ngôn ngữ, nhưng dùng bộ luật SigmaHQ làm tập kiểm: mục tiêu Phase 5 là biên dịch được ≥ 80% luật thuộc các logsource đã có parser, và mỗi lỗi biên dịch có lý do.
 - Giá trị trong luật luôn là tham số hoặc literal đã escape bằng hàm của `chquery`; không ghép chuỗi SQL tay.
 
-## 7. Vòng đời luật và chế độ theo tenant
+## 7. Phiên bản luật và chế độ gán
+
+Hai khái niệm tách nhau ([GLOSSARY.md](../../GLOSSARY.md)): **phiên bản luật** là thuộc tính của luật, **chế độ gán** là thuộc tính của gán luật cho một tenant. Một phiên bản đã phát hành có thể đang ở chế độ Cảnh báo với tenant này và Chạy thử với tenant khác.
+
+**Phiên bản luật:**
 
 ```mermaid
 stateDiagram-v2
     [*] --> Nhap
-    Nhap --> ChayThu: biên dịch được
-    ChayThu --> BatCanhBao: người có quyền rule enable duyệt
-    ChayThu --> Nhap: sửa
-    BatCanhBao --> ChayThu: hạ chế độ
-    BatCanhBao --> Tat
+    Nhap --> Nhap: sửa
+    Nhap --> PhatHanh: biên dịch được, test đi kèm xanh
+    PhatHanh --> [*]
+```
+
+- Phiên bản ở Nháp sửa được và chỉ chạy được qua `…:test` (chạy trên dữ liệu đã có, không gán cho tenant).
+- Phiên bản đã Phát hành bất biến. Sửa luật là tạo phiên bản Nháp mới.
+
+**Chế độ gán** (định nghĩa đầy đủ ở 06-10 mục 2.1):
+
+```mermaid
+stateDiagram-v2
+    [*] --> ChayThu: gán phiên bản đã phát hành
+    ChayThu --> TinHieu: người có quyền rule enable duyệt
+    ChayThu --> CanhBao: người có quyền rule enable duyệt
+    TinHieu --> CanhBao: rule enable
+    CanhBao --> TinHieu: hạ chế độ
+    TinHieu --> ChayThu: hạ chế độ
+    CanhBao --> ChayThu: hạ chế độ, hoặc giới hạn tự hạ (06-10 mục 6)
     ChayThu --> Tat
+    TinHieu --> Tat
+    CanhBao --> Tat
     Tat --> ChayThu
 ```
 
-- Phiên bản luật bất biến; sửa luật là tạo phiên bản mới. Gán luật cho tenant chọn phiên bản và chế độ.
-- Chạy thử: chạy như thật nhưng ghi `detection.test_results`, không produce `alert`. Console hiện số kết quả mỗi ngày để người viết luật ước báo sai trước khi bật.
+- Gán luật mới, hay đổi phiên bản của một gán, luôn bắt đầu ở Chạy thử.
+- Chạy thử: chạy như thật nhưng chỉ ghi tín hiệu `mode = test`, không góp điểm rủi ro, không produce `alert`. Console hiện số kết quả mỗi ngày để người viết luật ước báo sai trước khi nâng chế độ.
+- Tránh các từ "Bật cảnh báo", "Live", "Staging": không còn dùng.
 - Ngoại lệ theo tenant: danh sách điều kiện loại trừ (máy quản trị, máy quét lỗ hổng) gắn với gán luật, biên dịch thành `AND NOT (...)`.
 - Mọi thay đổi luật, phiên bản, gán, ngoại lệ có kiểm toán.
 
@@ -335,9 +373,10 @@ CREATE TABLE detection.backmatch_jobs (
 
 | Tình huống | Hành vi | Phát hiện bằng |
 |---|---|---|
-| ClickHouse lỗi tạm thời | Thử lại trong thời hạn thuê; hết thì nhả, lần sau chạy lại cùng cửa sổ | `siem_detect_job_errors_total` |
-| Lỗi 3 lần liên tiếp | Ghi `gaps`, đẩy checkpoint, cảnh báo vận hành | `siem_detect_gaps_total` |
-| Kafka `alert` không ghi được | Không lưu checkpoint; cửa sổ được chạy lại | `siem_detect_publish_errors_total` |
+| ClickHouse lỗi `Transient` | Thử lại trong thời hạn thuê; hết thì nhả, lần sau chạy lại cùng cửa sổ; checkpoint không tiến dù lỗi kéo dài; ERROR một lần sau 5 phút (`OutageTracker`) | `siem_detect_job_errors_total{class="transient"}` |
+| Lỗi không phải `Transient` 3 lần liên tiếp | Ghi `gaps`, đẩy checkpoint, luật vào trạng thái lỗi, cảnh báo vận hành (mục 3.4) | `siem_detect_gaps_total` |
+| Dòng kết quả mang `tenant_id` khác tenant của việc | Bỏ dòng, log ERROR (bug, mục 3.5) | `siem_detect_tenant_mismatch_total` |
+| Kafka `alert` không ghi được (`Transient`) | Không lưu checkpoint; cửa sổ được chạy lại | `siem_detect_publish_errors_total` |
 | Engine dừng 10 phút | Khi chạy lại, mỗi luật chạy bù theo `max_window` cho tới khi bắt kịp; tiêu chí Phase 5: bắt kịp không mất cảnh báo | `siem_detect_job_lag_seconds` |
 | Luật mới biên dịch ra SQL quá nặng | Chạy thử bị giới hạn bởi profile `siem_reader`; vượt giới hạn ghi `compile_error` hoặc `last_error`, không bật được | `siem_detect_rule_limit_hits_total` |
 | Tạo MV mới lỗi | Giữ MV cũ, `instant_rulesets.status='failed'`, cảnh báo | log + metric |
@@ -348,6 +387,8 @@ CREATE TABLE detection.backmatch_jobs (
 |---|---|
 | Không mất cửa sổ | Test: kill worker giữa produce và lưu checkpoint → không thiếu cảnh báo, không trùng sau bỏ trùng |
 | Không đọc chéo tenant | Test: luật gán cho `acme` không sinh cảnh báo cho `globex` dù `globex` có sự kiện khớp |
+| Tenant từ việc (T-20) | Test: luật có `SELECT 'globex' AS tenant_id` bị trình biên dịch từ chối; dòng kết quả giả lập lệch tenant bị bỏ và đếm |
+| Lỗi tạm thời không tạo khoảng trống | Test: ClickHouse dừng 20 phút giữa lúc chạy → không có dòng `gaps`, checkpoint không tiến, khi hồi phục chạy bù đủ, đúng một ERROR |
 | Nén | Test: đợt brute force cắt qua ranh giới cửa sổ → đúng 1 cảnh báo, `hit_count` 2 |
 | Công bằng | Test: `acme` có 500 luật, `globex` có 5 → `globex` vẫn chạy đúng lịch (độ trễ < 2 × interval) |
 | Sigma | Bộ luật mẫu từ SigmaHQ biên dịch có báo cáo thành công và lỗi theo lý do |
@@ -358,3 +399,10 @@ CREATE TABLE detection.backmatch_jobs (
 2. VM-3, VM-4 ở HLD.
 3. Luật chuỗi nhiều bước (A rồi B trong 10 phút) bằng SQL `windowFunnel` theo lịch, hay chờ Correlation Engine.
 4. Giới hạn số luật bật mỗi tenant theo gói dịch vụ.
+
+Khuyến nghị từ [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md), làm khi viết bản LLD Phase 5:
+
+5. Lệch pha lịch `hash(tenant_id, rule_id) mod min(chu kỳ/2, cap)` để nhiều luật cùng chu kỳ không chạy cùng giây (K-13); bất biến cấu hình `lease ≥ timeout truy vấn + biên`, kiểm lúc khởi động (K-14); lát chạy bù lỗi vì kích thước thì chia đôi và nhánh "lần chạy đầu thất bại" (K-15); metric `siem_detect_schedule_lag_seconds` theo tenant làm thước đo NFR độ trễ phát hiện (K-16).
+6. Chạy có giới hạn mà không mất thực thể: khi vượt `max_results`, lấy đại diện mới nhất của mỗi thực thể (`LIMIT 1 BY`), đánh dấu lần chạy `partial`; không phủ đủ thì sinh cảnh báo "phủ không đủ" ở mức của luật thay vì cắt im lặng (K-17).
+7. Chế độ gán **Tạm dừng** nhớ chế độ trước đó, khác Tắt (K-11); kết quả Chạy thử và tín hiệu ghi thành OCSF Detection Finding (2004) để tra cứu và viết luật trên luật (K-12, quyết cùng 06-10).
+8. Đối chiếu lùi IoC (mục 8): chống trùng ba lớp (tập giá trị đã săn, sự kiện đã khớp theo id ổn định, gộp theo IoC và lần thấy cuối), phần dư chuyển sang lần sau và ghi vào lịch sử chạy, kết quả đi cùng đường với cảnh báo thường (K-19).

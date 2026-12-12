@@ -2,6 +2,10 @@
 
 **Thay đổi 11/12/2026:** thay lịch học 30 ngày bằng kế hoạch phase của sản phẩm. Sửa theo: quyết định của ddevtk ngày 11/12/2026 (giữ repo, bỏ khung 30 ngày, đổi hướng sang sản phẩm thật) và Claude Doc "mini-siem: Quy trình xây dựng sản phẩm end to end". Lịch học cũ lưu ở [`hoc/ke-hoach-30-ngay.md`](hoc/ke-hoach-30-ngay.md).
 
+**Thay đổi 12/12/2026:** thêm [kiến trúc tổng thể](kien-truc-tong-the.md), [quy trình kỹ thuật](quy-trinh-ky-thuat.md), [quy tắc code](quy-tac-code.md), ADR-0005..0009 (Đề xuất), LLD 06-9..06-11, Phase 9 sau 1.0; HLD lên 0.2. Sửa theo: đề xuất của người viết sau bốn báo cáo nghiên cứu ngày 11/12/2026 ([`nghien-cuu/`](nghien-cuu/)), chưa chốt. Sửa ở: mục 1, 3, 4, 5, 6, 7, 8, 9. Chưa sửa theo: `CLAUDE.md` (trỏ tới quy trình kỹ thuật, quy tắc code), `README.md` và [tong-quan.md](tong-quan.md) (phạm vi collector).
+
+**Thay đổi 12/12/2026 (2):** thêm [`GLOSSARY.md`](../GLOSSARY.md) làm nguồn thuật ngữ, [`docs/rfc/`](rfc/README.md) với RFC-0001 (draft), và việc chốt giấy phép ở mục 9. Sửa theo: [báo cáo nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) và phiên thống nhất thiết kế ngày 12/12/2026.
+
 **Phase hiện tại:** Phase 0 (Nền). Chưa viết mã sản phẩm cho tới khi Phase 0 thoát.
 
 ## 1. Sản phẩm
@@ -17,7 +21,17 @@ Bốn quyết định nền, sẽ thành ADR-0001 đến 0004 ở Phase 0:
 | 0003 | Tenant lấy từ danh tính kết nối (chứng chỉ mTLS hoặc token), không từ nội dung log |
 | 0004 | Kafka (client `franz-go`) thay Redpanda; PostgreSQL làm kho điều khiển |
 
-Kiến trúc backend chi tiết (HLD) ở [`03-kien-truc-backend.md`](03-kien-truc-backend.md), thiết kế chi tiết từng thành phần (LLD) ở [`06-thiet-ke-chi-tiet/`](06-thiet-ke-chi-tiet/README.md), việc cụ thể theo phase ở [`07-ke-hoach-trien-khai.md`](07-ke-hoach-trien-khai.md). Bản định hướng kiến trúc enterprise (Claude Doc "mini-siem: định hướng kiến trúc enterprise") là nguồn của các quyết định còn mở ĐH#1..12.
+Năm quyết định đề xuất ở HLD 0.2, duyệt cùng HLD ở Phase 0 (việc 0.12):
+
+| ADR | Quyết định |
+|---|---|
+| 0005 | Một binary `mini-siem`, chọn vai trò bằng `-target` |
+| 0006 | Luật tức thời bằng bộ khớp Go đọc Kafka, bỏ MV gom luật |
+| 0007 | Tầng tín hiệu và điểm rủi ro theo thực thể |
+| 0008 | Nội dung (parser, luật, ánh xạ) là gói có phiên bản và chữ ký |
+| 0009 | Không agent riêng ở 1.0; collector OTel quản lý bằng OpAMP sau 1.0 |
+
+Kiến trúc tổng thể (khối, luồng, nguyên tắc, ràng buộc tuân thủ) ở [`kien-truc-tong-the.md`](kien-truc-tong-the.md), kiến trúc backend chi tiết (HLD) ở [`03-kien-truc-backend.md`](03-kien-truc-backend.md), thiết kế chi tiết từng thành phần (LLD) ở [`06-thiet-ke-chi-tiet/`](06-thiet-ke-chi-tiet/README.md), việc cụ thể theo phase ở [`07-ke-hoach-trien-khai.md`](07-ke-hoach-trien-khai.md). Bản định hướng kiến trúc enterprise (Claude Doc "mini-siem: định hướng kiến trúc enterprise") là nguồn của các quyết định còn mở ĐH#1..12.
 
 ## 2. Vòng đời
 
@@ -38,16 +52,18 @@ Mỗi sơ đồ là mã trong repo (Structurizr DSL cho C4 và triển khai, Mer
 | D1 | Tầm nhìn và PRD | Phase 0 | `docs/01-tam-nhin-prd.md` |
 | D2 | Yêu cầu phi chức năng (NFR-xx có số và cách đo) | Phase 0 | `docs/02-yeu-cau-phi-chuc-nang.md` |
 | D3 | C4 mức 1 và 2 | Phase 0 | `docs/kien-truc/workspace.dsl` |
-| HLD | Kiến trúc backend: container, luồng, topic, giao diện, HA, quan sát, bảo mật | Phase 0 (đã có bản nháp 0.1) | [`docs/03-kien-truc-backend.md`](03-kien-truc-backend.md) |
+| KT | Kiến trúc tổng thể: khối K1–K13, luồng L1–L13, nguyên tắc NT-xx, ràng buộc CMP-xx | Phase 0 (đã có bản nháp 0.1) | [`docs/kien-truc-tong-the.md`](kien-truc-tong-the.md) |
+| HLD | Kiến trúc backend: container, luồng, topic, giao diện, HA, quan sát, bảo mật | Phase 0 (đã có bản nháp 0.2) | [`docs/03-kien-truc-backend.md`](03-kien-truc-backend.md) |
+| QT | Quy trình kỹ thuật (bậc tài liệu, RFC, tổ chức codebase, test, phát hành, SRE, chuỗi cung ứng) và quy tắc code | Phase 0 (đã có bản nháp 0.1) | [`docs/quy-trinh-ky-thuat.md`](quy-trinh-ky-thuat.md), [`docs/quy-tac-code.md`](quy-tac-code.md) |
 | D4 | Mô hình tenant, ma trận đọc chéo | Phase 0 | `docs/04-mo-hinh-tenant.md` |
 | D5 | Mô hình mối đe doạ STRIDE (T-xx) | Phase 0, cập nhật mỗi LLD | `docs/05-mo-hinh-de-doa.md` |
-| D6 | ADR-0001 đến 0004 (mẫu MADR) | Phase 0 | `docs/adr/` |
+| D6 | ADR-0001 đến 0004 (mẫu MADR 4.0, có mục Xác nhận); ADR-0005 đến 0009 quyết cùng HLD 0.2 | Phase 0 | [`docs/adr/`](adr/README.md) (bản Đề xuất) |
 | D7 | Lược đồ dữ liệu (envelope Kafka, OCSF, DDL) | Phase 1 bản tối thiểu, đủ ở Phase 3 | [`docs/06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md`](06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md) (bản nháp 0.1) |
 | D8 | Sequence có nhánh lỗi | Cùng LLD của luồng | trong từng LLD |
 | D9 | C4 mức 3 cho Ingest Gateway, Normalizer, Detection Engine | Khi viết LLD của container đó | `docs/kien-truc/workspace.dsl` |
 | D10 | Sơ đồ triển khai | Phase 1 (lab), Phase 7 (K8s) | `docs/kien-truc/workspace.dsl` |
-| D11 | Hợp đồng với ext_edr | Phase 1 bản 0.1, bản 1.0 ở Phase 6 | [`docs/06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md`](06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md) (bản 0.1) |
-| LLD | Thiết kế chi tiết từng thành phần (06-3 đến 06-8) | Đầu phase dùng nó | [`docs/06-thiet-ke-chi-tiet/`](06-thiet-ke-chi-tiet/README.md) (bản nháp 0.1) |
+| D11 | Hợp đồng với ext_edr | Phase 1 bản 0.2, bản 1.0 ở Phase 6 | [`docs/06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md`](06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md) (bản 0.2, CEF qua syslog TLS) |
+| LLD | Thiết kế chi tiết từng thành phần (06-3 đến 06-11) | Đầu phase dùng nó | [`docs/06-thiet-ke-chi-tiet/`](06-thiet-ke-chi-tiet/README.md) (bản nháp 0.1) |
 | KH | Kế hoạch triển khai: việc đánh số, nghiệm thu, sổ nợ dự kiến | Phase 0, ước lại sau Phase 1 | [`docs/07-ke-hoach-trien-khai.md`](07-ke-hoach-trien-khai.md) |
 | D12 | Runbook vận hành | Từ Phase 4, đủ ở Phase 7 | `docs/runbooks/` |
 
@@ -62,12 +78,13 @@ Con số trong cột tiêu chí là đề xuất ban đầu; Phase 0 chốt chú
 | 0. Nền | Biết xây gì, cho ai; khung repo chạy được | D1–D6; CI; Compose lab Kafka, ClickHouse, PostgreSQL | 4 ADR đầu Accepted; NFR có số; CI xanh trên `main`; `docker compose up` trên máy sạch dưới 5 phút | không phát hành |
 | 1. Lát cắt mỏng | Một sự kiện đi từ nguồn tới cảnh báo | Ingest Gateway syslog TLS + mTLS; parser sshd → OCSF Authentication; Event Sink; 1 luật theo lịch; cảnh báo lưu PostgreSQL; API đọc cảnh báo | Kịch bản brute force của `loggen` sinh đúng 1 cảnh báo; số Ack = số dòng trong kho; test E2E trong CI dưới 10 phút | v0.1.0 |
 | 2. Nhận log đầy đủ | Nhận mọi kênh, tenant này không làm nghẽn tenant khác | UDP, TCP, HTTP NDJSON, RELP; registry tenant trên PostgreSQL; hạn mức; backpressure | 50.000 EPS liên tục 30 phút, p99 tới Kafka dưới 1 giây; kill gateway giữa tải không mất sự kiện đã Ack; một tenant vượt hạn mức không làm tenant khác giảm quá 5% | v0.2.0 |
-| 3. Chuẩn hoá và kho | Mọi nguồn vào kho đúng lớp OCSF | Parser registry có phiên bản, GeoIP, DLQ, TTL | 100% kịch bản `loggen` vào đúng `class_uid`; bản ghi parse lỗi vẫn tra được; test cách ly tenant ở kho xanh | v0.3.0 |
+| 3. Chuẩn hoá và kho | Mọi nguồn vào kho đúng lớp OCSF | Parser khai báo trong gói nội dung có chữ ký, Content Service, GeoIP, ngữ cảnh tài sản, DLQ, TTL | 100% kịch bản `loggen` vào đúng `class_uid`; bản ghi parse lỗi vẫn tra được; test cách ly tenant ở kho xanh | v0.3.0 |
 | 4. Truy cập và tra cứu | Analyst tra cứu đúng tenant được cấp | API Gateway, Identity & Access (MFA), kiểm toán, Event Search, console tối thiểu | Đọc chéo tenant trả rỗng hoặc 403 ở 100% ca; mọi tra cứu có kiểm toán; truy vấn 24 giờ dưới 3 giây p95 | v0.4.0 |
-| 5. Phát hiện | Bắt được tấn công, ít báo sai | Detection Engine theo lịch và tức thời, Sigma → SQL, vòng đời luật, IoC đối chiếu lùi | Recall 100% trên bộ hồi quy `loggen`; báo sai dưới ngưỡng NFR; engine dừng 10 phút thì chạy bù đủ | v0.5.0 |
+| 5. Phát hiện | Bắt được tấn công, ít báo sai | Detection Scheduler và Detection Matcher, Sigma → SQL, vòng đời luật, tầng tín hiệu và luật rủi ro, suppression, IoC đối chiếu lùi | Recall 100% trên bộ hồi quy `loggen`; báo sai dưới ngưỡng NFR; engine dừng 10 phút thì chạy bù đủ | v0.5.0 |
 | 6. Cảnh báo, vụ việc, ext_edr | Xử lý vụ việc trọn vòng | Alert & Case Service, SLA, thông báo, hợp đồng ext_edr 1.0 | Gửi lại cùng cảnh báo 3 lần chỉ sinh 1 cảnh báo; đối chiếu `alert_id` khớp 100% | v0.6.0 |
 | 7. Vận hành và beta | Sống sót khi hỏng, chạy ở môi trường thật | Helm chart, HA, sao lưu và khôi phục, tầng lạnh, runbook, 1–2 tenant beta | Mất 1 node mỗi loại vẫn nhận và tra cứu; khôi phục đạt RPO/RTO; chaos test xanh 4 tuần liên tiếp | v1.0.0-beta.N |
-| 8. GA | Đưa vào vận hành được | Rà soát bảo mật độc lập, SBOM, ký image, tài liệu cài đặt, ma trận nghiệm thu | Mọi NFR có bằng chứng đo; không còn lỗi bảo mật mức Cao; sổ nợ không còn mục Đỏ | v1.0.0 |
+| 8. GA | Đưa vào vận hành được | Rà soát bảo mật độc lập, SBOM, ký image, provenance SLSA, tài liệu cài đặt, ma trận nghiệm thu | Mọi NFR có bằng chứng đo; không còn lỗi bảo mật mức Cao; sổ nợ không còn mục Đỏ | v1.0.0 |
+| 9. Collector có quản lý (sau 1.0) | MSSP quản lý đội collector từ mini-siem | Bản build OTel Collector, Fleet Manager qua OpAMP, trình cài | Tắt Fleet Manager 1 giờ không mất log; cấu hình trỏ ra ngoài bị từ chối | v1.1.0 **(tạm)** |
 
 Quy tắc cho mọi phase:
 
@@ -81,13 +98,13 @@ Quy tắc cho mọi phase:
 - Chu kỳ 2 tuần: đầu chu kỳ chọn issue; cuối chu kỳ demo kịch bản tấn công của `loggen` với phần mới và ghi 5 dòng retro vào `docs/nhat-ky/AAAA-MM-DD.md`.
 - Spike có hạn tối đa 2 ngày, kết quả là một ADR hoặc một dòng trong LLD.
 - Trunk-based, nhánh ngắn `feat/...`, `fix/...`, `docs/...`, squash merge qua PR; Conventional Commits; tag chỉ cho bản phát hành `vX.Y.Z`.
-- Thay đổi chạm hợp đồng (API, lược đồ sự kiện, topic, envelope, hợp đồng ext_edr) cần RFC trong `docs/rfc/` và ADR trước khi viết mã. Đổi lược đồ theo expand, migrate, contract.
+- Thay đổi chạm hợp đồng (API, lược đồ sự kiện, topic, envelope, định dạng gói nội dung, hợp đồng ext_edr) cần RFC trong `docs/rfc/` và ADR trước khi viết mã. Đổi lược đồ theo expand, migrate, contract. Ba bậc tài liệu, trạng thái RFC và 11 tiêu chí đủ thiết kế ở [quy-trinh-ky-thuat.md mục 2](quy-trinh-ky-thuat.md#2-thiết-kế-trước-mã).
 
 ## 6. Chất lượng, nợ kỹ thuật, fitness check
 
 - **PR xong khi:** `make check` và cổng CI xanh; có test cho đường bình thường và ít nhất một điểm hỏng; LLD và sơ đồ khớp mã; nợ mới vào sổ.
 - **Sổ nợ** ở `docs/no-ky-thuat.md`, mã TD-xx cố định, mức Đỏ/Vàng/Xanh. Khoảng 20% mỗi chu kỳ dành cho nợ; phase không thoát khi còn nợ Đỏ. Hai mục đầu: TD-01 registry tenant là tệp YAML ở Phase 1; TD-02 `loggen` gắn tenant trong STRUCTURED-DATA (phải trả trước khi viết test cách ly tenant).
-- **Fitness check** F-01 đến F-10 chạy tự động trong CI. Ba cái cốt lõi: F-03 đọc chéo tenant luôn bị từ chối, F-04 không mất dữ liệu sau Ack (kiểm toán số lượng), F-07 chất lượng phát hiện không giảm.
+- **Fitness check** F-01 đến F-12 chạy tự động trong CI (danh sách ở [07 mục 17](07-ke-hoach-trien-khai.md#17-fitness-check-theo-phase)). Ba cái cốt lõi: F-03 đọc chéo tenant luôn bị từ chối, F-04 không mất dữ liệu sau Ack (kiểm toán số lượng), F-07 chất lượng phát hiện không giảm.
 
 ## 7. Bảng cổng lab
 
@@ -96,7 +113,7 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 | Dịch vụ | Cổng | Ghi chú |
 |---|---|---|
 | Ingest syslog UDP/TCP | 5514 | 514 cần quyền root |
-| Ingest syslog TLS | 6514 | cổng chuẩn syslog-TLS (RFC 5425) |
+| Ingest syslog TLS | 6514 | cổng chuẩn syslog-TLS (RFC 5425); ext_edr gửi CEF vào đây (06-2) |
 | Kafka broker 1–3 | 19092, 29092, 39092 | |
 | Kafka UI | 8085 | |
 | ClickHouse HTTP/native | 8124 / 9001 | |
@@ -104,12 +121,13 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 | Prometheus / Grafana | 9091 / 3001 | |
 | Jaeger UI | 16687 | |
 | Ingest RELP | 2514 | đề xuất trong LLD 06-4 |
-| Ingest HTTPS (NDJSON, ext_edr) | 8443 | đề xuất trong LLD 06-4 |
+| Ingest HTTPS (NDJSON, OTLP/HTTP) | 8443 | đề xuất trong LLD 06-4, 06-11 |
 
 ## 8. Thư viện chính
 
 | Việc | Thư viện |
 |---|---|
+| Ngôn ngữ | Go 1.27 ([quy-tac-code.md mục 1](quy-tac-code.md#1-phiên-bản-go-và-toolchain)) |
 | Kafka | `github.com/twmb/franz-go` |
 | ClickHouse | `github.com/ClickHouse/clickhouse-go/v2` |
 | PostgreSQL | `github.com/jackc/pgx/v5` |
@@ -118,6 +136,8 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 | Metrics | `github.com/prometheus/client_golang` |
 | Protobuf | `buf` + `google.golang.org/protobuf` |
 | Test tích hợp | `github.com/testcontainers/testcontainers-go` |
+| So sánh trong test | `github.com/google/go-cmp/cmp` (không dùng thư viện assert) |
+| Collector (cấu hình mẫu từ Phase 2) | OpenTelemetry Collector; `github.com/open-telemetry/opamp-go` cho Fleet Manager ở Phase 9 |
 
 ## 9. Việc của Phase 0
 
@@ -133,3 +153,10 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [ ] Mở sổ nợ với TD-01, TD-02 và milestone cho Phase 0 đến 8
 - [x] Viết HLD, các LLD bản nháp 0.1 (gồm lược đồ sự kiện, hợp đồng ext_edr 0.1) và kế hoạch triển khai chi tiết (11/12/2026)
 - [ ] Duyệt HLD và các LLD của Phase 1 (việc 0.5 trong kế hoạch triển khai)
+- [x] Viết kiến trúc tổng thể, HLD 0.2, LLD 06-9..06-11, 06-2 bản 0.2, quy trình kỹ thuật, quy tắc code, ADR-0001..0009 bản Đề xuất (12/12/2026)
+- [ ] Duyệt ADR-0005..0009, quy trình kỹ thuật và quy tắc code (việc 0.12, 0.13)
+- [ ] Nâng Go 1.27 (việc 0.11)
+- [ ] Áp HLD 0.2 vào các LLD của Phase 1 (việc 0.14)
+- [ ] Mở hồ sơ câu hỏi pháp lý CMP-04, CMP-06 (việc 0.15)
+- [ ] Chốt giấy phép của mini-siem (`LICENSE`) trước khi tham khảo thêm mã của dự án khác; nano là AGPL-3.0, mới chỉ lấy ý tưởng
+- [x] Áp nhóm khuyến nghị Phase 0 từ báo cáo nano vào 06-1, 06-3, 06-4, 06-5, 06-6, 06-8, 06-9, ADR-0003, 0006, 0008, HLD; viết RFC-0001 (12/12/2026)

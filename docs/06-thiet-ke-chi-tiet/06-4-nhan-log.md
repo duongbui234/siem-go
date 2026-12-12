@@ -6,6 +6,10 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `registry` đã chạy thử trên PostgreSQL 16.
 
+**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 2, thêm kênh OTLP/HTTP (06-11 mục 2.1), ext_edr gửi CEF qua syslog TLS với một chứng chỉ mỗi bản cài thay HTTPS NDJSON (06-2 mục 2); mục 3, Gateway ghi số đếm vào `audit.counts` (HLD mục 8.13); mục 5.2, Registry thêm `data_region`, kênh nội dung của tenant, ngữ cảnh tài sản có khoảng hiệu lực, sức khoẻ nguồn theo lệch khối lượng (HLD mục 8.8); mục 9, việc đánh giá Vector thay bằng kiểm cấu hình OTel Collector (06-11 mục 2.3, ADR-0009).
+
+**Thay đổi 12/12/2026 (2):** danh tính nguồn quyết định cả tenant, nguồn và tập parser được phép (`allowed_parsers`, mục 5.3); gỡ nguồn là xoá mềm (`status = 'removed'`, mục 5.4); thu hồi thông tin xác thực có trạng thái hiệu lực đo được (`registry.gateway_state`, mục 5.5, NFR-18); token có tiền tố hiển thị; hành vi khi lỗi chia theo nhóm lỗi (quy-tac-code mục 3). Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-6, K-7, K-10) và phiên thống nhất thiết kế ngày 12/12/2026. Chạm hợp đồng `RegistryService` ở 06-3.
+
 ---
 
 ## 1. Mục tiêu và ranh giới
@@ -157,17 +161,23 @@ CREATE TABLE registry.sources (
     allowed_channels          text[] NOT NULL CHECK (cardinality(allowed_channels) > 0),
     parser                    text NOT NULL DEFAULT 'auto',
     parser_version            text NOT NULL DEFAULT '',
+    -- parser = 'auto' chỉ được chọn trong tập này; định dạng tự khai không vượt được nó (mục 5.3).
+    allowed_parsers           text[] NOT NULL DEFAULT '{}',
     timezone                  text NOT NULL DEFAULT 'UTC',
     max_record_bytes          integer NOT NULL DEFAULT 65536 CHECK (max_record_bytes BETWEEN 1024 AND 1048576),
     eps_limit                 integer NOT NULL DEFAULT 0,
     expected_interval_seconds integer NOT NULL DEFAULT 900,
     trusted_proxy             boolean NOT NULL DEFAULT false,
-    status                    text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+    status                    text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled', 'removed')),
+    removed_at                timestamptz,
+    removed_by                text,
     created_at                timestamptz NOT NULL DEFAULT now(),
     updated_at                timestamptz NOT NULL DEFAULT now(),
     row_version               bigint NOT NULL DEFAULT 1,
     revision                  bigint NOT NULL DEFAULT nextval('registry.revision_seq'),
-    PRIMARY KEY (tenant_id, source_id)
+    PRIMARY KEY (tenant_id, source_id),
+    CHECK (parser <> 'auto' OR cardinality(allowed_parsers) > 0),
+    CHECK ((status = 'removed') = (removed_at IS NOT NULL))
 );
 
 -- Một dải IP trên một cổng chỉ thuộc một nguồn, để IP → tenant không mơ hồ.
@@ -177,7 +187,7 @@ CREATE TABLE registry.source_ip_ranges (
     cidr          cidr NOT NULL,
     listener_port integer NOT NULL,
     PRIMARY KEY (tenant_id, source_id, cidr, listener_port),
-    FOREIGN KEY (tenant_id, source_id) REFERENCES registry.sources ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, source_id) REFERENCES registry.sources ON DELETE RESTRICT,
     EXCLUDE USING gist (cidr inet_ops WITH &&, listener_port WITH =)
 );
 
@@ -188,14 +198,15 @@ CREATE TABLE registry.credentials (
     kind                    text NOT NULL CHECK (kind IN ('client_cert', 'ingest_token')),
     cert_fingerprint_sha256 text UNIQUE,
     token_sha256            text UNIQUE,
+    token_prefix            text CHECK (token_prefix ~ '^sit_[A-Za-z0-9_-]{4}$'),  -- 8 ký tự đầu, chỉ để hiển thị
     not_after               timestamptz NOT NULL,
     revoked_at              timestamptz,
     revoked_reason          text,
     created_at              timestamptz NOT NULL DEFAULT now(),
     created_by              text NOT NULL,
-    FOREIGN KEY (tenant_id, source_id) REFERENCES registry.sources ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, source_id) REFERENCES registry.sources ON DELETE RESTRICT,
     CHECK ((kind = 'client_cert') = (cert_fingerprint_sha256 IS NOT NULL)),
-    CHECK ((kind = 'ingest_token') = (token_sha256 IS NOT NULL))
+    CHECK ((kind = 'ingest_token') = (token_sha256 IS NOT NULL AND token_prefix IS NOT NULL))
 );
 
 -- Nhật ký thay đổi cho WatchSources, ghi cùng giao dịch với thay đổi, giữ 24 giờ.
@@ -216,7 +227,16 @@ CREATE TABLE registry.source_health (
     last_records   bigint NOT NULL DEFAULT 0,
     silent_since   timestamptz,
     PRIMARY KEY (tenant_id, source_id),
-    FOREIGN KEY (tenant_id, source_id) REFERENCES registry.sources ON DELETE CASCADE
+    FOREIGN KEY (tenant_id, source_id) REFERENCES registry.sources ON DELETE RESTRICT
+);
+
+-- Revision Registry mà từng gateway đã áp vào cache; dùng để tính hiệu lực của thu hồi (mục 5.5).
+CREATE TABLE registry.gateway_state (
+    gateway_id        text PRIMARY KEY,
+    applied_revision  bigint NOT NULL,
+    last_seen         timestamptz NOT NULL,
+    registered_at     timestamptz NOT NULL DEFAULT now(),
+    retired_at        timestamptz          -- gateway đã rút khỏi cụm, không còn tính
 );
 ```
 
@@ -224,7 +244,32 @@ CREATE TABLE registry.source_health (
 
 - Chứng chỉ client: Registry tạo CSR hộ hoặc nhận CSR từ khách, gửi sang dịch vụ ký (khoá CA không ở máy Registry), lưu vân tay. Hạn mặc định 397 ngày, gia hạn trước 30 ngày có thông báo.
 - Token ingest: 32 byte ngẫu nhiên, mã hoá base64url, tiền tố `sit_` để quét bí mật nhận ra; chỉ hiện một lần; lưu SHA-256.
-- Thu hồi: đặt `revoked_at`, ghi `registry.changes` kind `credential_revoked` trong cùng giao dịch, kiểm toán.
+- Token hiện một lần lúc tạo; Registry chỉ giữ SHA-256 và `token_prefix` (8 ký tự đầu, ví dụ `sit_Q3xa`) để quản trị nhận ra token trong danh sách mà không lộ giá trị.
+- Thu hồi: đặt `revoked_at`, ghi `registry.changes` kind `credential_revoked` trong cùng giao dịch, kiểm toán. API trả `202` kèm `revision` và `effective` (mục 5.5).
+
+### 5.3 Chọn parser trong phạm vi nguồn
+
+Danh tính nguồn quyết định parser, không phải nội dung log. Nguồn khai một parser cụ thể, hoặc `auto` kèm `allowed_parsers` không rỗng. Với `auto`, Normalizer chỉ dò định dạng (06-5 mục 2.2) **trong** `allowed_parsers`; định dạng tự khai trỏ ra ngoài tập đó (APP-NAME `sshd` trên nguồn chỉ cho `nginx`) không đổi parser: bản ghi đi theo nhánh không parser được, và giá trị tự khai được giữ ở `unmapped.claimed_format`. Nguồn gom nhiều ứng dụng (máy chủ rsyslog trung gian) khai đủ các parser nó cần.
+
+Lý do: nếu nội dung chọn được parser, một nguồn bị chiếm có thể đẩy bản ghi vào parser khác để tạo sự kiện lớp OCSF mà nguồn đó không bao giờ sinh ra (T-19). nano đi tới cùng kết luận sau một lỗi thật (báo cáo nano mục 3).
+
+### 5.4 Gỡ nguồn
+
+Nguồn không bị xoá cứng (`DELETE …/sources/{source}` của 06-3 là gỡ). Trong một giao dịch: `status = 'removed'`, đặt `removed_at`, `removed_by`; thu hồi mọi thông tin xác thực còn hiệu lực; xoá dải IP khỏi `source_ip_ranges` để dải đó cấp được cho nguồn khác; ghi `registry.changes` kind `source_removed`; kiểm toán.
+
+- `source_id` của nguồn đã gỡ không cấp lại trong cùng tenant (khoá chính giữ dòng), để sự kiện cũ trong kho không bị gán nhầm cho nguồn mới cùng tên.
+- Cảnh báo "nguồn im lặng" bỏ qua nguồn đã gỡ. Không thể dùng việc gỡ để che một luồng đang chạy, vì gỡ cũng thu hồi danh tính: luồng đó bị từ chối ngay và hiện ở `siem_ingest_rejected_total{reason="source_removed"}`.
+- Khôi phục nguồn đã gỡ là tạo nguồn mới với `source_id` mới.
+
+### 5.5 Hiệu lực của thu hồi
+
+Thu hồi ở `revision` R có hiệu lực (`effective = true`) khi mọi gateway trong `registry.gateway_state` có `retired_at IS NULL` thoả một trong hai:
+
+1. `applied_revision ≥ R`, hoặc
+2. `last_seen < now() − 60 s`: gateway đó mất liên lạc quá thời hạn cache (mục 6), nên đã tự bỏ cache và đang từ chối mọi danh tính.
+
+Gateway báo `applied_revision` bằng `ReportApplied` (06-3 mục 2.2) mỗi 2 s và ngay sau khi áp một thay đổi. Không gateway nào được coi là "đã áp" khi chưa có bằng chứng. `GET …/credentials/{id}` trả `effective` và `effective_at`. NFR-18: p99 tới `effective` ≤ 5 s khi mọi gateway khoẻ, và luôn ≤ 60 s.
+
 
 **WatchSources:** mỗi bản Registry giữ một vòng đọc `registry.changes` theo `revision` (đánh thức bằng `LISTEN registry_changes`, phòng mất thông báo thì đọc lại mỗi 5 s) và phát cho subscriber. Dòng cũ hơn 24 giờ bị xoá bởi việc định kỳ.
 
@@ -232,12 +277,14 @@ CREATE TABLE registry.source_health (
 
 ## 6. Hành vi khi lỗi
 
+Nhóm lỗi theo [quy-tac-code.md mục 3](../quy-tac-code.md#3-lỗi-panic-và-thoát-chương-trình): `Transient` (Kafka, Registry, mạng) thì giữ bản ghi và chờ hoặc dồn áp lực ngược, không bỏ phần đã nhận qua kênh có Ack; `Data` (một bản ghi hỏng) thì xử lý riêng bản ghi đó và đi tiếp.
+
 | Tình huống | Hành vi | Phát hiện bằng |
 |---|---|---|
-| Kafka chậm, hàng đợi tenant đầy | TCP/TLS ngừng đọc socket; RELP chưa Ack; HTTP `429`; UDP bỏ và đếm | `siem_ingest_throttled_total`, `siem_ingest_udp_dropped_total` |
+| Kafka chậm, hàng đợi tenant đầy (`Transient`) | TCP/TLS ngừng đọc socket; RELP chưa Ack; HTTP `429`; UDP bỏ và đếm | `siem_ingest_throttled_total`, `siem_ingest_udp_dropped_total` |
 | Kafka không xác nhận quá 30 s | `/readyz` lỗi, LB rút gateway | `siem_ingest_ack_seconds`, cảnh báo `IngestKafkaStalled` |
-| Producer báo lỗi vĩnh viễn với một bản ghi (quá `max.message.bytes`) | RELP/HTTP: trả lỗi cho bản đó; syslog: đếm và ghi log cấp lỗi (không Ack nên không có cách báo nguồn) | `siem_ingest_publish_errors_total{kind}` |
-| Registry mất | Dùng cache còn hạn; danh tính mới bị từ chối | `siem_ingest_rejected_total{reason="registry_unavailable"}` |
+| Producer báo lỗi vĩnh viễn với một bản ghi (quá `max.message.bytes`, `Data`) | RELP/HTTP: trả lỗi cho bản đó; syslog: đếm và ghi log cấp lỗi (không Ack nên không có cách báo nguồn) | `siem_ingest_publish_errors_total{kind}` |
+| Registry mất (`Transient`) | Dùng cache còn hạn; danh tính mới bị từ chối | `siem_ingest_rejected_total{reason="registry_unavailable"}` |
 | Luồng `WatchSources` đứt | Nối lại với backoff; cache hết hạn sau 60 s nếu chưa nối lại được | `siem_registry_watch_connected` |
 | Khung octet-counting sai | Đóng kết nối, ghi log có IP nguồn | `siem_ingest_framing_errors_total` |
 | Tenant bị tạm ngừng | Đóng kết nối, từ chối kết nối mới | `siem_ingest_rejected_total{reason="tenant_suspended"}` |
@@ -257,7 +304,9 @@ CREATE TABLE registry.source_health (
 | Tenant từ danh tính | Có test: chứng chỉ `acme` gửi `tenant="globex"` → sự kiện thuộc `acme`, `tenant_mismatch` tăng |
 | Framing | Fuzz test cho `framing` chạy ít nhất 10 phút trong CI hằng đêm, không panic |
 | Backpressure tách tenant | Test: `globex` vượt hạn mức gấp 5, thông lượng `acme` giảm < 5% (NFR-08) |
-| Thu hồi | Test: thu hồi chứng chỉ → kết nối đang mở bị đóng trong ≤ 5 s |
+| Thu hồi | Test: thu hồi chứng chỉ → kết nối đang mở bị đóng trong ≤ 5 s; `effective` chỉ thành true khi mọi gateway đã báo `applied_revision ≥ R` hoặc mất liên lạc quá 60 s (test với một gateway treo) |
+| Parser trong phạm vi nguồn | Test (T-19): nguồn `allowed_parsers = [nginx]` gửi dòng APP-NAME `sshd` → không ra sự kiện lớp 3002, `unmapped.claimed_format = "sshd"` |
+| Gỡ nguồn | Test: gỡ nguồn → credential bị thu hồi trong cùng giao dịch, kết nối bị từ chối với `reason="source_removed"`, tạo lại cùng `source_id` bị từ chối |
 | Kiểm toán số lượng | Bộ đếm Ack theo (tenant, giờ) xuất ra được để F-04 so với số dòng trong kho |
 
 ## 9. Việc còn mở
@@ -266,3 +315,4 @@ CREATE TABLE registry.source_health (
 2. UDP qua LB: L4 LB có giữ IP nguồn không (cần để xác thực theo dải IP). Phương án: DSR hoặc PROXY protocol v2 trên TCP; UDP đặt gateway ở mạng có IP thật.
 3. VM-2 nguồn rất nóng.
 4. Dịch vụ ký chứng chỉ: tự viết nhỏ hay dùng step-ca, Vault PKI. Chốt ở Phase 2.
+5. Kiểm tra sức khoẻ nguồn lệch múi giờ (K-41 của báo cáo nano): cờ "múi giờ giả định" trên sự kiện và cảnh báo khi trung vị `time − received_at` gần một độ lệch múi giờ thật. Viết khi làm sức khoẻ nguồn ở Phase 2.

@@ -6,6 +6,10 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL PostgreSQL (`alertcase.outbox`) và protobuf đã chạy thử (PostgreSQL 16, `protoc` của `grpcio-tools`); DDL ClickHouse chưa chạy trên máy chủ thật, phải chạy lại khi chọn bản LTS (VM-1).
 
+**Thay đổi 12/12/2026 (2):** mục 6.2 đánh dấu `ocsf_json String` và `unmapped_json String` là **(tạm)**, chờ [RFC-0001](../rfc/0001-kho-su-kien-cot-json.md) (cột `JSON` gốc, cột trích sinh từ một tệp nguồn); mục 5.1 thêm `metadata.tenant_uid` (luôn ghi đè từ envelope), `unmapped.claimed_format` và quy tắc khoá `siem.*` chỉ do Normalizer ghi (T-19, 06-5 mục 2.3). Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-8).
+
+**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này, nguồn khi sửa ghi trong ngoặc: mục 3.1, công thức `event_id` kênh ext dùng `ext_match_id` → theo nội dung CEF (06-2 mục 4.3), thêm kênh OTLP (VM-15); mục 4, `go_package` từ `api/gen/…` sang `gen/…` (HLD mục 18), `siem.alert.v1.Alert` thêm `risk_score`, `signal_ids`, `mitre_tactics`, `ORIGIN_RISK_RULE` (06-10 mục 3.1), `Channel` thêm OTLP/HTTP; mục 5.7, ext_edr ánh xạ từ CEF (06-2 mục 4.1); mục 6.2, `tokenbf_v1` → text index (HLD mục 13, VM-11) và Event Sink ghi bảng local từng shard với `insert_quorum` (HLD mục 8.3); mục 6.3, DDL `signals` cũ của MV thay bằng 06-10 mục 3.2, thêm bảng `pipeline_counts` (HLD mục 8.13); mục 6.4, đối chiếu thiết lập row policy bắt buộc ở HLD mục 12.
+
 ---
 
 ## 1. Mục tiêu và ranh giới
@@ -277,6 +281,8 @@ message DeadLetter {
 | `time` | Thời điểm sự kiện, mili giây epoch |
 | `raw_data` | Bản ghi gốc |
 | `unmapped` | Trường parser đọc được nhưng chưa có chỗ |
+| `unmapped.claimed_format` | Định dạng tự khai (APP-NAME, tiền tố `CEF:`…) khi nó không được dùng để chọn parser (06-5 mục 2.2) |
+| `metadata.tenant_uid` | Luôn bằng `tenant_id` của envelope; Normalizer ghi đè mọi giá trị parser đặt (T-19) |
 | `siem.tenant_id`, `siem.source_id` | Từ envelope |
 | `siem.parser`, `siem.parser_version` | Parser đã chạy |
 | `siem.received_at`, `siem.ingest_attempt_id` | Từ envelope |
@@ -284,6 +290,8 @@ message DeadLetter {
 | `siem.time_suspect` | `true` khi `time` lệch quá giới hạn ở HLD mục 2 |
 | `siem.ioc` | Danh sách nhãn IoC khớp |
 | `siem.origin_id` | Định danh gốc ở hệ khác (ext_edr) |
+
+Mọi khoá `siem.*` là trường hệ thống: chỉ Normalizer ghi. Parser không được ánh xạ vào `siem.*`, và khoá `siem.*` đến từ log bị xoá trước khi làm giàu (06-5 mục 2.3).
 
 `type_uid = class_uid × 100 + activity_id` theo OCSF.
 
@@ -340,7 +348,7 @@ Sysmon EventID 1 (Process Create) → `activity_id` 1 (Launch). `process.name`, 
 
 ### 5.7 ext_edr → Detection Finding (2004)
 
-Ở [06-2 mục 4](06-2-hop-dong-ext-edr.md#4-trường-và-mapping-ocsf).
+Ở [06-2 mục 4.1](06-2-hop-dong-ext-edr.md#41-ánh-xạ-ocsf).
 
 ## 6. DDL ClickHouse
 
@@ -455,8 +463,8 @@ CREATE TABLE siem.events
     time_suspect      UInt8,
     parse_error       LowCardinality(String),
     raw_data          String CODEC(ZSTD(3)),
-    ocsf_json         String CODEC(ZSTD(3)),
-    unmapped_json     String CODEC(ZSTD(3)),
+    ocsf_json         String CODEC(ZSTD(3)),   -- (tạm) RFC-0001 đề xuất event JSON
+    unmapped_json     String CODEC(ZSTD(3)),   -- (tạm) RFC-0001 đề xuất unmapped JSON
 
     INDEX idx_ingest_time ingest_time TYPE minmax GRANULARITY 1,
     INDEX idx_src_ip src_ip TYPE bloom_filter(0.01) GRANULARITY 4,
@@ -489,6 +497,8 @@ FROM siem.events_raw;
 ```
 
 **Vì sao như vậy:**
+
+- `ocsf_json String`, `unmapped_json String` và danh sách cột trích viết tay là **(tạm)**. [RFC-0001](../rfc/0001-kho-su-kien-cot-json.md) đề xuất cột `JSON` gốc (`event`, `unmapped`), cột trích tính trong MV và sinh từ `schema/promoted.yaml`; quyết sau spike đầu Phase 3, trước khi bảng có dữ liệu khách. Phase 1 dùng DDL dưới đây.
 
 - `PARTITION BY (storage_class, ngày nhận)`: không phân vùng theo tenant (quá nhiều part khi có hàng trăm tenant). `storage_class` là mã gói lưu trữ (≤ 8 gói, ĐH#6), nên mọi dòng trong một phân vùng hết hạn cùng ngày và `ttl_only_drop_parts` xoá cả part thay vì viết lại.
 - `cold_at`, `expires_at` do Normalizer tính: `toStartOfDay(received_at) + (số ngày của gói + 1) ngày`. Thời gian lưu là "ít nhất N ngày", và mọi dòng một phân vùng có cùng mốc.

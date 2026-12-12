@@ -6,6 +6,10 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `iam`, `audit`, `search` đã chạy thử trên PostgreSQL 16.
 
+**Thay đổi 12/12/2026 (2):** thêm mục 2.4 (tập tenant được cấp tính ở một gói `internal/authz/scope`, dùng chung cho đọc, đếm, xuất và sửa; đóng khi lỗi, không cache lỗi); tiêu chí F-03 phủ cả đường đếm và sửa; mục 8 thêm khuyến nghị nano cho Phase 4. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-26) và phiên thống nhất thiết kế ngày 12/12/2026.
+
+**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 2.1, quyền mới `suppression:create`, `content:publish` (06-10 mục 5, 06-9 mục 6); mục 3.1 và việc mở về tìm văn bản, `tokenbf_v1` → text index với `hasAllTokens`, `hasAnyTokens` (HLD mục 13, VM-11); mục 3, trang thực thể theo tenant (06-10 mục 4).
+
 ---
 
 ## 1. Mục tiêu và ranh giới
@@ -45,6 +49,29 @@ Quyết định = có `role_binding` của chủ thể cho tenant đích mà vai
 ### 2.3 Gateway
 
 Envoy với bộ lọc `ext_authz` (gRPC) **(tạm, ADR ở Phase 4)**. Cấu hình route sinh từ OpenAPI (`x-siem-permission`), nên không có route nào thiếu quyền. Trình tự ở [HLD mục 8.6](../03-kien-truc-backend.md#86-tra-cứu-lld-06-8); principal chuyển xuống bằng JWS ở [06-3 mục 2.3](06-3-giao-dien-api.md#23-identity--access).
+
+### 2.4 Tập tenant được cấp
+
+Mọi đường chạm dữ liệu của tenant (đọc, đếm, thống kê, xuất, sửa) lấy tập tenant được cấp của principal từ **một** gói, `internal/authz/scope`. Không dịch vụ nào tự viết lại vị từ tenant.
+
+```go
+// Scope là tập tenant một principal được dùng cho một quyền.
+// Chỉ tạo được qua Resolver; giá trị rỗng nghĩa là không được gì.
+type Scope struct{ /* tenant.ID đã xác minh */ }
+
+type Resolver interface {
+    // Lỗi khi không xác định được quyền: người gọi trả 503, không đoán.
+    Resolve(ctx context.Context, p Principal, perm Permission) (Scope, error)
+}
+```
+
+| Quy tắc | Lý do |
+|---|---|
+| Một vị từ cho đọc, đếm, xuất và sửa của alert, case, tín hiệu, việc tra cứu nền | nano từng lọc đúng đường đọc nhưng quên đường đếm và đường sửa, thành lỗi đọc chéo và IDOR (báo cáo nano mục 5.3) |
+| PostgreSQL hay Identity & Access lỗi → `Resolve` trả lỗi, người gọi trả `503` | Đóng khi lỗi: không bao giờ trả về tập rỗng "tạm" hay tập cũ quá hạn |
+| Chỉ cache kết quả thành công, tối đa 5 s (mục 2.2); không cache lỗi | Cache một lỗi sẽ kéo dài sự cố sau khi PostgreSQL đã hồi phục; cache một tập rỗng do lỗi sẽ thành từ chối dính |
+| Thao tác theo id (`PATCH /v1/alerts/{id}`) nạp bản ghi rồi kiểm `tenant_id` của bản ghi thuộc `Scope`; không thuộc thì `404` | Không để lộ việc id tồn tại ở tenant khác |
+| Hàm truy cập dữ liệu nhận `Scope` hoặc `tenant.ID` đã lấy từ `Scope`, không nhận danh sách tenant dạng chuỗi | Kiểu dữ liệu ngăn bỏ qua bước kiểm (quy-tac-code mục 8) |
 
 ## 3. Event Search
 
@@ -273,6 +300,7 @@ CREATE INDEX jobs_queue_idx ON search.jobs (status, created_at) WHERE status IN 
 | Tình huống | Hành vi | Phát hiện bằng |
 |---|---|---|
 | Identity & Access không trả lời | Gateway từ chối (`503`), không mở cửa khi lỗi | `envoy ext_authz` metric, cảnh báo `AuthzUnavailable` |
+| `scope.Resolve` lỗi trong dịch vụ (PostgreSQL mất) | `503`, không cache, không dùng tập cũ quá 5 s (mục 2.4) | `siem_authz_scope_errors_total` |
 | Ghi kiểm toán lỗi | Hành động bị huỷ, trả `500` | `siem_audit_write_errors_total` |
 | Truy vấn vượt giới hạn | `422` có loại giới hạn, gợi ý thu hẹp hoặc chạy nền | `siem_search_rejected_total{reason}` |
 | ClickHouse quá tải | Event Search trả `503` + `Retry-After`, không xếp hàng vô hạn | `siem_search_seconds` |
@@ -282,7 +310,8 @@ CREATE INDEX jobs_queue_idx ON search.jobs (status, created_at) WHERE status IN 
 
 | Tiêu chí | Đạt khi |
 |---|---|
-| Cách ly (F-03) | Bộ test: người dùng chỉ có `acme` thử đọc `globex` qua mọi điểm cuối có tenant, qua Event Search với `tenants=["globex"]`, qua việc nền của người khác, qua con trỏ trang của truy vấn khác → 100% rỗng hoặc `403`/`404` |
+| Cách ly (F-03) | Bộ test: người dùng chỉ có `acme` thử đọc `globex` qua mọi điểm cuối có tenant, qua Event Search với `tenants=["globex"]`, qua việc nền của người khác, qua con trỏ trang của truy vấn khác → 100% rỗng hoặc `403`/`404`. Bộ test phủ cả đường **đếm** (số cảnh báo, thống kê theo luật) và đường **sửa** theo id (đổi trạng thái cảnh báo, gán case) |
+| Đóng khi lỗi | Test: PostgreSQL dừng giữa phiên → mọi điểm cuối có tenant trả `503`; PostgreSQL hồi phục → trả lời đúng ngay lần gọi sau, không chờ cache lỗi hết hạn |
 | Không SQL từ client | Fuzz bộ dựng SQL với giá trị độc (dấu nháy, `--`, `\`, Unicode) → SQL sinh ra luôn tham số hoá; có test giá trị không bao giờ xuất hiện trong chuỗi SQL |
 | Kiểm toán | 100% điểm cuối ghi dữ liệu và mọi truy vấn có dòng kiểm toán (test quét route từ OpenAPI) |
 | Phiên | Test cookie thiếu `Secure`/`HttpOnly` làm CI đỏ; test phiên hết hạn |
@@ -293,4 +322,11 @@ CREATE INDEX jobs_queue_idx ON search.jobs (status, created_at) WHERE status IN 
 1. Envoy hay cổng Go (`net/http/httputil.ReverseProxy` + middleware): chốt bằng ADR ở đầu Phase 4.
 2. Bộ đếm truy vấn đồng thời: PostgreSQL advisory lock hay thêm Redis. Tránh thêm thành phần nếu PostgreSQL đủ.
 3. SSO OIDC/SAML cho khách doanh nghiệp: sau 1.0.
-4. ĐH#12: tìm văn bản tự do có đủ nhanh với `tokenbf_v1`, hay cần index văn bản mới của ClickHouse.
+4. ĐH#12: tìm văn bản tự do có đủ nhanh với `tokenbf_v1`, hay cần index văn bản mới của ClickHouse. Đo thêm `text(tokenizer = splitByNonAlpha)` trên `lower(raw_data)` (K-4 của [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md), RFC-0001).
+
+Khuyến nghị từ [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md), làm khi viết bản LLD Phase 4:
+
+5. Giới hạn độ sâu lồng `and`/`or`/`not` và số nút của bộ lọc JSON (mục 3.1) trước khi dựng SQL (K-23).
+6. Thay "3 mỗi người dùng, 10 mỗi tenant" (mục 3.2) bằng hàng đợi công bằng: ngân sách chờ do client gửi, chia lượt theo (tenant, người dùng), permit là lease có hạn, truy vấn của Detection không xếp hàng, `429` kèm `Retry-After` khi hết ngân sách (K-24). Giới hạn theo principal, không theo IP.
+7. Dùng lại kết quả việc nền khi cửa sổ đã ổn định (việc chạy xong sau `to` + thời gian ân hạn đến muộn), khoá gồm truy vấn chuẩn hoá và tập tenant được cấp (K-25).
+8. Kiểm toán hai lớp: sự kiện quan trọng về bảo mật ghi PostgreSQL trước rồi mới tới kho, có outbox thử lại; sự kiện thường không vào PostgreSQL để không bị dùng làm ngập control plane (K-39).

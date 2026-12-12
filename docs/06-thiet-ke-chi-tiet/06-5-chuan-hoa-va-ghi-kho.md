@@ -6,6 +6,10 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `archive` đã chạy thử trên PostgreSQL 16.
 
+**Thay đổi 12/12/2026 (2):** `auto` chỉ chọn parser trong `allowed_parsers` của nguồn, định dạng tự khai giữ ở `unmapped.claimed_format` (mục 2.2); thêm quy tắc trường hệ thống (mục 2.3, T-19); parser được gán nhưng chưa có hiệu lực thì báo vận hành; hành vi khi lỗi chia theo nhóm lỗi. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-6, K-8, K-10) và 06-4 mục 5.3.
+
+**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 2.2, 2.3, parser registry viết bằng Go → parser khai báo trong gói nội dung, nạp qua Content Service (06-9 mục 3.2, 5), thêm bước lọc và che (HLD mục 8.2), panic của một bản ghi vào DLQ (quy-tac-code.md mục 3), đếm bản ghi bị lọc và DLQ vào `audit.counts` (HLD mục 8.13); mục 2.4, làm giàu ngữ cảnh tài sản theo thời gian sự kiện (HLD mục 8.8 bước 6); mục 3.1, ghi bảng local từng shard với `insert_quorum`, settings profile `siem_sink`, công bố watermark lên `sink.watermark`, nhóm ghi `signals` (HLD mục 8.3, 06-10 mục 3.2), dòng `safety_lag` ở bảng tham số thay bằng watermark; mục 4, bản Parquet đọc được ít nhất 24 tháng (NFR-15).
+
 ---
 
 ## 1. Mục tiêu và ranh giới
@@ -41,15 +45,17 @@ flowchart TB
 
 ### 2.2 Chọn parser
 
+Danh tính nguồn quyết định parser (06-4 mục 5.3). Quy tắc 2–6 chỉ chạy khi nguồn để `auto`, và chỉ chọn được parser có trong `allowed_parsers` của nguồn; tiền tố hay APP-NAME (định dạng tự khai) không bao giờ đưa bản ghi sang parser ngoài tập đó.
+
 | Thứ tự | Quy tắc |
 |---|---|
 | 1 | `parser` của nguồn khác `auto` → dùng parser đó, phiên bản ghim nếu có |
 | 2 | Payload bắt đầu `CEF:` (có thể sau header syslog) → `cef` |
 | 3 | `LEEF:` → `leef` |
-| 4 | `<PRI>1 ` → `syslog5424`, sau đó chọn parser theo APP-NAME (`sshd`, `nginx`…) nếu nguồn cho phép tự nhận |
+| 4 | `<PRI>1 ` → `syslog5424`, sau đó chọn parser theo APP-NAME (`sshd`, `nginx`…) nếu parser đó có trong `allowed_parsers` |
 | 5 | `<PRI>` theo sau là tháng → `syslog3164`, như trên |
 | 6 | `{` → `json` (giữ đối tượng ở `unmapped`, Base Event) |
-| 7 | Còn lại → Base Event, `parse_error="no_parser"` |
+| 7 | Còn lại, hoặc định dạng dò được trỏ tới parser ngoài `allowed_parsers` → Base Event, `parse_error="no_parser"`; giá trị tự khai (APP-NAME, tiền tố) ghi vào `unmapped.claimed_format` |
 
 ### 2.3 Parser có phiên bản
 
@@ -67,6 +73,14 @@ type Parser interface {
 - Phase 1: `syslog3164`, `syslog5424`, `sshd`. Phase 3: `nginx`, `sysmon` (XML hoặc JSON từ forwarder), `cef`, `leef`, `json`. Phase 6: `ext-edr-alert`.
 - Giới hạn: mỗi bản ghi tối đa 5 ms CPU **(tạm)** đo bằng `context` có deadline; regex chỉ dùng RE2 (`regexp` của Go); JSON giới hạn độ sâu 32 và 10.000 khoá.
 - Hiệu năng: benchmark mỗi parser trong CI, chậm đi hơn 10% so với nhánh chính thì chặn (F-05).
+
+**Trường hệ thống (T-19).** Parser và nội dung log không đặt được trường hệ thống. Ba lớp:
+
+1. **Theo kiểu dữ liệu.** `Output` của parser chỉ gồm đối tượng OCSF và `unmapped`. Cột hệ thống (`tenant_id`, `source_id`, `event_id`, `ingest_attempt_id`, `received_at`, `ingest_time`, `parser`, `parser_version`, `storage_class`, `cold_at`, `expires_at`, `ioc_labels`, `time_suspect`, `parse_error`) nằm trên envelope do Normalizer điền từ `RawRecord` và cấu hình; parser không có trường nào để ghi vào đó.
+2. **Tiền tố `siem.`** trong JSON sự kiện chỉ dành cho kết quả làm giàu của Normalizer (mục 2.4). Kiểm gói (06-9 mục 3.4) từ chối parser có ánh xạ đích bắt đầu bằng `siem.`; Normalizer xoá mọi khoá `siem.*` có trong đầu ra của parser (kể cả trong `unmapped`) trước khi làm giàu, và đếm `siem_normalize_reserved_stripped_total{parser}`.
+3. **`metadata.tenant_uid`** của OCSF luôn bị ghi đè bằng `tenant_id` của envelope, dù parser có đặt hay không.
+
+Test: fuzz với bản ghi chứa `siem.asset_criticality`, `siem.ioc`, `metadata.tenant_uid` và khoá trùng tên cột hệ thống; sự kiện ra không mang giá trị nào từ log ở các trường đó.
 
 ### 2.4 Làm giàu
 
@@ -196,15 +210,18 @@ Khôi phục: nạp Parquet vào `siem.events_restored` (TTL 14 ngày), tra cứ
 
 ## 5. Hành vi khi lỗi
 
+Nhóm lỗi theo [quy-tac-code.md mục 3](../quy-tac-code.md#3-lỗi-panic-và-thoát-chương-trình): `Transient` thì dừng, thử lại, không commit offset; `Data` thì xử lý riêng bản ghi đó (Base Event hoặc DLQ) và đi tiếp. Không bản ghi nào bị bỏ mà không để lại dấu vết.
+
 | Tình huống | Thành phần | Hành vi | Phát hiện bằng |
 |---|---|---|---|
 | Envelope không giải mã được | Normalizer | DLQ có toạ độ, commit | `siem_dlq_records_total{topic="ingest.raw.dlq"}` |
-| Parser lỗi, timeout, panic | Normalizer | Base Event + `parse_error` | `siem_normalize_parse_errors_total{parser,kind}` |
-| `events.norm` không ghi được | Normalizer | Dừng partition, backoff, không commit | consumer lag tăng |
+| Parser lỗi, timeout, panic (`Data`) | Normalizer | Base Event + `parse_error` | `siem_normalize_parse_errors_total{parser,kind}` |
+| Nguồn gán parser chưa có hiệu lực cho tenant (gói chưa kích hoạt, parser bị gỡ khỏi gói) | Normalizer | Base Event + `parse_error="parser_unavailable"`; không im lặng: cảnh báo vận hành theo (tenant, nguồn), tự đóng khi parser có lại | `siem_normalize_parser_unavailable_total{tenant,source}` |
+| `events.norm` không ghi được (`Transient`) | Normalizer | Dừng partition, backoff, không commit | consumer lag tăng |
 | Bảng GeoIP mới hỏng | Normalizer | Giữ bảng cũ | `siem_enrich_reload_errors_total` |
-| ClickHouse không nhận | Event Sink | Thử lại, không commit; Kafka giữ 24 giờ là vùng đệm | lag `event-sink`, `siem_sink_insert_errors_total` |
+| ClickHouse không nhận (`Transient`) | Event Sink | Thử lại, không commit; Kafka giữ 24 giờ là vùng đệm | lag `event-sink`, `siem_sink_insert_errors_total` |
 | Lag `event-sink` vượt 6 giờ | Vận hành | Cảnh báo đỏ: còn 18 giờ trước khi mất dữ liệu do hết hạn lưu Kafka | cảnh báo `SinkLagCritical` |
-| Dòng bị từ chối | Event Sink | Chia đôi, DLQ | `siem_dlq_records_total{topic="events.norm.dlq"}` |
+| Dòng bị từ chối (`Data`) | Event Sink | Chia đôi, DLQ | `siem_dlq_records_total{topic="events.norm.dlq"}` |
 | Xuất Parquet thiếu dòng | Archiver | Không đánh dấu xong, thử lại ngày sau, cảnh báo | `archive.partitions.status='failed'` |
 
 ## 6. Việc còn mở
@@ -214,3 +231,6 @@ Khôi phục: nạp Parquet vào `siem.events_restored` (TTL 14 ngày), tra cứ
 3. Parse song song trong một partition: chỉ làm nếu đo ở Phase 3 thấy một partition không đạt 4k EPS.
 4. Công cụ xem và phát lại DLQ (`siemctl dlq replay`): phát lại về topic gốc sau khi sửa parser.
 5. VM-1, VM-3, VM-7 ở HLD.
+6. Tên trường làm giàu mức quan trọng: mục 2.4 ghi `siem.asset_criticality`, 06-10 mục 2.3 ghi `siem.asset.criticality`. Chốt một tên khi áp HLD 0.2 (việc 0.14).
+7. Watchdog insert bị kẹt chỉ đọc `system.*` của ClickHouse, không phụ thuộc INSERT (K-38 của [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md)). Viết cùng runbook Event Sink, Phase 3.
+8. Không làm giàu bằng `dictGet` trong MV trên đường ghi: dictionary hỏng sẽ chặn ghi của mọi tenant (K-46). Ghi thành ràng buộc khi thiết kế prevalence, nếu có.

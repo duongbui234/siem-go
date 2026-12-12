@@ -6,6 +6,8 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `alertcase`, `integration` đã chạy thử trên PostgreSQL 16.
 
+**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 3, cảnh báo nhận có `risk_score`, `signal_ids`, `mitre_tactics`, nguồn luật rủi ro (06-10 mục 3.1, 4), luật chuyển tiếp ext_edr theo hợp đồng 0.2 (06-2 mục 5); mục 4, nút "không báo lại" gọi `SuppressionService` của Detection Scheduler (06-10 mục 5); mục 5, kênh xuất cảnh báo cho cơ quan có thẩm quyền (CMP-11, định dạng chưa rõ).
+
 ---
 
 ## 1. Mục tiêu và ranh giới

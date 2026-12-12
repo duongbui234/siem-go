@@ -6,6 +6,10 @@
 
 **Thay đổi 11/12/2026:** bản đầu. Protobuf đã biên dịch thử bằng `protoc` (bản đi kèm `grpcio-tools`, protobuf 7.36), cùng các tệp của 06-1.
 
+**Thay đổi 12/12/2026 (2):** `RegistryService` thêm `ReportApplied` và `allowed_parsers`, trạng thái `SOURCE_STATUS_REMOVED`; `DELETE …/sources/{source}` là gỡ (xoá mềm); thu hồi thông tin xác thực trả `202` kèm `effective`. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md), 06-4 mục 5.3–5.5.
+
+**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 2, thêm `ContentService` (06-9 mục 9) và `SuppressionService` (06-10 mục 5), `go_package` sang `gen/…` (HLD mục 18); mục 3.2, thêm điểm cuối nội dung (06-9 mục 9), trang thực thể (06-10 mục 4), suppression; mục 3.3, thêm OTLP/HTTP logs (06-11 mục 2.1).
+
 ---
 
 ## 1. Mục tiêu và ranh giới
@@ -39,7 +43,17 @@ service RegistryService {
   rpc GetSourceConfig(GetSourceConfigRequest) returns (SourceConfig);
   // Luồng thay đổi từ một revision; dùng để cập nhật cache và thu hồi ngay.
   rpc WatchSources(WatchSourcesRequest) returns (stream RegistryChange);
+  // Gateway báo revision đã áp vào cache, mỗi 2 s và ngay sau mỗi thay đổi;
+  // Registry dùng nó để tính hiệu lực của thu hồi (06-4 mục 5.5).
+  rpc ReportApplied(ReportAppliedRequest) returns (ReportAppliedResponse);
 }
+
+message ReportAppliedRequest {
+  string gateway_id = 1;
+  uint64 applied_revision = 2;
+}
+
+message ReportAppliedResponse {}
 
 message ResolveIdentityRequest {
   oneof identity {
@@ -65,6 +79,7 @@ enum SourceStatus {
   SOURCE_STATUS_UNSPECIFIED = 0;
   SOURCE_STATUS_ACTIVE = 1;
   SOURCE_STATUS_DISABLED = 2;
+  SOURCE_STATUS_REMOVED = 3;               // đã gỡ: mọi danh tính bị từ chối, source_id không cấp lại
 }
 
 message SourceConfig {
@@ -73,7 +88,7 @@ message SourceConfig {
   string display_name = 3;
   string kind = 4;                         // ví dụ linux-syslog, nginx, sysmon, cef-firewall, ext-edr
   repeated siem.ingest.v1.Channel allowed_channels = 5;
-  string parser = 6;                       // tên parser hoặc "auto"
+  string parser = 6;                       // tên parser hoặc "auto" (chỉ chọn trong allowed_parsers)
   string parser_version = 7;               // rỗng là bản mới nhất đã phát hành
   string timezone = 8;                     // IANA, dùng cho RFC 3164
   uint32 max_record_bytes = 9;
@@ -82,6 +97,7 @@ message SourceConfig {
   bool trusted_proxy = 12;
   SourceStatus status = 13;
   uint64 revision = 14;
+  repeated string allowed_parsers = 15;    // bắt buộc khác rỗng khi parser = "auto" (06-4 mục 5.3)
 }
 
 message TenantConfig {
@@ -219,8 +235,8 @@ Cột Quyền là giá trị `x-siem-permission` trong OpenAPI, API Gateway dùn
 |---|---|---|---|---|
 | Phiên | `POST /v1/auth/login`, `POST /v1/auth/mfa`, `POST /v1/auth/logout`, `GET /v1/me` | công khai hoặc phiên | IAM | 4 |
 | Tenant | `GET, POST /v1/tenants`; `GET, PATCH /v1/tenants/{tenant}` | `tenant:admin` | Registry | 2 |
-| Nguồn | `GET, POST /v1/tenants/{tenant}/sources`; `GET, PATCH, DELETE …/sources/{source}` | `source:admin` | Registry | 2 |
-| Thông tin xác thực nguồn | `POST …/sources/{source}/credentials`; `POST …/credentials/{id}:revoke` | `source:admin` | Registry | 2 |
+| Nguồn | `GET, POST /v1/tenants/{tenant}/sources`; `GET, PATCH, DELETE …/sources/{source}` (`DELETE` là gỡ, 06-4 mục 5.4) | `source:admin` | Registry | 2 |
+| Thông tin xác thực nguồn | `POST …/sources/{source}/credentials` (token trả một lần); `GET …/credentials/{id}` (`effective`, `effective_at`); `POST …/credentials/{id}:revoke` (`202` kèm `revision`, `effective`, 06-4 mục 5.5) | `source:admin` | Registry | 2 |
 | Sức khoẻ nguồn | `GET …/sources/{source}/health` | `source:read` | Registry | 2 |
 | Tra cứu | `POST /v1/tenants/{tenant}/search` | `search:run` | Event Search | 4 |
 | Việc tra cứu nền | `POST /v1/search/jobs`; `GET /v1/search/jobs/{job}`; `GET …/jobs/{job}/results`; `DELETE …/jobs/{job}` | `search:run` | Event Search | 4 |
