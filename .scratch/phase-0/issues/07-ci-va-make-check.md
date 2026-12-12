@@ -1,6 +1,6 @@
 # 07: CI và cổng make check
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** ops
 
@@ -8,15 +8,15 @@
 
 **Blocked by:** 11
 
-- [ ] Mỗi kiểm là một target `make` riêng; `make check` gọi tất cả; workflow CI chỉ gọi `make check`
-- [ ] golangci-lint theo cấu hình ở quy tắc code, gồm `depguard` cấm client ngoài ADR-0001 và ADR-0004 (F-01, F-02)
-- [ ] govulncheck (F-09), gitleaks, actionlint, zizmor
-- [ ] markdownlint với cấu hình nới: chỉ luật cấu trúc, tắt độ dài dòng và luật bảng; tài liệu hiện có xanh
-- [ ] Kiểm mọi khối Mermaid trong tài liệu dựng được
-- [ ] Kiểm toolchain: đỏ khi phiên bản Go của module chính, module công cụ và CI lệch nhau, hoặc khi bản đó hết hỗ trợ
-- [ ] Workflow chạy khi push vào `main`, quyền token tối thiểu, mọi action pin theo SHA đầy đủ; mọi công cụ ghim phiên bản
-- [ ] Bằng chứng phá cố ý (chạy rồi hoàn tác, không commit), mỗi cái làm `make check` đỏ: lệch phiên bản Go; chuỗi giống token; Mermaid sai cú pháp; import client Kafka bị cấm; action không pin SHA. Ghi vào phần Comments
-- [ ] Một lần push thật lên `main` xanh trong dưới 5 phút
+- [x] Mỗi kiểm là một target `make` riêng; `make check` gọi tất cả; workflow CI chỉ gọi `make check`
+- [x] golangci-lint theo cấu hình ở quy tắc code, gồm `depguard` cấm client ngoài ADR-0001 và ADR-0004 (F-01, F-02)
+- [x] govulncheck (F-09), gitleaks, actionlint, zizmor
+- [x] markdownlint với cấu hình nới: chỉ luật cấu trúc, tắt độ dài dòng và luật bảng; tài liệu hiện có xanh
+- [x] Kiểm mọi khối Mermaid trong tài liệu dựng được
+- [x] Kiểm toolchain: đỏ khi phiên bản Go của module chính, module công cụ và CI lệch nhau, hoặc khi bản đó hết hỗ trợ
+- [x] Workflow chạy khi push vào `main`, quyền token tối thiểu, mọi action pin theo SHA đầy đủ; mọi công cụ ghim phiên bản
+- [x] Bằng chứng phá cố ý (chạy rồi hoàn tác, không commit), mỗi cái làm `make check` đỏ: lệch phiên bản Go; chuỗi giống token; Mermaid sai cú pháp; import client Kafka bị cấm; action không pin SHA. Ghi vào phần Comments
+- [x] Một lần push thật lên `main` xanh trong dưới 5 phút
 
 ## Comments
 
@@ -29,3 +29,4 @@
   - Khối Mermaid có `;` trong thông điệp: `docs-check` báo HỎNG đúng tệp.
   - Import `github.com/IBM/sarama`: khi chưa có trong `go.mod` thì typecheck đỏ; khi đã `go get` thì `depguard` báo "client Kafka duy nhất là franz-go (ADR-0004)".
   - `actions/checkout@v7` thay cho SHA: zizmor báo `unpinned-uses`.
+- 12/12/2026: lần chạy CI đầu tiên trên `main` (run 48962666616, commit `0d80199`) xanh trong 4 phút 9 giây; riêng `make check` 219 giây, phần lớn là build công cụ trong `tools/` lần đầu và kéo image. Các lần sau dùng cache của setup-go nên sẽ nhanh hơn; nếu vượt 5 phút thì chuyển công cụ Go sang bản build sẵn.
