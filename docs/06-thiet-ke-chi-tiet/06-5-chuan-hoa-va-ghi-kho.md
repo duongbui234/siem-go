@@ -2,20 +2,22 @@
 
 **HLD cha:** [03 mục 8.2, 8.3, 8.11](../03-kien-truc-backend.md#82-chuẩn-hoá-và-làm-giàu-lld-06-5)
 
-**Trạng thái:** Bản nháp. Normalizer với parser sshd và Event Sink cần duyệt trước Phase 1; registry parser, làm giàu, DLQ trước Phase 3; Archiver trước Phase 7.
+**Trạng thái:** Bản nháp. Normalizer với parser sshd (mục 2.1, 2.2 quy tắc 1, 2.5) và Event Sink (mục 3) đã duyệt cho Phase 1 (ddevtk, 12/12/2026, ticket 05); registry parser, làm giàu, DLQ trước Phase 3; Archiver trước Phase 7.
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `archive` đã chạy thử trên PostgreSQL 16.
 
+**Thay đổi 12/12/2026 (3):** áp HLD 0.2 cho phần Phase 1. Mục 1, 3.1: Event Sink ghi `events_raw_local` trên shard đích với settings profile `siem_sink` (`insert_quorum`, `async_insert` tường minh), công bố watermark lên `sink.watermark`; dòng `safety_lag` thay bằng watermark. Mục 2.6, 3.3: Normalizer và Event Sink là target của binary `mini-siem` (ADR-0005), không có `cmd/` riêng. Mục 5: panic của một bản ghi vào DLQ với `stage` hậu tố `-panic` (quy-tac-code mục 3). Tên trường làm giàu thống nhất là `siem.asset.criticality` (việc mở 6 đóng). Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
+
 **Thay đổi 12/12/2026 (2):** `auto` chỉ chọn parser trong `allowed_parsers` của nguồn, định dạng tự khai giữ ở `unmapped.claimed_format` (mục 2.2); thêm quy tắc trường hệ thống (mục 2.3, T-19); parser được gán nhưng chưa có hiệu lực thì báo vận hành; hành vi khi lỗi chia theo nhóm lỗi. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-6, K-8, K-10) và 06-4 mục 5.3.
 
-**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 2.2, 2.3, parser registry viết bằng Go → parser khai báo trong gói nội dung, nạp qua Content Service (06-9 mục 3.2, 5), thêm bước lọc và che (HLD mục 8.2), panic của một bản ghi vào DLQ (quy-tac-code.md mục 3), đếm bản ghi bị lọc và DLQ vào `audit.counts` (HLD mục 8.13); mục 2.4, làm giàu ngữ cảnh tài sản theo thời gian sự kiện (HLD mục 8.8 bước 6); mục 3.1, ghi bảng local từng shard với `insert_quorum`, settings profile `siem_sink`, công bố watermark lên `sink.watermark`, nhóm ghi `signals` (HLD mục 8.3, 06-10 mục 3.2), dòng `safety_lag` ở bảng tham số thay bằng watermark; mục 4, bản Parquet đọc được ít nhất 24 tháng (NFR-15).
+**Thay đổi 12/12/2026 (trước khi áp bản 0.2):** chưa sửa nội dung. Phần đã làm ở thay đổi (3). **Chưa sửa theo** (không dùng ở Phase 1; Phase 1 chỉ có parser `syslog3164`, `syslog5424`, `sshd` viết bằng Go, gán thẳng cho nguồn): mục 2.2, 2.3, parser registry viết bằng Go → parser khai báo trong gói nội dung, nạp qua Content Service (06-9 mục 3.2, 5), làm ở Phase 3; bước lọc và che (HLD mục 8.2) và đếm vào `audit.counts` (HLD mục 8.13), Phase 2–3; mục 2.4, làm giàu ngữ cảnh tài sản theo thời gian sự kiện (HLD mục 8.8 bước 6), Phase 3; mục 3.1, nhóm ghi `signals` (06-10 mục 3.2), Phase 5; mục 4, bản Parquet đọc được ít nhất 24 tháng (NFR-15), Phase 7.
 
 ---
 
 ## 1. Mục tiêu và ranh giới
 
 - **Normalizer:** `ingest.raw` → `events.norm`. Chọn parser, parse, map OCSF, làm giàu, tính `storage_class`, `cold_at`, `expires_at`. Không ghi kho, không sinh cảnh báo.
-- **Event Sink:** `events.norm` → ClickHouse `events_raw`. Gom lô, ghi, commit offset sau khi ghi. Không biến đổi dữ liệu.
+- **Event Sink:** `events.norm` → ClickHouse `events_raw_local` trên shard đích (HLD mục 8.3). Gom lô, ghi, commit offset sau khi ghi. Không biến đổi dữ liệu.
 - **Archiver (Phase 7):** xuất phân vùng cũ ra Parquet, giữ danh mục, khôi phục theo yêu cầu.
 
 ## 2. Normalizer
@@ -70,7 +72,7 @@ type Parser interface {
 ```
 
 - Đăng ký trong `internal/normalize/parsers/registry.go`; mỗi parser một thư mục, có `testdata/*.in` và `*.golden.json`. Đổi đầu ra là đổi golden trong cùng PR và tăng phiên bản.
-- Phase 1: `syslog3164`, `syslog5424`, `sshd`. Phase 3: `nginx`, `sysmon` (XML hoặc JSON từ forwarder), `cef`, `leef`, `json`. Phase 6: `ext-edr-alert`.
+- Phase 1: `syslog3164`, `syslog5424`, `sshd`. Phase 3: `nginx`, `sysmon` (XML hoặc JSON từ forwarder), `cef`, `leef`, `json`. Phase 6: `ext-edr-cef` (06-2 mục 4.1).
 - Giới hạn: mỗi bản ghi tối đa 5 ms CPU **(tạm)** đo bằng `context` có deadline; regex chỉ dùng RE2 (`regexp` của Go); JSON giới hạn độ sâu 32 và 10.000 khoá.
 - Hiệu năng: benchmark mỗi parser trong CI, chậm đi hơn 10% so với nhánh chính thì chặn (F-05).
 
@@ -80,14 +82,14 @@ type Parser interface {
 2. **Tiền tố `siem.`** trong JSON sự kiện chỉ dành cho kết quả làm giàu của Normalizer (mục 2.4). Kiểm gói (06-9 mục 3.4) từ chối parser có ánh xạ đích bắt đầu bằng `siem.`; Normalizer xoá mọi khoá `siem.*` có trong đầu ra của parser (kể cả trong `unmapped`) trước khi làm giàu, và đếm `siem_normalize_reserved_stripped_total{parser}`.
 3. **`metadata.tenant_uid`** của OCSF luôn bị ghi đè bằng `tenant_id` của envelope, dù parser có đặt hay không.
 
-Test: fuzz với bản ghi chứa `siem.asset_criticality`, `siem.ioc`, `metadata.tenant_uid` và khoá trùng tên cột hệ thống; sự kiện ra không mang giá trị nào từ log ở các trường đó.
+Test: fuzz với bản ghi chứa `siem.asset.criticality`, `siem.ioc`, `metadata.tenant_uid` và khoá trùng tên cột hệ thống; sự kiện ra không mang giá trị nào từ log ở các trường đó.
 
 ### 2.4 Làm giàu
 
 | Bộ làm giàu | Dữ liệu | Nạp lại | Ghi vào |
 |---|---|---|---|
 | GeoIP | MaxMind GeoLite2 hoặc DB-IP Lite (giấy phép phải cho dùng thương mại, VM ở mục 6) | Mỗi tuần, tệp mới kiểm băm rồi đổi con trỏ nguyên tử | `src_endpoint.location`, cột `src_country` |
-| Tài sản | Danh sách tài sản theo tenant (IP/CIDR, tên máy → nhóm, mức quan trọng) từ Registry | `WatchSources` mở rộng, Phase 3 | `device.groups`, `siem.asset_criticality` |
+| Tài sản | Danh sách tài sản theo tenant (IP/CIDR, tên máy → nhóm, mức quan trọng) từ Registry | `WatchSources` mở rộng, Phase 3 | `device.groups`, `siem.asset.criticality` |
 | IoC | Tập IoC hiệu lực theo tenant từ ClickHouse `ioc` | Mỗi 60 s, theo `version` lớn nhất | `siem.ioc`, cột `ioc_labels` |
 
 Bộ làm giàu lỗi (tệp hỏng, ClickHouse không đọc được) thì giữ dữ liệu cũ và báo metric; không bao giờ chặn đường xử lý.
@@ -98,8 +100,9 @@ Bộ làm giàu lỗi (tệp hỏng, ClickHouse không đọc được) thì gi�
 
 ### 2.6 Module Go
 
+Target `normalizer` của binary `mini-siem` (ADR-0005), đăng ký trong `internal/app`; không có `cmd/` riêng.
+
 ```text
-cmd/normalizer/
 internal/normalize/
   consume/        # vòng đọc theo partition, theo dõi offset
   route/          # chọn parser (mục 2.2)
@@ -118,11 +121,13 @@ internal/normalize/
 | Số dòng tối đa mỗi lô | 50.000 | ClickHouse thích ít INSERT lớn; mỗi INSERT tạo một part |
 | Thời gian gom tối đa | 2 s | Giữ NFR-03 (tra cứu được trong 15 s p95) |
 | Byte tối đa mỗi lô | 64 MiB | Giới hạn bộ nhớ |
-| Timeout INSERT | 30 s | Lớn hơn p99 thời gian INSERT; ảnh hưởng `safety_lag` (VM-3) |
+| Timeout INSERT | 30 s | Lớn hơn p99 thời gian INSERT; watermark đứng yên tối đa chừng này khi một INSERT treo (HLD mục 8.3, VM-3) |
 | Số INSERT song song mỗi bản | 4 | Tránh quá nhiều part mới mỗi giây |
 
 - Một lô chỉ chứa bản ghi của một partition Kafka và là một dải offset liên tục.
-- Ghi bằng giao thức native, `INSERT INTO siem.events_raw` với `async_insert=0`, `insert_deduplication_token` = hex SHA-256 của `events.norm|{partition}|{offset đầu}|{offset cuối}` (VM-7).
+- Chọn shard bằng `cityHash64(tenant_id, source_id) % số_shard` từ cấu hình cụm; một partition Kafka luôn về cùng shard nên lô không bị chia. Phase 1 có một shard.
+- Ghi bằng giao thức native, `INSERT INTO siem.events_raw_local` trên shard đích, tài khoản `siem_sink` với settings profile cùng tên (06-1 mục 6.4): `async_insert` đặt tường minh (VM-10), `insert_quorum` bằng số replica (1 ở lab), `insert_deduplication_token` = hex SHA-256 của `events.norm|{partition}|{offset đầu}|{offset cuối}` (VM-7). Không ghi qua bảng `Distributed` vì INSERT vào đó chạy nền và mất được sau Ack (HLD mục 8.3).
+- **Watermark:** trước mỗi INSERT ghi nhận mốc bắt đầu; sau mỗi lô và ít nhất mỗi 5 s công bố lên `sink.watermark` (khoá `sink_instance_id`) mốc của INSERT cũ nhất còn chạy, hoặc giờ hiện tại khi không có INSERT nào. Detection dùng `min(W) − 5 s` làm cận trên cửa sổ (06-6 mục 3.2). Lý do và cách loại bản sink đã chết ở HLD mục 8.3. Test: watermark không bao giờ vượt mốc bắt đầu của một INSERT đang chạy (`synctest`, việc 1.7).
 - Thành công → commit offset cuối lô + 1.
 
 ### 3.2 Lô bị từ chối
@@ -146,13 +151,15 @@ flowchart TB
 
 ### 3.3 Module Go
 
+Target `event-sink` của binary `mini-siem` (ADR-0005).
+
 ```text
-cmd/event-sink/
 internal/sink/
   batch/      # gom theo partition, ngưỡng dòng, byte, thời gian
   writer/     # dùng internal/storage/chquery, phân loại lỗi
   bisect/     # chia đôi lô hỏng
   commit/     # commit offset theo partition
+  watermark/  # công bố mốc của INSERT cũ nhất đang chạy lên sink.watermark
 ```
 
 `writer` dùng `chquery.Inserter`, không import `clickhouse-go` (F-01).
@@ -215,7 +222,8 @@ Nhóm lỗi theo [quy-tac-code.md mục 3](../quy-tac-code.md#3-lỗi-panic-và-
 | Tình huống | Thành phần | Hành vi | Phát hiện bằng |
 |---|---|---|---|
 | Envelope không giải mã được | Normalizer | DLQ có toạ độ, commit | `siem_dlq_records_total{topic="ingest.raw.dlq"}` |
-| Parser lỗi, timeout, panic (`Data`) | Normalizer | Base Event + `parse_error` | `siem_normalize_parse_errors_total{parser,kind}` |
+| Parser lỗi, timeout (`Data`) | Normalizer | Base Event + `parse_error` | `siem_normalize_parse_errors_total{parser,kind}` |
+| Parser panic với một bản ghi | Normalizer | `recover` riêng bản ghi đó, ghi `ingest.raw.dlq` với `stage = "normalize-panic"`, log ERROR không kèm nội dung bản ghi, đi tiếp (quy-tac-code mục 3) | `siem_dlq_records_total{topic="ingest.raw.dlq",stage="normalize-panic"}` |
 | Nguồn gán parser chưa có hiệu lực cho tenant (gói chưa kích hoạt, parser bị gỡ khỏi gói) | Normalizer | Base Event + `parse_error="parser_unavailable"`; không im lặng: cảnh báo vận hành theo (tenant, nguồn), tự đóng khi parser có lại | `siem_normalize_parser_unavailable_total{tenant,source}` |
 | `events.norm` không ghi được (`Transient`) | Normalizer | Dừng partition, backoff, không commit | consumer lag tăng |
 | Bảng GeoIP mới hỏng | Normalizer | Giữ bảng cũ | `siem_enrich_reload_errors_total` |
@@ -231,6 +239,6 @@ Nhóm lỗi theo [quy-tac-code.md mục 3](../quy-tac-code.md#3-lỗi-panic-và-
 3. Parse song song trong một partition: chỉ làm nếu đo ở Phase 3 thấy một partition không đạt 4k EPS.
 4. Công cụ xem và phát lại DLQ (`siemctl dlq replay`): phát lại về topic gốc sau khi sửa parser.
 5. VM-1, VM-3, VM-7 ở HLD.
-6. Tên trường làm giàu mức quan trọng: mục 2.4 ghi `siem.asset_criticality`, 06-10 mục 2.3 ghi `siem.asset.criticality`. Chốt một tên khi áp HLD 0.2 (việc 0.14).
+6. ~~Tên trường làm giàu mức quan trọng.~~ Đã chốt 12/12/2026: `siem.asset.criticality` (dạng lồng như OCSF), khớp 06-10 mục 2.3.
 7. Watchdog insert bị kẹt chỉ đọc `system.*` của ClickHouse, không phụ thuộc INSERT (K-38 của [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md)). Viết cùng runbook Event Sink, Phase 3.
 8. Không làm giàu bằng `dictGet` trong MV trên đường ghi: dictionary hỏng sẽ chặn ghi của mọi tenant (K-46). Ghi thành ràng buộc khi thiết kế prevalence, nếu có.

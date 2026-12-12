@@ -157,11 +157,11 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [x] Dựng Compose lab Kafka, ClickHouse, PostgreSQL theo bảng cổng ở mục 7
 - [x] Mở sổ nợ với TD-01, TD-02, TD-10 và theo dõi việc Phase 0 trong `.scratch/phase-0/` (12/12/2026)
 - [x] Viết HLD, các LLD bản nháp 0.1 (gồm lược đồ sự kiện, hợp đồng ext_edr 0.1) và kế hoạch triển khai chi tiết (11/12/2026)
-- [ ] Duyệt HLD và các LLD của Phase 1 (việc 0.5 trong kế hoạch triển khai)
+- [x] Duyệt HLD và các LLD của Phase 1 (việc 0.5 trong kế hoạch triển khai): HLD 0.2 Đã duyệt, phần Phase 1 của 06-1, 06-4, 06-5, 06-6, 06-7 đã duyệt (12/12/2026)
 - [x] Viết kiến trúc tổng thể, HLD 0.2, LLD 06-9..06-11, 06-2 bản 0.2, quy trình kỹ thuật, quy tắc code, ADR-0001..0009 bản Đề xuất (12/12/2026)
 - [x] Duyệt ADR-0005..0009, quy trình kỹ thuật và quy tắc code (việc 0.12, 0.13). Quy trình kỹ thuật và quy tắc code đã duyệt 12/12/2026; ADR-0005..0009 Chấp nhận 12/12/2026, thêm ADR-0010
 - [x] Nâng Go 1.27 (việc 0.11)
-- [ ] Áp HLD 0.2 vào các LLD của Phase 1 (việc 0.14)
+- [x] Áp HLD 0.2 vào các LLD của Phase 1 (việc 0.14), 12/12/2026
 - [x] Mở hồ sơ câu hỏi pháp lý CMP-04, CMP-06 (việc 0.15): [`docs/phap-ly/cau-hoi-luat-su.md`](phap-ly/cau-hoi-luat-su.md), ddevtk phụ trách, hạn trước Phase 7 (12/12/2026)
 - [x] Chốt giấy phép của mini-siem (`LICENSE`) trước khi tham khảo thêm mã của dự án khác; nano là AGPL-3.0, mới chỉ lấy ý tưởng. `LICENSE` độc quyền tạm "All rights reserved" (12/12/2026); giấy phép cuối chờ luật sư (câu hỏi 15)
 - [x] Áp nhóm khuyến nghị Phase 0 từ báo cáo nano vào 06-1, 06-3, 06-4, 06-5, 06-6, 06-8, 06-9, ADR-0003, 0006, 0008, HLD; viết RFC-0001 (12/12/2026)

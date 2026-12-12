@@ -1,24 +1,27 @@
-# 06-6. Phát hiện: Detection Engine, Sigma, IoC
+# 06-6. Phát hiện: Detection Scheduler, Detection Matcher, Sigma, IoC
 
 **HLD cha:** [03 mục 8.4, 8.10](../03-kien-truc-backend.md#84-phát-hiện-lld-06-6-06-10)
 
-**Trạng thái:** Bản nháp. Mục 3 (lập lịch, checkpoint) và mục 4 (cảnh báo, nén) cần duyệt trước Phase 1 với một luật SQL viết tay; phần còn lại trước Phase 5.
+**Trạng thái:** Bản nháp. Mục 3 (lập lịch, checkpoint) và mục 4 (cảnh báo, nén) đã duyệt cho Phase 1 với một luật SQL viết tay (ddevtk, 12/12/2026, ticket 05); phần còn lại trước Phase 5.
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `detection` đã chạy thử trên PostgreSQL 16; SQL ClickHouse chưa chạy trên máy chủ thật.
 
+**Thay đổi 12/12/2026 (3):** áp HLD 0.2 và vòng duyệt ticket 05. Mục 1: Detection Engine tách thành hai target Detection Scheduler và Detection Matcher (ADR-0005, ADR-0006). Mục 2: luật một sự kiện chạy ở Matcher; thêm kiểu `risk` và chế độ `signal` (06-10 mục 2.1). Mục 3.2: `safety_lag` → watermark của Event Sink, biên 5 s (Q2). Mục 3.4, 4: mọi lần khớp ra tín hiệu và đi qua `Emitter` (06-10 mục 9); cảnh báo mang `signal_id` của lần phát (Q1). Mục 5: MV `mv_signals` → bộ khớp Go (ADR-0006). Mục 9, 11: bảng nén đổi tên `detection.suppressions` → `detection.throttle_state` để không trùng bảng suppression của analyst ở 06-10; bỏ `instant_cursor`, `instant_rulesets` và dòng lỗi tạo MV. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
+
 **Thay đổi 12/12/2026 (2):** thêm mục 3.5 (tenant và nguồn của kết quả lấy từ việc, T-20); mục 7 tách **phiên bản luật** (Nháp, Phát hành) khỏi **chế độ gán** (Chạy thử, Tín hiệu, Cảnh báo, Tắt) theo [GLOSSARY.md](../../GLOSSARY.md) và 06-10 mục 2.1; mục 11 chia theo nhóm lỗi: lỗi `Transient` giữ checkpoint thay vì đẩy qua sau 3 lần; mục 13 thêm khuyến nghị nano để làm ở Phase 5. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-18, K-20) và phiên thống nhất thiết kế ngày 12/12/2026.
 
-**Thay đổi 12/12/2026:** sửa liên kết HLD cha theo tiêu đề mới của HLD mục 8.4; nội dung chưa sửa. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 1, Detection Engine tách thành hai target Detection Scheduler và Detection Matcher (HLD mục 7, ADR-0005); mục 2, thêm kiểu luật `risk` và chế độ `signal` (06-10 mục 2.1); mục 3.2, `safety_lag` → watermark (HLD mục 8.4); mục 4, cảnh báo sinh từ tín hiệu, mang `signal_ids`, `risk_score`, qua suppression và giới hạn (06-10 mục 5, 6); mục 5, MV `mv_signals` → bộ khớp Go (ADR-0006, HLD mục 8.4); mục 6, bảng ánh xạ Sigma chuyển vào gói nội dung (06-9 mục 3.3); mục 7, thư viện luật lấy từ gói nội dung và ghi đè theo tenant (06-9 mục 4); mục 9, thêm bảng `suppressions`, `rule_alert_rate`, `rule_health` (06-10 mục 3.3).
+**Thay đổi 12/12/2026:** sửa liên kết HLD cha theo tiêu đề mới của HLD mục 8.4. Phần HLD 0.2 nay đã áp ở thay đổi (3). **Chưa sửa theo** (không dùng ở Phase 1, làm ở Phase 5): mục 6, bảng ánh xạ Sigma chuyển vào gói nội dung (06-9 mục 3.3); mục 7, thư viện luật lấy từ gói nội dung và ghi đè theo tenant (06-9 mục 4); mục 9, bảng `suppressions`, `rule_alert_rate`, `rule_health` của 06-10 mục 3.3 chưa chép vào đây.
 
 ---
 
 ## 1. Mục tiêu và ranh giới
 
-Detection Engine biến sự kiện trong kho thành cảnh báo trên topic `alert`. Nó:
+Phát hiện gồm hai target của binary `mini-siem` (ADR-0005): **Detection Scheduler** chạy luật theo lịch trên kho, **Detection Matcher** khớp luật một sự kiện trên `events.norm` (ADR-0006). Cả hai biến lần khớp thành tín hiệu trên topic `signals`, và với luật ở chế độ `alert` thành cảnh báo trên topic `alert`, qua cùng một `Emitter` (06-10). Chúng:
 
-- quản lý thư viện luật, phiên bản, gán luật cho tenant, ngoại lệ, chế độ (Tắt, Chạy thử, Bật cảnh báo);
+- quản lý thư viện luật, phiên bản, gán luật cho tenant, ngoại lệ, chế độ (Chạy thử, Tín hiệu, Cảnh báo, Tắt; mục 7);
 - lập lịch và chạy luật theo lịch theo `ingest_time` với checkpoint và bảng khoảng trống;
-- sinh và quản lý materialized view cho luật tức thời, đọc bảng `signals`;
+- khớp luật tức thời trong Matcher (mục 5), không dùng materialized view;
+- chạy luật rủi ro theo thực thể trên `signals` (06-10 mục 4);
 - biên dịch Sigma sang SQL ClickHouse;
 - quản lý IoC và đối chiếu lùi.
 
@@ -30,8 +33,9 @@ Không làm: lưu cảnh báo, gộp vụ việc, thông báo (06-7); tương qu
 |---|---|---|---|
 | Ngưỡng theo lịch | 5 lần SSH lỗi từ một IP trong 5 phút | SQL trên phần mới theo `ingest_time`, nhóm theo thực thể | NFR-04: p95 ≤ 2 phút |
 | Chuỗi đơn giản theo lịch | Quét cổng: một IP chạm > 50 cổng đích trong 1 phút | Như trên, `uniqExact(dst_port)` | như trên |
-| Một sự kiện | PowerShell có `-enc` | Tức thời (MV) | NFR-04: p95 ≤ 30 s |
-| Chuyển tiếp | Detection Finding từ ext_edr | Tức thời, dựng sẵn | như trên |
+| Một sự kiện | PowerShell có `-enc` | Tức thời, Detection Matcher (mục 5) | NFR-04: p95 ≤ 30 s |
+| Chuyển tiếp | Detection Finding từ ext_edr | Tức thời, Detection Matcher, luật dựng sẵn | như trên |
+| Rủi ro | Một host có tổng điểm ≥ 100 trong 24 giờ | Theo lịch trên `signals` (06-10 mục 4) | vài phút |
 | Đối chiếu lùi IoC | IP mới vào danh sách đen, tìm trong 30 ngày | Việc nền | trong 1 giờ **(tạm)** |
 
 ## 3. Luật theo lịch
@@ -68,10 +72,11 @@ RETURNING s.tenant_id, s.rule_id, s.rule_version, s.checkpoint;
 | Đại lượng | Giá trị |
 |---|---|
 | `from` | `checkpoint` (lần đầu: lúc bật luật) |
-| `to` | `min(now() − safety_lag, from + max_window)` |
-| `safety_lag` | 60 s mặc định, ≥ thời gian INSERT dài nhất của Event Sink + lệch đồng hồ (VM-3) |
+| `to` | `min(W − biên, from + max_window)`; W là watermark nhỏ nhất của các Event Sink còn sống, đọc từ `sink.watermark` (06-5 mục 3.1, HLD mục 8.3) |
+| `biên` | 5 s, trừ lệch đồng hồ giữa Event Sink và ClickHouse (ticket 05 Q2); NTP lệch quá 500 ms thì cảnh báo vận hành |
+| W đứng yên | Event Sink chậm thì luật chờ, không bỏ sót. W đứng quá 5 phút: ghi `gaps` lý do `watermark_stalled`, cảnh báo vận hành; khi W chạy lại thì chạy bù bình thường |
 | `max_window` | 15 phút; khi chạy bù sau sự cố, mỗi lần chỉ xử lý tối đa 15 phút để truy vấn không quá lớn |
-| Lặp | Nếu `to < now() − safety_lag` sau khi chạy (đang chạy bù) thì đặt `next_run_at = now()` để chạy tiếp ngay |
+| Lặp | Nếu `to < W − biên` sau khi chạy (đang chạy bù) thì đặt `next_run_at = now()` để chạy tiếp ngay |
 
 ### 3.3 SQL mẫu: SSH brute force
 
@@ -105,7 +110,7 @@ LIMIT {max_results:UInt32}
 
 ### 3.4 Lưu kết quả
 
-Thứ tự bắt buộc: produce mọi cảnh báo lên `alert` và chờ Kafka xác nhận → một giao dịch PostgreSQL cập nhật `checkpoint = to`, `next_run_at`, xoá thuê, ghi `suppressions`. Sập giữa hai bước thì lần sau chạy lại cùng cửa sổ, sinh lại cùng `alert_id`, Alert & Case bỏ trùng.
+Kết quả đi qua `Emitter` (06-10 mục 9): mỗi dòng khớp thành một tín hiệu (`signal_id` có `anchor` là `window_start`), luật ở chế độ `alert` thêm một cảnh báo mang `signal_id` đó. Thứ tự bắt buộc: produce tín hiệu lên `signals` và cảnh báo lên `alert`, chờ Kafka xác nhận → một giao dịch PostgreSQL cập nhật `checkpoint = to`, `next_run_at`, xoá thuê, ghi `throttle_state`. Sập giữa hai bước thì lần sau chạy lại cùng cửa sổ, sinh lại cùng `signal_id` và `alert_id`; Alert & Case thấy `signal_id` đã có nên không tăng `hit_count` (06-7 mục 3). Phase 1 chưa có bảng `signals` trong ClickHouse; topic `signals` vẫn được ghi để hợp đồng không đổi ở Phase 5.
 
 Kết quả bằng `max_results`: phát `max_results` cảnh báo, ghi `detection.gaps` lý do `truncated`, tăng `siem_detect_truncated_total` (cách giữ đủ thực thể khi tràn: mục 13 việc 6).
 
@@ -125,41 +130,20 @@ Tenant của tín hiệu và cảnh báo lấy từ **việc phát hiện** đã
 ## 4. Cảnh báo, `alert_id` và nén cảnh báo liên tiếp
 
 - `alert_id` theo [06-1 mục 3.3](06-1-luoc-do-su-kien.md#33-alert_id), `window_start` là đầu cửa sổ căn theo kích thước cửa sổ của luật.
-- Cửa sổ căn có thể cắt một đợt tấn công làm hai. Để không sinh hai cảnh báo cho một đợt, engine giữ **nén** theo (tenant, luật, thực thể): nếu thực thể đã có cảnh báo trong `suppress_for` (mặc định bằng 2 cửa sổ), cảnh báo mới dùng lại `alert_id` cũ và gia hạn nén. Alert & Case thấy cùng `alert_id` nên chỉ tăng `hit_count` và cập nhật `last_event_time`.
+- Cửa sổ căn có thể cắt một đợt tấn công làm hai. Để không sinh hai cảnh báo cho một đợt, engine giữ **nén** theo (tenant, luật, thực thể): nếu thực thể đã có cảnh báo trong `suppress_for` (mặc định bằng 2 cửa sổ), cảnh báo mới dùng lại `alert_id` cũ và gia hạn nén. Alert & Case thấy cùng `alert_id` với `signal_id` mới nên tăng `hit_count` và cập nhật `last_event_time`.
 - Nén được ghi trong cùng giao dịch với checkpoint, nên chạy lại một cửa sổ sau khi sập ra cùng kết quả: cửa sổ chưa lưu thì chưa có nén mới.
 
 ## 5. Luật tức thời
 
-Detection Engine sinh một materialized view gom mọi luật tức thời đang bật:
+Chạy ở target `detection-matcher` (ADR-0006, HLD mục 8.4), không nằm trên đường ghi kho. Phase 1 chưa có Matcher; làm ở Phase 5 (việc 5.5).
 
-```sql
-CREATE MATERIALIZED VIEW siem.mv_signals_r42 TO siem.signals AS
-SELECT
-    tenant_id,
-    m.1 AS rule_id,
-    m.2 AS rule_version,
-    event_id,
-    time,
-    now64(3, 'UTC') AS ingest_time,
-    m.3 AS entity_key,
-    map('process_name', process_name, 'user_name', user_name) AS fields
-FROM siem.events_raw
-ARRAY JOIN arrayFilter(x -> x.1 != '', [
-    if(class_uid = 1007
-       AND tenant_id IN ('acme', 'globex')
-       AND match(process_cmd_line, '(?i)\\s-e(nc|ncodedcommand)?\\s'),
-       ('ps-encoded', toUInt32(2), concat('host:', lower(device_hostname))),
-       ('', toUInt32(0), '')),
-    if(class_uid = 2004 AND parser = 'ext-edr-alert',
-       ('ext-edr-passthrough', toUInt32(1), concat('ext:', JSONExtractString(ocsf_json, 'finding_info', 'uid'))),
-       ('', toUInt32(0), ''))
-]) AS m;
-```
-
-- Hậu tố `r42` là revision của tập luật tức thời. Đổi tập luật (bật, tắt, đổi ngoại lệ, đổi tenant gán): tạo `mv_signals_r43` trước, rồi xoá `mv_signals_r42`. Trong khoảng chồng nhau một sự kiện có thể vào `signals` hai lần; `alert_id` tất định nên vẫn là một cảnh báo.
-- Danh sách tenant và ngoại lệ được nhúng thành hằng số trong MV.
-- Đọc `signals`: mỗi tenant có con trỏ `ingest_time` riêng trong `detection.instant_cursor`, nhận theo cách thuê như mục 3.1, mỗi 1–2 s, cửa sổ `[cursor, now − 5 s)`.
-- Giới hạn: tối đa 50 luật tức thời **(tạm)** cho tới khi đo VM-4. Luật tức thời phải biên dịch được thành biểu thức trên cột của `events_raw` (không truy vấn con, không join).
+- Đọc `events.norm` bằng consumer group `matcher`, song song theo partition. Tiến độ là offset Kafka, không có watermark chung cho mọi luật: một bản ghi làm một luật lỗi vì dữ liệu đi DLQ riêng bản đó, không giữ các luật khác.
+- Tập luật một sự kiện đang bật của mọi tenant biên dịch thành hàm Go, chỉ mục theo `(tenant_id, class_uid)`; mỗi sự kiện chỉ chạy qua luật của đúng tenant và lớp của nó. Điều kiện viết bằng regex RE2, không truy vấn con, không join.
+- Mỗi luật có giới hạn thời gian mỗi sự kiện; vượt nhiều lần thì tạm tắt luật đó cho tenant, `rule_health = matcher_disabled` (06-10 mục 7).
+- Khớp thì gọi `Emitter` như luật theo lịch (06-10 mục 9): `signal_id` có `anchor` là `event_id` (06-10 mục 2.4); produce `signals` và `alert`, chờ xác nhận, rồi mới commit offset. Trạng thái nén đọc và ghi `detection.throttle_state` theo lô.
+- Đổi tập luật (gói nội dung mới, gán luật mới): biên dịch bản mới bên cạnh, chuyển ở ranh giới lô; offset chỉ commit sau khi xử lý nên không mất, không lặp sự kiện.
+- Luật chuyển tiếp ext_edr là luật một sự kiện trên lớp 2004 với `parser = 'ext-edr-cef'`, `entity_key = ext:{finding_info.uid}` (06-2 mục 5).
+- Số luật tối đa và thông lượng đo ở VM-4; không đạt thì viết ADR mới thay ADR-0006 (quay về MV).
 
 ## 6. Biên dịch Sigma (ĐH#3)
 
@@ -297,14 +281,8 @@ CREATE TABLE detection.schedule (
 CREATE INDEX schedule_due_idx ON detection.schedule (next_run_at);
 CREATE INDEX schedule_lease_idx ON detection.schedule (tenant_id, leased_until);
 
-CREATE TABLE detection.instant_cursor (
-    tenant_id    text PRIMARY KEY,
-    checkpoint   timestamptz NOT NULL,
-    leased_by    text,
-    leased_until timestamptz
-);
-
-CREATE TABLE detection.suppressions (
+-- Trạng thái nén cảnh báo liên tiếp (mục 4). Khác detection.suppressions của 06-10 (do analyst tạo).
+CREATE TABLE detection.throttle_state (
     tenant_id    text NOT NULL,
     rule_id      text NOT NULL,
     entity_key   text NOT NULL,
@@ -321,7 +299,7 @@ CREATE TABLE detection.gaps (
     rule_version integer NOT NULL,
     window_from  timestamptz NOT NULL,
     window_to    timestamptz NOT NULL,
-    reason       text NOT NULL CHECK (reason IN ('query_failed', 'truncated', 'engine_down')),
+    reason       text NOT NULL CHECK (reason IN ('query_failed', 'truncated', 'engine_down', 'watermark_stalled')),
     created_at   timestamptz NOT NULL DEFAULT now(),
     resolved_at  timestamptz,
     PRIMARY KEY (tenant_id, gap_id)
@@ -340,12 +318,8 @@ CREATE TABLE detection.test_results (
     PRIMARY KEY (tenant_id, result_id)
 );
 
-CREATE TABLE detection.instant_rulesets (
-    revision    bigint PRIMARY KEY,
-    mv_name     text NOT NULL UNIQUE,
-    created_at  timestamptz NOT NULL DEFAULT now(),
-    status      text NOT NULL CHECK (status IN ('creating', 'active', 'retired', 'failed'))
-);
+-- instant_cursor và instant_rulesets của bản 0.1 (MV gom luật) đã bỏ theo ADR-0006:
+-- Matcher theo dõi tiến độ bằng offset Kafka, tập luật nằm trong RAM.
 
 CREATE TABLE detection.backmatch_jobs (
     tenant_id    text NOT NULL,
@@ -379,7 +353,7 @@ CREATE TABLE detection.backmatch_jobs (
 | Kafka `alert` không ghi được (`Transient`) | Không lưu checkpoint; cửa sổ được chạy lại | `siem_detect_publish_errors_total` |
 | Engine dừng 10 phút | Khi chạy lại, mỗi luật chạy bù theo `max_window` cho tới khi bắt kịp; tiêu chí Phase 5: bắt kịp không mất cảnh báo | `siem_detect_job_lag_seconds` |
 | Luật mới biên dịch ra SQL quá nặng | Chạy thử bị giới hạn bởi profile `siem_reader`; vượt giới hạn ghi `compile_error` hoặc `last_error`, không bật được | `siem_detect_rule_limit_hits_total` |
-| Tạo MV mới lỗi | Giữ MV cũ, `instant_rulesets.status='failed'`, cảnh báo | log + metric |
+| Watermark đứng yên quá 5 phút | Luật chờ; ghi `gaps` lý do `watermark_stalled`, cảnh báo vận hành | `siem_detect_watermark_age_seconds` |
 
 ## 12. Tiêu chí xem xét trước khi viết mã
 

@@ -19,6 +19,8 @@
 
 **Thay đổi 12/12/2026 (2):** làm một người nên commit thẳng `main`, không PR; theo dõi việc bằng `.scratch/phase-N/` thay milestone GitHub. Sửa nghiệm thu 0.7, 0.10, 0.13; 0.13 không còn chờ 0.12. Sửa theo: grill Phase 0 vòng 2 Q1, vòng 3 Q1, Q2 và bước tách ticket (12/12/2026); ticket ở `.scratch/phase-0/issues/`.
 
+**Thay đổi 12/12/2026 (3):** việc 1.9 nghiệm thu theo `signal_id` (06-7 mục 3): bản phát lại không tăng `hit_count`. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
+
 ---
 
 ## 1. Cách đọc và dùng
@@ -140,7 +142,7 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 | 1.6 | Migration ClickHouse (06-1 mục 6.2, 6.4 bản một node) và gói `internal/storage/chquery` bắt buộc tham số tenant; depguard bật F-01, F-02 | 0.9 | Gói khác import `clickhouse-go` làm CI đỏ; mọi hàm đọc của `chquery` không gọi được khi thiếu tenant | Unit, CI |
 | 1.7 | Event Sink: gom lô, INSERT `events_raw` với settings profile `siem_sink` (một node: `insert_quorum=1`), commit sau khi ghi, chia đôi lô hỏng, DLQ, công bố watermark lên `sink.watermark` | 1.6 | Ca bắt buộc 06-5 mục 3.2 (lô 2 hỏng giữa lô 1 và 3) xanh; watermark không vượt mốc bắt đầu của INSERT đang chạy | Tích hợp ClickHouse thật, `synctest` cho watermark |
 | 1.8 | Detection Scheduler tối thiểu: `detection.schedule`, thuê có hạn, cửa sổ theo watermark, luật SSH brute force viết tay bằng SQL (TD-05), checkpoint; đường ra qua `Emitter` (06-10 mục 9) produce `signals` và `alert` | 1.6, 1.7 | Kill worker giữa produce và lưu checkpoint → không thiếu, không thừa cảnh báo sau bỏ trùng; Event Sink dừng thì luật chờ, không bỏ sót | Tích hợp |
-| 1.9 | Alert & Case tối thiểu: đọc `alert`, upsert `alertcase.alerts`, `GET /v1/alerts` bằng token tĩnh (TD-04) | 1.3 | Cùng cảnh báo 3 lần → 1 dòng, `hit_count=3` | Unit, tích hợp PostgreSQL |
+| 1.9 | Alert & Case tối thiểu: đọc `alert`, upsert `alertcase.alerts`, `GET /v1/alerts` bằng token tĩnh (TD-04) | 1.3 | Cùng `alert_id` với 3 `signal_id` khác nhau → 1 dòng, `hit_count=3`; cùng `signal_id` 3 lần → `hit_count=1` (06-7 mục 3) | Unit, tích hợp PostgreSQL |
 | 1.10 | E2E trong CI: Compose một node (TD-03), `loggen` kịch bản `ssh-bruteforce` seed 42 → đúng 1 cảnh báo; kiểm toán số lượng F-04: số Ack = số dòng trong `events` sau bỏ trùng | 1.1–1.9 | Chạy < 10 phút trong CI, xanh 10 lần liên tiếp | E2E |
 | 1.11 | Dashboard Grafana v0: EPS, lag theo group, parse lỗi, cảnh báo, độ trễ Ack | 1.4–1.9 | Dashboard nằm trong repo, nạp tự động vào lab | Kiểm thủ công trong demo |
 | 1.13 | Test T-17 (`test/integration/logleak_test.go`, quy-tac-code.md mục 4) | 1.10 | Chuỗi đánh dấu trong bản ghi không xuất hiện trong log, metric, span (F-11) | E2E |

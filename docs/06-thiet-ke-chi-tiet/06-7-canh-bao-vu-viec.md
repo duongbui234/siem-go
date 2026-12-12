@@ -2,11 +2,13 @@
 
 **HLD cha:** [03 mục 8.5](../03-kien-truc-backend.md#85-cảnh-báo-và-vụ-việc-lld-06-7)
 
-**Trạng thái:** Bản nháp. Mục 3 (nhận cảnh báo, upsert) và đọc cảnh báo cần duyệt trước Phase 1; vụ việc, SLA, Integration trước Phase 6.
+**Trạng thái:** Bản nháp. Mục 3 (nhận cảnh báo, upsert) và đọc cảnh báo đã duyệt cho Phase 1 (ddevtk, 12/12/2026, ticket 05); vụ việc, SLA, Integration trước Phase 6.
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `alertcase`, `integration` đã chạy thử trên PostgreSQL 16.
 
-**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 3, cảnh báo nhận có `risk_score`, `signal_ids`, `mitre_tactics`, nguồn luật rủi ro (06-10 mục 3.1, 4), luật chuyển tiếp ext_edr theo hợp đồng 0.2 (06-2 mục 5); mục 4, nút "không báo lại" gọi `SuppressionService` của Detection Scheduler (06-10 mục 5); mục 5, kênh xuất cảnh báo cho cơ quan có thẩm quyền (CMP-11, định dạng chưa rõ).
+**Thay đổi 12/12/2026 (2):** áp HLD 0.2 và vòng duyệt ticket 05. Mục 3: bỏ trùng theo `signal_id` của lần phát; `hit_count` chỉ tăng khi `signal_id` mới, nên bản phát lại sau sự cố không làm phồng số đếm (Q1); cảnh báo nhận thêm `risk_score`, `signal_ids`, `mitre_tactics`, nguồn luật rủi ro (06-10 mục 3.1, 4); cảnh báo chuyển tiếp ext_edr giữ `externalId` ở `origin_ref` (06-2 mục 5). Mục 6: thêm bảng `alertcase.alert_signals`, cột `risk_score`, `mitre_tactics`. Mục 7: Alert & Case và Integration là target của binary `mini-siem` (ADR-0005). Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
+
+**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần mục 3 nay đã áp ở thay đổi (2). **Chưa sửa theo** (không dùng ở Phase 1, làm ở Phase 6): mục 4, nút "không báo lại" gọi `SuppressionService` của Detection Scheduler (06-10 mục 5); mục 5, kênh xuất cảnh báo cho cơ quan có thẩm quyền (CMP-11, định dạng chưa rõ).
 
 ---
 
@@ -42,10 +44,12 @@ erDiagram
 | Bước | Việc |
 |---|---|
 | 1 | Consumer group `alert-case` đọc `alert`, xử lý tuần tự trong partition |
-| 2 | Một giao dịch: `INSERT … ON CONFLICT (tenant_id, alert_id) DO UPDATE` tăng `hit_count`, cập nhật `last_event_time`, `event_count = greatest(…)`, gộp `sample_event_ids` (tối đa 20) |
+| 2 | Một giao dịch. (a) `INSERT INTO alertcase.alert_signals (tenant_id, alert_id, signal_id) … ON CONFLICT DO NOTHING`. Không chèn được nghĩa là bản phát lại của một lần phát đã nhận (Detection chạy lại cửa sổ sau sự cố, hai worker cùng chạy một cửa sổ): không đổi gì, sang bước 5. (b) Chèn được: `INSERT INTO alertcase.alerts … ON CONFLICT (tenant_id, alert_id) DO UPDATE` tăng `hit_count`, cập nhật `last_event_time`, `event_count = greatest(…)`, `risk_score = greatest(…)`, gộp `sample_event_ids` (tối đa 20), `mitre_tactics`. Cảnh báo chuyển tiếp ext_edr giữ `externalId` ở `origin_ref` (06-2 mục 5) |
 | 3 | Cảnh báo mới (không phải cập nhật) và chưa thuộc vụ việc: tìm vụ việc mở của cùng tenant có `primary_entity` = `entity_key` và `last_activity_at` trong `group_window` (mặc định 24 giờ). Có thì gắn, ghi `case_events`; không thì tạo vụ việc |
 | 4 | Vụ việc mới hoặc mức độ vụ việc tăng: ghi `outbox` kind `case.opened` hoặc `case.escalated` |
-| 5 | Commit giao dịch rồi commit offset Kafka. Sập giữa hai bước thì xử lý lại, upsert không đổi kết quả |
+| 5 | Commit giao dịch rồi commit offset Kafka. Sập giữa hai bước thì xử lý lại; `signal_id` đã có nên lần xử lý lại không đổi kết quả |
+
+**`hit_count` là số lần phát khác nhau, không phải số bản nhận được.** Một lần phát có `signal_id` cố định (06-10 mục 2.4): luật theo lịch là (luật, phiên bản, thực thể, `window_start`), luật một sự kiện là (luật, phiên bản, thực thể, `event_id`). Nén (06-6 mục 4) dùng lại `alert_id` cũ cho cửa sổ mới, nên một cảnh báo gom nhiều lần phát.
 
 **Bỏ trùng là upsert, không phải "đọc rồi ghi":** hai bản cùng cảnh báo đến cùng lúc ở hai partition không thể xảy ra (khoá Kafka là `tenant_id`), nhưng ràng buộc khoá chính vẫn là bảo đảm cuối cùng.
 
@@ -105,7 +109,9 @@ CREATE TABLE alertcase.alerts (
     first_event_time timestamptz NOT NULL,
     last_event_time  timestamptz NOT NULL,
     event_count      bigint NOT NULL,
-    hit_count        integer NOT NULL DEFAULT 1,
+    hit_count        integer NOT NULL DEFAULT 1,   -- số signal_id khác nhau trong alert_signals
+    risk_score       smallint NOT NULL DEFAULT 0 CHECK (risk_score BETWEEN 0 AND 100),
+    mitre_tactics    text[] NOT NULL DEFAULT '{}',
     sample_event_ids text[] NOT NULL DEFAULT '{}',
     fields           jsonb NOT NULL DEFAULT '{}',
     mitre            text[] NOT NULL DEFAULT '{}',
@@ -117,6 +123,16 @@ CREATE TABLE alertcase.alerts (
 );
 CREATE INDEX alerts_recent_idx ON alertcase.alerts (tenant_id, created_at DESC);
 CREATE INDEX alerts_origin_ref_idx ON alertcase.alerts (tenant_id, origin_ref) WHERE origin_ref IS NOT NULL;
+
+-- Mỗi lần phát của một cảnh báo; khoá chính chặn đếm hai lần bản phát lại (mục 3 bước 2).
+CREATE TABLE alertcase.alert_signals (
+    tenant_id   text NOT NULL,
+    alert_id    text NOT NULL,
+    signal_id   bytea NOT NULL CHECK (octet_length(signal_id) = 16),
+    received_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, alert_id, signal_id),
+    FOREIGN KEY (tenant_id, alert_id) REFERENCES alertcase.alerts DEFERRABLE INITIALLY DEFERRED
+);
 
 CREATE TABLE alertcase.sla_policies (
     tenant_id          text NOT NULL,
@@ -245,15 +261,15 @@ Số vụ việc (`case_number`) tăng theo tenant bằng `UPDATE alertcase.case
 
 ## 7. Module Go
 
+Target `alert-case` và `integration` của binary `mini-siem` (ADR-0005); không có `cmd/` riêng.
+
 ```text
-cmd/alert-case/
 internal/alertcase/
   consume/      # đọc topic alert, upsert, gộp
   grouping/     # luật gộp vụ việc, thuần, test bảng
   cases/        # máy trạng thái, SLA, khoá lạc quan
   api/          # REST /v1/alerts, /v1/cases
   store/        # repo PostgreSQL, bắt buộc tenant
-cmd/integration/
 internal/integration/
   relay/        # đọc outbox các schema
   channels/     # email, webhook
@@ -274,7 +290,7 @@ internal/integration/
 
 | Tiêu chí | Đạt khi |
 |---|---|
-| Bỏ trùng | Test: cùng cảnh báo đến 3 lần → 1 dòng, `hit_count=3` |
+| Bỏ trùng | Test bảng: cùng `alert_id` với 3 `signal_id` khác nhau → 1 dòng, `hit_count=3`; cùng một `signal_id` đến 3 lần (phát lại) → 1 dòng, `hit_count=1`; sập giữa commit giao dịch và commit offset → kết quả như không sập |
 | Gộp | Bảng test: cùng thực thể trong 24 giờ → cùng vụ việc; khác tenant cùng IP → khác vụ việc |
 | Kiểm toán | Mọi chuyển trạng thái có dòng kiểm toán trong cùng giao dịch (test lấy giao dịch lỗi giữa chừng → không có cả hai) |
 | Không gửi dữ liệu sự kiện ra ngoài | Test nội dung thông báo không chứa `raw_data` |

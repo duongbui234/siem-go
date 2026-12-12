@@ -17,6 +17,8 @@
 (8) Đối soát đếm đầu-cuối, canary và Platform Monitor. Sửa theo: mục 7, 8.13, 9, 14.
 (9) Go 1.27; ràng buộc tuân thủ CMP-xx; hai lớp cách ly ClickHouse cụ thể hoá. Sửa theo: mục 3, 5, 12, 16. Chưa sửa theo: `go.mod` (việc 0.11 trong 07).
 
+**Thay đổi 12/12/2026 (10):** mục 12: profile đọc dùng `readonly = 2` thay 1, vì `readonly = 1` chặn cả việc đặt `SQL_siem_tenants`. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md` (06-1 mục 6.4).
+
 **Thay đổi 12/12/2026 (9):** duyệt bản 0.2. Mục 19.1: ADR-0005..0009 Chấp nhận, thêm ADR-0010 (một cụm PostgreSQL), chốt watermark và ghi bảng local với `insert_quorum`; mục 8.3 biên lệch đồng hồ của watermark 5 s; mục 5 bỏ **(tạm)** của PostgreSQL. Sửa theo: ticket `.scratch/phase-0/issues/05-duyet-hld-va-lld-phase-1.md` Q2, Q3, Q6, Q7; ticket `.scratch/phase-0/issues/12-duyet-adr-0005-0009.md`. Chưa sửa theo: LLD (ticket 14).
 
 **Thay đổi 12/12/2026 (8):** VM-1 và mục 13.2 ghi số đo spike 0.9. Sửa theo: ticket `.scratch/phase-0/issues/09-spike-clickhouse.md`.
@@ -738,7 +740,7 @@ Mỗi kho dữ liệu chỉ có một dịch vụ được ghi. Dịch vụ khá
 Ràng buộc bắt buộc cho lớp hai, vì row policy có các mặc định nguy hiểm (NC-3 mục 2.1):
 
 - Settings profile của tài khoản đọc đặt `users_without_row_policies_can_read_rows = 0` hoặc `throw_on_unmatched_row_policies = 1`; mặc định một tài khoản không có policy **thấy mọi dòng**. F-03 có ca: tài khoản đọc mới tạo, chưa có policy, đọc được 0 dòng.
-- Ràng buộc cố định `readonly = 1`, `serialize_query_plan = 0` (bằng 1 thì máy từ xa không áp policy), `use_query_cache = 0`.
+- Ràng buộc cố định `readonly = 2` (không dùng 1: với 1 dịch vụ không đặt được `SQL_siem_tenants` theo phiên; với 2 vẫn không đổi được chính `readonly`), `serialize_query_plan = 0` (bằng 1 thì máy từ xa không áp policy), `use_query_cache = 0`.
 - Tài khoản đọc không có quyền ghi hay DDL ở bất kỳ bảng nào; row policy chỉ đáng tin với người dùng chỉ đọc.
 - Giới hạn cứng mỗi truy vấn trong profile: `max_execution_time`, `max_memory_usage`, `max_rows_to_read`; quota theo `quota_key = tenant_id` cho truy vấn tương tác (quota reset khi khởi động lại, nên không dùng quota làm hạn mức hợp đồng).
 - Workload theo mức ưu tiên: `realtime_detection` > `interactive_search` > `backfill_ioc` > `export`, mỗi workload có `max_concurrent_queries`.

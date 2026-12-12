@@ -2,11 +2,13 @@
 
 **HLD cha:** [03 mục 8.1, 8.8](../03-kien-truc-backend.md#81-nhận-log-lld-06-4)
 
-**Trạng thái:** Bản nháp. Phần syslog TLS + mTLS và Registry dạng YAML cần duyệt trước Phase 1; phần còn lại trước Phase 2.
+**Trạng thái:** Bản nháp. Phần syslog TLS + mTLS và Registry dạng YAML (mục 2 dòng Syslog TLS, 3, 5.1, 6) đã duyệt cho Phase 1 (ddevtk, 12/12/2026, ticket 05); phần còn lại trước Phase 2.
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `registry` đã chạy thử trên PostgreSQL 16.
 
-**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này: mục 2, thêm kênh OTLP/HTTP (06-11 mục 2.1), ext_edr gửi CEF qua syslog TLS với một chứng chỉ mỗi bản cài thay HTTPS NDJSON (06-2 mục 2); mục 3, Gateway ghi số đếm vào `audit.counts` (HLD mục 8.13); mục 5.2, Registry thêm `data_region`, kênh nội dung của tenant, ngữ cảnh tài sản có khoảng hiệu lực, sức khoẻ nguồn theo lệch khối lượng (HLD mục 8.8); mục 9, việc đánh giá Vector thay bằng kiểm cấu hình OTel Collector (06-11 mục 2.3, ADR-0009).
+**Thay đổi 12/12/2026 (6):** mục 4: Ingest Gateway là target của binary `mini-siem` (ADR-0005). Phần Phase 1 đã duyệt. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
+
+**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này, **không phần nào dùng ở Phase 1** (Phase 1 chỉ có syslog TLS + mTLS và Registry YAML; kiểm lại ở ticket 14), làm ở Phase 2 trừ ext_edr ở Phase 6: mục 2, thêm kênh OTLP/HTTP (06-11 mục 2.1), ext_edr gửi CEF qua syslog TLS với một chứng chỉ mỗi bản cài thay HTTPS NDJSON (06-2 mục 2); mục 3, Gateway ghi số đếm vào `audit.counts` (HLD mục 8.13); mục 5.2, Registry thêm `data_region`, kênh nội dung của tenant, ngữ cảnh tài sản có khoảng hiệu lực, sức khoẻ nguồn theo lệch khối lượng (HLD mục 8.8); mục 9, việc đánh giá Vector thay bằng kiểm cấu hình OTel Collector (06-11 mục 2.3, ADR-0009).
 
 **Thay đổi 12/12/2026 (5):** việc mở 6 (cột `status` theo D4), 7 (T-22), 8 (T-23). Sửa theo: ticket `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
 
@@ -74,8 +76,9 @@ flowchart LR
 
 ## 4. Module Go
 
+Target `ingest-gateway` của binary `mini-siem` (ADR-0005), đăng ký trong `internal/app`; không có `cmd/` riêng.
+
 ```text
-cmd/ingest-gateway/main.go        # đọc cấu hình, dựng phụ thuộc, chạy
 internal/ingest/
   listener/        # udp.go, tcp.go, tls.go, relp.go, http.go
   framing/         # octet-counting, LF, RELP, NDJSON; không phụ thuộc mạng, test bằng fuzz

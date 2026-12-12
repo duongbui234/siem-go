@@ -4,6 +4,8 @@
 
 **Trạng thái:** Bản nháp 0.1.
 
+**Thay đổi 12/12/2026 (3):** `signal_id` và `event_ids` dài 16 byte (ticket 05 Q4); `Alert` thêm `signal_id` của lần phát (Q1), đã áp vào 06-1 mục 4. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
+
 **Thay đổi 12/12/2026 (2):** chỉ thêm việc mở 6–8 từ [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md); nội dung chưa đổi. Thuật ngữ chế độ gán theo [GLOSSARY.md](../../GLOSSARY.md).
 
 **Thay đổi 12/12/2026:** bản đầu, theo HLD 0.2 thay đổi (2). DDL `detection` mới đã chạy thử trên PostgreSQL 16 (gồm ca suppression quá 30 ngày bị từ chối); DDL `signals` và SQL luật rủi ro đã chạy trên ClickHouse 26.3 một node (mục 3.2); protobuf qua `buf lint` (STANDARD). Chưa sửa theo: 06-1 mục 4 (protobuf `siem.alert.v1.Alert` chưa có `risk_score`, `signal_ids`, `mitre_tactics`) và mục 6.3 (DDL `signals` cũ của MV); 06-6 mục 2, 4, 5, 9 (kiểu luật, nén, luật tức thời, bảng PostgreSQL); 06-7 mục 3 (nhận cảnh báo có tín hiệu kèm theo). Khi các mục đó sửa, tài liệu này là nguồn.
@@ -71,7 +73,7 @@ risk_score = min(100, round(base_risk_score × hệ_số_mức_quan_trọng))
 
 ### 2.4 Định danh
 
-`signal_id` = SHA-256 (32 byte, hiển thị hex) của:
+`signal_id` = 16 byte đầu của SHA-256 (cùng cách cắt với `event_id`, 06-1 mục 3.1; hiển thị hex 32 ký tự) của:
 
 ```text
 siem-v1|signal|{tenant_id}|{rule_id}|{rule_version}|{entity_key}|{anchor}
@@ -129,7 +131,7 @@ enum Criticality {
 // Khoá Kafka: "{tenant_id}|{entity_key}".
 message Signal {
   uint32 schema_version = 1;                       // hiện là 1
-  bytes signal_id = 2;                             // 32 byte, mục 2.4
+  bytes signal_id = 2;                             // 16 byte, mục 2.4
   string tenant_id = 3;
   string rule_id = 4;
   uint32 rule_version = 5;
@@ -153,7 +155,7 @@ message Signal {
 }
 ```
 
-Thay đổi đi kèm ở `siem.alert.v1.Alert` (06-1 mục 4, chưa sửa theo): thêm `uint32 risk_score = 20`, `repeated bytes signal_ids = 21` (tối đa 50), `repeated string mitre_tactics = 22`, `Origin` thêm `ORIGIN_RISK_RULE = 6`. Chỉ thêm trường số mới, `buf breaking` không đỏ.
+Thay đổi đi kèm ở `siem.alert.v1.Alert` (đã áp vào 06-1 mục 4): thêm `uint32 risk_score = 20`, `repeated bytes signal_ids = 21` (tối đa 50), `repeated string mitre_tactics = 22`, `bytes signal_id = 23` (lần phát, để Alert & Case bỏ trùng, 06-7 mục 3), `Origin` thêm `ORIGIN_RISK_RULE = 6`. Chỉ thêm trường số mới, `buf breaking` không đỏ.
 
 ### 3.2 ClickHouse
 
@@ -162,7 +164,7 @@ Thay đổi đi kèm ở `siem.alert.v1.Alert` (06-1 mục 4, chưa sửa theo):
 CREATE TABLE siem.signals_local ON CLUSTER siem
 (
     tenant_id          LowCardinality(String),
-    signal_id          FixedString(32),
+    signal_id          FixedString(16),
     rule_id            LowCardinality(String),
     rule_version       UInt32,
     content_ref        LowCardinality(String),
@@ -178,7 +180,7 @@ CREATE TABLE siem.signals_local ON CLUSTER siem
     mitre_techniques   Array(LowCardinality(String)),
     time               DateTime64(3, 'UTC'),
     window_start       Nullable(DateTime64(3, 'UTC')),
-    event_ids          Array(FixedString(32)),
+    event_ids          Array(FixedString(16)),
     fields             Map(LowCardinality(String), String) CODEC(ZSTD(3)),
     suppression_id     String,
     version            UInt64,

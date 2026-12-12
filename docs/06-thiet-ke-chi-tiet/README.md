@@ -1,5 +1,7 @@
 # 06. Thiết kế chi tiết (LLD)
 
+**Thay đổi 12/12/2026 (3):** quy ước duyệt từng phần; phần Phase 1 của 06-1, 06-4, 06-5, 06-6, 06-7 đã duyệt sau khi áp HLD 0.2. Sửa theo: ticket `.scratch/phase-0/issues/05-duyet-hld-va-lld-phase-1.md`, ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
+
 **Thay đổi 12/12/2026 (2):** mục Khuôn trỏ tới `docs/mau/lld.md`. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
 
 **Thay đổi 12/12/2026:** thêm 06-9, 06-10, 06-11 theo HLD 0.2; 06-2 viết lại thành hợp đồng 0.2 (CEF qua syslog TLS); các LLD 06-1, 06-3 đến 06-8 có dòng "Thay đổi 12/12/2026" liệt kê phần của HLD 0.2 chưa áp vào. Khuôn LLD thêm mục "Sẵn sàng vận hành" và danh sách 11 tiêu chí theo [quy-trinh-ky-thuat.md mục 2](../quy-trinh-ky-thuat.md#2-thiết-kế-trước-mã).
@@ -22,7 +24,7 @@ Các tài liệu này định nghĩa thứ mà nhiều thành phần dùng chung
 |---|---|---|
 | [06-4 Nhận log](06-4-nhan-log.md) | Ingest Gateway, Tenant & Source Registry | 1, 2 |
 | [06-5 Chuẩn hoá và ghi kho](06-5-chuan-hoa-va-ghi-kho.md) | Normalizer, Event Sink, Archiver | 1, 3, 7 |
-| [06-6 Phát hiện](06-6-phat-hien.md) | Detection Engine, biên dịch Sigma, IoC | 1, 5 |
+| [06-6 Phát hiện](06-6-phat-hien.md) | Detection Scheduler, Detection Matcher, biên dịch Sigma, IoC | 1, 5 |
 | [06-7 Cảnh báo và vụ việc](06-7-canh-bao-vu-viec.md) | Alert & Case Service, Integration Service | 1, 6 |
 | [06-8 Truy cập, tra cứu, kiểm toán](06-8-truy-cap-tra-cuu-kiem-toan.md) | API Gateway, Identity & Access, Event Search, thư viện kiểm toán | 4 |
 | [06-9 Quản lý nội dung](06-9-quan-ly-noi-dung.md) | Content Service, định dạng `.siempack`, chữ ký, lớp và ghi đè, CI nội dung | 3 (parser khai báo), 5 (luật) |
@@ -45,7 +47,7 @@ LLD mới chép từ [khuôn LLD](../mau/lld.md); khuôn mở đầu bằng 11 t
 
 Các LLD viết trước 12/12/2026 chưa có mục 7; thêm khi sửa lần tới.
 
-**Trạng thái** chỉ có ba giá trị: Bản nháp, Đã duyệt (ghi người duyệt và ngày), Thay thế bởi (ghi tài liệu mới).
+**Trạng thái** chỉ có ba giá trị: Bản nháp, Đã duyệt (ghi người duyệt và ngày), Thay thế bởi (ghi tài liệu mới). LLD dùng qua nhiều phase được duyệt từng phần ở đầu phase dùng tới: trạng thái vẫn là Bản nháp, kèm câu "Phần Phase N (mục …) đã duyệt (người, ngày)".
 
 ## Kiểm tra bản nháp trước khi xin duyệt
 
