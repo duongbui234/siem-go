@@ -6,7 +6,7 @@
 
 **Thay đổi 12/12/2026 (2):** thêm [`GLOSSARY.md`](../GLOSSARY.md) làm nguồn thuật ngữ, [`docs/rfc/`](rfc/README.md) với RFC-0001 (draft), và việc chốt giấy phép ở mục 9. Sửa theo: [báo cáo nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) và phiên thống nhất thiết kế ngày 12/12/2026.
 
-**Thay đổi 12/12/2026 (3):** theo dõi việc bằng `.scratch/` thay milestone và issue GitHub (mục 5). Sửa theo: ddevtk chốt khi chạy `/setup-matt-pocock-skills`. Chưa sửa theo: nghiệm thu việc 0.10 trong `07-ke-hoach-trien-khai.md`.
+**Thay đổi 12/12/2026 (3):** theo dõi việc bằng `.scratch/` thay milestone và issue GitHub (mục 5). Sửa theo: ddevtk chốt khi chạy `/setup-matt-pocock-skills`. Mục 5 cùng ngày: commit thẳng `main`, không PR. Nghiệm thu 0.10, 0.13 trong `07-ke-hoach-trien-khai.md` sửa theo.
 
 **Phase hiện tại:** Phase 0 (Nền). Chưa viết mã sản phẩm cho tới khi Phase 0 thoát.
 
@@ -99,12 +99,12 @@ Quy tắc cho mọi phase:
 - Việc theo dõi bằng tệp markdown trong `.scratch/` ([docs/agents/issue-tracker.md](agents/issue-tracker.md)), không dùng GitHub Issues hay milestone: mỗi phase một thư mục `.scratch/phase-N/`, `spec.md` ghi tiêu chí thoát, mỗi việc một tệp có dòng `Status:`, `Loại:` (feat, bug, debt, docs, spike, security) và `Khu vực:` (ingest, normalize, store, search, detect, alert, iam, ops, contract-ext).
 - Chu kỳ 2 tuần: đầu chu kỳ chọn issue; cuối chu kỳ demo kịch bản tấn công của `loggen` với phần mới và ghi 5 dòng retro vào `docs/nhat-ky/AAAA-MM-DD.md`.
 - Spike có hạn tối đa 2 ngày, kết quả là một ADR hoặc một dòng trong LLD.
-- Trunk-based, nhánh ngắn `feat/...`, `fix/...`, `docs/...`, squash merge qua PR; Conventional Commits; tag chỉ cho bản phát hành `vX.Y.Z`.
+- Làm một người: commit thẳng `main`, không nhánh, không PR; push ngay sau commit xanh, CI chạy khi push; Conventional Commits; tag chỉ cho bản phát hành `vX.Y.Z`. Claude là tác giả, ddevtk là người duyệt duy nhất. Có người thứ hai thì quay lại nhánh ngắn và PR ([quy-trinh-ky-thuat.md mục 3.4](quy-trinh-ky-thuat.md#34-quyền-sở-hữu)).
 - Thay đổi chạm hợp đồng (API, lược đồ sự kiện, topic, envelope, định dạng gói nội dung, hợp đồng ext_edr) cần RFC trong `docs/rfc/` và ADR trước khi viết mã. Đổi lược đồ theo expand, migrate, contract. Ba bậc tài liệu, trạng thái RFC và 11 tiêu chí đủ thiết kế ở [quy-trinh-ky-thuat.md mục 2](quy-trinh-ky-thuat.md#2-thiết-kế-trước-mã).
 
 ## 6. Chất lượng, nợ kỹ thuật, fitness check
 
-- **PR xong khi:** `make check` và cổng CI xanh; có test cho đường bình thường và ít nhất một điểm hỏng; LLD và sơ đồ khớp mã; nợ mới vào sổ.
+- **Việc xong khi:** `make check` và cổng CI xanh; có test cho đường bình thường và ít nhất một điểm hỏng; LLD và sơ đồ khớp mã; nợ mới vào sổ.
 - **Sổ nợ** ở `docs/no-ky-thuat.md`, mã TD-xx cố định, mức Đỏ/Vàng/Xanh. Khoảng 20% mỗi chu kỳ dành cho nợ; phase không thoát khi còn nợ Đỏ. Hai mục đầu: TD-01 registry tenant là tệp YAML ở Phase 1; TD-02 `loggen` gắn tenant trong STRUCTURED-DATA (phải trả trước khi viết test cách ly tenant).
 - **Fitness check** F-01 đến F-12 chạy tự động trong CI (danh sách ở [07 mục 17](07-ke-hoach-trien-khai.md#17-fitness-check-theo-phase)). Ba cái cốt lõi: F-03 đọc chéo tenant luôn bị từ chối, F-04 không mất dữ liệu sau Ack (kiểm toán số lượng), F-07 chất lượng phát hiện không giảm.
 
@@ -152,7 +152,7 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [ ] Viết mô hình tenant và bảng STRIDE cho biên Internet → Ingest Gateway
 - [ ] Thêm GitHub Actions chạy `make check`, golangci-lint, govulncheck, lint Markdown
 - [ ] Dựng Compose lab Kafka, ClickHouse, PostgreSQL theo bảng cổng ở mục 7
-- [ ] Mở sổ nợ với TD-01, TD-02 và milestone cho Phase 0 đến 8
+- [x] Mở sổ nợ với TD-01, TD-02, TD-10 và theo dõi việc Phase 0 trong `.scratch/phase-0/` (12/12/2026)
 - [x] Viết HLD, các LLD bản nháp 0.1 (gồm lược đồ sự kiện, hợp đồng ext_edr 0.1) và kế hoạch triển khai chi tiết (11/12/2026)
 - [ ] Duyệt HLD và các LLD của Phase 1 (việc 0.5 trong kế hoạch triển khai)
 - [x] Viết kiến trúc tổng thể, HLD 0.2, LLD 06-9..06-11, 06-2 bản 0.2, quy trình kỹ thuật, quy tắc code, ADR-0001..0009 bản Đề xuất (12/12/2026)

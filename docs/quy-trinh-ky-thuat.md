@@ -4,6 +4,8 @@
 
 **Thay đổi 12/12/2026:** bản đầu, rút từ báo cáo [quy trình kỹ thuật và ràng buộc](nghien-cuu/2026-12-11-quy-trinh-ky-thuat-va-rang-buoc.md) (NC-4) phần "Đề xuất" A, C, D, E, F. `docs/plan.md` mục 3 và 5 sửa cùng ngày. Chưa sửa theo: `CLAUDE.md` mục "Thiết kế trước mã" (trỏ tới mục 2 ở đây).
 
+**Thay đổi 12/12/2026 (2):** làm một người nên commit thẳng `main`, không nhánh, không PR; CI chạy khi push; Claude là tác giả, ddevtk là người duyệt duy nhất; bỏ CODEOWNERS và mẫu PR, 11 tiêu chí chuyển vào khuôn LLD và RFC; theo dõi việc bằng `.scratch/`. Sửa theo: grill Phase 0 vòng 1 Q1, Q4, vòng 2 Q1, vòng 3 Q1, Q2 (12/12/2026). Mục sửa: 2.1, 2.2, 2.5, 3.4, 3.5, 4, 8, 9.
+
 **Vị trí:** [`plan.md`](plan.md) là bản tóm tắt dùng hằng ngày (phase, cổng, nhịp, sổ nợ, fitness check). Claude Doc "mini-siem: Quy trình xây dựng sản phẩm end to end" giữ vòng đời và định nghĩa xong. Tài liệu này cụ thể hoá phần kỹ thuật cho repo: khi nào viết tài liệu thiết kế, repo tổ chức thế nào, test và phát hành ra sao, vận hành và an ninh chuỗi cung ứng. Cách viết từng dòng mã ở [`quy-tac-code.md`](quy-tac-code.md). Khi tài liệu này khác `plan.md` hay Claude Doc, ghi vào mục 9 và hỏi ddevtk; không tự chọn bên nào thắng.
 
 ---
@@ -39,7 +41,7 @@
 
 | Bậc | Khi nào | Tài liệu | Người duyệt |
 |---|---|---|---|
-| 0 | Dưới khoảng 1 ngày công, không chạm hợp đồng, không chạm biên tin cậy, không đổi hành vi người dùng thấy | Mô tả PR | Người review PR |
+| 0 | Dưới khoảng 1 ngày công, không chạm hợp đồng, không chạm biên tin cậy, không đổi hành vi người dùng thấy | Thân commit | ddevtk |
 | 1 | Đổi hành vi bên trong một container; thêm bảng, metric, cấu hình nội bộ | Sửa LLD của container đó (hoặc một mini design doc 1–3 trang trong LLD) | Chủ LLD |
 | 2 | Chạm hợp đồng (protobuf, OpenAPI, DDL, mapping OCSF, định dạng gói nội dung, hợp đồng ext_edr), tenant, biên tin cậy, lược đồ lưu trữ, hoặc nhiều container | RFC trong `docs/rfc/`, sau đó ADR và sửa LLD | Người duyệt thiết kế và người duyệt vận hành (mục 2.4) |
 
@@ -52,7 +54,7 @@ Tệp `docs/rfc/NNNN-ten-ngan.md`, số tăng dần, không dùng lại. Trạng
 ```mermaid
 stateDiagram-v2
     [*] --> draft
-    draft --> review: tác giả mở PR
+    draft --> review: tác giả báo xin duyệt
     review --> final_comment: người duyệt đồng ý về hướng
     final_comment --> accepted: hết 5 ngày làm việc, không phản đối chặn
     final_comment --> review: có phản đối chặn
@@ -63,7 +65,7 @@ stateDiagram-v2
 
 - **Final comment period:** 5 ngày làm việc, bắt đầu khi người duyệt ghi "vào FCP" kèm hướng xử lý đề nghị (chấp nhận, từ chối). Lấy từ FCP 10 ngày của Rust, rút ngắn vì nhóm nhỏ hơn.
 - RFC `accepted` không sửa nội dung lớn; đổi lớn là RFC mới, trạng thái RFC cũ thành `superseded`.
-- Mỗi RFC `accepted` sinh ít nhất một ADR (mục 2.3), và sửa LLD trong cùng PR hoặc PR kế tiếp.
+- Mỗi RFC `accepted` sinh ít nhất một ADR (mục 2.3), và sửa LLD trong cùng commit hoặc commit kế tiếp.
 
 **Khuôn RFC:**
 
@@ -104,7 +106,7 @@ Mỗi LLD và RFC có mục này, chuyển thể bảng Production Readiness Rev
 
 ### 2.5 Tiêu chí đủ thiết kế
 
-Một LLD hoặc RFC đủ để bắt đầu mã khi trả lời được, trên giấy, cả 11 câu (NC-4 mục 1.3). Danh sách này nằm trong mẫu PR của LLD và RFC (`.github/pull_request_template.md`):
+Một LLD hoặc RFC đủ để bắt đầu mã khi trả lời được, trên giấy, cả 11 câu (NC-4 mục 1.3). Danh sách này nằm ở đầu khuôn LLD và khuôn RFC (`docs/mau/`):
 
 1. Vấn đề, mục tiêu, **không phải mục tiêu**; NFR-xx nào bị ảnh hưởng và đo bằng gì.
 2. Ít nhất hai phương án đã cân nhắc, kèm lý do loại.
@@ -213,14 +215,19 @@ Mỗi luật có thông điệp nói vì sao và mã ADR hoặc T-xx; thêm targ
 
 ### 3.4 Quyền sở hữu
 
-- `.github/CODEOWNERS` gán chủ cho từng thư mục `internal/<container>`, `api/`, `migrations/`, `content/`, `deploy/`, `.github/`. PR chạm `api/`, `migrations/`, `.github/workflows/` cần chủ của thư mục đó duyệt.
-- Trong lúc nhóm chỉ có một kỹ sư, vai trò người duyệt thứ hai do một phiên review độc lập đảm nhận (mục 9 việc mở 1).
+Trong lúc chỉ có một người viết mã (ddevtk):
+
+- Commit thẳng lên `main`, không nhánh, không PR. Conventional Commits; `make check` xanh ở máy trước mỗi commit; push ngay sau commit xanh để CI chạy trên bản thật. CI đỏ trên `main` thì sửa cho xanh trước mọi việc khác.
+- Claude viết bản tài liệu và mã (tác giả); ddevtk là người duyệt duy nhất, cho cả thiết kế lẫn sẵn sàng vận hành (mục 2.4). Trạng thái ghi "Chấp nhận (ddevtk, dd/mm/yyyy)" hoặc "Đã duyệt (ddevtk, dd/mm/yyyy)".
+- Không dùng `CODEOWNERS` hay mẫu PR. 11 tiêu chí của mục 2.5 nằm trong khuôn LLD và RFC.
+- Việc theo dõi bằng tệp markdown trong `.scratch/` ([agents/issue-tracker.md](agents/issue-tracker.md)); commit xong việc ghi `Issue: .scratch/…` trong thân commit.
+- Khi có người thứ hai: quay lại nhánh ngắn, squash merge qua PR, `CODEOWNERS` cho `api/`, `migrations/`, `.github/workflows/`; sửa mục này trước.
 
 ### 3.5 Lệnh Make
 
 | Lệnh | Việc | Cần Docker |
 |---|---|---|
-| `make check` | Mọi bước CI của PR (dưới đây) | có |
+| `make check` | Mọi bước CI chạy khi push (mục 8) | có |
 | `make lint` | `golangci-lint`, lint Markdown, `actionlint`, `zizmor` | không |
 | `make test` | Test small, `-race` | không |
 | `make test-integration` | Test medium với testcontainers | có |
@@ -239,19 +246,19 @@ Phân loại theo tài nguyên test dùng (cách của Google), song song với 
 
 | Kích cỡ | Được dùng | Bắt buộc | Chạy |
 |---|---|---|---|
-| Small | Một tiến trình, không mạng, không ngủ thật | Test dạng bảng, `-race`; `testing/synctest` cho mọi mã có thời gian (lập lịch, watermark, SLA, retry, batch flush, hạn mức, suppression hết hạn) | Mỗi PR |
-| Medium | Một máy, localhost, container | testcontainers với Kafka, ClickHouse, PostgreSQL thật; không mock cơ sở dữ liệu | Mỗi PR, song song |
-| Large | Nhiều tiến trình, Compose hoặc cụm | E2E với `loggen`; tải; chaos | PR (bản ngắn < 10 phút), đêm (đầy đủ), tuần (tải) |
+| Small | Một tiến trình, không mạng, không ngủ thật | Test dạng bảng, `-race`; `testing/synctest` cho mọi mã có thời gian (lập lịch, watermark, SLA, retry, batch flush, hạn mức, suppression hết hạn) | Mỗi lần push |
+| Medium | Một máy, localhost, container | testcontainers với Kafka, ClickHouse, PostgreSQL thật; không mock cơ sở dữ liệu | Mỗi lần push, song song |
+| Large | Nhiều tiến trình, Compose hoặc cụm | E2E với `loggen`; tải; chaos | Mỗi lần push (bản ngắn < 10 phút), đêm (đầy đủ), tuần (tải) |
 
 ### 4.2 Kỹ thuật bắt buộc
 
 | Kỹ thuật | Nhắm vào | Chạy |
 |---|---|---|
-| Fuzz (Go native) | Mỗi parser (syslog 3164/5424, CEF, LEEF, NDJSON, RELP, OTLP), bước parser khai báo, mapper OCSF, bộ biên dịch Sigma → SQL, decoder envelope, đọc `.siempack` | Seed corpus mỗi PR; 10 phút mỗi target mỗi đêm |
-| Property | "Mọi SQL sinh ra có vị từ `tenant_id`" (F-03); `alert_id`, `signal_id` tất định; parse rồi in lại cho cùng giá trị | Mỗi PR |
-| Contract | `buf breaking`, `oasdiff`, golden file OCSF, migration tiến lùi, fixture hợp đồng ext_edr | Mỗi PR (F-08) |
-| Hồi quy phát hiện | Recall và số tín hiệu trên bộ dữ liệu cố định (F-07) | Mỗi PR chạm `content/` hoặc `internal/detect` |
-| Benchmark | Đường nóng: parse, encode, batch insert, khớp luật; `benchstat` so với `main` | PR chạm đường nóng; chặn khi chậm đi quá ngưỡng của F-05 |
+| Fuzz (Go native) | Mỗi parser (syslog 3164/5424, CEF, LEEF, NDJSON, RELP, OTLP), bước parser khai báo, mapper OCSF, bộ biên dịch Sigma → SQL, decoder envelope, đọc `.siempack` | Seed corpus mỗi lần push; 10 phút mỗi target mỗi đêm |
+| Property | "Mọi SQL sinh ra có vị từ `tenant_id`" (F-03); `alert_id`, `signal_id` tất định; parse rồi in lại cho cùng giá trị | Mỗi lần push |
+| Contract | `buf breaking`, `oasdiff`, golden file OCSF, migration tiến lùi, fixture hợp đồng ext_edr | Mỗi lần push (F-08) |
+| Hồi quy phát hiện | Recall và số tín hiệu trên bộ dữ liệu cố định (F-07) | Mỗi lần push chạm `content/` hoặc `internal/detect` |
+| Benchmark | Đường nóng: parse, encode, batch insert, khớp luật; `benchstat` so với `main` | commit chạm đường nóng; chặn khi chậm đi quá ngưỡng của F-05 |
 | Tải | 50k EPS, p99 tới Kafka (F-06) | Hằng tuần từ Phase 2 |
 | Chaos | Kill gateway khi chịu tải, mất broker, ClickHouse chậm, mạng chập chờn, Keeper mất; bất biến "không mất sau Ack" và `missing = 0` | Hằng đêm từ Phase 2; 4 tuần xanh liên tiếp ở Phase 7 |
 
@@ -361,8 +368,8 @@ Bản không Internet phải kiểm được chữ ký mà không gọi ra ngoà
 ### 7.4 Kiểm soát trong CI
 
 - Pin mọi GitHub Action theo SHA; quyền `GITHUB_TOKEN` mặc định rỗng, mỗi job khai báo quyền cần; quét workflow bằng `zizmor`, `actionlint`.
-- `gitleaks` mỗi PR; `govulncheck` mỗi PR và hằng ngày trên `main` và mọi nhánh release còn hỗ trợ; quét image (F-09).
-- Renovate cập nhật phụ thuộc hằng tuần, gom theo nhóm; phụ thuộc mới phải qua kiểm nguồn gốc (tác giả, số người dùng, giấy phép, lịch sử bảo mật) ghi trong PR.
+- `gitleaks` mỗi lần push; `govulncheck` mỗi lần push và hằng ngày trên `main` và mọi nhánh release còn hỗ trợ; quét image (F-09).
+- Renovate cập nhật phụ thuộc hằng tuần, gom theo nhóm; phụ thuộc mới phải qua kiểm nguồn gốc (tác giả, số người dùng, giấy phép, lịch sử bảo mật) ghi trong thân commit thêm phụ thuộc.
 - OpenSSF Scorecard hằng tuần; điểm giảm là một vé.
 - Build với `-trimpath`, `-buildvcs=true`; phiên bản Go cố định ở ba chỗ đi cùng nhau: dòng `toolchain` của `go.mod`, của `tools/go.mod`, và image build trong Dockerfile.
 - Giấy phép phụ thuộc kiểm tự động; cấm GPL, AGPL trong binary phát hành **(tạm)**, mọi ngoại lệ cần ADR.
@@ -375,21 +382,21 @@ Bản không Internet phải kiểm được chữ ký mà không gọi ra ngoà
 
 ## 8. CI
 
-| Khi | Việc | Chặn merge |
+| Khi | Việc | Chặn |
 |---|---|---|
-| Mỗi PR | `make lint`, `make test`, `make test-integration`, `make proto`, `make migrate-check`, `make content-test` (khi chạm `content/`), `make e2e` (bản ngắn), `gitleaks`, `govulncheck`, build image, kiểm toolchain còn hỗ trợ | có |
-| Mỗi PR chạm đường nóng | Benchmark, `benchstat` so với `main` | có, khi vượt ngưỡng F-05 |
+| Mỗi lần push | `make lint`, `make test`, `make test-integration`, `make proto`, `make migrate-check`, `make content-test` (khi chạm `content/`), `make e2e` (bản ngắn), `gitleaks`, `govulncheck`, build image, kiểm toolchain còn hỗ trợ | có |
+| Mỗi lần push chạm đường nóng | Benchmark, `benchstat` so với `main` | có, khi vượt ngưỡng F-05 |
 | Hằng đêm | Fuzz 10 phút mỗi target; E2E đầy đủ; chaos (từ Phase 2); `govulncheck` mọi nhánh còn hỗ trợ | mở vé |
 | Hằng tuần | Tải 50k EPS (từ Phase 2); OpenSSF Scorecard; Renovate; báo cáo test chập chờn | mở vé |
 | Phát hành | Build có provenance, ký, SBOM, E2E nâng cấp và hạ cấp, ký và đăng gói nội dung, đăng Helm chart | có |
 
-`make check` chạy được trên máy dev và là đúng tập lệnh mà CI của PR gọi, để "xanh ở máy" nghĩa là "xanh ở CI".
+`make check` chạy được trên máy dev và là đúng tập lệnh mà CI gọi khi push lên `main`, để "xanh ở máy" nghĩa là "xanh ở CI".
 
 ## 9. Việc còn mở
 
 | # | Việc | Hạn |
 |---|---|---|
-| 1 | Khi nhóm chỉ có một kỹ sư: ai đóng vai người duyệt thứ hai, người duyệt vận hành (mục 2.4) và người duyệt CODEOWNERS. Đề xuất: một phiên review độc lập ghi kết quả vào PR, ddevtk ký | Phase 0 |
+| 1 | ~~Khi nhóm chỉ có một kỹ sư: ai đóng vai người duyệt thứ hai, người duyệt vận hành và người duyệt CODEOWNERS.~~ Đã chốt 12/12/2026: Claude là tác giả, ddevtk duyệt mọi thứ, không CODEOWNERS (mục 3.4) | Xong |
 | 2 | Chính sách ngân sách lỗi (mục 6.1) cần ddevtk ký | Trước Phase 7 |
 | 3 | Cách kiểm chữ ký cosign khi không có Internet (bundle Sigstore, gốc tin cậy đóng kèm); thử trên bản cài không Internet | Phase 7 |
 | 4 | Thời hạn hỗ trợ LTS (12 tháng là tạm); đối chiếu chính sách của Grafana, Elastic khi có nguồn | Trước 1.0 |

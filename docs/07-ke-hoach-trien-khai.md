@@ -17,6 +17,8 @@
 (8) Mục 4, 14–19: thêm luồng 8.12–8.14, TD-09, TD-10, KT-13..KT-16, F-11, F-12; F-10 kiểm theo danh sách target.
 [plan.md](plan.md) mục 4 và 9 sửa cùng ngày.
 
+**Thay đổi 12/12/2026 (2):** làm một người nên commit thẳng `main`, không PR; theo dõi việc bằng `.scratch/phase-N/` thay milestone GitHub. Sửa nghiệm thu 0.7, 0.10, 0.13; 0.13 không còn chờ 0.12. Sửa theo: grill Phase 0 vòng 2 Q1, vòng 3 Q1, Q2 và bước tách ticket (12/12/2026); ticket ở `.scratch/phase-0/issues/`.
+
 ---
 
 ## 1. Cách đọc và dùng
@@ -110,13 +112,13 @@ Phase 4 và 5 có thể chạy song song một phần nếu đội có 3 ngườ
 | 0.4 | Mô hình tenant (D4) và STRIDE biên Internet → Ingest Gateway (D5 phần 1), nhận T-01..T-12 | 0.1 | Mỗi T-xx có biện pháp và nơi kiểm | |
 | 0.5 | Duyệt HLD 03 và các LLD của Phase 1 (bảng mục 3) | | Trạng thái "Đã duyệt" ghi người duyệt | |
 | 0.6 | Gửi 06-2 bản 0.2 (CEF qua syslog TLS) cho người phụ trách ext_edr, ghi phản hồi | | Có biên bản phản hồi về khoá CEF (06-2 mục 3.2) và việc mở 5 của 06-2 | |
-| 0.7 | CI GitHub Actions theo [quy-trinh-ky-thuat.md mục 8](quy-trinh-ky-thuat.md#8-ci): `make check`, golangci-lint với cấu hình ở [quy-tac-code.md mục 12](quy-tac-code.md#12-linter) (F-01), govulncheck (F-09), gitleaks, zizmor, actionlint, markdownlint, kiểm sơ đồ Mermaid dựng được, kiểm toolchain còn hỗ trợ | 0.11 | PR mẫu chạy đủ các bước trong < 5 phút; action pin theo SHA | CI |
+| 0.7 | CI GitHub Actions theo [quy-trinh-ky-thuat.md mục 8](quy-trinh-ky-thuat.md#8-ci): `make check`, golangci-lint với cấu hình ở [quy-tac-code.md mục 12](quy-tac-code.md#12-linter) (F-01), govulncheck (F-09), gitleaks, zizmor, actionlint, markdownlint, kiểm sơ đồ Mermaid dựng được, kiểm toolchain còn hỗ trợ | 0.11 | Một lần push lên `main` chạy đủ các bước trong < 5 phút, xanh; action pin theo SHA; mỗi cổng có bằng chứng phá cố ý làm `make check` đỏ | CI |
 | 0.8 | Compose lab: Kafka 3 broker KRaft, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger theo bảng cổng; `make lab-up`, `make lab-down`, `make lab-certs` (CA lab và chứng chỉ nguồn mẫu) | | `make lab-up` từ máy sạch < 5 phút, mọi dịch vụ healthy | Script kiểm healthy |
 | 0.9 | Spike 2 ngày: nạp 10 triệu dòng `loggen` vào ClickHouse bằng DDL 06-1, đo nén và 3 truy vấn mẫu | 0.8 | Một dòng kết quả trong 06-1 và VM-1 | |
-| 0.10 | Mở sổ nợ (TD-01, TD-02), milestone Phase 0..8, nhãn issue | | Milestone có tiêu chí thoát trong mô tả | |
+| 0.10 | Mở sổ nợ (TD-01, TD-02, TD-10); thư mục `.scratch/phase-0/` có `spec.md` (tiêu chí thoát) và một tệp mỗi việc; quy ước commit thẳng `main` ghi ở CLAUDE.md, `plan.md`, quy trình kỹ thuật | | `docs/no-ky-thuat.md` có trong `main`; mỗi việc Phase 0 có tệp kèm `Status:`; không còn tài liệu quy trình nào đòi PR | |
 | 0.11 | Nâng Go 1.27: `go.mod`, `tools/go.mod`, image build trong Dockerfile cùng `toolchain go1.27.x`; job `toolchain-check` | | `go version` trong CI là 1.27.x; CI đỏ khi ba chỗ lệch nhau | CI |
 | 0.12 | Duyệt ADR-0005..0009 cùng HLD 0.2: Chấp nhận, Từ chối hoặc sửa | 0.5 | Mỗi ADR có trạng thái cuối và người duyệt | |
-| 0.13 | Khung quy trình trong repo: duyệt `quy-trinh-ky-thuat.md`, `quy-tac-code.md`; `.github/pull_request_template.md` có 11 tiêu chí, `CODEOWNERS`, `SECURITY.md`, `docs/rfc/README.md`, `docs/adr/README.md` | 0.12 | Các tệp có trong `main`; PR mẫu hiện danh sách tiêu chí | |
+| 0.13 | Khung quy trình trong repo: duyệt `quy-trinh-ky-thuat.md`, `quy-tac-code.md`; khuôn LLD và RFC (`docs/mau/`) mở đầu bằng 11 tiêu chí; `SECURITY.md` trỏ tới báo lỗ hổng riêng tư của GitHub; `docs/rfc/README.md`, `docs/adr/README.md` trỏ tới khuôn. Không CODEOWNERS, không mẫu PR | | Các tệp có trong `main`; hai tài liệu quy trình ghi trạng thái duyệt | |
 | 0.14 | Áp HLD 0.2 vào các LLD của Phase 1: 06-1 mục 3.1, 4, 6; 06-5 mục 3; 06-6 mục 3–4; 06-7 mục 3 (theo dòng "Thay đổi 12/12/2026" của từng LLD) | 0.12 | Không LLD nào của Phase 1 còn dòng "chưa sửa theo" cho phần Phase 1 dùng | |
 | 0.15 | Mốc pháp lý CMP-04 (giấy phép sản phẩm, dịch vụ giám sát an ninh mạng) và CMP-06 (DPIA): danh sách câu hỏi cho luật sư, hạn có câu trả lời | | Có người phụ trách và hạn trước Phase 7 | |
 

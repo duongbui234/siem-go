@@ -35,7 +35,7 @@
 | Phiên bản hiện tại | Go 1.27: `go 1.27.0` và `toolchain go1.27.5` trong `go.mod` và `tools/go.mod` |
 | Ba chỗ đi cùng nhau | Dòng `toolchain` của `go.mod`, của `tools/go.mod`, và image build trong `Dockerfile`; CI báo lỗi khi ba chỗ lệch nhau |
 | Chỉ dùng bản còn hỗ trợ | Go hỗ trợ mỗi bản chính tới khi có hai bản chính mới hơn (NC-4 mục 2.7). Go 1.25 đã hết hỗ trợ từ 19/08/2026, nên repo phải nâng |
-| Nâng bản chính | Trong 3 tháng sau khi bản chính mới phát hành, sau bản vá `.1` hoặc `.2`; một PR riêng, chạy đủ bộ benchmark so với bản cũ |
+| Nâng bản chính | Trong 3 tháng sau khi bản chính mới phát hành, sau bản vá `.1` hoặc `.2`; một commit riêng, chạy đủ bộ benchmark so với bản cũ |
 | Nâng bản vá | Trong 7 ngày khi bản vá có sửa lỗi bảo mật mà `govulncheck` báo chạm tới mã của repo; các bản vá khác gom vào lần nâng kế tiếp |
 | Kiểm trong CI | Job `toolchain-check` đọc danh sách bản phát hành chính thức và báo lỗi khi `toolchain` không thuộc hai bản chính mới nhất |
 | Không tự tải toolchain | CI và Dockerfile đặt `GOTOOLCHAIN=local`; máy dev để mặc định `auto` |

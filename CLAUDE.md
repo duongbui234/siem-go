@@ -9,15 +9,16 @@ mini-siem là sản phẩm SIEM đa tenant viết bằng Go: nhận log và sự
 
 ## Thiết kế trước mã
 - Phase 0 chưa xong thì chưa viết mã sản phẩm. Phase 0 xong khi đủ tài liệu D1–D6 trong `docs/plan.md` mục 3 và 4 ADR đầu ở trạng thái Accepted.
-- Mỗi phần bắt đầu bằng LLD merge trong PR riêng, trước PR mã đầu tiên của phần đó. Mã làm khác thiết kế thì sửa LLD trong cùng PR.
+- Mỗi phần bắt đầu bằng LLD trong commit riêng, trước commit mã đầu tiên của phần đó. Mã làm khác thiết kế thì sửa LLD trong cùng commit.
 - Thay đổi chạm hợp đồng (API, lược đồ sự kiện OCSF, topic Kafka, envelope nhận log, hợp đồng ext_edr) cần RFC trong `docs/rfc/` và ADR trước khi viết mã. ADR đã Accepted không sửa nội dung; muốn đổi thì viết ADR mới "Thay thế ADR-xxxx".
 - Tenant luôn lấy từ danh tính kết nối (chứng chỉ mTLS hoặc token), không bao giờ từ nội dung log.
 
 ## Mã định danh
 Dùng chung trong tài liệu, issue, test và commit: NFR-xx (yêu cầu), T-xx (mối đe doạ), ADR-xxxx, TD-xx (nợ kỹ thuật, sổ ở `docs/no-ky-thuat.md`), F-xx (fitness check). Test bảo vệ một yêu cầu hay mối đe doạ thì ghi mã đó trong tên hoặc comment.
 
-## Nhánh và commit
-- Trunk-based: nhánh ngắn `feat/...`, `fix/...`, `docs/...`, squash merge qua PR vào `main`.
+## Commit và duyệt
+- ddevtk viết mã một mình nên commit thẳng lên `main`: không nhánh, không PR. Push ngay sau mỗi commit đã xanh để CI chạy; CI đỏ thì sửa trước mọi việc khác. Có người thứ hai thì quay lại nhánh ngắn và PR (`docs/quy-trinh-ky-thuat.md` mục 3.4).
+- Claude là tác giả, ddevtk là người duyệt duy nhất (ghi "Chấp nhận (ddevtk, ngày)").
 - Commit theo Conventional Commits (`feat(ingest): ...`, `feat!:` khi phá tương thích).
 - Tag chỉ cho bản phát hành `vX.Y.Z` theo SemVer.
 
@@ -28,7 +29,7 @@ Dùng chung trong tài liệu, issue, test và commit: NFR-xx (yêu cầu), T-xx
 - Trước khi commit: `make check` phải xanh.
 - Hạ tầng lab dùng cổng lệch khỏi mặc định theo bảng trong `docs/plan.md` mục 7; máy có Elasticsearch của dự án khác ở 9200.
 
-## PR xong khi
+## Việc xong khi
 `make check` xanh; có test cho đường bình thường và ít nhất một điểm hỏng; LLD và sơ đồ khớp mã; nợ mới đã vào sổ với mã TD-xx; chạm biên tin cậy thì cập nhật mô hình đe doạ.
 
 ## Cách giải thích code
