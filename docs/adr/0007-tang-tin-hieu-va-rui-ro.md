@@ -1,8 +1,10 @@
 # ADR-0007. Tầng tín hiệu và điểm rủi ro theo thực thể
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 12/12/2026)
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
+
+**Thay đổi 12/12/2026 (2):** Chấp nhận; thêm phạm vi theo phase. Sửa theo: ticket `.scratch/phase-0/issues/12-duyet-adr-0005-0009.md` Q10.
 
 ## Bối cảnh và vấn đề
 
@@ -30,6 +32,7 @@ Chọn **tầng tín hiệu và điểm rủi ro theo thực thể**, chi tiết
 - Luật rủi ro (theo lịch, trên `signals`) sinh cảnh báo khi tổng điểm của một thực thể vượt ngưỡng hoặc đủ số tactic khác nhau.
 - Ba lớp giảm nhiễu: ngoại lệ (quản trị tenant, không hạn), suppression (analyst, bắt buộc có hạn tối đa 30 ngày), nén (tự động); cộng giới hạn cảnh báo theo (tenant, luật) mỗi giờ.
 - `risk_score`, `entities` là trường bắt buộc của mọi luật ngay từ đầu.
+- Theo phase: Phase 1 chỉ có `Emitter`, topic `signals` và chế độ `alert` (việc 1.8). Bảng `signals` trong ClickHouse, luật rủi ro, suppression và giới hạn cảnh báo làm ở Phase 5 (việc 5.11).
 
 ### Hệ quả
 

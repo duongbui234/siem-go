@@ -1,8 +1,10 @@
 # ADR-0006. Luật tức thời bằng bộ khớp Go đọc Kafka, bỏ MV gom luật
 
-- **Trạng thái:** Đề xuất. Thay đề xuất "một materialized view gom mọi luật tức thời" của HLD 0.1 (chưa từng thành ADR).
+- **Trạng thái:** Chấp nhận (ddevtk, 12/12/2026). Thay đề xuất "một materialized view gom mọi luật tức thời" của HLD 0.1 (chưa từng thành ADR).
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
+
+**Thay đổi 12/12/2026 (3):** Chấp nhận; ghi rõ ngưỡng quay về phương án B. Sửa theo: ticket `.scratch/phase-0/issues/12-duyet-adr-0005-0009.md` Q9.
 
 **Thay đổi 12/12/2026 (2):** thêm dẫn chứng từ nano vào phần MV gom luật và yêu cầu bộ khớp không có watermark chung. Quyết định không đổi. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) mục 4.7.
 
@@ -30,7 +32,7 @@ Chọn **bộ khớp Go đọc `events.norm`**:
 - Nhóm tiêu thụ riêng, cùng phân vùng theo `tenant_id|source_id`; tập luật biên dịch thành chỉ mục theo `(tenant_id, class_uid)`.
 - Mỗi luật có giới hạn thời gian mỗi sự kiện; vượt nhiều lần thì tạm tắt luật đó cho tenant, `rule_health = matcher_disabled` (06-10 mục 7).
 - Đầu ra là tín hiệu trên topic `signals` (ADR-0007), đi qua cùng `Emitter` với luật theo lịch.
-- MV giữ làm phương án B nếu bộ khớp không theo kịp 100k EPS (VM-4).
+- MV giữ làm phương án B nếu bộ khớp không theo kịp 100k EPS (VM-4). Nếu phép đo VM-4 ở Phase 5 cho thấy Matcher không đạt 50k EPS với 200 luật trên một số bản hợp lý, viết ADR mới thay ADR-0006 thay vì sửa ADR này.
 
 ### Hệ quả
 

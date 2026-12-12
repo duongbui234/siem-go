@@ -61,7 +61,7 @@ Mỗi sơ đồ là mã trong repo (Structurizr DSL cho C4 và triển khai, Mer
 | QT | Quy trình kỹ thuật (bậc tài liệu, RFC, tổ chức codebase, test, phát hành, SRE, chuỗi cung ứng) và quy tắc code | Phase 0 (đã có bản nháp 0.1) | [`docs/quy-trinh-ky-thuat.md`](quy-trinh-ky-thuat.md), [`docs/quy-tac-code.md`](quy-tac-code.md) |
 | D4 | Mô hình tenant, ma trận đọc chéo | Phase 0 | [`docs/04-mo-hinh-tenant.md`](04-mo-hinh-tenant.md) |
 | D5 | Mô hình mối đe doạ STRIDE (T-xx) | Phase 0, cập nhật mỗi LLD | [`docs/05-mo-hinh-de-doa.md`](05-mo-hinh-de-doa.md) (nguồn sự thật duy nhất của T-xx) |
-| D6 | ADR-0001 đến 0004 (mẫu MADR 4.0, có mục Xác nhận); ADR-0005 đến 0009 quyết cùng HLD 0.2 | Phase 0 | [`docs/adr/`](adr/README.md) (bản Đề xuất) |
+| D6 | ADR-0001 đến 0004 (mẫu MADR 4.0, có mục Xác nhận); ADR-0005 đến 0009 quyết cùng HLD 0.2; ADR-0010 thêm khi duyệt | Phase 0 | [`docs/adr/`](adr/README.md) (0001–0010 Chấp nhận 12/12/2026) |
 | D7 | Lược đồ dữ liệu (envelope Kafka, OCSF, DDL) | Phase 1 bản tối thiểu, đủ ở Phase 3 | [`docs/06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md`](06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md) (bản nháp 0.1) |
 | D8 | Sequence có nhánh lỗi | Cùng LLD của luồng | trong từng LLD |
 | D9 | C4 mức 3 cho Ingest Gateway, Normalizer, Detection Engine | Khi viết LLD của container đó | `docs/kien-truc/workspace.dsl` |
@@ -159,7 +159,7 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [x] Viết HLD, các LLD bản nháp 0.1 (gồm lược đồ sự kiện, hợp đồng ext_edr 0.1) và kế hoạch triển khai chi tiết (11/12/2026)
 - [ ] Duyệt HLD và các LLD của Phase 1 (việc 0.5 trong kế hoạch triển khai)
 - [x] Viết kiến trúc tổng thể, HLD 0.2, LLD 06-9..06-11, 06-2 bản 0.2, quy trình kỹ thuật, quy tắc code, ADR-0001..0009 bản Đề xuất (12/12/2026)
-- [ ] Duyệt ADR-0005..0009, quy trình kỹ thuật và quy tắc code (việc 0.12, 0.13). Quy trình kỹ thuật và quy tắc code đã duyệt 12/12/2026; còn ADR-0005..0009
+- [x] Duyệt ADR-0005..0009, quy trình kỹ thuật và quy tắc code (việc 0.12, 0.13). Quy trình kỹ thuật và quy tắc code đã duyệt 12/12/2026; ADR-0005..0009 Chấp nhận 12/12/2026, thêm ADR-0010
 - [x] Nâng Go 1.27 (việc 0.11)
 - [ ] Áp HLD 0.2 vào các LLD của Phase 1 (việc 0.14)
 - [x] Mở hồ sơ câu hỏi pháp lý CMP-04, CMP-06 (việc 0.15): [`docs/phap-ly/cau-hoi-luat-su.md`](phap-ly/cau-hoi-luat-su.md), ddevtk phụ trách, hạn trước Phase 7 (12/12/2026)

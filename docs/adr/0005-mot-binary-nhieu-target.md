@@ -1,8 +1,10 @@
 # ADR-0005. Một binary, nhiều target
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 12/12/2026)
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
+
+**Thay đổi 12/12/2026 (2):** Chấp nhận, nội dung không đổi. Sửa theo: ticket `.scratch/phase-0/issues/12-duyet-adr-0005-0009.md` Q8.
 
 ## Bối cảnh và vấn đề
 

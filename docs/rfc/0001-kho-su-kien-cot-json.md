@@ -1,10 +1,12 @@
 # RFC-0001. Kho sự kiện dùng cột `JSON` gốc của ClickHouse
 
-- **Trạng thái:** draft
+- **Trạng thái:** rejected (ddevtk, 12/12/2026). Phần text index chuyển sang VM-11 của HLD, đo ở Phase 3
 - **Tác giả:** Claude, theo phiên thống nhất thiết kế với ddevtk ngày 12/12/2026
 - **Ngày:** 12/12/2026
 - **Chạm hợp đồng:** DDL ClickHouse (06-1 mục 6.2), protobuf `events.norm` (06-1 mục 4), danh mục trường của Event Search (06-8 mục 3.1), ánh xạ Sigma (06-9 `mappings/sigma-fields.yaml`)
 - **Nguồn:** [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) mục 2 (K-1 đến K-4)
+
+**Thay đổi 12/12/2026 (từ chối):** từ chối cột `JSON` cho cả sự kiện. Spike 0.9 trên 26.8: nạp chậm hơn 3,6 lần (một node khoảng 47k dòng/s, sát 50k EPS), chỉ thắng khi tra trường không có cột trích (11 ms so với 49 ms). Phase 1 dùng phương án A của 06-1 (`ocsf_json String` cộng cột trích). Ý tưởng một tệp nguồn sinh cột trích vẫn dùng được độc lập với quyết định này. Sửa theo: ticket `.scratch/phase-0/issues/05-duyet-hld-va-lld-phase-1.md` Q5.
 
 **Thay đổi 12/12/2026 (spike 0.9):** thêm mục Số đo spike 0.9 (10 triệu dòng, so DDL 06-1 với DDL của RFC). Sửa theo: 06-1 mục 6.2 và việc mở 5, HLD VM-1 và mục 13.2; ticket `.scratch/phase-0/issues/09-spike-clickhouse.md`.
 

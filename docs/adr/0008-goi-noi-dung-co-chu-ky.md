@@ -1,8 +1,10 @@
 # ADR-0008. Nội dung là gói có phiên bản và chữ ký
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 12/12/2026)
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
+
+**Thay đổi 12/12/2026 (3):** Chấp nhận; ghim hai khoá gốc (đang dùng và dự phòng) để mất hay lộ một khoá không buộc phát hành gấp. Sửa theo: ticket `.scratch/phase-0/issues/12-duyet-adr-0005-0009.md` Q11; 06-9 mục 6.
 
 **Thay đổi 12/12/2026 (2):** thêm chữ ký tách miền, `sequence` chống quay lui khi nhập, chỉ mục kênh có hạn, đóng gói tất định và giải nén có giới hạn vào mục Quyết định và Xác nhận. ADR còn ở trạng thái Đề xuất nên sửa thẳng. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) mục 6 (nano phát hành gói nội dung có chữ ký theo cùng hướng, đã chạy thật).
 
@@ -27,7 +29,7 @@ Parser, luật, ánh xạ Sigma, danh sách tham chiếu và GeoIP đổi nhanh 
 
 Chọn **gói nội dung có phiên bản và chữ ký**, chi tiết ở [06-9](../06-thiet-ke-chi-tiet/06-9-quan-ly-noi-dung.md):
 
-- Ba nhà phát hành (nhà cung cấp, tổ chức MSSP, tenant), mỗi bên một khoá ký; khoá gốc của nhà cung cấp ghim trong binary.
+- Ba nhà phát hành (nhà cung cấp, tổ chức MSSP, tenant), mỗi bên một khoá ký. Binary ghim **hai** khoá công khai gốc của nhà cung cấp: khoá đang dùng và khoá dự phòng. Khoá bí mật gốc giữ ngoại tuyến, ngoài repo. Xoay khoá gốc: ký `keys.json` mới bằng khoá dự phòng, bản phát hành sau ghim cặp mới; không cần phát hành gấp khi mất hay lộ một khoá.
 - Parser là khai báo (bước tách định dạng viết bằng Go, theo phiên bản phần mềm; phần riêng từng nguồn là nội dung), không chạy mã tuỳ ý.
 - Tenant ghi đè tham số trong khoảng cho phép; đổi logic phải tách nhánh.
 - Kích hoạt có kiểm toán, quay lui được, áp dụng ở ranh giới lô; tiến trình lưu bản cục bộ để chạy khi Content Service chết.

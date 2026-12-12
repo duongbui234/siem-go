@@ -4,6 +4,8 @@
 
 **Trạng thái:** Bản nháp 0.1.
 
+**Thay đổi 12/12/2026 (khoá gốc):** mục 6 ghim hai khoá gốc (đang dùng, dự phòng). Sửa theo: ADR-0008 khi chấp nhận, ticket `.scratch/phase-0/issues/12-duyet-adr-0005-0009.md` Q11.
+
 **Thay đổi 12/12/2026 (2):** cứng hoá định dạng gói: chữ ký tách miền, đóng gói tất định, quy tắc giải nén (mục 3); manifest có `sequence` tăng dần (mục 3.1); nhập gói chặn quay lui và thay thế, kích hoạt phiên bản cũ cần quyền `content:rollback` (mục 5); chỉ mục kênh trực tuyến có `expires_at` (mục 6). Phân biệt **nhập** với **kích hoạt** theo [GLOSSARY.md](../../GLOSSARY.md). Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-27 đến K-31) và phiên thống nhất thiết kế ngày 12/12/2026.
 
 **Thay đổi 12/12/2026:** bản đầu, theo HLD 0.2 thay đổi (5). DDL `content` đã chạy thử trên PostgreSQL 16, gồm ca chỉ mục một kích hoạt sống; protobuf qua `buf lint` (STANDARD). Chưa sửa theo: 06-5 mục 2 (parser registry viết bằng Go, chọn parser), 06-6 mục 6 (bảng ánh xạ Sigma nằm trong mã) và mục 7 (thư viện luật trong PostgreSQL `detection`). Khi các mục đó sửa, phần định dạng và vòng đời nội dung lấy từ tài liệu này.
@@ -248,7 +250,7 @@ Nhập lại đúng một gói đã có (cùng băm) là không làm gì.
 | Khoá con của nhà cung cấp | Hệ thống phát hành, có hạn 12 tháng | Ký manifest của gói nhà cung cấp |
 | Khoá của tổ chức, của tenant | Khoá công khai đăng ký trong Content Service; khoá riêng ở CI của họ | Ký gói của họ |
 
-- Khoá công khai gốc của nhà cung cấp được ghim trong binary và trong cấu hình cài đặt; đổi khoá gốc là một bản phát hành phần mềm.
+- Binary và cấu hình cài đặt ghim **hai** khoá công khai gốc của nhà cung cấp: khoá đang dùng và khoá dự phòng, giữ ngoại tuyến ở hai nơi khác nhau. Mất hay lộ khoá đang dùng thì ký `keys.json` mới bằng khoá dự phòng và thu hồi khoá cũ; bản phát hành phần mềm sau ghim cặp mới. Không cần phát hành gấp (ADR-0008).
 - Kênh trực tuyến phục vụ `channel-index.json` đã ký (miền `mini-siem/channel-index/v1`): danh sách gói hiện hành của kênh kèm băm manifest, `issued_at`, `expires_at` (mặc định 7 ngày). Content Service từ chối chỉ mục đã hết hạn hoặc cũ hơn chỉ mục đã thấy, để máy chủ phân phối bị chiếm không giữ khách ở trạng thái cũ mãi (tấn công đóng băng). Chỉ mục không chứa URL tải; gói được lấy theo băm, nên cùng một tệp `.siempack` dùng được cho kênh trực tuyến lẫn nhập tay.
 - `keys.json` và `revoked.json` đi kèm kênh trực tuyến và đi kèm mọi tệp `.siempack` phát hành cho bản không Internet. Content Service từ chối kích hoạt gói ký bằng khoá đã thu hồi, và hạ gói đang `Active` về `Revoked` kèm cảnh báo vận hành.
 - Gói của tenant tải lên qua API phải ký bằng khoá đã đăng ký của tenant đó, và người tải lên phải có quyền `content:publish` trên tenant. Khoá của tenant A không ký được gói cho tenant B (T-13).

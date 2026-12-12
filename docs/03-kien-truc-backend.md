@@ -2,7 +2,7 @@
 
 **Phạm vi:** toàn bộ backend, từ lúc log rời nguồn tới lúc analyst đóng vụ việc. Web Console chỉ được nhắc ở chỗ nó gọi backend.
 
-**Trạng thái:** Bản nháp 0.2, chờ xem xét. Các lựa chọn ghi **(tạm)** phụ thuộc một quyết định còn mở; mã `ĐH#n` là việc mở số n trong mục 18 của tài liệu định hướng, `VM-n` là việc còn mở ở [mục 19](#19-quyết-định-và-việc-còn-mở) của tài liệu này. Mã `K1–K13` (khối), `L1–L13` (luồng), `NT-xx` (nguyên tắc), `CMP-xx` (ràng buộc tuân thủ) định nghĩa ở [kiến trúc tổng thể](kien-truc-tong-the.md).
+**Trạng thái:** Bản 0.2, Đã duyệt (ddevtk, 12/12/2026). Các mục **(tạm)** và VM-x vẫn mở như ghi trong bài. Các lựa chọn ghi **(tạm)** phụ thuộc một quyết định còn mở; mã `ĐH#n` là việc mở số n trong mục 18 của tài liệu định hướng, `VM-n` là việc còn mở ở [mục 19](#19-quyết-định-và-việc-còn-mở) của tài liệu này. Mã `K1–K13` (khối), `L1–L13` (luồng), `NT-xx` (nguyên tắc), `CMP-xx` (ràng buộc tuân thủ) định nghĩa ở [kiến trúc tổng thể](kien-truc-tong-the.md).
 
 **Thay đổi 11/12/2026:** bản đầu. Viết theo cấu trúc HLD 04.3 của ext_edr; dùng lại các quy tắc đã kiểm chứng ở ext_edr (Ack sau khi ghi bus, `event_id` tất định, `events_raw` → `events`, checkpoint theo `ingest_time`, outbox).
 
@@ -16,6 +16,8 @@
 (7) Hợp đồng ext_edr: CEF qua syslog TLS là kênh chính, một chứng chỉ cho mỗi bản cài ext_edr. Sửa theo: mục 6, 8.9, 11, 19; 06-2 viết lại cùng ngày.
 (8) Đối soát đếm đầu-cuối, canary và Platform Monitor. Sửa theo: mục 7, 8.13, 9, 14.
 (9) Go 1.27; ràng buộc tuân thủ CMP-xx; hai lớp cách ly ClickHouse cụ thể hoá. Sửa theo: mục 3, 5, 12, 16. Chưa sửa theo: `go.mod` (việc 0.11 trong 07).
+
+**Thay đổi 12/12/2026 (9):** duyệt bản 0.2. Mục 19.1: ADR-0005..0009 Chấp nhận, thêm ADR-0010 (một cụm PostgreSQL), chốt watermark và ghi bảng local với `insert_quorum`; mục 8.3 biên lệch đồng hồ của watermark 5 s; mục 5 bỏ **(tạm)** của PostgreSQL. Sửa theo: ticket `.scratch/phase-0/issues/05-duyet-hld-va-lld-phase-1.md` Q2, Q3, Q6, Q7; ticket `.scratch/phase-0/issues/12-duyet-adr-0005-0009.md`. Chưa sửa theo: LLD (ticket 14).
 
 **Thay đổi 12/12/2026 (8):** VM-1 và mục 13.2 ghi số đo spike 0.9. Sửa theo: ticket `.scratch/phase-0/issues/09-spike-clickhouse.md`.
 
@@ -130,7 +132,7 @@ NFR-01..18 (mã, con số, điều kiện và cách đo) nằm ở [02-yeu-cau-p
 | Kho sự kiện | ClickHouse 26.8 LTS trở lên (ADR-0001), client `clickhouse-go/v2` | ClickHouse Keeper 3 nút; text index (GA từ 26.2); mặc định 26.x đổi nên mọi setting ghi đều đặt tường minh (mục 8.3) |
 | Collector tại khách | OpenTelemetry Collector contrib (cấu hình mẫu); sau 1.0 bản build rút gọn + Supervisor | Máy chủ OpAMP viết bằng `opamp-go` (06-11) |
 | Ký nội dung và image | Sigstore `cosign` (image), chữ ký Ed25519 cho gói nội dung (06-9) | Khoá ký gói nội dung có bản ngoại tuyến cho bản tại chỗ |
-| Kho điều khiển | PostgreSQL 16+, `pgx/v5` | một cụm, schema riêng cho mỗi dịch vụ **(tạm)** |
+| Kho điều khiển | PostgreSQL 16+, `pgx/v5` | một cụm, schema và role riêng cho mỗi dịch vụ (ADR-0010) |
 | Object storage | S3 hoặc MinIO | Archiver, Parquet |
 | Giao tiếp nội bộ | gRPC + protobuf, quản lý bằng `buf` | mTLS giữa mọi dịch vụ |
 | API công khai | REST JSON, OpenAPI 3.1, lỗi theo RFC 9457 | phiên bản trên đường dẫn `/v1` |
@@ -427,7 +429,7 @@ sequenceDiagram
 - Đặt tường minh trong settings profile của tài khoản `siem_sink`: `async_insert`, `wait_for_async_insert = 1` khi bật async, `deduplicate_insert`, `insert_quorum`. ClickHouse 26.x đã đổi mặc định của khử trùng (26.2) và async insert (NC-3 mục 1.6); nâng ClickHouse không được âm thầm đổi hành vi ghi. Chọn `async_insert` bật hay tắt bằng phép đo VM-10.
 - `insert_deduplication_token` = băm của (topic, partition, offset đầu, offset cuối). Từ 26.2 khử trùng đi cả qua MV phụ thuộc (NC-3 mục 1.6), VM-7 chuyển sang việc xác nhận bằng test. `replicated_deduplication_window_seconds` phải lớn hơn thời gian thử lại dài nhất của Event Sink.
 - `ingest_time` do materialized view gán bằng giờ máy chủ ClickHouse, không do Event Sink gán.
-- **Watermark:** mỗi bản Event Sink công bố lên `sink.watermark` (khoá là `sink_instance_id`) mốc bắt đầu của INSERT cũ nhất còn đang chạy, hoặc giờ hiện tại khi không có INSERT nào đang chạy, sau mỗi lô và ít nhất mỗi 5 s. Lý do đúng: `ingest_time` của một dòng là giờ ClickHouse chạy INSERT chứa nó, nên dòng thuộc INSERT chưa xong luôn có `ingest_time ≥` mốc đã công bố; mọi dòng có `ingest_time` nhỏ hơn mốc đó đã nằm trong kho đủ quorum. Lệch đồng hồ giữa Event Sink và ClickHouse được trừ bằng một biên cố định (mặc định 2 s, kèm cảnh báo khi NTP lệch quá 500 ms). Bản sink dừng công bố quá 60 s bị coi là chết và bị loại khỏi phép min sau khi nhóm consumer đã rebalance. Thời gian tối đa của một INSERT (`max_execution_time`, `insert_quorum_timeout` của tài khoản `siem_sink`) đặt dưới 60 s, để INSERT của một sink đã chết không thể hoàn tất sau khi sink đó bị loại. Detection Scheduler dùng `W = min` trên các sink còn sống (mục 8.4).
+- **Watermark:** mỗi bản Event Sink công bố lên `sink.watermark` (khoá là `sink_instance_id`) mốc bắt đầu của INSERT cũ nhất còn đang chạy, hoặc giờ hiện tại khi không có INSERT nào đang chạy, sau mỗi lô và ít nhất mỗi 5 s. Lý do đúng: `ingest_time` của một dòng là giờ ClickHouse chạy INSERT chứa nó, nên dòng thuộc INSERT chưa xong luôn có `ingest_time ≥` mốc đã công bố; mọi dòng có `ingest_time` nhỏ hơn mốc đó đã nằm trong kho đủ quorum. Lệch đồng hồ giữa Event Sink và ClickHouse được trừ bằng một biên cố định (mặc định 5 s, kèm cảnh báo khi NTP lệch quá 500 ms). Bản sink dừng công bố quá 60 s bị coi là chết và bị loại khỏi phép min sau khi nhóm consumer đã rebalance. Thời gian tối đa của một INSERT (`max_execution_time`, `insert_quorum_timeout` của tài khoản `siem_sink`) đặt dưới 60 s, để INSERT của một sink đã chết không thể hoàn tất sau khi sink đó bị loại. Detection Scheduler dùng `W = min` trên các sink còn sống (mục 8.4).
 - Event Sink ghi cả topic `signals` vào `signals_local` theo cùng quy tắc, cùng code, consumer group riêng.
 
 ### 8.4 Phát hiện (LLD 06-6, 06-10)
@@ -885,15 +887,15 @@ deploy/{compose,helm,installer}/
 | OCSF là lược đồ chuẩn, trường riêng dưới `siem.*` | Chấp nhận (ddevtk, 12/12/2026) | ADR-0002 |
 | Tenant từ danh tính kết nối, không từ nội dung | Chấp nhận (ddevtk, 12/12/2026) | ADR-0003 |
 | Kafka làm bus, PostgreSQL làm kho điều khiển | Chấp nhận (ddevtk, 12/12/2026) | ADR-0004 |
-| Một binary nhiều target | Đề xuất (0.2) | ADR-0005 |
-| Luật tức thời bằng bộ khớp Go đọc Kafka, bỏ MV gom luật | Đề xuất (0.2); thay đề xuất "một MV gom" của 0.1 | ADR-0006 |
-| Tầng tín hiệu và luật rủi ro theo thực thể | Đề xuất (0.2) | ADR-0007 |
-| Nội dung là gói có phiên bản và chữ ký | Đề xuất (0.2) | ADR-0008 |
-| Không agent riêng ở 1.0; OTel Collector, OpAMP sau 1.0 | Đề xuất (0.2) | ADR-0009 |
-| Một cụm PostgreSQL, schema theo dịch vụ | Đề xuất trong tài liệu này | ADR mới khi duyệt |
+| Một binary nhiều target | Chấp nhận (ddevtk, 12/12/2026) | ADR-0005 |
+| Luật tức thời bằng bộ khớp Go đọc Kafka, bỏ MV gom luật | Chấp nhận (ddevtk, 12/12/2026) | ADR-0006 |
+| Tầng tín hiệu và luật rủi ro theo thực thể | Chấp nhận (ddevtk, 12/12/2026) | ADR-0007 |
+| Nội dung là gói có phiên bản và chữ ký | Chấp nhận (ddevtk, 12/12/2026) | ADR-0008 |
+| Không agent riêng ở 1.0; OTel Collector, OpAMP sau 1.0 | Chấp nhận (ddevtk, 12/12/2026) | ADR-0009 |
+| Một cụm PostgreSQL, schema theo dịch vụ | Chấp nhận (ddevtk, 12/12/2026) | ADR-0010 |
 | Envoy + `ext_authz` làm API Gateway | Đề xuất | ADR mới ở Phase 4 |
-| Watermark từ Event Sink thay `safety_lag` | Đề xuất (0.2), **đã đưa vào bản nháp, chưa chốt** | Ghi trong 06-6 khi sửa; không cần ADR riêng |
-| Ghi ClickHouse thẳng bảng local với `insert_quorum` | Đề xuất (0.2), **đã đưa vào bản nháp, chưa chốt** | Ghi trong 06-5 khi sửa |
+| Watermark từ Event Sink thay `safety_lag` | Chấp nhận (ddevtk, 12/12/2026), ticket 05 Q2 | Ghi trong 06-6; không cần ADR riêng |
+| Ghi ClickHouse thẳng bảng local với `insert_quorum` | Chấp nhận (ddevtk, 12/12/2026), ticket 05 Q3; VM-12 còn mở | Ghi trong 06-5 |
 | Correlation Engine sau 1.0 | Đề xuất (ĐH#10) | |
 
 ### 19.2 Lựa chọn tạm và quyết định chúng phụ thuộc

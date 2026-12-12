@@ -2,6 +2,8 @@
 
 **Trạng thái:** Bản nháp 0.1, chờ ddevtk xem xét. Mọi lựa chọn ở đây là **đề xuất của người viết, chưa chốt**, trừ dòng nào ghi "Đã chốt" kèm nguồn. Lựa chọn nào được nhận thì đi qua ADR trong [`adr/`](adr/README.md).
 
+**Thay đổi 12/12/2026 (4):** mục 14.1: ADR-0005..0009 Chấp nhận, thêm ADR-0010. Sửa theo: ticket `.scratch/phase-0/issues/12-duyet-adr-0005-0009.md`.
+
 **Thay đổi 12/12/2026 (3):** mục 11.2 ghi người phụ trách và hạn của CMP-04, CMP-06, trỏ tới danh sách câu hỏi cho luật sư; mục 14.2 việc 3 đóng. Sửa theo: ticket `.scratch/phase-0/issues/15-giay-phep-va-phap-ly.md`.
 
 **Thay đổi 12/12/2026 (2):** mục 14.1 cập nhật ADR-0001 đến 0004 sang Chấp nhận. Sửa theo: ticket 01 Phase 0.
@@ -380,11 +382,12 @@ Lộ trình theo [plan.md mục 4](plan.md#4-kế-hoạch-phase); kế hoạch c
 | [0002](adr/0002-ocsf-mo-hinh-su-kien.md) | OCSF là mô hình ngữ nghĩa và hợp đồng của sự kiện | Chấp nhận (ddevtk, 12/12/2026) |
 | [0003](adr/0003-tenant-tu-danh-tinh-ket-noi.md) | Tenant từ danh tính kết nối | Chấp nhận (ddevtk, 12/12/2026) |
 | [0004](adr/0004-kafka-va-postgresql.md) | Apache Kafka làm bus, PostgreSQL làm kho điều khiển | Chấp nhận (ddevtk, 12/12/2026) |
-| [0005](adr/0005-mot-binary-nhieu-target.md) | Một binary, nhiều target | Đề xuất |
-| [0006](adr/0006-bo-khop-tuc-thoi-bang-go.md) | Luật tức thời bằng bộ khớp Go đọc Kafka, bỏ MV gom luật | Đề xuất |
-| [0007](adr/0007-tang-tin-hieu-va-rui-ro.md) | Tầng tín hiệu và điểm rủi ro theo thực thể | Đề xuất |
-| [0008](adr/0008-goi-noi-dung-co-chu-ky.md) | Nội dung là gói có phiên bản và chữ ký | Đề xuất |
-| [0009](adr/0009-chien-luoc-thu-thap.md) | Không agent riêng ở 1.0; collector OTel quản lý bằng OpAMP sau 1.0 | Đề xuất |
+| [0005](adr/0005-mot-binary-nhieu-target.md) | Một binary, nhiều target | Chấp nhận (ddevtk, 12/12/2026) |
+| [0006](adr/0006-bo-khop-tuc-thoi-bang-go.md) | Luật tức thời bằng bộ khớp Go đọc Kafka, bỏ MV gom luật | Chấp nhận (ddevtk, 12/12/2026) |
+| [0007](adr/0007-tang-tin-hieu-va-rui-ro.md) | Tầng tín hiệu và điểm rủi ro theo thực thể | Chấp nhận (ddevtk, 12/12/2026) |
+| [0008](adr/0008-goi-noi-dung-co-chu-ky.md) | Nội dung là gói có phiên bản và chữ ký | Chấp nhận (ddevtk, 12/12/2026) |
+| [0009](adr/0009-chien-luoc-thu-thap.md) | Không agent riêng ở 1.0; collector OTel quản lý bằng OpAMP sau 1.0 | Chấp nhận (ddevtk, 12/12/2026) |
+| [0010](adr/0010-mot-cum-postgresql-schema-theo-dich-vu.md) | Một cụm PostgreSQL, mỗi dịch vụ một schema và một role | Chấp nhận (ddevtk, 12/12/2026) |
 
 ### 14.2 Việc còn mở
 
