@@ -615,7 +615,7 @@ sequenceDiagram
     participant N as Normalizer và Detection
     H->>S: Gói mới (trực tuyến hoặc tải lên)
     S->>S: Kiểm chữ ký, kiểm lược đồ, kiểm tương thích phiên bản
-    S->>S: Chạy test đi kèm gói (parser: mẫu → OCSF; luật: biên dịch)
+    S->>S: Chạy test đi kèm gói (parser: mẫu → OCSF, luật: biên dịch)
     S->>O: Lưu bản gốc theo băm nội dung
     S->>P: Ghi gói, phiên bản, trạng thái "sẵn sàng", kiểm toán
     Note over S,P: Kích hoạt là bước riêng, theo kênh và theo tenant

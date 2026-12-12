@@ -100,11 +100,13 @@ Sau Phase 0, ddevtk có:
 **Thứ tự:** hạ tầng repo (0.10, 0.11, 0.7, 0.8, 0.13), rồi tài liệu (0.2, 0.4, 0.3, 0.6), duyệt chen vào khi ddevtk có thời gian (0.1 trước, rồi 0.12 và 0.5, rồi 0.14), spike 0.9 và pháp lý 0.15 cuối cùng.
 
 **Theo dõi việc**
+
 - Mỗi việc 0.1–0.15 là một tệp issue, số tệp trùng số việc. `Blocked by:` theo cột phụ thuộc của kế hoạch triển khai: 0.7 chờ 0.11; 0.3, 0.4 chờ 0.1; 0.9 chờ 0.8; 0.12 chờ 0.5; 0.13, 0.14 chờ 0.12.
 - Việc chỉ ddevtk làm được (0.1 bước chấp nhận, 0.5, 0.12, 0.15 bước chọn người và hạn) mang `Status: ready-for-human`; còn lại `ready-for-agent`.
 - Nghiệm thu 0.10 sửa thành sổ nợ cùng thư mục `.scratch/phase-0/`; không có milestone, nhãn hay issue GitHub. Nghiệm thu 0.13 sửa thành: khuôn LLD và RFC có 11 tiêu chí, `SECURITY.md`, các README của ADR và RFC; không còn `CODEOWNERS` hay PR template.
 
 **`make check` là cổng duy nhất**
+
 - Mọi kiểm mới là một target `make` riêng (lint Go, lỗ hổng, bí mật, workflow, Markdown, Mermaid, Structurizr, toolchain), và `make check` gọi tất cả. Workflow CI chỉ gọi `make check`, không lặp lại logic kiểm.
 - Công cụ được ghim phiên bản trong module công cụ riêng hoặc theo digest image. Không cài theo "latest" ở CI.
 - Kiểm toolchain so ba nguồn: chỉ thị `go`/`toolchain` của module chính, của module công cụ, và phiên bản Go mà CI dùng. Đồng thời so với danh sách bản Go còn hỗ trợ. Dockerfile chưa có ở Phase 0, nên chưa nằm trong phép so; thêm vào ở Phase 1.
@@ -112,6 +114,7 @@ Sau Phase 0, ddevtk có:
 - Workflow CI chạy trên push vào `main`, quyền token tối thiểu, mọi action pin theo SHA đầy đủ.
 
 **Lab**
+
 - Một tệp Compose cho lab, project name `mini-siem-lab`. Cổng theo bảng ở `plan.md` mục 7 sau khi đổi ClickHouse native sang 19001 và Ingest HTTPS sang 8444; mọi chỗ trong tài liệu nhắc hai cổng cũ đều sửa.
 - Kafka 3 broker KRaft, cấu hình mặc định ở broker: `min.insync.replicas=2`, `default.replication.factor=3`, `unclean.leader.election.enable=false`, mỗi broker một `broker.rack` khác nhau.
 - ClickHouse một node 26.3 LTS; PostgreSQL 18; Prometheus, Grafana, Jaeger theo bảng cổng. Mọi image ghim digest.
@@ -121,6 +124,7 @@ Sau Phase 0, ddevtk có:
 **Go 1.27:** chỉ thị `go 1.27` và `toolchain go1.27.5` ở cả module chính và module công cụ. Mã hiện có (`loggen`) phải còn xanh.
 
 **Tài liệu**
+
 - D1, D2, D4, D5 ở các đường dẫn đã định trong `plan.md` mục 3. Mỗi tài liệu có dòng Thay đổi và bảng Việc còn mở.
 - D2 giữ nguyên mã NFR-01..18 từ HLD. HLD mục 2 chuyển thành tham chiếu tới D2 để chỉ còn một nguồn sự thật.
 - D4 dùng đúng thuật ngữ trong `GLOSSARY.md`: Đơn vị vận hành, Tenant, Tenant tạm ngừng, Tenant đã xoá, Tenant nền tảng, Người dùng, Người dùng của tenant, Vai trò, Tập tenant được cấp, Đọc chéo tenant. Ma trận đọc chéo liệt kê từng loại chủ thể (người dùng của đơn vị vận hành, người dùng của tenant, token API, tài khoản dịch vụ) với từng loại dữ liệu.
@@ -130,6 +134,7 @@ Sau Phase 0, ddevtk có:
 - C4 bằng Structurizr DSL, mức 1 và 2, phần tử khớp tên container ở HLD mục 7.
 
 **ADR (0.1)**, sửa thẳng vì còn Đề xuất, rồi ddevtk duyệt chấp nhận:
+
 - ADR-0001: ghim ClickHouse 26.3 LTS làm bản tối thiểu; VM-1 chỉ còn đo hiệu năng.
 - ADR-0002: ghim OCSF 1.10.0, đóng VM-13; câu "phép chiếu phẳng" thành "cách lưu ở 06-1, đang xét lại ở RFC-0001".
 - ADR-0003: dải IP chỉ là danh tính khi listener UDP/TCP nằm ở mạng riêng (bản tại chỗ, VPN site-to-site của tenant). Trên Internet chỉ nhận TLS, RELP-TLS, HTTPS hoặc qua collector. 06-4 thêm cờ listener chỉ ở mạng riêng.

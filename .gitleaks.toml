@@ -1,0 +1,14 @@
+# gitleaks: dùng bộ luật mặc định, chỉ bỏ qua thư mục sinh ra ở máy và bị gitignore
+# (khoá CA lab của `make lab-certs`, bản build). Không bỏ qua tài liệu: ví dụ token
+# trong tài liệu phải là chuỗi giả rõ ràng, không giống token thật.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Thư mục sinh ra ở máy, không bao giờ được commit"
+paths = [
+  '''^bin/''',
+  '''^deploy/lab/certs/''',
+  '''^\.git/''',
+  '''^\.playwright-mcp/''',
+]

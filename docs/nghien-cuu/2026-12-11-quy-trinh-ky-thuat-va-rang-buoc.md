@@ -329,7 +329,7 @@ Theo nguồn thứ cấp, mức phạt tối đa cho vi phạm chuyển dữ li�
 
 **Đề xuất (cần ADR-0005 "một binary nhiều target")**, mẫu Mimir/Loki/Temporal [18][19]:
 
-```
+```text
 mini-siem/
 ├── cmd/
 │   ├── mini-siem/          # binary server duy nhất: -target=all|ingest-gateway|normalizer|event-sink|

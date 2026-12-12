@@ -2,6 +2,8 @@
 
 **Trạng thái:** Bản nháp 0.1, chờ ddevtk duyệt. Mọi quy tắc ở đây là đề xuất của người viết, chưa chốt.
 
+**Thay đổi 12/12/2026 (4):** mục 12 thay bản mẫu bằng `.golangci.yml` thật của repo (thêm `exclusions.rules` cho `cmd/`, `loggen`, `fmt.Sprintf`); mục 13 việc 3 gần xong. Sửa theo: việc 0.7, ticket `.scratch/phase-0/issues/07-ci-va-make-check.md`.
+
 **Thay đổi 12/12/2026 (3):** mục 1 thêm module công cụ `tools/`, cách nâng Go và công cụ; repo đã ở Go 1.27.0, toolchain go1.27.5. Sửa theo: việc 0.11, ticket `.scratch/phase-0/issues/11-go-1-27.md`.
 
 **Thay đổi 12/12/2026 (2):** mục 3 thêm phân loại lỗi `internal/platform/errclass`; mục 4 thêm `OutageTracker` cho sự cố tạm thời; mục 8 thêm `tenant.FromJob` và quy tắc tenant của kết quả luật (T-20); mục 13 thêm việc mở cho khuyến nghị nano ngoài phạm vi Phase 0. Sửa theo: [báo cáo nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md) (K-18, K-20, K-37).
@@ -302,7 +304,7 @@ linters:
             - pkg: github.com/confluentinc/confluent-kafka-go
               desc: "client Kafka duy nhất là franz-go (ADR-0004)"
         rand:
-          files: ["$all", "!$test", "!**/cmd/loggen/**"]
+          files: ["$all", "!$test", "!**/cmd/loggen/**", "!**/internal/loggen/**"]
           list-mode: lax
           deny:
             - pkg: math/rand
@@ -332,6 +334,19 @@ linters:
     generated: strict          # bỏ qua tệp có dòng "Code generated ... DO NOT EDIT"
     paths:
       - ^gen/
+    rules:
+      # Chỉ main mới được thoát tiến trình (quy-tac-code.md mục 3).
+      - path: ^cmd/
+        linters: [forbidigo]
+        text: "os\\.Exit|log\\.(Fatal|Panic)"
+      # Luật cấm Sprintf chỉ nhằm mã dựng SQL (mục 13 việc mở 3).
+      # loggen sinh dữ liệu giả cần tái lập theo seed, nên dùng math/rand là đúng.
+      - path: (^|/)(internal|cmd)/loggen/
+        linters: [gosec]
+        text: "G404"
+      - path-except: (^|/)internal/storage/|(^|/)internal/[^/]+/store/
+        linters: [forbidigo]
+        text: "Sprintf"
 
 issues:
   uniq-by-line: false          # mặc định chỉ báo một lỗi mỗi dòng, che mất lỗi thứ hai
@@ -347,7 +362,7 @@ formatters:
       sections: [standard, default, localmodule]
 ```
 
-Luật `fmt.Sprintf` ở trên áp cho mọi gói, quá rộng; bản thật giới hạn bằng `exclusions.rules` theo đường dẫn để chỉ áp trong `internal/storage/` và các gói `store` của container (mục 13 việc mở 3).
+Bản ở trên chính là `.golangci.yml` của repo (golangci-lint v2.16.0, ghim trong `tools/go.mod`). Luật `fmt.Sprintf` chỉ áp trong `internal/storage/` và các gói `store` của container nhờ `exclusions.rules`; `loggen` được miễn luật `math/rand` (depguard `rand`, gosec G404) vì dữ liệu giả cần tái lập theo seed. Thử ngày 12/12/2026: thêm import `github.com/IBM/sarama` (đã có trong `go.mod`) thì `depguard` báo đúng thông điệp ADR-0004.
 
 Ngoài golangci-lint, CI chạy `govulncheck ./...`, `go vet -vettool` với analyzer `tenantconv`, và `go test -race`.
 
@@ -357,7 +372,7 @@ Ngoài golangci-lint, CI chạy `govulncheck ./...`, `go vet -vettool` với ana
 |---|---|---|
 | 1 | Chuỗi lỗi và thông điệp log viết tiếng Anh (đề xuất, mục 7) hay tiếng Việt; ảnh hưởng tra cứu log của chính mini-siem và thông báo lỗi API | Phase 0 |
 | 2 | Viết analyzer `tenantconv` (go/analysis) và nối vào `make lint` | Phase 1, trước mã đầu tiên đụng tenant |
-| 3 | Giới hạn luật `forbidigo` `fmt.Sprintf` vào gói truy vấn bằng `exclusions.rules`, thử trên mã thật | Phase 1 |
+| 3 | Luật `forbidigo` `fmt.Sprintf` đã giới hạn vào gói truy vấn bằng `exclusions.rules` (12/12/2026); còn thử trên mã truy vấn thật | Phase 1 |
 | 4 | Ngưỡng và cấu hình `gosec`, `revive`, `gocritic` (luật nào tắt, vì sao) chốt sau khi chạy trên mã Phase 1 | Phase 1 |
 | 5 | Leader bằng PostgreSQL advisory lock phải mở trên kết nối riêng `pgx.Connect`, không lấy từ `pgxpool`; mất lease thì dừng và chờ việc của leader xong rồi mới thả kết nối (K-36 của [báo cáo nano](nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md)) | Khi có thành phần đầu tiên cần leader |
 | 6 | Cắt chuỗi đến từ bên ngoài (log, preview) theo ranh giới rune, không theo byte, để không sinh UTF-8 hỏng (K-44) | Phase 1 |

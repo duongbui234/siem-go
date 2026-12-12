@@ -52,7 +52,7 @@ Triển khai được ở hai dạng: cụm SaaS cho SOC trên Kubernetes, và c
 
 ## 3. Kiến trúc
 
-```
+```text
 nguồn log của tenant ─┐  syslog UDP/TCP/TLS · RELP · HTTP · edge collector
 ext_edr (CEF/LEEF) ───┤
                       ▼

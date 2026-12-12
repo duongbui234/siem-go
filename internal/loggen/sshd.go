@@ -15,6 +15,7 @@ import (
 // IP ngoài. Detector giỏi phải phân biệt tiếng ồn nền với tấn công thật.
 type SSHD struct{}
 
+// Kind trả loại nguồn của bộ sinh.
 func (SSHD) Kind() Kind { return KindSSHD }
 
 var (
@@ -22,6 +23,7 @@ var (
 	sshNoiseUsers = []string{"root", "admin", "test", "oracle", "postgres", "user", "pi"}
 )
 
+// Next sinh một bản ghi thường (không thuộc kịch bản) tại thời điểm t.
 func (SSHD) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 	r := Record{
 		Time:     t,

@@ -22,6 +22,7 @@ import "time"
 // Go không có union type; nhóm hằng số bên dưới là cách làm "enum" quen thuộc.
 type Kind string
 
+// Các loại nguồn mà loggen sinh được.
 const (
 	KindSSHD     Kind = "sshd"
 	KindNginx    Kind = "nginx"
@@ -34,6 +35,7 @@ const (
 // Ví dụ sshd ghi vào authpriv (10) mức info (6) ⇒ PRI = 10*8+6 = 86 ⇒ "<86>".
 type Facility int
 
+// Các facility syslog mà loggen dùng.
 const (
 	FacilityUser     Facility = 1  // log ứng dụng người dùng; NXLog trên Windows mặc định dùng cái này
 	FacilityDaemon   Facility = 3  // dịch vụ hệ thống
@@ -43,11 +45,12 @@ const (
 	FacilityLocal7   Facility = 23
 )
 
-// Severity: số càng nhỏ càng nghiêm trọng. `iota` là bộ đếm tự tăng trong một
+// Severity là mức nghiêm trọng syslog: số càng nhỏ càng nghiêm trọng. `iota` là bộ đếm tự tăng trong một
 // khối const: Emergency=0, Alert=1, ... Debug=7. TS không có iota; giống
 // `enum Severity { Emergency, Alert, ... }`.
 type Severity int
 
+// Tám mức nghiêm trọng của RFC 5424, từ 0 tới 7.
 const (
 	SeverityEmergency Severity = iota // hệ thống không dùng được
 	SeverityAlert                     // phải xử lý ngay

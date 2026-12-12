@@ -6,6 +6,14 @@ GO ?= go
 # gofmt của đúng toolchain mà go.mod chọn (GOTOOLCHAIN có thể tải bản mới hơn bản trên PATH),
 # để định dạng ở máy dev và ở CI không lệch nhau.
 GOFMT = $(shell $(GO) env GOROOT)/bin/gofmt
+# Công cụ Go ghim trong tools/go.mod (quy-tac-code.md mục 1).
+GOTOOL = $(GO) tool -modfile=tools/go.mod
+
+# Công cụ không build chung được trong tools/ chạy bằng image ghim digest; tag chỉ để đọc.
+GITLEAKS_IMAGE     ?= ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+ZIZMOR_IMAGE       ?= ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
+MARKDOWNLINT_IMAGE ?= davidanson/markdownlint-cli2:v0.24.2@sha256:c768e94d8bb161c449bde28f60656929ca1f02c3010a405f65c9cac71563a889
+MERMAID_IMAGE      ?= minlag/mermaid-cli:12.0.0@sha256:18938e53497376d524e04b1fc0bf7b6d61a491ce9ff7032bb2855d57155acb10
 
 .PHONY: help
 help: ## Liệt kê các lệnh
@@ -36,11 +44,45 @@ vet: ## Phân tích tĩnh bằng go vet
 fmt: ## Định dạng code (gofmt)
 	$(GOFMT) -w .
 
-.PHONY: check
-check: ## fmt + vet + test: chạy trước mỗi commit
+.PHONY: fmt-check
+fmt-check: ## Báo tệp chưa gofmt
 	@test -z "$$($(GOFMT) -l .)" || (echo "Chưa gofmt:"; $(GOFMT) -l .; exit 1)
-	$(GO) vet ./...
-	$(GO) test -race -count=1 ./...
+
+.PHONY: lint
+lint: lint-go lint-md lint-actions ## Mọi linter: Go, Markdown, workflow
+
+.PHONY: lint-go
+lint-go: ## golangci-lint theo .golangci.yml (F-01, F-02)
+	$(GOTOOL) golangci-lint run ./...
+
+.PHONY: lint-md
+lint-md: ## markdownlint theo .markdownlint-cli2.yaml (chỉ luật cấu trúc)
+	docker run --rm -v "$(CURDIR):/workdir:ro" -w /workdir $(MARKDOWNLINT_IMAGE)
+
+.PHONY: lint-actions
+lint-actions: ## actionlint và zizmor cho .github/workflows (T-10)
+	$(GOTOOL) actionlint
+	docker run --rm -v "$(CURDIR):/repo:ro" $(ZIZMOR_IMAGE) --offline /repo
+
+.PHONY: vuln
+vuln: ## govulncheck: phụ thuộc có lỗ hổng đã biết (F-09)
+	$(GOTOOL) govulncheck ./...
+
+.PHONY: secrets
+secrets: ## gitleaks: cây làm việc và toàn bộ lịch sử git (T-11)
+	docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) dir /repo --config /repo/.gitleaks.toml --redact --no-banner
+	docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) git /repo --config /repo/.gitleaks.toml --redact --no-banner
+
+.PHONY: docs-check
+docs-check: ## Mọi sơ đồ Mermaid trong tài liệu dựng được
+	scripts/mermaid-check.sh $(MERMAID_IMAGE)
+
+.PHONY: toolchain-check
+toolchain-check: ## Phiên bản Go đi cùng nhau và còn được hỗ trợ
+	scripts/toolchain-check.sh
+
+.PHONY: check
+check: fmt-check toolchain-check vet lint vuln secrets docs-check test ## Đúng tập kiểm CI chạy; chạy trước mỗi commit
 
 .PHONY: loggen
 loggen: ## Sinh log mẫu 10 giây ra màn hình

@@ -15,6 +15,7 @@ import (
 // injection, path traversal, quét lỗ hổng, credential stuffing vào /login.
 type Nginx struct{}
 
+// Kind trả loại nguồn của bộ sinh.
 func (Nginx) Kind() Kind { return KindNginx }
 
 var (
@@ -36,6 +37,7 @@ var (
 // Layout của $time_local: 25/Nov/2026:09:15:02 +0700
 const nginxTimeLayout = "02/Jan/2006:15:04:05 -0700"
 
+// Next sinh một bản ghi thường (không thuộc kịch bản) tại thời điểm t.
 func (Nginx) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 	method := "GET"                              // giá trị ban đầu
 	path := oneOf(rng, nginxPaths)               // giả sử chọn "/login"

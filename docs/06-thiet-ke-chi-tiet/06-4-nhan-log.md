@@ -270,7 +270,6 @@ Thu hồi ở `revision` R có hiệu lực (`effective = true`) khi mọi gatew
 
 Gateway báo `applied_revision` bằng `ReportApplied` (06-3 mục 2.2) mỗi 2 s và ngay sau khi áp một thay đổi. Không gateway nào được coi là "đã áp" khi chưa có bằng chứng. `GET …/credentials/{id}` trả `effective` và `effective_at`. NFR-18: p99 tới `effective` ≤ 5 s khi mọi gateway khoẻ, và luôn ≤ 60 s.
 
-
 **WatchSources:** mỗi bản Registry giữ một vòng đọc `registry.changes` theo `revision` (đánh thức bằng `LISTEN registry_changes`, phòng mất thông báo thì đọc lại mỗi 5 s) và phát cho subscriber. Dòng cũ hơn 24 giờ bị xoá bởi việc định kỳ.
 
 **Nhịp tim nguồn:** gateway gom số bản ghi mỗi phút theo nguồn và ghi `source.heartbeat`. Registry đọc topic này, cập nhật `source_health`; nguồn không có nhịp tim quá `expected_interval_seconds` thì đặt `silent_since` và ghi outbox để Integration thông báo vận hành.

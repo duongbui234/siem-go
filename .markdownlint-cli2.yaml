@@ -1,0 +1,28 @@
+# markdownlint-cli2: chỉ bắt lỗi cấu trúc (tiêu đề, danh sách, khối mã, liên kết hỏng
+# trong tệp). Tắt luật về độ dài dòng và bảng vì tài liệu tiếng Việt có bảng rộng.
+# Chạy: make lint-md.
+config:
+  default: true
+  MD013: false   # độ dài dòng
+  MD010:         # tab trong khối mã Go là đúng
+    code_blocks: false
+  MD029: false   # đánh số danh sách có thứ tự theo ý người viết
+  MD038: false   # khoảng trắng trong `code` có nghĩa (ví dụ `<PRI>1 ` của RFC 5424)
+  MD034: false   # URL trần trong bảng nguồn của báo cáo nghiên cứu
+  MD024:         # tiêu đề trùng chỉ cấm giữa các mục anh em
+    siblings_only: true
+  MD033: false   # HTML trong Markdown (<br>, <details>)
+  MD036: false   # chữ đậm dùng như tiêu đề nhỏ
+  MD041: false   # dòng đầu không bắt buộc là H1
+  MD052: false   # [n] là trích dẫn nguồn, không phải liên kết tham chiếu
+  MD055: false   # kiểu ống dẫn của bảng
+  MD056: false   # số cột của bảng
+  MD058: false   # dòng trống quanh bảng
+  MD060: false   # căn cột bảng
+globs:
+  - "**/*.md"
+ignores:
+  - "docs/hoc/**"
+  - "notes/**"
+  - ".playwright-mcp/**"
+  - "bin/**"

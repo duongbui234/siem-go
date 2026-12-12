@@ -19,6 +19,7 @@ import (
 // NXLog, nằm trong phần MSG của syslog.
 type Sysmon struct{}
 
+// Kind trả loại nguồn của bộ sinh.
 func (Sysmon) Kind() Kind { return KindSysmon }
 
 // sysmonEvent là hình dạng JSON gửi đi.
@@ -74,6 +75,7 @@ func winHost(tenant string, rng *rand.Rand) string {
 	return fmt.Sprintf("%s-WS-%03d", strings.ToUpper(tenant), 1+rng.IntN(40))
 }
 
+// Next sinh một bản ghi thường (không thuộc kịch bản) tại thời điểm t.
 func (Sysmon) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 	host := winHost(tenant, rng) // tenant = "acme", nếu rút 13 ⇒ "ACME-WS-014"
 	user := oneOf(rng, winUsers) // giả sử chọn "linh"

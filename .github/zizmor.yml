@@ -1,0 +1,7 @@
+# zizmor: mọi action, kể cả actions/* của GitHub, phải pin theo SHA đầy đủ.
+# Mặc định zizmor cho actions/* pin theo tag; tag dời được nên không đủ (T-10).
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "*": hash-pin

@@ -15,7 +15,7 @@ Các quyết định này sẽ thành ADR-0001 đến 0004 trong `docs/adr/`.
 
 ## Kiến trúc đích
 
-```
+```text
 nguồn log của tenant ─┐  syslog UDP/TCP/TLS · RELP · HTTP
 ext_edr (CEF/LEEF) ───┤
                       ▼

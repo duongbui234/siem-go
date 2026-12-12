@@ -19,8 +19,10 @@ import (
 // Ta dùng vendor giả "MiniSIEM|vFW" thay vì tên hãng thật (FortiGate, Palo Alto...).
 type Firewall struct{}
 
+// Kind trả loại nguồn của bộ sinh.
 func (Firewall) Kind() Kind { return KindFirewall }
 
+// Next sinh một bản ghi thường (không thuộc kịch bản) tại thời điểm t.
 func (Firewall) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 	var c cefEvent // `var` không gán giá trị ⇒ zero value: mọi field rỗng/0
 	c.time = t

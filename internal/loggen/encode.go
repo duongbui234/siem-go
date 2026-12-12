@@ -70,6 +70,7 @@ const (
 // ví dụ (RFC 5612), nên dùng ở đây không giẫm lên doanh nghiệp thật nào.
 const sdID = "siem@32473"
 
+// Encode ghi bản ghi theo RFC 5424.
 // Ví dụ dst rỗng, PRI = 86, Time = 2026-11-25T09:15:02.123456789+07:00,
 // Host = "srv", App = "sshd", PID = 42, Kind = "sshd", Tenant = "a]b", Message = "ok".
 // Chú thích có “đuôi” chỉ phần cuối của dst. Phần đầu vẫn nằm trong buffer.
@@ -119,13 +120,13 @@ func (RFC5424) Encode(dst []byte, r Record) []byte {
 // ASCII in được, không khoảng trắng (mã 33..126), có độ dài tối đa. Trường rỗng
 // ghi "-". Ký tự không hợp lệ thay bằng '_' thay vì báo lỗi: bộ sinh log không
 // nên chết chỉ vì một hostname lạ. Collector thật cũng hay "nắn" như vậy.
-func appendHeaderField(dst []byte, s string, max int) []byte {
-	// Ví dụ dst = "> ", s = "a b!", max = 3.
+func appendHeaderField(dst []byte, s string, maxLen int) []byte {
+	// Ví dụ dst = "> ", s = "a b!", maxLen = 3.
 	if s == "" { // "a b!" không rỗng ⇒ bỏ qua nhánh này
 		return append(dst, '-') // nếu s = "" ⇒ "> -"
 	}
-	if len(s) > max { // 4 > 3 ⇒ cắt
-		s = s[:max] // "a b". Cắt theo byte vì các byte ngoài khoảng in được sẽ bị thay bên dưới.
+	if len(s) > maxLen { // 4 > 3 ⇒ cắt
+		s = s[:maxLen] // "a b". Cắt theo byte vì các byte ngoài khoảng in được sẽ bị thay bên dưới.
 	}
 	// Duyệt từng BYTE (s[i]), không phải từng ký tự Unicode. Với chuỗi ASCII
 	// hai cách như nhau; ở đây ta cố tình thay mọi byte ngoài 33..126.
@@ -167,6 +168,7 @@ func appendSDValue(dst []byte, s string) []byte {
 // quen thuộc.
 type RFC3164 struct{}
 
+// Encode ghi bản ghi theo RFC 3164.
 // Cùng bản ghi ví dụ của RFC5424.Encode, với dst rỗng.
 func (RFC3164) Encode(dst []byte, r Record) []byte {
 	dst = append(dst, '<')                                // "<"
@@ -193,6 +195,7 @@ func (RFC3164) Encode(dst []byte, r Record) []byte {
 // gian nhận) ⇒ ở pipeline thật, metadata đó phải do agent gắn thêm.
 type Raw struct{}
 
+// Encode chỉ ghi phần thông điệp, không header.
 func (Raw) Encode(dst []byte, r Record) []byte {
 	return append(dst, r.Message...) // dst = "prefix ", Message = "ok" ⇒ "prefix ok"
 }

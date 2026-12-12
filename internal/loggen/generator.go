@@ -48,10 +48,8 @@ func New(cfg Config) (*Generator, error) {
 	if len(cfg.Tenants) == 0 {
 		return nil, errors.New("loggen: cần ít nhất một tenant")
 	}
-	for _, t := range cfg.Tenants {
-		if t == "" {
-			return nil, errors.New("loggen: tên tenant không được rỗng")
-		}
+	if slices.Contains(cfg.Tenants, "") {
+		return nil, errors.New("loggen: tên tenant không được rỗng")
 	}
 	if cfg.Rate <= 0 {
 		return nil, fmt.Errorf("loggen: rate phải > 0, nhận %v", cfg.Rate)
@@ -111,7 +109,8 @@ func (g *Generator) Run(ctx context.Context, out chan<- Record) {
 		// bắt đúng giá trị của vòng đó. (Trước 1.22 đây là bug kinh điển: mọi
 		// goroutine cùng thấy giá trị của vòng cuối.)
 		wg.Go(func() {
-			g.runTenant(ctx, uint64(i), tenant, perTenant, out) // lượt đầu: idx = 0, tenant = "acme", rate = 150
+			g.runTenant(ctx, uint64(i), tenant, //nolint:gosec // G115: i là chỉ số vòng lặp, không âm
+				perTenant, out) // lượt đầu: idx = 0, tenant = "acme", rate = 150
 		})
 	}
 	wg.Wait()

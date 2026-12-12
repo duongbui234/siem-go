@@ -1,0 +1,121 @@
+# .golangci.yml: cấu hình golangci-lint v2. Chạy: make lint.
+version: "2"
+
+linters:
+  default: standard            # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose                # quên đóng thân HTTP response gây rò kết nối
+    - copyloopvar              # sao chép biến vòng lặp thừa từ trước Go 1.22
+    - depguard                 # ranh giới container và thư viện bị cấm (F-01, F-02)
+    - errorlint                # so lỗi bằng errors.Is/As
+    - exhaustive               # switch trên enum phải đủ nhánh
+    - forbidigo                # hàm bị cấm kèm lý do
+    - gocritic                 # lỗi và mùi mã thường gặp
+    - gosec                    # lỗi bảo mật thường gặp
+    - misspell
+    - modernize                # gợi ý API mới của thư viện chuẩn
+    - nilnesserr               # trả nil thay vì lỗi vừa kiểm
+    - noctx                    # HTTP, SQL phải có context
+    - revive
+    - sloglint                 # quy tắc slog ở quy-tac-code.md mục 4
+    - unconvert
+    - usestdlibvars
+
+  settings:
+    sloglint:
+      no-mixed-args: true      # không trộn cặp khoá-giá trị với slog.Attr
+      kv-only: true            # chỉ dùng cặp khoá-giá trị
+      no-global: all           # không gọi logger toàn cục trong internal/
+      context: scope           # có ctx trong phạm vi thì dùng hàm ...Context
+      static-msg: true         # thông điệp là hằng
+      no-raw-keys: true        # khoá là hằng trong internal/platform/logging
+      key-naming-case: snake
+
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^os\.Exit$
+          msg: "chỉ thoát trong cmd/<binary>/main.go (quy-tac-code.md mục 3)"
+        - pattern: ^log\.(Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)$
+          msg: "chỉ thoát trong main; dùng slog và trả lỗi (quy-tac-code.md mục 3)"
+        - pattern: ^fmt\.Sprintf$
+          pkg: ^fmt$
+          msg: "không dựng SQL bằng Sprintf; dùng tham số đặt tên, để không tiêm được SQL hay bỏ mất vị từ tenant (T-02)"
+
+    depguard:
+      rules:
+        all:
+          files: ["$all"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/stretchr/testify
+              desc: "dùng testing và go-cmp (quy-tac-code.md mục 11)"
+            - pkg: go.uber.org/atomic
+              desc: "dùng sync/atomic của thư viện chuẩn (quy-tac-code.md mục 2)"
+            - pkg: github.com/dlclark/regexp2
+              desc: "regex của parser phải là RE2, thời gian tuyến tính (T-09)"
+            - pkg: github.com/elastic/go-elasticsearch
+              desc: "ClickHouse là kho sự kiện duy nhất (ADR-0001)"
+            - pkg: github.com/opensearch-project/opensearch-go
+              desc: "ClickHouse là kho sự kiện duy nhất (ADR-0001)"
+            - pkg: github.com/IBM/sarama
+              desc: "client Kafka duy nhất là franz-go (ADR-0004)"
+            - pkg: github.com/confluentinc/confluent-kafka-go
+              desc: "client Kafka duy nhất là franz-go (ADR-0004)"
+        rand:
+          files: ["$all", "!$test", "!**/cmd/loggen/**", "!**/internal/loggen/**"]
+          list-mode: lax
+          deny:
+            - pkg: math/rand
+              desc: "token, khoá, định danh phải không đoán được; dùng crypto/rand"
+            - pkg: math/rand/v2
+              desc: "token, khoá, định danh phải không đoán được; dùng crypto/rand"
+        clickhouse:
+          files: ["$all", "!**/internal/storage/chquery/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/ClickHouse/clickhouse-go
+              desc: "mọi truy vấn ClickHouse qua internal/storage/chquery để bắt buộc tenant (F-02)"
+        ingest:
+          files: ["**/internal/ingest/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal
+              desc: "Ingest Gateway không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+          allow:
+            - github.com/duongbui234/mini-siem/internal/ingest
+            - github.com/duongbui234/mini-siem/internal/tenant
+            - github.com/duongbui234/mini-siem/internal/contract
+            - github.com/duongbui234/mini-siem/internal/platform
+            - github.com/duongbui234/mini-siem/gen
+
+  exclusions:
+    generated: strict          # bỏ qua tệp có dòng "Code generated ... DO NOT EDIT"
+    paths:
+      - ^gen/
+    rules:
+      # Chỉ main mới được thoát tiến trình (quy-tac-code.md mục 3).
+      - path: ^cmd/
+        linters: [forbidigo]
+        text: "os\\.Exit|log\\.(Fatal|Panic)"
+      # Luật cấm Sprintf chỉ nhằm mã dựng SQL (mục 13 việc mở 3).
+      # loggen sinh dữ liệu giả cần tái lập theo seed, nên dùng math/rand là đúng.
+      - path: (^|/)(internal|cmd)/loggen/
+        linters: [gosec]
+        text: "G404"
+      - path-except: (^|/)internal/storage/|(^|/)internal/[^/]+/store/
+        linters: [forbidigo]
+        text: "Sprintf"
+
+issues:
+  uniq-by-line: false          # mặc định chỉ báo một lỗi mỗi dòng, che mất lỗi thứ hai
+  max-issues-per-linter: 0     # 0: không giới hạn, CI báo đủ
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gci
+    - gofumpt
+  settings:
+    gci:
+      sections: [standard, default, localmodule]

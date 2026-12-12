@@ -11,7 +11,7 @@ Repo là single-context: không có `GLOSSARY-MAP.md`, không có ADR theo từn
 
 ## Cấu trúc
 
-```
+```text
 /
 ├── GLOSSARY.md
 ├── docs/adr/

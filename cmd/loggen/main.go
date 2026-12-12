@@ -21,12 +21,22 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/duongbui234/mini-siem/internal/loggen"
+)
+
+// Khoá log của loggen là hằng, để cùng một khoá không bị viết lệch chính tả ở hai nơi
+// (sloglint no-raw-keys, quy-tac-code.md mục 4).
+const (
+	keyRate          = "rate"
+	keyTenants       = "tenants"
+	keyFormat        = "format"
+	keyScenarioEvery = "scenario_every"
+	keySeed          = "seed"
 )
 
 func main() {
@@ -113,13 +123,14 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		// Tệp sự thật chỉ để đối chiếu sau; lỗi khi đóng không đổi log đã sinh.
+		defer func() { _ = f.Close() }()
 		truth = f
 	}
 
 	logger.Info("bắt đầu sinh log",
-		"rate", *rate, "tenants", *tenants, "format", *format,
-		"scenario_every", every.String(), "seed", *seed)
+		keyRate, *rate, keyTenants, *tenants, keyFormat, *format,
+		keyScenarioEvery, every.String(), keySeed, *seed)
 
 	// Kênh có bộ đệm 1024: generator chạy trước được một đoạn trong lúc writer
 	// đang flush ra đĩa. Đầy thì generator bị chặn lại (backpressure).
@@ -224,7 +235,7 @@ func sortedKeys[K ~string, V any](m map[K]V) []K {
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	slices.Sort(keys)
 	return keys
 }
 
@@ -235,7 +246,9 @@ func openOutput(path string) (io.Writer, func(), error) {
 		return os.Stdout, func() {}, nil
 	}
 	// O_APPEND: ghi nối đuôi, giống ứng dụng thật ghi log vào file.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	// 0o644 và đường dẫn từ cờ là cố ý: người chạy công cụ chọn nơi ghi, và collector
+	// chạy dưới user khác cần đọc được file log giả.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644) //nolint:gosec // G302, G304: xem trên
 	if err != nil {
 		return nil, nil, err
 	}
@@ -284,7 +297,7 @@ func selectScenarios(list string) ([]loggen.Scenario, error) {
 // splitList tách "a, b,,c" thành [a b c].
 func splitList(s string) []string {
 	var out []string
-	for _, p := range strings.Split(s, ",") { // ["a", " b", "", "c"]
+	for p := range strings.SplitSeq(s, ",") { // ["a", " b", "", "c"]
 		if p = strings.TrimSpace(p); p != "" { // " b" ⇒ "b"; "" ⇒ bỏ qua
 			out = append(out, p) // ["a"] ⇒ ["a", "b"] ⇒ ["a", "b", "c"]
 		}

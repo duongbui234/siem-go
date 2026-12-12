@@ -4,6 +4,8 @@
 
 **Thay đổi 12/12/2026:** bản đầu, rút từ báo cáo [quy trình kỹ thuật và ràng buộc](nghien-cuu/2026-12-11-quy-trinh-ky-thuat-va-rang-buoc.md) (NC-4) phần "Đề xuất" A, C, D, E, F. `docs/plan.md` mục 3 và 5 sửa cùng ngày. Chưa sửa theo: `CLAUDE.md` mục "Thiết kế trước mã" (trỏ tới mục 2 ở đây).
 
+**Thay đổi 12/12/2026 (3):** mục 3.5, 8 ghi các cổng `make` của Phase 0 và cách ghim công cụ. Sửa theo: việc 0.7.
+
 **Thay đổi 12/12/2026 (2):** làm một người nên commit thẳng `main`, không nhánh, không PR; CI chạy khi push; Claude là tác giả, ddevtk là người duyệt duy nhất; bỏ CODEOWNERS và mẫu PR, 11 tiêu chí chuyển vào khuôn LLD và RFC; theo dõi việc bằng `.scratch/`. Sửa theo: grill Phase 0 vòng 1 Q1, Q4, vòng 2 Q1, vòng 3 Q1, Q2 (12/12/2026). Mục sửa: 2.1, 2.2, 2.5, 3.4, 3.5, 4, 8, 9.
 
 **Vị trí:** [`plan.md`](plan.md) là bản tóm tắt dùng hằng ngày (phase, cổng, nhịp, sổ nợ, fitness check). Claude Doc "mini-siem: Quy trình xây dựng sản phẩm end to end" giữ vòng đời và định nghĩa xong. Tài liệu này cụ thể hoá phần kỹ thuật cho repo: khi nào viết tài liệu thiết kế, repo tổ chức thế nào, test và phát hành ra sao, vận hành và an ninh chuỗi cung ứng. Cách viết từng dòng mã ở [`quy-tac-code.md`](quy-tac-code.md). Khi tài liệu này khác `plan.md` hay Claude Doc, ghi vào mục 9 và hỏi ddevtk; không tự chọn bên nào thắng.
@@ -227,8 +229,11 @@ Trong lúc chỉ có một người viết mã (ddevtk):
 
 | Lệnh | Việc | Cần Docker |
 |---|---|---|
-| `make check` | Mọi bước CI chạy khi push (mục 8) | có |
-| `make lint` | `golangci-lint`, lint Markdown, `actionlint`, `zizmor` | không |
+| `make check` | Mọi bước CI chạy khi push (mục 8); Phase 0: `fmt-check`, `toolchain-check`, `vet`, `lint`, `vuln`, `secrets`, `docs-check`, `test` | có |
+| `make lint` | `lint-go` (golangci-lint), `lint-md` (markdownlint, chỉ luật cấu trúc), `lint-actions` (actionlint, zizmor bắt buộc pin SHA) | có (Markdown, zizmor chạy bằng image) |
+| `make secrets` | gitleaks trên cây làm việc và toàn bộ lịch sử git | có |
+| `make docs-check` | Mọi sơ đồ Mermaid trong tài liệu dựng được (mermaid-cli) | có |
+| `make toolchain-check` | `go`/`toolchain` của `go.mod` và `tools/go.mod` khớp nhau, khớp Go đang chạy, thuộc hai bản còn hỗ trợ | không |
 | `make test` | Test small, `-race` | không |
 | `make test-integration` | Test medium với testcontainers | có |
 | `make proto` | `buf lint`, `buf breaking` với `main`, sinh mã không có diff | không |
@@ -389,6 +394,8 @@ Bản không Internet phải kiểm được chữ ký mà không gọi ra ngoà
 | Hằng đêm | Fuzz 10 phút mỗi target; E2E đầy đủ; chaos (từ Phase 2); `govulncheck` mọi nhánh còn hỗ trợ | mở vé |
 | Hằng tuần | Tải 50k EPS (từ Phase 2); OpenSSF Scorecard; Renovate; báo cáo test chập chờn | mở vé |
 | Phát hành | Build có provenance, ký, SBOM, E2E nâng cấp và hạ cấp, ký và đăng gói nội dung, đăng Helm chart | có |
+
+Phase 0 chỉ có các bước đã có lệnh (mục 3.5); các bước khác của hàng "Mỗi lần push" thêm vào `make check` khi phase tạo ra lệnh tương ứng. Công cụ Go ghim trong `tools/go.mod`; công cụ khác chạy bằng image ghim digest khai ở đầu Makefile. Workflow `.github/workflows/ci.yml` chỉ gọi `make check`.
 
 `make check` chạy được trên máy dev và là đúng tập lệnh mà CI gọi khi push lên `main`, để "xanh ở máy" nghĩa là "xanh ở CI".
 

@@ -39,7 +39,7 @@ Kiến trúc tổng thể (khối, luồng, nguyên tắc, ràng buộc tuân th
 
 Sáu giai đoạn, mỗi chỗ chuyển có một cổng phải qua:
 
-```
+```text
 Khám phá ─G1─► Thiết kế ─G2─► Lát cắt mỏng ─G3─► Xây tăng dần ─G4─► Cứng hoá và beta ─G5─► GA và vận hành
 ```
 

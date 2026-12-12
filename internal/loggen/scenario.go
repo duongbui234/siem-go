@@ -91,10 +91,12 @@ func portScan(start time.Time, tenant string, rng *rand.Rand) []Record {
 	host := hostName(tenant, "fw", 1)
 
 	// Thứ tự cổng ngẫu nhiên (nmap mặc định cũng xáo trộn), lấy 30–60 cổng.
-	ports := []int{21, 22, 23, 25, 53, 80, 110, 111, 135, 139, 143, 443, 445, 993, 995,
+	ports := []int{
+		21, 22, 23, 25, 53, 80, 110, 111, 135, 139, 143, 443, 445, 993, 995,
 		1433, 1521, 1723, 2049, 3306, 3389, 5432, 5900, 6379, 8000, 8080, 8443, 9200, 11211, 27017,
 		5000, 5601, 6443, 7001, 8081, 8888, 9000, 9090, 9300, 10250, 15672, 2375, 2181, 4369, 50000,
-		161, 389, 636, 873, 1080, 1883, 2222, 3000, 4444, 5672, 5985, 6000, 7077, 8009, 9092}
+		161, 389, 636, 873, 1080, 1883, 2222, 3000, 4444, 5672, 5985, 6000, 7077, 8009, 9092,
+	}
 	rng.Shuffle(len(ports), func(i, j int) { ports[i], ports[j] = ports[j], ports[i] })
 	n := 30 + rng.IntN(31)
 
@@ -216,7 +218,7 @@ func encodePowershell(s string) string {
 	u := utf16.Encode([]rune(s)) // []rune: chuỗi tách thành từng ký tự Unicode
 	b := make([]byte, 0, len(u)*2)
 	for _, c := range u {
-		b = append(b, byte(c), byte(c>>8)) // little-endian: byte thấp trước
+		b = append(b, byte(c), byte(c>>8)) //nolint:gosec // G115: cố ý cắt; little-endian, byte thấp trước
 	}
 	return base64.StdEncoding.EncodeToString(b)
 }

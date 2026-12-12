@@ -17,3 +17,15 @@
 - [ ] Workflow chạy khi push vào `main`, quyền token tối thiểu, mọi action pin theo SHA đầy đủ; mọi công cụ ghim phiên bản
 - [ ] Bằng chứng phá cố ý (chạy rồi hoàn tác, không commit), mỗi cái làm `make check` đỏ: lệch phiên bản Go; chuỗi giống token; Mermaid sai cú pháp; import client Kafka bị cấm; action không pin SHA. Ghi vào phần Comments
 - [ ] Một lần push thật lên `main` xanh trong dưới 5 phút
+
+## Comments
+
+- 12/12/2026, cổng mới trong `make check`: `fmt-check`, `toolchain-check`, `vet`, `lint-go` (golangci-lint v2.16.0), `lint-md` (markdownlint-cli2 v0.24.2), `lint-actions` (actionlint v1.7.12, zizmor 1.33.1 với chính sách hash-pin cho mọi action), `vuln` (govulncheck v1.11.0), `secrets` (gitleaks v8.30.1, cây làm việc và lịch sử), `docs-check` (mermaid-cli 12.0.0), `test`. Ở máy: khoảng 23 giây.
+- Bật cổng cần dọn: 46 lỗi lint trong `loggen` (comment exported, API mới của thư viện chuẩn, khoá slog là hằng; `math/rand` của `loggen` được miễn); markdownlint tự thêm dòng trống quanh danh sách và tiêu đề, gắn `text` cho 7 khối mã. Tắt MD038 vì `--fix` đã xoá khoảng trắng có nghĩa trong `` `<PRI>1 ` `` (đã khôi phục).
+- Cổng Mermaid bắt được một sơ đồ hỏng thật ở HLD mục 8.12: dấu `;` trong thông điệp sequence diagram bị hiểu là hết câu lệnh.
+- Bằng chứng phá cố ý (chạy rồi hoàn tác, không commit), cả năm đều đỏ đúng chỗ:
+  - Đổi `toolchain` của `tools/go.mod` sang go1.27.4: `toolchain-check` báo "dòng toolchain lệch".
+  - Tệp chưa commit chứa chuỗi dạng token GitHub: `secrets` báo "leaks found: 1".
+  - Khối Mermaid có `;` trong thông điệp: `docs-check` báo HỎNG đúng tệp.
+  - Import `github.com/IBM/sarama`: khi chưa có trong `go.mod` thì typecheck đỏ; khi đã `go get` thì `depguard` báo "client Kafka duy nhất là franz-go (ADR-0004)".
+  - `actions/checkout@v7` thay cho SHA: zizmor báo `unpinned-uses`.

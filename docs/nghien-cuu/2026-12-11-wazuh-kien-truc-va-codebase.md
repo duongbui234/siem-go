@@ -97,6 +97,7 @@ flowchart LR
 ```
 
 **Sự thật về giao thức 1514** [4]:
+
 - Khối plaintext gồm số ngẫu nhiên, global counter, local counter và nội dung sự kiện. Kèm MD5 của khối, nén bằng zlib (trang tài liệu tự mâu thuẫn khi gọi là "Gzip"), đệm `!`, rồi mã hoá AES (mặc định) hoặc Blowfish.
 - Khoá được dẫn xuất từ mật khẩu, tên và ID trong `client.keys`.
 - Trên TCP, mỗi message có tiền tố độ dài 4 byte little-endian.
@@ -115,6 +116,7 @@ Keep-alive: agent gửi mỗi `notify_time` = 20 giây. Manager coi agent là di
 ### 2.2 Decoder → rule trong 4.x
 
 **Sự thật:**
+
 - Luật XML có `level` từ 0 đến 16, `id` từ 1 đến 999.999.
 - Tương quan dùng `if_sid`/`if_group`/`if_level`/`if_matched_sid`/`if_matched_group`, kết hợp `frequency` (2–9.999 lần khớp) trong `timeframe` (1–99.999 giây) với `same_*`/`different_*`.
 - Tra CDB list bằng `<list>`.
@@ -141,6 +143,7 @@ flowchart LR
 ```
 
 **Sự thật:**
+
 - `/stateless` trả `202 Accepted` khi engine đã đưa batch vào hàng đợi. Engine mới chỉ kiểm tra dòng H và framing, chưa kiểm tra từng sự kiện. Trả `503` khi hết năng lực hoặc engine lỗi [33].
 - Remoted không dùng hàng đợi cố định. Nó giới hạn bằng hai cơ chế: tổng byte đang xử lý (in-flight byte budget) và số request đang chờ dịch vụ phía sau (deferred-work limiter). Vượt giới hạn thì trả `503` không kèm `Retry-After`; agent tự backoff. Rate limit `429` chỉ áp dụng cho hai route không có thông tin xác thực agent (`/enroll`, `/cacerts`) [32].
 - Bucket `events` của engine: khi đầy thì "The newest event is dropped; the router never waits". Retry không giới hạn. Mỗi sự kiện mang `_id` riêng, nên một `409` khi gửi lại được tính là `deduplicated`. Hàng đợi "are in memory only"; khi dừng tiến trình, phần chưa gửi bị bỏ và được đếm [37].
@@ -151,6 +154,7 @@ flowchart LR
 ### 2.4 Kết luận về độ tin cậy
 
 **Suy luận.** Cả 4.x lẫn 5.0 đều là **best-effort có đo đếm**, không phải at-least-once đầu–cuối:
+
 - 4.x bỏ sự kiện ở bốn chặng và không có back-pressure ngược về agent.
 - 5.0 cải thiện rõ ở chặng agent→manager nhờ back-pressure và retry, và ở chặng manager→indexer nhờ `_id` giúp gửi lại không sinh bản trùng. Tuy vậy cả hai đầu vẫn là bộ đệm trong RAM.
 
@@ -161,6 +165,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 ## 3. Quản lý agent
 
 **Enrollment 4.x (sự thật)** [10][11]:
+
 - `authd` nghe TLS 1515.
 - Mặc định `use_password = no`, `ssl_verify_host = no`, `ssl_agent_ca` không đặt.
 - `force` bật sẵn: thay agent trùng tên nếu đã ngắt kết nối quá 1 giờ (`disconnected_time` 1h), hoặc khi khoá không khớp.
@@ -169,6 +174,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 **Suy luận:** với cấu hình mặc định của 4.x, bất kỳ máy nào kết nối được tới cổng 1515 đều đăng ký được agent.
 
 **Enrollment 5.0 (sự thật)** [27][33]:
+
 - **Enrollment token** do master tạo ra. Token ghi tên manager, ghim CA, có TTL, giới hạn số lần dùng và thu hồi được; lưu trong `etc/enrollment_tokens.json` và được nhân bản sang worker như `client.keys`.
 - Agent dán token rồi gọi `POST /enroll` trên 1517 với bearer `wazuh-enroll+jwt`.
 - Mỗi agent có một **re-enrollment secret** riêng. Agent dùng nó để lấy khoá mới mà vẫn giữ nguyên ID.
@@ -176,6 +182,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 - Mỗi request sau đó mang JWT tồn tại 60 giây, chấp nhận lệch đồng hồ 30 giây. Tài liệu gọi việc lệch đồng hồ là "a new failure mode with no 4.x equivalent" [31].
 
 **Nhóm và cấu hình tập trung** [12]:
+
 - Mỗi agent thuộc nhóm `default` và có thể thuộc nhiều nhóm.
 - Tệp trong `etc/shared/<group>` được gộp thành `merged.mg`. Nhóm có ưu tiên cao nhất là nhóm đứng cuối trong thứ tự gộp.
 - Mỗi keep-alive mang checksum của `merged.mg`; nếu khác, manager đẩy tệp mới xuống.
@@ -185,6 +192,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 Ở 5.0, việc đẩy xuống đổi thành kéo về: phản hồi `notify` mang `config_hash`, agent tự gọi `POST /download`. Lệnh từ manager (active response, nâng cấp) đi kèm mảng `tasks` trong phản hồi `notify`. Agent gửi notify mỗi 10 giây [31][33].
 
 **Nâng cấp từ xa (WPK):**
+
 - WPK là gói lưu trữ chứa `upgrade.sh`/`upgrade.bat`. Script phải fork, khởi động lại agent và ghi `upgrade_result` [13].
 - Ở 4.x, manager đẩy WPK qua kết nối legacy (open/write/close/sha1/upgrade).
 - Ở 5.0 [41]:
@@ -202,6 +210,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 ## 4. Mở rộng và HA
 
 **Cụm manager (sự thật)** [14][15][16][17][39][40]:
+
 - Một cụm chỉ có **một master**.
 - Master: tạo danh tính agent (worker chuyển tiếp yêu cầu enroll lên master), tạo enrollment token, phục vụ API (riêng 5.0: API chỉ chạy trên master).
 - Worker: nhận sự kiện từ agent, kéo tệp đồng bộ, gửi trạng thái agent lên master.
@@ -233,6 +242,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 | Wazuh Cloud [23] | `<limits><eps>`: timeframe 1 giây, maximum = Peak EPS / số nút server |
 
 **Suy luận.**
+
 - Quy mô của Wazuh được điều chỉnh theo kinh nghiệm ("thấy drop thì thêm nút"), không theo mô hình năng lực được công bố.
 - Chỉ đến 11/2026 analysisd mới có số liệu EPS đỉnh từng giây và "drop episode". Thay đổi này được làm vì "Cloud needs a per-node EPS peak… a burst of a few seconds over the limit is invisible in any figure a customer sees" [56].
 
@@ -241,6 +251,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 ## 5. Đa tenant và MSSP
 
 **Sự thật:**
+
 - Tài liệu RBAC dựng cách ly cho một "Team_A" theo ba bước [21]:
   1. Gắn nhãn nhóm vào `agent.conf` (chỉ alert *mới* mang nhãn).
   2. Tạo role trên indexer với DLS lọc `agent.labels.group` trên `wazuh-alerts*` và lọc `group` trên `wazuh-monitoring*`.
@@ -252,6 +263,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 - Kết quả tìm `MSSP in:title` trong `wazuh/wazuh` rỗng [62].
 
 **Suy luận.**
+
 - Wazuh không có thực thể "tenant". Nhóm agent là thứ gần nhất, nhưng nhóm vốn là khái niệm cấu hình: một agent thuộc nhiều nhóm và có ưu tiên gộp. Vì vậy dùng nhóm làm ranh giới bảo mật là lạm dụng khái niệm.
 - Tài liệu Cloud không cho biết môi trường có dành riêng cho từng khách không [23]. Mỗi "environment" có Peak EPS, retention và số nút riêng, nên nhiều khả năng mỗi khách hàng là một triển khai riêng. Điều này **chưa xác lập** được.
 - MSSP dùng Wazuh trên thực tế thường phải chọn giữa một cụm mỗi khách (tốn vận hành) và cách ly bằng DLS (rò rỉ index trạng thái).
@@ -261,6 +273,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 ## 6. Ruleset và nội dung
 
 **4.14 (sự thật, đếm tại `v4.14.11`)** [26]:
+
 - 168 tệp luật chứa 4.521 thẻ `<rule id=`; 120 tệp decoder.
 - Ánh xạ tuân thủ nằm trong `<group>` dạng chuỗi CSV. Số lần xuất hiện: `pci_dss_` 2.635, `nist_800_53_` 2.665, `gdpr_` 1.852, `hipaa_` 1.684, `tsc_` 4.300, `gpg13_` 1.148.
 - MITRE dùng `<mitre><id>` [24].
@@ -270,6 +283,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 - Vulnerability detection: đến 4.7 dùng feed theo vendor; từ 4.8 kéo trực tiếp từ Wazuh CTI [43].
 
 **5.0 (sự thật)** [27][35][36][43]:
+
 - Nội dung chia thành **integration** (decoder, luật Sigma, KVDB và `category`). Có 8 category; mỗi category ánh xạ tới một index sự kiện và một index finding.
 - Nội dung lưu trong index `wazuh-threatintel-*` và đi qua các **space**: Standard (Wazuh cung cấp), Draft → Test (logtest chạy được) → Custom (production).
 - Luật có UUID, `level` theo từ khoá (informational…critical), object `mitre` và `compliance` có cấu trúc.
@@ -298,6 +312,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 | Gia cố bảo mật mặc định | Không còn mật khẩu API mặc định, CA tự quản, thêm `agent:read_secrets`, che bí mật trong log, rate limit theo client | [27] |
 
 **Suy luận.**
+
 - Đây là cuộc tái kiến trúc kiểu "big bang": giao thức, engine, ruleset, lưu trữ trạng thái, active response và cấu hình đều đổi cùng lúc, không có đường nâng cấp tại chỗ.
 - Repo `wazuh/wazuh-agent` (agent viết lại) vẫn ghi "Work in progress… not functional and is not compatible with the official release". Lần push cuối là 07/2026 [63]. Có thể đây là một nỗ lực viết lại agent đã bị gác lại, và agent 5.0 được tiến hoá từ mã C hiện có. Đây chỉ là suy luận từ metadata repo, chưa có bằng chứng thiết kế.
 
@@ -306,6 +321,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 ## 8. Codebase và quy trình kỹ thuật
 
 **Cấu trúc `wazuh/wazuh` (sự thật)** [29][63]:
+
 - Ngôn ngữ theo byte: C++ ≈ 29,8 MB, C ≈ 17,3 MB, Python ≈ 10 MB, Shell ≈ 1,5 MB, CMake ≈ 0,8 MB, Go ≈ 0,36 MB.
 - Thư mục chính:
   - `src/`: daemon C/C++, `engine/`, `shared_modules/`, `wazuh_modules/`, `unit_tests/`, `win32/`.
@@ -320,6 +336,7 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
   - `wazuh-qa` và `wazuh-ruleset` đã **archive**. Kiểm thử tích hợp nay nằm ở `tests/integration/` trong repo chính.
 
 **Build và kiểm thử (sự thật)** [48]:
+
 - `make -C src deps TARGET=manager|agent|winagent` rồi build bằng CMake.
 - C: CMocka, luôn bật ASan và UBSan cho manager và agent Linux; agent Windows chạy test dưới Wine.
 - C++: GoogleTest, chạy qua `ctest -L <label>`, mỗi module build một lần có coverage và một lần có ASan.
@@ -328,11 +345,13 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 - Kiểm thử tích hợp chia theo **tier** (0-1, 2) cho từng daemon và từng hệ điều hành (ví dụ `5_testintegration_fim-tier-0-1-win`).
 
 **CI (sự thật)** [49]:
+
 - 169 workflow, đặt tên `<major>_<loại>_<thành phần>.yml`. Các loại: `builderpackage`, `codeanalysis` (Coverity, Bandit, scan-build), `codelinter_clangformat`, `codequality_changelog`/`spdx`/`externals`, `testcomponent`, `testintegration`, `testunit`.
 - Hai thế hệ `4_*` và `5_*` cùng tồn tại.
 - Có smoke test nâng cấp gói cho Linux, macOS và Windows, và kiểm tra danh sách tệp trong gói (`check_files/*.csv`).
 
 **Quy trình release (sự thật)** [28][49][66]:
+
 - Mỗi bản phát hành sắp tới có một nhánh riêng (`4.14.12`, `4.14.13`, `5.0.0`, `5.0.1`, `6.0.0`). `main` mang phiên bản minor kế tiếp.
 - Tag theo chuỗi `-beta`/`-rc`.
 - Issue template cho từng hạng mục kiểm thử release: unit C (server/agent), integration (agent/API/server), Coverity, ruleset, nâng cấp WPK, benchmark workload, kiểm thử thủ công, UI regression.
@@ -340,12 +359,14 @@ Phần dữ liệu "có trạng thái" (inventory/FIM/SCA) có giao thức theo 
 - Không tìm thấy chính sách LTS viết thành văn bản. Dòng 4.10 vẫn nhận bản vá song song với 4.14 [64].
 
 **Quy ước đóng góp (sự thật)** [49]:
+
 - Repo `wazuh/wazuh` không có `CONTRIBUTING.md`.
 - Có `pull_request_template.md` bắt buộc các mục Description, Proposed Changes, Results and Evidence, Manual tests ("If a determined section does not apply, it must not be removed but completed with `N/A`").
 - Có `CODEOWNERS`, `.clang-format`, `.clang-tidy`, cấu hình astyle.
 - Issue gắn nhãn `type/*`, `module/*`, `level/objective|task` [50][57].
 
 **Tài liệu thiết kế (sự thật)** [29]:
+
 - `docs/` trên `main` có mục tham chiếu cho **từng module**, gồm Architecture, API Reference, Configuration, Metrics, Database Schema, Test Tools.
 - Có runbook (CA rotation), mô hình bảo mật cụm, và 22 hướng dẫn migration 4.x→5.x.
 - Các tài liệu này ghi cả hành vi khi lỗi, mã lỗi và dòng log chính xác.
@@ -396,6 +417,7 @@ Số issue cùng PR đang mở của `wazuh/wazuh` là 2.838 [63].
 ### mini-siem có cần agent riêng để "như Wazuh" không?
 
 **Sự thật về cái giá Wazuh phải trả:**
+
 - Hỗ trợ nhiều hệ điều hành: Linux, Windows, macOS, Solaris, AIX; danh sách nhánh còn có HP-UX [2][66].
 - Release notes 5.0 có hàng chục lỗi agent riêng theo nền tảng: aarch64 cùng glibc 2.43, macOS arm64, gói theo user trên Windows, gỡ cài sau WPK [27].
 - Enrollment và PKI: token, re-enroll secret, CA rotation, lệch đồng hồ [27][31].
@@ -406,6 +428,7 @@ Số issue cùng PR đang mở của `wazuh/wazuh` là 2.838 [63].
 **Suy luận.** Giá trị khác biệt của Wazuh (FIM, SCA, inventory, quét lỗ hổng, active response) đến từ agent. Một SIEM chỉ thu log thì không cần agent. Các công cụ thu log có sẵn (Vector, Fluent Bit, Winlogbeat) đã giải quyết phần thu, đệm ra đĩa và gửi lại.
 
 **Khuyến nghị:**
+
 1. Giai đoạn đầu **không viết agent**. Thay vào đó:
    - Thiết kế hợp đồng ingest HTTP NDJSON giống `/stateless` của Wazuh 5.0: batch, nén zstd, danh tính qua token hoặc mTLS, `event_id`, `503`/`429` kèm `Retry-After`.
    - Cung cấp cấu hình mẫu đã kiểm thử cho Vector, Fluent Bit và Winlogbeat, có bật bộ đệm đĩa.

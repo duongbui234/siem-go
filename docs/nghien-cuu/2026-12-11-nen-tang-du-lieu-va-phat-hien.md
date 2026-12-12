@@ -42,6 +42,7 @@
 ### 1.2 Lược đồ: cột trích sẵn, `Map` hay `JSON`
 
 **Sự thật:**
+
 - Đọc một khoá trong `Map` (bản 24.2) phải giải nén cả map, nên LogHouse trích các trường hay lọc ra cột riêng [1]. ClickStack làm tương tự bằng cột `MATERIALIZED` từ map [5].
 - `JSON` "production ready" từ 25.3 [6]. `max_dynamic_paths` mặc định 1024, tài liệu khuyên không quá 10.000 trên đĩa local và 1024 trên object storage; đường vượt giới hạn rơi vào "shared data" (trong bộ nhớ là `Map(String, String)`), vẫn truy vấn được nhưng chậm hơn. INSERT chậm hơn cột `String` vì phải tách đường và suy kiểu; `null` và khoá vắng mặt không phân biệt được; đổi `max_dynamic_paths` trên dữ liệu cũ là mutation nặng [6]. Bản 26.11 thêm modifier `SHARED` cho typed path để giảm số tệp trên object storage [12].
 - LogHouse 2025 chưa dùng JSON: quét nhiều cột JSON để tìm chuỗi tốn kém, log một tầng thường đủ [2]. Cloudflare cảnh báo cột động: "one lousy application can easily bring down the ClickHouse cluster" [3]. Uber bỏ thiết kế mỗi trường một cột vì số tệp tăng làm merge quá tải, dù nhanh hơn 50 lần [4].
@@ -53,6 +54,7 @@
 ### 1.3 ORDER BY, PARTITION BY và TTL
 
 **Sự thật:**
+
 - Tài liệu đa tenant của ClickHouse khuyên đưa `tenant_id` vào khoá chính, ví dụ `ORDER BY (tenant_id, timestamp)` [27]. ClickStack đặt bucket thời gian thô trước (`toStartOfFiveMinutes`), rồi trường lọc, rồi thời gian chính xác [5].
 - TTL chỉ áp dụng khi merge; `merge_with_ttl_timeout` mặc định 4 giờ; nên phân vùng theo đúng cột thời gian dùng cho TTL để xoá cả phân vùng [21]. LogHouse và ClickStack bật `ttl_only_drop_parts=1` để xoá nguyên part [1][5].
 - Cloudflare cảnh báo khoá phân vùng quá mịn [3]; tài liệu async insert nhắc khoá phân vùng nhiều giá trị vẫn gây lỗi "too many parts" [17].
@@ -104,6 +106,7 @@ Số phân vùng hoạt động ước tính với bốn lớp: 7 + 30 + 90 + 36
 ### 1.4 Chỉ mục bỏ qua và full-text
 
 **Sự thật:**
+
 - Skip index chỉ có lợi khi giá trị liên quan với khoá chính hoặc hiếm; "if a value occurs even once in an indexed block, it means the entire block must be read"; thêm index "incurs a meaningful cost both on data ingest and on queries"; chỉ áp cho dữ liệu mới, dữ liệu cũ cần `MATERIALIZE INDEX` [13]. `bloom_filter` mặc định tỉ lệ dương tính giả 0,025; `tokenbf_v1` và `ngrambf_v1` deprecated, tài liệu khuyên dùng text index [13].
 - Text index: "generally available (GA) in ClickHouse version 26.2 and newer", không cần setting [7]; đi qua experimental ở 25.9, beta ở 25.12 [10]. Hàm dùng index: `hasAnyTokens`, `hasAllTokens` (khuyên dùng), `hasToken`, `hasPhrase`, `=`/`IN`, `LIKE` chỉ với một số tokenizer, `has`/`mapContainsKey`/`mapContainsValue` cho mảng và map; không hỗ trợ `NOT IN`, `NOT LIKE`; `%chuỗi_con%` thường không dùng được index; tìm cụm từ còn beta [7]. Một part có một index (granularity 100 triệu) [7].
 - Benchmark của ClickHouse: GitHub Events 10 tỉ+ dòng, đếm một từ: quét tuần tự 193 s, bloom filter 143 s, text index 0,42 s. Index 215,84 GiB nén so với bảng 477,09 GiB; tỉ lệ nén tổng từ ~9× xuống ~6×. Trên benchmark log 50 TB, thông lượng INSERT giảm khoảng 50% khi có index. Không có xếp hạng BM25/TF-IDF. Chưa bật mặc định trong ClickStack vì còn câu hỏi về cache [8]. Bảng `otel_logs` của ClickStack hiện đã dùng text index cho `lower(Body)` và cho khoá, giá trị map với tokenizer `array` [5].
@@ -114,6 +117,7 @@ Số phân vùng hoạt động ước tính với bốn lớp: 7 + 30 + 90 + 36
 ### 1.5 Materialized view và chi phí INSERT
 
 **Sự thật:**
+
 - MV là trigger chạy trên từng khối được INSERT, chỉ thấy khối đó; chỉ bảng trái nhất kích hoạt MV; cập nhật bảng bên phải JOIN không làm MV tính lại; CTE không được vật chất hoá và có thể tính lại mỗi lần INSERT [14].
 - `parallel_view_processing` mặc định 0: nhiều MV chạy tuần tự; ví dụ ba MV mỗi cái ngủ 1 s: 3,786 s tuần tự, 1,588 s song song [14].
 - "The insert is not atomic with respect to materialized views"; client khác có thể thấy trạng thái trung gian [15]. Theo tóm tắt tìm kiếm của trang setting (chưa mở trực tiếp), `materialized_views_ignore_errors` mặc định 0: MV lỗi thì INSERT lỗi, và setting không hoàn tác phần đã ghi vào bảng nguồn [16].
@@ -125,6 +129,7 @@ Số phân vùng hoạt động ước tính với bốn lớp: 7 + 30 + 90 + 36
 ### 1.6 Async insert, lô phía client và khử trùng
 
 **Sự thật:**
+
 - Khuyến nghị: lô ít nhất 1.000 dòng, lý tưởng 10.000–100.000; khoảng **một truy vấn INSERT mỗi giây**; định dạng Native hiệu quả nhất; nén LZ4 phía client [19].
 - Async insert: gom ở máy chủ theo ngưỡng 10 MiB, 200 ms (thích ứng 50–200 ms), 450 truy vấn; "Our strong recommendation is to use `async_insert=1,wait_for_async_insert=1`"; `wait_for_async_insert=0` có thể mất dữ liệu âm thầm [17].
 - Từ 26.2: "Deduplication is now enabled by default for all inserts", giữ hành vi cũ bằng `deduplicate_insert='backward_compatible_choice'`; `insert_deduplicate = 0` không còn tắt được khử trùng [9][18]. Với async, khử trùng theo từng truy vấn: mỗi truy vấn trong batch đóng góp một token [18].
@@ -134,6 +139,7 @@ Số phân vùng hoạt động ước tính với bốn lớp: 7 + 30 + 90 + 36
 **Suy luận (con số của HLD 8.3):** "một lô chỉ chứa bản ghi của một partition, tới 50 nghìn dòng hoặc 2 giây". Ở 50k EPS, mỗi partition nhận khoảng 1.040 EPS, nên lô thực tế khoảng 2.000 dòng và cả cụm có khoảng 24 INSERT/s (12 INSERT/s mỗi shard nếu chia đều). Con số này cao hơn nhiều mức "một INSERT mỗi giây" [19], lô lại nhỏ hơn mức 10.000, và mỗi INSERT có thể sinh tới 8 part nếu phân vùng theo lớp lưu trữ (1.3).
 
 **Khuyến nghị:** giữ một lô một partition và token theo (topic, partition, offset đầu, offset cuối) vì nó tất định khi khởi động lại. Đo hai phương án:
+
 - (A) `async_insert=1, wait_for_async_insert=1`: máy chủ gộp các lô nhỏ thành ít part, token vẫn khử trùng theo từng truy vấn [18]. Kafka chỉ commit sau khi INSERT trả về, nên không mất.
 - (B) `async_insert=0`, kéo dài cửa sổ lô (ví dụ 5–10 s) và giảm số partition mỗi Event Sink. Độ trễ hiển thị tăng tương ứng.
 
@@ -144,6 +150,7 @@ Số phân vùng hoạt động ước tính với bốn lớp: 7 + 30 + 90 + 36
 ### 1.7 Ghi vào cụm 2 shard × 2 replica
 
 **Sự thật:**
+
 - INSERT vào bảng `Distributed` mặc định chạy nền: khối ghi xuống đĩa local của máy nhận rồi mới gửi đi; nếu máy chết trước khi gửi, "the inserted data might be lost". Ghi thẳng vào từng shard là "the most optimal solution". Với bảng `Replicated*`, đặt `internal_replication=true` [22b].
 - `insert_quorum` yêu cầu đủ số replica ghi thành công trong `insert_quorum_timeout` (mặc định 600.000 ms); `insert_quorum_parallel` mặc định 1 (theo tóm tắt tìm kiếm trang setting) [22c].
 
@@ -197,6 +204,7 @@ HLD 13.2 giả định nén ~8×. Có `raw_data` đầy đủ và text index th�
 ### 3.1 Phiên bản và cấu hình chống mất
 
 **Sự thật:**
+
 - Phát hành 2026: 4.2.0 (17/2), 4.3.0 (22/5), 4.4.0 (22/10), 4.3.2 (23/10, sửa hai lỗi có thể mất dữ liệu ở tiered storage) [36]. Từ 4.0 (18/3/2025) Kafka chạy không ZooKeeper; KIP-848 GA; ELR (KIP-966) ở dạng preview [38]. 4.4 có KIP-1241 (`remote.copy.lag.*`) và KIP-1312 (gỡ controller) [37].
 - Producer mặc định: `acks=all`, `enable.idempotence=true` ("enabled by default if no conflicting configurations are set"; cấu hình xung đột thì idempotence bị tắt âm thầm), `max.in.flight.requests.per.connection=5` (idempotence cần ≤ 5), `delivery.timeout.ms=120000`, `linger.ms=5`, `batch.size=16384`, `compression.type=none` [32].
 - Topic: `min.insync.replicas` mặc định 1; tài liệu đưa ví dụ RF 3 với `min.insync.replicas=2`; ngữ nghĩa thay đổi khi bật ELR; `unclean.leader.election.enable=false` [33].
@@ -208,6 +216,7 @@ HLD 13.2 giả định nén ~8×. Có `raw_data` đầy đủ và text index th�
 ### 3.2 Partition nóng, quota, tiered storage
 
 **Sự thật:**
+
 - Bản ghi có khoá được băm theo khoá; `partitioner.adaptive.partitioning.enable` chỉ ảnh hưởng bản ghi không khoá [32].
 - Quota client theo principal, áp bằng **trì hoãn** chứ không trả lỗi; có quota tốc độ request (CPU broker), băng thông, `controller_mutation_rate`, số kết nối [34][35].
 - Tiered storage (KIP-405) production-ready từ 3.9; không hỗ trợ topic compact, JBOD; Apache Kafka **không** kèm plugin S3, phải dùng bên thứ ba [39]; tắt cần `remote.log.delete.on.disable` [33].
@@ -215,6 +224,7 @@ HLD 13.2 giả định nén ~8×. Có `raw_data` đầy đủ và text index th�
 **Suy luận:** Ingest Gateway là một producer cho mọi tenant, nên quota của Kafka (theo principal) không phân biệt được tenant. Hạn mức theo tenant phải nằm ở Gateway, như HLD 8.1 đã làm. Quota Kafka chỉ dùng để bảo vệ broker khỏi một dịch vụ.
 
 **Khuyến nghị:**
+
 - Nguồn rất nóng (HLD ghi VM-2: firewall 20k EPS dồn vào một partition): cấu hình số "bucket" theo nguồn trong Registry, khoá thành `tenant|source|bucket`. Bucket chọn theo `connection_id` để giữ thứ tự trong một kết nối, đủ cho parser đa dòng. Luật chuỗi không nên dựa vào thứ tự Kafka mà dựa vào `time` (mục 5).
 - `ingest.raw` lưu 72 giờ là đủ cho phát lại; không cần tiered storage ở giai đoạn này, nên tránh phụ thuộc plugin bên thứ ba [39].
 
@@ -242,6 +252,7 @@ Mục này trả lời câu hỏi: dựa vào OpenTelemetry Collector + OpAMP đ
 ### 4.1 OpenTelemetry Collector
 
 **Sự thật:**
+
 - Bản phát hành mới nhất v0.167.0 (11/12/2026), vẫn 0.x; Supervisor phát hành cùng nhịp, có bản `windows_amd64.exe` [49][50].
 - Receiver: `filelog` beta (offset chỉ bền khi có storage extension, nếu không thì giữ trong RAM và khởi động lại từ `start_at=end`) [52]; `syslog` beta (TCP/UDP, TLS chỉ TCP, octet counting tắt mặc định, không có ack; `retry_on_failure` tắt mặc định, bật thì bỏ dữ liệu sau `max_elapsed_time` 5 phút) [51]; `windowseventlog` beta, chỉ Windows, bookmark bền qua storage extension, có XML query, đọc từ xa; kênh lỗi lúc khởi động làm dừng collector nếu không bật `ignore_channel_errors` [53]; `osquery` alpha (cần osqueryd chạy cùng máy) [54].
 - Persistent queue: `sending_queue.storage` trỏ tới `file_storage`; sống qua khi bị kill. Mặc định `queue_size` 1000 batch; hàng đợi đầy thì **từ chối** (`block_on_overflow=false`); retry mặc định dừng sau 300 s rồi bỏ batch; dữ liệu bị từ chối trước khi vào hàng đợi không được retry; ngữ cảnh xác thực không được lưu [55].
@@ -249,6 +260,7 @@ Mục này trả lời câu hỏi: dựa vào OpenTelemetry Collector + OpAMP đ
 ### 4.2 OpAMP
 
 **Sự thật:**
+
 - Đặc tả "Status: [Beta]"; nhiều capability mang nhãn Beta hoặc Development. Packages (quản lý gói tải về) là Beta. Luồng CSR để agent xin chứng chỉ client là Development. Truyền tải: WebSocket hoặc HTTP polling (mặc định 30 s) [46].
 - Supervisor: **alpha**. Đã có: nhận và báo cấu hình từ xa, báo effective config, lệnh restart, health, tự báo telemetry, nhận connection settings, báo component có sẵn. **Chưa có:** nhận gói và báo trạng thái gói (#47272), cập nhật binary Collector (#33947), lọc hay hạn chế cấu hình (#24310) [47]. Theo CNCF (7/2026), Supervisor ghi cấu hình mới, khởi động lại Collector, và quay về cấu hình tốt gần nhất nếu cấu hình mới không chạy [56].
 - OpAMP extension: **alpha**, chỉ đọc (báo cấu hình, health, heartbeat); restart qua `SIGHUP`, **không hỗ trợ trên Windows** và làm Collector lỗi khởi động nếu bật ở đó; cấu hình hỏng sau restart thì Collector nằm chết tới khi có người khởi động lại [48].
@@ -258,6 +270,7 @@ Mục này trả lời câu hỏi: dựa vào OpenTelemetry Collector + OpAMP đ
 ### 4.3 Vector và Fluent Bit
 
 **Sự thật:**
+
 - Vector (MPL-2.0, Datadog duy trì) [60b]. End-to-end acknowledgement có ở `http_server`, `kafka`, `aws_sqs`; `socket` không có; Vector cảnh báo "silent data loss may occur" khi sink cần ack mà nguồn không có [57]. Nguồn `syslog`: "acknowledgements: no" [59]. Nguồn `file`: "delivery: best effort", checkpoint "after each successful read" [60].
 - Disk buffer của Vector: sync mỗi 500 ms, tối thiểu ~256 MiB, `when_full` mặc định `block`; `overflow` "not yet suitable for production workloads" [58].
 - Fluent Bit: buffer `filesystem` qua mmap; `storage.total_limit_size` theo output, chạm giới hạn thì **bỏ chunk cũ nhất**; `memrb` bỏ dữ liệu cũ âm thầm; tài liệu có nhắc tính năng cần Fluent Bit 5.1 [61]. Có dự án fluent-opamp [56].
@@ -283,6 +296,7 @@ Wazuh liệt kê các ca dùng: đánh giá cấu hình, phát hiện mã độc
 **Suy luận:** OTel Collector + Supervisor + máy chủ OpAMP tự viết bằng Go thay được phần "thu log có quản lý" của agent Wazuh: cấu hình từ xa, giám sát sức khoẻ, Windows Event Log, đệm bền. Phần còn thiếu là nâng cấp từ xa, FIM, inventory và SCA. Collector cho phép viết receiver riêng, nên FIM và inventory có thể là component Go riêng trong bản Collector tự build, thay vì một agent riêng. osquery có bảng sự kiện tệp; theo hiểu biết của người viết đây là cách nhiều đội làm FIM, nhưng đợt này chưa kiểm tài liệu osquery.
 
 **Khuyến nghị (ảnh hưởng quyết định "tự viết agent"):**
+
 1. **Không tự viết agent từ đầu ở MVP.** Phát hành "mini-siem collector" là bản build OTel Collector contrib rút gọn (chỉ receiver cần, exporter `otlphttp` hoặc HTTP NDJSON về Ingest Gateway), chạy dưới Supervisor, cùng một máy chủ OpAMP trong control plane (thư viện opamp-go). Danh tính là chứng chỉ client mTLS cấp lúc đăng ký, khớp quy tắc "tenant từ danh tính kết nối".
 2. **Nâng cấp:** trong lúc Supervisor chưa có packages [47], dùng trình cài đặt của hệ điều hành (MSI, deb/rpm) cùng kho gói riêng, và báo phiên bản qua OpAMP (`AgentDescription`). Theo dõi #33947.
 3. **FIM và inventory:** để sau MVP. Thứ tự thử: (a) osquery + `osquery` receiver; (b) receiver Go tự viết (theo dõi tệp + băm SHA-256, inventory gói). Chỉ cân nhắc agent riêng khi cần phản ứng chủ động trên máy, và khi đó tái dùng hợp đồng của EXT Agent bên ext_edr thay vì làm agent thứ hai.
@@ -294,6 +308,7 @@ Wazuh liệt kê các ca dùng: đánh giá cấu hình, phát hiện mã độc
 ### 5.1 Sigma
 
 **Sự thật:**
+
 - Đặc tả luật Sigma 2.1.0 (02/08/2025): `logsource` gồm `category`/`product`/`service`; `detection` gồm các search-identifier (map nối AND, list nối OR) và `condition`; modifier nối bằng `|`. Taxonomy mặc định `sigma` (tên trường theo nguồn, với Windows lấy theo EventViewer); bộ chuyển đổi ánh xạ trường qua cấu hình [62].
 - Correlation: `event_count`, `value_count`, `temporal`, `temporal_ordered`, cộng `value_sum`, `value_avg`, `value_median`, `value_percentile` ("not yet implemented by every backend"); trường `rules`, `group-by` (dạng `group_by` bị bỏ qua âm thầm), `timespan`, `condition`, `aliases`, `generate`. Ví dụ dùng bucket cố định (`bin _time span=5m`). Correlation hiện chỉ có ở SPL, ES|QL, Loki, SQL, OpenSearch; `temporal_ordered` chỉ SQLite làm [63].
 - Backend ClickHouse của tổ chức clicksiem có trên danh sách, trạng thái "Testing"; backend SQL chính thức duy nhất là SQLite ("Testing") [64]. Gói `pysigma-backend-clickhouse` 0.1.x, bản 0.1.0 ghi "not production ready" [65].
@@ -306,6 +321,7 @@ Wazuh liệt kê các ca dùng: đánh giá cấu hình, phát hiện mã độc
 ### 5.2 Streaming hay truy vấn theo lịch
 
 **Sự thật:**
+
 - Flink 2.3: watermark(t) khẳng định event time đã tới t; toán tử nhiều đầu vào lấy watermark nhỏ nhất; độ trễ đổi lấy độ đầy đủ [66]. "By default, late elements are dropped when the watermark is past the end of the window"; có `allowedLateness`, `sideOutputLateData`; late firing sinh kết quả cập nhật, phía sau phải khử trùng [67]. Flink CEP: sắp xếp theo watermark, phần tử muộn bị bỏ hoặc vào side output; mẫu trên luồng không khoá chạy với độ song song 1 [68].
 - Elastic: "Additional look-back time" nên ít nhất 1 phút; vùng chồng lấn "doesn't create duplicate alerts"; timestamp override (ví dụ `event.ingested`) "can prevent missing alerts from ingestion delays"; tối đa 100 cảnh báo mỗi lần chạy [69].
 - RunReveal: "Use `receivedAt` for all time-based filtering and queries" [29]; bảng `scheduled_query_runs` lưu kết quả, thời gian chạy, số dòng mỗi lần [29 qua tóm tắt tìm kiếm].
@@ -313,6 +329,7 @@ Wazuh liệt kê các ca dùng: đánh giá cấu hình, phát hiện mã độc
 **Suy luận:** cửa sổ theo `ingest_time` của mini-siem (HLD 8.4) cùng hướng với Elastic và RunReveal: không sót vì log đến muộn theo `time`, đổi lại luật ngưỡng nhìn lùi theo `time` phải xử lý nhóm vắt qua ranh giới cửa sổ, và HLD bước 3 đã làm điều này. Rủi ro còn lại là **khả năng hiển thị**, không phải trễ nguồn: dòng có `ingest_time` = T (gán lúc MV chạy) có thể chỉ đọc được sau T + thời gian INSERT + độ trễ replica (1.7). `safety_lag` cố định 60 s không bảo đảm điều này khi ClickHouse chậm.
 
 **Khuyến nghị:**
+
 - **Watermark thay `safety_lag` cố định:** mỗi Event Sink công bố "thời điểm bắt đầu của INSERT đang chạy cũ nhất" (hoặc `now` khi rảnh) vào PostgreSQL hay Kafka; watermark W = min trên mọi sink (giống luật min của Flink [66]); cửa sổ là `[checkpoint, W − biên)`. Khi sink treo, W đứng yên, luật chờ chứ không bỏ qua. Ghi khoảng trống khi W đứng quá ngưỡng.
 - **Luật tức thời:** chuyển khỏi `mv_signals` sang một bộ khớp Go đọc `events.norm` (consumer group riêng; HLD đã có Correlation Engine đọc topic này). Bộ khớp biên dịch luật một sự kiện (Sigma không correlation) thành hàm Go, tải luật nóng theo tenant, ghi `signals` qua Kafka. Lỗi luật chỉ làm chậm phát hiện, không làm dừng ghi kho (1.5). Giữ `mv_signals` là phương án B chỉ khi đo cho thấy bộ khớp Go không theo kịp 100k EPS.
 - **Correlation:** biên dịch `event_count` và `value_count` thành SQL theo lịch với cửa sổ trượt `[to − timespan, to]` chạy mỗi `interval`, khoá cảnh báo tất định `(rule_version, tenant, group-by, bucket)` để chạy chồng không sinh trùng (cách Elastic làm với vùng chồng lấn [69]). `temporal_ordered` để sau.
@@ -320,6 +337,7 @@ Wazuh liệt kê các ca dùng: đánh giá cấu hình, phát hiện mã độc
 ### 5.3 Khử trùng, suppression, risk-based alerting
 
 **Sự thật:**
+
 - Splunk ES (theo tóm tắt tìm kiếm, tài liệu 7.x; trang 8.x trả 403): risk rule ghi sự kiện rủi ro gắn "risk object" (user, system, other) vào index `risk`; điểm = impact × confidence (ví dụ 80 và 70 → 56); risk incident rule tổng hợp và tạo notable khi tổng điểm vượt ngưỡng, thường chạy mỗi giờ; bản 8.x đổi tên thành "entity", "findings", có điểm rủi ro thực thể trong 7 ngày [70].
 - RunReveal: điểm rủi ro 0–100; `signals` (không có kênh thông báo) và `alerts` (có kênh) là view trên bảng `detections`; lưu phát hiện cạnh log để làm giàu lùi không cần xử lý lại; khoảng 10.000 phát hiện mỗi giờ [29][30].
 
@@ -328,6 +346,7 @@ Wazuh liệt kê các ca dùng: đánh giá cấu hình, phát hiện mã độc
 ### 5.4 Detection-as-code và kiểm thử luật
 
 **Sự thật:**
+
 - Atomic Red Team: 1950 atomic, giấy phép MIT, chạy bằng Invoke-AtomicRedTeam [71].
 - OTRF Security-Datasets: dữ liệu độc hại và lành tính để kiểm thử phát hiện; trang ghi giấy phép không thống nhất (MIT ở thanh bên, GPL-3.0 trong README) [72].
 - EVTX-ATTACK-SAMPLES: khoảng 200 tệp EVTX xếp theo tactic ATT&CK, ánh xạ tới mức technique (không tới procedure), GPL-3.0 [73].
@@ -337,6 +356,7 @@ Wazuh liệt kê các ca dùng: đánh giá cấu hình, phát hiện mã độc
 ## 6. OCSF
 
 **Sự thật:**
+
 - Bản 1.10 (20/11/2026), 1.9.0 (03/08/2026), 1.8.0 (18/03/2026), 1.7.0 (14/11/2025) [75]. Trình duyệt lược đồ 1.10.0: 8 category, 80 event class (kể cả lớp deprecated), 16 profile, 3 extension (Linux, Windows, macOS) [74]. 1.10 thêm lớp `dns_zone_transfer_activity`, profile `physical_site` [75].
 - Khái niệm: class (`class_uid`), category, object, attribute (mức yêu cầu đặt theo class), profile là "dynamic mix-in class of attributes", extension có dải UID riêng; `unmapped` giữ trường đã parse nhưng chưa ánh xạ; `raw_data` giữ bản gốc; `observables` là mảng (name, value, type_id) để tìm chỉ báo ở một chỗ; `type_uid = class_uid × 100 + activity_id`; OCSF "agnostic to storage format" [76].
 - Amazon Security Lake: nguồn AWS gốc chuyển sang OCSF, nguồn tuỳ chỉnh phải theo OCSF và Parquet; bảng định danh nguồn ghi `metadata.version` là `1.0.0-rc.2` (phiên bản 1) và `1.1.0` (phiên bản 2) [77].
@@ -358,11 +378,13 @@ Wazuh liệt kê các ca dùng: đánh giá cấu hình, phát hiện mã độc
 ## 7. Kiểm chứng độ tin cậy dữ liệu
 
 **Sự thật:**
+
 - Chaperone của Uber (08/12/2016, theo tóm tắt tìm kiếm; trang gốc trả 429): kiểm toán Kafka nhiều trung tâm dữ liệu ở từng tầng; cửa sổ tumbling 10 phút theo **event time nhúng trong bản ghi** để mọi tầng đếm cùng một bản ghi vào cùng cửa sổ; yêu cầu "đếm mỗi bản ghi đúng một lần"; khoảng một nghìn tỉ bản ghi mỗi ngày; repo nay đã lưu trữ, không còn duy trì [80].
 - SRE Workbook: SLO cho pipeline gồm freshness, correctness, completeness. Spotify định nghĩa completeness là "the percentage of events that are delivered after they are successfully published", đối soát số đã publish và đã giao hằng ngày. Mỗi tầng tự báo ổn vẫn có thể làm rơi dữ liệu âm thầm, nên phải đo end-to-end; "golden data" để kiểm tính đúng; canary chạy song song ở chế độ không ghi; "Stale data is almost always better than incorrect data" [81].
 - Jepsen: chèn lỗi gồm crash một hay nhiều nút, tạm dừng tiến trình, chia cắt mạng, thay đổi thành viên, nhảy đồng hồ; dùng Elle để phân tích lịch sử [45].
 
 **Khuyến nghị cho mini-siem:**
+
 1. **Đối soát đếm:** Gateway ghi bộ đếm đã Ack theo `(tenant, source, phút của received_at)` vào topic `audit.counts`. Event Sink ghi bộ đếm đã INSERT thành công (sau quorum) theo cùng khoá, đếm cả bản ghi vào DLQ. Bộ đối soát so hai phía sau một khoảng ân hạn và báo `missing` và `extra`. Khoá theo `received_at` (do Gateway gán) để hai tầng đếm cùng một bản ghi vào cùng cửa sổ, đúng nguyên tắc của Chaperone [80].
 2. **Đo trùng:** `event_uid` tất định (Gateway gán, HLD 8.1 bước 4); chỉ số `count() − uniqExact(event_uid)` theo tenant/ngày.
 3. **Canary:** mỗi Gateway (và mỗi collector có quản lý) gửi sự kiện tổng hợp có số thứ tự cho một tenant hệ thống mỗi giây; một job tìm lỗ hổng số thứ tự và đo độ trễ từ Ack tới hiển thị trong ClickHouse. Đây cũng là SLI freshness [81]. Thêm một luật canary khớp sự kiện canary để đo độ trễ phát hiện.

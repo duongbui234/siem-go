@@ -54,7 +54,7 @@ Mỗi luật khai báo danh sách thực thể trong metadata (06-9 mục 3.3), 
 
 ### 2.3 Điểm rủi ro của một tín hiệu
 
-```
+```text
 risk_score = min(100, round(base_risk_score × hệ_số_mức_quan_trọng))
 ```
 
@@ -73,7 +73,7 @@ risk_score = min(100, round(base_risk_score × hệ_số_mức_quan_trọng))
 
 `signal_id` = SHA-256 (32 byte, hiển thị hex) của:
 
-```
+```text
 siem-v1|signal|{tenant_id}|{rule_id}|{rule_version}|{entity_key}|{anchor}
 ```
 

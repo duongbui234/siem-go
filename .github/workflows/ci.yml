@@ -1,0 +1,43 @@
+# CI của mini-siem: chạy đúng `make check` như máy dev, trên mỗi lần push lên main
+# (commit thẳng main, không PR: quy-trinh-ky-thuat.md mục 3.4). Mọi action pin theo
+# SHA đầy đủ để tag bị dời không đổi được mã chạy trong CI (T-10).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Không tự tải toolchain: CI phải chạy đúng bản đã cài, để toolchain-check bắt lệch.
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # gitleaks quét toàn bộ lịch sử
+
+      - name: Đọc toolchain từ go.mod
+        id: toolchain
+        run: echo "version=$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2 }' go.mod)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+
+      - name: make check
+        run: make check

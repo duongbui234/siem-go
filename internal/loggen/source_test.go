@@ -128,7 +128,7 @@ func TestScenarios(t *testing.T) {
 				if r.Scenario != sc.Name {
 					t.Errorf("bản ghi %d mang nhãn %q, muốn %q", i, r.Scenario, sc.Name)
 				}
-				if !r.Time.After(prev) && !(i > 0 && r.Time.Equal(prev)) {
+				if !r.Time.After(prev) && (i == 0 || !r.Time.Equal(prev)) {
 					t.Errorf("bản ghi %d có Time %v không sau %v", i, r.Time, prev)
 				}
 				if strings.ContainsAny(r.Message, "\r\n") {
