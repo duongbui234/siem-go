@@ -53,6 +53,10 @@ func NewEncoder(name string) (Encoder, error) {
 // Ưu điểm so với RFC 3164: có năm và múi giờ, độ chính xác tới micro giây, có
 // STRUCTURED-DATA để gắn metadata dạng key=value. Ta dùng SD để mang tenant.
 //
+// Tenant trong SD là nợ TD-02, trái ADR-0003: Ingest Gateway KHÔNG đọc giá trị này mà
+// lấy tenant từ vân tay chứng chỉ client đã xác minh (T-01). Nó chỉ còn để người đọc
+// log và ground truth nhận ra bản ghi của ai; bỏ ở việc 2.8.
+//
 // `struct{}` rỗng: kiểu không có field nào, chiếm 0 byte. Dùng khi chỉ cần
 // gắn method (không cần trạng thái).
 type RFC5424 struct{}

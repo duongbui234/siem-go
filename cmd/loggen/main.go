@@ -1,9 +1,18 @@
-// Lệnh loggen sinh log giả của nhiều tenant và ghi ra stdout hoặc file.
+// Lệnh loggen sinh log giả của nhiều tenant, ghi ra stdout hoặc tệp (khung LF), hoặc
+// gửi syslog qua TLS có chứng chỉ client với khung octet-counting (RFC 5425) tới
+// Ingest Gateway hay `openssl s_server`.
 //
 //	go run ./cmd/loggen -rate 20 -duration 5s
 //	go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/truth.jsonl
+//	go run ./cmd/loggen -tenants acme -scenarios ssh-bruteforce -seed 42 -duration 30s \
+//	    -addr localhost:6514 -tls-cert deploy/lab/certs/sources/acme-web01.crt \
+//	    -tls-key deploy/lab/certs/sources/acme-web01.key -tls-ca deploy/lab/certs/ca.crt
 //
-// Ngày 2 sẽ thêm khả năng gửi thẳng tới collector qua syslog TCP/TLS.
+// Tenant trong STRUCTURED-DATA (TD-02): định dạng rfc5424 vẫn gắn
+// [siem@32473 tenant="..."] vào mỗi bản ghi. Ingest Gateway KHÔNG dùng giá trị đó: tenant
+// lấy từ vân tay chứng chỉ client (ADR-0003, T-01). Vì vậy khi gửi qua mạng, mỗi chứng
+// chỉ chỉ nên đi với một tenant (-tenants một tên); gửi nhiều tenant qua một chứng chỉ
+// thì mọi bản ghi thuộc tenant của chứng chỉ. Nợ trả ở việc 2.8.
 //
 // Thư mục cmd/<tên> chứa `package main` có hàm main(): mỗi thư mục là MỘT
 // chương trình chạy được (binary). Logic thật nằm trong internal/, để test được
@@ -11,9 +20,7 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -37,7 +44,13 @@ const (
 	keyFormat        = "format"
 	keyScenarioEvery = "scenario_every"
 	keySeed          = "seed"
+	keyDest          = "dest"
 )
+
+// writeTimeoutDefault là hạn mặc định của mỗi lần ghi ra mạng. Ingest Gateway ngừng đọc
+// socket khi Kafka chậm (backpressure), nên hạn phải đủ dài cho một đợt nghẽn ngắn, nhưng
+// hữu hạn để máy chủ treo hẳn thì loggen báo lỗi thay vì chờ mãi.
+const writeTimeoutDefault = 30 * time.Second
 
 func main() {
 	// Mẫu chuẩn: main() chỉ gọi run() rồi xử lý lỗi. Lý do: os.Exit thoát NGAY,
@@ -63,12 +76,26 @@ func run() error {
 		duration      = flag.Duration("duration", 0, "chạy trong bao lâu rồi tự dừng; 0 = tới khi Ctrl+C")
 		outPath       = flag.String("out", "-", `file ghi log; "-" là stdout`)
 		truthPath     = flag.String("truth", "", "file JSONL ghi lại bản ghi tấn công (ground truth); rỗng = không ghi")
+		addr          = flag.String("addr", "", `gửi syslog TLS tới "host:port" (ví dụ localhost:6514) thay vì ghi -out; cần đủ -tls-cert, -tls-key, -tls-ca`)
+		tlsFiles      loggen.TLSFiles
+		writeTimeout  = flag.Duration("write-timeout", writeTimeoutDefault, "hạn mỗi lần ghi ra mạng; quá hạn thì dừng với lỗi")
 	)
+	flag.StringVar(&tlsFiles.Cert, "tls-cert", "", "chứng chỉ client PEM (Ingest Gateway lấy tenant từ chứng chỉ này)")
+	flag.StringVar(&tlsFiles.Key, "tls-key", "", "khoá riêng PEM của chứng chỉ client")
+	flag.StringVar(&tlsFiles.CA, "tls-ca", "", "CA PEM để kiểm chứng chỉ máy chủ")
 	flag.Parse()
 
 	// Log của CHÍNH loggen đi ra stderr, để không lẫn với log giả trên stdout.
 	// slog là thư viện log có cấu trúc chuẩn của Go (từ 1.21), tương tự pino/winston.
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+
+	// Kiểm cờ đích trước mọi thứ khác: thiếu tệp TLS thì dừng trước khi đọc tệp hay mở kết nối.
+	if err := checkDestFlags(*addr, *outPath, tlsFiles); err != nil {
+		return err
+	}
+	if *writeTimeout <= 0 {
+		return fmt.Errorf("-write-timeout must be > 0, got %v", *writeTimeout)
+	}
 
 	enc, err := loggen.NewEncoder(*format)
 	if err != nil {
@@ -98,25 +125,6 @@ func run() error {
 		return err
 	}
 
-	// ctx bị huỷ khi nhận SIGINT (Ctrl+C) hoặc SIGTERM (docker stop, kill).
-	// Đây là nền của GRACEFUL SHUTDOWN: dừng nhận việc mới, làm nốt việc dở, rồi thoát.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if *duration > 0 {
-		var cancelTimeout context.CancelFunc
-		ctx, cancelTimeout = context.WithTimeout(ctx, *duration)
-		defer cancelTimeout()
-	}
-	// Thêm một lớp huỷ để chính ta dừng generator khi ghi lỗi (đĩa đầy...).
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	out, closeOut, err := openOutput(*outPath)
-	if err != nil {
-		return err
-	}
-	defer closeOut()
-
 	var truth io.Writer
 	if *truthPath != "" {
 		f, err := os.Create(*truthPath)
@@ -128,16 +136,44 @@ func run() error {
 		truth = f
 	}
 
+	// sigCtx bị huỷ khi nhận SIGINT (Ctrl+C) hoặc SIGTERM (docker stop, kill).
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Mở đích trước khi chạy generator: lỗi tệp, lỗi bắt tay TLS (CA lạ) dừng trước khi sinh
+	// bản ghi nào. Kết nối gắn với sigCtx, không gắn với -duration: hết giờ là kết thúc
+	// bình thường và phải gửi nốt phần trong bộ đệm; còn Ctrl+C thì cắt ngay lần ghi đang chặn.
+	dest := describeDest(*addr, *outPath)
+	out, framing, closeOut, err := openDest(sigCtx, *addr, *outPath, tlsFiles, *writeTimeout)
+	if err != nil {
+		return err
+	}
+	if *addr != "" && len(splitList(*tenants)) > 1 {
+		logger.Warn("several tenants share one client certificate; the gateway assigns all records to the certificate tenant (TD-02)",
+			keyTenants, *tenants)
+	}
+
+	// ctx điều khiển generator: thêm hạn -duration, và một lớp huỷ để chính ta dừng
+	// generator khi ghi lỗi (đĩa đầy, mất kết nối).
+	ctx := sigCtx
+	if *duration > 0 {
+		var cancelTimeout context.CancelFunc
+		ctx, cancelTimeout = context.WithTimeout(ctx, *duration)
+		defer cancelTimeout()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	logger.Info("loggen started",
 		keyRate, *rate, keyTenants, *tenants, keyFormat, *format,
-		keyScenarioEvery, every.String(), keySeed, *seed)
+		keyScenarioEvery, every.String(), keySeed, *seed, keyDest, dest)
 
 	// Kênh có bộ đệm 1024: generator chạy trước được một đoạn trong lúc writer
-	// đang flush ra đĩa. Đầy thì generator bị chặn lại (backpressure).
+	// đang flush ra đĩa hay mạng. Đầy thì generator bị chặn lại (backpressure).
 	records := make(chan loggen.Record, 1024)
 	go gen.Run(ctx, records)
 
-	st, writeErr := writeAll(out, truth, enc, records)
+	st, writeErr := loggen.Stream(out, truth, enc, framing, records)
 	if writeErr != nil {
 		cancel()
 		// Đọc cạn kênh cho tới khi Run đóng nó: chắc chắn mọi goroutine của
@@ -145,84 +181,84 @@ func run() error {
 		for range records {
 		}
 	}
+	// Đóng đích là một phần của việc gửi: với TLS, Close chờ máy chủ xác nhận đã đọc hết,
+	// nên lỗi ở đây (máy chủ từ chối chứng chỉ, mất kết nối) phải thành mã thoát khác 0.
+	closeErr := closeOut()
 
-	st.log(logger)
-	return writeErr
-}
-
-// stats đếm số bản ghi theo loại nguồn và theo kịch bản.
-type stats struct {
-	total      int
-	byKind     map[loggen.Kind]int
-	byScenario map[string]int
-}
-
-// writeAll đọc từ `in` cho tới khi kênh đóng, mã hoá và ghi từng bản ghi thành
-// một dòng (framing bằng '\n').
-//
-// `in <-chan loggen.Record` là kênh CHỈ NHẬN: writeAll không thể gửi nhầm vào.
-func writeAll(w io.Writer, truth io.Writer, enc loggen.Encoder, in <-chan loggen.Record) (stats, error) {
-	st := stats{byKind: map[loggen.Kind]int{}, byScenario: map[string]int{}}
-
-	// bufio.Writer gom nhiều lần ghi nhỏ thành một lần ghi lớn (64KB): giảm số
-	// syscall đi hàng nghìn lần. Đổi lại dữ liệu nằm trong RAM cho tới khi
-	// buffer đầy, nên ta flush định kỳ để `tail -f` vẫn thấy log chảy đều.
-	bw := bufio.NewWriterSize(w, 64<<10)
-	flush := time.NewTicker(200 * time.Millisecond)
-	defer flush.Stop()
-
-	var tw *json.Encoder
-	if truth != nil {
-		tw = json.NewEncoder(truth)
+	logStats(logger, st)
+	// Lỗi ghi là nguyên nhân đầu tiên; Close sau đó thường chỉ lặp lại cùng lý do mất kết nối.
+	if writeErr != nil {
+		return writeErr
 	}
+	return closeErr
+}
 
-	buf := make([]byte, 0, 4096) // tái sử dụng cho MỌI bản ghi, xem chú thích ở Encoder
-	// Ví dụ enc là Raw, r là bản ghi nginx thường có Message = "ok", thống kê đang bằng 0.
-	for {
-		select {
-		case r, ok := <-in: // nhận được bản ghi ⇒ ok = true
-			if !ok { // Kênh đã cạn. Flush ghi phần còn trong buffer trước khi thoát.
-				return st, bw.Flush()
-			}
-			buf = enc.Encode(buf[:0], r) // buf[:0] đặt độ dài về 0; Raw nối Message ⇒ "ok"
-			buf = append(buf, '\n')      // "ok\n"
-			if _, err := bw.Write(buf); err != nil {
-				return st, fmt.Errorf("write log: %w", err) // %w bọc lỗi gốc, errors.Is/As vẫn thấy
-			}
-			st.total++            // total: 0 ⇒ 1
-			st.byKind[r.Kind]++   // byKind["nginx"]: 0 ⇒ 1
-			if r.Scenario != "" { // bản ghi thường ⇒ Scenario rỗng, bỏ qua ground truth
-				st.byScenario[r.Scenario]++
-				if tw != nil {
-					if err := tw.Encode(truthLine{Time: r.Time, Tenant: r.Tenant, Host: r.Host, Kind: r.Kind, Scenario: r.Scenario}); err != nil {
-						return st, fmt.Errorf("write ground truth: %w", err)
-					}
-				}
-			}
-		case <-flush.C:
-			if err := bw.Flush(); err != nil {
-				return st, fmt.Errorf("flush log: %w", err)
+// checkDestFlags kiểm các cờ chọn đích ghi trước khi đọc tệp hay mở kết nối: có -addr
+// thì phải đủ ba tệp TLS và không dùng -out; không có -addr thì cờ TLS là cấu hình
+// nhầm, báo ngay thay vì âm thầm ghi ra stdout.
+func checkDestFlags(addr, out string, files loggen.TLSFiles) error {
+	tlsFlags := []struct{ name, value string }{
+		{"-tls-cert", files.Cert}, {"-tls-key", files.Key}, {"-tls-ca", files.CA},
+	}
+	if addr == "" {
+		for _, f := range tlsFlags {
+			if f.value != "" {
+				return fmt.Errorf("%s requires -addr", f.name)
 			}
 		}
+		return nil
 	}
+	if out != "-" {
+		return errors.New("-addr and -out are mutually exclusive")
+	}
+	var missing []string
+	for _, f := range tlsFlags {
+		if f.value == "" {
+			missing = append(missing, f.name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("-addr requires %s", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
-// truthLine là một dòng trong file ground truth.
-type truthLine struct {
-	Time     time.Time   `json:"time"`
-	Tenant   string      `json:"tenant"`
-	Host     string      `json:"host"`
-	Kind     loggen.Kind `json:"kind"`
-	Scenario string      `json:"scenario"`
+// describeDest là mô tả đích cho log khởi động.
+func describeDest(addr, out string) string {
+	if addr != "" {
+		return "tls://" + addr
+	}
+	if out == "-" {
+		return "stdout"
+	}
+	return out
 }
 
-func (st stats) log(logger *slog.Logger) {
-	attrs := []any{"total", st.total}
-	for _, k := range sortedKeys(st.byKind) {
-		attrs = append(attrs, "kind."+string(k), st.byKind[k])
+// openDest mở đích ghi và chọn khung: mạng dùng octet-counting (RFC 5425), tệp và stdout
+// dùng LF để `tail -f` và grep đọc được. Hàm đóng trả lỗi để run báo mất kết nối.
+func openDest(ctx context.Context, addr, out string, files loggen.TLSFiles, writeTimeout time.Duration) (io.Writer, loggen.Framing, func() error, error) {
+	if addr == "" {
+		w, closeOut, err := openOutput(out)
+		return w, loggen.FramingLF, closeOut, err
 	}
-	for _, s := range sortedKeys(st.byScenario) {
-		attrs = append(attrs, "scenario."+s, st.byScenario[s])
+	cfg, err := files.Load()
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	conn, err := loggen.Dial(ctx, addr, cfg, writeTimeout)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	return conn, loggen.FramingOctetCounting, conn.Close, nil
+}
+
+func logStats(logger *slog.Logger, st loggen.Stats) {
+	attrs := []any{"total", st.Total}
+	for _, k := range sortedKeys(st.ByKind) {
+		attrs = append(attrs, "kind."+string(k), st.ByKind[k])
+	}
+	for _, s := range sortedKeys(st.ByScenario) {
+		attrs = append(attrs, "scenario."+s, st.ByScenario[s])
 	}
 	logger.Info("loggen stopped", attrs...)
 }
@@ -241,9 +277,9 @@ func sortedKeys[K ~string, V any](m map[K]V) []K {
 
 // openOutput mở đích ghi. Trả về cả hàm đóng, để người gọi `defer closeOut()`
 // mà không cần biết đích là stdout (không được đóng) hay file.
-func openOutput(path string) (io.Writer, func(), error) {
+func openOutput(path string) (io.Writer, func() error, error) {
 	if path == "-" {
-		return os.Stdout, func() {}, nil
+		return os.Stdout, func() error { return nil }, nil
 	}
 	// O_APPEND: ghi nối đuôi, giống ứng dụng thật ghi log vào file.
 	// 0o644 và đường dẫn từ cờ là cố ý: người chạy công cụ chọn nơi ghi, và collector
@@ -252,7 +288,7 @@ func openOutput(path string) (io.Writer, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return f, func() { _ = f.Close() }, nil
+	return f, f.Close, nil
 }
 
 func selectSources(list string) ([]loggen.WeightedSource, error) {
