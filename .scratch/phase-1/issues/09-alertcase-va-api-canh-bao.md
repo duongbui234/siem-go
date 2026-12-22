@@ -16,7 +16,7 @@
 
 ## Comments
 
-- 22/12/2026: chi tiết còn thiếu của LLD 06-7 (mục 3.1, 3.2, 3.3, 8, 8.1) viết trước mã ở `528dcfb`; mã làm theo bản đó. **Phần thêm chờ ddevtk duyệt.** Trong lúc viết mã sửa thêm vào LLD: header `nosniff`, mã 499 trong log và metric khi client bỏ đi, bộ ký tự của token, REST và consumer tắt song song, giao dịch quá 10 s tính là `Transient`.
+- 22/12/2026: chi tiết còn thiếu của LLD 06-7 (mục 3.1, 3.2, 3.3, 8, 8.1) viết trước mã ở `a0460b5`; mã làm theo bản đó. **Phần thêm chờ ddevtk duyệt.** Trong lúc viết mã sửa thêm vào LLD: header `nosniff`, mã 499 trong log và metric khi client bỏ đi, bộ ký tự của token, REST và consumer tắt song song, giao dịch quá 10 s tính là `Transient`.
 - Cổng REST: **8086** (`SIEM_ALERTCASE_LISTEN_ADDR`, mặc định `127.0.0.1:8086`), đã thêm vào `docs/plan.md` mục 7. Biến bắt buộc: `SIEM_ALERTCASE_API_TOKEN` (≥ 32 ký tự), `SIEM_ALERTCASE_API_TENANT`, `SIEM_ALERTCASE_POSTGRES_DSN` (role `svc_alertcase`; trống thì dùng `SIEM_POSTGRES_DSN`), `SIEM_KAFKA_BROKERS`. Cần `make migrate` trước (migration `alertcase/00002_canh_bao.sql`).
 - Cho ticket 08: bản ghi `alert` có khoá Kafka là đúng slug tenant, và phải đủ `tenant_id` bằng khoá, `alert_id`, `signal_id` 16 byte, `rule_id`, `entity_key`, `severity`, `origin`, `window_start`, `first_event_time`, `last_event_time`, `detected_at`. Thiếu một trường thì bản ghi bị bỏ, `siem_alert_invalid_total` tăng và có dòng ERROR nêu mọi trường sai.
 - Cho ticket 10, 12: "đúng 1 cảnh báo" đọc ở `alerts` của `GET /v1/alerts`; bản phát lại không đổi `hit_count`, thấy ở `siem_alert_deduplicated_total`.

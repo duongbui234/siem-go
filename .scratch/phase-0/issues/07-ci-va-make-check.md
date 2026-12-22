@@ -29,4 +29,4 @@
   - Khối Mermaid có `;` trong thông điệp: `docs-check` báo HỎNG đúng tệp.
   - Import `github.com/IBM/sarama`: khi chưa có trong `go.mod` thì typecheck đỏ; khi đã `go get` thì `depguard` báo "client Kafka duy nhất là franz-go (ADR-0004)".
   - `actions/checkout@v7` thay cho SHA: zizmor báo `unpinned-uses`.
-- 12/12/2026: lần chạy CI đầu tiên trên `main` (run 48962666616, commit `0d80199`) xanh trong 4 phút 9 giây; riêng `make check` 219 giây, phần lớn là build công cụ trong `tools/` lần đầu và kéo image. Các lần sau dùng cache của setup-go nên sẽ nhanh hơn; nếu vượt 5 phút thì chuyển công cụ Go sang bản build sẵn.
+- 12/12/2026: lần chạy CI đầu tiên trên `main` (run 48962666616, commit `49f485c`) xanh trong 4 phút 9 giây; riêng `make check` 219 giây, phần lớn là build công cụ trong `tools/` lần đầu và kéo image. Các lần sau dùng cache của setup-go nên sẽ nhanh hơn; nếu vượt 5 phút thì chuyển công cụ Go sang bản build sẵn.

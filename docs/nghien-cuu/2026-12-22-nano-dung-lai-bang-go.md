@@ -1,6 +1,6 @@
 # Dựng lại nano bằng Go: nano hiện ra sao, nên làm gì trước, giữ gì của mini-siem
 
-Ngày 22/12/2026. Đã đọc `github.com/nano-rs/nano` ở commit `02edf52` (21/12/2026), workspace version `2.7.0`, bản mở, và mã Go của mini-siem ở `main` `0f4132a`. Báo cáo này thay phần mô tả kiến trúc của `2026-12-12-nano-kien-truc-va-y-tuong.md` (nano `11c1200`, 30/11/2026); phần ý tưởng về lập lịch, gói nội dung và sandbox trong báo cáo cũ vẫn dùng được.
+Ngày 22/12/2026. Đã đọc `github.com/nano-rs/nano` ở commit `02edf52` (21/12/2026), workspace version `2.7.0`, bản mở, và mã Go của mini-siem ở `main` `291b5f7`. Báo cáo này thay phần mô tả kiến trúc của `2026-12-12-nano-kien-truc-va-y-tuong.md` (nano `11c1200`, 30/11/2026); phần ý tưởng về lập lịch, gói nội dung và sandbox trong báo cáo cũ vẫn dùng được.
 
 **Quy ước.** **Sự thật** là điều thấy trong mã, có đường dẫn. **Suy luận** là kết luận của người viết. **Đề xuất** là việc nên làm cho mini-siem. Đoạn không ghi nhãn trong mục 1–3 là Sự thật.
 
@@ -351,7 +351,7 @@ Theo phân hệ (tính mọi dòng, chỉ phần đã đo):
 | Gói nội dung | ~4.300 | `core/content_bundle` |
 | Token nhận log | ~3.800 | `core/ingest_tokens` |
 
-Để so: mini-siem ở `0f4132a` có 11.029 dòng Go, 10.393 dòng test và 2.373 dòng sinh từ protobuf.
+Để so: mini-siem ở `291b5f7` có 11.029 dòng Go, 10.393 dòng test và 2.373 dòng sinh từ protobuf.
 
 ### 3.2 Mở, trả phí, AI
 
@@ -516,7 +516,7 @@ Bất biến phải giữ: ranh giới lô được ghi bền **trước** INSER
 
 ## 5. Mã Go hiện có: giữ, sửa, bỏ
 
-Mọi đường dẫn tính từ gốc repo ở `0f4132a`. Chỉ đọc, chưa chạy test. Tổng 11.029 dòng không tính test; mỗi tệp được xếp vào một nhóm theo phần lớn nội dung của nó.
+Mọi đường dẫn tính từ gốc repo ở `291b5f7`. Chỉ đọc, chưa chạy test. Tổng 11.029 dòng không tính test; mỗi tệp được xếp vào một nhóm theo phần lớn nội dung của nó.
 
 ### 5.1 Giữ nguyên (~3.620 dòng)
 

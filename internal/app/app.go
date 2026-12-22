@@ -45,7 +45,7 @@ type Service interface {
 
 // Target là một dòng trong bảng target.
 type Target struct {
-	// Name là tên kebab, khớp thuộc tính "target" trong docs/kien-truc/workspace.dsl (F-10).
+	// Name là tên kebab, khớp bảng target trong docs/kien-truc.md mục 3.1 (F-10).
 	Name string
 	// New tạo target và mở kết nối của riêng nó; chỉ được gọi cho target đang chạy (ADR-0005).
 	New func(ctx context.Context, d Deps) (Service, error)

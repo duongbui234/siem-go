@@ -4,7 +4,7 @@ Bạn vừa đóng VS Code nhưng quạt laptop vẫn quay. Tám container còn 
 
 **Chọn `stop` nếu muốn giữ container.** Trong lab đã khảo sát, cả ba broker ghi dữ liệu bên ngoài volume dự kiến. `down` xóa container, còn `make lab-down` xóa thêm volume. [Mục 9](#9-dieu-tra-du-lieu-kafka) hướng dẫn tự chứng minh điều này trước khi tin bất kỳ bảng hướng dẫn nào.
 
-Bài thực hành dùng mã nguồn tại `9c2dc23`, Ubuntu và Docker Compose v5.5.1 ngày 15/12/2026. Các số đo là ảnh chụp thời điểm đó. Khi đọc lại, hãy ưu tiên mã nguồn và kết quả đo trên máy mình. Đây là tài liệu học tập, các quyết định kiến trúc nằm ở [ADR](adr/README.md).
+Bài thực hành dùng mã nguồn tại `2508964`, Ubuntu và Docker Compose v5.5.1 ngày 15/12/2026. Các số đo là ảnh chụp thời điểm đó. Khi đọc lại, hãy ưu tiên mã nguồn và kết quả đo trên máy mình. Đây là tài liệu học tập, các quyết định kiến trúc nằm ở [ADR](adr/README.md).
 
 ## Cách dùng bài học
 

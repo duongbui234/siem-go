@@ -20,8 +20,8 @@
 
 ## Comments
 
-- 12/12/2026: phần khung không có LLD nên viết LLD 06-12 trước mã (`d950164`), ddevtk duyệt cùng sáu seam và job CI integration (`b525138`).
-- Commit 1 (`18d441e`): `internal/app`, `platform/config`, `logging`, `health`, `tenant`, `ids`, `cmd/mini-siem`. Tên target lấy từ `workspace.dsl`, nên Alert & Case là `alert-case`. Hàm dựng định danh tên `NewSignalID`, `NewAlertID` vì `SignalID` đã là tên kiểu.
+- 12/12/2026: phần khung không có LLD nên viết LLD 06-12 trước mã (`4a149f4`), ddevtk duyệt cùng sáu seam và job CI integration (`a645e2f`).
+- Commit 1 (`93e31c0`): `internal/app`, `platform/config`, `logging`, `health`, `tenant`, `ids`, `cmd/mini-siem`. Tên target lấy từ `workspace.dsl`, nên Alert & Case là `alert-case`. Hàm dựng định danh tên `NewSignalID`, `NewAlertID` vì `SignalID` đã là tên kiểu.
 - Commit 2: `kafkax`, `pgdb`, `testkit`, `make test-integration`, job CI `integration`.
 - Lỗi do test hoặc chạy thử bắt được, đã sửa:
   - `slog.Any` của struct có `Secret`, `RawLine` đi qua `encoding/json`, bỏ qua `LogValue`: DSN lộ nguyên văn, `RawLine` lộ dạng base64. Thêm `MarshalJSON` che (test đỏ trước).
@@ -33,7 +33,7 @@
   - depguard: một tệp không phải test import `tenanttest` thì lint đỏ (luật `testonly`).
   - `-target=nope` thoát mã 2 kèm danh sách target hợp lệ; cấu hình sai thoát mã 2 trước khi mở cổng.
 - Benchmark `SyslogEventID`: khoảng 288 ns, 4 lần cấp phát mỗi `event_id` (máy dev).
-- 13/12/2026, code-review hai trục (Standards, Spec) trên `d950164^..10eb4ee`, sửa ở commit sau `10eb4ee`. Lỗi thật, mỗi lỗi có test đỏ trước khi sửa:
+- 13/12/2026, code-review hai trục (Standards, Spec) trên `4a149f4^..fe6e0fa`, sửa ở commit sau `fe6e0fa`. Lỗi thật, mỗi lỗi có test đỏ trước khi sửa:
   - `SIEM_KAFKA_BROKERS=a:9092,b:9092` thành một phần tử (koanf không tự tách); gói `config` chưa có test nào.
   - Khoá `target` lặp hai lần trong mỗi dòng log của target.
   - Mốc `stopped` ghi thời gian sống của tiến trình thay vì thời lượng tắt.

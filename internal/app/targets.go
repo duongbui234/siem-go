@@ -17,7 +17,7 @@ func newIngestGateway(ctx context.Context, d Deps) (Service, error) {
 }
 
 // defaultTargets là bảng target của Phase 1. Bảng khai báo tường minh thay vì init() tự đăng ký
-// (quy-tac-code mục 6): nhìn một chỗ thấy đủ target, và F-10 so được với workspace.dsl.
+// (quy-tac-code mục 6): nhìn một chỗ thấy đủ target, và F-10 so được với docs/kien-truc.md.
 // Ticket 04–09 thay New của từng dòng bằng hàm tạo trong internal/<container>.
 func defaultTargets() []Target {
 	return []Target{
