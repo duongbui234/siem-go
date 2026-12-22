@@ -866,6 +866,7 @@ Kịch bản `ssh-bruteforce` dài nhất 41 giây, nên bắt đầu ở đầu
 | `siem_ingest_inflight_bytes` | gauge | Còn bao nhiêu chỗ |
 | `siem_ingest_append_seconds`, `siem_ingest_batch_rows` | histogram | Ghi chậm không, gom có hiệu quả không |
 | `siem_store_rejected_rows_total` | counter | Dòng bị kho từ chối. Khác 0 là phải xem |
+| `siem_record_panics_total{stage}` | counter | `stage`: `parser`, `rule`. Khác 0 là có lỗi phải sửa |
 | `siem_detect_windows_total{rule,result}` | counter | `result`: `ok`, `transient`, `limit`, `bug` |
 | `siem_detect_mark_age_seconds{rule}` | gauge | Luật trễ bao lâu. Quá 180 là có vấn đề |
 | `siem_detect_gaps_total{rule,reason}` | counter | Mất độ phủ |

@@ -5,6 +5,7 @@ Cách các skill kỹ thuật đọc tài liệu miền của repo khi khám ph�
 ## Đọc trước khi khám phá
 
 - **`GLOSSARY.md`** ở gốc repo: thuật ngữ chuẩn, tiếng Việt.
+- **`docs/kien-truc.md`**: hình dạng chung, bất biến `INV-xx`, bảng gói.
 - **`docs/adr/`**: đọc các ADR chạm vào phần sắp làm.
 
 Repo là single-context: không có `GLOSSARY-MAP.md`, không có ADR theo từng context. Tệp nào chưa có thì cứ làm tiếp, không cần báo; `/domain-modeling` tạo chúng khi có thuật ngữ hay quyết định được chốt.
@@ -30,9 +31,9 @@ Khái niệm cần dùng chưa có trong glossary là một tín hiệu: hoặc 
 
 Đầu ra trái với một ADR thì nói rõ, không lặng lẽ làm khác:
 
-> _Trái ADR-0006 (bộ khớp Go cho luật tức thời), nhưng nên mở lại vì…_
+> _Trái ADR-0014 (kho sau interface hẹp), nhưng nên mở lại vì…_
 
 Quy tắc riêng của repo:
 
 - ADR đã Accepted không sửa nội dung; muốn đổi thì viết ADR mới "Thay thế ADR-xxxx". ADR còn Đề xuất thì sửa thẳng.
-- Khi `docs/adr/` khác HLD hay bản định hướng kiến trúc, ADR thắng.
+- Khi `docs/adr/` khác `docs/kien-truc.md` hay một LLD, ADR thắng.

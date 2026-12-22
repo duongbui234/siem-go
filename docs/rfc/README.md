@@ -1,12 +1,6 @@
-# RFC: đề xuất thay đổi chạm hợp đồng
+# RFC
 
-**Thay đổi 12/12/2026 (3):** RFC-0001 rejected sau spike 0.9. Sửa theo: ticket `.scratch/phase-0/issues/05-duyet-hld-va-lld-phase-1.md` Q5.
-
-**Thay đổi 12/12/2026 (2):** trỏ tới khuôn `docs/mau/rfc.md`. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
-
-**Thay đổi 12/12/2026:** tạo thư mục và chỉ mục, RFC-0001 ở trạng thái draft.
-
-Quy trình và trạng thái ở [quy-trinh-ky-thuat.md mục 2.2](../quy-trinh-ky-thuat.md#22-rfc). Viết RFC mới bằng cách chép [khuôn RFC](../mau/rfc.md); khuôn mở đầu bằng 11 tiêu chí đủ thiết kế. RFC `accepted` sinh ít nhất một ADR và sửa LLD tương ứng.
+**Thay đổi 22/12/2026:** không mở RFC mới. Với một người duyệt, ADR ở trạng thái Đề xuất làm đúng việc đó ([quy-trinh-ky-thuat.md mục 2.2](../quy-trinh-ky-thuat.md#22-rfc)). RFC-0001 giữ lại vì có số đo về cột `JSON` của ClickHouse; nó viết cho lược đồ cũ và trỏ tới tài liệu đã gỡ.
 
 ## Chỉ mục
 

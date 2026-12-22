@@ -1,139 +1,139 @@
-# Thuật ngữ mini-siem
+# Thuật ngữ siem-go
 
-Ngôn ngữ chung của sản phẩm SIEM đa tenant mini-siem: mỗi từ ở đây có đúng một nghĩa trong tài liệu, issue, test và commit. Từ ở dòng _Tránh_ là từ đồng nghĩa hoặc dễ nhầm; gặp chúng trong tài liệu thì sửa về từ chuẩn.
+Mỗi từ ở đây có đúng một nghĩa trong tài liệu, ticket, test và commit. Từ ở dòng _Tránh_ là từ đồng nghĩa hoặc dễ nhầm; gặp chúng thì sửa về từ chuẩn. Tên trong mã Go ghi trong ngoặc ở chỗ cần nối hai bên.
 
-Đây chỉ là bảng định nghĩa. Cách lưu, cách tính, giao thức nằm trong HLD và LLD.
+Đây chỉ là bảng định nghĩa. Cách lưu, cách tính nằm ở [kien-truc.md](docs/kien-truc.md) và các LLD.
 
-## Tenant và nguồn
+## Nhận log
 
-**Đơn vị vận hành**:
-Tổ chức vận hành một cụm mini-siem và trực SOC cho các tenant của mình (MSSP, hoặc SOC nội bộ của một doanh nghiệp). Mỗi cụm có đúng một đơn vị vận hành; không có cấp nào nằm giữa đơn vị vận hành và tenant.
-_Tránh_: MSSP (khi nói chung), nhà cung cấp, tổ chức cha
-
-**Tenant**:
-Một khách hàng của đơn vị vận hành; ranh giới cách ly dữ liệu, hạn mức và quyền truy cập.
-_Tránh_: khách (khi nói về ranh giới dữ liệu), tổ chức, account
-
-**Tenant tạm ngừng**:
-Tenant không được gửi log mới và không có luật nào chạy, nhưng dữ liệu cũ vẫn tra cứu được, cảnh báo và vụ việc đang mở vẫn xử lý được.
-_Tránh_: tenant bị khoá, tenant vô hiệu
-
-**Tenant đã xoá**:
-Tenant mà dữ liệu đã bị huỷ không khôi phục được; mã của nó không bao giờ được cấp lại.
-_Tránh_: tenant lưu trữ, tenant đã đóng
-
-**Nguồn**:
-Một bên gửi log đã đăng ký cho một tenant (máy chủ, firewall, collector), có danh tính riêng và danh sách parser được phép.
-_Tránh_: log source, thiết bị gửi, sender
+**Nguồn** (`source.Source`):
+Một nơi gửi log đã được khai báo, ví dụ một máy chủ hay một tường lửa. Nguồn quyết định parser nào chạy.
+_Tránh_: tenant, log source, sender, thiết bị gửi
 
 **Danh tính nguồn**:
-Thứ chứng minh một kết nối thuộc về một nguồn cụ thể: chứng chỉ client hoặc token ingest. Dải IP đã đăng ký là danh tính yếu, chỉ được chấp nhận khi kết nối đi qua mạng riêng. Danh tính nguồn quyết định cả tenant lẫn nguồn của mọi bản ghi đi qua kết nối đó.
-_Tránh_: credential (khi nói chung chung), tenant_hint
+Thứ chứng minh một kết nối thuộc về một nguồn: token, sau này thêm chứng chỉ client. Nội dung log không bao giờ là danh tính.
+_Tránh_: credential
 
-**Nguồn đã gỡ**:
-Nguồn không còn được nhận log nữa nhưng vẫn được giữ lại để truy vết; mã của nó không được cấp lại cho nguồn khác trong cùng tenant.
-_Tránh_: nguồn đã xoá
+**Token nguồn**:
+Chuỗi ngẫu nhiên gắn với đúng một nguồn, dùng để gửi log. Khác với **token API**, dùng để đọc cảnh báo.
+_Tránh_: API key
 
 **Định dạng tự khai**:
-Thông tin nguồn tự ghi trong nội dung về loại log của mình (APP-NAME syslog, tiền tố `CEF:`, header); chỉ là dữ liệu tham khảo, không bao giờ vượt quyền danh tính nguồn.
-_Tránh_: source type, sourcetype
+Thông tin về nguồn hay loại log nằm trong chính nội dung log (APP-NAME của syslog, khoá `source_id` trong JSON). Chỉ để đọc, không có hiệu lực.
+_Tránh_: sourcetype
 
-## Truy cập
+**Bền**:
+Dữ liệu còn đó sau `kill -9` và sau mất điện. Chỉ được trả 200 khi đã bền.
+_Tránh_: đã lưu, đã ghi (khi muốn nói về bảo đảm này)
 
-**Người dùng**:
-Một người đăng nhập vào mini-siem (analyst, quản trị tenant, quản trị nền tảng); có danh tính riêng và không thuộc riêng một tenant nào.
-_Tránh_: account, tài khoản (khi nói về người)
+**Lô**:
+Các sự kiện của một hoặc nhiều yêu cầu được ghi vào kho bằng một câu INSERT.
+_Tránh_: batch (trong văn bản tiếng Việt)
 
-**Người dùng của tenant**:
-Người dùng phía khách hàng, chỉ có vai trò trên đúng tenant của mình; xem cảnh báo, vụ việc, báo cáo và bình luận trên vụ việc, nhưng không cấu hình nguồn, luật hay người dùng.
-_Tránh_: khách hàng (khi nói về người đăng nhập), người dùng phụ
-
-**Vai trò**:
-Một tập quyền có tên, được gán cho một người dùng trên một tenant cụ thể.
-_Tránh_: nhóm, group
-
-**Tập tenant được cấp**:
-Các tenant mà một người dùng hay token có ít nhất một vai trò; mọi thao tác chỉ được chạm dữ liệu của các tenant trong tập này.
-_Tránh_: tenant hiện tại (khi người dùng có nhiều tenant)
-
-**Đọc chéo tenant**:
-Đọc được dữ liệu của một tenant nằm ngoài tập tenant được cấp; luôn là lỗi bảo mật. Tra cứu nhiều tenant cùng lúc trong tập được cấp không phải đọc chéo.
-_Tránh_: truy cập đa tenant (khi nói về lỗi)
-
-**Tenant nền tảng**:
-Tenant do chính mini-siem sở hữu, chứa log và kiểm toán của chính hệ thống; được cách ly như mọi tenant khác.
-_Tránh_: tenant hệ thống, tenant admin
+**Giữ chỗ**:
+Phần bộ nhớ một yêu cầu xin trước khi đọc thân. Hết chỗ thì yêu cầu bị từ chối ngay.
+_Tránh_: quota, rate limit (đó là giới hạn theo thời gian)
 
 ## Dữ liệu
 
 **Log**:
 Một bản ghi thô đúng như nguồn gửi tới.
-_Tránh_: bản ghi gốc (khi đã chuẩn hoá), raw event
+_Tránh_: raw event
 
-**Sự kiện**:
-Log đã qua parser và được đặt vào một lớp OCSF, kèm trường hệ thống.
+**Sự kiện** (`ocsf.Event`):
+Log đã qua chuẩn hoá: có lớp OCSF và trường hệ thống. Mỗi log thành đúng một sự kiện.
 _Tránh_: event (trong văn bản tiếng Việt), bản ghi chuẩn hoá
 
+**Base Event**:
+Sự kiện của một log mà siem-go không hiểu được. Nó giữ nguyên bản gốc và lý do trong `parse_error`.
+_Tránh_: sự kiện lỗi, DLQ
+
+**Chuẩn hoá**:
+Biến log thành sự kiện: chạy parser, kiểm thời gian, ghi trường hệ thống.
+_Tránh_: normalize (trong văn bản tiếng Việt), parse (chỉ là một phần của chuẩn hoá)
+
 **Parser**:
-Cách đọc một loại log và ánh xạ nó sang OCSF; là một mục nội dung có phiên bản.
+Cách đọc một loại log và ánh xạ nó sang OCSF.
 _Tránh_: decoder, bộ giải mã
 
 **Trường hệ thống**:
-Trường của sự kiện do chính mini-siem gắn (tenant, nguồn, thời điểm nhận, kết quả làm giàu); parser và nội dung log không bao giờ đặt được giá trị cho chúng.
-_Tránh_: trường nội bộ, metadata (vì trùng tên đối tượng `metadata` của OCSF)
+Trường do chính siem-go ghi (nguồn, định danh, thời điểm nhận, tên parser). Parser và nội dung log không đặt được giá trị cho chúng.
+_Tránh_: metadata (trùng tên đối tượng `metadata` của OCSF)
 
-## Nội dung
+**Thời gian sự kiện** (`time`), **thời điểm nhận** (`received_at`), **thời điểm ghi** (`ingest_time`):
+Ba mốc khác nhau: lúc việc xảy ra theo log, lúc cửa nhận thấy nó, lúc ClickHouse ghi nó. Cửa sổ của luật tính theo mốc thứ nhất, mốc của luật tính theo mốc thứ ba.
+_Tránh_: timestamp (khi không nói rõ là mốc nào)
 
-**Gói nội dung**:
-Tập parser, luật, ánh xạ và danh sách có phiên bản và chữ ký, phát hành cùng nhau.
-_Tránh_: bundle, content pack, siempack (khi nói về khái niệm thay vì định dạng tệp)
+## Kho và truy vấn
 
-**Kênh nội dung**:
-Dòng phát hành gói của nhà cung cấp (`stable`, `candidate`) mà một tenant có thể theo.
-_Tránh_: channel, nhánh
+**Kho**:
+Nơi giữ sự kiện: ClickHouse, sau này là spool. PostgreSQL không phải kho; nó giữ trạng thái (nguồn, mốc, cảnh báo).
+_Tránh_: database (khi muốn nói riêng về sự kiện)
 
-**Nhập gói**:
-Đưa một gói đã kiểm chữ ký vào hệ thống; chưa làm thay đổi cách xử lý dữ liệu của tenant nào.
-_Tránh_: cài gói, import (khi đã kích hoạt)
+**Spool**:
+Kho cột tự viết bằng Go ở bước 8.
 
-**Kích hoạt gói**:
-Cho một gói đã nhập có hiệu lực với một tenant; có thể chọn lại một phiên bản cũ hơn đã nhập.
-_Tránh_: cài gói, bật gói, deploy
+**WAL**:
+Tệp ghi nối đuôi nhận sự kiện trước khi chúng vào kho, ở bước 4.
+
+**Truy vấn**:
+Một câu trong ngôn ngữ của siem-go: bộ lọc rồi các lệnh nối bằng `|`.
+_Tránh_: query (trong văn bản tiếng Việt), SQL (khi nói về câu của người dùng)
+
+**Đẩy điều kiện**:
+Để kho lọc trước một phần của bộ lọc. Kho được trả thừa, không được trả thiếu; Go luôn lọc lại.
+_Tránh_: pushdown (trong văn bản tiếng Việt)
 
 ## Phát hiện
 
 **Luật**:
-Mô tả một hành vi đáng ngờ cần tìm trong sự kiện, kèm mức nghiêm trọng, thực thể và điểm rủi ro gốc.
+Một truy vấn kèm cửa sổ, thực thể, ngưỡng và mức nghiêm trọng, mô tả một hành vi đáng ngờ.
 _Tránh_: rule (trong văn bản tiếng Việt), detection
 
-**Phiên bản luật**:
-Một bản cố định của luật; ở trạng thái Nháp thì sửa được, đã Phát hành thì bất biến.
-_Tránh_: revision
+**Luật theo lịch**, **luật tức thời**:
+Loại thứ nhất chạy theo nhịp trên một cửa sổ. Loại thứ hai khớp từng sự kiện lúc nhận, có từ bước 4.
 
-**Gán luật**:
-Quyết định cho một phiên bản luật chạy trên một tenant, kèm chế độ gán và ngoại lệ của tenant đó.
-_Tránh_: bật luật, kích hoạt luật
+**Cửa sổ**:
+Khoảng thời gian sự kiện mà một lần tính của luật xét tới, ví dụ 09:00–09:05.
+_Tránh_: khoảng, kỳ
 
-**Chế độ gán**:
-Mức tác động của một gán luật: **Chạy thử** (ghi kết quả để đánh giá, không góp điểm rủi ro), **Tín hiệu** (góp điểm rủi ro, không tạo cảnh báo), **Cảnh báo** (tạo cảnh báo), **Tắt**.
-_Tránh_: Live, Staging, Bật cảnh báo, mode (khi không rõ là của luật hay của gán)
+**Nhịp**:
+Một lần bộ lập lịch thức dậy và xét mọi luật.
+_Tránh_: tick (trong văn bản tiếng Việt), chu kỳ
 
-**Việc phát hiện**:
-Một lần chạy của một gán luật trên một cửa sổ thời gian; tenant của mọi kết quả lấy từ việc này.
-_Tránh_: job (trong văn bản tiếng Việt), lần quét
+**Mốc** (`ingest_mark`):
+Thời điểm ghi mà một luật đã xét xong tới đó. Nhịp kế tiếp bắt đầu từ đây, lùi lại một chút.
+_Tránh_: watermark, checkpoint, offset
+
+**Cửa sổ bị chạm**:
+Cửa sổ có thêm sự kiện từ sau mốc, nên phải tính lại.
+
+**Khoảng hở**:
+Phần thời gian mà một luật không được tính, có lý do ghi lại. Có khoảng hở nghĩa là có thể đã sót cảnh báo ở đó.
+_Tránh_: gap (trong văn bản tiếng Việt), lỗi
+
+**Thực thể**:
+Đối tượng mà cảnh báo nói tới, ví dụ địa chỉ IP `45.9.1.2`.
+_Tránh_: entity (trong văn bản tiếng Việt), đối tượng
 
 **Tín hiệu**:
-Một lần một luật khớp trên một thực thể của một tenant.
-_Tránh_: finding, match, building block
+Một lần luật khớp được ghi lại mà chưa thành cảnh báo. Có từ bước 3.
+_Tránh_: finding, match
 
-**Điểm rủi ro**:
-Mức đáng ngờ tích luỹ của một thực thể trong một tenant, gộp từ các tín hiệu của nó.
-_Tránh_: risk score (trong văn bản tiếng Việt), điểm nguy cơ
+**Cảnh báo** (`alert.Alert`):
+Kết quả cần người xem: một luật, một thực thể, một cửa sổ. Tính lại cùng bộ ba đó chỉ cập nhật số đếm.
+_Tránh_: alert (trong văn bản tiếng Việt), vụ việc, sự cố
 
-**Cảnh báo**:
-Kết quả cần analyst xem: sinh từ tín hiệu của gán luật ở chế độ Cảnh báo, hoặc từ luật rủi ro.
-_Tránh_: alert (trong văn bản tiếng Việt), finding, tín hiệu
+**Kết luận** (`verdict`):
+Điều người xem quyết khi đóng cảnh báo: đúng là tấn công, báo nhầm, hoặc có thật nhưng vô hại.
+_Tránh_: trạng thái (đó là mới, đã nhận, đã đóng)
 
-**Vụ việc**:
-Một hoặc nhiều cảnh báo được gộp lại để xử lý như một sự cố.
-_Tránh_: case (trong văn bản tiếng Việt), incident, ticket
+## Nội dung và người dùng
+
+**Gói nội dung**:
+Luật và parser đóng cùng nhau, có phiên bản và chữ ký. Bước 9.
+_Tránh_: bundle, content pack
+
+**Người dùng**, **vai trò**:
+Một người đăng nhập vào siem-go, và tập quyền có tên gán cho họ. Bước 5.
+_Tránh_: account, group

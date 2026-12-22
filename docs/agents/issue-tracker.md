@@ -1,12 +1,13 @@
 # Issue tracker: tệp markdown trong `.scratch/`
 
-Issue và spec của mini-siem là tệp markdown trong `.scratch/` ở gốc repo. `.scratch/` được commit vào git để trạng thái việc có lịch sử. Không dùng GitHub Issues hay milestone (ddevtk chốt 12/12/2026).
+Ticket và spec của siem-go là tệp markdown trong `.scratch/` ở gốc repo. `.scratch/` được commit vào git để trạng thái việc có lịch sử. Không dùng GitHub Issues hay milestone (ddevtk chốt 12/12/2026).
 
 ## Quy ước
 
-- Mỗi phase hoặc tính năng một thư mục: `.scratch/phase-N/` hoặc `.scratch/<slug-tinh-nang>/`.
-- Spec ở `spec.md` trong thư mục đó. Với phase, đầu `spec.md` ghi tiêu chí thoát của phase.
-- Mỗi việc một tệp `issues/NN-<slug>.md`, đánh số từ `01`, không gộp nhiều việc vào một tệp. Với phase, `NN` khớp số việc trong `docs/07-ke-hoach-trien-khai.md` (việc 0.7 là `07-ci.md`).
+- Mỗi lát cắt hoặc bước của `docs/plan.md` một thư mục: `.scratch/lat-cat-1/`, `.scratch/<slug>/`. `phase-0/` và `phase-1/` là của kế hoạch cũ.
+- Spec ở `spec.md` trong thư mục đó, mở đầu bằng tiêu chí thoát.
+- Mỗi việc một tệp `issues/NN-<slug>.md`, đánh số từ `01`, không gộp nhiều việc vào một tệp. Mỗi ticket là một lát dọc chạy được.
+- Ticket có mã thì có dòng `Bài học:` trỏ tới tệp trong `docs/bai-hoc/` và tên bài.
 - Trạng thái triage là dòng `Status:` gần đầu tệp (giá trị ở `triage-labels.md`).
 - Phụ thuộc là dòng `Blocked by: NN, NN`; việc mở khi mọi tệp được liệt kê đã xong.
 - Trao đổi thêm vào cuối tệp, dưới tiêu đề `## Comments`.
