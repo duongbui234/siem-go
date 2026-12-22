@@ -41,7 +41,7 @@ func event() *eventv1.NormalizedEvent {
 	}
 }
 
-func encode(t *testing.T, ev *eventv1.NormalizedEvent) []byte {
+func encode(t testing.TB, ev *eventv1.NormalizedEvent) []byte {
 	t.Helper()
 	b, err := proto.Marshal(ev)
 	if err != nil {
