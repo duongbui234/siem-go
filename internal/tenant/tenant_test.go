@@ -118,3 +118,51 @@ func TestFromPeerCertificate_T01(t *testing.T) {
 		})
 	}
 }
+
+// API Phase 1 (TD-04): tenant đến từ bên giữ danh sách token, tra theo băm của token client
+// trình; token rõ không đi qua lookup nên không lọt vào lỗi hay log của nó.
+func TestFromAPIToken(t *testing.T) {
+	t.Parallel()
+	// printf '%s' 'test-token-acme' | sha256sum
+	const acmeSum = "87f7b4a6e427b19155b7c069626a3b359852d988077125bb97ec57bcb3c84abd"
+	errUnknown := errors.New("unknown token")
+	lookup := func(sum string) (string, error) {
+		if sum != acmeSum {
+			return "", errUnknown
+		}
+		return "acme", nil
+	}
+	tests := []struct {
+		name    string
+		token   string
+		lookup  func(string) (string, error)
+		want    string
+		wantErr error
+	}{
+		{name: "token đã đăng ký", token: "test-token-acme", lookup: lookup, want: "acme"},
+		{name: "token lạ", token: "test-token-globex", lookup: lookup, wantErr: errUnknown},
+		{
+			name:    "token rỗng không được tra",
+			lookup:  func(string) (string, error) { return "acme", nil },
+			wantErr: tenant.ErrNoToken,
+		},
+		{
+			name:    "slug đăng ký sai",
+			token:   "test-token-acme",
+			lookup:  func(string) (string, error) { return "Acme Corp", nil },
+			wantErr: tenant.ErrInvalid,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tenant.FromAPIToken(tt.token, tt.lookup)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("FromAPIToken lỗi = %v, muốn %v", err, tt.wantErr)
+			}
+			if got.String() != tt.want {
+				t.Errorf("FromAPIToken = %q, muốn %q", got.String(), tt.want)
+			}
+		})
+	}
+}

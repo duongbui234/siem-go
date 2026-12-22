@@ -21,6 +21,8 @@ var (
 	ErrInvalid = errors.New("invalid tenant id")
 	// ErrUnverified báo kết nối TLS chưa có chứng chỉ client đã được xác minh theo CA.
 	ErrUnverified = errors.New("peer certificate not verified")
+	// ErrNoToken báo yêu cầu API không trình token nào.
+	ErrNoToken = errors.New("no api token")
 )
 
 // slug theo 06-1 mục 3.1: không chứa "|" nên chuỗi ghép của định danh không mơ hồ.
@@ -63,6 +65,24 @@ func FromPeerCertificate(cs tls.ConnectionState, lookup func(fingerprintSHA256 s
 	slug, err := lookup(hex.EncodeToString(sum[:]))
 	if err != nil {
 		return ID{}, fmt.Errorf("resolve peer certificate: %w", err)
+	}
+	return parse(slug)
+}
+
+// FromAPIToken trả tenant gắn với token mà client của REST trình trong "Authorization: Bearer"
+// (Alert & Case Phase 1, TD-04; FromClaims thay nó khi có IAM ở Phase 4).
+//
+// lookup nhận SHA-256 (hex chữ thường) của token và trả slug tenant đã đăng ký cho token đó,
+// hoặc lỗi khi không token nào khớp. Lỗi của lookup được bọc nguyên. Token rỗng bị từ chối
+// trước khi tra, để một mục đăng ký trống không thành token hợp lệ cho mọi người.
+func FromAPIToken(token string, lookup func(tokenSHA256 string) (string, error)) (ID, error) {
+	if token == "" {
+		return ID{}, ErrNoToken
+	}
+	sum := sha256.Sum256([]byte(token))
+	slug, err := lookup(hex.EncodeToString(sum[:]))
+	if err != nil {
+		return ID{}, fmt.Errorf("resolve api token: %w", err)
 	}
 	return parse(slug)
 }
