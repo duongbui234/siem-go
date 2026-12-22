@@ -57,6 +57,8 @@ Kiến trúc backend chi tiết (container, luồng có nhánh lỗi, topic Kafk
 
 ## Chạy thử
 
+Nếu dùng Docker, bắt đầu với [bài học Docker qua mini-siem gồm 21 mục](docs/docker-mini-siem.md). Đọc mục 9 và 14 trước khi tạo lại Kafka hoặc dọn lab để tránh mất dữ liệu.
+
 Cần Go 1.25+.
 
 ```sh
