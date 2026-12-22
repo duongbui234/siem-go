@@ -12,6 +12,7 @@ import (
 	"github.com/duongbui234/mini-siem/internal/platform/errclass"
 	"github.com/duongbui234/mini-siem/internal/platform/testkit"
 	"github.com/duongbui234/mini-siem/internal/storage/chquery"
+	"github.com/duongbui234/mini-siem/internal/storage/chquery/chtest"
 )
 
 func inserter(t *testing.T, cfg chquery.Config) *chquery.Inserter {
@@ -24,9 +25,7 @@ func inserter(t *testing.T, cfg chquery.Config) *chquery.Inserter {
 	return ins
 }
 
-func sinkConfig(db string) chquery.Config {
-	return chquery.Config{Addr: testkit.ClickHouseAddr(), Database: db, Username: "siem_sink", Password: labPassword}
-}
+func sinkConfig(db string) chquery.Config { return chtest.Config(db, "siem_sink") }
 
 // rows là lô n dòng nằm ở hai phân vùng (hai storage_class), như lô thật của nhiều gói lưu trữ.
 func rows(n int, user string) []chquery.Column {

@@ -2,6 +2,8 @@
 
 **Trạng thái:** Bản 1.0, Chấp nhận (ddevtk, 12/12/2026). Lựa chọn ghi **(tạm)** và bảng Việc còn mở vẫn chờ quyết định riêng.
 
+**Thay đổi 22/12/2026:** mục 12 đồng bộ lại `.golangci.yml`: thêm luật `chmigrate` (sót từ ticket 06), `testonly` có `chtest`, `clickhouse` cấm cả `ch-go`. Sửa theo: ticket `.scratch/phase-1/issues/07-event-sink-va-watermark.md`.
+
 **Thay đổi 22/12/2026:** mục 8 thêm `tenant.FromAPIToken` vào danh sách hàm tạo `tenant.ID` (token tĩnh của API Phase 1, TD-04, bỏ khi có IAM). Sửa theo: LLD 06-12 mục 2.3, ticket `.scratch/phase-1/issues/09-alertcase-va-api-canh-bao.md`.
 
 **Thay đổi 13/12/2026 (7):** mục 8 cách chặn tạo `tenant.ID` sai là struct có trường không xuất thay cho analyzer `tenantconv`, đóng mục 13 việc 2; mục 12 đồng bộ lại `.golangci.yml` (luật depguard cho từng container, `testonly`, `platform`, build tag `integration`), bản nhúng đã lệch từ commit `18d441e`. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md` (code-review).
@@ -323,13 +325,15 @@ linters:
             - pkg: math/rand/v2
               desc: "token, khoá, định danh phải không đoán được; dùng crypto/rand"
         testonly:
-          files: ["$all", "!$test"]
+          files: ["$all", "!$test", "!**/internal/storage/chquery/chtest/**"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/mini-siem/internal/tenant/tenanttest
               desc: "chỉ dùng trong test; mã sản phẩm lấy tenant.ID từ danh tính đã xác minh (quy-tac-code.md mục 8)"
             - pkg: github.com/duongbui234/mini-siem/internal/platform/testkit
               desc: "chỉ dùng trong test integration (LLD 06-12 mục 3)"
+            - pkg: github.com/duongbui234/mini-siem/internal/storage/chquery/chtest
+              desc: "chỉ dùng trong test integration (LLD 06-13 mục 3)"
         platform:
           files: ["**/internal/platform/**", "**/internal/tenant/**", "**/internal/ids/**"]
           list-mode: lax
@@ -346,6 +350,14 @@ linters:
           deny:
             - pkg: github.com/ClickHouse/clickhouse-go
               desc: "mọi truy vấn ClickHouse qua internal/storage/chquery để bắt buộc tenant (F-02)"
+            - pkg: github.com/ClickHouse/ch-go
+              desc: "giao thức thô của ClickHouse, cùng lý do với clickhouse-go (F-02)"
+        chmigrate:
+          files: ["$all", "!**/internal/siemctl/**", "!**/internal/storage/chquery/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/mini-siem/internal/storage/chquery/chmigrate
+              desc: "chmigrate chạy DDL bằng tài khoản quản trị; chỉ siemctl dùng (LLD 06-13 mục 3)"
         # Mỗi container chỉ import gói của chính nó và phần dùng chung; chỉ internal/app ghép
         # các container lại (F-01, ADR-0005). Thêm container mới thì thêm một luật cùng dạng.
         ingest:

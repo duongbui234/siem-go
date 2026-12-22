@@ -3,7 +3,6 @@
 package chquery_test
 
 import (
-	"log/slog"
 	"testing"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -13,37 +12,22 @@ import (
 	"github.com/duongbui234/mini-siem/internal/platform/logging"
 	"github.com/duongbui234/mini-siem/internal/platform/testkit"
 	"github.com/duongbui234/mini-siem/internal/storage/chquery"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery/chmigrate"
+	"github.com/duongbui234/mini-siem/internal/storage/chquery/chtest"
 	"github.com/duongbui234/mini-siem/internal/tenant/tenanttest"
-	"github.com/duongbui234/mini-siem/migrations"
 )
 
 // Seam: chquery và row policy trên ClickHouse lab (LLD 06-13 mục 8.1; 06-1 mục 9 dòng Row policy).
 // Mọi tài khoản dùng mật khẩu công khai của lab.
 
-const labPassword = logging.Secret("lab-only-clickhouse")
+const labPassword = chtest.Password
 
 // migrated áp migration lên database ngẫu nhiên và ghi hai dòng, một của acme, một của globex,
 // bằng tài khoản siem_sink qua bảng Null như Event Sink.
 func migrated(t *testing.T) string {
 	t.Helper()
-	db := testkit.ClickHouseDatabase(t)
-	user, pw := testkit.ClickHouseAdmin()
-	passwords := map[string]logging.Secret{}
-	for _, a := range []string{"siem_sink", "siem_search", "siem_detect", "siem_archive", "siem_monitor"} {
-		passwords[a] = labPassword
-	}
-	m, err := chmigrate.New(t.Context(), chquery.Config{Addr: testkit.ClickHouseAddr(), Database: db, Username: user, Password: pw},
-		migrations.ClickHouse(), passwords, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatalf("chmigrate.New: %v", err)
-	}
-	defer func() { _ = m.Close() }()
-	if _, err := m.Up(t.Context()); err != nil {
-		t.Fatalf("Up: %v", err)
-	}
+	db := chtest.Database(t)
 	sink := raw(t, db, "siem_sink", labPassword)
-	err = sink.Exec(t.Context(), "INSERT INTO events_raw_local (tenant_id, source_id, event_id) VALUES "+
+	err := sink.Exec(t.Context(), "INSERT INTO events_raw_local (tenant_id, source_id, event_id) VALUES "+
 		"('acme', 's1', 'aaaaaaaaaaaaaaaa'), ('globex', 's1', 'bbbbbbbbbbbbbbbb')")
 	if err != nil {
 		t.Fatalf("INSERT bằng siem_sink: %v", err)

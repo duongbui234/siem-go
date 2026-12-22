@@ -74,13 +74,15 @@ linters:
             - pkg: math/rand/v2
               desc: "token, khoá, định danh phải không đoán được; dùng crypto/rand"
         testonly:
-          files: ["$all", "!$test"]
+          files: ["$all", "!$test", "!**/internal/storage/chquery/chtest/**"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/mini-siem/internal/tenant/tenanttest
               desc: "chỉ dùng trong test; mã sản phẩm lấy tenant.ID từ danh tính đã xác minh (quy-tac-code.md mục 8)"
             - pkg: github.com/duongbui234/mini-siem/internal/platform/testkit
               desc: "chỉ dùng trong test integration (LLD 06-12 mục 3)"
+            - pkg: github.com/duongbui234/mini-siem/internal/storage/chquery/chtest
+              desc: "chỉ dùng trong test integration (LLD 06-13 mục 3)"
         platform:
           files: ["**/internal/platform/**", "**/internal/tenant/**", "**/internal/ids/**"]
           list-mode: lax
@@ -97,6 +99,8 @@ linters:
           deny:
             - pkg: github.com/ClickHouse/clickhouse-go
               desc: "mọi truy vấn ClickHouse qua internal/storage/chquery để bắt buộc tenant (F-02)"
+            - pkg: github.com/ClickHouse/ch-go
+              desc: "giao thức thô của ClickHouse, cùng lý do với clickhouse-go (F-02)"
         chmigrate:
           files: ["$all", "!**/internal/siemctl/**", "!**/internal/storage/chquery/**"]
           list-mode: lax

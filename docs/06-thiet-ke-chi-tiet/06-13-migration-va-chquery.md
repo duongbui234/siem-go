@@ -4,7 +4,7 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 22/12/2026), gồm mục 7 và các seam ở mục 8.1.
 
-**Thay đổi 22/12/2026 (2):** ticket 07 thêm `chquery.Inserter`, `chquery.Error` (mục 3) trước mã; mục 1.2 bỏ dòng "không có Inserter". Luật depguard `chmigrate` miễn cho tệp `_test.go`: test `integration` của Event Sink và Detection dựng database ngẫu nhiên bằng chính migration thật. Sửa theo: ticket `.scratch/phase-1/issues/07-event-sink-va-watermark.md`.
+**Thay đổi 22/12/2026 (2):** ticket 07 thêm `chquery.Inserter`, `chquery.Error` (mục 3) trước mã; mục 1.2 bỏ dòng "không có Inserter". Gói `chquery/chtest` (chỉ cho test) dựng database ngẫu nhiên bằng chính migration thật cho test `integration` của Event Sink và Detection, nên luật `chmigrate` không phải nới. Sửa theo: ticket `.scratch/phase-1/issues/07-event-sink-va-watermark.md`.
 
 **Thay đổi 22/12/2026:** ddevtk duyệt; chốt bộ chạy migration ClickHouse viết tay, `chquery` từ chối SQL thiếu `{tenant:String}` (tự chèn vị từ dời sang Phase 4, việc mở 2), khuôn một tệp của `goose` cho PostgreSQL. Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
 
@@ -106,6 +106,7 @@ internal/siemctl/                 # lệnh con, hiện có migrate up|down
 migrations/                       # tệp SQL và embed.FS (gói migrations)
 internal/storage/chquery/         # Client, Query, Rows; gói duy nhất import clickhouse-go (F-02)
 internal/storage/chquery/chmigrate/  # bộ chạy migration ClickHouse
+internal/storage/chquery/chtest/     # chỉ cho test: database ngẫu nhiên đã áp migration
 internal/storage/chquery/internal/chconn/  # mở kết nối clickhouse-go thô; chỉ cây chquery gọi được
 internal/platform/pgdb/pgmigrate/    # bootstrap PostgreSQL và goose
 internal/platform/testkit/        # thêm ClickHouseDatabase, PostgresDatabase
@@ -141,7 +142,7 @@ func Down(ctx context.Context, adminDSN logging.Secret, fsys fs.FS, log *slog.Lo
 - `Inserter` ghi theo cột: một lần `Insert` là đúng một câu `INSERT` với `insert_deduplication_token` đặt cho riêng câu đó; mọi setting khác do profile của tài khoản quyết (06-1 mục 6.4). Không nhận `tenant.ID` vì một lô chứa nhiều tenant: tenant là một cột, và Event Sink đã đối chiếu nó với khoá Kafka (06-5 mục 3.2). Tên bảng, tên cột chỉ nhận `[a-z0-9_]`.
 - `Error` mang mã và tên lỗi ClickHouse (`TOO_MANY_PARTS`), tự khai nhóm cho `errclass.Of` theo bảng ở 06-5 mục 3.2, và **không** mang thông điệp của máy chủ: thông điệp loại `VIOLATED_CONSTRAINT` chứa giá trị của dòng (T-17). Chỉ `Insert` dùng kiểu này; `Query` giữ nguyên.
 - Kết nối thô (`driver.Conn`) chỉ mở được qua `chquery/internal/chconn`: quy tắc `internal/` của Go chặn gói ngoài cây `chquery` cầm một kết nối chạy được SQL không qua kiểm tenant.
-- `chmigrate` nằm dưới `chquery/` vì chỉ cây đó được import driver; depguard (luật `chmigrate`) chỉ cho `internal/siemctl` và tệp `_test.go` import nó, vì nó chạy DDL bằng tài khoản quản trị. `internal/siemctl` import `chmigrate`, `pgmigrate`, `migrations`.
+- `chmigrate` nằm dưới `chquery/` vì chỉ cây đó được import driver; depguard (luật `chmigrate`) chỉ cho `internal/siemctl` import nó, vì nó chạy DDL bằng tài khoản quản trị. `internal/siemctl` import `chmigrate`, `pgmigrate`, `migrations`.
 - `forbidigo` cấm `fmt.Sprintf` khắp repo; tên database, mật khẩu băm thay vào DDL bằng `strings.Replacer` trên chỗ giữ đã biết, chỗ giữ lạ là lỗi.
 
 ## 4. Dữ liệu
