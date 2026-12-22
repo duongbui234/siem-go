@@ -12,3 +12,7 @@
 - [ ] Panel: EPS theo target, lag theo consumer group, tỉ lệ parse lỗi, cảnh báo sinh ra, độ trễ Ack p50 và p99
 - [ ] Metric đặt tên theo quy-tac-code mục 10; không nhãn có số giá trị không giới hạn
 - [ ] Kiểm thủ công khi demo, ghi ảnh hoặc mô tả vào Comments
+
+## Comments
+
+**22/12/2026, Claude (đề xuất, chờ ddevtk):** đổi `Status` thành `wontfix`. Các panel nói về lag của Kafka không còn nghĩa. Metric mới có từ ticket 06; dashboard thuộc bước 11 của `docs/plan.md`.

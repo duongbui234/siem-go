@@ -12,3 +12,7 @@
 - [ ] Gửi bản ghi chứa chuỗi đánh dấu ngẫu nhiên và một token giả; thu toàn bộ log mức INFO trở lên, `/metrics` và span
 - [ ] Không thấy chuỗi đánh dấu hay token ở đâu; điểm hỏng: cố ý log `raw_data` ở INFO thì test đỏ
 - [ ] Chạy trong CI mỗi push
+
+## Comments
+
+**22/12/2026, Claude (đề xuất, chờ ddevtk):** đổi `Status` thành `wontfix`. Làm lại ở [ticket 15](../../lat-cat-1/issues/15-khong-lo-noi-dung-log.md) với các đường lỗi mới.

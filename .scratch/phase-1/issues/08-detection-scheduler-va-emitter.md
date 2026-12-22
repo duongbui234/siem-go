@@ -15,3 +15,7 @@
 - [ ] Tenant của tín hiệu và cảnh báo lấy bằng `tenant.FromJob`; dòng kết quả lệch tenant bị bỏ (T-20)
 - [ ] `Emitter` (06-10 mục 9) produce `signals` và `alert` (chế độ `alert`); checkpoint, `detection.throttle_state`, nhả thuê trong một giao dịch sau khi produce đã xác nhận
 - [ ] Test: đợt brute force cắt qua ranh giới cửa sổ → 1 `alert_id`, 2 tín hiệu; chạy lại cùng cửa sổ → cùng `signal_id`
+
+## Comments
+
+**22/12/2026, Claude (đề xuất, chờ ddevtk):** đổi `Status` thành `wontfix`. Bộ lập lịch và luật đầu tiên làm lại theo kho mới, không có watermark qua Kafka và `Emitter`. Phần còn giá trị ở [ticket 12](../../lat-cat-1/issues/12-mot-luat-mot-cua-so.md) và [13](../../lat-cat-1/issues/13-bo-lap-lich.md). Đợt tấn công vắt qua ranh giới cửa sổ là TD-15, trả ở bước 3.

@@ -13,3 +13,7 @@
 - [ ] Mỗi tiêu chí thoát trong spec có bằng chứng ghi ở Comments; nợ Đỏ của Phase 1 không còn
 - [ ] Retro 5 dòng ở nhật ký; ước lại thời lượng trong kế hoạch triển khai (mục 19 việc mở 1, 6)
 - [ ] Tag `v0.1.0`; `plan.md` đổi phase hiện tại sang Phase 2; spec đặt `Status: done`
+
+## Comments
+
+**22/12/2026, Claude (đề xuất, chờ ddevtk):** đổi `Status` thành `wontfix`. Ba ca diễn tập đều kill các dịch vụ không còn. Ca tương đương (giết sau 200, ClickHouse dừng) chạy tự động ở [ticket 14](../../lat-cat-1/issues/14-e2e-va-dien-tap.md).

@@ -53,3 +53,5 @@ Khớp, không cần sửa: vòng đời 6 giai đoạn và G1–G5 (`plan.md` m
 - **Q3 (cam kết ngừng hỗ trợ và tải).** Claude Doc 6.3 có "giữ ít nhất 2 minor **hoặc 90 ngày**, tuỳ cái nào dài hơn", header `Deprecation`/`Sunset` (RFC 8594), metric dùng theo tenant, và "dữ liệu đã lưu luôn đọc được suốt thời gian lưu của gói". Quy trình kỹ thuật 5.3 chỉ có 2 minor, metric `siem_deprecated_config_in_use` và "đọc được dữ liệu 24 tháng". Claude Doc 5.3 còn có tải ngắn 20.000 EPS mỗi đêm mà quy trình kỹ thuật 8 không có (chỉ tải 50k hằng tuần). Có đưa các mục này vào quy trình kỹ thuật không? Đây là cam kết với khách nên agent không tự thêm.
 
 Kiểm: `make check` xanh (exit 0; markdownlint 0 lỗi sau khi bắt được MD012 trong chính ticket này). Grep lại `PR\b`, `testcontainers` trong `07`: chỉ còn dòng Thay đổi, nghiệm thu 0.10 nói về việc bỏ PR (việc 1.4 còn "Kafka testcontainers", đã sửa).
+
+**22/12/2026, Claude (đề xuất, chờ ddevtk):** đổi `Status` thành `wontfix`. Ba việc đã xong. Câu Q1–Q3 và danh sách sửa Claude Doc nói về quy trình của sản phẩm thương mại, đã hết hiệu lực theo ADR-0011 (Đề xuất).

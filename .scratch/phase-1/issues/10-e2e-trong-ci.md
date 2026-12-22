@@ -13,3 +13,7 @@
 - [ ] F-04: số Ack của gateway bằng `uniqExact(event_id)` trong `siem.events`, theo tenant và giờ
 - [ ] Chạy dưới 10 phút trong CI, xanh 10 lần liên tiếp; ghi số đo dựng lab và chạy trên runner sạch vào Comments (bù phép đo máy sạch của Phase 0)
 - [ ] Điểm hỏng: tắt Detection Scheduler thì E2E đỏ ở bước chờ cảnh báo với thông báo rõ
+
+## Comments
+
+**22/12/2026, Claude (đề xuất, chờ ddevtk):** đổi `Status` thành `wontfix`. E2E làm lại ở [ticket 14](../../lat-cat-1/issues/14-e2e-va-dien-tap.md): một tiến trình, HTTP thay cho syslog TLS.

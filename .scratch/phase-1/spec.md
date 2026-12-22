@@ -4,6 +4,8 @@ Status: ready-for-agent
 Loại: feature
 Khu vực: ingest, normalize, storage, detection, alertcase, ops
 
+**22/12/2026, Claude (đề xuất, chờ ddevtk):** đổi `Status` thành `wontfix`, thay bởi [lát cắt 1](../lat-cat-1/spec.md). Ticket 01–07 và 09 đã xong, mã của chúng được giữ, sửa hoặc gỡ theo LLD 01 mục 15.
+
 **Tiêu chí thoát** (`docs/plan.md` mục 4, kế hoạch triển khai mục 3 và 6):
 
 1. Kịch bản `ssh-bruteforce` của `loggen` (seed 42), gửi qua syslog TLS có chứng chỉ client, sinh **đúng 1 cảnh báo** đọc được qua `GET /v1/alerts`.
