@@ -11,9 +11,11 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/duongbui234/mini-siem/internal/alertcase/store"
+	"github.com/duongbui234/mini-siem/internal/ids"
+	"github.com/duongbui234/mini-siem/internal/platform/errclass"
 	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
 	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/mini-siem/internal/tenant"
 )
 
 const (
@@ -23,6 +25,8 @@ const (
 	drainTimeout = 10 * time.Second
 	minBackoff   = 100 * time.Millisecond
 	maxBackoff   = 10 * time.Second
+	// outageAfter: sự cố kho dài quá chừng này thì log ERROR một lần (quy-tac-code mục 4).
+	outageAfter = 5 * time.Minute
 )
 
 // Metrics là bộ đếm ở 06-7 mục 8.1.
@@ -66,17 +70,33 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	return m, errors.Join(errs...)
 }
 
+// Source là phần của kafkax.Consumer mà Loop dùng. Interface để test chạy một sự cố kho dài nhiều
+// phút bằng synctest, nơi không có I/O mạng.
+type Source interface {
+	Poll(ctx context.Context) ([]*kgo.Record, error)
+	Commit(ctx context.Context, recs ...*kgo.Record) error
+	AllowRebalance()
+}
+
+// Recorder là phần của store.Store mà Loop dùng.
+type Recorder interface {
+	Record(ctx context.Context, t tenant.ID, a store.Alert, signalID ids.SignalID) (store.Outcome, error)
+}
+
 // Loop đọc topic alert và ghi kho.
 type Loop struct {
-	kafka *kafkax.Consumer
-	store *store.Store
+	kafka Source
+	store Recorder
 	m     *Metrics
 	log   *slog.Logger
+	// outage thuộc Loop chứ không thuộc một bản ghi: bản ghi gặp sự cố rồi bị kho từ chối giá trị
+	// thì sự cố chỉ đóng ở lần ghi được kế tiếp.
+	outage *errclass.OutageTracker
 }
 
 // NewLoop tạo vòng đọc. Người gọi đóng c sau khi Run trả về.
-func NewLoop(c *kafkax.Consumer, s *store.Store, m *Metrics, log *slog.Logger) *Loop {
-	return &Loop{kafka: c, store: s, m: m, log: log}
+func NewLoop(c Source, s Recorder, m *Metrics, log *slog.Logger) *Loop {
+	return &Loop{kafka: c, store: s, m: m, log: log, outage: errclass.NewOutageTracker(outageAfter)}
 }
 
 // Run đọc tới khi ctx bị huỷ (trả nil) hoặc gặp lỗi nhóm Bug (trả lỗi đó). Mỗi cảnh báo một giao
@@ -144,7 +164,7 @@ func (l *Loop) handle(ctx context.Context, p *health.Probe, r *kgo.Record) error
 	out, err := l.record(ctx, p, hit)
 	switch {
 	case err == nil:
-	case store.Classify(err) == store.Data:
+	case errclass.Of(err) == errclass.Data:
 		// Thử lại luôn lỗi y hệt, còn dừng thì một cảnh báo hỏng chặn cảnh báo của mọi tenant.
 		l.skip(ctx, r, err)
 		return nil
@@ -174,32 +194,36 @@ func (l *Loop) skip(ctx context.Context, r *kgo.Record, reason error) {
 // record ghi hit, thử lại không giới hạn khi kho tạm thời không dùng được. Không giới hạn số lần
 // vì bỏ cuộc là mất cảnh báo; lag và /readyz cho người vận hành thấy.
 func (l *Loop) record(ctx context.Context, p *health.Probe, hit Hit) (store.Outcome, error) {
-	backoff := minBackoff
-	var failedAt time.Time // lần lỗi đầu của sự cố đang diễn ra
-	for {
+	for backoff := minBackoff; ; backoff = min(backoff*2, maxBackoff) {
 		// Tách khỏi việc huỷ của ctx: giao dịch đang chạy khi có lệnh tắt được làm nốt, thay vì
 		// bị cắt ở chỗ không biết đã commit hay chưa.
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 		out, err := l.store.Record(wctx, hit.Tenant, hit.Alert, hit.SignalID)
 		cancel()
 		if err == nil {
-			if !failedAt.IsZero() {
-				l.log.InfoContext(ctx, "alert store recovered", logging.KeyDuration, time.Since(failedAt))
+			if o, was := l.outage.Recovered(time.Now()); was {
+				l.log.InfoContext(ctx, "alert store recovered", logging.KeyCount, o.Failures, logging.KeyDuration, o.Duration)
 				p.SetReady(true)
 			}
 			return out, nil
 		}
-		if store.Classify(err) != store.Transient {
+		if errclass.Of(err) != errclass.Transient {
 			return 0, err
 		}
 		if ctx.Err() != nil {
 			return 0, errStopping
 		}
-		if failedAt.IsZero() {
-			failedAt = time.Now()
-			p.SetReady(false)
+		p.SetReady(false)
+		o := l.outage.Failed(time.Now())
+		attrs := []any{
+			logging.KeyError, err, logging.KeyCount, o.Failures,
+			logging.KeyDuration, o.Duration, logging.KeyRetryIn, backoff,
 		}
-		l.log.WarnContext(ctx, "store alert, retrying", logging.KeyError, err, logging.KeyDuration, backoff)
+		if o.Prolonged {
+			l.log.ErrorContext(ctx, "alert store unavailable for too long", attrs...)
+		} else {
+			l.log.WarnContext(ctx, "store alert, retrying", attrs...)
+		}
 		t := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
@@ -207,6 +231,5 @@ func (l *Loop) record(ctx context.Context, p *health.Probe, hit Hit) (store.Outc
 			return 0, errStopping
 		case <-t.C:
 		}
-		backoff = min(backoff*2, maxBackoff)
 	}
 }

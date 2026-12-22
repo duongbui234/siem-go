@@ -28,6 +28,7 @@ import (
 
 	"github.com/duongbui234/mini-siem/internal/alertcase/store"
 	"github.com/duongbui234/mini-siem/internal/contract"
+	"github.com/duongbui234/mini-siem/internal/platform/errclass"
 	"github.com/duongbui234/mini-siem/internal/platform/logging"
 	"github.com/duongbui234/mini-siem/internal/tenant"
 )
@@ -257,7 +258,7 @@ func (h *Handler) listAlerts(r *http.Request, t tenant.ID) ([]byte, *apiError) {
 	// Hỏi dư một dòng: có nó thì còn trang sau, không cần câu đếm riêng.
 	alerts, err := h.alerts.List(ctx, t, after, limit+1)
 	if err != nil {
-		if store.Classify(err) == store.Transient {
+		if errclass.Of(err) == errclass.Transient {
 			return nil, &apiError{
 				status: http.StatusServiceUnavailable, kind: contract.ProblemUnavailable,
 				title: "Tạm thời không đọc được cảnh báo", detail: "Thử lại sau", cause: err,

@@ -4,6 +4,8 @@
 
 **Trạng thái:** Bản nháp. Mục 3 (nhận cảnh báo, upsert) và đọc cảnh báo đã duyệt cho Phase 1 (ddevtk, 12/12/2026, ticket 05); vụ việc, SLA, Integration trước Phase 6. Phần chi tiết thêm ngày 22/12/2026 (mục 3.1, 3.2, 3.3) chờ ddevtk duyệt.
 
+**Thay đổi 22/12/2026 (2):** trả TD-12. Mục 8: nhóm lỗi hỏi `errclass.Of`, sự cố PostgreSQL quá 5 phút có một dòng ERROR (`OutageTracker`). Mục 9: thêm seam `consume.Loop` với kho giả. Sửa theo: TD-12 trong `docs/no-ky-thuat.md`.
+
 **Thay đổi 22/12/2026:** chi tiết phần Phase 1 trước mã của ticket `.scratch/phase-1/issues/09-alertcase-va-api-canh-bao.md`. Mục 3.1: điều kiện một `Alert` hợp lệ, tên `origin` trong bảng, cách gộp mảng, ký tự NUL. Mục 3.2: hình dạng phản hồi của `GET /v1/alerts`, con trỏ, mã lỗi. Mục 3.3: cấu hình, thứ tự tắt. Mục 6: `alerts_recent_idx` thêm `alert_id` để phân trang không sót hay lặp dòng cùng `created_at`; Phase 1 chỉ tạo `alerts` và `alert_signals`, khoá ngoại `alerts_case_fk` thêm cùng bảng `cases` ở Phase 6. Mục 8, 8.1: hành vi khi lỗi và metric của phần Phase 1. DDL và câu upsert đã chạy trên PostgreSQL 18.7 của lab.
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `alertcase`, `integration` đã chạy thử trên PostgreSQL 16.
@@ -375,9 +377,11 @@ internal/integration/
 
 ## 8. Hành vi khi lỗi
 
+Nhóm lỗi do `errclass.Of` trả (06-12 mục 3), cho cả vòng đọc topic lẫn API.
+
 | Tình huống | Hành vi | Phát hiện bằng |
 |---|---|---|
-| PostgreSQL chuyển đổi, không tới được, hoặc một giao dịch quá 10 s (nhóm `Transient` của quy-tac-code mục 3) | Giao dịch lỗi, không commit offset, thử lại với backoff 100 ms tới 10 s, `/readyz` 503 tới khi ghi được; API trả `503` | lag `alert-case`, WARN mỗi lần thử, INFO khi hồi phục; dòng ERROR sau 5 phút (`OutageTracker`) chưa có, TD-12 |
+| PostgreSQL chuyển đổi, không tới được, hoặc một giao dịch quá 10 s (nhóm `Transient` của quy-tac-code mục 3) | Giao dịch lỗi, không commit offset, thử lại với backoff 100 ms tới 10 s, `/readyz` 503 tới khi ghi được; API trả `503` | lag `alert-case`; WARN mỗi lần thử, ERROR đúng một lần khi sự cố quá 5 phút, INFO khi ghi lại được, cả ba kèm số lần lỗi và thời lượng (`OutageTracker`) |
 | Cảnh báo sai lược đồ (mục 3.1), hoặc PostgreSQL từ chối giá trị của nó (nhóm `Data`) | Ghi log lỗi, đếm, commit qua (cảnh báo do chính hệ sinh, lỗi là lỗi phần mềm) và cảnh báo vận hành đỏ | `siem_alert_invalid_total` |
 | Lỗi khác của PostgreSQL (nhóm `Bug`: thiếu bảng, thiếu quyền) | Commit phần trước bản ghi lỗi, target dừng với lỗi đó; không bỏ qua cảnh báo | Mã thoát 1, stderr |
 | Kafka không commit được | WARN; lô được đọc lại, `signal_id` đã có nên không đổi kết quả | `siem_alert_deduplicated_total` tăng |
@@ -414,6 +418,7 @@ Số lần khớp thêm vào cảnh báo cũ bằng `received − created − de
 |---|---|---|
 | Target `alert-case` trên Kafka và PostgreSQL của lab (`integration`): vào là topic `alert`, ra là `GET /v1/alerts` và offset đã commit | KT-09 qua cả đường, đọc lại sau sập, PostgreSQL mất rồi có lại, role `svc_alertcase` | Nhiều bản cùng group |
 | `store` trên PostgreSQL của lab (`integration`) | Upsert, gộp mảng, phân trang, cách ly tenant | |
+| `consume.Loop` với topic và kho giả ở interface của chính gói `consume` (`synctest`) | Log và `/readyz` theo sự cố dài 7 phút, 1 phút, sự cố kéo qua nhiều bản ghi; không commit khi chưa ghi; dừng ở lỗi `Bug` | SQL và Kafka thật (dòng đầu) |
 | `consume.Decode` không I/O | Mọi điều kiện sai lược đồ của mục 3.1 | |
 | `api.Handler` với kho giả ở interface của chính gói `api` | Từ chối trước khi chạm kho, con trỏ hết hạn (`synctest`), mã lỗi | SQL thật (đã có ở hai dòng đầu) |
 | Quét chuỗi SQL trong `store` | Câu nào thiếu `tenant_id = $1` | |
