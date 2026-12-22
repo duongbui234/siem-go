@@ -1,0 +1,21 @@
+// Mốc ghi kho của từng Event Sink trên topic sink.watermark; nội dung theo LLD 06-1 mục 4, cách
+// đọc theo 06-5 mục 3.6, sửa ở đây thì sửa LLD cùng commit. Chỉ thêm trường với số mới, không
+// đổi kiểu, không dùng lại số (F-08). Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
+
+syntax = "proto3";
+
+package siem.sink.v1;
+
+option go_package = "github.com/duongbui234/mini-siem/gen/siem/sink/v1;sinkv1";
+
+import "google/protobuf/timestamp.proto";
+
+// Mốc mà một Event Sink công bố lên sink.watermark. Khoá Kafka: sink_instance_id.
+// Giá trị rỗng (tombstone) nghĩa là sink đã tắt sạch. Cách đọc: LLD 06-5 mục 3.6.
+message Watermark {
+  uint32 schema_version = 1; // hiện là 1
+  string sink_instance_id = 2; // UUIDv7, mới mỗi lần khởi động
+  // Mọi dòng của sink này chưa thấy được trong kho lúc công bố sẽ có ingest_time >= mốc này.
+  google.protobuf.Timestamp watermark = 3;
+  google.protobuf.Timestamp published_at = 4; // cũ hơn 60 s thì coi sink đã chết
+}
