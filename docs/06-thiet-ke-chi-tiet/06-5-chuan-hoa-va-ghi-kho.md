@@ -6,7 +6,7 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `archive` đã chạy thử trên PostgreSQL 16.
 
-**Thay đổi 22/12/2026:** bổ sung mục 3 trước mã Event Sink (chờ ddevtk xem lại phần mới). (1) Mục 3.4 mới: khai báo lô trong metadata của offset commit trước INSERT. Token khử trùng chỉ có tác dụng khi lô ghi lại có đúng dải offset cũ, mà ranh giới lô phụ thuộc thời gian: sập sau INSERT trước commit rồi gom lại thì dải khác, token khác, sự kiện trùng. (2) Mục 3.5 mới: vòng xử lý Phase 1 (một vòng, giữ rebalance trong lúc có lô dở) và cách tắt. (3) Mục 3.6 mới: ngữ nghĩa `sink.watermark` cho người đọc (sink rảnh, INSERT thử lại, sink chết, sink tắt sạch), message `siem.sink.v1.Watermark` (06-1 mục 4). (4) Mục 3.2: bản ghi hỏng chia hai tầng (Event Sink tự phát hiện, ClickHouse từ chối); chia đôi theo offset để chạy lại ra đúng các nửa cũ; bảng mã lỗi ClickHouse. (5) Mục 3.3: gói con còn `batch`, `row`, `writer`, `watermark`. (6) Mục 3.7, 3.8 mới: metric, seam test. (7) `TOO_MANY_PARTS` lặp lại ở Phase 1 chỉ thử lại có backoff và báo; tự giảm song song dời sang Phase 3 (việc mở 9). Sửa theo: ticket `.scratch/phase-1/issues/07-event-sink-va-watermark.md`.
+**Thay đổi 22/12/2026:** bổ sung mục 3 trước mã Event Sink (chờ ddevtk xem lại phần mới). (1) Mục 3.4 mới: khai báo lô trong metadata của offset commit trước INSERT. Token khử trùng chỉ có tác dụng khi lô ghi lại có đúng dải offset cũ, mà ranh giới lô phụ thuộc thời gian: sập sau INSERT trước commit rồi gom lại thì dải khác, token khác, sự kiện trùng. (2) Mục 3.5 mới: vòng xử lý Phase 1 (một vòng, giữ rebalance trong lúc có lô dở) và cách tắt. (3) Mục 3.6 mới: ngữ nghĩa `sink.watermark` cho người đọc (sink rảnh, INSERT thử lại, sink chết, sink tắt sạch), message `siem.sink.v1.Watermark` (06-1 mục 4). (4) Mục 3.2: bản ghi hỏng chia hai tầng (Event Sink tự phát hiện, ClickHouse từ chối); chia đôi theo offset để chạy lại ra đúng các nửa cũ; bảng mã lỗi ClickHouse. (5) Mục 3.3: gói con còn `batch`, `row`, `writer`, `watermark`. (6) Mục 3.7, 3.8 mới: metric, seam test. (7) Lag của nhóm dùng `kafkax.RegisterLag` (ticket 09). (8) `TOO_MANY_PARTS` lặp lại ở Phase 1 chỉ thử lại có backoff và báo; tự giảm song song dời sang Phase 3 (việc mở 9). Sửa theo: ticket `.scratch/phase-1/issues/07-event-sink-va-watermark.md`.
 
 **Thay đổi 13/12/2026 (1):** khớp mã Normalizer Phase 1. (1) Mục 2.1: Phase 1 xử lý mỗi lô `Poll` tuần tự trong một vòng, produce toàn bộ đầu ra của lô (`events.norm` và DLQ) chờ xác nhận rồi commit cả lô; chưa có goroutine theo partition và cửa sổ offset đã xong, vì `kafkax.Consumer` chặn rebalance tới khi commit nên ngữ nghĩa "chỉ commit tới bản ghi đã xác nhận" vẫn giữ. Lỗi produce: thử lại có backoff, không commit, `/readyz` báo chưa sẵn sàng; khi tắt thử thêm một lần trong 10 s rồi bỏ lô (đọc lại sau). (2) Mục 2.3: `Parse` trả `(ocsf.Event, error)`, khi lỗi `Event` mang phần header đã đọc (thời gian, máy) để Base Event giữ chúng; bảng parser nằm trong `internal/normalize` (`NewNormalizer`), golden ở seam `Normalizer.Process` (`internal/normalize/testdata/sshd.in`, `sshd.golden.json`); giới hạn 5 ms CPU chưa làm (TD-09). Dòng `sshd` không phải xác thực (mở phiên, ngắt kết nối) thành Base Event `parse_error = "syntax"`. STRUCTURED-DATA của RFC 5424 không được map (có thể mang tenant tự khai, TD-02). (3) Mục 2.5: gói lưu trữ, parser và múi giờ của nguồn đọc từ cùng tệp Registry YAML với gateway (06-4 mục 5.1, TD-01) qua `internal/normalize/catalog`, khoá cấu hình `normalizer.registry_file`. (4) Mục 5: thêm bốn trường hợp vào DLQ stage `normalize` thay vì đoán: khoá Kafka không có tenant hợp lệ, `tenant_id`/`source_id` của envelope lệch khoá, `event_id` không đủ 16 byte, nguồn không có trong Registry của Normalizer (thiếu gói lưu trữ thì không tính được `expires_at`). `DeadLetter.error` là lý do cố định, không chứa nội dung bản ghi (T-17). (5) `ocsf_json` không thoát `<`, `>`, `&`. Sửa theo: ticket `.scratch/phase-1/issues/05-normalizer-va-parser-sshd.md`.
 
@@ -217,7 +217,9 @@ Cách giải: ghi dải của lô vào Kafka **trước** khi INSERT, ngay trong
 | Lưu dải ở PostgreSQL | Thêm một phụ thuộc vào đường ghi; commit và dải nằm ở hai nơi |
 | Giao dịch Kafka | Không bao được ClickHouse |
 
-Giới hạn: đặt lại offset bằng tay về trước (`kafka-consumer-groups --reset-offsets`) sẽ gom lô khác và sinh trùng; runbook phát lại phải nói rõ. Cửa sổ khử trùng của lab là 10.000 khối (`non_replicated_deduplication_window`): khoảng 7 phút ở 48 partition, mỗi lô 2 s. Lần ghi lại luôn là lô **mới nhất** của partition đó và khi sink dừng thì không có khối mới, nên cửa sổ chỉ cần dài hơn thời gian một sink khác tiếp tục ghi trong lúc partition này chờ người nhận.
+Lô ghi lại phải đi đúng đường cũ. Khi sập giữa lúc chia đôi, dòng hỏng đã khiến cả lô bị từ chối cũng phải bị từ chối lần nữa để ra đúng các nửa cũ. Nếu trong lúc sink dừng, dòng đó hết hạn lưu (24 giờ) hoặc bảng được sửa để nhận nó, lô sẽ vào nguyên vẹn dưới token của cả lô và những nửa đã ghi bị trùng. Vì vậy không sửa ràng buộc của `events_local` khi `event-sink` còn lô dở.
+
+Giới hạn khác: đặt lại offset bằng tay về trước (`kafka-consumer-groups --reset-offsets`) sẽ gom lô khác và sinh trùng; runbook phát lại phải nói rõ. Cửa sổ khử trùng của lab là 10.000 khối (`non_replicated_deduplication_window`): khoảng 7 phút ở 48 partition, mỗi lô 2 s. Lần ghi lại luôn là lô **mới nhất** của partition đó và khi sink dừng thì không có khối mới, nên cửa sổ chỉ cần dài hơn thời gian một sink khác tiếp tục ghi trong lúc partition này chờ người nhận.
 
 ### 3.5 Vòng xử lý Phase 1
 
@@ -237,7 +239,8 @@ flowchart TB
 ```
 
 - Một vòng cho mọi partition, như Normalizer Phase 1. Mỗi partition có tối đa một INSERT đang chạy, nên offset của nó tiến tuần tự và không cần cửa sổ offset đã xong.
-- Rebalance bị giữ từ bản ghi đầu tiên vào bộ đệm tới khi bộ đệm rỗng: partition không đổi chủ khi lô của nó đang dở. Giữ quá session timeout (ClickHouse dừng lâu trong lúc có sink khác vào nhóm) thì nhóm loại sink này; commit kế tiếp bị từ chối, sink bỏ bộ đệm, đóng consumer và vào nhóm lại từ offset đã commit. Không mất vì chưa commit, không trùng vì có khai báo.
+- Rebalance bị giữ từ bản ghi đầu tiên vào bộ đệm tới khi bộ đệm rỗng: partition không đổi chủ khi lô của nó đang dở. Giữ quá rebalance timeout (60 s; ClickHouse dừng lâu trong lúc có sink khác vào nhóm) thì nhóm loại sink này.
+- Commit bị nhóm từ chối vì bất kỳ lý do nào (đã bị loại, hoặc `REBALANCE_IN_PROGRESS` khi vẫn giữ partition): sink bỏ bộ đệm, **đóng consumer và mở consumer mới** từ offset đã commit. Dùng tiếp consumer cũ thì nó đọc từ sau những bản ghi vừa bỏ và commit kế tiếp nhảy qua chúng. Không mất vì chưa commit, không trùng vì có khai báo.
 - Trần bộ nhớ: tổng bộ đệm đạt `4 × 64 MiB` thì ghi ngay, không Poll thêm.
 - ClickHouse dừng: lô đang ghi thử lại với backoff 100 ms tới 30 s có jitter, không giới hạn số lần, không Poll thêm; log nằm ở Kafka. `/readyz` báo chưa sẵn sàng tới lần INSERT thành công kế tiếp.
 - **Tắt** (SIGTERM):
@@ -282,7 +285,7 @@ flowchart TB
 | `siem_sink_insert_seconds` | histogram | Mỗi lần INSERT, kể cả lần lỗi |
 | `siem_sink_insert_errors_total` | counter, `kind` | `kind` là tên mã lỗi ClickHouse viết thường trong bảng mục 3.2, `network`, `timeout`, `other`: tập đóng |
 | `siem_sink_watermark_lag_seconds` | gauge | Giờ hiện tại − W đã được xác nhận gần nhất |
-| `siem_sink_consumer_lag_records` | gauge | Bản ghi nhóm `event-sink` chưa commit, trên mọi partition, hỏi Kafka mỗi 15 s; vẫn tăng khi ClickHouse dừng. Nhiều sink thì mỗi bản báo cùng một số của cả nhóm: dùng `max()` |
+| `siem_kafka_consumer_lag_records{group="event-sink"}` | gauge, `topic`, `partition` | Bản ghi chưa commit của cả nhóm, từ `kafkax.RegisterLag` (06-12 mục 3); hỏi broker nên vẫn tăng khi ClickHouse dừng |
 | `siem_dlq_records_total` | counter, `topic`, `stage` | Dùng chung với Normalizer |
 
 ### 3.8 Seam test
@@ -293,7 +296,7 @@ flowchart TB
 | `row` (đơn vị) | Mọi lý do hỏng tầng một, ánh xạ cột | Kiểu cột thật của bảng |
 | `writer` với kho giả ở biên `Store` (`synctest`) | Backoff, chia đôi, thứ tự DLQ, tắt giữa chừng | Lỗi thật của ClickHouse |
 | `watermark` (`synctest`) | Bất biến mục 3.6, nhịp 5 s, cổng 20 s | |
-| `sink.Service` trên Kafka và ClickHouse lab (`integration`) | KT-03; tiến trình bị SIGKILL ngay sau INSERT; hai sink và rebalance; ClickHouse dừng; tắt êm; tombstone | Cụm nhiều shard, nhiều replica (VM-5) |
+| `sink.Service` trên Kafka và ClickHouse lab (`integration`) | KT-03; tiến trình bị SIGKILL ngay sau INSERT; hai sink và rebalance; commit bị từ chối khi vẫn giữ partition; ClickHouse dừng; tắt êm; tombstone | Cụm nhiều shard, nhiều replica (VM-5) |
 
 ## 4. Archiver (Phase 7)
 

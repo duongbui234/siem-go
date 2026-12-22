@@ -36,6 +36,10 @@ const (
 	KeyFile        = "file"        // tệp migration vừa áp hay gỡ (siemctl migrate)
 	KeyRequestID   = "request_id"  // mã yêu cầu REST, cùng giá trị với header X-Request-Id
 	KeyStatus      = "status"      // mã trạng thái HTTP của phản hồi
+	KeyDependency  = "dependency"  // phụ thuộc đang lỗi: clickhouse, kafka
+	KeyRetryIn     = "retry_in"    // chờ trước lần thử kế tiếp
+	KeyFirstOffset = "first_offset"
+	KeyLastOffset  = "last_offset"
 )
 
 const redacted = "[redacted]"
