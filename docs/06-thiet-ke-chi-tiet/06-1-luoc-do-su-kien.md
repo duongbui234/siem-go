@@ -6,6 +6,8 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL PostgreSQL (`alertcase.outbox`) và protobuf đã chạy thử (PostgreSQL 16, `protoc` của `grpcio-tools`); DDL ClickHouse chưa chạy trên máy chủ thật, phải chạy lại khi chọn bản LTS (VM-1).
 
+**Thay đổi 22/12/2026:** mục 4 thêm `siem.sink.v1.Watermark` cho topic `sink.watermark` đã có trong HLD mục 9 (bảng topic nêu tên message nhưng chưa có nội dung). Message mới, không đổi message nào đang dùng; chờ ddevtk xem lại. Sửa theo: ticket `.scratch/phase-1/issues/07-event-sink-va-watermark.md`.
+
 **Thay đổi 13/12/2026 (2):** DDL mục 6.1, 6.2, 6.4 thành tệp chạy được ở `deploy/clickhouse/config.d/siem.xml` và `migrations/clickhouse/` (LLD 06-13): database viết `${db}`; mọi lệnh có `IF NOT EXISTS`; tài khoản và profile tách sang `accounts.sql` chạy lại mỗi lần (`CREATE … IF NOT EXISTS` rồi `ALTER`), mật khẩu dạng `sha256_hash` thay `sha256_password BY`; quyền và row policy trên `events_restored`, `ioc`, `pipeline_counts` để tới khi có bảng (Phase 2, 5, 7). Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
 
 **Thay đổi 13/12/2026 (1):** mục 4: tệp `.proto` đã nằm ở `api/proto/siem/<miền>/v1/`, mã Go sinh ở `gen/` (commit), `make proto` chạy `buf lint` STANDARD, `buf breaking` mức `FILE` và kiểm `gen/` khớp; nội dung hợp đồng không đổi. `buf breaking` ở máy dev so với `main`; CI chạy sau khi push lên `main` nên so với commit trước lần push (`github.event.before`), vì lúc đó `main` đã là HEAD. Sửa theo: ticket `.scratch/phase-1/issues/03-protobuf-va-buf.md`.
@@ -286,6 +288,27 @@ message DeadLetter {
   string error = 7;
   google.protobuf.Timestamp failed_at = 8;
   string tenant_id = 9;                   // nếu đọc được từ khoá
+}
+```
+
+```protobuf
+// api/proto/siem/sink/v1/sink.proto
+syntax = "proto3";
+
+package siem.sink.v1;
+
+option go_package = "github.com/duongbui234/mini-siem/gen/siem/sink/v1;sinkv1";
+
+import "google/protobuf/timestamp.proto";
+
+// Mốc mà một Event Sink công bố lên sink.watermark. Khoá Kafka: sink_instance_id.
+// Giá trị rỗng (tombstone) nghĩa là sink đã tắt sạch. Cách đọc: LLD 06-5 mục 3.6.
+message Watermark {
+  uint32 schema_version = 1;              // hiện là 1
+  string sink_instance_id = 2;            // UUIDv7, mới mỗi lần khởi động
+  // Mọi dòng của sink này chưa thấy được trong kho lúc công bố sẽ có ingest_time >= mốc này.
+  google.protobuf.Timestamp watermark = 3;
+  google.protobuf.Timestamp published_at = 4;   // cũ hơn 60 s thì coi sink đã chết
 }
 ```
 

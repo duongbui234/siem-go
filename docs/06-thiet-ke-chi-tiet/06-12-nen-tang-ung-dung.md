@@ -4,6 +4,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 12/12/2026), gồm mục 7 và các seam ở mục 8.1.
 
+**Thay đổi 22/12/2026:** ticket 07 thêm vào nền tảng, trước mã: gói `errclass` với `Of` và `OutageTracker` (mục 3, việc mở 1 đóng); `kafkax.Consumer` thêm `PollHeld`, `CommitPositions`, `Committed` và lỗi `ErrFenced` (mục 3) cho consumer khai báo lô trong metadata của offset (06-5 mục 3.4); `Deps.InstanceID` để `sink_instance_id` trùng `instance_id` trong log; cấu hình `clickhouse.*`, `sink.*` (mục 4.1). Sửa theo: ticket `.scratch/phase-1/issues/07-event-sink-va-watermark.md`.
+
 **Thay đổi 22/12/2026:** ticket 09 thêm vào nền tảng: `tenant.FromAPIToken` (mục 2.3); `kafkax.RegisterLag`, metric lag của consumer group do chính target xuất (mục 3, 6) thay cho exporter riêng mà HLD mục 14 nêu; phần cấu hình `alertcase.*` (mục 4.1). Test `-target=all` với target thật chuyển sang build tag `integration` vì `alert-case` cần PostgreSQL lúc khởi động. Phần thêm này chờ ddevtk duyệt. Sửa theo: ticket `.scratch/phase-1/issues/09-alertcase-va-api-canh-bao.md`.
 
 **Thay đổi 13/12/2026 (6):** ticket 04 thêm vào nền tảng: `tenant.FromPeerCertificate` (mục 2.3); `kafkax.Producer.Produce` không chờ kèm callback và `Flush`, producer nén zstd, linger 5 ms (HLD mục 9, 06-4 mục 3); phần cấu hình `ingest.*` (mục 4.1); khoá log `source_id`, `reason`, `fingerprint`; `testkit.NewPKI` sinh CA tạm cho test mTLS. Test `-target=all` với target thật không còn chạy trong synctest vì `ingest-gateway` nghe socket thật. Việc mở 1 (`errclass`) dời sang ticket 07: gateway không tự quyết thử lại (franz-go thử lại lỗi tạm thời, callback chỉ nhận lỗi vĩnh viễn). Sửa theo: ticket `.scratch/phase-1/issues/04-ingest-gateway.md`.
@@ -50,7 +52,7 @@ Mọi target của binary `mini-siem` dựng trên cùng một nền, để mỗ
 
 - Không có target nghiệp vụ: Phase 1 đăng ký tên năm target với thân rỗng (sẵn sàng rồi chờ tắt); ticket 04–09 viết thân.
 - Không có nhóm target `ingest`, `pipeline`, `control` (ADR-0005): chỉ cần cho bản tại chỗ, thêm ở Phase 7. Phase 1 có tên từng target và `all`.
-- Không có trace OpenTelemetry, `errclass`, `OutageTracker`, mTLS nội bộ: thêm ở ticket đầu tiên cần chúng (mục 9).
+- Không có trace OpenTelemetry, mTLS nội bộ: thêm ở ticket đầu tiên cần chúng (mục 9).
 - Không có xác thực Kafka (SASL, mTLS) và ACL theo topic: lab Phase 1 nghe plaintext trên 127.0.0.1; thêm ở Phase 7 (HLD mục 9 cột ACL).
 
 NFR bị ảnh hưởng: NFR về tắt êm và không mất sau Ack (F-04) dựa trên thứ tự tắt ở mục 2.2; T-17 dựa trên kiểu che ở mục 4.2.
@@ -125,6 +127,7 @@ internal/platform/config/   # nạp và kiểm cấu hình chung
 internal/platform/logging/  # handler slog, RawLine, Secret, hằng khoá log
 internal/platform/health/   # Probe, /healthz, /readyz
 internal/platform/kafkax/   # producer, consumer theo chính sách
+internal/platform/errclass/ # phân loại lỗi Transient, Data, Bug; OutageTracker
 internal/platform/pgdb/     # pool PostgreSQL
 internal/platform/testkit/  # test integration: topic, schema trên lab
 ```
@@ -152,11 +155,15 @@ type Deps struct {
     Config  config.Config
     Logger  *slog.Logger
     Metrics *prometheus.Registry
+    // InstanceID là UUIDv7 của tiến trình, cùng giá trị với instance_id trong log.
+    InstanceID string
 }
 ```
 
 - `kafkax.NewProducer(cfg)`: `acks=all`, producer idempotent; `ProduceSync(ctx, recs...)` trả lỗi đầu tiên và chỉ trả `nil` khi mọi bản ghi đã được xác nhận.
 - `kafkax.NewConsumer(cfg, group, topics)`: không tự commit; nhóm chưa có offset đọc từ đầu topic (`AtStart`), vì bỏ qua bản ghi cũ là mất sự kiện; `Poll` chặn rebalance tới khi người gọi `Commit` hoặc `AllowRebalance`, để rebalance không cắt giữa một lô đang xử lý. `Poll` trả cả bản ghi đọc được lẫn lỗi fetch của partition hỏng: bỏ bản ghi là mất dữ liệu, vì client đã đẩy vị trí đọc qua chúng. `Close(ctx)` gỡ chặn rồi rời nhóm trong hạn của `ctx`: rời nhóm cũng là rebalance, nên `Close` sau một `Poll` chưa commit treo mãi nếu không gỡ (test integration bắt được, 12/12/2026). Không có broker thì `NewProducer`, `NewConsumer` trả `ErrNoBrokers`.
+- `kafkax` cho consumer gom lô qua nhiều lần đọc (Event Sink, 06-5 mục 3.4, 3.5): `PollHeld(ctx)` như `Poll` nhưng hết hạn `ctx` vẫn giữ rebalance và không coi là lỗi, vì người gọi còn bản ghi chưa xử lý; `CommitPositions(ctx, []Position)` ghi offset kèm metadata và **không** cho phép rebalance; `Committed(topic, partition)` trả vị trí đã commit gần nhất kèm metadata, lấy lúc được giao partition. Commit bị nhóm từ chối vì không còn là thành viên thì lỗi bọc `ErrFenced`: người gọi phải bỏ mọi thứ đang giữ, đóng consumer và mở lại.
+- `errclass.Of(err)` trả `Transient`, `Data`, `Bug` (quy-tac-code mục 3). `platform` không import `clickhouse-go`, nên lỗi của `chquery` tự khai nhóm qua interface `errclass.Classifier`; PostgreSQL theo SQLSTATE, Kafka theo `kerr`, mạng theo `net.Error`. Lỗi không nhận ra là `Bug`. `OutageTracker` trả về việc cần log (thử lại, sự cố kéo dài, hồi phục), không tự log.
 - `kafkax.RegisterLag(reg, cfg, group)`: đăng ký collector đọc lag của group từ broker (offset đã commit so với cuối partition) mỗi lần Prometheus scrape. Đọc từ broker thay vì từ consumer, vì consumer đang kẹt thử lại thì không biết topic đã dài thêm. Broker không trả lời trong 5 s thì lần scrape đó không có mẫu lag, các metric khác vẫn ra. Trả hàm `stop` gỡ metric và đóng kết nối; mỗi group một collector nên `-target=all` đăng ký được nhiều group.
 - `pgdb.Open(ctx, dsn logging.Secret)`: pool `pgxpool`, ping với timeout khi mở. Lỗi phân tích DSN của pgx đã thay mật khẩu bằng `xxxxx` nên được bọc nguyên; test T-17 đỏ nếu bản pgx sau thôi che. DSN trống thì trả `ErrNoDSN`.
 - `mini-siem -list-targets` in tên target đã đăng ký, mỗi dòng một tên, không cần cấu hình; `scripts/c4-check.sh` dùng nó cho F-10.
@@ -176,6 +183,10 @@ type Deps struct {
 | `kafka.brokers` | `SIEM_KAFKA_BROKERS` | không có | Danh sách `host:port` ngăn bởi dấu phẩy; target cần Kafka mà trống thì lỗi ở `New` |
 | `postgres.dsn` | `SIEM_POSTGRES_DSN` | không có | Kiểu `logging.Secret`; target cần PostgreSQL mà trống thì lỗi ở `New` |
 | `ingest.*` | `SIEM_INGEST_*` | xem 06-4 mục 7 | Phần của `ingest-gateway` (ticket 04) |
+| `clickhouse.addr` | `SIEM_CLICKHOUSE_ADDR` | không có | Danh sách `host:port` native ngăn bởi dấu phẩy, cùng biến với `siemctl migrate`; target cần ClickHouse mà trống thì lỗi ở `New` |
+| `clickhouse.database` | `SIEM_CLICKHOUSE_DATABASE` | `siem` | Database chứa bảng sự kiện |
+| `sink.clickhouse_user` | `SIEM_SINK_CLICKHOUSE_USER` | `siem_sink` | Tài khoản của `event-sink` (06-1 mục 6.4); mỗi target có tài khoản riêng nên không nằm ở phần chung |
+| `sink.clickhouse_password` | `SIEM_SINK_CLICKHOUSE_PASSWORD` | không có | Kiểu `logging.Secret`; sai thì `event-sink` thoát mã 1 ở lần nối đầu tiên |
 | `alertcase.*` | `SIEM_ALERTCASE_*` | xem 06-7 mục 3.3 | Phần của `alert-case` (ticket 09) |
 
 Mỗi target thêm phần cấu hình của nó dưới khoá riêng (`ingest.*`, `sink.*`…) ở ticket của nó. Biến môi trường đè tệp, để triển khai đổi một giá trị mà không sửa tệp. Tóm tắt cấu hình được log INFO khi khởi động; `Secret` tự che.
@@ -245,12 +256,13 @@ Theo quy-tac-code mục 4: handler JSON ra stdout; `RawLine`, `Secret` che cả 
 | Đầu ra JSON của logger | Che `RawLine`, `Secret`; khoá chuẩn | Log do thư viện ngoài tự ghi |
 | `tenant.FromRecordKey` | Slug hợp lệ, khoá thiếu phần, ký tự lạ | Các hàm `From…` của ticket sau |
 | `ids` | Công thức và fixture độc lập (tính bằng `sha256sum`) | |
-| `kafkax` trên lab (`integration`) | Produce chờ xác nhận; consumer đọc lại từ offset đã commit sau khi khởi động lại, không đọc lại bản đã commit | Rebalance nhiều thành viên (ticket 05, 07) |
+| `kafkax` trên lab (`integration`) | Produce chờ xác nhận; consumer đọc lại từ offset đã commit sau khi khởi động lại, không đọc lại bản đã commit; metadata của offset sống qua khởi động lại; hai thành viên và thành viên bị loại (ticket 07) | |
+| `errclass` (đơn vị) | Từng mã lỗi thật của PostgreSQL, Kafka, mạng; lỗi lạ là `Bug`; ba mốc của `OutageTracker` (`synctest`) | Mã ClickHouse: test trong `chquery` |
 | `pgdb` trên lab (`integration`) | Mở, ping, đóng; DSN sai trả lỗi trong hạn | |
 
 ## 9. Việc còn mở
 
-1. `errclass` và `OutageTracker` (quy-tac-code mục 3, 4): thêm ở ticket 07 (Event Sink), nơi đầu tiên tự quyết thử lại hay chia lô; ticket 04 không cần vì franz-go tự thử lại lỗi tạm thời của producer.
+1. ~~`errclass` và `OutageTracker` (quy-tac-code mục 3, 4).~~ Làm ở ticket 07 (mục 3).
 2. Trace OpenTelemetry tới Jaeger lab: thêm ở ticket đầu tiên có span; ticket 13 (T-17) kiểm span nên phải có trước ticket 13.
 3. Nhóm target `ingest`, `pipeline`, `control`: Phase 7.
 4. Xác thực Kafka và ACL theo topic: Phase 7.

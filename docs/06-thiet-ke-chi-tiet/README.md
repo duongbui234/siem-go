@@ -1,5 +1,7 @@
 # 06. Thiết kế chi tiết (LLD)
 
+**Thay đổi 22/12/2026 (2):** 06-5 mục 3, 06-1 mục 4, 06-12, 06-13 bổ sung cho Event Sink; phần bổ sung chờ ddevtk xem lại. Sửa theo: ticket `.scratch/phase-1/issues/07-event-sink-va-watermark.md`.
+
 **Thay đổi 22/12/2026:** 06-13 đã duyệt. Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
 
 **Thay đổi 13/12/2026:** thêm 06-13 (migration kho và `chquery`) vào nhóm Nền tảng. Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
