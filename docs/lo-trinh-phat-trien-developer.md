@@ -16,7 +16,7 @@ Tài liệu này giúp bạn trả lời ba câu hỏi. Mình đã tự làm đ�
 6. [Năm bước chuyển quan trọng từ Junior đến Principal](#buoc-chuyen)
 7. [Mười hai nhóm kiến thức cho Backend Engineer](#kien-thuc)
 8. [Cách học một chủ đề từ cơ bản đến chuyên sâu](#cach-hoc)
-9. [Bài tập gắn với bốn dự án đang làm](#du-an)
+9. [Bài tập gắn với ba dự án đang làm](#du-an)
 10. [Bảng tự đánh giá và cách chọn mục tiêu](#tu-danh-gia)
 11. [Kế hoạch 90 ngày có thể thực hiện ngay](#ke-hoach)
 12. [Mẫu ghi thành tích, trao đổi với quản lý và ôn tập](#mau)
@@ -349,7 +349,7 @@ Ví dụ với Docker Compose. Hãy học theo bốn tầng, tuỳ chỗ đang v
 
 <a id="du-an"></a>
 
-## 9. Bài tập gắn với bốn dự án đang làm
+## 9. Bài tập gắn với ba dự án đang làm
 
 Đây là gợi ý thực hành. Hãy kiểm tra mã nguồn và trạng thái hiện tại trước khi chọn. Dùng dữ liệu mẫu, chỉ thử lỗi trong môi trường riêng được phép gián đoạn.
 
@@ -370,15 +370,6 @@ Ví dụ với Docker Compose. Hãy học theo bốn tầng, tuỳ chỗ đang v
 - **Mở rộng.** So các phương án giữ tính nhất quán bằng cùng một tải thử, cùng quy tắc nghiệp vụ và cùng cách đo lỗi.
 
 **Sản phẩm có thể bàn giao.** Kịch bản kiểm thử đồng thời, bảng thông lượng và độ trễ, số đơn sai nếu có, cùng giải thích tại sao chọn phương án cuối.
-
-### EXT EDR — Tương thích hợp đồng và khả năng vận hành
-
-- **Cơ bản.** Dùng dữ liệu giả để vẽ một lần trao đổi giữa agent mô phỏng và backend. Gọi tên bên gửi, bên nhận và phiên bản hợp đồng.
-- **Trung cấp.** Lập ma trận client cũ/mới kết nối server cũ/mới. Xác định trường nào được phép thiếu và hành vi mặc định.
-- **Nâng cao.** Viết kế hoạch nâng cấp từng phần và cách phát hiện client gặp lỗi tương thích mà không ghi nội dung nhạy cảm.
-- **Mở rộng.** Thống nhất với bên phụ trách client về thời gian hỗ trợ, người quyết định ngừng phiên bản và cơ chế thông báo.
-
-**Sản phẩm có thể bàn giao.** Ma trận tương thích bốn ô, một bộ test hợp đồng và kế hoạch hoàn nguyên có người phụ trách.
 
 ### DBX — Đo hiệu năng trên nhiều nguồn dữ liệu
 

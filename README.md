@@ -1,6 +1,6 @@
 # mini-siem
 
-SIEM đa tenant viết bằng Go: nhận log và sự kiện bảo mật của nhiều khách hàng (tenant), chuẩn hoá về OCSF, lưu trữ, tra cứu, phát hiện tấn công và quản lý cảnh báo, vụ việc. Nhận thêm cảnh báo từ ext_edr.
+SIEM đa tenant viết bằng Go: nhận log và sự kiện bảo mật của nhiều khách hàng (tenant), chuẩn hoá về OCSF, lưu trữ, tra cứu, phát hiện tấn công và quản lý cảnh báo, vụ việc.
 
 Sản phẩm đang ở **Phase 1 (Lát cắt mỏng)**: một dòng log đi từ `loggen` qua syslog TLS tới cảnh báo đọc được qua API. Phase 0 (yêu cầu, kiến trúc, quyết định nền) đã xong 12/12/2026. Kế hoạch phase, tài liệu bắt buộc và cách làm việc ở [`docs/plan.md`](docs/plan.md); việc cụ thể từng phase ở [`docs/07-ke-hoach-trien-khai.md`](docs/07-ke-hoach-trien-khai.md).
 
@@ -17,7 +17,6 @@ Các quyết định này sẽ thành ADR-0001 đến 0004 trong `docs/adr/`.
 
 ```text
 nguồn log của tenant ─┐  syslog UDP/TCP/TLS · RELP · HTTP
-ext_edr (CEF/LEEF) ───┤
                       ▼
                Ingest Gateway ── tenant từ mTLS/token ── Tenant & Source Registry
                       │ ingest.raw
@@ -45,7 +44,7 @@ Kiến trúc backend chi tiết (container, luồng có nhánh lỗi, topic Kafk
 | 3 | Chuẩn hoá OCSF và kho | v0.3.0 |
 | 4 | Truy cập và tra cứu | v0.4.0 |
 | 5 | Phát hiện | v0.5.0 |
-| 6 | Cảnh báo, vụ việc, hợp đồng ext_edr | v0.6.0 |
+| 6 | Cảnh báo, vụ việc | v0.6.0 |
 | 7 | Vận hành và beta | v1.0.0-beta.N |
 | 8 | GA | v1.0.0 |
 

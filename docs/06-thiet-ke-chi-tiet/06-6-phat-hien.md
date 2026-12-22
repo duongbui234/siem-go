@@ -34,7 +34,6 @@ Không làm: lưu cảnh báo, gộp vụ việc, thông báo (06-7); tương qu
 | Ngưỡng theo lịch | 5 lần SSH lỗi từ một IP trong 5 phút | SQL trên phần mới theo `ingest_time`, nhóm theo thực thể | NFR-04: p95 ≤ 2 phút |
 | Chuỗi đơn giản theo lịch | Quét cổng: một IP chạm > 50 cổng đích trong 1 phút | Như trên, `uniqExact(dst_port)` | như trên |
 | Một sự kiện | PowerShell có `-enc` | Tức thời, Detection Matcher (mục 5) | NFR-04: p95 ≤ 30 s |
-| Chuyển tiếp | Detection Finding từ ext_edr | Tức thời, Detection Matcher, luật dựng sẵn | như trên |
 | Rủi ro | Một host có tổng điểm ≥ 100 trong 24 giờ | Theo lịch trên `signals` (06-10 mục 4) | vài phút |
 | Đối chiếu lùi IoC | IP mới vào danh sách đen, tìm trong 30 ngày | Việc nền | trong 1 giờ **(tạm)** |
 
@@ -42,7 +41,7 @@ Không làm: lưu cảnh báo, gộp vụ việc, thông báo (06-7); tương qu
 
 ### 3.1 Nhận việc
 
-Đơn vị việc là cặp (luật, tenant) với phiên bản đang gán. Worker nhận việc bằng **thuê có hạn** (lease) trong một giao dịch ngắn, chạy truy vấn ngoài giao dịch, rồi lưu kết quả. Cách này giữ ý `SKIP LOCKED` của ext_edr nhưng không giữ giao dịch PostgreSQL mở trong lúc ClickHouse chạy tới 30 s.
+Đơn vị việc là cặp (luật, tenant) với phiên bản đang gán. Worker nhận việc bằng **thuê có hạn** (lease) trong một giao dịch ngắn, chạy truy vấn ngoài giao dịch, rồi lưu kết quả. Cách này vẫn dùng `SKIP LOCKED` nhưng không giữ giao dịch PostgreSQL mở trong lúc ClickHouse chạy tới 30 s.
 
 ```sql
 -- Nhận tối đa $3 việc đến hạn, mỗi tenant không quá $4 việc đang chạy.
@@ -142,7 +141,6 @@ Chạy ở target `detection-matcher` (ADR-0006, HLD mục 8.4), không nằm tr
 - Mỗi luật có giới hạn thời gian mỗi sự kiện; vượt nhiều lần thì tạm tắt luật đó cho tenant, `rule_health = matcher_disabled` (06-10 mục 7).
 - Khớp thì gọi `Emitter` như luật theo lịch (06-10 mục 9): `signal_id` có `anchor` là `event_id` (06-10 mục 2.4); produce `signals` và `alert`, chờ xác nhận, rồi mới commit offset. Trạng thái nén đọc và ghi `detection.throttle_state` theo lô.
 - Đổi tập luật (gói nội dung mới, gán luật mới): biên dịch bản mới bên cạnh, chuyển ở ranh giới lô; offset chỉ commit sau khi xử lý nên không mất, không lặp sự kiện.
-- Luật chuyển tiếp ext_edr là luật một sự kiện trên lớp 2004 với `parser = 'ext-edr-cef'`, `entity_key = ext:{finding_info.uid}` (06-2 mục 5).
 - Số luật tối đa và thông lượng đo ở VM-4; không đạt thì viết ADR mới thay ADR-0006 (quay về MV).
 
 ## 6. Biên dịch Sigma (ĐH#3)
@@ -227,7 +225,7 @@ CREATE SCHEMA IF NOT EXISTS detection;
 CREATE TABLE detection.rules (
     rule_id      text PRIMARY KEY CHECK (rule_id ~ '^[a-z0-9][a-z0-9-]{2,63}$'),
     name         text NOT NULL,
-    kind         text NOT NULL CHECK (kind IN ('scheduled', 'instant', 'passthrough')),
+    kind         text NOT NULL CHECK (kind IN ('scheduled', 'instant')),
     source       text NOT NULL CHECK (source IN ('native', 'sigma', 'builtin')),
     created_at   timestamptz NOT NULL DEFAULT now(),
     created_by   text NOT NULL
@@ -369,7 +367,7 @@ CREATE TABLE detection.backmatch_jobs (
 
 ## 13. Việc còn mở
 
-1. ĐH#3: Sigma có phải ngôn ngữ luật duy nhất; nếu ext_edr cũng dùng Sigma thì chia sẻ bảng mapping trường.
+1. ĐH#3: Sigma có phải ngôn ngữ luật duy nhất.
 2. VM-3, VM-4 ở HLD.
 3. Luật chuỗi nhiều bước (A rồi B trong 10 phút) bằng SQL `windowFunnel` theo lịch, hay chờ Correlation Engine.
 4. Giới hạn số luật bật mỗi tenant theo gói dịch vụ.

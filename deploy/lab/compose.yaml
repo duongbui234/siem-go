@@ -3,7 +3,7 @@
 #
 # Vì sao như vậy:
 # - Project name riêng (mini-siem-lab) và cổng lệch mặc định để không đụng các
-#   dự án khác trên cùng máy (flashsale giữ 5432, 9000, 9001, 9090; ext-lab giữ 8443).
+#   dự án khác trên cùng máy (flashsale giữ 5432, 9000, 9001, 9090).
 # - Mọi cổng chỉ nghe trên 127.0.0.1: kho và bus không bao giờ mở ra mạng (T-12).
 # - Image ghim digest; tag chỉ để người đọc biết phiên bản.
 # - Kafka 3 broker với cấu hình bền của ADR-0004 (RF 3, min.insync.replicas=2,

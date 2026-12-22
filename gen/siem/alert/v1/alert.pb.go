@@ -93,7 +93,6 @@ const (
 	Origin_ORIGIN_INSTANT_RULE   Origin = 2
 	Origin_ORIGIN_IOC_BACKMATCH  Origin = 3
 	Origin_ORIGIN_CORRELATION    Origin = 4
-	Origin_ORIGIN_EXT_EDR        Origin = 5
 	Origin_ORIGIN_RISK_RULE      Origin = 6 // luật rủi ro theo thực thể (06-10 mục 4)
 )
 
@@ -105,7 +104,6 @@ var (
 		2: "ORIGIN_INSTANT_RULE",
 		3: "ORIGIN_IOC_BACKMATCH",
 		4: "ORIGIN_CORRELATION",
-		5: "ORIGIN_EXT_EDR",
 		6: "ORIGIN_RISK_RULE",
 	}
 	Origin_value = map[string]int32{
@@ -114,7 +112,6 @@ var (
 		"ORIGIN_INSTANT_RULE":   2,
 		"ORIGIN_IOC_BACKMATCH":  3,
 		"ORIGIN_CORRELATION":    4,
-		"ORIGIN_EXT_EDR":        5,
 		"ORIGIN_RISK_RULE":      6,
 	}
 )
@@ -166,7 +163,7 @@ type Alert struct {
 	Fields          map[string]string      `protobuf:"bytes,15,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // giá trị nhóm, ví dụ user.name
 	MitreTechniques []string               `protobuf:"bytes,16,rep,name=mitre_techniques,json=mitreTechniques,proto3" json:"mitre_techniques,omitempty"`                                  // ví dụ T1110
 	Origin          Origin                 `protobuf:"varint,17,opt,name=origin,proto3,enum=siem.alert.v1.Origin" json:"origin,omitempty"`
-	OriginRef       string                 `protobuf:"bytes,18,opt,name=origin_ref,json=originRef,proto3" json:"origin_ref,omitempty"` // ext_alert_id với ORIGIN_EXT_EDR
+	OriginRef       string                 `protobuf:"bytes,18,opt,name=origin_ref,json=originRef,proto3" json:"origin_ref,omitempty"` // định danh cảnh báo ở hệ gốc, nếu cảnh báo đến từ hệ khác
 	DetectedAt      *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=detected_at,json=detectedAt,proto3" json:"detected_at,omitempty"`
 	RiskScore       uint32                 `protobuf:"varint,20,opt,name=risk_score,json=riskScore,proto3" json:"risk_score,omitempty"`         // 0–100 (06-10 mục 2.3)
 	SignalIds       [][]byte               `protobuf:"bytes,21,rep,name=signal_ids,json=signalIds,proto3" json:"signal_ids,omitempty"`          // tín hiệu làm bằng chứng, tối đa 50, điểm cao trước
@@ -413,15 +410,14 @@ const file_siem_alert_v1_alert_proto_rawDesc = "" +
 	"\fSEVERITY_LOW\x10\x02\x12\x13\n" +
 	"\x0fSEVERITY_MEDIUM\x10\x03\x12\x11\n" +
 	"\rSEVERITY_HIGH\x10\x04\x12\x15\n" +
-	"\x11SEVERITY_CRITICAL\x10\x05*\xb0\x01\n" +
+	"\x11SEVERITY_CRITICAL\x10\x05*\xa2\x01\n" +
 	"\x06Origin\x12\x16\n" +
 	"\x12ORIGIN_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15ORIGIN_SCHEDULED_RULE\x10\x01\x12\x17\n" +
 	"\x13ORIGIN_INSTANT_RULE\x10\x02\x12\x18\n" +
 	"\x14ORIGIN_IOC_BACKMATCH\x10\x03\x12\x16\n" +
-	"\x12ORIGIN_CORRELATION\x10\x04\x12\x12\n" +
-	"\x0eORIGIN_EXT_EDR\x10\x05\x12\x14\n" +
-	"\x10ORIGIN_RISK_RULE\x10\x06B<Z:github.com/duongbui234/mini-siem/gen/siem/alert/v1;alertv1b\x06proto3"
+	"\x12ORIGIN_CORRELATION\x10\x04\x12\x14\n" +
+	"\x10ORIGIN_RISK_RULE\x10\x06\"\x04\b\x05\x10\x05B<Z:github.com/duongbui234/mini-siem/gen/siem/alert/v1;alertv1b\x06proto3"
 
 var (
 	file_siem_alert_v1_alert_proto_rawDescOnce sync.Once

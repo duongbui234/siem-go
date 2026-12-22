@@ -45,7 +45,6 @@
 |---|---|---|
 | Đơn vị cung cấp dịch vụ SOC (MSSP, SOCaaS, MDR) | Một cụm phục vụ nhiều khách, cách ly chặt từng khách, nội dung phát hiện dùng chung có tuỳ chỉnh theo khách | Cụm SaaS đa tenant (mục 8) |
 | Doanh nghiệp tự vận hành SOC | Cài tại chỗ, dữ liệu không rời mạng nội bộ, cập nhật luật kể cả khi không có Internet | Bản tại chỗ một tenant (mục 8) |
-| Khách của ext_edr | Gom cảnh báo EDR cùng log mạng, máy chủ về một hàng đợi | Cả hai dạng; ext_edr là một nguồn (06-2) |
 
 **Định vị.** Khách muốn "một sản phẩm như Wazuh": cài được tại chỗ, có sẵn luật, miễn phí giấy phép thành phần. mini-siem giữ những điểm đó nhưng khác Wazuh ở bốn chỗ, mỗi chỗ là một điểm yếu Wazuh đã ghi nhận (NC-2 mục 9):
 
@@ -54,7 +53,7 @@
 3. **Giữ tương quan theo cửa sổ.** Wazuh 5.0 mất `frequency`/`timeframe` khi chuyển luật sang Sigma trong indexer (NC-2 mục 7). mini-siem biên dịch Sigma correlation sang SQL theo lịch.
 4. **Không viết agent riêng ở bản 1.0.** Phần lớn chi phí của Wazuh nằm ở agent đa nền tảng (NC-2, "mini-siem có cần agent riêng"). mini-siem nhận log từ collector mở và về sau quản lý collector đó (mục 9).
 
-**Ngoài phạm vi bản 1.0:** agent kiểu EDR (đó là ext_edr), SOAR, UEBA dùng học máy, AI agent tự quyết, cổng khách hàng tự phục vụ, tương quan luồng có trạng thái (ĐH#10). Mỗi mục đã có chỗ trong kiến trúc để thêm sau.
+**Ngoài phạm vi bản 1.0:** agent kiểu EDR, SOAR, UEBA dùng học máy, AI agent tự quyết, cổng khách hàng tự phục vụ, tương quan luồng có trạng thái (ĐH#10). Mỗi mục đã có chỗ trong kiến trúc để thêm sau.
 
 ## 2. Nguyên tắc kiến trúc
 
@@ -65,7 +64,7 @@ Mỗi nguyên tắc có mã NT-xx để HLD, LLD và ADR trích. Một thiết k
 | NT-01 | Tenant chỉ lấy từ danh tính kết nối (chứng chỉ, token, dải IP đăng ký), không bao giờ từ nội dung | Nội dung log do bên ngoài kiểm soát; lấy tenant từ đó là mời giả mạo (T-01) | F-03, KT-02 |
 | NT-02 | Chỉ xác nhận cho nguồn sau khi dữ liệu đã ghi bền ở Kafka (`acks=all`, `min.insync.replicas=2`); mọi chặng sau Kafka chỉ commit offset sau khi chặng kế đã ghi | Đây là chỗ Wazuh mất dữ liệu (NC-2 mục 2.4); Mimir 3.0 làm đúng như vậy (NC-4 mục 3.1) | F-04, đối soát (mục 5, L12) |
 | NT-03 | Chuẩn hoá lúc ghi nhưng luôn giữ bản gốc (`raw_data`, Kafka 72 giờ, Parquet) để parse lại được | Không SIEM lớn nào coi bản chuẩn hoá là bản duy nhất (NC-1 mục 7.2 ý 3) | Golden test, `dlq replay` |
-| NT-04 | Mọi thứ đi qua biên là hợp đồng có phiên bản: protobuf, OpenAPI, DDL, phiên bản OCSF, định dạng gói nội dung, hợp đồng ext_edr | Wazuh đổi bảy thứ một lúc và mất đường nâng cấp tại chỗ (NC-2 mục 7) | F-08 (`buf breaking`, `oasdiff`, fixture) |
+| NT-04 | Mọi thứ đi qua biên là hợp đồng có phiên bản: protobuf, OpenAPI, DDL, phiên bản OCSF, định dạng gói nội dung | Wazuh đổi bảy thứ một lúc và mất đường nâng cấp tại chỗ (NC-2 mục 7) | F-08 (`buf breaking`, `oasdiff`) |
 | NT-05 | Phát hiện theo lịch trên kho là đường chính; đường tức thời chỉ cho luật một sự kiện, có trần, và không nằm trên đường ghi kho | Mọi hãng lớn làm vậy (NC-1 mục 7.2 ý 4); MV gom luật trong đường ghi làm một luật hỏng chặn ghi kho (NC-3 mục 1.5) | ADR-0006, KT-08 |
 | NT-06 | Khớp luật sinh **tín hiệu**; tín hiệu thành **cảnh báo** qua nén và giới hạn; tín hiệu cộng dồn thành **điểm rủi ro theo thực thể** | Năm trên tám sản phẩm lớn có tầng này; là cách chính giảm báo sai cho MSSP (NC-1 mục 10.2 ý 1) | ADR-0007, F-07 |
 | NT-07 | Nội dung (parser, luật, ánh xạ, danh sách) là mã: nằm trong Git, có test, đóng gói có phiên bản và chữ ký; nội dung nhà cung cấp tách khỏi tuỳ chỉnh của tenant | NC-1 mục 7.2 ý 8 và 10; Wazuh có quy trình Draft → Test → Production (NC-2) | ADR-0008, CI nội dung |
@@ -82,7 +81,6 @@ Mỗi nguyên tắc có mã NT-xx để HLD, LLD và ADR trích. Một thiết k
 flowchart LR
     src["Nguồn log của khách<br/>máy chủ, firewall, ứng dụng, Windows"]
     col["Collector tại khách<br/>OTel Collector, Fluent Bit, rsyslog"]
-    ext["ext_edr<br/>cảnh báo EDR"]
     tip["Tình báo mối đe doạ<br/>MISP, TAXII, CSV"]
     hub["Kho nội dung mini-siem<br/>gói luật, parser, GeoIP"]
     siem(("mini-siem"))
@@ -95,7 +93,6 @@ flowchart LR
     src -- "syslog UDP, TCP, TLS, RELP" --> siem
     src --> col
     col -- "HTTP, OTLP, có Ack" --> siem
-    ext -- "CEF qua syslog TLS (06-2)" --> siem
     tip -- "IoC" --> siem
     hub -- "gói có chữ ký, trực tuyến hoặc tệp" --> siem
     analyst -- "Web Console, REST" --> siem
@@ -110,7 +107,6 @@ flowchart LR
 |---|---|---|
 | Nguồn log | Gửi trực tiếp hoặc qua collector. Danh tính là chứng chỉ, token hoặc dải IP đăng ký | 06-4 |
 | Collector tại khách | Gửi qua HTTP NDJSON hoặc OTLP/HTTP có Ack, có đệm đĩa. Sau 1.0 nhận cấu hình từ mini-siem qua OpAMP | 06-4, 06-11 |
-| ext_edr | Gửi cảnh báo dạng CEF qua syslog TLS, một chứng chỉ cho mỗi bản cài ext_edr | 06-2 |
 | Kho nội dung | Phát hành gói nội dung có chữ ký. Bản tại chỗ không có Internet nhận gói qua tệp | 06-9 |
 | Tình báo mối đe doạ | IoC vào qua Integration Service hoặc REST | 06-6, 06-7 |
 | Cơ quan chức năng | Nghị định 333/2026 Điều 7 yêu cầu chủ quản hệ thống chia sẻ cảnh báo với cơ quan có thẩm quyền (NC-4 mục 7.3). Định dạng chưa rõ; để chỗ ở Integration Service | việc mở 7 |
@@ -198,7 +194,7 @@ Mã L1–L13 dùng chung với HLD. Bảng dưới là phiên bản một dòng;
 | L12 | Đối soát và canary | K2, K5 → K13 | Báo `missing` khác 0 thành cảnh báo vận hành | 8.13 |
 | L13 | Quản lý collector (sau 1.0) | K10 ↔ K1 | Collector giữ cấu hình tốt gần nhất khi cấu hình mới hỏng | 8.14 |
 
-Lưu trữ dài hạn và khôi phục từ Parquet (HLD 8.11) và nhận cảnh báo ext_edr (HLD 8.9) là biến thể của L3 và L1.
+Lưu trữ dài hạn và khôi phục từ Parquet (HLD 8.11) là biến thể của L3.
 
 ## 6. Mô hình dữ liệu khái niệm
 
@@ -257,7 +253,7 @@ Khi một tenant chuyển một nguồn sang "chỉ lưu dài hạn", console ph
 | Dạng | Cho ai | Cách chạy | Tenant |
 |---|---|---|---|
 | Lab | Phát triển, CI | Docker Compose một node, `-target=all` | Nhiều, giả lập |
-| Tại chỗ một tenant | Doanh nghiệp tự vận hành, khách ext_edr | Docker Compose hoặc Kubernetes nhỏ; vài tiến trình, mỗi tiến trình một nhóm target | Một tenant cố định, cộng `platform` |
+| Tại chỗ một tenant | Doanh nghiệp tự vận hành | Docker Compose hoặc Kubernetes nhỏ; vài tiến trình, mỗi tiến trình một nhóm target | Một tenant cố định, cộng `platform` |
 | SaaS đa tenant | MSSP | Kubernetes + Helm; mỗi target một Deployment | Nhiều |
 | Silo | Khách rất lớn trong cụm MSSP (ĐH#8) | Như SaaS, nhưng ClickHouse và topic riêng cho một tenant | Một tenant trên tài nguyên riêng, điều khiển dùng chung |
 | Không Internet | Tại chỗ trong mạng cách ly | Như tại chỗ; gói nội dung và bản cập nhật nhận qua tệp có chữ ký | Một |
@@ -266,14 +262,14 @@ Bản tại chỗ dùng đúng mô hình đa tenant với một tenant, không c
 
 ## 9. Chiến lược thu thập
 
-**Quyết định đề xuất (ADR-0009):** bản 1.0 không có agent riêng. Sau 1.0 có "mini-siem collector": một bản build OpenTelemetry Collector rút gọn, quản lý từ xa qua OpAMP. Không bao giờ làm agent kiểu EDR, vì đó là ext_edr.
+**Quyết định đề xuất (ADR-0009):** bản 1.0 không có agent riêng. Sau 1.0 có "mini-siem collector": một bản build OpenTelemetry Collector rút gọn, quản lý từ xa qua OpAMP. Không bao giờ làm agent kiểu EDR.
 
 | Bước | Khi nào | mini-siem cung cấp | Điều kiện để sang bước sau |
 |---|---|---|---|
 | 1. Collector mở, cấu hình mẫu | Phase 2 tới 1.0 | Cấu hình mẫu đã kiểm thử cho OTel Collector (khuyến nghị), Fluent Bit, rsyslog; có bật đệm đĩa và gửi qua HTTP có Ack. Vector chỉ qua sink HTTP | Có khách cần quản lý tập trung từ 50 máy trở lên |
 | 2. mini-siem collector có quản lý | Sau 1.0 (Phase 9, 06-11) | Bản build OTel Collector chỉ gồm receiver cần thiết, chạy dưới Supervisor; máy chủ OpAMP trong K10; chứng chỉ client cấp lúc đăng ký; cấu hình theo nhóm; sức khoẻ; cài và nâng cấp bằng MSI, deb, rpm từ kho gói riêng | OpAMP Supervisor hỗ trợ packages (issue #47272, #33947) thì chuyển nâng cấp sang OpAMP |
 | 3. FIM, inventory | Khi khách yêu cầu | Thử theo thứ tự: osquery cùng receiver `osquery`; receiver Go tự viết (theo dõi tệp, băm SHA-256, danh sách gói) | |
-| Không làm | | Quét lỗ hổng trên máy, SCA, phản ứng chủ động (cô lập máy, diệt tiến trình) | Cần phản ứng trên máy thì dùng ext_edr |
+| Không làm | | Quét lỗ hổng trên máy, SCA, phản ứng chủ động (cô lập máy, diệt tiến trình) | Là việc của sản phẩm EDR, không phải SIEM |
 
 **Vì sao không làm như Wazuh (agent riêng ngay từ đầu):**
 
@@ -293,7 +289,7 @@ Nội dung là phần khách mua ngoài phần mềm. Nó đổi nhanh hơn ph�
 |---|---|---|
 | Parser | `sshd`, `cef`, `fortigate`, `windows-security` | K4 |
 | Ánh xạ | Trường nguồn → OCSF; Sigma `logsource` → `class_uid`; trường Sigma → cột | K4, K6 |
-| Luật | Sigma, SQL theo lịch, luật rủi ro, luật chuyển tiếp | K6 |
+| Luật | Sigma, SQL theo lịch, luật rủi ro | K6 |
 | Danh sách | Dải IP máy quét lỗ hổng, tài khoản dịch vụ, tên miền tin cậy | K4, K6 (ngoại lệ dùng chung) |
 | Dữ liệu tham chiếu | GeoIP, ánh xạ MITRE ATT&CK | K4, K8 |
 
@@ -315,7 +311,6 @@ Nội dung là phần khách mua ngoài phần mềm. Nó đổi nhanh hơn ph�
 | Go 1.27 là bản được hỗ trợ cũ nhất từ 19/08/2026; Go 1.25 đã hết vá bảo mật (NC-4 mục 2.7) | `go.mod` và HLD đổi sang 1.27; CI báo lỗi khi toolchain hết hỗ trợ |
 | Thành phần bên thứ ba có giấy phép cho phép tự vận hành và phân phối lại | Apache Kafka (Apache 2.0); không dùng Redpanda vì giới hạn 50 nhân và điều khoản dịch vụ (NC-3 mục 3.4) |
 | Mọi thành phần chạy được trong Compose một node | Lab, CI E2E, bản tại chỗ nhỏ |
-| Tài liệu ext_edr là tài liệu nội bộ | Chỉ trích số mục, không chép nội dung |
 | Bản tại chỗ phải chạy không cần Internet | Không phụ thuộc dịch vụ cloud bắt buộc; gói nội dung và cập nhật nhận qua tệp |
 
 ### 11.2 Pháp lý và tuân thủ
@@ -367,7 +362,7 @@ Lộ trình theo [plan.md mục 4](plan.md#4-kế-hoạch-phase); kế hoạch c
 | 3 | K4 đủ parser theo gói nội dung, lọc và che; K5 text index, quorum |
 | 4 | K8, K11, Web Console |
 | 5 | K6 đầy đủ: bộ khớp tức thời, Sigma và correlation, tầng rủi ro, giới hạn cảnh báo; K9 phát hành nội dung |
-| 6 | K7 đầy đủ, K12, ext_edr qua CEF |
+| 6 | K7 đầy đủ, K12 |
 | 7 | HA, tầng ấm, Parquet, bản tại chỗ có trình cài, gói không Internet |
 | 8 | Phát hành 1.0 |
 | 9 (sau 1.0) | K1 mini-siem collector, máy chủ OpAMP (06-11) |

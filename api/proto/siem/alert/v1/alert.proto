@@ -26,7 +26,7 @@ enum Origin {
   ORIGIN_INSTANT_RULE = 2;
   ORIGIN_IOC_BACKMATCH = 3;
   ORIGIN_CORRELATION = 4;
-  ORIGIN_EXT_EDR = 5;
+  reserved 5;                             // giá trị đã bỏ khi chưa ai dùng; không dùng lại số
   ORIGIN_RISK_RULE = 6;                   // luật rủi ro theo thực thể (06-10 mục 4)
 }
 
@@ -49,7 +49,7 @@ message Alert {
   map<string, string> fields = 15;        // giá trị nhóm, ví dụ user.name
   repeated string mitre_techniques = 16;  // ví dụ T1110
   Origin origin = 17;
-  string origin_ref = 18;                 // ext_alert_id với ORIGIN_EXT_EDR
+  string origin_ref = 18;                 // định danh cảnh báo ở hệ gốc, nếu cảnh báo đến từ hệ khác
   google.protobuf.Timestamp detected_at = 19;
   uint32 risk_score = 20;                 // 0–100 (06-10 mục 2.3)
   repeated bytes signal_ids = 21;         // tín hiệu làm bằng chứng, tối đa 50, điểm cao trước

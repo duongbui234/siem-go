@@ -88,7 +88,7 @@ message SourceConfig {
   string tenant_id = 1;
   string source_id = 2;
   string display_name = 3;
-  string kind = 4;                         // ví dụ linux-syslog, nginx, sysmon, cef-firewall, ext-edr
+  string kind = 4;                         // ví dụ linux-syslog, nginx, sysmon, cef-firewall
   repeated siem.ingest.v1.Channel allowed_channels = 5;
   string parser = 6;                       // tên parser hoặc "auto" (chỉ chọn trong allowed_parsers)
   string parser_version = 7;               // rỗng là bản mới nhất đã phát hành
@@ -253,7 +253,6 @@ Cột Quyền là giá trị `x-siem-permission` trong OpenAPI, API Gateway dùn
 | Người dùng | `GET, POST /v1/users`; `PUT /v1/users/{user}/role-bindings` | `user:admin` | IAM | 4 |
 | Token API | `GET, POST /v1/api-tokens`; `POST /v1/api-tokens/{id}:revoke` | `token:admin` | IAM | 4 |
 | Kiểm toán | `GET /v1/audit` | `audit:read` | IAM | 4 |
-| Đối soát ext_edr | `GET /v1/integrations/ext-edr/reconciliation` | `integration:ext-read` | Alert & Case | 6 |
 
 Phase 1 dùng `GET /v1/alerts` với token tĩnh trong cấu hình thay cho IAM (TD-04 ở kế hoạch triển khai); phản hồi, con trỏ và mã lỗi ở [06-7 mục 3.2](06-7-canh-bao-vu-viec.md#32-get-v1alerts-phase-1).
 
@@ -265,7 +264,6 @@ Trên Ingest Gateway, tên miền và cổng riêng, không đi qua API Gateway 
 |---|---|---|---|
 | `POST /v1/ingest/events` | NDJSON, mỗi dòng một bản ghi (chuỗi JSON thô hoặc đối tượng `{"message": …}`), tối đa 5 MiB, `Content-Encoding: gzip` được phép | mTLS hoặc `Authorization: Bearer <token ingest>` | `202 {"accepted": n}` sau khi Kafka xác nhận; `400`, `413`, `429`, `503` |
 | `POST /v1/ingest/seq` | Như trên, có header `X-Siem-Queue-Epoch`, mỗi dòng có `seq` | Như trên | Như trên, kèm `last_seq` |
-| `POST /v1/ingest/ext-edr/alerts` | Hợp đồng 06-2 | mTLS | Ở 06-2 mục 6 |
 
 `Idempotency-Key` bắt buộc với `/v1/ingest/events`; nó vào công thức `event_id`, gateway không lưu khoá.
 

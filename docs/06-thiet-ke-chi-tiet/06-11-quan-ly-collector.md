@@ -17,7 +17,7 @@
 - **Phần A, từ Phase 2:** cấu hình mẫu đã kiểm thử cho OpenTelemetry Collector (khuyến nghị), Fluent Bit và rsyslog, gửi tới Ingest Gateway qua kênh có Ack, có đệm đĩa, không mất khi gateway trả `503` kéo dài hay khi collector bị kill.
 - **Phần B, Phase 9:** "mini-siem collector" là một bản build OTel Collector rút gọn, chạy dưới OpAMP Supervisor; Fleet Manager là máy chủ OpAMP trong cụm mini-siem: đăng ký, cấu hình theo nhóm, sức khoẻ, phiên bản, thu hồi.
 
-**Không làm:** agent kiểu EDR, phản ứng trên máy, quét lỗ hổng, SCA (dùng ext_edr). FIM và inventory để sau (mục 8).
+**Không làm:** agent kiểu EDR, phản ứng trên máy, quét lỗ hổng, SCA. FIM và inventory để sau (mục 8).
 
 **Vì sao OTel Collector:** có receiver `filelog` và `windowseventlog` mức beta với vị trí đọc bền qua `file_storage`, persistent queue sống qua khi bị kill, và giao thức quản lý OpAMP đã có Supervisor (NC-3 mục 4.1, 4.2). Vector không có Ack ở nguồn `syslog` và không có quản lý đội (NC-3 mục 4.3).
 

@@ -10,7 +10,7 @@
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `alertcase`, `integration` đã chạy thử trên PostgreSQL 16.
 
-**Thay đổi 12/12/2026 (2):** áp HLD 0.2 và vòng duyệt ticket 05. Mục 3: bỏ trùng theo `signal_id` của lần phát; `hit_count` chỉ tăng khi `signal_id` mới, nên bản phát lại sau sự cố không làm phồng số đếm (Q1); cảnh báo nhận thêm `risk_score`, `signal_ids`, `mitre_tactics`, nguồn luật rủi ro (06-10 mục 3.1, 4); cảnh báo chuyển tiếp ext_edr giữ `externalId` ở `origin_ref` (06-2 mục 5). Mục 6: thêm bảng `alertcase.alert_signals`, cột `risk_score`, `mitre_tactics`. Mục 7: Alert & Case và Integration là target của binary `mini-siem` (ADR-0005). Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
+**Thay đổi 12/12/2026 (2):** áp HLD 0.2 và vòng duyệt ticket 05. Mục 3: bỏ trùng theo `signal_id` của lần phát; `hit_count` chỉ tăng khi `signal_id` mới, nên bản phát lại sau sự cố không làm phồng số đếm (Q1); cảnh báo nhận thêm `risk_score`, `signal_ids`, `mitre_tactics`, nguồn luật rủi ro (06-10 mục 3.1, 4). Mục 6: thêm bảng `alertcase.alert_signals`, cột `risk_score`, `mitre_tactics`. Mục 7: Alert & Case và Integration là target của binary `mini-siem` (ADR-0005). Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
 
 **Thay đổi 12/12/2026:** chưa sửa nội dung. Phần mục 3 nay đã áp ở thay đổi (2). **Chưa sửa theo** (không dùng ở Phase 1, làm ở Phase 6): mục 4, nút "không báo lại" gọi `SuppressionService` của Detection Scheduler (06-10 mục 5); mục 5, kênh xuất cảnh báo cho cơ quan có thẩm quyền (CMP-11, định dạng chưa rõ).
 
@@ -48,7 +48,7 @@ erDiagram
 | Bước | Việc |
 |---|---|
 | 1 | Consumer group `alert-case` đọc `alert`, xử lý tuần tự trong partition |
-| 2 | Một giao dịch. (a) `INSERT INTO alertcase.alert_signals (tenant_id, alert_id, signal_id) … ON CONFLICT DO NOTHING`. Không chèn được nghĩa là bản phát lại của một lần phát đã nhận (Detection chạy lại cửa sổ sau sự cố, hai worker cùng chạy một cửa sổ): không đổi gì, sang bước 5. (b) Chèn được: `INSERT INTO alertcase.alerts … ON CONFLICT (tenant_id, alert_id) DO UPDATE` tăng `hit_count`, cập nhật `last_event_time`, `event_count = greatest(…)`, `risk_score = greatest(…)`, gộp `sample_event_ids` (tối đa 20), `mitre_tactics`. Cảnh báo chuyển tiếp ext_edr giữ `externalId` ở `origin_ref` (06-2 mục 5) |
+| 2 | Một giao dịch. (a) `INSERT INTO alertcase.alert_signals (tenant_id, alert_id, signal_id) … ON CONFLICT DO NOTHING`. Không chèn được nghĩa là bản phát lại của một lần phát đã nhận (Detection chạy lại cửa sổ sau sự cố, hai worker cùng chạy một cửa sổ): không đổi gì, sang bước 5. (b) Chèn được: `INSERT INTO alertcase.alerts … ON CONFLICT (tenant_id, alert_id) DO UPDATE` tăng `hit_count`, cập nhật `last_event_time`, `event_count = greatest(…)`, `risk_score = greatest(…)`, gộp `sample_event_ids` (tối đa 20), `mitre_tactics`. |
 | 3 | Cảnh báo mới (không phải cập nhật) và chưa thuộc vụ việc: tìm vụ việc mở của cùng tenant có `primary_entity` = `entity_key` và `last_activity_at` trong `group_window` (mặc định 24 giờ). Có thì gắn, ghi `case_events`; không thì tạo vụ việc |
 | 4 | Vụ việc mới hoặc mức độ vụ việc tăng: ghi `outbox` kind `case.opened` hoặc `case.escalated` |
 | 5 | Commit giao dịch rồi commit offset Kafka. Sập giữa hai bước thì xử lý lại; `signal_id` đã có nên lần xử lý lại không đổi kết quả |
@@ -77,7 +77,6 @@ Tenant lấy từ khoá Kafka (`tenant.FromRecordKey`), không từ `tenant_id` 
 | `ORIGIN_INSTANT_RULE` | `instant_rule` |
 | `ORIGIN_IOC_BACKMATCH` | `ioc_backmatch` |
 | `ORIGIN_CORRELATION` | `correlation` |
-| `ORIGIN_EXT_EDR` | `ext_edr` |
 | `ORIGIN_RISK_RULE` | `risk_rule` |
 
 - **Ký tự NUL** trong giá trị lấy từ log (`entity_key`, `fields`, `origin_ref`) đổi thành U+FFFD trước khi ghi. PostgreSQL từ chối NUL trong `text` và `jsonb`, nên không đổi thì kẻ tấn công chỉ cần một tên đăng nhập chứa NUL là làm mất cảnh báo về chính mình.

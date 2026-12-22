@@ -58,7 +58,7 @@ Tín hiệu ở chế độ `test` không góp vào điểm rủi ro, để lu�
 | `domain` | chữ thường, bỏ dấu chấm cuối, IDNA | `domain:evil.example` |
 | `file` | SHA-256 chữ thường | `file:2c26b4…` |
 
-Mỗi luật khai báo danh sách thực thể trong metadata (06-9 mục 3.3), ví dụ `entities: [ip: src_ip, user: user_name]`. Một lần khớp sinh **một tín hiệu cho mỗi thực thể có giá trị**; thực thể đầu danh sách là thực thể chính, dùng cho `alert_id` và gom vụ việc. Ngoại lệ duy nhất là luật chuyển tiếp `ext-edr-passthrough`: `alert_id` dùng khoá riêng theo cảnh báo của ext_edr để mỗi cảnh báo bên đó ứng với đúng một cảnh báo ở đây (06-2 mục 5).
+Mỗi luật khai báo danh sách thực thể trong metadata (06-9 mục 3.3), ví dụ `entities: [ip: src_ip, user: user_name]`. Một lần khớp sinh **một tín hiệu cho mỗi thực thể có giá trị**; thực thể đầu danh sách là thực thể chính, dùng cho `alert_id` và gom vụ việc.
 
 ### 2.3 Điểm rủi ro của một tín hiệu
 

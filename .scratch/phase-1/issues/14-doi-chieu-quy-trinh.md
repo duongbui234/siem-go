@@ -32,7 +32,7 @@ Khớp, không cần sửa: vòng đời 6 giai đoạn và G1–G5 (`plan.md` m
 ### Chỗ Claude Doc cần sửa (cũ hơn repo), để ddevtk sửa
 
 1. Mục 1, bảng "Những chỗ trong repo phải sửa": đã làm hết ở Phase 0 (`plan.md` mục 9); "làm thành một PR" thành "đã làm 12/12/2026".
-2. Mục 3.1: D6 có 10 ADR Chấp nhận (không phải 4); D11 bản 0.2 (không phải 0.1); thêm hàng KT, HLD, QT, KH, LLD như `plan.md` mục 3.
+2. Mục 3.1: D6 có 10 ADR Chấp nhận (không phải 4); thêm hàng KT, HLD, QT, KH, LLD như `plan.md` mục 3.
 3. Mục 4: thiếu Phase 9 (collector có quản lý, sau 1.0); Phase 3 nay gồm gói nội dung có chữ ký, Content Service (ADR-0008).
 4. Mục 5.1: milestone, issue và nhãn GitHub thành `.scratch/phase-N/` với dòng `Status:`, `Loại:`, `Khu vực:` (`plan.md` mục 5).
 5. Mục 5.2: trunk-based, nhánh ngắn, squash merge qua PR thành commit thẳng `main`, push sau commit xanh; quay lại PR khi có người thứ hai (quy trình kỹ thuật 3.4).

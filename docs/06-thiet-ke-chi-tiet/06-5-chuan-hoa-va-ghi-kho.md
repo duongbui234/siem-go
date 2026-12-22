@@ -78,7 +78,7 @@ type Parser interface {
 ```
 
 - Đăng ký trong `internal/normalize/parsers/registry.go`; mỗi parser một thư mục, có `testdata/*.in` và `*.golden.json`. Đổi đầu ra là đổi golden trong cùng PR và tăng phiên bản.
-- Phase 1: `syslog3164`, `syslog5424`, `sshd`. Phase 3: `nginx`, `sysmon` (XML hoặc JSON từ forwarder), `cef`, `leef`, `json`. Phase 6: `ext-edr-cef` (06-2 mục 4.1).
+- Phase 1: `syslog3164`, `syslog5424`, `sshd`. Phase 3: `nginx`, `sysmon` (XML hoặc JSON từ forwarder), `cef`, `leef`, `json`.
 - Giới hạn: mỗi bản ghi tối đa 5 ms CPU **(tạm)** đo bằng `context` có deadline; regex chỉ dùng RE2 (`regexp` của Go); JSON giới hạn độ sâu 32 và 10.000 khoá.
 - Hiệu năng: benchmark mỗi parser trong CI, chậm đi hơn 10% so với nhánh chính thì chặn (F-05).
 
@@ -114,7 +114,7 @@ internal/normalize/
   service.go      # target: vòng đọc, produce chờ xác nhận, commit (Phase 1, mục 2.1)
   catalog/        # nguồn và gói lưu trữ từ Registry (Phase 1: tệp YAML, TD-01)
   route/          # chọn parser khi nguồn để auto (mục 2.2), Phase 3
-  parsers/        # hợp đồng Parser; syslog/ (5424, 3164), sshd/; Phase 3: nginx, sysmon, cef, leef, json, extedr
+  parsers/        # hợp đồng Parser; syslog/ (5424, 3164), sshd/; Phase 3: nginx, sysmon, cef, leef, json
   ocsf/           # kiểu OCSF dùng chung, dựng ocsf_json
   enrich/         # geoip, asset, ioc, Phase 3
   retention/      # tính storage_class, cold_at, expires_at, time_suspect

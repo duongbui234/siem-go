@@ -59,7 +59,7 @@
 |---|---|---|---|
 | 0 | Dưới khoảng 1 ngày công, không chạm hợp đồng, không chạm biên tin cậy, không đổi hành vi người dùng thấy | Thân commit | ddevtk |
 | 1 | Đổi hành vi bên trong một container; thêm bảng, metric, cấu hình nội bộ | Sửa LLD của container đó (hoặc một mini design doc 1–3 trang trong LLD) | Chủ LLD |
-| 2 | Chạm hợp đồng (protobuf, OpenAPI, DDL, mapping OCSF, định dạng gói nội dung, hợp đồng ext_edr), tenant, biên tin cậy, lược đồ lưu trữ, hoặc nhiều container | RFC trong `docs/rfc/`, sau đó ADR và sửa LLD | Người duyệt thiết kế và người duyệt vận hành (mục 2.4) |
+| 2 | Chạm hợp đồng (protobuf, OpenAPI, DDL, mapping OCSF, định dạng gói nội dung), tenant, biên tin cậy, lược đồ lưu trữ, hoặc nhiều container | RFC trong `docs/rfc/`, sau đó ADR và sửa LLD | Người duyệt thiết kế và người duyệt vận hành (mục 2.4) |
 
 Quy tắc thực dụng của HashiCorp áp ở bậc 0: nếu làm ít tốn thời gian hơn viết, cứ làm, miễn là không chạm hợp đồng hay biên tin cậy.
 
@@ -213,7 +213,7 @@ mini-siem/
 | Fuzz corpus ở `testdata/fuzz/` cạnh gói được fuzz | Quy ước của `go test -fuzz` |
 | Test medium cùng gói, đặt tên `*_integration_test.go` với build tag `integration`; test nhiều container ở `test/integration/` | Loki dùng build tag (NC-4 mục 2.2); `go test ./...` thường vẫn nhanh |
 | Migration có cả `up` và `down`, đánh số liên tục theo schema; không sửa migration đã phát hành | Hạ cấp N−1 phải chạy được (mục 5.3) |
-| Công cụ dev trong `tools/go.mod`, chạy bằng `go tool -modfile=tools/go.mod` | `go.mod` sản phẩm không mang phụ thuộc của công cụ; SBOM gọn hơn (cách ext_edr đang làm) |
+| Công cụ dev trong `tools/go.mod`, chạy bằng `go tool -modfile=tools/go.mod` | `go.mod` sản phẩm không mang phụ thuộc của công cụ; SBOM gọn hơn |
 
 ### 3.3 Ranh giới kiểm bằng công cụ
 
@@ -276,7 +276,7 @@ Phân loại theo tài nguyên test dùng (cách của Google), song song với 
 |---|---|---|
 | Fuzz (Go native) | Mỗi parser (syslog 3164/5424, CEF, LEEF, NDJSON, RELP, OTLP), bước parser khai báo, mapper OCSF, bộ biên dịch Sigma → SQL, decoder envelope, đọc `.siempack` | Seed corpus mỗi lần push; 10 phút mỗi target mỗi đêm |
 | Property | "Mọi SQL sinh ra có vị từ `tenant_id`" (F-03); `alert_id`, `signal_id` tất định; parse rồi in lại cho cùng giá trị | Mỗi lần push |
-| Contract | `buf breaking`, `oasdiff`, golden file OCSF, migration tiến lùi, fixture hợp đồng ext_edr | Mỗi lần push (F-08) |
+| Contract | `buf breaking`, `oasdiff`, golden file OCSF, migration tiến lùi | Mỗi lần push (F-08) |
 | Hồi quy phát hiện | Recall và số tín hiệu trên bộ dữ liệu cố định (F-07) | Mỗi lần push chạm `content/` hoặc `internal/detect` |
 | Benchmark | Đường nóng: parse, encode, batch insert, khớp luật; `benchstat` so với `main` | commit chạm đường nóng; chặn khi chậm đi quá ngưỡng của F-05 |
 | Tải | 50k EPS, p99 tới Kafka (F-06) | Hằng tuần từ Phase 2 |

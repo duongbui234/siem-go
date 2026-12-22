@@ -2,7 +2,7 @@
 
 <!--
 Khuôn RFC (quy-trinh-ky-thuat.md mục 2.2). Cần RFC khi thay đổi chạm hợp đồng: API, lược đồ sự kiện OCSF,
-topic Kafka, envelope nhận log, định dạng gói nội dung, hợp đồng ext_edr. Chép thành docs/rfc/NNNN-ten.md
+topic Kafka, envelope nhận log, định dạng gói nội dung. Chép thành docs/rfc/NNNN-ten.md
 và thêm một dòng vào chỉ mục docs/rfc/README.md. Xoá các comment hướng dẫn khi viết xong.
 -->
 

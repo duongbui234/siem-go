@@ -17,7 +17,6 @@
 | Người viết luật | Viết, chạy thử, phát hành luật và parser dưới dạng gói nội dung |
 | Quản trị nền tảng | Đưa tenant và nguồn vào hệ thống, cấp người dùng, đọc kiểm toán |
 | **Người dùng của tenant** | Xem cảnh báo, vụ việc, báo cáo của đúng tenant mình và bình luận trên vụ việc. Ở 1.0 họ không cấu hình nguồn, luật hay người dùng. |
-| Khách của ext_edr | Gom cảnh báo EDR cùng log mạng và máy chủ về một hàng đợi; ext_edr là một nguồn |
 
 ## Dạng triển khai
 
@@ -28,7 +27,7 @@ Cùng một binary, cùng mô hình đa tenant (ADR-0005):
 
 ## Bản 1.0 làm gì
 
-1. **Nhận** log qua syslog UDP/TCP (chỉ ở mạng riêng), syslog TLS có mTLS, RELP, HTTP NDJSON, OTLP/HTTP, và cảnh báo ext_edr dạng CEF. Tenant luôn lấy từ danh tính nguồn, không bao giờ lấy từ nội dung log (ADR-0003).
+1. **Nhận** log qua syslog UDP/TCP (chỉ ở mạng riêng), syslog TLS có mTLS, RELP, HTTP NDJSON, OTLP/HTTP. Tenant luôn lấy từ danh tính nguồn, không bao giờ lấy từ nội dung log (ADR-0003).
 2. **Chuẩn hoá** sang OCSF 1.10.0 bằng parser trong gói nội dung có chữ ký; làm giàu bằng GeoIP, tài sản và IoC; che trường theo cấu hình tenant.
 3. **Lưu** dữ liệu nóng trong ClickHouse, lưu dài hạn dạng Parquet trên object storage. Bản ghi parse lỗi vẫn tra cứu được.
 4. **Phát hiện** bằng luật theo lịch (SQL, Sigma kèm correlation đếm) và luật tức thời; có tầng tín hiệu, điểm rủi ro theo thực thể, đối chiếu lùi IoC.
@@ -41,7 +40,7 @@ Cùng một binary, cùng mô hình đa tenant (ADR-0005):
 
 ## Không làm ở 1.0
 
-Agent riêng (endpoint dùng ext_edr, máy chủ dùng collector mở), collector có quản lý qua OpAMP (Phase 9), Correlation Engine có trạng thái, Kafka Bridge đọc topic của khách, cổng khách hàng tự phục vụ, SOAR, UEBA dùng học máy, SSO OIDC/SAML, tra cứu trực tiếp trên Parquet, marketplace luật. Mỗi mục đã có chỗ trong kiến trúc để thêm sau.
+Agent riêng (máy chủ và máy trạm dùng collector mở), collector có quản lý qua OpAMP (Phase 9), Correlation Engine có trạng thái, Kafka Bridge đọc topic của khách, cổng khách hàng tự phục vụ, SOAR, UEBA dùng học máy, SSO OIDC/SAML, tra cứu trực tiếp trên Parquet, marketplace luật. Mỗi mục đã có chỗ trong kiến trúc để thêm sau.
 
 ## Thành công nghĩa là
 
@@ -53,7 +52,7 @@ Agent riêng (endpoint dùng ext_edr, máy chủ dùng collector mở), collecto
 
 - Pháp lý Việt Nam và quốc tế: vùng dữ liệu theo tenant, lưu ≥ 12 tháng, xoá bằng huỷ khoá theo tenant (CMP-01..11, kiến trúc tổng thể mục 11.2).
 - Chỉ dùng thành phần bên thứ ba có giấy phép cho tự vận hành: Kafka, ClickHouse, PostgreSQL, Envoy, OpenTelemetry Collector.
-- Hợp đồng (API, lược đồ OCSF, topic, envelope, hợp đồng ext_edr) chỉ đổi qua RFC và ADR.
+- Hợp đồng (API, lược đồ OCSF, topic, envelope) chỉ đổi qua RFC và ADR.
 
 ## Việc còn mở
 

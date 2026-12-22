@@ -299,7 +299,7 @@ Wazuh liệt kê các ca dùng: đánh giá cấu hình, phát hiện mã độc
 
 1. **Không tự viết agent từ đầu ở MVP.** Phát hành "mini-siem collector" là bản build OTel Collector contrib rút gọn (chỉ receiver cần, exporter `otlphttp` hoặc HTTP NDJSON về Ingest Gateway), chạy dưới Supervisor, cùng một máy chủ OpAMP trong control plane (thư viện opamp-go). Danh tính là chứng chỉ client mTLS cấp lúc đăng ký, khớp quy tắc "tenant từ danh tính kết nối".
 2. **Nâng cấp:** trong lúc Supervisor chưa có packages [47], dùng trình cài đặt của hệ điều hành (MSI, deb/rpm) cùng kho gói riêng, và báo phiên bản qua OpAMP (`AgentDescription`). Theo dõi #33947.
-3. **FIM và inventory:** để sau MVP. Thứ tự thử: (a) osquery + `osquery` receiver; (b) receiver Go tự viết (theo dõi tệp + băm SHA-256, inventory gói). Chỉ cân nhắc agent riêng khi cần phản ứng chủ động trên máy, và khi đó tái dùng hợp đồng của EXT Agent bên ext_edr thay vì làm agent thứ hai.
+3. **FIM và inventory:** để sau MVP. Thứ tự thử: (a) osquery + `osquery` receiver; (b) receiver Go tự viết (theo dõi tệp + băm SHA-256, inventory gói). Chỉ cân nhắc agent riêng khi cần phản ứng chủ động trên máy.
 4. **Vector:** không dùng làm edge collector có quản lý, vì không có fleet management và nguồn syslog không có ack [57][59]. Nếu khách hàng đã có Vector, nhận qua sink HTTP vào Gateway, sink HTTP có ack theo mã trả về.
 5. **Ghi rõ ranh giới "0 mất":** bắt đầu từ Ack của Gateway. UDP syslog và TCP syslog thường không có ack mức ứng dụng (HLD 8.1 đã ghi), và receiver syslog của OTel cũng không có [51].
 

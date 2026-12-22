@@ -205,7 +205,7 @@ Theo quy-tac-code mục 4: handler JSON ra stdout; `RawLine`, `Secret` che cả 
 | `ids.NewSignalID(t, ruleID, ruleVersion, entityKey, anchor)` | 16 byte đầu SHA-256 của `siem-v1\|signal\|…` (06-10 mục 2.4) | Hai đầu vào của 06-10 mục 2.4: `1d681e0a9e21b93c6de8bfd7256392a7`, `c38bf2659d5989cf85186e659dbd2abb` |
 | `ids.NewAlertID(t, ruleID, ruleVersion, entityKey, windowStart)` | SHA-256 hex 64 ký tự của `siem-v1\|alert\|…` (06-1 mục 3.3) | `b2112e34…eac352b` |
 
-- Mọi fixture của 06-1 mục 3.1 (cả http, seq, ext-cef) được kiểm qua hàm băm chung trong test cùng gói, để công thức cắt 16 byte đúng cho mọi kênh; hàm dựng cho kênh khác thêm ở ticket của kênh đó.
+- Mọi fixture của 06-1 mục 3.1 (cả http, seq) được kiểm qua hàm băm chung trong test cùng gói, để công thức cắt 16 byte đúng cho mọi kênh; hàm dựng cho kênh khác thêm ở ticket của kênh đó.
 - Thành phần chứa `|` thì hàm trả lỗi, không băm: chuỗi ghép phải không mơ hồ.
 - Kiểu `EventID`, `SignalID` là `[16]byte`, `String()` cho hex chữ thường. Hàm dựng tên `New…` vì tên `SignalID` đã là tên kiểu.
 

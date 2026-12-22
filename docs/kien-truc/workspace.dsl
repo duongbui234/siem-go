@@ -22,7 +22,6 @@ workspace "mini-siem" "SIEM đa tenant: nhận log, chuẩn hoá OCSF, lưu Clic
         // Hệ thống bên ngoài
         logSource = softwareSystem "Nguồn log của khách" "Máy chủ, firewall, ứng dụng gửi log." "Bên ngoài"
         collector = softwareSystem "Collector tại khách" "OpenTelemetry Collector, tuỳ chọn, có đệm đĩa (ADR-0009)." "Bên ngoài"
-        extEdr = softwareSystem "ext_edr" "Gửi cảnh báo EDR theo hợp đồng 06-2." "Bên ngoài"
         tip = softwareSystem "Nguồn tình báo mối đe doạ" "MISP, TAXII: cung cấp IoC." "Bên ngoài"
         contentHub = softwareSystem "Kho nội dung" "Phát hành gói nội dung có chữ ký (ADR-0008)." "Bên ngoài"
         notify = softwareSystem "Email, chat, ticket" "Nhận thông báo." "Bên ngoài"
@@ -131,7 +130,6 @@ workspace "mini-siem" "SIEM đa tenant: nhận log, chuẩn hoá OCSF, lưu Clic
         logSource -> siem "Gửi log" "syslog TLS, RELP, HTTP; UDP/TCP chỉ ở mạng riêng"
         logSource -> collector "Gửi log" "syslog, tệp"
         collector -> siem "Gửi log có số thứ tự" "HTTP NDJSON, OTLP/HTTP"
-        extEdr -> siem "Gửi cảnh báo EDR" "CEF qua syslog TLS"
         tip -> siem "Cung cấp IoC" "MISP, TAXII"
         contentHub -> siem "Phát hành gói nội dung" "trực tuyến hoặc tệp"
         analyst -> siem "Tra cứu, xử lý cảnh báo và vụ việc" "Web Console, REST"
@@ -145,7 +143,6 @@ workspace "mini-siem" "SIEM đa tenant: nhận log, chuẩn hoá OCSF, lưu Clic
         // Mức 2: vào và ra hệ thống
         logSource -> ingestGateway "Gửi log" "syslog TLS, RELP, HTTP; UDP/TCP chỉ ở mạng riêng"
         collector -> ingestGateway "Gửi log có số thứ tự" "HTTP NDJSON, OTLP/HTTP"
-        extEdr -> ingestGateway "Gửi cảnh báo EDR" "CEF qua syslog TLS"
         tip -> integration "Cung cấp IoC" "MISP, TAXII"
         contentHub -> contentService "Phát hành gói nội dung" "HTTPS hoặc tệp .siempack"
         analyst -> webConsole "Dùng" "HTTPS"

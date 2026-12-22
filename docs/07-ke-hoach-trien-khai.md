@@ -7,14 +7,13 @@
 **Thay đổi 11/12/2026:** bản đầu, viết cùng [HLD 03](03-kien-truc-backend.md) và [LLD 06](06-thiet-ke-chi-tiet/README.md). Phase và tiêu chí thoát giữ nguyên như [plan.md mục 4](plan.md#4-kế-hoạch-phase); tài liệu này chia chúng thành việc.
 
 **Thay đổi 12/12/2026 (bản 0.2):** theo [HLD 0.2](03-kien-truc-backend.md), [quy-trinh-ky-thuat.md](quy-trinh-ky-thuat.md), [quy-tac-code.md](quy-tac-code.md) và ADR-0005..0009 (đều là đề xuất, chưa chốt). Số việc cũ giữ nguyên; việc mới lấy số kế tiếp trong phase và đặt trước tuần cứng hoá.
-(1) Phase 0 thêm 0.11 (Go 1.27), 0.12 (duyệt ADR-0005..0009), 0.13 (khung quy trình trong repo), 0.14 (áp HLD 0.2 vào LLD của Phase 1), 0.15 (mốc pháp lý CMP-04); 0.6 gửi 06-2 bản 0.2; 0.7 theo quy-tac-code.md mục 12.
+(1) Phase 0 thêm 0.11 (Go 1.27), 0.12 (duyệt ADR-0005..0009), 0.13 (khung quy trình trong repo), 0.14 (áp HLD 0.2 vào LLD của Phase 1), 0.15 (mốc pháp lý CMP-04); 0.7 theo quy-tac-code.md mục 12.
 (2) Phase 1: 1.2 thêm `internal/app`, `internal/tenant`, kiểu che giá trị nhạy cảm; 1.3 sinh mã vào `gen/`; 1.7 công bố watermark; 1.8 dùng watermark và `Emitter`; thêm 1.13 (test T-17).
 (3) Phase 2: 2.4 thêm OTLP/HTTP; 2.10 đổi đánh giá Vector thành kiểm cấu hình mẫu OTel Collector, Fluent Bit (ADR-0009); thêm 2.13 (đối soát và canary).
 (4) Phase 3: 3.1 đổi thành parser khai báo trong gói nội dung; 3.3 thêm ngữ cảnh tài sản có khoảng hiệu lực; 3.6 thêm đo text index và `async_insert` (VM-10, VM-11); 3.9 đổi sang ghi bảng local với `insert_quorum`; thêm 3.12 (Content Service), 3.13 (ghim OCSF, VM-13).
 (5) Phase 5: 5.0 thêm 06-10; 5.1 lấy luật từ gói nội dung; 5.5 đổi MV thành Detection Matcher (ADR-0006); 5.7 thêm suppression và giới hạn cảnh báo; 5.9 đổi `safety_lag` thành biên watermark; thêm 5.11 (tầng tín hiệu, luật rủi ro), 5.12 (sức khoẻ luật).
-(6) Phase 6: 6.0, 6.4–6.6 theo hợp đồng ext_edr 0.2 (CEF qua syslog TLS, đối soát phía mini-siem); KT-10 đổi cách đếm.
 (7) Phase 8: 8.2, 8.6 theo quy-trinh-ky-thuat.md mục 5, 7. Thêm mục 20: Phase 9 (collector có quản lý, sau 1.0).
-(8) Mục 4, 14–19: thêm luồng 8.12–8.14, TD-09, TD-10, KT-13..KT-16, F-11, F-12; F-10 kiểm theo danh sách target.
+(8) Mục 4, 15–19: thêm luồng 8.12–8.14, TD-09, TD-10, KT-13..KT-16, F-11, F-12; F-10 kiểm theo danh sách target.
 [plan.md](plan.md) mục 4 và 9 sửa cùng ngày.
 
 **Thay đổi 12/12/2026 (2):** làm một người nên commit thẳng `main`, không PR; theo dõi việc bằng `.scratch/phase-N/` thay milestone GitHub. Sửa nghiệm thu 0.7, 0.10, 0.13; 0.13 không còn chờ 0.12. Sửa theo: grill Phase 0 vòng 2 Q1, vòng 3 Q1, Q2 và bước tách ticket (12/12/2026); ticket ở `.scratch/phase-0/issues/`.
@@ -47,7 +46,7 @@ Mọi phase demo cùng một câu chuyện, mỗi phase thêm một đoạn. K�
 | C | Firewall CEF của `globex` ghi quét cổng; một số dòng hỏng vẫn tra cứu được | 3 |
 | D | Analyst chỉ có quyền `acme` tra "45.9.1.2 còn làm gì?" và không thấy gì của `globex`; câu tra có kiểm toán | 4 |
 | E | Luật Sigma PowerShell mã hoá bật ở chế độ Chạy thử rồi Bật; IP `45.9.1.2` vào danh sách IoC, đối chiếu lùi tìm ra sự kiện 3 ngày trước | 5 |
-| F | ext_edr gửi cảnh báo trên `ws-023` của `acme`; gộp cùng vụ việc với cảnh báo PowerShell; trưởng ca nhận email | 6 |
+| F | Các cảnh báo trên `ws-023` của `acme`, có cảnh báo PowerShell ở đoạn E, gộp vào một vụ việc; trưởng ca nhận email | 6 |
 | G | Mất một broker Kafka, một replica ClickHouse, primary PostgreSQL trong giờ cao điểm; không mất cảnh báo | 7 |
 
 ## 3. Tổng quan phase
@@ -60,7 +59,7 @@ Mọi phase demo cùng một câu chuyện, mỗi phase thêm một đoạn. K�
 | 3 | Chuẩn hoá và kho | v0.3.0 | 4 tuần | 06-1 đầy đủ, 06-5 mục 2–3 | 100% kịch bản `loggen` đúng `class_uid`; parse lỗi tra cứu được; test cách ly ở kho xanh |
 | 4 | Truy cập và tra cứu | v0.4.0 | 5 tuần | 06-3, 06-8 | Đọc chéo tenant 100% rỗng hoặc 403; mọi tra cứu có kiểm toán; 24 giờ < 3 s p95 |
 | 5 | Phát hiện | v0.5.0 | 5 tuần | 06-6 đầy đủ | Recall 100% trên kịch bản hồi quy; báo sai dưới NFR; engine dừng 10 phút bắt kịp |
-| 6 | Cảnh báo, vụ việc, ext_edr | v0.6.0 | 4 tuần | 06-7, 06-2 bản 1.0 | Cùng cảnh báo 3 lần → 1; đối chiếu cảnh báo ext_edr (`externalId` ↔ `alert_id`) khớp 100% theo bộ lọc của Alert sink |
+| 6 | Cảnh báo, vụ việc | v0.6.0 | 4 tuần | 06-7 | Cùng cảnh báo 3 lần → 1 |
 | 7 | Vận hành và beta | v1.0.0-beta.N | 5 tuần | 06-5 mục 4, tài liệu triển khai D10 | Mất 1 node mỗi loại không mất dữ liệu; đạt RPO/RTO; chaos xanh 4 tuần; 1–2 tenant beta |
 | 8 | Phát hành 1.0 | v1.0.0 | 3 tuần | | Mọi NFR có bằng chứng; không lỗi bảo mật mức Cao; không nợ Đỏ |
 | 9 | Collector có quản lý (sau 1.0) | v1.1.0 **(tạm)** | 6 tuần **(tạm)** | 06-11 phần B | Mục 20 |
@@ -81,7 +80,7 @@ gantt
     section Người dùng
     Phase 4 truy cập và tra cứu :p4, after p3, 5w
     Phase 5 phát hiện           :p5, after p4, 5w
-    Phase 6 vụ việc và ext_edr  :p6, after p5, 4w
+    Phase 6 cảnh báo, vụ việc   :p6, after p5, 4w
     section Sản phẩm
     Phase 7 vận hành và beta    :p7, after p6, 5w
     Phase 8 phát hành 1.0       :p8, after p7, 3w
@@ -101,7 +100,6 @@ Phase 4 và 5 có thể chạy song song một phần nếu đội có 3 ngườ
 | 8.6 Tra cứu | 4.6, 4.7 |
 | 8.7 Đăng nhập và kiểm toán | 2.2, 4.2–4.4, 4.8 |
 | 8.8 Tenant và nguồn | 2.1, 2.3, 2.7 |
-| 8.9 ext_edr | 0.6, 6.4, 6.5 |
 | 8.10 IoC | 5.6 |
 | 8.11 Lưu trữ dài hạn | 7.4 |
 | 8.12 Nội dung | 3.1, 3.12, 5.1 |
@@ -117,7 +115,6 @@ Phase 4 và 5 có thể chạy song song một phần nếu đội có 3 ngườ
 | 0.3 | `docs/kien-truc/workspace.dsl` mức L1, L2 khớp HLD mục 6–7 (D3) | 0.1 | `structurizr validate` chạy trong CI (F-10) | CI |
 | 0.4 | Mô hình tenant (D4) và STRIDE biên Internet → Ingest Gateway (D5 phần 1), nhận T-01..T-12 | 0.1 | Mỗi T-xx có biện pháp và nơi kiểm | |
 | 0.5 | Duyệt HLD 03 và các LLD của Phase 1 (bảng mục 3) | | Trạng thái "Đã duyệt" ghi người duyệt | |
-| 0.6 | Gửi 06-2 bản 0.2 (CEF qua syslog TLS) cho người phụ trách ext_edr, ghi phản hồi | | Có biên bản phản hồi về khoá CEF (06-2 mục 3.2) và việc mở 5 của 06-2 | |
 | 0.7 | CI GitHub Actions theo [quy-trinh-ky-thuat.md mục 8](quy-trinh-ky-thuat.md#8-ci): `make check`, golangci-lint với cấu hình ở [quy-tac-code.md mục 12](quy-tac-code.md#12-linter) (F-01), govulncheck (F-09), gitleaks, zizmor, actionlint, markdownlint, kiểm sơ đồ Mermaid dựng được, kiểm toolchain còn hỗ trợ | 0.11 | Một lần push lên `main` chạy đủ các bước trong < 5 phút, xanh; action pin theo SHA; mỗi cổng có bằng chứng phá cố ý làm `make check` đỏ | CI |
 | 0.8 | Compose lab: Kafka 3 broker KRaft, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger theo bảng cổng; `make lab-up`, `make lab-down`, `make lab-certs` (CA lab và chứng chỉ nguồn mẫu) | | `make lab-up` từ máy sạch < 5 phút, mọi dịch vụ healthy | Script kiểm healthy |
 | 0.9 | Spike 2 ngày: nạp 10 triệu dòng `loggen` vào ClickHouse bằng DDL 06-1, đo nén và 3 truy vấn mẫu | 0.8 | Một dòng kết quả trong 06-1 và VM-1 | |
@@ -183,7 +180,7 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 | Việc | Mục tiêu và bàn giao | Phụ thuộc | Nghiệm thu | Test |
 |---|---|---|---|---|
 | 3.0 | Duyệt 06-1 đầy đủ, 06-5 mục 2–3 | | Đã duyệt | |
-| 3.1 | RFC ngữ pháp parser khai báo (06-9 việc mở 1); bước Go `syslog`, `cef`, `leef`, `json`, `kv`, `regex`…; parser `sshd` (trả TD-09), `nginx`, `sysmon`, `ext-edr-cef` viết dạng khai báo trong `content/` | 3.0 | Golden test mỗi parser chạy qua `siemctl content test`; benchmark trong CI, chậm > 10% thì đỏ (F-05) | Golden, benchmark, fuzz |
+| 3.1 | RFC ngữ pháp parser khai báo (06-9 việc mở 1); bước Go `syslog`, `cef`, `leef`, `json`, `kv`, `regex`…; parser `sshd` (trả TD-09), `nginx`, `sysmon` viết dạng khai báo trong `content/` | 3.0 | Golden test mỗi parser chạy qua `siemctl content test`; benchmark trong CI, chậm > 10% thì đỏ (F-05) | Golden, benchmark, fuzz |
 | 3.2 | Mapping OCSF cho Network Activity, HTTP Activity, Process Activity, DNS Activity theo 06-1 mục 5 | 3.1 | 100% kịch bản `loggen` ra đúng `class_uid` | E2E |
 | 3.3 | Làm giàu GeoIP (giấy phép đã chốt) và ngữ cảnh tài sản theo tenant có khoảng hiệu lực (HLD mục 8.8 bước 6), gắn `siem.asset.criticality` theo thời gian sự kiện | 3.1 | Sự kiện có `src_country`; nạp lại tệp hỏng giữ bảng cũ; sự kiện trước `valid_from` không nhận ngữ cảnh mới | Unit, tích hợp |
 | 3.4 | DLQ cho hai topic, `siemctl dlq list`, `siemctl dlq replay` | 1.7 | Phát lại DLQ sau khi sửa parser ra sự kiện đúng, không trùng | Tích hợp |
@@ -238,17 +235,14 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 
 **Diễn tập Phase 5:** Detection Engine dừng 10 phút (bắt kịp, không thiếu cảnh báo, KT-08); ClickHouse dừng 20 phút (ghi `gaps`, backfill xong trong 30 phút sau khi hồi phục).
 
-## 11. Phase 6: Cảnh báo, vụ việc, ext_edr (4 tuần, v0.6.0)
+## 11. Phase 6: Cảnh báo, vụ việc (4 tuần, v0.6.0)
 
 | Việc | Mục tiêu và bàn giao | Phụ thuộc | Nghiệm thu | Test |
 |---|---|---|---|---|
-| 6.0 | Duyệt 06-7; chốt 06-2 bản 1.0 cùng người phụ trách ext_edr | 06-2 việc mở 1, 5 | Hai bên ký duyệt hợp đồng 1.0, gồm khoá CEF bắt buộc | |
+| 6.0 | Duyệt 06-7 | | Đã duyệt | |
 | 6.1 | Vụ việc: gộp, máy trạng thái, SLA, ghi chú, bằng chứng, số vụ việc theo tenant | 6.0 | Bảng test gộp và chuyển trạng thái 06-7 mục 9 xanh | Unit, tích hợp |
 | 6.2 | REST vụ việc và màn hình hàng đợi, chi tiết vụ việc trên console | 6.1, 4.8 | Analyst xử lý trọn đoạn F trên console | E2E trình duyệt |
 | 6.3 | Integration Service: đọc outbox, email, webhook có HMAC, định tuyến theo giờ trực | 6.1 | Gửi lại sau lỗi không thành hai thông báo (cùng delivery id) | Tích hợp với SMTP giả và webhook giả |
-| 6.4 | ext_edr theo hợp đồng 0.2/1.0: nguồn loại `ext-edr` (một chứng chỉ mỗi bản cài), parser `ext-edr-cef`, luật `ext-edr-passthrough`, nhận bản thử, bảng đối soát theo nguồn và ngày | 6.0, 5.5, 3.1 | Gửi cùng thông điệp 3 lần → 1 sự kiện, 1 cảnh báo (KT-09); các ca 06-2 mục 8 xanh | E2E |
-| 6.5 | Fixture CEF chung (06-2 mục 8) chạy trong CI cả hai repo, phía ext_edr qua bộ chuyển CEF của Alert Management và Alert sink | 6.4 | Đổi fixture không qua RFC làm CI đỏ ở cả hai bên | CI |
-| 6.6 | Diễn tập đối soát 7 ngày với ext_edr lab (06-2 mục 7) | 6.4 | Số `externalId` thành cảnh báo khớp 100% số cảnh báo ext_edr đã gửi theo bộ lọc; mọi chênh lệch có giải thích (KT-10) | Diễn tập |
 | 6.7 | Tự giám sát: log của mini-siem vào tenant `platform`, luật cho đăng nhập sai liên tục, đổi quyền ngoài giờ | 6.1 | Hai luật có kịch bản dương tính | E2E |
 | 6.8 | Tuần cứng hoá và diễn tập | tất cả | `docs/dien-tap/phase-6.md` | |
 
@@ -281,18 +275,6 @@ Mục tiêu: một dòng log đi hết đường từ `loggen` tới cảnh báo
 | 8.5 | Trả mọi nợ Đỏ, rà sổ nợ | | Không nợ Đỏ | |
 | 8.6 | `RELEASE.md` theo [quy-trinh-ky-thuat.md mục 5](quy-trinh-ky-thuat.md#5-phát-hành-và-tương-thích): nhánh release, backport, LTS, cam kết tương thích, ngày hết hỗ trợ; `SECURITY.md` với quy trình 24/72 giờ (CMP-10) | | Tài liệu đã duyệt; E2E nâng cấp và hạ cấp N−1 xanh | E2E |
 
-## 14. Việc tích hợp ext_edr
-
-| Việc | Phase | Bên mini-siem | Bên ext_edr |
-|---|---|---|---|
-| 0.6 | 0 | Gửi 06-2 bản 0.2 | Phản hồi về khoá CEF (06-2 mục 3.2) và điểm `cn1` |
-| 3.1 | 3 | Parser `ext-edr-cef` dạng khai báo trong gói nội dung | |
-| 6.0 | 6 | Chốt hợp đồng 1.0 | Ký duyệt; bộ chuyển CEF giữ các khoá bắt buộc |
-| 6.4 | 6 | Nguồn `ext-edr`, parser, luật chuyển tiếp, bản thử, bảng đối soát | Cấu hình đích SIEM, chứng chỉ cho mỗi bản cài, gửi bản thử |
-| 6.5 | 6 | Fixture CEF chung | Chạy bộ chuyển CEF (Go và VRL) qua cùng fixture (việc mở 6 của kế hoạch ext_edr) |
-| 6.6 | 6 | Báo cáo đối soát theo nguồn và ngày | Số cảnh báo đã gửi theo bộ lọc |
-| sau 1.0 | | Hợp đồng 1.1: đồng bộ trạng thái vụ việc ngược về | Nhận và dùng để tinh chỉnh luật |
-
 ## 15. Sổ nợ dự kiến
 
 Mức: Đỏ chặn thoát phase ghi ở cột Trả; Vàng phải trả trước 1.0; Xanh tuỳ.
@@ -324,8 +306,7 @@ Mỗi case có từ phase ghi ở cột Từ và chạy lại ở mọi phase sa
 | KT-06 | Đọc chéo tenant qua mọi đường → rỗng hoặc 403/404 | 3 (kho), 4 (đầy đủ) | CI mỗi lần push |
 | KT-07 | Bản ghi hỏng thành Base Event và tra cứu được | 3 | CI mỗi lần push |
 | KT-08 | Detection dừng 10 phút → bắt kịp, không thiếu cảnh báo | 5 | CI hằng đêm |
-| KT-09 | Cùng cảnh báo 3 lần → 1 cảnh báo | 1 (detection), 6 (ext_edr) | CI mỗi lần push |
-| KT-10 | Đối soát cảnh báo ext_edr (`externalId`) 100% theo bộ lọc của Alert sink | 6 | Diễn tập hằng tuần |
+| KT-09 | Cùng cảnh báo 3 lần → 1 cảnh báo | 1 | CI mỗi lần push |
 | KT-11 | Sửa dòng kiểm toán → `audit verify` phát hiện | 4 | CI hằng đêm |
 | KT-12 | Thu hồi chứng chỉ → kết nối đóng ≤ 5 s | 2 | CI mỗi lần push |
 | KT-13 | Gói nội dung sửa một byte hoặc ký bằng khoá tenant khác → bị từ chối (T-13) | 3 | CI mỗi lần push |
@@ -344,7 +325,7 @@ Mỗi case có từ phase ghi ở cột Từ và chạy lại ở mọi phase sa
 | F-05 | Parser không chậm đi > 10% | 3 |
 | F-06 | Thông lượng và độ trễ NFR | 2 |
 | F-07 | Chất lượng phát hiện | 1 (một luật), 5 (đầy đủ) |
-| F-08 | Hợp đồng không vỡ (`buf breaking`, `oasdiff`, fixture) | 1 (protobuf), 4 (REST), 6 (ext_edr) |
+| F-08 | Hợp đồng không vỡ (`buf breaking`, `oasdiff`) | 1 (protobuf), 4 (REST) |
 | F-09 | `govulncheck`, Trivy | 0 |
 | F-10 | `structurizr validate` và tên container trong DSL khớp HLD bảng 7.1 (`scripts/c4-check.sh`, bật từ 0); container trong DSL khớp danh sách target đăng ký trong `internal/app` (ADR-0005, thêm ở 1) | 0 |
 | F-11 | Không lộ nội dung log của tenant ra log, metric, trace (T-17, KT-15) | 1 |

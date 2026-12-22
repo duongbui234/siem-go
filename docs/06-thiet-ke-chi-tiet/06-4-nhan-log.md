@@ -10,7 +10,7 @@
 
 **Thay đổi 12/12/2026 (6):** mục 4: Ingest Gateway là target của binary `mini-siem` (ADR-0005). Phần Phase 1 đã duyệt. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
 
-**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này, **không phần nào dùng ở Phase 1** (Phase 1 chỉ có syslog TLS + mTLS và Registry YAML; kiểm lại ở ticket 14), làm ở Phase 2 trừ ext_edr ở Phase 6: mục 2, thêm kênh OTLP/HTTP (06-11 mục 2.1), ext_edr gửi CEF qua syslog TLS với một chứng chỉ mỗi bản cài thay HTTPS NDJSON (06-2 mục 2); mục 3, Gateway ghi số đếm vào `audit.counts` (HLD mục 8.13); mục 5.2, Registry thêm `data_region`, kênh nội dung của tenant, ngữ cảnh tài sản có khoảng hiệu lực, sức khoẻ nguồn theo lệch khối lượng (HLD mục 8.8); mục 9, việc đánh giá Vector thay bằng kiểm cấu hình OTel Collector (06-11 mục 2.3, ADR-0009).
+**Thay đổi 12/12/2026:** chưa sửa nội dung. Phần của [HLD 0.2](../03-kien-truc-backend.md) chưa áp vào tài liệu này, **không phần nào dùng ở Phase 1** (Phase 1 chỉ có syslog TLS + mTLS và Registry YAML; kiểm lại ở ticket 14), làm ở Phase 2: mục 2, thêm kênh OTLP/HTTP (06-11 mục 2.1); mục 3, Gateway ghi số đếm vào `audit.counts` (HLD mục 8.13); mục 5.2, Registry thêm `data_region`, kênh nội dung của tenant, ngữ cảnh tài sản có khoảng hiệu lực, sức khoẻ nguồn theo lệch khối lượng (HLD mục 8.8); mục 9, việc đánh giá Vector thay bằng kiểm cấu hình OTel Collector (06-11 mục 2.3, ADR-0009).
 
 **Thay đổi 12/12/2026 (5):** việc mở 6 (cột `status` theo D4), 7 (T-22), 8 (T-23). Sửa theo: ticket `.scratch/phase-0/issues/04-mo-hinh-tenant-va-stride.md`.
 
@@ -32,7 +32,6 @@
 |---|---|
 | 1 | Syslog TLS + mTLS; Registry là tệp YAML nạp lúc khởi động (TD-01); một gateway |
 | 2 | UDP, TCP, RELP, HTTP NDJSON, `/v1/ingest/seq`; Registry PostgreSQL + `WatchSources`; hạn mức, backpressure, nhiều gateway sau LB; nhịp tim nguồn |
-| 6 | Kênh ext_edr (06-2) |
 
 ## 2. Kênh và cổng
 
@@ -344,7 +343,7 @@ Nhóm lỗi theo [quy-tac-code.md mục 3](../quy-tac-code.md#3-lỗi-panic-và-
 
 ## 9. Việc còn mở
 
-1. ~~Thêm cổng RELP 2514 và HTTP vào bảng cổng lab ở plan.md mục 7.~~ Xong 12/12/2026: RELP 2514, HTTPS 8444 (8443 do ext-lab giữ).
+1. ~~Thêm cổng RELP 2514 và HTTP vào bảng cổng lab ở plan.md mục 7.~~ Xong 12/12/2026: RELP 2514, HTTPS 8444 (8443 đã có dự án khác giữ).
 2. UDP qua LB: L4 LB có giữ IP nguồn không (cần để xác thực theo dải IP). Phương án: DSR hoặc PROXY protocol v2 trên TCP; UDP đặt gateway ở mạng có IP thật.
 3. VM-2 nguồn rất nóng.
 4. Dịch vụ ký chứng chỉ: tự viết nhỏ hay dùng step-ca, Vault PKI. Chốt ở Phase 2.

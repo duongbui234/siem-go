@@ -4,7 +4,7 @@
 
 **Trạng thái:** Bản 0.2, Đã duyệt (ddevtk, 12/12/2026). Các mục **(tạm)** và VM-x vẫn mở như ghi trong bài. Các lựa chọn ghi **(tạm)** phụ thuộc một quyết định còn mở; mã `ĐH#n` là việc mở số n trong mục 18 của tài liệu định hướng, `VM-n` là việc còn mở ở [mục 19](#19-quyết-định-và-việc-còn-mở) của tài liệu này. Mã `K1–K13` (khối), `L1–L13` (luồng), `NT-xx` (nguyên tắc), `CMP-xx` (ràng buộc tuân thủ) định nghĩa ở [kiến trúc tổng thể](kien-truc-tong-the.md).
 
-**Thay đổi 11/12/2026:** bản đầu. Viết theo cấu trúc HLD 04.3 của ext_edr; dùng lại các quy tắc đã kiểm chứng ở ext_edr (Ack sau khi ghi bus, `event_id` tất định, `events_raw` → `events`, checkpoint theo `ingest_time`, outbox).
+**Thay đổi 11/12/2026:** bản đầu.
 
 **Thay đổi 12/12/2026 (bản 0.2):** đề xuất của người viết sau bốn báo cáo nghiên cứu ngày 11/12/2026 ([`nghien-cuu/`](nghien-cuu/)), chưa chốt; mỗi thay đổi lớn có ADR ở trạng thái Đề xuất.
 (1) Một binary nhiều target (ADR-0005). Sửa theo: mục 3, 4, 5, 7, 17, 18.
@@ -13,7 +13,6 @@
 (4) Event Sink ghi thẳng bảng local từng shard với `insert_quorum`, đặt tường minh `async_insert` và `deduplicate_insert`; text index thay `tokenbf_v1`. Sửa theo: mục 8.3, 13. Chưa sửa theo: 06-1 mục 6, 06-5 mục 3.
 (5) Nội dung (parser, luật, ánh xạ, danh sách, GeoIP) thành gói có phiên bản và chữ ký, có Content Service (ADR-0008). Sửa theo: mục 7, 8.2, 8.12, 10. Nội dung mới ở 06-9. Chưa sửa theo: 06-5 mục 2 (parser registry), 06-6 mục 6–7.
 (6) Edge collector đổi từ Vector sang OpenTelemetry Collector; collector có quản lý qua OpAMP sau 1.0 (ADR-0009). Sửa theo: mục 4, 6, 19. Nội dung mới ở 06-11. Chưa sửa theo: 06-4 mục 2 (đánh giá Vector, VM-6).
-(7) Hợp đồng ext_edr: CEF qua syslog TLS là kênh chính, một chứng chỉ cho mỗi bản cài ext_edr. Sửa theo: mục 6, 8.9, 11, 19; 06-2 viết lại cùng ngày.
 (8) Đối soát đếm đầu-cuối, canary và Platform Monitor. Sửa theo: mục 7, 8.13, 9, 14.
 (9) Go 1.27; ràng buộc tuân thủ CMP-xx; hai lớp cách ly ClickHouse cụ thể hoá. Sửa theo: mục 3, 5, 12, 16. Chưa sửa theo: `go.mod` (việc 0.11 trong 07).
 
@@ -72,7 +71,7 @@ mini-siem là SIEM đa tenant cho đội SOC cung cấp dịch vụ giám sát (
 
 **Trong phạm vi bản 1.0:**
 
-- Nhận log qua syslog UDP, TCP, TLS (có mTLS), RELP, HTTP NDJSON, OTLP/HTTP; nhận cảnh báo từ ext_edr dạng CEF qua syslog TLS.
+- Nhận log qua syslog UDP, TCP, TLS (có mTLS), RELP, HTTP NDJSON, OTLP/HTTP.
 - Chuẩn hoá sang OCSF bằng parser đóng gói thành nội dung; làm giàu GeoIP, tài sản, nhãn IoC; lọc và che trường theo cấu hình tenant.
 - Lưu nóng trong ClickHouse; lưu dài hạn Parquet trên object storage.
 - Luật theo lịch (SQL, Sigma kèm correlation `event_count`, `value_count`) và luật một sự kiện tức thời; tầng tín hiệu và luật rủi ro theo thực thể; đối chiếu lùi IoC.
@@ -107,7 +106,6 @@ NFR-01..18 (mã, con số, điều kiện và cách đo) nằm ở [02-yeu-cau-p
 | Hợp đồng là tài sản lâu dài | Đổi protobuf, OpenAPI, DDL, mapping OCSF phải có RFC và ADR; CI chạy `buf breaking`, `oasdiff` (F-08) |
 | Mỗi phase phải chạy được đầu-cuối | Kiến trúc cho phép lát cắt mỏng: Phase 1 chỉ cần Ingest Gateway, Normalizer, Event Sink, Detection Engine, Alert & Case |
 | Lab trên một máy | Mọi thành phần chạy được bằng docker compose một node; HA chỉ bật ở profile chuẩn |
-| Tài liệu ext_edr là nội bộ | Chỉ trích số mục, không chép nội dung sang repo này |
 
 ## 4. Phương án đã cân nhắc
 
@@ -125,7 +123,7 @@ NFR-01..18 (mã, con số, điều kiện và cách đo) nằm ở [02-yeu-cau-p
 | Đóng gói (mới ở 0.2) | Một binary `mini-siem`, chọn vai trò bằng `-target` (ADR-0005) | Mỗi container một binary | Một image, một SBOM, một chữ ký cho bản tại chỗ; cùng binary chạy microservices cho SaaS (NC-4 mục 3.2) |
 | Nội dung (mới ở 0.2) | Gói có phiên bản và chữ ký, Content Service (ADR-0008) | Parser và luật biên dịch cứng trong binary | Nội dung đổi nhanh hơn phần mềm; bản tại chỗ cần cập nhật luật không cần nâng phiên bản |
 | Cổng API | Envoy + `ext_authz` gọi Identity & Access **(tạm)** | Cổng tự viết bằng Go | Không tự viết proxy; quyết định trong LLD 06-8 |
-| Edge collector (ĐH#5, đổi ở 0.2) | OpenTelemetry Collector theo cấu hình mẫu của mini-siem; có quản lý qua OpAMP sau 1.0 (ADR-0009) | Vector (chọn tạm ở 0.1); tự viết agent | Nguồn `syslog` của Vector không có Ack đầu-cuối và Vector không có quản lý đội (NC-3 mục 4.3); tự viết agent trùng ext_edr và chặn lõi SIEM |
+| Edge collector (ĐH#5, đổi ở 0.2) | OpenTelemetry Collector theo cấu hình mẫu của mini-siem; có quản lý qua OpAMP sau 1.0 (ADR-0009) | Vector (chọn tạm ở 0.1); tự viết agent | Nguồn `syslog` của Vector không có Ack đầu-cuối và Vector không có quản lý đội (NC-3 mục 4.3); tự viết agent chặn lõi SIEM |
 
 ## 5. Bộ công nghệ
 
@@ -150,7 +148,6 @@ NFR-01..18 (mã, con số, điều kiện và cách đo) nằm ở [02-yeu-cau-p
 flowchart LR
     src["Nguồn log của khách<br/>máy chủ, firewall, ứng dụng"]
     edge["Collector tại khách<br/>OTel Collector, tuỳ chọn"]
-    ext["ext_edr<br/>cảnh báo EDR"]
     analyst["Analyst và trưởng ca SOC"]
     admin["Quản trị nền tảng"]
     siem(("mini-siem"))
@@ -163,7 +160,6 @@ flowchart LR
     src --> edge
     edge -- "HTTP NDJSON có số thứ tự, OTLP/HTTP" --> siem
     siem -. "OpAMP, sau 1.0" .-> edge
-    ext -- "CEF qua syslog TLS, hợp đồng 06-2" --> siem
     tip -- "IoC" --> siem
     hub -- "gói nội dung, trực tuyến hoặc tệp" --> siem
     analyst -- "Web Console, REST" --> siem
@@ -442,7 +438,7 @@ Mọi luật, dù chạy theo lịch hay tức thời, cho ra **tín hiệu** tr
 
 | Kiểu luật | Chạy ở | Đầu vào | Ví dụ |
 |---|---|---|---|
-| Một sự kiện | Detection Matcher, tức thời | `events.norm` | PowerShell có `-enc`; ext_edr chuyển tiếp; khớp nhãn IoC |
+| Một sự kiện | Detection Matcher, tức thời | `events.norm` | PowerShell có `-enc`; khớp nhãn IoC |
 | Ngưỡng và correlation (`event_count`, `value_count`) | Detection Scheduler, theo lịch | ClickHouse `events` | 5 lần SSH lỗi từ một IP trong 5 phút |
 | Chuỗi có thứ tự (`temporal`, `temporal_ordered`) | Detection Scheduler, theo lịch, `windowFunnel` | ClickHouse `events` | Đăng nhập lạ rồi tạo tài khoản trong 10 phút; sau Phase 5 |
 | Rủi ro | Detection Scheduler, theo lịch | ClickHouse `signals` | Một host có tổng điểm ≥ 100 hoặc ≥ 3 tactic MITRE khác nhau trong 24 giờ |
@@ -529,7 +525,6 @@ sequenceDiagram
 - Cảnh báo, vụ việc, dòng thời gian, kiểm toán và outbox ghi trong một giao dịch PostgreSQL.
 - Upsert theo `alert_id` là cách bỏ trùng duy nhất; cùng cảnh báo đến 3 lần vẫn là 1 cảnh báo (tiêu chí Phase 6).
 - Trạng thái vụ việc: Mới → Đang xử lý → Chờ khách → Đã xử lý hoặc Cảnh báo sai; mở lại được. Mọi chuyển trạng thái có kiểm toán và kiểm tra quyền.
-- Cảnh báo từ ext_edr đi cùng đường (Normalizer → `events.norm` → luật chuyển tiếp tức thời trong Detection Matcher), giữ `ext_alert_id` để đối soát.
 - Cảnh báo mang `risk_score`, MITRE tactic và technique, danh sách `signal_id` làm bằng chứng. Vụ việc hiển thị dòng thời gian tín hiệu của thực thể trong N ngày (06-10 mục 4), để analyst thấy cả những tín hiệu không thành cảnh báo.
 - **Suppression từ hàng đợi** (06-10 mục 5): analyst chọn "không báo lại" trên một cảnh báo, chọn tổ hợp trường và thời hạn bắt buộc (tối đa 30 ngày). Alert & Case kiểm quyền, ghi kiểm toán, gọi API của Detection Scheduler để tạo suppression; Detection là nơi duy nhất áp suppression.
 
@@ -583,10 +578,6 @@ sequenceDiagram
 | 4 | Registry | Ghi outbox; luồng `WatchSources` đẩy thay đổi tới mọi Ingest Gateway |
 | 5 | Source health | Gateway ghi `source.heartbeat` mỗi phút cho mỗi nguồn đang gửi; Registry tính nguồn im lặng quá ngưỡng và khối lượng lệch so với cùng giờ tuần trước, tạo cảnh báo vận hành **gửi được cho tenant** (không chỉ hiển thị) |
 | 6 | Ngữ cảnh tài sản | Tenant nhập tài sản và danh tính (CSV, REST, sau này đồng bộ từ CMDB hay AD qua Integration Service); mỗi thay đổi đóng bản ghi cũ bằng `valid_to` và mở bản mới, để làm giàu theo đúng thời điểm sự kiện |
-
-### 8.9 Nhận cảnh báo từ ext_edr (LLD 06-2)
-
-ext_edr là một nguồn loại `ext-edr`. ext_edr cài tại chỗ, mỗi khách một máy chủ, và đã có sẵn khâu gửi cảnh báo sang SIEM dạng CEF hoặc LEEF qua syslog TLS (04.3 của ext_edr, mục 9.10 bước 14 và mục 11.4). Vì vậy kênh chính là **CEF qua syslog TLS**, một chứng chỉ client cho mỗi bản cài ext_edr, ánh xạ tới đúng một tenant. Parser `ext-edr-cef` map sang Detection Finding (2004); `event_id` tính từ nội dung thông điệp đã chuẩn hoá, nên bản gửi lại không thành sự kiện mới khi đọc. Luật chuyển tiếp tức thời trong Detection Matcher biến mỗi Detection Finding thành cảnh báo, giữ mức độ và `ext_alert_id`. Syslog TLS không có Ack ứng dụng; độ đầy đủ được kiểm bằng nhịp im lặng của nguồn và đối soát số cảnh báo theo ngày. Hợp đồng (trường CEF, phiên bản, đối soát) nằm ở [06-2](06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md). Kênh HTTPS NDJSON có Ack để dành cho hợp đồng 1.1 nếu ext_edr thêm được.
 
 ### 8.10 IoC (LLD 06-6)
 
@@ -711,7 +702,6 @@ Mỗi kho dữ liệu chỉ có một dịch vụ được ghi. Dịch vụ khá
 | Web Console → API Gateway | REST | `/v1/...` OpenAPI | 06-3 |
 | Dịch vụ ↔ dịch vụ qua dữ liệu | Kafka | topic ở mục 9 | 06-1 |
 | Dịch vụ → Integration | Outbox PostgreSQL | bảng `*.outbox` | 06-7 |
-| ext_edr → Ingest Gateway | Syslog TLS, CEF | hợp đồng 06-2 | 06-2 |
 | Collector → Ingest Gateway | HTTP NDJSON có số thứ tự, OTLP/HTTP | 06-4 | 06-4 |
 | Collector ↔ Fleet Manager (sau 1.0) | OpAMP qua WebSocket, mTLS | 06-11 | 06-11 |
 
@@ -838,7 +828,7 @@ Mã T-xx (mối đe doạ, loại STRIDE, biên, biện pháp, nơi kiểm) nằ
 | Profile | Dùng cho | Thành phần |
 |---|---|---|
 | Lab | Phát triển, CI E2E | docker compose một node mỗi loại; một tiến trình `mini-siem -target=all`; cổng theo [plan.md mục 7](plan.md); không HA |
-| Tại chỗ một tenant | Doanh nghiệp tự vận hành, khách ext_edr | Docker Compose hoặc Kubernetes nhỏ, trình cài từ gói phát hành; ba tiến trình `mini-siem`: `-target=ingest` (gateway), `-target=pipeline` (normalizer, event-sink, detection-matcher), `-target=control` (còn lại); Kafka 1–3, ClickHouse 1×2, PostgreSQL 1–2 tuỳ cấu hình; một tenant cố định cộng `platform` (NFR-16) |
+| Tại chỗ một tenant | Doanh nghiệp tự vận hành | Docker Compose hoặc Kubernetes nhỏ, trình cài từ gói phát hành; ba tiến trình `mini-siem`: `-target=ingest` (gateway), `-target=pipeline` (normalizer, event-sink, detection-matcher), `-target=control` (còn lại); Kafka 1–3, ClickHouse 1×2, PostgreSQL 1–2 tuỳ cấu hình; một tenant cố định cộng `platform` (NFR-16) |
 | Chuẩn | SaaS đa tenant | Kubernetes + Helm; mỗi target một Deployment; Kafka 3, ClickHouse 2×2 + Keeper 3, PostgreSQL 2, mỗi target ≥ 2 bản |
 | Silo | Khách rất lớn (ĐH#8) | Như chuẩn nhưng ClickHouse và topic riêng cho một tenant; dịch vụ điều khiển dùng chung |
 | Không Internet | Tại chỗ trong mạng cách ly | Như tại chỗ; gói nội dung, GeoIP, bản cập nhật nhận qua tệp có chữ ký (`siemctl content import`) |
@@ -879,7 +869,7 @@ deploy/{compose,helm,installer}/
 - `internal/<container>` không import `internal/<container khác>`; dùng chung chỉ qua `internal/platform`, `internal/contract`, `internal/tenant`, `internal/storage/chquery` và `gen/`.
 - Chỉ `internal/sink`, `internal/search`, `internal/detect`, `internal/archive`, `internal/monitor` được import `internal/storage/chquery`; không gói nào ngoài `chquery` được import `clickhouse-go`.
 - Chỉ `internal/app` được import mọi `internal/<container>`, để đăng ký target; `internal/app` không chứa logic nghiệp vụ.
-- Mỗi target mới cần một luật depguard của riêng nó (cách ext_edr đang làm).
+- Mỗi target mới cần một luật depguard của riêng nó.
 
 ## 19. Quyết định và việc còn mở
 
@@ -910,7 +900,6 @@ deploy/{compose,helm,installer}/
 | `storage_class` ≤ 8 gói lưu trữ, TTL theo cột | ĐH#6 gói lưu trữ |
 | Silo cho khách lớn | ĐH#8 |
 | Sigma là định dạng nhập luật | ĐH#3 |
-| Tên khoá CEF trong hợp đồng ext_edr | ĐH#4; phía ext_edr có việc mở tương ứng về bộ chuyển CEF dùng chung (06-2) |
 | OpenTelemetry Collector làm edge collector khuyến nghị (thay Vector của 0.1) | ĐH#5, ADR-0009 |
 | Tìm văn bản trên `raw_data` bằng text index của ClickHouse | ĐH#12, VM-11 |
 | Không có cổng khách hàng ở 1.0 | ĐH#11 |
@@ -926,7 +915,6 @@ deploy/{compose,helm,installer}/
 | VM-5 | Kiểm chứng row policy dùng custom setting trên bản ClickHouse chọn, trên bảng local, với các ràng buộc ở mục 12 | Phase 3 |
 | VM-6 | ~~Edge collector Vector~~. Thay bằng: kiểm cấu hình mẫu OTel Collector (`filelog`, `windowseventlog`, persistent queue với `block_on_overflow: true`, `max_elapsed_time: 0`) không mất khi Ingest Gateway trả `503` kéo dài và khi Collector bị kill | Phase 2 |
 | VM-7 | `insert_deduplication_token` có đi qua MV `events_raw` → `events` như mong đợi không. Tài liệu ClickHouse 26.2 nói có (NC-3 mục 1.6); còn lại là test xác nhận | Phase 3 |
-| VM-8 | ~~Định danh ổn định cho mỗi lần khớp của ext_edr (`ext_match_id`)~~. Không còn chặn: kênh CEF dùng `event_id` theo nội dung (06-2 mục 4) | Phase 6 |
 | VM-9 | RLS PostgreSQL có đáng chi phí vận hành không, hay chỉ dựa vào lớp repo | Phase 4 |
 | VM-10 | `async_insert = 1, wait_for_async_insert = 1` so với `async_insert = 0` và lô dài hơn: số part, độ trễ, CPU ở 50k EPS (NC-3 mục 1.6) | Phase 3 |
 | VM-11 | Chi phí text index `idx_raw` ở 100k EPS: thông lượng INSERT, dung lượng, p95 tra cứu; phương án lùi là chỉ index `observables` | Phase 3 |
@@ -942,7 +930,6 @@ deploy/{compose,helm,installer}/
 | LLD | Nội dung |
 |---|---|
 | [06-1 Lược đồ sự kiện và kho](06-thiet-ke-chi-tiet/06-1-luoc-do-su-kien.md) | Envelope, `event_id`, mapping OCSF, DDL ClickHouse và PostgreSQL |
-| [06-2 Hợp đồng ext_edr](06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md) | Kênh, trường, đối soát |
 | [06-3 Giao diện API](06-thiet-ke-chi-tiet/06-3-giao-dien-api.md) | gRPC nội bộ, REST công khai, quy ước lỗi |
 | [06-4 Nhận log](06-thiet-ke-chi-tiet/06-4-nhan-log.md) | Ingest Gateway, Registry |
 | [06-5 Chuẩn hoá và ghi kho](06-thiet-ke-chi-tiet/06-5-chuan-hoa-va-ghi-kho.md) | Normalizer, Event Sink, Archiver |

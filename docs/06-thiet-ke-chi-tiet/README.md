@@ -12,9 +12,9 @@
 
 **Thay đổi 12/12/2026 (2):** mục Khuôn trỏ tới `docs/mau/lld.md`. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
 
-**Thay đổi 12/12/2026:** thêm 06-9, 06-10, 06-11 theo HLD 0.2; 06-2 viết lại thành hợp đồng 0.2 (CEF qua syslog TLS); các LLD 06-1, 06-3 đến 06-8 có dòng "Thay đổi 12/12/2026" liệt kê phần của HLD 0.2 chưa áp vào. Khuôn LLD thêm mục "Sẵn sàng vận hành" và danh sách 11 tiêu chí theo [quy-trinh-ky-thuat.md mục 2](../quy-trinh-ky-thuat.md#2-thiết-kế-trước-mã).
+**Thay đổi 12/12/2026:** thêm 06-9, 06-10, 06-11 theo HLD 0.2; các LLD 06-1, 06-3 đến 06-8 có dòng "Thay đổi 12/12/2026" liệt kê phần của HLD 0.2 chưa áp vào. Khuôn LLD thêm mục "Sẵn sàng vận hành" và danh sách 11 tiêu chí theo [quy-trinh-ky-thuat.md mục 2](../quy-trinh-ky-thuat.md#2-thiết-kế-trước-mã).
 
-LLD là tầng nằm giữa [HLD 03](../03-kien-truc-backend.md) và mã. Theo [CLAUDE.md](../../CLAUDE.md), mỗi phần phải có LLD được duyệt trước khi viết mã; đổi hợp đồng (protobuf, OpenAPI, DDL, mapping OCSF, hợp đồng ext_edr) cần RFC và ADR.
+LLD là tầng nằm giữa [HLD 03](../03-kien-truc-backend.md) và mã. Theo [CLAUDE.md](../../CLAUDE.md), mỗi phần phải có LLD được duyệt trước khi viết mã; đổi hợp đồng (protobuf, OpenAPI, DDL, mapping OCSF) cần RFC và ADR.
 
 ## Nền tảng
 
@@ -23,7 +23,6 @@ Các tài liệu này định nghĩa thứ mà nhiều thành phần dùng chung
 | LLD | Nội dung | Phase cần bản duyệt |
 |---|---|---|
 | [06-1 Lược đồ sự kiện và kho](06-1-luoc-do-su-kien.md) | Envelope, `event_id`, protobuf trên bus, mapping OCSF, DDL ClickHouse, quy ước PostgreSQL, hợp đồng đọc | 1 (phần sshd), 3 (đầy đủ) |
-| [06-2 Hợp đồng ext_edr](06-2-hop-dong-ext-edr.md) | CEF qua syslog TLS, khoá CEF, ánh xạ OCSF, mức độ, đối soát phía mini-siem | 6 (bản 0.2 từ Phase 0) |
 | [06-3 Giao diện API](06-3-giao-dien-api.md) | gRPC nội bộ, REST công khai, lỗi, phân trang, idempotency | 1 (Registry, alert đọc), 4 (đầy đủ) |
 | [06-12 Nền tảng ứng dụng](06-12-nen-tang-ung-dung.md) | Bảng target và vòng đời, cấu hình, log có che, cổng quản trị, `tenant.ID`, định danh tất định, `kafkax`, `pgdb`, `testkit` | 1 |
 | [06-13 Migration kho và `chquery`](06-13-migration-va-chquery.md) | `siemctl migrate`, tệp migration ClickHouse và PostgreSQL, tài khoản và row policy, client `chquery` bắt buộc tenant | 1 |

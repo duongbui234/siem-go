@@ -22,7 +22,6 @@ Nguồn đang dựa vào: Luật An ninh mạng 116/2025 Điều 28–29, Nghị
 3. Khi một MSSP khác mua mini-siem để tự vận hành dịch vụ cho khách của họ: giấy phép dịch vụ thuộc MSSP đó, chủ phần mềm có nghĩa vụ gì thêm không?
 4. Hồ sơ, điều kiện (nhân sự, kỹ thuật, vốn) và thời gian xin giấy phép là gì? Có cần chứng nhận hợp chuẩn, hợp quy cho sản phẩm trước khi bán không?
 5. Cho khách dùng thử miễn phí (beta, không thu phí) trước khi có giấy phép có được không?
-6. Tích hợp với ext_edr (sản phẩm EDR của cùng hệ sinh thái) có làm thay đổi loại giấy phép cần có không?
 
 ## CMP-06: xử lý dữ liệu cá nhân, DPIA
 

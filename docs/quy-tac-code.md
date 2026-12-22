@@ -236,7 +236,7 @@ Tenant sai là sự cố nặng nhất của sản phẩm (F-03), nên luật �
 
 ## 11. Test
 
-- Chỉ dùng thư viện chuẩn `testing` và `github.com/google/go-cmp/cmp` để so sánh; không dùng thư viện assert (Google Style Guide; ext_edr cũng làm vậy). Thông điệp lỗi theo mẫu `Hàm(đầu vào) = nhận được, muốn mong đợi` hoặc diff `(-muốn +nhận)`.
+- Chỉ dùng thư viện chuẩn `testing` và `github.com/google/go-cmp/cmp` để so sánh; không dùng thư viện assert (Google Style Guide). Thông điệp lỗi theo mẫu `Hàm(đầu vào) = nhận được, muốn mong đợi` hoặc diff `(-muốn +nhận)`.
 - Test dạng bảng, mỗi ca có trường `name`, chạy bằng `t.Run`; `t.Parallel()` khi ca không dùng chung trạng thái.
 - `t.Fatalf` khi bước sau phụ thuộc bước trước; `t.Errorf` để báo hết sai khác trong một lần chạy.
 - Hàm trợ giúp gọi `t.Helper()`; dọn dẹp bằng `t.Cleanup`, không `defer` trong hàm trợ giúp.

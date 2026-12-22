@@ -16,5 +16,5 @@
 ## Comments
 
 - 12/12/2026: `LICENSE` độc quyền tạm (tiếng Anh, "All rights reserved", không cấp quyền nào, thành phần bên thứ ba giữ giấy phép riêng); README thêm mục Giấy phép và sửa mục Đóng góp còn ghi nhánh, PR.
-- 16 câu hỏi cho luật sư ở `docs/phap-ly/cau-hoi-luat-su.md`: 6 câu CMP-04 (phần mềm tại chỗ, SaaS, MSSP mua lại, hồ sơ, dùng thử, ext_edr), 8 câu CMP-06 (bên xử lý hay kiểm soát, DPIA, DPA, dữ liệu nhạy cảm, xung đột xoá 20–30 ngày với lưu 12 tháng, lưu tại Việt Nam, sự cố), 2 câu chung (giấy phép cuối, CMP còn thiếu).
+- 15 câu hỏi cho luật sư ở `docs/phap-ly/cau-hoi-luat-su.md`: 5 câu CMP-04 (phần mềm tại chỗ, SaaS, MSSP mua lại, hồ sơ, dùng thử), 8 câu CMP-06 (bên xử lý hay kiểm soát, DPIA, DPA, dữ liệu nhạy cảm, xung đột xoá 20–30 ngày với lưu 12 tháng, lưu tại Việt Nam, sự cố), 2 câu chung (giấy phép cuối, CMP còn thiếu).
 - Kiến trúc tổng thể mục 11.2 ghi ddevtk phụ trách, hạn trước Phase 7; plan.md mục 9 đánh dấu hai dòng pháp lý.

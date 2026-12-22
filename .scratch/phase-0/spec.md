@@ -62,7 +62,7 @@ Sau Phase 0, ddevtk có:
 **Lab**
 
 21. Là ddevtk, tôi muốn `make lab-up` dựng Kafka 3 broker KRaft, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger trên một máy, để thử mọi thứ mà không dựng tay.
-22. Là ddevtk, tôi muốn lab dùng project name riêng và cổng theo bảng cổng, với ClickHouse native ở 19001 và Ingest HTTPS ở 8444, để không đụng flashsale và ext-lab đang chạy trên cùng máy.
+22. Là ddevtk, tôi muốn lab dùng project name riêng và cổng theo bảng cổng, với ClickHouse native ở 19001 và Ingest HTTPS ở 8444, để không đụng các dự án khác đang chạy trên cùng máy.
 23. Là ddevtk, tôi muốn mọi image lab ghim theo digest (ClickHouse 26.8 LTS, PostgreSQL 18, Kafka 4.x mới nhất), để lab hôm nay và lab tháng sau giống nhau.
 24. Là ddevtk, tôi muốn `make lab-up` tự kiểm sau khi dựng: mọi dịch vụ healthy, nghe đúng cổng, đúng phiên bản, Kafka áp RF 3 và `min.insync.replicas=2`, để biết lab đúng thiết kế chứ không chỉ "đã chạy".
 25. Là ddevtk, tôi muốn `make lab-up` báo tổng thời gian, để kiểm được tiêu chí thoát dưới 5 phút.
@@ -79,7 +79,6 @@ Sau Phase 0, ddevtk có:
 33. Là ddevtk, tôi muốn D4 có sơ đồ vòng đời tenant (Hoạt động, Tạm ngừng, Đã xoá) với hệ quả cho nhận log, luật, tra cứu, cảnh báo, để các LLD áp cùng một nghĩa.
 34. Là ddevtk, tôi muốn D5 phần 1 liệt kê T-01..T-20 ở biên Internet → Ingest Gateway, mỗi mối có biện pháp và nơi kiểm, để LLD Phase 1 có danh sách đe doạ phải chặn.
 35. Là ddevtk, tôi muốn C4 mức 1 và 2 viết bằng mã khớp HLD mục 6–7, để sơ đồ không lệch kiến trúc.
-36. Là ddevtk, tôi muốn khoá CEF trong 06-2 được đối chiếu với những gì ext_edr thật sự phát ra, để hợp đồng ext_edr không chỉ đúng trên giấy.
 
 **Quyết định cần duyệt**
 
@@ -97,7 +96,7 @@ Sau Phase 0, ddevtk có:
 
 ## Implementation Decisions
 
-**Thứ tự:** hạ tầng repo (0.10, 0.11, 0.7, 0.8, 0.13), rồi tài liệu (0.2, 0.4, 0.3, 0.6), duyệt chen vào khi ddevtk có thời gian (0.1 trước, rồi 0.12 và 0.5, rồi 0.14), spike 0.9 và pháp lý 0.15 cuối cùng.
+**Thứ tự:** hạ tầng repo (0.10, 0.11, 0.7, 0.8, 0.13), rồi tài liệu (0.2, 0.4, 0.3), duyệt chen vào khi ddevtk có thời gian (0.1 trước, rồi 0.12 và 0.5, rồi 0.14), spike 0.9 và pháp lý 0.15 cuối cùng.
 
 **Theo dõi việc**
 
@@ -140,8 +139,6 @@ Sau Phase 0, ddevtk có:
 - ADR-0003: dải IP chỉ là danh tính khi listener UDP/TCP nằm ở mạng riêng (bản tại chỗ, VPN site-to-site của tenant). Trên Internet chỉ nhận TLS, RELP-TLS, HTTPS hoặc qua collector. 06-4 thêm cờ listener chỉ ở mạng riêng.
 - ADR-0004: khách tại chỗ một máy chạy profile Lab, công bố không cam kết NFR-05; không thêm profile thứ ba. Ghi vào giới hạn công bố của HLD.
 
-**0.6:** đọc mã ext_edr trên máy (chỉ đọc), đối chiếu khoá CEF và việc mở 5 của 06-2, ghi kết quả vào 06-2 thay cho "biên bản phản hồi". ddevtk là người phụ trách cả hai phía.
-
 **0.9 spike:** ClickHouse của lab, 10 triệu dòng `loggen`. Hai bảng: DDL 06-1 hiện tại và DDL `JSON` của RFC-0001. Đo kích thước trên đĩa, tỉ lệ nén, thời gian nạp, 3 truy vấn mẫu của VM-1, một truy vấn lọc `firewall_rule.name`. Kết quả một dòng vào 06-1 và RFC-0001, kèm bảng chi tiết trong RFC.
 
 **0.15:** `LICENSE` độc quyền, "All rights reserved". Danh sách câu hỏi CMP-04, CMP-06 có ddevtk là người phụ trách, hạn trước Phase 7.
@@ -169,6 +166,6 @@ Sau Phase 0, ddevtk có:
 ## Further Notes
 
 - Máy dev có 20 nhân, 38 GB RAM, còn khoảng 41 GB trống trên ổ. Spike 10 triệu dòng và lab đầy đủ vừa đủ. Dọn lab bằng `make lab-down` sau spike.
-- Trên máy đang chạy flashsale (5432, 6379, 9000, 9001, 9090, 9200…) và ext-lab (8443, có ClickHouse và Redpanda riêng). Lab mini-siem không được dùng chung mạng hay volume với hai dự án đó.
+- Trên máy đang chạy flashsale (5432, 6379, 9000, 9001, 9090, 9200…). Lab mini-siem không được dùng chung mạng hay volume với dự án đó.
 - Go mới nhất là 1.27.5; 1.26 vẫn còn hỗ trợ.
 - Phase 0 dự kiến 2 tuần từ 11/12/2026.

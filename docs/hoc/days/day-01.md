@@ -51,7 +51,7 @@ go doc -all context | less
 
 **SIEM** (Security Information and Event Management) gom log từ mọi nơi trong tổ chức (máy chủ, máy trạm, firewall, ứng dụng web, cloud) về một chỗ, chuẩn hoá, lưu trữ, rồi **phân tích để phát hiện tấn công** và phục vụ **điều tra**.
 
-Người dùng chính là **SOC** (Security Operations Center): đội trực 24/7, nhận cảnh báo, điều tra, ứng phó. Công ty như ACME bán SOC dưới dạng dịch vụ (SOCaaS, MDR), nghĩa là **một SIEM phục vụ nhiều khách hàng**. Từ đó sinh ra yêu cầu **đa tenant**: dữ liệu khách A tuyệt đối không lẫn sang khách B. Đây là lý do mọi `Record` trong code đều có `Tenant`.
+Người dùng chính là **SOC** (Security Operations Center): đội trực 24/7, nhận cảnh báo, điều tra, ứng phó. Nhiều công ty bán SOC dưới dạng dịch vụ (SOCaaS, MDR), nghĩa là **một SIEM phục vụ nhiều khách hàng**. Từ đó sinh ra yêu cầu **đa tenant**: dữ liệu khách A tuyệt đối không lẫn sang khách B. Đây là lý do mọi `Record` trong code đều có `Tenant`.
 
 ### 2.2 Log, event, alert, incident
 

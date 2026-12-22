@@ -14,7 +14,7 @@ Mọi luật, tra cứu, ánh xạ Sigma và tích hợp đều phụ thuộc v�
 
 - Luật viết theo lớp sự kiện (đăng nhập, tiến trình, mạng) thay vì theo từng sản phẩm.
 - Ánh xạ Sigma sang cột có sẵn.
-- Trao đổi với hệ khác (Amazon Security Lake, công cụ dùng OCSF) và với ext_edr.
+- Trao đổi với hệ khác (Amazon Security Lake, công cụ dùng OCSF).
 - Chuẩn mở, có quản trị, có lịch phát hành.
 
 ## Phương án đã cân nhắc

@@ -8,14 +8,13 @@
 
 ## Bối cảnh và vấn đề
 
-Wazuh mạnh vì có agent riêng: thu log, FIM, inventory, SCA, phản ứng, quản lý tập trung (NC-2). Câu hỏi là mini-siem có viết agent riêng không, và nếu không thì log từ máy chủ và máy trạm của khách vào bằng gì, có Ack đầu-cuối và không mất khi gateway quá tải. Phía endpoint, ACME đã có ext_edr (agent EDR Windows của nhóm khác), gửi cảnh báo sang mini-siem qua CEF (06-2).
+Wazuh mạnh vì có agent riêng: thu log, FIM, inventory, SCA, phản ứng, quản lý tập trung (NC-2). Câu hỏi là mini-siem có viết agent riêng không, và nếu không thì log từ máy chủ và máy trạm của khách vào bằng gì, có Ack đầu-cuối và không mất khi gateway quá tải.
 
 ## Yếu tố quyết định
 
 - Lõi SIEM (nhận, chuẩn hoá, kho, phát hiện, cảnh báo) phải xong trước 1.0; agent riêng là một sản phẩm nữa, đa nền tảng, có quyền cao trên máy khách.
 - "Không mất sau Ack" phải đúng tới tận nguồn: collector cần đệm đĩa và gửi lại khi gateway trả 503.
 - Quản lý đội collector (cấu hình, phiên bản, sức khoẻ) là nhu cầu thật của MSSP.
-- Không trùng việc với ext_edr.
 
 ## Phương án đã cân nhắc
 
@@ -30,7 +29,7 @@ Chọn **phương án 1**, chi tiết ở [06-11](../06-thiet-ke-chi-tiet/06-11-
 
 - Từ Phase 2: Ingest Gateway nhận OTLP/HTTP logs và HTTP NDJSON có số thứ tự; cấu hình mẫu OTel Collector (filelog, windowseventlog, `file_storage`, hàng đợi đĩa, thử lại không giới hạn) kiểm bằng bộ ca của 06-11 mục 2.3 (VM-6).
 - Phase 9 (sau 1.0): "mini-siem collector" là bản build OTel Collector rút gọn chạy dưới OpAMP Supervisor; Fleet Manager là máy chủ OpAMP; đăng ký bằng token và CSR qua HTTPS riêng.
-- Endpoint EDR, phản ứng, quét lỗ hổng: dùng ext_edr. FIM và inventory xét sau 1.0.
+- Không làm agent EDR, phản ứng trên máy, quét lỗ hổng. FIM và inventory xét sau 1.0.
 
 ### Hệ quả
 
@@ -56,7 +55,7 @@ Chọn **phương án 1**, chi tiết ở [06-11](../06-thiet-ke-chi-tiet/06-11-
 ### Agent riêng kiểu Wazuh
 
 - Ưu: kiểm soát toàn bộ; FIM, SCA, phản ứng trong một gói.
-- Nhược: một sản phẩm nữa, đa nền tảng, quyền cao; trùng ext_edr; chặn lõi SIEM nhiều tháng.
+- Nhược: một sản phẩm nữa, đa nền tảng, quyền cao; chặn lõi SIEM nhiều tháng.
 
 ### Vector
 

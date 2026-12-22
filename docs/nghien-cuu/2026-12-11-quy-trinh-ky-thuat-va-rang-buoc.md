@@ -181,8 +181,8 @@ Loki viết thành tài liệu nội bộ `CODING_STANDARDS.md`: luôn kiểm l�
 | `testing/synctest` | GA từ Go 1.25 [14] | Bắt buộc với code có thời gian | Lập lịch luật, SLA, retry, batch flush, hạn mức |
 | Fuzzing Go native | Prometheus, Kubernetes, Teleport [17]; [27] | **Ưu tiên cao** | Parser syslog RFC 5424/3164, CEF/LEEF, NDJSON, RELP; mapping OCSF; bộ dịch truy vấn sang SQL; giải mã envelope |
 | Property-based | (`pgregory.net/rapid`, chưa mở lại) | Có, ở chỗ có bất biến | "Mọi SQL sinh ra đều có vị từ `tenant_id`"; bỏ trùng cảnh báo có tính idempotent; parse rồi in lại ra cùng giá trị |
-| Tích hợp với testcontainers | ext_edr đang dùng; [30] | Bắt buộc (medium) | Kafka, ClickHouse, PostgreSQL thật; không mock database |
-| Contract test | `buf breaking`, `oasdiff` (đã có trong HLD, F-08) | Bắt buộc | proto, OpenAPI, DDL, golden file OCSF, hợp đồng ext_edr |
+| Tích hợp với testcontainers | [30] | Bắt buộc (medium) | Kafka, ClickHouse, PostgreSQL thật; không mock database |
+| Contract test | `buf breaking`, `oasdiff` (đã có trong HLD, F-08) | Bắt buộc | proto, OpenAPI, DDL, golden file OCSF |
 | E2E bằng Compose và `loggen` | Theo kế hoạch Phase 1 | Bắt buộc (large) | Kịch bản tấn công tới cảnh báo; đếm số Ack bằng số dòng trong kho (F-04) |
 | Hồi quy chất lượng phát hiện | F-07 | Bắt buộc | Recall và tỉ lệ báo sai trên bộ dữ liệu cố định |
 | Benchmark và so sánh hồi quy | CockroachDB, Vault, Prometheus [17] | Có | Đường nóng: parse, encode, batch insert; dùng `benchstat` so với `main` |
@@ -360,14 +360,14 @@ mini-siem/
 
 - Khách SOC trong nước cài bằng Docker Compose sẽ vận hành một image, một số phiên bản, một SBOM, một chữ ký. Cùng binary đó chạy microservices trên Kubernetes cho bản SaaS [19].
 - Có `-target=all` cho lab và test e2e.
-- Ranh giới giữa container giữ bằng `depguard`: `internal/<container>` không được import nhau, chỉ được import `platform`, `contract`, `tenant`. Đây là cách ext_edr đang làm.
+- Ranh giới giữa container giữ bằng `depguard`: `internal/<container>` không được import nhau, chỉ được import `platform`, `contract`, `tenant`.
 
 *Rủi ro:*
 
 - Một lỗ hổng trong phụ thuộc của bất kỳ module nào cũng nằm trong mọi tiến trình. Giảm thiểu bằng cách chỉ khởi tạo module của target đang chạy.
 - Chế độ khối không phù hợp quy mô lớn [19]; chỉ dùng cho lab và khách nhỏ.
 
-*Phương án thay thế* là mỗi container một binary (như Kubernetes, và như ext_edr theo ADR của dự án đó). Phương án này hợp hơn nếu các container có vòng đời phát hành khác nhau. ADR-0005 nên cân nhắc cả hai.
+*Phương án thay thế* là mỗi container một binary (như Kubernetes). Phương án này hợp hơn nếu các container có vòng đời phát hành khác nhau. ADR-0005 nên cân nhắc cả hai.
 
 ### D. Chiến lược test
 

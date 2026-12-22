@@ -14,16 +14,16 @@ Tài liệu này cho bức tranh toàn cảnh: sản phẩm làm gì, cho ai, g�
 
 ## 1. Bài toán và người dùng
 
-mini-siem là SIEM cho đơn vị cung cấp dịch vụ SOC (SOCaaS, MDR): một hệ thống phục vụ nhiều khách hàng, mỗi khách là một **tenant**. Hệ thống nhận log của bên thứ ba (máy chủ, thiết bị mạng, firewall, Windows) với định dạng lỏng lẻo, và cảnh báo từ ext_edr.
+mini-siem là SIEM cho đơn vị cung cấp dịch vụ SOC (SOCaaS, MDR): một hệ thống phục vụ nhiều khách hàng, mỗi khách là một **tenant**. Hệ thống nhận log của bên thứ ba (máy chủ, thiết bị mạng, firewall, Windows) với định dạng lỏng lẻo.
 
 - **Người dùng chính:** analyst SOC trực 24/7, trưởng ca, người viết luật.
 - **Người dùng của tenant:** người phía khách hàng, đăng nhập cùng console ngay ở 1.0, chỉ có vai trò trên đúng tenant của mình: xem cảnh báo, vụ việc, báo cáo và bình luận trên vụ việc. Việc tự cấu hình nguồn và người dùng (cổng khách hàng tự phục vụ) nằm ngoài 1.0 (ĐH#11). Ma trận đầy đủ ở [04-mo-hinh-tenant.md](04-mo-hinh-tenant.md).
 
-**Định vị:** SIEM đa tenant, lưu lâu với chi phí thấp nhờ ClickHouse nén theo cột, nhận cảnh báo ext_edr tự nhiên vì cùng lược đồ OCSF. Không cạnh tranh về số lượng connector với Splunk hay Elastic.
+**Định vị:** SIEM đa tenant, lưu lâu với chi phí thấp nhờ ClickHouse nén theo cột. Không cạnh tranh về số lượng connector với Splunk hay Elastic.
 
 **Trong phạm vi bản đầu:** nhận syslog UDP/TCP/TLS, RELP, HTTP, Kafka của khách, edge collector tại khách; parser sshd, sudo, nginx, Windows/Sysmon, CEF, LEEF, JSON; kho ClickHouse nhiều tầng; luật theo lịch, luật tức thời, Sigma, tương quan nhiều bước; cảnh báo, vụ việc, thông báo; Identity & Access, kiểm toán, API.
 
-**Ngoài phạm vi bản đầu:** agent riêng (endpoint dùng ext_edr; log máy chủ và máy trạm thu bằng OpenTelemetry Collector, Fluent Bit hoặc rsyslog theo cấu hình mẫu của mini-siem; collector có quản lý qua OpAMP là Phase 9, sau 1.0, theo ADR-0009), SOAR, UEBA dùng học máy, tìm kiếm toàn văn kiểu Lucene đầy đủ, marketplace luật, báo cáo tuân thủ đầy đủ.
+**Ngoài phạm vi bản đầu:** agent riêng (log máy chủ và máy trạm thu bằng OpenTelemetry Collector, Fluent Bit hoặc rsyslog theo cấu hình mẫu của mini-siem; collector có quản lý qua OpAMP là Phase 9, sau 1.0, theo ADR-0009), SOAR, UEBA dùng học máy, tìm kiếm toàn văn kiểu Lucene đầy đủ, marketplace luật, báo cáo tuân thủ đầy đủ.
 
 ### Khái niệm nền
 
@@ -49,7 +49,6 @@ Triển khai được ở hai dạng: cụm SaaS cho SOC trên Kubernetes, và c
 
 ```text
 nguồn log của tenant ─┐  syslog UDP/TCP/TLS · RELP · HTTP · edge collector
-ext_edr (CEF/LEEF) ───┤
                       ▼
                Ingest Gateway ── danh tính → tenant ── Tenant & Source Registry
                       │ ingest.raw (Kafka)
@@ -175,7 +174,6 @@ Bộ test cách ly tenant chạy trong CI, thử đọc chéo qua API, Event Sea
 | Edge collector, HTTP có số thứ tự | SHA-256 của `tenant_id`, `source_id`, `queue_epoch`, `seq` |
 | HTTP không có số thứ tự | Khoá idempotency của lô do client gửi + vị trí trong lô |
 | Syslog trực tiếp | Gán tại Ingest Gateway từ `tenant_id`, `source_id`, `connection_id`, vị trí trong kết nối. Chỉ chống trùng do retry phía sau gateway |
-| ext_edr | Giữ nguyên định danh gốc trong `siem.origin_id` |
 
 Khi đọc, bỏ trùng logic bằng cách lấy bản sớm nhất theo `ingest_time` và `ingest_attempt_id`.
 

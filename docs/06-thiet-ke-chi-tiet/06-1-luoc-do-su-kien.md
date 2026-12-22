@@ -14,7 +14,7 @@
 
 **Thay đổi 12/12/2026 (5):** chạy DDL mục 6.2–6.4 trên ClickHouse 26.8 của lab; sửa theo kết quả: `GRANT` mỗi lệnh một bảng, `deduplicate_insert = 'enable'` thay `insert_deduplicate` (26.x đè setting cũ), `siem_sink` thêm `SELECT` trên bảng Null nguồn của MV. `insert_quorum_timeout` 30 s, `CONST` (HLD mục 8.3 đòi dưới 60 s). Đường dẫn Replicated `/events_local`; migration ở `migrations/clickhouse/` và `migrations/postgres/<schema>/` theo HLD mục 18; mục 8 thêm schema `content`, `monitor`, `fleet` theo ADR-0010. Sửa theo: review ticket 05–16 (12/12/2026), ticket `.scratch/phase-0/issues/16-dong-phase-0.md`.
 
-**Thay đổi 12/12/2026 (4):** áp HLD 0.2 và vòng duyệt ticket 05. (1) Mục 3.1: `event_id` là 16 byte đầu của SHA-256, `FixedString(16)` (Q4); kênh ext_edr tính theo nội dung CEF (06-2 mục 4.3); thêm dòng OTLP **(tạm, VM-15)**; fixture tính lại; việc mở 5 đóng. (2) Mục 4: `go_package` sang `gen/…`; `Channel` thêm `CHANNEL_OTLP_HTTP`; `Alert` thêm `risk_score`, `signal_ids`, `mitre_tactics`, `signal_id` của lần phát (Q1), `ORIGIN_RISK_RULE`. (3) Mục 6: bảng local `events_raw_local`, `events_local` và `events` dạng `Distributed` cả ở một node; Event Sink ghi bảng local với `insert_quorum`; `tokenbf_v1` → text index; bỏ **(tạm)** của `ocsf_json` (RFC-0001 rejected, Q5); DDL `signals` cũ thay bằng 06-10 mục 3.2; thêm `pipeline_counts`; tài khoản ghi là `siem_sink`; row policy trên bảng local theo HLD mục 12 kèm `<secret>` của cụm. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`. Chưa sửa theo (không dùng ở Phase 1): mục 5.7 vẫn trỏ 06-2 mục 4.1, đủ cho Phase 6.
+**Thay đổi 12/12/2026 (4):** áp HLD 0.2 và vòng duyệt ticket 05. (1) Mục 3.1: `event_id` là 16 byte đầu của SHA-256, `FixedString(16)` (Q4); thêm dòng OTLP **(tạm, VM-15)**; fixture tính lại; việc mở 5 đóng. (2) Mục 4: `go_package` sang `gen/…`; `Channel` thêm `CHANNEL_OTLP_HTTP`; `Alert` thêm `risk_score`, `signal_ids`, `mitre_tactics`, `signal_id` của lần phát (Q1), `ORIGIN_RISK_RULE`. (3) Mục 6: bảng local `events_raw_local`, `events_local` và `events` dạng `Distributed` cả ở một node; Event Sink ghi bảng local với `insert_quorum`; `tokenbf_v1` → text index; bỏ **(tạm)** của `ocsf_json` (RFC-0001 rejected, Q5); DDL `signals` cũ thay bằng 06-10 mục 3.2; thêm `pipeline_counts`; tài khoản ghi là `siem_sink`; row policy trên bảng local theo HLD mục 12 kèm `<secret>` của cụm. Sửa theo: ticket `.scratch/phase-0/issues/14-ap-hld-0-2-vao-lld.md`.
 
 **Thay đổi 12/12/2026 (3):** mục 6.2 thêm một dòng số đo spike 0.9; việc mở 1 đóng phần phiên bản OCSF; thêm việc mở 5 (`event_id` nhị phân). Sửa theo: ticket `.scratch/phase-0/issues/09-spike-clickhouse.md`.
 
@@ -60,13 +60,11 @@ RFC 3164 không có năm và múi giờ: lấy múi giờ từ cấu hình ngu�
 | Syslog UDP, TCP, TLS, RELP | `siem-v1\|syslog\|{tenant_id}\|{source_id}\|{connection_id}\|{record_index}` |
 | HTTP NDJSON không số thứ tự | `siem-v1\|http\|{tenant_id}\|{source_id}\|{Idempotency-Key}\|{vị trí trong lô}` |
 | Edge collector, HTTP có số thứ tự | `siem-v1\|seq\|{tenant_id}\|{source_id}\|{queue_epoch}\|{seq}` |
-| ext_edr (CEF qua syslog TLS) | `siem-v1\|ext-cef\|{tenant_id}\|{source_id}\|{cef}`, `{cef}` là thông điệp từ `CEF:` tới hết, bỏ khoảng trắng cuối ([06-2 mục 4.3](06-2-hop-dong-ext-edr.md#43-event_id)) |
 | OTLP/HTTP **(tạm, VM-15, chốt ở Phase 2)** | `siem-v1\|otlp\|{tenant_id}\|{source_id}\|{hex SHA-256 của bản ghi log OTLP dạng protobuf tất định}` |
 
 - `connection_id` là UUIDv7 do gateway sinh cho mỗi kết nối; với UDP là UUIDv7 sinh cho mỗi gateway mỗi phút, `record_index` đếm trong phút đó.
 - `tenant_id`, `source_id` là slug `^[a-z][a-z0-9-]{1,31}$`; `Idempotency-Key` phải khớp `^[A-Za-z0-9_-]{8,64}$`. Vì vậy ký tự `|` không xuất hiện trong thành phần, chuỗi ghép không mơ hồ.
 - Tiền tố `siem-v1` cho phép đổi công thức mà không đụng định danh cũ.
-- Khác ext_edr: ext_edr lưu `event_id` dạng hex 64 ký tự; mini-siem lưu 16 byte nhị phân, bằng một phần tư, vì cột này không nén được.
 - `signal_id` (06-10 mục 2.4) dùng cùng cách cắt 16 byte. `alert_id` (mục 3.3) giữ hex 64 ký tự vì chỉ nằm ở PostgreSQL và ít dòng.
 
 **Fixture** (test `TestEventIDFixtures` phải ra đúng các giá trị này):
@@ -77,7 +75,6 @@ RFC 3164 không có năm và múi giờ: lấy múi giờ từ cấu hình ngu�
 | `siem-v1\|syslog\|acme\|web01\|0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b\|1` | `7a3ebf03f6aa886d3934265786474460` |
 | `siem-v1\|http\|acme\|fw-edge\|batch-20261125-0001\|3` | `d9076d6d478e8bd90617bd689717c86f` |
 | `siem-v1\|seq\|globex\|dc01\|7\|42` | `3c1375cd2089658ab1192e5aefa4f44b` |
-| `siem-v1\|ext-cef\|acme\|ext-edr\|CEF:0\|ACME\|EXT EDR\|1.0.0\|ext-r-0142\|Encoded PowerShell command\|8\|externalId=a1b2c3d4e5f60718 rt=1795600931482` | `efe831970ff13e853a505d3408a22618` |
 
 ### 3.2 `ingest_attempt_id`
 
@@ -233,7 +230,7 @@ enum Origin {
   ORIGIN_INSTANT_RULE = 2;
   ORIGIN_IOC_BACKMATCH = 3;
   ORIGIN_CORRELATION = 4;
-  ORIGIN_EXT_EDR = 5;
+  reserved 5;                             // giá trị đã bỏ khi chưa ai dùng; không dùng lại số
   ORIGIN_RISK_RULE = 6;                   // luật rủi ro theo thực thể (06-10 mục 4)
 }
 
@@ -256,7 +253,7 @@ message Alert {
   map<string, string> fields = 15;        // giá trị nhóm, ví dụ user.name
   repeated string mitre_techniques = 16;  // ví dụ T1110
   Origin origin = 17;
-  string origin_ref = 18;                 // ext_alert_id với ORIGIN_EXT_EDR
+  string origin_ref = 18;                 // định danh cảnh báo ở hệ gốc, nếu cảnh báo đến từ hệ khác
   google.protobuf.Timestamp detected_at = 19;
   uint32 risk_score = 20;                 // 0–100 (06-10 mục 2.3)
   repeated bytes signal_ids = 21;         // tín hiệu làm bằng chứng, tối đa 50, điểm cao trước
@@ -333,7 +330,6 @@ message Watermark {
 | `siem.parse_error` | Lỗi parse nếu có |
 | `siem.time_suspect` | `true` khi `time` lệch quá giới hạn ở HLD mục 2 |
 | `siem.ioc` | Danh sách nhãn IoC khớp |
-| `siem.origin_id` | Định danh gốc ở hệ khác (ext_edr) |
 
 Mọi khoá `siem.*` là trường hệ thống: chỉ Normalizer ghi. Parser không được ánh xạ vào `siem.*`, và khoá `siem.*` đến từ log bị xoá trước khi làm giàu (06-5 mục 2.3).
 
@@ -389,10 +385,6 @@ Sysmon EventID 1 (Process Create) → `activity_id` 1 (Launch). `process.name`, 
 ### 5.6 Parse lỗi → Base Event (0)
 
 `class_uid=0`, `category_uid=0`, `activity_id=0`, `raw_data` nguyên văn, `siem.parse_error` ghi lý do (`no_parser`, `syntax`, `timeout`, `panic`). Cột trích để trống, trừ `device_hostname` nếu đọc được header syslog.
-
-### 5.7 ext_edr → Detection Finding (2004)
-
-Ở [06-2 mục 4.1](06-2-hop-dong-ext-edr.md#41-ánh-xạ-ocsf).
 
 ## 6. DDL ClickHouse
 

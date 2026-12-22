@@ -19,7 +19,7 @@
 ## Comments
 
 - 12/12/2026: lab gồm Kafka 4.4.0 (3 broker KRaft, rack-1..3), ClickHouse 26.3.77.6 LTS, PostgreSQL 18.7, Prometheus 3.17.0, Grafana 13.4.0 (nhận sẵn Prometheus và Jaeger), Jaeger 2.23.0 (OTLP ở 14317/14318); mọi image ghim digest, mọi cổng chỉ nghe trên 127.0.0.1. Mật khẩu lab là giá trị công khai, liệt kê trong `config/known-public-secrets.txt`.
-- Đo thời gian: sau khi xoá image và volume của lab (trừ image ClickHouse, đang được ext-lab dùng chung), `make lab-up` xong và xanh trong 123 giây; dựng lại khi đã có image: 26 giây.
+- Đo thời gian: sau khi xoá image và volume của lab (trừ image ClickHouse, đang được dự án khác dùng chung), `make lab-up` xong và xanh trong 123 giây; dựng lại khi đã có image: 26 giây.
 - Lần chạy đầu, script báo `min.insync.replicas` là 1. Kafka thật ra đã đúng (broker có 2); lỗi nằm ở biểu thức của script, lấy giá trị mặc định ở cuối dòng `synonyms`. Đã sửa để chỉ đọc giá trị có hiệu lực ở đầu dòng.
 - Điểm hỏng 1: dừng `kafka-2` thì script đỏ đúng ở broker đó: service `exited`, cổng 29092, broker 2 không có trong cụm, chỉ còn 2 rack, 3 partition thiếu ISR.
 - Điểm hỏng 2: đổi cổng Grafana trong Compose sang 3002 thì script đỏ ở "cổng 3001 (grafana)" (và kiểm phiên bản Grafana, vì gọi qua cổng 3001). Đã khôi phục, lab xanh lại.

@@ -20,7 +20,7 @@ HLD có khoảng 15 container (Ingest Gateway, Normalizer, Event Sink, Detection
 ## Phương án đã cân nhắc
 
 1. Một binary `mini-siem`, chọn vai trò bằng `-target=<tên>|<nhóm>|all` (mẫu Mimir, Loki, Tempo, Temporal).
-2. Mỗi container một binary và một image (mẫu Kubernetes; ext_edr đang làm vậy).
+2. Mỗi container một binary và một image (mẫu Kubernetes).
 
 ## Quyết định
 

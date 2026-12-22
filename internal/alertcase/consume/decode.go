@@ -36,7 +36,6 @@ var origins = map[alertv1.Origin]string{
 	alertv1.Origin_ORIGIN_INSTANT_RULE:   "instant_rule",
 	alertv1.Origin_ORIGIN_IOC_BACKMATCH:  "ioc_backmatch",
 	alertv1.Origin_ORIGIN_CORRELATION:    "correlation",
-	alertv1.Origin_ORIGIN_EXT_EDR:        "ext_edr",
 	alertv1.Origin_ORIGIN_RISK_RULE:      "risk_rule",
 }
 

@@ -266,7 +266,7 @@ Các phần sau không làm ở Phase 1; phase thực hiện ghi trong ngoặc:
 - Gói nội dung có chữ ký, Content Service; parser ngoài `sshd` và syslog (Phase 3).
 - Tra cứu, IAM, API Gateway, console; REST công khai ngoài `GET /v1/alerts` (Phase 4).
 - Detection Matcher, Sigma, IoC, luật rủi ro, suppression của analyst, bảng `signals` ở ClickHouse (Phase 5).
-- Vụ việc, SLA, thông báo, Integration, hợp đồng ext_edr chạy thật (Phase 6).
+- Vụ việc, SLA, thông báo, Integration (Phase 6).
 - Nhiều shard, replica, Keeper, `insert_quorum = 2`, K8s, HA (Phase 7).
 - Đo thông lượng NFR. F-06 bật ở Phase 2; Phase 1 chỉ chứng minh đúng, không chứng minh nhanh.
 

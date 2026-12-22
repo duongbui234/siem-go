@@ -14,7 +14,7 @@
 
 | Mã | Biên | Bên ngoài biên | Phân tích ở |
 |---|---|---|---|
-| B1 | Internet hoặc mạng khách → Ingest Gateway | Nguồn, collector, ext_edr | Phần 1 (mục 3) |
+| B1 | Internet hoặc mạng khách → Ingest Gateway | Nguồn, collector | Phần 1 (mục 3) |
 | B2 | Trình duyệt, client API → API Gateway | Người dùng, token API | Mục 4 (phần Phase 1: `GET /v1/alerts`); phần còn lại khi duyệt 06-8 (Phase 4) |
 | B3 | Dịch vụ → kho (Kafka, ClickHouse, PostgreSQL) | Mạng nội bộ của cụm | Phần 2, khi duyệt 06-5 |
 | B4 | Gói nội dung bên ngoài → Content Service | Kênh nội dung, tệp nhập | Phần 2, khi duyệt 06-9 (Phase 3) |
@@ -58,7 +58,7 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 
 ```mermaid
 flowchart LR
-    N["Nguồn, collector, ext_edr<br/>(không tin cậy)"] -- "syslog TLS, RELP-TLS, HTTPS<br/>UDP/TCP chỉ ở mạng riêng" --> G["Ingest Gateway"]
+    N["Nguồn, collector<br/>(không tin cậy)"] -- "syslog TLS, RELP-TLS, HTTPS<br/>UDP/TCP chỉ ở mạng riêng" --> G["Ingest Gateway"]
     G -- "tra danh tính" --> R["Registry (cache)"]
     G -- "RawRecord có tenant, nguồn" --> K["Kafka ingest.raw"]
 ```

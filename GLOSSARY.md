@@ -23,7 +23,7 @@ Tenant mà dữ liệu đã bị huỷ không khôi phục được; mã của n
 _Tránh_: tenant lưu trữ, tenant đã đóng
 
 **Nguồn**:
-Một bên gửi log đã đăng ký cho một tenant (máy chủ, firewall, collector, ext_edr), có danh tính riêng và danh sách parser được phép.
+Một bên gửi log đã đăng ký cho một tenant (máy chủ, firewall, collector), có danh tính riêng và danh sách parser được phép.
 _Tránh_: log source, thiết bị gửi, sender
 
 **Danh tính nguồn**:
