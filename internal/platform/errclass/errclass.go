@@ -84,6 +84,8 @@ func own(err error) (c Class, ok bool) {
 		return e.Class(), true
 	case *pgconn.PgError:
 		return sqlState(e.Code), true
+	case *pgconn.ConnectError:
+		return postgresConnect(e), true
 	case *kerr.Error:
 		if e.Retriable {
 			return Transient, true
@@ -112,6 +114,28 @@ var transient = []error{
 	io.ErrUnexpectedEOF,
 	kgo.ErrRecordTimeout,
 	kgo.ErrRecordRetries,
+	pgconn.ErrConnClosed, // kết nối đứt ở một thao tác trước; lần thử lại lấy kết nối khác
+}
+
+// postgresConnect phân loại lỗi mở kết nối. pgx nối lỗi của mọi lần thử: từng địa chỉ, và khi DSN
+// không ghi sslmode thì cả lần có TLS lẫn lần không. Đó là các đường thay thế nhau, một đường thông
+// là đủ, nên không lấy nhóm nặng nhất: PostgreSQL không bật TLS đang khởi động lại sẽ thành Bug chỉ
+// vì "server refused TLS connection" không có kiểu.
+func postgresConnect(err *pgconn.ConnectError) Class {
+	// Máy chủ đã trả lời thì mã của nó quyết định: sai mật khẩu vẫn là Bug dù một địa chỉ khác
+	// không tới được.
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return sqlState(pg.Code)
+	}
+	attempts, ok := err.Unwrap().(interface{ Unwrap() []error })
+	if !ok {
+		return Of(err.Unwrap())
+	}
+	best := Bug
+	for _, e := range attempts.Unwrap() {
+		best = min(best, Of(e))
+	}
+	return best
 }
 
 // sqlState phân loại theo lớp SQLSTATE (hai ký tự đầu, phụ lục A của tài liệu PostgreSQL).

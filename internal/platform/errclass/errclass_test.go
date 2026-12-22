@@ -7,11 +7,13 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
@@ -46,14 +48,19 @@ func TestOf(t *testing.T) {
 		{"40P01 deadlock_detected", pg("40P01"), errclass.Transient},
 		{"53300 too_many_connections", pg("53300"), errclass.Transient},
 		{"57P01 admin_shutdown", pg("57P01"), errclass.Transient},
+		{"57P03 cannot_connect_now", pg("57P03"), errclass.Transient},
 		{"58030 io_error", pg("58030"), errclass.Transient},
+		{"22021 character_not_in_repertoire", pg("22021"), errclass.Data},
 		{"22P02 invalid_text_representation", pg("22P02"), errclass.Data},
 		{"22001 string_data_right_truncation", pg("22001"), errclass.Data},
 		{"54000 program_limit_exceeded", pg("54000"), errclass.Data},
+		{"23502 not_null_violation", pg("23502"), errclass.Bug},
 		{"23505 unique_violation", pg("23505"), errclass.Bug},
 		{"42P01 undefined_table", pg("42P01"), errclass.Bug},
 		{"42501 insufficient_privilege", pg("42501"), errclass.Bug},
+		{"XX000 internal_error", pg("XX000"), errclass.Bug},
 		{"SQLSTATE rỗng", pg(""), errclass.Bug},
+		{"pgx dùng lại kết nối đã đứt", pgconn.ErrConnClosed, errclass.Transient},
 
 		{"kafka NOT_LEADER_FOR_PARTITION", kerr.NotLeaderForPartition, errclass.Transient},
 		{"kafka NOT_ENOUGH_REPLICAS", kerr.NotEnoughReplicas, errclass.Transient},
@@ -107,6 +114,86 @@ func TestOf_JoinedErrorsTakeTheWorst(t *testing.T) {
 	err := errors.Join(context.DeadlineExceeded, &pgconn.PgError{Code: "42P01"})
 	if got := errclass.Of(err); got != errclass.Bug {
 		t.Errorf("Of(timeout + undefined_table) = %v, muốn Bug", got)
+	}
+}
+
+// pgx nối lỗi của mọi lần thử mở kết nối. DSN không ghi sslmode thì pgx thử TLS trước rồi mới thử
+// không TLS, nên với PostgreSQL không bật TLS, mã thật luôn đi kèm "server refused TLS connection",
+// một lỗi không có kiểu. Nó không được biến một lần PostgreSQL khởi động lại thành Bug.
+func TestOf_PostgresConnect(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		code string // SQLSTATE máy chủ trả ở lần không TLS; rỗng là đóng kết nối không trả lời
+		mode string
+		want errclass.Class
+	}{
+		{"đang khởi động", "57P03", "", errclass.Transient},
+		{"hết kết nối", "53300", "", errclass.Transient},
+		{"đang khởi động, thử TLS sau", "57P03", "?sslmode=allow", errclass.Transient},
+		{"đang khởi động, chỉ không TLS", "57P03", "?sslmode=disable", errclass.Transient},
+		{"chết giữa hai lần thử", "", "", errclass.Transient},
+		{"sai mật khẩu", "28P01", "", errclass.Bug},
+		{"bắt buộc TLS mà máy chủ không có", "57P03", "?sslmode=require", errclass.Bug},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := pgconn.Connect(t.Context(), "postgres://u:p@"+postgresWithoutTLS(t, tt.code)+"/db"+tt.mode)
+			if err == nil {
+				t.Fatal("kết nối được tới máy chủ giả")
+			}
+			if got := errclass.Of(fmt.Errorf("begin: %w", err)); got != tt.want {
+				t.Errorf("Of(%v) = %v, muốn %v", err, got, tt.want)
+			}
+		})
+	}
+}
+
+// postgresWithoutTLS mở một máy chủ từ chối TLS rồi từ chối phiên bằng code, và trả địa chỉ của nó.
+func postgresWithoutTLS(t *testing.T, code string) string {
+	t.Helper()
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		_ = l.Close()
+		wg.Wait()
+	})
+	wg.Go(func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return // test xong
+			}
+			wg.Go(func() { rejectSession(c, code) })
+		}
+	})
+	return l.Addr().String()
+}
+
+func rejectSession(c net.Conn, code string) {
+	defer func() { _ = c.Close() }()
+	b := pgproto3.NewBackend(c, c)
+	for {
+		m, err := b.ReceiveStartupMessage()
+		if err != nil {
+			return
+		}
+		if _, ok := m.(*pgproto3.SSLRequest); ok {
+			if _, err := c.Write([]byte("N")); err != nil {
+				return
+			}
+			continue
+		}
+		if code != "" {
+			b.Send(&pgproto3.ErrorResponse{Severity: "FATAL", Code: code})
+			_ = b.Flush() // client đã đi thì test tự thấy lỗi khác mã mong đợi
+		}
+		return
 	}
 }
 
