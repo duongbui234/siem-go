@@ -16,6 +16,8 @@
 
 **Thay đổi 13/12/2026 (7):** mục 5 thêm ba câu hỏi trước khi nhận tính năng mới; mục 6 "Việc xong khi" thêm các điểm của DoD mức commit mà bản cũ thiếu (metric và log có cấu trúc, che bí mật, comment tiếng Việt, sáu điểm khi chạm biên tin cậy, thay checklist mẫu PR đã bỏ) và trỏ DoD mức phase, phát hành. Sửa theo: Claude Doc quy trình mục 6.1, 5.5, 8; ticket `.scratch/phase-1/issues/14-doi-chieu-quy-trinh.md`.
 
+**Thay đổi 22/12/2026 (8):** mục 3, dòng LLD: tính cả 06-12, 06-13 (đã duyệt). Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
+
 **Phase hiện tại:** Phase 1 (Lát cắt mỏng), từ 12/12/2026. Phase 0 thoát cùng ngày: bằng chứng ở ticket `.scratch/phase-0/issues/16-dong-phase-0.md`, retro ở [`nhat-ky/2026-12-12.md`](nhat-ky/2026-12-12.md).
 
 ## 1. Sản phẩm
@@ -73,7 +75,7 @@ Mỗi sơ đồ là mã trong repo (Structurizr DSL cho C4 và triển khai, Mer
 | D9 | C4 mức 3 cho Ingest Gateway, Normalizer, Detection Engine | Khi viết LLD của container đó | `docs/kien-truc/workspace.dsl` |
 | D10 | Sơ đồ triển khai | Phase 1 (lab), Phase 7 (K8s) | `docs/kien-truc/workspace.dsl` |
 | D11 | Hợp đồng với ext_edr | Phase 1 bản 0.2, bản 1.0 ở Phase 6 | [`docs/06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md`](06-thiet-ke-chi-tiet/06-2-hop-dong-ext-edr.md) (bản 0.2, CEF qua syslog TLS) |
-| LLD | Thiết kế chi tiết từng thành phần (06-3 đến 06-11) | Đầu phase dùng nó | [`docs/06-thiet-ke-chi-tiet/`](06-thiet-ke-chi-tiet/README.md) (bản nháp 0.1) |
+| LLD | Thiết kế chi tiết từng thành phần (06-3 đến 06-13) | Đầu phase dùng nó | [`docs/06-thiet-ke-chi-tiet/`](06-thiet-ke-chi-tiet/README.md) (bản nháp 0.1; 06-12, 06-13 đã duyệt) |
 | KH | Kế hoạch triển khai: việc đánh số, nghiệm thu, sổ nợ dự kiến | Phase 0, ước lại sau Phase 1 | [`docs/07-ke-hoach-trien-khai.md`](07-ke-hoach-trien-khai.md) |
 | D12 | Runbook vận hành | Từ Phase 4, đủ ở Phase 7 | `docs/runbooks/` |
 

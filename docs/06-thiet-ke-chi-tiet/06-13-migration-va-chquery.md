@@ -2,7 +2,9 @@
 
 **HLD cha:** [03 mục 8.3, 12, 18](../03-kien-truc-backend.md#18-tổ-chức-mã-go); [06-1 mục 6.1, 6.2, 6.4, 7, 8](06-1-luoc-do-su-kien.md#6-ddl-clickhouse); [ADR-0010](../adr/0010-mot-cum-postgresql-schema-theo-dich-vu.md); [quy-tac-code.md](../quy-tac-code.md) mục 8, 9.
 
-**Trạng thái:** Bản nháp.
+**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026), gồm mục 7 và các seam ở mục 8.1.
+
+**Thay đổi 22/12/2026:** ddevtk duyệt; chốt bộ chạy migration ClickHouse viết tay, `chquery` từ chối SQL thiếu `{tenant:String}` (tự chèn vị từ dời sang Phase 4, việc mở 2), khuôn một tệp của `goose` cho PostgreSQL. Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
 
 **Thay đổi 13/12/2026 (2):** khớp mã: `chmigrate` là kiểu `Migrator` (`New`, `Up`, `Down`, `Version`); `pgmigrate` trả phiên bản từng schema; gói `chquery/internal/chconn` giữ kết nối thô; luật depguard `chmigrate`; `make migrate`, `make migrate-check`; `lab-check` kiểm cấu hình mục 6.1; khoá log `logging.KeyFile`. Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
 
@@ -20,7 +22,7 @@
 - [x] 8. Kế hoạch test (mục 8)
 - [x] 9. Dung lượng: không nằm trên đường nóng (mục 7)
 - [x] 10. Câu hỏi còn mở không chặn mã (mục 9)
-- [ ] 11. Người duyệt thiết kế đã ký; người duyệt vận hành đã ký mục 7
+- [x] 11. Người duyệt thiết kế đã ký; người duyệt vận hành đã ký mục 7 (ddevtk, 22/12/2026)
 
 ## 1. Mục tiêu và ranh giới
 
@@ -218,5 +220,5 @@ Lệnh tách theo dấu `;` cuối dòng ngoài chuỗi và comment; mỗi lện
 ## 9. Việc còn mở
 
 1. Tài khoản `siem_ddl` cho DDL ClickHouse và tách quyền quản trị PostgreSQL khỏi superuser của lab (TD-11, Phase 7 cùng installer).
-2. `chquery` tự chèn vị từ tenant bằng parser SQL (HLD mục 12 lớp một): Phase 4 cùng Event Search.
+2. `chquery` tự chèn vị từ tenant bằng parser SQL (HLD mục 12 lớp một): Phase 4 cùng Event Search (ddevtk chốt 22/12/2026).
 3. Từ chối mật khẩu trong `config/known-public-secrets.txt` khi chạy ngoài lab (T-11): làm cùng việc kiểm bí mật mẫu khi khởi động.

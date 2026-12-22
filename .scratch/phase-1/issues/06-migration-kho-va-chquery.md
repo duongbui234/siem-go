@@ -1,6 +1,6 @@
 # 06: Migration kho và `chquery`
 
-**Status:** ready-for-human
+**Status:** done
 **Loại:** feat
 **Khu vực:** storage
 
@@ -37,3 +37,7 @@
   2. Khuôn tệp PostgreSQL: quy-trinh-ky-thuat mục 3.1 ghi `{up,down}.sql`, 06-1 mục 8 chọn `goose` (không đọc tệp tách). Tôi theo 06-1 (khuôn một tệp của `goose`) và sửa cây ở quy-trinh mục 3.1 (Thay đổi 10). Đồng ý không?
   3. DDL tài khoản ở 06-1 mục 6.4 đổi cách viết (`CREATE … IF NOT EXISTS` rồi `ALTER`, `sha256_hash`), ghi ở 06-1 Thay đổi 13/12/2026 (2). Có coi là đổi hợp đồng DDL cần RFC không? Tôi cho là không: bảng, cột, quyền, policy giữ nguyên.
 - Nợ mới: TD-11 (migration chạy bằng tài khoản quản trị của lab). Mã TD lấy số kế tiếp; nếu ticket chạy song song cũng lấy TD-11 thì đánh lại số khi rebase.
+- 22/12/2026, ddevtk trả lời ba câu hỏi trên:
+  1. Duyệt LLD 06-13 (tiêu chí 11, cả phần vận hành mục 7). Bộ chạy migration ClickHouse viết tay; `chquery` từ chối SQL thiếu `{tenant:String}`, tự chèn vị từ dời sang Phase 4 (LLD 06-13 việc mở 2).
+  2. Đồng ý khuôn một tệp của `goose` cho PostgreSQL.
+  3. Đổi cách viết DDL tài khoản không cần RFC: bảng, cột, quyền, policy giữ nguyên.

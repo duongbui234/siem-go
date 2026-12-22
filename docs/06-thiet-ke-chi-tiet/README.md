@@ -1,5 +1,7 @@
 # 06. Thiết kế chi tiết (LLD)
 
+**Thay đổi 22/12/2026:** 06-13 đã duyệt. Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
+
 **Thay đổi 13/12/2026:** thêm 06-13 (migration kho và `chquery`) vào nhóm Nền tảng. Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
 
 **Thay đổi 12/12/2026 (4):** thêm 06-12 (nền tảng ứng dụng) vào nhóm Nền tảng. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
