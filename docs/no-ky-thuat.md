@@ -1,5 +1,7 @@
 # Sổ nợ kỹ thuật
 
+**Thay đổi 22/12/2026 (2):** thêm TD-13 (Event Sink chưa tự giảm tải khi ClickHouse quá nhiều part). Sửa theo: ticket `.scratch/phase-1/issues/07-event-sink-va-watermark.md`.
+
 **Thay đổi 22/12/2026:** TD-04 sinh thật ở ticket 09 (Alert & Case); thêm TD-12 (phân loại lỗi PostgreSQL riêng của Alert & Case). Sửa theo: ticket `.scratch/phase-1/issues/09-alertcase-va-api-canh-bao.md`.
 
 **Thay đổi 13/12/2026 (3):** thêm TD-11 (tài khoản chạy migration). Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
@@ -30,3 +32,4 @@ Khoảng 20% mỗi chu kỳ dành cho trả nợ (`plan.md` mục 6). Trả xong
 | TD-10 | `go.mod` còn Go 1.25, đã hết hỗ trợ | Có sẵn từ thời dự án học | có sẵn | 0.11 | Đỏ ở Phase 0 | Đã trả 12/12/2026 (Go 1.27.0, toolchain go1.27.5; ticket 11) |
 | TD-11 | Migration ClickHouse chạy bằng tài khoản quản trị của lab, chưa có `siem_ddl`; bootstrap PostgreSQL chạy bằng superuser `siem_lab` (LLD 06-13 mục 1.2) | Lab một người vận hành; tách quyền cần installer và quản lý bí mật | 1.6 | 7.7 | Vàng | Đang nợ |
 | TD-12 | Alert & Case tự phân loại lỗi PostgreSQL (`store.Classify`) thay vì gọi `errclass.Of`, và chưa có `OutageTracker`: sự cố PostgreSQL kéo dài chỉ có WARN mỗi lần thử, không có dòng ERROR sau 5 phút (quy-tac-code mục 3, 4) | `errclass` do ticket 07 viết, làm song song với ticket 09; hai bản cùng gói thì xung đột lúc gộp | 1.9 | Ngay khi ticket 07 vào `main` | Vàng | Đang nợ (ticket 09) |
+| TD-13 | Event Sink gặp `TOO_MANY_PARTS` lặp lại chỉ thử lại có backoff và báo; chưa tự giảm số INSERT song song và tăng kích thước lô (06-5 mục 3.2, việc mở 9) | Lab một shard, lô 2 s với 4 INSERT song song còn xa ngưỡng; tham số phải đo mới chọn được | 1.7 | 3.x (cùng lúc đo tham số mục 3.1) | Vàng | Đang nợ (ticket 07) |
