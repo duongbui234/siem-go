@@ -32,6 +32,7 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	dsn := testkit.PostgresDSNAs(t, testkit.MigratedPostgres(t), "svc_alertcase", testkit.PostgresServicePassword)
 	env := []string{
 		"SIEM_KAFKA_BROKERS=127.0.0.1:1",
+		"SIEM_CLICKHOUSE_ADDR=127.0.0.1:1", // như Kafka: event-sink nối ở INSERT đầu tiên
 		"SIEM_INGEST_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,

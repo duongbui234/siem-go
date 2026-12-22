@@ -23,6 +23,8 @@ func TestLoad(t *testing.T) {
 		ShutdownTimeout: 30 * time.Second,
 		Ingest:          config.Ingest{ListenAddr: "127.0.0.1:6514", Topic: "ingest.raw", QueueBytes: 8 << 20},
 		Alertcase:       config.Alertcase{ListenAddr: "127.0.0.1:8086"},
+		ClickHouse:      config.ClickHouse{Database: "siem"},
+		Sink:            config.Sink{ClickHouseUser: "siem_sink"},
 	}
 	tests := []struct {
 		name string
@@ -64,6 +66,17 @@ func TestLoad(t *testing.T) {
 					ListenAddr: ":6514", TLSCert: "/c/ingest.crt", TLSKey: "/c/ingest.key", ClientCA: "/c/ca.crt",
 					RegistryFile: "/c/registry.yaml", Topic: "t1", QueueBytes: 65536, GatewayID: "gw-1",
 				}
+			},
+		},
+		{
+			name: "env của ClickHouse và Event Sink",
+			env: []string{
+				"SIEM_CLICKHOUSE_ADDR=ch-1:9000, ch-2:9000", "SIEM_CLICKHOUSE_DATABASE=siem2",
+				"SIEM_SINK_CLICKHOUSE_USER=u", "SIEM_SINK_CLICKHOUSE_PASSWORD=p",
+			},
+			want: func(c *config.Config) {
+				c.ClickHouse = config.ClickHouse{Addr: []string{"ch-1:9000", "ch-2:9000"}, Database: "siem2"}
+				c.Sink = config.Sink{ClickHouseUser: "u", ClickHousePassword: logging.Secret("p")}
 			},
 		},
 		{
@@ -113,6 +126,11 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{name: "hạn tắt không dương", env: []string{"SIEM_SHUTDOWN_TIMEOUT=0s"}, wantKeys: []string{"shutdown_timeout"}},
 		{name: "địa chỉ quản trị thiếu cổng", env: []string{"SIEM_ADMIN_ADDR=localhost"}, wantKeys: []string{"admin.addr"}},
 		{name: "broker rỗng giữa danh sách", env: []string{"SIEM_KAFKA_BROKERS=a:1,,b:2"}, wantKeys: []string{"kafka.brokers"}},
+		{
+			name:     "cấu hình ClickHouse sai",
+			env:      []string{"SIEM_CLICKHOUSE_ADDR=a:1,,b:2", "SIEM_CLICKHOUSE_DATABASE=", "SIEM_SINK_CLICKHOUSE_USER="},
+			wantKeys: []string{"clickhouse.addr", "clickhouse.database", "sink.clickhouse_user"},
+		},
 		{
 			name:     "cấu hình Ingest sai",
 			env:      []string{"SIEM_INGEST_LISTEN_ADDR=6514", "SIEM_INGEST_TOPIC=", "SIEM_INGEST_QUEUE_BYTES=-1"},

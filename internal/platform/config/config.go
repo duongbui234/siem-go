@@ -35,12 +35,17 @@ type Config struct {
 	Kafka Kafka `koanf:"kafka"`
 	// Postgres là kết nối PostgreSQL; chỉ bắt buộc với target dùng PostgreSQL.
 	Postgres Postgres `koanf:"postgres"`
+	// ClickHouse là địa chỉ kho sự kiện; chỉ bắt buộc với target dùng ClickHouse. Tài khoản nằm ở
+	// phần của từng target, vì mỗi target một tài khoản (06-1 mục 6.4).
+	ClickHouse ClickHouse `koanf:"clickhouse"`
 	// Normalizer là phần riêng của target normalizer.
 	Normalizer Normalizer `koanf:"normalizer"`
 	// Ingest là phần của target ingest-gateway (LLD 06-4 mục 4).
 	Ingest Ingest `koanf:"ingest"`
 	// Alertcase là phần của target alert-case (LLD 06-7 mục 3.3).
 	Alertcase Alertcase `koanf:"alertcase"`
+	// Sink là phần của target event-sink (LLD 06-5 mục 3).
+	Sink Sink `koanf:"sink"`
 }
 
 // Normalizer cấu hình target normalizer (LLD 06-5 mục 2).
@@ -80,6 +85,25 @@ type Postgres struct {
 	// không lộ mật khẩu. Không có mặc định. Trống thì target cần PostgreSQL báo lỗi ở New;
 	// sai thì pgdb.Open trả lỗi sau tối đa 5 s và target không khởi động.
 	DSN logging.Secret `koanf:"dsn"`
+}
+
+// ClickHouse cấu hình nơi chứa kho sự kiện.
+type ClickHouse struct {
+	// Addr là danh sách host:port giao thức native; trong biến môi trường ngăn bởi dấu phẩy. Không
+	// có mặc định. Phần tử rỗng là lỗi khởi động; trống cả danh sách thì target cần ClickHouse báo
+	// lỗi ở New; sai địa chỉ thì target chạy nhưng không sẵn sàng và thử lại.
+	Addr []string `koanf:"addr"`
+	// Database là database chứa bảng sự kiện, mặc định siem.
+	Database string `koanf:"database"`
+}
+
+// Sink cấu hình target event-sink.
+type Sink struct {
+	// ClickHouseUser là tài khoản ghi, mặc định siem_sink: chỉ có quyền INSERT, và profile của nó
+	// tắt async_insert (06-1 mục 6.4). Tài khoản thiếu quyền thì target dừng ở INSERT đầu tiên.
+	ClickHouseUser string `koanf:"clickhouse_user"`
+	// ClickHousePassword không có mặc định; sai thì target dừng ở INSERT đầu tiên.
+	ClickHousePassword logging.Secret `koanf:"clickhouse_password"`
 }
 
 // Ingest cấu hình Ingest Gateway. Các tệp TLS và Registry chỉ bắt buộc khi chạy target
@@ -130,6 +154,9 @@ var envKeys = map[string]string{
 	"SIEM_KAFKA_BROKERS":    "kafka.brokers",
 	"SIEM_POSTGRES_DSN":     "postgres.dsn",
 
+	"SIEM_CLICKHOUSE_ADDR":     "clickhouse.addr",
+	"SIEM_CLICKHOUSE_DATABASE": "clickhouse.database",
+
 	"SIEM_NORMALIZER_REGISTRY_FILE": "normalizer.registry_file",
 
 	"SIEM_INGEST_LISTEN_ADDR":   "ingest.listen_addr",
@@ -145,6 +172,9 @@ var envKeys = map[string]string{
 	"SIEM_ALERTCASE_API_TOKEN":    "alertcase.api_token",
 	"SIEM_ALERTCASE_API_TENANT":   "alertcase.api_tenant",
 	"SIEM_ALERTCASE_POSTGRES_DSN": "alertcase.postgres_dsn",
+
+	"SIEM_SINK_CLICKHOUSE_USER":     "sink.clickhouse_user",
+	"SIEM_SINK_CLICKHOUSE_PASSWORD": "sink.clickhouse_password",
 }
 
 var defaults = map[string]any{
@@ -157,6 +187,9 @@ var defaults = map[string]any{
 	"ingest.queue_bytes": 8 << 20,
 
 	"alertcase.listen_addr": "127.0.0.1:8086",
+
+	"clickhouse.database":  "siem",
+	"sink.clickhouse_user": "siem_sink",
 }
 
 // Load đọc cấu hình từ mặc định, tệp YAML path (bỏ qua khi rỗng) và env dạng "KEY=value",
@@ -179,14 +212,14 @@ func Load(env []string, path string) (Config, error) {
 			continue
 		}
 		fromEnv[key] = value
-		if key == "kafka.brokers" {
+		if key == "kafka.brokers" || key == "clickhouse.addr" {
 			// koanf không tự tách chuỗi thành []string: không tách thì cả "a:9092,b:9092"
-			// thành một broker (code-review ticket 02 bắt được).
-			brokers := strings.Split(value, ",")
-			for i := range brokers {
-				brokers[i] = strings.TrimSpace(brokers[i])
+			// thành một địa chỉ (code-review ticket 02 bắt được).
+			addrs := strings.Split(value, ",")
+			for i := range addrs {
+				addrs[i] = strings.TrimSpace(addrs[i])
 			}
-			fromEnv[key] = brokers
+			fromEnv[key] = addrs
 		}
 	}
 	if err := k.Load(confmap.Provider(fromEnv, "."), nil); err != nil {
@@ -233,6 +266,17 @@ func (c Config) validate() error {
 	}
 	if slices.Contains(c.Kafka.Brokers, "") {
 		errs = append(errs, errors.New("kafka.brokers: empty entry"))
+	}
+	if slices.Contains(c.ClickHouse.Addr, "") {
+		errs = append(errs, errors.New("clickhouse.addr: empty entry"))
+	}
+	if c.ClickHouse.Database == "" {
+		errs = append(errs, errors.New("clickhouse.database: must not be empty"))
+	}
+	if c.Sink.ClickHouseUser == "" {
+		// Rỗng thì ClickHouse dùng tài khoản default: không có profile của siem_sink, và lộ ra
+		// thành lỗi quyền khó đọc.
+		errs = append(errs, errors.New("sink.clickhouse_user: must not be empty"))
 	}
 	return errors.Join(errs...)
 }

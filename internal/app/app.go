@@ -56,6 +56,8 @@ type Deps struct {
 	Config  config.Config
 	Logger  *slog.Logger
 	Metrics *prometheus.Registry
+	// InstanceID là UUIDv7 mới của mỗi lần chạy, cùng giá trị với khoá instance_id trong log.
+	InstanceID string
 }
 
 // UsageError là lỗi do người chạy truyền sai cờ hay cấu hình; main thoát mã 2.
@@ -154,7 +156,7 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	)
 
 	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
-	if err := p.create(ctx, selected, Deps{Config: cfg, Logger: base, Metrics: reg}); err != nil {
+	if err := p.create(ctx, selected, Deps{Config: cfg, Logger: base, Metrics: reg, InstanceID: instanceID.String()}); err != nil {
 		return err
 	}
 	l, err := o.listen(cfg.Admin.Addr)

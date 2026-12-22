@@ -8,6 +8,8 @@ import (
 	"github.com/duongbui234/mini-siem/internal/normalize"
 	"github.com/duongbui234/mini-siem/internal/platform/health"
 	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
+	"github.com/duongbui234/mini-siem/internal/sink"
+	"github.com/duongbui234/mini-siem/internal/storage/chquery"
 )
 
 func newIngestGateway(ctx context.Context, d Deps) (Service, error) {
@@ -21,7 +23,7 @@ func defaultTargets() []Target {
 	return []Target{
 		{Name: "ingest-gateway", New: newIngestGateway},
 		{Name: "normalizer", New: newNormalizer},
-		{Name: "event-sink", New: newIdle},          // ticket 07
+		{Name: "event-sink", New: newEventSink},
 		{Name: "detection-scheduler", New: newIdle}, // ticket 08
 		{Name: "alert-case", New: newAlertCase},
 	}
@@ -61,5 +63,17 @@ func newAlertCase(ctx context.Context, d Deps) (Service, error) {
 		ListenAddr:  c.ListenAddr,
 		APIToken:    c.APIToken,
 		APITenant:   c.APITenant,
+	}, d.Logger, d.Metrics)
+}
+
+// newEventSink tạo target event-sink (LLD 06-5 mục 3) từ cấu hình chung.
+func newEventSink(_ context.Context, d Deps) (Service, error) {
+	return sink.New(sink.Config{
+		Kafka: kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: "event-sink"},
+		ClickHouse: chquery.Config{
+			Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
+			Username: d.Config.Sink.ClickHouseUser, Password: d.Config.Sink.ClickHousePassword,
+		},
+		InstanceID: d.InstanceID,
 	}, d.Logger, d.Metrics)
 }
