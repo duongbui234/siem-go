@@ -1,6 +1,6 @@
 # 09: Ngôn ngữ truy vấn
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** query
 **Bài học:** `docs/bai-hoc/lat-cat-1/09-lexer-parser.md`, "Từ chuỗi tới cây: lexer, parser đệ quy, type switch, fuzz"

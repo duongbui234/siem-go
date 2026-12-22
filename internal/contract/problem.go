@@ -1,5 +1,5 @@
 // Package contract giữ mã ổn định của API công khai (quy-tac-code mục 3): client so sánh các giá
-// trị này, nên đổi hay xoá một mã là đổi hợp đồng và cần RFC. Thêm mã mới thì không.
+// trị này, nên đổi hay xoá một mã là đổi hợp đồng và cần ADR. Thêm mã mới thì không.
 package contract
 
 // Giá trị "type" của thân lỗi RFC 9457 (06-3 mục 3.1). Client quyết định theo type chứ không theo

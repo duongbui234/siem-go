@@ -1,6 +1,6 @@
 # 03: Lược đồ mới và migration
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** storage, siemctl
 **Bài học:** `docs/bai-hoc/lat-cat-1/03-embed-va-migration.md`, "`embed`, `io/fs` và migration"

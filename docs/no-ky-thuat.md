@@ -1,6 +1,6 @@
 # Sổ nợ kỹ thuật
 
-**Trạng thái:** các sửa ngày 22/12/2026 theo hướng mới, chờ ddevtk duyệt.
+**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026).
 
 **Thay đổi 22/12/2026 (4):** viết lại theo siem-go: cột "Trả ở" trỏ tới bước hoặc ticket mới; TD-14, 15, 16 là nợ biết trước của lát cắt đầu. Lịch sử thay đổi trước đó xem trong git.
 

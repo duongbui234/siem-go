@@ -1,10 +1,10 @@
 # Lát cắt 1: từ một dòng sshd tới đúng một cảnh báo
 
-Status: needs-triage
+Status: ready-for-agent
 Loại: feature
 Khu vực: ingest, normalize, storage, query, detect, alert, api, loggen, ops
 
-Chờ ddevtk duyệt cùng bộ thiết kế. Duyệt xong thì đổi `needs-triage` thành `ready-for-agent` ở đây và ở mọi ticket.
+ddevtk duyệt ngày 22/12/2026, cùng bộ thiết kế.
 
 Spec này gồm bước 0 (ticket 01–03) và bước 1 (ticket 04–15) của [docs/plan.md](../../docs/plan.md). Thiết kế: [LLD 01](../../docs/thiet-ke/01-lat-cat-dau.md). Hình chung và bất biến: [kien-truc.md](../../docs/kien-truc.md).
 
@@ -94,15 +94,15 @@ flowchart LR
 
 TLS, syslog, WAL, khoá idempotency, API tìm kiếm, web, người dùng và quyền, sửa luật khi đang chạy, cửa sổ gối nhau, lệnh truy vấn ngoài `stats` và `where`. Chỗ của từng thứ ở `docs/plan.md` mục 4.
 
-## Ticket còn mở của phase-1
+## Phần còn giá trị của kế hoạch cũ
 
-Đề xuất ghi trong từng tệp của `.scratch/phase-1/issues/`, chờ ddevtk quyết:
+Kế hoạch cũ (`phase-0`, `phase-1`) đã xoá khỏi `.scratch/` ngày 22/12/2026; git vẫn giữ. Sáu ticket của nó chưa xong lúc xoá:
 
-| Ticket cũ | Đề xuất | Phần còn giá trị đi đâu |
-|---|---|---|
-| 08 Detection Scheduler | `wontfix` | Ticket 12, 13 |
-| 10 E2E trong CI | `wontfix` | Ticket 14 |
-| 11 Dashboard Grafana | `wontfix` | Bước 11; metric có từ ticket 06 |
-| 12 Diễn tập Phase 1 | `wontfix` | Ticket 14 |
-| 13 Test T-17 | `wontfix` | Ticket 15 |
-| 14 Đối chiếu quy trình | `wontfix` | Không còn: quy trình sản phẩm cũ đã hết hiệu lực |
+| Ticket cũ của phase-1 | Phần còn giá trị đi đâu |
+|---|---|
+| 08 Detection Scheduler | Ticket 12, 13 |
+| 10 E2E trong CI | Ticket 14 |
+| 11 Dashboard Grafana | Bước 11; metric có từ ticket 06 |
+| 12 Diễn tập Phase 1 | Ticket 14 |
+| 13 Test T-17 | Ticket 15 |
+| 14 Đối chiếu quy trình | Không còn: quy trình sản phẩm cũ đã hết hiệu lực |

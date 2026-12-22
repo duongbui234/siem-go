@@ -1,6 +1,6 @@
 # 01: Gỡ Kafka và đường ống cũ
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** refactor
 **Khu vực:** ops, app
 **Bài học:** `docs/bai-hoc/lat-cat-1/01-do-thi-import.md`, "Đồ thị import, và cách xoá mã mà không sợ"

@@ -1,6 +1,6 @@
 # 05: Ghi sự kiện vào ClickHouse
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** storage
 **Bài học:** `docs/bai-hoc/lat-cat-1/05-interface-nho.md`, "Interface nhỏ ở phía người dùng, và `errors.As`"

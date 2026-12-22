@@ -1,6 +1,6 @@
 # 15: Không lộ nội dung log
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** test
 **Khu vực:** platform
 **Bài học:** `docs/bai-hoc/lat-cat-1/15-slog-logvaluer.md`, "`slog.LogValuer`: kiểu dữ liệu tự biết che mình"

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Tạo topic Kafka của Phase 1 trên lab theo HLD mục 9 (ticket
-# .scratch/phase-1/issues/04-ingest-gateway.md). `make lab-up` gọi sau khi dựng; chạy riêng
+# Tạo topic Kafka trên lab theo HLD mục 9. `make lab-up` gọi sau khi dựng; chạy riêng
 # bằng `make lab-topics`. Broker tắt tự tạo topic (compose.yaml), nên đây là cách duy nhất
 # topic sản phẩm có mặt.
 #

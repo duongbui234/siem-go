@@ -1,6 +1,6 @@
 # 12: Một luật trên một cửa sổ
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** detect
 **Bài học:** `docs/bai-hoc/lat-cat-1/12-ghep-interface.md`, "Ghép các mảnh bằng interface, và đọc YAML không tha lỗi"

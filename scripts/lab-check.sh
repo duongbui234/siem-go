@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Kiểm lab đúng thiết kế, không chỉ "đã chạy" (việc 0.8, ticket
-# .scratch/phase-0/issues/08-compose-lab.md). `make lab-up` gọi ở cuối; chạy riêng được.
+# Kiểm lab đúng thiết kế, không chỉ "đã chạy". `make lab-up` gọi ở cuối; chạy riêng được.
 #
 # Mỗi kiểm in một dòng "ok" hoặc "HỎNG" kèm tên; mã thoát khác 0 khi có kiểm hỏng.
 # Các kiểm:

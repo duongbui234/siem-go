@@ -1,6 +1,6 @@
 # Quy trình kỹ thuật siem-go
 
-**Trạng thái:** Đề xuất, chờ ddevtk duyệt. Viết lại ngày 22/12/2026, thay bản 1.0 của sản phẩm thương mại.
+**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026). Thay bản 1.0 của sản phẩm thương mại.
 
 Một người đọc và duyệt (ddevtk), một tác giả (Claude), một mục đích: học Go bằng cách dựng một thứ chạy đúng. Quy trình chỉ giữ phần tạo ra chất lượng hoặc dạy được điều gì đó. Đã bỏ: RFC có thời hạn góp ý, duyệt vận hành riêng, SLO và ngân sách lỗi, trực, nhánh phát hành, LTS, ký image, ánh xạ SSDF, ASVS, SLSA, pháp lý, beta, GA.
 
@@ -37,7 +37,7 @@ Không dùng nữa: với một người duyệt, ADR ở trạng thái Đề xu
 
 - Ở `docs/adr/NNNN-ten.md`, theo khuôn trong [adr/README.md](adr/README.md). Có mục **Xác nhận**: test, luật lint hay `F-xx` nào chứng minh quyết định đang được giữ. Không có cách kiểm bằng máy thì ghi vì sao.
 - Trạng thái: Đề xuất, Chấp nhận (người duyệt, ngày), Từ chối, Bỏ, Bị thay bởi ADR-xxxx.
-- ADR đã Chấp nhận không sửa nội dung. Muốn đổi thì viết ADR mới "Thay thế ADR-xxxx" và thêm đúng một dòng "Bị thay bởi" vào bản cũ.
+- ADR đã Chấp nhận không sửa nội dung. Muốn đổi thì viết ADR mới "Thay thế ADR-xxxx" và đổi dòng trạng thái của bản cũ thành "Bị thay bởi".
 
 ### 2.4 LLD
 

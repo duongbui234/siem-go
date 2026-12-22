@@ -1,6 +1,6 @@
 # ADR-0007. Tầng tín hiệu và điểm rủi ro theo thực thể
 
-- **Trạng thái:** Chấp nhận (ddevtk, 12/12/2026)
+- **Trạng thái:** Bị thay bởi ADR-0011 (ddevtk, 22/12/2026). Trước đó: Chấp nhận (ddevtk, 12/12/2026)
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
 

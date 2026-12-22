@@ -1,6 +1,6 @@
 # 11: Cảnh báo: kho và API
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** alert, api
 **Bài học:** `docs/bai-hoc/lat-cat-1/11-servemux-va-upsert.md`, "`ServeMux`, middleware, và upsert đọc bằng con số"

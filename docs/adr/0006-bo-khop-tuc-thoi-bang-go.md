@@ -1,6 +1,6 @@
 # ADR-0006. Luật tức thời bằng bộ khớp Go đọc Kafka, bỏ MV gom luật
 
-- **Trạng thái:** Chấp nhận (ddevtk, 12/12/2026). Thay đề xuất "một materialized view gom mọi luật tức thời" của HLD 0.1 (chưa từng thành ADR).
+- **Trạng thái:** Bị thay bởi ADR-0015 (ddevtk, 22/12/2026). Trước đó: Chấp nhận (ddevtk, 12/12/2026). Thay đề xuất "một materialized view gom mọi luật tức thời" của HLD 0.1 (chưa từng thành ADR).
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
 

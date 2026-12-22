@@ -1,6 +1,6 @@
 # ADR-0010. Một cụm PostgreSQL, mỗi dịch vụ một schema và một role
 
-- **Trạng thái:** Chấp nhận (ddevtk, 12/12/2026)
+- **Trạng thái:** Bị thay bởi ADR-0016 (ddevtk, 22/12/2026). Trước đó: Chấp nhận (ddevtk, 12/12/2026)
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
 

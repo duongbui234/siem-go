@@ -6,7 +6,7 @@ Dự án là một cách **học Go**: dựng lại hành vi của [nano](https:
 
 ## Trạng thái
 
-Đang ở **bước 0**: thiết kế mới chờ duyệt, mã trong repo còn là của kiến trúc cũ (nhiều tenant, Kafka) và sẽ được dọn ở ba ticket đầu.
+Đang ở **bước 0**: thiết kế mới đã duyệt, mã trong repo còn là của kiến trúc cũ (nhiều tenant, Kafka) và sẽ được dọn ở ba ticket đầu.
 
 | Có ngay | Việc |
 |---|---|

@@ -1,6 +1,6 @@
 # ADR-0009. Không agent riêng ở 1.0; collector OTel quản lý bằng OpAMP sau 1.0
 
-- **Trạng thái:** Chấp nhận (ddevtk, 12/12/2026). Thay lựa chọn tạm "Vector làm edge collector" của HLD 0.1 (ĐH#5, chưa từng thành ADR).
+- **Trạng thái:** Bị thay bởi ADR-0011 (ddevtk, 22/12/2026). Trước đó: Chấp nhận (ddevtk, 12/12/2026). Thay lựa chọn tạm "Vector làm edge collector" của HLD 0.1 (ĐH#5, chưa từng thành ADR).
 - **Ngày:** 12/12/2026
 - **Người quyết định:** ddevtk
 

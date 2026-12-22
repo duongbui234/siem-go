@@ -1,9 +1,9 @@
 # ADR-0015. Luật tức thời khớp trên đường nhận, phát kết quả sau khi sự kiện đã bền
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
-- **Thay thế:** ADR-0006 (khi ADR này được Chấp nhận)
+- **Thay thế:** ADR-0006
 
 ## Bối cảnh và vấn đề
 

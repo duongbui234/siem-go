@@ -1,9 +1,9 @@
 # ADR-0012. Nguồn lấy từ danh tính kết nối, không từ nội dung
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
-- **Thay thế:** ADR-0003 (khi ADR này được Chấp nhận)
+- **Thay thế:** ADR-0003
 
 ## Bối cảnh và vấn đề
 

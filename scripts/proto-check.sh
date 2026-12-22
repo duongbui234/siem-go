@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kiểm hợp đồng protobuf trên bus (F-08 phần protobuf, ticket phase-1/03).
+# Kiểm hợp đồng protobuf trên bus (F-08 phần protobuf).
 #  1. `buf lint` theo STANDARD (buf.yaml).
 #  2. `buf breaking` so với bản trước: mặc định nhánh main. Máy dev chạy trước khi commit nên
 #     main là bản đã phát; CI chạy sau khi push lên main, lúc đó main chính là HEAD nên phải so

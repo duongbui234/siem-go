@@ -1,6 +1,6 @@
 # Quy tắc code siem-go
 
-**Trạng thái:** bản 1.0 được ddevtk chấp nhận ngày 12/12/2026. Các sửa ngày 22/12/2026 theo ADR-0011 đến 0019 đang chờ ddevtk duyệt.
+**Trạng thái:** bản 1.0 được ddevtk chấp nhận ngày 12/12/2026. Các sửa theo ADR-0011 đến 0019 được ddevtk chấp nhận ngày 22/12/2026.
 
 **Thay đổi 22/12/2026:** bỏ phần đa tenant, Kafka, protobuf; mục 8 từ "tenant" thành "danh tính và ranh giới"; mục 12 trỏ tới `.golangci.yml` thay vì chép lại nó. Số mục giữ nguyên vì comment trong mã và linter trỏ tới chúng.
 

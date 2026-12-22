@@ -1,6 +1,6 @@
 # ADR-0017. Ngôn ngữ truy vấn riêng, một định nghĩa ngữ nghĩa
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 

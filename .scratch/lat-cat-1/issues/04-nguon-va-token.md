@@ -1,6 +1,6 @@
 # 04: Nguồn và token
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** source, siemctl
 **Bài học:** `docs/bai-hoc/lat-cat-1/04-token-va-loi-sentinel.md`, "`crypto/rand`, băm, và lỗi sentinel"

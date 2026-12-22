@@ -1,6 +1,6 @@
 # 14: E2E và diễn tập trong CI
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** test
 **Khu vực:** ops
 **Bài học:** `docs/bai-hoc/lat-cat-1/14-test-tien-trinh-that.md`, "Test một tiến trình thật: `os/exec`, tín hiệu, và chờ mà không `Sleep`"

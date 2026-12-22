@@ -1,6 +1,6 @@
 # Kiến trúc siem-go
 
-**Trạng thái:** Đề xuất, chờ ddevtk duyệt. Viết ngày 22/12/2026, thay bộ HLD, LLD 06-x và mô hình C4 của sản phẩm đa tenant cũ.
+**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026). Thay bộ HLD, LLD 06-x và mô hình C4 của sản phẩm đa tenant cũ.
 
 siem-go nhận log, chuẩn hoá về [OCSF](adr/0002-ocsf-mo-hinh-su-kien.md), lưu, tìm kiếm, chạy luật và quản lý cảnh báo cho **một** tổ chức. Nó là bản dựng lại nano bằng Go để học Go ([ADR-0011](adr/0011-dung-lai-nano-de-hoc-go.md)).
 
@@ -226,3 +226,5 @@ Mã Go hiện có còn nhiều comment dạng "LLD 06-5 mục 3.2" hay "HLD mụ
 git log --diff-filter=D --format=%h -1 -- docs/03-kien-truc-backend.md   # in ra commit đã xoá tệp, ví dụ abc1234
 git show abc1234^:docs/03-kien-truc-backend.md                          # nội dung ngay trước khi xoá
 ```
+
+Kế hoạch cũ `.scratch/phase-0` và `.scratch/phase-1` cũng đã xoá (22/12/2026) và đọc lại theo cùng cách.

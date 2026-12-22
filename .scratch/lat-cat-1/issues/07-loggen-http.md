@@ -1,6 +1,6 @@
 # 07: loggen gửi HTTP
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** loggen
 **Bài học:** `docs/bai-hoc/lat-cat-1/07-http-client.md`, "HTTP client: dùng lại kết nối, `100-continue`, gửi lại"

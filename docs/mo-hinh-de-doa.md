@@ -1,6 +1,6 @@
 # Mô hình đe doạ siem-go
 
-**Trạng thái:** Đề xuất, chờ ddevtk duyệt. Viết ngày 22/12/2026, thay mô hình của sản phẩm đa tenant.
+**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026). Thay mô hình của sản phẩm đa tenant.
 
 Đây là nguồn duy nhất cho mã `T-xx`. Mã giữ nguyên từ bản trước vì test trong mã đang dùng chúng; mã đã bỏ không dùng lại. Ticket nào chạm một biên dưới đây thì cập nhật tài liệu này trong cùng commit.
 

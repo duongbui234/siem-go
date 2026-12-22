@@ -1,4 +1,4 @@
-# Lab siem-go trên một máy (việc 0.8, ticket .scratch/phase-0/issues/08-compose-lab.md).
+# Lab siem-go trên một máy.
 # Dựng: make lab-up. Dọn: make lab-down. Cổng theo docs/plan.md mục 7.
 #
 # Vì sao như vậy:

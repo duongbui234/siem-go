@@ -1,6 +1,6 @@
 # 02: Sự kiện chỉ còn nguồn
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** refactor
 **Khu vực:** normalize, storage, loggen
 **Bài học:** `docs/bai-hoc/lat-cat-1/02-kieu-du-lieu.md`, "Kiểu dữ liệu chặn lỗi, refactor theo trình biên dịch"

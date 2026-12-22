@@ -1,9 +1,9 @@
 # ADR-0016. Một schema và một role ứng dụng trong PostgreSQL
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
-- **Thay thế:** ADR-0010 (khi ADR này được Chấp nhận)
+- **Thay thế:** ADR-0010
 
 ## Bối cảnh và vấn đề
 

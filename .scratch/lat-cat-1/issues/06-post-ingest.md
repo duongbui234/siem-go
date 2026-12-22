@@ -1,6 +1,6 @@
 # 06: `POST /ingest`
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** ingest
 **Bài học:** `docs/bai-hoc/lat-cat-1/06-net-http.md`, "`net/http`: handler, middleware, và thân yêu cầu do người lạ gửi"

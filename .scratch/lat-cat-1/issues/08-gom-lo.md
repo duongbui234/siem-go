@@ -1,6 +1,6 @@
 # 08: Gom lô, trần, tắt êm
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** ingest
 **Bài học:** `docs/bai-hoc/lat-cat-1/08-channel-va-gom-lo.md`, "Channel, `select`, và một goroutine sở hữu trạng thái"

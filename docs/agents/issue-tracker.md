@@ -4,7 +4,7 @@ Ticket và spec của siem-go là tệp markdown trong `.scratch/` ở gốc rep
 
 ## Quy ước
 
-- Mỗi lát cắt hoặc bước của `docs/plan.md` một thư mục: `.scratch/lat-cat-1/`, `.scratch/<slug>/`. `phase-0/` và `phase-1/` là của kế hoạch cũ.
+- Mỗi lát cắt hoặc bước của `docs/plan.md` một thư mục: `.scratch/lat-cat-1/`, `.scratch/<slug>/`. Kế hoạch cũ `phase-0/`, `phase-1/` đã xoá; đọc lại qua git như [kien-truc.md mục 8](../kien-truc.md#8-tài-liệu-và-comment-cũ).
 - Spec ở `spec.md` trong thư mục đó, mở đầu bằng tiêu chí thoát.
 - Mỗi việc một tệp `issues/NN-<slug>.md`, đánh số từ `01`, không gộp nhiều việc vào một tệp. Mỗi ticket là một lát dọc chạy được.
 - Ticket có mã thì có dòng `Bài học:` trỏ tới tệp trong `docs/bai-hoc/` và tên bài.

@@ -1,10 +1,10 @@
 # Kế hoạch siem-go
 
-**Trạng thái:** Đề xuất, chờ ddevtk duyệt. Viết lại ngày 22/12/2026 theo hướng ddevtk chốt cùng ngày.
+**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026). Viết lại cùng ngày theo hướng ddevtk chốt.
 
 siem-go là bản dựng lại nano bằng Go, mục đích là **học Go** ([ADR-0011](adr/0011-dung-lai-nano-de-hoc-go.md)). Claude viết mã, ddevtk đọc, chạy thử và duyệt. Mỗi ticket kèm một bài học.
 
-**Đang ở:** bước 0, chờ duyệt bộ thiết kế này. Chưa có dòng mã nào của kiến trúc mới.
+**Đang ở:** bước 0, ticket 01. Bộ thiết kế đã duyệt, chưa có dòng mã nào của kiến trúc mới.
 
 ## 1. Đích
 

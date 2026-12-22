@@ -1,11 +1,11 @@
 # ADR-0011. siem-go là bản dựng lại nano bằng Go để học Go, cho một tổ chức
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
-- **Thay thế:** ADR-0007, ADR-0009 (khi ADR này được Chấp nhận)
+- **Thay thế:** ADR-0007, ADR-0009
 
-Hướng đi do ddevtk chốt ngày 22/12/2026. Văn bản này ghi lại hệ quả của nó và chờ ddevtk đọc.
+Hướng đi do ddevtk chốt ngày 22/12/2026. Văn bản này ghi lại hệ quả của nó.
 
 ## Bối cảnh và vấn đề
 

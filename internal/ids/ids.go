@@ -3,7 +3,7 @@
 //
 // Tất định nghĩa là cùng đầu vào luôn ra cùng định danh: bản phát lại sau khi một dịch vụ
 // sập sinh lại đúng định danh cũ, nên kho và Alert & Case bỏ được bản trùng.
-// Đổi công thức là đổi hợp đồng: cần RFC, và tiền tố "siem-v1" phải tăng phiên bản.
+// Đổi công thức là đổi hợp đồng: cần ADR, và tiền tố "siem-v1" phải tăng phiên bản.
 package ids
 
 import (

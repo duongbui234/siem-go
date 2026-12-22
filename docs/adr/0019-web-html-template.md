@@ -1,6 +1,6 @@
 # ADR-0019. Web bằng html/template và embed, không có bước build JavaScript
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 

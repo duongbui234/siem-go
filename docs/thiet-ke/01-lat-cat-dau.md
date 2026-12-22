@@ -1,6 +1,6 @@
 # LLD 01. Lát cắt đầu: từ một dòng sshd tới đúng một cảnh báo
 
-**Trạng thái:** Bản nháp, chờ ddevtk duyệt.
+**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026). Gồm cả 14 lựa chọn ở [mục 19](#19-cần-ddevtk-xem).
 
 **Thuộc bước:** 0 và 1 của [plan.md](../plan.md#4-các-bước). **Ticket:** [.scratch/lat-cat-1](../../.scratch/lat-cat-1/spec.md).
 
@@ -20,7 +20,7 @@
 - [x] 8. Kế hoạch test, gồm ca hỏng (mục 16)
 - [x] 9. Chuyển đổi từ mã hiện có (mục 15)
 - [x] 10. Việc còn mở không chặn mã (mục 18)
-- [ ] 11. ddevtk đã duyệt
+- [x] 11. ddevtk đã duyệt (22/12/2026)
 
 ## 1. Phạm vi
 

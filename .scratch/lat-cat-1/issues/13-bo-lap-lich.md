@@ -1,6 +1,6 @@
 # 13: Bộ lập lịch
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** detect
 **Bài học:** `docs/bai-hoc/lat-cat-1/13-ticker-va-synctest.md`, "`time.Ticker`, và test thời gian mà không phải chờ"
