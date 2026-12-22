@@ -6,10 +6,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
-	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/sink/writer"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/sink/writer"
 )
 
 // dependencies đổi lỗi tạm thời của ClickHouse và Kafka thành log theo sự cố (quy-tac-code mục 4)

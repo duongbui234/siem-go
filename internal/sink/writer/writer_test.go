@@ -15,13 +15,13 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	dlqv1 "github.com/duongbui234/mini-siem/gen/siem/dlq/v1"
-	eventv1 "github.com/duongbui234/mini-siem/gen/siem/event/v1"
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
-	"github.com/duongbui234/mini-siem/internal/sink/batch"
-	"github.com/duongbui234/mini-siem/internal/sink/watermark"
-	"github.com/duongbui234/mini-siem/internal/sink/writer"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
+	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/sink/batch"
+	"github.com/duongbui234/siem-go/internal/sink/watermark"
+	"github.com/duongbui234/siem-go/internal/sink/writer"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
 // storeErr là lỗi của kho giả, tự khai nhóm như chquery.Error.

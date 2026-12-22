@@ -415,7 +415,7 @@ const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\fCHANNEL_HTTP\x10\x05\x12\x10\n" +
 	"\fCHANNEL_EDGE\x10\x06\x12\x18\n" +
 	"\x14CHANNEL_KAFKA_BRIDGE\x10\a\x12\x15\n" +
-	"\x11CHANNEL_OTLP_HTTP\x10\bB>Z<github.com/duongbui234/mini-siem/gen/siem/ingest/v1;ingestv1b\x06proto3"
+	"\x11CHANNEL_OTLP_HTTP\x10\bB<Z:github.com/duongbui234/siem-go/gen/siem/ingest/v1;ingestv1b\x06proto3"
 
 var (
 	file_siem_ingest_v1_ingest_proto_rawDescOnce sync.Once

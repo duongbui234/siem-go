@@ -11,10 +11,10 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	ingestv1 "github.com/duongbui234/mini-siem/gen/siem/ingest/v1"
-	"github.com/duongbui234/mini-siem/internal/ids"
-	"github.com/duongbui234/mini-siem/internal/ingest/framing"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/ingest/framing"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Version là envelope_version hiện tại (06-1 mục 4).

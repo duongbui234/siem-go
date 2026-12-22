@@ -468,7 +468,7 @@ const file_siem_event_v1_event_proto_rawDesc = "" +
 	"httpStatus\x12\x1b\n" +
 	"\tdns_query\x18\v \x01(\tR\bdnsQuery\x12\x1f\n" +
 	"\vsrc_country\x18\f \x01(\tR\n" +
-	"srcCountryB<Z:github.com/duongbui234/mini-siem/gen/siem/event/v1;eventv1b\x06proto3"
+	"srcCountryB:Z8github.com/duongbui234/siem-go/gen/siem/event/v1;eventv1b\x06proto3"
 
 var (
 	file_siem_event_v1_event_proto_rawDescOnce sync.Once

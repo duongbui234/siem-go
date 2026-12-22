@@ -18,8 +18,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/duongbui234/mini-siem/internal/app"
-	"github.com/duongbui234/mini-siem/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/platform/health"
 )
 
 // Seam: app.Run(ctx, args, env, …) với target giả (LLD 06-12 mục 8.1).

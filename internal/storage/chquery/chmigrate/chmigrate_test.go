@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/duongbui234/mini-siem/migrations"
+	"github.com/duongbui234/siem-go/migrations"
 )
 
 func TestSplit(t *testing.T) {

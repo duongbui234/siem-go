@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // marker đóng vai nội dung log của tenant và bí mật: nó không được xuất hiện ở đầu ra (T-17).

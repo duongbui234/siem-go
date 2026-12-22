@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/normalize/parsers"
-	"github.com/duongbui234/mini-siem/internal/normalize/parsers/sshd"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers/sshd"
 )
 
 // Golden và điểm hỏng của parser kiểm ở seam Normalizer.Process (internal/normalize).

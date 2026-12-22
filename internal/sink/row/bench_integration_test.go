@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/duongbui234/mini-siem/internal/sink/row"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery/chtest"
+	"github.com/duongbui234/siem-go/internal/sink/row"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
 // BenchmarkInsert đo trọn một INSERT 50.000 dòng vào ClickHouse lab: mã hoá khối native, mạng, MV,

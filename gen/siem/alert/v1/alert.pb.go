@@ -417,7 +417,7 @@ const file_siem_alert_v1_alert_proto_rawDesc = "" +
 	"\x13ORIGIN_INSTANT_RULE\x10\x02\x12\x18\n" +
 	"\x14ORIGIN_IOC_BACKMATCH\x10\x03\x12\x16\n" +
 	"\x12ORIGIN_CORRELATION\x10\x04\x12\x14\n" +
-	"\x10ORIGIN_RISK_RULE\x10\x06\"\x04\b\x05\x10\x05B<Z:github.com/duongbui234/mini-siem/gen/siem/alert/v1;alertv1b\x06proto3"
+	"\x10ORIGIN_RISK_RULE\x10\x06\"\x04\b\x05\x10\x05B:Z8github.com/duongbui234/siem-go/gen/siem/alert/v1;alertv1b\x06proto3"
 
 var (
 	file_siem_alert_v1_alert_proto_rawDescOnce sync.Once

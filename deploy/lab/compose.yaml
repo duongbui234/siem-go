@@ -1,8 +1,8 @@
-# Lab mini-siem trên một máy (việc 0.8, ticket .scratch/phase-0/issues/08-compose-lab.md).
+# Lab siem-go trên một máy (việc 0.8, ticket .scratch/phase-0/issues/08-compose-lab.md).
 # Dựng: make lab-up. Dọn: make lab-down. Cổng theo docs/plan.md mục 7.
 #
 # Vì sao như vậy:
-# - Project name riêng (mini-siem-lab) và cổng lệch mặc định để không đụng các
+# - Project name riêng (siem-go-lab) và cổng lệch mặc định để không đụng các
 #   dự án khác trên cùng máy (flashsale giữ 5432, 9000, 9001, 9090).
 # - Mọi cổng chỉ nghe trên 127.0.0.1: kho và bus không bao giờ mở ra mạng (T-12).
 # - Image ghim digest; tag chỉ để người đọc biết phiên bản.
@@ -11,7 +11,7 @@
 #   Ba broker trên một máy vẫn là profile Lab: không cam kết NFR-05.
 # - Mật khẩu ở đây là giá trị lab công khai (danh sách ở config/known-public-secrets.txt);
 #   bản thật từ chối khởi động nếu gặp chúng (quy-tac-code.md mục 13 việc 7).
-name: mini-siem-lab
+name: siem-go-lab
 
 x-kafka: &kafka
   image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f

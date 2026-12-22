@@ -3,13 +3,13 @@ package app
 import (
 	"context"
 
-	"github.com/duongbui234/mini-siem/internal/alertcase"
-	"github.com/duongbui234/mini-siem/internal/ingest"
-	"github.com/duongbui234/mini-siem/internal/normalize"
-	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
-	"github.com/duongbui234/mini-siem/internal/sink"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/alertcase"
+	"github.com/duongbui234/siem-go/internal/ingest"
+	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/sink"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
 func newIngestGateway(ctx context.Context, d Deps) (Service, error) {

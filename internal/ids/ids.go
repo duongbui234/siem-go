@@ -1,4 +1,4 @@
-// Package ids tính các định danh tất định của mini-siem: event_id, signal_id, alert_id
+// Package ids tính các định danh tất định của siem-go: event_id, signal_id, alert_id
 // (06-1 mục 3.1, 3.3; 06-10 mục 2.4; LLD 06-12 mục 4.3).
 //
 // Tất định nghĩa là cùng đầu vào luôn ra cùng định danh: bản phát lại sau khi một dịch vụ
@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // ErrComponent báo một thành phần chứa ký tự phân cách "|". Băm chuỗi đó sẽ cho hai bộ

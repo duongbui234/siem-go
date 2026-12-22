@@ -33,7 +33,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/loggen"
+	"github.com/duongbui234/siem-go/internal/loggen"
 )
 
 // Khoá log của loggen là hằng, để cùng một khoá không bị viết lệch chính tả ở hai nơi

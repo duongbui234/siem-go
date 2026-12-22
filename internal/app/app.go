@@ -1,4 +1,4 @@
-// Package app là vòng đời của binary mini-siem: chọn target theo -target, đọc cấu hình,
+// Package app là vòng đời của binary siem-go: chọn target theo -target, đọc cấu hình,
 // tạo target, mở cổng quản trị, chạy và tắt êm (ADR-0005, LLD 06-12 mục 2, 3).
 //
 // app là gói duy nhất được import mọi internal/<container> (F-01) và không chứa nghiệp vụ.
@@ -22,9 +22,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/duongbui234/mini-siem/internal/platform/config"
-	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // version là phiên bản của bản build, đặt bằng -ldflags "-X …/internal/app.version=v0.1.0".
@@ -95,7 +95,7 @@ func WithListen(f func(addr string) (net.Listener, error)) Option {
 	return func(o *options) { o.listen = f }
 }
 
-// Run là toàn bộ đời một tiến trình mini-siem. ctx bị huỷ khi nhận SIGTERM hoặc SIGINT.
+// Run là toàn bộ đời một tiến trình siem-go. ctx bị huỷ khi nhận SIGTERM hoặc SIGINT.
 // args là đối số dòng lệnh (không gồm tên chương trình), env dạng "KEY=value",
 // stdout nhận log JSON và đầu ra của -list-targets.
 func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Option) error {
@@ -107,7 +107,7 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		opt(&o)
 	}
 
-	fs := flag.NewFlagSet("mini-siem", flag.ContinueOnError)
+	fs := flag.NewFlagSet("siem-go", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // lỗi cờ trả về qua UsageError, main in ra stderr
 	targetFlag := fs.String("target", "", "target to run, or "+allTargets)
 	configPath := fs.String("config", "", "optional YAML config file; SIEM_* environment variables override it")

@@ -13,13 +13,13 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/duongbui234/mini-siem/internal/alertcase/store"
-	"github.com/duongbui234/mini-siem/internal/ids"
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/platform/pgdb"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
-	"github.com/duongbui234/mini-siem/internal/tenant"
-	"github.com/duongbui234/mini-siem/internal/tenant/tenanttest"
+	"github.com/duongbui234/siem-go/internal/alertcase/store"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Seam: store trên PostgreSQL thật của lab (LLD 06-7 mục 9), bằng đúng role svc_alertcase.

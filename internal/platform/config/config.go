@@ -1,4 +1,4 @@
-// Package config đọc cấu hình chung của tiến trình mini-siem một lần lúc khởi động
+// Package config đọc cấu hình chung của tiến trình siem-go một lần lúc khởi động
 // và kiểm hợp lệ trước khi mở bất kỳ cổng nào (quy-tac-code mục 6, LLD 06-12 mục 4.1).
 //
 // Thứ tự nguồn: mặc định, rồi tệp YAML (nếu có), rồi biến môi trường SIEM_* đè lên,
@@ -19,7 +19,7 @@ import (
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // Config là cấu hình chung. Mỗi target thêm phần của nó dưới khoá riêng ở ticket của nó.

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/platform/pgdb"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
 // Seam: pgdb trên PostgreSQL thật của lab (LLD 06-12 mục 8.1).

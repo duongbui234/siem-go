@@ -21,11 +21,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kgo"
 
-	"github.com/duongbui234/mini-siem/internal/alertcase/consume"
-	"github.com/duongbui234/mini-siem/internal/alertcase/store"
-	"github.com/duongbui234/mini-siem/internal/ids"
-	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/alertcase/consume"
+	"github.com/duongbui234/siem-go/internal/alertcase/store"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // topic giả topic alert: mỗi lần Poll giao một lô, hết lô thì chờ tới khi tắt.

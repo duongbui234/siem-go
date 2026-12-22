@@ -23,17 +23,17 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	dlqv1 "github.com/duongbui234/mini-siem/gen/siem/dlq/v1"
-	eventv1 "github.com/duongbui234/mini-siem/gen/siem/event/v1"
-	ingestv1 "github.com/duongbui234/mini-siem/gen/siem/ingest/v1"
-	"github.com/duongbui234/mini-siem/internal/normalize/catalog"
-	"github.com/duongbui234/mini-siem/internal/normalize/ocsf"
-	"github.com/duongbui234/mini-siem/internal/normalize/parsers"
-	"github.com/duongbui234/mini-siem/internal/normalize/parsers/sshd"
-	"github.com/duongbui234/mini-siem/internal/normalize/parsers/syslog"
-	"github.com/duongbui234/mini-siem/internal/normalize/retention"
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/normalize/catalog"
+	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers/sshd"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers/syslog"
+	"github.com/duongbui234/siem-go/internal/normalize/retention"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Giai đoạn ghi vào DeadLetter.stage (06-1 mục 4, quy-tac-code mục 3).

@@ -39,7 +39,7 @@ func (id ID) String() string { return id.v }
 // IsZero báo ID chưa được gán từ danh tính nào.
 func (id ID) IsZero() bool { return id.v == "" }
 
-// FromRecordKey đọc tenant từ khoá Kafka do chính mini-siem ghi, dạng "tenant_id|…"
+// FromRecordKey đọc tenant từ khoá Kafka do chính siem-go ghi, dạng "tenant_id|…"
 // hoặc chỉ "tenant_id" (HLD mục 9). Dùng ở consumer (Normalizer, Event Sink, Alert & Case):
 // khoá đã được gateway hay dịch vụ trước đó đặt từ danh tính đã xác minh.
 // Trả ErrInvalid khi phần tenant không phải slug hợp lệ.

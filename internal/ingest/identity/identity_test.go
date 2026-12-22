@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/duongbui234/mini-siem/internal/ingest/identity"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/ingest/identity"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // conn dựng trạng thái TLS đã xác minh cho một chứng chỉ giả có nội dung der.

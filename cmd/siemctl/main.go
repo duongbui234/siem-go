@@ -1,4 +1,4 @@
-// Lệnh siemctl là CLI quản trị của mini-siem (quy-trinh-ky-thuat mục 3.1). main chỉ nối tín hiệu
+// Lệnh siemctl là CLI quản trị của siem-go (quy-trinh-ky-thuat mục 3.1). main chỉ nối tín hiệu
 // với siemctl.Run và chọn mã thoát (quy-tac-code mục 3): 0 thành công, 2 dùng sai, 1 lỗi khác.
 package main
 
@@ -9,7 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/duongbui234/mini-siem/internal/siemctl"
+	"github.com/duongbui234/siem-go/internal/siemctl"
 )
 
 func main() {

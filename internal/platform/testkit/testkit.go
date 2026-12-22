@@ -22,7 +22,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 const (

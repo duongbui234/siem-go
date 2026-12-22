@@ -13,8 +13,8 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	ingestv1 "github.com/duongbui234/mini-siem/gen/siem/ingest/v1"
-	"github.com/duongbui234/mini-siem/internal/ingest/publish"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/ingest/publish"
 )
 
 // fakeKafka giữ các bản ghi đã gửi, chưa xác nhận tới khi test gọi ack hoặc fail.

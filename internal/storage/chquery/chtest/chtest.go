@@ -8,11 +8,11 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery/chmigrate"
-	"github.com/duongbui234/mini-siem/migrations"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chmigrate"
+	"github.com/duongbui234/siem-go/migrations"
 )
 
 // Password là mật khẩu của mọi tài khoản siem_* trên lab: giá trị công khai, có trong

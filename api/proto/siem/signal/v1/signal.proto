@@ -7,7 +7,7 @@ syntax = "proto3";
 
 package siem.signal.v1;
 
-option go_package = "github.com/duongbui234/mini-siem/gen/siem/signal/v1;signalv1";
+option go_package = "github.com/duongbui234/siem-go/gen/siem/signal/v1;signalv1";
 
 import "google/protobuf/timestamp.proto";
 

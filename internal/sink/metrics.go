@@ -7,7 +7,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
 // metrics là metric của Event Sink (HLD mục 14, 06-5 mục 3.7). Không nhãn nào mang tenant hay định

@@ -26,11 +26,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/duongbui234/mini-siem/internal/alertcase/store"
-	"github.com/duongbui234/mini-siem/internal/contract"
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/alertcase/store"
+	"github.com/duongbui234/siem-go/internal/contract"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 const (
@@ -40,7 +40,7 @@ const (
 	// queryTimeout là hạn một lần đọc PostgreSQL, gồm cả chờ kết nối trong pool.
 	queryTimeout = 5 * time.Second
 	// statusClientClosed chỉ có trong log và metric (quy ước của nginx): client đã đi trước khi
-	// có phản hồi. Không gộp vào 5xx, để biểu đồ lỗi chỉ đếm lỗi của mini-siem.
+	// có phản hồi. Không gộp vào 5xx, để biểu đồ lỗi chỉ đếm lỗi của siem-go.
 	statusClientClosed = 499
 	timeFormat         = "2006-01-02T15:04:05.000Z"
 )
@@ -205,7 +205,7 @@ func (h *Handler) handle(r *http.Request) (tenant.ID, []byte, *apiError) {
 }
 
 // authenticate đọc tenant từ token. Hai header Authorization bị từ chối: proxy phía trước và
-// mini-siem có thể chọn hai header khác nhau.
+// siem-go có thể chọn hai header khác nhau.
 func (h *Handler) authenticate(r *http.Request) (tenant.ID, error) {
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 {

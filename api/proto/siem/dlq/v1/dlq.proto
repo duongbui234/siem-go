@@ -7,7 +7,7 @@ syntax = "proto3";
 
 package siem.dlq.v1;
 
-option go_package = "github.com/duongbui234/mini-siem/gen/siem/dlq/v1;dlqv1";
+option go_package = "github.com/duongbui234/siem-go/gen/siem/dlq/v1;dlqv1";
 
 import "google/protobuf/timestamp.proto";
 

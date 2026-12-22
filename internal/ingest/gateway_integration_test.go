@@ -24,13 +24,13 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
-	ingestv1 "github.com/duongbui234/mini-siem/gen/siem/ingest/v1"
-	"github.com/duongbui234/mini-siem/internal/ids"
-	"github.com/duongbui234/mini-siem/internal/ingest"
-	"github.com/duongbui234/mini-siem/internal/platform/config"
-	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
-	"github.com/duongbui234/mini-siem/internal/tenant/tenanttest"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/ingest"
+	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Seam (spec Phase 1, Testing Decisions): vào là socket TLS, ra là ingest.raw và bộ đếm Ack.

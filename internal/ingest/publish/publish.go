@@ -22,7 +22,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
-	ingestv1 "github.com/duongbui234/mini-siem/gen/siem/ingest/v1"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 )
 
 // DefaultQueueBytes là giới hạn hàng đợi của một tenant (06-4 mục 3, 8 MiB).

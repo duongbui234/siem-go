@@ -459,7 +459,7 @@ const file_siem_signal_v1_signal_proto_rawDesc = "" +
 	"\x0fCRITICALITY_LOW\x10\x01\x12\x16\n" +
 	"\x12CRITICALITY_NORMAL\x10\x02\x12\x14\n" +
 	"\x10CRITICALITY_HIGH\x10\x03\x12\x18\n" +
-	"\x14CRITICALITY_CRITICAL\x10\x04B>Z<github.com/duongbui234/mini-siem/gen/siem/signal/v1;signalv1b\x06proto3"
+	"\x14CRITICALITY_CRITICAL\x10\x04B<Z:github.com/duongbui234/siem-go/gen/siem/signal/v1;signalv1b\x06proto3"
 
 var (
 	file_siem_signal_v1_signal_proto_rawDescOnce sync.Once

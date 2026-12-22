@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/app"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
 // Bảng target thật của Phase 1 khởi động được với -target=all: không trùng tên target hay tên

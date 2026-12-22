@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/normalize/ocsf"
+	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 )
 
 // ErrSyntax báo bản ghi không theo định dạng parser chờ. Normalizer biến nó thành Base Event

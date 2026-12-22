@@ -18,14 +18,14 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	eventv1 "github.com/duongbui234/mini-siem/gen/siem/event/v1"
-	ingestv1 "github.com/duongbui234/mini-siem/gen/siem/ingest/v1"
-	"github.com/duongbui234/mini-siem/internal/ids"
-	"github.com/duongbui234/mini-siem/internal/normalize"
-	"github.com/duongbui234/mini-siem/internal/normalize/catalog"
-	"github.com/duongbui234/mini-siem/internal/normalize/ocsf"
-	"github.com/duongbui234/mini-siem/internal/normalize/parsers"
-	"github.com/duongbui234/mini-siem/internal/tenant/tenanttest"
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/normalize/catalog"
+	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
+	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Seam: Normalizer.Process, hàm thuần từ một bản ghi ingest.raw tới đúng một đầu ra

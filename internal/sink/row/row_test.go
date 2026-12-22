@@ -12,8 +12,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	eventv1 "github.com/duongbui234/mini-siem/gen/siem/event/v1"
-	"github.com/duongbui234/mini-siem/internal/sink/row"
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	"github.com/duongbui234/siem-go/internal/sink/row"
 )
 
 var received = time.Date(2026, 12, 22, 8, 0, 1, 250e6, time.UTC)

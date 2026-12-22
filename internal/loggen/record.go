@@ -1,4 +1,4 @@
-// Package loggen sinh log giả nhưng giống thật cho mini-siem: log của sshd,
+// Package loggen sinh log giả nhưng giống thật cho siem-go: log của sshd,
 // nginx, Sysmon (Windows) và firewall định dạng CEF, kèm các kịch bản tấn công
 // (brute force SSH, quét cổng, tấn công web, PowerShell mã hoá).
 //

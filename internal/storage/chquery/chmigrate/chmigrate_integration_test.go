@@ -9,11 +9,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery/chmigrate"
-	"github.com/duongbui234/mini-siem/migrations"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chmigrate"
+	"github.com/duongbui234/siem-go/migrations"
 )
 
 // Seam: chmigrate trên ClickHouse lab (LLD 06-13 mục 8.1), database tên ngẫu nhiên.

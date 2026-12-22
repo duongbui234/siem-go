@@ -20,10 +20,10 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/duongbui234/mini-siem/internal/alertcase/api"
-	"github.com/duongbui234/mini-siem/internal/alertcase/store"
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/alertcase/api"
+	"github.com/duongbui234/siem-go/internal/alertcase/store"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Seam: api.Handler với kho giả ở interface của gói api (LLD 06-7 mục 9). SQL thật và cách ly
@@ -449,7 +449,7 @@ func TestStoreErrors(t *testing.T) {
 			}
 		})
 	})
-	// Client bỏ đi giữa chừng không phải sự cố của mini-siem: không WARN, không ERROR.
+	// Client bỏ đi giữa chừng không phải sự cố của siem-go: không WARN, không ERROR.
 	t.Run("client đóng kết nối", func(t *testing.T) {
 		t.Parallel()
 		var logs bytes.Buffer

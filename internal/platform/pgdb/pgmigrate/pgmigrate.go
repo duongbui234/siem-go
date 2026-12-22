@@ -19,7 +19,7 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // MigrateRole là role sở hữu schema và chạy migration (ADR-0010).

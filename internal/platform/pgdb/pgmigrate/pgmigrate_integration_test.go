@@ -12,10 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/platform/pgdb/pgmigrate"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
-	"github.com/duongbui234/mini-siem/migrations"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb/pgmigrate"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/migrations"
 )
 
 // Seam: pgmigrate trên PostgreSQL lab (LLD 06-13 mục 8.1), database tên ngẫu nhiên. Role là của

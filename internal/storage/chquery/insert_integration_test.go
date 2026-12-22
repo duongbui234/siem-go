@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery/chtest"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
 func inserter(t *testing.T, cfg chquery.Config) *chquery.Inserter {

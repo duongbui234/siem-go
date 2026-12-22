@@ -15,8 +15,8 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 
-	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
 // Seam: kafkax trên Kafka thật của lab (LLD 06-12 mục 8.1).

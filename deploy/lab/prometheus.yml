@@ -1,4 +1,4 @@
-# Prometheus của lab. Phase 0 chỉ tự đo chính nó; các target mini-siem
+# Prometheus của lab. Phase 0 chỉ tự đo chính nó; các target siem-go
 # (-target=ingest, pipeline…) thêm vào đây ở Phase 1.
 global:
   scrape_interval: 15s

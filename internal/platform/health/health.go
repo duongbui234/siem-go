@@ -1,4 +1,4 @@
-// Package health giữ trạng thái sống và sẵn sàng của một tiến trình mini-siem và phục vụ
+// Package health giữ trạng thái sống và sẵn sàng của một tiến trình siem-go và phục vụ
 // /healthz, /readyz trên cổng quản trị (HLD mục 17, LLD 06-12 mục 2.1, 2.2, 6).
 package health
 

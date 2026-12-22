@@ -9,11 +9,11 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery/chtest"
-	"github.com/duongbui234/mini-siem/internal/tenant/tenanttest"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
+	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Seam: chquery và row policy trên ClickHouse lab (LLD 06-13 mục 8.1; 06-1 mục 9 dòng Row policy).

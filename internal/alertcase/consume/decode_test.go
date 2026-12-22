@@ -10,10 +10,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	alertv1 "github.com/duongbui234/mini-siem/gen/siem/alert/v1"
-	"github.com/duongbui234/mini-siem/internal/alertcase/consume"
-	"github.com/duongbui234/mini-siem/internal/alertcase/store"
-	"github.com/duongbui234/mini-siem/internal/ids"
+	alertv1 "github.com/duongbui234/siem-go/gen/siem/alert/v1"
+	"github.com/duongbui234/siem-go/internal/alertcase/consume"
+	"github.com/duongbui234/siem-go/internal/alertcase/store"
+	"github.com/duongbui234/siem-go/internal/ids"
 )
 
 // alertID là fixture của 06-1 mục 3.3.

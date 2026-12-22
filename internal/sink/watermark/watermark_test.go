@@ -8,7 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/sink/watermark"
+	"github.com/duongbui234/siem-go/internal/sink/watermark"
 )
 
 // bus đóng vai topic sink.watermark: ghi lại mọi lần công bố, và từ chối khi Kafka "chết".

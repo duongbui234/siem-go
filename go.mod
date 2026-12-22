@@ -1,4 +1,4 @@
-module github.com/duongbui234/mini-siem
+module github.com/duongbui234/siem-go
 
 go 1.27.0
 

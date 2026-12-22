@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/duongbui234/mini-siem/internal/normalize/catalog"
-	"github.com/duongbui234/mini-siem/internal/tenant/tenanttest"
+	"github.com/duongbui234/siem-go/internal/normalize/catalog"
+	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Seam: catalog.Parse, chỗ Normalizer kiểm tệp Registry trước khi nhận việc (quy-tac-code

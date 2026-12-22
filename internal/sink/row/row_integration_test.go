@@ -10,11 +10,11 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	eventv1 "github.com/duongbui234/mini-siem/gen/siem/event/v1"
-	"github.com/duongbui234/mini-siem/internal/sink/row"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery/chtest"
-	"github.com/duongbui234/mini-siem/internal/tenant/tenanttest"
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	"github.com/duongbui234/siem-go/internal/sink/row"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
+	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Mọi trường của sự kiện tới đúng cột của nó. Mỗi trường mang một giá trị riêng, nên hai cột cùng

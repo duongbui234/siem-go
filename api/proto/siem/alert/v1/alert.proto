@@ -7,7 +7,7 @@ syntax = "proto3";
 
 package siem.alert.v1;
 
-option go_package = "github.com/duongbui234/mini-siem/gen/siem/alert/v1;alertv1";
+option go_package = "github.com/duongbui234/siem-go/gen/siem/alert/v1;alertv1";
 
 import "google/protobuf/timestamp.proto";
 

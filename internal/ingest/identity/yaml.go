@@ -11,7 +11,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/duongbui234/mini-siem/internal/ingest/framing"
+	"github.com/duongbui234/siem-go/internal/ingest/framing"
 )
 
 // Registry YAML của Phase 1 (06-4 mục 5.1, TD-01): nạp một lần lúc khởi động, sai thì

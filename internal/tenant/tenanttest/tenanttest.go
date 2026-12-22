@@ -5,7 +5,7 @@ package tenanttest
 import (
 	"testing"
 
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // New trả tenant.ID cho slug s; slug sai thì dừng test ngay.

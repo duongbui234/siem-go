@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/ids"
-	"github.com/duongbui234/mini-siem/internal/tenant/tenanttest"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Giá trị mong đợi lấy từ 06-1 mục 3.1, 3.3 và 06-10 mục 2.4, tính lại độc lập bằng

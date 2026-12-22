@@ -42,7 +42,7 @@ func NewPKI(t testing.TB) *PKI {
 	key := newKey(t)
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial(t),
-		Subject:               pkix.Name{Organization: []string{"mini-siem test"}, CommonName: "test ingest CA"},
+		Subject:               pkix.Name{Organization: []string{"siem-go test"}, CommonName: "test ingest CA"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(24 * time.Hour),
 		IsCA:                  true,

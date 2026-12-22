@@ -13,7 +13,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/column"
 	chproto "github.com/ClickHouse/clickhouse-go/v2/lib/proto"
 
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
 )
 
 // serverClass là bảng ở LLD 06-5 mục 3.2. Mã không có ở đây là Bug.

@@ -15,9 +15,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	eventv1 "github.com/duongbui234/mini-siem/gen/siem/event/v1"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Table là bảng Null mà Event Sink ghi vào; MV chuyển tiếp sang events_local (06-1 mục 6.2).

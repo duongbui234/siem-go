@@ -1,4 +1,4 @@
-<!-- Cấu hình máy chủ ClickHouse của mini-siem (LLD 06-1 mục 6.1). Lab gắn tệp này vào
+<!-- Cấu hình máy chủ ClickHouse của siem-go (LLD 06-1 mục 6.1). Lab gắn tệp này vào
      /etc/clickhouse-server/config.d/ (deploy/lab/compose.yaml); profile chuẩn dùng cùng tệp,
      chỉ khác danh sách shard, replica và đĩa cold. -->
 <clickhouse>

@@ -150,7 +150,7 @@ const file_siem_dlq_v1_dlq_proto_rawDesc = "" +
 	"\x05stage\x18\x06 \x01(\tR\x05stage\x12\x14\n" +
 	"\x05error\x18\a \x01(\tR\x05error\x127\n" +
 	"\tfailed_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\bfailedAt\x12\x1b\n" +
-	"\ttenant_id\x18\t \x01(\tR\btenantIdB8Z6github.com/duongbui234/mini-siem/gen/siem/dlq/v1;dlqv1b\x06proto3"
+	"\ttenant_id\x18\t \x01(\tR\btenantIdB6Z4github.com/duongbui234/siem-go/gen/siem/dlq/v1;dlqv1b\x06proto3"
 
 var (
 	file_siem_dlq_v1_dlq_proto_rawDescOnce sync.Once

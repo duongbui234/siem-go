@@ -1,4 +1,4 @@
-// Lệnh mini-siem là binary server duy nhất của mini-siem; -target chọn container chạy
+// Lệnh siem-go là binary server duy nhất của siem-go; -target chọn container chạy
 // trong tiến trình (ADR-0005). main chỉ nối tín hiệu với app.Run và chọn mã thoát
 // (quy-tac-code mục 3): 0 thành công, 2 dùng sai cờ hay cấu hình, 1 lỗi khác.
 package main
@@ -10,7 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/duongbui234/mini-siem/internal/app"
+	"github.com/duongbui234/siem-go/internal/app"
 )
 
 func main() {
@@ -18,7 +18,7 @@ func main() {
 	err := app.Run(ctx, os.Args[1:], os.Environ(), os.Stdout)
 	stop()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "mini-siem:", err)
+		fmt.Fprintln(os.Stderr, "siem-go:", err)
 	}
 	os.Exit(app.ExitCode(err))
 }

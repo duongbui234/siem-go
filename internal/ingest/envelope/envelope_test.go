@@ -10,10 +10,10 @@ import (
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	ingestv1 "github.com/duongbui234/mini-siem/gen/siem/ingest/v1"
-	"github.com/duongbui234/mini-siem/internal/ingest/envelope"
-	"github.com/duongbui234/mini-siem/internal/ingest/framing"
-	"github.com/duongbui234/mini-siem/internal/tenant/tenanttest"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/ingest/envelope"
+	"github.com/duongbui234/siem-go/internal/ingest/framing"
+	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // T-01: nội dung tự khai tenant globex, kết nối thuộc acme → bản ghi thuộc acme; globex chỉ

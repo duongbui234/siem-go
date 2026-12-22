@@ -11,8 +11,8 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery/internal/chconn"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/internal/chconn"
 )
 
 // Column là một cột của lô ghi. Values là slice, một phần tử mỗi dòng; mọi cột cùng độ dài.

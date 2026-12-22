@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/duongbui234/mini-siem/internal/normalize/ocsf"
-	"github.com/duongbui234/mini-siem/internal/normalize/parsers"
+	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 )
 
 // Parser là parser "syslog5424" hoặc "syslog3164": nguồn gửi syslog mà chưa có parser theo

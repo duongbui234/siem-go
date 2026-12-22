@@ -10,12 +10,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kgo"
 
-	"github.com/duongbui234/mini-siem/internal/alertcase/store"
-	"github.com/duongbui234/mini-siem/internal/ids"
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
-	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/alertcase/store"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 const (
@@ -182,7 +182,7 @@ func (l *Loop) handle(ctx context.Context, p *health.Probe, r *kgo.Record) error
 	return nil
 }
 
-// skip đếm và ghi lại một bản ghi bị bỏ. ERROR vì cảnh báo do chính mini-siem sinh: bản sai là lỗi
+// skip đếm và ghi lại một bản ghi bị bỏ. ERROR vì cảnh báo do chính siem-go sinh: bản sai là lỗi
 // phần mềm và là một cảnh báo bị mất. Chỉ ghi toạ độ và lý do, không ghi nội dung (T-17).
 func (l *Loop) skip(ctx context.Context, r *kgo.Record, reason error) {
 	l.m.received.Inc()

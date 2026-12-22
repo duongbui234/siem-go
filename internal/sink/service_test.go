@@ -7,9 +7,9 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
-	"github.com/duongbui234/mini-siem/internal/sink"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/sink"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
 // Seam: sink.New. Thiếu cấu hình thì tiến trình dừng lúc khởi động với lỗi nêu đúng thứ thiếu.

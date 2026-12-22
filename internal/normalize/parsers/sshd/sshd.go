@@ -10,9 +10,9 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/duongbui234/mini-siem/internal/normalize/ocsf"
-	"github.com/duongbui234/mini-siem/internal/normalize/parsers"
-	"github.com/duongbui234/mini-siem/internal/normalize/parsers/syslog"
+	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers/syslog"
 )
 
 // Hai dạng dòng xác thực của OpenSSH (auth.c, auth2.c). RE2 nên thời gian tuyến tính theo

@@ -16,13 +16,13 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	dlqv1 "github.com/duongbui234/mini-siem/gen/siem/dlq/v1"
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
-	"github.com/duongbui234/mini-siem/internal/sink/batch"
-	"github.com/duongbui234/mini-siem/internal/sink/row"
-	"github.com/duongbui234/mini-siem/internal/sink/watermark"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/sink/batch"
+	"github.com/duongbui234/siem-go/internal/sink/row"
+	"github.com/duongbui234/siem-go/internal/sink/watermark"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // ErrStopped báo lô bị bỏ dở vì đang tắt. Lô giữ nguyên khai báo ở Kafka và được ghi lại đúng dải

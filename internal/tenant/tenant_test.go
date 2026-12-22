@@ -8,10 +8,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
-// Khoá Kafka do chính mini-siem ghi luôn bắt đầu bằng "tenant_id|" (quy-tac-code mục 8).
+// Khoá Kafka do chính siem-go ghi luôn bắt đầu bằng "tenant_id|" (quy-tac-code mục 8).
 // FromRecordKey là cách duy nhất để đọc lại tenant từ khoá đó.
 func TestFromRecordKey(t *testing.T) {
 	t.Parallel()

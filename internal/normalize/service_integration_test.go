@@ -18,12 +18,12 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
-	dlqv1 "github.com/duongbui234/mini-siem/gen/siem/dlq/v1"
-	eventv1 "github.com/duongbui234/mini-siem/gen/siem/event/v1"
-	"github.com/duongbui234/mini-siem/internal/normalize"
-	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
+	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
 // Seam: target normalizer trên Kafka thật của lab (spec Phase 1, Testing Decisions tầng 2):

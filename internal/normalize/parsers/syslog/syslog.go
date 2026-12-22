@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/normalize/parsers"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 )
 
 // Format là định dạng header đã nhận ra.

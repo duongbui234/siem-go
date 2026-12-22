@@ -39,22 +39,7 @@ if ! git rev-parse --verify --quiet "$ref^{commit}" >/dev/null; then
 fi
 if git cat-file -e "$ref:api/proto" 2>/dev/null; then
   echo "buf breaking so với $ref"
-  # Lần phá tương thích có chủ đích (ddevtk, 22/12/2026), làm khi chưa ai dùng hợp đồng: bỏ giá
-  # trị số 5 của Origin, số giữ bằng `reserved`. Chỉ bỏ qua đúng thông báo này, mọi luật vẫn bật:
-  # `ignore_only` hay `except` trong buf.yaml sẽ tắt luật cho cả những lần xoá sau. Từ lần push kế
-  # tiếp bản để so không còn giá trị 5 nên dòng này không khớp gì nữa, xoá được.
-  accepted='^api/proto/siem/alert/v1/alert\.proto:[0-9]+:[0-9]+:Previously present enum value "5" on enum "Origin" was deleted\.$'
-  rc=0
-  out=$(buf breaking --against ".git#ref=$ref,subdir=api/proto" 2>&1) || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    left=$(grep -vE "$accepted" <<<"$out" || true)
-    # Mã khác 100 là buf không chạy được (ref hỏng, lỗi đọc), không bao giờ bỏ qua.
-    if [ "$rc" -ne 100 ] || [ -n "$left" ]; then
-      echo "${left:-$out}" >&2
-      exit "$rc"
-    fi
-    echo "bỏ qua vi phạm đã chấp nhận: $out"
-  fi
+  buf breaking --against ".git#ref=$ref,subdir=api/proto"
 else
   # Chỉ đúng một lần: commit đầu tiên đưa api/proto vào repo, chưa có gì để vỡ.
   echo "bỏ qua buf breaking: $ref chưa có api/proto"

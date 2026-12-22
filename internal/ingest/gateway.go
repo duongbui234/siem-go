@@ -21,12 +21,12 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/duongbui234/mini-siem/internal/ingest/identity"
-	"github.com/duongbui234/mini-siem/internal/ingest/publish"
-	"github.com/duongbui234/mini-siem/internal/platform/config"
-	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/ingest/identity"
+	"github.com/duongbui234/siem-go/internal/ingest/publish"
+	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 const (

@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/duongbui234/mini-siem/internal/ingest/framing"
+	"github.com/duongbui234/siem-go/internal/ingest/framing"
 )
 
 // frame là bản sao Frame để so bằng cmp (Data của Frame bị dùng lại sau mỗi Next).

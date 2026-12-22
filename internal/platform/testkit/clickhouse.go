@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // ClickHouse ở testkit đi qua giao diện HTTP bằng net/http, không qua clickhouse-go: chỉ cây

@@ -1,4 +1,4 @@
-# CI của mini-siem: chạy đúng `make check` như máy dev, trên mỗi lần push lên main
+# CI của siem-go: chạy đúng `make check` như máy dev, trên mỗi lần push lên main
 # (commit thẳng main, không PR: quy-trinh-ky-thuat.md mục 3.4). Mọi action pin theo
 # SHA đầy đủ để tag bị dời không đổi được mã chạy trong CI (T-10).
 name: ci

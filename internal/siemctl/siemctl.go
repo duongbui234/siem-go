@@ -12,11 +12,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/platform/pgdb/pgmigrate"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery/chmigrate"
-	"github.com/duongbui234/mini-siem/migrations"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb/pgmigrate"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chmigrate"
+	"github.com/duongbui234/siem-go/migrations"
 )
 
 const usage = "usage: siemctl migrate up|down"

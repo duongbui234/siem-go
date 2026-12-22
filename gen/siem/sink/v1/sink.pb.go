@@ -106,7 +106,7 @@ const file_siem_sink_v1_sink_proto_rawDesc = "" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12(\n" +
 	"\x10sink_instance_id\x18\x02 \x01(\tR\x0esinkInstanceId\x128\n" +
 	"\twatermark\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\twatermark\x12=\n" +
-	"\fpublished_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vpublishedAtB:Z8github.com/duongbui234/mini-siem/gen/siem/sink/v1;sinkv1b\x06proto3"
+	"\fpublished_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vpublishedAtB8Z6github.com/duongbui234/siem-go/gen/siem/sink/v1;sinkv1b\x06proto3"
 
 var (
 	file_siem_sink_v1_sink_proto_rawDescOnce sync.Once

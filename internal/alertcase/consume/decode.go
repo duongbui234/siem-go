@@ -14,10 +14,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	alertv1 "github.com/duongbui234/mini-siem/gen/siem/alert/v1"
-	"github.com/duongbui234/mini-siem/internal/alertcase/store"
-	"github.com/duongbui234/mini-siem/internal/ids"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	alertv1 "github.com/duongbui234/siem-go/gen/siem/alert/v1"
+	"github.com/duongbui234/siem-go/internal/alertcase/store"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Hit là một lần phát cảnh báo đã kiểm, sẵn sàng ghi kho.
@@ -41,7 +41,7 @@ var origins = map[alertv1.Origin]string{
 
 // Decode giải mã và kiểm một bản ghi của topic alert theo 06-7 mục 3.1. Lỗi nêu mọi trường sai
 // một lần và chỉ nêu tên trường: giá trị có thể lấy từ log của tenant, mà lỗi này đi vào log
-// của mini-siem (T-17).
+// của siem-go (T-17).
 func Decode(key, value []byte) (Hit, error) {
 	t, err := tenant.FromRecordKey(key)
 	if err != nil {

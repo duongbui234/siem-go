@@ -6,8 +6,8 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
 // Từng mã trong bảng LLD 06-5 mục 3.2. Tên và số lấy từ danh sách ErrorCodes của ClickHouse

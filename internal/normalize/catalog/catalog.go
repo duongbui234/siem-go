@@ -17,8 +17,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/duongbui234/mini-siem/internal/normalize/retention"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/normalize/retention"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Source là cấu hình một nguồn mà Normalizer dùng.

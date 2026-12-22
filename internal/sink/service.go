@@ -21,15 +21,15 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	sinkv1 "github.com/duongbui234/mini-siem/gen/siem/sink/v1"
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
-	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/sink/batch"
-	"github.com/duongbui234/mini-siem/internal/sink/watermark"
-	"github.com/duongbui234/mini-siem/internal/sink/writer"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery"
+	sinkv1 "github.com/duongbui234/siem-go/gen/siem/sink/v1"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/sink/batch"
+	"github.com/duongbui234/siem-go/internal/sink/watermark"
+	"github.com/duongbui234/siem-go/internal/sink/writer"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
 // Tên topic và consumer group theo HLD mục 9.

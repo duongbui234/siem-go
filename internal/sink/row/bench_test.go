@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/duongbui234/mini-siem/internal/sink/row"
+	"github.com/duongbui234/siem-go/internal/sink/row"
 )
 
 const benchRows = 50_000 // một lô đầy (LLD 06-5 mục 3.1)

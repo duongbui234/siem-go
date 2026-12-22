@@ -6,7 +6,7 @@ syntax = "proto3";
 
 package siem.sink.v1;
 
-option go_package = "github.com/duongbui234/mini-siem/gen/siem/sink/v1;sinkv1";
+option go_package = "github.com/duongbui234/siem-go/gen/siem/sink/v1;sinkv1";
 
 import "google/protobuf/timestamp.proto";
 

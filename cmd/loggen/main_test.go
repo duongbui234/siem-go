@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/duongbui234/mini-siem/internal/loggen"
+	"github.com/duongbui234/siem-go/internal/loggen"
 )
 
 // Thiếu tệp TLS khi có -addr thì dừng với lỗi nêu đúng cờ thiếu, trước khi đọc tệp hay mở kết nối.

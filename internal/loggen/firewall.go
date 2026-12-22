@@ -11,12 +11,12 @@ import (
 // định dạng do ArcSight đặt ra và được rất nhiều thiết bị bảo mật hỗ trợ:
 //
 //	CEF:Version|Device Vendor|Device Product|Device Version|Signature ID|Name|Severity|Extension
-//	CEF:0|MiniSIEM|vFW|1.0|100|traffic allowed|1|rt=1764036902123 src=10.0.1.5 spt=51514 dst=52.95.1.2 dpt=443 proto=TCP act=allow
+//	CEF:0|SiemGo|vFW|1.0|100|traffic allowed|1|rt=1764036902123 src=10.0.1.5 spt=51514 dst=52.95.1.2 dpt=443 proto=TCP act=allow
 //
 // Gồm 7 trường header ngăn bởi '|', rồi phần Extension dạng key=value ngăn bởi
 // khoảng trắng. Các khoá (src, dst, spt, dpt, act, rt...) là từ điển chuẩn của CEF.
 //
-// Ta dùng vendor giả "MiniSIEM|vFW" thay vì tên hãng thật (FortiGate, Palo Alto...).
+// Ta dùng vendor giả "SiemGo|vFW" thay vì tên hãng thật (FortiGate, Palo Alto...).
 type Firewall struct{}
 
 // Kind trả loại nguồn của bộ sinh.
@@ -60,13 +60,13 @@ func firewallRecord(tenant, host string, c cefEvent) Record {
 	// strings.Builder là cách nối chuỗi hiệu quả (giống mảng rồi join trong JS):
 	// nối bằng `+` trong vòng lặp sẽ tạo nhiều chuỗi trung gian.
 	var b strings.Builder
-	b.WriteString("CEF:0|MiniSIEM|vFW|1.0|") // tiền tố cố định
-	b.WriteString(cefHeader(c.sigID))        // đuôi "1.0|100"
-	b.WriteByte('|')                         // đuôi "1.0|100|"
-	b.WriteString(cefHeader(c.name))         // đuôi "100|traffic allowed"
-	b.WriteByte('|')                         // đuôi "100|traffic allowed|"
-	b.WriteString(strconv.Itoa(c.severity))  // đuôi "traffic allowed|1"
-	b.WriteByte('|')                         // đuôi "traffic allowed|1|"
+	b.WriteString("CEF:0|SiemGo|vFW|1.0|")  // tiền tố cố định
+	b.WriteString(cefHeader(c.sigID))       // đuôi "1.0|100"
+	b.WriteByte('|')                        // đuôi "1.0|100|"
+	b.WriteString(cefHeader(c.name))        // đuôi "100|traffic allowed"
+	b.WriteByte('|')                        // đuôi "100|traffic allowed|"
+	b.WriteString(strconv.Itoa(c.severity)) // đuôi "traffic allowed|1"
+	b.WriteByte('|')                        // đuôi "traffic allowed|1|"
 
 	// Cùng ví dụ allow ở trên. Giả sử c.time là 1234 mili giây sau epoch.
 	b.WriteString("rt=" + strconv.FormatInt(c.time.UnixMilli(), 10)) // đuôi "|rt=1234"

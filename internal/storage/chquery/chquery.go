@@ -14,9 +14,9 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/storage/chquery/internal/chconn"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/internal/chconn"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // TenantParam là tham số mà mọi câu SQL đọc phải dùng để lọc tenant; chquery tự gắn giá trị.

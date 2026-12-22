@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // ChannelSyslogTLS là tên kênh syslog TLS trong allowed_channels (06-4 mục 5.1).

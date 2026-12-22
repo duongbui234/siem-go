@@ -17,7 +17,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
-	"github.com/duongbui234/mini-siem/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
 )
 
 // storeError đóng vai lỗi của một gói mà platform không được import (chquery.Error).

@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/duongbui234/mini-siem/internal/alertcase/store"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/alertcase/store"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // cursorTTL là hạn con trỏ (06-3 mục 3.1).

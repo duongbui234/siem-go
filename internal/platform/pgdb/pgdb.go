@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // connectTimeout là hạn mỗi lần mở kết nối mới khi ctx không có hạn sớm hơn: PostgreSQL chết

@@ -18,7 +18,7 @@ ca_key="$dir/ca.key" ca_crt="$dir/ca.crt"
 if [ ! -f "$ca_key" ]; then
   openssl ecparam -name prime256v1 -genkey -noout -out "$ca_key"
   openssl req -x509 -new -key "$ca_key" -sha256 -days 825 \
-    -subj "/O=mini-siem lab/CN=mini-siem lab ingest CA" \
+    -subj "/O=siem-go lab/CN=siem-go lab ingest CA" \
     -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" \
     -out "$ca_crt"
@@ -45,11 +45,11 @@ issue() {
   echo "đã cấp: $base.crt"
 }
 
-issue "$dir/ingest" "/O=mini-siem lab/CN=ingest.lab" serverAuth "DNS:localhost,DNS:ingest.lab,IP:127.0.0.1"
+issue "$dir/ingest" "/O=siem-go lab/CN=ingest.lab" serverAuth "DNS:localhost,DNS:ingest.lab,IP:127.0.0.1"
 # Tenant và nguồn KHÔNG đọc từ subject (ADR-0003): Registry tra theo vân tay.
 # Subject chỉ giúp người đọc nhận ra chứng chỉ.
-issue "$dir/sources/acme-web01" "/O=mini-siem lab/CN=acme web01" clientAuth
-issue "$dir/sources/globex-web01" "/O=mini-siem lab/CN=globex web01" clientAuth
+issue "$dir/sources/acme-web01" "/O=siem-go lab/CN=acme web01" clientAuth
+issue "$dir/sources/globex-web01" "/O=siem-go lab/CN=globex web01" clientAuth
 
 fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f'; }
 acme_fp=$(fingerprint "$dir/sources/acme-web01.crt")

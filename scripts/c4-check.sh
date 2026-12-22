@@ -18,8 +18,8 @@ hld=docs/03-kien-truc-backend.md
 # Image chạy bằng người dùng của nó nên chỉ cần đọc repo.
 docker run --rm -v "$root:/repo:ro" "$image" validate -w "/repo/$dsl"
 
-# Container của mini-siem trong DSL, trừ hạ tầng gắn thẻ "Kho" (Kafka, ClickHouse, PostgreSQL),
-# vì bảng 7.1 chỉ liệt kê container do mini-siem viết hoặc cấu hình.
+# Container của siem-go trong DSL, trừ hạ tầng gắn thẻ "Kho" (Kafka, ClickHouse, PostgreSQL),
+# vì bảng 7.1 chỉ liệt kê container do siem-go viết hoặc cấu hình.
 dsl_names=$(grep -E '^\s*[A-Za-z0-9]+ = container "' "$dsl" | grep -v '"Kho"' \
   | sed -E 's/^[^"]*"([^"]+)".*/\1/' | sort)
 
@@ -44,9 +44,9 @@ echo "c4-check: workspace hợp lệ, $(echo "$dsl_names" | wc -l) container kh�
 
 # Bước 3. Dòng mẫu trong DSL: `"target" "event-sink"` → "event-sink".
 dsl_targets=$(grep -oE '"target" "[a-z0-9-]+"' "$dsl" | sed -E 's/.*"([a-z0-9-]+)"$/\1/' | sort)
-app_targets=$(go run ./cmd/mini-siem -list-targets | sort)
+app_targets=$(go run ./cmd/siem-go -list-targets | sort)
 if [ -z "$app_targets" ]; then
-  echo "c4-check: không đọc được danh sách target từ mini-siem -list-targets" >&2
+  echo "c4-check: không đọc được danh sách target từ siem-go -list-targets" >&2
   exit 1
 fi
 missing=$(comm -23 <(echo "$app_targets") <(echo "$dsl_targets"))

@@ -8,7 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/twmb/franz-go/pkg/kgo"
 
-	"github.com/duongbui234/mini-siem/internal/sink/batch"
+	"github.com/duongbui234/siem-go/internal/sink/batch"
 )
 
 // Giá trị tính độc lập: printf 'events.norm|3|100|149|0' | sha256sum (công thức ở 06-5 mục 3.1).

@@ -15,12 +15,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
-	ingestv1 "github.com/duongbui234/mini-siem/gen/siem/ingest/v1"
-	"github.com/duongbui234/mini-siem/internal/ingest/envelope"
-	"github.com/duongbui234/mini-siem/internal/ingest/framing"
-	"github.com/duongbui234/mini-siem/internal/ingest/identity"
-	"github.com/duongbui234/mini-siem/internal/platform/logging"
-	"github.com/duongbui234/mini-siem/internal/tenant"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/ingest/envelope"
+	"github.com/duongbui234/siem-go/internal/ingest/framing"
+	"github.com/duongbui234/siem-go/internal/ingest/identity"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Lý do từ chối kết nối, nhãn reason của siem_ingest_rejected_total (06-4 mục 3, 6).

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/duongbui234/mini-siem/migrations"
+	"github.com/duongbui234/siem-go/migrations"
 )
 
 // knownSchemas là danh sách schema của ADR-0010.

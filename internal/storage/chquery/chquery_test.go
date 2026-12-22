@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/duongbui234/mini-siem/internal/tenant"
-	"github.com/duongbui234/mini-siem/internal/tenant/tenanttest"
+	"github.com/duongbui234/siem-go/internal/tenant"
+	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Seam: Query không I/O (LLD 06-13 mục 8.1). Client không có kết nối (conn nil): ca lỗi mà lỡ
