@@ -30,8 +30,8 @@ type Options struct {
 	Password logging.Secret
 }
 
-// Dial mở pool và ping một lần trong hạn; lỗi thì đóng pool và trả lỗi.
-func Dial(ctx context.Context, o Options) (driver.Conn, error) {
+// Open tạo pool mà chưa kết nối: kho không tới được thì lỗi hiện ra ở lệnh đầu tiên.
+func Open(o Options) (driver.Conn, error) {
 	if len(o.Addr) == 0 {
 		return nil, ErrNoAddr
 	}
@@ -46,6 +46,15 @@ func Dial(ctx context.Context, o Options) (driver.Conn, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open clickhouse: %w", err)
+	}
+	return conn, nil
+}
+
+// Dial mở pool và ping một lần trong hạn; lỗi thì đóng pool và trả lỗi.
+func Dial(ctx context.Context, o Options) (driver.Conn, error) {
+	conn, err := Open(o)
+	if err != nil {
+		return nil, err
 	}
 	pingCtx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
