@@ -7,19 +7,29 @@
 //     nên sập giữa lô thì đọc lại chứ không mất (F-04).
 //   - Consumer chặn rebalance trong lúc người gọi xử lý một lô, để partition không bị
 //     chuyển sang thành viên khác giữa lúc lô chưa commit.
+//   - Consumer gom lô qua nhiều lần đọc (Event Sink) dùng PollHeld và CommitPositions: giữ
+//     rebalance suốt lô và ghi được metadata cạnh offset (LLD 06-5 mục 3.4, 3.5).
 package kafkax
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
 // ErrNoBrokers là lỗi tạo client khi cấu hình không có broker nào.
 var ErrNoBrokers = errors.New("kafka brokers not configured")
+
+// ErrFenced là lỗi commit khi nhóm không còn coi consumer này là thành viên của lượt chia hiện
+// tại: partition có thể đã sang thành viên khác. Người gọi bỏ mọi bản ghi đang giữ, đóng consumer
+// rồi tạo lại để đọc từ offset đã commit; thử lại cùng commit không bao giờ thành công.
+var ErrFenced = errors.New("consumer fenced from group")
 
 // Config là phần cấu hình Kafka dùng chung.
 type Config struct {
@@ -90,25 +100,73 @@ func (p *Producer) ProduceSync(ctx context.Context, recs ...*kgo.Record) error {
 // ProduceSync không có bản ghi nào như vậy, vì ProduceSync đã chờ xác nhận.
 func (p *Producer) Close() { p.cl.Close() }
 
+// Position là vị trí đã xử lý xong của nhóm trên một partition: bản ghi kế tiếp phải đọc, kèm
+// metadata mà người gọi muốn tìm lại sau khi khởi động lại (Event Sink: dải của lô sắp ghi,
+// LLD 06-5 mục 3.4).
+type Position struct {
+	Topic     string
+	Partition int32
+	Offset    int64
+	Metadata  string
+}
+
+type topicPartition struct {
+	topic     string
+	partition int32
+}
+
 // Consumer đọc theo nhóm, commit tay.
-type Consumer struct{ cl *kgo.Client }
+type Consumer struct {
+	cl *kgo.Client
+
+	// mu bảo vệ committed: franz-go ghi nó từ goroutine quản lý nhóm khi được giao partition.
+	mu        sync.Mutex
+	committed map[topicPartition]Position
+}
 
 // NewConsumer tạo consumer trong group, đọc topics từ đầu khi nhóm chưa có offset.
 func NewConsumer(cfg Config, group string, topics ...string) (*Consumer, error) {
 	if len(cfg.Brokers) == 0 {
 		return nil, ErrNoBrokers
 	}
+	c := &Consumer{committed: map[topicPartition]Position{}}
 	cl, err := kgo.NewClient(append(cfg.opts(),
 		kgo.ConsumerGroup(group),
 		kgo.ConsumeTopics(topics...),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 		kgo.DisableAutoCommit(),
 		kgo.BlockRebalanceOnPoll(),
+		kgo.OnOffsetsFetched(c.onOffsetsFetched),
 	)...)
 	if err != nil {
 		return nil, fmt.Errorf("create kafka consumer for group %s: %w", group, err)
 	}
-	return &Consumer{cl: cl}, nil
+	c.cl = cl
+	return c, nil
+}
+
+// onOffsetsFetched nhớ vị trí và metadata của các partition vừa được giao. franz-go gọi nó trước
+// khi đọc bản ghi đầu tiên của chúng, nên lúc Poll trả bản ghi thì Committed đã có câu trả lời.
+func (c *Consumer) onOffsetsFetched(_ context.Context, _ *kgo.Client, resp *kmsg.OffsetFetchResponse) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, g := range resp.Groups {
+		for _, t := range g.Topics {
+			for _, p := range t.Partitions {
+				tp := topicPartition{t.Topic, p.Partition}
+				if p.ErrorCode != 0 || p.Offset < 0 { // -1: nhóm chưa commit partition này
+					delete(c.committed, tp)
+					continue
+				}
+				pos := Position{Topic: t.Topic, Partition: p.Partition, Offset: p.Offset}
+				if p.Metadata != nil {
+					pos.Metadata = *p.Metadata
+				}
+				c.committed[tp] = pos
+			}
+		}
+	}
+	return nil
 }
 
 // Poll trả lô bản ghi kế tiếp, chặn tới khi có bản ghi hoặc ctx hết hạn. Sau Poll, rebalance
@@ -125,6 +183,22 @@ func (c *Consumer) Poll(ctx context.Context) ([]*kgo.Record, error) {
 		c.cl.AllowRebalance()
 		return nil, err
 	}
+	return split(fetches)
+}
+
+// PollHeld như Poll, cho người gọi gom một lô qua nhiều lần đọc: ctx hết hạn chỉ nghĩa là chưa có
+// bản ghi mới, trả rỗng không lỗi, và rebalance vẫn bị giữ vì người gọi còn bản ghi chưa xử lý.
+// Gọi được nhiều lần liên tiếp; kết thúc lô bằng AllowRebalance.
+func (c *Consumer) PollHeld(ctx context.Context) ([]*kgo.Record, error) {
+	fetches := c.cl.PollFetches(ctx)
+	if ctx.Err() != nil && fetches.NumRecords() == 0 {
+		return nil, nil
+	}
+	return split(fetches)
+}
+
+// split tách bản ghi đọc được khỏi lỗi fetch của từng partition.
+func split(fetches kgo.Fetches) ([]*kgo.Record, error) {
 	var errs []error
 	fetches.EachError(func(topic string, partition int32, err error) {
 		errs = append(errs, fmt.Errorf("fetch %s[%d]: %w", topic, partition, err))
@@ -140,6 +214,86 @@ func (c *Consumer) Commit(ctx context.Context, recs ...*kgo.Record) error {
 		return fmt.Errorf("commit offsets: %w", err)
 	}
 	return nil
+}
+
+// CommitPositions ghi vị trí kèm metadata cho nhiều partition trong một yêu cầu. Khác Commit, nó
+// không cho phép rebalance: người gọi còn giữ lô. Offset được ghi đúng như đưa vào, kể cả khi
+// không tiến. Trả ErrFenced khi nhóm đã loại thành viên này.
+func (c *Consumer) CommitPositions(ctx context.Context, positions []Position) error {
+	if len(positions) == 0 {
+		return nil
+	}
+	offsets := map[string]map[int32]kgo.EpochOffset{}
+	meta := make(map[topicPartition]string, len(positions))
+	for _, p := range positions {
+		if offsets[p.Topic] == nil {
+			offsets[p.Topic] = map[int32]kgo.EpochOffset{}
+		}
+		offsets[p.Topic][p.Partition] = kgo.EpochOffset{Epoch: -1, Offset: p.Offset}
+		meta[topicPartition{p.Topic, p.Partition}] = p.Metadata
+	}
+	// Mặc định franz-go điền member ID vào metadata; phải thay cho mọi partition, kể cả bằng chuỗi
+	// rỗng, để khai báo cũ thật sự bị xoá.
+	ctx = kgo.PreCommitFnContext(ctx, func(req *kmsg.OffsetCommitRequest) error {
+		for i := range req.Topics {
+			t := &req.Topics[i]
+			for j := range t.Partitions {
+				m := meta[topicPartition{t.Topic, t.Partitions[j].Partition}]
+				t.Partitions[j].Metadata = &m
+			}
+		}
+		return nil
+	})
+	var errs []error
+	c.cl.CommitOffsetsSync(ctx, offsets, func(_ *kgo.Client, _ *kmsg.OffsetCommitRequest, resp *kmsg.OffsetCommitResponse, err error) {
+		if err != nil {
+			errs = append(errs, err)
+			return
+		}
+		for _, t := range resp.Topics {
+			for _, p := range t.Partitions {
+				if err := kerr.ErrorForCode(p.ErrorCode); err != nil {
+					errs = append(errs, fmt.Errorf("%s[%d]: %w", t.Topic, p.Partition, err))
+				}
+			}
+		}
+	})
+	if err := errors.Join(errs...); err != nil {
+		if fenced(err) {
+			return fmt.Errorf("commit positions: %w: %w", ErrFenced, err)
+		}
+		return fmt.Errorf("commit positions: %w", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, p := range positions {
+		c.committed[topicPartition{p.Topic, p.Partition}] = p
+	}
+	return nil
+}
+
+// fenced nhận ra các mã mà broker trả cho thành viên không còn thuộc lượt chia hiện tại.
+// REBALANCE_IN_PROGRESS nằm ở đây vì nhóm đã sang lượt mới mà thành viên này chưa vào.
+func fenced(err error) bool {
+	for _, k := range []error{
+		kerr.IllegalGeneration, kerr.UnknownMemberID, kerr.RebalanceInProgress,
+		kerr.FencedInstanceID, kerr.FencedMemberEpoch, kerr.StaleMemberEpoch,
+	} {
+		if errors.Is(err, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// Committed trả vị trí đã commit gần nhất của một partition mà consumer này biết: lấy từ nhóm lúc
+// được giao partition, rồi cập nhật sau mỗi CommitPositions. ok = false khi nhóm chưa commit
+// partition đó lần nào.
+func (c *Consumer) Committed(topic string, partition int32) (pos Position, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pos, ok = c.committed[topicPartition{topic, partition}]
+	return pos, ok
 }
 
 // AllowRebalance cho phép rebalance khi người gọi bỏ lô mà không commit (ví dụ lỗi tạm thời
