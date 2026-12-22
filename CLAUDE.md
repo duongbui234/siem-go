@@ -29,7 +29,8 @@ Dùng chung trong tài liệu, issue, test và commit: NFR-xx (yêu cầu), T-xx
 
 ## Quy ước code
 
-- Comment tiếng Việt, giải thích **vì sao**.
+- **Mọi hàm đều có comment đầy đủ** (ddevtk, 22/12/2026), kể cả hàm riêng, hàm test và hàm trợ giúp. Comment tiếng Việt, đứng ngay trên hàm, nói: hàm làm gì và dùng ở bước nào của luồng; **vì sao** làm cách này; tham số, kết quả và lỗi trả về khi không hiển nhiên; có chặn, có dùng chung giữa nhiều goroutine được không. Đủ để ddevtk đọc hiểu hàm mà không cần mở hàm khác.
+- **Viết như một principal engineer:** sửa đúng gốc vấn đề, giao diện nhỏ và khó dùng sai, xử lý rõ mọi đường lỗi và lúc tắt, nói ra đánh đổi và phương án đã loại ở chỗ quyết định, đo rồi mới tối ưu, không thêm lớp trừu tượng khi chưa cần.
 - Chất lượng enterprise: test table-driven, `-race`, `testing/synctest` cho code có thời gian, benchmark ở đường nóng, graceful shutdown, mọi thao tác chặn select cùng `ctx.Done()`.
 - Không log bí mật hay nội dung log của tenant ở mức INFO.
 - Trước khi commit: `make check` phải xanh.

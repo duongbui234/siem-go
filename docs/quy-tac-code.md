@@ -205,7 +205,7 @@ func (s Secret) Reveal() string { return string(s) }
 - Kiểm tuân thủ interface lúc biên dịch: `var _ detect.Emitter = (*emitter)(nil)`.
 - Enum Go bắt đầu từ 1, giá trị 0 là "chưa đặt", khớp quy ước `_UNSPECIFIED = 0` của protobuf. `switch` trên enum phải đủ nhánh (`exhaustive`).
 - Mỗi định danh công khai có doc comment bắt đầu bằng tên của nó.
-- Comment theo chuẩn của repo: mỗi hàm nói nó dùng ở bước nào của luồng (L1–L13) và trả lỗi gì; mỗi trường cấu hình nói nó điều khiển gì; mỗi dòng không hiển nhiên nói vì sao.
+- **Mọi hàm đều có comment đầy đủ** (ddevtk, 22/12/2026), kể cả hàm riêng, hàm test và hàm trợ giúp. Comment nói: hàm làm gì và dùng ở bước nào của luồng; vì sao làm cách này; tham số, kết quả và lỗi trả về khi không hiển nhiên; có chặn, có dùng chung giữa nhiều goroutine được không. Mục tiêu là ddevtk đọc hiểu hàm mà không cần mở hàm khác. Mỗi trường cấu hình nói nó điều khiển gì; mỗi dòng không hiển nhiên nói vì sao.
 
 ## 8. Tenant trong mã
 
