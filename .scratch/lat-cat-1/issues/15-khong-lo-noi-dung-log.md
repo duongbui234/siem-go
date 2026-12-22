@@ -1,6 +1,6 @@
 # 15: Không lộ nội dung log
 
-**Status:** ready-for-agent
+**Status:** needs-triage
 **Loại:** test
 **Khu vực:** platform
 **Bài học:** `docs/bai-hoc/lat-cat-1/15-slog-logvaluer.md`, "`slog.LogValuer`: kiểu dữ liệu tự biết che mình"
@@ -15,3 +15,5 @@
 - [ ] Danh sách chỗ nội dung log được phép đi ra (API cảnh báo, `siemctl query`) ghi vào `docs/mo-hinh-de-doa.md`
 
 ## Comments
+
+Kế hoạch chứa ticket này đã ngừng ngày 22/12/2026 (ADR-0020, 0021). Không làm theo bản này. Nội dung sẽ được xét lại khi viết ticket của giai đoạn 0 và 1 trong `docs/plan.md`.

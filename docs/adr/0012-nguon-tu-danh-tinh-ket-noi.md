@@ -1,6 +1,6 @@
 # ADR-0012. Nguồn lấy từ danh tính kết nối, không từ nội dung
 
-- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026)
+- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026). Đang được đề xuất thay bởi ADR-0023
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** ADR-0003

@@ -1,6 +1,6 @@
 # 10: Quét kho và `siemctl query`
 
-**Status:** ready-for-agent
+**Status:** needs-triage
 **Loại:** feat
 **Khu vực:** query, storage, siemctl
 **Bài học:** `docs/bai-hoc/lat-cat-1/10-iter-seq2.md`, "`iter.Seq2`: dòng chảy dữ liệu có lỗi và có dọn dẹp"
@@ -19,3 +19,5 @@
 - [ ] `siemctl query` theo mục 12.2
 
 ## Comments
+
+Kế hoạch chứa ticket này đã ngừng ngày 22/12/2026 (ADR-0020, 0021). Không làm theo bản này. Nội dung sẽ được xét lại khi viết ticket của giai đoạn 0 và 1 trong `docs/plan.md`.

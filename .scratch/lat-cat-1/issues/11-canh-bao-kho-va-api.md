@@ -1,6 +1,6 @@
 # 11: Cảnh báo: kho và API
 
-**Status:** ready-for-agent
+**Status:** needs-triage
 **Loại:** feat
 **Khu vực:** alert, api
 **Bài học:** `docs/bai-hoc/lat-cat-1/11-servemux-va-upsert.md`, "`ServeMux`, middleware, và upsert đọc bằng con số"
@@ -19,3 +19,5 @@
 - [ ] Target `api` chạy; TD-04 cập nhật mô tả (không còn tenant), trả ở bước 5
 
 ## Comments
+
+Kế hoạch chứa ticket này đã ngừng ngày 22/12/2026 (ADR-0020, 0021). Không làm theo bản này. Nội dung sẽ được xét lại khi viết ticket của giai đoạn 0 và 1 trong `docs/plan.md`.

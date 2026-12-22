@@ -1,6 +1,8 @@
 # Quy tắc code siem-go
 
-**Trạng thái:** bản 1.0 được ddevtk chấp nhận ngày 12/12/2026. Các sửa theo ADR-0011 đến 0019 được ddevtk chấp nhận ngày 22/12/2026.
+**Trạng thái:** bản 1.0 được ddevtk chấp nhận ngày 12/12/2026. Các sửa theo ADR-0011 đến 0019 được ddevtk chấp nhận ngày 22/12/2026; các sửa theo ADR-0020 đến 0031 (mục 8, 9, 12) chờ duyệt.
+
+**Thay đổi 22/12/2026 (2):** Kafka và protobuf ở lại; mục 8, 9, 12 sửa theo.
 
 **Thay đổi 22/12/2026:** bỏ phần đa tenant, Kafka, protobuf; mục 8 từ "tenant" thành "danh tính và ranh giới"; mục 12 trỏ tới `.golangci.yml` thay vì chép lại nó. Số mục giữ nguyên vì comment trong mã và linter trỏ tới chúng.
 
@@ -195,27 +197,31 @@ func (s Secret) Reveal() string { return string(s) }
 
 Hai loại lỗi ở đây không tự lộ ra: log của nguồn này đội tên nguồn khác, và hai phần của chương trình lặng lẽ dính vào nhau. Vì vậy luật chặt hơn phần còn lại.
 
-**Danh tính** ([ADR-0012](adr/0012-nguon-tu-danh-tinh-ket-noi.md)):
+**Danh tính** ([ADR-0023](adr/0023-ban-chup-nguon-va-token.md)):
 
-- Nguồn của một sự kiện chỉ đến từ `source.Store.Resolve(token)`, sau này thêm vân tay chứng chỉ. Không hàm nào khác tạo ra `source.Source` để gắn vào sự kiện.
+- Nguồn của một sự kiện chỉ đến từ một hàm tra danh tính kết nối trong bản chụp. Không hàm nào khác tạo ra nguồn để gắn vào sự kiện.
 - `parsers.Input` không mang nguồn, định danh hay trường hệ thống nào: parser không có chỗ để ghi sai (T-19). Trường hệ thống ghi **sau** khi parser chạy.
 - Giá trị đọc lên từ kho vẫn là nội dung log, vẫn không tin: thoát ký tự khi hiển thị, thay NUL và UTF-8 hỏng trước khi ghi PostgreSQL (T-26).
 
 **Ranh giới** ([kien-truc.md mục 3.3](kien-truc.md#33-chiều-phụ-thuộc)):
 
-- Chỉ `internal/storage/chquery` import thư viện ClickHouse (F-02). Tên cột ClickHouse chỉ có trong `internal/storage/chstore`.
-- `ingest`, `detect`, `api` khai interface nhỏ của mình và không import `storage`. `internal/app` là nơi duy nhất ghép mọi thứ.
-- Mỗi bảng PostgreSQL có đúng một gói viết SQL lên nó: `source`, `alert`, `detect`.
+- Chỉ `internal/storage/chquery` import thư viện ClickHouse, chỉ `internal/platform/kafkax` import `franz-go` (F-02). Tên cột ClickHouse chỉ có trong `internal/storage`.
+- `ingest` không import `pgx`, `source` hay `storage` (INV-15, F-20): đường nhận log không được chết theo PostgreSQL hay ClickHouse.
+- `sink`, `detect`, `api`, `reconcile`, `archive` khai interface nhỏ của mình và không import `storage`. `internal/app` là nơi duy nhất ghép mọi thứ.
+- Mỗi bảng PostgreSQL có đúng một gói viết SQL lên nó.
+- Commit offset Kafka **sau** khi kết quả đã bền, không bao giờ trước. Chỗ nào commit thì comment nói rõ "cái gì đã bền ở đâu".
+- Ghi trạng thái của một việc có quyền chạy thì câu `UPDATE` phải có điều kiện thế hệ (INV-14).
 
-Mã hiện có vẫn còn `tenant.ID`; ticket 02, 03 và 11 của lát cắt đầu gỡ dần. Không viết mã mới dùng nó.
+Mã hiện có vẫn còn `tenant.ID` (TD-23); giai đoạn 0 gỡ. Không viết mã mới dùng nó.
 
 ## 9. Dữ liệu và hợp đồng
 
-Hợp đồng là thứ mà đổi đi thì dữ liệu cũ hoặc người gọi cũ hỏng: API nhận log, REST `/v1`, `ocsf_json`, lược đồ database, công thức định danh, cú pháp truy vấn, tệp luật.
+Hợp đồng là thứ mà đổi đi thì dữ liệu cũ hoặc người gọi cũ hỏng: API nhận log, REST `/v1`, protobuf trong `api/proto`, tên topic và khoá Kafka, `ocsf_json`, lược đồ database, công thức định danh, cú pháp truy vấn, tệp luật.
 
 - SQL chỉ dùng tham số (`$1` với PostgreSQL, `{name:Type}` với ClickHouse); không ghép chuỗi (`forbidigo` cấm `fmt.Sprintf` trong gói truy vấn).
 - Thay đổi lược đồ chỉ qua tệp migration trong `migrations/`. Migration đã vào `main` và đã chạy trên dữ liệu muốn giữ thì không sửa, thêm tệp mới.
-- Mã yêu cầu, mã lô là UUIDv7. Định danh tất định (`event_id`, `alert_id`) tính đúng công thức ở [LLD 01 mục 6.3](thiet-ke/01-lat-cat-dau.md#63-ids-phiên-bản-2), có test với giá trị mẫu. Đổi công thức thì tăng tiền tố phiên bản.
+- Mã yêu cầu, và mã lô do cửa nhận tự sinh, là UUIDv7. Định danh tất định (`event_id`, khoá cảnh báo, token khối ghi) tính đúng công thức ở [ADR-0024](adr/0024-dinh-danh-on-dinh-va-doi-soat.md), có test với giá trị mẫu. Đổi công thức thì tăng tiền tố phiên bản.
+- Protobuf chỉ thêm trường, không đổi số, không dùng lại số đã xoá; `buf breaking` canh (F-08).
 - Thời gian: `DateTime64(3, 'UTC')` ở ClickHouse, `timestamptz` ở PostgreSQL, RFC 3339 UTC ở JSON.
 - Tên trường JSON là `snake_case`. Phản hồi của API có golden test (F-08).
 - Chuỗi từ log mà phải cắt ngắn thì cắt theo ranh giới rune; riêng `raw_data` giữ từng byte.
@@ -224,7 +230,7 @@ Hợp đồng là thứ mà đổi đi thì dữ liệu cũ hoặc người gọ
 
 - Tên metric `siem_<thành phần>_<đại lượng>_<đơn vị>`, đơn vị cơ bản: `_seconds`, `_bytes`, bộ đếm kết thúc bằng `_total`.
 - Nhãn có số giá trị giới hạn: hằng trong mã, hoặc tên do người vận hành đặt (`source_id`, `rule`). `source_id` chỉ thành nhãn sau khi xác thực. Không bao giờ dùng định danh sự kiện, người dùng, địa chỉ IP hay đường dẫn thật của yêu cầu.
-- Span OpenTelemetry tên `<thành phần>.<thao tác>`; thuộc tính không chứa nội dung log (T-17). Chưa bước nào cần trace; thêm khi có câu hỏi mà metric và log không trả lời được.
+- Span OpenTelemetry tên `<thành phần>.<thao tác>`; thuộc tính không chứa nội dung log (T-17). Chưa giai đoạn nào cần trace; thêm khi có câu hỏi mà metric và log không trả lời được.
 - Mỗi target đăng ký metric khi khởi tạo; chạy `-target=all` không được trùng tên metric giữa các target.
 
 ## 11. Test
@@ -252,7 +258,7 @@ Cấu hình là [`.golangci.yml`](../.golangci.yml), phiên bản golangci-lint 
 
 Mỗi luật `depguard` và `forbidigo` có thông điệp nói vì sao, kèm mã ADR hoặc T-xx. Thêm gói mới thì thêm luật của nó. Bỏ qua một cảnh báo bằng `//nolint:tên // lý do`, không bao giờ `//nolint` trống.
 
-Các luật theo container của kiến trúc cũ trong tệp đó được thay ở ticket 01 của lát cắt đầu, cùng lúc với mã.
+Luật theo gói trong tệp đó còn theo kiến trúc cũ; giai đoạn 0 sửa thông điệp, và mỗi gói mới thêm luật của nó cùng commit.
 
 Golangci-lint chạy với build tag `integration` để lint cả test tích hợp. Ngoài nó, CI chạy `govulncheck ./...`, `go test -race`, và `make test-integration` trên lab dựng ngay trên runner.
 

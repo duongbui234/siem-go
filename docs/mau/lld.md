@@ -1,4 +1,4 @@
-# LLD NN. <Tên bước hoặc phần>
+# LLD NN. <Tên giai đoạn hoặc phần>
 
 <!--
 Khuôn LLD (quy-trinh-ky-thuat.md mục 2.4). Chép thành docs/thiet-ke/NN-ten.md, commit riêng trước
@@ -7,7 +7,7 @@ commit mã đầu tiên. Xoá các comment hướng dẫn khi viết xong. Mẫu
 
 **Trạng thái:** Bản nháp. <!-- Bản nháp; Đã duyệt (ddevtk, ngày); Thay thế bởi (tài liệu mới). -->
 
-**Thuộc bước:** <!-- plan.md mục 4 --> **Ticket:** <!-- .scratch/… -->
+**Thuộc giai đoạn:** <!-- plan.md mục 4 --> **Ticket:** <!-- .scratch/… -->
 
 **Thay đổi dd/mm/yyyy:** bản đầu. <!-- Mỗi lần sửa thêm một dòng ở trên dòng cũ. -->
 

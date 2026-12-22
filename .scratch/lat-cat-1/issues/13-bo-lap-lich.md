@@ -1,6 +1,6 @@
 # 13: Bộ lập lịch
 
-**Status:** ready-for-agent
+**Status:** needs-triage
 **Loại:** feat
 **Khu vực:** detect
 **Bài học:** `docs/bai-hoc/lat-cat-1/13-ticker-va-synctest.md`, "`time.Ticker`, và test thời gian mà không phải chờ"
@@ -21,3 +21,5 @@
 - [ ] TD-15, TD-16 vào sổ nợ
 
 ## Comments
+
+Kế hoạch chứa ticket này đã ngừng ngày 22/12/2026 (ADR-0020, 0021). Không làm theo bản này. Nội dung sẽ được xét lại khi viết ticket của giai đoạn 0 và 1 trong `docs/plan.md`.

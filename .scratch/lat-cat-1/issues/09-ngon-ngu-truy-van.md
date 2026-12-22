@@ -1,6 +1,6 @@
 # 09: Ngôn ngữ truy vấn
 
-**Status:** ready-for-agent
+**Status:** needs-triage
 **Loại:** feat
 **Khu vực:** query
 **Bài học:** `docs/bai-hoc/lat-cat-1/09-lexer-parser.md`, "Từ chuỗi tới cây: lexer, parser đệ quy, type switch, fuzz"
@@ -18,3 +18,5 @@
 - [ ] Luật `depguard`: `query` không import `storage` (F-01)
 
 ## Comments
+
+Kế hoạch chứa ticket này đã ngừng ngày 22/12/2026 (ADR-0020, 0021). Không làm theo bản này. Nội dung sẽ được xét lại khi viết ticket của giai đoạn 0 và 1 trong `docs/plan.md`.

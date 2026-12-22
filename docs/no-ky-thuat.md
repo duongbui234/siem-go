@@ -1,6 +1,8 @@
 # Sổ nợ kỹ thuật
 
-**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026).
+**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026); lần sửa thứ 5 chờ duyệt cùng [plan.md](plan.md).
+
+**Thay đổi 22/12/2026 (5):** cột "Trả ở" theo giai đoạn 0–6 của kế hoạch mới; thêm TD-17 đến TD-24, là những chỗ mã Kafka hiện có chưa đúng với kiến trúc HA.
 
 **Thay đổi 22/12/2026 (4):** viết lại theo siem-go: cột "Trả ở" trỏ tới bước hoặc ticket mới; TD-14, 15, 16 là nợ biết trước của lát cắt đầu. Lịch sử thay đổi trước đó xem trong git.
 
@@ -8,23 +10,31 @@ Nợ là chỗ cố ý làm tạm để đi nhanh, kèm lúc trả. Mã TD-xx c�
 
 **Mức:**
 
-- **Đỏ:** chặn thoát bước ghi ở cột "Trả ở".
-- **Vàng:** nên trả ở bước đó, dời được nếu ghi lý do.
+- **Đỏ:** chặn thoát giai đoạn ghi ở cột "Trả ở".
+- **Vàng:** nên trả ở giai đoạn đó, dời được nếu ghi lý do.
 - **Xanh:** trả khi tiện.
 
 TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 
 | Mã | Nợ | Vì sao chấp nhận | Trả ở | Mức | Trạng thái |
 |---|---|---|---|---|---|
-| TD-01 | Nguồn khai trong tệp YAML, không thu hồi được khi đang chạy | Lát cắt cũ chưa có kho điều khiển | Lát cắt 1, ticket 04 | Đỏ | Đang nợ |
-| TD-02 | `loggen` ghi tenant vào STRUCTURED-DATA của syslog | Có từ thời dự án học 30 ngày | Lát cắt 1, ticket 02 | Đỏ | Đang nợ |
-| TD-04 | API dùng một token tĩnh trong cấu hình: không hạn, không thu hồi, không biết ai làm gì; khoá ký con trỏ phân trang sinh theo tiến trình | Cần đọc cảnh báo trước khi có người dùng | Bước 5 | Đỏ | Đang nợ |
-| TD-07 | Khoá CA lab nằm trong tệp cục bộ (`deploy/lab/certs/ca.key`, gitignore) | Chỉ dùng cho test TLS của lab | Bước 4, khi syslog TLS quay lại | Xanh | Đang nợ |
-| TD-09 | Parser viết bằng Go, gán thẳng cho nguồn; thêm một loại log là phải build lại | Cần dòng `sshd` thành OCSF trước khi có parser khai báo | Bước 7 | Đỏ | Đang nợ |
+| TD-01 | Nguồn khai trong tệp YAML, không thu hồi được khi đang chạy | Lát cắt cũ chưa có kho điều khiển | Giai đoạn 1 | Đỏ | Đang nợ |
+| TD-02 | `loggen` ghi tenant vào STRUCTURED-DATA của syslog | Có từ thời dự án học 30 ngày | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-04 | API dùng một token tĩnh trong cấu hình: không hạn, không thu hồi, không biết ai làm gì; khoá ký con trỏ phân trang sinh theo tiến trình | Cần đọc cảnh báo trước khi có người dùng | Giai đoạn 3 | Đỏ | Đang nợ |
+| TD-07 | Khoá CA lab nằm trong tệp cục bộ (`deploy/lab/certs/ca.key`, gitignore) | Chỉ dùng cho test TLS của lab | Giai đoạn 5, cùng việc cấp và đổi chứng chỉ | Xanh | Đang nợ |
+| TD-09 | Parser viết bằng Go, gán thẳng cho nguồn; thêm một loại log là phải build lại | Cần dòng `sshd` thành OCSF trước khi có parser khai báo | Giai đoạn 6 | Đỏ | Đang nợ |
 | TD-10 | `go.mod` còn Go 1.25, đã hết hỗ trợ | Có từ thời dự án học 30 ngày | | | Đã trả 12/12/2026 |
-| TD-11 | Migration chạy bằng tài khoản quản trị của ClickHouse và superuser của PostgreSQL | Lab một người vận hành | Khi có cách chạy ngoài lab | Vàng | Đang nợ |
+| TD-11 | Migration chạy bằng tài khoản quản trị của ClickHouse và superuser của PostgreSQL | Lab một người vận hành | Giai đoạn 5, trong bộ cài | Vàng | Đang nợ |
 | TD-12 | Phân loại lỗi PostgreSQL riêng của Alert & Case | Hai ticket làm song song | | | Đã trả 22/12/2026 |
-| TD-13 | Gặp `TOO_MANY_PARTS` chỉ thử lại, không tự gom lô to hơn | Một INSERT tại một lúc còn xa ngưỡng; ticket 08 đo | Bước 4 | Vàng | Đang nợ |
-| TD-14 | Gửi lại sau 503 hoặc mất kết nối có thể nhân đôi sự kiện, vì chưa có khoá idempotency | Chỗ đúng để khử trùng là WAL | Bước 4 | Đỏ | Sẽ sinh ở ticket 06 |
-| TD-15 | Đợt tấn công vắt qua ranh giới cửa sổ có thể thành hai cảnh báo, hoặc không có cảnh báo nào | Cần cửa sổ gối nhau và thời gian nguội | Bước 3 | Đỏ | Sẽ sinh ở ticket 13 |
-| TD-16 | Luật dạng "ít hơn N" báo sai trên cửa sổ đang mở | Lát cắt đầu chỉ có luật "ít nhất N" | Bước 3 | Vàng | Sẽ sinh ở ticket 13 |
+| TD-13 | Gặp `TOO_MANY_PARTS` chỉ thử lại, không tự gom lô to hơn | 12 partition, xả mỗi 2–5 giây còn xa ngưỡng | Giai đoạn 4 | Vàng | Đang nợ |
+| TD-14 | Gửi lại sau 503 hoặc mất kết nối có thể nhân đôi sự kiện, vì chưa có mã lô của người gửi | Chưa có cửa nhận HTTP nên chưa sinh ra; ADR-0024 làm nó không cần sinh ra | Giai đoạn 1 | Đỏ | Chưa sinh |
+| TD-15 | Đợt tấn công vắt qua ranh giới cửa sổ có thể thành hai cảnh báo, hoặc không có cảnh báo nào | Cần cửa sổ gối nhau và thời gian nguội | Giai đoạn 3 | Đỏ | Sẽ sinh ở giai đoạn 1 |
+| TD-16 | Luật dạng "ít hơn N" báo sai trên cửa sổ đang mở | Lát cắt đầu chỉ có luật "ít nhất N" | Giai đoạn 3 | Vàng | Sẽ sinh ở giai đoạn 1 |
+| TD-17 | Token khử trùng của khối ghi dùng tên topic, không có mã topic: tạo lại topic thì dữ liệu mới bị ClickHouse bỏ im lặng | Chưa từng tạo lại topic trên dữ liệu muốn giữ | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-18 | 48 partition cho topic chính: khối quá nhỏ, cửa sổ khử trùng chỉ khoảng 7 phút | Tính cho 50.000 EPS của kiến trúc cũ | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-19 | Kafka nghẽn 30 giây thì cửa nhận hạ `/readyz`; có ba bản thì cả ba cùng bị loại | Lúc đó chỉ có một bản | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-20 | Bảng sự kiện không có `topic_id`, `partition`, `offset`: không đối soát được | Chưa có việc đối soát | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-21 | `events.norm` chỉ giữ 24 giờ: ClickHouse chết lâu hơn thì mất phần đã chuẩn hoá | Tiết kiệm đĩa lab | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-22 | Test `TestService_StopDuringOutage` trong `internal/alertcase` đỏ một lần trên CI ngày 22/12/2026, chạy lại thì xanh | Chưa rõ nguyên nhân | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-23 | `tenant` còn trong protobuf, khoá sắp xếp ClickHouse, khoá PostgreSQL và công thức định danh | Của kiến trúc nhiều tổ chức | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-24 | Lab gộp broker và controller Kafka vào một tiến trình | Nhẹ máy cho việc hằng ngày | Giai đoạn 4 | Vàng | Đang nợ |

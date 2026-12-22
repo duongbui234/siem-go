@@ -1,6 +1,6 @@
 # 08: Gom lô, trần, tắt êm
 
-**Status:** ready-for-agent
+**Status:** needs-triage
 **Loại:** feat
 **Khu vực:** ingest
 **Bài học:** `docs/bai-hoc/lat-cat-1/08-channel-va-gom-lo.md`, "Channel, `select`, và một goroutine sở hữu trạng thái"
@@ -18,3 +18,5 @@
 - [ ] Đo và ghi vào LLD mục 4.4, 18: bộ nhớ khi giữ đủ 32 MiB; số part sau 10 phút gửi đều; số dòng mỗi giây với gom và không gom
 
 ## Comments
+
+Kế hoạch chứa ticket này đã ngừng ngày 22/12/2026 (ADR-0020, 0021). Không làm theo bản này. Nội dung sẽ được xét lại khi viết ticket của giai đoạn 0 và 1 trong `docs/plan.md`.

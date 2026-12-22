@@ -1,6 +1,6 @@
 # 14: E2E và diễn tập trong CI
 
-**Status:** ready-for-agent
+**Status:** needs-triage
 **Loại:** test
 **Khu vực:** ops
 **Bài học:** `docs/bai-hoc/lat-cat-1/14-test-tien-trinh-that.md`, "Test một tiến trình thật: `os/exec`, tín hiệu, và chờ mà không `Sleep`"
@@ -19,3 +19,5 @@
 - [ ] Sáu tiêu chí thoát tích trong `spec.md`, mỗi dòng trỏ tới test
 
 ## Comments
+
+Kế hoạch chứa ticket này đã ngừng ngày 22/12/2026 (ADR-0020, 0021). Không làm theo bản này. Nội dung sẽ được xét lại khi viết ticket của giai đoạn 0 và 1 trong `docs/plan.md`.

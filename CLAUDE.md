@@ -1,14 +1,16 @@
 # siem-go: hướng dẫn cho Claude
 
-siem-go là một SIEM viết bằng Go cho **một** tổ chức: nhận log, chuẩn hoá về OCSF, lưu, tìm kiếm, chạy luật, quản lý cảnh báo. Nó dựng lại nano bằng Go và mục đích là **học Go**, không phải sản phẩm thương mại (ddevtk chốt ngày 22/12/2026). Claude viết hết mã; ddevtk đọc, chạy thử và duyệt.
+siem-go là một SIEM viết bằng Go: nhận log, chuẩn hoá về OCSF, lưu, tìm kiếm, chạy luật, quản lý cảnh báo. Đích là một **sản phẩm SIEM hoàn chỉnh, có HA và cân bằng tải**, mỗi bản cài phục vụ **một** tổ chức, Kafka là điểm bền (ddevtk chốt ngày 22/12/2026). ddevtk học Go qua dự án này, nhưng "để học Go" **không bao giờ** là lý do bỏ HA, độ bền hay một phần thường có của SIEM. Claude viết hết mã; ddevtk đọc, chạy thử và duyệt.
+
+Chọn cách nào yếu hơn về HA, độ bền hay tính năng thì nói riêng ra, kèm cái mất, trước khi xin duyệt.
 
 ## Nguồn sự thật
 
 - Làm gì, theo thứ tự nào, đang ở bước nào: `docs/plan.md`. Đọc trước khi nhận việc.
 - Hình dạng chung, bất biến `INV-xx`, bảng gói: `docs/kien-truc.md`.
 - Chi tiết từng bước: `docs/thiet-ke/`. Vì sao chọn vậy: `docs/adr/`. Khác nhau thì ADR thắng.
-- Việc cụ thể: `.scratch/`. Lát cắt hiện tại là `.scratch/lat-cat-1/spec.md`.
-- Comment trong mã còn nhắc "HLD", "LLD 06-x", tenant, Kafka là của kiến trúc cũ; cách đọc bản cũ ở `docs/kien-truc.md` mục 8. Sửa tệp nào thì sửa luôn comment của tệp đó.
+- Việc cụ thể: `.scratch/`. `.scratch/lat-cat-1/` đã ngừng: **không làm** ticket nào ở đó, nhất là ticket 01 (gỡ Kafka).
+- Comment trong mã còn nhắc "HLD", "LLD 06-x", tenant là của tài liệu cũ; cách đọc bản cũ ở `docs/kien-truc.md` mục 8. Sửa tệp nào thì sửa luôn comment của tệp đó.
 
 ## Giấy phép: không mở mã nguồn nano
 
@@ -16,7 +18,7 @@ nano là AGPL-3.0, siem-go là MIT. Không đọc, không chép mã nguồn nano
 
 ## Thiết kế trước mã
 
-- Mỗi bước của kế hoạch bắt đầu bằng LLD và ticket, ddevtk duyệt rồi mới có mã. Mã làm khác thiết kế thì sửa LLD trong cùng commit.
+- Mỗi giai đoạn của kế hoạch bắt đầu bằng LLD và ticket, ddevtk duyệt rồi mới có mã. Mã làm khác thiết kế thì sửa LLD trong cùng commit.
 - Đổi hợp đồng (API, lược đồ, công thức định danh, cú pháp truy vấn, tệp luật), biên tin cậy hay chiều phụ thuộc giữa các gói thì cần ADR trước. ADR đã Chấp nhận không sửa nội dung; muốn đổi thì viết ADR mới "Thay thế ADR-xxxx".
 - Nguồn của sự kiện luôn lấy từ danh tính kết nối (token, sau này là chứng chỉ), không bao giờ từ nội dung log.
 - Trả 200 nghĩa là đã bền. Không có ngoại lệ.
@@ -31,7 +33,8 @@ Dùng chung trong tài liệu, ticket, test và commit: INV-xx (bất biến), N
 - Claude là tác giả, ddevtk là người duyệt duy nhất. Chỉ ghi "Chấp nhận (ddevtk, ngày)" khi ddevtk đã nói vậy.
 - Commit theo Conventional Commits (`feat(ingest): ...`, `feat!:` khi phá tương thích). Xong ticket thì thân commit có dòng `Issue: .scratch/...`.
 - Commit không có dòng `Co-Authored-By` hay dòng ghi công AI nào khác (ddevtk, 22/12/2026).
-- Tag `vX.Y.0` khi một bước đạt tiêu chí thoát.
+- Tag `vX.Y.0` khi một giai đoạn đạt tiêu chí thoát.
+- README, tài liệu và commit chỉ nói sản phẩm làm được điều đã thử, theo bảng ở ADR-0030. Chưa cắt máy thật thì chưa dùng chữ "HA" như một điều đã có.
 
 ## Quy ước code
 
@@ -66,7 +69,7 @@ Mỗi ticket có mã đi kèm một bài trong `docs/bai-hoc/`, **trong cùng co
 
 ### Issue tracker
 
-Spec và ticket là tệp markdown trong `.scratch/` (commit vào git), mỗi lát cắt hoặc bước một thư mục. Xem `docs/agents/issue-tracker.md`.
+Spec và ticket là tệp markdown trong `.scratch/` (commit vào git), mỗi giai đoạn một thư mục. Xem `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

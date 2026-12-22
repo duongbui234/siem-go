@@ -1,8 +1,10 @@
 # Quy trình kỹ thuật siem-go
 
-**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026). Thay bản 1.0 của sản phẩm thương mại.
+**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026); phần sửa theo ADR-0020 (đoạn dưới, mục 2.1, 4, 6, 7) chờ duyệt.
 
-Một người đọc và duyệt (ddevtk), một tác giả (Claude), một mục đích: học Go bằng cách dựng một thứ chạy đúng. Quy trình chỉ giữ phần tạo ra chất lượng hoặc dạy được điều gì đó. Đã bỏ: RFC có thời hạn góp ý, duyệt vận hành riêng, SLO và ngân sách lỗi, trực, nhánh phát hành, LTS, ký image, ánh xạ SSDF, ASVS, SLSA, pháp lý, beta, GA.
+Một người đọc và duyệt (ddevtk), một tác giả (Claude), hai mục đích: dựng một SIEM hoàn chỉnh chịu được mất một máy, và học Go qua từng phần của nó. Mục đích thứ hai không bao giờ là lý do làm mục đích thứ nhất yếu đi ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Quy trình chỉ giữ phần tạo ra chất lượng hoặc dạy được điều gì đó.
+
+Lấy lại vì sản phẩm cần: mức phục vụ và ngân sách lỗi (giai đoạn 2), runbook và diễn tập (giai đoạn 4), bản phát hành có chữ ký (giai đoạn 6). Vẫn bỏ: RFC có thời hạn góp ý, lịch trực, nhánh phát hành, LTS, ánh xạ SSDF, ASVS, SLSA.
 
 Số mục 2.3, 2.5, 3.1 và 3.4 giữ như bản cũ vì mã và tài liệu khác trỏ tới.
 
@@ -16,7 +18,9 @@ Số mục 2.3, 2.5, 3.1 và 3.4 giữ như bản cũ vì mã và tài liệu kh
 | QT-2 | Có ngưỡng rõ để **không** phải viết tài liệu | Không có ngưỡng thì quy trình thành thủ tục |
 | QT-3 | Phần đáng giá nhất của một thiết kế là phương án đã loại và hành vi khi hỏng | Đó cũng là phần học được nhiều nhất |
 | QT-4 | Đo trước khi tin | Mọi câu "nhanh hơn", "không mất" có benchmark hoặc test |
-| QT-5 | Mã mà người đọc chưa hiểu thì chưa xong | Mục đích là học. Bài học là một phần của ticket |
+| QT-5 | Mã mà người đọc chưa hiểu thì chưa xong | Bài học là một phần của ticket |
+| QT-6 | Chọn cách yếu hơn về HA, độ bền hay tính năng thì nói riêng ra, kèm cái mất, trước khi xin duyệt | Ngày 22/12/2026 việc bỏ Kafka nằm lẫn trong một lần "duyệt hết", và phải làm lại cả bộ thiết kế |
+| QT-7 | Chỉ nói sản phẩm làm được điều đã thử, kèm ngày và mã commit | [ADR-0030](adr/0030-ba-mien-loi-hai-kieu-cai.md) có bảng câu được phép nói |
 
 ## 2. Thiết kế trước mã
 
@@ -26,7 +30,7 @@ Số mục 2.3, 2.5, 3.1 và 3.4 giữ như bản cũ vì mã và tài liệu kh
 |---|---|---|
 | Sửa lỗi, refactor không đổi hành vi | Thân commit | Không |
 | Đổi hành vi bên trong một gói | Sửa LLD trong cùng commit với mã | Không, trừ khi khác điều đã duyệt |
-| Một bước mới của kế hoạch | LLD mới và các ticket | Có |
+| Một giai đoạn mới của kế hoạch | LLD mới và các ticket | Có |
 | Đổi hợp đồng (`quy-tac-code.md` mục 9), biên tin cậy, chiều phụ thuộc giữa các gói, thêm phần mềm hạ tầng | ADR, rồi sửa LLD | Có |
 
 ### 2.2 RFC
@@ -41,7 +45,7 @@ Không dùng nữa: với một người duyệt, ADR ở trạng thái Đề xu
 
 ### 2.4 LLD
 
-Một LLD cho mỗi bước, ở `docs/thiet-ke/NN-ten.md`, theo [khuôn](mau/lld.md). Nó phải đủ để người khác viết mã mà không phải đoán: dạng của yêu cầu và phản hồi, lược đồ, interface, trần, thứ tự các bước, hành vi khi từng thứ hỏng. DDL và câu SQL trong LLD phải **đã chạy** trên phiên bản thật trước khi xin duyệt.
+Một LLD cho mỗi giai đoạn (giai đoạn 3 có hai), ở `docs/thiet-ke/NN-ten.md`, theo [khuôn](mau/lld.md). Nó phải đủ để người khác viết mã mà không phải đoán: dạng của yêu cầu và phản hồi, lược đồ, interface, trần, thứ tự các bước, hành vi khi từng thứ hỏng. DDL và câu SQL trong LLD phải **đã chạy** trên phiên bản thật trước khi xin duyệt.
 
 ### 2.5 Tiêu chí đủ thiết kế
 
@@ -70,11 +74,13 @@ siem-go/
 │   ├── siemctl/          # CLI quản trị: migrate, nguồn, token, truy vấn
 │   └── loggen/           # sinh log và kịch bản tấn công
 ├── internal/             # các gói: bảng ở docs/kien-truc.md mục 3.2
-├── content/rules/        # tệp luật (từ ticket 12)
+├── api/proto/            # hợp đồng protobuf giữa các target; mã sinh ở gen/
+├── content/rules/        # tệp luật (từ giai đoạn 1)
 ├── migrations/
 │   ├── clickhouse/       # NNNN_ten.{up,down}.sql, accounts.sql
-│   └── postgres/         # bootstrap.sql, siem/NNNNN_ten.sql (khuôn goose)
+│   └── postgres/         # bootstrap.sql, <schema>/NNNNN_ten.sql (khuôn goose)
 ├── deploy/lab/           # Compose của lab
+├── hoc/                  # nhánh học (WAL, kho cột), go.mod riêng; chưa có
 ├── docs/                 # bảng tài liệu ở docs/plan.md mục 3
 ├── .scratch/             # spec và ticket
 ├── scripts/              # chạy qua Makefile
@@ -113,8 +119,10 @@ Tệp markdown trong `.scratch/`, theo [agents/issue-tracker.md](agents/issue-tr
 | Kích cỡ | Được dùng | Chạy |
 |---|---|---|
 | Nhỏ | Một tiến trình, không mạng ngoài `httptest`, không ngủ thật | `make test`, mỗi lần push |
-| Vừa | ClickHouse, PostgreSQL thật trên lab | `make test-integration`, mỗi lần push |
-| Lớn | Tiến trình siem-go thật, bị giết và bị cắt mạng | Cùng `make test-integration` |
+| Vừa | Kafka, ClickHouse, PostgreSQL thật trên lab | `make test-integration`, mỗi lần push |
+| Lớn | Tiến trình siem-go thật, bị giết và bị cắt mạng, bản ngắn | Cùng `make test-integration` |
+| Đêm | Giết ở 1.000 điểm (F-15), phá cả cụm (F-16) | Lịch đêm, từ giai đoạn 1 và 4 |
+| Ba máy | Cắt điện, cắt mạng máy thật (F-19) | Thuê theo ngày, giai đoạn 5 |
 
 | Kỹ thuật | Dùng khi |
 |---|---|
@@ -125,11 +133,14 @@ Tệp markdown trong `.scratch/`, theo [agents/issue-tracker.md](agents/issue-tr
 | Golden | Hợp đồng JSON, đầu ra của parser |
 | Benchmark | Đường nóng, trước và sau khi tối ưu, so bằng `benchstat` |
 | Tiêm lỗi | Mọi chỗ "đã ghi nhưng chưa xác nhận" |
+| Điểm giết có hạt giống | Đi qua nhiều tiến trình; hỏng thì chạy lại đúng hạt giống đó |
+| Kiểm lịch sử | Nhiều người ghi cùng lúc: ghi lại mọi thao tác và kết quả, rồi kiểm xem có thứ tự hợp lệ nào giải thích được không |
 
 - Test bảo vệ bất biến hay mối đe doạ thì mang mã trong tên: `_INV03_T01`.
 - Test quan trọng phải từng đỏ: cố ý làm sai mã một lần để chắc rằng nó bắt được.
 - Test chập chờn thì sửa hoặc xoá ngay, không chạy lại cho xanh.
-- Không mock database. Interface kho được thay bằng bản trong bộ nhớ khi thứ cần test không phải là kho.
+- `kill -9` không chứng minh đã fsync: nhân hệ điều hành vẫn ghi nốt. Muốn nói "chịu được mất điện" thì phải cắt điện máy ảo hoặc dùng hệ tệp bỏ phần chưa fsync.
+- Không mock database hay Kafka. Interface kho được thay bằng bản trong bộ nhớ khi thứ cần test không phải là kho.
 
 ## 5. Bài học
 
@@ -137,7 +148,7 @@ Mỗi ticket có mã đi kèm một bài trong `docs/bai-hoc/`, cùng commit, th
 
 ## 6. Phiên bản và phát hành
 
-Tag `vX.Y.0` theo SemVer khi một bước của kế hoạch đạt tiêu chí thoát: bước 1 là `v0.1.0`, bước 2 là `v0.2.0`. Không cam kết tương thích giữa các bản trước 1.0; thay đổi phá dữ liệu cũ thì ghi trong thân commit và ghi chú của tag.
+Tag `vX.Y.0` theo SemVer khi một giai đoạn của kế hoạch đạt tiêu chí thoát: giai đoạn 1 là `v0.1.0`, …, giai đoạn 5 là `v0.5.0`, giai đoạn 6 là `v1.0.0`. Giai đoạn 0 không có tag. Trước giai đoạn 3 không cam kết tương thích giữa các bản; thay đổi phá dữ liệu cũ thì ghi trong thân commit và ghi chú của tag. Từ giai đoạn 3, hai bản liền nhau phải chạy lẫn được: lược đồ và hợp đồng chỉ được thêm trước, bản sau mới xoá (F-17).
 
 ## 7. An ninh chuỗi cung ứng
 
@@ -145,7 +156,7 @@ Giữ những gì chạy tự động và rẻ (T-10, T-11):
 
 - Mọi GitHub Action ghim SHA, quyền mặc định rỗng; `actionlint` và `zizmor` kiểm workflow.
 - `gitleaks` và `govulncheck` mỗi lần push. Image ghim digest.
-- Phụ thuộc mới: ghi lý do trong thân commit, xem giấy phép. siem-go là MIT nên không nhận mã hay thư viện GPL, AGPL. Riêng nano: không mở mã nguồn của nó ([ADR-0011](adr/0011-dung-lai-nano-de-hoc-go.md)).
+- Phụ thuộc mới: ghi lý do trong thân commit, xem giấy phép. siem-go là MIT nên không nhận mã hay thư viện GPL, AGPL. Riêng nano: không mở mã nguồn của nó ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)).
 - Lỗ hổng báo theo [SECURITY.md](../SECURITY.md).
 
 ## 8. CI

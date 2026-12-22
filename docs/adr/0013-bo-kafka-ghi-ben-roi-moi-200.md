@@ -1,6 +1,6 @@
 # ADR-0013. Bỏ Kafka: ghi bền vào kho rồi mới trả 200; PostgreSQL giữ trạng thái
 
-- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026)
+- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026). Đang được đề xuất thay bởi ADR-0021
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** ADR-0004

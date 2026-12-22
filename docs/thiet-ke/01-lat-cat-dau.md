@@ -1,8 +1,10 @@
 # LLD 01. Lát cắt đầu: từ một dòng sshd tới đúng một cảnh báo
 
-**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026). Gồm cả 14 lựa chọn ở [mục 19](#19-cần-ddevtk-xem).
+**Trạng thái:** Đã ngừng ngày 22/12/2026, trước khi có mã. ddevtk chốt giữ Kafka và làm sản phẩm HA (ADR-0020, 0021); LLD này thiết kế cho một máy không có Kafka. LLD 02 sẽ thay nó.
 
-**Thuộc bước:** 0 và 1 của [plan.md](../plan.md#4-các-bước). **Ticket:** [.scratch/lat-cat-1](../../.scratch/lat-cat-1/spec.md).
+**Còn dùng lại được**, khi viết LLD mới: token (mục 3), dạng yêu cầu và trần của `POST /ingest` (mục 4), ngôn ngữ truy vấn (mục 8), tệp luật và cửa sổ (mục 9), cảnh báo và API của nó (mục 10), metric và log (mục 13). **Không dùng lại:** ghi thẳng ClickHouse rồi trả 200, tra token mỗi yêu cầu, lược đồ sự kiện, công thức `event_id`.
+
+**Thuộc:** bước 0 và 1 của kế hoạch cũ; không phải giai đoạn 0 và 1 của [plan.md](../plan.md#4-các-bước) hiện nay. **Ticket:** [.scratch/lat-cat-1](../../.scratch/lat-cat-1/spec.md).
 
 **Thay đổi 22/12/2026:** bản đầu.
 
@@ -898,7 +900,7 @@ Nguồn: báo cáo mục 5. Nguyên tắc: mỗi ticket để lại cây mã xan
 
 | Mã | Việc | Ticket |
 |---|---|---|
-| `platform/kafkax`; `ingest/{gateway,conn}.go`, `ingest/{publish,envelope,identity}`; `normalize/service.go`; `sink/{service,dependencies,metrics}.go`, `sink/{batch,watermark,writer}`; `alertcase/{service.go,consume}` | Xoá. Ca test của sink và gateway đã chép vào [plan.md bước 4](../plan.md#bước-4-wal-luật-tức-thời-syslog) | 01 |
+| `platform/kafkax`; `ingest/{gateway,conn}.go`, `ingest/{publish,envelope,identity}`; `normalize/service.go`; `sink/{service,dependencies,metrics}.go`, `sink/{batch,watermark,writer}`; `alertcase/{service.go,consume}` | Xoá. Ca test của sink và gateway đã chép vào bước 4 của kế hoạch cũ | 01 |
 | Nhánh Kafka trong `errclass`, `testkit`, `config`; ba broker trong Compose; `lab-topics.sh`; phần Kafka của `lab-check.sh` | Xoá; `depguard` cấm mọi client Kafka | 01 |
 | `app/targets.go` | Bảng target mới `ingest`, `jobs`, `api`, tạm thời không làm gì | 01 |
 | `normalize/normalize.go` | `Process` theo mục 6.1; giữ chặn panic, Base Event giữ phần đọc được, xoá khoá dành riêng | 02 |

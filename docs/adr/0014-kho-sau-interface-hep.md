@@ -1,6 +1,6 @@
 # ADR-0014. Kho sự kiện nằm sau interface hẹp: ClickHouse trước, spool viết bằng Go sau
 
-- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026)
+- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026). Đang được đề xuất thay bởi ADR-0031
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 

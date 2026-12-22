@@ -11,7 +11,7 @@ Một nơi gửi log đã được khai báo, ví dụ một máy chủ hay mộ
 _Tránh_: tenant, log source, sender, thiết bị gửi
 
 **Danh tính nguồn**:
-Thứ chứng minh một kết nối thuộc về một nguồn: token, sau này thêm chứng chỉ client. Nội dung log không bao giờ là danh tính.
+Thứ chứng minh một kết nối thuộc về một nguồn: token, chứng chỉ client, hoặc cổng nghe kèm địa chỉ gửi đã khai trước. Loại cuối là **danh tính yếu**, vì địa chỉ giả được. Nội dung log không bao giờ là danh tính.
 _Tránh_: credential
 
 **Token nguồn**:
@@ -23,16 +23,32 @@ Thông tin về nguồn hay loại log nằm trong chính nội dung log (APP-NA
 _Tránh_: sourcetype
 
 **Bền**:
-Dữ liệu còn đó sau `kill -9` và sau mất điện. Chỉ được trả 200 khi đã bền.
+Dữ liệu còn đó sau thứ hỏng mà kiểu cài hứa chịu được: mất một máy với kiểu ba máy, tiến trình chết và mất điện với kiểu một máy. Chỉ được trả 200 khi đã bền.
 _Tránh_: đã lưu, đã ghi (khi muốn nói về bảo đảm này)
 
 **Lô**:
-Các sự kiện của một hoặc nhiều yêu cầu được ghi vào kho bằng một câu INSERT.
+Các log người gửi gửi trong một yêu cầu. Nhận hết hoặc không nhận gì.
 _Tránh_: batch (trong văn bản tiếng Việt)
+
+**Mã lô**:
+Tên người gửi đặt cho một lô và giữ nguyên khi gửi lại, để siem-go biết đó vẫn là lô cũ.
+_Tránh_: request id
+
+**Khối ghi**:
+Các sự kiện liền nhau được ghi vào kho bằng một câu INSERT. Một khối ghi thường gồm nhiều lô.
+_Tránh_: lô (khi nói về kho)
 
 **Giữ chỗ**:
 Phần bộ nhớ một yêu cầu xin trước khi đọc thân. Hết chỗ thì yêu cầu bị từ chối ngay.
-_Tránh_: quota, rate limit (đó là giới hạn theo thời gian)
+_Tránh_: quota, rate limit (đó là hạn mức)
+
+**Hạn mức**:
+Lượng log một nguồn được gửi trong một đơn vị thời gian.
+_Tránh_: giữ chỗ
+
+**Bản chụp**:
+Bản sao của cả một bảng cấu hình (nguồn và token, luật) mà mỗi tiến trình giữ trong bộ nhớ và làm mới đều. Có số phiên bản, luôn thay nguyên bản, không vá từng phần.
+_Tránh_: cache
 
 ## Dữ liệu
 
@@ -67,21 +83,26 @@ _Tránh_: timestamp (khi không nói rõ là mốc nào)
 ## Kho và truy vấn
 
 **Kho**:
-Nơi giữ sự kiện: ClickHouse, sau này là spool. PostgreSQL không phải kho; nó giữ trạng thái (nguồn, mốc, cảnh báo).
+Nơi giữ sự kiện để tìm và chạy luật. Kafka không phải kho: nó giữ sự kiện trên đường tới kho. PostgreSQL cũng không phải; nó giữ trạng thái (nguồn, mốc, cảnh báo).
 _Tránh_: database (khi muốn nói riêng về sự kiện)
 
-**Spool**:
-Kho cột tự viết bằng Go ở bước 8.
+**Đối soát**:
+So những gì đã đọc xong từ Kafka với những gì thật sự có trong kho, để tìm phần thiếu.
+_Tránh_: audit, reconcile (trong văn bản tiếng Việt)
 
-**WAL**:
-Tệp ghi nối đuôi nhận sự kiện trước khi chúng vào kho, ở bước 4.
+**Đọc bù**:
+Đọc lại từ Kafka đúng phần mà đối soát thấy thiếu rồi ghi vào kho. Khác với **chạy bù**, là luật tính lại phần thời gian nó đã ngừng.
+_Tránh_: replay, backfill
+
+**Tầng nóng**, **tầng lạnh**, **bản lưu**:
+Ba chỗ một sự kiện đi qua theo tuổi. Hai chỗ đầu tìm được ngay; bản lưu chỉ tìm được bằng truy vấn chạy nền.
 
 **Truy vấn**:
 Một câu trong ngôn ngữ của siem-go: bộ lọc rồi các lệnh nối bằng `|`.
 _Tránh_: query (trong văn bản tiếng Việt), SQL (khi nói về câu của người dùng)
 
 **Đẩy điều kiện**:
-Để kho lọc trước một phần của bộ lọc. Kho được trả thừa, không được trả thiếu; Go luôn lọc lại.
+Để kho lọc trước một phần của bộ lọc. Kho được trả thừa, không được trả thiếu.
 _Tránh_: pushdown (trong văn bản tiếng Việt)
 
 ## Phát hiện
@@ -91,7 +112,7 @@ Một truy vấn kèm cửa sổ, thực thể, ngưỡng và mức nghiêm tr�
 _Tránh_: rule (trong văn bản tiếng Việt), detection
 
 **Luật theo lịch**, **luật tức thời**:
-Loại thứ nhất chạy theo nhịp trên một cửa sổ. Loại thứ hai khớp từng sự kiện lúc nhận, có từ bước 4.
+Loại thứ nhất chạy theo nhịp trên một cửa sổ trong kho. Loại thứ hai khớp từng sự kiện ngay khi nó được chuẩn hoá, trước khi vào kho.
 
 **Cửa sổ**:
 Khoảng thời gian sự kiện mà một lần tính của luật xét tới, ví dụ 09:00–09:05.
@@ -108,6 +129,14 @@ _Tránh_: watermark, checkpoint, offset
 **Cửa sổ bị chạm**:
 Cửa sổ có thêm sự kiện từ sau mốc, nên phải tính lại.
 
+**Quyền chạy**:
+Quyền có hạn để một tiến trình làm một việc, ví dụ chạy một luật. Hết hạn mà không gia hạn thì tiến trình khác nhận.
+_Tránh_: lock, lease (trong văn bản tiếng Việt), leader
+
+**Thế hệ**:
+Số tăng lên mỗi lần quyền chạy đổi chủ. Lần ghi mang thế hệ cũ bị từ chối, nên một tiến trình đứng hình rồi tỉnh dậy không ghi đè được.
+_Tránh_: epoch, fencing token (trong văn bản tiếng Việt)
+
 **Khoảng hở**:
 Phần thời gian mà một luật không được tính, có lý do ghi lại. Có khoảng hở nghĩa là có thể đã sót cảnh báo ở đó.
 _Tránh_: gap (trong văn bản tiếng Việt), lỗi
@@ -117,7 +146,7 @@ _Tránh_: gap (trong văn bản tiếng Việt), lỗi
 _Tránh_: entity (trong văn bản tiếng Việt), đối tượng
 
 **Tín hiệu**:
-Một lần luật khớp được ghi lại mà chưa thành cảnh báo. Có từ bước 3.
+Một lần luật khớp được ghi lại mà chưa thành cảnh báo.
 _Tránh_: finding, match
 
 **Cảnh báo** (`alert.Alert`):
@@ -128,12 +157,41 @@ _Tránh_: alert (trong văn bản tiếng Việt), vụ việc, sự cố
 Điều người xem quyết khi đóng cảnh báo: đúng là tấn công, báo nhầm, hoặc có thật nhưng vô hại.
 _Tránh_: trạng thái (đó là mới, đã nhận, đã đóng)
 
+**Vụ việc**:
+Một nhóm cảnh báo cùng một chuyện, có người phụ trách và dòng thời gian.
+_Tránh_: case, incident, sự cố (đó là khi chính siem-go hỏng)
+
 ## Nội dung và người dùng
 
 **Gói nội dung**:
-Luật và parser đóng cùng nhau, có phiên bản và chữ ký. Bước 9.
+Luật và parser đóng cùng nhau, có phiên bản và chữ ký.
 _Tránh_: bundle, content pack
 
 **Người dùng**, **vai trò**:
-Một người đăng nhập vào siem-go, và tập quyền có tên gán cho họ. Bước 5.
+Một người đăng nhập vào siem-go, và tập quyền có tên gán cho họ.
 _Tránh_: account, group
+
+## Vận hành
+
+**Bản cài**:
+Một hệ siem-go đầy đủ, phục vụ đúng một tổ chức, có một mã không đổi suốt đời.
+_Tránh_: tenant, instance
+
+**Kiểu cài**:
+Hình dạng của một bản cài: một máy hoặc ba máy. Kiểu cài quyết định bản cài hứa chịu được gì.
+_Tránh_: mode, edition
+
+**Miền lỗi**:
+Nhóm thứ chết cùng nhau. Ở đây là một máy có điện, đĩa và mạng riêng.
+_Tránh_: zone, node (khi nói về việc hỏng cùng nhau)
+
+**Nguồn im lặng**:
+Nguồn đã khai mà quá lâu không gửi log nào. Là một cảnh báo vận hành, không phải cảnh báo an ninh.
+
+**Chuông canh**:
+Dịch vụ nằm ngoài bản cài, báo động khi không còn nhận được nhịp từ siem-go.
+_Tránh_: watchdog, heartbeat
+
+**Diễn tập**:
+Cố ý làm hỏng hoặc khôi phục trên hệ thật để đo, có biên bản.
+_Tránh_: test (test chạy trong CI)

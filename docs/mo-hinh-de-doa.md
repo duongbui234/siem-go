@@ -1,6 +1,6 @@
 # Mô hình đe doạ siem-go
 
-**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026). Thay mô hình của sản phẩm đa tenant.
+**Trạng thái:** Bản nền đã duyệt (ddevtk, 22/12/2026). Phần sửa theo ADR-0020 đến 0031 (B3, B7, B8, T-05, T-29 đến T-35, cột "Có từ") chờ duyệt.
 
 Đây là nguồn duy nhất cho mã `T-xx`. Mã giữ nguyên từ bản trước vì test trong mã đang dùng chúng; mã đã bỏ không dùng lại. Ticket nào chạm một biên dưới đây thì cập nhật tài liệu này trong cùng commit.
 
@@ -8,11 +8,13 @@
 
 | Mã | Biên | Không tin gì |
 |---|---|---|
-| B1 | Nguồn log → `ingest` | Mọi byte của thân yêu cầu, độ dài khai báo, header. Chỉ tin nguồn mà token chỉ ra |
-| B2 | Người dùng → `api`, sau này là web | Tham số, thân yêu cầu. Chỉ tin danh tính của token |
-| B3 | siem-go → ClickHouse, PostgreSQL | Mạng giữa chúng; dữ liệu đọc lên vẫn là nội dung log, tức vẫn không tin |
-| B4 | Gói nội dung, tệp luật → siem-go | Tệp luật của lát cắt đầu do người vận hành đặt trên đĩa; gói ký số ở bước 9 |
-| B6 | siem-go → API ngoài (connector) | Địa chỉ và phản hồi. Bước 10 |
+| B1 | Nguồn log → `ingest` | Mọi byte của thân yêu cầu, độ dài khai báo, header. Chỉ tin nguồn mà token, chứng chỉ, hoặc cổng và địa chỉ đã khai chỉ ra |
+| B2 | Người dùng → `api` và web | Tham số, thân yêu cầu. Chỉ tin danh tính của phiên hoặc token |
+| B3 | siem-go ↔ Kafka, ClickHouse, PostgreSQL | Mạng giữa chúng; dữ liệu đọc lên vẫn là nội dung log, tức vẫn không tin |
+| B4 | Gói nội dung, tệp luật → siem-go | Tệp luật đầu tiên do người vận hành đặt trên đĩa; gói ký số sau 1.0 |
+| B6 | siem-go → bên ngoài: webhook, email, nhà cung cấp OIDC, sau này là connector | Địa chỉ và phản hồi |
+| B7 | Cân bằng tải → siem-go | Địa chỉ người gửi mà nó khai hộ, trừ khi nó nằm trong danh sách đã khai. Không bao giờ tin nó về **danh tính** |
+| B8 | siem-go → kho đối tượng, nơi sao lưu | Nội dung tệp đọc về, cho tới khi khớp băm |
 
 B5 (collector quản lý từ xa) đã bỏ.
 
@@ -22,35 +24,44 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 
 | Mã | STRIDE | Biên | Mối đe doạ | Biện pháp | Test | Có từ |
 |---|---|---|---|---|---|---|
-| T-01 | S | B1 | Log tự khai nguồn khác | Nguồn chỉ từ token (ADR-0012) | `_INV03_T01` | Ticket 06 |
-| T-03 | D | B1 | Một nguồn gửi lũ log làm nguồn khác nghẽn | Chỗ giữ theo byte có trần cho mỗi nguồn và cho cả cửa nhận | Một nguồn chiếm hết phần của nó, nguồn kia vẫn 200 | Ticket 08 |
-| T-04 | T, E | B1 → B2 | Mã độc trong log chạy trên trình duyệt | `html/template`, CSP (ADR-0019); API trả JSON kèm `nosniff` | Bộ chuỗi độc | Bước 6; phần API ticket 11 |
-| T-05 | S | B1 | Lộ token của nguồn | 256 bit ngẫu nhiên, lưu băm, hiện một lần, gắn một nguồn, thu hồi có hiệu lực ngay | `_INV09` | Ticket 04, 06 |
-| T-07 | T, R | B3 | Sửa hoặc xoá dấu vết kiểm toán | Bảng chỉ thêm, role ứng dụng không có `UPDATE`, `DELETE` | Test quyền | Bước 5 |
-| T-08 | D | B2, B4 | Truy vấn hoặc luật làm cạn tài nguyên | Trần độ dài, độ sâu, số dòng, số nhóm, thời gian | Mỗi trần một ca | Ticket 09, 10 |
-| T-09 | D | B1 | Dòng log làm treo parser | `regexp` là RE2; trần kích thước dòng; `recover` từng dòng | Fuzz parser; `_T09` | Có sẵn; ticket 06 |
+| T-01 | S | B1 | Log tự khai nguồn khác | Nguồn chỉ từ danh tính kết nối (ADR-0023) | `_INV03_T01` | Syslog TLS có sẵn; HTTP giai đoạn 1 |
+| T-03 | D | B1 | Một nguồn gửi lũ log làm nguồn khác nghẽn | Giữ chỗ theo byte cho cả tiến trình; hạn mức theo nguồn, chia theo số máy sống (ADR-0029) | Một nguồn chiếm hết phần của nó, nguồn kia vẫn 200 | Giai đoạn 1, 3 |
+| T-04 | T, E | B1 → B2 | Mã độc trong log chạy trên trình duyệt | `html/template`, CSP (ADR-0019); API trả JSON kèm `nosniff` | Bộ chuỗi độc | API giai đoạn 1; web giai đoạn 3 |
+| T-05 | S | B1 | Lộ token của nguồn | 256 bit ngẫu nhiên, lưu băm, hiện một lần, gắn một nguồn, thu hồi có hiệu lực trong 10 giây (T-31) | `_INV09` | Giai đoạn 1 |
+| T-07 | T, R | B3 | Sửa hoặc xoá dấu vết kiểm toán | Bảng chỉ thêm, role ứng dụng không có `UPDATE`, `DELETE`; chuỗi băm; đẩy bản sao ra ngoài | Test quyền; sửa một dòng thì chuỗi băm gãy | Giai đoạn 3 |
+| T-08 | D | B2, B4 | Truy vấn hoặc luật làm cạn tài nguyên | Trần độ dài, độ sâu, số dòng, số nhóm, thời gian | Mỗi trần một ca | Giai đoạn 1 |
+| T-09 | D | B1 | Dòng log làm treo parser | `regexp` là RE2; trần kích thước dòng; `recover` từng dòng | Fuzz parser; `_T09` | Có sẵn |
 | T-10 | T | Build | Chuỗi cung ứng | Khoá phiên bản, `govulncheck`, action CI ghim SHA, image ghim digest | `make check` | Có sẵn |
 | T-11 | I | Vận hành | Lộ bí mật vận hành | Kiểu `logging.Secret`, gitleaks, bí mật chỉ vào qua biến môi trường hoặc tệp | gitleaks; `_T17` | Có sẵn |
-| T-12 | I, E | B3 | Truy cập thẳng vào kho | Lab chỉ nghe 127.0.0.1; tài khoản ghi không đọc được, tài khoản đọc không ghi được, role ứng dụng không đổi được lược đồ | Test quyền ở migration | Ticket 03 |
-| T-13 | T, E | B4 | Gói nội dung giả hoặc bị sửa | Ký Ed25519, chống quay lui (ADR-0008) | Gói sửa một byte | Bước 9 |
-| T-16 | D | Nội bộ | Luật hỏng làm dừng phần khác | Mỗi luật chạy riêng, lỗi của nó chỉ giữ mốc của nó | Một luật lỗi, luật kia vẫn ra cảnh báo | Ticket 13 |
-| T-17 | I | Vận hành | Nội dung log lọt ra log hay metric của siem-go | Kiểu `RawLine`, `Secret` tự che; lỗi của kho không mang giá trị dòng | F-11 | Có sẵn; ticket 15 |
-| T-19 | S, T | B1 | Log hoặc parser ghi đè trường hệ thống | Trường hệ thống ghi sau parser; khoá `siem.*` trong `unmapped` bị xoá | `TestProcess_SystemFields…_T19` | Có sẵn; ticket 02 |
-| T-21 | T, I | B1, B2 | Nghe lén hoặc lấy token trên đường truyền | Chưa có TLS thì chỉ được nghe trên loopback: địa chỉ khác làm tiến trình không khởi động | Cấu hình `0.0.0.0` bị từ chối | Ticket 06, 11 |
-| T-22 | D | B1, B2 | Cạn tài nguyên trước khi xác thực: header chậm, thân chậm | Hạn đọc header 5 s, header ≤ 16 KiB, hạn đọc cả yêu cầu; xác thực trước khi đọc thân | Client gửi từng byte bị cắt | Ticket 06 |
-| T-23 | D | B1 | Thân quá lớn, quá nhiều dòng, bom nén | Thân ≤ 4 MiB, ≤ 10.000 dòng, không nhận `Content-Encoding` | Mỗi trần một ca | Ticket 06 |
-| T-24 | R | B1 | Không truy được sự kiện về yêu cầu đã gửi | `event_id` tính từ (nguồn, `request_id`, số dòng); `request_id` có trong phản hồi và log | Tính lại được `event_id` | Ticket 02, 06 |
-| T-25 | S, I | B2 | Lấy được token API tĩnh | ≥ 32 ký tự, so băm trong thời gian không đổi, chỉ loopback. Thay bằng người dùng ở bước 5 (TD-04) | Có sẵn, chuyển theo ticket 11 | Ticket 11 |
-| T-26 | T, D | B1 → B3 | Giá trị trong log mà PostgreSQL từ chối (NUL, UTF-8 hỏng) làm cảnh báo về chính kẻ tấn công không lưu được | Thay NUL và byte hỏng bằng U+FFFD trước khi ghi; khoá tính trên giá trị gốc | `_T26` | Ticket 11 |
-| T-27 | T, D | B1 → nội bộ | Giá trị chứa ký tự phân cách của khoá làm việc tính khoá cảnh báo lỗi, nên luật bỏ sót đúng kẻ tấn công. Hôm nay `ids` từ chối mọi giá trị có dấu gạch đứng | Ghép thành phần theo tiền tố độ dài, mọi giá trị đều băm được | Tên đăng nhập có dấu gạch đứng vẫn ra cảnh báo | Ticket 02 |
-| T-28 | D, T | B1 | Nguồn ghi thời gian sai (đồng hồ hỏng, hoặc cố ý) để sự kiện rơi ra ngoài cửa sổ được xét | Lệch quá +15 phút hoặc −365 ngày thì dùng `received_at`, gắn cờ `time_suspect`; cửa sổ cũ hơn 72 giờ thành khoảng hở nhìn thấy được | `_T28` | Ticket 02, 13 |
+| T-12 | I, E | B3 | Truy cập thẳng vào ClickHouse hoặc PostgreSQL | Lab chỉ nghe 127.0.0.1; tài khoản ghi không đọc được, tài khoản đọc không ghi được, role ứng dụng không đổi được lược đồ | Test quyền ở migration | Có sẵn; giai đoạn 0 |
+| T-13 | T, E | B4 | Gói nội dung giả hoặc bị sửa | Ký Ed25519, chống quay lui (ADR-0008) | Gói sửa một byte | Sau 1.0 |
+| T-16 | D | Nội bộ | Luật hỏng làm dừng phần khác | Mỗi luật chạy riêng, lỗi của nó chỉ giữ mốc của nó; quá hạn mức thì bị ngắt và **có báo động**, vì luật bị ngắt là một điểm mù | Một luật lỗi, luật kia vẫn ra cảnh báo | Giai đoạn 1, 3 |
+| T-17 | I | Vận hành | Nội dung log lọt ra log hay metric của siem-go | Kiểu `RawLine`, `Secret` tự che; lỗi của kho không mang giá trị dòng | F-11 | Có sẵn; F-11 đầy đủ ở giai đoạn 1 |
+| T-19 | S, T | B1 | Log hoặc parser ghi đè trường hệ thống | Trường hệ thống ghi sau parser; khoá `siem.*` trong `unmapped` bị xoá | `TestProcess_SystemFields…_T19` | Có sẵn |
+| T-21 | T, I | B1, B2 | Nghe lén hoặc lấy token trên đường truyền | Chưa có TLS thì chỉ được nghe trên loopback: địa chỉ khác làm tiến trình không khởi động | Cấu hình `0.0.0.0` bị từ chối | Giai đoạn 1 |
+| T-22 | D | B1, B2 | Cạn tài nguyên trước khi xác thực: header chậm, thân chậm | Hạn đọc header 5 s, header ≤ 16 KiB, hạn đọc cả yêu cầu; xác thực trước khi đọc thân | Client gửi từng byte bị cắt | Giai đoạn 1 |
+| T-23 | D | B1 | Thân quá lớn, quá nhiều dòng, bom nén | Thân ≤ 4 MiB, ≤ 10.000 dòng, không nhận `Content-Encoding`; khi nào nhận thì trần tính trên cỡ **sau** giải nén | Mỗi trần một ca | Giai đoạn 1 |
+| T-24 | R | B1 | Không truy được sự kiện về yêu cầu đã gửi | `event_id` tính từ (nguồn, mã lô, số dòng, băm dòng); mã lô có trong phản hồi và log | Tính lại được `event_id` | Giai đoạn 0, 1 |
+| T-25 | S, I | B2 | Lấy được token API tĩnh | ≥ 32 ký tự, so băm trong thời gian không đổi, chỉ loopback. Thay bằng người dùng ở giai đoạn 3 (TD-04) | Có sẵn | Có sẵn |
+| T-26 | T, D | B1 → B3 | Giá trị trong log mà PostgreSQL từ chối (NUL, UTF-8 hỏng) làm cảnh báo về chính kẻ tấn công không lưu được | Thay NUL và byte hỏng bằng U+FFFD trước khi ghi; khoá tính trên giá trị gốc | `_T26` | Giai đoạn 1 |
+| T-27 | T, D | B1 → nội bộ | Giá trị chứa ký tự phân cách của khoá làm việc tính khoá cảnh báo lỗi, nên luật bỏ sót đúng kẻ tấn công. Hôm nay `ids` từ chối mọi giá trị có dấu gạch đứng | Ghép thành phần theo tiền tố độ dài, mọi giá trị đều băm được | Tên đăng nhập có dấu gạch đứng vẫn ra cảnh báo | Giai đoạn 0 |
+| T-28 | D, T | B1 | Nguồn ghi thời gian sai (đồng hồ hỏng, hoặc cố ý) để sự kiện rơi ra ngoài cửa sổ được xét | Lệch quá +15 phút hoặc −365 ngày thì dùng `received_at`, gắn cờ `time_suspect`; cửa sổ cũ hơn 96 giờ thành khoảng hở nhìn thấy được | `_T28` | Giai đoạn 1 |
+| T-29 | S, T, I | B3 | Ai vào được mạng nội bộ thì đọc log gốc 72 giờ trong Kafka, hoặc ghi sự kiện giả thẳng vào `events.norm`, bỏ qua mọi kiểm tra ở cửa nhận | mTLS giữa mọi phần; mỗi target một danh tính, chỉ ghi và đọc đúng topic của nó; đĩa broker mã hoá. Trước giai đoạn 5: chỉ nghe loopback hoặc mạng riêng của Compose | Danh tính của `normalizer` ghi `ingest.raw` bị từ chối | Giai đoạn 5 |
+| T-30 | S | B7 | Giả làm cân bằng tải để khai hộ địa chỉ hay danh tính | PROXY header chỉ đọc từ địa chỉ đã khai; chứng chỉ do `ingest` tự kiểm, không nhận qua header (ADR-0029) | `_T30` | Giai đoạn 3 |
+| T-31 | S | B1 | Dùng token đã thu hồi trong khoảng trễ của bản chụp | Tối đa 10 giây khi PostgreSQL sống; khi nó chết thì có tệp chặn khẩn trên từng máy; bản chụp quá 15 phút thì báo động (ADR-0023) | `_INV09`; chặn khẩn khi PostgreSQL dừng | Giai đoạn 1 |
+| T-32 | T, R | B1 | Người có token gửi lại mã lô cũ với nội dung khác, để hai sự kiện bị coi là một và một cái biến khỏi mọi phép đếm | Băm nội dung dòng nằm trong `event_id` (ADR-0024) | `_T32` | Giai đoạn 0 |
+| T-33 | D | Nội bộ | Bảng nguồn hoặc luật rỗng, hỏng được đẩy đi khắp nơi: mọi log bị từ chối, hoặc mọi luật biến mất | Từ chối bản chụp rỗng hoặc mất quá nửa; giữ bản cũ và báo động | `_T33` | Giai đoạn 1 |
+| T-34 | T, D | B8 | Kẻ vào được cụm xoá hoặc sửa bản lưu và bản sao lưu | Bucket và khoá riêng, siem-go chỉ có quyền thêm; băm SHA-256 trong bản kê; chống xoá ở kho đối tượng khi đã thử được | Khoá của siem-go xoá tệp thì bị từ chối; sửa một byte thì phát hiện | Giai đoạn 2, 4 |
+| T-35 | S | B1 | Giả địa chỉ gửi của syslog UDP để bịa log cho nguồn khác | Không chặn hết được. Danh tính yếu phải được khai cho từng nguồn, sự kiện mang `source_auth`; khuyên dùng relay với TLS | Địa chỉ chưa khai bị bỏ và đếm | Giai đoạn 3 |
 
-Đã bỏ cùng phạm vi cũ: T-02, T-14, T-15, T-18, T-20 (đều về nhiều tenant hoặc collector từ xa), T-06 (xuất dữ liệu; xem lại ở bước 5).
+Đã bỏ cùng phạm vi cũ: T-02, T-14, T-15, T-18, T-20 (đều về nhiều tenant hoặc collector từ xa), T-06 (xuất dữ liệu; xem lại ở giai đoạn 3).
 
-T-27 và T-28 là mới. T-27 là lỗi có thật trong `internal/ids` hiện tại: tên đăng nhập nằm trong log do kẻ tấn công chọn, và `ErrComponent` làm mất cảnh báo.
+T-27 là lỗi có thật trong `internal/ids` hiện tại: tên đăng nhập nằm trong log do kẻ tấn công chọn, và `ErrComponent` làm mất cảnh báo. Sửa ở giai đoạn 0. Số T-29 đến T-35 đến từ kiến trúc HA.
 
-## 3. Rủi ro chấp nhận ở lát cắt đầu
+## 3. Rủi ro chấp nhận
 
 - Ai đọc được bộ nhớ hay biến môi trường của tiến trình thì có token API và mật khẩu kho.
 - Người cầm token của một nguồn có thể bịa log cho nguồn đó. Hệ thống chỉ bảo đảm họ không bịa được cho nguồn khác.
+- Token đã thu hồi còn bịa được log cho đúng nguồn của nó trong khoảng trễ của bản chụp. Đổi lại, PostgreSQL chết không làm mất log của mọi nguồn khác.
+- Syslog UDP và TCP không mã hoá: nghe lén và giả địa chỉ được. Dùng khi thiết bị không có lựa chọn khác.
 - Cảnh báo đã đóng không tự mở lại khi có thêm log; số đếm vẫn tăng và `updated_at` mới hơn `closed_at`.

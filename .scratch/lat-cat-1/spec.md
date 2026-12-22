@@ -1,10 +1,10 @@
 # Lát cắt 1: từ một dòng sshd tới đúng một cảnh báo
 
-Status: ready-for-agent
+Status: wontfix
 Loại: feature
 Khu vực: ingest, normalize, storage, query, detect, alert, api, loggen, ops
 
-ddevtk duyệt ngày 22/12/2026, cùng bộ thiết kế.
+**Đã ngừng ngày 22/12/2026.** ddevtk duyệt spec này rồi đổi hướng cùng ngày: giữ Kafka, làm sản phẩm HA (ADR-0020, 0021). Spec và ticket mới sẽ ở `.scratch/giai-doan-0/` và `.scratch/giai-doan-1/`. Các ticket ghi `needs-triage` có phần nội dung dùng lại được; đừng làm chúng theo bản này.
 
 Spec này gồm bước 0 (ticket 01–03) và bước 1 (ticket 04–15) của [docs/plan.md](../../docs/plan.md). Thiết kế: [LLD 01](../../docs/thiet-ke/01-lat-cat-dau.md). Hình chung và bất biến: [kien-truc.md](../../docs/kien-truc.md).
 

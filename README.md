@@ -2,37 +2,49 @@
 
 Một SIEM viết bằng Go cho một tổ chức: nhận log bảo mật, chuẩn hoá về [OCSF](https://schema.ocsf.io/), lưu, tìm kiếm bằng ngôn ngữ riêng, chạy luật phát hiện và quản lý cảnh báo.
 
-Dự án là một cách **học Go**: dựng lại hành vi của [nano](https://github.com/nano-rs/nano), một SIEM mã mở, bằng thiết kế và mã của riêng mình. Không có dòng mã nào của nano ở đây. Đây không phải sản phẩm để chạy thật.
+Đích là một SIEM hoàn chỉnh chạy trên ba máy: mất một máy bất kỳ vẫn chạy và không mất log đã nhận. Dự án cũng là một cách học Go, nên mỗi phần có một bài giải thích đi kèm. Ý tưởng ban đầu đến từ hành vi của [nano](https://github.com/nano-rs/nano), một SIEM mã mở; thiết kế và mã ở đây là của riêng dự án, không có dòng mã nào của nano.
+
+**Chưa dùng được để giữ log thật.** Chưa có bản phát hành, và chưa điều gì ở đoạn trên được thử trên ba máy thật.
 
 ## Trạng thái
 
-Đang ở **bước 0**: thiết kế mới đã duyệt, mã trong repo còn là của kiến trúc cũ (nhiều tenant, Kafka) và sẽ được dọn ở ba ticket đầu.
+Đang chờ duyệt thiết kế; mã của giai đoạn 0 chưa bắt đầu.
 
 | Có ngay | Việc |
 |---|---|
 | `loggen` | Sinh log sshd, nginx, Sysmon, firewall, kèm bốn kịch bản tấn công và tệp đáp án |
+| Đường ống Kafka | Syslog TLS (mTLS) → Kafka → chuẩn hoá → ClickHouse; ghi lại sau khi chết không nhân đôi khối ghi |
 | Parser `sshd`, `syslog` | Dòng log thành sự kiện OCSF |
-| Lab, CI | Compose, linter, kiểm lỗ hổng, kiểm sơ đồ |
+| Kho cảnh báo | Đọc topic cảnh báo, gộp, lưu PostgreSQL, REST |
+| Lab, CI | Compose với Kafka 3 broker, linter, kiểm lỗ hổng, kiểm sơ đồ |
 
-## Đích của lát cắt đầu
+Chưa có: nhận log qua HTTP, bộ chạy luật, tìm kiếm, web, nhân bản kho.
+
+## Hình dạng
 
 ```text
-loggen ──HTTP + token──▶ ingest ──▶ ClickHouse ◀── truy vấn ◀── bộ lập lịch luật
-                                                                      │
-                               curl ◀── API cảnh báo ◀── PostgreSQL ◀─┘
+nguồn log ─▶ cân bằng tải ─▶ ingest ×3 ─▶ Kafka ×3 ─▶ 200 cho người gửi
+                                            │
+                 ┌──────────────────────────┼───────────────────────┐
+                 ▼                          ▼                       ▼
+          normalizer ×2+             event-sink ×2+            matcher ×2
+         (thành OCSF, ghi lại Kafka)        │              (luật tức thời)
+                                            ▼                       │
+    kho đối tượng ◀── Parquet ── ClickHouse ×2 ◀── jobs ×2 ◀────────┘
+                                                  (luật theo lịch)
+                                                       │
+              người trực ◀── api, web ×2 ◀── PostgreSQL ×3
 ```
 
-Phát một đợt dò mật khẩu SSH, thấy đúng một cảnh báo với đúng IP. `kill -9` ở bất kỳ lúc nào cũng không mất sự kiện đã báo nhận.
-
-Các bước sau đó, tới một kho cột tự viết bằng Go thay ClickHouse, ở [docs/plan.md](docs/plan.md).
+Bảy giai đoạn, mỗi giai đoạn có bài thử để thoát và câu được phép nói sau đó, ở [docs/plan.md](docs/plan.md).
 
 ## Đọc gì trước
 
 | Muốn biết | Đọc |
 |---|---|
 | Nó gồm những gì, một sự kiện đi đường nào | [docs/kien-truc.md](docs/kien-truc.md) |
-| Đang làm gì, tiếp theo là gì | [docs/plan.md](docs/plan.md), [.scratch/lat-cat-1/spec.md](.scratch/lat-cat-1/spec.md) |
-| Chi tiết lát cắt đầu | [docs/thiet-ke/01-lat-cat-dau.md](docs/thiet-ke/01-lat-cat-dau.md) |
+| Đang làm gì, tiếp theo là gì | [docs/plan.md](docs/plan.md) |
+| Nếu một phần chết thì sao | [docs/kien-truc.md mục 5](docs/kien-truc.md#5-khi-một-phần-chết) |
 | Vì sao chọn như vậy | [docs/adr/](docs/adr/README.md) |
 | Học Go qua mã của dự án | [docs/bai-hoc/](docs/bai-hoc/README.md) |
 | Từ này nghĩa là gì | [GLOSSARY.md](GLOSSARY.md) |
@@ -50,7 +62,7 @@ make lab-up     # dựng lab, chỉ nghe trên 127.0.0.1
 go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/truth.jsonl
 ```
 
-Mới dùng Docker thì xem [bài học Docker](docs/docker-mini-siem.md), viết khi lab còn Kafka.
+Mới dùng Docker thì xem [bài học Docker](docs/docker-mini-siem.md).
 
 ## Đóng góp
 

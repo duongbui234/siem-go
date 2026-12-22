@@ -26,3 +26,5 @@ ignores:
   - "notes/**"
   - ".playwright-mcp/**"
   - "bin/**"
+  - "research_notes/**" # báo cáo nghiên cứu chỉ để trên máy, không commit
+  - "reports/**"

@@ -1,116 +1,175 @@
 # Kiến trúc siem-go
 
-**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026). Thay bộ HLD, LLD 06-x và mô hình C4 của sản phẩm đa tenant cũ.
+**Trạng thái:** Chờ duyệt. Viết lại 22/12/2026 theo hướng ddevtk chốt cùng ngày: sản phẩm có HA, giữ Kafka. Thay bản một máy đã duyệt trước đó trong ngày.
 
-siem-go nhận log, chuẩn hoá về [OCSF](adr/0002-ocsf-mo-hinh-su-kien.md), lưu, tìm kiếm, chạy luật và quản lý cảnh báo cho **một** tổ chức. Nó là bản dựng lại nano bằng Go để học Go ([ADR-0011](adr/0011-dung-lai-nano-de-hoc-go.md)).
+siem-go nhận log, chuẩn hoá về [OCSF](adr/0002-ocsf-mo-hinh-su-kien.md), lưu, tìm kiếm, chạy luật và quản lý cảnh báo cho **một** tổ chức. Mục tiêu là một SIEM hoàn chỉnh, mất một máy bất kỳ vẫn chạy và không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)).
 
-Tài liệu này nói hình dạng chung và các bất biến. Chi tiết từng phần nằm ở LLD trong [thiet-ke/](thiet-ke/), thứ tự làm nằm ở [plan.md](plan.md). Khi khác nhau, ADR thắng.
+Tài liệu này nói hình dạng chung và các bất biến. Chi tiết từng phần ở LLD trong [thiet-ke/](thiet-ke/), thứ tự làm ở [plan.md](plan.md). Khi khác nhau, ADR thắng.
+
+**Đọc nhanh:** mục 1 và 2 cho bức tranh, mục 5 cho câu "nếu X chết thì sao", mục 4 cho những điều không bao giờ được sai.
 
 ## 1. Bức tranh chung
 
-Hình vẽ trạng thái sau lát cắt đầu (bước 1). Nét đứt là phần của bước sau.
+Đây là đích của bản 1.0. Hôm nay repo mới có một phần: xem cột Trạng thái ở mục 3.
 
 ```mermaid
-flowchart LR
-    G["loggen, curl<br/>(nguồn log)"]
-    U["Người dùng<br/>curl, siemctl"]
+flowchart TB
+    SRC["Nguồn log<br/>Fluent Bit, Vector, syslog, curl"]
+    USER["Người trực<br/>trình duyệt, API"]
+    LB["Cân bằng tải × 2<br/>một địa chỉ IP ảo"]
 
-    subgraph P["Một tiến trình siem-go -target=all"]
-        I["ingest<br/>POST /ingest"]
-        J["jobs<br/>bộ lập lịch luật"]
-        A["api<br/>/v1/alerts"]
-        W["web (bước 6)"]
+    subgraph GO["Một binary Go, nhiều target, không giữ trạng thái"]
+        ING["ingest × 3"]
+        NORM["normalizer × 2+"]
+        SINK["event-sink × 2+"]
+        MATCH["matcher × 2<br/>luật tức thời"]
+        JOBS["jobs × 2<br/>luật theo lịch, đối soát,<br/>lưu trữ, gửi thông báo"]
+        API["api × 2<br/>REST và web"]
     end
 
-    CH[("ClickHouse<br/>siem.events")]
-    PG[("PostgreSQL<br/>nguồn, token, mốc, cảnh báo")]
+    subgraph BEN["Điểm bền: vào tới đây mới trả 200"]
+        K[("Kafka: 3 broker, 3 controller<br/>3 bản sao, ít nhất 2 bản đồng bộ")]
+    end
 
-    G -- "NDJSON + token" --> I
-    I -- "token → nguồn" --> PG
-    I -- "một INSERT cho nhiều yêu cầu" --> CH
-    J -- "cửa sổ nào có dòng mới? quét dòng" --> CH
-    J -- "mốc, khoảng hở, cảnh báo" --> PG
-    U -- "Bearer token" --> A
-    A --> PG
-    U -. "tìm kiếm (bước 2)" .-> A
-    U -.-> W
+    subgraph KHO["Nơi giữ trạng thái"]
+        CH[("ClickHouse × 2, Keeper × 3<br/>sự kiện")]
+        PG[("PostgreSQL: 1 chính, 2 dự phòng<br/>luật, mốc, cảnh báo, người dùng")]
+        OBJ[("Kho đối tượng<br/>Parquet, sao lưu")]
+    end
+
+    DOG["Chuông canh<br/>ngoài hệ thống"]
+
+    SRC --> LB
+    USER --> LB
+    LB --> ING
+    LB --> API
+    ING -- "ingest.raw" --> K
+    K -- "ingest.raw" --> NORM
+    NORM -- "events.norm" --> K
+    K -- "events.norm" --> SINK
+    K -- "events.norm" --> MATCH
+    MATCH -- "alert" --> K
+    K -- "alert" --> JOBS
+    SINK --> CH
+    JOBS --> CH
+    JOBS --> PG
+    API --> CH
+    API --> PG
+    PG -. "bản chụp nguồn, token, luật" .-> ING
+    CH -- "Parquet" --> OBJ
+    PG -- "sao lưu" --> OBJ
+    JOBS -. "nhịp đều" .-> DOG
 ```
 
-Một binary có ba target ([ADR-0005](adr/0005-mot-binary-nhieu-target.md) còn hiệu lực). `-target=all` chạy cả ba trong một tiến trình; tách ra ba tiến trình cũng chạy đúng, vì chúng chỉ gặp nhau ở ClickHouse và PostgreSQL.
+**Ba ý giữ cả hình này đứng được:**
+
+1. **Chỉ một chỗ phải bền ngay: Kafka.** Mọi thứ sau nó chết được, chậm được, và đọc lại được trong 72 giờ ([ADR-0021](adr/0021-kafka-la-diem-ben.md)).
+2. **Các target Go không giữ gì của riêng mình.** Chết là thay. Thứ cần nhớ nằm ở Kafka (offset), PostgreSQL (mốc, quyền chạy) hoặc ClickHouse (sự kiện). Bản chụp trên đĩa của `ingest` chỉ là bản sao để khởi động nhanh.
+3. **Lặp lại vô hại, thiếu thì tự tìm ra.** Hệ phân tán nào cũng có lúc làm hai lần hoặc nghĩ mình đã làm mà chưa. Định danh ổn định lo nửa đầu, đối soát lo nửa sau ([ADR-0024](adr/0024-dinh-danh-on-dinh-va-doi-soat.md)).
+
+**Hai kiểu cài** ([ADR-0030](adr/0030-ba-mien-loi-hai-kieu-cai.md)): ba máy như hình trên, hoặc một máy với mọi target trong một tiến trình (`-target=all`, [ADR-0005](adr/0005-mot-binary-nhieu-target.md)) cùng một Kafka, một ClickHouse, một PostgreSQL. Kiểu một máy **không** chịu được mất máy, và nói rõ điều đó ở lúc khởi động, ở `/readyz` và trên web.
+
+Người quen NestJS: mỗi target giống một microservice, `K` giống BullMQ nhưng bản ghi không biến mất sau khi đọc, nên nhiều nhóm đọc độc lập được cùng một luồng.
 
 ## 2. Một sự kiện đi từ nguồn tới cảnh báo
 
-Máy `bastion-01` bị dò mật khẩu từ `45.9.1.2`. Đây là đường đi của lần thử thứ 12, lúc 09:01:10.
+Máy `bastion-01` bị dò mật khẩu từ `45.9.1.2`. Đây là đường đi của lô chứa lần thử thứ 12, lúc 09:01:10.
 
 ```text
-1. Nguồn gửi
-   POST /ingest   Authorization: Bearer sgo_…
-   {"message":"<85>1 2026-12-22T09:01:10.120Z bastion-01 sshd 4211 - - Failed password for root from 45.9.1.2 port 51234 ssh2"}
+1. Fluent Bit gửi
+   POST /ingest   Authorization: Bearer sgo_…   Idempotency-Key: b-7
+   500 dòng, dòng 12: "<85>1 2026-12-22T09:01:10.120Z bastion-01 sshd 4211 - - Failed password for root from 45.9.1.2 …"
+                                                 → cân bằng tải chọn ingest ở máy B
 
-2. ingest: token → nguồn
-   SHA-256(token) có trong siem.source_tokens, chưa thu hồi      → source_id = "bastion", parser = "sshd"
+2. ingest: SHA-256(token) tra trong bản chụp ở bộ nhớ
+                                                 → source_id = "bastion". Không hỏi PostgreSQL
 
-3. ingest: giữ chỗ                                               → còn chỗ, đọc thân (hết chỗ thì 429, không đọc)
+3. ingest: giữ chỗ theo byte                     → còn chỗ, đọc thân. Hết chỗ: 503, chưa đọc gì
 
-4. normalize: parser sshd                                        → class_uid 3002, status_id 2 (hỏng)
-                                                                    user.name "root", src_endpoint.ip "45.9.1.2"
-   rồi ghi trường hệ thống                                       → event_id, source_id, received_at
+4. ingest: event_id của dòng 12                  → băm("siem-v2","http", bản cài, "bastion","b-7", 12, băm(dòng))
+   ghi ingest.raw, acks=all                      → bản chính ở A, bản đồng bộ ở B và C
 
-5. Bộ gom lô: chờ tối đa 200 ms, một INSERT cho mọi yêu cầu      → ClickHouse ghi xong, đã fsync
-                                                                    ingest_time = 09:01:10.420 (giờ của ClickHouse)
+5. ingest trả 200 {"accepted":500}               → từ đây mất một máy bất kỳ không mất lô b-7
 
-6. ingest trả 200 {"accepted":1,"unparsed":0}                    → từ đây sự kiện không được mất
+6. normalizer (nhóm riêng): parser sshd          → class_uid 3002, status_id 2 (hỏng),
+                                                    user.name "root", src_endpoint.ip "45.9.1.2"
+   ghi events.norm, xong mới commit offset       → chết ở giữa: bản khác ghi lại, cùng event_id
 
-7. jobs, nhịp 09:01:30: "dòng mới thuộc cửa sổ nào?"             → cửa sổ 09:00–09:05
-   chạy luật trên cả cửa sổ:
-     class_uid=3002 status_id=2                                  → 12 dòng
-     | stats count() as lan by src_endpoint.ip                   → 45.9.1.2 → 12
-     | where lan >= 10                                           → còn 1 dòng
+7. event-sink: khai báo dải [18.390.000, 18.392.000) trong metadata của offset
+   INSERT vào ClickHouse với token của dải       → ingest_time = 09:01:12 (giờ của ClickHouse)
+   commit offset                                 → chết ở giữa: bản khác ghi lại đúng dải cũ, token cũ
 
-8. Cảnh báo: khoá = băm(luật, "45.9.1.2", 09:00)                 → chưa có → tạo, event_count = 12
+8. matcher (nhóm riêng, cùng lúc với 7): 0 luật tức thời khớp
 
-9. Nhịp 09:02:30: cùng cửa sổ, giờ có 31 dòng                    → cùng khoá → event_count = 31, vẫn một cảnh báo
+9. jobs-2 giữ quyền chạy luật "do-mat-khau", nhịp 09:01:30:
+   dòng mới từ mốc trước chạm cửa sổ nào?        → 09:00–09:05
+   chạy cả cửa sổ:
+     class_uid=3002 status_id=2                  → 12 event_id khác nhau
+     | stats count() as lan by src_endpoint.ip   → 45.9.1.2 → 12
+     | where lan >= 10                           → còn 1 dòng
+
+10. Một giao dịch PostgreSQL: cảnh báo, dòng outbox, mốc mới
+    khoá = băm(luật, "ip", "45.9.1.2", 09:00)    → chưa có → tạo, event_count = 12
+
+11. jobs gửi email từ outbox                     → "bastion-01: 12 lần đăng nhập hỏng từ 45.9.1.2"
+
+12. Nhịp 09:02:30: cùng cửa sổ, giờ 31 event_id  → cùng khoá → event_count = 31, vẫn một cảnh báo, không email mới
+
+13. Việc đối soát, 09:05: mọi offset trong dải ở bước 7 có ở cả hai bản sao ClickHouse?
+                                                 → đủ; verified_to đi tiếp. Thiếu thì đọc bù từ Kafka
 ```
+
+Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự việc xảy ra, lấy từ log), `received_at` (lúc `ingest` nhận), `ingest_time` (lúc vào kho, giờ của ClickHouse). Cửa sổ của luật tính theo `time`; câu hỏi "có gì mới" tính theo `ingest_time`.
 
 ## 3. Target và gói
 
-<!-- kien-truc-check đọc hai bảng dưới. Cột cuối: "có", "mới (NN)" là ticket NN sẽ tạo, "gỡ (NN)" là ticket NN sẽ xoá. -->
+<!-- kien-truc-check đọc hai bảng dưới. Cột cuối: "có", "mới (NN)" là giai đoạn NN của plan.md sẽ tạo, "gỡ (NN)" là giai đoạn NN sẽ xoá. -->
 
 ### 3.1 Target
 
-| Target | Việc | Trạng thái |
-|---|---|---|
-| `ingest` | Cửa nhận: xác thực token, chuẩn hoá, gom lô, ghi kho | mới (01) |
-| `jobs` | Bộ lập lịch: tìm cửa sổ có dữ liệu mới, chạy luật, ghi cảnh báo | mới (01) |
-| `api` | REST cho người dùng; bước 6 thêm web | mới (01) |
-| `ingest-gateway` | Của kiến trúc Kafka | gỡ (01) |
-| `normalizer` | Của kiến trúc Kafka | gỡ (01) |
-| `event-sink` | Của kiến trúc Kafka | gỡ (01) |
-| `detection-scheduler` | Của kiến trúc Kafka, chưa có mã | gỡ (01) |
-| `alert-case` | Của kiến trúc Kafka | gỡ (01) |
+| Target | Việc | Chết thì | Trạng thái |
+|---|---|---|---|
+| `ingest` | Cửa nhận: HTTP, syslog; danh tính, hạn mức, ghi `ingest.raw`. Đổi tên từ `ingest-gateway` | Cân bằng tải chuyển sang bản khác | mới (01) |
+| `ingest-gateway` | Tên cũ của `ingest`, mới có syslog TLS | | gỡ (01) |
+| `normalizer` | `ingest.raw` → parser → `events.norm` | Bản khác nhận partition | có |
+| `event-sink` | `events.norm` → ClickHouse | Như trên | có |
+| `matcher` | Luật tức thời: `events.norm` → topic `alert` | Như trên | mới (03) |
+| `jobs` | Việc nền có quyền chạy có hạn: luật theo lịch, ghi cảnh báo từ topic `alert`, đối soát, xuất Parquet, gửi outbox | Bản khác nhận quyền trong 35 giây | mới (01) |
+| `detection-scheduler` | Khung rỗng, thành `jobs` | | gỡ (01) |
+| `api` | REST và web cho người dùng | Cân bằng tải chuyển sang bản khác | mới (01) |
+| `alert-case` | Phần API thành `api`, phần ghi cảnh báo thành việc của `jobs` | | gỡ (01) |
 
 ### 3.2 Gói trong `internal/`
 
 | Gói | Việc | Trạng thái |
 |---|---|---|
-| `ocsf` | Kiểu sự kiện OCSF. Không phụ thuộc gói nào khác | mới (02) |
-| `ids` | Định danh tất định: `event_id`, khoá cảnh báo | có |
-| `normalize` | Bản ghi thô → `ocsf.Event`. Không I/O, không lỗi | có |
-| `source` | Nguồn và token: SQL lên `siem.sources`, `siem.source_tokens` | mới (04) |
-| `ingest` | Handler HTTP, giữ chỗ, bộ gom lô; `framing` để dành cho syslog | có |
-| `query` | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ chạy. Không I/O | mới (09) |
-| `storage` | `chquery`: cửa duy nhất tới ClickHouse. `chstore`: `Append`, `Scan`, `Touched` | có |
-| `alert` | Cảnh báo: khoá, upsert, trạng thái; SQL lên `siem.alerts` | mới (11) |
-| `detect` | Tệp luật, chạy một cửa sổ, bộ lập lịch, mốc, khoảng hở | mới (12) |
-| `api` | REST: xác thực, định tuyến, con trỏ phân trang | mới (11) |
+| `ids` | Định danh tất định: `event_id`, khoá cảnh báo, token khối ghi | có |
+| `ingest` | Cửa nhận HTTP và syslog, hạn mức, ghi Kafka | có |
+| `source` | Nguồn và token trong PostgreSQL | mới (01) |
+| `snapshot` | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | mới (01) |
+| `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O | có |
+| `sink` | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi | có |
+| `query` | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O | mới (01) |
+| `storage` | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ | có |
+| `detect` | Luật theo lịch: cửa sổ bị chạm, quyền chạy, mốc | mới (01) |
+| `alert` | Cảnh báo: khoá, upsert, trạng thái, outbox | mới (01) |
+| `api` | REST: xác thực, định tuyến, con trỏ phân trang | mới (01) |
+| `reconcile` | Đối soát offset với kho, đọc bù từ Kafka | mới (02) |
+| `archive` | Xuất Parquet, bản kê, kiểm băm | mới (02) |
+| `notify` | Gửi outbox: email, webhook, chuông canh | mới (02) |
+| `lease` | Quyền chạy có hạn và số thế hệ, tách khỏi `detect` khi có người dùng thứ hai | mới (02) |
+| `match` | Bộ khớp luật tức thời, cách ly từng luật | mới (03) |
+| `search` | Tìm kiếm chạy nền: tiến độ, huỷ, kết quả lưu | mới (03) |
+| `auth` | Người dùng, phiên, vai trò, OIDC, MFA | mới (03) |
+| `audit` | Bản ghi kiểm toán chỉ thêm | mới (03) |
+| `casework` | Vụ việc | mới (06) |
 | `app` | Ghép target, vòng đời tiến trình, cổng quản trị | có |
-| `platform` | Cấu hình, log, sức khoẻ, phân loại lỗi, PostgreSQL, trợ giúp test | có |
-| `contract` | Mã lỗi công khai của API | có |
+| `platform` | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, trợ giúp test | có |
+| `contract` | Mã sinh từ protobuf và mã lỗi công khai của API | có |
 | `loggen` | Sinh log giả và kịch bản tấn công | có |
 | `siemctl` | Thân của CLI quản trị | có |
-| `sink` | Event Sink đọc Kafka. Phần kiểm dòng chuyển sang `storage/chstore` | gỡ (02) |
-| `alertcase` | Alert & Case cũ. Phần kho và API chuyển sang `alert`, `api` | gỡ (11) |
-| `tenant` | Định danh tenant | gỡ (11) |
+| `alertcase` | Tách thành `alert`, `api` | gỡ (01) |
+| `tenant` | Định danh tenant của kiến trúc cũ | gỡ (00) |
 
 ### 3.3 Chiều phụ thuộc
 
@@ -119,108 +178,186 @@ Mũi tên nghĩa là "import". Mọi mũi tên đi xuống; không có vòng.
 ```mermaid
 flowchart TB
     APP[app] --> IN[ingest]
+    APP --> NO[normalize]
+    APP --> SI[sink]
+    APP --> MA[match]
     APP --> DE[detect]
+    APP --> RE[reconcile]
+    APP --> AR[archive]
     APP --> API[api]
-    APP --> CS[storage/chstore]
-    APP --> SRC[source]
-    APP --> AL[alert]
-    IN --> NO[normalize]
-    IN --> SRC
-    DE --> Q[query]
-    DE --> AL
+    APP --> ST[storage]
+    IN --> SN[snapshot]
+    NO --> SN
+    MA --> SN
+    MA --> Q[query]
+    DE --> Q
+    DE --> AL[alert]
+    DE --> LE[lease]
+    RE --> LE
+    AR --> LE
     API --> AL
-    CS --> Q
-    CS --> CQ[storage/chquery]
-    CS --> OC[ocsf]
-    NO --> OC
+    API --> SE[search]
+    API --> AU[auth]
+    SE --> Q
+    ST --> Q
     AL --> ID[ids]
+    SI --> ID
     IN --> ID
 ```
 
-`platform`, `contract` dùng được ở mọi nơi nên không vẽ. Ba luật giữ hình này, kiểm bằng `depguard` (F-01, F-02):
+`platform` và `contract` dùng được ở mọi nơi nên không vẽ. Sáu luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20):
 
-1. `query` không biết kho là gì. `chstore` import `query` để dịch điều kiện, không phải ngược lại.
-2. `ingest`, `detect`, `api` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa `*chstore.Store` vào.
-3. Chỉ `storage/chquery` import thư viện ClickHouse.
+1. `ingest` không import `pgx`, `source`, `storage`. Nó chỉ biết một interface "token này là nguồn nào". Đây là cách máy canh INV-15.
+2. Chỉ `storage/chquery` import thư viện ClickHouse; chỉ `platform/kafkax` import `franz-go`.
+3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại.
+4. `detect`, `api`, `reconcile`, `archive`, `sink` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào.
+5. `match` không import `ingest` hay `storage`.
+6. Không gói nào import `hoc/` ([ADR-0031](adr/0031-kho-clickhouse-va-nhanh-hoc.md)).
 
-Người quen NestJS: `app` đóng vai module gốc, nhưng việc "tiêm phụ thuộc" chỉ là truyền tham số cho hàm `New`. Không có container, không có decorator. Kiểu `*chstore.Store` không khai nó thoả interface nào; trình biên dịch tự kiểm khi `app` truyền nó vào.
+Người quen NestJS: `app` đóng vai module gốc, nhưng việc "tiêm phụ thuộc" chỉ là truyền tham số cho hàm `New`. Không có container, không có decorator. Kiểu trong `storage` không khai nó thoả interface nào; trình biên dịch tự kiểm khi `app` truyền nó vào.
 
 ## 4. Bất biến
 
-Mã `INV-xx` cố định, ghi trong tên test (`TestIngest_KillAfter200_INV01`). Số trùng với B1–B10 trong [báo cáo nano](nghien-cuu/2026-12-22-nano-dung-lai-bang-go.md), mục 2.13.
+Mã `INV-xx` cố định, ghi trong tên test (`TestIngest_KillAfter200_INV01`). INV-01 đến INV-10 trùng số với B1–B10 trong [báo cáo nano](nghien-cuu/2026-12-22-nano-dung-lai-bang-go.md), mục 2.13; INV-11 trở đi là của phần HA.
 
-| Mã | Bất biến | Giữ bằng | Test | Có từ |
+| Mã | Bất biến | Giữ bằng | Test | Có từ giai đoạn |
 |---|---|---|---|---|
-| INV-01 | Trả 200 nghĩa là đã bền | Chờ INSERT xong, bảng bật fsync | `kill -9` ngay sau 200, bật lại, đếm đủ | Ticket 08, 14 |
-| INV-02 | Cảnh báo và tín hiệu chỉ từ sự kiện đã bền | Bộ lập lịch chỉ đọc kho | Kho lỗi thì không có cảnh báo; luật tức thời kiểm riêng ở bước 4 | Ticket 13 |
-| INV-03 | Danh tính kết nối quyết định nguồn, nội dung thì không | Nguồn chỉ đến từ token ([ADR-0012](adr/0012-nguon-tu-danh-tinh-ket-noi.md)) | Thân tự khai `source_id` khác | Ticket 06 |
-| INV-04 | Không hiểu thì giữ, không bỏ | Parser lỗi, dòng hỏng, dòng bị kho từ chối đều thành Base Event có bản gốc | Gửi rác, đọc lại `raw_data` | Ticket 05, 06 |
-| INV-05 | Chạy lại luật không sinh cảnh báo thứ hai | Khoá tất định và upsert ([ADR-0018](adr/0018-tinh-lai-cua-so-bi-cham.md)) | Chạy cùng cửa sổ hai lần | Ticket 11, 12 |
-| INV-06 | Mất độ phủ thì phải thấy được | Bảng `rule_gaps`, metric, log WARN | Ngừng lâu hơn hạn chạy bù | Ticket 13 |
-| INV-07 | Lỗi hạ tầng giữ mốc; lỗi dữ liệu bỏ qua có dấu vết | Phân loại lỗi bằng `errclass`, không bằng chuỗi | PostgreSQL lỗi giữa nhịp | Ticket 13 |
-| INV-08 | Một định nghĩa ngữ nghĩa lọc; kho được trả thừa, không được trả thiếu | Go luôn lọc lại ([ADR-0014](adr/0014-kho-sau-interface-hep.md), [ADR-0017](adr/0017-ngon-ngu-truy-van-mot-ngu-nghia.md)) | So kết quả có và không đẩy điều kiện | Ticket 09, 10 |
-| INV-09 | Thu quyền có hiệu lực ở yêu cầu kế tiếp | Không cache token | Thu hồi giữa hai yêu cầu | Ticket 06 |
-| INV-10 | Cái gì cũng có trần; chạm trần thì báo | Bảng trần ở mỗi LLD | Mỗi trần một ca test | Mọi ticket |
+| INV-01 | Trả 200 nghĩa là đã bền: ở ít nhất hai broker (kiểu ba máy), đã fsync (kiểu một máy) | `acks=all`, `min.insync.replicas=2`, tiến trình từ chối topic sai cấu hình ([ADR-0021](adr/0021-kafka-la-diem-ben.md)) | Giết ở điểm ngẫu nhiên, tắt broker, đếm đủ | 1; ba máy: 5 |
+| INV-02 | Cảnh báo chỉ sinh từ sự kiện đã bền | `matcher` đọc `events.norm`, `jobs` đọc kho | Bản ghi chưa vào Kafka thì không có cảnh báo | 1, 3 |
+| INV-03 | Danh tính kết nối quyết định nguồn, nội dung thì không | Token, chứng chỉ, hoặc cổng và địa chỉ đã khai ([ADR-0023](adr/0023-ban-chup-nguon-va-token.md)) | Thân tự khai `source_id` khác | 1 |
+| INV-04 | Không hiểu thì giữ, không bỏ | Parser lỗi thì thành Base Event có bản gốc; bản ghi kho từ chối vào topic lỗi | Gửi rác, đọc lại `raw_data` | Có sẵn |
+| INV-05 | Chạy lại luật không sinh cảnh báo thứ hai | Khoá tất định và upsert ([ADR-0027](adr/0027-luat-theo-lich-nhieu-ban.md)) | Giết giữa lần chạy, chạy hai bản | 1 |
+| INV-06 | Mất độ phủ thì phải thấy được | Bảng khoảng hở, sức khoẻ luật, `verified_to`, cờ "kết quả có thể thiếu" | Ngừng lâu hơn hạn chạy bù; bản sao trễ | 1 |
+| INV-07 | Lỗi hạ tầng giữ mốc; lỗi dữ liệu bỏ qua có dấu vết | Phân loại lỗi bằng `errclass`, không bằng chuỗi | PostgreSQL, ClickHouse lỗi giữa nhịp | 1 |
+| INV-08 | Một câu truy vấn có một nghĩa, dù tính ở Go hay ở ClickHouse | Bộ tính bằng Go là chuẩn; kho được trả thừa, không được trả thiếu ([ADR-0017](adr/0017-ngon-ngu-truy-van-mot-ngu-nghia.md), [ADR-0031](adr/0031-kho-clickhouse-va-nhanh-hoc.md)) | So hai đường trên dữ liệu ngẫu nhiên | 1 |
+| INV-09 | Thu quyền có hạn biết trước: người dùng ở yêu cầu kế tiếp; token nguồn trong 10 giây khi PostgreSQL sống | Phiên tra PostgreSQL mỗi yêu cầu; bản chụp làm mới mỗi 5 giây | Thu hồi, đếm giây | 1, 3 |
+| INV-10 | Cái gì cũng có trần; chạm trần thì báo, không cắt im lặng | Bảng trần ở mỗi LLD | Mỗi trần một ca | Mọi giai đoạn |
+| INV-11 | Một sự kiện tính một lần, dù gửi, xử lý hay ghi bao nhiêu lần | `event_id` ổn định; đếm theo `event_id` khác nhau ([ADR-0024](adr/0024-dinh-danh-on-dinh-va-doi-soat.md)) | Gửi lại; giết `normalizer`, `event-sink` giữa ghi và commit | 0 |
+| INV-12 | Offset đã commit thì sự kiện phải có trong kho; thiếu thì tự phát hiện và bù | Việc đối soát | Xoá tay một khối | 2 |
+| INV-13 | Kiểu ba máy: không lời hứa nào dựa vào một máy | Mọi hệ có ba miền lỗi ([ADR-0030](adr/0030-ba-mien-loi-hai-kieu-cai.md)) | Cắt từng máy | 5 |
+| INV-14 | Bản mang thế hệ cũ không ghi được trạng thái | `lease_epoch` trong điều kiện `WHERE` | Dừng hình 60 giây rồi cho chạy tiếp | 1 |
+| INV-15 | Đường nhận log chỉ phụ thuộc Kafka | Bản chụp trong bộ nhớ và trên đĩa; `depguard` | Dừng PostgreSQL và ClickHouse, khởi động lại `ingest` | 1 |
 
 ## 5. Khi một phần chết
 
-| Chuyện gì | Người gửi log thấy | Bên trong | Khi sống lại |
+Hành vi mong đợi của kiểu **ba máy**. Trừ dòng ghi "đã đo", đây là thiết kế, chưa phải kết quả; giai đoạn 3 đến 5 lần lượt biến nó thành số đo.
+
+| Cái gì chết | Người gửi log và người dùng thấy | Mất gì | Hồi phục |
 |---|---|---|---|
-| ClickHouse dừng | 503 kèm `Retry-After` | Không có 200 giả. `jobs` giữ mốc | `jobs` tính bù từ mốc cũ |
-| ClickHouse chậm | Chờ lâu hơn, rồi 429 khi hết chỗ | Giữ chỗ theo byte, không phình bộ nhớ | Tự hết |
-| PostgreSQL dừng | 503 (không tra được token) | `jobs` giữ mốc; API trả 503 | Như trên |
-| `kill -9` siem-go | Mất kết nối, không có 200 | Yêu cầu đang chờ chưa được hứa gì; có thể đã ghi | Người gửi gửi lại, có thể trùng (TD-14) |
-| SIGTERM | Yêu cầu đang xử lý vẫn được trả lời | `/readyz` 503, ngừng nhận, ghi nốt lô, đóng kết nối, trong 30 s | |
-| `jobs` ngừng dưới 24 giờ | Không ảnh hưởng | Mốc đứng yên trong PostgreSQL | Tính bù mọi cửa sổ đã nhận dòng mới |
-| `jobs` ngừng quá 24 giờ | Không ảnh hưởng | Phần quá hạn thành khoảng hở, log WARN, metric | Tính bù 24 giờ gần nhất |
-| Parser panic | 200, dòng đó tính vào `unparsed` | `recover` cho riêng dòng đó, log ERROR không kèm nội dung | |
-| Luật vượt trần dòng | Không ảnh hưởng | Cửa sổ đó thành khoảng hở, luật chạy tiếp cửa sổ sau | |
-| Mất điện máy chạy ClickHouse | Kết nối đứt | Lô đã trả 200 đã fsync | ClickHouse tự khôi phục |
+| 1 cân bằng tải | Nghẽn khoảng 4 giây | HTTP: không. UDP: mọi gói trong lúc đó | Bản kia nhận địa chỉ ảo |
+| 1 `ingest` | Vài yêu cầu lỗi, người gửi gửi lại | HTTP: không. Syslog: phần còn trên đường truyền | Tự động |
+| Kafka nghẽn hoặc mất 2/3 broker | **503 kèm `Retry-After`**; tìm kiếm và cảnh báo cũ vẫn xem được | Không, nếu nguồn có đệm. Syslog: có | Bật lại một broker |
+| 1 broker | Chậm vài giây | Không | Tự động |
+| 2/3 controller | Chưa thấy gì, cho tới khi có broker hỏng thêm | Không | Bật lại một controller |
+| 1 `normalizer`, `event-sink`, `matcher` | Phần của nó trễ khoảng 45 giây | Không | Nhóm Kafka chia lại partition |
+| 1 bản sao ClickHouse, khởi động lại | Tìm kiếm chạy tiếp | Không | Tự chép bù |
+| 1 bản sao ClickHouse, mất hẳn đĩa | Luật theo lịch có thể đứng (lỗi 369) cho tới khi bỏ bản sao chết | Vài giây cuối trong kho; Kafka còn | Runbook: đọc bù, rồi `SYSTEM DROP REPLICA`. **Đã đo 22/12/2026** ([ADR-0025](adr/0025-clickhouse-hai-ban-sao.md)) |
+| Cả 2 bản sao | Vẫn nhận 200. Không tìm được, luật giữ mốc | Không, trong 72 giờ | Bật lại; `event-sink` chạy bù; luật tính bù |
+| 2/3 Keeper | Vẫn nhận 200, vẫn tìm được; sự kiện mới chưa vào kho (**đã đo**: INSERT treo tới hết hạn) | Không, trong 72 giờ | Bật lại |
+| PostgreSQL chính | Đăng nhập và sửa luật lỗi 30–45 giây. **Vẫn nhận 200** | Không | Bản dự phòng lên thay |
+| PostgreSQL chết hẳn | Vẫn nhận 200; luật theo lịch dừng, luật tức thời vẫn khớp, cảnh báo chờ trong Kafka; không đăng nhập được | Không; thu hồi token phải dùng tệp chặn khẩn | Bật lại, luật tính bù |
+| 1 `jobs` | Luật nó giữ trễ khoảng 35 giây | Không | Hết hạn quyền, bản kia nhận |
+| 1 `jobs` đứng hình rồi tỉnh | Không thấy gì | Không | Lần ghi muộn bị từ chối (INV-14) |
+| Kho đối tượng | Không thấy gì; tìm quá 30 ngày lỗi | Không, trong 72 giờ | Xuất bù theo dải offset |
+| Hàng đợi đầy 90% | `events.norm` đầy: `normalizer` dừng. `ingest.raw` đầy: 503 | Không: phần chưa vào kho không bị xoá | Xuống dưới 80% thì chạy lại |
+| Bản chụp cấu hình rỗng hoặc hỏng | Không thấy gì; có báo động | Không | Giữ bản cũ (T-33) |
+| Parser panic | 200; dòng đó thành Base Event | Không | |
+| **1 máy bất kỳ** | Gộp các dòng thiểu số ở trên, dưới 2 phút | **Không mất log đã nhận 200** | Tự động; hết dự phòng tới khi máy về |
+| **2 máy** | 503 | Không, nếu máy còn lại nguyên vẹn | Cần người |
+| Cả 3 mất điện cùng lúc | Dừng | **Có thể mất vài giây cuối đã nhận 200** | Ngoài lời hứa, trừ khi bật `flush.messages=1` |
+| Cả địa điểm | Dừng | Tối đa 1 giờ | Dựng lại từ sao lưu, tối đa 8 giờ |
 
-## 6. Yêu cầu còn giữ
+**Vì sao mất hai máy thì từ chối.** Trả 200 lúc đó là hứa dựa trên một bản. Người gửi có đệm sẽ giữ log và gửi lại; nhận bừa thì họ xoá đệm.
 
-Các mã khác của bộ NFR cũ (NFR-01, 02, 06–12, 14–16, 18) không còn mục tiêu và không được dùng lại. Thông lượng được đo và ghi lại, không đặt đích.
+**Kiểu một máy:** mọi dòng "1 bản" thành "dừng tới khi khởi động lại". Log đã nhận 200 còn nguyên sau khi tiến trình chết hay mất điện, và **mất nếu hỏng đĩa**, trừ phần đã xuất ra kho đối tượng.
 
-| Mã | Mức | Đo bằng |
-|---|---|---|
-| NFR-03 | Nhận 200 rồi thì truy vấn thấy ngay sự kiện đó | E2E đọc lại ngay sau 200 |
-| NFR-04 | Luật theo lịch: từ lúc nhận tới cảnh báo p95 ≤ 2 phút | E2E với nhịp mặc định 60 s |
-| NFR-05 | 0 sự kiện mất sau 200 | F-04 |
-| NFR-13 | Kịch bản của `loggen` có trong bộ hồi quy: đúng một cảnh báo cho mỗi đợt, đúng IP | F-07 |
-| NFR-17 | Luật hỏng không chặn luật khác và không chặn việc nhận log | Test `_T16` |
+**Tắt có chủ ý (SIGTERM):** `/readyz` 503, chờ 6–10 giây mà vẫn nhận, ngừng nhận, xử lý nốt, đẩy hết, thoát; dưới 30 giây ([ADR-0029](adr/0029-can-bang-tai-va-san-sang.md)).
 
-Fitness check chạy tự động:
+## 6. Yêu cầu và cách đo
+
+### Mức phục vụ
+
+Đo trong cửa sổ 28 ngày. Trước khi có số đo, đây là đích, không phải lời hứa.
+
+| Mã | Mức | Đo bằng | Từ giai đoạn |
+|---|---|---|---|
+| NFR-03 | Nhận 200 rồi, 99% sự kiện tìm thấy được trong 60 giây | Sự kiện thử gửi đều mỗi 10 giây | 2 |
+| NFR-04 | Có cảnh báo: luật theo lịch 99% trong chu kỳ luật cộng 60 giây; luật tức thời 99% trong 30 giây | Sự kiện thử khớp một luật thử | 2, 3 |
+| NFR-05 | 0 sự kiện mất sau 200, khi mất một máy | Đối soát, F-04, F-13 | 1, 5 |
+| NFR-13 | Mỗi đợt tấn công của `loggen`: đúng một cảnh báo, đúng IP | F-07 | 1 |
+| NFR-17 | Luật hỏng không chặn luật khác, không chặn nhận log | Test `_T16` | 1, 3 |
+| NFR-19 | Nhận log sẵn sàng 99,9% (hỏng tối đa 40 phút trong 28 ngày) | Tỉ lệ yêu cầu không phải 5xx, đo ở cân bằng tải và từ ngoài | 2; công bố ở 6 |
+| NFR-20 | 99,5% cửa sổ của luật được tính, không thành khoảng hở | Bảng khoảng hở | 2 |
+| NFR-21 | Tìm 24 giờ gần nhất: 95% dưới 3 giây, 99% dưới 10 giây | Bộ 20 câu mẫu ở 1.000 EPS | 3 |
+| NFR-22 | Mất một máy: không mất dữ liệu, chạy lại trong 2 phút | F-19 | 5 |
+| NFR-23 | Mất địa điểm: mất tối đa 1 giờ, chạy lại trong 8 giờ | F-18, bấm giờ | 2, 5 |
+| NFR-24 | 1.000 EPS đều, đỉnh 3.000 trong 1 giờ, khi đang thiếu một máy | Thử tải trên ba máy thật | 5 |
+| NFR-25 | Tìm ngay 3 tháng, truy lại 12 tháng, giữ theo yêu cầu 24 tháng | Test vòng đời dữ liệu với đồng hồ giả | 4 |
+| NFR-26 | Nâng và lùi một phiên bản khi đang chạy: 0 yêu cầu lỗi, 0 mất | F-17 | 3 |
+| NFR-27 | Nguồn ngừng gửi thì báo trong 10 phút (chỉnh được theo nguồn) | Tắt một nguồn thử | 2 |
+
+NFR-01, 02, 06–12, 14–16, 18 của bộ cũ đã bỏ; mã không dùng lại. UDP nằm ngoài NFR-05: không ai ở phía nhận sửa được gói rơi trên đường.
+
+### Fitness check
 
 | Mã | Kiểm gì | Ở đâu |
 |---|---|---|
 | F-01 | Chiều phụ thuộc giữa các gói | `depguard` trong `make lint` |
-| F-02 | Chỉ `storage/chquery` nói chuyện với ClickHouse | `depguard` |
-| F-04 | Số sự kiện đã báo nhận bằng số dòng trong kho | E2E, ticket 14 |
-| F-05 | Parser và bộ chạy truy vấn không chậm đi quá 10% | Benchmark, từ bước 2 |
-| F-07 | Đúng một cảnh báo cho kịch bản hồi quy | E2E, ticket 14 |
-| F-08 | Hợp đồng JSON của API không vỡ | Golden test của phản hồi, ticket 06, 11 |
+| F-02 | Chỉ `storage/chquery` nói chuyện với ClickHouse, chỉ `platform/kafkax` với Kafka | `depguard` |
+| F-04 | Số sự kiện đã 200 bằng số `event_id` khác nhau trong kho | E2E |
+| F-05 | Đường nóng không chậm đi quá 10% | Benchmark, từ giai đoạn 1 |
+| F-07 | Đúng một cảnh báo cho kịch bản hồi quy | E2E |
+| F-08 | Hợp đồng không vỡ: protobuf qua `buf breaking`, JSON của API qua golden | `make proto`, test |
 | F-09 | Phụ thuộc không có lỗ hổng đã biết | `make vuln` |
 | F-10 | Bảng target và bảng gói ở mục 3 khớp mã | `scripts/kien-truc-check.sh` |
-| F-11 | Nội dung log và bí mật không lọt ra log, metric | Ticket 15 |
+| F-11 | Nội dung log và bí mật không lọt ra log, metric | Test quét đầu ra |
+| F-13 | Đối soát: số offset thiếu bằng 0 | Metric và E2E, từ giai đoạn 2 |
+| F-14 | Topic sai cấu hình thì tiến trình từ chối chạy | Test tích hợp, giai đoạn 0 |
+| F-15 | Giết tiến trình ở 1.000 điểm ngẫu nhiên, lặp lại được bằng hạt giống | Chạy đêm, từ giai đoạn 1 |
+| F-16 | Phá ngẫu nhiên: giết, dừng hình, cắt mạng, đầy đĩa, lệch giờ | Chạy đêm, từ giai đoạn 4 |
+| F-17 | Hai phiên bản liền nhau chạy lẫn được, nâng rồi lùi | CI, từ giai đoạn 3 |
+| F-18 | Khôi phục vào hệ trống, so với bản kê | Mỗi tuần, từ giai đoạn 2 |
+| F-19 | Cắt từng máy khi đang tải đỉnh | Ba máy thật, giai đoạn 5 |
+| F-20 | `ingest` không phụ thuộc PostgreSQL và ClickHouse | `depguard` và test dừng hai hệ |
 
-F-03 (đọc chéo tenant), F-06 (50.000 EPS) và F-12 (đối soát qua Kafka) đã bỏ; mã không dùng lại.
+F-03, F-06, F-12 đã bỏ; mã không dùng lại.
+
+### Cỡ máy
+
+Ước lượng: 1 KB mỗi dòng log, bản chuẩn hoá 2,5 KB, Kafka nén 4 lần và ba bản sao, ClickHouse nén 6 lần, đĩa đầy tối đa 70%. **Phải đo lại bằng log thật trước khi mua đĩa.**
+
+| Tải đều | `ingest.raw` 72 giờ | `events.norm` 72 giờ | Mỗi broker | ClickHouse nóng, 2 bản | Lạnh | Parquet 12 tháng |
+|---|---|---|---|---|---|---|
+| 1.000 EPS | 0,28 TB | 0,69 TB | 0,32 TB | 1,2 TB | 1,7 TB | 5,3 TB |
+| 3.000 EPS | 0,83 TB | 2,1 TB | 0,97 TB | 3,7 TB | 5,2 TB | 16 TB |
+| 10.000 EPS | 2,8 TB | 6,9 TB | 3,2 TB | 12 TB | 17 TB | 53 TB |
+
+Cột Kafka cao hơn 3,5 lần con số trong báo cáo nghiên cứu, vì báo cáo chỉ tính một topic, còn ở đây cả hai topic cùng phải giữ 72 giờ.
+
+Thời gian đuổi kịp sau khi kho chết: chết `T` giờ, sức ghi gấp `m` lần tải thì cần `T / (m − 1)` giờ. Sức ghi gấp 3, chết 10 giờ thì 5 giờ sau mới đuổi kịp. Vì vậy `event-sink` và `normalizer` phải chịu được ít nhất 3 lần tải đều.
 
 ## 7. Quyết định nền
 
 | Câu hỏi | ADR |
 |---|---|
-| Phạm vi | [0011](adr/0011-dung-lai-nano-de-hoc-go.md) |
+| Phạm vi, thế nào là 1.0 | [0020](adr/0020-san-pham-ha-mot-to-chuc.md) |
 | Mô hình sự kiện | [0002](adr/0002-ocsf-mo-hinh-su-kien.md) |
-| Nguồn lấy từ đâu | [0012](adr/0012-nguon-tu-danh-tinh-ket-noi.md) |
-| Khi nào trả 200, trạng thái ở đâu | [0013](adr/0013-bo-kafka-ghi-ben-roi-moi-200.md), [0016](adr/0016-mot-schema-postgresql.md) |
-| Kho | [0001](adr/0001-clickhouse-kho-su-kien.md), [0014](adr/0014-kho-sau-interface-hep.md) |
+| Khi nào trả 200 | [0021](adr/0021-kafka-la-diem-ben.md) |
+| Nguồn lấy từ đâu, token ở đâu | [0023](adr/0023-ban-chup-nguon-va-token.md) |
+| Trùng và thiếu | [0024](adr/0024-dinh-danh-on-dinh-va-doi-soat.md) |
+| Kho sự kiện | [0001](adr/0001-clickhouse-kho-su-kien.md), [0025](adr/0025-clickhouse-hai-ban-sao.md), [0031](adr/0031-kho-clickhouse-va-nhanh-hoc.md) |
+| Lưu lâu dài, sao lưu | [0026](adr/0026-tang-luu-tru-va-sao-luu.md) |
 | Truy vấn | [0017](adr/0017-ngon-ngu-truy-van-mot-ngu-nghia.md) |
-| Luật theo lịch, luật tức thời | [0018](adr/0018-tinh-lai-cua-so-bi-cham.md), [0015](adr/0015-luat-tuc-thoi-tren-duong-nhan.md) |
+| Luật tức thời, luật theo lịch | [0022](adr/0022-luat-tuc-thoi-doc-kafka.md), [0027](adr/0027-luat-theo-lich-nhieu-ban.md) |
+| PostgreSQL | [0016](adr/0016-mot-schema-postgresql.md), [0028](adr/0028-postgresql-ba-may.md) |
+| Cân bằng tải, kiểu cài | [0029](adr/0029-can-bang-tai-va-san-sang.md), [0030](adr/0030-ba-mien-loi-hai-kieu-cai.md) |
 | Đóng gói, nội dung, web | [0005](adr/0005-mot-binary-nhieu-target.md), [0008](adr/0008-goi-noi-dung-co-chu-ky.md), [0019](adr/0019-web-html-template.md) |
+
+**Cố ý không có:** Redis (PostgreSQL đủ cho quyền chạy và outbox), máy chủ quản lý lược đồ (protobuf trong repo và `buf breaking` đủ cho một binary), service mesh, nhiều shard, tự co giãn. Mỗi thứ là một hệ nữa phải vận hành, và ở 1.000–3.000 EPS chưa thứ nào giải một vấn đề đang có.
 
 ## 8. Tài liệu và comment cũ
 
-Mã Go hiện có còn nhiều comment dạng "LLD 06-5 mục 3.2" hay "HLD mục 9". Chúng trỏ tới tài liệu đã gỡ. Ticket nào sửa tệp thì sửa luôn comment của tệp đó. Muốn đọc bản cũ:
+Mã Go hiện có còn nhiều comment dạng "LLD 06-5 mục 3.2" hay "HLD mục 9". Chúng trỏ tới tài liệu đã gỡ ngày 22/12/2026. Phần nói về Kafka trong đó phần lớn vẫn đúng; phần nói về tenant thì không. Ticket nào sửa tệp thì sửa luôn comment của tệp đó. Muốn đọc bản cũ:
 
 ```bash
 git log --diff-filter=D --format=%h -1 -- docs/03-kien-truc-backend.md   # in ra commit đã xoá tệp, ví dụ abc1234

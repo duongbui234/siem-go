@@ -1,6 +1,6 @@
 # 01: Gỡ Kafka và đường ống cũ
 
-**Status:** ready-for-agent
+**Status:** wontfix
 **Loại:** refactor
 **Khu vực:** ops, app
 **Bài học:** `docs/bai-hoc/lat-cat-1/01-do-thi-import.md`, "Đồ thị import, và cách xoá mã mà không sợ"
@@ -19,3 +19,5 @@
 - [ ] Bảng cổng ở `docs/plan.md` mục 7 bỏ dòng Kafka
 
 ## Comments
+
+ddevtk chốt giữ Kafka (22/12/2026, ADR-0021). **Không gỡ Kafka.** Ticket này đóng, không làm.

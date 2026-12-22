@@ -1,6 +1,6 @@
 # 03: Lược đồ mới và migration
 
-**Status:** ready-for-agent
+**Status:** needs-triage
 **Loại:** feat
 **Khu vực:** storage, siemctl
 **Bài học:** `docs/bai-hoc/lat-cat-1/03-embed-va-migration.md`, "`embed`, `io/fs` và migration"
@@ -19,3 +19,5 @@
 - [ ] `make migrate-check` xanh với lược đồ mới
 
 ## Comments
+
+Kế hoạch chứa ticket này đã ngừng ngày 22/12/2026 (ADR-0020, 0021). Không làm theo bản này. Nội dung sẽ được xét lại khi viết ticket của giai đoạn 0 và 1 trong `docs/plan.md`.

@@ -5,8 +5,8 @@
 #
 # Cột cuối của mỗi dòng nói tên đó có trong mã hay chưa:
 #   có        → phải có trong mã
-#   gỡ (NN)   → còn trong mã, ticket NN sẽ xoá
-#   mới (NN)  → chưa có trong mã, ticket NN sẽ tạo
+#   gỡ (NN)   → còn trong mã, giai đoạn NN của docs/plan.md sẽ xoá
+#   mới (NN)  → chưa có trong mã, giai đoạn NN sẽ tạo
 # Nhờ vậy bảng mô tả được đích đến mà vẫn kiểm được hôm nay: ticket tạo hay xoá
 # một gói mà quên sửa bảng thì bước này đỏ ngay trong commit đó.
 #

@@ -1,6 +1,6 @@
 # 02: Sự kiện chỉ còn nguồn
 
-**Status:** ready-for-agent
+**Status:** needs-triage
 **Loại:** refactor
 **Khu vực:** normalize, storage, loggen
 **Bài học:** `docs/bai-hoc/lat-cat-1/02-kieu-du-lieu.md`, "Kiểu dữ liệu chặn lỗi, refactor theo trình biên dịch"
@@ -20,3 +20,5 @@
 - [ ] Benchmark `Process` trước và sau, ghi vào Comments
 
 ## Comments
+
+Kế hoạch chứa ticket này đã ngừng ngày 22/12/2026 (ADR-0020, 0021). Không làm theo bản này. Nội dung sẽ được xét lại khi viết ticket của giai đoạn 0 và 1 trong `docs/plan.md`.

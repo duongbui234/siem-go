@@ -1,6 +1,6 @@
 # Chính sách bảo mật
 
-siem-go là dự án học Go, do một người làm và chưa có bản phát hành. Đừng dùng nó để giữ log thật. Dù vậy, một lỗ hổng tìm thấy ở đây vẫn đáng sửa, nên cảm ơn bạn đã báo riêng trước khi công bố.
+siem-go do một người làm và chưa có bản phát hành. Đừng dùng nó để giữ log thật. Dù vậy, một lỗ hổng tìm thấy ở đây vẫn đáng sửa, nên cảm ơn bạn đã báo riêng trước khi công bố.
 
 ## Cách báo lỗ hổng
 

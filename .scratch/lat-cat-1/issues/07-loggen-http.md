@@ -1,6 +1,6 @@
 # 07: loggen gửi HTTP
 
-**Status:** ready-for-agent
+**Status:** needs-triage
 **Loại:** feat
 **Khu vực:** loggen
 **Bài học:** `docs/bai-hoc/lat-cat-1/07-http-client.md`, "HTTP client: dùng lại kết nối, `100-continue`, gửi lại"
@@ -17,3 +17,5 @@
 - [ ] In lúc kết thúc: số dòng gửi, số được báo nhận, số lô gửi lại
 
 ## Comments
+
+Kế hoạch chứa ticket này đã ngừng ngày 22/12/2026 (ADR-0020, 0021). Không làm theo bản này. Nội dung sẽ được xét lại khi viết ticket của giai đoạn 0 và 1 trong `docs/plan.md`.
