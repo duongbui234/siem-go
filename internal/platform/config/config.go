@@ -39,6 +39,8 @@ type Config struct {
 	Normalizer Normalizer `koanf:"normalizer"`
 	// Ingest là phần của target ingest-gateway (LLD 06-4 mục 4).
 	Ingest Ingest `koanf:"ingest"`
+	// Alertcase là phần của target alert-case (LLD 06-7 mục 3.3).
+	Alertcase Alertcase `koanf:"alertcase"`
 }
 
 // Normalizer cấu hình target normalizer (LLD 06-5 mục 2).
@@ -103,6 +105,22 @@ type Ingest struct {
 	GatewayID string `koanf:"gateway_id"`
 }
 
+// Alertcase cấu hình target alert-case. APIToken và APITenant bắt buộc khi chạy target này: thiếu
+// thì target báo lỗi ở New, tiến trình không khởi động.
+type Alertcase struct {
+	// ListenAddr là host:port của REST, mặc định 127.0.0.1:8086 (plan.md mục 7); trong Compose đặt
+	// ":8086". HTTP không TLS tới khi có API Gateway (Phase 4), nên không mở ra ngoài máy hay
+	// mạng nội bộ của Compose. Cổng bận thì target không khởi động.
+	ListenAddr string `koanf:"listen_addr"`
+	// APIToken là token tĩnh của Phase 1 (TD-04), tối thiểu 32 ký tự: openssl rand -hex 32.
+	APIToken logging.Secret `koanf:"api_token"`
+	// APITenant là slug của tenant duy nhất mà APIToken đọc được.
+	APITenant string `koanf:"api_tenant"`
+	// PostgresDSN là DSN của role svc_alertcase; trống thì dùng postgres.dsn. Trường riêng vì
+	// -target=all chạy cùng Detection mà mỗi dịch vụ một role (ADR-0010).
+	PostgresDSN logging.Secret `koanf:"postgres_dsn"`
+}
+
 // envKeys ánh xạ biến môi trường sang khoá cấu hình. Bảng tường minh thay vì suy từ dấu "_",
 // vì "shutdown_timeout" và "admin.addr" không phân biệt được bằng quy tắc thay ký tự.
 var envKeys = map[string]string{
@@ -122,6 +140,11 @@ var envKeys = map[string]string{
 	"SIEM_INGEST_TOPIC":         "ingest.topic",
 	"SIEM_INGEST_QUEUE_BYTES":   "ingest.queue_bytes",
 	"SIEM_INGEST_GATEWAY_ID":    "ingest.gateway_id",
+
+	"SIEM_ALERTCASE_LISTEN_ADDR":  "alertcase.listen_addr",
+	"SIEM_ALERTCASE_API_TOKEN":    "alertcase.api_token",
+	"SIEM_ALERTCASE_API_TENANT":   "alertcase.api_tenant",
+	"SIEM_ALERTCASE_POSTGRES_DSN": "alertcase.postgres_dsn",
 }
 
 var defaults = map[string]any{
@@ -132,6 +155,8 @@ var defaults = map[string]any{
 	"ingest.listen_addr": "127.0.0.1:6514",
 	"ingest.topic":       "ingest.raw",
 	"ingest.queue_bytes": 8 << 20,
+
+	"alertcase.listen_addr": "127.0.0.1:8086",
 }
 
 // Load đọc cấu hình từ mặc định, tệp YAML path (bỏ qua khi rỗng) và env dạng "KEY=value",
@@ -202,6 +227,9 @@ func (c Config) validate() error {
 	}
 	if c.Ingest.QueueBytes < 0 {
 		errs = append(errs, fmt.Errorf("ingest.queue_bytes %d: must not be negative", c.Ingest.QueueBytes))
+	}
+	if _, _, err := net.SplitHostPort(c.Alertcase.ListenAddr); err != nil {
+		errs = append(errs, fmt.Errorf("alertcase.listen_addr %q: want host:port", c.Alertcase.ListenAddr))
 	}
 	if slices.Contains(c.Kafka.Brokers, "") {
 		errs = append(errs, errors.New("kafka.brokers: empty entry"))

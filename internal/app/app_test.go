@@ -8,8 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -22,7 +20,6 @@ import (
 
 	"github.com/duongbui234/mini-siem/internal/app"
 	"github.com/duongbui234/mini-siem/internal/platform/health"
-	"github.com/duongbui234/mini-siem/internal/platform/testkit"
 )
 
 // Seam: app.Run(ctx, args, env, …) với target giả (LLD 06-12 mục 8.1).
@@ -378,58 +375,6 @@ func TestRun_NewFailureClosesCreatedTargets(t *testing.T) {
 	}
 }
 
-// Bảng target thật của Phase 1 khởi động được với -target=all: không trùng tên target
-// hay tên metric giữa các target (quy-tac-code mục 10).
-//
-// Không chạy trong synctest: ingest-gateway nghe socket TCP thật, mà chờ trên socket thật
-// không phải "chặn bền" của synctest. Kafka trỏ vào cổng không ai nghe: producer chưa kết nối
-// khi tạo, nên target vẫn khởi động và sẵn sàng; đường Kafka có test integration riêng.
-func TestRun_RealTargetsStartAndStop(t *testing.T) {
-	t.Parallel()
-	pki := testkit.NewPKI(t)
-	server := pki.Server(t)
-	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	if err := os.WriteFile(registry, []byte("tenants: []\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	env := []string{
-		"SIEM_KAFKA_BROKERS=127.0.0.1:1",
-		"SIEM_INGEST_LISTEN_ADDR=127.0.0.1:0",
-		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
-		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
-		"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,
-		"SIEM_INGEST_REGISTRY_FILE=" + registry,
-		"SIEM_NORMALIZER_REGISTRY_FILE=" + registry,
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	l := newPipeListener()
-	done := make(chan error, 1)
-	go func() {
-		done <- app.Run(ctx, []string{"-target=all"}, env, io.Discard,
-			app.WithListen(func(string) (net.Listener, error) { return l, nil }))
-	}()
-	a := newAdmin(t, l)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		code, body := a.get("/readyz")
-		if code == http.StatusOK {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("/readyz = %d %q sau 10 s với -target=all, muốn 200", code, body)
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("Run(-target=all) trả về sớm: %v", err)
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Errorf("Run(-target=all) = %v, muốn nil", err)
-	}
-}
-
 // Normalizer thiếu tệp Registry thì không khởi động, mã thoát 1, trước khi mở cổng quản trị.
 func TestRun_NormalizerWithoutRegistryFileFails(t *testing.T) {
 	t.Parallel()
@@ -440,6 +385,24 @@ func TestRun_NormalizerWithoutRegistryFileFails(t *testing.T) {
 		}))
 	if err == nil || app.ExitCode(err) != 1 || !strings.Contains(err.Error(), "registry file") {
 		t.Errorf("Run(-target=normalizer, không registry) = %v (mã %d), muốn lỗi nêu registry file, mã 1", err, app.ExitCode(err))
+	}
+}
+
+// Alert & Case thiếu cấu hình thì không khởi động, và lỗi nêu mọi trường thiếu một lượt.
+func TestRun_AlertCaseWithoutConfigFails(t *testing.T) {
+	t.Parallel()
+	err := app.Run(t.Context(), []string{"-target=alert-case"}, nil, io.Discard,
+		app.WithListen(func(string) (net.Listener, error) {
+			t.Errorf("cổng quản trị được mở dù target không tạo được")
+			return newPipeListener(), nil
+		}))
+	if err == nil || app.ExitCode(err) != 1 {
+		t.Fatalf("Run(-target=alert-case, không cấu hình) = %v (mã %d), muốn lỗi mã 1", err, app.ExitCode(err))
+	}
+	for _, field := range []string{"kafka.brokers", "postgres_dsn", "api_token", "api_tenant"} {
+		if !strings.Contains(err.Error(), field) {
+			t.Errorf("lỗi %q không nêu %s", err, field)
+		}
 	}
 }
 

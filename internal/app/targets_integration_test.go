@@ -1,0 +1,73 @@
+//go:build integration
+
+package app_test
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/duongbui234/mini-siem/internal/app"
+	"github.com/duongbui234/mini-siem/internal/platform/testkit"
+)
+
+// Bảng target thật của Phase 1 khởi động được với -target=all: không trùng tên target hay tên
+// metric giữa các target (quy-tac-code mục 10). Cần lab vì alert-case kiểm PostgreSQL lúc khởi động.
+//
+// Kafka trỏ vào cổng không ai nghe: client chưa kết nối khi tạo, nên target vẫn khởi động và sẵn
+// sàng, và test không đụng topic dùng chung của lab. Đường Kafka có test integration riêng.
+func TestRun_RealTargetsStartAndStop(t *testing.T) {
+	t.Parallel()
+	pki := testkit.NewPKI(t)
+	server := pki.Server(t)
+	registry := filepath.Join(t.TempDir(), "registry.yaml")
+	if err := os.WriteFile(registry, []byte("tenants: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dsn := testkit.PostgresDSNAs(t, testkit.MigratedPostgres(t), "svc_alertcase", testkit.PostgresServicePassword)
+	env := []string{
+		"SIEM_KAFKA_BROKERS=127.0.0.1:1",
+		"SIEM_INGEST_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
+		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
+		"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,
+		"SIEM_INGEST_REGISTRY_FILE=" + registry,
+		"SIEM_NORMALIZER_REGISTRY_FILE=" + registry,
+		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_ALERTCASE_API_TOKEN=integration-only-token-0123456789ab",
+		"SIEM_ALERTCASE_API_TENANT=acme",
+		"SIEM_ALERTCASE_POSTGRES_DSN=" + dsn.Reveal(),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	l := newPipeListener()
+	done := make(chan error, 1)
+	go func() {
+		err := app.Run(ctx, []string{"-target=all"}, env, io.Discard,
+			app.WithListen(func(string) (net.Listener, error) { return l, nil }))
+		if ctx.Err() == nil {
+			t.Errorf("Run(-target=all) trả về sớm: %v", err)
+		}
+		_ = l.Close() // để GET đang chờ cổng quản trị không treo khi Run hỏng lúc khởi động
+		done <- err
+	}()
+	a := newAdmin(t, l)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		code, body := a.get("/readyz")
+		if code == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("/readyz = %d %q sau 10 s với -target=all, muốn 200", code, body)
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run(-target=all) = %v, muốn nil", err)
+	}
+}

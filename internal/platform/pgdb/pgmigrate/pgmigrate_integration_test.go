@@ -20,9 +20,10 @@ import (
 
 // Seam: pgmigrate trên PostgreSQL lab (LLD 06-13 mục 8.1), database tên ngẫu nhiên. Role là của
 // cả cụm và dùng mật khẩu công khai của lab. Không t.Parallel: hai bootstrap cùng ALTER ROLE một
-// role thì PostgreSQL có thể báo "tuple concurrently updated".
+// role thì PostgreSQL có thể báo "tuple concurrently updated"; gói test khác chạy cùng lúc thì
+// chờ nhau bằng testkit.LockPostgresRoles.
 
-const labPassword = logging.Secret("lab-only-postgres")
+const labPassword = testkit.PostgresServicePassword
 
 var discard = slog.New(slog.DiscardHandler)
 
@@ -33,9 +34,10 @@ func passwords() map[string]logging.Secret {
 // Lên, chạy lại từng tệp lần hai, xuống, lên trên database rỗng.
 func TestUpTwiceDownUp(t *testing.T) {
 	dsn, _ := testkit.PostgresDatabase(t)
+	testkit.LockPostgresRoles(t)
 	ctx := t.Context()
 	fsys := migrations.Postgres()
-	want := map[string]int64{"alertcase": 1, "detection": 1}
+	want := map[string]int64{"alertcase": 2, "detection": 1}
 
 	got, err := pgmigrate.Up(ctx, dsn, fsys, passwords(), discard)
 	if err != nil {
@@ -60,11 +62,17 @@ func TestUpTwiceDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Down: %v", err)
 	}
-	if diff := cmp.Diff(map[string]int64{"alertcase": 0, "detection": 0}, got); diff != "" {
+	if diff := cmp.Diff(map[string]int64{"alertcase": 1, "detection": 0}, got); diff != "" {
 		t.Errorf("phiên bản sau Down (-muốn +nhận):\n%s", diff)
 	}
-	if _, err := pgmigrate.Down(ctx, dsn, fsys, discard); err != nil {
-		t.Fatalf("Down khi đã ở 0: %v", err)
+	// Mỗi lần Down gỡ một phiên bản: gỡ tới khi mọi schema về 0, và gỡ tiếp khi đã ở 0 không lỗi.
+	for range want["alertcase"] {
+		if got, err = pgmigrate.Down(ctx, dsn, fsys, discard); err != nil {
+			t.Fatalf("Down tiếp: %v", err)
+		}
+	}
+	if diff := cmp.Diff(map[string]int64{"alertcase": 0, "detection": 0}, got); diff != "" {
+		t.Errorf("phiên bản khi gỡ hết (-muốn +nhận):\n%s", diff)
 	}
 	got, err = pgmigrate.Up(ctx, dsn, fsys, passwords(), discard)
 	if err != nil {
@@ -79,6 +87,7 @@ func TestUpTwiceDownUp(t *testing.T) {
 // default privileges trên bảng do siem_migrate tạo về sau (ticket 08, 09 thêm bảng thật).
 func TestServiceRoleIsolation_ADR0010(t *testing.T) {
 	dsn, _ := testkit.PostgresDatabase(t)
+	testkit.LockPostgresRoles(t)
 	ctx := t.Context()
 	if _, err := pgmigrate.Up(ctx, dsn, migrations.Postgres(), passwords(), discard); err != nil {
 		t.Fatalf("Up: %v", err)

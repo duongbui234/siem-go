@@ -22,6 +22,7 @@ func TestLoad(t *testing.T) {
 		Log:             config.Log{Level: "info"},
 		ShutdownTimeout: 30 * time.Second,
 		Ingest:          config.Ingest{ListenAddr: "127.0.0.1:6514", Topic: "ingest.raw", QueueBytes: 8 << 20},
+		Alertcase:       config.Alertcase{ListenAddr: "127.0.0.1:8086"},
 	}
 	tests := []struct {
 		name string
@@ -66,6 +67,19 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "env của Alert & Case",
+			env: []string{
+				"SIEM_ALERTCASE_LISTEN_ADDR=:8086", "SIEM_ALERTCASE_API_TOKEN=t0ken", "SIEM_ALERTCASE_API_TENANT=acme",
+				"SIEM_ALERTCASE_POSTGRES_DSN=postgres://svc_alertcase:p@h/db",
+			},
+			want: func(c *config.Config) {
+				c.Alertcase = config.Alertcase{
+					ListenAddr: ":8086", APIToken: logging.Secret("t0ken"), APITenant: "acme",
+					PostgresDSN: logging.Secret("postgres://svc_alertcase:p@h/db"),
+				}
+			},
+		},
+		{
 			name: "biến lạ và biến không có dấu bằng bị bỏ qua",
 			env:  []string{"HOME=/root", "SIEM_UNKNOWN=1", "SIEM_ADMIN_ADDR"},
 			want: func(*config.Config) {},
@@ -104,6 +118,7 @@ func TestLoadRejectsInvalid(t *testing.T) {
 			env:      []string{"SIEM_INGEST_LISTEN_ADDR=6514", "SIEM_INGEST_TOPIC=", "SIEM_INGEST_QUEUE_BYTES=-1"},
 			wantKeys: []string{"ingest.listen_addr", "ingest.topic", "ingest.queue_bytes"},
 		},
+		{name: "cổng REST thiếu cổng", env: []string{"SIEM_ALERTCASE_LISTEN_ADDR=localhost"}, wantKeys: []string{"alertcase.listen_addr"}},
 		{
 			name:     "nhiều trường sai cùng lúc",
 			env:      []string{"SIEM_LOG_LEVEL=loud", "SIEM_ADMIN_ADDR=x", "SIEM_SHUTDOWN_TIMEOUT=-1s"},

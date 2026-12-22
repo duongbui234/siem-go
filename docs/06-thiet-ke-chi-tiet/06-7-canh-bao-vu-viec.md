@@ -137,19 +137,19 @@ Thứ tự: `created_at` giảm dần, cùng `created_at` thì `alert_id` giảm
 | 404, 405 | `not-found`, `method-not-allowed` | Đường dẫn, phương thức khác |
 | 500, 503 | `internal`, `unavailable` | Lỗi của mini-siem; PostgreSQL không tới được hoặc quá 5 s. Chi tiết chỉ ở log, cùng `request_id` |
 
-Mọi phản hồi có `X-Request-Id` (server sinh, bỏ giá trị client gửi) và `Cache-Control: no-store`. Mỗi yêu cầu một dòng log INFO: `request_id`, mã trạng thái, thời lượng, địa chỉ gọi, `tenant_id` khi đã xác thực. Dòng này tạm thay kiểm toán cho tới khi có `audit.audit_log` (Phase 4).
+Mọi phản hồi có `X-Request-Id` (server sinh, bỏ giá trị client gửi), `Cache-Control: no-store` và `X-Content-Type-Options: nosniff` (thân mang chuỗi do kẻ tấn công đặt được). Client bỏ đi trước khi có phản hồi thì log và metric ghi mã 499, không tính là lỗi của mini-siem. Mỗi yêu cầu một dòng log INFO: `request_id`, mã trạng thái, thời lượng, địa chỉ gọi, `tenant_id` khi đã xác thực. Dòng này tạm thay kiểm toán cho tới khi có `audit.audit_log` (Phase 4).
 
 ### 3.3 Cấu hình và vòng đời target
 
 | Trường | Biến môi trường | Mặc định | Ý nghĩa, sai thì |
 |---|---|---|---|
 | `alertcase.listen_addr` | `SIEM_ALERTCASE_LISTEN_ADDR` | `127.0.0.1:8086` | Cổng REST, HTTP không TLS: chỉ nghe loopback hoặc mạng nội bộ của Compose; TLS do API Gateway ở Phase 4 |
-| `alertcase.api_token` | `SIEM_ALERTCASE_API_TOKEN` | không có | `Secret`, tối thiểu 32 ký tự (`openssl rand -hex 32`); thiếu hoặc ngắn thì target không khởi động |
+| `alertcase.api_token` | `SIEM_ALERTCASE_API_TOKEN` | không có | `Secret`, tối thiểu 32 ký tự trong `A-Z a-z 0-9 . _ ~ + / -` (`openssl rand -hex 32`); thiếu, ngắn hoặc lẫn khoảng trắng thì target không khởi động |
 | `alertcase.api_tenant` | `SIEM_ALERTCASE_API_TENANT` | không có | Tenant của token; không phải slug thì target không khởi động |
 | `alertcase.postgres_dsn` | `SIEM_ALERTCASE_POSTGRES_DSN` | `postgres.dsn` | DSN của role `svc_alertcase`. Có trường riêng vì `-target=all` chạy cùng Detection, mà mỗi dịch vụ một role (ADR-0010) |
 
 - **Khởi động:** mở pool PostgreSQL và đọc thử một trang cảnh báo, để thiếu migration hay sai role thì hỏng ngay lúc khởi động chứ không ở cảnh báo đầu tiên. Cổng REST mở trong `Run`, rồi `/readyz` mới bật.
-- **Tắt:** ngừng nhận kết nối mới và chờ yêu cầu dở tối đa 10 s; consumer làm xong bản ghi đang ghi, commit offset của phần đã ghi trong lô, bỏ phần còn lại (đọc lại lần sau).
+- **Tắt:** hai việc chạy song song để nằm trong `shutdown_timeout`: REST ngừng nhận kết nối mới và chờ yêu cầu dở tối đa 10 s; consumer làm xong bản ghi đang ghi, commit offset của phần đã ghi trong lô, bỏ phần còn lại (đọc lại lần sau).
 - Lô Kafka ghi từng cảnh báo một giao dịch, commit offset một lần cho cả lô.
 
 ## 4. Trạng thái vụ việc
@@ -377,7 +377,7 @@ internal/integration/
 
 | Tình huống | Hành vi | Phát hiện bằng |
 |---|---|---|
-| PostgreSQL chuyển đổi hoặc không tới được (nhóm `Transient` của quy-tac-code mục 3) | Giao dịch lỗi, không commit offset, thử lại với backoff 100 ms tới 10 s, `/readyz` 503 tới khi ghi được; API trả `503` | lag `alert-case`, WARN mỗi lần thử, INFO khi hồi phục |
+| PostgreSQL chuyển đổi, không tới được, hoặc một giao dịch quá 10 s (nhóm `Transient` của quy-tac-code mục 3) | Giao dịch lỗi, không commit offset, thử lại với backoff 100 ms tới 10 s, `/readyz` 503 tới khi ghi được; API trả `503` | lag `alert-case`, WARN mỗi lần thử, INFO khi hồi phục; dòng ERROR sau 5 phút (`OutageTracker`) chưa có, TD-12 |
 | Cảnh báo sai lược đồ (mục 3.1), hoặc PostgreSQL từ chối giá trị của nó (nhóm `Data`) | Ghi log lỗi, đếm, commit qua (cảnh báo do chính hệ sinh, lỗi là lỗi phần mềm) và cảnh báo vận hành đỏ | `siem_alert_invalid_total` |
 | Lỗi khác của PostgreSQL (nhóm `Bug`: thiếu bảng, thiếu quyền) | Commit phần trước bản ghi lỗi, target dừng với lỗi đó; không bỏ qua cảnh báo | Mã thoát 1, stderr |
 | Kafka không commit được | WARN; lô được đọc lại, `signal_id` đã có nên không đổi kết quả | `siem_alert_deduplicated_total` tăng |

@@ -1,0 +1,223 @@
+// Package alertcase là target alert-case (LLD 06-7, ADR-0005): đọc topic alert, lưu cảnh báo vào
+// PostgreSQL đúng một lần cho mỗi lần phát, và phục vụ GET /v1/alerts. Vụ việc, SLA và thông báo
+// ở Phase 6.
+package alertcase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/duongbui234/mini-siem/internal/alertcase/api"
+	"github.com/duongbui234/mini-siem/internal/alertcase/consume"
+	"github.com/duongbui234/mini-siem/internal/alertcase/store"
+	"github.com/duongbui234/mini-siem/internal/platform/health"
+	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
+	"github.com/duongbui234/mini-siem/internal/platform/logging"
+	"github.com/duongbui234/mini-siem/internal/platform/pgdb"
+)
+
+// Tên topic và consumer group theo HLD mục 9.
+const (
+	Topic = "alert"
+	Group = "alert-case"
+)
+
+const (
+	// httpDrain là hạn chờ yêu cầu REST dở khi tắt; mỗi yêu cầu tối đa 5 s ở PostgreSQL.
+	httpDrain = 10 * time.Second
+	// Các hạn dưới đây để một client chậm hay ác ý không giữ kết nối và bộ nhớ mãi (T-22).
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 10 * time.Second
+	writeTimeout      = 30 * time.Second
+	idleTimeout       = 60 * time.Second
+	maxHeaderBytes    = 16 << 10
+)
+
+// Config là cấu hình của target alert-case (06-7 mục 3.3).
+type Config struct {
+	Kafka kafkax.Config
+	// PostgresDSN là DSN của role svc_alertcase. Bắt buộc.
+	PostgresDSN logging.Secret
+	// ListenAddr là host:port của REST.
+	ListenAddr string
+	// APIToken và APITenant là token tĩnh và tenant của nó (TD-04). Bắt buộc.
+	APIToken  logging.Secret
+	APITenant string
+	// Topic, Group đè tên mặc định; rỗng là dùng mặc định. Test integration đặt tên ngẫu nhiên.
+	Topic, Group string
+}
+
+func (c Config) validate() error {
+	var errs []error
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"kafka.brokers", len(c.Kafka.Brokers) > 0},
+		{"alertcase.postgres_dsn (or postgres.dsn)", c.PostgresDSN != ""},
+		{"alertcase.api_token", c.APIToken != ""},
+		{"alertcase.api_tenant", c.APITenant != ""},
+	} {
+		if !f.set {
+			errs = append(errs, fmt.Errorf("%s is required for alert-case", f.name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Service là target alert-case.
+type Service struct {
+	log     *slog.Logger
+	addr    string
+	handler *api.Handler
+	loop    *consume.Loop
+	kafka   *kafkax.Consumer
+	pool    *pgxpool.Pool
+	stopLag func()
+	bound   atomic.Pointer[net.Addr] // địa chỉ đang nghe, đặt trong Run
+}
+
+// New mở PostgreSQL, đọc thử một trang cảnh báo (thiếu migration hay sai role thì hỏng ngay ở đây),
+// đăng ký metric và tạo client Kafka. Chưa mở cổng và chưa đọc Kafka: việc đó ở Run.
+func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Registerer) (_ *Service, err error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	topic, group := cfg.Topic, cfg.Group
+	if topic == "" {
+		topic = Topic
+	}
+	if group == "" {
+		group = Group
+	}
+	if cfg.Kafka.ClientID == "" {
+		cfg.Kafka.ClientID = "alert-case"
+	}
+
+	pool, err := pgdb.Open(ctx, cfg.PostgresDSN)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			pool.Close()
+		}
+	}()
+	st := store.New(pool)
+
+	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "siem_alert_api_request_seconds",
+		Help:    "Duration of REST requests by status code; 499 means the client left before the response.",
+		Buckets: prometheus.DefBuckets,
+	}, []string{"code"})
+	if err := reg.Register(seconds); err != nil {
+		return nil, fmt.Errorf("register alert api metric: %w", err)
+	}
+	h, err := api.New(api.Config{Token: cfg.APIToken, Tenant: cfg.APITenant, Alerts: st, Log: log, Seconds: seconds})
+	if err != nil {
+		return nil, err
+	}
+	if err := h.Check(ctx); err != nil {
+		return nil, fmt.Errorf("check alertcase schema: %w", err)
+	}
+
+	m, err := consume.NewMetrics(reg)
+	if err != nil {
+		return nil, err
+	}
+	stopLag, err := kafkax.RegisterLag(reg, cfg.Kafka, group)
+	if err != nil {
+		return nil, err
+	}
+	cons, err := kafkax.NewConsumer(cfg.Kafka, group, topic)
+	if err != nil {
+		stopLag()
+		return nil, err
+	}
+	return &Service{
+		log: log, addr: cfg.ListenAddr, handler: h, loop: consume.NewLoop(cons, st, m, log),
+		kafka: cons, pool: pool, stopLag: stopLag,
+	}, nil
+}
+
+// Addr trả địa chỉ REST đang nghe; nil trước khi Run báo sẵn sàng.
+func (s *Service) Addr() net.Addr {
+	if a := s.bound.Load(); a != nil {
+		return *a
+	}
+	return nil
+}
+
+// Run phục vụ REST và đọc topic alert tới khi ctx bị huỷ. Một trong hai phần hỏng thì phần kia
+// cũng dừng và Run trả lỗi: target chạy nửa vời khó thấy hơn target chết.
+func (s *Service) Run(ctx context.Context, p *health.Probe) error {
+	var lc net.ListenConfig
+	l, err := lc.Listen(ctx, "tcp", s.addr)
+	if err != nil {
+		return fmt.Errorf("listen alert api %s: %w", s.addr, err)
+	}
+	addr := l.Addr()
+	s.bound.Store(&addr)
+	srv := &http.Server{
+		Handler:           s.handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	served := make(chan error, 1)
+	go func() {
+		err := srv.Serve(l)
+		cancel() // cổng chết thì dừng cả consumer
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		served <- err
+	}()
+	// REST đóng song song với consumer chứ không nối tiếp, để tổng thời gian tắt nằm trong
+	// shutdown_timeout mặc định 30 s.
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		<-runCtx.Done()
+		stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), httpDrain)
+		defer stop()
+		if err := srv.Shutdown(stopCtx); err != nil {
+			_ = srv.Close() // quá hạn: cắt nốt kết nối còn treo để handler thoát
+			s.log.WarnContext(ctx, "alert api drain timed out", logging.KeyError, err)
+		}
+	}()
+	s.log.InfoContext(ctx, "alert api listening", logging.KeyAddr, addr.String())
+	p.SetReady(true)
+
+	loopErr := s.loop.Run(runCtx, p) // về khi ctx huỷ, cổng chết hoặc gặp lỗi nhóm Bug
+	cancel()
+	<-drained
+	if err := <-served; err != nil {
+		return errors.Join(fmt.Errorf("serve alert api: %w", err), loopErr)
+	}
+	return loopErr
+}
+
+// Close rời consumer group trong hạn của ctx rồi đóng kết nối Kafka và PostgreSQL. Run đã trả về
+// nên không còn giao dịch nào dở.
+func (s *Service) Close(ctx context.Context) error {
+	s.kafka.Close(ctx)
+	s.stopLag()
+	s.pool.Close()
+	return nil
+}

@@ -34,6 +34,8 @@ const (
 	KeyReason      = "reason"      // lý do từ chối, cùng giá trị với nhãn reason của metric
 	KeyFingerprint = "fingerprint" // vân tay SHA-256 của chứng chỉ, không phải bí mật
 	KeyFile        = "file"        // tệp migration vừa áp hay gỡ (siemctl migrate)
+	KeyRequestID   = "request_id"  // mã yêu cầu REST, cùng giá trị với header X-Request-Id
+	KeyStatus      = "status"      // mã trạng thái HTTP của phản hồi
 )
 
 const redacted = "[redacted]"

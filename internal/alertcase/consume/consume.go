@@ -1,0 +1,212 @@
+package consume
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/twmb/franz-go/pkg/kgo"
+
+	"github.com/duongbui234/mini-siem/internal/alertcase/store"
+	"github.com/duongbui234/mini-siem/internal/platform/health"
+	"github.com/duongbui234/mini-siem/internal/platform/kafkax"
+	"github.com/duongbui234/mini-siem/internal/platform/logging"
+)
+
+const (
+	// drainTimeout là hạn cho việc phải làm xong dù đang tắt: giao dịch của bản ghi đang ghi, và
+	// lần commit offset cuối (LLD 06-12 mục 2.2). Cũng là hạn một giao dịch lúc thường, để
+	// PostgreSQL treo thành lỗi Transient chứ không giữ consumer mãi.
+	drainTimeout = 10 * time.Second
+	minBackoff   = 100 * time.Millisecond
+	maxBackoff   = 10 * time.Second
+)
+
+// Metrics là bộ đếm ở 06-7 mục 8.1.
+type Metrics struct {
+	received     prometheus.Counter
+	created      *prometheus.CounterVec // severity
+	deduplicated prometheus.Counter
+	invalid      prometheus.Counter
+}
+
+// NewMetrics tạo và đăng ký metric. Nhãn severity ra đủ năm giá trị từ đầu, để rate() thấy được
+// cảnh báo đầu tiên của một mức (từ 0 lên 1) thay vì một chuỗi vừa xuất hiện.
+func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
+	m := &Metrics{
+		received: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "siem_alert_received_total",
+			Help: "Records of the alert topic fully handled, including duplicates and invalid ones.",
+		}),
+		created: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "siem_alert_created_total",
+			Help: "New alerts stored, by severity.",
+		}, []string{"severity"}),
+		deduplicated: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "siem_alert_deduplicated_total",
+			Help: "Replayed firings dropped because their signal_id was already stored.",
+		}),
+		invalid: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "siem_alert_invalid_total",
+			Help: "Records skipped because they violate the alert contract. Each one is a bug to fix.",
+		}),
+	}
+	for s := store.SeverityInfo; s <= store.SeverityCritical; s++ {
+		m.created.WithLabelValues(s.String())
+	}
+	var errs []error
+	for _, c := range []prometheus.Collector{m.received, m.created, m.deduplicated, m.invalid} {
+		if err := reg.Register(c); err != nil {
+			errs = append(errs, fmt.Errorf("register alert metric: %w", err))
+		}
+	}
+	return m, errors.Join(errs...)
+}
+
+// Loop đọc topic alert và ghi kho.
+type Loop struct {
+	kafka *kafkax.Consumer
+	store *store.Store
+	m     *Metrics
+	log   *slog.Logger
+}
+
+// NewLoop tạo vòng đọc. Người gọi đóng c sau khi Run trả về.
+func NewLoop(c *kafkax.Consumer, s *store.Store, m *Metrics, log *slog.Logger) *Loop {
+	return &Loop{kafka: c, store: s, m: m, log: log}
+}
+
+// Run đọc tới khi ctx bị huỷ (trả nil) hoặc gặp lỗi nhóm Bug (trả lỗi đó). Mỗi cảnh báo một giao
+// dịch, tuần tự theo thứ tự đọc; offset của cả lô commit một lần sau khi mọi cảnh báo trong đó đã
+// ghi. Sập ở giữa thì lô được đọc lại, signal_id đã có nên không đổi kết quả (06-7 mục 3 bước 5).
+//
+// p về chưa sẵn sàng trong lúc kho không dùng được, và sẵn sàng lại khi ghi được.
+func (l *Loop) Run(ctx context.Context, p *health.Probe) error {
+	for {
+		recs, err := l.kafka.Poll(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			// Lỗi fetch của một partition: franz-go tự thử lại; recs của partition khác vẫn phải
+			// xử lý (kafkax.Poll).
+			l.log.WarnContext(ctx, "poll alert topic", logging.KeyError, err)
+		}
+		done := 0
+		var stop error
+		for _, r := range recs {
+			if stop = l.handle(ctx, p, r); stop != nil {
+				break
+			}
+			done++
+			if ctx.Err() != nil {
+				break // tắt: bản ghi vừa rồi đã xong, phần còn lại đọc lại lần sau
+			}
+		}
+		l.commit(ctx, recs[:done])
+		if errors.Is(stop, errStopping) {
+			return nil
+		}
+		if stop != nil {
+			return stop
+		}
+	}
+}
+
+// commit ghi offset của phần đã xong trong lô; chạy cả khi đang tắt vì phần đó đã bền ở PostgreSQL.
+func (l *Loop) commit(ctx context.Context, recs []*kgo.Record) {
+	if len(recs) == 0 {
+		l.kafka.AllowRebalance()
+		return
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+	defer cancel()
+	if err := l.kafka.Commit(cctx, recs...); err != nil {
+		// Không mất và không đếm hai lần: lô được đọc lại và mọi signal_id đã có.
+		l.log.WarnContext(ctx, "commit alert offsets", logging.KeyError, err, logging.KeyCount, len(recs))
+	}
+}
+
+// errStopping báo tiến trình tắt khi bản ghi chưa ghi được.
+var errStopping = errors.New("stopping before record is stored")
+
+// handle xử lý xong một bản ghi: đã ghi kho, hoặc đã bỏ vì sai lược đồ. Trả errStopping khi tắt
+// giữa lúc thử lại, và lỗi khác khi gặp lỗi nhóm Bug; cả hai đều để bản ghi lại cho lần sau.
+func (l *Loop) handle(ctx context.Context, p *health.Probe, r *kgo.Record) error {
+	hit, err := Decode(r.Key, r.Value)
+	if err != nil {
+		l.skip(ctx, r, err)
+		return nil
+	}
+	out, err := l.record(ctx, p, hit)
+	switch {
+	case err == nil:
+	case store.Classify(err) == store.Data:
+		// Thử lại luôn lỗi y hệt, còn dừng thì một cảnh báo hỏng chặn cảnh báo của mọi tenant.
+		l.skip(ctx, r, err)
+		return nil
+	default:
+		return fmt.Errorf("store alert at %s[%d]@%d: %w", r.Topic, r.Partition, r.Offset, err)
+	}
+	l.m.received.Inc()
+	switch out {
+	case store.Created:
+		l.m.created.WithLabelValues(hit.Alert.Severity.String()).Inc()
+	case store.Duplicate:
+		l.m.deduplicated.Inc()
+	case store.Merged:
+	}
+	return nil
+}
+
+// skip đếm và ghi lại một bản ghi bị bỏ. ERROR vì cảnh báo do chính mini-siem sinh: bản sai là lỗi
+// phần mềm và là một cảnh báo bị mất. Chỉ ghi toạ độ và lý do, không ghi nội dung (T-17).
+func (l *Loop) skip(ctx context.Context, r *kgo.Record, reason error) {
+	l.m.received.Inc()
+	l.m.invalid.Inc()
+	l.log.ErrorContext(ctx, "invalid alert skipped", logging.KeyTopic, r.Topic,
+		logging.KeyPartition, r.Partition, logging.KeyOffset, r.Offset, logging.KeyReason, reason.Error())
+}
+
+// record ghi hit, thử lại không giới hạn khi kho tạm thời không dùng được. Không giới hạn số lần
+// vì bỏ cuộc là mất cảnh báo; lag và /readyz cho người vận hành thấy.
+func (l *Loop) record(ctx context.Context, p *health.Probe, hit Hit) (store.Outcome, error) {
+	backoff := minBackoff
+	var failedAt time.Time // lần lỗi đầu của sự cố đang diễn ra
+	for {
+		// Tách khỏi việc huỷ của ctx: giao dịch đang chạy khi có lệnh tắt được làm nốt, thay vì
+		// bị cắt ở chỗ không biết đã commit hay chưa.
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+		out, err := l.store.Record(wctx, hit.Tenant, hit.Alert, hit.SignalID)
+		cancel()
+		if err == nil {
+			if !failedAt.IsZero() {
+				l.log.InfoContext(ctx, "alert store recovered", logging.KeyDuration, time.Since(failedAt))
+				p.SetReady(true)
+			}
+			return out, nil
+		}
+		if store.Classify(err) != store.Transient {
+			return 0, err
+		}
+		if ctx.Err() != nil {
+			return 0, errStopping
+		}
+		if failedAt.IsZero() {
+			failedAt = time.Now()
+			p.SetReady(false)
+		}
+		l.log.WarnContext(ctx, "store alert, retrying", logging.KeyError, err, logging.KeyDuration, backoff)
+		t := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return 0, errStopping
+		case <-t.C:
+		}
+		backoff = min(backoff*2, maxBackoff)
+	}
+}

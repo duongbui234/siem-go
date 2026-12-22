@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 
+	"github.com/duongbui234/mini-siem/internal/alertcase"
 	"github.com/duongbui234/mini-siem/internal/ingest"
 	"github.com/duongbui234/mini-siem/internal/normalize"
 	"github.com/duongbui234/mini-siem/internal/platform/health"
@@ -22,7 +23,7 @@ func defaultTargets() []Target {
 		{Name: "normalizer", New: newNormalizer},
 		{Name: "event-sink", New: newIdle},          // ticket 07
 		{Name: "detection-scheduler", New: newIdle}, // ticket 08
-		{Name: "alert-case", New: newIdle},          // ticket 09
+		{Name: "alert-case", New: newAlertCase},
 	}
 }
 
@@ -44,5 +45,21 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	return normalize.New(normalize.Config{
 		Kafka:        kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: "normalizer"},
 		RegistryFile: d.Config.Normalizer.RegistryFile,
+	}, d.Logger, d.Metrics)
+}
+
+// newAlertCase tạo target alert-case (LLD 06-7 mục 3) từ cấu hình chung.
+func newAlertCase(ctx context.Context, d Deps) (Service, error) {
+	c := d.Config.Alertcase
+	dsn := c.PostgresDSN
+	if dsn == "" {
+		dsn = d.Config.Postgres.DSN
+	}
+	return alertcase.New(ctx, alertcase.Config{
+		Kafka:       kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: "alert-case"},
+		PostgresDSN: dsn,
+		ListenAddr:  c.ListenAddr,
+		APIToken:    c.APIToken,
+		APITenant:   c.APITenant,
 	}, d.Logger, d.Metrics)
 }
