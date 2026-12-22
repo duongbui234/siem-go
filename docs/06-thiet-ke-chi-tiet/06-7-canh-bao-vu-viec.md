@@ -2,7 +2,9 @@
 
 **HLD cha:** [03 mục 8.5](../03-kien-truc-backend.md#85-cảnh-báo-và-vụ-việc-lld-06-7)
 
-**Trạng thái:** Bản nháp. Mục 3 (nhận cảnh báo, upsert) và đọc cảnh báo đã duyệt cho Phase 1 (ddevtk, 12/12/2026, ticket 05); vụ việc, SLA, Integration trước Phase 6.
+**Trạng thái:** Bản nháp. Mục 3 (nhận cảnh báo, upsert) và đọc cảnh báo đã duyệt cho Phase 1 (ddevtk, 12/12/2026, ticket 05); vụ việc, SLA, Integration trước Phase 6. Phần chi tiết thêm ngày 22/12/2026 (mục 3.1, 3.2, 3.3) chờ ddevtk duyệt.
+
+**Thay đổi 22/12/2026:** chi tiết phần Phase 1 trước mã của ticket `.scratch/phase-1/issues/09-alertcase-va-api-canh-bao.md`. Mục 3.1: điều kiện một `Alert` hợp lệ, tên `origin` trong bảng, cách gộp mảng, ký tự NUL. Mục 3.2: hình dạng phản hồi của `GET /v1/alerts`, con trỏ, mã lỗi. Mục 3.3: cấu hình, thứ tự tắt. Mục 6: `alerts_recent_idx` thêm `alert_id` để phân trang không sót hay lặp dòng cùng `created_at`; Phase 1 chỉ tạo `alerts` và `alert_signals`, khoá ngoại `alerts_case_fk` thêm cùng bảng `cases` ở Phase 6. Mục 8, 8.1: hành vi khi lỗi và metric của phần Phase 1. DDL và câu upsert đã chạy trên PostgreSQL 18.7 của lab.
 
 **Thay đổi 11/12/2026:** bản đầu. DDL `alertcase`, `integration` đã chạy thử trên PostgreSQL 16.
 
@@ -54,6 +56,101 @@ erDiagram
 **Bỏ trùng là upsert, không phải "đọc rồi ghi":** hai bản cùng cảnh báo đến cùng lúc ở hai partition không thể xảy ra (khoá Kafka là `tenant_id`), nhưng ràng buộc khoá chính vẫn là bảo đảm cuối cùng.
 
 **Mức độ vụ việc** = mức cao nhất của các cảnh báo trong vụ việc.
+
+Phase 1 làm bước 1, 2 và 5; bước 3, 4 (vụ việc, outbox) ở Phase 6.
+
+### 3.1 Kiểm và ghi một cảnh báo
+
+Tenant lấy từ khoá Kafka (`tenant.FromRecordKey`), không từ `tenant_id` trong thân. Một bản ghi **sai lược đồ** khi gặp một trong các điều kiện dưới; nó được đếm, log ERROR kèm toạ độ (topic, partition, offset, lý do, không kèm nội dung) rồi commit qua (mục 8):
+
+- Khoá không phải slug tenant, thân không giải mã được, hoặc `tenant_id` trong thân khác khoá.
+- `alert_id` không phải 64 ký tự hex thường; `signal_id` không đủ 16 byte.
+- `rule_id` hoặc `entity_key` rỗng; `severity` ngoài 1–5; `origin` không có trong bảng dưới; `risk_score` > 100.
+- Thiếu một trong `window_start`, `first_event_time`, `last_event_time`, `detected_at`.
+- `rule_version` hoặc `event_count` vượt kiểu cột.
+
+| `Origin` | Cột `origin`, trường JSON `origin` |
+|---|---|
+| `ORIGIN_SCHEDULED_RULE` | `scheduled_rule` |
+| `ORIGIN_INSTANT_RULE` | `instant_rule` |
+| `ORIGIN_IOC_BACKMATCH` | `ioc_backmatch` |
+| `ORIGIN_CORRELATION` | `correlation` |
+| `ORIGIN_EXT_EDR` | `ext_edr` |
+| `ORIGIN_RISK_RULE` | `risk_rule` |
+
+- **Ký tự NUL** trong giá trị lấy từ log (`entity_key`, `fields`, `origin_ref`) đổi thành U+FFFD trước khi ghi. PostgreSQL từ chối NUL trong `text` và `jsonb`, nên không đổi thì kẻ tấn công chỉ cần một tên đăng nhập chứa NUL là làm mất cảnh báo về chính mình.
+- **Gộp `sample_event_ids`, `mitre_tactics`:** giữ thứ tự cũ, thêm giá trị chưa có vào cuối, bỏ trùng; `sample_event_ids` dừng ở 20. `last_event_time` lấy giá trị lớn hơn.
+- `signal_ids` (bằng chứng) và `window_end` của `Alert` chưa có cột; thêm khi vụ việc cần (Phase 6).
+
+### 3.2 `GET /v1/alerts` (Phase 1)
+
+Theo quy ước 06-3 mục 3.1. Xác thực bằng token tĩnh gắn với đúng một tenant (TD-04): `tenant.FromAPIToken` băm SHA-256 token client trình rồi so với token cấu hình trong thời gian không đổi.
+
+| Tham số | Nghĩa |
+|---|---|
+| `limit` | 1–500, mặc định 50; ngoài khoảng hoặc không phải số thì `400` |
+| `cursor` | `next_cursor` của trang trước |
+| `tenant` | Lặp lại được (06-3 mục 3.1); giá trị khác tenant của token thì `403`, không lọc âm thầm |
+
+Thứ tự: `created_at` giảm dần, cùng `created_at` thì `alert_id` giảm dần. `created_at` không đổi khi cảnh báo nhận thêm lần khớp, nên lật trang không sót và không lặp.
+
+```json
+{
+  "alerts": [
+    {
+      "alert_id": "b2112e3434e29b0b33c4fd55bbdccb96a972e848b6f0e1d61592ef497eac352b",
+      "tenant_id": "acme",
+      "rule_id": "ssh-bruteforce",
+      "rule_version": 3,
+      "rule_name": "SSH brute force",
+      "origin": "scheduled_rule",
+      "origin_ref": "",
+      "severity": "high",
+      "risk_score": 60,
+      "entity_key": "ip:45.9.1.2",
+      "window_start": "2026-11-25T10:00:00.000Z",
+      "first_event_time": "2026-11-25T10:00:03.120Z",
+      "last_event_time": "2026-11-25T10:01:41.000Z",
+      "event_count": 12,
+      "hit_count": 1,
+      "sample_event_ids": ["675b1b9cc1722078e1e30a469d45718f"],
+      "fields": {"src_ip": "45.9.1.2"},
+      "mitre_techniques": ["T1110"],
+      "mitre_tactics": ["TA0006"],
+      "detected_at": "2026-11-25T10:02:00.000Z",
+      "created_at": "2026-11-25T10:02:00.412Z",
+      "updated_at": "2026-11-25T10:02:00.412Z"
+    }
+  ],
+  "next_cursor": ""
+}
+```
+
+- `severity` là `info`, `low`, `medium`, `high`, `critical` (1–5 trong bảng). Mảng và `fields` rỗng ra `[]`, `{}`, không ra `null`.
+- **Con trỏ** mang vị trí (`created_at`, `alert_id`) và hạn 1 giờ, ký HMAC-SHA256 cùng với tenant, nên con trỏ của tenant khác không dùng được. Khoá ký sinh ngẫu nhiên lúc khởi động: tiến trình khởi động lại thì con trỏ cũ trả `400` và client đọc lại từ đầu, và chưa chạy được nhiều bản API sau một địa chỉ (việc mở 4).
+
+| Mã | `type` (`urn:siem:problem:…`) | Khi |
+|---|---|---|
+| 400 | `invalid-parameter`, `invalid-cursor` | `limit` sai; con trỏ sai chữ ký, sai tenant hoặc hết hạn |
+| 401 | `unauthenticated` | Thiếu hoặc sai token; kiểm trước mọi thứ khác, kể cả đường dẫn, và không chạm kho |
+| 403 | `tenant-forbidden` | `tenant` khác tenant của token |
+| 404, 405 | `not-found`, `method-not-allowed` | Đường dẫn, phương thức khác |
+| 500, 503 | `internal`, `unavailable` | Lỗi của mini-siem; PostgreSQL không tới được hoặc quá 5 s. Chi tiết chỉ ở log, cùng `request_id` |
+
+Mọi phản hồi có `X-Request-Id` (server sinh, bỏ giá trị client gửi) và `Cache-Control: no-store`. Mỗi yêu cầu một dòng log INFO: `request_id`, mã trạng thái, thời lượng, địa chỉ gọi, `tenant_id` khi đã xác thực. Dòng này tạm thay kiểm toán cho tới khi có `audit.audit_log` (Phase 4).
+
+### 3.3 Cấu hình và vòng đời target
+
+| Trường | Biến môi trường | Mặc định | Ý nghĩa, sai thì |
+|---|---|---|---|
+| `alertcase.listen_addr` | `SIEM_ALERTCASE_LISTEN_ADDR` | `127.0.0.1:8086` | Cổng REST, HTTP không TLS: chỉ nghe loopback hoặc mạng nội bộ của Compose; TLS do API Gateway ở Phase 4 |
+| `alertcase.api_token` | `SIEM_ALERTCASE_API_TOKEN` | không có | `Secret`, tối thiểu 32 ký tự (`openssl rand -hex 32`); thiếu hoặc ngắn thì target không khởi động |
+| `alertcase.api_tenant` | `SIEM_ALERTCASE_API_TENANT` | không có | Tenant của token; không phải slug thì target không khởi động |
+| `alertcase.postgres_dsn` | `SIEM_ALERTCASE_POSTGRES_DSN` | `postgres.dsn` | DSN của role `svc_alertcase`. Có trường riêng vì `-target=all` chạy cùng Detection, mà mỗi dịch vụ một role (ADR-0010) |
+
+- **Khởi động:** mở pool PostgreSQL và đọc thử một trang cảnh báo, để thiếu migration hay sai role thì hỏng ngay lúc khởi động chứ không ở cảnh báo đầu tiên. Cổng REST mở trong `Run`, rồi `/readyz` mới bật.
+- **Tắt:** ngừng nhận kết nối mới và chờ yêu cầu dở tối đa 10 s; consumer làm xong bản ghi đang ghi, commit offset của phần đã ghi trong lô, bỏ phần còn lại (đọc lại lần sau).
+- Lô Kafka ghi từng cảnh báo một giao dịch, commit offset một lần cho cả lô.
 
 ## 4. Trạng thái vụ việc
 
@@ -121,7 +218,7 @@ CREATE TABLE alertcase.alerts (
     updated_at       timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, alert_id)
 );
-CREATE INDEX alerts_recent_idx ON alertcase.alerts (tenant_id, created_at DESC);
+CREATE INDEX alerts_recent_idx ON alertcase.alerts (tenant_id, created_at DESC, alert_id DESC);
 CREATE INDEX alerts_origin_ref_idx ON alertcase.alerts (tenant_id, origin_ref) WHERE origin_ref IS NOT NULL;
 
 -- Mỗi lần phát của một cảnh báo; khoá chính chặn đếm hai lần bản phát lại (mục 3 bước 2).
@@ -268,7 +365,7 @@ internal/alertcase/
   consume/      # đọc topic alert, upsert, gộp
   grouping/     # luật gộp vụ việc, thuần, test bảng
   cases/        # máy trạng thái, SLA, khoá lạc quan
-  api/          # REST /v1/alerts, /v1/cases
+  api/          # REST /v1/alerts, /v1/cases; token, con trỏ, lỗi RFC 9457
   store/        # repo PostgreSQL, bắt buộc tenant
 internal/integration/
   relay/        # đọc outbox các schema
@@ -280,11 +377,26 @@ internal/integration/
 
 | Tình huống | Hành vi | Phát hiện bằng |
 |---|---|---|
-| PostgreSQL chuyển đổi | Giao dịch lỗi, không commit offset, thử lại | lag `alert-case` |
-| Cảnh báo sai lược đồ | Ghi log lỗi, đếm, commit qua (cảnh báo do chính hệ sinh, lỗi là lỗi phần mềm) và cảnh báo vận hành đỏ | `siem_alert_invalid_total` |
+| PostgreSQL chuyển đổi hoặc không tới được (nhóm `Transient` của quy-tac-code mục 3) | Giao dịch lỗi, không commit offset, thử lại với backoff 100 ms tới 10 s, `/readyz` 503 tới khi ghi được; API trả `503` | lag `alert-case`, WARN mỗi lần thử, INFO khi hồi phục |
+| Cảnh báo sai lược đồ (mục 3.1), hoặc PostgreSQL từ chối giá trị của nó (nhóm `Data`) | Ghi log lỗi, đếm, commit qua (cảnh báo do chính hệ sinh, lỗi là lỗi phần mềm) và cảnh báo vận hành đỏ | `siem_alert_invalid_total` |
+| Lỗi khác của PostgreSQL (nhóm `Bug`: thiếu bảng, thiếu quyền) | Commit phần trước bản ghi lỗi, target dừng với lỗi đó; không bỏ qua cảnh báo | Mã thoát 1, stderr |
+| Kafka không commit được | WARN; lô được đọc lại, `signal_id` đã có nên không đổi kết quả | `siem_alert_deduplicated_total` tăng |
 | Hai analyst sửa cùng vụ việc | Người sau nhận `412`, tải lại | |
 | Webhook trả lỗi | Backoff tới 24 giờ, rồi `failed` | `siem_integration_delivery_failed_total` |
 | Email bị máy chủ từ chối vĩnh viễn | `failed` ngay, cảnh báo quản trị tenant | như trên |
+
+### 8.1 Metric (Phase 1)
+
+| Metric | Nghĩa |
+|---|---|
+| `siem_alert_received_total` | Bản ghi đã xử lý xong trên topic `alert`, gồm cả bản phát lại và bản sai lược đồ |
+| `siem_alert_created_total{severity}` | Cảnh báo mới (dòng mới trong `alerts`) |
+| `siem_alert_deduplicated_total` | Bản phát lại của một `signal_id` đã có |
+| `siem_alert_invalid_total` | Bản ghi bị bỏ vì sai lược đồ |
+| `siem_alert_api_request_seconds{code}` | Histogram thời lượng mỗi yêu cầu REST theo mã trạng thái |
+| `siem_kafka_consumer_lag_records{group="alert-case",topic,partition}` | Lag của consumer group (06-12 mục 6) |
+
+Số lần khớp thêm vào cảnh báo cũ bằng `received − created − deduplicated − invalid`. Không metric nào có nhãn `tenant`.
 
 ## 9. Tiêu chí xem xét trước khi viết mã
 
@@ -294,9 +406,21 @@ internal/integration/
 | Gộp | Bảng test: cùng thực thể trong 24 giờ → cùng vụ việc; khác tenant cùng IP → khác vụ việc |
 | Kiểm toán | Mọi chuyển trạng thái có dòng kiểm toán trong cùng giao dịch (test lấy giao dịch lỗi giữa chừng → không có cả hai) |
 | Không gửi dữ liệu sự kiện ra ngoài | Test nội dung thông báo không chứa `raw_data` |
+| API đọc (F-03) | Token sai hoặc thiếu → `401`; token `acme` không thấy cảnh báo `globex` dù cùng `alert_id`; lật trang ra đủ, không lặp; con trỏ bị sửa, hết hạn hay của tenant khác → `400` |
+
+**Seam test của Phase 1** (tầng 2, 3 của spec Phase 1):
+
+| Seam | Bắt được | Bỏ sót |
+|---|---|---|
+| Target `alert-case` trên Kafka và PostgreSQL của lab (`integration`): vào là topic `alert`, ra là `GET /v1/alerts` và offset đã commit | KT-09 qua cả đường, đọc lại sau sập, PostgreSQL mất rồi có lại, role `svc_alertcase` | Nhiều bản cùng group |
+| `store` trên PostgreSQL của lab (`integration`) | Upsert, gộp mảng, phân trang, cách ly tenant | |
+| `consume.Decode` không I/O | Mọi điều kiện sai lược đồ của mục 3.1 | |
+| `api.Handler` với kho giả ở interface của chính gói `api` | Từ chối trước khi chạm kho, con trỏ hết hạn (`synctest`), mã lỗi | SQL thật (đã có ở hai dòng đầu) |
+| Quét chuỗi SQL trong `store` | Câu nào thiếu `tenant_id = $1` | |
 
 ## 10. Việc còn mở
 
 1. Luật gộp ngoài "cùng thực thể": gộp theo chiến dịch (cùng IP tấn công nhiều máy) để ở Phase 6 hay sau 1.0.
 2. Vụ việc liên tenant (một IP tấn công nhiều khách): chỉ hiện ở màn hình của SOC, không gộp dữ liệu giữa tenant.
 3. Thời gian Chờ khách có tính vào SLA không: hỏi đội SOC.
+4. Khoá ký con trỏ dùng chung giữa các bản API: cần khi chạy từ hai bản (Phase 7) hoặc khi con trỏ phải sống qua lần khởi động lại; làm cùng việc bỏ token tĩnh (TD-04, Phase 4).

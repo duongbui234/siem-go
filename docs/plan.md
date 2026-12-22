@@ -18,6 +18,8 @@
 
 **Thay đổi 22/12/2026 (8):** mục 3, dòng LLD: tính cả 06-12, 06-13 (đã duyệt). Sửa theo: ticket `.scratch/phase-1/issues/06-migration-kho-va-chquery.md`.
 
+**Thay đổi 22/12/2026 (9):** mục 7 thêm cổng REST 8086 của `alert-case`. Sửa theo: LLD 06-7 mục 3.3, ticket `.scratch/phase-1/issues/09-alertcase-va-api-canh-bao.md`.
+
 **Phase hiện tại:** Phase 1 (Lát cắt mỏng), từ 12/12/2026. Phase 0 thoát cùng ngày: bằng chứng ở ticket `.scratch/phase-0/issues/16-dong-phase-0.md`, retro ở [`nhat-ky/2026-12-12.md`](nhat-ky/2026-12-12.md).
 
 ## 1. Sản phẩm
@@ -136,6 +138,7 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 | Jaeger UI | 16687 | |
 | Cổng quản trị của `mini-siem` (`/healthz`, `/readyz`, `/metrics`) | 9464 | chạy trên máy; trong Compose mỗi container dùng 9464 nội bộ |
 | Jaeger OTLP gRPC / HTTP | 14317 / 14318 | nơi các target mini-siem gửi trace trong lab |
+| REST của `alert-case` (`GET /v1/alerts`) | 8086 | HTTP không TLS, có từ Phase 1 (LLD 06-7 mục 3.3); 8080 nhiều dự án khác dùng |
 | Ingest RELP | 2514 | đề xuất trong LLD 06-4 |
 | Ingest HTTPS (NDJSON, OTLP/HTTP) | 8444 | đề xuất trong LLD 06-4, 06-11; 8443 do ext-lab giữ |
 

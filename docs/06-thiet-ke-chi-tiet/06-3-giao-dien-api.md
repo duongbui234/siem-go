@@ -4,6 +4,8 @@
 
 **Trạng thái:** Bản nháp
 
+**Thay đổi 22/12/2026:** mục 3.2 trỏ tới hình dạng phản hồi của `GET /v1/alerts` bản Phase 1 ở 06-7 mục 3.2; quy ước không đổi. Sửa theo: ticket `.scratch/phase-1/issues/09-alertcase-va-api-canh-bao.md`.
+
 **Thay đổi 11/12/2026:** bản đầu. Protobuf đã biên dịch thử bằng `protoc` (bản đi kèm `grpcio-tools`, protobuf 7.36), cùng các tệp của 06-1.
 
 **Thay đổi 12/12/2026 (2):** `RegistryService` thêm `ReportApplied` và `allowed_parsers`, trạng thái `SOURCE_STATUS_REMOVED`; `DELETE …/sources/{source}` là gỡ (xoá mềm); thu hồi thông tin xác thực trả `202` kèm `effective`. Sửa theo: [báo cáo nano](../nghien-cuu/2026-12-12-nano-kien-truc-va-y-tuong.md), 06-4 mục 5.3–5.5.
@@ -253,7 +255,7 @@ Cột Quyền là giá trị `x-siem-permission` trong OpenAPI, API Gateway dùn
 | Kiểm toán | `GET /v1/audit` | `audit:read` | IAM | 4 |
 | Đối soát ext_edr | `GET /v1/integrations/ext-edr/reconciliation` | `integration:ext-read` | Alert & Case | 6 |
 
-Phase 1 dùng `GET /v1/alerts` với token tĩnh trong cấu hình thay cho IAM (TD-04 ở kế hoạch triển khai).
+Phase 1 dùng `GET /v1/alerts` với token tĩnh trong cấu hình thay cho IAM (TD-04 ở kế hoạch triển khai); phản hồi, con trỏ và mã lỗi ở [06-7 mục 3.2](06-7-canh-bao-vu-viec.md#32-get-v1alerts-phase-1).
 
 ### 3.3 Nhận log qua HTTP
 

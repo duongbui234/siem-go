@@ -2,6 +2,8 @@
 
 **Trạng thái:** Bản 1.0, Chấp nhận (ddevtk, 12/12/2026). Lựa chọn ghi **(tạm)** và bảng Việc còn mở vẫn chờ quyết định riêng.
 
+**Thay đổi 22/12/2026:** mục 8 thêm `tenant.FromAPIToken` vào danh sách hàm tạo `tenant.ID` (token tĩnh của API Phase 1, TD-04, bỏ khi có IAM). Sửa theo: LLD 06-12 mục 2.3, ticket `.scratch/phase-1/issues/09-alertcase-va-api-canh-bao.md`.
+
 **Thay đổi 13/12/2026 (7):** mục 8 cách chặn tạo `tenant.ID` sai là struct có trường không xuất thay cho analyzer `tenantconv`, đóng mục 13 việc 2; mục 12 đồng bộ lại `.golangci.yml` (luật depguard cho từng container, `testonly`, `platform`, build tag `integration`), bản nhúng đã lệch từ commit `18d441e`. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md` (code-review).
 
 **Thay đổi 12/12/2026 (6):** ddevtk duyệt, lên bản 1.0. Sửa theo: ticket `.scratch/phase-0/issues/13-khuon-lld-rfc-va-security.md`.
@@ -207,7 +209,7 @@ func (s Secret) Reveal() string { return string(s) }
 
 Tenant sai là sự cố nặng nhất của sản phẩm (F-03), nên luật ở đây chặt hơn phần còn lại.
 
-- `tenant.ID` là kiểu riêng trong `internal/tenant`. Giá trị chỉ được tạo từ danh tính đã xác minh: `tenant.FromPeerCertificate`, `tenant.FromIngestToken` (Ingest Gateway), `tenant.FromClaims` (API), `tenant.FromRecordKey` (đọc lại khoá Kafka do chính hệ thống ghi), `tenant.FromJob` (việc phát hiện đã nhận, 06-6 mục 3.1). `tenant.ID` là struct có trường không xuất, nên ngoài `internal/tenant` không có cách viết nào tạo ra giá trị khác rỗng: trình biên dịch chặn, không cần analyzer (LLD 06-12 mục 1.3). Test lấy `tenant.ID` qua `tenanttest.New`, gói mà depguard chỉ cho import từ tệp `_test.go`.
+- `tenant.ID` là kiểu riêng trong `internal/tenant`. Giá trị chỉ được tạo từ danh tính đã xác minh: `tenant.FromPeerCertificate`, `tenant.FromIngestToken` (Ingest Gateway), `tenant.FromClaims` (API), `tenant.FromAPIToken` (API Phase 1, token tĩnh, TD-04), `tenant.FromRecordKey` (đọc lại khoá Kafka do chính hệ thống ghi), `tenant.FromJob` (việc phát hiện đã nhận, 06-6 mục 3.1). `tenant.ID` là struct có trường không xuất, nên ngoài `internal/tenant` không có cách viết nào tạo ra giá trị khác rỗng: trình biên dịch chặn, không cần analyzer (LLD 06-12 mục 1.3). Test lấy `tenant.ID` qua `tenanttest.New`, gói mà depguard chỉ cho import từ tệp `_test.go`.
 - Hàm truy cập dữ liệu của một tenant nhận `tenant.ID` ngay sau `ctx`: `func (s *Store) ListAlerts(ctx context.Context, t tenant.ID, q Query) ([]Alert, error)`.
 - Truy vấn ClickHouse chỉ qua `internal/storage/chquery`, bắt buộc `tenant.ID` (F-02); truy vấn chéo tenant chỉ qua hàm riêng có tên `CrossTenant…`, yêu cầu quyền nền tảng và ghi kiểm toán.
 - Truy vấn PostgreSQL trên bảng có `tenant_id` luôn có `tenant_id = $1` trong điều kiện; test property kiểm mọi câu SQL sinh ra (quy-trinh-ky-thuat.md mục 4.2).

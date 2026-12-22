@@ -4,6 +4,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 12/12/2026), gồm mục 7 và các seam ở mục 8.1.
 
+**Thay đổi 22/12/2026:** ticket 09 thêm vào nền tảng: `tenant.FromAPIToken` (mục 2.3); `kafkax.RegisterLag`, metric lag của consumer group do chính target xuất (mục 3, 6) thay cho exporter riêng mà HLD mục 14 nêu; phần cấu hình `alertcase.*` (mục 4.1). Test `-target=all` với target thật chuyển sang build tag `integration` vì `alert-case` cần PostgreSQL lúc khởi động. Phần thêm này chờ ddevtk duyệt. Sửa theo: ticket `.scratch/phase-1/issues/09-alertcase-va-api-canh-bao.md`.
+
 **Thay đổi 13/12/2026 (6):** ticket 04 thêm vào nền tảng: `tenant.FromPeerCertificate` (mục 2.3); `kafkax.Producer.Produce` không chờ kèm callback và `Flush`, producer nén zstd, linger 5 ms (HLD mục 9, 06-4 mục 3); phần cấu hình `ingest.*` (mục 4.1); khoá log `source_id`, `reason`, `fingerprint`; `testkit.NewPKI` sinh CA tạm cho test mTLS. Test `-target=all` với target thật không còn chạy trong synctest vì `ingest-gateway` nghe socket thật. Việc mở 1 (`errclass`) dời sang ticket 07: gateway không tự quyết thử lại (franz-go thử lại lỗi tạm thời, callback chỉ nhận lỗi vĩnh viễn). Sửa theo: ticket `.scratch/phase-1/issues/04-ingest-gateway.md`.
 
 **Thay đổi 13/12/2026 (5):** sửa theo code-review ticket 02: `Service.Close(ctx)` và `Close` nằm trong hạn tắt; cổng quản trị có chủ, chết thì tiến trình tắt; mốc stopped ghi thời lượng tắt; không log ERROR khi đã trả lỗi; `logging.New` bỏ tham số target (khoá target từng bị gắn hai lần); `SIEM_KAFKA_BROKERS` tách theo dấu phẩy (trước đó thành một phần tử); `Poll` không bỏ bản ghi tốt khi một partition lỗi; `Consumer.Close(ctx)`; chính sách `AtStart`; luật depguard cho mọi gói container. Sửa theo: ticket `.scratch/phase-1/issues/02-khung-ung-dung.md`.
@@ -109,7 +111,7 @@ sequenceDiagram
 
 ### 2.3 Tenant
 
-Phần này không nhận dữ liệu từ ngoài. `tenant.ID` chỉ được tạo bằng các hàm `From…` của gói `tenant` (quy-tac-code mục 8). Ticket 02 có `FromRecordKey` (đọc lại khoá Kafka `tenant_id|…` do chính hệ thống ghi). Ticket 04 có `FromPeerCertificate(cs, lookup)`: chỉ nhận kết nối TLS đã xác minh chuỗi chứng chỉ, tra Registry theo vân tay SHA-256 của chứng chỉ lá; tenant không bao giờ đọc từ subject hay SAN. `FromJob`, `FromClaims`, `FromIngestToken` thêm ở ticket của target dùng nó, cùng nơi danh tính được xác minh.
+Phần này không nhận dữ liệu từ ngoài. `tenant.ID` chỉ được tạo bằng các hàm `From…` của gói `tenant` (quy-tac-code mục 8). Ticket 02 có `FromRecordKey` (đọc lại khoá Kafka `tenant_id|…` do chính hệ thống ghi). Ticket 04 có `FromPeerCertificate(cs, lookup)`: chỉ nhận kết nối TLS đã xác minh chuỗi chứng chỉ, tra Registry theo vân tay SHA-256 của chứng chỉ lá; tenant không bao giờ đọc từ subject hay SAN. Ticket 09 có `FromAPIToken(token, lookup)` cho API Phase 1 (TD-04): băm token client trình trong `Authorization: Bearer`, `lookup` tra băm đó ra tenant; bỏ khi có IAM. `FromJob`, `FromClaims`, `FromIngestToken` thêm ở ticket của target dùng nó, cùng nơi danh tính được xác minh.
 
 ## 3. Module Go
 
@@ -155,6 +157,7 @@ type Deps struct {
 
 - `kafkax.NewProducer(cfg)`: `acks=all`, producer idempotent; `ProduceSync(ctx, recs...)` trả lỗi đầu tiên và chỉ trả `nil` khi mọi bản ghi đã được xác nhận.
 - `kafkax.NewConsumer(cfg, group, topics)`: không tự commit; nhóm chưa có offset đọc từ đầu topic (`AtStart`), vì bỏ qua bản ghi cũ là mất sự kiện; `Poll` chặn rebalance tới khi người gọi `Commit` hoặc `AllowRebalance`, để rebalance không cắt giữa một lô đang xử lý. `Poll` trả cả bản ghi đọc được lẫn lỗi fetch của partition hỏng: bỏ bản ghi là mất dữ liệu, vì client đã đẩy vị trí đọc qua chúng. `Close(ctx)` gỡ chặn rồi rời nhóm trong hạn của `ctx`: rời nhóm cũng là rebalance, nên `Close` sau một `Poll` chưa commit treo mãi nếu không gỡ (test integration bắt được, 12/12/2026). Không có broker thì `NewProducer`, `NewConsumer` trả `ErrNoBrokers`.
+- `kafkax.RegisterLag(reg, cfg, group)`: đăng ký collector đọc lag của group từ broker (offset đã commit so với cuối partition) mỗi lần Prometheus scrape. Đọc từ broker thay vì từ consumer, vì consumer đang kẹt thử lại thì không biết topic đã dài thêm. Broker không trả lời trong 5 s thì lần scrape đó không có mẫu lag, các metric khác vẫn ra.
 - `pgdb.Open(ctx, dsn logging.Secret)`: pool `pgxpool`, ping với timeout khi mở. Lỗi phân tích DSN của pgx đã thay mật khẩu bằng `xxxxx` nên được bọc nguyên; test T-17 đỏ nếu bản pgx sau thôi che. DSN trống thì trả `ErrNoDSN`.
 - `mini-siem -list-targets` in tên target đã đăng ký, mỗi dòng một tên, không cần cấu hình; `scripts/c4-check.sh` dùng nó cho F-10.
 - `health.NewChecker(onReady)`: `onReady` chạy đúng một lần khi mọi target đã sẵn sàng, để log mốc "ready"; mọi probe đăng ký trước khi target nào chạy, nếu không `/readyz` bật sớm.
@@ -173,6 +176,7 @@ type Deps struct {
 | `kafka.brokers` | `SIEM_KAFKA_BROKERS` | không có | Danh sách `host:port` ngăn bởi dấu phẩy; target cần Kafka mà trống thì lỗi ở `New` |
 | `postgres.dsn` | `SIEM_POSTGRES_DSN` | không có | Kiểu `logging.Secret`; target cần PostgreSQL mà trống thì lỗi ở `New` |
 | `ingest.*` | `SIEM_INGEST_*` | xem 06-4 mục 7 | Phần của `ingest-gateway` (ticket 04) |
+| `alertcase.*` | `SIEM_ALERTCASE_*` | xem 06-7 mục 3.3 | Phần của `alert-case` (ticket 09) |
 
 Mỗi target thêm phần cấu hình của nó dưới khoá riêng (`ingest.*`, `sink.*`…) ở ticket của nó. Biến môi trường đè tệp, để triển khai đổi một giá trị mà không sửa tệp. Tóm tắt cấu hình được log INFO khi khởi động; `Secret` tự che.
 
@@ -207,7 +211,7 @@ Theo quy-tac-code mục 4: handler JSON ra stdout; `RawLine`, `Secret` che cả 
 
 ## 6. Vận hành
 
-- Metric của nền tảng: `siem_build_info{version, target}`, collector Go và tiến trình của client_golang.
+- Metric của nền tảng: `siem_build_info{version, target}`, collector Go và tiến trình của client_golang; `siem_kafka_consumer_lag_records{group, topic, partition}` ở target có gọi `kafkax.RegisterLag`. Nhiều bản cùng group xuất cùng con số, nên dashboard lấy `max by (group, topic, partition)`.
 - `/healthz` trả 200 khi tiến trình còn chạy vòng chính; `/readyz` theo mục 2.1 bước 8 và mục 2.2 bước 1.
 - Log INFO đúng ba mốc vòng đời: khởi động (kèm tóm tắt cấu hình đã che), sẵn sàng, đã tắt (kèm thời lượng tắt, tính từ lúc bắt đầu tắt). Lỗi làm tiến trình dừng không log thêm ở mức ERROR: `Run` trả lỗi, `main` in ra stderr (quy-tac-code mục 3).
 
