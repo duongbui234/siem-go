@@ -176,5 +176,5 @@ Cổng lệch khỏi mặc định để không đụng container khác trên m�
 - [x] Nâng Go 1.27 (việc 0.11)
 - [x] Áp HLD 0.2 vào các LLD của Phase 1 (việc 0.14), 12/12/2026
 - [x] Mở hồ sơ câu hỏi pháp lý CMP-04, CMP-06 (việc 0.15): [`docs/phap-ly/cau-hoi-luat-su.md`](phap-ly/cau-hoi-luat-su.md), ddevtk phụ trách, hạn trước Phase 7 (12/12/2026)
-- [x] Chốt giấy phép của mini-siem (`LICENSE`) trước khi tham khảo thêm mã của dự án khác; nano là AGPL-3.0, mới chỉ lấy ý tưởng. `LICENSE` độc quyền tạm "All rights reserved" (12/12/2026); giấy phép cuối chờ luật sư (câu hỏi 15)
+- [x] Chốt giấy phép của mini-siem (`LICENSE`) trước khi tham khảo thêm mã của dự án khác; nano là AGPL-3.0, mới chỉ lấy ý tưởng. Giấy phép MIT (ddevtk, 22/12/2026)
 - [x] Áp nhóm khuyến nghị Phase 0 từ báo cáo nano vào 06-1, 06-3, 06-4, 06-5, 06-6, 06-8, 06-9, ADR-0003, 0006, 0008, HLD; viết RFC-0001 (12/12/2026)

@@ -29,7 +29,7 @@ Sau Phase 0, ddevtk có:
 - Một lệnh `make check` chạy giống hệt ở máy và ở CI, chặn lỗi định dạng, lint, lỗ hổng, bí mật, tài liệu hỏng, sơ đồ hỏng, lệch toolchain.
 - Một lệnh `make lab-up` dựng lab đầy đủ trong dưới 5 phút và tự kiểm lab đúng như thiết kế.
 - Đo đạc đầu tiên về ClickHouse trên 10 triệu dòng, so DDL hiện tại với DDL `JSON` của RFC-0001.
-- Việc theo dõi trong `.scratch/phase-0/`, giấy phép tạm, hồ sơ câu hỏi pháp lý, và một retro.
+- Việc theo dõi trong `.scratch/phase-0/`, giấy phép, hồ sơ câu hỏi pháp lý, và một retro.
 
 ## User Stories
 
@@ -90,7 +90,7 @@ Sau Phase 0, ddevtk có:
 **Đo đạc, pháp lý, kết thúc**
 
 41. Là ddevtk, tôi muốn nạp 10 triệu dòng `loggen` vào ClickHouse của lab và đo kích thước, tỉ lệ nén, 3 truy vấn mẫu và một truy vấn lọc theo trường chưa trích, cho cả DDL hiện tại lẫn DDL `JSON`, để có số liệu đầu tiên cho 06-1, VM-1 và RFC-0001.
-42. Là ddevtk, tôi muốn một `LICENSE` độc quyền tạm thời, để repo có trạng thái pháp lý rõ trong lúc chờ luật sư, và vẫn mở được về sau.
+42. Là ddevtk, tôi muốn có tệp `LICENSE` (MIT), để repo có trạng thái pháp lý rõ.
 43. Là ddevtk, tôi muốn danh sách câu hỏi CMP-04, CMP-06 có người phụ trách và hạn trước Phase 7, để việc pháp lý không bị để tới phút cuối.
 44. Là ddevtk, tôi muốn cuối phase đi qua từng tiêu chí thoát kèm bằng chứng và viết retro, để biết thật sự đã xong hay chưa.
 
@@ -141,7 +141,7 @@ Sau Phase 0, ddevtk có:
 
 **0.9 spike:** ClickHouse của lab, 10 triệu dòng `loggen`. Hai bảng: DDL 06-1 hiện tại và DDL `JSON` của RFC-0001. Đo kích thước trên đĩa, tỉ lệ nén, thời gian nạp, 3 truy vấn mẫu của VM-1, một truy vấn lọc `firewall_rule.name`. Kết quả một dòng vào 06-1 và RFC-0001, kèm bảng chi tiết trong RFC.
 
-**0.15:** `LICENSE` độc quyền, "All rights reserved". Danh sách câu hỏi CMP-04, CMP-06 có ddevtk là người phụ trách, hạn trước Phase 7.
+**0.15:** `LICENSE` là MIT. Danh sách câu hỏi CMP-04, CMP-06 có ddevtk là người phụ trách, hạn trước Phase 7.
 
 ## Testing Decisions
 
@@ -160,7 +160,6 @@ Sau Phase 0, ddevtk có:
 - Benchmark so `main`, fuzz hằng đêm, tải 50k EPS, Scorecard, Renovate.
 - Chấp nhận RFC-0001: chỉ đo bước đầu ở 0.9; quyết sau spike nhiều tenant ở Phase 3.
 - Đổi cột trạng thái tenant trong 06-4, cấp tổ chức trên tenant, cổng tự phục vụ.
-- Chọn giấy phép mã nguồn mở.
 - Diễn tập lỗi cuối phase: Phase 0 không có mã nên không có.
 
 ## Further Notes

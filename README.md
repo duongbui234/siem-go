@@ -75,4 +75,4 @@ Làm một người nên commit thẳng `main`, không nhánh, không PR; `make 
 
 ## Giấy phép
 
-Độc quyền, mọi quyền được bảo lưu ([`LICENSE`](LICENSE)). Đây là giấy phép tạm trong lúc chờ luật sư; không có quyền sử dụng nào được cấp.
+MIT ([`LICENSE`](LICENSE)).

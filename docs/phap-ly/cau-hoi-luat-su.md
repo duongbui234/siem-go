@@ -11,7 +11,7 @@ Phần pháp lý trong kiến trúc tổng thể mục 11.2 dựa một phần v
 - mini-siem là phần mềm SIEM: nhận log bảo mật của khách hàng, lưu, phát hiện tấn công và tạo cảnh báo cho analyst ([D1](../01-tam-nhin-prd.md)).
 - Hai dạng: **SaaS đa tenant** do một đơn vị vận hành (MSSP) chạy cho nhiều khách, và **cài tại chỗ** cho một doanh nghiệp tự vận hành ([D4](../04-mo-hinh-tenant.md)).
 - Log của khách có thể chứa dữ liệu cá nhân: tên đăng nhập, địa chỉ IP, tên máy, dòng lệnh, URL.
-- Giấy phép mã nguồn hiện là độc quyền tạm (`LICENSE`), chưa phát hành.
+- Mã nguồn công khai trên GitHub theo giấy phép MIT (`LICENSE`); chưa có bản phát hành.
 
 ## CMP-04: giấy phép kinh doanh
 
@@ -38,7 +38,7 @@ Nguồn đang dựa vào: Luật Bảo vệ dữ liệu cá nhân 91/2025, Ngh�
 
 ## Câu hỏi chung
 
-15. `LICENSE` độc quyền tạm hiện tại ("All rights reserved") có đủ bảo vệ mã nguồn trong lúc chưa phát hành không? Khi phát hành, nên dùng giấy phép thương mại nào, và có giới hạn gì khi dùng thư viện mã nguồn mở (cấm GPL/AGPL trong binary phát hành là đề xuất tạm của quy trình kỹ thuật mục 7.4)?
+15. Mã nguồn đã công khai theo giấy phép MIT: khi bán bản cài tại chỗ hay SaaS còn cần thêm điều khoản thương mại nào, và có giới hạn gì khi dùng thư viện mã nguồn mở (cấm GPL/AGPL trong binary phát hành là đề xuất tạm của quy trình kỹ thuật mục 7.4)?
 16. Danh sách CMP-01..11 ở kiến trúc tổng thể mục 11.2 có thiếu nghĩa vụ nào cho một SIEM bán ở Việt Nam không?
 
 ## Câu trả lời
