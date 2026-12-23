@@ -19,6 +19,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/ingest/envelope"
 	"github.com/duongbui234/siem-go/internal/ingest/framing"
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -34,8 +35,9 @@ const (
 // serve xử lý một kết nối: bắt tay, xác thực, rồi đọc từng khung và đưa vào hàng đợi.
 // Đọc khung kế tiếp chỉ sau khi khung trước đã vào hàng đợi: hàng đợi của nguồn (hay của cả tiến
 // trình) đầy thì vòng này dừng ở PublishWait, socket không được đọc, nguồn tự chậm lại.
-// Chặn tới khi kết nối đóng hoặc ctx bị huỷ; mỗi kết nối chạy trong goroutine riêng.
-func (g *Gateway) serve(ctx context.Context, raw net.Conn) {
+// Chặn tới khi kết nối đóng hoặc ctx bị huỷ; mỗi kết nối chạy trong goroutine riêng. fail dừng cả
+// cổng (onPublished dùng).
+func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCauseFunc) {
 	defer func() { _ = raw.Close() }() // đóng lỗi chỉ xảy ra khi kết nối đã hỏng, không còn gì để làm
 	g.m.connections.Inc()
 	defer g.m.connections.Dec()
@@ -98,7 +100,7 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn) {
 		if f.Truncated {
 			truncated.Inc()
 		}
-		if err := g.pub.PublishWait(ctx, rec, onPublished(ctx, log, index)); err != nil {
+		if err := g.pub.PublishWait(ctx, rec, onPublished(ctx, log, index, fail)); err != nil {
 			return // ctx huỷ khi đang chờ chỗ: đang tắt, bản ghi này chưa vào hàng đợi
 		}
 	}
@@ -106,11 +108,17 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn) {
 
 // onPublished trả callback cho bản ghi thứ index. Syslog không có Ack để báo nguồn, nên lỗi vĩnh
 // viễn (ví dụ bản ghi quá 1 MiB) chỉ được đếm và log kèm vị trí, không kèm nội dung (T-17); bản ghi
-// đó không vào bộ đếm đã nhận. Chạy ở goroutine của producer nên không được chặn.
-func onPublished(ctx context.Context, log *slog.Logger, index uint64) func(error) {
+// đó không vào bộ đếm đã nhận. Topic bị tạo lại thì fail dừng cả cổng: mọi bản ghi sau cũng hỏng,
+// đọc tiếp socket là nhận rồi bỏ. Lúc đó hàng đợi hỏng đồng loạt, nên chỉ log lần đầu. Chạy ở
+// goroutine của producer nên không được chặn.
+func onPublished(ctx context.Context, log *slog.Logger, index uint64, fail context.CancelCauseFunc) func(error) {
 	return func(err error) {
-		if err != nil {
-			log.ErrorContext(ctx, "publish raw record failed", logging.KeyRecordIndex, index, logging.KeyError, err)
+		if err == nil || errors.Is(context.Cause(ctx), kafkax.ErrTopicRecreated) {
+			return
+		}
+		log.ErrorContext(ctx, "publish raw record failed", logging.KeyRecordIndex, index, logging.KeyError, err)
+		if errors.Is(err, kafkax.ErrTopicRecreated) {
+			fail(err)
 		}
 	}
 }

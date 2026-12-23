@@ -574,6 +574,46 @@ func TestCrashHelper(t *testing.T) {
 	t.Fatal("tiến trình con không bị giết")
 }
 
+// killAfterInsert chạy một sink ở tiến trình con và để nó tự SIGKILL ngay sau lần INSERT thành công
+// thứ n, trước commit; trả đầu ra của tiến trình con để in khi bài hỏng.
+func (w *world) killAfterInsert(n int) []byte {
+	w.t.Helper()
+	ctx, cancel := context.WithTimeout(w.t.Context(), time.Minute)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCrashHelper$", "-test.v") //nolint:gosec // G204: chính binary test này
+	child.Env = append(os.Environ(), crashEnv+"="+strconv.Itoa(n),
+		"SINK_TEST_DB="+w.db, "SINK_TEST_TOPIC="+w.topic, "SINK_TEST_DLQ="+w.dlq, "SINK_TEST_GROUP="+w.group)
+	out, err := child.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		w.t.Fatalf("tiến trình con kết thúc với %v, muốn SIGKILL:\n%s", err, out)
+	}
+	return out
+}
+
+// Sink đang tắt, còn khai báo dải [0..39] chưa commit, thì topic bị xoá rồi tạo lại và nhận log mới.
+// Kafka xoá offset và khai báo cùng topic, nên sink sau đọc topic mới từ đầu và ghi đủ: 40 dòng của
+// đời cũ đã vào kho, cộng 20 dòng của đời mới.
+func TestSink_TopicRecreatedWhileStopped_INV11(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 1)
+	w.produce(0, 40, root)
+	out := w.killAfterInsert(1)
+	if at, meta := w.committed(0); at != 0 || meta != "siem-sink-batch/1|0|39" {
+		t.Fatalf("lúc chết offset commit = %d, metadata %q; muốn 0 và khai báo [0..39]\n%s", at, meta, out)
+	}
+	w.recreate()
+	w.produce(0, 20, root)
+	r := w.start(w.config())
+	w.drained(90 * time.Second)
+	if err := r.stop(); err != nil {
+		t.Errorf("Run = %v, muốn nil", err)
+	}
+	if rows, _ := w.stored(); rows != 60 {
+		t.Errorf("kho có %d dòng, muốn 40 của đời cũ + 20 của đời mới", rows)
+	}
+}
+
 // Tiến trình bị SIGKILL sau INSERT, trước commit, rồi có thêm log trước khi
 // sink sống lại. Lô ghi lại phải đúng dải cũ để ClickHouse bỏ trùng; gom lô mới từ offset cũ thì
 // dải khác, token khác và 40 sự kiện nằm trong kho hai lần.
@@ -598,16 +638,7 @@ func TestSink_KilledAfterInsert(t *testing.T) {
 			w := newWorld(t, 1)
 			w.produce(0, 40, tt.user)
 
-			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-			defer cancel()
-			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCrashHelper$", "-test.v") //nolint:gosec // G204: chính binary test này
-			child.Env = append(os.Environ(), crashEnv+"="+strconv.Itoa(tt.after),
-				"SINK_TEST_DB="+w.db, "SINK_TEST_TOPIC="+w.topic, "SINK_TEST_DLQ="+w.dlq, "SINK_TEST_GROUP="+w.group)
-			out, err := child.CombinedOutput()
-			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-				t.Fatalf("tiến trình con kết thúc với %v, muốn SIGKILL:\n%s", err, out)
-			}
+			out := w.killAfterInsert(tt.after)
 			if rows, _ := w.stored(); rows != tt.stored {
 				t.Fatalf("lúc chết kho có %d dòng, muốn %d: kịch bản không đúng thời điểm\n%s", rows, tt.stored, out)
 			}

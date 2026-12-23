@@ -271,10 +271,10 @@ Không ca nào trộn dữ liệu cũ với mới: client đọc và ghi theo **
 var ErrTopicRecreated = errors.New("kafka topic was deleted or recreated")
 ```
 
-1. `kafkax` đổi `UNKNOWN_TOPIC_ID` từ đọc, ghi, commit thành lỗi này. Cần cho bên ghi: chờ Guard thì suốt 10 giây `ingest` vẫn đọc socket và mọi bản ghi đều mất.
+1. `kafkax` đổi `UNKNOWN_TOPIC_ID` từ đọc, ghi, commit thành lỗi này. Cần cho bên ghi: chờ Guard thì suốt 10 giây `ingest` vẫn đọc socket và mọi bản ghi đều mất. `ingest` không có vòng nào trả lỗi ra ngoài, nên callback của lần ghi huỷ `ctx` của cả cửa nhận với nguyên nhân là lỗi đó.
 2. `Guard` ở mục 3.5 bắt ca im lặng, trong tối đa 10 giây cộng thời gian hỏi.
 
-Topic chỉ bị xoá mà chưa tạo lại thì tuỳ việc đang làm. `ingest` chờ: bộ đệm đầy rồi ngừng đọc socket, không bỏ bản ghi nào. Bên đang có lô dở thì commit bị từ chối nên thoát; khởi động lại thì Guard báo thiếu topic, cho tới khi có người chạy `siemctl migrate up`.
+Topic chỉ bị xoá mà chưa tạo lại thì tuỳ việc đang làm. `ingest` chờ: bộ đệm đầy rồi ngừng đọc socket, không bỏ bản ghi nào. Bên đang có lô dở thì commit bị từ chối nên thoát; khởi động lại thì Guard báo thiếu topic, cho tới khi có người chạy `siemctl migrate up`. Bên đang đọc cũng có thể thoát: `franz-go` chỉ nổi `UNKNOWN_TOPIC_ID` sau hơn 5 lần fetch hỏng, và đo ngày 24/12/2026 thì consumer trần im suốt 30 giây còn `normalizer` báo sau khoảng 4 giây (mỗi ca 3 lần, giống nhau). Đừng dựa vào cả hai.
 
 **Khởi động lại sau đó đọc từ đâu?** Từ đầu topic mới. Kafka xoá offset của nhóm cùng lúc với topic, và từ chối mọi commit tới muộn. Đã thử 8 độ trễ từ 0 tới 10 giây, và ca `event-sink` đang tắt lúc topic bị xoá: lần nào cũng đọc lại đủ từ offset 0. Vì vậy **không** cần ghi mã topic vào metadata của commit.
 

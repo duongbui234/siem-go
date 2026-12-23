@@ -111,7 +111,12 @@ func NewProducer(cfg Config, opts ...ProducerOption) (*Producer, error) {
 // ctx huỷ trước khi rec được gửi thì rec thất bại; muốn bản ghi đang chờ sống qua lúc tắt
 // thì truyền context.WithoutCancel và dùng Flush có hạn.
 func (p *Producer) Produce(ctx context.Context, rec *kgo.Record, done func(*kgo.Record, error)) {
-	p.cl.Produce(ctx, rec, done)
+	p.cl.Produce(ctx, rec, func(r *kgo.Record, err error) {
+		if err != nil {
+			err = fmt.Errorf("produce %s: %w", r.Topic, recreated(err))
+		}
+		done(r, err)
+	})
 }
 
 // Flush chờ mọi bản ghi đã Produce có kết quả, tới khi ctx hết hạn.
@@ -122,13 +127,25 @@ func (p *Producer) Flush(ctx context.Context) error {
 	return nil
 }
 
-// ProduceSync ghi recs và chờ tới khi từng bản ghi được xác nhận hoặc lỗi.
-// Trả lỗi đầu tiên; nil nghĩa là mọi bản ghi đã bền. ctx hết hạn thì trả lỗi, không treo.
+// ProduceSync ghi recs và chờ tới khi từng bản ghi được xác nhận hoặc lỗi. nil nghĩa là mọi bản
+// ghi đã bền. Có lỗi thì trả lỗi đầu tiên, nêu topic; nhưng ErrTopicRecreated của bất kỳ bản ghi
+// nào được trả trước, để người gọi không thử lại mãi một lô không bao giờ ghi được. ctx hết hạn
+// thì trả lỗi, không treo.
 func (p *Producer) ProduceSync(ctx context.Context, recs ...*kgo.Record) error {
-	if err := p.cl.ProduceSync(ctx, recs...).FirstErr(); err != nil {
-		return fmt.Errorf("produce: %w", err)
+	var first error
+	for _, r := range p.cl.ProduceSync(ctx, recs...) {
+		if r.Err == nil {
+			continue
+		}
+		err := fmt.Errorf("produce %s: %w", r.Record.Topic, recreated(r.Err))
+		if errors.Is(err, ErrTopicRecreated) {
+			return err
+		}
+		if first == nil {
+			first = err
+		}
 	}
-	return nil
+	return first
 }
 
 // Close đóng client. Bản ghi chưa được xác nhận bị huỷ, không được gửi nốt; người chỉ dùng
@@ -166,9 +183,20 @@ type Consumer struct {
 // bị tạo lại. Kafka từ 3.1 luôn gửi mã.
 var ErrNoTopicID = errors.New("kafka fetch carries no topic id, brokers 3.1 or newer are required")
 
-// ErrTopicRecreated là lỗi Poll khi một topic đang đọc đổi mã: nó đã bị xoá rồi tạo lại, và offset
-// cũ không còn nghĩa gì.
+// ErrTopicRecreated là lỗi đọc, ghi, commit hay của Guard khi một topic đang dùng không còn: thường
+// là đã bị xoá rồi tạo lại cùng tên, và offset, mã topic cũ không còn nghĩa gì. errclass xếp nó vào
+// Bug, nên mọi vòng thử lại dừng ngay và tiến trình thoát.
 var ErrTopicRecreated = errors.New("kafka topic was deleted or recreated")
+
+// recreated đổi UNKNOWN_TOPIC_ID thành ErrTopicRecreated; lỗi khác giữ nguyên. Bọc cả lỗi gốc:
+// errclass lấy nhóm nặng nhất của hai lỗi (Bug nặng hơn Transient của kerr) nên không vòng nào thử
+// lại.
+func recreated(err error) error {
+	if errors.Is(err, kerr.UnknownTopicID) {
+		return fmt.Errorf("%w: %w", ErrTopicRecreated, err)
+	}
+	return err
+}
 
 // Unusable báo lỗi của Poll mà đọc tiếp là sai: người gọi phải dừng, không commit. Các lỗi fetch
 // khác của Poll thì franz-go tự thử lại.
@@ -255,10 +283,13 @@ func (c *Consumer) PollHeld(ctx context.Context) ([]*kgo.Record, error) {
 func (c *Consumer) split(fetches kgo.Fetches) ([]*kgo.Record, error) {
 	var errs []error
 	fetches.EachError(func(topic string, partition int32, err error) {
-		errs = append(errs, fmt.Errorf("fetch %s[%d]: %w", topic, partition, err))
+		errs = append(errs, fmt.Errorf("fetch %s[%d]: %w", topic, partition, recreated(err)))
 	})
 	if err := c.remember(fetches); err != nil {
-		return nil, errors.Join(append(errs, err)...)
+		errs = append(errs, err)
+	}
+	if err := errors.Join(errs...); Unusable(err) {
+		return nil, err
 	}
 	return fetches.Records(), errors.Join(errs...)
 }
@@ -305,7 +336,8 @@ func (c *Consumer) TopicID(topic string) (id [16]byte, ok bool) {
 func (c *Consumer) Commit(ctx context.Context, recs ...*kgo.Record) error {
 	defer c.cl.AllowRebalance()
 	if err := c.cl.CommitRecords(ctx, recs...); err != nil {
-		return fmt.Errorf("commit offsets: %w", err)
+		// Có lỗi nghĩa là recs không rỗng: lô rỗng thì CommitRecords không gửi gì và trả nil.
+		return fmt.Errorf("commit offsets of %s: %w", recs[0].Topic, recreated(err))
 	}
 	return nil
 }
@@ -347,7 +379,7 @@ func (c *Consumer) CommitPositions(ctx context.Context, positions []Position) er
 		for _, t := range resp.Topics {
 			for _, p := range t.Partitions {
 				if err := kerr.ErrorForCode(p.ErrorCode); err != nil {
-					errs = append(errs, fmt.Errorf("%s[%d]: %w", t.Topic, p.Partition, err))
+					errs = append(errs, fmt.Errorf("%s[%d]: %w", t.Topic, p.Partition, recreated(err)))
 				}
 			}
 		}

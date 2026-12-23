@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,5 +168,78 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 	defer closeCancel()
 	if err := svc.Close(closeCtx); err != nil {
 		t.Errorf("Close = %v", err)
+	}
+}
+
+// events.norm bị xoá rồi tạo lại lúc normalizer đang chạy: lần ghi kế tiếp bị từ chối, target dừng
+// với lỗi nêu topic đích và không commit lô đó, nên không bản ghi nào mất.
+func TestNormalizer_OutputTopicRecreated(t *testing.T) {
+	t.Parallel()
+	in, out, dlq := testkit.Topic(t, 1), testkit.Topic(t, 1), testkit.Topic(t, 1)
+	group := testkit.Name(t, "normalizer")
+	registry := filepath.Join(t.TempDir(), "registry.yaml")
+	if err := os.WriteFile(registry, []byte(registryYAML), 0o600); err != nil {
+		t.Fatalf("ghi registry: %v", err)
+	}
+	p, err := kafkax.NewProducer(kafkax.Config{Brokers: testkit.KafkaBrokers()})
+	if err != nil {
+		t.Fatalf("NewProducer: %v", err)
+	}
+	defer p.Close()
+	produce := func(i uint64) {
+		b, err := proto.Marshal(envelope(t, "web01", i, []byte("<86>Nov 25 09:15:12 web01 sshd[1]: session opened")))
+		if err != nil {
+			t.Fatalf("proto.Marshal: %v", err)
+		}
+		if err := p.ProduceSync(t.Context(), &kgo.Record{Topic: in, Value: b}); err != nil {
+			t.Fatalf("ProduceSync: %v", err)
+		}
+	}
+	produce(0)
+
+	svc, err := normalize.New(normalize.Config{
+		Kafka:        kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:         testkit.InstallGate(),
+		RegistryFile: registry,
+		Group:        group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
+	}, slog.New(slog.DiscardHandler), nil)
+	if err != nil {
+		t.Fatalf("normalize.New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- svc.Run(ctx, health.NewChecker(nil).Probe("normalizer")) }()
+	t.Cleanup(func() {
+		cancel()
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer closeCancel()
+		_ = svc.Close(closeCtx)
+	})
+	readN(t, testkit.Name(t, "reader"), out, 1)
+	adm := testkit.Admin(t)
+	committed := func() int64 {
+		o, _ := testkit.FetchOffsets(t, adm, group).Lookup(in, 0)
+		return o.At
+	}
+	for deadline := time.Now().Add(30 * time.Second); committed() != 1; {
+		if time.Now().After(deadline) {
+			t.Fatalf("offset đã commit = %d, muốn 1", committed())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	testkit.DeleteTopic(t, out)
+	testkit.CreateTopic(t, out, 1)
+	produce(1)
+	select {
+	case err := <-done:
+		if !errors.Is(err, kafkax.ErrTopicRecreated) || !strings.Contains(err.Error(), out) {
+			t.Fatalf("Run = %v, muốn ErrTopicRecreated nêu topic %s", err, out)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("normalizer vẫn chạy sau 60 s")
+	}
+	if at := committed(); at != 1 {
+		t.Errorf("offset đã commit = %d, muốn 1: lô chưa ghi được không được commit", at)
 	}
 }

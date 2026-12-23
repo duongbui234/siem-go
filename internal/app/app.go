@@ -51,6 +51,8 @@ type Target struct {
 	Name string
 	// New tạo target và mở kết nối của riêng nó; chỉ được gọi cho target đang chạy (ADR-0005).
 	New func(ctx context.Context, d Deps) (Service, error)
+	// Topics trả những topic target đọc hay ghi, để Guard canh chúng bị tạo lại. nil: không dùng Kafka.
+	Topics func(kafkax.Names) []string
 }
 
 // Deps là phần dùng chung mà app trao cho target.
@@ -198,16 +200,40 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	}); err != nil {
 		return err
 	}
+	watch, err := topicWatch(selected, Deps{Config: cfg, Topics: kafkax.NewNames(cfg.Kafka.TopicPrefix), KafkaDial: o.kafkaDial})
+	if err != nil {
+		p.closeCreated(ctx)
+		return err
+	}
 	l, err := o.listen(cfg.Admin.Addr)
 	if err != nil {
 		p.closeCreated(ctx)
 		return fmt.Errorf("listen admin %s: %w", cfg.Admin.Addr, err)
 	}
 	adm := serveAdmin(l, p.checker, reg)
-	err = p.run(ctx, adm.failed)
+	err = p.run(ctx, adm.failed, watch)
 	adm.stop()
 	log.InfoContext(ctx, "stopped", logging.KeyDuration, time.Since(p.stopping))
 	return err
+}
+
+// topicWatch dựng Guard cho hợp các topic của ts và trả hàm Run của nó; nil khi không target nào
+// dùng Kafka. Một Guard cho cả tiến trình: một topic bị tạo lại thì mọi target cùng dừng.
+func topicWatch(ts []Target, d Deps) (func(context.Context) error, error) {
+	var topics []string
+	for _, t := range ts {
+		if t.Topics != nil {
+			topics = append(topics, t.Topics(d.Topics)...)
+		}
+	}
+	if len(topics) == 0 {
+		return nil, nil
+	}
+	g, err := kafkax.NewGuard(d.Kafka("topic-guard"), topics)
+	if err != nil {
+		return nil, fmt.Errorf("create topic guard: %w", err)
+	}
+	return g.Run, nil
 }
 
 // errExitedEarly là lỗi của target trả nil khi chưa ai yêu cầu tắt.
@@ -295,10 +321,11 @@ func (a *adminServer) stop() {
 	<-a.served
 }
 
-// run chạy mọi target tới khi ctx bị huỷ, một target trả về, hoặc cổng quản trị chết; rồi
-// tắt: /readyz 503, huỷ ctx, chờ target trả về, rồi đóng. Hạn p.timeout tính từ lúc bắt đầu tắt, gồm cả Close.
-// Lỗi chỉ được trả về, không log: main in nó ra (quy-tac-code mục 3).
-func (p *process) run(ctx context.Context, adminFailed <-chan error) error {
+// run chạy mọi target tới khi ctx bị huỷ, một target trả về, cổng quản trị chết, hoặc watch (Guard
+// topic, có thể nil) trả lỗi; rồi tắt: /readyz 503, huỷ ctx, chờ target trả về, rồi đóng. Hạn
+// p.timeout tính từ lúc bắt đầu tắt, gồm cả Close. Lỗi chỉ được trả về, không log: main in nó ra
+// (quy-tac-code mục 3).
+func (p *process) run(ctx context.Context, adminFailed <-chan error, watch func(context.Context) error) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan result, len(p.services))
@@ -311,6 +338,11 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error) error {
 	for i, r := range p.services {
 		go func() { results <- result{name: r.name, err: r.svc.Run(runCtx, probes[i])} }()
 	}
+	var watched chan error // nil khi không có Guard: nhánh select của nó không bao giờ chạy
+	if watch != nil {
+		watched = make(chan error, 1)
+		go func() { watched <- watch(runCtx) }()
+	}
 
 	var errs []error
 	done := map[string]bool{}
@@ -318,6 +350,11 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error) error {
 	case <-ctx.Done():
 	case err := <-adminFailed:
 		errs = append(errs, fmt.Errorf("admin server: %w", err))
+	case err := <-watched:
+		watched = nil   // đã nhận kết quả, không chờ lại
+		if err != nil { // nil chỉ khi ctx huỷ, tức đang tắt
+			errs = append(errs, fmt.Errorf("topic guard: %w", err))
+		}
 	case r := <-results:
 		// Target trả về khi chưa ai yêu cầu tắt là target hỏng, kể cả khi lỗi là nil.
 		done[r.name] = true
@@ -334,6 +371,13 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error) error {
 	cancel()
 	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), p.timeout)
 	defer stop()
+
+	if watched != nil {
+		// Guard trả về ngay khi ctx huỷ; lỗi nó thấy đúng lúc tắt vẫn đáng báo.
+		if err := <-watched; err != nil {
+			errs = append(errs, fmt.Errorf("topic guard: %w", err))
+		}
+	}
 
 	// Bước 3–5: chờ target làm xong việc dở, rồi đóng, tất cả trong hạn.
 	for len(done) < len(p.services) {

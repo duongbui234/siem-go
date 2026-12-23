@@ -183,6 +183,9 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	addr := l.Addr()
 	g.bound.Store(&addr)
 	tl := tls.NewListener(l, g.tlsConfig)
+	// fail dừng cả cổng từ goroutine của producer khi ingest.raw bị tạo lại (onPublished).
+	ctx, fail := context.WithCancelCause(ctx)
+	defer fail(nil)
 	stopAccept := context.AfterFunc(ctx, func() { _ = l.Close() }) // Accept trả lỗi ngay khi tắt
 	defer stopAccept()
 
@@ -204,7 +207,7 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 			}
 			continue
 		}
-		wg.Go(func() { g.serve(ctx, conn) })
+		wg.Go(func() { g.serve(ctx, conn, fail) })
 	}
 	_ = l.Close() // đã đóng bởi AfterFunc khi ctx huỷ; gọi lại vô hại khi thoát vì lý do khác
 	wg.Wait()
@@ -212,7 +215,12 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	// Bản ghi đã vào hàng đợi phải được gửi nốt: ctx đã huỷ nên dùng hạn riêng.
 	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 	defer cancel()
-	if err := g.producer.Flush(drainCtx); err != nil {
+	err = g.producer.Flush(drainCtx)
+	// Topic bị tạo lại là lý do dừng thật, kể cả khi xả hàng đợi cũng hỏng.
+	if cause := context.Cause(ctx); errors.Is(cause, kafkax.ErrTopicRecreated) {
+		return cause
+	}
+	if err != nil {
 		return fmt.Errorf("drain ingest queue: %w", err)
 	}
 	return nil

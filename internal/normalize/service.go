@@ -146,7 +146,11 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Recor
 		out = append(out, rec)
 	}
 
-	if !s.produce(ctx, p, out) {
+	durable, err := s.produce(ctx, p, out)
+	if err != nil {
+		return err // chưa commit: lần sau đọc lại lô này
+	}
+	if !durable {
 		s.cons.AllowRebalance()
 		return nil
 	}
@@ -154,6 +158,9 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Recor
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 	defer cancel()
 	if err := s.cons.Commit(cctx, recs...); err != nil {
+		if errors.Is(err, kafkax.ErrTopicRecreated) {
+			return err
+		}
 		// Không mất dữ liệu: lô sẽ được đọc lại và produce lại cùng event_id.
 		s.log.WarnContext(ctx, "commit ingest.raw offsets", logging.KeyError, err, logging.KeyCount, len(recs))
 	}
@@ -161,8 +168,9 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Recor
 }
 
 // produce ghi out và chờ xác nhận, thử lại có backoff tới khi thành công. Khi ctx bị huỷ, thử
-// thêm đúng một lần trong drainTimeout rồi bỏ; trả true khi mọi bản ghi đã bền.
-func (s *Service) produce(ctx context.Context, p *health.Probe, out []*kgo.Record) bool {
+// thêm đúng một lần trong drainTimeout rồi bỏ. durable = true khi mọi bản ghi đã bền. Lỗi chỉ khi
+// topic đích bị tạo lại (kafkax.ErrTopicRecreated): thử lại không bao giờ được, nên target dừng.
+func (s *Service) produce(ctx context.Context, p *health.Probe, out []*kgo.Record) (durable bool, err error) {
 	backoff := 100 * time.Millisecond
 	for {
 		limit := produceTimeout
@@ -170,15 +178,18 @@ func (s *Service) produce(ctx context.Context, p *health.Probe, out []*kgo.Recor
 			limit = drainTimeout
 		}
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
-		err := s.prod.ProduceSync(pctx, out...)
+		err = s.prod.ProduceSync(pctx, out...)
 		cancel()
 		if err == nil {
 			p.SetReady(true)
-			return true
+			return true, nil
+		}
+		if errors.Is(err, kafkax.ErrTopicRecreated) {
+			return false, err
 		}
 		if ctx.Err() != nil {
 			s.log.WarnContext(ctx, "drop unconfirmed batch on shutdown", logging.KeyError, err, logging.KeyCount, len(out))
-			return false
+			return false, nil
 		}
 		// Kafka không nhận (Transient): dừng partition, không commit.
 		p.SetReady(false)

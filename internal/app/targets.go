@@ -8,6 +8,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
@@ -22,11 +23,19 @@ func newIngestGateway(ctx context.Context, d Deps) (Service, error) {
 // detection-scheduler còn là thân rỗng.
 func defaultTargets() []Target {
 	return []Target{
-		{Name: "ingest-gateway", New: newIngestGateway},
-		{Name: "normalizer", New: newNormalizer},
-		{Name: "event-sink", New: newEventSink},
+		{Name: "ingest-gateway", New: newIngestGateway, Topics: func(n kafkax.Names) []string {
+			return []string{n.IngestRaw}
+		}},
+		{Name: "normalizer", New: newNormalizer, Topics: func(n kafkax.Names) []string {
+			return []string{n.IngestRaw, n.EventsNorm, n.IngestRawDLQ}
+		}},
+		{Name: "event-sink", New: newEventSink, Topics: func(n kafkax.Names) []string {
+			return []string{n.EventsNorm, n.EventsNormDLQ}
+		}},
 		{Name: "detection-scheduler", New: newIdle},
-		{Name: "alert-case", New: newAlertCase},
+		{Name: "alert-case", New: newAlertCase, Topics: func(n kafkax.Names) []string {
+			return []string{n.Alert}
+		}},
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -46,6 +47,24 @@ type gateway struct {
 	reg  *prometheus.Registry
 	addr string
 	ca   string // CA của chứng chỉ máy chủ, cho client
+	// finished đóng khi Run trả về; runErr đọc được sau đó.
+	finished chan struct{}
+	runErr   error
+	// exited: bài đã tự nhận kết quả của Run bằng waitExit, nên lúc dọn không coi lỗi là hỏng.
+	exited bool
+}
+
+// waitExit chờ Run tự trả về (không ai huỷ ctx), tối đa within, rồi trả lỗi của nó.
+func (g *gateway) waitExit(t *testing.T, within time.Duration) error {
+	t.Helper()
+	select {
+	case <-g.finished:
+		g.exited = true
+		return g.runErr
+	case <-time.After(within):
+		t.Fatalf("gateway vẫn chạy sau %v", within)
+		return nil
+	}
 }
 
 // options là phần cấu hình gateway mà từng test đổi.
@@ -89,23 +108,29 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	ready := make(chan struct{})
 	probe := health.NewChecker(func() { close(ready) }).Probe("ingest-gateway")
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- gw.Run(ctx, probe) }()
+	g := &gateway{Gateway: gw, reg: reg, ca: pki.CAFile, finished: make(chan struct{})}
+	go func() {
+		defer close(g.finished)
+		g.runErr = gw.Run(ctx, probe)
+	}()
 	t.Cleanup(func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("Run khi tắt: %v", err)
+		<-g.finished
+		if g.runErr != nil && !g.exited {
+			t.Errorf("Run khi tắt: %v", g.runErr)
 		}
 		_ = gw.Close(context.Background())
 	})
 	select {
 	case <-ready:
-	case err := <-done:
-		t.Fatalf("Run trả về trước khi sẵn sàng: %v", err)
+	case <-g.finished:
+		g.exited = true
+		t.Fatalf("Run trả về trước khi sẵn sàng: %v", g.runErr)
 	case <-time.After(10 * time.Second):
 		t.Fatal("gateway không sẵn sàng sau 10 s")
 	}
-	return &gateway{Gateway: gw, reg: reg, addr: gw.Addr().String(), ca: pki.CAFile}
+	g.addr = gw.Addr().String()
+	return g
 }
 
 // dial mở kết nối TLS tới gateway bằng chứng chỉ client (nil: không trình chứng chỉ).
@@ -614,5 +639,77 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	}
 	if len(seen) != n {
 		t.Errorf("ingest.raw có %d record_index khác nhau, muốn %d: mất bản ghi", len(seen), n)
+	}
+}
+
+// ingest.raw bị xoá rồi tạo lại: bản ghi kế tiếp mang mã topic cũ bị broker từ chối, và cổng dừng
+// ngay với lỗi nêu tên topic, thay vì đọc tiếp socket rồi bỏ mọi thứ.
+func TestIngest_TopicRecreated(t *testing.T) {
+	t.Parallel()
+	topic := testkit.Topic(t, 1)
+	pki := testkit.NewPKI(t)
+	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
+	gw := startGateway(t, pki, options{topic: topic}, source{"web-01", web})
+	conn, err := gw.dial(t, &web)
+	if err != nil {
+		t.Fatalf("dial web-01: %v", err)
+	}
+	send := func(i int) {
+		if _, err := conn.Write(append(syslog("web-01", i, 0), '\n')); err != nil {
+			t.Fatalf("gửi: %v", err)
+		}
+	}
+	send(0)
+	gw.waitAcked(t, "web-01", 1, 30*time.Second)
+
+	testkit.DeleteTopic(t, topic)
+	testkit.CreateTopic(t, topic, 1)
+	send(1)
+	err = gw.waitExit(t, 30*time.Second)
+	if !errors.Is(err, kafkax.ErrTopicRecreated) || !strings.Contains(err.Error(), topic) {
+		t.Fatalf("Run = %v, muốn ErrTopicRecreated nêu topic %s", err, topic)
+	}
+}
+
+// Topic chỉ bị xoá, chưa tạo lại: cổng chờ. Bản ghi nằm trong hàng đợi, không lỗi, không bỏ.
+func TestIngest_TopicDeletedKeepsRecords(t *testing.T) {
+	t.Parallel()
+	topic := testkit.Topic(t, 1)
+	pki := testkit.NewPKI(t)
+	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
+	gw := startGateway(t, pki, options{topic: topic}, source{"web-01", web})
+	conn, err := gw.dial(t, &web)
+	if err != nil {
+		t.Fatalf("dial web-01: %v", err)
+	}
+	send := func(i int) {
+		if _, err := conn.Write(append(syslog("web-01", i, 0), '\n')); err != nil {
+			t.Fatalf("gửi: %v", err)
+		}
+	}
+	send(0)
+	gw.waitAcked(t, "web-01", 1, 30*time.Second)
+
+	testkit.DeleteTopic(t, topic)
+	for i := 1; i <= 20; i++ {
+		send(i)
+	}
+	// Đủ lâu để producer hỏi lại metadata vài lần; bỏ bản ghi vì "không thấy topic" sẽ lộ ở đây.
+	select {
+	case <-gw.finished:
+		t.Fatalf("cổng dừng khi topic chỉ bị xoá: %v", gw.runErr)
+	case <-time.After(10 * time.Second):
+	}
+	if acked, failed := gw.acked("web-01"), gw.metric(t, "siem_ingest_publish_errors_total", nil); acked != 1 || failed != 0 {
+		t.Errorf("đã nhận %d, lỗi ghi %v; muốn 1 và 0", acked, failed)
+	}
+	if gw.queued(t, "web-01") == 0 {
+		t.Error("hàng đợi trống: 20 bản ghi không còn chờ")
+	}
+
+	// Tạo lại thì đó là topic khác: cổng dừng như bài trên, và lúc này mới xả hàng đợi.
+	testkit.CreateTopic(t, topic, 1)
+	if err := gw.waitExit(t, 30*time.Second); !errors.Is(err, kafkax.ErrTopicRecreated) {
+		t.Fatalf("Run = %v, muốn ErrTopicRecreated", err)
 	}
 }

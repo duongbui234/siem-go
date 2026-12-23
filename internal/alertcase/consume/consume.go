@@ -138,7 +138,9 @@ func (l *Loop) Run(ctx context.Context, p *health.Probe) error {
 				break // tắt: bản ghi vừa rồi đã xong, phần còn lại đọc lại lần sau
 			}
 		}
-		l.commit(ctx, recs[:done])
+		if err := l.commit(ctx, recs[:done]); err != nil {
+			return err
+		}
 		if errors.Is(stop, errStopping) {
 			return nil
 		}
@@ -149,17 +151,22 @@ func (l *Loop) Run(ctx context.Context, p *health.Probe) error {
 }
 
 // commit ghi offset của phần đã xong trong lô; chạy cả khi đang tắt vì phần đó đã bền ở PostgreSQL.
-func (l *Loop) commit(ctx context.Context, recs []*kgo.Record) {
+// Lỗi commit thường chỉ log: lô được đọc lại. Riêng topic bị tạo lại thì trả lỗi để dừng target.
+func (l *Loop) commit(ctx context.Context, recs []*kgo.Record) error {
 	if len(recs) == 0 {
 		l.kafka.AllowRebalance()
-		return
+		return nil
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 	defer cancel()
 	if err := l.kafka.Commit(cctx, recs...); err != nil {
+		if errors.Is(err, kafkax.ErrTopicRecreated) {
+			return err
+		}
 		// Không mất và không đếm hai lần: lô được đọc lại và mọi signal_id đã có.
 		l.log.WarnContext(ctx, "commit alert offsets", logging.KeyError, err, logging.KeyCount, len(recs))
 	}
+	return nil
 }
 
 // errStopping báo tiến trình tắt khi bản ghi chưa ghi được.

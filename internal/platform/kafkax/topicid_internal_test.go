@@ -2,9 +2,13 @@ package kafkax
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
 )
 
 // answer dựng phần trả lời fetch của một broker cho topic "t": mã topic và n bản ghi.
@@ -61,5 +65,18 @@ func TestSplit_TopicID(t *testing.T) {
 				t.Errorf("TopicID = %v, %v; muốn mã %d", id, ok, tt.wantID)
 			}
 		})
+	}
+}
+
+// UNKNOWN_TOPIC_ID thành ErrTopicRecreated và errclass xếp nó vào Bug. kerr coi mã này là tạm thời,
+// nên để nguyên thì vòng thử lại của writer chạy mãi.
+func TestRecreated(t *testing.T) {
+	t.Parallel()
+	got := recreated(fmt.Errorf("write: %w", kerr.UnknownTopicID))
+	if !errors.Is(got, ErrTopicRecreated) || errclass.Of(got) != errclass.Bug || !Unusable(got) {
+		t.Errorf("recreated(UNKNOWN_TOPIC_ID) = %v, lớp %v", got, errclass.Of(got))
+	}
+	if other := kerr.NotLeaderForPartition; recreated(other) != error(other) { //nolint:errorlint // đúng giá trị cũ, không bọc thêm
+		t.Errorf("recreated(%v) = %v, muốn giữ nguyên", other, recreated(other))
 	}
 }
