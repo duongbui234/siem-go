@@ -85,7 +85,7 @@ Vì sao kẻ tấn công không chọn được dữ liệu để hai thứ khá
 ("a", "b|c")  → 00000001 61        00000003 62 7c 63     khác nhau ngay byte thứ tư
 ```
 
-Hàm mới đứng cạnh hàm cũ tới ticket 15. Hàm cũ nằm trong `legacy.go`; hai hàm cũ trùng tên được đổi thành `LegacySyslogEventID` và `LegacyAlertID`. `NewAlertID` và `ScheduledSignalID` chép danh sách thực thể ra trước khi xếp, để không đảo thứ tự slice của người gọi.
+Hàm mới đứng cạnh hàm cũ tới ticket 15. Hàm cũ nằm trong `legacy.go`; hai hàm cũ trùng tên được đổi thành `LegacySyslogEventID` và `LegacyAlertID`. `NewAlertID` và `ScheduledSignalID` chép danh sách thực thể ra trước khi xếp, để không đảo thứ tự slice của người gọi; hai trường trùng tên thì xếp tiếp theo giá trị.
 
 ### 3.2 Cấu hình
 

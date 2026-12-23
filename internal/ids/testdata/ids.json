@@ -44,6 +44,56 @@
       "func": "AuditEventID",
       "number": 42,
       "want": "cce0ca9fc1f70b0db85028a24bb7579d"
+    },
+    {
+      "name": "tín hiệu của luật tức thời",
+      "func": "InstantSignalID",
+      "rule_id": "ssh-brute-force",
+      "parent": "6aa7d8d9e6c78289694051300d93f900",
+      "want": "593f485e40bd9805778ebfe49974033e"
+    },
+    {
+      "name": "tín hiệu của luật theo lịch",
+      "func": "ScheduledSignalID",
+      "rule_id": "ssh-brute-force",
+      "entity": [{"name": "src_endpoint.ip", "value": "203.0.113.9"}],
+      "time": "2026-12-23T01:00:00Z",
+      "want": "5ca97bc4ecb635590378105f88b53fc3"
+    },
+    {
+      "name": "cảnh báo, một trường thực thể",
+      "func": "NewAlertID",
+      "rule_id": "ssh-brute-force",
+      "entity": [{"name": "src_endpoint.ip", "value": "203.0.113.9"}],
+      "time": "2026-12-23T01:00:00Z",
+      "want": "132311e678e47418eb01ebd1003e6f30d597641cdd382771240597249a90a915"
+    },
+    {
+      "name": "cảnh báo, hai trường thực thể",
+      "func": "NewAlertID",
+      "rule_id": "ssh-brute-force",
+      "entity": [{"name": "user.name", "value": "root"}, {"name": "src_endpoint.ip", "value": "203.0.113.9"}],
+      "time": "2026-12-23T01:00:00Z",
+      "want": "3524ad7f030a966a02ad8d67a64a590ad102176303579883f3d05b8ce8df6067"
+    },
+    {
+      "name": "cảnh báo tức thời có thực thể rỗng",
+      "func": "NewAlertID",
+      "rule_id": "ssh-brute-force",
+      "entity": [{"name": "event_id", "value": "6aa7d8d9e6c78289694051300d93f900"}],
+      "time": "2026-12-23T01:00:00Z",
+      "want": "b39a355c5797d411b04b048b23df0597d3c8d3f734c417b5a9e9468682941d8d"
+    },
+    {
+      "name": "token khối ghi",
+      "func": "BlockToken",
+      "topic_id": "0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516",
+      "partition": 7,
+      "first": 120,
+      "last": 219,
+      "shard": 0,
+      "refill": 0,
+      "want": "b1279abaf6bcca19aa21ff7acbecc62c0304c8151078eeedacb6f427d6a75b42"
     }
   ]
 }

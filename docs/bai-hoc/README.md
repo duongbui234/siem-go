@@ -6,7 +6,7 @@ Người đọc: biết TypeScript và NestJS, đang học Go. `docs/hoc/` là t
 
 ## Danh sách bài
 
-Đã viết: [giai đoạn 0, bài 02](giai-doan-0/02-tim-goc-truoc-khi-cho.md), [bài 04](giai-doan-0/04-chay-ca-chuong-trinh-trong-test.md), [bài 05](giai-doan-0/05-tat-em.md), [bài 06](giai-doan-0/06-byte-va-bam.md). Danh sách của mỗi giai đoạn được chốt cùng LLD và ticket của nó; khái niệm Go của từng khối ở mục 5 của tệp giai đoạn trong [ke-hoach/](../ke-hoach/README.md). Bài nằm ở `docs/bai-hoc/giai-doan-N/`, xuất hiện cùng commit với mã của ticket.
+Đã viết: [giai đoạn 0, bài 02](giai-doan-0/02-tim-goc-truoc-khi-cho.md), [bài 04](giai-doan-0/04-chay-ca-chuong-trinh-trong-test.md), [bài 05](giai-doan-0/05-tat-em.md), [bài 06](giai-doan-0/06-byte-va-bam.md), [bài 07](giai-doan-0/07-kieu-rieng.md). Danh sách của mỗi giai đoạn được chốt cùng LLD và ticket của nó; khái niệm Go của từng khối ở mục 5 của tệp giai đoạn trong [ke-hoach/](../ke-hoach/README.md). Bài nằm ở `docs/bai-hoc/giai-doan-N/`, xuất hiện cùng commit với mã của ticket.
 
 **Giai đoạn 0**, dự kiến, chốt cùng [LLD 02](../thiet-ke/02-chot-hop-dong-du-lieu.md). Số bài là số ticket. Ticket 01 và 03 chỉ có cấu hình nên không có bài.
 

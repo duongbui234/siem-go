@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -37,7 +39,35 @@ type goldenCase struct {
 	RecordID string  `json:"record_id"`
 	Parent   string  `json:"parent"` // mã sự kiện cha, hex
 	Number   uint64  `json:"number"` // số bản ghi, số dòng, số phần tử hay số kiểm toán
-	Want     string  `json:"want"`
+
+	RuleID string        `json:"rule_id"`
+	Entity []entityField `json:"entity"`
+	Time   time.Time     `json:"time"` // đầu cửa sổ hay đầu khoảng gộp
+
+	TopicID   uuid.UUID `json:"topic_id"`
+	Partition int32     `json:"partition"`
+	First     int64     `json:"first"`
+	Last      int64     `json:"last"`
+	Shard     uint32    `json:"shard"`
+	Refill    uint32    `json:"refill"`
+
+	Want string `json:"want"`
+}
+
+// entityField là dạng JSON của ids.EntityField; kiểu của gói không mang thẻ json vì nó không đi qua
+// JSON ở đâu khác.
+type entityField struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// entity đổi danh sách trong tệp thành kiểu của gói, giữ nguyên thứ tự khai.
+func (c goldenCase) entity() []ids.EntityField {
+	out := make([]ids.EntityField, len(c.Entity))
+	for i, f := range c.Entity {
+		out[i] = ids.EntityField(f)
+	}
+	return out
 }
 
 // loadGolden đọc testdata/ids.json. Trường lạ là lỗi, để gõ sai tên một đầu vào không lặng lẽ
@@ -78,6 +108,14 @@ func (c goldenCase) compute(t *testing.T, g golden) string {
 		return ids.SplitEventID(parseEventID(t, c.Parent), c.Number).String()
 	case "AuditEventID":
 		return ids.AuditEventID(g.InstallID, c.Number).String()
+	case "InstantSignalID":
+		return ids.InstantSignalID(g.InstallID, c.RuleID, parseEventID(t, c.Parent)).String()
+	case "ScheduledSignalID":
+		return ids.ScheduledSignalID(g.InstallID, c.RuleID, c.entity(), c.Time).String()
+	case "NewAlertID":
+		return ids.NewAlertID(g.InstallID, c.RuleID, c.entity(), c.Time).String()
+	case "BlockToken":
+		return ids.BlockToken(c.TopicID, c.Partition, c.First, c.Last, c.Shard, c.Refill)
 	default:
 		t.Fatalf("testdata/ids.json: hàm lạ %q", c.Func)
 		return ""
@@ -113,7 +151,10 @@ func TestIDs_Golden_INV11_T27(t *testing.T) {
 		})
 	}
 	// Xoá nhầm một hàng thì công thức đó hết được canh mà bài vẫn xanh, nên đòi đủ mặt.
-	for _, f := range []string{"SyslogEventID", "HTTPEventID", "ConnectorEventID", "SplitEventID", "AuditEventID"} {
+	for _, f := range []string{
+		"SyslogEventID", "HTTPEventID", "ConnectorEventID", "SplitEventID", "AuditEventID",
+		"InstantSignalID", "ScheduledSignalID", "NewAlertID", "BlockToken",
+	} {
 		if !covered[f] {
 			t.Errorf("testdata/ids.json không có hàng nào cho %s", f)
 		}
@@ -171,6 +212,53 @@ func TestEventID_RetrySameBatch_INV11(t *testing.T) {
 				t.Errorf("3 lần gửi %d bản ghi ra %d mã khác nhau, muốn %d", len(lines), len(seen), len(lines))
 			}
 		})
+	}
+}
+
+// TestEntityOrder_SameKey_INV05: đảo hai trường thực thể trong tệp luật không đổi được khoá, nên
+// tính lại cửa sổ cũ vẫn cập nhật đúng cảnh báo cũ. Slice của người gọi giữ nguyên thứ tự.
+func TestEntityOrder_SameKey_INV05(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	ip := ids.EntityField{Name: "src_endpoint.ip", Value: "203.0.113.9"}
+	user := ids.EntityField{Name: "user.name", Value: "root"}
+	for name, key := range map[string]func([]ids.EntityField) string{
+		"tín hiệu": func(e []ids.EntityField) string {
+			return ids.ScheduledSignalID(install, "r", e, start).String()
+		},
+		"cảnh báo": func(e []ids.EntityField) string { return ids.NewAlertID(install, "r", e, start).String() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			declared := []ids.EntityField{user, ip}
+			want := key([]ids.EntityField{ip, user})
+			if got := key(declared); got != want {
+				t.Errorf("đảo thứ tự: %s, muốn %s", got, want)
+			}
+			if !slices.Equal(declared, []ids.EntityField{user, ip}) {
+				t.Errorf("slice của người gọi bị đổi thành %v", declared)
+			}
+			// Giá trị đổi chỗ giữa hai trường là thực thể khác, không phải đổi thứ tự khai.
+			swapped := []ids.EntityField{{Name: ip.Name, Value: user.Value}, {Name: user.Name, Value: ip.Value}}
+			if got := key(swapped); got == want {
+				t.Errorf("đổi giá trị giữa hai trường vẫn ra %s", got)
+			}
+		})
+	}
+}
+
+// TestWindowStart_SameInstant_INV05: cùng một thời điểm ở múi giờ khác ra cùng khoá, để máy chạy ở
+// đâu cũng không đổi định danh; mili giây khác nhau thì khoá khác.
+func TestWindowStart_SameInstant_INV05(t *testing.T) {
+	t.Parallel()
+	utc := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	entity := []ids.EntityField{{Name: "user.name", Value: "root"}}
+	want := ids.NewAlertID(install, "r", entity, utc)
+	if got := ids.NewAlertID(install, "r", entity, utc.In(time.FixedZone("ICT", 7*3600))); got != want {
+		t.Errorf("múi giờ khác ra %s, muốn %s", got, want)
+	}
+	if got := ids.NewAlertID(install, "r", entity, utc.Add(time.Millisecond)); got == want {
+		t.Errorf("lệch 1 ms vẫn ra %s", got)
 	}
 }
 

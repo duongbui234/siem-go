@@ -1,5 +1,5 @@
-// Package ids tính các định danh tất định của siem-go: mã sự kiện, mã tín hiệu, mã cảnh báo
-// (ADR-0024, ADR-0036; công thức và giá trị mẫu ở LLD 02 mục 3.1).
+// Package ids tính các định danh tất định của siem-go: mã sự kiện, mã tín hiệu, mã cảnh báo và
+// token khử trùng của khối ghi (ADR-0024, ADR-0036; công thức và giá trị mẫu ở LLD 02 mục 3.1).
 //
 // Tất định nghĩa là cùng đầu vào luôn ra cùng định danh: bản phát lại sau khi một dịch vụ sập sinh
 // lại đúng định danh cũ, nên phép đếm theo định danh khác nhau vẫn đúng. Kho sự kiện không tự bỏ
@@ -7,8 +7,9 @@
 //
 // Cách ghép: chuỗi đem băm gồm nhiều phần, mỗi phần là 4 byte độ dài (big-endian) rồi chính nó, nên
 // không giá trị nào giả được ranh giới giữa hai phần (T-27). Chữ là UTF-8 nguyên văn; số là 8 byte
-// big-endian; UUID và băm là byte thô. Phần đầu là tên công thức kèm phiên bản, phần hai là loại.
-// Định danh là các byte đầu của SHA-256 của chuỗi đó.
+// big-endian, thời điểm là số mili giây epoch; UUID và băm là byte thô. Phần đầu là tên công thức
+// kèm phiên bản; riêng mã sự kiện có thêm phần thứ hai là loại. Định danh là SHA-256 của chuỗi đó,
+// lấy 16 byte đầu, hoặc đủ 32 byte với mã cảnh báo và token.
 //
 // Đổi công thức là đổi hợp đồng: cần ADR và tăng phiên bản trong tên công thức. Giá trị mẫu ở
 // testdata/ids.json phải đỏ trước khi được sửa.
@@ -17,15 +18,25 @@
 package ids
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
 
-// eventScheme là tên công thức của mã sự kiện, phần đầu tiên của chuỗi đem băm.
-const eventScheme = "siem-v2"
+// Tên công thức, là phần đầu tiên của chuỗi đem băm. Đuôi là phiên bản: đổi công thức nào thì tăng
+// đúng đuôi đó.
+const (
+	eventScheme  = "siem-v2"
+	signalScheme = "signal-v1"
+	alertScheme  = "alert-v1"
+	blockScheme  = "block-v2"
+)
 
 // idBufSize là cỡ mảng trên stack để ghép chuỗi: đủ cho mã nguồn và mã lô thường gặp. Dài hơn thì
 // append tự cấp phát, kết quả không đổi.
@@ -42,6 +53,17 @@ type SignalID [16]byte
 
 // String trả hex chữ thường 32 ký tự.
 func (id SignalID) String() string { return hex.EncodeToString(id[:]) }
+
+// AlertID là mã cảnh báo, đủ 32 byte (ADR-0036 mục 6): String ra 64 ký tự hex như ràng buộc
+// PostgreSQL và API đang có.
+type AlertID [32]byte
+
+// String trả hex chữ thường 64 ký tự.
+func (id AlertID) String() string { return hex.EncodeToString(id[:]) }
+
+// EntityField là một trường thực thể của luật, ví dụ {src_endpoint.ip, 203.0.113.9}; luật khai một
+// hoặc hai trường (ADR-0034). Value đến từ log nên chứa được mọi ký tự.
+type EntityField struct{ Name, Value string }
 
 // HTTPEventID là mã của dòng thứ line (đếm từ 0) trong lô batchID mà nguồn sourceID gửi qua HTTP;
 // HEC và OTLP dùng cùng công thức, mỗi sự kiện của lô là một dòng. content được băm riêng trước khi
@@ -99,6 +121,78 @@ func AuditEventID(install uuid.UUID, seq uint64) EventID {
 	return eventID(appendNumber(appendHead(buf[:0], eventScheme, "audit", install), seq))
 }
 
+// InstantSignalID là mã tín hiệu của luật tức thời: luật ruleID khớp sự kiện event. Chạy lại cùng
+// sự kiện qua cùng luật, kể cả sau khi sửa luật, ra đúng mã cũ.
+func InstantSignalID(install uuid.UUID, ruleID string, event EventID) SignalID {
+	var buf [idBufSize]byte
+	b := appendRule(buf[:0], signalScheme, install, ruleID)
+	return signalID(appendPart(b, event[:]))
+}
+
+// ScheduledSignalID là mã tín hiệu của luật theo lịch cho một thực thể trong cửa sổ bắt đầu lúc
+// windowStart. Cửa sổ đang mở được tính nhiều lần: số đếm lớn dần còn mã giữ nguyên. Thứ tự của
+// entity không quan trọng, và slice của người gọi không bị đổi.
+func ScheduledSignalID(install uuid.UUID, ruleID string, entity []EntityField, windowStart time.Time) SignalID {
+	var buf [idBufSize]byte
+	b := appendRule(buf[:0], signalScheme, install, ruleID)
+	return signalID(appendTime(appendEntity(b, entity), windowStart))
+}
+
+// NewAlertID là khoá cảnh báo. start là đầu cửa sổ với luật theo lịch, đầu khoảng gộp với luật tức
+// thời; luật tức thời gặp thực thể rỗng thì truyền một trường tên event_id, giá trị là mã sự kiện
+// dạng hex. Phiên bản luật không nằm trong khoá: sửa luật rồi tính lại cửa sổ cũ thì cập nhật cảnh
+// báo cũ (INV-05). Thứ tự của entity không quan trọng, và slice của người gọi không bị đổi.
+func NewAlertID(install uuid.UUID, ruleID string, entity []EntityField, start time.Time) AlertID {
+	var buf [idBufSize]byte
+	b := appendRule(buf[:0], alertScheme, install, ruleID)
+	return sha256.Sum256(appendTime(appendEntity(b, entity), start))
+}
+
+// BlockToken là insert_deduplication_token của một khối ghi kho: dải [first, last] của partition
+// trong topic có mã topicID, shard đích và số lần đọc bù (0 ở đường thường). Dùng mã topic chứ
+// không dùng tên, vì topic xoá rồi tạo lại đếm offset lại từ 0 và token cũ sẽ làm ClickHouse bỏ dữ
+// liệu mới. Số lần đọc bù đổi token, để ghi lại được khối mà Keeper đã nhớ nhưng bản sao đang thiếu
+// (ADR-0024). Trả 64 ký tự hex.
+func BlockToken(topicID [16]byte, partition int32, first, last int64, shard, refill uint32) string {
+	var buf [idBufSize]byte
+	b := appendPart(buf[:0], blockScheme)
+	b = appendPart(b, topicID[:])
+	b = appendNumber(b, uint64(partition)) //nolint:gosec // G115: giữ nguyên bit, partition và offset của Kafka không âm
+	b = appendNumber(b, uint64(first))     //nolint:gosec // G115: như trên
+	b = appendNumber(b, uint64(last))      //nolint:gosec // G115: như trên
+	b = appendNumber(b, uint64(shard))
+	sum := sha256.Sum256(appendNumber(b, uint64(refill)))
+	return hex.EncodeToString(sum[:])
+}
+
+// appendRule nối ba phần mở đầu chung của mã tín hiệu và mã cảnh báo.
+func appendRule(b []byte, scheme string, install uuid.UUID, ruleID string) []byte {
+	b = appendPart(b, scheme)
+	b = appendPart(b, install[:])
+	return appendPart(b, ruleID)
+}
+
+// appendEntity nối từng cặp (tên, giá trị), xếp theo tên. Chép ra mảng riêng rồi mới xếp: xếp tại
+// chỗ sẽ đảo thứ tự slice của người gọi. Trùng tên thì xếp tiếp theo giá trị, để kết quả không phụ
+// thuộc thứ tự đưa vào trong mọi trường hợp.
+func appendEntity(b []byte, entity []EntityField) []byte {
+	var arr [2]EntityField // ADR-0034: một hoặc hai trường
+	sorted := append(arr[:0], entity...)
+	slices.SortFunc(sorted, func(a, z EntityField) int {
+		return cmp.Or(strings.Compare(a.Name, z.Name), strings.Compare(a.Value, z.Value))
+	})
+	for _, f := range sorted {
+		b = appendPart(appendPart(b, f.Name), f.Value)
+	}
+	return b
+}
+
+// appendTime nối thời điểm t dạng mili giây epoch: không phụ thuộc múi giờ, và bỏ phần dưới mili
+// giây vì kho chỉ giữ tới mili giây.
+func appendTime(b []byte, t time.Time) []byte {
+	return appendNumber(b, uint64(t.UnixMilli())) //nolint:gosec // G115: giữ nguyên bit, thời điểm trước 1970 vẫn ra byte riêng
+}
+
 // appendHead nối ba phần mở đầu chung: tên công thức, loại và mã bản cài. Loại đứng ngay sau tên để
 // hai loại có cùng các phần còn lại không bao giờ ra cùng mã.
 func appendHead(b []byte, scheme, kind string, install uuid.UUID) []byte {
@@ -120,6 +214,13 @@ func appendPart[P string | []byte](b []byte, part P) []byte {
 func appendNumber(b []byte, n uint64) []byte {
 	b = binary.BigEndian.AppendUint32(b, 8)
 	return binary.BigEndian.AppendUint64(b, n)
+}
+
+// signalID băm chuỗi đã ghép và lấy 16 byte đầu, cùng độ dài với mã sự kiện vì tín hiệu được ghi
+// vào kho sự kiện.
+func signalID(b []byte) SignalID {
+	sum := sha256.Sum256(b)
+	return SignalID(sum[:16])
 }
 
 // eventID băm chuỗi đã ghép và lấy 16 byte đầu: 128 bit đủ để hai sự kiện khác nhau không trùng mã,
