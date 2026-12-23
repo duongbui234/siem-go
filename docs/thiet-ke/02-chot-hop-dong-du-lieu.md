@@ -450,6 +450,7 @@ func (p *Probe) SetDependency(name string, up bool)    // vào thân /readyz và
 | Đang tắt | 503 | `{"status":"stopping",…}` |
 | Kiểu `single` | 200 | Thêm `"note":"this installation does not survive losing its machine"` |
 
+- Cổng quản trị phục vụ trước khi target chạy. Chưa target nào đăng ký cũng là chưa khởi động xong, nên 503: trước đó khe này trả 200 khi cửa syslog chưa mở.
 - Phụ thuộc chỉ có trong thân **sau** lần dùng đầu tiên. Nhiều target cùng dùng một hệ thì "down" thắng.
 - Trạng thái đến từ việc thật: INSERT, commit, ghi Kafka. Cổng quản trị không tự hỏi hệ nào, nên hệ treo không làm nó treo theo. **Cái mất:** `ingest` chạy riêng mà không có log nào đi qua thì không biết Kafka chết.
 

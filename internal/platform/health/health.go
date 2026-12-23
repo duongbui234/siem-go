@@ -11,7 +11,7 @@ import (
 )
 
 // Checker gom trạng thái sẵn sàng của mọi target trong tiến trình.
-// Tiến trình sẵn sàng khi mọi target đã báo sẵn sàng và chưa bắt đầu tắt.
+// Tiến trình sẵn sàng khi đã có target đăng ký, mọi target đã báo sẵn sàng và chưa bắt đầu tắt.
 type Checker struct {
 	onReady      func()    // chỉ đọc sau NewChecker
 	readyOnce    sync.Once // onReady chạy đúng một lần
@@ -54,10 +54,15 @@ func (c *Checker) Probe(name string) *Probe {
 // trước khi target ngừng nhận việc, để bộ cân bằng tải rút tiến trình ra sớm nhất.
 func (c *Checker) ShuttingDown() { c.shuttingDown.Store(true) }
 
-// notReady trả tên các target chưa sẵn sàng; rỗng và không tắt nghĩa là sẵn sàng.
+// notReady trả tên các target chưa sẵn sàng; rỗng và không tắt nghĩa là sẵn sàng. Chưa target nào
+// đăng ký thì cũng chưa sẵn sàng: cổng quản trị phục vụ trước khi target chạy, và "mọi target đã
+// sẵn sàng" đúng một cách rỗng sẽ mời bộ cân bằng tải gửi việc vào một cổng chưa mở.
 func (c *Checker) notReady() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if len(c.probes) == 0 {
+		return []string{"no target registered"}
+	}
 	var names []string
 	for _, p := range c.probes {
 		if !p.ready.Load() {
