@@ -1,6 +1,6 @@
 # LLD 02. Chốt hợp đồng dữ liệu
 
-**Trạng thái:** Bản nháp, chờ ddevtk duyệt.
+**Trạng thái:** Chấp nhận (ddevtk, 23/12/2026), gồm cả bảy chỗ có cái mất ở mục 12.
 
 **Thuộc giai đoạn:** [giai đoạn 0](../ke-hoach/giai-doan-0.md). **Spec:** [.scratch/giai-doan-0/spec.md](../../.scratch/giai-doan-0/spec.md). **Ticket:** [.scratch/giai-doan-0/issues/](../../.scratch/giai-doan-0/issues/), 24 ticket; ddevtk nhận cách chia ngày 23/12/2026.
 
@@ -20,7 +20,7 @@
 - [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
 - [x] 9. Chuyển đổi từ mã hiện có (mục 8)
 - [x] 10. Việc còn mở không chặn mã (mục 11)
-- [ ] 11. ddevtk đã duyệt
+- [x] 11. ddevtk đã duyệt
 
 ## 1. Phạm vi
 

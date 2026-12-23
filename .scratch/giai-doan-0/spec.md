@@ -6,7 +6,7 @@ Khu vực: ids, ingest, normalize, sink, storage, alertcase, siemctl, app, platf
 
 Kế hoạch gốc: [giai-doan-0.md](../../docs/ke-hoach/giai-doan-0.md). Quyết định: [ADR-0021](../../docs/adr/0021-kafka-la-diem-ben.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0036](../../docs/adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](../../docs/adr/0037-mot-engine-va-fsync.md), [0038](../../docs/adr/0038-kafka-4-3-2.md). Số đo: [báo cáo ngày 23/12/2026](../../docs/nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md).
 
-Thiết kế chi tiết: [LLD 02](../../docs/thiet-ke/02-chot-hop-dong-du-lieu.md), chờ ddevtk duyệt. Ticket: [issues/](issues/), cách chia đã được nhận ngày 23/12/2026. **Chưa viết mã** cho tới khi LLD được duyệt.
+Thiết kế chi tiết: [LLD 02](../../docs/thiet-ke/02-chot-hop-dong-du-lieu.md), ddevtk duyệt ngày 23/12/2026. Ticket: [issues/](issues/), cách chia đã được nhận ngày 23/12/2026.
 
 ## Tiêu chí thoát
 
