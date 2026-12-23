@@ -10,29 +10,50 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/twmb/franz-go/pkg/kadm"
 
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/siemctl"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
-// Seam: siemctl.Run(migrate up) trên ClickHouse và PostgreSQL thật của lab (LLD 02 mục 3.3), mỗi bài
-// một database riêng ở cả hai phía.
+// Seam: siemctl.Run(migrate up) trên Kafka, ClickHouse và PostgreSQL thật của lab (LLD 02 mục 3.3,
+// 3.5), mỗi bài một database riêng ở hai kho và một tiền tố topic riêng.
 
 const (
 	idA = "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10"
 	idB = "0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516"
 )
 
-// migrateEnv trả biến môi trường đủ để `migrate up` chạy trên hai database cho trước; extra đứng sau
-// nên đè được giá trị trước. Mật khẩu là giá trị công khai của lab.
-func migrateEnv(chDB string, pg logging.Secret, extra ...string) []string {
+// topicPrefix trả một tiền tố topic chỉ bài này dùng, và xoá năm topic mang nó khi bài xong.
+func topicPrefix(t *testing.T) string {
+	t.Helper()
+	prefix := testkit.Name(t, "ctl") + "-"
+	t.Cleanup(func() {
+		n := kafkax.NewNames(prefix)
+		// Topic chưa được tạo thì trả lỗi theo từng topic, không phải lỗi của cả lời gọi.
+		if _, err := testkit.Admin(t).DeleteTopics(context.Background(), n.IngestRaw, n.EventsNorm, n.Alert, n.IngestRawDLQ, n.EventsNormDLQ); err != nil {
+			t.Logf("xoá topic của %s: %v", prefix, err)
+		}
+	})
+	return prefix
+}
+
+// migrateEnv trả biến môi trường đủ để `migrate up` chạy với tiền tố topic và hai database cho
+// trước; extra đứng sau nên đè được giá trị trước. Ba biến install.* đứng đầu. Mật khẩu là giá trị
+// công khai của lab.
+func migrateEnv(prefix, chDB string, pg logging.Secret, extra ...string) []string {
 	user, password := testkit.ClickHouseAdmin()
 	env := []string{
 		"SIEM_INSTALL_PROFILE=lab", "SIEM_INSTALL_DESIGN_EPS=5", "SIEM_INSTALL_DESIGN_LOG_BYTES=310",
+		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
+		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
 		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
 		"SIEM_CLICKHOUSE_DATABASE=" + chDB,
 		"SIEM_CLICKHOUSE_ADMIN_USER=" + user,
@@ -87,8 +108,9 @@ func TestMigrate_InstallID_Lifecycle(t *testing.T) {
 	t.Parallel()
 	pg, _ := testkit.PostgresDatabase(t)
 	ch := testkit.ClickHouseDatabase(t)
+	prefix := topicPrefix(t)
 
-	out, err := migrate(t, migrateEnv(ch, pg, "SIEM_INSTALL_ID="+idA))
+	out, err := migrate(t, migrateEnv(prefix, ch, pg, "SIEM_INSTALL_ID="+idA))
 	if err != nil {
 		t.Fatalf("cài mới: %v\n%s", err, out)
 	}
@@ -101,7 +123,7 @@ func TestMigrate_InstallID_Lifecycle(t *testing.T) {
 	if id, profile := postgresIdentity(t, pg); id != idA || profile != "lab" {
 		t.Errorf("siem.install = %s %s, muốn %s lab", id, profile, idA)
 	}
-	if out, err = migrate(t, migrateEnv(ch, pg, "SIEM_INSTALL_ID="+idA)); err != nil {
+	if out, err = migrate(t, migrateEnv(prefix, ch, pg, "SIEM_INSTALL_ID="+idA)); err != nil {
 		t.Fatalf("chạy lại: %v\n%s", err, out)
 	}
 	if got := storeID(t, ch); got != idA {
@@ -114,9 +136,9 @@ func TestMigrate_InstallID_Lifecycle(t *testing.T) {
 		env  []string
 		want []string
 	}{
-		{name: "kho trống", env: migrateEnv(empty, pg, "SIEM_INSTALL_ID="+idA), want: []string{"-new-store", idA}},
-		{name: "kiểu cài khác", env: migrateEnv(ch, pg, "SIEM_INSTALL_ID="+idA, "SIEM_INSTALL_PROFILE=cluster"), want: []string{`"cluster"`, `"lab"`}},
-		{name: "mã khác", env: migrateEnv(ch, pg, "SIEM_INSTALL_ID="+idB), want: []string{idA, idB}},
+		{name: "kho trống", env: migrateEnv(prefix, empty, pg, "SIEM_INSTALL_ID="+idA), want: []string{"-new-store", idA}},
+		{name: "kiểu cài khác", env: migrateEnv(prefix, ch, pg, "SIEM_INSTALL_ID="+idA, "SIEM_INSTALL_PROFILE=cluster"), want: []string{`"cluster"`, `"lab"`}},
+		{name: "mã khác", env: migrateEnv(prefix, ch, pg, "SIEM_INSTALL_ID="+idB), want: []string{idA, idB}},
 	}
 	for _, tt := range refused {
 		out, err := migrate(t, tt.env)
@@ -133,7 +155,7 @@ func TestMigrate_InstallID_Lifecycle(t *testing.T) {
 		t.Errorf("database %s đã được tạo dù migrate bị từ chối", empty)
 	}
 
-	if out, err = migrate(t, migrateEnv(empty, pg, "SIEM_INSTALL_ID="+idA), "-new-store"); err != nil {
+	if out, err = migrate(t, migrateEnv(prefix, empty, pg, "SIEM_INSTALL_ID="+idA), "-new-store"); err != nil {
 		t.Fatalf("-new-store: %v\n%s", err, out)
 	}
 	if got := storeID(t, empty); got != idA {
@@ -153,7 +175,7 @@ func TestMigrate_GeneratesInstallID(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Bỏ ba biến install.* của migrateEnv để tệp quyết định.
-	env := migrateEnv(ch, pg)[3:]
+	env := migrateEnv(topicPrefix(t), ch, pg)[3:]
 
 	out, err := migrate(t, env, "-config", path)
 	if err != nil {
@@ -171,5 +193,134 @@ func TestMigrate_GeneratesInstallID(t *testing.T) {
 	}
 	if out, err = migrate(t, append(env, "SIEM_INSTALL_ID="+m[1]), "-config", path); err != nil {
 		t.Fatalf("chạy lại với mã đã chép: %v\n%s", err, out)
+	}
+}
+
+// topicConfig đọc giá trị đang có hiệu lực của một mục cấu hình topic.
+func topicConfig(t *testing.T, topic, key string) string {
+	t.Helper()
+	resp, err := testkit.Admin(t).DescribeTopicConfigs(t.Context(), topic)
+	if err != nil || len(resp) != 1 || resp[0].Err != nil {
+		t.Fatalf("đọc cấu hình %s: %v %v", topic, err, resp)
+	}
+	for _, c := range resp[0].Configs {
+		if c.Key == key {
+			return c.MaybeValue()
+		}
+	}
+	t.Fatalf("%s không có mục %s", topic, key)
+	return ""
+}
+
+// waitTopicConfig chờ tới khi mục key của topic có giá trị want. Sửa cấu hình được xác nhận trước
+// khi mọi broker áp nó, nên đọc ngay có thể còn thấy giá trị cũ.
+func waitTopicConfig(t *testing.T, topic, key, want string) {
+	t.Helper()
+	got := topicConfig(t, topic, key)
+	for deadline := time.Now().Add(10 * time.Second); got != want; got = topicConfig(t, topic, key) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s của %s = %s, muốn %s", key, topic, got, want)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// setTopicConfig đặt một mục cấu hình như người vận hành làm bằng công cụ của Kafka.
+func setTopicConfig(t *testing.T, topic, key, value string) {
+	t.Helper()
+	_, err := testkit.Admin(t).AlterTopicConfigs(t.Context(), []kadm.AlterConfig{{Op: kadm.SetConfig, Name: key, Value: &value}}, topic)
+	if err != nil {
+		t.Fatalf("đặt %s=%s cho %s: %v", key, value, topic, err)
+	}
+	waitTopicConfig(t, topic, key, value)
+}
+
+// Lệnh cài tạo năm topic đúng bảng, chạy lại thì không đổi gì; giá trị giữ lâu hơn mức tính ra
+// được để nguyên và in cả hai số, giá trị thiếu được nâng lên (INV-01).
+func TestMigrate_NeverShrinksTopic_INV01(t *testing.T) {
+	t.Parallel()
+	pg, _ := testkit.PostgresDatabase(t)
+	prefix := topicPrefix(t)
+	env := migrateEnv(prefix, testkit.ClickHouseDatabase(t), pg, "SIEM_INSTALL_ID="+idA)
+	names := kafkax.NewNames(prefix)
+
+	out, err := migrate(t, env)
+	if err != nil {
+		t.Fatalf("cài mới: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"kafka topic " + names.IngestRaw + ": created with 12 partitions, replication 3, keeping 53431579 bytes",
+		"kafka topic " + names.Alert + ": created with 6 partitions",
+		"kafka topic " + names.EventsNormDLQ + ": created with 3 partitions",
+		"kafka keeps 72 hours of logs at 5 events/s with 310-byte log lines",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("đầu ra thiếu %q:\n%s", want, out)
+		}
+	}
+	for _, spec := range kafkax.Topics(names, install.Lab, kafkax.Load{EPS: 5, LogBytes: 310}) {
+		testkit.WaitTopic(t, spec.Name, spec.Partitions)
+	}
+	computed := topicConfig(t, names.EventsNorm, "retention.bytes")
+	if got := topicConfig(t, names.EventsNorm, "min.insync.replicas"); got != "2" {
+		t.Errorf("min.insync.replicas = %s, muốn 2", got)
+	}
+
+	setTopicConfig(t, names.IngestRaw, "retention.bytes", "999999999")
+	setTopicConfig(t, names.EventsNorm, "retention.bytes", "1000")
+	setTopicConfig(t, names.Alert, "retention.ms", "-1")
+	out, err = migrate(t, env)
+	if err != nil {
+		t.Fatalf("chạy lại: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"kafka topic " + names.IngestRaw + ": unchanged; kept retention.bytes=999999999, computed 53431579",
+		"kafka topic " + names.EventsNorm + ": set retention.bytes=" + computed + " (was 1000)",
+		"kafka topic " + names.Alert + ": unchanged; kept retention.ms=-1, computed 604800000",
+		"kafka topic " + names.IngestRawDLQ + ": unchanged\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("đầu ra thiếu %q:\n%s", want, out)
+		}
+	}
+	// events.norm được nâng lại; chờ nó thấy được rồi mới đọc ingest.raw, để một lần hạ nhầm (nếu có)
+	// cũng đã kịp lan tới broker.
+	waitTopicConfig(t, names.EventsNorm, "retention.bytes", computed)
+	if got := topicConfig(t, names.IngestRaw, "retention.bytes"); got != "999999999" {
+		t.Errorf("retention.bytes của ingest.raw = %s, muốn giữ 999999999", got)
+	}
+}
+
+// Topic có sẵn sai số partition: migrate từ chối, nêu số đang có và số cần, không tự đổi, và không
+// sửa gì khác.
+func TestMigrate_RefusesPartitionChange_INV01(t *testing.T) {
+	t.Parallel()
+	pg, _ := testkit.PostgresDatabase(t)
+	ch := testkit.ClickHouseDatabase(t)
+	prefix := topicPrefix(t)
+	names := kafkax.NewNames(prefix)
+	testkit.CreateTopic(t, names.EventsNorm, 48)
+
+	out, err := migrate(t, migrateEnv(prefix, ch, pg, "SIEM_INSTALL_ID="+idA))
+	if err == nil || siemctl.ExitCode(err) != 1 {
+		t.Fatalf("lỗi = %v, muốn từ chối với mã 1\n%s", err, out)
+	}
+	for _, want := range []string{"nothing was changed", names.EventsNorm, "48 partitions", "need 12"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("lỗi %q không nêu %s", err, want)
+		}
+	}
+	topics, err := testkit.Admin(t).ListTopics(t.Context(), names.IngestRaw, names.EventsNorm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if topics.Has(names.IngestRaw) {
+		t.Errorf("%s đã được tạo dù migrate bị từ chối", names.IngestRaw)
+	}
+	if n := len(topics[names.EventsNorm].Partitions); n != 48 {
+		t.Errorf("%s có %d partition, muốn giữ 48", names.EventsNorm, n)
+	}
+	if got := testkit.ClickHouseExec(t, "SELECT count() FROM system.databases WHERE name = '"+ch+"'"); strings.TrimSpace(got) != "0" {
+		t.Errorf("database %s đã được tạo dù migrate bị từ chối", ch)
 	}
 }

@@ -29,6 +29,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/alertcase"
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/normalize"
+	pinstall "github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -87,20 +88,12 @@ type install struct {
 	client testkit.Pair // chứng chỉ của nguồn web-01
 }
 
-// newInstall dựng mọi thứ một bản cài cần trước khi chạy, như người cài làm: tạo topic, chạy
-// siemctl migrate up, soạn Registry, cấp chứng chỉ.
+// newInstall dựng mọi thứ một bản cài cần trước khi chạy, như người cài làm: chạy siemctl migrate
+// up (tạo cả topic), soạn Registry, cấp chứng chỉ.
 func newInstall(t *testing.T) *install {
 	t.Helper()
 	in := &install{prefix: testkit.Name(t, "e2e") + "-", chDB: testkit.ClickHouseDatabase(t), pki: testkit.NewPKI(t)}
 	in.client = in.pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
-
-	names := kafkax.NewNames(in.prefix)
-	for _, topic := range []string{names.IngestRaw, names.EventsNorm, names.Alert} {
-		testkit.CreateTopic(t, topic, 3)
-	}
-	for _, topic := range []string{names.IngestRawDLQ, names.EventsNormDLQ} {
-		testkit.CreateTopic(t, topic, 1)
-	}
 
 	pg, _ := testkit.PostgresDatabase(t)
 	in.migrate(t, pg)
@@ -150,8 +143,9 @@ func newInstall(t *testing.T) *install {
 // installID là mã bản cài của các bài e2e. Mỗi bài có database riêng nên dùng chung được.
 const installID = "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10"
 
-// migrate chạy `siemctl migrate up` lên database ClickHouse và PostgreSQL của bản cài. Mật khẩu là
-// giá trị công khai của lab: tài khoản thuộc cả máy chủ, mọi bài phải đặt cùng một giá trị.
+// migrate chạy `siemctl migrate up` lên Kafka, ClickHouse và PostgreSQL của bản cài, rồi chờ mọi
+// broker biết năm topic nó tạo. Đăng ký xoá topic khi bài xong. Mật khẩu là giá trị công khai của
+// lab: tài khoản thuộc cả máy chủ, mọi bài phải đặt cùng một giá trị.
 func (in *install) migrate(t *testing.T, pg logging.Secret) {
 	t.Helper()
 	user, password := testkit.ClickHouseAdmin()
@@ -160,6 +154,8 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 		"SIEM_INSTALL_PROFILE=lab",
 		"SIEM_INSTALL_DESIGN_EPS=5",
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
+		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
+		"SIEM_KAFKA_TOPIC_PREFIX=" + in.prefix,
 		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
 		"SIEM_CLICKHOUSE_DATABASE=" + in.chDB,
 		"SIEM_CLICKHOUSE_ADMIN_USER=" + user,
@@ -170,10 +166,20 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 	for _, account := range []string{"WRITER", "READER"} {
 		env = append(env, "SIEM_PASSWORD_SIEM_"+account+"="+chtest.Password.Reveal())
 	}
+	names := kafkax.NewNames(in.prefix)
+	t.Cleanup(func() {
+		if _, err := testkit.Admin(t).DeleteTopics(context.Background(),
+			names.IngestRaw, names.EventsNorm, names.Alert, names.IngestRawDLQ, names.EventsNormDLQ); err != nil {
+			t.Logf("xoá topic: %v", err)
+		}
+	})
 	defer testkit.LockPostgresRoles(t)()
 	var out bytes.Buffer
 	if err := siemctl.Run(t.Context(), []string{"migrate", "up"}, env, &out); err != nil {
 		t.Fatalf("siemctl migrate up: %v\n%s", err, out.String())
+	}
+	for _, spec := range kafkax.Topics(names, pinstall.Lab, kafkax.Load{EPS: 5, LogBytes: 310}) {
+		testkit.WaitTopic(t, spec.Name, spec.Partitions)
 	}
 }
 

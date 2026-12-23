@@ -28,7 +28,8 @@ func TestRunUsageErrors(t *testing.T) {
 		},
 		{
 			name: "thiếu mọi biến khi up", args: []string{"migrate", "up"},
-			want: "SIEM_CLICKHOUSE_ADDR, SIEM_CLICKHOUSE_ADMIN_USER, SIEM_CLICKHOUSE_ADMIN_PASSWORD, SIEM_POSTGRES_ADMIN_DSN, " +
+			want: "SIEM_CLICKHOUSE_ADDR, SIEM_KAFKA_BROKERS, SIEM_CLICKHOUSE_ADMIN_USER, SIEM_CLICKHOUSE_ADMIN_PASSWORD, " +
+				"SIEM_POSTGRES_ADMIN_DSN, " +
 				"SIEM_PASSWORD_SIEM_WRITER, SIEM_PASSWORD_SIEM_READER, SIEM_PASSWORD_SIEM_APP",
 		},
 		{
@@ -55,5 +56,20 @@ func TestRunUsageErrors(t *testing.T) {
 				t.Errorf("siemctl không được đòi install.id: %v", err)
 			}
 		})
+	}
+}
+
+// Dung lượng Kafka tính từ tải thiết kế và độ dài log. Hai số không có mặc định: thiếu một trong hai
+// thì `migrate up` là dùng sai và nêu đúng mục thiếu, thay vì dựng topic theo một số không ai chọn.
+func TestRetentionBytes_MissingLoad(t *testing.T) {
+	t.Parallel()
+	for set, want := range map[string]string{
+		"SIEM_INSTALL_DESIGN_EPS=5":         "install.design_log_bytes",
+		"SIEM_INSTALL_DESIGN_LOG_BYTES=310": "install.design_eps",
+	} {
+		err := Run(t.Context(), []string{"migrate", "up"}, []string{"SIEM_INSTALL_PROFILE=lab", set}, &bytes.Buffer{})
+		if ExitCode(err) != 2 || !strings.Contains(err.Error(), want) {
+			t.Errorf("chỉ có %s: lỗi = %v, muốn mã 2 nêu %s", set, err, want)
+		}
 	}
 }

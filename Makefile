@@ -107,22 +107,19 @@ check: ## Đúng tập kiểm CI chạy; chạy trước mỗi commit
 
 LAB_COMPOSE = docker compose -f deploy/lab/compose.yaml
 
-# Service cần dựng; bỏ trống là tất cả. CI chỉ dựng ba hệ mà test integration cần.
+# Service cần dựng; bỏ trống là tất cả. CI chỉ dựng ba hệ mà test integration cần. Phải gồm Kafka,
+# ClickHouse và PostgreSQL, vì lab-up cài lên cả ba.
 LAB_SERVICES ?=
 
 .PHONY: lab-up
-lab-up: ## Dựng lab (Kafka 3 broker, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger), tạo topic rồi kiểm
+lab-up: ## Dựng lab (Kafka 3 broker, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger), cài rồi kiểm
 	@start=$$(date +%s); \
-	$(LAB_COMPOSE) up -d --wait --wait-timeout 300 $(LAB_SERVICES) && scripts/lab-topics.sh && LAB_SERVICES="$(LAB_SERVICES)" scripts/lab-check.sh; rc=$$?; \
+	$(LAB_COMPOSE) up -d --wait --wait-timeout 300 $(LAB_SERVICES) && $(MAKE) --no-print-directory migrate && LAB_SERVICES="$(LAB_SERVICES)" scripts/lab-check.sh; rc=$$?; \
 	echo "lab-up: $$(( $$(date +%s) - start )) giây"; exit $$rc
 
 .PHONY: lab-check
 lab-check: ## Kiểm lab đang chạy đúng thiết kế (cổng, phiên bản, cấu hình Kafka)
 	scripts/lab-check.sh
-
-.PHONY: lab-topics
-lab-topics: ## Tạo topic Kafka của sản phẩm trên lab (chạy lại an toàn)
-	scripts/lab-topics.sh
 
 .PHONY: lab-recreate-check
 lab-recreate-check: ## Tạo lại ba broker Kafka, kiểm dữ liệu còn nguyên (lab đang chạy)
@@ -145,7 +142,7 @@ LAB_MIGRATE_ENV = \
 	SIEM_PASSWORD_SIEM_APP=lab-only-postgres
 
 .PHONY: migrate
-migrate: ## Áp lược đồ ClickHouse và PostgreSQL lên lab (siemctl migrate up)
+migrate: ## Áp lược đồ ClickHouse, PostgreSQL và tạo topic Kafka lên lab (siemctl migrate up)
 	$(LAB_MIGRATE_ENV) $(GO) run ./cmd/siemctl migrate up -config deploy/lab/siem.yaml
 
 .PHONY: migrate-check

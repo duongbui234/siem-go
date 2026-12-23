@@ -183,6 +183,17 @@ func DeleteTopic(t testing.TB, name string) {
 	}
 }
 
+// WaitTopic chặn tới khi mọi broker biết topic name với đủ partitions partition và 3 bản sao đồng
+// bộ. Dùng cho topic do mã đang thử tạo (siemctl); topic do testkit tạo đã được chờ sẵn (TD-22).
+func WaitTopic(t testing.TB, name string, partitions int32) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	defer cancel()
+	if err := waitTopic(ctx, client(t), name, int(partitions), 3); err != nil {
+		t.Fatalf("testkit.WaitTopic: %s: %v (%s)", name, err, labHint)
+	}
+}
+
 // waitTopic chặn tới khi mọi broker trong KafkaBrokers() trả metadata của topic với đủ partition,
 // mỗi partition có bản chính và đủ replicas bản sao đang đồng bộ. Hết hạn của ctx thì trả lỗi nêu
 // tên broker còn thiếu và thiếu gì.

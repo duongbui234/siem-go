@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Kiểm lab đúng thiết kế, không chỉ "đã chạy". `make lab-up` gọi ở cuối; chạy riêng được.
 #
+# Topic của sản phẩm không kiểm ở đây: `make lab-up` chạy `siemctl migrate up` trước, và lệnh đó tạo
+# hay từ chối chúng theo danh sách trong Go.
+#
 # Mỗi kiểm in một dòng "ok" hoặc "HỎNG" kèm tên; mã thoát khác 0 khi có kiểm hỏng.
 # LAB_SERVICES="a b c" thì chỉ kiểm chừng ấy service (CI không dựng Prometheus, Grafana, Jaeger);
 # bỏ trống là mọi service của Compose.
@@ -13,8 +16,7 @@
 #   4. Đủ 3 broker Kafka trong cụm, mỗi broker một rack.
 #   5. Topic mới tạo nhận đúng cấu hình bền của ADR-0021: RF 3, ISR đủ 3,
 #      min.insync.replicas=2, unclean.leader.election.enable=false.
-#   6. Topic của sản phẩm (scripts/lab-topics.sh) có mặt với đúng số partition.
-#   7. ClickHouse đã nạp cấu hình máy chủ của deploy/clickhouse/config.d/siem.xml (Keeper,
+#   6. ClickHouse đã nạp cấu hình máy chủ của deploy/clickhouse/config.d/siem.xml (Keeper,
 #      storage policy siem_hot, macros); thiếu thì không tạo được bảng nhân bản.
 set -uo pipefail
 
@@ -84,7 +86,7 @@ check_version() { # tên, phiên bản mong đợi, phiên bản thật
 ch=$("${compose[@]}" exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" -q "SELECT version()"' 2>/dev/null)
 check_version clickhouse "$(tag_of clickhouse/clickhouse-server)" "$ch"
 
-# --- 7. Cấu hình máy chủ ClickHouse ----------------------------------------------
+# --- 6. Cấu hình máy chủ ClickHouse ----------------------------------------------
 # Đứng trước phần Kafka vì phần đó thoát sớm khi không broker nào chạy.
 chq() { "${compose[@]}" exec -T clickhouse sh -c "clickhouse-client --user \"\$CLICKHOUSE_USER\" --password \"\$CLICKHOUSE_PASSWORD\" -q \"$1\"" 2>/dev/null; }
 [ "$(chq "SELECT count() FROM system.zookeeper WHERE path = '/' AND name = 'keeper'")" = "1" ] \
@@ -156,15 +158,5 @@ if kafka kafka-topics.sh --create --topic "$topic" --partitions 3 >/dev/null 2>&
 else
   bad "tạo topic thử" "không tạo được topic RF 3 (thiếu broker?)"
 fi
-
-# --- 6. Topic của sản phẩm ----------------------------------------------------
-# Một lệnh describe mọi topic thay vì mỗi topic một lệnh: mỗi lệnh là một JVM mất vài giây.
-described=$(kafka kafka-topics.sh --describe 2>/dev/null)
-for entry in ingest.raw:48 events.norm:48 alert:12 ingest.raw.dlq:6 events.norm.dlq:6; do
-  name=${entry%%:*} want=${entry##*:}
-  # Dòng mẫu: "Topic: alert\tTopicId: …\tPartitionCount: 12\tReplicationFactor: 3\t…".
-  have=$(awk -F'\t' -v name="$name" '$1 == "Topic: " name { for (i = 2; i <= NF; i++) if (split($i, kv, ": ") == 2 && kv[1] == "PartitionCount") print kv[2] }' <<<"$described")
-  if [ "$have" = "$want" ]; then ok "topic $name ($want partition)"; else bad "topic $name" "muốn $want partition, thấy '${have}' (make lab-topics)"; fi
-done
 
 exit "$fail"

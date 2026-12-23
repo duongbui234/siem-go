@@ -57,7 +57,7 @@ Cần Go 1.27 và Docker.
 make            # xem các lệnh
 make loggen     # sinh log mẫu 10 giây ra màn hình
 make check      # mọi bước kiểm mà CI chạy
-make lab-up     # dựng lab, chỉ nghe trên 127.0.0.1
+make lab-up     # dựng lab (chỉ nghe trên 127.0.0.1), áp lược đồ và tạo topic Kafka
 
 go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/truth.jsonl
 ```

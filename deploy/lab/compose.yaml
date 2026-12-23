@@ -39,7 +39,7 @@ x-kafka-env: &kafka-env
   KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
   KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
   KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
-  # Topic chỉ tạo tường minh (scripts/lab-topics.sh), không tạo ngầm khi produce nhầm tên.
+  # Topic chỉ tạo tường minh (siemctl migrate up), không tạo ngầm khi produce nhầm tên.
   KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
   KAFKA_NUM_PARTITIONS: "3"
   KAFKA_HEAP_OPTS: -Xms512m -Xmx512m

@@ -204,10 +204,12 @@ func Topics(n Names, p install.Profile, load Load) []TopicSpec // Load{EPS, LogB
 
 Hai topic chính tính theo [bảng ở khối 0.5](../ke-hoach/giai-doan-0.md#05-topic-và-kiểu-cài). Ba topic nhỏ theo `design_eps`: `alert` là `eps × 1 MiB`, từ 8 MiB tới 1 GiB; hai topic lỗi là `eps × 2 MiB`, từ 16 MiB tới 2 GiB. Cận dưới của `segment.bytes` là 1 MiB vì Kafka 4.3.2 từ chối số nhỏ hơn 1.048.576. `max.message.bytes` là 1 MiB ở mọi topic.
 
-**`siemctl migrate up`** với từng topic: chưa có thì tạo kèm cấu hình; có rồi thì so và chỉnh. Hai việc nó không tự làm:
+**`siemctl migrate up`** với từng topic: chưa có thì tạo kèm cấu hình; có rồi thì so và chỉnh. Ngoài các mục trong `TopicSpec`, nó đặt `cleanup.policy=delete` và `unclean.leader.election.enable=false`. Mọi topic được đọc và so **trước khi** sửa bất cứ thứ gì. Những việc nó không tự làm:
 
 - Số partition lệch: lỗi, nêu số đang có và số cần. Không tự thêm, không tự xoá.
-- `retention.bytes` hoặc `retention.ms` đang **lớn hơn** mức tính ra: giữ nguyên và in cả hai số. Người vận hành muốn giảm thì tự chạy lệnh của Kafka.
+- Số bản sao ít hơn mức cần: lỗi. Kafka không đổi được bằng cấu hình; phải chuyển partition bằng công cụ của nó.
+- `retention.bytes` hoặc `retention.ms` đang **lớn hơn** mức tính ra (kể cả `-1`, không giới hạn): giữ nguyên và in cả hai số. Người vận hành muốn giảm thì tự chạy lệnh của Kafka.
+- `min.insync.replicas` đang cao hơn mức cần mà vẫn không quá số bản sao: giữ nguyên và in cả hai số.
 
 **`siem-go`:**
 

@@ -1,7 +1,7 @@
 // Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Có một lệnh:
-// `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn ghi mã bản cài (LLD 02
-// mục 3.3). siemctl đọc cùng mục cấu hình với siem-go (config.Load), còn mật khẩu quản trị chỉ lấy
-// từ biến môi trường của riêng nó.
+// `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
+// (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). siemctl đọc cùng mục cấu hình với siem-go
+// (config.Load), còn mật khẩu quản trị chỉ lấy từ biến môi trường của riêng nó.
 package siemctl
 
 import (
@@ -14,12 +14,14 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb/pgmigrate"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -32,6 +34,10 @@ const usage = "usage: siemctl migrate up|down [-config path] [-new-store]"
 // installLock là khoá advisory của PostgreSQL mà `migrate up` giữ trong lúc đọc rồi ghi mã bản cài.
 // Không có nó, hai lệnh chạy cùng lúc trên bản cài mới sinh hai mã và ghi cả hai vào kho.
 const installLock = 0x7369656d_696e7374 // "siem" "inst"
+
+// topicTimeout là hạn của mỗi lượt đọc hay sửa topic. Kafka không trả lời thì migrate báo lỗi thay
+// vì treo.
+const topicTimeout = time.Minute
 
 // clickhouseAccounts là tài khoản trong migrations/clickhouse/accounts.sql (06-1 mục 6.4).
 var clickhouseAccounts = []string{"siem_writer", "siem_reader"}
@@ -92,6 +98,8 @@ func Run(ctx context.Context, args, env []string, out io.Writer) error {
 
 type migrateConfig struct {
 	install           config.Install
+	kafka             kafkax.Config
+	topics            kafkax.Names
 	clickhouse        chquery.Config
 	postgresAdmin     logging.Secret
 	clickhousePasswds map[string]logging.Secret
@@ -99,8 +107,8 @@ type migrateConfig struct {
 }
 
 // loadMigrateConfig đọc cấu hình chung (config.Load) và các biến bí mật riêng của siemctl. Thiếu gì
-// thì liệt kê hết một lần. up đòi thêm mục install.* (trừ install.id, lần đầu được sinh) và mật
-// khẩu của mọi tài khoản sẽ tạo.
+// thì liệt kê hết một lần. up đòi thêm mục install.* (trừ install.id, lần đầu được sinh), địa chỉ
+// Kafka và mật khẩu của mọi tài khoản sẽ tạo.
 func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, error) {
 	shared, err := config.Load(env, path)
 	if err != nil {
@@ -123,8 +131,13 @@ func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, err
 	if len(shared.ClickHouse.Addr) == 0 {
 		missing = append(missing, "SIEM_CLICKHOUSE_ADDR")
 	}
+	if isUp && len(shared.Kafka.Brokers) == 0 {
+		missing = append(missing, "SIEM_KAFKA_BROKERS")
+	}
 	cfg := migrateConfig{
 		install: shared.Install,
+		kafka:   kafkax.Config{Brokers: shared.Kafka.Brokers, ClientID: "siemctl"},
+		topics:  kafkax.NewNames(shared.Kafka.TopicPrefix),
 		clickhouse: chquery.Config{
 			Addr:     shared.ClickHouse.Addr,
 			Database: shared.ClickHouse.Database,
@@ -157,9 +170,9 @@ func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, err
 // passwordVar trả tên biến mật khẩu của một tài khoản: siem_writer → SIEM_PASSWORD_SIEM_WRITER.
 func passwordVar(account string) string { return "SIEM_PASSWORD_" + strings.ToUpper(account) }
 
-// up áp lược đồ rồi ghi mã bản cài. Thứ tự: khoá, đọc ba chỗ giữ mã, quyết định, và chỉ khi không
-// có gì lệch mới sửa. Ghi vào kho trước PostgreSQL: dở giữa chừng thì lần chạy sau thấy "trống
-// PostgreSQL, kho có A" và ghi nốt, không cần -new-store.
+// up áp lược đồ, tạo topic rồi ghi mã bản cài. Thứ tự: khoá, đọc ba chỗ giữ mã và các topic, quyết
+// định, và chỉ khi không có gì lệch mới sửa. Ghi vào kho trước PostgreSQL: dở giữa chừng thì lần
+// chạy sau thấy "trống PostgreSQL, kho có A" và ghi nốt, không cần -new-store.
 func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, log *slog.Logger) error {
 	m, err := chmigrate.New(ctx, cfg.clickhouse, migrations.ClickHouse(), cfg.clickhousePasswds, log)
 	if err != nil {
@@ -191,6 +204,15 @@ func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, lo
 	if err != nil {
 		return fmt.Errorf("install identity, nothing was changed: %w", err)
 	}
+	topics, err := kafkax.NewTopicAdmin(cfg.kafka)
+	if err != nil {
+		return err
+	}
+	defer topics.Close()
+	changes, err := planTopics(ctx, topics, cfg)
+	if err != nil {
+		return fmt.Errorf("kafka topics, nothing was changed: %w", err)
+	}
 
 	if _, err := m.Up(ctx); err != nil {
 		return fmt.Errorf("clickhouse: %w", err)
@@ -203,6 +225,11 @@ func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, lo
 	if err != nil {
 		return fmt.Errorf("postgres: %w", err)
 	}
+	actx, cancel := context.WithTimeout(ctx, topicTimeout)
+	defer cancel()
+	if err := topics.Apply(actx, changes); err != nil {
+		return err
+	}
 	if plan.writeStore {
 		if err := m.SetInstallID(ctx, plan.id); err != nil {
 			return err
@@ -214,11 +241,30 @@ func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, lo
 		}
 	}
 	report(out, cfg.clickhouse.Database, chv, pgv)
+	reportTopics(out, cfg.install, changes)
 	if plan.printID {
 		_, _ = fmt.Fprintf(out, "\ninstall id is %s: put it in the configuration of every siem-go process, "+
 			"either install.id in the YAML file or\nSIEM_INSTALL_ID=%s\n", plan.id, plan.id)
 	}
 	return nil
+}
+
+// planTopics đọc năm topic của bản cài trên Kafka và trả việc phải làm; không sửa gì.
+func planTopics(ctx context.Context, admin *kafkax.TopicAdmin, cfg migrateConfig) ([]kafkax.TopicChange, error) {
+	ctx, cancel := context.WithTimeout(ctx, topicTimeout)
+	defer cancel()
+	load := kafkax.Load{EPS: cfg.install.DesignEPS, LogBytes: cfg.install.DesignLogBytes}
+	return admin.Plan(ctx, kafkax.Topics(cfg.topics, cfg.install.Profile, load))
+}
+
+// reportTopics in việc đã làm với từng topic, rồi lời hứa về thời gian giữ kèm hai con số mà nó dựa
+// vào: người cài phải thấy 72 giờ chỉ đúng ở tải nào.
+func reportTopics(out io.Writer, in config.Install, changes []kafkax.TopicChange) {
+	for _, c := range changes {
+		_, _ = fmt.Fprintln(out, c)
+	}
+	_, _ = fmt.Fprintf(out, "kafka keeps 72 hours of logs at %d events/s with %d-byte log lines; "+
+		"a higher rate or longer lines shorten that\n", in.DesignEPS, in.DesignLogBytes)
 }
 
 // connectAdmin mở một kết nối PostgreSQL bằng tài khoản quản trị (TD-11). Lỗi nêu máy và cổng,
