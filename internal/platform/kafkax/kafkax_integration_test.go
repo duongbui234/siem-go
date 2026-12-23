@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
@@ -124,6 +123,38 @@ func TestProduceSyncUnreachableReturnsError(t *testing.T) {
 	defer cancel()
 	if err := p.ProduceSync(ctx, records("nowhere", 1)...); err == nil {
 		t.Errorf("ProduceSync tới broker không tồn tại = nil, muốn lỗi")
+	}
+}
+
+// Ghi trước khi topic có rồi mới tạo topic: bản ghi nằm chờ và vẫn tới, không bị bỏ. Đây là ca
+// của broker chưa biết topic vừa tạo, và của topic bị xoá một lúc: bỏ bản ghi ở đó là mất log đã
+// nhận (TD-22, LLD 02 mục 3.6).
+//
+// Chờ 5 giây vì mặc định của franz-go bỏ bản ghi sau bốn lần metadata không thấy topic, đo được
+// khoảng 1 giây trên lab: chờ quá ngắn thì bài xanh cả khi producer vẫn bỏ.
+func TestProducer_UnknownTopicThenCreated(t *testing.T) {
+	t.Parallel()
+	topic := testkit.Name(t, "test")
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	done := make(chan error, 1) // đủ chỗ cho kết quả, để goroutine của franz-go không kẹt khi bài bỏ sớm
+	newProducer(t).Produce(ctx, records(topic, 1)[0], func(_ *kgo.Record, err error) { done <- err })
+
+	start := time.Now()
+	select {
+	case err := <-done:
+		t.Fatalf("sau %v bản ghi đã có kết quả (%v) dù topic chưa tồn tại", time.Since(start), err)
+	case <-time.After(5 * time.Second):
+	}
+	testkit.CreateTopic(t, topic, 1)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("bản ghi thất bại sau khi topic có: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("topic đã có mà bản ghi chưa được xác nhận: %v", ctx.Err())
 	}
 }
 
@@ -250,11 +281,7 @@ func TestPollHeld_BlocksRebalanceUntilAllowed(t *testing.T) {
 	topic := testkit.Topic(t, 2)
 	group := testkit.Name(t, "group")
 	// Chọn partition bằng tay để chắc chắn cả hai partition đều có bản ghi.
-	p, err := kgo.NewClient(kgo.SeedBrokers(testkit.KafkaBrokers()...), kgo.RecordPartitioner(kgo.ManualPartitioner()))
-	if err != nil {
-		t.Fatalf("client Kafka: %v", err)
-	}
-	defer p.Close()
+	p := testkit.Producer(t, kgo.RecordPartitioner(kgo.ManualPartitioner()))
 	produce := func(prefix string) {
 		t.Helper()
 		var recs []*kgo.Record
@@ -360,12 +387,8 @@ func TestCommitPositions_FencedAfterEviction(t *testing.T) {
 // evict xoá mọi thành viên khỏi nhóm từ bên ngoài, giống broker làm khi hết session timeout.
 func evict(t *testing.T, group string) {
 	t.Helper()
-	cl, err := kgo.NewClient(kgo.SeedBrokers(testkit.KafkaBrokers()...))
-	if err != nil {
-		t.Fatalf("client Kafka: %v", err)
-	}
-	defer cl.Close()
-	described, err := kadm.NewClient(cl).DescribeGroups(t.Context(), group)
+	cl := testkit.Producer(t)
+	described, err := testkit.Admin(t).DescribeGroups(t.Context(), group)
 	if err != nil {
 		t.Fatalf("DescribeGroups: %v", err)
 	}

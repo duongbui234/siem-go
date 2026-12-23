@@ -58,6 +58,7 @@ lint: lint-go lint-md lint-actions ## Mọi linter: Go, Markdown, workflow
 .PHONY: lint-go
 lint-go: ## golangci-lint theo .golangci.yml (F-01, F-02)
 	$(GOTOOL) golangci-lint run ./...
+	scripts/lint-proof.sh $(GOTOOL) golangci-lint
 
 .PHONY: lint-md
 lint-md: ## markdownlint theo .markdownlint-cli2.yaml (chỉ luật cấu trúc)

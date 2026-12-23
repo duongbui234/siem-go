@@ -226,13 +226,8 @@ func newEnv(t *testing.T, partitions int32) *env {
 		t.Fatalf("NewProducer: %v", err)
 	}
 	t.Cleanup(prod.Close)
-	cl, err := kgo.NewClient(kgo.SeedBrokers(testkit.KafkaBrokers()...))
-	if err != nil {
-		t.Fatalf("client Kafka: %v", err)
-	}
-	t.Cleanup(cl.Close)
 	return &env{
-		admin: admin, prod: prod, adm: kadm.NewClient(cl),
+		admin: admin, prod: prod, adm: testkit.Admin(t),
 		cfg: alertcase.Config{
 			Kafka:       kafka,
 			PostgresDSN: testkit.PostgresDSNAs(t, admin, "svc_alertcase", testkit.PostgresServicePassword),

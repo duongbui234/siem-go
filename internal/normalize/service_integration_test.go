@@ -137,7 +137,7 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 
 	// Commit chỉ sau khi events.norm và DLQ xác nhận: offset của nhóm phải tới hết 4 bản ghi.
 	// Chờ có hạn vì commit đi sau produce một chút.
-	adm := kadm.NewClient(mustClient(t))
+	adm := testkit.Admin(t)
 	deadline := time.Now().Add(30 * time.Second)
 	var committed int64
 	for time.Now().Before(deadline) {
@@ -167,14 +167,4 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 	if err := svc.Close(closeCtx); err != nil {
 		t.Errorf("Close = %v", err)
 	}
-}
-
-func mustClient(t *testing.T) *kgo.Client {
-	t.Helper()
-	cl, err := kgo.NewClient(kgo.SeedBrokers(testkit.KafkaBrokers()...))
-	if err != nil {
-		t.Fatalf("kgo.NewClient: %v", err)
-	}
-	t.Cleanup(cl.Close)
-	return cl
 }

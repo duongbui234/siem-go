@@ -52,12 +52,18 @@ type Producer struct{ cl *kgo.Client }
 
 // NewProducer tạo producer acks=all. Chưa kết nối ngay: broker không tới được thì
 // lỗi hiện ở ProduceSync, để target tự báo chưa sẵn sàng thay vì không khởi động.
+//
+// Broker chưa biết topic thì bản ghi chờ, không lỗi: ngay sau khi tạo topic có broker chưa kịp biết
+// nó (TD-22), và bỏ bản ghi ở đó là mất log đã nhận. Người gọi muốn thôi chờ thì huỷ ctx hoặc
+// Close. Cái mất: tên topic gõ sai không còn thành lỗi mà thành chờ.
 func NewProducer(cfg Config) (*Producer, error) {
 	if len(cfg.Brokers) == 0 {
 		return nil, ErrNoBrokers
 	}
 	cl, err := kgo.NewClient(append(cfg.opts(),
 		kgo.RequiredAcks(kgo.AllISRAcks()), // idempotent là mặc định của franz-go và cần acks=all
+		// Mặc định bỏ bản ghi sau khoảng 1 giây không thấy topic; -1 là không bao giờ bỏ vì lý do đó.
+		kgo.UnknownTopicRetries(-1),
 		// HLD mục 9: nén zstd; linger 5 ms (06-4 mục 3) đủ gom lô mà không thêm độ trễ Ack đáng kể.
 		kgo.ProducerBatchCompression(kgo.ZstdCompression()),
 		kgo.ProducerLinger(5*time.Millisecond),

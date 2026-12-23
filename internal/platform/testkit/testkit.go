@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
@@ -20,7 +21,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
@@ -48,18 +51,63 @@ func KafkaBrokers() []string {
 	return strings.Split(envOr("SIEM_TEST_KAFKA_BROKERS", defaultBrokers), ",")
 }
 
-// Topic tạo topic tên ngẫu nhiên với số partition cho trước và cấu hình mặc định của
-// broker (RF 3, min.insync.replicas 2 trên lab), xoá khi test xong.
+// client tạo một client franz-go nối tới lab với opts thêm vào, đóng khi test xong. Đây là chỗ duy
+// nhất testkit gọi kgo.NewClient, để mọi client của test cùng một chính sách.
+//
+// Luôn nén zstd như mã sản phẩm: mặc định của franz-go là snappy, và một khối snappy đã làm broker
+// Kafka 4.4.0 chết giữa lượt test (TD-25). opts đứng sau nên đè được mặc định khi một bài cần.
+func client(t testing.TB, opts ...kgo.Opt) *kgo.Client {
+	t.Helper()
+	base := []kgo.Opt{
+		kgo.SeedBrokers(KafkaBrokers()...),
+		kgo.ProducerBatchCompression(kgo.ZstdCompression()),
+	}
+	cl, err := kgo.NewClient(append(base, opts...)...)
+	if err != nil {
+		t.Fatalf("testkit: client Kafka: %v", err)
+	}
+	t.Cleanup(cl.Close)
+	return cl
+}
+
+// Producer trả client để một bài tự đặt bản ghi vào topic, đóng khi test xong. Dùng khi bài cần
+// điều mà kafkax không cho làm, ví dụ chọn partition bằng kgo.RecordPartitioner; còn lại thì dùng
+// kafkax.Producer, là thứ sản phẩm chạy.
+func Producer(t testing.TB, opts ...kgo.Opt) *kgo.Client {
+	t.Helper()
+	return client(t, opts...)
+}
+
+// Consumer trả client đọc topic từ đầu, không thuộc nhóm nào nên không commit gì, đóng khi test
+// xong. Bài dùng nó để nhìn thẳng vào topic mà không đụng offset của nhóm đang được thử.
+func Consumer(t testing.TB, topic string, opts ...kgo.Opt) *kgo.Client {
+	t.Helper()
+	base := []kgo.Opt{kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart())}
+	return client(t, append(base, opts...)...)
+}
+
+// Admin trả client quản trị (tạo, xoá topic, đọc offset của nhóm), đóng khi test xong.
+func Admin(t testing.TB) *kadm.Client {
+	t.Helper()
+	return kadm.NewClient(client(t))
+}
+
+// Topic tạo topic tên ngẫu nhiên và trả tên, xem CreateTopic.
 func Topic(t testing.TB, partitions int32) string {
 	t.Helper()
-	cl, err := kgo.NewClient(kgo.SeedBrokers(KafkaBrokers()...))
-	if err != nil {
-		t.Fatalf("testkit.Topic: client Kafka: %v", err)
-	}
-	adm := kadm.NewClient(cl)
-	t.Cleanup(cl.Close)
-
 	name := Name(t, "test")
+	CreateTopic(t, name, partitions)
+	return name
+}
+
+// CreateTopic tạo topic tên name với cấu hình mặc định của broker (RF 3, min.insync.replicas 2 trên
+// lab) và xoá khi test xong. Chỉ trả về khi TỪNG broker đã thấy đủ partition, bản chính và bản
+// sao, nên lần ghi hay đọc ngay sau đó không gặp broker chưa biết topic (TD-22). Bài cần tự chọn
+// tên (ghi trước khi topic có) thì gọi thẳng hàm này, còn lại dùng Topic.
+func CreateTopic(t testing.TB, name string, partitions int32) {
+	t.Helper()
+	cl := client(t)
+	adm := kadm.NewClient(cl)
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
 	defer cancel()
 	resp, err := adm.CreateTopic(ctx, partitions, -1, nil, name)
@@ -67,16 +115,74 @@ func Topic(t testing.TB, partitions int32) string {
 		err = resp.Err
 	}
 	if err != nil {
-		t.Fatalf("testkit.Topic: tạo %s: %v (%s)", name, err, labHint)
+		t.Fatalf("testkit.CreateTopic: tạo %s: %v (%s)", name, err, labHint)
 	}
+	// Đăng ký xoá trước khi chờ: chờ mà hỏng thì topic vẫn được dọn.
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
 		defer cancel()
 		if _, err := adm.DeleteTopics(ctx, name); err != nil {
-			t.Logf("testkit.Topic: xoá %s: %v", name, err)
+			t.Logf("testkit.CreateTopic: xoá %s: %v", name, err)
 		}
 	})
-	return name
+	if err := waitTopic(ctx, cl, name, int(partitions), int(resp.ReplicationFactor)); err != nil {
+		t.Fatalf("testkit.CreateTopic: %s: %v (%s)", name, err, labHint)
+	}
+}
+
+// waitTopic chặn tới khi mọi broker trong KafkaBrokers() trả metadata của topic với đủ partition,
+// mỗi partition có bản chính và đủ replicas bản sao đang đồng bộ. Hết hạn của ctx thì trả lỗi nêu
+// tên broker còn thiếu và thiếu gì.
+//
+// Hỏi thẳng từng broker vì mỗi broker có bản metadata riêng, cập nhật sau bộ điều khiển một khoảng;
+// hỏi "cụm" thì franz-go chọn một broker bất kỳ và không nói gì về các broker còn lại.
+func waitTopic(ctx context.Context, cl *kgo.Client, name string, partitions, replicas int) error {
+	addrs := KafkaBrokers()
+	// SeedBrokers trả tay cầm theo đúng thứ tự địa chỉ đã đưa vào SeedBrokers().
+	for i, b := range cl.SeedBrokers() {
+		gap := topicGap(ctx, b, name, partitions, replicas)
+		for gap != "" {
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("broker %s chưa thấy đủ topic: %s", addrs[i], gap)
+			case <-time.After(20 * time.Millisecond):
+			}
+			gap = topicGap(ctx, b, name, partitions, replicas)
+		}
+	}
+	return nil
+}
+
+// topicGap hỏi một broker về topic và trả mô tả chỗ còn thiếu; chuỗi rỗng là đủ. Lỗi mạng cũng là
+// một "chỗ thiếu" chứ không dừng ngay: broker vừa khởi động lại thì hỏi lại là được, còn broker
+// chết thì hết hạn và lỗi mang tên nó.
+func topicGap(ctx context.Context, b *kgo.Broker, name string, partitions, replicas int) string {
+	req := kmsg.NewPtrMetadataRequest()
+	rt := kmsg.NewMetadataRequestTopic()
+	rt.Topic = &name
+	req.Topics = append(req.Topics, rt)
+	req.AllowAutoTopicCreation = false
+	resp, err := req.RequestWith(ctx, b)
+	if err != nil {
+		return fmt.Sprintf("không trả lời: %v", err)
+	}
+	if len(resp.Topics) != 1 {
+		return fmt.Sprintf("trả về %d topic", len(resp.Topics))
+	}
+	got := resp.Topics[0]
+	if err := kerr.ErrorForCode(got.ErrorCode); err != nil {
+		return err.Error()
+	}
+	if len(got.Partitions) != partitions {
+		return fmt.Sprintf("có %d partition, muốn %d", len(got.Partitions), partitions)
+	}
+	for _, p := range got.Partitions {
+		if p.Leader < 0 || len(p.Replicas) != replicas || len(p.ISR) != replicas {
+			return fmt.Sprintf("partition %d: bản chính %d, %d bản sao, %d đang đồng bộ, muốn %d",
+				p.Partition, p.Leader, len(p.Replicas), len(p.ISR), replicas)
+		}
+	}
+	return ""
 }
 
 // PostgresDSN trả DSN của database siem trên lab, với quyền quản trị của lab.

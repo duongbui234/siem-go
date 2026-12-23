@@ -207,12 +207,7 @@ func (g *gateway) metric(t *testing.T, name string, labels map[string]string) fl
 // consume đọc đúng n bản ghi của topic, rồi kiểm không còn bản ghi thừa.
 func consume(t *testing.T, topic string, n int) []*kgo.Record {
 	t.Helper()
-	cl, err := kgo.NewClient(kgo.SeedBrokers(testkit.KafkaBrokers()...), kgo.ConsumeTopics(topic),
-		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cl.Close()
+	cl := testkit.Consumer(t, topic)
 	var out []*kgo.Record
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()

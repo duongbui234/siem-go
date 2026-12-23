@@ -397,13 +397,16 @@ func (p *Probe) SetDependency(name string, up bool)    // vào thân /readyz và
 
 ```go
 func Topic(t testing.TB, partitions int32) string  // trả về khi TỪNG broker thấy đủ partition, bản chính và bản sao
-func Producer(t testing.TB) *kgo.Client             // zstd
-func Consumer(t testing.TB, topic string) *kgo.Client
+func CreateTopic(t testing.TB, name string, partitions int32) // như Topic, cho bài cần tự chọn tên
+func Producer(t testing.TB, opts ...kgo.Opt) *kgo.Client      // zstd
+func Consumer(t testing.TB, topic string, opts ...kgo.Opt) *kgo.Client
 func Admin(t testing.TB) *kadm.Client
 func NewProxy(t testing.TB, target string) *Proxy   // Cut, Stall, Restore; thay ba bản đang có
 ```
 
-`forbidigo` cấm `kgo.NewClient` ngoài `kafkax` và `testkit`.
+`forbidigo` cấm `kgo.NewClient` ngoài mã sản phẩm của `kafkax` và `testkit`, kể cả trong test của `kafkax`. `scripts/lint-proof.sh` chạy linter trên một tệp cố ý vi phạm để luật không chết lặng lẽ.
+
+Producer của `kafkax` đặt `kgo.UnknownTopicRetries(-1)`: broker chưa biết topic thì bản ghi chờ tới khi người gọi huỷ `ctx` hoặc đóng client. Mặc định của `franz-go` bỏ bản ghi sau khoảng 1 giây (đo trên lab).
 
 **Bài thử đi hết đường** (`internal/e2e`, chỉ có tệp test, tag `integration`): mỗi bài một tiền tố topic, một database ClickHouse, một database PostgreSQL. Nó gọi `siemctl.Run` rồi `app.Run` ngay trong tiến trình test, gửi log qua cửa syslog TLS thật, đếm trong kho. Viết ở ticket 4, **trên mã cũ**, để canh cả đợt sửa phía sau.
 

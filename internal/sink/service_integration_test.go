@@ -66,12 +66,8 @@ func newWorld(t *testing.T, partitions int32) *world {
 	}
 	testkit.ClickHouseExec(t, "ALTER TABLE "+w.db+".events_local ADD CONSTRAINT no_poison CHECK user_name != '"+poison+"'")
 	var err error
-	w.cl, err = kgo.NewClient(kgo.SeedBrokers(testkit.KafkaBrokers()...), kgo.RecordPartitioner(kgo.ManualPartitioner()))
-	if err != nil {
-		t.Fatalf("client Kafka: %v", err)
-	}
-	t.Cleanup(w.cl.Close)
-	w.adm = kadm.NewClient(w.cl)
+	w.cl = testkit.Producer(t, kgo.RecordPartitioner(kgo.ManualPartitioner()))
+	w.adm = testkit.Admin(t)
 	w.search, err = chquery.Open(t.Context(), chtest.Config(w.db, "siem_search"))
 	if err != nil {
 		t.Fatalf("chquery.Open: %v", err)
@@ -274,11 +270,7 @@ func (w *world) end(topic string) int64 {
 func (w *world) read(topic string) []*kgo.Record {
 	w.t.Helper()
 	end := w.end(topic)
-	cl, err := kgo.NewClient(kgo.SeedBrokers(testkit.KafkaBrokers()...), kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
-	if err != nil {
-		w.t.Fatalf("client Kafka: %v", err)
-	}
-	defer cl.Close()
+	cl := testkit.Consumer(w.t, topic)
 	ctx, cancel := context.WithTimeout(w.t.Context(), 20*time.Second)
 	defer cancel()
 	var out []*kgo.Record

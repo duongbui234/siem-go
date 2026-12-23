@@ -44,6 +44,9 @@ linters:
         - pattern: ^fmt\.Sprintf$
           pkg: ^fmt$
           msg: "không dựng SQL bằng Sprintf; dùng tham số đặt tên, để không tiêm được SQL hay bỏ mất vị từ tenant (T-02)"
+        - pattern: ^kgo\.NewClient$
+          pkg: ^github\.com/twmb/franz-go/pkg/kgo$
+          msg: "tạo client Kafka qua kafkax (mã sản phẩm) hoặc testkit (test): client trần nén snappy và thiếu chính sách của kafkax (TD-25)"
 
     depguard:
       rules:
@@ -301,6 +304,12 @@ linters:
       - path-except: (^|/)internal/storage/|(^|/)internal/[^/]+/store/
         linters: [forbidigo]
         text: "Sprintf"
+      # Hai chỗ duy nhất được tạo client Kafka trần. Ở kafkax chỉ tệp mã sản phẩm (tên không có
+      # "_"), để test của chính nó cũng đi qua testkit; thêm tệp mới có "_" thì linter báo, tức là
+      # hỏng về phía an toàn.
+      - path: (^|/)internal/platform/(kafkax/[^_/]+\.go|testkit/[^/]+\.go)$
+        linters: [forbidigo]
+        text: "kgo\\.NewClient"
 
 issues:
   uniq-by-line: false          # mặc định chỉ báo một lỗi mỗi dòng, che mất lỗi thứ hai
