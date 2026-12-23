@@ -259,10 +259,7 @@ func (e *env) produce(t *testing.T, recs ...*kgo.Record) {
 // committed trả tổng offset đã commit của group trên topic: bằng số bản ghi đã xong khi đọc từ đầu.
 func (e *env) committed(t *testing.T, group string) int64 {
 	t.Helper()
-	offsets, err := e.adm.FetchOffsets(t.Context(), group)
-	if err != nil {
-		t.Fatalf("FetchOffsets: %v", err)
-	}
+	offsets := testkit.FetchOffsets(t, e.adm, group)
 	var n int64
 	offsets.Each(func(o kadm.OffsetResponse) {
 		if o.Topic == e.cfg.Topic {

@@ -204,10 +204,7 @@ func (w *world) eventually(what string, limit time.Duration, ok func() bool) {
 // committed trả offset đã commit và metadata của partition p; -1 khi chưa commit.
 func (w *world) committed(p int32) (int64, string) {
 	w.t.Helper()
-	resp, err := w.adm.FetchOffsets(w.t.Context(), w.group)
-	if err != nil {
-		w.t.Fatalf("FetchOffsets: %v", err)
-	}
+	resp := testkit.FetchOffsets(w.t, w.adm, w.group)
 	o, ok := resp.Lookup(w.topic, p)
 	if !ok {
 		return -1, ""

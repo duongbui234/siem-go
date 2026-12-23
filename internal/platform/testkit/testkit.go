@@ -92,6 +92,28 @@ func Admin(t testing.TB) *kadm.Client {
 	return kadm.NewClient(client(t))
 }
 
+// FetchOffsets trả offset đã commit của group. Trên cụm vừa dựng, broker chưa có coordinator cho
+// nhóm (topic __consumer_offsets được tạo ở lần dùng đầu) và trả lỗi tạm thời
+// COORDINATOR_NOT_AVAILABLE, thấy trên CI. Nên lỗi tạm thời thì hỏi lại tới 30 s; lỗi khác, hay
+// quá hạn, thì t.Fatalf.
+func FetchOffsets(t testing.TB, adm *kadm.Client, group string) kadm.OffsetResponses {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		offsets, err := adm.FetchOffsets(t.Context(), group)
+		if err == nil {
+			return offsets
+		}
+		if !kerr.IsRetriable(err) || time.Now().After(deadline) {
+			t.Fatalf("testkit.FetchOffsets %s: %v", group, err)
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("testkit.FetchOffsets %s: %v", group, t.Context().Err())
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
 // Topic tạo topic tên ngẫu nhiên và trả tên, xem CreateTopic.
 func Topic(t testing.TB, partitions int32) string {
 	t.Helper()

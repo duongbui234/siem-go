@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 
 	"github.com/duongbui234/siem-go/internal/alertcase"
 	"github.com/duongbui234/siem-go/internal/app"
@@ -367,6 +368,9 @@ func (r *running) waitStored(t *testing.T, want int) {
 func drained(t *testing.T, adm *kadm.Client, group, topic string) bool {
 	t.Helper()
 	lags, err := adm.Lag(t.Context(), group)
+	if kerr.IsRetriable(err) {
+		return false // cụm mới dựng: coordinator của nhóm chưa sẵn
+	}
 	if err != nil {
 		t.Fatalf("đọc lag của %s: %v", group, err)
 	}

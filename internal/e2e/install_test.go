@@ -115,10 +115,7 @@ func TestNormalize_InstallMismatchStops_INV01(t *testing.T) {
 			t.Errorf("%s có %d bản ghi, muốn 0", topic, n)
 		}
 	}
-	offsets, err := adm.FetchOffsets(t.Context(), kafkax.Group(in.prefix, normalize.Group))
-	if err != nil {
-		t.Fatalf("FetchOffsets: %v", err)
-	}
+	offsets := testkit.FetchOffsets(t, adm, kafkax.Group(in.prefix, normalize.Group))
 	offsets.Each(func(o kadm.OffsetResponse) {
 		if o.Topic == names.IngestRaw && o.At > 0 {
 			t.Errorf("normalizer đã commit tới %d ở partition %d, muốn chưa nhích", o.At, o.Partition)
