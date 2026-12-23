@@ -50,9 +50,27 @@ for i, b := range cl.SeedBrokers() {              // i = 0: localhost:19092
 		gap = topicGap(ctx, b, name, 3, 3)        // "" → ra khỏi vòng
 	}
 }                                                 // i = 1, 2: thường "" ngay lần đầu
+return waitServing(ctx, cl, name, 3)              // thêm ở ticket 24, xem dưới
 ```
 
 Trong 200 lần tạo liền trên lab, có 6 lần broker `19092` chưa biết topic ở câu hỏi đầu tiên. Đó là tỉ lệ làm CI đỏ lâu lâu một lần.
+
+**Metadata đúng vẫn chưa đủ** (ticket 24). Ở lượt CI chạy 20 lần, một job đỏ với `NOT_LEADER_FOR_PARTITION` khi test hỏi offset ngay sau khi tạo topic. Broker công bố "tôi là leader" trong metadata **trước** khi dựng xong partition. `waitServing` hỏi leader một câu thật, tới khi mọi partition trả lời:
+
+```go
+for {
+	ends, err := adm.ListEndOffsets(ctx, name) // gửi tới đúng leader của từng partition
+	if err == nil {
+		err = ends.Error()                     // lỗi nằm theo từng partition: NOT_LEADER_FOR_PARTITION
+	}
+	if err == nil && len(ends[name]) == partitions {
+		return nil                             // đủ partition, không lỗi
+	}
+	// … chờ 20 ms hoặc ctx hết hạn
+}
+```
+
+Với topic 12 partition, tạo rồi xoá liên tục trên lab, lần hỏi đầu tiên hỏng phần lớn số lượt. `TestTopic_ServingAfterCreate` canh điều đó. Client của sản phẩm không cần bước này: `franz-go` tự thử lại lỗi này khi ghi và đọc.
 
 Phía producer: ghi vào topic chưa có. Trước ticket này `franz-go` thử bốn lần rồi trả `UNKNOWN_TOPIC_OR_PARTITION` sau khoảng 1 giây, tức là **bỏ bản ghi**. Giờ `NewProducer` có `kgo.UnknownTopicRetries(-1)`: bản ghi nằm chờ tới khi topic có, hoặc người gọi huỷ `ctx`, hoặc `Close`. Một chi tiết của `franz-go`: trong lúc chờ topic, nó chỉ canh `ctx` của bản ghi **đầu tiên** đang chờ topic đó.
 
@@ -118,7 +136,7 @@ Nhớ `git checkout` lại sau mỗi lần thử.
 <details>
 <summary>Đáp án</summary>
 
-1. Kafka trả lời khi bộ điều khiển đã ghi nhận; mỗi broker cập nhật bản metadata riêng sau đó một khoảng.
+1. Kafka trả lời khi bộ điều khiển đã ghi nhận; mỗi broker cập nhật bản metadata riêng sau đó một khoảng, và leader còn cần thêm một khoảng nữa mới phục vụ được partition.
 2. Mỗi phần tử gửi tới đúng một địa chỉ. Hỏi "cụm" thì chỉ một broker trả lời.
 3. Không chạy được vì `adm` cần có trước; nhưng nếu dựng được, client đóng trước (đăng ký sau, chạy trước) và lệnh xoá topic lỗi, lab tích rác.
 4. Gõ sai tên topic không còn thành lỗi: bản ghi chờ mãi. Người gọi phải có hạn trên `ctx`, hoặc `Close`.

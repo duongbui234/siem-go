@@ -79,3 +79,28 @@ func TestTopic_VisibleOnEveryBroker(t *testing.T) {
 		}
 	}
 }
+
+// Topic mà testkit trả về phục vụ được ngay: leader của mọi partition trả lời hỏi offset ở lần đầu.
+// Metadata thôi chưa đủ, vì broker công bố mình là leader trước khi thật sự nhận việc, trong một
+// khe tới vài trăm mili giây (một job CI đỏ vì NOT_LEADER_FOR_PARTITION). Tạo rồi xoá liên tục để
+// broker bận, khe đó mới lộ đều.
+func TestTopic_ServingAfterCreate(t *testing.T) {
+	const topics, partitions = 50, 12
+	adm := testkit.Admin(t)
+	failed := 0
+	for i := range topics {
+		topic := testkit.Topic(t, partitions)
+		ends, err := adm.ListEndOffsets(t.Context(), topic)
+		if err == nil {
+			err = ends.Error()
+		}
+		if err != nil {
+			failed++
+			t.Errorf("lần %d: hỏi offset cuối ngay sau khi tạo: %v", i, err)
+		}
+		testkit.DeleteTopic(t, topic)
+		if failed >= 5 {
+			t.Fatalf("dừng sớm sau %d lần hỏng", failed)
+		}
+	}
+}

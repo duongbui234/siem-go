@@ -125,8 +125,8 @@ func Topic(t testing.TB, partitions int32) string {
 
 // CreateTopic tạo topic tên name với cấu hình mặc định của broker (RF 3, min.insync.replicas 2 trên
 // lab) và xoá khi test xong. Chỉ trả về khi TỪNG broker đã thấy đủ partition, bản chính và bản
-// sao, nên lần ghi hay đọc ngay sau đó không gặp broker chưa biết topic (TD-22). Bài cần tự chọn
-// tên (ghi trước khi topic có) thì gọi thẳng hàm này, còn lại dùng Topic.
+// sao, và leader đã nhận việc, nên lần ghi hay đọc ngay sau đó không gặp broker chưa biết topic
+// (TD-22). Bài cần tự chọn tên (ghi trước khi topic có) thì gọi thẳng hàm này, còn lại dùng Topic.
 func CreateTopic(t testing.TB, name string, partitions int32) {
 	t.Helper()
 	cl := client(t)
@@ -184,8 +184,8 @@ func DeleteTopic(t testing.TB, name string) {
 }
 
 // WaitTopic chặn tới khi mọi broker biết topic name với đủ partitions partition, mỗi partition đủ
-// replicas bản sao đồng bộ. Dùng cho topic do mã đang thử tạo (siemctl); topic do testkit tạo đã
-// được chờ sẵn (TD-22).
+// replicas bản sao đồng bộ, và leader của mọi partition đã nhận việc. Dùng cho topic do mã đang
+// thử tạo (siemctl); topic do testkit tạo đã được chờ sẵn (TD-22).
 func WaitTopic(t testing.TB, name string, partitions int32, replicas int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
@@ -196,8 +196,8 @@ func WaitTopic(t testing.TB, name string, partitions int32, replicas int) {
 }
 
 // waitTopic chặn tới khi mọi broker trong KafkaBrokers() trả metadata của topic với đủ partition,
-// mỗi partition có bản chính và đủ replicas bản sao đang đồng bộ. Hết hạn của ctx thì trả lỗi nêu
-// tên broker còn thiếu và thiếu gì.
+// mỗi partition có bản chính và đủ replicas bản sao đang đồng bộ, rồi tới khi các bản chính nhận
+// việc thật (waitServing). Hết hạn của ctx thì trả lỗi nêu tên broker còn thiếu và thiếu gì.
 //
 // Hỏi thẳng từng broker vì mỗi broker có bản metadata riêng, cập nhật sau bộ điều khiển một khoảng;
 // hỏi "cụm" thì franz-go chọn một broker bất kỳ và không nói gì về các broker còn lại.
@@ -215,7 +215,29 @@ func waitTopic(ctx context.Context, cl *kgo.Client, name string, partitions, rep
 			gap = topicGap(ctx, b, name, partitions, replicas)
 		}
 	}
-	return nil
+	return waitServing(ctx, cl, name, partitions)
+}
+
+// waitServing chặn tới khi leader của mọi partition trả lời được câu hỏi offset cuối. Cần thêm bước
+// này vì broker công bố metadata "tôi là leader" trước khi dựng xong partition: trong khe đó, tới
+// vài trăm mili giây khi broker bận, nó trả NOT_LEADER_FOR_PARTITION. Client của sản phẩm tự thử
+// lại, còn bài thử hỏi offset một lần thì đỏ. Hết hạn của ctx thì trả lỗi cuối cùng của Kafka.
+func waitServing(ctx context.Context, cl *kgo.Client, name string, partitions int) error {
+	adm := kadm.NewClient(cl) // dùng chung kết nối của cl, không đóng
+	for {
+		ends, err := adm.ListEndOffsets(ctx, name)
+		if err == nil {
+			err = ends.Error()
+		}
+		if err == nil && len(ends[name]) == partitions {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("bản chính chưa nhận việc: trả lời %d/%d partition, lỗi %w", len(ends[name]), partitions, errors.Join(err, ctx.Err()))
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // topicGap hỏi một broker về topic và trả mô tả chỗ còn thiếu; chuỗi rỗng là đủ. Lỗi mạng cũng là

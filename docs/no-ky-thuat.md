@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 24/12/2026 (4):** TD-22 còn một khe nữa (leader chưa phục vụ được dù metadata đã đủ); đã sửa cùng ngày.
+
 **Thay đổi 24/12/2026 (3):** trả TD-19.
 
 **Thay đổi 24/12/2026 (2):** thêm TD-27.
@@ -47,7 +49,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-19 | Kafka nghẽn 30 giây thì cửa nhận hạ `/readyz`; có ba bản thì cả ba cùng bị loại | Lúc đó chỉ có một bản. Đã sửa: `/readyz` chỉ 503 khi chính tiến trình không nhận việc được; hệ ngoài nằm trong thân và `siem_dependency_up` | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-20 | Bảng sự kiện không có `topic_id`, `partition`, `offset`: không đối soát được | Chưa có việc đối soát. Đã thêm ba cột (migration `0004`), tốn khoảng 0,58 byte mỗi dòng | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-21 | `events.norm` chỉ giữ 24 giờ: ClickHouse chết lâu hơn thì mất phần đã chuẩn hoá | Tiết kiệm đĩa lab. Đã sửa: giữ 72 giờ theo dung lượng ở tải thiết kế, tối đa 7 ngày | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
-| TD-22 | Test `TestService_StopDuringOutage` trong `internal/alertcase` đỏ một lần trên CI ngày 22/12/2026, chạy lại thì xanh | `testkit.Topic` trả về trước khi mọi broker biết topic mới, nên lần ghi chuẩn bị gặp `UNKNOWN_TOPIC_OR_PARTITION`. Đã sửa: `testkit.Topic` chờ từng broker, producer của `kafkax` không bỏ bản ghi vì broker chưa biết topic, linter cấm client trần trong test | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
+| TD-22 | Test `TestService_StopDuringOutage` trong `internal/alertcase` đỏ một lần trên CI ngày 22/12/2026, chạy lại thì xanh | `testkit.Topic` trả về trước khi mọi broker biết topic mới, nên lần ghi chuẩn bị gặp `UNKNOWN_TOPIC_OR_PARTITION`. Đã sửa: `testkit.Topic` chờ từng broker, producer của `kafkax` không bỏ bản ghi vì broker chưa biết topic, linter cấm client trần trong test. Ngày 24/12/2026 lộ thêm một khe cùng gốc: metadata đủ mà leader chưa phục vụ được (`NOT_LEADER_FOR_PARTITION`); `testkit` giờ chờ cả leader trả lời | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-23 | `tenant` còn trong protobuf, khoá sắp xếp ClickHouse, khoá PostgreSQL và công thức định danh | Của kiến trúc nhiều tổ chức. Đã gỡ hết; protobuf giữ chỗ số và tên trường | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-24 | Lab gộp broker và controller Kafka vào một tiến trình | Nhẹ máy cho việc hằng ngày | Giai đoạn 4 | Vàng | Đang nợ |
 | TD-25 | Test tích hợp đỏ một lần trên CI ngày 23/12/2026 (`TestProduceSyncThenConsume`, `TestCommitPositions_MetadataSurvivesRestart`, `TestSink_StoreOutage`): broker đóng kết nối ngay lúc bắt tay; chạy lại thì xanh. Commit đó chỉ sửa tài liệu | Broker Kafka 4.4.0 chết vì lỗi nạp thư viện snappy đóng kèm ([đã tái hiện](nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md#2-kafka-và-snappy-td-25)); test tạo client trần thì nén bằng snappy. Đã sửa: lab và CI chạy Kafka 4.3.2 (ADR-0038), kiểm lại bằng `make kafka-snappy-check`; việc cấm client trần trong test đi cùng TD-22 | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |

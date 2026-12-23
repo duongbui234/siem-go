@@ -463,7 +463,7 @@ func (c *Checker) SetInstall(profile, note string)     // kiểu cài và câu c
 **Bộ thử Kafka** (`internal/platform/testkit`):
 
 ```go
-func Topic(t testing.TB, partitions int32) string  // trả về khi TỪNG broker thấy đủ partition, bản chính và bản sao
+func Topic(t testing.TB, partitions int32) string  // trả về khi TỪNG broker thấy đủ partition, bản chính, bản sao, và leader trả lời được
 func CreateTopic(t testing.TB, name string, partitions int32) // như Topic, cho bài cần tự chọn tên
 func Producer(t testing.TB, opts ...kgo.Opt) *kgo.Client      // zstd
 func Consumer(t testing.TB, topic string, opts ...kgo.Opt) *kgo.Client
@@ -473,6 +473,8 @@ func NewDialer(t testing.TB) *Dialer                // cùng công tắc, cho cl
 ```
 
 `Proxy` và `Dialer` chèn một kết nối TCP thật ở giữa thay vì bọc `net.Conn`, nên hạn đọc ghi và `Close` của client chạy như khi mạng thật nghẽn.
+
+Metadata thôi chưa đủ: broker công bố mình là leader trước khi dựng xong partition, nên `Topic`, `CreateTopic` và `WaitTopic` còn hỏi offset cuối tới khi mọi leader trả lời. Thiếu bước này, một job trong lượt CI 20 lần của ticket 24 đỏ với `NOT_LEADER_FOR_PARTITION`.
 
 `forbidigo` cấm `kgo.NewClient` ngoài mã sản phẩm của `kafkax` và `testkit`, kể cả trong test của `kafkax`. `scripts/lint-proof.sh` chạy linter trên một tệp cố ý vi phạm để luật không chết lặng lẽ.
 
@@ -741,6 +743,7 @@ Tên có đuôi là mã nó bảo vệ. "Đỏ trước" nghĩa là phải chạ
 | Kiểm | Tên | Ticket |
 |---|---|---|
 | Topic vừa tạo thấy được ở từng broker, 200 lần | `TestTopic_VisibleOnEveryBroker` | 02 |
+| Leader phục vụ được ngay khi bộ thử trả topic. **Đỏ trước** | `TestTopic_ServingAfterCreate` | 24 |
 | Ghi trước khi topic có, rồi tạo topic | `TestProducer_UnknownTopicThenCreated` | 02 |
 | Log vào cửa TLS, ra đúng số dòng trong kho | `TestE2E_SyslogToStore` | 04 |
 | Đang INSERT mà tắt thì ghi xong mới thoát | `TestSink_GracefulStop` | 05 |
