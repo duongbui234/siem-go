@@ -48,14 +48,11 @@ func NewEncoder(name string) (Encoder, error) {
 // RFC5424 là định dạng syslog "mới" (2009):
 //
 //	<PRI>1 TIMESTAMP HOSTNAME APP-NAME PROCID MSGID [STRUCTURED-DATA] MSG
-//	<86>1 2026-11-25T09:15:02.123456+07:00 acme-bastion-01 sshd 2211 sshd [siem@32473 tenant="acme"] Failed password ...
+//	<86>1 2026-11-25T09:15:02.123456+07:00 bastion-01 sshd 2211 sshd - Failed password ...
 //
 // Ưu điểm so với RFC 3164: có năm và múi giờ, độ chính xác tới micro giây, có
-// STRUCTURED-DATA để gắn metadata dạng key=value. Ta dùng SD để mang tenant.
-//
-// Tenant trong SD là nợ TD-02, trái ADR-0003: Ingest Gateway KHÔNG đọc giá trị này mà
-// lấy tenant từ vân tay chứng chỉ client đã xác minh (T-01). Nó chỉ còn để người đọc
-// log và ground truth nhận ra bản ghi của ai; bỏ ở việc 2.8.
+// STRUCTURED-DATA để gắn metadata dạng key=value. loggen không gắn gì vào đó nên ghi "-":
+// nguồn của bản ghi do cửa nhận quyết định từ chứng chỉ client, không từ nội dung (T-01).
 //
 // `struct{}` rỗng: kiểu không có field nào, chiếm 0 byte. Dùng khi chỉ cần
 // gắn method (không cần trạng thái).
@@ -69,14 +66,9 @@ const (
 	maxMsgID    = 32
 )
 
-// sdID là SD-ID tự đặt. Theo RFC 5424 §7.2.2, SD-ID không đăng ký với IANA
-// phải có dạng name@<số doanh nghiệp>. 32473 là số dành riêng cho tài liệu và
-// ví dụ (RFC 5612), nên dùng ở đây không giẫm lên doanh nghiệp thật nào.
-const sdID = "siem@32473"
-
 // Encode ghi bản ghi theo RFC 5424.
 // Ví dụ dst rỗng, PRI = 86, Time = 2026-11-25T09:15:02.123456789+07:00,
-// Host = "srv", App = "sshd", PID = 42, Kind = "sshd", Tenant = "a]b", Message = "ok".
+// Host = "srv", App = "sshd", PID = 42, Kind = "sshd", Message = "ok".
 // Chú thích có “đuôi” chỉ phần cuối của dst. Phần đầu vẫn nằm trong buffer.
 func (RFC5424) Encode(dst []byte, r Record) []byte {
 	// `...` trải một string thành từng byte, như spread `...` trong TS.
@@ -102,22 +94,13 @@ func (RFC5424) Encode(dst []byte, r Record) []byte {
 	dst = appendHeaderField(dst, string(r.Kind), maxMsgID) // đuôi "sshd 42 sshd"
 	dst = append(dst, ' ')                                 // đuôi "42 sshd "
 
-	if r.Tenant == "" { // "a]b" không rỗng ⇒ bỏ qua nhánh này
-		dst = append(dst, '-') // nếu Tenant = "" ⇒ đuôi "42 sshd -"
-	} else {
-		dst = append(dst, '[')     // đuôi `[`
-		dst = append(dst, sdID...) // đuôi `[siem@32473`
-		// Chuỗi trong dấu backtick là raw string, không cần escape ".
-		dst = append(dst, ` tenant="`...)  // đuôi `[siem@32473 tenant="`
-		dst = appendSDValue(dst, r.Tenant) // đuôi `[siem@32473 tenant="a\]b`
-		dst = append(dst, `"]`...)         // đuôi `[siem@32473 tenant="a\]b"]`
-	}
+	dst = append(dst, '-') // không có STRUCTURED-DATA ⇒ đuôi "42 sshd -"
 
 	if r.Message != "" { // "ok" ⇒ chạy nhánh này. Message rỗng ⇒ giữ nguyên dst.
-		dst = append(dst, ' ')          // đuôi `a\]b"] `
-		dst = append(dst, r.Message...) // đuôi `a\]b"] ok`
+		dst = append(dst, ' ')          // đuôi "sshd - "
+		dst = append(dst, r.Message...) // đuôi "sshd - ok"
 	}
-	return dst // `<86>1 2026-11-25T09:15:02.123456+07:00 srv sshd 42 sshd [siem@32473 tenant="a\]b"] ok`
+	return dst // "<86>1 2026-11-25T09:15:02.123456+07:00 srv sshd 42 sshd - ok"
 }
 
 // appendHeaderField ghi một trường header của RFC 5424: chỉ được chứa ký tự
@@ -144,27 +127,11 @@ func appendHeaderField(dst []byte, s string, maxLen int) []byte {
 	return dst // "> a_b"
 }
 
-// appendSDValue escape giá trị PARAM-VALUE theo RFC 5424 §6.3.3: ba ký tự
-// '"', '\' và ']' phải có '\' đứng trước.
-// Dấu ']' đã escape sẽ không kết thúc khối SD.
-func appendSDValue(dst []byte, s string) []byte {
-	// Ví dụ dst = `tenant="`, s = "a]b".
-	for i := 0; i < len(s); i++ {
-		switch c := s[i]; c { // i = 0: 'a'. i = 1: ']'. i = 2: 'b'.
-		case '"', '\\', ']':
-			dst = append(dst, '\\', c) // i = 1: `tenant="a\]` ``...
-		default:
-			dst = append(dst, c) // i = 0: `tenant="a`. i = 2: `tenant="a\]b`.
-		}
-	}
-	return dst // `tenant="a\]b`. Encode sẽ thêm dấu nháy và dấu ']' đóng khối.
-}
-
 // RFC3164 là định dạng syslog "BSD" cũ, vẫn RẤT phổ biến ngoài đời (thiết bị
 // mạng, rsyslog cấu hình mặc định):
 //
 //	<PRI>Mmm dd hh:mm:ss HOSTNAME TAG[PID]: MSG
-//	<86>Nov 25 09:15:02 acme-bastion-01 sshd[2211]: Failed password ...
+//	<86>Nov 25 09:15:02 bastion-01 sshd[2211]: Failed password ...
 //
 // Nhược điểm mà SIEM phải gánh: KHÔNG có năm, KHÔNG có múi giờ, chỉ chính xác
 // tới giây. Collector phải đoán năm (log ngày 31/12 nhận lúc 00:00:01 ngày 1/1
@@ -195,7 +162,7 @@ func (RFC3164) Encode(dst []byte, r Record) []byte {
 }
 
 // Raw chỉ ghi phần Message, giống nội dung file /var/log/nginx/access.log hay
-// file JSON mà một agent đọc rồi đẩy lên. Mất hết metadata (host, tenant, thời
+// file JSON mà một agent đọc rồi đẩy lên. Mất hết metadata (host, thời
 // gian nhận) ⇒ ở pipeline thật, metadata đó phải do agent gắn thêm.
 type Raw struct{}
 

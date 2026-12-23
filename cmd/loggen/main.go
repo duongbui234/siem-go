@@ -1,16 +1,15 @@
-// Lệnh loggen sinh log giả của nhiều tenant, ghi ra stdout hoặc tệp (khung LF), hoặc
+// Lệnh loggen sinh log giả của một mạng doanh nghiệp, ghi ra stdout hoặc tệp (khung LF), hoặc
 // gửi syslog qua TLS có chứng chỉ client với khung octet-counting (RFC 5425) tới
 // Ingest Gateway hay `openssl s_server`.
 //
 //	go run ./cmd/loggen -rate 20 -duration 5s
 //	go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/truth.jsonl
-//	go run ./cmd/loggen -tenants acme -scenarios ssh-bruteforce -seed 42 -duration 30s \
+//	go run ./cmd/loggen -scenarios ssh-bruteforce -seed 42 -duration 30s \
 //	    -addr localhost:6514 -tls-cert deploy/lab/certs/sources/web-01.crt \
 //	    -tls-key deploy/lab/certs/sources/web-01.key -tls-ca deploy/lab/certs/ca.crt
 //
-// Tenant trong STRUCTURED-DATA (TD-02, ticket 15 bỏ): định dạng rfc5424 vẫn gắn
-// [siem@32473 tenant="..."] vào mỗi bản ghi. Cửa nhận không đọc giá trị đó: nguồn lấy từ vân tay
-// chứng chỉ client (ADR-0023, T-01), mỗi chứng chỉ là một nguồn.
+// Một lần chạy là một nguồn: cửa nhận lấy nguồn từ vân tay chứng chỉ client (ADR-0023, T-01),
+// không từ nội dung. Cần nhiều nguồn thì chạy nhiều loggen, mỗi cái một chứng chỉ.
 //
 // Thư mục cmd/<tên> chứa `package main` có hàm main(): mỗi thư mục là MỘT
 // chương trình chạy được (binary). Logic thật nằm trong internal/, để test được
@@ -38,7 +37,6 @@ import (
 // (sloglint no-raw-keys, quy-tac-code.md mục 4).
 const (
 	keyRate          = "rate"
-	keyTenants       = "tenants"
 	keyFormat        = "format"
 	keyScenarioEvery = "scenario_every"
 	keySeed          = "seed"
@@ -65,11 +63,10 @@ func run() error {
 	// chỉ có sau flag.Parse(), nên đọc bằng *rate chứ không phải rate.
 	var (
 		rate          = flag.Float64("rate", 50, "tổng số bản ghi nền mỗi giây (EPS)")
-		tenants       = flag.String("tenants", "acme,globex", "danh sách tenant, ngăn bởi dấu phẩy")
 		format        = flag.String("format", "rfc5424", "định dạng: rfc5424 | rfc3164 | raw")
 		sourcesFlag   = flag.String("sources", "sshd,nginx,sysmon,firewall", "các nguồn log bật")
 		scenariosFlag = flag.String("scenarios", "all", `các kịch bản tấn công ("all", "none", hoặc danh sách tên)`)
-		every         = flag.Duration("scenario-every", 30*time.Second, "khoảng cách trung bình giữa hai lần tấn công mỗi tenant")
+		every         = flag.Duration("scenario-every", 30*time.Second, "khoảng cách trung bình giữa hai lần tấn công")
 		seed          = flag.Uint64("seed", uint64(time.Now().UnixNano()), "seed ngẫu nhiên; cố định để tái lập")
 		duration      = flag.Duration("duration", 0, "chạy trong bao lâu rồi tự dừng; 0 = tới khi Ctrl+C")
 		outPath       = flag.String("out", "-", `file ghi log; "-" là stdout`)
@@ -112,7 +109,6 @@ func run() error {
 	}
 
 	gen, err := loggen.New(loggen.Config{
-		Tenants:       splitList(*tenants),
 		Rate:          *rate,
 		Sources:       sources,
 		Scenarios:     scenarios,
@@ -146,10 +142,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if *addr != "" && len(splitList(*tenants)) > 1 {
-		logger.Warn("several tenants share one client certificate; the gateway assigns all records to the certificate source (TD-02)",
-			keyTenants, *tenants)
-	}
 
 	// ctx điều khiển generator: thêm hạn -duration, và một lớp huỷ để chính ta dừng
 	// generator khi ghi lỗi (đĩa đầy, mất kết nối).
@@ -163,7 +155,7 @@ func run() error {
 	defer cancel()
 
 	logger.Info("loggen started",
-		keyRate, *rate, keyTenants, *tenants, keyFormat, *format,
+		keyRate, *rate, keyFormat, *format,
 		keyScenarioEvery, every.String(), keySeed, *seed, keyDest, dest)
 
 	// Kênh có bộ đệm 1024: generator chạy trước được một đoạn trong lúc writer

@@ -19,8 +19,7 @@ var ict = time.FixedZone("ICT", 7*3600) // UTC+7, giờ Việt Nam
 func sshdRecord() Record {
 	return Record{
 		Time:     time.Date(2026, 11, 25, 9, 15, 2, 123456789, ict),
-		Tenant:   "acme",
-		Host:     "acme-bastion-01",
+		Host:     "bastion-01",
 		App:      "sshd",
 		PID:      2211,
 		Facility: FacilityAuthPriv,
@@ -41,7 +40,6 @@ func TestEncoders(t *testing.T) {
 	}
 
 	weird := full
-	weird.Tenant = `a"b]c\d`            // ba ký tự phải escape trong SD
 	weird.Host = "máy chủ 1"            // thay theo BYTE: "á" là 2 byte UTF-8 ⇒ "__", "ủ" là 3 byte ⇒ "___"
 	weird.App = strings.Repeat("x", 60) // dài hơn 48 ⇒ bị cắt
 
@@ -55,7 +53,7 @@ func TestEncoders(t *testing.T) {
 			name: "rfc5424 đầy đủ",
 			enc:  RFC5424{},
 			in:   full,
-			want: `<86>1 2026-11-25T09:15:02.123456+07:00 acme-bastion-01 sshd 2211 sshd [siem@32473 tenant="acme"] Failed password for root from 5.188.1.2 port 51514 ssh2`,
+			want: `<86>1 2026-11-25T09:15:02.123456+07:00 bastion-01 sshd 2211 sshd - Failed password for root from 5.188.1.2 port 51514 ssh2`,
 		},
 		{
 			name: "rfc5424 trường rỗng thành NILVALUE, UTC ghi là Z",
@@ -64,17 +62,17 @@ func TestEncoders(t *testing.T) {
 			want: `<14>1 2026-01-05T00:00:00.000000Z - - - - - xin chào`,
 		},
 		{
-			name: "rfc5424 escape SD và nắn header",
+			name: "rfc5424 nắn header",
 			enc:  RFC5424{},
 			in:   weird,
 			want: `<86>1 2026-11-25T09:15:02.123456+07:00 m__y_ch____1 ` + strings.Repeat("x", 48) +
-				` 2211 sshd [siem@32473 tenant="a\"b\]c\\d"] Failed password for root from 5.188.1.2 port 51514 ssh2`,
+				` 2211 sshd - Failed password for root from 5.188.1.2 port 51514 ssh2`,
 		},
 		{
 			name: "rfc3164 có PID",
 			enc:  RFC3164{},
 			in:   full,
-			want: `<86>Nov 25 09:15:02 acme-bastion-01 sshd[2211]: Failed password for root from 5.188.1.2 port 51514 ssh2`,
+			want: `<86>Nov 25 09:15:02 bastion-01 sshd[2211]: Failed password for root from 5.188.1.2 port 51514 ssh2`,
 		},
 		{
 			name: "rfc3164 ngày một chữ số đệm khoảng trắng, không PID",
@@ -142,8 +140,7 @@ func TestNewEncoder(t *testing.T) {
 //
 //	go test -bench=. -benchmem ./internal/loggen
 //
-// In ra ns/op (thời gian mỗi lần), B/op và allocs/op. Ngày 9 và 19 ta sẽ dùng
-// benchmark để tối ưu các đường nóng của pipeline.
+// In ra ns/op (thời gian mỗi lần), B/op và allocs/op: số để so trước và sau khi tối ưu đường nóng.
 func BenchmarkRFC5424(b *testing.B) {
 	r := sshdRecord()
 	buf := make([]byte, 0, 1024)

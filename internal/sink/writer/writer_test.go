@@ -153,8 +153,8 @@ func lot(t *testing.T, first, last int64, broken ...int64) batch.Batch {
 	at := timestamppb.New(time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC))
 	for o := first; o <= last; o++ {
 		v, err := proto.Marshal(&eventv1.NormalizedEvent{
-			EventId: []byte(id(o)), SourceId: "web01", IngestAttemptId: "0193e6a0-0000-7000-8000-000000000001",
-			Time: at, ReceivedAt: at, ColdAt: at, ExpiresAt: at,
+			EventId: []byte(id(o)), SourceId: "web01",
+			Time: at, ReceivedAt: at, ExpiresAt: at,
 			InstallId: testkit.InstallID[:], SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 		})
 		if err != nil {

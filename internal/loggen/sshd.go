@@ -24,11 +24,10 @@ var (
 )
 
 // Next sinh một bản ghi thường (không thuộc kịch bản) tại thời điểm t.
-func (SSHD) Next(t time.Time, tenant string, rng *rand.Rand) Record {
+func (SSHD) Next(t time.Time, rng *rand.Rand) Record {
 	r := Record{
 		Time:     t,
-		Tenant:   tenant,
-		Host:     hostName(tenant, "bastion", 1+rng.IntN(2)),
+		Host:     hostName("bastion", 1+rng.IntN(2)),
 		App:      "sshd",
 		PID:      1000 + rng.IntN(60000),
 		Facility: FacilityAuthPriv,

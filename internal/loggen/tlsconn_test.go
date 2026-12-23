@@ -442,10 +442,8 @@ func TestConn_HuyCtxNhaLanGhiDangChan(t *testing.T) {
 }
 
 // Cùng seed thì chuỗi bản ghi và ground truth giống hệt dù ghi ra tệp hay gửi qua TLS.
-// Một tenant, vì thứ tự xen kẽ giữa các tenant phụ thuộc lịch goroutine ở cả hai đích.
 func TestStream_CungSeedTepVaMangGiongHet(t *testing.T) {
 	cfg := Config{
-		Tenants:       []string{"acme"},
 		Rate:          50,
 		Sources:       DefaultSources(),
 		Scenarios:     []Scenario{mustScenario(t, "ssh-bruteforce")},

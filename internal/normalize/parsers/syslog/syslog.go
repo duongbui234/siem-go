@@ -1,5 +1,5 @@
 // Package syslog tách header syslog RFC 5424 và RFC 3164 khỏi phần thông điệp, để parser
-// theo ứng dụng (sshd) chỉ phải đọc MSG (06-5 mục 2.2 quy tắc 4, 5; TD-09).
+// theo ứng dụng (sshd) chỉ phải đọc MSG (TD-09).
 //
 // Gói không cấp phát chuỗi cho MSG: Msg trỏ vào byte của bản ghi gốc, đường nóng của
 // Normalizer gọi Parse cho mọi bản ghi.
@@ -35,7 +35,7 @@ type Message struct {
 }
 
 // Detect nhận ra định dạng theo phần đầu bản ghi: "<PRI>1 " là RFC 5424, "<PRI>" rồi tên
-// tháng là RFC 3164 (06-5 mục 2.2). Trả 0 khi không phải syslog.
+// tháng là RFC 3164. Trả 0 khi không phải syslog.
 func Detect(b []byte) Format {
 	_, rest, err := pri(b)
 	switch {
@@ -52,7 +52,7 @@ func Detect(b []byte) Format {
 
 // Parse tách header theo định dạng Detect nhận ra. loc là múi giờ cấu hình của nguồn,
 // receivedAt là lúc gateway nhận; cả hai chỉ dùng cho RFC 3164, vốn không có múi giờ và năm
-// (06-1 mục 2). Trả lỗi bọc parsers.ErrSyntax khi bản ghi không phải syslog hợp lệ.
+// trong header. Trả lỗi bọc parsers.ErrSyntax khi bản ghi không phải syslog hợp lệ.
 func Parse(b []byte, loc *time.Location, receivedAt time.Time) (Message, error) {
 	switch Detect(b) {
 	case Format5424:
@@ -65,8 +65,8 @@ func Parse(b []byte, loc *time.Location, receivedAt time.Time) (Message, error) 
 }
 
 // Parse5424 đọc <PRI>1 TIMESTAMP HOSTNAME APP-NAME PROCID MSGID SD [MSG] (RFC 5424 mục 6).
-// STRUCTURED-DATA bị bỏ qua: nó có thể mang tenant do nguồn tự khai (TD-02), và tenant chỉ
-// lấy từ danh tính kết nối (ADR-0003); bản gốc vẫn còn nguyên ở raw_data.
+// STRUCTURED-DATA bị bỏ qua: nguồn tự khai gì trong đó cũng được, mà danh tính chỉ lấy từ kết
+// nối (ADR-0023, T-01); bản gốc vẫn còn nguyên ở raw_data.
 func Parse5424(b []byte) (Message, error) {
 	_, rest, err := pri(b)
 	if err != nil {
@@ -148,7 +148,7 @@ func skipStructuredData(b []byte) ([]byte, error) {
 
 // Parse3164 đọc <PRI>Mmm dd hh:mm:ss HOSTNAME TAG[PID]: MSG (RFC 3164 mục 4.1).
 // Năm lấy theo receivedAt trong múi giờ loc; ra thời điểm sau receivedAt hơn 1 ngày thì lùi
-// một năm, để log 31/12 nhận ngày 1/1 không nhảy sang cuối năm sau (06-1 mục 2).
+// một năm, để log 31/12 nhận ngày 1/1 không nhảy sang cuối năm sau.
 func Parse3164(b []byte, loc *time.Location, receivedAt time.Time) (Message, error) {
 	_, rest, err := pri(b)
 	if err != nil {

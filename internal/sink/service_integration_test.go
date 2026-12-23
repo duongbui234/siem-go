@@ -91,9 +91,8 @@ func (w *world) produce(p int32, n int, user func(offset int64) string) {
 		binary.BigEndian.PutUint64(id[8:], uint64(off)) //nolint:gosec // G115: offset không âm
 		v, err := proto.Marshal(&eventv1.NormalizedEvent{
 			SchemaVersion: 1, EventId: id, SourceId: "web01",
-			IngestAttemptId: "0193e6a0-0000-7000-8000-000000000001",
-			Time:            timestamppb.New(now), ReceivedAt: timestamppb.New(now),
-			ColdAt: timestamppb.New(now.AddDate(0, 0, 7)), ExpiresAt: timestamppb.New(now.AddDate(0, 0, 30)),
+			Time: timestamppb.New(now), ReceivedAt: timestamppb.New(now),
+			ExpiresAt:    timestamppb.New(now.AddDate(0, 0, 30)),
 			StorageClass: uint32(off % 2), //nolint:gosec // G115: 0 hoặc 1, để mỗi lô nằm ở hai phân vùng
 			Columns:      &eventv1.Columns{UserName: user(off)},
 			RawData:      []byte("Failed password"), OcsfJson: []byte("{}"),

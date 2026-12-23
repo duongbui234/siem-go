@@ -10,8 +10,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
-// metrics là metric của Event Sink. Không nhãn nào mang tenant hay định
-// danh (quy-tac-code mục 10).
+// metrics là metric của Event Sink. Không nhãn nào mang nguồn hay định danh (quy-tac-code mục 10).
 type metrics struct {
 	rows         prometheus.Counter
 	batchRows    prometheus.Histogram

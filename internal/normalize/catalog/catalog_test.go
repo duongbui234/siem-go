@@ -16,7 +16,7 @@ func TestParse_RejectsInvalidRegistry(t *testing.T) {
 		wantErrs   []string
 	}{
 		{name: "YAML hỏng", yaml: "sources: [", wantErrs: []string{"decode yaml"}},
-		{name: "tệp kiểu cũ có tenant", yaml: "tenants: []\n", wantErrs: []string{"field tenants not found"}},
+		{name: "khoá gốc lạ", yaml: "groups: []\n", wantErrs: []string{"field groups not found"}},
 		{name: "lớp sai, nguồn trỏ lớp lạ, quên lớp, trùng tên", yaml: `
 storage_classes:
   - {storage_class: 0, name: a, retention_days: 0}

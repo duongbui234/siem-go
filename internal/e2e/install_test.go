@@ -36,14 +36,11 @@ func rawRecord(t *testing.T, topic, id string, index uint64) *kgo.Record {
 	t.Helper()
 	line := "<86>1 " + time.Now().UTC().Format(time.RFC3339Nano) +
 		" web-01 sshd 2211 - - Failed password for root from 45.9.1.2 port 40000 ssh2"
-	rec, err := envelope.Build(envelope.Conn{
+	rec := envelope.Build(envelope.Conn{
 		Install: uuid.MustParse(id), Auth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 		SourceID: "web-01",
 		Channel:  ingestv1.Channel_CHANNEL_SYSLOG_TLS, ConnectionID: uuid.NewString(),
 	}, index, framing.Frame{Data: []byte(line), OriginalSize: len(line)}, time.Now())
-	if err != nil {
-		t.Fatalf("envelope.Build: %v", err)
-	}
 	value, err := proto.Marshal(rec)
 	if err != nil {
 		t.Fatalf("mã hoá RawRecord: %v", err)

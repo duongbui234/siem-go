@@ -23,7 +23,7 @@ type Firewall struct{}
 func (Firewall) Kind() Kind { return KindFirewall }
 
 // Next sinh một bản ghi thường (không thuộc kịch bản) tại thời điểm t.
-func (Firewall) Next(t time.Time, tenant string, rng *rand.Rand) Record {
+func (Firewall) Next(t time.Time, rng *rand.Rand) Record {
 	var c cefEvent // `var` không gán giá trị ⇒ zero value: mọi field rỗng/0
 	c.time = t
 
@@ -43,7 +43,7 @@ func (Firewall) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 		c.proto = "UDP"
 	}
 
-	return firewallRecord(tenant, hostName(tenant, "fw", 1), c)
+	return firewallRecord(hostName("fw", 1), c)
 }
 
 // cefEvent chứa các trường của một dòng CEF firewall. Tên field viết thường ⇒
@@ -56,7 +56,9 @@ type cefEvent struct {
 	spt, dpt            int
 }
 
-func firewallRecord(tenant, host string, c cefEvent) Record {
+// firewallRecord đóng một sự kiện CEF của máy host thành Record. Dùng chung cho traffic thường và
+// kịch bản quét cổng, để hai loại cùng định dạng.
+func firewallRecord(host string, c cefEvent) Record {
 	// strings.Builder là cách nối chuỗi hiệu quả (giống mảng rồi join trong JS):
 	// nối bằng `+` trong vòng lặp sẽ tạo nhiều chuỗi trung gian.
 	var b strings.Builder
@@ -83,7 +85,6 @@ func firewallRecord(tenant, host string, c cefEvent) Record {
 	}
 	return Record{
 		Time:     c.time,
-		Tenant:   tenant,
 		Host:     host,
 		App:      "vfw",
 		Facility: FacilityLocal0,

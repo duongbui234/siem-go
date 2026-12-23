@@ -13,8 +13,6 @@
 //
 // Đổi công thức là đổi hợp đồng: cần ADR và tăng phiên bản trong tên công thức. Giá trị mẫu ở
 // testdata/ids.json phải đỏ trước khi được sửa.
-//
-// Công thức cũ (tiền tố "siem-v1", có tenant) nằm ở legacy.go cho tới khi người gọi chuyển hết.
 package ids
 
 import (

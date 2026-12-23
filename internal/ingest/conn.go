@@ -94,11 +94,7 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn) {
 			g.endOfStream(ctx, log, err)
 			return
 		}
-		rec, err := envelope.Build(ec, index, f, time.Now())
-		if err != nil {
-			log.ErrorContext(ctx, "build raw record", logging.KeyError, err)
-			return
-		}
+		rec := envelope.Build(ec, index, f, time.Now())
 		if f.Truncated {
 			truncated.Inc()
 		}

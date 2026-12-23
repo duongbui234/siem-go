@@ -103,8 +103,8 @@ func TestFromTLS_T01(t *testing.T) {
 	}
 }
 
-// Tệp sai thì không nạp được, với lỗi nêu đúng chỗ sai. Ca đầu là tệp kiểu cũ có tầng tenant:
-// nó phải bị từ chối, không được thành một tệp không có nguồn nào.
+// Tệp sai thì không nạp được, với lỗi nêu đúng chỗ sai. Ca đầu là tệp bọc nguồn dưới một khoá gốc
+// lạ, như tệp kiểu cũ: nó phải bị từ chối, không được thành một tệp không có nguồn nào.
 func TestParseYAML_Invalid(t *testing.T) {
 	t.Parallel()
 	fp := strings.Repeat("a", 64)
@@ -117,9 +117,9 @@ func TestParseYAML_Invalid(t *testing.T) {
 		want string // một đoạn phải có trong lỗi
 	}{
 		{
-			name: "tệp kiểu cũ có tenant",
-			yaml: classes + "tenants:\n  - {tenant_id: acme, storage_class: 0, eps_limit: 5000, sources: []}\n",
-			want: "field tenants not found",
+			name: "nguồn bọc dưới một khoá gốc lạ",
+			yaml: classes + "groups:\n  - {name: acme, storage_class: 0, eps_limit: 5000, sources: []}\n",
+			want: "field groups not found",
 		},
 		{
 			name: "hot_days của kiểu cũ",

@@ -4,8 +4,8 @@
 //
 // Vì sao cần bộ sinh log riêng: SIEM thật nhận log từ hàng nghìn máy. Ở local
 // ta không có hàng nghìn máy, nên ta "đóng vai" chúng. Quan trọng hơn: ta biết
-// chính xác lúc nào có tấn công (trường Scenario), nên về sau (ngày 15–16) có
-// thể kiểm chứng detector có bắt đúng hay không. Đây gọi là "ground truth".
+// chính xác lúc nào có tấn công (trường Scenario), nên về sau có thể
+// kiểm chứng detector có bắt đúng hay không. Đây gọi là "ground truth".
 //
 // So với TS/Nest: một package Go ≈ một thư mục module trong Nest. Mọi file
 // .go trong cùng thư mục khai cùng `package loggen` và thấy nhau như một file
@@ -75,8 +75,7 @@ const (
 // package, viết thường là private. Go không có từ khoá public/private.
 type Record struct {
 	Time     time.Time
-	Tenant   string // khách hàng sở hữu log; SIEM dịch vụ (SOC) phục vụ nhiều tenant
-	Host     string // máy sinh log, ví dụ "acme-bastion-01"
+	Host     string // máy sinh log, ví dụ "bastion-01"
 	App      string // chương trình, ví dụ "sshd", "nginx"
 	PID      int    // process id; 0 nghĩa là không có
 	Facility Facility

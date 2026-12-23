@@ -78,7 +78,6 @@ func envelope(t *testing.T, sourceID string, idx uint64, payload []byte) *ingest
 		SourceId:        sourceID,
 		Channel:         ingestv1.Channel_CHANNEL_SYSLOG_TLS,
 		ReceivedAt:      timestamppb.New(receivedAt),
-		IngestAttemptId: "0193a1b2-c3d4-7e5f-8a9b-000000000001",
 		ConnectionId:    conn,
 		RecordIndex:     idx,
 		Payload:         payload,
@@ -138,7 +137,7 @@ func viewOf(t *testing.T, ev *eventv1.NormalizedEvent) view {
 
 // 20 dòng sshd mẫu (RFC 5424 và 3164, đủ dạng Accepted, Failed, Invalid user, IPv6, NILVALUE,
 // năm của RFC 3164, lệch thời gian, dòng không phải xác thực, dòng hỏng) thành OCSF đúng golden.
-// Golden đã được đối chiếu tay với 06-1 mục 5.2 và 5.6; đổi mapping thì tăng phiên bản parser
+// Golden đã được đối chiếu tay với mapping OCSF của parser; đổi mapping thì tăng phiên bản parser
 // và chạy lại với -update trong cùng commit.
 func TestProcess_SSHDGolden(t *testing.T) {
 	t.Parallel()
@@ -201,7 +200,7 @@ func canon(t *testing.T, v view) map[string]any {
 	return m
 }
 
-// Dòng sshd Failed: mapping 06-1 mục 5.2 kiểm bằng giá trị viết tay, độc lập với golden.
+// Dòng sshd Failed: mapping OCSF kiểm bằng giá trị viết tay, độc lập với golden.
 // siem.source_id lấy từ envelope dù STRUCTURED-DATA của dòng khai nguồn khác (T-01, T-19).
 func TestProcess_SSHDFailedPassword(t *testing.T) {
 	t.Parallel()
@@ -275,7 +274,7 @@ func TestProcess_SSHDFailedPassword(t *testing.T) {
 }
 
 // Bản ghi không parse được vẫn thành sự kiện: Base Event class 0 có siem.parse_error, raw_data
-// giữ nguyên văn (06-1 mục 5.6). Không bản ghi nào biến mất vì parser kém.
+// giữ nguyên văn. Không bản ghi nào biến mất vì parser kém.
 func TestProcess_BaseEvent(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -491,7 +490,7 @@ func (liarParser) Parse(context.Context, parsers.Input) (ocsf.Event, error) {
 }
 
 // Parser không đặt được trường hệ thống: uid, siem.* luôn từ envelope, khoá siem.*
-// trong unmapped bị xoá (T-19, 06-5 mục 2.3).
+// trong unmapped bị xoá (T-19).
 func TestProcess_SystemFieldsComeFromEnvelope_T19(t *testing.T) {
 	t.Parallel()
 	ev := process(t, newNormalizer(t, normalize.WithParser(liarParser{})),

@@ -1,6 +1,6 @@
 // Package chconn mở kết nối clickhouse-go thô cho cây chquery. Nằm dưới internal/ để chỉ chquery
-// và chmigrate gọi được: kết nối thô chạy được SQL bất kỳ không qua kiểm tenant, nên gói ngoài
-// không được cầm nó (F-02, LLD 06-13 mục 3).
+// và chmigrate gọi được: kết nối thô chạy được SQL bất kỳ, không đi qua tham số đặt tên hay ghi
+// theo cột của chquery, nên gói ngoài không được cầm nó (F-02).
 package chconn
 
 import (

@@ -2,7 +2,7 @@
 
 ## 1. Ticket này làm gì
 
-Mỗi sự kiện cần một mã tính được từ chính nó, để gửi lại bao nhiêu lần vẫn đếm là một. Ticket này viết công thức mới cho năm loại mã sự kiện (HTTP, syslog, connector, sự kiện tách từ một dòng, dòng kiểm toán) trong [internal/ids/ids.go](../../../internal/ids/ids.go). Công thức cũ có tenant chuyển sang `legacy.go` và đổi tên thành `LegacySyslogEventID`, vì ingest còn dùng nó tới ticket 14.
+Mỗi sự kiện cần một mã tính được từ chính nó, để gửi lại bao nhiêu lần vẫn đếm là một. Ticket này viết công thức mới cho năm loại mã sự kiện (HTTP, syslog, connector, sự kiện tách từ một dòng, dòng kiểm toán) trong [internal/ids/ids.go](../../../internal/ids/ids.go). Công thức cũ có tenant được giữ tạm ở `legacy.go` dưới tên `LegacySyslogEventID`, vì ingest còn dùng nó tới ticket 14; [ticket 15](15-xoa-ma-an-toan.md) xoá hẳn tệp đó.
 
 ```console
 $ go test -v -run Golden ./internal/ids/

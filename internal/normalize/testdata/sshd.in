@@ -1,11 +1,11 @@
-<86>1 2026-11-25T09:15:02.123456+07:00 acme-bastion-01 sshd 2211 sshd [siem@32473 tenant="acme"] Failed password for root from 45.9.1.2 port 51234 ssh2
-<86>1 2026-11-25T09:15:03.000+07:00 acme-bastion-01 sshd 2211 sshd [siem@32473 tenant="acme"] Failed password for invalid user admin from 45.9.1.2 port 51236 ssh2
+<86>1 2026-11-25T09:15:02.123456+07:00 acme-bastion-01 sshd 2211 sshd [siem@32473 zone="dmz"] Failed password for root from 45.9.1.2 port 51234 ssh2
+<86>1 2026-11-25T09:15:03.000+07:00 acme-bastion-01 sshd 2211 sshd [siem@32473 zone="dmz"] Failed password for invalid user admin from 45.9.1.2 port 51236 ssh2
 <86>1 2026-11-25T02:15:04Z acme-bastion-02 sshd 3001 - - Accepted publickey for deploy from 10.0.1.5 port 51514 ssh2: ED25519 SHA256:AbCdEf0123456789AbCdEf0123456789AbCdEf01234
 <86>1 2026-11-25T02:15:05.5Z acme-bastion-01 sshd 2212 sshd - Accepted password for deploy from 45.9.1.2 port 40022 ssh2
 <85>1 2026-11-25T02:15:06Z acme-bastion-01 sshd 2213 - - Invalid user oracle from 203.0.113.7 port 60000
 <86>1 2026-11-25T02:15:07Z acme-bastion-01 sshd 2214 - - Failed keyboard-interactive/pam for invalid user pi from 198.51.100.23 port 2222 ssh2
 <86>1 2026-11-25T02:15:08Z acme-bastion-01 sshd 2215 - - Failed publickey for ubuntu from 2001:db8::1 port 50000 ssh2
-<86>1 2026-11-25T02:15:09Z acme-bastion-01 sshd 2216 - [siem@32473 tenant="globex"][meta x="a\]b"] Failed password for test from 45.9.1.3 port 51000 ssh2
+<86>1 2026-11-25T02:15:09Z acme-bastion-01 sshd 2216 - [siem@32473 zone="lan"][meta x="a\]b"] Failed password for test from 45.9.1.3 port 51000 ssh2
 <86>1 2026-11-25T02:15:10Z - sshd - - - Accepted keyboard-interactive/pam for linh from 10.0.3.4 port 1022 ssh2
 <86>1 - acme-bastion-01 sshd - - - Accepted publickey for ansible from 10.0.2.9 port 33333 ssh2
 <86>1 2026-11-25T02:15:11Z acme-bastion-01 sshd 1 - - ﻿Failed password for backup from 45.9.1.6 port 7 ssh2

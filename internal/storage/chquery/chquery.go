@@ -2,8 +2,9 @@
 // clickhouse-go (depguard F-02). Đọc đi qua Query với tham số phía máy chủ {name:Type}, nên giá trị
 // người dùng nhập không bao giờ được ghép vào câu SQL; ghi đi qua Inserter theo cột.
 //
-// Mỗi bản cài phục vụ một tổ chức (ADR-0036), nên đọc không nhận tenant: cả database là của tổ chức
-// đó. Quyền của tài khoản đọc (chỉ SELECT, readonly, trần thời gian) do ClickHouse giữ.
+// Mỗi bản cài phục vụ một tổ chức (ADR-0036), nên đọc không nhận định danh tổ chức: cả database
+// là của tổ chức đó. Quyền của tài khoản đọc (chỉ SELECT, readonly, trần thời gian) do ClickHouse
+// giữ.
 package chquery
 
 import (

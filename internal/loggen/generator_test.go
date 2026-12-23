@@ -41,7 +41,6 @@ func collect(t *testing.T, cfg Config, d time.Duration) []Record {
 
 func baseConfig() Config {
 	return Config{
-		Tenants: []string{"acme", "globex"},
 		Rate:    200,
 		Sources: DefaultSources(),
 		Seed:    42,
@@ -51,24 +50,16 @@ func baseConfig() Config {
 func TestGenerator_DungToc(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		recs := collect(t, baseConfig(), 10*time.Second)
-
-		perTenant := map[string]int{}
-		for _, r := range recs {
-			perTenant[r.Tenant]++
-		}
-		// 200 EPS chia 2 tenant × 10 giây = 1000 mỗi tenant. Cho lệch ±1 tick
-		// (5 bản ghi): ở đúng mốc 10s, ticker và timeout cùng tới, select chọn ngẫu nhiên.
-		for _, tenant := range []string{"acme", "globex"} {
-			if n := perTenant[tenant]; n < 990 || n > 1005 {
-				t.Errorf("tenant %s: %d bản ghi, muốn ~1000", tenant, n)
-			}
+		// 200 EPS × 10 giây = 2000. Cho lệch ±1 tick (5 bản ghi): ở đúng mốc 10s, ticker và
+		// timeout cùng tới, select chọn ngẫu nhiên.
+		if n := len(recs); n < 1990 || n > 2005 {
+			t.Errorf("%d bản ghi, muốn ~2000", n)
 		}
 	})
 }
 
-// Trong luồng của MỖI tenant, thời gian phải tăng dần, kể cả khi bản ghi kịch
-// bản được chèn xen vào. Về sau (ngày 15) detector tính cửa sổ thời gian dựa
-// trên tính chất này.
+// Thời gian của bản ghi phải tăng dần, kể cả khi bản ghi kịch bản được chèn xen vào. Detector
+// tính cửa sổ thời gian dựa trên tính chất này.
 func TestGenerator_ThoiGianTangDan(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := baseConfig()
@@ -76,13 +67,13 @@ func TestGenerator_ThoiGianTangDan(t *testing.T) {
 		cfg.ScenarioEvery = 3 * time.Second
 		recs := collect(t, cfg, 60*time.Second)
 
-		last := map[string]time.Time{}
+		var last time.Time
 		scenarioRecs := 0
 		for i, r := range recs {
-			if r.Time.Before(last[r.Tenant]) {
-				t.Fatalf("bản ghi %d của %s đi lùi thời gian: %v < %v", i, r.Tenant, r.Time, last[r.Tenant])
+			if r.Time.Before(last) {
+				t.Fatalf("bản ghi %d đi lùi thời gian: %v < %v", i, r.Time, last)
 			}
-			last[r.Tenant] = r.Time
+			last = r.Time
 			if r.Scenario != "" {
 				scenarioRecs++
 			}
@@ -93,36 +84,34 @@ func TestGenerator_ThoiGianTangDan(t *testing.T) {
 	})
 }
 
-// Cùng seed ⇒ cùng chuỗi bản ghi của từng tenant. So phần đầu (500 bản ghi)
-// vì ở mốc kết thúc, tick cuối có thể được xử lý hoặc không (xem DungToc).
+// Cùng seed ⇒ cùng chuỗi bản ghi. So phần đầu (900 bản ghi) vì ở mốc kết thúc, tick cuối có
+// thể được xử lý hoặc không (xem DungToc).
 func TestGenerator_TaiLapDuoc(t *testing.T) {
-	run := func() map[string][]string {
-		var msgs map[string][]string
+	run := func() []string {
+		var msgs []string
 		synctest.Test(t, func(t *testing.T) {
 			cfg := baseConfig()
 			cfg.Scenarios = DefaultScenarios()
 			cfg.ScenarioEvery = 2 * time.Second
-			msgs = map[string][]string{}
+			msgs = nil
 			for _, r := range collect(t, cfg, 5*time.Second) {
-				msgs[r.Tenant] = append(msgs[r.Tenant], r.Message)
+				msgs = append(msgs, r.Message)
 			}
 		})
 		return msgs
 	}
 
 	a, b := run(), run()
-	for _, tenant := range []string{"acme", "globex"} {
-		if len(a[tenant]) < 400 || len(b[tenant]) < 400 {
-			t.Fatalf("quá ít bản ghi: %d, %d", len(a[tenant]), len(b[tenant]))
-		}
-		if !slices.Equal(a[tenant][:400], b[tenant][:400]) {
-			t.Errorf("tenant %s: cùng seed nhưng chuỗi bản ghi khác nhau", tenant)
-		}
+	if len(a) < 900 || len(b) < 900 {
+		t.Fatalf("quá ít bản ghi: %d, %d", len(a), len(b))
+	}
+	if !slices.Equal(a[:900], b[:900]) {
+		t.Error("cùng seed nhưng chuỗi bản ghi khác nhau")
 	}
 }
 
 // Kiểm tra KHÔNG RÒ RỈ GOROUTINE: bên nhận dừng đọc giữa chừng rồi huỷ ctx thì
-// Run phải trả về. Nếu runTenant gửi bằng `out <- r` trần (không select với
+// Run phải trả về. Nếu Run gửi bằng `out <- r` trần (không select với
 // ctx.Done), goroutine sẽ kẹt mãi và synctest báo "deadlock" thay vì treo.
 func TestGenerator_HuyThiDungKhongRoRi(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -164,8 +153,6 @@ func TestNew_KiemTraCauHinh(t *testing.T) {
 	}
 
 	bad := map[string]Config{
-		"không tenant":         with(func(c *Config) { c.Tenants = nil }),
-		"tenant rỗng":          with(func(c *Config) { c.Tenants = []string{"acme", ""} }),
 		"rate 0":               with(func(c *Config) { c.Rate = 0 }),
 		"không nguồn":          with(func(c *Config) { c.Sources = nil }),
 		"trọng số 0":           with(func(c *Config) { c.Sources = []WeightedSource{{Source: SSHD{}, Weight: 0}} }),

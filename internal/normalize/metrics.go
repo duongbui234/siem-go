@@ -7,8 +7,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Metrics là metric của Normalizer (06-5 mục 5). Nhãn chỉ có tên parser, loại lỗi, topic,
-// giai đoạn: số giá trị có hạn, không có tenant hay định danh (quy-tac-code mục 10).
+// Metrics là metric của Normalizer. Nhãn chỉ có tên parser, loại lỗi, topic, giai đoạn: số giá trị
+// có hạn, không có nguồn hay định danh (quy-tac-code mục 10).
 type Metrics struct {
 	records          *prometheus.CounterVec // result: event, base_event, dlq
 	parseErrors      *prometheus.CounterVec // parser, kind

@@ -6,23 +6,21 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
-	"sync"
 	"time"
 )
 
 // Config cấu hình Generator.
 type Config struct {
-	Tenants []string // mỗi tenant chạy trong một goroutine riêng
-	Rate    float64  // tổng số bản ghi mỗi giây (EPS) của traffic NỀN, chia đều cho các tenant
+	Rate float64 // số bản ghi NỀN mỗi giây (EPS)
 
 	Sources []WeightedSource
 
 	// Scenarios: các kịch bản tấn công. ScenarioEvery là khoảng cách TRUNG BÌNH
-	// giữa hai lần tấn công của MỖI tenant (dao động ±50% cho tự nhiên). 0 = tắt.
+	// giữa hai lần tấn công (dao động ±50% cho tự nhiên). 0 = tắt.
 	Scenarios     []Scenario
 	ScenarioEvery time.Duration
 
-	Seed uint64 // cùng seed ⇒ cùng chuỗi bản ghi cho từng tenant
+	Seed uint64 // cùng seed ⇒ cùng chuỗi bản ghi
 }
 
 // tick là chu kỳ phát. Thay vì hẹn giờ cho TỪNG bản ghi (100k EPS = 100k
@@ -45,12 +43,6 @@ type Generator struct {
 // Go không có constructor. Quy ước là hàm New/NewXxx trả về con trỏ và error.
 // Trả CON TRỎ (*Generator) để mọi nơi dùng chung một đối tượng, không sao chép.
 func New(cfg Config) (*Generator, error) {
-	if len(cfg.Tenants) == 0 {
-		return nil, errors.New("loggen: at least one tenant is required")
-	}
-	if slices.Contains(cfg.Tenants, "") {
-		return nil, errors.New("loggen: tenant name must not be empty")
-	}
 	if cfg.Rate <= 0 {
 		return nil, fmt.Errorf("loggen: rate must be > 0, got %v", cfg.Rate)
 	}
@@ -73,13 +65,14 @@ func New(cfg Config) (*Generator, error) {
 	return &Generator{cfg: cfg, totalWeight: total}, nil
 }
 
-// Run phát bản ghi vào `out` cho tới khi ctx bị huỷ, rồi ĐÓNG `out`.
+// Run phát bản ghi vào `out` cho tới khi ctx bị huỷ, rồi ĐÓNG `out`. Người gọi chạy nó trong một
+// goroutine riêng và đọc `out` ở goroutine khác.
 //
 // ── Ba khái niệm đồng thời của Go dùng ở đây ──
 //
-// GOROUTINE (`go f()` hay wg.Go(f)): một luồng chạy nhẹ do runtime Go quản lý,
-// chỉ tốn vài KB, chạy hàng trăm nghìn cái cũng được. Khác Node: Node chỉ có
-// MỘT luồng chạy JS và dùng event loop; Go chạy THẬT SỰ song song trên mọi nhân CPU.
+// GOROUTINE (`go f()`): một luồng chạy nhẹ do runtime Go quản lý, chỉ tốn vài KB, chạy hàng trăm
+// nghìn cái cũng được. Khác Node: Node chỉ có MỘT luồng chạy JS và dùng event loop; Go chạy THẬT SỰ
+// song song trên mọi nhân CPU.
 //
 // CHANNEL (`chan Record`): ống truyền dữ liệu an toàn giữa các goroutine.
 // `out <- r` gửi, `r := <-out` nhận. Gửi vào channel đầy (hoặc không có bộ
@@ -93,35 +86,15 @@ func New(cfg Config) (*Generator, error) {
 // đóng ⇒ mọi goroutine đang chờ thấy và thoát.
 //
 // Quy ước của Go: BÊN GỬI ĐÓNG channel, bên nhận không đóng. Run là bên gửi
-// nên Run đóng `out`, và chỉ đóng SAU KHI mọi goroutine gửi đã dừng (wg.Wait).
-// Đóng sớm hơn thì goroutine còn đang gửi sẽ panic ("send on closed channel").
+// nên Run đóng `out` khi nó trả về.
 func (g *Generator) Run(ctx context.Context, out chan<- Record) {
 	// defer: chạy khi hàm return, giống `finally`. Nhiều defer chạy theo thứ tự
-	// ngược (LIFO). Ở đây close(out) chạy sau wg.Wait() ở cuối hàm.
+	// ngược (LIFO).
 	defer close(out)
 
-	// WaitGroup đếm số goroutine đang chạy; Wait() chặn tới khi tất cả xong.
-	// Giống `await Promise.all([...])`. wg.Go (Go 1.25) = wg.Add(1) + go func + defer wg.Done().
-	var wg sync.WaitGroup
-	perTenant := g.cfg.Rate / float64(len(g.cfg.Tenants)) // 300 EPS / 2 tenant = 150 EPS mỗi tenant
-	for i, tenant := range g.cfg.Tenants {                // ["acme", "globex"] ⇒ (0, "acme"), rồi (1, "globex")
-		// Từ Go 1.22 mỗi vòng lặp có biến i, tenant RIÊNG, nên closure bên dưới
-		// bắt đúng giá trị của vòng đó. (Trước 1.22 đây là bug kinh điển: mọi
-		// goroutine cùng thấy giá trị của vòng cuối.)
-		wg.Go(func() {
-			g.runTenant(ctx, uint64(i), tenant, //nolint:gosec // G115: i là chỉ số vòng lặp, không âm
-				perTenant, out) // lượt đầu: idx = 0, tenant = "acme", rate = 150
-		})
-	}
-	wg.Wait()
-}
-
-// runTenant là vòng lặp của MỘT tenant. Mỗi tenant có rng riêng (không chia
-// sẻ trạng thái ⇒ không cần khoá) và hàng chờ kịch bản riêng.
-func (g *Generator) runTenant(ctx context.Context, idx uint64, tenant string, rate float64, out chan<- Record) {
-	// PCG là bộ sinh số giả ngẫu nhiên; hai tham số là seed. Dùng idx làm seed
-	// thứ hai để mỗi tenant có chuỗi ngẫu nhiên khác nhau nhưng vẫn tái lập được.
-	rng := rand.New(rand.NewPCG(g.cfg.Seed, idx))
+	// PCG là bộ sinh số giả ngẫu nhiên; hai tham số là seed. Rng chỉ goroutine này dùng, nên
+	// không cần khoá, và cùng Seed thì ra cùng chuỗi bản ghi.
+	rng := rand.New(rand.NewPCG(g.cfg.Seed, 0))
 
 	ticker := time.NewTicker(tick)
 	defer ticker.Stop() // không Stop thì ticker có thể giữ tài nguyên
@@ -140,24 +113,24 @@ func (g *Generator) runTenant(ctx context.Context, idx uint64, tenant string, ra
 		// nhánh đó. Giống Promise.race nhưng dùng lặp lại được trong vòng for.
 		var now time.Time
 		select {
-		case <-ctx.Done(): // context bị huỷ ⇒ thoát runTenant
+		case <-ctx.Done(): // context bị huỷ ⇒ thoát Run
 			return
 		case now = <-ticker.C: // ví dụ tick đầu: now = 09:00:00.010
 		}
 
 		elapsed := min(now.Sub(last), maxCatchUp) // last = 09:00:00 ⇒ elapsed = 10ms
 		last = now                                // mốc cho lần sau: 09:00:00.010
-		owed += rate * elapsed.Seconds()          // rate = 150 ⇒ owed = 0 + 150*0.010 = 1.5
+		owed += g.cfg.Rate * elapsed.Seconds()    // Rate = 150 ⇒ owed = 0 + 150*0.010 = 1.5
 
 		if !nextScenario.IsZero() && !now.Before(nextScenario) { // kịch bản tắt ⇒ bỏ qua khối này
 			sc := oneOf(rng, g.cfg.Scenarios)
-			pending = append(pending, sc.Build(now, tenant, rng)...)
+			pending = append(pending, sc.Build(now, rng)...)
 			// Sắp ổn định theo thời gian. Hàm so sánh trả âm/0/dương như sort() của JS.
 			slices.SortStableFunc(pending, func(a, b Record) int { return a.Time.Compare(b.Time) })
 			nextScenario = now.Add(jitter(g.cfg.ScenarioEvery, rng))
 		}
 
-		// Giữ phần lẻ qua các tick để tenant có tốc độ dưới 1 bản ghi/tick vẫn phát đủ.
+		// Giữ phần lẻ qua các tick, để tốc độ dưới 1 bản ghi/tick vẫn phát đủ.
 		n := int(owed)            // owed = 1.5 ⇒ phát 1 bản ghi ở tick này
 		owed -= float64(n)        // owed = 0.5 ⇒ cộng tiếp ở tick sau
 		from := now.Add(-elapsed) // 09:00:00.010 - 10ms = 09:00:00
@@ -165,7 +138,7 @@ func (g *Generator) runTenant(ctx context.Context, idx uint64, tenant string, ra
 			// Rải đều timestamp trong (from, now] để các bản ghi cùng mẻ có thứ tự thời gian.
 			t := from.Add(elapsed * time.Duration(i+1) / time.Duration(n)) // 09:00:00 + 10ms*1/1 = 09:00:00.010
 
-			// Phát xen các bản ghi kịch bản đã tới giờ, để luồng của tenant luôn
+			// Phát xen các bản ghi kịch bản đã tới giờ, để luồng luôn
 			// tăng dần theo thời gian (TestGenerator_ThoiGianTangDan kiểm tra điều này).
 			for len(pending) > 0 && !pending[0].Time.After(t) { // pending rỗng ⇒ đi thẳng tới pick
 				if !send(ctx, out, pending[0]) {
@@ -175,7 +148,7 @@ func (g *Generator) runTenant(ctx context.Context, idx uint64, tenant string, ra
 			}
 
 			src := pick(g.cfg.Sources, g.totalWeight, rng) // ví dụ chọn Nginx
-			if !send(ctx, out, src.Next(t, tenant, rng)) { // gửi bản ghi nginx lúc 09:00:00.010
+			if !send(ctx, out, src.Next(t, rng)) {         // gửi bản ghi nginx lúc 09:00:00.010
 				return
 			}
 		}

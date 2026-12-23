@@ -1,6 +1,6 @@
-// Package logging là phần dùng chung để log an toàn (quy-tac-code mục 4, LLD 06-12 mục 4.2).
+// Package logging là phần dùng chung để log an toàn (quy-tac-code mục 4).
 //
-// Cách chống lộ nội dung log của tenant và bí mật (T-17) là kiểu dữ liệu, không phải sự cẩn
+// Cách chống lộ nội dung log và bí mật (T-17) là kiểu dữ liệu, không phải sự cẩn
 // thận: mọi giá trị nhạy cảm mang kiểu RawLine hoặc Secret, hai kiểu này tự che khi đi vào
 // slog hay fmt. Khoá thuộc tính là hằng ở đây để log của mọi target dùng cùng tên.
 package logging
@@ -54,7 +54,7 @@ func New(w io.Writer, level slog.Level, instanceID string) *slog.Logger {
 	return slog.New(h).With(KeyInstanceID, instanceID)
 }
 
-// RawLine là nội dung một bản ghi log của tenant, đúng như nguồn gửi.
+// RawLine là nội dung một bản ghi log, đúng như nguồn gửi.
 // Mọi chỗ giữ nội dung log của khách dùng kiểu này thay vì []byte, để một lệnh log
 // hay fmt vô tình đưa cả bản ghi vào cũng không làm rò dữ liệu (T-17).
 // Cần byte thật thì chuyển kiểu tường minh: []byte(r).

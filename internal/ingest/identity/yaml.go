@@ -26,8 +26,8 @@ var (
 	knownChannels = []string{"syslog_udp", "syslog_tcp", ChannelSyslogTLS, "relp", "http"}
 )
 
-// yamlFile là toàn bộ tệp nguồn. Khoá lạ là lỗi, nên tệp kiểu cũ (khoá gốc "tenants") bị từ chối
-// thay vì thành một tệp không có nguồn nào.
+// yamlFile là toàn bộ tệp nguồn. Khoá lạ là lỗi, nên tệp bọc nguồn dưới một khoá gốc khác (tệp
+// kiểu cũ) bị từ chối thay vì thành một tệp không có nguồn nào.
 type yamlFile struct {
 	StorageClasses []yamlStorageClass `yaml:"storage_classes"`
 	Sources        []yamlSource       `yaml:"sources"`

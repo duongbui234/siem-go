@@ -1,4 +1,4 @@
-// Hợp đồng trên bus Kafka; nội dung theo LLD 06-1 mục 4, sửa ở đây thì sửa LLD cùng commit.
+// Hợp đồng trên bus Kafka (LLD 02 mục 3.4 và kien-truc.md), sửa ở đây thì sửa tài liệu cùng commit.
 // Vì bản N và N-1 chạy cùng lúc khi nâng cấp, chỉ được thêm trường với số mới: không đổi
 // kiểu, không dùng lại số, trường bỏ đi thì reserved cả số lẫn tên. buf breaking chặn (F-08).
 // Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
@@ -27,14 +27,16 @@ enum Origin {
   ORIGIN_IOC_BACKMATCH = 3;
   ORIGIN_CORRELATION = 4;
   reserved 5;                             // giá trị đã bỏ khi chưa ai dùng; không dùng lại số
-  ORIGIN_RISK_RULE = 6;                   // luật rủi ro theo thực thể (06-10 mục 4)
+  ORIGIN_RISK_RULE = 6;                   // luật rủi ro theo thực thể
 }
 
 // Khoá Kafka: alert_id (64 ký tự hex), để mọi lần phát của một cảnh báo đi cùng partition.
 message Alert {
+  reserved 3;
+  reserved "tenant_id";
+
   uint32 schema_version = 1;
-  string alert_id = 2;                    // hex, mục 3.3
-  string tenant_id = 3;
+  string alert_id = 2;                    // hex của ids.AlertID, 64 ký tự
   string rule_id = 4;
   uint32 rule_version = 5;
   string rule_name = 6;
@@ -51,12 +53,12 @@ message Alert {
   Origin origin = 17;
   string origin_ref = 18;                 // định danh cảnh báo ở hệ gốc, nếu cảnh báo đến từ hệ khác
   google.protobuf.Timestamp detected_at = 19;
-  uint32 risk_score = 20;                 // 0–100 (06-10 mục 2.3)
+  uint32 risk_score = 20;                 // 0–100
   repeated bytes signal_ids = 21;         // tín hiệu làm bằng chứng, tối đa 50, điểm cao trước
   repeated string mitre_tactics = 22;     // ví dụ TA0006
-  bytes signal_id = 23;                   // 16 byte: tín hiệu của lần phát này (06-10 mục 2.4).
+  bytes signal_id = 23;                   // 16 byte: tín hiệu của lần phát này.
                                           // Giữ nguyên khi chạy lại cùng cửa sổ, nên Alert & Case
-                                          // chỉ tăng hit_count khi signal_id mới (06-7 mục 3).
+                                          // chỉ tăng hit_count khi signal_id mới.
                                           // Luật rủi ro tính cùng công thức với rule_id của chính nó.
   bytes install_id = 24;                  // 16 byte: bản cài đã phát cảnh báo
 }

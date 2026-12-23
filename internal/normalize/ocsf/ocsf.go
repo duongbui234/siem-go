@@ -87,13 +87,12 @@ type Product struct {
 	Name string `json:"name,omitempty"`
 }
 
-// Siem là các trường hệ thống "siem.*": chỉ Normalizer ghi (06-1 mục 5.1, T-19).
+// Siem là các trường hệ thống "siem.*": chỉ Normalizer ghi, parser không chạm được (T-19).
 type Siem struct {
-	SourceID        string `json:"source_id"`
-	Parser          string `json:"parser"`
-	ParserVersion   string `json:"parser_version"`
-	ReceivedAt      int64  `json:"received_at"` // mili giây epoch, cùng đơn vị với time
-	IngestAttemptID string `json:"ingest_attempt_id"`
-	ParseError      string `json:"parse_error,omitempty"`
-	TimeSuspect     bool   `json:"time_suspect,omitempty"`
+	SourceID      string `json:"source_id"`
+	Parser        string `json:"parser"`
+	ParserVersion string `json:"parser_version"`
+	ReceivedAt    int64  `json:"received_at"` // mili giây epoch, cùng đơn vị với time
+	ParseError    string `json:"parse_error,omitempty"`
+	TimeSuspect   bool   `json:"time_suspect,omitempty"`
 }

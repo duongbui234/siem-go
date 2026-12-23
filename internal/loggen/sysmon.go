@@ -70,21 +70,24 @@ var sysmonNormalProcs = []sysmonProc{
 
 var winUsers = []string{"duong", "linh", "minh", "trang", "hoa"}
 
-// winHost: hostname Windows viết hoa theo thói quen, ví dụ ACME-WS-014.
-func winHost(tenant string, rng *rand.Rand) string {
-	return fmt.Sprintf("%s-WS-%03d", strings.ToUpper(tenant), 1+rng.IntN(40))
+// winDomain là tên miền Windows của mạng giả: tài khoản hiện ra dạng CORP\linh.
+const winDomain = "CORP"
+
+// winHost trả tên một máy trạm Windows, viết hoa theo thói quen, ví dụ WS-014.
+func winHost(rng *rand.Rand) string {
+	return fmt.Sprintf("WS-%03d", 1+rng.IntN(40))
 }
 
 // Next sinh một bản ghi thường (không thuộc kịch bản) tại thời điểm t.
-func (Sysmon) Next(t time.Time, tenant string, rng *rand.Rand) Record {
-	host := winHost(tenant, rng) // tenant = "acme", nếu rút 13 ⇒ "ACME-WS-014"
+func (Sysmon) Next(t time.Time, rng *rand.Rand) Record {
+	host := winHost(rng)         // nếu rút 13 ⇒ "WS-014"
 	user := oneOf(rng, winUsers) // giả sử chọn "linh"
 
 	ev := sysmonEvent{
 		Hostname:   host,
 		SourceName: "Microsoft-Windows-Sysmon",
 		ProcessID:  1000 + rng.IntN(30000),
-		User:       strings.ToUpper(tenant) + `\` + user, // ACME\linh
+		User:       winDomain + `\` + user, // CORP\linh
 	}
 
 	if rng.IntN(100) < 70 { // giả sử rút 25 ⇒ chạy nhánh Process Create
@@ -105,12 +108,12 @@ func (Sysmon) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 		ev.DestinationHostname = oneOf(rng, []string{"www.google.com", "outlook.office365.com", "github.com", ""})
 	}
 
-	return sysmonRecord(t, tenant, host, ev)
+	return sysmonRecord(t, host, ev)
 }
 
 // sysmonRecord điền thời gian rồi đóng gói event thành Record. Dùng chung với
 // kịch bản tấn công để hai bên có cùng định dạng.
-func sysmonRecord(t time.Time, tenant, host string, ev sysmonEvent) Record {
+func sysmonRecord(t time.Time, host string, ev sysmonEvent) Record {
 	// Ví dụ t = 2026-11-25T09:15:02.123+07:00.
 	ev.EventTime = t.Format("2006-01-02 15:04:05")         // "2026-11-25 09:15:02"
 	ev.UtcTime = t.UTC().Format("2006-01-02 15:04:05.000") // "2026-11-25 02:15:02.123"
@@ -125,7 +128,6 @@ func sysmonRecord(t time.Time, tenant, host string, ev sysmonEvent) Record {
 
 	return Record{
 		Time:     t,
-		Tenant:   tenant,
 		Host:     host,
 		App:      "Microsoft-Windows-Sysmon",
 		Facility: FacilityUser,

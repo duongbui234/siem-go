@@ -40,7 +40,7 @@ func TestColumns_RoundTrip(t *testing.T) {
 	}
 	bare := event() // Base Event: không cột trích
 	bare.EventId = []byte("fedcba9876543210")
-	bare.Columns, bare.IocLabels, bare.TimeSuspect = nil, nil, false
+	bare.Columns, bare.TimeSuspect = nil, false
 	bare.ReceivedAt = timestamppb.New(received.Add(1e6))
 
 	var rows []row.Row

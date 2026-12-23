@@ -182,7 +182,6 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `loggen` | Sinh log giả và kịch bản tấn công | có |
 | `siemctl` | Thân của CLI quản trị | có |
 | `alertcase` | Tách thành `alert`, `api` | gỡ (01) |
-| `tenant` | Định danh tenant của kiến trúc cũ | gỡ (00) |
 
 ### 3.3 Chiều phụ thuộc
 

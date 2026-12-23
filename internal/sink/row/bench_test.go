@@ -8,7 +8,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/sink/row"
 )
 
-const benchRows = 50_000 // một lô đầy (LLD 06-5 mục 3.1)
+const benchRows = 50_000 // một lô đầy
 
 // benchBatch trả giá trị Kafka của một lô đầy, cỡ mỗi dòng như dòng sshd thật: khoảng 0,9 KB JSON
 // OCSF và 100 byte log gốc.

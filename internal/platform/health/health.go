@@ -1,5 +1,5 @@
 // Package health giữ trạng thái sống và sẵn sàng của một tiến trình siem-go và phục vụ
-// /healthz, /readyz trên cổng quản trị (HLD mục 17, LLD 06-12 mục 2.1, 2.2, 6).
+// /healthz, /readyz trên cổng quản trị (LLD 02 mục 3.12).
 package health
 
 import (
@@ -69,7 +69,7 @@ func (c *Checker) notReady() []string {
 }
 
 // Handler phục vụ /healthz (tiến trình còn chạy vòng chính) và /readyz.
-// Thân trả lời chỉ chứa tên target, không chứa dữ liệu của tenant.
+// Thân trả lời chỉ chứa tên target, không chứa dữ liệu của tổ chức.
 func (c *Checker) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {

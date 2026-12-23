@@ -38,7 +38,7 @@ var (
 const nginxTimeLayout = "02/Jan/2006:15:04:05 -0700"
 
 // Next sinh một bản ghi thường (không thuộc kịch bản) tại thời điểm t.
-func (Nginx) Next(t time.Time, tenant string, rng *rand.Rand) Record {
+func (Nginx) Next(t time.Time, rng *rand.Rand) Record {
 	method := "GET"                              // giá trị ban đầu
 	path := oneOf(rng, nginxPaths)               // giả sử chọn "/login"
 	if path == "/login" || path == "/api/cart" { // "/login" ⇒ vào nhánh này
@@ -61,8 +61,7 @@ func (Nginx) Next(t time.Time, tenant string, rng *rand.Rand) Record {
 
 	return Record{
 		Time:     t,
-		Tenant:   tenant,
-		Host:     hostName(tenant, "web", 1+rng.IntN(3)),
+		Host:     hostName("web", 1+rng.IntN(3)),
 		App:      "nginx",
 		Facility: FacilityLocal7,
 		Severity: SeverityInfo,

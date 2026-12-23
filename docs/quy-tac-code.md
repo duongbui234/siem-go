@@ -212,8 +212,6 @@ Hai loại lỗi ở đây không tự lộ ra: log của nguồn này đội t�
 - Commit offset Kafka **sau** khi kết quả đã bền, không bao giờ trước. Chỗ nào commit thì comment nói rõ "cái gì đã bền ở đâu".
 - Ghi trạng thái của một việc có quyền chạy thì câu `UPDATE` phải có điều kiện thế hệ (INV-14).
 
-Mã hiện có vẫn còn `tenant.ID` (TD-23); giai đoạn 0 gỡ. Không viết mã mới dùng nó.
-
 ## 9. Dữ liệu và hợp đồng
 
 Hợp đồng là thứ mà đổi đi thì dữ liệu cũ hoặc người gọi cũ hỏng: API nhận log, REST `/v1`, protobuf trong `api/proto`, tên topic và khoá Kafka, `ocsf_json`, lược đồ database, công thức định danh, cú pháp truy vấn, tệp luật.

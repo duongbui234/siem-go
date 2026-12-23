@@ -34,10 +34,7 @@ func TestBuild_SourceFromConnection_T01(t *testing.T) {
 	f := framing.Frame{Data: buf[:len(payload)], OriginalSize: len(payload)}
 	at := time.Date(2026, 11, 25, 9, 15, 3, 0, time.FixedZone("ICT", 7*3600))
 
-	got, err := envelope.Build(c, 1, f, at)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := envelope.Build(c, 1, f, at)
 	buf[0] = 'X' // Reader dùng lại bộ đệm: payload phải là bản sao
 
 	eid := ids.SyslogEventID(install, "web-01", c.ConnectionID, 1)
@@ -56,10 +53,7 @@ func TestBuild_SourceFromConnection_T01(t *testing.T) {
 		InstallId:       install[:],
 		SourceAuth:      ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 	}
-	if diff := cmp.Diff(want, got, protocmp.Transform(), protocmp.IgnoreFields(&ingestv1.RawRecord{}, "ingest_attempt_id")); diff != "" {
+	if diff := cmp.Diff(want, got, protocmp.Transform()); diff != "" {
 		t.Errorf("Build (-muốn +nhận):\n%s", diff)
-	}
-	if u, err := uuid.Parse(got.GetIngestAttemptId()); err != nil || u.Version() != 7 {
-		t.Errorf("ingest_attempt_id = %q, muốn UUIDv7", got.GetIngestAttemptId())
 	}
 }

@@ -26,8 +26,8 @@ func streamOf(t *testing.T, framing Framing, recs ...Record) (out, truth string)
 func TestStream_Framing(t *testing.T) {
 	t.Parallel()
 	recs := []Record{
-		{Tenant: "acme", Kind: KindSSHD, Message: "ok"},
-		{Tenant: "acme", Kind: KindSSHD, Message: "xin chào"}, // 8 ký tự nhưng 9 byte UTF-8 ("ò" chiếm 2): độ dài tính theo byte
+		{Kind: KindSSHD, Message: "ok"},
+		{Kind: KindSSHD, Message: "xin chào"}, // 8 ký tự nhưng 9 byte UTF-8 ("ò" chiếm 2): độ dài tính theo byte
 	}
 	tests := []struct {
 		name    string
@@ -53,10 +53,10 @@ func TestStream_GroundTruth(t *testing.T) {
 	t.Parallel()
 	ts := time.Date(2026, 12, 13, 1, 2, 3, 0, time.UTC)
 	_, truth := streamOf(t, FramingOctetCounting,
-		Record{Time: ts, Tenant: "acme", Host: "h1", Kind: KindSSHD, Message: "nền"},
-		Record{Time: ts, Tenant: "acme", Host: "h1", Kind: KindSSHD, Scenario: "ssh-bruteforce", Message: "tấn công"},
+		Record{Time: ts, Host: "h1", Kind: KindSSHD, Message: "nền"},
+		Record{Time: ts, Host: "h1", Kind: KindSSHD, Scenario: "ssh-bruteforce", Message: "tấn công"},
 	)
-	want := `{"time":"2026-12-13T01:02:03Z","tenant":"acme","host":"h1","kind":"sshd","scenario":"ssh-bruteforce"}` + "\n"
+	want := `{"time":"2026-12-13T01:02:03Z","host":"h1","kind":"sshd","scenario":"ssh-bruteforce"}` + "\n"
 	if diff := cmp.Diff(want, truth); diff != "" {
 		t.Errorf("ground truth lệch (-muốn +nhận):\n%s", diff)
 	}

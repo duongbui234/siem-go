@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"math/rand/v2"
-	"strings"
 	"time"
 	"unicode/utf16"
 )
@@ -20,11 +19,11 @@ import (
 // một hàm, cách này gọn hơn khai interface cộng bốn struct rỗng.
 type Scenario struct {
 	Name  string
-	Build func(start time.Time, tenant string, rng *rand.Rand) []Record
+	Build func(start time.Time, rng *rand.Rand) []Record
 }
 
 // DefaultScenarios là bốn kịch bản tấn công kinh điển, mỗi kịch bản ứng với
-// một nguồn log. Ngày 15–16 ta viết rule phát hiện cho từng kịch bản.
+// một nguồn log. Mỗi kịch bản là một đáp án cho luật phát hiện.
 func DefaultScenarios() []Scenario {
 	return []Scenario{
 		{Name: "ssh-bruteforce", Build: sshBruteforce},
@@ -49,11 +48,11 @@ func ScenarioByName(name string) (Scenario, bool) {
 // 0,3–1 giây, 20–40 lần). Với xác suất 1/3 kẻ tấn công ĐOÁN TRÚNG và đăng nhập
 // được: đây là chuỗi "brute force thành công", mức nghiêm trọng cao nhất.
 // Detector đơn giản chỉ đếm số lần sai; detector tốt phải nối được
-// "nhiều lần sai rồi một lần đúng từ cùng IP" (tương quan, ngày 16).
-func sshBruteforce(start time.Time, tenant string, rng *rand.Rand) []Record {
+// "nhiều lần sai rồi một lần đúng từ cùng IP" (tương quan).
+func sshBruteforce(start time.Time, rng *rand.Rand) []Record {
 	const name = "ssh-bruteforce"
 	attacker := externalIP(rng)
-	host := hostName(tenant, "bastion", 1+rng.IntN(2))
+	host := hostName("bastion", 1+rng.IntN(2))
 	users := []string{"root", "admin", "ubuntu", "deploy", "test"}
 
 	attempts := 20 + rng.IntN(21)
@@ -64,7 +63,7 @@ func sshBruteforce(start time.Time, tenant string, rng *rand.Rand) []Record {
 	for range attempts { // Go 1.22+: lặp đúng `attempts` lần, không cần biến đếm
 		t = t.Add(time.Duration(300+rng.IntN(700)) * time.Millisecond) // t = 09:00:00, nếu rút 120 ⇒ 09:00:00.420
 		recs = append(recs, Record{
-			Time: t, Tenant: tenant, Host: host, App: "sshd", PID: 1000 + rng.IntN(60000),
+			Time: t, Host: host, App: "sshd", PID: 1000 + rng.IntN(60000),
 			Facility: FacilityAuthPriv, Severity: SeverityNotice, Kind: KindSSHD, Scenario: name,
 			Message: fmt.Sprintf("Failed password for %s from %s port %d ssh2",
 				oneOf(rng, users), attacker, ephemeralPort(rng)),
@@ -74,7 +73,7 @@ func sshBruteforce(start time.Time, tenant string, rng *rand.Rand) []Record {
 	if rng.IntN(3) == 0 {
 		t = t.Add(time.Second)
 		recs = append(recs, Record{
-			Time: t, Tenant: tenant, Host: host, App: "sshd", PID: 1000 + rng.IntN(60000),
+			Time: t, Host: host, App: "sshd", PID: 1000 + rng.IntN(60000),
 			Facility: FacilityAuthPriv, Severity: SeverityInfo, Kind: KindSSHD, Scenario: name,
 			Message: fmt.Sprintf("Accepted password for deploy from %s port %d ssh2", attacker, ephemeralPort(rng)),
 		})
@@ -85,10 +84,10 @@ func sshBruteforce(start time.Time, tenant string, rng *rand.Rand) []Record {
 // portScan: một IP ngoài gõ cửa hàng chục cổng của cùng một máy trong vài
 // giây (kiểu nmap SYN scan). Mỗi gói bị firewall chặn và ghi log.
 // Dấu hiệu: nhiều dpt KHÁC NHAU, cùng src, cùng dst, trong cửa sổ thời gian ngắn.
-func portScan(start time.Time, tenant string, rng *rand.Rand) []Record {
+func portScan(start time.Time, rng *rand.Rand) []Record {
 	attacker := externalIP(rng)
 	target := "10.0.0." + fmt.Sprint(1+rng.IntN(20))
-	host := hostName(tenant, "fw", 1)
+	host := hostName("fw", 1)
 
 	// Thứ tự cổng ngẫu nhiên (nmap mặc định cũng xáo trộn), lấy 30–60 cổng.
 	ports := []int{
@@ -104,7 +103,7 @@ func portScan(start time.Time, tenant string, rng *rand.Rand) []Record {
 	t := start
 	for _, dpt := range ports[:n] { // ports[:n] là slice con: n phần tử đầu, KHÔNG sao chép
 		t = t.Add(time.Duration(20+rng.IntN(80)) * time.Millisecond) // t = 09:00:00, nếu rút 10 ⇒ 09:00:00.030
-		r := firewallRecord(tenant, host, cefEvent{
+		r := firewallRecord(host, cefEvent{
 			time: t, sigID: "200", name: "traffic denied", severity: 3, action: "deny",
 			src: attacker, spt: ephemeralPort(rng), dst: target, dpt: dpt, proto: "TCP",
 		})
@@ -118,9 +117,9 @@ func portScan(start time.Time, tenant string, rng *rand.Rand) []Record {
 // injection, path traversal, XSS vào web. Phần lớn bị chặn (403) hoặc không
 // tồn tại (404), vài cái làm server lỗi (500). Một 500 sau payload SQLi là dấu
 // hiệu đáng lo: có thể câu SQL đã bị chèn vào thật.
-func webAttack(start time.Time, tenant string, rng *rand.Rand) []Record {
+func webAttack(start time.Time, rng *rand.Rand) []Record {
 	attacker := externalIP(rng)
-	host := hostName(tenant, "web", 1+rng.IntN(3))
+	host := hostName("web", 1+rng.IntN(3))
 	ua := oneOf(rng, []string{
 		"sqlmap/1.8.11#stable (https://sqlmap.org)",
 		"Mozilla/5.00 (Nikto/2.5.0) (Evasions:None) (Test:007474)",
@@ -154,7 +153,7 @@ func webAttack(start time.Time, tenant string, rng *rand.Rand) []Record {
 			status, bytes = 500, 0
 		}
 		recs = append(recs, Record{
-			Time: t, Tenant: tenant, Host: host, App: "nginx",
+			Time: t, Host: host, App: "nginx",
 			Facility: FacilityLocal7, Severity: SeverityInfo, Kind: KindNginx, Scenario: "web-attack",
 			Message: nginxLine(t, attacker, "GET", oneOf(rng, payloads), status, bytes, "-", ua),
 		})
@@ -168,8 +167,8 @@ func webAttack(start time.Time, tenant string, rng *rand.Rand) []Record {
 // tầng hai (Event ID 3).
 // Dấu hiệu: tiến trình cha là ứng dụng Office, tiến trình con là shell, tham số
 // có -enc/-EncodedCommand và -w hidden.
-func encodedPowershell(start time.Time, tenant string, rng *rand.Rand) []Record {
-	host := winHost(tenant, rng)
+func encodedPowershell(start time.Time, rng *rand.Rand) []Record {
+	host := winHost(rng)
 	user := oneOf(rng, winUsers)
 	c2 := externalIP(rng) // C2: máy chủ điều khiển của kẻ tấn công
 	pid := 1000 + rng.IntN(30000)
@@ -178,14 +177,14 @@ func encodedPowershell(start time.Time, tenant string, rng *rand.Rand) []Record 
 	cmd := `powershell.exe -nop -w hidden -enc ` + encodePowershell(script)
 
 	t1 := start.Add(time.Duration(200+rng.IntN(800)) * time.Millisecond)
-	proc := sysmonRecord(t1, tenant, host, sysmonEvent{
+	proc := sysmonRecord(t1, host, sysmonEvent{
 		SourceName:        "Microsoft-Windows-Sysmon",
 		Hostname:          host,
 		EventID:           1,
 		ProcessID:         pid,
 		Image:             `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
 		CommandLine:       cmd,
-		User:              strings.ToUpper(tenant) + `\` + user,
+		User:              winDomain + `\` + user,
 		ParentImage:       `C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE`,
 		ParentCommandLine: fmt.Sprintf(`"WINWORD.EXE" /n "C:\Users\%s\Downloads\hoa-don-thang-11.docm"`, user),
 		Hashes:            "SHA256=" + fakeHex(rng, 64),
@@ -193,13 +192,13 @@ func encodedPowershell(start time.Time, tenant string, rng *rand.Rand) []Record 
 	proc.Scenario = "encoded-powershell"
 
 	t2 := t1.Add(time.Duration(500+rng.IntN(1500)) * time.Millisecond)
-	conn := sysmonRecord(t2, tenant, host, sysmonEvent{
+	conn := sysmonRecord(t2, host, sysmonEvent{
 		SourceName:      "Microsoft-Windows-Sysmon",
 		Hostname:        host,
 		EventID:         3,
 		ProcessID:       pid,
 		Image:           `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
-		User:            strings.ToUpper(tenant) + `\` + user,
+		User:            winDomain + `\` + user,
 		Protocol:        "tcp",
 		SourceIP:        internalIP(rng),
 		SourcePort:      ephemeralPort(rng),

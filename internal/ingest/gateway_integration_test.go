@@ -302,7 +302,7 @@ func TestIngest_SourceFromConnectionNotLog_T01(t *testing.T) {
 		if want := ids.SyslogEventID(testInstall, "web-01", r.GetConnectionId(), i); !bytes.Equal(r.GetEventId(), want[:]) {
 			t.Errorf("bản ghi %d: event_id %x, muốn %s", i, r.GetEventId(), want)
 		}
-		if r.GetChannel() != ingestv1.Channel_CHANNEL_SYSLOG_TLS || r.GetGatewayId() != "gw-test" || r.GetIngestAttemptId() == "" || r.GetReceivedAt() == nil {
+		if r.GetChannel() != ingestv1.Channel_CHANNEL_SYSLOG_TLS || r.GetGatewayId() != "gw-test" || r.GetReceivedAt() == nil {
 			t.Errorf("bản ghi %d: thiếu trường envelope: %v", i, r)
 		}
 		if i == truncatedAt {

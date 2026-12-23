@@ -81,9 +81,11 @@ compare() {
 compare "target" 3.1 "$(go run ./cmd/siem-go -list-targets | sort -u)"
 
 # Một gói là một thư mục ngay dưới internal/ có tệp .go. Đọc qua git để bỏ tệp bị ignore
-# nhưng vẫn thấy tệp chưa commit; lọc tệp đã xoá khỏi đĩa mà git còn nhớ.
+# nhưng vẫn thấy tệp chưa commit; lọc tệp đã xoá khỏi đĩa mà git còn nhớ. Phải dùng if: viết
+# "[ -e ] && echo" thì khi tệp cuối danh sách đã bị xoá, vòng lặp trả 1, pipefail làm cả script
+# thoát mà không in dòng nào.
 packages="$(git ls-files --cached --others --exclude-standard -- 'internal/*.go' \
-  | while read -r f; do [ -e "$f" ] && echo "$f"; done | cut -d/ -f2 | sort -u)"
+  | while read -r f; do if [ -e "$f" ]; then echo "$f"; fi; done | cut -d/ -f2 | sort -u)"
 compare "gói" 3.2 "$packages"
 
 exit "$failed"

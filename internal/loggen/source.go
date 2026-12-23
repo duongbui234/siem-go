@@ -21,7 +21,7 @@ import (
 // bạn chưa phải nghĩ về chuyện này.
 type Source interface {
 	Kind() Kind
-	Next(t time.Time, tenant string, rng *rand.Rand) Record
+	Next(t time.Time, rng *rand.Rand) Record
 }
 
 // WeightedSource gắn trọng số cho một Source: nginx sinh nhiều log hơn sshd
@@ -62,15 +62,15 @@ func pick(sources []WeightedSource, total int, rng *rand.Rand) Source {
 //
 // `[T any]` là GENERICS (có từ Go 1.18), giống `function oneOf<T>(xs: T[]): T`.
 // Slice `[]T` ≈ mảng động trong TS; khác ở chỗ slice là một "cửa sổ" nhìn vào
-// một mảng bên dưới (con trỏ, độ dài, sức chứa). Xem docs/go-cho-dev-ts.md.
+// một mảng bên dưới (con trỏ, độ dài, sức chứa).
 func oneOf[T any](rng *rand.Rand, xs []T) T {
 	return xs[rng.IntN(len(xs))] // xs = ["a", "b"], nếu rút 1 ⇒ trả về "b"
 }
 
-// hostName tạo tên máy theo tenant, ví dụ hostName("acme", "web", 2) = "acme-web-02".
-// %02d: số nguyên, đệm số 0 cho đủ 2 chữ số.
-func hostName(tenant, role string, n int) string {
-	return fmt.Sprintf("%s-%s-%02d", tenant, role, n) // "acme", "web", 2 ⇒ "acme-web-02"
+// hostName tạo tên máy theo vai trò, ví dụ hostName("web", 2) = "web-02". Máy trong một lần chạy
+// thuộc cùng một mạng, nên tên không cần tiền tố nào khác. %02d: số nguyên, đệm số 0 cho đủ 2 chữ số.
+func hostName(role string, n int) string {
+	return fmt.Sprintf("%s-%02d", role, n) // "web", 2 ⇒ "web-02"
 }
 
 // internalIP trả về IP trong mạng nội bộ 10.0.0.0/8 (RFC 1918).
@@ -78,7 +78,7 @@ func internalIP(rng *rand.Rand) string {
 	return fmt.Sprintf("10.%d.%d.%d", rng.IntN(4), rng.IntN(256), 1+rng.IntN(254))
 }
 
-// externalPrefixes là vài dải IP public thật để về sau (ngày 5) bước làm giàu
+// externalPrefixes là vài dải IP public thật để về sau bước làm giàu
 // GeoIP tra ra quốc gia. Chọn rải nhiều nước, gồm cả Việt Nam.
 var externalPrefixes = []string{
 	"14.161.",  // VN

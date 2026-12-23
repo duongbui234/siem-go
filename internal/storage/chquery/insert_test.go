@@ -117,7 +117,7 @@ func TestInsert_RejectsBadCall(t *testing.T) {
 		t.Fatalf("OpenInserter khi kho không tới được = %v, muốn nil vì chưa kết nối", err)
 	}
 	t.Cleanup(func() { _ = ins.Close() })
-	ok := []chquery.Column{{Name: "tenant_id", Values: []string{"acme"}}}
+	ok := []chquery.Column{{Name: "source_id", Values: []string{"web-01"}}}
 	tests := []struct {
 		name, table, token string
 		cols               []chquery.Column

@@ -120,7 +120,7 @@ type Admin struct {
 type Log struct {
 	// Level là debug, info, warn hoặc error (không phân biệt hoa thường); mặc định info.
 	// Giá trị khác thì tiến trình không khởi động (mã 2). debug có thể ghi nhiều, chỉ bật
-	// khi điều tra; không mức nào ghi nội dung log của tenant (T-17).
+	// khi điều tra; không mức nào ghi nội dung log (T-17).
 	Level string `koanf:"level"`
 }
 

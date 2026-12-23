@@ -25,22 +25,20 @@ var received = time.Date(2026, 12, 22, 8, 0, 1, 250e6, time.UTC)
 func event() *eventv1.NormalizedEvent {
 	src := netip.MustParseAddr("::ffff:203.0.113.7").As16()
 	return &eventv1.NormalizedEvent{
-		SchemaVersion:   1,
-		InstallId:       testkit.InstallID[:],
-		SourceAuth:      ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
-		EventId:         []byte("0123456789abcdef"),
-		SourceId:        "web01",
-		IngestAttemptId: "0193e6a0-0000-7000-8000-000000000001",
-		Time:            timestamppb.New(received.Add(-time.Second)),
-		ReceivedAt:      timestamppb.New(received),
-		ClassUid:        3002, CategoryUid: 3, ActivityId: 1, TypeUid: 300201,
+		SchemaVersion: 1,
+		InstallId:     testkit.InstallID[:],
+		SourceAuth:    ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
+		EventId:       []byte("0123456789abcdef"),
+		SourceId:      "web01",
+		Time:          timestamppb.New(received.Add(-time.Second)),
+		ReceivedAt:    timestamppb.New(received),
+		ClassUid:      3002, CategoryUid: 3, ActivityId: 1, TypeUid: 300201,
 		SeverityId: 1, StatusId: 99,
 		StorageClass: 2,
 		ExpiresAt:    timestamppb.New(received.AddDate(0, 0, 30)),
 		Columns:      &eventv1.Columns{UserName: "root", SrcIp: src[:], SrcPort: 52144},
 		OcsfJson:     []byte(`{"class_uid":3002}`),
 		RawData:      []byte("Failed password for root"),
-		IocLabels:    []string{"tor"},
 		TimeSuspect:  true,
 	}
 }
@@ -55,7 +53,7 @@ func encode(t testing.TB, ev *eventv1.NormalizedEvent) []byte {
 }
 
 // Bản ghi hỏng phải bị bắt trước INSERT: driver cắt cụt hay cuộn vòng im lặng nhiều giá trị trong
-// số này, và một dòng thiếu expires_at bị TTL xoá ngay (LLD 06-5 mục 3.2).
+// số này, và một dòng thiếu expires_at bị TTL xoá ngay.
 func TestDecode_Rejects(t *testing.T) {
 	t.Parallel()
 	set := func(f func(*eventv1.NormalizedEvent)) []byte {
@@ -117,7 +115,6 @@ func TestDecode_AcceptsEdges(t *testing.T) {
 	t.Parallel()
 	ev := event()
 	ev.Columns = nil // Base Event không trích được cột nào
-	ev.IocLabels = nil
 	ev.SeverityId, ev.StorageClass = 255, 7
 	ev.CategoryUid, ev.ActivityId = 65535, 65535
 	r, err := row.Decode(encode(t, ev), testkit.InstallGate())

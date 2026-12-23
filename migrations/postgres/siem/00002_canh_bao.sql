@@ -1,6 +1,6 @@
--- Cảnh báo và các lần phát của nó (LLD 06-7 mục 3, 6). Bảng vụ việc, SLA, outbox và khoá ngoại
--- alerts.case_id → cases thêm ở giai đoạn sau. Mỗi bản cài phục vụ một tổ chức (ADR-0036) nên khoá là
--- mã cảnh báo, không có tenant. Mọi lệnh chạy lại được.
+-- Cảnh báo và các lần phát của nó. Bảng vụ việc, SLA, outbox và khoá ngoại alerts.case_id → cases
+-- thêm ở giai đoạn sau. Mỗi bản cài phục vụ một tổ chức (ADR-0036) nên khoá là mã cảnh báo. Mọi
+-- lệnh chạy lại được.
 
 -- +goose Up
 CREATE TABLE IF NOT EXISTS siem.alerts (

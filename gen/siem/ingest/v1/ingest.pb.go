@@ -1,4 +1,4 @@
-// Hợp đồng trên bus Kafka; nội dung theo LLD 06-1 mục 4, sửa ở đây thì sửa LLD cùng commit.
+// Hợp đồng trên bus Kafka (LLD 02 mục 3.4 và kien-truc.md), sửa ở đây thì sửa tài liệu cùng commit.
 // Vì bản N và N-1 chạy cùng lúc khi nâng cấp, chỉ được thêm trường với số mới: không đổi
 // kiểu, không dùng lại số, trường bỏ đi thì reserved cả số lẫn tên. buf breaking chặn (F-08).
 // Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
@@ -147,24 +147,21 @@ func (SourceAuth) EnumDescriptor() ([]byte, []int) {
 	return file_siem_ingest_v1_ingest_proto_rawDescGZIP(), []int{1}
 }
 
-// Một bản ghi gốc, đúng như nguồn gửi. Khoá Kafka: "{tenant_id}|{source_id}".
+// Một bản ghi gốc, đúng như nguồn gửi. Không có khoá Kafka, để một nguồn lớn trải ra mọi partition.
 type RawRecord struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	EnvelopeVersion uint32                 `protobuf:"varint,1,opt,name=envelope_version,json=envelopeVersion,proto3" json:"envelope_version,omitempty"` // hiện là 1
 	EventId         []byte                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`                          // 16 byte, mục 3.1
-	TenantId        string                 `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`                       // từ danh tính kết nối, không từ payload
-	SourceId        string                 `protobuf:"bytes,4,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
+	SourceId        string                 `protobuf:"bytes,4,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`                       // từ danh tính kết nối, không từ payload
 	Channel         Channel                `protobuf:"varint,5,opt,name=channel,proto3,enum=siem.ingest.v1.Channel" json:"channel,omitempty"`
 	ReceivedAt      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
-	IngestAttemptId string                 `protobuf:"bytes,7,opt,name=ingest_attempt_id,json=ingestAttemptId,proto3" json:"ingest_attempt_id,omitempty"` // UUIDv7
-	ConnectionId    string                 `protobuf:"bytes,8,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`            // UUIDv7, rỗng với HTTP
+	ConnectionId    string                 `protobuf:"bytes,8,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"` // UUIDv7, rỗng với HTTP
 	RecordIndex     uint64                 `protobuf:"varint,9,opt,name=record_index,json=recordIndex,proto3" json:"record_index,omitempty"`
 	Payload         []byte                 `protobuf:"bytes,10,opt,name=payload,proto3" json:"payload,omitempty"` // bản ghi gốc nguyên vẹn, có thể đã cắt
 	Truncated       bool                   `protobuf:"varint,11,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	OriginalSize    uint32                 `protobuf:"varint,12,opt,name=original_size,json=originalSize,proto3" json:"original_size,omitempty"` // byte, trước khi cắt
 	PeerAddr        string                 `protobuf:"bytes,13,opt,name=peer_addr,json=peerAddr,proto3" json:"peer_addr,omitempty"`              // IP:cổng của nguồn
 	GatewayId       string                 `protobuf:"bytes,14,opt,name=gateway_id,json=gatewayId,proto3" json:"gateway_id,omitempty"`
-	TenantHint      string                 `protobuf:"bytes,15,opt,name=tenant_hint,json=tenantHint,proto3" json:"tenant_hint,omitempty"`                                 // tenant đọc được trong payload, chỉ để đối chiếu
 	Traceparent     string                 `protobuf:"bytes,16,opt,name=traceparent,proto3" json:"traceparent,omitempty"`                                                 // W3C, rỗng nếu không lấy mẫu
 	IdempotencyKey  string                 `protobuf:"bytes,17,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`                     // HTTP
 	QueueEpoch      uint64                 `protobuf:"varint,18,opt,name=queue_epoch,json=queueEpoch,proto3" json:"queue_epoch,omitempty"`                                // edge collector
@@ -219,13 +216,6 @@ func (x *RawRecord) GetEventId() []byte {
 	return nil
 }
 
-func (x *RawRecord) GetTenantId() string {
-	if x != nil {
-		return x.TenantId
-	}
-	return ""
-}
-
 func (x *RawRecord) GetSourceId() string {
 	if x != nil {
 		return x.SourceId
@@ -245,13 +235,6 @@ func (x *RawRecord) GetReceivedAt() *timestamppb.Timestamp {
 		return x.ReceivedAt
 	}
 	return nil
-}
-
-func (x *RawRecord) GetIngestAttemptId() string {
-	if x != nil {
-		return x.IngestAttemptId
-	}
-	return ""
 }
 
 func (x *RawRecord) GetConnectionId() string {
@@ -303,13 +286,6 @@ func (x *RawRecord) GetGatewayId() string {
 	return ""
 }
 
-func (x *RawRecord) GetTenantHint() string {
-	if x != nil {
-		return x.TenantHint
-	}
-	return ""
-}
-
 func (x *RawRecord) GetTraceparent() string {
 	if x != nil {
 		return x.Traceparent
@@ -354,7 +330,6 @@ func (x *RawRecord) GetSourceAuth() SourceAuth {
 
 type SourceHeartbeat struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	SourceId      string                 `protobuf:"bytes,2,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
 	WindowEnd     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=window_end,json=windowEnd,proto3" json:"window_end,omitempty"` // cuối phút
 	Records       uint64                 `protobuf:"varint,4,opt,name=records,proto3" json:"records,omitempty"`
@@ -392,13 +367,6 @@ func (x *SourceHeartbeat) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SourceHeartbeat.ProtoReflect.Descriptor instead.
 func (*SourceHeartbeat) Descriptor() ([]byte, []int) {
 	return file_siem_ingest_v1_ingest_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *SourceHeartbeat) GetTenantId() string {
-	if x != nil {
-		return x.TenantId
-	}
-	return ""
 }
 
 func (x *SourceHeartbeat) GetSourceId() string {
@@ -440,16 +408,14 @@ var File_siem_ingest_v1_ingest_proto protoreflect.FileDescriptor
 
 const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\n" +
-	"\x1bsiem/ingest/v1/ingest.proto\x12\x0esiem.ingest.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x83\x06\n" +
+	"\x1bsiem/ingest/v1/ingest.proto\x12\x0esiem.ingest.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd6\x05\n" +
 	"\tRawRecord\x12)\n" +
 	"\x10envelope_version\x18\x01 \x01(\rR\x0fenvelopeVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12\x1b\n" +
-	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tsource_id\x18\x04 \x01(\tR\bsourceId\x121\n" +
 	"\achannel\x18\x05 \x01(\x0e2\x17.siem.ingest.v1.ChannelR\achannel\x12;\n" +
 	"\vreceived_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"receivedAt\x12*\n" +
-	"\x11ingest_attempt_id\x18\a \x01(\tR\x0fingestAttemptId\x12#\n" +
+	"receivedAt\x12#\n" +
 	"\rconnection_id\x18\b \x01(\tR\fconnectionId\x12!\n" +
 	"\frecord_index\x18\t \x01(\x04R\vrecordIndex\x12\x18\n" +
 	"\apayload\x18\n" +
@@ -458,9 +424,7 @@ const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\roriginal_size\x18\f \x01(\rR\foriginalSize\x12\x1b\n" +
 	"\tpeer_addr\x18\r \x01(\tR\bpeerAddr\x12\x1d\n" +
 	"\n" +
-	"gateway_id\x18\x0e \x01(\tR\tgatewayId\x12\x1f\n" +
-	"\vtenant_hint\x18\x0f \x01(\tR\n" +
-	"tenantHint\x12 \n" +
+	"gateway_id\x18\x0e \x01(\tR\tgatewayId\x12 \n" +
 	"\vtraceparent\x18\x10 \x01(\tR\vtraceparent\x12'\n" +
 	"\x0fidempotency_key\x18\x11 \x01(\tR\x0eidempotencyKey\x12\x1f\n" +
 	"\vqueue_epoch\x18\x12 \x01(\x04R\n" +
@@ -469,16 +433,15 @@ const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\n" +
 	"install_id\x18\x14 \x01(\fR\tinstallId\x12;\n" +
 	"\vsource_auth\x18\x15 \x01(\x0e2\x1a.siem.ingest.v1.SourceAuthR\n" +
-	"sourceAuth\"\xd5\x01\n" +
+	"sourceAuthJ\x04\b\x03\x10\x04J\x04\b\a\x10\bJ\x04\b\x0f\x10\x10R\ttenant_idR\x11ingest_attempt_idR\vtenant_hint\"\xc9\x01\n" +
 	"\x0fSourceHeartbeat\x12\x1b\n" +
-	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tsource_id\x18\x02 \x01(\tR\bsourceId\x129\n" +
 	"\n" +
 	"window_end\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\twindowEnd\x12\x18\n" +
 	"\arecords\x18\x04 \x01(\x04R\arecords\x12\x14\n" +
 	"\x05bytes\x18\x05 \x01(\x04R\x05bytes\x12\x1d\n" +
 	"\n" +
-	"gateway_id\x18\x06 \x01(\tR\tgatewayId*\xd1\x01\n" +
+	"gateway_id\x18\x06 \x01(\tR\tgatewayIdJ\x04\b\x01\x10\x02R\ttenant_id*\xd1\x01\n" +
 	"\aChannel\x12\x17\n" +
 	"\x13CHANNEL_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12CHANNEL_SYSLOG_UDP\x10\x01\x12\x16\n" +

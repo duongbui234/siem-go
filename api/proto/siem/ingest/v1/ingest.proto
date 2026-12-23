@@ -1,4 +1,4 @@
-// Hợp đồng trên bus Kafka; nội dung theo LLD 06-1 mục 4, sửa ở đây thì sửa LLD cùng commit.
+// Hợp đồng trên bus Kafka (LLD 02 mục 3.4 và kien-truc.md), sửa ở đây thì sửa tài liệu cùng commit.
 // Vì bản N và N-1 chạy cùng lúc khi nâng cấp, chỉ được thêm trường với số mới: không đổi
 // kiểu, không dùng lại số, trường bỏ đi thì reserved cả số lẫn tên. buf breaking chặn (F-08).
 // Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
@@ -31,15 +31,16 @@ enum SourceAuth {
   SOURCE_AUTH_ADDRESS = 3;
 }
 
-// Một bản ghi gốc, đúng như nguồn gửi. Khoá Kafka: "{tenant_id}|{source_id}".
+// Một bản ghi gốc, đúng như nguồn gửi. Không có khoá Kafka, để một nguồn lớn trải ra mọi partition.
 message RawRecord {
+  reserved 3, 7, 15;
+  reserved "tenant_id", "ingest_attempt_id", "tenant_hint";
+
   uint32 envelope_version = 1;            // hiện là 1
   bytes event_id = 2;                     // 16 byte, mục 3.1
-  string tenant_id = 3;                   // từ danh tính kết nối, không từ payload
-  string source_id = 4;
+  string source_id = 4;                   // từ danh tính kết nối, không từ payload
   Channel channel = 5;
   google.protobuf.Timestamp received_at = 6;
-  string ingest_attempt_id = 7;           // UUIDv7
   string connection_id = 8;               // UUIDv7, rỗng với HTTP
   uint64 record_index = 9;
   bytes payload = 10;                     // bản ghi gốc nguyên vẹn, có thể đã cắt
@@ -47,7 +48,6 @@ message RawRecord {
   uint32 original_size = 12;              // byte, trước khi cắt
   string peer_addr = 13;                  // IP:cổng của nguồn
   string gateway_id = 14;
-  string tenant_hint = 15;                // tenant đọc được trong payload, chỉ để đối chiếu
   string traceparent = 16;                // W3C, rỗng nếu không lấy mẫu
   string idempotency_key = 17;            // HTTP
   uint64 queue_epoch = 18;                // edge collector
@@ -57,7 +57,9 @@ message RawRecord {
 }
 
 message SourceHeartbeat {
-  string tenant_id = 1;
+  reserved 1;
+  reserved "tenant_id";
+
   string source_id = 2;
   google.protobuf.Timestamp window_end = 3;   // cuối phút
   uint64 records = 4;

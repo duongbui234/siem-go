@@ -1,4 +1,4 @@
-// Hợp đồng trên bus Kafka; nội dung theo LLD 06-1 mục 4, sửa ở đây thì sửa LLD cùng commit.
+// Hợp đồng trên bus Kafka (LLD 02 mục 3.4 và kien-truc.md), sửa ở đây thì sửa tài liệu cùng commit.
 // Vì bản N và N-1 chạy cùng lúc khi nâng cấp, chỉ được thêm trường với số mới: không đổi
 // kiểu, không dùng lại số, trường bỏ đi thì reserved cả số lẫn tên. buf breaking chặn (F-08).
 // Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
@@ -28,40 +28,36 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Sự kiện đã chuẩn hoá. Khoá Kafka giữ nguyên "{tenant_id}|{source_id}".
+// Sự kiện đã chuẩn hoá. Chưa có khoá Kafka, như bản ghi thô.
 type NormalizedEvent struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	SchemaVersion   uint32                 `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"` // hiện là 1
-	EventId         []byte                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	TenantId        string                 `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	SourceId        string                 `protobuf:"bytes,4,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
-	IngestAttemptId string                 `protobuf:"bytes,5,opt,name=ingest_attempt_id,json=ingestAttemptId,proto3" json:"ingest_attempt_id,omitempty"`
-	Time            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=time,proto3" json:"time,omitempty"`
-	ReceivedAt      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
-	ClassUid        uint32                 `protobuf:"varint,8,opt,name=class_uid,json=classUid,proto3" json:"class_uid,omitempty"`
-	CategoryUid     uint32                 `protobuf:"varint,9,opt,name=category_uid,json=categoryUid,proto3" json:"category_uid,omitempty"`
-	ActivityId      uint32                 `protobuf:"varint,10,opt,name=activity_id,json=activityId,proto3" json:"activity_id,omitempty"`
-	TypeUid         uint64                 `protobuf:"varint,11,opt,name=type_uid,json=typeUid,proto3" json:"type_uid,omitempty"`
-	SeverityId      uint32                 `protobuf:"varint,12,opt,name=severity_id,json=severityId,proto3" json:"severity_id,omitempty"`
-	StatusId        uint32                 `protobuf:"varint,13,opt,name=status_id,json=statusId,proto3" json:"status_id,omitempty"`
-	OcsfVersion     string                 `protobuf:"bytes,14,opt,name=ocsf_version,json=ocsfVersion,proto3" json:"ocsf_version,omitempty"`
-	Parser          string                 `protobuf:"bytes,15,opt,name=parser,proto3" json:"parser,omitempty"`
-	ParserVersion   string                 `protobuf:"bytes,16,opt,name=parser_version,json=parserVersion,proto3" json:"parser_version,omitempty"`
-	StorageClass    uint32                 `protobuf:"varint,17,opt,name=storage_class,json=storageClass,proto3" json:"storage_class,omitempty"`
-	ColdAt          *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=cold_at,json=coldAt,proto3" json:"cold_at,omitempty"`
-	ExpiresAt       *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	Columns         *Columns               `protobuf:"bytes,20,opt,name=columns,proto3" json:"columns,omitempty"`
-	OcsfJson        []byte                 `protobuf:"bytes,21,opt,name=ocsf_json,json=ocsfJson,proto3" json:"ocsf_json,omitempty"` // toàn bộ sự kiện OCSF, kể cả siem.*
-	RawData         []byte                 `protobuf:"bytes,22,opt,name=raw_data,json=rawData,proto3" json:"raw_data,omitempty"`    // bản ghi gốc
-	UnmappedJson    string                 `protobuf:"bytes,23,opt,name=unmapped_json,json=unmappedJson,proto3" json:"unmapped_json,omitempty"`
-	ParseError      string                 `protobuf:"bytes,24,opt,name=parse_error,json=parseError,proto3" json:"parse_error,omitempty"`
-	IocLabels       []string               `protobuf:"bytes,25,rep,name=ioc_labels,json=iocLabels,proto3" json:"ioc_labels,omitempty"`
-	TimeSuspect     bool                   `protobuf:"varint,26,opt,name=time_suspect,json=timeSuspect,proto3" json:"time_suspect,omitempty"`
-	Traceparent     string                 `protobuf:"bytes,27,opt,name=traceparent,proto3" json:"traceparent,omitempty"`
-	InstallId       []byte                 `protobuf:"bytes,28,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`                                    // 16 byte, chép từ bản ghi thô
-	SourceAuth      v1.SourceAuth          `protobuf:"varint,29,opt,name=source_auth,json=sourceAuth,proto3,enum=siem.ingest.v1.SourceAuth" json:"source_auth,omitempty"` // chép từ bản ghi thô
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SchemaVersion uint32                 `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"` // hiện là 1
+	EventId       []byte                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	SourceId      string                 `protobuf:"bytes,4,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
+	Time          *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=time,proto3" json:"time,omitempty"`
+	ReceivedAt    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	ClassUid      uint32                 `protobuf:"varint,8,opt,name=class_uid,json=classUid,proto3" json:"class_uid,omitempty"`
+	CategoryUid   uint32                 `protobuf:"varint,9,opt,name=category_uid,json=categoryUid,proto3" json:"category_uid,omitempty"`
+	ActivityId    uint32                 `protobuf:"varint,10,opt,name=activity_id,json=activityId,proto3" json:"activity_id,omitempty"`
+	TypeUid       uint64                 `protobuf:"varint,11,opt,name=type_uid,json=typeUid,proto3" json:"type_uid,omitempty"`
+	SeverityId    uint32                 `protobuf:"varint,12,opt,name=severity_id,json=severityId,proto3" json:"severity_id,omitempty"`
+	StatusId      uint32                 `protobuf:"varint,13,opt,name=status_id,json=statusId,proto3" json:"status_id,omitempty"`
+	OcsfVersion   string                 `protobuf:"bytes,14,opt,name=ocsf_version,json=ocsfVersion,proto3" json:"ocsf_version,omitempty"`
+	Parser        string                 `protobuf:"bytes,15,opt,name=parser,proto3" json:"parser,omitempty"`
+	ParserVersion string                 `protobuf:"bytes,16,opt,name=parser_version,json=parserVersion,proto3" json:"parser_version,omitempty"`
+	StorageClass  uint32                 `protobuf:"varint,17,opt,name=storage_class,json=storageClass,proto3" json:"storage_class,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	Columns       *Columns               `protobuf:"bytes,20,opt,name=columns,proto3" json:"columns,omitempty"`
+	OcsfJson      []byte                 `protobuf:"bytes,21,opt,name=ocsf_json,json=ocsfJson,proto3" json:"ocsf_json,omitempty"` // toàn bộ sự kiện OCSF, kể cả siem.*
+	RawData       []byte                 `protobuf:"bytes,22,opt,name=raw_data,json=rawData,proto3" json:"raw_data,omitempty"`    // bản ghi gốc
+	UnmappedJson  string                 `protobuf:"bytes,23,opt,name=unmapped_json,json=unmappedJson,proto3" json:"unmapped_json,omitempty"`
+	ParseError    string                 `protobuf:"bytes,24,opt,name=parse_error,json=parseError,proto3" json:"parse_error,omitempty"`
+	TimeSuspect   bool                   `protobuf:"varint,26,opt,name=time_suspect,json=timeSuspect,proto3" json:"time_suspect,omitempty"`
+	Traceparent   string                 `protobuf:"bytes,27,opt,name=traceparent,proto3" json:"traceparent,omitempty"`
+	InstallId     []byte                 `protobuf:"bytes,28,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`                                    // 16 byte, chép từ bản ghi thô
+	SourceAuth    v1.SourceAuth          `protobuf:"varint,29,opt,name=source_auth,json=sourceAuth,proto3,enum=siem.ingest.v1.SourceAuth" json:"source_auth,omitempty"` // chép từ bản ghi thô
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NormalizedEvent) Reset() {
@@ -108,23 +104,9 @@ func (x *NormalizedEvent) GetEventId() []byte {
 	return nil
 }
 
-func (x *NormalizedEvent) GetTenantId() string {
-	if x != nil {
-		return x.TenantId
-	}
-	return ""
-}
-
 func (x *NormalizedEvent) GetSourceId() string {
 	if x != nil {
 		return x.SourceId
-	}
-	return ""
-}
-
-func (x *NormalizedEvent) GetIngestAttemptId() string {
-	if x != nil {
-		return x.IngestAttemptId
 	}
 	return ""
 }
@@ -213,13 +195,6 @@ func (x *NormalizedEvent) GetStorageClass() uint32 {
 	return 0
 }
 
-func (x *NormalizedEvent) GetColdAt() *timestamppb.Timestamp {
-	if x != nil {
-		return x.ColdAt
-	}
-	return nil
-}
-
 func (x *NormalizedEvent) GetExpiresAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.ExpiresAt
@@ -260,13 +235,6 @@ func (x *NormalizedEvent) GetParseError() string {
 		return x.ParseError
 	}
 	return ""
-}
-
-func (x *NormalizedEvent) GetIocLabels() []string {
-	if x != nil {
-		return x.IocLabels
-	}
-	return nil
 }
 
 func (x *NormalizedEvent) GetTimeSuspect() bool {
@@ -434,13 +402,11 @@ var File_siem_event_v1_event_proto protoreflect.FileDescriptor
 
 const file_siem_event_v1_event_proto_rawDesc = "" +
 	"\n" +
-	"\x19siem/event/v1/event.proto\x12\rsiem.event.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bsiem/ingest/v1/ingest.proto\"\xc7\b\n" +
+	"\x19siem/event/v1/event.proto\x12\rsiem.event.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bsiem/ingest/v1/ingest.proto\"\xf5\a\n" +
 	"\x0fNormalizedEvent\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12\x1b\n" +
-	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x12\x1b\n" +
-	"\tsource_id\x18\x04 \x01(\tR\bsourceId\x12*\n" +
-	"\x11ingest_attempt_id\x18\x05 \x01(\tR\x0fingestAttemptId\x12.\n" +
+	"\tsource_id\x18\x04 \x01(\tR\bsourceId\x12.\n" +
 	"\x04time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12;\n" +
 	"\vreceived_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"receivedAt\x12\x1b\n" +
@@ -456,8 +422,7 @@ const file_siem_event_v1_event_proto_rawDesc = "" +
 	"\focsf_version\x18\x0e \x01(\tR\vocsfVersion\x12\x16\n" +
 	"\x06parser\x18\x0f \x01(\tR\x06parser\x12%\n" +
 	"\x0eparser_version\x18\x10 \x01(\tR\rparserVersion\x12#\n" +
-	"\rstorage_class\x18\x11 \x01(\rR\fstorageClass\x123\n" +
-	"\acold_at\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\x06coldAt\x129\n" +
+	"\rstorage_class\x18\x11 \x01(\rR\fstorageClass\x129\n" +
 	"\n" +
 	"expires_at\x18\x13 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x120\n" +
 	"\acolumns\x18\x14 \x01(\v2\x16.siem.event.v1.ColumnsR\acolumns\x12\x1b\n" +
@@ -465,15 +430,14 @@ const file_siem_event_v1_event_proto_rawDesc = "" +
 	"\braw_data\x18\x16 \x01(\fR\arawData\x12#\n" +
 	"\runmapped_json\x18\x17 \x01(\tR\funmappedJson\x12\x1f\n" +
 	"\vparse_error\x18\x18 \x01(\tR\n" +
-	"parseError\x12\x1d\n" +
-	"\n" +
-	"ioc_labels\x18\x19 \x03(\tR\tiocLabels\x12!\n" +
+	"parseError\x12!\n" +
 	"\ftime_suspect\x18\x1a \x01(\bR\vtimeSuspect\x12 \n" +
 	"\vtraceparent\x18\x1b \x01(\tR\vtraceparent\x12\x1d\n" +
 	"\n" +
 	"install_id\x18\x1c \x01(\fR\tinstallId\x12;\n" +
 	"\vsource_auth\x18\x1d \x01(\x0e2\x1a.siem.ingest.v1.SourceAuthR\n" +
-	"sourceAuth\"\xfa\x02\n" +
+	"sourceAuthJ\x04\b\x03\x10\x04J\x04\b\x05\x10\x06J\x04\b\x12\x10\x13J\x04\b\x19\x10\x1aR\ttenant_idR\x11ingest_attempt_idR\acold_atR\n" +
+	"ioc_labels\"\xfa\x02\n" +
 	"\aColumns\x12\x1b\n" +
 	"\tuser_name\x18\x01 \x01(\tR\buserName\x12\x15\n" +
 	"\x06src_ip\x18\x02 \x01(\fR\x05srcIp\x12\x19\n" +
@@ -513,15 +477,14 @@ var file_siem_event_v1_event_proto_goTypes = []any{
 var file_siem_event_v1_event_proto_depIdxs = []int32{
 	2, // 0: siem.event.v1.NormalizedEvent.time:type_name -> google.protobuf.Timestamp
 	2, // 1: siem.event.v1.NormalizedEvent.received_at:type_name -> google.protobuf.Timestamp
-	2, // 2: siem.event.v1.NormalizedEvent.cold_at:type_name -> google.protobuf.Timestamp
-	2, // 3: siem.event.v1.NormalizedEvent.expires_at:type_name -> google.protobuf.Timestamp
-	1, // 4: siem.event.v1.NormalizedEvent.columns:type_name -> siem.event.v1.Columns
-	3, // 5: siem.event.v1.NormalizedEvent.source_auth:type_name -> siem.ingest.v1.SourceAuth
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	2, // 2: siem.event.v1.NormalizedEvent.expires_at:type_name -> google.protobuf.Timestamp
+	1, // 3: siem.event.v1.NormalizedEvent.columns:type_name -> siem.event.v1.Columns
+	3, // 4: siem.event.v1.NormalizedEvent.source_auth:type_name -> siem.ingest.v1.SourceAuth
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_siem_event_v1_event_proto_init() }

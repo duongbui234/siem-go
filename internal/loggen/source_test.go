@@ -13,15 +13,15 @@ import (
 
 var t0 = time.Date(2026, 11, 25, 9, 0, 0, 0, ict)
 
-// Bất biến quan trọng nhất của ngày 1: Message KHÔNG chứa xuống dòng. Ngày 2
-// collector tách bản ghi bằng '\n' (LF framing); một '\n' lọt vào giữa message
+// Bất biến quan trọng nhất của bộ sinh: Message KHÔNG chứa xuống dòng. Bên nhận
+// tách bản ghi bằng '\n' (LF framing); một '\n' lọt vào giữa message
 // sẽ cắt một bản ghi thành hai. Test này chạy nhiều bản ghi để bắt cả trường
 // hợp hiếm.
 func TestSources_KhongCoXuongDong(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	for _, ws := range DefaultSources() {
 		for range 2000 {
-			r := ws.Source.Next(t0, "acme", rng)
+			r := ws.Source.Next(t0, rng)
 			if strings.ContainsAny(r.Message, "\r\n") {
 				t.Fatalf("%s sinh message có xuống dòng: %q", r.Kind, r.Message)
 			}
@@ -36,12 +36,10 @@ func TestSources_TruongBatBuoc(t *testing.T) {
 		// t.Run tạo test con; tên hiện trong output: TestSources_TruongBatBuoc/sshd
 		t.Run(string(src.Kind()), func(t *testing.T) {
 			for range 500 {
-				r := src.Next(t0, "acme", rng)
+				r := src.Next(t0, rng)
 				switch {
 				case r.Kind != src.Kind():
 					t.Fatalf("Kind = %q, muốn %q", r.Kind, src.Kind())
-				case r.Tenant != "acme":
-					t.Fatalf("Tenant = %q", r.Tenant)
 				case !r.Time.Equal(t0):
 					t.Fatalf("Time = %v, muốn %v", r.Time, t0)
 				case r.Host == "" || r.App == "" || r.Message == "":
@@ -54,8 +52,8 @@ func TestSources_TruongBatBuoc(t *testing.T) {
 	}
 }
 
-// Kiểm tra từng nguồn sinh ĐÚNG định dạng của nó. Ngày 5 ta viết parser cho
-// các định dạng này; nếu bộ sinh sai định dạng thì parser có đúng cũng vô ích.
+// Kiểm tra từng nguồn sinh ĐÚNG định dạng của nó. Parser đọc đúng các
+// định dạng này; nếu bộ sinh sai định dạng thì parser có đúng cũng vô ích.
 
 // Biểu thức chính quy cho định dạng combined. Backtick giúp khỏi escape '\'.
 var combinedRe = regexp.MustCompile(
@@ -64,7 +62,7 @@ var combinedRe = regexp.MustCompile(
 func TestNginx_DinhDangCombined(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	for range 1000 {
-		r := Nginx{}.Next(t0, "acme", rng)
+		r := Nginx{}.Next(t0, rng)
 		if !combinedRe.MatchString(r.Message) {
 			t.Fatalf("không đúng định dạng combined: %s", r.Message)
 		}
@@ -74,7 +72,7 @@ func TestNginx_DinhDangCombined(t *testing.T) {
 func TestSysmon_JSONHopLe(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	for range 1000 {
-		r := Sysmon{}.Next(t0, "acme", rng)
+		r := Sysmon{}.Next(t0, rng)
 		var ev sysmonEvent
 		if err := json.Unmarshal([]byte(r.Message), &ev); err != nil {
 			t.Fatalf("JSON hỏng: %v\n%s", err, r.Message)
@@ -91,7 +89,7 @@ func TestSysmon_JSONHopLe(t *testing.T) {
 func TestFirewall_DinhDangCEF(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 8))
 	for range 1000 {
-		r := Firewall{}.Next(t0, "acme", rng)
+		r := Firewall{}.Next(t0, rng)
 		// 7 trường header + extension = 8 phần khi tách theo '|'.
 		// (Dữ liệu sinh ra không chứa '|' cần escape nên tách thẳng được.)
 		parts := strings.Split(r.Message, "|")
@@ -119,7 +117,7 @@ func TestScenarios(t *testing.T) {
 	for _, sc := range DefaultScenarios() {
 		t.Run(sc.Name, func(t *testing.T) {
 			rng := rand.New(rand.NewPCG(9, 10))
-			recs := sc.Build(t0, "acme", rng)
+			recs := sc.Build(t0, rng)
 			if len(recs) == 0 {
 				t.Fatal("kịch bản không sinh bản ghi nào")
 			}

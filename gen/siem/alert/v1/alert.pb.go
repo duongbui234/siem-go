@@ -1,4 +1,4 @@
-// Hợp đồng trên bus Kafka; nội dung theo LLD 06-1 mục 4, sửa ở đây thì sửa LLD cùng commit.
+// Hợp đồng trên bus Kafka (LLD 02 mục 3.4 và kien-truc.md), sửa ở đây thì sửa tài liệu cùng commit.
 // Vì bản N và N-1 chạy cùng lúc khi nâng cấp, chỉ được thêm trường với số mới: không đổi
 // kiểu, không dùng lại số, trường bỏ đi thì reserved cả số lẫn tên. buf breaking chặn (F-08).
 // Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
@@ -93,7 +93,7 @@ const (
 	Origin_ORIGIN_INSTANT_RULE   Origin = 2
 	Origin_ORIGIN_IOC_BACKMATCH  Origin = 3
 	Origin_ORIGIN_CORRELATION    Origin = 4
-	Origin_ORIGIN_RISK_RULE      Origin = 6 // luật rủi ro theo thực thể (06-10 mục 4)
+	Origin_ORIGIN_RISK_RULE      Origin = 6 // luật rủi ro theo thực thể
 )
 
 // Enum value maps for Origin.
@@ -147,8 +147,7 @@ func (Origin) EnumDescriptor() ([]byte, []int) {
 type Alert struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	SchemaVersion   uint32                 `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
-	AlertId         string                 `protobuf:"bytes,2,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"` // hex, mục 3.3
-	TenantId        string                 `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	AlertId         string                 `protobuf:"bytes,2,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"` // hex của ids.AlertID, 64 ký tự
 	RuleId          string                 `protobuf:"bytes,4,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
 	RuleVersion     uint32                 `protobuf:"varint,5,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"`
 	RuleName        string                 `protobuf:"bytes,6,opt,name=rule_name,json=ruleName,proto3" json:"rule_name,omitempty"`
@@ -165,12 +164,12 @@ type Alert struct {
 	Origin          Origin                 `protobuf:"varint,17,opt,name=origin,proto3,enum=siem.alert.v1.Origin" json:"origin,omitempty"`
 	OriginRef       string                 `protobuf:"bytes,18,opt,name=origin_ref,json=originRef,proto3" json:"origin_ref,omitempty"` // định danh cảnh báo ở hệ gốc, nếu cảnh báo đến từ hệ khác
 	DetectedAt      *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=detected_at,json=detectedAt,proto3" json:"detected_at,omitempty"`
-	RiskScore       uint32                 `protobuf:"varint,20,opt,name=risk_score,json=riskScore,proto3" json:"risk_score,omitempty"`         // 0–100 (06-10 mục 2.3)
+	RiskScore       uint32                 `protobuf:"varint,20,opt,name=risk_score,json=riskScore,proto3" json:"risk_score,omitempty"`         // 0–100
 	SignalIds       [][]byte               `protobuf:"bytes,21,rep,name=signal_ids,json=signalIds,proto3" json:"signal_ids,omitempty"`          // tín hiệu làm bằng chứng, tối đa 50, điểm cao trước
 	MitreTactics    []string               `protobuf:"bytes,22,rep,name=mitre_tactics,json=mitreTactics,proto3" json:"mitre_tactics,omitempty"` // ví dụ TA0006
-	SignalId        []byte                 `protobuf:"bytes,23,opt,name=signal_id,json=signalId,proto3" json:"signal_id,omitempty"`             // 16 byte: tín hiệu của lần phát này (06-10 mục 2.4).
+	SignalId        []byte                 `protobuf:"bytes,23,opt,name=signal_id,json=signalId,proto3" json:"signal_id,omitempty"`             // 16 byte: tín hiệu của lần phát này.
 	// Giữ nguyên khi chạy lại cùng cửa sổ, nên Alert & Case
-	// chỉ tăng hit_count khi signal_id mới (06-7 mục 3).
+	// chỉ tăng hit_count khi signal_id mới.
 	// Luật rủi ro tính cùng công thức với rule_id của chính nó.
 	InstallId     []byte `protobuf:"bytes,24,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"` // 16 byte: bản cài đã phát cảnh báo
 	unknownFields protoimpl.UnknownFields
@@ -217,13 +216,6 @@ func (x *Alert) GetSchemaVersion() uint32 {
 func (x *Alert) GetAlertId() string {
 	if x != nil {
 		return x.AlertId
-	}
-	return ""
-}
-
-func (x *Alert) GetTenantId() string {
-	if x != nil {
-		return x.TenantId
 	}
 	return ""
 }
@@ -379,11 +371,10 @@ var File_siem_alert_v1_alert_proto protoreflect.FileDescriptor
 
 const file_siem_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
-	"\x19siem/alert/v1/alert.proto\x12\rsiem.alert.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\b\n" +
+	"\x19siem/alert/v1/alert.proto\x12\rsiem.alert.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa0\b\n" +
 	"\x05Alert\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
-	"\balert_id\x18\x02 \x01(\tR\aalertId\x12\x1b\n" +
-	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x12\x17\n" +
+	"\balert_id\x18\x02 \x01(\tR\aalertId\x12\x17\n" +
 	"\arule_id\x18\x04 \x01(\tR\x06ruleId\x12!\n" +
 	"\frule_version\x18\x05 \x01(\rR\vruleVersion\x12\x1b\n" +
 	"\trule_name\x18\x06 \x01(\tR\bruleName\x123\n" +
@@ -416,7 +407,7 @@ const file_siem_alert_v1_alert_proto_rawDesc = "" +
 	"install_id\x18\x18 \x01(\fR\tinstallId\x1a9\n" +
 	"\vFieldsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*\x88\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\x03\x10\x04R\ttenant_id*\x88\x01\n" +
 	"\bSeverity\x12\x18\n" +
 	"\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSEVERITY_INFO\x10\x01\x12\x10\n" +

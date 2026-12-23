@@ -105,7 +105,7 @@ func NewProducer(cfg Config, opts ...ProducerOption) (*Producer, error) {
 // Produce gửi rec không chờ; done được gọi đúng một lần khi rec đã được đủ bản sao xác nhận
 // (err nil) hoặc thất bại hẳn. Lỗi tạm thời (broker mất, thiếu ISR) được franz-go thử lại
 // không giới hạn, nên Kafka dừng thì done chưa được gọi: người gọi tự giới hạn số bản ghi
-// đang chờ (Ingest Gateway: hàng đợi theo tenant), không đệm vô hạn.
+// đang chờ (Ingest Gateway: hàng đợi theo nguồn), không đệm vô hạn.
 //
 // ctx huỷ trước khi rec được gửi thì rec thất bại; muốn bản ghi đang chờ sống qua lúc tắt
 // thì truyền context.WithoutCancel và dùng Flush có hạn.

@@ -1,5 +1,5 @@
 // Package row đổi một bản ghi events.norm thành một dòng của bảng events và kiểm mọi giá trị
-// trước khi gửi (LLD 06-5 mục 3.2, tầng một). Kiểm ở đây chứ không để ClickHouse từ chối vì hai lý
+// trước khi gửi (LLD 02 mục 3.9). Kiểm ở đây chứ không để ClickHouse từ chối vì hai lý
 // do: driver cắt cụt hay cuộn vòng im lặng vài giá trị sai, và một dòng hỏng lọt vào INSERT làm cả
 // lô bị từ chối rồi phải chia đôi nhiều lần.
 //

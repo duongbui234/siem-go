@@ -39,7 +39,6 @@ type Stats struct {
 // TruthLine là một dòng trong tệp ground truth (JSONL): một bản ghi tấn công đã ghi ra đích.
 type TruthLine struct {
 	Time     time.Time `json:"time"`
-	Tenant   string    `json:"tenant"`
 	Host     string    `json:"host"`
 	Kind     Kind      `json:"kind"`
 	Scenario string    `json:"scenario"`
@@ -91,7 +90,7 @@ func Stream(w, truth io.Writer, enc Encoder, framing Framing, in <-chan Record) 
 			if r.Scenario != "" {
 				st.ByScenario[r.Scenario]++
 				if tw != nil {
-					if err := tw.Encode(TruthLine{Time: r.Time, Tenant: r.Tenant, Host: r.Host, Kind: r.Kind, Scenario: r.Scenario}); err != nil {
+					if err := tw.Encode(TruthLine{Time: r.Time, Host: r.Host, Kind: r.Kind, Scenario: r.Scenario}); err != nil {
 						return st, fmt.Errorf("write ground truth: %w", err)
 					}
 				}

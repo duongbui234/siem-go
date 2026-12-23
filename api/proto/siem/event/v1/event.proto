@@ -1,4 +1,4 @@
-// Hợp đồng trên bus Kafka; nội dung theo LLD 06-1 mục 4, sửa ở đây thì sửa LLD cùng commit.
+// Hợp đồng trên bus Kafka (LLD 02 mục 3.4 và kien-truc.md), sửa ở đây thì sửa tài liệu cùng commit.
 // Vì bản N và N-1 chạy cùng lúc khi nâng cấp, chỉ được thêm trường với số mới: không đổi
 // kiểu, không dùng lại số, trường bỏ đi thì reserved cả số lẫn tên. buf breaking chặn (F-08).
 // Mã Go sinh vào gen/ bằng make proto-gen, không sửa tay.
@@ -12,13 +12,14 @@ option go_package = "github.com/duongbui234/siem-go/gen/siem/event/v1;eventv1";
 import "google/protobuf/timestamp.proto";
 import "siem/ingest/v1/ingest.proto";
 
-// Sự kiện đã chuẩn hoá. Khoá Kafka giữ nguyên "{tenant_id}|{source_id}".
+// Sự kiện đã chuẩn hoá. Chưa có khoá Kafka, như bản ghi thô.
 message NormalizedEvent {
+  reserved 3, 5, 18, 25;
+  reserved "tenant_id", "ingest_attempt_id", "cold_at", "ioc_labels";
+
   uint32 schema_version = 1;              // hiện là 1
   bytes event_id = 2;
-  string tenant_id = 3;
   string source_id = 4;
-  string ingest_attempt_id = 5;
   google.protobuf.Timestamp time = 6;
   google.protobuf.Timestamp received_at = 7;
   uint32 class_uid = 8;
@@ -31,14 +32,12 @@ message NormalizedEvent {
   string parser = 15;
   string parser_version = 16;
   uint32 storage_class = 17;
-  google.protobuf.Timestamp cold_at = 18;
   google.protobuf.Timestamp expires_at = 19;
   Columns columns = 20;
   bytes ocsf_json = 21;                   // toàn bộ sự kiện OCSF, kể cả siem.*
   bytes raw_data = 22;                    // bản ghi gốc
   string unmapped_json = 23;
   string parse_error = 24;
-  repeated string ioc_labels = 25;
   bool time_suspect = 26;
   string traceparent = 27;
   bytes install_id = 28;                  // 16 byte, chép từ bản ghi thô

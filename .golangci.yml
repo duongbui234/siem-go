@@ -43,7 +43,7 @@ linters:
           msg: "chỉ thoát trong main; dùng slog và trả lỗi (quy-tac-code.md mục 3)"
         - pattern: ^fmt\.Sprintf$
           pkg: ^fmt$
-          msg: "không dựng SQL bằng Sprintf; dùng tham số đặt tên, để không tiêm được SQL hay bỏ mất vị từ tenant (T-02)"
+          msg: "không dựng SQL bằng Sprintf; dùng tham số đặt tên, để không tiêm được SQL"
         - pattern: ^kgo\.NewClient$
           pkg: ^github\.com/twmb/franz-go/pkg/kgo$
           msg: "tạo client Kafka qua kafkax (mã sản phẩm) hoặc testkit (test): client trần nén snappy và thiếu chính sách của kafkax (TD-25)"
@@ -80,21 +80,18 @@ linters:
           files: ["$all", "!$test", "!**/internal/storage/chquery/chtest/**"]
           list-mode: lax
           deny:
-            - pkg: github.com/duongbui234/siem-go/internal/tenant/tenanttest
-              desc: "chỉ dùng trong test; mã sản phẩm lấy tenant.ID từ danh tính đã xác minh (quy-tac-code.md mục 8)"
             - pkg: github.com/duongbui234/siem-go/internal/platform/testkit
               desc: "chỉ dùng trong test integration"
             - pkg: github.com/duongbui234/siem-go/internal/storage/chquery/chtest
               desc: "chỉ dùng trong test integration"
         platform:
-          files: ["**/internal/platform/**", "**/internal/tenant/**", "**/internal/ids/**"]
+          files: ["**/internal/platform/**", "**/internal/ids/**"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
               desc: "nền tảng dùng chung không phụ thuộc vòng đời, target hay nghiệp vụ (F-01)"
           allow:
             - github.com/duongbui234/siem-go/internal/platform
-            - github.com/duongbui234/siem-go/internal/tenant
             - github.com/duongbui234/siem-go/internal/ids
         clickhouse:
           files: ["$all", "!**/internal/storage/chquery/**"]
@@ -120,7 +117,6 @@ linters:
               desc: "Ingest Gateway không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
           allow:
             - github.com/duongbui234/siem-go/internal/ingest
-            - github.com/duongbui234/siem-go/internal/tenant
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
@@ -133,7 +129,6 @@ linters:
               desc: "Normalizer không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
           allow:
             - github.com/duongbui234/siem-go/internal/normalize
-            - github.com/duongbui234/siem-go/internal/tenant
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
@@ -146,7 +141,6 @@ linters:
               desc: "Event Sink không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
           allow:
             - github.com/duongbui234/siem-go/internal/sink
-            - github.com/duongbui234/siem-go/internal/tenant
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
@@ -160,7 +154,6 @@ linters:
               desc: "Detection không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
           allow:
             - github.com/duongbui234/siem-go/internal/detect
-            - github.com/duongbui234/siem-go/internal/tenant
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
@@ -174,7 +167,6 @@ linters:
               desc: "Alert & Case không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
           allow:
             - github.com/duongbui234/siem-go/internal/alertcase
-            - github.com/duongbui234/siem-go/internal/tenant
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
@@ -187,7 +179,6 @@ linters:
               desc: "Event Search không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
           allow:
             - github.com/duongbui234/siem-go/internal/search
-            - github.com/duongbui234/siem-go/internal/tenant
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
@@ -201,7 +192,6 @@ linters:
               desc: "Content Service không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
           allow:
             - github.com/duongbui234/siem-go/internal/content
-            - github.com/duongbui234/siem-go/internal/tenant
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
@@ -214,7 +204,6 @@ linters:
               desc: "Archiver không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
           allow:
             - github.com/duongbui234/siem-go/internal/archive
-            - github.com/duongbui234/siem-go/internal/tenant
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform

@@ -11,7 +11,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// marker đóng vai nội dung log của tenant và bí mật: nó không được xuất hiện ở đầu ra (T-17).
+// marker đóng vai nội dung log và bí mật: nó không được xuất hiện ở đầu ra (T-17).
 const marker = "MARKER-7f3a9c"
 
 func TestRedactsSensitiveTypes_T17(t *testing.T) {

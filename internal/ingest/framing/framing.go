@@ -1,7 +1,7 @@
-// Package framing tách luồng byte syslog thành từng bản ghi (LLD 06-4 mục 2, 3):
+// Package framing tách luồng byte syslog thành từng bản ghi theo hai kiểu khung:
 // octet-counting (RFC 5425, RFC 6587 mục 3.4.1) và LF (RFC 6587 mục 3.4.2).
 //
-// Gói không biết gì về mạng hay tenant: nhận một io.Reader, trả từng khung. Nhờ vậy tách
+// Gói không biết gì về mạng hay nguồn: nhận một io.Reader, trả từng khung. Nhờ vậy tách
 // khung test được bằng hàm thuần, có benchmark và fuzz, không cần socket.
 package framing
 
@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	// DefaultMaxRecordBytes là giới hạn bản ghi mặc định của nguồn (06-4 mục 3, 64 KiB).
+	// DefaultMaxRecordBytes là giới hạn bản ghi mặc định của nguồn, 64 KiB.
 	DefaultMaxRecordBytes = 64 << 10
-	// HardLimitBytes là độ dài khung lớn nhất được chấp nhận dù có cắt (06-4 mục 3, 1 MiB).
+	// HardLimitBytes là độ dài khung lớn nhất được chấp nhận dù có cắt, 1 MiB.
 	// Khung khai báo dài hơn là dấu hiệu tấn công hoặc lệch khung: đóng kết nối thay vì
 	// đọc bỏ hàng trăm MiB.
 	HardLimitBytes = 1 << 20
@@ -114,7 +114,7 @@ func (r *Reader) octetCounted() (Frame, error) {
 	if _, err := io.ReadFull(r.br, r.buf); err != nil {
 		return Frame{}, unexpected(err)
 	}
-	// Phần vượt giới hạn bị đọc bỏ chứ không giữ: bản ghi vẫn được nhận (06-4 mục 3),
+	// Phần vượt giới hạn bị đọc bỏ chứ không giữ: bản ghi vẫn được nhận,
 	// và đọc bỏ giữ đúng ranh giới cho khung sau.
 	if _, err := r.br.Discard(n - keep); err != nil {
 		return Frame{}, unexpected(err)

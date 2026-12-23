@@ -27,7 +27,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | Mã | Nợ | Vì sao chấp nhận | Trả ở | Mức | Trạng thái |
 |---|---|---|---|---|---|
 | TD-01 | Nguồn khai trong tệp YAML, không thu hồi được khi đang chạy | Lát cắt cũ chưa có kho điều khiển | Giai đoạn 1 | Đỏ | Đang nợ |
-| TD-02 | `loggen` ghi tenant vào STRUCTURED-DATA của syslog | Có từ thời dự án học 30 ngày | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-02 | `loggen` ghi tenant vào STRUCTURED-DATA của syslog | Có từ thời dự án học 30 ngày | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-04 | API dùng một token tĩnh trong cấu hình: không hạn, không thu hồi, không biết ai làm gì; khoá ký con trỏ phân trang sinh theo tiến trình | Cần đọc cảnh báo trước khi có người dùng | Giai đoạn 3 | Đỏ | Đang nợ |
 | TD-07 | Khoá CA lab nằm trong tệp cục bộ (`deploy/lab/certs/ca.key`, gitignore) | Chỉ dùng cho test TLS của lab | Giai đoạn 5, cùng việc cấp và đổi chứng chỉ | Xanh | Đang nợ |
 | TD-09 | Parser viết bằng Go, gán thẳng cho nguồn; thêm một loại log là phải build lại | Cần dòng `sshd` thành OCSF trước khi có parser khai báo | Giai đoạn 3 | Đỏ | Đang nợ |
@@ -44,7 +44,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-20 | Bảng sự kiện không có `topic_id`, `partition`, `offset`: không đối soát được | Chưa có việc đối soát | Giai đoạn 0 | Đỏ | Đang nợ |
 | TD-21 | `events.norm` chỉ giữ 24 giờ: ClickHouse chết lâu hơn thì mất phần đã chuẩn hoá | Tiết kiệm đĩa lab | Giai đoạn 0 | Đỏ | Đang nợ |
 | TD-22 | Test `TestService_StopDuringOutage` trong `internal/alertcase` đỏ một lần trên CI ngày 22/12/2026, chạy lại thì xanh | `testkit.Topic` trả về trước khi mọi broker biết topic mới, nên lần ghi chuẩn bị gặp `UNKNOWN_TOPIC_OR_PARTITION`. Đã sửa: `testkit.Topic` chờ từng broker, producer của `kafkax` không bỏ bản ghi vì broker chưa biết topic, linter cấm client trần trong test | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
-| TD-23 | `tenant` còn trong protobuf, khoá sắp xếp ClickHouse, khoá PostgreSQL và công thức định danh | Của kiến trúc nhiều tổ chức | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-23 | `tenant` còn trong protobuf, khoá sắp xếp ClickHouse, khoá PostgreSQL và công thức định danh | Của kiến trúc nhiều tổ chức. Đã gỡ hết; protobuf giữ chỗ số và tên trường | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-24 | Lab gộp broker và controller Kafka vào một tiến trình | Nhẹ máy cho việc hằng ngày | Giai đoạn 4 | Vàng | Đang nợ |
 | TD-25 | Test tích hợp đỏ một lần trên CI ngày 23/12/2026 (`TestProduceSyncThenConsume`, `TestCommitPositions_MetadataSurvivesRestart`, `TestSink_StoreOutage`): broker đóng kết nối ngay lúc bắt tay; chạy lại thì xanh. Commit đó chỉ sửa tài liệu | Broker Kafka 4.4.0 chết vì lỗi nạp thư viện snappy đóng kèm ([đã tái hiện](nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md#2-kafka-và-snappy-td-25)); test tạo client trần thì nén bằng snappy. Đã sửa: lab và CI chạy Kafka 4.3.2 (ADR-0038), kiểm lại bằng `make kafka-snappy-check`; việc cấm client trần trong test đi cùng TD-22 | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-26 | Nguồn được khai `max_record_bytes` tới 1 MiB, nhưng bản ghi mã hoá quá 1.000.012 byte thì producer bỏ: chỉ đếm và log, không vào topic lỗi | Mặc định là 64 KiB, chưa nguồn nào khai gần 1 MiB; LLD 02 mục 3.7 chấp nhận bỏ | Giai đoạn 1 | Vàng | Đang nợ |
