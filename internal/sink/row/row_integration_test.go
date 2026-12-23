@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/sink/row"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
@@ -45,7 +46,7 @@ func TestColumns_RoundTrip(t *testing.T) {
 
 	var rows []row.Row
 	for _, e := range []*eventv1.NormalizedEvent{ev, bare} {
-		r, err := row.Decode([]byte("acme|web01"), encode(t, e))
+		r, err := row.Decode([]byte("acme|web01"), encode(t, e), testkit.InstallGate())
 		if err != nil {
 			t.Fatalf("Decode: %v", err)
 		}

@@ -8,6 +8,7 @@ package row
 
 import (
 	"bytes"
+	"errors"
 	"math"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/tenant"
 )
@@ -34,6 +37,8 @@ var (
 	errDecode    = &Reject{"event not decodable"}
 	errKey       = &Reject{"record key has no valid tenant"}
 	errMismatch  = &Reject{"tenant or source differs from record key"}
+	errInstallID = &Reject{"invalid install id"}
+	errAuth      = &Reject{"invalid source auth"}
 	errEventID   = &Reject{"event_id is not 16 bytes"}
 	errAttemptID = &Reject{"ingest_attempt_id is not a uuid"}
 	errIP        = &Reject{"ip address is not 16 bytes"}
@@ -64,13 +69,24 @@ type Row struct {
 	severityID, statusID, storageCls uint8
 }
 
-// Decode giải mã và kiểm một bản ghi events.norm. Lỗi luôn là *Reject: bản ghi đó phải vào DLQ,
-// thử lại vô ích. Tenant lấy từ khoá Kafka do gateway đặt theo danh tính kết nối; sự kiện mang
-// tenant khác khoá thì bị từ chối thay vì tin một trong hai (T-01).
-func Decode(key, value []byte) (Row, error) {
+// Decode giải mã và kiểm một bản ghi events.norm. Lỗi *Reject nghĩa là bản ghi đó phải vào DLQ,
+// thử lại vô ích; *install.MismatchError nghĩa là bản ghi của bản cài khác, người gọi phải dừng và
+// không commit. Tenant lấy từ khoá Kafka do gateway đặt theo danh tính kết nối; sự kiện mang tenant
+// khác khoá thì bị từ chối thay vì tin một trong hai (T-01).
+func Decode(key, value []byte, gate *install.Gate) (Row, error) {
 	ev := &eventv1.NormalizedEvent{}
 	if err := proto.Unmarshal(value, ev); err != nil {
 		return Row{}, errDecode // lỗi gốc có thể trích nội dung bản ghi (T-17)
+	}
+	// Mã bản cài trước mọi kiểm khác, để bản ghi của bản cài khác làm dừng chứ không vào DLQ.
+	switch err := gate.Check(ev.GetInstallId()); {
+	case errors.Is(err, install.ErrMalformed):
+		return Row{}, errInstallID
+	case err != nil:
+		return Row{}, err
+	}
+	if a := ev.GetSourceAuth(); a == ingestv1.SourceAuth_SOURCE_AUTH_UNSPECIFIED || ingestv1.SourceAuth_name[int32(a)] == "" {
+		return Row{}, errAuth
 	}
 	id, err := tenant.FromRecordKey(key)
 	if err != nil {

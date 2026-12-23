@@ -14,6 +14,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/tenant"
 )
@@ -85,6 +86,7 @@ type Recorder interface {
 
 // Loop đọc topic alert và ghi kho.
 type Loop struct {
+	gate  *install.Gate
 	kafka Source
 	store Recorder
 	m     *Metrics
@@ -94,12 +96,13 @@ type Loop struct {
 	outage *errclass.OutageTracker
 }
 
-// NewLoop tạo vòng đọc. Người gọi đóng c sau khi Run trả về.
-func NewLoop(c Source, s Recorder, m *Metrics, log *slog.Logger) *Loop {
-	return &Loop{kafka: c, store: s, m: m, log: log, outage: errclass.NewOutageTracker(outageAfter)}
+// NewLoop tạo vòng đọc; gate kiểm mã bản cài của từng cảnh báo. Người gọi đóng c sau khi Run trả về.
+func NewLoop(c Source, s Recorder, gate *install.Gate, m *Metrics, log *slog.Logger) *Loop {
+	return &Loop{kafka: c, store: s, gate: gate, m: m, log: log, outage: errclass.NewOutageTracker(outageAfter)}
 }
 
-// Run đọc tới khi ctx bị huỷ (trả nil) hoặc gặp lỗi nhóm Bug (trả lỗi đó). Mỗi cảnh báo một giao
+// Run đọc tới khi ctx bị huỷ (trả nil) hoặc gặp lỗi nhóm Bug (trả lỗi đó), trong đó có cảnh báo của
+// bản cài khác: cả lô được giải mã trước khi ghi cảnh báo nào, nên lúc đó chưa ghi gì. Mỗi cảnh báo một giao
 // dịch, tuần tự theo thứ tự đọc; offset của cả lô commit một lần sau khi mọi cảnh báo trong đó đã
 // ghi. Sập ở giữa thì lô được đọc lại, signal_id đã có nên không đổi kết quả (06-7 mục 3 bước 5).
 //
@@ -115,10 +118,15 @@ func (l *Loop) Run(ctx context.Context, p *health.Probe) error {
 			// xử lý (kafkax.Poll).
 			l.log.WarnContext(ctx, "poll alert topic", logging.KeyError, err)
 		}
+		batch, err := l.decode(recs)
+		if err != nil {
+			l.kafka.AllowRebalance()
+			return err
+		}
 		done := 0
 		var stop error
-		for _, r := range recs {
-			if stop = l.handle(ctx, p, r); stop != nil {
+		for _, d := range batch {
+			if stop = l.handle(ctx, p, d); stop != nil {
 				break
 			}
 			done++
@@ -153,12 +161,33 @@ func (l *Loop) commit(ctx context.Context, recs []*kgo.Record) {
 // errStopping báo tiến trình tắt khi bản ghi chưa ghi được.
 var errStopping = errors.New("stopping before record is stored")
 
+// decoded là một bản ghi đã giải mã: hit dùng được khi err là nil.
+type decoded struct {
+	rec *kgo.Record
+	hit Hit
+	err error
+}
+
+// decode giải mã cả lô. Chỉ trả lỗi khi có cảnh báo của bản cài khác, kèm toạ độ của nó; bản ghi
+// hỏng được giữ lại cùng lỗi để handle bỏ qua đúng thứ tự.
+func (l *Loop) decode(recs []*kgo.Record) ([]decoded, error) {
+	out := make([]decoded, len(recs))
+	for i, r := range recs {
+		hit, err := Decode(r.Key, r.Value, l.gate)
+		if _, foreign := errors.AsType[*install.MismatchError](err); foreign {
+			return nil, fmt.Errorf("%w (topic %s, partition %d, offset %d)", err, r.Topic, r.Partition, r.Offset)
+		}
+		out[i] = decoded{rec: r, hit: hit, err: err}
+	}
+	return out, nil
+}
+
 // handle xử lý xong một bản ghi: đã ghi kho, hoặc đã bỏ vì sai lược đồ. Trả errStopping khi tắt
 // giữa lúc thử lại, và lỗi khác khi gặp lỗi nhóm Bug; cả hai đều để bản ghi lại cho lần sau.
-func (l *Loop) handle(ctx context.Context, p *health.Probe, r *kgo.Record) error {
-	hit, err := Decode(r.Key, r.Value)
-	if err != nil {
-		l.skip(ctx, r, err)
+func (l *Loop) handle(ctx context.Context, p *health.Probe, d decoded) error {
+	r, hit := d.rec, d.hit
+	if d.err != nil {
+		l.skip(ctx, r, d.err)
 		return nil
 	}
 	out, err := l.record(ctx, p, hit)

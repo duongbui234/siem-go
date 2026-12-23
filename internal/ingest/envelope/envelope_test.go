@@ -16,12 +16,15 @@ import (
 	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
-// T-01: nội dung tự khai tenant globex, kết nối thuộc acme → bản ghi thuộc acme; globex chỉ
+// TestBuild_TenantFromConnection_T01: nội dung tự khai tenant globex, kết nối thuộc acme → bản ghi thuộc acme; globex chỉ
 // nằm ở tenant_hint để đối chiếu.
 func TestBuild_TenantFromConnection_T01(t *testing.T) {
 	t.Parallel()
 	const payload = `<86>1 2026-11-25T09:15:02Z h sshd 2211 - [siem@32473 tenant="globex"] Failed password for root`
+	install := uuid.MustParse("6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10")
 	c := envelope.Conn{
+		Install:      install,
+		Auth:         ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 		Tenant:       tenanttest.New(t, "acme"),
 		SourceID:     "web01",
 		Channel:      ingestv1.Channel_CHANNEL_SYSLOG_TLS,
@@ -55,6 +58,8 @@ func TestBuild_TenantFromConnection_T01(t *testing.T) {
 		PeerAddr:        "10.0.0.5:51514",
 		GatewayId:       "gw-1",
 		TenantHint:      "globex",
+		InstallId:       install[:],
+		SourceAuth:      ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 	}
 	if diff := cmp.Diff(want, got, protocmp.Transform(), protocmp.IgnoreFields(&ingestv1.RawRecord{}, "ingest_attempt_id")); diff != "" {
 		t.Errorf("Build (-muốn +nhận):\n%s", diff)

@@ -22,6 +22,10 @@ const Version = 1
 
 // Conn là phần chung của mọi bản ghi trên một kết nối.
 type Conn struct {
+	// Install là mã bản cài của cửa nhận (install.id), đi vào mọi bản ghi.
+	Install uuid.UUID
+	// Auth là cách kết nối này được xác thực; bên đọc coi UNSPECIFIED là bản ghi hỏng.
+	Auth ingestv1.SourceAuth
 	// Tenant đến từ danh tính kết nối (identity.FromTLS), không bao giờ từ payload (T-01).
 	Tenant       tenant.ID
 	SourceID     string
@@ -58,6 +62,8 @@ func Build(c Conn, index uint64, f framing.Frame, receivedAt time.Time) (*ingest
 		PeerAddr:        c.PeerAddr,
 		GatewayId:       c.GatewayID,
 		TenantHint:      TenantHint(f.Data),
+		InstallId:       c.Install[:],
+		SourceAuth:      c.Auth,
 	}, nil
 }
 

@@ -9,10 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/sink/row"
 )
 
@@ -22,6 +26,8 @@ func event() *eventv1.NormalizedEvent {
 	src := netip.MustParseAddr("::ffff:203.0.113.7").As16()
 	return &eventv1.NormalizedEvent{
 		SchemaVersion:   1,
+		InstallId:       testkit.InstallID[:],
+		SourceAuth:      ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 		EventId:         []byte("0123456789abcdef"),
 		TenantId:        "acme",
 		SourceId:        "web01",
@@ -107,7 +113,7 @@ func TestDecode_Rejects(t *testing.T) {
 			if tt.key == "" && tt.name != "khoá rỗng" {
 				k = key
 			}
-			_, err := row.Decode(k, tt.value)
+			_, err := row.Decode(k, tt.value, testkit.InstallGate())
 			var rej *row.Reject
 			if !errors.As(err, &rej) || rej.Reason != tt.reason {
 				t.Fatalf("Decode = %v, muốn Reject %q", err, tt.reason)
@@ -128,7 +134,7 @@ func TestDecode_AcceptsEdges(t *testing.T) {
 	ev.IocLabels = nil
 	ev.SeverityId, ev.StorageClass = 255, 255
 	ev.CategoryUid, ev.ActivityId = 65535, 65535
-	r, err := row.Decode([]byte("acme|web01"), encode(t, ev))
+	r, err := row.Decode([]byte("acme|web01"), encode(t, ev), testkit.InstallGate())
 	if err != nil {
 		t.Fatalf("Decode = %v, muốn nhận", err)
 	}
@@ -140,5 +146,44 @@ func TestDecode_AcceptsEdges(t *testing.T) {
 		if n := reflect.ValueOf(c.Values).Len(); n != 3 {
 			t.Errorf("cột %s có %d giá trị, muốn 3", c.Name, n)
 		}
+	}
+}
+
+// TestDecode_InstallID: mã sai dạng hay source_auth thiếu là *Reject (vào DLQ); mã lạ là
+// *install.MismatchError, không phải *Reject, để writer dừng thay vì đẩy vào DLQ.
+func TestDecode_InstallID(t *testing.T) {
+	t.Parallel()
+	other := uuid.MustParse("0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516")
+	tests := []struct {
+		name    string
+		edit    func(*eventv1.NormalizedEvent)
+		foreign bool
+		reason  string
+	}{
+		{name: "thiếu mã", edit: func(e *eventv1.NormalizedEvent) { e.InstallId = nil }, reason: "invalid install id"},
+		{
+			name: "thiếu source_auth", reason: "invalid source auth",
+			edit: func(e *eventv1.NormalizedEvent) { e.SourceAuth = ingestv1.SourceAuth_SOURCE_AUTH_UNSPECIFIED },
+		},
+		{name: "mã lạ", edit: func(e *eventv1.NormalizedEvent) { e.InstallId = other[:] }, foreign: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ev := event()
+			tt.edit(ev)
+			_, err := row.Decode([]byte("acme|web01"), encode(t, ev), testkit.InstallGate())
+			var reject *row.Reject
+			var mismatch *install.MismatchError
+			if tt.foreign {
+				if !errors.As(err, &mismatch) || errors.As(err, &reject) {
+					t.Errorf("Decode = %v, muốn *MismatchError không phải *Reject", err)
+				}
+				return
+			}
+			if !errors.As(err, &reject) || reject.Reason != tt.reason {
+				t.Errorf("Decode = %v, muốn *Reject %q", err, tt.reason)
+			}
+		})
 	}
 }

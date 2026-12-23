@@ -182,6 +182,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 type running struct {
 	in     *install
 	syslog string // địa chỉ cửa syslog TLS
+	admin  string // địa chỉ cổng quản trị (/readyz, /metrics)
 	search *chquery.Client
 }
 
@@ -222,7 +223,7 @@ func (in *install) start(t *testing.T, opts ...app.Option) *running {
 		t.Fatalf("chquery.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = search.Close() })
-	return &running{in: in, syslog: syslogAddr(t, logs.String()), search: search}
+	return &running{in: in, syslog: syslogAddr(t, logs.String()), admin: admin.Addr().String(), search: search}
 }
 
 // waitReady thăm /readyz tới khi trả 200, tối đa 30 s; Run trả về trước thì hỏng ngay.

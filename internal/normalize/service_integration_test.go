@@ -91,6 +91,7 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 
 	svc, err := normalize.New(normalize.Config{
 		Kafka:        kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:         testkit.InstallGate(),
 		RegistryFile: registry,
 		Group:        group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
 	}, slog.New(slog.DiscardHandler), nil)

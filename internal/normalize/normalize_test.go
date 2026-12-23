@@ -25,6 +25,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize/catalog"
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
@@ -61,7 +62,17 @@ func newNormalizer(t *testing.T, opts ...normalize.Option) *normalize.Normalizer
 	if err != nil {
 		t.Fatalf("catalog.Parse: %v", err)
 	}
-	return normalize.NewNormalizer(cat, opts...)
+	return normalize.NewNormalizer(cat, testkit.InstallGate(), opts...)
+}
+
+// process chạy Process cho bản ghi của đúng bản cài: lỗi ở đây chỉ có thể là mã lạ, tức bài sai.
+func process(t *testing.T, n *normalize.Normalizer, r normalize.Record) normalize.Result {
+	t.Helper()
+	res, err := n.Process(t.Context(), r)
+	if err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	return res
 }
 
 // envelope dựng RawRecord như Ingest Gateway ghi cho kênh syslog TLS.
@@ -83,6 +94,8 @@ func envelope(t *testing.T, tenantID, sourceID string, idx uint64, payload []byt
 		ConnectionId:    conn,
 		RecordIndex:     idx,
 		Payload:         payload,
+		InstallId:       testkit.InstallID[:],
+		SourceAuth:      ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 	}
 }
 
@@ -147,7 +160,7 @@ func TestProcess_SSHDGolden(t *testing.T) {
 	n := newNormalizer(t)
 	var got []view
 	for i, line := range bytes.Split(bytes.TrimSuffix(in, []byte("\n")), []byte("\n")) {
-		res := n.Process(t.Context(), record(t, "acme|web01", envelope(t, "acme", "web01", uint64(i), line)))
+		res := process(t, n, record(t, "acme|web01", envelope(t, "acme", "web01", uint64(i), line)))
 		if res.Event == nil {
 			t.Fatalf("dòng %d: Process = DLQ %v, muốn sự kiện", i+1, res.DeadLetter)
 		}
@@ -204,7 +217,7 @@ func canon(t *testing.T, v view) map[string]any {
 func TestProcess_SSHDFailedPassword(t *testing.T) {
 	t.Parallel()
 	line := `<86>1 2026-11-25T09:15:02.123+07:00 acme-bastion-01 sshd 2211 - [siem@32473 tenant="globex"] Failed password for root from 45.9.1.2 port 51234 ssh2`
-	res := newNormalizer(t).Process(t.Context(), record(t, "acme|web01", envelope(t, "acme", "web01", 0, []byte(line))))
+	res := process(t, newNormalizer(t), record(t, "acme|web01", envelope(t, "acme", "web01", 0, []byte(line))))
 	ev := res.Event
 	if ev == nil {
 		t.Fatalf("Process = DLQ %v, muốn sự kiện", res.DeadLetter)
@@ -286,7 +299,7 @@ func TestProcess_BaseEvent(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			res := newNormalizer(t).Process(t.Context(), record(t, "acme|"+tc.source, envelope(t, "acme", tc.source, 0, []byte(tc.payload))))
+			res := process(t, newNormalizer(t), record(t, "acme|"+tc.source, envelope(t, "acme", tc.source, 0, []byte(tc.payload))))
 			ev := res.Event
 			if ev == nil {
 				t.Fatalf("Process = DLQ %v, muốn Base Event", res.DeadLetter)
@@ -338,7 +351,7 @@ func TestProcess_DeadLetter(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			res := n.Process(t.Context(), tc.rec)
+			res := process(t, n, tc.rec)
 			d := res.DeadLetter
 			if d == nil || res.Event != nil {
 				t.Fatalf("Process = %v, muốn chỉ DeadLetter", res)
@@ -377,11 +390,11 @@ func TestProcess_ParserPanicGoesToDLQ_T17(t *testing.T) {
 		normalize.WithLogger(slog.New(slog.NewJSONHandler(&logs, nil))))
 
 	const marker = "POISON-7f3a9c"
-	res := n.Process(t.Context(), record(t, "acme|web01", envelope(t, "acme", "web01", 0, []byte(marker))))
+	res := process(t, n, record(t, "acme|web01", envelope(t, "acme", "web01", 0, []byte(marker))))
 	if d := res.DeadLetter; d == nil || d.GetStage() != "normalize-panic" || d.GetTenantId() != "acme" {
 		t.Fatalf("Process(dòng làm panic) = %v, muốn DLQ stage normalize-panic", res)
 	}
-	next := n.Process(t.Context(), record(t, "acme|web01", envelope(t, "acme", "web01", 1, []byte("ok"))))
+	next := process(t, n, record(t, "acme|web01", envelope(t, "acme", "web01", 1, []byte("ok"))))
 	if next.Event == nil {
 		t.Errorf("bản ghi sau panic = %v, muốn vẫn ra sự kiện", next)
 	}
@@ -420,7 +433,7 @@ func TestProcess_RetentionAndTimeSuspect(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tenantID, source, _ := strings.Cut(tc.key, "|")
-			ev := n.Process(t.Context(), record(t, tc.key, envelope(t, tenantID, source, 0, []byte(line(tc.ts))))).Event
+			ev := process(t, n, record(t, tc.key, envelope(t, tenantID, source, 0, []byte(line(tc.ts))))).Event
 			if ev == nil {
 				t.Fatalf("Process không ra sự kiện")
 			}
@@ -451,8 +464,8 @@ func (liarParser) Parse(context.Context, parsers.Input) (ocsf.Event, error) {
 // trong unmapped bị xoá (T-19, 06-5 mục 2.3).
 func TestProcess_SystemFieldsComeFromEnvelope_T19(t *testing.T) {
 	t.Parallel()
-	ev := newNormalizer(t, normalize.WithParser(liarParser{})).
-		Process(t.Context(), record(t, "acme|web01", envelope(t, "acme", "web01", 0, []byte("x")))).Event
+	ev := process(t, newNormalizer(t, normalize.WithParser(liarParser{})),
+		record(t, "acme|web01", envelope(t, "acme", "web01", 0, []byte("x")))).Event
 	if ev == nil {
 		t.Fatalf("Process không ra sự kiện")
 	}

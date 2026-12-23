@@ -32,6 +32,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/sshd"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/syslog"
 	"github.com/duongbui234/siem-go/internal/normalize/retention"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/tenant"
@@ -58,6 +59,8 @@ const (
 	reasonEventID  = "invalid event id"
 	reasonSource   = "source not in registry"
 	reasonPanic    = "parser panic"
+	reasonInstall  = "invalid install id"
+	reasonAuth     = "invalid source auth"
 )
 
 // schemaVersion là NormalizedEvent.schema_version hiện tại.
@@ -85,6 +88,7 @@ type Result struct {
 
 // Normalizer biến bản ghi thô thành sự kiện chuẩn hoá. Dùng đồng thời được.
 type Normalizer struct {
+	gate    *install.Gate
 	sources Sources
 	parsers map[string]parsers.Parser
 	now     func() time.Time
@@ -114,9 +118,11 @@ func WithDLQTopic(topic string) Option { return func(n *Normalizer) { n.dlqTopic
 // WithMetrics đặt metric đã đăng ký bằng NewMetrics; mặc định là metric không đăng ký.
 func WithMetrics(m *Metrics) Option { return func(n *Normalizer) { n.m = m } }
 
-// NewNormalizer tạo Normalizer với bảng parser viết bằng Go: syslog5424, syslog3164, sshd (TD-09).
-func NewNormalizer(src Sources, opts ...Option) *Normalizer {
+// NewNormalizer tạo Normalizer của bản cài mà gate kiểm, với bảng parser viết bằng Go: syslog5424,
+// syslog3164, sshd (TD-09).
+func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer {
 	n := &Normalizer{
+		gate:     gate,
 		sources:  src,
 		parsers:  map[string]parsers.Parser{},
 		now:      time.Now,
@@ -133,36 +139,50 @@ func NewNormalizer(src Sources, opts ...Option) *Normalizer {
 	return n
 }
 
-// Process biến một bản ghi ingest.raw thành đúng một đầu ra:
-//   - khoá, envelope hỏng, hoặc nguồn không có trong Registry: DeadLetter stage "normalize";
+// Process biến một bản ghi ingest.raw thành đúng một đầu ra, hoặc trả lỗi khi bản ghi thuộc bản
+// cài khác (*install.MismatchError): khi đó không có đầu ra nào, và người gọi không được commit nó.
+// Các đầu ra:
+//   - khoá, envelope, mã bản cài hay source_auth hỏng, hoặc nguồn không có trong Registry:
+//     DeadLetter stage "normalize";
 //   - parser panic: DeadLetter stage "normalize-panic", log ERROR không kèm nội dung bản ghi;
 //   - parser lỗi hoặc không có parser: Base Event có parse_error;
 //   - còn lại: sự kiện OCSF của parser.
 //
 // Tenant lấy từ khoá Kafka do gateway đặt từ danh tính đã xác minh (tenant.FromRecordKey);
 // envelope lệch khoá thì vào DLQ chứ không chọn một bên.
-func (n *Normalizer) Process(ctx context.Context, r Record) Result {
+func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 	tid, err := tenant.FromRecordKey(r.Key)
 	if err != nil {
-		return n.dead(r, tenant.ID{}, StageNormalize, reasonKey)
+		return n.dead(r, tenant.ID{}, StageNormalize, reasonKey), nil
 	}
 	_, keySource, _ := bytes.Cut(r.Key, []byte("|"))
 
 	var env ingestv1.RawRecord
 	if err := proto.Unmarshal(r.Value, &env); err != nil {
-		return n.dead(r, tid, StageNormalize, reasonEnvelope)
+		return n.dead(r, tid, StageNormalize, reasonEnvelope), nil
+	}
+	// Mã bản cài trước mọi kiểm khác: bản ghi của bản cài khác phải làm cả đường dừng, không được
+	// rơi vào topic lỗi vì một lý do phụ (nguồn lạ, chẳng hạn).
+	switch err := n.gate.Check(env.GetInstallId()); {
+	case errors.Is(err, install.ErrMalformed):
+		return n.dead(r, tid, StageNormalize, reasonInstall), nil
+	case err != nil:
+		return Result{}, fmt.Errorf("%w (topic %s, partition %d, offset %d)", err, r.Topic, r.Partition, r.Offset)
+	}
+	if env.GetSourceAuth() == ingestv1.SourceAuth_SOURCE_AUTH_UNSPECIFIED || ingestv1.SourceAuth_name[int32(env.GetSourceAuth())] == "" {
+		return n.dead(r, tid, StageNormalize, reasonAuth), nil
 	}
 	if env.GetTenantId() != tid.String() || env.GetSourceId() != string(keySource) {
-		return n.dead(r, tid, StageNormalize, reasonMismatch)
+		return n.dead(r, tid, StageNormalize, reasonMismatch), nil
 	}
 	if len(env.GetEventId()) != 16 {
-		return n.dead(r, tid, StageNormalize, reasonEventID)
+		return n.dead(r, tid, StageNormalize, reasonEventID), nil
 	}
 	// Nguồn không có trong Registry của Normalizer: tệp của Normalizer và gateway lệch nhau.
 	// Không có gói lưu trữ thì không tính được expires_at, nên vào DLQ để phát lại sau khi sửa.
 	src, policy, ok := n.sources.Lookup(tid, env.GetSourceId())
 	if !ok {
-		return n.dead(r, tid, StageNormalize, reasonSource)
+		return n.dead(r, tid, StageNormalize, reasonSource), nil
 	}
 
 	receivedAt := env.GetReceivedAt().AsTime()
@@ -172,7 +192,7 @@ func (n *Normalizer) Process(ctx context.Context, r Record) Result {
 		var panicked bool
 		ev, panicked, err = n.safeParse(ctx, p, parsers.Input{Payload: env.GetPayload(), Location: src.Location, ReceivedAt: receivedAt}, r, tid)
 		if panicked {
-			return n.dead(r, tid, StagePanic, reasonPanic)
+			return n.dead(r, tid, StagePanic, reasonPanic), nil
 		}
 		parseErr = parseErrorKind(err)
 	}
@@ -184,7 +204,7 @@ func (n *Normalizer) Process(ctx context.Context, r Record) Result {
 		ev = ocsf.Event{Time: ev.Time, Device: ev.Device, Unmapped: ev.Unmapped}
 	}
 	n.m.records.WithLabelValues(result).Inc()
-	return Result{Event: n.build(&env, tid, ev, policy, parserName, parserVersion, parseErr)}
+	return Result{Event: n.build(&env, tid, ev, policy, parserName, parserVersion, parseErr)}, nil
 }
 
 // safeParse gọi parser và chặn panic của riêng bản ghi này (quy-tac-code mục 3, ngoại lệ của
@@ -286,6 +306,10 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event
 		ParseError:      parseErr,
 		TimeSuspect:     timeSuspect,
 		Traceparent:     env.GetTraceparent(),
+		// Chép, không thay bằng mã của mình: bản ghi được cho qua giữ nguyên nguồn gốc, và
+		// event-sink kiểm lại bằng cùng accept_ids.
+		InstallId:  env.GetInstallId(),
+		SourceAuth: env.GetSourceAuth(),
 	}
 }
 
@@ -345,5 +369,6 @@ func (n *Normalizer) dead(r Record, tid tenant.ID, stage, reason string) Result 
 		Error:           reason,
 		FailedAt:        timestamppb.New(n.now()),
 		TenantId:        tid.String(),
+		InstallId:       n.gate.ID(),
 	}}
 }

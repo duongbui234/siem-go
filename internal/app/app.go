@@ -24,6 +24,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
@@ -59,6 +60,8 @@ type Deps struct {
 	Metrics *prometheus.Registry
 	// Topics là tên topic đã ghép kafka.topic_prefix. app ghép một lần, target không tự ghép.
 	Topics kafkax.Names
+	// accepted đếm bản ghi mang mã lạ được cho qua, nhãn target; Gate dùng.
+	accepted *prometheus.CounterVec
 	// KafkaDial thay cách nối tới broker; nil là mặc định. Chỉ test đặt (WithKafkaDial).
 	KafkaDial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
@@ -66,6 +69,11 @@ type Deps struct {
 // Kafka trả cấu hình client Kafka của một target, clientID là tên target hiện ở log của broker.
 func (d Deps) Kafka(clientID string) kafkax.Config {
 	return kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: clientID, Dial: d.KafkaDial}
+}
+
+// Gate trả cửa kiểm mã bản cài cho bên đọc tên target; số bản ghi được cho qua đếm theo nhãn đó.
+func (d Deps) Gate(target string) *install.Gate {
+	return install.NewGate(d.Config.Install.UUID(), d.Config.Install.Accepted(), d.accepted.WithLabelValues(target))
 }
 
 // Group trả tên nhóm đọc của một target, đã ghép tiền tố của bản cài.
@@ -171,17 +179,22 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		ConstLabels: prometheus.Labels{"version": version, "target": *targetFlag},
 	})
 	buildInfo.Set(1)
+	accepted := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "siem_install_id_accepted_total",
+		Help: "Records of another install that were processed because their id is in install.accept_ids, by target.",
+	}, []string{"target"})
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		buildInfo,
+		accepted,
 	)
 
 	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
 	if err := p.create(ctx, selected, Deps{
 		Config: cfg, Logger: base, Metrics: reg,
-		Topics: kafkax.NewNames(cfg.Kafka.TopicPrefix), KafkaDial: o.kafkaDial,
+		Topics: kafkax.NewNames(cfg.Kafka.TopicPrefix), KafkaDial: o.kafkaDial, accepted: accepted,
 	}); err != nil {
 		return err
 	}

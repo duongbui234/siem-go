@@ -71,6 +71,8 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn) {
 		return
 	}
 	ec := envelope.Conn{
+		Install:      g.install,
+		Auth:         ingestv1.SourceAuth_SOURCE_AUTH_MTLS, // chứng chỉ client đã xác minh ở bắt tay
 		Tenant:       c.Tenant,
 		SourceID:     c.Source.SourceID,
 		Channel:      ingestv1.Channel_CHANNEL_SYSLOG_TLS,

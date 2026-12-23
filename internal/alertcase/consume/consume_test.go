@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -25,6 +27,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/alertcase/store"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
@@ -119,7 +123,7 @@ func start(t *testing.T, store recorder, batches ...[]*kgo.Record) *fixture {
 	p := checker.Probe("alert-case")
 	p.SetReady(true)
 	f.ready = checker.Handler()
-	l := consume.NewLoop(f.topic, store, m, slog.New(slog.NewJSONHandler(&f.logs, nil)))
+	l := consume.NewLoop(f.topic, store, testkit.InstallGate(), m, slog.New(slog.NewJSONHandler(&f.logs, nil)))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- l.Run(ctx, p) }()
@@ -266,6 +270,33 @@ func TestRun_BugStopsAtRecord(t *testing.T) {
 		}
 		if diff := cmp.Diff([]int64{7}, f.topic.offsets()); diff != "" {
 			t.Errorf("offset đã commit (-muốn +nhận):\n%s", diff)
+		}
+	})
+}
+
+// Cảnh báo của bản cài khác nằm sau một cảnh báo tốt trong cùng lô: Run dừng với lỗi nêu toạ độ,
+// không ghi cảnh báo nào và không commit offset nào. Ghi phần đầu lô rồi mới dừng là mỗi lần khởi
+// động lại lại ghi phần đó thêm một lần.
+func TestRun_ForeignInstallStopsBeforeWriting(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		other := uuid.MustParse("0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516")
+		a := sampleAlert()
+		a.InstallId = other[:]
+		foreign := &kgo.Record{Topic: "alert", Offset: 6, Key: []byte("acme"), Value: encode(t, a)}
+		writes := 0
+		f := start(t, func() error {
+			writes++
+			return nil
+		}, []*kgo.Record{record(t, 5), foreign})
+		synctest.Wait()
+		err := f.stop()
+		var mismatch *install.MismatchError
+		if !errors.As(err, &mismatch) || !strings.Contains(err.Error(), "offset 6") {
+			t.Errorf("Run = %v, muốn *MismatchError nêu offset 6", err)
+		}
+		if writes != 0 || len(f.topic.offsets()) != 0 {
+			t.Errorf("đã ghi %d cảnh báo, commit %v; muốn không gì", writes, f.topic.offsets())
 		}
 	})
 }

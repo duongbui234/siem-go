@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -236,6 +237,7 @@ func newEnv(t *testing.T, partitions int32) *env {
 		cfg: alertcase.Config{
 			Kafka:       kafka,
 			Install:     identity,
+			Gate:        testkit.InstallGate(),
 			PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword),
 			ListenAddr:  "127.0.0.1:0",
 			APIToken:    acmeToken, APITenant: "acme",
@@ -283,7 +285,7 @@ func alertRecord(t *testing.T, slug, entity string, window, signal time.Time, ed
 		t.Fatalf("NewSignalID: %v", err)
 	}
 	a := &alertv1.Alert{
-		SchemaVersion: 1, AlertId: alertID, TenantId: slug,
+		SchemaVersion: 1, AlertId: alertID, TenantId: slug, InstallId: testkit.InstallID[:],
 		RuleId: "ssh-bruteforce", RuleVersion: 3, RuleName: "SSH brute force (" + slug + ")",
 		Severity: alertv1.Severity_SEVERITY_HIGH, EntityKey: entity,
 		WindowStart: timestamppb.New(window), WindowEnd: timestamppb.New(window.Add(2 * time.Minute)),
@@ -571,4 +573,41 @@ func withHost(t *testing.T, dsn logging.Secret, host string) logging.Secret {
 	}
 	u.Host = host
 	return logging.Secret(u.String())
+}
+
+// Cảnh báo của bản cài khác trong topic: alert-case dừng với lỗi nêu toạ độ, không ghi và không
+// commit gì của lô đó, dù khởi động lại nhiều lần. Khai accept_ids thì cả hai được ghi.
+func TestService_InstallMismatchStops_INV01(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	other := uuid.MustParse("0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516")
+	e.produce(t,
+		alertRecord(t, "acme", "ip:45.9.1.2", window, window),
+		alertRecord(t, "acme", "ip:45.9.1.3", window, window, func(a *alertv1.Alert) { a.InstallId = other[:] }),
+	)
+	for i := range 3 {
+		tg := startTarget(t, e.cfg)
+		err := tg.wait(t)
+		var mismatch *install.MismatchError
+		if !errors.As(err, &mismatch) || mismatch.Got != other || !strings.Contains(err.Error(), "offset 1") {
+			t.Fatalf("lần %d: Run = %v, muốn *MismatchError ở offset 1", i+1, err)
+		}
+	}
+	if n := e.committed(t, e.cfg.Group); n != 0 {
+		t.Errorf("offset đã commit = %d, muốn 0", n)
+	}
+
+	cfg := e.cfg
+	cfg.Gate = install.NewGate(testkit.InstallID, []uuid.UUID{other}, nil)
+	tg := startTarget(t, cfg)
+	eventually(t, "commit hết topic", func() bool { return e.committed(t, cfg.Group) == 2 })
+	status, alerts := tg.get(t, acmeToken, "")
+	if status != http.StatusOK || len(alerts) != 2 {
+		t.Errorf("GET /v1/alerts = %d, %d cảnh báo; muốn 200, 2", status, len(alerts))
+	}
+	for _, a := range alerts {
+		if a.HitCount != 1 {
+			t.Errorf("hit_count = %d, muốn 1: ba lần dừng không được ghi gì", a.HitCount)
+		}
+	}
 }

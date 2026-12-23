@@ -21,4 +21,6 @@ message DeadLetter {
   string error = 7;
   google.protobuf.Timestamp failed_at = 8;
   string tenant_id = 9;                   // nếu đọc được từ khoá
+  bytes install_id = 10;                  // 16 byte: bản cài đã ghi thư này
+  bytes source_topic_id = 11;             // mã topic của bản ghi gốc (điền từ ticket 16)
 }

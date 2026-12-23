@@ -17,6 +17,7 @@ import (
 	alertv1 "github.com/duongbui234/siem-go/gen/siem/alert/v1"
 	"github.com/duongbui234/siem-go/internal/alertcase/store"
 	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
@@ -41,8 +42,9 @@ var origins = map[alertv1.Origin]string{
 
 // Decode giải mã và kiểm một bản ghi của topic alert theo 06-7 mục 3.1. Lỗi nêu mọi trường sai
 // một lần và chỉ nêu tên trường: giá trị có thể lấy từ log của tenant, mà lỗi này đi vào log
-// của siem-go (T-17).
-func Decode(key, value []byte) (Hit, error) {
+// của siem-go (T-17). *install.MismatchError nghĩa là cảnh báo của bản cài khác: người gọi phải
+// dừng và không commit; mọi lỗi khác là bản ghi hỏng, người gọi bỏ nó và đếm.
+func Decode(key, value []byte, gate *install.Gate) (Hit, error) {
 	t, err := tenant.FromRecordKey(key)
 	if err != nil {
 		return Hit{}, errors.New("kafka key is not a tenant slug") // không bọc err: nó chứa khoá
@@ -51,6 +53,11 @@ func Decode(key, value []byte) (Hit, error) {
 	if err := proto.Unmarshal(value, &a); err != nil {
 		return Hit{}, fmt.Errorf("decode alert: %w", err)
 	}
+	// ErrMalformed rơi xuống dưới, gộp với các trường sai khác; mã lạ thì trả ngay.
+	installErr := gate.Check(a.GetInstallId())
+	if installErr != nil && !errors.Is(installErr, install.ErrMalformed) {
+		return Hit{}, installErr
+	}
 
 	var errs []error
 	bad := func(cond bool, reason string) {
@@ -58,6 +65,7 @@ func Decode(key, value []byte) (Hit, error) {
 			errs = append(errs, errors.New(reason))
 		}
 	}
+	bad(installErr != nil, "install_id is not 16 bytes")
 	bad(a.GetTenantId() != t.String(), "tenant_id differs from kafka key")
 	bad(!alertID.MatchString(a.GetAlertId()), "alert_id is not 64 lowercase hex characters")
 	bad(len(a.GetSignalId()) != len(ids.SignalID{}), "signal_id is not 16 bytes")

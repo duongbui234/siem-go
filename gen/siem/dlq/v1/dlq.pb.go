@@ -37,7 +37,9 @@ type DeadLetter struct {
 	Stage           string                 `protobuf:"bytes,6,opt,name=stage,proto3" json:"stage,omitempty"` // "normalize" hoặc "sink"
 	Error           string                 `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
 	FailedAt        *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=failed_at,json=failedAt,proto3" json:"failed_at,omitempty"`
-	TenantId        string                 `protobuf:"bytes,9,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"` // nếu đọc được từ khoá
+	TenantId        string                 `protobuf:"bytes,9,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`                   // nếu đọc được từ khoá
+	InstallId       []byte                 `protobuf:"bytes,10,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`               // 16 byte: bản cài đã ghi thư này
+	SourceTopicId   []byte                 `protobuf:"bytes,11,opt,name=source_topic_id,json=sourceTopicId,proto3" json:"source_topic_id,omitempty"` // mã topic của bản ghi gốc (điền từ ticket 16)
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -135,11 +137,25 @@ func (x *DeadLetter) GetTenantId() string {
 	return ""
 }
 
+func (x *DeadLetter) GetInstallId() []byte {
+	if x != nil {
+		return x.InstallId
+	}
+	return nil
+}
+
+func (x *DeadLetter) GetSourceTopicId() []byte {
+	if x != nil {
+		return x.SourceTopicId
+	}
+	return nil
+}
+
 var File_siem_dlq_v1_dlq_proto protoreflect.FileDescriptor
 
 const file_siem_dlq_v1_dlq_proto_rawDesc = "" +
 	"\n" +
-	"\x15siem/dlq/v1/dlq.proto\x12\vsiem.dlq.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa9\x02\n" +
+	"\x15siem/dlq/v1/dlq.proto\x12\vsiem.dlq.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf0\x02\n" +
 	"\n" +
 	"DeadLetter\x12!\n" +
 	"\fsource_topic\x18\x01 \x01(\tR\vsourceTopic\x12)\n" +
@@ -150,7 +166,11 @@ const file_siem_dlq_v1_dlq_proto_rawDesc = "" +
 	"\x05stage\x18\x06 \x01(\tR\x05stage\x12\x14\n" +
 	"\x05error\x18\a \x01(\tR\x05error\x127\n" +
 	"\tfailed_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\bfailedAt\x12\x1b\n" +
-	"\ttenant_id\x18\t \x01(\tR\btenantIdB6Z4github.com/duongbui234/siem-go/gen/siem/dlq/v1;dlqv1b\x06proto3"
+	"\ttenant_id\x18\t \x01(\tR\btenantId\x12\x1d\n" +
+	"\n" +
+	"install_id\x18\n" +
+	" \x01(\fR\tinstallId\x12&\n" +
+	"\x0fsource_topic_id\x18\v \x01(\fR\rsourceTopicIdB6Z4github.com/duongbui234/siem-go/gen/siem/dlq/v1;dlqv1b\x06proto3"
 
 var (
 	file_siem_dlq_v1_dlq_proto_rawDescOnce sync.Once

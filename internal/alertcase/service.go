@@ -46,6 +46,8 @@ type Config struct {
 	Kafka kafkax.Config
 	// Install là mã và kiểu cài trong cấu hình; New so nó với bảng siem.install. Bắt buộc.
 	Install install.Identity
+	// Gate kiểm mã bản cài của từng cảnh báo đọc được. Bắt buộc.
+	Gate *install.Gate
 	// PostgresDSN là DSN của role siem_app. Bắt buộc.
 	PostgresDSN logging.Secret
 	// ListenAddr là host:port của REST.
@@ -68,6 +70,7 @@ func (c Config) validate() error {
 		{"kafka.brokers", len(c.Kafka.Brokers) > 0},
 		{"install.id", c.Install.ID != uuid.Nil},
 		{"install.profile", c.Install.Profile.Valid()},
+		{"install gate", c.Gate != nil},
 		{"alertcase.postgres_dsn (or postgres.dsn)", c.PostgresDSN != ""},
 		{"alertcase.api_token", c.APIToken != ""},
 		{"alertcase.api_tenant", c.APITenant != ""},
@@ -147,7 +150,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		return nil, err
 	}
 	return &Service{
-		log: log, addr: cfg.ListenAddr, handler: h, loop: consume.NewLoop(cons, st, m, log),
+		log: log, addr: cfg.ListenAddr, handler: h, loop: consume.NewLoop(cons, st, cfg.Gate, m, log),
 		kafka: cons, pool: pool, stopLag: stopLag,
 	}, nil
 }

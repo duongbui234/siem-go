@@ -10,6 +10,7 @@ package siem.event.v1;
 option go_package = "github.com/duongbui234/siem-go/gen/siem/event/v1;eventv1";
 
 import "google/protobuf/timestamp.proto";
+import "siem/ingest/v1/ingest.proto";
 
 // Sự kiện đã chuẩn hoá. Khoá Kafka giữ nguyên "{tenant_id}|{source_id}".
 message NormalizedEvent {
@@ -40,6 +41,8 @@ message NormalizedEvent {
   repeated string ioc_labels = 25;
   bool time_suspect = 26;
   string traceparent = 27;
+  bytes install_id = 28;                  // 16 byte, chép từ bản ghi thô
+  siem.ingest.v1.SourceAuth source_auth = 29;  // chép từ bản ghi thô
 }
 
 // Cột trích sẵn để lọc nhanh trong ClickHouse. Rỗng nghĩa là không có.

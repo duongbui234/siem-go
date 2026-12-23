@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
@@ -55,6 +56,9 @@ type options struct {
 	brokers    []string // nil: Kafka của lab
 }
 
+// testInstall là mã bản cài của gateway trong các bài này.
+var testInstall = uuid.MustParse("6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10")
+
 // startGateway chạy gateway ghi vào o.topic, dừng và đóng khi test xong.
 func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) *gateway {
 	t.Helper()
@@ -89,7 +93,7 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	}
 	reg := prometheus.NewRegistry()
 	log := slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelDebug}))
-	gw, err := ingest.New(t.Context(), cfg, kafkax.Config{Brokers: o.brokers, ClientID: "ingest-gateway"}, o.topic, log, reg)
+	gw, err := ingest.New(t.Context(), cfg, testInstall, kafkax.Config{Brokers: o.brokers, ClientID: "ingest-gateway"}, o.topic, log, reg)
 	if err != nil {
 		t.Fatalf("ingest.New: %v", err)
 	}
@@ -291,6 +295,9 @@ func TestGateway_SyslogTLSToIngestRaw_T01(t *testing.T) {
 		r := decode(t, kr)
 		if string(kr.Key) != "acme|web01" || r.GetTenantId() != "acme" || r.GetSourceId() != "web01" {
 			t.Fatalf("bản ghi %d: khoá %q tenant %q nguồn %q, muốn acme|web01", r.GetRecordIndex(), kr.Key, r.GetTenantId(), r.GetSourceId())
+		}
+		if !bytes.Equal(r.GetInstallId(), testInstall[:]) || r.GetSourceAuth() != ingestv1.SourceAuth_SOURCE_AUTH_MTLS {
+			t.Fatalf("bản ghi %d: install_id %x, source_auth %v, muốn %s qua mTLS", r.GetRecordIndex(), r.GetInstallId(), r.GetSourceAuth(), testInstall)
 		}
 		i := r.GetRecordIndex()
 		seen[i] = true

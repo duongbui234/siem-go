@@ -58,4 +58,5 @@ message Alert {
                                           // Giữ nguyên khi chạy lại cùng cửa sổ, nên Alert & Case
                                           // chỉ tăng hit_count khi signal_id mới (06-7 mục 3).
                                           // Luật rủi ro tính cùng công thức với rule_id của chính nó.
+  bytes install_id = 24;                  // 16 byte: bản cài đã phát cảnh báo
 }

@@ -23,6 +23,14 @@ enum Channel {
   CHANNEL_OTLP_HTTP = 8;                  // OTLP/HTTP logs từ OTel Collector (ADR-0009)
 }
 
+// Cách cửa nhận biết nguồn của bản ghi (LLD 02 mục 3.4). Kho ghi thành chữ token, mtls, address.
+enum SourceAuth {
+  SOURCE_AUTH_UNSPECIFIED = 0;            // chỉ có khi mã sai: bên đọc coi là bản ghi hỏng
+  SOURCE_AUTH_TOKEN = 1;
+  SOURCE_AUTH_MTLS = 2;
+  SOURCE_AUTH_ADDRESS = 3;
+}
+
 // Một bản ghi gốc, đúng như nguồn gửi. Khoá Kafka: "{tenant_id}|{source_id}".
 message RawRecord {
   uint32 envelope_version = 1;            // hiện là 1
@@ -44,6 +52,8 @@ message RawRecord {
   string idempotency_key = 17;            // HTTP
   uint64 queue_epoch = 18;                // edge collector
   uint64 seq = 19;                        // edge collector
+  bytes install_id = 20;                  // 16 byte: mã bản cài của cửa nhận
+  SourceAuth source_auth = 21;            // từ danh tính kết nối, không từ payload
 }
 
 message SourceHeartbeat {

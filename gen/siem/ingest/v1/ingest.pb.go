@@ -94,6 +94,59 @@ func (Channel) EnumDescriptor() ([]byte, []int) {
 	return file_siem_ingest_v1_ingest_proto_rawDescGZIP(), []int{0}
 }
 
+// Cách cửa nhận biết nguồn của bản ghi (LLD 02 mục 3.4). Kho ghi thành chữ token, mtls, address.
+type SourceAuth int32
+
+const (
+	SourceAuth_SOURCE_AUTH_UNSPECIFIED SourceAuth = 0 // chỉ có khi mã sai: bên đọc coi là bản ghi hỏng
+	SourceAuth_SOURCE_AUTH_TOKEN       SourceAuth = 1
+	SourceAuth_SOURCE_AUTH_MTLS        SourceAuth = 2
+	SourceAuth_SOURCE_AUTH_ADDRESS     SourceAuth = 3
+)
+
+// Enum value maps for SourceAuth.
+var (
+	SourceAuth_name = map[int32]string{
+		0: "SOURCE_AUTH_UNSPECIFIED",
+		1: "SOURCE_AUTH_TOKEN",
+		2: "SOURCE_AUTH_MTLS",
+		3: "SOURCE_AUTH_ADDRESS",
+	}
+	SourceAuth_value = map[string]int32{
+		"SOURCE_AUTH_UNSPECIFIED": 0,
+		"SOURCE_AUTH_TOKEN":       1,
+		"SOURCE_AUTH_MTLS":        2,
+		"SOURCE_AUTH_ADDRESS":     3,
+	}
+)
+
+func (x SourceAuth) Enum() *SourceAuth {
+	p := new(SourceAuth)
+	*p = x
+	return p
+}
+
+func (x SourceAuth) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SourceAuth) Descriptor() protoreflect.EnumDescriptor {
+	return file_siem_ingest_v1_ingest_proto_enumTypes[1].Descriptor()
+}
+
+func (SourceAuth) Type() protoreflect.EnumType {
+	return &file_siem_ingest_v1_ingest_proto_enumTypes[1]
+}
+
+func (x SourceAuth) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SourceAuth.Descriptor instead.
+func (SourceAuth) EnumDescriptor() ([]byte, []int) {
+	return file_siem_ingest_v1_ingest_proto_rawDescGZIP(), []int{1}
+}
+
 // Một bản ghi gốc, đúng như nguồn gửi. Khoá Kafka: "{tenant_id}|{source_id}".
 type RawRecord struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
@@ -111,11 +164,13 @@ type RawRecord struct {
 	OriginalSize    uint32                 `protobuf:"varint,12,opt,name=original_size,json=originalSize,proto3" json:"original_size,omitempty"` // byte, trước khi cắt
 	PeerAddr        string                 `protobuf:"bytes,13,opt,name=peer_addr,json=peerAddr,proto3" json:"peer_addr,omitempty"`              // IP:cổng của nguồn
 	GatewayId       string                 `protobuf:"bytes,14,opt,name=gateway_id,json=gatewayId,proto3" json:"gateway_id,omitempty"`
-	TenantHint      string                 `protobuf:"bytes,15,opt,name=tenant_hint,json=tenantHint,proto3" json:"tenant_hint,omitempty"`             // tenant đọc được trong payload, chỉ để đối chiếu
-	Traceparent     string                 `protobuf:"bytes,16,opt,name=traceparent,proto3" json:"traceparent,omitempty"`                             // W3C, rỗng nếu không lấy mẫu
-	IdempotencyKey  string                 `protobuf:"bytes,17,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"` // HTTP
-	QueueEpoch      uint64                 `protobuf:"varint,18,opt,name=queue_epoch,json=queueEpoch,proto3" json:"queue_epoch,omitempty"`            // edge collector
-	Seq             uint64                 `protobuf:"varint,19,opt,name=seq,proto3" json:"seq,omitempty"`                                            // edge collector
+	TenantHint      string                 `protobuf:"bytes,15,opt,name=tenant_hint,json=tenantHint,proto3" json:"tenant_hint,omitempty"`                                 // tenant đọc được trong payload, chỉ để đối chiếu
+	Traceparent     string                 `protobuf:"bytes,16,opt,name=traceparent,proto3" json:"traceparent,omitempty"`                                                 // W3C, rỗng nếu không lấy mẫu
+	IdempotencyKey  string                 `protobuf:"bytes,17,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`                     // HTTP
+	QueueEpoch      uint64                 `protobuf:"varint,18,opt,name=queue_epoch,json=queueEpoch,proto3" json:"queue_epoch,omitempty"`                                // edge collector
+	Seq             uint64                 `protobuf:"varint,19,opt,name=seq,proto3" json:"seq,omitempty"`                                                                // edge collector
+	InstallId       []byte                 `protobuf:"bytes,20,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`                                    // 16 byte: mã bản cài của cửa nhận
+	SourceAuth      SourceAuth             `protobuf:"varint,21,opt,name=source_auth,json=sourceAuth,proto3,enum=siem.ingest.v1.SourceAuth" json:"source_auth,omitempty"` // từ danh tính kết nối, không từ payload
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -283,6 +338,20 @@ func (x *RawRecord) GetSeq() uint64 {
 	return 0
 }
 
+func (x *RawRecord) GetInstallId() []byte {
+	if x != nil {
+		return x.InstallId
+	}
+	return nil
+}
+
+func (x *RawRecord) GetSourceAuth() SourceAuth {
+	if x != nil {
+		return x.SourceAuth
+	}
+	return SourceAuth_SOURCE_AUTH_UNSPECIFIED
+}
+
 type SourceHeartbeat struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -371,7 +440,7 @@ var File_siem_ingest_v1_ingest_proto protoreflect.FileDescriptor
 
 const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\n" +
-	"\x1bsiem/ingest/v1/ingest.proto\x12\x0esiem.ingest.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa7\x05\n" +
+	"\x1bsiem/ingest/v1/ingest.proto\x12\x0esiem.ingest.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x83\x06\n" +
 	"\tRawRecord\x12)\n" +
 	"\x10envelope_version\x18\x01 \x01(\rR\x0fenvelopeVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12\x1b\n" +
@@ -396,7 +465,11 @@ const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\x0fidempotency_key\x18\x11 \x01(\tR\x0eidempotencyKey\x12\x1f\n" +
 	"\vqueue_epoch\x18\x12 \x01(\x04R\n" +
 	"queueEpoch\x12\x10\n" +
-	"\x03seq\x18\x13 \x01(\x04R\x03seq\"\xd5\x01\n" +
+	"\x03seq\x18\x13 \x01(\x04R\x03seq\x12\x1d\n" +
+	"\n" +
+	"install_id\x18\x14 \x01(\fR\tinstallId\x12;\n" +
+	"\vsource_auth\x18\x15 \x01(\x0e2\x1a.siem.ingest.v1.SourceAuthR\n" +
+	"sourceAuth\"\xd5\x01\n" +
 	"\x0fSourceHeartbeat\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tsource_id\x18\x02 \x01(\tR\bsourceId\x129\n" +
@@ -415,7 +488,13 @@ const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\fCHANNEL_HTTP\x10\x05\x12\x10\n" +
 	"\fCHANNEL_EDGE\x10\x06\x12\x18\n" +
 	"\x14CHANNEL_KAFKA_BRIDGE\x10\a\x12\x15\n" +
-	"\x11CHANNEL_OTLP_HTTP\x10\bB<Z:github.com/duongbui234/siem-go/gen/siem/ingest/v1;ingestv1b\x06proto3"
+	"\x11CHANNEL_OTLP_HTTP\x10\b*o\n" +
+	"\n" +
+	"SourceAuth\x12\x1b\n" +
+	"\x17SOURCE_AUTH_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11SOURCE_AUTH_TOKEN\x10\x01\x12\x14\n" +
+	"\x10SOURCE_AUTH_MTLS\x10\x02\x12\x17\n" +
+	"\x13SOURCE_AUTH_ADDRESS\x10\x03B<Z:github.com/duongbui234/siem-go/gen/siem/ingest/v1;ingestv1b\x06proto3"
 
 var (
 	file_siem_ingest_v1_ingest_proto_rawDescOnce sync.Once
@@ -429,23 +508,25 @@ func file_siem_ingest_v1_ingest_proto_rawDescGZIP() []byte {
 	return file_siem_ingest_v1_ingest_proto_rawDescData
 }
 
-var file_siem_ingest_v1_ingest_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_siem_ingest_v1_ingest_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_siem_ingest_v1_ingest_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_siem_ingest_v1_ingest_proto_goTypes = []any{
 	(Channel)(0),                  // 0: siem.ingest.v1.Channel
-	(*RawRecord)(nil),             // 1: siem.ingest.v1.RawRecord
-	(*SourceHeartbeat)(nil),       // 2: siem.ingest.v1.SourceHeartbeat
-	(*timestamppb.Timestamp)(nil), // 3: google.protobuf.Timestamp
+	(SourceAuth)(0),               // 1: siem.ingest.v1.SourceAuth
+	(*RawRecord)(nil),             // 2: siem.ingest.v1.RawRecord
+	(*SourceHeartbeat)(nil),       // 3: siem.ingest.v1.SourceHeartbeat
+	(*timestamppb.Timestamp)(nil), // 4: google.protobuf.Timestamp
 }
 var file_siem_ingest_v1_ingest_proto_depIdxs = []int32{
 	0, // 0: siem.ingest.v1.RawRecord.channel:type_name -> siem.ingest.v1.Channel
-	3, // 1: siem.ingest.v1.RawRecord.received_at:type_name -> google.protobuf.Timestamp
-	3, // 2: siem.ingest.v1.SourceHeartbeat.window_end:type_name -> google.protobuf.Timestamp
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	4, // 1: siem.ingest.v1.RawRecord.received_at:type_name -> google.protobuf.Timestamp
+	1, // 2: siem.ingest.v1.RawRecord.source_auth:type_name -> siem.ingest.v1.SourceAuth
+	4, // 3: siem.ingest.v1.SourceHeartbeat.window_end:type_name -> google.protobuf.Timestamp
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_siem_ingest_v1_ingest_proto_init() }
@@ -458,7 +539,7 @@ func file_siem_ingest_v1_ingest_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_siem_ingest_v1_ingest_proto_rawDesc), len(file_siem_ingest_v1_ingest_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,

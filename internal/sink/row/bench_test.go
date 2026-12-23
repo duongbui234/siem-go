@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/sink/row"
 )
 
@@ -40,7 +41,7 @@ func BenchmarkBatch(b *testing.B) {
 	for b.Loop() {
 		rows := make([]row.Row, len(values))
 		for i, v := range values {
-			r, err := row.Decode(key, v)
+			r, err := row.Decode(key, v, testkit.InstallGate())
 			if err != nil {
 				b.Fatal(err)
 			}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/normalize/catalog"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
@@ -33,6 +34,8 @@ const (
 // Config là cấu hình của target normalizer.
 type Config struct {
 	Kafka kafkax.Config
+	// Gate kiểm mã bản cài của từng bản ghi đọc được. Bắt buộc.
+	Gate *install.Gate
 	// RegistryFile là tệp YAML khai nguồn (TD-01). Bắt buộc.
 	RegistryFile string
 	// Group, InputTopic, OutputTopic, DLQTopic là tên thật, đã ghép tiền tố. Bắt buộc: không có
@@ -42,6 +45,9 @@ type Config struct {
 
 // ErrNoRegistryFile là lỗi tạo target khi chưa cấu hình tệp Registry.
 var ErrNoRegistryFile = errors.New("normalizer registry file not configured")
+
+// ErrNoGate là lỗi tạo target khi thiếu cửa kiểm mã bản cài: lỗi ghép target.
+var ErrNoGate = errors.New("normalizer install gate missing")
 
 // ErrNoTopics là lỗi tạo target khi thiếu tên nhóm đọc hay topic: lỗi ghép target, không phải cấu hình.
 var ErrNoTopics = errors.New("normalizer group or topic name missing")
@@ -64,6 +70,9 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	if cfg.Group == "" || cfg.InputTopic == "" || cfg.OutputTopic == "" || cfg.DLQTopic == "" {
 		return nil, ErrNoTopics
 	}
+	if cfg.Gate == nil {
+		return nil, ErrNoGate
+	}
 	cat, err := catalog.Load(cfg.RegistryFile)
 	if err != nil {
 		return nil, err
@@ -85,10 +94,11 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 		return nil, err
 	}
 	opts = append([]Option{WithLogger(log), WithMetrics(m), WithDLQTopic(cfg.DLQTopic)}, opts...)
-	return &Service{cons: cons, prod: prod, n: NewNormalizer(cat, opts...), log: log, out: cfg.OutputTopic, dlq: cfg.DLQTopic}, nil
+	return &Service{cons: cons, prod: prod, n: NewNormalizer(cat, cfg.Gate, opts...), log: log, out: cfg.OutputTopic, dlq: cfg.DLQTopic}, nil
 }
 
-// Run đọc ingest.raw tới khi ctx bị huỷ. Mỗi lô Poll được xử lý tuần tự theo thứ tự đọc (giữ
+// Run đọc ingest.raw tới khi ctx bị huỷ (trả nil) hay gặp bản ghi của bản cài khác (trả lỗi, không
+// commit lô đó, ADR-0036 mục 8). Mỗi lô Poll được xử lý tuần tự theo thứ tự đọc (giữ
 // thứ tự theo partition), produce toàn bộ đầu ra và chờ Kafka xác nhận, rồi mới commit offset
 // của lô (F-04). Sập giữa lô thì lô được đọc lại: events.norm có thêm bản trùng ở offset khác và
 // kho có dòng trùng. event_id không đổi, nên phép đếm theo số event_id khác nhau vẫn đúng
@@ -116,11 +126,15 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 }
 
 // handle xử lý một lô và commit. Trả nil kể cả khi bỏ lô lúc tắt: lô chưa commit sẽ được
-// đọc lại, không mất.
+// đọc lại, không mất. Trả lỗi khi lô có bản ghi của bản cài khác: cả lô được biến đổi xong mới ghi,
+// nên lúc đó chưa có gì được ghi và khởi động lại bao nhiêu lần cũng không sinh bản trùng.
 func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Record) error {
 	out := make([]*kgo.Record, 0, len(recs))
 	for _, r := range recs {
-		res := s.n.Process(ctx, Record{Topic: r.Topic, Partition: r.Partition, Offset: r.Offset, Key: r.Key, Value: r.Value})
+		res, err := s.n.Process(ctx, Record{Topic: r.Topic, Partition: r.Partition, Offset: r.Offset, Key: r.Key, Value: r.Value})
+		if err != nil {
+			return err
+		}
 		rec, err := s.encode(r.Key, res)
 		if err != nil {
 			return err

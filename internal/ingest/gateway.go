@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
@@ -44,6 +45,7 @@ const (
 // Gateway là target ingest-gateway.
 type Gateway struct {
 	log       *slog.Logger
+	install   uuid.UUID
 	addr      string
 	gatewayID string
 	tlsConfig *tls.Config
@@ -56,7 +58,7 @@ type Gateway struct {
 
 // New tạo gateway từ cấu hình: đọc chứng chỉ, CA ingest và Registry YAML, tạo producer.
 // Chưa mở cổng: cổng dịch vụ mở trong Run, sau cổng quản trị (quy-tac-code mục 6).
-func New(_ context.Context, ic config.Ingest, kafka kafkax.Config, topic string, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
+func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Config, topic string, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
 	var missing []error
 	for _, f := range []struct{ name, value string }{
 		{"ingest.tls_cert", ic.TLSCert},
@@ -104,6 +106,7 @@ func New(_ context.Context, ic config.Ingest, kafka kafkax.Config, topic string,
 	}
 	return &Gateway{
 		log:       log,
+		install:   install,
 		addr:      ic.ListenAddr,
 		gatewayID: gatewayID,
 		tlsConfig: tlsConfig,

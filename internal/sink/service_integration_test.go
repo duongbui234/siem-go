@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
@@ -30,7 +31,9 @@ import (
 
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/sink"
@@ -95,6 +98,7 @@ func (w *world) produce(p int32, n int, user func(offset int64) string) {
 			StorageClass: uint32(off % 2), //nolint:gosec // G115: 0 hoặc 1, để mỗi lô nằm ở hai phân vùng
 			Columns:      &eventv1.Columns{UserName: user(off)},
 			RawData:      []byte("Failed password"), OcsfJson: []byte("{}"),
+			InstallId: testkit.InstallID[:], SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 		})
 		if err != nil {
 			w.t.Fatal(err)
@@ -123,6 +127,7 @@ func (w *world) config() sink.Config {
 	return sink.Config{
 		Kafka:      kafkax.Config{Brokers: testkit.KafkaBrokers(), ClientID: "sink-test"},
 		ClickHouse: chtest.Config(w.db, "siem_sink"),
+		Gate:       testkit.InstallGate(),
 		Group:      w.group, Topic: w.topic, DLQTopic: w.dlq,
 		// Ngắn hơn mặc định để test nhanh; ngữ nghĩa không đổi.
 		Limits: batch.Limits{Rows: 50_000, Bytes: 64 << 20, Age: 200 * time.Millisecond, TotalBytes: 256 << 20},
@@ -669,4 +674,96 @@ func TestSink_GracefulStop(t *testing.T) {
 		t.Errorf("sau khi tắt offset commit = %d, metadata %q; muốn 40 và rỗng", at, meta)
 	}
 	w.exactlyOnce(0)
+}
+
+// otherInstall là mã của một bản cài khác, ví dụ khi hai bản cài lỡ trỏ chung Kafka.
+var otherInstall = uuid.MustParse("0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516")
+
+// produceForeign ghi vào partition p một sự kiện của bản cài khác.
+func (w *world) produceForeign(p int32) {
+	w.t.Helper()
+	w.produce(p, 1, root)
+	recs := w.read(w.topic)
+	ev := &eventv1.NormalizedEvent{}
+	if err := proto.Unmarshal(recs[len(recs)-1].Value, ev); err != nil {
+		w.t.Fatal(err)
+	}
+	// Offset đó đã có bản của mình nên ghi thêm một bản nữa mang mã lạ, event_id khác.
+	ev.InstallId = otherInstall[:]
+	ev.EventId[1] = 0xff
+	v, err := proto.Marshal(ev)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.next[p]++
+	if err := w.cl.ProduceSync(w.t.Context(), &kgo.Record{Topic: w.topic, Partition: p, Key: []byte("acme|web01"), Value: v}).FirstErr(); err != nil {
+		w.t.Fatalf("produce: %v", err)
+	}
+}
+
+// exited chờ Run tự kết thúc và trả lỗi của nó; stop sau đó vẫn chạy được.
+func (r *running) exited() error {
+	r.t.Helper()
+	select {
+	case err := <-r.done:
+		r.done <- err
+		return err
+	case <-time.After(60 * time.Second):
+		r.t.Fatal("Run không tự dừng sau 60 s")
+		return nil
+	}
+}
+
+// tally đếm số bản ghi được cho qua; vòng xử lý của sink gọi Inc từ goroutine khác với bài.
+type tally struct{ n atomic.Int64 }
+
+// Inc cộng một, thoả install.Counter.
+func (c *tally) Inc() { c.n.Add(1) }
+
+// Bản ghi của bản cài khác: sink dừng, không ghi dòng nào, không đẩy gì vào DLQ và không nhích
+// offset, dù khởi động lại năm lần. Khai accept_ids rồi chạy lại thì kho đủ, không dòng trùng.
+func TestSink_InstallMismatchStops_INV01(t *testing.T) {
+	w := newWorld(t, 1)
+	w.produce(0, 3, root)
+	w.produceForeign(0)
+	w.produce(0, 2, root)
+
+	for i := range 5 {
+		r := w.start(w.config())
+		err := r.exited()
+		var mismatch *install.MismatchError
+		if !errors.As(err, &mismatch) || mismatch.Got != otherInstall {
+			t.Fatalf("lần %d: Run = %v, muốn *MismatchError", i+1, err)
+		}
+		for _, want := range []string{otherInstall.String(), testkit.InstallID.String(), "offset 4"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("lỗi %q không nêu %s", err, want)
+			}
+		}
+		if err := r.stop(); err == nil {
+			t.Error("stop mất lỗi của Run")
+		}
+	}
+	if rows, _ := w.stored(); rows != 0 {
+		t.Errorf("kho có %d dòng, muốn 0: cả lô phải được kiểm trước khi ghi", rows)
+	}
+	if at, _ := w.committed(0); at > 0 {
+		t.Errorf("offset đã commit = %d, muốn chưa nhích", at)
+	}
+	if n := w.end(w.dlq); n != 0 {
+		t.Errorf("DLQ có %d bản, muốn 0", n)
+	}
+
+	cfg := w.config()
+	accepted := &tally{}
+	cfg.Gate = install.NewGate(testkit.InstallID, []uuid.UUID{otherInstall}, accepted)
+	r := w.start(cfg)
+	w.drained(30 * time.Second)
+	if err := r.stop(); err != nil {
+		t.Errorf("Run = %v, muốn nil", err)
+	}
+	w.exactlyOnce(0)
+	if got := accepted.n.Load(); got < 1 {
+		t.Errorf("accepted = %d, muốn đếm bản ghi được cho qua", got)
+	}
 }

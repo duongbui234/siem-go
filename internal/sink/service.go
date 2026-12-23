@@ -19,6 +19,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/sink/batch"
@@ -51,7 +52,9 @@ var DefaultLimits = batch.Limits{
 
 // Config là cấu hình của target event-sink.
 type Config struct {
-	Kafka      kafkax.Config
+	Kafka kafkax.Config
+	// Gate kiểm mã bản cài của từng bản ghi. Bắt buộc.
+	Gate       *install.Gate
 	ClickHouse chquery.Config // tài khoản siem_sink
 	// Limits là ngưỡng gom lô; giá trị zero nghĩa là DefaultLimits.
 	Limits batch.Limits
@@ -59,6 +62,9 @@ type Config struct {
 	// thì không khởi động thay vì đọc topic của bản cài khác.
 	Group, Topic, DLQTopic string
 }
+
+// ErrNoGate là lỗi tạo target khi thiếu cửa kiểm mã bản cài: lỗi ghép target.
+var ErrNoGate = errors.New("sink install gate missing")
 
 // ErrNoTopics là lỗi tạo target khi thiếu tên nhóm đọc hay topic: lỗi ghép target, không phải cấu hình.
 var ErrNoTopics = errors.New("sink group or topic name missing")
@@ -107,6 +113,9 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	if cfg.Group == "" || cfg.Topic == "" || cfg.DLQTopic == "" {
 		return nil, ErrNoTopics
 	}
+	if cfg.Gate == nil {
+		return nil, ErrNoGate
+	}
 	if cfg.Kafka.ClientID == "" {
 		cfg.Kafka.ClientID = "event-sink"
 	}
@@ -144,7 +153,7 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 		_ = s.store.Close()
 		return nil, err
 	}
-	s.writer = writer.New(writer.Config{Topic: cfg.Topic, DLQTopic: cfg.DLQTopic}, o.wrapStore(s.store), s.prod, writer.Hooks{
+	s.writer = writer.New(writer.Config{Topic: cfg.Topic, DLQTopic: cfg.DLQTopic, Gate: cfg.Gate}, o.wrapStore(s.store), s.prod, writer.Hooks{
 		Inserted: s.metrics.inserted,
 		DeadLettered: func(n int) {
 			s.metrics.dlq.WithLabelValues(cfg.DLQTopic, "sink").Add(float64(n))

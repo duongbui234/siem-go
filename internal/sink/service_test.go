@@ -8,6 +8,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
@@ -17,6 +18,7 @@ import (
 func TestNew_RejectsMissingConfig(t *testing.T) {
 	t.Parallel()
 	valid := sink.Config{
+		Gate:       testkit.InstallGate(),
 		Kafka:      kafkax.Config{Brokers: []string{"127.0.0.1:1"}},
 		ClickHouse: chquery.Config{Addr: []string{"127.0.0.1:1"}, Database: "siem", Username: "siem_sink"},
 		Group:      "g", Topic: "t", DLQTopic: "d",

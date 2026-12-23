@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/platform/install"
@@ -62,8 +61,8 @@ func MigratedPostgres(t testing.TB) logging.Secret {
 	return dsn
 }
 
-// InstallPostgres ghi danh tính bản cài vào database đã migrate, như `siemctl migrate up` làm, và
-// trả nó để test đưa vào cấu hình của dịch vụ. Mỗi lần gọi một mã mới.
+// InstallPostgres ghi danh tính bản cài (mã InstallID, kiểu lab) vào database đã migrate, như
+// `siemctl migrate up` làm, và trả nó để test đưa vào cấu hình của dịch vụ.
 func InstallPostgres(t testing.TB, admin logging.Secret) install.Identity {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
@@ -73,7 +72,7 @@ func InstallPostgres(t testing.TB, admin logging.Secret) install.Identity {
 		t.Fatalf("testkit.InstallPostgres: kết nối: %v", err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	id := install.Identity{ID: uuid.New(), Profile: install.Lab}
+	id := install.Identity{ID: InstallID, Profile: install.Lab}
 	if err := install.Save(ctx, conn, id); err != nil {
 		t.Fatalf("testkit.InstallPostgres: %v", err)
 	}

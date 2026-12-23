@@ -169,8 +169,12 @@ type Alert struct {
 	SignalIds       [][]byte               `protobuf:"bytes,21,rep,name=signal_ids,json=signalIds,proto3" json:"signal_ids,omitempty"`          // tín hiệu làm bằng chứng, tối đa 50, điểm cao trước
 	MitreTactics    []string               `protobuf:"bytes,22,rep,name=mitre_tactics,json=mitreTactics,proto3" json:"mitre_tactics,omitempty"` // ví dụ TA0006
 	SignalId        []byte                 `protobuf:"bytes,23,opt,name=signal_id,json=signalId,proto3" json:"signal_id,omitempty"`             // 16 byte: tín hiệu của lần phát này (06-10 mục 2.4).
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Giữ nguyên khi chạy lại cùng cửa sổ, nên Alert & Case
+	// chỉ tăng hit_count khi signal_id mới (06-7 mục 3).
+	// Luật rủi ro tính cùng công thức với rule_id của chính nó.
+	InstallId     []byte `protobuf:"bytes,24,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"` // 16 byte: bản cài đã phát cảnh báo
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Alert) Reset() {
@@ -364,11 +368,18 @@ func (x *Alert) GetSignalId() []byte {
 	return nil
 }
 
+func (x *Alert) GetInstallId() []byte {
+	if x != nil {
+		return x.InstallId
+	}
+	return nil
+}
+
 var File_siem_alert_v1_alert_proto protoreflect.FileDescriptor
 
 const file_siem_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
-	"\x19siem/alert/v1/alert.proto\x12\rsiem.alert.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8d\b\n" +
+	"\x19siem/alert/v1/alert.proto\x12\rsiem.alert.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\b\n" +
 	"\x05Alert\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\balert_id\x18\x02 \x01(\tR\aalertId\x12\x1b\n" +
@@ -400,7 +411,9 @@ const file_siem_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
 	"signal_ids\x18\x15 \x03(\fR\tsignalIds\x12#\n" +
 	"\rmitre_tactics\x18\x16 \x03(\tR\fmitreTactics\x12\x1b\n" +
-	"\tsignal_id\x18\x17 \x01(\fR\bsignalId\x1a9\n" +
+	"\tsignal_id\x18\x17 \x01(\fR\bsignalId\x12\x1d\n" +
+	"\n" +
+	"install_id\x18\x18 \x01(\fR\tinstallId\x1a9\n" +
 	"\vFieldsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*\x88\x01\n" +

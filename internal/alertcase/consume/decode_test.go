@@ -1,12 +1,14 @@
 package consume_test
 
 import (
+	"errors"
 	"math"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -14,6 +16,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/alertcase/consume"
 	"github.com/duongbui234/siem-go/internal/alertcase/store"
 	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
 // alertID là fixture của 06-1 mục 3.3.
@@ -32,6 +36,7 @@ func at(s string) *timestamppb.Timestamp {
 func sampleAlert() *alertv1.Alert {
 	return &alertv1.Alert{
 		SchemaVersion:   1,
+		InstallId:       testkit.InstallID[:],
 		AlertId:         alertID,
 		TenantId:        "acme",
 		RuleId:          "ssh-bruteforce",
@@ -66,7 +71,7 @@ func encode(t *testing.T, a *alertv1.Alert) []byte {
 
 func TestDecode_Valid(t *testing.T) {
 	t.Parallel()
-	got, err := consume.Decode([]byte("acme"), encode(t, sampleAlert()))
+	got, err := consume.Decode([]byte("acme"), encode(t, sampleAlert()), testkit.InstallGate())
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
@@ -108,7 +113,7 @@ func TestDecode_Origins(t *testing.T) {
 	} {
 		a := sampleAlert()
 		a.Origin, a.OriginRef = o, "ext-1"
-		got, err := consume.Decode([]byte("acme"), encode(t, a))
+		got, err := consume.Decode([]byte("acme"), encode(t, a), testkit.InstallGate())
 		if err != nil || got.Alert.Origin != want || got.Alert.OriginRef != "ext-1" {
 			t.Errorf("Decode(%s) = %q, %q, %v; muốn %q, ext-1", o, got.Alert.Origin, got.Alert.OriginRef, err, want)
 		}
@@ -123,7 +128,7 @@ func TestDecode_ReplacesNUL(t *testing.T) {
 	a.EntityKey = "user:ad\x00min"
 	a.OriginRef = "x\x00"
 	a.Fields = map[string]string{"user\x00name": "ad\x00min"}
-	got, err := consume.Decode([]byte("acme"), encode(t, a))
+	got, err := consume.Decode([]byte("acme"), encode(t, a), testkit.InstallGate())
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
@@ -148,6 +153,7 @@ func TestDecode_Invalid(t *testing.T) {
 		{"khoá rỗng", "", nil, "tenant"},
 		// T-02: tenant của thân khác khoá thì không ghi cho bên nào.
 		{"tenant trong thân khác khoá", "globex", nil, "tenant_id"},
+		{"install_id thiếu", "acme", func(a *alertv1.Alert) { a.InstallId = nil }, "install_id"},
 		{"alert_id ngắn", "acme", func(a *alertv1.Alert) { a.AlertId = "ab" }, "alert_id"},
 		{"alert_id chữ hoa", "acme", func(a *alertv1.Alert) { a.AlertId = strings.ToUpper(alertID) }, "alert_id"},
 		{"signal_id thiếu", "acme", func(a *alertv1.Alert) { a.SignalId = nil }, "signal_id"},
@@ -174,7 +180,7 @@ func TestDecode_Invalid(t *testing.T) {
 			if tt.edit != nil {
 				tt.edit(a)
 			}
-			_, err := consume.Decode([]byte(tt.key), encode(t, a))
+			_, err := consume.Decode([]byte(tt.key), encode(t, a), testkit.InstallGate())
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("Decode = %v, muốn lỗi nêu %q", err, tt.want)
 			}
@@ -182,7 +188,7 @@ func TestDecode_Invalid(t *testing.T) {
 	}
 	t.Run("thân không giải mã được", func(t *testing.T) {
 		t.Parallel()
-		if _, err := consume.Decode([]byte("acme"), []byte("\xff\xff rác")); err == nil {
+		if _, err := consume.Decode([]byte("acme"), []byte("\xff\xff rác"), testkit.InstallGate()); err == nil {
 			t.Error("Decode(rác) không lỗi")
 		}
 	})
@@ -196,9 +202,29 @@ func TestDecode_ErrorHidesContent_T17(t *testing.T) {
 	a.AlertId, a.EntityKey, a.OriginRef, a.TenantId = secret, "user:"+secret, secret, secret
 	a.Fields = map[string]string{secret: secret}
 	for _, key := range []string{"acme", "Khoá " + secret} {
-		_, err := consume.Decode([]byte(key), encode(t, a))
+		_, err := consume.Decode([]byte(key), encode(t, a), testkit.InstallGate())
 		if err == nil || strings.Contains(err.Error(), secret) {
 			t.Errorf("Decode(khoá %q) = %v; muốn lỗi không chứa nội dung", key, err)
+		}
+	}
+}
+
+// TestDecode_ForeignInstall: cảnh báo của bản cài khác trả *install.MismatchError để vòng đọc dừng,
+// kể cả khi bản đó còn sai trường khác; không được thành "bản ghi hỏng" rồi bị bỏ qua.
+func TestDecode_ForeignInstall(t *testing.T) {
+	t.Parallel()
+	other := uuid.MustParse("0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516")
+	for name, edit := range map[string]func(*alertv1.Alert){
+		"chỉ mã lạ":           func(*alertv1.Alert) {},
+		"mã lạ, severity sai": func(a *alertv1.Alert) { a.Severity = 99 },
+	} {
+		a := sampleAlert()
+		a.InstallId = other[:]
+		edit(a)
+		_, err := consume.Decode([]byte("acme"), encode(t, a), testkit.InstallGate())
+		var mismatch *install.MismatchError
+		if !errors.As(err, &mismatch) || mismatch.Got != other {
+			t.Errorf("%s: Decode = %v, muốn *MismatchError của %s", name, err, other)
 		}
 	}
 }

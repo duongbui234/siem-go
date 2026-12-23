@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/sink/row"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
@@ -17,7 +18,7 @@ func BenchmarkInsert(b *testing.B) {
 	key, values, size := benchBatch(b)
 	rows := make([]row.Row, len(values))
 	for i, v := range values {
-		r, err := row.Decode(key, v)
+		r, err := row.Decode(key, v, testkit.InstallGate())
 		if err != nil {
 			b.Fatal(err)
 		}

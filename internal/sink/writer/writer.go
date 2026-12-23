@@ -18,6 +18,7 @@ import (
 
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/sink/batch"
 	"github.com/duongbui234/siem-go/internal/sink/row"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -79,6 +80,8 @@ type Hooks struct {
 type Config struct {
 	Topic    string // topic nguồn, nằm trong token khử trùng
 	DLQTopic string
+	// Gate kiểm mã bản cài của từng bản ghi. Bắt buộc.
+	Gate *install.Gate
 }
 
 // Writer ghi lô. An toàn khi dùng đồng thời cho các partition khác nhau.
@@ -115,15 +118,19 @@ type item struct {
 // Write trả nil khi mọi bản ghi của b đã ở kho hoặc DLQ: chỉ khi đó người gọi mới commit. Lỗi
 // tạm thời được thử lại không giới hạn nên không bao giờ trả ra. ctx bị huỷ thì INSERT đang chạy
 // được chạy nốt trong 18 s, không bắt đầu việc mới, và Write trả ErrStopped nếu lô chưa xong. Lỗi
-// khác là lỗi lập trình hay cấu hình: dừng target.
+// khác là lỗi lập trình hay cấu hình: dừng target. Bản ghi của bản cài khác là lỗi cấu hình, được
+// phát hiện trong lúc giải mã cả lô, trước khi ghi bất cứ gì của lô.
 func (w *Writer) Write(ctx context.Context, b batch.Batch) error {
 	var (
 		good []item
 		bad  []*kgo.Record
 	)
 	for _, r := range b.Records {
-		v, err := row.Decode(r.Key, r.Value)
+		v, err := row.Decode(r.Key, r.Value, w.cfg.Gate)
 		if err != nil {
+			if _, ok := errors.AsType[*row.Reject](err); !ok {
+				return fmt.Errorf("%w (topic %s, partition %d, offset %d)", err, r.Topic, r.Partition, r.Offset)
+			}
 			dead, err := w.deadLetter(r, err.Error())
 			if err != nil {
 				return err
@@ -277,6 +284,7 @@ func (w *Writer) deadLetter(r *kgo.Record, reason string) (*kgo.Record, error) {
 		Error:           reason,
 		FailedAt:        timestamppb.Now(),
 		TenantId:        id.String(),
+		InstallId:       w.cfg.Gate.ID(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("encode dead letter: %w", err)

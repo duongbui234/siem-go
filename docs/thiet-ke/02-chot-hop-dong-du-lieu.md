@@ -154,6 +154,10 @@ func (g *Gate) Check(id []byte) error
 - Trùng: đi tiếp. Nằm trong `accept_ids`: đi tiếp, cộng `siem_install_id_accepted_total`.
 - Lạ: tiến trình thoát với lỗi `record carries install_id B, this installation is A (topic, partition, offset)`. Không ghi topic lỗi, không commit. Bên đọc kiểm **cả lô trước khi ghi bản ghi nào**: ghi nửa lô rồi mới thoát thì mỗi lần bộ quản lý tiến trình khởi động lại là thêm một loạt dòng trùng.
 - Không đủ 16 byte: dữ liệu hỏng, vào topic lỗi như bản ghi không giải mã được.
+- `normalizer` **chép** `install_id` và `source_auth` của bản ghi gốc vào sự kiện, không thay bằng mã của mình, để sự kiện còn nói nó đến từ đâu. Hệ quả: `accept_ids` phải khai cho mọi target đọc chuỗi đó (`normalizer` và `event-sink`), và chỉ gỡ khi `events.norm` đã hết lag.
+- Thư ở topic lỗi mang mã của bản cài **ghi thư**, vì bản gốc có thể không có mã.
+- `source_auth` chưa đặt hoặc là số lạ: bản ghi hỏng, vào topic lỗi.
+- `Gate` tạo bằng `NewGate(id, accept, counter)`; `ID()` trả mã để ghi vào thư lỗi.
 
 ### 3.4 Bản ghi trên Kafka
 

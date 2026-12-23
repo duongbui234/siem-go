@@ -12,6 +12,7 @@
 package eventv1
 
 import (
+	v1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -57,6 +58,8 @@ type NormalizedEvent struct {
 	IocLabels       []string               `protobuf:"bytes,25,rep,name=ioc_labels,json=iocLabels,proto3" json:"ioc_labels,omitempty"`
 	TimeSuspect     bool                   `protobuf:"varint,26,opt,name=time_suspect,json=timeSuspect,proto3" json:"time_suspect,omitempty"`
 	Traceparent     string                 `protobuf:"bytes,27,opt,name=traceparent,proto3" json:"traceparent,omitempty"`
+	InstallId       []byte                 `protobuf:"bytes,28,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`                                    // 16 byte, chép từ bản ghi thô
+	SourceAuth      v1.SourceAuth          `protobuf:"varint,29,opt,name=source_auth,json=sourceAuth,proto3,enum=siem.ingest.v1.SourceAuth" json:"source_auth,omitempty"` // chép từ bản ghi thô
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -280,6 +283,20 @@ func (x *NormalizedEvent) GetTraceparent() string {
 	return ""
 }
 
+func (x *NormalizedEvent) GetInstallId() []byte {
+	if x != nil {
+		return x.InstallId
+	}
+	return nil
+}
+
+func (x *NormalizedEvent) GetSourceAuth() v1.SourceAuth {
+	if x != nil {
+		return x.SourceAuth
+	}
+	return v1.SourceAuth(0)
+}
+
 // Cột trích sẵn để lọc nhanh trong ClickHouse. Rỗng nghĩa là không có.
 type Columns struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
@@ -417,7 +434,7 @@ var File_siem_event_v1_event_proto protoreflect.FileDescriptor
 
 const file_siem_event_v1_event_proto_rawDesc = "" +
 	"\n" +
-	"\x19siem/event/v1/event.proto\x12\rsiem.event.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xeb\a\n" +
+	"\x19siem/event/v1/event.proto\x12\rsiem.event.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bsiem/ingest/v1/ingest.proto\"\xc7\b\n" +
 	"\x0fNormalizedEvent\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12\x1b\n" +
@@ -452,7 +469,11 @@ const file_siem_event_v1_event_proto_rawDesc = "" +
 	"\n" +
 	"ioc_labels\x18\x19 \x03(\tR\tiocLabels\x12!\n" +
 	"\ftime_suspect\x18\x1a \x01(\bR\vtimeSuspect\x12 \n" +
-	"\vtraceparent\x18\x1b \x01(\tR\vtraceparent\"\xfa\x02\n" +
+	"\vtraceparent\x18\x1b \x01(\tR\vtraceparent\x12\x1d\n" +
+	"\n" +
+	"install_id\x18\x1c \x01(\fR\tinstallId\x12;\n" +
+	"\vsource_auth\x18\x1d \x01(\x0e2\x1a.siem.ingest.v1.SourceAuthR\n" +
+	"sourceAuth\"\xfa\x02\n" +
 	"\aColumns\x12\x1b\n" +
 	"\tuser_name\x18\x01 \x01(\tR\buserName\x12\x15\n" +
 	"\x06src_ip\x18\x02 \x01(\fR\x05srcIp\x12\x19\n" +
@@ -487,6 +508,7 @@ var file_siem_event_v1_event_proto_goTypes = []any{
 	(*NormalizedEvent)(nil),       // 0: siem.event.v1.NormalizedEvent
 	(*Columns)(nil),               // 1: siem.event.v1.Columns
 	(*timestamppb.Timestamp)(nil), // 2: google.protobuf.Timestamp
+	(v1.SourceAuth)(0),            // 3: siem.ingest.v1.SourceAuth
 }
 var file_siem_event_v1_event_proto_depIdxs = []int32{
 	2, // 0: siem.event.v1.NormalizedEvent.time:type_name -> google.protobuf.Timestamp
@@ -494,11 +516,12 @@ var file_siem_event_v1_event_proto_depIdxs = []int32{
 	2, // 2: siem.event.v1.NormalizedEvent.cold_at:type_name -> google.protobuf.Timestamp
 	2, // 3: siem.event.v1.NormalizedEvent.expires_at:type_name -> google.protobuf.Timestamp
 	1, // 4: siem.event.v1.NormalizedEvent.columns:type_name -> siem.event.v1.Columns
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	3, // 5: siem.event.v1.NormalizedEvent.source_auth:type_name -> siem.ingest.v1.SourceAuth
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_siem_event_v1_event_proto_init() }

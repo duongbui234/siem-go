@@ -5,19 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/sink/batch"
 	"github.com/duongbui234/siem-go/internal/sink/writer"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -135,7 +140,7 @@ func newFixture() *fixture {
 		store: &store{tokens: map[string]bool{}, poison: map[string]bool{}},
 		dlq:   &producer{},
 	}
-	f.w = writer.New(writer.Config{Topic: "events.norm", DLQTopic: "events.norm.dlq"}, f.store, f.dlq, writer.Hooks{})
+	f.w = writer.New(writer.Config{Topic: "events.norm", DLQTopic: "events.norm.dlq", Gate: testkit.InstallGate()}, f.store, f.dlq, writer.Hooks{})
 	return f
 }
 
@@ -150,6 +155,7 @@ func lot(t *testing.T, first, last int64, broken ...int64) batch.Batch {
 		v, err := proto.Marshal(&eventv1.NormalizedEvent{
 			EventId: []byte(id(o)), TenantId: "acme", SourceId: "web01", IngestAttemptId: "0193e6a0-0000-7000-8000-000000000001",
 			Time: at, ReceivedAt: at, ColdAt: at, ExpiresAt: at,
+			InstallId: testkit.InstallID[:], SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -410,5 +416,36 @@ func sleep(ctx context.Context, d time.Duration) error {
 		return ctx.Err()
 	case <-t.C:
 		return nil
+	}
+}
+
+// TestWrite_ForeignInstallStops: một bản ghi của bản cài khác giữa lô thì không ghi dòng nào và
+// không đẩy gì vào DLQ: ghi nửa lô rồi mới dừng là thêm dòng trùng mỗi lần khởi động lại.
+func TestWrite_ForeignInstallStops(t *testing.T) {
+	t.Parallel()
+	f := newFixture()
+	b := lot(t, 0, 4)
+	ev := &eventv1.NormalizedEvent{}
+	if err := proto.Unmarshal(b.Records[2].Value, ev); err != nil {
+		t.Fatal(err)
+	}
+	other := uuid.MustParse("0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516")
+	ev.InstallId = other[:]
+	v, err := proto.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Records[2].Value = v
+
+	err = f.w.Write(t.Context(), b)
+	var mismatch *install.MismatchError
+	if !errors.As(err, &mismatch) || !strings.Contains(err.Error(), "offset 2") {
+		t.Fatalf("Write = %v, muốn *MismatchError nêu offset 2", err)
+	}
+	if errclass.Of(err) != errclass.Bug {
+		t.Errorf("errclass = %v, muốn bug để target dừng", errclass.Of(err))
+	}
+	if len(f.store.calls) != 0 || len(f.dlq.letters) != 0 {
+		t.Errorf("đã gọi INSERT %d lần, DLQ %d bản; muốn không gì", len(f.store.calls), len(f.dlq.letters))
 	}
 }

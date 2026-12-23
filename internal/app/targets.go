@@ -14,7 +14,7 @@ import (
 
 // newIngestGateway tạo cửa nhận syslog TLS, ghi vào topic ingest.raw của bản cài.
 func newIngestGateway(ctx context.Context, d Deps) (Service, error) {
-	return ingest.New(ctx, d.Config.Ingest, d.Kafka("ingest-gateway"), d.Topics.IngestRaw, d.Logger, d.Metrics)
+	return ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest-gateway"), d.Topics.IngestRaw, d.Logger, d.Metrics)
 }
 
 // defaultTargets là bảng target mặc định. Bảng khai báo tường minh thay vì init() tự đăng ký
@@ -47,6 +47,7 @@ func (idle) Close(context.Context) error { return nil }
 func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	return normalize.New(normalize.Config{
 		Kafka:        d.Kafka("normalizer"),
+		Gate:         d.Gate("normalizer"),
 		RegistryFile: d.Config.Normalizer.RegistryFile,
 		Group:        d.Group(normalize.Group),
 		InputTopic:   d.Topics.IngestRaw,
@@ -65,6 +66,7 @@ func newAlertCase(ctx context.Context, d Deps) (Service, error) {
 	return alertcase.New(ctx, alertcase.Config{
 		Kafka:       d.Kafka("alert-case"),
 		Install:     install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
+		Gate:        d.Gate("alert-case"),
 		Topic:       d.Topics.Alert,
 		Group:       d.Group(alertcase.Group),
 		PostgresDSN: dsn,
@@ -78,6 +80,7 @@ func newAlertCase(ctx context.Context, d Deps) (Service, error) {
 func newEventSink(_ context.Context, d Deps) (Service, error) {
 	return sink.New(sink.Config{
 		Kafka:    d.Kafka("event-sink"),
+		Gate:     d.Gate("event-sink"),
 		Group:    d.Group(sink.Group),
 		Topic:    d.Topics.EventsNorm,
 		DLQTopic: d.Topics.EventsNormDLQ,
