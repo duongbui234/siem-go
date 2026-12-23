@@ -37,6 +37,10 @@ func Database(t testing.TB) string {
 	if _, err := m.Up(t.Context()); err != nil {
 		t.Fatalf("chtest.Database: migrate %s: %v", db, err)
 	}
+	// Như siemctl ở lần cài đầu: event-sink từ chối kho chưa có mã bản cài.
+	if err := m.SetInstallID(t.Context(), testkit.InstallID); err != nil {
+		t.Fatalf("chtest.Database: %v", err)
+	}
 	return db
 }
 

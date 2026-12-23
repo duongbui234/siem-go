@@ -164,12 +164,15 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	return s, nil
 }
 
-// Run ghi events.norm vào kho tới khi ctx bị huỷ. Trả nil khi tắt bình thường, kể cả khi còn lô bỏ
+// Run kiểm kho (checkStore) rồi ghi events.norm vào đó tới khi ctx bị huỷ. Trả nil khi tắt bình thường, kể cả khi còn lô bỏ
 // dở: lô đó giữ khai báo ở Kafka và được ghi lại đúng dải ở lần sau. INSERT đang chạy lúc ctx bị huỷ
 // được chạy nốt rồi commit trước khi Run trả về (writer.Write). Trả lỗi khi gặp lỗi lập trình hay
 // cấu hình (lược đồ lệch, sai quyền), không commit gì của lô đó.
 func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	s.deps.bind(p)
+	if err := s.checkStore(ctx, s.store.Inspect); err != nil {
+		return err
+	}
 	return s.consume(ctx)
 }
 

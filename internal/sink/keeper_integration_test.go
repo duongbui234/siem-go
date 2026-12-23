@@ -1,0 +1,93 @@
+//go:build integration
+
+package sink_test
+
+import (
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+)
+
+// runbook là tệp mà người vận hành làm theo; bài dưới đây chạy đúng các câu SQL trong đó, nên
+// runbook sai là bài đỏ.
+const runbook = "../../docs/van-hanh/keeper-mat-du-lieu.md"
+
+// runbookSQL trả các khối ```sql của runbook, mỗi khối là một danh sách câu lệnh, đã đổi database
+// siem thành db.
+func runbookSQL(t *testing.T, db string) [][]string {
+	t.Helper()
+	md, err := os.ReadFile(runbook)
+	if err != nil {
+		t.Fatalf("đọc runbook: %v", err)
+	}
+	var blocks [][]string
+	for _, m := range regexp.MustCompile("(?s)```sql\n(.*?)```").FindAllStringSubmatch(string(md), -1) {
+		sql := strings.NewReplacer("siem.", db+".", "'siem'", "'"+db+"'").Replace(m[1])
+		var stmts []string
+		for s := range strings.SplitSeq(sql, ";\n") {
+			if s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), ";")); s != "" {
+				stmts = append(stmts, s)
+			}
+		}
+		blocks = append(blocks, stmts)
+	}
+	return blocks
+}
+
+// loseKeeper làm Keeper quên mọi bảng của database db, như mất thư mục coordination, mà không
+// đụng tới bảng của bài khác đang chạy trên cùng máy chủ: gỡ bảng, xoá nhánh Keeper của nó, gắn
+// lại. Bảng lên ở trạng thái chỉ đọc.
+func loseKeeper(t *testing.T, db string) {
+	t.Helper()
+	for _, table := range []string{"events", "install", "schema_migrations"} {
+		testkit.ClickHouseExec(t, "DETACH TABLE "+db+"."+table)
+		testkit.ClickHouseExec(t, "SYSTEM DROP REPLICA 'r1' FROM ZKPATH '/clickhouse/tables/01/"+db+"/"+table+"'")
+		testkit.ClickHouseExec(t, "ATTACH TABLE "+db+"."+table)
+	}
+}
+
+// Keeper mất dữ liệu giữa chừng: sink không ghi được và không nhích offset; làm theo runbook thì
+// ghi tiếp, không mất dòng nào.
+func TestSink_KeeperLostThenRestored_INV11(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 1)
+	r := w.start(w.config())
+	w.produce(0, 100, root)
+	w.drained(60 * time.Second)
+
+	loseKeeper(t, w.db)
+	blocks := runbookSQL(t, w.db)
+	if len(blocks) != 4 {
+		t.Fatalf("runbook có %d khối sql, muốn 4 (tìm bảng chỉ đọc, dựng lại, đếm chỉ đọc, đếm sự kiện)", len(blocks))
+	}
+	find, restore, check, total := blocks[0], blocks[1], blocks[2], blocks[3]
+	if got := testkit.ClickHouseExec(t, find[0]); strings.Count(got, "\t1\t") != 3 {
+		t.Fatalf("bước 2 trả %q, muốn cả ba bảng chỉ đọc", got)
+	}
+
+	w.produce(0, 100, root)
+	w.eventually("readyz báo chưa sẵn sàng", 30*time.Second, func() bool { return !ready(r) })
+	if at, _ := w.committed(0); at != 100 {
+		t.Errorf("offset commit = %d khi bảng chỉ đọc, muốn đứng ở 100", at)
+	}
+
+	for _, stmt := range restore {
+		testkit.ClickHouseExec(t, stmt)
+	}
+	if got := strings.TrimSpace(testkit.ClickHouseExec(t, check[0])); got != "0" {
+		t.Fatalf("bước 4: còn %s bảng chỉ đọc", got)
+	}
+	w.drained(90 * time.Second)
+	w.eventually("sẵn sàng trở lại", 10*time.Second, func() bool { return ready(r) })
+	if err := r.stop(); err != nil {
+		t.Errorf("Run = %v, muốn nil", err)
+	}
+	w.exactlyOnce(0)
+	if got := strings.TrimSpace(testkit.ClickHouseExec(t, total[0])); got != "200\t200" {
+		t.Errorf("bước 4 đếm sự kiện = %q, muốn 200 dòng, 200 sự kiện", got)
+	}
+}

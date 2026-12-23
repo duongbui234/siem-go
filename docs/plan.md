@@ -49,7 +49,7 @@ Ba quy tắc rút từ lần thiết kế hỏng ngày 22/12/2026:
 | [quy-tac-code.md](quy-tac-code.md), [quy-trinh-ky-thuat.md](quy-trinh-ky-thuat.md) | Viết mã thế nào, làm việc thế nào |
 | [no-ky-thuat.md](no-ky-thuat.md) | Chỗ cố ý làm tạm |
 
-Từ giai đoạn 4 thêm `docs/van-hanh/`: runbook và biên bản diễn tập.
+[`van-hanh/`](van-hanh/) giữ runbook, bắt đầu từ [Keeper mất dữ liệu](van-hanh/keeper-mat-du-lieu.md); từ giai đoạn 4 thêm biên bản diễn tập.
 
 ## 4. Các bước
 

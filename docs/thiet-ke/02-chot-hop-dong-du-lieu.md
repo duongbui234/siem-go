@@ -140,7 +140,7 @@ Từ lúc đọc ba chỗ tới lúc ghi xong, `migrate up` giữ một khoá ad
 |---|---|---|
 | Mọi target | `install.*` đủ và đúng dạng | Không khởi động, mã thoát 2 |
 | `alert-case` | Mã và kiểu cài khớp `siem.install` của PostgreSQL | Thoát, mã 1, lỗi nêu hai giá trị; bảng chưa có dòng nào thì lỗi nhắc `siemctl migrate up` |
-| `event-sink` | Mã khớp `siem.install` của kho; bảng sự kiện có đủ ba cấu hình fsync | Như trên |
+| `event-sink` | Mã khớp `siem.install` của kho; bảng sự kiện là Replicated và có đủ ba cấu hình fsync | Như trên; chưa có bảng sự kiện cũng là lỗi |
 | `normalizer`, `event-sink`, `alert-case` | Mã trong **từng bản ghi** | Như dưới |
 
 **Bản ghi mang mã lạ.** Ba bên đọc dùng chung một hàm, ở gói mới `internal/platform/install` (gói này cũng giữ kiểu `Profile`, để `config` và `kafkax` cùng dùng mà không gọi chéo nhau):
@@ -344,7 +344,8 @@ Lỗi khác của từng bản ghi thì chờ rồi gửi lại, không hạn; `
 1. chờ Guard.Ready
 2. hỏi kho: install_id và engine_full của bảng sự kiện
      kho không trả lời  → chờ rồi hỏi lại; /readyz vẫn 200, dependency clickhouse = down
-     kho trống, mã khác, thiếu fsync → thoát, nêu thứ đang có và thứ cần
+     kho trống, mã khác, bảng không Replicated, thiếu fsync
+       → thoát, nêu thứ đang có và thứ cần
 3. đọc events.norm; topic_id lấy từ chính câu trả lời fetch đó
 4. gom khối tới 50.000 dòng, 64 MiB hoặc 2 giây
 5. khai dải [120..219] vào metadata của offset           ← như hôm nay
@@ -360,6 +361,7 @@ func (c *Consumer) TopicID(topic string) (id [16]byte, ok bool)
 ```
 
 - **Khối vắt hai ngày nhận:** một INSERT tạo mỗi ngày một mảnh. Đã giết ClickHouse bằng `kill -9` giữa INSERT 90 phân vùng, lúc mới xong 4, rồi gửi lại cùng token: đủ 90 phân vùng, 9.000 dòng, không trùng. Không cần cắt khối theo ngày.
+- **Câu hỏi lúc khởi động** nằm ở `sink.(*Service).checkStore`: `chquery.(*Inserter).Inspect` đọc `engine_full` và `siem.install`, rồi hàm thuần `verifyStore` quyết. Kho không trả lời thì hỏi lại sau 1, 2, 4 giây, tối đa 30 giây một lần.
 - **Dòng bị kho từ chối:** chia đôi dải như hôm nay, mỗi nửa một token.
 - **Bỏ** cổng chờ watermark trước INSERT, `InstanceID`, lời chào lúc tắt.
 
@@ -604,7 +606,7 @@ Dung lượng Kafka ở [mục 6 của kế hoạch](../ke-hoach/giai-doan-0.md#
 | Kafka nghẽn khi đang chạy | `/readyz` 200. Người gửi thấy socket đứng | Hàng đợi đầy rồi `ingest` ngừng đọc |
 | ClickHouse chết | 200, `"clickhouse":"down"` | `event-sink` giữ khối, thử lại cùng token; Kafka đệm |
 | ClickHouse mất điện sau khi trả lời INSERT | Không gì | Ba cấu hình fsync giữ dữ liệu; đã cắt điện 4 lần sau lúc gộp, mất 0 dòng |
-| Keeper nhúng mất dữ liệu | Tìm kiếm vẫn chạy, ghi dừng | Bảng chỉ đọc; người vận hành chạy `SYSTEM RESTORE REPLICA` theo runbook |
+| Keeper nhúng mất dữ liệu | Tìm kiếm vẫn chạy, ghi dừng | Bảng chỉ đọc; người vận hành chạy `SYSTEM RESTORE REPLICA` theo [runbook](../van-hanh/keeper-mat-du-lieu.md). Trí nhớ token mất theo Keeper, nên khối ghi dở có thể thành dòng trùng |
 | PostgreSQL chết | 200, `"postgres":"down"` | Chỉ `alert-case` chờ |
 | Bảng thiếu fsync, nhầm kho, ổ trống | `event-sink` thoát mã 1 | Chưa đọc bản ghi nào |
 | Topic thiếu, một bản sao, sai partition, giữ thiếu | Thoát mã 1, nêu tên, số đang có, số cần | Chưa đọc hay ghi bản ghi nào |
