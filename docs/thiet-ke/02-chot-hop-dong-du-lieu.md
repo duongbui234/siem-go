@@ -353,6 +353,9 @@ func KeepPartition(topic string) ProducerOption
 
 // ProduceEach ghi recs và trả lỗi của từng bản ghi, cùng thứ tự; nil là đã bền.
 func (p *Producer) ProduceEach(ctx context.Context, recs ...*kgo.Record) []error
+
+// ErrTooLarge: bản ghi lớn hơn trần 1 MiB, gửi lại bao nhiêu lần cũng hỏng.
+var ErrTooLarge = errors.New("record is larger than the kafka record limit")
 ```
 
 Một lô đi như sau. Ví dụ: ba bản ghi của partition 11, bản thứ hai hỏng, bản thứ ba chuẩn hoá xong thì quá 1 MiB.
@@ -367,7 +370,13 @@ vòng sau chỉ gửi lại bản ghi 3; bản 1 và 2 đã bền, không gửi 
 mọi bản ghi đã bền → commit offset 3 bản
 ```
 
-Lỗi khác của từng bản ghi thì chờ rồi gửi lại, không hạn; `ErrTopicRecreated` thì thoát. Hôm nay cả lô bị gửi lại mãi khi có một bản quá to.
+Lỗi khác của từng bản ghi thì chờ rồi gửi lại, không hạn; `ErrTopicRecreated` thì thoát. Trước ticket 22, cả lô bị gửi lại mãi khi có một bản quá to.
+
+`event-sink` làm giống vậy với thư lỗi của nó. Thư lỗi quá to (của cả hai bên) được gửi lại không khoá, không giá trị, giữ nguyên lý do cũ và nối thêm `(content omitted: too_large)`. Sự kiện quá to thì lý do là `too_large`.
+
+`franz-go` ghi `ctx` của lần gửi đầu vào `Record.Context` và không bao giờ thay, nên gửi lại đúng `Record` sau khi `ctx` kia đã huỷ thì hỏng ngay, mãi mãi. `kafkax` xoá trường đó trước mỗi lần gửi.
+
+`ctx` không chặn được một bản ghi đã gửi mà broker chưa trả lời: producer idempotent không biết nó đã được ghi chưa, nên `franz-go` chờ (đo: hạn 3 giây, trả về sau 8 và 12 giây, lúc đường mạng thông lại). Kafka treo lúc tắt thì `normalizer` và `event-sink` quá `shutdown_timeout`, thoát mã 1, lô chưa commit được đọc lại (TD-27).
 
 `ocsf_json` thôi chứa `raw_data` và `unmapped`; hai phần đó chỉ nằm ở trường riêng.
 
@@ -680,7 +689,7 @@ Câu lỗi in ra bằng tiếng Anh như phần còn lại của chương trình
 | `siem_dependency_up{target,dependency}` | Mới: 1 hoặc 0, có từ lần dùng đầu tiên |
 | `siem_install_id_accepted_total{target}` | Mới |
 | `siem_ingest_*` | Nhãn `tenant` thành `source`. Thêm `siem_ingest_queue_total_bytes` |
-| `siem_dlq_records_total` | Thêm lý do `too_large` |
+| `siem_dlq_records_total` | Nhãn `stage` thêm giá trị `too_large`: sự kiện quá to cho một bản ghi Kafka |
 | `siem_ingest_tenant_mismatch_total`, `siem_sink_watermark_lag_seconds` | Bỏ |
 
 Log khởi động có một dòng `installation` gồm mã bản cài, kiểu cài, tải thiết kế, tiền tố topic; kiểu `single` ghi dòng đó ở mức WARN kèm `note`: `this install cannot survive the loss of a machine` (không chịu được mất máy; tiếng Anh như mọi câu khác của chương trình). Không dòng log nào có nội dung bản ghi (T-17).

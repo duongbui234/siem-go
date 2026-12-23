@@ -28,6 +28,17 @@ import (
 // ErrNoBrokers là lỗi tạo client khi cấu hình không có broker nào.
 var ErrNoBrokers = errors.New("kafka brokers not configured")
 
+// ErrTooLarge là lỗi ghi một bản ghi lớn hơn MaxRecordBytes: gửi lại bao nhiêu lần cũng hỏng, nên
+// người gọi phải đổi nó thành thứ nhỏ hơn hay bỏ. errclass vẫn thấy lỗi gốc của Kafka bên trong.
+var ErrTooLarge = errors.New("record is larger than the kafka record limit")
+
+// bufferBytes và bufferRecords là trần bộ đệm mặc định của producer: byte và số bản ghi đang chờ xác
+// nhận (LLD 02 mục 5, INV-10). Số bản ghi đặt cao để trần byte chạm trước.
+const (
+	bufferBytes   = 64 * mib
+	bufferRecords = 1 << 20
+)
+
 // ErrNotVerified là lỗi Produce khi Config.Ready chưa đóng: topic chưa được kiểm nên chưa gì được
 // ghi vào nó. Gặp nó là người gọi quên chờ Await.
 var ErrNotVerified = errors.New("kafka topics are not verified yet")
@@ -106,10 +117,37 @@ type ProducerOption struct{ opts []kgo.Opt }
 func Linger(d time.Duration) ProducerOption { return ProducerOption{[]kgo.Opt{kgo.ProducerLinger(d)}} }
 
 // BufferLimit đặt trần bộ đệm của producer: tổng byte (khoá, giá trị, header) và số bản ghi đang
-// chờ xác nhận. Chạm trần thì Produce chặn. Phải nâng cả hai: mặc định 50.000 bản ghi của franz-go
-// chạm trước trần byte khi bản ghi nhỏ. Một bản ghi lớn hơn maxBytes bị bỏ với lỗi MESSAGE_TOO_LARGE.
+// chờ xác nhận. Chạm trần thì Produce chặn. Không truyền thì là 64 MiB và 1.048.576 bản ghi. Một bản
+// ghi lớn hơn maxBytes bị bỏ với ErrTooLarge.
 func BufferLimit(maxBytes, maxRecords int) ProducerOption {
 	return ProducerOption{[]kgo.Opt{kgo.MaxBufferedBytes(maxBytes), kgo.MaxBufferedRecords(maxRecords)}}
+}
+
+// KeepPartition cho bản ghi ghi vào topic đi đúng partition đặt ở Record.Partition; topic khác giữ cách
+// chia mặc định (có khoá thì băm khoá, không khoá thì rải). Người gọi phải biết topic có đủ số
+// partition: số ngoài khoảng làm bản ghi hỏng, và Guard kiểm số đó lúc khởi động. Truyền hai lần
+// thì chỉ topic sau cùng được giữ partition.
+func KeepPartition(topic string) ProducerOption {
+	return ProducerOption{[]kgo.Opt{kgo.RecordPartitioner(keepPartitioner{
+		topic: topic,
+		// Đúng mặc định của franz-go: đổi cách chia của các topic khác không phải ý ở đây.
+		other: kgo.UniformBytesPartitioner(64<<10, true, true, nil),
+	})}}
+}
+
+// keepPartitioner chọn cách chia theo topic: topic được giữ thì theo Record.Partition, còn lại để
+// other quyết.
+type keepPartitioner struct {
+	topic string
+	other kgo.Partitioner
+}
+
+// ForTopic trả cách chia của một topic; franz-go gọi nó một lần cho mỗi topic.
+func (k keepPartitioner) ForTopic(topic string) kgo.TopicPartitioner {
+	if topic == k.topic {
+		return kgo.ManualPartitioner().ForTopic(topic)
+	}
+	return k.other.ForTopic(topic)
 }
 
 // NewProducer tạo producer acks=all. Chưa kết nối ngay: broker không tới được thì
@@ -131,6 +169,13 @@ func NewProducer(cfg Config, opts ...ProducerOption) (*Producer, error) {
 		// Nén zstd (mặc định snappy đã làm broker chết, TD-25); linger 5 ms đủ gom lô mà không thêm độ trễ Ack đáng kể.
 		kgo.ProducerBatchCompression(kgo.ZstdCompression()),
 		kgo.ProducerLinger(5*time.Millisecond),
+		// Trần của client bằng trần max.message.bytes của topic: bản ghi quá to hỏng ngay ở đây, với
+		// lỗi của riêng nó. Mặc định của franz-go thấp hơn, khoảng 1.000.000 byte.
+		kgo.ProducerBatchMaxBytes(MaxRecordBytes),
+		// Kafka chậm thì Produce chặn người gọi ở trần này, thay vì bộ nhớ lớn mãi (INV-10). Mặc định
+		// của franz-go không có trần byte.
+		kgo.MaxBufferedBytes(bufferBytes),
+		kgo.MaxBufferedRecords(bufferRecords),
 	)
 	for _, o := range opts {
 		all = append(all, o.opts...) // franz-go áp tuỳ chọn theo thứ tự, nên cái đến sau thắng mặc định
@@ -145,7 +190,8 @@ func NewProducer(cfg Config, opts ...ProducerOption) (*Producer, error) {
 // Produce gửi rec không chờ; done được gọi đúng một lần khi rec đã được đủ bản sao xác nhận
 // (err nil) hoặc thất bại hẳn. Lỗi tạm thời (broker mất, thiếu ISR) được franz-go thử lại
 // không giới hạn, nên Kafka dừng thì done chưa được gọi: người gọi tự giới hạn số bản ghi
-// đang chờ (Ingest Gateway: hàng đợi theo nguồn), không đệm vô hạn.
+// đang chờ (Ingest Gateway: hàng đợi theo nguồn), không đệm vô hạn. Bộ đệm chạm trần thì Produce
+// chặn tới khi có chỗ hay ctx huỷ.
 //
 // ctx huỷ trước khi rec được gửi thì rec thất bại; muốn bản ghi đang chờ sống qua lúc tắt
 // thì truyền context.WithoutCancel và dùng Flush có hạn.
@@ -158,12 +204,23 @@ func (p *Producer) Produce(ctx context.Context, rec *kgo.Record, done func(*kgo.
 		done(rec, fmt.Errorf("produce %s: %w", rec.Topic, ErrNotVerified))
 		return
 	}
+	rec.Context = nil // xem ProduceEach
 	p.cl.Produce(ctx, rec, func(r *kgo.Record, err error) {
 		if err != nil {
-			err = fmt.Errorf("produce %s: %w", r.Topic, recreated(err))
+			err = produceError(r.Topic, err)
 		}
 		done(r, err)
 	})
+}
+
+// produceError gắn tên topic vào lỗi ghi, và đổi mã của Kafka mà người gọi cần rẽ nhánh thành lỗi
+// của gói này. Lỗi gốc vẫn được bọc, để errclass xếp nhóm.
+func produceError(topic string, err error) error {
+	err = recreated(err)
+	if errors.Is(err, kerr.MessageTooLarge) {
+		err = fmt.Errorf("%w: %w", ErrTooLarge, err)
+	}
+	return fmt.Errorf("produce %s: %w", topic, err)
 }
 
 // Flush chờ mọi bản ghi đã Produce có kết quả, tới khi ctx hết hạn.
@@ -174,20 +231,43 @@ func (p *Producer) Flush(ctx context.Context) error {
 	return nil
 }
 
-// ProduceSync ghi recs và chờ tới khi từng bản ghi được xác nhận hoặc lỗi. nil nghĩa là mọi bản
-// ghi đã bền. Có lỗi thì trả lỗi đầu tiên, nêu topic; nhưng ErrTopicRecreated của bất kỳ bản ghi
-// nào được trả trước, để người gọi không thử lại mãi một lô không bao giờ ghi được. ctx hết hạn
-// thì trả lỗi, không treo, kể cả khi đang chờ Config.Ready.
-func (p *Producer) ProduceSync(ctx context.Context, recs ...*kgo.Record) error {
+// ProduceEach ghi recs, chờ từng bản ghi có kết quả, và trả lỗi của từng bản theo đúng thứ tự đưa
+// vào; nil là bản đó đã bền. Người gọi thử lại đúng những bản hỏng, không gửi lại bản đã bền. Mỗi
+// Record chỉ xuất hiện một lần trong recs.
+//
+// ctx chặn việc chờ Config.Ready, chờ chỗ trong bộ đệm, và bản ghi chưa gửi. Bản đã gửi mà broker
+// chưa trả lời thì KHÔNG huỷ được: producer idempotent không biết nó đã được ghi hay chưa, nên
+// franz-go chờ tới khi biết. Kafka treo thì lời gọi này treo theo, quá cả hạn của ctx.
+func (p *Producer) ProduceEach(ctx context.Context, recs ...*kgo.Record) []error {
+	errs := make([]error, len(recs))
 	if err := Await(ctx, p.ready); err != nil {
-		return fmt.Errorf("produce: %w", err)
-	}
-	var first error
-	for _, r := range p.cl.ProduceSync(ctx, recs...) {
-		if r.Err == nil {
-			continue
+		for i, r := range recs {
+			errs[i] = fmt.Errorf("produce %s: %w", r.Topic, err)
 		}
-		err := fmt.Errorf("produce %s: %w", r.Record.Topic, recreated(r.Err))
+		return errs
+	}
+	at := make(map[*kgo.Record]int, len(recs))
+	for i, r := range recs {
+		// franz-go ghi ctx của lần gửi đầu vào r.Context khi trường còn trống, rồi không bao giờ
+		// thay. Gửi lại đúng Record đó sau khi ctx kia đã huỷ thì hỏng ngay, mãi mãi. Xoá đi để ctx
+		// của lời gọi này là ctx duy nhất.
+		r.Context = nil
+		at[r] = i
+	}
+	for _, res := range p.cl.ProduceSync(ctx, recs...) { // kết quả về theo thứ tự xong, không theo thứ tự đưa vào
+		if res.Err != nil {
+			errs[at[res.Record]] = produceError(res.Record.Topic, res.Err)
+		}
+	}
+	return errs
+}
+
+// ProduceSync là ProduceEach cho người gọi chỉ cần biết cả lô đã bền hay chưa: nil nghĩa là mọi bản
+// đã bền. Có lỗi thì trả lỗi của bản đầu tiên hỏng, nêu topic; nhưng ErrTopicRecreated của bất kỳ
+// bản nào được trả trước, để người gọi không thử lại mãi một lô không bao giờ ghi được.
+func (p *Producer) ProduceSync(ctx context.Context, recs ...*kgo.Record) error {
+	var first error
+	for _, err := range p.ProduceEach(ctx, recs...) {
 		if errors.Is(err, ErrTopicRecreated) {
 			return err
 		}

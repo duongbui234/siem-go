@@ -20,6 +20,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/sink/batch"
 	"github.com/duongbui234/siem-go/internal/sink/row"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -54,8 +55,21 @@ type Store interface {
 
 // Producer là phần của kafkax.Producer mà writer dùng để ghi DLQ.
 type Producer interface {
-	ProduceSync(ctx context.Context, recs ...*kgo.Record) error
+	ProduceEach(ctx context.Context, recs ...*kgo.Record) []error
 }
+
+// contentOmitted nối vào lý do của thư lỗi bị bỏ khoá và giá trị vì quá to cho Kafka.
+const contentOmitted = " (content omitted: too_large)"
+
+// letter là một thư lỗi đang chờ bền: thông điệp, để bỏ bớt nội dung khi quá to, và bản ghi Kafka đã
+// mã hoá từ nó.
+type letter struct {
+	msg *dlqv1.DeadLetter
+	rec *kgo.Record
+}
+
+// hasContent báo thư còn khoá hay giá trị để bỏ.
+func (l letter) hasContent() bool { return len(l.msg.GetKey()) > 0 || len(l.msg.GetValue()) > 0 }
 
 // Dependency là một phụ thuộc mà writer báo tình trạng: "clickhouse" hoặc "kafka".
 type Dependency string
@@ -126,7 +140,7 @@ type item struct {
 func (w *Writer) Write(ctx context.Context, topicID [16]byte, b batch.Batch) error {
 	var (
 		good []item
-		bad  []*kgo.Record
+		bad  []letter
 	)
 	for _, r := range b.Records {
 		v, err := row.Decode(r.Value, row.Position{TopicID: topicID, Partition: r.Partition, Offset: r.Offset}, w.cfg.Gate)
@@ -167,7 +181,7 @@ func (w *Writer) insert(ctx context.Context, topicID [16]byte, partition int32, 
 		if err != nil {
 			return err
 		}
-		return w.sendDead(ctx, []*kgo.Record{dead})
+		return w.sendDead(ctx, []letter{dead})
 	}
 	first, second := r.Halves()
 	cut := 0
@@ -197,20 +211,56 @@ func (w *Writer) insertOnce(ctx context.Context, token string, items []item) err
 	})
 }
 
-// sendDead ghi các DeadLetter và chờ Kafka xác nhận, thử lại lỗi tạm thời.
-func (w *Writer) sendDead(ctx context.Context, recs []*kgo.Record) error {
-	if len(recs) == 0 {
+// sendDead ghi các thư lỗi và chờ Kafka xác nhận, thử lại lỗi tạm thời cho riêng những thư chưa bền.
+// Thư quá to được gửi lại ngay mà không kèm khoá, giá trị: chờ không làm nó nhỏ đi, và coi đó là lỗi
+// của target thì lần chạy sau đọc lại đúng bản ghi ấy rồi dừng tiếp. Lý do và vị trí còn nguyên,
+// đủ để đọc lại bản gốc ở topic nguồn khi nó còn trong thời gian giữ. Sửa thông điệp trong letters.
+func (w *Writer) sendDead(ctx context.Context, letters []letter) error {
+	if len(letters) == 0 {
 		return nil
 	}
+	pending := letters
 	err := w.retry(ctx, Kafka, func() error {
-		pctx, cancel := detach(ctx, produceTimeout)
-		defer cancel()
-		return w.dlq.ProduceSync(pctx, recs...)
+		for {
+			recs := make([]*kgo.Record, len(pending))
+			for i, l := range pending {
+				recs[i] = l.rec
+			}
+			pctx, cancel := detach(ctx, produceTimeout)
+			errs := w.dlq.ProduceEach(pctx, recs...)
+			cancel()
+
+			var left []letter
+			var failed error
+			stripped := false
+			for i, err := range errs {
+				l := pending[i]
+				switch {
+				case err == nil:
+					continue
+				case errors.Is(err, kafkax.ErrTooLarge) && l.hasContent():
+					l.msg.Key, l.msg.Value = nil, nil
+					l.msg.Error += contentOmitted
+					small, encErr := w.encode(l.msg)
+					if encErr != nil {
+						return encErr
+					}
+					l, stripped = small, true
+				case failed == nil || errors.Is(err, kafkax.ErrTopicRecreated):
+					failed = err
+				}
+				left = append(left, l)
+			}
+			pending = left
+			if failed != nil || !stripped {
+				return failed
+			}
+		}
 	})
 	if err != nil {
 		return err
 	}
-	w.hooks.DeadLettered(len(recs))
+	w.hooks.DeadLettered(len(letters))
 	return nil
 }
 
@@ -277,8 +327,8 @@ func rejection(err error) string {
 }
 
 // deadLetter gói bản ghi hỏng cùng toạ độ của nó. Khoá giữ nguyên như Normalizer làm.
-func (w *Writer) deadLetter(r *kgo.Record, topicID [16]byte, reason string) (*kgo.Record, error) {
-	v, err := proto.Marshal(&dlqv1.DeadLetter{
+func (w *Writer) deadLetter(r *kgo.Record, topicID [16]byte, reason string) (letter, error) {
+	return w.encode(&dlqv1.DeadLetter{
 		SourceTopic:     r.Topic,
 		SourceTopicId:   topicID[:],
 		SourcePartition: r.Partition,
@@ -290,8 +340,13 @@ func (w *Writer) deadLetter(r *kgo.Record, topicID [16]byte, reason string) (*kg
 		FailedAt:        timestamppb.Now(),
 		InstallId:       w.cfg.Gate.ID(),
 	})
+}
+
+// encode mã hoá thư lỗi msg thành bản ghi của topic lỗi, khoá là khoá gốc msg còn giữ.
+func (w *Writer) encode(msg *dlqv1.DeadLetter) (letter, error) {
+	v, err := proto.Marshal(msg)
 	if err != nil {
-		return nil, fmt.Errorf("encode dead letter: %w", err)
+		return letter{}, fmt.Errorf("encode dead letter: %w", err)
 	}
-	return &kgo.Record{Topic: w.cfg.DLQTopic, Key: r.Key, Value: v}, nil
+	return letter{msg: msg, rec: &kgo.Record{Topic: w.cfg.DLQTopic, Key: msg.GetKey(), Value: v}}, nil
 }

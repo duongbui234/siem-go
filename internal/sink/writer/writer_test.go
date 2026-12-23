@@ -1,6 +1,7 @@
 package writer_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/sink/batch"
 	"github.com/duongbui234/siem-go/internal/sink/writer"
@@ -92,32 +94,46 @@ func (s *store) Insert(ctx context.Context, _, token string, cols []chquery.Colu
 // producer giả topic DLQ.
 type producer struct {
 	mu      sync.Mutex
-	letters []*dlqv1.DeadLetter
-	fail    func(n int) error
+	letters []*dlqv1.DeadLetter // các thư đã nhận, theo thứ tự
+	fail    func(n int) error   // lỗi của cả lần gọi thứ n
+	// failOne là lỗi của riêng thư có offset nguồn đó ở lần gọi thứ n.
+	failOne func(n int, offset int64) error
+	limit   int   // thư dài hơn ngần này byte bị từ chối như quá trần; 0 là không trần
+	sent    []int // số bản ghi của từng lần gọi
 	calls   int
 	onSend  func()
 }
 
-func (p *producer) ProduceSync(_ context.Context, recs ...*kgo.Record) error {
+// ProduceEach nhận từng thư trừ những thư mà fail, failOne hay limit từ chối.
+func (p *producer) ProduceEach(_ context.Context, recs ...*kgo.Record) []error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls++
+	p.sent = append(p.sent, len(recs))
 	if p.onSend != nil {
 		p.onSend()
 	}
+	errs := make([]error, len(recs))
+	var all error
 	if p.fail != nil {
-		if err := p.fail(p.calls); err != nil {
-			return err
-		}
+		all = p.fail(p.calls)
 	}
-	for _, r := range recs {
+	for i, r := range recs {
 		var d dlqv1.DeadLetter
-		if err := proto.Unmarshal(r.Value, &d); err != nil {
-			return err
+		switch err := proto.Unmarshal(r.Value, &d); {
+		case err != nil:
+			errs[i] = err
+		case all != nil:
+			errs[i] = all
+		case p.limit > 0 && len(r.Value) > p.limit:
+			errs[i] = kafkax.ErrTooLarge
+		case p.failOne != nil && p.failOne(p.calls, d.GetSourceOffset()) != nil:
+			errs[i] = p.failOne(p.calls, d.GetSourceOffset())
+		default:
+			p.letters = append(p.letters, &d)
 		}
-		p.letters = append(p.letters, &d)
 	}
-	return nil
+	return errs
 }
 
 func (p *producer) offsets() []int64 {
@@ -336,6 +352,48 @@ func TestWrite_RetriesDeadLetter(t *testing.T) {
 		}
 		check(t, "offset trong DLQ", []int64{2}, f.dlq.offsets())
 		check(t, "sự kiện trong kho", eventIDs(1, 3, 2), f.store.events)
+	})
+}
+
+// Thư lỗi của một bản ghi quá to cho Kafka: gửi lại nó không kèm nội dung, chỉ nó thôi. Không làm vậy
+// thì target dừng, khởi động lại đọc đúng bản ghi đó và dừng tiếp, partition kẹt mãi.
+func TestWrite_DeadLetterTooLarge(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture()
+		f.dlq.limit = 1000
+		b := lot(t, 1, 3, 1, 2)
+		b.Records[1].Value = bytes.Repeat([]byte{0xff}, 2000) // offset 2
+		if err := f.w.Write(t.Context(), topicID, b); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		check(t, "offset trong DLQ", []int64{1, 2}, f.dlq.offsets())
+		check(t, "số bản của từng lần gửi", []int{2, 1}, f.dlq.sent)
+		small, big := f.dlq.letters[0], f.dlq.letters[1]
+		check(t, "giá trị của thư vừa trần", []byte{0xff, 0xff}, small.GetValue())
+		check(t, "nội dung của thư quá to", 0, len(big.GetValue())+len(big.GetKey()))
+		check(t, "lý do của thư quá to", "event not decodable (content omitted: too_large)", big.GetError())
+		check(t, "vị trí còn nguyên", topicID[:], big.GetSourceTopicId())
+		check(t, "sự kiện trong kho", eventIDs(3, 3), f.store.events)
+	})
+}
+
+// Một thư lỗi ghi được, một thư không: lần sau chỉ gửi thư chưa bền.
+func TestWrite_ResendsOnlyFailedDeadLetters(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture()
+		f.dlq.failOne = func(n int, offset int64) error {
+			if n == 1 && offset == 2 {
+				return context.DeadlineExceeded
+			}
+			return nil
+		}
+		if err := f.w.Write(t.Context(), topicID, lot(t, 1, 3, 1, 2)); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		check(t, "offset trong DLQ", []int64{1, 2}, f.dlq.offsets())
+		check(t, "số bản của từng lần gửi", []int{2, 1}, f.dlq.sent)
 	})
 }
 

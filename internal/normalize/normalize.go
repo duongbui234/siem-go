@@ -44,6 +44,10 @@ const (
 	StagePanic     = "normalize-panic"
 )
 
+// reasonTooLarge là lý do khi đầu ra lớn hơn trần một bản ghi Kafka. Nó cũng là giá trị của nhãn
+// stage ở siem_dlq_records_total, để người vận hành thấy riêng loại này.
+const reasonTooLarge = "too_large"
+
 // Lý do parse_error của Base Event.
 const (
 	ParseErrorNoParser = "no_parser"
@@ -366,6 +370,31 @@ func (n *Normalizer) dead(r Record, stage, reason string) Result {
 		Value:           r.Value,
 		Stage:           stage,
 		Error:           reason,
+		FailedAt:        timestamppb.New(n.now()),
+		InstallId:       n.gate.ID(),
+	}}
+}
+
+// TooLarge đổi đầu ra res của bản ghi r, thứ Kafka từ chối vì quá to, thành một thư lỗi đủ nhỏ: chỉ
+// lý do và vị trí, không khoá không giá trị. Vị trí đủ để đọc lại bản gốc ở ingest.raw khi nó còn
+// trong thời gian giữ. Không chép nội dung vì topic lỗi cùng trần, và cắt ngắn thì thư lỗi trông
+// như bản gốc mà không phải. res là thư lỗi quá to thì giữ giai đoạn và lý do cũ: bản ghi đó đã
+// được đếm rồi. Không sửa res.
+func (n *Normalizer) TooLarge(r Record, res Result) Result {
+	if d := res.DeadLetter; d != nil {
+		small := proto.Clone(d).(*dlqv1.DeadLetter) // Clone trả đúng kiểu đã đưa vào
+		small.Key, small.Value = nil, nil
+		small.Error += " (content omitted: " + reasonTooLarge + ")"
+		return Result{DeadLetter: small}
+	}
+	n.m.dlq.WithLabelValues(n.dlqTopic, reasonTooLarge).Inc()
+	return Result{DeadLetter: &dlqv1.DeadLetter{
+		SourceTopic:     r.Topic,
+		SourceTopicId:   r.TopicID[:],
+		SourcePartition: r.Partition,
+		SourceOffset:    r.Offset,
+		Stage:           StageNormalize,
+		Error:           reasonTooLarge,
 		FailedAt:        timestamppb.New(n.now()),
 		InstallId:       n.gate.ID(),
 	}}

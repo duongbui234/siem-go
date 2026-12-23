@@ -84,7 +84,9 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	if cfg.Kafka.ClientID == "" {
 		cfg.Kafka.ClientID = "normalizer"
 	}
-	prod, err := kafkax.NewProducer(cfg.Kafka)
+	// Sự kiện đi đúng số partition của bản ghi vào: events.norm và ingest.raw cùng 12 partition
+	// (Guard kiểm), nên tải chia như nhau. Topic lỗi ít partition hơn nên không giữ số.
+	prod, err := kafkax.NewProducer(cfg.Kafka, kafkax.KeepPartition(cfg.OutputTopic))
 	if err != nil {
 		return nil, err
 	}
@@ -128,22 +130,31 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	}
 }
 
+// outgoing là một đầu ra đang chờ bền, cùng bản ghi vào và kết quả chuẩn hoá của nó, để dựng thư
+// lỗi thay thế khi Kafka từ chối nó vì quá to.
+type outgoing struct {
+	rec *kgo.Record
+	in  Record
+	res Result
+}
+
 // handle xử lý một lô và commit. Trả nil kể cả khi bỏ lô lúc tắt: lô chưa commit sẽ được
 // đọc lại, không mất. Trả lỗi khi lô có bản ghi của bản cài khác: cả lô được biến đổi xong mới ghi,
 // nên lúc đó chưa có gì được ghi và khởi động lại bao nhiêu lần cũng không sinh bản trùng.
 func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Record) error {
-	out := make([]*kgo.Record, 0, len(recs))
+	out := make([]outgoing, 0, len(recs))
 	for _, r := range recs {
 		topicID, _ := s.cons.TopicID(r.Topic) // r vừa được đọc, nên mã đã có
-		res, err := s.n.Process(ctx, Record{Topic: r.Topic, TopicID: topicID, Partition: r.Partition, Offset: r.Offset, Key: r.Key, Value: r.Value})
+		in := Record{Topic: r.Topic, TopicID: topicID, Partition: r.Partition, Offset: r.Offset, Key: r.Key, Value: r.Value}
+		res, err := s.n.Process(ctx, in)
 		if err != nil {
 			return err
 		}
-		rec, err := s.encode(res)
+		o, err := s.encode(in, res)
 		if err != nil {
 			return err
 		}
-		out = append(out, rec)
+		out = append(out, o)
 	}
 
 	durable, err := s.produce(ctx, p, out)
@@ -167,33 +178,63 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Recor
 	return nil
 }
 
-// produce ghi out và chờ xác nhận, thử lại có backoff tới khi thành công. Khi ctx bị huỷ, thử
-// thêm đúng một lần trong drainTimeout rồi bỏ. durable = true khi mọi bản ghi đã bền. Lỗi chỉ khi
-// topic đích bị tạo lại (kafkax.ErrTopicRecreated): thử lại không bao giờ được, nên target dừng.
-func (s *Service) produce(ctx context.Context, p *health.Probe, out []*kgo.Record) (durable bool, err error) {
+// produce ghi out và chờ xác nhận, thử lại có backoff tới khi mọi bản đã bền. Mỗi vòng chỉ gửi lại
+// bản chưa bền. Bản quá to được đổi thành thư lỗi không nội dung và gửi ngay, vì chờ không làm nó
+// nhỏ đi. Khi ctx bị huỷ, thử thêm đúng một lần trong drainTimeout rồi bỏ. durable = true khi mọi
+// bản đã bền. Lỗi chỉ khi thử lại không bao giờ được: topic đích bị tạo lại
+// (kafkax.ErrTopicRecreated), hay không mã hoá được thư lỗi.
+//
+// Kafka treo sau khi nhận yêu cầu thì ProduceEach chờ quá hạn của ctx (xem kafkax.Producer): lúc
+// tắt, app bỏ sau shutdown_timeout và lô được đọc lại.
+func (s *Service) produce(ctx context.Context, p *health.Probe, out []outgoing) (durable bool, err error) {
 	backoff := 100 * time.Millisecond
 	for {
 		limit := produceTimeout
 		if ctx.Err() != nil {
 			limit = drainTimeout
 		}
+		recs := make([]*kgo.Record, len(out))
+		for i, o := range out {
+			recs[i] = o.rec
+		}
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
-		err = s.prod.ProduceSync(pctx, out...)
+		errs := s.prod.ProduceEach(pctx, recs...)
 		cancel()
-		if err == nil {
+
+		var left []outgoing
+		var failed error // lỗi đáng chờ rồi gửi lại
+		for i, err := range errs {
+			switch o := out[i]; {
+			case err == nil:
+			case errors.Is(err, kafkax.ErrTopicRecreated):
+				return false, err
+			case errors.Is(err, kafkax.ErrTooLarge) && hasContent(o.res):
+				// Thư lỗi thay thế không còn nội dung nên đi nhánh default nếu vẫn bị từ chối.
+				small, encErr := s.encode(o.in, s.n.TooLarge(o.in, o.res))
+				if encErr != nil {
+					return false, encErr
+				}
+				left = append(left, small)
+			default:
+				failed = err
+				left = append(left, o)
+			}
+		}
+		if len(left) == 0 {
 			p.SetReady(true)
 			return true, nil
 		}
-		if errors.Is(err, kafkax.ErrTopicRecreated) {
-			return false, err
+		out = left
+		if failed == nil {
+			continue
 		}
 		if ctx.Err() != nil {
-			s.log.WarnContext(ctx, "drop unconfirmed batch on shutdown", logging.KeyError, err, logging.KeyCount, len(out))
+			s.log.WarnContext(ctx, "drop unconfirmed batch on shutdown", logging.KeyError, failed, logging.KeyCount, len(out))
 			return false, nil
 		}
 		// Kafka không nhận (Transient): dừng partition, không commit.
 		p.SetReady(false)
-		s.log.WarnContext(ctx, "produce events.norm, retrying", logging.KeyError, err, logging.KeyDuration, backoff)
+		s.log.WarnContext(ctx, "produce events.norm, retrying", logging.KeyError, failed, logging.KeyCount, len(out), logging.KeyDuration, backoff)
 		t := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
@@ -204,21 +245,26 @@ func (s *Service) produce(ctx context.Context, p *health.Probe, out []*kgo.Recor
 	}
 }
 
-// encode đổi Result thành bản ghi Kafka của events.norm hoặc topic lỗi. Không đặt khoá, như
-// ingest.raw: franz-go rải ra mọi partition. Thư lỗi tự giữ khoá gốc trong DeadLetter.key.
-func (s *Service) encode(res Result) (*kgo.Record, error) {
-	var (
-		msg   proto.Message = res.Event
-		topic               = s.out
-	)
+// hasContent báo res còn gì để bỏ bớt khi quá to: một sự kiện, hay thư lỗi còn khoá, giá trị.
+func hasContent(res Result) bool {
+	return res.DeadLetter == nil || len(res.DeadLetter.Key) > 0 || len(res.DeadLetter.Value) > 0
+}
+
+// encode đổi Result của bản ghi in thành bản ghi Kafka của events.norm hoặc topic lỗi. Không đặt
+// khoá, như ingest.raw. Sự kiện mang số partition của in (producer giữ số đó cho events.norm); thư
+// lỗi để producer rải trên các partition của topic lỗi và tự giữ khoá gốc trong DeadLetter.key.
+func (s *Service) encode(in Record, res Result) (outgoing, error) {
+	var msg proto.Message = res.Event
+	rec := &kgo.Record{Topic: s.out, Partition: in.Partition}
 	if res.DeadLetter != nil {
-		msg, topic = res.DeadLetter, s.dlq
+		msg, rec = res.DeadLetter, &kgo.Record{Topic: s.dlq}
 	}
 	b, err := proto.Marshal(msg)
 	if err != nil {
-		return nil, fmt.Errorf("encode %s record: %w", topic, err)
+		return outgoing{}, fmt.Errorf("encode %s record: %w", rec.Topic, err)
 	}
-	return &kgo.Record{Topic: topic, Value: b}, nil
+	rec.Value = b
+	return outgoing{rec: rec, in: in, res: res}, nil
 }
 
 // Close rời consumer group trong hạn của ctx rồi đóng producer. Run đã trả về nên không còn
