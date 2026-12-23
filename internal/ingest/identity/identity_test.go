@@ -137,6 +137,7 @@ func TestParseYAML_Invalid(t *testing.T) {
 			want: "storage_class 0: duplicate",
 		},
 		{name: "retention_days bằng 0", yaml: "storage_classes: [{storage_class: 0, name: s}]\n", want: "retention_days must be positive"},
+		{name: "retention_days quá lớn", yaml: "storage_classes: [{storage_class: 0, name: s, retention_days: 36500}]\n", want: "retention_days must be at most 10000"},
 		{name: "vân tay sai dạng", yaml: source(strings.Replace(valid, fp, "AB:CD", 1)), want: "cert_fingerprint_sha256 want 64 lowercase hex"},
 		{
 			name: "một vân tay cho hai nguồn",

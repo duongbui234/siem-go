@@ -22,6 +22,11 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize/retention"
 )
 
+// maxRetentionDays là số ngày giữ lớn nhất, khoảng 27 năm. Cột expires_at là DateTime, hết ở năm
+// 2105: số lớn hơn mức đó trừ đi ngày nhận đẩy mọi sự kiện của nguồn vào topic lỗi, mà tiến trình
+// vẫn chạy như thường. Trần này còn đúng cho log nhận tới năm 2078.
+const maxRetentionDays = 10000
+
 // Source là cấu hình một nguồn mà Normalizer dùng.
 type Source struct {
 	Parser   string         // tên parser gán cho nguồn
@@ -95,6 +100,8 @@ func Parse(b []byte) (*Catalog, error) {
 			errs = append(errs, fmt.Errorf("storage class %q: storage_class must be 0..7", sc.Name))
 		case sc.RetentionDays <= 0:
 			errs = append(errs, fmt.Errorf("storage class %q: retention_days must be positive", sc.Name))
+		case sc.RetentionDays > maxRetentionDays:
+			errs = append(errs, fmt.Errorf("storage class %q: retention_days must be at most %d", sc.Name, maxRetentionDays))
 		default:
 			if _, dup := classes[*sc.StorageClass]; dup {
 				errs = append(errs, fmt.Errorf("storage_class %d: duplicate", *sc.StorageClass))

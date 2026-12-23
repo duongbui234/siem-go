@@ -26,6 +26,10 @@ var (
 	knownChannels = []string{"syslog_udp", "syslog_tcp", ChannelSyslogTLS, "relp", "http"}
 )
 
+// maxRetentionDays là số ngày giữ lớn nhất, bằng trần ở normalize/catalog: số lớn hơn đẩy mốc hết
+// hạn qua giới hạn của cột kho. Cửa nhận không dùng số này, chỉ từ chối để hai bên nhận cùng một tệp.
+const maxRetentionDays = 10000
+
 // yamlFile là toàn bộ tệp nguồn. Khoá lạ là lỗi, nên tệp bọc nguồn dưới một khoá gốc khác (tệp
 // kiểu cũ) bị từ chối thay vì thành một tệp không có nguồn nào.
 type yamlFile struct {
@@ -103,6 +107,8 @@ func ParseYAML(b []byte) (*Static, error) {
 			errs = append(errs, fmt.Errorf("storage_class %d: duplicate", *c.StorageClass))
 		case c.RetentionDays <= 0:
 			errs = append(errs, fmt.Errorf("storage_class %d: retention_days must be positive", *c.StorageClass))
+		case c.RetentionDays > maxRetentionDays:
+			errs = append(errs, fmt.Errorf("storage_class %d: retention_days must be at most %d", *c.StorageClass, maxRetentionDays))
 		}
 		classes[*c.StorageClass] = true
 	}

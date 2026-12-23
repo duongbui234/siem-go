@@ -27,6 +27,12 @@ sources:
   - {source_id: web-03, storage_class: 1}
   - {source_id: web-03, storage_class: 1}
 `, wantErrs: []string{`storage class "a": retention_days`, "source web-01: unknown storage_class 5", "source web-02: storage_class missing", "source web-03: duplicate"}},
+		// 36500 ngày đẩy mốc hết hạn qua năm 2105, giới hạn của cột expires_at: mọi sự kiện của
+		// nguồn sẽ vào topic lỗi.
+		{name: "số ngày giữ quá lớn", yaml: `
+storage_classes: [{storage_class: 0, name: a, retention_days: 36500}]
+sources: [{source_id: web-01, storage_class: 0, parser: sshd}]
+`, wantErrs: []string{`storage class "a": retention_days must be at most 10000`}},
 		{name: "múi giờ không tồn tại", yaml: `
 storage_classes: [{storage_class: 1, name: b, retention_days: 2}]
 sources: [{source_id: web-01, storage_class: 1, parser: sshd, timezone: Mars/Olympus}]
