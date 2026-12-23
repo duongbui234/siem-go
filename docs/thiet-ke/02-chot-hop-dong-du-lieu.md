@@ -2,7 +2,7 @@
 
 **Trạng thái:** Bản nháp, chờ ddevtk duyệt.
 
-**Thuộc giai đoạn:** [giai đoạn 0](../ke-hoach/giai-doan-0.md). **Spec:** [.scratch/giai-doan-0/spec.md](../../.scratch/giai-doan-0/spec.md). **Ticket:** 24 ticket dự kiến ở mục 8, chỉ tạo tệp sau khi được duyệt.
+**Thuộc giai đoạn:** [giai đoạn 0](../ke-hoach/giai-doan-0.md). **Spec:** [.scratch/giai-doan-0/spec.md](../../.scratch/giai-doan-0/spec.md). **Ticket:** [.scratch/giai-doan-0/issues/](../../.scratch/giai-doan-0/issues/), 24 ticket; ddevtk nhận cách chia ngày 23/12/2026.
 
 **Thay đổi 23/12/2026:** bản đầu. Số đo trong tài liệu lấy từ [báo cáo trước khi grill](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md) và [báo cáo khi viết LLD này](../nghien-cuu/2026-12-23-do-khi-viet-lld-02.md).
 
@@ -637,7 +637,7 @@ Mỗi ticket là một commit xanh. Số thứ tự cũng là thứ tự làm.
 | 21 | Kiểm topic trước khi đọc và ghi | 19, 20 | 0.5 | |
 | 22 | Giữ đúng partition; bản ghi quá to không làm kẹt | 14, 20 | 0.5 | |
 | 23 | `/readyz` không hạ vì hệ khác | 11, 21 | 0.6 | TD-19 |
-| 24 | Kafka nghẽn 60 giây không mất log; đóng giai đoạn | 03, 17, 22, 23 | 0.6 | |
+| 24 | Kafka nghẽn 60 giây không mất log; đóng giai đoạn | 03, 15, 17, 22, 23 | 0.6 | |
 
 - **Ticket 05 đi trước**, dù kế hoạch xếp nó ở khối 0.5: phần watermark nằm đúng trong hai tệp mà ticket 10 và 18 phải sửa. Xoá trước thì sửa ít hơn.
 - **`event_id` cũ và mới không sống cùng nhau trong kho nào:** ticket 14 đổi công thức, và mỗi lần đổi hợp đồng thì lab dựng lại từ đầu.

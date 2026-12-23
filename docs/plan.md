@@ -8,7 +8,7 @@
 
 Đích là một SIEM cài xong là dùng được, thiết kế để chạy trên ba máy và mất một máy vẫn không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Mọi thứ tới bản 1.0 làm và thử trên một máy của ddevtk. Claude viết mã, ddevtk đọc, chạy thử và duyệt. Mỗi ticket có mã kèm một bài học Go.
 
-**Đang ở:** [giai đoạn 0](ke-hoach/giai-doan-0.md), grill xong và duyệt [ADR-0036](adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](adr/0037-mot-engine-va-fsync.md), [0038](adr/0038-kafka-4-3-2.md) ngày 23/12/2026. [Spec](../.scratch/giai-doan-0/spec.md) và [LLD 02](thiet-ke/02-chot-hop-dong-du-lieu.md) đã viết. Việc kế tiếp: ddevtk duyệt LLD 02 và danh sách 24 ticket, rồi mới có mã. Chưa có mã mới. 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
+**Đang ở:** [giai đoạn 0](ke-hoach/giai-doan-0.md), grill xong và duyệt [ADR-0036](adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](adr/0037-mot-engine-va-fsync.md), [0038](adr/0038-kafka-4-3-2.md) ngày 23/12/2026. [Spec](../.scratch/giai-doan-0/spec.md) [LLD 02](thiet-ke/02-chot-hop-dong-du-lieu.md) và [24 ticket](../.scratch/giai-doan-0/issues/) đã viết. Việc kế tiếp: ddevtk duyệt LLD 02, rồi mới có mã. Chưa có mã mới. 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
 
 ## 1. Đích
 
