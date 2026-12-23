@@ -113,6 +113,14 @@ lab-check: ## Kiểm lab đang chạy đúng thiết kế (cổng, phiên bản,
 lab-topics: ## Tạo topic Kafka của Phase 1 theo HLD mục 9 (chạy lại an toàn)
 	scripts/lab-topics.sh
 
+.PHONY: lab-recreate-check
+lab-recreate-check: ## Tạo lại ba broker Kafka, kiểm dữ liệu còn nguyên (lab đang chạy)
+	scripts/lab-recreate-check.sh
+
+.PHONY: kafka-snappy-check
+kafka-snappy-check: ## Image Kafka đang ghim có chết vì snappy không; chạy trước khi đổi bản (ADR-0038)
+	scripts/kafka-snappy-check.sh
+
 .PHONY: lab-down
 lab-down: ## Dừng lab và xoá volume dữ liệu của lab
 	$(LAB_COMPOSE) down --volumes --remove-orphans

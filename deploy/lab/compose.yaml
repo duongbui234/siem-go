@@ -14,7 +14,9 @@
 name: siem-go-lab
 
 x-kafka: &kafka
-  image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+  # 4.3.2, không phải 4.4.0: thư viện snappy đóng kèm 4.4.0 làm broker chết (ADR-0038, TD-25).
+  # Trước khi đổi phiên bản: `make kafka-snappy-check`.
+  image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
   restart: "no"
   healthcheck:
     test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
@@ -41,6 +43,9 @@ x-kafka-env: &kafka-env
   KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
   KAFKA_NUM_PARTITIONS: "3"
   KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+  # Mặc định của image là /tmp/kafka-logs, nằm trong container: xoá container là mất topic. Phải
+  # trùng chỗ gắn volume ở từng broker bên dưới (scripts/lab-check.sh kiểm).
+  KAFKA_LOG_DIRS: /var/lib/kafka/data
 
 services:
   kafka-1:

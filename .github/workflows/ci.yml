@@ -72,6 +72,15 @@ jobs:
       - name: make test-integration
         run: make test-integration
 
+      # Đứng trước phần log: log dài hàng nghìn dòng, còn câu hỏi đầu tiên là container nào chết
+      # và chết với mã nào.
+      - name: Trạng thái container khi hỏng
+        if: failure()
+        run: |
+          docker compose -f deploy/lab/compose.yaml ps --all
+          docker compose -f deploy/lab/compose.yaml ps --all --quiet |
+            xargs -r docker inspect --format '{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}'
+
       - name: Log lab khi hỏng
         if: failure()
         run: docker compose -f deploy/lab/compose.yaml logs --tail 200

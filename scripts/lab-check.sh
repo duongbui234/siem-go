@@ -108,6 +108,12 @@ done
 nracks=$(echo "$brokers" | awk 'NF { print $4 }' | sort -u | wc -l)
 [ "$nracks" -eq 3 ] && ok "3 rack khác nhau" || bad "rack" "chỉ có $nracks rack khác nhau"
 
+# Dữ liệu broker phải nằm ở chỗ gắn volume (compose.yaml). Ghi vào chỗ mặc định của image thì mọi
+# thứ vẫn chạy, chỉ khi container được tạo lại mới thấy mất topic.
+dirs=$(kafka kafka-log-dirs.sh --describe --broker-list 1,2,3 2>/dev/null | grep -oE '"logDir":"[^"]+"' | sort -u)
+[ "$dirs" = '"logDir":"/var/lib/kafka/data"' ] && ok "dữ liệu Kafka nằm trong volume" \
+  || bad "chỗ ghi dữ liệu Kafka" "muốn /var/lib/kafka/data, thấy '${dirs}'"
+
 # --- 5. Cấu hình bền trên topic thật -----------------------------------------
 topic="lab-check-$$-$RANDOM"
 if kafka kafka-topics.sh --create --topic "$topic" --partitions 3 >/dev/null 2>&1; then
