@@ -14,6 +14,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -54,10 +55,13 @@ func TestE2E_SyslogToStore(t *testing.T) {
 	}
 }
 
-// TestE2E_KafkaStall: Kafka nghẽn giữa chừng thì log gửi trong lúc đó chưa vào kho, và không mất:
-// đường thông lại là kho có đủ cả hai đợt, không bản ghi nào hai lần.
-func TestE2E_KafkaStall(t *testing.T) {
+// TestE2E_KafkaStalled_INV01: Kafka nghẽn 60 giây trong lúc log vẫn tới (tiêu chí thoát 5 của giai
+// đoạn 0). Suốt lúc đó /healthz và /readyz trả 200, thân nói kafka "down" sau ngưỡng, và chưa log
+// nào vào kho. Đường thông lại thì kho có đủ từng sự kiện. Đếm theo số event_id khác nhau, không
+// theo số dòng: nghẽn lâu hơn phiên của nhóm đọc, nên một lô có thể được đọc lại thành dòng trùng.
+func TestE2E_KafkaStalled_INV01(t *testing.T) {
 	t.Parallel()
+	const stall = 60 * time.Second
 	kafka := testkit.NewDialer(t)
 	in := newInstall(t)
 	run := in.start(t, app.WithKafkaDial(kafka.Dial))
@@ -68,15 +72,77 @@ func TestE2E_KafkaStall(t *testing.T) {
 	run.waitStored(t, 50)
 
 	kafka.Stall()
-	run.send(t, 50, 50)
-	// Không nghẽn thì 50 log này vào kho sau khoảng 2 s (tuổi lô của sink); chờ 5 s là đủ để thấy.
-	time.Sleep(5 * time.Second)
+	sent, sawDown := 50, false
+	for start, tick := time.Now(), 0; time.Since(start) < stall; tick++ {
+		if tick%5 == 0 {
+			run.send(t, sent, 10)
+			sent += 10
+		}
+		if code, body := run.get(t, "/healthz"); code != http.StatusOK {
+			t.Errorf("/healthz = %d %s sau %v nghẽn", code, body, time.Since(start))
+		}
+		code, body := run.get(t, "/readyz")
+		if code != http.StatusOK {
+			t.Fatalf("/readyz = %d %s sau %v nghẽn, muốn 200 suốt", code, body, time.Since(start))
+		}
+		sawDown = sawDown || strings.Contains(body, `"kafka":"down"`)
+		time.Sleep(time.Second)
+	}
+	if !sawDown {
+		t.Error(`/readyz chưa lần nào nói kafka "down" trong 60 giây nghẽn`)
+	}
 	if rows, _ := run.stored(t); rows != 50 {
 		t.Fatalf("kho có %d dòng khi Kafka đang nghẽn, muốn 50: đường Kafka không bị nghẽn", rows)
 	}
 
 	kafka.Restore()
-	run.waitStored(t, 100)
+	run.waitEvents(t, sent)
+}
+
+// get hỏi một đường của cổng quản trị, trả mã và thân. Hạn 5 giây: cổng quản trị không được treo
+// theo hệ nó đang chờ.
+func (r *running) get(t *testing.T, path string) (int, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+r.admin+path, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("đọc thân %s: %v", path, err)
+	}
+	return resp.StatusCode, strings.TrimSpace(string(body))
+}
+
+// waitEvents chờ tới khi kho có đủ want sự kiện khác nhau và hai nhóm đọc đã đọc hết, tối đa 2
+// phút, rồi đòi đúng want. Số dòng được phép lớn hơn: dòng trùng cùng event_id (INV-11).
+func (r *running) waitEvents(t *testing.T, want int) {
+	t.Helper()
+	w := uint64(want) //nolint:gosec // G115: không âm
+	names := kafkax.NewNames(r.in.prefix)
+	adm := testkit.Admin(t)
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		rows, unique := r.stored(t)
+		if unique >= w && drained(t, adm, kafkax.Group(r.in.prefix, normalize.Group), names.IngestRaw) &&
+			drained(t, adm, kafkax.Group(r.in.prefix, sink.Group), names.EventsNorm) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sau 2 phút: kho có %d dòng, %d sự kiện khác nhau, muốn %d", rows, unique, want)
+		}
+	}
+	rows, unique := r.stored(t)
+	if unique != w {
+		t.Errorf("kho có %d sự kiện khác nhau, đã gửi %d", unique, want)
+	}
+	t.Logf("đã gửi %d, kho có %d sự kiện khác nhau trong %d dòng", want, unique, rows)
 }
 
 // install là một bản cài riêng của một bài: kho đã áp lược đồ, topic đã tạo, chứng chỉ và Registry.

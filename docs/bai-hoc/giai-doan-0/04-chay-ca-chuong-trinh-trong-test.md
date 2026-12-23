@@ -2,6 +2,8 @@
 
 Ticket [04](../../../.scratch/giai-doan-0/issues/04-bai-thu-di-het-duong.md). Mã: `internal/e2e/e2e_test.go`, `internal/app/app.go`, `internal/platform/testkit/proxy.go`.
 
+> Ticket 24 đổi `TestE2E_KafkaStall` thành `TestE2E_KafkaStalled_INV01`: nghẽn đủ 60 giây, log tới đều trong lúc đó. Bài này giải thích bản ngắn lúc viết; bản mới ở bài [24](24-synctest.md).
+
 ## Ticket này làm gì
 
 Trước ticket này mỗi target được thử riêng, không bài nào chứng minh một dòng log gửi vào syslog thì tới được kho. Giờ có hai bài chạy nguyên `siem-go -target=all` ngay trong tiến trình test: một bài chạy hai bản cài cùng lúc, một bài làm nghẽn Kafka giữa chừng. Kèm theo là cấu hình `kafka.topic_prefix` để hai bản cài dùng chung một cụm Kafka mà không thấy dữ liệu của nhau.

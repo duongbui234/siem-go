@@ -478,7 +478,7 @@ func NewDialer(t testing.TB) *Dialer                // cùng công tắc, cho cl
 
 Producer của `kafkax` đặt `kgo.UnknownTopicRetries(-1)`: broker chưa biết topic thì bản ghi chờ tới khi người gọi huỷ `ctx` hoặc đóng client (`franz-go` chỉ canh `ctx` của bản ghi đầu tiên đang chờ topic đó). Mặc định của `franz-go` bỏ bản ghi sau khoảng 1 giây (đo trên lab).
 
-**Bài thử đi hết đường** (`internal/e2e`, chỉ có tệp test, tag `integration`): mỗi bản cài một tiền tố topic, một database ClickHouse, một database PostgreSQL. Nó gọi `siemctl.Run` rồi `app.Run` ngay trong tiến trình test, gửi log qua cửa syslog TLS thật, đếm trong kho bằng đường tìm kiếm của sản phẩm. Trước khi đếm, nó chờ `normalizer` và `event-sink` commit hết topic của bản cài. Hai bài: `TestE2E_SyslogToStore` chạy hai bản cài cùng lúc, `TestE2E_KafkaStall` làm nghẽn Kafka giữa chừng. Viết ở ticket 4, **trên mã cũ**, để canh cả đợt sửa phía sau.
+**Bài thử đi hết đường** (`internal/e2e`, chỉ có tệp test, tag `integration`): mỗi bản cài một tiền tố topic, một database ClickHouse, một database PostgreSQL. Nó gọi `siemctl.Run` rồi `app.Run` ngay trong tiến trình test, gửi log qua cửa syslog TLS thật, đếm trong kho bằng đường tìm kiếm của sản phẩm. Trước khi đếm, nó chờ `normalizer` và `event-sink` commit hết topic của bản cài. Hai bài: `TestE2E_SyslogToStore` chạy hai bản cài cùng lúc, `TestE2E_KafkaStall` làm nghẽn Kafka giữa chừng. Viết ở ticket 4, **trên mã cũ**, để canh cả đợt sửa phía sau. Ticket 24 đổi bài thứ hai thành `TestE2E_KafkaStalled_INV01`: nghẽn đủ 60 giây trong lúc log vẫn tới.
 
 **Kafka nghẽn.** Proxy TCP không dùng được: client hỏi metadata xong là nối thẳng tới địa chỉ broker quảng bá. Nên chèn ở chỗ quay số, cùng kiểu với `app.WithListen` đang có:
 
