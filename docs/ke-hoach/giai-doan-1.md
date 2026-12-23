@@ -263,7 +263,7 @@ func Run(ctx context.Context, s Scanner, p *Plan, r TimeRange, l Limits) (Table,
 - **Quy tắc kết quả:**
   - `stats` xếp theo phép gộp đầu tiên, lớn trước, rồi theo các cột `by` (ADR-0033, khác LLD cũ).
   - Đếm theo `event_id` khác nhau. Danh sách không có `stats` cũng bỏ dòng trùng.
-  - `stats` chạm trần thì **lỗi**. Danh sách chạm trần thì trả phần đã có kèm cờ "chưa đủ" (ADR-0036 mục 3).
+  - `stats` chưa đọc hết dữ liệu thì **lỗi**. Đọc hết nhưng quá số nhóm thì trả các nhóm giữ được kèm cờ "chưa đủ", và số của từng nhóm phải đúng: chọn khoá trước rồi mới gom, không dùng `group_by_overflow_mode='any'`. Danh sách chạm trần thì trả phần đã có kèm cờ (ADR-0036 mục 3).
   - Mỗi nhóm kèm **bằng chứng** mà câu không phải khai: số sự kiện khác nhau, tập nguồn, giờ đầu, giờ cuối. 1.7 cần nó, và như vậy tệp luật không cần khoá nói cột nào là số đếm.
 - **Khi hỏng:** câu sai trả lỗi có vị trí. Câu quá dài, quá sâu bị từ chối trước khi chạy.
 - **Test:** `TestSemantics_INV08`, mỗi dòng bảng trên và mỗi quy tắc của ADR-0017 một ca; `TestLimits_INV10_T08`; `FuzzCompile` không panic; `FuzzRoundTrip`: in cây ra chữ rồi phân tích lại ra đúng cây đó; `BenchmarkMatch`.
@@ -386,7 +386,7 @@ CREATE TABLE siem.rule_gaps (
 - **Khi hỏng:**
   - ClickHouse hoặc PostgreSQL chết: giữ mốc, thử lại; sống lại thì tính bù. Ngừng quá 72 giờ thì phần quá hạn thành khoảng hở.
   - Hết quyền giữa chừng: huỷ `context` của lần chạy; ghi muộn bị `lease_epoch` chặn. Commit không rõ kết quả: đọc lại `covered_until` rồi mới quyết.
-  - `stats` chạm trần, hoặc quá 2.000 cảnh báo một lần chạy: khoảng hở `limit`, luật đỏ, tính cửa sổ kế. Ca thứ hai vẫn ghi 2.000 thực thể nhiều sự kiện nhất.
+  - `stats` chưa đọc hết, quá số nhóm, hoặc quá 2.000 cảnh báo một lần chạy: khoảng hở `limit`, luật đỏ, tính cửa sổ kế. Ca thứ hai vẫn cảnh báo cho các nhóm giữ được; ca thứ ba vẫn ghi 2.000 thực thể nhiều sự kiện nhất.
   - Luật làm sập tiến trình: `started_at` còn đó, nên lần sau lùi 5 phút, 30 phút, rồi 6 giờ. Luật khác vẫn chạy.
   - Giờ ClickHouse lệch giờ PostgreSQL trên 5 giây: không dời mốc, báo động.
 - **Test:** `TestRule_LateEvents_INV07` (trễ 1 giờ, 25 giờ); `TestRule_Down80h_INV06`: 8 giờ đầu thành khoảng hở; `TestRule_FrozenWorker_INV14`: SIGSTOP 60 giây rồi cho chạy tiếp, lần ghi bị từ chối; `TestRule_KillEveryStep_INV05`; `TestRule_CrashBackoff_Nano14_T16` (ca nano số 14); `TestRule_RepeatedFailureIsVisible_Nano9` (nửa sau ca số 9); `TestRule_EmptyEntityStillAlerts` (ADR-0036 mục 2); `TestRule_ClockSkew10s`; `TestRuleFile_UnknownKey`; `TestLease_Synctest` với đồng hồ giả, gồm cả "chạy xong thì nhả quyền".
@@ -484,7 +484,7 @@ Năm dòng đầu là điều kiện thoát của kế hoạch cũ. Bốn dòng 
 | Trần 64 MiB tốn bao nhiêu RAM thật? | Lô 10.000 dòng một byte; so với lô 16 dòng 256 KiB | Hơn 5 lần: đổi 512 byte tính thêm mỗi dòng |
 | Đếm khác nhau chính xác tốn bao nhiêu RAM ở 24 giờ? | `uniqExact` trên 86,4 triệu mã 16 byte sinh bằng `numbers()`, không cần đĩa. [Tài liệu](https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/uniqexact) nói bộ nhớ tăng không giới hạn; riêng mã đã là 1,4 GB | Quá 4 GB: ADR-0024 phải cho đếm dòng ở khoảng đã đối soát sớm hơn 3A.4, hoặc luật cửa sổ dài bị giới hạn |
 | Một broker, `flush.messages=1`, gom 20 ms: bao nhiêu lô mỗi giây? | Lô 100 dòng; 1, 8, 32 client cùng lúc | Dưới 50 lô mỗi giây: mẫu cấu hình cho người gửi phải gom lô lớn hơn, và đo lại trước 5.3 |
-| Đặt `group.instance.id` cố định thì consumer bị SIGKILL quay lại nhanh hơn 45 giây không? | Bật trong `franz-go`, giết và đo, trên bản Kafka chốt ở G0-12 | Có: cân nhắc dùng cho bản thật, và 1.10 rút còn khoảng một phần ba |
+| Đặt `group.instance.id` cố định thì consumer bị SIGKILL quay lại nhanh hơn 45 giây không? | Bật trong `franz-go`, giết và đo, trên bản Kafka chốt ở G0-14 | Có: cân nhắc dùng cho bản thật, và 1.10 rút còn khoảng một phần ba |
 | IP ở cột kiểu IPv6 đọc ra có giống chữ của `netip` không? | 10.000 IP ngẫu nhiên, cả IPv4 nhúng | Khác: chuẩn hoá ở `storage`, nếu không hai đường tính lệch nhau |
 | 10.000 câu so hai đường mất bao lâu trong CI? | Chạy thử 1.000 câu trên runner | Quá 5 phút: mỗi lần push chạy 1.000 câu, đủ 10.000 ở lượt đêm |
 

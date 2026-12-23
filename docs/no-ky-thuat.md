@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 23/12/2026 (8):** ghi nguyên nhân của TD-22 và TD-25.
+
 **Thay đổi 23/12/2026 (7):** thêm TD-25.
 
 **Thay đổi 23/12/2026 (6):** TD-09 trả ở giai đoạn 3 thay vì 6, vì kho luật cần parser khai báo (ADR-0032).
@@ -39,7 +41,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-19 | Kafka nghẽn 30 giây thì cửa nhận hạ `/readyz`; có ba bản thì cả ba cùng bị loại | Lúc đó chỉ có một bản | Giai đoạn 0 | Đỏ | Đang nợ |
 | TD-20 | Bảng sự kiện không có `topic_id`, `partition`, `offset`: không đối soát được | Chưa có việc đối soát | Giai đoạn 0 | Đỏ | Đang nợ |
 | TD-21 | `events.norm` chỉ giữ 24 giờ: ClickHouse chết lâu hơn thì mất phần đã chuẩn hoá | Tiết kiệm đĩa lab | Giai đoạn 0 | Đỏ | Đang nợ |
-| TD-22 | Test `TestService_StopDuringOutage` trong `internal/alertcase` đỏ một lần trên CI ngày 22/12/2026, chạy lại thì xanh | Chưa rõ nguyên nhân | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-22 | Test `TestService_StopDuringOutage` trong `internal/alertcase` đỏ một lần trên CI ngày 22/12/2026, chạy lại thì xanh | `testkit.Topic` trả về trước khi mọi broker biết topic mới, nên lần ghi chuẩn bị gặp `UNKNOWN_TOPIC_OR_PARTITION`. Đọc từ log CI, chưa sửa | Giai đoạn 0 | Đỏ | Đang nợ |
 | TD-23 | `tenant` còn trong protobuf, khoá sắp xếp ClickHouse, khoá PostgreSQL và công thức định danh | Của kiến trúc nhiều tổ chức | Giai đoạn 0 | Đỏ | Đang nợ |
 | TD-24 | Lab gộp broker và controller Kafka vào một tiến trình | Nhẹ máy cho việc hằng ngày | Giai đoạn 4 | Vàng | Đang nợ |
-| TD-25 | Test tích hợp đỏ một lần trên CI ngày 23/12/2026 (`TestProduceSyncThenConsume`, `TestCommitPositions_MetadataSurvivesRestart`, `TestSink_StoreOutage`): broker đóng kết nối ngay lúc bắt tay; chạy lại thì xanh. Commit đó chỉ sửa tài liệu | Chưa rõ nguyên nhân. Nghi lab báo sẵn sàng trước khi broker nhận được client; xem cùng TD-22 | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-25 | Test tích hợp đỏ một lần trên CI ngày 23/12/2026 (`TestProduceSyncThenConsume`, `TestCommitPositions_MetadataSurvivesRestart`, `TestSink_StoreOutage`): broker đóng kết nối ngay lúc bắt tay; chạy lại thì xanh. Commit đó chỉ sửa tài liệu | Broker Kafka 4.4.0 chết vì lỗi nạp thư viện snappy đóng kèm ([đã tái hiện](nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md#2-kafka-và-snappy-td-25)); test tạo client trần thì nén bằng snappy. Cách sửa chờ G0-14 | Giai đoạn 0 | Đỏ | Đang nợ |

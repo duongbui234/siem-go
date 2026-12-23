@@ -199,7 +199,7 @@ samples: samples/sshd.ndjson          # dòng thô, sự kiện đúng, nguồn 
 - **Sáu cổng** của ADR-0032 chạy bằng máy. Cổng 4 kiểm ba điều: đổi chỗ IP nguồn và đích trong mẫu thì kết quả đổi theo đúng chỗ; giờ và loại hành động khác nhau khi mẫu khác nhau; 50 dòng rác ra 50 Base Event. Cổng 5: ít nhất 80% số IP, tên người dùng, tên máy đọc được trong mẫu phải nằm ở một trường nào đó.
 - **Che bí mật chạy trước parser**, trên cả dòng. Nhờ vậy `raw_data`, `unmapped` và mọi trường đều đã che, không sót chỗ nào. Chỉ thay phần giá trị bằng `***` nên JSON và khoá=giá trị vẫn đọc được. Sự kiện có cờ `siem.masked`. `event_id` đã tính ở `ingest` trên dòng gốc nên không đổi.
 - `sample` chọn theo `event_id`, không theo số ngẫu nhiên: đọc lại Kafka thì vẫn giữ đúng những dòng cũ. `drop` và `sample` có bộ đếm theo nguồn, hiện ở trang nguồn.
-- `split_array` ra nhiều sự kiện từ một dòng, nên mỗi sự kiện con cần `event_id` riêng: băm của `siem-v2`, `split`, `event_id` của dòng, số thứ tự phần tử. ADR-0024 chưa có công thức này; phải thêm ở khối 0.2.
+- `split_array` ra nhiều sự kiện từ một dòng, nên mỗi sự kiện con cần `event_id` riêng: băm của `siem-v2`, `split`, `event_id` của dòng, số thứ tự phần tử. Công thức có từ khối 0.2 (ADR-0036 mục 1).
 - **Báo định dạng đổi:** `jobs` mỗi 5 phút đếm theo nguồn: dòng không hiểu, dòng có khoá lạ, dòng thiếu trường `core`. So một giờ vừa qua với bảy ngày trước. Trường `core` từ trên 90% tụt dưới 50% thì báo, **kể cả khi không có khoá lạ nào** (ý 7 của báo cáo AiSOC). Báo một lần khi vào trạng thái, một lần khi ra; dưới 200 dòng thì ghi "chưa đủ mẫu".
 
 **Khi hỏng:**
@@ -299,7 +299,7 @@ geo_version LowCardinality(String)       -- "dbip-2026-12"
 **Hợp đồng:**
 
 - Luật tức thời chỉ được dùng bộ lọc, `where`, `eval`, `lookup`. Có `stats`, `sort`, "lần đầu thấy" thì bị từ chối lúc lưu.
-- Bản ghi trong topic `alert`: khoá là `signal_id`; header `kind` là `signal` hoặc `rule_health`. `signal_id` băm từ `signal-v1`, `rule_id`, `event_id`. ADR-0022 gọi đây là khoá cảnh báo; ADR-0036 đã sửa thành khoá tín hiệu.
+- Bản ghi trong topic `alert`: khoá là `signal_id`; header `kind` là `signal` hoặc `rule_health`. `signal_id` băm từ `signal-v1`, `install_id`, `rule_id`, `event_id`. ADR-0022 gọi đây là khoá cảnh báo; ADR-0036 đã sửa thành khoá tín hiệu.
 - Vòng một lô: đọc 500 bản ghi, khớp, ghi `alert`, chờ xác nhận, commit offset. Tập luật đổi nguyên bản ở ranh giới lô; tín hiệu ghi phiên bản luật và phiên bản bảng tra.
 - Luật xếp sẵn theo lớp OCSF nên mỗi sự kiện chỉ thử luật của lớp nó. Đo thử nháp trên máy này: 1.000 luật kiểu "đuôi là, chứa là" trên một sự kiện hết 8 micro giây.
 - Bỏ qua nguồn `findings`, trừ luật khai `dataset: signals`.

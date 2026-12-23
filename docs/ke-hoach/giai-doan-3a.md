@@ -437,9 +437,8 @@ wait: 5m           # chỉ cho luật "ít hơn N": chờ sau khi cửa sổ đ�
 3. Ghi tín hiệu vào `events.norm`, chờ xác nhận. Tín hiệu bị ngoại lệ chặn mang cờ và `exception_id`.
 4. Một giao dịch: nguội, upsert cảnh báo, outbox, số lần ngoại lệ chặn, mốc.
 
-Hai chỗ khác chữ của ADR-0036 mục 5, cần sửa ADR đó trước khi duyệt:
+ADR-0036 mục 5 đã theo thứ tự này. Còn một điều nó để lại cho giai đoạn này chốt:
 
-- ADR xét ngoại lệ **sau** khi ghi tín hiệu, nhưng ADR-0034 đòi tín hiệu mang cờ "bị ngoại lệ chặn". Phải xét trước.
 - Một cửa sổ đang mở được tính nhiều lần, số đếm lớn dần, mà `signal_id` không đổi. Ghi lại mỗi lần đổi thì luật cửa sổ 24 giờ ra hàng nghìn dòng cho một tín hiệu. Đề nghị: ghi lần đầu, rồi chỉ ghi lại khi số đếm đã **gấp đôi** lần ghi trước; người đọc lấy dòng mới nhất. Cái mất: số trên tín hiệu có thể thấp tới một nửa số thật. Số đúng nằm trên cảnh báo.
 
 **Nguội tính theo giờ sự kiện, nhìn cả hai phía.** Tín hiệu của cửa sổ W nhập vào cảnh báo C cùng luật, cùng thực thể khi `[C.window_start, C.quiet_until)` giao với `[W.start, W.end + nguội)`. Chỉ nhìn về phía trước thì log tới muộn mở ra một cửa sổ sớm hơn C, và một đợt tấn công thành hai cảnh báo. `quiet_until` chốt lúc tạo cảnh báo và không dài thêm: tấn công kéo dài thì mỗi 65 phút vẫn có một cảnh báo mới.
@@ -600,7 +599,7 @@ CREATE TABLE siem.source_addresses (
 | Hạn khoá API; ngoại lệ | 1 năm; 1 năm | Từ chối lúc tạo | Người viết chọn; ADR-0034 |
 | Tìm kiếm cùng lúc: mỗi `api`; mỗi người | 4; 3 | Xếp hàng; 429 khi quá 20 câu chờ | Đoán, đo cùng NFR-21 |
 | Một câu tìm: thời gian; bộ nhớ ClickHouse | 30 giây; 4 GB | `failed`, nói tên trần | Giai đoạn 1 |
-| Dòng về Go; số nhóm | 1.000.000; 100.000 | Số: lỗi. Danh sách: cờ | Giai đoạn 1, ADR-0036 |
+| Dòng về Go; số nhóm | 1.000.000; 100.000 | Số tính từ dữ liệu chưa đọc hết: lỗi. Quá số nhóm, hoặc danh sách bị cắt: cờ | Giai đoạn 1, ADR-0036 |
 | `sort` ở Go; `values`; đường trong `timechart … by` | 10.000 dòng; 100; 12, còn lại gộp "khác" | Cờ "chưa đủ" | Người viết chọn; ADR-0033; người viết chọn |
 | Kết quả lưu: một câu; giữ; tổng | 10.000 dòng hoặc 16 MiB; 24 giờ; 2 GB | Cờ; xoá; xoá cái cũ nhất | Đoán; đĩa hẹp |
 | Luồng SSE: mỗi `api`; mỗi luồng | 200; 5 phút | 503; tự nối lại | Đoán |

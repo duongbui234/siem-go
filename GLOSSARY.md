@@ -57,7 +57,7 @@ Một bản ghi thô đúng như nguồn gửi tới.
 _Tránh_: raw event
 
 **Sự kiện** (`ocsf.Event`):
-Log đã qua chuẩn hoá: có lớp OCSF và trường hệ thống. Mỗi log thành đúng một sự kiện.
+Log đã qua chuẩn hoá: có lớp OCSF và trường hệ thống. Một log thường thành một sự kiện; parser có thể tách nó thành nhiều. Tín hiệu và dòng kiểm toán của siem-go cũng được giữ như sự kiện.
 _Tránh_: event (trong văn bản tiếng Việt), bản ghi chuẩn hoá
 
 **Base Event**:
@@ -100,6 +100,10 @@ _Tránh_: replay, backfill
 
 **Tầng nóng**, **tầng lạnh**, **bản lưu**:
 Ba chỗ một sự kiện đi qua theo tuổi. Hai chỗ đầu tìm được ngay; bản lưu chỉ tìm được bằng truy vấn chạy nền.
+
+**Lớp thời hạn**:
+Nhóm nguồn có cùng số ngày giữ log. Mỗi nguồn thuộc đúng một lớp; đổi lớp chỉ có hiệu lực với log mới.
+_Tránh_: gói lưu trữ, storage tier, tầng (đó là tầng nóng, tầng lạnh)
 
 **Truy vấn**:
 Một câu trong ngôn ngữ của siem-go: bộ lọc rồi các lệnh nối bằng `|`.
@@ -146,11 +150,11 @@ Phần thời gian mà một luật không được tính, có lý do ghi lại.
 _Tránh_: gap (trong văn bản tiếng Việt), lỗi
 
 **Thực thể**:
-Đối tượng mà cảnh báo nói tới, ví dụ địa chỉ IP `45.9.1.2`.
+Đối tượng mà cảnh báo nói tới, ví dụ địa chỉ IP `45.9.1.2`. Luật khai thực thể bằng một hoặc hai trường. **Thực thể rỗng** là khi mọi trường đó đều thiếu.
 _Tránh_: entity (trong văn bản tiếng Việt), đối tượng
 
 **Tín hiệu**:
-Một lần luật khớp được ghi lại, dù sau đó nó có thành cảnh báo hay không.
+Một lần luật khớp được ghi lại, dù sau đó nó có thành cảnh báo hay không. Tính lại cùng cửa sổ thì vẫn là tín hiệu đó, với số đếm mới.
 _Tránh_: finding, match
 
 **Chế độ của luật**:
@@ -222,7 +226,7 @@ _Tránh_: gate (trong văn bản tiếng Việt), cửa nhận
 ## Vận hành
 
 **Bản cài**:
-Một hệ siem-go đầy đủ, phục vụ đúng một tổ chức, có một mã không đổi suốt đời.
+Một hệ siem-go đầy đủ, phục vụ đúng một tổ chức. **Mã bản cài** (`install_id`) của nó không đổi suốt đời.
 _Tránh_: tenant, instance
 
 **Kiểu cài**:

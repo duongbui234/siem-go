@@ -1,6 +1,6 @@
 # Giai đoạn 0: Chốt hợp đồng dữ liệu
 
-**Trạng thái:** Nháp để grill (23/12/2026). Chưa có mã.
+**Trạng thái:** Đang grill. Vòng 1 chốt 12 câu (ddevtk, 23/12/2026); vòng 2 còn G0-8, G0-11, G0-13, G0-14, có [số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md). Chưa có mã.
 
 **Cần xong trước:** không. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0025](../adr/0025-clickhouse-hai-ban-sao.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) (còn Đề xuất). **Tag khi xong:** không có.
 
@@ -82,7 +82,7 @@ Một dòng `sshd` tới cửa syslog TLS. `normalizer` bị giết đúng lúc 
 2. ingest: nguồn lấy từ chứng chỉ của kết nối            → source_id=web-01, source_auth=mtls
    event_id = 16 byte đầu của SHA-256(siem-v2, syslog, install_id, web-01, mã kết nối, 41)
                                                           → 6aa7d8d9e6c78289694051300d93f900
-   ghi ingest.raw, khoá = mã kết nối                      → partition 7
+   ghi ingest.raw, không khoá, rải đều                    → lần này là partition 7
 
 3. normalizer đọc partition 7, chuẩn hoá, ghi events.norm vào ĐÚNG partition 7
                                                           → offset 120
@@ -138,6 +138,8 @@ Tổng 20 ticket, sau khi LLD 02 được duyệt.
 
 Dấu hiệu của TD-25 khớp [lỗi 618 của snappy-java](https://github.com/xerial/snappy-java/issues/618): trên Alpine, hai luồng cùng nạp thư viện nén lần đầu thì tiến trình chết. [Bản vá](https://github.com/xerial/snappy-java/pull/632) có từ 1.1.10.8. Kafka 4.4.0 [đóng kèm 1.1.10.7](https://github.com/apache/kafka/blob/4.4.0/gradle/dependencies.gradle); Kafka 4.3.2 [đóng kèm 1.1.10.11](https://github.com/apache/kafka/blob/4.3.2/gradle/dependencies.gradle). Phía gửi snappy chỉ có thể là test: hai chỗ tạo client bằng `kgo.NewClient` trần, mà mặc định của `franz-go` là snappy. Mã sản phẩm dùng zstd.
 
+Đã tái hiện ngày 23/12/2026 bằng thư viện nằm trong image: bản kèm Kafka 4.4.0 chết 25 trên 520 lần, bản kèm 4.3.2 chết 0 trên 520 ([số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md#2-kafka-và-snappy-td-25)).
+
 **Chỗ chạm:** `internal/platform/testkit/testkit.go`, `internal/platform/kafkax/kafkax.go`, bốn tệp test tích hợp có client trần (`ingest/gateway`, `normalize`, `sink`, `alertcase`), `deploy/lab/compose.yaml`, `.github/workflows/ci.yml`, `.golangci.yml`, `internal/normalize/service.go`.
 
 **Hợp đồng:**
@@ -161,7 +163,7 @@ Dấu hiệu của TD-25 khớp [lỗi 618 của snappy-java](https://github.com
 
 ### 0.2 Công thức định danh
 
-**Việc:** Viết lại `internal/ids` theo [ADR-0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md) và [ADR-0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) mục 1 và 5. Hàm mới đứng cạnh hàm cũ; hàm cũ bị xoá khi 0.1 và 0.4 đã chuyển hết người gọi.
+**Việc:** Viết lại `internal/ids` theo [ADR-0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md) và [ADR-0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) mục 1, 5 và 6. Hàm mới đứng cạnh hàm cũ; hàm cũ bị xoá khi 0.1 và 0.4 đã chuyển hết người gọi.
 
 **Chỗ chạm:** `internal/ids/ids.go`, `ids_test.go`, `testdata/ids.json` (mới).
 
@@ -175,21 +177,23 @@ type (
 )
 
 // EntityField là một trường thực thể của luật; luật khai một hoặc hai trường (ADR-0034).
+// Các hàm dưới tự xếp theo Name, nên thứ tự khai trong tệp luật không đổi được khoá.
 type EntityField struct{ Name, Value string }
 
 func HTTPEventID(install uuid.UUID, sourceID, batchID string, line uint64, content []byte) EventID
 func SyslogEventID(install uuid.UUID, sourceID, connID string, record uint64) EventID
 func ConnectorEventID(install uuid.UUID, sourceID, recordID string, content []byte) EventID
 func SplitEventID(parent EventID, index uint64) EventID // parser tách một dòng thành nhiều sự kiện, 3B.2
+func AuditEventID(install uuid.UUID, seq uint64) EventID // dòng kiểm toán; sự kiện của tín hiệu dùng chính signal_id
 
-func InstantSignalID(ruleID string, event EventID) SignalID
-func ScheduledSignalID(ruleID string, entity []EntityField, windowStart time.Time) SignalID
-func NewAlertID(ruleID string, entity []EntityField, start time.Time) AlertID // start: đầu cửa sổ, hoặc đầu khoảng gộp
+func InstantSignalID(install uuid.UUID, ruleID string, event EventID) SignalID
+func ScheduledSignalID(install uuid.UUID, ruleID string, entity []EntityField, windowStart time.Time) SignalID
+func NewAlertID(install uuid.UUID, ruleID string, entity []EntityField, start time.Time) AlertID // start: đầu cửa sổ, hoặc đầu khoảng gộp
 
 func BlockToken(topicID [16]byte, partition int32, first, last int64, shard, refill uint32) string // 64 ký tự hex
 ```
 
-Không hàm nào trả lỗi: mọi giá trị đều băm được. Hai trường thực thể thì ghép theo thứ tự luật khai. HEC và OTLP dùng `HTTPEventID`. Giá trị mẫu, tính độc lập bằng Python, với `install_id` ở mục 1, nguồn `web-01`, dòng log ở mục 4:
+Không hàm nào trả lỗi: mọi giá trị đều băm được. Luật tức thời gặp thực thể rỗng thì truyền một trường tên `event_id`, giá trị là mã sự kiện dạng hex. HEC và OTLP dùng `HTTPEventID`. Giá trị mẫu, tính độc lập bằng Python, với `install_id` ở mục 1, nguồn `web-01`, dòng log ở mục 4:
 
 | Hàm | Đầu vào còn lại | Kết quả |
 |---|---|---|
@@ -198,9 +202,12 @@ Không hàm nào trả lỗi: mọi giá trị đều băm được. Hai trườ
 | `HTTPEventID` | như trên, nội dung là `x` | `b9d1b35d20ba1e92dde7d54b0937cc6a` |
 | `ConnectorEventID` | nguồn `aws-trail`, bản ghi `evt-7` | `4c895325de0bcf7f9e6da20770a08e91` |
 | `SplitEventID` | cha là `event_id` ở hàng đầu, phần tử 1 | `32adac2233a64e1e9cde8f134c19c49e` |
-| `InstantSignalID` | luật `ssh-brute-force`, `event_id` ở hàng đầu | `dfec71dfcd2e145d87731ef45445d3ee` |
-| `ScheduledSignalID` | luật trên, `src_endpoint.ip` = `203.0.113.9`, cửa sổ `2026-12-23T01:00:00Z` | `5a8b491ff11d89bcc89c01deac9ad50a` |
-| `NewAlertID` | như hàng trên | `df778bf5ba5861300164fc6465cbe6cdb4c27dfccce75699b2e9270ea4e753b9` |
+| `InstantSignalID` | luật `ssh-brute-force`, `event_id` ở hàng đầu | `593f485e40bd9805778ebfe49974033e` |
+| `ScheduledSignalID` | luật trên, `src_endpoint.ip` = `203.0.113.9`, cửa sổ `2026-12-23T01:00:00Z` | `5ca97bc4ecb635590378105f88b53fc3` |
+| `NewAlertID` | như hàng trên | `132311e678e47418eb01ebd1003e6f30d597641cdd382771240597249a90a915` |
+| `NewAlertID` | như trên, thêm trường `user.name` = `root`; đưa vào theo thứ tự nào cũng ra kết quả này | `3524ad7f030a966a02ad8d67a64a590ad102176303579883f3d05b8ce8df6067` |
+| `NewAlertID` | thực thể rỗng của luật tức thời: trường `event_id`, giá trị là mã ở hàng đầu, cùng giờ | `b39a355c5797d411b04b048b23df0597d3c8d3f734c417b5a9e9468682941d8d` |
+| `AuditEventID` | số thứ tự 42 | `cce0ca9fc1f70b0db85028a24bb7579d` |
 | `BlockToken` | topic `0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516`, partition 7, 120 đến 219, shard 0, đọc bù 0 | `b1279abaf6bcca19aa21ff7acbecc62c0304c8151078eeedacb6f427d6a75b42` |
 
 **Khi hỏng:** hàm thuần, không phụ thuộc gì. Rủi ro duy nhất là ai đó đổi công thức mà không biết; test mẫu chặn việc đó.
@@ -210,6 +217,7 @@ Không hàm nào trả lỗi: mọi giá trị đều băm được. Hai trườ
 - `TestIDs_Golden_INV11_T27`: mọi hàng của bảng trên.
 - `TestHTTPEventID_SameBatchOtherContent_T32`: cùng mã lô, khác nội dung thì khác mã.
 - `FuzzParts_Unambiguous_T27`: hai dãy phần khác nhau không bao giờ ra cùng chuỗi byte; mẫu gốc có `("a|b","c")` và `("a","b|c")`.
+- `TestEntityOrder_SameKey_INV05`: đảo hai trường thực thể thì khoá không đổi.
 - `TestEventID_RetrySameBatch_INV11`: gửi lại lô ba lần, mã không đổi. Connector đọc lại một trang ba lần cũng vậy.
 
 **Bài học Go:** kiểu riêng để trình biên dịch bắt lỗi (`EventID` không truyền nhầm vào chỗ `SignalID` được, dù cùng là 16 byte; TypeScript coi hai kiểu cùng hình là một). Gói `encoding/binary` (`binary.BigEndian.AppendUint32`) và cách `append` dùng lại bộ nhớ. `hash.Hash` là một `io.Writer`. Golden test: so kết quả với giá trị mẫu cố định, như snapshot của Jest nhưng không tự cập nhật.
@@ -223,7 +231,7 @@ Không hàm nào trả lỗi: mọi giá trị đều băm được. Hai trườ
 1. `install.id`, `install.profile`, schema `siem`, role `siem_app`, bảng `siem.install`. `alertcase` chuyển sang schema mới, chưa đụng tenant.
 2. Bảng `siem.events` theo khoá sắp xếp đã đo trước LLD (mục 8), và hai tài khoản. `event-sink` ghi bảng mới; `chquery.Query` bỏ tham số tenant.
 3. `alertcase` bỏ cột tenant, dùng `NewAlertID` mới; khoá topic `alert` thành khoá cảnh báo. Gói này **ở lại tới 1.9**, vì phần thay nó chưa có.
-4. Protobuf thêm `install_id`, `source_auth`. `ingest`, `normalizer`, `event-sink` thôi dùng tenant. Khoá `ingest.raw` thành mã kết nối. Khoá phải đổi ở đây chứ không đợi 0.5, vì khoá cũ có tenant bên trong.
+4. Protobuf thêm `install_id`, `source_auth`. `ingest`, `normalizer`, `event-sink` thôi dùng tenant. Bỏ khoá của `ingest.raw` ở đây chứ không đợi 0.5, vì khoá cũ có tenant bên trong.
 5. Xoá trường cũ khỏi protobuf (giữ chỗ số và tên), xoá phần khai tenant trong `loggen`, xoá `internal/tenant`, sửa bảng gói trong [kien-truc.md](../kien-truc.md) mục 3.2.
 
 **Chỗ chạm:** `internal/platform/config`, `internal/platform/pgdb/pgmigrate`, `internal/siemctl`, `migrations/`, `internal/storage/chquery`, `internal/sink/{row,writer}`, `internal/alertcase`, `internal/ingest/{envelope,identity,publish}`, `internal/normalize` (gồm `catalog`), `internal/loggen`, `api/proto`, `gen/`, `buf.yaml`.
@@ -248,11 +256,12 @@ CREATE TABLE siem.events (
     INDEX idx_ingest_time ingest_time TYPE minmax GRANULARITY 1,
     INDEX idx_raw lower(raw_data) TYPE text(tokenizer = 'splitByNonAlpha')
     -- topic_id, partition, offset thêm ở 0.3
-) ENGINE = ReplicatedMergeTree                          -- một bản sao, Keeper nhúng: G0-11
+) ENGINE = ReplicatedMergeTree                          -- một bản sao, Keeper nhúng: G0-11, vòng 2
 PARTITION BY (storage_class, toDate(received_at))
-ORDER BY (toStartOfHour(time), class_uid, source_id, time)   -- G0-8
+ORDER BY (toStartOfHour(time), class_uid, source_id, time)   -- G0-8, vòng 2
 TTL expires_at DELETE
 SETTINGS storage_policy = 'siem_hot', ttl_only_drop_parts = 1,
+         fsync_after_insert = 1, fsync_part_directory = 1,   -- không có thì mất điện là mất khối: G0-11, vòng 2
          replicated_deduplication_window = 50000,
          replicated_deduplication_window_seconds = 14400;    -- mặc định 3600 sẽ cắt ngắn trần 50.000 khối
 
@@ -274,6 +283,7 @@ Quyết định nhỏ, không hỏi:
 - **Một chỉ mục toàn văn**, trên `raw_data`. Loại `text` [đã chính thức từ ClickHouse 26.2](https://clickhouse.com/docs/engines/table-engines/mergetree-family/textindexes). [RFC-0001](../rfc/0001-kho-su-kien-cot-json.md) đã đo: hai chỉ mục tốn 348 MiB cho 10 triệu dòng.
 - **Bỏ bốn cột:** `tenant_id`; `cold_at` (tầng lạnh thêm ở 4.5); `ioc_labels`, vì ADR-0032 không ghi nhãn IP xấu vào sự kiện; `ingest_attempt_id`, vì 16 byte ngẫu nhiên không nén được và không ai đọc. `received_at` khác nhau đã đủ phân biệt "gửi lại" với "xử lý lại".
 - **Bỏ tầng `cold` khỏi bảng.** Hôm nay nó chỉ là một thư mục **trên cùng ổ đĩa**, nên không tiết kiệm được gì. Mà ClickHouse bắt chính sách lưu mới phải chứa mọi đĩa của chính sách cũ: giữ nó thì tới 4.5 không đổi sang S3 được, chỉ thêm được tầng thứ ba. Mất: không tập được việc chuyển tầng cho tới 4.5, và số ngày ở ổ nóng khác nhau theo lớp cũng chờ tới đó.
+- **`expires_at` và TTL có thể chỉ là tạm.** Câu G4-6 đề nghị để `jobs` bỏ cả phân vùng thay cho TTL. Cột phân vùng ở đây hợp với cả hai cách.
 - **Lớp thời hạn khai ở từng nguồn** (`storage_class` trong tệp nguồn, thành cột của `siem.sources` ở 1.1). Hôm nay nó gắn với tenant.
 - **Hàng đợi của `ingest` chia theo nguồn**, 8 MiB mỗi nguồn, cộng một trần tổng 64 MiB. Một nguồn ồn chỉ làm nghẽn chính nó.
 - **`install_id` có ba ca.** Cấu hình có mã, bảng trống: ghi mã của cấu hình. Cả hai trống: `siemctl migrate up` sinh mã và in ra dòng cần chép. Cả hai có mà lệch: lỗi. Tệp cấu hình mẫu của lab và CI ghi sẵn một mã, nên dựng lại lab không đổi `event_id`.
@@ -283,10 +293,10 @@ Quyết định nhỏ, không hỏi:
 **Khi hỏng:**
 
 - `install.id` trống thì tiến trình không khởi động. Khác `siem.install` thì mọi target **có** nối PostgreSQL từ chối chạy.
-- `ingest` không được nối PostgreSQL (INV-15), `normalizer` và `event-sink` cũng chưa cần. Lệch giữa hai bên thì bên đọc thấy ngay, vì mỗi bản ghi mang `install_id`: nó **dừng, giữ offset**, lỗi nêu hai mã đang lệch. Không đẩy vào topic lỗi, vì đây là cấu hình sai chứ không phải dữ liệu hỏng: một `normalizer` cấu hình sai sẽ đổ hết log tốt vào đó, và topic lỗi chỉ giữ 14 ngày. **Cái mất:** một `ingest` cấu hình sai làm cả đường đứng lại chờ người. Từ 1.2, bản chụp nguồn mang theo `install_id` nên `ingest` tự từ chối trước khi ghi.
+- `ingest` không được nối PostgreSQL (INV-15), `normalizer` và `event-sink` cũng chưa cần. Lệch giữa hai bên thì bên đọc thấy ngay, vì mỗi bản ghi mang `install_id`: nó **dừng, giữ offset**, lỗi nêu hai mã đang lệch. Không đẩy vào topic lỗi, vì đây là cấu hình sai chứ không phải dữ liệu hỏng: một `normalizer` cấu hình sai sẽ đổ hết log tốt vào đó, và topic lỗi chỉ giữ 14 ngày. Lối ra: khai mã lạ vào `install.accept_ids` thì các bản ghi đó được xử lý bình thường, có số đếm (ADR-0036 mục 8). **Cái mất:** một `ingest` cấu hình sai làm cả đường đứng lại chờ người, và Kafka chỉ đệm được trong thời gian giữ của nó. Từ 1.2, bản chụp nguồn mang theo `install_id` nên `ingest` tự từ chối trước khi ghi.
 - INSERT vắt qua nửa đêm tạo hai mảnh, chết ở giữa rồi ghi lại cùng token: mảnh đã có bị bỏ, mảnh thiếu được thêm. Có test.
 
-**Test:** `TestStartup_InstallID` (ba ca ở trên); `TestStartup_WrongClickHouseVolume`; `TestNormalize_InstallMismatchStops`; `TestIngest_NoisySourceDoesNotBlockOthers`; `TestEvents_RetryAcrossMidnight_INV11`; `TestIngest_SourceFromConnectionNotLog_T01` (dòng log tự khai nguồn khác, không có hiệu lực); `TestStorage_IPMissingVsMapped`; mọi test tích hợp cũ.
+**Test:** `TestStartup_InstallID` (ba ca ở trên); `TestStartup_WrongClickHouseVolume`; `TestNormalize_InstallMismatchStops` (dừng, không mất bản ghi nào; khai `accept_ids` rồi chạy lại thì vào kho đủ); `TestIngest_NoisySourceDoesNotBlockOthers`; `TestEvents_RetryAcrossMidnight_INV11`; `TestIngest_SourceFromConnectionNotLog_T01` (dòng log tự khai nguồn khác, không có hiệu lực); `TestStorage_IPMissingVsMapped`; mọi test tích hợp cũ.
 
 **Bài học Go:** refactor lớn theo lỗi biên dịch: đổi chữ ký ở gói dưới cùng, rồi đi theo danh sách lỗi của `go build` tới khi hết. Giống `tsc --noEmit` sau khi đổi một interface, nhưng Go còn bắt cả import thừa.
 
@@ -317,7 +327,7 @@ INDEX idx_offset `offset` TYPE minmax GRANULARITY 1
 
 **Bài học Go:** mảng `[16]byte` là giá trị, so bằng `==` và làm khoá map được; slice thì không.
 
-**Xong khi:** test `_INV11` trên xanh, và số byte thật mỗi dòng của ba cột đã ghi vào LLD 02.
+**Xong khi:** test `_INV11` trên xanh, và số byte thật mỗi dòng của ba cột đã ghi vào LLD 02 (đo thử: 2,2 byte).
 
 ### 0.4 Token khối ghi
 
@@ -353,12 +363,13 @@ INDEX idx_offset `offset` TYPE minmax GRANULARITY 1
 install:
   id: 6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10
   profile: lab        # single | lab | cluster
-  design_eps: 8       # tải thiết kế, dùng để tính retention.bytes
+  design_eps: 8       # tải thiết kế, dùng để tính retention.bytes; con số chờ G0-13
+  accept_ids: []      # mã bản cài lạ mà người vận hành cho qua, ADR-0036 mục 8
 ```
 
 | Topic | Partition | Khoá | Giữ |
 |---|---|---|---|
-| `ingest.raw` | 12 | Không có với HTTP; syslog theo G0-12 | 72 giờ theo byte, tối đa 7 ngày |
+| `ingest.raw` | 12 | Không có, với cả HTTP và syslog; producer rải đều theo từng lô | 72 giờ theo byte, tối đa 7 ngày |
 | `events.norm` | 12 | Như bản ghi vào; `normalizer` chỉ định **đúng số partition** của bản ghi vào | Như trên |
 | `alert` | 6 | Khoá cảnh báo | 7 ngày, tối đa 8 MB mỗi partition ở lab, 1 GB ở 1.000 EPS |
 | `ingest.raw.dlq`, `events.norm.dlq` | 3 | Khoá cũ | 14 ngày, tối đa 16 MB mỗi partition ở lab, 2 GB ở 1.000 EPS |
@@ -367,7 +378,7 @@ Topic lỗi có trần byte vì parser hỏng là **mọi** bản ghi chảy và
 
 `normalizer` dùng chung một producer cho `events.norm` và topic lỗi, nên cách chọn partition phải khai **theo topic**: chỉ định đúng số cho `events.norm`, băm khoá cho topic lỗi. Dùng chung một cách thì bản ghi hỏng ở partition 11 trỏ vào partition không có của topic lỗi và kẹt cả lô.
 
-`retention.bytes = design_eps × byte mỗi sự kiện × 259.200 giây ÷ hệ số nén ÷ 12`, với 1 KB cho `ingest.raw` và 2,5 KB cho `events.norm`. Bảng dưới lấy hệ số nén 4, **là một ước lượng**:
+`retention.bytes = design_eps × byte mỗi sự kiện × 259.200 giây ÷ hệ số nén ÷ 12`, với 1 KB cho `ingest.raw` và 2,5 KB cho `events.norm`. Bảng dưới lấy hệ số nén 4. **Số đo ngày 23/12/2026 cho thấy hệ số này sai**; bảng sẽ tính lại khi chốt G0-13:
 
 | `design_eps` | `ingest.raw` mỗi partition | `events.norm` mỗi partition | Cả hai, mỗi broker |
 |---|---|---|---|
@@ -376,8 +387,8 @@ Topic lỗi có trần byte vì parser hỏng là **mọi** bản ghi chảy và
 
 Hai điều làm 72 giờ co lại, và cả hai phải in ra cùng con số:
 
-- **Tải không rải đều.** Mỗi partition có trần riêng. Một kết nối syslog dồn hết vào một partition thì chỉ còn 6 giờ ở 8 EPS, và khoảng 3 phút ở 1.000 EPS. Đoạn cũ bị xoá kể cả khi chưa ai đọc, cho tới khi 2.2 thêm mức dừng ghi 90%. Đây là câu G0-12.
-- **Tải thấp thì nén kém.** Kafka nén theo từng lô. Ở 8 EPS, gom 20 ms gần như luôn ra lô một bản ghi, nên hệ số 4 gần chắc là sai ở lab. Phải đo ở đúng `design_eps` (mục 8) rồi mới chốt bảng.
+- **Tải vượt mức thiết kế.** Đoạn cũ bị xoá kể cả khi chưa ai đọc, cho tới khi 2.2 thêm mức dừng ghi 90%. Tải không rải đều cũng vậy, vì mỗi partition có trần riêng; bỏ khoá syslog (G0-12) đã gỡ nguyên nhân lớn nhất.
+- **Tải thấp thì nén kém.** Kafka nén theo từng lô. Ở 8 EPS, gom 20 ms gần như luôn ra lô một bản ghi: hệ số đo được là 0,95 với `ingest.raw` và 1,3 với `events.norm`. Ở 1.000 EPS là 3,2 và 4,6.
 
 `segment.bytes` bằng 1/8 của `retention.bytes`, từ 1 MB tới 1 GB, vì [Kafka xoá nguyên từng tệp](https://kafka.apache.org/43/configuration/topic-configs/): để mặc định 1 GB thì một partition đặt 43 MB vẫn phình tới 1 GB.
 
@@ -397,7 +408,7 @@ Bỏ `sink.watermark` gồm: gói `internal/sink/watermark`, cổng chờ trư�
 - Kafka chậm: bộ đệm producer có trần byte. Đầy thì syslog ngừng đọc socket, người gửi tự chờ.
 - Kiểu cài `single`: dòng log khởi động và `/readyz` ghi "bản cài này không chịu được mất máy".
 
-**Test:** `TestTopicCheck_RejectsWeakTopic_F14` (bảng: 1 bản sao, `min.insync.replicas=1`, sai số partition, giữ thiếu; mỗi hàng lỗi nêu tên topic, giá trị đang có, giá trị cần); `TestNormalizer_KeepsPartition` và `TestNormalizer_BadRecordFromLastPartition` (bản ghi hỏng ở partition 11 vẫn vào topic lỗi, offset đi tiếp); `TestNormalizer_RecordTooLarge`; `TestRetentionBytes` (hai hàng của bảng trên); `TestProducer_BufferIsBounded_INV10`; `TestApp_KafkaDownAtStart` (bật lại với topic một bản sao: không bản ghi nào được ghi, tiến trình thoát).
+**Test:** `TestTopicCheck_RejectsWeakTopic_F14` (bảng: 1 bản sao, `min.insync.replicas=1`, sai số partition, giữ thiếu; mỗi hàng lỗi nêu tên topic, giá trị đang có, giá trị cần); `TestNormalizer_KeepsPartition` và `TestNormalizer_BadRecordFromLastPartition` (bản ghi hỏng ở partition 11 vẫn vào topic lỗi, offset đi tiếp); `TestNormalizer_RecordTooLarge`; `TestIngest_OneConnectionSpreads` (một kết nối syslog, 12 partition đều có bản ghi); `TestRetentionBytes` (hai hàng của bảng trên); `TestProducer_BufferIsBounded_INV10`; `TestApp_KafkaDownAtStart` (bật lại với topic một bản sao: không bản ghi nào được ghi, tiến trình thoát).
 
 **Bài học Go:** struct và slice làm bảng cấu hình thay cho script shell; phép tính có kiểu bắt được nhầm đơn vị.
 
@@ -431,9 +442,8 @@ Số đo `siem_dependency_up{target, dependency}` nhận 0 hoặc 1. **Cái mấ
 
 | Trần | Giá trị | Chạm thì sao | Số từ đâu |
 |---|---|---|---|
-| Kafka trên đĩa, lab | Khoảng 2,2 GB mỗi broker: 1,8 cho hai topic chính, 0,15 cho ba topic còn lại, phần còn lại là đoạn đang ghi dở | Đoạn cũ bị xoá dù chưa đọc; dừng ghi trước lúc đó là việc của 2.2 | ADR-0030 |
-| Thời gian giữ của lab, tải rải đều | 72 giờ ở 8 EPS, khoảng 35 phút ở 1.000 EPS | Như trên | Tính, hệ số nén 4 chờ đo |
-| Như trên, mọi log dồn vào một partition | 6 giờ ở 8 EPS, khoảng 3 phút ở 1.000 EPS | Như trên | Chia 12 |
+| Kafka trên đĩa, lab | Kế hoạch cũ: 2,2 GB mỗi broker, trong đó 1,8 cho hai topic chính. Đo ra: hai topic chính cần 2,5 GB ở 8 EPS, 1,6 GB ở 5 EPS. Chờ G0-13 | Đoạn cũ bị xoá dù chưa đọc; dừng ghi trước lúc đó là việc của 2.2 | ADR-0030 |
+| Thời gian giữ của lab, tải rải đều | 72 giờ ở 8 EPS, khoảng 35 phút ở 1.000 EPS | Như trên | Tính với hệ số nén 4, đã đo thấy sai; tính lại sau G0-13 |
 | Một bản ghi Kafka | 1 MiB | `ingest`: mất, có số đếm. `normalizer`: vào topic lỗi | Đang có trong `lab-topics.sh` |
 | Hàng đợi của một nguồn trong `ingest` | 8 MiB | Ngừng đọc socket của nguồn đó | Đang có, hôm nay tính theo tenant |
 | Bộ đệm producer | 64 MiB mỗi tiến trình | Chặn người ghi: `ingest` ngừng đọc socket, `normalizer` ngừng đọc Kafka | Đoán, chờ đo |
@@ -462,106 +472,86 @@ Bài 2 không chứng minh hết chập chờn: một lỗi xảy ra 1 trên 10 
 **Rủi ro:**
 
 - **0.1 chạm khoảng 48 tệp mã, 96 tệp nếu kể cả test, migration và script, với gần 750 chỗ nhắc tenant.** Giảm bằng năm ticket ở trên, mỗi ticket xanh riêng.
-- **Hệ số nén 4 lần và 2,5 KB mỗi sự kiện chuẩn hoá là ước lượng.** Sai gấp đôi thì "72 giờ" chỉ còn 36. Đo sơ bộ trước LLD (bảng dưới), số thật đo ở 5.4 bằng log thật; tới 2.2 thì có số đo phần đã đầy.
+- **Số byte mỗi sự kiện mới đo bằng `loggen`, dòng log trung bình 310 byte.** Log Windows thật dài hơn nhiều, nên "72 giờ" sẽ ngắn lại theo. Số thật đo ở 5.4; tới 2.2 thì có số đo phần đã đầy.
 - **Bản ghi syslog bị Kafka từ chối hẳn (ví dụ quá 1 MiB) vẫn là mất**, chỉ còn số đếm và dòng log. Syslog không có chỗ trả lời người gửi. Giai đoạn này chỉ bịt nhánh "topic chưa thấy".
 
-**Phải thử trước:**
+**Đã thử ngày 23/12/2026**, cách đo và giới hạn ở [báo cáo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md):
+
+| Câu hỏi | Kết quả | Dẫn tới |
+|---|---|---|
+| Broker 4.4.0 chết vì snappy có tái hiện được không? | Có: 25 trên 520 lần; 4.3.2: 0 trên 520. Gửi qua mạng thì chưa trúng lần nào | G0-14 giữ đề nghị A |
+| Kafka 4.3.2 có nhận mọi cấu hình bền của ADR-0021 không? | Có, giống 4.4.0, kể cả ELR (cơ chế nhớ bản sao đủ dữ liệu) | Như trên |
+| Hệ số nén thật ở 8 và 1.000 EPS? | 0,95 và 1,3 ở 8 EPS; 3,2 và 4,6 ở 1.000 EPS | G0-13 tính lại |
+| ClickHouse với Keeper nhúng có chịu được mất điện như `MergeTree` không? | Hai engine như nhau: không fsync thì đều mất gần hết khối vừa ghi, có fsync thì đều không mất. Không lần nào thành chỉ đọc | G0-11 thêm điều kiện fsync |
+| Khoá sắp xếp nào? | Khoá A chậm hơn quá 2 lần ở một câu trong chín | G0-8 giữ đề nghị A |
+| Ba cột vị trí tốn bao nhiêu, chỉ mục trên `offset` có ích không? | 2,2 byte mỗi dòng; bỏ được 97% số dòng | Giữ thiết kế 0.3 |
+| `buf` mức `WIRE_JSON` cho xoá trường đã giữ chỗ? | Có; quên giữ chỗ thì báo lỗi | Giữ thiết kế 0.1 |
+
+**Còn phải thử khi viết LLD:**
 
 | Câu hỏi | Cách thử | Kết quả nào thì đổi thiết kế |
 |---|---|---|
-| Broker 4.4.0 chết vì snappy có tái hiện được không? 4.3.2 thì sao? | 20 lần: dựng broker mới, hai client gửi khối snappy cùng lúc. Làm trên cả hai bản | 4.3.2 cũng chết, hoặc 4.4.0 không chết lần nào: đoán sai gốc, G0-14 hỏi lại |
-| Kafka 4.3.2 có nhận mọi cấu hình bền của ADR-0021 không (`min.insync.replicas` ở topic, cơ chế ELR nhớ bản sao đủ dữ liệu)? | Chạy lại phép thử ngày 22/12/2026 | Khác thì giữ 4.4.0 và chỉ cấm snappy |
-| Hệ số nén thật ở 8 EPS và ở 1.000 EPS, gom 20 ms? | `loggen` 10 phút mỗi mức vào một topic thử, lấy byte trên đĩa chia byte trước nén | Dưới 2 ở lab: tính bằng số đo được, và hạ `design_eps` của lab cho vừa 2 GB |
-| Một ClickHouse với Keeper nhúng có chịu được mất điện như `MergeTree` không? | Ghi liên tục, giết ngang nhiều lần, rồi cắt điện giả; đếm `event_id`, xem bảng có vào chế độ chỉ đọc không | Kẹt chỉ đọc mà phải có người gỡ: G0-11 đổi sang B |
-| Khoá sắp xếp nào? | 10 triệu dòng (khoảng 1,3 GB mỗi bảng), ba khoá, năm câu: một giờ gần nhất; một nguồn trong 24 giờ; một IP trong 7 ngày; `ingest_time` trong 10 phút; một dải offset | Khoá đề nghị chậm hơn khoá khác quá 2 lần ở hai câu trở lên |
-| Ba cột vị trí tốn bao nhiêu byte mỗi dòng, và chỉ mục nhỏ trên `offset` có bỏ được khối không? | Cùng bảng trên, xem `system.columns` và `EXPLAIN indexes = 1` | Trên 4 byte mỗi dòng, hoặc đối soát phải quét cả ngày: xét thêm một bản sắp theo offset (projection) ở 2.1 |
 | Khối gửi lại sau khi đã ghi được một trong hai phân vùng | Chết giữa hai mảnh, gửi lại cùng token | Mảnh đã có bị nhân đôi: cắt khối theo ngày nhận trước khi INSERT |
-| `buf breaking` mức `WIRE_JSON` cho xoá trường đã giữ chỗ | Xoá một trường ở bản chưa commit, chạy `make proto` | [Tài liệu](https://buf.build/docs/breaking/rules/) nói được; không được thì dùng `ignore_only` cho đúng commit đó |
 | Xoá topic lúc `event-sink` đang tắt | Commit, tắt, xoá, tạo lại, bật | Offset cũ còn: đọc sẽ nhảy cóc, phải so `topic_id` với metadata của commit |
+| Mất điện khi mảnh cũ đã bị dọn sau lúc gộp (quá 8 phút) | Ghi, chờ gộp và dọn, cắt điện | Mất dữ liệu: bật thêm fsync cho lúc gộp |
 
 ## 9. Câu cần chốt khi grill
 
-Trả lời "đồng ý" là nhận đề nghị.
+### Vòng 1: đã chốt (ddevtk, 23/12/2026)
 
-### Vòng 1
-
-Năm câu đầu là năm mục của [ADR-0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md). Đồng ý cả năm thì ADR đó thành "Chấp nhận".
-
-➡️ **Đề nghị: đồng ý** cho cả năm.
-
-| Câu | Nội dung | Vì sao | Cái mất |
+| Câu | Chốt | Đã loại | Cái mất |
 |---|---|---|---|
-| **G0-1.** Mã sự kiện cho connector, HEC, OTLP, và dòng bị tách | Connector băm mã bản ghi của hãng cùng nội dung; HEC và OTLP dùng công thức HTTP; parser tách một dòng thành nhiều sự kiện thì mã con băm từ mã cha và số thứ tự | Connector đọc gối lại mà không đếm hai lần | Phần lớn bên gửi HEC và OTLP không có mã lô, nên gửi lại thành hai sự kiện; trang nguồn sẽ đếm và báo |
-| **G0-2.** Thực thể rỗng thì không áp thời gian nguội | Mười máy cùng thiếu trường IP không được chung một lần im lặng | Im nhầm chín máy là bỏ sót tấn công | Một luật trên nguồn cứ thiếu trường có thể ra 288 cảnh báo mỗi ngày |
-| **G0-3.** Số bị thiếu là lỗi, danh sách bị cắt thì có cờ | `stats count()` chạm trần thì báo lỗi; bảng sự kiện chạm trần thì trả phần đã có kèm cờ "chưa đủ" | Không ai đọc nhầm số thiếu thành số thật | Câu `stats` quá rộng không có số tạm |
-| **G0-4.** GeoIP ghi thêm toạ độ | Bốn cột kinh độ, vĩ độ cho hai đầu kết nối, thêm ở 3B.3 | Vị trí của IP lúc đó, tra lại sau thì sai | Bốn cột số thực; toạ độ chỉ đúng cỡ thành phố |
-| **G0-5.** Khoá và đường đi của tín hiệu | `jobs` ghi tín hiệu vào `events.norm` với nguồn `findings`, rồi mới mở giao dịch cảnh báo; khoá như bảng ở 0.2 | Tín hiệu dùng chung đường ghi và đối soát với sự kiện | `jobs` thành người ghi thứ hai của `events.norm`; Kafka chết thì luật theo lịch dừng theo |
+| **G0-1.** Mã sự kiện cho connector, HEC, OTLP, dòng bị tách | Connector băm mã bản ghi của hãng cùng nội dung; HEC và OTLP dùng công thức HTTP; mã con băm từ mã cha và số thứ tự | | Bên gửi HEC, OTLP không có mã lô thì gửi lại thành hai sự kiện; trang nguồn đếm và báo |
+| **G0-2.** Thực thể rỗng | Không áp thời gian nguội. Ở luật tức thời, lấy `event_id` làm thực thể | | Luật theo lịch: tới 288 cảnh báo mỗi ngày. Luật tức thời quá rộng: một cảnh báo mỗi sự kiện, tới trần mỗi phút |
+| **G0-3.** Số bị thiếu | Chưa đọc hết: lỗi. Đọc hết nhưng quá số nhóm: trả nhóm giữ được kèm cờ; luật vẫn cảnh báo cho các nhóm đó và ghi khoảng hở. Danh sách bị cắt: cờ | Quá số nhóm cũng là lỗi: kẻ tấn công đẻ thêm tên giả là làm mù được luật | Câu `stats` quá rộng không có số tạm; chạm trần nhóm thì phải đọc hai lần |
+| **G0-4.** Toạ độ GeoIP | Thêm bốn cột ở 3B.3 | | Bốn cột số thực; toạ độ chỉ đúng cỡ thành phố |
+| **G0-5.** Đường đi của tín hiệu | Xét ngoại lệ, ghi tín hiệu vào `events.norm`, rồi mở giao dịch cảnh báo. Một tín hiệu có thể có nhiều dòng, đọc dòng mới nhất | | `jobs` thành người ghi thứ hai của `events.norm`; Kafka chết thì luật theo lịch dừng theo |
+| **G0-6.** Cỡ `alert_id` | 32 byte, cả token khối ghi | 16 byte: phải sửa ràng buộc, API, hợp đồng | Mã cảnh báo dài gấp đôi |
+| **G0-7.** Phá sạch hay chuyển dần | Phá sạch: sửa thẳng migration cũ, giữ chỗ số và tên trường protobuf, `buf` từ `FILE` sang `WIRE_JSON` | Chuyển dần: đằng nào cũng phải chép cả bảng, `tenant_id` nằm mãi trong hợp đồng | Mọi log trong lab; `buf` thôi báo khi xoá cả một message |
+| **G0-9.** Thời hạn giữ theo nguồn | Phân vùng theo (lớp thời hạn, ngày nhận), tối đa 8 lớp | Một thời hạn chung: sau này muốn theo nguồn thì phải chép cả bảng | Đổi thời hạn chỉ áp cho log mới, nên rút ngắn không giải phóng đĩa ngay |
+| **G0-10.** Dòng gốc lưu mấy lần | Một lần; `storage` ghép lại khi đọc | Hai lần: tốn đĩa mãi mãi | `ocsf_json` đứng một mình thì thiếu dòng gốc và `unmapped` |
+| **G0-12.** Khoá Kafka của syslog | Bỏ khoá, rải đều 12 partition | Khoá theo kết nối: 72 giờ co còn 6 giờ với một tường lửa lớn | `normalizer` không ghép được nhiều dòng thành một sự kiện, ví dụ auditd |
+| **G0-15.** Bản ghi mang `install_id` khác (câu mới) | Dừng, giữ offset; lối ra là `install.accept_ids` | Đẩy vào topic lỗi: cấu hình sai là đổ hết log tốt vào đó | Cả đường xử lý đứng chờ người |
 
-**G0-6. `alert_id` dài bao nhiêu?** ADR-0024 viết mọi định danh lấy 16 byte. Mã, ràng buộc PostgreSQL và hợp đồng dùng chung đang là 32 byte, viết ra 64 ký tự.
+Câu mới thứ hai, về khoá tín hiệu và cảnh báo: thêm `install_id`, xếp trường thực thể theo tên. Các chỗ này ghi ở [ADR-0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), trừ G0-7, G0-9, G0-10 không đổi ADR nào.
 
-- **A.** 32 byte. Được: không đổi gì, mọi kế hoạch sau đã viết theo. Mất: mã dài trong địa chỉ trang và email; khác chữ của ADR-0024 nên phải thêm một mục vào ADR-0036.
-- **B.** 16 byte. Được: một cỡ cho mọi định danh, địa chỉ ngắn một nửa. Mất: sửa ràng buộc, API và hợp đồng dùng chung.
-
-➡️ **Đề nghị: A**, vì không có lợi ích kỹ thuật nào đáng để sửa; cả hai cỡ đều gần như không thể trùng do tình cờ. **Cái mất:** mã cảnh báo dài gấp đôi.
-
-**G0-7. Phá sạch một lần, hay chuyển dần?** Trong lab chưa có dữ liệu nào phải giữ. Khi bạn dùng thật thì có.
-
-- **A.** Phá sạch: sửa thẳng migration cũ, xoá volume lab, xoá trường protobuf và giữ chỗ số, đổi `buf` từ mức `FILE` sang `WIRE_JSON`. Được: lược đồ và tệp proto sạch, không có đường chuyển dữ liệu nào phải viết và thử. Mất: mọi log đang có trong lab.
-- **B.** Chuyển dần: migration nối tiếp, trường cũ để đó và ghi là đã bỏ. Được: tập trước việc nâng cấp thật. Mất: đổi khoá sắp xếp vẫn phải chép cả bảng; `tenant_id` nằm mãi trong hợp đồng.
-
-➡️ **Đề nghị: A**, vì đây là lần cuối việc này miễn phí. Mức `WIRE_JSON` đúng với quy tắc trong tệp proto ("trường bỏ đi thì giữ chỗ cả số lẫn tên"), thứ mà mức `FILE` cấm. **Cái mất:** `buf` thôi báo khi xoá cả một message; trình biên dịch Go sẽ báo nếu còn ai dùng.
-
-**G0-8. Khoá sắp xếp của `siem.events`.** Nó quyết câu tìm nào nhanh, và đổi về sau là chép lại cả bảng.
-
-- **A.** `(giờ, loại sự kiện, nguồn, time)`. Được: "24 giờ qua có gì" đọc ít nhất; dòng cùng loại nằm cạnh nhau nên nén tốt; đã đo gần đúng hình này ở RFC-0001. Mất: "một nguồn trong 90 ngày" phải chạm mọi giờ.
-- **B.** `(nguồn, loại sự kiện, time)`. Được: xem một nguồn rất nhanh, hợp với quyền xem theo nguồn. Mất: câu trên mọi nguồn và câu theo dải offset đọc nhiều hơn.
-- **C.** `(loại sự kiện, nguồn, time)`. Được: luật nhắm một loại sự kiện nhanh nhất. Mất: như B với câu không nêu loại.
-
-➡️ **Đề nghị: A**, vì gần như mọi câu tìm và mọi luật đều có khoảng thời gian. Đo cả ba trước khi viết LLD (mục 8); số đo ngược lại thì hỏi lại bạn. **Cái mất:** xem lịch sử dài của một nguồn chậm hơn.
-
-**G0-9. Thời hạn giữ khác nhau theo nguồn có cần không?** ADR-0020 ghi "thời hạn theo nguồn" là phần phải có. Ví dụ: tường lửa giữ 14 ngày, máy chủ giữ 90 ngày. Cột phân vùng không sửa được sau khi có bảng.
-
-- **A.** Phân vùng theo (lớp thời hạn, ngày nhận), mỗi dòng mang sẵn `expires_at`, tối đa 8 lớp. Được: hết hạn thì ClickHouse bỏ cả tệp, gần như không tốn gì. Mất: đổi thời hạn của một nguồn chỉ có hiệu lực với dữ liệu mới; mỗi lớp đang dùng thêm một mảnh cho mỗi lần ghi.
-- **B.** Phân vùng theo ngày, một thời hạn chung. Được: đơn giản nhất, đổi một lệnh là áp cho cả dữ liệu cũ. Mất: sau này muốn theo nguồn thì phải viết lại từng tệp để xoá lẻ, hoặc chép cả bảng.
-
-➡️ **Đề nghị: A**, vì cột phân vùng và `expires_at` đã có trong mã, chỉ phải dời chỗ khai lớp từ tenant sang từng nguồn; và hôm nay chỉ có một lớp nên chưa tốn gì. **Cái mất:** rút ngắn thời hạn không giải phóng đĩa ngay.
-
-**G0-10. Dòng log gốc lưu một lần hay hai?** Hôm nay `raw_data` là một cột, và nằm lần nữa trong `ocsf_json`. Phần chưa hiểu (`unmapped`) cũng vậy.
-
-- **A.** Một lần: `ocsf_json` không chứa hai phần đó; API và tệp xuất ghép lại khi trả ra. Được: bớt khoảng 1 KB trước nén cho mỗi sự kiện trong `events.norm`, và bớt một cột lớn trùng lặp trong kho. Mất: ai đọc thẳng ClickHouse phải biết ghép.
-- **B.** Hai lần như hiện nay. Được: `ocsf_json` là một sự kiện OCSF trọn vẹn. Mất: tốn đĩa Kafka và ClickHouse mãi mãi cho cùng một dòng chữ.
-
-➡️ **Đề nghị: A**, vì chỉ gói `storage` được đọc kho nên chỉ có một chỗ phải ghép. **Cái mất:** `ocsf_json` đứng một mình thì thiếu dòng gốc.
-
-**G0-11. Bảng sự kiện dùng engine nào?** Đây là câu G4-1 của [giai đoạn 4](giai-doan-4.md), phải trả lời sớm vì nó nằm trong câu tạo bảng. Bản ba máy sau này cần `ReplicatedMergeTree` và Keeper (dịch vụ giữ trạng thái chung của các bản sao). Bản một máy thì sao?
-
-- **A.** `ReplicatedMergeTree` ở mọi kiểu cài, từ bây giờ, với một bản sao và Keeper chạy **bên trong** ClickHouse. Được: một câu tạo bảng, một cách khử trùng; phần khó nhất của kho được thử suốt từ giai đoạn 0; sau này thêm bản sao là thêm máy. Mất: bản một máy có thêm một thứ có thể hỏng. Keeper mất dữ liệu thì bảng thành chỉ đọc, phải chạy một lệnh sửa.
-- **B.** `MergeTree` thường ở bản một máy. Được: đơn giản nhất. Mất: hai câu tạo bảng, hai cơ chế khử trùng, gấp đôi ca thử; lỗi riêng của engine nhân bản tới giai đoạn 4 mới lộ.
-
-➡️ **Đề nghị: A**, nếu phép thử mất điện ở mục 8 đạt. **Cái mất:** người cài một máy có thể gặp lỗi "bảng chỉ đọc" mà B không bao giờ có. ADR-0030 chưa nói bản một máy có Keeper, nên cần một dòng bổ sung.
-
-**G0-12. Log syslog rải ra 12 partition hay dồn theo kết nối?** ADR-0021 dùng mã kết nối làm khoá, để giữ thứ tự trong một kết nối. Vì vậy một tường lửa giữ một kết nối dài sẽ dồn hết vào một partition: chỉ một `normalizer` xử lý được nó, và thời gian giữ co lại 12 lần (0.5).
-
-- **A.** Bỏ khoá, rải đều. Được: 72 giờ đúng nghĩa 72 giờ; một nguồn lớn chia được cho nhiều `normalizer`. Mất: hai dòng liền nhau có thể vào kho lệch thứ tự nhận. Mọi phép tìm và luật đều xếp theo `time`, và số thứ tự trong kết nối đã nằm trong `event_id`, nên tôi chưa thấy chỗ nào cần thứ tự này. Khác chữ của ADR-0021 nên cần ADR bổ sung.
-- **B.** Giữ khoá theo kết nối. Được: đúng ADR đã duyệt, giữ thứ tự. Mất: lời hứa 72 giờ chỉ đúng khi có nhiều kết nối đều nhau.
-
-➡️ **Đề nghị: A.** **Cái mất:** nếu sau này có phần nào cần đúng thứ tự trong một kết nối (ví dụ ghép một bản ghi bị cắt thành nhiều dòng), nó phải tự xếp lại.
+**Điều chỉnh sau khi đo, ở G0-3:** chế độ cắt nhóm có sẵn của ClickHouse cho số **sai** khi chạy nhiều luồng. Muốn số của từng nhóm đúng thì phải chọn khoá trước rồi mới gom, tức đọc hai lần khi chạm trần.
 
 ### Vòng 2
 
-**G0-13. Người cài khai gì để Kafka biết giữ bao nhiêu?** (Phụ thuộc G0-10: lưu một lần thì `events.norm` nhỏ đi và mọi số ở 0.5 giảm.)
+Trả lời "đồng ý" là nhận đề nghị.
 
-- **A.** Khai tải thiết kế `install.design_eps`; siem-go tính ra byte. Được: đúng chữ ADR-0021, một số cho mọi kiểu cài, và in ra được "đủ 72 giờ ở X EPS". Mất: khai quá cao thì đầy đĩa; siem-go phải so với đĩa trống lúc cài (3B.10).
+**G0-8. Khoá sắp xếp của `siem.events`.** Nó quyết câu tìm nào nhanh, và đổi về sau là chép lại cả bảng. Đo trên 10 triệu dòng trong 14 ngày:
+
+| | A. `(giờ, loại, nguồn, time)` | B. `(nguồn, loại, time)` | C. `(loại, nguồn, time)` |
+|---|---|---|---|
+| Luật, cửa sổ 5 phút: số dòng phải đọc | 8 nghìn | 33 nghìn | 33 nghìn |
+| Một giờ gần nhất | 49 nghìn | 256 nghìn | 262 nghìn |
+| Một nguồn trong 24 giờ | 523 nghìn | 41 nghìn | 90 nghìn |
+| Một nguồn trong 14 ngày | 2,9 triệu (27 ms) | 229 nghìn (9 ms) | 229 nghìn (8 ms) |
+
+➡️ **Đề nghị: A**, vì luật và đối soát chạy liên tục và luôn hỏi theo khoảng thời gian; người mở lịch sử một nguồn thì thỉnh thoảng. Ba bảng to bằng nhau. **Cái mất:** xem lịch sử dài của một nguồn đọc nhiều hơn khoảng 13 lần, chậm hơn 3 lần ở phép đo này.
+
+**G0-11. Bảng sự kiện dùng engine nào, và có fsync không?** Đây là câu G4-1 của [giai đoạn 4](giai-doan-4.md), hỏi sớm vì nó nằm trong câu tạo bảng. Mặc định, ClickHouse báo ghi xong khi dữ liệu còn trong bộ nhớ. Cắt điện thử: **cả hai** engine mất phần lớn hoặc toàn bộ khối vừa ghi trong khi offset đã commit, có bảng không nạp lại được. Bật fsync thì cả hai không mất khối nào sau 16 lần cắt.
+
+- **A.** `ReplicatedMergeTree` ở mọi kiểu cài, một bản sao, Keeper chạy bên trong ClickHouse, **và bật fsync**. Được: một câu tạo bảng, một cách khử trùng; phần khó nhất của kho được thử từ bây giờ. Mất: bản một máy có thêm Keeper; Keeper mất dữ liệu thì bảng thành chỉ đọc, phải chạy một lệnh sửa.
+- **B.** `MergeTree` ở bản một máy, **cũng phải bật fsync**. Được: đơn giản nhất. Mất: hai câu tạo bảng, hai cơ chế khử trùng; lỗi riêng của engine nhân bản tới giai đoạn 4 mới lộ.
+
+➡️ **Đề nghị: A kèm fsync.** Kết quả đo bỏ đi lý lẽ mạnh nhất của B, vì B cũng hỏng khi mất điện. **Cái mất:** mỗi lần ghi chậm thêm khoảng 30 ms, và bản một máy có thêm một thứ có thể hỏng. Cần ADR bổ sung ADR-0030.
+
+**G0-13. Người cài khai gì để Kafka biết giữ bao nhiêu?** 72 giờ log 310 byte, cả hai topic chính, cần chừng này trên **mỗi** broker: 1,6 GB ở 5 EPS, 2,5 GB ở 8 EPS, 92 GB ở 1.000 EPS. Trần của lab ở ADR-0030 là 2 GB.
+
+- **A.** Khai tải: `install.design_eps` và độ dài trung bình một dòng log. siem-go tính ra byte từ bảng số đo, không dùng hệ số 4 nữa. Được: giữ lời hứa 72 giờ của ADR-0021. Mất: khai sai thì đầy đĩa, hoặc giữ ít hơn 72 giờ.
 - **B.** Khai dung lượng đĩa dành cho Kafka; siem-go tính ra số giờ. Được: không bao giờ đầy đĩa. Mất: 72 giờ thành kết quả chứ không phải cam kết, nên cần ADR mới.
 
-➡️ **Đề nghị: A**, lab đặt 8. **Cái mất:** trên máy hiện có, lời hứa 72 giờ chỉ đúng ở khoảng 8 EPS, và số 8 này còn chờ đo hệ số nén. Muốn đủ 72 giờ ở 1.000 EPS cần 227 GB cho **mỗi** broker, mà đĩa còn khoảng 30 GB.
+➡️ **Đề nghị: A, lab đặt 5 EPS** thay vì 8, để vừa trần 2 GB. Siem-go in ra "đủ 72 giờ ở X EPS" lúc khởi động. **Cái mất:** lab chạy trên 5 EPS lâu dài, hoặc log dài hơn 310 byte, thì giữ ít hơn 72 giờ.
 
-**G0-14. Kafka 4.4.0 có thể bị một client làm sập. Dùng bản nào?** (Phụ thuộc G0-7: lùi bản là dựng lại cụm, chỉ miễn phí khi được xoá dữ liệu lab.) Bản 4.4.1 chưa có.
+**G0-14. Kafka 4.4.0 có thể bị một client làm sập. Dùng bản nào?** Lỗi nằm ở thư viện snappy đóng kèm, đã tái hiện: 25 trên 520 lần với 4.4.0, 0 trên 520 với 4.3.2. Bản 4.4.1 chưa có.
 
-- **A.** Lùi về 4.3.2, bản đã có thư viện vá; lên lại khi 4.4.1 ra. Được: hết lỗi ở gốc, kể cả với client không phải của ta. Mất: ADR-0021 ghi 4.4 nên cần một dòng bổ sung; phải thử lại cấu hình bền trên 4.3.2.
-- **B.** Ở lại 4.4.0, cấm snappy trong mã và test của ta. Được: không đổi phiên bản. Mất: bất kỳ ai được ghi vào Kafka vẫn làm sập broker được, tới khi 5.1 khoá quyền ghi.
+- **A.** Lùi về 4.3.2, lên lại khi có bản 4.4 đã vá. Được: hết lỗi ở gốc, kể cả với client không phải của ta. Các cấu hình bền đã thử đều chạy như 4.4.0. Mất: thêm một lần nâng cấp phải thử về sau.
+- **B.** Ở lại 4.4.0, cấm snappy trong mã và test của ta. Được: không đổi phiên bản. Mất: ai được ghi vào Kafka cũng có thể làm sập broker, tới khi 5.1 khoá quyền ghi.
 
-➡️ **Đề nghị: A**, với điều kiện phép thử đầu tiên ở mục 8 tái hiện được lỗi. Vẫn làm phần cấm snappy trong test. **Cái mất:** lùi một phiên bản, và lên lại sau là thêm một lần nâng cấp phải thử.
+➡️ **Đề nghị: A**, và vẫn cấm snappy trong test. **Cái mất:** lùi một phiên bản. Cần ADR bổ sung ADR-0021, vì ADR đó ghi 4.4.
 
 ## 10. Được phép nói
 

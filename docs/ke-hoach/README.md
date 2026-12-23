@@ -42,16 +42,16 @@ Công thức ở [ADR-0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md) và [A
 | Tên | Dạng | Tạo ở |
 |---|---|---|
 | `install_id` | UUID, sinh lúc cài; cấu hình `install.id` và bảng `siem.install` phải khớp | 0.1 |
-| `event_id` | 16 byte; hàm riêng cho HTTP, syslog, connector, sự kiện con khi parser tách dòng | Công thức ở 0.2; dùng ở 1.3, 3B.2, 6.3 |
+| `event_id` | 16 byte; hàm riêng cho HTTP, syslog, connector, sự kiện con khi parser tách dòng, dòng kiểm toán; sự kiện của tín hiệu dùng chính `signal_id` | Công thức ở 0.2; dùng ở 1.3, 3B.2, 6.3 |
 | `signal_id` | 16 byte | 0.2 công thức; 3A.5 dùng |
-| `alert_id` | 32 byte, viết ra 64 ký tự hex (G0-6) | 0.2 công thức; 1.7 dùng |
+| `alert_id` | 32 byte, viết ra 64 ký tự hex | 0.2 công thức; 1.7 dùng |
 | Token khối ghi | Chuỗi hex, có `topic_id` và số lần đọc bù | 0.4 |
 
-Hàm tính khoá tín hiệu và cảnh báo nhận **danh sách** một hoặc hai trường thực thể (tên, giá trị), theo thứ tự luật khai.
+Hàm tính khoá tín hiệu và cảnh báo nhận `install_id` và **danh sách** một hoặc hai trường thực thể (tên, giá trị), tự xếp theo tên trường. Đảo thứ tự khai trong tệp luật thì khoá không đổi.
 
 ### 3.2 Kiểu cài
 
-Cấu hình `install.profile`: `single` (một máy), `lab` (ba bản trên một máy, để thử logic), `cluster` (ba máy). Tạo ở 0.1, kiểm topic theo nó ở 0.5. Mọi chỗ in ra "kiểu cài" dùng đúng ba chữ này. `install.design_eps` là tải thiết kế, dùng để tính Kafka giữ bao nhiêu (G0-13).
+Cấu hình `install.profile`: `single` (một máy), `lab` (ba bản trên một máy, để thử logic), `cluster` (ba máy). Tạo ở 0.1, kiểm topic theo nó ở 0.5. Mọi chỗ in ra "kiểu cài" dùng đúng ba chữ này. `install.design_eps` là tải thiết kế, dùng để tính Kafka giữ bao nhiêu (G0-13). `install.accept_ids` là các mã bản cài lạ được cho qua (0.1).
 
 ### 3.3 Kafka
 
@@ -65,13 +65,16 @@ Năm topic và số partition theo [ADR-0021](../adr/0021-kafka-la-diem-ben.md):
 | `jobs`, phần connector (6.3) | `ingest.raw` | Như `ingest`: thôi kéo, giữ mốc |
 | `matcher` | `alert` | Không; phần chưa đọc bị xoá thành khoảng hở |
 
+`ingest.raw` không có khoá, kể cả với syslog; `events.norm` giữ đúng số partition của bản ghi vào.
+
 Bản ghi của topic `alert` có header `kind`: `signal` hoặc `rule_health`. `retention.ms` của hai topic chính đang là 7 ngày; G2-2 hỏi có bỏ không.
 
 ### 3.4 Kho sự kiện
 
 Một bảng `siem.events` trong ClickHouse, chỉ gói `storage` biết tên cột. Cột hệ thống: `event_id`, `source_id`, `source_auth`, `time`, `received_at`, `ingest_time`, `topic_id`, `partition`, `offset`, `parser`, `parser_version`, `parse_error`, `time_suspect`, `storage_class`, `expires_at`. Tạo ở 0.1 và 0.3; giai đoạn sau chỉ **thêm** cột: vị trí và mạng của IP ở 3B.3.
 
-- Engine theo G0-11. `ocsf_json` không chứa `raw_data` và `unmapped` nếu G0-10 chọn A; ai cần thì đọc cột riêng.
+- Engine theo G0-11. `ocsf_json` không chứa `raw_data` và `unmapped`; gói `storage` ghép lại khi đọc.
+- Tín hiệu có thể có nhiều dòng cùng `event_id`; người đọc lấy dòng mới nhất.
 - Bảng phụ trong ClickHouse: `siem.install` một dòng (0.1), `siem.lookup_rows` và `siem.first_seen` (3B.5), `siem.events_all` để đọc hai bản sao (4.2).
 - Tên nguồn `findings` (tín hiệu), `audit` (kiểm toán), `smoke` (bài tự thử, 2.6) dành cho siem-go.
 

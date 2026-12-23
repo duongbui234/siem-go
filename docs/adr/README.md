@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 23/12/2026 (4):** ADR-0036 (còn Đề xuất) sửa theo vòng 1 của lần grill giai đoạn 0: từ năm lên tám mục.
+
 **Thay đổi 23/12/2026 (3):** ADR-0020 đến 0035 chuyển sang Chấp nhận (ddevtk); ADR-0011, 0012, 0013, 0014, 0015, 0018 bị thay. Thêm ADR-0036 (Đề xuất): năm chỗ hở tìm ra sau đó, chờ chốt ở vòng grill đầu của giai đoạn 0.
 
 **Thay đổi 23/12/2026 (2):** thêm ADR-0033 đến 0035 (Đề xuất) sau khi đọc hết tài liệu chính thức của nano; sửa thẳng ADR-0020 và 0032 theo đó.
@@ -70,7 +72,7 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0033](0033-lenh-va-ham-cua-ngon-ngu-truy-van.md) | Phép so, 25 lệnh và hàm của ngôn ngữ truy vấn ở 1.0 | Chấp nhận (ddevtk, 23/12/2026) | ADR-0017 |
 | [0034](0034-hanh-vi-va-tep-luat.md) | Bốn chế độ của luật, tín hiệu, ngoại lệ, trần, tệp luật trong Git | Chấp nhận (ddevtk, 23/12/2026) | ADR-0022, 0027 |
 | [0035](0035-ai-qua-mcp.md) | AI qua MCP; siem-go không tự gọi nhà cung cấp AI ở 1.0 | Chấp nhận (ddevtk, 23/12/2026) | ADR-0020 |
-| [0036](0036-nam-cho-vo-truoc-khi-co-ma.md) | Năm chỗ hở của ADR-0021 đến 0034: định danh connector, thực thể rỗng, số bị thiếu, toạ độ, đường đi của tín hiệu | Đề xuất (23/12/2026) | Bổ sung 0021, 0022, 0024, 0032, 0033, 0034 |
+| [0036](0036-nam-cho-vo-truoc-khi-co-ma.md) | Tám chỗ hở của ADR-0021 đến 0034: định danh connector, thực thể rỗng, số bị thiếu, toạ độ, đường đi và khoá của tín hiệu, cỡ định danh, khoá Kafka của syslog, bản ghi mang mã bản cài khác | Đề xuất (23/12/2026), chờ ddevtk đọc lại | Bổ sung 0021, 0022, 0024, 0032, 0033, 0034 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 
