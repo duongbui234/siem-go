@@ -48,7 +48,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up lần 1: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4}, got); diff != "" {
 		t.Errorf("Up lần 1 áp (-muốn +nhận):\n%s", diff)
 	}
 	tables := testkit.ClickHouseExec(t, "SELECT name FROM system.tables WHERE database = '"+db+"' ORDER BY name")
@@ -64,7 +64,7 @@ func TestUpRerunDownUp(t *testing.T) {
 		t.Errorf("Up lần 2 áp %v, muốn không áp gì", got)
 	}
 
-	for _, want := range []int{3, 2, 1, 0} {
+	for _, want := range []int{4, 3, 2, 1, 0} {
 		v, err := m.Down(ctx)
 		if err != nil {
 			t.Fatalf("Down (muốn gỡ %d): %v", want, err)
@@ -81,7 +81,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up sau Down: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4}, got); diff != "" {
 		t.Errorf("Up sau Down áp (-muốn +nhận):\n%s", diff)
 	}
 }

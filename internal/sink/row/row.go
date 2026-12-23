@@ -11,6 +11,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -50,6 +51,7 @@ var (
 	errEventID   = &Reject{"event_id is not 16 bytes"}
 	errIP        = &Reject{"ip address is not 16 bytes"}
 	errNumber    = &Reject{"number out of column range"}
+	errPosition  = &Reject{"kafka position out of column range"}
 	errTimestamp = &Reject{"timestamp missing or out of column range"}
 )
 
@@ -61,8 +63,17 @@ var (
 	maxDateTime   = time.Date(2105, 12, 31, 0, 0, 0, 0, time.UTC)
 )
 
+// Position là chỗ bản ghi nằm trong Kafka: mã topic, partition, offset. Mỗi dòng mang nó, để từ
+// một dòng chỉ ngược được về đúng một bản ghi, kể cả khi topic cùng tên bị tạo lại.
+type Position struct {
+	TopicID   [16]byte // lấy từ chính lần fetch trả bản ghi (kafkax.Consumer.TopicID)
+	Partition int32
+	Offset    int64
+}
+
 // Row là một dòng đã kiểm, mỗi trường đúng kiểu của cột.
 type Row struct {
+	at                               Position
 	ev                               *eventv1.NormalizedEvent
 	cols                             *eventv1.Columns
 	auth                             string
@@ -73,11 +84,11 @@ type Row struct {
 	severityID, statusID, storageCls uint8
 }
 
-// Decode giải mã và kiểm một bản ghi events.norm. Lỗi *Reject nghĩa là bản ghi đó phải vào DLQ,
+// Decode giải mã và kiểm một bản ghi events.norm nằm ở at trong Kafka. Lỗi *Reject nghĩa là bản ghi đó phải vào DLQ,
 // thử lại vô ích; *install.MismatchError nghĩa là bản ghi của bản cài khác, người gọi phải dừng và
 // không commit. source_id là của envelope, do cửa nhận đặt theo danh tính kết nối (INV-03);
 // events.norm không có khoá nên không có gì để đối chiếu.
-func Decode(value []byte, gate *install.Gate) (Row, error) {
+func Decode(value []byte, at Position, gate *install.Gate) (Row, error) {
 	ev := &eventv1.NormalizedEvent{}
 	if err := proto.Unmarshal(value, ev); err != nil {
 		return Row{}, errDecode // lỗi gốc có thể trích nội dung bản ghi (T-17)
@@ -99,7 +110,12 @@ func Decode(value []byte, gate *install.Gate) (Row, error) {
 	if len(ev.GetEventId()) != 16 {
 		return Row{}, errEventID
 	}
-	r := Row{ev: ev, cols: ev.GetColumns(), auth: auth}
+	// Cột partition là UInt16: driver cuộn vòng im lặng số lớn hơn. Kafka không trả offset âm cho
+	// một bản ghi đọc được.
+	if at.Partition < 0 || at.Partition > math.MaxUint16 || at.Offset < 0 {
+		return Row{}, errPosition
+	}
+	r := Row{at: at, ev: ev, cols: ev.GetColumns(), auth: auth}
 	if !ip(&r.srcIP, r.cols.GetSrcIp()) || !ip(&r.dstIP, r.cols.GetDstIp()) {
 		return Row{}, errIP
 	}
@@ -161,6 +177,9 @@ func Columns(rows []Row) []chquery.Column {
 		srcPort, dstPort, httpStatus                = make([]uint16, n), make([]uint16, n), make([]uint16, n)
 		severityID, statusID, storageClass, suspect = make([]uint8, n), make([]uint8, n), make([]uint8, n), make([]uint8, n)
 		srcIP, dstIP                                = make([][16]byte, n), make([][16]byte, n)
+		topicID                                     = make([]uuid.UUID, n)
+		partition                                   = make([]uint16, n)
+		offset                                      = make([]uint64, n)
 	)
 	for i := range rows {
 		r := &rows[i]
@@ -179,6 +198,8 @@ func Columns(rows []Row) []chquery.Column {
 		}
 		parseError[i], unmapped[i] = r.ev.GetParseError(), r.ev.GetUnmappedJson()
 		rawData[i], ocsfJSON[i] = r.ev.GetRawData(), r.ev.GetOcsfJson()
+		// Decode đã kiểm khoảng của partition và offset.
+		topicID[i], partition[i], offset[i] = r.at.TopicID, uint16(r.at.Partition), uint64(r.at.Offset) //nolint:gosec // G115: đã kiểm ở Decode
 	}
 	return []chquery.Column{
 		{Name: "event_id", Values: eventID},
@@ -214,5 +235,8 @@ func Columns(rows []Row) []chquery.Column {
 		{Name: "raw_data", Values: rawData},
 		{Name: "ocsf_json", Values: ocsfJSON},
 		{Name: "unmapped_json", Values: unmapped},
+		{Name: "topic_id", Values: topicID},
+		{Name: "partition", Values: partition},
+		{Name: "offset", Values: offset},
 	}
 }

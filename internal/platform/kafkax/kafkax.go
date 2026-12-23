@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -152,9 +153,27 @@ type topicPartition struct {
 type Consumer struct {
 	cl *kgo.Client
 
-	// mu bảo vệ committed: franz-go ghi nó từ goroutine quản lý nhóm khi được giao partition.
+	// mu bảo vệ committed và topicIDs: franz-go ghi committed từ goroutine quản lý nhóm khi được
+	// giao partition, còn topicIDs được ghi trong Poll và có thể được đọc từ goroutine khác.
 	mu        sync.Mutex
 	committed map[topicPartition]Position
+	// topicIDs là mã của từng topic, lấy từ chính câu trả lời fetch mang bản ghi của topic đó.
+	topicIDs map[string][16]byte
+}
+
+// ErrNoTopicID là lỗi Poll khi broker trả bản ghi mà không kèm mã topic (mã toàn số 0). Không có
+// mã thì một dòng trong kho không chỉ ngược được về bản ghi của nó, và không phân biệt được topic
+// bị tạo lại. Kafka từ 3.1 luôn gửi mã.
+var ErrNoTopicID = errors.New("kafka fetch carries no topic id, brokers 3.1 or newer are required")
+
+// ErrTopicRecreated là lỗi Poll khi một topic đang đọc đổi mã: nó đã bị xoá rồi tạo lại, và offset
+// cũ không còn nghĩa gì.
+var ErrTopicRecreated = errors.New("kafka topic was deleted or recreated")
+
+// Unusable báo lỗi của Poll mà đọc tiếp là sai: người gọi phải dừng, không commit. Các lỗi fetch
+// khác của Poll thì franz-go tự thử lại.
+func Unusable(err error) bool {
+	return errors.Is(err, ErrNoTopicID) || errors.Is(err, ErrTopicRecreated)
 }
 
 // NewConsumer tạo consumer trong group, đọc topics từ đầu khi nhóm chưa có offset.
@@ -162,7 +181,7 @@ func NewConsumer(cfg Config, group string, topics ...string) (*Consumer, error) 
 	if len(cfg.Brokers) == 0 {
 		return nil, ErrNoBrokers
 	}
-	c := &Consumer{committed: map[topicPartition]Position{}}
+	c := &Consumer{committed: map[topicPartition]Position{}, topicIDs: map[string][16]byte{}}
 	cl, err := kgo.NewClient(append(cfg.opts(),
 		kgo.ConsumerGroup(group),
 		kgo.ConsumeTopics(topics...),
@@ -209,6 +228,7 @@ func (c *Consumer) onOffsetsFetched(_ context.Context, _ *kgo.Client, resp *kmsg
 // Lỗi fetch của một partition không bỏ bản ghi đã đọc được của partition khác: recs và err
 // có thể cùng khác rỗng. Người gọi xử lý recs như thường, rồi mới xét err. Bỏ recs là mất
 // dữ liệu, vì client đã đẩy vị trí đọc qua chúng và Commit lô sau sẽ nhảy qua (F-04).
+// Ngoại lệ là lỗi mà Unusable trả true: khi đó recs rỗng và người gọi phải dừng.
 // Khi ctx hết hạn, Poll trả nil và lỗi của ctx.
 func (c *Consumer) Poll(ctx context.Context) ([]*kgo.Record, error) {
 	fetches := c.cl.PollFetches(ctx)
@@ -216,7 +236,7 @@ func (c *Consumer) Poll(ctx context.Context) ([]*kgo.Record, error) {
 		c.cl.AllowRebalance()
 		return nil, err
 	}
-	return split(fetches)
+	return c.split(fetches)
 }
 
 // PollHeld như Poll, cho người gọi gom một lô qua nhiều lần đọc: ctx hết hạn chỉ nghĩa là chưa có
@@ -227,16 +247,57 @@ func (c *Consumer) PollHeld(ctx context.Context) ([]*kgo.Record, error) {
 	if ctx.Err() != nil && fetches.NumRecords() == 0 {
 		return nil, nil
 	}
-	return split(fetches)
+	return c.split(fetches)
 }
 
-// split tách bản ghi đọc được khỏi lỗi fetch của từng partition.
-func split(fetches kgo.Fetches) ([]*kgo.Record, error) {
+// split tách bản ghi đọc được khỏi lỗi fetch của từng partition, và nhớ mã topic của bản ghi.
+// Mã topic sai thì bỏ cả lần đọc: Unusable(err) và người gọi dừng mà chưa commit gì.
+func (c *Consumer) split(fetches kgo.Fetches) ([]*kgo.Record, error) {
 	var errs []error
 	fetches.EachError(func(topic string, partition int32, err error) {
 		errs = append(errs, fmt.Errorf("fetch %s[%d]: %w", topic, partition, err))
 	})
+	if err := c.remember(fetches); err != nil {
+		return nil, errors.Join(append(errs, err)...)
+	}
 	return fetches.Records(), errors.Join(errs...)
+}
+
+// remember ghi mã của mọi topic có bản ghi trong fetches. Duyệt từng câu trả lời chứ không dùng
+// EachTopic: EachTopic gộp các câu trả lời rồi giữ một mã bất kỳ, nên hai broker trả hai mã khác
+// nhau sẽ không bị thấy. Trả ErrNoTopicID hay ErrTopicRecreated, và không đổi mã đã nhớ.
+func (c *Consumer) remember(fetches kgo.Fetches) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, f := range fetches {
+		for _, t := range f.Topics {
+			if !hasRecords(t) {
+				continue // lỗi fetch và câu trả lời rỗng không nói gì về bản ghi nào
+			}
+			if t.TopicID == ([16]byte{}) {
+				return fmt.Errorf("topic %s: %w", t.Topic, ErrNoTopicID)
+			}
+			if old, ok := c.topicIDs[t.Topic]; ok && old != t.TopicID {
+				return fmt.Errorf("topic %s: %w", t.Topic, ErrTopicRecreated)
+			}
+			c.topicIDs[t.Topic] = t.TopicID
+		}
+	}
+	return nil
+}
+
+// hasRecords báo t có mang bản ghi nào không.
+func hasRecords(t kgo.FetchTopic) bool {
+	return slices.ContainsFunc(t.Partitions, func(p kgo.FetchPartition) bool { return len(p.Records) > 0 })
+}
+
+// TopicID trả mã của topic đang đọc; ok = false khi consumer chưa đọc được bản ghi nào của nó. Mã
+// không đổi trong đời consumer: fetch mang mã khác thì Poll trả ErrTopicRecreated.
+func (c *Consumer) TopicID(topic string) (id [16]byte, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	id, ok = c.topicIDs[topic]
+	return id, ok
 }
 
 // Commit ghi offset sau bản ghi cao nhất của mỗi partition trong recs, rồi cho phép rebalance.

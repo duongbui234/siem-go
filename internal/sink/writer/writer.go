@@ -114,23 +114,24 @@ type item struct {
 	row row.Row
 }
 
-// Write trả nil khi mọi bản ghi của b đã ở kho hoặc DLQ: chỉ khi đó người gọi mới commit. Lỗi
+// Write trả nil khi mọi bản ghi của b đã ở kho hoặc DLQ: chỉ khi đó người gọi mới commit. topicID
+// là mã của topic nguồn mà b được đọc từ đó; nó đi vào mọi dòng và mọi thư lỗi của lô. Lỗi
 // tạm thời được thử lại không giới hạn nên không bao giờ trả ra. ctx bị huỷ thì INSERT đang chạy
 // được chạy nốt trong 18 s, không bắt đầu việc mới, và Write trả ErrStopped nếu lô chưa xong. Lỗi
 // khác là lỗi lập trình hay cấu hình: dừng target. Bản ghi của bản cài khác là lỗi cấu hình, được
 // phát hiện trong lúc giải mã cả lô, trước khi ghi bất cứ gì của lô.
-func (w *Writer) Write(ctx context.Context, b batch.Batch) error {
+func (w *Writer) Write(ctx context.Context, topicID [16]byte, b batch.Batch) error {
 	var (
 		good []item
 		bad  []*kgo.Record
 	)
 	for _, r := range b.Records {
-		v, err := row.Decode(r.Value, w.cfg.Gate)
+		v, err := row.Decode(r.Value, row.Position{TopicID: topicID, Partition: r.Partition, Offset: r.Offset}, w.cfg.Gate)
 		if err != nil {
 			if _, ok := errors.AsType[*row.Reject](err); !ok {
 				return fmt.Errorf("%w (topic %s, partition %d, offset %d)", err, r.Topic, r.Partition, r.Offset)
 			}
-			dead, err := w.deadLetter(r, err.Error())
+			dead, err := w.deadLetter(r, topicID, err.Error())
 			if err != nil {
 				return err
 			}
@@ -144,11 +145,11 @@ func (w *Writer) Write(ctx context.Context, b batch.Batch) error {
 	if err := w.sendDead(ctx, bad); err != nil {
 		return err
 	}
-	return w.insert(ctx, b.Partition, b.Range, good)
+	return w.insert(ctx, topicID, b.Partition, b.Range, good)
 }
 
 // insert ghi các bản ghi nằm trong dải r, chia đôi khi kho từ chối dữ liệu.
-func (w *Writer) insert(ctx context.Context, partition int32, r batch.Range, items []item) error {
+func (w *Writer) insert(ctx context.Context, topicID [16]byte, partition int32, r batch.Range, items []item) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -157,7 +158,7 @@ func (w *Writer) insert(ctx context.Context, partition int32, r batch.Range, ite
 		return err
 	}
 	if len(items) == 1 {
-		dead, err := w.deadLetter(items[0].rec, rejection(err))
+		dead, err := w.deadLetter(items[0].rec, topicID, rejection(err))
 		if err != nil {
 			return err
 		}
@@ -168,10 +169,10 @@ func (w *Writer) insert(ctx context.Context, partition int32, r batch.Range, ite
 	for cut < len(items) && items[cut].rec.Offset <= first.Last {
 		cut++
 	}
-	if err := w.insert(ctx, partition, first, items[:cut]); err != nil {
+	if err := w.insert(ctx, topicID, partition, first, items[:cut]); err != nil {
 		return err
 	}
-	return w.insert(ctx, partition, second, items[cut:])
+	return w.insert(ctx, topicID, partition, second, items[cut:])
 }
 
 // insertOnce gửi một câu INSERT, thử lại lỗi tạm thời với cùng token tới khi kho nhận hoặc từ chối.
@@ -271,9 +272,10 @@ func rejection(err error) string {
 }
 
 // deadLetter gói bản ghi hỏng cùng toạ độ của nó. Khoá giữ nguyên như Normalizer làm.
-func (w *Writer) deadLetter(r *kgo.Record, reason string) (*kgo.Record, error) {
+func (w *Writer) deadLetter(r *kgo.Record, topicID [16]byte, reason string) (*kgo.Record, error) {
 	v, err := proto.Marshal(&dlqv1.DeadLetter{
 		SourceTopic:     r.Topic,
+		SourceTopicId:   topicID[:],
 		SourcePartition: r.Partition,
 		SourceOffset:    r.Offset,
 		Key:             r.Key,

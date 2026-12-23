@@ -2,7 +2,7 @@
 -- phẩm, tên ngẫu nhiên trong test integration. Mọi lệnh có IF NOT EXISTS: ClickHouse không có giao
 -- dịch DDL, chạy lại sau khi hỏng giữa chừng phải qua.
 --
--- Ba cột vị trí trên Kafka (topic_id, partition, offset) thêm ở ticket 16.
+-- Ba cột vị trí trên Kafka (topic_id, partition, offset) được thêm ở 0004.
 
 CREATE DATABASE IF NOT EXISTS ${db};
 

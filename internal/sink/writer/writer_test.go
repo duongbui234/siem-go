@@ -146,6 +146,9 @@ func newFixture() *fixture {
 
 func id(offset int64) string { return fmt.Sprintf("event-%010d", offset) } //nolint:forbidigo // chuỗi định danh trong test, không phải SQL
 
+// topicID là mã topic giả của mọi lô trong bộ test này.
+var topicID = [16]byte{0x11, 0x22, 0x33}
+
 // lot tạo lô [first..last] của partition 3; broken là offset có bản ghi không giải mã được.
 func lot(t *testing.T, first, last int64, broken ...int64) batch.Batch {
 	t.Helper()
@@ -196,7 +199,7 @@ func TestWrite_RetriesTransientWithSameToken(t *testing.T) {
 			}
 			return nil
 		}
-		if err := f.w.Write(t.Context(), lot(t, 100, 149)); err != nil {
+		if err := f.w.Write(t.Context(), topicID, lot(t, 100, 149)); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
 		check(t, "sự kiện trong kho", ids(100, 149), f.store.events)
@@ -232,7 +235,7 @@ func TestWrite_BisectsRejectedRow(t *testing.T) {
 				for _, o := range bad {
 					f.store.poison[id(o)] = true
 				}
-				if err := f.w.Write(t.Context(), lot(t, 100, 149)); err != nil {
+				if err := f.w.Write(t.Context(), topicID, lot(t, 100, 149)); err != nil {
 					t.Fatalf("Write: %v", err)
 				}
 				check(t, "sự kiện trong kho", ids(100, 149, bad...), f.store.events)
@@ -246,7 +249,7 @@ func TestWrite_BisectsRejectedRow(t *testing.T) {
 					t.Errorf("lý do = %q, muốn %q", got, want)
 				}
 
-				if err := f.w.Write(t.Context(), lot(t, 100, 149)); err != nil {
+				if err := f.w.Write(t.Context(), topicID, lot(t, 100, 149)); err != nil {
 					t.Fatalf("Write lần hai: %v", err)
 				}
 				check(t, "sự kiện sau khi ghi lại cả lô", ids(100, 149, bad...), f.store.events)
@@ -265,11 +268,14 @@ func TestWrite_RejectsBeforeInsert(t *testing.T) {
 				t.Error("INSERT chạy trước khi bản ghi hỏng đã vào DLQ")
 			}
 		}
-		if err := f.w.Write(t.Context(), lot(t, 10, 19, 12, 15)); err != nil {
+		if err := f.w.Write(t.Context(), topicID, lot(t, 10, 19, 12, 15)); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
 		check(t, "offset trong DLQ", []int64{12, 15}, f.dlq.offsets())
 		check(t, "lý do", "event not decodable", f.dlq.letters[0].GetError())
+		// Thư lỗi chỉ ngược về đúng bản ghi: mã topic, partition, offset.
+		check(t, "vị trí của thư lỗi", topicID[:], f.dlq.letters[0].GetSourceTopicId())
+		check(t, "partition", int32(3), f.dlq.letters[0].GetSourcePartition())
 		check(t, "sự kiện trong kho", ids(10, 19, 12, 15), f.store.events)
 		if len(f.store.calls) != 1 {
 			t.Errorf("%d lần INSERT, muốn 1", len(f.store.calls))
@@ -282,7 +288,7 @@ func TestWrite_AllRejected(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture()
-		if err := f.w.Write(t.Context(), lot(t, 10, 11, 10, 11)); err != nil {
+		if err := f.w.Write(t.Context(), topicID, lot(t, 10, 11, 10, 11)); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
 		if len(f.store.calls) != 0 || len(f.dlq.letters) != 2 {
@@ -297,7 +303,7 @@ func TestWrite_BugStopsAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture()
 		f.store.fail = func(int) error { return storeErr{errclass.Bug} }
-		err := f.w.Write(t.Context(), lot(t, 1, 5))
+		err := f.w.Write(t.Context(), topicID, lot(t, 1, 5))
 		if errclass.Of(err) != errclass.Bug || errors.Is(err, writer.ErrStopped) {
 			t.Errorf("Write = %v, muốn lỗi Bug của kho", err)
 		}
@@ -321,7 +327,7 @@ func TestWrite_RetriesDeadLetter(t *testing.T) {
 			}
 			return nil
 		}
-		if err := f.w.Write(t.Context(), lot(t, 1, 3, 2)); err != nil {
+		if err := f.w.Write(t.Context(), topicID, lot(t, 1, 3, 2)); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
 		check(t, "offset trong DLQ", []int64{2}, f.dlq.offsets())
@@ -337,7 +343,7 @@ func TestWrite_StopLetsRunningInsertFinish(t *testing.T) {
 		f.store.duration = func(ctx context.Context) error { return sleep(ctx, 10*time.Second) }
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(time.Second, cancel)
-		if err := f.w.Write(ctx, lot(t, 1, 5)); err != nil {
+		if err := f.w.Write(ctx, topicID, lot(t, 1, 5)); err != nil {
 			t.Errorf("Write = %v, muốn nil vì INSERT đang chạy đã xong", err)
 		}
 		check(t, "sự kiện trong kho", ids(1, 5), f.store.events)
@@ -353,7 +359,7 @@ func TestWrite_StopGivesUpHungInsert(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(5*time.Second, cancel)
 		begin := time.Now()
-		if err := f.w.Write(ctx, lot(t, 1, 5)); !errors.Is(err, writer.ErrStopped) {
+		if err := f.w.Write(ctx, topicID, lot(t, 1, 5)); !errors.Is(err, writer.ErrStopped) {
 			t.Errorf("Write = %v, muốn ErrStopped", err)
 		}
 		if took := time.Since(begin); took != 23*time.Second {
@@ -377,7 +383,7 @@ func TestWrite_InsertTimeout(t *testing.T) {
 			return nil
 		}
 		begin := time.Now()
-		if err := f.w.Write(t.Context(), lot(t, 1, 5)); err != nil {
+		if err := f.w.Write(t.Context(), topicID, lot(t, 1, 5)); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
 		if took := time.Since(begin); took < 30*time.Second || took > 31*time.Second {
@@ -395,7 +401,7 @@ func TestWrite_StopDuringBackoff(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		stop := time.Now().Add(20 * time.Second)
 		time.AfterFunc(20*time.Second, cancel)
-		if err := f.w.Write(ctx, lot(t, 1, 5)); !errors.Is(err, writer.ErrStopped) {
+		if err := f.w.Write(ctx, topicID, lot(t, 1, 5)); !errors.Is(err, writer.ErrStopped) {
 			t.Errorf("Write = %v, muốn ErrStopped", err)
 		}
 		if !time.Now().Equal(stop) {
@@ -437,7 +443,7 @@ func TestWrite_ForeignInstallStops(t *testing.T) {
 	}
 	b.Records[2].Value = v
 
-	err = f.w.Write(t.Context(), b)
+	err = f.w.Write(t.Context(), topicID, b)
 	var mismatch *install.MismatchError
 	if !errors.As(err, &mismatch) || !strings.Contains(err.Error(), "offset 2") {
 		t.Fatalf("Write = %v, muốn *MismatchError nêu offset 2", err)

@@ -15,6 +15,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -111,6 +112,10 @@ func (l *Loop) Run(ctx context.Context, p *health.Probe) error {
 		recs, err := l.kafka.Poll(ctx)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if kafkax.Unusable(err) {
+			l.kafka.AllowRebalance()
+			return fmt.Errorf("poll alert topic: %w", err) // chưa commit gì: lần sau đọc lại
 		}
 		if err != nil {
 			// Lỗi fetch của một partition: franz-go tự thử lại; recs của partition khác vẫn phải

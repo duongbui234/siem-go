@@ -358,10 +358,21 @@ Lỗi khác của từng bản ghi thì chờ rồi gửi lại, không hạn; `
 ```
 
 ```go
-// TopicID trả mã của topic đang đọc, lấy từ lần fetch gần nhất; ok = false khi chưa fetch được gì.
-// Fetch sau mang mã khác thì Poll trả ErrTopicRecreated chứ không đổi mã.
+// TopicID trả mã của topic đang đọc; ok = false khi chưa đọc được bản ghi nào của nó.
+// Mã không đổi trong đời consumer.
 func (c *Consumer) TopicID(topic string) (id [16]byte, ok bool)
+
+// Poll trả hai lỗi này, không kèm bản ghi nào:
+var ErrNoTopicID = errors.New("kafka fetch carries no topic id, brokers 3.1 or newer are required")
+var ErrTopicRecreated = errors.New("kafka topic was deleted or recreated")
+
+// Unusable báo lỗi mà đọc tiếp là sai: người gọi dừng, không commit.
+func Unusable(err error) bool
 ```
+
+- Mã lấy từ từng câu trả lời fetch, không từ metadata hỏi riêng: hỏi riêng thì giữa hai lần hỏi topic có thể đã bị tạo lại. Cũng không dùng `Fetches.EachTopic`, vì nó gộp các câu trả lời rồi giữ một mã bất kỳ.
+- `event-sink`, `normalizer` và `alert-case` đều thoát khi `Unusable(err)`. Lỗi fetch khác thì như cũ: `franz-go` tự thử lại.
+- `row.Decode` nhận `row.Position{TopicID, Partition, Offset}`. Partition ngoài 0 đến 65535 hay offset âm thì dòng đó vào topic lỗi, vì driver cuộn vòng im lặng số quá cột.
 
 - **Khối vắt hai ngày nhận:** một INSERT tạo mỗi ngày một mảnh. Đã giết ClickHouse bằng `kill -9` giữa INSERT 90 phân vùng, lúc mới xong 4, rồi gửi lại cùng token: đủ 90 phân vùng, 9.000 dòng, không trùng. Không cần cắt khối theo ngày.
 - **Câu hỏi lúc khởi động** nằm ở `sink.(*Service).checkStore`: `chquery.(*Inserter).Inspect` đọc `engine_full` và `siem.install`, rồi hàm thuần `verifyStore` quyết. Kho không trả lời thì hỏi lại sau 1, 2, 4 giây, tối đa 30 giây một lần.
@@ -499,7 +510,7 @@ CREATE TABLE IF NOT EXISTS ${db}.events
     raw_data         String CODEC(ZSTD(3)),
     ocsf_json        String CODEC(ZSTD(3)),                  -- không có raw_data và unmapped
     unmapped_json    String CODEC(ZSTD(3)),
-    `topic_id`       UUID,                                   -- ba cột này thêm ở ticket 16
+    `topic_id`       UUID,                                   -- ba cột này do migration 0004 thêm
     `partition`      UInt16,
     `offset`         UInt64 CODEC(Delta, ZSTD(1)),
 
@@ -530,7 +541,17 @@ SETTINGS storage_policy = 'siem_hot', fsync_after_insert = 1, fsync_part_directo
 - Down và phần dọn của test dùng `DROP … SYNC`. Đã thử `DROP DATABASE … SYNC` rồi tạo lại ngay: chạy.
 - `siemctl` ghi mã vào `install` với `deduplicate_insert = 'disable'`: bảng nhân bản bỏ khối giống khối đã ghi, nên bảng bị làm trống rồi ghi lại cùng mã sẽ im lặng trống.
 - Profile không dùng `OR REPLACE`: nó thay đối tượng, tài khoản đang trỏ vào profile cũ mất profile trong chốc lát.
-- Ba cột vị trí tốn 2,2 byte mỗi dòng ở bản đo thử; ticket 16 ghi lại số trên dữ liệu thật.
+- Ba cột vị trí thêm bằng `ALTER TABLE` ở migration `0004_event_position`, không sửa `0001`: bản cài đã chạy `0001` phải nâng lên được. Dòng ghi trước đó mang `topic_id` toàn số 0.
+- **Ba cột tốn bao nhiêu đĩa** (đo ngày 24/12/2026 trên lab: 119.995 dòng do `loggen` sinh, đi qua `ingest`, `normalizer`, `event-sink`, 48 partition, một mảnh sau `OPTIMIZE FINAL`):
+
+| Cột | Byte sau nén | Byte mỗi dòng |
+|---|---|---|
+| `offset` | 39.361 | 0,328 |
+| `partition` | 21.760 | 0,181 |
+| `topic_id` | 8.294 | 0,069 |
+| Cộng ba cột | 69.415 | 0,58 |
+
+  Cả dòng tốn khoảng 130,9 byte, nên ba cột chiếm khoảng 0,44%. Chỉ mục `idx_offset` thêm khoảng 0,001 byte mỗi dòng.
 
 Tài khoản. Năm tài khoản cũ còn hai:
 
@@ -614,6 +635,7 @@ Dung lượng Kafka ở [mục 6 của kế hoạch](../ke-hoach/giai-doan-0.md#
 | Bảng thiếu fsync, nhầm kho, ổ trống | `event-sink` thoát mã 1 | Chưa đọc bản ghi nào |
 | Topic thiếu, một bản sao, sai partition, giữ thiếu | Thoát mã 1, nêu tên, số đang có, số cần | Chưa đọc hay ghi bản ghi nào |
 | Topic bị xoá rồi tạo lại | Tiến trình nào dùng nó cũng thoát mã 1 | Bản ghi còn trong bộ nhớ `ingest` mất, như khi bị `kill -9` |
+| Broker trả bản ghi không kèm mã topic (Kafka cũ hơn 3.1) | Thoát mã 1 | Chưa ghi, chưa commit gì |
 | Bản ghi mang mã bản cài lạ | Thoát mã 1, nêu hai mã, vị trí | Offset đứng yên; `accept_ids` là lối ra |
 | Bản ghi hỏng hoặc quá to | Không gì; số đếm topic lỗi tăng | Vào topic lỗi, partition đi tiếp |
 | `normalizer` chết giữa ghi và commit | Không gì | Dòng trùng ở offset khác, cùng `event_id` |
@@ -693,6 +715,7 @@ Tên có đuôi là mã nó bảo vệ. "Đỏ trước" nghĩa là phải chạ
 | Log tự khai nguồn khác | `TestIngest_SourceFromConnectionNotLog_T01` | 14 |
 | Một kết nối, khoảng 4 MB log: ít nhất 10 trong 12 partition có bản ghi | `TestIngest_OneConnectionSpreads` | 14 |
 | Dòng mang đúng vị trí; thư lỗi có mã topic nguồn | `TestSink_RowCarriesKafkaPosition` | 16 |
+| Broker không trả mã topic, hay trả mã khác | `TestSplit_TopicID` | 16 |
 | Giết `normalizer` giữa ghi và commit | `TestNormalizer_KilledBetweenProduceAndCommit_INV11` | 17 |
 | Tạo lại topic, cùng offset, đủ 200 dòng. **Đỏ trước** | `TestSink_TopicRecreated_INV11` | 18 |
 | Cùng khối, số đọc bù 1, kho nhận | `TestSink_RefillTokenAccepted` | 18 |

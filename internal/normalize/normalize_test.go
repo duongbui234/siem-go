@@ -93,7 +93,7 @@ func record(t *testing.T, env *ingestv1.RawRecord) normalize.Record {
 	if err != nil {
 		t.Fatalf("proto.Marshal: %v", err)
 	}
-	return normalize.Record{Topic: "ingest.raw", Partition: 3, Offset: 42, Value: b}
+	return normalize.Record{Topic: "ingest.raw", TopicID: [16]byte{0x1d}, Partition: 3, Offset: 42, Value: b}
 }
 
 // view là phần của NormalizedEvent được so trong golden: OCSF đầy đủ cộng các trường envelope.
@@ -391,6 +391,9 @@ func TestProcess_DeadLetter(t *testing.T) {
 			}
 			if !bytes.Equal(d.GetKey(), tc.rec.Key) || !bytes.Equal(d.GetValue(), tc.rec.Value) {
 				t.Errorf("DeadLetter không giữ nguyên khoá, giá trị gốc")
+			}
+			if !bytes.Equal(d.GetSourceTopicId(), tc.rec.TopicID[:]) {
+				t.Errorf("source_topic_id = %x, muốn %x", d.GetSourceTopicId(), tc.rec.TopicID)
 			}
 			if d.GetSourcePartition() != tc.rec.Partition || d.GetSourceOffset() != tc.rec.Offset || !d.GetFailedAt().AsTime().Equal(failedAt) {
 				t.Errorf("toạ độ = %d/%d lúc %v, muốn %d/%d lúc %v", d.GetSourcePartition(), d.GetSourceOffset(), d.GetFailedAt().AsTime(), tc.rec.Partition, tc.rec.Offset, failedAt)

@@ -18,7 +18,7 @@ func BenchmarkInsert(b *testing.B) {
 	values, size := benchBatch(b)
 	rows := make([]row.Row, len(values))
 	for i, v := range values {
-		r, err := row.Decode(v, testkit.InstallGate())
+		r, err := row.Decode(v, at, testkit.InstallGate())
 		if err != nil {
 			b.Fatal(err)
 		}

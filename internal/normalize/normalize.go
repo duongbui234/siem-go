@@ -72,6 +72,7 @@ type Sources interface {
 // Record là một bản ghi đọc từ ingest.raw cùng toạ độ của nó.
 type Record struct {
 	Topic     string
+	TopicID   [16]byte // mã topic của lần đọc này; đi vào thư lỗi
 	Partition int32
 	Offset    int64
 	Key       []byte
@@ -358,6 +359,7 @@ func (n *Normalizer) dead(r Record, stage, reason string) Result {
 	n.m.dlq.WithLabelValues(n.dlqTopic, stage).Inc()
 	return Result{DeadLetter: &dlqv1.DeadLetter{
 		SourceTopic:     r.Topic,
+		SourceTopicId:   r.TopicID[:],
 		SourcePartition: r.Partition,
 		SourceOffset:    r.Offset,
 		Key:             r.Key,

@@ -110,6 +110,9 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		if kafkax.Unusable(err) {
+			return fmt.Errorf("poll ingest.raw: %w", err) // chưa commit gì: lần sau đọc lại
+		}
 		if err != nil {
 			// Lỗi fetch của một partition: franz-go tự thử lại; recs của partition khác vẫn
 			// phải xử lý (kafkax.Poll).
@@ -131,7 +134,8 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Record) error {
 	out := make([]*kgo.Record, 0, len(recs))
 	for _, r := range recs {
-		res, err := s.n.Process(ctx, Record{Topic: r.Topic, Partition: r.Partition, Offset: r.Offset, Key: r.Key, Value: r.Value})
+		topicID, _ := s.cons.TopicID(r.Topic) // r vừa được đọc, nên mã đã có
+		res, err := s.n.Process(ctx, Record{Topic: r.Topic, TopicID: topicID, Partition: r.Partition, Offset: r.Offset, Key: r.Key, Value: r.Value})
 		if err != nil {
 			return err
 		}

@@ -45,7 +45,7 @@ func TestColumns_RoundTrip(t *testing.T) {
 
 	var rows []row.Row
 	for _, e := range []*eventv1.NormalizedEvent{ev, bare} {
-		r, err := row.Decode(encode(t, e), testkit.InstallGate())
+		r, err := row.Decode(encode(t, e), at, testkit.InstallGate())
 		if err != nil {
 			t.Fatalf("Decode: %v", err)
 		}
@@ -74,6 +74,8 @@ func TestColumns_RoundTrip(t *testing.T) {
 		"src_country": {"VN", ""}, "time_suspect": {"1", "0"},
 		"parse_error": {"syntax", ""}, "raw_data": {"Failed password for root", "Failed password for root"},
 		"ocsf_json": {`{"class_uid":3002}`, `{"class_uid":3002}`}, "unmapped_json": {`{"a":1}`, ""},
+		"topic_id":  {"abcd0000-0000-0000-0000-000000000000", "abcd0000-0000-0000-0000-000000000000"},
+		"partition": {"7", "7"}, "offset": {"1234", "1234"},
 	}
 	search, err := chquery.Open(t.Context(), chtest.Config(db, "siem_reader"))
 	if err != nil {

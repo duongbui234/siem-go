@@ -196,6 +196,9 @@ func (s *Service) consume(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil // bỏ bộ đệm: chưa khai báo, chưa commit, lần sau đọc lại
 		}
+		if kafkax.Unusable(err) {
+			return fmt.Errorf("poll events.norm: %w", err) // chưa commit gì: lần sau đọc lại
+		}
 		if err != nil {
 			// Lỗi fetch của một partition: franz-go tự thử lại; recs của partition khác vẫn phải
 			// xử lý (kafkax.Poll).
@@ -306,11 +309,12 @@ func (s *Service) write(ctx context.Context, lots []batch.Batch) []error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make([]error, len(lots))
+	topicID, _ := s.cons.TopicID(s.cfg.Topic) // lô gồm bản ghi đã đọc được, nên mã đã có
 	var g errgroup.Group
 	g.SetLimit(parallelInserts)
 	for i, b := range lots {
 		g.Go(func() error {
-			err := s.writer.Write(ctx, b)
+			err := s.writer.Write(ctx, topicID, b)
 			if results[i] = err; err != nil && !errors.Is(err, writer.ErrStopped) {
 				cancel()
 			}

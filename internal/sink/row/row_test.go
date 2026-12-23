@@ -22,6 +22,9 @@ import (
 
 var received = time.Date(2026, 12, 22, 8, 0, 1, 250e6, time.UTC)
 
+// at là vị trí Kafka giả của các bản ghi trong bộ test.
+var at = row.Position{TopicID: [16]byte{0xab, 0xcd}, Partition: 7, Offset: 1234}
+
 func event() *eventv1.NormalizedEvent {
 	src := netip.MustParseAddr("::ffff:203.0.113.7").As16()
 	return &eventv1.NormalizedEvent{
@@ -97,7 +100,7 @@ func TestDecode_Rejects(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := row.Decode(tt.value, testkit.InstallGate())
+			_, err := row.Decode(tt.value, at, testkit.InstallGate())
 			var rej *row.Reject
 			if !errors.As(err, &rej) || rej.Reason != tt.reason {
 				t.Fatalf("Decode = %v, muốn Reject %q", err, tt.reason)
@@ -117,14 +120,27 @@ func TestDecode_AcceptsEdges(t *testing.T) {
 	ev.Columns = nil // Base Event không trích được cột nào
 	ev.SeverityId, ev.StorageClass = 255, 7
 	ev.CategoryUid, ev.ActivityId = 65535, 65535
-	r, err := row.Decode(encode(t, ev), testkit.InstallGate())
+	r, err := row.Decode(encode(t, ev), at, testkit.InstallGate())
 	if err != nil {
 		t.Fatalf("Decode = %v, muốn nhận", err)
 	}
 	cols := row.Columns([]row.Row{r, r, r})
+	values := map[string]any{}
 	for _, c := range cols {
+		values[c.Name] = c.Values
 		if n := reflect.ValueOf(c.Values).Len(); n != 3 {
 			t.Errorf("cột %s có %d giá trị, muốn 3", c.Name, n)
+		}
+	}
+	// Ba cột vị trí phải mang đúng vị trí đã đưa cho Decode, không phải giá trị zero.
+	want := map[string]any{
+		"topic_id":  []uuid.UUID{at.TopicID, at.TopicID, at.TopicID},
+		"partition": []uint16{7, 7, 7},
+		"offset":    []uint64{1234, 1234, 1234},
+	}
+	for name, w := range want {
+		if !reflect.DeepEqual(values[name], w) {
+			t.Errorf("cột %s = %v, muốn %v", name, values[name], w)
 		}
 	}
 }
@@ -152,7 +168,7 @@ func TestDecode_InstallID(t *testing.T) {
 			t.Parallel()
 			ev := event()
 			tt.edit(ev)
-			_, err := row.Decode(encode(t, ev), testkit.InstallGate())
+			_, err := row.Decode(encode(t, ev), at, testkit.InstallGate())
 			var reject *row.Reject
 			var mismatch *install.MismatchError
 			if tt.foreign {
@@ -163,6 +179,32 @@ func TestDecode_InstallID(t *testing.T) {
 			}
 			if !errors.As(err, &reject) || reject.Reason != tt.reason {
 				t.Errorf("Decode = %v, muốn *Reject %q", err, tt.reason)
+			}
+		})
+	}
+}
+
+// Cột partition là UInt16 và driver cuộn vòng im lặng số lớn hơn, nên vị trí ngoài khoảng bị từ
+// chối thay vì ghi sai.
+func TestDecode_Position(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		at   row.Position
+		ok   bool
+	}{
+		{name: "partition lớn nhất", at: row.Position{Partition: 65535, Offset: math.MaxInt64}, ok: true},
+		{name: "partition 65536", at: row.Position{Partition: 65536}},
+		{name: "partition âm", at: row.Position{Partition: -1}},
+		{name: "offset âm", at: row.Position{Offset: -1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := row.Decode(encode(t, event()), tt.at, testkit.InstallGate())
+			var rej *row.Reject
+			if tt.ok != (err == nil) || (!tt.ok && (!errors.As(err, &rej) || rej.Reason != "kafka position out of column range")) {
+				t.Errorf("Decode ở %+v = %v", tt.at, err)
 			}
 		})
 	}

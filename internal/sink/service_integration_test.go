@@ -3,9 +3,11 @@
 package sink_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -397,6 +399,61 @@ func metric(t *testing.T, reg *prometheus.Registry, name string) float64 {
 	}
 	t.Fatalf("không có metric %s", name)
 	return 0
+}
+
+// Mỗi dòng chỉ ngược được về đúng một bản ghi trong Kafka: mã topic (của chính topic nguồn, theo
+// metadata của broker), partition và offset. Thư lỗi mang cùng ba giá trị. produce mã hoá
+// (partition, offset) vào event_id, nên mỗi dòng tự nói nó phải nằm ở đâu.
+func TestSink_RowCarriesKafkaPosition(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 3)
+	w.produce(0, 20, root)
+	w.produce(1, 20, poisonAt(7)) // một dòng kho từ chối, để soi cả thư lỗi
+	w.produce(2, 20, root)
+	topics, err := w.adm.ListTopics(t.Context(), w.topic)
+	if err != nil {
+		t.Fatalf("ListTopics: %v", err)
+	}
+	topicID := uuid.UUID(topics[w.topic].ID)
+	if topicID == (uuid.UUID{}) {
+		t.Fatal("broker không trả mã topic")
+	}
+
+	r := w.start(w.config())
+	w.drained(60 * time.Second)
+	if err := r.stop(); err != nil {
+		t.Errorf("Run = %v, muốn nil", err)
+	}
+
+	res, err := w.search.Query(t.Context(), "SELECT toString(topic_id), hex(event_id), partition, offset FROM events", nil)
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	defer func() { _ = res.Close() }()
+	rows := 0
+	for res.Next() {
+		var (
+			id, event string
+			partition uint16
+			offset    uint64
+		)
+		if err := res.Scan(&id, &event, &partition, &offset); err != nil {
+			t.Fatalf("Scan: %v", err)
+		}
+		rows++
+		if want := fmt.Sprintf("%08X00000000%016X", partition, offset); id != topicID.String() || event != want {
+			t.Errorf("dòng event_id %s nằm ở (%s, %d, %d); muốn topic %s và event_id %s", event, id, partition, offset, topicID, want)
+		}
+	}
+	if err := res.Err(); err != nil || rows != 59 {
+		t.Fatalf("đọc được %d dòng, %v; muốn 59", rows, err)
+	}
+
+	dead := w.deadLetters()
+	if len(dead) != 1 || !bytes.Equal(dead[0].GetSourceTopicId(), topicID[:]) ||
+		dead[0].GetSourcePartition() != 1 || dead[0].GetSourceOffset() != 7 {
+		t.Errorf("DLQ = %v, muốn một thư ở (%s, 1, 7)", dead, topicID)
+	}
 }
 
 const crashEnv = "SINK_TEST_CRASH_AFTER"
