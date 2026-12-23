@@ -10,7 +10,7 @@ docker compose -p siem-go-lab -f deploy/lab/compose.yaml exec clickhouse clickho
 
 ## Dấu hiệu
 
-- `event-sink` log `dependency unavailable, retrying` với lỗi `TABLE_IS_READ_ONLY (242)`, và `/readyz` không sẵn sàng.
+- `event-sink` log `dependency unavailable, retrying` với lỗi `TABLE_IS_READ_ONLY (242)`, và `/readyz` không sẵn sàng. Trong lúc chạy bước dựng lại, lỗi có thể là `NOT_INITIALIZED (667)` hay `TABLE_IS_BEING_RESTARTED (733)`; sink chờ rồi ghi tiếp, không cần tắt nó.
 - Tìm kiếm vẫn chạy; chỉ ghi dừng.
 - Log mới vẫn vào Kafka, `event-sink` chỉ đứng lại. **`events.norm` hiện giữ 24 giờ**: sự kiện nằm chờ quá hạn đó thì bị Kafka xoá và không tới ClickHouse. Sửa trong ngày.
 
