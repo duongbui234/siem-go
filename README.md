@@ -8,7 +8,7 @@ Một SIEM viết bằng Go cho một tổ chức: nhận log bảo mật, chu�
 
 ## Trạng thái
 
-Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từng giai đoạn; mã của giai đoạn 0 chưa bắt đầu.
+Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từng giai đoạn; giai đoạn 0 (chốt hợp đồng dữ liệu) đã xong ngày 24/12/2026, chưa có giai đoạn nào sau nó.
 
 | Có ngay | Việc |
 |---|---|

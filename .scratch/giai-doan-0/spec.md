@@ -1,6 +1,6 @@
 # Giai đoạn 0: chốt hợp đồng dữ liệu
 
-Status: ready-for-agent
+Status: done
 Loại: feature
 Khu vực: ids, ingest, normalize, sink, storage, alertcase, siemctl, app, platform, loggen, api, ops
 
@@ -17,6 +17,13 @@ Thiết kế chi tiết: [LLD 02](../../docs/thiet-ke/02-chot-hop-dong-du-lieu.m
 5. Kafka nghẽn 60 giây trong lúc log vẫn tới: `/readyz` và `/healthz` trả 200 suốt, sau đó không thiếu sự kiện nào.
 6. Kiểu cài ba máy mà một topic chỉ có 1 bản sao: tiến trình thoát với mã khác 0, lỗi nêu tên topic (F-14).
 7. Mọi công thức định danh khớp giá trị mẫu cố định (INV-11, T-27, T-32).
+
+## Kết quả thoát
+
+Cả bảy đạt ngày 24/12/2026. Lệnh và kết quả ở [ticket 24](issues/24-kafka-nghen-dong-giai-doan.md). Hai điều cần biết khi đọc lại:
+
+- Tiêu chí 2 đỏ ở lượt đầu (19/20) vì bộ thử coi topic là dùng được quá sớm; xanh 20/20 sau khi sửa.
+- Tiêu chí 4 ghép từ các bài từng target, không có bài nào đi hết cả chuỗi "thoát, chạy lại, đủ dữ liệu".
 
 ## Vấn đề
 
