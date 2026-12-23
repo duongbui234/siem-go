@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
+	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/sink/batch"
@@ -41,6 +42,9 @@ const (
 	stage = "sink"
 	// shard: mới có một shard nên lô không bị chia.
 	shard = 0
+	// refill là số lần đọc bù nằm trong token khối ghi. Đường thường luôn là 0; đọc bù (việc 2.1 của
+	// kế hoạch) sẽ dùng 1, 2, … để kho nhận lại khối mà Keeper còn nhớ nhưng bản sao đang thiếu.
+	refill = 0
 )
 
 // Store là phần của chquery.Inserter mà writer dùng.
@@ -77,7 +81,6 @@ type Hooks struct {
 
 // Config là tên topic của writer.
 type Config struct {
-	Topic    string // topic nguồn, nằm trong token khử trùng
 	DLQTopic string
 	// Gate kiểm mã bản cài của từng bản ghi. Bắt buộc.
 	Gate *install.Gate
@@ -153,7 +156,9 @@ func (w *Writer) insert(ctx context.Context, topicID [16]byte, partition int32, 
 	if len(items) == 0 {
 		return nil
 	}
-	err := w.insertOnce(ctx, r.Token(w.cfg.Topic, partition, shard), items)
+	// Mã topic chứ không phải tên: topic bị tạo lại đếm offset lại từ 0, token theo tên sẽ làm kho
+	// bỏ dữ liệu mới (ADR-0024).
+	err := w.insertOnce(ctx, ids.BlockToken(topicID, partition, r.First, r.Last, shard, refill), items)
 	if err == nil || errors.Is(err, ErrStopped) || errclass.Of(err) != errclass.Data {
 		return err
 	}

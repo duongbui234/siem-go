@@ -11,24 +11,6 @@ import (
 	"github.com/duongbui234/siem-go/internal/sink/batch"
 )
 
-// Giá trị tính độc lập: printf 'events.norm|3|100|149|0' | sha256sum (công thức ở 06-5 mục 3.1).
-func TestToken_Fixture(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		partition int32
-		r         batch.Range
-		want      string
-	}{
-		{3, batch.Range{First: 100, Last: 149}, "7e133a8ad1f907638725b9108a08210cca312a72e1674ef964dc6293b3f61384"},
-		{0, batch.Range{First: 0, Last: 0}, "2843d872b5e9169e879000c72b15a64376b3971e856ee1b3ebff305c3bce55df"},
-	}
-	for _, tt := range tests {
-		if got := tt.r.Token("events.norm", tt.partition, 0); got != tt.want {
-			t.Errorf("Token(%d, %+v) = %s, muốn %s", tt.partition, tt.r, got, tt.want)
-		}
-	}
-}
-
 func TestIntent(t *testing.T) {
 	t.Parallel()
 	r := batch.Range{First: 100, Last: 149}
@@ -185,7 +167,7 @@ func TestBuffer_LimitsSplitBatches(t *testing.T) {
 }
 
 // Sau khi sập, partition có khai báo [100..149] phải ghi lại đúng dải đó dù trong Kafka đã có thêm
-// log và ngưỡng dòng nhỏ hơn: khác dải là khác token, là trùng (LLD 06-5 mục 3.4).
+// log và ngưỡng dòng nhỏ hơn: khác dải là khác token, là trùng (LLD 02 mục 3.9).
 func TestBuffer_DeclaredRangeIsReplayedExactly(t *testing.T) {
 	t.Parallel()
 	b := batch.NewBuffer(batch.Limits{Rows: 20, Bytes: 1 << 20, Age: 2 * time.Second, TotalBytes: 1 << 22})

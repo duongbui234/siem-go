@@ -34,12 +34,14 @@ import (
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/sink/batch"
+	"github.com/duongbui234/siem-go/internal/sink/row"
 	"github.com/duongbui234/siem-go/internal/sink/writer"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
@@ -83,31 +85,38 @@ func newWorld(t *testing.T, partitions int32) *world {
 // produce ghi n sự kiện của nguồn web01 vào partition p; user trả user_name theo offset.
 func (w *world) produce(p int32, n int, user func(offset int64) string) {
 	w.t.Helper()
-	now := time.Now()
 	recs := make([]*kgo.Record, n)
 	for i := range recs {
 		off := w.next[p]
 		w.next[p]++
-		id := make([]byte, 16)                          // duy nhất theo (partition, offset)
-		binary.BigEndian.PutUint32(id, uint32(p))       //nolint:gosec // G115: số partition nhỏ
-		binary.BigEndian.PutUint64(id[8:], uint64(off)) //nolint:gosec // G115: offset không âm
-		v, err := proto.Marshal(&eventv1.NormalizedEvent{
-			SchemaVersion: 1, EventId: id, SourceId: "web01",
-			Time: timestamppb.New(now), ReceivedAt: timestamppb.New(now),
-			ExpiresAt:    timestamppb.New(now.AddDate(0, 0, 30)),
-			StorageClass: uint32(off % 2), //nolint:gosec // G115: 0 hoặc 1, để mỗi lô nằm ở hai phân vùng
-			Columns:      &eventv1.Columns{UserName: user(off)},
-			RawData:      []byte("Failed password"), OcsfJson: []byte("{}"),
-			InstallId: testkit.InstallID[:], SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
-		})
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		recs[i] = &kgo.Record{Topic: w.topic, Partition: p, Value: v}
+		recs[i] = &kgo.Record{Topic: w.topic, Partition: p, Value: w.value(p, off, user(off))}
 	}
 	if err := w.cl.ProduceSync(w.t.Context(), recs...).FirstErr(); err != nil {
 		w.t.Fatalf("produce: %v", err)
 	}
+}
+
+// value mã hoá sự kiện sẽ nằm ở (partition p, offset off): event_id ghi cả hai, nên mỗi dòng tự nói
+// nó đến từ đâu, và không hai vị trí nào trùng mã.
+func (w *world) value(p int32, off int64, user string) []byte {
+	w.t.Helper()
+	now := time.Now()
+	id := make([]byte, 16)
+	binary.BigEndian.PutUint32(id, uint32(p))       //nolint:gosec // G115: số partition nhỏ
+	binary.BigEndian.PutUint64(id[8:], uint64(off)) //nolint:gosec // G115: offset không âm
+	v, err := proto.Marshal(&eventv1.NormalizedEvent{
+		SchemaVersion: 1, EventId: id, SourceId: "web01",
+		Time: timestamppb.New(now), ReceivedAt: timestamppb.New(now),
+		ExpiresAt:    timestamppb.New(now.AddDate(0, 0, 30)),
+		StorageClass: uint32(off % 2), //nolint:gosec // G115: 0 hoặc 1, để mỗi lô nằm ở hai phân vùng
+		Columns:      &eventv1.Columns{UserName: user},
+		RawData:      []byte("Failed password"), OcsfJson: []byte("{}"),
+		InstallId: testkit.InstallID[:], SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return v
 }
 
 func root(int64) string { return "root" }
@@ -224,6 +233,21 @@ func (w *world) drained(limit time.Duration) {
 		}
 		return true
 	})
+}
+
+// recreate xoá topic nguồn rồi tạo lại cùng tên, như người vận hành dựng lại topic: mã topic mới,
+// offset đếm lại từ 0. Chờ nhóm đọc mất offset cũ (Kafka xoá nó cùng topic) để sink sau thật sự đọc
+// từ đầu, và tạo client ghi mới vì client cũ còn nhớ mã cũ. Chỉ gọi khi không sink nào đang chạy.
+func (w *world) recreate() {
+	w.t.Helper()
+	testkit.DeleteTopic(w.t, w.topic)
+	w.eventually("nhóm mất offset của topic đã xoá", 30*time.Second, func() bool {
+		o, ok := testkit.FetchOffsets(w.t, w.adm, w.group).Lookup(w.topic, 0)
+		return !ok || o.At < 0
+	})
+	testkit.CreateTopic(w.t, w.topic, int32(len(w.next))) //nolint:gosec // G115: số partition nhỏ
+	clear(w.next)
+	w.cl = testkit.Producer(w.t, kgo.RecordPartitioner(kgo.ManualPartitioner()))
 }
 
 // stored trả số dòng và số event_id khác nhau trong kho.
@@ -453,6 +477,79 @@ func TestSink_RowCarriesKafkaPosition(t *testing.T) {
 	if len(dead) != 1 || !bytes.Equal(dead[0].GetSourceTopicId(), topicID[:]) ||
 		dead[0].GetSourcePartition() != 1 || dead[0].GetSourceOffset() != 7 {
 		t.Errorf("DLQ = %v, muốn một thư ở (%s, 1, 7)", dead, topicID)
+	}
+}
+
+// Topic bị xoá rồi tạo lại đếm offset lại từ 0: lô đầu của đời mới có cùng tên topic, partition và
+// dải offset với lô đầu của đời cũ. Token khối ghi theo tên topic thì ClickHouse coi là gửi lại và
+// bỏ im lặng; token theo mã topic thì nhận.
+func TestSink_TopicRecreated_INV11(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 1)
+	cfg := w.config()
+	cfg.Limits.Rows = 100 // một lô đúng [0..99] ở cả hai đời, không tuỳ nhịp fetch
+	for life := range 2 {
+		if life == 1 {
+			w.recreate()
+		}
+		w.produce(0, 100, root)
+		r := w.start(cfg)
+		w.drained(60 * time.Second)
+		if err := r.stop(); err != nil {
+			t.Fatalf("Run = %v, muốn nil", err)
+		}
+	}
+	res, err := w.search.Query(t.Context(), "SELECT count(), uniqExact(topic_id) FROM events", nil)
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	defer func() { _ = res.Close() }()
+	var rows, topics uint64
+	for res.Next() {
+		if err := res.Scan(&rows, &topics); err != nil {
+			t.Fatalf("Scan: %v", err)
+		}
+	}
+	if err := res.Err(); err != nil || rows != 200 || topics != 2 {
+		t.Errorf("kho có %d dòng của %d đời topic, %v; muốn 200 dòng của 2 đời", rows, topics, err)
+	}
+}
+
+// Đọc bù (việc 2.1) phải ghi lại được một khối mà Keeper còn nhớ token nhưng bản sao đang thiếu dữ
+// liệu. Cùng khối, cùng dải: token đường thường thì kho bỏ, token có số lần đọc bù 1 thì kho nhận.
+func TestSink_RefillTokenAccepted(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 1)
+	store, err := chquery.OpenInserter(chtest.Config(w.db, "siem_writer"))
+	if err != nil {
+		t.Fatalf("OpenInserter: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	at := row.Position{TopicID: [16]byte{0x18}}
+	r, err := row.Decode(w.value(0, 0, "root"), at, testkit.InstallGate())
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	cols := row.Columns([]row.Row{r})
+	steps := []struct {
+		name   string
+		refill uint32
+		rows   uint64 // số dòng trong kho sau bước này
+	}{
+		{name: "ghi lần đầu", refill: 0, rows: 1},
+		{name: "gửi lại như sau khi sập", refill: 0, rows: 1},
+		{name: "đọc bù lần 1", refill: 1, rows: 2},
+	}
+	for _, s := range steps {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		err := store.Insert(ctx, row.Table, ids.BlockToken(at.TopicID, 0, 0, 0, 0, s.refill), cols)
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: Insert = %v", s.name, err)
+		}
+		if rows, _ := w.stored(); rows != s.rows {
+			t.Errorf("%s: kho có %d dòng, muốn %d", s.name, rows, s.rows)
+		}
 	}
 }
 

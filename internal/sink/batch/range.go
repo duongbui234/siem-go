@@ -1,11 +1,9 @@
 // Package batch quyết định ranh giới của các lô ghi kho: gom bản ghi theo partition tới ngưỡng
-// dòng, byte hoặc thời gian (LLD 06-5 mục 3.1), và giữ nguyên ranh giới của lô đã khai báo trước
-// khi sập (mục 3.4). Không có I/O và không đọc đồng hồ: giờ là tham số.
+// dòng, byte hoặc thời gian (LLD 02 mục 3.9), và giữ nguyên ranh giới của lô đã khai báo trước
+// khi sập. Không có I/O và không đọc đồng hồ: giờ là tham số.
 package batch
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"strconv"
 	"strings"
@@ -15,17 +13,6 @@ import (
 // đọc được, quyết định token: vài bản ghi trong dải có thể đã hết hạn lưu khi ghi lại.
 type Range struct {
 	First, Last int64
-}
-
-// Token trả insert_deduplication_token của dải: hex SHA-256 của
-// "{topic}|{partition}|{offset đầu}|{offset cuối}|{shard}" (HLD mục 8.3, 06-5 mục 3.1).
-func (r Range) Token(topic string, partition int32, shard int) string {
-	s := strings.Join([]string{
-		topic, strconv.Itoa(int(partition)),
-		strconv.FormatInt(r.First, 10), strconv.FormatInt(r.Last, 10), strconv.Itoa(shard),
-	}, "|")
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
 }
 
 // Halves chia dải làm hai theo offset. Chỉ gọi khi First < Last. Chia theo offset chứ không theo số
@@ -43,7 +30,7 @@ const (
 // ErrBadIntent báo metadata mang đúng tiền tố của Event Sink nhưng không đọc được dải.
 var ErrBadIntent = errors.New("unreadable batch intent in committed metadata")
 
-// Intent trả metadata khai báo dải này, ghi cạnh offset commit trước khi INSERT (06-5 mục 3.4).
+// Intent trả metadata khai báo dải này, ghi cạnh offset commit trước khi INSERT.
 func (r Range) Intent() string {
 	return intentName + intentVersion + "|" + strconv.FormatInt(r.First, 10) + "|" + strconv.FormatInt(r.Last, 10)
 }

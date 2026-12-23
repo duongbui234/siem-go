@@ -20,6 +20,7 @@ import (
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -140,10 +141,11 @@ func newFixture() *fixture {
 		store: &store{tokens: map[string]bool{}, poison: map[string]bool{}},
 		dlq:   &producer{},
 	}
-	f.w = writer.New(writer.Config{Topic: "events.norm", DLQTopic: "events.norm.dlq", Gate: testkit.InstallGate()}, f.store, f.dlq, writer.Hooks{})
+	f.w = writer.New(writer.Config{DLQTopic: "events.norm.dlq", Gate: testkit.InstallGate()}, f.store, f.dlq, writer.Hooks{})
 	return f
 }
 
+// id là mã sự kiện giả của bản ghi ở offset.
 func id(offset int64) string { return fmt.Sprintf("event-%010d", offset) } //nolint:forbidigo // chuỗi định danh trong test, không phải SQL
 
 // topicID là mã topic giả của mọi lô trong bộ test này.
@@ -171,7 +173,8 @@ func lot(t *testing.T, first, last int64, broken ...int64) batch.Batch {
 	return b
 }
 
-func ids(first, last int64, except ...int64) []string {
+// eventIDs trả mã sự kiện của các offset [first..last], trừ except.
+func eventIDs(first, last int64, except ...int64) []string {
 	var out []string
 	for o := first; o <= last; o++ {
 		if !slices.Contains(except, o) {
@@ -181,6 +184,7 @@ func ids(first, last int64, except ...int64) []string {
 	return out
 }
 
+// check so want với got và báo phần khác nhau dưới tên what.
 func check(t *testing.T, what string, want, got any) {
 	t.Helper()
 	if diff := cmp.Diff(want, got); diff != "" {
@@ -202,13 +206,13 @@ func TestWrite_RetriesTransientWithSameToken(t *testing.T) {
 		if err := f.w.Write(t.Context(), topicID, lot(t, 100, 149)); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
-		check(t, "sự kiện trong kho", ids(100, 149), f.store.events)
+		check(t, "sự kiện trong kho", eventIDs(100, 149), f.store.events)
 		if len(f.store.calls) != 13 {
 			t.Fatalf("%d lần INSERT, muốn 13", len(f.store.calls))
 		}
 		for i, c := range f.store.calls {
-			// printf 'events.norm|3|100|149|0' | sha256sum
-			if c.token != "7e133a8ad1f907638725b9108a08210cca312a72e1674ef964dc6293b3f61384" {
+			// Công thức có bài golden riêng ở gói ids; ở đây kiểm writer đưa đúng mã topic, partition và dải.
+			if c.token != ids.BlockToken(topicID, 3, 100, 149, 0, 0) {
 				t.Errorf("lần %d dùng token %s, muốn token của dải [100..149]", i, c.token)
 			}
 			if i == 0 {
@@ -238,7 +242,7 @@ func TestWrite_BisectsRejectedRow(t *testing.T) {
 				if err := f.w.Write(t.Context(), topicID, lot(t, 100, 149)); err != nil {
 					t.Fatalf("Write: %v", err)
 				}
-				check(t, "sự kiện trong kho", ids(100, 149, bad...), f.store.events)
+				check(t, "sự kiện trong kho", eventIDs(100, 149, bad...), f.store.events)
 				check(t, "offset trong DLQ", bad, f.dlq.offsets())
 				d := f.dlq.letters[0]
 				if d.GetSourceTopic() != "events.norm" || d.GetSourcePartition() != 3 || d.GetStage() != "sink" ||
@@ -252,7 +256,7 @@ func TestWrite_BisectsRejectedRow(t *testing.T) {
 				if err := f.w.Write(t.Context(), topicID, lot(t, 100, 149)); err != nil {
 					t.Fatalf("Write lần hai: %v", err)
 				}
-				check(t, "sự kiện sau khi ghi lại cả lô", ids(100, 149, bad...), f.store.events)
+				check(t, "sự kiện sau khi ghi lại cả lô", eventIDs(100, 149, bad...), f.store.events)
 			})
 		})
 	}
@@ -276,7 +280,7 @@ func TestWrite_RejectsBeforeInsert(t *testing.T) {
 		// Thư lỗi chỉ ngược về đúng bản ghi: mã topic, partition, offset.
 		check(t, "vị trí của thư lỗi", topicID[:], f.dlq.letters[0].GetSourceTopicId())
 		check(t, "partition", int32(3), f.dlq.letters[0].GetSourcePartition())
-		check(t, "sự kiện trong kho", ids(10, 19, 12, 15), f.store.events)
+		check(t, "sự kiện trong kho", eventIDs(10, 19, 12, 15), f.store.events)
 		if len(f.store.calls) != 1 {
 			t.Errorf("%d lần INSERT, muốn 1", len(f.store.calls))
 		}
@@ -331,7 +335,7 @@ func TestWrite_RetriesDeadLetter(t *testing.T) {
 			t.Fatalf("Write: %v", err)
 		}
 		check(t, "offset trong DLQ", []int64{2}, f.dlq.offsets())
-		check(t, "sự kiện trong kho", ids(1, 3, 2), f.store.events)
+		check(t, "sự kiện trong kho", eventIDs(1, 3, 2), f.store.events)
 	})
 }
 
@@ -346,7 +350,7 @@ func TestWrite_StopLetsRunningInsertFinish(t *testing.T) {
 		if err := f.w.Write(ctx, topicID, lot(t, 1, 5)); err != nil {
 			t.Errorf("Write = %v, muốn nil vì INSERT đang chạy đã xong", err)
 		}
-		check(t, "sự kiện trong kho", ids(1, 5), f.store.events)
+		check(t, "sự kiện trong kho", eventIDs(1, 5), f.store.events)
 	})
 }
 

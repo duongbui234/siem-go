@@ -153,7 +153,7 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 		_ = s.store.Close()
 		return nil, err
 	}
-	s.writer = writer.New(writer.Config{Topic: cfg.Topic, DLQTopic: cfg.DLQTopic, Gate: cfg.Gate}, o.wrapStore(s.store), s.prod, writer.Hooks{
+	s.writer = writer.New(writer.Config{DLQTopic: cfg.DLQTopic, Gate: cfg.Gate}, o.wrapStore(s.store), s.prod, writer.Hooks{
 		Inserted: s.metrics.inserted,
 		DeadLettered: func(n int) {
 			s.metrics.dlq.WithLabelValues(cfg.DLQTopic, "sink").Add(float64(n))

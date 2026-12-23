@@ -38,7 +38,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-14 | Gửi lại sau 503 hoặc mất kết nối có thể nhân đôi sự kiện, vì chưa có mã lô của người gửi | Chưa có cửa nhận HTTP nên chưa sinh ra; ADR-0024 làm nó không cần sinh ra | Giai đoạn 1 | Đỏ | Chưa sinh |
 | TD-15 | Đợt tấn công vắt qua ranh giới cửa sổ có thể thành hai cảnh báo, hoặc không có cảnh báo nào | Cần cửa sổ gối nhau và thời gian nguội | Giai đoạn 3 | Đỏ | Sẽ sinh ở giai đoạn 1 |
 | TD-16 | Luật dạng "ít hơn N" báo sai trên cửa sổ đang mở | Lát cắt đầu chỉ có luật "ít nhất N" | Giai đoạn 3 | Vàng | Sẽ sinh ở giai đoạn 1 |
-| TD-17 | Token khử trùng của khối ghi dùng tên topic, không có mã topic: tạo lại topic thì dữ liệu mới bị ClickHouse bỏ im lặng | Chưa từng tạo lại topic trên dữ liệu muốn giữ | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-17 | Token khử trùng của khối ghi dùng tên topic, không có mã topic: tạo lại topic thì dữ liệu mới bị ClickHouse bỏ im lặng | Chưa từng tạo lại topic trên dữ liệu muốn giữ. Đã sửa: token theo công thức `block-v2` của ADR-0024; `TestSink_TopicRecreated_INV11` đỏ trên mã cũ (100 trong 200 dòng) | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-18 | 48 partition cho topic chính: khối quá nhỏ, cửa sổ khử trùng chỉ khoảng 7 phút | Tính cho 50.000 EPS của kiến trúc cũ | Giai đoạn 0 | Đỏ | Đang nợ |
 | TD-19 | Kafka nghẽn 30 giây thì cửa nhận hạ `/readyz`; có ba bản thì cả ba cùng bị loại | Lúc đó chỉ có một bản | Giai đoạn 0 | Đỏ | Đang nợ |
 | TD-20 | Bảng sự kiện không có `topic_id`, `partition`, `offset`: không đối soát được | Chưa có việc đối soát. Đã thêm ba cột (migration `0004`), tốn khoảng 0,58 byte mỗi dòng | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |

@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -152,6 +153,36 @@ func CreateTopic(t testing.TB, name string, partitions int32) {
 	}
 }
 
+// DeleteTopic xoá topic tên name và chỉ trả về khi TỪNG broker đã thôi thấy nó, để CreateTopic cùng
+// tên ngay sau đó không gặp broker còn giữ metadata của đời trước. Bài dùng nó để dựng lại tình
+// huống topic bị xoá rồi tạo lại.
+func DeleteTopic(t testing.TB, name string) {
+	t.Helper()
+	cl := client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	defer cancel()
+	resp, err := kadm.NewClient(cl).DeleteTopics(ctx, name)
+	if err == nil {
+		err = resp.Error()
+	}
+	if err != nil {
+		t.Fatalf("testkit.DeleteTopic: xoá %s: %v (%s)", name, err, labHint)
+	}
+	for i, b := range cl.SeedBrokers() {
+		for {
+			got, err := topicMetadata(ctx, b, name)
+			if err == nil && errors.Is(kerr.ErrorForCode(got.ErrorCode), kerr.UnknownTopicOrPartition) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("testkit.DeleteTopic: broker %s vẫn thấy topic %s (%v)", KafkaBrokers()[i], name, err)
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}
+}
+
 // waitTopic chặn tới khi mọi broker trong KafkaBrokers() trả metadata của topic với đủ partition,
 // mỗi partition có bản chính và đủ replicas bản sao đang đồng bộ. Hết hạn của ctx thì trả lỗi nêu
 // tên broker còn thiếu và thiếu gì.
@@ -179,19 +210,10 @@ func waitTopic(ctx context.Context, cl *kgo.Client, name string, partitions, rep
 // một "chỗ thiếu" chứ không dừng ngay: broker vừa khởi động lại thì hỏi lại là được, còn broker
 // chết thì hết hạn và lỗi mang tên nó.
 func topicGap(ctx context.Context, b *kgo.Broker, name string, partitions, replicas int) string {
-	req := kmsg.NewPtrMetadataRequest()
-	rt := kmsg.NewMetadataRequestTopic()
-	rt.Topic = &name
-	req.Topics = append(req.Topics, rt)
-	req.AllowAutoTopicCreation = false
-	resp, err := req.RequestWith(ctx, b)
+	got, err := topicMetadata(ctx, b, name)
 	if err != nil {
-		return fmt.Sprintf("không trả lời: %v", err)
+		return err.Error()
 	}
-	if len(resp.Topics) != 1 {
-		return fmt.Sprintf("trả về %d topic", len(resp.Topics))
-	}
-	got := resp.Topics[0]
 	if err := kerr.ErrorForCode(got.ErrorCode); err != nil {
 		return err.Error()
 	}
@@ -312,4 +334,22 @@ func envOr(name, def string) string {
 		return v
 	}
 	return def
+}
+
+// topicMetadata hỏi riêng broker b về topic name, không cho tự tạo. Lỗi trả về là lỗi hỏi (mạng,
+// câu trả lời lạ); lỗi của topic nằm trong ErrorCode của kết quả.
+func topicMetadata(ctx context.Context, b *kgo.Broker, name string) (kmsg.MetadataResponseTopic, error) {
+	req := kmsg.NewPtrMetadataRequest()
+	rt := kmsg.NewMetadataRequestTopic()
+	rt.Topic = &name
+	req.Topics = append(req.Topics, rt)
+	req.AllowAutoTopicCreation = false
+	resp, err := req.RequestWith(ctx, b)
+	if err != nil {
+		return kmsg.MetadataResponseTopic{}, fmt.Errorf("không trả lời: %w", err)
+	}
+	if len(resp.Topics) != 1 {
+		return kmsg.MetadataResponseTopic{}, fmt.Errorf("trả về %d topic", len(resp.Topics))
+	}
+	return resp.Topics[0], nil
 }
