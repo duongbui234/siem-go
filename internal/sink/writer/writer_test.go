@@ -153,7 +153,7 @@ func lot(t *testing.T, first, last int64, broken ...int64) batch.Batch {
 	at := timestamppb.New(time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC))
 	for o := first; o <= last; o++ {
 		v, err := proto.Marshal(&eventv1.NormalizedEvent{
-			EventId: []byte(id(o)), TenantId: "acme", SourceId: "web01", IngestAttemptId: "0193e6a0-0000-7000-8000-000000000001",
+			EventId: []byte(id(o)), SourceId: "web01", IngestAttemptId: "0193e6a0-0000-7000-8000-000000000001",
 			Time: at, ReceivedAt: at, ColdAt: at, ExpiresAt: at,
 			InstallId: testkit.InstallID[:], SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 		})
@@ -163,7 +163,7 @@ func lot(t *testing.T, first, last int64, broken ...int64) batch.Batch {
 		if slices.Contains(broken, o) {
 			v = []byte{0xff, 0xff}
 		}
-		b.Records = append(b.Records, &kgo.Record{Topic: "events.norm", Partition: 3, Offset: o, Key: []byte("acme|web01"), Value: v})
+		b.Records = append(b.Records, &kgo.Record{Topic: "events.norm", Partition: 3, Offset: o, Value: v})
 	}
 	return b
 }
@@ -239,7 +239,7 @@ func TestWrite_BisectsRejectedRow(t *testing.T) {
 				check(t, "offset trong DLQ", bad, f.dlq.offsets())
 				d := f.dlq.letters[0]
 				if d.GetSourceTopic() != "events.norm" || d.GetSourcePartition() != 3 || d.GetStage() != "sink" ||
-					d.GetTenantId() != "acme" || string(d.GetKey()) != "acme|web01" || len(d.GetValue()) == 0 || d.GetFailedAt() == nil {
+					len(d.GetValue()) == 0 || d.GetFailedAt() == nil {
 					t.Errorf("bản DLQ thiếu toạ độ hoặc bản gốc: %v", d)
 				}
 				if got, want := d.GetError(), "clickhouse rejected row"; got != want {

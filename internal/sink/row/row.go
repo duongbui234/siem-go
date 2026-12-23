@@ -7,7 +7,6 @@
 package row
 
 import (
-	"bytes"
 	"errors"
 	"math"
 	"time"
@@ -19,7 +18,6 @@ import (
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Table là bảng duy nhất mà event-sink ghi vào (LLD 02 mục 4.1).
@@ -46,8 +44,7 @@ func (r *Reject) Error() string { return r.Reason }
 
 var (
 	errDecode    = &Reject{"event not decodable"}
-	errKey       = &Reject{"record key has no valid tenant"}
-	errMismatch  = &Reject{"tenant or source differs from record key"}
+	errSource    = &Reject{"source id is empty"}
 	errInstallID = &Reject{"invalid install id"}
 	errAuth      = &Reject{"invalid source auth"}
 	errEventID   = &Reject{"event_id is not 16 bytes"}
@@ -78,9 +75,9 @@ type Row struct {
 
 // Decode giải mã và kiểm một bản ghi events.norm. Lỗi *Reject nghĩa là bản ghi đó phải vào DLQ,
 // thử lại vô ích; *install.MismatchError nghĩa là bản ghi của bản cài khác, người gọi phải dừng và
-// không commit. Tenant lấy từ khoá Kafka do gateway đặt theo danh tính kết nối; sự kiện mang tenant
-// khác khoá thì bị từ chối thay vì tin một trong hai (T-01).
-func Decode(key, value []byte, gate *install.Gate) (Row, error) {
+// không commit. source_id là của envelope, do cửa nhận đặt theo danh tính kết nối (INV-03);
+// events.norm không có khoá nên không có gì để đối chiếu.
+func Decode(value []byte, gate *install.Gate) (Row, error) {
 	ev := &eventv1.NormalizedEvent{}
 	if err := proto.Unmarshal(value, ev); err != nil {
 		return Row{}, errDecode // lỗi gốc có thể trích nội dung bản ghi (T-17)
@@ -96,13 +93,8 @@ func Decode(key, value []byte, gate *install.Gate) (Row, error) {
 	if !ok {
 		return Row{}, errAuth
 	}
-	id, err := tenant.FromRecordKey(key)
-	if err != nil {
-		return Row{}, errKey
-	}
-	_, source, _ := bytes.Cut(key, []byte("|"))
-	if ev.GetTenantId() != id.String() || ev.GetSourceId() != string(source) || len(source) == 0 {
-		return Row{}, errMismatch
+	if ev.GetSourceId() == "" {
+		return Row{}, errSource
 	}
 	if len(ev.GetEventId()) != 16 {
 		return Row{}, errEventID

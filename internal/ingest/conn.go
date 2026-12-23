@@ -20,10 +20,9 @@ import (
 	"github.com/duongbui234/siem-go/internal/ingest/framing"
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
-// Lý do từ chối kết nối, nhãn reason của siem_ingest_rejected_total (06-4 mục 3, 6).
+// Lý do từ chối kết nối, nhãn reason của siem_ingest_rejected_total.
 const (
 	reasonHandshake      = "tls_handshake" // chứng chỉ lạ, hết hạn, không do CA ingest ký, hoặc không có
 	reasonUnknown        = "unknown_identity"
@@ -32,9 +31,10 @@ const (
 	reasonRegistryFailed = "registry_unavailable"
 )
 
-// serve xử lý một kết nối: bắt tay, xác thực, rồi đọc từng khung và đưa vào hàng đợi của tenant.
-// Đọc khung kế tiếp chỉ sau khi khung trước đã vào hàng đợi: hàng đợi đầy thì vòng này dừng
-// ở PublishWait, socket không được đọc, nguồn tự chậm lại (06-4 mục 6).
+// serve xử lý một kết nối: bắt tay, xác thực, rồi đọc từng khung và đưa vào hàng đợi.
+// Đọc khung kế tiếp chỉ sau khi khung trước đã vào hàng đợi: hàng đợi của nguồn (hay của cả tiến
+// trình) đầy thì vòng này dừng ở PublishWait, socket không được đọc, nguồn tự chậm lại.
+// Chặn tới khi kết nối đóng hoặc ctx bị huỷ; mỗi kết nối chạy trong goroutine riêng.
 func (g *Gateway) serve(ctx context.Context, raw net.Conn) {
 	defer func() { _ = raw.Close() }() // đóng lỗi chỉ xảy ra khi kết nối đã hỏng, không còn gì để làm
 	g.m.connections.Inc()
@@ -55,11 +55,11 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn) {
 		g.log.DebugContext(ctx, "tls handshake rejected", logging.KeyAddr, peer, logging.KeyError, err)
 		return
 	}
-	c, err := identity.FromTLS(ctx, g.resolver, tc.ConnectionState(), identity.ChannelSyslogTLS)
+	src, err := identity.FromTLS(ctx, g.resolver, tc.ConnectionState(), identity.ChannelSyslogTLS)
 	if err != nil {
 		reason := rejectReason(err)
 		g.m.rejected.WithLabelValues(reason).Inc()
-		// Vân tay giúp người vận hành thêm nguồn vào Registry; nó không phải bí mật.
+		// Vân tay giúp người vận hành thêm nguồn vào tệp; nó không phải bí mật.
 		g.log.WarnContext(ctx, "connection rejected", logging.KeyAddr, peer, logging.KeyReason, reason,
 			logging.KeyFingerprint, fingerprintOf(tc), logging.KeyError, err)
 		return
@@ -73,24 +73,21 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn) {
 	ec := envelope.Conn{
 		Install:      g.install,
 		Auth:         ingestv1.SourceAuth_SOURCE_AUTH_MTLS, // chứng chỉ client đã xác minh ở bắt tay
-		Tenant:       c.Tenant,
-		SourceID:     c.Source.SourceID,
+		SourceID:     src.SourceID,
 		Channel:      ingestv1.Channel_CHANNEL_SYSLOG_TLS,
 		ConnectionID: connID.String(),
 		PeerAddr:     peer,
 		GatewayID:    g.gatewayID,
 	}
-	log := g.log.With(logging.KeyTenantID, c.Tenant.String(), logging.KeySourceID, c.Source.SourceID, logging.KeyAddr, peer)
+	log := g.log.With(logging.KeySourceID, src.SourceID, logging.KeyConnection, ec.ConnectionID, logging.KeyAddr, peer)
 	log.DebugContext(ctx, "connection accepted")
 
 	// Khi tắt, đặt hạn đọc về quá khứ để Read đang chặn trả về ngay: ngừng đọc socket.
 	stop := context.AfterFunc(ctx, func() { _ = raw.SetReadDeadline(time.Now()) })
 	defer stop()
 
-	mismatch := g.m.mismatch.WithLabelValues(c.Tenant.String())
-	truncated := g.m.truncated.WithLabelValues(c.Tenant.String())
-	onDone := onPublished(ctx, log)
-	r := framing.NewReader(tc, c.Source.MaxRecordBytes)
+	truncated := g.m.truncated.WithLabelValues(src.SourceID)
+	r := framing.NewReader(tc, src.MaxRecordBytes)
 	for index := uint64(0); ; index++ {
 		f, err := r.Next()
 		if err != nil {
@@ -99,32 +96,30 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn) {
 		}
 		rec, err := envelope.Build(ec, index, f, time.Now())
 		if err != nil {
-			log.ErrorContext(ctx, "build raw record", logging.KeyError, err) // bất biến bị vi phạm: slug đã kiểm
+			log.ErrorContext(ctx, "build raw record", logging.KeyError, err)
 			return
 		}
 		if f.Truncated {
 			truncated.Inc()
 		}
-		if hint := rec.GetTenantHint(); hint != "" && hint != c.Tenant.String() {
-			mismatch.Inc() // tenant vẫn là tenant của chứng chỉ (ADR-0003, T-01)
-		}
-		if err := g.pub.PublishWait(ctx, rec, onDone); err != nil {
+		if err := g.pub.PublishWait(ctx, rec, onPublished(ctx, log, index)); err != nil {
 			return // ctx huỷ khi đang chờ chỗ: đang tắt, bản ghi này chưa vào hàng đợi
 		}
 	}
 }
 
-// onPublished trả callback cho mỗi bản ghi. Syslog không có Ack để báo nguồn, nên lỗi vĩnh
-// viễn chỉ được log và đếm (06-4 mục 6); bản ghi đó không vào bộ đếm đã nhận.
-func onPublished(ctx context.Context, log *slog.Logger) func(error) {
+// onPublished trả callback cho bản ghi thứ index. Syslog không có Ack để báo nguồn, nên lỗi vĩnh
+// viễn (ví dụ bản ghi quá 1 MiB) chỉ được đếm và log kèm vị trí, không kèm nội dung (T-17); bản ghi
+// đó không vào bộ đếm đã nhận. Chạy ở goroutine của producer nên không được chặn.
+func onPublished(ctx context.Context, log *slog.Logger, index uint64) func(error) {
 	return func(err error) {
 		if err != nil {
-			log.ErrorContext(ctx, "publish raw record failed", logging.KeyError, err)
+			log.ErrorContext(ctx, "publish raw record failed", logging.KeyRecordIndex, index, logging.KeyError, err)
 		}
 	}
 }
 
-// endOfStream ghi lý do vòng đọc dừng.
+// endOfStream ghi lý do vòng đọc dừng; lỗi khung còn được đếm vì nó thường là nguồn cấu hình sai.
 func (g *Gateway) endOfStream(ctx context.Context, log *slog.Logger, err error) {
 	switch {
 	case errors.Is(err, io.EOF), ctx.Err() != nil:
@@ -137,19 +132,21 @@ func (g *Gateway) endOfStream(ctx context.Context, log *slog.Logger, err error) 
 	}
 }
 
+// rejectReason đổi lỗi xác thực thành nhãn reason.
 func rejectReason(err error) string {
 	switch {
 	case errors.Is(err, identity.ErrUnknownIdentity):
 		return reasonUnknown
 	case errors.Is(err, identity.ErrChannelNotAllowed):
 		return reasonChannel
-	case errors.Is(err, tenant.ErrUnverified):
+	case errors.Is(err, identity.ErrUnverified):
 		return reasonUnverified
 	default:
 		return reasonRegistryFailed
 	}
 }
 
+// fingerprintOf trả vân tay SHA-256 của chứng chỉ client, rỗng khi không có.
 func fingerprintOf(tc *tls.Conn) string {
 	certs := tc.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
@@ -159,14 +156,15 @@ func fingerprintOf(tc *tls.Conn) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// metrics là các số đo của listener; số đo của hàng đợi ở gói publish.
 type metrics struct {
 	connections   prometheus.Gauge
 	rejected      *prometheus.CounterVec
-	mismatch      *prometheus.CounterVec
 	truncated     *prometheus.CounterVec
 	framingErrors prometheus.Counter
 }
 
+// newMetrics tạo các số đo, chưa đăng ký.
 func newMetrics() metrics {
 	return metrics{
 		connections: prometheus.NewGauge(prometheus.GaugeOpts{
@@ -177,14 +175,10 @@ func newMetrics() metrics {
 			Name: "siem_ingest_rejected_total",
 			Help: "Connections rejected, by reason.",
 		}, []string{"reason"}),
-		mismatch: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "siem_ingest_tenant_mismatch_total",
-			Help: "Records whose self-declared tenant differs from the tenant of the connection identity.",
-		}, []string{"tenant"}),
 		truncated: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_ingest_truncated_total",
 			Help: "Records truncated to the source max_record_bytes.",
-		}, []string{"tenant"}),
+		}, []string{"source"}),
 		framingErrors: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "siem_ingest_framing_errors_total",
 			Help: "Connections closed because of a framing error.",
@@ -192,8 +186,9 @@ func newMetrics() metrics {
 	}
 }
 
+// register đăng ký mọi số đo vào reg; trùng tên là lỗi.
 func (m metrics) register(reg prometheus.Registerer) error {
-	for _, c := range []prometheus.Collector{m.connections, m.rejected, m.mismatch, m.truncated, m.framingErrors} {
+	for _, c := range []prometheus.Collector{m.connections, m.rejected, m.truncated, m.framingErrors} {
 		if err := reg.Register(c); err != nil {
 			return fmt.Errorf("register ingest metric: %w", err)
 		}

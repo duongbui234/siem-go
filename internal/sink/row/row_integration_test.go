@@ -45,7 +45,7 @@ func TestColumns_RoundTrip(t *testing.T) {
 
 	var rows []row.Row
 	for _, e := range []*eventv1.NormalizedEvent{ev, bare} {
-		r, err := row.Decode([]byte("acme|web01"), encode(t, e), testkit.InstallGate())
+		r, err := row.Decode(encode(t, e), testkit.InstallGate())
 		if err != nil {
 			t.Fatalf("Decode: %v", err)
 		}

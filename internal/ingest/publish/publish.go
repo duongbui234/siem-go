@@ -1,12 +1,13 @@
-// Package publish ghi RawRecord vào ingest.raw qua hàng đợi có giới hạn theo tenant, và đếm
-// bản ghi đã nhận chỉ sau khi Kafka xác nhận (LLD 06-4 mục 3, 6; HLD mục 8.1, 8.13).
+// Package publish ghi RawRecord vào ingest.raw qua một hàng đợi có hai trần byte, và đếm bản ghi
+// đã nhận chỉ sau khi Kafka xác nhận (LLD 02 mục 3.7).
 //
 // Hai bất biến của gói:
-//   - Không đệm vô hạn: mỗi tenant có một hàng đợi giới hạn byte. Đầy thì Publish trả
-//     ErrBackpressure, PublishWait chặn; kết nối TCP/TLS chặn ở đó tức là ngừng đọc socket,
-//     và nguồn tự chậm lại theo cửa sổ TCP. Hàng đợi tách theo tenant để tenant này không
-//     chiếm chỗ của tenant khác.
-//   - "Đã nhận" nghĩa là đã bền: bộ đếm theo (tenant, giờ) chỉ tăng trong callback xác nhận
+//   - Không đệm vô hạn (INV-10): mỗi nguồn giữ tối đa PerSource byte đang chờ Kafka, cả tiến
+//     trình tối đa Total byte. Đầy thì Publish trả ErrBackpressure, PublishWait chặn; kết nối
+//     TCP/TLS chặn ở đó tức là ngừng đọc socket, và nguồn tự chậm lại theo cửa sổ TCP. Trần
+//     riêng của nguồn để một nguồn ồn chỉ làm nghẽn chính nó; trần chung để bộ nhớ không lớn
+//     theo số nguồn.
+//   - "Đã nhận" nghĩa là đã bền: bộ đếm theo (nguồn, giờ) chỉ tăng trong callback xác nhận
 //     của Kafka (acks=all), để F-04 so được với số event_id trong kho.
 package publish
 
@@ -25,11 +26,15 @@ import (
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 )
 
-// DefaultQueueBytes là giới hạn hàng đợi của một tenant (06-4 mục 3, 8 MiB).
-const DefaultQueueBytes = 8 << 20
+const (
+	// DefaultSourceQueueBytes là trần hàng đợi của một nguồn.
+	DefaultSourceQueueBytes = 8 << 20
+	// DefaultTotalQueueBytes là trần hàng đợi của cả tiến trình.
+	DefaultTotalQueueBytes = 64 << 20
+)
 
-// ErrBackpressure nghĩa là hàng đợi của tenant đã đầy; Publish không chặn.
-var ErrBackpressure = errors.New("tenant queue full")
+// ErrBackpressure nghĩa là một trong hai trần đã đầy; Publish không chặn.
+var ErrBackpressure = errors.New("ingest queue full")
 
 // Sender gửi một bản ghi Kafka không chờ và gọi done khi có kết quả; kafkax.Producer thoả.
 // Lỗi tạm thời phải được Sender tự thử lại: done(err) chỉ cho lỗi vĩnh viễn.
@@ -37,84 +42,111 @@ type Sender interface {
 	Produce(ctx context.Context, rec *kgo.Record, done func(*kgo.Record, error))
 }
 
-// Publisher ghi bản ghi của mọi tenant vào một topic.
+// Limits là hai trần của hàng đợi, byte. Đếm theo số byte của giá trị Kafka (RawRecord đã mã
+// hoá), đúng cách franz-go đếm bộ đệm của nó. Giá trị ≤ 0 nghĩa là mặc định.
+type Limits struct {
+	PerSource int64
+	Total     int64
+}
+
+// WithDefaults trả l với mọi trần ≤ 0 đã thay bằng mặc định.
+func (l Limits) WithDefaults() Limits {
+	if l.PerSource <= 0 {
+		l.PerSource = DefaultSourceQueueBytes
+	}
+	if l.Total <= 0 {
+		l.Total = DefaultTotalQueueBytes
+	}
+	return l
+}
+
+// Publisher ghi bản ghi của mọi nguồn vào một topic. Dùng chung giữa các goroutine được.
 type Publisher struct {
 	send    Sender
 	topic   string
-	limit   int64
+	limits  Limits
 	counter *AckCounter
 	m       metrics
 
-	// mu bảo vệ các trường dưới
-	mu           sync.Mutex
-	queues       map[string]*queue
-	inflight     int64     // tổng byte đang chờ xác nhận của mọi tenant
-	lastProgress time.Time // lần cuối Kafka trả kết quả, hoặc lúc hàng đợi bắt đầu có bản ghi
+	// mu bảo vệ các trường dưới và mọi trường của queue.
+	mu sync.Mutex
+	// sources giữ hàng đợi của từng nguồn đã từng gửi. Số nguồn bị Registry giới hạn nên map
+	// không lớn mãi.
+	sources map[string]*queue
+	// used là tổng byte đang chờ Kafka xác nhận của mọi nguồn.
+	used int64
+	// totalFree được Broadcast mỗi khi có byte được trả, cho người chờ trần chung.
+	totalFree *sync.Cond
+	// lastProgress là lần cuối Kafka trả kết quả, hoặc lúc hàng đợi bắt đầu có bản ghi.
+	lastProgress time.Time
 }
 
+// queue là phần hàng đợi của một nguồn.
 type queue struct {
-	used    int64
-	waiters int
-	space   chan struct{} // đóng khi có chỗ trống và có người chờ, rồi thay bằng kênh mới
+	used int64
+	// free được Broadcast mỗi khi nguồn này được trả byte.
+	free *sync.Cond
 }
 
-// New tạo Publisher ghi vào topic. queueBytes ≤ 0 nghĩa là DefaultQueueBytes. Metric đăng ký
-// vào reg; trùng tên là lỗi.
-func New(send Sender, topic string, queueBytes int64, reg prometheus.Registerer) (*Publisher, error) {
-	if queueBytes <= 0 {
-		queueBytes = DefaultQueueBytes
-	}
+// New tạo Publisher ghi vào topic. Metric đăng ký vào reg; trùng tên là lỗi.
+func New(send Sender, topic string, limits Limits, reg prometheus.Registerer) (*Publisher, error) {
 	p := &Publisher{
 		send:    send,
 		topic:   topic,
-		limit:   queueBytes,
+		limits:  limits.WithDefaults(),
 		counter: newAckCounter(),
 		m:       newMetrics(),
-		queues:  map[string]*queue{},
+		sources: map[string]*queue{},
 	}
+	p.totalFree = sync.NewCond(&p.mu)
 	if err := p.m.register(reg, p.counter); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-// Counter trả bộ đếm đã nhận theo (tenant, giờ).
+// Counter trả bộ đếm đã nhận theo (nguồn, giờ).
 func (p *Publisher) Counter() *AckCounter { return p.counter }
 
-// Publish đưa rec vào hàng đợi của tenant rồi gửi; trả ErrBackpressure ngay khi hàng đợi đầy.
-// done (có thể nil) được gọi đúng một lần khi Kafka xác nhận (nil) hoặc bản ghi thất bại hẳn.
-// Bản ghi đã nhận vào hàng đợi vẫn được gửi khi ctx bị huỷ sau đó: huỷ ctx là ngừng nhận
-// thêm, không phải bỏ phần đã nhận.
+// Publish đưa rec vào hàng đợi rồi gửi; trả ErrBackpressure ngay khi một trong hai trần đầy.
+// done (có thể nil) được gọi đúng một lần khi Kafka xác nhận (nil) hoặc bản ghi thất bại hẳn,
+// ở goroutine của producer nên done không được chặn. Bản ghi đã vào hàng đợi vẫn được gửi khi
+// ctx bị huỷ sau đó: huỷ ctx là ngừng nhận thêm, không phải bỏ phần đã nhận.
 func (p *Publisher) Publish(ctx context.Context, rec *ingestv1.RawRecord, done func(error)) error {
 	return p.publish(ctx, rec, done, false)
 }
 
-// PublishWait như Publish nhưng chặn tới khi hàng đợi của tenant có chỗ hoặc ctx bị huỷ.
-// Kết nối TCP/TLS gọi hàm này: chặn ở đây là ngừng đọc socket (backpressure TCP).
+// PublishWait như Publish nhưng chặn tới khi có chỗ ở cả hai trần hoặc ctx bị huỷ (trả lỗi
+// của ctx). Kết nối TCP/TLS gọi hàm này: chặn ở đây là ngừng đọc socket (backpressure TCP).
 func (p *Publisher) PublishWait(ctx context.Context, rec *ingestv1.RawRecord, done func(error)) error {
 	return p.publish(ctx, rec, done, true)
 }
 
+// publish là thân chung của Publish và PublishWait: mã hoá, giữ chỗ, gửi, và trả chỗ trong
+// callback của Kafka.
 func (p *Publisher) publish(ctx context.Context, rec *ingestv1.RawRecord, done func(error), block bool) error {
 	value, err := proto.Marshal(rec)
 	if err != nil {
 		return fmt.Errorf("marshal raw record: %w", err)
 	}
-	tenant := rec.GetTenantId()
+	source := rec.GetSourceId()
 	size := int64(len(value))
-	if err := p.reserve(ctx, tenant, size, block); err != nil {
+	if err := p.reserve(ctx, source, size, block); err != nil {
 		return err
 	}
 	receivedAt := rec.GetReceivedAt().AsTime()
 	start := time.Now()
-	kr := &kgo.Record{Topic: p.topic, Key: []byte(tenant + "|" + rec.GetSourceId()), Value: value}
+	// Không đặt khoá: franz-go dồn vào một partition tới 64 KiB rồi đổi, nên một kết nối lớn
+	// trải ra mọi partition và normalizer chia được việc. Thứ tự theo nguồn không cần giữ: thời
+	// điểm của sự kiện nằm trong bản ghi, không suy từ thứ tự đọc.
+	kr := &kgo.Record{Topic: p.topic, Value: value}
 	p.send.Produce(context.WithoutCancel(ctx), kr, func(_ *kgo.Record, err error) {
-		p.release(tenant, size)
+		p.release(source, size)
 		if err != nil {
 			p.m.publishErrors.Inc()
 		} else {
-			p.counter.add(tenant, receivedAt)
-			p.m.records.WithLabelValues(tenant, rec.GetChannel().String()).Inc()
+			p.counter.add(source, receivedAt)
+			p.m.records.WithLabelValues(source, rec.GetChannel().String()).Inc()
 			p.m.bytes.Add(float64(len(rec.GetPayload())))
 			p.m.ackSeconds.Observe(time.Since(start).Seconds())
 		}
@@ -125,86 +157,109 @@ func (p *Publisher) publish(ctx context.Context, rec *ingestv1.RawRecord, done f
 	return nil
 }
 
-// reserve giữ size byte trong hàng đợi của tenant. Một bản ghi lớn hơn cả giới hạn vẫn vào
-// được khi hàng đợi rỗng, nếu không nó không bao giờ vào được và kết nối treo mãi.
-func (p *Publisher) reserve(ctx context.Context, tenant string, size int64, block bool) error {
-	throttled := false
-	for {
-		p.mu.Lock()
-		q := p.queues[tenant]
-		if q == nil {
-			q = &queue{space: make(chan struct{})}
-			p.queues[tenant] = q
-		}
-		if q.used == 0 || q.used+size <= p.limit {
-			if p.inflight == 0 {
-				p.lastProgress = time.Now() // thời gian rảnh trước đó không tính là Kafka treo
-			}
-			q.used += size
-			p.inflight += size
-			p.m.queueBytes.WithLabelValues(tenant).Set(float64(q.used))
-			p.mu.Unlock()
+// reserve giữ size byte cho nguồn source. Một trần đang rỗng thì nhận bản ghi dù nó lớn hơn
+// trần: nếu không, bản ghi đó không bao giờ vào được và kết nối treo mãi.
+//
+// Người chờ ngủ trên sync.Cond của đúng trần đang chặn mình: trần của nguồn chỉ nới khi chính
+// nguồn đó được trả byte, trần chung nới khi bất kỳ nguồn nào được trả. Thức dậy thì xét lại cả
+// hai, vì goroutine khác có thể đã lấy chỗ trước. Cái mất: mỗi lần trả byte đánh thức mọi
+// goroutine đang chờ trần chung; số đó tối đa bằng số kết nối, và chỉ xảy ra khi Kafka đã chậm.
+// Kênh đóng-rồi-tạo-lại cũng làm được, nhưng phải tự đếm người chờ.
+func (p *Publisher) reserve(ctx context.Context, source string, size int64, block bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	q := p.queue(source)
+	for waited := false; ; {
+		var full *sync.Cond
+		switch {
+		case q.used > 0 && q.used+size > p.limits.PerSource:
+			full = q.free
+		case p.used > 0 && p.used+size > p.limits.Total:
+			full = p.totalFree
+		default:
+			p.take(source, q, size)
 			return nil
 		}
-		if !throttled {
-			throttled = true
-			p.m.throttled.WithLabelValues(tenant).Inc()
+		if !waited {
+			waited = true
+			p.m.throttled.WithLabelValues(source).Inc()
+			if !block {
+				return ErrBackpressure
+			}
+			// sync.Cond không biết ctx. Đăng ký một lần cho cả lời gọi: ctx huỷ thì đánh thức
+			// để vòng này thấy ctx.Err. Hàm đó lấy mu trước khi Broadcast, nên nó không chạy
+			// được giữa lúc ta kiểm ctx.Err và lúc Wait nhả khoá: không lỡ tín hiệu.
+			stop := context.AfterFunc(ctx, func() {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				q.free.Broadcast()
+				p.totalFree.Broadcast()
+			})
+			defer stop() // chạy trước Unlock; stop không chờ hàm kia nên không tự khoá
 		}
-		if !block {
-			p.mu.Unlock()
-			return ErrBackpressure
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		q.waiters++
-		ch := q.space
-		p.mu.Unlock()
-
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			p.mu.Lock()
-			q.waiters--
-			p.mu.Unlock()
-			return ctx.Err()
-		}
-		p.mu.Lock()
-		q.waiters--
-		p.mu.Unlock()
+		full.Wait()
 	}
 }
 
-func (p *Publisher) release(tenant string, size int64) {
+// queue trả hàng đợi của source, tạo khi chưa có. Gọi khi đang giữ mu.
+func (p *Publisher) queue(source string) *queue {
+	q := p.sources[source]
+	if q == nil {
+		q = &queue{free: sync.NewCond(&p.mu)}
+		p.sources[source] = q
+	}
+	return q
+}
+
+// take cộng size byte vào cả hai phần đếm. Gọi khi đang giữ mu.
+func (p *Publisher) take(source string, q *queue, size int64) {
+	if p.used == 0 {
+		p.lastProgress = time.Now() // thời gian rảnh trước đó không tính là Kafka treo
+	}
+	q.used += size
+	p.used += size
+	p.m.queueBytes.WithLabelValues(source).Set(float64(q.used))
+	p.m.totalBytes.Set(float64(p.used))
+}
+
+// release trả size byte của source và đánh thức người đang chờ ở hai trần. Callback của Kafka
+// gọi nó đúng một lần cho mỗi bản ghi đã take.
+func (p *Publisher) release(source string, size int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	q := p.queues[tenant]
+	q := p.sources[source]
 	q.used -= size
-	p.inflight -= size
+	p.used -= size
 	p.lastProgress = time.Now()
-	p.m.queueBytes.WithLabelValues(tenant).Set(float64(q.used))
-	if q.waiters > 0 {
-		close(q.space)
-		q.space = make(chan struct{})
-	}
+	p.m.queueBytes.WithLabelValues(source).Set(float64(q.used))
+	p.m.totalBytes.Set(float64(p.used))
+	q.free.Broadcast()
+	p.totalFree.Broadcast()
 }
 
 // Stalled báo có bản ghi đang chờ mà Kafka không trả kết quả nào trong after tính tới now.
-// Gateway dùng nó để hạ /readyz khi Kafka không ghi được quá 30 s (06-4 mục 6).
+// Gateway dùng nó để hạ /readyz khi Kafka không ghi được quá 30 s.
 func (p *Publisher) Stalled(now time.Time, after time.Duration) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.inflight > 0 && now.Sub(p.lastProgress) > after
+	return p.used > 0 && now.Sub(p.lastProgress) > after
 }
 
-// AckCounter đếm bản ghi đã được Kafka xác nhận theo (tenant, giờ UTC của received_at)
-// (06-4 mục 8, F-04). Xuất qua /metrics thành siem_ingest_acked_records_total{tenant,hour}.
+// AckCounter đếm bản ghi đã được Kafka xác nhận theo (nguồn, giờ UTC của received_at) (F-04).
+// Xuất qua /metrics thành siem_ingest_acked_records_total{source,hour}. Dùng chung giữa các
+// goroutine được.
 type AckCounter struct {
 	// mu bảo vệ các trường dưới
 	mu     sync.Mutex
 	counts map[HourKey]uint64
 }
 
-// HourKey là một ô đếm: tenant và đầu giờ UTC.
+// HourKey là một ô đếm: nguồn và đầu giờ UTC.
 type HourKey struct {
-	Tenant string
+	Source string
 	Hour   time.Time
 }
 
@@ -212,10 +267,12 @@ type HourKey struct {
 // đủ ngắn để số chuỗi metric không tăng mãi.
 const counterRetention = 48 * time.Hour
 
+// newAckCounter tạo bộ đếm rỗng.
 func newAckCounter() *AckCounter { return &AckCounter{counts: map[HourKey]uint64{}} }
 
-func (c *AckCounter) add(tenant string, receivedAt time.Time) {
-	k := HourKey{Tenant: tenant, Hour: receivedAt.UTC().Truncate(time.Hour)}
+// add cộng một bản ghi vào ô (source, giờ của receivedAt).
+func (c *AckCounter) add(source string, receivedAt time.Time) {
+	k := HourKey{Source: source, Hour: receivedAt.UTC().Truncate(time.Hour)}
 	c.mu.Lock()
 	c.counts[k]++
 	c.mu.Unlock()
@@ -230,8 +287,8 @@ func (c *AckCounter) Snapshot() map[HourKey]uint64 {
 
 var ackedDesc = prometheus.NewDesc(
 	"siem_ingest_acked_records_total",
-	"Records acknowledged by Kafka, by tenant and UTC hour of received_at (F-04).",
-	[]string{"tenant", "hour"}, nil,
+	"Records acknowledged by Kafka, by source and UTC hour of received_at (F-04).",
+	[]string{"source", "hour"}, nil,
 )
 
 // Describe thuộc prometheus.Collector.
@@ -247,10 +304,11 @@ func (c *AckCounter) Collect(ch chan<- prometheus.Metric) {
 			delete(c.counts, k)
 			continue
 		}
-		ch <- prometheus.MustNewConstMetric(ackedDesc, prometheus.CounterValue, float64(v), k.Tenant, k.Hour.Format(time.RFC3339))
+		ch <- prometheus.MustNewConstMetric(ackedDesc, prometheus.CounterValue, float64(v), k.Source, k.Hour.Format(time.RFC3339))
 	}
 }
 
+// metrics là các số đo của cửa ghi. Nhãn source bị Registry giới hạn số giá trị.
 type metrics struct {
 	records       *prometheus.CounterVec
 	bytes         prometheus.Counter
@@ -258,14 +316,16 @@ type metrics struct {
 	throttled     *prometheus.CounterVec
 	publishErrors prometheus.Counter
 	queueBytes    *prometheus.GaugeVec
+	totalBytes    prometheus.Gauge
 }
 
+// newMetrics tạo các số đo, chưa đăng ký.
 func newMetrics() metrics {
 	return metrics{
 		records: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_ingest_records_total",
 			Help: "Records acknowledged by Kafka.",
-		}, []string{"tenant", "channel"}),
+		}, []string{"source", "channel"}),
 		bytes: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "siem_ingest_bytes_total",
 			Help: "Payload bytes of records acknowledged by Kafka.",
@@ -277,21 +337,26 @@ func newMetrics() metrics {
 		}),
 		throttled: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_ingest_throttled_total",
-			Help: "Times a record found its tenant queue full (backpressure).",
-		}, []string{"tenant"}),
+			Help: "Times a record found its source queue or the process queue full (backpressure).",
+		}, []string{"source"}),
 		publishErrors: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "siem_ingest_publish_errors_total",
 			Help: "Records the producer failed permanently; they were not acknowledged.",
 		}),
 		queueBytes: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "siem_ingest_queue_bytes",
-			Help: "Bytes waiting for Kafka acknowledgement, by tenant.",
-		}, []string{"tenant"}),
+			Help: "Bytes waiting for Kafka acknowledgement, by source.",
+		}, []string{"source"}),
+		totalBytes: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "siem_ingest_queue_total_bytes",
+			Help: "Bytes waiting for Kafka acknowledgement, all sources.",
+		}),
 	}
 }
 
+// register đăng ký mọi số đo và bộ đếm c vào reg.
 func (m metrics) register(reg prometheus.Registerer, c *AckCounter) error {
-	for _, col := range []prometheus.Collector{m.records, m.bytes, m.ackSeconds, m.throttled, m.publishErrors, m.queueBytes, c} {
+	for _, col := range []prometheus.Collector{m.records, m.bytes, m.ackSeconds, m.throttled, m.publishErrors, m.queueBytes, m.totalBytes, c} {
 		if err := reg.Register(col); err != nil {
 			return fmt.Errorf("register ingest metric: %w", err)
 		}

@@ -23,7 +23,7 @@ func TestLoad(t *testing.T) {
 		Admin:           config.Admin{Addr: "127.0.0.1:9464"},
 		Log:             config.Log{Level: "info"},
 		ShutdownTimeout: 30 * time.Second,
-		Ingest:          config.Ingest{ListenAddr: "127.0.0.1:6514", QueueBytes: 8 << 20},
+		Ingest:          config.Ingest{ListenAddr: "127.0.0.1:6514", QueueBytes: 8 << 20, TotalQueueBytes: 64 << 20},
 		Alertcase:       config.Alertcase{ListenAddr: "127.0.0.1:8086"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
 		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
@@ -72,12 +72,12 @@ func TestLoad(t *testing.T) {
 			env: []string{
 				"SIEM_INGEST_LISTEN_ADDR=:6514", "SIEM_INGEST_TLS_CERT=/c/ingest.crt", "SIEM_INGEST_TLS_KEY=/c/ingest.key",
 				"SIEM_INGEST_CLIENT_CA=/c/ca.crt", "SIEM_INGEST_REGISTRY_FILE=/c/registry.yaml",
-				"SIEM_INGEST_QUEUE_BYTES=65536", "SIEM_INGEST_GATEWAY_ID=gw-1",
+				"SIEM_INGEST_QUEUE_BYTES=65536", "SIEM_INGEST_TOTAL_QUEUE_BYTES=131072", "SIEM_INGEST_GATEWAY_ID=gw-1",
 			},
 			want: func(c *config.Config) {
 				c.Ingest = config.Ingest{
 					ListenAddr: ":6514", TLSCert: "/c/ingest.crt", TLSKey: "/c/ingest.key", ClientCA: "/c/ca.crt",
-					RegistryFile: "/c/registry.yaml", QueueBytes: 65536, GatewayID: "gw-1",
+					RegistryFile: "/c/registry.yaml", QueueBytes: 65536, TotalQueueBytes: 131072, GatewayID: "gw-1",
 				}
 			},
 		},
@@ -173,6 +173,12 @@ func TestLoadRejectsInvalid(t *testing.T) {
 			env:      []string{"SIEM_INGEST_LISTEN_ADDR=6514", "SIEM_INGEST_QUEUE_BYTES=-1"},
 			wantKeys: []string{"ingest.listen_addr", "ingest.queue_bytes"},
 		},
+		{
+			name:     "trần chung dưới hai lần trần nguồn, một nguồn lấp đầy được",
+			env:      []string{"SIEM_INGEST_QUEUE_BYTES=1048576", "SIEM_INGEST_TOTAL_QUEUE_BYTES=2097151"},
+			wantKeys: []string{"ingest.total_queue_bytes"},
+		},
+		{name: "trần chung âm", env: []string{"SIEM_INGEST_TOTAL_QUEUE_BYTES=-1"}, wantKeys: []string{"ingest.total_queue_bytes"}},
 		{name: "tiền tố topic có ký tự Kafka không nhận", env: []string{"SIEM_KAFKA_TOPIC_PREFIX=a/b"}, wantKeys: []string{"kafka.topic_prefix"}},
 		{name: "tiền tố topic dài 65 ký tự", env: []string{"SIEM_KAFKA_TOPIC_PREFIX=" + strings.Repeat("a", 65)}, wantKeys: []string{"kafka.topic_prefix"}},
 		{

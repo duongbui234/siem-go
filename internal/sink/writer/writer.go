@@ -22,7 +22,6 @@ import (
 	"github.com/duongbui234/siem-go/internal/sink/batch"
 	"github.com/duongbui234/siem-go/internal/sink/row"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // ErrStopped báo lô bị bỏ dở vì đang tắt. Lô giữ nguyên khai báo ở Kafka và được ghi lại đúng dải
@@ -126,7 +125,7 @@ func (w *Writer) Write(ctx context.Context, b batch.Batch) error {
 		bad  []*kgo.Record
 	)
 	for _, r := range b.Records {
-		v, err := row.Decode(r.Key, r.Value, w.cfg.Gate)
+		v, err := row.Decode(r.Value, w.cfg.Gate)
 		if err != nil {
 			if _, ok := errors.AsType[*row.Reject](err); !ok {
 				return fmt.Errorf("%w (topic %s, partition %d, offset %d)", err, r.Topic, r.Partition, r.Offset)
@@ -273,7 +272,6 @@ func rejection(err error) string {
 
 // deadLetter gói bản ghi hỏng cùng toạ độ của nó. Khoá giữ nguyên như Normalizer làm.
 func (w *Writer) deadLetter(r *kgo.Record, reason string) (*kgo.Record, error) {
-	id, _ := tenant.FromRecordKey(r.Key) // khoá hỏng thì để trống tenant_id
 	v, err := proto.Marshal(&dlqv1.DeadLetter{
 		SourceTopic:     r.Topic,
 		SourcePartition: r.Partition,
@@ -283,7 +281,6 @@ func (w *Writer) deadLetter(r *kgo.Record, reason string) (*kgo.Record, error) {
 		Stage:           stage,
 		Error:           reason,
 		FailedAt:        timestamppb.Now(),
-		TenantId:        id.String(),
 		InstallId:       w.cfg.Gate.ID(),
 	})
 	if err != nil {

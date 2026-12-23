@@ -5,10 +5,9 @@ import (
 	"testing"
 
 	"github.com/duongbui234/siem-go/internal/normalize/catalog"
-	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
-// Seam: catalog.Parse, chỗ Normalizer kiểm tệp Registry trước khi nhận việc (quy-tac-code
+// Seam: catalog.Parse, chỗ Normalizer kiểm tệp nguồn trước khi nhận việc (quy-tac-code
 // mục 6): tệp sai thì target không khởi động, với lỗi nêu đủ chỗ sai.
 func TestParse_RejectsInvalidRegistry(t *testing.T) {
 	t.Parallel()
@@ -16,24 +15,21 @@ func TestParse_RejectsInvalidRegistry(t *testing.T) {
 		name, yaml string
 		wantErrs   []string
 	}{
-		{name: "YAML hỏng", yaml: "tenants: [", wantErrs: []string{"decode yaml"}},
-		{name: "gói hot_days lớn hơn retention_days, tenant trỏ gói lạ, múi giờ sai", yaml: `
+		{name: "YAML hỏng", yaml: "sources: [", wantErrs: []string{"decode yaml"}},
+		{name: "tệp kiểu cũ có tenant", yaml: "tenants: []\n", wantErrs: []string{"field tenants not found"}},
+		{name: "lớp sai, nguồn trỏ lớp lạ, quên lớp, trùng tên", yaml: `
 storage_classes:
-  - {storage_class: 0, name: a, hot_days: 40, retention_days: 30}
-tenants:
-  - tenant_id: acme
-    storage_class: 5
-  - tenant_id: globex
-    storage_class: 0
-  - tenant_id: Bad_Tenant
-    storage_class: 0
-`, wantErrs: []string{`storage class "a"`, "tenant acme: unknown storage_class 5", "tenant globex: unknown storage_class 0", "Bad_Tenant"}},
+  - {storage_class: 0, name: a, retention_days: 0}
+  - {storage_class: 1, name: b, retention_days: 7}
+sources:
+  - {source_id: web-01, storage_class: 5}
+  - {source_id: web-02}
+  - {source_id: web-03, storage_class: 1}
+  - {source_id: web-03, storage_class: 1}
+`, wantErrs: []string{`storage class "a": retention_days`, "source web-01: unknown storage_class 5", "source web-02: storage_class missing", "source web-03: duplicate"}},
 		{name: "múi giờ không tồn tại", yaml: `
-storage_classes: [{storage_class: 1, name: b, hot_days: 1, retention_days: 2}]
-tenants:
-  - tenant_id: acme
-    storage_class: 1
-    sources: [{source_id: web01, parser: sshd, timezone: Mars/Olympus}]
+storage_classes: [{storage_class: 1, name: b, retention_days: 2}]
+sources: [{source_id: web-01, storage_class: 1, parser: sshd, timezone: Mars/Olympus}]
 `, wantErrs: []string{"Mars/Olympus"}},
 	}
 	for _, tc := range tests {
@@ -52,23 +48,21 @@ tenants:
 	}
 }
 
+// Nguồn không khai múi giờ thì dùng UTC, và mỗi nguồn mang lớp thời hạn của chính nó.
 func TestParse_LookupDefaultsTimezoneToUTC(t *testing.T) {
 	t.Parallel()
 	c, err := catalog.Parse([]byte(`
-storage_classes: [{storage_class: 3, name: c, hot_days: 2, retention_days: 9}]
-tenants:
-  - tenant_id: acme
-    storage_class: 3
-    sources: [{source_id: web01, parser: sshd}]
+storage_classes: [{storage_class: 3, name: c, retention_days: 9}]
+sources: [{source_id: web-01, storage_class: 3, parser: sshd}]
 `))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	src, pol, ok := c.Lookup(tenanttest.New(t, "acme"), "web01")
+	src, pol, ok := c.Lookup("web-01")
 	if !ok || src.Parser != "sshd" || src.Location.String() != "UTC" || pol.StorageClass != 3 || pol.RetentionDays != 9 {
-		t.Errorf("Lookup = %+v, %+v, %v; muốn sshd UTC, gói 3 giữ 9 ngày", src, pol, ok)
+		t.Errorf("Lookup = %+v, %+v, %v; muốn sshd UTC, lớp 3 giữ 9 ngày", src, pol, ok)
 	}
-	if _, _, ok := c.Lookup(tenanttest.New(t, "globex"), "web01"); ok {
-		t.Errorf("Lookup(globex, web01) = true, muốn false: nguồn thuộc tenant khác")
+	if _, _, ok := c.Lookup("db-01"); ok {
+		t.Errorf("Lookup(db-01) = true, muốn false: nguồn không khai")
 	}
 }

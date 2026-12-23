@@ -177,9 +177,12 @@ type Ingest struct {
 	ClientCA string `koanf:"client_ca"`
 	// RegistryFile là tệp YAML khai nguồn (TD-01); sai thì không khởi động.
 	RegistryFile string `koanf:"registry_file"`
-	// QueueBytes là giới hạn hàng đợi chờ Kafka xác nhận của mỗi tenant, byte; mặc định
-	// 8 MiB. Đầy thì gateway ngừng đọc socket của tenant đó. Âm là lỗi.
+	// QueueBytes là trần hàng đợi chờ Kafka xác nhận của mỗi nguồn, byte; mặc định 8 MiB. Đầy thì
+	// cửa nhận ngừng đọc socket của nguồn đó. Âm là lỗi.
 	QueueBytes int64 `koanf:"queue_bytes"`
+	// TotalQueueBytes là trần hàng đợi của cả tiến trình, byte; mặc định 64 MiB. Phải ít nhất gấp
+	// đôi QueueBytes, để một nguồn đầy trần của nó vẫn còn chỗ cho nguồn khác (INV-10). Âm là lỗi.
+	TotalQueueBytes int64 `koanf:"total_queue_bytes"`
 	// GatewayID ghi vào gateway_id của mỗi bản ghi; trống thì dùng tên máy.
 	GatewayID string `koanf:"gateway_id"`
 }
@@ -220,13 +223,14 @@ var envKeys = map[string]string{
 
 	"SIEM_NORMALIZER_REGISTRY_FILE": "normalizer.registry_file",
 
-	"SIEM_INGEST_LISTEN_ADDR":   "ingest.listen_addr",
-	"SIEM_INGEST_TLS_CERT":      "ingest.tls_cert",
-	"SIEM_INGEST_TLS_KEY":       "ingest.tls_key",
-	"SIEM_INGEST_CLIENT_CA":     "ingest.client_ca",
-	"SIEM_INGEST_REGISTRY_FILE": "ingest.registry_file",
-	"SIEM_INGEST_QUEUE_BYTES":   "ingest.queue_bytes",
-	"SIEM_INGEST_GATEWAY_ID":    "ingest.gateway_id",
+	"SIEM_INGEST_LISTEN_ADDR":       "ingest.listen_addr",
+	"SIEM_INGEST_TLS_CERT":          "ingest.tls_cert",
+	"SIEM_INGEST_TLS_KEY":           "ingest.tls_key",
+	"SIEM_INGEST_CLIENT_CA":         "ingest.client_ca",
+	"SIEM_INGEST_REGISTRY_FILE":     "ingest.registry_file",
+	"SIEM_INGEST_QUEUE_BYTES":       "ingest.queue_bytes",
+	"SIEM_INGEST_TOTAL_QUEUE_BYTES": "ingest.total_queue_bytes",
+	"SIEM_INGEST_GATEWAY_ID":        "ingest.gateway_id",
 
 	"SIEM_ALERTCASE_LISTEN_ADDR":  "alertcase.listen_addr",
 	"SIEM_ALERTCASE_API_TOKEN":    "alertcase.api_token",
@@ -244,8 +248,9 @@ var defaults = map[string]any{
 	"log.level":        "info",
 	"shutdown_timeout": "30s",
 
-	"ingest.listen_addr": "127.0.0.1:6514",
-	"ingest.queue_bytes": 8 << 20,
+	"ingest.listen_addr":       "127.0.0.1:6514",
+	"ingest.queue_bytes":       8 << 20,
+	"ingest.total_queue_bytes": 64 << 20,
 
 	"alertcase.listen_addr": "127.0.0.1:8086",
 
@@ -326,8 +331,13 @@ func (c Config) validate() error {
 	if _, _, err := net.SplitHostPort(c.Ingest.ListenAddr); err != nil {
 		errs = append(errs, fmt.Errorf("ingest.listen_addr %q: want host:port", c.Ingest.ListenAddr))
 	}
-	if c.Ingest.QueueBytes < 0 {
-		errs = append(errs, fmt.Errorf("ingest.queue_bytes %d: must not be negative", c.Ingest.QueueBytes))
+	switch q, total := c.Ingest.QueueBytes, c.Ingest.TotalQueueBytes; {
+	case q < 0:
+		errs = append(errs, fmt.Errorf("ingest.queue_bytes %d: must not be negative", q))
+	case total < 0:
+		errs = append(errs, fmt.Errorf("ingest.total_queue_bytes %d: must not be negative", total))
+	case q > 0 && total > 0 && total/2 < q: // chia thay vì nhân đôi để không tràn số
+		errs = append(errs, fmt.Errorf("ingest.total_queue_bytes %d: must be at least twice ingest.queue_bytes %d, or one source can fill it", total, q))
 	}
 	if _, _, err := net.SplitHostPort(c.Alertcase.ListenAddr); err != nil {
 		errs = append(errs, fmt.Errorf("alertcase.listen_addr %q: want host:port", c.Alertcase.ListenAddr))

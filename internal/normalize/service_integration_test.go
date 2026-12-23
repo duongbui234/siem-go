@@ -51,7 +51,7 @@ func readN(t *testing.T, group, topic string, n int) []*kgo.Record {
 }
 
 // TestService_IngestRawToEventsNorm: ba dòng log và một bản ghi hỏng đi vào ingest.raw, ra ba sự
-// kiện ở events.norm (giữ khoá và event_id) và một bản ở DLQ; nhóm đọc commit hết cả bốn.
+// kiện ở events.norm (không khoá, giữ event_id) và một bản ở DLQ; nhóm đọc commit hết cả bốn.
 func TestService_IngestRawToEventsNorm(t *testing.T) {
 	t.Parallel()
 	in, out, dlq := testkit.Topic(t, 2), testkit.Topic(t, 2), testkit.Topic(t, 1)
@@ -62,23 +62,23 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 	}
 
 	lines := []string{
-		`<86>1 2026-11-25T09:15:02.123+07:00 acme-bastion-01 sshd 2211 sshd [siem@32473 tenant="globex"] Failed password for root from 45.9.1.2 port 51234 ssh2`,
+		`<86>1 2026-11-25T09:15:02.123+07:00 acme-bastion-01 sshd 2211 sshd [siem@32473 source="db-01"] Failed password for root from 45.9.1.2 port 51234 ssh2`,
 		`<86>Nov 25 09:15:12 acme-bastion-01 sshd[2211]: Accepted publickey for deploy from 10.0.1.5 port 51514 ssh2`,
 		`<86>1 2026-11-25T02:15:15Z acme-bastion-01 sshd 2217 - - pam_unix(sshd:session): session opened for user deploy(uid=1001) by (uid=0)`,
 	}
 	var recs []*kgo.Record
 	wantIDs := map[string]bool{}
 	for i, l := range lines {
-		env := envelope(t, "acme", "web01", uint64(i), []byte(l))
+		env := envelope(t, "web01", uint64(i), []byte(l))
 		wantIDs[hex.EncodeToString(env.GetEventId())] = true
 		b, err := proto.Marshal(env)
 		if err != nil {
 			t.Fatalf("proto.Marshal: %v", err)
 		}
-		recs = append(recs, &kgo.Record{Topic: in, Key: []byte("acme|web01"), Value: b})
+		recs = append(recs, &kgo.Record{Topic: in, Value: b})
 	}
 	// Envelope không giải mã được: phải vào DLQ, không chặn các bản ghi khác.
-	recs = append(recs, &kgo.Record{Topic: in, Key: []byte("acme|web01"), Value: []byte{0xff, 0xff}})
+	recs = append(recs, &kgo.Record{Topic: in, Value: []byte{0xff, 0xff}})
 
 	p, err := kafkax.NewProducer(kafkax.Config{Brokers: testkit.KafkaBrokers()})
 	if err != nil {
@@ -108,8 +108,8 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 	gotIDs := map[string]bool{}
 	classes := map[uint32]int{}
 	for _, r := range events {
-		if !bytes.Equal(r.Key, []byte("acme|web01")) {
-			t.Errorf("khoá events.norm = %q, muốn giữ acme|web01", r.Key)
+		if r.Key != nil {
+			t.Errorf("khoá events.norm = %q, muốn không khoá", r.Key)
 		}
 		var ev eventv1.NormalizedEvent
 		if err := proto.Unmarshal(r.Value, &ev); err != nil {
@@ -118,13 +118,10 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 		gotIDs[hex.EncodeToString(ev.GetEventId())] = true
 		classes[ev.GetClassUid()]++
 		var o struct {
-			Metadata struct {
-				TenantUID string `json:"tenant_uid"`
-				Version   string
-			}
+			Metadata struct{ Version string }
 		}
-		if err := json.Unmarshal(ev.GetOcsfJson(), &o); err != nil || o.Metadata.TenantUID != "acme" || o.Metadata.Version != "1.10.0" || ev.GetTenantId() != "acme" {
-			t.Errorf("sự kiện %x: tenant %q/%q, ocsf %q (err %v), muốn acme, 1.10.0", ev.GetEventId(), ev.GetTenantId(), o.Metadata.TenantUID, o.Metadata.Version, err)
+		if err := json.Unmarshal(ev.GetOcsfJson(), &o); err != nil || o.Metadata.Version != "1.10.0" || ev.GetSourceId() != "web01" {
+			t.Errorf("sự kiện %x: nguồn %q, ocsf %q (err %v), muốn web01, 1.10.0", ev.GetEventId(), ev.GetSourceId(), o.Metadata.Version, err)
 		}
 	}
 	if diff := cmp.Diff(wantIDs, gotIDs); diff != "" {

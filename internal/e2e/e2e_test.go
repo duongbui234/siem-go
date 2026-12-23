@@ -84,7 +84,7 @@ type install struct {
 	chDB   string
 	env    []string // biến môi trường của siem-go
 	pki    *testkit.PKI
-	client testkit.Pair // chứng chỉ của nguồn acme/web01
+	client testkit.Pair // chứng chỉ của nguồn web-01
 }
 
 // newInstall dựng mọi thứ một bản cài cần trước khi chạy, như người cài làm: tạo topic, chạy
@@ -92,7 +92,7 @@ type install struct {
 func newInstall(t *testing.T) *install {
 	t.Helper()
 	in := &install{prefix: testkit.Name(t, "e2e") + "-", chDB: testkit.ClickHouseDatabase(t), pki: testkit.NewPKI(t)}
-	in.client = in.pki.Client(t, "acme-web01", time.Now().Add(24*time.Hour))
+	in.client = in.pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
 
 	names := kafkax.NewNames(in.prefix)
 	for _, topic := range []string{names.IngestRaw, names.EventsNorm, names.Alert} {
@@ -106,9 +106,9 @@ func newInstall(t *testing.T) *install {
 	in.migrate(t, pg)
 
 	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	y := "storage_classes:\n  - {storage_class: 0, name: standard-30d, hot_days: 7, retention_days: 30}\n" +
-		"tenants:\n  - tenant_id: acme\n    storage_class: 0\n    eps_limit: 5000\n    sources:\n" +
-		"      - {source_id: web01, kind: linux-syslog, allowed_channels: [syslog_tls], parser: sshd, cert_fingerprint_sha256: \"" +
+	y := "storage_classes:\n  - {storage_class: 0, name: thuong, retention_days: 30}\n" +
+		"sources:\n" +
+		"  - {source_id: web-01, kind: linux-syslog, allowed_channels: [syslog_tls], parser: sshd, storage_class: 0, cert_fingerprint_sha256: \"" +
 		in.client.Fingerprint + "\"}\n"
 	if err := os.WriteFile(registry, []byte(y), 0o600); err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func syslogAddr(t *testing.T, logs string) string {
 	return ""
 }
 
-// send mở một kết nối TLS bằng chứng chỉ của nguồn web01 và gửi n bản ghi sshd, đánh số từ first.
+// send mở một kết nối TLS bằng chứng chỉ của nguồn web-01 và gửi n bản ghi sshd, đánh số từ first.
 // Giờ sự kiện là giờ hiện tại: giờ cũ hơn hạn giữ 30 ngày thì kho xoá dòng ngay.
 func (r *running) send(t *testing.T, first, n int) {
 	t.Helper()

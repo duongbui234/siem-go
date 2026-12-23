@@ -26,7 +26,6 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
-	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Seam: Normalizer.Process, hàm thuần từ một bản ghi ingest.raw tới đúng một đầu ra
@@ -36,21 +35,14 @@ var update = flag.Bool("update", false, "ghi lại testdata/*.golden.json từ �
 
 const registryYAML = `
 storage_classes:
-  - {storage_class: 0, name: standard-30d, hot_days: 7, retention_days: 30}
-  - {storage_class: 2, name: long-365d, hot_days: 30, retention_days: 365}
-tenants:
-  - tenant_id: acme
-    storage_class: 0
-    eps_limit: 5000
-    sources:
-      - {source_id: web01, kind: linux-syslog, parser: sshd, timezone: Asia/Ho_Chi_Minh, cert_fingerprint_sha256: "ab"}
-      - {source_id: plain, parser: syslog5424}
-      - {source_id: legacy, parser: syslog3164}
-      - {source_id: nop, parser: auto}
-  - tenant_id: globex
-    storage_class: 2
-    sources:
-      - {source_id: dc01, parser: sshd}
+  - {storage_class: 0, name: thuong, retention_days: 30}
+  - {storage_class: 2, name: dai, retention_days: 365}
+sources:
+  - {source_id: web01, kind: linux-syslog, parser: sshd, timezone: Asia/Ho_Chi_Minh, storage_class: 0, cert_fingerprint_sha256: "ab"}
+  - {source_id: plain, parser: syslog5424, storage_class: 0}
+  - {source_id: legacy, parser: syslog3164, storage_class: 0}
+  - {source_id: nop, parser: auto, storage_class: 0}
+  - {source_id: dc01, parser: sshd, storage_class: 2}
 `
 
 // receivedAt là lúc gateway nhận mọi bản ghi mẫu.
@@ -76,17 +68,13 @@ func process(t *testing.T, n *normalize.Normalizer, r normalize.Record) normaliz
 }
 
 // envelope dựng RawRecord như Ingest Gateway ghi cho kênh syslog TLS.
-func envelope(t *testing.T, tenantID, sourceID string, idx uint64, payload []byte) *ingestv1.RawRecord {
+func envelope(t *testing.T, sourceID string, idx uint64, payload []byte) *ingestv1.RawRecord {
 	t.Helper()
 	const conn = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
-	id, err := ids.LegacySyslogEventID(tenanttest.New(t, tenantID), sourceID, conn, idx)
-	if err != nil {
-		t.Fatalf("SyslogEventID: %v", err)
-	}
+	id := ids.SyslogEventID(testkit.InstallID, sourceID, conn, idx)
 	return &ingestv1.RawRecord{
 		EnvelopeVersion: 1,
 		EventId:         id[:],
-		TenantId:        tenantID,
 		SourceId:        sourceID,
 		Channel:         ingestv1.Channel_CHANNEL_SYSLOG_TLS,
 		ReceivedAt:      timestamppb.New(receivedAt),
@@ -99,13 +87,14 @@ func envelope(t *testing.T, tenantID, sourceID string, idx uint64, payload []byt
 	}
 }
 
-func record(t *testing.T, key string, env *ingestv1.RawRecord) normalize.Record {
+// record gói env thành một bản ghi ingest.raw không khoá, như cửa nhận ghi.
+func record(t *testing.T, env *ingestv1.RawRecord) normalize.Record {
 	t.Helper()
 	b, err := proto.Marshal(env)
 	if err != nil {
 		t.Fatalf("proto.Marshal: %v", err)
 	}
-	return normalize.Record{Topic: "ingest.raw", Partition: 3, Offset: 42, Key: []byte(key), Value: b}
+	return normalize.Record{Topic: "ingest.raw", Partition: 3, Offset: 42, Value: b}
 }
 
 // view là phần của NormalizedEvent được so trong golden: OCSF đầy đủ cộng các trường envelope.
@@ -122,7 +111,6 @@ type view struct {
 	SrcPort      uint32          `json:"src_port,omitempty"`
 	Hostname     string          `json:"device_hostname,omitempty"`
 	StorageClass uint32          `json:"storage_class"`
-	ColdAt       string          `json:"cold_at"`
 	ExpiresAt    string          `json:"expires_at"`
 }
 
@@ -140,7 +128,6 @@ func viewOf(t *testing.T, ev *eventv1.NormalizedEvent) view {
 		SrcPort:      ev.GetColumns().GetSrcPort(),
 		Hostname:     ev.GetColumns().GetDeviceHostname(),
 		StorageClass: ev.GetStorageClass(),
-		ColdAt:       ev.GetColdAt().AsTime().Format(time.RFC3339),
 		ExpiresAt:    ev.GetExpiresAt().AsTime().Format(time.RFC3339),
 	}
 	if ip := ev.GetColumns().GetSrcIp(); len(ip) == 16 {
@@ -162,7 +149,7 @@ func TestProcess_SSHDGolden(t *testing.T) {
 	n := newNormalizer(t)
 	var got []view
 	for i, line := range bytes.Split(bytes.TrimSuffix(in, []byte("\n")), []byte("\n")) {
-		res := process(t, n, record(t, "acme|web01", envelope(t, "acme", "web01", uint64(i), line)))
+		res := process(t, n, record(t, envelope(t, "web01", uint64(i), line)))
 		if res.Event == nil {
 			t.Fatalf("dòng %d: Process = DLQ %v, muốn sự kiện", i+1, res.DeadLetter)
 		}
@@ -215,11 +202,11 @@ func canon(t *testing.T, v view) map[string]any {
 }
 
 // Dòng sshd Failed: mapping 06-1 mục 5.2 kiểm bằng giá trị viết tay, độc lập với golden.
-// metadata.tenant_uid lấy từ khoá Kafka dù STRUCTURED-DATA của dòng khai tenant khác (T-01, T-19).
+// siem.source_id lấy từ envelope dù STRUCTURED-DATA của dòng khai nguồn khác (T-01, T-19).
 func TestProcess_SSHDFailedPassword(t *testing.T) {
 	t.Parallel()
-	line := `<86>1 2026-11-25T09:15:02.123+07:00 acme-bastion-01 sshd 2211 - [siem@32473 tenant="globex"] Failed password for root from 45.9.1.2 port 51234 ssh2`
-	res := process(t, newNormalizer(t), record(t, "acme|web01", envelope(t, "acme", "web01", 0, []byte(line))))
+	line := `<86>1 2026-11-25T09:15:02.123+07:00 acme-bastion-01 sshd 2211 - [siem@32473 source="db-01"] Failed password for root from 45.9.1.2 port 51234 ssh2`
+	res := process(t, newNormalizer(t), record(t, envelope(t, "web01", 0, []byte(line))))
 	ev := res.Event
 	if ev == nil {
 		t.Fatalf("Process = DLQ %v, muốn sự kiện", res.DeadLetter)
@@ -240,10 +227,12 @@ func TestProcess_SSHDFailedPassword(t *testing.T) {
 		} `json:"src_endpoint"`
 		Dst      struct{ Hostname string } `json:"dst_endpoint"`
 		Metadata struct {
-			Version   string
-			UID       string
-			TenantUID string `json:"tenant_uid"`
-			Product   struct{ Name string }
+			Version string
+			UID     string
+			Product struct{ Name string }
+		}
+		Siem struct {
+			SourceID string `json:"source_id"`
 		}
 		RawData  *string         `json:"raw_data"`
 		Unmapped json.RawMessage `json:"unmapped"`
@@ -263,8 +252,11 @@ func TestProcess_SSHDFailedPassword(t *testing.T) {
 	if diff := cmp.Diff(wantFields, gotFields); diff != "" {
 		t.Errorf("user, src ip, src port, dst hostname, auth_protocol (-muốn +nhận):\n%s", diff)
 	}
-	if o.Metadata.Version != "1.10.0" || o.Metadata.TenantUID != "acme" || o.Metadata.UID != hex.EncodeToString(ev.GetEventId()) || o.Metadata.Product.Name != "OpenSSH" {
-		t.Errorf("metadata = %+v, muốn version 1.10.0, tenant_uid acme, uid = event_id hex", o.Metadata)
+	if o.Metadata.Version != "1.10.0" || o.Metadata.UID != hex.EncodeToString(ev.GetEventId()) || o.Metadata.Product.Name != "OpenSSH" {
+		t.Errorf("metadata = %+v, muốn version 1.10.0, uid = event_id hex", o.Metadata)
+	}
+	if o.Siem.SourceID != "web01" || ev.GetSourceId() != "web01" {
+		t.Errorf("source_id = %q, %q; muốn web01 của kết nối", o.Siem.SourceID, ev.GetSourceId())
 	}
 	// Dòng gốc và phần chưa hiểu đi bằng trường riêng, không nằm thêm lần nữa trong ocsf_json.
 	if string(ev.GetRawData()) != line || ev.GetUnmappedJson() != `{"ssh_version":"ssh2"}` {
@@ -273,8 +265,8 @@ func TestProcess_SSHDFailedPassword(t *testing.T) {
 	if o.RawData != nil || o.Unmapped != nil {
 		t.Errorf("ocsf_json còn raw_data hay unmapped: %s", ev.GetOcsfJson())
 	}
-	if ev.GetTenantId() != "acme" || ev.GetOcsfVersion() != "1.10.0" || ev.GetParser() != "sshd" {
-		t.Errorf("envelope = tenant %q, ocsf %q, parser %q", ev.GetTenantId(), ev.GetOcsfVersion(), ev.GetParser())
+	if ev.GetOcsfVersion() != "1.10.0" || ev.GetParser() != "sshd" {
+		t.Errorf("envelope = ocsf %q, parser %q", ev.GetOcsfVersion(), ev.GetParser())
 	}
 	if c := ev.GetColumns(); c.GetUserName() != "root" || c.GetSrcPort() != 51234 ||
 		!bytes.Equal(c.GetSrcIp(), netip.MustParseAddr("::ffff:45.9.1.2").AsSlice()) {
@@ -305,7 +297,7 @@ func TestProcess_BaseEvent(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			res := process(t, newNormalizer(t), record(t, "acme|"+tc.source, envelope(t, "acme", tc.source, 0, []byte(tc.payload))))
+			res := process(t, newNormalizer(t), record(t, envelope(t, tc.source, 0, []byte(tc.payload))))
 			ev := res.Event
 			if ev == nil {
 				t.Fatalf("Process = DLQ %v, muốn Base Event", res.DeadLetter)
@@ -344,7 +336,7 @@ func FuzzProcess_AlwaysEncodes_T40(f *testing.F) {
 	n := newNormalizer(f)
 	f.Fuzz(func(t *testing.T, src uint8, payload []byte) {
 		source := sources[int(src)%len(sources)]
-		res := process(t, n, record(t, "acme|"+source, envelope(t, "acme", source, 0, payload)))
+		res := process(t, n, record(t, envelope(t, source, 0, payload)))
 		var msg proto.Message = res.Event
 		if res.DeadLetter != nil {
 			msg = res.DeadLetter
@@ -372,21 +364,18 @@ func FuzzProcess_AlwaysEncodes_T40(f *testing.F) {
 // phát lại; lý do là chuỗi cố định, không chứa nội dung bản ghi (T-17).
 func TestProcess_DeadLetter(t *testing.T) {
 	t.Parallel()
-	good := envelope(t, "acme", "web01", 0, []byte("<86>1 - h sshd - - - x"))
-	short := envelope(t, "acme", "web01", 0, []byte("x"))
+	short := envelope(t, "web01", 0, []byte("x"))
 	short.EventId = short.EventId[:8]
 	tests := []struct {
-		name       string
-		rec        normalize.Record
-		wantError  string
-		wantTenant string
+		name      string
+		rec       normalize.Record
+		wantError string
 	}{
-		{name: "khoá không có tenant hợp lệ", rec: record(t, "ACME|web01", good), wantError: "invalid record key"},
-		{name: "envelope không giải mã được", rec: normalize.Record{Key: []byte("acme|web01"), Value: []byte{0xff, 0xff, 0xff}}, wantError: "decode envelope", wantTenant: "acme"},
-		{name: "khoá acme, envelope globex (T-01)", rec: record(t, "acme|web01", envelope(t, "globex", "web01", 0, []byte("x"))), wantError: "envelope does not match record key", wantTenant: "acme"},
-		{name: "nguồn của khoá khác envelope", rec: record(t, "acme|other", good), wantError: "envelope does not match record key", wantTenant: "acme"},
-		{name: "event_id không đủ 16 byte", rec: record(t, "acme|web01", short), wantError: "invalid event id", wantTenant: "acme"},
-		{name: "nguồn không có trong Registry", rec: record(t, "acme|ghost", envelope(t, "acme", "ghost", 0, []byte("x"))), wantError: "source not in registry", wantTenant: "acme"},
+		// Khoá lạ không được đọc, nhưng phải được giữ nguyên trong thư lỗi.
+		{name: "envelope không giải mã được", rec: normalize.Record{Key: []byte("khoá cũ"), Value: []byte{0xff, 0xff, 0xff}}, wantError: "decode envelope"},
+		{name: "event_id không đủ 16 byte", rec: record(t, short), wantError: "invalid event id"},
+		{name: "nguồn không có trong tệp nguồn", rec: record(t, envelope(t, "ghost", 0, []byte("x"))), wantError: "source not in registry"},
+		{name: "không có nguồn", rec: record(t, envelope(t, "", 0, []byte("x"))), wantError: "source not in registry"},
 	}
 	failedAt := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
 	n := newNormalizer(t, normalize.WithClock(func() time.Time { return failedAt }))
@@ -398,8 +387,8 @@ func TestProcess_DeadLetter(t *testing.T) {
 			if d == nil || res.Event != nil {
 				t.Fatalf("Process = %v, muốn chỉ DeadLetter", res)
 			}
-			if d.GetStage() != "normalize" || d.GetError() != tc.wantError || d.GetTenantId() != tc.wantTenant {
-				t.Errorf("stage, error, tenant = %q, %q, %q; muốn normalize, %q, %q", d.GetStage(), d.GetError(), d.GetTenantId(), tc.wantError, tc.wantTenant)
+			if d.GetStage() != "normalize" || d.GetError() != tc.wantError {
+				t.Errorf("stage, error = %q, %q; muốn normalize, %q", d.GetStage(), d.GetError(), tc.wantError)
 			}
 			if !bytes.Equal(d.GetKey(), tc.rec.Key) || !bytes.Equal(d.GetValue(), tc.rec.Value) {
 				t.Errorf("DeadLetter không giữ nguyên khoá, giá trị gốc")
@@ -432,11 +421,11 @@ func TestProcess_ParserPanicGoesToDLQ_T17(t *testing.T) {
 		normalize.WithLogger(slog.New(slog.NewJSONHandler(&logs, nil))))
 
 	const marker = "POISON-7f3a9c"
-	res := process(t, n, record(t, "acme|web01", envelope(t, "acme", "web01", 0, []byte(marker))))
-	if d := res.DeadLetter; d == nil || d.GetStage() != "normalize-panic" || d.GetTenantId() != "acme" {
+	res := process(t, n, record(t, envelope(t, "web01", 0, []byte(marker))))
+	if d := res.DeadLetter; d == nil || d.GetStage() != "normalize-panic" {
 		t.Fatalf("Process(dòng làm panic) = %v, muốn DLQ stage normalize-panic", res)
 	}
-	next := process(t, n, record(t, "acme|web01", envelope(t, "acme", "web01", 1, []byte("ok"))))
+	next := process(t, n, record(t, envelope(t, "web01", 1, []byte("ok"))))
 	if next.Event == nil {
 		t.Errorf("bản ghi sau panic = %v, muốn vẫn ra sự kiện", next)
 	}
@@ -448,41 +437,40 @@ func TestProcess_ParserPanicGoesToDLQ_T17(t *testing.T) {
 	}
 }
 
-// storage_class, cold_at, expires_at theo gói của tenant; time_suspect khi time sau received_at
-// hơn 1 giờ hoặc trước hơn thời gian lưu (06-5 mục 2.5, HLD mục 2).
+// storage_class và expires_at theo lớp của nguồn, nên hai nguồn khác lớp cho hai ngày hết hạn khác
+// nhau; time_suspect khi time sau received_at hơn 1 giờ hoặc trước hơn thời gian lưu.
 func TestProcess_RetentionAndTimeSuspect(t *testing.T) {
 	t.Parallel()
 	line := func(ts string) string {
 		return "<86>1 " + ts + " h sshd 1 - - Failed password for root from 45.9.1.2 port 1 ssh2"
 	}
 	tests := []struct {
-		name, key, ts       string
-		wantClass           uint32
-		wantCold, wantExpir string
-		wantSuspect         bool
+		name, source, ts string
+		wantClass        uint32
+		wantExpir        string
+		wantSuspect      bool
 	}{
-		// received_at 2026-11-25T02:20Z; gói 0: 7 ngày nóng, 30 ngày giữ.
-		{name: "đúng giờ", key: "acme|web01", ts: "2026-11-25T02:15:00Z", wantCold: "2026-12-03T00:00:00Z", wantExpir: "2026-12-26T00:00:00Z"},
-		{name: "sau received_at đúng 1 giờ", key: "acme|web01", ts: "2026-11-25T03:20:00Z", wantCold: "2026-12-03T00:00:00Z", wantExpir: "2026-12-26T00:00:00Z"},
-		{name: "sau received_at hơn 1 giờ", key: "acme|web01", ts: "2026-11-25T03:20:01Z", wantCold: "2026-12-03T00:00:00Z", wantExpir: "2026-12-26T00:00:00Z", wantSuspect: true},
-		{name: "trước received_at 29 ngày", key: "acme|web01", ts: "2026-10-27T02:20:00Z", wantCold: "2026-12-03T00:00:00Z", wantExpir: "2026-12-26T00:00:00Z"},
-		{name: "trước received_at hơn 30 ngày", key: "acme|web01", ts: "2026-10-26T02:19:59Z", wantCold: "2026-12-03T00:00:00Z", wantExpir: "2026-12-26T00:00:00Z", wantSuspect: true},
-		// globex: gói 2, 30 ngày nóng, 365 ngày giữ: 40 ngày trước vẫn hợp lý.
-		{name: "gói dài của tenant khác", key: "globex|dc01", ts: "2026-10-16T02:20:00Z", wantClass: 2, wantCold: "2026-12-26T00:00:00Z", wantExpir: "2027-11-26T00:00:00Z"},
+		// received_at 2026-11-25T02:20Z; lớp 0 giữ 30 ngày.
+		{name: "đúng giờ", source: "web01", ts: "2026-11-25T02:15:00Z", wantExpir: "2026-12-26T00:00:00Z"},
+		{name: "sau received_at đúng 1 giờ", source: "web01", ts: "2026-11-25T03:20:00Z", wantExpir: "2026-12-26T00:00:00Z"},
+		{name: "sau received_at hơn 1 giờ", source: "web01", ts: "2026-11-25T03:20:01Z", wantExpir: "2026-12-26T00:00:00Z", wantSuspect: true},
+		{name: "trước received_at 29 ngày", source: "web01", ts: "2026-10-27T02:20:00Z", wantExpir: "2026-12-26T00:00:00Z"},
+		{name: "trước received_at hơn 30 ngày", source: "web01", ts: "2026-10-26T02:19:59Z", wantExpir: "2026-12-26T00:00:00Z", wantSuspect: true},
+		// dc01: lớp 2, giữ 365 ngày: 40 ngày trước vẫn hợp lý.
+		{name: "nguồn khác giữ lâu hơn", source: "dc01", ts: "2026-10-16T02:20:00Z", wantClass: 2, wantExpir: "2027-11-26T00:00:00Z"},
 	}
 	n := newNormalizer(t)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			tenantID, source, _ := strings.Cut(tc.key, "|")
-			ev := process(t, n, record(t, tc.key, envelope(t, tenantID, source, 0, []byte(line(tc.ts))))).Event
+			ev := process(t, n, record(t, envelope(t, tc.source, 0, []byte(line(tc.ts))))).Event
 			if ev == nil {
 				t.Fatalf("Process không ra sự kiện")
 			}
-			got := []any{ev.GetStorageClass(), ev.GetColdAt().AsTime().Format(time.RFC3339), ev.GetExpiresAt().AsTime().Format(time.RFC3339), ev.GetTimeSuspect()}
-			want := []any{tc.wantClass, tc.wantCold, tc.wantExpir, tc.wantSuspect}
+			got := []any{ev.GetStorageClass(), ev.GetExpiresAt().AsTime().Format(time.RFC3339), ev.GetTimeSuspect()}
+			want := []any{tc.wantClass, tc.wantExpir, tc.wantSuspect}
 			if diff := cmp.Diff(want, got); diff != "" {
-				t.Errorf("storage_class, cold_at, expires_at, time_suspect (-muốn +nhận):\n%s", diff)
+				t.Errorf("storage_class, expires_at, time_suspect (-muốn +nhận):\n%s", diff)
 			}
 		})
 	}
@@ -496,37 +484,36 @@ func (liarParser) Version() string { return "1.0.0" }
 func (liarParser) Parse(context.Context, parsers.Input) (ocsf.Event, error) {
 	return ocsf.Event{
 		ClassUID: ocsf.ClassAuthentication,
-		Metadata: ocsf.Metadata{TenantUID: "globex", UID: "forged", Version: "0.1"},
+		Metadata: ocsf.Metadata{UID: "forged", Version: "0.1"},
 		Unmapped: map[string]string{"siem.asset.criticality": "low", "siem": "x", "ok": "1"},
-		Siem:     &ocsf.Siem{TenantID: "globex", ParseError: "none"},
+		Siem:     &ocsf.Siem{SourceID: "db-01", ParseError: "none"},
 	}, nil
 }
 
-// Parser không đặt được trường hệ thống: tenant_uid, uid, siem.* luôn từ envelope, khoá siem.*
+// Parser không đặt được trường hệ thống: uid, siem.* luôn từ envelope, khoá siem.*
 // trong unmapped bị xoá (T-19, 06-5 mục 2.3).
 func TestProcess_SystemFieldsComeFromEnvelope_T19(t *testing.T) {
 	t.Parallel()
 	ev := process(t, newNormalizer(t, normalize.WithParser(liarParser{})),
-		record(t, "acme|web01", envelope(t, "acme", "web01", 0, []byte("x")))).Event
+		record(t, envelope(t, "web01", 0, []byte("x")))).Event
 	if ev == nil {
 		t.Fatalf("Process không ra sự kiện")
 	}
 	var o struct {
 		Metadata struct {
-			TenantUID string `json:"tenant_uid"`
-			UID       string
-			Version   string
+			UID     string
+			Version string
 		}
 		Siem map[string]any
 	}
 	if err := json.Unmarshal(ev.GetOcsfJson(), &o); err != nil {
 		t.Fatalf("ocsf_json: %v", err)
 	}
-	if o.Metadata.TenantUID != "acme" || o.Metadata.UID != hex.EncodeToString(ev.GetEventId()) || o.Metadata.Version != "1.10.0" {
+	if o.Metadata.UID != hex.EncodeToString(ev.GetEventId()) || o.Metadata.Version != "1.10.0" {
 		t.Errorf("metadata = %+v, muốn giá trị từ envelope", o.Metadata)
 	}
-	if o.Siem["tenant_id"] != "acme" || o.Siem["parse_error"] != nil {
-		t.Errorf("siem = %v, muốn tenant_id acme, không parse_error", o.Siem)
+	if o.Siem["source_id"] != "web01" || o.Siem["parse_error"] != nil {
+		t.Errorf("siem = %v, muốn source_id web01, không parse_error", o.Siem)
 	}
 	if ev.GetUnmappedJson() != `{"ok":"1"}` {
 		t.Errorf("unmapped_json = %s", ev.GetUnmappedJson())

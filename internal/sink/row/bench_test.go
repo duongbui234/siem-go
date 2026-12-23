@@ -12,7 +12,7 @@ const benchRows = 50_000 // một lô đầy (LLD 06-5 mục 3.1)
 
 // benchBatch trả giá trị Kafka của một lô đầy, cỡ mỗi dòng như dòng sshd thật: khoảng 0,9 KB JSON
 // OCSF và 100 byte log gốc.
-func benchBatch(tb testing.TB) (key []byte, values [][]byte, size int64) {
+func benchBatch(tb testing.TB) (values [][]byte, size int64) {
 	tb.Helper()
 	values = make([][]byte, benchRows)
 	ocsf := make([]byte, 0, 1024)
@@ -29,19 +29,19 @@ func benchBatch(tb testing.TB) (key []byte, values [][]byte, size int64) {
 		values[i] = encode(tb, ev)
 		size += int64(len(values[i]))
 	}
-	return []byte("acme|web01"), values, size
+	return values, size
 }
 
 // BenchmarkBatch đo phần CPU của một lô 50.000 dòng trước khi vào driver: giải mã, kiểm miền giá
 // trị, xoay sang cột.
 func BenchmarkBatch(b *testing.B) {
-	key, values, size := benchBatch(b)
+	values, size := benchBatch(b)
 	b.SetBytes(size)
 	b.ReportAllocs()
 	for b.Loop() {
 		rows := make([]row.Row, len(values))
 		for i, v := range values {
-			r, err := row.Decode(key, v, testkit.InstallGate())
+			r, err := row.Decode(v, testkit.InstallGate())
 			if err != nil {
 				b.Fatal(err)
 			}

@@ -25,21 +25,21 @@ import (
 	installid "github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
-	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // foreignID là mã của một bản cài khác, như khi hai bản cài lỡ dùng chung topic.
 const foreignID = "0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516"
 
-// rawRecord dựng bản ghi ingest.raw như cửa nhận của bản cài mang mã id ghi cho nguồn acme/web01.
+// rawRecord dựng bản ghi ingest.raw như cửa nhận của bản cài mang mã id ghi cho nguồn web-01. Bản
+// ghi ghim vào partition 0 (cần producer có kgo.ManualPartitioner), để bài thử biết thứ tự đọc.
 func rawRecord(t *testing.T, topic, id string, index uint64) *kgo.Record {
 	t.Helper()
 	line := "<86>1 " + time.Now().UTC().Format(time.RFC3339Nano) +
-		" web01 sshd 2211 - - Failed password for root from 45.9.1.2 port 40000 ssh2"
+		" web-01 sshd 2211 - - Failed password for root from 45.9.1.2 port 40000 ssh2"
 	rec, err := envelope.Build(envelope.Conn{
 		Install: uuid.MustParse(id), Auth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
-		Tenant: tenanttest.New(t, "acme"), SourceID: "web01",
-		Channel: ingestv1.Channel_CHANNEL_SYSLOG_TLS, ConnectionID: uuid.NewString(),
+		SourceID: "web-01",
+		Channel:  ingestv1.Channel_CHANNEL_SYSLOG_TLS, ConnectionID: uuid.NewString(),
 	}, index, framing.Frame{Data: []byte(line), OriginalSize: len(line)}, time.Now())
 	if err != nil {
 		t.Fatalf("envelope.Build: %v", err)
@@ -48,7 +48,7 @@ func rawRecord(t *testing.T, topic, id string, index uint64) *kgo.Record {
 	if err != nil {
 		t.Fatalf("mã hoá RawRecord: %v", err)
 	}
-	return &kgo.Record{Topic: topic, Key: envelope.Key(rec), Value: value}
+	return &kgo.Record{Topic: topic, Partition: 0, Value: value}
 }
 
 // exit chạy app.Run tới khi nó tự trả về và trả lỗi đó; quá 60 s không trả thì bài hỏng.
@@ -93,8 +93,9 @@ func TestNormalize_InstallMismatchStops_INV01(t *testing.T) {
 		rawRecord(t, names.IngestRaw, foreignID, 1),
 		rawRecord(t, names.IngestRaw, installID, 2),
 	}
-	// Cùng khoá nên cùng partition: bản lạ đứng giữa hai bản của mình.
-	if err := testkit.Producer(t).ProduceSync(t.Context(), recs...).FirstErr(); err != nil {
+	// Cùng partition: bản lạ đứng giữa hai bản của mình, ở offset 1.
+	producer := testkit.Producer(t, kgo.RecordPartitioner(kgo.ManualPartitioner()))
+	if err := producer.ProduceSync(t.Context(), recs...).FirstErr(); err != nil {
 		t.Fatalf("produce: %v", err)
 	}
 

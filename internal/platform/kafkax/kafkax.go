@@ -58,6 +58,20 @@ func (c Config) opts() []kgo.Opt {
 // Producer ghi bản ghi và chờ xác nhận.
 type Producer struct{ cl *kgo.Client }
 
+// ProducerOption chỉnh producer cho riêng một target; target không truyền gì thì giữ mặc định của
+// NewProducer.
+type ProducerOption struct{ opts []kgo.Opt }
+
+// Linger là thời gian producer chờ gom thêm bản ghi vào một lô trước khi gửi.
+func Linger(d time.Duration) ProducerOption { return ProducerOption{[]kgo.Opt{kgo.ProducerLinger(d)}} }
+
+// BufferLimit đặt trần bộ đệm của producer: tổng byte (khoá, giá trị, header) và số bản ghi đang
+// chờ xác nhận. Chạm trần thì Produce chặn. Phải nâng cả hai: mặc định 50.000 bản ghi của franz-go
+// chạm trước trần byte khi bản ghi nhỏ. Một bản ghi lớn hơn maxBytes bị bỏ với lỗi MESSAGE_TOO_LARGE.
+func BufferLimit(maxBytes, maxRecords int) ProducerOption {
+	return ProducerOption{[]kgo.Opt{kgo.MaxBufferedBytes(maxBytes), kgo.MaxBufferedRecords(maxRecords)}}
+}
+
 // NewProducer tạo producer acks=all. Chưa kết nối ngay: broker không tới được thì
 // lỗi hiện ở ProduceSync, để target tự báo chưa sẵn sàng thay vì không khởi động.
 //
@@ -66,18 +80,22 @@ type Producer struct{ cl *kgo.Client }
 // Close. Trong lúc chờ topic, franz-go chỉ canh ctx của bản ghi ĐẦU TIÊN đang chờ topic đó, và khi
 // ctx ấy hết thì mọi bản ghi cùng chờ đều lỗi theo. Cái mất: tên topic gõ sai không còn thành lỗi
 // mà thành chờ.
-func NewProducer(cfg Config) (*Producer, error) {
+func NewProducer(cfg Config, opts ...ProducerOption) (*Producer, error) {
 	if len(cfg.Brokers) == 0 {
 		return nil, ErrNoBrokers
 	}
-	cl, err := kgo.NewClient(append(cfg.opts(),
+	all := append(cfg.opts(),
 		kgo.RequiredAcks(kgo.AllISRAcks()), // idempotent là mặc định của franz-go và cần acks=all
 		// Mặc định bỏ bản ghi sau khoảng 1 giây không thấy topic; -1 là không bao giờ bỏ vì lý do đó.
 		kgo.UnknownTopicRetries(-1),
 		// Nén zstd (mặc định snappy đã làm broker chết, TD-25); linger 5 ms đủ gom lô mà không thêm độ trễ Ack đáng kể.
 		kgo.ProducerBatchCompression(kgo.ZstdCompression()),
 		kgo.ProducerLinger(5*time.Millisecond),
-	)...)
+	)
+	for _, o := range opts {
+		all = append(all, o.opts...) // franz-go áp tuỳ chọn theo thứ tự, nên cái đến sau thắng mặc định
+	}
+	cl, err := kgo.NewClient(all...)
 	if err != nil {
 		return nil, fmt.Errorf("create kafka producer: %w", err)
 	}

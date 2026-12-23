@@ -5,14 +5,12 @@
 //	go run ./cmd/loggen -rate 20 -duration 5s
 //	go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/truth.jsonl
 //	go run ./cmd/loggen -tenants acme -scenarios ssh-bruteforce -seed 42 -duration 30s \
-//	    -addr localhost:6514 -tls-cert deploy/lab/certs/sources/acme-web01.crt \
-//	    -tls-key deploy/lab/certs/sources/acme-web01.key -tls-ca deploy/lab/certs/ca.crt
+//	    -addr localhost:6514 -tls-cert deploy/lab/certs/sources/web-01.crt \
+//	    -tls-key deploy/lab/certs/sources/web-01.key -tls-ca deploy/lab/certs/ca.crt
 //
-// Tenant trong STRUCTURED-DATA (TD-02): định dạng rfc5424 vẫn gắn
-// [siem@32473 tenant="..."] vào mỗi bản ghi. Ingest Gateway KHÔNG dùng giá trị đó: tenant
-// lấy từ vân tay chứng chỉ client (ADR-0003, T-01). Vì vậy khi gửi qua mạng, mỗi chứng
-// chỉ chỉ nên đi với một tenant (-tenants một tên); gửi nhiều tenant qua một chứng chỉ
-// thì mọi bản ghi thuộc tenant của chứng chỉ. Nợ trả ở việc 2.8.
+// Tenant trong STRUCTURED-DATA (TD-02, ticket 15 bỏ): định dạng rfc5424 vẫn gắn
+// [siem@32473 tenant="..."] vào mỗi bản ghi. Cửa nhận không đọc giá trị đó: nguồn lấy từ vân tay
+// chứng chỉ client (ADR-0023, T-01), mỗi chứng chỉ là một nguồn.
 //
 // Thư mục cmd/<tên> chứa `package main` có hàm main(): mỗi thư mục là MỘT
 // chương trình chạy được (binary). Logic thật nằm trong internal/, để test được
@@ -80,7 +78,7 @@ func run() error {
 		tlsFiles      loggen.TLSFiles
 		writeTimeout  = flag.Duration("write-timeout", writeTimeoutDefault, "hạn mỗi lần ghi ra mạng; quá hạn thì dừng với lỗi")
 	)
-	flag.StringVar(&tlsFiles.Cert, "tls-cert", "", "chứng chỉ client PEM (Ingest Gateway lấy tenant từ chứng chỉ này)")
+	flag.StringVar(&tlsFiles.Cert, "tls-cert", "", "chứng chỉ client PEM (Ingest Gateway lấy nguồn từ chứng chỉ này)")
 	flag.StringVar(&tlsFiles.Key, "tls-key", "", "khoá riêng PEM của chứng chỉ client")
 	flag.StringVar(&tlsFiles.CA, "tls-ca", "", "CA PEM để kiểm chứng chỉ máy chủ")
 	flag.Parse()
@@ -149,7 +147,7 @@ func run() error {
 		return err
 	}
 	if *addr != "" && len(splitList(*tenants)) > 1 {
-		logger.Warn("several tenants share one client certificate; the gateway assigns all records to the certificate tenant (TD-02)",
+		logger.Warn("several tenants share one client certificate; the gateway assigns all records to the certificate source (TD-02)",
 			keyTenants, *tenants)
 	}
 

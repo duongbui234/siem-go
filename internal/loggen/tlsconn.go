@@ -15,9 +15,9 @@ import (
 
 // TLSFiles là ba tệp PEM để loggen nói syslog TLS có chứng chỉ client (RFC 5425):
 // chứng chỉ và khoá của nguồn, cùng CA dùng để kiểm chứng chỉ của Ingest Gateway.
-// `make lab-certs` sinh bộ mẫu acme/web01 trong deploy/lab/certs.
+// `make lab-certs` sinh bộ mẫu web-01 và db-01 trong deploy/lab/certs.
 type TLSFiles struct {
-	Cert string // chứng chỉ client PEM; Ingest Gateway tra tenant theo vân tay của nó
+	Cert string // chứng chỉ client PEM; Ingest Gateway tra nguồn theo vân tay của nó
 	Key  string // khoá riêng PEM của chứng chỉ client
 	CA   string // CA PEM tin cậy cho chứng chỉ máy chủ
 }

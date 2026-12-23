@@ -29,17 +29,16 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
-	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
-// Seam: vào là socket TLS, ra là ingest.raw và bộ đếm Ack.
-// Bản ghi do test tự sinh theo đúng dạng RFC 5424 của loggen (tenant tự khai trong
-// [siem@32473 …], TD-02). Đường đi hết từ syslog tới kho thử ở internal/e2e.
+// Seam: vào là socket TLS, ra là ingest.raw, bộ đếm Ack và số đo.
+// Bản ghi do test tự sinh theo dạng RFC 5424 của loggen. Đường đi hết từ syslog tới kho thử ở
+// internal/e2e.
 
-// source là một dòng của Registry YAML trong test.
+// source là một dòng của tệp nguồn trong test.
 type source struct {
-	tenant, id string
-	cert       testkit.Pair
+	id   string
+	cert testkit.Pair
 }
 
 type gateway struct {
@@ -52,7 +51,8 @@ type gateway struct {
 // options là phần cấu hình gateway mà từng test đổi.
 type options struct {
 	topic      string
-	queueBytes int64    // 0: mặc định 8 MiB
+	queueBytes int64    // trần mỗi nguồn; 0: mặc định 8 MiB
+	totalBytes int64    // trần cả tiến trình; 0: mặc định 64 MiB
 	brokers    []string // nil: Kafka của lab
 }
 
@@ -63,21 +63,10 @@ var testInstall = uuid.MustParse("6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10")
 func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) *gateway {
 	t.Helper()
 	var y strings.Builder
-	y.WriteString("storage_classes:\n  - {storage_class: 0, name: standard-30d, hot_days: 7, retention_days: 30}\ntenants:\n")
-	byTenant := map[string][]source{}
-	var order []string
+	y.WriteString("storage_classes:\n  - {storage_class: 0, name: thuong, retention_days: 30}\nsources:\n")
 	for _, s := range sources {
-		if _, ok := byTenant[s.tenant]; !ok {
-			order = append(order, s.tenant)
-		}
-		byTenant[s.tenant] = append(byTenant[s.tenant], s)
-	}
-	for _, tn := range order {
-		fmt.Fprintf(&y, "  - tenant_id: %s\n    storage_class: 0\n    eps_limit: 5000\n    sources:\n", tn)
-		for _, s := range byTenant[tn] {
-			fmt.Fprintf(&y, "      - {source_id: %s, kind: linux-syslog, allowed_channels: [syslog_tls], parser: sshd, cert_fingerprint_sha256: %q}\n",
-				s.id, s.cert.Fingerprint)
-		}
+		fmt.Fprintf(&y, "  - {source_id: %s, kind: linux-syslog, allowed_channels: [syslog_tls], parser: sshd, storage_class: 0, cert_fingerprint_sha256: %q}\n",
+			s.id, s.cert.Fingerprint)
 	}
 	registry := filepath.Join(t.TempDir(), "registry.yaml")
 	if err := os.WriteFile(registry, []byte(y.String()), 0o600); err != nil {
@@ -89,7 +78,7 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	}
 	cfg := config.Ingest{
 		ListenAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
-		RegistryFile: registry, QueueBytes: o.queueBytes, GatewayID: "gw-test",
+		RegistryFile: registry, QueueBytes: o.queueBytes, TotalQueueBytes: o.totalBytes, GatewayID: "gw-test",
 	}
 	reg := prometheus.NewRegistry()
 	log := slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -148,30 +137,36 @@ func (g *gateway) dial(t *testing.T, client *testkit.Pair) (*tls.Conn, error) {
 	return tc, nil
 }
 
-// acked là tổng bộ đếm đã nhận của tenant, mọi giờ.
-func (g *gateway) acked(tenant string) uint64 {
+// acked là tổng bộ đếm đã nhận của nguồn source, mọi giờ.
+func (g *gateway) acked(source string) uint64 {
 	var n uint64
 	for k, v := range g.Counter().Snapshot() {
-		if k.Tenant == tenant {
+		if k.Source == source {
 			n += v
 		}
 	}
 	return n
 }
 
-// waitAcked chờ bộ đếm của tenant đạt want, có hạn.
-func (g *gateway) waitAcked(t *testing.T, tenant string, want uint64, within time.Duration) {
+// waitAcked chờ bộ đếm của source đạt want, có hạn.
+func (g *gateway) waitAcked(t *testing.T, source string, want uint64, within time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(within)
-	for g.acked(tenant) < want {
+	for g.acked(source) < want {
 		if time.Now().After(deadline) {
-			t.Fatalf("bộ đếm đã nhận của %s = %d sau %v, muốn %d", tenant, g.acked(tenant), within, want)
+			t.Fatalf("bộ đếm đã nhận của %s = %d sau %v, muốn %d", source, g.acked(source), within, want)
 		}
 		time.Sleep(50 * time.Millisecond) // thăm dò có hạn: bộ đếm tăng trong callback của Kafka
 	}
-	if got := g.acked(tenant); got != want {
-		t.Fatalf("bộ đếm đã nhận của %s = %d, muốn %d", tenant, got, want)
+	if got := g.acked(source); got != want {
+		t.Fatalf("bộ đếm đã nhận của %s = %d, muốn %d", source, got, want)
 	}
+}
+
+// queued là số byte của source đang chờ Kafka xác nhận.
+func (g *gateway) queued(t *testing.T, source string) float64 {
+	t.Helper()
+	return g.metric(t, "siem_ingest_queue_bytes", map[string]string{"source": source})
 }
 
 // metric trả giá trị của metric name có đủ các nhãn labels (0 nếu chưa có).
@@ -235,45 +230,49 @@ func decode(t *testing.T, r *kgo.Record) *ingestv1.RawRecord {
 	return &rec
 }
 
-// syslog dựng bản ghi RFC 5424 dạng loggen, tự khai tenant claimed trong STRUCTURED-DATA.
-func syslog(claimed string, i int, padTo int) []byte {
-	msg := fmt.Sprintf(`<86>1 2026-12-13T10:00:00.000000Z acme-bastion-01 sshd 2211 - [siem@32473 tenant=%q] Failed password for root from 45.9.1.2 port %d ssh2`,
-		claimed, 40000+i)
+// syslog dựng bản ghi RFC 5424 dạng loggen, tự khai là máy claimed. padTo > 0 thì thêm "x" cho
+// đủ padTo byte.
+func syslog(claimed string, i, padTo int) []byte {
+	msg := fmt.Sprintf(`<86>1 2026-12-13T10:00:00.000000Z %s sshd 2211 - [siem@32473 source=%q] Failed password for root from 45.9.1.2 port %d ssh2`,
+		claimed, claimed, 40000+i)
 	if pad := padTo - len(msg); pad > 0 {
 		msg += " " + strings.Repeat("x", pad-1)
 	}
 	return []byte(msg)
 }
 
+// octet đóng khung octet-counting.
 func octet(msg []byte) []byte { return append([]byte(fmt.Sprintf("%d ", len(msg))), msg...) }
 
-// Syslog TLS → ingest.raw: đúng số bản ghi, đúng tenant của chứng chỉ, event_id theo công thức,
-// bộ đếm Ack bằng số bản ghi trong topic (F-04). Bản ghi 7 tự khai globex nhưng chứng chỉ là
-// acme: bản ghi thuộc acme, tenant_hint giữ globex để đối chiếu (T-01).
-func TestGateway_SyslogTLSToIngestRaw_T01(t *testing.T) {
+// Syslog TLS → ingest.raw: đúng số bản ghi, không khoá, nguồn là nguồn của chứng chỉ, event_id theo
+// công thức của kênh syslog, bộ đếm Ack bằng số bản ghi trong topic (F-04). Bản ghi 7 tự khai là
+// db-01 nhưng chứng chỉ là của web-01: bản ghi vẫn thuộc web-01 (INV-03, T-01).
+func TestIngest_SourceFromConnectionNotLog_T01(t *testing.T) {
 	t.Parallel()
 	const n = 100
-	const mismatchAt, truncatedAt = 7, 42
+	const liarAt, truncatedAt = 7, 42
 	topic := testkit.Topic(t, 3)
 	pki := testkit.NewPKI(t)
-	acme := pki.Client(t, "acme-web01", time.Now().Add(24*time.Hour))
-	globex := pki.Client(t, "globex-web01", time.Now().Add(24*time.Hour))
-	gw := startGateway(t, pki, options{topic: topic}, source{"acme", "web01", acme}, source{"globex", "web01", globex})
+	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
+	db := pki.Client(t, "db-01", time.Now().Add(24*time.Hour))
+	gw := startGateway(t, pki, options{topic: topic}, source{"web-01", web}, source{"db-01", db})
 
-	conn, err := gw.dial(t, &acme)
+	conn, err := gw.dial(t, &web)
 	if err != nil {
-		t.Fatalf("dial acme: %v", err)
+		t.Fatalf("dial web-01: %v", err)
+	}
+	line := func(i int) []byte {
+		switch i {
+		case liarAt:
+			return syslog("db-01", i, 0)
+		case truncatedAt:
+			return syslog("web-01", i, 70<<10)
+		}
+		return syslog("web-01", i, 0)
 	}
 	var stream bytes.Buffer
 	for i := range n {
-		claimed, size := "acme", 0
-		switch i {
-		case mismatchAt:
-			claimed = "globex"
-		case truncatedAt:
-			size = 70 << 10
-		}
-		msg := syslog(claimed, i, size)
+		msg := line(i)
 		if i%2 == 0 {
 			stream.Write(octet(msg)) // trộn octet-counting và LF trong một kết nối
 		} else {
@@ -287,62 +286,201 @@ func TestGateway_SyslogTLSToIngestRaw_T01(t *testing.T) {
 		t.Fatalf("CloseWrite: %v", err)
 	}
 
-	gw.waitAcked(t, "acme", n, 30*time.Second)
+	gw.waitAcked(t, "web-01", n, 30*time.Second)
 	recs := consume(t, topic, n)
-	acmeID := tenanttest.New(t, "acme")
 	seen := map[uint64]bool{}
 	for _, kr := range recs {
 		r := decode(t, kr)
-		if string(kr.Key) != "acme|web01" || r.GetTenantId() != "acme" || r.GetSourceId() != "web01" {
-			t.Fatalf("bản ghi %d: khoá %q tenant %q nguồn %q, muốn acme|web01", r.GetRecordIndex(), kr.Key, r.GetTenantId(), r.GetSourceId())
-		}
-		if !bytes.Equal(r.GetInstallId(), testInstall[:]) || r.GetSourceAuth() != ingestv1.SourceAuth_SOURCE_AUTH_MTLS {
-			t.Fatalf("bản ghi %d: install_id %x, source_auth %v, muốn %s qua mTLS", r.GetRecordIndex(), r.GetInstallId(), r.GetSourceAuth(), testInstall)
-		}
 		i := r.GetRecordIndex()
 		seen[i] = true
-		want, err := ids.LegacySyslogEventID(acmeID, "web01", r.GetConnectionId(), i)
-		if err != nil || !bytes.Equal(r.GetEventId(), want[:]) {
+		if kr.Key != nil || r.GetSourceId() != "web-01" {
+			t.Fatalf("bản ghi %d: khoá %q, nguồn %q; muốn không khoá, web-01", i, kr.Key, r.GetSourceId())
+		}
+		if !bytes.Equal(r.GetInstallId(), testInstall[:]) || r.GetSourceAuth() != ingestv1.SourceAuth_SOURCE_AUTH_MTLS {
+			t.Fatalf("bản ghi %d: install_id %x, source_auth %v, muốn %s qua mTLS", i, r.GetInstallId(), r.GetSourceAuth(), testInstall)
+		}
+		if want := ids.SyslogEventID(testInstall, "web-01", r.GetConnectionId(), i); !bytes.Equal(r.GetEventId(), want[:]) {
 			t.Errorf("bản ghi %d: event_id %x, muốn %s", i, r.GetEventId(), want)
 		}
 		if r.GetChannel() != ingestv1.Channel_CHANNEL_SYSLOG_TLS || r.GetGatewayId() != "gw-test" || r.GetIngestAttemptId() == "" || r.GetReceivedAt() == nil {
 			t.Errorf("bản ghi %d: thiếu trường envelope: %v", i, r)
-		}
-		wantHint := "acme"
-		if i == mismatchAt {
-			wantHint = "globex"
-		}
-		if r.GetTenantHint() != wantHint {
-			t.Errorf("bản ghi %d: tenant_hint %q, muốn %q", i, r.GetTenantHint(), wantHint)
 		}
 		if i == truncatedAt {
 			if !r.GetTruncated() || len(r.GetPayload()) != 64<<10 || r.GetOriginalSize() != 70<<10 {
 				t.Errorf("bản ghi %d: truncated %v, %d byte, original_size %d; muốn cắt còn 64 KiB từ 70 KiB",
 					i, r.GetTruncated(), len(r.GetPayload()), r.GetOriginalSize())
 			}
-		} else if want := syslog(wantHint, int(i&0xffff), 0); !bytes.Equal(r.GetPayload(), want) || r.GetTruncated() {
+		} else if !bytes.Equal(r.GetPayload(), line(int(i&0xffff))) || r.GetTruncated() {
 			t.Errorf("bản ghi %d: payload khác bản đã gửi", i)
 		}
 	}
 	if len(seen) != n {
 		t.Errorf("có %d record_index khác nhau, muốn %d", len(seen), n)
 	}
-	if got := gw.acked("globex"); got != 0 {
-		t.Errorf("bộ đếm của globex = %d, muốn 0: nội dung tự khai không được gán tenant (T-01)", got)
+	if got := gw.acked("db-01"); got != 0 {
+		t.Errorf("bộ đếm của db-01 = %d, muốn 0: nội dung tự khai không được đổi nguồn (T-01)", got)
 	}
 	checks := []struct {
 		name   string
 		labels map[string]string
 		want   float64
 	}{
-		{"siem_ingest_tenant_mismatch_total", map[string]string{"tenant": "acme"}, 1},
-		{"siem_ingest_truncated_total", map[string]string{"tenant": "acme"}, 1},
-		{"siem_ingest_records_total", map[string]string{"tenant": "acme", "channel": "CHANNEL_SYSLOG_TLS"}, n},
+		{"siem_ingest_truncated_total", map[string]string{"source": "web-01"}, 1},
+		{"siem_ingest_records_total", map[string]string{"source": "web-01", "channel": "CHANNEL_SYSLOG_TLS"}, n},
 	}
 	for _, c := range checks {
 		if got := gw.metric(t, c.name, c.labels); got != c.want {
 			t.Errorf("%s%v = %v, muốn %v", c.name, c.labels, got, c.want)
 		}
+	}
+}
+
+// Một kết nối gửi khoảng 4 MB log phải trải ra nhiều partition, để normalizer chia được việc. Có
+// khoá theo nguồn thì cả kết nối dồn vào một partition.
+func TestIngest_OneConnectionSpreads(t *testing.T) {
+	t.Parallel()
+	const n, recSize, partitions = 4000, 1 << 10, 12
+	topic := testkit.Topic(t, partitions)
+	pki := testkit.NewPKI(t)
+	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
+	gw := startGateway(t, pki, options{topic: topic}, source{"web-01", web})
+	conn, err := gw.dial(t, &web)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	var stream bytes.Buffer
+	for i := range n {
+		stream.Write(octet(syslog("web-01", i, recSize)))
+	}
+	if _, err := conn.Write(stream.Bytes()); err != nil {
+		t.Fatalf("gửi: %v", err)
+	}
+	if err := conn.CloseWrite(); err != nil {
+		t.Fatalf("CloseWrite: %v", err)
+	}
+	gw.waitAcked(t, "web-01", n, 60*time.Second)
+	perPartition := map[int32]int{}
+	for _, r := range consume(t, topic, n) {
+		perPartition[r.Partition]++
+	}
+	t.Logf("%d bản ghi, %d byte mỗi dòng log, theo partition: %v", n, recSize, perPartition)
+	if len(perPartition) < 10 {
+		t.Errorf("một kết nối chỉ tới %d/%d partition, muốn ít nhất 10", len(perPartition), partitions)
+	}
+}
+
+// Một nguồn ồn chỉ làm nghẽn chính nó (INV-10). Kafka không nhận gì, nên mọi byte đã đọc còn nằm
+// trong hàng đợi: nhìn hàng đợi là biết gateway đã đọc được bao nhiêu của từng nguồn.
+//
+// Ca thứ hai là giới hạn của cơ chế: đủ nhiều nguồn cùng ồn thì trần chung đầy, mọi nguồn chờ,
+// nhưng bộ nhớ không vượt trần và không bản ghi nào mất.
+func TestIngest_NoisySourceDoesNotBlockOthers_INV10(t *testing.T) {
+	t.Parallel()
+	const perSource, total = 64 << 10, 128 << 10
+	const noisyCount, quietCount, recSize = 100, 10, 4 << 10 // 400 KiB mỗi nguồn ồn, 40 KiB nguồn yên
+	tests := []struct {
+		name  string
+		noisy []string
+		full  bool // trần chung đầy trước khi nguồn yên gửi
+	}{
+		{name: "một nguồn ồn", noisy: []string{"noisy-1"}},
+		{name: "đầy trần tổng", noisy: []string{"noisy-1", "noisy-2", "noisy-3"}, full: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			topic := testkit.Topic(t, 3)
+			proxy := testkit.NewProxy(t, testkit.KafkaBrokers()[0])
+			proxy.Cut()
+			pki := testkit.NewPKI(t)
+			sources := []source{{"quiet-1", pki.Client(t, "quiet-1", time.Now().Add(24*time.Hour))}}
+			for _, id := range tt.noisy {
+				sources = append(sources, source{id, pki.Client(t, id, time.Now().Add(24*time.Hour))})
+			}
+			gw := startGateway(t, pki, options{topic: topic, queueBytes: perSource, totalBytes: total, brokers: []string{proxy.Addr()}}, sources...)
+
+			sendErr := make(chan error, len(sources))
+			send := func(s source, count int) {
+				conn, err := gw.dial(t, &s.cert)
+				if err != nil {
+					t.Fatalf("dial %s: %v", s.id, err)
+				}
+				var stream bytes.Buffer
+				for i := range count {
+					stream.Write(octet(syslog(s.id, i, recSize)))
+				}
+				go func() { // Write chặn khi gateway ngừng đọc, nên chạy riêng
+					_, err := conn.Write(stream.Bytes())
+					if err == nil {
+						err = conn.CloseWrite()
+					}
+					sendErr <- err
+				}()
+			}
+			for _, s := range sources[1:] {
+				send(s, noisyCount)
+			}
+			waitFor(t, "nguồn ồn bị chặn", func() bool {
+				for _, id := range tt.noisy {
+					if gw.metric(t, "siem_ingest_throttled_total", map[string]string{"source": id}) == 0 {
+						return false
+					}
+				}
+				return true
+			})
+
+			send(sources[0], quietCount)
+			if tt.full {
+				waitFor(t, "nguồn yên phải chờ trần chung", func() bool {
+					return gw.metric(t, "siem_ingest_throttled_total", map[string]string{"source": "quiet-1"}) > 0
+				})
+			} else {
+				// 9 bản ghi chưa tới 10 × 4 KiB, nên đạt ngần này là cả 10 bản đã được đọc vào hàng đợi.
+				waitFor(t, "cả 10 bản ghi của nguồn yên vào hàng đợi", func() bool {
+					return gw.queued(t, "quiet-1") >= quietCount*recSize
+				})
+				if got := gw.metric(t, "siem_ingest_throttled_total", map[string]string{"source": "quiet-1"}); got != 0 {
+					t.Errorf("nguồn yên bị chặn %v lần khi chỉ nguồn khác ồn", got)
+				}
+			}
+			for _, id := range tt.noisy {
+				if q := gw.queued(t, id); q > perSource {
+					t.Errorf("hàng đợi của %s = %v byte, muốn ≤ %d", id, q, perSource)
+				}
+			}
+			if q := gw.metric(t, "siem_ingest_queue_total_bytes", nil); q > total {
+				t.Errorf("tổng hàng đợi = %v byte, muốn ≤ %d", q, total)
+			}
+
+			proxy.Restore()
+			for range sources {
+				select {
+				case err := <-sendErr:
+					if err != nil {
+						t.Fatalf("gửi sau khi Kafka hồi phục: %v", err)
+					}
+				case <-time.After(60 * time.Second):
+					t.Fatal("nguồn vẫn bị chặn 60 s sau khi Kafka hồi phục")
+				}
+			}
+			gw.waitAcked(t, "quiet-1", quietCount, 60*time.Second)
+			for _, id := range tt.noisy {
+				gw.waitAcked(t, id, noisyCount, 60*time.Second)
+			}
+			consume(t, topic, quietCount+noisyCount*len(tt.noisy))
+		})
+	}
+}
+
+// waitFor thăm dò ok tới khi đúng, có hạn 30 s; what là điều đang chờ, dùng trong lỗi.
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("quá 30 s mà chưa thấy: %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -357,7 +495,7 @@ func TestGateway_RejectsCertificates(t *testing.T) {
 	stranger := pki.Client(t, "stranger", time.Now().Add(24*time.Hour))
 	other := foreign.Client(t, "foreign", time.Now().Add(24*time.Hour))
 	// expired và foreign có trong Registry: bị chặn ở bắt tay, không phải ở tra cứu.
-	gw := startGateway(t, pki, options{topic: topic}, source{"acme", "web01", expired}, source{"acme", "web02", other})
+	gw := startGateway(t, pki, options{topic: topic}, source{"web-01", expired}, source{"web-02", other})
 
 	tests := []struct {
 		name   string
@@ -367,7 +505,7 @@ func TestGateway_RejectsCertificates(t *testing.T) {
 		{name: "chứng chỉ hết hạn", client: &expired, reason: "tls_handshake"},
 		{name: "chứng chỉ do CA khác ký", client: &other, reason: "tls_handshake"},
 		{name: "không có chứng chỉ", client: nil, reason: "tls_handshake"},
-		{name: "chứng chỉ hợp lệ nhưng không có trong Registry", client: &stranger, reason: "unknown_identity"},
+		{name: "chứng chỉ hợp lệ nhưng không có trong tệp nguồn", client: &stranger, reason: "unknown_identity"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -376,7 +514,7 @@ func TestGateway_RejectsCertificates(t *testing.T) {
 			if err == nil {
 				// TLS 1.3: client xong bắt tay trước khi máy chủ kiểm chứng chỉ client;
 				// từ chối hiện ra ở lần đọc kế tiếp.
-				_, _ = conn.Write(octet(syslog("acme", 0, 0)))
+				_, _ = conn.Write(octet(syslog("web-01", 0, 0)))
 				_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 				if _, err = conn.Read(make([]byte, 1)); err == nil {
 					t.Fatal("kết nối vẫn mở, muốn bị gateway đóng")
@@ -416,11 +554,11 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	proxy := testkit.NewProxy(t, testkit.KafkaBrokers()[0])
 	proxy.Cut()
 	pki := testkit.NewPKI(t)
-	acme := pki.Client(t, "acme-web01", time.Now().Add(24*time.Hour))
+	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
 	gw := startGateway(t, pki, options{topic: topic, queueBytes: queueBytes, brokers: []string{proxy.Addr()}},
-		source{"acme", "web01", acme})
+		source{"web-01", web})
 
-	conn, err := gw.dial(t, &acme)
+	conn, err := gw.dial(t, &web)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -428,7 +566,7 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	writeErr := make(chan error, 1)
 	go func() {
 		for i := range n {
-			if _, err := conn.Write(octet(syslog("acme", i, recSize))); err != nil {
+			if _, err := conn.Write(octet(syslog("web-01", i, recSize))); err != nil {
 				writeErr <- err
 				return
 			}
@@ -450,13 +588,13 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	}
 	if last >= n {
 		t.Fatalf("nguồn ghi hết %d bản ghi khi Kafka không nhận: gateway vẫn đọc socket (acked %d, queue %v)", n,
-			gw.acked("acme"), gw.metric(t, "siem_ingest_queue_bytes", map[string]string{"tenant": "acme"}))
+			gw.acked("web-01"), gw.queued(t, "web-01"))
 	}
-	if got := gw.acked("acme"); got != 0 {
+	if got := gw.acked("web-01"); got != 0 {
 		t.Errorf("bộ đếm đã nhận = %d khi Kafka không xác nhận gì, muốn 0", got)
 	}
-	if q := gw.metric(t, "siem_ingest_queue_bytes", map[string]string{"tenant": "acme"}); q > queueBytes {
-		t.Errorf("hàng đợi của acme = %v byte, muốn ≤ %d (không đệm vô hạn)", q, queueBytes)
+	if q := gw.queued(t, "web-01"); q > queueBytes {
+		t.Errorf("hàng đợi của web-01 = %v byte, muốn ≤ %d (không đệm vô hạn)", q, queueBytes)
 	}
 	t.Logf("Kafka dừng: nguồn bị chặn sau %d/%d bản ghi", last, n)
 
@@ -469,7 +607,7 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	case <-time.After(120 * time.Second):
 		t.Fatalf("nguồn vẫn bị chặn 120 s sau khi Kafka hồi phục: đã ghi %d/%d", written.Load(), n)
 	}
-	gw.waitAcked(t, "acme", n, 120*time.Second)
+	gw.waitAcked(t, "web-01", n, 120*time.Second)
 	seen := make(map[uint64]bool, n)
 	for _, kr := range consume(t, topic, n) {
 		seen[decode(t, kr).GetRecordIndex()] = true

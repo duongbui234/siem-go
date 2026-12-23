@@ -1,5 +1,5 @@
 // Package ingest là target ingest-gateway (ADR-0005): nhận syslog qua TLS có
-// chứng chỉ client, gắn tenant và nguồn từ chứng chỉ đã xác minh, ghi RawRecord vào ingest.raw
+// chứng chỉ client, gắn nguồn từ chứng chỉ đã xác minh, ghi RawRecord vào ingest.raw
 // và chỉ đếm là đã nhận sau khi Kafka xác nhận.
 //
 // Mới có một kênh (syslog TLS) nên listener nằm ngay trong gói này; thêm kênh HTTP thì tách ra.
@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/ingest/framing"
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
 	"github.com/duongbui234/siem-go/internal/platform/config"
@@ -40,6 +41,11 @@ const (
 	drainTimeout = 20 * time.Second
 	// acceptBackoff là thời gian chờ trước khi Accept lại sau lỗi tạm (hết file descriptor).
 	acceptBackoff = 100 * time.Millisecond
+	// produceLinger là thời gian producer chờ gom lô. Dài hơn mặc định vì một kết nối gửi liên tục
+	// thì lô to đỡ tốn yêu cầu, còn syslog không có Ack nên nguồn không thấy độ trễ này.
+	produceLinger = 20 * time.Millisecond
+	// maxBufferedRecords đủ lớn để trần byte, không phải trần số bản ghi, là thứ chạm trước.
+	maxBufferedRecords = 1 << 20
 )
 
 // Gateway là target ingest-gateway.
@@ -56,7 +62,7 @@ type Gateway struct {
 	bound     atomic.Pointer[net.Addr] // địa chỉ đang nghe, đặt trong Run
 }
 
-// New tạo gateway từ cấu hình: đọc chứng chỉ, CA ingest và Registry YAML, tạo producer.
+// New tạo gateway từ cấu hình: đọc chứng chỉ, CA ingest và tệp nguồn, tạo producer.
 // Chưa mở cổng: cổng dịch vụ mở trong Run, sau cổng quản trị (quy-tac-code mục 6).
 func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Config, topic string, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
 	var missing []error
@@ -90,11 +96,16 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 			return nil, fmt.Errorf("gateway id from hostname: %w", err)
 		}
 	}
-	producer, err := kafkax.NewProducer(kafka)
+	limits := publish.Limits{PerSource: ic.QueueBytes, Total: ic.TotalQueueBytes}.WithDefaults()
+	// franz-go đếm cùng thứ như publish (byte của giá trị), nên trần của nó đặt bằng trần chung:
+	// publish chặn trước, franz-go không bao giờ phải chặn. Không đặt dưới 2 MiB, vì bản ghi lớn hơn
+	// trần của franz-go bị nó bỏ luôn.
+	producer, err := kafkax.NewProducer(kafka, kafkax.Linger(produceLinger),
+		kafkax.BufferLimit(int(max(limits.Total, 2*framing.HardLimitBytes)), maxBufferedRecords))
 	if err != nil {
 		return nil, err
 	}
-	pub, err := publish.New(producer, topic, ic.QueueBytes, reg)
+	pub, err := publish.New(producer, topic, limits, reg)
 	if err != nil {
 		producer.Close()
 		return nil, err
@@ -149,7 +160,7 @@ func serverTLS(ic config.Ingest) (*tls.Config, error) {
 	}, nil
 }
 
-// Counter trả bộ đếm đã nhận theo (tenant, giờ), để test và đối soát đọc trực tiếp.
+// Counter trả bộ đếm đã nhận theo (nguồn, giờ), để test và đối soát đọc trực tiếp.
 func (g *Gateway) Counter() *publish.AckCounter { return g.pub.Counter() }
 
 // Addr trả địa chỉ listener đang nghe; nil trước khi Run báo sẵn sàng.

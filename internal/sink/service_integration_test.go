@@ -78,7 +78,7 @@ func newWorld(t *testing.T, partitions int32) *world {
 	return w
 }
 
-// produce ghi n sự kiện của acme vào partition p; user trả user_name theo offset.
+// produce ghi n sự kiện của nguồn web01 vào partition p; user trả user_name theo offset.
 func (w *world) produce(p int32, n int, user func(offset int64) string) {
 	w.t.Helper()
 	now := time.Now()
@@ -90,7 +90,7 @@ func (w *world) produce(p int32, n int, user func(offset int64) string) {
 		binary.BigEndian.PutUint32(id, uint32(p))       //nolint:gosec // G115: số partition nhỏ
 		binary.BigEndian.PutUint64(id[8:], uint64(off)) //nolint:gosec // G115: offset không âm
 		v, err := proto.Marshal(&eventv1.NormalizedEvent{
-			SchemaVersion: 1, EventId: id, TenantId: "acme", SourceId: "web01",
+			SchemaVersion: 1, EventId: id, SourceId: "web01",
 			IngestAttemptId: "0193e6a0-0000-7000-8000-000000000001",
 			Time:            timestamppb.New(now), ReceivedAt: timestamppb.New(now),
 			ColdAt: timestamppb.New(now.AddDate(0, 0, 7)), ExpiresAt: timestamppb.New(now.AddDate(0, 0, 30)),
@@ -102,7 +102,7 @@ func (w *world) produce(p int32, n int, user func(offset int64) string) {
 		if err != nil {
 			w.t.Fatal(err)
 		}
-		recs[i] = &kgo.Record{Topic: w.topic, Partition: p, Key: []byte("acme|web01"), Value: v}
+		recs[i] = &kgo.Record{Topic: w.topic, Partition: p, Value: v}
 	}
 	if err := w.cl.ProduceSync(w.t.Context(), recs...).FirstErr(); err != nil {
 		w.t.Fatalf("produce: %v", err)
@@ -366,7 +366,7 @@ func TestSink_BadBatchBetweenGoodOnes_KT03(t *testing.T) {
 	}
 	d := dead[0]
 	if d.GetSourceTopic() != w.topic || d.GetSourcePartition() != 0 || d.GetSourceOffset() != 14 ||
-		d.GetStage() != "sink" || d.GetTenantId() != "acme" || d.GetError() != "clickhouse rejected row: VIOLATED_CONSTRAINT (469)" {
+		d.GetStage() != "sink" || d.GetError() != "clickhouse rejected row: VIOLATED_CONSTRAINT (469)" {
 		t.Errorf("DeadLetter = %v, muốn toạ độ offset 14, stage sink, lý do 469", d)
 	}
 	var ev eventv1.NormalizedEvent
@@ -691,7 +691,7 @@ func (w *world) produceForeign(p int32) {
 		w.t.Fatal(err)
 	}
 	w.next[p]++
-	if err := w.cl.ProduceSync(w.t.Context(), &kgo.Record{Topic: w.topic, Partition: p, Key: []byte("acme|web01"), Value: v}).FirstErr(); err != nil {
+	if err := w.cl.ProduceSync(w.t.Context(), &kgo.Record{Topic: w.topic, Partition: p, Value: v}).FirstErr(); err != nil {
 		w.t.Fatalf("produce: %v", err)
 	}
 }

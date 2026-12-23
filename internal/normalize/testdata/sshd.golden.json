@@ -24,15 +24,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "675b1b9cc1722078e1e30a469d45718f",
-        "tenant_uid": "acme",
+        "uid": "1ebe2ac42b42edf9db4c7a857410f58b",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -49,7 +47,6 @@
     "src_port": 51234,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -77,15 +74,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "7a3ebf03f6aa886d3934265786474460",
-        "tenant_uid": "acme",
+        "uid": "373ac9fa60cfbd35eaa63fc99404f578",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -102,7 +97,6 @@
     "src_port": 51236,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -130,15 +124,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "453500a6ca4143624069e562ff98a769",
-        "tenant_uid": "acme",
+        "uid": "9d516af6fe68b0bdc5223d8552d0d66e",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -155,7 +147,6 @@
     "src_port": 51514,
     "device_hostname": "acme-bastion-02",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -183,15 +174,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "6502d98e44b017b630a3341e071230ac",
-        "tenant_uid": "acme",
+        "uid": "87c66ecb2134d1537acd4538bbe9470f",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -208,7 +197,6 @@
     "src_port": 40022,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -235,15 +223,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "7f729ddaf268148ea8e96ba512cbc49b",
-        "tenant_uid": "acme",
+        "uid": "65472fd85fc3c7aa154f16bae12963f6",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -259,7 +245,6 @@
     "src_port": 60000,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -287,15 +272,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "e50402a53b3d1c38a91db043f76aaa39",
-        "tenant_uid": "acme",
+        "uid": "1d7a982e2b01b1169ae0829b5354eace",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -312,7 +295,6 @@
     "src_port": 2222,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -340,15 +322,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "34017c86c6613cfa7a9f9c2277d46a13",
-        "tenant_uid": "acme",
+        "uid": "1eb9492adef481146e7a61ece8bcb0b3",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -365,7 +345,6 @@
     "src_port": 50000,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -393,15 +372,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "fcebb87dd7ff651bfff2740a941a0a61",
-        "tenant_uid": "acme",
+        "uid": "9f67bccf5df6c6b55739e47447a9a66d",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -418,7 +395,6 @@
     "src_port": 51000,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -443,15 +419,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "965cf742610fbbbc7aba76edf7424206",
-        "tenant_uid": "acme",
+        "uid": "e94b97580f887fd3f6c75c502f2e096b",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -467,7 +441,6 @@
     "src_ip": "::ffff:10.0.3.4",
     "src_port": 1022,
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -495,15 +468,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "1a16e2275747db9d3c0f336efcc8bd45",
-        "tenant_uid": "acme",
+        "uid": "90646e154a22aaecb2667c4b7700b1ae",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -520,7 +491,6 @@
     "src_port": 33333,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -548,15 +518,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "6e9180b01e11095cb2b5e8f9be538537",
-        "tenant_uid": "acme",
+        "uid": "d70249d7c5994bf4aa37370ab047f7cf",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -573,7 +541,6 @@
     "src_port": 7,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -601,15 +568,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "26c323580eb93dbf388f2dd9ac885eeb",
-        "tenant_uid": "acme",
+        "uid": "27d0651b29d0e5c7b504cd909bfdaa54",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -626,7 +591,6 @@
     "src_port": 51240,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -654,15 +618,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "e313eb2e2bc6b9f01acd6092ccaf84d2",
-        "tenant_uid": "acme",
+        "uid": "4b2419ba368d1f48aa41a448bbe2a4b6",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -679,7 +641,6 @@
     "src_port": 50001,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -707,15 +668,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "33c9977b168da50713d71f908946f40e",
-        "tenant_uid": "acme",
+        "uid": "d169875730e4376e70211cf026e58b05",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -734,7 +693,6 @@
     "src_port": 1,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -761,15 +719,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "7de7c7a5c4012a3806bce25f66e9a5b1",
-        "tenant_uid": "acme",
+        "uid": "218c1a5bb62e633d81074abd042bab0f",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -785,7 +741,6 @@
     "src_port": 4444,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -813,15 +768,13 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "e451af83fe53412286954a2a953d4bbe",
-        "tenant_uid": "acme",
+        "uid": "add8d95d20c45d47c36a6ec335160db0",
         "log_name": "syslog_tls",
         "product": {
           "name": "OpenSSH"
         }
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -840,7 +793,6 @@
     "src_port": 2,
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -856,12 +808,10 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "4f9d251871570a589fc4b9e03d8278fa",
-        "tenant_uid": "acme",
+        "uid": "8fc8a23259366d6ec499f0a5f6a28f4f",
         "log_name": "syslog_tls"
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -877,7 +827,6 @@
     "parse_error": "syntax",
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -893,12 +842,10 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "bdd1ca69a612503676f2fdabc01503d4",
-        "tenant_uid": "acme",
+        "uid": "fa76e1d75dde413c32028ff6531583d5",
         "log_name": "syslog_tls"
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -914,7 +861,6 @@
     "parse_error": "syntax",
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -927,12 +873,10 @@
       "time": 1795573200000,
       "metadata": {
         "version": "1.10.0",
-        "uid": "df9472c363bd434375ba6eaecc5ea643",
-        "tenant_uid": "acme",
+        "uid": "1a7fad9a31178187721c0c43a447cb31",
         "log_name": "syslog_tls"
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -946,7 +890,6 @@
     "status_id": 0,
     "parse_error": "syntax",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   },
   {
@@ -962,12 +905,10 @@
       },
       "metadata": {
         "version": "1.10.0",
-        "uid": "b7bfa67cd075197b8aa51cada491bb54",
-        "tenant_uid": "acme",
+        "uid": "b3df82f88f62331b9a9fd1bffc3bcc7c",
         "log_name": "syslog_tls"
       },
       "siem": {
-        "tenant_id": "acme",
         "source_id": "web01",
         "parser": "sshd",
         "parser_version": "1.0.0",
@@ -983,7 +924,6 @@
     "parse_error": "syntax",
     "device_hostname": "acme-bastion-01",
     "storage_class": 0,
-    "cold_at": "2026-12-03T00:00:00Z",
     "expires_at": "2026-12-26T00:00:00Z"
   }
 ]

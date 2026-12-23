@@ -1,12 +1,14 @@
-// Package catalog là phần Registry mà Normalizer cần: parser và múi giờ của nguồn, gói lưu
-// trữ của tenant. Phase 1 đọc cùng tệp YAML với Ingest Gateway (06-4 mục 5.1, TD-01);
-// Phase 2 thay bằng Registry PostgreSQL mà giữ nguyên Lookup.
+// Package catalog là phần tệp nguồn mà normalizer cần: parser, múi giờ và lớp thời hạn của từng
+// nguồn. Hiện đọc cùng tệp YAML với cửa nhận (TD-01); giai đoạn 1 thay bằng bản chụp nguồn đọc từ
+// PostgreSQL, giữ nguyên Lookup.
 //
-// Normalizer không import mã của Ingest Gateway (F-01), nên gói này tự đọc phần nó cần và
-// bỏ qua các khoá khác của tệp (vân tay chứng chỉ, hạn mức).
+// Normalizer không import mã của cửa nhận (F-01), nên gói này tự đọc tệp. Nó khai đủ mọi khoá, kể
+// cả khoá chỉ cửa nhận dùng, để khoá lạ (và tệp kiểu cũ) thành lỗi khởi động ở cả hai bên. Bài
+// TestRegistry_BothReaders ở internal/app canh hai bên khai giống nhau.
 package catalog
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -18,50 +20,52 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/duongbui234/siem-go/internal/normalize/retention"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Source là cấu hình một nguồn mà Normalizer dùng.
 type Source struct {
-	Parser   string         // tên parser gán cho nguồn (06-5 mục 2.2 quy tắc 1)
+	Parser   string         // tên parser gán cho nguồn
 	Location *time.Location // múi giờ cho định dạng không có múi giờ (RFC 3164)
 }
 
-// Catalog tra nguồn và gói lưu trữ theo (tenant, nguồn). Chỉ đọc sau Parse, dùng đồng thời được.
+// Catalog tra nguồn và lớp thời hạn theo source_id. Chỉ đọc sau Parse, dùng đồng thời được.
 type Catalog struct {
-	sources  map[string]Source           // khoá "tenant|source"
-	policies map[string]retention.Policy // khoá tenant
+	sources map[string]entry
 }
 
-// Lookup trả cấu hình nguồn và gói lưu trữ của tenant; false khi cặp không có trong Registry.
-func (c *Catalog) Lookup(t tenant.ID, sourceID string) (Source, retention.Policy, bool) {
-	s, ok := c.sources[t.String()+"|"+sourceID]
-	if !ok {
-		return Source{}, retention.Policy{}, false
-	}
-	return s, c.policies[t.String()], true
+// entry là một nguồn đã kiểm.
+type entry struct {
+	source Source
+	policy retention.Policy
 }
 
-// file là phần của tệp Registry mà Normalizer đọc.
+// Lookup trả cấu hình nguồn và lớp thời hạn của nó; false khi sourceID không có trong tệp.
+func (c *Catalog) Lookup(sourceID string) (Source, retention.Policy, bool) {
+	e, ok := c.sources[sourceID]
+	return e.source, e.policy, ok
+}
+
+// file là toàn bộ tệp nguồn. Các khoá đánh dấu "cửa nhận" được khai để không bị coi là khoá lạ,
+// và không dùng ở đây.
 type file struct {
 	StorageClasses []struct {
 		StorageClass  *int   `yaml:"storage_class"`
 		Name          string `yaml:"name"`
-		HotDays       int    `yaml:"hot_days"`
 		RetentionDays int    `yaml:"retention_days"`
 	} `yaml:"storage_classes"`
-	Tenants []struct {
-		TenantID     string `yaml:"tenant_id"`
-		StorageClass *int   `yaml:"storage_class"`
-		Sources      []struct {
-			SourceID string `yaml:"source_id"`
-			Parser   string `yaml:"parser"`
-			Timezone string `yaml:"timezone"`
-		} `yaml:"sources"`
-	} `yaml:"tenants"`
+	Sources []struct {
+		SourceID        string   `yaml:"source_id"`
+		Kind            string   `yaml:"kind"`             // cửa nhận
+		AllowedChannels []string `yaml:"allowed_channels"` // cửa nhận
+		Parser          string   `yaml:"parser"`
+		Timezone        string   `yaml:"timezone"`
+		MaxRecordBytes  int      `yaml:"max_record_bytes"` // cửa nhận
+		StorageClass    *int     `yaml:"storage_class"`
+		CertFingerprint string   `yaml:"cert_fingerprint_sha256"` // cửa nhận
+	} `yaml:"sources"`
 }
 
-// Load đọc và kiểm tệp Registry ở path.
+// Load đọc và kiểm tệp nguồn ở path.
 func Load(path string) (*Catalog, error) {
 	b, err := os.ReadFile(path) //nolint:gosec // G304: đường dẫn do người vận hành cấu hình
 	if err != nil {
@@ -77,8 +81,10 @@ func Load(path string) (*Catalog, error) {
 // Parse dựng Catalog từ nội dung YAML. Lỗi liệt kê mọi chỗ sai một lần, để người vận hành
 // sửa một lượt (quy-tac-code mục 6).
 func Parse(b []byte) (*Catalog, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
 	var f file
-	if err := yaml.Unmarshal(b, &f); err != nil {
+	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("decode yaml: %w", err)
 	}
 	var errs []error
@@ -87,49 +93,48 @@ func Parse(b []byte) (*Catalog, error) {
 		switch {
 		case sc.StorageClass == nil || *sc.StorageClass < 0 || *sc.StorageClass > 7:
 			errs = append(errs, fmt.Errorf("storage class %q: storage_class must be 0..7", sc.Name))
-		case sc.HotDays <= 0 || sc.RetentionDays < sc.HotDays:
-			errs = append(errs, fmt.Errorf("storage class %q: want 0 < hot_days <= retention_days", sc.Name))
+		case sc.RetentionDays <= 0:
+			errs = append(errs, fmt.Errorf("storage class %q: retention_days must be positive", sc.Name))
 		default:
+			if _, dup := classes[*sc.StorageClass]; dup {
+				errs = append(errs, fmt.Errorf("storage_class %d: duplicate", *sc.StorageClass))
+			}
 			classes[*sc.StorageClass] = retention.Policy{
 				StorageClass:  uint32(*sc.StorageClass), //nolint:gosec // G115: đã kiểm 0..7
-				HotDays:       sc.HotDays,
 				RetentionDays: sc.RetentionDays,
 			}
 		}
 	}
 
-	c := &Catalog{sources: map[string]Source{}, policies: map[string]retention.Policy{}}
-	for _, t := range f.Tenants {
-		if _, err := tenant.FromRecordKey([]byte(t.TenantID)); err != nil {
-			errs = append(errs, fmt.Errorf("tenant %q: %w", t.TenantID, err))
+	c := &Catalog{sources: map[string]entry{}}
+	for _, s := range f.Sources {
+		if s.SourceID == "" {
+			errs = append(errs, errors.New("source without source_id"))
 			continue
 		}
-		if t.StorageClass == nil {
-			errs = append(errs, fmt.Errorf("tenant %s: storage_class missing", t.TenantID))
+		if _, dup := c.sources[s.SourceID]; dup {
+			errs = append(errs, fmt.Errorf("source %s: duplicate", s.SourceID))
 			continue
 		}
-		p, ok := classes[*t.StorageClass]
+		if s.StorageClass == nil {
+			errs = append(errs, fmt.Errorf("source %s: storage_class missing", s.SourceID))
+			continue
+		}
+		p, ok := classes[*s.StorageClass]
 		if !ok {
-			errs = append(errs, fmt.Errorf("tenant %s: unknown storage_class %d", t.TenantID, *t.StorageClass))
+			errs = append(errs, fmt.Errorf("source %s: unknown storage_class %d", s.SourceID, *s.StorageClass))
 			continue
 		}
-		c.policies[t.TenantID] = p
-		for _, s := range t.Sources {
-			tz := s.Timezone
-			if tz == "" {
-				tz = "UTC"
-			}
-			loc, err := time.LoadLocation(tz)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("source %s/%s: timezone %q: %w", t.TenantID, s.SourceID, tz, err))
-				continue
-			}
-			if s.SourceID == "" {
-				errs = append(errs, fmt.Errorf("tenant %s: source without source_id", t.TenantID))
-				continue
-			}
-			c.sources[t.TenantID+"|"+s.SourceID] = Source{Parser: s.Parser, Location: loc}
+		tz := s.Timezone
+		if tz == "" {
+			tz = "UTC"
 		}
+		loc, err := time.LoadLocation(tz)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("source %s: timezone %q: %w", s.SourceID, tz, err))
+			continue
+		}
+		c.sources[s.SourceID] = entry{source: Source{Parser: s.Parser, Location: loc}, policy: p}
 	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)

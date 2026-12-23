@@ -30,7 +30,7 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	pki := testkit.NewPKI(t)
 	server := pki.Server(t)
 	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	if err := os.WriteFile(registry, []byte("tenants: []\n"), 0o600); err != nil {
+	if err := os.WriteFile(registry, []byte("sources: []\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	admin := testkit.MigratedPostgres(t)

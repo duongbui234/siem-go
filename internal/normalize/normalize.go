@@ -36,7 +36,6 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Giai đoạn ghi vào DeadLetter.stage (quy-tac-code mục 3).
@@ -54,9 +53,7 @@ const (
 
 // Lý do trong DeadLetter.error: chuỗi cố định, không bao giờ chứa nội dung bản ghi (T-17).
 const (
-	reasonKey      = "invalid record key"
 	reasonEnvelope = "decode envelope"
-	reasonMismatch = "envelope does not match record key"
 	reasonEventID  = "invalid event id"
 	reasonSource   = "source not in registry"
 	reasonPanic    = "parser panic"
@@ -67,9 +64,9 @@ const (
 // schemaVersion là NormalizedEvent.schema_version hiện tại.
 const schemaVersion = 1
 
-// Sources tra cấu hình nguồn và gói lưu trữ; *catalog.Catalog thoả nó.
+// Sources tra cấu hình nguồn và lớp thời hạn; *catalog.Catalog thoả nó.
 type Sources interface {
-	Lookup(t tenant.ID, sourceID string) (catalog.Source, retention.Policy, bool)
+	Lookup(sourceID string) (catalog.Source, retention.Policy, bool)
 }
 
 // Record là một bản ghi đọc từ ingest.raw cùng toạ độ của nó.
@@ -143,47 +140,38 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 // Process biến một bản ghi ingest.raw thành đúng một đầu ra, hoặc trả lỗi khi bản ghi thuộc bản
 // cài khác (*install.MismatchError): khi đó không có đầu ra nào, và người gọi không được commit nó.
 // Các đầu ra:
-//   - khoá, envelope, mã bản cài hay source_auth hỏng, hoặc nguồn không có trong Registry:
+//   - envelope, mã bản cài, source_auth hay event_id hỏng, hoặc nguồn không có trong tệp nguồn:
 //     DeadLetter stage "normalize";
 //   - parser panic: DeadLetter stage "normalize-panic", log ERROR không kèm nội dung bản ghi;
 //   - parser lỗi hoặc không có parser: Base Event có parse_error;
 //   - còn lại: sự kiện OCSF của parser.
 //
-// Tenant lấy từ khoá Kafka do gateway đặt từ danh tính đã xác minh (tenant.FromRecordKey);
-// envelope lệch khoá thì vào DLQ chứ không chọn một bên.
+// Nguồn lấy từ envelope, do cửa nhận đặt từ danh tính kết nối (INV-03): ingest.raw không có khoá,
+// và chỉ cửa nhận được ghi topic này.
 func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
-	tid, err := tenant.FromRecordKey(r.Key)
-	if err != nil {
-		return n.dead(r, tenant.ID{}, StageNormalize, reasonKey), nil
-	}
-	_, keySource, _ := bytes.Cut(r.Key, []byte("|"))
-
 	var env ingestv1.RawRecord
 	if err := proto.Unmarshal(r.Value, &env); err != nil {
-		return n.dead(r, tid, StageNormalize, reasonEnvelope), nil
+		return n.dead(r, StageNormalize, reasonEnvelope), nil
 	}
 	// Mã bản cài trước mọi kiểm khác: bản ghi của bản cài khác phải làm cả đường dừng, không được
 	// rơi vào topic lỗi vì một lý do phụ (nguồn lạ, chẳng hạn).
 	switch err := n.gate.Check(env.GetInstallId()); {
 	case errors.Is(err, install.ErrMalformed):
-		return n.dead(r, tid, StageNormalize, reasonInstall), nil
+		return n.dead(r, StageNormalize, reasonInstall), nil
 	case err != nil:
 		return Result{}, fmt.Errorf("%w (topic %s, partition %d, offset %d)", err, r.Topic, r.Partition, r.Offset)
 	}
 	if env.GetSourceAuth() == ingestv1.SourceAuth_SOURCE_AUTH_UNSPECIFIED || ingestv1.SourceAuth_name[int32(env.GetSourceAuth())] == "" {
-		return n.dead(r, tid, StageNormalize, reasonAuth), nil
-	}
-	if env.GetTenantId() != tid.String() || env.GetSourceId() != string(keySource) {
-		return n.dead(r, tid, StageNormalize, reasonMismatch), nil
+		return n.dead(r, StageNormalize, reasonAuth), nil
 	}
 	if len(env.GetEventId()) != 16 {
-		return n.dead(r, tid, StageNormalize, reasonEventID), nil
+		return n.dead(r, StageNormalize, reasonEventID), nil
 	}
-	// Nguồn không có trong Registry của Normalizer: tệp của Normalizer và gateway lệch nhau.
-	// Không có gói lưu trữ thì không tính được expires_at, nên vào DLQ để phát lại sau khi sửa.
-	src, policy, ok := n.sources.Lookup(tid, env.GetSourceId())
+	// Nguồn không có trong tệp của Normalizer: tệp của Normalizer và gateway lệch nhau.
+	// Không có lớp thời hạn thì không tính được expires_at, nên vào DLQ để phát lại sau khi sửa.
+	src, policy, ok := n.sources.Lookup(env.GetSourceId())
 	if !ok {
-		return n.dead(r, tid, StageNormalize, reasonSource), nil
+		return n.dead(r, StageNormalize, reasonSource), nil
 	}
 
 	receivedAt := env.GetReceivedAt().AsTime()
@@ -191,9 +179,10 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 	if p, ok := n.parsers[src.Parser]; ok {
 		parserName, parserVersion = p.Name(), p.Version()
 		var panicked bool
-		ev, panicked, err = n.safeParse(ctx, p, parsers.Input{Payload: env.GetPayload(), Location: src.Location, ReceivedAt: receivedAt}, r, tid)
+		var err error
+		ev, panicked, err = n.safeParse(ctx, p, parsers.Input{Payload: env.GetPayload(), Location: src.Location, ReceivedAt: receivedAt}, r, env.GetSourceId())
 		if panicked {
-			return n.dead(r, tid, StagePanic, reasonPanic), nil
+			return n.dead(r, StagePanic, reasonPanic), nil
 		}
 		parseErr = parseErrorKind(err)
 	}
@@ -205,12 +194,13 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 		ev = ocsf.Event{Time: ev.Time, Device: ev.Device, Unmapped: ev.Unmapped}
 	}
 	n.m.records.WithLabelValues(result).Inc()
-	return Result{Event: n.build(&env, tid, ev, policy, parserName, parserVersion, parseErr)}, nil
+	return Result{Event: n.build(&env, ev, policy, parserName, parserVersion, parseErr)}, nil
 }
 
 // safeParse gọi parser và chặn panic của riêng bản ghi này (quy-tac-code mục 3, ngoại lệ của
-// Normalizer): một dòng log lạ của một tenant không được dừng xử lý của mọi tenant (NFR-17).
-func (n *Normalizer) safeParse(ctx context.Context, p parsers.Parser, in parsers.Input, r Record, tid tenant.ID) (ev ocsf.Event, panicked bool, err error) {
+// Normalizer): một dòng log lạ của một nguồn không được dừng xử lý của mọi nguồn (NFR-17).
+// sourceID chỉ để ghi log.
+func (n *Normalizer) safeParse(ctx context.Context, p parsers.Parser, in parsers.Input, r Record, sourceID string) (ev ocsf.Event, panicked bool, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			panicked = true
@@ -219,7 +209,7 @@ func (n *Normalizer) safeParse(ctx context.Context, p parsers.Parser, in parsers
 			// tên hàm và địa chỉ, đủ để sửa parser.
 			n.log.ErrorContext(ctx, "parser panic",
 				logging.KeyParser, p.Name(),
-				logging.KeyTenantID, tid.String(),
+				logging.KeySourceID, sourceID,
 				logging.KeyPartition, r.Partition,
 				logging.KeyOffset, r.Offset,
 				logging.KeyStack, string(debug.Stack()))
@@ -243,7 +233,7 @@ func parseErrorKind(err error) string {
 
 // build điền trường hệ thống từ envelope và cấu hình rồi dựng NormalizedEvent. Mọi giá trị ở
 // đây ghi đè đầu ra của parser (T-19).
-func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event, policy retention.Policy, parserName, parserVersion, parseErr string) *eventv1.NormalizedEvent {
+func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retention.Policy, parserName, parserVersion, parseErr string) *eventv1.NormalizedEvent {
 	receivedAt := env.GetReceivedAt().AsTime()
 
 	// Lớp 2: khoá siem.* đến từ log bị xoá trước khi Normalizer ghi phần của nó.
@@ -267,11 +257,9 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event
 
 	ev.Metadata.Version = ocsf.Version
 	ev.Metadata.UID = hex.EncodeToString(env.GetEventId())
-	ev.Metadata.TenantUID = tid.String() // lớp 3: luôn từ envelope
 	ev.Metadata.LogName = strings.ToLower(strings.TrimPrefix(env.GetChannel().String(), "CHANNEL_"))
 	ev.Siem = &ocsf.Siem{
-		TenantID:        tid.String(),
-		SourceID:        env.GetSourceId(),
+		SourceID:        env.GetSourceId(), // lớp 3: luôn từ envelope
 		Parser:          parserName,
 		ParserVersion:   parserVersion,
 		ReceivedAt:      receivedAt.UnixMilli(),
@@ -283,7 +271,6 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event
 	return &eventv1.NormalizedEvent{
 		SchemaVersion:   schemaVersion,
 		EventId:         env.GetEventId(),
-		TenantId:        tid.String(),
 		SourceId:        env.GetSourceId(),
 		IngestAttemptId: env.GetIngestAttemptId(),
 		Time:            timestamppb.New(eventTime),
@@ -298,7 +285,6 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event
 		Parser:          parserName,
 		ParserVersion:   parserVersion,
 		StorageClass:    policy.StorageClass,
-		ColdAt:          timestamppb.New(policy.ColdAt(receivedAt)),
 		ExpiresAt:       timestamppb.New(policy.ExpiresAt(receivedAt)),
 		Columns:         columns(&ev),
 		OcsfJson:        marshal(ev),
@@ -369,7 +355,7 @@ func unmappedJSON(m map[string]string) string {
 }
 
 // dead dựng DeadLetter giữ nguyên khoá và giá trị gốc, để phát lại về ingest.raw sau khi sửa.
-func (n *Normalizer) dead(r Record, tid tenant.ID, stage, reason string) Result {
+func (n *Normalizer) dead(r Record, stage, reason string) Result {
 	n.m.records.WithLabelValues("dlq").Inc()
 	n.m.dlq.WithLabelValues(n.dlqTopic, stage).Inc()
 	return Result{DeadLetter: &dlqv1.DeadLetter{
@@ -381,7 +367,6 @@ func (n *Normalizer) dead(r Record, tid tenant.ID, stage, reason string) Result 
 		Stage:           stage,
 		Error:           reason,
 		FailedAt:        timestamppb.New(n.now()),
-		TenantId:        tid.String(),
 		InstallId:       n.gate.ID(),
 	}}
 }

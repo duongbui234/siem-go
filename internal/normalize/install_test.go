@@ -37,7 +37,7 @@ func TestProcess_InstallID(t *testing.T) {
 		{name: "source_auth lạ", edit: func(e *ingestv1.RawRecord) { e.SourceAuth = 99 }, wantDLQ: "invalid source auth"},
 		{name: "mã lạ", edit: func(e *ingestv1.RawRecord) { e.InstallId = other[:] }, foreign: true},
 		{
-			// Mã lạ thắng mọi lỗi phụ: không được lọt vào topic lỗi vì nguồn không có trong Registry.
+			// Mã lạ thắng mọi lỗi phụ: không được lọt vào topic lỗi vì nguồn không có trong tệp nguồn.
 			name: "mã lạ kèm nguồn lạ", foreign: true,
 			edit: func(e *ingestv1.RawRecord) { e.InstallId, e.SourceId = other[:], "nope" },
 		},
@@ -45,9 +45,9 @@ func TestProcess_InstallID(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			env := envelope(t, "acme", "web01", 0, line)
+			env := envelope(t, "web01", 0, line)
 			tt.edit(env)
-			res, err := newNormalizer(t).Process(t.Context(), record(t, "acme|web01", env))
+			res, err := newNormalizer(t).Process(t.Context(), record(t, env))
 			var mismatch *install.MismatchError
 			switch {
 			case tt.foreign:

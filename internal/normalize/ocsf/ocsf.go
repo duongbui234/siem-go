@@ -29,7 +29,7 @@ func TypeUID(classUID, activityID uint32) uint64 {
 // Event là một sự kiện OCSF. Thứ tự trường là thứ tự khoá trong ocsf_json; encoding/json
 // ghi theo thứ tự này nên cùng sự kiện luôn ra cùng byte (golden test so được).
 //
-// Parser chỉ điền phần OCSF và Unmapped. Metadata.TenantUID, Metadata.UID và Siem do Normalizer
+// Parser chỉ điền phần OCSF và Unmapped. Metadata.UID và Siem do Normalizer
 // ghi đè từ envelope sau khi parser trả về (T-19). Sự kiện OCSF đầy đủ còn có raw_data và unmapped:
 // hai phần đó đi và nằm ở trường riêng (NormalizedEvent.raw_data, unmapped_json), Normalizer bỏ
 // Unmapped trước khi ghi ocsf_json, và chquery.JoinOCSF ghép lại lúc đọc (LLD 02 mục 3.10).
@@ -76,11 +76,10 @@ type Service struct {
 
 // Metadata là đối tượng metadata của OCSF.
 type Metadata struct {
-	Version   string   `json:"version"`
-	UID       string   `json:"uid,omitempty"`
-	TenantUID string   `json:"tenant_uid,omitempty"`
-	LogName   string   `json:"log_name,omitempty"`
-	Product   *Product `json:"product,omitempty"`
+	Version string   `json:"version"`
+	UID     string   `json:"uid,omitempty"`
+	LogName string   `json:"log_name,omitempty"`
+	Product *Product `json:"product,omitempty"`
 }
 
 // Product là metadata.product.
@@ -90,7 +89,6 @@ type Product struct {
 
 // Siem là các trường hệ thống "siem.*": chỉ Normalizer ghi (06-1 mục 5.1, T-19).
 type Siem struct {
-	TenantID        string `json:"tenant_id"`
 	SourceID        string `json:"source_id"`
 	Parser          string `json:"parser"`
 	ParserVersion   string `json:"parser_version"`

@@ -135,7 +135,7 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Recor
 		if err != nil {
 			return err
 		}
-		rec, err := s.encode(r.Key, res)
+		rec, err := s.encode(res)
 		if err != nil {
 			return err
 		}
@@ -189,9 +189,9 @@ func (s *Service) produce(ctx context.Context, p *health.Probe, out []*kgo.Recor
 	}
 }
 
-// encode đổi Result thành bản ghi Kafka. Khoá giữ nguyên "tenant_id|source_id",
-// để Event Sink và parser đa dòng về sau thấy cùng thứ tự theo nguồn.
-func (s *Service) encode(key []byte, res Result) (*kgo.Record, error) {
+// encode đổi Result thành bản ghi Kafka của events.norm hoặc topic lỗi. Không đặt khoá, như
+// ingest.raw: franz-go rải ra mọi partition. Thư lỗi tự giữ khoá gốc trong DeadLetter.key.
+func (s *Service) encode(res Result) (*kgo.Record, error) {
 	var (
 		msg   proto.Message = res.Event
 		topic               = s.out
@@ -203,7 +203,7 @@ func (s *Service) encode(key []byte, res Result) (*kgo.Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode %s record: %w", topic, err)
 	}
-	return &kgo.Record{Topic: topic, Key: key, Value: b}, nil
+	return &kgo.Record{Topic: topic, Value: b}, nil
 }
 
 // Close rời consumer group trong hạn của ctx rồi đóng producer. Run đã trả về nên không còn

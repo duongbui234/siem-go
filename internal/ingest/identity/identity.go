@@ -1,19 +1,19 @@
-// Package identity xác định tenant và nguồn của một kết nối từ danh tính đã xác minh
-// (LLD 06-4 mục 3, 5.1; ADR-0003): ở Phase 1 là vân tay chứng chỉ client tra trong tệp
-// Registry YAML (TD-01). Phase 2 thay Static bằng client của Registry, giữ interface Resolver.
+// Package identity xác định nguồn của một kết nối từ danh tính đã xác minh (ADR-0023): hiện là
+// vân tay chứng chỉ client tra trong tệp nguồn YAML (TD-01). Giai đoạn 1 thay Static bằng bản
+// chụp đọc từ PostgreSQL, giữ interface Resolver.
 package identity
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
-
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
-// ChannelSyslogTLS là tên kênh syslog TLS trong allowed_channels (06-4 mục 5.1).
+// ChannelSyslogTLS là tên kênh syslog TLS trong allowed_channels.
 const ChannelSyslogTLS = "syslog_tls"
 
 var (
@@ -21,59 +21,50 @@ var (
 	ErrUnknownIdentity = errors.New("unknown identity")
 	// ErrChannelNotAllowed nghĩa là nguồn không được phép dùng kênh của kết nối này.
 	ErrChannelNotAllowed = errors.New("channel not allowed for source")
+	// ErrUnverified báo kết nối TLS chưa có chứng chỉ client đã được xác minh theo CA.
+	ErrUnverified = errors.New("peer certificate not verified")
 )
 
-// Identity là danh tính kết nối dùng để tra Registry.
+// Identity là danh tính kết nối dùng để tra tệp nguồn.
 type Identity struct {
 	// CertFingerprintSHA256 là SHA-256 của chứng chỉ client (DER), hex chữ thường.
 	CertFingerprintSHA256 string
 }
 
-// Source là cấu hình một nguồn trong Registry.
+// Source là cấu hình một nguồn mà cửa nhận dùng.
 type Source struct {
-	TenantID        string // slug tenant chủ của nguồn; chỉ đọc qua tenant.FromPeerCertificate
 	SourceID        string
 	Kind            string
 	AllowedChannels []string
 	Parser          string
 	Timezone        string
-	MaxRecordBytes  int // giới hạn một bản ghi, byte (06-4 mục 3)
+	MaxRecordBytes  int // giới hạn một bản ghi, byte
 }
 
-// Tenant là cấu hình một tenant trong Registry.
-type Tenant struct {
-	TenantID     string
-	StorageClass int
-	EPSLimit     int
-}
-
-// Resolver trả cấu hình nguồn cho một danh tính kết nối. Lỗi ErrUnknownIdentity nghĩa là
-// phải từ chối kết nối; lỗi khác là Registry không trả lời được.
+// Resolver trả cấu hình nguồn cho một danh tính kết nối. Lỗi ErrUnknownIdentity nghĩa là phải từ
+// chối kết nối; lỗi khác là nơi giữ danh sách nguồn không trả lời được.
 type Resolver interface {
-	Resolve(ctx context.Context, id Identity) (Source, Tenant, error)
+	Resolve(ctx context.Context, id Identity) (Source, error)
 }
 
-// Conn là kết quả xác thực một kết nối: tenant đã xác minh và nguồn của nó.
-type Conn struct {
-	Tenant tenant.ID
-	Source Source
-}
-
-// FromTLS xác thực kết nối TLS cs đã bắt tay xong: tra vân tay chứng chỉ client qua r,
-// kiểm nguồn được phép dùng channel. tenant.ID đi qua tenant.FromPeerCertificate, nên kết nối
-// chưa xác minh chuỗi chứng chỉ không bao giờ ra tenant (T-01).
-func FromTLS(ctx context.Context, r Resolver, cs tls.ConnectionState, channel string) (Conn, error) {
-	var src Source
-	t, err := tenant.FromPeerCertificate(cs, func(fp string) (string, error) {
-		s, _, err := r.Resolve(ctx, Identity{CertFingerprintSHA256: fp})
-		src = s
-		return s.TenantID, err
-	})
+// FromTLS trả nguồn của kết nối TLS cs đã bắt tay xong: tra vân tay chứng chỉ client qua r, kiểm
+// nguồn được phép dùng channel.
+//
+// Chỉ chấp nhận kết nối đã xác minh chuỗi chứng chỉ theo CA (cs.VerifiedChains khác rỗng): cấu
+// hình TLS lỡ tay không đòi chứng chỉ client thì hàm từ chối chứ không tin chứng chỉ chưa kiểm.
+// Nguồn chỉ đến từ bảng tra theo vân tay, không từ subject hay SAN của chứng chỉ, càng không từ
+// nội dung log (INV-03, T-01).
+func FromTLS(ctx context.Context, r Resolver, cs tls.ConnectionState, channel string) (Source, error) {
+	if len(cs.VerifiedChains) == 0 || len(cs.PeerCertificates) == 0 {
+		return Source{}, ErrUnverified
+	}
+	sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
+	src, err := r.Resolve(ctx, Identity{CertFingerprintSHA256: hex.EncodeToString(sum[:])})
 	if err != nil {
-		return Conn{}, err
+		return Source{}, fmt.Errorf("resolve peer certificate: %w", err)
 	}
 	if !slices.Contains(src.AllowedChannels, channel) {
-		return Conn{}, fmt.Errorf("source %s/%s on %s: %w", t, src.SourceID, channel, ErrChannelNotAllowed)
+		return Source{}, fmt.Errorf("source %s on %s: %w", src.SourceID, channel, ErrChannelNotAllowed)
 	}
-	return Conn{Tenant: t, Source: src}, nil
+	return src, nil
 }

@@ -15,10 +15,10 @@ import (
 // BenchmarkInsert đo trọn một INSERT 50.000 dòng vào ClickHouse lab: mã hoá khối native, mạng,
 // ghi part. Trừ BenchmarkBatch ra còn phần của driver và máy chủ.
 func BenchmarkInsert(b *testing.B) {
-	key, values, size := benchBatch(b)
+	values, size := benchBatch(b)
 	rows := make([]row.Row, len(values))
 	for i, v := range values {
-		r, err := row.Decode(key, v, testkit.InstallGate())
+		r, err := row.Decode(v, testkit.InstallGate())
 		if err != nil {
 			b.Fatal(err)
 		}

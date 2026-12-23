@@ -293,9 +293,12 @@ chờ Guard.Ready
      ErrTopicRecreated → target trả lỗi, tiến trình thoát
 ```
 
-- Hai trần của hàng đợi: 8 MiB mỗi nguồn, 64 MiB cả tiến trình. Đếm theo số byte của bản ghi Kafka đã mã hoá. Bộ đệm của `franz-go` đặt 64 MiB **và** nâng `MaxBufferedRecords` lên 1.048.576; để mặc định 10.000 bản ghi thì trần byte không bao giờ được chạm tới.
+- Hai trần của hàng đợi: 8 MiB mỗi nguồn (`ingest.queue_bytes`), 64 MiB cả tiến trình (`ingest.total_queue_bytes`, phải ít nhất gấp đôi trần nguồn, nếu không thì cấu hình bị từ chối). Đếm theo số byte của bản ghi Kafka đã mã hoá. Một trần đang rỗng thì nhận bản ghi dù nó lớn hơn trần. Người chờ ngủ trên `sync.Cond` của đúng trần đang chặn mình; `context.AfterFunc` đánh thức khi tắt. Đủ nhiều nguồn cùng ồn (tám nguồn ở mặc định) thì trần chung đầy và mọi nguồn phải chờ.
+- Bộ đệm của `franz-go` đặt bằng trần chung (không dưới 2 MiB, vì bản ghi lớn hơn bộ đệm bị nó bỏ) **và** nâng `MaxBufferedRecords` lên 1.048.576; để mặc định 50.000 bản ghi thì bản ghi nhỏ chạm trần số trước trần byte. `linger` 20 ms. Hai tuỳ chọn này đi qua `kafkax.Linger` và `kafkax.BufferLimit`.
+- `normalizer` và `event-sink` thôi đọc khoá Kafka: nguồn lấy từ `source_id` trong bản ghi, do cửa nhận đặt từ danh tính kết nối. `events.norm` và topic lỗi cũng không khoá cho tới khi `KeepPartition` (mục 3.8) có. Vì vậy tenant rời đường xử lý ngay ở ticket 14; ticket 15 chỉ còn xoá trường proto, gói `tenant` và công thức mã cũ.
 - Không khoá thì cách rải là mặc định của `franz-go`: dồn vào một partition tới 64 KiB rồi đổi, ưu tiên broker nhanh. Đo với 12 partition và 240.000 bản ghi: mỗi partition nhận 18.906 đến 22.194. Khi chỉ có 360 bản ghi thì lệch hẳn (0 đến 274), nhưng qua 72 giờ vẫn đều.
-- Tệp nguồn bỏ tầng `tenants`, `hot_days` và `eps_limit`; lớp thời hạn khai ở nguồn. Khoá lạ trong tệp là lỗi khởi động, nên tệp kiểu cũ bị từ chối ngay.
+- Tệp nguồn bỏ tầng `tenants`, `hot_days` và `eps_limit`; lớp thời hạn khai ở nguồn, bắt buộc. Khoá lạ trong tệp là lỗi khởi động ở cả `ingest` lẫn `normalizer`, nên tệp kiểu cũ bị từ chối ngay. Hai bên đọc bằng hai bộ đọc riêng (F-01); `TestRegistry_BothReaders` ở `internal/app` canh chúng nhận cùng một tệp.
+- `normalizer` thôi đặt `cold_at`, vì tệp không còn `hot_days`; trường proto bị `reserved` ở ticket 15.
 
 ```yaml
 storage_classes:
