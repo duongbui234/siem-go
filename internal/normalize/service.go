@@ -97,8 +97,9 @@ func or(v, def string) string {
 
 // Run đọc ingest.raw tới khi ctx bị huỷ. Mỗi lô Poll được xử lý tuần tự theo thứ tự đọc (giữ
 // thứ tự theo partition), produce toàn bộ đầu ra và chờ Kafka xác nhận, rồi mới commit offset
-// của lô: sập giữa lô thì lô được đọc lại, event_id không đổi nên kho bỏ được bản trùng
-// (06-5 mục 2.1, F-04).
+// của lô (F-04). Sập giữa lô thì lô được đọc lại: events.norm có thêm bản trùng ở offset khác và
+// kho có dòng trùng. event_id không đổi, nên phép đếm theo số event_id khác nhau vẫn đúng
+// (INV-11, ADR-0024); kho không tự bỏ dòng trùng đó.
 func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	p.SetReady(true)
 	for {

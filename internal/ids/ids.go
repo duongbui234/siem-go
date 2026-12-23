@@ -1,8 +1,8 @@
-// Package ids tính các định danh tất định của siem-go: event_id, signal_id, alert_id
-// (06-1 mục 3.1, 3.3; 06-10 mục 2.4; LLD 06-12 mục 4.3).
+// Package ids tính các định danh tất định của siem-go: event_id, signal_id, alert_id (ADR-0024).
 //
 // Tất định nghĩa là cùng đầu vào luôn ra cùng định danh: bản phát lại sau khi một dịch vụ
-// sập sinh lại đúng định danh cũ, nên kho và Alert & Case bỏ được bản trùng.
+// sập sinh lại đúng định danh cũ, nên phép đếm theo định danh khác nhau vẫn đúng và Alert & Case
+// không tạo cảnh báo thứ hai. Kho sự kiện không tự bỏ dòng trùng.
 // Đổi công thức là đổi hợp đồng: cần ADR, và tiền tố "siem-v1" phải tăng phiên bản.
 package ids
 

@@ -65,9 +65,9 @@ linters:
             - pkg: github.com/opensearch-project/opensearch-go
               desc: "ClickHouse là kho sự kiện duy nhất (ADR-0001)"
             - pkg: github.com/IBM/sarama
-              desc: "client Kafka duy nhất là franz-go (ADR-0004)"
+              desc: "client Kafka duy nhất là franz-go (ADR-0021)"
             - pkg: github.com/confluentinc/confluent-kafka-go
-              desc: "client Kafka duy nhất là franz-go (ADR-0004)"
+              desc: "client Kafka duy nhất là franz-go (ADR-0021)"
         rand:
           files: ["$all", "!$test", "!**/cmd/loggen/**", "!**/internal/loggen/**"]
           list-mode: lax
@@ -83,15 +83,15 @@ linters:
             - pkg: github.com/duongbui234/siem-go/internal/tenant/tenanttest
               desc: "chỉ dùng trong test; mã sản phẩm lấy tenant.ID từ danh tính đã xác minh (quy-tac-code.md mục 8)"
             - pkg: github.com/duongbui234/siem-go/internal/platform/testkit
-              desc: "chỉ dùng trong test integration (LLD 06-12 mục 3)"
+              desc: "chỉ dùng trong test integration"
             - pkg: github.com/duongbui234/siem-go/internal/storage/chquery/chtest
-              desc: "chỉ dùng trong test integration (LLD 06-13 mục 3)"
+              desc: "chỉ dùng trong test integration"
         platform:
           files: ["**/internal/platform/**", "**/internal/tenant/**", "**/internal/ids/**"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
-              desc: "nền tảng dùng chung không phụ thuộc vòng đời, target hay nghiệp vụ (F-01, LLD 06-12 mục 3)"
+              desc: "nền tảng dùng chung không phụ thuộc vòng đời, target hay nghiệp vụ (F-01)"
           allow:
             - github.com/duongbui234/siem-go/internal/platform
             - github.com/duongbui234/siem-go/internal/tenant
@@ -109,7 +109,7 @@ linters:
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal/storage/chquery/chmigrate
-              desc: "chmigrate chạy DDL bằng tài khoản quản trị; chỉ siemctl dùng (LLD 06-13 mục 3)"
+              desc: "chmigrate chạy DDL bằng tài khoản quản trị; chỉ siemctl dùng (T-12)"
         # Mỗi container chỉ import gói của chính nó và phần dùng chung; chỉ internal/app ghép
         # các container lại (F-01, ADR-0005). Thêm container mới thì thêm một luật cùng dạng.
         ingest:
@@ -193,19 +193,6 @@ linters:
             - github.com/duongbui234/siem-go/internal/platform
             - github.com/duongbui234/siem-go/internal/storage/chquery
             - github.com/duongbui234/siem-go/gen
-        registry:
-          files: ["**/internal/registry/**"]
-          list-mode: lax
-          deny:
-            - pkg: github.com/duongbui234/siem-go/internal
-              desc: "Registry không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
-          allow:
-            - github.com/duongbui234/siem-go/internal/registry
-            - github.com/duongbui234/siem-go/internal/tenant
-            - github.com/duongbui234/siem-go/internal/ids
-            - github.com/duongbui234/siem-go/internal/contract
-            - github.com/duongbui234/siem-go/internal/platform
-            - github.com/duongbui234/siem-go/gen
         content:
           files: ["**/internal/content/**"]
           list-mode: lax
@@ -214,32 +201,6 @@ linters:
               desc: "Content Service không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
           allow:
             - github.com/duongbui234/siem-go/internal/content
-            - github.com/duongbui234/siem-go/internal/tenant
-            - github.com/duongbui234/siem-go/internal/ids
-            - github.com/duongbui234/siem-go/internal/contract
-            - github.com/duongbui234/siem-go/internal/platform
-            - github.com/duongbui234/siem-go/gen
-        iam:
-          files: ["**/internal/iam/**"]
-          list-mode: lax
-          deny:
-            - pkg: github.com/duongbui234/siem-go/internal
-              desc: "Identity & Access không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
-          allow:
-            - github.com/duongbui234/siem-go/internal/iam
-            - github.com/duongbui234/siem-go/internal/tenant
-            - github.com/duongbui234/siem-go/internal/ids
-            - github.com/duongbui234/siem-go/internal/contract
-            - github.com/duongbui234/siem-go/internal/platform
-            - github.com/duongbui234/siem-go/gen
-        integration:
-          files: ["**/internal/integration/**"]
-          list-mode: lax
-          deny:
-            - pkg: github.com/duongbui234/siem-go/internal
-              desc: "Integration không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
-          allow:
-            - github.com/duongbui234/siem-go/internal/integration
             - github.com/duongbui234/siem-go/internal/tenant
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
@@ -259,34 +220,6 @@ linters:
             - github.com/duongbui234/siem-go/internal/platform
             - github.com/duongbui234/siem-go/internal/storage/chquery
             - github.com/duongbui234/siem-go/gen
-        monitor:
-          files: ["**/internal/monitor/**"]
-          list-mode: lax
-          deny:
-            - pkg: github.com/duongbui234/siem-go/internal
-              desc: "Platform Monitor không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
-          allow:
-            - github.com/duongbui234/siem-go/internal/monitor
-            - github.com/duongbui234/siem-go/internal/tenant
-            - github.com/duongbui234/siem-go/internal/ids
-            - github.com/duongbui234/siem-go/internal/contract
-            - github.com/duongbui234/siem-go/internal/platform
-            - github.com/duongbui234/siem-go/internal/storage/chquery
-            - github.com/duongbui234/siem-go/gen
-        fleet:
-          files: ["**/internal/fleet/**"]
-          list-mode: lax
-          deny:
-            - pkg: github.com/duongbui234/siem-go/internal
-              desc: "Fleet Manager không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
-          allow:
-            - github.com/duongbui234/siem-go/internal/fleet
-            - github.com/duongbui234/siem-go/internal/tenant
-            - github.com/duongbui234/siem-go/internal/ids
-            - github.com/duongbui234/siem-go/internal/contract
-            - github.com/duongbui234/siem-go/internal/platform
-            - github.com/duongbui234/siem-go/gen
-
   exclusions:
     generated: strict          # bỏ qua tệp có dòng "Code generated ... DO NOT EDIT"
     paths:
