@@ -259,7 +259,7 @@ func TestMigrate_NeverShrinksTopic_INV01(t *testing.T) {
 		}
 	}
 	for _, spec := range kafkax.Topics(names, install.Lab, kafkax.Load{EPS: 5, LogBytes: 310}) {
-		testkit.WaitTopic(t, spec.Name, spec.Partitions)
+		testkit.WaitTopic(t, spec.Name, spec.Partitions, int(spec.Replicas))
 	}
 	computed := topicConfig(t, names.EventsNorm, "retention.bytes")
 	if got := topicConfig(t, names.EventsNorm, "min.insync.replicas"); got != "2" {

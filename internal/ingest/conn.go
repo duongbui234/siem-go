@@ -35,6 +35,7 @@ const (
 // serve xử lý một kết nối: bắt tay, xác thực, rồi đọc từng khung và đưa vào hàng đợi.
 // Đọc khung kế tiếp chỉ sau khi khung trước đã vào hàng đợi: hàng đợi của nguồn (hay của cả tiến
 // trình) đầy thì vòng này dừng ở PublishWait, socket không được đọc, nguồn tự chậm lại.
+// Topic chưa được kiểm thì kết nối được nhận và xác thực, nhưng chưa byte log nào được đọc.
 // Chặn tới khi kết nối đóng hoặc ctx bị huỷ; mỗi kết nối chạy trong goroutine riêng. fail dừng cả
 // cổng (onPublished dùng).
 func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCauseFunc) {
@@ -83,6 +84,12 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 	}
 	log := g.log.With(logging.KeySourceID, src.SourceID, logging.KeyConnection, ec.ConnectionID, logging.KeyAddr, peer)
 	log.DebugContext(ctx, "connection accepted")
+
+	// Chờ bước kiểm topic (LLD 02 mục 3.5). Không đọc thì log nằm ở phía người gửi và trong bộ đệm
+	// TCP, không nằm trong bộ nhớ của ta; đọc trước rồi giữ thì tiến trình thoát là mất.
+	if kafkax.Await(ctx, g.ready) != nil {
+		return // đang tắt khi chưa kiểm xong: chưa đọc gì nên không bỏ gì
+	}
 
 	// Khi tắt, đặt hạn đọc về quá khứ để Read đang chặn trả về ngay: ngừng đọc socket.
 	stop := context.AfterFunc(ctx, func() { _ = raw.SetReadDeadline(time.Now()) })

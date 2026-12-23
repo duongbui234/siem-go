@@ -28,6 +28,10 @@ import (
 // ErrNoBrokers là lỗi tạo client khi cấu hình không có broker nào.
 var ErrNoBrokers = errors.New("kafka brokers not configured")
 
+// ErrNotVerified là lỗi Produce khi Config.Ready chưa đóng: topic chưa được kiểm nên chưa gì được
+// ghi vào nó. Gặp nó là người gọi quên chờ Await.
+var ErrNotVerified = errors.New("kafka topics are not verified yet")
+
 // ErrFenced là lỗi commit khi nhóm không còn coi consumer này là thành viên của lượt chia hiện
 // tại: partition có thể đã sang thành viên khác. Người gọi bỏ mọi bản ghi đang giữ, đóng consumer
 // rồi tạo lại để đọc từ offset đã commit; thử lại cùng commit không bao giờ thành công.
@@ -42,6 +46,25 @@ type Config struct {
 	// Dial thay cách nối TCP tới broker, cho mọi kết nối kể cả tới địa chỉ broker quảng bá. nil là
 	// mặc định của franz-go. Chỉ test đặt, để làm nghẽn hay cắt Kafka giữa chừng (testkit.Dialer).
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Ready chặn mọi lần đọc và ghi bản ghi của client tới khi kênh đóng: app đặt kênh của Guard
+	// vào đây, nên không target nào đụng dữ liệu trước khi topic được kiểm (LLD 02 mục 3.5). nil
+	// là không chặn: siemctl, test, và tiến trình không có Guard.
+	Ready <-chan struct{}
+}
+
+// Await chờ ready đóng; ready nil thì đi qua ngay. Trả lỗi của ctx nếu ctx huỷ trước. Cho người
+// dùng Config.Ready mà phải chờ trước cả khi gọi client, như ingest chờ trước khi đọc socket.
+// Nhiều goroutine chờ cùng một kênh được; đóng kênh đánh thức tất cả.
+func Await(ctx context.Context, ready <-chan struct{}) error {
+	if ready == nil {
+		return nil
+	}
+	select {
+	case <-ready:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // opts là các tuỳ chọn franz-go chung của mọi client trong gói này.
@@ -56,8 +79,24 @@ func (c Config) opts() []kgo.Opt {
 	return opts
 }
 
+// passable báo ready đã đóng (hay nil) mà không chờ.
+func passable(ready <-chan struct{}) bool {
+	if ready == nil {
+		return true
+	}
+	select {
+	case <-ready:
+		return true
+	default:
+		return false
+	}
+}
+
 // Producer ghi bản ghi và chờ xác nhận.
-type Producer struct{ cl *kgo.Client }
+type Producer struct {
+	cl    *kgo.Client
+	ready <-chan struct{} // Config.Ready
+}
 
 // ProducerOption chỉnh producer cho riêng một target; target không truyền gì thì giữ mặc định của
 // NewProducer.
@@ -100,7 +139,7 @@ func NewProducer(cfg Config, opts ...ProducerOption) (*Producer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create kafka producer: %w", err)
 	}
-	return &Producer{cl: cl}, nil
+	return &Producer{cl: cl, ready: cfg.Ready}, nil
 }
 
 // Produce gửi rec không chờ; done được gọi đúng một lần khi rec đã được đủ bản sao xác nhận
@@ -110,7 +149,15 @@ func NewProducer(cfg Config, opts ...ProducerOption) (*Producer, error) {
 //
 // ctx huỷ trước khi rec được gửi thì rec thất bại; muốn bản ghi đang chờ sống qua lúc tắt
 // thì truyền context.WithoutCancel và dùng Flush có hạn.
+//
+// Config.Ready chưa đóng thì rec bị từ chối ngay với ErrNotVerified, không chờ: người gọi thường
+// đưa ctx không huỷ được, nên chờ ở đây sẽ treo cả lúc tắt. Người dùng Produce phải tự chờ Await
+// trước khi nhận việc, như ingest làm trước khi đọc socket.
 func (p *Producer) Produce(ctx context.Context, rec *kgo.Record, done func(*kgo.Record, error)) {
+	if !passable(p.ready) {
+		done(rec, fmt.Errorf("produce %s: %w", rec.Topic, ErrNotVerified))
+		return
+	}
 	p.cl.Produce(ctx, rec, func(r *kgo.Record, err error) {
 		if err != nil {
 			err = fmt.Errorf("produce %s: %w", r.Topic, recreated(err))
@@ -130,8 +177,11 @@ func (p *Producer) Flush(ctx context.Context) error {
 // ProduceSync ghi recs và chờ tới khi từng bản ghi được xác nhận hoặc lỗi. nil nghĩa là mọi bản
 // ghi đã bền. Có lỗi thì trả lỗi đầu tiên, nêu topic; nhưng ErrTopicRecreated của bất kỳ bản ghi
 // nào được trả trước, để người gọi không thử lại mãi một lô không bao giờ ghi được. ctx hết hạn
-// thì trả lỗi, không treo.
+// thì trả lỗi, không treo, kể cả khi đang chờ Config.Ready.
 func (p *Producer) ProduceSync(ctx context.Context, recs ...*kgo.Record) error {
+	if err := Await(ctx, p.ready); err != nil {
+		return fmt.Errorf("produce: %w", err)
+	}
 	var first error
 	for _, r := range p.cl.ProduceSync(ctx, recs...) {
 		if r.Err == nil {
@@ -168,7 +218,8 @@ type topicPartition struct {
 
 // Consumer đọc theo nhóm, commit tay.
 type Consumer struct {
-	cl *kgo.Client
+	cl    *kgo.Client
+	ready <-chan struct{} // Config.Ready
 
 	// mu bảo vệ committed và topicIDs: franz-go ghi committed từ goroutine quản lý nhóm khi được
 	// giao partition, còn topicIDs được ghi trong Poll và có thể được đọc từ goroutine khác.
@@ -209,7 +260,7 @@ func NewConsumer(cfg Config, group string, topics ...string) (*Consumer, error) 
 	if len(cfg.Brokers) == 0 {
 		return nil, ErrNoBrokers
 	}
-	c := &Consumer{committed: map[topicPartition]Position{}, topicIDs: map[string][16]byte{}}
+	c := &Consumer{ready: cfg.Ready, committed: map[topicPartition]Position{}, topicIDs: map[string][16]byte{}}
 	cl, err := kgo.NewClient(append(cfg.opts(),
 		kgo.ConsumerGroup(group),
 		kgo.ConsumeTopics(topics...),
@@ -258,7 +309,13 @@ func (c *Consumer) onOffsetsFetched(_ context.Context, _ *kgo.Client, resp *kmsg
 // dữ liệu, vì client đã đẩy vị trí đọc qua chúng và Commit lô sau sẽ nhảy qua (F-04).
 // Ngoại lệ là lỗi mà Unusable trả true: khi đó recs rỗng và người gọi phải dừng.
 // Khi ctx hết hạn, Poll trả nil và lỗi của ctx.
+//
+// Config.Ready chưa đóng thì Poll chờ, không trả bản ghi nào. franz-go có thể đã kéo sẵn bản ghi
+// vào bộ đệm của nó ở nền; chúng chưa tới tay người gọi và chưa offset nào được commit.
 func (c *Consumer) Poll(ctx context.Context) ([]*kgo.Record, error) {
+	if err := Await(ctx, c.ready); err != nil {
+		return nil, err
+	}
 	fetches := c.cl.PollFetches(ctx)
 	if err := ctx.Err(); err != nil {
 		c.cl.AllowRebalance()
@@ -269,8 +326,12 @@ func (c *Consumer) Poll(ctx context.Context) ([]*kgo.Record, error) {
 
 // PollHeld như Poll, cho người gọi gom một lô qua nhiều lần đọc: ctx hết hạn chỉ nghĩa là chưa có
 // bản ghi mới, trả rỗng không lỗi, và rebalance vẫn bị giữ vì người gọi còn bản ghi chưa xử lý.
-// Gọi được nhiều lần liên tiếp; kết thúc lô bằng AllowRebalance.
+// Gọi được nhiều lần liên tiếp; kết thúc lô bằng AllowRebalance. Config.Ready chưa đóng cũng là
+// chưa có bản ghi mới.
 func (c *Consumer) PollHeld(ctx context.Context) ([]*kgo.Record, error) {
+	if Await(ctx, c.ready) != nil {
+		return nil, nil
+	}
 	fetches := c.cl.PollFetches(ctx)
 	if ctx.Err() != nil && fetches.NumRecords() == 0 {
 		return nil, nil

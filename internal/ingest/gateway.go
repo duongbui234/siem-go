@@ -57,9 +57,11 @@ type Gateway struct {
 	tlsConfig *tls.Config
 	resolver  identity.Resolver
 	producer  *kafkax.Producer
-	pub       *publish.Publisher
-	m         metrics
-	bound     atomic.Pointer[net.Addr] // địa chỉ đang nghe, đặt trong Run
+	// ready là kafka.Ready: chưa đóng thì chưa kết nối nào được đọc.
+	ready <-chan struct{}
+	pub   *publish.Publisher
+	m     metrics
+	bound atomic.Pointer[net.Addr] // địa chỉ đang nghe, đặt trong Run
 }
 
 // New tạo gateway từ cấu hình: đọc chứng chỉ, CA ingest và tệp nguồn, tạo producer.
@@ -123,6 +125,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		tlsConfig: tlsConfig,
 		resolver:  resolver,
 		producer:  producer,
+		ready:     kafka.Ready,
 		pub:       pub,
 		m:         m,
 	}, nil

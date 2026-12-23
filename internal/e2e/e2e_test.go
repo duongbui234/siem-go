@@ -179,7 +179,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 		t.Fatalf("siemctl migrate up: %v\n%s", err, out.String())
 	}
 	for _, spec := range kafkax.Topics(names, pinstall.Lab, kafkax.Load{EPS: 5, LogBytes: 310}) {
-		testkit.WaitTopic(t, spec.Name, spec.Partitions)
+		testkit.WaitTopic(t, spec.Name, spec.Partitions, int(spec.Replicas))
 	}
 }
 

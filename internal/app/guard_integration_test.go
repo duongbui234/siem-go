@@ -5,16 +5,16 @@ package app_test
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
@@ -26,9 +26,7 @@ func TestGuard_RecreatedAfterSilence(t *testing.T) {
 	t.Parallel()
 	prefix := testkit.Name(t, "guard") + "-"
 	names := kafkax.NewNames(prefix)
-	for _, topic := range []string{names.IngestRaw, names.EventsNorm, names.IngestRawDLQ} {
-		testkit.CreateTopic(t, topic, 1)
-	}
+	createTopics(t, install.Lab, names, nil, names.IngestRaw, names.EventsNorm, names.IngestRawDLQ)
 	t.Cleanup(func() {
 		if _, err := testkit.Admin(t).DeleteGroups(context.Background(), kafkax.Group(prefix, "normalizer")); err != nil {
 			t.Logf("xoá nhóm đọc: %v", err)
@@ -51,23 +49,16 @@ func TestGuard_RecreatedAfterSilence(t *testing.T) {
 	defer cancel()
 	l := newPipeListener()
 	done := make(chan error, 1)
+	logs := &logBuffer{}
 	go func() {
-		done <- app.Run(ctx, []string{"-target=normalizer"}, env, io.Discard,
+		done <- app.Run(ctx, []string{"-target=normalizer"}, env, logs,
 			app.WithListen(func(string) (net.Listener, error) { return l, nil }))
 		_ = l.Close()
 	}()
-	a := newAdmin(t, l)
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if code, _ := a.get("/readyz"); code == http.StatusOK {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("/readyz không trả 200 sau 10 s")
-		}
-	}
-
-	// Guard hỏi ngay lúc chạy; chờ nó nhớ mã trước khi xoá.
-	time.Sleep(2 * time.Second)
+	// Dòng log này nghĩa là Guard đã kiểm xong và đã nhớ mã từng topic.
+	waitUntil(t, "Guard kiểm xong topic", func() bool {
+		return slices.Contains(logs.messages(), "kafka topics verified, reading and writing")
+	})
 	testkit.DeleteTopic(t, names.EventsNorm)
 	select {
 	case err := <-done:

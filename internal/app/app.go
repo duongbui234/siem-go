@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -66,11 +67,14 @@ type Deps struct {
 	accepted *prometheus.CounterVec
 	// KafkaDial thay cách nối tới broker; nil là mặc định. Chỉ test đặt (WithKafkaDial).
 	KafkaDial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// ready đóng khi Guard đã kiểm xong topic; nil khi không target nào dùng Kafka.
+	ready <-chan struct{}
 }
 
 // Kafka trả cấu hình client Kafka của một target, clientID là tên target hiện ở log của broker.
+// Client tạo từ cấu hình này chưa đọc, chưa ghi bản ghi nào trước khi topic được kiểm.
 func (d Deps) Kafka(clientID string) kafkax.Config {
-	return kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: clientID, Dial: d.KafkaDial}
+	return kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: clientID, Dial: d.KafkaDial, Ready: d.ready}
 }
 
 // Gate trả cửa kiểm mã bản cài cho bên đọc tên target; số bản ghi được cho qua đếm theo nhãn đó.
@@ -174,6 +178,7 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	base := logging.New(stdout, cfg.LogLevel(), instanceID.String())
 	log := base.With(logging.KeyTarget, *targetFlag)
 	log.InfoContext(ctx, "starting", logging.KeyConfig, cfg)
+	logInstallation(ctx, log, cfg)
 
 	buildInfo := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name:        "siem_build_info",
@@ -193,16 +198,27 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		accepted,
 	)
 
-	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
-	if err := p.create(ctx, selected, Deps{
+	deps := Deps{
 		Config: cfg, Logger: base, Metrics: reg,
 		Topics: kafkax.NewNames(cfg.Kafka.TopicPrefix), KafkaDial: o.kafkaDial, accepted: accepted,
-	}); err != nil {
-		return err
 	}
-	watch, err := topicWatch(selected, Deps{Config: cfg, Topics: kafkax.NewNames(cfg.Kafka.TopicPrefix), KafkaDial: o.kafkaDial})
+	// Guard dựng trước target, vì mọi client Kafka của target phải mang kênh Ready của nó từ đầu.
+	guard, err := topicGuard(selected, deps, log)
 	if err != nil {
-		p.closeCreated(ctx)
+		return fmt.Errorf("create topic guard: %w", err)
+	}
+	var watch func(context.Context) error
+	if guard != nil {
+		deps.ready = guard.Ready()
+		watch = func(ctx context.Context) error {
+			if err := guard.Run(ctx); err != nil {
+				return fmt.Errorf("topic guard: %w (install.profile=%s)", err, cfg.Install.Profile)
+			}
+			return nil
+		}
+	}
+	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
+	if err := p.create(ctx, selected, deps); err != nil {
 		return err
 	}
 	l, err := o.listen(cfg.Admin.Addr)
@@ -217,23 +233,53 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	return err
 }
 
-// topicWatch dựng Guard cho hợp các topic của ts và trả hàm Run của nó; nil khi không target nào
-// dùng Kafka. Một Guard cho cả tiến trình: một topic bị tạo lại thì mọi target cùng dừng.
-func topicWatch(ts []Target, d Deps) (func(context.Context) error, error) {
-	var topics []string
+// logInstallation ghi một dòng cho biết tiến trình nghĩ mình đang ở bản cài nào, để người vận
+// hành thấy ngay khi trỏ nhầm cấu hình. Kiểu một máy ghi ở mức WARN kèm câu nói rõ cái giá: chỉ
+// có một bản sao, nên mất máy là mất dữ liệu.
+func logInstallation(ctx context.Context, log *slog.Logger, cfg config.Config) {
+	in := cfg.Install
+	line := []any{
+		logging.KeyInstallID, in.ID, logging.KeyProfile, in.Profile,
+		logging.KeyDesignEPS, in.DesignEPS, logging.KeyLogBytes, in.DesignLogBytes,
+		logging.KeyTopicPrefix, cfg.Kafka.TopicPrefix,
+	}
+	if in.Profile != install.Single {
+		log.InfoContext(ctx, "installation", line...)
+		return
+	}
+	log.WarnContext(ctx, "installation", append(line, logging.KeyNote, "this install cannot survive the loss of a machine")...)
+}
+
+// topicGuard dựng Guard cho hợp các topic của ts, với cấu hình mỗi topic phải có theo kiểu cài và
+// tải thiết kế; nil khi không target nào dùng Kafka. Một Guard cho cả tiến trình: một topic yếu
+// hay bị tạo lại thì mọi target cùng dừng. Chỉ kiểm topic của target đang chạy, để một target
+// không chết vì topic nó không đụng tới. Lỗi khi một target khai topic không có trong danh sách
+// của sản phẩm: bỏ qua nó là để một topic không ai kiểm. Chưa khai broker nào cũng trả nil: không
+// client nào tạo được thiếu broker, và New của target báo khoá đó cùng mọi khoá khác còn thiếu.
+func topicGuard(ts []Target, d Deps, log *slog.Logger) (*kafkax.Guard, error) {
+	used := map[string]bool{}
 	for _, t := range ts {
-		if t.Topics != nil {
-			topics = append(topics, t.Topics(d.Topics)...)
+		if t.Topics == nil {
+			continue
+		}
+		for _, name := range t.Topics(d.Topics) {
+			used[name] = true
 		}
 	}
-	if len(topics) == 0 {
+	if len(used) == 0 || len(d.Config.Kafka.Brokers) == 0 {
 		return nil, nil
 	}
-	g, err := kafkax.NewGuard(d.Kafka("topic-guard"), topics)
-	if err != nil {
-		return nil, fmt.Errorf("create topic guard: %w", err)
+	in := d.Config.Install
+	var want []kafkax.TopicSpec
+	for _, s := range kafkax.Topics(d.Topics, in.Profile, kafkax.Load{EPS: in.DesignEPS, LogBytes: in.DesignLogBytes}) {
+		if used[s.Name] {
+			want = append(want, s)
+		}
 	}
-	return g.Run, nil
+	if len(want) != len(used) {
+		return nil, fmt.Errorf("a target uses a topic that is not in the product topic list: %v", slices.Sorted(maps.Keys(used)))
+	}
+	return kafkax.NewGuard(d.Kafka("topic-guard"), want, log)
 }
 
 // errExitedEarly là lỗi của target trả nil khi chưa ai yêu cầu tắt.
@@ -353,7 +399,7 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error, watch func(
 	case err := <-watched:
 		watched = nil   // đã nhận kết quả, không chờ lại
 		if err != nil { // nil chỉ khi ctx huỷ, tức đang tắt
-			errs = append(errs, fmt.Errorf("topic guard: %w", err))
+			errs = append(errs, err)
 		}
 	case r := <-results:
 		// Target trả về khi chưa ai yêu cầu tắt là target hỏng, kể cả khi lỗi là nil.
@@ -375,7 +421,7 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error, watch func(
 	if watched != nil {
 		// Guard trả về ngay khi ctx huỷ; lỗi nó thấy đúng lúc tắt vẫn đáng báo.
 		if err := <-watched; err != nil {
-			errs = append(errs, fmt.Errorf("topic guard: %w", err))
+			errs = append(errs, err)
 		}
 	}
 

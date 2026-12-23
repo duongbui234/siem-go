@@ -246,10 +246,38 @@ sequenceDiagram
 
 ```go
 // Guard canh các topic mà tiến trình dùng. Một Guard cho cả tiến trình.
-func NewGuard(cfg Config, want []TopicSpec) (*Guard, error)
+func NewGuard(cfg Config, want []TopicSpec, log *slog.Logger) (*Guard, error)
 func (g *Guard) Ready() <-chan struct{}     // đóng khi mọi topic đạt; mọi target chờ nó
 func (g *Guard) Run(ctx context.Context) error // nil khi ctx huỷ
+
+// kafkax.Config mang cổng tới mọi client tạo từ nó; nil là không chặn (siemctl, test).
+type Config struct { /* … */ Ready <-chan struct{} }
+func Await(ctx context.Context, ready <-chan struct{}) error // cho ingest, chờ trước khi đọc socket
 ```
+
+`app` dựng `Guard` **trước** target và đặt `Ready` vào cấu hình Kafka của mọi target, nên target mới không cần nhớ tự chờ. `Guard` chỉ kiểm topic của các target đang chạy.
+
+| Lời gọi trước khi `Ready` đóng | Làm gì |
+|---|---|
+| `Consumer.Poll`, `Producer.ProduceSync` | Chờ, tới khi `ctx` huỷ |
+| `Consumer.PollHeld` | Chờ, hết hạn thì trả rỗng như chưa có bản ghi mới |
+| `Producer.Produce` | Từ chối ngay, `ErrNotVerified`. Người gọi đưa `ctx` không huỷ được, nên chờ ở đây treo cả lúc tắt |
+
+`franz-go` có thể đã kéo sẵn bản ghi vào bộ đệm của consumer ở nền. Chúng chưa tới tay target và chưa offset nào được commit.
+
+Bước kiểm chấp nhận mọi giá trị không yếu hơn `TopicSpec`, và nêu mọi chỗ yếu của mọi topic trong một lần:
+
+| Mục | Đạt khi |
+|---|---|
+| Số partition | Bằng |
+| Số bản sao | Bằng hoặc nhiều hơn |
+| `min.insync.replicas` | Bằng hoặc nhiều hơn, không quá số bản sao |
+| `retention.bytes`, `retention.ms` | Bằng, lớn hơn, hoặc `-1` |
+| `max.message.bytes` | Bằng hoặc lớn hơn |
+| `cleanup.policy`, `unclean.leader.election.enable`, `flush.messages` (chỉ `single`) | Đúng giá trị |
+| `segment.bytes` | Không xét: nó chỉ đổi mức partition phình quá trần giữ |
+
+Cấu hình chỉ kiểm lúc khởi động. Đang chạy mà ai hạ thời gian giữ thì lần khởi động sau mới thấy; nhịp 10 giây chỉ so mã topic.
 
 - "Thiếu topic" phải kéo dài 30 giây mới là lỗi: ngay sau khi tạo, có broker chưa biết topic mới. Đó chính là gốc của TD-22.
 - Broker trả mã topic toàn số 0 thì cũng là lỗi: mã 0 làm token của mọi topic giống nhau.
@@ -655,7 +683,7 @@ Câu lỗi in ra bằng tiếng Anh như phần còn lại của chương trình
 | `siem_dlq_records_total` | Thêm lý do `too_large` |
 | `siem_ingest_tenant_mismatch_total`, `siem_sink_watermark_lag_seconds` | Bỏ |
 
-Log khởi động có một dòng gồm mã bản cài, kiểu cài, tải thiết kế, tiền tố topic; kiểu `single` thêm câu "không chịu được mất máy". Không dòng log nào có nội dung bản ghi (T-17).
+Log khởi động có một dòng `installation` gồm mã bản cài, kiểu cài, tải thiết kế, tiền tố topic; kiểu `single` ghi dòng đó ở mức WARN kèm `note`: `this install cannot survive the loss of a machine` (không chịu được mất máy; tiếng Anh như mọi câu khác của chương trình). Không dòng log nào có nội dung bản ghi (T-17).
 
 ## 8. Chuyển đổi
 

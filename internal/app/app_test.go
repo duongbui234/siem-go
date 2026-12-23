@@ -327,7 +327,7 @@ func TestRun_LifecycleProbes(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Errorf("Run sau khi tắt êm = %v, muốn nil", err)
 		}
-		if diff := cmp.Diff([]string{"starting", "ready", "stopped"}, logs.messages()); diff != "" {
+		if diff := cmp.Diff([]string{"starting", "installation", "ready", "stopped"}, logs.messages()); diff != "" {
 			t.Errorf("các mốc vòng đời trong log (-muốn +nhận):\n%s", diff)
 		}
 		if !svc.closed.Load() {
@@ -510,7 +510,7 @@ func TestRun_LogsCarryOneTargetKey(t *testing.T) {
 			}
 			got = append(got, rec.Msg+"="+rec.Target)
 		}
-		want := []string{"starting=all", "created=normalizer", "ready=all", "stopped=all"}
+		want := []string{"starting=all", "installation=all", "created=normalizer", "ready=all", "stopped=all"}
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("msg=target của từng dòng (-muốn +nhận):\n%s", diff)
 		}
@@ -546,6 +546,65 @@ func TestRun_StoppedLogsShutdownDuration(t *testing.T) {
 			t.Errorf("stopped duration = %v, muốn 7s", rec.Duration)
 		}
 	})
+}
+
+// Mỗi tiến trình nói ngay lúc chạy nó nghĩ mình thuộc bản cài nào; kiểu một máy còn nói rõ, ở mức
+// WARN, rằng mất máy là mất dữ liệu (LLD 02 mục 7).
+func TestRun_InstallationLine(t *testing.T) {
+	t.Parallel()
+	type line struct {
+		Level    string `json:"level"`
+		ID       string `json:"install_id"`
+		Profile  string `json:"install_profile"`
+		EPS      int    `json:"design_eps"`
+		LogBytes int    `json:"design_log_bytes"`
+		Prefix   string `json:"topic_prefix"`
+		Note     string `json:"note"`
+	}
+	const note = "this install cannot survive the loss of a machine"
+	for _, tt := range []struct{ profile, level, note string }{
+		{"single", "WARN", note},
+		{"lab", "INFO", ""},
+		{"cluster", "INFO", ""},
+	} {
+		t.Run(tt.profile, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				logs := &logBuffer{}
+				svc := newFakeService()
+				close(svc.ready)
+				close(svc.release)
+				done := runLogged(ctx, newPipeListener(), logs, []string{"-target=normalizer"},
+					[]string{"SIEM_INSTALL_PROFILE=" + tt.profile, "SIEM_KAFKA_TOPIC_PREFIX=a-"},
+					target("normalizer", svc, nil))
+				synctest.Wait()
+				cancel()
+				if err := <-done; err != nil {
+					t.Fatalf("Run = %v", err)
+				}
+				var got []line
+				for _, raw := range logs.lines() {
+					var rec struct{ Msg string }
+					if err := json.Unmarshal([]byte(raw), &rec); err != nil || rec.Msg != "installation" {
+						continue
+					}
+					var l line
+					if err := json.Unmarshal([]byte(raw), &l); err != nil {
+						t.Fatalf("dòng installation không đọc được: %v: %s", err, raw)
+					}
+					got = append(got, l)
+				}
+				want := []line{{
+					Level: tt.level, ID: "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10", Profile: tt.profile,
+					EPS: 5, LogBytes: 310, Prefix: "a-", Note: tt.note,
+				}}
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("dòng installation (-muốn +nhận):\n%s", diff)
+				}
+			})
+		})
+	}
 }
 
 // Cổng quản trị chết giữa chừng thì tiến trình tắt với lỗi, không chạy tiếp mà thiếu /readyz

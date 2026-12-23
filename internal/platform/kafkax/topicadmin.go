@@ -32,6 +32,8 @@ const describeRetry = 200 * time.Millisecond
 
 // topicState là những gì Kafka đang có về một topic.
 type topicState struct {
+	// id là mã Kafka cấp cho topic; toàn số 0 khi broker quá cũ để trả.
+	id         [16]byte
 	partitions int
 	// replicas là số bản sao ít nhất trong các partition của topic.
 	replicas int
@@ -173,7 +175,7 @@ func (a *TopicAdmin) Plan(ctx context.Context, specs []TopicSpec) ([]TopicChange
 	for i, s := range specs {
 		names[i] = s.Name
 	}
-	states, err := a.describe(ctx, names)
+	states, err := describeTopics(ctx, a.adm, names)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +229,7 @@ func (a *TopicAdmin) Apply(ctx context.Context, changes []TopicChange) error {
 // reconcile chờ tới khi thấy được topic vừa biết là đã có, rồi đưa nó về đúng spec.
 func (a *TopicAdmin) reconcile(ctx context.Context, spec TopicSpec) (TopicChange, error) {
 	for {
-		states, err := a.describe(ctx, []string{spec.Name})
+		states, err := describeTopics(ctx, a.adm, []string{spec.Name})
 		if err != nil {
 			return TopicChange{}, err
 		}
@@ -266,12 +268,13 @@ func (a *TopicAdmin) alter(ctx context.Context, c TopicChange) error {
 	return nil
 }
 
-// describe trả trạng thái của những topic trong names đang có trên Kafka; topic chưa có thì không
-// nằm trong kết quả. Broker trả lời metadata và broker trả lời cấu hình có thể khác nhau, nên
-// "không biết topic" ở bước sau thì hỏi lại.
-func (a *TopicAdmin) describe(ctx context.Context, names []string) (map[string]topicState, error) {
+// describeTopics trả trạng thái của những topic trong names đang có trên Kafka; topic chưa có thì
+// không nằm trong kết quả. Dùng chung cho siemctl (TopicAdmin) và bước kiểm lúc khởi động (Guard),
+// nên hai bên đọc cùng một thứ. Broker trả lời metadata và broker trả lời cấu hình có thể khác
+// nhau, nên "không biết topic" ở bước sau thì hỏi lại, tới khi ctx hết hạn.
+func describeTopics(ctx context.Context, adm *kadm.Client, names []string) (map[string]topicState, error) {
 	for {
-		meta, err := a.adm.Metadata(ctx, names...)
+		meta, err := adm.Metadata(ctx, names...)
 		if err != nil {
 			return nil, fmt.Errorf("read kafka metadata: %w", err)
 		}
@@ -284,7 +287,7 @@ func (a *TopicAdmin) describe(ctx context.Context, names []string) (map[string]t
 			if t.Err != nil {
 				return nil, fmt.Errorf("kafka topic %s: %w", name, t.Err)
 			}
-			st := topicState{partitions: len(t.Partitions), configs: map[string]string{}}
+			st := topicState{id: [16]byte(t.ID), partitions: len(t.Partitions), configs: map[string]string{}}
 			for _, p := range t.Partitions {
 				if n := len(p.Replicas); st.replicas == 0 || n < st.replicas {
 					st.replicas = n
@@ -295,7 +298,7 @@ func (a *TopicAdmin) describe(ctx context.Context, names []string) (map[string]t
 		if len(states) == 0 {
 			return states, nil
 		}
-		resp, err := a.adm.DescribeTopicConfigs(ctx, slices.Sorted(maps.Keys(states))...)
+		resp, err := adm.DescribeTopicConfigs(ctx, slices.Sorted(maps.Keys(states))...)
 		if err != nil {
 			return nil, fmt.Errorf("read kafka topic configs: %w", err)
 		}

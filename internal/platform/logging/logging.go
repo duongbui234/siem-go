@@ -41,6 +41,12 @@ const (
 	KeyRetryIn     = "retry_in"      // chờ trước lần thử kế tiếp
 	KeyFirstOffset = "first_offset"
 	KeyLastOffset  = "last_offset"
+	KeyInstallID   = "install_id"
+	KeyProfile     = "install_profile" // single, lab hay cluster
+	KeyDesignEPS   = "design_eps"      // tải thiết kế, sự kiện mỗi giây
+	KeyLogBytes    = "design_log_bytes"
+	KeyTopicPrefix = "topic_prefix"
+	KeyNote        = "note" // câu người vận hành cần biết về cách cài này
 )
 
 const redacted = "[redacted]"
