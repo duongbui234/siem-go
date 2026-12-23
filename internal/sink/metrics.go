@@ -10,7 +10,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
-// metrics là metric của Event Sink (HLD mục 14, 06-5 mục 3.7). Không nhãn nào mang tenant hay định
+// metrics là metric của Event Sink. Không nhãn nào mang tenant hay định
 // danh (quy-tac-code mục 10).
 type metrics struct {
 	rows         prometheus.Counter
@@ -20,8 +20,8 @@ type metrics struct {
 	dlq          *prometheus.CounterVec // topic, stage
 }
 
-// newMetrics tạo và đăng ký metric. watermarkLag được hỏi mỗi lần Prometheus thu.
-func newMetrics(reg prometheus.Registerer, watermarkLag func() time.Duration) (*metrics, error) {
+// newMetrics tạo và đăng ký metric.
+func newMetrics(reg prometheus.Registerer) (*metrics, error) {
 	m := &metrics{
 		rows: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "siem_sink_rows_total",
@@ -47,13 +47,8 @@ func newMetrics(reg prometheus.Registerer, watermarkLag func() time.Duration) (*
 			Help: "Records written to a dead letter topic, by topic and stage.",
 		}, []string{"topic", "stage"}),
 	}
-	lag := prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "siem_sink_watermark_lag_seconds",
-		Help: "Age of the last watermark acknowledged on sink.watermark.",
-	}, func() float64 { return watermarkLag().Seconds() })
-
 	var errs []error
-	for _, c := range []prometheus.Collector{m.rows, m.batchRows, m.insertTime, m.insertErrors, lag} {
+	for _, c := range []prometheus.Collector{m.rows, m.batchRows, m.insertTime, m.insertErrors} {
 		errs = append(errs, reg.Register(c))
 	}
 	// -target=all: target đăng ký sau dùng lại collector đã có (quy-tac-code mục 10).
@@ -72,6 +67,7 @@ func newMetrics(reg prometheus.Registerer, watermarkLag func() time.Duration) (*
 	return m, nil
 }
 
+// inserted ghi một lần INSERT, thành công hay không; dùng làm writer.Hooks.Inserted.
 func (m *metrics) inserted(rows int, took time.Duration, err error) {
 	m.insertTime.Observe(took.Seconds())
 	if err != nil {

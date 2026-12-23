@@ -22,7 +22,7 @@ if [ -z "$kbroker" ]; then
   echo "lab-topics: không broker Kafka nào chạy (make lab-up)" >&2
   exit 1
 fi
-# Heap nhỏ cho công cụ dòng lệnh: mặc định nó thừa hưởng 512 MB của broker, và ở đây bảy cái chạy
+# Heap nhỏ cho công cụ dòng lệnh: mặc định nó thừa hưởng 512 MB của broker, và ở đây năm cái chạy
 # cùng lúc trong một container.
 kafka() { "${compose[@]}" exec -T -e KAFKA_HEAP_OPTS=-Xmx128m "$kbroker" "/opt/kafka/bin/$1" --bootstrap-server localhost:9092 "${@:2}"; }
 
@@ -31,12 +31,9 @@ h=3600000 # một giờ, ms
 topics=(
   "ingest.raw|48|retention.ms=$((72 * h))"
   "events.norm|48|retention.ms=$((24 * h))"
-  "signals|12|retention.ms=$((7 * 24 * h))"
   "alert|12|retention.ms=$((7 * 24 * h))"
   "ingest.raw.dlq|6|retention.ms=$((14 * 24 * h))"
   "events.norm.dlq|6|retention.ms=$((14 * 24 * h))"
-  # compact giữ watermark mới nhất của mỗi sink; delete sau 1 ngày bỏ sink đã chết lâu.
-  "sink.watermark|1|cleanup.policy=[compact,delete],retention.ms=$((24 * h))"
 )
 common="min.insync.replicas=2,max.message.bytes=1048576"
 

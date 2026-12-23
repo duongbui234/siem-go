@@ -75,15 +75,13 @@ func newAlertCase(ctx context.Context, d Deps) (Service, error) {
 // newEventSink tạo target event-sink từ cấu hình chung.
 func newEventSink(_ context.Context, d Deps) (Service, error) {
 	return sink.New(sink.Config{
-		Kafka:          d.Kafka("event-sink"),
-		Group:          d.Group(sink.Group),
-		Topic:          d.Topics.EventsNorm,
-		DLQTopic:       d.Topics.EventsNormDLQ,
-		WatermarkTopic: d.Config.Kafka.TopicPrefix + sink.TopicWatermark,
+		Kafka:    d.Kafka("event-sink"),
+		Group:    d.Group(sink.Group),
+		Topic:    d.Topics.EventsNorm,
+		DLQTopic: d.Topics.EventsNormDLQ,
 		ClickHouse: chquery.Config{
 			Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
 			Username: d.Config.Sink.ClickHouseUser, Password: d.Config.Sink.ClickHousePassword,
 		},
-		InstanceID: d.InstanceID,
 	}, d.Logger, d.Metrics)
 }

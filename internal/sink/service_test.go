@@ -19,15 +19,13 @@ func TestNew_RejectsMissingConfig(t *testing.T) {
 	valid := sink.Config{
 		Kafka:      kafkax.Config{Brokers: []string{"127.0.0.1:1"}},
 		ClickHouse: chquery.Config{Addr: []string{"127.0.0.1:1"}, Database: "siem", Username: "siem_sink"},
-		InstanceID: "sink-1",
-		Group:      "g", Topic: "t", DLQTopic: "d", WatermarkTopic: "w",
+		Group:      "g", Topic: "t", DLQTopic: "d",
 	}
 	tests := []struct {
 		name  string
 		spoil func(*sink.Config)
 		want  error
 	}{
-		{"thiếu instance ID", func(c *sink.Config) { c.InstanceID = "" }, sink.ErrNoInstanceID},
 		{"thiếu tên topic", func(c *sink.Config) { c.Topic = "" }, sink.ErrNoTopics},
 		{"thiếu địa chỉ ClickHouse", func(c *sink.Config) { c.ClickHouse.Addr = nil }, chquery.ErrNoAddr},
 		{"thiếu broker Kafka", func(c *sink.Config) { c.Kafka.Brokers = nil }, kafkax.ErrNoBrokers},

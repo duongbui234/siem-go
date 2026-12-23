@@ -19,7 +19,6 @@ import (
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/sink/batch"
-	"github.com/duongbui234/siem-go/internal/sink/watermark"
 	"github.com/duongbui234/siem-go/internal/sink/writer"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
@@ -123,23 +122,20 @@ func (p *producer) offsets() []int64 {
 	return out
 }
 
+// fixture là writer nối với kho giả và DLQ giả.
 type fixture struct {
-	store   *store
-	dlq     *producer
-	tracker *watermark.Tracker
-	w       *writer.Writer
+	store *store
+	dlq   *producer
+	w     *writer.Writer
 }
 
-func newFixture(gate func(context.Context) error) *fixture {
+// newFixture dựng writer với kho giả nhận mọi thứ.
+func newFixture() *fixture {
 	f := &fixture{
-		store:   &store{tokens: map[string]bool{}, poison: map[string]bool{}},
-		dlq:     &producer{},
-		tracker: watermark.NewTracker(),
+		store: &store{tokens: map[string]bool{}, poison: map[string]bool{}},
+		dlq:   &producer{},
 	}
-	if gate == nil {
-		gate = func(context.Context) error { return nil }
-	}
-	f.w = writer.New(writer.Config{Topic: "events.norm", DLQTopic: "events.norm.dlq"}, f.store, f.dlq, f.tracker, gate, writer.Hooks{})
+	f.w = writer.New(writer.Config{Topic: "events.norm", DLQTopic: "events.norm.dlq"}, f.store, f.dlq, writer.Hooks{})
 	return f
 }
 
@@ -183,17 +179,12 @@ func check(t *testing.T, what string, want, got any) {
 	}
 }
 
-// Kho chết một lúc: thử lại cùng token có backoff, giữ watermark ở mốc của lần thử đầu tiên, và
-// cuối cùng mỗi sự kiện vào kho đúng một lần.
+// Kho chết một lúc: thử lại cùng token có backoff, và cuối cùng mỗi sự kiện vào kho đúng một lần.
 func TestWrite_RetriesTransientWithSameToken(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(nil)
-		start := time.Now()
+		f := newFixture()
 		f.store.fail = func(n int) error {
-			if mark, _ := f.tracker.Read(); !mark.Equal(start) {
-				t.Errorf("lần thử %d: watermark = %v, muốn đứng ở mốc đầu %v", n, mark, start)
-			}
 			if n <= 12 {
 				return storeErr{errclass.Transient}
 			}
@@ -220,9 +211,6 @@ func TestWrite_RetriesTransientWithSameToken(t *testing.T) {
 				t.Errorf("chờ trước lần %d là %v, muốn trong [%v, %v]", i, gap, full/2, full)
 			}
 		}
-		if !f.tracker.Idle() {
-			t.Error("lô xong mà mốc chưa được gỡ")
-		}
 	})
 }
 
@@ -234,7 +222,7 @@ func TestWrite_BisectsRejectedRow(t *testing.T) {
 		t.Run(fmt.Sprint(bad), func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				f := newFixture(nil)
+				f := newFixture()
 				for _, o := range bad {
 					f.store.poison[id(o)] = true
 				}
@@ -265,7 +253,7 @@ func TestWrite_BisectsRejectedRow(t *testing.T) {
 func TestWrite_RejectsBeforeInsert(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(nil)
+		f := newFixture()
 		f.dlq.onSend = func() {
 			if len(f.store.calls) != 0 {
 				t.Error("INSERT chạy trước khi bản ghi hỏng đã vào DLQ")
@@ -287,7 +275,7 @@ func TestWrite_RejectsBeforeInsert(t *testing.T) {
 func TestWrite_AllRejected(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(nil)
+		f := newFixture()
 		if err := f.w.Write(t.Context(), lot(t, 10, 11, 10, 11)); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
@@ -297,11 +285,11 @@ func TestWrite_AllRejected(t *testing.T) {
 	})
 }
 
-// Lược đồ lệch hay sai quyền: dừng ngay, không thử lại, không gỡ mốc.
+// Lược đồ lệch hay sai quyền: dừng ngay, không thử lại, trả lỗi để người gọi không commit.
 func TestWrite_BugStopsAtOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(nil)
+		f := newFixture()
 		f.store.fail = func(int) error { return storeErr{errclass.Bug} }
 		err := f.w.Write(t.Context(), lot(t, 1, 5))
 		if errclass.Of(err) != errclass.Bug || errors.Is(err, writer.ErrStopped) {
@@ -310,9 +298,6 @@ func TestWrite_BugStopsAtOnce(t *testing.T) {
 		if len(f.store.calls) != 1 || len(f.dlq.letters) != 0 {
 			t.Errorf("%d INSERT, %d bản DLQ; muốn 1 và 0", len(f.store.calls), len(f.dlq.letters))
 		}
-		if f.tracker.Idle() {
-			t.Error("lô chưa xong mà mốc đã bị gỡ")
-		}
 	})
 }
 
@@ -320,7 +305,7 @@ func TestWrite_BugStopsAtOnce(t *testing.T) {
 func TestWrite_RetriesDeadLetter(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(nil)
+		f := newFixture()
 		f.dlq.fail = func(n int) error {
 			if len(f.store.calls) != 0 {
 				t.Error("INSERT chạy khi DLQ chưa nhận bản ghi hỏng")
@@ -342,7 +327,7 @@ func TestWrite_RetriesDeadLetter(t *testing.T) {
 func TestWrite_StopLetsRunningInsertFinish(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(nil)
+		f := newFixture()
 		f.store.duration = func(ctx context.Context) error { return sleep(ctx, 10*time.Second) }
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(time.Second, cancel)
@@ -353,11 +338,11 @@ func TestWrite_StopLetsRunningInsertFinish(t *testing.T) {
 	})
 }
 
-// INSERT treo lúc tắt: bỏ sau 18 s kể từ tín hiệu tắt, mốc còn nguyên vì không biết kho đã ghi chưa.
+// INSERT treo lúc tắt: bỏ sau 18 s kể từ tín hiệu tắt, trả ErrStopped vì không biết kho đã ghi chưa.
 func TestWrite_StopGivesUpHungInsert(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(nil)
+		f := newFixture()
 		f.store.duration = func(ctx context.Context) error { return sleep(ctx, time.Hour) }
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(5*time.Second, cancel)
@@ -367,9 +352,6 @@ func TestWrite_StopGivesUpHungInsert(t *testing.T) {
 		}
 		if took := time.Since(begin); took != 23*time.Second {
 			t.Errorf("Write trả về sau %v, muốn 5 s + 18 s", took)
-		}
-		if f.tracker.Idle() {
-			t.Error("lô bỏ dở mà mốc đã bị gỡ")
 		}
 		if len(f.store.calls) != 1 {
 			t.Errorf("%d lần INSERT, muốn không thử lại khi đang tắt", len(f.store.calls))
@@ -381,7 +363,7 @@ func TestWrite_StopGivesUpHungInsert(t *testing.T) {
 func TestWrite_InsertTimeout(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(nil)
+		f := newFixture()
 		f.store.duration = func(ctx context.Context) error {
 			if len(f.store.calls) == 1 {
 				return sleep(ctx, time.Hour)
@@ -402,7 +384,7 @@ func TestWrite_InsertTimeout(t *testing.T) {
 func TestWrite_StopDuringBackoff(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(nil)
+		f := newFixture()
 		f.store.fail = func(int) error { return storeErr{errclass.Transient} }
 		ctx, cancel := context.WithCancel(t.Context())
 		stop := time.Now().Add(20 * time.Second)
@@ -416,27 +398,10 @@ func TestWrite_StopDuringBackoff(t *testing.T) {
 		if last := f.store.calls[len(f.store.calls)-1].at; last.After(stop) {
 			t.Error("còn INSERT sau tín hiệu tắt")
 		}
-		if f.tracker.Idle() {
-			t.Error("lô bỏ dở mà mốc đã bị gỡ")
-		}
 	})
 }
 
-// Cổng watermark (06-5 mục 3.6) đóng thì không INSERT nào được gửi.
-func TestWrite_WaitsForWatermarkGate(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		open := time.Now().Add(40 * time.Second)
-		f := newFixture(func(ctx context.Context) error { return sleep(ctx, time.Until(open)) })
-		if err := f.w.Write(t.Context(), lot(t, 1, 5)); err != nil {
-			t.Fatalf("Write: %v", err)
-		}
-		if at := f.store.calls[0].at; at.Before(open) {
-			t.Errorf("INSERT lúc %v, trước khi cổng mở %v", at, open)
-		}
-	})
-}
-
+// sleep chờ d hoặc tới khi ctx kết thúc, cho kho giả chạy lâu.
 func sleep(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop()

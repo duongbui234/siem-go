@@ -1,5 +1,5 @@
-// Package writer ghi một lô vào ClickHouse cho tới khi mọi bản ghi của nó nằm ở kho hoặc DLQ
-// (LLD 06-5 mục 3.2): lỗi tạm thời thì thử lại cùng token, lỗi dữ liệu thì chia đôi theo offset
+// Package writer ghi một lô vào ClickHouse cho tới khi mọi bản ghi của nó nằm ở kho hoặc DLQ:
+// lỗi tạm thời thì thử lại cùng token, lỗi dữ liệu thì chia đôi theo offset
 // tới đúng bản ghi hỏng, lỗi lập trình thì dừng.
 package writer
 
@@ -20,27 +20,26 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/sink/batch"
 	"github.com/duongbui234/siem-go/internal/sink/row"
-	"github.com/duongbui234/siem-go/internal/sink/watermark"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // ErrStopped báo lô bị bỏ dở vì đang tắt. Lô giữ nguyên khai báo ở Kafka và được ghi lại đúng dải
-// ở lần chạy sau (06-5 mục 3.4); người gọi không được commit nó.
+// ở lần chạy sau; người gọi không được commit nó.
 var ErrStopped = errors.New("batch left unfinished on shutdown")
 
 const (
 	// insertTimeout bằng max_execution_time của profile siem_sink.
 	insertTimeout = 30 * time.Second
-	// drainTimeout là hạn cho INSERT đang chạy kể từ lúc nhận tín hiệu tắt. Cộng commit và công bố
-	// watermark cuối vẫn dưới shutdown_timeout mặc định 30 s.
+	// drainTimeout là hạn cho INSERT đang chạy kể từ lúc nhận tín hiệu tắt. Cộng commit vẫn dưới
+	// shutdown_timeout mặc định 30 s.
 	drainTimeout   = 18 * time.Second
 	produceTimeout = 30 * time.Second
 	minBackoff     = 100 * time.Millisecond
-	maxBackoff     = 30 * time.Second // HLD mục 15
-	// stage của mọi DeadLetter do Event Sink ghi (06-1 mục 4).
+	maxBackoff     = 30 * time.Second
+	// stage của mọi DeadLetter do Event Sink ghi.
 	stage = "sink"
-	// shard: Phase 1 có một shard nên lô không bị chia (06-5 mục 3.1).
+	// shard: mới có một shard nên lô không bị chia.
 	shard = 0
 )
 
@@ -84,17 +83,14 @@ type Config struct {
 
 // Writer ghi lô. An toàn khi dùng đồng thời cho các partition khác nhau.
 type Writer struct {
-	cfg     Config
-	store   Store
-	dlq     Producer
-	tracker *watermark.Tracker
-	gate    func(context.Context) error
-	hooks   Hooks
+	cfg   Config
+	store Store
+	dlq   Producer
+	hooks Hooks
 }
 
-// New tạo writer. gate chờ tới khi watermark đã công bố còn mới (watermark.Publisher.WaitFresh),
-// được gọi trước mỗi INSERT.
-func New(cfg Config, store Store, dlq Producer, tracker *watermark.Tracker, gate func(context.Context) error, h Hooks) *Writer {
+// New tạo writer ghi vào store và đẩy bản hỏng qua dlq. Hook nào nil thì bỏ qua.
+func New(cfg Config, store Store, dlq Producer, h Hooks) *Writer {
 	if h.Inserted == nil {
 		h.Inserted = func(int, time.Duration, error) {}
 	}
@@ -107,7 +103,7 @@ func New(cfg Config, store Store, dlq Producer, tracker *watermark.Tracker, gate
 	if h.Succeeded == nil {
 		h.Succeeded = func(context.Context, Dependency) {}
 	}
-	return &Writer{cfg: cfg, store: store, dlq: dlq, tracker: tracker, gate: gate, hooks: h}
+	return &Writer{cfg: cfg, store: store, dlq: dlq, hooks: h}
 }
 
 // item là một bản ghi hợp lệ cùng dòng đã đổi của nó.
@@ -121,8 +117,6 @@ type item struct {
 // được chạy nốt trong 18 s, không bắt đầu việc mới, và Write trả ErrStopped nếu lô chưa xong. Lỗi
 // khác là lỗi lập trình hay cấu hình: dừng target.
 func (w *Writer) Write(ctx context.Context, b batch.Batch) error {
-	// Mốc đứng từ đây tới khi lô xong hẳn. Lô bỏ dở giữ mốc lại, xem Mark.Done.
-	mark := w.tracker.Begin()
 	var (
 		good []item
 		bad  []*kgo.Record
@@ -140,15 +134,11 @@ func (w *Writer) Write(ctx context.Context, b batch.Batch) error {
 		good = append(good, item{r, v})
 	}
 	// DLQ trước INSERT: ngược lại, sập ở giữa cộng nâng phiên bản nhận được bản ghi này sẽ bỏ sót
-	// nó, vì token của lô đã có trong kho (06-5 mục 3.2).
+	// nó, vì token của lô đã có trong kho.
 	if err := w.sendDead(ctx, bad); err != nil {
 		return err
 	}
-	if err := w.insert(ctx, b.Partition, b.Range, good); err != nil {
-		return err
-	}
-	mark.Done()
-	return nil
+	return w.insert(ctx, b.Partition, b.Range, good)
 }
 
 // insert ghi các bản ghi nằm trong dải r, chia đôi khi kho từ chối dữ liệu.
@@ -186,9 +176,6 @@ func (w *Writer) insertOnce(ctx context.Context, token string, items []item) err
 	}
 	cols := row.Columns(rows)
 	return w.retry(ctx, ClickHouse, func() error {
-		if err := w.gate(ctx); err != nil {
-			return ErrStopped // gate chỉ lỗi khi ctx kết thúc
-		}
 		ictx, cancel := detach(ctx, insertTimeout)
 		defer cancel()
 		start := time.Now()

@@ -6,7 +6,8 @@ lint:
   use:
     - STANDARD
 breaking:
-  # FILE là mức chặt nhất: bắt cả đổi số trường, đổi kiểu, xoá trường không reserved và đổi
-  # go_package (đổi đường import của gen/ cũng làm vỡ mã Go dùng nó).
+  # WIRE_JSON canh đúng thứ bản N và N-1 chạy cùng lúc cần: đổi số trường, đổi kiểu, đổi tên (JSON),
+  # xoá trường mà không reserved cả số lẫn tên. Xoá cả message hay cả tệp thì không tính là vỡ: không
+  # còn ai gửi nữa. Đổi mã Go do đổi tên message thì trình biên dịch bắt.
   use:
-    - FILE
+    - WIRE_JSON

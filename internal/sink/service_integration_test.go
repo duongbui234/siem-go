@@ -30,7 +30,6 @@ import (
 
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
-	sinkv1 "github.com/duongbui234/siem-go/gen/siem/sink/v1"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -48,18 +47,18 @@ import (
 const poison = "poison"
 
 type world struct {
-	t                         *testing.T
-	db, topic, dlq, wm, group string
-	cl                        *kgo.Client
-	adm                       *kadm.Client
-	next                      []int64 // offset kế tiếp của từng partition, cũng là số event_id
-	search                    *chquery.Client
+	t                     *testing.T
+	db, topic, dlq, group string
+	cl                    *kgo.Client
+	adm                   *kadm.Client
+	next                  []int64 // offset kế tiếp của từng partition, cũng là số event_id
+	search                *chquery.Client
 }
 
 func newWorld(t *testing.T, partitions int32) *world {
 	t.Helper()
 	w := &world{
-		t: t, db: chtest.Database(t), topic: testkit.Topic(t, partitions), dlq: testkit.Topic(t, 1), wm: testkit.Topic(t, 1),
+		t: t, db: chtest.Database(t), topic: testkit.Topic(t, partitions), dlq: testkit.Topic(t, 1),
 		group: testkit.Name(t, "group"), next: make([]int64, partitions),
 	}
 	testkit.ClickHouseExec(t, "ALTER TABLE "+w.db+".events_local ADD CONSTRAINT no_poison CHECK user_name != '"+poison+"'")
@@ -119,8 +118,7 @@ func (w *world) config() sink.Config {
 	return sink.Config{
 		Kafka:      kafkax.Config{Brokers: testkit.KafkaBrokers(), ClientID: "sink-test"},
 		ClickHouse: chtest.Config(w.db, "siem_sink"),
-		InstanceID: testkit.Name(w.t, "sink"),
-		Group:      w.group, Topic: w.topic, DLQTopic: w.dlq, WatermarkTopic: w.wm,
+		Group:      w.group, Topic: w.topic, DLQTopic: w.dlq,
 		// Ngắn hơn mặc định để test nhanh; ngữ nghĩa không đổi.
 		Limits: batch.Limits{Rows: 50_000, Bytes: 64 << 20, Age: 200 * time.Millisecond, TotalBytes: 256 << 20},
 	}
@@ -406,7 +404,7 @@ func TestCrashHelper(t *testing.T) {
 	if err != nil {
 		t.Skip("chỉ chạy như tiến trình con")
 	}
-	w := &world{t: t, db: os.Getenv("SINK_TEST_DB"), topic: os.Getenv("SINK_TEST_TOPIC"), dlq: os.Getenv("SINK_TEST_DLQ"), wm: os.Getenv("SINK_TEST_WM"), group: os.Getenv("SINK_TEST_GROUP")}
+	w := &world{t: t, db: os.Getenv("SINK_TEST_DB"), topic: os.Getenv("SINK_TEST_TOPIC"), dlq: os.Getenv("SINK_TEST_DLQ"), group: os.Getenv("SINK_TEST_GROUP")}
 	var ok atomic.Int32
 	w.start(w.config(), wrap(nil, func(int) {
 		if int(ok.Add(1)) == n {
@@ -446,7 +444,7 @@ func TestSink_KilledAfterInsert(t *testing.T) {
 			defer cancel()
 			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCrashHelper$", "-test.v") //nolint:gosec // G204: chính binary test này
 			child.Env = append(os.Environ(), crashEnv+"="+strconv.Itoa(tt.after),
-				"SINK_TEST_DB="+w.db, "SINK_TEST_TOPIC="+w.topic, "SINK_TEST_DLQ="+w.dlq, "SINK_TEST_WM="+w.wm, "SINK_TEST_GROUP="+w.group)
+				"SINK_TEST_DB="+w.db, "SINK_TEST_TOPIC="+w.topic, "SINK_TEST_DLQ="+w.dlq, "SINK_TEST_GROUP="+w.group)
 			out, err := child.CombinedOutput()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
@@ -596,7 +594,7 @@ func (w *world) evict() {
 	}
 }
 
-// Kho mất trong lúc log vẫn tới: sink báo chưa sẵn sàng, không commit, lag tăng, watermark đứng;
+// Kho mất trong lúc log vẫn tới: sink báo chưa sẵn sàng, không commit, lag tăng;
 // kho sống lại thì ghi hết, không mất, không trùng.
 func TestSink_StoreOutage(t *testing.T) {
 	t.Parallel()
@@ -623,9 +621,6 @@ func TestSink_StoreOutage(t *testing.T) {
 	if got := metric(t, r.reg, "siem_kafka_consumer_lag_records"); got != 400 {
 		t.Errorf("siem_kafka_consumer_lag_records = %v khi kho chết, muốn 400", got)
 	}
-	if got := metric(t, r.reg, "siem_sink_watermark_lag_seconds"); got < 1 {
-		t.Errorf("siem_sink_watermark_lag_seconds = %v khi INSERT chưa xong, muốn tăng", got)
-	}
 
 	p.Restore()
 	w.drained(90 * time.Second)
@@ -642,24 +637,21 @@ func ready(r *running) bool {
 	return rec.Code == http.StatusOK
 }
 
-// Tắt lúc INSERT đang chạy: INSERT xong, commit, rồi mới thoát. Watermark trên topic thật đứng ở
-// trước ingest_time của lô đó trong lúc nó chạy, và lần cuối là tombstone vì sink tắt sạch.
-func TestSink_GracefulStopAndWatermark(t *testing.T) {
+// Tắt lúc INSERT đang chạy: INSERT chạy nốt, commit, rồi mới thoát. Tắt êm không được bỏ dở một lô
+// mà kho đang ghi.
+func TestSink_GracefulStop(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, 1)
 	opt, inserting, release := holdFirst()
 	r := w.start(w.config(), opt)
 	w.produce(0, 40, root)
 	waitFor(t, inserting, "INSERT bắt đầu")
-	insertAt, before := time.Now(), w.end(w.wm)
 	r.cancel()
-	// Có thêm hai lần công bố trong lúc INSERT bị giữ, tức qua ít nhất một nhịp 5 s, dưới hạn tắt 18 s.
-	w.eventually("watermark vẫn được công bố khi đang tắt", 15*time.Second, func() bool { return w.end(w.wm) >= before+2 })
-	releasedAt := time.Now()
+	// Giữ INSERT thêm 2 s: Run mà không chờ nó thì đã trả về trong khoảng này.
 	select {
 	case err := <-r.done:
 		t.Fatalf("Run trả về %v trong lúc INSERT còn chạy", err)
-	default:
+	case <-time.After(2 * time.Second):
 	}
 	if at, meta := w.committed(0); at != 0 || meta != "siem-sink-batch/1|0|39" {
 		t.Errorf("trong lúc INSERT chạy offset commit = %d, metadata %q; muốn 0 và khai báo [0..39]", at, meta)
@@ -672,33 +664,4 @@ func TestSink_GracefulStopAndWatermark(t *testing.T) {
 		t.Errorf("sau khi tắt offset commit = %d, metadata %q; muốn 40 và rỗng", at, meta)
 	}
 	w.exactlyOnce(0)
-
-	msgs := w.read(w.wm)
-	if len(msgs) < 3 {
-		t.Fatalf("%d lần công bố, muốn ít nhất 3", len(msgs))
-	}
-	last := msgs[len(msgs)-1]
-	if last.Value != nil || string(last.Key) != string(msgs[0].Key) {
-		t.Errorf("bản ghi cuối = khoá %q, %d byte; muốn tombstone cùng khoá", last.Key, len(last.Value))
-	}
-	held := 0
-	for _, m := range msgs[:len(msgs)-1] {
-		var v sinkv1.Watermark
-		if err := proto.Unmarshal(m.Value, &v); err != nil {
-			t.Fatalf("giải mã Watermark: %v", err)
-		}
-		if v.GetSchemaVersion() != 1 || v.GetSinkInstanceId() != string(m.Key) {
-			t.Errorf("Watermark = %v, khoá %q", &v, m.Key)
-		}
-		at, mark := v.GetPublishedAt().AsTime(), v.GetWatermark().AsTime()
-		if at.After(insertAt) && at.Before(releasedAt) {
-			held++
-			if mark.After(insertAt) {
-				t.Errorf("công bố lúc %v có W = %v, vượt mốc INSERT %v", at, mark, insertAt)
-			}
-		}
-	}
-	if held == 0 {
-		t.Error("không có lần công bố nào trong lúc INSERT chạy")
-	}
 }

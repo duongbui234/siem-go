@@ -98,7 +98,7 @@ func newInstall(t *testing.T) *install {
 	for _, topic := range []string{names.IngestRaw, names.EventsNorm, names.Alert} {
 		testkit.CreateTopic(t, topic, 3)
 	}
-	for _, topic := range []string{names.IngestRawDLQ, names.EventsNormDLQ, in.prefix + sink.TopicWatermark} {
+	for _, topic := range []string{names.IngestRawDLQ, names.EventsNormDLQ} {
 		testkit.CreateTopic(t, topic, 1)
 	}
 

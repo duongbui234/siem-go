@@ -158,7 +158,7 @@ fi
 # --- 6. Topic của sản phẩm ----------------------------------------------------
 # Một lệnh describe mọi topic thay vì mỗi topic một lệnh: mỗi lệnh là một JVM mất vài giây.
 described=$(kafka kafka-topics.sh --describe 2>/dev/null)
-for entry in ingest.raw:48 events.norm:48 signals:12 alert:12 ingest.raw.dlq:6 events.norm.dlq:6 sink.watermark:1; do
+for entry in ingest.raw:48 events.norm:48 alert:12 ingest.raw.dlq:6 events.norm.dlq:6; do
   name=${entry%%:*} want=${entry##*:}
   # Dòng mẫu: "Topic: alert\tTopicId: …\tPartitionCount: 12\tReplicationFactor: 3\t…".
   have=$(awk -F'\t' -v name="$name" '$1 == "Topic: " name { for (i = 2; i <= NF; i++) if (split($i, kv, ": ") == 2 && kv[1] == "PartitionCount") print kv[2] }' <<<"$described")

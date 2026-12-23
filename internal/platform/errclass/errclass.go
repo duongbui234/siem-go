@@ -22,7 +22,7 @@ import (
 type Class int
 
 const (
-	// Transient là lỗi tự hết: giữ dữ liệu, không tiến offset hay watermark, thử lại có backoff.
+	// Transient là lỗi tự hết: giữ dữ liệu, không tiến offset, thử lại có backoff.
 	Transient Class = iota + 1
 	// Data là lỗi do chính bản ghi: cùng byte sẽ lỗi y hệt; xử lý riêng bản ghi đó rồi đi tiếp.
 	Data
