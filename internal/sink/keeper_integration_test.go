@@ -70,7 +70,7 @@ func TestSink_KeeperLostThenRestored_INV11(t *testing.T) {
 	}
 
 	w.produce(0, 100, root)
-	w.eventually("readyz báo chưa sẵn sàng", 30*time.Second, func() bool { return !ready(r) })
+	w.eventually("readyz 200, clickhouse down", 30*time.Second, func() bool { return dependencyState(r, "clickhouse", "down") })
 	if at, _ := w.committed(0); at != 100 {
 		t.Errorf("offset commit = %d khi bảng chỉ đọc, muốn đứng ở 100", at)
 	}
@@ -82,7 +82,7 @@ func TestSink_KeeperLostThenRestored_INV11(t *testing.T) {
 		t.Fatalf("bước 4: còn %s bảng chỉ đọc", got)
 	}
 	w.drained(90 * time.Second)
-	w.eventually("sẵn sàng trở lại", 10*time.Second, func() bool { return ready(r) })
+	w.eventually("clickhouse up trở lại", 10*time.Second, func() bool { return dependencyState(r, "clickhouse", "up") })
 	if err := r.stop(); err != nil {
 		t.Errorf("Run = %v, muốn nil", err)
 	}
@@ -103,7 +103,7 @@ func TestSink_TableBeingRestarted_INV11(t *testing.T) {
 
 	testkit.ClickHouseExec(t, "DETACH TABLE "+w.db+".events")
 	w.produce(0, 100, root)
-	w.eventually("readyz báo chưa sẵn sàng", 30*time.Second, func() bool { return !ready(r) })
+	w.eventually("readyz 200, clickhouse down", 30*time.Second, func() bool { return dependencyState(r, "clickhouse", "down") })
 	select {
 	case err := <-r.done:
 		t.Fatalf("Run = %v khi bảng vắng mặt, muốn chờ", err)
@@ -115,7 +115,7 @@ func TestSink_TableBeingRestarted_INV11(t *testing.T) {
 
 	testkit.ClickHouseExec(t, "ATTACH TABLE "+w.db+".events")
 	w.drained(60 * time.Second)
-	w.eventually("sẵn sàng trở lại", 10*time.Second, func() bool { return ready(r) })
+	w.eventually("clickhouse up trở lại", 10*time.Second, func() bool { return dependencyState(r, "clickhouse", "up") })
 	if err := r.stop(); err != nil {
 		t.Errorf("Run = %v, muốn nil", err)
 	}

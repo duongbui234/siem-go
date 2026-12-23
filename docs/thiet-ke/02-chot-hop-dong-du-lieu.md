@@ -434,13 +434,14 @@ Hai hàm ở `internal/storage/chquery`; khoá của kết quả `JoinOCSF` xế
 
 ### 3.11 `alertcase`
 
-Sống tới 1.9, nên chỉ sửa phần tối thiểu: hai bảng sang schema `siem`, khoá chính bỏ `tenant_id`, khoá của topic `alert` là mã cảnh báo dạng hex, API bỏ `api_tenant` và trường `tenant_id`. Từ ticket 23, lúc khởi động nó chờ PostgreSQL như `event-sink` chờ kho; trước đó vẫn thoát như hôm nay.
+Sống tới 1.9, nên chỉ sửa phần tối thiểu: hai bảng sang schema `siem`, khoá chính bỏ `tenant_id`, khoá của topic `alert` là mã cảnh báo dạng hex, API bỏ `api_tenant` và trường `tenant_id`. Lúc khởi động nó chờ PostgreSQL như `event-sink` chờ kho: cổng REST mở ngay và trả 503 tới khi kho được kiểm (đúng bản cài, đủ bảng); kiểm không đạt thì thoát.
 
 ### 3.12 `/readyz`
 
 ```go
 func (p *Probe) SetReady(ready bool)                   // target đã khởi động, cổng của nó còn mở
 func (p *Probe) SetDependency(name string, up bool)    // vào thân /readyz và siem_dependency_up
+func (c *Checker) SetInstall(profile, note string)     // kiểu cài và câu cảnh báo trong thân
 ```
 
 | Tình huống | Mã | Thân |
@@ -453,7 +454,9 @@ func (p *Probe) SetDependency(name string, up bool)    // vào thân /readyz và
 
 - Cổng quản trị phục vụ trước khi target chạy. Chưa target nào đăng ký cũng là chưa khởi động xong, nên 503: trước đó khe này trả 200 khi cửa syslog chưa mở.
 - Phụ thuộc chỉ có trong thân **sau** lần dùng đầu tiên. Nhiều target cùng dùng một hệ thì "down" thắng.
-- Trạng thái đến từ việc thật: INSERT, commit, ghi Kafka. Cổng quản trị không tự hỏi hệ nào, nên hệ treo không làm nó treo theo. **Cái mất:** `ingest` chạy riêng mà không có log nào đi qua thì không biết Kafka chết.
+- Trạng thái đến từ việc thật: INSERT, commit, ghi Kafka. Cổng quản trị không tự hỏi hệ nào, nên hệ treo không làm nó treo theo. **Cái mất:** target rảnh không biết hệ của nó chết: `ingest` không có log đi qua, bên đọc Kafka không có bản ghi mới (`Poll` chờ, không báo lỗi). Thân khi đó vẫn ghi trạng thái của lần dùng cuối.
+- Trước khi topic được kiểm thì chưa target nào đọc hay ghi, nên Guard báo `kafka` cho mọi target dùng nó.
+- Một lần ghi Kafka chưa trả lời sau 30 giây bị coi là `down` (`ingest`, `normalizer`): bản đã gửi không huỷ được (TD-27), chờ lỗi trả về thì có thể không bao giờ có.
 
 ### 3.13 Nền thử
 

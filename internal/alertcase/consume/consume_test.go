@@ -133,17 +133,24 @@ func start(t *testing.T, store recorder, batches ...[]*kgo.Record) *fixture {
 	return f
 }
 
-func (f *fixture) readyz(t *testing.T) int {
+// readyz trả mã của /readyz và trạng thái postgres trong thân.
+func (f *fixture) readyz(t *testing.T) (code int, postgres string) {
 	t.Helper()
 	w := httptest.NewRecorder()
 	f.ready.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
-	return w.Code
+	var body struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("thân /readyz %q: %v", w.Body, err)
+	}
+	return w.Code, body.Dependencies["postgres"]
 }
 
 var errRefused = &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
 
 // PostgreSQL chết 7 phút: WARN mỗi lần thử, ERROR đúng một lần khi quá 5 phút, INFO khi hồi phục;
-// trong lúc đó không commit và /readyz 503 (06-7 mục 8, quy-tac-code mục 4).
+// trong lúc đó không commit, /readyz vẫn 200 với postgres "down" (LLD 02 mục 3.12).
 //
 // Các mốc suy từ backoff 100 ms gấp đôi tới 10 s: lần thử thứ 8 ở 12,7 s, rồi cứ 10 s một lần.
 func TestRun_LongOutageLogsErrorOnce(t *testing.T) {
@@ -162,8 +169,8 @@ func TestRun_LongOutageLogsErrorOnce(t *testing.T) {
 		if got := f.topic.offsets(); len(got) != 0 {
 			t.Errorf("đã commit %v khi kho chưa ghi được", got)
 		}
-		if got := f.readyz(t); got != http.StatusServiceUnavailable {
-			t.Errorf("/readyz trong sự cố = %d, muốn 503", got)
+		if code, pg := f.readyz(t); code != http.StatusOK || pg != "down" {
+			t.Errorf("/readyz trong sự cố = %d, postgres %q; muốn 200, down", code, pg)
 		}
 
 		time.Sleep(3 * time.Minute)
@@ -171,8 +178,8 @@ func TestRun_LongOutageLogsErrorOnce(t *testing.T) {
 		if diff := cmp.Diff([]int64{41}, f.topic.offsets()); diff != "" {
 			t.Errorf("offset đã commit (-muốn +nhận):\n%s", diff)
 		}
-		if got := f.readyz(t); got != http.StatusOK {
-			t.Errorf("/readyz sau hồi phục = %d, muốn 200", got)
+		if code, pg := f.readyz(t); code != http.StatusOK || pg != "up" {
+			t.Errorf("/readyz sau hồi phục = %d, postgres %q; muốn 200, up", code, pg)
 		}
 		if err := f.stop(); err != nil {
 			t.Errorf("Run = %v, muốn nil", err)
@@ -228,7 +235,7 @@ func TestRun_ShortOutageHasNoError(t *testing.T) {
 }
 
 // Sự cố kéo qua nhiều bản ghi: PostgreSQL chập chờn rồi từ chối giá trị của bản ghi 1 (bỏ qua), bản
-// ghi 2 ghi được. Lần ghi được đó phải đóng sự cố, nếu không /readyz kẹt 503 dù kho đã bình thường.
+// ghi 2 ghi được. Lần ghi được đó phải đóng sự cố, nếu không /readyz kẹt "down" dù kho đã bình thường.
 func TestRun_OutageEndsAtNextStoredRecord(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -240,8 +247,8 @@ func TestRun_OutageEndsAtNextStoredRecord(t *testing.T) {
 		}, []*kgo.Record{record(t, 1), record(t, 2)})
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if got := f.readyz(t); got != http.StatusOK {
-			t.Errorf("/readyz sau khi ghi được = %d, muốn 200", got)
+		if _, pg := f.readyz(t); pg != "up" {
+			t.Errorf("postgres trong /readyz sau khi ghi được = %q, muốn up", pg)
 		}
 		if diff := cmp.Diff([]int64{1, 2}, f.topic.offsets()); diff != "" {
 			t.Errorf("offset đã commit (-muốn +nhận):\n%s", diff)

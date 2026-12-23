@@ -3,7 +3,11 @@ package health_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/platform/health"
 )
@@ -13,38 +17,160 @@ func readyz(t *testing.T, c *health.Checker) (int, string) {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	c.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
-	return rec.Code, rec.Body.String()
+	return rec.Code, strings.TrimSuffix(rec.Body.String(), "\n")
 }
 
-// /readyz chỉ 200 khi có target đã đăng ký, mọi target đã báo sẵn sàng và tiến trình chưa tắt. Ca
-// "chưa đăng ký" là khe lúc khởi động: cổng quản trị đã phục vụ mà chưa target nào chạy, trả 200 ở
-// đó là mời bộ cân bằng tải gửi log vào một cổng chưa mở.
-func TestReadyz(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		name  string
-		setup func(*health.Checker)
-		code  int
-		body  string
-	}{
-		{"chưa target nào đăng ký", func(*health.Checker) {}, http.StatusServiceUnavailable, "not ready: no target registered\n"},
-		{"có target chưa sẵn sàng", func(c *health.Checker) {
-			c.Probe("b")
-			c.Probe("a")
-		}, http.StatusServiceUnavailable, "not ready: a,b\n"},
-		{"mọi target sẵn sàng", func(c *health.Checker) { c.Probe("a").SetReady(true) }, http.StatusOK, "ready\n"},
-		{"đang tắt", func(c *health.Checker) {
-			c.Probe("a").SetReady(true)
-			c.ShuttingDown()
-		}, http.StatusServiceUnavailable, "shutting down\n"},
-	} {
+// readyCase là một hàng của bảng ở LLD 02 mục 3.12: dựng trạng thái, rồi mã và thân phải trả.
+type readyCase struct {
+	name  string
+	setup func(*health.Checker)
+	code  int
+	body  string
+}
+
+// run dựng một Checker kiểu lab cho từng ca và so câu trả lời của /readyz.
+func run(t *testing.T, cases []readyCase) {
+	t.Helper()
+	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			c := health.NewChecker(nil)
 			tt.setup(c)
 			if code, body := readyz(t, c); code != tt.code || body != tt.body {
-				t.Errorf("/readyz = %d %q, muốn %d %q", code, body, tt.code, tt.body)
+				t.Errorf("/readyz = %d %s\nmuốn %d %s", code, body, tt.code, tt.body)
 			}
 		})
 	}
+}
+
+// lab đặt kiểu cài của Checker như app đặt lúc khởi động.
+func lab(c *health.Checker) { c.SetInstall("lab", "") }
+
+// /readyz chỉ nói tiến trình có nhận việc được không. Kho hay Kafka chết vẫn là 200, chỉ đổi thân:
+// hạ /readyz vì một hệ dùng chung thì bộ cân bằng tải loại mọi bản cùng lúc (ADR-0029).
+func TestReadyz_StoreDown(t *testing.T) {
+	t.Parallel()
+	run(t, []readyCase{
+		{
+			name: "chạy bình thường",
+			setup: func(c *health.Checker) {
+				lab(c)
+				p := c.Probe("ingest-gateway")
+				p.SetReady(true)
+				p.SetDependency("kafka", true)
+			},
+			code: http.StatusOK, body: `{"status":"ready","profile":"lab","dependencies":{"kafka":"up"}}`,
+		},
+		{
+			name: "kho chết",
+			setup: func(c *health.Checker) {
+				lab(c)
+				p := c.Probe("event-sink")
+				p.SetReady(true)
+				p.SetDependency("kafka", true)
+				p.SetDependency("clickhouse", false)
+			},
+			code: http.StatusOK, body: `{"status":"ready","profile":"lab","dependencies":{"clickhouse":"down","kafka":"up"}}`,
+		},
+		{
+			name: "hai target chung một hệ, một bên thấy chết",
+			setup: func(c *health.Checker) {
+				lab(c)
+				a, b := c.Probe("a"), c.Probe("b")
+				a.SetReady(true)
+				b.SetReady(true)
+				a.SetDependency("kafka", false)
+				b.SetDependency("kafka", true)
+			},
+			code: http.StatusOK, body: `{"status":"ready","profile":"lab","dependencies":{"kafka":"down"}}`,
+		},
+		{
+			name: "hệ chưa dùng lần nào thì không có trong thân",
+			setup: func(c *health.Checker) {
+				lab(c)
+				c.Probe("a").SetReady(true)
+			},
+			code: http.StatusOK, body: `{"status":"ready","profile":"lab"}`,
+		},
+		{
+			name: "target chưa khởi động xong",
+			setup: func(c *health.Checker) {
+				lab(c)
+				c.Probe("event-sink")
+				c.Probe("alert-case")
+				c.Probe("normalizer").SetReady(true)
+			},
+			code: http.StatusServiceUnavailable, body: `{"status":"not_ready","waiting":["alert-case","event-sink"],"profile":"lab"}`,
+		},
+		{
+			// Khe lúc khởi động: cổng quản trị đã phục vụ mà chưa target nào chạy. Trả 200 ở đó là
+			// mời bộ cân bằng tải gửi log vào một cổng chưa mở.
+			name: "chưa target nào đăng ký", setup: lab,
+			code: http.StatusServiceUnavailable, body: `{"status":"not_ready","profile":"lab"}`,
+		},
+		{
+			name: "kiểu một máy",
+			setup: func(c *health.Checker) {
+				c.SetInstall("single", "this installation does not survive losing its machine")
+				c.Probe("a").SetReady(true)
+			},
+			code: http.StatusOK, body: `{"status":"ready","profile":"single","note":"this installation does not survive losing its machine"}`,
+		},
+	})
+}
+
+// Đang tắt là 503 dù mọi target còn sẵn sàng và mọi hệ còn sống.
+func TestReadyz_ShuttingDown503(t *testing.T) {
+	t.Parallel()
+	run(t, []readyCase{{
+		name: "đang tắt",
+		setup: func(c *health.Checker) {
+			lab(c)
+			p := c.Probe("a")
+			p.SetReady(true)
+			p.SetDependency("postgres", true)
+			c.ShuttingDown()
+		},
+		code: http.StatusServiceUnavailable, body: `{"status":"stopping","profile":"lab","dependencies":{"postgres":"up"}}`,
+	}})
+}
+
+// siem_dependency_up có một chuỗi số cho mỗi (target, hệ) đã dùng, để báo động biết ai thấy hệ nào
+// chết; thân /readyz chỉ gộp theo hệ.
+func TestChecker_DependencyMetric(t *testing.T) {
+	t.Parallel()
+	c := health.NewChecker(nil)
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(c)
+	sink, normalizer := c.Probe("event-sink"), c.Probe("normalizer")
+	if got := series(t, reg); got != "" {
+		t.Errorf("trước lần dùng đầu đã có số đo:\n%s", got)
+	}
+	sink.SetDependency("clickhouse", true)
+	sink.SetDependency("clickhouse", false)
+	normalizer.SetDependency("kafka", true)
+	want := "siem_dependency_up clickhouse event-sink 0\nsiem_dependency_up kafka normalizer 1\n"
+	if got := series(t, reg); got != want {
+		t.Errorf("số đo:\n%s\nmuốn:\n%s", got, want)
+	}
+}
+
+// series trả mỗi chuỗi số của reg một dòng "tên giá-trị-nhãn… giá-trị"; nhãn theo thứ tự tên.
+func series(t *testing.T, reg *prometheus.Registry) string {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	var out strings.Builder
+	for _, f := range families {
+		for _, m := range f.GetMetric() {
+			out.WriteString(f.GetName())
+			for _, l := range m.GetLabel() {
+				out.WriteString(" " + l.GetValue())
+			}
+			out.WriteString(" " + strconv.FormatFloat(m.GetGauge().GetValue(), 'g', -1, 64) + "\n")
+		}
+	}
+	return out.String()
 }

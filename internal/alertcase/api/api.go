@@ -60,6 +60,9 @@ type Config struct {
 	// CursorKey ký con trỏ phân trang; rỗng thì sinh ngẫu nhiên, con trỏ chết cùng tiến trình
 	// (06-7 việc mở 4).
 	CursorKey []byte
+	// Ready báo kho đã được kiểm (đúng bản cài, đủ bảng). false thì mọi yêu cầu đã xác thực nhận
+	// 503. nil: luôn sẵn. Gọi từ goroutine của yêu cầu.
+	Ready func() bool
 }
 
 // token68 không gồm khoảng trắng hay xuống dòng: token dán kèm "\n" vào biến môi trường sẽ không
@@ -73,9 +76,21 @@ type Handler struct {
 	log      *slog.Logger
 	seconds  prometheus.ObserverVec
 	cursors  cursorCodec
+	ready    func() bool // nil: luôn sẵn
 }
 
 var errUnauthenticated = errors.New("no valid bearer token")
+
+// errNotReady là nguyên nhân của 503 khi kho chưa được kiểm; chỉ đi vào log.
+var errNotReady = errors.New("the alert store has not been checked yet")
+
+// unavailable là phản hồi khi không đọc được kho: client thử lại sau.
+func unavailable(cause error) *apiError {
+	return &apiError{
+		status: http.StatusServiceUnavailable, kind: contract.ProblemUnavailable,
+		title: "Tạm thời không đọc được cảnh báo", detail: "Thử lại sau", cause: cause,
+	}
+}
 
 // New kiểm cấu hình và tạo handler của cổng REST. Token sai dạng thì lỗi ngay lúc khởi động thay vì
 // để mọi yêu cầu 401.
@@ -89,6 +104,7 @@ func New(cfg Config) (*Handler, error) {
 		log:      cfg.Log,
 		seconds:  cfg.Seconds,
 		cursors:  cursorCodec{key: cfg.CursorKey},
+		ready:    cfg.Ready,
 	}
 	if len(h.cursors.key) == 0 {
 		h.cursors.key = make([]byte, sha256.Size)
@@ -177,6 +193,9 @@ func (h *Handler) handle(r *http.Request) ([]byte, *apiError) {
 			title: "Phương thức không được hỗ trợ", detail: "Đường dẫn này chỉ nhận GET",
 		}
 	}
+	if h.ready != nil && !h.ready() {
+		return nil, unavailable(errNotReady)
+	}
 	return h.listAlerts(r)
 }
 
@@ -232,10 +251,7 @@ func (h *Handler) listAlerts(r *http.Request) ([]byte, *apiError) {
 	alerts, err := h.alerts.List(ctx, after, limit+1)
 	if err != nil {
 		if errclass.Of(err) == errclass.Transient {
-			return nil, &apiError{
-				status: http.StatusServiceUnavailable, kind: contract.ProblemUnavailable,
-				title: "Tạm thời không đọc được cảnh báo", detail: "Thử lại sau", cause: err,
-			}
+			return nil, unavailable(err)
 		}
 		return nil, internalError(err)
 	}

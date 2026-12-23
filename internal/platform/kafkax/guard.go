@@ -47,7 +47,15 @@ type Guard struct {
 	missingLimit time.Duration
 	// ids là mã thấy lần đầu của từng topic; chỉ goroutine của Run đụng tới.
 	ids map[string][16]byte
+	// onKafka nhận kết quả mỗi lần hỏi lúc khởi động; nil thì không ai nghe.
+	onKafka func(up bool)
 }
+
+// OnKafka đăng ký hàm nhận kết quả mỗi lần Guard hỏi Kafka trước khi topic đạt: false khi không
+// hỏi được. Lúc Kafka chết từ đầu thì chưa target nào đọc hay ghi, nên đây là chỗ duy nhất biết.
+// Sau khi Ready đóng thì không gọi nữa: trạng thái đến từ việc thật của target (LLD 02 mục 3.12).
+// Gọi trước Run; f chạy trong goroutine của Run nên không được chặn.
+func (g *Guard) OnKafka(f func(up bool)) { g.onKafka = f }
 
 // NewGuard tạo Guard cho các topic của want, tên đã ghép tiền tố, mỗi topic một phần tử. log nhận
 // các dòng chờ Kafka, để người vận hành biết vì sao tiến trình chưa nhận việc. Chưa kết nối gì:
@@ -93,6 +101,9 @@ func (g *Guard) verify(ctx context.Context, adm *kadm.Client) error {
 	var missingSince time.Time
 	for wait := verifyFirstWait; ; wait = min(2*wait, verifyMaxWait) {
 		states, err := g.describe(ctx, adm)
+		if g.onKafka != nil && ctx.Err() == nil {
+			g.onKafka(err == nil)
+		}
 		pause := wait
 		switch {
 		case ctx.Err() != nil:

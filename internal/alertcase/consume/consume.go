@@ -106,7 +106,7 @@ func NewLoop(c Source, s Recorder, gate *install.Gate, m *Metrics, log *slog.Log
 // dịch, tuần tự theo thứ tự đọc; offset của cả lô commit một lần sau khi mọi cảnh báo trong đó đã
 // ghi. Sập ở giữa thì lô được đọc lại, signal_id đã có nên không đổi kết quả (06-7 mục 3 bước 5).
 //
-// p về chưa sẵn sàng trong lúc kho không dùng được, và sẵn sàng lại khi ghi được.
+// Kho hay Kafka không dùng được thì báo vào p bằng SetDependency; /readyz không đổi mã.
 func (l *Loop) Run(ctx context.Context, p *health.Probe) error {
 	for {
 		recs, err := l.kafka.Poll(ctx)
@@ -138,7 +138,7 @@ func (l *Loop) Run(ctx context.Context, p *health.Probe) error {
 				break // tắt: bản ghi vừa rồi đã xong, phần còn lại đọc lại lần sau
 			}
 		}
-		if err := l.commit(ctx, recs[:done]); err != nil {
+		if err := l.commit(ctx, p, recs[:done]); err != nil {
 			return err
 		}
 		if errors.Is(stop, errStopping) {
@@ -152,7 +152,7 @@ func (l *Loop) Run(ctx context.Context, p *health.Probe) error {
 
 // commit ghi offset của phần đã xong trong lô; chạy cả khi đang tắt vì phần đó đã bền ở PostgreSQL.
 // Lỗi commit thường chỉ log: lô được đọc lại. Riêng topic bị tạo lại thì trả lỗi để dừng target.
-func (l *Loop) commit(ctx context.Context, recs []*kgo.Record) error {
+func (l *Loop) commit(ctx context.Context, p *health.Probe, recs []*kgo.Record) error {
 	if len(recs) == 0 {
 		l.kafka.AllowRebalance()
 		return nil
@@ -164,8 +164,13 @@ func (l *Loop) commit(ctx context.Context, recs []*kgo.Record) error {
 			return err
 		}
 		// Không mất và không đếm hai lần: lô được đọc lại và mọi signal_id đã có.
+		if errclass.Of(err) == errclass.Transient && !errors.Is(err, kafkax.ErrFenced) {
+			p.SetDependency(health.Kafka, false)
+		}
 		l.log.WarnContext(ctx, "commit alert offsets", logging.KeyError, err, logging.KeyCount, len(recs))
+		return nil
 	}
+	p.SetDependency(health.Kafka, true)
 	return nil
 }
 
@@ -232,7 +237,7 @@ func (l *Loop) skip(ctx context.Context, r *kgo.Record, reason error) {
 }
 
 // record ghi hit, thử lại không giới hạn khi kho tạm thời không dùng được. Không giới hạn số lần
-// vì bỏ cuộc là mất cảnh báo; lag và /readyz cho người vận hành thấy.
+// vì bỏ cuộc là mất cảnh báo; lag, /readyz và siem_dependency_up cho người vận hành thấy.
 func (l *Loop) record(ctx context.Context, p *health.Probe, hit Hit) (store.Outcome, error) {
 	for backoff := minBackoff; ; backoff = min(backoff*2, maxBackoff) {
 		// Tách khỏi việc huỷ của ctx: giao dịch đang chạy khi có lệnh tắt được làm nốt, thay vì
@@ -241,9 +246,9 @@ func (l *Loop) record(ctx context.Context, p *health.Probe, hit Hit) (store.Outc
 		out, err := l.store.Record(wctx, hit.Alert, hit.SignalID)
 		cancel()
 		if err == nil {
+			p.SetDependency(health.Postgres, true)
 			if o, was := l.outage.Recovered(time.Now()); was {
 				l.log.InfoContext(ctx, "alert store recovered", logging.KeyCount, o.Failures, logging.KeyDuration, o.Duration)
-				p.SetReady(true)
 			}
 			return out, nil
 		}
@@ -253,7 +258,7 @@ func (l *Loop) record(ctx context.Context, p *health.Probe, hit Hit) (store.Outc
 		if ctx.Err() != nil {
 			return 0, errStopping
 		}
-		p.SetReady(false)
+		p.SetDependency(health.Postgres, false)
 		o := l.outage.Failed(time.Now())
 		attrs := []any{
 			logging.KeyError, err, logging.KeyCount, o.Failures,

@@ -241,11 +241,19 @@ func (p *Publisher) release(source string, size int64) {
 }
 
 // Stalled báo có bản ghi đang chờ mà Kafka không trả kết quả nào trong after tính tới now.
-// Gateway dùng nó để hạ /readyz khi Kafka không ghi được quá 30 s.
+// Gateway dùng nó để báo Kafka "down" khi không ghi được quá 30 s.
 func (p *Publisher) Stalled(now time.Time, after time.Duration) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.used > 0 && now.Sub(p.lastProgress) > after
+}
+
+// Acked báo Kafka đã xác nhận ít nhất một bản ghi từ khi Publisher được tạo. Gateway dùng nó để
+// không nói Kafka "up" trước khi từng ghi được gì.
+func (p *Publisher) Acked() bool {
+	p.counter.mu.Lock()
+	defer p.counter.mu.Unlock()
+	return len(p.counter.counts) > 0
 }
 
 // AckCounter đếm bản ghi đã được Kafka xác nhận theo (nguồn, giờ UTC của received_at) (F-04).

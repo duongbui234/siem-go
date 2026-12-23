@@ -206,6 +206,9 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 				t.Fatalf("Run = %v khi Kafka chết lúc khởi động, muốn chờ", runErr)
 			default:
 			}
+			if _, body := a.get("/readyz"); !strings.Contains(body, `"kafka":"down"`) {
+				t.Errorf("/readyz = %s khi Kafka chết lúc khởi động, muốn kafka \"down\"", body)
+			}
 			// Chuỗi số đo theo nguồn chỉ có khi một bản ghi của nguồn đã vào hàng đợi, tức đã được đọc.
 			if _, body := a.get("/metrics"); strings.Contains(body, "siem_ingest_queue_bytes{source=") {
 				t.Errorf("cửa nhận đã đọc log trước khi topic được kiểm:\n%s", grep(body, "siem_ingest_queue"))

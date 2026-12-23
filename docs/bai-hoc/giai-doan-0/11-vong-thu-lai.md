@@ -64,7 +64,7 @@ if len(missing) > 0 {                                          // missing = ["fs
 Đầu vào thứ hai: kho đang khởi động lại. `inspect` trả `connection refused`, `errclass.Of` xếp nó là `Transient`, và vòng lặp chờ:
 
 ```go
-s.deps.failed(ctx, writer.ClickHouse, err, backoff) // log WARN, readyz chuyển sang chưa sẵn sàng
+s.deps.failed(ctx, writer.ClickHouse, err, backoff) // log WARN, /readyz vẫn 200, thân ghi clickhouse "down" (bài 23)
 t := time.NewTimer(backoff)
 select {
 case <-ctx.Done(): // có lệnh tắt → trả ngay

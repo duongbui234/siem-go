@@ -99,7 +99,8 @@ func startTarget(t *testing.T, cfg alertcase.Config) *target {
 		tg.done <- err
 	}()
 	t.Cleanup(func() { cancel(); <-stopped })
-	eventually(t, "target sẵn sàng", func() bool { return tg.readyz() == http.StatusOK })
+	// /readyz 200 có trước khi kho được kiểm; chờ postgres "up" thì REST mới trả dữ liệu.
+	eventually(t, "target sẵn sàng, kho đã kiểm", func() bool { return tg.postgres() == "up" })
 	tg.url = "http://" + svc.Addr().String()
 	return tg
 }
@@ -122,10 +123,21 @@ func (tg *target) wait(t *testing.T) error {
 	}
 }
 
-func (tg *target) readyz() int {
+// postgres trả trạng thái postgres trong thân /readyz; rỗng khi /readyz không phải 200 hay chưa
+// dùng PostgreSQL lần nào. Đòi 200: PostgreSQL chết không được làm target thôi sẵn sàng.
+func (tg *target) postgres() string { return postgresState(tg.ready) }
+
+// postgresState đọc trạng thái postgres từ /readyz mà ready phục vụ.
+func postgresState(ready http.Handler) string {
 	w := httptest.NewRecorder()
-	tg.ready.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", nil))
-	return w.Code
+	ready.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", nil))
+	var body struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+		return ""
+	}
+	return body.Dependencies["postgres"]
 }
 
 type alertView struct {
@@ -387,7 +399,7 @@ func TestService_AlertToAPI_KT09(t *testing.T) {
 	}
 }
 
-// PostgreSQL mất rồi có lại: không commit, không mất cảnh báo, /readyz phản ánh đúng.
+// PostgreSQL mất rồi có lại: không commit, không mất cảnh báo, /readyz vẫn 200 và thân nói đúng.
 func TestService_PostgresOutage(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
@@ -398,7 +410,7 @@ func TestService_PostgresOutage(t *testing.T) {
 
 	proxy.Cut()
 	e.produce(t, alertRecord(t, "ip:45.9.1.2", window, window))
-	eventually(t, "/readyz 503 khi PostgreSQL chết", func() bool { return tg.readyz() == http.StatusServiceUnavailable })
+	eventually(t, "/readyz 200, postgres down", func() bool { return tg.postgres() == "down" })
 	if status, _ := tg.get(t, apiToken, ""); status != http.StatusServiceUnavailable {
 		t.Errorf("GET /v1/alerts khi PostgreSQL chết = %d, muốn 503", status)
 	}
@@ -411,8 +423,8 @@ func TestService_PostgresOutage(t *testing.T) {
 	if status, alerts := tg.get(t, apiToken, ""); status != http.StatusOK || len(alerts) != 1 || alerts[0].HitCount != 1 {
 		t.Errorf("GET sau sự cố = %d %+v; muốn 1 cảnh báo hit_count 1", status, alerts)
 	}
-	if tg.readyz() != http.StatusOK {
-		t.Error("/readyz vẫn 503 sau khi hồi phục")
+	if got := tg.postgres(); got != "up" {
+		t.Errorf("postgres trong /readyz sau hồi phục = %q, muốn up", got)
 	}
 	if s := tg.logs.String(); !strings.Contains(s, "alert store recovered") {
 		t.Errorf("log thiếu dòng hồi phục:\n%s", s)
@@ -429,7 +441,7 @@ func TestService_StopDuringOutage(t *testing.T) {
 	tg := startTarget(t, cfg)
 	proxy.Cut()
 	e.produce(t, alertRecord(t, "ip:45.9.1.2", window, window))
-	eventually(t, "/readyz 503", func() bool { return tg.readyz() == http.StatusServiceUnavailable })
+	eventually(t, "/readyz 200, postgres down", func() bool { return tg.postgres() == "down" })
 	if err := tg.stop(t); err != nil {
 		t.Errorf("Run khi tắt giữa sự cố = %v, muốn nil", err)
 	}
@@ -466,7 +478,8 @@ func TestService_BugStopsWithoutSkipping(t *testing.T) {
 }
 
 // TestStartup_InstallID: danh tính trong cấu hình khớp database thì chạy; lệch mã, lệch kiểu cài
-// hay database chưa được cài thì từ chối ngay lúc khởi động, lỗi nêu cả hai giá trị.
+// hay database chưa được cài thì Run trả lỗi ngay sau khi PostgreSQL trả lời, trước khi ghi hay
+// phục vụ gì, lỗi nêu cả hai giá trị.
 func TestStartup_InstallID(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
@@ -497,40 +510,70 @@ func TestStartup_InstallID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := e.cfg
 			tt.edit(&cfg)
-			svc, err := alertcase.New(t.Context(), cfg, slog.New(slog.DiscardHandler), prometheus.NewRegistry())
-			if err == nil {
-				if err := svc.Close(t.Context()); err != nil {
-					t.Errorf("Close: %v", err)
-				}
-			}
+			err := runUntilChecked(t, cfg)
 			if len(tt.want) == 0 {
 				if err != nil {
-					t.Errorf("New = %v, muốn khởi động được", err)
+					t.Errorf("Run = %v, muốn khởi động được", err)
 				}
 				return
 			}
 			if err == nil {
-				t.Fatal("New = nil, muốn từ chối")
+				t.Fatal("kho được chấp nhận, muốn Run trả lỗi")
 			}
 			for _, w := range tt.want {
 				if !strings.Contains(err.Error(), w) {
-					t.Errorf("New = %q, muốn nêu %s", err, w)
+					t.Errorf("Run = %q, muốn nêu %s", err, w)
 				}
 			}
 		})
 	}
 }
 
-// TestNew_FailsWithoutMigration: database chưa migrate thì hỏng lúc khởi động và nói phải chạy
+// TestRun_FailsWithoutMigration: database chưa migrate thì hỏng lúc khởi động và nói phải chạy
 // lệnh nào, không đợi tới cảnh báo đầu tiên.
-func TestNew_FailsWithoutMigration(t *testing.T) {
+func TestRun_FailsWithoutMigration(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
 	dsn, _ := testkit.PostgresDatabase(t)
 	cfg := e.cfg
 	cfg.PostgresDSN = dsn
-	if _, err := alertcase.New(t.Context(), cfg, slog.New(slog.DiscardHandler), prometheus.NewRegistry()); err == nil || !strings.Contains(err.Error(), "siemctl migrate up") {
-		t.Errorf("New trên database trống = %v, muốn lỗi nhắc siemctl migrate up", err)
+	if err := runUntilChecked(t, cfg); err == nil || !strings.Contains(err.Error(), "siemctl migrate up") {
+		t.Errorf("Run trên database trống = %v, muốn lỗi nhắc siemctl migrate up", err)
+	}
+}
+
+// runUntilChecked chạy target tới khi nó quyết xong về kho: trả lỗi của Run khi kho bị từ chối, hay
+// tắt target và trả lỗi lúc tắt khi kho được chấp nhận. New hỏng thì bài hỏng.
+func runUntilChecked(t *testing.T, cfg alertcase.Config) error {
+	t.Helper()
+	svc, err := alertcase.New(t.Context(), cfg, slog.New(slog.DiscardHandler), prometheus.NewRegistry())
+	if err != nil {
+		t.Fatalf("alertcase.New: %v", err)
+	}
+	defer func() {
+		if err := svc.Close(context.Background()); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	}()
+	checker := health.NewChecker(nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	probe := checker.Probe("alert-case")
+	go func() { done <- svc.Run(ctx, probe) }()
+	deadline := time.After(waitLimit)
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-deadline:
+			t.Fatalf("sau %s chưa quyết về kho", waitLimit)
+		case <-time.After(50 * time.Millisecond):
+			if postgresState(checker.Handler()) == "up" {
+				cancel()
+				return <-done
+			}
+		}
 	}
 }
 

@@ -39,8 +39,9 @@ const allTargets = "all"
 // Service là một target đang chạy.
 type Service interface {
 	// Run chạy tới khi ctx bị huỷ, làm xong việc dở theo đúng ngữ nghĩa Ack và commit
-	// (dùng context.WithoutCancel với hạn riêng), rồi trả về. Gọi p.SetReady(true) khi
-	// sẵn sàng nhận việc. Trả lỗi khi chưa bị huỷ nghĩa là target hỏng: cả tiến trình tắt.
+	// (dùng context.WithoutCancel với hạn riêng), rồi trả về. Gọi p.SetReady(true) khi đã khởi
+	// động và mở cổng của mình, kể cả khi hệ ngoài chưa trả lời; trạng thái hệ ngoài báo bằng
+	// p.SetDependency. Trả lỗi khi chưa bị huỷ nghĩa là target hỏng: cả tiến trình tắt.
 	Run(ctx context.Context, p *health.Probe) error
 	// Close đóng kết nối của target; app gọi sau khi Run đã trả về.
 	Close(ctx context.Context) error
@@ -202,6 +203,9 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		Config: cfg, Logger: base, Metrics: reg,
 		Topics: kafkax.NewNames(cfg.Kafka.TopicPrefix), KafkaDial: o.kafkaDial, accepted: accepted,
 	}
+	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
+	p.checker.SetInstall(string(cfg.Install.Profile), installNote(cfg.Install.Profile))
+	reg.MustRegister(p.checker) // siem_dependency_up
 	// Guard dựng trước target, vì mọi client Kafka của target phải mang kênh Ready của nó từ đầu.
 	guard, err := topicGuard(selected, deps, log)
 	if err != nil {
@@ -210,6 +214,8 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	var watch func(context.Context) error
 	if guard != nil {
 		deps.ready = guard.Ready()
+		// Lúc Kafka chết từ đầu thì chưa target nào đọc hay ghi: chỉ Guard biết.
+		guard.OnKafka(p.reportKafka)
 		watch = func(ctx context.Context) error {
 			if err := guard.Run(ctx); err != nil {
 				return fmt.Errorf("topic guard: %w (install.profile=%s)", err, cfg.Install.Profile)
@@ -217,7 +223,6 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 			return nil
 		}
 	}
-	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
 	if err := p.create(ctx, selected, deps); err != nil {
 		return err
 	}
@@ -231,6 +236,14 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	adm.stop()
 	log.InfoContext(ctx, "stopped", logging.KeyDuration, time.Since(p.stopping))
 	return err
+}
+
+// installNote là câu /readyz nói kèm cho kiểu cài không chịu được mất máy; rỗng cho kiểu khác.
+func installNote(profile install.Profile) string {
+	if profile == install.Single {
+		return "this installation does not survive losing its machine"
+	}
+	return ""
 }
 
 // logInstallation ghi một dòng cho biết tiến trình nghĩ mình đang ở bản cài nào, để người vận
@@ -295,9 +308,11 @@ type process struct {
 }
 
 type running struct {
-	name string
-	svc  Service
-	log  *slog.Logger // logger đã gắn target của riêng target này
+	name  string
+	svc   Service
+	log   *slog.Logger // logger đã gắn target của riêng target này
+	probe *health.Probe
+	kafka bool // target có khai topic, tức có dùng Kafka
 }
 
 type result struct {
@@ -316,9 +331,23 @@ func (p *process) create(ctx context.Context, ts []Target, d Deps) error {
 			p.closeCreated(ctx)
 			return fmt.Errorf("create target %s: %w", t.Name, err)
 		}
-		p.services = append(p.services, running{name: t.Name, svc: svc, log: td.Logger})
+		// Probe đăng ký ngay khi target được tạo, tức là đủ trước khi target nào chạy: nếu không,
+		// target đầu báo sẵn sàng lúc probe của target sau chưa có, và /readyz (cùng mốc "ready")
+		// bật sớm.
+		p.services = append(p.services, running{name: t.Name, svc: svc, log: td.Logger, probe: p.checker.Probe(t.Name), kafka: t.Topics != nil})
 	}
 	return nil
+}
+
+// reportKafka ghi trạng thái Kafka mà Guard thấy lúc khởi động cho mọi target dùng Kafka. Sau khi
+// topic đạt, Guard thôi báo và mỗi target tự báo từ lần đọc, ghi của nó. Chỉ gọi sau create; đọc
+// p.services, không đổi nó.
+func (p *process) reportKafka(up bool) {
+	for _, r := range p.services {
+		if r.kafka {
+			r.probe.SetDependency(health.Kafka, up)
+		}
+	}
 }
 
 // closeCreated đóng mọi target đã tạo khi Run bỏ dở trước lúc chạy, trong hạn tắt.
@@ -375,14 +404,8 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error, watch func(
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan result, len(p.services))
-	// Đăng ký đủ probe trước khi chạy target nào: nếu không, target đầu báo sẵn sàng khi
-	// probe của target sau chưa có, và /readyz (cùng mốc "ready") bật sớm.
-	probes := make([]*health.Probe, len(p.services))
-	for i, r := range p.services {
-		probes[i] = p.checker.Probe(r.name)
-	}
-	for i, r := range p.services {
-		go func() { results <- result{name: r.name, err: r.svc.Run(runCtx, probes[i])} }()
+	for _, r := range p.services {
+		go func() { results <- result{name: r.name, err: r.svc.Run(runCtx, r.probe)} }()
 	}
 	var watched chan error // nil khi không có Guard: nhánh select của nó không bao giờ chạy
 	if watch != nil {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -811,7 +812,7 @@ func TestSink_StoreOutage(t *testing.T) {
 		w.produce(1, 10, root)
 		<-tick.C
 	}
-	w.eventually("readyz báo chưa sẵn sàng", 20*time.Second, func() bool { return !ready(r) })
+	w.eventually("readyz 200, clickhouse down", 20*time.Second, func() bool { return dependencyState(r, "clickhouse", "down") })
 	if at, _ := w.committed(0); at != 50 {
 		t.Errorf("offset commit = %d khi kho chết, muốn đứng ở 50", at)
 	}
@@ -821,17 +822,25 @@ func TestSink_StoreOutage(t *testing.T) {
 
 	p.Restore()
 	w.drained(90 * time.Second)
-	w.eventually("sẵn sàng trở lại", 10*time.Second, func() bool { return ready(r) })
+	w.eventually("clickhouse up trở lại", 10*time.Second, func() bool { return dependencyState(r, "clickhouse", "up") })
 	if err := r.stop(); err != nil {
 		t.Errorf("Run = %v, muốn nil", err)
 	}
 	w.exactlyOnce(0)
 }
 
-func ready(r *running) bool {
+// dependencyState báo /readyz của sink vẫn 200 và thân nói hệ dep đang ở trạng thái state ("up",
+// "down"). Đòi 200 ở cả hai: kho chết không được làm sink thôi sẵn sàng (LLD 02 mục 3.12).
+func dependencyState(r *running, dep, state string) bool {
 	rec := httptest.NewRecorder()
 	r.checker.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(r.t.Context(), http.MethodGet, "/readyz", nil))
-	return rec.Code == http.StatusOK
+	var body struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		r.t.Fatalf("thân /readyz %q: %v", rec.Body, err)
+	}
+	return rec.Code == http.StatusOK && body.Dependencies[dep] == state
 }
 
 // Tắt lúc INSERT đang chạy: INSERT chạy nốt, commit, rồi mới thoát. Tắt êm không được bỏ dở một lô

@@ -21,9 +21,26 @@ const connectTimeout = 5 * time.Second
 // ErrNoDSN là lỗi mở pool khi cấu hình không có DSN.
 var ErrNoDSN = errors.New("postgres dsn not configured")
 
-// Open tạo pool và ping một lần trong hạn; lỗi thì đóng pool và trả lỗi.
-// Người gọi đóng pool bằng Close khi target tắt.
+// Open tạo pool và ping một lần trong hạn; lỗi thì đóng pool và trả lỗi. Cho người gọi cần
+// PostgreSQL ngay, như siemctl. Người gọi đóng pool bằng Close.
 func Open(ctx context.Context, dsn logging.Secret) (*pgxpool.Pool, error) {
+	pool, err := NewPool(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	if err := pool.Ping(pingCtx); err != nil {
+		cc := pool.Config().ConnConfig
+		pool.Close()
+		return nil, fmt.Errorf("ping postgres %s:%d: %w", cc.Host, cc.Port, err)
+	}
+	return pool, nil
+}
+
+// NewPool tạo pool mà chưa kết nối: cho target phải khởi động được khi PostgreSQL đang chết và tự
+// chờ nó (LLD 02 mục 3.11). Lỗi chỉ khi DSN thiếu hay hỏng. Người gọi đóng pool bằng Close.
+func NewPool(ctx context.Context, dsn logging.Secret) (*pgxpool.Pool, error) {
 	if dsn == "" {
 		return nil, ErrNoDSN
 	}
@@ -37,12 +54,6 @@ func Open(ctx context.Context, dsn logging.Secret) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create postgres pool: %w", err)
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, connectTimeout)
-	defer cancel()
-	if err := pool.Ping(pingCtx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("ping postgres %s:%d: %w", cfg.ConnConfig.Host, cfg.ConnConfig.Port, err)
 	}
 	return pool, nil
 }

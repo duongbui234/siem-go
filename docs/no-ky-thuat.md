@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 24/12/2026 (3):** trả TD-19.
+
 **Thay đổi 24/12/2026 (2):** thêm TD-27.
 
 **Thay đổi 24/12/2026:** trả TD-22 và TD-25.
@@ -42,7 +44,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-16 | Luật dạng "ít hơn N" báo sai trên cửa sổ đang mở | Lát cắt đầu chỉ có luật "ít nhất N" | Giai đoạn 3 | Vàng | Sẽ sinh ở giai đoạn 1 |
 | TD-17 | Token khử trùng của khối ghi dùng tên topic, không có mã topic: tạo lại topic thì dữ liệu mới bị ClickHouse bỏ im lặng | Chưa từng tạo lại topic trên dữ liệu muốn giữ. Đã sửa: token theo công thức `block-v2` của ADR-0024; `TestSink_TopicRecreated_INV11` đỏ trên mã cũ (100 trong 200 dòng) | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-18 | 48 partition cho topic chính: khối quá nhỏ, cửa sổ khử trùng chỉ khoảng 7 phút | Tính cho 50.000 EPS của kiến trúc cũ. Đã sửa: hai topic chính 12 partition, danh sách nằm trong `kafkax.Topics` | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
-| TD-19 | Kafka nghẽn 30 giây thì cửa nhận hạ `/readyz`; có ba bản thì cả ba cùng bị loại | Lúc đó chỉ có một bản | Giai đoạn 0 | Đỏ | Đang nợ |
+| TD-19 | Kafka nghẽn 30 giây thì cửa nhận hạ `/readyz`; có ba bản thì cả ba cùng bị loại | Lúc đó chỉ có một bản. Đã sửa: `/readyz` chỉ 503 khi chính tiến trình không nhận việc được; hệ ngoài nằm trong thân và `siem_dependency_up` | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-20 | Bảng sự kiện không có `topic_id`, `partition`, `offset`: không đối soát được | Chưa có việc đối soát. Đã thêm ba cột (migration `0004`), tốn khoảng 0,58 byte mỗi dòng | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-21 | `events.norm` chỉ giữ 24 giờ: ClickHouse chết lâu hơn thì mất phần đã chuẩn hoá | Tiết kiệm đĩa lab. Đã sửa: giữ 72 giờ theo dung lượng ở tải thiết kế, tối đa 7 ngày | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-22 | Test `TestService_StopDuringOutage` trong `internal/alertcase` đỏ một lần trên CI ngày 22/12/2026, chạy lại thì xanh | `testkit.Topic` trả về trước khi mọi broker biết topic mới, nên lần ghi chuẩn bị gặp `UNKNOWN_TOPIC_OR_PARTITION`. Đã sửa: `testkit.Topic` chờ từng broker, producer của `kafkax` không bỏ bản ghi vì broker chưa biết topic, linter cấm client trần trong test | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |

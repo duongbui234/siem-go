@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/duongbui234/siem-go/internal/normalize/catalog"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -25,10 +26,13 @@ const (
 	// drainTimeout là hạn cho lô dở khi tắt: produce lần cuối và commit.
 	// Nhỏ hơn shutdown_timeout mặc định 30 s để còn thời gian Close.
 	drainTimeout = 10 * time.Second
-	// produceTimeout giới hạn một lần ProduceSync, để Kafka treo không giữ lô mãi mà được
-	// thử lại có backoff và báo chưa sẵn sàng.
+	// produceTimeout giới hạn một lần ghi, để Kafka treo không giữ lô mãi mà được thử lại có
+	// backoff.
 	produceTimeout = 30 * time.Second
 	maxBackoff     = 10 * time.Second
+	// stallAfter là lúc một lần ghi chưa trả lời bị coi là Kafka chết trong /readyz. Cần đồng hồ
+	// riêng vì bản ghi đã gửi không huỷ được (TD-27): lời gọi có thể treo quá produceTimeout.
+	stallAfter = 30 * time.Second
 )
 
 // Config là cấu hình của target normalizer.
@@ -173,6 +177,9 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Recor
 			return err
 		}
 		// Không mất dữ liệu: lô sẽ được đọc lại và produce lại cùng event_id.
+		if errclass.Of(err) == errclass.Transient && !errors.Is(err, kafkax.ErrFenced) {
+			p.SetDependency(health.Kafka, false)
+		}
 		s.log.WarnContext(ctx, "commit ingest.raw offsets", logging.KeyError, err, logging.KeyCount, len(recs))
 	}
 	return nil
@@ -198,7 +205,15 @@ func (s *Service) produce(ctx context.Context, p *health.Probe, out []outgoing) 
 			recs[i] = o.rec
 		}
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+		marked := make(chan struct{})
+		stall := time.AfterFunc(stallAfter, func() {
+			p.SetDependency(health.Kafka, false)
+			close(marked)
+		})
 		errs := s.prod.ProduceEach(pctx, recs...)
+		if !stall.Stop() {
+			<-marked // đã chạy: chờ nó xong để kết quả thật bên dưới không bị nó đè
+		}
 		cancel()
 
 		var left []outgoing
@@ -221,7 +236,7 @@ func (s *Service) produce(ctx context.Context, p *health.Probe, out []outgoing) 
 			}
 		}
 		if len(left) == 0 {
-			p.SetReady(true)
+			p.SetDependency(health.Kafka, true)
 			return true, nil
 		}
 		out = left
@@ -233,7 +248,7 @@ func (s *Service) produce(ctx context.Context, p *health.Probe, out []outgoing) 
 			return false, nil
 		}
 		// Kafka không nhận (Transient): dừng partition, không commit.
-		p.SetReady(false)
+		p.SetDependency(health.Kafka, false)
 		s.log.WarnContext(ctx, "produce events.norm, retrying", logging.KeyError, failed, logging.KeyCount, len(out), logging.KeyDuration, backoff)
 		t := time.NewTimer(backoff)
 		select {

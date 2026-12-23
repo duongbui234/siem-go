@@ -34,8 +34,8 @@ const (
 	// handshakeTimeout giới hạn bắt tay TLS, để kết nối mở rồi im không giữ goroutine mãi
 	// (T-22; con số chưa đo).
 	handshakeTimeout = 10 * time.Second
-	// stallAfter: Kafka không trả kết quả nào quá ngần này khi có bản ghi chờ thì /readyz
-	// lỗi để LB rút gateway.
+	// stallAfter: Kafka không trả kết quả nào quá ngần này khi có bản ghi chờ thì /readyz ghi
+	// kafka "down".
 	stallAfter = 30 * time.Second
 	// drainTimeout là hạn chờ producer xả hàng đợi khi tắt.
 	drainTimeout = 20 * time.Second
@@ -229,7 +229,10 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	return nil
 }
 
-// watchKafka hạ /readyz khi Kafka không xác nhận gì quá stallAfter, nâng lại khi hồi phục.
+// watchKafka báo trạng thái Kafka mỗi giây, từ việc ghi ingest.raw: quá stallAfter không có kết
+// quả nào khi có bản ghi chờ là "down", còn lại là "up" kể từ lần xác nhận đầu. /readyz không đổi mã:
+// Kafka nghẽn là nghẽn cho mọi bản, hạ nó thì bộ cân bằng tải loại hết (ADR-0029). Chưa có log nào
+// đi qua thì không báo gì, nên cửa nhận rảnh không biết Kafka chết.
 func (g *Gateway) watchKafka(ctx context.Context, p *health.Probe) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
@@ -241,15 +244,18 @@ func (g *Gateway) watchKafka(ctx context.Context, p *health.Probe) {
 		case now := <-t.C:
 			s := g.pub.Stalled(now, stallAfter)
 			switch {
+			case s:
+				p.SetDependency(health.Kafka, false)
+			case g.pub.Acked():
+				p.SetDependency(health.Kafka, true)
+			}
+			switch {
 			case s && !stalled:
-				g.log.WarnContext(ctx, "kafka not acknowledging, gateway not ready", logging.KeyDuration, stallAfter)
+				g.log.WarnContext(ctx, "kafka not acknowledging", logging.KeyDependency, health.Kafka, logging.KeyDuration, stallAfter)
 			case !s && stalled:
-				g.log.InfoContext(ctx, "kafka acknowledging again, gateway ready")
+				g.log.InfoContext(ctx, "kafka acknowledging again", logging.KeyDependency, health.Kafka)
 			}
-			if s != stalled {
-				stalled = s
-				p.SetReady(!s)
-			}
+			stalled = s
 		}
 	}
 }

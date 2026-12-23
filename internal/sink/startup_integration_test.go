@@ -97,7 +97,7 @@ func TestStartup_StoreDownWaits(t *testing.T) {
 	cfg := w.config()
 	cfg.ClickHouse.Addr = []string{p.Addr()}
 	r := w.start(cfg)
-	w.eventually("readyz báo chưa sẵn sàng", 20*time.Second, func() bool { return !ready(r) })
+	w.eventually("readyz 200, clickhouse down", 20*time.Second, func() bool { return dependencyState(r, "clickhouse", "down") })
 	select {
 	case err := <-r.done:
 		t.Fatalf("Run đã thoát khi kho chưa trả lời: %v", err)
@@ -109,7 +109,7 @@ func TestStartup_StoreDownWaits(t *testing.T) {
 
 	p.Restore()
 	w.drained(60 * time.Second)
-	w.eventually("sẵn sàng trở lại", 10*time.Second, func() bool { return ready(r) })
+	w.eventually("clickhouse up trở lại", 10*time.Second, func() bool { return dependencyState(r, "clickhouse", "up") })
 	if err := r.stop(); err != nil {
 		t.Errorf("Run = %v, muốn nil", err)
 	}
