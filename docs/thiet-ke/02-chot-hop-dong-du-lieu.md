@@ -375,7 +375,7 @@ func JoinOCSF(ocsfJSON, rawData, unmappedJSON []byte) ([]byte, error)
 func IPText(ip netip.Addr) string
 ```
 
-`raw_data` có thể chứa byte không phải UTF-8; JSON không chở được nên `JoinOCSF` thay các byte đó bằng U+FFFD. Bản đúng từng byte luôn nằm ở cột `raw_data`. `chquery.Query` bỏ tham số tenant và phần đặt `SQL_siem_tenants`.
+Hai hàm ở `internal/storage/chquery`; khoá của kết quả `JoinOCSF` xếp theo bảng chữ cái. `raw_data` có thể chứa byte không phải UTF-8; JSON không chở được nên `JoinOCSF` thay các byte đó bằng U+FFFD. Bản đúng từng byte luôn nằm ở cột `raw_data`. Cột chuỗi trích từ log (`user_name`, `device_hostname`) cũng thay như vậy, vì protobuf từ chối byte hỏng (T-40). `chquery.Query` bỏ tham số tenant và phần đặt `SQL_siem_tenants`.
 
 ### 3.11 `alertcase`
 

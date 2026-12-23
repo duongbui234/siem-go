@@ -253,9 +253,10 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event
 			n.m.reservedStripped.WithLabelValues(parserName).Inc()
 		}
 	}
-	if len(ev.Unmapped) == 0 {
-		ev.Unmapped = nil
-	}
+	// Phần chưa hiểu và dòng gốc đi bằng trường riêng, không nằm thêm lần nữa trong ocsf_json: cả
+	// hai nặng và nén kém, mà lúc đọc chquery.JoinOCSF ghép lại được.
+	unmapped := unmappedJSON(ev.Unmapped)
+	ev.Unmapped = nil
 
 	eventTime := receivedAt
 	if ev.Time != 0 {
@@ -268,7 +269,6 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event
 	ev.Metadata.UID = hex.EncodeToString(env.GetEventId())
 	ev.Metadata.TenantUID = tid.String() // lớp 3: luôn từ envelope
 	ev.Metadata.LogName = strings.ToLower(strings.TrimPrefix(env.GetChannel().String(), "CHANNEL_"))
-	ev.RawData = string(env.GetPayload())
 	ev.Siem = &ocsf.Siem{
 		TenantID:        tid.String(),
 		SourceID:        env.GetSourceId(),
@@ -303,7 +303,7 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event
 		Columns:         columns(&ev),
 		OcsfJson:        marshal(ev),
 		RawData:         env.GetPayload(),
-		UnmappedJson:    unmappedJSON(ev.Unmapped),
+		UnmappedJson:    unmapped,
 		ParseError:      parseErr,
 		TimeSuspect:     timeSuspect,
 		Traceparent:     env.GetTraceparent(),
@@ -348,8 +348,8 @@ func validUTF8(s string) string {
 	return string([]rune(s))
 }
 
-// marshal ghi JSON không thoát < > &: raw_data syslog bắt đầu bằng "<PRI>", thoát HTML làm
-// cột khó đọc mà không được gì vì ocsf_json không bao giờ nhúng vào HTML.
+// marshal ghi JSON không thoát < > &: giá trị lấy từ log hay có các ký tự này, thoát HTML làm cột
+// khó đọc mà không được gì vì ocsf_json không bao giờ nhúng vào HTML.
 func marshal(v any) []byte {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)

@@ -22,9 +22,6 @@ type Column struct {
 }
 
 // Inserter ghi lô theo cột vào ClickHouse. An toàn khi dùng đồng thời.
-//
-// Nó không nhận tenant.ID như Query vì một lô chứa nhiều tenant: tenant là một cột, và người gọi
-// đã đối chiếu nó với khoá Kafka trước khi gửi (LLD 06-13 mục 3, 06-5 mục 3.2).
 type Inserter struct{ conn driver.Conn }
 
 // OpenInserter tạo pool mà chưa kết nối, để Event Sink khởi động được khi kho đang dừng: lỗi kết
@@ -102,7 +99,7 @@ func insertSQL(table, dedupToken string, cols []Column) (string, error) {
 }
 
 // Error là lỗi của Insert. Nó không bao giờ mang thông điệp của máy chủ: thông điệp loại
-// VIOLATED_CONSTRAINT chứa giá trị của dòng, tức log của tenant (T-17).
+// VIOLATED_CONSTRAINT chứa giá trị của dòng, tức nội dung log (T-17).
 type Error struct {
 	Code  int32  // mã lỗi ClickHouse; 0 khi lỗi ở phía client
 	Name  string // tên mã, ví dụ TOO_MANY_PARTS; rỗng khi Code là 0 hoặc mã lạ

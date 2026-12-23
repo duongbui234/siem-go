@@ -29,8 +29,10 @@ func TypeUID(classUID, activityID uint32) uint64 {
 // Event là một sự kiện OCSF. Thứ tự trường là thứ tự khoá trong ocsf_json; encoding/json
 // ghi theo thứ tự này nên cùng sự kiện luôn ra cùng byte (golden test so được).
 //
-// Parser chỉ điền phần OCSF và Unmapped. Metadata.TenantUID, Metadata.UID, RawData và Siem
-// do Normalizer ghi đè từ envelope sau khi parser trả về (T-19, 06-5 mục 2.3).
+// Parser chỉ điền phần OCSF và Unmapped. Metadata.TenantUID, Metadata.UID và Siem do Normalizer
+// ghi đè từ envelope sau khi parser trả về (T-19). Sự kiện OCSF đầy đủ còn có raw_data và unmapped:
+// hai phần đó đi và nằm ở trường riêng (NormalizedEvent.raw_data, unmapped_json), Normalizer bỏ
+// Unmapped trước khi ghi ocsf_json, và chquery.JoinOCSF ghép lại lúc đọc (LLD 02 mục 3.10).
 type Event struct {
 	ClassUID     uint32            `json:"class_uid"`
 	CategoryUID  uint32            `json:"category_uid"`
@@ -46,7 +48,6 @@ type Event struct {
 	Device       *Device           `json:"device,omitempty"`
 	Service      *Service          `json:"service,omitempty"`
 	Metadata     Metadata          `json:"metadata"`
-	RawData      string            `json:"raw_data,omitempty"`
 	Unmapped     map[string]string `json:"unmapped,omitempty"` // encoding/json sắp khoá map, nên vẫn tất định
 	Siem         *Siem             `json:"siem,omitempty"`
 }

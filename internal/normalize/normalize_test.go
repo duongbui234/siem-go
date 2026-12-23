@@ -111,6 +111,7 @@ func record(t *testing.T, key string, env *ingestv1.RawRecord) normalize.Record 
 // view là phần của NormalizedEvent được so trong golden: OCSF đầy đủ cộng các trường envelope.
 type view struct {
 	OCSF         json.RawMessage `json:"ocsf"`
+	Unmapped     string          `json:"unmapped_json,omitempty"`
 	Time         string          `json:"time"`
 	ClassUID     uint32          `json:"class_uid"`
 	StatusID     uint32          `json:"status_id"`
@@ -129,6 +130,7 @@ func viewOf(t *testing.T, ev *eventv1.NormalizedEvent) view {
 	t.Helper()
 	v := view{
 		OCSF:         ev.GetOcsfJson(),
+		Unmapped:     ev.GetUnmappedJson(),
 		Time:         ev.GetTime().AsTime().Format(time.RFC3339Nano),
 		ClassUID:     ev.GetClassUid(),
 		StatusID:     ev.GetStatusId(),
@@ -243,8 +245,8 @@ func TestProcess_SSHDFailedPassword(t *testing.T) {
 			TenantUID string `json:"tenant_uid"`
 			Product   struct{ Name string }
 		}
-		RawData  string            `json:"raw_data"`
-		Unmapped map[string]string `json:"unmapped"`
+		RawData  *string         `json:"raw_data"`
+		Unmapped json.RawMessage `json:"unmapped"`
 	}
 	if err := json.Unmarshal(ev.GetOcsfJson(), &o); err != nil {
 		t.Fatalf("ocsf_json không phải JSON: %v", err)
@@ -264,8 +266,12 @@ func TestProcess_SSHDFailedPassword(t *testing.T) {
 	if o.Metadata.Version != "1.10.0" || o.Metadata.TenantUID != "acme" || o.Metadata.UID != hex.EncodeToString(ev.GetEventId()) || o.Metadata.Product.Name != "OpenSSH" {
 		t.Errorf("metadata = %+v, muốn version 1.10.0, tenant_uid acme, uid = event_id hex", o.Metadata)
 	}
-	if o.RawData != line || o.Unmapped["ssh_version"] != "ssh2" {
-		t.Errorf("raw_data, unmapped = %q, %v; muốn dòng gốc và ssh_version ssh2", o.RawData, o.Unmapped)
+	// Dòng gốc và phần chưa hiểu đi bằng trường riêng, không nằm thêm lần nữa trong ocsf_json.
+	if string(ev.GetRawData()) != line || ev.GetUnmappedJson() != `{"ssh_version":"ssh2"}` {
+		t.Errorf("raw_data, unmapped_json = %q, %s; muốn dòng gốc và ssh_version ssh2", ev.GetRawData(), ev.GetUnmappedJson())
+	}
+	if o.RawData != nil || o.Unmapped != nil {
+		t.Errorf("ocsf_json còn raw_data hay unmapped: %s", ev.GetOcsfJson())
 	}
 	if ev.GetTenantId() != "acme" || ev.GetOcsfVersion() != "1.10.0" || ev.GetParser() != "sshd" {
 		t.Errorf("envelope = tenant %q, ocsf %q, parser %q", ev.GetTenantId(), ev.GetOcsfVersion(), ev.GetParser())
@@ -511,17 +517,13 @@ func TestProcess_SystemFieldsComeFromEnvelope_T19(t *testing.T) {
 			UID       string
 			Version   string
 		}
-		Unmapped map[string]string
-		Siem     map[string]any
+		Siem map[string]any
 	}
 	if err := json.Unmarshal(ev.GetOcsfJson(), &o); err != nil {
 		t.Fatalf("ocsf_json: %v", err)
 	}
 	if o.Metadata.TenantUID != "acme" || o.Metadata.UID != hex.EncodeToString(ev.GetEventId()) || o.Metadata.Version != "1.10.0" {
 		t.Errorf("metadata = %+v, muốn giá trị từ envelope", o.Metadata)
-	}
-	if diff := cmp.Diff(map[string]string{"ok": "1"}, o.Unmapped); diff != "" {
-		t.Errorf("unmapped (-muốn +nhận):\n%s", diff)
 	}
 	if o.Siem["tenant_id"] != "acme" || o.Siem["parse_error"] != nil {
 		t.Errorf("siem = %v, muốn tenant_id acme, không parse_error", o.Siem)
