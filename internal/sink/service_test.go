@@ -13,12 +13,14 @@ import (
 )
 
 // Seam: sink.New. Thiếu cấu hình thì tiến trình dừng lúc khởi động với lỗi nêu đúng thứ thiếu.
+// Thiếu tên topic cũng dừng: không có tên mặc định để lặng lẽ rơi về.
 func TestNew_RejectsMissingConfig(t *testing.T) {
 	t.Parallel()
 	valid := sink.Config{
 		Kafka:      kafkax.Config{Brokers: []string{"127.0.0.1:1"}},
 		ClickHouse: chquery.Config{Addr: []string{"127.0.0.1:1"}, Database: "siem", Username: "siem_sink"},
 		InstanceID: "sink-1",
+		Group:      "g", Topic: "t", DLQTopic: "d", WatermarkTopic: "w",
 	}
 	tests := []struct {
 		name  string
@@ -26,6 +28,7 @@ func TestNew_RejectsMissingConfig(t *testing.T) {
 		want  error
 	}{
 		{"thiếu instance ID", func(c *sink.Config) { c.InstanceID = "" }, sink.ErrNoInstanceID},
+		{"thiếu tên topic", func(c *sink.Config) { c.Topic = "" }, sink.ErrNoTopics},
 		{"thiếu địa chỉ ClickHouse", func(c *sink.Config) { c.ClickHouse.Addr = nil }, chquery.ErrNoAddr},
 		{"thiếu broker Kafka", func(c *sink.Config) { c.Kafka.Brokers = nil }, kafkax.ErrNoBrokers},
 	}

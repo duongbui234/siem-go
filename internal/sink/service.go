@@ -1,5 +1,5 @@
 // Package sink là Event Sink: đọc events.norm, ghi ClickHouse theo lô rồi mới commit offset, và công
-// bố watermark cho Detection (LLD 06-5 mục 3, HLD mục 8.3).
+// bố watermark cho Detection.
 //
 // Bảo đảm: mỗi sự kiện đã nằm trong events.norm có mặt trong kho đúng một lần, hoặc trong
 // events.norm.dlq, kể cả khi tiến trình chết ở bất kỳ điểm nào. Nó dựa trên ba điều: commit chỉ sau
@@ -32,17 +32,15 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
-// Tên topic và consumer group theo HLD mục 9.
+// Tên gốc; app ghép tiền tố của bản cài vào trước.
 const (
-	TopicInput     = "events.norm"
-	TopicDLQ       = "events.norm.dlq"
 	TopicWatermark = "sink.watermark"
 	Group          = "event-sink"
 )
 
 const (
 	// parallelInserts: mỗi INSERT tạo part mới, quá nhiều cùng lúc thì ClickHouse gộp không kịp
-	// (06-5 mục 3.1, tạm, đo ở Phase 3).
+	// (con số tạm, chưa đo).
 	parallelInserts = 4
 	// commitTimeout là hạn một lần commit. Khi tắt chỉ thử đúng một lần.
 	commitTimeout = 5 * time.Second
@@ -55,7 +53,7 @@ const (
 	watermarkSchemaVersion = 1
 )
 
-// DefaultLimits là ngưỡng gom lô ở 06-5 mục 3.1.
+// DefaultLimits là ngưỡng gom lô của một partition và của cả sink.
 var DefaultLimits = batch.Limits{
 	Rows:       50_000,
 	Bytes:      64 << 20,
@@ -72,12 +70,16 @@ type Config struct {
 	InstanceID string
 	// Limits là ngưỡng gom lô; giá trị zero nghĩa là DefaultLimits.
 	Limits batch.Limits
-	// Group và các topic đè tên mặc định; rỗng là dùng mặc định. Test integration đặt tên ngẫu nhiên.
+	// Group và các topic là tên thật, đã ghép tiền tố. Bắt buộc: không có mặc định, để quên truyền
+	// thì không khởi động thay vì đọc topic của bản cài khác.
 	Group, Topic, DLQTopic, WatermarkTopic string
 }
 
 // ErrNoInstanceID là lỗi tạo target khi thiếu định danh của sink.
 var ErrNoInstanceID = errors.New("sink instance id required")
+
+// ErrNoTopics là lỗi tạo target khi thiếu tên nhóm đọc hay topic: lỗi ghép target, không phải cấu hình.
+var ErrNoTopics = errors.New("sink group or topic name missing")
 
 // Option đổi một phần của Service.
 type Option func(*options)
@@ -124,8 +126,9 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	if cfg.InstanceID == "" {
 		return nil, ErrNoInstanceID
 	}
-	cfg.Group, cfg.Topic = or(cfg.Group, Group), or(cfg.Topic, TopicInput)
-	cfg.DLQTopic, cfg.WatermarkTopic = or(cfg.DLQTopic, TopicDLQ), or(cfg.WatermarkTopic, TopicWatermark)
+	if cfg.Group == "" || cfg.Topic == "" || cfg.DLQTopic == "" || cfg.WatermarkTopic == "" {
+		return nil, ErrNoTopics
+	}
 	cfg.Kafka.ClientID = or(cfg.Kafka.ClientID, "event-sink")
 	if cfg.Limits == (batch.Limits{}) {
 		cfg.Limits = DefaultLimits
@@ -209,7 +212,7 @@ func (s *Service) Close(ctx context.Context) error {
 	return nil
 }
 
-// consume là vòng xử lý (06-5 mục 3.5). Rebalance bị giữ từ bản ghi đầu tiên vào bộ đệm tới khi bộ
+// consume là vòng xử lý. Rebalance bị giữ từ bản ghi đầu tiên vào bộ đệm tới khi bộ
 // đệm rỗng, nên partition không đổi chủ khi lô của nó đang dở.
 func (s *Service) consume(ctx context.Context) error {
 	buf := batch.NewBuffer(s.cfg.Limits)
@@ -257,7 +260,7 @@ func (s *Service) poll(ctx context.Context, buf *batch.Buffer) ([]*kgo.Record, e
 }
 
 // declared trả dải mà lô đầu tiên của một partition vừa được giao buộc phải có: dải đã khai báo
-// trước khi lần chạy trước dừng giữa chừng (06-5 mục 3.4).
+// trước khi lần chạy trước dừng giữa chừng.
 func (s *Service) declared(partition int32, first int64) (batch.Range, bool, error) {
 	pos, ok := s.cons.Committed(s.cfg.Topic, partition)
 	if !ok {
@@ -393,7 +396,7 @@ func (s *Service) rejoin(ctx context.Context, cause error) error {
 	return nil
 }
 
-// sendWatermark ghi một mốc lên sink.watermark (06-5 mục 3.6).
+// sendWatermark ghi một mốc lên sink.watermark.
 func (s *Service) sendWatermark(ctx context.Context, mark, publishedAt time.Time) error {
 	v, err := proto.Marshal(&sinkv1.Watermark{
 		SchemaVersion:  watermarkSchemaVersion,

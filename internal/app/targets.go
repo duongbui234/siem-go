@@ -7,24 +7,24 @@ import (
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/health"
-	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
+// newIngestGateway tạo cửa nhận syslog TLS, ghi vào topic ingest.raw của bản cài.
 func newIngestGateway(ctx context.Context, d Deps) (Service, error) {
-	return ingest.New(ctx, d.Config, d.Logger, d.Metrics)
+	return ingest.New(ctx, d.Config.Ingest, d.Kafka("ingest-gateway"), d.Topics.IngestRaw, d.Logger, d.Metrics)
 }
 
-// defaultTargets là bảng target của Phase 1. Bảng khai báo tường minh thay vì init() tự đăng ký
+// defaultTargets là bảng target mặc định. Bảng khai báo tường minh thay vì init() tự đăng ký
 // (quy-tac-code mục 6): nhìn một chỗ thấy đủ target, và F-10 so được với docs/kien-truc.md.
-// Ticket 04–09 thay New của từng dòng bằng hàm tạo trong internal/<container>.
+// detection-scheduler còn là thân rỗng.
 func defaultTargets() []Target {
 	return []Target{
 		{Name: "ingest-gateway", New: newIngestGateway},
 		{Name: "normalizer", New: newNormalizer},
 		{Name: "event-sink", New: newEventSink},
-		{Name: "detection-scheduler", New: newIdle}, // ticket 08
+		{Name: "detection-scheduler", New: newIdle},
 		{Name: "alert-case", New: newAlertCase},
 	}
 }
@@ -42,15 +42,19 @@ func (idle) Run(ctx context.Context, p *health.Probe) error {
 
 func (idle) Close(context.Context) error { return nil }
 
-// newNormalizer tạo target normalizer (LLD 06-5 mục 2) từ cấu hình chung.
+// newNormalizer tạo target normalizer từ cấu hình chung.
 func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	return normalize.New(normalize.Config{
-		Kafka:        kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: "normalizer"},
+		Kafka:        d.Kafka("normalizer"),
 		RegistryFile: d.Config.Normalizer.RegistryFile,
+		Group:        d.Group(normalize.Group),
+		InputTopic:   d.Topics.IngestRaw,
+		OutputTopic:  d.Topics.EventsNorm,
+		DLQTopic:     d.Topics.IngestRawDLQ,
 	}, d.Logger, d.Metrics)
 }
 
-// newAlertCase tạo target alert-case (LLD 06-7 mục 3) từ cấu hình chung.
+// newAlertCase tạo target alert-case từ cấu hình chung.
 func newAlertCase(ctx context.Context, d Deps) (Service, error) {
 	c := d.Config.Alertcase
 	dsn := c.PostgresDSN
@@ -58,7 +62,9 @@ func newAlertCase(ctx context.Context, d Deps) (Service, error) {
 		dsn = d.Config.Postgres.DSN
 	}
 	return alertcase.New(ctx, alertcase.Config{
-		Kafka:       kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: "alert-case"},
+		Kafka:       d.Kafka("alert-case"),
+		Topic:       d.Topics.Alert,
+		Group:       d.Group(alertcase.Group),
 		PostgresDSN: dsn,
 		ListenAddr:  c.ListenAddr,
 		APIToken:    c.APIToken,
@@ -66,10 +72,14 @@ func newAlertCase(ctx context.Context, d Deps) (Service, error) {
 	}, d.Logger, d.Metrics)
 }
 
-// newEventSink tạo target event-sink (LLD 06-5 mục 3) từ cấu hình chung.
+// newEventSink tạo target event-sink từ cấu hình chung.
 func newEventSink(_ context.Context, d Deps) (Service, error) {
 	return sink.New(sink.Config{
-		Kafka: kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: "event-sink"},
+		Kafka:          d.Kafka("event-sink"),
+		Group:          d.Group(sink.Group),
+		Topic:          d.Topics.EventsNorm,
+		DLQTopic:       d.Topics.EventsNormDLQ,
+		WatermarkTopic: d.Config.Kafka.TopicPrefix + sink.TopicWatermark,
 		ClickHouse: chquery.Config{
 			Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
 			Username: d.Config.Sink.ClickHouseUser, Password: d.Config.Sink.ClickHousePassword,

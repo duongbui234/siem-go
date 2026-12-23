@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -35,7 +34,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
-// Seam: target alert-case trên Kafka và PostgreSQL thật của lab (LLD 06-7 mục 9): vào là topic
+// Seam: target alert-case trên Kafka và PostgreSQL thật của lab: vào là topic
 // alert, ra là GET /v1/alerts và offset đã commit. Test produce Alert đúng như Emitter sẽ làm.
 
 const (
@@ -299,7 +298,7 @@ func alertRecord(t *testing.T, slug, entity string, window, signal time.Time, ed
 var window = time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
 
 // KT-09 qua cả đường: topic alert → PostgreSQL → GET /v1/alerts, kể cả khi đọc lại từ đầu như
-// sau một lần sập giữa commit giao dịch và commit offset (06-7 mục 3 bước 5).
+// sau một lần sập giữa commit giao dịch và commit offset.
 func TestService_AlertToAPI_KT09(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 2)
@@ -365,7 +364,7 @@ func TestService_AlertToAPI_KT09(t *testing.T) {
 	if status, alerts := tg.get(t, acmeToken, "?tenant=globex"); status != http.StatusForbidden || len(alerts) != 0 {
 		t.Errorf("token acme hỏi globex = %d, %d cảnh báo; muốn 403, 0", status, len(alerts))
 	}
-	// Metric mà dashboard Phase 1 cần (ticket 11): cảnh báo theo mức, lag, thời lượng API theo mã.
+	// Metric mà dashboard vận hành cần: cảnh báo theo mức, lag, thời lượng API theo mã.
 	if diff := cmp.Diff(map[string]float64{"info": 0, "low": 0, "medium": 0, "high": 3, "critical": 0},
 		tg.samples(t, "siem_alert_created_total", "severity")); diff != "" {
 		t.Errorf("siem_alert_created_total (-muốn +nhận):\n%s", diff)
@@ -401,16 +400,16 @@ func TestService_AlertToAPI_KT09(t *testing.T) {
 	}
 }
 
-// PostgreSQL mất rồi có lại: không commit, không mất cảnh báo, /readyz phản ánh đúng (06-7 mục 8).
+// PostgreSQL mất rồi có lại: không commit, không mất cảnh báo, /readyz phản ánh đúng.
 func TestService_PostgresOutage(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
-	proxy := newTCPProxy(t, dsnHost(t, e.cfg.PostgresDSN))
+	proxy := testkit.NewProxy(t, dsnHost(t, e.cfg.PostgresDSN))
 	cfg := e.cfg
-	cfg.PostgresDSN = withHost(t, cfg.PostgresDSN, proxy.addr)
+	cfg.PostgresDSN = withHost(t, cfg.PostgresDSN, proxy.Addr())
 	tg := startTarget(t, cfg)
 
-	proxy.cut()
+	proxy.Cut()
 	e.produce(t, alertRecord(t, "acme", "ip:45.9.1.2", window, window))
 	eventually(t, "/readyz 503 khi PostgreSQL chết", func() bool { return tg.readyz() == http.StatusServiceUnavailable })
 	if status, _ := tg.get(t, acmeToken, ""); status != http.StatusServiceUnavailable {
@@ -420,7 +419,7 @@ func TestService_PostgresOutage(t *testing.T) {
 		t.Errorf("đã commit %d bản ghi khi chưa ghi được kho", n)
 	}
 
-	proxy.restore()
+	proxy.Restore()
 	eventually(t, "commit sau khi PostgreSQL trở lại", func() bool { return e.committed(t, cfg.Group) == 1 })
 	if status, alerts := tg.get(t, acmeToken, ""); status != http.StatusOK || len(alerts) != 1 || alerts[0].HitCount != 1 {
 		t.Errorf("GET sau sự cố = %d %+v; muốn 1 cảnh báo hit_count 1", status, alerts)
@@ -437,11 +436,11 @@ func TestService_PostgresOutage(t *testing.T) {
 func TestService_StopDuringOutage(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
-	proxy := newTCPProxy(t, dsnHost(t, e.cfg.PostgresDSN))
+	proxy := testkit.NewProxy(t, dsnHost(t, e.cfg.PostgresDSN))
 	cfg := e.cfg
-	cfg.PostgresDSN = withHost(t, cfg.PostgresDSN, proxy.addr)
+	cfg.PostgresDSN = withHost(t, cfg.PostgresDSN, proxy.Addr())
 	tg := startTarget(t, cfg)
-	proxy.cut()
+	proxy.Cut()
 	e.produce(t, alertRecord(t, "acme", "ip:45.9.1.2", window, window))
 	eventually(t, "/readyz 503", func() bool { return tg.readyz() == http.StatusServiceUnavailable })
 	if err := tg.stop(t); err != nil {
@@ -508,82 +507,4 @@ func withHost(t *testing.T, dsn logging.Secret, host string) logging.Secret {
 	}
 	u.Host = host
 	return logging.Secret(u.String())
-}
-
-// tcpProxy là cửa duy nhất của target tới PostgreSQL; cut đóng mọi kết nối đang mở và từ chối kết
-// nối mới, như PostgreSQL chết giữa chừng.
-type tcpProxy struct {
-	addr string
-	mu   sync.Mutex
-	down bool
-	open map[net.Conn]struct{}
-}
-
-func newTCPProxy(t *testing.T, target string) *tcpProxy {
-	t.Helper()
-	var lc net.ListenConfig
-	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &tcpProxy{addr: l.Addr().String(), open: map[net.Conn]struct{}{}}
-	var wg sync.WaitGroup
-	t.Cleanup(func() {
-		_ = l.Close()
-		p.cut()
-		wg.Wait()
-	})
-	wg.Go(func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			wg.Go(func() { p.serve(c, target) })
-		}
-	})
-	return p
-}
-
-func (p *tcpProxy) serve(c net.Conn, target string) {
-	defer func() { _ = c.Close() }()
-	var d net.Dialer
-	up, err := d.Dial("tcp", target)
-	if err != nil {
-		return
-	}
-	defer func() { _ = up.Close() }()
-	p.mu.Lock()
-	if p.down {
-		p.mu.Unlock()
-		return
-	}
-	p.open[c], p.open[up] = struct{}{}, struct{}{}
-	p.mu.Unlock()
-	defer func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		delete(p.open, c)
-		delete(p.open, up)
-	}()
-	var wg sync.WaitGroup
-	wg.Go(func() { _, _ = io.Copy(up, c); _ = up.Close() })
-	_, _ = io.Copy(c, up)
-	_ = c.Close()
-	wg.Wait()
-}
-
-func (p *tcpProxy) cut() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.down = true
-	for c := range p.open {
-		_ = c.Close()
-	}
-}
-
-func (p *tcpProxy) restore() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.down = false
 }

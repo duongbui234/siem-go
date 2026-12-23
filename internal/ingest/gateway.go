@@ -1,9 +1,8 @@
-// Package ingest là target ingest-gateway (LLD 06-4, ADR-0005): nhận syslog qua TLS có
+// Package ingest là target ingest-gateway (ADR-0005): nhận syslog qua TLS có
 // chứng chỉ client, gắn tenant và nguồn từ chứng chỉ đã xác minh, ghi RawRecord vào ingest.raw
 // và chỉ đếm là đã nhận sau khi Kafka xác nhận.
 //
-// Phase 1 chỉ có một kênh (syslog TLS) nên listener nằm ngay trong gói này; kênh thứ hai ở
-// Phase 2 thì tách ra listener/ như cây của 06-4 mục 4.
+// Mới có một kênh (syslog TLS) nên listener nằm ngay trong gói này; thêm kênh HTTP thì tách ra.
 package ingest
 
 import (
@@ -31,12 +30,12 @@ import (
 
 const (
 	// handshakeTimeout giới hạn bắt tay TLS, để kết nối mở rồi im không giữ goroutine mãi
-	// (T-22; con số chốt ở Phase 2, 06-4 việc mở 7).
+	// (T-22; con số chưa đo).
 	handshakeTimeout = 10 * time.Second
 	// stallAfter: Kafka không trả kết quả nào quá ngần này khi có bản ghi chờ thì /readyz
-	// lỗi để LB rút gateway (06-4 mục 6).
+	// lỗi để LB rút gateway.
 	stallAfter = 30 * time.Second
-	// drainTimeout là hạn chờ producer xả hàng đợi khi tắt (06-4 mục 3, "Đóng gateway an toàn").
+	// drainTimeout là hạn chờ producer xả hàng đợi khi tắt.
 	drainTimeout = 20 * time.Second
 	// acceptBackoff là thời gian chờ trước khi Accept lại sau lỗi tạm (hết file descriptor).
 	acceptBackoff = 100 * time.Millisecond
@@ -57,8 +56,7 @@ type Gateway struct {
 
 // New tạo gateway từ cấu hình: đọc chứng chỉ, CA ingest và Registry YAML, tạo producer.
 // Chưa mở cổng: cổng dịch vụ mở trong Run, sau cổng quản trị (quy-tac-code mục 6).
-func New(_ context.Context, cfg config.Config, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
-	ic := cfg.Ingest
+func New(_ context.Context, ic config.Ingest, kafka kafkax.Config, topic string, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
 	var missing []error
 	for _, f := range []struct{ name, value string }{
 		{"ingest.tls_cert", ic.TLSCert},
@@ -70,7 +68,7 @@ func New(_ context.Context, cfg config.Config, log *slog.Logger, reg prometheus.
 			missing = append(missing, fmt.Errorf("%s is required for ingest-gateway", f.name))
 		}
 	}
-	if len(cfg.Kafka.Brokers) == 0 {
+	if len(kafka.Brokers) == 0 {
 		missing = append(missing, errors.New("kafka.brokers is required for ingest-gateway"))
 	}
 	if err := errors.Join(missing...); err != nil {
@@ -90,11 +88,11 @@ func New(_ context.Context, cfg config.Config, log *slog.Logger, reg prometheus.
 			return nil, fmt.Errorf("gateway id from hostname: %w", err)
 		}
 	}
-	producer, err := kafkax.NewProducer(kafkax.Config{Brokers: cfg.Kafka.Brokers, ClientID: "ingest-gateway"})
+	producer, err := kafkax.NewProducer(kafka)
 	if err != nil {
 		return nil, err
 	}
-	pub, err := publish.New(producer, ic.Topic, ic.QueueBytes, reg)
+	pub, err := publish.New(producer, topic, ic.QueueBytes, reg)
 	if err != nil {
 		producer.Close()
 		return nil, err
@@ -116,7 +114,7 @@ func New(_ context.Context, cfg config.Config, log *slog.Logger, reg prometheus.
 	}, nil
 }
 
-// serverTLS dựng cấu hình TLS của listener (06-4 mục 2): TLS 1.2 trở lên, bộ mã
+// serverTLS dựng cấu hình TLS của listener: TLS 1.2 trở lên, bộ mã
 // "intermediate" của Mozilla, bắt buộc chứng chỉ client do CA ingest ký và còn hạn.
 func serverTLS(ic config.Ingest) (*tls.Config, error) {
 	cert, err := tls.LoadX509KeyPair(ic.TLSCert, ic.TLSKey)
@@ -159,9 +157,9 @@ func (g *Gateway) Addr() net.Addr {
 	return nil
 }
 
-// Run nghe syslog TLS tới khi ctx bị huỷ, rồi tắt theo 06-4 mục 3: ngừng nhận kết nối mới,
+// Run nghe syslog TLS tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới,
 // ngừng đọc mọi kết nối, chờ producer xả hàng đợi tối đa drainTimeout. Phần nguồn đã gửi mà
-// gateway chưa đọc khỏi socket thì mất (syslog không có Ack, 06-4 mục 6) và không được đếm.
+// gateway chưa đọc khỏi socket thì mất (syslog không có Ack) và không được đếm.
 func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	var lc net.ListenConfig
 	l, err := lc.Listen(ctx, "tcp", g.addr)

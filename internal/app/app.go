@@ -1,5 +1,5 @@
 // Package app là vòng đời của binary siem-go: chọn target theo -target, đọc cấu hình,
-// tạo target, mở cổng quản trị, chạy và tắt êm (ADR-0005, LLD 06-12 mục 2, 3).
+// tạo target, mở cổng quản trị, chạy và tắt êm (ADR-0005).
 //
 // app là gói duy nhất được import mọi internal/<container> (F-01) và không chứa nghiệp vụ.
 package app
@@ -24,6 +24,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -58,7 +59,19 @@ type Deps struct {
 	Metrics *prometheus.Registry
 	// InstanceID là UUIDv7 mới của mỗi lần chạy, cùng giá trị với khoá instance_id trong log.
 	InstanceID string
+	// Topics là tên topic đã ghép kafka.topic_prefix. app ghép một lần, target không tự ghép.
+	Topics kafkax.Names
+	// KafkaDial thay cách nối tới broker; nil là mặc định. Chỉ test đặt (WithKafkaDial).
+	KafkaDial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
+
+// Kafka trả cấu hình client Kafka của một target, clientID là tên target hiện ở log của broker.
+func (d Deps) Kafka(clientID string) kafkax.Config {
+	return kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: clientID, Dial: d.KafkaDial}
+}
+
+// Group trả tên nhóm đọc của một target, đã ghép tiền tố của bản cài.
+func (d Deps) Group(name string) string { return kafkax.Group(d.Config.Kafka.TopicPrefix, name) }
 
 // UsageError là lỗi do người chạy truyền sai cờ hay cấu hình; main thoát mã 2.
 type UsageError struct{ Err error }
@@ -80,8 +93,9 @@ func ExitCode(err error) int {
 }
 
 type options struct {
-	targets []Target
-	listen  func(addr string) (net.Listener, error)
+	targets   []Target
+	listen    func(addr string) (net.Listener, error)
+	kafkaDial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Option chỉnh Run; dùng trong test để thay bảng target và cổng quản trị.
@@ -93,6 +107,13 @@ func WithTargets(ts ...Target) Option { return func(o *options) { o.targets = ts
 // WithListen thay cách mở cổng quản trị.
 func WithListen(f func(addr string) (net.Listener, error)) Option {
 	return func(o *options) { o.listen = f }
+}
+
+// WithKafkaDial thay cách nối tới broker của mọi client Kafka. Chỉ test dùng, để làm nghẽn hay
+// cắt kết nối giữa chừng: client nối thẳng tới địa chỉ broker quảng bá, nên một proxy đặt ở
+// kafka.brokers không chen vào được.
+func WithKafkaDial(f func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
+	return func(o *options) { o.kafkaDial = f }
 }
 
 // Run là toàn bộ đời một tiến trình siem-go. ctx bị huỷ khi nhận SIGTERM hoặc SIGINT.
@@ -137,7 +158,7 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		return fmt.Errorf("generate instance id: %w", err)
 	}
 	// base không có khoá target: dòng của tiến trình mang giá trị -target, dòng của từng
-	// target mang tên target đó, mỗi dòng đúng một khoá (LLD 06-12 mục 4.2).
+	// target mang tên target đó, mỗi dòng đúng một khoá.
 	base := logging.New(stdout, cfg.LogLevel(), instanceID.String())
 	log := base.With(logging.KeyTarget, *targetFlag)
 	log.InfoContext(ctx, "starting", logging.KeyConfig, cfg)
@@ -156,7 +177,10 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	)
 
 	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
-	if err := p.create(ctx, selected, Deps{Config: cfg, Logger: base, Metrics: reg, InstanceID: instanceID.String()}); err != nil {
+	if err := p.create(ctx, selected, Deps{
+		Config: cfg, Logger: base, Metrics: reg, InstanceID: instanceID.String(),
+		Topics: kafkax.NewNames(cfg.Kafka.TopicPrefix), KafkaDial: o.kafkaDial,
+	}); err != nil {
 		return err
 	}
 	l, err := o.listen(cfg.Admin.Addr)
@@ -257,7 +281,7 @@ func (a *adminServer) stop() {
 }
 
 // run chạy mọi target tới khi ctx bị huỷ, một target trả về, hoặc cổng quản trị chết; rồi
-// tắt theo LLD 06-12 mục 2.2. Hạn p.timeout tính từ lúc bắt đầu tắt, gồm cả Close.
+// tắt: /readyz 503, huỷ ctx, chờ target trả về, rồi đóng. Hạn p.timeout tính từ lúc bắt đầu tắt, gồm cả Close.
 // Lỗi chỉ được trả về, không log: main in nó ra (quy-tac-code mục 3).
 func (p *process) run(ctx context.Context, adminFailed <-chan error) error {
 	runCtx, cancel := context.WithCancel(ctx)

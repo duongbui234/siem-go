@@ -102,7 +102,7 @@ Hàm mới đứng cạnh hàm cũ tới ticket 15. `NewAlertID` và `ScheduledS
 
 Bỏ các khoá `ingest.topic`, `alertcase.api_tenant`. Đổi mặc định `sink.clickhouse_user` thành `siem_writer`.
 
-**Tên topic và nhóm đọc** ghép một lần ở `app` rồi truyền xuống; target không tự ghép:
+**Tên topic và nhóm đọc** ghép một lần ở `app` rồi truyền xuống; target không tự ghép và không có tên mặc định, thiếu tên thì `New` báo lỗi. Kiểu nằm ở `kafkax` để `siemctl` dùng được mà không import `app`:
 
 ```go
 // Names là tên thật của năm topic sau khi ghép tiền tố.
@@ -402,13 +402,16 @@ func Producer(t testing.TB, opts ...kgo.Opt) *kgo.Client      // zstd
 func Consumer(t testing.TB, topic string, opts ...kgo.Opt) *kgo.Client
 func Admin(t testing.TB) *kadm.Client
 func NewProxy(t testing.TB, target string) *Proxy   // Cut, Stall, Restore; thay ba bản đang có
+func NewDialer(t testing.TB) *Dialer                // cùng công tắc, cho client tự quay số (Kafka)
 ```
+
+`Proxy` và `Dialer` chèn một kết nối TCP thật ở giữa thay vì bọc `net.Conn`, nên hạn đọc ghi và `Close` của client chạy như khi mạng thật nghẽn.
 
 `forbidigo` cấm `kgo.NewClient` ngoài mã sản phẩm của `kafkax` và `testkit`, kể cả trong test của `kafkax`. `scripts/lint-proof.sh` chạy linter trên một tệp cố ý vi phạm để luật không chết lặng lẽ.
 
 Producer của `kafkax` đặt `kgo.UnknownTopicRetries(-1)`: broker chưa biết topic thì bản ghi chờ tới khi người gọi huỷ `ctx` hoặc đóng client. Mặc định của `franz-go` bỏ bản ghi sau khoảng 1 giây (đo trên lab).
 
-**Bài thử đi hết đường** (`internal/e2e`, chỉ có tệp test, tag `integration`): mỗi bài một tiền tố topic, một database ClickHouse, một database PostgreSQL. Nó gọi `siemctl.Run` rồi `app.Run` ngay trong tiến trình test, gửi log qua cửa syslog TLS thật, đếm trong kho. Viết ở ticket 4, **trên mã cũ**, để canh cả đợt sửa phía sau.
+**Bài thử đi hết đường** (`internal/e2e`, chỉ có tệp test, tag `integration`): mỗi bản cài một tiền tố topic, một database ClickHouse, một database PostgreSQL. Nó gọi `siemctl.Run` rồi `app.Run` ngay trong tiến trình test, gửi log qua cửa syslog TLS thật, đếm trong kho bằng đường tìm kiếm của sản phẩm. Trước khi đếm, nó chờ `normalizer` và `event-sink` commit hết topic của bản cài. Hai bài: `TestE2E_SyslogToStore` chạy hai bản cài cùng lúc, `TestE2E_KafkaStall` làm nghẽn Kafka giữa chừng. Viết ở ticket 4, **trên mã cũ**, để canh cả đợt sửa phía sau.
 
 **Kafka nghẽn.** Proxy TCP không dùng được: client hỏi metadata xong là nối thẳng tới địa chỉ broker quảng bá. Nên chèn ở chỗ quay số, cùng kiểu với `app.WithListen` đang có:
 
@@ -416,6 +419,8 @@ Producer của `kafkax` đặt `kgo.UnknownTopicRetries(-1)`: broker chưa biế
 // WithKafkaDial thay cách nối tới broker. Chỉ test dùng, để làm nghẽn kết nối giữa chừng.
 func WithKafkaDial(f func(ctx context.Context, network, addr string) (net.Conn, error)) Option
 ```
+
+`app` đưa hàm đó vào `kafkax.Config.Dial` của mọi client, kể cả client đọc lag.
 
 **CI chạy lặp:** `workflow_dispatch` nhận `repeat` (1 đến 20). Job `plan` (`scripts/ci-plan.sh`) đổi số đó thành danh sách, job `integration` chạy theo ma trận với `fail-fast: false`, nên cả 20 lần nằm trong một lượt. Workflow không đặt `concurrency`, để mỗi commit lên `main` có kết quả riêng. Push chỉ đổi tài liệu thì bỏ job `integration`, `make check` vẫn chạy. Job `integration` dựng ba broker Kafka, ClickHouse và PostgreSQL bằng `make lab-up LAB_SERVICES=…`.
 

@@ -1,5 +1,5 @@
 // Package kafkax là client Kafka (franz-go) mang sẵn chính sách của thiết kế, để không
-// target nào phải nhớ tự đặt (LLD 06-12 mục 3, HLD mục 8, 9):
+// target nào phải nhớ tự đặt (ADR-0021):
 //
 //   - Producer chờ acks=all và producer idempotent: ProduceSync chỉ trả nil khi mọi bản ghi
 //     đã được đủ bản sao xác nhận. Ingest Gateway chỉ Ack nguồn sau đó.
@@ -8,13 +8,14 @@
 //   - Consumer chặn rebalance trong lúc người gọi xử lý một lô, để partition không bị
 //     chuyển sang thành viên khác giữa lúc lô chưa commit.
 //   - Consumer gom lô qua nhiều lần đọc (Event Sink) dùng PollHeld và CommitPositions: giữ
-//     rebalance suốt lô và ghi được metadata cạnh offset (LLD 06-5 mục 3.4, 3.5).
+//     rebalance suốt lô và ghi được metadata cạnh offset.
 package kafkax
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"time"
 
@@ -37,12 +38,19 @@ type Config struct {
 	Brokers []string
 	// ClientID gắn vào mọi yêu cầu để log và metric của broker biết target nào gọi.
 	ClientID string
+	// Dial thay cách nối TCP tới broker, cho mọi kết nối kể cả tới địa chỉ broker quảng bá. nil là
+	// mặc định của franz-go. Chỉ test đặt, để làm nghẽn hay cắt Kafka giữa chừng (testkit.Dialer).
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
+// opts là các tuỳ chọn franz-go chung của mọi client trong gói này.
 func (c Config) opts() []kgo.Opt {
 	opts := []kgo.Opt{kgo.SeedBrokers(c.Brokers...)}
 	if c.ClientID != "" {
 		opts = append(opts, kgo.ClientID(c.ClientID))
+	}
+	if c.Dial != nil {
+		opts = append(opts, kgo.Dialer(c.Dial))
 	}
 	return opts
 }
@@ -64,7 +72,7 @@ func NewProducer(cfg Config) (*Producer, error) {
 		kgo.RequiredAcks(kgo.AllISRAcks()), // idempotent là mặc định của franz-go và cần acks=all
 		// Mặc định bỏ bản ghi sau khoảng 1 giây không thấy topic; -1 là không bao giờ bỏ vì lý do đó.
 		kgo.UnknownTopicRetries(-1),
-		// HLD mục 9: nén zstd; linger 5 ms (06-4 mục 3) đủ gom lô mà không thêm độ trễ Ack đáng kể.
+		// Nén zstd (mặc định snappy đã làm broker chết, TD-25); linger 5 ms đủ gom lô mà không thêm độ trễ Ack đáng kể.
 		kgo.ProducerBatchCompression(kgo.ZstdCompression()),
 		kgo.ProducerLinger(5*time.Millisecond),
 	)...)
@@ -107,8 +115,7 @@ func (p *Producer) ProduceSync(ctx context.Context, recs ...*kgo.Record) error {
 func (p *Producer) Close() { p.cl.Close() }
 
 // Position là vị trí đã xử lý xong của nhóm trên một partition: bản ghi kế tiếp phải đọc, kèm
-// metadata mà người gọi muốn tìm lại sau khi khởi động lại (Event Sink: dải của lô sắp ghi,
-// LLD 06-5 mục 3.4).
+// metadata mà người gọi muốn tìm lại sau khi khởi động lại (Event Sink: dải của lô sắp ghi).
 type Position struct {
 	Topic     string
 	Partition int32

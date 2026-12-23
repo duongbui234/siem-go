@@ -1,7 +1,7 @@
 // Package normalize là target normalizer: bản ghi thô trên ingest.raw thành sự kiện OCSF trên
-// events.norm (LLD 06-5 mục 2). Bản ghi không parse được thành Base Event; bản ghi không đọc
+// events.norm. Bản ghi không parse được thành Base Event; bản ghi không đọc
 // được envelope hoặc làm parser panic vào ingest.raw.dlq. Không bản ghi nào bị bỏ mà không
-// để lại dấu vết (06-5 mục 5).
+// để lại dấu vết (INV-04).
 //
 // Normalizer.Process là hàm thuần (không I/O) biến một bản ghi Kafka thành đúng một đầu ra;
 // Service quanh nó lo đọc, ghi và commit offset.
@@ -32,17 +32,18 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/sshd"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/syslog"
 	"github.com/duongbui234/siem-go/internal/normalize/retention"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
-// Giai đoạn ghi vào DeadLetter.stage (06-1 mục 4, quy-tac-code mục 3).
+// Giai đoạn ghi vào DeadLetter.stage (quy-tac-code mục 3).
 const (
 	StageNormalize = "normalize"
 	StagePanic     = "normalize-panic"
 )
 
-// Lý do parse_error của Base Event (06-1 mục 5.6).
+// Lý do parse_error của Base Event.
 const (
 	ParseErrorNoParser = "no_parser"
 	ParseErrorSyntax   = "syntax"
@@ -59,7 +60,7 @@ const (
 	reasonPanic    = "parser panic"
 )
 
-// schemaVersion là NormalizedEvent.schema_version hiện tại (06-1 mục 4).
+// schemaVersion là NormalizedEvent.schema_version hiện tại.
 const schemaVersion = 1
 
 // Sources tra cấu hình nguồn và gói lưu trữ; *catalog.Catalog thoả nó.
@@ -89,6 +90,8 @@ type Normalizer struct {
 	now     func() time.Time
 	log     *slog.Logger
 	m       *Metrics
+	// dlqTopic là nhãn topic của siem_dlq_records_total: tên thật, để người vận hành tìm đúng topic.
+	dlqTopic string
 }
 
 // Option chỉnh Normalizer.
@@ -105,16 +108,20 @@ func WithClock(now func() time.Time) Option { return func(n *Normalizer) { n.now
 // WithLogger đặt logger cho dòng ERROR khi parser panic; mặc định bỏ log.
 func WithLogger(l *slog.Logger) Option { return func(n *Normalizer) { n.log = l } }
 
+// WithDLQTopic đặt tên topic DLQ ghi vào nhãn metric; mặc định là tên gốc, không tiền tố.
+func WithDLQTopic(topic string) Option { return func(n *Normalizer) { n.dlqTopic = topic } }
+
 // WithMetrics đặt metric đã đăng ký bằng NewMetrics; mặc định là metric không đăng ký.
 func WithMetrics(m *Metrics) Option { return func(n *Normalizer) { n.m = m } }
 
-// NewNormalizer tạo Normalizer với bảng parser Phase 1: syslog5424, syslog3164, sshd (TD-09).
+// NewNormalizer tạo Normalizer với bảng parser viết bằng Go: syslog5424, syslog3164, sshd (TD-09).
 func NewNormalizer(src Sources, opts ...Option) *Normalizer {
 	n := &Normalizer{
-		sources: src,
-		parsers: map[string]parsers.Parser{},
-		now:     time.Now,
-		log:     slog.New(slog.DiscardHandler),
+		sources:  src,
+		parsers:  map[string]parsers.Parser{},
+		now:      time.Now,
+		log:      slog.New(slog.DiscardHandler),
+		dlqTopic: kafkax.NewNames("").IngestRawDLQ,
 	}
 	n.m, _ = NewMetrics(nil) // reg nil: không đăng ký nên không có lỗi
 	for _, p := range []parsers.Parser{syslog.New5424(), syslog.New3164(), sshd.Parser{}} {
@@ -126,7 +133,7 @@ func NewNormalizer(src Sources, opts ...Option) *Normalizer {
 	return n
 }
 
-// Process biến một bản ghi ingest.raw thành đúng một đầu ra (06-5 mục 2.1):
+// Process biến một bản ghi ingest.raw thành đúng một đầu ra:
 //   - khoá, envelope hỏng, hoặc nguồn không có trong Registry: DeadLetter stage "normalize";
 //   - parser panic: DeadLetter stage "normalize-panic", log ERROR không kèm nội dung bản ghi;
 //   - parser lỗi hoặc không có parser: Base Event có parse_error;
@@ -214,7 +221,7 @@ func parseErrorKind(err error) string {
 }
 
 // build điền trường hệ thống từ envelope và cấu hình rồi dựng NormalizedEvent. Mọi giá trị ở
-// đây ghi đè đầu ra của parser (T-19, 06-5 mục 2.3 lớp 1 và 3).
+// đây ghi đè đầu ra của parser (T-19).
 func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event, policy retention.Policy, parserName, parserVersion, parseErr string) *eventv1.NormalizedEvent {
 	receivedAt := env.GetReceivedAt().AsTime()
 
@@ -282,7 +289,7 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event
 	}
 }
 
-// columns trích cột lọc nhanh (06-1 mục 5.2 "Cột trích").
+// columns trích cột lọc nhanh.
 func columns(ev *ocsf.Event) *eventv1.Columns {
 	c := &eventv1.Columns{}
 	if ev.User != nil {
@@ -327,7 +334,7 @@ func unmappedJSON(m map[string]string) string {
 // dead dựng DeadLetter giữ nguyên khoá và giá trị gốc, để phát lại về ingest.raw sau khi sửa.
 func (n *Normalizer) dead(r Record, tid tenant.ID, stage, reason string) Result {
 	n.m.records.WithLabelValues("dlq").Inc()
-	n.m.dlq.WithLabelValues(TopicDLQ, stage).Inc()
+	n.m.dlq.WithLabelValues(n.dlqTopic, stage).Inc()
 	return Result{DeadLetter: &dlqv1.DeadLetter{
 		SourceTopic:     r.Topic,
 		SourcePartition: r.Partition,

@@ -1,7 +1,7 @@
 // Package testkit dựng phụ thuộc thật cho test integration trên lab Compose đang chạy
 // (`make lab-up`): mỗi test có topic, schema, database tên ngẫu nhiên riêng, dọn bằng t.Cleanup
-// (ddevtk chốt seam 12/12/2026, LLD 06-12 mục 1.3, LLD 06-13), và CA tạm cho test mTLS (PKI,
-// không cần lab). Chỉ import từ tệp _test.go (depguard).
+// (ddevtk chốt seam 12/12/2026). Kèm CA tạm cho test mTLS (PKI) và đường mạng giả (Proxy, Dialer),
+// hai thứ này không cần lab. Chỉ import từ tệp _test.go (depguard).
 //
 // Địa chỉ mặc định theo bảng cổng lab (plan.md mục 7); CI hay máy khác đổi bằng
 // SIEM_TEST_KAFKA_BROKERS, SIEM_TEST_POSTGRES_DSN, SIEM_TEST_CLICKHOUSE_ADDR,
@@ -232,8 +232,8 @@ func PostgresSchema(t testing.TB) (logging.Secret, string) {
 
 // PostgresDatabase tạo database tên ngẫu nhiên, trả DSN quản trị trỏ vào nó, và xoá database
 // (WITH FORCE, cắt kết nối còn mở) khi test xong. Dùng cho test cần schema có tên cố định của
-// ADR-0010 (detection, alertcase) mà không đụng database siem dùng chung của lab. Role là của
-// cả cụm nên không dọn: bootstrap của LLD 06-13 tạo chúng lặp lại được.
+// detection, alertcase mà không đụng database siem dùng chung của lab. Role là của
+// cả cụm nên không dọn: bootstrap.sql tạo chúng lặp lại được.
 func PostgresDatabase(t testing.TB) (logging.Secret, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)

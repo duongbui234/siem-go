@@ -8,13 +8,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,13 +26,14 @@ import (
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
-// Seam (spec Phase 1, Testing Decisions): vào là socket TLS, ra là ingest.raw và bộ đếm Ack.
+// Seam: vào là socket TLS, ra là ingest.raw và bộ đếm Ack.
 // Bản ghi do test tự sinh theo đúng dạng RFC 5424 của loggen (tenant tự khai trong
-// [siem@32473 …], TD-02); loggen gửi TLS thật thuộc ticket 01 và E2E ticket 10.
+// [siem@32473 …], TD-02). Đường đi hết từ syslog tới kho thử ở internal/e2e.
 
 // source là một dòng của Registry YAML trong test.
 type source struct {
@@ -85,16 +83,13 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	if o.brokers == nil {
 		o.brokers = testkit.KafkaBrokers()
 	}
-	cfg := config.Config{
-		Kafka: config.Kafka{Brokers: o.brokers},
-		Ingest: config.Ingest{
-			ListenAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
-			RegistryFile: registry, Topic: o.topic, QueueBytes: o.queueBytes, GatewayID: "gw-test",
-		},
+	cfg := config.Ingest{
+		ListenAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
+		RegistryFile: registry, QueueBytes: o.queueBytes, GatewayID: "gw-test",
 	}
 	reg := prometheus.NewRegistry()
 	log := slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelDebug}))
-	gw, err := ingest.New(t.Context(), cfg, log, reg)
+	gw, err := ingest.New(t.Context(), cfg, kafkax.Config{Brokers: o.brokers, ClientID: "ingest-gateway"}, o.topic, log, reg)
 	if err != nil {
 		t.Fatalf("ingest.New: %v", err)
 	}
@@ -345,7 +340,7 @@ func TestGateway_SyslogTLSToIngestRaw_T01(t *testing.T) {
 }
 
 // Điểm hỏng: chứng chỉ lạ, hết hạn, không do CA ingest ký, hoặc không có chứng chỉ thì kết nối
-// bị từ chối và không bản ghi nào vào ingest.raw (06-4 mục 2, 3; user story 4).
+// bị từ chối và không bản ghi nào vào ingest.raw.
 func TestGateway_RejectsCertificates(t *testing.T) {
 	t.Parallel()
 	topic := testkit.Topic(t, 1)
@@ -399,11 +394,11 @@ func TestGateway_RejectsCertificates(t *testing.T) {
 
 // Kafka không tới được thì gateway ngừng đọc socket: nguồn bị chặn ghi, hàng đợi không vượt
 // giới hạn, bộ đếm không tăng. Kafka tới được trở lại thì mọi bản ghi tới đích, không mất bản
-// nào (06-4 mục 6; user story 8, 9).
+// nào.
 //
-// Lab Kafka dùng chung nên không dừng broker được. Gateway nối Kafka qua proxy của test: proxy
-// "chết" thì client không lấy được metadata, bản ghi nằm chờ và được thử lại; proxy "sống" thì
-// chuyển tới broker thật. (Thử min.insync.replicas lớn hơn số bản sao trên topic riêng: Kafka
+// Lab Kafka dùng chung nên không dừng broker được. Gateway nối Kafka qua testkit.Proxy đang cắt:
+// client không lấy được metadata, bản ghi nằm chờ và được thử lại; khôi phục thì chuyển tới broker
+// thật. (Thử min.insync.replicas lớn hơn số bản sao trên topic riêng: Kafka
 // 4.4 vẫn nhận produce acks=all, không giả được Kafka dừng.)
 func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	t.Parallel()
@@ -411,10 +406,11 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	const recSize = 4 << 10
 	const queueBytes = 64 << 10
 	topic := testkit.Topic(t, 3)
-	proxy := newKafkaProxy(t, testkit.KafkaBrokers()[0])
+	proxy := testkit.NewProxy(t, testkit.KafkaBrokers()[0])
+	proxy.Cut()
 	pki := testkit.NewPKI(t)
 	acme := pki.Client(t, "acme-web01", time.Now().Add(24*time.Hour))
-	gw := startGateway(t, pki, options{topic: topic, queueBytes: queueBytes, brokers: []string{proxy.addr}},
+	gw := startGateway(t, pki, options{topic: topic, queueBytes: queueBytes, brokers: []string{proxy.Addr()}},
 		source{"acme", "web01", acme})
 
 	conn, err := gw.dial(t, &acme)
@@ -457,7 +453,7 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	}
 	t.Logf("Kafka dừng: nguồn bị chặn sau %d/%d bản ghi", last, n)
 
-	proxy.up.Store(true) // Kafka tới được trở lại
+	proxy.Restore() // Kafka tới được trở lại
 	select {
 	case err := <-writeErr:
 		if err != nil {
@@ -474,57 +470,4 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	if len(seen) != n {
 		t.Errorf("ingest.raw có %d record_index khác nhau, muốn %d: mất bản ghi", len(seen), n)
 	}
-}
-
-// kafkaProxy là cửa duy nhất của gateway tới Kafka: khi up là false, mọi kết nối bị đóng ngay.
-type kafkaProxy struct {
-	addr string
-	up   atomic.Bool
-}
-
-func newKafkaProxy(t *testing.T, target string) *kafkaProxy {
-	t.Helper()
-	var lc net.ListenConfig
-	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &kafkaProxy{addr: l.Addr().String()}
-	var wg sync.WaitGroup
-	t.Cleanup(func() {
-		_ = l.Close()
-		wg.Wait()
-	})
-	wg.Go(func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			if !p.up.Load() {
-				_ = c.Close()
-				continue
-			}
-			wg.Go(func() { pipe(c, target) })
-		}
-	})
-	return p
-}
-
-// pipe nối c với target tới khi một phía đóng, rồi đóng cả hai và chờ hai chiều chép xong.
-func pipe(c net.Conn, target string) {
-	var d net.Dialer
-	up, err := d.Dial("tcp", target)
-	if err != nil {
-		_ = c.Close()
-		return
-	}
-	var wg sync.WaitGroup
-	done := make(chan struct{}, 2) // mỗi chiều chép báo một lần
-	wg.Go(func() { _, _ = io.Copy(up, c); done <- struct{}{} })
-	wg.Go(func() { _, _ = io.Copy(c, up); done <- struct{}{} })
-	<-done
-	_ = c.Close()
-	_ = up.Close()
-	wg.Wait()
 }

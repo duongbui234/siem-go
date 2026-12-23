@@ -26,7 +26,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
-// Seam: target normalizer trên Kafka thật của lab (spec Phase 1, Testing Decisions tầng 2):
+// Seam: target normalizer trên Kafka thật của lab:
 // vào là ingest.raw, ra là events.norm và DLQ. Test tự produce envelope như Ingest Gateway.
 
 func readN(t *testing.T, group, topic string, n int) []*kgo.Record {

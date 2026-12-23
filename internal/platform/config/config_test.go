@@ -13,15 +13,16 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// Seam: config.Load (LLD 06-12 mục 4.1).
+// Seam: config.Load. Đầu vào là danh sách "KEY=value" và tệp YAML, đầu ra là Config hoặc lỗi.
 
+// TestLoad kiểm từng nguồn cấu hình đổi đúng trường của nó: mặc định, tệp, rồi biến môi trường đè.
 func TestLoad(t *testing.T) {
 	t.Parallel()
 	defaults := config.Config{
 		Admin:           config.Admin{Addr: "127.0.0.1:9464"},
 		Log:             config.Log{Level: "info"},
 		ShutdownTimeout: 30 * time.Second,
-		Ingest:          config.Ingest{ListenAddr: "127.0.0.1:6514", Topic: "ingest.raw", QueueBytes: 8 << 20},
+		Ingest:          config.Ingest{ListenAddr: "127.0.0.1:6514", QueueBytes: 8 << 20},
 		Alertcase:       config.Alertcase{ListenAddr: "127.0.0.1:8086"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
 		Sink:            config.Sink{ClickHouseUser: "siem_sink"},
@@ -44,6 +45,17 @@ func TestLoad(t *testing.T) {
 			want: func(c *config.Config) { c.Kafka.Brokers = []string{"x:1", "y:2"} },
 		},
 		{
+			name: "tiền tố topic từ tệp",
+			yaml: "kafka:\n  topic_prefix: t7-\n",
+			want: func(c *config.Config) { c.Kafka.TopicPrefix = "t7-" },
+		},
+		{
+			name: "tiền tố topic từ env đè tệp, đủ 64 ký tự",
+			yaml: "kafka:\n  topic_prefix: t7-\n",
+			env:  []string{"SIEM_KAFKA_TOPIC_PREFIX=" + strings.Repeat("aB3._-xy", 8)},
+			want: func(c *config.Config) { c.Kafka.TopicPrefix = strings.Repeat("aB3._-xy", 8) },
+		},
+		{
 			name: "env đè tệp",
 			yaml: "admin:\n  addr: 0.0.0.0:1\nshutdown_timeout: 5s\n",
 			env:  []string{"SIEM_ADMIN_ADDR=:9464", "SIEM_POSTGRES_DSN=postgres://u:p@h/db", "SIEM_LOG_LEVEL=DEBUG"},
@@ -59,12 +71,12 @@ func TestLoad(t *testing.T) {
 			env: []string{
 				"SIEM_INGEST_LISTEN_ADDR=:6514", "SIEM_INGEST_TLS_CERT=/c/ingest.crt", "SIEM_INGEST_TLS_KEY=/c/ingest.key",
 				"SIEM_INGEST_CLIENT_CA=/c/ca.crt", "SIEM_INGEST_REGISTRY_FILE=/c/registry.yaml",
-				"SIEM_INGEST_TOPIC=t1", "SIEM_INGEST_QUEUE_BYTES=65536", "SIEM_INGEST_GATEWAY_ID=gw-1",
+				"SIEM_INGEST_QUEUE_BYTES=65536", "SIEM_INGEST_GATEWAY_ID=gw-1",
 			},
 			want: func(c *config.Config) {
 				c.Ingest = config.Ingest{
 					ListenAddr: ":6514", TLSCert: "/c/ingest.crt", TLSKey: "/c/ingest.key", ClientCA: "/c/ca.crt",
-					RegistryFile: "/c/registry.yaml", Topic: "t1", QueueBytes: 65536, GatewayID: "gw-1",
+					RegistryFile: "/c/registry.yaml", QueueBytes: 65536, GatewayID: "gw-1",
 				}
 			},
 		},
@@ -94,7 +106,8 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "biến lạ và biến không có dấu bằng bị bỏ qua",
-			env:  []string{"HOME=/root", "SIEM_UNKNOWN=1", "SIEM_ADMIN_ADDR"},
+			// SIEM_INGEST_TOPIC đã bỏ: tên topic chỉ đổi được bằng tiền tố chung.
+			env:  []string{"HOME=/root", "SIEM_UNKNOWN=1", "SIEM_ADMIN_ADDR", "SIEM_INGEST_TOPIC=t1"},
 			want: func(*config.Config) {},
 		},
 	}
@@ -114,7 +127,7 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-// Cấu hình sai: một lỗi nêu đủ mọi trường sai, để người vận hành sửa một lượt.
+// TestLoadRejectsInvalid: một lỗi nêu đủ mọi trường sai, để người vận hành sửa một lượt.
 func TestLoadRejectsInvalid(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -133,9 +146,11 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		},
 		{
 			name:     "cấu hình Ingest sai",
-			env:      []string{"SIEM_INGEST_LISTEN_ADDR=6514", "SIEM_INGEST_TOPIC=", "SIEM_INGEST_QUEUE_BYTES=-1"},
-			wantKeys: []string{"ingest.listen_addr", "ingest.topic", "ingest.queue_bytes"},
+			env:      []string{"SIEM_INGEST_LISTEN_ADDR=6514", "SIEM_INGEST_QUEUE_BYTES=-1"},
+			wantKeys: []string{"ingest.listen_addr", "ingest.queue_bytes"},
 		},
+		{name: "tiền tố topic có ký tự Kafka không nhận", env: []string{"SIEM_KAFKA_TOPIC_PREFIX=a/b"}, wantKeys: []string{"kafka.topic_prefix"}},
+		{name: "tiền tố topic dài 65 ký tự", env: []string{"SIEM_KAFKA_TOPIC_PREFIX=" + strings.Repeat("a", 65)}, wantKeys: []string{"kafka.topic_prefix"}},
 		{name: "cổng REST thiếu cổng", env: []string{"SIEM_ALERTCASE_LISTEN_ADDR=localhost"}, wantKeys: []string{"alertcase.listen_addr"}},
 		{
 			name:     "nhiều trường sai cùng lúc",
@@ -159,6 +174,7 @@ func TestLoadRejectsInvalid(t *testing.T) {
 	}
 }
 
+// TestLoadMissingFile: chỉ ra một tệp không có là lỗi, không lặng lẽ chạy bằng mặc định.
 func TestLoadMissingFile(t *testing.T) {
 	t.Parallel()
 	if _, err := config.Load(nil, filepath.Join(t.TempDir(), "absent.yaml")); err == nil {
@@ -166,6 +182,7 @@ func TestLoadMissingFile(t *testing.T) {
 	}
 }
 
+// writeYAML ghi content ra tệp tạm và trả đường dẫn; content rỗng thì trả rỗng, tức không có tệp.
 func writeYAML(t *testing.T, content string) string {
 	t.Helper()
 	if content == "" {

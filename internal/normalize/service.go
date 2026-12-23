@@ -17,16 +17,11 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// Tên topic và consumer group theo HLD mục 9.
-const (
-	TopicInput  = "ingest.raw"
-	TopicOutput = "events.norm"
-	TopicDLQ    = "ingest.raw.dlq"
-	Group       = "normalizer"
-)
+// Group là tên gốc của nhóm đọc; app ghép tiền tố của bản cài vào trước.
+const Group = "normalizer"
 
 const (
-	// drainTimeout là hạn cho lô dở khi tắt: produce lần cuối và commit (LLD 06-12 mục 2.2).
+	// drainTimeout là hạn cho lô dở khi tắt: produce lần cuối và commit.
 	// Nhỏ hơn shutdown_timeout mặc định 30 s để còn thời gian Close.
 	drainTimeout = 10 * time.Second
 	// produceTimeout giới hạn một lần ProduceSync, để Kafka treo không giữ lô mãi mà được
@@ -38,15 +33,18 @@ const (
 // Config là cấu hình của target normalizer.
 type Config struct {
 	Kafka kafkax.Config
-	// RegistryFile là tệp YAML Registry Phase 1 (06-4 mục 5.1, TD-01). Bắt buộc.
+	// RegistryFile là tệp YAML khai nguồn (TD-01). Bắt buộc.
 	RegistryFile string
-	// Group, InputTopic, OutputTopic, DLQTopic đè tên mặc định; rỗng là dùng mặc định.
-	// Test integration đặt tên topic ngẫu nhiên của testkit.
+	// Group, InputTopic, OutputTopic, DLQTopic là tên thật, đã ghép tiền tố. Bắt buộc: không có
+	// mặc định, để quên truyền thì không khởi động thay vì đọc topic của bản cài khác.
 	Group, InputTopic, OutputTopic, DLQTopic string
 }
 
 // ErrNoRegistryFile là lỗi tạo target khi chưa cấu hình tệp Registry.
 var ErrNoRegistryFile = errors.New("normalizer registry file not configured")
+
+// ErrNoTopics là lỗi tạo target khi thiếu tên nhóm đọc hay topic: lỗi ghép target, không phải cấu hình.
+var ErrNoTopics = errors.New("normalizer group or topic name missing")
 
 // Service là target normalizer đang chạy.
 type Service struct {
@@ -63,6 +61,9 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	if cfg.RegistryFile == "" {
 		return nil, ErrNoRegistryFile
 	}
+	if cfg.Group == "" || cfg.InputTopic == "" || cfg.OutputTopic == "" || cfg.DLQTopic == "" {
+		return nil, ErrNoTopics
+	}
 	cat, err := catalog.Load(cfg.RegistryFile)
 	if err != nil {
 		return nil, err
@@ -71,7 +72,6 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	if err != nil {
 		return nil, err
 	}
-	in, out, dlq, group := or(cfg.InputTopic, TopicInput), or(cfg.OutputTopic, TopicOutput), or(cfg.DLQTopic, TopicDLQ), or(cfg.Group, Group)
 	if cfg.Kafka.ClientID == "" {
 		cfg.Kafka.ClientID = "normalizer"
 	}
@@ -79,20 +79,13 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	if err != nil {
 		return nil, err
 	}
-	cons, err := kafkax.NewConsumer(cfg.Kafka, group, in)
+	cons, err := kafkax.NewConsumer(cfg.Kafka, cfg.Group, cfg.InputTopic)
 	if err != nil {
 		prod.Close()
 		return nil, err
 	}
-	opts = append([]Option{WithLogger(log), WithMetrics(m)}, opts...)
-	return &Service{cons: cons, prod: prod, n: NewNormalizer(cat, opts...), log: log, out: out, dlq: dlq}, nil
-}
-
-func or(v, def string) string {
-	if v == "" {
-		return def
-	}
-	return v
+	opts = append([]Option{WithLogger(log), WithMetrics(m), WithDLQTopic(cfg.DLQTopic)}, opts...)
+	return &Service{cons: cons, prod: prod, n: NewNormalizer(cat, opts...), log: log, out: cfg.OutputTopic, dlq: cfg.DLQTopic}, nil
 }
 
 // Run đọc ingest.raw tới khi ctx bị huỷ. Mỗi lô Poll được xử lý tuần tự theo thứ tự đọc (giữ
@@ -139,7 +132,7 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Recor
 		s.cons.AllowRebalance()
 		return nil
 	}
-	// Đã bền ở events.norm hoặc DLQ: commit được kể cả khi đang tắt (LLD 06-12 mục 2.2).
+	// Đã bền ở events.norm hoặc DLQ: commit được kể cả khi đang tắt.
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 	defer cancel()
 	if err := s.cons.Commit(cctx, recs...); err != nil {
@@ -169,7 +162,7 @@ func (s *Service) produce(ctx context.Context, p *health.Probe, out []*kgo.Recor
 			s.log.WarnContext(ctx, "drop unconfirmed batch on shutdown", logging.KeyError, err, logging.KeyCount, len(out))
 			return false
 		}
-		// Kafka không nhận (Transient): dừng partition, không commit (06-5 mục 5).
+		// Kafka không nhận (Transient): dừng partition, không commit.
 		p.SetReady(false)
 		s.log.WarnContext(ctx, "produce events.norm, retrying", logging.KeyError, err, logging.KeyDuration, backoff)
 		t := time.NewTimer(backoff)
@@ -182,7 +175,7 @@ func (s *Service) produce(ctx context.Context, p *health.Probe, out []*kgo.Recor
 	}
 }
 
-// encode đổi Result thành bản ghi Kafka. Khoá giữ nguyên "tenant_id|source_id" (HLD mục 9),
+// encode đổi Result thành bản ghi Kafka. Khoá giữ nguyên "tenant_id|source_id",
 // để Event Sink và parser đa dòng về sau thấy cùng thứ tự theo nguồn.
 func (s *Service) encode(key []byte, res Result) (*kgo.Record, error) {
 	var (

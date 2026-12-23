@@ -1,0 +1,391 @@
+//go:build integration
+
+// Package e2e_test chạy nguyên chương trình trong tiến trình test: siemctl.Run áp lược đồ, app.Run
+// bật mọi target, log vào qua cửa syslog TLS thật, kết quả đếm trong kho. Mỗi bản cài của một bài
+// có tiền tố topic, database ClickHouse và database PostgreSQL riêng, nên các bài chạy cùng lúc.
+//
+// Bài ở đây canh cả đường đi: nó phải xanh trước lẫn sau mọi lần đổi hợp đồng dữ liệu.
+package e2e_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/twmb/franz-go/pkg/kadm"
+
+	"github.com/duongbui234/siem-go/internal/alertcase"
+	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/siemctl"
+	"github.com/duongbui234/siem-go/internal/sink"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
+	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
+)
+
+// TestE2E_SyslogToStore: log gửi qua syslog TLS tới được kho, đủ và không thừa. Hai bản cài chạy
+// cùng lúc trên cùng cụm với số log khác nhau: bản nào thấy log của bản kia là đếm sai ngay.
+func TestE2E_SyslogToStore(t *testing.T) {
+	t.Parallel()
+	for name, n := range map[string]int{"bản cài A": 100, "bản cài B": 150} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := newInstall(t)
+			run := in.start(t)
+			run.send(t, 0, n)
+			run.waitStored(t, n)
+		})
+	}
+}
+
+// TestE2E_KafkaStall: Kafka nghẽn giữa chừng thì log gửi trong lúc đó chưa vào kho, và không mất:
+// đường thông lại là kho có đủ cả hai đợt, không bản ghi nào hai lần.
+func TestE2E_KafkaStall(t *testing.T) {
+	t.Parallel()
+	kafka := testkit.NewDialer(t)
+	in := newInstall(t)
+	run := in.start(t, app.WithKafkaDial(kafka.Dial))
+	// Đăng ký sau start nên chạy trước lúc tắt app: bài hỏng giữa lúc nghẽn thì app vẫn tắt được.
+	t.Cleanup(kafka.Restore)
+
+	run.send(t, 0, 50)
+	run.waitStored(t, 50)
+
+	kafka.Stall()
+	run.send(t, 50, 50)
+	// Không nghẽn thì 50 log này vào kho sau khoảng 2 s (tuổi lô của sink); chờ 5 s là đủ để thấy.
+	time.Sleep(5 * time.Second)
+	if rows, _ := run.stored(t); rows != 50 {
+		t.Fatalf("kho có %d dòng khi Kafka đang nghẽn, muốn 50: đường Kafka không bị nghẽn", rows)
+	}
+
+	kafka.Restore()
+	run.waitStored(t, 100)
+}
+
+// install là một bản cài riêng của một bài: kho đã áp lược đồ, topic đã tạo, chứng chỉ và Registry.
+type install struct {
+	prefix string // tiền tố topic và nhóm đọc
+	chDB   string
+	env    []string // biến môi trường của siem-go
+	pki    *testkit.PKI
+	client testkit.Pair // chứng chỉ của nguồn acme/web01
+}
+
+// newInstall dựng mọi thứ một bản cài cần trước khi chạy, như người cài làm: tạo topic, chạy
+// siemctl migrate up, soạn Registry, cấp chứng chỉ.
+func newInstall(t *testing.T) *install {
+	t.Helper()
+	in := &install{prefix: testkit.Name(t, "e2e") + "-", chDB: testkit.ClickHouseDatabase(t), pki: testkit.NewPKI(t)}
+	in.client = in.pki.Client(t, "acme-web01", time.Now().Add(24*time.Hour))
+
+	names := kafkax.NewNames(in.prefix)
+	for _, topic := range []string{names.IngestRaw, names.EventsNorm, names.Alert} {
+		testkit.CreateTopic(t, topic, 3)
+	}
+	for _, topic := range []string{names.IngestRawDLQ, names.EventsNormDLQ, in.prefix + sink.TopicWatermark} {
+		testkit.CreateTopic(t, topic, 1)
+	}
+
+	pg, _ := testkit.PostgresDatabase(t)
+	in.migrate(t, pg)
+
+	registry := filepath.Join(t.TempDir(), "registry.yaml")
+	y := "storage_classes:\n  - {storage_class: 0, name: standard-30d, hot_days: 7, retention_days: 30}\n" +
+		"tenants:\n  - tenant_id: acme\n    storage_class: 0\n    eps_limit: 5000\n    sources:\n" +
+		"      - {source_id: web01, kind: linux-syslog, allowed_channels: [syslog_tls], parser: sshd, cert_fingerprint_sha256: \"" +
+		in.client.Fingerprint + "\"}\n"
+	if err := os.WriteFile(registry, []byte(y), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	server := in.pki.Server(t)
+	in.env = []string{
+		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
+		"SIEM_KAFKA_TOPIC_PREFIX=" + in.prefix,
+		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
+		"SIEM_CLICKHOUSE_DATABASE=" + in.chDB,
+		"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_INGEST_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
+		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
+		"SIEM_INGEST_CLIENT_CA=" + in.pki.CAFile,
+		"SIEM_INGEST_REGISTRY_FILE=" + registry,
+		"SIEM_NORMALIZER_REGISTRY_FILE=" + registry,
+		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_ALERTCASE_API_TOKEN=integration-only-token-0123456789ab",
+		"SIEM_ALERTCASE_API_TENANT=acme",
+		"SIEM_ALERTCASE_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "svc_alertcase", testkit.PostgresServicePassword).Reveal(),
+	}
+	// Nhóm đọc không xoá được khi còn thành viên, nên đăng ký trước start: chạy sau khi app đã tắt.
+	t.Cleanup(func() {
+		groups := []string{
+			kafkax.Group(in.prefix, normalize.Group), kafkax.Group(in.prefix, sink.Group), kafkax.Group(in.prefix, alertcase.Group),
+		}
+		if _, err := testkit.Admin(t).DeleteGroups(context.Background(), groups...); err != nil {
+			t.Logf("xoá nhóm đọc: %v", err)
+		}
+	})
+	return in
+}
+
+// migrate chạy `siemctl migrate up` lên database ClickHouse và PostgreSQL của bản cài. Mật khẩu là
+// giá trị công khai của lab: tài khoản thuộc cả máy chủ, mọi bài phải đặt cùng một giá trị.
+func (in *install) migrate(t *testing.T, pg logging.Secret) {
+	t.Helper()
+	user, password := testkit.ClickHouseAdmin()
+	env := []string{
+		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
+		"SIEM_CLICKHOUSE_DATABASE=" + in.chDB,
+		"SIEM_CLICKHOUSE_ADMIN_USER=" + user,
+		"SIEM_CLICKHOUSE_ADMIN_PASSWORD=" + password.Reveal(),
+		"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal(),
+		"SIEM_PASSWORD_SVC_DETECTION=" + testkit.PostgresServicePassword.Reveal(),
+		"SIEM_PASSWORD_SVC_ALERTCASE=" + testkit.PostgresServicePassword.Reveal(),
+	}
+	for _, account := range []string{"SINK", "SEARCH", "DETECT", "ARCHIVE", "MONITOR"} {
+		env = append(env, "SIEM_PASSWORD_SIEM_"+account+"="+chtest.Password.Reveal())
+	}
+	defer testkit.LockPostgresRoles(t)()
+	var out bytes.Buffer
+	if err := siemctl.Run(t.Context(), []string{"migrate", "up"}, env, &out); err != nil {
+		t.Fatalf("siemctl migrate up: %v\n%s", err, out.String())
+	}
+}
+
+// running là siem-go -target=all đang chạy trên một bản cài.
+type running struct {
+	in     *install
+	syslog string // địa chỉ cửa syslog TLS
+	search *chquery.Client
+}
+
+// start chạy app.Run trong một goroutine, chờ /readyz 200, rồi trả địa chỉ syslog đọc từ log, như
+// người vận hành đọc. Lúc test xong thì huỷ ctx và đòi Run trả nil: tắt êm cũng là một phần bài.
+func (in *install) start(t *testing.T, opts ...app.Option) *running {
+	t.Helper()
+	var lc net.ListenConfig
+	admin, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	opts = append(opts, app.WithListen(func(string) (net.Listener, error) { return admin, nil }))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		runErr = app.Run(ctx, []string{"-target=all"}, in.env, logs, opts...)
+		_ = admin.Close() // để yêu cầu /readyz đang chờ không treo khi Run hỏng lúc khởi động
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		if runErr != nil {
+			t.Errorf("app.Run = %v, muốn nil", runErr)
+		}
+		if t.Failed() {
+			t.Logf("log của siem-go (%s):\n%s", in.prefix, logs.String())
+		}
+	})
+	waitReady(t, "http://"+admin.Addr().String()+"/readyz", done)
+
+	search, err := chquery.Open(t.Context(), chtest.Config(in.chDB, "siem_search"))
+	if err != nil {
+		t.Fatalf("chquery.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = search.Close() })
+	return &running{in: in, syslog: syslogAddr(t, logs.String()), search: search}
+}
+
+// waitReady thăm /readyz tới khi trả 200, tối đa 30 s; Run trả về trước thì hỏng ngay.
+func waitReady(t *testing.T, url string, done <-chan struct{}) {
+	t.Helper()
+	client := &http.Client{Timeout: 5 * time.Second}
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		select {
+		case <-done:
+			t.Fatal("app.Run trả về trước khi sẵn sàng")
+		default:
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return
+		}
+	}
+	t.Fatal("/readyz không trả 200 sau 30 s")
+}
+
+// syslogAddr tìm địa chỉ cửa syslog TLS trong log JSON của siem-go.
+func syslogAddr(t *testing.T, logs string) string {
+	t.Helper()
+	for line := range strings.SplitSeq(logs, "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) == nil && rec["msg"] == "syslog tls listening" {
+			if addr, ok := rec[logging.KeyAddr].(string); ok {
+				return addr
+			}
+		}
+	}
+	t.Fatalf("log không có dòng syslog tls listening:\n%s", logs)
+	return ""
+}
+
+// send mở một kết nối TLS bằng chứng chỉ của nguồn web01 và gửi n bản ghi sshd, đánh số từ first.
+// Giờ sự kiện là giờ hiện tại: giờ cũ hơn hạn giữ 30 ngày thì kho xoá dòng ngay.
+func (r *running) send(t *testing.T, first, n int) {
+	t.Helper()
+	caPEM, err := os.ReadFile(r.in.pki.CAFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(caPEM)
+	pair, err := tls.LoadX509KeyPair(r.in.client.CertFile, r.in.client.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := tls.Dialer{Config: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	conn, err := d.DialContext(ctx, "tcp", r.syslog)
+	if err != nil {
+		t.Fatalf("nối syslog %s: %v", r.syslog, err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	var lines bytes.Buffer
+	for i := first; i < first+n; i++ {
+		fmt.Fprintf(&lines, "<86>1 %s web01 sshd 2211 - - Failed password for root from 45.9.1.2 port %d ssh2\n",
+			time.Now().UTC().Format(time.RFC3339Nano), 40000+i)
+	}
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	if _, err := conn.Write(lines.Bytes()); err != nil {
+		t.Fatalf("gửi syslog: %v", err)
+	}
+	if err := conn.(*tls.Conn).CloseWrite(); err != nil {
+		t.Fatalf("đóng chiều gửi: %v", err)
+	}
+}
+
+// stored đếm dòng và số event_id khác nhau trong kho của bản cài, đọc bằng đường tìm kiếm của sản
+// phẩm (tài khoản siem_search, lọc tenant).
+func (r *running) stored(t *testing.T) (rows, unique uint64) {
+	t.Helper()
+	res, err := r.search.Query(t.Context(), tenanttest.New(t, "acme"),
+		"SELECT count(), uniqExact(event_id) FROM events WHERE tenant_id = {tenant:String}", nil)
+	if err != nil {
+		t.Fatalf("đếm trong kho: %v", err)
+	}
+	defer func() { _ = res.Close() }()
+	for res.Next() {
+		if err := res.Scan(&rows, &unique); err != nil {
+			t.Fatalf("đọc số đếm: %v", err)
+		}
+	}
+	if err := res.Err(); err != nil {
+		t.Fatalf("đếm trong kho: %v", err)
+	}
+	return rows, unique
+}
+
+// waitStored chờ kho có ít nhất want dòng và hai target đã commit hết topic của chúng, rồi đòi đúng
+// want ở cả ba chỗ: hai topic của bản cài, số dòng và số event_id trong kho. Chờ đọc hết trước khi
+// đếm lần cuối để bản ghi thừa còn nằm trong Kafka không lọt qua.
+func (r *running) waitStored(t *testing.T, want int) {
+	t.Helper()
+	w := uint64(want) //nolint:gosec // G115: không âm
+	names := kafkax.NewNames(r.in.prefix)
+	adm := testkit.Admin(t)
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		rows, _ := r.stored(t)
+		normalized := drained(t, adm, kafkax.Group(r.in.prefix, normalize.Group), names.IngestRaw)
+		stored := drained(t, adm, kafkax.Group(r.in.prefix, sink.Group), names.EventsNorm)
+		if rows >= w && normalized && stored {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sau 60 s: kho có %d dòng (muốn %d), normalizer đọc hết: %v, event-sink đọc hết: %v", rows, want, normalized, stored)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	ends, err := adm.ListEndOffsets(t.Context(), names.IngestRaw, names.EventsNorm)
+	if err != nil {
+		t.Fatalf("đọc offset cuối: %v", err)
+	}
+	for _, topic := range []string{names.IngestRaw, names.EventsNorm} {
+		n := int64(0)
+		for _, p := range ends[topic] {
+			n += p.Offset
+		}
+		if n != int64(want) {
+			t.Errorf("topic %s có %d bản ghi, muốn %d", topic, n, want)
+		}
+	}
+	if rows, unique := r.stored(t); rows != w || unique != w {
+		t.Errorf("kho có %d dòng, %d event_id khác nhau; muốn cả hai là %d", rows, unique, want)
+	}
+}
+
+// drained báo nhóm đọc group đã commit tới cuối mọi partition của topic. Đòi nhóm thật sự đang đọc
+// đúng topic đó: nhóm không tồn tại (target quên ghép tiền tố) cũng có tổng lag bằng 0.
+func drained(t *testing.T, adm *kadm.Client, group, topic string) bool {
+	t.Helper()
+	lags, err := adm.Lag(t.Context(), group)
+	if err != nil {
+		t.Fatalf("đọc lag của %s: %v", group, err)
+	}
+	partitions := lags[group].Lag[topic]
+	for _, p := range partitions {
+		if p.Err != nil || p.Lag != 0 {
+			return false
+		}
+	}
+	return len(partitions) > 0
+}
+
+// syncBuffer gom log của siem-go: nhiều goroutine ghi trong lúc test đọc, nên cần khoá.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+// Write ghi p vào bộ đệm.
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+// String trả toàn bộ log tới lúc này.
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}

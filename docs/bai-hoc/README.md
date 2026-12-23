@@ -6,14 +6,14 @@ Người đọc: biết TypeScript và NestJS, đang học Go. `docs/hoc/` là t
 
 ## Danh sách bài
 
-Đã viết: [giai đoạn 0, bài 02](giai-doan-0/02-tim-goc-truoc-khi-cho.md). Danh sách của mỗi giai đoạn được chốt cùng LLD và ticket của nó; khái niệm Go của từng khối ở mục 5 của tệp giai đoạn trong [ke-hoach/](../ke-hoach/README.md). Bài nằm ở `docs/bai-hoc/giai-doan-N/`, xuất hiện cùng commit với mã của ticket.
+Đã viết: [giai đoạn 0, bài 02](giai-doan-0/02-tim-goc-truoc-khi-cho.md), [bài 04](giai-doan-0/04-chay-ca-chuong-trinh-trong-test.md). Danh sách của mỗi giai đoạn được chốt cùng LLD và ticket của nó; khái niệm Go của từng khối ở mục 5 của tệp giai đoạn trong [ke-hoach/](../ke-hoach/README.md). Bài nằm ở `docs/bai-hoc/giai-doan-N/`, xuất hiện cùng commit với mã của ticket.
 
 **Giai đoạn 0**, dự kiến, chốt cùng [LLD 02](../thiet-ke/02-chot-hop-dong-du-lieu.md). Số bài là số ticket. Ticket 01 và 03 chỉ có cấu hình nên không có bài.
 
 | Bài | Khái niệm chính |
 |---|---|
 | 02 `tim-goc-truoc-khi-cho` | Đọc log tìm gốc; `t.Helper`, `t.Cleanup`; tuỳ chọn dạng hàm |
-| 04 `chay-ca-chuong-trinh-trong-test` | `main` mỏng, `Run(ctx, args, env)`; build tag; bọc một `net.Conn` |
+| 04 `chay-ca-chuong-trinh-trong-test` | `main` mỏng, `Run(ctx, args, env)`; build tag; `net.Conn` và thay cách quay số |
 | 05 `tat-em` | `context`, `sync.WaitGroup`, ai đợi ai lúc tắt |
 | 06 `byte-va-bam` | `encoding/binary`, `append`, `hash.Hash` là `io.Writer`, golden test, fuzz |
 | 07 `kieu-rieng` | Kiểu riêng so với kiểu theo hình dạng của TypeScript; slice dùng chung bộ nhớ, `slices.SortFunc` |

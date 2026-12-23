@@ -1,6 +1,6 @@
-// Package alertcase là target alert-case (LLD 06-7, ADR-0005): đọc topic alert, lưu cảnh báo vào
-// PostgreSQL đúng một lần cho mỗi lần phát, và phục vụ GET /v1/alerts. Vụ việc, SLA và thông báo
-// ở Phase 6.
+// Package alertcase là target alert-case (ADR-0005): đọc topic alert, lưu cảnh báo vào
+// PostgreSQL đúng một lần cho mỗi lần phát, và phục vụ GET /v1/alerts. Vụ việc và thông báo
+// không thuộc gói này.
 package alertcase
 
 import (
@@ -25,11 +25,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
-// Tên topic và consumer group theo HLD mục 9.
-const (
-	Topic = "alert"
-	Group = "alert-case"
-)
+// Group là tên gốc của nhóm đọc; app ghép tiền tố của bản cài vào trước.
+const Group = "alert-case"
 
 const (
 	// httpDrain là hạn chờ yêu cầu REST dở khi tắt; mỗi yêu cầu tối đa 5 s ở PostgreSQL.
@@ -42,7 +39,7 @@ const (
 	maxHeaderBytes    = 16 << 10
 )
 
-// Config là cấu hình của target alert-case (06-7 mục 3.3).
+// Config là cấu hình của target alert-case.
 type Config struct {
 	Kafka kafkax.Config
 	// PostgresDSN là DSN của role svc_alertcase. Bắt buộc.
@@ -52,7 +49,7 @@ type Config struct {
 	// APIToken và APITenant là token tĩnh và tenant của nó (TD-04). Bắt buộc.
 	APIToken  logging.Secret
 	APITenant string
-	// Topic, Group đè tên mặc định; rỗng là dùng mặc định. Test integration đặt tên ngẫu nhiên.
+	// Topic, Group là tên thật, đã ghép tiền tố. Bắt buộc, không có mặc định.
 	Topic, Group string
 }
 
@@ -66,6 +63,8 @@ func (c Config) validate() error {
 		{"alertcase.postgres_dsn (or postgres.dsn)", c.PostgresDSN != ""},
 		{"alertcase.api_token", c.APIToken != ""},
 		{"alertcase.api_tenant", c.APITenant != ""},
+		{"alert topic name", c.Topic != ""},
+		{"alert-case group name", c.Group != ""},
 	} {
 		if !f.set {
 			errs = append(errs, fmt.Errorf("%s is required for alert-case", f.name))
@@ -91,13 +90,6 @@ type Service struct {
 func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Registerer) (_ *Service, err error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
-	}
-	topic, group := cfg.Topic, cfg.Group
-	if topic == "" {
-		topic = Topic
-	}
-	if group == "" {
-		group = Group
 	}
 	if cfg.Kafka.ClientID == "" {
 		cfg.Kafka.ClientID = "alert-case"
@@ -134,11 +126,11 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err != nil {
 		return nil, err
 	}
-	stopLag, err := kafkax.RegisterLag(reg, cfg.Kafka, group)
+	stopLag, err := kafkax.RegisterLag(reg, cfg.Kafka, cfg.Group)
 	if err != nil {
 		return nil, err
 	}
-	cons, err := kafkax.NewConsumer(cfg.Kafka, group, topic)
+	cons, err := kafkax.NewConsumer(cfg.Kafka, cfg.Group, cfg.Topic)
 	if err != nil {
 		stopLag()
 		return nil, err

@@ -6,9 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -44,7 +42,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
-// Seam: sink.Service trên Kafka và ClickHouse thật của lab (LLD 06-5 mục 3.8).
+// Seam: sink.Service trên Kafka và ClickHouse thật của lab.
 
 // poison là user_name mà bảng của test từ chối bằng CHECK, để có lỗi dữ liệu thật của máy chủ.
 const poison = "poison"
@@ -341,7 +339,7 @@ func waitFor(t *testing.T, ch <-chan struct{}, what string) {
 	}
 }
 
-// KT-03 (06-5 mục 3.2): lô 1 tốt, lô 2 có một dòng mà ClickHouse từ chối, lô 3 tốt. Offset commit ở
+// KT-03: lô 1 tốt, lô 2 có một dòng mà ClickHouse từ chối, lô 3 tốt. Offset commit ở
 // cuối lô 3, đúng một bản DLQ có toạ độ, mọi dòng khác nằm trong events.
 func TestSink_BadBatchBetweenGoodOnes_KT03(t *testing.T) {
 	t.Parallel()
@@ -420,7 +418,7 @@ func TestCrashHelper(t *testing.T) {
 	t.Fatal("tiến trình con không bị giết")
 }
 
-// Ticket 07, ticket 12: tiến trình bị SIGKILL sau INSERT, trước commit, rồi có thêm log trước khi
+// Tiến trình bị SIGKILL sau INSERT, trước commit, rồi có thêm log trước khi
 // sink sống lại. Lô ghi lại phải đúng dải cũ để ClickHouse bỏ trùng; gom lô mới từ offset cũ thì
 // dải khác, token khác và 40 sự kiện nằm trong kho hai lần.
 func TestSink_KilledAfterInsert(t *testing.T) {
@@ -598,80 +596,19 @@ func (w *world) evict() {
 	}
 }
 
-// proxy chuyển tiếp TCP tới ClickHouse và cắt được, để "dừng" kho mà không đụng lab dùng chung.
-type proxy struct {
-	l      net.Listener
-	target string
-
-	mu    sync.Mutex
-	down  bool
-	conns map[net.Conn]struct{}
-}
-
-func newProxy(t *testing.T, target string) *proxy {
-	t.Helper()
-	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &proxy{l: l, target: target, conns: map[net.Conn]struct{}{}}
-	t.Cleanup(func() { _ = l.Close(); p.set(true) })
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go p.serve(c)
-		}
-	}()
-	return p
-}
-
-func (p *proxy) serve(c net.Conn) {
-	defer func() { _ = c.Close() }()
-	up, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(context.Background(), "tcp", p.target)
-	if err != nil {
-		return
-	}
-	defer func() { _ = up.Close() }()
-	p.mu.Lock()
-	if p.down {
-		p.mu.Unlock()
-		return
-	}
-	p.conns[c], p.conns[up] = struct{}{}, struct{}{}
-	p.mu.Unlock()
-	go func() { _, _ = io.Copy(up, c); _ = up.Close() }()
-	_, _ = io.Copy(c, up)
-}
-
-// set cắt mọi kết nối và từ chối kết nối mới khi down.
-func (p *proxy) set(down bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.down = down
-	if down {
-		for c := range p.conns {
-			_ = c.Close()
-		}
-		clear(p.conns)
-	}
-}
-
 // Kho mất trong lúc log vẫn tới: sink báo chưa sẵn sàng, không commit, lag tăng, watermark đứng;
 // kho sống lại thì ghi hết, không mất, không trùng.
 func TestSink_StoreOutage(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, 2)
-	p := newProxy(t, testkit.ClickHouseAddr()[0])
+	p := testkit.NewProxy(t, testkit.ClickHouseAddr()[0])
 	cfg := w.config()
-	cfg.ClickHouse.Addr = []string{p.l.Addr().String()}
+	cfg.ClickHouse.Addr = []string{p.Addr()}
 	r := w.start(cfg)
 	w.produce(0, 50, root)
 	w.drained(60 * time.Second)
 
-	p.set(true)
+	p.Cut()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for range 20 { // log vẫn tới đều trong 2 s đầu của sự cố
@@ -690,7 +627,7 @@ func TestSink_StoreOutage(t *testing.T) {
 		t.Errorf("siem_sink_watermark_lag_seconds = %v khi INSERT chưa xong, muốn tăng", got)
 	}
 
-	p.set(false)
+	p.Restore()
 	w.drained(90 * time.Second)
 	w.eventually("sẵn sàng trở lại", 10*time.Second, func() bool { return ready(r) })
 	if err := r.stop(); err != nil {

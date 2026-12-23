@@ -1,5 +1,5 @@
 // Package config đọc cấu hình chung của tiến trình siem-go một lần lúc khởi động
-// và kiểm hợp lệ trước khi mở bất kỳ cổng nào (quy-tac-code mục 6, LLD 06-12 mục 4.1).
+// và kiểm hợp lệ trước khi mở bất kỳ cổng nào (quy-tac-code mục 6).
 //
 // Thứ tự nguồn: mặc định, rồi tệp YAML (nếu có), rồi biến môi trường SIEM_* đè lên,
 // để triển khai đổi một giá trị mà không phải sửa tệp.
@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -36,21 +37,21 @@ type Config struct {
 	// Postgres là kết nối PostgreSQL; chỉ bắt buộc với target dùng PostgreSQL.
 	Postgres Postgres `koanf:"postgres"`
 	// ClickHouse là địa chỉ kho sự kiện; chỉ bắt buộc với target dùng ClickHouse. Tài khoản nằm ở
-	// phần của từng target, vì mỗi target một tài khoản (06-1 mục 6.4).
+	// phần của từng target, vì mỗi target một tài khoản.
 	ClickHouse ClickHouse `koanf:"clickhouse"`
 	// Normalizer là phần riêng của target normalizer.
 	Normalizer Normalizer `koanf:"normalizer"`
-	// Ingest là phần của target ingest-gateway (LLD 06-4 mục 4).
+	// Ingest là phần của target ingest-gateway.
 	Ingest Ingest `koanf:"ingest"`
-	// Alertcase là phần của target alert-case (LLD 06-7 mục 3.3).
+	// Alertcase là phần của target alert-case.
 	Alertcase Alertcase `koanf:"alertcase"`
-	// Sink là phần của target event-sink (LLD 06-5 mục 3).
+	// Sink là phần của target event-sink.
 	Sink Sink `koanf:"sink"`
 }
 
-// Normalizer cấu hình target normalizer (LLD 06-5 mục 2).
+// Normalizer cấu hình target normalizer.
 type Normalizer struct {
-	// RegistryFile là đường dẫn tệp YAML Registry Phase 1 (06-4 mục 5.1, TD-01), cùng tệp với
+	// RegistryFile là đường dẫn tệp YAML khai nguồn (TD-01), cùng tệp với
 	// Ingest Gateway. Không có mặc định; trống thì target normalizer báo lỗi ở New. Tệp sai
 	// (YAML hỏng, gói lưu trữ hay múi giờ không hợp lệ) thì target không khởi động.
 	RegistryFile string `koanf:"registry_file"`
@@ -77,6 +78,10 @@ type Kafka struct {
 	// quanh mỗi phần tử bị bỏ. Không có mặc định. Phần tử rỗng là lỗi khởi động; trống cả
 	// danh sách thì target cần Kafka báo lỗi ở New; sai địa chỉ thì target không sẵn sàng.
 	Brokers []string `koanf:"brokers"`
+	// TopicPrefix đứng trước tên mọi topic và nhóm đọc, để nhiều bản cài (hay nhiều bài thử)
+	// dùng chung một cụm mà không thấy dữ liệu của nhau. Tối đa 64 ký tự [A-Za-z0-9._-]; mặc định
+	// rỗng. Đổi trên bản đang chạy là chuyển sang topic khác, log cũ nằm lại ở topic cũ.
+	TopicPrefix string `koanf:"topic_prefix"`
 }
 
 // Postgres cấu hình kết nối PostgreSQL.
@@ -100,7 +105,7 @@ type ClickHouse struct {
 // Sink cấu hình target event-sink.
 type Sink struct {
 	// ClickHouseUser là tài khoản ghi, mặc định siem_sink: chỉ có quyền INSERT, và profile của nó
-	// tắt async_insert (06-1 mục 6.4). Tài khoản thiếu quyền thì target dừng ở INSERT đầu tiên.
+	// tắt async_insert. Tài khoản thiếu quyền thì target dừng ở INSERT đầu tiên.
 	ClickHouseUser string `koanf:"clickhouse_user"`
 	// ClickHousePassword không có mặc định; sai thì target dừng ở INSERT đầu tiên.
 	ClickHousePassword logging.Secret `koanf:"clickhouse_password"`
@@ -118,12 +123,10 @@ type Ingest struct {
 	// ClientCA là PEM của CA ingest ký chứng chỉ nguồn; chứng chỉ client không do CA này ký
 	// bị từ chối ở bước bắt tay.
 	ClientCA string `koanf:"client_ca"`
-	// RegistryFile là tệp Registry YAML của Phase 1 (06-4 mục 5.1, TD-01); sai thì không khởi động.
+	// RegistryFile là tệp YAML khai nguồn (TD-01); sai thì không khởi động.
 	RegistryFile string `koanf:"registry_file"`
-	// Topic là topic Kafka nhận RawRecord, mặc định ingest.raw; test đặt topic tên ngẫu nhiên.
-	Topic string `koanf:"topic"`
 	// QueueBytes là giới hạn hàng đợi chờ Kafka xác nhận của mỗi tenant, byte; mặc định
-	// 8 MiB (06-4 mục 3). Đầy thì gateway ngừng đọc socket của tenant đó. Âm là lỗi.
+	// 8 MiB. Đầy thì gateway ngừng đọc socket của tenant đó. Âm là lỗi.
 	QueueBytes int64 `koanf:"queue_bytes"`
 	// GatewayID ghi vào gateway_id của mỗi bản ghi; trống thì dùng tên máy.
 	GatewayID string `koanf:"gateway_id"`
@@ -133,15 +136,15 @@ type Ingest struct {
 // thì target báo lỗi ở New, tiến trình không khởi động.
 type Alertcase struct {
 	// ListenAddr là host:port của REST, mặc định 127.0.0.1:8086 (plan.md mục 7); trong Compose đặt
-	// ":8086". HTTP không TLS tới khi có API Gateway (Phase 4), nên không mở ra ngoài máy hay
+	// ":8086". HTTP không TLS tới khi target api thay alert-case, nên không mở ra ngoài máy hay
 	// mạng nội bộ của Compose. Cổng bận thì target không khởi động.
 	ListenAddr string `koanf:"listen_addr"`
-	// APIToken là token tĩnh của Phase 1 (TD-04), tối thiểu 32 ký tự: openssl rand -hex 32.
+	// APIToken là token tĩnh (TD-04), tối thiểu 32 ký tự: openssl rand -hex 32.
 	APIToken logging.Secret `koanf:"api_token"`
 	// APITenant là slug của tenant duy nhất mà APIToken đọc được.
 	APITenant string `koanf:"api_tenant"`
 	// PostgresDSN là DSN của role svc_alertcase; trống thì dùng postgres.dsn. Trường riêng vì
-	// -target=all chạy cùng Detection mà mỗi dịch vụ một role (ADR-0010).
+	// -target=all chạy cùng Detection mà mỗi dịch vụ một role PostgreSQL.
 	PostgresDSN logging.Secret `koanf:"postgres_dsn"`
 }
 
@@ -154,6 +157,8 @@ var envKeys = map[string]string{
 	"SIEM_KAFKA_BROKERS":    "kafka.brokers",
 	"SIEM_POSTGRES_DSN":     "postgres.dsn",
 
+	"SIEM_KAFKA_TOPIC_PREFIX": "kafka.topic_prefix",
+
 	"SIEM_CLICKHOUSE_ADDR":     "clickhouse.addr",
 	"SIEM_CLICKHOUSE_DATABASE": "clickhouse.database",
 
@@ -164,7 +169,6 @@ var envKeys = map[string]string{
 	"SIEM_INGEST_TLS_KEY":       "ingest.tls_key",
 	"SIEM_INGEST_CLIENT_CA":     "ingest.client_ca",
 	"SIEM_INGEST_REGISTRY_FILE": "ingest.registry_file",
-	"SIEM_INGEST_TOPIC":         "ingest.topic",
 	"SIEM_INGEST_QUEUE_BYTES":   "ingest.queue_bytes",
 	"SIEM_INGEST_GATEWAY_ID":    "ingest.gateway_id",
 
@@ -183,7 +187,6 @@ var defaults = map[string]any{
 	"shutdown_timeout": "30s",
 
 	"ingest.listen_addr": "127.0.0.1:6514",
-	"ingest.topic":       "ingest.raw",
 	"ingest.queue_bytes": 8 << 20,
 
 	"alertcase.listen_addr": "127.0.0.1:8086",
@@ -191,6 +194,10 @@ var defaults = map[string]any{
 	"clickhouse.database":  "siem",
 	"sink.clickhouse_user": "siem_sink",
 }
+
+// topicPrefixRe là tiền tố hợp lệ: đúng bộ ký tự Kafka nhận trong tên topic, đủ ngắn để tên
+// ghép xong còn xa trần 249 ký tự của Kafka.
+var topicPrefixRe = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
 
 // Load đọc cấu hình từ mặc định, tệp YAML path (bỏ qua khi rỗng) và env dạng "KEY=value",
 // rồi kiểm hợp lệ. Lỗi liệt kê mọi trường sai một lần, để người vận hành sửa một lượt.
@@ -214,7 +221,7 @@ func Load(env []string, path string) (Config, error) {
 		fromEnv[key] = value
 		if key == "kafka.brokers" || key == "clickhouse.addr" {
 			// koanf không tự tách chuỗi thành []string: không tách thì cả "a:9092,b:9092"
-			// thành một địa chỉ (code-review ticket 02 bắt được).
+			// thành một địa chỉ.
 			addrs := strings.Split(value, ",")
 			for i := range addrs {
 				addrs[i] = strings.TrimSpace(addrs[i])
@@ -255,14 +262,14 @@ func (c Config) validate() error {
 	if _, _, err := net.SplitHostPort(c.Ingest.ListenAddr); err != nil {
 		errs = append(errs, fmt.Errorf("ingest.listen_addr %q: want host:port", c.Ingest.ListenAddr))
 	}
-	if c.Ingest.Topic == "" {
-		errs = append(errs, errors.New("ingest.topic: must not be empty"))
-	}
 	if c.Ingest.QueueBytes < 0 {
 		errs = append(errs, fmt.Errorf("ingest.queue_bytes %d: must not be negative", c.Ingest.QueueBytes))
 	}
 	if _, _, err := net.SplitHostPort(c.Alertcase.ListenAddr); err != nil {
 		errs = append(errs, fmt.Errorf("alertcase.listen_addr %q: want host:port", c.Alertcase.ListenAddr))
+	}
+	if !topicPrefixRe.MatchString(c.Kafka.TopicPrefix) {
+		errs = append(errs, fmt.Errorf("kafka.topic_prefix %q: want at most 64 characters of A-Z a-z 0-9 . _ -", c.Kafka.TopicPrefix))
 	}
 	if slices.Contains(c.Kafka.Brokers, "") {
 		errs = append(errs, errors.New("kafka.brokers: empty entry"))

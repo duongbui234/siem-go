@@ -176,6 +176,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `parsergen` | Sinh nháp parser YAML từ dòng chưa hiểu, không cần AI | mới (06) |
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
 | `app` | Ghép target, vòng đời tiến trình, cổng quản trị | có |
+| `e2e` | Bài thử đi hết đường, từ syslog tới kho. Chỉ có tệp test | có |
 | `platform` | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, trợ giúp test | có |
 | `contract` | Mã sinh từ protobuf và mã lỗi công khai của API | có |
 | `loggen` | Sinh log giả và kịch bản tấn công | có |
