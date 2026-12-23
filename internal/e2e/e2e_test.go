@@ -177,17 +177,24 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 	}
 }
 
-// running là siem-go -target=all đang chạy trên một bản cài.
+// running là một tiến trình siem-go (app.Run trong goroutine) đang chạy trên một bản cài.
 type running struct {
 	in     *install
-	syslog string // địa chỉ cửa syslog TLS
+	syslog string // địa chỉ cửa syslog TLS; rỗng khi target được chạy không có ingest-gateway
 	admin  string // địa chỉ cổng quản trị (/readyz, /metrics)
 	search *chquery.Client
 }
 
-// start chạy app.Run trong một goroutine, chờ /readyz 200, rồi trả địa chỉ syslog đọc từ log, như
-// người vận hành đọc. Lúc test xong thì huỷ ctx và đòi Run trả nil: tắt êm cũng là một phần bài.
+// start chạy mọi target của bản cài trong một app.Run, như bản cài một tiến trình.
 func (in *install) start(t *testing.T, opts ...app.Option) *running {
+	t.Helper()
+	return in.startTarget(t, "all", opts...)
+}
+
+// startTarget chạy app.Run với -target=target trong một goroutine, chờ /readyz 200, rồi trả địa chỉ
+// syslog đọc từ log, như người vận hành đọc (chỉ khi target có ingest-gateway). Lúc test xong thì huỷ ctx và
+// đòi Run trả nil: tắt êm cũng là một phần bài.
+func (in *install) startTarget(t *testing.T, target string, opts ...app.Option) *running {
 	t.Helper()
 	var lc net.ListenConfig
 	admin, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -202,7 +209,7 @@ func (in *install) start(t *testing.T, opts ...app.Option) *running {
 	var runErr error
 	go func() {
 		defer close(done)
-		runErr = app.Run(ctx, []string{"-target=all"}, in.env, logs, opts...)
+		runErr = app.Run(ctx, []string{"-target=" + target}, in.env, logs, opts...)
 		_ = admin.Close() // để yêu cầu /readyz đang chờ không treo khi Run hỏng lúc khởi động
 	}()
 	t.Cleanup(func() {
@@ -222,7 +229,11 @@ func (in *install) start(t *testing.T, opts ...app.Option) *running {
 		t.Fatalf("chquery.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = search.Close() })
-	return &running{in: in, syslog: syslogAddr(t, logs.String()), admin: admin.Addr().String(), search: search}
+	r := &running{in: in, admin: admin.Addr().String(), search: search}
+	if target == "all" || target == "ingest-gateway" {
+		r.syslog = syslogAddr(t, logs.String())
+	}
+	return r
 }
 
 // waitReady thăm /readyz tới khi trả 200, tối đa 30 s; Run trả về trước thì hỏng ngay.
