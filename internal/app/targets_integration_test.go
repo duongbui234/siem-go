@@ -9,15 +9,19 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
 // Bảng target thật của Phase 1 khởi động được với -target=all: không trùng tên target hay tên
-// metric giữa các target (quy-tac-code mục 10). Cần lab vì alert-case kiểm PostgreSQL lúc khởi động.
+// metric giữa các target (quy-tac-code mục 10). Cần lab vì alert-case kiểm PostgreSQL và event-sink
+// kiểm kho lúc khởi động; kho là một database riêng đã migrate, vì kho không trả lời thì event-sink
+// báo chưa sẵn sàng.
 //
 // Kafka trỏ vào cổng không ai nghe: client chưa kết nối khi tạo, nên target vẫn khởi động và sẵn
 // sàng, và test không đụng topic dùng chung của lab. Đường Kafka có test integration riêng.
@@ -38,7 +42,9 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 		"SIEM_INSTALL_DESIGN_EPS=5",
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
 		"SIEM_KAFKA_BROKERS=127.0.0.1:1",
-		"SIEM_CLICKHOUSE_ADDR=127.0.0.1:1", // như Kafka: event-sink nối ở INSERT đầu tiên
+		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
+		"SIEM_CLICKHOUSE_DATABASE=" + chtest.Database(t),
+		"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_INGEST_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
