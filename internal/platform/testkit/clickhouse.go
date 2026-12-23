@@ -45,9 +45,9 @@ func ClickHouseExec(t testing.TB, sql string) string {
 }
 
 // ClickHouseDatabase trả tên database ngẫu nhiên cho một test; database chưa được tạo, để test
-// migration thấy đúng một database rỗng. Khi test xong, testkit gỡ row policy và quyền trên
-// database đó rồi xoá nó: ClickHouse không tự gỡ hai thứ này khi DROP DATABASE (thử trên 26.8,
-// 13/12/2026), nên bỏ qua thì tài khoản dùng chung của lab tích quyền rác sau mỗi lần chạy.
+// migration thấy đúng một database rỗng. Khi test xong, testkit gỡ quyền trên database đó rồi xoá
+// nó bằng DROP … SYNC, để nhánh trong Keeper cũng mất: ClickHouse không tự gỡ quyền khi DROP
+// DATABASE (thử trên 26.8, 13/12/2026), nên bỏ qua thì tài khoản dùng chung của lab tích quyền rác.
 func ClickHouseDatabase(t testing.TB) string {
 	t.Helper()
 	name := Name(t, "test")
@@ -55,35 +55,9 @@ func ClickHouseDatabase(t testing.TB) string {
 	return name
 }
 
-// ClickHouseUser tạo tài khoản ClickHouse tên ngẫu nhiên, không settings profile, không row
-// policy, rồi xoá khi test xong. Test T-15 dùng nó: tài khoản mới chưa có policy phải thấy 0 dòng.
-func ClickHouseUser(t testing.TB, password string) string {
-	t.Helper()
-	name := Name(t, "test")
-	// Tên do Name sinh (chữ thường, số, gạch dưới); mật khẩu do test đặt, escape dấu nháy cho chắc.
-	ClickHouseExec(t, "CREATE USER "+name+" IDENTIFIED WITH plaintext_password BY '"+escapeCH(password)+"'")
-	t.Cleanup(func() {
-		if _, err := clickHouseHTTP("DROP USER IF EXISTS " + name); err != nil {
-			t.Logf("testkit.ClickHouseUser: xoá %s: %v", name, err)
-		}
-	})
-	return name
-}
-
 func dropClickHouseDatabase(t testing.TB, name string) {
 	t.Helper()
-	q := "SELECT short_name, table FROM system.row_policies WHERE database = '" + name + "' FORMAT TabSeparatedRaw"
-	policies, err := clickHouseHTTP(q)
-	if err != nil {
-		t.Logf("testkit.ClickHouseDatabase: liệt kê row policy của %s: %v", name, err)
-	}
-	for _, line := range nonEmptyLines(policies) {
-		f := strings.Split(line, "\t")
-		if _, err := clickHouseHTTP("DROP ROW POLICY IF EXISTS " + f[0] + " ON " + name + "." + f[1]); err != nil {
-			t.Logf("testkit.ClickHouseDatabase: xoá row policy %s: %v", f[0], err)
-		}
-	}
-	q = "SELECT user_name, access_type, table FROM system.grants WHERE database = '" + name +
+	q := "SELECT user_name, access_type, table FROM system.grants WHERE database = '" + name +
 		"' AND user_name IS NOT NULL FORMAT TabSeparatedRaw"
 	grants, err := clickHouseHTTP(q)
 	if err != nil {
@@ -141,8 +115,4 @@ func nonEmptyLines(s string) []string {
 		}
 	}
 	return out
-}
-
-func escapeCH(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s)
 }

@@ -101,7 +101,7 @@ linters:
           list-mode: lax
           deny:
             - pkg: github.com/ClickHouse/clickhouse-go
-              desc: "mọi truy vấn ClickHouse qua internal/storage/chquery để bắt buộc tenant (F-02)"
+              desc: "mọi truy vấn ClickHouse qua internal/storage/chquery: một chỗ giữ tham số phía máy chủ và cách báo lỗi không mang giá trị dòng (F-02)"
             - pkg: github.com/ClickHouse/ch-go
               desc: "giao thức thô của ClickHouse, cùng lý do với clickhouse-go (F-02)"
         chmigrate:

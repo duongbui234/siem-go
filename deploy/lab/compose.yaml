@@ -93,8 +93,6 @@ services:
       CLICKHOUSE_USER: siem_lab
       CLICKHOUSE_PASSWORD: lab-only-clickhouse
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
-      # <secret> của cụm siem (deploy/clickhouse/config.d/siem.xml); giá trị lab công khai.
-      CLICKHOUSE_INTERSERVER_SECRET: lab-only-interserver
     ulimits:
       nofile: {soft: 262144, hard: 262144}
     healthcheck:
@@ -102,7 +100,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 24
-    # Cấu hình máy chủ: cụm siem, đĩa hot/cold, tài khoản không row policy thấy 0 dòng.
+    # Cấu hình máy chủ: Keeper nhúng, macros, đĩa siem_hot (LLD 02 mục 4.1).
     volumes:
       - clickhouse:/var/lib/clickhouse
       - ../clickhouse/config.d/siem.xml:/etc/clickhouse-server/config.d/siem.xml:ro

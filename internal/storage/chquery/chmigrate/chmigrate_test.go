@@ -75,7 +75,7 @@ func TestRepoMigrationsWellFormed(t *testing.T) {
 		names = append(names, files.up[v], files.down[v])
 	}
 	vars := map[string]string{"db": "testdb"}
-	for _, a := range []string{"siem_sink", "siem_search", "siem_detect", "siem_archive", "siem_monitor"} {
+	for _, a := range []string{"siem_writer", "siem_reader"} {
 		vars[a+"_sha256"] = "00"
 	}
 	for _, name := range names {

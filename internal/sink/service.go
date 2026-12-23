@@ -55,7 +55,7 @@ type Config struct {
 	Kafka kafkax.Config
 	// Gate kiểm mã bản cài của từng bản ghi. Bắt buộc.
 	Gate       *install.Gate
-	ClickHouse chquery.Config // tài khoản siem_sink
+	ClickHouse chquery.Config // tài khoản siem_writer
 	// Limits là ngưỡng gom lô; giá trị zero nghĩa là DefaultLimits.
 	Limits batch.Limits
 	// Group và các topic là tên thật, đã ghép tiền tố. Bắt buộc: không có mặc định, để quên truyền

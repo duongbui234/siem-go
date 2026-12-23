@@ -29,8 +29,7 @@ func TestRunUsageErrors(t *testing.T) {
 		{
 			name: "thiếu mọi biến khi up", args: []string{"migrate", "up"},
 			want: "SIEM_CLICKHOUSE_ADDR, SIEM_CLICKHOUSE_ADMIN_USER, SIEM_CLICKHOUSE_ADMIN_PASSWORD, SIEM_POSTGRES_ADMIN_DSN, " +
-				"SIEM_PASSWORD_SIEM_SINK, SIEM_PASSWORD_SIEM_SEARCH, SIEM_PASSWORD_SIEM_DETECT, SIEM_PASSWORD_SIEM_ARCHIVE, " +
-				"SIEM_PASSWORD_SIEM_MONITOR, SIEM_PASSWORD_SIEM_APP",
+				"SIEM_PASSWORD_SIEM_WRITER, SIEM_PASSWORD_SIEM_READER, SIEM_PASSWORD_SIEM_APP",
 		},
 		{
 			name: "thiếu mục install thì báo cùng lượt, không đòi mã", args: []string{"migrate", "up"},

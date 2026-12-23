@@ -26,7 +26,7 @@ func TestLoad(t *testing.T) {
 		Ingest:          config.Ingest{ListenAddr: "127.0.0.1:6514", QueueBytes: 8 << 20},
 		Alertcase:       config.Alertcase{ListenAddr: "127.0.0.1:8086"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
-		Sink:            config.Sink{ClickHouseUser: "siem_sink"},
+		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
 	}
 	tests := []struct {
 		name string

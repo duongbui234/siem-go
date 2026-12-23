@@ -523,15 +523,19 @@ SETTINGS storage_policy = 'siem_hot', fsync_after_insert = 1, fsync_part_directo
 - Bảng `install` có từ ticket 08 (migration `0003_install`, còn là `MergeTree` cùng ba cấu hình fsync); ticket 10 đổi nó sang DDL trên.
 - Bảng `schema_migrations` đổi sang `ReplicatedReplacingMergeTree` cùng ba cấu hình fsync, vì ADR-0037 nói **mọi** bảng.
 - Down và phần dọn của test dùng `DROP … SYNC`. Đã thử `DROP DATABASE … SYNC` rồi tạo lại ngay: chạy.
+- `siemctl` ghi mã vào `install` với `deduplicate_insert = 'disable'`: bảng nhân bản bỏ khối giống khối đã ghi, nên bảng bị làm trống rồi ghi lại cùng mã sẽ im lặng trống.
+- Profile không dùng `OR REPLACE`: nó thay đối tượng, tài khoản đang trỏ vào profile cũ mất profile trong chốc lát.
 - Ba cột vị trí tốn 2,2 byte mỗi dòng ở bản đo thử; ticket 16 ghi lại số trên dữ liệu thật.
 
 Tài khoản. Năm tài khoản cũ còn hai:
 
 ```sql
-CREATE SETTINGS PROFILE OR REPLACE siem_writer SETTINGS
+CREATE SETTINGS PROFILE IF NOT EXISTS siem_writer;
+ALTER SETTINGS PROFILE siem_writer SETTINGS
     async_insert = 0 CONST, deduplicate_insert = 'enable' CONST, max_execution_time = 30 CONST;
-CREATE SETTINGS PROFILE OR REPLACE siem_reader SETTINGS
-    readonly = 2 CONST, max_execution_time = 30 MIN 1 MAX 60;
+CREATE SETTINGS PROFILE IF NOT EXISTS siem_reader;
+ALTER SETTINGS PROFILE siem_reader SETTINGS
+    readonly = 2 CONST, max_execution_time = 30 MIN 1 MAX 60;  -- cùng các trần đọc bên dưới
 
 CREATE USER IF NOT EXISTS siem_writer IDENTIFIED WITH sha256_hash BY '${siem_writer_sha256}' SETTINGS PROFILE siem_writer;
 ALTER USER siem_writer IDENTIFIED WITH sha256_hash BY '${siem_writer_sha256}' SETTINGS PROFILE siem_writer;

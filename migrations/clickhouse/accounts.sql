@@ -1,41 +1,35 @@
--- Tài khoản và settings profile của cả máy chủ (LLD 06-1 mục 6.4). Khác các tệp NNNN_*.sql:
--- tài khoản không thuộc database nào, nên tệp này không có phiên bản và chạy lại mỗi lần
--- `siemctl migrate up` (LLD 06-13 mục 4.1). Mỗi đối tượng: CREATE … IF NOT EXISTS rồi ALTER, để
--- chạy lại vừa không lỗi vừa đưa setting và mật khẩu về đúng tệp này (đổi mật khẩu = chạy lại).
+-- Tài khoản và settings profile của cả máy chủ (LLD 02 mục 4.1). Khác các tệp NNNN_*.sql: tài khoản
+-- không thuộc database nào, nên tệp này không có phiên bản và chạy lại mỗi lần `siemctl migrate up`.
+-- Mỗi đối tượng: CREATE … IF NOT EXISTS rồi ALTER, để chạy lại vừa không lỗi vừa đưa setting và
+-- mật khẩu về đúng tệp này (đổi mật khẩu = chạy lại). Không dùng OR REPLACE: nó thay đối tượng, tài
+-- khoản đang trỏ tới profile cũ mất profile trong chốc lát.
 -- ${<tài khoản>_sha256} là SHA-256 hex của mật khẩu; mật khẩu rõ không bao giờ nằm trong SQL gửi đi.
+--
+-- Hai tài khoản: một chỉ ghi, một chỉ đọc (ADR-0037). Lộ mật khẩu ghi thì không đọc được log, lộ
+-- mật khẩu đọc thì không sửa được gì.
 
--- Đọc theo tenant. readonly = 2 (không phải 1) để dịch vụ đặt được SQL_siem_tenants
--- theo phiên mà vẫn không đổi được chính readonly; các setting làm hỏng row policy bị khoá CONST.
+-- Ghi: đặt tường minh mọi setting quyết định ngữ nghĩa ghi, để nâng ClickHouse không âm thầm đổi
+-- hành vi. async_insert = 0: trả lời nghĩa là khối đã nằm trên đĩa. deduplicate_insert: khối gửi lại
+-- cùng token bị bỏ. max_execution_time bằng hạn một INSERT của event-sink.
+CREATE SETTINGS PROFILE IF NOT EXISTS siem_writer;
+ALTER SETTINGS PROFILE siem_writer SETTINGS
+    async_insert = 0 CONST,
+    deduplicate_insert = 'enable' CONST,
+    max_execution_time = 30 CONST;
+
+-- Đọc. readonly = 2 cho phép đặt setting của phiên mà không đổi được chính readonly. Người đọc xin
+-- được tới 60 giây cho một câu nặng, không bỏ trần được. Ba trần còn lại chặn một câu đọc ăn hết
+-- máy đang phải nhận log.
 CREATE SETTINGS PROFILE IF NOT EXISTS siem_reader;
 ALTER SETTINGS PROFILE siem_reader SETTINGS
     readonly = 2 CONST,
-    serialize_query_plan = 0 CONST,     -- 1 thì máy từ xa không áp row policy
-    use_query_cache = 0 CONST,          -- cache không biết tới row policy
-    SQL_siem_tenants = '',
-    max_execution_time = 30,
+    max_execution_time = 30 MIN 1 MAX 60,
     max_rows_to_read = 2000000000,
     max_memory_usage = 8000000000,
     max_result_rows = 100000,
     result_overflow_mode = 'break';
 
--- Ghi: đặt tường minh mọi setting quyết định ngữ nghĩa ghi, để nâng ClickHouse không âm thầm
--- đổi hành vi (HLD mục 8.3).
-CREATE SETTINGS PROFILE IF NOT EXISTS siem_sink;
-ALTER SETTINGS PROFILE siem_sink SETTINGS
-    async_insert = 0 CONST,                                     -- VM-10 quyết bật hay tắt
-    insert_quorum = 1 CONST,                                    -- 1 ở lab, 2 ở profile chuẩn
-    insert_quorum_timeout = 30000 CONST,                        -- dưới 60 s (HLD mục 8.3)
-    deduplicate_insert = 'enable' CONST,                        -- 26.x: đè insert_deduplicate, async_insert_deduplicate
-    deduplicate_blocks_in_dependent_materialized_views = 1 CONST,
-    max_execution_time = 30 CONST;
-
-CREATE USER IF NOT EXISTS siem_sink IDENTIFIED WITH sha256_hash BY '${siem_sink_sha256}';
-ALTER USER siem_sink IDENTIFIED WITH sha256_hash BY '${siem_sink_sha256}' SETTINGS PROFILE siem_sink;
-CREATE USER IF NOT EXISTS siem_search IDENTIFIED WITH sha256_hash BY '${siem_search_sha256}';
-ALTER USER siem_search IDENTIFIED WITH sha256_hash BY '${siem_search_sha256}' SETTINGS PROFILE siem_reader;
-CREATE USER IF NOT EXISTS siem_detect IDENTIFIED WITH sha256_hash BY '${siem_detect_sha256}';
-ALTER USER siem_detect IDENTIFIED WITH sha256_hash BY '${siem_detect_sha256}' SETTINGS PROFILE siem_reader;
-CREATE USER IF NOT EXISTS siem_archive IDENTIFIED WITH sha256_hash BY '${siem_archive_sha256}';
-ALTER USER siem_archive IDENTIFIED WITH sha256_hash BY '${siem_archive_sha256}';
-CREATE USER IF NOT EXISTS siem_monitor IDENTIFIED WITH sha256_hash BY '${siem_monitor_sha256}';
-ALTER USER siem_monitor IDENTIFIED WITH sha256_hash BY '${siem_monitor_sha256}';
+CREATE USER IF NOT EXISTS siem_writer IDENTIFIED WITH sha256_hash BY '${siem_writer_sha256}' SETTINGS PROFILE siem_writer;
+ALTER USER siem_writer IDENTIFIED WITH sha256_hash BY '${siem_writer_sha256}' SETTINGS PROFILE siem_writer;
+CREATE USER IF NOT EXISTS siem_reader IDENTIFIED WITH sha256_hash BY '${siem_reader_sha256}' SETTINGS PROFILE siem_reader;
+ALTER USER siem_reader IDENTIFIED WITH sha256_hash BY '${siem_reader_sha256}' SETTINGS PROFILE siem_reader;

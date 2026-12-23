@@ -34,7 +34,7 @@ const usage = "usage: siemctl migrate up|down [-config path] [-new-store]"
 const installLock = 0x7369656d_696e7374 // "siem" "inst"
 
 // clickhouseAccounts là tài khoản trong migrations/clickhouse/accounts.sql (06-1 mục 6.4).
-var clickhouseAccounts = []string{"siem_sink", "siem_search", "siem_detect", "siem_archive", "siem_monitor"}
+var clickhouseAccounts = []string{"siem_writer", "siem_reader"}
 
 // UsageError là lỗi dùng sai lệnh hay thiếu cấu hình; main thoát mã 2.
 type UsageError struct{ Err error }
@@ -154,7 +154,7 @@ func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, err
 	return cfg, nil
 }
 
-// passwordVar trả tên biến mật khẩu của một tài khoản: siem_sink → SIEM_PASSWORD_SIEM_SINK.
+// passwordVar trả tên biến mật khẩu của một tài khoản: siem_writer → SIEM_PASSWORD_SIEM_WRITER.
 func passwordVar(account string) string { return "SIEM_PASSWORD_" + strings.ToUpper(account) }
 
 // up áp lược đồ rồi ghi mã bản cài. Thứ tự: khoá, đọc ba chỗ giữ mã, quyết định, và chỉ khi không

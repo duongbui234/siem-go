@@ -41,7 +41,6 @@ import (
 	"github.com/duongbui234/siem-go/internal/sink/writer"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
-	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Seam: sink.Service trên Kafka và ClickHouse thật của lab.
@@ -67,11 +66,11 @@ func newWorld(t *testing.T, partitions int32) *world {
 		t: t, db: chtest.Database(t), topic: testkit.Topic(t, partitions), dlq: testkit.Topic(t, 1),
 		group: testkit.Name(t, "group"), next: make([]int64, partitions),
 	}
-	testkit.ClickHouseExec(t, "ALTER TABLE "+w.db+".events_local ADD CONSTRAINT no_poison CHECK user_name != '"+poison+"'")
+	testkit.ClickHouseExec(t, "ALTER TABLE "+w.db+".events ADD CONSTRAINT no_poison CHECK user_name != '"+poison+"'")
 	var err error
 	w.cl = testkit.Producer(t, kgo.RecordPartitioner(kgo.ManualPartitioner()))
 	w.adm = testkit.Admin(t)
-	w.search, err = chquery.Open(t.Context(), chtest.Config(w.db, "siem_search"))
+	w.search, err = chquery.Open(t.Context(), chtest.Config(w.db, "siem_reader"))
 	if err != nil {
 		t.Fatalf("chquery.Open: %v", err)
 	}
@@ -126,7 +125,7 @@ func poisonAt(offsets ...int64) func(int64) string {
 func (w *world) config() sink.Config {
 	return sink.Config{
 		Kafka:      kafkax.Config{Brokers: testkit.KafkaBrokers(), ClientID: "sink-test"},
-		ClickHouse: chtest.Config(w.db, "siem_sink"),
+		ClickHouse: chtest.Config(w.db, "siem_writer"),
 		Gate:       testkit.InstallGate(),
 		Group:      w.group, Topic: w.topic, DLQTopic: w.dlq,
 		// Ngắn hơn mặc định để test nhanh; ngữ nghĩa không đổi.
@@ -232,8 +231,7 @@ func (w *world) drained(limit time.Duration) {
 // stored trả số dòng và số event_id khác nhau trong kho.
 func (w *world) stored() (rows, unique uint64) {
 	w.t.Helper()
-	res, err := w.search.Query(w.t.Context(), tenanttest.New(w.t, "acme"),
-		"SELECT count(), uniqExact(event_id) FROM events WHERE tenant_id = {tenant:String}", nil)
+	res, err := w.search.Query(w.t.Context(), "SELECT count(), uniqExact(event_id) FROM events", nil)
 	if err != nil {
 		w.t.Fatalf("Query: %v", err)
 	}

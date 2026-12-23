@@ -156,7 +156,7 @@ type ClickHouse struct {
 
 // Sink cấu hình target event-sink.
 type Sink struct {
-	// ClickHouseUser là tài khoản ghi, mặc định siem_sink: chỉ có quyền INSERT, và profile của nó
+	// ClickHouseUser là tài khoản ghi, mặc định siem_writer: chỉ có quyền INSERT, và profile của nó
 	// tắt async_insert. Tài khoản thiếu quyền thì target dừng ở INSERT đầu tiên.
 	ClickHouseUser string `koanf:"clickhouse_user"`
 	// ClickHousePassword không có mặc định; sai thì target dừng ở INSERT đầu tiên.
@@ -253,7 +253,7 @@ var defaults = map[string]any{
 	"alertcase.listen_addr": "127.0.0.1:8086",
 
 	"clickhouse.database":  "siem",
-	"sink.clickhouse_user": "siem_sink",
+	"sink.clickhouse_user": "siem_writer",
 }
 
 // topicPrefixRe là tiền tố hợp lệ: đúng bộ ký tự Kafka nhận trong tên topic, đủ ngắn để tên
@@ -348,7 +348,7 @@ func (c Config) validate() error {
 		errs = append(errs, errors.New("clickhouse.database: must not be empty"))
 	}
 	if c.Sink.ClickHouseUser == "" {
-		// Rỗng thì ClickHouse dùng tài khoản default: không có profile của siem_sink, và lộ ra
+		// Rỗng thì ClickHouse dùng tài khoản default: không có profile của siem_writer, và lộ ra
 		// thành lỗi quyền khó đọc.
 		errs = append(errs, errors.New("sink.clickhouse_user: must not be empty"))
 	}

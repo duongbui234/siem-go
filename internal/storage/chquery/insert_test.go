@@ -112,7 +112,7 @@ func TestServerErrorHidesMessage_T17(t *testing.T) {
 // Sai cách gọi là lỗi lập trình, phát hiện trước khi gửi gì.
 func TestInsert_RejectsBadCall(t *testing.T) {
 	t.Parallel()
-	ins, err := chquery.OpenInserter(chquery.Config{Addr: []string{"127.0.0.1:1"}, Database: "siem", Username: "siem_sink"})
+	ins, err := chquery.OpenInserter(chquery.Config{Addr: []string{"127.0.0.1:1"}, Database: "siem", Username: "siem_writer"})
 	if err != nil {
 		t.Fatalf("OpenInserter khi kho không tới được = %v, muốn nil vì chưa kết nối", err)
 	}
@@ -123,12 +123,12 @@ func TestInsert_RejectsBadCall(t *testing.T) {
 		cols               []chquery.Column
 	}{
 		{"tên bảng chèn SQL", "events; DROP TABLE x", "tok", ok},
-		{"tên cột chèn SQL", "events_raw_local", "tok", []chquery.Column{{Name: "a) VALUES", Values: []string{"x"}}}},
-		{"thiếu token", "events_raw_local", "", ok},
-		{"không có cột", "events_raw_local", "tok", nil},
-		{"cột lệch số dòng", "events_raw_local", "tok", []chquery.Column{{Name: "a", Values: []string{"x"}}, {Name: "b", Values: []uint8{1, 2}}}},
-		{"cột không phải slice", "events_raw_local", "tok", []chquery.Column{{Name: "a", Values: "x"}}},
-		{"cột rỗng", "events_raw_local", "tok", []chquery.Column{{Name: "a", Values: []string{}}}},
+		{"tên cột chèn SQL", "events", "tok", []chquery.Column{{Name: "a) VALUES", Values: []string{"x"}}}},
+		{"thiếu token", "events", "", ok},
+		{"không có cột", "events", "tok", nil},
+		{"cột lệch số dòng", "events", "tok", []chquery.Column{{Name: "a", Values: []string{"x"}}, {Name: "b", Values: []uint8{1, 2}}}},
+		{"cột không phải slice", "events", "tok", []chquery.Column{{Name: "a", Values: "x"}}},
+		{"cột rỗng", "events", "tok", []chquery.Column{{Name: "a", Values: []string{}}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -139,7 +139,7 @@ func TestInsert_RejectsBadCall(t *testing.T) {
 		})
 	}
 	// Gọi đúng nhưng kho chết: tạm thời, thử lại được.
-	if err := ins.Insert(t.Context(), "events_raw_local", "tok", ok); errclass.Of(err) != errclass.Transient {
+	if err := ins.Insert(t.Context(), "events", "tok", ok); errclass.Of(err) != errclass.Transient {
 		t.Errorf("Insert khi kho không tới được = %v (%v), muốn Transient", err, errclass.Of(err))
 	}
 	if _, err := chquery.OpenInserter(chquery.Config{}); !errors.Is(err, chquery.ErrNoAddr) {

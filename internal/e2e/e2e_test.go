@@ -35,7 +35,6 @@ import (
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
-	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // TestE2E_SyslogToStore: log gửi qua syslog TLS tới được kho, đủ và không thừa. Hai bản cài chạy
@@ -168,7 +167,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 		"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal(),
 		"SIEM_PASSWORD_SIEM_APP=" + testkit.PostgresServicePassword.Reveal(),
 	}
-	for _, account := range []string{"SINK", "SEARCH", "DETECT", "ARCHIVE", "MONITOR"} {
+	for _, account := range []string{"WRITER", "READER"} {
 		env = append(env, "SIEM_PASSWORD_SIEM_"+account+"="+chtest.Password.Reveal())
 	}
 	defer testkit.LockPostgresRoles(t)()
@@ -218,7 +217,7 @@ func (in *install) start(t *testing.T, opts ...app.Option) *running {
 	})
 	waitReady(t, "http://"+admin.Addr().String()+"/readyz", done)
 
-	search, err := chquery.Open(t.Context(), chtest.Config(in.chDB, "siem_search"))
+	search, err := chquery.Open(t.Context(), chtest.Config(in.chDB, "siem_reader"))
 	if err != nil {
 		t.Fatalf("chquery.Open: %v", err)
 	}
@@ -305,11 +304,10 @@ func (r *running) send(t *testing.T, first, n int) {
 }
 
 // stored đếm dòng và số event_id khác nhau trong kho của bản cài, đọc bằng đường tìm kiếm của sản
-// phẩm (tài khoản siem_search, lọc tenant).
+// phẩm (tài khoản siem_reader).
 func (r *running) stored(t *testing.T) (rows, unique uint64) {
 	t.Helper()
-	res, err := r.search.Query(t.Context(), tenanttest.New(t, "acme"),
-		"SELECT count(), uniqExact(event_id) FROM events WHERE tenant_id = {tenant:String}", nil)
+	res, err := r.search.Query(t.Context(), "SELECT count(), uniqExact(event_id) FROM events", nil)
 	if err != nil {
 		t.Fatalf("đếm trong kho: %v", err)
 	}

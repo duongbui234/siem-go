@@ -1,6 +1,6 @@
 // Package chtest dựng database ClickHouse có đủ lược đồ của sản phẩm cho test integration: chạy
 // migration thật lên một database tên ngẫu nhiên, nên test của Event Sink và Detection gặp đúng
-// bảng, quyền và row policy của sản phẩm. Nằm trong cây chquery vì chỉ siemctl và cây này được
+// bảng và quyền của sản phẩm. Nằm trong cây chquery vì chỉ siemctl và cây này được
 // import chmigrate. Chỉ import từ tệp _test.go (depguard).
 package chtest
 
@@ -25,7 +25,7 @@ func Database(t testing.TB) string {
 	db := testkit.ClickHouseDatabase(t)
 	user, pw := testkit.ClickHouseAdmin()
 	passwords := map[string]logging.Secret{}
-	for _, a := range []string{"siem_sink", "siem_search", "siem_detect", "siem_archive", "siem_monitor"} {
+	for _, a := range []string{"siem_writer", "siem_reader"} {
 		passwords[a] = Password
 	}
 	m, err := chmigrate.New(t.Context(), chquery.Config{Addr: testkit.ClickHouseAddr(), Database: db, Username: user, Password: pw},

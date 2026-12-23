@@ -1,36 +1,37 @@
-<!-- Cấu hình máy chủ ClickHouse của siem-go (LLD 06-1 mục 6.1). Lab gắn tệp này vào
-     /etc/clickhouse-server/config.d/ (deploy/lab/compose.yaml); profile chuẩn dùng cùng tệp,
-     chỉ khác danh sách shard, replica và đĩa cold. -->
+<!-- Cấu hình máy chủ ClickHouse của siem-go (LLD 02 mục 4.1). Lab gắn tệp này vào
+     /etc/clickhouse-server/config.d/ (deploy/lab/compose.yaml); mọi kiểu cài dùng cùng dạng,
+     ba máy chỉ khác danh sách Keeper và macros.
+
+     Bảng của siem-go là ReplicatedMergeTree ngay cả khi có một bản sao (ADR-0037): thêm bản sao
+     sau này không phải đổi bảng, và token khối ghi làm việc theo một cách ở mọi cỡ cài. Đổi lại,
+     ClickHouse cần Keeper; một máy thì dùng Keeper nhúng trong chính tiến trình máy chủ. -->
 <clickhouse>
-  <!-- Custom setting SQL_siem_tenants của row policy (mục 6.4). SQL_ cũng là mặc định của
-       ClickHouse; ghi tường minh để bản sau đổi mặc định không làm hỏng row policy. -->
-  <custom_settings_prefixes>SQL_</custom_settings_prefixes>
+  <keeper_server>
+    <tcp_port>9181</tcp_port>
+    <server_id>1</server_id>
+    <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+    <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+    <raft_configuration>
+      <server><id>1</id><hostname>localhost</hostname><port>9234</port></server>
+    </raft_configuration>
+  </keeper_server>
+  <zookeeper>
+    <node><host>localhost</host><port>9181</port></node>
+  </zookeeper>
+  <macros>
+    <shard>01</shard>
+    <replica>r1</replica>
+  </macros>
   <storage_configuration>
     <disks>
       <hot><path>/var/lib/clickhouse/hot/</path></hot>
-      <!-- Profile chuẩn: HDD hoặc S3 (type s3). Lab: thư mục trên cùng volume. -->
-      <cold><path>/var/lib/clickhouse/cold/</path></cold>
     </disks>
     <policies>
-      <siem_tiered>
+      <siem_hot>
         <volumes>
           <hot><disk>hot</disk></hot>
-          <cold><disk>cold</disk></cold>
         </volumes>
-      </siem_tiered>
+      </siem_hot>
     </policies>
   </storage_configuration>
-  <!-- Cụm siem: lab một shard một replica; profile chuẩn liệt kê đủ shard và replica.
-       <secret> làm máy từ xa chạy truy vấn bằng người dùng khởi tạo, nên row policy
-       của siem_search, siem_detect được áp ở từng shard (HLD mục 12; kiểm ở VM-5). -->
-  <remote_servers>
-    <siem>
-      <secret from_env="CLICKHOUSE_INTERSERVER_SECRET"/>
-      <shard><replica><host>localhost</host><port>9000</port></replica></shard>
-    </siem>
-  </remote_servers>
-  <!-- Người dùng không có row policy nào áp dụng thì không thấy dòng nào (mặc định là thấy hết). -->
-  <access_control_improvements>
-    <users_without_row_policies_can_read_rows>false</users_without_row_policies_can_read_rows>
-  </access_control_improvements>
 </clickhouse>

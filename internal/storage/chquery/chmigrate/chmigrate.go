@@ -58,7 +58,7 @@ type Migrator struct {
 }
 
 // New kết nối bằng tài khoản quản trị trong cfg (TD-11) và chuẩn bị áp tệp trong fsys lên
-// database cfg.Database. passwords theo tên tài khoản (siem_sink…); chỉ Up cần.
+// database cfg.Database. passwords theo tên tài khoản (siem_writer, siem_reader); chỉ Up cần.
 func New(ctx context.Context, cfg chquery.Config, fsys fs.FS, passwords map[string]logging.Secret, log *slog.Logger) (*Migrator, error) {
 	if !identRe.MatchString(cfg.Database) {
 		return nil, ErrBadDatabase
@@ -190,7 +190,9 @@ func (m *Migrator) InstallID(ctx context.Context) (uuid.UUID, error) {
 // SetInstallID ghi mã bản cài vào kho; chỉ gọi sau Up (bảng đã có) và khi InstallID trả uuid.Nil.
 func (m *Migrator) SetInstallID(ctx context.Context, id uuid.UUID) error {
 	qctx := clickhouse.Context(ctx, clickhouse.WithParameters(clickhouse.Parameters{"id": id.String()}))
-	if err := m.conn.Exec(qctx, "INSERT INTO "+m.db+".install SELECT {id:UUID}"); err != nil {
+	// Bảng nhân bản bỏ khối giống khối đã ghi trước đó. Bảng bị làm trống rồi ghi lại cùng mã phải
+	// ghi thật, nên tắt khử trùng cho đúng câu này.
+	if err := m.conn.Exec(qctx, "INSERT INTO "+m.db+".install SETTINGS deduplicate_insert = 'disable' SELECT {id:UUID}"); err != nil {
 		return fmt.Errorf("record clickhouse install id: %w", err)
 	}
 	return nil
@@ -250,10 +252,13 @@ func (m *Migrator) ensureVersionTable(ctx context.Context) error {
 	stmts := []string{
 		"CREATE DATABASE IF NOT EXISTS " + m.db,
 		// ReplacingMergeTree(at) giữ dòng mới nhất của mỗi phiên bản; down ghi applied = 0 thay
-		// vì xoá, vì DELETE của ClickHouse là mutation chạy nền.
+		// vì xoá, vì DELETE của ClickHouse là mutation chạy nền. Nhân bản và fsync như mọi bảng của
+		// siem-go (ADR-0037): mất bảng này sau mất điện thì lần chạy sau áp lại từ đầu.
 		"CREATE TABLE IF NOT EXISTS " + m.db + ".schema_migrations " +
 			"(version UInt32, applied UInt8, at DateTime64(9, 'UTC')) " +
-			"ENGINE = ReplacingMergeTree(at) ORDER BY version",
+			"ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/" + m.db + "/schema_migrations', '{replica}', at) " +
+			"ORDER BY version " +
+			"SETTINGS storage_policy = 'siem_hot', fsync_after_insert = 1, fsync_part_directory = 1, min_rows_to_fsync_after_merge = 1",
 	}
 	for _, s := range stmts {
 		if err := m.conn.Exec(ctx, s); err != nil {

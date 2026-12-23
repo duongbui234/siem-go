@@ -14,8 +14,8 @@
 #   5. Topic mới tạo nhận đúng cấu hình bền của ADR-0021: RF 3, ISR đủ 3,
 #      min.insync.replicas=2, unclean.leader.election.enable=false.
 #   6. Topic của sản phẩm (scripts/lab-topics.sh) có mặt với đúng số partition.
-#   7. ClickHouse đã nạp cấu hình máy chủ của deploy/clickhouse/config.d/siem.xml (cụm siem,
-#      storage policy siem_tiered); thiếu thì row policy không chặn tài khoản chưa có policy (T-15).
+#   7. ClickHouse đã nạp cấu hình máy chủ của deploy/clickhouse/config.d/siem.xml (Keeper,
+#      storage policy siem_hot, macros); thiếu thì không tạo được bảng nhân bản.
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -87,10 +87,12 @@ check_version clickhouse "$(tag_of clickhouse/clickhouse-server)" "$ch"
 # --- 7. Cấu hình máy chủ ClickHouse ----------------------------------------------
 # Đứng trước phần Kafka vì phần đó thoát sớm khi không broker nào chạy.
 chq() { "${compose[@]}" exec -T clickhouse sh -c "clickhouse-client --user \"\$CLICKHOUSE_USER\" --password \"\$CLICKHOUSE_PASSWORD\" -q \"$1\"" 2>/dev/null; }
-[ "$(chq "SELECT count() FROM system.clusters WHERE cluster = 'siem'")" = "1" ] \
-  && ok "clickhouse có cụm siem" || bad "clickhouse cụm siem" "chưa nạp deploy/clickhouse/config.d/siem.xml"
-[ "$(chq "SELECT count() FROM system.storage_policies WHERE policy_name = 'siem_tiered'")" = "2" ] \
-  && ok "clickhouse có storage policy siem_tiered" || bad "clickhouse storage policy" "thiếu siem_tiered"
+[ "$(chq "SELECT count() FROM system.zookeeper WHERE path = '/' AND name = 'keeper'")" = "1" ] \
+  && ok "clickhouse nối được Keeper" || bad "clickhouse Keeper" "chưa nạp deploy/clickhouse/config.d/siem.xml"
+[ "$(chq "SELECT count() FROM system.storage_policies WHERE policy_name = 'siem_hot'")" = "1" ] \
+  && ok "clickhouse có storage policy siem_hot" || bad "clickhouse storage policy" "thiếu siem_hot"
+[ "$(chq "SELECT count() FROM system.macros WHERE macro IN ('shard', 'replica')")" = "2" ] \
+  && ok "clickhouse có macro shard, replica" || bad "clickhouse macros" "thiếu shard hay replica"
 
 pg=$("${compose[@]}" exec -T postgres psql -U siem_lab -d siem -tAc 'SHOW server_version' 2>/dev/null | tr -d '[:space:]')
 check_version postgres "$(tag_of postgres)" "$pg"

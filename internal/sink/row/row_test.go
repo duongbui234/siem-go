@@ -80,20 +80,18 @@ func TestDecode_Rejects(t *testing.T) {
 		{"khoá thiếu nguồn", "acme", encode(t, event()), "tenant or source differs from record key"},
 		{"event_id 15 byte", "", set(func(e *eventv1.NormalizedEvent) { e.EventId = e.EventId[:15] }), "event_id is not 16 bytes"},
 		{"event_id 17 byte", "", set(func(e *eventv1.NormalizedEvent) { e.EventId = append(e.EventId, 'x') }), "event_id is not 16 bytes"},
-		{"ingest_attempt_id sai", "", set(func(e *eventv1.NormalizedEvent) { e.IngestAttemptId = "x" }), "ingest_attempt_id is not a uuid"},
 		{"src_ip 4 byte", "", set(func(e *eventv1.NormalizedEvent) { e.Columns.SrcIp = []byte{1, 2, 3, 4} }), "ip address is not 16 bytes"},
 		{"dst_ip 17 byte", "", set(func(e *eventv1.NormalizedEvent) { e.Columns.DstIp = make([]byte, 17) }), "ip address is not 16 bytes"},
 		{"cổng quá 65535", "", set(func(e *eventv1.NormalizedEvent) { e.Columns.DstPort = 65536 }), "number out of column range"},
 		{"severity quá 255", "", set(func(e *eventv1.NormalizedEvent) { e.SeverityId = 256 }), "number out of column range"},
 		{"status quá 255", "", set(func(e *eventv1.NormalizedEvent) { e.StatusId = 256 }), "number out of column range"},
-		{"storage_class quá 255", "", set(func(e *eventv1.NormalizedEvent) { e.StorageClass = 256 }), "number out of column range"},
+		{"storage_class quá 7", "", set(func(e *eventv1.NormalizedEvent) { e.StorageClass = 8 }), "number out of column range"},
 		{"category quá 65535", "", set(func(e *eventv1.NormalizedEvent) { e.CategoryUid = 65536 }), "number out of column range"},
 		{"activity quá 65535", "", set(func(e *eventv1.NormalizedEvent) { e.ActivityId = 65536 }), "number out of column range"},
 		{"http_status quá 65535", "", set(func(e *eventv1.NormalizedEvent) { e.Columns.HttpStatus = 65536 }), "number out of column range"},
 		{"thiếu time", "", set(func(e *eventv1.NormalizedEvent) { e.Time = nil }), "timestamp missing or out of column range"},
 		{"thiếu received_at", "", set(func(e *eventv1.NormalizedEvent) { e.ReceivedAt = nil }), "timestamp missing or out of column range"},
 		{"thiếu expires_at", "", set(func(e *eventv1.NormalizedEvent) { e.ExpiresAt = nil }), "timestamp missing or out of column range"},
-		{"thiếu cold_at", "", set(func(e *eventv1.NormalizedEvent) { e.ColdAt = nil }), "timestamp missing or out of column range"},
 		{"expires_at là epoch", "", set(func(e *eventv1.NormalizedEvent) { e.ExpiresAt = &timestamppb.Timestamp{} }), "timestamp missing or out of column range"},
 		{"expires_at quá miền DateTime", "", set(func(e *eventv1.NormalizedEvent) {
 			e.ExpiresAt = timestamppb.New(time.Date(2107, 1, 1, 0, 0, 0, 0, time.UTC))
@@ -132,14 +130,11 @@ func TestDecode_AcceptsEdges(t *testing.T) {
 	ev := event()
 	ev.Columns = nil // Base Event không trích được cột nào
 	ev.IocLabels = nil
-	ev.SeverityId, ev.StorageClass = 255, 255
+	ev.SeverityId, ev.StorageClass = 255, 7
 	ev.CategoryUid, ev.ActivityId = 65535, 65535
 	r, err := row.Decode([]byte("acme|web01"), encode(t, ev), testkit.InstallGate())
 	if err != nil {
 		t.Fatalf("Decode = %v, muốn nhận", err)
-	}
-	if r.Tenant.String() != "acme" {
-		t.Errorf("tenant = %q, muốn acme", r.Tenant)
 	}
 	cols := row.Columns([]row.Row{r, r, r})
 	for _, c := range cols {

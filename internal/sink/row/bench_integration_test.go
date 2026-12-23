@@ -12,7 +12,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
-// BenchmarkInsert đo trọn một INSERT 50.000 dòng vào ClickHouse lab: mã hoá khối native, mạng, MV,
+// BenchmarkInsert đo trọn một INSERT 50.000 dòng vào ClickHouse lab: mã hoá khối native, mạng,
 // ghi part. Trừ BenchmarkBatch ra còn phần của driver và máy chủ.
 func BenchmarkInsert(b *testing.B) {
 	key, values, size := benchBatch(b)
@@ -25,7 +25,7 @@ func BenchmarkInsert(b *testing.B) {
 		rows[i] = r
 	}
 	cols := row.Columns(rows)
-	ins, err := chquery.OpenInserter(chtest.Config(chtest.Database(b), "siem_sink"))
+	ins, err := chquery.OpenInserter(chtest.Config(chtest.Database(b), "siem_writer"))
 	if err != nil {
 		b.Fatal(err)
 	}

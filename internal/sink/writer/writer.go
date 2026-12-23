@@ -30,7 +30,7 @@ import (
 var ErrStopped = errors.New("batch left unfinished on shutdown")
 
 const (
-	// insertTimeout bằng max_execution_time của profile siem_sink.
+	// insertTimeout bằng max_execution_time của profile siem_writer.
 	insertTimeout = 30 * time.Second
 	// drainTimeout là hạn cho INSERT đang chạy kể từ lúc nhận tín hiệu tắt. Cộng commit vẫn dưới
 	// shutdown_timeout mặc định 30 s.

@@ -20,7 +20,7 @@ func TestNew_RejectsMissingConfig(t *testing.T) {
 	valid := sink.Config{
 		Gate:       testkit.InstallGate(),
 		Kafka:      kafkax.Config{Brokers: []string{"127.0.0.1:1"}},
-		ClickHouse: chquery.Config{Addr: []string{"127.0.0.1:1"}, Database: "siem", Username: "siem_sink"},
+		ClickHouse: chquery.Config{Addr: []string{"127.0.0.1:1"}, Database: "siem", Username: "siem_writer"},
 		Group:      "g", Topic: "t", DLQTopic: "d",
 	}
 	tests := []struct {

@@ -45,7 +45,7 @@ func (i *Inserter) Close() error { return i.conn.Close() }
 var ident = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // Insert ghi mọi dòng của cols vào table bằng đúng một câu INSERT, và chỉ trả nil khi máy chủ đã
-// nhận xong (async_insert tắt trong profile của siem_sink). dedupToken là
+// nhận xong (async_insert tắt trong profile của siem_writer). dedupToken là
 // insert_deduplication_token: lần ghi thứ hai cùng token không thêm dòng nào.
 //
 // Lỗi trả về phân loại được bằng errclass.Of. ctx phải có hạn: kho treo thì Insert chờ tới hạn đó.
