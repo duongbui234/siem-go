@@ -1,11 +1,9 @@
 // Package store là nơi duy nhất của Alert & Case chạm PostgreSQL (các bảng alerts, alert_signals
-// của schema siem, role siem_app, ADR-0016). Mọi hàm nhận tenant.ID ngay sau ctx và mọi câu SQL có tenant_id ở
-// tham số $1 (quy-tac-code mục 8); TestQueriesBindTenant_F03 quét gói này để giữ luật đó.
+// của schema siem, role siem_app, ADR-0016). Khoá của cảnh báo là mã cảnh báo (LLD 02 mục 4.2).
 package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -14,11 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/duongbui234/siem-go/internal/ids"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
-
-// ErrNoTenant là lỗi khi gọi với tenant.ID chưa gán: từ chối trước khi gửi câu SQL nào.
-var ErrNoTenant = errors.New("alert store: no tenant")
 
 // Severity là mức độ cảnh báo, cùng số với siem.alert.v1.Severity và cột severity.
 type Severity int16
@@ -53,7 +47,7 @@ func (s Severity) String() string {
 // Alert là một dòng siem.alerts. HitCount, CreatedAt, UpdatedAt do kho đặt: Record bỏ qua
 // giá trị người gọi điền vào.
 type Alert struct {
-	AlertID         string // hex 64 ký tự (06-1 mục 3.3)
+	AlertID         string // hex 64 ký tự (ids.AlertID)
 	RuleID          string
 	RuleVersion     int32
 	RuleName        string
@@ -95,8 +89,8 @@ type Store struct{ pool *pgxpool.Pool }
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 const insertSignal = `
-INSERT INTO siem.alert_signals (tenant_id, alert_id, signal_id)
-VALUES ($1, $2, $3)
+INSERT INTO siem.alert_signals (alert_id, signal_id)
+VALUES ($1, $2)
 ON CONFLICT DO NOTHING`
 
 // MaxSampleEventIDs là số event_id mẫu tối đa của một cảnh báo (06-7 mục 3 bước 2).
@@ -106,18 +100,18 @@ const MaxSampleEventIDs = 20
 // (chạy bù) không kéo cảnh báo lùi lại.
 const upsertAlert = `
 INSERT INTO siem.alerts AS a (
-    tenant_id, alert_id, rule_id, rule_version, rule_name, origin, origin_ref, severity,
+    alert_id, rule_id, rule_version, rule_name, origin, origin_ref, severity,
     entity_key, window_start, first_event_time, last_event_time, event_count, risk_score,
     sample_event_ids, fields, mitre, mitre_tactics, detected_at)
-VALUES ($1, $2, $3, $4, $5, $6, nullif($7, ''), $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
-ON CONFLICT (tenant_id, alert_id) DO UPDATE SET
+VALUES ($1, $2, $3, $4, $5, nullif($6, ''), $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+ON CONFLICT (alert_id) DO UPDATE SET
     hit_count = a.hit_count + 1,
     last_event_time = greatest(a.last_event_time, excluded.last_event_time),
     event_count = greatest(a.event_count, excluded.event_count),
     risk_score = greatest(a.risk_score, excluded.risk_score),
     sample_event_ids = ARRAY(
         SELECT id FROM unnest(a.sample_event_ids || excluded.sample_event_ids) WITH ORDINALITY AS u (id, ord)
-        GROUP BY id ORDER BY min(ord) LIMIT $20),
+        GROUP BY id ORDER BY min(ord) LIMIT $19),
     mitre_tactics = ARRAY(
         SELECT tactic FROM unnest(a.mitre_tactics || excluded.mitre_tactics) WITH ORDINALITY AS u (tactic, ord)
         GROUP BY tactic ORDER BY min(ord)),
@@ -130,17 +124,14 @@ RETURNING hit_count`
 //
 // Hai phiên ghi cùng signalID cùng lúc: phiên sau chờ phiên trước ở khoá chính của
 // alert_signals rồi thấy Duplicate.
-func (s *Store) Record(ctx context.Context, t tenant.ID, a Alert, signalID ids.SignalID) (Outcome, error) {
-	if t.IsZero() {
-		return 0, ErrNoTenant
-	}
+func (s *Store) Record(ctx context.Context, a Alert, signalID ids.SignalID) (Outcome, error) {
 	fields := a.Fields
 	if fields == nil {
 		fields = map[string]string{}
 	}
 	var out Outcome
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, insertSignal, t.String(), a.AlertID, signalID[:])
+		tag, err := tx.Exec(ctx, insertSignal, a.AlertID, signalID[:])
 		if err != nil {
 			return fmt.Errorf("insert alert signal: %w", err)
 		}
@@ -150,7 +141,7 @@ func (s *Store) Record(ctx context.Context, t tenant.ID, a Alert, signalID ids.S
 		}
 		var hits int32
 		err = tx.QueryRow(ctx, upsertAlert,
-			t.String(), a.AlertID, a.RuleID, a.RuleVersion, a.RuleName, a.Origin, a.OriginRef, a.Severity,
+			a.AlertID, a.RuleID, a.RuleVersion, a.RuleName, a.Origin, a.OriginRef, a.Severity,
 			a.EntityKey, a.WindowStart, a.FirstEventTime, a.LastEventTime, a.EventCount, a.RiskScore,
 			nonNil(a.SampleEventIDs[:min(len(a.SampleEventIDs), MaxSampleEventIDs)]), fields, nonNil(a.MITRETechniques), nonNil(a.MITRETactics), a.DetectedAt,
 			MaxSampleEventIDs,
@@ -189,20 +180,17 @@ SELECT alert_id, rule_id, rule_version, rule_name, origin, coalesce(origin_ref, 
     entity_key, window_start, first_event_time, last_event_time, event_count, hit_count, risk_score,
     sample_event_ids, fields, mitre, mitre_tactics, detected_at, created_at, updated_at
 FROM siem.alerts
-WHERE tenant_id = $1 AND (created_at, alert_id) < ($2, $3)
+WHERE (created_at, alert_id) < ($1, $2)
 ORDER BY created_at DESC, alert_id DESC
-LIMIT $4`
+LIMIT $3`
 
-// List trả tối đa limit cảnh báo của tenant t đứng sau vị trí after, mới nhất trước.
-func (s *Store) List(ctx context.Context, t tenant.ID, after Position, limit int) ([]Alert, error) {
-	if t.IsZero() {
-		return nil, ErrNoTenant
-	}
+// List trả tối đa limit cảnh báo đứng sau vị trí after, mới nhất trước.
+func (s *Store) List(ctx context.Context, after Position, limit int) ([]Alert, error) {
 	from := pgtype.Timestamptz{Time: after.CreatedAt, Valid: true}
 	if after.CreatedAt.IsZero() {
 		from = pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}
 	}
-	rows, err := s.pool.Query(ctx, listAlerts, t.String(), from, after.AlertID, limit)
+	rows, err := s.pool.Query(ctx, listAlerts, from, after.AlertID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list alerts: %w", err)
 	}

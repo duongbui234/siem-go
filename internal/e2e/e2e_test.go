@@ -133,7 +133,6 @@ func newInstall(t *testing.T) *install {
 		"SIEM_NORMALIZER_REGISTRY_FILE=" + registry,
 		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_ALERTCASE_API_TOKEN=integration-only-token-0123456789ab",
-		"SIEM_ALERTCASE_API_TENANT=acme",
 		"SIEM_ALERTCASE_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
 	}
 	// Nhóm đọc không xoá được khi còn thành viên, nên đăng ký trước start: chạy sau khi app đã tắt.

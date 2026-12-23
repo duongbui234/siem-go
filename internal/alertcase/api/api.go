@@ -1,8 +1,8 @@
-// Package api phục vụ REST của Alert & Case (LLD 06-7 mục 3.2). Phase 1 chỉ có GET /v1/alerts với
-// token tĩnh gắn đúng một tenant (TD-04).
+// Package api phục vụ REST của Alert & Case. Hiện chỉ có GET /v1/alerts với một token tĩnh
+// (TD-04, T-25); cả database là của một tổ chức (ADR-0036) nên token đúng thì đọc được mọi cảnh báo.
 //
 // Đây là biên tin cậy B2: mọi yêu cầu qua xác thực trước khi biết đường dẫn hay tham số có đúng
-// không, và tenant chỉ đến từ token (tenant.FromAPIToken), không từ tham số.
+// không.
 package api
 
 import (
@@ -10,7 +10,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,7 +17,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,7 +28,6 @@ import (
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 const (
@@ -47,16 +44,14 @@ const (
 
 // Alerts là phần của kho mà API cần. Interface để test chứng minh yêu cầu bị từ chối không chạm kho.
 type Alerts interface {
-	// List trả tối đa limit cảnh báo của tenant t đứng sau after, mới nhất trước.
-	List(ctx context.Context, t tenant.ID, after store.Position, limit int) ([]store.Alert, error)
+	// List trả tối đa limit cảnh báo đứng sau after, mới nhất trước.
+	List(ctx context.Context, after store.Position, limit int) ([]store.Alert, error)
 }
 
 // Config là phụ thuộc của Handler.
 type Config struct {
 	// Token là token tĩnh, tối thiểu 32 ký tự và chỉ gồm ký tự của token68 (RFC 9110 mục 11.2).
 	Token logging.Secret
-	// Tenant là slug tenant của token.
-	Tenant string
 	// Alerts là kho cảnh báo.
 	Alerts Alerts
 	Log    *slog.Logger
@@ -71,45 +66,30 @@ type Config struct {
 // bao giờ khớp header, nên báo lúc khởi động thay vì để mọi yêu cầu 401 không rõ lý do.
 var token68 = regexp.MustCompile(`^[A-Za-z0-9._~+/-]{32,}=*$`)
 
-// Handler là http.Handler của cổng REST.
+// Handler là http.Handler của cổng REST. An toàn khi dùng đồng thời.
 type Handler struct {
-	lookup  func(tokenSHA256 string) (string, error)
-	alerts  Alerts
-	log     *slog.Logger
-	seconds prometheus.ObserverVec
-	cursors cursorCodec
-	tenant  tenant.ID // tenant của token cấu hình, cho Check
+	tokenSum [sha256.Size]byte // SHA-256 của token cấu hình; không giữ token dạng rõ
+	alerts   Alerts
+	log      *slog.Logger
+	seconds  prometheus.ObserverVec
+	cursors  cursorCodec
 }
 
-var errUnknownToken = errors.New("unknown api token")
+var errUnauthenticated = errors.New("no valid bearer token")
 
-// New kiểm cấu hình và tạo handler của cổng REST.
+// New kiểm cấu hình và tạo handler của cổng REST. Token sai dạng thì lỗi ngay lúc khởi động thay vì
+// để mọi yêu cầu 401.
 func New(cfg Config) (*Handler, error) {
 	if !token68.MatchString(cfg.Token.Reveal()) {
 		return nil, errors.New("alertcase.api_token: want at least 32 characters of A-Z a-z 0-9 . _ ~ + / -")
 	}
-	sum := sha256.Sum256([]byte(cfg.Token.Reveal()))
-	registered := hex.EncodeToString(sum[:])
 	h := &Handler{
-		// So hai băm trong thời gian không đổi: thời gian trả lời không cho biết token đoán đúng
-		// tới đâu.
-		lookup: func(got string) (string, error) {
-			if subtle.ConstantTimeCompare([]byte(got), []byte(registered)) != 1 {
-				return "", errUnknownToken
-			}
-			return cfg.Tenant, nil
-		},
-		alerts:  cfg.Alerts,
-		log:     cfg.Log,
-		seconds: cfg.Seconds,
-		cursors: cursorCodec{key: cfg.CursorKey},
+		tokenSum: sha256.Sum256([]byte(cfg.Token.Reveal())),
+		alerts:   cfg.Alerts,
+		log:      cfg.Log,
+		seconds:  cfg.Seconds,
+		cursors:  cursorCodec{key: cfg.CursorKey},
 	}
-	// Đăng nhập thử bằng chính token cấu hình: tenant sai dạng thì hỏng lúc khởi động.
-	t, err := tenant.FromAPIToken(cfg.Token.Reveal(), h.lookup)
-	if err != nil {
-		return nil, fmt.Errorf("alertcase.api_tenant: %w", err)
-	}
-	h.tenant = t
 	if len(h.cursors.key) == 0 {
 		h.cursors.key = make([]byte, sha256.Size)
 		if _, err := rand.Read(h.cursors.key); err != nil {
@@ -119,12 +99,12 @@ func New(cfg Config) (*Handler, error) {
 	return h, nil
 }
 
-// Check đọc thử một cảnh báo của tenant đã cấu hình, để thiếu bảng hay thiếu quyền lộ ra lúc khởi
-// động chứ không ở yêu cầu đầu tiên.
+// Check đọc thử một cảnh báo, để thiếu bảng hay thiếu quyền lộ ra lúc khởi động chứ không ở yêu
+// cầu đầu tiên.
 func (h *Handler) Check(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	_, err := h.alerts.List(ctx, h.tenant, store.Position{}, 1)
+	_, err := h.alerts.List(ctx, store.Position{}, 1)
 	return err
 }
 
@@ -137,6 +117,8 @@ type apiError struct {
 	cause  error
 }
 
+// ServeHTTP xử lý một yêu cầu: gắn request_id của server, xác thực, trả dữ liệu hay
+// problem+json, rồi ghi một dòng log và một quan sát thời lượng.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	// Server tự sinh, bỏ giá trị client gửi: nếu không client chọn được mã trùng để làm rối vết.
@@ -147,10 +129,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	log := h.log.With(logging.KeyRequestID, requestID)
-	t, body, apiErr := h.handle(r)
-	if !t.IsZero() {
-		log = log.With(logging.KeyTenantID, t.String())
-	}
+	body, apiErr := h.handle(r)
 	status := http.StatusOK
 	switch {
 	case apiErr == nil:
@@ -181,57 +160,51 @@ func (h *Handler) logCause(ctx context.Context, log *slog.Logger, e *apiError) {
 	}
 }
 
-// handle xác thực rồi mới xét đường dẫn, phương thức và tham số. Tenant trả về khác zero từ lúc
-// đã xác thực, kể cả khi yêu cầu bị từ chối ở bước sau.
-func (h *Handler) handle(r *http.Request) (tenant.ID, []byte, *apiError) {
-	t, err := h.authenticate(r)
-	if err != nil {
-		return tenant.ID{}, nil, &apiError{
+// handle xác thực rồi mới xét đường dẫn, phương thức và tham số.
+func (h *Handler) handle(r *http.Request) ([]byte, *apiError) {
+	if err := h.authenticate(r); err != nil {
+		return nil, &apiError{
 			status: http.StatusUnauthorized, kind: contract.ProblemUnauthenticated,
 			title: "Chưa xác thực", detail: "Cần header Authorization: Bearer với token hợp lệ",
 		}
 	}
 	if r.URL.Path != alertsPath {
-		return t, nil, &apiError{status: http.StatusNotFound, kind: contract.ProblemNotFound, title: "Không có đường dẫn này"}
+		return nil, &apiError{status: http.StatusNotFound, kind: contract.ProblemNotFound, title: "Không có đường dẫn này"}
 	}
 	if r.Method != http.MethodGet {
-		return t, nil, &apiError{
+		return nil, &apiError{
 			status: http.StatusMethodNotAllowed, kind: contract.ProblemMethodNotAllowed,
 			title: "Phương thức không được hỗ trợ", detail: "Đường dẫn này chỉ nhận GET",
 		}
 	}
-	body, apiErr := h.listAlerts(r, t)
-	return t, body, apiErr
+	return h.listAlerts(r)
 }
 
-// authenticate đọc tenant từ token. Hai header Authorization bị từ chối: proxy phía trước và
-// siem-go có thể chọn hai header khác nhau.
-func (h *Handler) authenticate(r *http.Request) (tenant.ID, error) {
+// authenticate trả nil khi yêu cầu mang đúng token. Hai header Authorization bị từ chối: proxy phía
+// trước và siem-go có thể chọn hai header khác nhau. So băm của token trong thời gian không đổi, để
+// thời gian trả lời không cho biết token đoán đúng tới đâu (T-25).
+func (h *Handler) authenticate(r *http.Request) error {
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 {
-		return tenant.ID{}, tenant.ErrNoToken
+		return errUnauthenticated
 	}
 	scheme, token, _ := strings.Cut(values[0], " ")
-	if !strings.EqualFold(scheme, "Bearer") {
-		return tenant.ID{}, tenant.ErrNoToken
+	sum := sha256.Sum256([]byte(token))
+	if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(sum[:], h.tokenSum[:]) != 1 {
+		return errUnauthenticated
 	}
-	return tenant.FromAPIToken(token, h.lookup)
+	return nil
 }
 
-func (h *Handler) listAlerts(r *http.Request, t tenant.ID) ([]byte, *apiError) {
-	// r.URL.Query bỏ âm thầm phần không phân tích được, nên một tham số tenant viết hỏng sẽ
-	// thành "không lọc". Phân tích lại để báo lỗi.
+// listAlerts đọc limit và cursor, lấy một trang cảnh báo và mã hoá JSON.
+func (h *Handler) listAlerts(r *http.Request) ([]byte, *apiError) {
+	// r.URL.Query bỏ âm thầm phần không phân tích được, nên một limit hay cursor viết hỏng sẽ
+	// thành "không có". Phân tích lại để báo lỗi.
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return nil, &apiError{
 			status: http.StatusBadRequest, kind: contract.ProblemInvalidParameter,
 			title: "Tham số không hợp lệ", detail: "Chuỗi truy vấn không đúng dạng",
-		}
-	}
-	if slices.ContainsFunc(q["tenant"], func(v string) bool { return v != t.String() }) {
-		return nil, &apiError{
-			status: http.StatusForbidden, kind: contract.ProblemTenantForbidden,
-			title: "Không có quyền trên tenant", detail: "Token không được cấp quyền trên tenant đã nêu",
 		}
 	}
 	limit := defaultLimit
@@ -245,7 +218,7 @@ func (h *Handler) listAlerts(r *http.Request, t tenant.ID) ([]byte, *apiError) {
 	}
 	var after store.Position
 	if c := q.Get("cursor"); c != "" {
-		if after, err = h.cursors.decode(t, c, time.Now()); err != nil {
+		if after, err = h.cursors.decode(c, time.Now()); err != nil {
 			return nil, &apiError{
 				status: http.StatusBadRequest, kind: contract.ProblemInvalidCursor,
 				title: "Con trỏ không hợp lệ hoặc đã hết hạn", detail: "Đọc lại từ trang đầu, không kèm cursor",
@@ -256,7 +229,7 @@ func (h *Handler) listAlerts(r *http.Request, t tenant.ID) ([]byte, *apiError) {
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
 	// Hỏi dư một dòng: có nó thì còn trang sau, không cần câu đếm riêng.
-	alerts, err := h.alerts.List(ctx, t, after, limit+1)
+	alerts, err := h.alerts.List(ctx, after, limit+1)
 	if err != nil {
 		if errclass.Of(err) == errclass.Transient {
 			return nil, &apiError{
@@ -270,13 +243,13 @@ func (h *Handler) listAlerts(r *http.Request, t tenant.ID) ([]byte, *apiError) {
 	if len(alerts) > limit {
 		alerts = alerts[:limit]
 		last := alerts[limit-1]
-		if resp.NextCursor, err = h.cursors.encode(t, store.Position{CreatedAt: last.CreatedAt, AlertID: last.AlertID}, time.Now()); err != nil {
+		if resp.NextCursor, err = h.cursors.encode(store.Position{CreatedAt: last.CreatedAt, AlertID: last.AlertID}, time.Now()); err != nil {
 			return nil, internalError(err)
 		}
 	}
 	resp.Alerts = make([]alertJSON, len(alerts))
 	for i, a := range alerts {
-		resp.Alerts[i] = toJSON(t, a)
+		resp.Alerts[i] = toJSON(a)
 	}
 	body, err := json.Marshal(resp)
 	if err != nil {
@@ -311,8 +284,8 @@ func writeProblem(w http.ResponseWriter, r *http.Request, requestID string, e *a
 	}{e.kind, e.title, e.status, e.detail, r.URL.Path, requestID})
 }
 
-// alertsResponse và alertJSON là hợp đồng với client (06-7 mục 3.2): thêm trường được, đổi hay bỏ
-// trường thì sang /v2 (06-3 mục 3.1). Tách khỏi store.Alert để đổi tên trong mã không đổi JSON.
+// alertsResponse và alertJSON là hợp đồng với client: thêm trường được, đổi hay bỏ trường thì sang
+// /v2. Tách khỏi store.Alert để đổi tên trong mã không đổi JSON.
 type alertsResponse struct {
 	Alerts     []alertJSON `json:"alerts"`
 	NextCursor string      `json:"next_cursor"`
@@ -320,7 +293,6 @@ type alertsResponse struct {
 
 type alertJSON struct {
 	AlertID         string            `json:"alert_id"`
-	TenantID        string            `json:"tenant_id"`
 	RuleID          string            `json:"rule_id"`
 	RuleVersion     int32             `json:"rule_version"`
 	RuleName        string            `json:"rule_name"`
@@ -343,15 +315,16 @@ type alertJSON struct {
 	UpdatedAt       string            `json:"updated_at"`
 }
 
-func toJSON(t tenant.ID, a store.Alert) alertJSON {
+// toJSON đổi một dòng của kho thành đối tượng JSON; thời điểm ở UTC, slice và map nil thành rỗng.
+func toJSON(a store.Alert) alertJSON {
 	at := func(v time.Time) string { return v.UTC().Format(timeFormat) }
 	fields := a.Fields
 	if fields == nil {
 		fields = map[string]string{}
 	}
 	return alertJSON{
-		AlertID: a.AlertID, TenantID: t.String(),
-		RuleID: a.RuleID, RuleVersion: a.RuleVersion, RuleName: a.RuleName,
+		AlertID: a.AlertID,
+		RuleID:  a.RuleID, RuleVersion: a.RuleVersion, RuleName: a.RuleName,
 		Origin: a.Origin, OriginRef: a.OriginRef, Severity: a.Severity.String(), RiskScore: a.RiskScore,
 		EntityKey: a.EntityKey, WindowStart: at(a.WindowStart),
 		FirstEventTime: at(a.FirstEventTime), LastEventTime: at(a.LastEventTime),

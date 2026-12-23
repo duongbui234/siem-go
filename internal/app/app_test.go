@@ -432,7 +432,7 @@ func TestRun_AlertCaseWithoutConfigFails(t *testing.T) {
 	if err == nil || app.ExitCode(err) != 1 {
 		t.Fatalf("Run(-target=alert-case, không cấu hình) = %v (mã %d), muốn lỗi mã 1", err, app.ExitCode(err))
 	}
-	for _, field := range []string{"kafka.brokers", "postgres_dsn", "api_token", "api_tenant"} {
+	for _, field := range []string{"kafka.brokers", "postgres_dsn", "api_token"} {
 		if !strings.Contains(err.Error(), field) {
 			t.Errorf("lỗi %q không nêu %s", err, field)
 		}

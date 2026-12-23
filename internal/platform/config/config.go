@@ -184,7 +184,7 @@ type Ingest struct {
 	GatewayID string `koanf:"gateway_id"`
 }
 
-// Alertcase cấu hình target alert-case. APIToken và APITenant bắt buộc khi chạy target này: thiếu
+// Alertcase cấu hình target alert-case. APIToken bắt buộc khi chạy target này: thiếu
 // thì target báo lỗi ở New, tiến trình không khởi động.
 type Alertcase struct {
 	// ListenAddr là host:port của REST, mặc định 127.0.0.1:8086 (plan.md mục 7); trong Compose đặt
@@ -193,8 +193,6 @@ type Alertcase struct {
 	ListenAddr string `koanf:"listen_addr"`
 	// APIToken là token tĩnh (TD-04), tối thiểu 32 ký tự: openssl rand -hex 32.
 	APIToken logging.Secret `koanf:"api_token"`
-	// APITenant là slug của tenant duy nhất mà APIToken đọc được.
-	APITenant string `koanf:"api_tenant"`
 	// PostgresDSN là DSN riêng cho alert-case; trống thì dùng postgres.dsn. Cả hai đăng nhập bằng
 	// role siem_app (ADR-0016).
 	PostgresDSN logging.Secret `koanf:"postgres_dsn"`
@@ -232,7 +230,6 @@ var envKeys = map[string]string{
 
 	"SIEM_ALERTCASE_LISTEN_ADDR":  "alertcase.listen_addr",
 	"SIEM_ALERTCASE_API_TOKEN":    "alertcase.api_token",
-	"SIEM_ALERTCASE_API_TENANT":   "alertcase.api_tenant",
 	"SIEM_ALERTCASE_POSTGRES_DSN": "alertcase.postgres_dsn",
 
 	"SIEM_SINK_CLICKHOUSE_USER":     "sink.clickhouse_user",

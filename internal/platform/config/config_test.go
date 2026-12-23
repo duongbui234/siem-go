@@ -118,12 +118,12 @@ func TestLoad(t *testing.T) {
 		{
 			name: "env của Alert & Case",
 			env: []string{
-				"SIEM_ALERTCASE_LISTEN_ADDR=:8086", "SIEM_ALERTCASE_API_TOKEN=t0ken", "SIEM_ALERTCASE_API_TENANT=acme",
+				"SIEM_ALERTCASE_LISTEN_ADDR=:8086", "SIEM_ALERTCASE_API_TOKEN=t0ken",
 				"SIEM_ALERTCASE_POSTGRES_DSN=postgres://siem_app:p@h/db",
 			},
 			want: func(c *config.Config) {
 				c.Alertcase = config.Alertcase{
-					ListenAddr: ":8086", APIToken: logging.Secret("t0ken"), APITenant: "acme",
+					ListenAddr: ":8086", APIToken: logging.Secret("t0ken"),
 					PostgresDSN: logging.Secret("postgres://siem_app:p@h/db"),
 				}
 			},

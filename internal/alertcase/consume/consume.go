@@ -16,7 +16,6 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 const (
@@ -81,7 +80,7 @@ type Source interface {
 
 // Recorder là phần của store.Store mà Loop dùng.
 type Recorder interface {
-	Record(ctx context.Context, t tenant.ID, a store.Alert, signalID ids.SignalID) (store.Outcome, error)
+	Record(ctx context.Context, a store.Alert, signalID ids.SignalID) (store.Outcome, error)
 }
 
 // Loop đọc topic alert và ghi kho.
@@ -194,7 +193,7 @@ func (l *Loop) handle(ctx context.Context, p *health.Probe, d decoded) error {
 	switch {
 	case err == nil:
 	case errclass.Of(err) == errclass.Data:
-		// Thử lại luôn lỗi y hệt, còn dừng thì một cảnh báo hỏng chặn cảnh báo của mọi tenant.
+		// Thử lại luôn lỗi y hệt, còn dừng thì một cảnh báo hỏng chặn mọi cảnh báo sau nó.
 		l.skip(ctx, r, err)
 		return nil
 	default:
@@ -227,7 +226,7 @@ func (l *Loop) record(ctx context.Context, p *health.Probe, hit Hit) (store.Outc
 		// Tách khỏi việc huỷ của ctx: giao dịch đang chạy khi có lệnh tắt được làm nốt, thay vì
 		// bị cắt ở chỗ không biết đã commit hay chưa.
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
-		out, err := l.store.Record(wctx, hit.Tenant, hit.Alert, hit.SignalID)
+		out, err := l.store.Record(wctx, hit.Alert, hit.SignalID)
 		cancel()
 		if err == nil {
 			if o, was := l.outage.Recovered(time.Now()); was {

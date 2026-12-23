@@ -30,7 +30,7 @@ enum Origin {
   ORIGIN_RISK_RULE = 6;                   // luật rủi ro theo thực thể (06-10 mục 4)
 }
 
-// Khoá Kafka: tenant_id.
+// Khoá Kafka: alert_id (64 ký tự hex), để mọi lần phát của một cảnh báo đi cùng partition.
 message Alert {
   uint32 schema_version = 1;
   string alert_id = 2;                    // hex, mục 3.3

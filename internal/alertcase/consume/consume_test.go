@@ -29,7 +29,6 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // topic giả topic alert: mỗi lần Poll giao một lô, hết lô thì chờ tới khi tắt.
@@ -71,7 +70,7 @@ func (*topic) AllowRebalance() {}
 // recorder giả kho bằng một hàm trả kết quả của từng lần ghi.
 type recorder func() error
 
-func (r recorder) Record(context.Context, tenant.ID, store.Alert, ids.SignalID) (store.Outcome, error) {
+func (r recorder) Record(context.Context, store.Alert, ids.SignalID) (store.Outcome, error) {
 	if err := r(); err != nil {
 		return 0, err
 	}
@@ -80,7 +79,7 @@ func (r recorder) Record(context.Context, tenant.ID, store.Alert, ids.SignalID) 
 
 func record(t *testing.T, offset int64) *kgo.Record {
 	t.Helper()
-	return &kgo.Record{Topic: "alert", Offset: offset, Key: []byte("acme"), Value: encode(t, sampleAlert())}
+	return &kgo.Record{Topic: "alert", Offset: offset, Key: []byte(alertID), Value: encode(t, sampleAlert())}
 }
 
 // logLine là phần của một dòng log mà test xét.

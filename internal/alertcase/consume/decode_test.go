@@ -20,7 +20,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
-// alertID là fixture của 06-1 mục 3.3.
+// alertID là mã cảnh báo mẫu: 64 ký tự hex.
 const alertID = "b2112e3434e29b0b33c4fd55bbdccb96a972e848b6f0e1d61592ef497eac352b"
 
 var signalID = ids.SignalID{0xaa, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
@@ -38,7 +38,6 @@ func sampleAlert() *alertv1.Alert {
 		SchemaVersion:   1,
 		InstallId:       testkit.InstallID[:],
 		AlertId:         alertID,
-		TenantId:        "acme",
 		RuleId:          "ssh-bruteforce",
 		RuleVersion:     3,
 		RuleName:        "SSH brute force",
@@ -71,12 +70,12 @@ func encode(t *testing.T, a *alertv1.Alert) []byte {
 
 func TestDecode_Valid(t *testing.T) {
 	t.Parallel()
-	got, err := consume.Decode([]byte("acme"), encode(t, sampleAlert()), testkit.InstallGate())
+	got, err := consume.Decode([]byte(alertID), encode(t, sampleAlert()), testkit.InstallGate())
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
-	if got.Tenant.String() != "acme" || got.SignalID != signalID {
-		t.Errorf("tenant, signal_id = %s, %s; muốn acme, %s", got.Tenant, got.SignalID, signalID)
+	if got.SignalID != signalID {
+		t.Errorf("signal_id = %s, muốn %s", got.SignalID, signalID)
 	}
 	want := store.Alert{
 		AlertID:         alertID,
@@ -113,7 +112,7 @@ func TestDecode_Origins(t *testing.T) {
 	} {
 		a := sampleAlert()
 		a.Origin, a.OriginRef = o, "ext-1"
-		got, err := consume.Decode([]byte("acme"), encode(t, a), testkit.InstallGate())
+		got, err := consume.Decode([]byte(alertID), encode(t, a), testkit.InstallGate())
 		if err != nil || got.Alert.Origin != want || got.Alert.OriginRef != "ext-1" {
 			t.Errorf("Decode(%s) = %q, %q, %v; muốn %q, ext-1", o, got.Alert.Origin, got.Alert.OriginRef, err, want)
 		}
@@ -128,7 +127,7 @@ func TestDecode_ReplacesNUL(t *testing.T) {
 	a.EntityKey = "user:ad\x00min"
 	a.OriginRef = "x\x00"
 	a.Fields = map[string]string{"user\x00name": "ad\x00min"}
-	got, err := consume.Decode([]byte("acme"), encode(t, a), testkit.InstallGate())
+	got, err := consume.Decode([]byte(alertID), encode(t, a), testkit.InstallGate())
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
@@ -149,29 +148,28 @@ func TestDecode_Invalid(t *testing.T) {
 		edit func(*alertv1.Alert)
 		want string // lý do phải nêu, để người vận hành biết trường nào sai
 	}{
-		{"khoá không phải slug", "ACME!", nil, "tenant"},
-		{"khoá rỗng", "", nil, "tenant"},
-		// T-02: tenant của thân khác khoá thì không ghi cho bên nào.
-		{"tenant trong thân khác khoá", "globex", nil, "tenant_id"},
-		{"install_id thiếu", "acme", func(a *alertv1.Alert) { a.InstallId = nil }, "install_id"},
-		{"alert_id ngắn", "acme", func(a *alertv1.Alert) { a.AlertId = "ab" }, "alert_id"},
-		{"alert_id chữ hoa", "acme", func(a *alertv1.Alert) { a.AlertId = strings.ToUpper(alertID) }, "alert_id"},
-		{"signal_id thiếu", "acme", func(a *alertv1.Alert) { a.SignalId = nil }, "signal_id"},
-		{"signal_id dài 17 byte", "acme", func(a *alertv1.Alert) { a.SignalId = make([]byte, 17) }, "signal_id"},
-		{"rule_id rỗng", "acme", func(a *alertv1.Alert) { a.RuleId = "" }, "rule_id"},
-		{"entity_key rỗng", "acme", func(a *alertv1.Alert) { a.EntityKey = "" }, "entity_key"},
-		{"severity chưa đặt", "acme", func(a *alertv1.Alert) { a.Severity = 0 }, "severity"},
-		{"severity 6", "acme", func(a *alertv1.Alert) { a.Severity = 6 }, "severity"},
-		{"origin chưa đặt", "acme", func(a *alertv1.Alert) { a.Origin = 0 }, "origin"},
-		{"origin lạ", "acme", func(a *alertv1.Alert) { a.Origin = 99 }, "origin"},
-		{"risk_score 101", "acme", func(a *alertv1.Alert) { a.RiskScore = 101 }, "risk_score"},
-		{"rule_version vượt integer", "acme", func(a *alertv1.Alert) { a.RuleVersion = math.MaxInt32 + 1 }, "rule_version"},
-		{"event_count vượt bigint", "acme", func(a *alertv1.Alert) { a.EventCount = math.MaxInt64 + 1 }, "event_count"},
-		{"thiếu window_start", "acme", func(a *alertv1.Alert) { a.WindowStart = nil }, "window_start"},
-		{"thiếu first_event_time", "acme", func(a *alertv1.Alert) { a.FirstEventTime = nil }, "first_event_time"},
-		{"thiếu last_event_time", "acme", func(a *alertv1.Alert) { a.LastEventTime = nil }, "last_event_time"},
-		{"thiếu detected_at", "acme", func(a *alertv1.Alert) { a.DetectedAt = nil }, "detected_at"},
-		{"window_start ngoài khoảng của Timestamp", "acme", func(a *alertv1.Alert) { a.WindowStart.Seconds = math.MaxInt64 }, "window_start"},
+		// Khoá khác mã trong thân thì cảnh báo nằm sai partition, không còn thứ tự theo cảnh báo.
+		{"khoá khác alert_id", strings.Repeat("c", 64), nil, "kafka key"},
+		{"khoá rỗng", "", nil, "kafka key"},
+		{"install_id thiếu", alertID, func(a *alertv1.Alert) { a.InstallId = nil }, "install_id"},
+		{"alert_id ngắn", alertID, func(a *alertv1.Alert) { a.AlertId = "ab" }, "alert_id"},
+		{"alert_id chữ hoa", alertID, func(a *alertv1.Alert) { a.AlertId = strings.ToUpper(alertID) }, "alert_id"},
+		{"signal_id thiếu", alertID, func(a *alertv1.Alert) { a.SignalId = nil }, "signal_id"},
+		{"signal_id dài 17 byte", alertID, func(a *alertv1.Alert) { a.SignalId = make([]byte, 17) }, "signal_id"},
+		{"rule_id rỗng", alertID, func(a *alertv1.Alert) { a.RuleId = "" }, "rule_id"},
+		{"entity_key rỗng", alertID, func(a *alertv1.Alert) { a.EntityKey = "" }, "entity_key"},
+		{"severity chưa đặt", alertID, func(a *alertv1.Alert) { a.Severity = 0 }, "severity"},
+		{"severity 6", alertID, func(a *alertv1.Alert) { a.Severity = 6 }, "severity"},
+		{"origin chưa đặt", alertID, func(a *alertv1.Alert) { a.Origin = 0 }, "origin"},
+		{"origin lạ", alertID, func(a *alertv1.Alert) { a.Origin = 99 }, "origin"},
+		{"risk_score 101", alertID, func(a *alertv1.Alert) { a.RiskScore = 101 }, "risk_score"},
+		{"rule_version vượt integer", alertID, func(a *alertv1.Alert) { a.RuleVersion = math.MaxInt32 + 1 }, "rule_version"},
+		{"event_count vượt bigint", alertID, func(a *alertv1.Alert) { a.EventCount = math.MaxInt64 + 1 }, "event_count"},
+		{"thiếu window_start", alertID, func(a *alertv1.Alert) { a.WindowStart = nil }, "window_start"},
+		{"thiếu first_event_time", alertID, func(a *alertv1.Alert) { a.FirstEventTime = nil }, "first_event_time"},
+		{"thiếu last_event_time", alertID, func(a *alertv1.Alert) { a.LastEventTime = nil }, "last_event_time"},
+		{"thiếu detected_at", alertID, func(a *alertv1.Alert) { a.DetectedAt = nil }, "detected_at"},
+		{"window_start ngoài khoảng của Timestamp", alertID, func(a *alertv1.Alert) { a.WindowStart.Seconds = math.MaxInt64 }, "window_start"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -188,20 +186,20 @@ func TestDecode_Invalid(t *testing.T) {
 	}
 	t.Run("thân không giải mã được", func(t *testing.T) {
 		t.Parallel()
-		if _, err := consume.Decode([]byte("acme"), []byte("\xff\xff rác"), testkit.InstallGate()); err == nil {
+		if _, err := consume.Decode([]byte(alertID), []byte("\xff\xff rác"), testkit.InstallGate()); err == nil {
 			t.Error("Decode(rác) không lỗi")
 		}
 	})
 }
 
-// T-17: lý do ghi vào log ERROR nên không được chứa giá trị lấy từ log của tenant.
+// T-17: lý do ghi vào log ERROR nên không được chứa giá trị lấy từ log.
 func TestDecode_ErrorHidesContent_T17(t *testing.T) {
 	t.Parallel()
 	const secret = "S3cretUser"
 	a := sampleAlert()
-	a.AlertId, a.EntityKey, a.OriginRef, a.TenantId = secret, "user:"+secret, secret, secret
+	a.AlertId, a.EntityKey, a.OriginRef = secret, "user:"+secret, secret
 	a.Fields = map[string]string{secret: secret}
-	for _, key := range []string{"acme", "Khoá " + secret} {
+	for _, key := range []string{alertID, "Khoá " + secret} {
 		_, err := consume.Decode([]byte(key), encode(t, a), testkit.InstallGate())
 		if err == nil || strings.Contains(err.Error(), secret) {
 			t.Errorf("Decode(khoá %q) = %v; muốn lỗi không chứa nội dung", key, err)
@@ -221,7 +219,7 @@ func TestDecode_ForeignInstall(t *testing.T) {
 		a := sampleAlert()
 		a.InstallId = other[:]
 		edit(a)
-		_, err := consume.Decode([]byte("acme"), encode(t, a), testkit.InstallGate())
+		_, err := consume.Decode([]byte(alertID), encode(t, a), testkit.InstallGate())
 		var mismatch *install.MismatchError
 		if !errors.As(err, &mismatch) || mismatch.Got != other {
 			t.Errorf("%s: Decode = %v, muốn *MismatchError của %s", name, err, other)

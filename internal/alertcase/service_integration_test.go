@@ -34,16 +34,15 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
-	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Seam: target alert-case trên Kafka và PostgreSQL thật của lab: vào là topic
 // alert, ra là GET /v1/alerts và offset đã commit. Test produce Alert đúng như Emitter sẽ làm.
 
 const (
-	acmeToken   = "integration-only-acme-token-0123456789"
-	globexToken = "integration-only-globex-token-01234567"
-	waitLimit   = 30 * time.Second
+	apiToken   = "integration-only-api-token-0123456789"
+	wrongToken = "integration-only-wrong-token-012345678"
+	waitLimit  = 30 * time.Second
 )
 
 // syncBuffer để đọc log khi target còn đang ghi.
@@ -131,7 +130,6 @@ func (tg *target) readyz() int {
 
 type alertView struct {
 	AlertID  string `json:"alert_id"`
-	TenantID string `json:"tenant_id"`
 	RuleName string `json:"rule_name"`
 	HitCount int    `json:"hit_count"`
 }
@@ -240,8 +238,8 @@ func newEnv(t *testing.T, partitions int32) *env {
 			Gate:        testkit.InstallGate(),
 			PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword),
 			ListenAddr:  "127.0.0.1:0",
-			APIToken:    acmeToken, APITenant: "acme",
-			Topic: testkit.Topic(t, partitions), Group: testkit.Name(t, "alert-case"),
+			APIToken:    apiToken,
+			Topic:       testkit.Topic(t, partitions), Group: testkit.Name(t, "alert-case"),
 		},
 	}
 }
@@ -269,21 +267,19 @@ func (e *env) committed(t *testing.T, group string) int64 {
 	return n
 }
 
-// alertRecord dựng bản ghi như Emitter: alert_id và signal_id tính bằng gói ids.
-func alertRecord(t *testing.T, slug, entity string, window, signal time.Time, edit ...func(*alertv1.Alert)) *kgo.Record {
+// alertIDFor là mã cảnh báo của thực thể entity trong cửa sổ bắt đầu lúc window.
+func alertIDFor(entity string, window time.Time) string {
+	return ids.NewAlertID(testkit.InstallID, "ssh-bruteforce", []ids.EntityField{{Name: "entity", Value: entity}}, window).String()
+}
+
+// alertRecord dựng bản ghi như bên phát cảnh báo sẽ làm: khoá là mã cảnh báo, mã tính bằng gói
+// ids. signal phân biệt các lần phát: cùng signal là cùng một lần phát.
+func alertRecord(t *testing.T, entity string, window, signal time.Time, edit ...func(*alertv1.Alert)) *kgo.Record {
 	t.Helper()
-	tn := tenanttest.New(t, slug)
-	alertID, err := ids.LegacyAlertID(tn, "ssh-bruteforce", 3, entity, window)
-	if err != nil {
-		t.Fatalf("NewAlertID: %v", err)
-	}
-	signalID, err := ids.NewSignalID(tn, "ssh-bruteforce", 3, entity, signal.UTC().Format(time.RFC3339))
-	if err != nil {
-		t.Fatalf("NewSignalID: %v", err)
-	}
+	signalID := ids.ScheduledSignalID(testkit.InstallID, "ssh-bruteforce", []ids.EntityField{{Name: "entity", Value: entity}}, signal)
 	a := &alertv1.Alert{
-		SchemaVersion: 1, AlertId: alertID, TenantId: slug, InstallId: testkit.InstallID[:],
-		RuleId: "ssh-bruteforce", RuleVersion: 3, RuleName: "SSH brute force (" + slug + ")",
+		SchemaVersion: 1, AlertId: alertIDFor(entity, window), InstallId: testkit.InstallID[:],
+		RuleId: "ssh-bruteforce", RuleVersion: 3, RuleName: "SSH brute force",
 		Severity: alertv1.Severity_SEVERITY_HIGH, EntityKey: entity,
 		WindowStart: timestamppb.New(window), WindowEnd: timestamppb.New(window.Add(2 * time.Minute)),
 		FirstEventTime: timestamppb.New(signal), LastEventTime: timestamppb.New(signal.Add(time.Minute)),
@@ -298,59 +294,52 @@ func alertRecord(t *testing.T, slug, entity string, window, signal time.Time, ed
 	if err != nil {
 		t.Fatalf("mã hoá Alert: %v", err)
 	}
-	return &kgo.Record{Key: []byte(slug), Value: b}
+	return &kgo.Record{Key: []byte(a.GetAlertId()), Value: b}
 }
 
 var window = time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
 
-// KT-09 qua cả đường: topic alert → PostgreSQL → GET /v1/alerts, kể cả khi đọc lại từ đầu như
-// sau một lần sập giữa commit giao dịch và commit offset.
+// KT-09, INV-05 qua cả đường: topic alert → PostgreSQL → GET /v1/alerts, kể cả khi đọc lại từ đầu
+// như sau một lần sập giữa commit giao dịch và commit offset.
 func TestService_AlertToAPI_KT09(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 2)
-	const threeHits, replayed = "ip:45.9.1.2", "ip:45.9.1.3"
-	foreign := alertRecord(t, "globex", threeHits, window, window) // khoá acme, thân globex: T-02
-	foreign.Key = []byte("acme")
+	const threeHits, replayed, other = "ip:45.9.1.2", "ip:45.9.1.3", "ip:45.9.1.5"
+	misKeyed := alertRecord(t, threeHits, window, window.Add(time.Hour))
+	misKeyed.Key = []byte(alertIDFor(other, window)) // khoá của cảnh báo khác: sai partition
 	recs := []*kgo.Record{
-		alertRecord(t, "acme", threeHits, window, window),
-		alertRecord(t, "acme", threeHits, window, window.Add(time.Minute)),
-		{Key: []byte("acme"), Value: []byte("\xff\xff")}, // sai lược đồ, không chặn các bản sau
-		foreign,
+		alertRecord(t, threeHits, window, window),
+		alertRecord(t, threeHits, window, window.Add(time.Minute)),
+		{Key: []byte("junk"), Value: []byte("\xff\xff")}, // sai lược đồ, không chặn các bản sau
+		misKeyed,
 		// Qua được Decode nhưng PostgreSQL từ chối (SQLSTATE 22021): bỏ riêng nó, không kẹt.
-		alertRecord(t, "acme", "ip:45.9.1.4", window, window, func(a *alertv1.Alert) { a.RuleName = "x\x00" }),
-		alertRecord(t, "acme", threeHits, window, window.Add(2*time.Minute)),
-		alertRecord(t, "acme", replayed, window, window),
-		alertRecord(t, "acme", replayed, window, window),
-		alertRecord(t, "acme", replayed, window, window),
-		alertRecord(t, "globex", threeHits, window, window),
+		alertRecord(t, "ip:45.9.1.4", window, window, func(a *alertv1.Alert) { a.RuleName = "x\x00" }),
+		alertRecord(t, threeHits, window, window.Add(2*time.Minute)),
+		alertRecord(t, replayed, window, window),
+		alertRecord(t, replayed, window, window),
+		alertRecord(t, replayed, window, window),
+		alertRecord(t, other, window, window),
 	}
 	e.produce(t, recs...)
 
 	tg := startTarget(t, e.cfg)
 	eventually(t, "commit hết topic", func() bool { return e.committed(t, e.cfg.Group) == int64(len(recs)) })
-	hits := func(tg *target, token string) map[string]int {
-		status, alerts := tg.get(t, token, "")
+	hits := func(tg *target) map[string]int {
+		status, alerts := tg.get(t, apiToken, "")
 		if status != http.StatusOK {
 			t.Fatalf("GET /v1/alerts = %d", status)
 		}
 		out := map[string]int{}
 		for _, a := range alerts {
-			out[a.TenantID+" "+a.AlertID] += a.HitCount
-			if a.RuleName != "SSH brute force ("+a.TenantID+")" {
-				t.Errorf("cảnh báo của %s mang nội dung %q", a.TenantID, a.RuleName)
+			out[a.AlertID] += a.HitCount
+			if a.RuleName != "SSH brute force" {
+				t.Errorf("cảnh báo %s mang nội dung %q", a.AlertID, a.RuleName)
 			}
 		}
 		return out
 	}
-	key := func(slug, entity string) string {
-		id, err := ids.LegacyAlertID(tenanttest.New(t, slug), "ssh-bruteforce", 3, entity, window)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return slug + " " + id
-	}
-	want := map[string]int{key("acme", threeHits): 3, key("acme", replayed): 1}
-	if diff := cmp.Diff(want, hits(tg, acmeToken)); diff != "" {
+	want := map[string]int{alertIDFor(threeHits, window): 3, alertIDFor(replayed, window): 1, alertIDFor(other, window): 1}
+	if diff := cmp.Diff(want, hits(tg)); diff != "" {
 		t.Errorf("hit_count qua API (-muốn +nhận):\n%s", diff)
 	}
 	if diff := cmp.Diff(map[string]float64{
@@ -359,16 +348,13 @@ func TestService_AlertToAPI_KT09(t *testing.T) {
 	}, tg.counters(t)); diff != "" {
 		t.Errorf("metric (-muốn +nhận):\n%s", diff)
 	}
-	if s := tg.logs.String(); strings.Count(s, `"level":"ERROR"`) != 3 || strings.Contains(s, "45.9.1") || strings.Contains(s, acmeToken) {
+	if s := tg.logs.String(); strings.Count(s, `"level":"ERROR"`) != 3 || strings.Contains(s, "45.9.1") || strings.Contains(s, apiToken) {
 		t.Errorf("log phải có 3 dòng ERROR cho 3 bản sai và không có nội dung hay token:\n%s", s)
 	}
 
-	// F-03: token sai thì 401; token acme không thấy globex dù globex có cảnh báo cùng thực thể.
-	if status, alerts := tg.get(t, globexToken, ""); status != http.StatusUnauthorized || len(alerts) != 0 {
+	// T-25: token sai thì 401.
+	if status, alerts := tg.get(t, wrongToken, ""); status != http.StatusUnauthorized || len(alerts) != 0 {
 		t.Errorf("token lạ = %d, %d cảnh báo; muốn 401, 0", status, len(alerts))
-	}
-	if status, alerts := tg.get(t, acmeToken, "?tenant=globex"); status != http.StatusForbidden || len(alerts) != 0 {
-		t.Errorf("token acme hỏi globex = %d, %d cảnh báo; muốn 403, 0", status, len(alerts))
 	}
 	// Metric mà dashboard vận hành cần: cảnh báo theo mức, lag, thời lượng API theo mã.
 	if diff := cmp.Diff(map[string]float64{"info": 0, "low": 0, "medium": 0, "high": 3, "critical": 0},
@@ -378,31 +364,26 @@ func TestService_AlertToAPI_KT09(t *testing.T) {
 	if diff := cmp.Diff(map[string]float64{"0": 0, "1": 0}, tg.samples(t, "siem_kafka_consumer_lag_records", "partition")); diff != "" {
 		t.Errorf("lag khi đã đọc hết (-muốn +nhận):\n%s", diff)
 	}
-	if diff := cmp.Diff(map[string]float64{"200": 1, "401": 1, "403": 1}, tg.samples(t, "siem_alert_api_request_seconds", "code")); diff != "" {
+	if diff := cmp.Diff(map[string]float64{"200": 1, "401": 1}, tg.samples(t, "siem_alert_api_request_seconds", "code")); diff != "" {
 		t.Errorf("siem_alert_api_request_seconds (-muốn +nhận):\n%s", diff)
 	}
 	if err := tg.stop(t); err != nil {
 		t.Fatalf("Run sau khi tắt êm = %v, muốn nil", err)
 	}
 
-	// Đọc lại toàn bộ topic bằng group mới, API của tenant globex: hit_count không đổi.
+	// Đọc lại toàn bộ topic bằng group mới: không lần phát nào được đếm thêm.
 	again := e.cfg
 	again.Group = testkit.Name(t, "alert-case")
-	again.APIToken, again.APITenant = globexToken, "globex"
 	tg2 := startTarget(t, again)
 	eventually(t, "đọc lại hết topic", func() bool { return e.committed(t, again.Group) == int64(len(recs)) })
-	if diff := cmp.Diff(map[string]int{key("globex", threeHits): 1}, hits(tg2, globexToken)); diff != "" {
-		t.Errorf("hit_count của globex sau khi đọc lại (-muốn +nhận):\n%s", diff)
+	if diff := cmp.Diff(want, hits(tg2)); diff != "" {
+		t.Errorf("hit_count sau khi đọc lại (-muốn +nhận):\n%s", diff)
 	}
 	if c := tg2.counters(t); c["siem_alert_created_total"] != 0 || c["siem_alert_deduplicated_total"] != 7 {
 		t.Errorf("metric khi đọc lại = %v; muốn 0 tạo mới, 7 trùng", c)
 	}
 	if err := tg2.stop(t); err != nil {
 		t.Fatalf("Run lần hai = %v", err)
-	}
-	tg3 := startTarget(t, e.cfg)
-	if diff := cmp.Diff(want, hits(tg3, acmeToken)); diff != "" {
-		t.Errorf("hit_count của acme sau khi đọc lại (-muốn +nhận):\n%s", diff)
 	}
 }
 
@@ -416,9 +397,9 @@ func TestService_PostgresOutage(t *testing.T) {
 	tg := startTarget(t, cfg)
 
 	proxy.Cut()
-	e.produce(t, alertRecord(t, "acme", "ip:45.9.1.2", window, window))
+	e.produce(t, alertRecord(t, "ip:45.9.1.2", window, window))
 	eventually(t, "/readyz 503 khi PostgreSQL chết", func() bool { return tg.readyz() == http.StatusServiceUnavailable })
-	if status, _ := tg.get(t, acmeToken, ""); status != http.StatusServiceUnavailable {
+	if status, _ := tg.get(t, apiToken, ""); status != http.StatusServiceUnavailable {
 		t.Errorf("GET /v1/alerts khi PostgreSQL chết = %d, muốn 503", status)
 	}
 	if n := e.committed(t, cfg.Group); n > 0 {
@@ -427,7 +408,7 @@ func TestService_PostgresOutage(t *testing.T) {
 
 	proxy.Restore()
 	eventually(t, "commit sau khi PostgreSQL trở lại", func() bool { return e.committed(t, cfg.Group) == 1 })
-	if status, alerts := tg.get(t, acmeToken, ""); status != http.StatusOK || len(alerts) != 1 || alerts[0].HitCount != 1 {
+	if status, alerts := tg.get(t, apiToken, ""); status != http.StatusOK || len(alerts) != 1 || alerts[0].HitCount != 1 {
 		t.Errorf("GET sau sự cố = %d %+v; muốn 1 cảnh báo hit_count 1", status, alerts)
 	}
 	if tg.readyz() != http.StatusOK {
@@ -447,7 +428,7 @@ func TestService_StopDuringOutage(t *testing.T) {
 	cfg.PostgresDSN = withHost(t, cfg.PostgresDSN, proxy.Addr())
 	tg := startTarget(t, cfg)
 	proxy.Cut()
-	e.produce(t, alertRecord(t, "acme", "ip:45.9.1.2", window, window))
+	e.produce(t, alertRecord(t, "ip:45.9.1.2", window, window))
 	eventually(t, "/readyz 503", func() bool { return tg.readyz() == http.StatusServiceUnavailable })
 	if err := tg.stop(t); err != nil {
 		t.Errorf("Run khi tắt giữa sự cố = %v, muốn nil", err)
@@ -462,7 +443,7 @@ func TestService_BugStopsWithoutSkipping(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
 	tg := startTarget(t, e.cfg)
-	e.produce(t, alertRecord(t, "acme", "ip:45.9.1.2", window, window))
+	e.produce(t, alertRecord(t, "ip:45.9.1.2", window, window))
 	eventually(t, "commit bản ghi đầu", func() bool { return e.committed(t, e.cfg.Group) == 1 })
 
 	conn, err := pgx.Connect(t.Context(), e.admin.Reveal())
@@ -474,8 +455,8 @@ func TestService_BugStopsWithoutSkipping(t *testing.T) {
 		t.Fatalf("xoá bảng: %v", err)
 	}
 	e.produce(t,
-		&kgo.Record{Key: []byte("acme"), Value: []byte("\xff\xff")}, // xử lý xong (bỏ) trước bản lỗi
-		alertRecord(t, "acme", "ip:45.9.1.3", window, window))
+		&kgo.Record{Key: []byte("junk"), Value: []byte("\xff\xff")}, // xử lý xong (bỏ) trước bản lỗi
+		alertRecord(t, "ip:45.9.1.3", window, window))
 	if err := tg.wait(t); err == nil || !strings.Contains(err.Error(), "42P01") {
 		t.Errorf("Run = %v, muốn lỗi thiếu bảng 42P01", err)
 	}
@@ -579,8 +560,8 @@ func TestService_InstallMismatchStops_INV01(t *testing.T) {
 	e := newEnv(t, 1)
 	other := uuid.MustParse("0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516")
 	e.produce(t,
-		alertRecord(t, "acme", "ip:45.9.1.2", window, window),
-		alertRecord(t, "acme", "ip:45.9.1.3", window, window, func(a *alertv1.Alert) { a.InstallId = other[:] }),
+		alertRecord(t, "ip:45.9.1.2", window, window),
+		alertRecord(t, "ip:45.9.1.3", window, window, func(a *alertv1.Alert) { a.InstallId = other[:] }),
 	)
 	for i := range 3 {
 		tg := startTarget(t, e.cfg)
@@ -598,7 +579,7 @@ func TestService_InstallMismatchStops_INV01(t *testing.T) {
 	cfg.Gate = install.NewGate(testkit.InstallID, []uuid.UUID{other}, nil)
 	tg := startTarget(t, cfg)
 	eventually(t, "commit hết topic", func() bool { return e.committed(t, cfg.Group) == 2 })
-	status, alerts := tg.get(t, acmeToken, "")
+	status, alerts := tg.get(t, apiToken, "")
 	if status != http.StatusOK || len(alerts) != 2 {
 		t.Errorf("GET /v1/alerts = %d, %d cảnh báo; muốn 200, 2", status, len(alerts))
 	}

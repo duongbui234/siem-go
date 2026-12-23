@@ -23,11 +23,10 @@ import (
 	"github.com/duongbui234/siem-go/internal/alertcase/api"
 	"github.com/duongbui234/siem-go/internal/alertcase/store"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
-// Seam: api.Handler với kho giả ở interface của gói api (LLD 06-7 mục 9). SQL thật và cách ly
-// tenant trong kho đã có ở test integration của store và của target.
+// Seam: api.Handler với kho giả ở interface của gói api. SQL thật đã có ở test integration của
+// store và của target.
 
 const (
 	token   = "test-only-token-0123456789abcdef" // 32 ký tự
@@ -43,14 +42,14 @@ type fakeStore struct {
 	calls  []call
 }
 
+// call là một lời gọi List mà kho giả nhận.
 type call struct {
-	Tenant string
-	After  store.Position
-	Limit  int
+	After store.Position
+	Limit int
 }
 
-func (f *fakeStore) List(ctx context.Context, t tenant.ID, after store.Position, limit int) ([]store.Alert, error) {
-	f.calls = append(f.calls, call{t.String(), after, limit})
+func (f *fakeStore) List(ctx context.Context, after store.Position, limit int) ([]store.Alert, error) {
+	f.calls = append(f.calls, call{after, limit})
 	if f.block {
 		<-ctx.Done()
 		return nil, fmt.Errorf("list alerts: %w", ctx.Err())
@@ -71,7 +70,7 @@ func (f *fakeStore) List(ctx context.Context, t tenant.ID, after store.Position,
 
 func newHandler(t *testing.T, f *fakeStore, edit ...func(*api.Config)) http.Handler {
 	t.Helper()
-	cfg := api.Config{Token: token, Tenant: "acme", Alerts: f, Log: slog.New(slog.DiscardHandler)}
+	cfg := api.Config{Token: token, Alerts: f, Log: slog.New(slog.DiscardHandler)}
 	for _, e := range edit {
 		e(&cfg)
 	}
@@ -173,7 +172,7 @@ func TestListAlerts_JSON(t *testing.T) {
 		t.Fatalf("phản hồi = %s; muốn 2 cảnh báo, next_cursor rỗng", w.Body)
 	}
 	want := map[string]any{
-		"alert_id": alertID, "tenant_id": "acme", "rule_id": "ssh-bruteforce", "rule_version": 3.0,
+		"alert_id": alertID, "rule_id": "ssh-bruteforce", "rule_version": 3.0,
 		"rule_name": "SSH brute force", "origin": "scheduled_rule", "origin_ref": "", "severity": "high",
 		"risk_score": 60.0, "entity_key": "ip:45.9.1.2", "window_start": "2026-11-25T10:00:00.000Z",
 		"first_event_time": "2026-11-25T10:00:03.120Z", "last_event_time": "2026-11-25T10:01:41.000Z",
@@ -195,7 +194,7 @@ func TestListAlerts_JSON(t *testing.T) {
 	}
 }
 
-// Tenant chưa có cảnh báo: mảng rỗng chứ không phải null.
+// Chưa có cảnh báo nào: mảng rỗng chứ không phải null.
 func TestListAlerts_Empty(t *testing.T) {
 	t.Parallel()
 	w := get(t, newHandler(t, &fakeStore{}), "/v1/alerts")
@@ -204,8 +203,8 @@ func TestListAlerts_Empty(t *testing.T) {
 	}
 }
 
-// F-03: thiếu hay sai token thì 401 trước mọi kiểm khác, và kho không bị chạm.
-func TestUnauthenticated_F03(t *testing.T) {
+// T-25: thiếu hay sai token thì 401 trước mọi kiểm khác, và kho không bị chạm.
+func TestUnauthenticated_T25(t *testing.T) {
 	t.Parallel()
 	auth := func(v ...string) func(*http.Request) {
 		return func(r *http.Request) { r.Header["Authorization"] = v }
@@ -225,7 +224,7 @@ func TestUnauthenticated_F03(t *testing.T) {
 		{"hai header, một đúng", "/v1/alerts", auth("Bearer x", "Bearer "+token)},
 		{"token ở query", "/v1/alerts?access_token=" + token, func(r *http.Request) { r.Header.Del("Authorization") }},
 		{"đường dẫn lạ không lộ là lạ", "/v1/khong-co", auth("Bearer x")},
-		{"tham số sai không lộ là sai", "/v1/alerts?limit=x&tenant=globex", auth("Bearer x")},
+		{"tham số sai không lộ là sai", "/v1/alerts?limit=x", auth("Bearer x")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -269,8 +268,6 @@ func TestRejectsRequest(t *testing.T) {
 		{"query hỏng", "/v1/alerts?limit=%zz", nil, 400, "invalid-parameter"},
 		{"con trỏ rác", "/v1/alerts?cursor=abc", nil, 400, "invalid-cursor"},
 		{"con trỏ không phải base64", "/v1/alerts?cursor=%21%21", nil, 400, "invalid-cursor"},
-		{"tenant khác", "/v1/alerts?tenant=globex", nil, 403, "tenant-forbidden"},
-		{"tenant của mình lẫn tenant khác", "/v1/alerts?tenant=acme&tenant=globex", nil, 403, "tenant-forbidden"},
 		{"đường dẫn khác", "/v1/alerts/", nil, 404, "not-found"},
 		{"phương thức khác", "/v1/alerts", func(r *http.Request) { r.Method = http.MethodPost }, 405, "method-not-allowed"},
 	}
@@ -294,17 +291,17 @@ func TestRejectsRequest(t *testing.T) {
 	}
 }
 
-// Kho luôn được hỏi bằng tenant của token, và hỏi dư một dòng để biết còn trang sau không.
-func TestQueriesStoreWithTokenTenant_F03(t *testing.T) {
+// Kho được hỏi dư một dòng so với limit, để biết còn trang sau mà không cần câu đếm riêng.
+func TestListAlerts_AsksOneExtra(t *testing.T) {
 	t.Parallel()
 	for target, limit := range map[string]int{
-		"/v1/alerts":                       50,
-		"/v1/alerts?limit=1":               1,
-		"/v1/alerts?limit=500&tenant=acme": 500,
+		"/v1/alerts":           50,
+		"/v1/alerts?limit=1":   1,
+		"/v1/alerts?limit=500": 500,
 	} {
 		f := &fakeStore{}
 		w := get(t, newHandler(t, f), target)
-		if diff := cmp.Diff([]call{{Tenant: "acme", Limit: limit + 1}}, f.calls); w.Code != 200 || diff != "" {
+		if diff := cmp.Diff([]call{{Limit: limit + 1}}, f.calls); w.Code != 200 || diff != "" {
 			t.Errorf("GET %s = %d, lời gọi kho (-muốn +nhận):\n%s", target, w.Code, diff)
 		}
 	}
@@ -358,11 +355,9 @@ func TestCursor_WalksAllPages(t *testing.T) {
 	}
 }
 
-// Con trỏ là dữ liệu client gửi lại: sửa một byte, dùng ở tenant khác hay quá 1 giờ đều bị từ chối.
+// Con trỏ là dữ liệu client gửi lại: sửa một byte, ký bằng khoá khác hay quá 1 giờ đều bị từ chối.
 func TestCursor_Rejected(t *testing.T) {
 	t.Parallel()
-	key := bytes.Repeat([]byte{7}, 32)
-	withKey := func(c *api.Config) { c.CursorKey = key }
 	t.Run("sửa một ký tự ở bất kỳ đâu", func(t *testing.T) {
 		t.Parallel()
 		h := newHandler(t, &fakeStore{alerts: sampleAlerts(3)})
@@ -378,16 +373,6 @@ func TestCursor_Rejected(t *testing.T) {
 		}
 		if w := get(t, h, "/v1/alerts?cursor="+url.QueryEscape(cur[:len(cur)-4])); w.Code != http.StatusBadRequest {
 			t.Errorf("con trỏ cắt ngắn = %d, muốn 400", w.Code)
-		}
-	})
-	t.Run("của tenant khác, cùng khoá ký", func(t *testing.T) {
-		t.Parallel()
-		globex := newHandler(t, &fakeStore{alerts: sampleAlerts(3)}, withKey, func(c *api.Config) { c.Tenant = "globex" })
-		cur := getPage(t, globex, "/v1/alerts?limit=1").NextCursor
-		f := &fakeStore{alerts: sampleAlerts(3)}
-		wantProblem(t, get(t, newHandler(t, f, withKey), "/v1/alerts?cursor="+url.QueryEscape(cur)), 400, "invalid-cursor")
-		if len(f.calls) != 0 {
-			t.Error("kho bị chạm với con trỏ của tenant khác")
 		}
 	})
 	t.Run("tiến trình khác, khoá khác", func(t *testing.T) {
@@ -493,7 +478,7 @@ func TestRequestLog_T17(t *testing.T) {
 	want := []map[string]any{
 		{
 			"level": "INFO", "msg": "api request", "request_id": ok.Header().Get("X-Request-Id"), "status": 200.0,
-			"addr": "10.0.0.9:5555", "tenant_id": "acme",
+			"addr": "10.0.0.9:5555",
 		},
 		{
 			"level": "INFO", "msg": "api request", "request_id": denied.Header().Get("X-Request-Id"), "status": 401.0,
@@ -517,12 +502,10 @@ func TestNew_RejectsConfig(t *testing.T) {
 		"không có token":        {func(c *api.Config) { c.Token = "" }, "api_token"},
 		"token 31 ký tự":        {func(c *api.Config) { c.Token = logging.Secret(token[:31]) }, "api_token"},
 		"token có khoảng trắng": {func(c *api.Config) { c.Token = token + "\n" }, "api_token"},
-		"không có tenant":       {func(c *api.Config) { c.Tenant = "" }, "api_tenant"},
-		"tenant sai dạng":       {func(c *api.Config) { c.Tenant = "ACME Corp" }, "api_tenant"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cfg := api.Config{Token: token, Tenant: "acme", Alerts: &fakeStore{}, Log: slog.New(slog.DiscardHandler)}
+			cfg := api.Config{Token: token, Alerts: &fakeStore{}, Log: slog.New(slog.DiscardHandler)}
 			tt.edit(&cfg)
 			_, err := api.New(cfg)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {

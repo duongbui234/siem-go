@@ -143,7 +143,7 @@ func (Origin) EnumDescriptor() ([]byte, []int) {
 	return file_siem_alert_v1_alert_proto_rawDescGZIP(), []int{1}
 }
 
-// Khoá Kafka: tenant_id.
+// Khoá Kafka: alert_id (64 ký tự hex), để mọi lần phát của một cảnh báo đi cùng partition.
 type Alert struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	SchemaVersion   uint32                 `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`

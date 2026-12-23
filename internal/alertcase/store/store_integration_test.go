@@ -3,7 +3,6 @@
 package store_test
 
 import (
-	"errors"
 	"strconv"
 	"sync"
 	"testing"
@@ -18,13 +17,11 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
-	"github.com/duongbui234/siem-go/internal/tenant"
-	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
 // Seam: store trên PostgreSQL thật của lab (LLD 06-7 mục 9), bằng đúng role siem_app.
 
-// alertID là fixture của 06-1 mục 3.3.
+// alertID là mã cảnh báo mẫu: 64 ký tự hex.
 const alertID = "b2112e3434e29b0b33c4fd55bbdccb96a972e848b6f0e1d61592ef497eac352b"
 
 func openStore(t *testing.T) *store.Store {
@@ -45,10 +42,11 @@ func openStoreAdmin(t *testing.T) (*store.Store, logging.Secret) {
 	return store.New(pool), admin
 }
 
-func mustRecord(t *testing.T, s *store.Store, tn tenant.ID, a store.Alert, sig ids.SignalID) {
+// mustRecord ghi một lần phát và dừng bài khi lỗi.
+func mustRecord(t *testing.T, s *store.Store, a store.Alert, sig ids.SignalID) {
 	t.Helper()
-	if _, err := s.Record(t.Context(), tn, a, sig); err != nil {
-		t.Fatalf("Record(%s, %s): %v", tn, a.AlertID, err)
+	if _, err := s.Record(t.Context(), a, sig); err != nil {
+		t.Fatalf("Record(%s): %v", a.AlertID, err)
 	}
 }
 
@@ -81,25 +79,23 @@ func sampleAlert() store.Alert {
 	}
 }
 
-// KT-09: hit_count là số lần phát khác nhau, không phải số bản nhận được (06-7 mục 3).
-func TestRecord_HitCount_KT09(t *testing.T) {
+// KT-09, INV-05: hit_count là số lần phát khác nhau, không phải số bản nhận được.
+func TestRecord_HitCount_KT09_INV05(t *testing.T) {
 	t.Parallel()
-	s := openStore(t)
 	tests := []struct {
 		name    string
-		tenant  string
 		signals []ids.SignalID
 		want    []store.Outcome
 		hits    int32
 	}{
 		{
-			name: "ba signal_id khác nhau", tenant: "acme",
+			name:    "ba signal_id khác nhau",
 			signals: []ids.SignalID{{1}, {2}, {3}},
 			want:    []store.Outcome{store.Created, store.Merged, store.Merged},
 			hits:    3,
 		},
 		{
-			name: "cùng signal_id ba lần", tenant: "globex",
+			name:    "cùng signal_id ba lần",
 			signals: []ids.SignalID{{1}, {1}, {1}},
 			want:    []store.Outcome{store.Created, store.Duplicate, store.Duplicate},
 			hits:    1,
@@ -108,14 +104,14 @@ func TestRecord_HitCount_KT09(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			tn := tenanttest.New(t, tt.tenant)
+			s := openStore(t)
 			for i, sig := range tt.signals {
-				got, err := s.Record(t.Context(), tn, sampleAlert(), sig)
+				got, err := s.Record(t.Context(), sampleAlert(), sig)
 				if err != nil || got != tt.want[i] {
 					t.Errorf("Record lần %d (%s) = %v, %v; muốn %v", i+1, sig, got, err, tt.want[i])
 				}
 			}
-			got, err := s.List(t.Context(), tn, store.Position{}, 10)
+			got, err := s.List(t.Context(), store.Position{}, 10)
 			if err != nil {
 				t.Fatalf("List: %v", err)
 			}
@@ -130,10 +126,9 @@ func TestRecord_HitCount_KT09(t *testing.T) {
 func TestRecord_MergesNewHit(t *testing.T) {
 	t.Parallel()
 	s := openStore(t)
-	acme := tenanttest.New(t, "acme")
 	first := sampleAlert()
 	first.SampleEventIDs = []string{"e2", "e1"}
-	mustRecord(t, s, acme, first, ids.SignalID{1})
+	mustRecord(t, s, first, ids.SignalID{1})
 
 	second := sampleAlert()
 	second.LastEventTime = first.LastEventTime.Add(5 * time.Minute)
@@ -144,14 +139,14 @@ func TestRecord_MergesNewHit(t *testing.T) {
 	for i := range 25 {
 		second.SampleEventIDs = append(second.SampleEventIDs, "n"+strconv.Itoa(i))
 	}
-	mustRecord(t, s, acme, second, ids.SignalID{2})
+	mustRecord(t, s, second, ids.SignalID{2})
 
 	// Lần thứ ba cũ hơn (cửa sổ chạy bù): không kéo last_event_time hay điểm lùi lại.
 	third := sampleAlert()
 	third.LastEventTime = first.LastEventTime.Add(-time.Hour)
 	third.RiskScore = 10
 	third.SampleEventIDs = nil
-	mustRecord(t, s, acme, third, ids.SignalID{3})
+	mustRecord(t, s, third, ids.SignalID{3})
 
 	want := first
 	want.HitCount = 3
@@ -162,7 +157,7 @@ func TestRecord_MergesNewHit(t *testing.T) {
 		"e2", "e1", "n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9",
 		"n10", "n11", "n12", "n13", "n14", "n15", "n16", "n17",
 	}
-	got, err := s.List(t.Context(), acme, store.Position{}, 10)
+	got, err := s.List(t.Context(), store.Position{}, 10)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -179,14 +174,13 @@ func TestRecord_MergesNewHit(t *testing.T) {
 func TestRecord_CapsSampleEventIDs(t *testing.T) {
 	t.Parallel()
 	s := openStore(t)
-	acme := tenanttest.New(t, "acme")
 	a := sampleAlert()
 	a.SampleEventIDs = nil
 	for i := range 21 {
 		a.SampleEventIDs = append(a.SampleEventIDs, "n"+strconv.Itoa(i))
 	}
-	mustRecord(t, s, acme, a, ids.SignalID{1})
-	got, err := s.List(t.Context(), acme, store.Position{}, 10)
+	mustRecord(t, s, a, ids.SignalID{1})
+	got, err := s.List(t.Context(), store.Position{}, 10)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("List = %+v, %v; muốn 1 cảnh báo", got, err)
 	}
@@ -199,12 +193,11 @@ func TestRecord_CapsSampleEventIDs(t *testing.T) {
 func TestRecord_NilCollections(t *testing.T) {
 	t.Parallel()
 	s := openStore(t)
-	acme := tenanttest.New(t, "acme")
 	a := sampleAlert()
 	a.SampleEventIDs, a.Fields, a.MITRETechniques, a.MITRETactics = nil, nil, nil, nil
-	mustRecord(t, s, acme, a, ids.SignalID{1})
-	mustRecord(t, s, acme, a, ids.SignalID{2})
-	got, err := s.List(t.Context(), acme, store.Position{}, 10)
+	mustRecord(t, s, a, ids.SignalID{1})
+	mustRecord(t, s, a, ids.SignalID{2})
+	got, err := s.List(t.Context(), store.Position{}, 10)
 	if err != nil || len(got) != 1 || got[0].HitCount != 2 || len(got[0].Fields) != 0 {
 		t.Errorf("List = %+v, %v; muốn 1 cảnh báo hit_count 2, không trường", got, err)
 	}
@@ -214,14 +207,13 @@ func TestRecord_NilCollections(t *testing.T) {
 func TestRecord_ConcurrentSameSignal(t *testing.T) {
 	t.Parallel()
 	s := openStore(t)
-	acme := tenanttest.New(t, "acme")
 	const n = 8
 	outcomes := make([]store.Outcome, n)
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Go(func() {
 			var err error
-			if outcomes[i], err = s.Record(t.Context(), acme, sampleAlert(), ids.SignalID{1}); err != nil {
+			if outcomes[i], err = s.Record(t.Context(), sampleAlert(), ids.SignalID{1}); err != nil {
 				t.Errorf("Record: %v", err)
 			}
 		})
@@ -240,12 +232,11 @@ func TestRecord_ConcurrentSameSignal(t *testing.T) {
 func TestList_Pagination(t *testing.T) {
 	t.Parallel()
 	s, admin := openStoreAdmin(t)
-	acme := tenanttest.New(t, "acme")
 	id := func(c string) string { return c + alertID[1:] }
 	for i, c := range []string{"1", "2", "3", "4", "5"} {
 		a := sampleAlert()
 		a.AlertID = id(c)
-		mustRecord(t, s, acme, a, ids.SignalID{byte(i)})
+		mustRecord(t, s, a, ids.SignalID{byte(i)})
 	}
 	// Ba cảnh báo giữa cùng một created_at; Store không đặt được giá trị này nên dùng quản trị.
 	conn, err := pgx.Connect(t.Context(), admin.Reveal())
@@ -265,7 +256,7 @@ func TestList_Pagination(t *testing.T) {
 	var got []string
 	var pos store.Position
 	for range 10 {
-		page, err := s.List(t.Context(), acme, pos, 2)
+		page, err := s.List(t.Context(), pos, 2)
 		if err != nil {
 			t.Fatalf("List sau %+v: %v", pos, err)
 		}
@@ -280,32 +271,5 @@ func TestList_Pagination(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"1", "4", "3", "2", "5"}, got); diff != "" {
 		t.Errorf("thứ tự qua các trang (-muốn +nhận):\n%s", diff)
-	}
-}
-
-// F-03: cùng alert_id ở hai tenant là hai cảnh báo riêng; mỗi tenant chỉ thấy của mình.
-func TestList_OtherTenantInvisible_F03(t *testing.T) {
-	t.Parallel()
-	s := openStore(t)
-	acme, globex := tenanttest.New(t, "acme"), tenanttest.New(t, "globex")
-	a, g := sampleAlert(), sampleAlert()
-	g.RuleName = "của globex"
-	mustRecord(t, s, acme, a, ids.SignalID{1})
-	mustRecord(t, s, globex, g, ids.SignalID{1})
-
-	for tn, want := range map[tenant.ID]string{acme: a.RuleName, globex: g.RuleName} {
-		got, err := s.List(t.Context(), tn, store.Position{}, 10)
-		if err != nil || len(got) != 1 || got[0].RuleName != want || got[0].HitCount != 1 {
-			t.Errorf("List(%s) = %+v, %v; muốn đúng 1 cảnh báo %q", tn, got, err, want)
-		}
-	}
-	if got, err := s.List(t.Context(), tenanttest.New(t, "initech"), store.Position{}, 10); err != nil || len(got) != 0 {
-		t.Errorf("List(initech) = %+v, %v; muốn rỗng", got, err)
-	}
-	if _, err := s.List(t.Context(), tenant.ID{}, store.Position{}, 10); !errors.Is(err, store.ErrNoTenant) {
-		t.Errorf("List(tenant rỗng) = %v, muốn ErrNoTenant", err)
-	}
-	if _, err := s.Record(t.Context(), tenant.ID{}, a, ids.SignalID{2}); !errors.Is(err, store.ErrNoTenant) {
-		t.Errorf("Record(tenant rỗng) = %v, muốn ErrNoTenant", err)
 	}
 }

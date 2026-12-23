@@ -72,7 +72,6 @@ func newAlertCase(ctx context.Context, d Deps) (Service, error) {
 		PostgresDSN: dsn,
 		ListenAddr:  c.ListenAddr,
 		APIToken:    c.APIToken,
-		APITenant:   c.APITenant,
 	}, d.Logger, d.Metrics)
 }
 

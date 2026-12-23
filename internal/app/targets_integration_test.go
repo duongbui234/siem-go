@@ -53,7 +53,6 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 		"SIEM_NORMALIZER_REGISTRY_FILE=" + registry,
 		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_ALERTCASE_API_TOKEN=integration-only-token-0123456789ab",
-		"SIEM_ALERTCASE_API_TENANT=acme",
 		"SIEM_ALERTCASE_POSTGRES_DSN=" + dsn.Reveal(),
 	}
 	ctx, cancel := context.WithCancel(t.Context())

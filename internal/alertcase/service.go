@@ -52,9 +52,8 @@ type Config struct {
 	PostgresDSN logging.Secret
 	// ListenAddr là host:port của REST.
 	ListenAddr string
-	// APIToken và APITenant là token tĩnh và tenant của nó (TD-04). Bắt buộc.
-	APIToken  logging.Secret
-	APITenant string
+	// APIToken là token tĩnh của REST (TD-04). Bắt buộc.
+	APIToken logging.Secret
 	// Topic, Group là tên thật, đã ghép tiền tố. Bắt buộc, không có mặc định.
 	Topic, Group string
 }
@@ -73,7 +72,6 @@ func (c Config) validate() error {
 		{"install gate", c.Gate != nil},
 		{"alertcase.postgres_dsn (or postgres.dsn)", c.PostgresDSN != ""},
 		{"alertcase.api_token", c.APIToken != ""},
-		{"alertcase.api_tenant", c.APITenant != ""},
 		{"alert topic name", c.Topic != ""},
 		{"alert-case group name", c.Group != ""},
 	} {
@@ -128,7 +126,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err := reg.Register(seconds); err != nil {
 		return nil, fmt.Errorf("register alert api metric: %w", err)
 	}
-	h, err := api.New(api.Config{Token: cfg.APIToken, Tenant: cfg.APITenant, Alerts: st, Log: log, Seconds: seconds})
+	h, err := api.New(api.Config{Token: cfg.APIToken, Alerts: st, Log: log, Seconds: seconds})
 	if err != nil {
 		return nil, err
 	}

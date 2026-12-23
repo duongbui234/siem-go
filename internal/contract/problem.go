@@ -8,7 +8,6 @@ const (
 	ProblemInvalidParameter = "urn:siem:problem:invalid-parameter"
 	ProblemInvalidCursor    = "urn:siem:problem:invalid-cursor"
 	ProblemUnauthenticated  = "urn:siem:problem:unauthenticated"
-	ProblemTenantForbidden  = "urn:siem:problem:tenant-forbidden"
 	ProblemNotFound         = "urn:siem:problem:not-found"
 	ProblemMethodNotAllowed = "urn:siem:problem:method-not-allowed"
 	ProblemInternal         = "urn:siem:problem:internal"

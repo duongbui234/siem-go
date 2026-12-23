@@ -1,5 +1,5 @@
-// Package consume đọc topic alert và ghi từng cảnh báo vào kho đúng một lần cho mỗi lần phát
-// (LLD 06-7 mục 3, 8).
+// Package consume đọc topic alert và ghi từng cảnh báo vào kho đúng một lần cho mỗi lần phát.
+// Khoá bản ghi là mã cảnh báo dạng hex, nên mọi lần phát của một cảnh báo đi cùng partition.
 package consume
 
 import (
@@ -18,12 +18,10 @@ import (
 	"github.com/duongbui234/siem-go/internal/alertcase/store"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/install"
-	"github.com/duongbui234/siem-go/internal/tenant"
 )
 
 // Hit là một lần phát cảnh báo đã kiểm, sẵn sàng ghi kho.
 type Hit struct {
-	Tenant   tenant.ID // từ khoá Kafka, không từ thân
 	Alert    store.Alert
 	SignalID ids.SignalID
 }
@@ -40,15 +38,11 @@ var origins = map[alertv1.Origin]string{
 	alertv1.Origin_ORIGIN_RISK_RULE:      "risk_rule",
 }
 
-// Decode giải mã và kiểm một bản ghi của topic alert theo 06-7 mục 3.1. Lỗi nêu mọi trường sai
-// một lần và chỉ nêu tên trường: giá trị có thể lấy từ log của tenant, mà lỗi này đi vào log
-// của siem-go (T-17). *install.MismatchError nghĩa là cảnh báo của bản cài khác: người gọi phải
-// dừng và không commit; mọi lỗi khác là bản ghi hỏng, người gọi bỏ nó và đếm.
+// Decode giải mã và kiểm một bản ghi của topic alert. Lỗi nêu mọi trường sai một lần và chỉ nêu
+// tên trường: giá trị có thể lấy từ log, mà lỗi này đi vào log của siem-go (T-17).
+// *install.MismatchError nghĩa là cảnh báo của bản cài khác: người gọi phải dừng và không commit;
+// mọi lỗi khác là bản ghi hỏng, người gọi bỏ nó và đếm.
 func Decode(key, value []byte, gate *install.Gate) (Hit, error) {
-	t, err := tenant.FromRecordKey(key)
-	if err != nil {
-		return Hit{}, errors.New("kafka key is not a tenant slug") // không bọc err: nó chứa khoá
-	}
 	var a alertv1.Alert
 	if err := proto.Unmarshal(value, &a); err != nil {
 		return Hit{}, fmt.Errorf("decode alert: %w", err)
@@ -66,8 +60,8 @@ func Decode(key, value []byte, gate *install.Gate) (Hit, error) {
 		}
 	}
 	bad(installErr != nil, "install_id is not 16 bytes")
-	bad(a.GetTenantId() != t.String(), "tenant_id differs from kafka key")
 	bad(!alertID.MatchString(a.GetAlertId()), "alert_id is not 64 lowercase hex characters")
+	bad(string(key) != a.GetAlertId(), "kafka key differs from alert_id")
 	bad(len(a.GetSignalId()) != len(ids.SignalID{}), "signal_id is not 16 bytes")
 	bad(a.GetRuleId() == "", "rule_id is empty")
 	bad(a.GetEntityKey() == "", "entity_key is empty")
@@ -81,7 +75,7 @@ func Decode(key, value []byte, gate *install.Gate) (Hit, error) {
 		bad(ts.CheckValid() != nil, field+" is missing or invalid") // nil cũng là không hợp lệ
 		return ts.AsTime()
 	}
-	hit := Hit{Tenant: t, Alert: store.Alert{
+	hit := Hit{Alert: store.Alert{
 		AlertID:         a.GetAlertId(),
 		RuleID:          a.GetRuleId(),
 		RuleName:        a.GetRuleName(),
