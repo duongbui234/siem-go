@@ -1,6 +1,6 @@
 # Mô hình đe doạ siem-go
 
-**Trạng thái:** Bản nền đã duyệt (ddevtk, 22/12/2026). Phần sửa theo ADR-0020 đến 0031 (B3, B7, B8, T-05, T-29 đến T-35, cột "Có từ") chờ duyệt.
+**Trạng thái:** Bản nền đã duyệt (ddevtk, 22/12/2026). Phần sửa theo ADR-0020 đến 0032 (B3, B4, B6, B7, B8, T-05, T-13, T-29 đến T-37, cột "Có từ") chờ duyệt.
 
 Đây là nguồn duy nhất cho mã `T-xx`. Mã giữ nguyên từ bản trước vì test trong mã đang dùng chúng; mã đã bỏ không dùng lại. Ticket nào chạm một biên dưới đây thì cập nhật tài liệu này trong cùng commit.
 
@@ -11,8 +11,8 @@
 | B1 | Nguồn log → `ingest` | Mọi byte của thân yêu cầu, độ dài khai báo, header. Chỉ tin nguồn mà token, chứng chỉ, hoặc cổng và địa chỉ đã khai chỉ ra |
 | B2 | Người dùng → `api` và web | Tham số, thân yêu cầu. Chỉ tin danh tính của phiên hoặc token |
 | B3 | siem-go ↔ Kafka, ClickHouse, PostgreSQL | Mạng giữa chúng; dữ liệu đọc lên vẫn là nội dung log, tức vẫn không tin |
-| B4 | Gói nội dung, tệp luật → siem-go | Tệp luật đầu tiên do người vận hành đặt trên đĩa; gói ký số sau 1.0 |
-| B6 | siem-go → bên ngoài: webhook, email, nhà cung cấp OIDC, sau này là connector | Địa chỉ và phản hồi |
+| B4 | Nội dung → siem-go: luật, parser, dashboard, bảng tra, tệp GeoIP | Nội dung đi kèm tin theo chữ ký của bản phát hành. Tệp người dùng nhập và dữ liệu tải từ ngoài thì không tin: có trần, có kiểm, không chạy mã tuỳ ý |
+| B6 | siem-go → bên ngoài: webhook, email, nhà cung cấp OIDC, danh sách IP xấu, connector | Địa chỉ và phản hồi |
 | B7 | Cân bằng tải → siem-go | Địa chỉ người gửi mà nó khai hộ, trừ khi nó nằm trong danh sách đã khai. Không bao giờ tin nó về **danh tính** |
 | B8 | siem-go → kho đối tượng, nơi sao lưu | Nội dung tệp đọc về, cho tới khi khớp băm |
 
@@ -34,7 +34,7 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 | T-10 | T | Build | Chuỗi cung ứng | Khoá phiên bản, `govulncheck`, action CI ghim SHA, image ghim digest | `make check` | Có sẵn |
 | T-11 | I | Vận hành | Lộ bí mật vận hành | Kiểu `logging.Secret`, gitleaks, bí mật chỉ vào qua biến môi trường hoặc tệp | gitleaks; `_T17` | Có sẵn |
 | T-12 | I, E | B3 | Truy cập thẳng vào ClickHouse hoặc PostgreSQL | Lab chỉ nghe 127.0.0.1; tài khoản ghi không đọc được, tài khoản đọc không ghi được, role ứng dụng không đổi được lược đồ | Test quyền ở migration | Có sẵn; giai đoạn 0 |
-| T-13 | T, E | B4 | Gói nội dung giả hoặc bị sửa | Ký Ed25519, chống quay lui (ADR-0008) | Gói sửa một byte | Sau 1.0 |
+| T-13 | T, E | B4 | Gói nội dung giả hoặc bị sửa | 1.0: nội dung nằm trong binary đã ký; nhập từ thư mục cần quyền quản trị và có dòng kiểm toán. Sau 1.0: gói ký Ed25519, chống quay lui (ADR-0008) | Binary sửa một byte thì sai chữ ký; người không có quyền nhập bị từ chối | Giai đoạn 3, 6; gói rời sau 1.0 |
 | T-16 | D | Nội bộ | Luật hỏng làm dừng phần khác | Mỗi luật chạy riêng, lỗi của nó chỉ giữ mốc của nó; quá hạn mức thì bị ngắt và **có báo động**, vì luật bị ngắt là một điểm mù | Một luật lỗi, luật kia vẫn ra cảnh báo | Giai đoạn 1, 3 |
 | T-17 | I | Vận hành | Nội dung log lọt ra log hay metric của siem-go | Kiểu `RawLine`, `Secret` tự che; lỗi của kho không mang giá trị dòng | F-11 | Có sẵn; F-11 đầy đủ ở giai đoạn 1 |
 | T-19 | S, T | B1 | Log hoặc parser ghi đè trường hệ thống | Trường hệ thống ghi sau parser; khoá `siem.*` trong `unmapped` bị xoá | `TestProcess_SystemFields…_T19` | Có sẵn |
@@ -53,10 +53,12 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 | T-33 | D | Nội bộ | Bảng nguồn hoặc luật rỗng, hỏng được đẩy đi khắp nơi: mọi log bị từ chối, hoặc mọi luật biến mất | Từ chối bản chụp rỗng hoặc mất quá nửa; giữ bản cũ và báo động | `_T33` | Giai đoạn 1 |
 | T-34 | T, D | B8 | Kẻ vào được cụm xoá hoặc sửa bản lưu và bản sao lưu | Bucket và khoá riêng, siem-go chỉ có quyền thêm; băm SHA-256 trong bản kê; chống xoá ở kho đối tượng khi đã thử được | Khoá của siem-go xoá tệp thì bị từ chối; sửa một byte thì phát hiện | Giai đoạn 2, 4 |
 | T-35 | S | B1 | Giả địa chỉ gửi của syslog UDP để bịa log cho nguồn khác | Không chặn hết được. Danh tính yếu phải được khai cho từng nguồn, sự kiện mang `source_auth`; khuyên dùng relay với TLS | Địa chỉ chưa khai bị bỏ và đếm | Giai đoạn 3 |
+| T-36 | T, D | B4, B6 | Danh sách IP xấu bị đầu độc: rỗng thì mất phát hiện, có `0.0.0.0/0` hay dải nội bộ thì mọi kết nối thành cảnh báo | Từ chối bản rỗng, bản mất quá nửa số dòng, dải rộng hơn /8, dải nội bộ; trần một triệu dòng; giữ bản cũ và báo động (ADR-0032) | `_T36` | Giai đoạn 3 |
+| T-37 | I, E | B6 | Người có quyền khai địa chỉ tải hoặc webhook trỏ nó vào mạng nội bộ, để đọc hoặc điều khiển thứ chỉ siem-go tới được (SSRF) | Kiểm địa chỉ IP **sau** khi phân giải tên và ở mỗi lần chuyển hướng; chặn loopback, mạng nội bộ, link-local; ngoại lệ phải khai trong cấu hình máy | `_T37` | Webhook giai đoạn 2; danh sách giai đoạn 3 |
 
 Đã bỏ cùng phạm vi cũ: T-02, T-14, T-15, T-18, T-20 (đều về nhiều tenant hoặc collector từ xa), T-06 (xuất dữ liệu; xem lại ở giai đoạn 3).
 
-T-27 là lỗi có thật trong `internal/ids` hiện tại: tên đăng nhập nằm trong log do kẻ tấn công chọn, và `ErrComponent` làm mất cảnh báo. Sửa ở giai đoạn 0. Số T-29 đến T-35 đến từ kiến trúc HA.
+T-27 là lỗi có thật trong `internal/ids` hiện tại: tên đăng nhập nằm trong log do kẻ tấn công chọn, và `ErrComponent` làm mất cảnh báo. Sửa ở giai đoạn 0. Số T-29 đến T-35 đến từ kiến trúc HA, T-36 và T-37 từ nội dung đi kèm.
 
 ## 3. Rủi ro chấp nhận
 
@@ -64,4 +66,5 @@ T-27 là lỗi có thật trong `internal/ids` hiện tại: tên đăng nhập 
 - Người cầm token của một nguồn có thể bịa log cho nguồn đó. Hệ thống chỉ bảo đảm họ không bịa được cho nguồn khác.
 - Token đã thu hồi còn bịa được log cho đúng nguồn của nó trong khoảng trễ của bản chụp. Đổi lại, PostgreSQL chết không làm mất log của mọi nguồn khác.
 - Syslog UDP và TCP không mã hoá: nghe lén và giả địa chỉ được. Dùng khi thiết bị không có lựa chọn khác.
+- Người bật một danh sách IP xấu là tin bên phát hành danh sách đó. Một IP bị thêm oan vẫn ra cảnh báo; cảnh báo ghi rõ nó đến từ danh sách nào.
 - Cảnh báo đã đóng không tự mở lại khi có thêm log; số đếm vẫn tăng và `updated_at` mới hơn `closed_at`.

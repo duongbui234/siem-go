@@ -140,4 +140,4 @@ Mỗi target đọc cấu hình **đang hiệu lực** của topic nó dùng. Ki
 ## Thông tin thêm
 
 - Jepsen chưa có phân tích nào về Apache Kafka. Câu "Kafka không mất dữ liệu" dựa trên thiết kế công bố và kinh nghiệm chung của ngành. Bộ thử của siem-go (F-15, F-16) là chỗ tự kiểm.
-- **Xét lại khi:** nơi cài có sẵn kho đối tượng chịu lỗi; hoặc sau giai đoạn 5, số sự cố do Kafka gây ra nhiều hơn số lần nó cứu; hoặc KIP-1163 (Kafka không cần đĩa riêng) thành bản chính thức.
+- **Xét lại khi:** nơi cài có sẵn kho đối tượng chịu lỗi; hoặc sau giai đoạn 7, số sự cố do Kafka gây ra nhiều hơn số lần nó cứu; hoặc KIP-1163 (Kafka không cần đĩa riêng) thành bản chính thức.

@@ -2,6 +2,8 @@
 
 siem-go là một SIEM viết bằng Go: nhận log, chuẩn hoá về OCSF, lưu, tìm kiếm, chạy luật, quản lý cảnh báo. Đích là một **sản phẩm SIEM hoàn chỉnh, có HA và cân bằng tải**, mỗi bản cài phục vụ **một** tổ chức, Kafka là điểm bền (ddevtk chốt ngày 22/12/2026). ddevtk học Go qua dự án này, nhưng "để học Go" **không bao giờ** là lý do bỏ HA, độ bền hay một phần thường có của SIEM. Claude viết hết mã; ddevtk đọc, chạy thử và duyệt.
 
+ddevtk chốt thêm ngày 23/12/2026: làm và thử trên **một máy** hiện có, nhưng tính năng dùng hằng ngày (GeoIP, IP xấu, dashboard, kho luật đi kèm) phải đủ như nano bản mở. Cách hiểu đang chờ duyệt ở ADR-0020: thiết kế vẫn sẵn cho ba máy, còn bài cắt máy thật dời sang giai đoạn 7, sau 1.0.
+
 Chọn cách nào yếu hơn về HA, độ bền hay tính năng thì nói riêng ra, kèm cái mất, trước khi xin duyệt.
 
 ## Nguồn sự thật

@@ -1,6 +1,8 @@
 # Sổ nợ kỹ thuật
 
-**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026); lần sửa thứ 5 chờ duyệt cùng [plan.md](plan.md).
+**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026); lần sửa thứ 5 và 6 chờ duyệt cùng [plan.md](plan.md).
+
+**Thay đổi 23/12/2026 (6):** TD-09 trả ở giai đoạn 3 thay vì 6, vì kho luật cần parser khai báo (ADR-0032).
 
 **Thay đổi 22/12/2026 (5):** cột "Trả ở" theo giai đoạn 0–6 của kế hoạch mới; thêm TD-17 đến TD-24, là những chỗ mã Kafka hiện có chưa đúng với kiến trúc HA.
 
@@ -22,7 +24,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-02 | `loggen` ghi tenant vào STRUCTURED-DATA của syslog | Có từ thời dự án học 30 ngày | Giai đoạn 0 | Đỏ | Đang nợ |
 | TD-04 | API dùng một token tĩnh trong cấu hình: không hạn, không thu hồi, không biết ai làm gì; khoá ký con trỏ phân trang sinh theo tiến trình | Cần đọc cảnh báo trước khi có người dùng | Giai đoạn 3 | Đỏ | Đang nợ |
 | TD-07 | Khoá CA lab nằm trong tệp cục bộ (`deploy/lab/certs/ca.key`, gitignore) | Chỉ dùng cho test TLS của lab | Giai đoạn 5, cùng việc cấp và đổi chứng chỉ | Xanh | Đang nợ |
-| TD-09 | Parser viết bằng Go, gán thẳng cho nguồn; thêm một loại log là phải build lại | Cần dòng `sshd` thành OCSF trước khi có parser khai báo | Giai đoạn 6 | Đỏ | Đang nợ |
+| TD-09 | Parser viết bằng Go, gán thẳng cho nguồn; thêm một loại log là phải build lại | Cần dòng `sshd` thành OCSF trước khi có parser khai báo | Giai đoạn 3 | Đỏ | Đang nợ |
 | TD-10 | `go.mod` còn Go 1.25, đã hết hỗ trợ | Có từ thời dự án học 30 ngày | | | Đã trả 12/12/2026 |
 | TD-11 | Migration chạy bằng tài khoản quản trị của ClickHouse và superuser của PostgreSQL | Lab một người vận hành | Giai đoạn 5, trong bộ cài | Vàng | Đang nợ |
 | TD-12 | Phân loại lỗi PostgreSQL riêng của Alert & Case | Hai ticket làm song song | | | Đã trả 22/12/2026 |

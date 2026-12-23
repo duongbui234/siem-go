@@ -72,6 +72,10 @@ _Tránh_: normalize (trong văn bản tiếng Việt), parse (chỉ là một ph
 Cách đọc một loại log và ánh xạ nó sang OCSF.
 _Tránh_: decoder, bộ giải mã
 
+**Làm giàu**:
+Thêm vào sự kiện thứ log gốc không có, ví dụ quốc gia và nhà mạng của một IP. Làm một lần lúc chuẩn hoá và không đổi về sau.
+_Tránh_: enrich (trong văn bản tiếng Việt), tra bảng
+
 **Trường hệ thống**:
 Trường do chính siem-go ghi (nguồn, định danh, thời điểm nhận, tên parser). Parser và nội dung log không đặt được giá trị cho chúng.
 _Tránh_: metadata (trùng tên đối tượng `metadata` của OCSF)
@@ -170,6 +174,26 @@ _Tránh_: bundle, content pack
 **Người dùng**, **vai trò**:
 Một người đăng nhập vào siem-go, và tập quyền có tên gán cho họ.
 _Tránh_: account, group
+
+**Nội dung đi kèm**:
+Luật, parser, dashboard và khai báo bảng tra nằm sẵn trong binary. Người dùng sửa thì thành bản sao mang tên mới.
+_Tránh_: gói nội dung (đó là tệp rời có chữ ký)
+
+**Bảng tra**:
+Bảng khoá và giá trị mà truy vấn hỏi tới lúc chạy, ví dụ danh sách IP xấu hay danh sách máy quan trọng. Khác với làm giàu: kết quả tra không ghi vào sự kiện.
+_Tránh_: lookup (trong văn bản tiếng Việt), blacklist, IOC list
+
+**Dò lùi**:
+Tìm trong log đã qua một mục vừa được thêm vào bảng tra. Khác với **chạy bù**, là luật tính lại phần thời gian nó đã ngừng.
+_Tránh_: retro hunt
+
+**Độ phủ**:
+Phần kỹ thuật ATT&CK có luật đang bật và nguồn log nó cần đang gửi. Luật chỉ nằm trong kho thì không tính.
+_Tránh_: coverage
+
+**Dashboard**, **ô**:
+Một trang gồm nhiều ô; mỗi ô là một truy vấn và một cách vẽ.
+_Tránh_: widget, panel, bảng điều khiển
 
 ## Vận hành
 

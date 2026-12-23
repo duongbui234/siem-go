@@ -45,7 +45,7 @@ Không dùng nữa: với một người duyệt, ADR ở trạng thái Đề xu
 
 ### 2.4 LLD
 
-Một LLD cho mỗi giai đoạn (giai đoạn 3 có hai), ở `docs/thiet-ke/NN-ten.md`, theo [khuôn](mau/lld.md). Nó phải đủ để người khác viết mã mà không phải đoán: dạng của yêu cầu và phản hồi, lược đồ, interface, trần, thứ tự các bước, hành vi khi từng thứ hỏng. DDL và câu SQL trong LLD phải **đã chạy** trên phiên bản thật trước khi xin duyệt.
+Một LLD cho mỗi giai đoạn (giai đoạn 3 có ba), ở `docs/thiet-ke/NN-ten.md`, theo [khuôn](mau/lld.md). Nó phải đủ để người khác viết mã mà không phải đoán: dạng của yêu cầu và phản hồi, lược đồ, interface, trần, thứ tự các bước, hành vi khi từng thứ hỏng. DDL và câu SQL trong LLD phải **đã chạy** trên phiên bản thật trước khi xin duyệt.
 
 ### 2.5 Tiêu chí đủ thiết kế
 
@@ -122,7 +122,7 @@ Tệp markdown trong `.scratch/`, theo [agents/issue-tracker.md](agents/issue-tr
 | Vừa | Kafka, ClickHouse, PostgreSQL thật trên lab | `make test-integration`, mỗi lần push |
 | Lớn | Tiến trình siem-go thật, bị giết và bị cắt mạng, bản ngắn | Cùng `make test-integration` |
 | Đêm | Giết ở 1.000 điểm (F-15), phá cả cụm (F-16) | Lịch đêm, từ giai đoạn 1 và 4 |
-| Ba máy | Cắt điện, cắt mạng máy thật (F-19) | Thuê theo ngày, giai đoạn 5 |
+| Ba máy | Cắt điện, cắt mạng máy thật (F-19) | Thuê theo ngày, giai đoạn 7 (sau 1.0) |
 
 | Kỹ thuật | Dùng khi |
 |---|---|
@@ -148,7 +148,7 @@ Mỗi ticket có mã đi kèm một bài trong `docs/bai-hoc/`, cùng commit, th
 
 ## 6. Phiên bản và phát hành
 
-Tag `vX.Y.0` theo SemVer khi một giai đoạn của kế hoạch đạt tiêu chí thoát: giai đoạn 1 là `v0.1.0`, …, giai đoạn 5 là `v0.5.0`, giai đoạn 6 là `v1.0.0`. Giai đoạn 0 không có tag. Trước giai đoạn 3 không cam kết tương thích giữa các bản; thay đổi phá dữ liệu cũ thì ghi trong thân commit và ghi chú của tag. Từ giai đoạn 3, hai bản liền nhau phải chạy lẫn được: lược đồ và hợp đồng chỉ được thêm trước, bản sau mới xoá (F-17).
+Tag `vX.Y.0` theo SemVer khi một giai đoạn của kế hoạch đạt tiêu chí thoát: giai đoạn 1 là `v0.1.0`, …, giai đoạn 5 là `v0.5.0`, giai đoạn 6 là `v1.0.0`, giai đoạn 7 là `v1.1.0`. Giai đoạn 0 không có tag. Trước giai đoạn 3 không cam kết tương thích giữa các bản; thay đổi phá dữ liệu cũ thì ghi trong thân commit và ghi chú của tag. Từ giai đoạn 3, hai bản liền nhau phải chạy lẫn được: lược đồ và hợp đồng chỉ được thêm trước, bản sau mới xoá (F-17).
 
 ## 7. An ninh chuỗi cung ứng
 

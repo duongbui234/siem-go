@@ -2,9 +2,9 @@
 
 Một SIEM viết bằng Go cho một tổ chức: nhận log bảo mật, chuẩn hoá về [OCSF](https://schema.ocsf.io/), lưu, tìm kiếm bằng ngôn ngữ riêng, chạy luật phát hiện và quản lý cảnh báo.
 
-Đích là một SIEM hoàn chỉnh chạy trên ba máy: mất một máy bất kỳ vẫn chạy và không mất log đã nhận. Dự án cũng là một cách học Go, nên mỗi phần có một bài giải thích đi kèm. Ý tưởng ban đầu đến từ hành vi của [nano](https://github.com/nano-rs/nano), một SIEM mã mở; thiết kế và mã ở đây là của riêng dự án, không có dòng mã nào của nano.
+Đích là một SIEM cài xong là dùng được: có sẵn luật, parser, vị trí địa lý của IP, dashboard; thiết kế để chạy trên ba máy và mất một máy vẫn không mất log đã nhận. Dự án cũng là một cách học Go, nên mỗi phần có một bài giải thích đi kèm. Ý tưởng ban đầu đến từ hành vi của [nano](https://github.com/nano-rs/nano), một SIEM mã mở; thiết kế và mã ở đây là của riêng dự án, không có dòng mã nào của nano.
 
-**Chưa dùng được để giữ log thật.** Chưa có bản phát hành, và chưa điều gì ở đoạn trên được thử trên ba máy thật.
+**Chưa dùng được để giữ log thật.** Chưa có bản phát hành, chưa điều gì ở đoạn trên được làm xong. Bản 1.0 nhắm tới một máy; việc thử trên ba máy thật nằm sau 1.0.
 
 ## Trạng thái
 
@@ -18,7 +18,7 @@ Một SIEM viết bằng Go cho một tổ chức: nhận log bảo mật, chu�
 | Kho cảnh báo | Đọc topic cảnh báo, gộp, lưu PostgreSQL, REST |
 | Lab, CI | Compose với Kafka 3 broker, linter, kiểm lỗ hổng, kiểm sơ đồ |
 
-Chưa có: nhận log qua HTTP, bộ chạy luật, tìm kiếm, web, nhân bản kho.
+Chưa có: nhận log qua HTTP, bộ chạy luật, kho luật, tìm kiếm, web, dashboard, GeoIP, danh sách IP xấu, nhân bản kho.
 
 ## Hình dạng
 
@@ -36,7 +36,7 @@ nguồn log ─▶ cân bằng tải ─▶ ingest ×3 ─▶ Kafka ×3 ─▶ 2
               người trực ◀── api, web ×2 ◀── PostgreSQL ×3
 ```
 
-Bảy giai đoạn, mỗi giai đoạn có bài thử để thoát và câu được phép nói sau đó, ở [docs/plan.md](docs/plan.md).
+Bảy giai đoạn tới bản 1.0 và một giai đoạn sau đó, mỗi giai đoạn có bài thử để thoát và câu được phép nói sau đó, ở [docs/plan.md](docs/plan.md).
 
 ## Đọc gì trước
 

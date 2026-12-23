@@ -1,11 +1,16 @@
-# ADR-0020. siem-go là một sản phẩm SIEM hoàn chỉnh, chịu được mất một máy, mỗi bản cài phục vụ một tổ chức
+# ADR-0020. siem-go là một sản phẩm SIEM hoàn chỉnh, thiết kế để chịu được mất một máy, mỗi bản cài phục vụ một tổ chức
 
-- **Trạng thái:** Đề xuất. Hướng đi ddevtk chốt ngày 22/12/2026; văn bản chờ duyệt
+- **Trạng thái:** Đề xuất. Hướng đi ddevtk chốt ngày 22 và 23/12/2026; văn bản chờ duyệt
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** ADR-0011
 
-**Đã chốt:** đích là sản phẩm hoàn chỉnh có HA và cân bằng tải; mỗi bản cài một tổ chức. **Người viết chọn, cần xem:** danh sách "có ở 1.0, để sau, không làm" bên dưới.
+**Đã chốt:** đích là sản phẩm hoàn chỉnh có HA và cân bằng tải; mỗi bản cài một tổ chức; tính năng dùng hằng ngày phải đủ như nano bản mở; hạ tầng là một máy của ddevtk. **Người viết chọn, cần xem:** danh sách "có ở 1.0, để sau, không làm" bên dưới; cách hiểu "một máy" ở đoạn kế.
+
+**Thay đổi 23/12/2026.** ddevtk nói: hạ tầng dùng một máy hiện có là được, nhưng GeoIP, IP xấu, dashboard, kho luật phải đủ như nano. ADR này hiểu câu đó thành hai việc:
+
+- **Thêm tính năng** vào 1.0: nội dung đi kèm ([ADR-0032](0032-cai-xong-la-dung-duoc.md)), connector đám mây, cửa nhận OTLP và Splunk HEC, quyền xem theo nguồn.
+- **Giữ thiết kế HA, dời việc chứng minh.** Kafka, nhiều bản, đối soát vẫn làm và vẫn thử trên một máy bằng cách giết tiến trình. Việc cắt máy thật dời ra sau 1.0. **Cái mất:** bản 1.0 không được nói là "có HA" hay "sẵn sàng 99,9%", và hỏng máy đó là mất phần log chưa sao lưu ra ngoài.
 
 ## Bối cảnh và vấn đề
 
@@ -36,21 +41,25 @@ Chọn **phương án 1**.
 
 | Nhóm | Có gì | Điều |
 |---|---|---|
-| Thu nhận | Syslog UDP, TCP, TLS; HTTP; mẫu cấu hình cho Fluent Bit, Vector, OpenTelemetry Collector | 5.1.2.1 |
+| Thu nhận | Syslog UDP, TCP, TLS; HTTP; OTLP/HTTP; Splunk HEC; mẫu cấu hình cho Fluent Bit, Vector, OpenTelemetry Collector | 5.1.2.1 |
+| Đám mây | Ba connector kéo log: AWS CloudTrail qua S3, Microsoft 365, Google Workspace; mốc bền, quyền chạy có hạn | 5.1.2.1 |
 | Hàng đợi | Bền, có trần, báo khi gần đầy, đầy thì từ chối chứ không xoá phần chưa đọc | 4.10.6.2 |
-| Dữ liệu | Giữ log gốc; chuẩn hoá về OCSF; parser cho 6 nhóm nguồn; chuẩn hoá lại log cũ bằng parser mới | 5.1.3.1, 5.1.5, 5.2.1 |
+| Dữ liệu | Giữ log gốc; chuẩn hoá về OCSF; khoảng 20 parser khai báo, phủ 6 nhóm nguồn; chuẩn hoá lại log cũ bằng parser mới | 5.1.3.1, 5.1.5, 5.2.1, 5.2.5 |
+| Làm giàu | GeoIP và nhà mạng ghi vào sự kiện; bảng tra cho IP, tên miền, mã băm xấu, máy quan trọng, tài khoản quản trị; dò lùi khi danh sách có mục mới (ADR-0032) | 5.3.1 |
 | Tìm kiếm | Ngôn ngữ riêng (ADR-0017), chạy nền, xem tiến độ, huỷ được, lưu lại được | 5.4.1.2, 5.4.1.3 |
 | Phát hiện | Luật tức thời, theo ngưỡng, theo chuỗi; nhập luật Sigma; thử trên dữ liệu cũ; chế độ chỉ ghi nhận; ngoại lệ có hạn | 5.3.1, 5.3.2 |
+| Kho luật | Khoảng 30 luật chọn kỹ bật sẵn, kho luật dịch từ SigmaHQ, trang độ phủ ATT&CK, mỗi luật có bài thử (ADR-0032) | 5.3.2 |
+| Dashboard | Sáu trang có sẵn; người dùng tự tạo, chia sẻ; bấm vào hình ra đúng truy vấn (ADR-0032) | |
 | Cảnh báo | Gộp trùng, phân công, kết luận, vụ việc cơ bản; gửi email và webhook | 5.3.4, 5.4.2.2 |
 | Sức khoẻ | Báo nguồn im lặng; đếm log nhận, hỏng, bỏ theo nguồn và lý do; chuông canh ở ngoài hệ thống | 4.6.3, 5.1.3.2 |
-| Con người | Vai trò tự định nghĩa, đăng nhập tập trung qua OIDC, MFA bắt buộc cho quản trị | 4.2.3 |
+| Con người | Vai trò tự định nghĩa, quyền xem theo nguồn, đăng nhập tập trung qua OIDC, MFA bắt buộc cho quản trị | 4.2.3 |
 | Kiểm toán | Chỉ thêm, không ai sửa được, ghi cả câu tìm kiếm, đẩy bản sao ra ngoài | 4.4.4, 4.10.7 |
 | Lưu trữ | Ít nhất hai tầng, có băm kiểm toàn vẹn, thời hạn theo nguồn | 5.2.6.3, 4.10.5.1 |
-| Sẵn sàng | Cụm tự chuyển khi mất máy, dữ liệu đã xác nhận không mất, công bố thời gian chuyển | 4.5.1, 4.5.2, 4.10.6.3 |
+| Sẵn sàng | Tự chuyển khi một tiến trình của bất kỳ hệ nào chết, dữ liệu đã xác nhận không mất, đo thời gian chuyển. **Mất cả máy: sau 1.0**, nên ba điều này ghi "chưa đạt" cho tới giai đoạn 7 | 4.5.1, 4.5.2, 4.10.6.3 |
 | Vận hành | Sao lưu và khôi phục, nâng cấp có đường lùi, cài không cần mạng, bản phát hành có chữ ký | 4.5.3, 4.8 |
 | Báo cáo | PDF và một định dạng có cấu trúc | 5.4.3.2 |
 
-**Để sau 1.0:** tin tình báo qua STIX/TAXII và săn lại dữ liệu cũ; điểm rủi ro theo thực thể; 3–5 connector kéo log từ dịch vụ đám mây; luật so với mức nền thống kê; che trường nhạy cảm; gói nội dung có chữ ký (ADR-0008 vẫn hiệu lực, chỉ lùi thời điểm); trợ lý AI chỉ đọc; nối nhiều bản cài để tìm chung.
+**Để sau 1.0:** cắt máy thật trên ba máy (giai đoạn 7); tin tình báo qua STIX/TAXII; điểm rủi ro theo thực thể; thêm connector; luật so với mức nền thống kê; che trường nhạy cảm; gói nội dung có chữ ký (ADR-0008 vẫn hiệu lực, chỉ lùi thời điểm); trợ lý AI chỉ đọc; nối nhiều bản cài để tìm chung.
 
 **Không làm:** agent riêng và quản lý collector từ xa; bộ chạy kịch bản phản ứng (SOAR), chỉ gửi webhook cho công cụ khác; phát hiện bất thường bằng học máy; bắt gói mạng; nhiều tổ chức trong một bản cài. Phục vụ nhiều tổ chức thì cài nhiều bản.
 
@@ -58,12 +67,34 @@ Chọn **phương án 1**.
 
 **Về nano.** Không mở, không chép mã nguồn nano; chỉ dùng [báo cáo](../nghien-cuu/2026-12-22-nano-dung-lai-bang-go.md). Báo cáo thiếu thì tự thiết kế và ghi lý do. nano bản mở chạy một máy, nên phần HA dưới đây là thiết kế riêng của siem-go.
 
+### So với nano bản mở
+
+Danh sách tính năng lấy từ [báo cáo](../nghien-cuu/2026-12-22-nano-dung-lai-bang-go.md) mục 2 và 3.2, ở commit nano ngày 21/12/2026. "Ngang" nghĩa là làm được cùng việc, không phải cùng độ sâu: mã nano lớn hơn khoảng 100 lần.
+
+| Tính năng của nano bản mở | siem-go 1.0 | Giai đoạn |
+|---|---|---|
+| HTTP, syslog, OTLP, Splunk HEC | Ngang; không nhận giao thức riêng của Vector | 1, 3 |
+| GeoIP, IOC | Ngang; danh sách IP xấu phải tự bật vì giấy phép | 3 |
+| Dashboard, báo cáo | Ngang | 3, 6 |
+| Kho luật, độ phủ ATT&CK, vòng đời luật | Ngang | 3 |
+| Luật tức thời, theo lịch, xét lại log tới muộn | Ngang | 1, 3 |
+| Bảng tra | Ngang | 3 |
+| Người dùng, MFA, vai trò, quyền theo nguồn, kiểm toán | Ngang | 3 |
+| Sức khoẻ hệ thống, sao lưu | Ngang | 2 |
+| Connector đám mây | **Ít hơn:** ba | 6 |
+| Khoảng 60 parser | **Ít hơn:** khoảng 20, cộng CEF, LEEF, JSON | 3 |
+| Ngôn ngữ truy vấn 48 lệnh | **Ít hơn:** 16 (ADR-0017) | 1, 3, 6 |
+| Tự sinh và tự sửa parser | **Không có** | |
+| Trace và metric OTLP | **Không làm:** là theo dõi ứng dụng, không phải SIEM | |
+
+siem-go có mà nano để ở bản trả phí: vụ việc, đăng nhập OIDC, lưu dài hạn trên kho đối tượng, cài không cần mạng, thiết kế nhiều bản.
+
 ### Hệ quả
 
 - Tốt: có một định nghĩa "xong" kiểm được từng dòng.
 - Tốt: mã đường ống Kafka đã viết và test (khoảng 11.000 dòng Go cả repo) dùng tiếp được.
 - Tốt: khái niệm Go được học ở chỗ khó thật: huỷ, tắt êm, lặp lại an toàn, tranh chấp giữa nhiều tiến trình.
-- Xấu: phạm vi lớn hơn nhiều so với ADR-0011. Không có số liệu đáng tin về công sức, nên kế hoạch không ghi số tuần.
+- Xấu: phạm vi lớn hơn nhiều so với ADR-0011, và lớn thêm lần nữa ngày 23/12/2026. Không có số liệu đáng tin về công sức, nên kế hoạch không ghi số tuần.
 - Xấu: nhiều hệ phải vận hành: Kafka, ClickHouse và Keeper, PostgreSQL, cân bằng tải, kho đối tượng. Đây là cái giá lớn nhất với một người.
 - Xấu: phục vụ hai khách nghĩa là cài và nâng cấp hai lần.
 - **Chưa được nói "đạt TCVN 14733".** Điều 5.1.2.3 bắt buộc thêm SNMP, NetFlow, truy vấn database trực tiếp, thu không cần agent; điều 5.3.1 đòi cả luật mức nền ở thời gian thực. siem-go công bố bảng "đạt, chưa đạt" thay vì nhận là đạt.

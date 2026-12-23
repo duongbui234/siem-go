@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 23/12/2026:** thêm ADR-0032 (Đề xuất). ADR-0020 và 0030, còn ở trạng thái Đề xuất, sửa thẳng: thêm tính năng cho ngang nano bản mở, dời việc cắt máy thật ra sau 1.0.
+
 **Thay đổi 22/12/2026 (3):** thêm ADR-0020 đến 0031 (Đề xuất) theo hướng sản phẩm HA giữ Kafka mà ddevtk chốt cùng ngày. Khi được duyệt, chúng thay ADR-0011, 0012, 0013, 0014, 0015, 0018. Trong lúc chờ, không viết mã theo hướng nào.
 
 **Thay đổi 22/12/2026 (2):** ADR-0011 đến 0019 chuyển sang Chấp nhận (ddevtk). ADR-0003, 0004, 0006, 0007, 0009, 0010 bị thay; ADR nào thay thì ghi ở bảng Chỉ mục.
@@ -48,7 +50,7 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0017](0017-ngon-ngu-truy-van-mot-ngu-nghia.md) | Ngôn ngữ truy vấn riêng, một định nghĩa ngữ nghĩa | Chấp nhận (ddevtk, 22/12/2026) | INV-08 |
 | [0018](0018-tinh-lai-cua-so-bi-cham.md) | Luật theo lịch tính lại các cửa sổ có dữ liệu mới; cảnh báo ghi lặp được | Chấp nhận (ddevtk, 22/12/2026); đề xuất thay bởi ADR-0027 | INV-05, 06, 07 |
 | [0019](0019-web-html-template.md) | Web bằng `html/template` và `embed`, không có bước build JavaScript | Chấp nhận (ddevtk, 22/12/2026) | T-04 |
-| [0020](0020-san-pham-ha-mot-to-chuc.md) | Sản phẩm SIEM hoàn chỉnh, chịu được mất một máy, mỗi bản cài một tổ chức | Đề xuất (22/12/2026) | Báo cáo HA; TCVN 14733 |
+| [0020](0020-san-pham-ha-mot-to-chuc.md) | Sản phẩm SIEM hoàn chỉnh, thiết kế để chịu được mất một máy, mỗi bản cài một tổ chức | Đề xuất (22/12/2026, sửa 23/12/2026) | Báo cáo HA; TCVN 14733 |
 | [0021](0021-kafka-la-diem-ben.md) | Kafka là điểm bền: 200 khi bản ghi ở ít nhất hai broker | Đề xuất (22/12/2026) | INV-01, INV-15 |
 | [0022](0022-luat-tuc-thoi-doc-kafka.md) | Luật tức thời là target riêng đọc `events.norm` | Đề xuất (22/12/2026) | INV-02, T-16 |
 | [0023](0023-ban-chup-nguon-va-token.md) | Nguồn từ danh tính kết nối; bảng nguồn và token chụp vào bộ nhớ | Đề xuất (22/12/2026) | INV-03, 09, 15 |
@@ -58,8 +60,9 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0027](0027-luat-theo-lich-nhieu-ban.md) | Luật theo lịch trên nhiều bản: quyền có hạn, có thế hệ, mốc ghi cùng giao dịch | Đề xuất (22/12/2026) | INV-05, 07, 14 |
 | [0028](0028-postgresql-ba-may.md) | PostgreSQL một chính, hai dự phòng, ghi đồng bộ | Đề xuất (22/12/2026) | NFR-22; bổ sung 0016 |
 | [0029](0029-can-bang-tai-va-san-sang.md) | Cân bằng tải theo giao thức; sẵn sàng chỉ tính lỗi của chính máy đó | Đề xuất (22/12/2026) | T-01, T-30 |
-| [0030](0030-ba-mien-loi-hai-kieu-cai.md) | Ba miền lỗi, hai kiểu cài, chỉ hứa điều đã thử | Đề xuất (22/12/2026) | INV-13 |
+| [0030](0030-ba-mien-loi-hai-kieu-cai.md) | Ba miền lỗi, hai kiểu cài, chỉ hứa điều đã thử | Đề xuất (22/12/2026, sửa 23/12/2026) | INV-13 |
 | [0031](0031-kho-clickhouse-va-nhanh-hoc.md) | Một kho là ClickHouse; WAL và kho cột tự viết là nhánh học | Đề xuất (22/12/2026) | INV-08, NFR-21 |
+| [0032](0032-cai-xong-la-dung-duoc.md) | Cài xong là dùng được: luật, parser, GeoIP, danh sách xấu và dashboard đi kèm | Đề xuất (23/12/2026) | INV-08, T-13, T-36, T-37 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực dù ADR mới được duyệt hay không. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 

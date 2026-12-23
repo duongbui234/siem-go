@@ -1,11 +1,11 @@
 # ADR-0030. HA cần ba miền lỗi; có hai kiểu cài và mỗi giai đoạn chỉ được hứa điều đã thử
 
-- **Trạng thái:** Đề xuất. Việc thuê ba máy theo ngày ddevtk chốt ngày 22/12/2026; văn bản chờ duyệt
+- **Trạng thái:** Đề xuất. Việc thuê ba máy theo ngày ddevtk chốt ngày 22/12/2026, việc làm trên một máy chốt ngày 23/12/2026; văn bản chờ duyệt
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không
 
-**Đã chốt:** thuê ba máy khi tới mốc thử; trước đó không nói là "có HA". **Người viết chọn, cần xem:** có kiểu cài một máy; quy mô công bố đầu tiên 1.000 EPS.
+**Đã chốt:** làm và thử trên một máy hiện có; ba máy thật chỉ thuê khi cần chữ "HA", và mốc đó dời ra **sau 1.0** (giai đoạn 7); trước đó không nói là "có HA". **Người viết chọn, cần xem:** có kiểu cài một máy; quy mô công bố đầu tiên 1.000 EPS.
 
 ## Bối cảnh và vấn đề
 
@@ -65,12 +65,12 @@ Mỗi hệ ở đĩa riêng nếu được; ít nhất Kafka và ClickHouse khô
 | 1 | "Log đã nhận không mất khi một tiến trình bị giết." |
 | 2 | Thêm: "Khôi phục được từ bản lưu ngoài cụm; thử lại hằng tuần." |
 | 4 | Thêm: "Chạy tiếp khi một tiến trình của bất kỳ hệ nào chết. Chưa thử với ba máy thật." |
-| 5 | "Chịu được mất một máy, đo ngày D, bản C, ở X EPS." Đây là lần đầu được dùng chữ **HA** |
-| 6 | "Sẵn sàng 99,9%", chỉ sau ba tháng đo thật |
+| 6 (bản 1.0) | "SIEM đủ dùng hằng ngày cho một tổ chức, chạy trên một máy. Hỏng máy là mất phần log chưa sao lưu." |
+| 7 | "Chịu được mất một máy, đo ngày D, bản C, ở X EPS." Đây là lần đầu được dùng chữ **HA**. Thêm "Sẵn sàng 99,9%" chỉ sau ba tháng đo thật |
 
 ### Quy mô công bố đầu tiên
 
-1.000 EPS đều, đỉnh 3.000 trong 1 giờ, giữ 12 tháng. Cần chạy được khi đã mất một máy. Con số lớn hơn chỉ công bố sau khi đo.
+Kiểu ba máy: 1.000 EPS đều, đỉnh 3.000 trong 1 giờ, giữ 12 tháng, chạy được khi đã mất một máy. Đo ở giai đoạn 7, kèm một giờ ở 10.000 EPS để biết giới hạn. Kiểu một máy: công bố đúng con số đo được ở giai đoạn 5, kèm cấu hình máy. Con số lớn hơn chỉ công bố sau khi đo.
 
 ### Ba cỡ lab
 
@@ -80,7 +80,9 @@ Mỗi hệ ở đĩa riêng nếu được; ít nhất Kafka và ClickHouse khô
 | Đủ bản sao | Trước khi đóng giai đoạn 3, 4 | 17–24 GB |
 | Phá hoại | Ban đêm, từ giai đoạn 4 | Như trên, thêm bộ gây lỗi |
 
-Đĩa lab có trần cứng: 2 GB mỗi broker, 5 GB mỗi ClickHouse. Phải dọn đĩa trước khi dựng cỡ thứ hai.
+Đĩa lab có trần cứng: 2 GB mỗi broker, 5 GB mỗi ClickHouse. Phải dọn đĩa trước khi dựng cỡ thứ hai. Riêng bài thử tìm trên 86 triệu sự kiện (NFR-21) cần 12–36 GB cho một bản ClickHouse, nên chạy ở cỡ một node với trần nới riêng.
+
+Máy hiện có (đo 23/12/2026): 20 luồng, 38 GB RAM trong đó khoảng 19 GB trống, 35 GB đĩa trống. Cỡ "đủ bản sao" vừa sát, nên giai đoạn 4 nhân bản **từng hệ một**, các hệ khác giữ một bản; chỉ bài phá đêm mới bật tất cả.
 
 ### Nền triển khai
 
@@ -91,14 +93,15 @@ Kubernetes với operator, hay máy ảo với Patroni và keepalived: chọn �
 - Tốt: mỗi câu quảng bá đều trỏ được tới một biên bản đo.
 - Tốt: người cài một máy biết mình đang có gì.
 - Xấu: hai kiểu cài phải cùng được test.
-- Xấu: tốn tiền thuê máy ở giai đoạn 5. Thuê theo giờ, xoá ngay sau khi đo.
+- Xấu: bản 1.0 chưa có bằng chứng về mất máy. Lỗi chỉ lộ khi ba máy riêng, như mạng chập chờn giữa các máy hay mất điện một máy, sẽ được tìm ra muộn.
+- Xấu: tốn tiền thuê máy ở giai đoạn 7. Bài cắt máy thì thuê theo giờ; đo 99,9% thì phải chạy ba tháng liền.
 - Xấu: ba máy ở cùng một phòng vẫn chung nhiều thứ. Muốn mạnh hơn thì đặt ở ba khu vực có độ trễ dưới vài ms.
 
 ### Xác nhận
 
 - F-14 dùng `install.profile` để biết phải đòi mấy bản sao.
 - Test: cùng bộ E2E chạy trên kiểu một máy và kiểu `lab`.
-- Biên bản diễn tập giai đoạn 5 nằm trong repo, có ngày, mã commit, cấu hình máy và số đo.
+- Biên bản diễn tập giai đoạn 5 và 7 nằm trong repo, có ngày, mã commit, cấu hình máy và số đo.
 
 ## Ưu nhược của từng phương án
 

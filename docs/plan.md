@@ -2,17 +2,21 @@
 
 **Trạng thái:** Chờ duyệt. Viết lại 22/12/2026 theo hướng ddevtk chốt cùng ngày: sản phẩm SIEM hoàn chỉnh, có HA, giữ Kafka. Thay kế hoạch "một máy, bỏ Kafka" đã duyệt trước đó trong ngày.
 
-Đích là một SIEM chạy trên ba máy, mất một máy bất kỳ vẫn chạy và không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Claude viết mã, ddevtk đọc, chạy thử và duyệt. Mỗi ticket có mã kèm một bài học Go.
+**Thay đổi 23/12/2026:** ddevtk chốt hạ tầng là một máy hiện có, và tính năng dùng hằng ngày phải đủ như nano bản mở. Vì vậy: thêm khối 3B (luật, parser, GeoIP, IP xấu, dashboard đi kèm); phần dùng hằng ngày đi trước phần nhân bản; giai đoạn 5 và 6 làm trọn trên một máy; việc cắt máy thật và đo 99,9% thành giai đoạn 7, sau 1.0.
 
-**Đang ở:** chưa bắt đầu giai đoạn 0. Đang chờ ddevtk duyệt ADR-0020 đến 0031, [kien-truc.md](kien-truc.md) và tài liệu này. 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
+Đích là một SIEM cài xong là dùng được, thiết kế để chạy trên ba máy và mất một máy vẫn không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Mọi thứ tới bản 1.0 làm và thử trên một máy của ddevtk. Claude viết mã, ddevtk đọc, chạy thử và duyệt. Mỗi ticket có mã kèm một bài học Go.
+
+**Đang ở:** chưa bắt đầu giai đoạn 0. Đang chờ ddevtk duyệt ADR-0020 đến 0032, [kien-truc.md](kien-truc.md) và tài liệu này. 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
 
 ## 1. Đích
 
 Ba điều phải cùng đúng thì mới gọi là 1.0:
 
-1. **Đủ việc.** Mọi dòng trong bảng "phải có ở 1.0" của [ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md) chạy được: log vào, tìm, phát hiện, cảnh báo, xử lý, báo cáo, lưu giữ.
-2. **Chịu được mất một máy.** Đã cắt thật từng máy trong ba máy khi đang có tải, và số sự kiện mất bằng 0.
-3. **Đo thật ba tháng.** Các mức phục vụ ở [kien-truc.md mục 6](kien-truc.md#6-yêu-cầu-và-cách-đo) có số, không phải ước lượng.
+1. **Đủ việc.** Mọi dòng trong bảng "phải có ở 1.0" của [ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md) chạy được: log vào, làm giàu, tìm, phát hiện, cảnh báo, xử lý, báo cáo, lưu giữ. Bảng "so với nano bản mở" trong ADR đó không có dòng nào tụt lại so với điều đã hứa.
+2. **Chịu được mất một tiến trình.** Đã giết thật từng tiến trình của mọi hệ khi đang có tải, trên một máy, và số sự kiện mất bằng 0.
+3. **Dùng thật 30 ngày.** Chạy với log thật do ddevtk chọn, và có ít nhất một người ngoài dự án tự cài và dùng.
+
+Chịu được mất **một máy** và "sẵn sàng 99,9%" không thuộc 1.0; chúng là giai đoạn 7, làm khi có ba máy.
 
 Và một điều cho riêng dự án này: ddevtk giải thích được từng phần đang làm gì và vì sao.
 
@@ -52,12 +56,13 @@ Tài liệu cũ gọi là "bước 0–11"; từ 22/12/2026 là "giai đoạn 0�
 | 0 | Chốt những thứ sửa sau là phải viết lại dữ liệu | Máy hiện có | |
 | 1 | Một dòng log đi hết đường, ra đúng một cảnh báo | Máy hiện có | `v0.1.0` |
 | 2 | Tự biết mình thiếu gì, và khôi phục được | Máy hiện có, thêm một chỗ lưu ngoài máy | `v0.2.0` |
-| 3 | Phần Go chạy nhiều bản; con người dùng được hằng ngày | Lab đủ bản sao | `v0.3.0` |
-| 4 | Kafka, ClickHouse, PostgreSQL chạy nhiều bản | Lab đủ bản sao, phá mỗi đêm | `v0.4.0` |
-| 5 | Ba máy thật | Ba máy ảo thuê theo ngày | `v0.5.0` |
-| 6 | Đủ việc, có chữ ký, ba tháng số đo | Ba máy chạy liên tục | `v1.0.0` |
+| 3 | Con người dùng được hằng ngày: web, luật, GeoIP, IP xấu, dashboard; phần Go chạy nhiều bản | Máy hiện có, dọn đĩa trước | `v0.3.0` |
+| 4 | Kafka, ClickHouse, PostgreSQL chạy nhiều bản | Máy hiện có, từng hệ một, phá ban đêm | `v0.4.0` |
+| 5 | Cài được, khoá kín, biết giới hạn | Máy hiện có | `v0.5.0` |
+| 6 | Đủ việc, có chữ ký, có người dùng thật | Máy hiện có | `v1.0.0` |
+| 7 | Ba máy thật, khi cần chữ "HA" | Ba máy ảo thuê | `v1.1.0` |
 
-Giai đoạn 0–2 cho phần lớn độ tin cậy và làm trọn trên máy hiện có. Giai đoạn 4 là chỗ gánh vận hành tăng vọt.
+Giai đoạn 0–2 cho phần lớn độ tin cậy. Giai đoạn 3 là lúc nó thành thứ người ta muốn mở lên mỗi sáng. Giai đoạn 4 là chỗ gánh vận hành tăng vọt.
 
 ### Giai đoạn 0: chốt hợp đồng dữ liệu
 
@@ -122,7 +127,7 @@ Một SIEM im lặng có hai nghĩa: không có tấn công, hoặc nó đã h�
 | 2.5 | Mỗi tuần tự khôi phục vào hệ trống và so với bản kê (F-18) | Chạy được không cần người |
 | 2.6 | Sự kiện thử gửi đều 10 giây một lần, đo từ đầu tới cuối; bảng số liệu và báo động theo tốc độ tiêu ngân sách lỗi | Báo động ít mà đúng |
 | 2.7 | Nguồn im lặng, đếm log hỏng theo nguồn và lý do | "Im lặng" của máy in khác của tường lửa |
-| 2.8 | Gửi email và webhook qua outbox | Có thể gửi trùng, không được không gửi |
+| 2.8 | Gửi email và webhook qua outbox, kèm mẫu cho Slack và Teams; địa chỉ gọi ra phải qua bộ chặn mạng nội bộ (T-37) | Có thể gửi trùng, không được không gửi |
 | 2.9 | Chuông canh **ngoài** hệ thống: hết nhịp thì nó báo | Phải sống khi siem-go chết hẳn |
 | 2.10 | Thử mất điện: máy ảo bị cắt nguồn, hoặc LazyFS (hệ tệp cố ý bỏ phần chưa fsync) | `kill -9` không bắt được lỗi quên fsync |
 
@@ -136,44 +141,63 @@ Một SIEM im lặng có hai nghĩa: không có tấn công, hoặc nó đã h�
   - Cắt điện kiểu cài một máy khi đang ghi: 0 mất.
 - **Được phép nói:** thêm "Khôi phục được từ bản lưu ngoài cụm, thử lại hằng tuần: mất tối đa X phút, chạy lại trong Y giờ với Z GB."
 
-### Giai đoạn 3: nhân bản phần Go, và dùng được hằng ngày
+### Giai đoạn 3: dùng được hằng ngày, rồi nhân bản phần Go
 
-Hai nhánh độc lập, xen kẽ được. Nhánh A cần cho HA; nhánh B cần cho con người.
+Ba nhánh, làm theo thứ tự A, B, C. A và B cần cho con người; C cần cho HA. Mỗi nhánh có LLD riêng.
 
-**3A. Nhân bản phần Go.** Kafka vẫn ba broker trên một máy, ClickHouse và PostgreSQL vẫn một bản.
-
-| Khối | Việc | Điểm khó |
-|---|---|---|
-| 3A.1 | Hai HAProxy, một địa chỉ ảo; ba `ingest`; PROXY protocol chỉ từ địa chỉ đã khai ([ADR-0029](adr/0029-can-bang-tai-va-san-sang.md)) | T-30 |
-| 3A.2 | Hạn mức theo nguồn, chia theo số máy sống; trần byte của cả tiến trình | Chết một máy thì hạn mức tự chia lại |
-| 3A.3 | Tắt có thứ tự; đóng êm kết nối syslog sống lâu | 0 yêu cầu lỗi khi triển khai |
-| 3A.4 | Hai `jobs`: cướp quyền, dừng hình, lệch giờ | INV-14 |
-| 3A.5 | `matcher` và luật tức thời ([ADR-0022](adr/0022-luat-tuc-thoi-doc-kafka.md)); `jobs` ghi topic `alert` vào PostgreSQL | Ngắt riêng từng luật hỏng |
-| 3A.6 | Chạy lẫn hai phiên bản, nâng rồi lùi (F-17) | Lược đồ chỉ được thêm trước, xoá sau |
-
-**3B. Dùng được hằng ngày.**
+**3A. Màn hình và con người.**
 
 | Khối | Việc | Điểm khó |
 |---|---|---|
-| 3B.1 | Người dùng, phiên, vai trò tự định nghĩa; trả TD-04 | Một chỗ kiểm quyền duy nhất, có test quét mọi handler |
-| 3B.2 | Đăng nhập qua OIDC; MFA cho quản trị; một tài khoản khẩn cấp khi nhà cung cấp đăng nhập chết | |
-| 3B.3 | Kiểm toán chỉ thêm, chuỗi băm, đẩy bản sao ra ngoài | Ghi cả câu tìm kiếm |
-| 3B.4 | Ngôn ngữ truy vấn đủ 12 lệnh; tìm kiếm chạy nền, tiến độ, huỷ, lưu | Trạng thái ở PostgreSQL, để `api` nào cũng trả lời được |
-| 3B.5 | Vòng đời luật: nháp, chỉ ghi nhận, bật, tạm dừng; thử trên dữ liệu cũ; ngoại lệ có hạn; cửa sổ gối nhau | Trả TD-15, TD-16 |
-| 3B.6 | Web: cảnh báo, tìm kiếm, luật, nguồn, sức khoẻ ([ADR-0019](adr/0019-web-html-template.md)) | Mã độc trong log không chạy được (T-04) |
-| 3B.7 | Syslog UDP, TCP cạnh TLS đã có; mẫu cấu hình relay rsyslog, Vector, Fluent Bit | Danh tính yếu phải hiện ra |
+| 3A.1 | Người dùng, phiên, vai trò tự định nghĩa, quyền xem theo nguồn; trả TD-04 | Một chỗ kiểm quyền duy nhất, có test quét mọi handler; điều kiện quyền nằm trong câu truy vấn, không kiểm sau |
+| 3A.2 | Đăng nhập qua OIDC; MFA cho quản trị; một tài khoản khẩn cấp khi nhà cung cấp đăng nhập chết | |
+| 3A.3 | Kiểm toán chỉ thêm, chuỗi băm, đẩy bản sao ra ngoài | Ghi cả câu tìm kiếm |
+| 3A.4 | Ngôn ngữ truy vấn 12 lệnh; tìm kiếm chạy nền, tiến độ, huỷ, lưu | Trạng thái ở PostgreSQL, để `api` nào cũng trả lời được |
+| 3A.5 | Vòng đời luật: nháp, chỉ ghi nhận, bật, tạm dừng; thử trên dữ liệu cũ; ngoại lệ có hạn; cửa sổ gối nhau | Trả TD-15, TD-16 |
+| 3A.6 | Web: cảnh báo, tìm kiếm, luật, nguồn, sức khoẻ ([ADR-0019](adr/0019-web-html-template.md)) | Mã độc trong log không chạy được (T-04) |
+| 3A.7 | Cửa nhận còn lại: syslog UDP và TCP, OTLP/HTTP, Splunk HEC; mẫu cấu hình rsyslog, Vector, Fluent Bit, OpenTelemetry Collector | Danh tính yếu phải hiện ra; HEC và OTLP cũng chỉ 200 khi đã bền |
 
-- **Khái niệm Go:** `http.Server.Shutdown`, `http.ResponseController`, `net.Listener` tự bọc, máy trạng thái bằng kiểu, `FOR UPDATE SKIP LOCKED`, `recover` ở đúng chỗ, `runtime/metrics`, `html/template`, SSE, `go/ast` để viết test quét mã, `crypto/*`, `net.PacketConn`.
+**3B. Nội dung đi kèm** ([ADR-0032](adr/0032-cai-xong-la-dung-duoc.md)). Đây là phần làm cho siem-go ngang nano bản mở khi dùng hằng ngày.
+
+| Khối | Việc | Điểm khó |
+|---|---|---|
+| 3B.1 | Bộ chạy parser khai báo bằng YAML; trang thử parser với dòng mẫu; chuyển `sshd` sang dạng khai báo (trả TD-09) | Không chậm hơn bản viết bằng Go quá 10% (F-05) |
+| 3B.2 | Khoảng 20 parser phủ sáu nhóm, trong đó có Windows Security và Sysmon, nginx, FortiGate, CEF, LEEF | Mỗi parser có dòng mẫu và kết quả đúng (F-21) |
+| 3B.3 | GeoIP và nhà mạng: tự viết bộ đọc MMDB, ghi vào sự kiện lúc chuẩn hoá, thay tệp khi đang chạy | Tệp hỏng không làm dừng chuẩn hoá |
+| 3B.4 | `matcher` và luật tức thời ([ADR-0022](adr/0022-luat-tuc-thoi-doc-kafka.md)); `jobs` ghi topic `alert` vào PostgreSQL | Ngắt riêng từng luật hỏng |
+| 3B.5 | Bảng tra và lệnh `lookup`; tải danh sách IP, tên miền, mã băm xấu; máy quan trọng, tài khoản quản trị, địa chỉ được miễn | Cùng kết quả ở ba nơi tính (INV-08); danh sách bị đầu độc (T-36) |
+| 3B.6 | Dò lùi: mục mới trong danh sách thì tìm trong 30 ngày đã qua | Chạy ở làn nền, không làm chậm luật |
+| 3B.7 | Bộ dịch Sigma và kho luật: khoảng 30 luật chọn kỹ bật sẵn, phần còn lại ở dạng nháp | Giữ tên tác giả trên cảnh báo (DRL 1.1); luật không dịch được phải có lý do |
+| 3B.8 | Dashboard: sáu trang có sẵn, tự tạo, chia sẻ; hình SVG do Go vẽ; trang độ phủ ATT&CK | Chỉ tô màu khi luật bật và nguồn đang gửi |
+| 3B.9 | Đo chất lượng phát hiện: mỗi luật chạy với mẫu phải khớp và mẫu không được khớp, cộng kịch bản tấn công mới trong `loggen` | Báo sai cũng là lỗi |
+
+**3C. Nhân bản phần Go.** Kafka vẫn ba broker trên một máy, ClickHouse và PostgreSQL vẫn một bản.
+
+| Khối | Việc | Điểm khó |
+|---|---|---|
+| 3C.1 | Hai HAProxy, một địa chỉ ảo; ba `ingest`; PROXY protocol chỉ từ địa chỉ đã khai ([ADR-0029](adr/0029-can-bang-tai-va-san-sang.md)) | T-30 |
+| 3C.2 | Hạn mức theo nguồn, chia theo số máy sống; trần byte của cả tiến trình | Chết một bản thì hạn mức tự chia lại |
+| 3C.3 | Tắt có thứ tự; đóng êm kết nối syslog sống lâu | 0 yêu cầu lỗi khi triển khai |
+| 3C.4 | Hai `jobs`, hai `matcher`: cướp quyền, dừng hình, lệch giờ | INV-14 |
+| 3C.5 | Chạy lẫn hai phiên bản, nâng rồi lùi (F-17) | Lược đồ chỉ được thêm trước, xoá sau |
+
+- **Khái niệm Go:** 3A: `html/template`, SSE, `go/ast` để viết test quét mã, `crypto/*`, `net.PacketConn`, máy trạng thái bằng kiểu. 3B: `embed`, biên dịch cấu hình thành closure, cây nhị phân trên `[]byte`, `encoding/xml`, `net/netip` và cây tiền tố, `net.Dialer.Control` để chặn địa chỉ nội bộ, vẽ SVG, `recover` ở đúng chỗ. 3C: `http.Server.Shutdown`, `http.ResponseController`, `net.Listener` tự bọc, `FOR UPDATE SKIP LOCKED`, `runtime/metrics`.
 - **Thoát khi:**
+  - Trên trình duyệt: thấy cảnh báo, xem sự kiện, đóng kèm kết luận; mọi thao tác có dòng kiểm toán.
+  - Bộ 20 câu tìm trên 86 triệu sự kiện: 95% dưới 3 giây.
+  - **Cài trên máy trống, nối một nguồn Linux và một nguồn Windows:** trong 30 phút có dashboard hiện số, có vị trí của IP ngoài, có luật đang chạy.
+  - Bật một danh sách IP xấu: kết nối mới tới IP đó ra cảnh báo trong 30 giây; IP vừa thêm mà đã xuất hiện ba ngày trước ra cảnh báo "phát hiện muộn".
+  - Kho luật: ít nhất 80% luật SigmaHQ thuộc loại log đã có parser dịch được; mọi luật bật sẵn đạt cả mẫu khớp lẫn mẫu không khớp.
+  - Mọi nguồn tải trả lỗi, trả rỗng, trả `0.0.0.0/0`: log vẫn vào kho, danh sách cũ được giữ, có báo động (`_T36`).
+  - Một luật panic và một luật quá nặng: bị ngắt, có báo động, việc nhận log không chậm đi (`_T16`).
   - Giết từng tiến trình Go khi đang có tải: 0 mất, 0 cảnh báo trùng, yêu cầu HTTP có gửi lại đều thành công.
   - Thay lần lượt mọi tiến trình sang bản mới rồi lùi lại, đang có tải: 0 yêu cầu lỗi.
   - Dừng hình một `jobs` 60 giây: lần ghi muộn bị từ chối (`_INV14`).
-  - Một luật panic và một luật quá nặng: bị ngắt, có báo động, việc nhận log không chậm đi (`_T16`).
-  - Bộ 20 câu tìm trên 86 triệu sự kiện: 95% dưới 3 giây.
-  - Trên trình duyệt: thấy cảnh báo, xem sự kiện, đóng kèm kết luận; mọi thao tác có dòng kiểm toán.
 - **Được phép nói:** thêm "Nâng cấp phần ứng dụng khi đang chạy, không mất log."
 
 ### Giai đoạn 4: nhân bản phần giữ trạng thái
+
+Làm trên máy hiện có: mỗi "máy" là một nhóm container. Cách này thử được việc chết tiến trình, đứt mạng, đầy đĩa, lệch giờ; không thử được mất điện hay mất máy.
 
 **Từng hệ một.** Mỗi hệ: dựng tay, thử hỏng tay, viết runbook, rồi mới tự động. Không làm hai hệ cùng lúc: hỏng thì không biết tại ai.
 
@@ -189,51 +213,70 @@ Hai nhánh độc lập, xen kẽ được. Nhánh A cần cho HA; nhánh B cầ
 
 - **Khái niệm Go:** chọn máy đích và chuyển máy trong client, `errors.Join`, `context.WithoutCancel`, kiểm lịch sử thao tác (một bản nhỏ của ý tưởng Jepsen), `pprof`, build tag cho mã chèn lỗi.
 - **Thoát khi:**
-  - Bốn tuần phá đêm liền không vi phạm bất biến nào; mỗi vi phạm trước đó đã thành một test lặp lại được.
+  - 28 đêm phá liền nhau (không tính đêm máy tắt) không vi phạm bất biến nào; mỗi vi phạm trước đó đã thành một test lặp lại được.
   - Đối soát thiếu 0 sau mỗi đêm.
   - Mỗi hệ có runbook, và một người chưa viết nó (ddevtk) làm theo được.
   - Có số đo cho ba con số đổi được cả bảng cỡ máy: byte mỗi sự kiện sau nén, EPS mỗi nhân, thời gian dựng lại một bản sao.
 - **Được phép nói:** thêm "Chạy tiếp khi một tiến trình của bất kỳ hệ nào chết. Chưa thử với ba máy thật."
 
-### Giai đoạn 5: ba máy thật
+### Giai đoạn 5: cài được, khoá kín, biết giới hạn
 
-Thuê ba máy ảo ở ba khu vực, theo ngày. Trước khi thuê: mọi bài thử đã chạy trơn trong lab, và có danh sách việc theo giờ.
+Vẫn trên máy hiện có.
 
 | Khối | Việc | Điểm khó |
 |---|---|---|
 | 5.1 | mTLS và phân quyền giữa mọi phần; đổi chứng chỉ khi đang chạy | T-29; hết hạn chứng chỉ là một sự cố tự gây |
-| 5.2 | Bộ cài không cần mạng, cho cả hai kiểu cài | |
-| 5.3 | Thử tải: 1.000 EPS đều 24 giờ, 3.000 trong 1 giờ, rồi tăng tới khi gãy | Biết nó gãy ở đâu |
-| 5.4 | Cắt từng máy lúc tải đỉnh; cắt hai máy; cắt mạng giữa các máy (F-19) | |
-| 5.5 | Mất cả ba: dựng lại từ sao lưu ở nơi khác, bấm giờ | |
-| 5.6 | Biên bản: ngày, mã commit, cấu hình máy, số đo, chỗ hỏng | Ghi cả lần thất bại |
+| 5.2 | Bộ cài không cần mạng cho cả hai kiểu cài, kèm luật, parser, GeoIP | Bộ cài kiểu ba máy chỉ thử được bằng container |
+| 5.3 | Thử tải kiểu một máy: tăng dần tới khi gãy, rồi giữ một giờ ở 70% mức đó | Biết nó gãy ở đâu; bộ tạo tải chạy cùng máy nên số đo là cận dưới |
+| 5.4 | Xoá sạch rồi dựng lại từ bản sao lưu, bấm giờ | |
+| 5.5 | Biên bản: ngày, mã commit, cấu hình máy, số đo, chỗ hỏng | Ghi cả lần thất bại |
 
 - **Khái niệm Go:** `crypto/tls` và đổi chứng chỉ không khởi động lại, `embed` cho bộ cài, tối ưu theo `pprof` và `benchstat`, `GOMEMLIMIT`.
 - **Thoát khi:**
-  - Cắt từng máy lúc 3.000 EPS: 0 mất, chạy lại trong 2 phút (NFR-22, NFR-24).
-  - Cắt hai máy: 503, không có 200 giả nào.
+  - Người chưa từng cài làm theo tài liệu, không có mạng, trong 30 phút.
+  - Danh tính của `normalizer` ghi `ingest.raw` thì bị từ chối (T-29).
+  - Có con số EPS của kiểu một máy trên máy đã ghi cấu hình.
   - Dựng lại từ sao lưu: mất tối đa 1 giờ, xong trong 8 giờ (NFR-23).
-- **Được phép nói:** "Chịu được mất một máy ở X EPS, đo ngày D, bản C." **Lần đầu được dùng chữ HA.**
+- **Được phép nói:** thêm "Chạy được X EPS trên một máy có cấu hình Y, đo ngày D, bản C."
 
 ### Giai đoạn 6: bản 1.0
 
 | Khối | Việc |
 |---|---|
 | 6.1 | Vụ việc: gộp cảnh báo, phân công, dòng thời gian, kết luận |
-| 6.2 | Luật theo chuỗi; nhập luật Sigma |
-| 6.3 | Parser khai báo bằng YAML cho 6 nhóm nguồn; chuẩn hoá lại log cũ (trả TD-09) |
-| 6.4 | Báo cáo PDF và CSV, chạy theo lịch |
-| 6.5 | Bản phát hành: chữ ký, danh sách thành phần, nâng cấp có đường lùi, tài liệu cài |
-| 6.6 | Bảng "đạt, chưa đạt" theo TCVN 14733, mỗi dòng trỏ tới test |
-| 6.7 | Chạy liên tục ba tháng, diễn tập mỗi quý |
+| 6.2 | Luật theo chuỗi; các lệnh truy vấn còn lại (`eventstats`, `streamstats`, `sequence`) |
+| 6.3 | Ba connector: AWS CloudTrail qua S3, Microsoft 365, Google Workspace. Thử với máy chủ giả; thử thật cần tài khoản của ddevtk |
+| 6.4 | Chuẩn hoá lại log cũ bằng parser mới |
+| 6.5 | Báo cáo PDF và CSV, chạy theo lịch |
+| 6.6 | Bản phát hành: chữ ký, danh sách thành phần, giấy phép của nội dung đi kèm, nâng cấp có đường lùi, tài liệu cài |
+| 6.7 | Bảng "đạt, chưa đạt" theo TCVN 14733, mỗi dòng trỏ tới test |
+| 6.8 | Dùng thật 30 ngày với log thật; ít nhất một người ngoài dự án tự cài và dùng hai tuần |
+| 6.9 | Một người ngoài kiểm tra bảo mật; sửa hết lỗi mức cao |
 
-- **Khái niệm Go:** biên dịch cấu hình thành closure, máy trạng thái cho chuỗi, build tất định, `runtime/debug.ReadBuildInfo`, giữ tương thích API.
-- **Thoát khi:** ba tháng nằm trong mọi mức ở [kien-truc.md mục 6](kien-truc.md#6-yêu-cầu-và-cách-đo); mọi dòng "phải có" của ADR-0020 có test hoặc biên bản.
-- **Được phép nói:** "Sẵn sàng 99,9%, đã đo ba tháng."
+- **Khái niệm Go:** máy trạng thái cho chuỗi, mốc bền và quyền chạy cho connector, build tất định, `runtime/debug.ReadBuildInfo`, giữ tương thích API.
+- **Thoát khi:** mọi dòng "phải có" của ADR-0020 có test hoặc biên bản; 30 ngày không mất sự kiện nào sau 200; không còn lỗi bảo mật mức cao.
+- **Được phép nói:** "SIEM đủ dùng hằng ngày cho một tổ chức, chạy trên một máy. Hỏng máy là mất phần log chưa sao lưu."
 
-### Sau 1.0
+### Giai đoạn 7: ba máy thật (sau 1.0, khi cần chữ "HA")
 
-Theo thứ tự hữu ích, chưa có thiết kế: tin tình báo và săn lại dữ liệu cũ; connector kéo log từ dịch vụ đám mây; gói nội dung có chữ ký ([ADR-0008](adr/0008-goi-noi-dung-co-chu-ky.md)); điểm rủi ro theo thực thể; che trường nhạy cảm; luật so với mức nền; trợ lý AI chỉ đọc; nối nhiều bản cài.
+Thuê ba máy ảo ở ba khu vực. Trước khi thuê: mọi bài thử đã chạy trơn trong lab, và có danh sách việc theo giờ.
+
+| Khối | Việc | Điểm khó |
+|---|---|---|
+| 7.1 | Thử tải: 1.000 EPS đều 24 giờ, 3.000 trong 1 giờ, 10.000 trong 1 giờ | Mốc cuối để biết giới hạn, chưa phải lời hứa |
+| 7.2 | Cắt từng máy lúc tải đỉnh; cắt hai máy; cắt mạng giữa các máy (F-19) | |
+| 7.3 | Mất cả ba: dựng lại từ sao lưu ở nơi khác, bấm giờ | |
+| 7.4 | Chạy liên tục ba tháng, diễn tập mỗi quý | Tốn tiền thuê suốt ba tháng; bỏ khối này thì bỏ luôn câu "99,9%" |
+
+- **Thoát khi:**
+  - Cắt từng máy lúc 3.000 EPS: 0 mất, chạy lại trong 2 phút (NFR-22, NFR-24).
+  - Cắt hai máy: 503, không có 200 giả nào.
+  - Ba tháng nằm trong mọi mức ở [kien-truc.md mục 6](kien-truc.md#6-yêu-cầu-và-cách-đo).
+- **Được phép nói:** "Chịu được mất một máy ở X EPS, đo ngày D, bản C." **Lần đầu được dùng chữ HA.** Sau khối 7.4 thêm "Sẵn sàng 99,9%, đã đo ba tháng."
+
+### Sau đó
+
+Theo thứ tự hữu ích, chưa có thiết kế: tin tình báo qua STIX/TAXII; thêm connector; gói nội dung có chữ ký ([ADR-0008](adr/0008-goi-noi-dung-co-chu-ky.md)); điểm rủi ro theo thực thể; che trường nhạy cảm; luật so với mức nền; gợi ý parser từ log mẫu; trợ lý AI chỉ đọc; nối nhiều bản cài.
 
 ### Nhánh học
 
@@ -250,20 +293,23 @@ WAL và kho cột tự viết, ở thư mục `hoc/` với `go.mod` riêng ([ADR
 flowchart LR
   G0[0 Hợp đồng dữ liệu] --> G1[1 Lát cắt dọc]
   G1 --> G2[2 Khôi phục, đo]
-  G1 --> G3B[3B Dùng hằng ngày]
-  G2 --> G3A[3A Nhân bản phần Go]
-  G3A --> G4[4 Nhân bản phần giữ trạng thái]
-  G4 --> G5[5 Ba máy thật]
+  G1 --> G3A[3A Màn hình, con người]
+  G2 --> G3A
+  G3A --> G3B[3B Nội dung đi kèm]
+  G2 --> G3C[3C Nhân bản phần Go]
+  G3B --> G3C
+  G3C --> G4[4 Nhân bản phần giữ trạng thái]
+  G4 --> G5[5 Cài, khoá kín, thử tải]
   G5 --> G6[6 Bản 1.0]
-  G3B --> G6
+  G6 -.-> G7[7 Ba máy thật]
   G1 -.-> H[Nhánh học]
 ```
 
-3B chỉ cần giai đoạn 1, nên muốn thấy web sớm thì làm 3B trước giai đoạn 2 cũng được. Cái giá: có giao diện đẹp trên một hệ chưa biết tự báo khi nó hỏng. Thứ tự đề nghị là 2 trước.
+3A chỉ thật sự cần giai đoạn 1, nên muốn thấy web sớm thì làm 3A trước giai đoạn 2 cũng được. Cái giá: có giao diện đẹp trên một hệ chưa biết tự báo khi nó hỏng. Thứ tự đề nghị là 2 trước.
 
 Giai đoạn 4 phải sau giai đoạn 2: nhân bản kho mà chưa có đối soát thì không biết nhân bản có làm mất gì không.
 
-**Rủi ro lớn nhất của kế hoạch này là công vận hành**, không phải công viết mã. Điểm dừng tự nhiên là sau giai đoạn 2: một bản cài một máy bền, có sao lưu, biết tự báo, và nói thật về giới hạn của nó.
+**Rủi ro lớn nhất của kế hoạch này là phạm vi.** Giai đoạn 3 giờ là giai đoạn lớn nhất. Hai điểm dừng tự nhiên: sau giai đoạn 2 là một bản nhận và giữ log bền, có luật, chưa có web; sau 3B là một SIEM dùng được hằng ngày trên một máy, chưa có nhiều bản.
 
 ## 6. Việc xong khi
 
@@ -317,7 +363,7 @@ Mặc định dùng thư viện chuẩn. Thêm thư viện mới thì ghi lý do
 | Đồng thời | `sync`, `golang.org/x/sync` |
 | OIDC (giai đoạn 3) | `go-oidc`, `golang.org/x/oauth2` |
 
-Tự viết, không dùng thư viện: parser ngôn ngữ truy vấn, bộ khớp luật, bộ lập lịch và quyền chạy, bản chụp, đối soát, bộ gom lô, PROXY protocol, bộ phá và bộ kiểm lịch sử.
+Tự viết, không dùng thư viện: parser ngôn ngữ truy vấn, bộ khớp luật, bộ lập lịch và quyền chạy, bản chụp, đối soát, bộ gom lô, PROXY protocol, bộ đọc MMDB, bộ dịch Sigma, bộ chạy parser khai báo, hình SVG, bộ phá và bộ kiểm lịch sử.
 
 **Không tự viết**, vì sai là lộ dữ liệu: mật mã, TLS, giao thức OIDC. Không tự viết, vì là dự án nhiều năm: nhật ký có nhân bản, kho cột cho sản phẩm.
 
@@ -326,9 +372,11 @@ Tự viết, không dùng thư viện: parser ngôn ngữ truy vấn, bộ khớ
 | # | Việc | Khi nào |
 |---|---|---|
 | 1 | LLD 02 và ticket của giai đoạn 0 | Ngay sau khi bộ ADR được duyệt |
-| 2 | Đĩa máy còn 37 GB; lab đủ bản sao cần dọn trước | Trước giai đoạn 3 |
+| 2 | Đĩa máy còn 35 GB; bài thử 86 triệu sự kiện và lab đủ bản sao cần dọn trước | Trước giai đoạn 3 |
 | 3 | Chỗ lưu ngoài máy cho giai đoạn 2: ổ ngoài, máy khác, hay kho đối tượng thuê | Khi thiết kế giai đoạn 2 |
 | 4 | Jaeger trong lab chưa có gì gửi tới. Giữ hay bỏ | Giai đoạn 2 |
 | 5 | Kubernetes hay máy ảo | Giai đoạn 4, khối 4.7 |
 | 6 | Khoá tệp chống xoá (WORM) của SeaweedFS chưa thử | Giai đoạn 2 |
 | 7 | Parser lấy theo nguồn từ bản chụp, hay `ingest` ghi tên parser vào bản ghi | LLD của giai đoạn 1 |
+| 8 | Đọc lại giấy phép của DB-IP, SigmaHQ, ATT&CK trước khi đóng kèm | 3B, và lại ở 6.6 |
+| 9 | Người ngoài dùng thử và người kiểm tra bảo mật là ai | Trước giai đoạn 6 |
