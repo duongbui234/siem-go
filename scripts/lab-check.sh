@@ -2,6 +2,8 @@
 # Kiểm lab đúng thiết kế, không chỉ "đã chạy". `make lab-up` gọi ở cuối; chạy riêng được.
 #
 # Mỗi kiểm in một dòng "ok" hoặc "HỎNG" kèm tên; mã thoát khác 0 khi có kiểm hỏng.
+# LAB_SERVICES="a b c" thì chỉ kiểm chừng ấy service (CI không dựng Prometheus, Grafana, Jaeger);
+# bỏ trống là mọi service của Compose.
 # Các kiểm:
 #   1. Mọi service của Compose đang chạy và healthy.
 #   2. Mỗi cổng trong bảng cổng lab (docs/plan.md mục 7) mở trên 127.0.0.1.
@@ -9,11 +11,11 @@
 #      mà quên bảng cổng thì phải đỏ.
 #   3. Phiên bản đang chạy khớp tag đã ghim trong Compose.
 #   4. Đủ 3 broker Kafka trong cụm, mỗi broker một rack.
-#   5. Topic mới tạo nhận đúng cấu hình bền của ADR-0004: RF 3, ISR đủ 3,
+#   5. Topic mới tạo nhận đúng cấu hình bền của ADR-0021: RF 3, ISR đủ 3,
 #      min.insync.replicas=2, unclean.leader.election.enable=false.
-#   6. Topic của Phase 1 (scripts/lab-topics.sh) có mặt với số partition của HLD mục 9.
-#   7. ClickHouse đã nạp cấu hình máy chủ của LLD 06-1 mục 6.1 (cụm siem, storage policy
-#      siem_tiered); thiếu thì row policy không chặn tài khoản chưa có policy (T-15).
+#   6. Topic của sản phẩm (scripts/lab-topics.sh) có mặt với đúng số partition.
+#   7. ClickHouse đã nạp cấu hình máy chủ của deploy/clickhouse/config.d/siem.xml (cụm siem,
+#      storage policy siem_tiered); thiếu thì row policy không chặn tài khoản chưa có policy (T-15).
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -23,17 +25,31 @@ fail=0
 ok()   { printf 'ok    %s\n' "$1"; }
 bad()  { printf 'HỎNG  %s: %s\n' "$1" "$2"; fail=1; }
 
-# Bảng cổng lab (docs/plan.md mục 7): tên, cổng.
+# Bảng cổng lab (docs/plan.md mục 7): tên, cổng, service.
 ports=(
-  "kafka-1:19092" "kafka-2:29092" "kafka-3:39092"
-  "clickhouse-http:8124" "clickhouse-native:19001"
-  "postgres:5433"
-  "prometheus:9091" "grafana:3001"
-  "jaeger-ui:16687" "jaeger-otlp-grpc:14317" "jaeger-otlp-http:14318"
+  "kafka-1:19092:kafka-1" "kafka-2:29092:kafka-2" "kafka-3:39092:kafka-3"
+  "clickhouse-http:8124:clickhouse" "clickhouse-native:19001:clickhouse"
+  "postgres:5433:postgres"
+  "prometheus:9091:prometheus" "grafana:3001:grafana"
+  "jaeger-ui:16687:jaeger" "jaeger-otlp-grpc:14317:jaeger" "jaeger-otlp-http:14318:jaeger"
 )
 
+if [ -n "${LAB_SERVICES:-}" ]; then
+  read -ra services <<<"$LAB_SERVICES"
+else
+  mapfile -t services < <("${compose[@]}" config --services | sort)
+fi
+
+# wants cho biết service $1 có nằm trong phần lab đang được kiểm không.
+wants() {
+  local s
+  for s in "${services[@]}"; do
+    [ "$s" = "$1" ] && return 0
+  done
+  return 1
+}
+
 # --- 1. Trạng thái service ---------------------------------------------------
-mapfile -t services < <("${compose[@]}" config --services | sort)
 for s in "${services[@]}"; do
   state=$("${compose[@]}" ps --all --format '{{.State}} {{.Health}}' "$s" 2>/dev/null | head -n1)
   case "$state" in
@@ -45,7 +61,8 @@ done
 
 # --- 2. Cổng -----------------------------------------------------------------
 for entry in "${ports[@]}"; do
-  name=${entry%%:*} port=${entry##*:}
+  IFS=: read -r name port service <<<"$entry"
+  wants "$service" || continue
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
     ok "cổng $port ($name)"
   else
@@ -67,7 +84,7 @@ check_version() { # tên, phiên bản mong đợi, phiên bản thật
 ch=$("${compose[@]}" exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" -q "SELECT version()"' 2>/dev/null)
 check_version clickhouse "$(tag_of clickhouse/clickhouse-server)" "$ch"
 
-# --- 7. Cấu hình máy chủ ClickHouse (06-1 mục 6.1) -------------------------------
+# --- 7. Cấu hình máy chủ ClickHouse ----------------------------------------------
 # Đứng trước phần Kafka vì phần đó thoát sớm khi không broker nào chạy.
 chq() { "${compose[@]}" exec -T clickhouse sh -c "clickhouse-client --user \"\$CLICKHOUSE_USER\" --password \"\$CLICKHOUSE_PASSWORD\" -q \"$1\"" 2>/dev/null; }
 [ "$(chq "SELECT count() FROM system.clusters WHERE cluster = 'siem'")" = "1" ] \
@@ -78,11 +95,15 @@ chq() { "${compose[@]}" exec -T clickhouse sh -c "clickhouse-client --user \"\$C
 pg=$("${compose[@]}" exec -T postgres psql -U siem_lab -d siem -tAc 'SHOW server_version' 2>/dev/null | tr -d '[:space:]')
 check_version postgres "$(tag_of postgres)" "$pg"
 
-prom=$(curl -fsS --max-time 5 http://127.0.0.1:9091/api/v1/status/buildinfo 2>/dev/null | sed -nE 's/.*"version":"([^"]+)".*/\1/p')
-check_version prometheus "$(tag_of prom/prometheus)" "$prom"
+if wants prometheus; then
+  prom=$(curl -fsS --max-time 5 http://127.0.0.1:9091/api/v1/status/buildinfo 2>/dev/null | sed -nE 's/.*"version":"([^"]+)".*/\1/p')
+  check_version prometheus "$(tag_of prom/prometheus)" "$prom"
+fi
 
-graf=$(curl -fsS --max-time 5 http://127.0.0.1:3001/api/health 2>/dev/null | sed -nE 's/.*"version": *"([^"]+)".*/\1/p')
-check_version grafana "$(tag_of grafana/grafana)" "$graf"
+if wants grafana; then
+  graf=$(curl -fsS --max-time 5 http://127.0.0.1:3001/api/health 2>/dev/null | sed -nE 's/.*"version": *"([^"]+)".*/\1/p')
+  check_version grafana "$(tag_of grafana/grafana)" "$graf"
+fi
 
 # Lệnh Kafka chạy trong một broker còn sống.
 kbroker=""
@@ -134,10 +155,13 @@ else
   bad "tạo topic thử" "không tạo được topic RF 3 (thiếu broker?)"
 fi
 
-# --- 6. Topic Phase 1 ----------------------------------------------------------
+# --- 6. Topic của sản phẩm ----------------------------------------------------
+# Một lệnh describe mọi topic thay vì mỗi topic một lệnh: mỗi lệnh là một JVM mất vài giây.
+described=$(kafka kafka-topics.sh --describe 2>/dev/null)
 for entry in ingest.raw:48 events.norm:48 signals:12 alert:12 ingest.raw.dlq:6 events.norm.dlq:6 sink.watermark:1; do
   name=${entry%%:*} want=${entry##*:}
-  have=$(kafka kafka-topics.sh --describe --topic "$name" 2>/dev/null | sed -nE 's/.*PartitionCount: ([0-9]+).*/\1/p' | head -n1)
+  # Dòng mẫu: "Topic: alert\tTopicId: …\tPartitionCount: 12\tReplicationFactor: 3\t…".
+  have=$(awk -F'\t' -v name="$name" '$1 == "Topic: " name { for (i = 2; i <= NF; i++) if (split($i, kv, ": ") == 2 && kv[1] == "PartitionCount") print kv[2] }' <<<"$described")
   if [ "$have" = "$want" ]; then ok "topic $name ($want partition)"; else bad "topic $name" "muốn $want partition, thấy '${have}' (make lab-topics)"; fi
 done
 

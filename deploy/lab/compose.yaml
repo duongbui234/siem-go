@@ -6,9 +6,9 @@
 #   dự án khác trên cùng máy (flashsale giữ 5432, 9000, 9001, 9090).
 # - Mọi cổng chỉ nghe trên 127.0.0.1: kho và bus không bao giờ mở ra mạng (T-12).
 # - Image ghim digest; tag chỉ để người đọc biết phiên bản.
-# - Kafka 3 broker với cấu hình bền của ADR-0004 (RF 3, min.insync.replicas=2,
+# - Kafka 3 broker với cấu hình bền của ADR-0021 (RF 3, min.insync.replicas=2,
 #   không bầu leader bẩn, mỗi broker một rack) để lab hành xử như profile chuẩn.
-#   Ba broker trên một máy vẫn là profile Lab: không cam kết NFR-05.
+#   Ba broker trên một máy không chịu được mất máy (ADR-0030).
 # - Mật khẩu ở đây là giá trị lab công khai (danh sách ở config/known-public-secrets.txt);
 #   bản thật từ chối khởi động nếu gặp chúng (quy-tac-code.md mục 13 việc 7).
 name: siem-go-lab
@@ -32,14 +32,14 @@ x-kafka-env: &kafka-env
   KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
   KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
   KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
-  # Cấu hình bền của ADR-0004, đặt ở broker để topic mới nhận mặc định đúng.
+  # Cấu hình bền của ADR-0021, đặt ở broker để topic mới nhận mặc định đúng.
   KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
   KAFKA_MIN_INSYNC_REPLICAS: "2"
   KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE: "false"
   KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
   KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
   KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
-  # Topic chỉ tạo tường minh (migration topic ở Phase 1), không tạo ngầm khi produce nhầm tên.
+  # Topic chỉ tạo tường minh (scripts/lab-topics.sh), không tạo ngầm khi produce nhầm tên.
   KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
   KAFKA_NUM_PARTITIONS: "3"
   KAFKA_HEAP_OPTS: -Xms512m -Xmx512m

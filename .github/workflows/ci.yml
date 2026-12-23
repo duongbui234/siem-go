@@ -1,21 +1,49 @@
-# CI của siem-go: chạy đúng `make check` như máy dev, trên mỗi lần push lên main
-# (commit thẳng main, không PR: quy-trinh-ky-thuat.md mục 3.4). Mọi action pin theo
-# SHA đầy đủ để tag bị dời không đổi được mã chạy trong CI (T-10).
+# CI của siem-go: chạy đúng `make check` như máy dev trên mỗi lần push lên main (commit thẳng
+# main, không PR: quy-trinh-ky-thuat.md mục 3.4), và test integration trên lab Compose dựng ngay
+# trên runner. Mọi action pin theo SHA đầy đủ để tag bị dời không đổi được mã chạy trong CI (T-10).
+#
+# Chạy tay (Actions → ci → Run workflow) với `repeat` từ 2 đến 20 chạy test integration chừng ấy
+# lần song song trong một lượt, để tìm test chập chờn.
 name: ci
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      repeat:
+        description: Số lần chạy test integration song song trong lượt này (1 đến 20)
+        type: number
+        default: 1
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+# Không đặt concurrency: mỗi commit lên main phải có kết quả của riêng nó. Nhóm theo nhánh thì
+# lượt của commit trước bị huỷ, hoặc bị đẩy khỏi hàng chờ.
 
 jobs:
+  # Quyết có chạy test integration không (push toàn tài liệu thì không) và chạy mấy lần.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      integration: ${{ steps.plan.outputs.integration }}
+      runs: ${{ steps.plan.outputs.runs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # cần commit trước lần push để biết nó đổi tệp nào
+
+      - name: Quyết chạy gì
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          REPEAT: ${{ inputs.repeat || 1 }}
+        run: scripts/ci-plan.sh
+
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -46,10 +74,18 @@ jobs:
         run: make check
 
   # Test integration (build tag `integration`) trên lab Compose dựng ngay trên runner, giống
-  # máy dev (LLD 06-12 mục 9 việc 5). Tách khỏi `check` để lỗi hạ tầng không che lỗi lint.
+  # máy dev. Tách khỏi `check` để lỗi hạ tầng không che lỗi lint.
   integration:
+    name: integration (${{ matrix.run }})
+    needs: plan
+    if: needs.plan.outputs.integration == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      # Một lần hỏng không huỷ các lần khác: chạy 20 lần là để đếm có bao nhiêu lần hỏng.
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(needs.plan.outputs.runs) }}
     env:
       GOTOOLCHAIN: local
     steps:
@@ -66,8 +102,9 @@ jobs:
           go-version: ${{ steps.toolchain.outputs.version }}
           cache-dependency-path: go.sum
 
+      # Chỉ ba hệ mà test cần: Prometheus, Grafana, Jaeger không test nào chạm tới.
       - name: Dựng lab
-        run: make lab-up
+        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres"
 
       - name: make test-integration
         run: make test-integration

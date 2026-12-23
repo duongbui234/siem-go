@@ -95,15 +95,25 @@ proto: ## buf lint, buf breaking với main, gen/ khớp api/proto (F-08)
 proto-gen: ## Sinh lại mã Go từ api/proto vào gen/ (commit gen/ cùng .proto)
 	$(GOTOOL) buf generate
 
+# Các bước của check độc lập với nhau (không bước nào ghi vào cây mã) nên chạy song song. -k: một
+# bước hỏng vẫn chạy hết các bước kia để thấy mọi lỗi trong một lượt, và lệnh vẫn thoát khác 0.
+# --output-sync=target: đầu ra của mỗi bước in liền một khối khi bước đó xong.
+CHECKS = fmt-check toolchain-check proto vet lint-go lint-md lint-actions vuln secrets docs-check test
+CHECK_JOBS ?= $(shell nproc 2>/dev/null || echo 4)
+
 .PHONY: check
-check: fmt-check toolchain-check proto vet lint vuln secrets docs-check test ## Đúng tập kiểm CI chạy; chạy trước mỗi commit
+check: ## Đúng tập kiểm CI chạy; chạy trước mỗi commit
+	@$(MAKE) --no-print-directory -k -j$(CHECK_JOBS) --output-sync=target $(CHECKS)
 
 LAB_COMPOSE = docker compose -f deploy/lab/compose.yaml
+
+# Service cần dựng; bỏ trống là tất cả. CI chỉ dựng ba hệ mà test integration cần.
+LAB_SERVICES ?=
 
 .PHONY: lab-up
 lab-up: ## Dựng lab (Kafka 3 broker, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger), tạo topic rồi kiểm
 	@start=$$(date +%s); \
-	$(LAB_COMPOSE) up -d --wait --wait-timeout 300 && scripts/lab-topics.sh && scripts/lab-check.sh; rc=$$?; \
+	$(LAB_COMPOSE) up -d --wait --wait-timeout 300 $(LAB_SERVICES) && scripts/lab-topics.sh && LAB_SERVICES="$(LAB_SERVICES)" scripts/lab-check.sh; rc=$$?; \
 	echo "lab-up: $$(( $$(date +%s) - start )) giây"; exit $$rc
 
 .PHONY: lab-check
@@ -111,7 +121,7 @@ lab-check: ## Kiểm lab đang chạy đúng thiết kế (cổng, phiên bản,
 	scripts/lab-check.sh
 
 .PHONY: lab-topics
-lab-topics: ## Tạo topic Kafka của Phase 1 theo HLD mục 9 (chạy lại an toàn)
+lab-topics: ## Tạo topic Kafka của sản phẩm trên lab (chạy lại an toàn)
 	scripts/lab-topics.sh
 
 .PHONY: lab-recreate-check
@@ -137,7 +147,7 @@ LAB_MIGRATE_ENV = \
 	SIEM_PASSWORD_SVC_DETECTION=lab-only-postgres SIEM_PASSWORD_SVC_ALERTCASE=lab-only-postgres
 
 .PHONY: migrate
-migrate: ## Áp lược đồ ClickHouse và PostgreSQL lên lab (siemctl migrate up, LLD 06-13)
+migrate: ## Áp lược đồ ClickHouse và PostgreSQL lên lab (siemctl migrate up)
 	$(LAB_MIGRATE_ENV) $(GO) run ./cmd/siemctl migrate up
 
 .PHONY: migrate-check

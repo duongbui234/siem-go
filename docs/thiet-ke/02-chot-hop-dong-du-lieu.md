@@ -417,7 +417,7 @@ Producer của `kafkax` đặt `kgo.UnknownTopicRetries(-1)`: broker chưa biế
 func WithKafkaDial(f func(ctx context.Context, network, addr string) (net.Conn, error)) Option
 ```
 
-**CI chạy lặp:** `workflow_dispatch` nhận `repeat` (1 đến 20). Một job nhỏ đổi số đó thành danh sách, job `integration` chạy theo ma trận với `fail-fast: false`, nên cả 20 lần nằm trong một lượt và `concurrency` không huỷ lẫn nhau.
+**CI chạy lặp:** `workflow_dispatch` nhận `repeat` (1 đến 20). Job `plan` (`scripts/ci-plan.sh`) đổi số đó thành danh sách, job `integration` chạy theo ma trận với `fail-fast: false`, nên cả 20 lần nằm trong một lượt. Workflow không đặt `concurrency`, để mỗi commit lên `main` có kết quả riêng. Push chỉ đổi tài liệu thì bỏ job `integration`, `make check` vẫn chạy. Job `integration` dựng ba broker Kafka, ClickHouse và PostgreSQL bằng `make lab-up LAB_SERVICES=…`.
 
 **Lab:** `apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7`, `KAFKA_LOG_DIRS=/var/lib/kafka/data`.
 
