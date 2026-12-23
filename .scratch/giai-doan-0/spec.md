@@ -6,7 +6,7 @@ Khu vực: ids, ingest, normalize, sink, storage, alertcase, siemctl, app, platf
 
 Kế hoạch gốc: [giai-doan-0.md](../../docs/ke-hoach/giai-doan-0.md). Quyết định: [ADR-0021](../../docs/adr/0021-kafka-la-diem-ben.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0036](../../docs/adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](../../docs/adr/0037-mot-engine-va-fsync.md), [0038](../../docs/adr/0038-kafka-4-3-2.md). Số đo: [báo cáo ngày 23/12/2026](../../docs/nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md).
 
-`ready-for-agent` ở đây nghĩa là đủ để viết LLD 02 và tách ticket. **Chưa viết mã** cho tới khi ddevtk duyệt LLD và ticket.
+Thiết kế chi tiết: [LLD 02](../../docs/thiet-ke/02-chot-hop-dong-du-lieu.md), chờ ddevtk duyệt. **Chưa viết mã** cho tới khi LLD và danh sách ticket được duyệt.
 
 ## Tiêu chí thoát
 
@@ -179,7 +179,7 @@ Người dùng cuối chưa thấy màn hình hay lệnh mới nào. Người v�
 - Test chỉ chạm Kafka qua client của bộ thử hoặc của sản phẩm; linter cấm tạo client trần.
 - CI chạy tay nhận số lần lặp, mọi lần nằm trong một lượt chạy.
 
-**Thêm một cấu hình mới: tiền tố tên topic (chờ ddevtk xác nhận).** Kế hoạch chưa có phần này. Hôm nay tên topic và nhóm đọc là hằng số trong mã, nên hai bài thử chạy cả chương trình sẽ giẫm lên nhau trên lab dùng chung. `kafka.topic_prefix`, mặc định rỗng, áp cho mọi tên topic và nhóm đọc, ở cả `siem-go` lẫn `siemctl`. Nó thay cho các trường đè tên topic đang rải ở từng target. **Cái mất:** thêm một khoá cấu hình; đặt lệch giữa hai chương trình thì tiến trình báo thiếu topic và không chạy.
+**Thêm một cấu hình mới: tiền tố tên topic (ddevtk nhận, 23/12/2026).** Hôm nay tên topic và nhóm đọc là hằng số trong mã, nên hai bài thử chạy cả chương trình sẽ giẫm lên nhau trên lab dùng chung. `kafka.topic_prefix`, mặc định rỗng, áp cho mọi tên topic và nhóm đọc, ở cả `siem-go` lẫn `siemctl`. Nó thay cho các trường đè tên topic đang rải ở từng target. **Cái mất:** thêm một khoá cấu hình; đặt lệch giữa hai chương trình thì tiến trình báo thiếu topic và không chạy.
 
 ## Quyết định về test
 
@@ -193,8 +193,8 @@ Người dùng cuối chưa thấy màn hình hay lệnh mới nào. Người v�
 | **2. Từng target** | Vào: bản ghi trong topic riêng. Ra: kho, topic kế tiếp, offset đã commit | Chỗ phải giết đúng giữa hai bước: tiêu chí 3, 4; story 27–32, 38–40 | Có đủ cho cả bốn target, gồm cách tự `kill -9` tiến trình con |
 | **3. Công thức định danh** | Vào: các phần. Ra: mã | Tiêu chí 7; story 1–8 | Có, phải viết lại theo công thức mới |
 
-- Chỗ 1 là mới về cách dùng, không phải về mã: không thêm interface nào vào sản phẩm ngoài tiền tố topic. Mỗi bài có tiền tố topic, database ClickHouse và database PostgreSQL riêng.
-- Ba bản proxy TCP đang nằm rải ở test của `ingest`, `sink`, `alertcase` gộp thành một trong bộ thử. "Kafka nghẽn" là proxy giữ kết nối mà không chuyển byte; "Kafka chết" là cắt kết nối. Không dừng broker của lab, vì các bài khác đang dùng.
+- Chỗ 1 là mới về cách dùng, không phải về mã: sản phẩm chỉ thêm tiền tố topic, và một tuỳ chọn thay cách nối tới Kafka mà chỉ test dùng. Mỗi bài có tiền tố topic, database ClickHouse và database PostgreSQL riêng.
+- Ba bản proxy TCP đang nằm rải ở test của `ingest`, `sink`, `alertcase` gộp thành một trong bộ thử. Riêng Kafka thì proxy không chen vào giữa được, vì client nối thẳng tới địa chỉ broker quảng bá; bài thử chèn ở chỗ quay số. "Nghẽn" là giữ kết nối mà không chuyển byte; "chết" là cắt kết nối. Không dừng broker của lab, vì các bài khác đang dùng.
 - Phần có thời gian (`/readyz` sau 60 giây nghẽn) thử thêm bằng đồng hồ giả của `testing/synctest`.
 - Ghép độ dài thử bằng fuzz: hai dãy phần khác nhau không ra cùng chuỗi byte.
 - Công thức dung lượng Kafka thử dạng bảng với bốn hàng ở khối 0.5 của kế hoạch.
@@ -225,7 +225,7 @@ Người dùng cuối chưa thấy màn hình hay lệnh mới nào. Người v�
 ## Ghi thêm
 
 - **Chỗ yếu đã được ddevtk chấp nhận ngày 23/12/2026** nằm ở mục 9 của kế hoạch. Nặng nhất: tới 2.2, kho chết lâu hơn thời gian Kafka giữ được thì log đã nhận bị xoá.
-- **Thứ tự làm:** 0.7 (CI), 0.2 (định danh), 0.1 (tenant và lược đồ), 0.3, 0.4, 0.5, 0.6. Dự kiến 20 ticket. Bộ thử ở chỗ 1 dựng dần: phần bật chương trình với `install` ở 0.1, phần cho log đi hết đường khi tiền tố topic có ở 0.1, phần kiểm topic ở 0.5.
-- **Phải thử khi viết LLD 02:** khối gửi lại sau khi mới ghi được một trong hai phân vùng; xoá topic lúc `event-sink` đang tắt; mất điện sau khi mảnh cũ đã bị dọn; tài khoản chỉ có quyền ghi có đọc được cấu hình bảng để kiểm fsync không.
+- **Thứ tự làm:** 24 ticket, bảng ở [mục 8 của LLD 02](../../docs/thiet-ke/02-chot-hop-dong-du-lieu.md#8-chuyển-đổi). Bài thử ở chỗ 1 viết sớm, trên mã cũ, để canh cả đợt sửa phía sau.
+- **Bốn điều phải thử khi viết LLD 02 đã thử xong:** [báo cáo](../../docs/nghien-cuu/2026-12-23-do-khi-viet-lld-02.md). Một điều đổi thiết kế: phải bật thêm fsync cho lúc gộp mảnh.
 - **Việc xong chung cho mọi ticket:** theo `CLAUDE.md`, gồm bài học Go trong cùng commit, comment đầy đủ, sửa LLD và bảng gói khi khác, cập nhật mô hình đe doạ khi chạm biên tin cậy.
 - **Nợ được trả:** TD-02, TD-17 đến TD-23, TD-25.

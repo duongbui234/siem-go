@@ -55,7 +55,7 @@ Cấu hình `install.profile`: `single` (một máy), `lab` (ba bản trên mộ
 
 ### 3.3 Kafka
 
-Năm topic và số partition theo [ADR-0021](../adr/0021-kafka-la-diem-ben.md): `ingest.raw`, `events.norm`, `alert`, `ingest.raw.dlq`, `events.norm.dlq`. Nhóm đọc: `normalizer`, `event-sink` (đang có, giữ nguyên tên), `matcher` (3B.4), `jobs` đọc `alert` (3B.4). Nhóm `alert-case` cũ bị bỏ ở 1.9.
+Năm topic và số partition theo [ADR-0021](../adr/0021-kafka-la-diem-ben.md): `ingest.raw`, `events.norm`, `alert`, `ingest.raw.dlq`, `events.norm.dlq`. Nhóm đọc: `normalizer`, `event-sink` (đang có, giữ nguyên tên), `matcher` (3B.4), `jobs` đọc `alert` (3B.4). Nhóm `alert-case` cũ bị bỏ ở 1.9. Cấu hình `kafka.topic_prefix` (mặc định rỗng, tạo ở giai đoạn 0) ghép trước mọi tên topic và nhóm đọc.
 
 | Ai ghi | Topic | Dừng khi |
 |---|---|---|

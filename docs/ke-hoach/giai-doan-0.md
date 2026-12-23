@@ -1,6 +1,6 @@
 # Giai đoạn 0: Chốt hợp đồng dữ liệu
 
-**Trạng thái:** Grill xong hai vòng, mọi câu đã chốt (ddevtk, 23/12/2026); [số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md). ADR-0036, 0037, 0038 đã duyệt cùng ngày. [Spec](../../.scratch/giai-doan-0/spec.md) đã viết; việc kế tiếp là LLD 02 và ticket. Chưa có mã.
+**Trạng thái:** Grill xong hai vòng, mọi câu đã chốt (ddevtk, 23/12/2026); [số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md). ADR-0036, 0037, 0038 đã duyệt cùng ngày. [Spec](../../.scratch/giai-doan-0/spec.md) và [LLD 02](../thiet-ke/02-chot-hop-dong-du-lieu.md) đã viết, LLD chờ duyệt. Chưa có mã. Chỗ nào LLD khác tệp này thì theo LLD.
 
 **Cần xong trước:** không. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0025](../adr/0025-clickhouse-hai-ban-sao.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](../adr/0037-mot-engine-va-fsync.md), [0038](../adr/0038-kafka-4-3-2.md). **Tag khi xong:** không có.
 
@@ -125,7 +125,7 @@ Bắt đầu từ 0.7, vì mọi khối sau dựa vào CI để biết mình có
 | 0.5 | Topic và kiểu cài | Giảm partition là phải tạo topic mới; `events.norm` đang giữ 24 giờ, kho chết lâu hơn là mất | 0.1, 0.4, G0-12, G0-13 | TD-18, TD-21 | 4 |
 | 0.6 | `/readyz` | Có ba bản `ingest` thì Kafka nghẽn làm cả ba cùng bị loại | 0.5 | TD-19 | 2 |
 
-Tổng 20 ticket, sau khi LLD 02 được duyệt.
+LLD 02 tách thành 24 ticket, thứ tự và lý do ở [mục 8 của nó](../thiet-ke/02-chot-hop-dong-du-lieu.md#8-chuyển-đổi).
 
 ### 0.7 CI đáng tin
 
@@ -343,10 +343,10 @@ INDEX idx_offset `offset` TYPE minmax GRANULARITY 1
 
 **Khi hỏng:**
 
-- `franz-go` thấy mã topic đổi thì khoá cứng: mọi lần đọc và ghi đều lỗi cho tới khi client được dựng lại. Tài liệu của nó khuyên không giữ client sống qua việc này, nên ta thoát với lỗi nêu tên topic và để bên quản lý tiến trình khởi động lại.
+- `franz-go` không đọc hay ghi nhầm sang topic mới, nhưng cũng không phải lúc nào cũng báo: topic bị xoá hơn 20 giây rồi mới tạo lại thì bên đọc im lặng mãi (đã đo). Nên siem-go tự hỏi lại mã topic mỗi 10 giây, thấy đổi thì thoát với lỗi nêu tên topic và để bên quản lý tiến trình khởi động lại.
 - Phía ghi cũng vậy. Không xử lý thì `ingest` vẫn đọc socket mà mọi bản ghi syslog sau đó mất, chỉ còn một số đếm; còn `normalizer` thử lại mãi.
 - Topic bị xoá mà chưa ai tạo lại: `UnknownTopicRetries(-1)` của 0.7 khiến bên ghi chờ, bộ đệm đầy rồi `ingest` ngừng đọc socket. Không bỏ bản ghi nào.
-- Offset đã commit: log broker trên CI cho thấy Kafka xoá chúng khi topic bị xoá, nên lần chạy sau đọc từ đầu topic mới.
+- Offset đã commit: Kafka xoá chúng khi topic bị xoá và từ chối commit tới muộn (đã đo), nên lần chạy sau đọc từ đầu topic mới.
 - **Cái mất:** bản ghi chưa đọc của topic cũ mất cùng topic. Không token nào cứu được; đó là lệnh xoá dữ liệu.
 
 **Test:** `TestSink_TopicRecreated`: ghi 100 dòng, xoá và tạo lại topic cùng tên, ghi 100 dòng khác ở cùng offset, kho có đủ 200. `TestIngest_TopicRecreated` và `TestNormalizer_OutputTopicRecreated`: tiến trình thoát, lỗi nêu tên topic. `TestSink_RefillTokenAccepted`: cùng khối, số lần đọc bù 1, ClickHouse nhận. `TestSink_KilledAfterInsert` (đang có) vẫn xanh: cùng khối, cùng token, bị bỏ.
@@ -370,6 +370,8 @@ install:
   design_eps: 5       # tải thiết kế, và
   design_log_bytes: 310   # độ dài trung bình một dòng log: hai số để tính retention.bytes
   accept_ids: []      # mã bản cài lạ mà người vận hành cho qua, ADR-0036 mục 8
+kafka:
+  topic_prefix: ""    # ghép trước mọi tên topic và nhóm đọc; để nhiều bản cài hay nhiều bài thử dùng chung một Kafka
 ```
 
 | Topic | Partition | Khoá | Giữ |
@@ -377,11 +379,11 @@ install:
 | `ingest.raw` | 12 | Không có, với cả HTTP và syslog; producer rải đều theo từng lô | 72 giờ theo byte, tối đa 7 ngày |
 | `events.norm` | 12 | Như bản ghi vào; `normalizer` chỉ định **đúng số partition** của bản ghi vào | Như trên |
 | `alert` | 6 | Khoá cảnh báo | 7 ngày, tối đa 8 MB mỗi partition ở lab, 1 GB ở 1.000 EPS |
-| `ingest.raw.dlq`, `events.norm.dlq` | 3 | Khoá cũ | 14 ngày, tối đa 16 MB mỗi partition ở lab, 2 GB ở 1.000 EPS |
+| `ingest.raw.dlq`, `events.norm.dlq` | 3 | Như bản ghi vào: không có thì rải | 14 ngày, tối đa 16 MB mỗi partition ở lab, 2 GB ở 1.000 EPS |
 
 Topic lỗi có trần byte vì parser hỏng là **mọi** bản ghi chảy vào đó. **Cái mất:** đầy thì bản ghi lỗi cũ nhất bị xoá trước 14 ngày; số đếm vẫn còn, và đối soát (2.1) báo thành khoảng hở.
 
-`normalizer` dùng chung một producer cho `events.norm` và topic lỗi, nên cách chọn partition phải khai **theo topic**: chỉ định đúng số cho `events.norm`, băm khoá cho topic lỗi. Dùng chung một cách thì bản ghi hỏng ở partition 11 trỏ vào partition không có của topic lỗi và kẹt cả lô.
+`normalizer` dùng chung một producer cho `events.norm` và topic lỗi, nên cách chọn partition phải khai **theo topic**: chỉ định đúng số cho `events.norm`, cách thường cho topic lỗi. Dùng chung một cách thì bản ghi hỏng ở partition 11 trỏ vào partition không có của topic lỗi và kẹt cả lô.
 
 `retention.bytes = design_eps × 259.200 giây × byte trên đĩa mỗi sự kiện ÷ 12`. Byte trên đĩa lấy từ [số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md#3-byte-trên-đĩa-kafka), với `L` là `design_log_bytes`:
 
@@ -420,12 +422,12 @@ Bỏ `sink.watermark` gồm: gói `internal/sink/watermark`, cổng chờ trư�
 
 **Khi hỏng:**
 
-- Kafka chết lúc khởi động: chưa kiểm được thì thử lại, không thoát, và `/readyz` vẫn 200. `ingest` mở cổng nhưng producer **chưa gửi** cho tới khi bước kiểm đạt; log chờ trong hàng đợi có trần. Không làm vậy thì Kafka vừa sống lại là log được ghi vào một topic một bản sao trước khi ai kịp kiểm.
+- Kafka chết lúc khởi động: chưa kiểm được thì thử lại, không thoát, và `/readyz` vẫn 200. `ingest` mở cổng, nhận kết nối nhưng **chưa đọc** cho tới khi bước kiểm đạt; log chờ ở phía người gửi. Không làm vậy thì Kafka vừa sống lại là log được ghi vào một topic một bản sao trước khi ai kịp kiểm.
 - Bản ghi quá 1 MiB ở `normalizer`: là lỗi dữ liệu, vào topic lỗi (chỉ lý do và vị trí, vì topic lỗi cùng trần). Hôm nay nó bị thử lại mãi và kẹt cả partition. Trần của client đặt bằng trần của broker.
 - Kafka chậm: bộ đệm producer có trần byte. Đầy thì syslog ngừng đọc socket, người gửi tự chờ.
 - Kiểu cài `single`: dòng log khởi động và `/readyz` ghi "bản cài này không chịu được mất máy".
 
-**Test:** `TestTopicCheck_RejectsWeakTopic_F14` (bảng: 1 bản sao, `min.insync.replicas=1`, sai số partition, giữ thiếu; mỗi hàng lỗi nêu tên topic, giá trị đang có, giá trị cần); `TestNormalizer_KeepsPartition` và `TestNormalizer_BadRecordFromLastPartition` (bản ghi hỏng ở partition 11 vẫn vào topic lỗi, offset đi tiếp); `TestNormalizer_RecordTooLarge`; `TestIngest_OneConnectionSpreads` (một kết nối syslog, 12 partition đều có bản ghi); `TestRetentionBytes` (bốn hàng của bảng trên, và thiếu một trong hai số thì lỗi); `TestProducer_BufferIsBounded_INV10`; `TestApp_KafkaDownAtStart` (bật lại với topic một bản sao: không bản ghi nào được ghi, tiến trình thoát).
+**Test:** `TestTopicCheck_RejectsWeakTopic_F14` (bảng: 1 bản sao, `min.insync.replicas=1`, sai số partition, giữ thiếu; mỗi hàng lỗi nêu tên topic, giá trị đang có, giá trị cần); `TestNormalizer_KeepsPartition` và `TestNormalizer_BadRecordFromLastPartition` (bản ghi hỏng ở partition 11 vẫn vào topic lỗi, offset đi tiếp); `TestNormalizer_RecordTooLarge`; `TestIngest_OneConnectionSpreads` (một kết nối syslog gửi khoảng 4 MB, ít nhất 10 trong 12 partition có bản ghi); `TestRetentionBytes` (bốn hàng của bảng trên, và thiếu một trong hai số thì lỗi); `TestProducer_BufferIsBounded_INV10`; `TestApp_KafkaDownAtStart` (bật lại với topic một bản sao: không bản ghi nào được ghi, tiến trình thoát).
 
 **Bài học Go:** struct và slice làm bảng cấu hình thay cho script shell; phép tính có kiểu bắt được nhầm đơn vị.
 
@@ -505,13 +507,13 @@ Bài 2 không chứng minh hết chập chờn: một lỗi xảy ra 1 trên 10 
 | Ba cột vị trí tốn bao nhiêu, chỉ mục trên `offset` có ích không? | 2,2 byte mỗi dòng; bỏ được 97% số dòng | Giữ thiết kế 0.3 |
 | `buf` mức `WIRE_JSON` cho xoá trường đã giữ chỗ? | Có; quên giữ chỗ thì báo lỗi | Giữ thiết kế 0.1 |
 
-**Còn phải thử khi viết LLD:**
+**Đã thử khi viết LLD 02**, cùng ngày, [báo cáo riêng](../nghien-cuu/2026-12-23-do-khi-viet-lld-02.md):
 
-| Câu hỏi | Cách thử | Kết quả nào thì đổi thiết kế |
+| Câu hỏi | Kết quả | Dẫn tới |
 |---|---|---|
-| Khối gửi lại sau khi đã ghi được một trong hai phân vùng | Chết giữa hai mảnh, gửi lại cùng token | Mảnh đã có bị nhân đôi: cắt khối theo ngày nhận trước khi INSERT |
-| Xoá topic lúc `event-sink` đang tắt | Commit, tắt, xoá, tạo lại, bật | Offset cũ còn: đọc sẽ nhảy cóc, phải so `topic_id` với metadata của commit |
-| Mất điện khi mảnh cũ đã bị dọn sau lúc gộp (quá 8 phút) | Ghi, chờ gộp và dọn, cắt điện | Mất dữ liệu: bật thêm fsync cho lúc gộp |
+| Khối gửi lại sau khi đã ghi được một phần phân vùng | Đủ, không trùng, kể cả khi `kill -9` giữa INSERT | Giữ thiết kế |
+| Xoá topic lúc `event-sink` đang tắt | Kafka xoá luôn offset; bật lại thì đọc đủ từ đầu | Giữ thiết kế |
+| Mất điện khi mảnh cũ đã bị dọn sau lúc gộp | Mất toàn bộ phần đã gộp; bật fsync cho lúc gộp thì mất 0 | Thêm `min_rows_to_fsync_after_merge = 1` |
 
 ## 9. Câu cần chốt khi grill
 

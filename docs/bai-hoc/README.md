@@ -8,6 +8,33 @@ Người đọc: biết TypeScript và NestJS, đang học Go. `docs/hoc/` là t
 
 Chưa có bài nào. Danh sách của mỗi giai đoạn được chốt cùng LLD và ticket của nó; khái niệm Go của từng khối ở mục 5 của tệp giai đoạn trong [ke-hoach/](../ke-hoach/README.md). Bài nằm ở `docs/bai-hoc/giai-doan-N/`, xuất hiện cùng commit với mã của ticket.
 
+**Giai đoạn 0**, dự kiến, chốt cùng [LLD 02](../thiet-ke/02-chot-hop-dong-du-lieu.md). Số bài là số ticket. Ticket 01 và 03 chỉ có cấu hình nên không có bài.
+
+| Bài | Khái niệm chính |
+|---|---|
+| 02 `tim-goc-truoc-khi-cho` | Đọc log tìm gốc; `t.Helper`, `t.Cleanup`; tuỳ chọn dạng hàm |
+| 04 `chay-ca-chuong-trinh-trong-test` | `main` mỏng, `Run(ctx, args, env)`; build tag; bọc một `net.Conn` |
+| 05 `tat-em` | `context`, `sync.WaitGroup`, ai đợi ai lúc tắt |
+| 06 `byte-va-bam` | `encoding/binary`, `append`, `hash.Hash` là `io.Writer`, golden test, fuzz |
+| 07 `kieu-rieng` | Kiểu riêng so với kiểu theo hình dạng của TypeScript; slice dùng chung bộ nhớ, `slices.SortFunc` |
+| 08 `cau-hinh-va-ham-quyet-dinh` | Thẻ struct, `errors.Join`, tách phần quyết định thành hàm thuần, test dạng bảng |
+| 09 `protobuf-va-zero-value` | Mã sinh từ protobuf, zero value, kiểu lỗi riêng và `errors.As` |
+| 10 `refactor-theo-trinh-bien-dich` | Đổi chữ ký ở gói dưới cùng rồi đi theo lỗi của `go build` |
+| 11 `vong-thu-lai` | `select` với `ctx.Done()`, `time.Timer`, giãn cách tăng dần |
+| 12 `json-va-netip` | `json.RawMessage`, `utf8`, `netip.Addr` |
+| 13 `giao-dich-pgx` | Giao dịch, `ON CONFLICT`, ràng buộc hoãn |
+| 14 `suc-ep-nguoc` | `sync.Mutex`, `sync.Cond`, giữ chỗ theo byte |
+| 15 `xoa-ma-an-toan` | Đồ thị import, `go vet`, `unused`, `reserved` trong protobuf |
+| 16 `mang-va-slice` | `[16]byte` là giá trị, làm khoá map được; slice thì không |
+| 17 `giet-tien-trinh-that` | `os/exec`, tín hiệu, test tự chạy lại chính nó |
+| 18 `ghi-lai-khong-nhan-doi` | Hàm tất định, idempotent, ranh giới khối |
+| 19 `loi-canh-gac` | `errors.Is`, lỗi canh gác, goroutine canh và cách nó dừng cả tiến trình |
+| 20 `bang-du-lieu-thay-script` | Struct và slice làm bảng cấu hình, đơn vị trong kiểu |
+| 21 `dong-kenh-la-phat-tin` | `close(chan)` báo cho mọi goroutine cùng lúc |
+| 22 `loi-tung-phan-tu` | Kết quả theo từng phần tử, closure làm cách chọn partition |
+| 23 `trang-thai-dung-chung` | `atomic` và `sync.Mutex`, `encoding/json` với struct |
+| 24 `synctest` | Đồng hồ giả, `synctest.Wait` |
+
 Bảng dưới là dự kiến của kế hoạch cũ ("lát cắt 1", đã ngừng 22/12/2026). Phần lớn khái niệm dùng lại ở giai đoạn 0 và 1, số bài sẽ khác.
 
 | Bài | Khái niệm chính |
