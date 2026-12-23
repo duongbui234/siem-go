@@ -50,6 +50,8 @@ func readN(t *testing.T, group, topic string, n int) []*kgo.Record {
 	return got
 }
 
+// TestService_IngestRawToEventsNorm: ba dòng log và một bản ghi hỏng đi vào ingest.raw, ra ba sự
+// kiện ở events.norm (giữ khoá và event_id) và một bản ở DLQ; nhóm đọc commit hết cả bốn.
 func TestService_IngestRawToEventsNorm(t *testing.T) {
 	t.Parallel()
 	in, out, dlq := testkit.Topic(t, 2), testkit.Topic(t, 2), testkit.Topic(t, 1)

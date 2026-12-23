@@ -32,13 +32,15 @@ const (
 
 // Gate là công tắc của một đường mạng giả: thông, nghẽn, cắt. Dùng đồng thời được.
 type Gate struct {
+	wg sync.WaitGroup // đếm goroutine nhận và chép; close chờ nó
+
+	// mu bảo vệ các trường dưới
 	mu        sync.Mutex
 	mode      gateMode
 	changed   chan struct{} // đóng rồi thay mới mỗi lần đổi mode, để goroutine đang chờ thức dậy
 	conns     map[net.Conn]struct{}
 	listeners []net.Listener
 	closed    bool // đã dọn: không mở thêm cổng
-	wg        sync.WaitGroup
 }
 
 // newGate trả công tắc đang thông và đăng ký dọn nó khi test xong.
@@ -213,6 +215,7 @@ func (p *Proxy) Addr() string { return p.addr }
 type Dialer struct {
 	*Gate
 
+	// mu bảo vệ các trường dưới
 	mu      sync.Mutex
 	proxies map[string]string // địa chỉ thật → địa chỉ proxy trên máy này
 }

@@ -27,20 +27,20 @@ const (
 	sep    = "|"
 )
 
-// EventID là 16 byte đầu SHA-256 của chuỗi theo kênh (06-1 mục 3.1);
+// EventID là 16 byte đầu SHA-256 của chuỗi theo kênh;
 // FixedString(16) ở ClickHouse, bytes 16 byte trong protobuf.
 type EventID [16]byte
 
 // String trả hex chữ thường 32 ký tự, dạng hiển thị ở API và log.
 func (id EventID) String() string { return hex.EncodeToString(id[:]) }
 
-// SignalID là 16 byte đầu SHA-256 của chuỗi tín hiệu (06-10 mục 2.4).
+// SignalID là 16 byte đầu SHA-256 của chuỗi tín hiệu.
 type SignalID [16]byte
 
 // String trả hex chữ thường 32 ký tự.
 func (id SignalID) String() string { return hex.EncodeToString(id[:]) }
 
-// SyslogEventID tính event_id cho kênh syslog (UDP, TCP, TLS, RELP) ở Ingest Gateway (L2):
+// SyslogEventID tính event_id cho kênh syslog (UDP, TCP, TLS, RELP) ở Ingest Gateway:
 // siem-v1|syslog|{tenant_id}|{source_id}|{connection_id}|{record_index}.
 // Trả ErrComponent khi sourceID hay connectionID chứa "|".
 func SyslogEventID(t tenant.ID, sourceID, connectionID string, recordIndex uint64) (EventID, error) {
@@ -51,7 +51,7 @@ func SyslogEventID(t tenant.ID, sourceID, connectionID string, recordIndex uint6
 	return EventID(sum16(s)), nil
 }
 
-// NewSignalID tính signal_id cho một lần luật khớp, ở Emitter (06-10 mục 9):
+// NewSignalID tính signal_id cho một lần luật khớp, ở Emitter:
 // siem-v1|signal|{tenant_id}|{rule_id}|{rule_version}|{entity_key}|{anchor}.
 // anchor là event_id hex với luật một sự kiện, window_start RFC 3339 UTC với luật gộp.
 func NewSignalID(t tenant.ID, ruleID string, ruleVersion uint32, entityKey, anchor string) (SignalID, error) {
@@ -62,7 +62,7 @@ func NewSignalID(t tenant.ID, ruleID string, ruleVersion uint32, entityKey, anch
 	return SignalID(sum16(s)), nil
 }
 
-// NewAlertID tính alert_id, hex SHA-256 đủ 64 ký tự (06-1 mục 3.3), ở Emitter:
+// NewAlertID tính alert_id, hex SHA-256 đủ 64 ký tự, ở Emitter:
 // siem-v1|alert|{tenant_id}|{rule_id}|{rule_version}|{entity_key}|{window_start}.
 // windowStart được đưa về UTC trước khi định dạng, để múi giờ của máy chạy không đổi định danh.
 func NewAlertID(t tenant.ID, ruleID string, ruleVersion uint32, entityKey string, windowStart time.Time) (string, error) {
@@ -85,8 +85,8 @@ func join(kind string, parts ...string) (string, error) {
 	return prefix + sep + kind + sep + strings.Join(parts, sep), nil
 }
 
-// sum16 là 16 byte đầu SHA-256 của s: 128 bit đủ cho bỏ trùng trong một tenant
-// (06-1 mục 3.1), và cột không nén được nên ngắn hơn là rẻ hơn.
+// sum16 là 16 byte đầu SHA-256 của s: 128 bit đủ cho bỏ trùng trong một tenant,
+// và cột không nén được nên ngắn hơn là rẻ hơn.
 func sum16(s string) [16]byte {
 	sum := sha256.Sum256([]byte(s))
 	var out [16]byte

@@ -55,6 +55,9 @@ type world struct {
 	search                *chquery.Client
 }
 
+// newWorld dựng phần riêng của một bài: database ClickHouse, topic nguồn partitions partition, topic
+// DLQ, tên nhóm đọc và các client để soi kết quả. Ràng buộc CHECK no_poison cho bài tạo được lỗi dữ
+// liệu thật của máy chủ. Mọi thứ được dọn bằng t.Cleanup.
 func newWorld(t *testing.T, partitions int32) *world {
 	t.Helper()
 	w := &world{
@@ -114,6 +117,8 @@ func poisonAt(offsets ...int64) func(int64) string {
 	}
 }
 
+// config trả cấu hình sink trỏ vào topic, nhóm và database của bài. Trả bản mới mỗi lần, bài cần
+// khác đi (cỡ lô, địa chỉ kho) thì sửa bản nhận được.
 func (w *world) config() sink.Config {
 	return sink.Config{
 		Kafka:      kafkax.Config{Brokers: testkit.KafkaBrokers(), ClientID: "sink-test"},

@@ -372,6 +372,7 @@ func drained(t *testing.T, adm *kadm.Client, group, topic string) bool {
 
 // syncBuffer gom log của siem-go: nhiều goroutine ghi trong lúc test đọc, nên cần khoá.
 type syncBuffer struct {
+	// mu bảo vệ các trường dưới
 	mu sync.Mutex
 	b  bytes.Buffer
 }

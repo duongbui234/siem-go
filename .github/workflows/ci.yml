@@ -41,7 +41,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
-          REPEAT: ${{ inputs.repeat || 1 }}
+          REPEAT: ${{ inputs.repeat }} # rỗng khi push; ci-plan.sh lấy 1
         run: scripts/ci-plan.sh
 
   check:

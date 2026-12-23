@@ -216,6 +216,9 @@ type env struct {
 	adm   *kadm.Client
 }
 
+// newEnv dựng phần riêng của một bài: database PostgreSQL đã migrate, topic cảnh báo partitions
+// partition, nhóm đọc tên ngẫu nhiên, và một producer để bài tự đặt cảnh báo vào topic. Mọi thứ được
+// dọn bằng t.Cleanup.
 func newEnv(t *testing.T, partitions int32) *env {
 	t.Helper()
 	admin := testkit.MigratedPostgres(t)

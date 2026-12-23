@@ -63,7 +63,9 @@ type Producer struct{ cl *kgo.Client }
 //
 // Broker chưa biết topic thì bản ghi chờ, không lỗi: ngay sau khi tạo topic có broker chưa kịp biết
 // nó (TD-22), và bỏ bản ghi ở đó là mất log đã nhận. Người gọi muốn thôi chờ thì huỷ ctx hoặc
-// Close. Cái mất: tên topic gõ sai không còn thành lỗi mà thành chờ.
+// Close. Trong lúc chờ topic, franz-go chỉ canh ctx của bản ghi ĐẦU TIÊN đang chờ topic đó, và khi
+// ctx ấy hết thì mọi bản ghi cùng chờ đều lỗi theo. Cái mất: tên topic gõ sai không còn thành lỗi
+// mà thành chờ.
 func NewProducer(cfg Config) (*Producer, error) {
 	if len(cfg.Brokers) == 0 {
 		return nil, ErrNoBrokers

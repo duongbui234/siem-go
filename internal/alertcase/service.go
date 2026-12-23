@@ -53,6 +53,8 @@ type Config struct {
 	Topic, Group string
 }
 
+// validate kiểm cấu hình trong New, trước khi mở cổng hay kết nối nào. Gom mọi trường thiếu vào một
+// lỗi để người vận hành sửa một lượt. Chỉ kiểm có hay không, không thử kết nối.
 func (c Config) validate() error {
 	var errs []error
 	for _, f := range []struct {

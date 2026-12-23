@@ -1,5 +1,5 @@
 // Package errclass trả lời một câu hỏi cho mọi nơi phải quyết định thử lại, bỏ qua hay dừng:
-// lỗi này thuộc nhóm nào (quy-tac-code mục 3, LLD 06-12 mục 3). Phân loại theo kiểu lỗi, không
+// lỗi này thuộc nhóm nào (quy-tac-code mục 3). Phân loại theo kiểu lỗi, không
 // bao giờ theo chuỗi thông điệp, vì thông điệp đổi theo phiên bản thư viện và máy chủ.
 package errclass
 

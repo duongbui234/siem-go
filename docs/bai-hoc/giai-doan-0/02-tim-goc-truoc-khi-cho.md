@@ -54,7 +54,7 @@ for i, b := range cl.SeedBrokers() {              // i = 0: localhost:19092
 
 Trong 200 lần tạo liền trên lab, có 6 lần broker `19092` chưa biết topic ở câu hỏi đầu tiên. Đó là tỉ lệ làm CI đỏ lâu lâu một lần.
 
-Phía producer: ghi vào topic chưa có. Trước ticket này `franz-go` thử bốn lần rồi trả `UNKNOWN_TOPIC_OR_PARTITION` sau khoảng 1 giây, tức là **bỏ bản ghi**. Giờ `NewProducer` có `kgo.UnknownTopicRetries(-1)`: bản ghi nằm chờ tới khi topic có, hoặc người gọi huỷ `ctx`, hoặc `Close`.
+Phía producer: ghi vào topic chưa có. Trước ticket này `franz-go` thử bốn lần rồi trả `UNKNOWN_TOPIC_OR_PARTITION` sau khoảng 1 giây, tức là **bỏ bản ghi**. Giờ `NewProducer` có `kgo.UnknownTopicRetries(-1)`: bản ghi nằm chờ tới khi topic có, hoặc người gọi huỷ `ctx`, hoặc `Close`. Một chi tiết của `franz-go`: trong lúc chờ topic, nó chỉ canh `ctx` của bản ghi **đầu tiên** đang chờ topic đó.
 
 ## Khái niệm Go mới
 

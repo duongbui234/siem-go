@@ -18,7 +18,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
-// Seam: kafkax trên Kafka thật của lab (LLD 06-12 mục 8.1).
+// Seam: kafkax trên Kafka thật của lab.
 
 func records(topic string, n int) []*kgo.Record {
 	recs := make([]*kgo.Record, n)
@@ -158,8 +158,34 @@ func TestProducer_UnknownTopicThenCreated(t *testing.T) {
 	}
 }
 
+// Topic không có và sẽ không có: huỷ ctx thì ProduceSync thôi chờ và trả lỗi. Producer không còn tự
+// bỏ bản ghi vì thiếu topic, nên đây là đường ra của người gọi; tắt êm của normalizer và event-sink
+// dựa vào nó. ProduceSync chạy ở goroutine riêng để bài đỏ ngay thay vì treo khi lời hứa này sai.
+func TestProducer_UnknownTopicStopsOnCancel(t *testing.T) {
+	t.Parallel()
+	p := newProducer(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	time.AfterFunc(2*time.Second, cancel)
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- p.ProduceSync(ctx, records(testkit.Name(t, "missing"), 1)...) }()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("ProduceSync vào topic không có = %v, muốn context.Canceled", err)
+		}
+		if took := time.Since(start); took < 2*time.Second {
+			t.Errorf("trả về sau %v, trước khi ctx bị huỷ", took)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("ctx đã huỷ mà ProduceSync vẫn chờ topic")
+	}
+}
+
 // Close sau một Poll chưa Commit (rebalance đang bị chặn) trả về trong hạn của ctx, không treo:
-// tắt êm của target phụ thuộc vào điều này (LLD 06-12 mục 2.2).
+// tắt êm của target phụ thuộc vào điều này.
 func TestCloseAfterUncommittedPollIsBounded(t *testing.T) {
 	t.Parallel()
 	topic := testkit.Topic(t, 1)
@@ -223,7 +249,7 @@ func holdN(t *testing.T, c *kafkax.Consumer, n int) []*kgo.Record {
 	return got
 }
 
-// Event Sink ghi dải của lô vào metadata trước INSERT rồi có thể chết (LLD 06-5 mục 3.4): thành
+// Event Sink ghi dải của lô vào metadata trước INSERT rồi có thể chết: thành
 // viên kế tiếp phải đọc được đúng metadata đó, và đọc lại từ đúng offset đã commit.
 func TestCommitPositions_MetadataSurvivesRestart(t *testing.T) {
 	t.Parallel()

@@ -247,6 +247,8 @@ func (c Config) LogLevel() slog.Level {
 	return l
 }
 
+// validate kiểm các trường đã nạp; Load gọi nó trước khi cổng nào được mở. Gom mọi lỗi bằng
+// errors.Join để người vận hành sửa một lượt. Trường chỉ một target cần thì target tự kiểm ở New.
 func (c Config) validate() error {
 	var errs []error
 	var l slog.Level
