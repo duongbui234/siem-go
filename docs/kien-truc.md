@@ -1,6 +1,6 @@
 # Kiến trúc siem-go
 
-**Trạng thái:** Chờ duyệt. Viết lại 22/12/2026 theo hướng ddevtk chốt cùng ngày: sản phẩm có HA, giữ Kafka. Thay bản một máy đã duyệt trước đó trong ngày. Sửa 23/12/2026: thêm nội dung đi kèm và làm giàu (ADR-0032), dời bài cắt máy thật sang giai đoạn 7.
+**Trạng thái:** Chờ duyệt. Viết lại 22/12/2026 theo hướng ddevtk chốt cùng ngày: sản phẩm có HA, giữ Kafka. Thay bản một máy đã duyệt trước đó trong ngày. Sửa 23/12/2026: thêm nội dung đi kèm và làm giàu (ADR-0032), hành vi luật (ADR-0034), MCP (ADR-0035), dời bài cắt máy thật sang giai đoạn 7.
 
 siem-go nhận log, chuẩn hoá về [OCSF](adr/0002-ocsf-mo-hinh-su-kien.md), lưu, tìm kiếm, chạy luật và quản lý cảnh báo cho **một** tổ chức. Mục tiêu là một SIEM cài xong là dùng được, thiết kế để mất một máy bất kỳ vẫn chạy và không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)).
 
@@ -171,6 +171,8 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `casework` | Vụ việc | mới (06) |
 | `connector` | Kéo log từ dịch vụ đám mây, có mốc bền và quyền chạy | mới (06) |
 | `report` | Báo cáo PDF và CSV theo lịch | mới (06) |
+| `parsergen` | Sinh nháp parser YAML từ dòng chưa hiểu, không cần AI | mới (06) |
+| `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
 | `app` | Ghép target, vòng đời tiến trình, cổng quản trị | có |
 | `platform` | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, trợ giúp test | có |
 | `contract` | Mã sinh từ protobuf và mã lỗi công khai của API | có |
@@ -231,7 +233,7 @@ flowchart TB
 3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại.
 4. `detect`, `api`, `reconcile`, `archive`, `sink` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào.
 5. `match` không import `ingest` hay `storage`.
-6. `enrich` và `sigma` không gọi mạng; việc tải tệp nằm ở `lookup` và `jobs`, đi qua một bộ chặn địa chỉ nội bộ (T-37).
+6. `enrich`, `sigma` và `parsergen` không gọi mạng; việc tải tệp nằm ở `lookup` và `jobs`, đi qua một bộ chặn địa chỉ nội bộ (T-37).
 7. Không gói nào import `hoc/` ([ADR-0031](adr/0031-kho-clickhouse-va-nhanh-hoc.md)).
 
 Người quen NestJS: `app` đóng vai module gốc, nhưng việc "tiêm phụ thuộc" chỉ là truyền tham số cho hàm `New`. Không có container, không có decorator. Kiểu trong `storage` không khai nó thoả interface nào; trình biên dịch tự kiểm khi `app` truyền nó vào.
@@ -371,6 +373,9 @@ Thời gian đuổi kịp sau khi kho chết: chết `T` giờ, sức ghi gấp 
 | Kho sự kiện | [0001](adr/0001-clickhouse-kho-su-kien.md), [0025](adr/0025-clickhouse-hai-ban-sao.md), [0031](adr/0031-kho-clickhouse-va-nhanh-hoc.md) |
 | Lưu lâu dài, sao lưu | [0026](adr/0026-tang-luu-tru-va-sao-luu.md) |
 | Truy vấn | [0017](adr/0017-ngon-ngu-truy-van-mot-ngu-nghia.md) |
+| Lệnh và hàm của truy vấn | [0033](adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md) |
+| Luật là gì, tệp luật | [0034](adr/0034-hanh-vi-va-tep-luat.md) |
+| AI | [0035](adr/0035-ai-qua-mcp.md) |
 | Luật, parser, GeoIP, IP xấu, dashboard đi kèm | [0032](adr/0032-cai-xong-la-dung-duoc.md) |
 | Luật tức thời, luật theo lịch | [0022](adr/0022-luat-tuc-thoi-doc-kafka.md), [0027](adr/0027-luat-theo-lich-nhieu-ban.md) |
 | PostgreSQL | [0016](adr/0016-mot-schema-postgresql.md), [0028](adr/0028-postgresql-ba-may.md) |

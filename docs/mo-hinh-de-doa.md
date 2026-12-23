@@ -1,6 +1,6 @@
 # Mô hình đe doạ siem-go
 
-**Trạng thái:** Bản nền đã duyệt (ddevtk, 22/12/2026). Phần sửa theo ADR-0020 đến 0032 (B3, B4, B6, B7, B8, T-05, T-13, T-29 đến T-37, cột "Có từ") chờ duyệt.
+**Trạng thái:** Bản nền đã duyệt (ddevtk, 22/12/2026). Phần sửa theo ADR-0020 đến 0035 (B2, B3, B4, B6, B7, B8, T-05, T-13, T-29 đến T-39, cột "Có từ") chờ duyệt.
 
 Đây là nguồn duy nhất cho mã `T-xx`. Mã giữ nguyên từ bản trước vì test trong mã đang dùng chúng; mã đã bỏ không dùng lại. Ticket nào chạm một biên dưới đây thì cập nhật tài liệu này trong cùng commit.
 
@@ -9,7 +9,7 @@
 | Mã | Biên | Không tin gì |
 |---|---|---|
 | B1 | Nguồn log → `ingest` | Mọi byte của thân yêu cầu, độ dài khai báo, header. Chỉ tin nguồn mà token, chứng chỉ, hoặc cổng và địa chỉ đã khai chỉ ra |
-| B2 | Người dùng → `api` và web | Tham số, thân yêu cầu. Chỉ tin danh tính của phiên hoặc token |
+| B2 | Người dùng, và agent AI qua MCP → `api` và web | Tham số, thân yêu cầu, ý định của mô hình. Chỉ tin danh tính của phiên hoặc token, và đúng quyền của nó |
 | B3 | siem-go ↔ Kafka, ClickHouse, PostgreSQL | Mạng giữa chúng; dữ liệu đọc lên vẫn là nội dung log, tức vẫn không tin |
 | B4 | Nội dung → siem-go: luật, parser, dashboard, bảng tra, tệp GeoIP | Nội dung đi kèm tin theo chữ ký của bản phát hành. Tệp người dùng nhập và dữ liệu tải từ ngoài thì không tin: có trần, có kiểm, không chạy mã tuỳ ý |
 | B6 | siem-go → bên ngoài: webhook, email, nhà cung cấp OIDC, danh sách IP xấu, connector | Địa chỉ và phản hồi |
@@ -55,10 +55,12 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 | T-35 | S | B1 | Giả địa chỉ gửi của syslog UDP để bịa log cho nguồn khác | Không chặn hết được. Danh tính yếu phải được khai cho từng nguồn, sự kiện mang `source_auth`; khuyên dùng relay với TLS | Địa chỉ chưa khai bị bỏ và đếm | Giai đoạn 3 |
 | T-36 | T, D | B4, B6 | Danh sách IP xấu bị đầu độc: rỗng thì mất phát hiện, có `0.0.0.0/0` hay dải nội bộ thì mọi kết nối thành cảnh báo | Từ chối bản rỗng, bản mất quá nửa số dòng, dải rộng hơn /8, dải nội bộ; trần một triệu dòng; giữ bản cũ và báo động (ADR-0032) | `_T36` | Giai đoạn 3 |
 | T-37 | I, E | B6 | Người có quyền khai địa chỉ tải hoặc webhook trỏ nó vào mạng nội bộ, để đọc hoặc điều khiển thứ chỉ siem-go tới được (SSRF) | Kiểm địa chỉ IP **sau** khi phân giải tên và ở mỗi lần chuyển hướng; chặn loopback, mạng nội bộ, link-local; ngoại lệ phải khai trong cấu hình máy | `_T37` | Webhook giai đoạn 2; danh sách giai đoạn 3 |
+| T-38 | T, E | B1 → B2 | Nội dung log chứa lời dụ mô hình AI: đóng cảnh báo, tạo ngoại lệ, gửi dữ liệu đi | MCP không có công cụ nào đóng cảnh báo, bật luật hay đổi cấu hình; kết quả bọc trong khối "không phải chỉ dẫn"; khoá API hẹp; kiểm toán "qua MCP" (ADR-0035) | `_T38` | Giai đoạn 6 |
+| T-39 | I | B1 → B3 | Bí mật nằm trong dòng log (mật khẩu, token trong header) được lưu lâu và ai tìm cũng thấy | Che theo mẫu trước khi vào kho, bật sẵn, tắt được theo nguồn. Kafka giữ dòng gốc 72 giờ, sau mã hoá đĩa và mTLS | `_T39` | Giai đoạn 3 |
 
 Đã bỏ cùng phạm vi cũ: T-02, T-14, T-15, T-18, T-20 (đều về nhiều tenant hoặc collector từ xa), T-06 (xuất dữ liệu; xem lại ở giai đoạn 3).
 
-T-27 là lỗi có thật trong `internal/ids` hiện tại: tên đăng nhập nằm trong log do kẻ tấn công chọn, và `ErrComponent` làm mất cảnh báo. Sửa ở giai đoạn 0. Số T-29 đến T-35 đến từ kiến trúc HA, T-36 và T-37 từ nội dung đi kèm.
+T-27 là lỗi có thật trong `internal/ids` hiện tại: tên đăng nhập nằm trong log do kẻ tấn công chọn, và `ErrComponent` làm mất cảnh báo. Sửa ở giai đoạn 0. Số T-29 đến T-35 đến từ kiến trúc HA, T-36, T-37 và T-39 từ nội dung đi kèm, T-38 từ MCP.
 
 ## 3. Rủi ro chấp nhận
 

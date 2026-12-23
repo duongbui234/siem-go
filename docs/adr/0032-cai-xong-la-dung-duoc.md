@@ -5,7 +5,7 @@
 - **Người quyết định:** ddevtk
 - **Thay thế:** không
 
-**Đã chốt:** GeoIP, IP xấu, dashboard và kho luật phải đủ như nano bản mở. **Người viết chọn, cần xem:** danh sách IP xấu không đóng kèm mà người dùng tự bật, vì giấy phép; khoảng 20 parser ở 1.0, ít hơn khoảng 60 của nano; không làm phần tự sinh parser; GeoIP ghi vào sự kiện, còn IP xấu thì tra lúc khớp luật.
+**Đã chốt:** GeoIP, IP xấu, dashboard và kho luật phải đủ như nano bản mở. **Người viết chọn, cần xem:** danh sách IP xấu không đóng kèm mà người dùng tự bật, vì giấy phép; khoảng 20 parser ở 1.0, ít hơn 64 của nano; parser máy sinh phải có người duyệt mới chạy; GeoIP ghi vào sự kiện, còn IP xấu thì tra lúc khớp luật.
 
 ## Bối cảnh và vấn đề
 
@@ -79,7 +79,24 @@ Khoảng 20 loại ở 1.0, phủ sáu nhóm của TCVN 14733 điều 5.2.5:
 | Cơ sở dữ liệu | PostgreSQL, MySQL |
 | Ảo hoá, đám mây | Docker, Kubernetes audit, AWS CloudTrail |
 
-CEF, LEEF và JSON là định dạng chung nên phủ thêm nhiều thiết bị không có tên ở đây. Loại lạ vẫn vào kho nguyên văn (INV-04). Người dùng viết thêm parser bằng YAML, thử với dòng mẫu trên web trước khi bật.
+CEF, LEEF và JSON là định dạng chung nên phủ thêm nhiều thiết bị không có tên ở đây. Loại lạ vẫn vào kho nguyên văn (INV-04). Người dùng viết thêm parser bằng YAML, thử với dòng mẫu trên web trước khi bật. Ba connector ở giai đoạn 6 mang theo parser của mình: Microsoft 365, Google Workspace.
+
+**Các cổng kiểm**, dùng chung cho parser đi kèm, parser người dùng viết và parser máy sinh:
+
+1. Biên dịch được; chỉ dùng thao tác cho phép.
+2. Chạy với mẫu thật và với rác mà không panic, không vượt trần.
+3. Ra đủ trường bắt buộc của OCSF, đúng kiểu.
+4. Không sai nghĩa: không đảo nguồn với đích, tiến trình cha với con; giờ và loại hành động không phải hằng số; rác phải thành Base Event.
+5. Ánh xạ được phần lớn giá trị quan trọng (IP, người dùng, máy, tiến trình) có trong mẫu.
+6. Khi sửa: các mẫu cũ vẫn ra trường cũ.
+
+**Định dạng đổi:** mỗi nguồn có tỉ lệ dòng không hiểu và tỉ lệ khoá lạ; tăng vọt thì báo, kèm danh sách luật và dashboard đang dùng trường vừa mất.
+
+**Sinh nháp parser (giai đoạn 6):** từ các dòng chưa hiểu, siem-go nhận dạng JSON, khoá=giá trị, CEF, LEEF, syslog và sinh nháp YAML, không cần AI, không cần mạng. Nháp qua sáu cổng rồi **chờ người bấm**. nano tự đưa vào chạy; siem-go không, vì ánh xạ sai mà chạy ngay thì luật im lặng bỏ sót.
+
+**Bốn bước xử lý trong YAML của parser:** bỏ dòng, che trường, tách mảng thành nhiều sự kiện, lấy mẫu. Bỏ dòng và lấy mẫu là mất log có chủ ý, nên được đếm và hiện ở trang nguồn. **Múi giờ** đặt theo nguồn cho thiết bị ghi giờ không kèm múi; lệch từ 30 phút thì báo.
+
+**Bí mật trong dòng log** (`password=…`, `Authorization: Bearer …`): che theo mẫu trước khi vào kho, bật sẵn, tắt được theo nguồn (T-39). Kafka vẫn giữ dòng gốc 72 giờ.
 
 ### GeoIP: ghi vào sự kiện lúc chuẩn hoá
 
@@ -110,7 +127,8 @@ Ngược với GeoIP: danh sách xấu đổi mỗi giờ, nhãn ghi hôm qua th
 
 - Mỗi ô là một truy vấn của người dùng cộng kiểu vẽ: con số, đường theo thời gian, cột, bảng, bản đồ theo quốc gia, lưới ATT&CK. Không có đường đọc dữ liệu riêng, nên quyền và trần giống hệt ô tìm kiếm.
 - Hình vẽ là SVG do Go dựng, đúng ADR-0019. Bấm vào một cột thì mở đúng truy vấn đã lọc theo cột đó.
-- Có sẵn sáu trang: tổng quan, đăng nhập, mạng, máy chủ web, Windows, sức khoẻ nguồn log. Người dùng tự tạo, chép, chia sẻ, đổi chỗ các ô.
+- Có sẵn sáu trang: tổng quan, đăng nhập, mạng, máy chủ web, Windows, sức khoẻ nguồn log. Người dùng tự tạo, chép, chia sẻ, đổi chỗ các ô, xuất và nhập bằng tệp. Trang có **biến** (ví dụ chọn một máy ở trên cùng); giá trị biến luôn vào câu truy vấn như một hằng, không nối chuỗi.
+- **Hồ sơ một máy, một người, một IP:** dòng thời gian, cảnh báo, lần đầu thấy, thứ hay đi cùng. Mở được từ mọi chỗ có giá trị đó.
 - Ô chạy ở làn nền, kết quả dùng chung cho mọi người đang mở cùng trang và cùng quyền.
 
 ### Hệ quả
@@ -121,11 +139,11 @@ Ngược với GeoIP: danh sách xấu đổi mỗi giờ, nhãn ghi hôm qua th
 - Xấu: nội dung phải nuôi. Mỗi bản phát hành phải cập nhật SigmaHQ, ATT&CK, GeoIP.
 - Xấu: DB-IP Lite kém chính xác hơn bản trả tiền, nên vị trí chỉ là gợi ý, không dùng làm bằng chứng.
 - Xấu: sau khi cài, IP xấu vẫn trống cho tới khi người vận hành bật nguồn.
-- **Chưa bằng nano:** ít parser hơn, không tự sinh và tự sửa parser. Bù lại bằng định dạng chung và trang thử parser.
+- **Chưa bằng nano:** ít parser hơn; parser máy sinh phải chờ người duyệt.
 
 ### Xác nhận
 
-- F-21: CI chạy mọi luật và parser đi kèm với mẫu của nó; thiếu mẫu, thiếu mã ATT&CK hay thiếu tác giả thì đỏ.
+- F-21: CI chạy mọi luật và parser đi kèm với mẫu của nó; thiếu mẫu, thiếu mã ATT&CK hay thiếu tác giả thì đỏ. Parser phải qua sáu cổng.
 - F-22: CI kiểm mọi tệp trong `content/` có giấy phép nằm trong danh sách cho phép.
 - `_INV08`: cùng dữ liệu, cùng bảng tra, `matcher`, bộ tính Go và ClickHouse cho cùng tập khớp.
 - `_INV15`: tệp GeoIP bị cắt đôi, mọi nguồn danh sách trả lỗi; log vẫn vào kho.

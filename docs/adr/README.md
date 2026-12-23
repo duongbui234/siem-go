@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 23/12/2026 (2):** thêm ADR-0033 đến 0035 (Đề xuất) sau khi đọc hết tài liệu chính thức của nano; sửa thẳng ADR-0020 và 0032 theo đó.
+
 **Thay đổi 23/12/2026:** thêm ADR-0032 (Đề xuất). ADR-0020 và 0030, còn ở trạng thái Đề xuất, sửa thẳng: thêm tính năng cho ngang nano bản mở, dời việc cắt máy thật ra sau 1.0.
 
 **Thay đổi 22/12/2026 (3):** thêm ADR-0020 đến 0031 (Đề xuất) theo hướng sản phẩm HA giữ Kafka mà ddevtk chốt cùng ngày. Khi được duyệt, chúng thay ADR-0011, 0012, 0013, 0014, 0015, 0018. Trong lúc chờ, không viết mã theo hướng nào.
@@ -63,6 +65,9 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0030](0030-ba-mien-loi-hai-kieu-cai.md) | Ba miền lỗi, hai kiểu cài, chỉ hứa điều đã thử | Đề xuất (22/12/2026, sửa 23/12/2026) | INV-13 |
 | [0031](0031-kho-clickhouse-va-nhanh-hoc.md) | Một kho là ClickHouse; WAL và kho cột tự viết là nhánh học | Đề xuất (22/12/2026) | INV-08, NFR-21 |
 | [0032](0032-cai-xong-la-dung-duoc.md) | Cài xong là dùng được: luật, parser, GeoIP, danh sách xấu và dashboard đi kèm | Đề xuất (23/12/2026) | INV-08, T-13, T-36, T-37 |
+| [0033](0033-lenh-va-ham-cua-ngon-ngu-truy-van.md) | Phép so, 25 lệnh và hàm của ngôn ngữ truy vấn ở 1.0 | Đề xuất (23/12/2026) | ADR-0017 |
+| [0034](0034-hanh-vi-va-tep-luat.md) | Bốn chế độ của luật, tín hiệu, ngoại lệ, trần, tệp luật trong Git | Đề xuất (23/12/2026) | ADR-0022, 0027 |
+| [0035](0035-ai-qua-mcp.md) | AI qua MCP; siem-go không tự gọi nhà cung cấp AI ở 1.0 | Đề xuất (23/12/2026) | ADR-0020 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực dù ADR mới được duyệt hay không. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 

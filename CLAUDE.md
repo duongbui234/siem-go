@@ -16,7 +16,7 @@ Chọn cách nào yếu hơn về HA, độ bền hay tính năng thì nói riê
 
 ## Giấy phép: không mở mã nguồn nano
 
-nano là AGPL-3.0, siem-go là MIT. Không đọc, không chép mã nguồn nano, kể cả qua công cụ tìm kiếm. Chỉ dùng báo cáo `docs/nghien-cuu/2026-12-22-nano-dung-lai-bang-go.md`. Báo cáo thiếu thì tự thiết kế và ghi lý do.
+nano là AGPL-3.0, siem-go là MIT. Không đọc, không chép mã nguồn nano, kể cả qua công cụ tìm kiếm. **Tài liệu công khai** ở nano.rs/docs thì được đọc (ddevtk, 23/12/2026), nhưng viết lại bằng lời của mình và không chép luật, parser, cấu hình mẫu ở đó. Dùng báo cáo có sẵn trước: `docs/nghien-cuu/2026-12-23-nano-tai-lieu-chinh-thuc.md` và `docs/nghien-cuu/2026-12-22-nano-dung-lai-bang-go.md`. Báo cáo thiếu thì tự thiết kế và ghi lý do.
 
 ## Thiết kế trước mã
 

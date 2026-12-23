@@ -150,8 +150,28 @@ _Tránh_: gap (trong văn bản tiếng Việt), lỗi
 _Tránh_: entity (trong văn bản tiếng Việt), đối tượng
 
 **Tín hiệu**:
-Một lần luật khớp được ghi lại mà chưa thành cảnh báo.
+Một lần luật khớp được ghi lại, dù sau đó nó có thành cảnh báo hay không.
 _Tránh_: finding, match
+
+**Chế độ của luật**:
+Nháp, chỉ ghi nhận, cảnh báo, tạm dừng. "Chỉ ghi nhận" là luật chạy và ghi tín hiệu mà không báo ai.
+_Tránh_: staging, live, enabled
+
+**Thời gian nguội**:
+Khoảng thời gian sau một cảnh báo mà cùng luật, cùng thực thể không sinh cảnh báo mới. Tín hiệu vẫn được ghi.
+_Tránh_: cooldown, throttle (trong văn bản tiếng Việt)
+
+**Ngoại lệ**:
+Điều kiện chặn cảnh báo, có lý do, người tạo và hạn dùng. Chặn cảnh báo chứ không chặn tín hiệu.
+_Tránh_: whitelist, suppression, sửa truy vấn để loại trừ
+
+**Lần đầu thấy**:
+Lúc một giá trị (tên miền, IP, băm tệp) xuất hiện lần đầu trong bản cài này.
+_Tránh_: prevalence, độ hiếm
+
+**Điểm rủi ro**:
+Tổng điểm các tín hiệu của một thực thể trong một khoảng thời gian, điểm cũ nhẹ dần.
+_Tránh_: risk score (trong văn bản tiếng Việt), mức nghiêm trọng (đó là của luật)
 
 **Cảnh báo** (`alert.Alert`):
 Kết quả cần người xem: một luật, một thực thể, một cửa sổ. Tính lại cùng bộ ba đó chỉ cập nhật số đếm.
@@ -194,6 +214,10 @@ _Tránh_: coverage
 **Dashboard**, **ô**:
 Một trang gồm nhiều ô; mỗi ô là một truy vấn và một cách vẽ.
 _Tránh_: widget, panel, bảng điều khiển
+
+**Cổng kiểm**:
+Một phép thử tự động mà parser phải qua trước khi được chạy.
+_Tránh_: gate (trong văn bản tiếng Việt), cửa nhận
 
 ## Vận hành
 
