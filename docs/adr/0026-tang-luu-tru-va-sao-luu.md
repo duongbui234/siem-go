@@ -1,6 +1,6 @@
 # ADR-0026. Ba tầng lưu trữ; bản lưu dài hạn là Parquet và cũng là bản sao lưu của kho
 
-- **Trạng thái:** Đề xuất; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không

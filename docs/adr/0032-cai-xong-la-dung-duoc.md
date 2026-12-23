@@ -1,6 +1,6 @@
 # ADR-0032. Cài xong là dùng được: luật, parser, GeoIP, danh sách xấu và dashboard đi kèm
 
-- **Trạng thái:** Đề xuất. Yêu cầu do ddevtk nêu ngày 23/12/2026; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 23/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không

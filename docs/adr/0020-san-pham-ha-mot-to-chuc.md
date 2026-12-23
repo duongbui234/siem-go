@@ -1,6 +1,6 @@
 # ADR-0020. siem-go là một sản phẩm SIEM hoàn chỉnh, thiết kế để chịu được mất một máy, mỗi bản cài phục vụ một tổ chức
 
-- **Trạng thái:** Đề xuất. Hướng đi ddevtk chốt ngày 22 và 23/12/2026; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** ADR-0011

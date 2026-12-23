@@ -1,6 +1,6 @@
 # Quy tắc code siem-go
 
-**Trạng thái:** bản 1.0 được ddevtk chấp nhận ngày 12/12/2026. Các sửa theo ADR-0011 đến 0019 được ddevtk chấp nhận ngày 22/12/2026; các sửa theo ADR-0020 đến 0031 (mục 8, 9, 12) chờ duyệt.
+**Trạng thái:** bản 1.0 được ddevtk chấp nhận ngày 12/12/2026. Các sửa theo ADR-0011 đến 0019 được ddevtk chấp nhận ngày 22/12/2026; các sửa theo ADR-0020 đến 0031 (mục 8, 9, 12) được ddevtk chấp nhận ngày 23/12/2026.
 
 **Thay đổi 22/12/2026 (2):** Kafka và protobuf ở lại; mục 8, 9, 12 sửa theo.
 

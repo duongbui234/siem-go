@@ -2,13 +2,14 @@
 
 siem-go là một SIEM viết bằng Go: nhận log, chuẩn hoá về OCSF, lưu, tìm kiếm, chạy luật, quản lý cảnh báo. Đích là một **sản phẩm SIEM hoàn chỉnh, có HA và cân bằng tải**, mỗi bản cài phục vụ **một** tổ chức, Kafka là điểm bền (ddevtk chốt ngày 22/12/2026). ddevtk học Go qua dự án này, nhưng "để học Go" **không bao giờ** là lý do bỏ HA, độ bền hay một phần thường có của SIEM. Claude viết hết mã; ddevtk đọc, chạy thử và duyệt.
 
-ddevtk chốt thêm ngày 23/12/2026: làm và thử trên **một máy** hiện có, nhưng tính năng dùng hằng ngày (GeoIP, IP xấu, dashboard, kho luật đi kèm) phải đủ như nano bản mở. Cách hiểu đang chờ duyệt ở ADR-0020: thiết kế vẫn sẵn cho ba máy, còn bài cắt máy thật dời sang giai đoạn 7, sau 1.0.
+ddevtk chốt thêm ngày 23/12/2026: làm và thử trên **một máy** hiện có, nhưng tính năng dùng hằng ngày (GeoIP, IP xấu, dashboard, kho luật đi kèm) phải đủ như nano bản mở. Cách hiểu đã duyệt ở ADR-0020: thiết kế vẫn sẵn cho ba máy, còn bài cắt máy thật dời sang giai đoạn 7, sau 1.0.
 
 Chọn cách nào yếu hơn về HA, độ bền hay tính năng thì nói riêng ra, kèm cái mất, trước khi xin duyệt.
 
 ## Nguồn sự thật
 
 - Làm gì, theo thứ tự nào, đang ở bước nào: `docs/plan.md`. Đọc trước khi nhận việc.
+- Khối việc, bài thử để thoát và câu cần chốt của từng giai đoạn, hợp đồng dùng chung: `docs/ke-hoach/`. Giai đoạn nào chưa grill xong thì chưa viết LLD, ticket hay mã cho nó.
 - Hình dạng chung, bất biến `INV-xx`, bảng gói: `docs/kien-truc.md`.
 - Chi tiết từng bước: `docs/thiet-ke/`. Vì sao chọn vậy: `docs/adr/`. Khác nhau thì ADR thắng.
 - Việc cụ thể: `.scratch/`. `.scratch/lat-cat-1/` đã ngừng: **không làm** ticket nào ở đó, nhất là ticket 01 (gỡ Kafka).

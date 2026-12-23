@@ -1,6 +1,6 @@
 # ADR-0024. Gửi lại thì không tính hai lần, thiếu thì tự tìm ra: định danh ổn định và đối soát
 
-- **Trạng thái:** Đề xuất. Suy ra từ ADR-0021; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0021

@@ -1,6 +1,6 @@
 # ADR-0028. PostgreSQL chạy một bản chính và hai bản dự phòng, ghi đồng bộ
 
-- **Trạng thái:** Đề xuất. Suy ra từ ADR-0020; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0016 (một schema, một role, vẫn hiệu lực)

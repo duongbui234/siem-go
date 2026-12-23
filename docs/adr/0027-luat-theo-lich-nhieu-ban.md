@@ -1,6 +1,6 @@
 # ADR-0027. Luật theo lịch chạy trên nhiều bản `jobs`: quyền chạy có hạn, có thế hệ, và mốc ghi cùng giao dịch với cảnh báo
 
-- **Trạng thái:** Đề xuất. Suy ra từ ADR-0020; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** ADR-0018

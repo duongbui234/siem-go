@@ -7,7 +7,7 @@ commit mã đầu tiên. Xoá các comment hướng dẫn khi viết xong. Mẫu
 
 **Trạng thái:** Bản nháp. <!-- Bản nháp; Đã duyệt (ddevtk, ngày); Thay thế bởi (tài liệu mới). -->
 
-**Thuộc giai đoạn:** <!-- plan.md mục 4 --> **Ticket:** <!-- .scratch/… -->
+**Thuộc giai đoạn:** <!-- docs/ke-hoach/giai-doan-N.md --> **Ticket:** <!-- .scratch/… -->
 
 **Thay đổi dd/mm/yyyy:** bản đầu. <!-- Mỗi lần sửa thêm một dòng ở trên dòng cũ. -->
 

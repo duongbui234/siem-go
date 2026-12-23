@@ -1,6 +1,6 @@
 # ADR-0025. ClickHouse chạy một shard, hai bản sao, ba Keeper riêng
 
-- **Trạng thái:** Đề xuất. Suy ra từ ADR-0020, ADR-0021; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0001 (vẫn hiệu lực: kho là ClickHouse)

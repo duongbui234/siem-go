@@ -1,6 +1,6 @@
 # Sổ nợ kỹ thuật
 
-**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026); lần sửa thứ 5 đến 7 chờ duyệt cùng [plan.md](plan.md).
+**Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
 **Thay đổi 23/12/2026 (7):** thêm TD-25.
 

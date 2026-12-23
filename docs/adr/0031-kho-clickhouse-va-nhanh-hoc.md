@@ -1,6 +1,6 @@
 # ADR-0031. Sản phẩm chỉ có một kho là ClickHouse; WAL và kho cột tự viết là nhánh học riêng
 
-- **Trạng thái:** Đề xuất. Việc tách nhánh học ddevtk chốt ngày 22/12/2026; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** ADR-0014

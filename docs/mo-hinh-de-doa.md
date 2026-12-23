@@ -1,6 +1,6 @@
 # Mô hình đe doạ siem-go
 
-**Trạng thái:** Bản nền đã duyệt (ddevtk, 22/12/2026). Phần sửa theo ADR-0020 đến 0035 (B2, B3, B4, B6, B7, B8, T-05, T-13, T-29 đến T-39, cột "Có từ") chờ duyệt.
+**Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
 Đây là nguồn duy nhất cho mã `T-xx`. Mã giữ nguyên từ bản trước vì test trong mã đang dùng chúng; mã đã bỏ không dùng lại. Ticket nào chạm một biên dưới đây thì cập nhật tài liệu này trong cùng commit.
 

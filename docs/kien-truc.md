@@ -1,10 +1,10 @@
 # Kiến trúc siem-go
 
-**Trạng thái:** Chờ duyệt. Viết lại 22/12/2026 theo hướng ddevtk chốt cùng ngày: sản phẩm có HA, giữ Kafka. Thay bản một máy đã duyệt trước đó trong ngày. Sửa 23/12/2026: thêm nội dung đi kèm và làm giàu (ADR-0032), hành vi luật (ADR-0034), MCP (ADR-0035), dời bài cắt máy thật sang giai đoạn 7.
+**Trạng thái:** Đã duyệt (ddevtk, 23/12/2026). Năm chỗ [ADR-0036](adr/0036-nam-cho-vo-truoc-khi-co-ma.md) đề xuất sửa còn chờ chốt; chốt xong thì sửa vào đây.
 
 siem-go nhận log, chuẩn hoá về [OCSF](adr/0002-ocsf-mo-hinh-su-kien.md), lưu, tìm kiếm, chạy luật và quản lý cảnh báo cho **một** tổ chức. Mục tiêu là một SIEM cài xong là dùng được, thiết kế để mất một máy bất kỳ vẫn chạy và không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)).
 
-Tài liệu này nói hình dạng chung và các bất biến. Chi tiết từng phần ở LLD trong [thiet-ke/](thiet-ke/), thứ tự làm ở [plan.md](plan.md). Khi khác nhau, ADR thắng.
+Tài liệu này nói hình dạng chung và các bất biến. Chi tiết từng phần ở LLD trong [thiet-ke/](thiet-ke/), thứ tự làm ở [plan.md](plan.md), tên bảng, topic, khoá và cổng dùng chung ở [ke-hoach/README.md](ke-hoach/README.md#3-hợp-đồng-dùng-chung). Khi khác nhau, ADR thắng.
 
 **Đọc nhanh:** mục 1 và 2 cho bức tranh, mục 5 cho câu "nếu X chết thì sao", mục 4 cho những điều không bao giờ được sai.
 

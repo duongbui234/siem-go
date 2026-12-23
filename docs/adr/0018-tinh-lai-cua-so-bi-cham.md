@@ -1,6 +1,6 @@
 # ADR-0018. Luật theo lịch tính lại các cửa sổ có dữ liệu mới; cảnh báo ghi lặp được
 
-- **Trạng thái:** Chấp nhận (ddevtk, 22/12/2026). Đang được đề xuất thay bởi ADR-0027
+- **Trạng thái:** Bị thay bởi ADR-0027 (ddevtk, 23/12/2026). Trước đó: Chấp nhận (ddevtk, 22/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 

@@ -1,6 +1,6 @@
 # Quy trình kỹ thuật siem-go
 
-**Trạng thái:** Đã duyệt (ddevtk, 22/12/2026); phần sửa theo ADR-0020 (đoạn dưới, mục 2.1, 4, 6, 7) chờ duyệt.
+**Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
 Một người đọc và duyệt (ddevtk), một tác giả (Claude), hai mục đích: dựng một SIEM hoàn chỉnh chịu được mất một máy, và học Go qua từng phần của nó. Mục đích thứ hai không bao giờ là lý do làm mục đích thứ nhất yếu đi ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Quy trình chỉ giữ phần tạo ra chất lượng hoặc dạy được điều gì đó.
 
@@ -30,7 +30,7 @@ Số mục 2.3, 2.5, 3.1 và 3.4 giữ như bản cũ vì mã và tài liệu kh
 |---|---|---|
 | Sửa lỗi, refactor không đổi hành vi | Thân commit | Không |
 | Đổi hành vi bên trong một gói | Sửa LLD trong cùng commit với mã | Không, trừ khi khác điều đã duyệt |
-| Một giai đoạn mới của kế hoạch | LLD mới và các ticket | Có |
+| Một giai đoạn mới của kế hoạch | Chốt các câu ở mục 9 của tệp trong `docs/ke-hoach/`, rồi LLD mới và các ticket | Có, hai lần: lúc grill và lúc duyệt LLD |
 | Đổi hợp đồng (`quy-tac-code.md` mục 9), biên tin cậy, chiều phụ thuộc giữa các gói, thêm phần mềm hạ tầng | ADR, rồi sửa LLD | Có |
 
 ### 2.2 RFC

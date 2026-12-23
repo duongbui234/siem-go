@@ -1,6 +1,6 @@
 # ADR-0030. HA cần ba miền lỗi; có hai kiểu cài và mỗi giai đoạn chỉ được hứa điều đã thử
 
-- **Trạng thái:** Đề xuất. Việc thuê ba máy theo ngày ddevtk chốt ngày 22/12/2026, việc làm trên một máy chốt ngày 23/12/2026; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không

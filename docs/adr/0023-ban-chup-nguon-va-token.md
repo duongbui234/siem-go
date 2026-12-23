@@ -1,6 +1,6 @@
 # ADR-0023. Nguồn lấy từ danh tính kết nối; bảng nguồn và token được chụp vào bộ nhớ
 
-- **Trạng thái:** Đề xuất. Việc giữ token trong bộ nhớ ddevtk chốt ngày 22/12/2026; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** ADR-0012

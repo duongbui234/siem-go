@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 23/12/2026 (3):** ADR-0020 đến 0035 chuyển sang Chấp nhận (ddevtk); ADR-0011, 0012, 0013, 0014, 0015, 0018 bị thay. Thêm ADR-0036 (Đề xuất): năm chỗ hở tìm ra sau đó, chờ chốt ở vòng grill đầu của giai đoạn 0.
+
 **Thay đổi 23/12/2026 (2):** thêm ADR-0033 đến 0035 (Đề xuất) sau khi đọc hết tài liệu chính thức của nano; sửa thẳng ADR-0020 và 0032 theo đó.
 
 **Thay đổi 23/12/2026:** thêm ADR-0032 (Đề xuất). ADR-0020 và 0030, còn ở trạng thái Đề xuất, sửa thẳng: thêm tính năng cho ngang nano bản mở, dời việc cắt máy thật ra sau 1.0.
@@ -43,33 +45,34 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0008](0008-goi-noi-dung-co-chu-ky.md) | Nội dung là gói có phiên bản và chữ ký | Chấp nhận (ddevtk, 12/12/2026) | NC-1 mục 7.2, NC-2 |
 | [0009](0009-chien-luoc-thu-thap.md) | Không agent riêng ở 1.0; collector OTel quản lý bằng OpAMP sau 1.0 | Bị thay bởi ADR-0011 (22/12/2026) | ĐH#5, NC-2, NC-3 mục 4 |
 | [0010](0010-mot-cum-postgresql-schema-theo-dich-vu.md) | Một cụm PostgreSQL, mỗi dịch vụ một schema và một role | Bị thay bởi ADR-0016 (22/12/2026) | HLD mục 5, 19.1 |
-| [0011](0011-dung-lai-nano-de-hoc-go.md) | siem-go là bản dựng lại nano bằng Go để học Go, cho một tổ chức | Chấp nhận (ddevtk, 22/12/2026); đề xuất thay bởi ADR-0020 | Báo cáo nano mục 4 |
-| [0012](0012-nguon-tu-danh-tinh-ket-noi.md) | Nguồn lấy từ danh tính kết nối, không từ nội dung | Chấp nhận (ddevtk, 22/12/2026); đề xuất thay bởi ADR-0023 | T-01, INV-03 |
-| [0013](0013-bo-kafka-ghi-ben-roi-moi-200.md) | Bỏ Kafka: ghi bền vào kho rồi mới trả 200; PostgreSQL giữ trạng thái | Chấp nhận (ddevtk, 22/12/2026); đề xuất thay bởi ADR-0021 | INV-01 |
-| [0014](0014-kho-sau-interface-hep.md) | Kho sự kiện nằm sau interface hẹp: ClickHouse trước, spool sau | Chấp nhận (ddevtk, 22/12/2026); đề xuất thay bởi ADR-0031 | INV-08 |
-| [0015](0015-luat-tuc-thoi-tren-duong-nhan.md) | Luật tức thời khớp trên đường nhận, phát kết quả sau khi sự kiện đã bền | Chấp nhận (ddevtk, 22/12/2026); đề xuất thay bởi ADR-0022 | INV-02 |
+| [0011](0011-dung-lai-nano-de-hoc-go.md) | siem-go là bản dựng lại nano bằng Go để học Go, cho một tổ chức | Bị thay bởi ADR-0020 (23/12/2026) | Báo cáo nano mục 4 |
+| [0012](0012-nguon-tu-danh-tinh-ket-noi.md) | Nguồn lấy từ danh tính kết nối, không từ nội dung | Bị thay bởi ADR-0023 (23/12/2026) | T-01, INV-03 |
+| [0013](0013-bo-kafka-ghi-ben-roi-moi-200.md) | Bỏ Kafka: ghi bền vào kho rồi mới trả 200; PostgreSQL giữ trạng thái | Bị thay bởi ADR-0021 (23/12/2026) | INV-01 |
+| [0014](0014-kho-sau-interface-hep.md) | Kho sự kiện nằm sau interface hẹp: ClickHouse trước, spool sau | Bị thay bởi ADR-0031 (23/12/2026) | INV-08 |
+| [0015](0015-luat-tuc-thoi-tren-duong-nhan.md) | Luật tức thời khớp trên đường nhận, phát kết quả sau khi sự kiện đã bền | Bị thay bởi ADR-0022 (23/12/2026) | INV-02 |
 | [0016](0016-mot-schema-postgresql.md) | Một schema và một role ứng dụng trong PostgreSQL | Chấp nhận (ddevtk, 22/12/2026) | T-12 |
 | [0017](0017-ngon-ngu-truy-van-mot-ngu-nghia.md) | Ngôn ngữ truy vấn riêng, một định nghĩa ngữ nghĩa | Chấp nhận (ddevtk, 22/12/2026) | INV-08 |
-| [0018](0018-tinh-lai-cua-so-bi-cham.md) | Luật theo lịch tính lại các cửa sổ có dữ liệu mới; cảnh báo ghi lặp được | Chấp nhận (ddevtk, 22/12/2026); đề xuất thay bởi ADR-0027 | INV-05, 06, 07 |
+| [0018](0018-tinh-lai-cua-so-bi-cham.md) | Luật theo lịch tính lại các cửa sổ có dữ liệu mới; cảnh báo ghi lặp được | Bị thay bởi ADR-0027 (23/12/2026) | INV-05, 06, 07 |
 | [0019](0019-web-html-template.md) | Web bằng `html/template` và `embed`, không có bước build JavaScript | Chấp nhận (ddevtk, 22/12/2026) | T-04 |
-| [0020](0020-san-pham-ha-mot-to-chuc.md) | Sản phẩm SIEM hoàn chỉnh, thiết kế để chịu được mất một máy, mỗi bản cài một tổ chức | Đề xuất (22/12/2026, sửa 23/12/2026) | Báo cáo HA; TCVN 14733 |
-| [0021](0021-kafka-la-diem-ben.md) | Kafka là điểm bền: 200 khi bản ghi ở ít nhất hai broker | Đề xuất (22/12/2026) | INV-01, INV-15 |
-| [0022](0022-luat-tuc-thoi-doc-kafka.md) | Luật tức thời là target riêng đọc `events.norm` | Đề xuất (22/12/2026) | INV-02, T-16 |
-| [0023](0023-ban-chup-nguon-va-token.md) | Nguồn từ danh tính kết nối; bảng nguồn và token chụp vào bộ nhớ | Đề xuất (22/12/2026) | INV-03, 09, 15 |
-| [0024](0024-dinh-danh-on-dinh-va-doi-soat.md) | Định danh ổn định, đếm theo sự kiện khác nhau, đối soát theo offset | Đề xuất (22/12/2026) | INV-11, INV-12 |
-| [0025](0025-clickhouse-hai-ban-sao.md) | ClickHouse một shard, hai bản sao, ba Keeper | Đề xuất (22/12/2026) | INV-06, 07; bổ sung 0001 |
-| [0026](0026-tang-luu-tru-va-sao-luu.md) | Ba tầng lưu trữ; Parquet vừa là bản lưu vừa là bản sao lưu | Đề xuất (22/12/2026) | NFR-23, 25 |
-| [0027](0027-luat-theo-lich-nhieu-ban.md) | Luật theo lịch trên nhiều bản: quyền có hạn, có thế hệ, mốc ghi cùng giao dịch | Đề xuất (22/12/2026) | INV-05, 07, 14 |
-| [0028](0028-postgresql-ba-may.md) | PostgreSQL một chính, hai dự phòng, ghi đồng bộ | Đề xuất (22/12/2026) | NFR-22; bổ sung 0016 |
-| [0029](0029-can-bang-tai-va-san-sang.md) | Cân bằng tải theo giao thức; sẵn sàng chỉ tính lỗi của chính máy đó | Đề xuất (22/12/2026) | T-01, T-30 |
-| [0030](0030-ba-mien-loi-hai-kieu-cai.md) | Ba miền lỗi, hai kiểu cài, chỉ hứa điều đã thử | Đề xuất (22/12/2026, sửa 23/12/2026) | INV-13 |
-| [0031](0031-kho-clickhouse-va-nhanh-hoc.md) | Một kho là ClickHouse; WAL và kho cột tự viết là nhánh học | Đề xuất (22/12/2026) | INV-08, NFR-21 |
-| [0032](0032-cai-xong-la-dung-duoc.md) | Cài xong là dùng được: luật, parser, GeoIP, danh sách xấu và dashboard đi kèm | Đề xuất (23/12/2026) | INV-08, T-13, T-36, T-37 |
-| [0033](0033-lenh-va-ham-cua-ngon-ngu-truy-van.md) | Phép so, 25 lệnh và hàm của ngôn ngữ truy vấn ở 1.0 | Đề xuất (23/12/2026) | ADR-0017 |
-| [0034](0034-hanh-vi-va-tep-luat.md) | Bốn chế độ của luật, tín hiệu, ngoại lệ, trần, tệp luật trong Git | Đề xuất (23/12/2026) | ADR-0022, 0027 |
-| [0035](0035-ai-qua-mcp.md) | AI qua MCP; siem-go không tự gọi nhà cung cấp AI ở 1.0 | Đề xuất (23/12/2026) | ADR-0020 |
+| [0020](0020-san-pham-ha-mot-to-chuc.md) | Sản phẩm SIEM hoàn chỉnh, thiết kế để chịu được mất một máy, mỗi bản cài một tổ chức | Chấp nhận (ddevtk, 23/12/2026) | Báo cáo HA; TCVN 14733 |
+| [0021](0021-kafka-la-diem-ben.md) | Kafka là điểm bền: 200 khi bản ghi ở ít nhất hai broker | Chấp nhận (ddevtk, 23/12/2026) | INV-01, INV-15 |
+| [0022](0022-luat-tuc-thoi-doc-kafka.md) | Luật tức thời là target riêng đọc `events.norm` | Chấp nhận (ddevtk, 23/12/2026) | INV-02, T-16 |
+| [0023](0023-ban-chup-nguon-va-token.md) | Nguồn từ danh tính kết nối; bảng nguồn và token chụp vào bộ nhớ | Chấp nhận (ddevtk, 23/12/2026) | INV-03, 09, 15 |
+| [0024](0024-dinh-danh-on-dinh-va-doi-soat.md) | Định danh ổn định, đếm theo sự kiện khác nhau, đối soát theo offset | Chấp nhận (ddevtk, 23/12/2026) | INV-11, INV-12 |
+| [0025](0025-clickhouse-hai-ban-sao.md) | ClickHouse một shard, hai bản sao, ba Keeper | Chấp nhận (ddevtk, 23/12/2026) | INV-06, 07; bổ sung 0001 |
+| [0026](0026-tang-luu-tru-va-sao-luu.md) | Ba tầng lưu trữ; Parquet vừa là bản lưu vừa là bản sao lưu | Chấp nhận (ddevtk, 23/12/2026) | NFR-23, 25 |
+| [0027](0027-luat-theo-lich-nhieu-ban.md) | Luật theo lịch trên nhiều bản: quyền có hạn, có thế hệ, mốc ghi cùng giao dịch | Chấp nhận (ddevtk, 23/12/2026) | INV-05, 07, 14 |
+| [0028](0028-postgresql-ba-may.md) | PostgreSQL một chính, hai dự phòng, ghi đồng bộ | Chấp nhận (ddevtk, 23/12/2026) | NFR-22; bổ sung 0016 |
+| [0029](0029-can-bang-tai-va-san-sang.md) | Cân bằng tải theo giao thức; sẵn sàng chỉ tính lỗi của chính máy đó | Chấp nhận (ddevtk, 23/12/2026) | T-01, T-30 |
+| [0030](0030-ba-mien-loi-hai-kieu-cai.md) | Ba miền lỗi, hai kiểu cài, chỉ hứa điều đã thử | Chấp nhận (ddevtk, 23/12/2026) | INV-13 |
+| [0031](0031-kho-clickhouse-va-nhanh-hoc.md) | Một kho là ClickHouse; WAL và kho cột tự viết là nhánh học | Chấp nhận (ddevtk, 23/12/2026) | INV-08, NFR-21 |
+| [0032](0032-cai-xong-la-dung-duoc.md) | Cài xong là dùng được: luật, parser, GeoIP, danh sách xấu và dashboard đi kèm | Chấp nhận (ddevtk, 23/12/2026) | INV-08, T-13, T-36, T-37 |
+| [0033](0033-lenh-va-ham-cua-ngon-ngu-truy-van.md) | Phép so, 25 lệnh và hàm của ngôn ngữ truy vấn ở 1.0 | Chấp nhận (ddevtk, 23/12/2026) | ADR-0017 |
+| [0034](0034-hanh-vi-va-tep-luat.md) | Bốn chế độ của luật, tín hiệu, ngoại lệ, trần, tệp luật trong Git | Chấp nhận (ddevtk, 23/12/2026) | ADR-0022, 0027 |
+| [0035](0035-ai-qua-mcp.md) | AI qua MCP; siem-go không tự gọi nhà cung cấp AI ở 1.0 | Chấp nhận (ddevtk, 23/12/2026) | ADR-0020 |
+| [0036](0036-nam-cho-vo-truoc-khi-co-ma.md) | Năm chỗ hở của ADR-0021 đến 0034: định danh connector, thực thể rỗng, số bị thiếu, toạ độ, đường đi của tín hiệu | Đề xuất (23/12/2026) | Bổ sung 0021, 0022, 0024, 0032, 0033, 0034 |
 
-ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực dù ADR mới được duyệt hay không. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
+ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 
 ## Khuôn
 

@@ -8,7 +8,7 @@ Một SIEM viết bằng Go cho một tổ chức: nhận log bảo mật, chu�
 
 ## Trạng thái
 
-Đang chờ duyệt thiết kế; mã của giai đoạn 0 chưa bắt đầu.
+Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từng giai đoạn; mã của giai đoạn 0 chưa bắt đầu.
 
 | Có ngay | Việc |
 |---|---|
@@ -36,7 +36,7 @@ nguồn log ─▶ cân bằng tải ─▶ ingest ×3 ─▶ Kafka ×3 ─▶ 2
               người trực ◀── api, web ×2 ◀── PostgreSQL ×3
 ```
 
-Bảy giai đoạn tới bản 1.0 và một giai đoạn sau đó, mỗi giai đoạn có bài thử để thoát và câu được phép nói sau đó, ở [docs/plan.md](docs/plan.md).
+Bảy giai đoạn tới bản 1.0 và một giai đoạn sau đó, ở [docs/plan.md](docs/plan.md); khối việc, bài thử để thoát và câu được phép nói của từng giai đoạn ở [docs/ke-hoach/](docs/ke-hoach/README.md).
 
 ## Đọc gì trước
 

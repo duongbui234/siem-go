@@ -6,7 +6,7 @@ Người đọc: biết TypeScript và NestJS, đang học Go. `docs/hoc/` là t
 
 ## Danh sách bài
 
-Chưa có bài nào. Danh sách của mỗi giai đoạn được chốt cùng LLD và ticket của nó; khái niệm Go của từng giai đoạn ở [plan.md mục 4](../plan.md#4-các-bước). Bài nằm ở `docs/bai-hoc/giai-doan-N/`, xuất hiện cùng commit với mã của ticket.
+Chưa có bài nào. Danh sách của mỗi giai đoạn được chốt cùng LLD và ticket của nó; khái niệm Go của từng khối ở mục 5 của tệp giai đoạn trong [ke-hoach/](../ke-hoach/README.md). Bài nằm ở `docs/bai-hoc/giai-doan-N/`, xuất hiện cùng commit với mã của ticket.
 
 Bảng dưới là dự kiến của kế hoạch cũ ("lát cắt 1", đã ngừng 22/12/2026). Phần lớn khái niệm dùng lại ở giai đoạn 0 và 1, số bài sẽ khác.
 

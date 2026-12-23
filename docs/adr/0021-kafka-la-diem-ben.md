@@ -1,6 +1,6 @@
 # ADR-0021. Kafka là điểm bền: trả 200 khi bản ghi đã nằm ở ít nhất hai broker
 
-- **Trạng thái:** Đề xuất. Việc giữ Kafka ddevtk chốt ngày 22/12/2026; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 22/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** ADR-0013

@@ -1,6 +1,6 @@
 # ADR-0033. Danh sách phép so, lệnh và hàm của ngôn ngữ truy vấn ở 1.0
 
-- **Trạng thái:** Đề xuất. Suy ra từ yêu cầu của ddevtk ngày 23/12/2026; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 23/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung cho ADR-0017; các quy tắc ngữ nghĩa ở đó giữ nguyên

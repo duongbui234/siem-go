@@ -1,6 +1,6 @@
 # ADR-0034. Luật: bốn chế độ, tín hiệu, gộp, thời gian nguội, ngoại lệ, trần, và tệp luật trong Git
 
-- **Trạng thái:** Đề xuất. Suy ra từ yêu cầu của ddevtk ngày 23/12/2026; văn bản chờ duyệt
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 23/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. ADR-0022 và ADR-0027 nói luật **chạy** thế nào; ADR này nói luật **là gì** và người dùng thấy gì
