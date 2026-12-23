@@ -15,16 +15,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
 
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // Config là cấu hình chung. Mỗi target thêm phần của nó dưới khoá riêng ở ticket của nó.
 type Config struct {
+	// Install là mã, kiểu cài và tải thiết kế của bản cài; siem-go và siemctl đọc cùng mục này.
+	Install Install `koanf:"install"`
 	// Admin là cổng quản trị (/healthz, /readyz, /metrics).
 	Admin Admin `koanf:"admin"`
 	// Log điều khiển mức log.
@@ -47,6 +51,54 @@ type Config struct {
 	Alertcase Alertcase `koanf:"alertcase"`
 	// Sink là phần của target event-sink.
 	Sink Sink `koanf:"sink"`
+}
+
+// Install là mục install.* (LLD 02 mục 3.2). Load chỉ kiểm dạng của giá trị đã khai; bên đòi phải có
+// thì gọi Config.MissingInstall, vì siemctl lần cài đầu được để trống install.id để sinh.
+type Install struct {
+	// ID là UUID của bản cài, khác 0. Lần cài đầu để trống, siemctl sinh rồi in dòng phải chép.
+	ID string `koanf:"id"`
+	// Profile là single, lab hay cluster.
+	Profile install.Profile `koanf:"profile"`
+	// DesignEPS là số sự kiện mỗi giây mà bản cài phải chịu, từ 1; dùng để tính dung lượng.
+	DesignEPS int `koanf:"design_eps"`
+	// DesignLogBytes là cỡ trung bình một dòng log, byte, từ 1.
+	DesignLogBytes int `koanf:"design_log_bytes"`
+	// AcceptIDs là mã bản cài khác mà bên đọc vẫn nhận, ví dụ bản ghi còn trong Kafka từ một lần
+	// cấu hình sai (ADR-0036 mục 8). Trong biến môi trường ngăn bởi dấu phẩy.
+	AcceptIDs []string `koanf:"accept_ids"`
+}
+
+// UUID trả mã bản cài đã khai; uuid.Nil khi để trống. Chỉ gọi sau khi Load đã kiểm dạng.
+func (i Install) UUID() uuid.UUID {
+	id, _ := uuid.Parse(i.ID) // validate đã kiểm; trống thì ra uuid.Nil
+	return id
+}
+
+// Accepted trả AcceptIDs đã đổi sang UUID. Chỉ gọi sau khi Load đã kiểm dạng.
+func (i Install) Accepted() []uuid.UUID {
+	out := make([]uuid.UUID, len(i.AcceptIDs))
+	for n, s := range i.AcceptIDs {
+		out[n], _ = uuid.Parse(s) // validate đã kiểm
+	}
+	return out
+}
+
+// MissingInstall trả một lỗi nêu mọi mục install.* còn thiếu, để người vận hành điền một lượt;
+// nil khi đủ. needID = false cho siemctl, vốn sinh mã ở lần cài đầu.
+func (c Config) MissingInstall(needID bool) error {
+	var errs []error
+	missing := func(cond bool, key, env, hint string) {
+		if cond {
+			errs = append(errs, fmt.Errorf("%s (%s) is not set: %s", key, env, hint))
+		}
+	}
+	in := c.Install
+	missing(needID && in.ID == "", "install.id", "SIEM_INSTALL_ID", "copy the id printed by siemctl migrate up")
+	missing(in.Profile == "", "install.profile", "SIEM_INSTALL_PROFILE", "want single, lab or cluster")
+	missing(in.DesignEPS == 0, "install.design_eps", "SIEM_INSTALL_DESIGN_EPS", "events per second the installation is sized for")
+	missing(in.DesignLogBytes == 0, "install.design_log_bytes", "SIEM_INSTALL_DESIGN_LOG_BYTES", "average size of one log line in bytes")
+	return errors.Join(errs...)
 }
 
 // Normalizer cấu hình target normalizer.
@@ -143,14 +195,20 @@ type Alertcase struct {
 	APIToken logging.Secret `koanf:"api_token"`
 	// APITenant là slug của tenant duy nhất mà APIToken đọc được.
 	APITenant string `koanf:"api_tenant"`
-	// PostgresDSN là DSN của role svc_alertcase; trống thì dùng postgres.dsn. Trường riêng vì
-	// -target=all chạy cùng Detection mà mỗi dịch vụ một role PostgreSQL.
+	// PostgresDSN là DSN riêng cho alert-case; trống thì dùng postgres.dsn. Cả hai đăng nhập bằng
+	// role siem_app (ADR-0016).
 	PostgresDSN logging.Secret `koanf:"postgres_dsn"`
 }
 
 // envKeys ánh xạ biến môi trường sang khoá cấu hình. Bảng tường minh thay vì suy từ dấu "_",
 // vì "shutdown_timeout" và "admin.addr" không phân biệt được bằng quy tắc thay ký tự.
 var envKeys = map[string]string{
+	"SIEM_INSTALL_ID":               "install.id",
+	"SIEM_INSTALL_PROFILE":          "install.profile",
+	"SIEM_INSTALL_DESIGN_EPS":       "install.design_eps",
+	"SIEM_INSTALL_DESIGN_LOG_BYTES": "install.design_log_bytes",
+	"SIEM_INSTALL_ACCEPT_IDS":       "install.accept_ids",
+
 	"SIEM_ADMIN_ADDR":       "admin.addr",
 	"SIEM_LOG_LEVEL":        "log.level",
 	"SIEM_SHUTDOWN_TIMEOUT": "shutdown_timeout",
@@ -180,6 +238,9 @@ var envKeys = map[string]string{
 	"SIEM_SINK_CLICKHOUSE_USER":     "sink.clickhouse_user",
 	"SIEM_SINK_CLICKHOUSE_PASSWORD": "sink.clickhouse_password",
 }
+
+// listKeys là các khoá kiểu danh sách, trong biến môi trường ngăn bởi dấu phẩy.
+var listKeys = map[string]bool{"kafka.brokers": true, "clickhouse.addr": true, "install.accept_ids": true}
 
 var defaults = map[string]any{
 	"admin.addr":       "127.0.0.1:9464",
@@ -219,14 +280,18 @@ func Load(env []string, path string) (Config, error) {
 			continue
 		}
 		fromEnv[key] = value
-		if key == "kafka.brokers" || key == "clickhouse.addr" {
+		if listKeys[key] {
 			// koanf không tự tách chuỗi thành []string: không tách thì cả "a:9092,b:9092"
 			// thành một địa chỉ.
-			addrs := strings.Split(value, ",")
-			for i := range addrs {
-				addrs[i] = strings.TrimSpace(addrs[i])
+			items := strings.Split(value, ",")
+			for i := range items {
+				items[i] = strings.TrimSpace(items[i])
 			}
-			fromEnv[key] = addrs
+			// Biến đặt mà rỗng ở accept_ids nghĩa là "không nhận thêm mã nào", không phải một mã rỗng.
+			if key == "install.accept_ids" && value == "" {
+				items = nil
+			}
+			fromEnv[key] = items
 		}
 	}
 	if err := k.Load(confmap.Provider(fromEnv, "."), nil); err != nil {
@@ -250,7 +315,7 @@ func (c Config) LogLevel() slog.Level {
 // validate kiểm các trường đã nạp; Load gọi nó trước khi cổng nào được mở. Gom mọi lỗi bằng
 // errors.Join để người vận hành sửa một lượt. Trường chỉ một target cần thì target tự kiểm ở New.
 func (c Config) validate() error {
-	var errs []error
+	errs := c.Install.validate()
 	var l slog.Level
 	if err := l.UnmarshalText([]byte(c.Log.Level)); err != nil {
 		errs = append(errs, fmt.Errorf("log.level %q: want debug, info, warn or error", c.Log.Level))
@@ -288,4 +353,29 @@ func (c Config) validate() error {
 		errs = append(errs, errors.New("sink.clickhouse_user: must not be empty"))
 	}
 	return errors.Join(errs...)
+}
+
+// validate kiểm dạng các giá trị install.* đã khai; thiếu hay không là việc của MissingInstall.
+func (i Install) validate() []error {
+	var errs []error
+	if i.ID != "" {
+		if id, err := uuid.Parse(i.ID); err != nil || id == uuid.Nil {
+			errs = append(errs, fmt.Errorf("install.id %q: want a non-zero UUID", i.ID))
+		}
+	}
+	if i.Profile != "" && !i.Profile.Valid() {
+		errs = append(errs, fmt.Errorf("install.profile %q: want single, lab or cluster", i.Profile))
+	}
+	if i.DesignEPS < 0 {
+		errs = append(errs, fmt.Errorf("install.design_eps %d: want at least 1", i.DesignEPS))
+	}
+	if i.DesignLogBytes < 0 {
+		errs = append(errs, fmt.Errorf("install.design_log_bytes %d: want at least 1", i.DesignLogBytes))
+	}
+	for _, s := range i.AcceptIDs {
+		if _, err := uuid.Parse(s); err != nil {
+			errs = append(errs, fmt.Errorf("install.accept_ids %q: want a UUID", s))
+		}
+	}
+	return errs
 }

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/alertcase/consume"
 	"github.com/duongbui234/siem-go/internal/alertcase/store"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
@@ -42,7 +44,9 @@ const (
 // Config là cấu hình của target alert-case.
 type Config struct {
 	Kafka kafkax.Config
-	// PostgresDSN là DSN của role svc_alertcase. Bắt buộc.
+	// Install là mã và kiểu cài trong cấu hình; New so nó với bảng siem.install. Bắt buộc.
+	Install install.Identity
+	// PostgresDSN là DSN của role siem_app. Bắt buộc.
 	PostgresDSN logging.Secret
 	// ListenAddr là host:port của REST.
 	ListenAddr string
@@ -62,6 +66,8 @@ func (c Config) validate() error {
 		set  bool
 	}{
 		{"kafka.brokers", len(c.Kafka.Brokers) > 0},
+		{"install.id", c.Install.ID != uuid.Nil},
+		{"install.profile", c.Install.Profile.Valid()},
 		{"alertcase.postgres_dsn (or postgres.dsn)", c.PostgresDSN != ""},
 		{"alertcase.api_token", c.APIToken != ""},
 		{"alertcase.api_tenant", c.APITenant != ""},
@@ -87,8 +93,8 @@ type Service struct {
 	bound   atomic.Pointer[net.Addr] // địa chỉ đang nghe, đặt trong Run
 }
 
-// New mở PostgreSQL, đọc thử một trang cảnh báo (thiếu migration hay sai role thì hỏng ngay ở đây),
-// đăng ký metric và tạo client Kafka. Chưa mở cổng và chưa đọc Kafka: việc đó ở Run.
+// New mở PostgreSQL, so danh tính bản cài với database (LLD 02 mục 3.3), đọc thử một trang cảnh báo
+// (thiếu migration hay sai role thì hỏng ngay ở đây), đăng ký metric và tạo client Kafka. Chưa mở cổng và chưa đọc Kafka: việc đó ở Run.
 func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Registerer) (_ *Service, err error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -106,6 +112,9 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			pool.Close()
 		}
 	}()
+	if err := checkInstall(ctx, pool, cfg.Install); err != nil {
+		return nil, err
+	}
 	st := store.New(pool)
 
 	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -141,6 +150,22 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		log: log, addr: cfg.ListenAddr, handler: h, loop: consume.NewLoop(cons, st, m, log),
 		kafka: cons, pool: pool, stopLag: stopLag,
 	}, nil
+}
+
+// checkInstall từ chối khởi động khi database chưa được cài hay thuộc bản cài khác: ghi cảnh báo
+// vào database của bản cài khác trộn hai bộ dữ liệu không tách lại được.
+func checkInstall(ctx context.Context, q install.Querier, want install.Identity) error {
+	stored, found, err := install.Load(ctx, q)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errors.New("this database has no install id: run siemctl migrate up")
+	}
+	if err := want.Verify(stored); err != nil {
+		return fmt.Errorf("install identity does not match the database: %w", err)
+	}
+	return nil
 }
 
 // Addr trả địa chỉ REST đang nghe; nil trước khi Run báo sẵn sàng.

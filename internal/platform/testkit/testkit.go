@@ -231,8 +231,8 @@ func PostgresSchema(t testing.TB) (logging.Secret, string) {
 }
 
 // PostgresDatabase tạo database tên ngẫu nhiên, trả DSN quản trị trỏ vào nó, và xoá database
-// (WITH FORCE, cắt kết nối còn mở) khi test xong. Dùng cho test cần schema có tên cố định của
-// detection, alertcase mà không đụng database siem dùng chung của lab. Role là của
+// (WITH FORCE, cắt kết nối còn mở) khi test xong. Dùng cho test cần schema siem mà không đụng
+// database siem dùng chung của lab. Role là của
 // cả cụm nên không dọn: bootstrap.sql tạo chúng lặp lại được.
 func PostgresDatabase(t testing.TB) (logging.Secret, string) {
 	t.Helper()

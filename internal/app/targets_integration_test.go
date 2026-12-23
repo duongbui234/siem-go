@@ -29,8 +29,14 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	if err := os.WriteFile(registry, []byte("tenants: []\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dsn := testkit.PostgresDSNAs(t, testkit.MigratedPostgres(t), "svc_alertcase", testkit.PostgresServicePassword)
+	admin := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, admin)
+	dsn := testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword)
 	env := []string{
+		"SIEM_INSTALL_ID=" + identity.ID.String(),
+		"SIEM_INSTALL_PROFILE=" + string(identity.Profile),
+		"SIEM_INSTALL_DESIGN_EPS=5",
+		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
 		"SIEM_KAFKA_BROKERS=127.0.0.1:1",
 		"SIEM_CLICKHOUSE_ADDR=127.0.0.1:1", // như Kafka: event-sink nối ở INSERT đầu tiên
 		"SIEM_INGEST_LISTEN_ADDR=127.0.0.1:0",

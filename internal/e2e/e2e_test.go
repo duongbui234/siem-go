@@ -116,6 +116,10 @@ func newInstall(t *testing.T) *install {
 
 	server := in.pki.Server(t)
 	in.env = []string{
+		"SIEM_INSTALL_ID=" + installID,
+		"SIEM_INSTALL_PROFILE=lab",
+		"SIEM_INSTALL_DESIGN_EPS=5",
+		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
 		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 		"SIEM_KAFKA_TOPIC_PREFIX=" + in.prefix,
 		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
@@ -130,7 +134,7 @@ func newInstall(t *testing.T) *install {
 		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_ALERTCASE_API_TOKEN=integration-only-token-0123456789ab",
 		"SIEM_ALERTCASE_API_TENANT=acme",
-		"SIEM_ALERTCASE_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "svc_alertcase", testkit.PostgresServicePassword).Reveal(),
+		"SIEM_ALERTCASE_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
 	}
 	// Nhóm đọc không xoá được khi còn thành viên, nên đăng ký trước start: chạy sau khi app đã tắt.
 	t.Cleanup(func() {
@@ -144,19 +148,25 @@ func newInstall(t *testing.T) *install {
 	return in
 }
 
+// installID là mã bản cài của các bài e2e. Mỗi bài có database riêng nên dùng chung được.
+const installID = "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10"
+
 // migrate chạy `siemctl migrate up` lên database ClickHouse và PostgreSQL của bản cài. Mật khẩu là
 // giá trị công khai của lab: tài khoản thuộc cả máy chủ, mọi bài phải đặt cùng một giá trị.
 func (in *install) migrate(t *testing.T, pg logging.Secret) {
 	t.Helper()
 	user, password := testkit.ClickHouseAdmin()
 	env := []string{
+		"SIEM_INSTALL_ID=" + installID,
+		"SIEM_INSTALL_PROFILE=lab",
+		"SIEM_INSTALL_DESIGN_EPS=5",
+		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
 		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
 		"SIEM_CLICKHOUSE_DATABASE=" + in.chDB,
 		"SIEM_CLICKHOUSE_ADMIN_USER=" + user,
 		"SIEM_CLICKHOUSE_ADMIN_PASSWORD=" + password.Reveal(),
 		"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal(),
-		"SIEM_PASSWORD_SVC_DETECTION=" + testkit.PostgresServicePassword.Reveal(),
-		"SIEM_PASSWORD_SVC_ALERTCASE=" + testkit.PostgresServicePassword.Reveal(),
+		"SIEM_PASSWORD_SIEM_APP=" + testkit.PostgresServicePassword.Reveal(),
 	}
 	for _, account := range []string{"SINK", "SEARCH", "DETECT", "ARCHIVE", "MONITOR"} {
 		env = append(env, "SIEM_PASSWORD_SIEM_"+account+"="+chtest.Password.Reveal())

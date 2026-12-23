@@ -1,7 +1,7 @@
-// Package pgmigrate áp lược đồ PostgreSQL (migrations/postgres) theo ADR-0010 và LLD 06-13
-// mục 2.1, 4.2: bootstrap.sql bằng tài khoản quản trị (role, schema), mật khẩu role dịch vụ,
-// rồi goose cho từng thư mục schema trên kết nối đã SET ROLE siem_migrate, để mọi bảng thuộc
-// siem_migrate và default privileges cấp quyền cho đúng role dịch vụ.
+// Package pgmigrate áp lược đồ PostgreSQL (migrations/postgres) theo ADR-0016 và LLD 02 mục 4.2:
+// bootstrap.sql bằng tài khoản quản trị (role, schema), mật khẩu role ứng dụng, rồi goose cho từng
+// thư mục schema trên kết nối đã SET ROLE siem_migrate, để mọi bảng thuộc siem_migrate và default
+// privileges cấp quyền cho siem_app.
 package pgmigrate
 
 import (
@@ -22,13 +22,13 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// MigrateRole là role sở hữu schema và chạy migration (ADR-0010).
+// MigrateRole là role sở hữu schema và chạy migration (ADR-0016).
 const MigrateRole = "siem_migrate"
 
 const bootstrapFile = "bootstrap.sql"
 
 // ServiceRoles là các role đăng nhập mà bootstrap.sql tạo; mỗi role cần một mật khẩu khi Up.
-var ServiceRoles = []string{"svc_detection", "svc_alertcase"}
+var ServiceRoles = []string{"siem_app"}
 
 // ErrMissingPassword là lỗi khi thiếu mật khẩu của một role dịch vụ.
 var ErrMissingPassword = errors.New("missing password for postgres service role")
@@ -131,7 +131,7 @@ func eachSchema(ctx context.Context, adminDSN logging.Secret, fsys fs.FS, log *s
 		if err != nil {
 			return nil, err
 		}
-		// Bảng phiên bản nằm trong chính schema: mỗi schema chạy độc lập (ADR-0010).
+		// Bảng phiên bản nằm trong chính schema, nên mỗi schema chạy độc lập.
 		p, err := goose.NewProvider(goose.DialectPostgres, db, sub,
 			goose.WithTableName(s+".goose_db_version"),
 			goose.WithSessionLocker(locker),

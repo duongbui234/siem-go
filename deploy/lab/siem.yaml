@@ -1,0 +1,15 @@
+# Cấu hình mẫu của lab, cho tiến trình chạy trên máy (ngoài Compose). siem-go và siemctl đọc cùng
+# tệp này: -config deploy/lab/siem.yaml. Biến môi trường SIEM_* đè giá trị ở đây (LLD 02 mục 3.2).
+#
+# Không có bí mật trong tệp này: mật khẩu và token đi bằng biến môi trường.
+install:
+  # Mã cố định của lab. Bản cài thật để trống ở lần đầu, chạy `siemctl migrate up` rồi chép mã nó in.
+  id: 7a1e4c52-3b9d-4f6a-9c0e-5d2b8f1a6e34
+  profile: lab
+  # Tải thiết kế: sự kiện mỗi giây và cỡ trung bình một dòng log, byte.
+  design_eps: 5
+  design_log_bytes: 310
+kafka:
+  brokers: [localhost:19092, localhost:29092, localhost:39092]
+clickhouse:
+  addr: [localhost:19001]

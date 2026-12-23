@@ -18,7 +18,7 @@ var (
 	insertBound = regexp.MustCompile(`(?is)insert\s+into\s+\S+(?:\s+as\s+\w+)?\s*\(\s*tenant_id\b.*?values\s*\(\s*\$1\b`)
 )
 
-// F-03: mọi câu SQL của gói buộc tenant_id ở $1. Quét mã nguồn chứ không kê tay từng câu, để câu
+// TestQueriesBindTenant_F03: mọi câu SQL của gói buộc tenant_id ở $1. Quét mã nguồn chứ không kê tay từng câu, để câu
 // thêm về sau mà quên tenant thì đỏ ngay ở `make test`, không cần lab.
 func TestQueriesBindTenant_F03(t *testing.T) {
 	t.Parallel()
@@ -44,7 +44,7 @@ func TestQueriesBindTenant_F03(t *testing.T) {
 			sql, err := strconv.Unquote(lit.Value)
 			// Chỉ xét chuỗi có cả động từ SQL lẫn tên schema: thông điệp lỗi "insert alert signal"
 			// không phải câu SQL.
-			if err != nil || !sqlVerb.MatchString(sql) || !strings.Contains(sql, "alertcase.") {
+			if err != nil || !sqlVerb.MatchString(sql) || !strings.Contains(sql, "siem.") {
 				return true
 			}
 			found++

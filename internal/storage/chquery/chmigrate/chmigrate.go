@@ -24,6 +24,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/google/uuid"
 
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -145,6 +146,54 @@ func (m *Migrator) Version(ctx context.Context) ([]int, error) {
 		return nil, err
 	}
 	return m.applied(ctx)
+}
+
+// InstallID đọc mã bản cài đã ghi trong kho, để siemctl so với cấu hình và PostgreSQL trước khi
+// sửa bất cứ thứ gì. Trả uuid.Nil khi database hay bảng install chưa có, hoặc bảng trống: kho chưa
+// được cài. Nhiều hơn một mã khác nhau là kho đã bị ghi bởi hai bản cài, trả lỗi nêu chúng.
+func (m *Migrator) InstallID(ctx context.Context) (uuid.UUID, error) {
+	// Hỏi system.tables trước: lần cài đầu chưa có database, và đó không phải lỗi.
+	var n uint64
+	qctx := clickhouse.Context(ctx, clickhouse.WithParameters(clickhouse.Parameters{"db": m.db}))
+	if err := m.conn.QueryRow(qctx, "SELECT count() FROM system.tables WHERE database = {db:String} AND name = 'install'").Scan(&n); err != nil {
+		return uuid.Nil, fmt.Errorf("check clickhouse install table: %w", err)
+	}
+	if n == 0 {
+		return uuid.Nil, nil
+	}
+	rows, err := m.conn.Query(ctx, "SELECT DISTINCT install_id FROM "+m.db+".install ORDER BY install_id LIMIT 3")
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("read clickhouse install id: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return uuid.Nil, fmt.Errorf("read clickhouse install id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return uuid.Nil, fmt.Errorf("read clickhouse install id: %w", err)
+	}
+	switch len(ids) {
+	case 0:
+		return uuid.Nil, nil
+	case 1:
+		return ids[0], nil
+	default:
+		return uuid.Nil, fmt.Errorf("table %s.install holds more than one install id: %v", m.db, ids)
+	}
+}
+
+// SetInstallID ghi mã bản cài vào kho; chỉ gọi sau Up (bảng đã có) và khi InstallID trả uuid.Nil.
+func (m *Migrator) SetInstallID(ctx context.Context, id uuid.UUID) error {
+	qctx := clickhouse.Context(ctx, clickhouse.WithParameters(clickhouse.Parameters{"id": id.String()}))
+	if err := m.conn.Exec(qctx, "INSERT INTO "+m.db+".install SELECT {id:UUID}"); err != nil {
+		return fmt.Errorf("record clickhouse install id: %w", err)
+	}
+	return nil
 }
 
 type fileSet struct {

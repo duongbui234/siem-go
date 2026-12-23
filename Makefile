@@ -136,19 +136,19 @@ kafka-snappy-check: ## Image Kafka đang ghim có chết vì snappy không; ch�
 lab-down: ## Dừng lab và xoá volume dữ liệu của lab
 	$(LAB_COMPOSE) down --volumes --remove-orphans
 
-# Lab dùng mật khẩu công khai (config/known-public-secrets.txt) cho mọi tài khoản dịch vụ.
+# Lab dùng mật khẩu công khai (config/known-public-secrets.txt) cho mọi tài khoản dịch vụ. Địa chỉ,
+# mã bản cài và tải thiết kế nằm ở deploy/lab/siem.yaml, tệp mà siem-go cũng đọc.
 LAB_MIGRATE_ENV = \
-	SIEM_CLICKHOUSE_ADDR=localhost:19001 \
 	SIEM_CLICKHOUSE_ADMIN_USER=siem_lab SIEM_CLICKHOUSE_ADMIN_PASSWORD=lab-only-clickhouse \
 	SIEM_POSTGRES_ADMIN_DSN='postgres://siem_lab:lab-only-postgres@localhost:5433/siem?sslmode=disable' \
 	SIEM_PASSWORD_SIEM_SINK=lab-only-clickhouse SIEM_PASSWORD_SIEM_SEARCH=lab-only-clickhouse \
 	SIEM_PASSWORD_SIEM_DETECT=lab-only-clickhouse SIEM_PASSWORD_SIEM_ARCHIVE=lab-only-clickhouse \
 	SIEM_PASSWORD_SIEM_MONITOR=lab-only-clickhouse \
-	SIEM_PASSWORD_SVC_DETECTION=lab-only-postgres SIEM_PASSWORD_SVC_ALERTCASE=lab-only-postgres
+	SIEM_PASSWORD_SIEM_APP=lab-only-postgres
 
 .PHONY: migrate
 migrate: ## Áp lược đồ ClickHouse và PostgreSQL lên lab (siemctl migrate up)
-	$(LAB_MIGRATE_ENV) $(GO) run ./cmd/siemctl migrate up
+	$(LAB_MIGRATE_ENV) $(GO) run ./cmd/siemctl migrate up -config deploy/lab/siem.yaml
 
 .PHONY: migrate-check
 migrate-check: ## Migration lên, chạy lại, xuống, lên trên database ngẫu nhiên của lab

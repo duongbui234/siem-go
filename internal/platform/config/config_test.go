@@ -10,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -92,15 +93,38 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "mục install từ env, accept_ids tách theo dấu phẩy",
+			env: []string{
+				"SIEM_INSTALL_ID=6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10", "SIEM_INSTALL_PROFILE=lab",
+				"SIEM_INSTALL_DESIGN_EPS=5", "SIEM_INSTALL_DESIGN_LOG_BYTES=310",
+				"SIEM_INSTALL_ACCEPT_IDS=0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516, 6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10",
+			},
+			want: func(c *config.Config) {
+				c.Install = config.Install{
+					ID: "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10", Profile: install.Lab, DesignEPS: 5, DesignLogBytes: 310,
+					AcceptIDs: []string{"0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516", "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10"},
+				}
+			},
+		},
+		{
+			name: "mục install từ tệp, accept_ids đặt rỗng ở env",
+			yaml: "install:\n  id: 6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10\n  profile: single\n  design_eps: 100\n  design_log_bytes: 500\n" +
+				"  accept_ids: [0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516]\n",
+			env: []string{"SIEM_INSTALL_ACCEPT_IDS="},
+			want: func(c *config.Config) {
+				c.Install = config.Install{ID: "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10", Profile: install.Single, DesignEPS: 100, DesignLogBytes: 500}
+			},
+		},
+		{
 			name: "env của Alert & Case",
 			env: []string{
 				"SIEM_ALERTCASE_LISTEN_ADDR=:8086", "SIEM_ALERTCASE_API_TOKEN=t0ken", "SIEM_ALERTCASE_API_TENANT=acme",
-				"SIEM_ALERTCASE_POSTGRES_DSN=postgres://svc_alertcase:p@h/db",
+				"SIEM_ALERTCASE_POSTGRES_DSN=postgres://siem_app:p@h/db",
 			},
 			want: func(c *config.Config) {
 				c.Alertcase = config.Alertcase{
 					ListenAddr: ":8086", APIToken: logging.Secret("t0ken"), APITenant: "acme",
-					PostgresDSN: logging.Secret("postgres://svc_alertcase:p@h/db"),
+					PostgresDSN: logging.Secret("postgres://siem_app:p@h/db"),
 				}
 			},
 		},
@@ -151,6 +175,16 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		},
 		{name: "tiền tố topic có ký tự Kafka không nhận", env: []string{"SIEM_KAFKA_TOPIC_PREFIX=a/b"}, wantKeys: []string{"kafka.topic_prefix"}},
 		{name: "tiền tố topic dài 65 ký tự", env: []string{"SIEM_KAFKA_TOPIC_PREFIX=" + strings.Repeat("a", 65)}, wantKeys: []string{"kafka.topic_prefix"}},
+		{
+			name: "mục install sai dạng",
+			env: []string{
+				"SIEM_INSTALL_ID=00000000-0000-0000-0000-000000000000", "SIEM_INSTALL_PROFILE=prod",
+				"SIEM_INSTALL_DESIGN_EPS=-1", "SIEM_INSTALL_DESIGN_LOG_BYTES=-5", "SIEM_INSTALL_ACCEPT_IDS=abc",
+			},
+			wantKeys: []string{"install.id", "install.profile", "install.design_eps", "install.design_log_bytes", "install.accept_ids"},
+		},
+		{name: "mã bản cài không phải UUID", env: []string{"SIEM_INSTALL_ID=acme"}, wantKeys: []string{"install.id"}},
+		{name: "tải thiết kế không phải số", env: []string{"SIEM_INSTALL_DESIGN_EPS=nhiều"}, wantKeys: []string{"design_eps"}},
 		{name: "cổng REST thiếu cổng", env: []string{"SIEM_ALERTCASE_LISTEN_ADDR=localhost"}, wantKeys: []string{"alertcase.listen_addr"}},
 		{
 			name:     "nhiều trường sai cùng lúc",
@@ -168,6 +202,46 @@ func TestLoadRejectsInvalid(t *testing.T) {
 			for _, k := range tt.wantKeys {
 				if !strings.Contains(err.Error(), k) {
 					t.Errorf("Load(%q) = %q, muốn nêu %s", tt.env, err, k)
+				}
+			}
+		})
+	}
+}
+
+// TestMissingInstall: mọi mục còn thiếu được nêu trong một lỗi; siemctl không đòi mã bản cài.
+func TestMissingInstall(t *testing.T) {
+	t.Parallel()
+	full := config.Install{ID: "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10", Profile: install.Lab, DesignEPS: 5, DesignLogBytes: 310}
+	tests := []struct {
+		name   string
+		in     config.Install
+		needID bool
+		want   []string // rỗng là đủ
+	}{
+		{name: "đủ", in: full, needID: true},
+		{name: "siemctl lần đầu chưa có mã", in: config.Install{Profile: install.Lab, DesignEPS: 1, DesignLogBytes: 1}},
+		{
+			name: "trống cả mục", needID: true,
+			want: []string{"install.id", "install.profile", "install.design_eps", "install.design_log_bytes"},
+		},
+		{name: "chỉ thiếu mã", in: config.Install{Profile: install.Lab, DesignEPS: 1, DesignLogBytes: 1}, needID: true, want: []string{"SIEM_INSTALL_ID"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := config.Config{Install: tt.in}.MissingInstall(tt.needID)
+			if len(tt.want) == 0 {
+				if err != nil {
+					t.Errorf("MissingInstall = %v, muốn nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("MissingInstall = nil, muốn lỗi")
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("MissingInstall = %q, muốn nêu %s", err, w)
 				}
 			}
 		})

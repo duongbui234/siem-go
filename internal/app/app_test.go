@@ -180,16 +180,25 @@ func target(name string, s *fakeService, newCalled *atomic.Bool) app.Target {
 	}}
 }
 
+// withInstall thêm mục install.* hợp lệ vào trước env: mọi tiến trình siem-go đòi mục này, mà các
+// test ở đây thử chuyện khác.
+func withInstall(env ...string) []string {
+	return append([]string{
+		"SIEM_INSTALL_ID=6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10", "SIEM_INSTALL_PROFILE=lab",
+		"SIEM_INSTALL_DESIGN_EPS=5", "SIEM_INSTALL_DESIGN_LOG_BYTES=310",
+	}, env...)
+}
+
 // run chạy app.Run trong goroutine riêng và trả kênh nhận lỗi của nó.
 func run(ctx context.Context, l *pipeListener, args, env []string, targets ...app.Target) <-chan error {
 	return runLogged(ctx, l, io.Discard, args, env, targets...)
 }
 
-// runLogged như run nhưng ghi log vào w.
+// runLogged như run nhưng ghi log vào w. env được thêm mục install.* của withInstall.
 func runLogged(ctx context.Context, l *pipeListener, w io.Writer, args, env []string, targets ...app.Target) <-chan error {
 	done := make(chan error, 1)
 	go func() {
-		done <- app.Run(ctx, args, env, w,
+		done <- app.Run(ctx, args, withInstall(env...), w,
 			app.WithTargets(targets...),
 			app.WithListen(func(string) (net.Listener, error) { return l, nil }))
 	}()
@@ -241,6 +250,30 @@ func TestRun_InvalidConfigStopsBeforeListening(t *testing.T) {
 	}
 }
 
+// TestRun_MissingInstallIsUsageError: thiếu mục install.* thì không khởi động, mã 2, lỗi nêu mọi
+// mục thiếu một lượt và không tạo target nào.
+func TestRun_MissingInstallIsUsageError(t *testing.T) {
+	t.Parallel()
+	var newCalled atomic.Bool
+	err := app.Run(t.Context(), []string{"-target=normalizer"}, nil, io.Discard,
+		app.WithTargets(target("normalizer", newFakeService(), &newCalled)),
+		app.WithListen(func(string) (net.Listener, error) {
+			t.Errorf("cổng quản trị được mở dù thiếu cấu hình")
+			return newPipeListener(), nil
+		}))
+	if got := app.ExitCode(err); got != 2 {
+		t.Fatalf("ExitCode = %d, muốn 2 (err = %v)", got, err)
+	}
+	for _, key := range []string{"SIEM_INSTALL_ID", "SIEM_INSTALL_PROFILE", "SIEM_INSTALL_DESIGN_EPS", "SIEM_INSTALL_DESIGN_LOG_BYTES"} {
+		if !strings.Contains(err.Error(), key) {
+			t.Errorf("lỗi %q không nêu %s", err, key)
+		}
+	}
+	if newCalled.Load() {
+		t.Error("target được tạo dù thiếu cấu hình")
+	}
+}
+
 // Vòng đời đầy đủ: /readyz chỉ 200 khi target sẵn sàng, về 503 ngay khi bắt đầu tắt,
 // trước khi target làm xong việc dở (quy-tac-code mục 6, LLD 06-12 mục 2.2).
 func TestRun_LifecycleProbes(t *testing.T) {
@@ -252,7 +285,7 @@ func TestRun_LifecycleProbes(t *testing.T) {
 		logs := &logBuffer{}
 		done := make(chan error, 1)
 		go func() {
-			done <- app.Run(ctx, []string{"-target=normalizer"}, nil, logs,
+			done <- app.Run(ctx, []string{"-target=normalizer"}, withInstall(), logs,
 				app.WithTargets(target("normalizer", svc, nil)),
 				app.WithListen(func(string) (net.Listener, error) { return l, nil }))
 		}()
@@ -364,7 +397,7 @@ func TestRun_NewFailureClosesCreatedTargets(t *testing.T) {
 	first := newFakeService()
 	boom := errors.New("kafka unreachable")
 	failing := app.Target{Name: "event-sink", New: func(context.Context, app.Deps) (app.Service, error) { return nil, boom }}
-	err := app.Run(t.Context(), []string{"-target=all"}, nil, io.Discard,
+	err := app.Run(t.Context(), []string{"-target=all"}, withInstall(), io.Discard,
 		app.WithTargets(target("normalizer", first, nil), failing),
 		app.WithListen(func(string) (net.Listener, error) { return newPipeListener(), nil }))
 	if !errors.Is(err, boom) || app.ExitCode(err) != 1 {
@@ -378,7 +411,7 @@ func TestRun_NewFailureClosesCreatedTargets(t *testing.T) {
 // Normalizer thiếu tệp Registry thì không khởi động, mã thoát 1, trước khi mở cổng quản trị.
 func TestRun_NormalizerWithoutRegistryFileFails(t *testing.T) {
 	t.Parallel()
-	err := app.Run(t.Context(), []string{"-target=normalizer"}, []string{"SIEM_KAFKA_BROKERS=127.0.0.1:1"}, io.Discard,
+	err := app.Run(t.Context(), []string{"-target=normalizer"}, withInstall("SIEM_KAFKA_BROKERS=127.0.0.1:1"), io.Discard,
 		app.WithListen(func(string) (net.Listener, error) {
 			t.Errorf("cổng quản trị được mở dù target không tạo được")
 			return newPipeListener(), nil
@@ -391,7 +424,7 @@ func TestRun_NormalizerWithoutRegistryFileFails(t *testing.T) {
 // Alert & Case thiếu cấu hình thì không khởi động, và lỗi nêu mọi trường thiếu một lượt.
 func TestRun_AlertCaseWithoutConfigFails(t *testing.T) {
 	t.Parallel()
-	err := app.Run(t.Context(), []string{"-target=alert-case"}, nil, io.Discard,
+	err := app.Run(t.Context(), []string{"-target=alert-case"}, withInstall(), io.Discard,
 		app.WithListen(func(string) (net.Listener, error) {
 			t.Errorf("cổng quản trị được mở dù target không tạo được")
 			return newPipeListener(), nil

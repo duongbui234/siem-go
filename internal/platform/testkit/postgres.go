@@ -5,14 +5,16 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb/pgmigrate"
 	"github.com/duongbui234/siem-go/migrations"
 )
 
-// PostgresServicePassword là mật khẩu mọi role svc_<schema> trên lab. Role thuộc cả cụm nên mọi
+// PostgresServicePassword là mật khẩu của role siem_app trên lab. Role thuộc cả cụm nên mọi
 // test và `make migrate` phải đặt cùng một giá trị, nếu không test này khoá test kia ra ngoài.
 const PostgresServicePassword = logging.Secret("lab-only-postgres")
 
@@ -42,7 +44,7 @@ func LockPostgresRoles(t testing.TB) (unlock func()) {
 
 // MigratedPostgres tạo database tên ngẫu nhiên đã áp mọi migration của migrations/postgres, và
 // trả DSN quản trị của nó. Test của một dịch vụ kết nối bằng đúng role của dịch vụ đó:
-// PostgresDSNAs(t, dsn, "svc_alertcase", PostgresServicePassword).
+// PostgresDSNAs(t, dsn, "siem_app", PostgresServicePassword).
 func MigratedPostgres(t testing.TB) logging.Secret {
 	t.Helper()
 	dsn, _ := PostgresDatabase(t)
@@ -58,4 +60,22 @@ func MigratedPostgres(t testing.TB) logging.Secret {
 		t.Fatalf("testkit.MigratedPostgres: %v", err)
 	}
 	return dsn
+}
+
+// InstallPostgres ghi danh tính bản cài vào database đã migrate, như `siemctl migrate up` làm, và
+// trả nó để test đưa vào cấu hình của dịch vụ. Mỗi lần gọi một mã mới.
+func InstallPostgres(t testing.TB, admin logging.Secret) install.Identity {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, admin.Reveal())
+	if err != nil {
+		t.Fatalf("testkit.InstallPostgres: kết nối: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	id := install.Identity{ID: uuid.New(), Profile: install.Lab}
+	if err := install.Save(ctx, conn, id); err != nil {
+		t.Fatalf("testkit.InstallPostgres: %v", err)
+	}
+	return id
 }

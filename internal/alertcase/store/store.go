@@ -1,5 +1,5 @@
-// Package store là nơi duy nhất của Alert & Case chạm PostgreSQL (schema alertcase, role
-// svc_alertcase, ADR-0010). Mọi hàm nhận tenant.ID ngay sau ctx và mọi câu SQL có tenant_id ở
+// Package store là nơi duy nhất của Alert & Case chạm PostgreSQL (các bảng alerts, alert_signals
+// của schema siem, role siem_app, ADR-0016). Mọi hàm nhận tenant.ID ngay sau ctx và mọi câu SQL có tenant_id ở
 // tham số $1 (quy-tac-code mục 8); TestQueriesBindTenant_F03 quét gói này để giữ luật đó.
 package store
 
@@ -50,7 +50,7 @@ func (s Severity) String() string {
 	}
 }
 
-// Alert là một dòng alertcase.alerts. HitCount, CreatedAt, UpdatedAt do kho đặt: Record bỏ qua
+// Alert là một dòng siem.alerts. HitCount, CreatedAt, UpdatedAt do kho đặt: Record bỏ qua
 // giá trị người gọi điền vào.
 type Alert struct {
 	AlertID         string // hex 64 ký tự (06-1 mục 3.3)
@@ -91,11 +91,11 @@ const (
 // Store đọc ghi cảnh báo.
 type Store struct{ pool *pgxpool.Pool }
 
-// New tạo Store trên pool đã mở bằng role svc_alertcase. Người gọi đóng pool.
+// New tạo Store trên pool đã mở bằng role siem_app. Người gọi đóng pool.
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 const insertSignal = `
-INSERT INTO alertcase.alert_signals (tenant_id, alert_id, signal_id)
+INSERT INTO siem.alert_signals (tenant_id, alert_id, signal_id)
 VALUES ($1, $2, $3)
 ON CONFLICT DO NOTHING`
 
@@ -105,7 +105,7 @@ const MaxSampleEventIDs = 20
 // Mảng gộp giữ thứ tự cũ rồi tới giá trị mới chưa có. greatest để lần phát của một cửa sổ cũ hơn
 // (chạy bù) không kéo cảnh báo lùi lại.
 const upsertAlert = `
-INSERT INTO alertcase.alerts AS a (
+INSERT INTO siem.alerts AS a (
     tenant_id, alert_id, rule_id, rule_version, rule_name, origin, origin_ref, severity,
     entity_key, window_start, first_event_time, last_event_time, event_count, risk_score,
     sample_event_ids, fields, mitre, mitre_tactics, detected_at)
@@ -188,7 +188,7 @@ const listAlerts = `
 SELECT alert_id, rule_id, rule_version, rule_name, origin, coalesce(origin_ref, ''), severity,
     entity_key, window_start, first_event_time, last_event_time, event_count, hit_count, risk_score,
     sample_event_ids, fields, mitre, mitre_tactics, detected_at, created_at, updated_at
-FROM alertcase.alerts
+FROM siem.alerts
 WHERE tenant_id = $1 AND (created_at, alert_id) < ($2, $3)
 ORDER BY created_at DESC, alert_id DESC
 LIMIT $4`

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -28,6 +29,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/alertcase"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -222,6 +224,7 @@ type env struct {
 func newEnv(t *testing.T, partitions int32) *env {
 	t.Helper()
 	admin := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, admin)
 	kafka := kafkax.Config{Brokers: testkit.KafkaBrokers()}
 	prod, err := kafkax.NewProducer(kafka)
 	if err != nil {
@@ -232,7 +235,8 @@ func newEnv(t *testing.T, partitions int32) *env {
 		admin: admin, prod: prod, adm: testkit.Admin(t),
 		cfg: alertcase.Config{
 			Kafka:       kafka,
-			PostgresDSN: testkit.PostgresDSNAs(t, admin, "svc_alertcase", testkit.PostgresServicePassword),
+			Install:     identity,
+			PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword),
 			ListenAddr:  "127.0.0.1:0",
 			APIToken:    acmeToken, APITenant: "acme",
 			Topic: testkit.Topic(t, partitions), Group: testkit.Name(t, "alert-case"),
@@ -467,7 +471,7 @@ func TestService_BugStopsWithoutSkipping(t *testing.T) {
 		t.Fatalf("kết nối quản trị: %v", err)
 	}
 	defer func() { _ = conn.Close(t.Context()) }()
-	if _, err := conn.Exec(t.Context(), "DROP TABLE alertcase.alert_signals"); err != nil {
+	if _, err := conn.Exec(t.Context(), "DROP TABLE siem.alert_signals"); err != nil {
 		t.Fatalf("xoá bảng: %v", err)
 	}
 	e.produce(t,
@@ -481,15 +485,72 @@ func TestService_BugStopsWithoutSkipping(t *testing.T) {
 	}
 }
 
-// Thiếu migration hay sai role thì hỏng lúc khởi động, không đợi tới cảnh báo đầu tiên.
+// TestStartup_InstallID: danh tính trong cấu hình khớp database thì chạy; lệch mã, lệch kiểu cài
+// hay database chưa được cài thì từ chối ngay lúc khởi động, lỗi nêu cả hai giá trị.
+func TestStartup_InstallID(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	other := uuid.MustParse("0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516")
+	blank := testkit.MigratedPostgres(t) // đã migrate nhưng chưa ghi danh tính
+	tests := []struct {
+		name string
+		edit func(*alertcase.Config)
+		want []string // rỗng là khởi động được
+	}{
+		{name: "khớp", edit: func(*alertcase.Config) {}},
+		{
+			name: "mã khác", edit: func(c *alertcase.Config) { c.Install.ID = other },
+			want: []string{other.String(), e.cfg.Install.ID.String()},
+		},
+		{
+			name: "kiểu cài khác", edit: func(c *alertcase.Config) { c.Install.Profile = install.Cluster },
+			want: []string{`"cluster"`, `"lab"`},
+		},
+		{
+			name: "chưa cài", edit: func(c *alertcase.Config) {
+				c.PostgresDSN = testkit.PostgresDSNAs(t, blank, "siem_app", testkit.PostgresServicePassword)
+			},
+			want: []string{"siemctl migrate up"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := e.cfg
+			tt.edit(&cfg)
+			svc, err := alertcase.New(t.Context(), cfg, slog.New(slog.DiscardHandler), prometheus.NewRegistry())
+			if err == nil {
+				if err := svc.Close(t.Context()); err != nil {
+					t.Errorf("Close: %v", err)
+				}
+			}
+			if len(tt.want) == 0 {
+				if err != nil {
+					t.Errorf("New = %v, muốn khởi động được", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("New = nil, muốn từ chối")
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("New = %q, muốn nêu %s", err, w)
+				}
+			}
+		})
+	}
+}
+
+// TestNew_FailsWithoutMigration: database chưa migrate thì hỏng lúc khởi động và nói phải chạy
+// lệnh nào, không đợi tới cảnh báo đầu tiên.
 func TestNew_FailsWithoutMigration(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
 	dsn, _ := testkit.PostgresDatabase(t)
 	cfg := e.cfg
 	cfg.PostgresDSN = dsn
-	if _, err := alertcase.New(t.Context(), cfg, slog.New(slog.DiscardHandler), prometheus.NewRegistry()); err == nil || !strings.Contains(err.Error(), "42P01") {
-		t.Errorf("New trên database trống = %v, muốn lỗi 42P01", err)
+	if _, err := alertcase.New(t.Context(), cfg, slog.New(slog.DiscardHandler), prometheus.NewRegistry()); err == nil || !strings.Contains(err.Error(), "siemctl migrate up") {
+		t.Errorf("New trên database trống = %v, muốn lỗi nhắc siemctl migrate up", err)
 	}
 }
 

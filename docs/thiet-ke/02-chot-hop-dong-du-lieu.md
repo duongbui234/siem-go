@@ -89,7 +89,7 @@ Hàm mới đứng cạnh hàm cũ tới ticket 15. Hàm cũ nằm trong `legacy
 
 ### 3.2 Cấu hình
 
-`siem-go` và `siemctl` cùng gọi `config.Load`. `siemctl` thêm cờ `-config`; tài khoản quản trị vẫn chỉ đọc từ biến môi trường của riêng nó.
+`siem-go` và `siemctl` cùng gọi `config.Load`. `siemctl migrate up|down [-config đường_dẫn] [-new-store]`; tài khoản quản trị vẫn chỉ đọc từ biến môi trường của riêng nó. Lab có tệp mẫu `deploy/lab/siem.yaml`, `make migrate` dùng tệp này.
 
 | Khoá | Biến môi trường | Kiểm | Mặc định |
 |---|---|---|---|
@@ -132,12 +132,14 @@ Thứ tự ghi **kho trước, PostgreSQL sau** là có chủ ý. Nhờ vậy "P
 
 Kiểu cài chỉ ghi lần đầu. Lần sau cấu hình khác bảng thì `siemctl` báo lỗi, không sửa.
 
+Từ lúc đọc ba chỗ tới lúc ghi xong, `migrate up` giữ một khoá advisory của PostgreSQL. Không có nó, hai lệnh chạy cùng lúc trên bản cài mới sinh hai mã và ghi cả hai vào kho. Quyết định lỗi thì chưa tệp migration nào được áp.
+
 **Lúc chạy:**
 
 | Ai | Kiểm gì | Sai thì |
 |---|---|---|
 | Mọi target | `install.*` đủ và đúng dạng | Không khởi động, mã thoát 2 |
-| `alert-case` | Mã và kiểu cài khớp `siem.install` của PostgreSQL | Thoát, mã 1, lỗi nêu hai giá trị |
+| `alert-case` | Mã và kiểu cài khớp `siem.install` của PostgreSQL | Thoát, mã 1, lỗi nêu hai giá trị; bảng chưa có dòng nào thì lỗi nhắc `siemctl migrate up` |
 | `event-sink` | Mã khớp `siem.install` của kho; bảng sự kiện có đủ ba cấu hình fsync | Như trên |
 | `normalizer`, `event-sink`, `alert-case` | Mã trong **từng bản ghi** | Như dưới |
 
@@ -514,6 +516,7 @@ ORDER BY install_id
 SETTINGS storage_policy = 'siem_hot', fsync_after_insert = 1, fsync_part_directory = 1, min_rows_to_fsync_after_merge = 1;
 ```
 
+- Bảng `install` có từ ticket 08 (migration `0003_install`, còn là `MergeTree` cùng ba cấu hình fsync); ticket 10 đổi nó sang DDL trên.
 - Bảng `schema_migrations` đổi sang `ReplicatedReplacingMergeTree` cùng ba cấu hình fsync, vì ADR-0037 nói **mọi** bảng.
 - Down và phần dọn của test dùng `DROP … SYNC`. Đã thử `DROP DATABASE … SYNC` rồi tạo lại ngay: chạy.
 - Ba cột vị trí tốn 2,2 byte mỗi dòng ở bản đo thử; ticket 16 ghi lại số trên dữ liệu thật.

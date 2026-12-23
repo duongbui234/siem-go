@@ -150,6 +150,10 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	if err != nil {
 		return &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
 	}
+	// Mọi target cần mã và kiểu cài (LLD 02 mục 3.2): thiếu thì dừng trước khi mở cổng hay kết nối.
+	if err := cfg.MissingInstall(true); err != nil {
+		return &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
+	}
 
 	instanceID, err := uuid.NewV7()
 	if err != nil {

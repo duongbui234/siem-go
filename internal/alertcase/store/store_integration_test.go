@@ -22,7 +22,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
-// Seam: store trên PostgreSQL thật của lab (LLD 06-7 mục 9), bằng đúng role svc_alertcase.
+// Seam: store trên PostgreSQL thật của lab (LLD 06-7 mục 9), bằng đúng role siem_app.
 
 // alertID là fixture của 06-1 mục 3.3.
 const alertID = "b2112e3434e29b0b33c4fd55bbdccb96a972e848b6f0e1d61592ef497eac352b"
@@ -37,9 +37,9 @@ func openStore(t *testing.T) *store.Store {
 func openStoreAdmin(t *testing.T) (*store.Store, logging.Secret) {
 	t.Helper()
 	admin := testkit.MigratedPostgres(t)
-	pool, err := pgdb.Open(t.Context(), testkit.PostgresDSNAs(t, admin, "svc_alertcase", testkit.PostgresServicePassword))
+	pool, err := pgdb.Open(t.Context(), testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword))
 	if err != nil {
-		t.Fatalf("mở pool bằng svc_alertcase: %v", err)
+		t.Fatalf("mở pool bằng siem_app: %v", err)
 	}
 	t.Cleanup(pool.Close)
 	return store.New(pool), admin
@@ -257,7 +257,7 @@ func TestList_Pagination(t *testing.T) {
 		"1": "2026-11-25T10:00:00.000003Z", "2": "2026-11-25T10:00:00.000002Z", "3": "2026-11-25T10:00:00.000002Z",
 		"4": "2026-11-25T10:00:00.000002Z", "5": "2026-11-25T10:00:00.000001Z",
 	} {
-		if _, err := conn.Exec(t.Context(), "UPDATE alertcase.alerts SET created_at = $1::text::timestamptz WHERE alert_id = $2", at, id(c)); err != nil {
+		if _, err := conn.Exec(t.Context(), "UPDATE siem.alerts SET created_at = $1::text::timestamptz WHERE alert_id = $2", at, id(c)); err != nil {
 			t.Fatalf("đặt created_at: %v", err)
 		}
 	}

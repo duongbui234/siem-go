@@ -7,6 +7,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
@@ -63,6 +64,7 @@ func newAlertCase(ctx context.Context, d Deps) (Service, error) {
 	}
 	return alertcase.New(ctx, alertcase.Config{
 		Kafka:       d.Kafka("alert-case"),
+		Install:     install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
 		Topic:       d.Topics.Alert,
 		Group:       d.Group(alertcase.Group),
 		PostgresDSN: dsn,

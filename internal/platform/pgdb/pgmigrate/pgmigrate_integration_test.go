@@ -27,17 +27,18 @@ const labPassword = testkit.PostgresServicePassword
 
 var discard = slog.New(slog.DiscardHandler)
 
+// passwords trả mật khẩu lab cho mọi role ứng dụng mà Up đòi.
 func passwords() map[string]logging.Secret {
-	return map[string]logging.Secret{"svc_detection": labPassword, "svc_alertcase": labPassword}
+	return map[string]logging.Secret{"siem_app": labPassword}
 }
 
-// Lên, chạy lại từng tệp lần hai, xuống, lên trên database rỗng.
+// TestUpTwiceDownUp: lên, chạy lại từng tệp lần hai, xuống từng bước, lên lại trên database rỗng.
 func TestUpTwiceDownUp(t *testing.T) {
 	dsn, _ := testkit.PostgresDatabase(t)
 	testkit.LockPostgresRoles(t)
 	ctx := t.Context()
 	fsys := migrations.Postgres()
-	want := map[string]int64{"alertcase": 2, "detection": 1}
+	want := map[string]int64{"siem": 2}
 
 	got, err := pgmigrate.Up(ctx, dsn, fsys, passwords(), discard)
 	if err != nil {
@@ -49,10 +50,8 @@ func TestUpTwiceDownUp(t *testing.T) {
 
 	// Mỗi tệp chạy hai lần không lỗi (06-1 mục 8): xoá dấu phiên bản để goose chạy lại tệp.
 	conn := connect(t, dsn)
-	for _, s := range []string{"detection", "alertcase"} {
-		if _, err := conn.Exec(ctx, "DELETE FROM "+s+".goose_db_version WHERE version_id > 0"); err != nil {
-			t.Fatalf("xoá phiên bản %s: %v", s, err)
-		}
+	if _, err := conn.Exec(ctx, "DELETE FROM siem.goose_db_version WHERE version_id > 0"); err != nil {
+		t.Fatalf("xoá phiên bản: %v", err)
 	}
 	if _, err := pgmigrate.Up(ctx, dsn, fsys, passwords(), discard); err != nil {
 		t.Fatalf("Up lần 2 (chạy lại mọi tệp): %v", err)
@@ -62,16 +61,16 @@ func TestUpTwiceDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Down: %v", err)
 	}
-	if diff := cmp.Diff(map[string]int64{"alertcase": 1, "detection": 0}, got); diff != "" {
+	if diff := cmp.Diff(map[string]int64{"siem": 1}, got); diff != "" {
 		t.Errorf("phiên bản sau Down (-muốn +nhận):\n%s", diff)
 	}
-	// Mỗi lần Down gỡ một phiên bản: gỡ tới khi mọi schema về 0, và gỡ tiếp khi đã ở 0 không lỗi.
-	for range want["alertcase"] {
+	// Mỗi lần Down gỡ một phiên bản: gỡ tới khi về 0, và gỡ tiếp khi đã ở 0 không lỗi.
+	for range want["siem"] {
 		if got, err = pgmigrate.Down(ctx, dsn, fsys, discard); err != nil {
 			t.Fatalf("Down tiếp: %v", err)
 		}
 	}
-	if diff := cmp.Diff(map[string]int64{"alertcase": 0, "detection": 0}, got); diff != "" {
+	if diff := cmp.Diff(map[string]int64{"siem": 0}, got); diff != "" {
 		t.Errorf("phiên bản khi gỡ hết (-muốn +nhận):\n%s", diff)
 	}
 	got, err = pgmigrate.Up(ctx, dsn, fsys, passwords(), discard)
@@ -83,9 +82,10 @@ func TestUpTwiceDownUp(t *testing.T) {
 	}
 }
 
-// ADR-0010: role dịch vụ đọc bảng của schema khác bị từ chối; đọc schema của mình được, nhờ
-// default privileges trên bảng do siem_migrate tạo về sau (ticket 08, 09 thêm bảng thật).
-func TestServiceRoleIsolation_ADR0010(t *testing.T) {
+// TestAppRole_CannotChangeSchema_T12: siem_app đọc ghi dữ liệu nhưng không tạo, sửa hay xoá được
+// bảng, không đụng bảng phiên bản, và không đổi được mã hay kiểu cài (ADR-0016). Ứng dụng bị chiếm
+// thì phá được dữ liệu, không phá được lược đồ và danh tính bản cài.
+func TestAppRole_CannotChangeSchema_T12(t *testing.T) {
 	dsn, _ := testkit.PostgresDatabase(t)
 	testkit.LockPostgresRoles(t)
 	ctx := t.Context()
@@ -93,41 +93,43 @@ func TestServiceRoleIsolation_ADR0010(t *testing.T) {
 		t.Fatalf("Up: %v", err)
 	}
 	admin := connect(t, dsn)
-	for _, stmt := range []string{
-		"SET ROLE siem_migrate",
-		"CREATE TABLE detection.probe (x int)",
-		"INSERT INTO detection.probe VALUES (1)",
-		"RESET ROLE",
-	} {
-		if _, err := admin.Exec(ctx, stmt); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
-		}
+	if _, err := admin.Exec(ctx, "INSERT INTO siem.install (install_id, profile) VALUES (gen_random_uuid(), 'cluster')"); err != nil {
+		t.Fatalf("ghi siem.install bằng quản trị: %v", err)
 	}
+	app := connect(t, testkit.PostgresDSNAs(t, dsn, "siem_app", labPassword))
 
+	const denied = "42501" // insufficient_privilege
 	tests := []struct {
-		name     string
-		role     string
-		wantCode string // SQLSTATE, rỗng là đọc được
+		stmt   string
+		denied bool
 	}{
-		{name: "svc_detection đọc schema của mình", role: "svc_detection"},
-		{name: "svc_alertcase đọc schema detection", role: "svc_alertcase", wantCode: "42501"},
+		{stmt: "SELECT install_id, profile FROM siem.install"},
+		{stmt: "SELECT * FROM siem.alerts"},
+		{stmt: "DELETE FROM siem.alerts WHERE false"},
+		{stmt: "UPDATE siem.install SET profile = 'single'", denied: true},
+		{stmt: "DELETE FROM siem.install", denied: true},
+		{stmt: "INSERT INTO siem.install (install_id, profile) VALUES (gen_random_uuid(), 'lab')", denied: true},
+		{stmt: "CREATE TABLE siem.probe (x int)", denied: true},
+		{stmt: "CREATE TABLE public.probe (x int)", denied: true},
+		{stmt: "CREATE SCHEMA probe", denied: true},
+		{stmt: "ALTER TABLE siem.alerts ADD COLUMN x int", denied: true},
+		{stmt: "DROP TABLE siem.alerts", denied: true},
+		{stmt: "TRUNCATE siem.alerts", denied: true},
+		{stmt: "DELETE FROM siem.goose_db_version", denied: true},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := connect(t, testkit.PostgresDSNAs(t, dsn, tt.role, labPassword))
-			var x int
-			err := c.QueryRow(ctx, "SELECT x FROM detection.probe").Scan(&x)
-			var pgErr *pgconn.PgError
-			switch {
-			case tt.wantCode == "" && err != nil:
-				t.Errorf("%s đọc detection.probe: %v, muốn đọc được", tt.role, err)
-			case tt.wantCode != "" && (!errors.As(err, &pgErr) || pgErr.Code != tt.wantCode):
-				t.Errorf("%s đọc detection.probe: lỗi %v, muốn SQLSTATE %s", tt.role, err, tt.wantCode)
-			}
-		})
+		_, err := app.Exec(ctx, tt.stmt)
+		var pgErr *pgconn.PgError
+		switch {
+		case !tt.denied && err != nil:
+			t.Errorf("siem_app: %s: %v, muốn chạy được", tt.stmt, err)
+		case tt.denied && (!errors.As(err, &pgErr) || pgErr.Code != denied):
+			t.Errorf("siem_app: %s: lỗi %v, muốn SQLSTATE %s", tt.stmt, err, denied)
+		}
 	}
 }
 
+// connect mở một kết nối tới dsn và đóng nó khi test xong.
 func connect(t *testing.T, dsn logging.Secret) *pgx.Conn {
 	t.Helper()
 	c, err := pgx.Connect(t.Context(), dsn.Reveal())
