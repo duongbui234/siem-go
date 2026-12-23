@@ -1,6 +1,6 @@
 # ADR-0036. Tám chỗ hở của ADR-0021 đến 0034, vá trước khi có mã
 
-- **Trạng thái:** Đề xuất. ddevtk đã đồng ý từng mục ở vòng 1 của lần grill giai đoạn 0 (23/12/2026); chờ đọc lại bản sửa này
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 23/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0021, 0022, 0024, 0032, 0033, 0034

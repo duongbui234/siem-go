@@ -1,6 +1,6 @@
 # Kiến trúc siem-go
 
-**Trạng thái:** Đã duyệt (ddevtk, 23/12/2026). Năm chỗ [ADR-0036](adr/0036-nam-cho-vo-truoc-khi-co-ma.md) đề xuất sửa còn chờ chốt; chốt xong thì sửa vào đây.
+**Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm các chỗ sửa ở [ADR-0036](adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](adr/0037-mot-engine-va-fsync.md), [0038](adr/0038-kafka-4-3-2.md).
 
 siem-go nhận log, chuẩn hoá về [OCSF](adr/0002-ocsf-mo-hinh-su-kien.md), lưu, tìm kiếm, chạy luật và quản lý cảnh báo cho **một** tổ chức. Mục tiêu là một SIEM cài xong là dùng được, thiết kế để mất một máy bất kỳ vẫn chạy và không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)).
 
@@ -67,7 +67,7 @@ flowchart TB
 2. **Các target Go không giữ gì của riêng mình.** Chết là thay. Thứ cần nhớ nằm ở Kafka (offset), PostgreSQL (mốc, quyền chạy) hoặc ClickHouse (sự kiện). Bản chụp trên đĩa của `ingest` chỉ là bản sao để khởi động nhanh.
 3. **Lặp lại vô hại, thiếu thì tự tìm ra.** Hệ phân tán nào cũng có lúc làm hai lần hoặc nghĩ mình đã làm mà chưa. Định danh ổn định lo nửa đầu, đối soát lo nửa sau ([ADR-0024](adr/0024-dinh-danh-on-dinh-va-doi-soat.md)).
 
-**Hai kiểu cài** ([ADR-0030](adr/0030-ba-mien-loi-hai-kieu-cai.md)): ba máy như hình trên, hoặc một máy với mọi target trong một tiến trình (`-target=all`, [ADR-0005](adr/0005-mot-binary-nhieu-target.md)) cùng một Kafka, một ClickHouse, một PostgreSQL. Kiểu một máy **không** chịu được mất máy, và nói rõ điều đó ở lúc khởi động, ở `/readyz` và trên web.
+**Hai kiểu cài** ([ADR-0030](adr/0030-ba-mien-loi-hai-kieu-cai.md)): ba máy như hình trên, hoặc một máy với mọi target trong một tiến trình (`-target=all`, [ADR-0005](adr/0005-mot-binary-nhieu-target.md)) cùng một Kafka, một ClickHouse, một PostgreSQL. ClickHouse dùng cùng loại bảng và cùng fsync ở mọi kiểu cài; bản một máy chạy Keeper ngay trong nó ([ADR-0037](adr/0037-mot-engine-va-fsync.md)). Kiểu một máy **không** chịu được mất máy, và nói rõ điều đó ở lúc khởi động, ở `/readyz` và trên web.
 
 Người quen NestJS: mỗi target giống một microservice, `K` giống BullMQ nhưng bản ghi không biến mất sau khi đọc, nên nhiều nhóm đọc độc lập được cùng một luồng.
 
@@ -109,8 +109,10 @@ Máy `bastion-01` bị dò mật khẩu từ `45.9.1.2`. Đây là đường đi
      | stats count() as lan by src_endpoint.ip   → 45.9.1.2 → 12
      | where lan >= 10                           → còn 1 dòng
 
-10. Một giao dịch PostgreSQL: cảnh báo, dòng outbox, mốc mới
-    khoá = băm(luật, "ip", "45.9.1.2", 09:00)    → chưa có → tạo, event_count = 12
+10. jobs xét ngoại lệ, ghi tín hiệu vào events.norm (nguồn "findings"), rồi mở một giao dịch PostgreSQL:
+    cảnh báo, dòng outbox, mốc mới
+    khoá = băm(bản cài, luật, "src_endpoint.ip", "45.9.1.2", 09:00)
+                                                 → chưa có → tạo, event_count = 12
 
 11. jobs gửi email từ outbox                     → "bastion-01: 12 lần đăng nhập hỏng từ 45.9.1.2"
 
@@ -292,7 +294,7 @@ Hành vi mong đợi của kiểu **ba máy**. Trừ dòng ghi "đã đo", đây
 
 **Vì sao mất hai máy thì từ chối.** Trả 200 lúc đó là hứa dựa trên một bản. Người gửi có đệm sẽ giữ log và gửi lại; nhận bừa thì họ xoá đệm.
 
-**Kiểu một máy:** mọi dòng "1 bản" thành "dừng tới khi khởi động lại". Log đã nhận 200 còn nguyên sau khi tiến trình chết hay mất điện, và **mất nếu hỏng đĩa**, trừ phần đã xuất ra kho đối tượng.
+**Kiểu một máy:** mọi dòng "1 bản" thành "dừng tới khi khởi động lại". Log đã nhận 200 còn nguyên sau khi tiến trình chết hay mất điện, và **mất nếu hỏng đĩa**, trừ phần đã xuất ra kho đối tượng. Keeper nhúng mất dữ liệu thì bảng thành chỉ đọc: vẫn tìm được, Kafka đệm phần ghi, chờ người chạy lệnh sửa.
 
 **Tắt có chủ ý (SIGTERM):** `/readyz` 503, chờ 6–10 giây mà vẫn nhận, ngừng nhận, xử lý nốt, đẩy hết, thoát; dưới 30 giây ([ADR-0029](adr/0029-can-bang-tai-va-san-sang.md)).
 
@@ -349,7 +351,7 @@ F-03, F-06, F-12 đã bỏ; mã không dùng lại.
 
 ### Cỡ máy
 
-Ước lượng: 1 KB mỗi dòng log, bản chuẩn hoá 2,5 KB, Kafka nén 4 lần và ba bản sao, ClickHouse nén 6 lần, đĩa đầy tối đa 70%. **Phải đo lại bằng log thật trước khi mua đĩa.**
+Ước lượng: 1 KB mỗi dòng log, bản chuẩn hoá 2,5 KB, Kafka nén 4 lần và ba bản sao, ClickHouse nén 6 lần, đĩa đầy tối đa 70%. **Phải đo lại bằng log thật trước khi mua đĩa.** Đo thử bằng log giả ngày 23/12/2026: Kafka nén 3 đến 5 lần ở 1.000 EPS, nhưng gần như không nén ở 8 EPS. Lúc cài, siem-go tính dung lượng Kafka theo [số đo đó](nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md#3-byte-trên-đĩa-kafka), không theo bảng này.
 
 | Tải đều | `ingest.raw` 72 giờ | `events.norm` 72 giờ | Mỗi broker | ClickHouse nóng, 2 bản | Lạnh | Parquet 12 tháng |
 |---|---|---|---|---|---|---|

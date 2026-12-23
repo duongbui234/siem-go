@@ -1,8 +1,8 @@
 # Giai đoạn 0: Chốt hợp đồng dữ liệu
 
-**Trạng thái:** Grill xong hai vòng, mọi câu đã chốt (ddevtk, 23/12/2026); [số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md). Chờ ddevtk đọc lại ADR-0036, 0037, 0038 rồi mới viết LLD 02 và ticket. Chưa có mã.
+**Trạng thái:** Grill xong hai vòng, mọi câu đã chốt (ddevtk, 23/12/2026); [số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md). ADR-0036, 0037, 0038 đã duyệt cùng ngày. [Spec](../../.scratch/giai-doan-0/spec.md) đã viết; việc kế tiếp là LLD 02 và ticket. Chưa có mã.
 
-**Cần xong trước:** không. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0025](../adr/0025-clickhouse-hai-ban-sao.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](../adr/0037-mot-engine-va-fsync.md), [0038](../adr/0038-kafka-4-3-2.md) (ba bản sau còn Đề xuất). **Tag khi xong:** không có.
+**Cần xong trước:** không. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0025](../adr/0025-clickhouse-hai-ban-sao.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](../adr/0037-mot-engine-va-fsync.md), [0038](../adr/0038-kafka-4-3-2.md). **Tag khi xong:** không có.
 
 Đường ống Kafka hiện có chạy được, nhưng có những chỗ mà sửa sau khi đã có dữ liệu là phải viết lại dữ liệu hoặc phá lời hứa. Giai đoạn này sửa hết những chỗ đó trước khi thêm tính năng. Nó trả chín món nợ: TD-02, TD-17 đến TD-23, và TD-25.
 
@@ -416,7 +416,7 @@ Hai điều làm 72 giờ co lại, và cả hai phải in ra cùng con số:
 | `flush.messages` | 1 | Không kiểm; 4.1 đo rồi quyết |
 | Số partition; hai topic chính bằng nhau; `retention.bytes` không nhỏ hơn mức tính ra | Có | Có |
 
-Bỏ `sink.watermark` gồm: gói `internal/sink/watermark`, cổng chờ trước INSERT trong `writer.go`, lời chào lúc tắt và `InstanceID` trong `service.go`, số đo `siem_sink_watermark_lag_seconds`, `api/proto/siem/sink`, và hai test `TestWatermarkNeverPassesRunningInsert`, `TestWrite_WaitsForWatermarkGate`. `TestSink_GracefulStopAndWatermark` **không** bỏ mà tách: nửa canh tắt êm (đang INSERT thì ghi xong, commit rồi mới thoát) thành `TestSink_GracefulStop`. Không ai đọc topic đó. Việc nó định bảo vệ (luật không đọc trước một INSERT đang dở) nay do khoảng lùi 2 phút của [ADR-0027](../adr/0027-luat-theo-lich-nhieu-ban.md) lo, còn một INSERT bị giới hạn 30 giây.
+Bỏ `sink.watermark` gồm: gói `internal/sink/watermark`, cổng chờ trước INSERT trong `writer.go`, lời chào lúc tắt và `InstanceID` trong `service.go`, số đo `siem_sink_watermark_lag_seconds`, `api/proto/siem/sink`, và tám test của nó: bảy test của gói đó cùng `TestWrite_WaitsForWatermarkGate`. `TestSink_GracefulStopAndWatermark` **không** bỏ mà tách: nửa canh tắt êm (đang INSERT thì ghi xong, commit rồi mới thoát) thành `TestSink_GracefulStop`. Không ai đọc topic đó. Việc nó định bảo vệ (luật không đọc trước một INSERT đang dở) nay do khoảng lùi 2 phút của [ADR-0027](../adr/0027-luat-theo-lich-nhieu-ban.md) lo, còn một INSERT bị giới hạn 30 giây.
 
 **Khi hỏng:**
 
@@ -474,7 +474,7 @@ Số đo `siem_dependency_up{target, dependency}` nhận 0 hoặc 1. **Cái mấ
 
 | # | Bài thử | Cách chạy | Đạt khi | Mã |
 |---|---|---|---|---|
-| 1 | Mọi test Kafka cũ xanh sau khi đổi hợp đồng | `make lab-up && make migrate && make test-integration` | Không bài thử hành vi Kafka nào bị bỏ, trừ hai bài về watermark nêu ở 0.5 | |
+| 1 | Mọi test Kafka cũ xanh sau khi đổi hợp đồng | `make lab-up && make migrate && make test-integration` | Không bài thử hành vi Kafka nào bị bỏ, trừ tám bài về watermark nêu ở 0.5 | |
 | 2 | CI xanh 20 lần liền | Chạy tay với `repeat=20` | 20 job xanh ở lần đầu, không bấm chạy lại | |
 | 3 | Giết `normalizer` giữa lúc ghi `events.norm` và commit | `TestNormalizer_KilledBetweenProduceAndCommit_INV11` | Kho có dòng trùng; số `event_id` khác nhau bằng số đã gửi | INV-11 |
 | 4 | Xoá rồi tạo lại topic cùng tên | `TestSink_TopicRecreated` | Tiến trình thoát rồi chạy lại; dữ liệu mới vào kho đủ | INV-11 |
@@ -545,6 +545,16 @@ Câu mới thứ hai, về khoá tín hiệu và cảnh báo: thêm `install_id`
 | **G0-14.** Phiên bản Kafka | Lùi về 4.3.2: [ADR-0038](../adr/0038-kafka-4-3-2.md) | Ở lại 4.4.0 và cấm snappy phía mình: ai ghi được vào Kafka vẫn làm sập broker được | Lùi một phiên bản, sau này thêm một lần nâng cấp phải thử |
 
 Không còn câu nào mở cho giai đoạn 0.
+
+### Chỗ yếu đã chấp nhận (ddevtk, 23/12/2026)
+
+| Chỗ yếu | Cái mất | Hết khi |
+|---|---|---|
+| Chưa có mức dừng ghi khi Kafka đầy 90% | Kho chết lâu hơn thời gian Kafka giữ được thì log đã nhận bị xoá | 2.2 |
+| Topic lỗi có trần dung lượng | Parser hỏng hàng loạt thì bản ghi lỗi cũ nhất bị xoá trước 14 ngày; số đếm vẫn còn | Không đổi |
+| Bỏ tầng lạnh giả trên cùng ổ đĩa | Mọi log nằm ở ổ nóng | 4.5 |
+| Dòng syslog bị Kafka từ chối hẳn, ví dụ quá 1 MiB | Mất, chỉ còn số đếm; syslog không có đường báo lại người gửi | Không đổi |
+| Xoá một topic Kafka | Mất phần chưa đọc của nó; tiến trình dừng và báo lỗi | Không đổi |
 
 ## 10. Được phép nói
 

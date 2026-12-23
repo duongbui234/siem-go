@@ -1,6 +1,6 @@
 # ADR-0037. Mọi kiểu cài dùng `ReplicatedMergeTree` có fsync; bản một máy chạy Keeper bên trong ClickHouse
 
-- **Trạng thái:** Đề xuất. ddevtk đã đồng ý ở vòng 2 của lần grill giai đoạn 0 (câu G0-11, 23/12/2026); chờ đọc lại bản viết này
+- **Trạng thái:** Chấp nhận (ddevtk, 23/12/2026)
 - **Ngày:** 23/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0025, 0030
