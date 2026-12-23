@@ -1,8 +1,8 @@
 # Giai đoạn 0: Chốt hợp đồng dữ liệu
 
-**Trạng thái:** Đang grill. Vòng 1 chốt 12 câu (ddevtk, 23/12/2026); vòng 2 còn G0-8, G0-11, G0-13, G0-14, có [số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md). Chưa có mã.
+**Trạng thái:** Grill xong hai vòng, mọi câu đã chốt (ddevtk, 23/12/2026); [số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md). Chờ ddevtk đọc lại ADR-0036, 0037, 0038 rồi mới viết LLD 02 và ticket. Chưa có mã.
 
-**Cần xong trước:** không. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0025](../adr/0025-clickhouse-hai-ban-sao.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) (còn Đề xuất). **Tag khi xong:** không có.
+**Cần xong trước:** không. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0025](../adr/0025-clickhouse-hai-ban-sao.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](../adr/0037-mot-engine-va-fsync.md), [0038](../adr/0038-kafka-4-3-2.md) (ba bản sau còn Đề xuất). **Tag khi xong:** không có.
 
 Đường ống Kafka hiện có chạy được, nhưng có những chỗ mà sửa sau khi đã có dữ liệu là phải viết lại dữ liệu hoặc phá lời hứa. Giai đoạn này sửa hết những chỗ đó trước khi thêm tính năng. Nó trả chín món nợ: TD-02, TD-17 đến TD-23, và TD-25.
 
@@ -15,8 +15,8 @@ Bạn sẽ gõ được các lệnh dưới. Kết quả ở đây và trong c�
 ```sh
 make lab-down && make lab-up && make migrate
 # install_id 6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10 (mới sinh, đã ghi vào siem.install)
-# topic ingest.raw   12 partition, 43 MB mỗi partition: 72 giờ ở 8 EPS nếu tải rải đều
-# topic events.norm  12 partition, 108 MB mỗi partition: 72 giờ ở 8 EPS nếu tải rải đều
+# topic ingest.raw   12 partition, 53 MB mỗi partition: 72 giờ ở 5 EPS, dòng log 310 byte
+# topic events.norm  12 partition, 80 MB mỗi partition: 72 giờ ở 5 EPS, dòng log 310 byte
 
 # Tạo lại events.norm với 1 bản sao, rồi khởi động theo kiểu ba máy
 kt() { docker compose -f deploy/lab/compose.yaml exec kafka-1 kafka-topics.sh --bootstrap-server kafka-1:9092 "$@"; }
@@ -148,6 +148,7 @@ Dấu hiệu của TD-25 khớp [lỗi 618 của snappy-java](https://github.com
 - `testkit.Producer(t)`, `testkit.Consumer(t)`, `testkit.Admin(t)` là cách duy nhất để test chạm Kafka; `forbidigo` cấm `kgo.NewClient` ngoài `kafkax` và `testkit`.
 - `kafkax.NewProducer` đặt `UnknownTopicRetries(-1)`: broker chưa biết topic thì thử lại mãi, không bỏ bản ghi. Hôm nay một bản ghi syslog gặp lỗi đó là mất, chỉ còn một số đếm.
 - CI chạy tay nhận `repeat`: một lần bấm chạy job tích hợp N lần song song. Phải nằm trong một lần chạy, vì `concurrency` hiện tại huỷ lần chạy cũ khi có lần mới.
+- Lab và CI dùng `apache/kafka:4.3.2`, ghim bằng mã băm ([ADR-0038](../adr/0038-kafka-4-3-2.md)). Chương trình tái hiện lỗi snappy vào repo, chạy tay trước mỗi lần đổi phiên bản Kafka.
 - Khi hỏng, CI in thêm `docker compose ps -a` để thấy container nào chết với mã nào.
 - `KAFKA_LOG_DIRS=/var/lib/kafka/data`. Log của CI cho thấy broker đang ghi vào `/tmp/kafka-logs`, ngoài volume: tạo lại container là mất sạch topic.
 - `.golangci.yml`: sửa ADR-0004 thành ADR-0021, bỏ các nhóm luật cho gói không còn trong thiết kế (Registry, Fleet Manager, Platform Monitor…).
@@ -256,16 +257,17 @@ CREATE TABLE siem.events (
     INDEX idx_ingest_time ingest_time TYPE minmax GRANULARITY 1,
     INDEX idx_raw lower(raw_data) TYPE text(tokenizer = 'splitByNonAlpha')
     -- topic_id, partition, offset thêm ở 0.3
-) ENGINE = ReplicatedMergeTree                          -- một bản sao, Keeper nhúng: G0-11, vòng 2
+) ENGINE = ReplicatedMergeTree                          -- một bản sao, Keeper nhúng: ADR-0037
 PARTITION BY (storage_class, toDate(received_at))
-ORDER BY (toStartOfHour(time), class_uid, source_id, time)   -- G0-8, vòng 2
+ORDER BY (toStartOfHour(time), class_uid, source_id, time)   -- G0-8
 TTL expires_at DELETE
 SETTINGS storage_policy = 'siem_hot', ttl_only_drop_parts = 1,
-         fsync_after_insert = 1, fsync_part_directory = 1,   -- không có thì mất điện là mất khối: G0-11, vòng 2
+         fsync_after_insert = 1, fsync_part_directory = 1,   -- không có thì mất điện là mất khối: ADR-0037
          replicated_deduplication_window = 50000,
          replicated_deduplication_window_seconds = 14400;    -- mặc định 3600 sẽ cắt ngắn trần 50.000 khối
 
-CREATE TABLE siem.install (install_id UUID) ENGINE = ReplicatedMergeTree ORDER BY install_id;
+CREATE TABLE siem.install (install_id UUID) ENGINE = ReplicatedMergeTree ORDER BY install_id
+SETTINGS fsync_after_insert = 1, fsync_part_directory = 1;
 
 -- PostgreSQL
 CREATE TABLE siem.install (
@@ -294,9 +296,11 @@ Quyết định nhỏ, không hỏi:
 
 - `install.id` trống thì tiến trình không khởi động. Khác `siem.install` thì mọi target **có** nối PostgreSQL từ chối chạy.
 - `ingest` không được nối PostgreSQL (INV-15), `normalizer` và `event-sink` cũng chưa cần. Lệch giữa hai bên thì bên đọc thấy ngay, vì mỗi bản ghi mang `install_id`: nó **dừng, giữ offset**, lỗi nêu hai mã đang lệch. Không đẩy vào topic lỗi, vì đây là cấu hình sai chứ không phải dữ liệu hỏng: một `normalizer` cấu hình sai sẽ đổ hết log tốt vào đó, và topic lỗi chỉ giữ 14 ngày. Lối ra: khai mã lạ vào `install.accept_ids` thì các bản ghi đó được xử lý bình thường, có số đếm (ADR-0036 mục 8). **Cái mất:** một `ingest` cấu hình sai làm cả đường đứng lại chờ người, và Kafka chỉ đệm được trong thời gian giữ của nó. Từ 1.2, bản chụp nguồn mang theo `install_id` nên `ingest` tự từ chối trước khi ghi.
+- Bảng thiếu cấu hình fsync thì `event-sink` không khởi động (ADR-0037).
+- Keeper nhúng mất dữ liệu: bảng thành chỉ đọc, tìm kiếm vẫn chạy, Kafka đệm phần ghi. Runbook là `SYSTEM RESTORE REPLICA`; đã thử, không mất dòng nào.
 - INSERT vắt qua nửa đêm tạo hai mảnh, chết ở giữa rồi ghi lại cùng token: mảnh đã có bị bỏ, mảnh thiếu được thêm. Có test.
 
-**Test:** `TestStartup_InstallID` (ba ca ở trên); `TestStartup_WrongClickHouseVolume`; `TestNormalize_InstallMismatchStops` (dừng, không mất bản ghi nào; khai `accept_ids` rồi chạy lại thì vào kho đủ); `TestIngest_NoisySourceDoesNotBlockOthers`; `TestEvents_RetryAcrossMidnight_INV11`; `TestIngest_SourceFromConnectionNotLog_T01` (dòng log tự khai nguồn khác, không có hiệu lực); `TestStorage_IPMissingVsMapped`; mọi test tích hợp cũ.
+**Test:** `TestStartup_InstallID` (ba ca ở trên); `TestStartup_WrongClickHouseVolume`; `TestStartup_TableWithoutFsync_INV01`; `TestSink_KeeperLostThenRestored_INV11`; `TestNormalize_InstallMismatchStops` (dừng, không mất bản ghi nào; khai `accept_ids` rồi chạy lại thì vào kho đủ); `TestIngest_NoisySourceDoesNotBlockOthers`; `TestEvents_RetryAcrossMidnight_INV11`; `TestIngest_SourceFromConnectionNotLog_T01` (dòng log tự khai nguồn khác, không có hiệu lực); `TestStorage_IPMissingVsMapped`; mọi test tích hợp cũ.
 
 **Bài học Go:** refactor lớn theo lỗi biên dịch: đổi chữ ký ở gói dưới cùng, rồi đi theo danh sách lỗi của `go build` tới khi hết. Giống `tsc --noEmit` sau khi đổi một interface, nhưng Go còn bắt cả import thừa.
 
@@ -363,7 +367,8 @@ INDEX idx_offset `offset` TYPE minmax GRANULARITY 1
 install:
   id: 6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10
   profile: lab        # single | lab | cluster
-  design_eps: 8       # tải thiết kế, dùng để tính retention.bytes; con số chờ G0-13
+  design_eps: 5       # tải thiết kế, và
+  design_log_bytes: 310   # độ dài trung bình một dòng log: hai số để tính retention.bytes
   accept_ids: []      # mã bản cài lạ mà người vận hành cho qua, ADR-0036 mục 8
 ```
 
@@ -378,19 +383,31 @@ Topic lỗi có trần byte vì parser hỏng là **mọi** bản ghi chảy và
 
 `normalizer` dùng chung một producer cho `events.norm` và topic lỗi, nên cách chọn partition phải khai **theo topic**: chỉ định đúng số cho `events.norm`, băm khoá cho topic lỗi. Dùng chung một cách thì bản ghi hỏng ở partition 11 trỏ vào partition không có của topic lỗi và kẹt cả lô.
 
-`retention.bytes = design_eps × byte mỗi sự kiện × 259.200 giây ÷ hệ số nén ÷ 12`, với 1 KB cho `ingest.raw` và 2,5 KB cho `events.norm`. Bảng dưới lấy hệ số nén 4. **Số đo ngày 23/12/2026 cho thấy hệ số này sai**; bảng sẽ tính lại khi chốt G0-13:
+`retention.bytes = design_eps × 259.200 giây × byte trên đĩa mỗi sự kiện ÷ 12`. Byte trên đĩa lấy từ [số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md#3-byte-trên-đĩa-kafka), với `L` là `design_log_bytes`:
 
-| `design_eps` | `ingest.raw` mỗi partition | `events.norm` mỗi partition | Cả hai, mỗi broker |
+| `design_eps` | `ingest.raw` | `events.norm` |
+|---|---|---|
+| Dưới 100 | (160 + L) ÷ 0,95 | (650 + L) ÷ 1,3 |
+| Từ 100 | (160 + L) ÷ 1,5 | (650 + L) ÷ 2,1 |
+| Từ 1.000 | (160 + L) ÷ 3,2 | (650 + L) ÷ 4,6 |
+
+Mỗi bậc dùng hệ số đo ở chỗ nén kém nhất của bậc, nên sai thì sai về phía giữ dư. Bậc đầu đo ở 8 EPS, khi gần như mỗi lô chỉ có một bản ghi. 160 và 650 là phần vỏ mà siem-go thêm vào mỗi bản ghi.
+
+| Tải, độ dài dòng | `ingest.raw` mỗi partition | `events.norm` mỗi partition | Cả hai, mỗi broker |
 |---|---|---|---|
-| 8 (lab) | 43 MB | 108 MB | 1,8 GB |
-| 1.000 | 5,4 GB | 13,5 GB | 227 GB |
+| 5 EPS, 310 byte (lab) | 53 MB | 80 MB | 1,6 GB |
+| 5 EPS, 1.000 byte | 132 MB | 137 MB | 3,2 GB |
+| 1.000 EPS, 310 byte | 3,2 GB | 4,5 GB | 92 GB |
+| 1.000 EPS, 1.000 byte | 7,8 GB | 7,7 GB | 187 GB |
+
+Hai số này **không có mặc định**: thiếu thì `siemctl migrate up` báo lỗi. Một mặc định im lặng sẽ thành lời hứa 72 giờ sai mà không ai biết. Tệp cấu hình mẫu của lab ghi sẵn 5 và 310.
 
 Hai điều làm 72 giờ co lại, và cả hai phải in ra cùng con số:
 
 - **Tải vượt mức thiết kế.** Đoạn cũ bị xoá kể cả khi chưa ai đọc, cho tới khi 2.2 thêm mức dừng ghi 90%. Tải không rải đều cũng vậy, vì mỗi partition có trần riêng; bỏ khoá syslog (G0-12) đã gỡ nguyên nhân lớn nhất.
-- **Tải thấp thì nén kém.** Kafka nén theo từng lô. Ở 8 EPS, gom 20 ms gần như luôn ra lô một bản ghi: hệ số đo được là 0,95 với `ingest.raw` và 1,3 với `events.norm`. Ở 1.000 EPS là 3,2 và 4,6.
+- **Dòng log dài hơn mức khai.** Lab khai 310 byte; log Windows thường dài hơn nhiều lần, và 72 giờ ngắn lại đúng theo tỉ lệ đó. Từ 2.2, trang sức khoẻ hiện số giờ **thật** đang giữ được.
 
-`segment.bytes` bằng 1/8 của `retention.bytes`, từ 1 MB tới 1 GB, vì [Kafka xoá nguyên từng tệp](https://kafka.apache.org/43/configuration/topic-configs/): để mặc định 1 GB thì một partition đặt 43 MB vẫn phình tới 1 GB.
+`segment.bytes` bằng 1/8 của `retention.bytes`, từ 1 MB tới 1 GB, vì [Kafka xoá nguyên từng tệp](https://kafka.apache.org/43/configuration/topic-configs/): để mặc định 1 GB thì một partition đặt 53 MB vẫn phình tới 1 GB.
 
 | Kiểm lúc khởi động | `single` | `lab`, `cluster` |
 |---|---|---|
@@ -408,7 +425,7 @@ Bỏ `sink.watermark` gồm: gói `internal/sink/watermark`, cổng chờ trư�
 - Kafka chậm: bộ đệm producer có trần byte. Đầy thì syslog ngừng đọc socket, người gửi tự chờ.
 - Kiểu cài `single`: dòng log khởi động và `/readyz` ghi "bản cài này không chịu được mất máy".
 
-**Test:** `TestTopicCheck_RejectsWeakTopic_F14` (bảng: 1 bản sao, `min.insync.replicas=1`, sai số partition, giữ thiếu; mỗi hàng lỗi nêu tên topic, giá trị đang có, giá trị cần); `TestNormalizer_KeepsPartition` và `TestNormalizer_BadRecordFromLastPartition` (bản ghi hỏng ở partition 11 vẫn vào topic lỗi, offset đi tiếp); `TestNormalizer_RecordTooLarge`; `TestIngest_OneConnectionSpreads` (một kết nối syslog, 12 partition đều có bản ghi); `TestRetentionBytes` (hai hàng của bảng trên); `TestProducer_BufferIsBounded_INV10`; `TestApp_KafkaDownAtStart` (bật lại với topic một bản sao: không bản ghi nào được ghi, tiến trình thoát).
+**Test:** `TestTopicCheck_RejectsWeakTopic_F14` (bảng: 1 bản sao, `min.insync.replicas=1`, sai số partition, giữ thiếu; mỗi hàng lỗi nêu tên topic, giá trị đang có, giá trị cần); `TestNormalizer_KeepsPartition` và `TestNormalizer_BadRecordFromLastPartition` (bản ghi hỏng ở partition 11 vẫn vào topic lỗi, offset đi tiếp); `TestNormalizer_RecordTooLarge`; `TestIngest_OneConnectionSpreads` (một kết nối syslog, 12 partition đều có bản ghi); `TestRetentionBytes` (bốn hàng của bảng trên, và thiếu một trong hai số thì lỗi); `TestProducer_BufferIsBounded_INV10`; `TestApp_KafkaDownAtStart` (bật lại với topic một bản sao: không bản ghi nào được ghi, tiến trình thoát).
 
 **Bài học Go:** struct và slice làm bảng cấu hình thay cho script shell; phép tính có kiểu bắt được nhầm đơn vị.
 
@@ -442,8 +459,8 @@ Số đo `siem_dependency_up{target, dependency}` nhận 0 hoặc 1. **Cái mấ
 
 | Trần | Giá trị | Chạm thì sao | Số từ đâu |
 |---|---|---|---|
-| Kafka trên đĩa, lab | Kế hoạch cũ: 2,2 GB mỗi broker, trong đó 1,8 cho hai topic chính. Đo ra: hai topic chính cần 2,5 GB ở 8 EPS, 1,6 GB ở 5 EPS. Chờ G0-13 | Đoạn cũ bị xoá dù chưa đọc; dừng ghi trước lúc đó là việc của 2.2 | ADR-0030 |
-| Thời gian giữ của lab, tải rải đều | 72 giờ ở 8 EPS, khoảng 35 phút ở 1.000 EPS | Như trên | Tính với hệ số nén 4, đã đo thấy sai; tính lại sau G0-13 |
+| Kafka trên đĩa, lab | Khoảng 2 GB mỗi broker: 1,6 cho hai topic chính, 0,2 cho đoạn đang ghi dở, 0,15 cho ba topic còn lại | Đoạn cũ bị xoá dù chưa đọc; dừng ghi trước lúc đó là việc của 2.2 | ADR-0030 |
+| Thời gian giữ của lab, dòng log 310 byte | 72 giờ ở 5 EPS, 45 giờ ở 8 EPS, khoảng 70 phút ở 1.000 EPS | Như trên | Tính từ số đo |
 | Một bản ghi Kafka | 1 MiB | `ingest`: mất, có số đếm. `normalizer`: vào topic lỗi | Đang có trong `lab-topics.sh` |
 | Hàng đợi của một nguồn trong `ingest` | 8 MiB | Ngừng đọc socket của nguồn đó | Đang có, hôm nay tính theo tenant |
 | Bộ đệm producer | 64 MiB mỗi tiến trình | Chặn người ghi: `ingest` ngừng đọc socket, `normalizer` ngừng đọc Kafka | Đoán, chờ đo |
@@ -479,11 +496,12 @@ Bài 2 không chứng minh hết chập chờn: một lỗi xảy ra 1 trên 10 
 
 | Câu hỏi | Kết quả | Dẫn tới |
 |---|---|---|
-| Broker 4.4.0 chết vì snappy có tái hiện được không? | Có: 25 trên 520 lần; 4.3.2: 0 trên 520. Gửi qua mạng thì chưa trúng lần nào | G0-14 giữ đề nghị A |
+| Broker 4.4.0 chết vì snappy có tái hiện được không? | Có: 25 trên 520 lần; 4.3.2: 0 trên 520. Gửi qua mạng thì chưa trúng lần nào | ADR-0038 |
 | Kafka 4.3.2 có nhận mọi cấu hình bền của ADR-0021 không? | Có, giống 4.4.0, kể cả ELR (cơ chế nhớ bản sao đủ dữ liệu) | Như trên |
-| Hệ số nén thật ở 8 và 1.000 EPS? | 0,95 và 1,3 ở 8 EPS; 3,2 và 4,6 ở 1.000 EPS | G0-13 tính lại |
-| ClickHouse với Keeper nhúng có chịu được mất điện như `MergeTree` không? | Hai engine như nhau: không fsync thì đều mất gần hết khối vừa ghi, có fsync thì đều không mất. Không lần nào thành chỉ đọc | G0-11 thêm điều kiện fsync |
-| Khoá sắp xếp nào? | Khoá A chậm hơn quá 2 lần ở một câu trong chín | G0-8 giữ đề nghị A |
+| Hệ số nén thật ở 8 và 1.000 EPS? | 0,95 và 1,3 ở 8 EPS; 3,2 và 4,6 ở 1.000 EPS | Bỏ hệ số 4, tính theo bảng ở 0.5 |
+| ClickHouse với Keeper nhúng có chịu được mất điện như `MergeTree` không? | Hai engine như nhau: không fsync thì đều mất gần hết khối vừa ghi, có fsync thì đều không mất. Không lần nào thành chỉ đọc | ADR-0037 |
+| Keeper nhúng mất dữ liệu thì sao? | Bảng chỉ đọc; `SYSTEM RESTORE REPLICA` cứu được, không mất dòng nào; token cũ bị quên | Runbook ở 0.1 |
+| Khoá sắp xếp nào? | Khoá A chậm hơn quá 2 lần ở một câu trong chín | Giữ khoá A |
 | Ba cột vị trí tốn bao nhiêu, chỉ mục trên `offset` có ích không? | 2,2 byte mỗi dòng; bỏ được 97% số dòng | Giữ thiết kế 0.3 |
 | `buf` mức `WIRE_JSON` cho xoá trường đã giữ chỗ? | Có; quên giữ chỗ thì báo lỗi | Giữ thiết kế 0.1 |
 
@@ -517,41 +535,16 @@ Câu mới thứ hai, về khoá tín hiệu và cảnh báo: thêm `install_id`
 
 **Điều chỉnh sau khi đo, ở G0-3:** chế độ cắt nhóm có sẵn của ClickHouse cho số **sai** khi chạy nhiều luồng. Muốn số của từng nhóm đúng thì phải chọn khoá trước rồi mới gom, tức đọc hai lần khi chạm trần.
 
-### Vòng 2
+### Vòng 2: đã chốt (ddevtk, 23/12/2026)
 
-Trả lời "đồng ý" là nhận đề nghị.
-
-**G0-8. Khoá sắp xếp của `siem.events`.** Nó quyết câu tìm nào nhanh, và đổi về sau là chép lại cả bảng. Đo trên 10 triệu dòng trong 14 ngày:
-
-| | A. `(giờ, loại, nguồn, time)` | B. `(nguồn, loại, time)` | C. `(loại, nguồn, time)` |
+| Câu | Chốt | Đã loại | Cái mất |
 |---|---|---|---|
-| Luật, cửa sổ 5 phút: số dòng phải đọc | 8 nghìn | 33 nghìn | 33 nghìn |
-| Một giờ gần nhất | 49 nghìn | 256 nghìn | 262 nghìn |
-| Một nguồn trong 24 giờ | 523 nghìn | 41 nghìn | 90 nghìn |
-| Một nguồn trong 14 ngày | 2,9 triệu (27 ms) | 229 nghìn (9 ms) | 229 nghìn (8 ms) |
+| **G0-8.** Khoá sắp xếp của `siem.events` | `(giờ, loại sự kiện, nguồn, time)`, vì luật và đối soát chạy liên tục và luôn hỏi theo khoảng thời gian | Nguồn trước, hoặc loại sự kiện trước: luật cửa sổ 5 phút đọc nhiều gấp 4 | Xem lịch sử 14 ngày của một nguồn đọc nhiều gấp 13, chậm hơn khoảng 3 lần |
+| **G0-11.** Engine và fsync | `ReplicatedMergeTree` ở mọi kiểu cài, một bản sao, Keeper nhúng, bật fsync: [ADR-0037](../adr/0037-mot-engine-va-fsync.md) | `MergeTree` ở bản một máy: hai câu tạo bảng, hai cách khử trùng, mà mất điện vẫn cần fsync | Mỗi lần ghi chậm thêm khoảng 30 ms; bản một máy có thêm Keeper, hỏng thì phải chạy lệnh sửa |
+| **G0-13.** Kafka giữ bao nhiêu | Khai `design_eps` và `design_log_bytes`, siem-go tính ra byte từ số đo. Lab đặt 5 EPS, 310 byte | Khai dung lượng đĩa: 72 giờ thôi là cam kết, trái ADR-0021 | Log nhiều hơn hoặc dài hơn mức khai thì giữ ít hơn 72 giờ |
+| **G0-14.** Phiên bản Kafka | Lùi về 4.3.2: [ADR-0038](../adr/0038-kafka-4-3-2.md) | Ở lại 4.4.0 và cấm snappy phía mình: ai ghi được vào Kafka vẫn làm sập broker được | Lùi một phiên bản, sau này thêm một lần nâng cấp phải thử |
 
-➡️ **Đề nghị: A**, vì luật và đối soát chạy liên tục và luôn hỏi theo khoảng thời gian; người mở lịch sử một nguồn thì thỉnh thoảng. Ba bảng to bằng nhau. **Cái mất:** xem lịch sử dài của một nguồn đọc nhiều hơn khoảng 13 lần, chậm hơn 3 lần ở phép đo này.
-
-**G0-11. Bảng sự kiện dùng engine nào, và có fsync không?** Đây là câu G4-1 của [giai đoạn 4](giai-doan-4.md), hỏi sớm vì nó nằm trong câu tạo bảng. Mặc định, ClickHouse báo ghi xong khi dữ liệu còn trong bộ nhớ. Cắt điện thử: **cả hai** engine mất phần lớn hoặc toàn bộ khối vừa ghi trong khi offset đã commit, có bảng không nạp lại được. Bật fsync thì cả hai không mất khối nào sau 16 lần cắt.
-
-- **A.** `ReplicatedMergeTree` ở mọi kiểu cài, một bản sao, Keeper chạy bên trong ClickHouse, **và bật fsync**. Được: một câu tạo bảng, một cách khử trùng; phần khó nhất của kho được thử từ bây giờ. Mất: bản một máy có thêm Keeper; Keeper mất dữ liệu thì bảng thành chỉ đọc, phải chạy một lệnh sửa.
-- **B.** `MergeTree` ở bản một máy, **cũng phải bật fsync**. Được: đơn giản nhất. Mất: hai câu tạo bảng, hai cơ chế khử trùng; lỗi riêng của engine nhân bản tới giai đoạn 4 mới lộ.
-
-➡️ **Đề nghị: A kèm fsync.** Kết quả đo bỏ đi lý lẽ mạnh nhất của B, vì B cũng hỏng khi mất điện. **Cái mất:** mỗi lần ghi chậm thêm khoảng 30 ms, và bản một máy có thêm một thứ có thể hỏng. Cần ADR bổ sung ADR-0030.
-
-**G0-13. Người cài khai gì để Kafka biết giữ bao nhiêu?** 72 giờ log 310 byte, cả hai topic chính, cần chừng này trên **mỗi** broker: 1,6 GB ở 5 EPS, 2,5 GB ở 8 EPS, 92 GB ở 1.000 EPS. Trần của lab ở ADR-0030 là 2 GB.
-
-- **A.** Khai tải: `install.design_eps` và độ dài trung bình một dòng log. siem-go tính ra byte từ bảng số đo, không dùng hệ số 4 nữa. Được: giữ lời hứa 72 giờ của ADR-0021. Mất: khai sai thì đầy đĩa, hoặc giữ ít hơn 72 giờ.
-- **B.** Khai dung lượng đĩa dành cho Kafka; siem-go tính ra số giờ. Được: không bao giờ đầy đĩa. Mất: 72 giờ thành kết quả chứ không phải cam kết, nên cần ADR mới.
-
-➡️ **Đề nghị: A, lab đặt 5 EPS** thay vì 8, để vừa trần 2 GB. Siem-go in ra "đủ 72 giờ ở X EPS" lúc khởi động. **Cái mất:** lab chạy trên 5 EPS lâu dài, hoặc log dài hơn 310 byte, thì giữ ít hơn 72 giờ.
-
-**G0-14. Kafka 4.4.0 có thể bị một client làm sập. Dùng bản nào?** Lỗi nằm ở thư viện snappy đóng kèm, đã tái hiện: 25 trên 520 lần với 4.4.0, 0 trên 520 với 4.3.2. Bản 4.4.1 chưa có.
-
-- **A.** Lùi về 4.3.2, lên lại khi có bản 4.4 đã vá. Được: hết lỗi ở gốc, kể cả với client không phải của ta. Các cấu hình bền đã thử đều chạy như 4.4.0. Mất: thêm một lần nâng cấp phải thử về sau.
-- **B.** Ở lại 4.4.0, cấm snappy trong mã và test của ta. Được: không đổi phiên bản. Mất: ai được ghi vào Kafka cũng có thể làm sập broker, tới khi 5.1 khoá quyền ghi.
-
-➡️ **Đề nghị: A**, và vẫn cấm snappy trong test. **Cái mất:** lùi một phiên bản. Cần ADR bổ sung ADR-0021, vì ADR đó ghi 4.4.
+Không còn câu nào mở cho giai đoạn 0.
 
 ## 10. Được phép nói
 

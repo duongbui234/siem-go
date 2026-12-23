@@ -484,7 +484,7 @@ Năm dòng đầu là điều kiện thoát của kế hoạch cũ. Bốn dòng 
 | Trần 64 MiB tốn bao nhiêu RAM thật? | Lô 10.000 dòng một byte; so với lô 16 dòng 256 KiB | Hơn 5 lần: đổi 512 byte tính thêm mỗi dòng |
 | Đếm khác nhau chính xác tốn bao nhiêu RAM ở 24 giờ? | `uniqExact` trên 86,4 triệu mã 16 byte sinh bằng `numbers()`, không cần đĩa. [Tài liệu](https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/uniqexact) nói bộ nhớ tăng không giới hạn; riêng mã đã là 1,4 GB | Quá 4 GB: ADR-0024 phải cho đếm dòng ở khoảng đã đối soát sớm hơn 3A.4, hoặc luật cửa sổ dài bị giới hạn |
 | Một broker, `flush.messages=1`, gom 20 ms: bao nhiêu lô mỗi giây? | Lô 100 dòng; 1, 8, 32 client cùng lúc | Dưới 50 lô mỗi giây: mẫu cấu hình cho người gửi phải gom lô lớn hơn, và đo lại trước 5.3 |
-| Đặt `group.instance.id` cố định thì consumer bị SIGKILL quay lại nhanh hơn 45 giây không? | Bật trong `franz-go`, giết và đo, trên bản Kafka chốt ở G0-14 | Có: cân nhắc dùng cho bản thật, và 1.10 rút còn khoảng một phần ba |
+| Đặt `group.instance.id` cố định thì consumer bị SIGKILL quay lại nhanh hơn 45 giây không? | Bật trong `franz-go`, giết và đo, trên Kafka 4.3.2 (ADR-0038) | Có: cân nhắc dùng cho bản thật, và 1.10 rút còn khoảng một phần ba |
 | IP ở cột kiểu IPv6 đọc ra có giống chữ của `netip` không? | 10.000 IP ngẫu nhiên, cả IPv4 nhúng | Khác: chuẩn hoá ở `storage`, nếu không hai đường tính lệch nhau |
 | 10.000 câu so hai đường mất bao lâu trong CI? | Chạy thử 1.000 câu trên runner | Quá 5 phút: mỗi lần push chạy 1.000 câu, đủ 10.000 ở lượt đêm |
 

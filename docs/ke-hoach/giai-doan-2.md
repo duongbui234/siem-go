@@ -187,7 +187,7 @@ một giờ trước là 41%, tăng 15 điểm mỗi giờ             → chạ
 
 - Con số của topic là của partition đầy nhất. Tổng byte đã ghi cộng dồn từ mức tăng cỡ giữa hai lần hỏi [`DescribeLogDirs`](https://github.com/apache/kafka/blob/4.4/clients/src/main/resources/common/message/DescribeLogDirsResponse.json).
 - **Mới khởi động, chưa có mẫu tới offset đã chốt:** chia đều cỡ đang có theo số bản ghi, và dừng sớm ở 70%. Chia đều mà vẫn đợi tới 90% thì sai: bản ghi mới to hơn bản ghi cũ quá 2 lần là phần chưa đọc đã vượt `retention.bytes`, và [Kafka được phép xoá một đoạn khi phần còn lại vẫn đủ mức đó](https://github.com/apache/kafka/blob/4.4/storage/src/main/java/org/apache/kafka/storage/internals/log/UnifiedLog.java). **Cái mất:** khởi động lại đúng lúc hàng đợi đang dồn thì dừng sớm hơn 20 điểm.
-- Số đo: `siem_queue_fill_ratio{topic}`, `siem_queue_stop_in_seconds{topic}` (không có giá trị khi hàng đợi đang giảm), `siem_queue_stopped{topic}`.
+- Số đo: `siem_queue_fill_ratio{topic}`, `siem_queue_stop_in_seconds{topic}` (không có giá trị khi hàng đợi đang giảm), `siem_queue_stopped{topic}`, `siem_queue_held_hours{topic}` (tuổi của bản ghi cũ nhất còn giữ). Trang sức khoẻ đặt số giờ thật này cạnh 72 giờ đã tính từ tải khai lúc cài; topic đã từng đầy mà số giờ thật thấp hơn thì tải hoặc độ dài log đã vượt mức khai (G0-13).
 - `ingest` trả 503 kèm `Retry-After: 30`; syslog TLS thì ngừng đọc socket. `ingest` chỉ hỏi Kafka, giữ INV-15.
 - Cùng câu trả lời đó có `UsableBytes`, chỗ còn trống của ổ đĩa. Dưới 5 GB thì `ingest` cũng dừng nhận, vì trên một máy cả ba kho dữ liệu chung ổ (câu G2-4).
 
@@ -206,7 +206,7 @@ một giờ trước là 41%, tăng 15 điểm mỗi giờ             → chạ
 
 **Máy ảo không bắt được gì:** QEMU mặc định báo ghi xong khi dữ liệu [vào bộ nhớ của máy chủ](https://www.qemu.org/docs/master/system/invocation.html), và bộ nhớ đó còn nguyên khi chỉ QEMU bị giết. Vậy bài này bắt được phần mềm quên fsync, không bắt được hệ tệp quên lệnh đẩy của ổ, cũng không thử được ổ nói dối. Cấm `cache=unsafe` và `-snapshot`, vì hai kiểu đó bỏ qua cả fsync.
 
-- **Khi hỏng:** [phần giải thích `old_parts_lifetime` của ClickHouse](https://github.com/ClickHouse/ClickHouse/blob/26.8/src/Storages/MergeTree/MergeTreeSettings.cpp) nói khối mới không được fsync và có thể mất khi mất điện. Vì vậy `event-sink` có thể đã chốt offset cho một khối không còn. Kafka vẫn giữ, và lượt đối soát sau khi bật lại đếm lùi 1 giờ dữ liệu nên bù được.
+- **Khi hỏng:** [phần giải thích `old_parts_lifetime` của ClickHouse](https://github.com/ClickHouse/ClickHouse/blob/26.8/src/Storages/MergeTree/MergeTreeSettings.cpp) nói khối mới không được fsync và có thể mất khi mất điện. Giai đoạn 0 đã bật fsync cho mỗi lần ghi ([ADR-0037](../adr/0037-mot-engine-va-fsync.md)), nên chỗ còn ngờ là mảnh vừa **gộp**. Kafka vẫn giữ, và lượt đối soát sau khi bật lại đếm lùi 1 giờ dữ liệu nên bù được.
 - **Test:** `TestPowerCut_SingleNode_INV01`: 20 lần cắt, 0 mất, mỗi cảnh báo đúng một lần. **Phép đối chứng:** cùng bài với `flush.messages` bỏ trống phải mất dữ liệu ở ít nhất một vòng; không mất thì bài thử chưa đủ sức và chưa được tính.
 - **Bài học Go:** `os/exec` với nhóm tiến trình, `context` có hạn cho từng vòng, sổ ghi có `Sync`.
 - **Xong khi:** hai lượt trên có kết quả đúng như mong đợi, số ghi vào spec.
@@ -433,7 +433,7 @@ Kết quả ghi vào spec, kể cả lần thất bại.
 |---|---|---|---|
 | 1 | Đếm offset của một giờ tốn bao nhiêu? Bảng xếp theo giờ và loại sự kiện, không theo offset | 86 triệu dòng, `uniqExact(offset)` có lọc và không lọc, `EXPLAIN indexes = 1` | Trên 2 giây mỗi partition: thêm projection theo (topic_id, partition, offset) |
 | 2 | Không có `flush.messages=1` thì cắt điện có mất thật không? | 20 vòng của 2.10 | Không mất vòng nào: tăng tải và cắt sớm hơn, tới khi phép đối chứng đỏ |
-| 3 | Khối ClickHouse ghi hơn 1 giờ trước lúc cắt điện có mất được không? | Cắt điện, đếm lại đủ 72 giờ | Có: bật `fsync_after_insert` cho kiểu một máy và đo cái giá |
+| 3 | Khối ClickHouse ghi hơn 1 giờ trước lúc cắt điện có mất được không? | Cắt điện, đếm lại đủ 72 giờ | Có: `fsync_after_insert` đã bật từ giai đoạn 0, nên lỗ nằm ở lúc gộp; bật thêm fsync cho mảnh gộp và đo cái giá |
 | 4 | `flush.messages=1` trên ổ này thêm bao nhiêu độ trễ? | 100 EPS và 1.000 EPS, p99 | Trên 200 ms: tăng thời gian gom của producer |
 | 5 | Câu Parquet bị giết giữa chừng với `wait_end_of_query=1` có trả lỗi không? | `KILL QUERY` lúc đang trả | Trả 200 với tệp cụt: đếm dòng của tệp trước khi ghi bản kê |
 | 6 | Khoá chống xoá của SeaweedFS có thật không? [Tài liệu nói có](https://github.com/seaweedfs/seaweedfs/wiki/S3-Object-Lock-and-Retention), phải bật lúc tạo bucket | Ghi, xoá, ghi đè bằng khoá của `jobs` | Không: lab chỉ thử được phần băm, bài số 8 chạy trên chỗ lưu thật |

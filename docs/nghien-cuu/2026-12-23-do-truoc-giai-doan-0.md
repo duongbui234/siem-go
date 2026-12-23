@@ -1,7 +1,7 @@
 # Số đo trước giai đoạn 0
 
 - **Ngày:** 23/12/2026
-- **Người đo:** Claude, cho vòng 2 của lần grill [giai đoạn 0](../ke-hoach/giai-doan-0.md)
+- **Người đo:** Claude, cho lần grill [giai đoạn 0](../ke-hoach/giai-doan-0.md)
 - **Máy:** i7-12700H, 20 luồng, 38 GB RAM, NVMe, ext4. Các container đo đã xoá, chương trình đo dùng một lần không vào repo
 
 ## 1. Tóm tắt
@@ -12,6 +12,7 @@
 | Kafka 4.3.2 có đủ cấu hình bền của ADR-0021 không? | Có, giống 4.4.0 ở các điểm đã thử |
 | Hệ số nén 4 có đúng không? | Không. Ở 8 EPS chỉ 0,95 đến 1,7; ở 1.000 EPS là 3,2 đến 5,4 |
 | Mất điện thì ClickHouse mất gì? | Không fsync: mất phần lớn hoặc toàn bộ khối vừa ghi, ở **cả hai** engine. Bật fsync: không mất khối nào |
+| Keeper nhúng mất dữ liệu thì sao? | Bảng thành chỉ đọc; một lệnh sửa đưa về ghi được, không mất dòng nào |
 | Khoá sắp xếp nào? | Không khoá nào thắng mọi câu. Khoá theo giờ chỉ chậm hơn quá 2 lần ở một câu |
 | Ba cột vị trí tốn bao nhiêu? | 2,2 byte mỗi dòng |
 | ClickHouse chạm trần số nhóm thì số của nhóm giữ lại có đúng không? | **Không**, với chế độ `any` và nhiều luồng |
@@ -109,3 +110,17 @@ ClickHouse 26.8.62.8 với Keeper nhúng, dữ liệu trên một ext4 riêng. "
 | Chọn 100.000 khoá trước, rồi gom đúng các khoá đó | 100.000 | 0 |
 
 Mỗi luồng giữ một danh sách khoá riêng, nên một khoá bị luồng này bỏ mà luồng kia đếm thì ra số thiếu.
+
+## 7. Keeper nhúng mất dữ liệu
+
+ClickHouse 26.8.62.8, một bản sao, Keeper nhúng. Ghi 5 khối, mỗi khối 100 dòng; `kill -9`; xoá thư mục của Keeper; bật lại. Hai lần, kết quả giống nhau.
+
+| Bước | Kết quả |
+|---|---|
+| Gửi lại khối 3 trước khi hỏng | Bị bỏ, vẫn 500 dòng |
+| Bật lại với Keeper trống | Bảng chỉ đọc; đọc đủ 500 dòng; ghi thì lỗi 242 |
+| `SYSTEM RESTORE REPLICA` | Bảng ghi lại được, đủ 500 dòng |
+| Ghi khối mới | 600 dòng |
+| Gửi lại khối 3 | **Được nhận lần nữa**: 700 dòng, 600 `event_id` khác nhau |
+
+Keeper mới không còn nhớ token cũ, nên khối gửi lại thành dòng trùng. Đếm theo `event_id` khác nhau vẫn đúng.

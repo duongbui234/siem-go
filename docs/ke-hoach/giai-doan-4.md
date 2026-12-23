@@ -3,7 +3,7 @@
 **Trạng thái:** Nháp để grill (23/12/2026). Chưa có mã.
 **Cần xong trước:** giai đoạn 2 (đối soát, sao lưu) và 3C (phần Go chạy nhiều bản). **ADR:** [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0025](../adr/0025-clickhouse-hai-ban-sao.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0028](../adr/0028-postgresql-ba-may.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md). **Tag khi xong:** `v0.4.0`
 
-Đọc gấp thì đọc mục 1, mục 4 và câu G4-1. **G4-1 được hỏi ở giai đoạn 0 (câu G0-11)**, vì nó đổi câu tạo bảng sự kiện.
+Đọc gấp thì đọc mục 1 và mục 4. Câu G4-1 đã chốt ở giai đoạn 0 (câu G0-11, [ADR-0037](../adr/0037-mot-engine-va-fsync.md)), vì nó đổi câu tạo bảng sự kiện.
 
 ## 1. Xong thì bạn làm được gì
 
@@ -29,7 +29,7 @@ make chaos LAB=ha FOR=1h SEED=8141  # phá một giờ rồi tự chấm
 
 | Có trong mã | Còn thiếu |
 |---|---|
-| `deploy/lab/compose.yaml`: ba broker Kafka 4.4.0, mỗi broker kiêm controller, heap 512 MB | Controller chạy riêng (TD-24). Chưa test nào tắt một container thật |
+| `deploy/lab/compose.yaml`: ba broker Kafka (giai đoạn 0 đổi 4.4.0 thành 4.3.2), mỗi broker kiêm controller, heap 512 MB | Controller chạy riêng (TD-24). Chưa test nào tắt một container thật |
 | Cùng tệp: một ClickHouse 26.8, một PostgreSQL 18.7 | Bản sao thứ hai, Keeper, hai PostgreSQL dự phòng, thứ tự chuyển máy |
 | `migrations/clickhouse/0001_events.up.sql`: bảng `events_local` dùng `MergeTree`, TTL theo `cold_at` và `expires_at` | `ReplicatedMergeTree` mới chỉ là một comment |
 | `deploy/clickhouse/config.d/siem.xml`: cụm `siem` một bản sao; đĩa `cold` là thư mục **trên cùng ổ** với `hot` | Đĩa lạnh trên S3 |
@@ -206,7 +206,7 @@ Nửa sau của K7 quan trọng hơn vẻ ngoài. Đối soát **che** được 
 
 - **Việc:** `ch-1`, `ch-2` và ba Keeper (dịch vụ giữ danh sách khối và token, giống ZooKeeper) chạy riêng. `event-sink` ghi vào bản ưu tiên, lỗi thì sang bản kia. Luật không bao giờ đọc bản trễ quá 60 giây; ô tìm kiếm thì được, nhưng phải có cờ. Trả TD-13.
 - **Chỗ chạm:** `storage/chquery` (nhiều pool, đọc qua `events_all`, mã 369), `storage/chquery/chmigrate` (lần lượt từng bản sao), `sink` (gom khối to hơn khi gặp 252), `reconcile` (bỏ giả định một bản), `deploy/clickhouse/`, `deploy/lab/compose.clickhouse-ha.yaml` (mới), `docs/van-hanh/clickhouse.md` (mới).
-- **Hợp đồng:** engine của `siem.events` theo G4-1. Nếu chọn A thì hai dòng `SETTINGS` dưới đây có từ giai đoạn 0, còn khối này chỉ thêm bảng đọc.
+- **Hợp đồng:** engine của `siem.events` theo [ADR-0037](../adr/0037-mot-engine-va-fsync.md). Hai dòng `SETTINGS` dưới đây có từ giai đoạn 0, cùng hai cấu hình fsync; khối này chỉ thêm bảng đọc, và đo cái giá của fsync ở 3.000 EPS.
 
 ```sql
 -- mọi kiểu cài cùng một câu; {shard}, {replica} là macro trong cấu hình từng máy chủ
@@ -440,7 +440,7 @@ Ngoài ra: `make test-ha` xanh cả ba hệ trong CI; TD-13 và TD-24 đã đón
 
 | # | Câu hỏi | Cách thử | Kết quả nào thì đổi thiết kế |
 |---|---|---|---|
-| 1 | Một ClickHouse với Keeper nhúng có chịu được mất điện như `MergeTree` không? **Thử trước giai đoạn 0** | Ghi liên tục, giết ngang, rồi cắt điện bằng cách của 2.10; đếm `event_id`, xem bảng có vào chế độ chỉ đọc không | Kẹt chỉ đọc mà phải có người gỡ: G4-1 đổi sang B |
+| 1 | Một ClickHouse với Keeper nhúng có chịu được mất điện như `MergeTree` không? | **Đã thử ngày 23/12/2026**, [số đo](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md#4-mất-điện) | Chịu được khi bật fsync; không bật thì cả hai engine đều mất. Chốt ở ADR-0037 |
 | 2 | RAM thật của từng container | Dựng đủ, chạy 500 EPS một giờ | Tổng trên 17 GB: bớt bản `ingest` thứ ba trong đêm phá |
 | 3 | Trần đĩa riêng cho từng container | Tệp ảnh ext4 gắn loop (cần `sudo` một lần), so với tmpfs ([Docker cho đặt cỡ](https://docs.docker.com/reference/cli/docker/volume/create/) nhưng ăn RAM) | Không cách nào ổn: bỏ kiểu phá "đầy đĩa" khỏi đêm, chạy tay có người canh, và ghi thành nợ |
 | 4 | Làm lệch giờ một ClickHouse được không | `libfaketime` với image ClickHouse. Biết trước: cách này [dựa vào `LD_PRELOAD`](https://github.com/wolfcw/libfaketime) nên không dùng được cho binary Go tĩnh | Không được: chỉ test phần Go "đọc thấy giờ lệch thì đứng mốc", đo thật để tới giai đoạn 7, ghi thành nợ |
@@ -458,12 +458,7 @@ Việc 10 nối với việc còn mở số 6 của kế hoạch. Giai đoạn 2
 
 ### Vòng 1
 
-**G4-1. Bản cài một máy dùng engine nào cho bảng sự kiện?** Câu này hỏi ở giai đoạn 0 với tên **G0-11**, vì nó nằm trong câu tạo bảng; ở đây chỉ giữ phần lý lẽ. Kiểu `cluster` cần `ReplicatedMergeTree` và Keeper. Kiểu `single` chỉ có một ClickHouse; nó dùng engine thường, hay dùng luôn loại nhân bản với một bản sao và một Keeper chạy **bên trong** tiến trình ClickHouse?
-
-- **A.** `ReplicatedMergeTree` ở mọi kiểu cài, từ giai đoạn 0. Được: một câu DDL, một cách nhớ token, một bộ lỗi; mọi bài thử từ giai đoạn 0 đã chạy trên đúng engine của `cluster`; thêm bản sao sau này là bật thêm máy chủ. Mất: `single` có thêm một thứ có thể hỏng. Keeper nhúng mất dữ liệu thì bảng thành chỉ đọc, phải chạy `SYSTEM RESTORE REPLICA`.
-- **B.** `MergeTree` ở `single` , `ReplicatedMergeTree` ở `cluster`. Được: bản một máy đơn giản nhất có thể. Không phải ngõ cụt: [`DETACH`, `ATTACH … AS REPLICATED`, `SYSTEM RESTORE REPLICA`](https://clickhouse.com/docs/sql-reference/statements/attach) đổi engine mà không chép dữ liệu, bản sao thứ hai bắt đầu rỗng rồi tự chép. Mất: hai câu DDL, hai cơ chế khử trùng, gấp đôi ca thử; lỗi riêng của engine nhân bản tới giai đoạn 4 mới lộ.
-
-➡️ **Đề nghị: A**, nếu việc thử số 1 ở mục 8 đạt, vì phần khó nhất của kho (token, khối bị bỏ, bảng chỉ đọc) được thử suốt bốn giai đoạn thay vì gặp lần đầu ở giai đoạn 4. **Cái mất:** người cài một máy có thể gặp lỗi "bảng chỉ đọc" mà bản `MergeTree` không có. [Đo ngày 23/12/2026](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md#4-mất-điện): khi mất điện mà không bật fsync, cả hai engine đều mất dữ liệu và đều có lúc không nạp lại được bảng; bật fsync thì cả hai đều không mất. Bảng "hai kiểu cài" của ADR-0030 chưa nói điều này, nên cần ADR bổ sung.
+**G4-1. Bản cài một máy dùng engine nào cho bảng sự kiện? Đã chốt** (ddevtk, 23/12/2026, câu G0-11): `ReplicatedMergeTree` ở mọi kiểu cài, Keeper nhúng, bật fsync. Lý lẽ và phương án đã loại ở [ADR-0037](../adr/0037-mot-engine-va-fsync.md).
 
 **G4-2. Đêm phá và bản bạn dùng hằng ngày tranh nhau RAM, ai nhường?** Đêm phá cần 16 GB, bản dùng hằng ngày khoảng 5 GB, máy trống khoảng 19 GB khi bạn đang mở các ứng dụng khác.
 
@@ -519,7 +514,7 @@ Việc 10 nối với việc còn mở số 6 của kế hoạch. Giai đoạn 2
 
 ### Vòng 2
 
-**G4-9. Đang chạy `single`, muốn lên `cluster` thì đi đường nào?** Phụ thuộc G4-1.
+**G4-9. Đang chạy `single`, muốn lên `cluster` thì đi đường nào?**
 
 - **A.** Dựng cụm mới trống, khôi phục PostgreSQL (giữ nguyên `install_id`), trỏ nguồn sang cụm mới, nạp lịch sử từ Parquet sau. Được: dùng lại 2.4 và 2.5, thứ được thử hằng tuần; máy cũ còn nguyên để quay về. Mất: lịch sử về dần, trong lúc đó tìm dữ liệu cũ bị thiếu và phải có cờ.
 - **B.** Thêm bản sao vào hệ đang chạy. Được: không có lúc nào thiếu lịch sử. Mất: ba quy trình riêng (tăng bản sao topic, thêm bản sao kho, thêm bản dự phòng), mỗi cái một runbook và một bộ thử, làm trên bản dữ liệu duy nhất đang có.

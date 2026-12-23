@@ -51,7 +51,7 @@ Hàm tính khoá tín hiệu và cảnh báo nhận `install_id` và **danh sác
 
 ### 3.2 Kiểu cài
 
-Cấu hình `install.profile`: `single` (một máy), `lab` (ba bản trên một máy, để thử logic), `cluster` (ba máy). Tạo ở 0.1, kiểm topic theo nó ở 0.5. Mọi chỗ in ra "kiểu cài" dùng đúng ba chữ này. `install.design_eps` là tải thiết kế, dùng để tính Kafka giữ bao nhiêu (G0-13). `install.accept_ids` là các mã bản cài lạ được cho qua (0.1).
+Cấu hình `install.profile`: `single` (một máy), `lab` (ba bản trên một máy, để thử logic), `cluster` (ba máy). Tạo ở 0.1, kiểm topic theo nó ở 0.5. Mọi chỗ in ra "kiểu cài" dùng đúng ba chữ này. `install.design_eps` và `install.design_log_bytes` là tải thiết kế, dùng để tính Kafka giữ bao nhiêu (0.5); cả hai không có mặc định. `install.accept_ids` là các mã bản cài lạ được cho qua (0.1).
 
 ### 3.3 Kafka
 
@@ -73,7 +73,7 @@ Bản ghi của topic `alert` có header `kind`: `signal` hoặc `rule_health`. 
 
 Một bảng `siem.events` trong ClickHouse, chỉ gói `storage` biết tên cột. Cột hệ thống: `event_id`, `source_id`, `source_auth`, `time`, `received_at`, `ingest_time`, `topic_id`, `partition`, `offset`, `parser`, `parser_version`, `parse_error`, `time_suspect`, `storage_class`, `expires_at`. Tạo ở 0.1 và 0.3; giai đoạn sau chỉ **thêm** cột: vị trí và mạng của IP ở 3B.3.
 
-- Engine theo G0-11. `ocsf_json` không chứa `raw_data` và `unmapped`; gói `storage` ghép lại khi đọc.
+- Mọi bảng dùng `ReplicatedMergeTree` có fsync, ở mọi kiểu cài ([ADR-0037](../adr/0037-mot-engine-va-fsync.md)). `ocsf_json` không chứa `raw_data` và `unmapped`; gói `storage` ghép lại khi đọc.
 - Tín hiệu có thể có nhiều dòng cùng `event_id`; người đọc lấy dòng mới nhất.
 - Bảng phụ trong ClickHouse: `siem.install` một dòng (0.1), `siem.lookup_rows` và `siem.first_seen` (3B.5), `siem.events_all` để đọc hai bản sao (4.2).
 - Tên nguồn `findings` (tín hiệu), `audit` (kiểm toán), `smoke` (bài tự thử, 2.6) dành cho siem-go.

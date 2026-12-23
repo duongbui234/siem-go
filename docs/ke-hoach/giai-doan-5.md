@@ -253,7 +253,7 @@ siem-go-0.5.0-linux-amd64/
 
 | Phần | Cỡ nén | Từ đâu |
 |---|---|---|
-| Kafka 4.4.0, ClickHouse 26.8.62, PostgreSQL 18.7 | 229, 238 và 117 MiB | Tổng các lớp amd64 trên Docker Hub, 23/12/2026; chưa kể công cụ sao lưu |
+| Kafka 4.4.0, ClickHouse 26.8.62, PostgreSQL 18.7 | 229, 238 và 117 MiB | Tổng các lớp amd64 trên Docker Hub, 23/12/2026; chưa kể công cụ sao lưu. Kafka nay là 4.3.2 (ADR-0038), đo lại khi làm |
 | DB-IP thành phố, ASN | 57 và 5 MiB | Bản tháng 12/2026 |
 | siem-go và `siemctl` | 20–60 MiB | Đoán, chưa build |
 | **`single`** | **khoảng 0,7 GB** | Giải nén chiếm thêm khoảng 2–3 GB, đoán |
