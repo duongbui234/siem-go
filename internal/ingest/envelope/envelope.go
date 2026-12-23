@@ -34,7 +34,7 @@ type Conn struct {
 // Build dựng RawRecord cho bản ghi thứ index (đếm từ 0) của kết nối. Payload được sao chép
 // vì f.Data bị framing.Reader dùng lại ở bản ghi sau.
 func Build(c Conn, index uint64, f framing.Frame, receivedAt time.Time) (*ingestv1.RawRecord, error) {
-	eid, err := ids.SyslogEventID(c.Tenant, c.SourceID, c.ConnectionID, index)
+	eid, err := ids.LegacySyslogEventID(c.Tenant, c.SourceID, c.ConnectionID, index)
 	if err != nil {
 		return nil, fmt.Errorf("event id: %w", err)
 	}

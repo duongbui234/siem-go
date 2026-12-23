@@ -63,7 +63,7 @@ Gói `internal/ids`. Chữ ký, công thức và 12 giá trị mẫu ở [khối
 
 ```go
 // appendPart nối một phần vào b: 4 byte độ dài (big-endian) rồi chính nó.
-func appendPart(b, part []byte) []byte
+func appendPart[P string | []byte](b []byte, part P) []byte
 ```
 
 Ví dụ với `SyslogEventID`, mã bản cài `6f1c2a9e-…`, nguồn `web-01`, kết nối `019ae0c4-…`, bản ghi 41:
@@ -85,7 +85,7 @@ Vì sao kẻ tấn công không chọn được dữ liệu để hai thứ khá
 ("a", "b|c")  → 00000001 61        00000003 62 7c 63     khác nhau ngay byte thứ tư
 ```
 
-Hàm mới đứng cạnh hàm cũ tới ticket 15. `NewAlertID` và `ScheduledSignalID` chép danh sách thực thể ra trước khi xếp, để không đảo thứ tự slice của người gọi.
+Hàm mới đứng cạnh hàm cũ tới ticket 15. Hàm cũ nằm trong `legacy.go`; hai hàm cũ trùng tên được đổi thành `LegacySyslogEventID` và `LegacyAlertID`. `NewAlertID` và `ScheduledSignalID` chép danh sách thực thể ra trước khi xếp, để không đảo thứ tự slice của người gọi.
 
 ### 3.2 Cấu hình
 

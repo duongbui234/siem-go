@@ -270,7 +270,7 @@ func (e *env) committed(t *testing.T, group string) int64 {
 func alertRecord(t *testing.T, slug, entity string, window, signal time.Time, edit ...func(*alertv1.Alert)) *kgo.Record {
 	t.Helper()
 	tn := tenanttest.New(t, slug)
-	alertID, err := ids.NewAlertID(tn, "ssh-bruteforce", 3, entity, window)
+	alertID, err := ids.LegacyAlertID(tn, "ssh-bruteforce", 3, entity, window)
 	if err != nil {
 		t.Fatalf("NewAlertID: %v", err)
 	}
@@ -340,7 +340,7 @@ func TestService_AlertToAPI_KT09(t *testing.T) {
 		return out
 	}
 	key := func(slug, entity string) string {
-		id, err := ids.NewAlertID(tenanttest.New(t, slug), "ssh-bruteforce", 3, entity, window)
+		id, err := ids.LegacyAlertID(tenanttest.New(t, slug), "ssh-bruteforce", 3, entity, window)
 		if err != nil {
 			t.Fatal(err)
 		}

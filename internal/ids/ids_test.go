@@ -1,111 +1,192 @@
 package ids_test
 
 import (
-	"errors"
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
 	"testing"
-	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/duongbui234/siem-go/internal/ids"
-	"github.com/duongbui234/siem-go/internal/tenant/tenanttest"
 )
 
-// Giá trị mong đợi lấy từ 06-1 mục 3.1, 3.3 và 06-10 mục 2.4, tính lại độc lập bằng
-// `printf '%s' "<chuỗi>" | sha256sum` (32 ký tự hex đầu với event_id, signal_id).
-func TestSyslogEventIDFixtures(t *testing.T) {
-	t.Parallel()
-	acme := tenanttest.New(t, "acme")
-	tests := []struct {
-		name  string
-		index uint64
-		want  string
-	}{
-		{name: "bản ghi 0", index: 0, want: "675b1b9cc1722078e1e30a469d45718f"},
-		{name: "bản ghi 1", index: 1, want: "7a3ebf03f6aa886d3934265786474460"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := ids.SyslogEventID(acme, "web01", "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", tt.index)
-			if err != nil {
-				t.Fatalf("SyslogEventID: %v", err)
-			}
-			if got.String() != tt.want {
-				t.Errorf("SyslogEventID(acme, web01, …, %d) = %s, muốn %s", tt.index, got, tt.want)
-			}
-		})
-	}
+// install là mã bản cài dùng chung cho mọi bài, cùng giá trị với testdata/ids.json.
+var install = uuid.MustParse("6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10")
+
+// golden là testdata/ids.json: giá trị mẫu của mọi công thức, tính độc lập bằng Python chứ không
+// bằng gói này. Để ở tệp JSON để công cụ ngoài Go (và người đọc) kiểm được cùng một bảng.
+type golden struct {
+	InstallID uuid.UUID    `json:"install_id"`
+	SourceID  string       `json:"source_id"`
+	Line      string       `json:"line"`
+	Cases     []goldenCase `json:"cases"`
 }
 
-func TestSignalIDFixtures(t *testing.T) {
-	t.Parallel()
-	acme := tenanttest.New(t, "acme")
-	tests := []struct {
-		name      string
-		ruleID    string
-		version   uint32
-		entityKey string
-		anchor    string
-		want      string
-	}{
-		{
-			name: "luật gộp, anchor là window_start", ruleID: "ssh-bruteforce", version: 3,
-			entityKey: "ip:45.9.1.2", anchor: "2026-11-25T10:00:00Z",
-			want: "1d681e0a9e21b93c6de8bfd7256392a7",
-		},
-		{
-			name: "luật một sự kiện, anchor là event_id", ruleID: "ps-encoded", version: 2,
-			entityKey: "host:ws-023", anchor: "675b1b9cc1722078e1e30a469d45718f",
-			want: "c38bf2659d5989cf85186e659dbd2abb",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := ids.NewSignalID(acme, tt.ruleID, tt.version, tt.entityKey, tt.anchor)
-			if err != nil {
-				t.Fatalf("NewSignalID: %v", err)
-			}
-			if got.String() != tt.want {
-				t.Errorf("NewSignalID(%s) = %s, muốn %s", tt.name, got, tt.want)
-			}
-		})
-	}
+// goldenCase là một hàng: hàm nào, đầu vào riêng của nó, và kết quả dạng hex. Trường vắng mặt thì
+// dùng giá trị chung của golden.
+type goldenCase struct {
+	Name     string  `json:"name"`
+	Func     string  `json:"func"`
+	SourceID string  `json:"source_id"` // rỗng là dùng source_id chung
+	Content  *string `json:"content"`   // nil là dùng dòng log chung
+	ConnID   string  `json:"conn_id"`
+	BatchID  string  `json:"batch_id"`
+	RecordID string  `json:"record_id"`
+	Parent   string  `json:"parent"` // mã sự kiện cha, hex
+	Number   uint64  `json:"number"` // số bản ghi, số dòng, số phần tử hay số kiểm toán
+	Want     string  `json:"want"`
 }
 
-func TestAlertIDFixture(t *testing.T) {
-	t.Parallel()
-	acme := tenanttest.New(t, "acme")
-	// window_start ở múi giờ khác UTC vẫn phải ra cùng alert_id: công thức dùng RFC 3339 UTC.
-	ict := time.FixedZone("ICT", 7*3600)
-	start := time.Date(2026, 11, 25, 17, 0, 0, 0, ict)
-	got, err := ids.NewAlertID(acme, "ssh-bruteforce", 3, "ip:45.9.1.2", start)
+// loadGolden đọc testdata/ids.json. Trường lạ là lỗi, để gõ sai tên một đầu vào không lặng lẽ
+// thành giá trị rỗng.
+func loadGolden(t *testing.T) golden {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/ids.json")
 	if err != nil {
-		t.Fatalf("NewAlertID: %v", err)
+		t.Fatal(err)
 	}
-	const want = "b2112e3434e29b0b33c4fd55bbdccb96a972e848b6f0e1d61592ef497eac352b"
-	if got != want {
-		t.Errorf("NewAlertID(acme, ssh-bruteforce, 3, ip:45.9.1.2, 10:00Z) = %s, muốn %s", got, want)
+	var g golden
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&g); err != nil {
+		t.Fatalf("testdata/ids.json: %v", err)
+	}
+	return g
+}
+
+// compute gọi hàm mà hàng c nêu tên và trả kết quả dạng hex.
+func (c goldenCase) compute(t *testing.T, g golden) string {
+	t.Helper()
+	source, content := g.SourceID, g.Line
+	if c.SourceID != "" {
+		source = c.SourceID
+	}
+	if c.Content != nil {
+		content = *c.Content
+	}
+	switch c.Func {
+	case "SyslogEventID":
+		return ids.SyslogEventID(g.InstallID, source, c.ConnID, c.Number).String()
+	case "HTTPEventID":
+		return ids.HTTPEventID(g.InstallID, source, c.BatchID, c.Number, []byte(content)).String()
+	case "ConnectorEventID":
+		return ids.ConnectorEventID(g.InstallID, source, c.RecordID, []byte(content)).String()
+	case "SplitEventID":
+		return ids.SplitEventID(parseEventID(t, c.Parent), c.Number).String()
+	case "AuditEventID":
+		return ids.AuditEventID(g.InstallID, c.Number).String()
+	default:
+		t.Fatalf("testdata/ids.json: hàm lạ %q", c.Func)
+		return ""
 	}
 }
 
-// Thành phần chứa "|" làm chuỗi ghép mơ hồ: hai bộ đầu vào khác nhau ra cùng định danh.
-func TestRejectsSeparatorInComponent(t *testing.T) {
+// parseEventID đổi 32 ký tự hex thành EventID.
+func parseEventID(t *testing.T, s string) ids.EventID {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != len(ids.EventID{}) {
+		t.Fatalf("mã sự kiện %q không phải 32 ký tự hex", s)
+	}
+	return ids.EventID(b)
+}
+
+// TestIDs_Golden_INV11_T27 ghim đúng byte của từng công thức. Bài này đỏ nghĩa là công thức đã đổi,
+// tức mọi định danh đã ghi trong kho mất nghĩa: đổi công thức cần ADR, không phải sửa giá trị mẫu.
+func TestIDs_Golden_INV11_T27(t *testing.T) {
 	t.Parallel()
-	acme := tenanttest.New(t, "acme")
-	if _, err := ids.SyslogEventID(acme, "web|01", "c", 0); !errors.Is(err, ids.ErrComponent) {
-		t.Errorf("SyslogEventID(source có |) lỗi = %v, muốn ErrComponent", err)
+	g := loadGolden(t)
+	if g.InstallID != install {
+		t.Fatalf("install_id của testdata là %s, muốn %s", g.InstallID, install)
 	}
-	if _, err := ids.NewSignalID(acme, "r", 1, "user:a|b", "x"); !errors.Is(err, ids.ErrComponent) {
-		t.Errorf("NewSignalID(entity có |) lỗi = %v, muốn ErrComponent", err)
+	covered := map[string]bool{}
+	for _, c := range g.Cases {
+		covered[c.Func] = true
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			if got := c.compute(t, g); got != c.Want {
+				t.Errorf("%s = %s, muốn %s", c.Func, got, c.Want)
+			}
+		})
 	}
-	if _, err := ids.NewAlertID(acme, "r|x", 1, "ip:1.2.3.4", time.Unix(0, 0)); !errors.Is(err, ids.ErrComponent) {
-		t.Errorf("NewAlertID(rule có |) lỗi = %v, muốn ErrComponent", err)
+	// Xoá nhầm một hàng thì công thức đó hết được canh mà bài vẫn xanh, nên đòi đủ mặt.
+	for _, f := range []string{"SyslogEventID", "HTTPEventID", "ConnectorEventID", "SplitEventID", "AuditEventID"} {
+		if !covered[f] {
+			t.Errorf("testdata/ids.json không có hàng nào cho %s", f)
+		}
 	}
 }
 
+// TestHTTPEventID_SameBatchOtherContent_T32: kẻ có token gửi lại mã lô cũ với nội dung khác thì ra
+// sự kiện khác, không đè lên sự kiện cũ trong phép đếm theo event_id.
+func TestHTTPEventID_SameBatchOtherContent_T32(t *testing.T) {
+	t.Parallel()
+	const line = "Failed password for root from 203.0.113.9 port 51122 ssh2"
+	original := ids.HTTPEventID(install, "web-01", "lo-1", 0, []byte(line))
+	for name, content := range map[string]string{
+		"đổi một byte":   "Failed password for r00t from 203.0.113.9 port 51122 ssh2",
+		"thêm một byte":  line + " ",
+		"bớt một byte":   line[:len(line)-1],
+		"nội dung rỗng":  "",
+		"log vô hại hơn": "Accepted password for alice from 10.0.0.5 port 51122 ssh2",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := ids.HTTPEventID(install, "web-01", "lo-1", 0, []byte(content)); got == original {
+				t.Errorf("cùng mã lô, nội dung %q ra cùng mã %s", content, got)
+			}
+		})
+	}
+}
+
+// TestEventID_RetrySameBatch_INV11: gửi lại (hay đọc lại) ba lần thì số mã khác nhau vẫn đúng bằng
+// số bản ghi, kể cả khi trong lô có hai dòng giống hệt nhau, là hai sự kiện thật.
+func TestEventID_RetrySameBatch_INV11(t *testing.T) {
+	t.Parallel()
+	lines := []string{"Failed password for root", "Failed password for root", "session opened for user alice"}
+	parent := ids.SyslogEventID(install, "web-01", "c-1", 0)
+	for name, id := range map[string]func(i uint64) ids.EventID{
+		"http gửi lại cả lô": func(i uint64) ids.EventID {
+			return ids.HTTPEventID(install, "web-01", "lo-1", i, []byte(lines[i]))
+		},
+		"connector đọc lại một trang": func(i uint64) ids.EventID {
+			return ids.ConnectorEventID(install, "aws-trail", fmt.Sprintf("evt-%d", i), []byte(lines[i]))
+		},
+		"syslog producer thử lại":  func(i uint64) ids.EventID { return ids.SyslogEventID(install, "web-01", "c-1", i) },
+		"parser tách lại một dòng": func(i uint64) ids.EventID { return ids.SplitEventID(parent, i) },
+		"ghi lại dòng kiểm toán":   func(i uint64) ids.EventID { return ids.AuditEventID(install, i) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			seen := map[ids.EventID]bool{}
+			for range 3 {
+				for i := range uint64(len(lines)) {
+					seen[id(i)] = true
+				}
+			}
+			if len(seen) != len(lines) {
+				t.Errorf("3 lần gửi %d bản ghi ra %d mã khác nhau, muốn %d", len(lines), len(seen), len(lines))
+			}
+		})
+	}
+}
+
+// BenchmarkSyslogEventID đo đường nóng của ingest syslog: một mã cho mỗi dòng log.
 func BenchmarkSyslogEventID(b *testing.B) {
-	acme := tenanttest.New(b, "acme")
+	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
-		_, _ = ids.SyslogEventID(acme, "web01", "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", uint64(i))
+		_ = ids.SyslogEventID(install, "web-01", "019ae0c4-7b1e-7c55-9f3e-5d1a2b3c4d5e", uint64(i))
+	}
+}
+
+// BenchmarkHTTPEventID đo đường nóng của ingest HTTP với dòng log 1 KiB, gồm cả băm nội dung.
+func BenchmarkHTTPEventID(b *testing.B) {
+	b.ReportAllocs()
+	line := bytes.Repeat([]byte("a"), 1<<10)
+	for i := 0; b.Loop(); i++ {
+		_ = ids.HTTPEventID(install, "web-01", "019ae0c4-7b1e-7c55-9f3e-5d1a2b3c4d5e", uint64(i), line)
 	}
 }

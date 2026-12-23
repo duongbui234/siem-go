@@ -294,7 +294,7 @@ func TestGateway_SyslogTLSToIngestRaw_T01(t *testing.T) {
 		}
 		i := r.GetRecordIndex()
 		seen[i] = true
-		want, err := ids.SyslogEventID(acmeID, "web01", r.GetConnectionId(), i)
+		want, err := ids.LegacySyslogEventID(acmeID, "web01", r.GetConnectionId(), i)
 		if err != nil || !bytes.Equal(r.GetEventId(), want[:]) {
 			t.Errorf("bản ghi %d: event_id %x, muốn %s", i, r.GetEventId(), want)
 		}

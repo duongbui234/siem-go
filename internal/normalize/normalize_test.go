@@ -68,7 +68,7 @@ func newNormalizer(t *testing.T, opts ...normalize.Option) *normalize.Normalizer
 func envelope(t *testing.T, tenantID, sourceID string, idx uint64, payload []byte) *ingestv1.RawRecord {
 	t.Helper()
 	const conn = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
-	id, err := ids.SyslogEventID(tenanttest.New(t, tenantID), sourceID, conn, idx)
+	id, err := ids.LegacySyslogEventID(tenanttest.New(t, tenantID), sourceID, conn, idx)
 	if err != nil {
 		t.Fatalf("SyslogEventID: %v", err)
 	}

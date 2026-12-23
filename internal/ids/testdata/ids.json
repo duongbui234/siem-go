@@ -1,0 +1,49 @@
+{
+  "install_id": "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10",
+  "source_id": "web-01",
+  "line": "Failed password for root from 203.0.113.9 port 51122 ssh2",
+  "cases": [
+    {
+      "name": "syslog, bản ghi 41",
+      "func": "SyslogEventID",
+      "conn_id": "019ae0c4-7b1e-7c55-9f3e-5d1a2b3c4d5e",
+      "number": 41,
+      "want": "6aa7d8d9e6c78289694051300d93f900"
+    },
+    {
+      "name": "http, dòng 0 của lô lo-1",
+      "func": "HTTPEventID",
+      "batch_id": "lo-1",
+      "number": 0,
+      "want": "47e681b49c21a7e8e2e840e22fb4b0f3"
+    },
+    {
+      "name": "http, cùng lô và số dòng, nội dung khác",
+      "func": "HTTPEventID",
+      "batch_id": "lo-1",
+      "number": 0,
+      "content": "x",
+      "want": "b9d1b35d20ba1e92dde7d54b0937cc6a"
+    },
+    {
+      "name": "connector",
+      "func": "ConnectorEventID",
+      "source_id": "aws-trail",
+      "record_id": "evt-7",
+      "want": "4c895325de0bcf7f9e6da20770a08e91"
+    },
+    {
+      "name": "sự kiện tách từ dòng syslog ở trên, phần tử 1",
+      "func": "SplitEventID",
+      "parent": "6aa7d8d9e6c78289694051300d93f900",
+      "number": 1,
+      "want": "32adac2233a64e1e9cde8f134c19c49e"
+    },
+    {
+      "name": "dòng kiểm toán số 42",
+      "func": "AuditEventID",
+      "number": 42,
+      "want": "cce0ca9fc1f70b0db85028a24bb7579d"
+    }
+  ]
+}
