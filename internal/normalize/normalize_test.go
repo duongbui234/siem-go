@@ -56,7 +56,7 @@ tenants:
 // receivedAt là lúc gateway nhận mọi bản ghi mẫu.
 var receivedAt = time.Date(2026, 11, 25, 2, 20, 0, 0, time.UTC)
 
-func newNormalizer(t *testing.T, opts ...normalize.Option) *normalize.Normalizer {
+func newNormalizer(t testing.TB, opts ...normalize.Option) *normalize.Normalizer {
 	t.Helper()
 	cat, err := catalog.Parse([]byte(registryYAML))
 	if err != nil {
@@ -324,6 +324,42 @@ func TestProcess_BaseEvent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Dù dòng log chứa byte gì, kết quả vẫn mã hoá được thành bản ghi Kafka. Không mã hoá được thì
+// normalizer thoát, khởi động lại đọc đúng dòng đó và thoát tiếp: một dòng làm cả đường ống đứng.
+// Cột chuỗi trích ra phải khớp ocsf_json: mỗi byte hỏng thành một U+FFFD ở cả hai chỗ.
+func FuzzProcess_AlwaysEncodes_T40(f *testing.F) {
+	sources := []string{"web01", "plain", "legacy"}
+	f.Add(uint8(0), []byte("<38>Dec 22 08:00:01 web01 sshd[1]: Failed password for invalid user \xff\xfe from 1.2.3.4 port 22 ssh2"))
+	f.Add(uint8(0), []byte("<38>Dec 22 08:00:01 web\xff01 sshd[1]: Failed password for root from 1.2.3.4 port 22 ssh2"))
+	f.Add(uint8(1), []byte("<86>1 2026-11-25T02:15:15Z web\xc3 nginx 7 - - GET /"))
+	f.Add(uint8(2), []byte("<86>Nov 25 09:15:16 h\x80 cron[2]: x\x00"))
+	n := newNormalizer(f)
+	f.Fuzz(func(t *testing.T, src uint8, payload []byte) {
+		source := sources[int(src)%len(sources)]
+		res := process(t, n, record(t, "acme|"+source, envelope(t, "acme", source, 0, payload)))
+		var msg proto.Message = res.Event
+		if res.DeadLetter != nil {
+			msg = res.DeadLetter
+		}
+		if _, err := proto.Marshal(msg); err != nil {
+			t.Fatalf("proto.Marshal(%q) = %v", payload, err)
+		}
+		if res.Event == nil {
+			return
+		}
+		var o struct {
+			User   struct{ Name string }
+			Device struct{ Hostname string }
+		}
+		if err := json.Unmarshal(res.Event.GetOcsfJson(), &o); err != nil {
+			t.Fatalf("ocsf_json không phải JSON: %v", err)
+		}
+		if got := res.Event.GetColumns().GetUserName(); got != o.User.Name {
+			t.Errorf("user_name = %q, ocsf_json user.name = %q", got, o.User.Name)
+		}
+	})
 }
 
 // Bản ghi không tin được envelope vào DLQ stage "normalize", giữ nguyên khoá và giá trị để

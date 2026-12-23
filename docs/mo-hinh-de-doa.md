@@ -57,6 +57,7 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 | T-37 | I, E | B6 | Người có quyền khai địa chỉ tải hoặc webhook trỏ nó vào mạng nội bộ, để đọc hoặc điều khiển thứ chỉ siem-go tới được (SSRF) | Kiểm địa chỉ IP **sau** khi phân giải tên và ở mỗi lần chuyển hướng; chặn loopback, mạng nội bộ, link-local; ngoại lệ phải khai trong cấu hình máy | `_T37` | Webhook giai đoạn 2; danh sách giai đoạn 3 |
 | T-38 | T, E | B1 → B2 | Nội dung log chứa lời dụ mô hình AI: đóng cảnh báo, tạo ngoại lệ, gửi dữ liệu đi | MCP không có công cụ nào đóng cảnh báo, bật luật hay đổi cấu hình; kết quả bọc trong khối "không phải chỉ dẫn"; khoá API hẹp; kiểm toán "qua MCP" (ADR-0035) | `_T38` | Giai đoạn 6 |
 | T-39 | I | B1 → B3 | Bí mật nằm trong dòng log (mật khẩu, token trong header) được lưu lâu và ai tìm cũng thấy | Che theo mẫu trước khi vào kho, bật sẵn, tắt được theo nguồn. Kafka giữ dòng gốc 72 giờ, sau mã hoá đĩa và mTLS | `_T39` | Giai đoạn 3 |
+| T-40 | D | B1 | Byte không phải UTF-8 trong tên đăng nhập hay tên máy làm `normalizer` không mã hoá được bản ghi, thoát, rồi đọc lại đúng dòng đó mãi | Mọi chuỗi trích từ log thay byte hỏng bằng U+FFFD; bản nguyên văn ở `raw_data` | `FuzzProcess_AlwaysEncodes_T40` | Có sẵn |
 
 Đã bỏ cùng phạm vi cũ: T-02, T-14, T-15, T-18, T-20 (đều về nhiều tenant hoặc collector từ xa), T-06 (xuất dữ liệu; xem lại ở giai đoạn 3).
 

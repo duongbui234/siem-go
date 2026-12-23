@@ -19,6 +19,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -313,11 +314,13 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, tid tenant.ID, ev ocsf.Event
 	}
 }
 
-// columns trích cột lọc nhanh.
+// columns trích cột lọc nhanh. Mọi chuỗi lấy từ nội dung log phải đi qua validUTF8: trường string
+// của protobuf từ chối byte không phải UTF-8, và một bản ghi không mã hoá được làm normalizer
+// thoát, khởi động lại đọc đúng dòng đó rồi thoát tiếp (T-40).
 func columns(ev *ocsf.Event) *eventv1.Columns {
 	c := &eventv1.Columns{}
 	if ev.User != nil {
-		c.UserName = ev.User.Name
+		c.UserName = validUTF8(ev.User.Name)
 	}
 	if ev.SrcEndpoint != nil {
 		if a, err := netip.ParseAddr(ev.SrcEndpoint.IP); err == nil {
@@ -328,11 +331,21 @@ func columns(ev *ocsf.Event) *eventv1.Columns {
 	}
 	switch {
 	case ev.Device != nil:
-		c.DeviceHostname = ev.Device.Hostname
+		c.DeviceHostname = validUTF8(ev.Device.Hostname)
 	case ev.DstEndpoint != nil:
-		c.DeviceHostname = ev.DstEndpoint.Hostname
+		c.DeviceHostname = validUTF8(ev.DstEndpoint.Hostname)
 	}
 	return c
+}
+
+// validUTF8 thay mỗi byte hỏng bằng một U+FFFD, đúng như encoding/json làm khi ghi ocsf_json, để
+// cột và JSON cùng một giá trị. Chuỗi đã hợp lệ thì trả nguyên, không cấp phát. Byte đúng nguyên
+// văn vẫn nằm ở raw_data.
+func validUTF8(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return string([]rune(s))
 }
 
 // marshal ghi JSON không thoát < > &: raw_data syslog bắt đầu bằng "<PRI>", thoát HTML làm
