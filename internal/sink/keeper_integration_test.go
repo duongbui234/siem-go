@@ -91,3 +91,33 @@ func TestSink_KeeperLostThenRestored_INV11(t *testing.T) {
 		t.Errorf("bước 4 đếm sự kiện = %q, muốn 200 dòng, 200 sự kiện", got)
 	}
 }
+
+// Bảng sự kiện vắng mặt một lúc giữa chừng, như khi SYSTEM RESTART REPLICA gỡ rồi gắn lại nó:
+// INSERT nhận UNKNOWN_TABLE. Sink phải đứng chờ chứ không thoát, và ghi tiếp khi bảng trở lại.
+func TestSink_TableBeingRestarted_INV11(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 1)
+	r := w.start(w.config())
+	w.produce(0, 100, root)
+	w.drained(60 * time.Second)
+
+	testkit.ClickHouseExec(t, "DETACH TABLE "+w.db+".events")
+	w.produce(0, 100, root)
+	w.eventually("readyz báo chưa sẵn sàng", 30*time.Second, func() bool { return !ready(r) })
+	select {
+	case err := <-r.done:
+		t.Fatalf("Run = %v khi bảng vắng mặt, muốn chờ", err)
+	case <-time.After(2 * time.Second):
+	}
+	if at, _ := w.committed(0); at != 100 {
+		t.Errorf("offset commit = %d khi chưa ghi được, muốn đứng ở 100", at)
+	}
+
+	testkit.ClickHouseExec(t, "ATTACH TABLE "+w.db+".events")
+	w.drained(60 * time.Second)
+	w.eventually("sẵn sàng trở lại", 10*time.Second, func() bool { return ready(r) })
+	if err := r.stop(); err != nil {
+		t.Errorf("Run = %v, muốn nil", err)
+	}
+	w.exactlyOnce(0)
+}

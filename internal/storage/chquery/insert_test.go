@@ -68,6 +68,7 @@ func TestServerErrorClass(t *testing.T) {
 		{473, errclass.Transient, "deadlock_avoided"},
 		{499, errclass.Transient, "s3_error"},
 		// Bảng đang được SYSTEM RESTART REPLICA dựng lại, như trong runbook mất dữ liệu Keeper.
+		{60, errclass.Transient, "unknown_table"},
 		{667, errclass.Transient, "not_initialized"},
 		{733, errclass.Transient, "table_is_being_restarted"},
 		{745, errclass.Transient, "server_overloaded"},
@@ -78,7 +79,6 @@ func TestServerErrorClass(t *testing.T) {
 		{16, errclass.Bug, "other"},
 		{47, errclass.Bug, "other"},
 		{53, errclass.Bug, "other"},
-		{60, errclass.Bug, "other"},
 		{62, errclass.Bug, "other"},
 		{452, errclass.Bug, "other"},
 		{497, errclass.Bug, "other"},

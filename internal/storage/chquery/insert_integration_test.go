@@ -223,7 +223,8 @@ func TestInsert_ServerErrors(t *testing.T) {
 		code  int32
 	}{
 		{"dòng vi phạm ràng buộc", writerConfig(db), "events", rows(3, secret, 0), errclass.Data, 469},
-		{"bảng không có", writerConfig(db), "nope", rows(1, "root", 0), errclass.Bug, 60},
+		// Tạm thời vì bảng đang được dựng lại cũng ra đúng mã này (xem serverClass).
+		{"bảng không có", writerConfig(db), "nope", rows(1, "root", 0), errclass.Transient, 60},
 		{"cột không có", writerConfig(db), "events", []chquery.Column{{Name: "nope", Values: []string{"x"}}}, errclass.Bug, 16},
 		{"kiểu Go sai", writerConfig(db), "events", []chquery.Column{{Name: "time", Values: []uint8{1}}}, errclass.Bug, 0},
 		{"sai mật khẩu", wrongPassword, "events", rows(1, "root", 0), errclass.Bug, 516},

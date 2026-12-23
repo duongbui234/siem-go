@@ -165,7 +165,15 @@ func (w *world) start(cfg sink.Config, opts ...sink.Option) *running {
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	probe := r.checker.Probe("event-sink")
-	go func() { r.done <- svc.Run(ctx, probe) }()
+	go func() {
+		err := svc.Run(ctx, probe)
+		// Run tự trả về trước khi bị bảo dừng là thứ bài nào cũng cần thấy: không in ra thì bài chỉ
+		// đỏ ở "commit chưa tới cuối topic", không nói vì sao.
+		if err != nil && ctx.Err() == nil {
+			w.t.Logf("sink.Run returned early: %v", err)
+		}
+		r.done <- err
+	}()
 	w.t.Cleanup(func() { _ = r.stop() })
 	return r
 }

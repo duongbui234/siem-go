@@ -416,6 +416,7 @@ func Unusable(err error) bool
 - **Khối vắt hai ngày nhận:** một INSERT tạo mỗi ngày một mảnh. Đã giết ClickHouse bằng `kill -9` giữa INSERT 90 phân vùng, lúc mới xong 4, rồi gửi lại cùng token: đủ 90 phân vùng, 9.000 dòng, không trùng. Không cần cắt khối theo ngày.
 - **Câu hỏi lúc khởi động** nằm ở `sink.(*Service).checkStore`: `chquery.(*Inserter).Inspect` đọc `engine_full` và `siem.install`, rồi hàm thuần `verifyStore` quyết. Kho không trả lời thì hỏi lại sau 1, 2, 4 giây, tối đa 30 giây một lần.
 - **Dòng bị kho từ chối:** chia đôi dải như hôm nay, mỗi nửa một token.
+- **Lỗi nào là tạm thời:** bảng `serverClass` trong `chquery`. `UNKNOWN_TABLE` nằm trong đó vì `SYSTEM RESTART REPLICA` gỡ bảng một lúc rồi gắn lại; trước đó `event-sink` thoát khi người vận hành chạy [runbook](../van-hanh/keeper-mat-du-lieu.md). Bảng thiếu thật thì bước 2 đã chặn lúc khởi động. Bị xoá lúc đang chạy thì `event-sink` chờ chứ không thoát: `/readyz` báo lỗi, offset đứng yên.
 - **Token theo mã topic:** `ids.BlockToken` (công thức `block-v2`, ADR-0024); số lần đọc bù là 0 cho tới việc 2.1. Khối đã INSERT theo công thức cũ (tên topic) mà chưa commit đúng lúc nâng cấp thì ghi lại thành dòng trùng một lần.
 - **Bỏ** cổng chờ watermark trước INSERT, `InstanceID`, lời chào lúc tắt.
 

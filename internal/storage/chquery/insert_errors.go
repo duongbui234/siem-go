@@ -16,7 +16,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 )
 
-// serverClass là bảng ở LLD 06-5 mục 3.2. Mã không có ở đây là Bug.
+// serverClass xếp mã lỗi của ClickHouse mà INSERT nhận vào nhóm. Mã không có ở đây là Bug, tức
+// event-sink dừng; Transient thì giữ lô và thử lại (LLD 02 mục 3.9).
 var serverClass = map[proto.Error]errclass.Class{
 	// Giá trị của một dòng: thử lại vô ích, phải tìm và tách dòng đó ra.
 	proto.ErrCannotParseText:                  errclass.Data,
@@ -56,8 +57,11 @@ var serverClass = map[proto.Error]errclass.Class{
 	proto.ErrAborted:                    errclass.Transient,
 	proto.ErrMemoryLimitExceeded:        errclass.Transient,
 	proto.ErrTableIsReadOnly:            errclass.Transient,
-	// Hai mã mà INSERT nhận trong lúc SYSTEM RESTART REPLICA dựng lại bảng (bước trong runbook mất
-	// dữ liệu Keeper). Coi là Bug thì sink đang chạy sẽ thoát đúng lúc người vận hành sửa kho.
+	// Ba mã mà INSERT nhận trong lúc SYSTEM RESTART REPLICA dựng lại bảng (bước trong runbook mất
+	// dữ liệu Keeper): bảng bị gỡ hẳn một lúc nên có cả UNKNOWN_TABLE. Coi là Bug thì sink đang
+	// chạy sẽ thoát đúng lúc người vận hành sửa kho. Bảng thiếu thật thì event-sink đã từ chối lúc
+	// khởi động; bị xoá lúc đang chạy thì nó chờ, /readyz báo lỗi, offset đứng yên.
+	proto.ErrUnknownTable:                      errclass.Transient,
 	proto.ErrNotInitialized:                    errclass.Transient,
 	proto.ErrTableIsBeingRestarted:             errclass.Transient,
 	proto.ErrNotEnoughSpace:                    errclass.Transient,
