@@ -9,6 +9,9 @@ install:
   # Tải thiết kế: sự kiện mỗi giây và cỡ trung bình một dòng log, byte.
   design_eps: 5
   design_log_bytes: 310
+# Thư mục giữ bản chụp nguồn của máy này (đã nằm trong .gitignore). normalizer cũng cần postgres.dsn,
+# đi bằng SIEM_POSTGRES_DSN vì có mật khẩu.
+state_dir: tmp/state
 kafka:
   brokers: [localhost:19092, localhost:29092, localhost:39092]
 clickhouse:

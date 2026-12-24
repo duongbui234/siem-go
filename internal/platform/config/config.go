@@ -44,8 +44,10 @@ type Config struct {
 	// ClickHouse là địa chỉ kho sự kiện; chỉ bắt buộc với target dùng ClickHouse. Tài khoản nằm ở
 	// phần của từng target, vì mỗi target một tài khoản.
 	ClickHouse ClickHouse `koanf:"clickhouse"`
-	// Normalizer là phần riêng của target normalizer.
-	Normalizer Normalizer `koanf:"normalizer"`
+	// StateDir là thư mục giữ bản chụp cấu hình trên đĩa (state_dir), bắt buộc với normalizer. Mỗi
+	// máy một thư mục, không đặt trên ổ mạng dùng chung: nó là thứ cho tiến trình khởi động lại được
+	// khi PostgreSQL chết. Không có mặc định.
+	StateDir string `koanf:"state_dir"`
 	// Ingest là phần của target ingest.
 	Ingest Ingest `koanf:"ingest"`
 	// Alertcase là phần của target alert-case.
@@ -100,14 +102,6 @@ func (c Config) MissingInstall(needID bool) error {
 	missing(in.DesignEPS == 0, "install.design_eps", "SIEM_INSTALL_DESIGN_EPS", "events per second the installation is sized for")
 	missing(in.DesignLogBytes == 0, "install.design_log_bytes", "SIEM_INSTALL_DESIGN_LOG_BYTES", "average size of one log line in bytes")
 	return errors.Join(errs...)
-}
-
-// Normalizer cấu hình target normalizer.
-type Normalizer struct {
-	// RegistryFile là đường dẫn tệp YAML khai nguồn (TD-01), cùng tệp với
-	// cửa nhận. Không có mặc định; trống thì target normalizer báo lỗi ở New. Tệp sai
-	// (YAML hỏng, gói lưu trữ hay múi giờ không hợp lệ) thì target không khởi động.
-	RegistryFile string `koanf:"registry_file"`
 }
 
 // Admin cấu hình cổng quản trị.
@@ -245,6 +239,7 @@ var envKeys = map[string]string{
 	"SIEM_ADMIN_ADDR":       "admin.addr",
 	"SIEM_LOG_LEVEL":        "log.level",
 	"SIEM_SHUTDOWN_TIMEOUT": "shutdown_timeout",
+	"SIEM_STATE_DIR":        "state_dir",
 	"SIEM_KAFKA_BROKERS":    "kafka.brokers",
 	"SIEM_POSTGRES_DSN":     "postgres.dsn",
 
@@ -252,8 +247,6 @@ var envKeys = map[string]string{
 
 	"SIEM_CLICKHOUSE_ADDR":     "clickhouse.addr",
 	"SIEM_CLICKHOUSE_DATABASE": "clickhouse.database",
-
-	"SIEM_NORMALIZER_REGISTRY_FILE": "normalizer.registry_file",
 
 	"SIEM_INGEST_SYSLOG_TLS_ADDR":   "ingest.syslog_tls_addr",
 	"SIEM_INGEST_TLS_CERT":          "ingest.tls_cert",

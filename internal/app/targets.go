@@ -26,7 +26,7 @@ func defaultTargets() []Target {
 		{Name: "ingest", New: newIngest, Topics: func(n kafkax.Names) []string {
 			return []string{n.IngestRaw}
 		}},
-		{Name: "normalizer", New: newNormalizer, Topics: func(n kafkax.Names) []string {
+		{Name: "normalizer", New: newNormalizer, Sources: true, Topics: func(n kafkax.Names) []string {
 			return []string{n.IngestRaw, n.EventsNorm, n.IngestRawDLQ}
 		}},
 		{Name: "event-sink", New: newEventSink, Topics: func(n kafkax.Names) []string {
@@ -55,16 +55,16 @@ func (idle) Run(ctx context.Context, p *health.Probe) error {
 // Close không có gì để đóng.
 func (idle) Close(context.Context) error { return nil }
 
-// newNormalizer tạo target normalizer từ cấu hình chung.
+// newNormalizer tạo target normalizer từ cấu hình chung và bản chụp nguồn của tiến trình.
 func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	return normalize.New(normalize.Config{
-		Kafka:        d.Kafka("normalizer"),
-		Gate:         d.Gate("normalizer"),
-		RegistryFile: d.Config.Normalizer.RegistryFile,
-		Group:        d.Group(normalize.Group),
-		InputTopic:   d.Topics.IngestRaw,
-		OutputTopic:  d.Topics.EventsNorm,
-		DLQTopic:     d.Topics.IngestRawDLQ,
+		Kafka:       d.Kafka("normalizer"),
+		Gate:        d.Gate("normalizer"),
+		Table:       &sourceTable{holder: d.sources},
+		Group:       d.Group(normalize.Group),
+		InputTopic:  d.Topics.IngestRaw,
+		OutputTopic: d.Topics.EventsNorm,
+		DLQTopic:    d.Topics.IngestRawDLQ,
 	}, d.Logger, d.Metrics)
 }
 

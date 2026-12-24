@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/hex"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -54,15 +52,11 @@ func startRig(t *testing.T, partitions, dlqPartitions int32) rig {
 		in: testkit.Topic(t, partitions), out: testkit.Topic(t, partitions), dlq: testkit.Topic(t, dlqPartitions),
 		group: testkit.Name(t, "normalizer"),
 	}
-	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	if err := os.WriteFile(registry, []byte(registryYAML), 0o600); err != nil {
-		t.Fatalf("ghi registry: %v", err)
-	}
 	svc, err := normalize.New(normalize.Config{
-		Kafka:        kafkax.Config{Brokers: testkit.KafkaBrokers()},
-		Gate:         testkit.InstallGate(),
-		RegistryFile: registry,
-		Group:        r.group, InputTopic: r.in, OutputTopic: r.out, DLQTopic: r.dlq,
+		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:  testkit.InstallGate(),
+		Table: newFakeTable(t),
+		Group: r.group, InputTopic: r.in, OutputTopic: r.out, DLQTopic: r.dlq,
 	}, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatalf("normalize.New: %v", err)

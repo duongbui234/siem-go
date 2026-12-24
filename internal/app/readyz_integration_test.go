@@ -57,7 +57,7 @@ func newAllTargets(t *testing.T, extra ...string) allTargets {
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 		"SIEM_INGEST_CLIENT_CA=" + a.pki.CAFile,
 		"SIEM_INGEST_REGISTRY_FILE=" + registry,
-		"SIEM_NORMALIZER_REGISTRY_FILE=" + registry,
+		"SIEM_STATE_DIR=" + t.TempDir(),
 		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_ALERTCASE_API_TOKEN=" + apiToken,
 	}, extra...)
@@ -117,13 +117,15 @@ func listAlerts(t *testing.T, addr string) int {
 	return resp.StatusCode
 }
 
-// PostgreSQL chết lúc khởi động: tiến trình không thoát, /readyz 200 và nói postgres "down", cửa
-// nhận vẫn nhận log, REST cảnh báo trả 503. PostgreSQL sống lại thì alert-case tự kiểm kho rồi
-// phục vụ, không cần khởi động lại (LLD 02 mục 3.11).
+// PostgreSQL chết lúc khởi động: tiến trình không thoát, nói postgres "down", cửa nhận vẫn nhận log,
+// REST cảnh báo trả 503. /readyz 503 chờ "snapshot" vì máy này chưa có bản chụp nguồn nào trên đĩa
+// (LLD 03 mục 6). PostgreSQL sống lại thì alert-case tự kiểm kho rồi phục vụ, và bản chụp đọc được,
+// không cần khởi động lại (LLD 02 mục 3.11).
 func TestReadyz_PostgresDownAtStart(t *testing.T) {
 	t.Parallel()
 	db := testkit.MigratedPostgres(t)
 	identity := testkit.InstallPostgres(t, db)
+	seedSource(t, db, web01)
 	dsn, postgres := behind(t, testkit.PostgresDSNAs(t, db, "siem_app", testkit.PostgresServicePassword).Reveal())
 	postgres.Cut()
 	names := kafkax.NewNames(testkit.Name(t, "pgdown") + "-")
@@ -134,12 +136,14 @@ func TestReadyz_PostgresDownAtStart(t *testing.T) {
 		"SIEM_INSTALL_PROFILE="+string(identity.Profile),
 		"SIEM_KAFKA_TOPIC_PREFIX="+strings.TrimSuffix(names.IngestRaw, "ingest.raw"),
 		"SIEM_CLICKHOUSE_ADDR="+strings.Join(testkit.ClickHouseAddr(), ","),
+		"SIEM_POSTGRES_DSN="+dsn,
 		"SIEM_ALERTCASE_POSTGRES_DSN="+dsn)
 	adm, logs, stop := a.run(t)
 
-	waitUntil(t, `/readyz 200 với postgres "down"`, func() bool {
+	waitUntil(t, `/readyz 503 chờ "snapshot" với postgres "down"`, func() bool {
 		code, body := adm.get("/readyz")
-		return code == http.StatusOK && strings.Contains(body, `"postgres":"down"`)
+		return code == http.StatusServiceUnavailable && strings.Contains(body, `"waiting":["snapshot"]`) &&
+			strings.Contains(body, `"postgres":"down"`)
 	})
 	if _, body := adm.get("/metrics"); !strings.Contains(body, `siem_dependency_up{dependency="postgres",target="alert-case"} 0`) {
 		t.Errorf("số đo phụ thuộc:\n%s", grep(body, "siem_dependency_up"))
@@ -158,9 +162,9 @@ func TestReadyz_PostgresDownAtStart(t *testing.T) {
 	waitUntil(t, "3 bản ghi vào ingest.raw khi PostgreSQL chết", func() bool { return endOffsets(t, names.IngestRaw) == 3 })
 
 	postgres.Restore()
-	waitUntil(t, `postgres "up" trở lại`, func() bool {
-		_, body := adm.get("/readyz")
-		return strings.Contains(body, `"postgres":"up"`)
+	waitUntil(t, `/readyz 200 và postgres "up" trở lại`, func() bool {
+		code, body := adm.get("/readyz")
+		return code == http.StatusOK && strings.Contains(body, `"postgres":"up"`)
 	})
 	if code := listAlerts(t, api); code != http.StatusOK {
 		t.Errorf("GET /v1/alerts sau khi PostgreSQL sống lại = %d, muốn 200", code)
@@ -171,7 +175,7 @@ func TestReadyz_PostgresDownAtStart(t *testing.T) {
 }
 
 // Kafka, ClickHouse và PostgreSQL cùng treo (kết nối mở, không byte nào đi): cổng quản trị vẫn trả
-// lời ngay, vì nó không hỏi hệ nào. Hỏi mỗi đường vài lần và lấy lần nhanh nhất, để máy CI khựng một
+// lời ngay (/readyz 503 vì chưa đọc được bản chụp nguồn), vì nó không hỏi hệ nào. Hỏi mỗi đường vài lần và lấy lần nhanh nhất, để máy CI khựng một
 // nhịp không làm đỏ; một lời gọi ra ngoài thì lần nào cũng chậm vài giây.
 func TestHealthz_NeverAsksDependencies(t *testing.T) {
 	t.Parallel()
@@ -186,13 +190,15 @@ func TestHealthz_NeverAsksDependencies(t *testing.T) {
 		"SIEM_INSTALL_PROFILE=lab",
 		"SIEM_KAFKA_TOPIC_PREFIX="+testkit.Name(t, "hung")+"-",
 		"SIEM_CLICKHOUSE_ADDR="+clickhouse.Addr(),
+		"SIEM_POSTGRES_DSN="+dsn,
 		"SIEM_ALERTCASE_POSTGRES_DSN="+dsn)
 	adm, _, _ := a.run(t, app.WithKafkaDial(kafka.Dial))
 	// Chạy trước khi tắt tiến trình (Cleanup gọi ngược): cắt để lời gọi đang treo trả về ngay.
 	t.Cleanup(func() { kafka.Cut(); clickhouse.Cut(); postgres.Cut() })
-	waitUntil(t, "/readyz 200 khi mọi hệ treo", func() bool {
-		code, _ := adm.get("/readyz")
-		return code == http.StatusOK
+	// Mọi target đã chạy khi thứ duy nhất còn chờ là bản chụp nguồn.
+	waitUntil(t, `/readyz chỉ còn chờ "snapshot" khi mọi hệ treo`, func() bool {
+		_, body := adm.get("/readyz")
+		return strings.Contains(body, `"waiting":["snapshot"]`)
 	})
 	time.Sleep(time.Second) // để các target thật sự đang kẹt trong lời gọi của chúng
 
@@ -202,8 +208,12 @@ func TestHealthz_NeverAsksDependencies(t *testing.T) {
 			start := time.Now()
 			code, _ := adm.get(path)
 			fastest = min(fastest, time.Since(start))
-			if code != http.StatusOK {
-				t.Errorf("%s = %d khi mọi hệ treo, muốn 200", path, code)
+			want := http.StatusOK
+			if path == "/readyz" {
+				want = http.StatusServiceUnavailable
+			}
+			if code != want {
+				t.Errorf("%s = %d khi mọi hệ treo, muốn %d", path, code, want)
 			}
 		}
 		if fastest >= 50*time.Millisecond {

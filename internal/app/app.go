@@ -28,6 +28,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/snapshot"
+	"github.com/duongbui234/siem-go/internal/source"
 )
 
 // version là phiên bản của bản build, đặt bằng -ldflags "-X …/internal/app.version=v0.1.0".
@@ -55,6 +57,9 @@ type Target struct {
 	New func(ctx context.Context, d Deps) (Service, error)
 	// Topics trả những topic target đọc hay ghi, để Guard canh chúng bị tạo lại. nil: không dùng Kafka.
 	Topics func(kafkax.Names) []string
+	// Sources: target cần bản chụp nguồn. Chỉ khi có target như vậy thì tiến trình đòi state_dir,
+	// postgres.dsn và chạy bản chụp.
+	Sources bool
 }
 
 // Deps là phần dùng chung mà app trao cho target.
@@ -70,6 +75,8 @@ type Deps struct {
 	KafkaDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// ready đóng khi Guard đã kiểm xong topic; nil khi không target nào dùng Kafka.
 	ready <-chan struct{}
+	// sources là bản chụp nguồn của tiến trình; nil khi không target nào cần.
+	sources *snapshot.Holder[source.Table]
 }
 
 // Kafka trả cấu hình client Kafka của một target, clientID là tên target hiện ở log của broker.
@@ -214,20 +221,33 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	if err != nil {
 		return fmt.Errorf("create topic guard: %w", err)
 	}
-	var watch func(context.Context) error
+	// watchers chạy cạnh các target; một cái trả lỗi là cả tiến trình tắt.
+	var watchers []func(context.Context) error
 	if guard != nil {
 		deps.ready = guard.Ready()
 		// Lúc Kafka chết từ đầu thì chưa target nào đọc hay ghi: chỉ Guard biết.
 		guard.OnKafka(p.reportKafka)
-		watch = func(ctx context.Context) error {
+		watchers = append(watchers, func(ctx context.Context) error {
 			if err := guard.Run(ctx); err != nil {
 				return fmt.Errorf("topic guard: %w (install.profile=%s)", err, cfg.Install.Profile)
 			}
 			return nil
+		})
+	}
+	var sources *sourceSnapshot
+	if slices.ContainsFunc(selected, func(t Target) bool { return t.Sources }) {
+		if sources, err = openSourceSnapshot(ctx, cfg, log, reg); err != nil {
+			return err
 		}
+		defer sources.close() // sau p.run: mọi target và vòng làm mới đã dừng
+		deps.sources = sources.holder
 	}
 	if err := p.create(ctx, selected, deps); err != nil {
 		return err
+	}
+	if sources != nil {
+		// Đăng ký trước khi cổng quản trị mở, để /readyz không lần nào 200 khi chưa có bản chụp.
+		watchers = append(watchers, sources.watch(p.checker.Probe(snapshotProbe)))
 	}
 	l, err := o.listen(cfg.Admin.Addr)
 	if err != nil {
@@ -235,7 +255,7 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		return fmt.Errorf("listen admin %s: %w", cfg.Admin.Addr, err)
 	}
 	adm := serveAdmin(l, p.checker, reg)
-	err = p.run(ctx, adm.failed, watch)
+	err = p.run(ctx, adm.failed, watchers...)
 	adm.stop()
 	log.InfoContext(ctx, "stopped", logging.KeyDuration, time.Since(p.stopping))
 	return err
@@ -399,22 +419,23 @@ func (a *adminServer) stop() {
 	<-a.served
 }
 
-// run chạy mọi target tới khi ctx bị huỷ, một target trả về, cổng quản trị chết, hoặc watch (Guard
-// topic, có thể nil) trả lỗi; rồi tắt: /readyz 503, huỷ ctx, chờ target trả về, rồi đóng. Hạn
-// p.timeout tính từ lúc bắt đầu tắt, gồm cả Close. Lỗi chỉ được trả về, không log: main in nó ra
-// (quy-tac-code mục 3).
-func (p *process) run(ctx context.Context, adminFailed <-chan error, watch func(context.Context) error) error {
+// run chạy mọi target và watcher (Guard topic, vòng làm mới bản chụp) tới khi ctx bị huỷ, một target
+// trả về, cổng quản trị chết, hay một watcher trả về; rồi tắt: /readyz 503, huỷ ctx, chờ target trả về,
+// rồi đóng. Watcher phải trả về ngay khi ctx huỷ. Hạn p.timeout tính từ lúc bắt đầu tắt, gồm cả Close.
+// Lỗi chỉ được trả về, không log: main in nó ra (quy-tac-code mục 3).
+func (p *process) run(ctx context.Context, adminFailed <-chan error, watchers ...func(context.Context) error) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan result, len(p.services))
 	for _, r := range p.services {
 		go func() { results <- result{name: r.name, err: r.svc.Run(runCtx, r.probe)} }()
 	}
-	var watched chan error // nil khi không có Guard: nhánh select của nó không bao giờ chạy
-	if watch != nil {
-		watched = make(chan error, 1)
-		go func() { watched <- watch(runCtx) }()
+	// Không có watcher thì không ai gửi vào kênh: nhánh select của nó không bao giờ chạy.
+	watched := make(chan error, len(watchers))
+	for _, w := range watchers {
+		go func() { watched <- w(runCtx) }()
 	}
+	waiting := len(watchers)
 
 	var errs []error
 	done := map[string]bool{}
@@ -423,7 +444,7 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error, watch func(
 	case err := <-adminFailed:
 		errs = append(errs, fmt.Errorf("admin server: %w", err))
 	case err := <-watched:
-		watched = nil   // đã nhận kết quả, không chờ lại
+		waiting--       // đã nhận kết quả, không chờ lại
 		if err != nil { // nil chỉ khi ctx huỷ, tức đang tắt
 			errs = append(errs, err)
 		}
@@ -444,8 +465,8 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error, watch func(
 	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), p.timeout)
 	defer stop()
 
-	if watched != nil {
-		// Guard trả về ngay khi ctx huỷ; lỗi nó thấy đúng lúc tắt vẫn đáng báo.
+	// Watcher trả về ngay khi ctx huỷ; lỗi nó thấy đúng lúc tắt vẫn đáng báo.
+	for ; waiting > 0; waiting-- {
 		if err := <-watched; err != nil {
 			errs = append(errs, err)
 		}

@@ -57,6 +57,12 @@ func TestLoad(t *testing.T) {
 			want: func(c *config.Config) { c.Kafka.TopicPrefix = strings.Repeat("aB3._-xy", 8) },
 		},
 		{
+			name: "state_dir từ tệp, env đè",
+			yaml: "state_dir: tmp/state\n",
+			env:  []string{"SIEM_STATE_DIR=/var/lib/siem-go"},
+			want: func(c *config.Config) { c.StateDir = "/var/lib/siem-go" },
+		},
+		{
 			name: "env đè tệp",
 			yaml: "admin:\n  addr: 0.0.0.0:1\nshutdown_timeout: 5s\n",
 			env:  []string{"SIEM_ADMIN_ADDR=:9464", "SIEM_POSTGRES_DSN=postgres://u:p@h/db", "SIEM_LOG_LEVEL=DEBUG"},
@@ -228,6 +234,8 @@ func TestLoad_UnknownKeyRejected(t *testing.T) {
 		{name: "khoá bịa trong một mục", yaml: "admin:\n  addr: :9464\n  prot: 1\n", want: []string{`"admin.prot"`}},
 		{name: "khoá tên cũ", yaml: "ingest:\n  listen_addr: :6514\n", want: []string{`"ingest.listen_addr"`}},
 		{name: "khoá gõ sai", yaml: "ingest:\n  tls_crt: /c/ingest.crt\n", want: []string{`"ingest.tls_crt"`}},
+		// Khoá đã bỏ ở ticket 05: tệp cũ phải được báo, không được lặng lẽ bỏ qua.
+		{name: "khoá đã bỏ", yaml: "normalizer:\n  registry_file: /c/registry.yaml\n", want: []string{`"normalizer"`}},
 		{
 			// Khoá có giá trị mặc định mà viết hoa khác đi: tên đúng đã nằm trong cấu hình nên giá
 			// trị của người vận hành sẽ bị bỏ, nên cũng phải báo.

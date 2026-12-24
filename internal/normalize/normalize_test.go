@@ -22,7 +22,6 @@ import (
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/normalize"
-	"github.com/duongbui234/siem-go/internal/normalize/catalog"
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -33,28 +32,12 @@ import (
 
 var update = flag.Bool("update", false, "ghi lại testdata/*.golden.json từ đầu ra hiện tại")
 
-const registryYAML = `
-storage_classes:
-  - {storage_class: 0, name: thuong, retention_days: 30}
-  - {storage_class: 2, name: dai, retention_days: 365}
-sources:
-  - {source_id: web01, kind: linux-syslog, parser: sshd, timezone: Asia/Ho_Chi_Minh, storage_class: 0, cert_fingerprint_sha256: "ab"}
-  - {source_id: plain, parser: syslog5424, storage_class: 0}
-  - {source_id: legacy, parser: syslog3164, storage_class: 0}
-  - {source_id: nop, parser: auto, storage_class: 0}
-  - {source_id: dc01, parser: sshd, storage_class: 2}
-`
-
 // receivedAt là lúc gateway nhận mọi bản ghi mẫu.
 var receivedAt = time.Date(2026, 11, 25, 2, 20, 0, 0, time.UTC)
 
 func newNormalizer(t testing.TB, opts ...normalize.Option) *normalize.Normalizer {
 	t.Helper()
-	cat, err := catalog.Parse([]byte(registryYAML))
-	if err != nil {
-		t.Fatalf("catalog.Parse: %v", err)
-	}
-	return normalize.NewNormalizer(cat, testkit.InstallGate(), opts...)
+	return normalize.NewNormalizer(normalize.NewSources(newFakeTable(t)), testkit.InstallGate(), opts...)
 }
 
 // process chạy Process cho bản ghi của đúng bản cài: lỗi ở đây chỉ có thể là mã lạ, tức bài sai.
@@ -373,8 +356,8 @@ func TestProcess_DeadLetter(t *testing.T) {
 		// Khoá lạ không được đọc, nhưng phải được giữ nguyên trong thư lỗi.
 		{name: "envelope không giải mã được", rec: normalize.Record{Key: []byte("khoá cũ"), Value: []byte{0xff, 0xff, 0xff}}, wantError: "decode envelope"},
 		{name: "event_id không đủ 16 byte", rec: record(t, short), wantError: "invalid event id"},
-		{name: "nguồn không có trong tệp nguồn", rec: record(t, envelope(t, "ghost", 0, []byte("x"))), wantError: "source not in registry"},
-		{name: "không có nguồn", rec: record(t, envelope(t, "", 0, []byte("x"))), wantError: "source not in registry"},
+		// Cửa nhận luôn đặt tên nguồn từ danh tính kết nối, nên rỗng là envelope hỏng, không phải nguồn lạ.
+		{name: "không có nguồn", rec: record(t, envelope(t, "", 0, []byte("x"))), wantError: "missing source id"},
 	}
 	failedAt := time.Date(2026, 11, 25, 3, 0, 0, 0, time.UTC)
 	n := newNormalizer(t, normalize.WithClock(func() time.Time { return failedAt }))

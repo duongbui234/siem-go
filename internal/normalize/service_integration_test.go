@@ -9,8 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -58,10 +56,6 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 	t.Parallel()
 	in, out, dlq := testkit.Topic(t, 2), testkit.Topic(t, 2), testkit.Topic(t, 1)
 	group := testkit.Name(t, "normalizer")
-	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	if err := os.WriteFile(registry, []byte(registryYAML), 0o600); err != nil {
-		t.Fatalf("ghi registry: %v", err)
-	}
 
 	lines := []string{
 		`<86>1 2026-11-25T09:15:02.123+07:00 acme-bastion-01 sshd 2211 sshd [siem@32473 source="db-01"] Failed password for root from 45.9.1.2 port 51234 ssh2`,
@@ -92,10 +86,10 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 	}
 
 	svc, err := normalize.New(normalize.Config{
-		Kafka:        kafkax.Config{Brokers: testkit.KafkaBrokers()},
-		Gate:         testkit.InstallGate(),
-		RegistryFile: registry,
-		Group:        group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
+		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:  testkit.InstallGate(),
+		Table: newFakeTable(t),
+		Group: group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
 	}, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatalf("normalize.New: %v", err)
@@ -171,16 +165,80 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 	}
 }
 
+// Chưa có bản chụp nào thì normalizer không đọc: đọc sớm thì mọi nguồn đều lạ và cả hàng đợi thành
+// Base Event không parser. Có bản rồi thì xử lý đúng những bản ghi đang chờ (LLD 03 mục 3.5).
+func TestNormalize_WaitsForFirstSnapshot_INV04(t *testing.T) {
+	t.Parallel()
+	in, out, dlq := testkit.Topic(t, 1), testkit.Topic(t, 1), testkit.Topic(t, 1)
+	group := testkit.Name(t, "normalizer")
+	table := newFakeTable(t)
+	table.loaded = make(chan struct{}) // chưa có bản chụp
+
+	p, err := kafkax.NewProducer(kafkax.Config{Brokers: testkit.KafkaBrokers()})
+	if err != nil {
+		t.Fatalf("NewProducer: %v", err)
+	}
+	defer p.Close()
+	for i := range uint64(3) {
+		b, err := proto.Marshal(envelope(t, "web01", i, []byte("<86>Nov 25 09:15:12 web01 sshd[1]: Failed password for root from 45.9.1.2 port 1 ssh2")))
+		if err != nil {
+			t.Fatalf("proto.Marshal: %v", err)
+		}
+		if err := p.ProduceSync(t.Context(), &kgo.Record{Topic: in, Value: b}); err != nil {
+			t.Fatalf("ProduceSync: %v", err)
+		}
+	}
+
+	svc, err := normalize.New(normalize.Config{
+		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:  testkit.InstallGate(),
+		Table: table,
+		Group: group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
+	}, slog.New(slog.DiscardHandler), nil)
+	if err != nil {
+		t.Fatalf("normalize.New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- svc.Run(ctx, health.NewChecker(nil).Probe("normalizer")) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run khi tắt = %v", err)
+		}
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer closeCancel()
+		_ = svc.Close(closeCtx)
+	})
+
+	// Đủ lâu cho một consumer đang đọc ghi xong ba sự kiện.
+	select {
+	case err := <-done:
+		t.Fatalf("Run = %v khi đang chờ bản chụp", err)
+	case <-time.After(5 * time.Second):
+	}
+	if n := written(t, out); n != 0 {
+		t.Fatalf("events.norm có %d bản ghi khi chưa có bản chụp, muốn 0", n)
+	}
+
+	close(table.loaded)
+	for _, r := range readN(t, testkit.Name(t, "reader"), out, 3) {
+		var ev eventv1.NormalizedEvent
+		if err := proto.Unmarshal(r.Value, &ev); err != nil {
+			t.Fatalf("events.norm không phải NormalizedEvent: %v", err)
+		}
+		if ev.GetClassUid() != 3002 || ev.GetParseError() != "" {
+			t.Errorf("class_uid, parse_error = %d, %q; muốn 3002 của web01", ev.GetClassUid(), ev.GetParseError())
+		}
+	}
+}
+
 // events.norm bị xoá rồi tạo lại lúc normalizer đang chạy: lần ghi kế tiếp bị từ chối, target dừng
 // với lỗi nêu topic đích và không commit lô đó, nên không bản ghi nào mất.
 func TestNormalizer_OutputTopicRecreated(t *testing.T) {
 	t.Parallel()
 	in, out, dlq := testkit.Topic(t, 1), testkit.Topic(t, 1), testkit.Topic(t, 1)
 	group := testkit.Name(t, "normalizer")
-	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	if err := os.WriteFile(registry, []byte(registryYAML), 0o600); err != nil {
-		t.Fatalf("ghi registry: %v", err)
-	}
 	p, err := kafkax.NewProducer(kafkax.Config{Brokers: testkit.KafkaBrokers()})
 	if err != nil {
 		t.Fatalf("NewProducer: %v", err)
@@ -198,10 +256,10 @@ func TestNormalizer_OutputTopicRecreated(t *testing.T) {
 	produce(0)
 
 	svc, err := normalize.New(normalize.Config{
-		Kafka:        kafkax.Config{Brokers: testkit.KafkaBrokers()},
-		Gate:         testkit.InstallGate(),
-		RegistryFile: registry,
-		Group:        group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
+		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:  testkit.InstallGate(),
+		Table: newFakeTable(t),
+		Group: group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
 	}, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatalf("normalize.New: %v", err)

@@ -15,6 +15,7 @@ type Metrics struct {
 	dlq              *prometheus.CounterVec // topic, stage
 	panics           *prometheus.CounterVec // stage
 	reservedStripped *prometheus.CounterVec // parser
+	unknownSource    prometheus.Counter
 }
 
 // NewMetrics tạo metric và đăng ký vào reg (bỏ qua khi reg nil, cho test hàm thuần).
@@ -42,6 +43,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "siem_normalize_reserved_stripped_total",
 			Help: "Reserved siem.* keys removed from parser output (T-19), by parser.",
 		}, []string{"parser"}),
+		unknownSource: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "siem_normalizer_unknown_source_total",
+			Help: "Records turned into Base Event because no source with their id was found.",
+		}),
 	}
 	if reg == nil {
 		return m, nil
@@ -52,6 +57,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		*c, err = register(reg, *c)
 		errs = append(errs, err)
 	}
+	errs = append(errs, reg.Register(m.unknownSource))
 	return m, errors.Join(errs...)
 }
 

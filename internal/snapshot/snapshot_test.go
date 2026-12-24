@@ -715,6 +715,52 @@ func TestSnapshot_RefreshStops(t *testing.T) {
 	})
 }
 
+// Loaded đóng đúng một lần, lúc có bản đầu tiên: từ PostgreSQL, hay ngay trong New khi đọc được tệp
+// trên đĩa. Bên dùng (normalizer) chờ nó trước khi làm việc.
+func TestSnapshot_Loaded(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		loaded := func(h *snapshot.Holder[table]) bool {
+			select {
+			case <-h.Loaded():
+				return true
+			default:
+				return false
+			}
+		}
+		dir := t.TempDir()
+		l := newLoader()
+		l.err = errors.New("connection refused")
+		h, _, err := holder(t, dir, installA, l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := run(t, h)
+		if loaded(h) {
+			t.Fatal("Loaded đã đóng khi PostgreSQL còn chết")
+		}
+		l.with(func() { l.err = nil })
+		next()
+		if !loaded(h) {
+			t.Fatal("Loaded chưa đóng sau lượt đọc được")
+		}
+		l.set(812, rows(41, 57))
+		next() // thay bản đang giữ không được đóng lại kênh đã đóng
+		wantRows(t, h, 41, 57)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+
+		restarted, _, err := holder(t, dir, installA, l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !loaded(restarted) {
+			t.Error("Loaded chưa đóng dù New đã đọc được bản trên đĩa")
+		}
+	})
+}
+
 // FuzzSnapshotFile: tệp trên đĩa có nội dung bất kỳ thì New không panic, và nếu có bản chụp thì đó là
 // bản qua được phép kiểm: cả hai phần đều khác rỗng.
 func FuzzSnapshotFile(f *testing.F) {

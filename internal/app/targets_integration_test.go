@@ -36,6 +36,7 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	admin := testkit.MigratedPostgres(t)
 	identity := testkit.InstallPostgres(t, admin)
 	dsn := testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword)
+	seedSource(t, admin, web01) // thiếu nguồn thì /readyz chờ "snapshot" mãi
 	env := []string{
 		"SIEM_INSTALL_ID=" + identity.ID.String(),
 		"SIEM_INSTALL_PROFILE=" + string(identity.Profile),
@@ -50,7 +51,8 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 		"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,
 		"SIEM_INGEST_REGISTRY_FILE=" + registry,
-		"SIEM_NORMALIZER_REGISTRY_FILE=" + registry,
+		"SIEM_STATE_DIR=" + t.TempDir(),
+		"SIEM_POSTGRES_DSN=" + dsn.Reveal(),
 		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_ALERTCASE_API_TOKEN=integration-only-token-0123456789ab",
 		"SIEM_ALERTCASE_POSTGRES_DSN=" + dsn.Reveal(),

@@ -8,7 +8,7 @@
 
 Đích là một SIEM cài xong là dùng được, thiết kế để chạy trên ba máy và mất một máy vẫn không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Mọi thứ tới bản 1.0 làm và thử trên một máy của ddevtk. Claude viết mã, ddevtk đọc, chạy thử và duyệt. Mỗi ticket có mã kèm một bài học Go.
 
-**Đang ở:** [giai đoạn 1](ke-hoach/giai-doan-1.md), grill xong và duyệt [ADR-0039](adr/0039-and-lan-or-phai-co-ngoac.md), [0040](adr/0040-mot-dong-log-duoc-giu-the-nao.md) ngày 24/12/2026. [LLD 03](thiet-ke/03-nhan-log-qua-http.md) và 14 ticket của nửa đầu đã duyệt cùng ngày; ticket 01 (đổi tên target, khoá cấu hình lạ thành lỗi), 02 (bảng nguồn, `siemctl source`), 03 (token, chứng chỉ) và 04 (bản chụp) xong ngày 24/12/2026, còn 10. [Giai đoạn 0](ke-hoach/giai-doan-0.md) xong ngày 24/12/2026: đủ 24 ticket, bảy bài thoát đạt ([kết quả](../.scratch/giai-doan-0/spec.md#kết-quả-thoát)). 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
+**Đang ở:** [giai đoạn 1](ke-hoach/giai-doan-1.md), grill xong và duyệt [ADR-0039](adr/0039-and-lan-or-phai-co-ngoac.md), [0040](adr/0040-mot-dong-log-duoc-giu-the-nao.md) ngày 24/12/2026. [LLD 03](thiet-ke/03-nhan-log-qua-http.md) và 14 ticket của nửa đầu đã duyệt cùng ngày; ticket 01 (đổi tên target, khoá cấu hình lạ thành lỗi), 02 (bảng nguồn, `siemctl source`), 03 (token, chứng chỉ), 04 (bản chụp) và 05 (`normalizer` dùng bản chụp) xong ngày 24/12/2026, còn 9. [Giai đoạn 0](ke-hoach/giai-doan-0.md) xong ngày 24/12/2026: đủ 24 ticket, bảy bài thoát đạt ([kết quả](../.scratch/giai-doan-0/spec.md#kết-quả-thoát)). 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
 
 ## 1. Đích
 

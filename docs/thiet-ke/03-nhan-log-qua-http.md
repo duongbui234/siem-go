@@ -233,24 +233,35 @@ type Directory interface {
 ### 3.5 `normalizer` dùng bản chụp
 
 ```go
-// Sources là thứ duy nhất normalize biết về nguồn. Có thể chặn tới 10 giây khi gặp nguồn chưa thấy.
+// Sources là thứ duy nhất Process biết về nguồn. Có thể chặn tới 10 giây khi gặp nguồn chưa thấy.
 type Sources interface {
 	Lookup(ctx context.Context, sourceID string) (src Source, ok bool, err error)
 }
+
+// Table là bảng đang giữ; app viết nó trên snapshot.Holder, chỉ đổi kiểu, không quyết gì.
+type Table interface {
+	Find(sourceID string) (Source, bool)      // không chặn
+	Fallback() retention.Policy               // lớp 0, cho nguồn không tra được
+	Refresh(ctx context.Context) error        // chờ một lượt đọc trọn bắt đầu SAU lời gọi
+	Loaded() <-chan struct{}                  // đóng khi có bản đầu tiên
+}
 ```
+
+`normalize.NewSources(table)` là hiện thực của `Sources`: chính sách chờ, nhớ "lạ" 60 giây nằm ở `normalize`, nên thử được bằng `testing/synctest` mà không cần PostgreSQL.
 
 ```text
 bản ghi của nguồn "web-09", vừa tạo; bản chụp của normalizer chưa có
 1. tra bản chụp                      → không có
 2. "web-09" vừa bị kết luận là lạ trong 60 giây qua?      → chưa
 3. Refresh, chờ tối đa 10 giây       → có bản 813, có web-09 → parser sshd, đi tiếp
+   (Refresh hỏng thì nghỉ 1 giây rồi gọi lại; đọc được mà vẫn không có thì kết luận ngay)
    (hết 10 giây mà vẫn không có      → Base Event: parse_error = unknown_source, lớp thời hạn 0, giữ nguyên dòng gốc;
                                        ghi nhớ "lạ" 60 giây để bản ghi kế tiếp không phải chờ)
 ```
 
 **Chưa có bản chụp nào thì chưa đọc Kafka.** Nếu cứ đọc, mọi nguồn đều là "lạ" và cả hàng đợi thành Base Event không parser. Lúc này `/readyz` 503, log nằm yên trong Kafka.
 
-Lúc chờ một nguồn lạ thì `normalizer` này đứng, vì `ingest.raw` không có khoá (G1-1 đã chấp nhận). Lý do `source not in registry` của topic lỗi bỏ đi. Lớp 0 không có trong bảng thì dùng 90 ngày.
+Lúc chờ một nguồn lạ thì `normalizer` này đứng, vì `ingest.raw` không có khoá (G1-1 đã chấp nhận). Lý do `source not in registry` của topic lỗi bỏ đi; envelope không có tên nguồn thì vào topic lỗi với `missing source id`, vì cửa nhận luôn đặt tên nguồn. Lớp thời hạn không có trong bảng thì dùng 90 ngày. Tắt tiến trình giữa lúc chờ thì lô đó không commit.
 
 Khoá `normalizer.registry_file` và gói `normalize/catalog` bị xoá.
 

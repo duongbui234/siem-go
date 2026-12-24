@@ -155,7 +155,7 @@ type install struct {
 }
 
 // newInstall dựng mọi thứ một bản cài cần trước khi chạy, như người cài làm: chạy siemctl migrate
-// up (tạo cả topic), soạn Registry, cấp chứng chỉ.
+// up (tạo cả topic), cấp chứng chỉ, khai nguồn web-01 bằng siemctl, và soạn Registry cho cửa nhận.
 func newInstall(t *testing.T) *install {
 	t.Helper()
 	in := &install{prefix: testkit.Name(t, "e2e") + "-", chDB: testkit.ClickHouseDatabase(t), pki: testkit.NewPKI(t)}
@@ -171,6 +171,18 @@ func newInstall(t *testing.T) *install {
 		in.client.Fingerprint + "\"}\n"
 	if err := os.WriteFile(registry, []byte(y), 0o600); err != nil {
 		t.Fatal(err)
+	}
+
+	// Normalizer tra nguồn trong PostgreSQL; chứng chỉ là danh tính của web-01 ở đó.
+	admin := []string{"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal()}
+	for _, args := range [][]string{
+		{"source", "create", "web-01", "-parser", "sshd"},
+		{"source", "cert", "add", "web-01", "-file", in.client.CertFile},
+	} {
+		var out bytes.Buffer
+		if err := siemctl.Run(t.Context(), args, admin, &out, &out); err != nil {
+			t.Fatalf("siemctl %v: %v\n%s", args, err, out.String())
+		}
 	}
 
 	server := in.pki.Server(t)
@@ -189,7 +201,8 @@ func newInstall(t *testing.T) *install {
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 		"SIEM_INGEST_CLIENT_CA=" + in.pki.CAFile,
 		"SIEM_INGEST_REGISTRY_FILE=" + registry,
-		"SIEM_NORMALIZER_REGISTRY_FILE=" + registry,
+		"SIEM_STATE_DIR=" + t.TempDir(),
+		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
 		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_ALERTCASE_API_TOKEN=integration-only-token-0123456789ab",
 		"SIEM_ALERTCASE_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),

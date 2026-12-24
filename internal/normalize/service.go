@@ -11,7 +11,6 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/duongbui234/siem-go/internal/normalize/catalog"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
@@ -40,15 +39,15 @@ type Config struct {
 	Kafka kafkax.Config
 	// Gate kiểm mã bản cài của từng bản ghi đọc được. Bắt buộc.
 	Gate *install.Gate
-	// RegistryFile là tệp YAML khai nguồn (TD-01). Bắt buộc.
-	RegistryFile string
+	// Table là bảng nguồn đang giữ. Bắt buộc. Chưa có bản đầu tiên thì target không đọc Kafka.
+	Table Table
 	// Group, InputTopic, OutputTopic, DLQTopic là tên thật, đã ghép tiền tố. Bắt buộc: không có
 	// mặc định, để quên truyền thì không khởi động thay vì đọc topic của bản cài khác.
 	Group, InputTopic, OutputTopic, DLQTopic string
 }
 
-// ErrNoRegistryFile là lỗi tạo target khi chưa cấu hình tệp Registry.
-var ErrNoRegistryFile = errors.New("normalizer registry file not configured")
+// ErrNoTable là lỗi tạo target khi thiếu bảng nguồn: lỗi ghép target.
+var ErrNoTable = errors.New("normalizer source table missing")
 
 // ErrNoGate là lỗi tạo target khi thiếu cửa kiểm mã bản cài: lỗi ghép target.
 var ErrNoGate = errors.New("normalizer install gate missing")
@@ -64,22 +63,20 @@ type Service struct {
 	log  *slog.Logger
 	out  string
 	dlq  string
+	// loaded đóng khi bảng nguồn có bản đầu tiên.
+	loaded <-chan struct{}
 }
 
-// New đọc Registry, đăng ký metric và tạo client Kafka. Chưa đọc gì: việc bắt đầu ở Run.
+// New đăng ký metric và tạo client Kafka. Chưa đọc gì: việc bắt đầu ở Run.
 func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option) (*Service, error) {
-	if cfg.RegistryFile == "" {
-		return nil, ErrNoRegistryFile
+	if cfg.Table == nil {
+		return nil, ErrNoTable
 	}
 	if cfg.Group == "" || cfg.InputTopic == "" || cfg.OutputTopic == "" || cfg.DLQTopic == "" {
 		return nil, ErrNoTopics
 	}
 	if cfg.Gate == nil {
 		return nil, ErrNoGate
-	}
-	cat, err := catalog.Load(cfg.RegistryFile)
-	if err != nil {
-		return nil, err
 	}
 	m, err := NewMetrics(reg)
 	if err != nil {
@@ -100,17 +97,33 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 		return nil, err
 	}
 	opts = append([]Option{WithLogger(log), WithMetrics(m), WithDLQTopic(cfg.DLQTopic)}, opts...)
-	return &Service{cons: cons, prod: prod, n: NewNormalizer(cat, cfg.Gate, opts...), log: log, out: cfg.OutputTopic, dlq: cfg.DLQTopic}, nil
+	return &Service{
+		cons: cons, prod: prod, n: NewNormalizer(NewSources(cfg.Table), cfg.Gate, opts...), log: log,
+		out: cfg.OutputTopic, dlq: cfg.DLQTopic, loaded: cfg.Table.Loaded(),
+	}, nil
 }
 
 // Run đọc ingest.raw tới khi ctx bị huỷ (trả nil) hay gặp bản ghi của bản cài khác (trả lỗi, không
-// commit lô đó, ADR-0036 mục 8). Mỗi lô Poll được xử lý tuần tự theo thứ tự đọc (giữ
+// commit lô đó, ADR-0036 mục 8). Trước khi đọc, nó chờ bảng nguồn có bản đầu tiên: đọc sớm thì mọi
+// nguồn đều "lạ" và cả hàng đợi thành Base Event không parser; log nằm yên trong Kafka thì không mất
+// gì (LLD 03 mục 3.5). Mỗi lô Poll được xử lý tuần tự theo thứ tự đọc (giữ
 // thứ tự theo partition), produce toàn bộ đầu ra và chờ Kafka xác nhận, rồi mới commit offset
 // của lô (F-04). Sập giữa lô thì lô được đọc lại: events.norm có thêm bản trùng ở offset khác và
 // kho có dòng trùng. event_id không đổi, nên phép đếm theo số event_id khác nhau vẫn đúng
 // (INV-11, ADR-0024); kho không tự bỏ dòng trùng đó.
 func (s *Service) Run(ctx context.Context, p *health.Probe) error {
+	// Target đã khởi động; thiếu bảng nguồn được /readyz nói riêng, ở phần "snapshot".
 	p.SetReady(true)
+	select {
+	case <-s.loaded:
+	default:
+		s.log.InfoContext(ctx, "waiting for the first source snapshot before reading ingest.raw")
+		select {
+		case <-s.loaded:
+		case <-ctx.Done():
+			return nil
+		}
+	}
 	for {
 		recs, err := s.cons.Poll(ctx)
 		if ctx.Err() != nil {
@@ -152,6 +165,11 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Recor
 		in := Record{Topic: r.Topic, TopicID: topicID, Partition: r.Partition, Offset: r.Offset, Key: r.Key, Value: r.Value}
 		res, err := s.n.Process(ctx, in)
 		if err != nil {
+			// Tắt giữa lúc chờ một nguồn lạ: bỏ cả lô chưa commit, lần sau đọc lại.
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				s.cons.AllowRebalance()
+				return nil
+			}
 			return err
 		}
 		o, err := s.encode(in, res)

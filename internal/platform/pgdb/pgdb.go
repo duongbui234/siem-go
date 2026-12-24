@@ -38,9 +38,15 @@ func Open(ctx context.Context, dsn logging.Secret) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+// Option chỉnh pool trước khi tạo.
+type Option func(*pgxpool.Config)
+
+// MaxConns giới hạn số kết nối của pool, cho bên chỉ được chiếm vài kết nối của PostgreSQL. n từ 1.
+func MaxConns(n int32) Option { return func(c *pgxpool.Config) { c.MaxConns = n } }
+
 // NewPool tạo pool mà chưa kết nối: cho target phải khởi động được khi PostgreSQL đang chết và tự
 // chờ nó (LLD 02 mục 3.11). Lỗi chỉ khi DSN thiếu hay hỏng. Người gọi đóng pool bằng Close.
-func NewPool(ctx context.Context, dsn logging.Secret) (*pgxpool.Pool, error) {
+func NewPool(ctx context.Context, dsn logging.Secret, opts ...Option) (*pgxpool.Pool, error) {
 	if dsn == "" {
 		return nil, ErrNoDSN
 	}
@@ -51,6 +57,9 @@ func NewPool(ctx context.Context, dsn logging.Secret) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("parse postgres dsn: %w", err)
 	}
 	cfg.ConnConfig.ConnectTimeout = connectTimeout
+	for _, o := range opts {
+		o(cfg)
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create postgres pool: %w", err)

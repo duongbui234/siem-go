@@ -408,16 +408,38 @@ func TestRun_NewFailureClosesCreatedTargets(t *testing.T) {
 	}
 }
 
-// Normalizer thiếu tệp Registry thì không khởi động, mã thoát 1, trước khi mở cổng quản trị.
-func TestRun_NormalizerWithoutRegistryFileFails(t *testing.T) {
+// Normalizer cần bản chụp nguồn: thiếu chỗ lưu nó trên đĩa hay đường tới PostgreSQL là dùng sai (mã
+// 2), nêu hết một lượt, trước khi mở cổng quản trị (LLD 03 mục 4.4).
+func TestRun_NormalizerWithoutSnapshotConfigFails(t *testing.T) {
 	t.Parallel()
-	err := app.Run(t.Context(), []string{"-target=normalizer"}, withInstall("SIEM_KAFKA_BROKERS=127.0.0.1:1"), io.Discard,
-		app.WithListen(func(string) (net.Listener, error) {
-			t.Errorf("cổng quản trị được mở dù target không tạo được")
-			return newPipeListener(), nil
-		}))
-	if err == nil || app.ExitCode(err) != 1 || !strings.Contains(err.Error(), "registry file") {
-		t.Errorf("Run(-target=normalizer, không registry) = %v (mã %d), muốn lỗi nêu registry file, mã 1", err, app.ExitCode(err))
+	dsn := "SIEM_POSTGRES_DSN=postgres://siem_app:p@127.0.0.1:1/siem" //nolint:gosec // G101: DSN giả trỏ vào cổng không ai nghe
+	for _, tt := range []struct {
+		name string
+		env  []string
+		want []string
+	}{
+		{name: "thiếu cả hai", want: []string{"state_dir (SIEM_STATE_DIR)", "postgres.dsn (SIEM_POSTGRES_DSN)"}},
+		{name: "thiếu state_dir", env: []string{dsn}, want: []string{"state_dir (SIEM_STATE_DIR)"}},
+		{name: "thiếu postgres.dsn", env: []string{"SIEM_STATE_DIR=/nonexistent"}, want: []string{"postgres.dsn (SIEM_POSTGRES_DSN)"}},
+		{name: "postgres.dsn hỏng", env: []string{"SIEM_STATE_DIR=/nonexistent", "SIEM_POSTGRES_DSN=postgres://%zz"}, want: []string{"postgres dsn"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := withInstall(append([]string{"SIEM_KAFKA_BROKERS=127.0.0.1:1"}, tt.env...)...)
+			err := app.Run(t.Context(), []string{"-target=normalizer"}, env, io.Discard,
+				app.WithListen(func(string) (net.Listener, error) {
+					t.Errorf("cổng quản trị được mở dù cấu hình thiếu")
+					return newPipeListener(), nil
+				}))
+			if app.ExitCode(err) != 2 {
+				t.Fatalf("Run(-target=normalizer) = %v (mã %d), muốn mã 2", err, app.ExitCode(err))
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("lỗi %q không nêu %s", err, w)
+				}
+			}
+		})
 	}
 }
 

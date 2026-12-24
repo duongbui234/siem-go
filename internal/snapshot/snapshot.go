@@ -76,8 +76,8 @@ type state[T any] struct {
 	confirmed time.Time // lần cuối nơi bền xác nhận bản này còn đúng
 }
 
-// Holder giữ bản chụp hiện tại của một bảng. Get, Ready và Refresh gọi được từ nhiều goroutine; Run
-// chạy đúng một lần và là goroutine duy nhất đổi bản chụp.
+// Holder giữ bản chụp hiện tại của một bảng. Get, Ready, Loaded và Refresh gọi được từ nhiều
+// goroutine; Run chạy đúng một lần và là goroutine duy nhất đổi bản chụp.
 type Holder[T any] struct {
 	cfg  Config[T]
 	log  *slog.Logger
@@ -85,6 +85,7 @@ type Holder[T any] struct {
 
 	cur        atomic.Pointer[state[T]] // nil khi chưa có bản nào
 	diskFailed atomic.Bool              // lần ghi đĩa gần nhất lỗi
+	loaded     chan struct{}            // đóng khi có bản đầu tiên
 
 	kick chan struct{} // có đệm 1: Refresh đánh thức Run
 	done chan struct{} // đóng khi Run trả về
@@ -109,7 +110,7 @@ func New[T any](cfg Config[T], log *slog.Logger, reg prometheus.Registerer) (*Ho
 	labels := prometheus.Labels{"name": cfg.Name}
 	h := &Holder[T]{
 		cfg: cfg, log: log.With(logging.KeySnapshot, cfg.Name), path: filePath(cfg.Dir, cfg.Name),
-		kick: make(chan struct{}, 1), done: make(chan struct{}), alarmed: map[string]time.Time{},
+		kick: make(chan struct{}, 1), done: make(chan struct{}), loaded: make(chan struct{}), alarmed: map[string]time.Time{},
 		rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_snapshot_rejected_total", Help: "Snapshots rejected, by reason.", ConstLabels: labels,
 		}, []string{"reason"}),
@@ -168,6 +169,20 @@ func (h *Holder[T]) Get() (value *T, age time.Duration, ok bool) {
 		return nil, 0, false
 	}
 	return s.value, time.Since(s.confirmed), true
+}
+
+// Loaded trả kênh đóng khi có bản chụp đầu tiên, từ đĩa hay từ nơi bền; sau đó Get luôn có bản. Cho
+// người dùng không được làm việc khi chưa có bảng, thay vì tự hỏi Get theo nhịp.
+func (h *Holder[T]) Loaded() <-chan struct{} { return h.loaded }
+
+// publish đưa s thành bản đang giữ. Chỉ New và goroutine của Run gọi nó, nên phép kiểm "đây là bản đầu
+// tiên" không cần khoá.
+func (h *Holder[T]) publish(s *state[T]) {
+	first := h.cur.Load() == nil
+	h.cur.Store(s)
+	if first {
+		close(h.loaded)
+	}
 }
 
 // Ready báo đã có bản chụp và lần ghi đĩa gần nhất không lỗi. Đĩa hỏng vẫn phục vụ được, nhưng lần
@@ -255,7 +270,7 @@ func (h *Holder[T]) refresh(ctx context.Context, force bool) error {
 	h.answered = true
 	cur := h.cur.Load()
 	if !force && cur != nil && meta.Version == cur.version && time.Since(h.lastFull) < fullReadEvery {
-		h.cur.Store(&state[T]{value: cur.value, sizes: cur.sizes, version: cur.version, confirmed: time.Now()})
+		h.publish(&state[T]{value: cur.value, sizes: cur.sizes, version: cur.version, confirmed: time.Now()})
 		return nil
 	}
 
@@ -275,7 +290,7 @@ func (h *Holder[T]) refresh(ctx context.Context, force bool) error {
 			return err
 		}
 	}
-	h.cur.Store(&state[T]{value: &value, sizes: sizes, version: meta.Version, confirmed: time.Now()})
+	h.publish(&state[T]{value: &value, sizes: sizes, version: meta.Version, confirmed: time.Now()})
 	h.lastFull = time.Now()
 	h.persist(ctx, value, meta.Version)
 	return nil
@@ -357,7 +372,12 @@ func (h *Holder[T]) report(ctx context.Context, err error) {
 	} else {
 		h.rejected.WithLabelValues(reason).Inc()
 		if h.due(reason) {
-			h.log.ErrorContext(ctx, "snapshot rejected, keeping the one already held", logging.KeyReason, reason, logging.KeyError, err)
+			if h.cur.Load() == nil {
+				// Bản cài chưa có nguồn hay chưa có token, chứng chỉ nào cũng đi nhánh này.
+				h.log.ErrorContext(ctx, "snapshot rejected, nothing to serve yet", logging.KeyReason, reason, logging.KeyError, err)
+			} else {
+				h.log.ErrorContext(ctx, "snapshot rejected, keeping the one already held", logging.KeyReason, reason, logging.KeyError, err)
+			}
 		}
 	}
 	if _, age, ok := h.Get(); ok && age > staleAfter && h.due("stale") {

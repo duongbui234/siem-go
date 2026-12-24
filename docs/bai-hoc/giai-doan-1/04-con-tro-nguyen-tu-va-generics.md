@@ -2,7 +2,7 @@
 
 ## 1. Ticket này làm gì
 
-Gói mới [internal/snapshot](../../../internal/snapshot/snapshot.go) giữ cả bảng nguồn trong bộ nhớ, làm mới mỗi 5 giây, từ chối bản trông như hỏng, và lưu bản đang giữ xuống đĩa. [internal/source](../../../internal/source/table.go) đưa vào một `Loader` đọc bảng từ PostgreSQL. `siemctl source confirm` chấp nhận một bảng nhỏ đi nhiều. Chưa tiến trình nào dùng bản chụp (ticket 05).
+Gói mới [internal/snapshot](../../../internal/snapshot/snapshot.go) giữ cả bảng nguồn trong bộ nhớ, làm mới mỗi 5 giây, từ chối bản trông như hỏng, và lưu bản đang giữ xuống đĩa. [internal/source](../../../internal/source/table.go) đưa vào một `Loader` đọc bảng từ PostgreSQL. `siemctl source confirm` chấp nhận một bảng nhỏ đi nhiều. `normalizer` dùng bản chụp từ [bài 05](05-interface-o-phia-nguoi-dung.md); ticket đó cũng đổi chỗ ghi con trỏ thành `publish`, để báo "đã có bản đầu tiên".
 
 ```console
 $ go test -race ./internal/snapshot/
@@ -57,7 +57,7 @@ rejected: sources went from 40 to 19; if this is intended, run `siemctl source c
 Sau lệnh đó `confirmed` là 812. Lượt sau: phiên bản vẫn khác 811 nên đọc lại, điều kiện `0 != 812` thành `812 != 812` là sai, `checkShrink` không chạy, và bản mới được nhận:
 
 ```go
-h.cur.Store(&state[T]{value: &value, sizes: sizes, version: meta.Version, confirmed: time.Now()}) // đổi một con trỏ
+h.publish(&state[T]{value: &value, sizes: sizes, version: meta.Version, confirmed: time.Now()}) // h.cur.Store: đổi một con trỏ
 h.lastFull = time.Now()
 h.persist(ctx, value, meta.Version)          // tệp tạm → fsync → đổi tên → fsync thư mục
 ```

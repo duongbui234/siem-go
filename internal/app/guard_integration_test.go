@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,10 +30,6 @@ func TestGuard_RecreatedAfterSilence(t *testing.T) {
 			t.Logf("xoá nhóm đọc: %v", err)
 		}
 	})
-	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	if err := os.WriteFile(registry, []byte("sources: []\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	env := []string{
 		"SIEM_INSTALL_ID=6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10",
 		"SIEM_INSTALL_PROFILE=lab",
@@ -43,7 +37,9 @@ func TestGuard_RecreatedAfterSilence(t *testing.T) {
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
 		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
-		"SIEM_NORMALIZER_REGISTRY_FILE=" + registry,
+		// PostgreSQL không trả lời: normalizer không bao giờ đọc, đúng ca "topic chỉ ghi, đang rảnh".
+		"SIEM_STATE_DIR=" + t.TempDir(),
+		"SIEM_POSTGRES_DSN=postgres://siem_app:x@127.0.0.1:1/siem",
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

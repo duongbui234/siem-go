@@ -87,7 +87,7 @@ func (h *Holder[T]) restore() error {
 		// Đồng hồ bị chỉnh lùi: không biết bản này cũ bao nhiêu, nên coi là rất cũ.
 		confirmed = time.Time{}
 	}
-	h.cur.Store(&state[T]{value: &body.Table, sizes: sizes, version: body.Version, confirmed: confirmed})
+	h.publish(&state[T]{value: &body.Table, sizes: sizes, version: body.Version, confirmed: confirmed})
 	return nil
 }
 

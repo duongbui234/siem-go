@@ -28,7 +28,6 @@ import (
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
-	"github.com/duongbui234/siem-go/internal/normalize/catalog"
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/sshd"
@@ -51,16 +50,17 @@ const reasonTooLarge = "too_large"
 
 // Lý do parse_error của Base Event.
 const (
-	ParseErrorNoParser = "no_parser"
-	ParseErrorSyntax   = "syntax"
-	ParseErrorTimeout  = "timeout"
+	ParseErrorNoParser      = "no_parser"
+	ParseErrorSyntax        = "syntax"
+	ParseErrorTimeout       = "timeout"
+	ParseErrorUnknownSource = "unknown_source"
 )
 
 // Lý do trong DeadLetter.error: chuỗi cố định, không bao giờ chứa nội dung bản ghi (T-17).
 const (
 	reasonEnvelope = "decode envelope"
 	reasonEventID  = "invalid event id"
-	reasonSource   = "source not in registry"
+	reasonNoSource = "missing source id"
 	reasonPanic    = "parser panic"
 	reasonInstall  = "invalid install id"
 	reasonAuth     = "invalid source auth"
@@ -68,11 +68,6 @@ const (
 
 // schemaVersion là NormalizedEvent.schema_version hiện tại.
 const schemaVersion = 1
-
-// Sources tra cấu hình nguồn và lớp thời hạn; *catalog.Catalog thoả nó.
-type Sources interface {
-	Lookup(sourceID string) (catalog.Source, retention.Policy, bool)
-}
 
 // Record là một bản ghi đọc từ ingest.raw cùng toạ độ của nó.
 type Record struct {
@@ -159,13 +154,13 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 	return n
 }
 
-// Process biến một bản ghi ingest.raw thành đúng một đầu ra, hoặc trả lỗi khi bản ghi thuộc bản
-// cài khác (*install.MismatchError): khi đó không có đầu ra nào, và người gọi không được commit nó.
-// Các đầu ra:
-//   - envelope, mã bản cài, source_auth hay event_id hỏng, hoặc nguồn không có trong tệp nguồn:
-//     DeadLetter stage "normalize";
+// Process biến một bản ghi ingest.raw thành đúng một đầu ra, hoặc trả lỗi khi không được ra đầu ra
+// nào và người gọi không được commit bản ghi: bản ghi thuộc bản cài khác (*install.MismatchError), hay
+// ctx bị huỷ trong lúc chờ một nguồn chưa thấy. Có thể chặn tới 10 giây (Sources). Các đầu ra:
+//   - envelope, mã bản cài, source_auth, source_id hay event_id hỏng: DeadLetter stage "normalize";
 //   - parser panic: DeadLetter stage "normalize-panic", log ERROR không kèm nội dung bản ghi;
-//   - parser lỗi hoặc không có parser: Base Event có parse_error;
+//   - nguồn không tra được, parser lỗi hoặc không có parser: Base Event có parse_error, giữ nguyên
+//     dòng gốc;
 //   - còn lại: sự kiện OCSF của parser.
 //
 // Nguồn lấy từ envelope, do cửa nhận đặt từ danh tính kết nối (INV-03): ingest.raw không có khoá,
@@ -189,16 +184,21 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 	if len(env.GetEventId()) != 16 {
 		return n.dead(r, StageNormalize, reasonEventID), nil
 	}
-	// Nguồn không có trong tệp của Normalizer: tệp của Normalizer và gateway lệch nhau.
-	// Không có lớp thời hạn thì không tính được expires_at, nên vào DLQ để phát lại sau khi sửa.
-	src, policy, ok := n.sources.Lookup(env.GetSourceId())
-	if !ok {
-		return n.dead(r, StageNormalize, reasonSource), nil
+	if env.GetSourceId() == "" {
+		return n.dead(r, StageNormalize, reasonNoSource), nil
+	}
+	src, known, err := n.sources.Lookup(ctx, env.GetSourceId())
+	if err != nil {
+		return Result{}, fmt.Errorf("look up source %s: %w", env.GetSourceId(), err)
 	}
 
 	receivedAt := env.GetReceivedAt().AsTime()
 	ev, parserName, parserVersion, parseErr := ocsf.Event{}, "", "", ParseErrorNoParser
-	if p, ok := n.parsers[src.Parser]; ok {
+	if !known {
+		// Không parse thử: không biết parser nào thì đoán còn tệ hơn giữ nguyên dòng gốc.
+		parseErr = ParseErrorUnknownSource
+		n.m.unknownSource.Inc()
+	} else if p, ok := n.parsers[src.Parser]; ok {
 		parserName, parserVersion = p.Name(), p.Version()
 		var panicked bool
 		var err error
@@ -216,7 +216,7 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 		ev = ocsf.Event{Time: ev.Time, Device: ev.Device, Unmapped: ev.Unmapped}
 	}
 	n.m.records.WithLabelValues(result).Inc()
-	return Result{Event: n.build(&env, ev, policy, parserName, parserVersion, parseErr)}, nil
+	return Result{Event: n.build(&env, ev, src.Policy, parserName, parserVersion, parseErr)}, nil
 }
 
 // safeParse gọi parser và chặn panic của riêng bản ghi này (quy-tac-code mục 3, ngoại lệ của
