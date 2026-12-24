@@ -35,6 +35,25 @@ Người đọc: biết TypeScript và NestJS, đang học Go. `docs/hoc/` là t
 | 23 `trang-thai-dung-chung` | `atomic` và `sync.Mutex`, `encoding/json` với struct |
 | 24 `synctest` | Đồng hồ giả, `synctest.Wait` |
 
+**Giai đoạn 1, nửa đầu**, dự kiến, chốt cùng [LLD 03](../thiet-ke/03-nhan-log-qua-http.md). Số bài là số ticket.
+
+| Bài | Khái niệm chính |
+|---|---|
+| 01 `cau-hinh-nghiem-ngat` | Thẻ struct và giải mã nghiêm ngặt, `go list`, refactor theo lỗi biên dịch |
+| 02 `loi-sentinel-va-giao-dich` | Lỗi canh gác và `%w`, giao dịch pgx, đọc mã lỗi của PostgreSQL bằng `errors.As` |
+| 03 `ngau-nhien-va-bam` | `crypto/rand`, `crypto/sha256`, mảng `[32]byte` so với slice, stdout và stderr |
+| 04 `con-tro-nguyen-tu-va-generics` | `atomic.Pointer`, generics một tham số kiểu, `time.Ticker` với `select`, `testing/synctest` |
+| 05 `interface-o-phia-nguoi-dung` | Interface nhỏ khai ở phía dùng, `app` nối hai bên, chặn có hạn bằng `context` |
+| 06 `zero-value-an-toan` | Zero value nghĩa là "không biết", map với khoá là mảng, ghi tệp bằng đổi tên |
+| 07 `dem-xac-nhan-bang-kenh` | Đếm xác nhận bằng channel, `defer` trả chỗ, vòng đời của bộ nhớ sau khi hàm thoát |
+| 08 `net-http` | `http.Handler`, middleware là hàm bọc hàm, `http.MaxBytesReader`, `ResponseController`, tắt êm |
+| 09 `json-decoder` | `json.Decoder` đọc từng phần, `json.RawMessage` giữ nguyên byte, fuzz |
+| 10 `crypto-tls` | `tls.Config`, chứng chỉ và chuỗi tin cậy, kiểm cấu hình trước khi mở cổng |
+| 11 `them-truong-khong-vo` | Thêm trường protobuf và cột mà dữ liệu cũ vẫn đọc được, slice con giữ cả mảng gốc |
+| 12 `json-rawmessage-va-thoi-gian` | `map[string]json.RawMessage`, `time.Time` và so sánh thời điểm, test dạng bảng ở mốc biên |
+| 13 `http-client` | `http.Client`, dùng lại kết nối, đọc hết và đóng thân phản hồi, thử lại có giãn cách |
+| 14 `benchmark-va-do-ram` | `testing.B`, đo bộ nhớ thật của tiến trình, test chạy song song dùng thời gian thật |
+
 Bảng dưới là dự kiến của kế hoạch cũ ("lát cắt 1", đã ngừng 22/12/2026). Phần lớn khái niệm dùng lại ở giai đoạn 0 và 1, số bài sẽ khác.
 
 | Bài | Khái niệm chính |

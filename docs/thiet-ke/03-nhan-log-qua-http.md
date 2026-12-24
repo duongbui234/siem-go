@@ -1,8 +1,8 @@
 # LLD 03. Nguồn, token và cửa HTTP
 
-**Trạng thái:** Bản nháp, chờ ddevtk duyệt.
+**Trạng thái:** Chấp nhận (ddevtk, 24/12/2026), gồm cả bảy chỗ có cái mất ở mục 12. Chưa bắt đầu mã, chờ ddevtk nói.
 
-**Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa đầu: khối 1.1, 1.2, 1.9a, 1.3, 1.4. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 14 ticket ở mục 8.
+**Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa đầu: khối 1.1, 1.2, 1.9a, 1.3, 1.4. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/), 14 ticket; ddevtk duyệt cách chia ngày 24/12/2026.
 
 **Thay đổi 24/12/2026:** bản đầu. Số đo lấy từ [báo cáo trước khi grill](../nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md) và [báo cáo khi viết LLD này](../nghien-cuu/2026-12-24-do-khi-viet-lld-03.md).
 
@@ -20,7 +20,7 @@
 - [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
 - [x] 9. Chuyển đổi từ mã hiện có (mục 8)
 - [x] 10. Việc còn mở không chặn mã (mục 11)
-- [ ] 11. ddevtk đã duyệt
+- [x] 11. ddevtk đã duyệt
 
 ## 1. Phạm vi
 
@@ -608,7 +608,7 @@ Mã có thời gian (bản chụp, 10 giây chờ, 408) thử bằng `testing/sy
 
 ## 12. Cần ddevtk xem
 
-Các chỗ dưới đây **chưa** có trong ADR hay kế hoạch đã duyệt.
+Các chỗ dưới đây không có trong ADR hay kế hoạch. ddevtk chấp nhận cả bảy ngày 24/12/2026.
 
 | # | Chỗ | Được | Cái mất |
 |---|---|---|---|
@@ -620,4 +620,4 @@ Các chỗ dưới đây **chưa** có trong ADR hay kế hoạch đã duyệt.
 | F | Mỗi lô một dòng log INFO | Truy được từ sự kiện về lô (T-24) | Khoảng 200 byte mỗi lô: 50 lô mỗi giây là gần 0,9 GB mỗi ngày |
 | G | Không cờ nào cho log cũ hơn thời gian giữ của nguồn | Một luật thời gian cho mọi nguồn | Mất cờ `time_suspect` ở log cũ từ thời gian giữ tới 365 ngày |
 
-**Một câu về cách làm:** viết LLD 04 (truy vấn, cảnh báo, luật, bộ giết) khi nửa này gần xong, thay vì viết ngay. Được: thiết kế nửa sau dựa trên mã thật. Mất: tới lúc đó chưa biết chắc có gì ở nửa sau buộc phải sửa nửa đầu; chỗ dễ đụng nhất là các cột của kho, và ticket 11 đã thêm hai cột mà nửa sau cần.
+**Còn một câu về cách làm, chưa có trả lời riêng:** viết LLD 04 (truy vấn, cảnh báo, luật, bộ giết) khi nửa này gần xong, thay vì viết ngay. Được: thiết kế nửa sau dựa trên mã thật. Mất: tới lúc đó chưa biết chắc có gì ở nửa sau buộc phải sửa nửa đầu; chỗ dễ đụng nhất là các cột của kho, và ticket 11 đã thêm hai cột mà nửa sau cần.

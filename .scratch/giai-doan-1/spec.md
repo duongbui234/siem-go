@@ -1,12 +1,14 @@
 # Giai đoạn 1: lát cắt dọc, từ HTTP tới cảnh báo
 
-Status: ready-for-human
+Status: ready-for-agent
 Loại: feature
 Khu vực: ingest, source, snapshot, normalize, query, storage, alert, api, detect, siemctl, loggen, app, ops
 
 Kế hoạch gốc: [giai-doan-1.md](../../docs/ke-hoach/giai-doan-1.md), grill xong ngày 24/12/2026. Quyết định: [ADR-0023](../../docs/adr/0023-ban-chup-nguon-va-token.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../../docs/adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../../docs/adr/0029-can-bang-tai-va-san-sang.md), [0033](../../docs/adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0039](../../docs/adr/0039-and-lan-or-phai-co-ngoac.md), [0040](../../docs/adr/0040-mot-dong-log-duoc-giu-the-nao.md). Số đo: [trước khi grill](../../docs/nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md), [khi viết LLD 03](../../docs/nghien-cuu/2026-12-24-do-khi-viet-lld-03.md).
 
-Thiết kế chi tiết: nửa đầu ở [LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md), **chờ ddevtk duyệt**. Nửa sau là LLD 04, chưa viết. Tệp ticket tạo sau khi cách chia được duyệt.
+Thiết kế chi tiết: nửa đầu ở [LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md), ddevtk duyệt ngày 24/12/2026. Ticket nửa đầu: [issues/](issues/). Nửa sau là LLD 04, chưa viết.
+
+**Chưa bắt đầu mã:** ddevtk bảo chưa vội (24/12/2026). Chỉ làm ticket 01 khi ddevtk nói bắt đầu.
 
 ## Tiêu chí thoát
 
@@ -63,11 +65,11 @@ Người vận hành gõ hai lệnh để có một nguồn và một token. Má
 
 ## Quyết định
 
-Ở bảng câu đã chốt, [mục 9 của kế hoạch](../../docs/ke-hoach/giai-doan-1.md#9-câu-cần-chốt-khi-grill), và các chỗ yếu đã chấp nhận cùng mục. Bảy chỗ mới chờ duyệt ở [mục 12 của LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md#12-cần-ddevtk-xem).
+Ở bảng câu đã chốt, [mục 9 của kế hoạch](../../docs/ke-hoach/giai-doan-1.md#9-câu-cần-chốt-khi-grill), và các chỗ yếu đã chấp nhận cùng mục. Bảy chỗ mới, ddevtk chấp nhận ngày 24/12/2026, ở [mục 12 của LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md#12-cần-ddevtk-xem).
 
 ## Cách chia ticket
 
-Nửa đầu, số 01 tới 14: bảng ở [mục 8 của LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md#8-chuyển-đổi-từ-mã-hiện-có).
+Nửa đầu, số 01 tới 14, ddevtk duyệt ngày 24/12/2026: bảng ở [mục 8 của LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md#8-chuyển-đổi-từ-mã-hiện-có).
 
 Nửa sau là **dự kiến**, chốt cùng LLD 04:
 
