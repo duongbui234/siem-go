@@ -1,0 +1,23 @@
+# 17: Dịch bộ lọc sang ClickHouse, quét, và phân loại lỗi đọc
+
+**Status:** needs-triage
+**Loại:** feature
+**Khu vực:** storage, ops
+**Thiết kế:** mục 3.2 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)
+**Bài học:** `docs/bai-hoc/giai-doan-1/17-tham-so-phia-may-chu.md`, tham số phía máy chủ, thoát chuỗi, `errors.As`
+
+**What to build:** `storage` cài `query.Scanner`: điều kiện đẩy được thì ClickHouse lọc, phần còn lại Go lọc lại. Một câu chạy trên kho thật ra đúng kết quả của bộ tính bằng Go. Lỗi của kho ra đúng nhóm: sai mật khẩu không làm tiến trình dừng, chạm trần thành `LimitError`.
+
+**Blocked by:** 16
+
+**Kiểm nhanh:** `go test -race -tags integration ./internal/storage/... ./internal/sink/...`
+
+- [ ] Mỗi nút cho ra SQL và "đúng hẳn hay gần đúng"; bảng ở mục 3.2 là bảng ca test
+- [ ] `TestFilter_ParamEscaping_INV08`: `'`, `\`, `a\\b`, tab, xuống dòng, NUL, UTF-8 hỏng, tiếng Việt, trên ClickHouse thật
+- [ ] Chỉ `LIMIT` khi bộ lọc đúng hẳn; `NOT` của nút gần đúng không đẩy
+- [ ] IP đọc 16 byte rồi Go viết chữ: `::ffff:45.9.1.2` ra `45.9.1.2`, `::` ra rỗng
+- [ ] Mã 516, 497, 60, 158, 396, 159, 241 ra đúng nhóm; hạn client 40 giây
+- [ ] `TestSink_PasswordChanged_Nano1`: offset đứng yên, trả lại mật khẩu thì ghi tiếp
+- [ ] `accounts.sql`: hồ sơ `siem_reader` như mục 3.2; `siemctl migrate up` chạy lại được trên lab
+
+## Comments

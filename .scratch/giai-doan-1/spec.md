@@ -6,7 +6,7 @@ Khu vực: ingest, source, snapshot, normalize, query, storage, alert, api, dete
 
 Kế hoạch gốc: [giai-doan-1.md](../../docs/ke-hoach/giai-doan-1.md), grill xong ngày 24/12/2026. Quyết định: [ADR-0023](../../docs/adr/0023-ban-chup-nguon-va-token.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../../docs/adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../../docs/adr/0029-can-bang-tai-va-san-sang.md), [0033](../../docs/adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0039](../../docs/adr/0039-and-lan-or-phai-co-ngoac.md), [0040](../../docs/adr/0040-mot-dong-log-duoc-giu-the-nao.md). Số đo: [trước khi grill](../../docs/nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md), [khi viết LLD 03](../../docs/nghien-cuu/2026-12-24-do-khi-viet-lld-03.md).
 
-Thiết kế chi tiết: nửa đầu ở [LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md), ddevtk duyệt ngày 24/12/2026. Ticket nửa đầu: [issues/](issues/). Nửa sau là LLD 04, viết khi nửa đầu gần xong (ddevtk đồng ý, 24/12/2026).
+Thiết kế chi tiết: nửa đầu ở [LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md), ddevtk duyệt ngày 24/12/2026. Ticket nửa đầu: [issues/](issues/). Nửa sau ở [LLD 04](../../docs/thiet-ke/04-truy-van-canh-bao-luat.md), viết ngày 24/12/2026 sau khi nửa đầu xong, **chờ ddevtk duyệt**, cùng [ADR-0041](../../docs/adr/0041-luat-lam-sap-jobs.md). Ticket 15 tới 31 đang ở `needs-triage`.
 
 **Mã bắt đầu ngày 24/12/2026:** ddevtk bảo làm ticket 01, rồi các ticket còn lại. Ticket 01 tới 14 xong cùng ngày; nửa đầu đủ. Bài thoát 6 và 7 đạt.
 
@@ -71,17 +71,20 @@ Người vận hành gõ hai lệnh để có một nguồn và một token. Má
 
 Nửa đầu, số 01 tới 14, ddevtk duyệt ngày 24/12/2026: bảng ở [mục 8 của LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md#8-chuyển-đổi-từ-mã-hiện-có).
 
-Nửa sau là **dự kiến**, chốt cùng LLD 04:
+Nửa sau, số 15 tới 31, **chờ duyệt** cùng [LLD 04](../../docs/thiet-ke/04-truy-van-canh-bao-luat.md):
 
 | # | Khối | Ticket |
 |---|---|---|
-| 15–16 | 1.5 | Bảng ngữ nghĩa và bộ phân tích; bộ tính bằng Go |
-| 17–19 | 1.6 | Dịch lọc sang ClickHouse; gom `stats` trong ClickHouse; `siemctl query` và bài so hai đường |
-| 20–21 | 1.7 | Bảng cảnh báo và upsert; target `api` |
-| 22 | 1.9b | Gỡ `alertcase` |
-| 23–26 | 1.8 | Tệp luật; quyền chạy và mốc; tính cửa sổ và ghi cảnh báo; chạy bù và khoảng hở |
+| 15–16 | 1.5 | Bộ phân tích câu truy vấn; bộ tính bằng Go |
+| 17–19 | 1.6 | Lọc và quét trong ClickHouse; gom `stats` và bài so hai đường; `siemctl query` |
+| 20–21 | 1.7, 1.9b | Target `api` thay `alert-case`; chi tiết, nhận, đóng cảnh báo |
+| 22–25 | 1.8 | Tệp luật; quyền chạy và mốc; tính cửa sổ và ghi cảnh báo; chạy bù, khoảng hở, luật hỏng |
+| 26 | 1.10 | Khoá `instance` |
 | 27–29 | 1.10 | `make e2e`; điểm giết đặt tên; 1.000 điểm mỗi đêm |
-| 30 | 1.11 | Quét đầu ra; đóng giai đoạn |
+| 30 | nợ TD-29 | Trần kết nối syslog |
+| 31 | 1.11 | Quét đầu ra; đóng giai đoạn |
+
+Thứ tự làm theo dòng `Blocked by` của từng ticket; 15, 20, 30 làm được ngay.
 
 ## Quyết định về test
 
