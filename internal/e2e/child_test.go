@@ -69,6 +69,11 @@ func TestAppHelper(t *testing.T) {
 
 // child là một tiến trình siem-go do bài dựng.
 type child struct {
+	proc  *os.Process
+	out   *syncBuffer   // ra chuẩn và ra lỗi
+	done  chan struct{} // đóng khi tiến trình đã chết
+	err   error         // kết quả Wait; đọc sau khi done đóng
+	gone  bool          // bài đã giết hay chờ nó tự thoát: lúc dọn đừng đòi thoát êm
 	stdin io.WriteCloser
 	admin string // địa chỉ cổng quản trị
 	http  string // địa chỉ cửa HTTP
@@ -90,11 +95,11 @@ func (in *install) startChild(t *testing.T, target string, env ...string) *child
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan struct{})
-	var waitErr error
+	c := &child{stdin: stdin, proc: cmd.Process, out: out, done: make(chan struct{})}
+	done := c.done
 	go func() {
 		defer close(done)
-		waitErr = cmd.Wait()
+		c.err = cmd.Wait()
 	}()
 	t.Cleanup(func() {
 		_ = stdin.Close()
@@ -104,15 +109,14 @@ func (in *install) startChild(t *testing.T, target string, env ...string) *child
 			_ = cmd.Process.Kill()
 			<-done
 		}
-		if waitErr != nil {
-			t.Errorf("tiến trình con %s: %v, muốn thoát êm", target, waitErr)
+		if c.err != nil && !c.gone {
+			t.Errorf("tiến trình con %s: %v, muốn thoát êm", target, c.err)
 		}
 		if t.Failed() {
 			t.Logf("log của tiến trình con %s:\n%s", target, tail(out.String(), 100))
 		}
 	})
 
-	c := &child{stdin: stdin}
 	eventually(t, "tiến trình con mở cổng quản trị", 30*time.Second, func() bool {
 		_, rest, found := strings.Cut(out.String(), adminMarker)
 		addr, _, complete := strings.Cut(rest, "\n")
@@ -140,6 +144,32 @@ func (c *child) waitAccepting(t *testing.T, client *http.Client, token, batch st
 		}
 		return a.status == http.StatusOK
 	})
+}
+
+// kill giết tiến trình con bằng SIGKILL, như mất điện, và chờ nó chết hẳn: không defer nào chạy,
+// không rời nhóm Kafka, không trả quyền.
+func (c *child) kill(t *testing.T) {
+	t.Helper()
+	c.gone = true
+	if err := c.proc.Kill(); err != nil {
+		t.Fatalf("SIGKILL tiến trình con: %v", err)
+	}
+	<-c.done
+}
+
+// exited chờ tiến trình con tự thoát và trả mọi thứ nó đã in; quá limit thì bài hỏng.
+func (c *child) exited(t *testing.T, limit time.Duration) string {
+	t.Helper()
+	select {
+	case <-c.done:
+	case <-time.After(limit):
+		t.Fatalf("tiến trình con không tự thoát sau %s; log:\n%s", limit, tail(c.out.String(), 50))
+	}
+	c.gone = true
+	if c.err == nil {
+		t.Errorf("tiến trình con thoát mã 0, muốn lỗi")
+	}
+	return c.out.String()
 }
 
 // tail trả n dòng cuối của s, để log của một bài dài không chôn mất lỗi.

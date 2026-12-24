@@ -9,6 +9,10 @@ install:
   # Tải thiết kế: sự kiện mỗi giây và cỡ trung bình một dòng log, byte.
   design_eps: 5
   design_log_bytes: 310
+# Tên cố định của tiến trình (LLD 04 mục 3.10): bật lại sau Ctrl-C hay sập là đọc tiếp Kafka và nhận
+# lại quyền chạy luật ngay, thay vì chờ 45 giây và 30 giây. Hai tiến trình cùng tên thì bản vào trước
+# thoát. Bỏ dòng này khi chạy hai bản cùng lúc trên một máy.
+instance: lab
 # Thư mục giữ bản chụp nguồn của máy này (đã nằm trong .gitignore). normalizer cũng cần postgres.dsn,
 # đi bằng SIEM_POSTGRES_DSN vì có mật khẩu.
 state_dir: tmp/state

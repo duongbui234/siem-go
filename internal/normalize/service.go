@@ -191,7 +191,7 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Recor
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 	defer cancel()
 	if err := s.cons.Commit(cctx, recs...); err != nil {
-		if errors.Is(err, kafkax.ErrTopicRecreated) {
+		if kafkax.Unusable(err) { // topic bị tạo lại, hay tiến trình khác cùng instance
 			return err
 		}
 		// Không mất dữ liệu: lô sẽ được đọc lại và produce lại cùng event_id.

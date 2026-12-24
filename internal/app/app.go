@@ -78,9 +78,13 @@ type Deps struct {
 }
 
 // Kafka trả cấu hình client Kafka của một target, clientID là tên target hiện ở log của broker.
-// Client tạo từ cấu hình này chưa đọc, chưa ghi bản ghi nào trước khi topic được kiểm.
+// Client tạo từ cấu hình này chưa đọc, chưa ghi bản ghi nào trước khi topic được kiểm. Khoá
+// instance đi vào mọi consumer; mỗi target một nhóm nên -target=all dùng chung một tên được.
 func (d Deps) Kafka(clientID string) kafkax.Config {
-	return kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: clientID, Dial: d.KafkaDial, Ready: d.ready}
+	return kafkax.Config{
+		Brokers: d.Config.Kafka.Brokers, ClientID: clientID, InstanceID: d.Config.Instance,
+		Dial: d.KafkaDial, Ready: d.ready,
+	}
 }
 
 // Gate trả cửa kiểm mã bản cài cho bên đọc tên target; số bản ghi được cho qua đếm theo nhãn đó.

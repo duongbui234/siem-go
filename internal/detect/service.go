@@ -18,12 +18,15 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
-// Config là cấu hình của target jobs. Mọi trường bắt buộc.
+// Config là cấu hình của target jobs. Mọi trường bắt buộc, trừ Instance.
 type Config struct {
 	Install     install.Identity // so với bảng siem.install trước khi ghi gì
 	PostgresDSN logging.Secret   // DSN của role siem_app
 	Rules       []Rule           // từ LoadDir
 	Events      EventStore       // kho sự kiện; app đưa hiện thực đọc bằng tài khoản chỉ đọc
+	// Instance là tên cố định của tiến trình (khoá instance). Đặt thì nó là tên giữ quyền, và quyền
+	// của lần chạy trước được nhận lại ngay lúc khởi động. Rỗng: tên ngẫu nhiên.
+	Instance string
 }
 
 // validate kiểm cấu hình trong New, gom mọi trường thiếu vào một lỗi.
@@ -49,12 +52,13 @@ func (c Config) validate() error {
 // Service là target jobs: chạy bộ luật theo lịch. Nhiều bản chạy cùng lúc được; quyền ở PostgreSQL
 // giữ cho mỗi luật chỉ một bản chạy.
 type Service struct {
-	log     *slog.Logger
-	pool    *pgxpool.Pool
-	install install.Identity
-	rules   []Rule
-	events  EventStore
-	metrics *Metrics
+	instance string // Config.Instance
+	log      *slog.Logger
+	pool     *pgxpool.Pool
+	install  install.Identity
+	rules    []Rule
+	events   EventStore
+	metrics  *Metrics
 }
 
 // New tạo pool PostgreSQL mà chưa kết nối và đăng ký metric. PostgreSQL được hỏi trong Run, để nó
@@ -71,7 +75,10 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err != nil {
 		return nil, err
 	}
-	return &Service{log: log, pool: pool, install: cfg.Install, rules: cfg.Rules, events: cfg.Events, metrics: metrics}, nil
+	return &Service{
+		log: log, pool: pool, install: cfg.Install, rules: cfg.Rules, events: cfg.Events, metrics: metrics,
+		instance: cfg.Instance,
+	}, nil
 }
 
 // Run chạy vòng lập lịch tới khi ctx huỷ. Sẵn sàng ngay: jobs không có cổng nào phải chờ, và
@@ -80,9 +87,13 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	p.SetReady(true)
 	store := NewPostgresState(s.pool, s.install.ID)
+	owner := s.instance
+	if owner == "" {
+		owner = ownerName()
+	}
 	return NewScheduler(SchedulerConfig{
-		Rules: s.rules, Store: store, Evaluator: NewEvaluator(s.events), Owner: ownerName(), Log: s.log,
-		Metrics: s.metrics,
+		Rules: s.rules, Store: store, Evaluator: NewEvaluator(s.events), Owner: owner, Reclaim: s.instance != "",
+		Log: s.log, Metrics: s.metrics,
 		Verify: func(ctx context.Context) error {
 			if err := install.Check(ctx, s.pool, s.install); err != nil {
 				return err

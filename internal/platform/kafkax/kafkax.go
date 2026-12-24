@@ -52,6 +52,12 @@ var ErrNotVerified = errors.New("kafka topics are not verified yet")
 // rồi tạo lại để đọc từ offset đã commit; thử lại cùng commit không bao giờ thành công.
 var ErrFenced = errors.New("consumer fenced from group")
 
+// ErrDuplicateInstance là lỗi đọc hay commit khi một tiến trình khác đã vào nhóm bằng đúng
+// group.instance.id của consumer này (FENCED_INSTANCE_ID). Vào lại nhóm không sửa được gì: broker
+// giữ chỗ cho bản mới. errclass xếp nó vào Bug, nên tiến trình thoát và người vận hành thấy tên
+// trùng.
+var ErrDuplicateInstance = errors.New("another process joined the kafka group with the same instance name")
+
 // Config là phần cấu hình Kafka dùng chung.
 type Config struct {
 	// Brokers là danh sách host:port của cụm.
@@ -61,6 +67,10 @@ type Config struct {
 	// Dial thay cách nối TCP tới broker, cho mọi kết nối kể cả tới địa chỉ broker quảng bá. nil là
 	// mặc định của franz-go. Chỉ test đặt, để làm nghẽn hay cắt Kafka giữa chừng (testkit.Dialer).
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// InstanceID là tên cố định của tiến trình (khoá cấu hình instance), chỉ consumer dùng, thành
+	// group.instance.id. Đặt thì bản bật lại cùng tên nhận lại partition ngay; đổi lại, bản tắt hẳn
+	// giữ chỗ tới hết session timeout (45 giây) vì không báo rời nhóm. Rỗng: thành viên không tên.
+	InstanceID string
 	// Ready chặn mọi lần đọc và ghi bản ghi của client tới khi kênh đóng: app đặt kênh của Guard
 	// vào đây, nên không target nào đụng dữ liệu trước khi topic được kiểm (LLD 02 mục 3.5). nil
 	// là không chặn: siemctl, test, và tiến trình không có Guard.
@@ -326,8 +336,10 @@ type topicPartition struct {
 
 // Consumer đọc theo nhóm, commit tay.
 type Consumer struct {
-	cl    *kgo.Client
-	ready <-chan struct{} // Config.Ready
+	cl       *kgo.Client
+	ready    <-chan struct{} // Config.Ready
+	group    string
+	instance string // Config.InstanceID, để lỗi trùng tên nêu được tên
 
 	// mu bảo vệ committed và topicIDs: franz-go ghi committed từ goroutine quản lý nhóm khi được
 	// giao partition, còn topicIDs được ghi trong Poll và có thể được đọc từ goroutine khác.
@@ -360,7 +372,15 @@ func recreated(err error) error {
 // Unusable báo lỗi của Poll mà đọc tiếp là sai: người gọi phải dừng, không commit. Các lỗi fetch
 // khác của Poll thì franz-go tự thử lại.
 func Unusable(err error) bool {
-	return errors.Is(err, ErrNoTopicID) || errors.Is(err, ErrTopicRecreated)
+	return errors.Is(err, ErrNoTopicID) || errors.Is(err, ErrTopicRecreated) || errors.Is(err, ErrDuplicateInstance)
+}
+
+// named đổi FENCED_INSTANCE_ID thành ErrDuplicateInstance kèm tên bị trùng; lỗi khác giữ nguyên.
+func (c *Consumer) named(err error) error {
+	if errors.Is(err, kerr.FencedInstanceID) {
+		return fmt.Errorf("%w: instance %q in group %q: %w", ErrDuplicateInstance, c.instance, c.group, err)
+	}
+	return err
 }
 
 // NewConsumer tạo consumer trong group, đọc topics từ đầu khi nhóm chưa có offset.
@@ -368,15 +388,22 @@ func NewConsumer(cfg Config, group string, topics ...string) (*Consumer, error) 
 	if len(cfg.Brokers) == 0 {
 		return nil, ErrNoBrokers
 	}
-	c := &Consumer{ready: cfg.Ready, committed: map[topicPartition]Position{}, topicIDs: map[string][16]byte{}}
-	cl, err := kgo.NewClient(append(cfg.opts(),
+	c := &Consumer{
+		ready: cfg.Ready, group: group, instance: cfg.InstanceID,
+		committed: map[topicPartition]Position{}, topicIDs: map[string][16]byte{},
+	}
+	opts := append(cfg.opts(),
 		kgo.ConsumerGroup(group),
 		kgo.ConsumeTopics(topics...),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 		kgo.DisableAutoCommit(),
 		kgo.BlockRebalanceOnPoll(),
 		kgo.OnOffsetsFetched(c.onOffsetsFetched),
-	)...)
+	)
+	if cfg.InstanceID != "" {
+		opts = append(opts, kgo.InstanceID(cfg.InstanceID))
+	}
+	cl, err := kgo.NewClient(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("create kafka consumer for group %s: %w", group, err)
 	}
@@ -452,7 +479,7 @@ func (c *Consumer) PollHeld(ctx context.Context) ([]*kgo.Record, error) {
 func (c *Consumer) split(fetches kgo.Fetches) ([]*kgo.Record, error) {
 	var errs []error
 	fetches.EachError(func(topic string, partition int32, err error) {
-		errs = append(errs, fmt.Errorf("fetch %s[%d]: %w", topic, partition, recreated(err)))
+		errs = append(errs, fmt.Errorf("fetch %s[%d]: %w", topic, partition, c.named(recreated(err))))
 	})
 	if err := c.remember(fetches); err != nil {
 		errs = append(errs, err)
@@ -506,7 +533,7 @@ func (c *Consumer) Commit(ctx context.Context, recs ...*kgo.Record) error {
 	defer c.cl.AllowRebalance()
 	if err := c.cl.CommitRecords(ctx, recs...); err != nil {
 		// Có lỗi nghĩa là recs không rỗng: lô rỗng thì CommitRecords không gửi gì và trả nil.
-		return fmt.Errorf("commit offsets of %s: %w", recs[0].Topic, recreated(err))
+		return fmt.Errorf("commit offsets of %s: %w", recs[0].Topic, c.named(recreated(err)))
 	}
 	return nil
 }
@@ -554,6 +581,9 @@ func (c *Consumer) CommitPositions(ctx context.Context, positions []Position) er
 		}
 	})
 	if err := errors.Join(errs...); err != nil {
+		if errors.Is(err, kerr.FencedInstanceID) {
+			return fmt.Errorf("commit positions: %w", c.named(err)) // không phải ErrFenced: đừng vào lại
+		}
 		if fenced(err) {
 			return fmt.Errorf("commit positions: %w: %w", ErrFenced, err)
 		}
@@ -572,7 +602,7 @@ func (c *Consumer) CommitPositions(ctx context.Context, positions []Position) er
 func fenced(err error) bool {
 	for _, k := range []error{
 		kerr.IllegalGeneration, kerr.UnknownMemberID, kerr.RebalanceInProgress,
-		kerr.FencedInstanceID, kerr.FencedMemberEpoch, kerr.StaleMemberEpoch,
+		kerr.FencedMemberEpoch, kerr.StaleMemberEpoch,
 	} {
 		if errors.Is(err, k) {
 			return true

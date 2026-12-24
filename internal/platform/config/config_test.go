@@ -138,6 +138,17 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "tên cố định của tiến trình từ tệp",
+			yaml: "instance: may-1.lab_A\n",
+			want: func(c *config.Config) { c.Instance = "may-1.lab_A" },
+		},
+		{
+			name: "biến môi trường đè tên trong tệp",
+			yaml: "instance: lab\n",
+			env:  []string{"SIEM_INSTANCE=" + strings.Repeat("a", 64)},
+			want: func(c *config.Config) { c.Instance = strings.Repeat("a", 64) },
+		},
+		{
 			name: "thư mục luật của jobs",
 			env:  []string{"SIEM_JOBS_RULES_DIR=/etc/siem/rules"},
 			want: func(c *config.Config) { c.Jobs.RulesDir = "/etc/siem/rules" },
@@ -174,6 +185,8 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		wantKeys []string
 	}{
 		{name: "mức log lạ", env: []string{"SIEM_LOG_LEVEL=loud"}, wantKeys: []string{"log.level"}},
+		{name: "instance có dấu cách", env: []string{"SIEM_INSTANCE=may 1"}, wantKeys: []string{"instance"}},
+		{name: "instance dài 65 ký tự", env: []string{"SIEM_INSTANCE=" + strings.Repeat("a", 65)}, wantKeys: []string{"instance"}},
 		{name: "hạn tắt không dương", env: []string{"SIEM_SHUTDOWN_TIMEOUT=0s"}, wantKeys: []string{"shutdown_timeout"}},
 		{name: "địa chỉ quản trị thiếu cổng", env: []string{"SIEM_ADMIN_ADDR=localhost"}, wantKeys: []string{"admin.addr"}},
 		{name: "broker rỗng giữa danh sách", env: []string{"SIEM_KAFKA_BROKERS=a:1,,b:2"}, wantKeys: []string{"kafka.brokers"}},

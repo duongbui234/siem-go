@@ -55,9 +55,10 @@ func (r *fakeRow) suspect() bool { return r.crashes > 0 || !r.started.IsZero() }
 // fakeState làm đúng nghĩa của từng câu SQL ở LLD 04 mục 3.7, 3.8 trên một map. Bản PostgreSQL thật
 // được thử riêng ở bài integration; bản giả chỉ để đồng hồ của synctest điều khiển được thời gian.
 type fakeState struct {
-	mu   sync.Mutex
-	rows map[string]*fakeRow
-	down bool
+	mu      sync.Mutex
+	rows    map[string]*fakeRow
+	down    bool
+	expired int // số lần Expire được gọi
 }
 
 // newFakeState tạo kho rỗng.
@@ -115,6 +116,24 @@ func (s *fakeState) Register(_ context.Context, ref detect.RuleRef) (int32, erro
 		r.version, r.crashes, r.timeouts, r.disabled, r.nextRun = ref.Version, 0, 0, false, time.Now()
 	}
 	return r.version, nil
+}
+
+// Expire bỏ hạn các quyền mang tên owner. Trong PostgreSQL câu sau có now() muộn hơn câu trước; đồng
+// hồ giả thì không, nên lùi hạn thêm một nano giây.
+func (s *fakeState) Expire(_ context.Context, owner string) (int64, error) {
+	unlock, err := s.call()
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	s.expired++
+	var n int64
+	for _, r := range s.rows {
+		if r.owner == owner && r.until.After(time.Now()) {
+			r.until, n = time.Now().Add(-time.Nanosecond), n+1
+		}
+	}
+	return n, nil
 }
 
 // Marks trả tuổi mốc và trạng thái ngắt của các luật.
@@ -347,7 +366,9 @@ func rules(ids ...string) []detect.Rule {
 // của Run. Bài không tự tắt thì Cleanup tắt, để không goroutine nào sống quá bong bóng.
 func startScheduler(t *testing.T, cfg detect.SchedulerConfig) (stop func() error) {
 	t.Helper()
-	cfg.Owner = "test-owner"
+	if cfg.Owner == "" {
+		cfg.Owner = "test-owner"
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
@@ -1026,4 +1047,63 @@ func TestRule_LimitedRunIsRecorded(t *testing.T) {
 			t.Errorf("siem_detect_runs_total{result=limit} = %v, muốn 1", got)
 		}
 	})
+}
+
+// TestInstance_ReclaimsOwnLeases: jobs có tên cố định bật lại thì bỏ hạn các quyền của chính nó, vì
+// tiến trình trước cùng tên đã chết. Đúng một lần: quyền cấp sau đó là của lần chạy này.
+func TestInstance_ReclaimsOwnLeases(t *testing.T) {
+	t.Parallel()
+	// held dựng ba dòng còn hạn 20 giây: a đang chạy dở, c đã nhận chưa chạy, b của tên khác.
+	held := func(store *fakeState) {
+		store.with(func(rows map[string]*fakeRow) {
+			for id, owner := range map[string]string{"a": "may-1", "b": "may-2", "c": "may-1"} {
+				rows[id] = &fakeRow{version: 1, covered: time.Now(), nextRun: time.Now(), owner: owner, until: time.Now().Add(20 * time.Second)}
+			}
+			rows["a"].started = time.Now()
+		})
+	}
+	tests := []struct {
+		name    string
+		reclaim bool
+		early   []string // luật đã chạy sau 10 giây
+		expired int
+	}{
+		{"có tên cố định: nhận lại ngay", true, []string{"a", "c"}, 1},
+		{"tên ngẫu nhiên: chờ hết hạn", false, nil, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				store, seen := newFakeState(), newCalls()
+				held(store)
+				run := evalFunc(func(_ context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+					seen.add(r.ID)
+					return detect.Result{CoveredUntil: now}, nil
+				})
+				startScheduler(t, detect.SchedulerConfig{
+					Rules: rules("a", "b", "c"), Store: store, Evaluator: run, Owner: "may-1", Reclaim: tt.reclaim,
+				})
+				sleep(10 * time.Second)
+				var early []string
+				for _, id := range []string{"a", "b", "c"} {
+					if len(seen.of(id)) > 0 {
+						early = append(early, id)
+					}
+				}
+				if diff := cmp.Diff(tt.early, early); diff != "" {
+					t.Errorf("đã chạy sau 10 giây (-muốn +nhận):\n%s", diff)
+				}
+				sleep(20 * time.Second)
+				store.with(func(map[string]*fakeRow) {
+					if store.expired != tt.expired {
+						t.Errorf("Expire được gọi %d lần, muốn %d", store.expired, tt.expired)
+					}
+				})
+				if len(seen.of("b")) == 0 {
+					t.Errorf("quyền hết hạn của tên khác không được ai nhận")
+				}
+			})
+		})
+	}
 }

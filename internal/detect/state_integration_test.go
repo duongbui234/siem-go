@@ -270,6 +270,33 @@ func TestStateStore_Failures_T16(t *testing.T) {
 	}
 }
 
+// TestStateStore_ExpireOwnLeases: chỉ quyền còn hạn của đúng tên đó bị bỏ, và nhận lại được ngay.
+func TestStateStore_ExpireOwnLeases(t *testing.T) {
+	t.Parallel()
+	_, cfg := database(t)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	ctx := t.Context()
+	refs := []detect.RuleRef{{ID: "a", Version: 1}, {ID: "b", Version: 1}}
+	for i, owner := range []string{"may-1", "may-2"} {
+		if _, err := store.Register(ctx, refs[i]); err != nil {
+			t.Fatal(err)
+		}
+		if leases, err := store.Acquire(ctx, owner, refs[i:i+1], 1); err != nil || len(leases) != 1 {
+			t.Fatalf("Acquire %s = %v, %v", owner, leases, err)
+		}
+	}
+	if n, err := store.Expire(ctx, "may-1"); err != nil || n != 1 {
+		t.Fatalf("Expire = %d, %v; muốn 1", n, err)
+	}
+	leases, err := store.Acquire(ctx, "may-1", refs, 4)
+	if err != nil || len(leases) != 1 || leases[0].RuleID != "a" || leases[0].Epoch != 2 {
+		t.Errorf("Acquire sau Expire = %+v, %v; muốn đúng luật a, thế hệ 2", leases, err)
+	}
+	if n, err := store.Expire(ctx, "khong-ai"); err != nil || n != 0 {
+		t.Errorf("Expire tên không giữ gì = %d, %v; muốn 0", n, err)
+	}
+}
+
 // TestStateStore_ConcurrentAcquire: nhiều bản hỏi đúng cùng một lúc thì mỗi luật vẫn chỉ vào tay
 // một bản. Lặp nhiều vòng, vì tranh chấp chỉ lộ ra khi các câu UPDATE thật sự chồng nhau.
 func TestStateStore_ConcurrentAcquire(t *testing.T) {

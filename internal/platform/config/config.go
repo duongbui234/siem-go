@@ -30,6 +30,12 @@ import (
 type Config struct {
 	// Install là mã, kiểu cài và tải thiết kế của bản cài; siem-go và siemctl đọc cùng mục này.
 	Install Install `koanf:"install"`
+	// Instance là tên cố định của tiến trình này, không bắt buộc (LLD 04 mục 3.10). Đặt thì
+	// normalizer, event-sink là thành viên có tên của nhóm Kafka và jobs giữ quyền chạy luật dưới tên
+	// đó, nên bật lại sau sập là làm tiếp ngay. Cái mất: tắt hẳn một bản thì phần việc Kafka của nó
+	// chờ 45 giây mới sang bản khác. Hai tiến trình cùng tên thì bản vào trước bị loại và thoát, nên
+	// không bao giờ lấy tên máy làm mặc định.
+	Instance string `koanf:"instance"`
 	// Admin là cổng quản trị (/healthz, /readyz, /metrics).
 	Admin Admin `koanf:"admin"`
 	// Log điều khiển mức log.
@@ -252,6 +258,7 @@ var envKeys = map[string]string{
 	"SIEM_INSTALL_DESIGN_LOG_BYTES": "install.design_log_bytes",
 	"SIEM_INSTALL_ACCEPT_IDS":       "install.accept_ids",
 
+	"SIEM_INSTANCE":         "instance",
 	"SIEM_ADMIN_ADDR":       "admin.addr",
 	"SIEM_LOG_LEVEL":        "log.level",
 	"SIEM_SHUTDOWN_TIMEOUT": "shutdown_timeout",
@@ -309,6 +316,9 @@ var defaults = map[string]any{
 // topicPrefixRe là tiền tố hợp lệ: đúng bộ ký tự Kafka nhận trong tên topic, đủ ngắn để tên
 // ghép xong còn xa trần 249 ký tự của Kafka.
 var topicPrefixRe = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
+
+// instanceRe là tên tiến trình hợp lệ khi có đặt: bộ ký tự mà Kafka nhận cho group.instance.id.
+var instanceRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // Load đọc cấu hình từ mặc định, tệp YAML path (bỏ qua khi rỗng) và env dạng "KEY=value",
 // rồi kiểm hợp lệ. siem-go và siemctl cùng gọi nó, một lần lúc khởi động, trước khi mở cổng hay
@@ -406,6 +416,9 @@ func (c Config) validate() error {
 	var l slog.Level
 	if err := l.UnmarshalText([]byte(c.Log.Level)); err != nil {
 		errs = append(errs, fmt.Errorf("log.level %q: want debug, info, warn or error", c.Log.Level))
+	}
+	if c.Instance != "" && !instanceRe.MatchString(c.Instance) {
+		errs = append(errs, fmt.Errorf("instance %q: want 1 to 64 characters of A-Z a-z 0-9 . _ -", c.Instance))
 	}
 	if c.ShutdownTimeout <= 0 {
 		errs = append(errs, fmt.Errorf("shutdown_timeout %s: must be positive", c.ShutdownTimeout))

@@ -53,6 +53,9 @@ type Failure struct {
 type StateStore interface {
 	// Register ghi luật nếu chưa có (mốc bắt đầu từ bây giờ), hay nâng số bản. Trả số bản đang lưu.
 	Register(ctx context.Context, r RuleRef) (stored int32, err error)
+	// Expire bỏ hạn mọi quyền còn hạn mang tên owner và trả số quyền đã bỏ. Chỉ gọi khi chắc không
+	// tiến trình nào khác đang dùng tên đó. Lỡ có thì thế hệ của quyền vẫn chặn ghi đè (INV-14).
+	Expire(ctx context.Context, owner string) (int64, error)
 	// Marks trả tuổi mốc và trạng thái ngắt của các luật có dòng.
 	Marks(ctx context.Context, ids []string) (map[string]RuleMark, error)
 	// SuspectDue báo có luật nghi tới hạn mà chưa ai giữ.
@@ -113,7 +116,10 @@ ON CONFLICT (rule_id) DO UPDATE
 SET rule_version = excluded.rule_version, disabled_at = NULL, crashes = 0, timeouts = 0, next_run_at = now()
 WHERE siem.rule_state.rule_version < excluded.rule_version`
 	storedVersion = `SELECT rule_version FROM siem.rule_state WHERE rule_id = $1`
-	markAges      = `SELECT rule_id, extract(epoch FROM now() - covered_until)::float8, disabled_at IS NOT NULL
+	// Chỉ bỏ hạn, giữ lease_owner và started_at: lần nhận sau thấy dấu "đang chạy" và đếm một lần
+	// dừng giữa chừng, đúng như khi quyền tự hết hạn.
+	expireOwned = `UPDATE siem.rule_state SET lease_until = now() WHERE lease_owner = $1 AND lease_until > now()`
+	markAges    = `SELECT rule_id, extract(epoch FROM now() - covered_until)::float8, disabled_at IS NOT NULL
 FROM siem.rule_state WHERE rule_id = ANY($1)`
 
 	// due là phần chung của ba câu chọn luật tới hạn; $1 và $2 là hai mảng song song mã và bản.
@@ -189,6 +195,15 @@ func (s *PostgresState) Register(ctx context.Context, r RuleRef) (int32, error) 
 		return 0, fmt.Errorf("read version of rule %s: %w", r.ID, err)
 	}
 	return stored, nil
+}
+
+// Expire bỏ hạn các quyền mang tên owner.
+func (s *PostgresState) Expire(ctx context.Context, owner string) (int64, error) {
+	tag, err := s.db.Exec(ctx, expireOwned, owner)
+	if err != nil {
+		return 0, fmt.Errorf("expire leases of %s: %w", owner, err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // Marks đọc tuổi mốc và trạng thái ngắt.

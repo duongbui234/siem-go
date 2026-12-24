@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 26):** ghi lại cách `franz-go` báo trùng `instance`, bản nào thoát, và `jobs` trùng tên thì sao (mục 3.10); `jobs` bỏ hạn quyền của mình bằng `Expire` trong `StateStore`.
+
 **Thay đổi 25/12/2026 (ticket 25):** sau một lần chạy bù còn việc, vòng lập lịch làm nhịp kế ngay chứ không chờ 5 giây; câu ghi mốc nhận cờ "đã bỏ cửa sổ" thay vì một chuỗi lỗi, và thêm câu trả quyền có đếm; khoảng hở `too_many_results` ghi theo từng cửa sổ mất cảnh báo (mục 3.9).
 
 **Thay đổi 25/12/2026 (ticket 24):** trong giao dịch ghi, câu dời mốc đứng **đầu** thay vì cuối, để bản đã mất quyền dừng trước khi chạm bảng cảnh báo (mục 3.9); thêm metric `siem_detect_store_errors_total{kind}` cho sai mật khẩu và thiếu quyền (mục 7); lệnh ở mục 2 sửa theo lần chạy thật trên lab.
@@ -599,7 +601,11 @@ Khoá mới `instance`, `^[A-Za-z0-9._-]{1,64}$`, không bắt buộc.
 
 - **Có đặt:** `normalizer` và `event-sink` vào nhóm Kafka với `group.instance.id = instance` (kafkax thêm `InstanceID`), nên tiến trình chết rồi bật lại đọc tiếp sau khoảng 11 mili giây thay vì 44,5 giây (đã đo). `jobs` dùng nó làm `lease_owner` và nhận lại ngay quyền của mình.
 - **Không đặt:** như hôm nay. `lease_owner` là tên máy kèm số tiến trình và 8 ký tự ngẫu nhiên.
-- **Cái mất khi đặt:** tắt hẳn một bản thì phần việc của nó chờ hết 45 giây mới sang bản khác, vì thành viên có tên không báo rời nhóm. Hai tiến trình trùng `instance` trong cùng nhóm thì Kafka loại một (`FENCED_INSTANCE_ID`): tiến trình đó phải thoát và nói tên trùng. **Chưa thử cách `franz-go` báo lỗi này**; ticket phải thử.
+- **Cái mất khi đặt:** tắt hẳn một bản thì phần việc của nó chờ hết 45 giây mới sang bản khác, vì thành viên có tên không báo rời nhóm. Hai tiến trình trùng `instance` trong cùng nhóm thì Kafka loại **bản vào trước** (`FENCED_INSTANCE_ID`): nó phải thoát và nói tên trùng.
+
+**`franz-go` báo trùng tên thế nào** (đã thử ở ticket 26, Kafka 4.3, giao thức nhóm cổ điển). Bản vào sau không thấy lỗi nào. Bản vào trước nhận lỗi sau khoảng 12 mili giây, qua `PollFetches` và qua câu commit, rồi client **tự vào lại nhóm mãi** và lần nào cũng bị từ chối. Vì vậy `kafkax` đổi lỗi này thành `ErrDuplicateInstance` (nhóm `Bug`, `Unusable`), khác `ErrFenced` để `event-sink` không tạo lại consumer. Hệ quả: nếu trình giám sát bật lại bản đã thoát thì đến lượt nó loại bản kia, và hai bản thay nhau thoát tới khi có người sửa tên.
+
+**`jobs` trùng tên** thì Kafka không can thiệp. Bản bật sau bỏ hạn quyền của bản kia một lần; thế hệ của quyền vẫn chặn ghi đè (INV-14), nên cái mất chỉ là việc làm thừa.
 
 Lab đặt `instance: lab`.
 

@@ -83,7 +83,10 @@ type SchedulerConfig struct {
 	Store     StateStore
 	Evaluator Evaluator
 	Owner     string // tên của tiến trình này trong lease_owner
-	Log       *slog.Logger
+	// Reclaim: Owner là tên cố định (khoá instance), nên quyền còn hạn mang tên đó là của tiến trình
+	// trước đã chết; bỏ hạn chúng một lần trước khi nhận việc.
+	Reclaim bool
+	Log     *slog.Logger
 	// Verify được gọi tới khi nó thành công, trước khi kho bị ghi gì. Lỗi tạm thời thì thử lại ở
 	// nhịp sau, lỗi khác làm Run trả về. nil: không kiểm.
 	Verify func(context.Context) error
@@ -101,6 +104,7 @@ type Scheduler struct {
 	refs  []RuleRef       // cùng các luật đó, theo thứ tự tệp, cho câu nhận quyền
 
 	verified    bool
+	reclaimed   bool // đã bỏ hạn quyền của tiến trình trước cùng tên
 	registered  map[string]bool
 	running     int
 	suspectBusy bool      // đang chạy một luật nghi: không nhận thêm gì (ADR-0041)
@@ -210,7 +214,7 @@ func (s *Scheduler) tick(ctx context.Context, done chan<- finished) error {
 		}
 		s.verified = true
 	}
-	for _, step := range []func(context.Context) error{s.releasePending, s.register, s.observe} {
+	for _, step := range []func(context.Context) error{s.reclaim, s.releasePending, s.register, s.observe} {
 		if err := step(ctx); err != nil {
 			s.failed(ctx, err)
 			return nil
@@ -268,6 +272,25 @@ func (s *Scheduler) releasePending(ctx context.Context) error {
 			return err
 		}
 		s.pending = s.pending[1:]
+	}
+	return nil
+}
+
+// reclaim làm xong đúng một lần trong đời tiến trình, và chỉ khi có Reclaim. Chưa làm được thì tick
+// thử lại trước khi nhận việc.
+func (s *Scheduler) reclaim(ctx context.Context) error {
+	if !s.cfg.Reclaim || s.reclaimed {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	n, err := s.cfg.Store.Expire(rctx, s.cfg.Owner)
+	if err != nil {
+		return err
+	}
+	s.reclaimed = true
+	if n > 0 {
+		s.cfg.Log.InfoContext(ctx, "reclaimed rule leases left by the previous process of this instance", logging.KeyCount, n)
 	}
 	return nil
 }

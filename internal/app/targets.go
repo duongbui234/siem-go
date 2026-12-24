@@ -62,6 +62,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		PostgresDSN: d.Config.Postgres.DSN,
 		Rules:       rules,
 		Events:      storage.NewEvents(events),
+		Instance:    d.Config.Instance,
 	}, d.Logger, d.Metrics)
 	if err != nil {
 		return nil, errors.Join(err, events.Close())
