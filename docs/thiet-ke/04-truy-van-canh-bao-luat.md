@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 16):** nói rõ `Row`, `ScanPlan.Fields` và việc làm tròn khoảng thời gian (mục 3.1); danh sách cột của câu quét theo `Fields` (mục 3.2).
+
 **Thay đổi 25/12/2026 (ticket 15):** chữ trần được mở đầu bằng `:`, vì bảng ngữ nghĩa mục 3.1 vốn viết `::ffff:45.9.1.2` không ngoặc.
 
 **Thay đổi 25/12/2026:** ddevtk duyệt, cùng ADR-0041 và ticket 15 tới 31.
@@ -194,6 +196,8 @@ type Evidence struct {
 
 Lỗi vượt trần của kho đi qua `*query.LimitError` (kho import `query`, không ngược lại), nên người gọi chỉ phải biết một kiểu.
 
+`Row` mang giờ và giá trị từng trường dạng chuỗi (thiếu là rỗng). `ScanPlan.Fields` là các trường `Run` sẽ đọc: cột của kết quả, cùng trường mà bộ lọc và `by` nhắc; kho chỉ cần chọn các cột đó. Khoảng thời gian trong `ScanPlan` và `AggPlan` được làm tròn **lên** mili giây, độ chính xác của cột `time`, để tham số của kho không cắt cụt mốc.
+
 **Một câu đi qua từng bước:**
 
 ```text
@@ -252,7 +256,7 @@ Không `by` thì tầng ngoài không có `GROUP BY`, và ra một dòng cả kh
 **Quét** cho đường Go và cho danh sách:
 
 ```sql
-SELECT time, lower(hex(event_id)), source_id, toUInt64(class_uid), user_name, src_ip, src_port, raw_data
+SELECT time, lower(hex(event_id)), source_id, toUInt64(class_uid), user_name, src_ip, raw_data  -- theo ScanPlan.Fields
 FROM events
 WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')} AND <phần đẩy được>
 ORDER BY time DESC, event_id DESC                           -- chỉ khi NewestFirst

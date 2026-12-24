@@ -517,7 +517,7 @@ func (p *parser) value(ft token, field Field, op Op, opPos int, vt token) (Value
 		if len(text) != 32 || strings.Trim(text, "0123456789abcdefABCDEF") != "" {
 			return Value{}, errorf(vt.pos, "%q is not an event id: 32 hexadecimal characters", text)
 		}
-		v = Value{Text: lowerASCII(text)}
+		v = Value{Text: strings.ToLower(text)} // toàn hex, nên chỉ đổi A–F
 	case KindString:
 		if op.Ordered() && !v.IsNumber {
 			return Value{}, errorf(vt.pos, "%s%s%s is never true: ordering compares numbers", name, op, text)

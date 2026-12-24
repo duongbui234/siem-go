@@ -184,24 +184,3 @@ func allDigits(s string) bool {
 	}
 	return s != ""
 }
-
-// lowerASCII hạ riêng A–Z. Dùng thay strings.ToLower vì nó gập cả chữ ngoài ASCII, còn lower() của
-// ClickHouse thì không: gập thêm ở Go là hai đường tính ra hai kết quả (ADR-0017).
-func lowerASCII(s string) string {
-	i := 0
-	for ; i < len(s); i++ {
-		if 'A' <= s[i] && s[i] <= 'Z' {
-			break
-		}
-	}
-	if i == len(s) {
-		return s // không có chữ hoa: không cấp phát
-	}
-	b := []byte(s)
-	for ; i < len(b); i++ {
-		if 'A' <= b[i] && b[i] <= 'Z' {
-			b[i] += 'a' - 'A'
-		}
-	}
-	return string(b)
-}

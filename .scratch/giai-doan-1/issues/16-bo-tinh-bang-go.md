@@ -1,6 +1,6 @@
 # 16: Bộ tính bằng Go: lọc, `stats`, `where`, trần
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feature
 **Khu vực:** query
 **Thiết kế:** mục 3.1, 5 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)
@@ -12,12 +12,16 @@
 
 **Kiểm nhanh:** `go test -race ./internal/query/... && go test -run '^$' -bench Match ./internal/query`
 
-- [ ] Mọi dòng đúng/sai của bảng ngữ nghĩa là một ca trong `TestSemantics_INV08`
-- [ ] Đếm `event_id` khác nhau; dòng trùng không làm số tăng; bằng chứng: số, tập nguồn, giờ đầu, giờ cuối
-- [ ] Xếp theo số đếm rồi theo cột `by`; không `by` thì một dòng cả khi rỗng
-- [ ] Danh sách mới nhất trước, mỗi `event_id` một dòng
-- [ ] Quá 1.000.000 dòng: `stats` trả `*LimitError`, danh sách trả cờ; quá 100.000 nhóm giữ nhóm lớn nhất kèm cờ
-- [ ] Lỗi giữa lúc đọc thì trả lỗi, không trả bảng dở
-- [ ] `BenchmarkMatch`; ghi con số vào Comments
+- [x] Mọi dòng đúng/sai của bảng ngữ nghĩa là một ca trong `TestSemantics_INV08`
+- [x] Đếm `event_id` khác nhau; dòng trùng không làm số tăng; bằng chứng: số, tập nguồn, giờ đầu, giờ cuối
+- [x] Xếp theo số đếm rồi theo cột `by`; không `by` thì một dòng cả khi rỗng
+- [x] Danh sách mới nhất trước, mỗi `event_id` một dòng
+- [x] Quá 1.000.000 dòng: `stats` trả `*LimitError`, danh sách trả cờ; quá 100.000 nhóm giữ nhóm lớn nhất kèm cờ
+- [x] Lỗi giữa lúc đọc thì trả lỗi, không trả bảng dở
+- [x] `BenchmarkMatch`; ghi con số vào Comments
 
 ## Comments
+
+`BenchmarkMatch` (i7-12700H, câu có 6 phép so, NOT và OR): 187 đến 201 ns một dòng, 0 cấp phát. Một triệu dòng tốn khoảng 0,2 giây CPU cho phần lọc lại.
+
+`Run` làm tròn khoảng thời gian lên mili giây: kho nhận tham số `DateTime64(3)` bằng cách cắt cụt, và cắt cụt mốc `To` là trả thiếu (INV-08). LLD 04 đã ghi.

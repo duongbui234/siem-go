@@ -223,6 +223,46 @@ func TestSemantics_INV08(t *testing.T) {
 			}
 		})
 	}
+	// Các dòng đúng/sai của bảng: một sự kiện mang giá trị ở cột giữa ("" là không có trường), câu có
+	// khớp nó hay không.
+	for _, tc := range []struct {
+		src   string
+		field query.Field
+		value string
+		match bool
+	}{
+		{"user.name=ROOT", query.FieldUserName, "root", true},
+		{`user.name="đặng"`, query.FieldUserName, "Đặng", false},
+		{"user.name=7", query.FieldUserName, "007", true},
+		{"user.name=1234567890123456", query.FieldUserName, "1234567890123457", false},
+		{`user.name=""`, query.FieldUserName, "", true},
+		{"user.name!=root", query.FieldUserName, "", true},
+		{"src_endpoint.port<1024", query.FieldSrcPort, "", false},
+		{"src_endpoint.port=0", query.FieldSrcPort, "", false},
+		{"src_endpoint.ip=::ffff:45.9.1.2", query.FieldSrcIP, "45.9.1.2", true},
+		{`user.name="web*"`, query.FieldUserName, "web*", true},
+		// Ngoài bảng: những chỗ dễ hỏng của cùng các quy tắc đó.
+		{`src_endpoint.port=""`, query.FieldSrcPort, "", true},
+		{`src_endpoint.ip=""`, query.FieldSrcIP, "", true},
+		{"event_id=000000000000000000000000000000AB", query.FieldEventID, "000000000000000000000000000000ab", true},
+		{"user.name>=10", query.FieldUserName, "9", false},
+		{"user.name>=10", query.FieldUserName, "10.5", true},
+		{"user.name>=10", query.FieldUserName, "abc", false},
+		{"user.name<10", query.FieldUserName, "-1", true},
+		{"class_uid=3002", query.FieldClassUID, "3002", true},
+		{"NOT class_uid=3002", query.FieldClassUID, "3002", false},
+		{"class_uid=1 OR class_uid=3002", query.FieldClassUID, "3002", true},
+	} {
+		t.Run(tc.src+"/"+tc.value, func(t *testing.T) {
+			t.Parallel()
+			row := ev(1, 0, nil)
+			row.Values[tc.field] = tc.value
+			got := len(table(t, tc.src, []query.Row{row}).Rows) == 1
+			if got != tc.match {
+				t.Errorf("%q với %s=%q: khớp = %v, muốn %v", tc.src, tc.field, tc.value, got, tc.match)
+			}
+		})
+	}
 	// Nửa còn lại của dòng ADR-0039: không có chữ AND thì câu chạy, và OR buộc chặt hơn.
 	if got, want := compile(t, "severity_id=1 status_id=2 OR class_uid=3").String(), "severity_id=1 (status_id=2 OR class_uid=3)"; got != want {
 		t.Errorf("String() = %q, muốn %q", got, want)
