@@ -150,7 +150,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `snapshot`  | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | có          |
 | `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O                                               | có          |
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |
-| `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | mới (01)    |
+| `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
 | `detect`    | Luật theo lịch: cửa sổ bị chạm, quyền chạy, mốc                                                           | mới (01)    |
 | `alert`     | Cảnh báo: khoá, upsert, trạng thái, outbox                                                                    | mới (01)    |

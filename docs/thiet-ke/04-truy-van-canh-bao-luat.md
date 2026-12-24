@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 15):** chữ trần được mở đầu bằng `:`, vì bảng ngữ nghĩa mục 3.1 vốn viết `::ffff:45.9.1.2` không ngoặc.
+
 **Thay đổi 25/12/2026:** ddevtk duyệt, cùng ADR-0041 và ticket 15 tới 31.
 
 **Thay đổi 24/12/2026:** bản đầu. Số đo ở [báo cáo khi viết LLD này](../nghien-cuu/2026-12-24-do-khi-viet-lld-04.md).
@@ -95,7 +97,7 @@ where    = "where" and_expr
 ```
 
 - Từ khoá không phân biệt hoa thường. Tên trường thì có, luôn viết thường.
-- `bareword`: chữ và số Unicode, cùng `_ . : / @ -`, bắt đầu bằng chữ hoặc số. Vì vậy `45.9.1.2`, `2001:db8::1`, `đặng` không cần ngoặc.
+- `bareword`: chữ và số Unicode, cùng `_ . : / @ -`, bắt đầu bằng chữ, số hay `:`. Vì vậy `45.9.1.2`, `2001:db8::1`, `::ffff:45.9.1.2`, `đặng` không cần ngoặc.
 - `string` nằm trong `"…"`. Chỉ có hai dãy thoát, `\"` và `\\`; dấu `\` khác là lỗi.
 - **Chuỗi trong ngoặc kép luôn là nguyên văn.** `user.name="web*"` khớp đúng tên `web*`, mãi mãi. 3A.4 chỉ được thêm ký tự đại diện cho chữ **không** ngoặc, nên không câu nào đổi nghĩa. Hôm nay `*` trong chữ không ngoặc là lỗi "chưa hỗ trợ ký tự đại diện".
 - Một chữ đứng một mình (không có phép so) là lỗi "chưa hỗ trợ tìm toàn văn".

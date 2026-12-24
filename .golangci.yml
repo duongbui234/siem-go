@@ -107,6 +107,18 @@ linters:
           deny:
             - pkg: github.com/duongbui234/siem-go/internal/storage/chquery/chmigrate
               desc: "chmigrate chạy DDL bằng tài khoản quản trị; chỉ siemctl dùng (T-12)"
+        # Ngôn ngữ truy vấn là lõi thuần: không I/O, không biết kho. Kho import nó để dịch điều kiện,
+        # không bao giờ ngược lại, nên nghĩa của một câu chỉ định nghĩa được ở một chỗ (INV-08).
+        query:
+          files: ["**/internal/query/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "query không biết kho hay target nào: storage import query, không ngược lại (INV-08)"
+            - pkg: github.com/jackc/pgx
+              desc: "query không làm I/O"
+          allow:
+            - github.com/duongbui234/siem-go/internal/query
         # Mỗi container chỉ import gói của chính nó và phần dùng chung; chỉ internal/app ghép
         # các container lại (F-01, ADR-0005). Thêm container mới thì thêm một luật cùng dạng.
         ingest:

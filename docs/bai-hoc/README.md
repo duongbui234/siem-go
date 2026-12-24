@@ -6,7 +6,7 @@ Người đọc: biết TypeScript và NestJS, đang học Go. `docs/hoc/` là t
 
 ## Danh sách bài
 
-Đã viết: [giai đoạn 0, bài 02](giai-doan-0/02-tim-goc-truoc-khi-cho.md), [bài 04](giai-doan-0/04-chay-ca-chuong-trinh-trong-test.md), [bài 05](giai-doan-0/05-tat-em.md), [bài 06](giai-doan-0/06-byte-va-bam.md), [bài 07](giai-doan-0/07-kieu-rieng.md), [bài 08](giai-doan-0/08-cau-hinh-va-ham-quyet-dinh.md), [bài 09](giai-doan-0/09-protobuf-va-zero-value.md), [bài 10](giai-doan-0/10-refactor-theo-trinh-bien-dich.md), [bài 11](giai-doan-0/11-vong-thu-lai.md), [bài 12](giai-doan-0/12-json-va-netip.md), [bài 13](giai-doan-0/13-giao-dich-pgx.md), [bài 14](giai-doan-0/14-suc-ep-nguoc.md), [bài 15](giai-doan-0/15-xoa-ma-an-toan.md), [bài 16](giai-doan-0/16-mang-va-slice.md), [bài 17](giai-doan-0/17-giet-tien-trinh-that.md), [bài 18](giai-doan-0/18-ghi-lai-khong-nhan-doi.md), [bài 19](giai-doan-0/19-loi-canh-gac.md), [bài 20](giai-doan-0/20-bang-du-lieu-thay-script.md), [bài 21](giai-doan-0/21-dong-kenh-la-phat-tin.md), [bài 22](giai-doan-0/22-loi-tung-phan-tu.md), [bài 23](giai-doan-0/23-trang-thai-dung-chung.md), [bài 24](giai-doan-0/24-synctest.md), [giai đoạn 1, bài 01](giai-doan-1/01-cau-hinh-nghiem-ngat.md), [bài 02](giai-doan-1/02-loi-sentinel-va-giao-dich.md), [bài 03](giai-doan-1/03-ngau-nhien-va-bam.md), [bài 04](giai-doan-1/04-con-tro-nguyen-tu-va-generics.md), [bài 05](giai-doan-1/05-interface-o-phia-nguoi-dung.md), [bài 06](giai-doan-1/06-zero-value-an-toan.md), [bài 07](giai-doan-1/07-dem-xac-nhan-bang-kenh.md), [bài 08](giai-doan-1/08-net-http.md), [bài 09](giai-doan-1/09-json-decoder.md), [bài 10](giai-doan-1/10-crypto-tls.md), [bài 11](giai-doan-1/11-them-truong-khong-vo.md), [bài 12](giai-doan-1/12-json-rawmessage-va-thoi-gian.md), [bài 13](giai-doan-1/13-http-client.md), [bài 14](giai-doan-1/14-benchmark-va-do-ram.md). Danh sách của mỗi giai đoạn được chốt cùng LLD và ticket của nó; khái niệm Go của từng khối ở mục 5 của tệp giai đoạn trong [ke-hoach/](../ke-hoach/README.md). Bài nằm ở `docs/bai-hoc/giai-doan-N/`, xuất hiện cùng commit với mã của ticket.
+Đã viết: [giai đoạn 0, bài 02](giai-doan-0/02-tim-goc-truoc-khi-cho.md), [bài 04](giai-doan-0/04-chay-ca-chuong-trinh-trong-test.md), [bài 05](giai-doan-0/05-tat-em.md), [bài 06](giai-doan-0/06-byte-va-bam.md), [bài 07](giai-doan-0/07-kieu-rieng.md), [bài 08](giai-doan-0/08-cau-hinh-va-ham-quyet-dinh.md), [bài 09](giai-doan-0/09-protobuf-va-zero-value.md), [bài 10](giai-doan-0/10-refactor-theo-trinh-bien-dich.md), [bài 11](giai-doan-0/11-vong-thu-lai.md), [bài 12](giai-doan-0/12-json-va-netip.md), [bài 13](giai-doan-0/13-giao-dich-pgx.md), [bài 14](giai-doan-0/14-suc-ep-nguoc.md), [bài 15](giai-doan-0/15-xoa-ma-an-toan.md), [bài 16](giai-doan-0/16-mang-va-slice.md), [bài 17](giai-doan-0/17-giet-tien-trinh-that.md), [bài 18](giai-doan-0/18-ghi-lai-khong-nhan-doi.md), [bài 19](giai-doan-0/19-loi-canh-gac.md), [bài 20](giai-doan-0/20-bang-du-lieu-thay-script.md), [bài 21](giai-doan-0/21-dong-kenh-la-phat-tin.md), [bài 22](giai-doan-0/22-loi-tung-phan-tu.md), [bài 23](giai-doan-0/23-trang-thai-dung-chung.md), [bài 24](giai-doan-0/24-synctest.md), [giai đoạn 1, bài 01](giai-doan-1/01-cau-hinh-nghiem-ngat.md), [bài 02](giai-doan-1/02-loi-sentinel-va-giao-dich.md), [bài 03](giai-doan-1/03-ngau-nhien-va-bam.md), [bài 04](giai-doan-1/04-con-tro-nguyen-tu-va-generics.md), [bài 05](giai-doan-1/05-interface-o-phia-nguoi-dung.md), [bài 06](giai-doan-1/06-zero-value-an-toan.md), [bài 07](giai-doan-1/07-dem-xac-nhan-bang-kenh.md), [bài 08](giai-doan-1/08-net-http.md), [bài 09](giai-doan-1/09-json-decoder.md), [bài 10](giai-doan-1/10-crypto-tls.md), [bài 11](giai-doan-1/11-them-truong-khong-vo.md), [bài 12](giai-doan-1/12-json-rawmessage-va-thoi-gian.md), [bài 13](giai-doan-1/13-http-client.md), [bài 14](giai-doan-1/14-benchmark-va-do-ram.md), [bài 15](giai-doan-1/15-lexer-va-parser-de-quy.md). Danh sách của mỗi giai đoạn được chốt cùng LLD và ticket của nó; khái niệm Go của từng khối ở mục 5 của tệp giai đoạn trong [ke-hoach/](../ke-hoach/README.md). Bài nằm ở `docs/bai-hoc/giai-doan-N/`, xuất hiện cùng commit với mã của ticket.
 
 **Giai đoạn 0**, dự kiến, chốt cùng [LLD 02](../thiet-ke/02-chot-hop-dong-du-lieu.md). Số bài là số ticket. Ticket 01 và 03 chỉ có cấu hình nên không có bài.
 
@@ -53,6 +53,28 @@ Người đọc: biết TypeScript và NestJS, đang học Go. `docs/hoc/` là t
 | 12 `json-rawmessage-va-thoi-gian` | `map[string]json.RawMessage`, `time.Time` và so sánh thời điểm, test dạng bảng ở mốc biên |
 | 13 `http-client` | `http.Client`, dùng lại kết nối, đọc hết và đóng thân phản hồi, thử lại có giãn cách |
 | 14 `benchmark-va-do-ram` | `testing.B`, đo bộ nhớ thật của tiến trình, test chạy song song dùng thời gian thật |
+
+**Giai đoạn 1, nửa sau**, chốt cùng [LLD 04](../thiet-ke/04-truy-van-canh-bao-luat.md). Số bài là số ticket.
+
+| Bài | Khái niệm chính |
+|---|---|
+| 15 `lexer-va-parser-de-quy` | Lexer, parser đệ quy, interface đóng và type switch, byte và rune |
+| 16 `iter-seq2-va-bo-tinh` | Range trên hàm, dọn dẹp khi `break`, bộ tính trên dòng |
+| 17 `tham-so-phia-may-chu` | Tham số ClickHouse phía máy chủ, thoát ký tự, đọc mã lỗi |
+| 18 `test-so-sanh-hai-duong` | Test so hai đường với dữ liệu sinh ngẫu nhiên có hạt giống |
+| 19 `cli-va-thoat-ky-tu` | Lệnh con, `flag`, mã thoát, thoát ký tự điều khiển |
+| 20 `giao-dich-va-upsert` | Giao dịch pgx, `ON CONFLICT`, khoá hàng |
+| 21 `servemux-va-golden-test` | `http.ServeMux` có mẫu đường dẫn, golden test |
+| 22 `yaml-nghiem-ngat` | Giải mã YAML nghiêm ngặt, lỗi có dòng |
+| 23 `skip-locked-va-synctest` | `FOR UPDATE SKIP LOCKED`, quyền chạy có hạn, thời gian giả |
+| 24 `mot-lan-chay-va-context` | `context` có hạn, một giao dịch cho một lần chạy |
+| 25 `recover-va-lui-dan` | `recover`, lùi dần sau khi sập |
+| 26 `thanh-vien-tinh-cua-kafka` | `group.instance.id`, vòng đời consumer |
+| 27 `os-exec-va-tin-hieu` | `os/exec`, tín hiệu, test end-to-end |
+| 28 `boc-net-conn` | Bọc `net.Conn`, giết tiến trình đúng chỗ |
+| 29 `hat-giong-va-chay-lai` | Hạt giống ngẫu nhiên, chạy lại một lần hỏng |
+| 30 `tran-ket-noi` | Trần kết nối, semaphore bằng channel |
+| 31 `slog-logvaluer` | `slog`, `LogValuer`, quét đầu ra |
 
 Bảng dưới là dự kiến của kế hoạch cũ ("lát cắt 1", đã ngừng 22/12/2026). Phần lớn khái niệm dùng lại ở giai đoạn 0 và 1, số bài sẽ khác.
 

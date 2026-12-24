@@ -1,0 +1,120 @@
+package query
+
+// Field là một trường của sự kiện mà câu truy vấn nói tới được, hoặc cột đếm của stats. Là số chứ
+// không phải chuỗi để kho và bộ tính tra bằng switch hay mảng, và không có cách nào tạo ra một trường
+// không tồn tại từ chữ người dùng gõ mà không qua bảng này.
+type Field uint8
+
+// Các trường của một sự kiện, theo bảng ở LLD 04 mục 3.1. Thêm một trường là thêm một dòng ở đây, ở
+// bảng fields, ở bộ tính và ở bộ dịch sang ClickHouse; test so hai đường bắt chỗ quên.
+const (
+	FieldClassUID Field = iota + 1
+	FieldCategoryUID
+	FieldActivityID
+	FieldTypeUID
+	FieldSeverityID
+	FieldStatusID
+	FieldTruncated
+	FieldTimeSuspect
+	FieldOriginalSize
+	FieldSrcPort
+	FieldDstPort
+	FieldSrcIP
+	FieldDstIP
+	FieldUserName
+	FieldDeviceHostname
+	FieldProcessName
+	FieldProcessCmdLine
+	FieldSourceID
+	FieldParser
+	FieldParseError
+	FieldRawData
+	FieldEventID
+	// FieldCount là cột đếm của stats. Chỉ có trong where đứng sau stats, và tên nó do câu đặt.
+	FieldCount
+)
+
+// Kind là kiểu của một trường, quyết định hằng nào so được với nó.
+type Kind uint8
+
+// Bốn kiểu trường.
+const (
+	KindNumber  Kind = iota + 1 // số; hằng phải là số (hoặc "" với trường thiếu được)
+	KindIP                      // địa chỉ IP; chỉ so bằng và khác
+	KindString                  // chữ; so bằng gập A–Z, so thứ tự khi cả hai vế là số
+	KindEventID                 // 32 ký tự hex; chỉ so bằng và khác
+)
+
+// fieldInfo là một dòng của bảng trường.
+type fieldInfo struct {
+	name        string
+	kind        Kind
+	zeroMissing bool // giá trị 0 nghĩa là không có (cổng, cỡ gốc)
+}
+
+// fields là bảng trường, chỉ số là Field.
+var fields = [...]fieldInfo{
+	FieldClassUID:       {"class_uid", KindNumber, false},
+	FieldCategoryUID:    {"category_uid", KindNumber, false},
+	FieldActivityID:     {"activity_id", KindNumber, false},
+	FieldTypeUID:        {"type_uid", KindNumber, false},
+	FieldSeverityID:     {"severity_id", KindNumber, false},
+	FieldStatusID:       {"status_id", KindNumber, false},
+	FieldTruncated:      {"truncated", KindNumber, false},
+	FieldTimeSuspect:    {"time_suspect", KindNumber, false},
+	FieldOriginalSize:   {"original_size", KindNumber, true},
+	FieldSrcPort:        {"src_endpoint.port", KindNumber, true},
+	FieldDstPort:        {"dst_endpoint.port", KindNumber, true},
+	FieldSrcIP:          {"src_endpoint.ip", KindIP, false},
+	FieldDstIP:          {"dst_endpoint.ip", KindIP, false},
+	FieldUserName:       {"user.name", KindString, false},
+	FieldDeviceHostname: {"device.hostname", KindString, false},
+	FieldProcessName:    {"process.name", KindString, false},
+	FieldProcessCmdLine: {"process.cmd_line", KindString, false},
+	FieldSourceID:       {"source_id", KindString, false},
+	FieldParser:         {"parser", KindString, false},
+	FieldParseError:     {"parse_error", KindString, false},
+	FieldRawData:        {"raw_data", KindString, false},
+	FieldEventID:        {"event_id", KindEventID, false},
+	FieldCount:          {"count", KindNumber, false},
+}
+
+// String trả tên trường như người viết câu gõ. FieldCount trả "count"; tên thật của cột đếm nằm ở
+// Stats.As.
+func (f Field) String() string {
+	if int(f) >= len(fields) || f == 0 {
+		return "?"
+	}
+	return fields[f].name
+}
+
+// Kind trả kiểu của trường; 0 với giá trị không có trong bảng.
+func (f Field) Kind() Kind {
+	if int(f) >= len(fields) {
+		return 0
+	}
+	return fields[f].kind
+}
+
+// ZeroIsMissing báo trường mà 0 nghĩa là sự kiện không có giá trị: cổng và original_size.
+func (f Field) ZeroIsMissing() bool { return int(f) < len(fields) && fields[f].zeroMissing }
+
+// Fields trả mọi trường của sự kiện (không gồm cột đếm), theo thứ tự khai. Kho dùng nó để kiểm mỗi
+// trường đều có cột; test dùng nó để sinh câu ngẫu nhiên.
+func Fields() []Field {
+	out := make([]Field, 0, FieldCount-1)
+	for f := FieldClassUID; f < FieldCount; f++ {
+		out = append(out, f)
+	}
+	return out
+}
+
+// fieldByName tra một tên trường của sự kiện. Phân biệt hoa thường: tên trường luôn viết thường.
+func fieldByName(name string) (Field, bool) {
+	for f := FieldClassUID; f < FieldCount; f++ {
+		if fields[f].name == name {
+			return f, true
+		}
+	}
+	return 0, false
+}

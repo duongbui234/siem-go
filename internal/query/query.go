@@ -1,0 +1,121 @@
+// Package query là ngôn ngữ truy vấn của siem-go: cú pháp, kiểm trường, cây câu và bộ tính bằng Go
+// (LLD 04 mục 3.1, ADR-0017, ADR-0039). Đây là nơi duy nhất định nghĩa một câu nghĩa là gì: kho chỉ
+// được trả thừa dòng, không được trả thiếu, và Go lọc lại bằng đúng gói này (INV-08). Vì vậy gói
+// không có I/O và không biết ClickHouse; storage import query, không bao giờ ngược lại.
+package query
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Các trần của một câu (LLD 04 mục 5). Là hằng trong mã, chưa phải cấu hình: mỗi núm vặn là một tổ
+// hợp phải test. Chạm trần nào cũng là lỗi biên dịch, trước khi đụng tới kho (INV-10, T-08).
+const (
+	maxLength   = 8 << 10 // số byte của câu
+	maxDepth    = 64      // độ sâu của cây, và số "(" với NOT lồng nhau khi đọc
+	maxNodes    = 256     // số nút của cây: phép so, NOT, AND, OR
+	maxCommands = 25      // số lệnh đứng sau "|"
+	maxBy       = 4       // số trường sau "by"
+)
+
+// Plan là một câu đã kiểm. Bên ngoài chỉ đọc nó, không sửa: cùng một Plan được dùng lại cho nhiều
+// lần chạy của một luật, kể cả đồng thời.
+//
+// Mọi "where" đứng trước stats được gộp vào Filter, mọi "where" đứng sau stats gộp vào Having, vì
+// hai cách viết cùng nghĩa và một dạng duy nhất thì bộ tính lẫn bộ dịch sang kho chỉ có một ca.
+type Plan struct {
+	Filter Expr   // nil: mọi sự kiện
+	Stats  *Stats // nil: câu trả danh sách sự kiện
+	Having Expr   // nil: không lọc sau stats. Chỉ có trường của Stats.By và cột đếm
+}
+
+// Stats là lệnh "stats count() as <As> by <By…>". Phase này chỉ có phép đếm sự kiện khác nhau.
+type Stats struct {
+	As string  // tên cột đếm, "count" khi câu không đặt
+	By []Field // các trường gom nhóm, theo thứ tự viết; rỗng: một dòng duy nhất
+}
+
+// SyntaxError là lý do một câu bị từ chối. Mọi lỗi của Compile đều là kiểu này, vì người gọi (siemctl,
+// bộ đọc tệp luật) cần vị trí để chỉ đúng chỗ.
+type SyntaxError struct {
+	Pos  int    // vị trí byte trong câu, đếm từ 0; bằng len(câu) khi thiếu ở cuối
+	Msg  string // sai gì, tiếng Anh
+	Hint string // viết thế nào cho đúng; rỗng khi không có gợi ý
+}
+
+// Error ghép vị trí, lỗi và gợi ý thành một dòng.
+func (e *SyntaxError) Error() string {
+	if e.Hint == "" {
+		return fmt.Sprintf("at byte %d: %s", e.Pos, e.Msg)
+	}
+	return fmt.Sprintf("at byte %d: %s (%s)", e.Pos, e.Msg, e.Hint)
+}
+
+// Compile phân tích src và kiểm mọi trường, mọi hằng, mọi trần. Câu dễ hiểu nhầm (AND viết rõ cạnh
+// OR không ngoặc) cũng bị từ chối chứ không đoán hộ. Lỗi trả về luôn là *SyntaxError. Không I/O,
+// gọi được đồng thời.
+func Compile(src string) (*Plan, error) {
+	if len(src) > maxLength {
+		return nil, &SyntaxError{Pos: maxLength, Msg: fmt.Sprintf("query is longer than %d bytes", maxLength)}
+	}
+	toks, err := lex(src)
+	if err != nil {
+		return nil, err
+	}
+	p := &parser{toks: toks}
+	plan, err := p.query()
+	if err != nil {
+		return nil, err
+	}
+	// Đếm trên cây đã gộp, không đếm lúc đọc: cây in ra rồi đọc lại phải qua đúng những trần này.
+	nodes := 0
+	for _, e := range []Expr{plan.Filter, plan.Having} {
+		if e == nil {
+			continue
+		}
+		n, depth := measure(e)
+		nodes += n
+		if depth > maxDepth {
+			return nil, &SyntaxError{Msg: fmt.Sprintf("query nests deeper than %d levels", maxDepth)}
+		}
+	}
+	if nodes > maxNodes {
+		return nil, &SyntaxError{Msg: fmt.Sprintf("query has more than %d nodes", maxNodes)}
+	}
+	return plan, nil
+}
+
+// String in câu ở dạng chuẩn: AND viết bằng dấu cách, ngoặc chỉ còn ở chỗ cây cần (và quanh OR nằm
+// trong AND, để người đọc không phải nhớ độ ưu tiên). Biên dịch lại chuỗi này ra đúng cây này.
+func (p *Plan) String() string {
+	var b strings.Builder
+	name := func(f Field) string {
+		if f == FieldCount {
+			return p.Stats.As
+		}
+		return f.String()
+	}
+	if p.Filter == nil {
+		b.WriteByte('*')
+	} else {
+		writeExpr(&b, p.Filter, parentNone, name)
+	}
+	if s := p.Stats; s != nil {
+		b.WriteString(" | stats count() as ")
+		b.WriteString(s.As)
+		for i, f := range s.By {
+			if i == 0 {
+				b.WriteString(" by ")
+			} else {
+				b.WriteString(", ")
+			}
+			b.WriteString(f.String())
+		}
+	}
+	if p.Having != nil {
+		b.WriteString(" | where ")
+		writeExpr(&b, p.Having, parentNone, name)
+	}
+	return b.String()
+}
