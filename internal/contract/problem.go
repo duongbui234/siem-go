@@ -13,6 +13,7 @@ const (
 	ProblemMethodNotAllowed = "urn:siem:problem:method-not-allowed"
 	ProblemInternal         = "urn:siem:problem:internal"
 	ProblemUnavailable      = "urn:siem:problem:unavailable"
+	ProblemConflict         = "urn:siem:problem:conflict"
 
 	// Của POST /ingest (LLD 03 mục 3.8).
 	ProblemEmptyBody           = "urn:siem:problem:empty-body"

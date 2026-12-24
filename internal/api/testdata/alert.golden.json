@@ -1,0 +1,31 @@
+{
+  "alert_id": "b2112e3434e29b0b33c4fd55bbdccb96a972e848b6f0e1d61592ef497eac352b",
+  "rule_id": "do-mat-khau",
+  "rule_version": 1,
+  "rule_name": "Dò mật khẩu SSH",
+  "severity": "high",
+  "status": "new",
+  "verdict": null,
+  "note": "",
+  "entity": [
+    {
+      "field": "src_endpoint.ip",
+      "value": "45.9.1.2"
+    }
+  ],
+  "entity_truncated": false,
+  "window_start": "2026-12-24T09:00:00.000Z",
+  "window_end": "2026-12-24T09:05:00.000Z",
+  "event_count": 31,
+  "first_event_time": "2026-12-24T09:01:00.000Z",
+  "last_event_time": "2026-12-24T09:01:20.000Z",
+  "source_ids": [
+    "bastion"
+  ],
+  "created_at": "2026-12-24T09:02:05.120Z",
+  "updated_at": "2026-12-24T09:02:05.120Z",
+  "acknowledged_at": null,
+  "closed_at": null,
+  "rule_query": "class_uid=3002 | stats count() by src_endpoint.ip",
+  "reason": "Luật \"Dò mật khẩu SSH\" (bản 1) thấy 31 sự kiện có src_endpoint.ip = 45.9.1.2, từ 2026-12-24T09:01:00Z tới 2026-12-24T09:01:20Z, trong cửa sổ 2026-12-24T09:00:00Z–2026-12-24T09:05:00Z, từ nguồn bastion. Điều kiện của luật: class_uid=3002 | stats count() by src_endpoint.ip"
+}

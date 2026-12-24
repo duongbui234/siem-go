@@ -110,21 +110,29 @@ func (r *running) readyz(t *testing.T) (code int, postgres string) {
 // alerts gọi GET /v1/alerts qua mạng, trả mã, header Retry-After và thân.
 func (r *running) alerts(t *testing.T) (code int, retryAfter, body string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, r.url+"/v1/alerts", http.NoBody)
+	code, header, body := r.call(t, http.MethodGet, "/v1/alerts", "")
+	return code, header.Get("Retry-After"), body
+}
+
+// call gửi một yêu cầu có token đúng tới target qua mạng, trả mã, header và thân. body rỗng là không
+// có thân.
+func (r *running) call(t *testing.T, method, path, body string) (int, http.Header, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, r.url+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("GET /v1/alerts: %v", err)
+		t.Fatalf("%s %s: %v", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("đọc phản hồi: %v", err)
 	}
-	return resp.StatusCode, resp.Header.Get("Retry-After"), string(b)
+	return resp.StatusCode, resp.Header, string(b)
 }
 
 // eventually hỏi ok mỗi 20 ms tới khi nó đúng; quá waitLimit thì hỏng bài và nói đang chờ gì.
@@ -150,10 +158,10 @@ func behindProxy(t *testing.T, cfg *api.Config) *testkit.Proxy {
 	return proxy
 }
 
-// TestService_AlertToAPI: cảnh báo ghi vào kho đọc được qua REST.
-func TestService_AlertToAPI(t *testing.T) {
-	t.Parallel()
-	_, cfg := targetEnv(t)
+// recordAlert ghi một cảnh báo vào kho của cfg bằng role siem_app, như target jobs sẽ làm, và trả
+// mã của nó.
+func recordAlert(t *testing.T, cfg api.Config) string {
+	t.Helper()
 	pool, err := pgxpool.New(t.Context(), cfg.PostgresDSN.Reveal())
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -169,11 +177,63 @@ func TestService_AlertToAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Record: %v", err)
 	}
+	return id.String()
+}
+
+// TestService_AlertToAPI: cảnh báo ghi vào kho đọc được qua REST.
+func TestService_AlertToAPI(t *testing.T) {
+	t.Parallel()
+	_, cfg := targetEnv(t)
+	id := recordAlert(t, cfg)
 	r := start(t, cfg)
 	eventually(t, "kho được kiểm", func() bool { _, pg := r.readyz(t); return pg == "up" })
 	code, _, body := r.alerts(t)
-	if code != http.StatusOK || !strings.Contains(body, `"alert_id":"`+id.String()+`"`) {
+	if code != http.StatusOK || !strings.Contains(body, `"alert_id":"`+id+`"`) {
 		t.Errorf("GET /v1/alerts = %d %s; muốn 200 có cảnh báo %s", code, body, id)
+	}
+}
+
+// TestAPI_CloseTwice: đóng một cảnh báo hai lần y như nhau ra 200 rồi 200 với cùng một thân (người
+// gọi thử lại khi mất phản hồi); đóng khác đi hay nhận sau khi đóng ra 409, và cảnh báo giữ nguyên
+// lần đóng đầu.
+func TestAPI_CloseTwice(t *testing.T) {
+	t.Parallel()
+	_, cfg := targetEnv(t)
+	id := recordAlert(t, cfg)
+	r := start(t, cfg)
+	eventually(t, "kho được kiểm", func() bool { _, pg := r.readyz(t); return pg == "up" })
+	path := "/v1/alerts/" + id
+
+	if code, _, body := r.call(t, http.MethodPost, path+"/ack", ""); code != http.StatusOK ||
+		!strings.Contains(body, `"status":"acknowledged"`) {
+		t.Fatalf("ack = %d %s; muốn 200 acknowledged", code, body)
+	}
+	const verdict = `{"verdict":"false_positive","note":"máy quét nội bộ"}`
+	code, _, first := r.call(t, http.MethodPost, path+"/close", verdict)
+	if code != http.StatusOK || !strings.Contains(first, `"status":"closed","verdict":"false_positive"`) {
+		t.Fatalf("close lần 1 = %d %s; muốn 200 closed", code, first)
+	}
+	code, _, again := r.call(t, http.MethodPost, path+"/close", verdict)
+	if code != http.StatusOK || again != first {
+		t.Errorf("close lần 2 = %d %s; muốn 200 với thân y lần 1 %s", code, again, first)
+	}
+	for _, tt := range []struct{ name, path, body string }{
+		{"verdict khác", path + "/close", `{"verdict":"true_positive","note":"máy quét nội bộ"}`},
+		{"note khác", path + "/close", `{"verdict":"false_positive","note":"khác"}`},
+		{"nhận sau khi đóng", path + "/ack", ""},
+	} {
+		code, _, body := r.call(t, http.MethodPost, tt.path, tt.body)
+		if code != http.StatusConflict || !strings.Contains(body, "urn:siem:problem:conflict") {
+			t.Errorf("%s = %d %s; muốn 409 conflict", tt.name, code, body)
+		}
+	}
+	code, _, detail := r.call(t, http.MethodGet, path, "")
+	if code != http.StatusOK || !strings.Contains(detail, `"note":"máy quét nội bộ"`) ||
+		!strings.Contains(detail, `"reason":"Luật \"Dò mật khẩu SSH\"`) {
+		t.Errorf("chi tiết = %d %s; muốn 200 còn note lần đầu và có reason", code, detail)
+	}
+	if code, _, body := r.call(t, http.MethodPost, "/v1/alerts/"+strings.Repeat("0", 64)+"/close", verdict); code != http.StatusNotFound {
+		t.Errorf("close cảnh báo không có = %d %s; muốn 404", code, body)
 	}
 }
 

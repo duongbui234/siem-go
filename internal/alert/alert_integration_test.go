@@ -5,6 +5,7 @@ package alert_test
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -279,6 +280,99 @@ func TestAppRole_CannotDeleteAlerts(t *testing.T) {
 			var pgErr *pgconn.PgError
 			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
 				t.Errorf("siem_app chạy %q: %v, muốn bị từ chối (42501)", stmt, err)
+			}
+		}
+	}
+}
+
+// TestAlert_AcknowledgeAndClose: các bước new → acknowledged → closed. Làm lại đúng bước đã làm thì
+// trả cảnh báo như cũ; đóng khác kết luận hay ghi chú, hay nhận một cảnh báo đã đóng, là ErrClosed
+// và không đổi gì.
+func TestAlert_AcknowledgeAndClose(t *testing.T) {
+	t.Parallel()
+	s, _, _ := openStore(t)
+	id, _ := record(t, s, firing(12, "bastion"))
+
+	first, err := s.Acknowledge(t.Context(), id.String())
+	if err != nil || first.Status != alert.StatusAcknowledged || first.AcknowledgedAt.IsZero() || !first.ClosedAt.IsZero() {
+		t.Fatalf("Acknowledge = %+v, %v", first, err)
+	}
+	again, err := s.Acknowledge(t.Context(), id.String())
+	if err != nil || !again.AcknowledgedAt.Equal(first.AcknowledgedAt) || !again.UpdatedAt.Equal(first.UpdatedAt) {
+		t.Errorf("nhận lần hai = %s %s, %v; muốn giữ nguyên %s", again.AcknowledgedAt, again.UpdatedAt, err, first.AcknowledgedAt)
+	}
+
+	closed, err := s.CloseAlert(t.Context(), id.String(), alert.FalsePositive, "máy quét của mình")
+	if err != nil || closed.Status != alert.StatusClosed || closed.Verdict != alert.FalsePositive ||
+		closed.Note != "máy quét của mình" || closed.ClosedAt.IsZero() || !closed.AcknowledgedAt.Equal(first.AcknowledgedAt) {
+		t.Fatalf("CloseAlert = %+v, %v", closed, err)
+	}
+	same, err := s.CloseAlert(t.Context(), id.String(), alert.FalsePositive, "máy quét của mình")
+	if err != nil || !same.ClosedAt.Equal(closed.ClosedAt) {
+		t.Errorf("đóng lại y hệt = %+v, %v; muốn cảnh báo cũ, không lỗi", same, err)
+	}
+	for _, tt := range []struct {
+		verdict alert.Verdict
+		note    string
+	}{{alert.TruePositive, "máy quét của mình"}, {alert.FalsePositive, "ghi chú khác"}} {
+		if _, err := s.CloseAlert(t.Context(), id.String(), tt.verdict, tt.note); !errors.Is(err, alert.ErrClosed) {
+			t.Errorf("đóng lại khác (%s, %q) = %v, muốn ErrClosed", tt.verdict, tt.note, err)
+		}
+	}
+	if _, err := s.Acknowledge(t.Context(), id.String()); !errors.Is(err, alert.ErrClosed) {
+		t.Errorf("nhận cảnh báo đã đóng = %v, muốn ErrClosed", err)
+	}
+
+	// Đóng rồi vẫn đếm tiếp khi dữ liệu tới muộn, và không mở lại.
+	if _, outcome := record(t, s, firing(40, "bastion")); outcome != alert.Updated {
+		t.Errorf("ghi thêm sau khi đóng = %v, muốn Updated", outcome)
+	}
+	got, err := s.Get(t.Context(), id.String())
+	if err != nil || got.Status != alert.StatusClosed || got.EventCount != 40 || got.Verdict != alert.FalsePositive {
+		t.Errorf("Get = %+v, %v; muốn đã đóng, 40 sự kiện", got, err)
+	}
+
+	missing := strings.Repeat("0", 64)
+	for name, err := range map[string]error{
+		"Get":         second(s.Get(t.Context(), missing)),
+		"Acknowledge": second(s.Acknowledge(t.Context(), missing)),
+		"CloseAlert":  second(s.CloseAlert(t.Context(), missing, alert.Benign, "")),
+	} {
+		if !errors.Is(err, alert.ErrNotFound) {
+			t.Errorf("%s một mã không có = %v, muốn ErrNotFound", name, err)
+		}
+	}
+}
+
+// second trả đúng lỗi của một lời gọi hai kết quả.
+func second(_ alert.Alert, err error) error { return err }
+
+// TestAlert_CloseConcurrent: hai người đóng cùng một cảnh báo cùng lúc với hai kết luận khác nhau
+// thì đúng một người thắng, người kia nhận ErrClosed; kho giữ nguyên kết luận của người thắng.
+func TestAlert_CloseConcurrent(t *testing.T) {
+	t.Parallel()
+	s, _, _ := openStore(t)
+	verdicts := []alert.Verdict{alert.TruePositive, alert.FalsePositive}
+	for round := range 20 {
+		f := firing(12, "bastion")
+		f.WindowStart, f.WindowEnd = window.Add(time.Duration(round)*time.Hour), window.Add(time.Duration(round)*time.Hour+time.Minute)
+		id, _ := record(t, s, f)
+		errs := make([]error, len(verdicts))
+		var wg sync.WaitGroup
+		for i, v := range verdicts {
+			wg.Go(func() { _, errs[i] = s.CloseAlert(t.Context(), id.String(), v, "") })
+		}
+		wg.Wait()
+		got, err := s.Get(t.Context(), id.String())
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		for i, v := range verdicts {
+			switch {
+			case v == got.Verdict && errs[i] != nil:
+				t.Errorf("vòng %d: người thắng (%s) nhận lỗi %v", round, v, errs[i])
+			case v != got.Verdict && !errors.Is(errs[i], alert.ErrClosed):
+				t.Errorf("vòng %d: người thua (%s) nhận %v, muốn ErrClosed", round, v, errs[i])
 			}
 		}
 	}

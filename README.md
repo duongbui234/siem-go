@@ -18,7 +18,7 @@ Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từ
 | Nguồn và danh tính | `siemctl` tạo nguồn, cấp và thu hồi token, chứng chỉ khi đang chạy (ba tiến trình `ingest` từ chối token đã thu hồi trong 10 giây); chặn khẩn được cả khi PostgreSQL dừng |
 | Parser `sshd`, `syslog` | Dòng log thành sự kiện OCSF, kể cả dòng Vector hay Fluent Bit bọc trong JSON (thử bằng thân dựng theo dạng của chúng, chưa chạy với chính chúng). Giờ sai quá +15 phút hay −365 ngày thì dùng lúc nhận và gắn cờ |
 | Truy vấn | `siemctl query`: lọc theo trường, `stats count` theo nhóm, `where` sau `stats`; đọc bằng tài khoản chỉ đọc; log không điều khiển được terminal. Chưa có tìm toàn văn, ký tự đại diện, dải CIDR |
-| Kho cảnh báo | PostgreSQL: ghi lại cùng cửa sổ không sinh cảnh báo thứ hai, số đếm chỉ tăng; `GET /v1/alerts` lọc theo trạng thái, phân trang bằng con trỏ, token tĩnh, chỉ nghe trên chính máy. Chưa có gì tự sinh cảnh báo |
+| Kho cảnh báo | PostgreSQL: ghi lại cùng cửa sổ không sinh cảnh báo thứ hai, số đếm chỉ tăng; `GET /v1/alerts` lọc theo trạng thái, phân trang bằng con trỏ; xem một cảnh báo thấy lý do nó kêu; nhận và đóng, đóng lại y hệt vẫn 200; token tĩnh, chỉ nghe trên chính máy. Chưa có gì tự sinh cảnh báo |
 | Lab, CI | Compose với Kafka 3 broker, linter, kiểm lỗ hổng, kiểm sơ đồ |
 
 Chưa thử: gửi từ một máy khác. Chưa có: bộ chạy luật, kho luật, tìm toàn văn, web, dashboard, GeoIP, danh sách IP xấu, nhân bản kho.

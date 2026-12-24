@@ -43,6 +43,54 @@ type fakeStore struct {
 	err    error
 	block  bool // chờ tới khi ctx hết hạn, như PostgreSQL treo
 	calls  []call
+	// actionErr là lỗi mà Acknowledge và CloseAlert trả; kho giả không diễn lại máy trạng thái của
+	// kho thật, cái đó test ở gói alert.
+	actionErr error
+	actions   []action // mọi lời gọi Get, Acknowledge, CloseAlert
+}
+
+// action là một lời gọi theo mã mà kho giả nhận.
+type action struct {
+	Name, ID string
+	Verdict  alert.Verdict
+	Note     string
+}
+
+// find trả cảnh báo mã id trong f.alerts, hay ErrNotFound.
+func (f *fakeStore) find(id string) (alert.Alert, error) {
+	if f.err != nil {
+		return alert.Alert{}, f.err
+	}
+	for _, a := range f.alerts {
+		if a.ID == id {
+			return a, nil
+		}
+	}
+	return alert.Alert{}, alert.ErrNotFound
+}
+
+// Get ghi lời gọi rồi tìm trong f.alerts.
+func (f *fakeStore) Get(_ context.Context, id string) (alert.Alert, error) {
+	f.actions = append(f.actions, action{Name: "get", ID: id})
+	return f.find(id)
+}
+
+// Acknowledge ghi lời gọi rồi trả actionErr hay cảnh báo.
+func (f *fakeStore) Acknowledge(_ context.Context, id string) (alert.Alert, error) {
+	f.actions = append(f.actions, action{Name: "ack", ID: id})
+	if f.actionErr != nil {
+		return alert.Alert{}, f.actionErr
+	}
+	return f.find(id)
+}
+
+// CloseAlert ghi lời gọi rồi trả actionErr hay cảnh báo.
+func (f *fakeStore) CloseAlert(_ context.Context, id string, v alert.Verdict, note string) (alert.Alert, error) {
+	f.actions = append(f.actions, action{Name: "close", ID: id, Verdict: v, Note: note})
+	if f.actionErr != nil {
+		return alert.Alert{}, f.actionErr
+	}
+	return f.find(id)
 }
 
 // call là một lời gọi List mà kho giả nhận.
@@ -106,6 +154,16 @@ func get(t *testing.T, h http.Handler, target string, edit ...func(*http.Request
 	return w
 }
 
+// post gọi POST target với token đúng và thân body.
+func post(t *testing.T, h http.Handler, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
 // problem là thân lỗi RFC 9457.
 type problem struct {
 	Type      string `json:"type"`
@@ -152,12 +210,10 @@ func sampleAlerts(n int) []alert.Alert {
 // hcm là múi giờ của máy phát triển: pgx trả giờ theo múi giờ máy, JSON vẫn phải là UTC.
 var hcm = time.FixedZone("+07", 7*3600)
 
-// TestAPI_Golden_F08: JSON của danh sách đúng từng byte với tệp đã commit. Đổi hay bỏ một trường là
-// phá hợp đồng với client; test này đỏ để người đổi thấy trước.
-func TestAPI_Golden_F08(t *testing.T) {
-	t.Parallel()
+// goldenAlerts là hai cảnh báo của các tệp golden: một mới, một đã đóng có đủ mọi trường.
+func goldenAlerts() []alert.Alert {
 	at := func(h, m, s, ms int) time.Time { return time.Date(2026, 12, 24, h, m, s, ms*1_000_000, hcm) }
-	f := &fakeStore{alerts: []alert.Alert{
+	return []alert.Alert{
 		{
 			ID: alertID, RuleID: "do-mat-khau", RuleVersion: 1, RuleName: "Dò mật khẩu SSH",
 			Severity: alert.SeverityHigh, RuleQuery: "class_uid=3002 | stats count() by src_endpoint.ip",
@@ -172,12 +228,31 @@ func TestAPI_Golden_F08(t *testing.T) {
 			Entity:          []ids.EntityField{{Name: "user.name", Value: "root"}, {Name: "src_endpoint.ip", Value: ""}},
 			EntityTruncated: true, WindowStart: at(16, 0, 0, 0), WindowEnd: at(16, 5, 0, 0), EventCount: 1,
 			FirstEventTime: at(16, 0, 1, 0), LastEventTime: at(16, 0, 1, 0), SourceIDs: []string{"a", "b"},
-			Status: alert.StatusClosed, Verdict: "false_positive", Note: "máy quét của mình",
+			Status: alert.StatusClosed, Verdict: alert.FalsePositive, Note: "máy quét của mình",
 			AcknowledgedAt: at(16, 10, 0, 0), ClosedAt: at(16, 20, 0, 0),
 			CreatedAt: at(16, 2, 0, 0), UpdatedAt: at(16, 20, 0, 0),
 		},
-	}}
-	w := get(t, newHandler(t, f), "/v1/alerts")
+	}
+}
+
+// TestAPI_Golden_F08: JSON của danh sách và của một cảnh báo đúng từng byte với tệp đã commit. Đổi
+// hay bỏ một trường là phá hợp đồng với client; test này đỏ để người đổi thấy trước.
+func TestAPI_Golden_F08(t *testing.T) {
+	t.Parallel()
+	for name, target := range map[string]string{
+		"alerts.golden.json": "/v1/alerts",
+		"alert.golden.json":  "/v1/alerts/" + alertID,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			golden(t, get(t, newHandler(t, &fakeStore{alerts: goldenAlerts()}), target), "testdata/"+name)
+		})
+	}
+}
+
+// golden so thân JSON đã thụt lề của một phản hồi 200 với tệp path.
+func golden(t *testing.T, w *httptest.ResponseRecorder, path string) {
+	t.Helper()
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("GET = %d %s %s", w.Code, w.Header().Get("Content-Type"), w.Body)
 	}
@@ -189,12 +264,12 @@ func TestAPI_Golden_F08(t *testing.T) {
 		t.Fatalf("JSON: %v: %s", err, w.Body)
 	}
 	got.WriteByte('\n')
-	want, err := os.ReadFile("testdata/alerts.golden.json")
+	want, err := os.ReadFile(path) //nolint:gosec // G304: đường dẫn do chính bài test chọn
 	if err != nil {
 		t.Fatal(err)
 	}
 	if diff := cmp.Diff(string(want), got.String()); diff != "" {
-		t.Errorf("JSON của danh sách (-tệp +nhận):\n%s", diff)
+		t.Errorf("JSON (-%s +nhận):\n%s", path, diff)
 	}
 }
 
@@ -205,7 +280,13 @@ func TestAPI_EvilStrings_T04(t *testing.T) {
 	const evil = "<script>alert(1)</script>\x1b[31m\u2028\"}]\n&"
 	f := &fakeStore{alerts: sampleAlerts(1)}
 	f.alerts[0].Entity = []ids.EntityField{{Name: "user.name", Value: evil}}
-	w := get(t, newHandler(t, f), "/v1/alerts")
+	f.alerts[0].ID = alertID
+	h := newHandler(t, f)
+	detail := get(t, h, "/v1/alerts/"+alertID)
+	if detail.Code != http.StatusOK || bytes.ContainsAny(detail.Body.Bytes(), "<>&\x1b") {
+		t.Errorf("GET một cảnh báo = %d %q; muốn 200 không có ký tự HTML hay điều khiển trần", detail.Code, detail.Body)
+	}
+	w := get(t, h, "/v1/alerts")
 	body := w.Body.Bytes()
 	for _, raw := range []string{"<", ">", "&", "\x1b", "\u2028"} {
 		if bytes.Contains(body, []byte(raw)) {
@@ -256,6 +337,11 @@ func TestUnauthenticated_T25(t *testing.T) {
 		{"token ở query", "/v1/alerts?access_token=" + token, func(r *http.Request) { r.Header.Del("Authorization") }},
 		{"đường dẫn lạ không lộ là lạ", "/v1/khong-co", auth("Bearer x")},
 		{"tham số sai không lộ là sai", "/v1/alerts?limit=x", auth("Bearer x")},
+		{"xem một cảnh báo", "/v1/alerts/" + alertID, auth("Bearer x")},
+		{"đóng", "/v1/alerts/" + alertID + "/close", func(r *http.Request) {
+			r.Method = http.MethodPost
+			r.Header.Del("Authorization")
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -266,8 +352,8 @@ func TestUnauthenticated_T25(t *testing.T) {
 			if w.Header().Get("WWW-Authenticate") != "Bearer" {
 				t.Errorf("WWW-Authenticate = %q, muốn Bearer", w.Header().Get("WWW-Authenticate"))
 			}
-			if len(f.calls) != 0 {
-				t.Errorf("kho bị gọi %d lần khi chưa xác thực", len(f.calls))
+			if len(f.calls)+len(f.actions) != 0 {
+				t.Errorf("kho bị gọi %d lần khi chưa xác thực", len(f.calls)+len(f.actions))
 			}
 		})
 	}
@@ -320,8 +406,8 @@ func TestRejectsRequest(t *testing.T) {
 			if len(f.calls) != 0 {
 				t.Errorf("kho bị gọi %d lần với yêu cầu bị từ chối", len(f.calls))
 			}
-			if tt.status == 405 && w.Header().Get("Allow") != "GET" {
-				t.Errorf("Allow = %q, muốn GET", w.Header().Get("Allow"))
+			if tt.status == 405 && w.Header().Get("Allow") != "GET, HEAD" {
+				t.Errorf("Allow = %q, muốn GET, HEAD", w.Header().Get("Allow"))
 			}
 		})
 	}
@@ -394,6 +480,146 @@ func TestCursor_WalksAllPages(t *testing.T) {
 	}
 	if len(f.calls) != 3 {
 		t.Errorf("kho bị hỏi %d lần, muốn 3 trang", len(f.calls))
+	}
+}
+
+// TestAPI_AlertRoutes: mỗi đường và phương thức ra đúng mã, đúng lời gọi kho. Mã cảnh báo không
+// đúng dạng thì 404 mà không chạm kho: PostgreSQL từ chối NUL bằng một lỗi, không bằng "không có".
+func TestAPI_AlertRoutes(t *testing.T) {
+	t.Parallel()
+	one := "/v1/alerts/" + alertID
+	missing := "/v1/alerts/" + strings.Repeat("a", 64)
+	tests := []struct {
+		name, method, target string
+		actionErr            error
+		status               int
+		kind, allow          string
+		calls                []string // tên các lời gọi theo mã
+	}{
+		{name: "xem", method: "GET", target: one, status: 200, calls: []string{"get"}},
+		{name: "xem mã không có", method: "GET", target: missing, status: 404, kind: "not-found", calls: []string{"get"}},
+		{name: "mã không phải hex", method: "GET", target: "/v1/alerts/" + strings.Repeat("z", 64), status: 404, kind: "not-found"},
+		{name: "mã ngắn", method: "GET", target: "/v1/alerts/abc", status: 404, kind: "not-found"},
+		{name: "mã có NUL", method: "GET", target: "/v1/alerts/%00", status: 404, kind: "not-found"},
+		{name: "mã viết hoa", method: "GET", target: "/v1/alerts/" + strings.ToUpper(alertID), status: 404, kind: "not-found"},
+		{name: "xem kèm tham số", method: "GET", target: one + "?x=1", status: 400, kind: "invalid-parameter"},
+		{name: "nhận", method: "POST", target: one + "/ack", status: 200, calls: []string{"ack"}},
+		{name: "nhận mã không có", method: "POST", target: missing + "/ack", status: 404, kind: "not-found", calls: []string{"ack"}},
+		{
+			name: "nhận cảnh báo đã đóng", method: "POST", target: one + "/ack", actionErr: alert.ErrClosed,
+			status: 409, kind: "conflict", calls: []string{"ack"},
+		},
+		{name: "đường lạ dưới một cảnh báo", method: "POST", target: one + "/reopen", status: 404, kind: "not-found"},
+		{name: "gạch chéo thừa", method: "GET", target: one + "/", status: 404, kind: "not-found"},
+		{name: "xem bằng POST", method: "POST", target: one, status: 405, kind: "method-not-allowed", allow: "GET, HEAD"},
+		{name: "nhận bằng GET", method: "GET", target: one + "/ack", status: 405, kind: "method-not-allowed", allow: "POST"},
+		{name: "đóng bằng DELETE", method: "DELETE", target: one + "/close", status: 405, kind: "method-not-allowed", allow: "POST"},
+		{name: "danh sách bằng POST", method: "POST", target: "/v1/alerts", status: 405, kind: "method-not-allowed", allow: "GET, HEAD"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeStore{alerts: goldenAlerts(), actionErr: tt.actionErr}
+			w := get(t, newHandler(t, f), tt.target, func(r *http.Request) { r.Method = tt.method })
+			if tt.kind == "" {
+				if w.Code != tt.status {
+					t.Errorf("%s %s = %d %s, muốn %d", tt.method, tt.target, w.Code, w.Body, tt.status)
+				}
+			} else {
+				wantProblem(t, w, tt.status, tt.kind)
+			}
+			if got := w.Header().Get("Allow"); got != tt.allow {
+				t.Errorf("Allow = %q, muốn %q", got, tt.allow)
+			}
+			var calls []string
+			for _, a := range f.actions {
+				calls = append(calls, a.Name)
+			}
+			if diff := cmp.Diff(tt.calls, calls); diff != "" {
+				t.Errorf("lời gọi kho (-muốn +nhận):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestAPI_CloseBody: thân close được kiểm trước khi chạm kho; kết luận và ghi chú đúng thì tới kho
+// nguyên vẹn.
+func TestAPI_CloseBody(t *testing.T) {
+	t.Parallel()
+	note4k := strings.Repeat("g", 4096)
+	tests := []struct {
+		name, body string
+		status     int
+		kind       string
+		want       []action // nil: kho không bị chạm
+	}{
+		{
+			name: "đủ", body: `{"verdict":"benign","note":"máy quét"}`, status: 200,
+			want: []action{{Name: "close", ID: alertID, Verdict: alert.Benign, Note: "máy quét"}},
+		},
+		{
+			name: "không ghi chú", body: `{"verdict":"true_positive"}`, status: 200,
+			want: []action{{Name: "close", ID: alertID, Verdict: alert.TruePositive}},
+		},
+		{
+			name: "ghi chú đúng 4 KiB", body: `{"verdict":"benign","note":"` + note4k + `"}`, status: 200,
+			want: []action{{Name: "close", ID: alertID, Verdict: alert.Benign, Note: note4k}},
+		},
+		{name: "thân rỗng", body: "", status: 400, kind: "invalid-parameter"},
+		{name: "không phải JSON", body: "verdict=benign", status: 400, kind: "invalid-parameter"},
+		{name: "thiếu verdict", body: `{"note":"x"}`, status: 400, kind: "invalid-parameter"},
+		{name: "verdict lạ", body: `{"verdict":"maybe"}`, status: 400, kind: "invalid-parameter"},
+		{name: "trường lạ", body: `{"verdict":"benign","status":"closed"}`, status: 400, kind: "invalid-parameter"},
+		{name: "hai giá trị JSON", body: `{"verdict":"benign"}{"verdict":"benign"}`, status: 400, kind: "invalid-parameter"},
+		{name: "rác sau JSON", body: `{"verdict":"benign"} x`, status: 400, kind: "invalid-parameter"},
+		{name: "ghi chú quá 4 KiB", body: `{"verdict":"benign","note":"` + note4k + `g"}`, status: 400, kind: "invalid-parameter"},
+		{name: "ghi chú có NUL", body: `{"verdict":"benign","note":"a\u0000b"}`, status: 400, kind: "invalid-parameter"},
+		{name: "thân quá 8 KiB", body: `{"verdict":"benign"}` + strings.Repeat(" ", 8<<10), status: 400, kind: "invalid-parameter"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeStore{alerts: goldenAlerts()}
+			w := post(t, newHandler(t, f), "/v1/alerts/"+alertID+"/close", tt.body)
+			if tt.kind == "" {
+				if w.Code != tt.status {
+					t.Errorf("POST = %d %s, muốn %d", w.Code, w.Body, tt.status)
+				}
+			} else {
+				wantProblem(t, w, tt.status, tt.kind)
+			}
+			if diff := cmp.Diff(tt.want, f.actions); diff != "" {
+				t.Errorf("lời gọi kho (-muốn +nhận):\n%s", diff)
+			}
+		})
+	}
+}
+
+// Kho lỗi khi nhận hay đóng cũng ra 503 hay 500 như khi đọc, không phải 409 hay 404.
+func TestAPI_ActionStoreError(t *testing.T) {
+	t.Parallel()
+	f := &fakeStore{alerts: goldenAlerts(), actionErr: &net.OpError{Op: "dial", Err: errors.New("refused")}}
+	w := post(t, newHandler(t, f), "/v1/alerts/"+alertID+"/ack", "")
+	wantProblem(t, w, 503, "unavailable")
+}
+
+// TestAPI_LogsNoEntity_T17: xem và đóng một cảnh báo không đưa giá trị thực thể, ghi chú hay câu
+// luật vào log.
+func TestAPI_LogsNoEntity_T17(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	f := &fakeStore{alerts: goldenAlerts()}
+	f.alerts[0].Entity = []ids.EntityField{{Name: "user.name", Value: "canary-entity"}}
+	f.alerts[0].RuleQuery = "user.name=canary-query"
+	h := newHandler(t, f, func(c *api.HandlerConfig) {
+		c.Log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	get(t, h, "/v1/alerts/"+alertID)
+	post(t, h, "/v1/alerts/"+alertID+"/close", `{"verdict":"benign","note":"canary-note"}`)
+	post(t, h, "/v1/alerts/"+alertID+"/close", `{"verdict":"canary-verdict"}`)
+	post(t, h, "/v1/alerts/"+alertID+"/close", `{"canary-field":1}`)
+	if s := logs.String(); strings.Count(s, "api request") != 4 || strings.Contains(s, "canary") {
+		t.Errorf("log = %s; muốn 4 dòng api request, không có canary", s)
 	}
 }
 

@@ -68,6 +68,28 @@ func (s Status) Valid() bool {
 	return s == StatusNew || s == StatusAcknowledged || s == StatusClosed
 }
 
+// Verdict là kết luận khi đóng cảnh báo, cùng chữ với cột verdict.
+type Verdict string
+
+// Ba kết luận. Benign: đúng là việc đã xảy ra nhưng vô hại.
+const (
+	TruePositive  Verdict = "true_positive"
+	FalsePositive Verdict = "false_positive"
+	Benign        Verdict = "benign"
+)
+
+// Valid báo v là một trong ba kết luận.
+func (v Verdict) Valid() bool {
+	return v == TruePositive || v == FalsePositive || v == Benign
+}
+
+// ErrNotFound là lỗi khi không có cảnh báo mang mã đó.
+var ErrNotFound = errors.New("alert not found")
+
+// ErrClosed là lỗi khi một thao tác trái với việc cảnh báo đã đóng: đóng nó với kết luận hay ghi
+// chú khác, hay nhận nó. Đóng rồi không mở lại.
+var ErrClosed = errors.New("alert is already closed")
+
 // Firing là kết quả của một cửa sổ cho một thực thể: đầu vào của Record. Mọi giá trị là giá trị
 // gốc; Record tự làm sạch bản lưu.
 type Firing struct {
@@ -118,7 +140,7 @@ type Alert struct {
 	LastEventTime   time.Time
 	SourceIDs       []string
 	Status          Status
-	Verdict         string // rỗng khi chưa đóng
+	Verdict         Verdict // rỗng khi chưa đóng
 	Note            string
 	AcknowledgedAt  time.Time // zero khi chưa nhận
 	ClosedAt        time.Time // zero khi chưa đóng
@@ -263,7 +285,7 @@ func scanAlert(row pgx.CollectableRow) (Alert, error) {
 	var (
 		a                      Alert
 		fields, values         []string
-		verdict                *string
+		verdict                *Verdict
 		acknowledged, closedAt *time.Time
 	)
 	err := row.Scan(&a.ID, &a.RuleID, &a.RuleVersion, &a.RuleName, &a.Severity, &a.RuleQuery,
@@ -288,4 +310,79 @@ func scanAlert(row pgx.CollectableRow) (Alert, error) {
 		a.ClosedAt = *closedAt
 	}
 	return a, nil
+}
+
+const (
+	getByID = `SELECT ` + columns + ` FROM siem.alerts WHERE alert_id = $1`
+	// Điều kiện trên trạng thái nằm trong chính câu UPDATE, nên hai người làm cùng lúc thì người sau
+	// chờ khoá dòng, xét lại điều kiện trên dòng mới và không chạm gì.
+	acknowledge = `UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now(), updated_at = now()
+WHERE alert_id = $1 AND status = 'new'
+RETURNING ` + columns
+	closeAlert = `UPDATE siem.alerts SET status = 'closed', verdict = $2, note = $3, closed_at = now(), updated_at = now()
+WHERE alert_id = $1 AND status <> 'closed'
+RETURNING ` + columns
+)
+
+// Get trả cảnh báo mã id, hay ErrNotFound.
+func (s *Store) Get(ctx context.Context, id string) (Alert, error) {
+	a, err := s.one(ctx, getByID, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Alert{}, ErrNotFound
+	}
+	if err != nil {
+		return Alert{}, fmt.Errorf("get alert: %w", err)
+	}
+	return a, nil
+}
+
+// Acknowledge đánh dấu đã có người nhận cảnh báo mã id và trả nó. Đã nhận rồi thì trả nó nguyên như
+// cũ; đã đóng là ErrClosed; không có là ErrNotFound.
+func (s *Store) Acknowledge(ctx context.Context, id string) (Alert, error) {
+	a, err := s.one(ctx, acknowledge, id)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil {
+			return Alert{}, fmt.Errorf("acknowledge alert: %w", err)
+		}
+		return a, nil
+	}
+	// Không dòng nào đổi. Trạng thái chỉ đi tới và cảnh báo không bị xoá, nên đọc sau vẫn đúng.
+	a, err = s.Get(ctx, id)
+	if err != nil {
+		return Alert{}, err
+	}
+	if a.Status == StatusClosed {
+		return Alert{}, ErrClosed
+	}
+	return a, nil
+}
+
+// CloseAlert đóng cảnh báo mã id với kết luận v (phải Valid) và ghi chú note (UTF-8, không NUL), rồi
+// trả nó. Đã đóng đúng kết luận và ghi chú đó thì trả nó nguyên như cũ, nên gửi lại sau lỗi mạng an
+// toàn; đã đóng khác đi là ErrClosed; không có là ErrNotFound.
+func (s *Store) CloseAlert(ctx context.Context, id string, v Verdict, note string) (Alert, error) {
+	a, err := s.one(ctx, closeAlert, id, v, note)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil {
+			return Alert{}, fmt.Errorf("close alert: %w", err)
+		}
+		return a, nil
+	}
+	a, err = s.Get(ctx, id)
+	if err != nil {
+		return Alert{}, err
+	}
+	if a.Verdict != v || a.Note != note {
+		return Alert{}, ErrClosed
+	}
+	return a, nil
+}
+
+// one chạy một câu trả nhiều nhất một cảnh báo; không dòng nào là pgx.ErrNoRows.
+func (s *Store) one(ctx context.Context, query string, args ...any) (Alert, error) {
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return Alert{}, err
+	}
+	return pgx.CollectExactlyOneRow(rows, scanAlert)
 }

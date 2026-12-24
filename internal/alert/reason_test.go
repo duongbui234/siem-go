@@ -1,0 +1,81 @@
+package alert_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/ids"
+)
+
+// Seam: Alert.Reason, câu người trực đọc để biết vì sao cảnh báo kêu (LLD 04 mục 3.4).
+
+// TestReason_T42: đúng mẫu của LLD; mọi giá trị do người ghi log đặt được mà có ký tự điều khiển
+// thì ra dạng đã thoát, không tới terminal ở dạng thô.
+func TestReason_T42(t *testing.T) {
+	t.Parallel()
+	at := func(m, s int) time.Time { return time.Date(2026, 12, 24, 9, m, s, 0, time.UTC) }
+	base := alert.Alert{
+		RuleName: "Dò mật khẩu SSH", RuleVersion: 1,
+		RuleQuery:   "class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip | where lan >= 10",
+		WindowStart: at(0, 0), WindowEnd: at(5, 0), EventCount: 31,
+		// Giờ theo múi +07 và có phần lẻ: câu viết UTC, tới giây.
+		FirstEventTime: at(1, 0).In(time.FixedZone("+07", 7*3600)), LastEventTime: at(1, 20).Add(999 * time.Millisecond),
+		SourceIDs: []string{"bastion"},
+	}
+	head := `Luật "Dò mật khẩu SSH" (bản 1) thấy 31 sự kiện có `
+	tail := `, từ 2026-12-24T09:01:00Z tới 2026-12-24T09:01:20Z, trong cửa sổ 2026-12-24T09:00:00Z–2026-12-24T09:05:00Z, ` +
+		`từ nguồn bastion. Điều kiện của luật: class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip | where lan >= 10`
+	tests := []struct {
+		name   string
+		entity []ids.EntityField
+		want   string // phần giữa head và tail
+	}{
+		{"địa chỉ IPv4", []ids.EntityField{{Name: "src_endpoint.ip", Value: "45.9.1.2"}}, `src_endpoint.ip = 45.9.1.2`},
+		{"địa chỉ IPv6", []ids.EntityField{{Name: "src_endpoint.ip", Value: "2001:db8::1"}}, `src_endpoint.ip = 2001:db8::1`},
+		{"số", []ids.EntityField{{Name: "dst_endpoint.port", Value: "22"}}, `dst_endpoint.port = 22`},
+		{"chữ", []ids.EntityField{{Name: "user.name", Value: "root"}}, `user.name = "root"`},
+		{"rỗng", []ids.EntityField{{Name: "user.name", Value: ""}}, `user.name = ""`},
+		{
+			"mã điều khiển terminal",
+			[]ids.EntityField{{Name: "user.name", Value: "a\x1b[2J\r\n\u202eb\""}},
+			`user.name = "a\x1b[2J\r\n\u202eb\""`,
+		},
+		{
+			// netip nhận phần sau % là gì cũng được: không kiểm zone thì mã điều khiển đi theo "địa chỉ".
+			"IPv6 có zone mang mã điều khiển",
+			[]ids.EntityField{{Name: "src_endpoint.ip", Value: "fe80::1%\x1b[2J"}},
+			`src_endpoint.ip = "fe80::1%\x1b[2J"`,
+		},
+		{
+			"hai thực thể",
+			[]ids.EntityField{{Name: "user.name", Value: "root"}, {Name: "src_endpoint.ip", Value: "45.9.1.2"}},
+			`user.name = "root" và src_endpoint.ip = 45.9.1.2`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			a := base
+			a.Entity = tt.entity
+			if got, want := a.Reason(), head+tt.want+tail; got != want {
+				t.Errorf("Reason:\n %s\nmuốn:\n %s", got, want)
+			}
+		})
+	}
+}
+
+// Nhiều nguồn được kể hết; câu truy vấn viết nhiều dòng trong tệp luật vẫn cho một câu một dòng.
+func TestReason_OneLine(t *testing.T) {
+	t.Parallel()
+	a := alert.Alert{
+		RuleName: "r\nx", RuleVersion: 2, RuleQuery: "class_uid=3002\r\n| stats count() by user.name\n",
+		Entity: []ids.EntityField{{Name: "user.name", Value: "u"}}, EventCount: 1, SourceIDs: []string{"a", "b"},
+	}
+	want := `Luật "r\nx" (bản 2) thấy 1 sự kiện có user.name = "u", từ 0001-01-01T00:00:00Z tới 0001-01-01T00:00:00Z, ` +
+		`trong cửa sổ 0001-01-01T00:00:00Z–0001-01-01T00:00:00Z, từ nguồn a, b. ` +
+		`Điều kiện của luật: class_uid=3002 | stats count() by user.name`
+	if got := a.Reason(); got != want {
+		t.Errorf("Reason:\n %s\nmuốn:\n %s", got, want)
+	}
+}
