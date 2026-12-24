@@ -97,10 +97,10 @@ func TestReadyz_StoreDown(t *testing.T) {
 			setup: func(c *health.Checker) {
 				lab(c)
 				c.Probe("event-sink")
-				c.Probe("alert-case")
+				c.Probe("api")
 				c.Probe("normalizer").SetReady(true)
 			},
-			code: http.StatusServiceUnavailable, body: `{"status":"not_ready","waiting":["alert-case","event-sink"],"profile":"lab"}`,
+			code: http.StatusServiceUnavailable, body: `{"status":"not_ready","waiting":["api","event-sink"],"profile":"lab"}`,
 		},
 		{
 			// Khe lúc khởi động: cổng quản trị đã phục vụ mà chưa target nào chạy. Trả 200 ở đó là

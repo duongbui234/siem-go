@@ -1,5 +1,7 @@
 # Bài 08. Thẻ struct, `errors.Join` và hàm quyết định thuần
 
+> **Từ ticket 20 của giai đoạn 1:** gói `alertcase` và target `alert-case` đã gỡ. Chỗ bài nói `alert-case`, giờ đọc là `api` (hàm `checkStore`). Cách ghi cảnh báo hiện tại ở [bài 20](../giai-doan-1/20-giao-dich-va-upsert.md).
+
 ## 1. Ticket này làm gì
 
 Mỗi bản cài có một mã (`install.id`) và một kiểu cài (`single`, `lab`, `cluster`). Mã nằm ở ba chỗ: cấu hình, PostgreSQL và ClickHouse. `siemctl migrate up` ghi nó ở lần cài đầu; về sau ba chỗ lệch nhau thì không chương trình nào chạy tiếp. PostgreSQL gom về một schema `siem` với role `siem_app`.

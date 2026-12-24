@@ -137,8 +137,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `event-sink`          | `events.norm` → ClickHouse                                                                                                       | Như trên                              | có          |
 | `matcher`             | Luật tức thời: `events.norm` → topic `alert`                                                                                | Như trên                              | mới (03)    |
 | `jobs`                | Việc nền có quyền chạy có hạn: luật theo lịch, ghi cảnh báo từ topic `alert`, đối soát, xuất Parquet, gửi outbox | Bản khác nhận quyền trong 35 giây  | có          |
-| `api`                 | REST và web cho người dùng                                                                                                      | Cân bằng tải chuyển sang bản khác | mới (01)    |
-| `alert-case`          | Phần API thành `api`, phần ghi cảnh báo thành việc của `jobs`                                                           |                                         | gỡ (01)     |
+| `api`                 | REST và web cho người dùng                                                                                                      | Cân bằng tải chuyển sang bản khác | có          |
 
 ### 3.2 Gói trong `internal/`
 
@@ -153,8 +152,8 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
 | `detect`    | Luật theo lịch: cửa sổ bị chạm, quyền chạy, mốc                                                           | mới (01)    |
-| `alert`     | Cảnh báo: khoá, upsert, trạng thái, outbox                                                                    | mới (01)    |
-| `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | mới (01)    |
+| `alert`     | Cảnh báo: khoá, upsert, trạng thái; outbox ở giai đoạn 2                                                  | có          |
+| `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka                                                                   | mới (02)    |
 | `archive`   | Xuất Parquet, bản kê, kiểm băm                                                                                | mới (02)    |
 | `notify`    | Gửi outbox: email, webhook, chuông canh                                                                          | mới (02)    |
@@ -179,7 +178,6 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |
-| `alertcase` | Tách thành `alert`, `api`                                                                                    | gỡ (01)     |
 
 ### 3.3 Chiều phụ thuộc
 

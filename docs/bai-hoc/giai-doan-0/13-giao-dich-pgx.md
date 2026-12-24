@@ -1,5 +1,7 @@
 # Bài 13. Giao dịch với pgx, `ON CONFLICT` và ràng buộc hoãn
 
+> **Từ ticket 20 của giai đoạn 1:** gói `alertcase` và target `alert-case` đã gỡ. Bài này mô tả mã cũ: đọc bằng `git show bd56294:internal/alertcase/store/store.go`; lệnh trong bài không còn chạy được. Phần giao dịch `pgx` vẫn đúng. Cách ghi cảnh báo hiện tại ở [bài 20](../giai-doan-1/20-giao-dich-va-upsert.md).
+
 ## 1. Ticket này làm gì
 
 `alertcase` bỏ tenant: khoá cảnh báo là mã cảnh báo, khoá bản ghi trong topic `alert` cũng là mã đó, API không còn `api_tenant` hay trường `tenant_id`. Phần đáng học là cách kho đếm **lần phát khác nhau**, kể cả khi cùng một lần phát tới hai lần.

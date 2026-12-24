@@ -1,0 +1,246 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+)
+
+const (
+	// httpDrain là hạn chờ yêu cầu REST dở khi tắt; mỗi yêu cầu tối đa 5 s ở PostgreSQL, nên tổng
+	// thời gian tắt nằm trong shutdown_timeout mặc định 30 s.
+	httpDrain = 10 * time.Second
+	// Các hạn dưới đây để một client chậm hay ác ý không giữ kết nối và bộ nhớ mãi (T-22).
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 10 * time.Second
+	writeTimeout      = 30 * time.Second
+	idleTimeout       = 60 * time.Second
+	maxHeaderBytes    = 16 << 10
+
+	// Nhịp và hạn của việc chờ PostgreSQL lúc khởi động, như của event-sink chờ kho.
+	verifyMinBackoff = time.Second
+	verifyMaxBackoff = 30 * time.Second
+	verifyTimeout    = 10 * time.Second
+)
+
+// Config là cấu hình của target api.
+type Config struct {
+	// Install là mã và kiểu cài trong cấu hình; verify so nó với bảng siem.install. Bắt buộc.
+	Install install.Identity
+	// PostgresDSN là DSN của role siem_app. Bắt buộc.
+	PostgresDSN logging.Secret
+	// ListenAddr là host:port của REST, chỉ loopback (config kiểm).
+	ListenAddr string
+	// Token là token tĩnh của REST (TD-04). Bắt buộc.
+	Token logging.Secret
+}
+
+// validate kiểm cấu hình trong New, trước khi mở cổng hay kết nối nào. Gom mọi trường thiếu vào một
+// lỗi để người vận hành sửa một lượt. Chỉ kiểm có hay không, không thử kết nối.
+func (c Config) validate() error {
+	var errs []error
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"install.id", c.Install.ID != uuid.Nil},
+		{"install.profile", c.Install.Profile.Valid()},
+		{"api.postgres_dsn (or postgres.dsn)", c.PostgresDSN != ""},
+		{"api.token", c.Token != ""},
+	} {
+		if !f.set {
+			errs = append(errs, fmt.Errorf("%s is required for api", f.name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Service là target api.
+type Service struct {
+	log     *slog.Logger
+	addr    string
+	handler *Handler
+	pool    *pgxpool.Pool
+	install install.Identity
+	// verified bật khi verify đã thấy đúng bản cài và đủ bảng; REST trả 503 tới lúc đó.
+	verified atomic.Bool
+	// probe là nơi báo trạng thái PostgreSQL; đặt trong Run, trước khi cổng nhận yêu cầu nào.
+	probe atomic.Pointer[health.Probe]
+	bound atomic.Pointer[net.Addr] // địa chỉ đang nghe, đặt trong Run
+}
+
+// New tạo pool PostgreSQL mà chưa kết nối, đăng ký metric và dựng handler. Chưa mở cổng và chưa hỏi
+// PostgreSQL: việc đó ở Run, để PostgreSQL đang chết không làm cả tiến trình không khởi động được.
+func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Registerer) (_ *Service, err error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	pool, err := pgdb.NewPool(ctx, cfg.PostgresDSN)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			pool.Close()
+		}
+	}()
+	s := &Service{log: log, addr: cfg.ListenAddr, pool: pool, install: cfg.Install}
+
+	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "siem_alert_api_request_seconds",
+		Help:    "Duration of REST requests by status code; 499 means the client left before the response.",
+		Buckets: prometheus.DefBuckets,
+	}, []string{"code"})
+	if err := reg.Register(seconds); err != nil {
+		return nil, fmt.Errorf("register api metric: %w", err)
+	}
+	s.handler, err = NewHandler(HandlerConfig{
+		Token: cfg.Token, Alerts: alert.NewStore(pool), Log: log, Seconds: seconds,
+		Ready: s.verified.Load, StoreUp: s.reportStore,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// reportStore ghi vào /readyz và metric dependency kết quả lần đọc PostgreSQL gần nhất. /readyz vẫn
+// 200 khi PostgreSQL chết (ADR-0029): api còn trả lời được, bằng 503 có lời giải thích. Gọi đồng
+// thời được.
+func (s *Service) reportStore(up bool) {
+	if p := s.probe.Load(); p != nil {
+		p.SetDependency(health.Postgres, up)
+	}
+}
+
+// checkStore kiểm kho một lần: database đúng bản cài và đọc được bảng cảnh báo.
+func (s *Service) checkStore(ctx context.Context) error {
+	stored, found, err := install.Load(ctx, s.pool)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errors.New("this database has no install id: run siemctl migrate up")
+	}
+	if err := s.install.Verify(stored); err != nil {
+		return fmt.Errorf("install identity does not match the database: %w", err)
+	}
+	if err := s.handler.Check(ctx); err != nil {
+		return fmt.Errorf("check alert schema: %w", err)
+	}
+	return nil
+}
+
+// verify hỏi PostgreSQL tới khi nó trả lời rồi kiểm nó (checkStore) trước khi phục vụ dữ liệu nào.
+// PostgreSQL chưa trả lời thì chờ 1, 2, 4… tối đa 30 giây một lần. Trả nil khi đạt hoặc ctx bị huỷ
+// (người gọi xét ctx); lỗi khi chờ không làm nó khá hơn: nhầm database, chưa migrate, sai quyền.
+func (s *Service) verify(ctx context.Context) error {
+	for backoff := verifyMinBackoff; ; backoff = min(backoff*2, verifyMaxBackoff) {
+		qctx, cancel := context.WithTimeout(ctx, verifyTimeout)
+		err := s.checkStore(qctx)
+		cancel()
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case err == nil:
+			s.verified.Store(true)
+			s.reportStore(true)
+			return nil
+		case errclass.Of(err) != errclass.Transient:
+			return err
+		}
+		s.reportStore(false)
+		s.log.WarnContext(ctx, "dependency unavailable, retrying", logging.KeyDependency, health.Postgres,
+			logging.KeyError, err, logging.KeyRetryIn, backoff)
+		t := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil
+		case <-t.C:
+		}
+	}
+}
+
+// Addr trả địa chỉ REST đang nghe; nil trước khi Run báo sẵn sàng.
+func (s *Service) Addr() net.Addr {
+	if a := s.bound.Load(); a != nil {
+		return *a
+	}
+	return nil
+}
+
+// Run mở cổng REST, kiểm PostgreSQL (verify) rồi phục vụ tới khi ctx bị huỷ. Cổng mở trước khi
+// kiểm: target đã khởi động, REST trả 503 có lời giải thích thay vì từ chối kết nối. Kho bị từ chối
+// hay cổng chết thì Run trả lỗi.
+func (s *Service) Run(ctx context.Context, p *health.Probe) error {
+	var lc net.ListenConfig
+	l, err := lc.Listen(ctx, "tcp", s.addr)
+	if err != nil {
+		return fmt.Errorf("listen api %s: %w", s.addr, err)
+	}
+	s.probe.Store(p)
+	addr := l.Addr()
+	s.bound.Store(&addr)
+	srv := &http.Server{
+		Handler:           s.handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	served := make(chan error, 1)
+	go func() {
+		err := srv.Serve(l)
+		cancel() // cổng chết thì thôi chờ
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		served <- err
+	}()
+	s.log.InfoContext(ctx, "api listening", logging.KeyAddr, addr.String())
+	p.SetReady(true)
+
+	verifyErr := s.verify(runCtx)
+	if verifyErr == nil {
+		<-runCtx.Done()
+	}
+	cancel()
+	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), httpDrain)
+	defer stop()
+	if err := srv.Shutdown(stopCtx); err != nil {
+		_ = srv.Close() // quá hạn: cắt nốt kết nối còn treo để handler thoát
+		s.log.WarnContext(ctx, "api drain timed out", logging.KeyError, err)
+	}
+	if err := <-served; err != nil {
+		return errors.Join(fmt.Errorf("serve api: %w", err), verifyErr)
+	}
+	return verifyErr
+}
+
+// Close đóng pool PostgreSQL. Run đã trả về nên không còn yêu cầu nào dở.
+func (s *Service) Close(context.Context) error {
+	s.pool.Close()
+	return nil
+}

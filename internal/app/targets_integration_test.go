@@ -17,7 +17,7 @@ import (
 )
 
 // Bảng target thật của Phase 1 khởi động được với -target=all: không trùng tên target hay tên
-// metric giữa các target (quy-tac-code mục 10). Cần lab vì alert-case kiểm PostgreSQL và event-sink
+// metric giữa các target (quy-tac-code mục 10). Cần lab vì api kiểm PostgreSQL và event-sink
 // kiểm kho lúc khởi động; kho là một database riêng đã migrate, vì kho không trả lời thì event-sink
 // báo chưa sẵn sàng.
 //
@@ -47,9 +47,9 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 		"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,
 		"SIEM_STATE_DIR=" + t.TempDir(),
 		"SIEM_POSTGRES_DSN=" + dsn.Reveal(),
-		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
-		"SIEM_ALERTCASE_API_TOKEN=integration-only-token-0123456789ab",
-		"SIEM_ALERTCASE_POSTGRES_DSN=" + dsn.Reveal(),
+		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_API_TOKEN=integration-only-token-0123456789ab",
+		"SIEM_API_POSTGRES_DSN=" + dsn.Reveal(),
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

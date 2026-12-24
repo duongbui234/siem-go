@@ -1,5 +1,6 @@
-// Package api phục vụ REST của Alert & Case. Hiện chỉ có GET /v1/alerts với một token tĩnh
-// (TD-04, T-25); cả database là của một tổ chức (ADR-0036) nên token đúng thì đọc được mọi cảnh báo.
+// Package api là target api: phục vụ REST của siem-go (LLD 04 mục 3.5). Hiện có GET /v1/alerts với
+// một token tĩnh (TD-04, T-25); cả database là của một bản cài (ADR-0036) nên token đúng thì đọc
+// được mọi cảnh báo.
 //
 // Đây là biên tin cậy B2: mọi yêu cầu qua xác thực trước khi biết đường dẫn hay tham số có đúng
 // không.
@@ -24,7 +25,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/duongbui234/siem-go/internal/alertcase/store"
+	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -36,6 +37,9 @@ const (
 	maxLimit     = 500
 	// queryTimeout là hạn một lần đọc PostgreSQL, gồm cả chờ kết nối trong pool.
 	queryTimeout = 5 * time.Second
+	// retryAfter đi trong header Retry-After của mọi 503: đủ lâu để một client viết vội không dội
+	// PostgreSQL đang dậy, đủ ngắn để người bấm lại không phải chờ.
+	retryAfter = "5"
 	// statusClientClosed chỉ có trong log và metric (quy ước của nginx): client đã đi trước khi
 	// có phản hồi. Không gộp vào 5xx, để biểu đồ lỗi chỉ đếm lỗi của siem-go.
 	statusClientClosed = 499
@@ -44,12 +48,13 @@ const (
 
 // Alerts là phần của kho mà API cần. Interface để test chứng minh yêu cầu bị từ chối không chạm kho.
 type Alerts interface {
-	// List trả tối đa limit cảnh báo đứng sau after, mới nhất trước.
-	List(ctx context.Context, after store.Position, limit int) ([]store.Alert, error)
+	// List trả tối đa limit cảnh báo có trạng thái status (rỗng: mọi trạng thái) đứng sau after,
+	// mới tạo trước.
+	List(ctx context.Context, status alert.Status, after alert.Position, limit int) ([]alert.Alert, error)
 }
 
-// Config là phụ thuộc của Handler.
-type Config struct {
+// HandlerConfig là phụ thuộc của Handler.
+type HandlerConfig struct {
 	// Token là token tĩnh, tối thiểu 32 ký tự và chỉ gồm ký tự của token68 (RFC 9110 mục 11.2).
 	Token logging.Secret
 	// Alerts là kho cảnh báo.
@@ -57,12 +62,14 @@ type Config struct {
 	Log    *slog.Logger
 	// Seconds nhận thời lượng mỗi yêu cầu theo nhãn code; nil thì không đo.
 	Seconds prometheus.ObserverVec
-	// CursorKey ký con trỏ phân trang; rỗng thì sinh ngẫu nhiên, con trỏ chết cùng tiến trình
-	// (06-7 việc mở 4).
+	// CursorKey ký con trỏ phân trang; rỗng thì sinh ngẫu nhiên, con trỏ chết cùng tiến trình.
 	CursorKey []byte
 	// Ready báo kho đã được kiểm (đúng bản cài, đủ bảng). false thì mọi yêu cầu đã xác thực nhận
 	// 503. nil: luôn sẵn. Gọi từ goroutine của yêu cầu.
 	Ready func() bool
+	// StoreUp nhận kết quả của mỗi lần đọc kho: true khi đọc được, false khi kho không tới được.
+	// nil thì không báo. Gọi từ goroutine của yêu cầu.
+	StoreUp func(up bool)
 }
 
 // token68 không gồm khoảng trắng hay xuống dòng: token dán kèm "\n" vào biến môi trường sẽ không
@@ -77,6 +84,7 @@ type Handler struct {
 	seconds  prometheus.ObserverVec
 	cursors  cursorCodec
 	ready    func() bool // nil: luôn sẵn
+	storeUp  func(bool)  // không nil
 }
 
 var errUnauthenticated = errors.New("no valid bearer token")
@@ -92,11 +100,27 @@ func unavailable(cause error) *apiError {
 	}
 }
 
-// New kiểm cấu hình và tạo handler của cổng REST. Token sai dạng thì lỗi ngay lúc khởi động thay vì
-// để mọi yêu cầu 401.
-func New(cfg Config) (*Handler, error) {
+// badParameter là phản hồi 400 cho một tham số sai; detail nói người gọi phải sửa gì.
+func badParameter(detail string) *apiError {
+	return &apiError{
+		status: http.StatusBadRequest, kind: contract.ProblemInvalidParameter,
+		title: "Tham số không hợp lệ", detail: detail,
+	}
+}
+
+// internalError là phản hồi 500; cause chỉ đi vào log.
+func internalError(cause error) *apiError {
+	return &apiError{
+		status: http.StatusInternalServerError, kind: contract.ProblemInternal,
+		title: "Lỗi nội bộ", detail: "Báo người vận hành kèm request_id", cause: cause,
+	}
+}
+
+// NewHandler kiểm cấu hình và tạo handler của cổng REST. Token sai dạng thì lỗi ngay lúc khởi động
+// thay vì để mọi yêu cầu 401.
+func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if !token68.MatchString(cfg.Token.Reveal()) {
-		return nil, errors.New("alertcase.api_token: want at least 32 characters of A-Z a-z 0-9 . _ ~ + / -")
+		return nil, errors.New("api.token: want at least 32 characters of A-Z a-z 0-9 . _ ~ + / -")
 	}
 	h := &Handler{
 		tokenSum: sha256.Sum256([]byte(cfg.Token.Reveal())),
@@ -105,6 +129,10 @@ func New(cfg Config) (*Handler, error) {
 		seconds:  cfg.Seconds,
 		cursors:  cursorCodec{key: cfg.CursorKey},
 		ready:    cfg.Ready,
+		storeUp:  cfg.StoreUp,
+	}
+	if h.storeUp == nil {
+		h.storeUp = func(bool) {}
 	}
 	if len(h.cursors.key) == 0 {
 		h.cursors.key = make([]byte, sha256.Size)
@@ -120,7 +148,7 @@ func New(cfg Config) (*Handler, error) {
 func (h *Handler) Check(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	_, err := h.alerts.List(ctx, store.Position{}, 1)
+	_, err := h.alerts.List(ctx, "", alert.Position{}, 1)
 	return err
 }
 
@@ -215,51 +243,72 @@ func (h *Handler) authenticate(r *http.Request) error {
 	return nil
 }
 
-// listAlerts đọc limit và cursor, lấy một trang cảnh báo và mã hoá JSON.
-func (h *Handler) listAlerts(r *http.Request) ([]byte, *apiError) {
+// listQuery là tham số đã kiểm của GET /v1/alerts.
+type listQuery struct {
+	status alert.Status // rỗng: mọi trạng thái
+	limit  int
+	after  alert.Position
+}
+
+// parseListQuery đọc status, limit, cursor. Tham số lạ hay lặp bị từ chối: viết sai "stauts=new" mà
+// bị lờ đi thì người gọi tưởng đã lọc.
+func (h *Handler) parseListQuery(r *http.Request) (listQuery, *apiError) {
+	out := listQuery{limit: defaultLimit}
 	// r.URL.Query bỏ âm thầm phần không phân tích được, nên một limit hay cursor viết hỏng sẽ
 	// thành "không có". Phân tích lại để báo lỗi.
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return nil, &apiError{
-			status: http.StatusBadRequest, kind: contract.ProblemInvalidParameter,
-			title: "Tham số không hợp lệ", detail: "Chuỗi truy vấn không đúng dạng",
+		return out, badParameter("Chuỗi truy vấn không đúng dạng")
+	}
+	for name, values := range q {
+		if name != "status" && name != "limit" && name != "cursor" {
+			return out, badParameter("Chỉ nhận status, limit, cursor")
+		}
+		if len(values) != 1 {
+			return out, badParameter("Mỗi tham số chỉ được cho một lần")
 		}
 	}
-	limit := defaultLimit
+	if q.Has("status") {
+		out.status = alert.Status(q.Get("status"))
+		if !out.status.Valid() {
+			return out, badParameter("status phải là new, acknowledged hoặc closed")
+		}
+	}
 	if q.Has("limit") {
-		if limit, err = strconv.Atoi(q.Get("limit")); err != nil || limit < 1 || limit > maxLimit {
-			return nil, &apiError{
-				status: http.StatusBadRequest, kind: contract.ProblemInvalidParameter,
-				title: "Tham số không hợp lệ", detail: "limit phải là số nguyên từ 1 tới 500",
-			}
+		if out.limit, err = strconv.Atoi(q.Get("limit")); err != nil || out.limit < 1 || out.limit > maxLimit {
+			return out, badParameter("limit phải là số nguyên từ 1 tới 500")
 		}
 	}
-	var after store.Position
 	if c := q.Get("cursor"); c != "" {
-		if after, err = h.cursors.decode(c, time.Now()); err != nil {
-			return nil, &apiError{
+		if out.after, err = h.cursors.decode(c, out.status, time.Now()); err != nil {
+			return out, &apiError{
 				status: http.StatusBadRequest, kind: contract.ProblemInvalidCursor,
 				title: "Con trỏ không hợp lệ hoặc đã hết hạn", detail: "Đọc lại từ trang đầu, không kèm cursor",
 			}
 		}
 	}
+	return out, nil
+}
 
+// listAlerts lấy một trang cảnh báo và mã hoá JSON.
+func (h *Handler) listAlerts(r *http.Request) ([]byte, *apiError) {
+	q, apiErr := h.parseListQuery(r)
+	if apiErr != nil {
+		return nil, apiErr
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
 	// Hỏi dư một dòng: có nó thì còn trang sau, không cần câu đếm riêng.
-	alerts, err := h.alerts.List(ctx, after, limit+1)
+	alerts, err := h.alerts.List(ctx, q.status, q.after, q.limit+1)
 	if err != nil {
-		if errclass.Of(err) == errclass.Transient {
-			return nil, unavailable(err)
-		}
-		return nil, internalError(err)
+		return nil, h.storeError(r.Context(), err)
 	}
+	h.storeUp(true)
 	resp := alertsResponse{}
-	if len(alerts) > limit {
-		alerts = alerts[:limit]
-		last := alerts[limit-1]
-		if resp.NextCursor, err = h.cursors.encode(store.Position{CreatedAt: last.CreatedAt, AlertID: last.AlertID}, time.Now()); err != nil {
+	if len(alerts) > q.limit {
+		alerts = alerts[:q.limit]
+		last := alerts[q.limit-1]
+		if resp.NextCursor, err = h.cursors.encode(alert.Position{CreatedAt: last.CreatedAt, AlertID: last.ID}, q.status, time.Now()); err != nil {
 			return nil, internalError(err)
 		}
 	}
@@ -274,19 +323,27 @@ func (h *Handler) listAlerts(r *http.Request) ([]byte, *apiError) {
 	return body, nil
 }
 
-func internalError(cause error) *apiError {
-	return &apiError{
-		status: http.StatusInternalServerError, kind: contract.ProblemInternal,
-		title: "Lỗi nội bộ", detail: "Báo người vận hành kèm request_id", cause: cause,
+// storeError đổi lỗi của kho thành phản hồi: kho không tới được là 503, còn lại (thiếu bảng, câu
+// sai) là 500. requestCtx là ctx của yêu cầu: client bỏ đi thì lỗi là của client, không báo kho chết.
+func (h *Handler) storeError(requestCtx context.Context, err error) *apiError {
+	if errclass.Of(err) != errclass.Transient {
+		return internalError(err)
 	}
+	if requestCtx.Err() == nil {
+		h.storeUp(false)
+	}
+	return unavailable(err)
 }
 
+// writeProblem ghi thân lỗi RFC 9457 cùng các header mà mã trạng thái đó đòi.
 func writeProblem(w http.ResponseWriter, r *http.Request, requestID string, e *apiError) {
 	switch e.status {
 	case http.StatusUnauthorized:
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	case http.StatusMethodNotAllowed:
 		w.Header().Set("Allow", http.MethodGet)
+	case http.StatusServiceUnavailable:
+		w.Header().Set("Retry-After", retryAfter)
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(e.status)
@@ -300,56 +357,69 @@ func writeProblem(w http.ResponseWriter, r *http.Request, requestID string, e *a
 	}{e.kind, e.title, e.status, e.detail, r.URL.Path, requestID})
 }
 
-// alertsResponse và alertJSON là hợp đồng với client: thêm trường được, đổi hay bỏ trường thì sang
-// /v2. Tách khỏi store.Alert để đổi tên trong mã không đổi JSON.
+// alertsResponse, alertJSON và entityJSON là hợp đồng với client (testdata/alerts.golden.json):
+// thêm trường được, đổi hay bỏ trường thì sang /v2. Tách khỏi alert.Alert để đổi tên trong mã không
+// đổi JSON.
 type alertsResponse struct {
 	Alerts     []alertJSON `json:"alerts"`
 	NextCursor string      `json:"next_cursor"`
 }
 
 type alertJSON struct {
-	AlertID         string            `json:"alert_id"`
-	RuleID          string            `json:"rule_id"`
-	RuleVersion     int32             `json:"rule_version"`
-	RuleName        string            `json:"rule_name"`
-	Origin          string            `json:"origin"`
-	OriginRef       string            `json:"origin_ref"`
-	Severity        string            `json:"severity"`
-	RiskScore       int16             `json:"risk_score"`
-	EntityKey       string            `json:"entity_key"`
-	WindowStart     string            `json:"window_start"`
-	FirstEventTime  string            `json:"first_event_time"`
-	LastEventTime   string            `json:"last_event_time"`
-	EventCount      int64             `json:"event_count"`
-	HitCount        int32             `json:"hit_count"`
-	SampleEventIDs  []string          `json:"sample_event_ids"`
-	Fields          map[string]string `json:"fields"`
-	MITRETechniques []string          `json:"mitre_techniques"`
-	MITRETactics    []string          `json:"mitre_tactics"`
-	DetectedAt      string            `json:"detected_at"`
-	CreatedAt       string            `json:"created_at"`
-	UpdatedAt       string            `json:"updated_at"`
+	AlertID         string       `json:"alert_id"`
+	RuleID          string       `json:"rule_id"`
+	RuleVersion     int32        `json:"rule_version"`
+	RuleName        string       `json:"rule_name"`
+	Severity        string       `json:"severity"`
+	Status          alert.Status `json:"status"`
+	Verdict         *string      `json:"verdict"` // null khi chưa đóng
+	Note            string       `json:"note"`
+	Entity          []entityJSON `json:"entity"`
+	EntityTruncated bool         `json:"entity_truncated"`
+	WindowStart     string       `json:"window_start"`
+	WindowEnd       string       `json:"window_end"`
+	EventCount      int64        `json:"event_count"`
+	FirstEventTime  string       `json:"first_event_time"`
+	LastEventTime   string       `json:"last_event_time"`
+	SourceIDs       []string     `json:"source_ids"`
+	CreatedAt       string       `json:"created_at"`
+	UpdatedAt       string       `json:"updated_at"`
+	AcknowledgedAt  *string      `json:"acknowledged_at"` // null khi chưa nhận
+	ClosedAt        *string      `json:"closed_at"`       // null khi chưa đóng
 }
 
-// toJSON đổi một dòng của kho thành đối tượng JSON; thời điểm ở UTC, slice và map nil thành rỗng.
-func toJSON(a store.Alert) alertJSON {
+type entityJSON struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+}
+
+// toJSON đổi một cảnh báo thành đối tượng JSON; thời điểm ở UTC, slice nil thành rỗng.
+func toJSON(a alert.Alert) alertJSON {
 	at := func(v time.Time) string { return v.UTC().Format(timeFormat) }
-	fields := a.Fields
-	if fields == nil {
-		fields = map[string]string{}
+	optional := func(v time.Time) *string {
+		if v.IsZero() {
+			return nil
+		}
+		s := at(v)
+		return &s
+	}
+	entity := make([]entityJSON, len(a.Entity))
+	for i, e := range a.Entity {
+		entity[i] = entityJSON{Field: e.Name, Value: e.Value}
+	}
+	var verdict *string
+	if a.Verdict != "" {
+		verdict = &a.Verdict
 	}
 	return alertJSON{
-		AlertID: a.AlertID,
-		RuleID:  a.RuleID, RuleVersion: a.RuleVersion, RuleName: a.RuleName,
-		Origin: a.Origin, OriginRef: a.OriginRef, Severity: a.Severity.String(), RiskScore: a.RiskScore,
-		EntityKey: a.EntityKey, WindowStart: at(a.WindowStart),
-		FirstEventTime: at(a.FirstEventTime), LastEventTime: at(a.LastEventTime),
-		EventCount: a.EventCount, HitCount: a.HitCount,
+		AlertID: a.ID, RuleID: a.RuleID, RuleVersion: a.RuleVersion, RuleName: a.RuleName,
+		Severity: a.Severity.String(), Status: a.Status, Verdict: verdict, Note: a.Note,
+		Entity: entity, EntityTruncated: a.EntityTruncated,
+		WindowStart: at(a.WindowStart), WindowEnd: at(a.WindowEnd),
+		EventCount: a.EventCount, FirstEventTime: at(a.FirstEventTime), LastEventTime: at(a.LastEventTime),
 		// append vào slice rỗng: nil thành [] chứ không thành null.
-		SampleEventIDs:  append([]string{}, a.SampleEventIDs...),
-		Fields:          fields,
-		MITRETechniques: append([]string{}, a.MITRETechniques...),
-		MITRETactics:    append([]string{}, a.MITRETactics...),
-		DetectedAt:      at(a.DetectedAt), CreatedAt: at(a.CreatedAt), UpdatedAt: at(a.UpdatedAt),
+		SourceIDs: append([]string{}, a.SourceIDs...),
+		CreatedAt: at(a.CreatedAt), UpdatedAt: at(a.UpdatedAt),
+		AcknowledgedAt: optional(a.AcknowledgedAt), ClosedAt: optional(a.ClosedAt),
 	}
 }

@@ -1,0 +1,285 @@
+//go:build integration
+
+package alert_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+)
+
+// Seam: alert.Store trên PostgreSQL thật của lab, bằng đúng role siem_app (LLD 04 mục 3.4, 9).
+// Mỗi bài một database riêng đã migrate.
+
+// window là đầu cửa sổ của mọi lần phát trong các bài.
+var window = time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+
+// openStore dựng database đã migrate và trả Store dùng pool của siem_app, cùng DSN quản trị cho
+// những bài phải dựng trạng thái mà Store không tạo được.
+func openStore(t *testing.T) (*alert.Store, *pgxpool.Pool, logging.Secret) {
+	t.Helper()
+	admin := testkit.MigratedPostgres(t)
+	pool, err := pgdb.Open(t.Context(), testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword))
+	if err != nil {
+		t.Fatalf("mở pool bằng siem_app: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return alert.NewStore(pool), pool, admin
+}
+
+// firing trả một lần phát của luật dò mật khẩu trong cửa sổ window: n sự kiện của địa chỉ
+// 45.9.1.2 từ các nguồn sources.
+func firing(n int64, sources ...string) alert.Firing {
+	return alert.Firing{
+		RuleID: "do-mat-khau", RuleVersion: 1, RuleName: "Dò mật khẩu SSH", Severity: alert.SeverityHigh,
+		RuleQuery:   "class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip | where lan >= 10",
+		Entity:      []ids.EntityField{{Name: "src_endpoint.ip", Value: "45.9.1.2"}},
+		WindowStart: window, WindowEnd: window.Add(5 * time.Minute),
+		EventCount:     n,
+		FirstEventTime: window.Add(time.Minute), LastEventTime: window.Add(80 * time.Second),
+		SourceIDs: sources,
+	}
+}
+
+// record ghi f và dừng bài khi lỗi.
+func record(t *testing.T, s *alert.Store, f alert.Firing) (ids.AlertID, alert.Outcome) {
+	t.Helper()
+	id, outcome, err := s.Record(t.Context(), testkit.InstallID, f)
+	if err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	return id, outcome
+}
+
+// list trả mọi cảnh báo, mới tạo trước.
+func list(t *testing.T, s *alert.Store) []alert.Alert {
+	t.Helper()
+	alerts, err := s.List(t.Context(), "", alert.Position{}, 100)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	return alerts
+}
+
+// only trả cảnh báo duy nhất trong kho.
+func only(t *testing.T, s *alert.Store) alert.Alert {
+	t.Helper()
+	alerts := list(t, s)
+	if len(alerts) != 1 {
+		t.Fatalf("kho có %d cảnh báo, muốn 1", len(alerts))
+	}
+	return alerts[0]
+}
+
+// TestAlert_CountOnlyGrows_INV05: chạy lại cùng cửa sổ không tạo cảnh báo thứ hai, và số đếm chỉ
+// tăng. Đúng bốn lần ghi trong ví dụ của LLD 04 mục 3.4.
+func TestAlert_CountOnlyGrows_INV05(t *testing.T) {
+	t.Parallel()
+	s, _, _ := openStore(t)
+	var outcomes []alert.Outcome
+	var counts []int64
+	for _, f := range []alert.Firing{firing(12, "bastion"), firing(31, "bastion"), firing(31, "bastion"), firing(20, "web01")} {
+		_, outcome := record(t, s, f)
+		outcomes = append(outcomes, outcome)
+		counts = append(counts, only(t, s).EventCount)
+	}
+	if diff := cmp.Diff([]alert.Outcome{alert.Created, alert.Updated, alert.Unchanged, alert.Updated}, outcomes); diff != "" {
+		t.Errorf("kết quả từng lần ghi (-muốn +nhận):\n%s", diff)
+	}
+	if diff := cmp.Diff([]int64{12, 31, 31, 31}, counts); diff != "" {
+		t.Errorf("số đếm sau từng lần ghi (-muốn +nhận):\n%s", diff)
+	}
+
+	got := only(t, s)
+	got.CreatedAt, got.UpdatedAt = time.Time{}, time.Time{}
+	want := alert.Alert{
+		ID:     ids.NewAlertID(testkit.InstallID, "do-mat-khau", firing(0).Entity, window).String(),
+		RuleID: "do-mat-khau", RuleVersion: 1, RuleName: "Dò mật khẩu SSH", Severity: alert.SeverityHigh,
+		RuleQuery:   firing(0).RuleQuery,
+		Entity:      firing(0).Entity,
+		WindowStart: window, WindowEnd: window.Add(5 * time.Minute),
+		EventCount:     31,
+		FirstEventTime: window.Add(time.Minute), LastEventTime: window.Add(80 * time.Second),
+		SourceIDs: []string{"bastion", "web01"},
+		Status:    alert.StatusNew,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("cảnh báo (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// TestAlert_SourcesUnion: nguồn của các lần chạy được hợp lại, không lặp, xếp thứ tự; khoảng thời
+// gian của sự kiện chỉ rộng ra.
+func TestAlert_SourcesUnion(t *testing.T) {
+	t.Parallel()
+	s, _, _ := openStore(t)
+	record(t, s, firing(5, "web01", "bastion", "web01"))
+	if diff := cmp.Diff([]string{"bastion", "web01"}, only(t, s).SourceIDs); diff != "" {
+		t.Errorf("nguồn của lần ghi đầu (-muốn +nhận):\n%s", diff)
+	}
+
+	f := firing(3, "db01")
+	f.FirstEventTime, f.LastEventTime = window, window.Add(2*time.Minute)
+	if _, outcome := record(t, s, f); outcome != alert.Updated {
+		t.Errorf("lần ghi có nguồn mới = %v, muốn Updated", outcome)
+	}
+	got := only(t, s)
+	if diff := cmp.Diff([]string{"bastion", "db01", "web01"}, got.SourceIDs); diff != "" {
+		t.Errorf("nguồn sau khi hợp (-muốn +nhận):\n%s", diff)
+	}
+	if got.EventCount != 5 || !got.FirstEventTime.Equal(window) || !got.LastEventTime.Equal(window.Add(2*time.Minute)) {
+		t.Errorf("số đếm, đầu, cuối = %d %s %s; muốn 5 %s %s", got.EventCount, got.FirstEventTime, got.LastEventTime,
+			window, window.Add(2*time.Minute))
+	}
+}
+
+// TestAlert_NulInEntity_Nano9_T26: kẻ tấn công đặt NUL hay byte UTF-8 hỏng vào tên đăng nhập thì
+// cảnh báo vẫn lưu được (PostgreSQL từ chối hai thứ đó trong cột text), và khoá vẫn tính trên giá
+// trị gốc nên hai giá trị gốc khác nhau không gộp thành một cảnh báo.
+func TestAlert_NulInEntity_Nano9_T26(t *testing.T) {
+	t.Parallel()
+	s, _, _ := openStore(t)
+	entity := func(user string) []ids.EntityField { return []ids.EntityField{{Name: "user.name", Value: user}} }
+	var recorded []ids.AlertID
+	for _, user := range []string{"root\x00", "root\xff"} {
+		f := firing(12, "bastion")
+		f.Entity = entity(user)
+		id, outcome := record(t, s, f)
+		if outcome != alert.Created {
+			t.Errorf("ghi %q = %v, muốn Created", user, outcome)
+		}
+		if want := ids.NewAlertID(testkit.InstallID, f.RuleID, entity(user), window); id != want {
+			t.Errorf("mã của %q = %s, muốn %s (tính trên giá trị gốc)", user, id, want)
+		}
+		recorded = append(recorded, id)
+	}
+	if recorded[0] == recorded[1] {
+		t.Error("hai tên khác nhau cho cùng một cảnh báo")
+	}
+	alerts := list(t, s)
+	if len(alerts) != 2 {
+		t.Fatalf("kho có %d cảnh báo, muốn 2", len(alerts))
+	}
+	for _, a := range alerts {
+		if diff := cmp.Diff(entity("root\uFFFD"), a.Entity); diff != "" || a.EntityTruncated {
+			t.Errorf("thực thể lưu = %q, cắt %t; muốn root\uFFFD, không cắt", a.Entity, a.EntityTruncated)
+		}
+	}
+}
+
+// TestAlert_LongEntity: giá trị dài hơn 1.024 byte bị cắt đúng ranh giới ký tự và có cờ; hai giá
+// trị chỉ khác phần bị cắt vẫn là hai cảnh báo.
+func TestAlert_LongEntity(t *testing.T) {
+	t.Parallel()
+	s, _, _ := openStore(t)
+	// "é" chiếm byte 1.023 và 1.024 (đếm từ 0): cắt ở 1.024 byte sẽ xẻ đôi nó.
+	prefix := strings.Repeat("a", 1023) + "é"
+	for _, tail := range []string{"1", "2"} {
+		f := firing(12, "bastion")
+		f.Entity = []ids.EntityField{{Name: "user.name", Value: prefix + tail}, {Name: "src_endpoint.ip", Value: "45.9.1.2"}}
+		if _, outcome := record(t, s, f); outcome != alert.Created {
+			t.Errorf("đuôi %s = %v, muốn Created", tail, outcome)
+		}
+	}
+	alerts := list(t, s)
+	if len(alerts) != 2 {
+		t.Fatalf("kho có %d cảnh báo, muốn 2", len(alerts))
+	}
+	for _, a := range alerts {
+		long, ip := a.Entity[0], a.Entity[1]
+		if long.Value != strings.Repeat("a", 1023) || !utf8.ValidString(long.Value) || !a.EntityTruncated {
+			t.Errorf("giá trị lưu dài %d byte, cờ cắt %t; muốn 1023 byte chữ a, có cờ", len(long.Value), a.EntityTruncated)
+		}
+		if ip.Value != "45.9.1.2" || long.Name != "user.name" || ip.Name != "src_endpoint.ip" {
+			t.Errorf("thực thể = %v, muốn giữ thứ tự luật khai", a.Entity)
+		}
+	}
+}
+
+// TestList_StatusAndPosition: danh sách mới tạo trước, lọc theo trạng thái, và đi tiếp đúng sau
+// vị trí của trang trước.
+func TestList_StatusAndPosition(t *testing.T) {
+	t.Parallel()
+	s, _, admin := openStore(t)
+	var made []string
+	for _, ip := range []string{"45.9.1.1", "45.9.1.2", "45.9.1.3"} {
+		f := firing(12, "bastion")
+		f.Entity = []ids.EntityField{{Name: "src_endpoint.ip", Value: ip}}
+		id, _ := record(t, s, f)
+		made = append(made, id.String())
+	}
+	// Nhận và đóng thuộc ticket sau; đặt trạng thái bằng tài khoản quản trị.
+	conn, err := pgdb.Open(t.Context(), admin)
+	if err != nil {
+		t.Fatalf("mở pool quản trị: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Exec(t.Context(),
+		"UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now() WHERE alert_id = $1", made[1]); err != nil {
+		t.Fatalf("đặt trạng thái: %v", err)
+	}
+
+	pages := func(status alert.Status, limit int) [][]string {
+		var out [][]string
+		var after alert.Position
+		for range 5 {
+			alerts, err := s.List(t.Context(), status, after, limit)
+			if err != nil {
+				t.Fatalf("List(%q, %v): %v", status, after, err)
+			}
+			if len(alerts) == 0 {
+				break
+			}
+			var page []string
+			for _, a := range alerts {
+				page = append(page, a.ID)
+			}
+			out = append(out, page)
+			last := alerts[len(alerts)-1]
+			after = alert.Position{CreatedAt: last.CreatedAt, AlertID: last.ID}
+		}
+		return out
+	}
+	tests := []struct {
+		status alert.Status
+		want   [][]string
+	}{
+		{"", [][]string{{made[2], made[1]}, {made[0]}}},
+		{alert.StatusNew, [][]string{{made[2], made[0]}}},
+		{alert.StatusAcknowledged, [][]string{{made[1]}}},
+		{alert.StatusClosed, nil},
+	}
+	for _, tt := range tests {
+		if diff := cmp.Diff(tt.want, pages(tt.status, 2)); diff != "" {
+			t.Errorf("status %q (-muốn +nhận):\n%s", tt.status, diff)
+		}
+	}
+}
+
+// TestAppRole_CannotDeleteAlerts: tiến trình bị chiếm không xoá được cảnh báo, khoảng hở hay mốc
+// của luật, tức không xoá được dấu vết (LLD 04 mục 4).
+func TestAppRole_CannotDeleteAlerts(t *testing.T) {
+	t.Parallel()
+	_, app, _ := openStore(t)
+	for _, table := range []string{"alerts", "rule_state", "rule_gaps"} {
+		for _, stmt := range []string{"DELETE FROM siem." + table + " WHERE false", "TRUNCATE siem." + table} {
+			_, err := app.Exec(t.Context(), stmt)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+				t.Errorf("siem_app chạy %q: %v, muốn bị từ chối (42501)", stmt, err)
+			}
+		}
+	}
+}

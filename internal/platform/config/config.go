@@ -50,8 +50,8 @@ type Config struct {
 	StateDir string `koanf:"state_dir"`
 	// Ingest là phần của target ingest.
 	Ingest Ingest `koanf:"ingest"`
-	// Alertcase là phần của target alert-case.
-	Alertcase Alertcase `koanf:"alertcase"`
+	// API là phần của target api.
+	API API `koanf:"api"`
 	// Sink là phần của target event-sink.
 	Sink Sink `koanf:"sink"`
 }
@@ -184,17 +184,17 @@ type Ingest struct {
 	GatewayID string `koanf:"gateway_id"`
 }
 
-// Alertcase cấu hình target alert-case. APIToken bắt buộc khi chạy target này: thiếu
-// thì target báo lỗi ở New, tiến trình không khởi động.
-type Alertcase struct {
-	// ListenAddr là host:port của REST, mặc định 127.0.0.1:8086 (plan.md mục 7); trong Compose đặt
-	// ":8086". HTTP không TLS tới khi target api thay alert-case, nên không mở ra ngoài máy hay
-	// mạng nội bộ của Compose. Cổng bận thì target không khởi động.
+// API cấu hình target api. Token bắt buộc khi chạy target này: thiếu thì target báo lỗi ở New,
+// tiến trình không khởi động.
+type API struct {
+	// ListenAddr là host:port của REST, mặc định 127.0.0.1:8086 (plan.md mục 7). HTTP không TLS và
+	// token tĩnh đi ở dạng rõ, nên chỉ nhận localhost hay địa chỉ loopback (T-25, TD-04). Cổng bận
+	// thì target không khởi động.
 	ListenAddr string `koanf:"listen_addr"`
-	// APIToken là token tĩnh (TD-04), tối thiểu 32 ký tự: openssl rand -hex 32.
-	APIToken logging.Secret `koanf:"api_token"`
-	// PostgresDSN là DSN riêng cho alert-case; trống thì dùng postgres.dsn. Cả hai đăng nhập bằng
-	// role siem_app (ADR-0016).
+	// Token là token tĩnh (TD-04), tối thiểu 32 ký tự: openssl rand -hex 32.
+	Token logging.Secret `koanf:"token"`
+	// PostgresDSN là DSN riêng cho api; trống thì dùng postgres.dsn. Cả hai đăng nhập bằng role
+	// siem_app (ADR-0016).
 	PostgresDSN logging.Secret `koanf:"postgres_dsn"`
 }
 
@@ -259,9 +259,9 @@ var envKeys = map[string]string{
 	"SIEM_INGEST_TOTAL_QUEUE_BYTES": "ingest.total_queue_bytes",
 	"SIEM_INGEST_GATEWAY_ID":        "ingest.gateway_id",
 
-	"SIEM_ALERTCASE_LISTEN_ADDR":  "alertcase.listen_addr",
-	"SIEM_ALERTCASE_API_TOKEN":    "alertcase.api_token",
-	"SIEM_ALERTCASE_POSTGRES_DSN": "alertcase.postgres_dsn",
+	"SIEM_API_LISTEN_ADDR":  "api.listen_addr",
+	"SIEM_API_TOKEN":        "api.token",
+	"SIEM_API_POSTGRES_DSN": "api.postgres_dsn",
 
 	"SIEM_SINK_CLICKHOUSE_USER":     "sink.clickhouse_user",
 	"SIEM_SINK_CLICKHOUSE_PASSWORD": "sink.clickhouse_password",
@@ -280,7 +280,7 @@ var defaults = map[string]any{
 	"ingest.queue_bytes":       8 << 20,
 	"ingest.total_queue_bytes": 64 << 20,
 
-	"alertcase.listen_addr": "127.0.0.1:8086",
+	"api.listen_addr": "127.0.0.1:8086",
 
 	"clickhouse.database":  "siem",
 	"sink.clickhouse_user": "siem_writer",
@@ -422,8 +422,10 @@ func (c Config) validate() error {
 	case q > 0 && total > 0 && total/2 < q: // chia thay vì nhân đôi để không tràn số
 		errs = append(errs, fmt.Errorf("ingest.total_queue_bytes %d: must be at least twice ingest.queue_bytes %d, or one source can fill it", total, q))
 	}
-	if _, _, err := net.SplitHostPort(c.Alertcase.ListenAddr); err != nil {
-		errs = append(errs, fmt.Errorf("alertcase.listen_addr %q: want host:port", c.Alertcase.ListenAddr))
+	if host, _, err := net.SplitHostPort(c.API.ListenAddr); err != nil {
+		errs = append(errs, fmt.Errorf("api.listen_addr %q: want host:port", c.API.ListenAddr))
+	} else if !loopback(host) {
+		errs = append(errs, fmt.Errorf("api.listen_addr %q: the API has no TLS yet and only listens on localhost or a loopback address", c.API.ListenAddr))
 	}
 	if !topicPrefixRe.MatchString(c.Kafka.TopicPrefix) {
 		errs = append(errs, fmt.Errorf("kafka.topic_prefix %q: want at most 64 characters of A-Z a-z 0-9 . _ -", c.Kafka.TopicPrefix))

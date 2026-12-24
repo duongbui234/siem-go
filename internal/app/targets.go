@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 
-	"github.com/duongbui234/siem-go/internal/alertcase"
+	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/health"
@@ -34,9 +34,7 @@ func defaultTargets() []Target {
 			return []string{n.EventsNorm, n.EventsNormDLQ}
 		}},
 		{Name: "jobs", New: newIdle},
-		{Name: "alert-case", New: newAlertCase, Topics: func(n kafkax.Names) []string {
-			return []string{n.Alert}
-		}},
+		{Name: "api", New: newAPI},
 	}
 }
 
@@ -69,22 +67,18 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	}, d.Logger, d.Metrics)
 }
 
-// newAlertCase tạo target alert-case từ cấu hình chung.
-func newAlertCase(ctx context.Context, d Deps) (Service, error) {
-	c := d.Config.Alertcase
+// newAPI tạo target api từ cấu hình chung. api không dùng Kafka, chỉ PostgreSQL.
+func newAPI(ctx context.Context, d Deps) (Service, error) {
+	c := d.Config.API
 	dsn := c.PostgresDSN
 	if dsn == "" {
 		dsn = d.Config.Postgres.DSN
 	}
-	return alertcase.New(ctx, alertcase.Config{
-		Kafka:       d.Kafka("alert-case"),
+	return api.New(ctx, api.Config{
 		Install:     install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
-		Gate:        d.Gate("alert-case"),
-		Topic:       d.Topics.Alert,
-		Group:       d.Group(alertcase.Group),
 		PostgresDSN: dsn,
 		ListenAddr:  c.ListenAddr,
-		APIToken:    c.APIToken,
+		Token:       c.Token,
 	}, d.Logger, d.Metrics)
 }
 

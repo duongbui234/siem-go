@@ -1,0 +1,68 @@
+{
+  "alerts": [
+    {
+      "alert_id": "b2112e3434e29b0b33c4fd55bbdccb96a972e848b6f0e1d61592ef497eac352b",
+      "rule_id": "do-mat-khau",
+      "rule_version": 1,
+      "rule_name": "Dò mật khẩu SSH",
+      "severity": "high",
+      "status": "new",
+      "verdict": null,
+      "note": "",
+      "entity": [
+        {
+          "field": "src_endpoint.ip",
+          "value": "45.9.1.2"
+        }
+      ],
+      "entity_truncated": false,
+      "window_start": "2026-12-24T09:00:00.000Z",
+      "window_end": "2026-12-24T09:05:00.000Z",
+      "event_count": 31,
+      "first_event_time": "2026-12-24T09:01:00.000Z",
+      "last_event_time": "2026-12-24T09:01:20.000Z",
+      "source_ids": [
+        "bastion"
+      ],
+      "created_at": "2026-12-24T09:02:05.120Z",
+      "updated_at": "2026-12-24T09:02:05.120Z",
+      "acknowledged_at": null,
+      "closed_at": null
+    },
+    {
+      "alert_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "rule_id": "r",
+      "rule_version": 2,
+      "rule_name": "Đã đóng",
+      "severity": "info",
+      "status": "closed",
+      "verdict": "false_positive",
+      "note": "máy quét của mình",
+      "entity": [
+        {
+          "field": "user.name",
+          "value": "root"
+        },
+        {
+          "field": "src_endpoint.ip",
+          "value": ""
+        }
+      ],
+      "entity_truncated": true,
+      "window_start": "2026-12-24T09:00:00.000Z",
+      "window_end": "2026-12-24T09:05:00.000Z",
+      "event_count": 1,
+      "first_event_time": "2026-12-24T09:00:01.000Z",
+      "last_event_time": "2026-12-24T09:00:01.000Z",
+      "source_ids": [
+        "a",
+        "b"
+      ],
+      "created_at": "2026-12-24T09:02:00.000Z",
+      "updated_at": "2026-12-24T09:20:00.000Z",
+      "acknowledged_at": "2026-12-24T09:10:00.000Z",
+      "closed_at": "2026-12-24T09:20:00.000Z"
+    }
+  ],
+  "next_cursor": ""
+}

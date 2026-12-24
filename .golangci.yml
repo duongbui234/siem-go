@@ -186,14 +186,26 @@ linters:
             - github.com/duongbui234/siem-go/internal/platform
             - github.com/duongbui234/siem-go/internal/storage/chquery
             - github.com/duongbui234/siem-go/gen
-        alertcase:
-          files: ["**/internal/alertcase/**"]
+        # alert là nơi duy nhất chạm bảng cảnh báo: api và detect import nó, không ngược lại.
+        alert:
+          files: ["**/internal/alert/**"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
-              desc: "Alert & Case không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+              desc: "alert chỉ biết PostgreSQL và cách tính khoá: api, detect import nó, không ngược lại"
           allow:
-            - github.com/duongbui234/siem-go/internal/alertcase
+            - github.com/duongbui234/siem-go/internal/alert
+            - github.com/duongbui234/siem-go/internal/ids
+            - github.com/duongbui234/siem-go/internal/platform
+        api:
+          files: ["**/internal/api/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "api không import mã của target khác hay storage; app đưa hiện thực vào qua interface (F-01)"
+          allow:
+            - github.com/duongbui234/siem-go/internal/api
+            - github.com/duongbui234/siem-go/internal/alert
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform

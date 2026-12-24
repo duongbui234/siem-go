@@ -1,5 +1,7 @@
 # Bài 23. Trạng thái dùng chung: ai đọc, ai ghi
 
+> **Từ ticket 20 của giai đoạn 1:** gói `alertcase` và target `alert-case` đã gỡ. Chỗ bài nói `alert-case`, giờ đọc là `api`. Cách ghi cảnh báo hiện tại ở [bài 20](../giai-doan-1/20-giao-dich-va-upsert.md).
+
 ## 1. Ticket này làm gì
 
 Trước đây Kafka, ClickHouse hay PostgreSQL chết là `/readyz` trả 503. Ba bản siem-go dùng chung các hệ đó, nên cả ba rời cân bằng tải cùng lúc. Giờ `/readyz` chỉ 503 khi **chính tiến trình** không nhận việc được; hệ nào chết thì nằm trong thân và trong số đo `siem_dependency_up`. `alert-case` cũng không còn chết khi PostgreSQL chết lúc khởi động.

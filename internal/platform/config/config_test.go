@@ -24,7 +24,7 @@ func TestLoad(t *testing.T) {
 		Log:             config.Log{Level: "info"},
 		ShutdownTimeout: 30 * time.Second,
 		Ingest:          config.Ingest{HTTPAddr: "127.0.0.1:8444", SyslogTLSAddr: "127.0.0.1:6514", QueueBytes: 8 << 20, TotalQueueBytes: 64 << 20},
-		Alertcase:       config.Alertcase{ListenAddr: "127.0.0.1:8086"},
+		API:             config.API{ListenAddr: "127.0.0.1:8086"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
 		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
 	}
@@ -122,14 +122,14 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			name: "env của Alert & Case",
+			name: "env của target api",
 			env: []string{
-				"SIEM_ALERTCASE_LISTEN_ADDR=:8086", "SIEM_ALERTCASE_API_TOKEN=t0ken",
-				"SIEM_ALERTCASE_POSTGRES_DSN=postgres://siem_app:p@h/db",
+				"SIEM_API_LISTEN_ADDR=[::1]:9086", "SIEM_API_TOKEN=t0ken",
+				"SIEM_API_POSTGRES_DSN=postgres://siem_app:p@h/db",
 			},
 			want: func(c *config.Config) {
-				c.Alertcase = config.Alertcase{
-					ListenAddr: ":8086", APIToken: logging.Secret("t0ken"),
+				c.API = config.API{
+					ListenAddr: "[::1]:9086", Token: logging.Secret("t0ken"),
 					PostgresDSN: logging.Secret("postgres://siem_app:p@h/db"),
 				}
 			},
@@ -204,7 +204,9 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		},
 		{name: "mã bản cài không phải UUID", env: []string{"SIEM_INSTALL_ID=acme"}, wantKeys: []string{"install.id"}},
 		{name: "tải thiết kế không phải số", env: []string{"SIEM_INSTALL_DESIGN_EPS=nhiều"}, wantKeys: []string{"design_eps"}},
-		{name: "cổng REST thiếu cổng", env: []string{"SIEM_ALERTCASE_LISTEN_ADDR=localhost"}, wantKeys: []string{"alertcase.listen_addr"}},
+		{name: "cổng REST thiếu cổng", env: []string{"SIEM_API_LISTEN_ADDR=localhost"}, wantKeys: []string{"api.listen_addr"}},
+		{name: "REST nghe mọi địa chỉ khi chưa có TLS", env: []string{"SIEM_API_LISTEN_ADDR=:8086"}, wantKeys: []string{"api.listen_addr"}},
+		{name: "REST nghe địa chỉ mạng", env: []string{"SIEM_API_LISTEN_ADDR=10.0.0.5:8086"}, wantKeys: []string{"api.listen_addr"}},
 		{
 			name:     "nhiều trường sai cùng lúc",
 			env:      []string{"SIEM_LOG_LEVEL=loud", "SIEM_ADMIN_ADDR=x", "SIEM_SHUTDOWN_TIMEOUT=-1s"},
@@ -243,6 +245,8 @@ func TestLoad_UnknownKeyRejected(t *testing.T) {
 		{name: "khoá gõ sai", yaml: "ingest:\n  tls_crt: /c/ingest.crt\n", want: []string{`"ingest.tls_crt"`}},
 		// Khoá đã bỏ ở ticket 05: tệp cũ phải được báo, không được lặng lẽ bỏ qua.
 		{name: "khoá đã bỏ", yaml: "normalizer:\n  registry_file: /c/registry.yaml\n", want: []string{`"normalizer"`}},
+		{name: "mục alertcase đã đổi thành api", yaml: "alertcase:\n  api_token: x\n", want: []string{`"alertcase"`}},
+		{name: "api_token đã đổi thành token", yaml: "api:\n  api_token: x\n", want: []string{`"api.api_token"`}},
 		{name: "tệp nguồn đã bỏ của ingest", yaml: "ingest:\n  registry_file: /c/registry.yaml\n", want: []string{`"ingest.registry_file"`}},
 		{
 			// Khoá có giá trị mặc định mà viết hoa khác đi: tên đúng đã nằm trong cấu hình nên giá

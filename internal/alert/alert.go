@@ -1,0 +1,291 @@
+// Package alert là nơi duy nhất ghi và đọc bảng siem.alerts của PostgreSQL (LLD 04 mục 3.4). Bộ
+// chạy luật ghi cảnh báo qua Record, API đọc qua List. Cả database là của một bản cài (ADR-0036)
+// nên không câu lệnh nào lọc theo tổ chức.
+package alert
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/duongbui234/siem-go/internal/ids"
+)
+
+// maxValueLen là số byte tối đa của một giá trị thực thể được lưu (LLD 04 mục 5). Giá trị dài hơn
+// thì cắt: nó do người gửi log đặt, không trần thì một dòng log làm một cảnh báo nặng nhiều MiB.
+const maxValueLen = 1024
+
+// Severity là mức độ cảnh báo, cùng số với cột severity.
+type Severity int16
+
+// Các mức độ, thấp tới cao; 0 là chưa đặt.
+const (
+	SeverityInfo Severity = iota + 1
+	SeverityLow
+	SeverityMedium
+	SeverityHigh
+	SeverityCritical
+)
+
+// String trả tên của mức độ như JSON của API và tệp luật viết; số ngoài bảng ra "unknown".
+func (s Severity) String() string {
+	switch s {
+	case SeverityInfo:
+		return "info"
+	case SeverityLow:
+		return "low"
+	case SeverityMedium:
+		return "medium"
+	case SeverityHigh:
+		return "high"
+	case SeverityCritical:
+		return "critical"
+	default:
+		return "unknown"
+	}
+}
+
+// Status là trạng thái xử lý của một cảnh báo, cùng chữ với cột status.
+type Status string
+
+// Ba trạng thái: new → acknowledged → closed, hay new → closed.
+const (
+	StatusNew          Status = "new"
+	StatusAcknowledged Status = "acknowledged"
+	StatusClosed       Status = "closed"
+)
+
+// Valid báo s là một trong ba trạng thái.
+func (s Status) Valid() bool {
+	return s == StatusNew || s == StatusAcknowledged || s == StatusClosed
+}
+
+// Firing là kết quả của một cửa sổ cho một thực thể: đầu vào của Record. Mọi giá trị là giá trị
+// gốc; Record tự làm sạch bản lưu.
+type Firing struct {
+	RuleID      string
+	RuleVersion int32
+	RuleName    string
+	Severity    Severity
+	RuleQuery   string
+	// Entity là một hay hai trường thực thể theo thứ tự luật khai.
+	Entity      []ids.EntityField
+	WindowStart time.Time
+	WindowEnd   time.Time
+	// EventCount, FirstEventTime, LastEventTime, SourceIDs là của cả cửa sổ lúc tính, không phải
+	// của riêng phần mới.
+	EventCount     int64
+	FirstEventTime time.Time
+	LastEventTime  time.Time
+	SourceIDs      []string
+}
+
+// Outcome là kết quả của một lần Record.
+type Outcome int
+
+const (
+	// Created là cảnh báo mới.
+	Created Outcome = iota + 1
+	// Updated là cảnh báo đã có nhận số đếm lớn hơn hay nguồn mới.
+	Updated
+	// Unchanged là không có gì mới: cùng cửa sổ chạy lại.
+	Unchanged
+)
+
+// Alert là một dòng siem.alerts.
+type Alert struct {
+	ID          string // hex 64 ký tự (ids.AlertID)
+	RuleID      string
+	RuleVersion int32
+	RuleName    string
+	Severity    Severity
+	RuleQuery   string
+	// Entity là giá trị đã làm sạch và có thể đã cắt; khi đó EntityTruncated bật.
+	Entity          []ids.EntityField
+	EntityTruncated bool
+	WindowStart     time.Time
+	WindowEnd       time.Time
+	EventCount      int64
+	FirstEventTime  time.Time
+	LastEventTime   time.Time
+	SourceIDs       []string
+	Status          Status
+	Verdict         string // rỗng khi chưa đóng
+	Note            string
+	AcknowledgedAt  time.Time // zero khi chưa nhận
+	ClosedAt        time.Time // zero khi chưa đóng
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// DB là phần của pgx mà Store cần; *pgxpool.Pool và pgx.Tx đều thoả. Nhận giao dịch để bộ chạy
+// luật ghi cảnh báo cùng giao dịch với mốc của luật.
+type DB interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// Store đọc ghi cảnh báo. Dùng đồng thời được khi DB dùng đồng thời được (pool thì được, giao dịch
+// thì không).
+type Store struct{ db DB }
+
+// NewStore tạo Store trên db đã mở bằng role siem_app. Người gọi đóng db.
+func NewStore(db DB) *Store { return &Store{db: db} }
+
+// Số đếm chỉ tăng và khoảng thời gian chỉ rộng ra, nên lần chạy cũ hơn hay chạy bù không kéo cảnh
+// báo lùi lại (INV-05). WHERE bỏ qua lần ghi không có gì mới để updated_at không đổi vô cớ; dòng
+// bị bỏ qua thì câu không trả dòng nào. RETURNING old.* (PostgreSQL 18) phân biệt chèn mới với
+// cập nhật mà không cần câu đọc trước.
+const upsert = `
+INSERT INTO siem.alerts AS a (alert_id, rule_id, rule_version, rule_name, severity, rule_query,
+    entity_fields, entity_values, entity_truncated, window_start, window_end,
+    event_count, first_event_time, last_event_time, source_ids)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+ON CONFLICT (alert_id) DO UPDATE SET
+    event_count      = greatest(a.event_count, excluded.event_count),
+    first_event_time = least(a.first_event_time, excluded.first_event_time),
+    last_event_time  = greatest(a.last_event_time, excluded.last_event_time),
+    source_ids       = (SELECT array_agg(DISTINCT s ORDER BY s) FROM unnest(a.source_ids || excluded.source_ids) AS s),
+    updated_at       = now()
+WHERE excluded.event_count > a.event_count OR NOT excluded.source_ids <@ a.source_ids
+RETURNING old.alert_id IS NULL AS created`
+
+// Record ghi kết quả f của một cửa sổ và trả mã cảnh báo. Gọi lại với cùng đối số, kể cả sau lỗi
+// hay sau khi sập, cho cùng kết quả cuối, nên người gọi được thử lại thoải mái. Hai bên ghi cùng
+// cảnh báo cùng lúc thì bên sau chờ bên trước ở khoá chính.
+//
+// Mã tính trên giá trị thực thể gốc: hai giá trị chỉ khác ở phần bị làm sạch hay cắt đi vẫn là hai
+// cảnh báo. Giá trị sai ràng buộc của bảng (không nguồn nào, số đếm 0…) là lỗi của người gọi và
+// PostgreSQL từ chối.
+func (s *Store) Record(ctx context.Context, install uuid.UUID, f Firing) (ids.AlertID, Outcome, error) {
+	id := ids.NewAlertID(install, f.RuleID, f.Entity, f.WindowStart)
+	fields := make([]string, len(f.Entity))
+	values := make([]string, len(f.Entity))
+	var truncated bool
+	for i, e := range f.Entity {
+		v, cut := storable(e.Value)
+		fields[i], values[i] = e.Name, v
+		truncated = truncated || cut
+	}
+	sources := slices.Compact(slices.Sorted(slices.Values(f.SourceIDs)))
+
+	var created bool
+	err := s.db.QueryRow(ctx, upsert,
+		id.String(), f.RuleID, f.RuleVersion, f.RuleName, f.Severity, f.RuleQuery,
+		fields, values, truncated, f.WindowStart, f.WindowEnd,
+		f.EventCount, f.FirstEventTime, f.LastEventTime, sources,
+	).Scan(&created)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return id, Unchanged, nil
+	case err != nil:
+		return id, 0, fmt.Errorf("upsert alert: %w", err)
+	case created:
+		return id, Created, nil
+	default:
+		return id, Updated, nil
+	}
+}
+
+// storable đổi một giá trị thực thể thành thứ cột text của PostgreSQL nhận được: byte UTF-8 hỏng
+// và NUL thành U+FFFD (T-26), rồi cắt ở maxValueLen byte đúng ranh giới ký tự. truncated báo đã
+// cắt. Không làm thế thì kẻ tấn công đặt một NUL vào tên đăng nhập là cảnh báo về chính họ không
+// lưu được.
+func storable(v string) (stored string, truncated bool) {
+	v = strings.ReplaceAll(strings.ToValidUTF8(v, "\uFFFD"), "\x00", "\uFFFD")
+	if len(v) <= maxValueLen {
+		return v, false
+	}
+	cut := maxValueLen
+	for !utf8.RuneStart(v[cut]) {
+		cut--
+	}
+	return v[:cut], true
+}
+
+// Position là vị trí của một cảnh báo trong danh sách mới tạo trước. Giá trị zero là đầu danh sách.
+type Position struct {
+	CreatedAt time.Time
+	AlertID   string
+}
+
+// columns là các cột của một Alert, đúng thứ tự scanAlert đọc.
+const columns = `alert_id, rule_id, rule_version, rule_name, severity, rule_query,
+    entity_fields, entity_values, entity_truncated, window_start, window_end,
+    event_count, first_event_time, last_event_time, source_ids,
+    status, verdict, note, acknowledged_at, closed_at, created_at, updated_at`
+
+// Hai câu chứ không một câu tự bỏ qua bộ lọc khi không có status (kiểu OR): mỗi câu đi đúng chỉ
+// mục của nó.
+const (
+	listAll = `SELECT ` + columns + ` FROM siem.alerts
+WHERE (created_at, alert_id) < ($1, $2)
+ORDER BY created_at DESC, alert_id DESC
+LIMIT $3`
+	listByStatus = `SELECT ` + columns + ` FROM siem.alerts
+WHERE status = $4 AND (created_at, alert_id) < ($1, $2)
+ORDER BY created_at DESC, alert_id DESC
+LIMIT $3`
+)
+
+// List trả tối đa limit cảnh báo đứng sau vị trí after, mới tạo trước. status rỗng là mọi trạng
+// thái.
+func (s *Store) List(ctx context.Context, status Status, after Position, limit int) ([]Alert, error) {
+	from := pgtype.Timestamptz{Time: after.CreatedAt, Valid: true}
+	if after.CreatedAt.IsZero() {
+		from = pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}
+	}
+	query, args := listAll, []any{from, after.AlertID, limit}
+	if status != "" {
+		query, args = listByStatus, append(args, string(status))
+	}
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list alerts: %w", err)
+	}
+	alerts, err := pgx.CollectRows(rows, scanAlert)
+	if err != nil {
+		return nil, fmt.Errorf("list alerts: %w", err)
+	}
+	return alerts, nil
+}
+
+// scanAlert đọc một dòng có đúng các cột của columns.
+func scanAlert(row pgx.CollectableRow) (Alert, error) {
+	var (
+		a                      Alert
+		fields, values         []string
+		verdict                *string
+		acknowledged, closedAt *time.Time
+	)
+	err := row.Scan(&a.ID, &a.RuleID, &a.RuleVersion, &a.RuleName, &a.Severity, &a.RuleQuery,
+		&fields, &values, &a.EntityTruncated, &a.WindowStart, &a.WindowEnd,
+		&a.EventCount, &a.FirstEventTime, &a.LastEventTime, &a.SourceIDs,
+		&a.Status, &verdict, &a.Note, &acknowledged, &closedAt, &a.CreatedAt, &a.UpdatedAt)
+	if err != nil {
+		return Alert{}, err
+	}
+	// Ràng buộc của bảng giữ hai mảng bằng nhau về độ dài.
+	a.Entity = make([]ids.EntityField, len(fields))
+	for i := range fields {
+		a.Entity[i] = ids.EntityField{Name: fields[i], Value: values[i]}
+	}
+	if verdict != nil {
+		a.Verdict = *verdict
+	}
+	if acknowledged != nil {
+		a.AcknowledgedAt = *acknowledged
+	}
+	if closedAt != nil {
+		a.ClosedAt = *closedAt
+	}
+	return a, nil
+}

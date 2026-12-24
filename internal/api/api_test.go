@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -20,23 +22,24 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/duongbui234/siem-go/internal/alertcase/api"
-	"github.com/duongbui234/siem-go/internal/alertcase/store"
+	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// Seam: api.Handler với kho giả ở interface của gói api. SQL thật đã có ở test integration của
-// store và của target.
+// Seam: api.Handler với kho giả ở interface của gói api (LLD 04 mục 3.5). SQL thật đã có ở test
+// integration của gói alert và của target.
 
 const (
 	token   = "test-only-token-0123456789abcdef" // 32 ký tự
 	alertID = "b2112e3434e29b0b33c4fd55bbdccb96a972e848b6f0e1d61592ef497eac352b"
 )
 
-// fakeStore trả alerts theo đúng luật của store.List (đứng sau after, tối đa limit) và ghi lại
-// mọi lời gọi để test thấy kho có bị chạm hay không.
+// fakeStore trả alerts theo đúng luật của alert.Store.List (lọc theo trạng thái, đứng sau after, tối
+// đa limit) và ghi lại mọi lời gọi để test thấy kho có bị chạm hay không.
 type fakeStore struct {
-	alerts []store.Alert
+	alerts []alert.Alert // mới tạo trước
 	err    error
 	block  bool // chờ tới khi ctx hết hạn, như PostgreSQL treo
 	calls  []call
@@ -44,12 +47,14 @@ type fakeStore struct {
 
 // call là một lời gọi List mà kho giả nhận.
 type call struct {
-	After store.Position
-	Limit int
+	Status alert.Status
+	After  alert.Position
+	Limit  int
 }
 
-func (f *fakeStore) List(ctx context.Context, after store.Position, limit int) ([]store.Alert, error) {
-	f.calls = append(f.calls, call{after, limit})
+// List trả một trang của f.alerts, hay err, hay chờ ctx khi block.
+func (f *fakeStore) List(ctx context.Context, status alert.Status, after alert.Position, limit int) ([]alert.Alert, error) {
+	f.calls = append(f.calls, call{status, after, limit})
 	if f.block {
 		<-ctx.Done()
 		return nil, fmt.Errorf("list alerts: %w", ctx.Err())
@@ -60,27 +65,35 @@ func (f *fakeStore) List(ctx context.Context, after store.Position, limit int) (
 	rest := f.alerts
 	if !after.CreatedAt.IsZero() {
 		for i, a := range f.alerts {
-			if a.CreatedAt.Equal(after.CreatedAt) && a.AlertID == after.AlertID {
+			if a.CreatedAt.Equal(after.CreatedAt) && a.ID == after.AlertID {
 				rest = f.alerts[i+1:]
 			}
 		}
 	}
-	return rest[:min(limit, len(rest))], nil
+	var out []alert.Alert
+	for _, a := range rest {
+		if len(out) < limit && (status == "" || a.Status == status) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
-func newHandler(t *testing.T, f *fakeStore, edit ...func(*api.Config)) http.Handler {
+// newHandler dựng Handler trên kho giả f; edit đổi cấu hình trước khi dựng.
+func newHandler(t *testing.T, f *fakeStore, edit ...func(*api.HandlerConfig)) http.Handler {
 	t.Helper()
-	cfg := api.Config{Token: token, Alerts: f, Log: slog.New(slog.DiscardHandler)}
+	cfg := api.HandlerConfig{Token: token, Alerts: f, Log: slog.New(slog.DiscardHandler)}
 	for _, e := range edit {
 		e(&cfg)
 	}
-	h, err := api.New(cfg)
+	h, err := api.NewHandler(cfg)
 	if err != nil {
-		t.Fatalf("api.New: %v", err)
+		t.Fatalf("api.NewHandler: %v", err)
 	}
 	return h
 }
 
+// get gọi GET target với token đúng; edit đổi yêu cầu trước khi gửi.
 func get(t *testing.T, h http.Handler, target string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
@@ -93,6 +106,7 @@ func get(t *testing.T, h http.Handler, target string, edit ...func(*http.Request
 	return w
 }
 
+// problem là thân lỗi RFC 9457.
 type problem struct {
 	Type      string `json:"type"`
 	Title     string `json:"title"`
@@ -121,38 +135,47 @@ func wantProblem(t *testing.T, w *httptest.ResponseRecorder, status int, kind st
 	}
 }
 
-func sampleAlerts(n int) []store.Alert {
-	out := make([]store.Alert, n)
+// sampleAlerts trả n cảnh báo ở trạng thái new, mới tạo trước.
+func sampleAlerts(n int) []alert.Alert {
+	out := make([]alert.Alert, n)
 	for i := range out {
-		out[i] = store.Alert{
-			AlertID:   fmt.Sprintf("%064x", n-i),
-			Severity:  store.SeverityLow,
-			CreatedAt: time.Date(2026, 11, 25, 10, 0, 0, (n-i)*1000, time.UTC),
+		out[i] = alert.Alert{
+			ID:        fmt.Sprintf("%064x", n-i),
+			Severity:  alert.SeverityLow,
+			Status:    alert.StatusNew,
+			CreatedAt: time.Date(2026, 12, 24, 10, 0, 0, (n-i)*1000, time.UTC),
 		}
 	}
 	return out
 }
 
-// Phản hồi đúng từng byte ý nghĩa của ví dụ trong LLD 06-7 mục 3.2.
-func TestListAlerts_JSON(t *testing.T) {
+// hcm là múi giờ của máy phát triển: pgx trả giờ theo múi giờ máy, JSON vẫn phải là UTC.
+var hcm = time.FixedZone("+07", 7*3600)
+
+// TestAPI_Golden_F08: JSON của danh sách đúng từng byte với tệp đã commit. Đổi hay bỏ một trường là
+// phá hợp đồng với client; test này đỏ để người đổi thấy trước.
+func TestAPI_Golden_F08(t *testing.T) {
 	t.Parallel()
-	hcm := time.FixedZone("+07", 7*3600) // pgx trả giờ theo múi giờ máy; JSON vẫn phải là UTC
-	f := &fakeStore{alerts: []store.Alert{
+	at := func(h, m, s, ms int) time.Time { return time.Date(2026, 12, 24, h, m, s, ms*1_000_000, hcm) }
+	f := &fakeStore{alerts: []alert.Alert{
 		{
-			AlertID: alertID, RuleID: "ssh-bruteforce", RuleVersion: 3, RuleName: "SSH brute force",
-			Origin: "scheduled_rule", Severity: store.SeverityHigh, RiskScore: 60, EntityKey: "ip:45.9.1.2",
-			WindowStart:    time.Date(2026, 11, 25, 17, 0, 0, 0, hcm),
-			FirstEventTime: time.Date(2026, 11, 25, 17, 0, 3, 120_000_000, hcm),
-			LastEventTime:  time.Date(2026, 11, 25, 17, 1, 41, 0, hcm),
-			EventCount:     12, HitCount: 1,
-			SampleEventIDs:  []string{"675b1b9cc1722078e1e30a469d45718f"},
-			Fields:          map[string]string{"src_ip": "45.9.1.2"},
-			MITRETechniques: []string{"T1110"}, MITRETactics: []string{"TA0006"},
-			DetectedAt: time.Date(2026, 11, 25, 17, 2, 0, 0, hcm),
-			CreatedAt:  time.Date(2026, 11, 25, 17, 2, 0, 412_345_000, hcm),
-			UpdatedAt:  time.Date(2026, 11, 25, 17, 2, 0, 412_345_000, hcm),
+			ID: alertID, RuleID: "do-mat-khau", RuleVersion: 1, RuleName: "Dò mật khẩu SSH",
+			Severity: alert.SeverityHigh, RuleQuery: "class_uid=3002 | stats count() by src_endpoint.ip",
+			Entity:      []ids.EntityField{{Name: "src_endpoint.ip", Value: "45.9.1.2"}},
+			WindowStart: at(16, 0, 0, 0), WindowEnd: at(16, 5, 0, 0),
+			EventCount: 31, FirstEventTime: at(16, 1, 0, 0), LastEventTime: at(16, 1, 20, 0),
+			SourceIDs: []string{"bastion"}, Status: alert.StatusNew,
+			CreatedAt: at(16, 2, 5, 120), UpdatedAt: at(16, 2, 5, 120),
 		},
-		{AlertID: strings.Repeat("0", 64), Severity: store.SeverityInfo}, // mọi mảng nil
+		{
+			ID: strings.Repeat("0", 64), RuleID: "r", RuleVersion: 2, RuleName: "Đã đóng", Severity: alert.SeverityInfo,
+			Entity:          []ids.EntityField{{Name: "user.name", Value: "root"}, {Name: "src_endpoint.ip", Value: ""}},
+			EntityTruncated: true, WindowStart: at(16, 0, 0, 0), WindowEnd: at(16, 5, 0, 0), EventCount: 1,
+			FirstEventTime: at(16, 0, 1, 0), LastEventTime: at(16, 0, 1, 0), SourceIDs: []string{"a", "b"},
+			Status: alert.StatusClosed, Verdict: "false_positive", Note: "máy quét của mình",
+			AcknowledgedAt: at(16, 10, 0, 0), ClosedAt: at(16, 20, 0, 0),
+			CreatedAt: at(16, 2, 0, 0), UpdatedAt: at(16, 20, 0, 0),
+		},
 	}}
 	w := get(t, newHandler(t, f), "/v1/alerts")
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" {
@@ -161,36 +184,44 @@ func TestListAlerts_JSON(t *testing.T) {
 	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("Cache-Control = %q, muốn no-store", cc)
 	}
-	var got struct {
-		Alerts     []map[string]any `json:"alerts"`
-		NextCursor *string          `json:"next_cursor"`
+	var got bytes.Buffer
+	if err := json.Indent(&got, w.Body.Bytes(), "", "  "); err != nil {
+		t.Fatalf("JSON: %v: %s", err, w.Body)
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatalf("JSON: %v", err)
+	got.WriteByte('\n')
+	want, err := os.ReadFile("testdata/alerts.golden.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got.NextCursor == nil || *got.NextCursor != "" || len(got.Alerts) != 2 {
-		t.Fatalf("phản hồi = %s; muốn 2 cảnh báo, next_cursor rỗng", w.Body)
+	if diff := cmp.Diff(string(want), got.String()); diff != "" {
+		t.Errorf("JSON của danh sách (-tệp +nhận):\n%s", diff)
 	}
-	want := map[string]any{
-		"alert_id": alertID, "rule_id": "ssh-bruteforce", "rule_version": 3.0,
-		"rule_name": "SSH brute force", "origin": "scheduled_rule", "origin_ref": "", "severity": "high",
-		"risk_score": 60.0, "entity_key": "ip:45.9.1.2", "window_start": "2026-11-25T10:00:00.000Z",
-		"first_event_time": "2026-11-25T10:00:03.120Z", "last_event_time": "2026-11-25T10:01:41.000Z",
-		"event_count": 12.0, "hit_count": 1.0, "sample_event_ids": []any{"675b1b9cc1722078e1e30a469d45718f"},
-		"fields": map[string]any{"src_ip": "45.9.1.2"}, "mitre_techniques": []any{"T1110"},
-		"mitre_tactics": []any{"TA0006"}, "detected_at": "2026-11-25T10:02:00.000Z",
-		"created_at": "2026-11-25T10:02:00.412Z", "updated_at": "2026-11-25T10:02:00.412Z",
-	}
-	if diff := cmp.Diff(want, got.Alerts[0]); diff != "" {
-		t.Errorf("cảnh báo (-muốn +nhận):\n%s", diff)
-	}
-	for _, k := range []string{"sample_event_ids", "mitre_techniques", "mitre_tactics"} {
-		if v, ok := got.Alerts[1][k].([]any); !ok || len(v) != 0 {
-			t.Errorf("%s rỗng ra %v, muốn []", k, got.Alerts[1][k])
+}
+
+// TestAPI_EvilStrings_T04: giá trị do kẻ tấn công đặt đi tới client nguyên vẹn như dữ liệu JSON,
+// không thành HTML hay ký tự điều khiển trần, và trình duyệt được dặn không đoán kiểu nội dung.
+func TestAPI_EvilStrings_T04(t *testing.T) {
+	t.Parallel()
+	const evil = "<script>alert(1)</script>\x1b[31m\u2028\"}]\n&"
+	f := &fakeStore{alerts: sampleAlerts(1)}
+	f.alerts[0].Entity = []ids.EntityField{{Name: "user.name", Value: evil}}
+	w := get(t, newHandler(t, f), "/v1/alerts")
+	body := w.Body.Bytes()
+	for _, raw := range []string{"<", ">", "&", "\x1b", "\u2028"} {
+		if bytes.Contains(body, []byte(raw)) {
+			t.Errorf("thân phản hồi chứa %q trần: %q", raw, body)
 		}
 	}
-	if v, ok := got.Alerts[1]["fields"].(map[string]any); !ok || len(v) != 0 {
-		t.Errorf("fields rỗng ra %v, muốn {}", got.Alerts[1]["fields"])
+	var got struct {
+		Alerts []struct {
+			Entity []struct{ Value string }
+		}
+	}
+	if err := json.Unmarshal(body, &got); err != nil || len(got.Alerts) != 1 || got.Alerts[0].Entity[0].Value != evil {
+		t.Errorf("giải mã = %+v, %v; muốn đúng giá trị gốc", got, err)
+	}
+	if h := w.Header(); h.Get("Content-Type") != "application/json" || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("header = %v; muốn application/json và nosniff", h)
 	}
 }
 
@@ -251,6 +282,7 @@ func TestBearerSchemeCaseInsensitive(t *testing.T) {
 	}
 }
 
+// Tham số, đường dẫn và phương thức sai ra đúng mã lỗi và không chạm kho.
 func TestRejectsRequest(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -266,6 +298,10 @@ func TestRejectsRequest(t *testing.T) {
 		{"limit âm", "/v1/alerts?limit=-1", nil, 400, "invalid-parameter"},
 		{"limit 501", "/v1/alerts?limit=501", nil, 400, "invalid-parameter"},
 		{"query hỏng", "/v1/alerts?limit=%zz", nil, 400, "invalid-parameter"},
+		{"limit hai lần", "/v1/alerts?limit=1&limit=2", nil, 400, "invalid-parameter"},
+		{"status lạ", "/v1/alerts?status=open", nil, 400, "invalid-parameter"},
+		{"status rỗng", "/v1/alerts?status=", nil, 400, "invalid-parameter"},
+		{"tham số viết sai", "/v1/alerts?stauts=new", nil, 400, "invalid-parameter"},
 		{"con trỏ rác", "/v1/alerts?cursor=abc", nil, 400, "invalid-cursor"},
 		{"con trỏ không phải base64", "/v1/alerts?cursor=%21%21", nil, 400, "invalid-cursor"},
 		{"đường dẫn khác", "/v1/alerts/", nil, 404, "not-found"},
@@ -291,22 +327,26 @@ func TestRejectsRequest(t *testing.T) {
 	}
 }
 
-// Kho được hỏi dư một dòng so với limit, để biết còn trang sau mà không cần câu đếm riêng.
+// Bộ lọc status tới đúng kho, và kho được hỏi dư một dòng so với limit, để biết còn trang sau mà không cần câu đếm riêng.
 func TestListAlerts_AsksOneExtra(t *testing.T) {
 	t.Parallel()
-	for target, limit := range map[string]int{
-		"/v1/alerts":           50,
-		"/v1/alerts?limit=1":   1,
-		"/v1/alerts?limit=500": 500,
+	for target, want := range map[string]call{
+		"/v1/alerts":                       {Limit: 51},
+		"/v1/alerts?limit=1":               {Limit: 2},
+		"/v1/alerts?limit=500":             {Limit: 501},
+		"/v1/alerts?status=new":            {Status: alert.StatusNew, Limit: 51},
+		"/v1/alerts?status=acknowledged":   {Status: alert.StatusAcknowledged, Limit: 51},
+		"/v1/alerts?status=closed&limit=3": {Status: alert.StatusClosed, Limit: 4},
 	} {
 		f := &fakeStore{}
 		w := get(t, newHandler(t, f), target)
-		if diff := cmp.Diff([]call{{Limit: limit + 1}}, f.calls); w.Code != 200 || diff != "" {
+		if diff := cmp.Diff([]call{want}, f.calls); w.Code != 200 || diff != "" {
 			t.Errorf("GET %s = %d, lời gọi kho (-muốn +nhận):\n%s", target, w.Code, diff)
 		}
 	}
 }
 
+// page là phần của danh sách mà các bài phân trang cần.
 type page struct {
 	Alerts []struct {
 		AlertID string `json:"alert_id"`
@@ -314,6 +354,7 @@ type page struct {
 	NextCursor string `json:"next_cursor"`
 }
 
+// getPage đọc một trang và dừng bài khi không phải 200.
 func getPage(t *testing.T, h http.Handler, target string) page {
 	t.Helper()
 	w := get(t, h, target)
@@ -327,6 +368,7 @@ func getPage(t *testing.T, h http.Handler, target string) page {
 	return p
 }
 
+// Đi hết mọi trang bằng next_cursor được đúng mọi cảnh báo, mỗi cái một lần.
 func TestCursor_WalksAllPages(t *testing.T) {
 	t.Parallel()
 	f := &fakeStore{alerts: sampleAlerts(5)}
@@ -345,13 +387,32 @@ func TestCursor_WalksAllPages(t *testing.T) {
 	}
 	var want []string
 	for _, a := range f.alerts {
-		want = append(want, a.AlertID)
+		want = append(want, a.ID)
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("mọi trang (-muốn +nhận):\n%s", diff)
 	}
 	if len(f.calls) != 3 {
 		t.Errorf("kho bị hỏi %d lần, muốn 3 trang", len(f.calls))
+	}
+}
+
+// TestAPI_CursorOtherFilter: con trỏ gắn với bộ lọc đã sinh ra nó. Đem con trỏ của status=new sang
+// status khác sẽ lật trang từ một vị trí không có nghĩa, nên bị từ chối.
+func TestAPI_CursorOtherFilter(t *testing.T) {
+	t.Parallel()
+	h := newHandler(t, &fakeStore{alerts: sampleAlerts(3)})
+	filtered := url.QueryEscape(getPage(t, h, "/v1/alerts?status=new&limit=1").NextCursor)
+	unfiltered := url.QueryEscape(getPage(t, h, "/v1/alerts?limit=1").NextCursor)
+	if w := get(t, h, "/v1/alerts?status=new&cursor="+filtered); w.Code != http.StatusOK {
+		t.Errorf("con trỏ dùng lại đúng bộ lọc = %d, muốn 200", w.Code)
+	}
+	for _, target := range []string{
+		"/v1/alerts?status=closed&cursor=" + filtered,
+		"/v1/alerts?cursor=" + filtered,
+		"/v1/alerts?status=new&cursor=" + unfiltered,
+	} {
+		wantProblem(t, get(t, h, target), 400, "invalid-cursor")
 	}
 }
 
@@ -395,6 +456,8 @@ func TestCursor_Rejected(t *testing.T) {
 	})
 }
 
+// Lỗi của kho ra đúng mã: tạm thời thì 503 kèm Retry-After và báo kho chết, lỗi lập trình thì 500;
+// phản hồi không lộ lỗi nội bộ.
 func TestStoreErrors(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -403,17 +466,28 @@ func TestStoreErrors(t *testing.T) {
 		status int
 		kind   string
 		level  string
+		up     []bool // các lần báo trạng thái kho
 	}{
-		{"PostgreSQL không tới được", &net.OpError{Op: "dial", Err: errors.New("refused")}, 503, "unavailable", "WARN"},
-		{"thiếu bảng", &pgconn.PgError{Code: "42P01", Message: "relation secret_table does not exist"}, 500, "internal", "ERROR"},
+		{"PostgreSQL không tới được", &net.OpError{Op: "dial", Err: errors.New("refused")}, 503, "unavailable", "WARN", []bool{false}},
+		{"thiếu bảng", &pgconn.PgError{Code: "42P01", Message: "relation secret_table does not exist"}, 500, "internal", "ERROR", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var logs bytes.Buffer
-			h := newHandler(t, &fakeStore{err: tt.err}, func(c *api.Config) { c.Log = slog.New(slog.NewJSONHandler(&logs, nil)) })
+			var up []bool
+			h := newHandler(t, &fakeStore{err: tt.err}, func(c *api.HandlerConfig) {
+				c.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+				c.StoreUp = func(ok bool) { up = append(up, ok) }
+			})
 			w := get(t, h, "/v1/alerts")
 			wantProblem(t, w, tt.status, tt.kind)
+			if diff := cmp.Diff(tt.up, up); diff != "" {
+				t.Errorf("báo trạng thái kho (-muốn +nhận):\n%s", diff)
+			}
+			if got := w.Header().Get("Retry-After"); (got != "") != (tt.status == 503) {
+				t.Errorf("Retry-After = %q với %d", got, tt.status)
+			}
 			if strings.Contains(w.Body.String(), "secret_table") || strings.Contains(w.Body.String(), "refused") {
 				t.Errorf("phản hồi lộ lỗi nội bộ: %s", w.Body)
 			}
@@ -438,7 +512,7 @@ func TestStoreErrors(t *testing.T) {
 	t.Run("client đóng kết nối", func(t *testing.T) {
 		t.Parallel()
 		var logs bytes.Buffer
-		h := newHandler(t, &fakeStore{block: true}, func(c *api.Config) { c.Log = slog.New(slog.NewJSONHandler(&logs, nil)) })
+		h := newHandler(t, &fakeStore{block: true}, func(c *api.HandlerConfig) { c.Log = slog.New(slog.NewJSONHandler(&logs, nil)) })
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		get(t, h, "/v1/alerts", func(r *http.Request) { *r = *r.WithContext(ctx) })
@@ -448,13 +522,35 @@ func TestStoreErrors(t *testing.T) {
 	})
 }
 
+// Đọc được kho thì báo kho sống, để số đo dependency trở lại 1 sau sự cố.
+func TestStoreUpAfterSuccess(t *testing.T) {
+	t.Parallel()
+	var up []bool
+	h := newHandler(t, &fakeStore{}, func(c *api.HandlerConfig) { c.StoreUp = func(ok bool) { up = append(up, ok) } })
+	if w := get(t, h, "/v1/alerts"); w.Code != http.StatusOK || !slices.Equal(up, []bool{true}) {
+		t.Errorf("GET = %d, báo %v; muốn 200 và [true]", w.Code, up)
+	}
+}
+
+// Kho chưa được kiểm lúc khởi động thì 503 và không chạm kho.
+func TestNotReady(t *testing.T) {
+	t.Parallel()
+	f := &fakeStore{}
+	h := newHandler(t, f, func(c *api.HandlerConfig) { c.Ready = func() bool { return false } })
+	w := get(t, h, "/v1/alerts")
+	wantProblem(t, w, http.StatusServiceUnavailable, "unavailable")
+	if len(f.calls) != 0 || w.Header().Get("Retry-After") == "" {
+		t.Errorf("lời gọi kho %d, Retry-After %q", len(f.calls), w.Header().Get("Retry-After"))
+	}
+}
+
 // Mỗi yêu cầu một dòng log INFO đủ trường để truy vết; không có token (T-17), và request_id là
 // của server chứ không phải của client.
 func TestRequestLog_T17(t *testing.T) {
 	t.Parallel()
 	const wrong = "wrong-token-that-must-not-be-logged"
 	var logs bytes.Buffer
-	h := newHandler(t, &fakeStore{}, func(c *api.Config) { c.Log = slog.New(slog.NewJSONHandler(&logs, nil)) })
+	h := newHandler(t, &fakeStore{}, func(c *api.HandlerConfig) { c.Log = slog.New(slog.NewJSONHandler(&logs, nil)) })
 	forge := func(r *http.Request) { r.Header.Set("X-Request-Id", "client-forged"); r.RemoteAddr = "10.0.0.9:5555" }
 	ok := get(t, h, "/v1/alerts?limit=7", forge)
 	denied := get(t, h, "/v1/alerts", forge, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+wrong) })
@@ -493,21 +589,22 @@ func TestRequestLog_T17(t *testing.T) {
 	}
 }
 
-func TestNew_RejectsConfig(t *testing.T) {
+// Token sai dạng bị từ chối lúc dựng, lỗi nêu khoá cấu hình mà không lộ token.
+func TestNewHandler_RejectsConfig(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
-		edit func(*api.Config)
+		edit func(*api.HandlerConfig)
 		want string
 	}{
-		"không có token":        {func(c *api.Config) { c.Token = "" }, "api_token"},
-		"token 31 ký tự":        {func(c *api.Config) { c.Token = logging.Secret(token[:31]) }, "api_token"},
-		"token có khoảng trắng": {func(c *api.Config) { c.Token = token + "\n" }, "api_token"},
+		"không có token":        {func(c *api.HandlerConfig) { c.Token = "" }, "api.token"},
+		"token 31 ký tự":        {func(c *api.HandlerConfig) { c.Token = logging.Secret(token[:31]) }, "api.token"},
+		"token có khoảng trắng": {func(c *api.HandlerConfig) { c.Token = token + "\n" }, "api.token"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cfg := api.Config{Token: token, Alerts: &fakeStore{}, Log: slog.New(slog.DiscardHandler)}
+			cfg := api.HandlerConfig{Token: token, Alerts: &fakeStore{}, Log: slog.New(slog.DiscardHandler)}
 			tt.edit(&cfg)
-			_, err := api.New(cfg)
+			_, err := api.NewHandler(cfg)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("New = %v, muốn lỗi nêu %s", err, tt.want)
 			}

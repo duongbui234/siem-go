@@ -5,8 +5,11 @@ package pgmigrate_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
+	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
@@ -32,36 +35,65 @@ func passwords() map[string]logging.Secret {
 	return map[string]logging.Secret{"siem_app": labPassword}
 }
 
-// TestUpTwiceDownUp: lên, chạy lại từng tệp lần hai, xuống từng bước, lên lại trên database rỗng.
+// siemFiles là các tệp của schema siem theo thứ tự phiên bản.
+var siemFiles = []string{"00001_quyen.sql", "00002_canh_bao.sql", "00003_nguon.sql", "00004_canh_bao_luat.sql"}
+
+// upTo trả bộ migration chỉ gồm bootstrap.sql và n tệp đầu của schema siem, để dựng database ở
+// đúng phiên bản n mà pgmigrate không có lệnh "up tới phiên bản".
+func upTo(t *testing.T, n int) fstest.MapFS {
+	t.Helper()
+	names := []string{"bootstrap.sql"}
+	for _, f := range siemFiles[:n] {
+		names = append(names, "siem/"+f)
+	}
+	out := fstest.MapFS{}
+	for _, name := range names {
+		b, err := fs.ReadFile(migrations.Postgres(), name)
+		if err != nil {
+			t.Fatalf("đọc %s: %v", name, err)
+		}
+		out[name] = &fstest.MapFile{Data: b}
+	}
+	return out
+}
+
+// TestUpTwiceDownUp: chạy lại từng tệp lần hai ngay sau lần đầu (06-1 mục 8), xuống từng bước, lên
+// lại trên database rỗng. Chạy lại một tệp cũ sau khi tệp mới đã đổi lược đồ thì không phải tình
+// huống có thật: goose chạy mỗi tệp và ghi phiên bản trong cùng một giao dịch.
 func TestUpTwiceDownUp(t *testing.T) {
 	dsn, _ := testkit.PostgresDatabase(t)
 	testkit.LockPostgresRoles(t)
 	ctx := t.Context()
 	fsys := migrations.Postgres()
-	want := map[string]int64{"siem": 3}
+	want := map[string]int64{"siem": int64(len(siemFiles))}
 
+	conn := connect(t, dsn)
+	for n := 1; n <= len(siemFiles); n++ {
+		if _, err := pgmigrate.Up(ctx, dsn, upTo(t, n), passwords(), discard); err != nil {
+			t.Fatalf("Up tới %s: %v", siemFiles[n-1], err)
+		}
+		// Xoá dấu phiên bản để goose chạy lại đúng tệp cuối.
+		if _, err := conn.Exec(ctx, "DELETE FROM siem.goose_db_version WHERE version_id = $1", n); err != nil {
+			t.Fatalf("xoá phiên bản %d: %v", n, err)
+		}
+		if _, err := pgmigrate.Up(ctx, dsn, upTo(t, n), passwords(), discard); err != nil {
+			t.Fatalf("chạy lại %s: %v", siemFiles[n-1], err)
+		}
+	}
+	// Bộ thật trùng với các tệp đã kể: thêm tệp mới mà quên siemFiles thì bài này đỏ.
 	got, err := pgmigrate.Up(ctx, dsn, fsys, passwords(), discard)
 	if err != nil {
-		t.Fatalf("Up lần 1: %v", err)
+		t.Fatalf("Up bộ thật: %v", err)
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("phiên bản sau Up (-muốn +nhận):\n%s", diff)
-	}
-
-	// Mỗi tệp chạy hai lần không lỗi (06-1 mục 8): xoá dấu phiên bản để goose chạy lại tệp.
-	conn := connect(t, dsn)
-	if _, err := conn.Exec(ctx, "DELETE FROM siem.goose_db_version WHERE version_id > 0"); err != nil {
-		t.Fatalf("xoá phiên bản: %v", err)
-	}
-	if _, err := pgmigrate.Up(ctx, dsn, fsys, passwords(), discard); err != nil {
-		t.Fatalf("Up lần 2 (chạy lại mọi tệp): %v", err)
 	}
 
 	got, err = pgmigrate.Down(ctx, dsn, fsys, discard)
 	if err != nil {
 		t.Fatalf("Down: %v", err)
 	}
-	if diff := cmp.Diff(map[string]int64{"siem": 2}, got); diff != "" {
+	if diff := cmp.Diff(map[string]int64{"siem": want["siem"] - 1}, got); diff != "" {
 		t.Errorf("phiên bản sau Down (-muốn +nhận):\n%s", diff)
 	}
 	// Mỗi lần Down gỡ một phiên bản: gỡ tới khi về 0, và gỡ tiếp khi đã ở 0 không lỗi.
@@ -79,6 +111,40 @@ func TestUpTwiceDownUp(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("phiên bản sau Up lại (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// TestMigration00004_RefusesOldAlerts: bảng cảnh báo cũ còn dòng nào thì 00004 từ chối chạy, không
+// xoá mất; bảng cũ và dòng của nó còn nguyên, và chạy được sau khi người vận hành dọn.
+func TestMigration00004_RefusesOldAlerts(t *testing.T) {
+	dsn, _ := testkit.PostgresDatabase(t)
+	testkit.LockPostgresRoles(t)
+	ctx := t.Context()
+	if _, err := pgmigrate.Up(ctx, dsn, upTo(t, 3), passwords(), discard); err != nil {
+		t.Fatalf("Up tới 3: %v", err)
+	}
+	conn := connect(t, dsn)
+	if _, err := conn.Exec(ctx, `INSERT INTO siem.alerts (alert_id, rule_id, rule_version, rule_name, origin, severity,
+		entity_key, window_start, first_event_time, last_event_time, event_count, detected_at)
+		VALUES (repeat('a', 64), 'r', 1, 'r', 'scheduled_rule', 3, 'ip:45.9.1.2', now(), now(), now(), 1, now())`); err != nil {
+		t.Fatalf("ghi một cảnh báo cũ: %v", err)
+	}
+
+	_, err := pgmigrate.Up(ctx, dsn, migrations.Postgres(), passwords(), discard)
+	if err == nil || !strings.Contains(err.Error(), "siem.alerts holds rows") {
+		t.Fatalf("Up trên bảng cũ có dòng = %v, muốn từ chối", err)
+	}
+	var rows int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM siem.alerts WHERE origin = 'scheduled_rule'").Scan(&rows); err != nil || rows != 1 {
+		t.Errorf("bảng cũ sau khi từ chối: %d dòng, %v; muốn còn 1", rows, err)
+	}
+
+	if _, err := conn.Exec(ctx, "DELETE FROM siem.alert_signals; DELETE FROM siem.alerts"); err != nil {
+		t.Fatalf("dọn bảng cũ: %v", err)
+	}
+	got, err := pgmigrate.Up(ctx, dsn, migrations.Postgres(), passwords(), discard)
+	if err != nil || got["siem"] != 4 {
+		t.Errorf("Up sau khi dọn = %v, %v; muốn phiên bản 4", got, err)
 	}
 }
 
@@ -105,7 +171,7 @@ func TestAppRole_CannotChangeSchema_T12(t *testing.T) {
 	}{
 		{stmt: "SELECT install_id, profile FROM siem.install"},
 		{stmt: "SELECT * FROM siem.alerts"},
-		{stmt: "DELETE FROM siem.alerts WHERE false"},
+		{stmt: "DELETE FROM siem.alerts WHERE false", denied: true},
 		{stmt: "UPDATE siem.install SET profile = 'single'", denied: true},
 		{stmt: "DELETE FROM siem.install", denied: true},
 		{stmt: "INSERT INTO siem.install (install_id, profile) VALUES (gen_random_uuid(), 'lab')", denied: true},

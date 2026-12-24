@@ -3,7 +3,7 @@
 // Mã đứng trong mọi định danh và mọi bản ghi, nên hai tiến trình chạy nhầm mã sẽ ghi dữ liệu không
 // ai ghép lại được. Vì vậy mã nằm ở ba chỗ (cấu hình, PostgreSQL, kho) và chương trình từ chối chạy
 // khi chúng lệch nhau. Gói này giữ kiểu dùng chung và phần đọc ghi PostgreSQL; config dùng nó để
-// kiểm cấu hình, siemctl ghi nó lúc cài, alert-case so lại lúc khởi động.
+// kiểm cấu hình, siemctl ghi nó lúc cài, api so lại lúc khởi động.
 package install
 
 import (

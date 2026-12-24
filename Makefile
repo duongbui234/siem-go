@@ -157,7 +157,7 @@ LAB_CERTS = deploy/lab/certs
 LAB_RUN_ENV = \
 	SIEM_SINK_CLICKHOUSE_PASSWORD="$${SIEM_SINK_CLICKHOUSE_PASSWORD:-lab-only-clickhouse}" \
 	SIEM_POSTGRES_DSN="$${SIEM_POSTGRES_DSN:-postgres://siem_app:lab-only-postgres@localhost:5433/siem?sslmode=disable}" \
-	SIEM_ALERTCASE_API_TOKEN="$${SIEM_ALERTCASE_API_TOKEN:-lab-only-alert-api-token-0123456789}" \
+	SIEM_API_TOKEN="$${SIEM_API_TOKEN:-lab-only-alert-api-token-0123456789}" \
 	SIEM_INGEST_TLS_CERT="$${SIEM_INGEST_TLS_CERT:-$(LAB_CERTS)/ingest.crt}" \
 	SIEM_INGEST_TLS_KEY="$${SIEM_INGEST_TLS_KEY:-$(LAB_CERTS)/ingest.key}" \
 	SIEM_INGEST_CLIENT_CA="$${SIEM_INGEST_CLIENT_CA:-$(LAB_CERTS)/ca.crt}"

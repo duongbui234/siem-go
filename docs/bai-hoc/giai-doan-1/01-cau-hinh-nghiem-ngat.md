@@ -13,6 +13,8 @@ jobs
 normalizer
 ```
 
+Đó là kết quả lúc làm ticket 01. Từ ticket 20, `alert-case` đã thành `api` ([bài 20](20-giao-dich-va-upsert.md)).
+
 ## 2. Đi theo một đầu vào
 
 Tệp cấu hình của một người chưa biết tên khoá đã đổi, lại gõ thiếu một chữ:

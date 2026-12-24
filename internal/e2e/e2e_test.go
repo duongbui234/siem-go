@@ -27,7 +27,6 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 
-	"github.com/duongbui234/siem-go/internal/alertcase"
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	pinstall "github.com/duongbui234/siem-go/internal/platform/install"
@@ -288,14 +287,13 @@ func newInstall(t *testing.T) *install {
 		"SIEM_INGEST_CLIENT_CA=" + in.pki.CAFile,
 		"SIEM_STATE_DIR=" + t.TempDir(),
 		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
-		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
-		"SIEM_ALERTCASE_API_TOKEN=integration-only-token-0123456789ab",
-		"SIEM_ALERTCASE_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
+		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_API_TOKEN=integration-only-token-0123456789ab",
 	}
 	// Nhóm đọc không xoá được khi còn thành viên, nên đăng ký trước start: chạy sau khi app đã tắt.
 	t.Cleanup(func() {
 		groups := []string{
-			kafkax.Group(in.prefix, normalize.Group), kafkax.Group(in.prefix, sink.Group), kafkax.Group(in.prefix, alertcase.Group),
+			kafkax.Group(in.prefix, normalize.Group), kafkax.Group(in.prefix, sink.Group),
 		}
 		if _, err := testkit.Admin(t).DeleteGroups(context.Background(), groups...); err != nil {
 			t.Logf("xoá nhóm đọc: %v", err)

@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 20):** cấu hình từ chối `api.listen_addr` không phải loopback; tham số lặp cũng là 400; 503 kèm `Retry-After: 5`; `api` báo PostgreSQL sống hay chết theo từng lần đọc (mục 3.5).
+
 **Thay đổi 25/12/2026 (ticket 19):** đường đứt giữa một khối kết quả là lỗi tạm thời, không phải lỗi lập trình (mục 3.2); `siemctl query` có `-config`, `-to` mặc định là bây giờ, cắt 100 dòng lúc in chứ không lúc tính (mục 3.3).
 
 **Thay đổi 25/12/2026 (ticket 18):** bản trùng có thể mang giờ khác nhau, nên đường Go cũng tính giờ đầu, giờ cuối trên mọi bản; câu quét chỉ `LIMIT 1 BY event_id` khi vừa là danh sách vừa lọc đúng hẳn; `type_uid >` và `>=` chặn thêm số quá 15 chữ số (mục 3.2); bài so hai đường đối chiếu cả hai với bộ tính Go trên dữ liệu trong bộ nhớ (mục 9).
@@ -392,11 +394,11 @@ Gói mới `internal/api`, chuyển từ `internal/alertcase/api`. Target `api` 
  "acknowledged_at":null,"closed_at":null}
 ```
 
-- **Xác thực** giữ nguyên: một token tĩnh ≥ 32 ký tự, so băm trong thời gian không đổi, kiểm trước mọi thứ, chỉ nghe loopback (T-25, TD-04). Cấu hình: `api.listen_addr` (mặc định `127.0.0.1:8086`), `api.token`, `api.postgres_dsn`; biến `SIEM_API_*`.
+- **Xác thực** giữ nguyên: một token tĩnh ≥ 32 ký tự, so băm trong thời gian không đổi, kiểm trước mọi thứ, chỉ nghe loopback (T-25, TD-04): cấu hình từ chối địa chỉ khác, vì chưa có TLS. Cấu hình: `api.listen_addr` (mặc định `127.0.0.1:8086`), `api.token`, `api.postgres_dsn`; biến `SIEM_API_*`.
 - **Con trỏ** giữ dạng cũ (hạn, vị trí, HMAC, sống 1 giờ), và HMAC thêm bộ lọc `status`, nên con trỏ của `status=new` không dùng được cho `status=closed`.
-- Tham số lạ 400; thân `close` tối đa 8 KiB, `note` 4 KiB, trường lạ 400.
+- Tham số lạ hay lặp 400; thân `close` tối đa 8 KiB, `note` 4 KiB, trường lạ 400.
 - Lỗi theo `problem+json`; thêm `urn:siem:problem:conflict`. Mọi phản hồi có `X-Content-Type-Options: nosniff` và `Cache-Control: no-store`.
-- PostgreSQL chết: từng yêu cầu nhận 503 kèm `Retry-After`; `/readyz` vẫn 200 (ADR-0029).
+- PostgreSQL chết: từng yêu cầu nhận 503 kèm `Retry-After: 5`; `/readyz` vẫn 200 (ADR-0029), thân ghi `"postgres":"down"` theo lần đọc gần nhất.
 
 ### 3.6 Gỡ `alertcase`
 

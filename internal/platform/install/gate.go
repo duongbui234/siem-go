@@ -26,7 +26,7 @@ func (e *MismatchError) Error() string {
 type Counter interface{ Inc() }
 
 // Gate kiểm mã bản cài của từng bản ghi đọc từ Kafka. Bên đọc nào cũng dùng nó: normalizer,
-// event-sink, alert-case. Không đổi sau khi tạo, nên dùng chung giữa nhiều goroutine được.
+// event-sink. Không đổi sau khi tạo, nên dùng chung giữa nhiều goroutine được.
 type Gate struct {
 	id       uuid.UUID
 	accept   []uuid.UUID

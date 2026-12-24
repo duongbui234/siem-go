@@ -465,21 +465,25 @@ func TestRun_NormalizerWithoutSnapshotConfigFails(t *testing.T) {
 	}
 }
 
-// Alert & Case thiếu cấu hình thì không khởi động, và lỗi nêu mọi trường thiếu một lượt.
-func TestRun_AlertCaseWithoutConfigFails(t *testing.T) {
+// api thiếu cấu hình thì không khởi động, và lỗi nêu mọi trường thiếu một lượt. api không dùng
+// Kafka nên không đòi broker.
+func TestRun_APIWithoutConfigFails(t *testing.T) {
 	t.Parallel()
-	err := app.Run(t.Context(), []string{"-target=alert-case"}, withInstall(), io.Discard,
+	err := app.Run(t.Context(), []string{"-target=api"}, withInstall(), io.Discard,
 		app.WithListen(func(string) (net.Listener, error) {
 			t.Errorf("cổng quản trị được mở dù target không tạo được")
 			return newPipeListener(), nil
 		}))
 	if err == nil || app.ExitCode(err) != 1 {
-		t.Fatalf("Run(-target=alert-case, không cấu hình) = %v (mã %d), muốn lỗi mã 1", err, app.ExitCode(err))
+		t.Fatalf("Run(-target=api, không cấu hình) = %v (mã %d), muốn lỗi mã 1", err, app.ExitCode(err))
 	}
-	for _, field := range []string{"kafka.brokers", "postgres_dsn", "api_token"} {
+	for _, field := range []string{"api.postgres_dsn", "api.token"} {
 		if !strings.Contains(err.Error(), field) {
 			t.Errorf("lỗi %q không nêu %s", err, field)
 		}
+	}
+	if strings.Contains(err.Error(), "kafka") {
+		t.Errorf("lỗi %q đòi Kafka, mà api không dùng", err)
 	}
 }
 
@@ -490,7 +494,7 @@ func TestRun_ListTargets(t *testing.T) {
 	if err := app.Run(t.Context(), []string{"-list-targets"}, []string{"SIEM_LOG_LEVEL=loud"}, &out); err != nil {
 		t.Fatalf("Run(-list-targets) = %v", err)
 	}
-	want := "alert-case\nevent-sink\ningest\njobs\nnormalizer\n"
+	want := "api\nevent-sink\ningest\njobs\nnormalizer\n"
 	if diff := cmp.Diff(want, out.String()); diff != "" {
 		t.Errorf("Run(-list-targets) (-muốn +nhận):\n%s", diff)
 	}

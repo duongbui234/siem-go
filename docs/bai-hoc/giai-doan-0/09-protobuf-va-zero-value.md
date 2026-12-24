@@ -1,12 +1,14 @@
 # Bài 09: Mã sinh từ protobuf, zero value, `errors.As`
 
+> **Từ ticket 20 của giai đoạn 1:** gói `alertcase` và target `alert-case` đã gỡ. Phần nói về chúng trong bài mô tả mã ở commit `bd56294`. Cách ghi cảnh báo hiện tại ở [bài 20](../giai-doan-1/20-giao-dich-va-upsert.md).
+
 ## 1. Ticket này làm gì
 
 Mỗi bản ghi trên Kafka giờ mang hai trường mới: `install_id` (bản cài nào ghi nó) và `source_auth` (nguồn được xác thực bằng gì). Bên đọc (`normalizer`, `event-sink`, `alert-case`) gặp mã của bản cài khác thì **dừng**, không ghi gì, không commit. Khai mã đó ở `install.accept_ids` thì chạy tiếp và đọc đủ.
 
 ```sh
 make lab-up
-go test -count=1 -tags integration -run InstallMismatch ./internal/e2e/ ./internal/sink/ ./internal/alertcase/
+go test -count=1 -tags integration -run InstallMismatch ./internal/e2e/ ./internal/sink/
 ```
 
 Lỗi người vận hành thấy:

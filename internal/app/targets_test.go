@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/duongbui234/siem-go/internal/alertcase"
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/sink"
@@ -20,8 +19,8 @@ import (
 // Tên ở đây chép từ LLD 03 mục 3.1.
 func TestConsumerGroups_Frozen(t *testing.T) {
 	t.Parallel()
-	got := []string{normalize.Group, sink.Group, alertcase.Group}
-	want := []string{"normalizer", "event-sink", "alert-case"}
+	got := []string{normalize.Group, sink.Group}
+	want := []string{"normalizer", "event-sink"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("tên nhóm đọc (-muốn +nhận):\n%s", diff)
 	}
