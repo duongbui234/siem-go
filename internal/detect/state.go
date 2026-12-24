@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/ids"
 )
 
 // RuleRef là một luật mà tiến trình này cầm: mã và số bản.
@@ -45,26 +49,46 @@ type StateStore interface {
 	// Renew gia hạn quyền; held = false khi quyền đã sang tay khác.
 	Renew(ctx context.Context, l Lease) (held bool, err error)
 	// Commit ghi kết quả, dời mốc, hẹn lần sau sau next và nhả quyền, trong một giao dịch; held =
-	// false khi quyền đã sang tay khác hay mốc đã đổi, và khi đó không gì được ghi.
-	Commit(ctx context.Context, l Lease, res Result, next time.Duration) (held bool, err error)
+	// false khi quyền đã sang tay khác hay mốc đã đổi, và khi đó không gì được ghi. written nói lần
+	// ghi này đã thêm hay đổi gì, cho log và metric.
+	Commit(ctx context.Context, l Lease, res Result, next time.Duration) (written Written, held bool, err error)
 	// Release nhả quyền và xoá dấu mà không dời mốc, hẹn lần sau sau next. lastError rỗng thì giữ
 	// lỗi đang ghi. Quyền đã sang tay khác thì không làm gì.
 	Release(ctx context.Context, l Lease, next time.Duration, lastError string) error
 }
 
+// Written là những gì một lần Commit đã đổi trong database.
+type Written struct {
+	Alerts []Recorded // cảnh báo mới hay được cập nhật; lần chạy lại không đổi gì thì không có mặt
+	Gaps   []Gap      // khoảng hở chưa từng được ghi
+}
+
+// Recorded là một cảnh báo mà lần ghi đã tạo hay cập nhật.
+type Recorded struct {
+	ID      ids.AlertID
+	Outcome alert.Outcome
+}
+
 // DB là phần của *pgxpool.Pool (hay *pgx.Conn) mà gói này dùng.
 type DB interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// PostgresState là StateStore trên siem.rule_state. Đồng hồ là của PostgreSQL (now()), nên hai bản
-// jobs lệch giờ máy vẫn hiểu một quyền hết hạn như nhau.
-type PostgresState struct{ db DB }
+// PostgresState là StateStore trên siem.rule_state, ghi kết quả của luật vào siem.alerts và
+// siem.rule_gaps. Đồng hồ là của PostgreSQL (now()), nên hai bản jobs lệch giờ máy vẫn hiểu một
+// quyền hết hạn như nhau.
+type PostgresState struct {
+	db      DB
+	install uuid.UUID // đi vào mã cảnh báo (ADR-0036)
+}
 
-// NewPostgresState dùng db, đăng nhập bằng siem_app.
-func NewPostgresState(db DB) *PostgresState { return &PostgresState{db: db} }
+// NewPostgresState dùng db, đăng nhập bằng siem_app, cho bản cài mã install.
+func NewPostgresState(db DB, install uuid.UUID) *PostgresState {
+	return &PostgresState{db: db, install: install}
+}
 
 const (
 	registerRule = `INSERT INTO siem.rule_state (rule_id, rule_version, covered_until) VALUES ($1, $2, now())
@@ -107,6 +131,15 @@ WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3`
 SET covered_until = $4, next_run_at = now() + $5::interval, lease_owner = NULL, lease_until = NULL, started_at = NULL,
     crashes = 0, timeouts = 0, last_error = NULL, last_ok_at = now()
 WHERE rule_id = $1 AND lease_epoch = $2 AND covered_until = $3`
+	// Cùng một khoảng được thấy ở nhiều lần chạy liên tiếp (phần lùi 2 phút), nên ghi lại chỉ nới
+	// đầu cuối. old.* (PostgreSQL 18) phân biệt khoảng mới với khoảng đã có.
+	insertGap = `INSERT INTO siem.rule_gaps AS g (rule_id, kind, from_time, to_time, reason) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (rule_id, kind, from_time, reason) DO UPDATE SET to_time = greatest(g.to_time, excluded.to_time)
+RETURNING old.rule_id IS NULL`
+	// Đọc lại sau một COMMIT không rõ kết quả: mốc đã là giá trị mới và quyền đã nhả ở đúng thế hệ
+	// này thì giao dịch đã vào.
+	committedMark = `SELECT covered_until = $2 AND lease_owner IS NULL FROM siem.rule_state
+WHERE rule_id = $1 AND lease_epoch = $3`
 	releaseLease = `UPDATE siem.rule_state
 SET lease_owner = NULL, lease_until = NULL, started_at = NULL, next_run_at = now() + $4::interval,
     last_error = coalesce(nullif($5, ''), last_error)
@@ -215,13 +248,83 @@ func (s *PostgresState) Renew(ctx context.Context, l Lease) (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
-// Commit dời mốc và nhả quyền. Hiện chỉ một câu; cảnh báo và khoảng hở vào cùng giao dịch ở đây.
-func (s *PostgresState) Commit(ctx context.Context, l Lease, res Result, next time.Duration) (bool, error) {
-	tag, err := s.db.Exec(ctx, commitMark, l.RuleID, l.Epoch, l.Mark, res.CoveredUntil, next)
+// Commit ghi trong một giao dịch: dời mốc kèm nhả quyền, rồi cảnh báo và khoảng hở của res (LLD 04
+// mục 3.9). Một trong ba không ghi được thì không cái nào ở lại, nên mốc không bao giờ vượt qua một
+// đoạn mà cảnh báo của nó chưa được lưu.
+//
+// Câu dời mốc đứng đầu: nó mang thế hệ của quyền trong WHERE (INV-14), nên chủ cũ dừng trước khi
+// chạm bảng cảnh báo và không khoá dòng nào mà chủ mới đang cần.
+//
+// COMMIT trả lỗi thì chưa biết đã ghi hay chưa (đường đứt đúng lúc chờ hồi đáp): đọc lại mốc, đã là
+// mốc mới thì coi như thành công. Không đọc được thì trả lỗi gốc; lần chạy sau tính lại, và khoá
+// cảnh báo giữ cho không có bản thứ hai.
+func (s *PostgresState) Commit(ctx context.Context, l Lease, res Result, next time.Duration) (Written, bool, error) {
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return false, fmt.Errorf("commit rule run: %w", err)
+		return Written{}, false, fmt.Errorf("begin rule run: %w", err)
 	}
-	return tag.RowsAffected() == 1, nil
+	// Sau Commit thì Rollback không làm gì. Dùng context không bị huỷ theo ctx: huỷ giữa Rollback làm
+	// pgx bỏ cả kết nối.
+	defer func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+		defer cancel()
+		_ = tx.Rollback(rctx)
+	}()
+
+	tag, err := tx.Exec(ctx, commitMark, l.RuleID, l.Epoch, l.Mark, res.CoveredUntil, next)
+	if err != nil {
+		return Written{}, false, fmt.Errorf("move rule mark: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return Written{}, false, nil
+	}
+	written, err := s.write(ctx, tx, l.RuleID, res)
+	if err != nil {
+		return Written{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		if s.committed(ctx, l, res.CoveredUntil) {
+			return written, true, nil
+		}
+		return Written{}, false, fmt.Errorf("commit rule run: %w", err)
+	}
+	return written, true, nil
+}
+
+// write ghi cảnh báo và khoảng hở của res trong giao dịch tx. Lỗi đầu tiên dừng ngay, vì PostgreSQL
+// từ chối mọi câu sau một câu lỗi trong cùng giao dịch.
+func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res Result) (Written, error) {
+	var w Written
+	alerts := alert.NewStore(tx)
+	for _, f := range res.Firings {
+		id, outcome, err := alerts.Record(ctx, s.install, f)
+		if err != nil {
+			return Written{}, err
+		}
+		if outcome != alert.Unchanged {
+			w.Alerts = append(w.Alerts, Recorded{ID: id, Outcome: outcome})
+		}
+	}
+	for _, g := range res.Gaps {
+		var created bool
+		if err := tx.QueryRow(ctx, insertGap, rule, g.Kind, g.From, g.To, g.Reason).Scan(&created); err != nil {
+			return Written{}, fmt.Errorf("record rule gap: %w", err)
+		}
+		if created {
+			w.Gaps = append(w.Gaps, g)
+		}
+	}
+	return w, nil
+}
+
+// committed đọc lại xem giao dịch của quyền l đã vào database chưa, bằng context riêng vì ctx của lần
+// chạy có thể đã bị huỷ. Không đọc được cũng trả false.
+func (s *PostgresState) committed(ctx context.Context, l Lease, mark time.Time) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+	defer cancel()
+	var done bool
+	err := s.db.QueryRow(ctx, committedMark, l.RuleID, mark, l.Epoch).Scan(&done)
+	return err == nil && done
 }
 
 // Release nhả quyền.

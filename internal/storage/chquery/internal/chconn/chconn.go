@@ -28,6 +28,7 @@ type Options struct {
 	Database string // rỗng: database default của tài khoản
 	Username string
 	Password logging.Secret
+	MaxConns int // 0: mặc định của driver
 }
 
 // Open tạo pool mà chưa kết nối: kho không tới được thì lỗi hiện ra ở lệnh đầu tiên.
@@ -42,7 +43,9 @@ func Open(o Options) (driver.Conn, error) {
 			Username: o.Username,
 			Password: o.Password.Reveal(),
 		},
-		DialTimeout: DialTimeout,
+		DialTimeout:  DialTimeout,
+		MaxOpenConns: o.MaxConns, // 0 để driver tự đặt
+		MaxIdleConns: o.MaxConns,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open clickhouse: %w", err)

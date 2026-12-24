@@ -25,7 +25,7 @@ func TestLoad(t *testing.T) {
 		ShutdownTimeout: 30 * time.Second,
 		Ingest:          config.Ingest{HTTPAddr: "127.0.0.1:8444", SyslogTLSAddr: "127.0.0.1:6514", QueueBytes: 8 << 20, TotalQueueBytes: 64 << 20},
 		API:             config.API{ListenAddr: "127.0.0.1:8086"},
-		Jobs:            config.Jobs{RulesDir: "content/rules"},
+		Jobs:            config.Jobs{RulesDir: "content/rules", ClickHouseUser: "siem_reader"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
 		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
 	}
@@ -93,10 +93,12 @@ func TestLoad(t *testing.T) {
 			env: []string{
 				"SIEM_CLICKHOUSE_ADDR=ch-1:9000, ch-2:9000", "SIEM_CLICKHOUSE_DATABASE=siem2",
 				"SIEM_SINK_CLICKHOUSE_USER=u", "SIEM_SINK_CLICKHOUSE_PASSWORD=p",
+				"SIEM_JOBS_CLICKHOUSE_USER=r", "SIEM_JOBS_CLICKHOUSE_PASSWORD=q",
 			},
 			want: func(c *config.Config) {
 				c.ClickHouse = config.ClickHouse{Addr: []string{"ch-1:9000", "ch-2:9000"}, Database: "siem2"}
 				c.Sink = config.Sink{ClickHouseUser: "u", ClickHousePassword: logging.Secret("p")}
+				c.Jobs.ClickHouseUser, c.Jobs.ClickHousePassword = "r", logging.Secret("q")
 			},
 		},
 		{
@@ -176,9 +178,12 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{name: "địa chỉ quản trị thiếu cổng", env: []string{"SIEM_ADMIN_ADDR=localhost"}, wantKeys: []string{"admin.addr"}},
 		{name: "broker rỗng giữa danh sách", env: []string{"SIEM_KAFKA_BROKERS=a:1,,b:2"}, wantKeys: []string{"kafka.brokers"}},
 		{
-			name:     "cấu hình ClickHouse sai",
-			env:      []string{"SIEM_CLICKHOUSE_ADDR=a:1,,b:2", "SIEM_CLICKHOUSE_DATABASE=", "SIEM_SINK_CLICKHOUSE_USER="},
-			wantKeys: []string{"clickhouse.addr", "clickhouse.database", "sink.clickhouse_user"},
+			name: "cấu hình ClickHouse sai",
+			env: []string{
+				"SIEM_CLICKHOUSE_ADDR=a:1,,b:2", "SIEM_CLICKHOUSE_DATABASE=", "SIEM_SINK_CLICKHOUSE_USER=",
+				"SIEM_JOBS_CLICKHOUSE_USER=",
+			},
+			wantKeys: []string{"clickhouse.addr", "clickhouse.database", "sink.clickhouse_user", "jobs.clickhouse_user"},
 		},
 		{
 			name:     "cấu hình Ingest sai",

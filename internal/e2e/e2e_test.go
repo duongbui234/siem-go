@@ -280,6 +280,7 @@ func newInstall(t *testing.T) *install {
 		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
 		"SIEM_CLICKHOUSE_DATABASE=" + in.chDB,
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_INGEST_SYSLOG_TLS_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_HTTP_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,

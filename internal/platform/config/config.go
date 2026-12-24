@@ -205,6 +205,11 @@ type Jobs struct {
 	// RulesDir là thư mục tệp luật, đọc một lần lúc khởi động; mặc định content/rules, tính từ thư
 	// mục làm việc. Mọi bản jobs của một bản cài phải cầm cùng bộ tệp.
 	RulesDir string `koanf:"rules_dir"`
+	// ClickHouseUser là tài khoản luật đọc sự kiện, mặc định siem_reader: chỉ SELECT, có trần thời
+	// gian và bộ nhớ cho mỗi câu.
+	ClickHouseUser string `koanf:"clickhouse_user"`
+	// ClickHousePassword không có mặc định; sai thì luật không chạy được và mốc đứng yên.
+	ClickHousePassword logging.Secret `koanf:"clickhouse_password"`
 }
 
 // Biến chỉ siemctl đọc: tài khoản quản trị các kho và mật khẩu cấp cho tài khoản dịch vụ. Tên
@@ -272,7 +277,9 @@ var envKeys = map[string]string{
 	"SIEM_API_TOKEN":        "api.token",
 	"SIEM_API_POSTGRES_DSN": "api.postgres_dsn",
 
-	"SIEM_JOBS_RULES_DIR": "jobs.rules_dir",
+	"SIEM_JOBS_RULES_DIR":           "jobs.rules_dir",
+	"SIEM_JOBS_CLICKHOUSE_USER":     "jobs.clickhouse_user",
+	"SIEM_JOBS_CLICKHOUSE_PASSWORD": "jobs.clickhouse_password",
 
 	"SIEM_SINK_CLICKHOUSE_USER":     "sink.clickhouse_user",
 	"SIEM_SINK_CLICKHOUSE_PASSWORD": "sink.clickhouse_password",
@@ -291,8 +298,9 @@ var defaults = map[string]any{
 	"ingest.queue_bytes":       8 << 20,
 	"ingest.total_queue_bytes": 64 << 20,
 
-	"api.listen_addr": "127.0.0.1:8086",
-	"jobs.rules_dir":  "content/rules",
+	"api.listen_addr":      "127.0.0.1:8086",
+	"jobs.rules_dir":       "content/rules",
+	"jobs.clickhouse_user": "siem_reader",
 
 	"clickhouse.database":  "siem",
 	"sink.clickhouse_user": "siem_writer",
@@ -455,6 +463,10 @@ func (c Config) validate() error {
 		// Rỗng thì ClickHouse dùng tài khoản default: không có profile của siem_writer, và lộ ra
 		// thành lỗi quyền khó đọc.
 		errs = append(errs, errors.New("sink.clickhouse_user: must not be empty"))
+	}
+	if c.Jobs.ClickHouseUser == "" {
+		// Cùng lý do: luật đọc bằng tài khoản default là đọc không trần nào.
+		errs = append(errs, errors.New("jobs.clickhouse_user: must not be empty"))
 	}
 	return errors.Join(errs...)
 }

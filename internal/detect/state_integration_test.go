@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -36,9 +36,13 @@ func database(t *testing.T, rules ...string) (*pgxpool.Pool, detect.Config) {
 	cfg := detect.Config{
 		Install:     identity,
 		PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword),
+		// Kho sự kiện rỗng: các bài ở tệp này xét quyền và mốc. Bài có kho thật ở rule_integration_test.
+		Events: &fakeEvents{clock: time.Now},
 	}
 	for _, id := range rules {
-		cfg.Rules = append(cfg.Rules, detect.Rule{ID: id, Version: 1, Every: time.Minute, Window: 5 * time.Minute})
+		rule := bruteForce(t)
+		rule.ID = id
+		cfg.Rules = append(cfg.Rules, rule)
 	}
 	return pool, cfg
 }
@@ -67,7 +71,7 @@ func exec(t *testing.T, pool *pgxpool.Pool, sql string) {
 func TestStateStore_Epoch_INV14(t *testing.T) {
 	t.Parallel()
 	admin, cfg := database(t)
-	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN))
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
 	ctx := t.Context()
 	v1 := []detect.RuleRef{{ID: "r", Version: 1}}
 	must := func(err error) {
@@ -118,7 +122,7 @@ func TestStateStore_Epoch_INV14(t *testing.T) {
 		t.Errorf("Start thế hệ cũ = %v, %v; muốn mất quyền", held, err)
 	}
 	later := a[0].Mark.Add(time.Minute)
-	if held, err := store.Commit(ctx, a[0], detect.Result{CoveredUntil: later}, time.Minute); err != nil || held {
+	if _, held, err := store.Commit(ctx, a[0], detect.Result{CoveredUntil: later}, time.Minute); err != nil || held {
 		t.Errorf("Commit thế hệ cũ = %v, %v; muốn bị từ chối", held, err)
 	}
 	must(store.Release(ctx, a[0], time.Hour, "error"))
@@ -129,11 +133,11 @@ func TestStateStore_Epoch_INV14(t *testing.T) {
 		t.Errorf("sau mọi việc của a: chủ %q, mốc dời %v; muốn b và mốc đứng yên", owner, mark.Sub(a[0].Mark))
 	}
 
-	if held, err := store.Commit(ctx, b, detect.Result{CoveredUntil: later}, time.Minute); err != nil || !held {
+	if _, held, err := store.Commit(ctx, b, detect.Result{CoveredUntil: later}, time.Minute); err != nil || !held {
 		t.Fatalf("Commit b = %v, %v", held, err)
 	}
 	// Ghi lại cùng quyền: mốc đã đổi nên không trúng dòng nào.
-	if held, err := store.Commit(ctx, b, detect.Result{CoveredUntil: later}, time.Minute); err != nil || held {
+	if _, held, err := store.Commit(ctx, b, detect.Result{CoveredUntil: later}, time.Minute); err != nil || held {
 		t.Errorf("Commit lần hai = %v, %v; muốn bị từ chối", held, err)
 	}
 	ages, err := store.Marks(ctx, []string{"r", "khong-co"})
@@ -180,7 +184,7 @@ func TestStateStore_Epoch_INV14(t *testing.T) {
 func TestStateStore_ConcurrentAcquire(t *testing.T) {
 	t.Parallel()
 	admin, cfg := database(t)
-	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN))
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
 	var refs []detect.RuleRef
 	for i := range 40 {
 		ref := detect.RuleRef{ID: fmt.Sprintf("r%02d", i), Version: 1}
@@ -276,7 +280,7 @@ func TestLease_TwoInstances(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, name := range []string{"a", "b"} {
 		scheduler := detect.NewScheduler(detect.SchedulerConfig{
-			Rules: cfg.Rules, Store: detect.NewPostgresState(connect(t, cfg.PostgresDSN)), Evaluator: seen.on(name),
+			Rules: cfg.Rules, Store: detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID), Evaluator: seen.on(name),
 			Owner: name, Log: slog.New(slog.DiscardHandler),
 		})
 		wg.Go(func() {
@@ -318,7 +322,13 @@ type running struct {
 // start dựng và chạy target; lúc bài xong thì tắt.
 func start(t *testing.T, cfg detect.Config, reg *prometheus.Registry) *running {
 	t.Helper()
-	svc, err := detect.New(t.Context(), cfg, slog.New(slog.DiscardHandler), reg)
+	return startLogged(t, cfg, reg, slog.New(slog.DiscardHandler))
+}
+
+// startLogged là start với logger của người gọi, để bài xét jobs đã log gì.
+func startLogged(t *testing.T, cfg detect.Config, reg *prometheus.Registry, log *slog.Logger) *running {
+	t.Helper()
+	svc, err := detect.New(t.Context(), cfg, log, reg)
 	if err != nil {
 		t.Fatalf("detect.New: %v", err)
 	}
@@ -385,7 +395,7 @@ func TestJobs_PostgresDownAtStart(t *testing.T) {
 		for _, f := range families {
 			names = append(names, f.GetName())
 		}
-		return cmp.Equal(names, []string{"siem_detect_mark_age_seconds"})
+		return slices.Contains(names, "siem_detect_mark_age_seconds")
 	})
 	r.cancel()
 	if err := <-r.done; err != nil {

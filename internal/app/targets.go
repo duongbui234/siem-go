@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/detect"
@@ -10,6 +13,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/sink"
+	"github.com/duongbui234/siem-go/internal/storage"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
@@ -45,11 +49,36 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return nil, &UsageError{Err: err}
 	}
-	return detect.New(ctx, detect.Config{
+	// Không ping: ClickHouse chết lúc khởi động thì luật đứng mốc và thử lại, tiến trình vẫn chạy.
+	events, err := chquery.OpenLazy(chquery.Config{
+		Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
+		Username: d.Config.Jobs.ClickHouseUser, Password: d.Config.Jobs.ClickHousePassword,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("jobs event store: %w", err)
+	}
+	jobs, err := detect.New(ctx, detect.Config{
 		Install:     install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
 		PostgresDSN: d.Config.Postgres.DSN,
 		Rules:       rules,
+		Events:      storage.NewEvents(events),
 	}, d.Logger, d.Metrics)
+	if err != nil {
+		return nil, errors.Join(err, events.Close())
+	}
+	return closing{Service: jobs, client: events}, nil
+}
+
+// closing là một target dùng một client mà app mở cho nó: đóng target rồi mới đóng client. Nhờ vậy
+// target chỉ biết interface của kho, không biết ai cài nó.
+type closing struct {
+	Service
+	client io.Closer
+}
+
+// Close đóng target rồi đóng client của nó; trả cả hai lỗi nếu có.
+func (c closing) Close(ctx context.Context) error {
+	return errors.Join(c.Service.Close(ctx), c.client.Close())
 }
 
 // newNormalizer tạo target normalizer từ cấu hình chung và bản chụp nguồn của tiến trình.

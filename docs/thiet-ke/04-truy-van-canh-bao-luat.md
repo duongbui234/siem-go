@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 24):** trong giao dịch ghi, câu dời mốc đứng **đầu** thay vì cuối, để bản đã mất quyền dừng trước khi chạm bảng cảnh báo (mục 3.9); thêm metric `siem_detect_store_errors_total{kind}` cho sai mật khẩu và thiếu quyền (mục 7); lệnh ở mục 2 sửa theo lần chạy thật trên lab.
+
 **Thay đổi 25/12/2026 (ticket 23):** `jobs` kiểm database đúng bản cài trước khi ghi gì; quyền không trả được thì thử lại ở nhịp sau, để một lần PostgreSQL chết không bị tính là luật làm sập; dừng gia hạn trước câu ghi; luật `paused` không đăng ký, không chạy (mục 3.8). `siemctl rule status` hiện thêm người đang giữ quyền (mục 3.11).
 
 **Thay đổi 25/12/2026 (ticket 22):** đọc thư mục luật chặt thêm ba chỗ (tệp `.yml`, thư mục con, tài liệu YAML thứ hai là lỗi), `name` không chứa ký tự điều khiển, mọi khoá đều bắt buộc (mục 3.7).
@@ -75,14 +77,16 @@ bin/siemctl token create bastion > /tmp/bastion.token
 bin/siemctl rule validate content/rules
 make run                                                  # cửa sổ khác
 
-bin/loggen -url http://127.0.0.1:8444/ingest -token-file /tmp/bastion.token \
+bin/loggen -url https://127.0.0.1:8444/ingest -ca-file deploy/lab/certs/ca.crt \
+  -token-file /tmp/bastion.token \
   -scenario-once ssh-bruteforce -scenario-start "$(date -u +%Y-%m-%dT%H:%M:00Z)" -seed 7
 
 bin/siemctl query -from -15m 'class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip'
 # src_endpoint.ip	lan
-# 45.9.1.2	31
+# 42.112.160.30	38
 # (stderr) đường tính: clickhouse
 
+# token của `make run` nằm ở LAB_RUN_ENV trong Makefile
 curl -s -H "Authorization: Bearer $SIEM_API_TOKEN" http://127.0.0.1:8086/v1/alerts
 curl -s -H "Authorization: Bearer $SIEM_API_TOKEN" http://127.0.0.1:8086/v1/alerts/<alert_id>      # có "reason"
 curl -s -H "Authorization: Bearer $SIEM_API_TOKEN" -d '{"verdict":"true_positive","note":"chặn ở tường lửa"}' \
@@ -92,7 +96,7 @@ bin/siemctl rule status                                    # mốc, lần chạy
 make e2e && make chaos POINTS=20 SEED=7
 ```
 
-Kết quả ghi ở trên là dự kiến, chưa chạy.
+Kết quả ghi ở trên đã chạy trên lab ngày 25/12/2026 (cảnh báo đọc được sau 62 giây, luật chạy mỗi phút), trừ hai lệnh cuối: `make e2e` và `make chaos` chưa có.
 
 ## 3. Thiết kế
 
@@ -518,13 +522,15 @@ luật do-mat-khau, thế hệ 3, mốc M = 09:01:05
               câu "dòng quá cũ"                       → 0 dòng
 5. tính:      query.Run(câu của luật, [09:00, 09:05))  → 45.9.1.2: 12 (bastion, 09:01:00 → 09:01:12)
 6. MỘT giao dịch PostgreSQL:
+     dời mốc, nhả quyền, WHERE lease_epoch = 3 AND covered_until = 09:01:05
+        0 dòng → ROLLBACK: bản khác đã nhận việc, chưa ghi gì khác
      upsert cảnh báo                                  → tạo mới
      ghi khoảng hở (nếu có)                           → không có
-     việc ghi thêm (outbox, 2.8)                      → danh sách rỗng
-     dời mốc, nhả quyền, WHERE lease_epoch = 3 AND covered_until = 09:01:05
-        1 dòng → COMMIT
-        0 dòng → ROLLBACK: bản khác đã nhận việc
+     việc ghi thêm (outbox, 2.8)                      → chưa có
+     COMMIT
 ```
+
+Câu dời mốc đứng đầu để bản đã mất quyền không khoá dòng cảnh báo nào mà chủ mới đang cần. Nó cũng khoá dòng của luật tới hết giao dịch, nên lần ghi dài (hàng nghìn cảnh báo) được hạn 30 giây mà không bản nào nhận chen vào (`FOR UPDATE SKIP LOCKED`).
 
 **Cửa sổ bị chạm** (đã chạy; lọc bằng phần đẩy được của câu, thừa vô hại):
 
@@ -770,6 +776,7 @@ Trần là hằng trong mã, chưa phải cấu hình.
 | `siem_detect_gaps_total` | `rule`, `reason` | |
 | `siem_detect_rule_disabled` | `rule` | 0 hay 1 |
 | `siem_alerts_total` | `rule`, `outcome` = `created`, `updated` | |
+| `siem_detect_store_errors_total` | `kind` | Lần chạy hỏng vì kho sự kiện, theo loại lỗi của `chquery` (`authentication_failed`, `access_denied`, `network`…). Chỗ đặt báo động khi sai mật khẩu |
 | `siem_syslog_connections` | | gauge |
 
 Log: lần chạy ở DEBUG; khoảng hở WARN; ngắt luật ERROR; cảnh báo mới INFO kèm `rule_id`, `alert_id`. **Không log giá trị thực thể hay câu chứa nội dung log** (T-17).

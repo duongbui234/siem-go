@@ -175,7 +175,7 @@ linters:
             - github.com/duongbui234/siem-go/gen
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
-          files: ["**/internal/detect/**"]
+          files: ["**/internal/detect/**", "!$test"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
@@ -186,6 +186,20 @@ linters:
             - github.com/duongbui234/siem-go/internal/query
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/platform
+        # Test của detect chạy luật trên kho thật, nên được mở bộ đọc ClickHouse; mã thì không.
+        detect-test:
+          files: ["**/internal/detect/**/*_test.go", "**/internal/detect/*_test.go"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "test của detect chỉ thêm kho thật (storage, chquery) vào những gói mã được dùng"
+          allow:
+            - github.com/duongbui234/siem-go/internal/detect
+            - github.com/duongbui234/siem-go/internal/alert
+            - github.com/duongbui234/siem-go/internal/query
+            - github.com/duongbui234/siem-go/internal/ids
+            - github.com/duongbui234/siem-go/internal/platform
+            - github.com/duongbui234/siem-go/internal/storage
         # alert là nơi duy nhất chạm bảng cảnh báo: api và detect import nó, không ngược lại.
         alert:
           files: ["**/internal/alert/**"]

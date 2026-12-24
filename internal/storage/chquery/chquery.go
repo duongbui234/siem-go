@@ -26,6 +26,7 @@ type Config struct {
 	Database string         // database của bảng, thường là siem
 	Username string         // siem_writer hay siem_reader (LLD 02 mục 4.1)
 	Password logging.Secret // không bao giờ in ra
+	MaxConns int            // số kết nối tối đa trong pool; 0: mặc định của clickhouse-go
 }
 
 // Rows là kết quả của Query. Là interface của chquery để gói gọi không phải import clickhouse-go.
@@ -45,6 +46,16 @@ type Client struct {
 // Người gọi đóng Client bằng Close khi target tắt.
 func Open(ctx context.Context, cfg Config) (*Client, error) {
 	conn, err := chconn.Dial(ctx, chconn.Options(cfg))
+	if err != nil {
+		return nil, err
+	}
+	return &Client{conn: conn}, nil
+}
+
+// OpenLazy tạo pool mà chưa kết nối, cho target phải khởi động được khi ClickHouse đang chết: lỗi
+// kết nối hiện ra ở câu đầu tiên, phân nhóm tạm thời như mọi câu. Người gọi đóng Client bằng Close.
+func OpenLazy(cfg Config) (*Client, error) {
+	conn, err := chconn.Open(chconn.Options(cfg))
 	if err != nil {
 		return nil, err
 	}

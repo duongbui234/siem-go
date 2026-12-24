@@ -56,6 +56,9 @@ const (
 	KeyVersion     = "version"        // số bản của luật trong tệp của tiến trình này
 	KeyEpoch       = "lease_epoch"    // thế hệ của quyền chạy luật
 	KeyStored      = "stored_version" // số bản đang đăng ký trong rule_state
+	KeyAlertID     = "alert_id"       // mã cảnh báo, 64 ký tự hex; không bao giờ giá trị thực thể
+	KeyFrom        = "from"           // đầu một khoảng hở của luật
+	KeyTo          = "to"             // cuối (không tính) một khoảng hở của luật
 )
 
 const redacted = "[redacted]"

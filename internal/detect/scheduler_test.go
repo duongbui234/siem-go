@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 )
@@ -222,19 +223,23 @@ func (s *fakeState) Renew(_ context.Context, l detect.Lease) (bool, error) {
 }
 
 // Commit dời mốc và nhả quyền khi còn đúng thế hệ và mốc cũ.
-func (s *fakeState) Commit(_ context.Context, l detect.Lease, res detect.Result, next time.Duration) (bool, error) {
+func (s *fakeState) Commit(_ context.Context, l detect.Lease, res detect.Result, next time.Duration) (detect.Written, bool, error) {
 	unlock, err := s.call()
 	if err != nil {
-		return false, err
+		return detect.Written{}, false, err
 	}
 	defer unlock()
 	r := s.rows[l.RuleID]
 	if r.epoch != l.Epoch || !r.covered.Equal(l.Mark) {
-		return false, nil
+		return detect.Written{}, false, nil
 	}
 	r.covered, r.nextRun = res.CoveredUntil, time.Now().Add(next)
 	r.owner, r.until, r.started, r.crashes, r.lastError = "", time.Time{}, time.Time{}, 0, ""
-	return true, nil
+	var w detect.Written
+	for range res.Firings {
+		w.Alerts = append(w.Alerts, detect.Recorded{Outcome: alert.Created})
+	}
+	return w, true, nil
 }
 
 // Release trả quyền mà không dời mốc.

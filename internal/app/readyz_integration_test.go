@@ -42,6 +42,7 @@ func newAllTargets(t *testing.T, extra ...string) allTargets {
 		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 		"SIEM_CLICKHOUSE_DATABASE=" + chtest.Database(t),
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_INGEST_SYSLOG_TLS_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_HTTP_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,

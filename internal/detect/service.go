@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,6 +23,7 @@ type Config struct {
 	Install     install.Identity // so với bảng siem.install trước khi ghi gì
 	PostgresDSN logging.Secret   // DSN của role siem_app
 	Rules       []Rule           // từ LoadDir
+	Events      EventStore       // kho sự kiện; app đưa hiện thực đọc bằng tài khoản chỉ đọc
 }
 
 // validate kiểm cấu hình trong New, gom mọi trường thiếu vào một lỗi.
@@ -37,6 +37,7 @@ func (c Config) validate() error {
 		{"install.profile", c.Install.Profile.Valid()},
 		{"postgres.dsn", c.PostgresDSN != ""},
 		{"a rule", len(c.Rules) > 0},
+		{"an event store", c.Events != nil},
 	} {
 		if !f.set {
 			errs = append(errs, fmt.Errorf("%s is required for jobs", f.name))
@@ -52,7 +53,8 @@ type Service struct {
 	pool    *pgxpool.Pool
 	install install.Identity
 	rules   []Rule
-	markAge *prometheus.GaugeVec
+	events  EventStore
+	metrics *Metrics
 }
 
 // New tạo pool PostgreSQL mà chưa kết nối và đăng ký metric. PostgreSQL được hỏi trong Run, để nó
@@ -61,18 +63,15 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	markAge := prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "siem_detect_mark_age_seconds",
-		Help: "Age of each rule's mark: how far behind ingest time the rule has been evaluated.",
-	}, []string{"rule"})
-	if err := reg.Register(markAge); err != nil {
-		return nil, fmt.Errorf("register jobs metric: %w", err)
+	metrics, err := NewMetrics(reg)
+	if err != nil {
+		return nil, err
 	}
 	pool, err := pgdb.NewPool(ctx, cfg.PostgresDSN)
 	if err != nil {
 		return nil, err
 	}
-	return &Service{log: log, pool: pool, install: cfg.Install, rules: cfg.Rules, markAge: markAge}, nil
+	return &Service{log: log, pool: pool, install: cfg.Install, rules: cfg.Rules, events: cfg.Events, metrics: metrics}, nil
 }
 
 // Run chạy vòng lập lịch tới khi ctx huỷ. Sẵn sàng ngay: jobs không có cổng nào phải chờ, và
@@ -80,9 +79,10 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 // của bản cài này hay chưa migrate.
 func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	p.SetReady(true)
-	store := NewPostgresState(s.pool)
+	store := NewPostgresState(s.pool, s.install.ID)
 	return NewScheduler(SchedulerConfig{
-		Rules: s.rules, Store: store, Evaluator: markOnly{}, Owner: ownerName(), Log: s.log, MarkAge: s.markAge,
+		Rules: s.rules, Store: store, Evaluator: NewEvaluator(s.events), Owner: ownerName(), Log: s.log,
+		Metrics: s.metrics,
 		Verify: func(ctx context.Context) error {
 			if err := install.Check(ctx, s.pool, s.install); err != nil {
 				return err
@@ -112,13 +112,4 @@ func ownerName() string {
 	var b [4]byte
 	_, _ = rand.Read(b[:]) // từ Go 1.24 rand.Read không trả lỗi
 	return fmt.Sprintf("%s-%d-%x", host, os.Getpid(), b)
-}
-
-// markOnly là lần tính khi chưa có bộ tính cửa sổ: không hỏi kho sự kiện, chỉ dời mốc tới giờ đánh
-// dấu. Không cảnh báo nào được tạo.
-type markOnly struct{}
-
-// Evaluate trả mốc mới bằng giờ đánh dấu.
-func (markOnly) Evaluate(_ context.Context, _ Rule, _, now time.Time) (Result, error) {
-	return Result{CoveredUntil: now}, nil
 }
