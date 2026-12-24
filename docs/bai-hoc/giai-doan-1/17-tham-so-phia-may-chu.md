@@ -48,14 +48,13 @@ params: p0 = 2, p1 = 1024, p2 = a\\b
 
 `p2` đã tạo rồi không dùng: máy chủ bỏ qua tham số thừa. `p2` chứa **hai** dấu `\`, vì `Params.String` đã thoát cho máy chủ.
 
-`scanSQL` (trong `events.go`) ghép câu. Vì `exact = false` nên **không** có `LIMIT {max}`: cắt 101 dòng ở kho rồi mới lọc `user.name` bằng Go thì có thể mất hết dòng khớp.
+`scanSQL` (trong `events.go`) ghép câu. Vì `exact = false` nên **không** có `LIMIT {max}`: cắt 101 dòng ở kho rồi mới lọc `user.name` bằng Go thì có thể mất hết dòng khớp. Cũng không có `LIMIT 1 BY event_id` (bỏ bản trùng): kho mà giữ một bản trước khi Go lọc thì có thể giữ đúng bản không khớp. Go tự bỏ trùng (bài 18).
 
 ```sql
 SELECT time, toUInt64(status_id), toUInt64(src_port), src_ip, user_name, lower(hex(event_id)) FROM events
 WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')}
   AND (status_id = {p0:Float64} AND (src_port != 0 AND src_port < {p1:Float64}))
 ORDER BY time DESC, event_id DESC
-LIMIT 1 BY event_id
 SETTINGS max_result_rows = 0
 ```
 

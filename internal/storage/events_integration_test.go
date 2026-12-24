@@ -315,10 +315,15 @@ func TestScan_ServerErrors(t *testing.T) {
 				t.Fatalf("chquery.Open: %v", err)
 			}
 			defer func() { _ = client.Close() }()
-			_, err = run(t, storage.NewEvents(client), "*")
-			var le *query.LimitError
-			if !errors.As(err, &le) || le.Limit != tc.limit {
-				t.Errorf("Run = %v, muốn *LimitError{%s}", err, tc.limit)
+			events := storage.NewEvents(client)
+			// Câu danh sách đi đường quét, câu stats đi đường gom: cùng một loại lỗi.
+			_, listErr := run(t, events, "*")
+			_, statsErr := stats(t, events, "* | stats count by user.name")
+			for _, err := range []error{listErr, statsErr} {
+				var le *query.LimitError
+				if !errors.As(err, &le) || le.Limit != tc.limit {
+					t.Errorf("Run = %v, muốn *LimitError{%s}", err, tc.limit)
+				}
 			}
 		})
 	}
@@ -349,11 +354,13 @@ func TestScan_StoreUnreachable_INV06(t *testing.T) {
 	cfg.Addr = []string{proxy.Addr()}
 	events := reader(t, cfg)
 	proxy.Cut()
-	got, err := run(t, events, "*")
-	if err == nil || errclass.Of(err) != errclass.Transient {
-		t.Errorf("Run = %v, %v; muốn lỗi tạm thời", got, err)
-	}
-	if !slices.Equal(got.Columns, nil) {
-		t.Errorf("trả bảng dở: %v", got)
+	for _, src := range []string{"*", "* | stats count"} {
+		got, err := stats(t, events, src)
+		if err == nil || errclass.Of(err) != errclass.Transient {
+			t.Errorf("Run(%q) = %v, %v; muốn lỗi tạm thời", src, got, err)
+		}
+		if !slices.Equal(got.Columns, nil) {
+			t.Errorf("Run(%q) trả bảng dở: %v", src, got)
+		}
 	}
 }

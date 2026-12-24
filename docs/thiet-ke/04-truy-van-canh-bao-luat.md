@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 18):** bản trùng có thể mang giờ khác nhau, nên đường Go cũng tính giờ đầu, giờ cuối trên mọi bản; câu quét chỉ `LIMIT 1 BY event_id` khi vừa là danh sách vừa lọc đúng hẳn; `type_uid >` và `>=` chặn thêm số quá 15 chữ số (mục 3.2); bài so hai đường đối chiếu cả hai với bộ tính Go trên dữ liệu trong bộ nhớ (mục 9).
+
 **Thay đổi 25/12/2026 (ticket 17):** câu quét bỏ trần `max_result_rows` của hồ sơ; thoát thêm CR và NUL (mục 3.2).
 
 **Thay đổi 25/12/2026 (ticket 16):** nói rõ `Row`, `ScanPlan.Fields` và việc làm tròn khoảng thời gian (mục 3.1); danh sách cột của câu quét theo `Fields` (mục 3.2).
@@ -226,7 +228,7 @@ Nằm trong `internal/storage` (import `query`). Mỗi nút của cây cho ra ha
 | Chữ `=`, hằng không phải số (kể cả `""`) | `lower(col) = lower({p:String})` | đúng hẳn; `lower` chỉ gập ASCII, đã thử |
 | Chữ `=`, hằng là số | không đẩy | `007` phải khớp `7` |
 | Chữ so thứ tự | không đẩy | |
-| Số `= > >= < <=` | `col op {p:Float64}`; cổng và `original_size` thêm `AND col != 0` | đúng hẳn |
+| Số `= > >= < <=` | `col op {p:Float64}`; cổng và `original_size` thêm `AND col != 0`; `type_uid >` và `>=` thêm `AND type_uid < 1000000000000000` (số quá 15 chữ số không phải "số" với `query`) | đúng hẳn |
 | Cổng hay `original_size` `=""` | `col = 0` | đúng hẳn |
 | IP `=` | `col = toIPv6({p:String})`; `=""` thành `toIPv6('::')` | đúng hẳn |
 | `event_id =` | `event_id = unhex({p:String})` | đúng hẳn |
@@ -253,6 +255,8 @@ ORDER BY n DESC, k0
 LIMIT {max:UInt64}                                          -- 100.001
 ```
 
+Hai bản của một sự kiện có thể mang giờ khác nhau (dòng không có giờ lấy giờ nhận, mà lô gửi lại được nhận lúc khác): giờ đầu, giờ cuối lấy trên **mọi** bản, ở cả hai đường.
+
 Không `by` thì tầng ngoài không có `GROUP BY`, và ra một dòng cả khi rỗng. Đếm chính xác cả khi tràn ra đĩa; không dùng `group_by_overflow_mode`. Xếp thứ tự cuối cùng làm ở Go cho cả hai đường, để hai đường ra cùng thứ tự. Khi quá 100.000 nhóm, hai đường có thể giữ khác nhóm **ngay ở ranh giới bằng số đếm**; kết quả đã mang cờ "chưa đủ".
 
 **Quét** cho đường Go và cho danh sách:
@@ -262,11 +266,13 @@ SELECT time, lower(hex(event_id)), source_id, toUInt64(class_uid), user_name, sr
 FROM events
 WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')} AND <phần đẩy được>
 ORDER BY time DESC, event_id DESC                           -- chỉ khi NewestFirst
-LIMIT 1 BY event_id
+LIMIT 1 BY event_id                                         -- chỉ khi NewestFirst VÀ bộ lọc đúng hẳn
 LIMIT {max:UInt64}                                          -- chỉ khi bộ lọc ĐÚNG HẲN
 ```
 
 Câu quét đặt `SETTINGS max_result_rows = 0`: trần 200.000 của hồ sơ tài khoản đọc áp cả lên kết quả đi theo luồng, nên sẽ chặn đường Go trước trần 1.000.000 dòng của nó. Go tự đếm và huỷ câu; trần bộ nhớ và thời gian của máy chủ vẫn giữ.
+
+`LIMIT 1 BY` chỉ để `LIMIT` đếm sự kiện khác nhau. Bộ lọc gần đúng thì không được bỏ trùng trong kho: hai bản có thể được phân tích khác nhau, và bản kho giữ lại có thể đúng là bản không khớp; Go tự bỏ trùng sau khi lọc. Câu quét cho phép gom đọc mọi bản.
 
 `LIMIT` trên một bộ lọc gần đúng sẽ cắt trước khi Go lọc, tức trả thiếu. Vì vậy lọc gần đúng thì không `LIMIT`: Go đọc theo dòng chảy, đủ số dòng thì huỷ câu; quá 1.000.000 dòng thì cờ "chưa đủ".
 
@@ -779,7 +785,7 @@ Cây xanh sau mỗi ticket. `make docs-check` canh bảng target và gói của 
 | Tốc độ lọc | `BenchmarkMatch` | 16 |
 | Tham số chuỗi độc | `TestFilter_ParamEscaping_INV08` trên ClickHouse thật | 17 |
 | Sai mật khẩu kho khi đang ghi | `TestSink_PasswordChanged_Nano1` | 17 |
-| Hai đường như nhau | `TestTwoPaths_INV08`: 10.000 câu, dữ liệu có trường thiếu, chữ hoa, `007`, Unicode, `'`, `\`, tab, trùng; in hạt giống. Quá 5 phút trong CI thì mỗi push 1.000, đêm 10.000 | 18 |
+| Hai đường như nhau | `TestTwoPaths_INV08`: 10.000 câu, dữ liệu có trường thiếu, chữ hoa, `007`, Unicode, `'`, `\`, tab, trùng (cả trùng khác giờ); đáp án chuẩn là `query.Run` trên kho trong bộ nhớ, so với Go lọc trên câu quét và ClickHouse gom; in hạt giống. Quá 5 phút trong CI thì mỗi push 1.000, đêm 10.000 | 18 |
 | Kho chết | `TestQuery_StoreDown_Nano12_INV06`; `siemctl` thoát 1 | 19 |
 | Cảnh báo | `TestAlert_CountOnlyGrows_INV05`, `TestAlert_SourcesUnion`, `TestAlert_NulInEntity_Nano9_T26`, `TestAlert_LongEntity`, `TestConsumerGroups_Frozen` | 20 |
 | API | `TestAPI_Golden_F08`, `TestAPI_EvilStrings_T04`, `TestAPI_CursorOtherFilter`, `TestAPI_CloseTwice` | 20, 21 |

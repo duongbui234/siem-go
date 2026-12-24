@@ -39,6 +39,9 @@ func TestCondition_INV08(t *testing.T) {
 		{"class_uid=3002", "class_uid = {p0:Float64}", true},
 		{"class_uid!=3002", "NOT (class_uid = {p0:Float64})", true},
 		{"severity_id>=4", "severity_id >= {p0:Float64}", true},
+		// type_uid là UInt64: số quá 15 chữ số không phải "số" với query, nên không được hơn hằng nào.
+		{"type_uid>300200", "(type_uid < 1000000000000000 AND type_uid > {p0:Float64})", true},
+		{"type_uid<=300200", "type_uid <= {p0:Float64}", true},
 		// Cổng và original_size: 0 là thiếu, không được khớp phép so số nào.
 		{"src_endpoint.port<1024", "(src_port != 0 AND src_port < {p0:Float64})", true},
 		{"dst_endpoint.port=22", "(dst_port != 0 AND dst_port = {p0:Float64})", true},
@@ -98,8 +101,14 @@ func TestScanSQL_LimitOnlyWhenExact_INV08(t *testing.T) {
 	if diff := cmp.Diff(want, sql); diff != "" {
 		t.Errorf("SQL (-muốn +được):\n%s", diff)
 	}
+	// Danh sách với lọc gần đúng: bỏ trùng trong kho sẽ giữ một bản TRƯỚC khi Go lọc, và bản bị bỏ
+	// có thể là bản duy nhất khớp (hai lần nhận có thể phân tích khác nhau). Go tự bỏ trùng.
+	sql, _ = scanSQL(plan("user.name=7", true))
+	if strings.Contains(sql, "LIMIT") || !strings.HasSuffix(sql, " ORDER BY time DESC, event_id DESC SETTINGS max_result_rows = 0") {
+		t.Errorf("danh sách với lọc gần đúng: xếp thứ tự, không bỏ trùng, không cắt: %s", sql)
+	}
 	sql, _ = scanSQL(plan("user.name=7", false))
-	if strings.Contains(sql, "{max") || strings.Contains(sql, "ORDER BY") || !strings.Contains(sql, "LIMIT 1 BY event_id") {
-		t.Errorf("lọc gần đúng, không cần thứ tự: %s", sql)
+	if strings.Contains(sql, "LIMIT") || strings.Contains(sql, "ORDER BY") {
+		t.Errorf("câu gom với lọc gần đúng: đọc mọi dòng, mọi bản: %s", sql)
 	}
 }

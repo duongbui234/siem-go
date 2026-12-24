@@ -134,6 +134,11 @@ func (t *translator) compare(c *query.Compare) (string, bool) {
 			op = "="
 		}
 		sql = col + " " + op + " " + t.num(c.Value.Number)
+		// Cột UInt64 duy nhất chứa được số quá 15 chữ số. query không coi số dài thế là số (float64
+		// không giữ đúng), nên nó không "lớn hơn" gì cả; thiếu chặn này thì hai đường lệch nhau.
+		if c.Field == query.FieldTypeUID && (c.Op == query.OpGt || c.Op == query.OpGe) {
+			sql = "(" + col + " < 1000000000000000 AND " + sql + ")"
+		}
 		if c.Field.ZeroIsMissing() {
 			sql = "(" + col + " != 0 AND " + sql + ")"
 		}

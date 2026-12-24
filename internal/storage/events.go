@@ -33,9 +33,14 @@ var _ query.Scanner = (*Events)(nil)
 // scanSQL dựng câu quét của một ScanPlan cùng tham số của nó. Cột đầu là time, sau đó đúng các
 // trường của plan.Fields theo thứ tự.
 //
-// LIMIT 1 BY event_id bỏ bản trùng ngay trong kho. LIMIT theo plan.Max chỉ đặt khi điều kiện đúng
-// hẳn: cắt trước khi Go lọc là trả thiếu. max_result_rows = 0 vì Go đếm dòng nó đọc và huỷ câu khi
-// đủ (query.Limits.ScanRows); trần 200.000 của hồ sơ tài khoản sẽ chặn câu trước trần đó.
+// Khi điều kiện đúng hẳn, câu có LIMIT theo plan.Max; câu danh sách (NewestFirst) khi đó thêm LIMIT 1
+// BY event_id đứng trước, giữ bản mới nhất, để Max đếm sự kiện khác nhau. Lọc gần đúng thì không LIMIT
+// cái nào: cắt trước khi Go lọc là trả thiếu, và bỏ trùng trước khi Go lọc có thể giữ đúng bản không
+// khớp (Go tự bỏ trùng). Câu gom đọc mọi bản, vì giờ đầu, giờ cuối tính trên cả bản trùng (như min,
+// max của Aggregate).
+//
+// max_result_rows = 0 vì Go đếm dòng nó đọc và huỷ câu khi đủ (query.Limits.ScanRows); trần 200.000
+// của hồ sơ tài khoản sẽ chặn câu trước trần đó.
 func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 	var t translator
 	cond, exact := t.condition(p.Filter)
@@ -55,8 +60,10 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 	if p.NewestFirst {
 		b.WriteString(" ORDER BY time DESC, event_id DESC")
 	}
-	b.WriteString(" LIMIT 1 BY event_id")
 	if exact && p.Max > 0 {
+		if p.NewestFirst {
+			b.WriteString(" LIMIT 1 BY event_id")
+		}
 		b.WriteString(" LIMIT {max:UInt64}")
 		t.params.Uint("max", uint64(p.Max)) //nolint:gosec // G115: Max dương vừa kiểm
 	}
@@ -77,14 +84,14 @@ func selectExpr(f query.Field) string {
 	return columns[f]
 }
 
-// rowReader giữ chỗ cho Scan chép một dòng vào, dùng lại cho mọi dòng của một câu.
+// rowReader giữ chỗ cho Scan chép các trường của một dòng vào, dùng lại cho mọi dòng của một câu.
+// Câu nào đọc thêm cột khác (giờ, số đếm) thì tự đặt con trỏ của nó trước hay sau cells.
 type rowReader struct {
 	fields []query.Field
-	at     time.Time
 	text   []string
 	number []uint64
 	addr   []netip.Addr
-	dest   []any // con trỏ vào các ô trên, đúng thứ tự cột của scanSQL
+	cells  []any // con trỏ vào các ô trên, đúng thứ tự của fields
 }
 
 // newRowReader chuẩn bị chỗ cho các cột của fields.
@@ -95,24 +102,23 @@ func newRowReader(fields []query.Field) *rowReader {
 		number: make([]uint64, len(fields)),
 		addr:   make([]netip.Addr, len(fields)),
 	}
-	r.dest = append(r.dest, &r.at)
 	for i, f := range fields {
 		switch f.Kind() {
 		case query.KindNumber:
-			r.dest = append(r.dest, &r.number[i])
+			r.cells = append(r.cells, &r.number[i])
 		case query.KindIP:
-			r.dest = append(r.dest, &r.addr[i])
+			r.cells = append(r.cells, &r.addr[i])
 		case query.KindString, query.KindEventID:
-			r.dest = append(r.dest, &r.text[i])
+			r.cells = append(r.cells, &r.text[i])
 		}
 	}
 	return r
 }
 
 // row đổi các ô vừa Scan thành query.Row theo hợp đồng của nó: trường thiếu là "" (cổng và
-// original_size bằng 0, địa chỉ "::"), địa chỉ IPv4 bọc IPv6 được gỡ.
+// original_size bằng 0, địa chỉ "::"), địa chỉ IPv4 bọc IPv6 được gỡ. Time để người gọi điền.
 func (r *rowReader) row() query.Row {
-	out := query.Row{Time: r.at.UTC()}
+	var out query.Row
 	for i, f := range r.fields {
 		switch f.Kind() {
 		case query.KindNumber:
@@ -148,13 +154,17 @@ func (e *Events) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.Row
 			cancel()
 			_ = rows.Close()
 		}()
+		var at time.Time
 		reader := newRowReader(p.Fields)
+		dest := append([]any{&at}, reader.cells...)
 		for rows.Next() {
-			if err := rows.Scan(reader.dest...); err != nil {
+			if err := rows.Scan(dest...); err != nil {
 				yield(query.Row{}, readError(err))
 				return
 			}
-			if !yield(reader.row(), nil) {
+			row := reader.row()
+			row.Time = at.UTC()
+			if !yield(row, nil) {
 				return
 			}
 		}

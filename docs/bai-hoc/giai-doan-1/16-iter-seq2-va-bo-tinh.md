@@ -47,10 +47,11 @@ for i, f := range by {                 // by = [user.name]
 }
 g, ok := index[key]                    // dòng 1: chưa có → g = 0; dòng 2: có → g = 0
 if !ok { … }                           // dòng 4 (Root) → nhóm 1, admin → 2, "" → 3
+groups[g].see(row.Time)                // mọi dòng, kể cả bản trùng: nới giờ đầu, giờ cuối
 m := member{g, row.Values[FieldEventID]}
 if _, dup := seen[m]; !dup {           // dòng 3: {0, …01} đã có → không vào, không đếm lại
 	seen[m] = struct{}{}
-	groups[g].add(row)                 // nhóm 0: Events 1 → 2, Sources [bastion] → [bastion web-01]
+	groups[g].count(row)               // nhóm 0: Events 1 → 2, Sources [bastion] → [bastion web-01]
 }
 ```
 
@@ -148,7 +149,7 @@ Khoá map được là struct hay mảng, so sánh theo **giá trị**. `member{
 
 Ba thay đổi dưới đã làm thử.
 
-1. Trong `aggregate`, đổi `if _, dup := seen[m]; !dup {` thành `… !dup || true {`, tức đếm cả bản trùng. Đỏ: năm ca của `TestRun_Stats_ADR0024` và hai ca của `TestRun_Limits_INV10`.
+1. Trong `aggregate`, đổi `if _, dup := seen[m]; !dup {` thành `… !dup || true {`, tức đếm cả bản trùng. Đỏ: năm ca của `TestRun_Stats_ADR0024`, hai ca của `TestRun_Limits_INV10` và `TestRun_DuplicateTimes_INV08`.
 2. Trong `list`, chỗ `t.Partial = true`, đổi `return false` thành `return true`. Kết quả vẫn đúng 2 dòng, nhưng kho bị đọc đến hết. Đỏ: `TestRun_Limits_INV10/danh_sách_quá_trần_dòng_in_thì_dừng_đọc`.
 3. Trong `equal`, đổi `equalFoldASCII` thành `strings.EqualFold`. Đỏ: đúng một ca, `TestSemantics_INV08/user.name="đặng"/Đặng`. Không có ca đó thì hai đường sẽ lệch nhau với tên tiếng Việt mà không ai biết.
 

@@ -455,3 +455,15 @@ func TestRun_RangeInMilliseconds_INV08(t *testing.T) {
 		t.Errorf("Range giao cho kho (-muốn +được):\n%s", diff)
 	}
 }
+
+// Bản trùng có thể mang giờ khác nhau: lô gửi lại được nhận lúc khác, và dòng không có giờ thì lấy
+// giờ nhận. Số đếm vẫn là một, còn giờ đầu, giờ cuối tính trên mọi bản, đúng như min, max của kho.
+func TestRun_DuplicateTimes_INV08(t *testing.T) {
+	t.Parallel()
+	rows := []query.Row{ev(1, 30, nil), ev(1, 10, nil), ev(1, 50, nil)}
+	got := table(t, "* | stats count", rows)
+	want := query.Evidence{Events: 1, Sources: []string{"bastion"}, First: t0.Add(10 * time.Second), Last: t0.Add(50 * time.Second)}
+	if diff := cmp.Diff([]query.Evidence{want}, got.Evidence); diff != "" {
+		t.Errorf("bằng chứng (-muốn +được):\n%s", diff)
+	}
+}

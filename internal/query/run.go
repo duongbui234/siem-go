@@ -54,10 +54,11 @@ type ScanPlan struct {
 	Filter Expr // điều kiện của câu; kho được lọc rộng hơn, không bao giờ hẹp hơn
 	Range  TimeRange
 	Fields []Field // trường Run sẽ đọc, xếp theo số, không trùng; Time luôn phải có
-	// NewestFirst: dòng mới hơn đến trước, cùng giờ thì event_id lớn trước.
+	// NewestFirst: cho câu danh sách. Dòng mới hơn đến trước, cùng giờ thì event_id lớn trước, mỗi
+	// event_id một dòng (bản mới nhất). false: cho phép gom, kho đưa MỌI dòng, kể cả bản trùng.
 	NewestFirst bool
-	// Max: kho lọc được ĐÚNG HẲN Filter thì chỉ cần đưa Max event_id khác nhau; lọc gần đúng thì
-	// không được cắt, vì cắt trước khi Go lọc là trả thiếu.
+	// Max: kho lọc được ĐÚNG HẲN Filter thì chỉ cần đưa Max dòng; lọc gần đúng thì không được cắt,
+	// vì cắt trước khi Go lọc là trả thiếu.
 	Max int
 }
 
@@ -283,15 +284,22 @@ type group struct {
 	evidence Evidence
 }
 
-// add tính thêm một sự kiện khác nhau vào nhóm.
-func (g *group) add(row *Row) {
+// see mở rộng giờ đầu, giờ cuối của nhóm để chứa dòng này. Gọi cho MỌI dòng, kể cả bản trùng: hai
+// bản của một sự kiện có thể mang giờ khác nhau (dòng không có giờ lấy giờ nhận, mà lô gửi lại được
+// nhận lúc khác), và kho lấy min, max trên mọi bản.
+func (g *group) see(t time.Time) {
 	e := &g.evidence
-	if e.Events == 0 || row.Time.Before(e.First) {
-		e.First = row.Time
+	if e.Events == 0 || t.Before(e.First) {
+		e.First = t
 	}
-	if e.Events == 0 || row.Time.After(e.Last) {
-		e.Last = row.Time
+	if e.Events == 0 || t.After(e.Last) {
+		e.Last = t
 	}
+}
+
+// count tính thêm một sự kiện khác nhau vào nhóm.
+func (g *group) count(row *Row) {
+	e := &g.evidence
 	e.Events++
 	// Một nhóm có ít nguồn, nên mảng đã xếp rẻ hơn một map riêng cho mỗi nhóm.
 	source := row.Values[FieldSourceID]
@@ -327,10 +335,11 @@ func aggregate(ctx context.Context, s Scanner, p *Plan, r TimeRange, l Limits) (
 			index[key] = g
 			groups = append(groups, group{by: slices.Clone(key[:len(by)])})
 		}
+		groups[g].see(row.Time)
 		m := member{g, row.Values[FieldEventID]}
 		if _, dup := seen[m]; !dup {
 			seen[m] = struct{}{}
-			groups[g].add(row)
+			groups[g].count(row)
 		}
 		return true
 	})
