@@ -313,6 +313,8 @@ Hai phần đếm, trả ở hai lúc:
 - Phần đang rỗng luôn nhận **một** lô dù lớn hơn trần. Lô 4 MiB với 10.000 dòng cần 8,9 MiB, hơn trần của nguồn; không có luật này thì nó bị 429 mãi mãi.
 - Lúc dựng bản ghi, thân và bản mã hoá cùng nằm trong bộ nhớ. Vì vậy đỉnh thật có thể gần gấp đôi 64 MiB trong chốc lát; ticket 14 đo và đặt mốc.
 - `TryProduce` nhận `context.Background()`. Đưa `ctx` của yêu cầu vào thì một client bỏ đi có thể làm hỏng khối của người khác.
+- Bộ đệm của producer đặt bằng trần chung, không dưới 16 MiB: `publish` đếm mỗi dòng nhiều hơn franz-go đếm nên nó không phải chặn, còn lô duy nhất to hơn trần chung (khi `total_queue_bytes` đặt nhỏ) không bị nó từ chối.
+- "Kafka không trả lời" (`/readyz` ghi `down`) tính theo bản ghi **đã giao**, không theo chỗ đã giữ: một thân đang đọc chậm không nói gì về Kafka.
 - `Publish` và `PublishWait` của cửa syslog giữ nguyên hành vi.
 
 ### 3.8 `POST /ingest`

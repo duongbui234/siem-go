@@ -24,6 +24,8 @@ import (
 type fakeKafka struct {
 	mu      sync.Mutex
 	pending []pending
+	// full khác nil thì TryProduce từ chối ngay mọi bản ghi với lỗi này, như khi bộ đệm đầy.
+	full error
 }
 
 // pending là một bản ghi đã Produce mà chưa có kết quả.
@@ -37,6 +39,18 @@ func (f *fakeKafka) Produce(_ context.Context, rec *kgo.Record, done func(*kgo.R
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pending = append(f.pending, pending{rec: rec, done: done})
+}
+
+// TryProduce thoả publish.Sender: như Produce, hoặc gọi done với f.full ngay khi bài đã đặt nó.
+func (f *fakeKafka) TryProduce(rec *kgo.Record, done func(*kgo.Record, error)) {
+	f.mu.Lock()
+	full := f.full
+	f.mu.Unlock()
+	if full != nil {
+		done(rec, full)
+		return
+	}
+	f.Produce(context.Background(), rec, done)
 }
 
 // finish trả kết quả err cho bản ghi đang chờ cũ nhất của nguồn source, như Kafka xác nhận (nil)
@@ -90,8 +104,9 @@ func rec(source string, payload int) *ingestv1.RawRecord {
 	}
 }
 
-// size là số byte mà một bản ghi chiếm trong hàng đợi: đúng số byte của giá trị Kafka.
-func size(r *ingestv1.RawRecord) int64 { return int64(proto.Size(r)) }
+// size là số byte mà một bản ghi của cửa syslog chiếm trong hàng đợi: giá trị Kafka cộng
+// LineOverhead.
+func size(r *ingestv1.RawRecord) int64 { return int64(proto.Size(r)) + publish.LineOverhead }
 
 // newPublisher tạo Publisher trên fakeKafka k với hai trần limits và registry riêng.
 func newPublisher(t *testing.T, k *fakeKafka, limits publish.Limits) *publish.Publisher {

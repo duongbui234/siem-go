@@ -21,7 +21,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/duongbui234/siem-go/internal/ingest/framing"
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
 	"github.com/duongbui234/siem-go/internal/platform/config"
@@ -46,6 +45,10 @@ const (
 	produceLinger = 20 * time.Millisecond
 	// maxBufferedRecords đủ lớn để trần byte, không phải trần số bản ghi, là thứ chạm trước.
 	maxBufferedRecords = 1 << 20
+	// minProducerBufferBytes đủ cho bản ghi Kafka của một lô HTTP lớn nhất: thân 4 MiB cộng phong bì
+	// của 10.000 dòng, chưa tới 8 MiB. Đặt total_queue_bytes nhỏ hơn thì lô đó vẫn được nhận khi
+	// đang rảnh, và producer không được từ chối nó.
+	minProducerBufferBytes = 16 << 20
 )
 
 // Gateway là target ingest.
@@ -94,11 +97,12 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		}
 	}
 	limits := publish.Limits{PerSource: ic.QueueBytes, Total: ic.TotalQueueBytes}.WithDefaults()
-	// franz-go đếm cùng thứ như publish (byte của giá trị), nên trần của nó đặt bằng trần chung:
-	// publish chặn trước, franz-go không bao giờ phải chặn. Không đặt dưới 2 MiB, vì bản ghi lớn hơn
-	// trần của franz-go bị nó bỏ luôn.
+	// publish đếm mỗi dòng nhiều hơn số byte franz-go đếm (thêm publish.LineOverhead), nên trần của
+	// franz-go đặt bằng trần chung: publish chặn trước, franz-go không bao giờ phải chặn hay từ chối.
+	// Ngoại lệ là lô duy nhất được publish nhận dù to hơn trần chung, nên không đặt dưới
+	// minProducerBufferBytes.
 	producer, err := kafkax.NewProducer(kafka, kafkax.Linger(produceLinger),
-		kafkax.BufferLimit(int(max(limits.Total, 2*framing.HardLimitBytes)), maxBufferedRecords))
+		kafkax.BufferLimit(int(max(limits.Total, minProducerBufferBytes)), maxBufferedRecords))
 	if err != nil {
 		return nil, err
 	}

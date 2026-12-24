@@ -34,27 +34,28 @@ if err := g.pub.PublishWait(ctx, rec, onPublished(ctx, log, index)); err != nil 
 ```go
 value, err := proto.Marshal(rec)     // len(value) = 265 byte
 source := rec.GetSourceId()          // "web-01"
-size := int64(len(value))            // 265
+size := int64(len(value)) + LineOverhead // 265 + 512 = 777; vì sao cộng 512: xem bài 07 giai đoạn 1
 if err := p.reserve(ctx, source, size, block); err != nil { // block = true
 	return err
 }
 ```
 
-`reserve` là trái tim của ticket. Lúc này `web-01` đang giữ 31.655 bản ghi như vậy, tức `q.used = 8.388.575` byte:
+`reserve` là trái tim của ticket. Lúc này `web-01` đang giữ 10.796 bản ghi như vậy, tức `q.used = 8.388.492` byte:
 
 ```go
 p.mu.Lock()
 defer p.mu.Unlock()
-q := p.queue(source)                 // q.used = 8388575
+q := p.queue(source)                 // q.used = 8388492
 for waited := false; ; {
 	var full *sync.Cond
 	switch {
-	case q.used > 0 && q.used+size > p.limits.PerSource: // 8388840 > 8388608 → vào nhánh này
+	case q.used > 0 && q.used+size > p.limits.PerSource: // 8389269 > 8388608 → vào nhánh này
 		full = q.free
 	case p.used > 0 && p.used+size > p.limits.Total:     // không xét tới
 		full = p.totalFree
 	default:                                             // không vào
 		p.take(source, q, size)
+		p.sending(1)
 		return nil
 	}
 	if !waited {                                         // lần đầu gặp đầy
@@ -76,15 +77,12 @@ Một lúc sau Kafka xác nhận một bản ghi của `web-01`. Callback trong 
 ```go
 p.mu.Lock()
 defer p.mu.Unlock()
-q := p.sources[source]
-q.used -= size          // 8388575 → 8388310
-p.used -= size
-// …
-q.free.Broadcast()      // đánh thức mọi goroutine đang chờ trần của web-01
-p.totalFree.Broadcast() // và mọi goroutine đang chờ trần chung
+p.answered()                 // bớt một bản đang chờ Kafka
+p.giveSource(source, size)   // q.used: 8388492 → 8387715, rồi q.free.Broadcast(): đánh thức người chờ trần của web-01
+p.giveTotal(size)            // p.used -= 777, rồi p.totalFree.Broadcast(): đánh thức người chờ trần chung
 ```
 
-`Wait` trả về sau khi đã lấy lại khoá. Vòng `for` xét lại: `8388310 + 265 = 8388575 ≤ 8388608`, vào `default`, `take`, rồi gửi:
+`Wait` trả về sau khi đã lấy lại khoá. Vòng `for` xét lại: `8387715 + 777 = 8388492 ≤ 8388608`, vào `default`, `take`, rồi gửi:
 
 ```go
 kr := &kgo.Record{Topic: p.topic, Value: value} // không có Key: franz-go tự rải partition
@@ -132,7 +130,7 @@ Hàm này lấy khoá trước khi `Broadcast`. Không lấy thì có khe hở: 
 
 ### Hai trần, hai chỗ đếm
 
-`p.used` là tổng của mọi `q.used`. Đếm theo byte của bản ghi đã mã hoá, đúng thứ `franz-go` đếm trong bộ đệm của nó, nên đặt bộ đệm của nó bằng trần chung là nó không bao giờ tự chặn. Mặc định `franz-go` còn giới hạn 50.000 bản ghi: với bản ghi 265 byte thì đó mới là 13 MB, nên `kafkax.BufferLimit` nâng cả số bản ghi.
+Ở cửa syslog, `p.used` là tổng của mọi `q.used` (cửa HTTP trả hai phần ở hai lúc, xem [bài 07 giai đoạn 1](../giai-doan-1/07-dem-xac-nhan-bang-kenh.md)). Mỗi dòng đếm byte của bản ghi đã mã hoá cộng 512, tức nhiều hơn thứ `franz-go` đếm trong bộ đệm của nó, nên đặt bộ đệm đó bằng trần chung (và không dưới 16 MiB) là nó không bao giờ tự chặn. Mặc định `franz-go` còn giới hạn 50.000 bản ghi: với bản ghi 265 byte thì đó mới là 13 MB, nên `kafkax.BufferLimit` nâng cả số bản ghi.
 
 ## 4. Vì sao không làm cách khác
 
@@ -159,7 +157,7 @@ Ba thử nghiệm dưới đã chạy; làm xong nhớ trả mã về (`git chec
 
    ```text
    quá 30 s mà chưa thấy: cả 10 bản ghi của nguồn yên vào hàng đợi
-   hàng đợi của noisy-1 = 128188 byte, muốn ≤ 65536
+   hàng đợi của noisy-1 = 128167 byte, muốn ≤ 65536
    ```
 
 3. **Bỏ hai lệnh `Broadcast` trong `AfterFunc`.** Chạy `go test -run TestPublishWait_ContextCancelled ./internal/ingest/publish/`. `synctest` thấy mọi goroutine đều ngủ và dừng ngay:

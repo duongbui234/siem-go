@@ -58,7 +58,7 @@ synctest.Test(t, func(t *testing.T) {
 Trong `watchKafka`, mỗi nhịp chọn một trong ba:
 
 ```go
-s := g.pub.Stalled(now, stallAfter) // có byte đang chờ và quá 30 s không có kết quả nào
+s := g.pub.Stalled(now, stallAfter) // có bản ghi chờ Kafka và quá 30 s không có kết quả nào
 switch {
 case s:                             // t=31..60: vào đây
 	p.SetDependency(health.Kafka, false)

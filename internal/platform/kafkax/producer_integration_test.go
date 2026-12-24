@@ -4,6 +4,7 @@ package kafkax_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -101,5 +102,62 @@ func TestProducer_ResendSameRecord(t *testing.T) {
 	defer done()
 	if err := p.ProduceSync(ctx, rec); err != nil {
 		t.Fatalf("gửi lại đúng bản ghi đó với ctx mới: %v", err)
+	}
+}
+
+// TryProduce không đứng chờ chỗ: bộ đệm đầy thì done nhận ErrBufferFull dù Kafka đang treo. Cửa HTTP gửi bằng
+// hàm này, vì một handler đứng chờ producer thì giữ kết nối quá hạn trả lời mà không ai cắt được.
+func TestProducer_TryProduceNeverBlocks(t *testing.T) {
+	t.Parallel()
+	const size = 900 << 10
+	topic := testkit.Topic(t, 1)
+	d := testkit.NewDialer(t)
+	p, err := kafkax.NewProducer(kafkax.Config{Brokers: testkit.KafkaBrokers(), Dial: d.Dial},
+		kafkax.BufferLimit(4<<20, 1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	if err := p.ProduceSync(t.Context(), &kgo.Record{Topic: topic, Value: []byte("warm")}); err != nil {
+		t.Fatalf("ghi làm ấm: %v", err)
+	}
+	d.Stall()
+
+	const total = 8 // 8 × 900 KiB là khoảng 7 MiB, quá trần 4 MiB
+	results := make(chan error, total)
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		for range total {
+			p.TryProduce(&kgo.Record{Topic: topic, Value: make([]byte, size)},
+				func(_ *kgo.Record, err error) { results <- err })
+		}
+	}()
+	select {
+	case <-returned:
+	case <-time.After(3 * time.Second):
+		t.Fatal("TryProduce đứng chờ khi bộ đệm đầy")
+	}
+	// 4 bản vừa trần, 4 bản còn lại bị từ chối ngay; 4 bản đầu chưa có kết quả vì Kafka đang treo.
+	for i := range 4 {
+		select {
+		case err := <-results:
+			if !errors.Is(err, kafkax.ErrBufferFull) {
+				t.Errorf("kết quả %d = %v, muốn ErrBufferFull", i, err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("mới có %d bản bị từ chối, muốn 4", i)
+		}
+	}
+	d.Restore()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	if err := p.Flush(ctx); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	for i := range 4 {
+		if err := <-results; err != nil {
+			t.Errorf("bản đã vào bộ đệm %d: %v", i, err)
+		}
 	}
 }

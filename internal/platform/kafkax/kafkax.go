@@ -39,6 +39,10 @@ const (
 	bufferRecords = 1 << 20
 )
 
+// ErrBufferFull là lỗi TryProduce khi bộ đệm của producer đã chạm trần: bản ghi không được gửi.
+// Lỗi này tạm thời, người gọi trả lỗi "thử lại sau" cho nguồn của mình.
+var ErrBufferFull = errors.New("kafka producer buffer is full")
+
 // ErrNotVerified là lỗi Produce khi Config.Ready chưa đóng: topic chưa được kiểm nên chưa gì được
 // ghi vào nó. Gặp nó là người gọi quên chờ Await.
 var ErrNotVerified = errors.New("kafka topics are not verified yet")
@@ -213,10 +217,34 @@ func (p *Producer) Produce(ctx context.Context, rec *kgo.Record, done func(*kgo.
 	})
 }
 
+// TryProduce như Produce nhưng không đứng chờ chỗ trong bộ đệm: chạm trần thì done nhận
+// ErrBufferFull, ở goroutine của producer, không cần đợi Kafka trả lời gì. Cửa HTTP gửi bằng hàm
+// này: một handler đứng chờ trong producer thì quá hạn trả lời mà không ai cắt được.
+//
+// Không nhận ctx vì không có gì để chờ. Bản ghi đã vào bộ đệm thì được gửi cho tới khi Kafka trả
+// lời; gắn nó vào ctx của một yêu cầu thì client bỏ đi có thể làm hỏng cả khối đang gom chung với
+// bản ghi của người khác.
+func (p *Producer) TryProduce(rec *kgo.Record, done func(*kgo.Record, error)) {
+	if !passable(p.ready) {
+		done(rec, fmt.Errorf("produce %s: %w", rec.Topic, ErrNotVerified))
+		return
+	}
+	rec.Context = nil // xem ProduceEach
+	p.cl.TryProduce(context.Background(), rec, func(r *kgo.Record, err error) {
+		if err != nil {
+			err = produceError(r.Topic, err)
+		}
+		done(r, err)
+	})
+}
+
 // produceError gắn tên topic vào lỗi ghi, và đổi mã của Kafka mà người gọi cần rẽ nhánh thành lỗi
 // của gói này. Lỗi gốc vẫn được bọc, để errclass xếp nhóm.
 func produceError(topic string, err error) error {
 	err = recreated(err)
+	if errors.Is(err, kgo.ErrMaxBuffered) {
+		err = fmt.Errorf("%w: %w", ErrBufferFull, err)
+	}
 	if errors.Is(err, kerr.MessageTooLarge) {
 		err = fmt.Errorf("%w: %w", ErrTooLarge, err)
 	}

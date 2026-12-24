@@ -30,6 +30,11 @@ func (k *hungKafka) Produce(_ context.Context, rec *kgo.Record, done func(*kgo.R
 	k.done = append(k.done, func() { done(rec, nil) })
 }
 
+// TryProduce thoả publish.Sender; bài này chỉ đi đường syslog nên nó làm như Produce.
+func (k *hungKafka) TryProduce(rec *kgo.Record, done func(*kgo.Record, error)) {
+	k.Produce(context.Background(), rec, done)
+}
+
 // answer xác nhận mọi bản ghi đang giữ, như Kafka thông lại.
 func (k *hungKafka) answer() {
 	for _, done := range k.done {

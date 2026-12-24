@@ -2,11 +2,11 @@
 // đã nhận chỉ sau khi Kafka xác nhận (LLD 02 mục 3.7).
 //
 // Hai bất biến của gói:
-//   - Không đệm vô hạn (INV-10): mỗi nguồn giữ tối đa PerSource byte đang chờ Kafka, cả tiến
-//     trình tối đa Total byte. Đầy thì Publish trả ErrBackpressure, PublishWait chặn; kết nối
-//     TCP/TLS chặn ở đó tức là ngừng đọc socket, và nguồn tự chậm lại theo cửa sổ TCP. Trần
-//     riêng của nguồn để một nguồn ồn chỉ làm nghẽn chính nó; trần chung để bộ nhớ không lớn
-//     theo số nguồn.
+//   - Không đệm vô hạn (INV-10): mỗi nguồn giữ tối đa PerSource byte, cả tiến trình tối đa Total
+//     byte. Đầy thì Publish trả ErrBackpressure, PublishWait chặn; kết nối TCP/TLS chặn ở đó tức
+//     là ngừng đọc socket, và nguồn tự chậm lại theo cửa sổ TCP. Cửa HTTP xin chỗ cho cả yêu cầu
+//     bằng Admit và bị từ chối thay vì chờ (xem Batch). Trần riêng của nguồn để một nguồn ồn chỉ
+//     làm nghẽn chính nó; trần chung để bộ nhớ không lớn theo số nguồn.
 //   - "Đã nhận" nghĩa là đã bền: bộ đếm theo (nguồn, giờ) chỉ tăng trong callback xác nhận
 //     của Kafka (acks=all), để F-04 so được với số event_id trong kho.
 package publish
@@ -26,6 +26,11 @@ import (
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 )
 
+// LineOverhead là số byte tính thêm cho mỗi dòng đang giữ, ngoài cỡ của chính nó: phong bì
+// RawRecord, bản ghi của franz-go, callback. Không tính thì một lô toàn dòng ngắn tốn bộ nhớ gấp
+// nhiều lần con số đang đếm (LLD 03 mục 3.7).
+const LineOverhead = 512
+
 const (
 	// DefaultSourceQueueBytes là trần hàng đợi của một nguồn.
 	DefaultSourceQueueBytes = 8 << 20
@@ -36,14 +41,18 @@ const (
 // ErrBackpressure nghĩa là một trong hai trần đã đầy; Publish không chặn.
 var ErrBackpressure = errors.New("ingest queue full")
 
-// Sender gửi một bản ghi Kafka không chờ và gọi done khi có kết quả; kafkax.Producer thoả.
-// Lỗi tạm thời phải được Sender tự thử lại: done(err) chỉ cho lỗi vĩnh viễn.
+// Sender gửi một bản ghi Kafka không chờ xác nhận và gọi done khi có kết quả; kafkax.Producer
+// thoả. Lỗi tạm thời phải được Sender tự thử lại: done(err) chỉ cho lỗi vĩnh viễn, và cho
+// TryProduce khi bộ đệm đầy.
 type Sender interface {
+	// Produce chặn khi bộ đệm của producer đầy, tới khi có chỗ hay ctx huỷ. Cửa syslog dùng.
 	Produce(ctx context.Context, rec *kgo.Record, done func(*kgo.Record, error))
+	// TryProduce không chờ chỗ trong bộ đệm. Cửa HTTP dùng.
+	TryProduce(rec *kgo.Record, done func(*kgo.Record, error))
 }
 
-// Limits là hai trần của hàng đợi, byte. Đếm theo số byte của giá trị Kafka (RawRecord đã mã
-// hoá), đúng cách franz-go đếm bộ đệm của nó. Giá trị ≤ 0 nghĩa là mặc định.
+// Limits là hai trần của hàng đợi, byte. Mỗi dòng tính là cỡ của nó cộng LineOverhead: cửa syslog
+// lấy cỡ của RawRecord đã mã hoá, cửa HTTP lấy cỡ của thân. Giá trị ≤ 0 nghĩa là mặc định.
 type Limits struct {
 	PerSource int64
 	Total     int64
@@ -73,11 +82,14 @@ type Publisher struct {
 	// sources giữ hàng đợi của từng nguồn đã từng gửi. Bảng nguồn có trần 10.000 dòng và không nguồn
 	// nào bị xoá, nên map không lớn mãi.
 	sources map[string]*queue
-	// used là tổng byte đang chờ Kafka xác nhận của mọi nguồn.
+	// used là tổng byte đang giữ của mọi nguồn: bản ghi chờ Kafka và chỗ đã xin cho yêu cầu HTTP.
 	used int64
+	// inflight là số bản ghi đã giao cho Kafka mà chưa có kết quả. Stalled đọc số này chứ không
+	// đọc used: chỗ đã xin cho một thân đang đọc chậm không nói gì về Kafka.
+	inflight int
 	// totalFree được Broadcast mỗi khi có byte được trả, cho người chờ trần chung.
 	totalFree *sync.Cond
-	// lastProgress là lần cuối Kafka trả kết quả, hoặc lúc hàng đợi bắt đầu có bản ghi.
+	// lastProgress là lần cuối Kafka trả kết quả, hoặc lúc bắt đầu có bản ghi chờ kết quả.
 	lastProgress time.Time
 }
 
@@ -123,38 +135,62 @@ func (p *Publisher) PublishWait(ctx context.Context, rec *ingestv1.RawRecord, do
 }
 
 // publish là thân chung của Publish và PublishWait: mã hoá, giữ chỗ, gửi, và trả chỗ trong
-// callback của Kafka.
+// callback của Kafka. Mỗi bản ghi là một dòng, nên nó giữ cỡ đã mã hoá cộng LineOverhead.
 func (p *Publisher) publish(ctx context.Context, rec *ingestv1.RawRecord, done func(error), block bool) error {
 	value, err := proto.Marshal(rec)
 	if err != nil {
 		return fmt.Errorf("marshal raw record: %w", err)
 	}
-	source := rec.GetSourceId()
-	size := int64(len(value))
-	if err := p.reserve(ctx, source, size, block); err != nil {
+	about := describe(rec)
+	size := int64(len(value)) + LineOverhead
+	if err := p.reserve(ctx, about.source, size, block); err != nil {
 		return err
 	}
-	receivedAt := rec.GetReceivedAt().AsTime()
 	start := time.Now()
 	// Không đặt khoá: franz-go dồn vào một partition tới 64 KiB rồi đổi, nên một kết nối lớn
 	// trải ra mọi partition và normalizer chia được việc. Thứ tự theo nguồn không cần giữ: thời
 	// điểm của sự kiện nằm trong bản ghi, không suy từ thứ tự đọc.
 	kr := &kgo.Record{Topic: p.topic, Value: value}
 	p.send.Produce(context.WithoutCancel(ctx), kr, func(_ *kgo.Record, err error) {
-		p.release(source, size)
-		if err != nil {
-			p.m.publishErrors.Inc()
-		} else {
-			p.counter.add(source, receivedAt)
-			p.m.records.WithLabelValues(source, rec.GetChannel().String()).Inc()
-			p.m.bytes.Add(float64(len(rec.GetPayload())))
-			p.m.ackSeconds.Observe(time.Since(start).Seconds())
-		}
+		p.release(about.source, size)
+		p.observe(about, start, err)
 		if done != nil {
 			done(err)
 		}
 	})
 	return nil
+}
+
+// sentRecord là phần của một bản ghi còn cần sau khi đã mã hoá. Callback chỉ giữ chừng này, để
+// payload của bản ghi gốc không nằm trong bộ nhớ tới lúc Kafka trả lời.
+type sentRecord struct {
+	source     string
+	channel    ingestv1.Channel
+	receivedAt time.Time
+	payload    int
+}
+
+// describe lấy sentRecord của rec.
+func describe(rec *ingestv1.RawRecord) sentRecord {
+	return sentRecord{
+		source:     rec.GetSourceId(),
+		channel:    rec.GetChannel(),
+		receivedAt: rec.GetReceivedAt().AsTime(),
+		payload:    len(rec.GetPayload()),
+	}
+}
+
+// observe ghi số đo và bộ đếm cho một bản ghi vừa có kết quả từ Kafka; chung cho cả hai cửa. Chỉ
+// bản được xác nhận vào bộ đếm đã nhận (F-04).
+func (p *Publisher) observe(r sentRecord, start time.Time, err error) {
+	if err != nil {
+		p.m.publishErrors.Inc()
+		return
+	}
+	p.counter.add(r.source, r.receivedAt)
+	p.m.records.WithLabelValues(r.source, r.channel.String()).Inc()
+	p.m.bytes.Add(float64(r.payload))
+	p.m.ackSeconds.Observe(time.Since(start).Seconds())
 }
 
 // reserve giữ size byte cho nguồn source. Một trần đang rỗng thì nhận bản ghi dù nó lớn hơn
@@ -178,6 +214,7 @@ func (p *Publisher) reserve(ctx context.Context, source string, size int64, bloc
 			full = p.totalFree
 		default:
 			p.take(source, q, size)
+			p.sending(1)
 			return nil
 		}
 		if !waited {
@@ -216,28 +253,52 @@ func (p *Publisher) queue(source string) *queue {
 
 // take cộng size byte vào cả hai phần đếm. Gọi khi đang giữ mu.
 func (p *Publisher) take(source string, q *queue, size int64) {
-	if p.used == 0 {
-		p.lastProgress = time.Now() // thời gian rảnh trước đó không tính là Kafka treo
-	}
 	q.used += size
 	p.used += size
 	p.m.queueBytes.WithLabelValues(source).Set(float64(q.used))
 	p.m.totalBytes.Set(float64(p.used))
 }
 
-// release trả size byte của source và đánh thức người đang chờ ở hai trần. Callback của Kafka
-// gọi nó đúng một lần cho mỗi bản ghi đã take.
+// giveSource trả size byte khỏi phần của source và đánh thức người chờ trần đó. Gọi khi đang giữ
+// mu.
+func (p *Publisher) giveSource(source string, size int64) {
+	q := p.sources[source]
+	q.used -= size
+	p.m.queueBytes.WithLabelValues(source).Set(float64(q.used))
+	q.free.Broadcast()
+}
+
+// giveTotal trả size byte khỏi phần của tiến trình và đánh thức người chờ trần chung. Gọi khi đang
+// giữ mu.
+func (p *Publisher) giveTotal(size int64) {
+	p.used -= size
+	p.m.totalBytes.Set(float64(p.used))
+	p.totalFree.Broadcast()
+}
+
+// sending ghi nhận n bản ghi sắp giao cho Kafka. Thời gian rảnh trước đó không tính là Kafka treo.
+// Gọi khi đang giữ mu.
+func (p *Publisher) sending(n int) {
+	if p.inflight == 0 {
+		p.lastProgress = time.Now()
+	}
+	p.inflight += n
+}
+
+// answered ghi nhận Kafka đã trả kết quả một bản ghi. Gọi khi đang giữ mu.
+func (p *Publisher) answered() {
+	p.inflight--
+	p.lastProgress = time.Now()
+}
+
+// release trả chỗ của một bản ghi đã vào bằng reserve. Callback của Kafka gọi nó đúng một lần cho
+// mỗi bản.
 func (p *Publisher) release(source string, size int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	q := p.sources[source]
-	q.used -= size
-	p.used -= size
-	p.lastProgress = time.Now()
-	p.m.queueBytes.WithLabelValues(source).Set(float64(q.used))
-	p.m.totalBytes.Set(float64(p.used))
-	q.free.Broadcast()
-	p.totalFree.Broadcast()
+	p.answered()
+	p.giveSource(source, size)
+	p.giveTotal(size)
 }
 
 // Stalled báo có bản ghi đang chờ mà Kafka không trả kết quả nào trong after tính tới now.
@@ -245,7 +306,7 @@ func (p *Publisher) release(source string, size int64) {
 func (p *Publisher) Stalled(now time.Time, after time.Duration) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.used > 0 && now.Sub(p.lastProgress) > after
+	return p.inflight > 0 && now.Sub(p.lastProgress) > after
 }
 
 // Acked báo Kafka đã xác nhận ít nhất một bản ghi từ khi Publisher được tạo. Gateway dùng nó để
@@ -345,7 +406,7 @@ func newMetrics() metrics {
 		}),
 		throttled: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_ingest_throttled_total",
-			Help: "Times a record found its source queue or the process queue full (backpressure).",
+			Help: "Times a record or a batch found its source queue or the process queue full.",
 		}, []string{"source"}),
 		publishErrors: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "siem_ingest_publish_errors_total",
@@ -353,11 +414,11 @@ func newMetrics() metrics {
 		}),
 		queueBytes: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "siem_ingest_queue_bytes",
-			Help: "Bytes waiting for Kafka acknowledgement, by source.",
+			Help: "Bytes held for records not yet acknowledged and requests being read, by source.",
 		}, []string{"source"}),
 		totalBytes: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "siem_ingest_queue_total_bytes",
-			Help: "Bytes waiting for Kafka acknowledgement, all sources.",
+			Help: "Bytes held for records not yet acknowledged and requests being read, all sources.",
 		}),
 	}
 }
