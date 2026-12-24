@@ -2,7 +2,7 @@
 // target nào phải nhớ tự đặt (ADR-0021):
 //
 //   - Producer chờ acks=all và producer idempotent: ProduceSync chỉ trả nil khi mọi bản ghi
-//     đã được đủ bản sao xác nhận. Ingest Gateway chỉ Ack nguồn sau đó.
+//     đã được đủ bản sao xác nhận. Cửa nhận chỉ Ack nguồn sau đó.
 //   - Consumer không tự commit: offset chỉ tiến khi người gọi Commit sau khi đã xử lý xong,
 //     nên sập giữa lô thì đọc lại chứ không mất (F-04).
 //   - Consumer chặn rebalance trong lúc người gọi xử lý một lô, để partition không bị
@@ -190,7 +190,7 @@ func NewProducer(cfg Config, opts ...ProducerOption) (*Producer, error) {
 // Produce gửi rec không chờ; done được gọi đúng một lần khi rec đã được đủ bản sao xác nhận
 // (err nil) hoặc thất bại hẳn. Lỗi tạm thời (broker mất, thiếu ISR) được franz-go thử lại
 // không giới hạn, nên Kafka dừng thì done chưa được gọi: người gọi tự giới hạn số bản ghi
-// đang chờ (Ingest Gateway: hàng đợi theo nguồn), không đệm vô hạn. Bộ đệm chạm trần thì Produce
+// đang chờ (cửa nhận: hàng đợi theo nguồn), không đệm vô hạn. Bộ đệm chạm trần thì Produce
 // chặn tới khi có chỗ hay ctx huỷ.
 //
 // ctx huỷ trước khi rec được gửi thì rec thất bại; muốn bản ghi đang chờ sống qua lúc tắt

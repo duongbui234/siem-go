@@ -2,6 +2,7 @@ package siemctl
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 )
@@ -71,5 +72,28 @@ func TestRetentionBytes_MissingLoad(t *testing.T) {
 		if ExitCode(err) != 2 || !strings.Contains(err.Error(), want) {
 			t.Errorf("chỉ có %s: lỗi = %v, muốn mã 2 nêu %s", set, err, want)
 		}
+	}
+}
+
+// TestRun_UnknownEnvWarns: siemctl cũng nêu tên biến SIEM_* lạ. Gõ sai SIEM_KAFKA_TOPIC_PREFIX mà
+// không ai nói thì `migrate up` tạo topic không tiền tố. ctx đã huỷ sẵn để lệnh dừng ở bước nối kho,
+// sau khi đã cảnh báo.
+func TestRun_UnknownEnvWarns(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	out := &bytes.Buffer{}
+	err := Run(ctx, []string{"migrate", "down"}, []string{
+		"SIEM_CLICKHOUSE_ADDR=127.0.0.1:1", "SIEM_CLICKHOUSE_ADMIN_USER=u", "SIEM_CLICKHOUSE_ADMIN_PASSWORD=p",
+		"SIEM_POSTGRES_ADMIN_DSN=postgres://u:p@127.0.0.1:1/db", "SIEM_KAFKA_TOPIC_PREFX=gia-tri-bi-mat",
+	}, out)
+	if ExitCode(err) != 1 {
+		t.Fatalf("Run = %v, muốn lỗi nối kho (mã 1)", err)
+	}
+	if !strings.Contains(out.String(), "level=WARN") || !strings.Contains(out.String(), "SIEM_KAFKA_TOPIC_PREFX") {
+		t.Errorf("đầu ra không cảnh báo biến lạ:\n%s", out)
+	}
+	if strings.Contains(out.String(), "gia-tri-bi-mat") {
+		t.Errorf("giá trị của biến lạ vào đầu ra:\n%s", out)
 	}
 }

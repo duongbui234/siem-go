@@ -30,7 +30,7 @@ d.set(dep, false)                       // → d.probe.SetDependency("clickhouse
 p.c.mu.Lock()
 defer p.c.mu.Unlock()
 p.c.up[dependency{p.name, name}] = up // up[{"event-sink","clickhouse"}] = false
-                                      // up[{"ingest-gateway","kafka"}] = true, có từ trước
+                                      // up[{"ingest","kafka"}] = true, có từ trước
 ```
 
 Không ai được báo gì thêm. Lần sau cân bằng tải hỏi `/readyz`, `Checker.status` dựng câu trả lời:

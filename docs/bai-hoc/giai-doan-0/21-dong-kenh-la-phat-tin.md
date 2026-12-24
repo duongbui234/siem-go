@@ -21,14 +21,14 @@ mã thoát 1
 
 ## 2. Đi theo một đầu vào
 
-Đầu vào: `-target=ingest-gateway`, kiểu `cluster`. Kafka đang chết. Nguồn `web-01` mở hai kết nối, mỗi kết nối gửi 3 dòng log.
+Đầu vào: `-target=ingest`, kiểu `cluster`. Kafka đang chết. Nguồn `web-01` mở hai kết nối, mỗi kết nối gửi 3 dòng log.
 
 `app.Run` dựng cổng trước khi dựng target:
 
 ```go
-guard, err := topicGuard(selected, deps, log) // selected chỉ có ingest-gateway → want: một spec, ingest.raw
+guard, err := topicGuard(selected, deps, log) // selected chỉ có ingest → want: một spec, ingest.raw
 deps.ready = guard.Ready()                    // một kênh chưa đóng
-// … p.create → ingest.New(…, d.Kafka("ingest-gateway"), …) nhận cấu hình mang Ready
+// … p.create → ingest.New(…, d.Kafka("ingest"), …) nhận cấu hình mang Ready
 ```
 
 Goroutine của mỗi kết nối (`serve` trong `ingest/conn.go`):

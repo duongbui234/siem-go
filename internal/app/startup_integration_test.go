@@ -157,7 +157,7 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 				"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
 				"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 				"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
-				"SIEM_INGEST_LISTEN_ADDR=127.0.0.1:0",
+				"SIEM_INGEST_SYSLOG_TLS_ADDR=127.0.0.1:0",
 				"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 				"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 				"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,
@@ -173,7 +173,7 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 			var runErr error
 			go func() {
 				defer close(done)
-				runErr = app.Run(ctx, []string{"-target=ingest-gateway"}, env, logs,
+				runErr = app.Run(ctx, []string{"-target=ingest"}, env, logs,
 					app.WithListen(func(string) (net.Listener, error) { return l, nil }),
 					app.WithKafkaDial(kafka.Dial))
 				_ = l.Close()

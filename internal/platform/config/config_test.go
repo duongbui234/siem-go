@@ -23,7 +23,7 @@ func TestLoad(t *testing.T) {
 		Admin:           config.Admin{Addr: "127.0.0.1:9464"},
 		Log:             config.Log{Level: "info"},
 		ShutdownTimeout: 30 * time.Second,
-		Ingest:          config.Ingest{ListenAddr: "127.0.0.1:6514", QueueBytes: 8 << 20, TotalQueueBytes: 64 << 20},
+		Ingest:          config.Ingest{SyslogTLSAddr: "127.0.0.1:6514", QueueBytes: 8 << 20, TotalQueueBytes: 64 << 20},
 		Alertcase:       config.Alertcase{ListenAddr: "127.0.0.1:8086"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
 		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
@@ -68,15 +68,15 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			name: "env của Ingest Gateway, số byte đọc từ chuỗi",
+			name: "env của cửa nhận, số byte đọc từ chuỗi",
 			env: []string{
-				"SIEM_INGEST_LISTEN_ADDR=:6514", "SIEM_INGEST_TLS_CERT=/c/ingest.crt", "SIEM_INGEST_TLS_KEY=/c/ingest.key",
+				"SIEM_INGEST_SYSLOG_TLS_ADDR=:6514", "SIEM_INGEST_TLS_CERT=/c/ingest.crt", "SIEM_INGEST_TLS_KEY=/c/ingest.key",
 				"SIEM_INGEST_CLIENT_CA=/c/ca.crt", "SIEM_INGEST_REGISTRY_FILE=/c/registry.yaml",
 				"SIEM_INGEST_QUEUE_BYTES=65536", "SIEM_INGEST_TOTAL_QUEUE_BYTES=131072", "SIEM_INGEST_GATEWAY_ID=gw-1",
 			},
 			want: func(c *config.Config) {
 				c.Ingest = config.Ingest{
-					ListenAddr: ":6514", TLSCert: "/c/ingest.crt", TLSKey: "/c/ingest.key", ClientCA: "/c/ca.crt",
+					SyslogTLSAddr: ":6514", TLSCert: "/c/ingest.crt", TLSKey: "/c/ingest.key", ClientCA: "/c/ca.crt",
 					RegistryFile: "/c/registry.yaml", QueueBytes: 65536, TotalQueueBytes: 131072, GatewayID: "gw-1",
 				}
 			},
@@ -170,8 +170,8 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		},
 		{
 			name:     "cấu hình Ingest sai",
-			env:      []string{"SIEM_INGEST_LISTEN_ADDR=6514", "SIEM_INGEST_QUEUE_BYTES=-1"},
-			wantKeys: []string{"ingest.listen_addr", "ingest.queue_bytes"},
+			env:      []string{"SIEM_INGEST_SYSLOG_TLS_ADDR=6514", "SIEM_INGEST_QUEUE_BYTES=-1"},
+			wantKeys: []string{"ingest.syslog_tls_addr", "ingest.queue_bytes"},
 		},
 		{
 			name:     "trần chung dưới hai lần trần nguồn, một nguồn lấp đầy được",
@@ -211,6 +211,76 @@ func TestLoadRejectsInvalid(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestLoad_UnknownKeyRejected bảo vệ lời hứa "gõ sai một khoá trong tệp cấu hình thì chương trình
+// không chạy" (LLD 03 mục 3.1). Trước đó khoá lạ bị bỏ qua im lặng: người vận hành gõ tls_crt là
+// mất TLS mà không biết, còn tệp giữ tên cũ ingest.listen_addr thì cổng quay về mặc định.
+func TestLoad_UnknownKeyRejected(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		yaml string
+		want []string // mọi khoá phải được nêu trong một lỗi
+	}{
+		{name: "khoá bịa ở gốc", yaml: "khong_co_khoa_nay: 1\n", want: []string{`"khong_co_khoa_nay"`}},
+		{name: "khoá bịa trong một mục", yaml: "admin:\n  addr: :9464\n  prot: 1\n", want: []string{`"admin.prot"`}},
+		{name: "khoá tên cũ", yaml: "ingest:\n  listen_addr: :6514\n", want: []string{`"ingest.listen_addr"`}},
+		{name: "khoá gõ sai", yaml: "ingest:\n  tls_crt: /c/ingest.crt\n", want: []string{`"ingest.tls_crt"`}},
+		{
+			// Khoá có giá trị mặc định mà viết hoa khác đi: tên đúng đã nằm trong cấu hình nên giá
+			// trị của người vận hành sẽ bị bỏ, nên cũng phải báo.
+			name: "khoá có mặc định viết hoa khác đi",
+			yaml: "Admin:\n  addr: :1\n",
+			want: []string{`"Admin"`},
+		},
+		{
+			name: "nhiều khoá lạ và một trường sai, nêu hết một lượt",
+			yaml: "zzz: 1\ningest:\n  tls_crt: x\nlog:\n  level: loud\n",
+			want: []string{`"ingest.tls_crt"`, `"zzz"`, "log.level"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := config.Load(nil, writeYAML(t, tt.yaml))
+			if err == nil {
+				t.Fatalf("Load(%q) = nil, muốn lỗi nêu %v", tt.yaml, tt.want)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Load(%q) = %q, muốn nêu %s", tt.yaml, err, w)
+				}
+			}
+		})
+	}
+}
+
+// TestUnknownEnv: biến SIEM_* không chương trình nào đọc được nêu tên để cảnh báo, nhưng không làm
+// Load lỗi, vì Kubernetes tự đặt biến kiểu SIEM_API_SERVICE_HOST. Biến chỉ siemctl đọc không bị
+// kể: người chạy lab export chúng trong cùng shell với siem-go.
+func TestUnknownEnv(t *testing.T) {
+	t.Parallel()
+	env := []string{
+		"HOME=/root",
+		"SIEM_ADMIN_ADDR=:9464",
+		"SIEM_CLICKHOUSE_ADMIN_USER=u",
+		"SIEM_CLICKHOUSE_ADMIN_PASSWORD=p",
+		"SIEM_POSTGRES_ADMIN_DSN=postgres://u:p@h/db",
+		"SIEM_PASSWORD_SIEM_WRITER=p",
+		"SIEM_INGEST_LISTEN_ADDR=:6514", // tên cũ của ingest.syslog_tls_addr
+		"SIEM_API_SERVICE_HOST=10.0.0.1",
+		"SIEM_ADMIN_ADR=gia-tri-bi-mat",
+		"SIEM_ADMIN_ADR=lặp lại",
+		"SIEM_KHONG_CO_DAU_BANG",
+	}
+	want := []string{"SIEM_ADMIN_ADR", "SIEM_API_SERVICE_HOST", "SIEM_INGEST_LISTEN_ADDR"}
+	if diff := cmp.Diff(want, config.UnknownEnv(env)); diff != "" {
+		t.Errorf("UnknownEnv (-muốn +nhận):\n%s", diff)
+	}
+	if _, err := config.Load(env, ""); err != nil {
+		t.Errorf("Load với biến lạ = %v, muốn nil", err)
 	}
 }
 

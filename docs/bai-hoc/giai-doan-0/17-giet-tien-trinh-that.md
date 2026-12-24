@@ -21,7 +21,7 @@ Gần 45 giây trong số đó là chờ: tiến trình đã chết vẫn còn t
 
 Đầu vào: 200 dòng log `sshd` gửi qua cửa syslog TLS.
 
-Test chạy `ingest-gateway` và `event-sink` ngay trong tiến trình của nó, gửi 200 dòng, rồi **chờ** tới khi `ingest.raw` có đủ 200 bản ghi. Sau đó mới chạy `normalizer`, ở một tiến trình khác (tệp `internal/e2e/kill_test.go`):
+Test chạy `ingest` và `event-sink` ngay trong tiến trình của nó, gửi 200 dòng, rồi **chờ** tới khi `ingest.raw` có đủ 200 bản ghi. Sau đó mới chạy `normalizer`, ở một tiến trình khác (tệp `internal/e2e/kill_test.go`):
 
 ```go
 child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCrashHelper$", "-test.v")

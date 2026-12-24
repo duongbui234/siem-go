@@ -45,7 +45,7 @@ KafkaDial: o.kafkaDial,
 ```
 
 ```go
-func (d Deps) Kafka(clientID string) kafkax.Config {    // clientID = "ingest-gateway", rồi "normalizer"…
+func (d Deps) Kafka(clientID string) kafkax.Config {    // clientID = "ingest", rồi "normalizer"…
 	return kafkax.Config{Brokers: d.Config.Kafka.Brokers, ClientID: clientID, Dial: d.KafkaDial}
 }
 ```

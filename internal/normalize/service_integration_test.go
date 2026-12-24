@@ -29,7 +29,7 @@ import (
 )
 
 // Seam: target normalizer trên Kafka thật của lab:
-// vào là ingest.raw, ra là events.norm và DLQ. Test tự produce envelope như Ingest Gateway.
+// vào là ingest.raw, ra là events.norm và DLQ. Test tự produce envelope như cửa nhận.
 
 func readN(t *testing.T, group, topic string, n int) []*kgo.Record {
 	t.Helper()

@@ -96,17 +96,17 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 		o.brokers = testkit.KafkaBrokers()
 	}
 	cfg := config.Ingest{
-		ListenAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
+		SyslogTLSAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
 		RegistryFile: registry, QueueBytes: o.queueBytes, TotalQueueBytes: o.totalBytes, GatewayID: "gw-test",
 	}
 	reg := prometheus.NewRegistry()
 	log := slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelDebug}))
-	gw, err := ingest.New(t.Context(), cfg, testInstall, kafkax.Config{Brokers: o.brokers, ClientID: "ingest-gateway"}, o.topic, log, reg)
+	gw, err := ingest.New(t.Context(), cfg, testInstall, kafkax.Config{Brokers: o.brokers, ClientID: "ingest"}, o.topic, log, reg)
 	if err != nil {
 		t.Fatalf("ingest.New: %v", err)
 	}
 	ready := make(chan struct{})
-	probe := health.NewChecker(func() { close(ready) }).Probe("ingest-gateway")
+	probe := health.NewChecker(func() { close(ready) }).Probe("ingest")
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &gateway{Gateway: gw, reg: reg, ca: pki.CAFile, finished: make(chan struct{})}
 	go func() {

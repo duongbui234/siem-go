@@ -22,7 +22,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/health"
 )
 
-// Seam: app.Run(ctx, args, env, …) với target giả (LLD 06-12 mục 8.1).
+// Seam: app.Run(ctx, args, env, …) với target giả.
 // Cổng quản trị chạy trên listener trong bộ nhớ để test nằm trọn trong bong bóng synctest:
 // thời gian là giả, nên hạn tắt 30 s kiểm được mà không chờ thật.
 
@@ -275,7 +275,7 @@ func TestRun_MissingInstallIsUsageError(t *testing.T) {
 }
 
 // Vòng đời đầy đủ: /readyz chỉ 200 khi target sẵn sàng, về 503 ngay khi bắt đầu tắt,
-// trước khi target làm xong việc dở (quy-tac-code mục 6, LLD 06-12 mục 2.2).
+// trước khi target làm xong việc dở (quy-tac-code mục 6).
 func TestRun_LifecycleProbes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -446,7 +446,7 @@ func TestRun_ListTargets(t *testing.T) {
 	if err := app.Run(t.Context(), []string{"-list-targets"}, []string{"SIEM_LOG_LEVEL=loud"}, &out); err != nil {
 		t.Fatalf("Run(-list-targets) = %v", err)
 	}
-	want := "alert-case\ndetection-scheduler\nevent-sink\ningest-gateway\nnormalizer\n"
+	want := "alert-case\nevent-sink\ningest\njobs\nnormalizer\n"
 	if diff := cmp.Diff(want, out.String()); diff != "" {
 		t.Errorf("Run(-list-targets) (-muốn +nhận):\n%s", diff)
 	}
@@ -480,7 +480,7 @@ func TestRun_CloseIsBoundedByShutdownTimeout(t *testing.T) {
 }
 
 // Mỗi dòng log có đúng một khoá target: dòng của tiến trình mang giá trị -target, dòng của
-// một target mang tên target đó (LLD 06-12 mục 4.2).
+// một target mang tên target đó.
 func TestRun_LogsCarryOneTargetKey(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -518,7 +518,7 @@ func TestRun_LogsCarryOneTargetKey(t *testing.T) {
 }
 
 // Mốc "stopped" ghi thời lượng tắt (từ lúc nhận tín hiệu tới khi xong), không phải thời gian
-// sống của tiến trình (LLD 06-12 mục 6).
+// sống của tiến trình.
 func TestRun_StoppedLogsShutdownDuration(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -605,6 +605,47 @@ func TestRun_InstallationLine(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestRun_UnknownEnvWarns: biến SIEM_* lạ không chặn khởi động nhưng để lại đúng một dòng WARN nêu
+// tên, để người gõ sai thấy; giá trị không được vào log vì có thể là bí mật.
+func TestRun_UnknownEnvWarns(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		logs := &logBuffer{}
+		svc := newFakeService()
+		close(svc.ready)
+		close(svc.release)
+		done := runLogged(ctx, newPipeListener(), logs, []string{"-target=normalizer"},
+			[]string{"SIEM_ADMIN_ADR=gia-tri-bi-mat", "SIEM_PASSWORD_SIEM_APP=p"}, target("normalizer", svc, nil))
+		synctest.Wait()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run = %v, muốn nil", err)
+		}
+		type line struct {
+			Level   string   `json:"level"`
+			EnvVars []string `json:"env_vars"`
+		}
+		var got []line
+		for _, raw := range logs.lines() {
+			if strings.Contains(raw, "gia-tri-bi-mat") {
+				t.Errorf("giá trị của biến lạ vào log: %s", raw)
+			}
+			var l line
+			if err := json.Unmarshal([]byte(raw), &l); err != nil {
+				t.Fatalf("dòng log không phải JSON: %s", raw)
+			}
+			if l.EnvVars != nil {
+				got = append(got, l)
+			}
+		}
+		want := []line{{Level: "WARN", EnvVars: []string{"SIEM_ADMIN_ADR"}}}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("dòng cảnh báo biến lạ (-muốn +nhận):\n%s", diff)
+		}
+	})
 }
 
 // Cổng quản trị chết giữa chừng thì tiến trình tắt với lỗi, không chạy tiếp mà thiếu /readyz

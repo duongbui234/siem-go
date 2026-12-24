@@ -179,6 +179,9 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	base := logging.New(stdout, cfg.LogLevel(), instanceID.String())
 	log := base.With(logging.KeyTarget, *targetFlag)
 	log.InfoContext(ctx, "starting", logging.KeyConfig, cfg)
+	if unknown := config.UnknownEnv(env); len(unknown) > 0 {
+		log.WarnContext(ctx, "ignoring unknown SIEM_ environment variables", logging.KeyEnvVars, unknown)
+	}
 	logInstallation(ctx, log, cfg)
 
 	buildInfo := prometheus.NewGauge(prometheus.GaugeOpts{

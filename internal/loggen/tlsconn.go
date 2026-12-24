@@ -14,10 +14,10 @@ import (
 )
 
 // TLSFiles là ba tệp PEM để loggen nói syslog TLS có chứng chỉ client (RFC 5425):
-// chứng chỉ và khoá của nguồn, cùng CA dùng để kiểm chứng chỉ của Ingest Gateway.
+// chứng chỉ và khoá của nguồn, cùng CA dùng để kiểm chứng chỉ của cửa nhận.
 // `make lab-certs` sinh bộ mẫu web-01 và db-01 trong deploy/lab/certs.
 type TLSFiles struct {
-	Cert string // chứng chỉ client PEM; Ingest Gateway tra nguồn theo vân tay của nó
+	Cert string // chứng chỉ client PEM; cửa nhận tra nguồn theo vân tay của nó
 	Key  string // khoá riêng PEM của chứng chỉ client
 	CA   string // CA PEM tin cậy cho chứng chỉ máy chủ
 }
@@ -40,12 +40,12 @@ func (f TLSFiles) Load() (*tls.Config, error) {
 	return &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		RootCAs:      pool,
-		// RFC 5425 mục 4.2 yêu cầu ít nhất TLS 1.2; Ingest Gateway cũng không nhận thấp hơn.
+		// RFC 5425 mục 4.2 yêu cầu ít nhất TLS 1.2; cửa nhận cũng không nhận thấp hơn.
 		MinVersion: tls.VersionTLS12,
 	}, nil
 }
 
-// Conn là kết nối syslog TLS tới Ingest Gateway, dùng làm io.Writer cho Stream.
+// Conn là kết nối syslog TLS tới cửa nhận, dùng làm io.Writer cho Stream.
 //
 // Syslog không có xác nhận ở tầng ứng dụng, nên Conn tự canh ba cách hỏng để
 // loggen báo lỗi thay vì treo hay im lặng như đã gửi:

@@ -59,7 +59,7 @@ func TestReadyz_KafkaStalled60s(t *testing.T) {
 		}
 		g := &Gateway{log: slog.New(slog.DiscardHandler), pub: pub}
 		checker := health.NewChecker(nil)
-		p := checker.Probe("ingest-gateway")
+		p := checker.Probe("ingest")
 		p.SetReady(true)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})

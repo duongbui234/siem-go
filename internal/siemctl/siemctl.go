@@ -90,6 +90,9 @@ func Run(ctx context.Context, args, env []string, out io.Writer) error {
 		return &UsageError{Err: err}
 	}
 	log := slog.New(slog.NewTextHandler(out, nil))
+	if unknown := config.UnknownEnv(env); len(unknown) > 0 {
+		log.WarnContext(ctx, "ignoring unknown SIEM_ environment variables", logging.KeyEnvVars, unknown)
+	}
 	if isUp {
 		return up(ctx, cfg, newStore, out, log)
 	}
@@ -141,10 +144,10 @@ func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, err
 		clickhouse: chquery.Config{
 			Addr:     shared.ClickHouse.Addr,
 			Database: shared.ClickHouse.Database,
-			Username: get("SIEM_CLICKHOUSE_ADMIN_USER"),
-			Password: logging.Secret(get("SIEM_CLICKHOUSE_ADMIN_PASSWORD")),
+			Username: get(config.EnvClickHouseAdminUser),
+			Password: logging.Secret(get(config.EnvClickHouseAdminPassword)),
 		},
-		postgresAdmin:     logging.Secret(get("SIEM_POSTGRES_ADMIN_DSN")),
+		postgresAdmin:     logging.Secret(get(config.EnvPostgresAdminDSN)),
 		clickhousePasswds: map[string]logging.Secret{},
 		postgresPasswds:   map[string]logging.Secret{},
 	}
@@ -168,7 +171,7 @@ func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, err
 }
 
 // passwordVar trả tên biến mật khẩu của một tài khoản: siem_writer → SIEM_PASSWORD_SIEM_WRITER.
-func passwordVar(account string) string { return "SIEM_PASSWORD_" + strings.ToUpper(account) }
+func passwordVar(account string) string { return config.EnvPasswordPrefix + strings.ToUpper(account) }
 
 // up áp lược đồ, tạo topic rồi ghi mã bản cài. Thứ tự: khoá, đọc ba chỗ giữ mã và các topic, quyết
 // định, và chỉ khi không có gì lệch mới sửa. Ghi vào kho trước PostgreSQL: dở giữa chừng thì lần

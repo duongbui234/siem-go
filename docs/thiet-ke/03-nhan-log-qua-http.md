@@ -1,6 +1,6 @@
 # LLD 03. Nguồn, token và cửa HTTP
 
-**Trạng thái:** Chấp nhận (ddevtk, 24/12/2026), gồm cả bảy chỗ có cái mất ở mục 12. Chưa bắt đầu mã, chờ ddevtk nói.
+**Trạng thái:** Chấp nhận (ddevtk, 24/12/2026), gồm cả bảy chỗ có cái mất ở mục 12. Mã bắt đầu ngày 24/12/2026.
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa đầu: khối 1.1, 1.2, 1.9a, 1.3, 1.4. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/), 14 ticket; ddevtk duyệt cách chia ngày 24/12/2026.
 
@@ -72,7 +72,9 @@ Kết quả là dự kiến, chưa chạy. `make lab-env` là lệnh mới của
 
 **Khoá lạ trong tệp cấu hình thành lỗi**, mã 2, nêu tên khoá. Hôm nay nó bị bỏ qua im lặng (đã thử: `ingest.tls_crt` và một khoá bịa đều không ai báo). Không sửa thì người giữ tệp cũ có `ingest.listen_addr` sẽ thấy cổng quay về mặc định, và gõ sai `tls_cert` thì mất TLS mà không biết.
 
-Biến môi trường `SIEM_*` lạ thì chỉ cảnh báo trong log: Kubernetes tự đặt biến kiểu `SIEM_API_SERVICE_HOST`, coi là lỗi thì tiến trình không khởi động được.
+Biến môi trường `SIEM_*` lạ thì chỉ cảnh báo trong log: Kubernetes tự đặt biến kiểu `SIEM_API_SERVICE_HOST`, coi là lỗi thì tiến trình không khởi động được. Cả `siem-go` và `siemctl` cảnh báo, chỉ nêu tên biến; biến chỉ `siemctl` đọc không bị kể.
+
+Khoá lạ do chính bộ giải mã báo (`mapstructure.Metadata.Unused`), không giữ danh sách khoá thứ hai. Kéo theo: thời lượng chỉ theo cú pháp của Go (`30s`, `5m`); hậu tố ngày của koanf (`1d`) không còn nhận và báo lỗi.
 
 ### 3.2 `source`: nguồn, token, chứng chỉ
 

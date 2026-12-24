@@ -67,7 +67,7 @@ func process(t *testing.T, n *normalize.Normalizer, r normalize.Record) normaliz
 	return res
 }
 
-// envelope dựng RawRecord như Ingest Gateway ghi cho kênh syslog TLS.
+// envelope dựng RawRecord như cửa nhận ghi cho kênh syslog TLS.
 func envelope(t *testing.T, sourceID string, idx uint64, payload []byte) *ingestv1.RawRecord {
 	t.Helper()
 	const conn = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"

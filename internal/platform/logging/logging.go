@@ -46,7 +46,8 @@ const (
 	KeyDesignEPS   = "design_eps"      // tải thiết kế, sự kiện mỗi giây
 	KeyLogBytes    = "design_log_bytes"
 	KeyTopicPrefix = "topic_prefix"
-	KeyNote        = "note" // câu người vận hành cần biết về cách cài này
+	KeyNote        = "note"     // câu người vận hành cần biết về cách cài này
+	KeyEnvVars     = "env_vars" // tên biến môi trường, không bao giờ giá trị
 )
 
 const redacted = "[redacted]"

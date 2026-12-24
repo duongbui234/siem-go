@@ -114,7 +114,7 @@ linters:
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
-              desc: "Ingest Gateway không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+              desc: "ingest không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
           allow:
             - github.com/duongbui234/siem-go/internal/ingest
             - github.com/duongbui234/siem-go/internal/ids

@@ -30,7 +30,7 @@ const crashEnv = "E2E_KILL_BEFORE_COMMIT"
 // TestNormalizer_KilledBetweenProduceAndCommit_INV11: normalizer bị SIGKILL sau khi events.norm đã
 // nhận đầu ra và trước khi offset của lô được commit, đúng khe mà "ít nhất một lần" trả giá bằng
 // dòng trùng. Tiến trình sau đọc lại lô đó: kho có dòng trùng ở vị trí Kafka khác, còn số event_id
-// khác nhau vẫn đúng bằng số log đã gửi. ingest-gateway và event-sink chạy trong tiến trình test; chỉ
+// khác nhau vẫn đúng bằng số log đã gửi. ingest và event-sink chạy trong tiến trình test; chỉ
 // normalizer là tiến trình con, nên chỉ nó chết.
 func TestNormalizer_KilledBetweenProduceAndCommit_INV11(t *testing.T) {
 	t.Parallel()
@@ -40,7 +40,7 @@ func TestNormalizer_KilledBetweenProduceAndCommit_INV11(t *testing.T) {
 	group := kafkax.Group(in.prefix, normalize.Group)
 	adm := testkit.Admin(t)
 
-	front := in.startTarget(t, "ingest-gateway")
+	front := in.startTarget(t, "ingest")
 	in.startTarget(t, "event-sink")
 	front.send(t, 0, sent)
 	// Syslog không trả lời: chờ cả 200 bản ghi nằm trong ingest.raw rồi mới bật normalizer, để lô

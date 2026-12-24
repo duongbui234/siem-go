@@ -55,7 +55,7 @@ func TestReadyz_StoreDown(t *testing.T) {
 			name: "chạy bình thường",
 			setup: func(c *health.Checker) {
 				lab(c)
-				p := c.Probe("ingest-gateway")
+				p := c.Probe("ingest")
 				p.SetReady(true)
 				p.SetDependency("kafka", true)
 			},

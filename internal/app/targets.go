@@ -13,17 +13,17 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
-// newIngestGateway tạo cửa nhận syslog TLS, ghi vào topic ingest.raw của bản cài.
-func newIngestGateway(ctx context.Context, d Deps) (Service, error) {
-	return ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest-gateway"), d.Topics.IngestRaw, d.Logger, d.Metrics)
+// newIngest tạo target ingest: cửa nhận syslog TLS, ghi vào topic ingest.raw của bản cài.
+func newIngest(ctx context.Context, d Deps) (Service, error) {
+	return ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest"), d.Topics.IngestRaw, d.Logger, d.Metrics)
 }
 
 // defaultTargets là bảng target mặc định. Bảng khai báo tường minh thay vì init() tự đăng ký
 // (quy-tac-code mục 6): nhìn một chỗ thấy đủ target, và F-10 so được với docs/kien-truc.md.
-// detection-scheduler còn là thân rỗng.
+// jobs còn là thân rỗng.
 func defaultTargets() []Target {
 	return []Target{
-		{Name: "ingest-gateway", New: newIngestGateway, Topics: func(n kafkax.Names) []string {
+		{Name: "ingest", New: newIngest, Topics: func(n kafkax.Names) []string {
 			return []string{n.IngestRaw}
 		}},
 		{Name: "normalizer", New: newNormalizer, Topics: func(n kafkax.Names) []string {
@@ -32,7 +32,7 @@ func defaultTargets() []Target {
 		{Name: "event-sink", New: newEventSink, Topics: func(n kafkax.Names) []string {
 			return []string{n.EventsNorm, n.EventsNormDLQ}
 		}},
-		{Name: "detection-scheduler", New: newIdle},
+		{Name: "jobs", New: newIdle},
 		{Name: "alert-case", New: newAlertCase, Topics: func(n kafkax.Names) []string {
 			return []string{n.Alert}
 		}},
@@ -42,14 +42,17 @@ func defaultTargets() []Target {
 // idle là thân tạm của target chưa viết: sẵn sàng ngay rồi chờ tắt.
 type idle struct{}
 
+// newIdle tạo thân rỗng; không mở kết nối nào và không bao giờ lỗi.
 func newIdle(context.Context, Deps) (Service, error) { return idle{}, nil }
 
+// Run báo sẵn sàng ngay rồi chặn tới khi ctx huỷ, để -target=all vẫn đủ probe cho /readyz.
 func (idle) Run(ctx context.Context, p *health.Probe) error {
 	p.SetReady(true)
 	<-ctx.Done()
 	return nil
 }
 
+// Close không có gì để đóng.
 func (idle) Close(context.Context) error { return nil }
 
 // newNormalizer tạo target normalizer từ cấu hình chung.

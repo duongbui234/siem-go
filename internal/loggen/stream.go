@@ -25,7 +25,7 @@ const (
 	FramingOctetCounting
 )
 
-// flushEvery là chu kỳ đẩy bộ đệm ra đích. 200 ms đủ để `tail -f` và Ingest Gateway
+// flushEvery là chu kỳ đẩy bộ đệm ra đích. 200 ms đủ để `tail -f` và cửa nhận
 // thấy log chảy đều mà vẫn gom được nhiều bản ghi vào một lần ghi.
 const flushEvery = 200 * time.Millisecond
 

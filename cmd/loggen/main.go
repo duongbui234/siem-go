@@ -1,6 +1,6 @@
 // Lệnh loggen sinh log giả của một mạng doanh nghiệp, ghi ra stdout hoặc tệp (khung LF), hoặc
 // gửi syslog qua TLS có chứng chỉ client với khung octet-counting (RFC 5425) tới
-// Ingest Gateway hay `openssl s_server`.
+// cửa nhận của siem-go hay `openssl s_server`.
 //
 //	go run ./cmd/loggen -rate 20 -duration 5s
 //	go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/truth.jsonl
@@ -43,7 +43,7 @@ const (
 	keyDest          = "dest"
 )
 
-// writeTimeoutDefault là hạn mặc định của mỗi lần ghi ra mạng. Ingest Gateway ngừng đọc
+// writeTimeoutDefault là hạn mặc định của mỗi lần ghi ra mạng. Cửa nhận ngừng đọc
 // socket khi Kafka chậm (backpressure), nên hạn phải đủ dài cho một đợt nghẽn ngắn, nhưng
 // hữu hạn để máy chủ treo hẳn thì loggen báo lỗi thay vì chờ mãi.
 const writeTimeoutDefault = 30 * time.Second
@@ -75,7 +75,7 @@ func run() error {
 		tlsFiles      loggen.TLSFiles
 		writeTimeout  = flag.Duration("write-timeout", writeTimeoutDefault, "hạn mỗi lần ghi ra mạng; quá hạn thì dừng với lỗi")
 	)
-	flag.StringVar(&tlsFiles.Cert, "tls-cert", "", "chứng chỉ client PEM (Ingest Gateway lấy nguồn từ chứng chỉ này)")
+	flag.StringVar(&tlsFiles.Cert, "tls-cert", "", "chứng chỉ client PEM (cửa nhận lấy nguồn từ chứng chỉ này)")
 	flag.StringVar(&tlsFiles.Key, "tls-key", "", "khoá riêng PEM của chứng chỉ client")
 	flag.StringVar(&tlsFiles.CA, "tls-ca", "", "CA PEM để kiểm chứng chỉ máy chủ")
 	flag.Parse()

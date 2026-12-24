@@ -139,7 +139,7 @@ func newPKI(t *testing.T, clientCA, trustCA *x509.Certificate, clientCAKey *ecds
 	return pki{caPool: pool, server: server, clientFile: files}
 }
 
-// serverConfig giống Ingest Gateway: bắt buộc chứng chỉ client do CA ingest ký (ADR-0003).
+// serverConfig giống cửa nhận: bắt buộc chứng chỉ client do CA ingest ký (ADR-0003).
 func (p pki) serverConfig() *tls.Config {
 	return &tls.Config{
 		Certificates: []tls.Certificate{p.server},

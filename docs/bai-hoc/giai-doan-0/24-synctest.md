@@ -130,7 +130,7 @@ Bẫy hay gặp: để một goroutine thật (client Kafka, server HTTP) lọt 
 1. Trong `watchKafka`, hạ `/readyz` như mã cũ: thêm `p.SetReady(false)` vào nhánh `case s:`.
 
    ```text
-   32 s: /readyz = 503 {"status":"not_ready","waiting":["ingest-gateway"],"dependencies":{"kafka":"down"}},
+   32 s: /readyz = 503 {"status":"not_ready","waiting":["ingest"],"dependencies":{"kafka":"down"}},
    muốn 200 {"status":"ready","dependencies":{"kafka":"down"}}
    ```
 

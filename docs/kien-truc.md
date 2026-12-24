@@ -132,13 +132,11 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 
 | Target                  | Việc                                                                                                                               | Chết thì                              | Trạng thái |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ------------ |
-| `ingest`              | Cửa nhận: HTTP, syslog; danh tính, hạn mức, ghi `ingest.raw`. Đổi tên từ `ingest-gateway`                              | Cân bằng tải chuyển sang bản khác | mới (01)    |
-| `ingest-gateway`      | Tên cũ của `ingest`, mới có syslog TLS                                                                                       |                                         | gỡ (01)     |
+| `ingest`              | Cửa nhận: HTTP, syslog; danh tính, hạn mức, ghi `ingest.raw`. Đổi tên từ `ingest-gateway`                              | Cân bằng tải chuyển sang bản khác | có          |
 | `normalizer`          | `ingest.raw` → parser → `events.norm`                                                                                         | Bản khác nhận partition              | có          |
 | `event-sink`          | `events.norm` → ClickHouse                                                                                                       | Như trên                              | có          |
 | `matcher`             | Luật tức thời: `events.norm` → topic `alert`                                                                                | Như trên                              | mới (03)    |
-| `jobs`                | Việc nền có quyền chạy có hạn: luật theo lịch, ghi cảnh báo từ topic `alert`, đối soát, xuất Parquet, gửi outbox | Bản khác nhận quyền trong 35 giây  | mới (01)    |
-| `detection-scheduler` | Khung rỗng, thành `jobs`                                                                                                        |                                         | gỡ (01)     |
+| `jobs`                | Việc nền có quyền chạy có hạn: luật theo lịch, ghi cảnh báo từ topic `alert`, đối soát, xuất Parquet, gửi outbox | Bản khác nhận quyền trong 35 giây  | có          |
 | `api`                 | REST và web cho người dùng                                                                                                      | Cân bằng tải chuyển sang bản khác | mới (01)    |
 | `alert-case`          | Phần API thành `api`, phần ghi cảnh báo thành việc của `jobs`                                                           |                                         | gỡ (01)     |
 

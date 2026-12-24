@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sinh CA lab và chứng chỉ mẫu cho mTLS: một chứng chỉ server cho cửa nhận và chứng chỉ client
 # cho hai nguồn mẫu web-01, db-01 (một chứng chỉ mỗi nguồn). In vân tay SHA-256 và viết tệp nguồn
-# vào deploy/lab/certs/registry.yaml, để chạy ingest-gateway trên lab không phải dán tay.
+# vào deploy/lab/certs/registry.yaml, để chạy target ingest trên lab không phải dán tay.
 #
 # Khoá CA lab nằm trong tệp cục bộ, bị gitignore: chấp nhận cho lab, là nợ TD-07
 # (trả ở 7.7 bằng dịch vụ ký riêng). Chạy lại thì giữ CA cũ, chỉ sinh chứng chỉ còn thiếu,

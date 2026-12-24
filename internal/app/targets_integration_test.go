@@ -45,7 +45,7 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
 		"SIEM_CLICKHOUSE_DATABASE=" + chtest.Database(t),
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
-		"SIEM_INGEST_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_INGEST_SYSLOG_TLS_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 		"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,

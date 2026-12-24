@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/google/uuid"
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/confmap"
@@ -45,7 +46,7 @@ type Config struct {
 	ClickHouse ClickHouse `koanf:"clickhouse"`
 	// Normalizer là phần riêng của target normalizer.
 	Normalizer Normalizer `koanf:"normalizer"`
-	// Ingest là phần của target ingest-gateway.
+	// Ingest là phần của target ingest.
 	Ingest Ingest `koanf:"ingest"`
 	// Alertcase là phần của target alert-case.
 	Alertcase Alertcase `koanf:"alertcase"`
@@ -104,7 +105,7 @@ func (c Config) MissingInstall(needID bool) error {
 // Normalizer cấu hình target normalizer.
 type Normalizer struct {
 	// RegistryFile là đường dẫn tệp YAML khai nguồn (TD-01), cùng tệp với
-	// Ingest Gateway. Không có mặc định; trống thì target normalizer báo lỗi ở New. Tệp sai
+	// cửa nhận. Không có mặc định; trống thì target normalizer báo lỗi ở New. Tệp sai
 	// (YAML hỏng, gói lưu trữ hay múi giờ không hợp lệ) thì target không khởi động.
 	RegistryFile string `koanf:"registry_file"`
 }
@@ -163,12 +164,12 @@ type Sink struct {
 	ClickHousePassword logging.Secret `koanf:"clickhouse_password"`
 }
 
-// Ingest cấu hình Ingest Gateway. Các tệp TLS và Registry chỉ bắt buộc khi chạy target
-// ingest-gateway: thiếu thì target báo lỗi ở New, tiến trình không khởi động.
+// Ingest cấu hình cửa nhận, target ingest. Các tệp TLS và Registry chỉ bắt buộc khi chạy target
+// đó: thiếu thì target báo lỗi ở New, tiến trình không khởi động.
 type Ingest struct {
-	// ListenAddr là host:port của listener syslog TLS, mặc định 127.0.0.1:6514 (plan.md mục 7);
+	// SyslogTLSAddr là host:port của listener syslog TLS, mặc định 127.0.0.1:6514 (plan.md mục 7);
 	// trong Compose đặt ":6514". Cổng bận thì target không khởi động.
-	ListenAddr string `koanf:"listen_addr"`
+	SyslogTLSAddr string `koanf:"syslog_tls_addr"`
 	// TLSCert, TLSKey là chứng chỉ và khoá PEM của gateway (make lab-certs: ingest.crt, ingest.key).
 	TLSCert string `koanf:"tls_cert"`
 	TLSKey  string `koanf:"tls_key"`
@@ -201,6 +202,37 @@ type Alertcase struct {
 	PostgresDSN logging.Secret `koanf:"postgres_dsn"`
 }
 
+// Biến chỉ siemctl đọc: tài khoản quản trị các kho và mật khẩu cấp cho tài khoản dịch vụ. Tên
+// khai ở đây, không ở siemctl, để siem-go chạy chung shell không coi chúng là biến gõ sai.
+const (
+	EnvClickHouseAdminUser     = "SIEM_CLICKHOUSE_ADMIN_USER"
+	EnvClickHouseAdminPassword = "SIEM_CLICKHOUSE_ADMIN_PASSWORD" //nolint:gosec // G101: tên biến môi trường, không phải mật khẩu
+	EnvPostgresAdminDSN        = "SIEM_POSTGRES_ADMIN_DSN"
+	// EnvPasswordPrefix đứng trước tên tài khoản dịch vụ viết hoa: SIEM_PASSWORD_SIEM_WRITER.
+	EnvPasswordPrefix = "SIEM_PASSWORD_"
+)
+
+// UnknownEnv trả tên các biến SIEM_* trong env (dạng "KEY=value") mà không chương trình nào của
+// siem-go đọc, xếp theo tên, mỗi tên một lần. Bên gọi log chúng ở mức WARN sau khi Load: gõ sai
+// tên biến thì giá trị bị bỏ qua, mà không được thành lỗi vì Kubernetes tự đặt biến SIEM_* theo
+// tên service. Chỉ trả tên, không bao giờ giá trị: biến gõ sai có thể đang mang mật khẩu.
+func UnknownEnv(env []string) []string {
+	siemctlOnly := []string{EnvClickHouseAdminUser, EnvClickHouseAdminPassword, EnvPostgresAdminDSN}
+	var unknown []string
+	for _, kv := range env {
+		name, _, ok := strings.Cut(kv, "=")
+		if !ok || !strings.HasPrefix(name, "SIEM_") || strings.HasPrefix(name, EnvPasswordPrefix) {
+			continue
+		}
+		if _, known := envKeys[name]; known || slices.Contains(siemctlOnly, name) {
+			continue
+		}
+		unknown = append(unknown, name)
+	}
+	slices.Sort(unknown)
+	return slices.Compact(unknown)
+}
+
 // envKeys ánh xạ biến môi trường sang khoá cấu hình. Bảng tường minh thay vì suy từ dấu "_",
 // vì "shutdown_timeout" và "admin.addr" không phân biệt được bằng quy tắc thay ký tự.
 var envKeys = map[string]string{
@@ -223,7 +255,7 @@ var envKeys = map[string]string{
 
 	"SIEM_NORMALIZER_REGISTRY_FILE": "normalizer.registry_file",
 
-	"SIEM_INGEST_LISTEN_ADDR":       "ingest.listen_addr",
+	"SIEM_INGEST_SYSLOG_TLS_ADDR":   "ingest.syslog_tls_addr",
 	"SIEM_INGEST_TLS_CERT":          "ingest.tls_cert",
 	"SIEM_INGEST_TLS_KEY":           "ingest.tls_key",
 	"SIEM_INGEST_CLIENT_CA":         "ingest.client_ca",
@@ -248,7 +280,7 @@ var defaults = map[string]any{
 	"log.level":        "info",
 	"shutdown_timeout": "30s",
 
-	"ingest.listen_addr":       "127.0.0.1:6514",
+	"ingest.syslog_tls_addr":   "127.0.0.1:6514",
 	"ingest.queue_bytes":       8 << 20,
 	"ingest.total_queue_bytes": 64 << 20,
 
@@ -263,7 +295,9 @@ var defaults = map[string]any{
 var topicPrefixRe = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
 
 // Load đọc cấu hình từ mặc định, tệp YAML path (bỏ qua khi rỗng) và env dạng "KEY=value",
-// rồi kiểm hợp lệ. Lỗi liệt kê mọi trường sai một lần, để người vận hành sửa một lượt.
+// rồi kiểm hợp lệ. siem-go và siemctl cùng gọi nó, một lần lúc khởi động, trước khi mở cổng hay
+// kết nối nào. Khoá không trường nào nhận là lỗi. Lỗi liệt kê mọi khoá lạ và mọi trường sai một
+// lần, để người vận hành sửa một lượt. Biến SIEM_* lạ thì không lỗi: xem UnknownEnv.
 func Load(env []string, path string) (Config, error) {
 	k := koanf.New(".")
 	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
@@ -301,10 +335,35 @@ func Load(env []string, path string) (Config, error) {
 	}
 
 	var c Config
-	if err := k.UnmarshalWithConf("", &c, koanf.UnmarshalConf{Tag: "koanf"}); err != nil {
+	unknown, err := decode(k, &c)
+	if err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
 	}
-	return c, c.validate()
+	return c, errors.Join(append(unknown, c.validate())...)
+}
+
+// decode đổ cấu hình đã gộp vào c, và trả một lỗi cho mỗi khoá không trường nào nhận, xếp theo tên.
+// Hỏi chính bộ giải mã (Metadata.Unused) thay vì tự giữ một danh sách khoá hợp lệ: danh sách thứ
+// hai sẽ lệch dần khỏi thẻ koanf của Config. Khoá lạ chỉ có thể đến từ tệp, vì mặc định và
+// envKeys đều trỏ vào trường có thật.
+//
+// Thay DecoderConfig của koanf thì mất hai hook riêng của nó: hậu tố ngày trong thời lượng ("1d",
+// nay báo lỗi thay vì hiểu là 24 giờ) và UnmarshalText (không trường nào của Config cần).
+func decode(k *koanf.Koanf, c *Config) (unknown []error, err error) {
+	var meta mapstructure.Metadata
+	err = k.UnmarshalWithConf("", c, koanf.UnmarshalConf{Tag: "koanf", DecoderConfig: &mapstructure.DecoderConfig{
+		DecodeHook:       mapstructure.StringToTimeDurationHookFunc(),
+		WeaklyTypedInput: true, // biến môi trường luôn là chuỗi, trường có thể là số
+		Metadata:         &meta,
+	}})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(meta.Unused) // thứ tự duyệt map của Go là ngẫu nhiên
+	for _, key := range meta.Unused {
+		unknown = append(unknown, fmt.Errorf("unknown config key %q", key))
+	}
+	return unknown, nil
 }
 
 // LogLevel trả mức slog của Log.Level; chỉ gọi sau khi Load đã kiểm hợp lệ.
@@ -328,8 +387,8 @@ func (c Config) validate() error {
 	if _, _, err := net.SplitHostPort(c.Admin.Addr); err != nil {
 		errs = append(errs, fmt.Errorf("admin.addr %q: want host:port", c.Admin.Addr))
 	}
-	if _, _, err := net.SplitHostPort(c.Ingest.ListenAddr); err != nil {
-		errs = append(errs, fmt.Errorf("ingest.listen_addr %q: want host:port", c.Ingest.ListenAddr))
+	if _, _, err := net.SplitHostPort(c.Ingest.SyslogTLSAddr); err != nil {
+		errs = append(errs, fmt.Errorf("ingest.syslog_tls_addr %q: want host:port", c.Ingest.SyslogTLSAddr))
 	}
 	switch q, total := c.Ingest.QueueBytes, c.Ingest.TotalQueueBytes; {
 	case q < 0:

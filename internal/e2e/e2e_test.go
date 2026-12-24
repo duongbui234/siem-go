@@ -184,7 +184,7 @@ func newInstall(t *testing.T) *install {
 		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
 		"SIEM_CLICKHOUSE_DATABASE=" + in.chDB,
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
-		"SIEM_INGEST_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_INGEST_SYSLOG_TLS_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 		"SIEM_INGEST_CLIENT_CA=" + in.pki.CAFile,
@@ -252,7 +252,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 // running là một tiến trình siem-go (app.Run trong goroutine) đang chạy trên một bản cài.
 type running struct {
 	in     *install
-	syslog string // địa chỉ cửa syslog TLS; rỗng khi target được chạy không có ingest-gateway
+	syslog string // địa chỉ cửa syslog TLS; rỗng khi target được chạy không có ingest
 	admin  string // địa chỉ cổng quản trị (/readyz, /metrics)
 	search *chquery.Client
 }
@@ -264,7 +264,7 @@ func (in *install) start(t *testing.T, opts ...app.Option) *running {
 }
 
 // startTarget chạy app.Run với -target=target trong một goroutine, chờ /readyz 200, rồi trả địa chỉ
-// syslog đọc từ log, như người vận hành đọc (chỉ khi target có ingest-gateway). Lúc test xong thì huỷ ctx và
+// syslog đọc từ log, như người vận hành đọc (chỉ khi target có ingest). Lúc test xong thì huỷ ctx và
 // đòi Run trả nil: tắt êm cũng là một phần bài.
 func (in *install) startTarget(t *testing.T, target string, opts ...app.Option) *running {
 	t.Helper()
@@ -302,7 +302,7 @@ func (in *install) startTarget(t *testing.T, target string, opts ...app.Option) 
 	}
 	t.Cleanup(func() { _ = search.Close() })
 	r := &running{in: in, admin: admin.Addr().String(), search: search}
-	if target == "all" || target == "ingest-gateway" {
+	if target == "all" || target == "ingest" {
 		r.syslog = syslogAddr(t, logs.String())
 	}
 	return r

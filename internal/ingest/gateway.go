@@ -1,4 +1,4 @@
-// Package ingest là target ingest-gateway (ADR-0005): nhận syslog qua TLS có
+// Package ingest là target ingest (ADR-0005): nhận syslog qua TLS có
 // chứng chỉ client, gắn nguồn từ chứng chỉ đã xác minh, ghi RawRecord vào ingest.raw
 // và chỉ đếm là đã nhận sau khi Kafka xác nhận.
 //
@@ -48,7 +48,7 @@ const (
 	maxBufferedRecords = 1 << 20
 )
 
-// Gateway là target ingest-gateway.
+// Gateway là target ingest.
 type Gateway struct {
 	log       *slog.Logger
 	install   uuid.UUID
@@ -75,11 +75,11 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		{"ingest.registry_file", ic.RegistryFile},
 	} {
 		if f.value == "" {
-			missing = append(missing, fmt.Errorf("%s is required for ingest-gateway", f.name))
+			missing = append(missing, fmt.Errorf("%s is required for ingest", f.name))
 		}
 	}
 	if len(kafka.Brokers) == 0 {
-		missing = append(missing, errors.New("kafka.brokers is required for ingest-gateway"))
+		missing = append(missing, errors.New("kafka.brokers is required for ingest"))
 	}
 	if err := errors.Join(missing...); err != nil {
 		return nil, err
@@ -120,7 +120,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 	return &Gateway{
 		log:       log,
 		install:   install,
-		addr:      ic.ListenAddr,
+		addr:      ic.SyslogTLSAddr,
 		gatewayID: gatewayID,
 		tlsConfig: tlsConfig,
 		resolver:  resolver,
