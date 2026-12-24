@@ -27,7 +27,7 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 | T-01 | S | B1 | Log tự khai nguồn khác | Nguồn chỉ từ danh tính kết nối (ADR-0023) | `TestIngest_SourceFromConnectionNotLog_T01` | Syslog TLS có sẵn; HTTP giai đoạn 1 |
 | T-03 | D | B1 | Một nguồn gửi lũ log làm nguồn khác nghẽn | Giữ chỗ theo byte: 8 MiB mỗi nguồn, 64 MiB cả tiến trình; tám nguồn cùng ồn thì mọi nguồn phải chờ. Hạn mức sự kiện mỗi giây theo nguồn, chia theo số máy sống (ADR-0029), thêm sau | `TestIngest_NoisySourceDoesNotBlockOthers_INV10`; HTTP: nguồn kia vẫn 200 | Syslog có sẵn; HTTP và hạn mức giai đoạn 1, 3 |
 | T-04 | T, E | B1 → B2 | Mã độc trong log chạy trên trình duyệt | `html/template`, CSP (ADR-0019); API trả JSON kèm `nosniff` | Bộ chuỗi độc | API giai đoạn 1; web giai đoạn 3 |
-| T-05 | S | B1 | Lộ token của nguồn | 256 bit ngẫu nhiên, lưu băm, hiện một lần, gắn một nguồn, thu hồi có hiệu lực trong 10 giây (T-31) | `_INV09` | Giai đoạn 1 |
+| T-05 | S | B1 | Lộ token của nguồn | 256 bit ngẫu nhiên, lưu băm, hiện một lần, gắn một nguồn, thu hồi có hiệu lực trong 10 giây (T-31). Role của tiến trình chỉ đọc bảng nguồn và danh tính, nên chiếm được tiến trình cũng không tự cấp hay khôi phục được token | `_INV09`; `TestAppRole_CannotIssueToken_T05` | Giai đoạn 1 |
 | T-07 | T, R | B3 | Sửa hoặc xoá dấu vết kiểm toán | Bảng chỉ thêm, role ứng dụng không có `UPDATE`, `DELETE`; chuỗi băm; đẩy bản sao ra ngoài | Test quyền; sửa một dòng thì chuỗi băm gãy | Giai đoạn 3 |
 | T-08 | D | B2, B4 | Truy vấn hoặc luật làm cạn tài nguyên | Trần độ dài, độ sâu, số dòng, số nhóm, thời gian | Mỗi trần một ca | Giai đoạn 1 |
 | T-09 | D | B1 | Dòng log làm treo parser | `regexp` là RE2; trần kích thước dòng; `recover` từng dòng | Fuzz parser; `_T09` | Có sẵn |

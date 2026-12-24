@@ -67,13 +67,13 @@ func migrateEnv(prefix, chDB string, pg logging.Secret, extra ...string) []strin
 	return append(env, extra...)
 }
 
-// migrate chạy `siemctl migrate up` và trả đầu ra cùng lỗi. Giữ khoá role vì bootstrap ALTER ROLE
-// đụng nhau giữa các gói test chạy song song.
+// migrate chạy `siemctl migrate up` và trả đầu ra (stdout lẫn log ở stderr) cùng lỗi. Giữ khoá role
+// vì bootstrap ALTER ROLE đụng nhau giữa các gói test chạy song song.
 func migrate(t *testing.T, env []string, args ...string) (string, error) {
 	t.Helper()
 	defer testkit.LockPostgresRoles(t)()
 	var out bytes.Buffer
-	err := siemctl.Run(t.Context(), append([]string{"migrate", "up"}, args...), env, &out)
+	err := siemctl.Run(t.Context(), append([]string{"migrate", "up"}, args...), env, &out, &out)
 	return out.String(), err
 }
 

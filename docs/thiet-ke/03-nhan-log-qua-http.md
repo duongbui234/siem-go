@@ -78,7 +78,7 @@ Khoá lạ do chính bộ giải mã báo (`mapstructure.Metadata.Unused`), khô
 
 ### 3.2 `source`: nguồn, token, chứng chỉ
 
-Gói mới `internal/source`. Nó là nơi duy nhất viết SQL cho bốn bảng ở mục 4.1. `siemctl` dùng nó để ghi, bản chụp dùng nó để đọc.
+Gói mới `internal/source`. Nó là nơi duy nhất viết SQL cho bốn bảng ở mục 4.1. `siemctl` dùng nó để ghi, bản chụp dùng nó để đọc. Parser nào có trong binary thì người tạo `Store` đưa vào: `siemctl` hỏi `normalize.ParserNames()`, cùng danh sách mà Normalizer đăng ký, nên `source` không phải import `normalize`.
 
 ```go
 // Kind là loại danh tính mạnh: token của HTTP, chứng chỉ client của syslog TLS.
@@ -91,22 +91,26 @@ func NewToken() string
 func Sum(b []byte) [32]byte
 func ShortID(sum [32]byte) string
 
-func (s *Store) CreateSource(ctx context.Context, src Source) error                     // ErrExists, ErrUnknownClass, ErrTooMany
-func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error            // ErrUnknownSource
+func NewStore(db DB, parsers []string) *Store                                          // DB: *pgx.Conn hoặc *pgxpool.Pool
+func (s *Store) CreateSource(ctx context.Context, src Source) error                     // ErrExists, ErrTooMany, và bốn lỗi giá trị ở dưới
+func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error            // ErrUnknownSource, ErrUnknownParser, ErrBadTimezone, ErrUnknownClass
+func (s *Store) Sources(ctx context.Context) ([]Source, error)                          // xếp theo tên
 func (s *Store) AddIdentity(ctx context.Context, k Kind, sum [32]byte, id string) error // ErrUnknownSource, ErrExists, ErrTooMany
 func (s *Store) Revoke(ctx context.Context, k Kind, shortID string) (Identity, error)   // ErrNotFound, ErrAmbiguous
 func (s *Store) Confirm(ctx context.Context) (Counts, error)
 ```
 
-Mỗi hàm ghi là một giao dịch, và giao dịch nào cũng kết thúc bằng câu tăng số phiên bản. Hai lệnh chạy cùng lúc thì lệnh sau chờ khoá dòng của lệnh trước, nên không mất số nào.
+Bốn lỗi giá trị bị từ chối là `ErrBadName`, `ErrUnknownParser`, `ErrBadTimezone`, `ErrUnknownClass`. Múi giờ `Local` và `localtime` cũng bị từ chối: chúng đổi theo máy đang chạy.
+
+Mỗi hàm ghi là một giao dịch, và **câu đầu tiên** của giao dịch là tăng số phiên bản. Câu đó khoá dòng `config_versions`, nên hai lệnh chạy cùng lúc xếp hàng: không mất số nào, và lệnh đếm trần rồi mới chèn không bị chen ngang. Thiếu dòng `config_versions` thì không ghi gì.
 
 ```text
 siemctl token create bastion
 1. NewToken                                      → sgo_mF3…Qk (47 ký tự)
 2. Sum                                           → 9f2c31ab04de77…  (32 byte)
 3. BEGIN
-   INSERT source_identities (9f2c…, token, bastion)
    UPDATE config_versions SET version = version + 1 WHERE kind = 'sources'     → 812
+   INSERT source_identities (9f2c…, token, bastion)
    COMMIT
 4. stdout: sgo_mF3…Qk
    stderr: token 9f2c31ab04de of source bastion created; usable within 10 seconds
@@ -114,7 +118,7 @@ siemctl token create bastion
 
 | Lệnh | Ghi chú |
 |---|---|
-| `source create <id> -parser <tên> [-tz <múi giờ>] [-class <lớp>]` | Parser không có trong binary, múi giờ lạ, lớp chưa khai: thoát mã 2, chưa ghi gì |
+| `source create <id> -parser <tên> [-tz <múi giờ>] [-class <lớp>]` | Không gõ `-tz` là UTC, không gõ `-class` là lớp 0. Tên sai dạng hay dành riêng, parser không có trong binary, múi giờ lạ, lớp chưa khai: thoát mã 2, chưa ghi gì. Tên đã có: mã 1 |
 | `source update <id> [-parser …] [-tz …] [-class …]` | Không đổi được tên nguồn: tên nằm trong `event_id` |
 | `source list`, `token list`, `source cert list` | `token list` hiện mã 12 ký tự, nguồn, ngày tạo, ngày thu hồi |
 | `source cert add <nguồn> -file <PEM>` | Lấy chứng chỉ đầu tiên của tệp. Tệp chứa khoá riêng thì từ chối, kèm lời nhắc đưa nhầm tệp |
@@ -123,9 +127,9 @@ siemctl token create bastion
 | `source confirm` | Mục 3.3 |
 | `token block --local <mã>`, `unblock --local`, và cặp tương tự ở `source cert` | Sửa tệp chặn khẩn trong `state_dir`, không cần PostgreSQL. Mục 3.6 |
 
-- Lệnh ghi dùng `SIEM_POSTGRES_ADMIN_DSN`, như `migrate`. Tài khoản `siem_app` của tiến trình **chỉ đọc** bốn bảng này: chiếm được tiến trình cũng không tự cấp token được.
+- Lệnh ghi và `source list` dùng `SIEM_POSTGRES_ADMIN_DSN`, như `migrate`. Tài khoản `siem_app` của tiến trình **chỉ đọc** bốn bảng này: chiếm được tiến trình cũng không tự cấp token được.
 - PostgreSQL chết trước `COMMIT`: mã 1, không in token. Mất kết nối đúng lúc `COMMIT`: in token kèm câu "token này có thể chưa dùng được, kiểm bằng `token list`", mã 1.
-- `siemctl.Run` thêm tham số `errOut` để tách stderr khỏi stdout.
+- `siemctl.Run` thêm tham số `errOut` để tách stderr khỏi stdout: dữ liệu người dùng hỏi ra stdout; lời báo, cảnh báo và log (kể cả log của `migrate`) ra stderr.
 
 ### 3.3 `snapshot`: bản chụp có phiên bản
 

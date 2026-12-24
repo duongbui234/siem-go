@@ -1,0 +1,188 @@
+//go:build integration
+
+package source_test
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/source"
+)
+
+// Seam: source.Store trên PostgreSQL thật của lab (LLD 03 mục 3.2, 4.1, 9). Mỗi bài một database
+// riêng đã migrate. Hành vi của từng lệnh thử ở siemctl; ở đây thử những gì một lệnh không lộ ra:
+// quyền của role tiến trình, giao dịch, và trần khi nhiều lệnh chạy cùng lúc.
+
+// parsers là danh sách parser giả của các bài này: Store chỉ so tên.
+var parsers = []string{"sshd"}
+
+// bastion là một nguồn hợp lệ.
+var bastion = source.Source{ID: "bastion", Parser: "sshd", Timezone: "UTC"}
+
+// connect mở một kết nối tới dsn và đóng nó khi bài xong.
+func connect(t *testing.T, dsn logging.Secret) *pgx.Conn {
+	t.Helper()
+	c, err := pgx.Connect(t.Context(), dsn.Reveal())
+	if err != nil {
+		t.Fatalf("kết nối: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+	return c
+}
+
+// count chạy một câu trả đúng một số.
+func count(t *testing.T, conn *pgx.Conn, query string) int64 {
+	t.Helper()
+	var n int64
+	if err := conn.QueryRow(t.Context(), query).Scan(&n); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	return n
+}
+
+const (
+	versionQuery = "SELECT version FROM siem.config_versions WHERE kind = 'sources'"
+	sourcesQuery = "SELECT count(*) FROM siem.sources"
+)
+
+// TestAppRole_CannotIssueToken_T05: role của tiến trình đọc được bốn bảng nguồn nhưng không thêm, sửa
+// hay xoá được dòng nào, nên chiếm được tiến trình cũng không tự cấp token, không bỏ thu hồi, không
+// đổi được số phiên bản.
+func TestAppRole_CannotIssueToken_T05(t *testing.T) {
+	t.Parallel()
+	admin := testkit.MigratedPostgres(t)
+	if err := source.NewStore(connect(t, admin), parsers).CreateSource(t.Context(), bastion); err != nil {
+		t.Fatalf("tạo nguồn bằng quản trị: %v", err)
+	}
+	app := connect(t, testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword))
+
+	for _, table := range []string{"storage_classes", "sources", "source_identities", "config_versions"} {
+		if _, err := app.Exec(t.Context(), "SELECT * FROM siem."+table); err != nil {
+			t.Errorf("siem_app đọc %s: %v", table, err)
+		}
+	}
+
+	const hash = "decode(repeat('ab', 32), 'hex')"
+	for _, stmt := range []string{
+		"INSERT INTO siem.storage_classes (class, retention_days) VALUES (1, 7)",
+		"UPDATE siem.storage_classes SET retention_days = 7",
+		"DELETE FROM siem.storage_classes",
+		"INSERT INTO siem.sources (source_id, parser) VALUES ('evil', 'sshd')",
+		"UPDATE siem.sources SET parser = 'syslog5424'",
+		"DELETE FROM siem.sources",
+		"INSERT INTO siem.source_identities (sha256, kind, source_id) VALUES (" + hash + ", 'token', 'bastion')",
+		"UPDATE siem.source_identities SET revoked_at = NULL",
+		"DELETE FROM siem.source_identities",
+		"INSERT INTO siem.config_versions (kind) VALUES ('rules')",
+		"UPDATE siem.config_versions SET confirmed = version",
+		"DELETE FROM siem.config_versions",
+		"TRUNCATE siem.sources CASCADE",
+	} {
+		_, err := app.Exec(t.Context(), stmt)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" { // insufficient_privilege
+			t.Errorf("siem_app: %s: lỗi %v, muốn SQLSTATE 42501", stmt, err)
+		}
+	}
+
+	// Cả đường đi qua Store cũng dừng ở cùng chỗ.
+	err := source.NewStore(app, parsers).CreateSource(t.Context(), source.Source{ID: "evil", Parser: "sshd", Timezone: "UTC"})
+	if err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Errorf("Store của siem_app tạo được nguồn hoặc lỗi khác: %v", err)
+	}
+}
+
+// TestStore_WritesBumpVersionInSameTransaction: mỗi lần ghi được tăng số phiên bản đúng một; lần ghi
+// hỏng không tăng; và khi không tăng được số (dòng bị xoá tay) thì dữ liệu cũng không được ghi.
+func TestStore_WritesBumpVersionInSameTransaction(t *testing.T) {
+	t.Parallel()
+	conn := connect(t, testkit.MigratedPostgres(t))
+	store := source.NewStore(conn, parsers)
+	tz := "Asia/Tokyo"
+	steps := []struct {
+		name    string
+		write   func() error
+		wantErr error
+		version int64
+	}{
+		{name: "tạo", write: func() error { return store.CreateSource(t.Context(), bastion) }, version: 1},
+		{name: "tạo trùng tên", write: func() error { return store.CreateSource(t.Context(), bastion) }, wantErr: source.ErrExists, version: 1},
+		{name: "sửa", write: func() error { return store.UpdateSource(t.Context(), "bastion", source.Change{Timezone: &tz}) }, version: 2},
+		{name: "sửa nguồn không có", write: func() error { return store.UpdateSource(t.Context(), "mail", source.Change{Timezone: &tz}) }, wantErr: source.ErrUnknownSource, version: 2},
+	}
+	for _, s := range steps {
+		if err := s.write(); !errors.Is(err, s.wantErr) {
+			t.Fatalf("%s: lỗi = %v, muốn %v", s.name, err, s.wantErr)
+		}
+		if got := count(t, conn, versionQuery); got != s.version {
+			t.Errorf("%s: số phiên bản = %d, muốn %d", s.name, got, s.version)
+		}
+	}
+
+	if _, err := conn.Exec(t.Context(), "DELETE FROM siem.config_versions"); err != nil {
+		t.Fatal(err)
+	}
+	err := store.CreateSource(t.Context(), source.Source{ID: "mail", Parser: "sshd", Timezone: "UTC"})
+	if err == nil || !strings.Contains(err.Error(), "no row for sources") {
+		t.Errorf("thiếu dòng phiên bản: lỗi = %v, muốn nói rõ thiếu dòng", err)
+	}
+	if got := count(t, conn, sourcesQuery); got != 1 {
+		t.Errorf("còn %d nguồn, muốn 1: nguồn được ghi mà số phiên bản không tăng", got)
+	}
+}
+
+// TestStore_SourceLimitHoldsUnderConcurrency: bảng còn đúng một chỗ và tám lệnh tạo chạy cùng lúc thì
+// đúng một lệnh được, bảy lệnh nhận ErrTooMany. Đếm trước khi khoá dòng phiên bản thì nhiều lệnh cùng
+// thấy còn chỗ.
+func TestStore_SourceLimitHoldsUnderConcurrency(t *testing.T) {
+	t.Parallel()
+	dsn := testkit.MigratedPostgres(t)
+	conn := connect(t, dsn)
+	if _, err := conn.Exec(t.Context(),
+		"INSERT INTO siem.sources (source_id, parser) SELECT 's' || g, 'sshd' FROM generate_series(1, $1::int) g",
+		source.MaxSources-1); err != nil {
+		t.Fatalf("lấp bảng: %v", err)
+	}
+	pool, err := pgdb.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	store := source.NewStore(pool, parsers)
+
+	const writers = 8
+	errs := make([]error, writers) // mỗi goroutine ghi đúng ô của nó, nên không cần khoá
+	var wg sync.WaitGroup
+	for i := range writers {
+		wg.Go(func() {
+			errs[i] = store.CreateSource(t.Context(), source.Source{ID: "new-" + strconv.Itoa(i), Parser: "sshd", Timezone: "UTC"})
+		})
+	}
+	wg.Wait()
+
+	created := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			created++
+		case !errors.Is(err, source.ErrTooMany):
+			t.Errorf("lỗi = %v, muốn ErrTooMany", err)
+		}
+	}
+	if created != 1 {
+		t.Errorf("%d lệnh tạo được, muốn đúng 1", created)
+	}
+	if got := count(t, conn, sourcesQuery); got != source.MaxSources {
+		t.Errorf("bảng có %d nguồn, muốn %d", got, source.MaxSources)
+	}
+}

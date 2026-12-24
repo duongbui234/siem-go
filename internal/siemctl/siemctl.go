@@ -1,7 +1,8 @@
-// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Có một lệnh:
+// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Hai nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
-// (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). siemctl đọc cùng mục cấu hình với siem-go
-// (config.Load), còn mật khẩu quản trị chỉ lấy từ biến môi trường của riêng nó.
+// (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source create|update|list` quản nguồn log
+// (LLD 03 mục 3.2). migrate đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ
+// lấy từ biến môi trường của riêng siemctl.
 package siemctl
 
 import (
@@ -29,7 +30,10 @@ import (
 	"github.com/duongbui234/siem-go/migrations"
 )
 
-const usage = "usage: siemctl migrate up|down [-config path] [-new-store]"
+const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
+       siemctl source create <name> -parser <parser> [-tz <timezone>] [-class <class>]
+       siemctl source update <name> [-parser <parser>] [-tz <timezone>] [-class <class>]
+       siemctl source list`
 
 // installLock là khoá advisory của PostgreSQL mà `migrate up` giữ trong lúc đọc rồi ghi mã bản cài.
 // Không có nó, hai lệnh chạy cùng lúc trên bản cài mới sinh hai mã và ghi cả hai vào kho.
@@ -64,22 +68,37 @@ func ExitCode(err error) int {
 	}
 }
 
-// Run chạy một lệnh siemctl. env là os.Environ(); kết quả và tiến trình in ra out. Lỗi dùng sai hay
-// thiếu cấu hình là *UsageError, và khi đó chưa có kết nối nào được mở. Chặn tới khi xong hoặc ctx
-// huỷ.
-func Run(ctx context.Context, args, env []string, out io.Writer) error {
-	if len(args) < 2 || args[0] != "migrate" || (args[1] != "up" && args[1] != "down") {
+// Run chạy một lệnh siemctl. env là os.Environ(). Dữ liệu người dùng hỏi ra out; lời báo, cảnh báo
+// và log ra errOut, để out dùng được trong script. Lỗi dùng sai hay thiếu cấu hình là *UsageError:
+// với lỗi của dòng lệnh và biến môi trường thì chưa có kết nối nào được mở, với giá trị mà kho từ
+// chối thì đã nối nhưng chưa ghi gì. Chặn tới khi xong hoặc ctx huỷ.
+func Run(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "migrate":
+			return runMigrate(ctx, args[1:], env, out, errOut)
+		case "source":
+			return runSource(ctx, args[1:], env, out, errOut)
+		}
+	}
+	return &UsageError{Err: errors.New(usage)}
+}
+
+// runMigrate chạy `siemctl migrate up|down`; args là phần đứng sau "migrate". Kết quả ra out, log
+// của migration ra errOut.
+func runMigrate(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+	if len(args) == 0 || (args[0] != "up" && args[0] != "down") {
 		return &UsageError{Err: errors.New(usage)}
 	}
-	isUp := args[1] == "up"
-	flags := flag.NewFlagSet("siemctl migrate "+args[1], flag.ContinueOnError)
+	isUp := args[0] == "up"
+	flags := flag.NewFlagSet("siemctl migrate "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
 	path := flags.String("config", "", "path to the YAML config file")
 	var newStore bool
 	if isUp {
 		flags.BoolVar(&newStore, "new-store", false, "the ClickHouse database is new: write the existing install id to it")
 	}
-	if err := flags.Parse(args[2:]); err != nil {
+	if err := flags.Parse(args[1:]); err != nil {
 		return &UsageError{Err: fmt.Errorf("%w; %s", err, usage)}
 	}
 	if flags.NArg() > 0 {
@@ -89,14 +108,31 @@ func Run(ctx context.Context, args, env []string, out io.Writer) error {
 	if err != nil {
 		return &UsageError{Err: err}
 	}
-	log := slog.New(slog.NewTextHandler(out, nil))
-	if unknown := config.UnknownEnv(env); len(unknown) > 0 {
-		log.WarnContext(ctx, "ignoring unknown SIEM_ environment variables", logging.KeyEnvVars, unknown)
-	}
+	log := slog.New(slog.NewTextHandler(errOut, nil))
+	warnUnknownEnv(ctx, log, env)
 	if isUp {
 		return up(ctx, cfg, newStore, out, log)
 	}
 	return down(ctx, cfg, out, log)
+}
+
+// envVars đổi env kiểu os.Environ() ("TÊN=giá trị") thành map.
+func envVars(env []string) map[string]string {
+	vars := map[string]string{}
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			vars[k] = v
+		}
+	}
+	return vars
+}
+
+// warnUnknownEnv nêu tên biến SIEM_* không ai đọc, để gõ sai tên biến không trôi qua im lặng. Chỉ
+// nêu tên, không nêu giá trị.
+func warnUnknownEnv(ctx context.Context, log *slog.Logger, env []string) {
+	if unknown := config.UnknownEnv(env); len(unknown) > 0 {
+		log.WarnContext(ctx, "ignoring unknown SIEM_ environment variables", logging.KeyEnvVars, unknown)
+	}
 }
 
 type migrateConfig struct {
@@ -117,12 +153,7 @@ func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, err
 	if err != nil {
 		return migrateConfig{}, fmt.Errorf("invalid config: %w", err)
 	}
-	vars := map[string]string{}
-	for _, kv := range env {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			vars[k] = v
-		}
-	}
+	vars := envVars(env)
 	var missing []string
 	get := func(name string) string {
 		v := vars[name]

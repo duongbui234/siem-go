@@ -1,0 +1,255 @@
+//go:build integration
+
+package siemctl_test
+
+import (
+	"bytes"
+	"context"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/siemctl"
+	"github.com/duongbui234/siem-go/internal/source"
+)
+
+// Seam: siemctl.Run(source ...) trên PostgreSQL thật của lab (LLD 03 mục 3.2, 9). Mỗi bài một
+// database riêng đã migrate.
+
+// sourceEnv trả môi trường của các lệnh source: chỉ DSN quản trị của database test, đúng thứ duy
+// nhất các lệnh đó cần.
+func sourceEnv(pg logging.Secret) []string {
+	return []string{"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal()}
+}
+
+// ctl chạy một lệnh siemctl như người vận hành gõ, và trả riêng stdout, stderr cùng lỗi để bài thử
+// kiểm được dữ liệu đi ra đường nào.
+func ctl(t *testing.T, env []string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	err = siemctl.Run(t.Context(), args, env, &out, &errOut)
+	return out.String(), errOut.String(), err
+}
+
+// listSources chạy `source list` và trả bốn cột đầu (tên, parser, múi giờ, lớp) của từng nguồn.
+// Cột ngày tạo thay đổi theo lần chạy nên không so; khoảng trắng giữa các cột cũng không so.
+func listSources(t *testing.T, env []string) []string {
+	t.Helper()
+	stdout, stderr, err := ctl(t, env, "source", "list")
+	if err != nil {
+		t.Fatalf("source list: %v\n%s", err, stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	if got := strings.Fields(lines[0]); !cmp.Equal(got, []string{"SOURCE", "PARSER", "TIMEZONE", "CLASS", "CREATED"}) {
+		t.Fatalf("dòng tiêu đề = %q", lines[0])
+	}
+	var rows []string
+	for _, l := range lines[1:] {
+		f := strings.Fields(l)
+		if len(f) != 5 {
+			t.Fatalf("dòng %q không đủ năm cột", l)
+		}
+		rows = append(rows, strings.Join(f[:4], " "))
+	}
+	return rows
+}
+
+// TestSourceCreate_ThenList: tạo nguồn xong thì `source list` thấy nó với giá trị mặc định (UTC,
+// lớp 0) hay giá trị đã khai, xếp theo tên. Lời báo đi ra stderr, stdout của lệnh tạo để trống.
+func TestSourceCreate_ThenList(t *testing.T) {
+	t.Parallel()
+	pg := testkit.MigratedPostgres(t)
+	env := sourceEnv(pg)
+	adminExec(t, pg, "INSERT INTO siem.storage_classes (class, retention_days) VALUES (2, 30)")
+
+	stdout, stderr, err := ctl(t, env, "source", "create", "web-09", "-parser", "syslog3164", "-tz", "Asia/Ho_Chi_Minh", "-class", "2")
+	if err != nil {
+		t.Fatalf("source create web-09: %v\n%s", err, stderr)
+	}
+	if stdout != "" || !strings.Contains(stderr, "source web-09 created") {
+		t.Errorf("stdout = %q, stderr = %q; muốn stdout trống, lời báo ở stderr", stdout, stderr)
+	}
+	if _, stderr, err = ctl(t, env, "source", "create", "bastion", "-parser", "sshd"); err != nil {
+		t.Fatalf("source create bastion: %v\n%s", err, stderr)
+	}
+
+	want := []string{"bastion sshd UTC 0", "web-09 syslog3164 Asia/Ho_Chi_Minh 2"}
+	if diff := cmp.Diff(want, listSources(t, env)); diff != "" {
+		t.Errorf("source list (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// unchanged bắt lỗi nếu bảng nguồn hay số phiên bản đã khác mức rows và version: dùng sau một lệnh
+// bị từ chối để chắc nó không ghi gì.
+func unchanged(t *testing.T, pg logging.Secret, rows []string, version int64) {
+	t.Helper()
+	if diff := cmp.Diff(rows, listSources(t, sourceEnv(pg))); diff != "" {
+		t.Errorf("bảng nguồn đã đổi (-trước +sau):\n%s", diff)
+	}
+	if got := sourceVersion(t, pg); got != version {
+		t.Errorf("số phiên bản = %d, muốn giữ %d", got, version)
+	}
+}
+
+// sourceVersion đọc số phiên bản của bảng nguồn.
+func sourceVersion(t *testing.T, pg logging.Secret) int64 {
+	t.Helper()
+	var v int64
+	err := connectPostgres(t, pg).QueryRow(t.Context(), "SELECT version FROM siem.config_versions WHERE kind = 'sources'").Scan(&v)
+	if err != nil {
+		t.Fatalf("đọc số phiên bản: %v", err)
+	}
+	return v
+}
+
+// TestSourceCreate_ReservedNames: ba tên dành riêng và tên sai dạng bị từ chối với mã thoát 2, chưa
+// ghi gì. Hai tên dài đúng 2 và 32 ký tự là hợp lệ.
+func TestSourceCreate_ReservedNames(t *testing.T) {
+	t.Parallel()
+	pg := testkit.MigratedPostgres(t)
+	env := sourceEnv(pg)
+	long := strings.Repeat("a", 32)
+	for _, name := range []string{"audit", "findings", "smoke", "a", long + "a", "Bastion", "1web", "web_09", "web 09", ""} {
+		t.Run(name, func(t *testing.T) {
+			_, stderr, err := ctl(t, env, "source", "create", name, "-parser", "sshd")
+			if siemctl.ExitCode(err) != 2 || !strings.Contains(err.Error(), "reserved") {
+				t.Errorf("tên %q: lỗi = %v, muốn mã 2 nêu luật đặt tên\n%s", name, err, stderr)
+			}
+		})
+	}
+	unchanged(t, pg, nil, 0)
+
+	for _, name := range []string{"ab", long} {
+		if _, stderr, err := ctl(t, env, "source", "create", name, "-parser", "sshd"); err != nil {
+			t.Errorf("tên %q: %v\n%s", name, err, stderr)
+		}
+	}
+}
+
+// TestSourceCreate_RejectsBadInput: parser, múi giờ hay lớp thời hạn sai thì mã thoát 2, lỗi nêu giá
+// trị sai, và không dòng nào hay số phiên bản nào đổi. Tên đã có là mã 1: dòng lệnh đúng, kho từ chối.
+// Các ca dùng chung một database nên chạy lần lượt.
+func TestSourceCreate_RejectsBadInput(t *testing.T) {
+	t.Parallel()
+	pg := testkit.MigratedPostgres(t)
+	env := sourceEnv(pg)
+	if _, stderr, err := ctl(t, env, "source", "create", "bastion", "-parser", "sshd"); err != nil {
+		t.Fatalf("source create bastion: %v\n%s", err, stderr)
+	}
+	before, version := listSources(t, env), sourceVersion(t, pg)
+
+	tests := []struct {
+		name string
+		args []string // phần đứng sau "source create web"
+		want string   // một đoạn của thông điệp lỗi
+	}{
+		{name: "parser lạ", args: []string{"-parser", "nginx"}, want: `"nginx": this binary has sshd, syslog3164, syslog5424`},
+		{name: "parser rỗng", args: []string{"-parser", ""}, want: "unknown parser"},
+		{name: "múi giờ lạ", args: []string{"-parser", "sshd", "-tz", "Asia/Hanoi"}, want: `unknown timezone "Asia/Hanoi"`},
+		{name: "múi giờ rỗng", args: []string{"-parser", "sshd", "-tz", ""}, want: "unknown timezone"},
+		{name: "múi giờ của máy gõ lệnh", args: []string{"-parser", "sshd", "-tz", "Local"}, want: `unknown timezone "Local"`},
+		{name: "lớp chưa khai", args: []string{"-parser", "sshd", "-class", "3"}, want: "storage class not declared"},
+		{name: "lớp ngoài khoảng", args: []string{"-parser", "sshd", "-class", "100000"}, want: "storage class not declared"},
+		{name: "lớp âm", args: []string{"-parser", "sshd", "-class", "-1"}, want: "storage class not declared"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, stderr, err := ctl(t, env, append([]string{"source", "create", "web"}, tt.args...)...)
+			if siemctl.ExitCode(err) != 2 || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("source create web %q: lỗi = %v, muốn mã 2 chứa %q\n%s", tt.args, err, tt.want, stderr)
+			}
+		})
+	}
+
+	_, _, err := ctl(t, env, "source", "create", "bastion", "-parser", "syslog5424")
+	if siemctl.ExitCode(err) != 1 || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("tên đã có: lỗi = %v, muốn mã 1 nói đã có", err)
+	}
+	unchanged(t, pg, before, version)
+}
+
+// TestSourceUpdate_ChangesOnlyGivenFlags: chỉ trường có cờ mới đổi, kể cả "-class 0"; nguồn không có
+// và giá trị sai đều không đổi gì.
+func TestSourceUpdate_ChangesOnlyGivenFlags(t *testing.T) {
+	t.Parallel()
+	pg := testkit.MigratedPostgres(t)
+	env := sourceEnv(pg)
+	adminExec(t, pg, "INSERT INTO siem.storage_classes (class, retention_days) VALUES (2, 30)")
+	steps := []struct {
+		args []string
+		want string // dòng của nguồn sau bước này
+	}{
+		{args: []string{"create", "web", "-parser", "sshd", "-tz", "Asia/Tokyo", "-class", "2"}, want: "web sshd Asia/Tokyo 2"},
+		{args: []string{"update", "web", "-parser", "syslog5424"}, want: "web syslog5424 Asia/Tokyo 2"},
+		{args: []string{"update", "web", "-class", "0"}, want: "web syslog5424 Asia/Tokyo 0"},
+		{args: []string{"update", "web", "-tz", "UTC"}, want: "web syslog5424 UTC 0"},
+	}
+	for i, s := range steps {
+		if _, stderr, err := ctl(t, env, append([]string{"source"}, s.args...)...); err != nil {
+			t.Fatalf("%v: %v\n%s", s.args, err, stderr)
+		}
+		unchanged(t, pg, []string{s.want}, int64(i+1))
+	}
+
+	before := []string{"web syslog5424 UTC 0"}
+	for _, tt := range []struct {
+		name string
+		args []string
+		code int
+		want string
+	}{
+		{name: "nguồn không có", args: []string{"update", "mail", "-parser", "sshd"}, code: 1, want: "unknown source"},
+		{name: "múi giờ lạ kèm parser đúng", args: []string{"update", "web", "-parser", "sshd", "-tz", "Mars/Olympus"}, code: 2, want: "unknown timezone"},
+		{name: "lớp chưa khai", args: []string{"update", "web", "-class", "5"}, code: 2, want: "storage class not declared"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := ctl(t, env, append([]string{"source"}, tt.args...)...)
+			if siemctl.ExitCode(err) != tt.code || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("source %v: lỗi = %v, muốn mã %d chứa %q", tt.args, err, tt.code, tt.want)
+			}
+		})
+	}
+	unchanged(t, pg, before, int64(len(steps)))
+}
+
+// TestSourceCreate_AtCeiling: đủ trần số nguồn thì `source create` từ chối với mã 1 và không ghi gì.
+func TestSourceCreate_AtCeiling(t *testing.T) {
+	t.Parallel()
+	pg := testkit.MigratedPostgres(t)
+	adminExec(t, pg, "INSERT INTO siem.sources (source_id, parser) SELECT 's' || g, 'sshd' FROM generate_series(1, "+
+		strconv.Itoa(source.MaxSources)+") g")
+
+	_, _, err := ctl(t, sourceEnv(pg), "source", "create", "web", "-parser", "sshd")
+	if siemctl.ExitCode(err) != 1 || !strings.Contains(err.Error(), "limit reached: 10000 sources") {
+		t.Errorf("lỗi = %v, muốn mã 1 nói đã đủ 10000 nguồn", err)
+	}
+	if got := sourceVersion(t, pg); got != 0 {
+		t.Errorf("số phiên bản = %d, muốn giữ 0", got)
+	}
+}
+
+// adminExec chạy một câu SQL bằng tài khoản quản trị, để dựng tình huống mà siemctl không có lệnh
+// (khai lớp thời hạn, sửa tay một dòng).
+func adminExec(t *testing.T, pg logging.Secret, stmt string) {
+	t.Helper()
+	conn := connectPostgres(t, pg)
+	if _, err := conn.Exec(t.Context(), stmt); err != nil {
+		t.Fatalf("%s: %v", stmt, err)
+	}
+}
+
+// connectPostgres mở một kết nối tới pg và đóng nó khi bài xong.
+func connectPostgres(t *testing.T, pg logging.Secret) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), pg.Reveal())
+	if err != nil {
+		t.Fatalf("kết nối: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
+}

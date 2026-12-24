@@ -146,7 +146,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | ------------- | ------------------------------------------------------------------------------------------------------------------ | ------------ |
 | `ids`       | Định danh tất định: `event_id`, khoá cảnh báo, token khối ghi                                           | có          |
 | `ingest`    | Cửa nhận HTTP và syslog, hạn mức, ghi Kafka                                                                   | có          |
-| `source`    | Nguồn và token trong PostgreSQL                                                                                  | mới (01)    |
+| `source`    | Nguồn và token trong PostgreSQL                                                                                  | có          |
 | `snapshot`  | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | mới (01)    |
 | `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O                                               | có          |
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |

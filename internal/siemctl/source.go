@@ -1,0 +1,155 @@
+package siemctl
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/source"
+)
+
+// sourceCommand là một lệnh `siemctl source` đã phân tích xong, chưa chạm kho.
+type sourceCommand struct {
+	verb   string        // "create", "update" hay "list"
+	id     string        // tên nguồn; rỗng với list
+	change source.Change // các cờ người dùng đã gõ; cờ không gõ là nil
+}
+
+// parseSourceCommand đọc phần đứng sau `siemctl source`. Mọi lỗi của nó là dùng sai, và được trả
+// trước khi mở kết nối nào. Giá trị của cờ (parser có thật không, múi giờ, lớp) do source.Store kiểm.
+func parseSourceCommand(args []string) (sourceCommand, error) {
+	if len(args) == 0 {
+		return sourceCommand{}, errors.New(usage)
+	}
+	cmd := sourceCommand{verb: args[0]}
+	rest := args[1:]
+	switch cmd.verb {
+	case "list":
+		if len(rest) > 0 {
+			return sourceCommand{}, fmt.Errorf("unexpected argument %q; %s", rest[0], usage)
+		}
+		return cmd, nil
+	case "create", "update":
+		// Gói flag dừng ở đối số đầu tiên không phải cờ, nên tên nguồn đứng trước phải lấy ra tay.
+		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+			return sourceCommand{}, fmt.Errorf("source %s needs a source name before its flags; %s", cmd.verb, usage)
+		}
+		cmd.id, rest = rest[0], rest[1:]
+	default:
+		return sourceCommand{}, errors.New(usage)
+	}
+
+	flags := flag.NewFlagSet("siemctl source "+cmd.verb, flag.ContinueOnError)
+	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	parser := flags.String("parser", "", "parser of the source")
+	timezone := flags.String("tz", "", "IANA timezone of log lines without one")
+	class := flags.Int("class", 0, "storage class")
+	if err := flags.Parse(rest); err != nil {
+		return sourceCommand{}, fmt.Errorf("%w; %s", err, usage)
+	}
+	if flags.NArg() > 0 {
+		return sourceCommand{}, fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)
+	}
+	// Visit chỉ đi qua cờ người dùng đã gõ, nên phân biệt được "-class 0" với không gõ gì.
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "parser":
+			cmd.change.Parser = parser
+		case "tz":
+			cmd.change.Timezone = timezone
+		case "class":
+			cmd.change.StorageClass = class
+		}
+	})
+	switch {
+	case cmd.verb == "create" && cmd.change.Parser == nil:
+		return sourceCommand{}, fmt.Errorf("source create needs -parser; %s", usage)
+	case cmd.verb == "update" && cmd.change == (source.Change{}):
+		return sourceCommand{}, fmt.Errorf("source update has nothing to change; %s", usage)
+	}
+	return cmd, nil
+}
+
+// newSource dựng nguồn của `source create` từ các cờ: không gõ -tz là UTC, không gõ -class là lớp 0.
+func (c sourceCommand) newSource() source.Source {
+	src := source.Source{ID: c.id, Parser: *c.change.Parser, Timezone: "UTC"}
+	if c.change.Timezone != nil {
+		src.Timezone = *c.change.Timezone
+	}
+	if c.change.StorageClass != nil {
+		src.StorageClass = *c.change.StorageClass
+	}
+	return src
+}
+
+// runSource chạy `siemctl source create|update|list` bằng tài khoản quản trị PostgreSQL. Dữ liệu
+// (bảng của list) ra out; lời báo và cảnh báo ra errOut.
+func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+	cmd, err := parseSourceCommand(args)
+	if err != nil {
+		return &UsageError{Err: err}
+	}
+	dsn := logging.Secret(envVars(env)[config.EnvPostgresAdminDSN])
+	if dsn == "" {
+		return &UsageError{Err: fmt.Errorf("missing environment variables: %s", config.EnvPostgresAdminDSN)}
+	}
+	warnUnknownEnv(ctx, slog.New(slog.NewTextHandler(errOut, nil)), env)
+	conn, err := connectAdmin(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	// WithoutCancel: Ctrl-C vẫn đóng kết nối tử tế.
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	store := source.NewStore(conn, normalize.ParserNames())
+
+	switch cmd.verb {
+	case "create":
+		if err := store.CreateSource(ctx, cmd.newSource()); err != nil {
+			return asUsage(err)
+		}
+		_, _ = fmt.Fprintf(errOut, "source %s created\n", cmd.id)
+	case "update":
+		if err := store.UpdateSource(ctx, cmd.id, cmd.change); err != nil {
+			return asUsage(err)
+		}
+		_, _ = fmt.Fprintf(errOut, "source %s updated\n", cmd.id)
+	default: // "list": parseSourceCommand không nhận từ nào khác
+		sources, err := store.Sources(ctx)
+		if err != nil {
+			return err
+		}
+		return printSources(out, sources)
+	}
+	return nil
+}
+
+// asUsage đổi lỗi "giá trị bị từ chối" của kho thành UsageError (mã thoát 2). Lỗi khác, kể cả nguồn
+// đã có hay không có, giữ mã 1.
+func asUsage(err error) error {
+	for _, rejected := range []error{source.ErrBadName, source.ErrUnknownParser, source.ErrBadTimezone, source.ErrUnknownClass} {
+		if errors.Is(err, rejected) {
+			return &UsageError{Err: err}
+		}
+	}
+	return err
+}
+
+// printSources in bảng nguồn, cột thẳng hàng. Lỗi trả về là lỗi ghi ra out.
+func printSources(out io.Writer, sources []source.Source) error {
+	// tabwriter giữ lại cả bảng rồi mới căn cột theo ô rộng nhất, nên lỗi ghi chỉ lộ ra ở Flush.
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "SOURCE\tPARSER\tTIMEZONE\tCLASS\tCREATED")
+	for _, s := range sources {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", s.ID, s.Parser, s.Timezone, s.StorageClass, s.CreatedAt.UTC().Format(time.RFC3339))
+	}
+	return w.Flush()
+}

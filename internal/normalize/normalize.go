@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -101,6 +102,22 @@ type Normalizer struct {
 	dlqTopic string
 }
 
+// builtin trả mọi parser có sẵn trong binary; New đăng ký đúng danh sách này.
+func builtin() []parsers.Parser {
+	return []parsers.Parser{syslog.New5424(), syslog.New3164(), sshd.Parser{}}
+}
+
+// ParserNames trả tên các parser có sẵn, xếp theo chữ cái. siemctl dùng nó để từ chối nguồn khai
+// parser mà Normalizer sẽ không tìm thấy; cùng một danh sách nên hai bên không lệch nhau được.
+func ParserNames() []string {
+	var names []string
+	for _, p := range builtin() {
+		names = append(names, p.Name())
+	}
+	slices.Sort(names)
+	return names
+}
+
 // Option chỉnh Normalizer.
 type Option func(*Normalizer)
 
@@ -133,7 +150,7 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 		dlqTopic: kafkax.NewNames("").IngestRawDLQ,
 	}
 	n.m, _ = NewMetrics(nil) // reg nil: không đăng ký nên không có lỗi
-	for _, p := range []parsers.Parser{syslog.New5424(), syslog.New3164(), sshd.Parser{}} {
+	for _, p := range builtin() {
 		n.parsers[p.Name()] = p
 	}
 	for _, o := range opts {

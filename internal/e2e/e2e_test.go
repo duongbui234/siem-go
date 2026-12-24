@@ -241,7 +241,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 	})
 	defer testkit.LockPostgresRoles(t)()
 	var out bytes.Buffer
-	if err := siemctl.Run(t.Context(), []string{"migrate", "up"}, env, &out); err != nil {
+	if err := siemctl.Run(t.Context(), []string{"migrate", "up"}, env, &out, &out); err != nil {
 		t.Fatalf("siemctl migrate up: %v\n%s", err, out.String())
 	}
 	for _, spec := range kafkax.Topics(names, pinstall.Lab, kafkax.Load{EPS: 5, LogBytes: 310}) {

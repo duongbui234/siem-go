@@ -38,7 +38,7 @@ func TestUpTwiceDownUp(t *testing.T) {
 	testkit.LockPostgresRoles(t)
 	ctx := t.Context()
 	fsys := migrations.Postgres()
-	want := map[string]int64{"siem": 2}
+	want := map[string]int64{"siem": 3}
 
 	got, err := pgmigrate.Up(ctx, dsn, fsys, passwords(), discard)
 	if err != nil {
@@ -61,7 +61,7 @@ func TestUpTwiceDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Down: %v", err)
 	}
-	if diff := cmp.Diff(map[string]int64{"siem": 1}, got); diff != "" {
+	if diff := cmp.Diff(map[string]int64{"siem": 2}, got); diff != "" {
 		t.Errorf("phiên bản sau Down (-muốn +nhận):\n%s", diff)
 	}
 	// Mỗi lần Down gỡ một phiên bản: gỡ tới khi về 0, và gỡ tiếp khi đã ở 0 không lỗi.

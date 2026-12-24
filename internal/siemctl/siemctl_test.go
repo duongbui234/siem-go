@@ -42,11 +42,26 @@ func TestRunUsageErrors(t *testing.T) {
 			env:  []string{"SIEM_CLICKHOUSE_ADDR=x:1", "SIEM_CLICKHOUSE_ADMIN_USER=u", "SIEM_CLICKHOUSE_ADMIN_PASSWORD=p"},
 			want: "missing environment variables: SIEM_POSTGRES_ADMIN_DSN",
 		},
+		// Lỗi của lệnh source được trả trước khi mở kết nối: các ca này chạy không cần PostgreSQL.
+		{name: "source không có lệnh con", args: []string{"source"}, want: "usage"},
+		{name: "lệnh con lạ", args: []string{"source", "delete", "web"}, want: "usage"},
+		{name: "create thiếu tên", args: []string{"source", "create"}, want: "needs a source name"},
+		{name: "cờ đứng trước tên", args: []string{"source", "create", "-parser", "sshd", "web"}, want: "needs a source name"},
+		{name: "create thiếu -parser", args: []string{"source", "create", "web"}, want: "needs -parser"},
+		{name: "update không đổi gì", args: []string{"source", "update", "web"}, want: "nothing to change"},
+		{name: "cờ lạ của source", args: []string{"source", "create", "web", "-kind", "http"}, want: "-kind"},
+		{name: "lớp không phải số", args: []string{"source", "create", "web", "-parser", "sshd", "-class", "hot"}, want: `"hot"`},
+		{name: "thừa đối số sau cờ", args: []string{"source", "create", "web", "-parser", "sshd", "now"}, want: `"now"`},
+		{name: "list thừa đối số", args: []string{"source", "list", "web"}, want: `"web"`},
+		{
+			name: "source thiếu DSN quản trị", args: []string{"source", "list"},
+			want: "missing environment variables: SIEM_POSTGRES_ADMIN_DSN",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := Run(t.Context(), tt.args, tt.env, &bytes.Buffer{})
+			err := Run(t.Context(), tt.args, tt.env, &bytes.Buffer{}, &bytes.Buffer{})
 			if code := ExitCode(err); code != 2 {
 				t.Errorf("ExitCode = %d, muốn 2 (lỗi %v)", code, err)
 			}
@@ -68,7 +83,7 @@ func TestRetentionBytes_MissingLoad(t *testing.T) {
 		"SIEM_INSTALL_DESIGN_EPS=5":         "install.design_log_bytes",
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=310": "install.design_eps",
 	} {
-		err := Run(t.Context(), []string{"migrate", "up"}, []string{"SIEM_INSTALL_PROFILE=lab", set}, &bytes.Buffer{})
+		err := Run(t.Context(), []string{"migrate", "up"}, []string{"SIEM_INSTALL_PROFILE=lab", set}, &bytes.Buffer{}, &bytes.Buffer{})
 		if ExitCode(err) != 2 || !strings.Contains(err.Error(), want) {
 			t.Errorf("chỉ có %s: lỗi = %v, muốn mã 2 nêu %s", set, err, want)
 		}
@@ -82,18 +97,18 @@ func TestRun_UnknownEnvWarns(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	out := &bytes.Buffer{}
+	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
 	err := Run(ctx, []string{"migrate", "down"}, []string{
 		"SIEM_CLICKHOUSE_ADDR=127.0.0.1:1", "SIEM_CLICKHOUSE_ADMIN_USER=u", "SIEM_CLICKHOUSE_ADMIN_PASSWORD=p",
 		"SIEM_POSTGRES_ADMIN_DSN=postgres://u:p@127.0.0.1:1/db", "SIEM_KAFKA_TOPIC_PREFX=gia-tri-bi-mat",
-	}, out)
+	}, out, errOut)
 	if ExitCode(err) != 1 {
 		t.Fatalf("Run = %v, muốn lỗi nối kho (mã 1)", err)
 	}
-	if !strings.Contains(out.String(), "level=WARN") || !strings.Contains(out.String(), "SIEM_KAFKA_TOPIC_PREFX") {
-		t.Errorf("đầu ra không cảnh báo biến lạ:\n%s", out)
+	if !strings.Contains(errOut.String(), "level=WARN") || !strings.Contains(errOut.String(), "SIEM_KAFKA_TOPIC_PREFX") {
+		t.Errorf("stderr không cảnh báo biến lạ:\n%s", errOut)
 	}
-	if strings.Contains(out.String(), "gia-tri-bi-mat") {
-		t.Errorf("giá trị của biến lạ vào đầu ra:\n%s", out)
+	if strings.Contains(errOut.String(), "gia-tri-bi-mat") || out.Len() != 0 {
+		t.Errorf("stdout = %q, stderr = %q; muốn stdout trống và không nêu giá trị biến", out, errOut)
 	}
 }

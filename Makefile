@@ -145,6 +145,11 @@ LAB_MIGRATE_ENV = \
 migrate: ## Áp lược đồ ClickHouse, PostgreSQL và tạo topic Kafka lên lab (siemctl migrate up)
 	$(LAB_MIGRATE_ENV) $(GO) run ./cmd/siemctl migrate up -config deploy/lab/siem.yaml
 
+# Mỗi biến của LAB_MIGRATE_ENV thành một dòng export có nháy đơn: DSN chứa "?" nên không để trần.
+.PHONY: lab-env
+lab-env: ## In biến môi trường lab cho siemctl; dùng: eval "$(make -s lab-env)"
+	@for kv in $(LAB_MIGRATE_ENV); do echo "export $${kv%%=*}='$${kv#*=}'"; done
+
 .PHONY: migrate-check
 migrate-check: ## Migration lên, chạy lại, xuống, lên trên database ngẫu nhiên của lab
 	$(GO) test -race -count=1 -tags integration -run 'TestUp' ./internal/storage/chquery/chmigrate/ ./internal/platform/pgdb/pgmigrate/
