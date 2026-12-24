@@ -1,6 +1,7 @@
 package envelope_test
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -55,5 +56,59 @@ func TestBuild_SourceFromConnection_T01(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got, protocmp.Transform()); diff != "" {
 		t.Errorf("Build (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// TestBuildLine_INV11: bản ghi của một dòng HTTP mang mã lô và số dòng, không có kết nối; dòng quá
+// trần bị cắt và gắn cờ nhưng event_id băm trên CẢ dòng, nên hai dòng chỉ khác ở đuôi bị cắt vẫn
+// là hai sự kiện.
+func TestBuildLine_INV11(t *testing.T) {
+	t.Parallel()
+	install := uuid.MustParse("6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10")
+	c := envelope.Conn{
+		Install: install, Auth: ingestv1.SourceAuth_SOURCE_AUTH_TOKEN, SourceID: "bastion",
+		Channel: ingestv1.Channel_CHANNEL_HTTP, PeerAddr: "127.0.0.1:40000", GatewayID: "gw-1",
+	}
+	at := time.Date(2026, 12, 24, 9, 1, 12, 0, time.FixedZone("ICT", 7*3600))
+	short := []byte("Failed password for root from 45.9.1.2 port 4022 ssh2")
+	long := bytes.Repeat([]byte("a"), envelope.MaxRecordBytes+10)
+	otherTail := append(bytes.Clone(long[:len(long)-1]), 'b')
+	tests := []struct {
+		name      string
+		line      []byte
+		payload   int
+		truncated bool
+	}{
+		{name: "dòng thường", line: short, payload: len(short)},
+		{name: "đúng trần", line: long[:envelope.MaxRecordBytes], payload: envelope.MaxRecordBytes},
+		{name: "quá trần", line: long, payload: envelope.MaxRecordBytes, truncated: true},
+		{name: "quá trần, khác đuôi", line: otherTail, payload: envelope.MaxRecordBytes, truncated: true},
+	}
+	seen := map[string]string{}
+	for _, tt := range tests { // tuần tự: các ca so event_id với nhau
+		eid := ids.HTTPEventID(install, "bastion", "b-7", 3, tt.line)
+		want := &ingestv1.RawRecord{
+			EnvelopeVersion: 1,
+			EventId:         eid[:],
+			SourceId:        "bastion",
+			Channel:         ingestv1.Channel_CHANNEL_HTTP,
+			ReceivedAt:      timestamppb.New(at),
+			RecordIndex:     3,
+			IdempotencyKey:  "b-7",
+			Payload:         tt.line[:tt.payload],
+			Truncated:       tt.truncated,
+			OriginalSize:    uint32(len(tt.line)), //nolint:gosec // G115: dòng mẫu dài vài trăm KiB
+			PeerAddr:        "127.0.0.1:40000",
+			GatewayId:       "gw-1",
+			InstallId:       install[:],
+			SourceAuth:      ingestv1.SourceAuth_SOURCE_AUTH_TOKEN,
+		}
+		if diff := cmp.Diff(want, envelope.BuildLine(c, "b-7", 3, tt.line, at), protocmp.Transform()); diff != "" {
+			t.Errorf("%s: BuildLine (-muốn +nhận):\n%s", tt.name, diff)
+		}
+		if other, ok := seen[eid.String()]; ok {
+			t.Errorf("%s trùng event_id với %s", tt.name, other)
+		}
+		seen[eid.String()] = tt.name
 	}
 }

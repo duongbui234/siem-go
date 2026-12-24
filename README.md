@@ -14,11 +14,13 @@ Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từ
 |---|---|
 | `loggen` | Sinh log sshd, nginx, Sysmon, firewall, kèm bốn kịch bản tấn công và tệp đáp án |
 | Đường ống Kafka | Syslog TLS (mTLS) → Kafka → chuẩn hoá → ClickHouse; ghi lại sau khi chết không nhân đôi khối ghi |
+| Cửa HTTP | `POST /ingest` với token: trả 200 khi mọi dòng đã bền trong Kafka. Chưa có TLS nên mới nghe trên chính máy đó |
+| Nguồn và danh tính | `siemctl` tạo nguồn, cấp và thu hồi token, chứng chỉ khi đang chạy; chặn khẩn được cả khi PostgreSQL dừng |
 | Parser `sshd`, `syslog` | Dòng log thành sự kiện OCSF |
 | Kho cảnh báo | Đọc topic cảnh báo, gộp, lưu PostgreSQL, REST |
 | Lab, CI | Compose với Kafka 3 broker, linter, kiểm lỗ hổng, kiểm sơ đồ |
 
-Chưa có: nhận log qua HTTP, bộ chạy luật, kho luật, tìm kiếm, web, dashboard, GeoIP, danh sách IP xấu, nhân bản kho.
+Chưa có: nhận log qua HTTP từ máy khác, bộ chạy luật, kho luật, tìm kiếm, web, dashboard, GeoIP, danh sách IP xấu, nhân bản kho.
 
 ## Hình dạng
 
@@ -58,6 +60,7 @@ make            # xem các lệnh
 make loggen     # sinh log mẫu 10 giây ra màn hình
 make check      # mọi bước kiểm mà CI chạy
 make lab-up     # dựng lab (chỉ nghe trên 127.0.0.1), áp lược đồ và tạo topic Kafka
+make run        # chạy siem-go với lab: POST /ingest ở 127.0.0.1:8444, syslog TLS ở 6514
 
 go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/truth.jsonl
 ```

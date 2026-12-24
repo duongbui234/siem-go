@@ -1,5 +1,5 @@
-// Package envelope dựng RawRecord cho ingest.raw từ một khung đã tách: gắn nguồn của kết nối,
-// received_at và event_id theo công thức của kênh (LLD 02 mục 3.7).
+// Package envelope dựng RawRecord cho ingest.raw từ một khung syslog hay một dòng HTTP đã tách: gắn
+// nguồn của kết nối, received_at và event_id theo công thức của kênh (LLD 02 mục 3.7).
 //
 // Nguồn của bản ghi chỉ đến từ Conn, tức từ danh tính kết nối; gói này không đọc gì trong payload
 // để quyết định một trường nào của envelope (INV-03, T-01).
@@ -20,6 +20,10 @@ import (
 // Version là envelope_version hiện tại.
 const Version = 1
 
+// MaxRecordBytes là trần của một bản ghi: phần dài hơn bị cắt và bản ghi mang cờ truncated (LLD 03
+// mục 3.9). Cửa HTTP cắt ở đây; cửa syslog còn ở trần của framing cho tới khi nối vào cùng hằng này.
+const MaxRecordBytes = 256 << 10
+
 // Conn là phần chung của mọi bản ghi trên một kết nối.
 type Conn struct {
 	// Install là mã bản cài của cửa nhận (install.id), đi vào mọi bản ghi.
@@ -32,6 +36,34 @@ type Conn struct {
 	ConnectionID string // UUIDv7 sinh khi kết nối mở; là một phần của event_id
 	PeerAddr     string
 	GatewayID    string
+}
+
+// BuildLine dựng RawRecord cho dòng thứ line (đếm từ 0, vị trí trong thân) của lô batchID. event_id
+// băm mã bản cài, nguồn, mã lô, số dòng và CẢ dòng trước khi cắt (ids.HTTPEventID): nguồn gửi lại
+// cùng mã lô và cùng byte thì ra đúng mã cũ (INV-11), hai dòng chỉ khác ở đuôi bị cắt vẫn khác mã.
+//
+// Payload trỏ thẳng vào data, không sao chép: thân của yêu cầu không bị dùng lại, và sao chép là
+// giữ ba bản của một lô 4 MiB cùng lúc. Người gọi không được sửa data trước khi bản ghi được mã hoá.
+// batchID phải là UTF-8, nếu không proto không mã hoá được.
+func BuildLine(c Conn, batchID string, line uint64, data []byte, receivedAt time.Time) *ingestv1.RawRecord {
+	eid := ids.HTTPEventID(c.Install, c.SourceID, batchID, line, data)
+	payload := data[:min(len(data), MaxRecordBytes)]
+	return &ingestv1.RawRecord{
+		EnvelopeVersion: Version,
+		EventId:         eid[:],
+		SourceId:        c.SourceID,
+		Channel:         c.Channel,
+		ReceivedAt:      timestamppb.New(receivedAt.UTC()),
+		RecordIndex:     line,
+		IdempotencyKey:  batchID,
+		Payload:         payload,
+		Truncated:       len(payload) < len(data),
+		OriginalSize:    uint32(len(data)), //nolint:gosec // G115: data là một phần của thân ≤ 4 MiB
+		PeerAddr:        c.PeerAddr,
+		GatewayId:       c.GatewayID,
+		InstallId:       c.Install[:],
+		SourceAuth:      c.Auth,
+	}
 }
 
 // Build dựng RawRecord cho bản ghi thứ index (đếm từ 0) của kết nối. event_id băm mã bản cài,

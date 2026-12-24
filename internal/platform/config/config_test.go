@@ -23,7 +23,7 @@ func TestLoad(t *testing.T) {
 		Admin:           config.Admin{Addr: "127.0.0.1:9464"},
 		Log:             config.Log{Level: "info"},
 		ShutdownTimeout: 30 * time.Second,
-		Ingest:          config.Ingest{SyslogTLSAddr: "127.0.0.1:6514", QueueBytes: 8 << 20, TotalQueueBytes: 64 << 20},
+		Ingest:          config.Ingest{HTTPAddr: "127.0.0.1:8444", SyslogTLSAddr: "127.0.0.1:6514", QueueBytes: 8 << 20, TotalQueueBytes: 64 << 20},
 		Alertcase:       config.Alertcase{ListenAddr: "127.0.0.1:8086"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
 		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
@@ -76,13 +76,13 @@ func TestLoad(t *testing.T) {
 		{
 			name: "env của cửa nhận, số byte đọc từ chuỗi",
 			env: []string{
-				"SIEM_INGEST_SYSLOG_TLS_ADDR=:6514", "SIEM_INGEST_TLS_CERT=/c/ingest.crt", "SIEM_INGEST_TLS_KEY=/c/ingest.key",
+				"SIEM_INGEST_HTTP_ADDR=localhost:9444", "SIEM_INGEST_SYSLOG_TLS_ADDR=:6514", "SIEM_INGEST_TLS_CERT=/c/ingest.crt", "SIEM_INGEST_TLS_KEY=/c/ingest.key",
 				"SIEM_INGEST_CLIENT_CA=/c/ca.crt",
 				"SIEM_INGEST_QUEUE_BYTES=65536", "SIEM_INGEST_TOTAL_QUEUE_BYTES=131072", "SIEM_INGEST_GATEWAY_ID=gw-1",
 			},
 			want: func(c *config.Config) {
 				c.Ingest = config.Ingest{
-					SyslogTLSAddr: ":6514", TLSCert: "/c/ingest.crt", TLSKey: "/c/ingest.key", ClientCA: "/c/ca.crt",
+					HTTPAddr: "localhost:9444", SyslogTLSAddr: ":6514", TLSCert: "/c/ingest.crt", TLSKey: "/c/ingest.key", ClientCA: "/c/ca.crt",
 					QueueBytes: 65536, TotalQueueBytes: 131072, GatewayID: "gw-1",
 				}
 			},
@@ -185,6 +185,10 @@ func TestLoadRejectsInvalid(t *testing.T) {
 			wantKeys: []string{"ingest.total_queue_bytes"},
 		},
 		{name: "trần chung âm", env: []string{"SIEM_INGEST_TOTAL_QUEUE_BYTES=-1"}, wantKeys: []string{"ingest.total_queue_bytes"}},
+		{name: "HTTP nghe mọi địa chỉ khi chưa có TLS", env: []string{"SIEM_INGEST_HTTP_ADDR=0.0.0.0:8444"}, wantKeys: []string{"ingest.http_addr"}},
+		{name: "HTTP để trống địa chỉ", env: []string{"SIEM_INGEST_HTTP_ADDR=:8444"}, wantKeys: []string{"ingest.http_addr"}},
+		{name: "HTTP nghe địa chỉ mạng nội bộ", env: []string{"SIEM_INGEST_HTTP_ADDR=10.0.0.5:8444"}, wantKeys: []string{"ingest.http_addr"}},
+		{name: "HTTP khai bằng tên máy", env: []string{"SIEM_INGEST_HTTP_ADDR=siem.local:8444"}, wantKeys: []string{"ingest.http_addr"}},
 		{name: "tiền tố topic có ký tự Kafka không nhận", env: []string{"SIEM_KAFKA_TOPIC_PREFIX=a/b"}, wantKeys: []string{"kafka.topic_prefix"}},
 		{name: "tiền tố topic dài 65 ký tự", env: []string{"SIEM_KAFKA_TOPIC_PREFIX=" + strings.Repeat("a", 65)}, wantKeys: []string{"kafka.topic_prefix"}},
 		{
@@ -352,4 +356,17 @@ func writeYAML(t *testing.T, content string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// Cửa HTTP chưa có TLS nên chỉ nhận địa chỉ tới được từ chính máy (T-21).
+func TestLoad_HTTPLoopbackOnly_T21(t *testing.T) {
+	t.Parallel()
+	for _, addr := range []string{"127.0.0.1:8444", "127.8.0.1:0", "[::1]:8444", "localhost:8444"} {
+		t.Run(addr, func(t *testing.T) {
+			t.Parallel()
+			if _, err := config.Load([]string{"SIEM_INGEST_HTTP_ADDR=" + addr}, ""); err != nil {
+				t.Errorf("Load: %v", err)
+			}
+		})
+	}
 }

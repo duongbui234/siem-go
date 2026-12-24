@@ -177,6 +177,7 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 				"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 				"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
 				"SIEM_INGEST_SYSLOG_TLS_ADDR=127.0.0.1:0",
+				"SIEM_INGEST_HTTP_ADDR=127.0.0.1:0",
 				"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 				"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 				"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,

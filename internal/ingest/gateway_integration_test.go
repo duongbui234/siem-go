@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -51,11 +53,22 @@ type answer struct {
 	verdict identity.Verdict
 }
 
-// directory là identity.Directory của bài, thay cho bản chụp: chứng chỉ nào thuộc nguồn nào, và bài
-// đổi được câu trả lời khi kết nối đang mở. Chứng chỉ không khai là Unknown.
+// directory là identity.Directory của bài, thay cho bản chụp: chứng chỉ và token nào thuộc nguồn
+// nào, và bài đổi được câu trả lời khi kết nối đang mở. Danh tính không khai là Unknown.
 type directory struct {
 	mu      sync.Mutex
 	answers map[[32]byte]answer
+	tokens  map[[32]byte]answer
+}
+
+// addToken cho token thuộc nguồn source.
+func (d *directory) addToken(token, source string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.tokens == nil {
+		d.tokens = map[[32]byte]answer{}
+	}
+	d.tokens[identity.TokenSum(token)] = answer{source: source, verdict: identity.Known}
 }
 
 // fingerprint đổi vân tay hex của cert thành mã băm mà cửa nhận hỏi.
@@ -75,14 +88,15 @@ func (d *directory) set(sum [32]byte, a answer) {
 	d.answers[sum] = a
 }
 
-// Lookup thực hiện identity.Directory. Cửa syslog chỉ được hỏi loại chứng chỉ.
+// Lookup thực hiện identity.Directory.
 func (d *directory) Lookup(k identity.Kind, sum [32]byte) (string, identity.Verdict) {
-	if k != identity.KindCert {
-		return "", identity.Revoked
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	a, ok := d.answers[sum]
+	answers := d.answers
+	if k == identity.KindToken {
+		answers = d.tokens
+	}
+	a, ok := answers[sum]
 	if !ok {
 		return "", identity.Unknown
 	}
@@ -138,7 +152,7 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 		o.brokers = testkit.KafkaBrokers()
 	}
 	cfg := config.Ingest{
-		SyslogTLSAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
+		HTTPAddr: "127.0.0.1:0", SyslogTLSAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
 		QueueBytes: o.queueBytes, TotalQueueBytes: o.totalBytes, GatewayID: "gw-test",
 	}
 	reg := prometheus.NewRegistry()
@@ -392,7 +406,7 @@ func TestIngest_SourceFromConnectionNotLog_T01(t *testing.T) {
 		labels map[string]string
 		want   float64
 	}{
-		{"siem_ingest_truncated_total", map[string]string{"source": "web-01"}, 1},
+		{"siem_ingest_truncated_records_total", map[string]string{"source": "web-01", "door": "syslog"}, 1},
 		{"siem_ingest_records_total", map[string]string{"source": "web-01", "channel": "CHANNEL_SYSLOG_TLS"}, n},
 	}
 	for _, c := range checks {
@@ -814,5 +828,69 @@ func TestIngest_TopicDeletedKeepsRecords(t *testing.T) {
 	testkit.CreateTopic(t, topic, 1)
 	if err := gw.waitExit(t, 30*time.Second); !errors.Is(err, kafkax.ErrTopicRecreated) {
 		t.Fatalf("Run = %v, muốn ErrTopicRecreated", err)
+	}
+}
+
+// postIngest gửi body tới cửa HTTP của g bằng token, mã lô batch.
+func (g *gateway) postIngest(t *testing.T, token, batch string, body []byte) (int, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+g.HTTPAddr().String()+"/ingest", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Idempotency-Key", batch)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /ingest: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, strings.TrimSpace(string(got))
+}
+
+// POST /ingest qua cổng thật: khi 200 tới thì mọi dòng đã nằm trong ingest.raw (INV-01), với nguồn
+// của token. Trần chung đặt nhỏ hơn lô lớn nhất: lô duy nhất vẫn được nhận và producer không từ
+// chối nó.
+func TestIngest_HTTPReachesKafka_INV01(t *testing.T) {
+	t.Parallel()
+	const token = "sgo_token-cua-bai-http" //nolint:gosec // G101: token bịa của bài thử
+	topic := testkit.Topic(t, 3)
+	gw := startGateway(t, testkit.NewPKI(t), options{topic: topic, queueBytes: 64 << 10, totalBytes: 128 << 10})
+	gw.dir.addToken(token, "bastion")
+
+	if code, body := gw.postIngest(t, token, "b-1", []byte("một\n\nhai\n")); code != http.StatusOK || body != `{"batch":"b-1","accepted":2}` {
+		t.Fatalf("lô nhỏ: %d %s", code, body)
+	}
+	// 10.000 dòng, hơn 4 MiB một chút sau khi mã hoá: lô lớn nhất cửa nhận cho phép.
+	big := bytes.Repeat([]byte(strings.Repeat("a", 418)+"\n"), 10_000)
+	if code, body := gw.postIngest(t, token, "b-2", big); code != http.StatusOK || body != `{"batch":"b-2","accepted":10000}` {
+		t.Fatalf("lô lớn nhất (%d byte): %d %s", len(big), code, body)
+	}
+
+	recs := consume(t, topic, 10_002)
+	ids2 := map[string]bool{}
+	for _, r := range recs {
+		rec := decode(t, r)
+		if rec.GetSourceId() != "bastion" || rec.GetChannel() != ingestv1.Channel_CHANNEL_HTTP || rec.GetSourceAuth() != ingestv1.SourceAuth_SOURCE_AUTH_TOKEN {
+			t.Fatalf("bản ghi: nguồn %q, kênh %v, auth %v", rec.GetSourceId(), rec.GetChannel(), rec.GetSourceAuth())
+		}
+		ids2[string(rec.GetEventId())] = true
+	}
+	for _, want := range []ids.EventID{
+		ids.HTTPEventID(testInstall, "bastion", "b-1", 0, []byte("một")),
+		ids.HTTPEventID(testInstall, "bastion", "b-1", 2, []byte("hai")),
+	} {
+		if !ids2[string(want[:])] {
+			t.Errorf("thiếu event_id %s", want)
+		}
+	}
+	if got := gw.acked("bastion"); got != 10_002 {
+		t.Errorf("bộ đếm đã nhận = %d, muốn 10002", got)
 	}
 }

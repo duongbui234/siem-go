@@ -54,6 +54,41 @@ func TestE2E_SyslogToStore(t *testing.T) {
 	}
 }
 
+// TestE2E_HTTPToStore: log gửi bằng POST /ingest với token siemctl cấp tới được kho, đủ từng dòng.
+// 200 đã nghĩa là bền trong Kafka (INV-01); phần còn lại của đường là của normalizer và event-sink.
+func TestE2E_HTTPToStore(t *testing.T) {
+	t.Parallel()
+	const n = 100
+	in := newInstall(t)
+	run := in.start(t)
+	var body bytes.Buffer
+	for i := range n {
+		fmt.Fprintf(&body, "%s bastion sshd[811]: Failed password for root from 45.9.1.2 port %d ssh2\n",
+			time.Now().UTC().Format(time.Stamp), 40000+i)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+run.http+"/ingest", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+in.token)
+	req.Header.Set("Idempotency-Key", "b-1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /ingest: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var got struct {
+		Batch    string `json:"batch"`
+		Accepted int    `json:"accepted"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || resp.StatusCode != http.StatusOK || got.Batch != "b-1" || got.Accepted != n {
+		t.Fatalf("POST /ingest: %d %+v %v", resp.StatusCode, got, err)
+	}
+	run.waitStored(t, n)
+}
+
 // TestE2E_KafkaStalled_INV01: Kafka nghẽn 60 giây trong lúc log vẫn tới (tiêu chí thoát 5 của giai
 // đoạn 0). Suốt lúc đó /healthz và /readyz trả 200, thân nói kafka "down" sau ngưỡng, và chưa log
 // nào vào kho. Đường thông lại thì kho có đủ từng sự kiện. Đếm theo số event_id khác nhau, không
@@ -151,10 +186,11 @@ type install struct {
 	env    []string // biến môi trường của siem-go
 	pki    *testkit.PKI
 	client testkit.Pair // chứng chỉ của nguồn web-01
+	token  string       // token của nguồn web-01
 }
 
 // newInstall dựng mọi thứ một bản cài cần trước khi chạy, như người cài làm: chạy siemctl migrate
-// up (tạo cả topic), cấp chứng chỉ, và khai nguồn web-01 cùng chứng chỉ của nó bằng siemctl.
+// up (tạo cả topic), cấp chứng chỉ, và khai nguồn web-01 cùng chứng chỉ và token của nó bằng siemctl.
 func newInstall(t *testing.T) *install {
 	t.Helper()
 	in := &install{prefix: testkit.Name(t, "e2e") + "-", chDB: testkit.ClickHouseDatabase(t), pki: testkit.NewPKI(t)}
@@ -163,17 +199,20 @@ func newInstall(t *testing.T) *install {
 	pg, _ := testkit.PostgresDatabase(t)
 	in.migrate(t, pg)
 
-	// Cửa nhận và normalizer tra nguồn trong PostgreSQL; chứng chỉ là danh tính của web-01 ở đó.
+	// Cửa nhận và normalizer tra nguồn trong PostgreSQL; chứng chỉ và token là danh tính của web-01
+	// ở đó.
 	admin := []string{"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal()}
-	for _, args := range [][]string{
-		{"source", "create", "web-01", "-parser", "sshd"},
-		{"source", "cert", "add", "web-01", "-file", in.client.CertFile},
-	} {
-		var out bytes.Buffer
-		if err := siemctl.Run(t.Context(), args, admin, &out, &out); err != nil {
-			t.Fatalf("siemctl %v: %v\n%s", args, err, out.String())
+	// siemctlRun chạy một lệnh và trả phần ra chuẩn: với token create đó là chính token.
+	siemctlRun := func(args ...string) string {
+		var out, errOut bytes.Buffer
+		if err := siemctl.Run(t.Context(), args, admin, &out, &errOut); err != nil {
+			t.Fatalf("siemctl %v: %v\n%s", args, err, errOut.String())
 		}
+		return strings.TrimSpace(out.String())
 	}
+	siemctlRun("source", "create", "web-01", "-parser", "sshd")
+	siemctlRun("source", "cert", "add", "web-01", "-file", in.client.CertFile)
+	in.token = siemctlRun("token", "create", "web-01")
 
 	server := in.pki.Server(t)
 	in.env = []string{
@@ -187,6 +226,7 @@ func newInstall(t *testing.T) *install {
 		"SIEM_CLICKHOUSE_DATABASE=" + in.chDB,
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_INGEST_SYSLOG_TLS_ADDR=127.0.0.1:0",
+		"SIEM_INGEST_HTTP_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 		"SIEM_INGEST_CLIENT_CA=" + in.pki.CAFile,
@@ -255,6 +295,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 type running struct {
 	in     *install
 	syslog string // địa chỉ cửa syslog TLS; rỗng khi target được chạy không có ingest
+	http   string // địa chỉ cửa HTTP; rỗng như syslog
 	admin  string // địa chỉ cổng quản trị (/readyz, /metrics)
 	search *chquery.Client
 }
@@ -305,7 +346,8 @@ func (in *install) startTarget(t *testing.T, target string, opts ...app.Option) 
 	t.Cleanup(func() { _ = search.Close() })
 	r := &running{in: in, admin: admin.Addr().String(), search: search}
 	if target == "all" || target == "ingest" {
-		r.syslog = syslogAddr(t, logs.String())
+		r.syslog = listenAddr(t, logs.String(), "syslog tls listening")
+		r.http = listenAddr(t, logs.String(), "http ingest listening")
 	}
 	return r
 }
@@ -336,18 +378,18 @@ func waitReady(t *testing.T, url string, done <-chan struct{}) {
 	t.Fatal("/readyz không trả 200 sau 30 s")
 }
 
-// syslogAddr tìm địa chỉ cửa syslog TLS trong log JSON của siem-go.
-func syslogAddr(t *testing.T, logs string) string {
+// listenAddr tìm trong log JSON của siem-go địa chỉ mà dòng msg báo đang nghe.
+func listenAddr(t *testing.T, logs, msg string) string {
 	t.Helper()
 	for line := range strings.SplitSeq(logs, "\n") {
 		var rec map[string]any
-		if json.Unmarshal([]byte(line), &rec) == nil && rec["msg"] == "syslog tls listening" {
+		if json.Unmarshal([]byte(line), &rec) == nil && rec["msg"] == msg {
 			if addr, ok := rec[logging.KeyAddr].(string); ok {
 				return addr
 			}
 		}
 	}
-	t.Fatalf("log không có dòng syslog tls listening:\n%s", logs)
+	t.Fatalf("log không có dòng %q:\n%s", msg, logs)
 	return ""
 }
 

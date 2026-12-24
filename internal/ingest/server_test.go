@@ -1,0 +1,290 @@
+package ingest
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/duongbui234/siem-go/internal/ingest/publish"
+)
+
+// pipeListener là listener trong bộ nhớ: synctest chỉ lái được đồng hồ khi không goroutine nào chờ
+// mạng thật.
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+// newPipeListener tạo listener chưa có kết nối nào.
+func newPipeListener() *pipeListener {
+	return &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+}
+
+// Accept trả đầu phía máy chủ của kết nối kế tiếp.
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+// Close thôi nhận.
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+// Addr trả địa chỉ giả.
+func (l *pipeListener) Addr() net.Addr { return &net.UnixAddr{Name: "pipe", Net: "pipe"} }
+
+// dial mở một kết nối mới, trả đầu phía client; lỗi khi listener đã đóng.
+func (l *pipeListener) dial() (net.Conn, error) {
+	client, server := net.Pipe()
+	select {
+	case l.conns <- server:
+		return client, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+// serveDoor chạy cổng HTTP của d trên listener trong bộ nhớ, như Gateway.Run làm; hàm trả về chờ
+// máy chủ tắt xong. Bài phải gọi nó trước khi thoát khỏi synctest.
+func serveDoor(t *testing.T, d *door) (l *pipeListener, stop func()) {
+	t.Helper()
+	l = newPipeListener()
+	served := make(chan error, 1)
+	go func() { served <- serveHTTP(d.ctx, newHTTPServer(d.httpDoor, d.log), l, d.log) }()
+	return l, func() {
+		t.Helper()
+		d.shutdown()
+		if err := <-served; err != nil {
+			t.Errorf("serveHTTP: %v", err)
+		}
+	}
+}
+
+// send mở một kết nối và ghi raw lên đó.
+func send(t *testing.T, l *pipeListener, raw string) net.Conn {
+	t.Helper()
+	c, err := l.dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if _, err := io.WriteString(c, raw); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// answered đọc câu trả lời trên c, mã trả về là 0 khi máy chủ đóng kết nối mà không nói gì.
+func answered(t *testing.T, c net.Conn) <-chan int {
+	t.Helper()
+	code := make(chan int, 1)
+	go func() {
+		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+		if err != nil {
+			code <- 0
+			return
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		code <- resp.StatusCode
+	}()
+	return code
+}
+
+// head là phần header của một lô đúng với thân dài n byte.
+func head(n string) string {
+	return "POST /ingest HTTP/1.1\r\nHost: siem\r\nAuthorization: Bearer " + bastionToken + "\r\nContent-Length: " + n + "\r\n\r\n"
+}
+
+// Client nhỏ giọt bị cắt: header sau 5 giây, không câu trả lời; thân sau 30 giây, 408 và chỗ đã
+// giữ được trả (T-22).
+func TestIngest_SlowBody_T22(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		sent string
+		code int
+		at   time.Duration
+	}{
+		{name: "header không bao giờ xong", sent: "POST /ingest HTTP/1.1\r\nHost: siem\r\n", code: 0, at: readHeaderTimeout},
+		{name: "thân không bao giờ xong", sent: head("100") + "abc", code: http.StatusRequestTimeout, at: readTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				d := newDoor(t, publish.Limits{})
+				l, stop := serveDoor(t, d)
+				start := time.Now()
+				code := <-answered(t, send(t, l, tt.sent))
+				if elapsed := time.Since(start); code != tt.code || elapsed != tt.at {
+					t.Errorf("mã %d sau %v, muốn %d sau %v", code, elapsed, tt.code, tt.at)
+				}
+				stop()
+				all, err := d.pub.Admit("bastion", publish.DefaultTotalQueueBytes)
+				if err != nil {
+					t.Fatalf("chỗ còn bị giữ: %v", err)
+				}
+				all.Close()
+			})
+		})
+	}
+}
+
+// Lúc tắt: yêu cầu đang đọc dở nhận 503 ngay, yêu cầu đang chờ Kafka được chờ nốt và vẫn 200, và
+// không kết nối mới nào được nhận (LLD 03 mục 3.8).
+func TestIngest_GracefulStop(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newDoor(t, publish.Limits{})
+		l, stop := serveDoor(t, d)
+		waitingKafka := answered(t, send(t, l, head("1")+"a"))
+		halfRead := answered(t, send(t, l, head("100")+"abc"))
+		synctest.Wait()
+
+		start := time.Now()
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			stop()
+		}()
+		if code := <-halfRead; code != http.StatusServiceUnavailable || time.Since(start) != 0 {
+			t.Errorf("đang đọc dở: mã %d sau %v, muốn 503 ngay", code, time.Since(start))
+		}
+		synctest.Wait()
+		select {
+		case code := <-waitingKafka:
+			t.Fatalf("đang chờ Kafka: trả %d khi Kafka chưa trả lời", code)
+		default:
+		}
+		if _, err := l.dial(); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("kết nối mới lúc đang tắt: %v, muốn bị từ chối", err)
+		}
+		d.kafka.answer(t, 1, nil)
+		if code := <-waitingKafka; code != http.StatusOK {
+			t.Errorf("đang chờ Kafka: mã %d, muốn 200", code)
+		}
+		<-stopped
+	})
+}
+
+// Client đóng chiều gửi rồi vẫn đọc: net/http coi là client đã đi và huỷ context của yêu cầu.
+// Handler trả về mà không ghi gì thì net/http tự gửi "200 OK" rỗng, tức là hứa "đã bền" cho một lô
+// Kafka chưa xác nhận (INV-01). Câu trả lời phải là 503. Dùng TCP thật, ngoài synctest, vì
+// net.Pipe không đóng được một chiều.
+func TestIngest_HalfClosedClientNeverGets200_INV01(t *testing.T) {
+	t.Parallel()
+	d := newDoor(t, publish.Limits{})
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- serveHTTP(d.ctx, newHTTPServer(d.httpDoor, d.log), l, d.log) }()
+	defer func() {
+		d.shutdown()
+		if err := <-served; err != nil {
+			t.Errorf("serveHTTP: %v", err)
+		}
+	}()
+
+	var dialer net.Dialer
+	c, err := dialer.DialContext(t.Context(), "tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if _, err := io.WriteString(c, head("1")+"a"); err != nil {
+		t.Fatal(err)
+	}
+	half, ok := c.(*net.TCPConn)
+	if !ok {
+		t.Fatalf("kết nối kiểu %T, muốn TCP", c)
+	}
+	if err := half.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := <-answered(t, c); code != http.StatusServiceUnavailable {
+		t.Errorf("mã %d khi Kafka chưa xác nhận, muốn 503", code)
+	}
+	if n := counter(t, d.reg, "siem_ingest_client_gone_total"); n != 1 {
+		t.Errorf("client_gone_total = %v, muốn 1", n)
+	}
+}
+
+// Quá trần kết nối thì kết nối kế tiếp chờ, không bị từ chối; đóng một kết nối thì nó vào; đóng
+// listener đánh thức Accept đang chờ chỗ (T-22).
+func TestLimitListener_T22(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		inner := newPipeListener()
+		l := newLimitListener(inner, 1)
+		accepted := make(chan net.Conn)
+		errs := make(chan error, 1)
+		accept := func() {
+			go func() {
+				c, err := l.Accept()
+				if err != nil {
+					errs <- err
+					return
+				}
+				accepted <- c
+			}()
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		dial := func() {
+			go func() {
+				c, err := inner.dial()
+				if err == nil {
+					<-ctx.Done()
+					_ = c.Close()
+				}
+			}()
+		}
+		accept()
+		dial()
+		first := <-accepted
+		accept()
+		dial()
+		synctest.Wait()
+		select {
+		case <-accepted:
+			t.Fatal("kết nối thứ hai được nhận khi trần là 1")
+		default:
+		}
+		_ = first.Close()
+		second := <-accepted
+		_ = first.Close() // đóng hai lần không trả hai chỗ
+		accept()
+		synctest.Wait()
+		select {
+		case <-accepted:
+			t.Fatal("kết nối thứ ba được nhận")
+		case err := <-errs:
+			t.Fatalf("Accept: %v", err)
+		default:
+		}
+		_ = l.Close()
+		if err := <-errs; !errors.Is(err, net.ErrClosed) {
+			t.Errorf("Accept sau Close = %v, muốn net.ErrClosed", err)
+		}
+		_ = second.Close()
+	})
+}

@@ -62,7 +62,7 @@ bin/loggen -url http://127.0.0.1:8444/ingest -token-file /tmp/bastion.token -res
 docker compose -f deploy/lab/compose.yaml stop postgres   # rồi khởi động lại siem-go: curl ở trên vẫn 200
 ```
 
-Kết quả là dự kiến, chưa chạy. `make lab-env` là lệnh mới của ticket 02: in các dòng `export` mà `make migrate` đang dùng, trong đó có `SIEM_POSTGRES_ADMIN_DSN`.
+Kết quả là dự kiến, chưa chạy. Dòng ví dụ không có `<PRI>`, nên tới ticket 12 mới được hiểu là đăng nhập hỏng; trước đó nó vào kho thành Base Event có `parse_error = syntax` (đã thử ở ticket 08). `make lab-env` là lệnh mới của ticket 02: in các dòng `export` mà `make migrate` đang dùng, trong đó có `SIEM_POSTGRES_ADMIN_DSN`.
 
 ## 3. Thiết kế
 
@@ -332,12 +332,19 @@ Ví dụ: lô `b-7` của `bastion`, 12 dòng, 1.638 byte.
 8. tách                                                  → 12 dòng, số 0 tới 11
 9. Grow(12 × 512)                                        → được, đang giữ 7.782 byte
 10. dựng 12 RawRecord: event_id = HTTPEventID(install, "bastion", "b-7", số dòng, nội dung), kênh HTTP, source_auth TOKEN
-11. Send
-12. chờ cái nào tới trước: kết quả | 10 giây | client bỏ đi     → kết quả: nil
-13. 200 {"batch":"b-7","accepted":12}
+11. tra token lần nữa                                    → còn Known, vẫn "bastion"
+12. Send
+13. chờ cái nào tới trước: kết quả | 10 giây | client bỏ đi     → kết quả: nil
+14. 200 {"batch":"b-7","accepted":12}
 ```
 
 Xác thực đứng đầu: người không có token không làm máy chủ cấp bộ nhớ cho thân. Trả lời sớm mà không đọc thân thì client vẫn thấy mã (đã thử tới 50 MiB).
+
+Bước 11 có vì thân được gửi chậm tới 30 giây: câu trả lời ở bước 2 đã cũ, và token có thể vừa bị thu hồi (INV-09). Cửa syslog cũng tra lại ở mỗi bản ghi.
+
+**Client đi khi đang chờ Kafka.** `net/http` huỷ context của yêu cầu cả khi client chỉ đóng chiều gửi mà vẫn đọc. Handler vẫn phải ghi 503: trả về mà không ghi gì thì `net/http` tự gửi `200 OK` rỗng cho một lô chưa bền (INV-01, đã thử). Log và metric ghi 499.
+
+Trần 10.000 chỉ đếm dòng có nội dung; dòng trống không tính, dù vẫn chiếm một số.
 
 **Tách dòng.** Cắt ở `\n`, bỏ một `\r` đứng cuối. Dòng chỉ có khoảng trắng thì bỏ qua, nhưng vẫn chiếm một số: số dòng là vị trí trong thân, nên gửi lại cùng thân ra cùng `event_id`. Dòng cuối không cần `\n`.
 
@@ -347,8 +354,8 @@ Xác thực đứng đầu: người không có token không làm máy chủ c�
 
 | Mã | `type` | Khi |
 |---|---|---|
-| 400 | `empty-body`, `bad-idempotency-key`, `bad-json-array` | Không có dòng nào; mã lô quá 128 ký tự hoặc có ký tự không in được; mảng hỏng |
-| 401 | `unauthorized` | `Rejected`, thiếu header, hai header. Một câu trả lời cho mọi ca. Đóng luôn kết nối |
+| 400 | `empty-body`, `bad-idempotency-key`, `bad-json-array`, `unreadable-body` | Không có dòng nào; mã lô quá 128 ký tự hoặc có ký tự không in được; mảng hỏng; thân đứt giữa chừng hoặc sai khung chunked |
+| 401 | `unauthenticated` | `Rejected`, thiếu header, hai header. Một câu trả lời cho mọi ca. Đóng luôn kết nối |
 | 404, 405 | `not-found`, `method-not-allowed` | Đường dẫn khác; không phải `POST` |
 | 408 | `request-timeout` | Thân gửi quá chậm |
 | 413 | `body-too-large`, `too-many-records` | Trên 4 MiB; trên 10.000 dòng |
@@ -356,7 +363,7 @@ Xác thực đứng đầu: người không có token không làm máy chủ c�
 | 429 | `source-busy` | `ErrSourceBusy`. `Retry-After: 1` |
 | 503 | `unavailable` | `Unsure`; `ErrProcessFull`; quá 10 giây; bản ghi bị producer từ chối; đang tắt. `Retry-After` ngẫu nhiên 1 tới 5 giây |
 
-Câu của 503 vì quá 10 giây nói rõ: lô có thể đã hoặc chưa được ghi, gửi lại với **cùng** `Idempotency-Key`.
+Câu của 503 sau khi lô đã giao cho Kafka (quá 10 giây, bản ghi bị từ chối, client đi) nói rõ: lô có thể đã hoặc chưa được ghi, gửi lại với **cùng** `Idempotency-Key`.
 
 **Máy chủ.** Chỉ HTTP/1.1. Header 5 giây và 16 KiB; đọc cả yêu cầu 30 giây; trả lời 45 giây tính từ khi đọc xong header; kết nối rảnh 60 giây; tối đa 1.024 kết nối, quá thì chờ ở hàng đợi của hệ điều hành.
 
@@ -525,7 +532,7 @@ Bỏ: `ingest.registry_file`, `normalizer.registry_file`, `ingest.listen_addr`.
 | Một dòng trong lô dài 400 KB | 200 kèm `truncated` | Mục 3.9 |
 | Mảng JSON đứt giữa chừng | 400 | Không dòng nào vào Kafka |
 | Client gửi thân nhỏ giọt | 408 hoặc cắt sau 30 giây | Chỗ đã giữ được trả |
-| Client bỏ đi khi đang chờ | | Bản ghi vẫn được ghi; đếm riêng |
+| Client bỏ đi khi đang chờ | 503 nếu còn đọc được; không bao giờ 200 rỗng | Bản ghi vẫn đi tới Kafka; log và metric ghi 499, đếm riêng |
 | Topic `ingest.raw` bị tạo lại | 503 rồi mất kết nối | Tiến trình thoát, như LLD 02 |
 | Panic trong handler | 503 | Chặn ở lớp ngoài cùng; log stack, không log giá trị panic |
 
@@ -535,7 +542,7 @@ Bỏ: `ingest.registry_file`, `normalizer.registry_file`, `ingest.listen_addr`.
 
 | Metric | Nhãn | Ý nghĩa |
 |---|---|---|
-| `siem_ingest_http_requests_total` | `code` | Mọi câu trả lời |
+| `siem_ingest_http_requests_total` | `code` | Mọi câu trả lời; client đã đi ghi 499 |
 | `siem_ingest_http_request_seconds` | | Từ header tới câu trả lời |
 | `siem_ingest_auth_rejected_total` | `door`, `reason` | `unknown`, `revoked`, `blocked`, `malformed`, `unsure`. Không có nhãn nguồn cho mã lạ |
 | `siem_ingest_batches_without_key_total` | `source` | Bên gửi không có mã lô: gửi lại là nhân đôi |
@@ -601,6 +608,7 @@ Mỗi ticket là một commit xanh, kèm bài học của nó.
 | Chỗ của tiến trình chỉ trả sau bản ghi cuối; lô lớn vào được khi rỗng | `TestBatch_ProcessQuotaHeldUntilKafkaAnswers_INV10`, `TestBatch_IdleSourceTakesOneBigBatch` | 07 |
 | Bộ đệm đầy thì lỗi ngay | `TestProducer_TryProduceNeverBlocks` | 07 |
 | 11 trên 12 xác nhận thì vẫn 503 | `TestIngest_200OnlyAfterAllAcks_INV01` | 08 |
+| Client đóng chiều gửi khi đang chờ Kafka: không bao giờ 200 | `TestIngest_HalfClosedClientNeverGets200_INV01` | 08 |
 | Mọi lỗi phía mình là 503 có `Retry-After` | `TestIngest_ErrorsAreOurs_Nano4` | 08 |
 | Mỗi trần một ca; thân nhỏ giọt; nguồn ồn | `TestIngest_Limits_T23`, `TestIngest_SlowBody_T22`, `TestIngest_OneNoisySource_T03` | 08 |
 | Thân tự khai nguồn khác; cùng mã lô khác nội dung | `TestIngest_BodyClaimsOtherSource_INV03_T01`, `TestIngest_SameKeyOtherContent_T32` | 08 |

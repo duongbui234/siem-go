@@ -41,7 +41,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-11 | Migration chạy bằng tài khoản quản trị của ClickHouse và superuser của PostgreSQL | Lab một người vận hành | Giai đoạn 5, trong bộ cài | Vàng | Đang nợ |
 | TD-12 | Phân loại lỗi PostgreSQL riêng của Alert & Case | Hai ticket làm song song | | | Đã trả 22/12/2026 |
 | TD-13 | Gặp `TOO_MANY_PARTS` chỉ thử lại, không tự gom lô to hơn | 12 partition, xả mỗi 2–5 giây còn xa ngưỡng | Giai đoạn 4 | Vàng | Đang nợ |
-| TD-14 | Gửi lại sau 503 hoặc mất kết nối có thể nhân đôi sự kiện, vì chưa có mã lô của người gửi | Chưa có cửa nhận HTTP nên chưa sinh ra; ADR-0024 làm nó không cần sinh ra | Giai đoạn 1 | Đỏ | Chưa sinh |
+| TD-14 | Gửi lại sau 503 hoặc mất kết nối có thể nhân đôi sự kiện, vì chưa có mã lô của người gửi | Không sinh ra: cửa HTTP nhận `Idempotency-Key` từ ngày đầu, gửi lại đúng thân ra cùng `event_id` (ADR-0024). Nguồn không gửi mã lô thì mỗi lần gửi vẫn là sự kiện mới, đếm ở `siem_ingest_batches_without_key_total` | Giai đoạn 1 | Đỏ | Đã đóng 24/12/2026, không sinh |
 | TD-15 | Đợt tấn công vắt qua ranh giới cửa sổ có thể thành hai cảnh báo, hoặc không có cảnh báo nào | Cần cửa sổ gối nhau và thời gian nguội | Giai đoạn 3 | Đỏ | Sẽ sinh ở giai đoạn 1 |
 | TD-16 | Luật dạng "ít hơn N" báo sai trên cửa sổ đang mở | Lát cắt đầu chỉ có luật "ít nhất N" | Giai đoạn 3 | Vàng | Sẽ sinh ở giai đoạn 1 |
 | TD-17 | Token khử trùng của khối ghi dùng tên topic, không có mã topic: tạo lại topic thì dữ liệu mới bị ClickHouse bỏ im lặng | Chưa từng tạo lại topic trên dữ liệu muốn giữ. Đã sửa: token theo công thức `block-v2` của ADR-0024; `TestSink_TopicRecreated_INV11` đỏ trên mã cũ (100 trong 200 dòng) | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |

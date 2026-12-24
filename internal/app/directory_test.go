@@ -2,6 +2,7 @@ package app
 
 import (
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,5 +80,18 @@ func TestDirectory_Verdict_INV09(t *testing.T) {
 				t.Errorf("Lookup = %q, %v; muốn %q, %v", got, v, tt.source, tt.verdict)
 			}
 		})
+	}
+}
+
+// Cửa HTTP không import source (F-20) nên băm token bằng hàm riêng: nó phải ra đúng mã siemctl lưu,
+// và token siemctl sinh phải qua được phép kiểm tiền tố.
+func TestDirectory_TokenSumMatchesSiemctl_T05(t *testing.T) {
+	t.Parallel()
+	token := source.NewToken()
+	if !strings.HasPrefix(token, identity.TokenPrefix) {
+		t.Errorf("token %q không mở đầu bằng %q", token[:8], identity.TokenPrefix)
+	}
+	if identity.TokenSum(token) != source.Sum([]byte(token)) {
+		t.Error("TokenSum khác source.Sum")
 	}
 }

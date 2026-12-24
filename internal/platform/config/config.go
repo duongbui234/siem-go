@@ -161,6 +161,9 @@ type Sink struct {
 // Ingest cấu hình cửa nhận, target ingest. Các tệp TLS chỉ bắt buộc khi chạy target
 // đó: thiếu thì target báo lỗi ở New, tiến trình không khởi động.
 type Ingest struct {
+	// HTTPAddr là host:port của POST /ingest, mặc định 127.0.0.1:8444 (plan.md mục 7). Cửa này chưa
+	// có TLS nên chỉ nhận localhost hay địa chỉ loopback (T-21).
+	HTTPAddr string `koanf:"http_addr"`
 	// SyslogTLSAddr là host:port của listener syslog TLS, mặc định 127.0.0.1:6514 (plan.md mục 7);
 	// trong Compose đặt ":6514". Cổng bận thì target không khởi động.
 	SyslogTLSAddr string `koanf:"syslog_tls_addr"`
@@ -246,6 +249,7 @@ var envKeys = map[string]string{
 	"SIEM_CLICKHOUSE_ADDR":     "clickhouse.addr",
 	"SIEM_CLICKHOUSE_DATABASE": "clickhouse.database",
 
+	"SIEM_INGEST_HTTP_ADDR":         "ingest.http_addr",
 	"SIEM_INGEST_SYSLOG_TLS_ADDR":   "ingest.syslog_tls_addr",
 	"SIEM_INGEST_TLS_CERT":          "ingest.tls_cert",
 	"SIEM_INGEST_TLS_KEY":           "ingest.tls_key",
@@ -270,6 +274,7 @@ var defaults = map[string]any{
 	"log.level":        "info",
 	"shutdown_timeout": "30s",
 
+	"ingest.http_addr":         "127.0.0.1:8444",
 	"ingest.syslog_tls_addr":   "127.0.0.1:6514",
 	"ingest.queue_bytes":       8 << 20,
 	"ingest.total_queue_bytes": 64 << 20,
@@ -363,6 +368,16 @@ func (c Config) LogLevel() slog.Level {
 	return l
 }
 
+// loopback báo địa chỉ nghe host chỉ tới được từ chính máy này. Tên khác "localhost" bị từ chối
+// chứ không phân giải: DNS đổi được sau khi ta đã kiểm. host rỗng là mọi địa chỉ.
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // validate kiểm các trường đã nạp; Load gọi nó trước khi cổng nào được mở. Gom mọi lỗi bằng
 // errors.Join để người vận hành sửa một lượt. Trường chỉ một target cần thì target tự kiểm ở New.
 func (c Config) validate() error {
@@ -379,6 +394,12 @@ func (c Config) validate() error {
 	}
 	if _, _, err := net.SplitHostPort(c.Ingest.SyslogTLSAddr); err != nil {
 		errs = append(errs, fmt.Errorf("ingest.syslog_tls_addr %q: want host:port", c.Ingest.SyslogTLSAddr))
+	}
+	if host, _, err := net.SplitHostPort(c.Ingest.HTTPAddr); err != nil {
+		errs = append(errs, fmt.Errorf("ingest.http_addr %q: want host:port", c.Ingest.HTTPAddr))
+	} else if !loopback(host) {
+		// Cổng này chưa có TLS: token đi trên dây ở dạng rõ, nên chỉ được nghe trên chính máy (T-21).
+		errs = append(errs, fmt.Errorf("ingest.http_addr %q: the HTTP door has no TLS yet, so it only listens on localhost or a loopback address", c.Ingest.HTTPAddr))
 	}
 	switch q, total := c.Ingest.QueueBytes, c.Ingest.TotalQueueBytes; {
 	case q < 0:

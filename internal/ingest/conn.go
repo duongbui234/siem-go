@@ -23,10 +23,12 @@ import (
 )
 
 // Lý do từ chối kết nối ở lớp TLS, nhãn reason của siem_ingest_rejected_total. Danh tính bị từ chối
-// đếm riêng ở siem_ingest_auth_rejected_total, nhãn reason là identity.Verdict.
+// đếm riêng ở siem_ingest_auth_rejected_total, nhãn reason là identity.Verdict, thêm malformed cho
+// yêu cầu HTTP không mang token đúng dạng.
 const (
 	reasonHandshake  = "tls_handshake" // chứng chỉ hết hạn, không do CA ingest ký, hoặc không có
 	reasonUnverified = "unverified"    // bắt tay xong mà chuỗi chứng chỉ chưa được xác minh
+	reasonMalformed  = "malformed"     // thiếu Authorization, hai header, hay không phải Bearer sgo_
 )
 
 // doorSyslog là nhãn door của siem_ingest_auth_rejected_total cho cửa syslog TLS.
@@ -98,7 +100,7 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 	stop := context.AfterFunc(ctx, func() { _ = raw.SetReadDeadline(time.Now()) })
 	defer stop()
 
-	truncated := g.m.truncated.WithLabelValues(sourceID)
+	truncated := g.m.truncated.WithLabelValues(sourceID, doorSyslog)
 	r := framing.NewReader(tc, framing.DefaultMaxRecordBytes)
 	for index := uint64(0); ; index++ {
 		f, err := r.Next()
@@ -167,13 +169,17 @@ func (g *Gateway) rejectIdentity(ctx context.Context, log *slog.Logger, sum [32]
 	log.Log(ctx, level, "identity not accepted, closing connection", logging.KeyReason, v.String(), logging.KeyIdentity, hex.EncodeToString(sum[:6]))
 }
 
-// metrics là các số đo của listener; số đo của hàng đợi ở gói publish.
+// metrics là các số đo của hai cửa; số đo của hàng đợi ở gói publish.
 type metrics struct {
 	connections   prometheus.Gauge
 	rejected      *prometheus.CounterVec
 	authRejected  *prometheus.CounterVec
 	truncated     *prometheus.CounterVec
 	framingErrors prometheus.Counter
+	requests      *prometheus.CounterVec
+	seconds       prometheus.Histogram
+	withoutKey    *prometheus.CounterVec
+	clientGone    prometheus.Counter
 }
 
 // newMetrics tạo các số đo, chưa đăng ký.
@@ -192,19 +198,36 @@ func newMetrics() metrics {
 			Help: "Senders whose identity was not accepted, by door and reason.",
 		}, []string{"door", "reason"}),
 		truncated: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "siem_ingest_truncated_total",
+			Name: "siem_ingest_truncated_records_total",
 			Help: "Records truncated to the size limit of one record.",
-		}, []string{"source"}),
+		}, []string{"source", "door"}),
 		framingErrors: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "siem_ingest_framing_errors_total",
 			Help: "Connections closed because of a framing error.",
+		}),
+		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "siem_ingest_http_requests_total",
+			Help: "HTTP ingest requests by status code; 499 means the client left before the answer.",
+		}, []string{"code"}),
+		seconds: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "siem_ingest_http_request_seconds",
+			Help:    "Time from reading the headers of an HTTP ingest request to answering it.",
+			Buckets: prometheus.DefBuckets,
+		}),
+		withoutKey: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "siem_ingest_batches_without_key_total",
+			Help: "Batches sent without Idempotency-Key: resending one duplicates its events.",
+		}, []string{"source"}),
+		clientGone: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "siem_ingest_client_gone_total",
+			Help: "HTTP clients that left while their batch waited for Kafka.",
 		}),
 	}
 }
 
 // register đăng ký mọi số đo vào reg; trùng tên là lỗi.
 func (m metrics) register(reg prometheus.Registerer) error {
-	for _, c := range []prometheus.Collector{m.connections, m.rejected, m.authRejected, m.truncated, m.framingErrors} {
+	for _, c := range []prometheus.Collector{m.connections, m.rejected, m.authRejected, m.truncated, m.framingErrors, m.requests, m.seconds, m.withoutKey, m.clientGone} {
 		if err := reg.Register(c); err != nil {
 			return fmt.Errorf("register ingest metric: %w", err)
 		}

@@ -66,6 +66,13 @@ type Directory interface {
 	Lookup(k Kind, sum [32]byte) (sourceID string, v Verdict)
 }
 
+// TokenPrefix mở đầu mọi token siemctl sinh ra. Cửa HTTP từ chối header không có nó trước khi tra.
+const TokenPrefix = "sgo_"
+
+// TokenSum trả SHA-256 của token, cả chuỗi kể cả "sgo_": đúng giá trị siemctl lưu khi tạo token
+// (source.Sum). Cửa HTTP tra bằng mã này nên token dạng rõ không đi xa hơn header của yêu cầu.
+func TokenSum(token string) [32]byte { return sha256.Sum256([]byte(token)) }
+
 // ErrUnverified báo kết nối TLS chưa có chứng chỉ client đã được xác minh theo CA.
 var ErrUnverified = errors.New("peer certificate not verified")
 

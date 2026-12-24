@@ -1,8 +1,8 @@
-// Package ingest là target ingest (ADR-0005): nhận syslog qua TLS có
-// chứng chỉ client, gắn nguồn từ chứng chỉ đã xác minh, ghi RawRecord vào ingest.raw
-// và chỉ đếm là đã nhận sau khi Kafka xác nhận.
+// Package ingest là target ingest (ADR-0005): nhận log qua hai cửa, gắn nguồn từ danh tính kết nối,
+// ghi RawRecord vào ingest.raw và chỉ đếm là đã nhận sau khi Kafka xác nhận.
 //
-// Mới có một kênh (syslog TLS) nên listener nằm ngay trong gói này; thêm kênh HTTP thì tách ra.
+//   - syslog qua TLS có chứng chỉ client (conn.go): không có Ack, sức ép ngược là ngừng đọc socket.
+//   - POST /ingest với token (http.go): 200 nghĩa là cả lô đã bền; không được thì nguồn gửi lại.
 package ingest
 
 import (
@@ -36,7 +36,8 @@ const (
 	// stallAfter: Kafka không trả kết quả nào quá ngần này khi có bản ghi chờ thì /readyz ghi
 	// kafka "down".
 	stallAfter = 30 * time.Second
-	// drainTimeout là hạn chờ producer xả hàng đợi khi tắt.
+	// drainTimeout là hạn của cả phần tắt, tính từ lúc được yêu cầu: hai cửa ngừng và producer xả
+	// hàng đợi. Nhỏ hơn shutdown_timeout mặc định 30 s.
 	drainTimeout = 20 * time.Second
 	// acceptBackoff là thời gian chờ trước khi Accept lại sau lỗi tạm (hết file descriptor).
 	acceptBackoff = 100 * time.Millisecond
@@ -55,7 +56,8 @@ const (
 type Gateway struct {
 	log       *slog.Logger
 	install   uuid.UUID
-	addr      string
+	addr      string // của syslog TLS
+	httpAddr  string // của POST /ingest
 	gatewayID string
 	tlsConfig *tls.Config
 	dir       identity.Directory
@@ -64,7 +66,8 @@ type Gateway struct {
 	ready <-chan struct{}
 	pub   *publish.Publisher
 	m     metrics
-	bound atomic.Pointer[net.Addr] // địa chỉ đang nghe, đặt trong Run
+	// địa chỉ đang nghe của hai cửa, đặt trong Run
+	bound, boundHTTP atomic.Pointer[net.Addr]
 }
 
 // New tạo gateway từ cấu hình: đọc chứng chỉ và CA ingest, tạo producer. dir trả lời chứng chỉ nào
@@ -75,6 +78,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		{"ingest.tls_cert", ic.TLSCert},
 		{"ingest.tls_key", ic.TLSKey},
 		{"ingest.client_ca", ic.ClientCA},
+		{"ingest.http_addr", ic.HTTPAddr}, // rỗng là nghe mọi địa chỉ, cổng ngẫu nhiên
 	} {
 		if f.value == "" {
 			missing = append(missing, fmt.Errorf("%s is required for ingest", f.name))
@@ -120,6 +124,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		log:       log,
 		install:   install,
 		addr:      ic.SyslogTLSAddr,
+		httpAddr:  ic.HTTPAddr,
 		gatewayID: gatewayID,
 		tlsConfig: tlsConfig,
 		dir:       dir,
@@ -165,7 +170,7 @@ func serverTLS(ic config.Ingest) (*tls.Config, error) {
 // Counter trả bộ đếm đã nhận theo (nguồn, giờ), để test và đối soát đọc trực tiếp.
 func (g *Gateway) Counter() *publish.AckCounter { return g.pub.Counter() }
 
-// Addr trả địa chỉ listener đang nghe; nil trước khi Run báo sẵn sàng.
+// Addr trả địa chỉ cửa syslog đang nghe; nil trước khi Run báo sẵn sàng.
 func (g *Gateway) Addr() net.Addr {
 	if a := g.bound.Load(); a != nil {
 		return *a
@@ -173,27 +178,57 @@ func (g *Gateway) Addr() net.Addr {
 	return nil
 }
 
-// Run nghe syslog TLS tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới,
-// ngừng đọc mọi kết nối, chờ producer xả hàng đợi tối đa drainTimeout. Phần nguồn đã gửi mà
-// gateway chưa đọc khỏi socket thì mất (syslog không có Ack) và không được đếm.
+// HTTPAddr trả địa chỉ cửa HTTP đang nghe; nil trước khi Run báo sẵn sàng.
+func (g *Gateway) HTTPAddr() net.Addr {
+	if a := g.boundHTTP.Load(); a != nil {
+		return *a
+	}
+	return nil
+}
+
+// Run mở hai cửa và phục vụ tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới; cửa syslog ngừng
+// đọc mọi kết nối; cửa HTTP trả 503 cho thân đang đọc dở và chờ nốt lô đang chờ Kafka; cuối cùng
+// producer xả hàng đợi, cả thảy trong drainTimeout. Phần nguồn syslog đã gửi mà gateway chưa đọc
+// khỏi socket thì mất (syslog không có Ack) và không được đếm.
 func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	var lc net.ListenConfig
 	l, err := lc.Listen(ctx, "tcp", g.addr)
 	if err != nil {
 		return fmt.Errorf("listen syslog tls %s: %w", g.addr, err)
 	}
-	addr := l.Addr()
+	hl, err := lc.Listen(ctx, "tcp", g.httpAddr)
+	if err != nil {
+		_ = l.Close()
+		return fmt.Errorf("listen http ingest %s: %w", g.httpAddr, err)
+	}
+	addr, httpAddr := l.Addr(), hl.Addr()
 	g.bound.Store(&addr)
+	g.boundHTTP.Store(&httpAddr)
 	tl := tls.NewListener(l, g.tlsConfig)
-	// fail dừng cả cổng từ goroutine của producer khi ingest.raw bị tạo lại (onPublished).
+	// fail dừng cả cổng từ goroutine của producer hay của một yêu cầu khi ingest.raw bị tạo lại, và
+	// khi cổng HTTP tự chết.
 	ctx, fail := context.WithCancelCause(ctx)
 	defer fail(nil)
 	stopAccept := context.AfterFunc(ctx, func() { _ = l.Close() }) // Accept trả lỗi ngay khi tắt
 	defer stopAccept()
+	var stopped atomic.Pointer[time.Time] // lúc bắt đầu tắt, mốc của drainTimeout
+	stopMark := context.AfterFunc(ctx, func() { now := time.Now(); stopped.Store(&now) })
+	defer stopMark()
 
+	door := &httpDoor{
+		log: g.log, install: g.install, gatewayID: g.gatewayID, dir: g.dir, pub: g.pub, m: g.m,
+		stop: ctx, fail: fail,
+	}
 	var wg sync.WaitGroup
 	wg.Go(func() { g.watchKafka(ctx, p) })
+	var httpErr error
+	wg.Go(func() {
+		if httpErr = serveHTTP(ctx, newHTTPServer(door, g.log), newLimitListener(hl, maxHTTPConnections), g.log); httpErr != nil {
+			fail(httpErr)
+		}
+	})
 	g.log.InfoContext(ctx, "syslog tls listening", logging.KeyAddr, addr.String())
+	g.log.InfoContext(ctx, "http ingest listening", logging.KeyAddr, httpAddr.String())
 	p.SetReady(true)
 
 	for {
@@ -212,15 +247,24 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		wg.Go(func() { g.serve(ctx, conn, fail) })
 	}
 	_ = l.Close() // đã đóng bởi AfterFunc khi ctx huỷ; gọi lại vô hại khi thoát vì lý do khác
+	fail(nil)     // vòng Accept đã dừng thì cửa HTTP cũng phải dừng
 	wg.Wait()
 
-	// Bản ghi đã vào hàng đợi phải được gửi nốt: ctx đã huỷ nên dùng hạn riêng.
-	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+	// Bản ghi đã vào hàng đợi phải được gửi nốt: ctx đã huỷ nên dùng hạn riêng, tính từ lúc bắt đầu
+	// tắt vì cửa HTTP đã dùng một phần của nó.
+	deadline := time.Now()
+	if t := stopped.Load(); t != nil {
+		deadline = *t
+	}
+	drainCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(drainTimeout))
 	defer cancel()
 	err = g.producer.Flush(drainCtx)
 	// Topic bị tạo lại là lý do dừng thật, kể cả khi xả hàng đợi cũng hỏng.
 	if cause := context.Cause(ctx); errors.Is(cause, kafkax.ErrTopicRecreated) {
 		return cause
+	}
+	if httpErr != nil {
+		return httpErr
 	}
 	if err != nil {
 		return fmt.Errorf("drain ingest queue: %w", err)
