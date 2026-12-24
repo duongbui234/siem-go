@@ -56,6 +56,8 @@ type NormalizedEvent struct {
 	Traceparent   string                 `protobuf:"bytes,27,opt,name=traceparent,proto3" json:"traceparent,omitempty"`
 	InstallId     []byte                 `protobuf:"bytes,28,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`                                    // 16 byte, chép từ bản ghi thô
 	SourceAuth    v1.SourceAuth          `protobuf:"varint,29,opt,name=source_auth,json=sourceAuth,proto3,enum=siem.ingest.v1.SourceAuth" json:"source_auth,omitempty"` // chép từ bản ghi thô
+	Truncated     bool                   `protobuf:"varint,30,opt,name=truncated,proto3" json:"truncated,omitempty"`                                                    // raw_data là phần đầu của một dòng dài quá trần
+	OriginalSize  uint32                 `protobuf:"varint,31,opt,name=original_size,json=originalSize,proto3" json:"original_size,omitempty"`                          // byte của dòng trước khi cắt; 0: ghi trước khi có trường này
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -265,6 +267,20 @@ func (x *NormalizedEvent) GetSourceAuth() v1.SourceAuth {
 	return v1.SourceAuth(0)
 }
 
+func (x *NormalizedEvent) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *NormalizedEvent) GetOriginalSize() uint32 {
+	if x != nil {
+		return x.OriginalSize
+	}
+	return 0
+}
+
 // Cột trích sẵn để lọc nhanh trong ClickHouse. Rỗng nghĩa là không có.
 type Columns struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
@@ -402,7 +418,7 @@ var File_siem_event_v1_event_proto protoreflect.FileDescriptor
 
 const file_siem_event_v1_event_proto_rawDesc = "" +
 	"\n" +
-	"\x19siem/event/v1/event.proto\x12\rsiem.event.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bsiem/ingest/v1/ingest.proto\"\xf5\a\n" +
+	"\x19siem/event/v1/event.proto\x12\rsiem.event.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bsiem/ingest/v1/ingest.proto\"\xb8\b\n" +
 	"\x0fNormalizedEvent\x12%\n" +
 	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12\x1b\n" +
@@ -436,7 +452,9 @@ const file_siem_event_v1_event_proto_rawDesc = "" +
 	"\n" +
 	"install_id\x18\x1c \x01(\fR\tinstallId\x12;\n" +
 	"\vsource_auth\x18\x1d \x01(\x0e2\x1a.siem.ingest.v1.SourceAuthR\n" +
-	"sourceAuthJ\x04\b\x03\x10\x04J\x04\b\x05\x10\x06J\x04\b\x12\x10\x13J\x04\b\x19\x10\x1aR\ttenant_idR\x11ingest_attempt_idR\acold_atR\n" +
+	"sourceAuth\x12\x1c\n" +
+	"\ttruncated\x18\x1e \x01(\bR\ttruncated\x12#\n" +
+	"\roriginal_size\x18\x1f \x01(\rR\foriginalSizeJ\x04\b\x03\x10\x04J\x04\b\x05\x10\x06J\x04\b\x12\x10\x13J\x04\b\x19\x10\x1aR\ttenant_idR\x11ingest_attempt_idR\acold_atR\n" +
 	"ioc_labels\"\xfa\x02\n" +
 	"\aColumns\x12\x1b\n" +
 	"\tuser_name\x18\x01 \x01(\tR\buserName\x12\x15\n" +

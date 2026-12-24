@@ -21,8 +21,8 @@ import (
 const Version = 1
 
 // MaxRecordBytes là trần của một bản ghi: phần dài hơn bị cắt và bản ghi mang cờ truncated (LLD 03
-// mục 3.9). Cửa HTTP cắt ở đây; cửa syslog còn ở trần của framing cho tới khi nối vào cùng hằng này.
-const MaxRecordBytes = 256 << 10
+// mục 3.9). BuildLine cắt cho cửa HTTP; cửa syslog được framing cắt ngay lúc đọc, cùng một hằng.
+const MaxRecordBytes = framing.MaxRecordBytes
 
 // Conn là phần chung của mọi bản ghi trên một kết nối.
 type Conn struct {

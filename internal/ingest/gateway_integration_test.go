@@ -30,6 +30,7 @@ import (
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/ingest"
+	"github.com/duongbui234/siem-go/internal/ingest/envelope"
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/health"
@@ -367,7 +368,7 @@ func TestIngest_SourceFromConnectionNotLog_T01(t *testing.T) {
 		case liarAt:
 			return syslog("db-01", i, 0)
 		case truncatedAt:
-			return syslog("web-01", i, 70<<10)
+			return syslog("web-01", i, 300<<10)
 		}
 		return syslog("web-01", i, 0)
 	}
@@ -407,8 +408,8 @@ func TestIngest_SourceFromConnectionNotLog_T01(t *testing.T) {
 			t.Errorf("bản ghi %d: thiếu trường envelope: %v", i, r)
 		}
 		if i == truncatedAt {
-			if !r.GetTruncated() || len(r.GetPayload()) != 64<<10 || r.GetOriginalSize() != 70<<10 {
-				t.Errorf("bản ghi %d: truncated %v, %d byte, original_size %d; muốn cắt còn 64 KiB từ 70 KiB",
+			if !r.GetTruncated() || len(r.GetPayload()) != envelope.MaxRecordBytes || r.GetOriginalSize() != 300<<10 {
+				t.Errorf("bản ghi %d: truncated %v, %d byte, original_size %d; muốn cắt còn 256 KiB từ 300 KiB",
 					i, r.GetTruncated(), len(r.GetPayload()), r.GetOriginalSize())
 			}
 		} else if !bytes.Equal(r.GetPayload(), line(int(i&0xffff))) || r.GetTruncated() {

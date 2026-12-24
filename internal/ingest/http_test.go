@@ -552,6 +552,29 @@ func TestIngest_LongLineTruncated_INV10(t *testing.T) {
 	}
 }
 
+// TestIngest_LongLinesDifferOnlyInTail_INV11: hai dòng quá trần chỉ khác nhau ở byte cuối được lưu
+// cùng một payload nhưng phải mang hai event_id, vì mã băm trên cả dòng trước khi cắt. Băm sau khi cắt
+// thì hai sự kiện thành một, và phép đếm theo event_id mất một cái mà không ai biết. Hai dòng đi trong
+// hai lần gửi CÙNG mã lô, cùng vị trí: vị trí cũng được băm, nên đặt chúng chung một lô thì mã luôn
+// khác và bài không thử được gì.
+func TestIngest_LongLinesDifferOnlyInTail_INV11(t *testing.T) {
+	t.Parallel()
+	d := newDoor(t, publish.Limits{})
+	d.kafka.auto = true
+	head := strings.Repeat("x", envelope.MaxRecordBytes)
+	for _, tail := range []string{"a", "b"} {
+		expectAccepted(t, d.do(t.Context(), call{header: keyed("b-9"), body: head + tail + "\n"}),
+			`{"batch":"b-9","accepted":1,"truncated":1}`)
+	}
+	recs := d.kafka.sent(t)
+	if !bytes.Equal(recs[0].GetPayload(), recs[1].GetPayload()) || recs[0].GetRecordIndex() != recs[1].GetRecordIndex() {
+		t.Fatal("hai bản ghi khác payload hay vị trí: bài không còn thử đúng phần bị cắt")
+	}
+	if bytes.Equal(recs[0].GetEventId(), recs[1].GetEventId()) {
+		t.Errorf("hai dòng khác đuôi cùng event_id %x", recs[0].GetEventId())
+	}
+}
+
 // Một mảng JSON ra mỗi phần tử một sự kiện, giữ nguyên byte (INV-01); mảng hỏng thì không dòng nào
 // vào Kafka. Chỉ đi đường mảng khi Content-Type là application/json VÀ thân mở đầu bằng "[".
 func TestIngest_JSONArray_INV01(t *testing.T) {

@@ -32,6 +32,7 @@ func TestColumns_RoundTrip(t *testing.T) {
 	ev := event()
 	ev.OcsfVersion, ev.Parser, ev.ParserVersion = "1.8.0", "sshd", "2"
 	ev.ParseError, ev.UnmappedJson = "syntax", `{"a":1}`
+	ev.Truncated, ev.OriginalSize = true, 400_000
 	dst := netip.MustParseAddr("2001:db8::9").As16()
 	ev.Columns = &eventv1.Columns{
 		UserName: "root", SrcIp: ev.GetColumns().GetSrcIp(), SrcPort: 52144, DstIp: dst[:], DstPort: 22,
@@ -74,6 +75,7 @@ func TestColumns_RoundTrip(t *testing.T) {
 		"src_country": {"VN", ""}, "time_suspect": {"1", "0"},
 		"parse_error": {"syntax", ""}, "raw_data": {"Failed password for root", "Failed password for root"},
 		"ocsf_json": {`{"class_uid":3002}`, `{"class_uid":3002}`}, "unmapped_json": {`{"a":1}`, ""},
+		"truncated": {"1", "0"}, "original_size": {"400000", "0"},
 		"topic_id":  {"abcd0000-0000-0000-0000-000000000000", "abcd0000-0000-0000-0000-000000000000"},
 		"partition": {"7", "7"}, "offset": {"1234", "1234"},
 	}

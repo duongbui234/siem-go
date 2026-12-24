@@ -1,5 +1,7 @@
 # Bài 22. Một lô, nhiều số phận: lỗi theo từng phần tử
 
+> Từ ticket 11 của giai đoạn 1: cửa nhận cắt dòng ở 256 KiB, và sự kiện quá to thành Base Event `too_big` ([bài 11](../giai-doan-1/11-them-truong-khong-vo.md)). Đường "thư lỗi không nội dung" dưới đây vẫn còn làm lưới cuối, cho bản ghi `ingest.raw` mang payload lớn hơn trần đó.
+
 ## 1. Ticket này làm gì
 
 Trước đây một bản ghi quá to làm cả lô của `normalizer` bị gửi lại mãi, partition đứng. Giờ bản đó thành một thư lỗi nhỏ, các bản khác đi tiếp, và mỗi sự kiện vào đúng số partition của dòng log sinh ra nó. Bộ đệm producer có trần 64 MiB.

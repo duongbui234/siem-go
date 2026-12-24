@@ -6,9 +6,11 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -48,7 +50,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up lần 1: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3, 4}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4, 5}, got); diff != "" {
 		t.Errorf("Up lần 1 áp (-muốn +nhận):\n%s", diff)
 	}
 	tables := testkit.ClickHouseExec(t, "SELECT name FROM system.tables WHERE database = '"+db+"' ORDER BY name")
@@ -64,7 +66,7 @@ func TestUpRerunDownUp(t *testing.T) {
 		t.Errorf("Up lần 2 áp %v, muốn không áp gì", got)
 	}
 
-	for _, want := range []int{4, 3, 2, 1, 0} {
+	for _, want := range []int{5, 4, 3, 2, 1, 0} {
 		v, err := m.Down(ctx)
 		if err != nil {
 			t.Fatalf("Down (muốn gỡ %d): %v", want, err)
@@ -81,8 +83,59 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up sau Down: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3, 4}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4, 5}, got); diff != "" {
 		t.Errorf("Up sau Down áp (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// TestUp_EventSizeOnInstallWithData: bản cài đang có dữ liệu ở lược đồ trước 0005 lên được, dòng ghi
+// trước đó đọc ra 0 ở truncated và original_size. Trước khi lên, INSERT mang cột mới bị từ chối bằng
+// lỗi nhóm Bug: event-sink mới chạy trước migrate thì dừng và giữ offset. Lỗi nhóm Data thì nó sẽ tách
+// từng dòng đẩy vào topic lỗi, tức sự kiện biến mất khỏi kho chỉ vì sai thứ tự nâng cấp.
+func TestUp_EventSizeOnInstallWithData(t *testing.T) {
+	t.Parallel()
+	db := testkit.ClickHouseDatabase(t)
+	m := newMigrator(t, db)
+	ctx := t.Context()
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	// Lùi đúng một bước: lược đồ của bản cài trước 0005.
+	if v, err := m.Down(ctx); err != nil || v != 5 {
+		t.Fatalf("Down = %d, %v; muốn gỡ 5", v, err)
+	}
+	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, source_id, time, received_at, expires_at) "+
+		"VALUES ('0123456789abcdef', 'web-01', now(), now(), now() + INTERVAL 30 DAY)")
+
+	ins, err := chquery.OpenInserter(chquery.Config{
+		Addr: testkit.ClickHouseAddr(), Database: db, Username: "siem_writer", Password: labPassword,
+	})
+	if err != nil {
+		t.Fatalf("OpenInserter: %v", err)
+	}
+	t.Cleanup(func() { _ = ins.Close() })
+	cols := []chquery.Column{
+		{Name: "event_id", Values: [][]byte{[]byte("fedcba9876543210")}},
+		{Name: "expires_at", Values: []time.Time{time.Now().Add(24 * time.Hour)}},
+		{Name: "truncated", Values: []uint8{1}},
+	}
+	if err := ins.Insert(ctx, "events", "upgrade-1", cols); err == nil || errclass.Of(err) != errclass.Bug {
+		t.Errorf("INSERT cột mới vào lược đồ cũ = %v (nhóm %v), muốn lỗi nhóm Bug", err, errclass.Of(err))
+	}
+
+	got, err := m.Up(ctx)
+	if err != nil {
+		t.Fatalf("Up trên bảng có dữ liệu: %v", err)
+	}
+	if diff := cmp.Diff([]int{5}, got); diff != "" {
+		t.Errorf("Up áp (-muốn +nhận):\n%s", diff)
+	}
+	old := testkit.ClickHouseExec(t, "SELECT truncated, original_size FROM "+db+".events")
+	if old != "0\t0\n" {
+		t.Errorf("dòng ghi trước migration đọc ra %q, muốn hai số 0", old)
+	}
+	if err := ins.Insert(ctx, "events", "upgrade-1", cols); err != nil {
+		t.Errorf("INSERT sau khi lên lược đồ: %v", err)
 	}
 }
 

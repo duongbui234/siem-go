@@ -38,7 +38,7 @@ log.DebugContext(ctx, "connection accepted") // bắt tay TLS xong, nguồn đã
 if kafkax.Await(ctx, g.ready) != nil {       // chặn ở đây; 3 dòng log nằm trong bộ đệm TCP
 	return                                   // chỉ tới khi đang tắt
 }
-r := framing.NewReader(tc, src.MaxRecordBytes) // chưa tới
+r := framing.NewReader(tc, framing.MaxRecordBytes) // chưa tới
 ```
 
 Cùng lúc, goroutine của `Guard` (`Run` → `verify` trong `kafkax/guard.go`):

@@ -14,8 +14,13 @@ import (
 )
 
 const (
-	// DefaultMaxRecordBytes là giới hạn bản ghi mặc định của nguồn, 64 KiB.
-	DefaultMaxRecordBytes = 64 << 10
+	// MaxRecordBytes là trần của một bản ghi, chung cho mọi cửa (LLD 03 mục 3.9): phần dài hơn bị
+	// bỏ và bản ghi mang cờ truncated. Hằng nằm ở gói thấp nhất để cửa syslog và cửa HTTP không thể
+	// lệch nhau.
+	MaxRecordBytes = 256 << 10
+	// keptBuffer là sức chứa lớn nhất Reader giữ lại giữa hai khung. Một dòng dài làm bộ đệm lớn tới
+	// MaxRecordBytes; giữ nó thì mỗi kết nối từng gửi một dòng dài chiếm 256 KiB cho tới khi đóng.
+	keptBuffer = 64 << 10
 	// HardLimitBytes là độ dài khung lớn nhất được chấp nhận dù có cắt, 1 MiB.
 	// Khung khai báo dài hơn là dấu hiệu tấn công hoặc lệch khung: đóng kết nối thay vì
 	// đọc bỏ hàng trăm MiB.
@@ -52,10 +57,11 @@ type Reader struct {
 	buf []byte
 }
 
-// NewReader tạo Reader đọc từ r. maxRecordBytes là giới hạn của một bản ghi; ≤ 0 nghĩa là DefaultMaxRecordBytes, lớn hơn HardLimitBytes thì bị hạ.
+// NewReader tạo Reader đọc từ r. maxRecordBytes là giới hạn của một bản ghi; ≤ 0 nghĩa là
+// MaxRecordBytes, lớn hơn HardLimitBytes thì bị hạ. Một Reader chỉ dùng từ một goroutine.
 func NewReader(r io.Reader, maxRecordBytes int) *Reader {
 	if maxRecordBytes <= 0 {
-		maxRecordBytes = DefaultMaxRecordBytes
+		maxRecordBytes = MaxRecordBytes
 	}
 	maxRecordBytes = min(maxRecordBytes, HardLimitBytes)
 	return &Reader{br: bufio.NewReaderSize(r, 64<<10), max: maxRecordBytes}
@@ -69,6 +75,12 @@ func NewReader(r io.Reader, maxRecordBytes int) *Reader {
 // giữa một khung octet-counting; ErrFraming, ErrFrameTooLarge như mô tả ở trên; lỗi đọc
 // của r được trả nguyên (bọc).
 func (r *Reader) Next() (Frame, error) {
+	// Data của khung trước hết hạn ở lời gọi này, nên bộ đệm lớn được nhả TRƯỚC khi chặn chờ byte
+	// mới: kết nối rảnh không giữ nó. Cái giá là một lần cấp phát cho mỗi dòng dài hơn keptBuffer,
+	// thứ hiếm trong log thật.
+	if cap(r.buf) > keptBuffer {
+		r.buf = nil
+	}
 	for {
 		b, err := r.br.Peek(1)
 		if err != nil {

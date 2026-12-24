@@ -101,7 +101,7 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 	defer stop()
 
 	truncated := g.m.truncated.WithLabelValues(sourceID, doorSyslog)
-	r := framing.NewReader(tc, framing.DefaultMaxRecordBytes)
+	r := framing.NewReader(tc, framing.MaxRecordBytes)
 	for index := uint64(0); ; index++ {
 		f, err := r.Next()
 		if err != nil {

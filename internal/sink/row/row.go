@@ -176,6 +176,8 @@ func Columns(rows []Row) []chquery.Column {
 		categoryUID, activityID                     = make([]uint16, n), make([]uint16, n)
 		srcPort, dstPort, httpStatus                = make([]uint16, n), make([]uint16, n), make([]uint16, n)
 		severityID, statusID, storageClass, suspect = make([]uint8, n), make([]uint8, n), make([]uint8, n), make([]uint8, n)
+		truncated                                   = make([]uint8, n)
+		originalSize                                = make([]uint32, n)
 		srcIP, dstIP                                = make([][16]byte, n), make([][16]byte, n)
 		topicID                                     = make([]uuid.UUID, n)
 		partition                                   = make([]uint16, n)
@@ -197,6 +199,10 @@ func Columns(rows []Row) []chquery.Column {
 			suspect[i] = 1
 		}
 		parseError[i], unmapped[i] = r.ev.GetParseError(), r.ev.GetUnmappedJson()
+		if r.ev.GetTruncated() {
+			truncated[i] = 1
+		}
+		originalSize[i] = r.ev.GetOriginalSize()
 		rawData[i], ocsfJSON[i] = r.ev.GetRawData(), r.ev.GetOcsfJson()
 		// Decode đã kiểm khoảng của partition và offset.
 		topicID[i], partition[i], offset[i] = r.at.TopicID, uint16(r.at.Partition), uint64(r.at.Offset) //nolint:gosec // G115: đã kiểm ở Decode
@@ -235,6 +241,8 @@ func Columns(rows []Row) []chquery.Column {
 		{Name: "raw_data", Values: rawData},
 		{Name: "ocsf_json", Values: ocsfJSON},
 		{Name: "unmapped_json", Values: unmapped},
+		{Name: "truncated", Values: truncated},
+		{Name: "original_size", Values: originalSize},
 		{Name: "topic_id", Values: topicID},
 		{Name: "partition", Values: partition},
 		{Name: "offset", Values: offset},

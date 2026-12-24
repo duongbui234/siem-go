@@ -54,6 +54,8 @@ const (
 	ParseErrorSyntax        = "syntax"
 	ParseErrorTimeout       = "timeout"
 	ParseErrorUnknownSource = "unknown_source"
+	// ParseErrorTooBig: phân tích được nhưng sự kiện vượt maxEventBytes, nên chỉ còn dòng gốc.
+	ParseErrorTooBig = "too_big"
 )
 
 // Lý do trong DeadLetter.error: chuỗi cố định, không bao giờ chứa nội dung bản ghi (T-17).
@@ -65,6 +67,10 @@ const (
 	reasonInstall  = "invalid install id"
 	reasonAuth     = "invalid source auth"
 )
+
+// maxEventBytes là trần của một sự kiện đã mã hoá (LLD 03 mục 3.9), chừa khoảng trống dưới trần một
+// bản ghi Kafka (kafkax.MaxRecordBytes, 1 MiB) cho phần khung của lô ghi.
+const maxEventBytes = 900_000
 
 // schemaVersion là NormalizedEvent.schema_version hiện tại.
 const schemaVersion = 1
@@ -161,6 +167,7 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 //   - parser panic: DeadLetter stage "normalize-panic", log ERROR không kèm nội dung bản ghi;
 //   - nguồn không tra được, parser lỗi hoặc không có parser: Base Event có parse_error, giữ nguyên
 //     dòng gốc;
+//   - sự kiện mã hoá ra quá maxEventBytes: Base Event parse_error "too_big", chỉ còn dòng gốc;
 //   - còn lại: sự kiện OCSF của parser.
 //
 // Nguồn lấy từ envelope, do cửa nhận đặt từ danh tính kết nối (INV-03): ingest.raw không có khoá,
@@ -208,15 +215,27 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 		}
 		parseErr = parseErrorKind(err)
 	}
+	if parseErr != "" {
+		// Base Event giữ phần parser đã đọc được trước chỗ hỏng: thời gian, máy, header.
+		ev = ocsf.Event{Time: ev.Time, Device: ev.Device, Unmapped: ev.Unmapped}
+	}
+	event := n.build(&env, ev, src.Policy, parserName, parserVersion, parseErr)
+	// Chữ parser chép từ dòng nằm trong ocsf_json, unmapped_json và cột, và một byte điều khiển thành
+	// sáu ký tự \u00XX, nên dòng 256 KiB có thể ra sự kiện 2 MB. Dựng lại không mang gì đã phân tích:
+	// còn dòng gốc, không quá trần một bản ghi, nên vừa. Để nguyên thì Kafka từ chối và dòng chỉ còn
+	// là một thư lỗi không nội dung (TooLarge, giờ chỉ là lưới cuối).
+	if proto.Size(event) > maxEventBytes {
+		parseErr = ParseErrorTooBig
+		event = n.build(&env, ocsf.Event{}, src.Policy, parserName, parserVersion, parseErr)
+	}
+	// Đếm sau khi đã biết kết cục, để một bản ghi vào chỉ được đếm một lần.
 	result := "event"
 	if parseErr != "" {
 		result = "base_event"
 		n.m.parseErrors.WithLabelValues(parserName, parseErr).Inc()
-		// Base Event giữ phần parser đã đọc được trước chỗ hỏng: thời gian, máy, header.
-		ev = ocsf.Event{Time: ev.Time, Device: ev.Device, Unmapped: ev.Unmapped}
 	}
 	n.m.records.WithLabelValues(result).Inc()
-	return Result{Event: n.build(&env, ev, src.Policy, parserName, parserVersion, parseErr)}, nil
+	return Result{Event: event}, nil
 }
 
 // safeParse gọi parser và chặn panic của riêng bản ghi này (quy-tac-code mục 3, ngoại lệ của
@@ -317,6 +336,9 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 		// event-sink kiểm lại bằng cùng accept_ids.
 		InstallId:  env.GetInstallId(),
 		SourceAuth: env.GetSourceAuth(),
+		// Cửa nhận đã đo lúc còn thấy cả dòng; ở đây payload có thể chỉ còn phần đầu.
+		Truncated:    env.GetTruncated(),
+		OriginalSize: env.GetOriginalSize(),
 	}
 }
 

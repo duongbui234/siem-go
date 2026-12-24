@@ -394,7 +394,9 @@ event-sink  cột truncated = 1, original_size = 400000
 
 `original_size` có ở **mọi** sự kiện, bằng cỡ dòng khi không bị cắt.
 
-**Sự kiện phình to.** `normalizer` mã hoá xong mà quá 900 KB thì dựng lại thành Base Event: `parse_error = too_big`, bỏ phần đã phân tích, giữ dòng gốc. Dòng gốc tối đa 256 KiB nên bản này luôn vừa. Đường "thư lỗi không nội dung" của LLD 02 mục 3.8 giữ lại làm lưới cuối.
+Hằng nằm ở `framing.MaxRecordBytes`, gói thấp nhất hai cửa cùng thấy; `envelope.MaxRecordBytes` trỏ tới nó. Bộ đệm khung của một kết nối syslog lớn hơn 64 KiB được nhả ở lần đọc kế tiếp, trước khi chặn chờ byte mới: không nhả thì mỗi kết nối từng gửi một dòng dài giữ 256 KiB cho tới khi đóng.
+
+**Sự kiện phình to.** `raw_data` là byte nên tự nó không phình. Phình là do chữ parser **chép** từ dòng vào `ocsf_json`, `unmapped_json` và cột: một byte điều khiển thành sáu ký tự `\u00XX`, và tên đăng nhập 256 KiB byte `0x01` ra sự kiện khoảng 2,1 MB. `normalizer` đo bản đã dựng (`proto.Size`); quá 900.000 byte thì dựng lại thành Base Event: `parse_error = too_big`, bỏ mọi phần đã phân tích (kể cả giờ trong log), giữ dòng gốc. Dòng gốc tối đa 256 KiB nên bản này luôn vừa. Đường "thư lỗi không nội dung" của LLD 02 mục 3.8 giữ lại làm lưới cuối, cho bản ghi `ingest.raw` mang payload lớn hơn trần này.
 
 ### 3.10 Vỏ JSON
 
@@ -486,6 +488,8 @@ ALTER TABLE ${db}.events
 
 Dòng cũ đọc ra 0 ở cả hai cột; `original_size = 0` nghĩa là "ghi trước migration này".
 
+Nâng cấp một bản cài: `siemctl migrate up` **trước** khi chạy `event-sink` mới. Làm ngược thì INSERT bị từ chối bằng lỗi nhóm Bug, `event-sink` dừng và offset đứng yên, không dòng nào vào topic lỗi. `event-sink` cũ chạy trên lược đồ mới thì được: nó không nêu hai cột, chúng nhận 0.
+
 ### 4.3 Protobuf
 
 `NormalizedEvent` thêm `bool truncated = 30` và `uint32 original_size = 31`. `RawRecord` không đổi: các trường cần dùng đã có từ giai đoạn 0.
@@ -517,7 +521,7 @@ Bỏ: `ingest.registry_file`, `normalizer.registry_file`, `ingest.listen_addr`.
 | Chờ Kafka xác nhận | 10 giây | 503 |
 | Kết nối HTTP | 1.024 | Kết nối mới chờ |
 | Header; cả yêu cầu; trả lời; rảnh | 5 giây và 16 KiB; 30 giây; 45 giây; 60 giây | 431 hoặc cắt; 408; cắt; đóng |
-| Sự kiện đã mã hoá | 900 KB | Base Event `too_big` |
+| Sự kiện đã mã hoá | 900.000 byte | Base Event `too_big` |
 
 ## 6. Khi lỗi
 
@@ -618,8 +622,9 @@ Mỗi ticket là một commit xanh, kèm bài học của nó.
 | Tách dòng: nối lại ra đúng thân; mảng: phần tử giữ nguyên byte | `FuzzSplitLines`, `FuzzSplitArray` | 08, 09 |
 | Mảng 500 phần tử; mảng đứt | `TestIngest_JSONArray_INV01` | 09 |
 | Không chứng chỉ mà nghe ngoài loopback; có chứng chỉ | `TestIngest_PlainNonLoopbackRefused_T21`, `TestIngest_TLSNonLoopback_T21` | 10 |
-| Dòng 400 KB, cả hai cửa, cờ tới kho; chỉ khác byte cuối | `TestIngest_LongLineFlagReachesStore_INV10`, `TestIngest_LongLinesDifferOnlyInTail_INV11` | 11 |
-| Dòng 256 KiB toàn byte 0x01, partition vẫn chạy | `TestNormalize_OversizedEvent_INV04` | 11 |
+| Dòng 400 KB, cả hai cửa, cờ tới kho (ở `internal/e2e`); chỉ khác byte cuối | `TestIngest_LongLineFlagReachesStore_INV10`, `TestIngest_LongLinesDifferOnlyInTail_INV11` | 11 |
+| Dòng 256 KiB đầy byte 0x01 trong trường parser trích; partition vẫn chạy | `TestNormalize_OversizedEvent_INV04`, `TestNormalizer_OversizedEventKeepsPartitionGoing_INV04` | 11 |
+| Bản cài có dữ liệu lên được `0005`; chạy sai thứ tự thì dừng, không mất | `TestUp_EventSizeOnInstallWithData` | 11 |
 | Vỏ JSON với hai loại parser; vỏ tự khai nguồn; khoá có dấu chấm | `TestNormalize_Envelope_INV04`, `TestNormalize_EnvelopeCannotSetSource_INV03`, `TestNormalize_DottedKeyClash_Nano3` | 12 |
 | Sáu mốc quanh +15 phút và −365 ngày | `TestNormalize_WrongClock_T28` | 12 |
 | Gửi lại đúng từng byte; dừng ở 401 | `TestHTTPSender_RetriesSameBytes_INV11`, `TestHTTPSender_StopsOn401` | 13 |
@@ -648,6 +653,7 @@ Mã có thời gian (bản chụp, 10 giây chờ, 408) thử bằng `testing/sy
 
 - **Nợ mới, ghi ở ticket 12:** dòng không có giờ mà bị gửi lại thì có hai `received_at`, có thể được đếm ở hai cửa sổ luật.
 - **Nợ mới, ghi ở ticket 10:** thay chứng chỉ phải khởi động lại `ingest`, và chưa có gì nhắc trước khi hết hạn.
+- **Nợ mới, ghi ở ticket 11:** cửa syslog chưa có trần số kết nối (TD-29).
 - Khôi phục PostgreSQL từ bản sao lưu cũ thì token tạo sau bản đó thành token lạ và nhận 401. Runbook khôi phục ở 2.5 phải nói điều này.
 - Fluent Bit ở chế độ `json_stream` gửi các đối tượng dính liền; siem-go coi là một dòng. Tài liệu cho người gửi phải dặn dùng `json` hoặc `json_lines`.
 - Ba con số 8 MiB, 64 MiB và 1.024 kết nối vẫn là đoán, tới khi có số đo ở ticket 14 và 5.3.

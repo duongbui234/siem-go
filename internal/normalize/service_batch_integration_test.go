@@ -212,3 +212,26 @@ func TestNormalizer_RecordTooLarge(t *testing.T) {
 		t.Errorf("events.norm có %d bản ghi, muốn 2: bản đã bền không được gửi lại", n)
 	}
 }
+
+// TestNormalizer_OversizedEventKeepsPartitionGoing_INV04: một dòng làm sự kiện phình quá trần Kafka đi
+// thẳng vào events.norm cùng hai dòng quanh nó, đúng thứ tự; topic lỗi không nhận gì và offset của cả
+// lô được commit, tức partition không đứng lại ở nó.
+func TestNormalizer_OversizedEventKeepsPartitionGoing_INV04(t *testing.T) {
+	t.Parallel()
+	r := startRig(t, 1, 1)
+	good1, id1 := logLine(t, 1, shortLine)
+	huge, id2 := logLine(t, 2, "<86>Nov 25 09:15:12 web01 sshd[2211]: Failed password for "+
+		strings.Repeat("\x01", 255<<10)+" from 45.9.1.2 port 4022 ssh2")
+	good3, id3 := logLine(t, 3, shortLine)
+	r.put(t, 0, good1, huge, good3)
+
+	events := readN(t, testkit.Name(t, "reader"), r.out, 3)
+	got := [3]string{decodeEvent(t, events[0]), decodeEvent(t, events[1]), decodeEvent(t, events[2])}
+	if got != [3]string{id1, id2, id3} {
+		t.Errorf("events.norm có %v, muốn %v", got, [3]string{id1, id2, id3})
+	}
+	r.waitCommitted(t, 0, 3)
+	if n := written(t, r.dlq); n != 0 {
+		t.Errorf("topic lỗi có %d bản ghi, muốn 0", n)
+	}
+}

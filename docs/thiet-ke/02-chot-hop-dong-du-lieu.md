@@ -557,6 +557,8 @@ CREATE TABLE IF NOT EXISTS ${db}.events
     raw_data         String CODEC(ZSTD(3)),
     ocsf_json        String CODEC(ZSTD(3)),                  -- không có raw_data và unmapped
     unmapped_json    String CODEC(ZSTD(3)),
+    truncated        UInt8,                                  -- hai cột này do migration 0005 thêm
+    original_size    UInt32,                                 -- (LLD 03 mục 3.9); 0 = dòng ghi trước đó
     `topic_id`       UUID,                                   -- ba cột này do migration 0004 thêm
     `partition`      UInt16,
     `offset`         UInt64 CODEC(Delta, ZSTD(1)),

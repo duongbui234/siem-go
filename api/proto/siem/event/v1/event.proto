@@ -42,6 +42,8 @@ message NormalizedEvent {
   string traceparent = 27;
   bytes install_id = 28;                  // 16 byte, chép từ bản ghi thô
   siem.ingest.v1.SourceAuth source_auth = 29;  // chép từ bản ghi thô
+  bool truncated = 30;                    // raw_data là phần đầu của một dòng dài quá trần
+  uint32 original_size = 31;              // byte của dòng trước khi cắt; 0: ghi trước khi có trường này
 }
 
 // Cột trích sẵn để lọc nhanh trong ClickHouse. Rỗng nghĩa là không có.

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 
@@ -66,16 +67,32 @@ func TestE2E_HTTPToStore(t *testing.T) {
 		fmt.Fprintf(&body, "%s bastion sshd[811]: Failed password for root from 45.9.1.2 port %d ssh2\n",
 			time.Now().UTC().Format(time.Stamp), 40000+i)
 	}
+	if got := run.post(t, "b-1", body.Bytes()); got.Batch != "b-1" || got.Accepted != n {
+		t.Fatalf("POST /ingest: %+v, muốn lô b-1 nhận %d dòng", got, n)
+	}
+	run.waitStored(t, n)
+}
+
+// accepted là thân câu trả lời 200 của POST /ingest.
+type accepted struct {
+	Batch     string `json:"batch"`
+	Accepted  int    `json:"accepted"`
+	Truncated int    `json:"truncated"`
+}
+
+// post gửi body tới POST /ingest bằng token của web-01 và mã lô batch, đòi 200 rồi trả thân. Cửa HTTP
+// của bản cài trong bài chạy TLS vì bài khai chứng chỉ; client chỉ tin CA của bài.
+func (r *running) post(t *testing.T, batch string, body []byte) accepted {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+run.http+"/ingest", &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+r.http+"/ingest", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+in.token)
-	req.Header.Set("Idempotency-Key", "b-1")
-	// Bản cài của bài khai chứng chỉ nên cửa HTTP chạy TLS; client chỉ tin CA của bài.
-	caPEM, err := os.ReadFile(in.pki.CAFile)
+	req.Header.Set("Authorization", "Bearer "+r.in.token)
+	req.Header.Set("Idempotency-Key", batch)
+	caPEM, err := os.ReadFile(r.in.pki.CAFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,14 +105,45 @@ func TestE2E_HTTPToStore(t *testing.T) {
 		t.Fatalf("POST /ingest: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	var got struct {
-		Batch    string `json:"batch"`
-		Accepted int    `json:"accepted"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || resp.StatusCode != http.StatusOK || got.Batch != "b-1" || got.Accepted != n {
+	var got accepted
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST /ingest: %d %+v %v", resp.StatusCode, got, err)
 	}
-	run.waitStored(t, n)
+	return got
+}
+
+// TestIngest_LongLineFlagReachesStore_INV10: dòng 400.000 byte, vào bằng POST /ingest hay bằng syslog,
+// tới kho với đúng 256 KiB đầu, cờ truncated và cỡ gốc; dòng ngắn đi cùng thì cờ tắt và cỡ gốc là cỡ
+// của chính nó. Nhìn một dòng trong kho là biết nó có bị cắt không (INV-10: trần có thật và thấy được).
+// Bài chạy cả đường vì cờ đi qua ba tiến trình và hai hợp đồng; hỏng ở bất kỳ đoạn nào cũng ra ở đây.
+func TestIngest_LongLineFlagReachesStore_INV10(t *testing.T) {
+	t.Parallel()
+	const size, kept = 400_000, 256 << 10
+	in := newInstall(t)
+	run := in.start(t)
+
+	// Phần độn đứng sau ": " nên dòng vẫn đúng dạng sshd: bài đi qua parser như log thật.
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	short := "<86>1 " + now + " web01 sshd 2211 - - Failed password for root from 45.9.1.2 port 4022 ssh2"
+	long := short + ": " + strings.Repeat("A", size-len(short)-2)
+
+	if got := run.post(t, "b-long", []byte(long+"\n"+short+"\n")); got.Accepted != 2 || got.Truncated != 1 {
+		t.Fatalf("POST /ingest: %+v, muốn nhận 2 dòng, cắt 1", got)
+	}
+	run.sendRaw(t, []byte(long+"\n"+short+"\n"))
+	run.waitStored(t, 4)
+
+	got := run.rows(t, "SELECT concat(JSONExtractString(ocsf_json, 'metadata', 'log_name'), ' truncated=', toString(truncated), "+
+		"' original_size=', toString(original_size), ' raw_data=', toString(length(raw_data))) FROM events ORDER BY 1")
+	want := []string{
+		fmt.Sprintf("http truncated=0 original_size=%d raw_data=%d", len(short), len(short)),
+		fmt.Sprintf("http truncated=1 original_size=%d raw_data=%d", size, kept),
+		fmt.Sprintf("syslog_tls truncated=0 original_size=%d raw_data=%d", len(short), len(short)),
+		fmt.Sprintf("syslog_tls truncated=1 original_size=%d raw_data=%d", size, kept),
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("các dòng trong kho (-muốn +nhận):\n%s", diff)
+	}
 }
 
 // TestE2E_KafkaStalled_INV01: Kafka nghẽn 60 giây trong lúc log vẫn tới (tiêu chí thoát 5 của giai
@@ -406,6 +454,18 @@ func listenAddr(t *testing.T, logs, msg string) string {
 // Giờ sự kiện là giờ hiện tại: giờ cũ hơn hạn giữ 30 ngày thì kho xoá dòng ngay.
 func (r *running) send(t *testing.T, first, n int) {
 	t.Helper()
+	var lines bytes.Buffer
+	for i := first; i < first+n; i++ {
+		fmt.Fprintf(&lines, "<86>1 %s web01 sshd 2211 - - Failed password for root from 45.9.1.2 port %d ssh2\n",
+			time.Now().UTC().Format(time.RFC3339Nano), 40000+i)
+	}
+	r.sendRaw(t, lines.Bytes())
+}
+
+// sendRaw mở một kết nối syslog TLS bằng chứng chỉ của web-01, ghi nguyên data rồi đóng chiều gửi.
+// Người gọi tự đóng khung: data là các bản ghi kết thúc bằng LF.
+func (r *running) sendRaw(t *testing.T, data []byte) {
+	t.Helper()
 	caPEM, err := os.ReadFile(r.in.pki.CAFile)
 	if err != nil {
 		t.Fatal(err)
@@ -425,18 +485,35 @@ func (r *running) send(t *testing.T, first, n int) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	var lines bytes.Buffer
-	for i := first; i < first+n; i++ {
-		fmt.Fprintf(&lines, "<86>1 %s web01 sshd 2211 - - Failed password for root from 45.9.1.2 port %d ssh2\n",
-			time.Now().UTC().Format(time.RFC3339Nano), 40000+i)
-	}
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	if _, err := conn.Write(lines.Bytes()); err != nil {
+	if _, err := conn.Write(data); err != nil {
 		t.Fatalf("gửi syslog: %v", err)
 	}
 	if err := conn.(*tls.Conn).CloseWrite(); err != nil {
 		t.Fatalf("đóng chiều gửi: %v", err)
 	}
+}
+
+// rows trả cột chuỗi duy nhất của mọi dòng mà sql chọn trong kho của bản cài.
+func (r *running) rows(t *testing.T, sql string) []string {
+	t.Helper()
+	res, err := r.search.Query(t.Context(), sql, nil)
+	if err != nil {
+		t.Fatalf("đọc kho: %v", err)
+	}
+	defer func() { _ = res.Close() }()
+	var out []string
+	for res.Next() {
+		var v string
+		if err := res.Scan(&v); err != nil {
+			t.Fatalf("đọc một dòng: %v", err)
+		}
+		out = append(out, v)
+	}
+	if err := res.Err(); err != nil {
+		t.Fatalf("đọc kho: %v", err)
+	}
+	return out
 }
 
 // stored đếm dòng và số event_id khác nhau trong kho của bản cài, đọc bằng đường tìm kiếm của sản

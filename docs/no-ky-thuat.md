@@ -2,6 +2,10 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 24/12/2026 (6):** trả TD-26; thêm TD-29.
+
+**Thay đổi 24/12/2026 (5):** thêm TD-28.
+
 **Thay đổi 24/12/2026 (4):** TD-22 còn một khe nữa (leader chưa phục vụ được dù metadata đã đủ); đã sửa cùng ngày.
 
 **Thay đổi 24/12/2026 (3):** trả TD-19.
@@ -53,6 +57,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-23 | `tenant` còn trong protobuf, khoá sắp xếp ClickHouse, khoá PostgreSQL và công thức định danh | Của kiến trúc nhiều tổ chức. Đã gỡ hết; protobuf giữ chỗ số và tên trường | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-24 | Lab gộp broker và controller Kafka vào một tiến trình | Nhẹ máy cho việc hằng ngày | Giai đoạn 4 | Vàng | Đang nợ |
 | TD-25 | Test tích hợp đỏ một lần trên CI ngày 23/12/2026 (`TestProduceSyncThenConsume`, `TestCommitPositions_MetadataSurvivesRestart`, `TestSink_StoreOutage`): broker đóng kết nối ngay lúc bắt tay; chạy lại thì xanh. Commit đó chỉ sửa tài liệu | Broker Kafka 4.4.0 chết vì lỗi nạp thư viện snappy đóng kèm ([đã tái hiện](nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md#2-kafka-và-snappy-td-25)); test tạo client trần thì nén bằng snappy. Đã sửa: lab và CI chạy Kafka 4.3.2 (ADR-0038), kiểm lại bằng `make kafka-snappy-check`; việc cấm client trần trong test đi cùng TD-22 | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
-| TD-26 | Nguồn được khai `max_record_bytes` tới 1 MiB, nhưng bản ghi mã hoá quá 1 MiB thì producer bỏ: chỉ đếm và log, không vào topic lỗi | Mặc định là 64 KiB, chưa nguồn nào khai gần 1 MiB; LLD 02 mục 3.7 chấp nhận bỏ | Giai đoạn 1 | Vàng | Đang nợ |
+| TD-26 | Nguồn được khai `max_record_bytes` tới 1 MiB, nhưng bản ghi mã hoá quá 1 MiB thì producer bỏ: chỉ đếm và log, không vào topic lỗi | Mặc định là 64 KiB, chưa nguồn nào khai gần 1 MiB; LLD 02 mục 3.7 chấp nhận bỏ. Đã sửa: một trần 256 KiB cho mọi cửa, khoá theo nguồn đã bỏ (ADR-0040), nên bản ghi thô luôn vừa; sự kiện phình quá to thành Base Event `too_big` giữ dòng gốc | Giai đoạn 1 | Vàng | Đã trả 24/12/2026 |
 | TD-27 | `ctx` không chặn được việc ghi Kafka khi broker đã nhận yêu cầu rồi treo: hạn 30 giây của `normalizer`, `event-sink` và hạn lúc tắt không có hiệu lực | Huỷ bản ghi đang bay (`AllowIdempotentProduceCancellation`) thì gửi lại thành dòng trùng. Chờ thì chỉ mất ở lúc tắt: quá `shutdown_timeout`, mã thoát 1, lô chưa commit được đọc lại, không mất dữ liệu | Giai đoạn 4 | Vàng | Đang nợ |
 | TD-28 | Thay chứng chỉ máy chủ của `ingest` phải khởi động lại, và chưa có gì nhắc trước khi nó hết hạn: hết hạn thì mọi nguồn cùng bị từ chối | Đọc lại chứng chỉ khi đang chạy và số đo ngày hết hạn đi cùng việc cài đặt nhiều máy. Với cân bằng tải, khởi động lại từng bản không làm ngừng nhận | Giai đoạn 4 | Vàng | Đang nợ |
+| TD-29 | Cửa syslog không có trần số kết nối: mỗi kết nối, kể cả đang bắt tay, giữ một goroutine, bộ đệm đọc 64 KiB và trạng thái TLS; ai nối được tới cổng 6514 và mở đủ nhiều là làm cạn bộ nhớ hay bộ mô tả tệp | Có từ giai đoạn 0. Bắt tay có hạn 10 giây, và chưa đọc bản ghi nào khi chưa qua mTLS. Cửa HTTP đã có trần 1.024, cùng bộ đếm dùng lại được | Giai đoạn 1 | Vàng | Đang nợ |

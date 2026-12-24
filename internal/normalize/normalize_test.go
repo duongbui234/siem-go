@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -380,6 +381,76 @@ func TestProcess_DeadLetter(t *testing.T) {
 			}
 			if d.GetSourcePartition() != tc.rec.Partition || d.GetSourceOffset() != tc.rec.Offset || !d.GetFailedAt().AsTime().Equal(failedAt) {
 				t.Errorf("toạ độ = %d/%d lúc %v, muốn %d/%d lúc %v", d.GetSourcePartition(), d.GetSourceOffset(), d.GetFailedAt().AsTime(), tc.rec.Partition, tc.rec.Offset, failedAt)
+			}
+		})
+	}
+}
+
+// TestNormalize_OversizedEvent_INV04: dòng không quá 256 KiB vẫn có thể thành sự kiện quá 1 MiB, vì
+// parser chép byte của dòng vào trường JSON và mỗi byte điều khiển thành sáu ký tự \u0001. Sự kiện đó
+// phải thành Base Event "too_big" giữ nguyên dòng gốc, đủ nhỏ để Kafka nhận, thay vì bị từ chối rồi
+// chỉ còn trong topic lỗi không nội dung (INV-04). Dòng toàn byte 0x01 mà parser không chép gì thì sự
+// kiện không phình: nó là lỗi cú pháp như mọi dòng lạ.
+func TestNormalize_OversizedEvent_INV04(t *testing.T) {
+	t.Parallel()
+	const lineBytes = 256 << 10
+	// fill đệm byte 0x01 vào giữa head và tail cho dòng dài đúng trần.
+	fill := func(head, tail string) []byte {
+		return []byte(head + strings.Repeat("\x01", lineBytes-len(head)-len(tail)) + tail)
+	}
+	tests := []struct {
+		name    string
+		source  string
+		payload []byte
+		parser  string
+		want    string
+	}{
+		{
+			name: "tên đăng nhập toàn byte điều khiển", source: "web01", parser: "sshd", want: "too_big",
+			payload: fill("<86>1 2026-11-25T02:15:00Z web01 sshd - - - Failed password for ", " from 45.9.1.2 port 4022 ssh2"),
+		},
+		{
+			name: "tên máy toàn byte điều khiển", source: "plain", parser: "syslog5424", want: "too_big",
+			payload: fill("<86>1 2026-11-25T02:15:00Z ", " app - - - x"),
+		},
+		{
+			name: "cả dòng là byte điều khiển", source: "web01", parser: "sshd", want: "syntax",
+			payload: bytes.Repeat([]byte{1}, lineBytes),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			reg := prometheus.NewRegistry()
+			m, err := normalize.NewMetrics(reg)
+			if err != nil {
+				t.Fatalf("NewMetrics: %v", err)
+			}
+			env := envelope(t, tt.source, 0, tt.payload)
+			ev := process(t, newNormalizer(t, normalize.WithMetrics(m)), record(t, env)).Event
+			if ev == nil {
+				t.Fatal("Process không ra sự kiện")
+			}
+			if ev.GetParseError() != tt.want || ev.GetClassUid() != 0 || ev.GetParser() != tt.parser {
+				t.Errorf("parse_error %q, class %d, parser %q; muốn %q, 0, %q",
+					ev.GetParseError(), ev.GetClassUid(), ev.GetParser(), tt.want, tt.parser)
+			}
+			if size := proto.Size(ev); size > 900_000 {
+				t.Errorf("sự kiện %d byte, muốn không quá 900000", size)
+			}
+			if !bytes.Equal(ev.GetRawData(), tt.payload) || !bytes.Equal(ev.GetEventId(), env.GetEventId()) || ev.GetSourceId() != tt.source {
+				t.Errorf("dòng gốc (%d byte), event_id %x hay nguồn %q không còn nguyên", len(ev.GetRawData()), ev.GetEventId(), ev.GetSourceId())
+			}
+			if c := ev.GetColumns(); c.GetUserName() != "" || c.GetDeviceHostname() != "" || ev.GetUnmappedJson() != "" {
+				t.Errorf("còn phần đã phân tích: user %d byte, máy %d byte, unmapped %d byte",
+					len(c.GetUserName()), len(c.GetDeviceHostname()), len(ev.GetUnmappedJson()))
+			}
+			// Đúng một bản ghi vào, đúng một lần đếm: lần dựng đầu không được tính riêng.
+			if got := counterValue(t, reg, "siem_normalize_parse_errors_total"); got != 1 {
+				t.Errorf("siem_normalize_parse_errors_total = %v, muốn 1", got)
+			}
+			if got := counterValue(t, reg, "siem_normalize_records_total"); got != 1 {
+				t.Errorf("siem_normalize_records_total = %v, muốn 1", got)
 			}
 		})
 	}

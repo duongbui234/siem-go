@@ -13,7 +13,7 @@ Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từ
 | Có ngay | Việc |
 |---|---|
 | `loggen` | Sinh log sshd, nginx, Sysmon, firewall, kèm bốn kịch bản tấn công và tệp đáp án |
-| Đường ống Kafka | Syslog TLS (mTLS) → Kafka → chuẩn hoá → ClickHouse; ghi lại sau khi chết không nhân đôi khối ghi |
+| Đường ống Kafka | Syslog TLS (mTLS) → Kafka → chuẩn hoá → ClickHouse; ghi lại sau khi chết không nhân đôi khối ghi; dòng quá 256 KiB bị cắt, sự kiện trong kho mang cờ và cỡ gốc |
 | Cửa HTTP | `POST /ingest` với token, lô theo dòng hay mảng JSON: trả 200 khi mọi bản ghi đã bền trong Kafka. Khai chứng chỉ thì chạy TLS; không khai thì chỉ nghe trên chính máy đó |
 | Nguồn và danh tính | `siemctl` tạo nguồn, cấp và thu hồi token, chứng chỉ khi đang chạy; chặn khẩn được cả khi PostgreSQL dừng |
 | Parser `sshd`, `syslog` | Dòng log thành sự kiện OCSF |

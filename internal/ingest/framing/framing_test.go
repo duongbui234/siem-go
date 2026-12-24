@@ -156,6 +156,54 @@ func TestReader_ReadError(t *testing.T) {
 	}
 }
 
+// TestReader_DefaultLimit: không khai trần thì Reader dùng MaxRecordBytes, ở cả hai kiểu khung, và
+// khung sau một dòng bị cắt vẫn đúng ranh giới. Trần mặc định lệch khỏi trần của cửa HTTP là cùng một
+// dòng được giữ hai độ dài khác nhau tuỳ cửa vào.
+func TestReader_DefaultLimit(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", framing.MaxRecordBytes+10)
+	for name, stream := range map[string]string{"octet-counting": octet(long) + octet("<1>ok"), "LF": long + "\n<1>ok\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := readAll(framing.NewReader(strings.NewReader(stream), 0))
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("readAll: %v", err)
+			}
+			want := []frame{{long[:framing.MaxRecordBytes], true, len(long)}, {"<1>ok", false, 5}}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("khung (-muốn +nhận):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestReader_ReleasesLargeBuffer: sau một dòng dài, bộ đệm lớn được nhả ngay ở lời gọi Next kế tiếp,
+// trước khi nó chặn chờ byte mới. Không nhả thì mỗi kết nối từng gửi một dòng dài giữ 256 KiB cho tới
+// khi đóng, mà số kết nối syslog chưa có trần (TD-29).
+func TestReader_ReleasesLargeBuffer(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", 200<<10)
+	for name, stream := range map[string]string{"octet-counting": octet(long), "LF": long + "\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := framing.NewReader(strings.NewReader(stream), 0)
+			if _, err := r.Next(); err != nil {
+				t.Fatalf("Next: %v", err)
+			}
+			if got := r.BufferCap(); got < len(long) {
+				t.Fatalf("bộ đệm giữ %d byte khi khung còn dùng, muốn ít nhất %d", got, len(long))
+			}
+			// Luồng đã hết nên Next trả lỗi ngay; bộ đệm phải được nhả trước bước đọc đó.
+			if _, err := r.Next(); !errors.Is(err, io.EOF) {
+				t.Fatalf("Next: %v, muốn EOF", err)
+			}
+			if got := r.BufferCap(); got > framing.KeptBuffer {
+				t.Errorf("bộ đệm còn giữ %d byte, muốn không quá %d", got, framing.KeptBuffer)
+			}
+		})
+	}
+}
+
 // FuzzReader: không panic, không trả khung dài hơn giới hạn, OriginalSize không nhỏ hơn
 // Data (06-4 mục 8: fuzz chạy dài trong CI hằng đêm; `go test` chỉ chạy các hạt giống).
 func FuzzReader(f *testing.F) {
