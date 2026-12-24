@@ -65,6 +65,15 @@ func Sum(b []byte) [32]byte { return sha256.Sum256(b) }
 // suy ngược ra token được.
 func ShortID(sum [32]byte) string { return hex.EncodeToString(sum[:])[:shortLen] }
 
+// parseID kiểm mã danh tính người dùng gõ (12 tới 64 ký tự hex) và trả nó ở chữ thường. Lỗi ErrBadID.
+func parseID(id string) (string, error) {
+	prefix := strings.ToLower(id)
+	if len(prefix) < shortLen || len(prefix) > 2*sha256.Size || strings.Trim(prefix, "0123456789abcdef") != "" {
+		return "", fmt.Errorf("%w %q: want %d to %d hex characters", ErrBadID, id, shortLen, 2*sha256.Size)
+	}
+	return prefix, nil
+}
+
 // AddIdentity gắn danh tính sum loại k cho nguồn id. Lỗi: ErrUnknownSource, ErrExists (mã băm đã có,
 // dù thuộc nguồn nào hay loại nào), ErrTooMany, và ErrCommitUnknown khi không biết đã ghi hay chưa.
 func (s *Store) AddIdentity(ctx context.Context, k Kind, sum [32]byte, id string) error {
@@ -125,13 +134,12 @@ func scanIdentity(k Kind) pgx.RowToFunc[Identity] {
 // như vậy, lỗi nêu mã đầy đủ của từng cái, không cái nào bị đụng tới), và ErrCommitUnknown, khi đó
 // Identity trả về vẫn nói danh tính nào đang được thu hồi.
 func (s *Store) Revoke(ctx context.Context, k Kind, shortID string) (Identity, error) {
-	prefix := strings.ToLower(shortID)
-	if len(prefix) < shortLen || len(prefix) > 2*sha256.Size || strings.Trim(prefix, "0123456789abcdef") != "" {
-		return Identity{}, fmt.Errorf("revoke %s: %w %q: want %d to %d hex characters",
-			k, ErrBadID, shortID, shortLen, 2*sha256.Size)
+	prefix, err := parseID(shortID)
+	if err != nil {
+		return Identity{}, fmt.Errorf("revoke %s: %w", k, err)
 	}
 	var found Identity
-	err := s.write(ctx, func(tx pgx.Tx) error {
+	err = s.write(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT sha256, source_id, created_at, revoked_at FROM siem.source_identities
 			WHERE kind = $1 AND starts_with(encode(sha256, 'hex'), $2) ORDER BY sha256`, k, prefix)
 		if err != nil {

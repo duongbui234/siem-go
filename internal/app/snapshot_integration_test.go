@@ -3,10 +3,13 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +26,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/siemctl"
 	"github.com/duongbui234/siem-go/internal/source"
 )
 
@@ -49,6 +53,24 @@ func seedSource(t *testing.T, admin logging.Secret, src source.Source) {
 	}
 	if err := store.AddIdentity(t.Context(), source.KindToken, source.Sum([]byte(source.NewToken())), src.ID); err != nil {
 		t.Fatalf("tạo token của %s: %v", src.ID, err)
+	}
+}
+
+// seedCert gắn chứng chỉ client cho nguồn đã có, như `siemctl source cert add`.
+func seedCert(t *testing.T, admin logging.Secret, sourceID string, cert testkit.Pair) {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), admin.Reveal())
+	if err != nil {
+		t.Fatalf("nối PostgreSQL: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	sum, err := hex.DecodeString(cert.Fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := source.NewStore(conn, normalize.ParserNames())
+	if err := store.AddIdentity(t.Context(), source.KindCert, [32]byte(sum), sourceID); err != nil {
+		t.Fatalf("gắn chứng chỉ cho %s: %v", sourceID, err)
 	}
 }
 
@@ -188,4 +210,105 @@ func TestReadyz_NormalizerWaitsForSources(t *testing.T) {
 		return code == http.StatusOK
 	})
 	t.Logf("sẵn sàng lại sau %s", time.Since(begin))
+}
+
+// PostgreSQL chết thì không thu hồi được gì trong bảng. `siemctl source cert block --local` trên máy
+// vẫn cắt được chứng chỉ bị lộ ở kết nối đang mở và kết nối mới, rồi unblock thì nhận lại. Tiến trình
+// được khởi động lại khi PostgreSQL đã chết, nên nó chạy bằng bản chụp trên đĩa (F-20, T-31).
+func TestSnapshot_LocalBlock_T31(t *testing.T) {
+	t.Parallel()
+	db := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, db)
+	pki := testkit.NewPKI(t)
+	server := pki.Server(t)
+	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
+	seedSource(t, db, web01)
+	seedCert(t, db, "web-01", web)
+	dsn, postgres := behind(t, testkit.PostgresDSNAs(t, db, "siem_app", testkit.PostgresServicePassword).Reveal())
+	prefix := testkit.Name(t, "block") + "-"
+	names := kafkax.NewNames(prefix)
+	createTopics(t, identity.Profile, names, nil, names.IngestRaw)
+	stateDir := t.TempDir()
+	env := []string{
+		"SIEM_INSTALL_ID=" + identity.ID.String(),
+		"SIEM_INSTALL_PROFILE=" + string(identity.Profile),
+		"SIEM_INSTALL_DESIGN_EPS=5",
+		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
+		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
+		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
+		"SIEM_INGEST_SYSLOG_TLS_ADDR=127.0.0.1:0",
+		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
+		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
+		"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,
+		"SIEM_STATE_DIR=" + stateDir,
+		"SIEM_POSTGRES_DSN=" + dsn,
+	}
+	// start chạy -target=ingest, chờ /readyz 200, trả log và hàm tắt.
+	start := func() (*logBuffer, func()) {
+		logs := &logBuffer{}
+		l := newPipeListener()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			done <- app.Run(ctx, []string{"-target=ingest"}, env, logs,
+				app.WithListen(func(string) (net.Listener, error) { return l, nil }))
+			_ = l.Close()
+		}()
+		stop := sync.OnceFunc(func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("Run = %v, muốn nil", err)
+			}
+		})
+		t.Cleanup(stop)
+		adm := newAdmin(t, l)
+		waitUntil(t, "/readyz 200", func() bool {
+			code, _ := adm.get("/readyz")
+			return code == http.StatusOK
+		})
+		return logs, stop
+	}
+
+	_, stop := start() // lần đầu: ghi bản chụp xuống đĩa
+	stop()
+	postgres.Cut()
+	logs, _ := start()
+	syslog := logValue(logs, "syslog tls listening", "addr")
+	conn := dialSyslog(t, syslog, pki, web)
+	sendLine(t, conn, 0)
+	waitUntil(t, "1 bản ghi vào ingest.raw", func() bool { return endOffsets(t, names.IngestRaw) == 1 })
+
+	// reloads đếm số lần tiến trình nhận một tệp chặn khác trước.
+	reloads := func() int {
+		n := 0
+		for _, line := range logs.lines() {
+			if strings.Contains(line, `"msg":"blocklist in force"`) {
+				n++
+			}
+		}
+		return n
+	}
+	siemctlLocal := func(verb string) {
+		t.Helper()
+		var out bytes.Buffer
+		args := []string{"source", "cert", verb, web.Fingerprint[:12], "--local"}
+		// Chỉ state_dir, không DSN nào: lệnh không được cần PostgreSQL.
+		if err := siemctl.Run(t.Context(), args, []string{"SIEM_STATE_DIR=" + stateDir}, &out, &out); err != nil {
+			t.Fatalf("siemctl %v: %v\n%s", args, err, out.String())
+		}
+	}
+
+	siemctlLocal("block")
+	waitUntil(t, "tiến trình đọc lại tệp chặn", func() bool { return reloads() == 1 })
+	sendLine(t, conn, 1) // kết nối đang mở
+	wantClosed(t, conn)
+	wantClosed(t, dialSyslog(t, syslog, pki, web)) // kết nối mới
+	if n := endOffsets(t, names.IngestRaw); n != 1 {
+		t.Errorf("ingest.raw có %d bản ghi sau khi chặn, muốn 1", n)
+	}
+
+	siemctlLocal("unblock")
+	waitUntil(t, "tiến trình đọc lại tệp chặn lần hai", func() bool { return reloads() == 2 })
+	sendLine(t, dialSyslog(t, syslog, pki, web), 2)
+	waitUntil(t, "bản ghi vào lại sau khi bỏ chặn", func() bool { return endOffsets(t, names.IngestRaw) == 2 })
 }

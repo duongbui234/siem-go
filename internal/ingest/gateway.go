@@ -55,7 +55,7 @@ type Gateway struct {
 	addr      string
 	gatewayID string
 	tlsConfig *tls.Config
-	resolver  identity.Resolver
+	dir       identity.Directory
 	producer  *kafkax.Producer
 	// ready là kafka.Ready: chưa đóng thì chưa kết nối nào được đọc.
 	ready <-chan struct{}
@@ -64,15 +64,14 @@ type Gateway struct {
 	bound atomic.Pointer[net.Addr] // địa chỉ đang nghe, đặt trong Run
 }
 
-// New tạo gateway từ cấu hình: đọc chứng chỉ, CA ingest và tệp nguồn, tạo producer.
-// Chưa mở cổng: cổng dịch vụ mở trong Run, sau cổng quản trị (quy-tac-code mục 6).
-func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Config, topic string, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
+// New tạo gateway từ cấu hình: đọc chứng chỉ và CA ingest, tạo producer. dir trả lời chứng chỉ nào
+// thuộc nguồn nào. Chưa mở cổng: cổng dịch vụ mở trong Run, sau cổng quản trị (quy-tac-code mục 6).
+func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Config, topic string, dir identity.Directory, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
 	var missing []error
 	for _, f := range []struct{ name, value string }{
 		{"ingest.tls_cert", ic.TLSCert},
 		{"ingest.tls_key", ic.TLSKey},
 		{"ingest.client_ca", ic.ClientCA},
-		{"ingest.registry_file", ic.RegistryFile},
 	} {
 		if f.value == "" {
 			missing = append(missing, fmt.Errorf("%s is required for ingest", f.name))
@@ -85,10 +84,6 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		return nil, err
 	}
 	tlsConfig, err := serverTLS(ic)
-	if err != nil {
-		return nil, err
-	}
-	resolver, err := identity.LoadYAMLFile(ic.RegistryFile)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +118,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		addr:      ic.SyslogTLSAddr,
 		gatewayID: gatewayID,
 		tlsConfig: tlsConfig,
-		resolver:  resolver,
+		dir:       dir,
 		producer:  producer,
 		ready:     kafka.Ready,
 		pub:       pub,

@@ -15,7 +15,8 @@ import (
 
 // newIngest tạo target ingest: cửa nhận syslog TLS, ghi vào topic ingest.raw của bản cài.
 func newIngest(ctx context.Context, d Deps) (Service, error) {
-	return ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest"), d.Topics.IngestRaw, d.Logger, d.Metrics)
+	dir := &sourceDirectory{sources: d.sources.holder, blocked: d.sources.blocked}
+	return ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest"), d.Topics.IngestRaw, dir, d.Logger, d.Metrics)
 }
 
 // defaultTargets là bảng target mặc định. Bảng khai báo tường minh thay vì init() tự đăng ký
@@ -23,7 +24,7 @@ func newIngest(ctx context.Context, d Deps) (Service, error) {
 // jobs còn là thân rỗng.
 func defaultTargets() []Target {
 	return []Target{
-		{Name: "ingest", New: newIngest, Topics: func(n kafkax.Names) []string {
+		{Name: "ingest", New: newIngest, Sources: true, Topics: func(n kafkax.Names) []string {
 			return []string{n.IngestRaw}
 		}},
 		{Name: "normalizer", New: newNormalizer, Sources: true, Topics: func(n kafkax.Names) []string {
@@ -60,7 +61,7 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	return normalize.New(normalize.Config{
 		Kafka:       d.Kafka("normalizer"),
 		Gate:        d.Gate("normalizer"),
-		Table:       &sourceTable{holder: d.sources},
+		Table:       &sourceTable{holder: d.sources.holder},
 		Group:       d.Group(normalize.Group),
 		InputTopic:  d.Topics.IngestRaw,
 		OutputTopic: d.Topics.EventsNorm,

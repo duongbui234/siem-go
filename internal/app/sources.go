@@ -35,13 +35,14 @@ const (
 	defaultRetentionDays = 90
 )
 
-// sourceSnapshot là bản chụp nguồn của một tiến trình cùng pool nó đọc qua.
+// sourceSnapshot là bản chụp nguồn của một tiến trình cùng pool nó đọc qua, và tệp chặn khẩn của máy.
 type sourceSnapshot struct {
-	holder *snapshot.Holder[source.Table]
-	pool   *pgxpool.Pool
+	holder  *snapshot.Holder[source.Table]
+	blocked *source.Blocklist
+	pool    *pgxpool.Pool
 }
 
-// openSourceSnapshot dựng bản chụp nguồn và đọc ngay tệp trên đĩa nếu có. Không kết nối PostgreSQL:
+// openSourceSnapshot dựng bản chụp nguồn, đọc ngay tệp bản chụp và tệp chặn khẩn trên đĩa nếu có. Không kết nối PostgreSQL:
 // PostgreSQL chết lúc khởi động không được làm tiến trình thoát. Thiếu state_dir hay postgres.dsn, hay
 // DSN hỏng, là *UsageError. Người gọi gọi close khi xong.
 func openSourceSnapshot(ctx context.Context, cfg config.Config, log *slog.Logger, reg prometheus.Registerer) (*sourceSnapshot, error) {
@@ -60,7 +61,7 @@ func openSourceSnapshot(ctx context.Context, cfg config.Config, log *slog.Logger
 	if err != nil {
 		return nil, &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
 	}
-	s := &sourceSnapshot{pool: pool}
+	s := &sourceSnapshot{pool: pool, blocked: source.OpenBlocklist(source.BlocklistPath(cfg.StateDir), log)}
 	s.holder, err = snapshot.New(snapshot.Config[source.Table]{
 		Name: "sources", Dir: cfg.StateDir, Install: cfg.Install.UUID(),
 		Loader: source.NewLoader(pool, log), Sizes: source.Table.Sizes,
@@ -72,10 +73,21 @@ func openSourceSnapshot(ctx context.Context, cfg config.Config, log *slog.Logger
 	return s, nil
 }
 
-// watch trả hàm chạy vòng làm mới và đưa Ready của bản chụp lên probe, tới khi ctx huỷ. Hàm trả lỗi khi
-// PostgreSQL thuộc bản cài khác: khi đó cả tiến trình tắt.
+// watch trả hàm chạy vòng làm mới bản chụp và vòng đọc lại tệp chặn khẩn, đưa Ready của bản chụp lên
+// probe, tới khi ctx huỷ. Hàm trả lỗi khi PostgreSQL thuộc bản cài khác: khi đó cả tiến trình tắt.
 func (s *sourceSnapshot) watch(probe *health.Probe) func(context.Context) error {
 	return func(ctx context.Context) error {
+		ctx, stopBlocklist := context.WithCancel(ctx)
+		blocklistDone := make(chan struct{})
+		go func() {
+			defer close(blocklistDone)
+			s.blocked.Run(ctx)
+		}()
+		// Vòng làm mới trả lỗi thì vòng đọc tệp cũng dừng, và hàm chỉ trả về khi cả hai đã dừng.
+		defer func() {
+			stopBlocklist()
+			<-blocklistDone
+		}()
 		done := make(chan error, 1)
 		go func() { done <- s.holder.Run(ctx) }()
 		ticker := time.NewTicker(readyPoll)

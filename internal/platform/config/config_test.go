@@ -77,13 +77,13 @@ func TestLoad(t *testing.T) {
 			name: "env của cửa nhận, số byte đọc từ chuỗi",
 			env: []string{
 				"SIEM_INGEST_SYSLOG_TLS_ADDR=:6514", "SIEM_INGEST_TLS_CERT=/c/ingest.crt", "SIEM_INGEST_TLS_KEY=/c/ingest.key",
-				"SIEM_INGEST_CLIENT_CA=/c/ca.crt", "SIEM_INGEST_REGISTRY_FILE=/c/registry.yaml",
+				"SIEM_INGEST_CLIENT_CA=/c/ca.crt",
 				"SIEM_INGEST_QUEUE_BYTES=65536", "SIEM_INGEST_TOTAL_QUEUE_BYTES=131072", "SIEM_INGEST_GATEWAY_ID=gw-1",
 			},
 			want: func(c *config.Config) {
 				c.Ingest = config.Ingest{
 					SyslogTLSAddr: ":6514", TLSCert: "/c/ingest.crt", TLSKey: "/c/ingest.key", ClientCA: "/c/ca.crt",
-					RegistryFile: "/c/registry.yaml", QueueBytes: 65536, TotalQueueBytes: 131072, GatewayID: "gw-1",
+					QueueBytes: 65536, TotalQueueBytes: 131072, GatewayID: "gw-1",
 				}
 			},
 		},
@@ -236,6 +236,7 @@ func TestLoad_UnknownKeyRejected(t *testing.T) {
 		{name: "khoá gõ sai", yaml: "ingest:\n  tls_crt: /c/ingest.crt\n", want: []string{`"ingest.tls_crt"`}},
 		// Khoá đã bỏ ở ticket 05: tệp cũ phải được báo, không được lặng lẽ bỏ qua.
 		{name: "khoá đã bỏ", yaml: "normalizer:\n  registry_file: /c/registry.yaml\n", want: []string{`"normalizer"`}},
+		{name: "tệp nguồn đã bỏ của ingest", yaml: "ingest:\n  registry_file: /c/registry.yaml\n", want: []string{`"ingest.registry_file"`}},
 		{
 			// Khoá có giá trị mặc định mà viết hoa khác đi: tên đúng đã nằm trong cấu hình nên giá
 			// trị của người vận hành sẽ bị bỏ, nên cũng phải báo.

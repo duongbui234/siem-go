@@ -52,8 +52,7 @@ type Reader struct {
 	buf []byte
 }
 
-// NewReader tạo Reader đọc từ r. maxRecordBytes là giới hạn của nguồn (Registry
-// max_record_bytes); ≤ 0 nghĩa là DefaultMaxRecordBytes, lớn hơn HardLimitBytes thì bị hạ.
+// NewReader tạo Reader đọc từ r. maxRecordBytes là giới hạn của một bản ghi; ≤ 0 nghĩa là DefaultMaxRecordBytes, lớn hơn HardLimitBytes thì bị hạ.
 func NewReader(r io.Reader, maxRecordBytes int) *Reader {
 	if maxRecordBytes <= 0 {
 		maxRecordBytes = DefaultMaxRecordBytes

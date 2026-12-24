@@ -7,8 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,10 +27,6 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	t.Parallel()
 	pki := testkit.NewPKI(t)
 	server := pki.Server(t)
-	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	if err := os.WriteFile(registry, []byte("sources: []\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	admin := testkit.MigratedPostgres(t)
 	identity := testkit.InstallPostgres(t, admin)
 	dsn := testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword)
@@ -50,7 +44,6 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 		"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,
-		"SIEM_INGEST_REGISTRY_FILE=" + registry,
 		"SIEM_STATE_DIR=" + t.TempDir(),
 		"SIEM_POSTGRES_DSN=" + dsn.Reveal(),
 		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",

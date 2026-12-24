@@ -4,7 +4,7 @@
 
 `normalizer` thôi đọc `registry.yaml`, chuyển sang tra nguồn trong bản chụp của [bài 04](04-con-tro-nguyen-tu-va-generics.md). Thêm nguồn bằng `siemctl` là tiến trình đang chạy dùng được sau tối đa một lượt đọc, không phải khởi động lại. Nguồn không tra được thành Base Event còn nguyên dòng gốc, không vào topic lỗi. Gói `normalize/catalog` và khoá `normalizer.registry_file` bị xoá; thêm khoá `state_dir`.
 
-Chạy thử trên lab: cửa syslog (tới ticket 06 còn đọc `registry.yaml`) nhận log của `web-01`, trong khi PostgreSQL chưa có nguồn `web-01`. Ba dòng gửi: dòng 1 trước khi khai nguồn, dòng 2 ngay sau `siemctl source create web-01`, dòng 3 hai mươi giây sau nữa.
+Chạy thử trên lab lúc làm ticket này (cửa syslog khi đó còn đọc `registry.yaml`; từ [bài 06](06-zero-value-an-toan.md) nó đọc cùng bản chụp): cửa syslog nhận log của `web-01`, trong khi PostgreSQL chưa có nguồn `web-01`. Ba dòng gửi: dòng 1 trước khi khai nguồn, dòng 2 ngay sau `siemctl source create web-01`, dòng 3 hai mươi giây sau nữa.
 
 ```console
 $ # source_id, class_uid, parse_error, storage_class, received_at

@@ -9,25 +9,29 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/source"
 )
 
-// Lệnh `siemctl token` và `siemctl source cert` (LLD 03 mục 3.2): cùng một bảng danh tính, cùng một
-// cách xem và thu hồi, chỉ khác cách tạo. Token do siemctl sinh ra và hiện đúng một lần; chứng chỉ do
-// người vận hành đưa vào bằng tệp PEM.
+// Lệnh `siemctl token` và `siemctl source cert` (LLD 03 mục 3.2, 3.6): cùng một bảng danh tính, cùng
+// một cách xem, thu hồi và chặn khẩn, chỉ khác cách tạo. Token do siemctl sinh ra và hiện đúng một
+// lần; chứng chỉ do người vận hành đưa vào bằng tệp PEM. block và unblock chỉ ghi tệp của máy đang
+// chạy lệnh, không chạm PostgreSQL.
 
 // identityCommand là một lệnh token hay source cert đã phân tích xong, chưa chạm kho.
 type identityCommand struct {
-	kind     source.Kind
-	verb     string // "create" (token), "add" (cert), "list" hay "revoke"
-	sourceID string // nguồn nhận danh tính mới; create và add
-	certFile string // tệp PEM; add
-	id       string // mã ngắn hay dài cần thu hồi; revoke
+	kind       source.Kind
+	verb       string // "create" (token), "add" (cert), "list", "revoke", "block" hay "unblock"
+	sourceID   string // nguồn nhận danh tính mới; create và add
+	certFile   string // tệp PEM; add
+	id         string // mã ngắn hay dài; revoke, block và unblock
+	configFile string // tệp cấu hình để lấy state_dir; block và unblock
 }
 
 // parseIdentityCommand đọc phần đứng sau `siemctl token` hay `siemctl source cert`. Mọi lỗi của nó là
@@ -50,6 +54,24 @@ func parseIdentityCommand(kind source.Kind, args []string) (identityCommand, err
 			return cmd, fmt.Errorf("%s revoke needs an id, see `siemctl %s list`; %s", name, name, usage)
 		}
 		cmd.id, rest = rest[0], rest[1:]
+	case "block", "unblock":
+		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+			return cmd, fmt.Errorf("%s %s needs an id before its flags; %s", name, cmd.verb, usage)
+		}
+		cmd.id, rest = rest[0], rest[1:]
+		flags := flag.NewFlagSet("siemctl "+name+" "+cmd.verb, flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		local := flags.Bool("local", false, "change the blocklist of this machine")
+		flags.StringVar(&cmd.configFile, "config", "", "config file of the ingest process, for state_dir")
+		if err := flags.Parse(rest); err != nil {
+			return cmd, fmt.Errorf("%w; %s", err, usage)
+		}
+		rest = flags.Args()
+		// Bắt buộc gõ --local: người gọi phải biết lệnh chỉ có hiệu lực trên một máy.
+		if !*local {
+			return cmd, fmt.Errorf("%s %s needs --local: it only changes the blocklist of this machine; "+
+				"to revoke for every machine use `siemctl %s revoke`", name, cmd.verb, name)
+		}
 	case add:
 		// Như `source create`: tên đứng trước cờ nên phải lấy ra tay.
 		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
@@ -75,6 +97,51 @@ func parseIdentityCommand(kind source.Kind, args []string) (identityCommand, err
 		return cmd, fmt.Errorf("unexpected argument %q; %s", rest[0], usage)
 	}
 	return cmd, nil
+}
+
+// runBlock chạy block hay unblock trên tệp chặn khẩn trong state_dir của máy này. Không mở kết nối
+// nào: lệnh tồn tại cho lúc PostgreSQL đã chết.
+func runBlock(ctx context.Context, cmd identityCommand, env []string, errOut io.Writer) error {
+	cfg, err := config.Load(env, cmd.configFile)
+	if err != nil {
+		return &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
+	}
+	if cfg.StateDir == "" {
+		return &UsageError{Err: errors.New("state_dir is not set: give SIEM_STATE_DIR or -config, " +
+			"naming the state directory of the ingest process on this machine")}
+	}
+	warnUnknownEnv(ctx, slog.New(slog.NewTextHandler(errOut, nil)), env)
+	path := source.BlocklistPath(cfg.StateDir)
+	noun, name := "token", "token"
+	if cmd.kind == source.KindCert {
+		noun, name = "certificate", "source cert"
+	}
+	id := strings.ToLower(cmd.id)
+
+	if cmd.verb == "unblock" {
+		if err := source.Unblock(path, cmd.kind, id); err != nil {
+			return asUsage(err)
+		}
+		_, _ = fmt.Fprintf(errOut, "%s %s is no longer blocked on this machine; ingest rereads %s every 5 seconds\n",
+			noun, id, path)
+		return nil
+	}
+	res, err := source.Block(path, cmd.kind, id)
+	if err != nil {
+		return asUsage(err)
+	}
+	if res.BadLine > 0 {
+		_, _ = fmt.Fprintf(errOut, "warning: %s was empty or has a line that cannot be read (line %d): fix it, "+
+			"earlier blocks may be missing and unblock is refused until then\n", path, res.BadLine)
+	}
+	if !res.Added {
+		_, _ = fmt.Fprintf(errOut, "%s %s was already blocked on this machine\n", noun, id)
+		return nil
+	}
+	_, _ = fmt.Fprintf(errOut, "%s %s blocked on this machine only (%s); ingest rereads it every 5 seconds. "+
+		"Repeat on every ingest machine, and run `siemctl %s revoke %s` once PostgreSQL is back\n",
+		noun, id, path, name, id)
+	return nil
 }
 
 // readCertificate trả chứng chỉ đầu tiên (DER) trong tệp PEM ở path. Tệp có khoá riêng thì từ chối kể
@@ -111,6 +178,9 @@ func runIdentity(ctx context.Context, kind source.Kind, args, env []string, out,
 	cmd, err := parseIdentityCommand(kind, args)
 	if err != nil {
 		return &UsageError{Err: err}
+	}
+	if cmd.verb == "block" || cmd.verb == "unblock" {
+		return runBlock(ctx, cmd, env, errOut)
 	}
 	var der []byte
 	if cmd.certFile != "" {

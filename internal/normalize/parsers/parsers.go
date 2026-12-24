@@ -29,7 +29,7 @@ type Input struct {
 // Khi Parse trả lỗi, Event vẫn có thể mang phần đã đọc được trước chỗ hỏng (Time,
 // Device.Hostname của header syslog), để Base Event không mất thông tin đó.
 type Parser interface {
-	Name() string    // ví dụ "sshd"; khớp giá trị parser của nguồn trong Registry
+	Name() string    // ví dụ "sshd"; khớp giá trị parser của nguồn trong bảng nguồn
 	Version() string // semver; đổi đầu ra là tăng minor trở lên và đổi golden cùng commit
 	Parse(ctx context.Context, in Input) (ocsf.Event, error)
 }

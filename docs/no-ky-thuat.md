@@ -32,7 +32,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 
 | Mã | Nợ | Vì sao chấp nhận | Trả ở | Mức | Trạng thái |
 |---|---|---|---|---|---|
-| TD-01 | Nguồn khai trong tệp YAML, không thu hồi được khi đang chạy | Lát cắt cũ chưa có kho điều khiển | Giai đoạn 1 | Đỏ | Đang nợ |
+| TD-01 | Nguồn khai trong tệp YAML, không thu hồi được khi đang chạy | Lát cắt cũ chưa có kho điều khiển. Đã sửa: nguồn và chứng chỉ ở PostgreSQL, cửa nhận và `normalizer` đọc bản chụp; hai bộ đọc YAML đã xoá | Giai đoạn 1 | Đỏ | Đã trả 24/12/2026 |
 | TD-02 | `loggen` ghi tenant vào STRUCTURED-DATA của syslog | Có từ thời dự án học 30 ngày | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-04 | API dùng một token tĩnh trong cấu hình: không hạn, không thu hồi, không biết ai làm gì; khoá ký con trỏ phân trang sinh theo tiến trình | Cần đọc cảnh báo trước khi có người dùng | Giai đoạn 3 | Đỏ | Đang nợ |
 | TD-07 | Khoá CA lab nằm trong tệp cục bộ (`deploy/lab/certs/ca.key`, gitignore) | Chỉ dùng cho test TLS của lab | Giai đoạn 5, cùng việc cấp và đổi chứng chỉ | Xanh | Đang nợ |

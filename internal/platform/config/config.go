@@ -158,7 +158,7 @@ type Sink struct {
 	ClickHousePassword logging.Secret `koanf:"clickhouse_password"`
 }
 
-// Ingest cấu hình cửa nhận, target ingest. Các tệp TLS và Registry chỉ bắt buộc khi chạy target
+// Ingest cấu hình cửa nhận, target ingest. Các tệp TLS chỉ bắt buộc khi chạy target
 // đó: thiếu thì target báo lỗi ở New, tiến trình không khởi động.
 type Ingest struct {
 	// SyslogTLSAddr là host:port của listener syslog TLS, mặc định 127.0.0.1:6514 (plan.md mục 7);
@@ -170,8 +170,6 @@ type Ingest struct {
 	// ClientCA là PEM của CA ingest ký chứng chỉ nguồn; chứng chỉ client không do CA này ký
 	// bị từ chối ở bước bắt tay.
 	ClientCA string `koanf:"client_ca"`
-	// RegistryFile là tệp YAML khai nguồn (TD-01); sai thì không khởi động.
-	RegistryFile string `koanf:"registry_file"`
 	// QueueBytes là trần hàng đợi chờ Kafka xác nhận của mỗi nguồn, byte; mặc định 8 MiB. Đầy thì
 	// cửa nhận ngừng đọc socket của nguồn đó. Âm là lỗi.
 	QueueBytes int64 `koanf:"queue_bytes"`
@@ -252,7 +250,6 @@ var envKeys = map[string]string{
 	"SIEM_INGEST_TLS_CERT":          "ingest.tls_cert",
 	"SIEM_INGEST_TLS_KEY":           "ingest.tls_key",
 	"SIEM_INGEST_CLIENT_CA":         "ingest.client_ca",
-	"SIEM_INGEST_REGISTRY_FILE":     "ingest.registry_file",
 	"SIEM_INGEST_QUEUE_BYTES":       "ingest.queue_bytes",
 	"SIEM_INGEST_TOTAL_QUEUE_BYTES": "ingest.total_queue_bytes",
 	"SIEM_INGEST_GATEWAY_ID":        "ingest.gateway_id",

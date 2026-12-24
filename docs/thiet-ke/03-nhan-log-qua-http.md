@@ -210,22 +210,25 @@ Thu hồi có hiệu lực chậm nhất 5 + 4 = 9 giây khi PostgreSQL trả l�
 `app` tạo một `Holder[source.Table]` khi tiến trình chạy `ingest` hoặc `normalizer`, chạy nó cạnh `Guard`, với pool PostgreSQL riêng **một** kết nối. PostgreSQL chết lúc khởi động không làm tiến trình thoát. `app` cũng viết cầu nối:
 
 ```go
-// Verdict của ingest/identity. Giá trị zero là Unsure: quên gán thì thành "không biết", không thành "cho qua".
-type Verdict uint8 // Unsure → 503; Known → nhận; Rejected → 401
+// ingest/identity. Giá trị zero của Verdict là Unsure: quên gán thì thành "không biết", không thành "cho qua".
+type Kind uint8    // KindToken = 1, KindCert = 2
+type Verdict uint8 // Unsure → 503; Known → nhận; Unknown, Revoked, Blocked → 401
 
-// Directory là thứ duy nhất ingest biết về nguồn.
+// Directory là thứ duy nhất ingest biết về nguồn. Không chặn: cửa syslog gọi ở mỗi bản ghi.
 type Directory interface {
 	Lookup(k Kind, sum [32]byte) (sourceID string, v Verdict)
 }
 ```
 
+Ba cách từ chối tách riêng để nhãn `reason` của metric và log nói được vì sao; người gọi chỉ cần phân biệt `Known`, `Unsure` và phần còn lại. Bảng quyết định viết ở `app`, trên bản chụp và tệp chặn (`source.Blocklist`).
+
 | Bản chụp nói | Kết quả |
 |---|---|
-| Mã nằm trong tệp chặn khẩn | `Rejected` |
+| Mã nằm trong tệp chặn khẩn | `Blocked` |
 | Chưa có bản nào | `Unsure` |
 | Có danh tính, đúng loại, chưa thu hồi | `Known`, kể cả khi bản chụp rất cũ |
-| Có danh tính nhưng đã thu hồi, hoặc sai loại | `Rejected`, kể cả khi bản chụp rất cũ |
-| Không có, bản chụp từ 60 giây trở xuống | `Rejected` |
+| Có danh tính nhưng đã thu hồi, hoặc sai loại | `Revoked`, kể cả khi bản chụp rất cũ |
+| Không có, bản chụp từ 60 giây trở xuống | `Unknown` |
 | Không có, bản chụp cũ hơn | `Unsure` |
 
 `/readyz` có thêm phần `snapshot`: chưa `Ready` thì trả 503 và `"waiting":["snapshot"]`; log nói rõ vì sao (chưa có nguồn, hay đĩa không ghi được).
@@ -271,16 +274,18 @@ Khoá `normalizer.registry_file` và gói `normalize/catalog` bị xoá.
 bắt tay TLS, kiểm chuỗi chứng chỉ với client_ca    → như cũ
 Lookup(cert, băm của chứng chỉ)
    Known      → vào vòng đọc
-   Rejected   → đóng, đếm, log mã 12 ký tự
-   Unsure     → đóng, đếm; bên gửi tự nối lại
+   Unknown, Revoked, Blocked → đóng, đếm, log WARN mã 12 ký tự
+   Unsure     → đóng, đếm, log DEBUG; bên gửi tự nối lại
 mỗi bản ghi: Lookup lần nữa rồi mới nhận
-   không còn Known, hoặc ra nguồn khác → đóng; bản ghi đó KHÔNG được nhận
+   không còn Known → đóng; bản ghi đó KHÔNG được nhận
+   ra nguồn khác    → như trên, đếm là revoked
 ```
 
 - Cửa syslog mở khi khai đủ `tls_cert`, `tls_key`, `client_ca`. Không có `client_ca` thì không mở, log INFO nói vậy, `ingest` vẫn chạy. Có chứng chỉ mà thiếu khoá thì lỗi cấu hình, mã 2.
-- **Tệp chặn khẩn** là `state_dir/blocked`, mỗi dòng `token 9f2c31ab04de`. `ingest` đọc lại mỗi 5 giây. Không có tệp là không chặn ai. Tệp hỏng hay đọc không được thì giữ mọi mã đang chặn, thêm các dòng đọc được, và báo động: hỏng tệp không bao giờ tự bỏ chặn. `siemctl` ghi bằng tệp tạm rồi đổi tên.
+- **Tệp chặn khẩn** là `state_dir/blocked`, mỗi dòng `token <mã>` hay `cert <mã>` (12 tới 64 ký tự hex), dòng `#` là chú thích. `ingest` đọc lúc khởi động rồi mỗi 5 giây. Không có tệp là không chặn ai. Tệp hỏng, **rỗng** (coi là bị cắt) hay đọc không được thì giữ mọi mã đang chặn, thêm các dòng đọc được, và báo động: hỏng tệp không bao giờ tự bỏ chặn.
+- Ghi bằng `siemctl token|source cert block|unblock <mã> --local [-config tệp]`. `--local` bắt buộc, để người gõ biết lệnh chỉ đụng một máy. `state_dir` phải có sẵn, để gõ nhầm đường dẫn không thành "đã chặn". Tệp được ghi bằng tệp tạm rồi đổi tên (gói `platform/atomicfile`), quyền 0644 để lệnh chạy bằng root thì tiến trình vẫn đọc được, và có khoá `flock` trên `blocked.lock` để hai lệnh cùng lúc không mất dòng. Trên tệp đang hỏng, `block` vẫn ghi (giữ nguyên dòng hỏng) còn `unblock` từ chối.
 - Chặn khẩn chỉ có hiệu lực trên máy đó. Ba máy `ingest` thì gõ ba lần.
-- `internal/ingest/identity/yaml.go` và khoá `ingest.registry_file` bị xoá. `scripts/lab-certs.sh` thôi ghi `registry.yaml`, in ra hai lệnh `siemctl source` cần gõ. **Trả TD-01.**
+- `internal/ingest/identity/yaml.go` và khoá `ingest.registry_file` bị xoá. `scripts/lab-certs.sh` thôi ghi `registry.yaml`, in ra các lệnh `siemctl source` cần gõ. **Trả TD-01.**
 
 ### 3.7 Giữ chỗ và gửi cả lô
 

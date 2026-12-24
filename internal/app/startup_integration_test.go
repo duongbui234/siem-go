@@ -7,11 +7,11 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,6 +92,27 @@ func endOffsets(t *testing.T, topic string) int64 {
 	return n
 }
 
+// wantClosed đòi cửa nhận đóng kết nối trong 10 giây.
+func wantClosed(t *testing.T, conn *tls.Conn) {
+	t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := conn.Read(make([]byte, 1))
+	if ne, ok := errors.AsType[net.Error](err); err == nil || ok && ne.Timeout() {
+		t.Fatalf("cửa nhận không đóng kết nối: %v", err)
+	}
+}
+
+// sendLine gửi dòng syslog thứ i qua kết nối.
+func sendLine(t *testing.T, conn *tls.Conn, i int) {
+	t.Helper()
+	line := "<86>1 2026-12-24T10:00:00Z web-01 sshd 100 - - Failed password for root from 10.0.0." + strconv.Itoa(i) + " port 22 ssh2\n"
+	if _, err := io.WriteString(conn, line); err != nil {
+		t.Fatalf("gửi log: %v", err)
+	}
+}
+
 // dialSyslog mở kết nối TLS tới cửa nhận bằng chứng chỉ client, đóng khi test xong.
 func dialSyslog(t *testing.T, addr string, pki *testkit.PKI, client testkit.Pair) *tls.Conn {
 	t.Helper()
@@ -143,15 +164,13 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 			pki := testkit.NewPKI(t)
 			server := pki.Server(t)
 			web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
-			registry := filepath.Join(t.TempDir(), "registry.yaml")
-			sources := "storage_classes:\n  - {storage_class: 0, name: thuong, retention_days: 30}\nsources:\n" +
-				"  - {source_id: web-01, kind: linux-syslog, allowed_channels: [syslog_tls], parser: sshd, storage_class: 0, cert_fingerprint_sha256: " +
-				strconv.Quote(web.Fingerprint) + "}\n"
-			if err := os.WriteFile(registry, []byte(sources), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			// Cửa nhận cần bản chụp nguồn để biết chứng chỉ của ai, nên PostgreSQL phải sống.
+			db := testkit.MigratedPostgres(t)
+			identity := testkit.InstallPostgres(t, db)
+			seedSource(t, db, web01)
+			seedCert(t, db, "web-01", web)
 			env := []string{
-				"SIEM_INSTALL_ID=6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10",
+				"SIEM_INSTALL_ID=" + identity.ID.String(),
 				"SIEM_INSTALL_PROFILE=cluster",
 				"SIEM_INSTALL_DESIGN_EPS=5",
 				"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
@@ -161,7 +180,8 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 				"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 				"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 				"SIEM_INGEST_CLIENT_CA=" + pki.CAFile,
-				"SIEM_INGEST_REGISTRY_FILE=" + registry,
+				"SIEM_STATE_DIR=" + t.TempDir(),
+				"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, db, "siem_app", testkit.PostgresServicePassword).Reveal(),
 			}
 			kafka := testkit.NewDialer(t)
 			kafka.Cut()

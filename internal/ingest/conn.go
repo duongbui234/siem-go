@@ -2,7 +2,6 @@ package ingest
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
@@ -23,16 +22,18 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// Lý do từ chối kết nối, nhãn reason của siem_ingest_rejected_total.
+// Lý do từ chối kết nối ở lớp TLS, nhãn reason của siem_ingest_rejected_total. Danh tính bị từ chối
+// đếm riêng ở siem_ingest_auth_rejected_total, nhãn reason là identity.Verdict.
 const (
-	reasonHandshake      = "tls_handshake" // chứng chỉ lạ, hết hạn, không do CA ingest ký, hoặc không có
-	reasonUnknown        = "unknown_identity"
-	reasonChannel        = "channel_not_allowed"
-	reasonUnverified     = "unverified"
-	reasonRegistryFailed = "registry_unavailable"
+	reasonHandshake  = "tls_handshake" // chứng chỉ hết hạn, không do CA ingest ký, hoặc không có
+	reasonUnverified = "unverified"    // bắt tay xong mà chuỗi chứng chỉ chưa được xác minh
 )
 
-// serve xử lý một kết nối: bắt tay, xác thực, rồi đọc từng khung và đưa vào hàng đợi.
+// doorSyslog là nhãn door của siem_ingest_auth_rejected_total cho cửa syslog TLS.
+const doorSyslog = "syslog"
+
+// serve xử lý một kết nối: bắt tay, tra chứng chỉ, rồi đọc từng khung, tra lại và đưa vào hàng đợi.
+// Tra ở mỗi bản ghi nên thu hồi có hiệu lực cả trên kết nối đang mở (INV-09).
 // Đọc khung kế tiếp chỉ sau khi khung trước đã vào hàng đợi: hàng đợi của nguồn (hay của cả tiến
 // trình) đầy thì vòng này dừng ở PublishWait, socket không được đọc, nguồn tự chậm lại.
 // Topic chưa được kiểm thì kết nối được nhận và xác thực, nhưng chưa byte log nào được đọc.
@@ -58,13 +59,15 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 		g.log.DebugContext(ctx, "tls handshake rejected", logging.KeyAddr, peer, logging.KeyError, err)
 		return
 	}
-	src, err := identity.FromTLS(ctx, g.resolver, tc.ConnectionState(), identity.ChannelSyslogTLS)
+	sum, err := identity.CertSum(tc.ConnectionState())
 	if err != nil {
-		reason := rejectReason(err)
-		g.m.rejected.WithLabelValues(reason).Inc()
-		// Vân tay giúp người vận hành thêm nguồn vào tệp; nó không phải bí mật.
-		g.log.WarnContext(ctx, "connection rejected", logging.KeyAddr, peer, logging.KeyReason, reason,
-			logging.KeyFingerprint, fingerprintOf(tc), logging.KeyError, err)
+		g.m.rejected.WithLabelValues(reasonUnverified).Inc()
+		g.log.WarnContext(ctx, "connection rejected", logging.KeyAddr, peer, logging.KeyReason, reasonUnverified, logging.KeyError, err)
+		return
+	}
+	sourceID, verdict := g.dir.Lookup(identity.KindCert, sum)
+	if verdict != identity.Known {
+		g.rejectIdentity(ctx, g.log.With(logging.KeyAddr, peer), sum, verdict)
 		return
 	}
 
@@ -76,13 +79,13 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 	ec := envelope.Conn{
 		Install:      g.install,
 		Auth:         ingestv1.SourceAuth_SOURCE_AUTH_MTLS, // chứng chỉ client đã xác minh ở bắt tay
-		SourceID:     src.SourceID,
+		SourceID:     sourceID,
 		Channel:      ingestv1.Channel_CHANNEL_SYSLOG_TLS,
 		ConnectionID: connID.String(),
 		PeerAddr:     peer,
 		GatewayID:    g.gatewayID,
 	}
-	log := g.log.With(logging.KeySourceID, src.SourceID, logging.KeyConnection, ec.ConnectionID, logging.KeyAddr, peer)
+	log := g.log.With(logging.KeySourceID, sourceID, logging.KeyConnection, ec.ConnectionID, logging.KeyAddr, peer)
 	log.DebugContext(ctx, "connection accepted")
 
 	// Chờ bước kiểm topic (LLD 02 mục 3.5). Không đọc thì log nằm ở phía người gửi và trong bộ đệm
@@ -95,12 +98,20 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 	stop := context.AfterFunc(ctx, func() { _ = raw.SetReadDeadline(time.Now()) })
 	defer stop()
 
-	truncated := g.m.truncated.WithLabelValues(src.SourceID)
-	r := framing.NewReader(tc, src.MaxRecordBytes)
+	truncated := g.m.truncated.WithLabelValues(sourceID)
+	r := framing.NewReader(tc, framing.DefaultMaxRecordBytes)
 	for index := uint64(0); ; index++ {
 		f, err := r.Next()
 		if err != nil {
 			g.endOfStream(ctx, log, err)
+			return
+		}
+		// Hỏi lại sau khi đã đọc xong khung: khung có thể tới sau lần hỏi trước rất lâu.
+		if now, v := g.dir.Lookup(identity.KindCert, sum); v != identity.Known || now != sourceID {
+			if v == identity.Known {
+				v = identity.Revoked // chứng chỉ đã sang nguồn khác: danh tính của kết nối này không còn
+			}
+			g.rejectIdentity(ctx, log, sum, v)
 			return
 		}
 		rec := envelope.Build(ec, index, f, time.Now())
@@ -143,34 +154,24 @@ func (g *Gateway) endOfStream(ctx context.Context, log *slog.Logger, err error) 
 	}
 }
 
-// rejectReason đổi lỗi xác thực thành nhãn reason.
-func rejectReason(err error) string {
-	switch {
-	case errors.Is(err, identity.ErrUnknownIdentity):
-		return reasonUnknown
-	case errors.Is(err, identity.ErrChannelNotAllowed):
-		return reasonChannel
-	case errors.Is(err, identity.ErrUnverified):
-		return reasonUnverified
-	default:
-		return reasonRegistryFailed
+// rejectIdentity đếm và ghi log một danh tính không được nhận, ngay trước khi kết nối bị đóng: ở lúc
+// mở, hay ở một bản ghi khi kết nối đang mở (khi đó log đã mang source_id và connection_id).
+// Unsure là phần thiếu của phía mình (chưa có bảng nguồn, hay bảng quá cũ) và bên gửi nối lại là được,
+// nên chỉ ghi DEBUG. Log ghi 12 ký tự đầu của mã băm, đúng cách `siemctl source cert list` gọi tên nó.
+func (g *Gateway) rejectIdentity(ctx context.Context, log *slog.Logger, sum [32]byte, v identity.Verdict) {
+	g.m.authRejected.WithLabelValues(doorSyslog, v.String()).Inc()
+	level := slog.LevelWarn
+	if v == identity.Unsure {
+		level = slog.LevelDebug
 	}
-}
-
-// fingerprintOf trả vân tay SHA-256 của chứng chỉ client, rỗng khi không có.
-func fingerprintOf(tc *tls.Conn) string {
-	certs := tc.ConnectionState().PeerCertificates
-	if len(certs) == 0 {
-		return ""
-	}
-	sum := sha256.Sum256(certs[0].Raw)
-	return hex.EncodeToString(sum[:])
+	log.Log(ctx, level, "identity not accepted, closing connection", logging.KeyReason, v.String(), logging.KeyIdentity, hex.EncodeToString(sum[:6]))
 }
 
 // metrics là các số đo của listener; số đo của hàng đợi ở gói publish.
 type metrics struct {
 	connections   prometheus.Gauge
 	rejected      *prometheus.CounterVec
+	authRejected  *prometheus.CounterVec
 	truncated     *prometheus.CounterVec
 	framingErrors prometheus.Counter
 }
@@ -184,11 +185,15 @@ func newMetrics() metrics {
 		}),
 		rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_ingest_rejected_total",
-			Help: "Connections rejected, by reason.",
+			Help: "Connections rejected at the TLS layer, by reason.",
 		}, []string{"reason"}),
+		authRejected: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "siem_ingest_auth_rejected_total",
+			Help: "Senders whose identity was not accepted, by door and reason.",
+		}, []string{"door", "reason"}),
 		truncated: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_ingest_truncated_total",
-			Help: "Records truncated to the source max_record_bytes.",
+			Help: "Records truncated to the size limit of one record.",
 		}, []string{"source"}),
 		framingErrors: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "siem_ingest_framing_errors_total",
@@ -199,7 +204,7 @@ func newMetrics() metrics {
 
 // register đăng ký mọi số đo vào reg; trùng tên là lỗi.
 func (m metrics) register(reg prometheus.Registerer) error {
-	for _, c := range []prometheus.Collector{m.connections, m.rejected, m.truncated, m.framingErrors} {
+	for _, c := range []prometheus.Collector{m.connections, m.rejected, m.authRejected, m.truncated, m.framingErrors} {
 		if err := reg.Register(c); err != nil {
 			return fmt.Errorf("register ingest metric: %w", err)
 		}

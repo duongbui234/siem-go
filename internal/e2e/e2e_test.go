@@ -18,7 +18,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -145,7 +144,7 @@ func (r *running) waitEvents(t *testing.T, want int) {
 	t.Logf("đã gửi %d, kho có %d sự kiện khác nhau trong %d dòng", want, unique, rows)
 }
 
-// install là một bản cài riêng của một bài: kho đã áp lược đồ, topic đã tạo, chứng chỉ và Registry.
+// install là một bản cài riêng của một bài: kho đã áp lược đồ, topic đã tạo, chứng chỉ và nguồn.
 type install struct {
 	prefix string // tiền tố topic và nhóm đọc
 	chDB   string
@@ -155,7 +154,7 @@ type install struct {
 }
 
 // newInstall dựng mọi thứ một bản cài cần trước khi chạy, như người cài làm: chạy siemctl migrate
-// up (tạo cả topic), cấp chứng chỉ, khai nguồn web-01 bằng siemctl, và soạn Registry cho cửa nhận.
+// up (tạo cả topic), cấp chứng chỉ, và khai nguồn web-01 cùng chứng chỉ của nó bằng siemctl.
 func newInstall(t *testing.T) *install {
 	t.Helper()
 	in := &install{prefix: testkit.Name(t, "e2e") + "-", chDB: testkit.ClickHouseDatabase(t), pki: testkit.NewPKI(t)}
@@ -164,16 +163,7 @@ func newInstall(t *testing.T) *install {
 	pg, _ := testkit.PostgresDatabase(t)
 	in.migrate(t, pg)
 
-	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	y := "storage_classes:\n  - {storage_class: 0, name: thuong, retention_days: 30}\n" +
-		"sources:\n" +
-		"  - {source_id: web-01, kind: linux-syslog, allowed_channels: [syslog_tls], parser: sshd, storage_class: 0, cert_fingerprint_sha256: \"" +
-		in.client.Fingerprint + "\"}\n"
-	if err := os.WriteFile(registry, []byte(y), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Normalizer tra nguồn trong PostgreSQL; chứng chỉ là danh tính của web-01 ở đó.
+	// Cửa nhận và normalizer tra nguồn trong PostgreSQL; chứng chỉ là danh tính của web-01 ở đó.
 	admin := []string{"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal()}
 	for _, args := range [][]string{
 		{"source", "create", "web-01", "-parser", "sshd"},
@@ -200,7 +190,6 @@ func newInstall(t *testing.T) *install {
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 		"SIEM_INGEST_CLIENT_CA=" + in.pki.CAFile,
-		"SIEM_INGEST_REGISTRY_FILE=" + registry,
 		"SIEM_STATE_DIR=" + t.TempDir(),
 		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
 		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",

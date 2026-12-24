@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/duongbui234/siem-go/internal/platform/atomicfile"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -104,10 +105,9 @@ func (h *Holder[T]) persist(ctx context.Context, value T, version int64) {
 	}
 }
 
-// save ghi tệp bản chụp theo cách không bao giờ để lại tệp dở: viết vào tệp tạm, fsync, đổi tên đè lên
-// tệp cũ, rồi fsync thư mục để việc đổi tên cũng bền. Người đọc thấy tệp cũ nguyên vẹn hoặc tệp mới
-// nguyên vẹn.
-func (h *Holder[T]) save(value T, version int64) (err error) {
+// save ghi tệp bản chụp bằng atomicfile, nên không bao giờ để lại tệp dở. Quyền 0600 trong thư mục
+// 0700.
+func (h *Holder[T]) save(value T, version int64) error {
 	body, err := json.Marshal(fileBody[T]{Install: h.cfg.Install, Version: version, CheckedAt: time.Now().UTC(), Table: value})
 	if err != nil {
 		return fmt.Errorf("encode snapshot: %w", err)
@@ -118,32 +118,5 @@ func (h *Holder[T]) save(value T, version int64) (err error) {
 	if err := os.MkdirAll(h.cfg.Dir, 0o700); err != nil {
 		return err
 	}
-	// CreateTemp tạo tệp với quyền 0600.
-	tmp, err := os.CreateTemp(h.cfg.Dir, h.cfg.Name+".snapshot.*.tmp")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = tmp.Close() // có thể đã đóng rồi
-			_ = os.Remove(tmp.Name())
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), h.path); err != nil {
-		return err
-	}
-	dir, err := os.Open(h.cfg.Dir)
-	if err != nil {
-		return err
-	}
-	return errors.Join(dir.Sync(), dir.Close())
+	return atomicfile.Write(h.path, data, 0o600)
 }

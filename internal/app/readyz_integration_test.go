@@ -8,9 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,20 +29,13 @@ type allTargets struct {
 	web testkit.Pair
 }
 
-// newAllTargets soạn Registry, chứng chỉ và phần cấu hình chung; extra là phần riêng của bài
-// (bản cài, topic, kho).
+// newAllTargets soạn chứng chỉ và phần cấu hình chung; extra là phần riêng của bài (bản cài, topic,
+// kho). Nguồn web-01 và chứng chỉ của nó thì bài tự ghi vào PostgreSQL (seedSource, seedCert).
 func newAllTargets(t *testing.T, extra ...string) allTargets {
 	t.Helper()
 	a := allTargets{pki: testkit.NewPKI(t)}
 	server := a.pki.Server(t)
 	a.web = a.pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
-	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	sources := "storage_classes:\n  - {storage_class: 0, name: thuong, retention_days: 30}\nsources:\n" +
-		"  - {source_id: web-01, kind: linux-syslog, allowed_channels: [syslog_tls], parser: sshd, storage_class: 0, cert_fingerprint_sha256: " +
-		strconv.Quote(a.web.Fingerprint) + "}\n"
-	if err := os.WriteFile(registry, []byte(sources), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	a.env = append([]string{
 		"SIEM_INSTALL_DESIGN_EPS=5",
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
@@ -56,7 +46,6 @@ func newAllTargets(t *testing.T, extra ...string) allTargets {
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
 		"SIEM_INGEST_TLS_KEY=" + server.KeyFile,
 		"SIEM_INGEST_CLIENT_CA=" + a.pki.CAFile,
-		"SIEM_INGEST_REGISTRY_FILE=" + registry,
 		"SIEM_STATE_DIR=" + t.TempDir(),
 		"SIEM_ALERTCASE_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_ALERTCASE_API_TOKEN=" + apiToken,
@@ -117,10 +106,10 @@ func listAlerts(t *testing.T, addr string) int {
 	return resp.StatusCode
 }
 
-// PostgreSQL chết lúc khởi động: tiến trình không thoát, nói postgres "down", cửa nhận vẫn nhận log,
-// REST cảnh báo trả 503. /readyz 503 chờ "snapshot" vì máy này chưa có bản chụp nguồn nào trên đĩa
-// (LLD 03 mục 6). PostgreSQL sống lại thì alert-case tự kiểm kho rồi phục vụ, và bản chụp đọc được,
-// không cần khởi động lại (LLD 02 mục 3.11).
+// PostgreSQL chết lúc khởi động: tiến trình không thoát, nói postgres "down", REST cảnh báo trả 503.
+// Máy này chưa có bản chụp nguồn nào trên đĩa, nên /readyz 503 chờ "snapshot" và cửa syslog đóng kết
+// nối với lý do "unsure" thay vì nhận bừa (LLD 03 mục 6). PostgreSQL sống lại thì alert-case tự kiểm
+// kho rồi phục vụ, bản chụp đọc được và log được nhận, không cần khởi động lại (LLD 02 mục 3.11).
 func TestReadyz_PostgresDownAtStart(t *testing.T) {
 	t.Parallel()
 	db := testkit.MigratedPostgres(t)
@@ -138,6 +127,7 @@ func TestReadyz_PostgresDownAtStart(t *testing.T) {
 		"SIEM_CLICKHOUSE_ADDR="+strings.Join(testkit.ClickHouseAddr(), ","),
 		"SIEM_POSTGRES_DSN="+dsn,
 		"SIEM_ALERTCASE_POSTGRES_DSN="+dsn)
+	seedCert(t, db, "web-01", a.web)
 	adm, logs, stop := a.run(t)
 
 	waitUntil(t, `/readyz 503 chờ "snapshot" với postgres "down"`, func() bool {
@@ -152,14 +142,11 @@ func TestReadyz_PostgresDownAtStart(t *testing.T) {
 	if code := listAlerts(t, api); code != http.StatusServiceUnavailable {
 		t.Errorf("GET /v1/alerts khi PostgreSQL chưa kiểm = %d, muốn 503", code)
 	}
-	conn := dialSyslog(t, logValue(logs, "syslog tls listening", "addr"), a.pki, a.web)
-	for i := range 3 {
-		line := "<86>1 2026-12-24T10:00:00Z web-01 sshd 100 - - Failed password for root from 10.0.0." + strconv.Itoa(i) + " port 22 ssh2\n"
-		if _, err := io.WriteString(conn, line); err != nil {
-			t.Fatalf("gửi log: %v", err)
-		}
+	syslog := logValue(logs, "syslog tls listening", "addr")
+	wantClosed(t, dialSyslog(t, syslog, a.pki, a.web))
+	if _, body := adm.get("/metrics"); !strings.Contains(body, `siem_ingest_auth_rejected_total{door="syslog",reason="unsure"} 1`) {
+		t.Errorf("số đo từ chối:\n%s", grep(body, "siem_ingest_auth_rejected_total"))
 	}
-	waitUntil(t, "3 bản ghi vào ingest.raw khi PostgreSQL chết", func() bool { return endOffsets(t, names.IngestRaw) == 3 })
 
 	postgres.Restore()
 	waitUntil(t, `/readyz 200 và postgres "up" trở lại`, func() bool {
@@ -169,6 +156,11 @@ func TestReadyz_PostgresDownAtStart(t *testing.T) {
 	if code := listAlerts(t, api); code != http.StatusOK {
 		t.Errorf("GET /v1/alerts sau khi PostgreSQL sống lại = %d, muốn 200", code)
 	}
+	conn := dialSyslog(t, syslog, a.pki, a.web)
+	for i := range 3 {
+		sendLine(t, conn, i)
+	}
+	waitUntil(t, "3 bản ghi vào ingest.raw", func() bool { return endOffsets(t, names.IngestRaw) == 3 })
 	if err := stop(); err != nil {
 		t.Errorf("Run khi tắt = %v, muốn nil", err)
 	}

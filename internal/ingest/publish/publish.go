@@ -70,8 +70,8 @@ type Publisher struct {
 
 	// mu bảo vệ các trường dưới và mọi trường của queue.
 	mu sync.Mutex
-	// sources giữ hàng đợi của từng nguồn đã từng gửi. Số nguồn bị Registry giới hạn nên map
-	// không lớn mãi.
+	// sources giữ hàng đợi của từng nguồn đã từng gửi. Bảng nguồn có trần 10.000 dòng và không nguồn
+	// nào bị xoá, nên map không lớn mãi.
 	sources map[string]*queue
 	// used là tổng byte đang chờ Kafka xác nhận của mọi nguồn.
 	used int64
@@ -316,7 +316,7 @@ func (c *AckCounter) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-// metrics là các số đo của cửa ghi. Nhãn source bị Registry giới hạn số giá trị.
+// metrics là các số đo của cửa ghi. Nhãn source bị trần số nguồn của bảng nguồn giới hạn.
 type metrics struct {
 	records       *prometheus.CounterVec
 	bytes         prometheus.Counter

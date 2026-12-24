@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sinh CA lab và chứng chỉ mẫu cho mTLS: một chứng chỉ server cho cửa nhận và chứng chỉ client
-# cho hai nguồn mẫu web-01, db-01 (một chứng chỉ mỗi nguồn). In vân tay SHA-256 và viết tệp nguồn
-# vào deploy/lab/certs/registry.yaml, để chạy target ingest trên lab không phải dán tay.
+# cho hai nguồn mẫu web-01, db-01 (một chứng chỉ mỗi nguồn). Cuối cùng in các lệnh khai hai nguồn đó
+# vào PostgreSQL của lab, vì cửa nhận tra chứng chỉ ở bảng nguồn.
 #
 # Khoá CA lab nằm trong tệp cục bộ, bị gitignore: chấp nhận cho lab, là nợ TD-07
 # (trả ở 7.7 bằng dịch vụ ký riêng). Chạy lại thì giữ CA cũ, chỉ sinh chứng chỉ còn thiếu,
@@ -45,37 +45,18 @@ issue() {
 }
 
 issue "$dir/ingest" "/O=siem-go lab/CN=ingest.lab" serverAuth "DNS:localhost,DNS:ingest.lab,IP:127.0.0.1"
-# Nguồn KHÔNG đọc từ subject (ADR-0023): tệp nguồn tra theo vân tay. Subject chỉ giúp người đọc
+# Nguồn KHÔNG đọc từ subject (ADR-0023): bảng nguồn tra theo vân tay. Subject chỉ giúp người đọc
 # nhận ra chứng chỉ.
 issue "$dir/sources/web-01" "/O=siem-go lab/CN=web-01" clientAuth
 issue "$dir/sources/db-01" "/O=siem-go lab/CN=db-01" clientAuth
 
-fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f'; }
-web_fp=$(fingerprint "$dir/sources/web-01.crt")
-db_fp=$(fingerprint "$dir/sources/db-01.crt")
-echo "cert_fingerprint_sha256 của web-01: $web_fp"
-echo "cert_fingerprint_sha256 của db-01: $db_fp"
+cat <<EOF
 
-# Viết lại mỗi lần chạy: vân tay luôn khớp chứng chỉ đang có.
-cat >"$dir/registry.yaml" <<YAML
-# Tệp nguồn của lab (TD-01), sinh bởi make lab-certs; không sửa tay.
-storage_classes:
-  - {storage_class: 0, name: thuong, retention_days: 30}
-  - {storage_class: 1, name: on-ao, retention_days: 7}
-sources:
-  - source_id: web-01
-    kind: linux-syslog
-    allowed_channels: [syslog_tls]
-    parser: sshd
-    timezone: Asia/Ho_Chi_Minh
-    storage_class: 0
-    cert_fingerprint_sha256: "$web_fp"
-  - source_id: db-01
-    kind: linux-syslog
-    allowed_channels: [syslog_tls]
-    parser: sshd
-    timezone: UTC
-    storage_class: 1
-    cert_fingerprint_sha256: "$db_fp"
-YAML
-echo "đã viết: $dir/registry.yaml"
+Khai hai nguồn mẫu vào lab (một lần, sau make lab-up):
+
+  eval "\$(make -s lab-env)"
+  go run ./cmd/siemctl source create web-01 -parser sshd -tz Asia/Ho_Chi_Minh
+  go run ./cmd/siemctl source cert add web-01 -file $dir/sources/web-01.crt
+  go run ./cmd/siemctl source create db-01 -parser sshd
+  go run ./cmd/siemctl source cert add db-01 -file $dir/sources/db-01.crt
+EOF

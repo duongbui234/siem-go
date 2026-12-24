@@ -33,7 +33,7 @@ const (
 	KeyConnection  = "connection_id" // UUIDv7 của một kết nối syslog, cùng giá trị trong bản ghi
 	KeyRecordIndex = "record_index"  // thứ tự của bản ghi trên kết nối, đếm từ 0
 	KeyReason      = "reason"        // lý do từ chối, cùng giá trị với nhãn reason của metric
-	KeyFingerprint = "fingerprint"   // vân tay SHA-256 của chứng chỉ, không phải bí mật
+	KeyIdentity    = "identity"      // 12 ký tự hex đầu SHA-256 của token hay chứng chỉ, không phải bí mật
 	KeyFile        = "file"          // tệp migration vừa áp hay gỡ (siemctl migrate)
 	KeyRequestID   = "request_id"    // mã yêu cầu REST, cùng giá trị với header X-Request-Id
 	KeyStatus      = "status"        // mã trạng thái HTTP của phản hồi
@@ -49,6 +49,7 @@ const (
 	KeyNote        = "note"     // câu người vận hành cần biết về cách cài này
 	KeyEnvVars     = "env_vars" // tên biến môi trường, không bao giờ giá trị
 	KeySnapshot    = "snapshot" // tên bản chụp, ví dụ sources
+	KeyLine        = "line"     // số dòng trong một tệp, đếm từ 1
 )
 
 const redacted = "[redacted]"

@@ -7,12 +7,14 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
-	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,6 +28,7 @@ import (
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/ingest"
+	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -36,14 +39,59 @@ import (
 // Bản ghi do test tự sinh theo dạng RFC 5424 của loggen. Đường đi hết từ syslog tới kho thử ở
 // internal/e2e.
 
-// source là một dòng của tệp nguồn trong test.
+// source là một nguồn của bài cùng chứng chỉ của nó.
 type source struct {
 	id   string
 	cert testkit.Pair
 }
 
+// answer là câu trả lời của directory về một chứng chỉ.
+type answer struct {
+	source  string
+	verdict identity.Verdict
+}
+
+// directory là identity.Directory của bài, thay cho bản chụp: chứng chỉ nào thuộc nguồn nào, và bài
+// đổi được câu trả lời khi kết nối đang mở. Chứng chỉ không khai là Unknown.
+type directory struct {
+	mu      sync.Mutex
+	answers map[[32]byte]answer
+}
+
+// fingerprint đổi vân tay hex của cert thành mã băm mà cửa nhận hỏi.
+func fingerprint(t *testing.T, cert testkit.Pair) [32]byte {
+	t.Helper()
+	b, err := hex.DecodeString(cert.Fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return [32]byte(b)
+}
+
+// set đổi câu trả lời về chứng chỉ có mã băm sum.
+func (d *directory) set(sum [32]byte, a answer) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.answers[sum] = a
+}
+
+// Lookup thực hiện identity.Directory. Cửa syslog chỉ được hỏi loại chứng chỉ.
+func (d *directory) Lookup(k identity.Kind, sum [32]byte) (string, identity.Verdict) {
+	if k != identity.KindCert {
+		return "", identity.Revoked
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	a, ok := d.answers[sum]
+	if !ok {
+		return "", identity.Unknown
+	}
+	return a.source, a.verdict
+}
+
 type gateway struct {
 	*ingest.Gateway
+	dir  *directory
 	reg  *prometheus.Registry
 	addr string
 	ca   string // CA của chứng chỉ máy chủ, cho client
@@ -81,15 +129,9 @@ var testInstall = uuid.MustParse("6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10")
 // startGateway chạy gateway ghi vào o.topic, dừng và đóng khi test xong.
 func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) *gateway {
 	t.Helper()
-	var y strings.Builder
-	y.WriteString("storage_classes:\n  - {storage_class: 0, name: thuong, retention_days: 30}\nsources:\n")
-	for _, s := range sources {
-		fmt.Fprintf(&y, "  - {source_id: %s, kind: linux-syslog, allowed_channels: [syslog_tls], parser: sshd, storage_class: 0, cert_fingerprint_sha256: %q}\n",
-			s.id, s.cert.Fingerprint)
-	}
-	registry := filepath.Join(t.TempDir(), "registry.yaml")
-	if err := os.WriteFile(registry, []byte(y.String()), 0o600); err != nil {
-		t.Fatal(err)
+	dir := &directory{answers: map[[32]byte]answer{}}
+	for _, src := range sources {
+		dir.set(fingerprint(t, src.cert), answer{source: src.id, verdict: identity.Known})
 	}
 	server := pki.Server(t)
 	if o.brokers == nil {
@@ -97,18 +139,18 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	}
 	cfg := config.Ingest{
 		SyslogTLSAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
-		RegistryFile: registry, QueueBytes: o.queueBytes, TotalQueueBytes: o.totalBytes, GatewayID: "gw-test",
+		QueueBytes: o.queueBytes, TotalQueueBytes: o.totalBytes, GatewayID: "gw-test",
 	}
 	reg := prometheus.NewRegistry()
 	log := slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelDebug}))
-	gw, err := ingest.New(t.Context(), cfg, testInstall, kafkax.Config{Brokers: o.brokers, ClientID: "ingest"}, o.topic, log, reg)
+	gw, err := ingest.New(t.Context(), cfg, testInstall, kafkax.Config{Brokers: o.brokers, ClientID: "ingest"}, o.topic, dir, log, reg)
 	if err != nil {
 		t.Fatalf("ingest.New: %v", err)
 	}
 	ready := make(chan struct{})
 	probe := health.NewChecker(func() { close(ready) }).Probe("ingest")
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &gateway{Gateway: gw, reg: reg, ca: pki.CAFile, finished: make(chan struct{})}
+	g := &gateway{Gateway: gw, dir: dir, reg: reg, ca: pki.CAFile, finished: make(chan struct{})}
 	go func() {
 		defer close(g.finished)
 		g.runErr = gw.Run(ctx, probe)
@@ -497,6 +539,70 @@ func TestIngest_NoisySourceDoesNotBlockOthers_INV10(t *testing.T) {
 	}
 }
 
+// wantClosed đòi gateway đóng kết nối trong 10 giây.
+func wantClosed(t *testing.T, conn *tls.Conn) {
+	t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := conn.Read(make([]byte, 1))
+	if err == nil {
+		t.Fatal("kết nối vẫn mở, muốn bị gateway đóng")
+	}
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		t.Fatal("gateway không đóng kết nối sau 10 s")
+	}
+}
+
+// Câu trả lời về chứng chỉ đổi khi kết nối đang mở: bản ghi kế tiếp KHÔNG được nhận và kết nối bị
+// đóng (INV-09). Bản ghi đã nhận trước đó vẫn nằm trong ingest.raw.
+func TestSyslog_RevokedCertClosesOpenConn_INV09(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		now    answer
+		reason string
+	}{
+		{name: "thu hồi", now: answer{verdict: identity.Revoked}, reason: "revoked"},
+		{name: "chặn khẩn", now: answer{verdict: identity.Blocked}, reason: "blocked"},
+		{name: "không còn kết luận được", now: answer{verdict: identity.Unsure}, reason: "unsure"},
+		{name: "chứng chỉ sang nguồn khác", now: answer{source: "db-01", verdict: identity.Known}, reason: "revoked"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			topic := testkit.Topic(t, 1)
+			pki := testkit.NewPKI(t)
+			web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
+			gw := startGateway(t, pki, options{topic: topic}, source{"web-01", web})
+			conn, err := gw.dial(t, &web)
+			if err != nil {
+				t.Fatalf("dial web-01: %v", err)
+			}
+			if _, err := conn.Write(octet(syslog("web-01", 0, 0))); err != nil {
+				t.Fatalf("gửi: %v", err)
+			}
+			gw.waitAcked(t, "web-01", 1, 30*time.Second)
+
+			gw.dir.set(fingerprint(t, web), tt.now)
+			if _, err := conn.Write(octet(syslog("web-01", 1, 0))); err != nil {
+				t.Fatalf("gửi: %v", err)
+			}
+			wantClosed(t, conn)
+			if got := gw.metric(t, "siem_ingest_auth_rejected_total", map[string]string{"door": "syslog", "reason": tt.reason}); got != 1 {
+				t.Errorf("siem_ingest_auth_rejected_total{reason=%q} = %v, muốn 1", tt.reason, got)
+			}
+			// consume đọc đúng một bản ghi rồi chờ thêm: bản thứ hai mà lọt thì lộ ra ở đây.
+			if r := decode(t, consume(t, topic, 1)[0]); r.GetRecordIndex() != 0 || r.GetSourceId() != "web-01" {
+				t.Errorf("bản ghi trong topic: index %d của %q, muốn 0 của web-01", r.GetRecordIndex(), r.GetSourceId())
+			}
+			if got := gw.acked("web-01") + gw.acked("db-01"); got != 1 {
+				t.Errorf("đã nhận %d bản ghi, muốn 1", got)
+			}
+		})
+	}
+}
+
 // waitFor thăm dò ok tới khi đúng, có hạn 30 s; what là điều đang chờ, dùng trong lỗi.
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
@@ -519,42 +625,39 @@ func TestGateway_RejectsCertificates(t *testing.T) {
 	expired := pki.Client(t, "expired", time.Now().Add(-time.Hour))
 	stranger := pki.Client(t, "stranger", time.Now().Add(24*time.Hour))
 	other := foreign.Client(t, "foreign", time.Now().Add(24*time.Hour))
-	// expired và foreign có trong Registry: bị chặn ở bắt tay, không phải ở tra cứu.
+	revoked := pki.Client(t, "revoked", time.Now().Add(24*time.Hour))
+	unsure := pki.Client(t, "unsure", time.Now().Add(24*time.Hour))
+	// expired và foreign được directory coi là còn dùng: chúng bị chặn ở bắt tay, không phải ở tra cứu.
 	gw := startGateway(t, pki, options{topic: topic}, source{"web-01", expired}, source{"web-02", other})
+	gw.dir.set(fingerprint(t, revoked), answer{source: "web-03", verdict: identity.Revoked})
+	gw.dir.set(fingerprint(t, unsure), answer{verdict: identity.Unsure})
 
+	const tlsLayer, identityLayer = "siem_ingest_rejected_total", "siem_ingest_auth_rejected_total"
 	tests := []struct {
 		name   string
 		client *testkit.Pair
+		metric string
 		reason string
 	}{
-		{name: "chứng chỉ hết hạn", client: &expired, reason: "tls_handshake"},
-		{name: "chứng chỉ do CA khác ký", client: &other, reason: "tls_handshake"},
-		{name: "không có chứng chỉ", client: nil, reason: "tls_handshake"},
-		{name: "chứng chỉ hợp lệ nhưng không có trong tệp nguồn", client: &stranger, reason: "unknown_identity"},
+		{name: "chứng chỉ hết hạn", client: &expired, metric: tlsLayer, reason: "tls_handshake"},
+		{name: "chứng chỉ do CA khác ký", client: &other, metric: tlsLayer, reason: "tls_handshake"},
+		{name: "không có chứng chỉ", client: nil, metric: tlsLayer, reason: "tls_handshake"},
+		{name: "chứng chỉ hợp lệ nhưng không thuộc nguồn nào", client: &stranger, metric: identityLayer, reason: "unknown"},
+		{name: "chứng chỉ đã thu hồi", client: &revoked, metric: identityLayer, reason: "revoked"},
+		{name: "chưa có bảng nguồn để kết luận", client: &unsure, metric: identityLayer, reason: "unsure"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			before := gw.metric(t, "siem_ingest_rejected_total", map[string]string{"reason": tt.reason})
+			labels := map[string]string{"reason": tt.reason}
+			before := gw.metric(t, tt.metric, labels)
 			conn, err := gw.dial(t, tt.client)
 			if err == nil {
 				// TLS 1.3: client xong bắt tay trước khi máy chủ kiểm chứng chỉ client;
 				// từ chối hiện ra ở lần đọc kế tiếp.
 				_, _ = conn.Write(octet(syslog("web-01", 0, 0)))
-				_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-				if _, err = conn.Read(make([]byte, 1)); err == nil {
-					t.Fatal("kết nối vẫn mở, muốn bị gateway đóng")
-				}
-				if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
-					t.Fatal("gateway không đóng kết nối sau 10 s")
-				}
+				wantClosed(t, conn)
 			}
-			deadline := time.Now().Add(5 * time.Second)
-			for gw.metric(t, "siem_ingest_rejected_total", map[string]string{"reason": tt.reason}) != before+1 {
-				if time.Now().After(deadline) {
-					t.Fatalf("siem_ingest_rejected_total{reason=%q} không tăng", tt.reason)
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
+			waitFor(t, tt.metric+" tăng", func() bool { return gw.metric(t, tt.metric, labels) == before+1 })
 		})
 	}
 	if diff := cmp.Diff(0, len(gw.Counter().Snapshot())); diff != "" {

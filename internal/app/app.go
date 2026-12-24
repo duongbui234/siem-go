@@ -28,8 +28,6 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
-	"github.com/duongbui234/siem-go/internal/snapshot"
-	"github.com/duongbui234/siem-go/internal/source"
 )
 
 // version là phiên bản của bản build, đặt bằng -ldflags "-X …/internal/app.version=v0.1.0".
@@ -75,8 +73,8 @@ type Deps struct {
 	KafkaDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// ready đóng khi Guard đã kiểm xong topic; nil khi không target nào dùng Kafka.
 	ready <-chan struct{}
-	// sources là bản chụp nguồn của tiến trình; nil khi không target nào cần.
-	sources *snapshot.Holder[source.Table]
+	// sources là bản chụp nguồn và tệp chặn khẩn của tiến trình; nil khi không target nào cần.
+	sources *sourceSnapshot
 }
 
 // Kafka trả cấu hình client Kafka của một target, clientID là tên target hiện ở log của broker.
@@ -240,7 +238,7 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 			return err
 		}
 		defer sources.close() // sau p.run: mọi target và vòng làm mới đã dừng
-		deps.sources = sources.holder
+		deps.sources = sources
 	}
 	if err := p.create(ctx, selected, deps); err != nil {
 		return err
