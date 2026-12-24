@@ -1,8 +1,8 @@
-// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Hai nhóm lệnh:
+// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Ba nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
-// (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source create|update|list` quản nguồn log
-// (LLD 03 mục 3.2). migrate đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ
-// lấy từ biến môi trường của riêng siemctl.
+// (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
+// chúng, `siemctl token ...` quản token (LLD 03 mục 3.2). migrate đọc cùng mục cấu hình với siem-go
+// (config.Load); mật khẩu quản trị chỉ lấy từ biến môi trường của riêng siemctl.
 package siemctl
 
 import (
@@ -25,6 +25,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb/pgmigrate"
+	"github.com/duongbui234/siem-go/internal/source"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chmigrate"
 	"github.com/duongbui234/siem-go/migrations"
@@ -33,7 +34,13 @@ import (
 const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl source create <name> -parser <parser> [-tz <timezone>] [-class <class>]
        siemctl source update <name> [-parser <parser>] [-tz <timezone>] [-class <class>]
-       siemctl source list`
+       siemctl source list
+       siemctl source cert add <name> -file <pem>
+       siemctl source cert list
+       siemctl source cert revoke <id>
+       siemctl token create <name>
+       siemctl token list
+       siemctl token revoke <id>`
 
 // installLock là khoá advisory của PostgreSQL mà `migrate up` giữ trong lúc đọc rồi ghi mã bản cài.
 // Không có nó, hai lệnh chạy cùng lúc trên bản cài mới sinh hai mã và ghi cả hai vào kho.
@@ -79,6 +86,8 @@ func Run(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 			return runMigrate(ctx, args[1:], env, out, errOut)
 		case "source":
 			return runSource(ctx, args[1:], env, out, errOut)
+		case "token":
+			return runIdentity(ctx, source.KindToken, args[1:], env, out, errOut)
 		}
 	}
 	return &UsageError{Err: errors.New(usage)}

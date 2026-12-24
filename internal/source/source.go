@@ -1,6 +1,6 @@
 // Package source giữ nguồn log trong PostgreSQL (LLD 03 mục 3.2): tên nguồn, parser, múi giờ, lớp
-// thời hạn, và số phiên bản mà mỗi lần ghi làm tăng. Đây là nơi duy nhất viết SQL cho các bảng
-// nguồn: siemctl ghi qua Store, tiến trình sẽ đọc chúng qua bản chụp.
+// thời hạn, danh tính kết nối (token, chứng chỉ), và số phiên bản mà mỗi lần ghi làm tăng. Đây là nơi
+// duy nhất viết SQL cho các bảng nguồn: siemctl ghi qua Store, tiến trình sẽ đọc chúng qua bản chụp.
 //
 // Ghi cần tài khoản quản trị. Role siem_app của tiến trình chỉ đọc được các bảng này (T-05).
 package source
@@ -26,14 +26,21 @@ const MaxSources = 10000
 
 // Lỗi canh gác của Store. Người gọi hỏi bằng errors.Is; lỗi trả về luôn bọc thêm ngữ cảnh.
 var (
-	// ErrExists: đã có nguồn mang tên này.
+	// ErrExists: đã có nguồn mang tên này, hay đã có danh tính mang mã băm này.
 	ErrExists = errors.New("already exists")
 	// ErrUnknownSource: không có nguồn mang tên này.
 	ErrUnknownSource = errors.New("unknown source")
-	// ErrTooMany: đã đủ MaxSources nguồn.
+	// ErrTooMany: đã đủ MaxSources nguồn, hay MaxIdentities danh tính.
 	ErrTooMany = errors.New("limit reached")
+	// ErrNotFound: không danh tính nào mở đầu bằng mã đã đưa.
+	ErrNotFound = errors.New("not found")
+	// ErrAmbiguous: nhiều danh tính cùng mở đầu bằng mã đã đưa.
+	ErrAmbiguous = errors.New("ambiguous id")
+	// ErrCommitUnknown: mất liên lạc với PostgreSQL đúng lúc COMMIT, nên giao dịch có thể đã được ghi
+	// hoặc chưa. Người gọi phải nói điều đó ra thay vì báo hỏng như mọi lỗi khác.
+	ErrCommitUnknown = errors.New("commit outcome unknown")
 
-	// Bốn lỗi dưới là giá trị người gọi đưa vào bị từ chối, và khi đó chưa có gì được ghi.
+	// Năm lỗi dưới là giá trị người gọi đưa vào bị từ chối, và khi đó chưa có gì được ghi.
 
 	// ErrBadName: tên nguồn sai dạng hoặc là tên dành riêng.
 	ErrBadName = errors.New("bad source name")
@@ -43,6 +50,8 @@ var (
 	ErrBadTimezone = errors.New("unknown timezone")
 	// ErrUnknownClass: lớp thời hạn chưa được khai trong siem.storage_classes.
 	ErrUnknownClass = errors.New("storage class not declared")
+	// ErrBadID: mã danh tính sai dạng.
+	ErrBadID = errors.New("bad identity id")
 )
 
 // Source là một nguồn log.
@@ -180,18 +189,46 @@ func (s *Store) check(parser, timezone *string, class *int) error {
 //
 // Câu tăng số đứng đầu để khoá dòng config_versions: lệnh ghi thứ hai chờ ở câu này tới khi lệnh
 // trước COMMIT, rồi mới đọc bảng.
+//
+// Viết tay thay cho pgx.BeginFunc để tách lỗi của COMMIT: chỉ ở bước đó mới có chuyện "không biết đã
+// ghi hay chưa", và nó được bọc bằng ErrCommitUnknown.
 func (s *Store) write(ctx context.Context, fn func(pgx.Tx) error) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, "UPDATE siem.config_versions SET version = version + 1 WHERE kind = 'sources'")
-		if err != nil {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	// Sau COMMIT thì Rollback không làm gì. Lỗi của nó không thêm được gì cho lỗi đang trả.
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, "UPDATE siem.config_versions SET version = version + 1 WHERE kind = 'sources'")
+	if err != nil {
+		return err
+	}
+	// Thiếu dòng này (bị xoá tay) thì ghi vẫn chạy nhưng không tiến trình nào biết: báo lỗi.
+	if tag.RowsAffected() != 1 {
+		return errors.New("siem.config_versions has no row for sources")
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		if rolledBack(err) {
 			return err
 		}
-		// Thiếu dòng này (bị xoá tay) thì ghi vẫn chạy nhưng không tiến trình nào biết: báo lỗi.
-		if tag.RowsAffected() != 1 {
-			return errors.New("siem.config_versions has no row for sources")
-		}
-		return fn(tx)
-	})
+		return fmt.Errorf("%w: %w", ErrCommitUnknown, err)
+	}
+	return nil
+}
+
+// rolledBack báo lỗi của COMMIT có chắc nghĩa là chưa ghi gì không. Chắc khi PostgreSQL trả lời bằng
+// lỗi thường (mức ERROR), khi nó đổi COMMIT thành ROLLBACK, hay khi câu lệnh chưa rời máy này. Mọi
+// trường hợp khác (đứt kết nối, hết hạn, lỗi FATAL) coi là không biết: in một token không dùng được
+// vô hại hơn là giấu một token đã được ghi.
+func rolledBack(err error) bool {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return pgErr.SeverityUnlocalized == "ERROR"
+	}
+	return errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err)
 }
 
 // constraintError đổi lỗi ràng buộc của PostgreSQL thành lỗi canh gác của gói, để người gọi không cần
@@ -210,6 +247,10 @@ func constraintError(err error) error {
 			"audit, findings and smoke are reserved", ErrBadName)
 	case "sources_storage_class_fkey":
 		return ErrUnknownClass
+	case "source_identities_pkey":
+		return ErrExists
+	case "source_identities_source_id_fkey":
+		return ErrUnknownSource
 	}
 	return err
 }

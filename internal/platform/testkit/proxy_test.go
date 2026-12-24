@@ -61,6 +61,99 @@ func TestDialer_StallAllAddresses(t *testing.T) {
 	wantRead(t, b, "x")
 }
 
+// CutAt cắt đường đúng lúc client gửi một chuỗi: deliver quyết định dịch vụ có nhận được khúc đó
+// không. Câu trả lời thì không bao giờ về tới client. Bẫy chỉ nổ một lần.
+func TestProxy_CutAt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		deliver bool
+		want    string // mọi byte máy chủ nhận được
+	}{
+		{name: "không giao", want: "một"},
+		{name: "giao rồi cắt", deliver: true, want: "mộtcommit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			addr, received := startRecorder(t)
+			p := testkit.NewProxy(t, addr)
+			conn := dial(t, nil, p.Addr())
+			p.CutAt("commit", tc.deliver)
+			roundTrip(t, conn, "một")
+			if _, err := conn.Write([]byte("commit")); err != nil {
+				t.Fatal(err)
+			}
+			wantClosed(t, conn)
+			if got := received(); got != tc.want {
+				t.Errorf("máy chủ nhận %q, muốn %q", got, tc.want)
+			}
+			roundTrip(t, dial(t, nil, p.Addr()), "commit") // bẫy đã nổ, đường lại thông
+		})
+	}
+}
+
+// startRecorder là máy chủ dội lại cho một kết nối, ghi nhớ mọi byte nhận được từ kết nối ĐẦU TIÊN.
+// received chờ kết nối đó đóng rồi trả các byte.
+func startRecorder(t *testing.T) (addr string, received func() string) {
+	t.Helper()
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		wg    sync.WaitGroup
+		first []byte
+		once  sync.Once
+		done  = make(chan struct{})
+	)
+	serve := func(c net.Conn, record bool) {
+		defer func() { _ = c.Close() }()
+		buf := make([]byte, 1024)
+		for {
+			n, err := c.Read(buf)
+			if record {
+				first = append(first, buf[:n]...)
+			}
+			if n > 0 {
+				_, _ = c.Write(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}
+	wg.Go(func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			record := false
+			once.Do(func() { record = true })
+			wg.Go(func() {
+				serve(c, record)
+				if record {
+					close(done)
+				}
+			})
+		}
+	})
+	t.Cleanup(func() {
+		_ = l.Close()
+		wg.Wait()
+	})
+	return l.Addr().String(), func() string {
+		select {
+		case <-done:
+			return string(first)
+		case <-time.After(5 * time.Second):
+			t.Fatal("kết nối tới máy chủ không đóng")
+			return ""
+		}
+	}
+}
+
 type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // dial nối tới addr bằng f (nil: net.Dialer), đóng khi test xong.

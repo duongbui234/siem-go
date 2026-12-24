@@ -57,6 +57,24 @@ func TestRunUsageErrors(t *testing.T) {
 			name: "source thiếu DSN quản trị", args: []string{"source", "list"},
 			want: "missing environment variables: SIEM_POSTGRES_ADMIN_DSN",
 		},
+		{name: "token không có lệnh con", args: []string{"token"}, want: "usage"},
+		{name: "token lệnh lạ", args: []string{"token", "delete", "web"}, want: "usage"},
+		{name: "token add là lệnh của cert", args: []string{"token", "add", "web"}, want: "usage"},
+		{name: "token create thiếu nguồn", args: []string{"token", "create"}, want: "needs a source name"},
+		{name: "token create thừa đối số", args: []string{"token", "create", "web", "now"}, want: `"now"`},
+		{name: "token revoke thiếu mã", args: []string{"token", "revoke"}, want: "needs an id"},
+		{name: "token revoke hai mã", args: []string{"token", "revoke", "a", "b"}, want: `"b"`},
+		{name: "token list thừa đối số", args: []string{"token", "list", "web"}, want: `"web"`},
+		{
+			name: "token thiếu DSN quản trị", args: []string{"token", "list"},
+			want: "missing environment variables: SIEM_POSTGRES_ADMIN_DSN",
+		},
+		{name: "cert không có lệnh con", args: []string{"source", "cert"}, want: "usage"},
+		{name: "cert add thiếu nguồn", args: []string{"source", "cert", "add", "-file", "x.crt"}, want: "needs a source name"},
+		{name: "cert add thiếu -file", args: []string{"source", "cert", "add", "web"}, want: "needs -file"},
+		{name: "cert add cờ lạ", args: []string{"source", "cert", "add", "web", "-key", "x"}, want: "-key"},
+		{name: "cert add thừa đối số", args: []string{"source", "cert", "add", "web", "-file", "x.crt", "now"}, want: `"now"`},
+		{name: "tệp chứng chỉ được đọc trước khi nối", args: []string{"source", "cert", "add", "web", "-file", "/khong/co.pem"}, want: "read certificate"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

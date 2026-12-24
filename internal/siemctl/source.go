@@ -91,25 +91,40 @@ func (c sourceCommand) newSource() source.Source {
 	return src
 }
 
-// runSource chạy `siemctl source create|update|list` bằng tài khoản quản trị PostgreSQL. Dữ liệu
-// (bảng của list) ra out; lời báo và cảnh báo ra errOut.
-func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) error {
-	cmd, err := parseSourceCommand(args)
-	if err != nil {
-		return &UsageError{Err: err}
-	}
+// adminStore nối PostgreSQL bằng tài khoản quản trị (SIEM_POSTGRES_ADMIN_DSN) và trả Store trên kết
+// nối đó cùng hàm đóng nó. Dùng cho mọi lệnh đọc hay ghi bảng nguồn. Thiếu biến là lỗi dùng sai, trả
+// trước khi nối.
+func adminStore(ctx context.Context, env []string, errOut io.Writer) (*source.Store, func(), error) {
 	dsn := logging.Secret(envVars(env)[config.EnvPostgresAdminDSN])
 	if dsn == "" {
-		return &UsageError{Err: fmt.Errorf("missing environment variables: %s", config.EnvPostgresAdminDSN)}
+		return nil, nil, &UsageError{Err: fmt.Errorf("missing environment variables: %s", config.EnvPostgresAdminDSN)}
 	}
 	warnUnknownEnv(ctx, slog.New(slog.NewTextHandler(errOut, nil)), env)
 	conn, err := connectAdmin(ctx, dsn)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	// WithoutCancel: Ctrl-C vẫn đóng kết nối tử tế.
-	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	store := source.NewStore(conn, normalize.ParserNames())
+	closeStore := func() { _ = conn.Close(context.WithoutCancel(ctx)) }
+	return source.NewStore(conn, normalize.ParserNames()), closeStore, nil
+}
+
+// runSource chạy `siemctl source ...` bằng tài khoản quản trị PostgreSQL. Dữ liệu (bảng của list) ra
+// out; lời báo và cảnh báo ra errOut.
+func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+	// Chứng chỉ của nguồn là danh tính, đi cùng đường với token.
+	if len(args) > 0 && args[0] == "cert" {
+		return runIdentity(ctx, source.KindCert, args[1:], env, out, errOut)
+	}
+	cmd, err := parseSourceCommand(args)
+	if err != nil {
+		return &UsageError{Err: err}
+	}
+	store, closeStore, err := adminStore(ctx, env, errOut)
+	if err != nil {
+		return err
+	}
+	defer closeStore()
 
 	switch cmd.verb {
 	case "create":
@@ -135,7 +150,7 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 // asUsage đổi lỗi "giá trị bị từ chối" của kho thành UsageError (mã thoát 2). Lỗi khác, kể cả nguồn
 // đã có hay không có, giữ mã 1.
 func asUsage(err error) error {
-	for _, rejected := range []error{source.ErrBadName, source.ErrUnknownParser, source.ErrBadTimezone, source.ErrUnknownClass} {
+	for _, rejected := range []error{source.ErrBadName, source.ErrUnknownParser, source.ErrBadTimezone, source.ErrUnknownClass, source.ErrBadID} {
 		if errors.Is(err, rejected) {
 			return &UsageError{Err: err}
 		}

@@ -186,3 +186,83 @@ func TestStore_SourceLimitHoldsUnderConcurrency(t *testing.T) {
 		t.Errorf("bảng có %d nguồn, muốn %d", got, source.MaxSources)
 	}
 }
+
+// TestStore_ConcurrentEditsBumpVersion: nhiều lệnh ghi đủ loại chạy cùng lúc thì mỗi lệnh được một số
+// phiên bản riêng. Mất một số là bản chụp có thể không thấy một thay đổi, ví dụ một lần thu hồi.
+func TestStore_ConcurrentEditsBumpVersion(t *testing.T) {
+	t.Parallel()
+	dsn := testkit.MigratedPostgres(t)
+	pool, err := pgdb.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	store := source.NewStore(pool, parsers)
+	if err := store.CreateSource(t.Context(), bastion); err != nil {
+		t.Fatal(err)
+	}
+	// Mỗi byte là một đợt: một token có sẵn để thu hồi, và một mã băm riêng cho chứng chỉ sắp thêm.
+	rounds := []byte("abcd")
+	for _, b := range rounds {
+		if err := store.AddIdentity(t.Context(), source.KindToken, [32]byte{b}, "bastion"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn := connect(t, dsn)
+	before := count(t, conn, versionQuery)
+
+	tz := "Asia/Tokyo"
+	var writes []func() error
+	for i, b := range rounds {
+		writes = append(writes,
+			func() error {
+				return store.CreateSource(t.Context(), source.Source{ID: "new-" + strconv.Itoa(i), Parser: "sshd", Timezone: "UTC"})
+			},
+			func() error {
+				return store.UpdateSource(t.Context(), "bastion", source.Change{Timezone: &tz})
+			},
+			func() error {
+				return store.AddIdentity(t.Context(), source.KindCert, [32]byte{0xff, b}, "bastion")
+			},
+			func() error {
+				_, err := store.Revoke(t.Context(), source.KindToken, source.ShortID([32]byte{b}))
+				return err
+			})
+	}
+	var wg sync.WaitGroup
+	for _, write := range writes {
+		wg.Go(func() {
+			if err := write(); err != nil {
+				t.Errorf("ghi: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := count(t, conn, versionQuery) - before; got != int64(len(writes)) {
+		t.Errorf("số phiên bản tăng %d sau %d lệnh ghi", got, len(writes))
+	}
+}
+
+// TestStore_IdentityLimit: trần 50.000 danh tính đếm cả dòng đã thu hồi, vì bản chụp đọc cả chúng.
+func TestStore_IdentityLimit(t *testing.T) {
+	t.Parallel()
+	conn := connect(t, testkit.MigratedPostgres(t))
+	store := source.NewStore(conn, parsers)
+	if err := store.CreateSource(t.Context(), bastion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(t.Context(), `INSERT INTO siem.source_identities (sha256, kind, source_id, revoked_at)
+		SELECT sha256(convert_to(g::text, 'UTF8')), 'token', 'bastion', now() FROM generate_series(1, $1::int) g`,
+		source.MaxIdentities-1); err != nil {
+		t.Fatalf("lấp bảng: %v", err)
+	}
+	if err := store.AddIdentity(t.Context(), source.KindToken, [32]byte{1}, "bastion"); err != nil {
+		t.Fatalf("chỗ cuối cùng: %v", err)
+	}
+	if err := store.AddIdentity(t.Context(), source.KindCert, [32]byte{2}, "bastion"); !errors.Is(err, source.ErrTooMany) {
+		t.Errorf("lỗi = %v, muốn ErrTooMany", err)
+	}
+	if got := count(t, conn, "SELECT count(*) FROM siem.source_identities"); got != source.MaxIdentities {
+		t.Errorf("bảng có %d danh tính, muốn %d", got, source.MaxIdentities)
+	}
+}

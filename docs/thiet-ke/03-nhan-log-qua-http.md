@@ -96,11 +96,12 @@ func (s *Store) CreateSource(ctx context.Context, src Source) error             
 func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error            // ErrUnknownSource, ErrUnknownParser, ErrBadTimezone, ErrUnknownClass
 func (s *Store) Sources(ctx context.Context) ([]Source, error)                          // xếp theo tên
 func (s *Store) AddIdentity(ctx context.Context, k Kind, sum [32]byte, id string) error // ErrUnknownSource, ErrExists, ErrTooMany
-func (s *Store) Revoke(ctx context.Context, k Kind, shortID string) (Identity, error)   // ErrNotFound, ErrAmbiguous
+func (s *Store) Identities(ctx context.Context, k Kind) ([]Identity, error)             // cả dòng đã thu hồi; xếp theo nguồn, lúc tạo
+func (s *Store) Revoke(ctx context.Context, k Kind, shortID string) (Identity, error)   // ErrBadID, ErrNotFound, ErrAmbiguous
 func (s *Store) Confirm(ctx context.Context) (Counts, error)
 ```
 
-Bốn lỗi giá trị bị từ chối là `ErrBadName`, `ErrUnknownParser`, `ErrBadTimezone`, `ErrUnknownClass`. Múi giờ `Local` và `localtime` cũng bị từ chối: chúng đổi theo máy đang chạy.
+Lỗi giá trị bị từ chối là `ErrBadName`, `ErrUnknownParser`, `ErrBadTimezone`, `ErrUnknownClass`, và `ErrBadID` (mã danh tính không phải 12 tới 64 ký tự hex). Múi giờ `Local` và `localtime` cũng bị từ chối: chúng đổi theo máy đang chạy. Mọi hàm ghi trả thêm `ErrCommitUnknown` khi mất liên lạc đúng lúc `COMMIT`: không chắc đã ghi hay chưa. "Chắc chưa ghi" chỉ khi PostgreSQL trả lỗi mức `ERROR`, đổi `COMMIT` thành `ROLLBACK`, hay câu lệnh chưa rời máy.
 
 Mỗi hàm ghi là một giao dịch, và **câu đầu tiên** của giao dịch là tăng số phiên bản. Câu đó khoá dòng `config_versions`, nên hai lệnh chạy cùng lúc xếp hàng: không mất số nào, và lệnh đếm trần rồi mới chèn không bị chen ngang. Thiếu dòng `config_versions` thì không ghi gì.
 
@@ -123,7 +124,7 @@ siemctl token create bastion
 | `source list`, `token list`, `source cert list` | `token list` hiện mã 12 ký tự, nguồn, ngày tạo, ngày thu hồi |
 | `source cert add <nguồn> -file <PEM>` | Lấy chứng chỉ đầu tiên của tệp. Tệp chứa khoá riêng thì từ chối, kèm lời nhắc đưa nhầm tệp |
 | `token create <nguồn>` | Token ra stdout đúng một lần |
-| `token revoke <mã>`, `source cert revoke <mã>` | Đặt `revoked_at`, không xoá dòng. Hai danh tính trùng 12 ký tự đầu: lỗi, in cả hai mã đầy đủ và nhận mã dài hơn |
+| `token revoke <mã>`, `source cert revoke <mã>` | Đặt `revoked_at`, không xoá dòng; thu hồi lần nữa giữ thời điểm đầu. Mã nhận 12 tới 64 ký tự hex, chỉ khớp đúng loại. Hai danh tính trùng 12 ký tự đầu: lỗi, in cả hai mã đầy đủ và nhận mã dài hơn |
 | `source confirm` | Mục 3.3 |
 | `token block --local <mã>`, `unblock --local`, và cặp tương tự ở `source cert` | Sửa tệp chặn khẩn trong `state_dir`, không cần PostgreSQL. Mục 3.6 |
 

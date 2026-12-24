@@ -1,5 +1,7 @@
 # Bài 02. Lỗi canh gác, giao dịch giữ khoá, và đọc lỗi của PostgreSQL
 
+> Ticket 03 đổi `write` từ `pgx.BeginFunc` sang tự gọi `Begin` và `Commit`, để tách được lỗi của `COMMIT` ([bài 03](03-ngau-nhien-va-bam.md)). Thứ tự các câu lệnh không đổi.
+
 ## 1. Ticket này làm gì
 
 Nguồn log giờ tạo, sửa và xem được bằng `siemctl source`, dữ liệu nằm trong bốn bảng PostgreSQL mới. Chưa tiến trình nào đọc chúng. Gói mới [internal/source](../../../internal/source/source.go) là nơi duy nhất viết SQL lên các bảng đó.
@@ -56,14 +58,17 @@ Sau đó `runSource` nối PostgreSQL, tạo `Store` với ba parser `[sshd sysl
 `check(&src.Parser, &src.Timezone, &src.StorageClass)` trả `nil`: cả ba hợp lệ. `CreateSource` gọi `write` với một hàm `fn`, và `write` mở giao dịch:
 
 ```go
-return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {                        // BEGIN
-	tag, err := tx.Exec(ctx, "UPDATE siem.config_versions SET version = version + 1 WHERE kind = 'sources'")
-	// version 1 → 2, chưa commit; dòng này bị khoá tới hết giao dịch
-	// …
-	if tag.RowsAffected() != 1 {                                               // 1 → không vào
-	// …
-	return fn(tx)
-})
+tx, err := s.db.Begin(ctx)                                                     // BEGIN
+// …
+defer func() { _ = tx.Rollback(ctx) }()                                        // chạy khi write trả về
+tag, err := tx.Exec(ctx, "UPDATE siem.config_versions SET version = version + 1 WHERE kind = 'sources'")
+// version 1 → 2, chưa commit; dòng này bị khoá tới hết giao dịch
+// …
+if tag.RowsAffected() != 1 {                                                   // 1 → không vào
+// …
+if err := fn(tx); err != nil {                                                 // fn lỗi → vào, trả err
+	return err
+}
 ```
 
 ```go
@@ -82,7 +87,7 @@ _, err := tx.Exec(ctx,
 return err
 ```
 
-`fn` trả lỗi nên `BeginFunc` gọi `ROLLBACK`: số phiên bản trở về 1. Không có gì được ghi.
+`fn` trả lỗi nên `write` trả về trước `Commit`, và `defer` gọi `ROLLBACK`: số phiên bản trở về 1. Không có gì được ghi.
 
 **Bước 3, đổi lỗi** (`constraintError`):
 
@@ -105,7 +110,7 @@ return fmt.Errorf("create source %q: %w", src.ID, constraintError(err))
 
 ## 3. Khái niệm Go mới
 
-`errors.Is` và `%w` đã nói ở [bài 19 của giai đoạn 0](../giai-doan-0/19-loi-canh-gac.md), `errors.As` ở [bài 09](../giai-doan-0/09-protobuf-va-zero-value.md), `pgx.BeginFunc` ở [bài 13](../giai-doan-0/13-giao-dich-pgx.md). Bài này ghép chúng lại.
+`errors.Is` và `%w` đã nói ở [bài 19 của giai đoạn 0](../giai-doan-0/19-loi-canh-gac.md), `errors.As` ở [bài 09](../giai-doan-0/09-protobuf-va-zero-value.md), giao dịch pgx ở [bài 13](../giai-doan-0/13-giao-dich-pgx.md). Bài này ghép chúng lại.
 
 ### Đổi lỗi ở biên của gói
 

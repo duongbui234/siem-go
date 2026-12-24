@@ -1,9 +1,11 @@
 package testkit
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -15,6 +17,9 @@ import (
 //     (ClickHouse, PostgreSQL).
 //   - Dialer: thay cách quay số của client. Cần cho Kafka, vì client hỏi metadata xong là nối thẳng
 //     tới địa chỉ broker quảng bá, không qua proxy nào.
+//
+// Ngoài ba trạng thái, CutAt đặt một bẫy nổ đúng lúc client gửi một chuỗi, cho những lỗi phải rơi vào
+// giữa hai câu lệnh mà công tắc bấm tay không trúng được.
 //
 // Cả hai đều chèn một kết nối TCP thật ở giữa chứ không bọc net.Conn, nên hạn đọc ghi và Close
 // của client chạy đúng như khi mạng thật bị nghẽn.
@@ -40,7 +45,14 @@ type Gate struct {
 	changed   chan struct{} // đóng rồi thay mới mỗi lần đổi mode, để goroutine đang chờ thức dậy
 	conns     map[net.Conn]struct{}
 	listeners []net.Listener
-	closed    bool // đã dọn: không mở thêm cổng
+	closed    bool  // đã dọn: không mở thêm cổng
+	trap      *trap // bẫy đang chờ; nil là không có
+}
+
+// trap là bẫy một lần của CutAt.
+type trap struct {
+	pattern []byte
+	deliver bool // khúc chứa pattern vẫn tới dịch vụ; chỉ câu trả lời bị bỏ
 }
 
 // newGate trả công tắc đang thông và đăng ký dọn nó khi test xong.
@@ -60,6 +72,28 @@ func (g *Gate) Stall() { g.set(gateStall) }
 // Restore cho byte đi lại. Byte bị giữ lúc nghẽn đi tiếp; kết nối đã bị cắt thì không sống lại,
 // client phải nối mới.
 func (g *Gate) Restore() { g.set(gatePass) }
+
+// CutAt cắt kết nối đầu tiên mà client gửi một khúc chứa pattern, một lần duy nhất; kết nối khác và
+// kết nối sau đó không bị gì. deliver false thì dịch vụ không nhận khúc đó, như mạng đứt trước khi
+// yêu cầu tới nơi. deliver true thì dịch vụ nhận đủ và làm xong, nhưng câu trả lời không về tới
+// client, như mạng đứt đúng lúc chờ trả lời. pattern phải nằm gọn trong một lần ghi của client.
+func (g *Gate) CutAt(pattern string, deliver bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.trap = &trap{pattern: []byte(pattern), deliver: deliver}
+}
+
+// spring trả bẫy nếu chunk làm nó nổ, và gỡ nó; không thì trả nil.
+func (g *Gate) spring(chunk []byte) *trap {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.trap == nil || !bytes.Contains(chunk, g.trap.pattern) {
+		return nil
+	}
+	t := g.trap
+	g.trap = nil
+	return t
+}
 
 // set đổi mode và đánh thức mọi goroutine đang chờ; cắt thì đóng luôn các kết nối đang mở.
 func (g *Gate) set(m gateMode) {
@@ -145,25 +179,37 @@ func (g *Gate) serve(down net.Conn, target string) {
 	}()
 
 	// Một chiều kết thúc thì đóng cả hai để chiều kia thoát; chờ nó xong rồi mới trả về.
+	var dropReply atomic.Bool // bẫy đã nổ với deliver: chiều về không chuyển gì nữa
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		g.copy(up, down)
+		g.copy(up, down, func(chunk []byte) bool {
+			t := g.spring(chunk)
+			if t == nil {
+				return true
+			}
+			// Đặt cờ TRƯỚC khi khúc được ghi sang dịch vụ, nên câu trả lời của nó chắc chắn bị bỏ.
+			dropReply.Store(t.deliver)
+			return t.deliver
+		})
+		// deliver: chiều này còn đọc từ client, và chỉ dừng khi chiều về thấy câu trả lời rồi đóng.
 		_, _ = up.Close(), down.Close()
 	}()
-	g.copy(down, up)
+	// Chiều về nhận câu trả lời nghĩa là dịch vụ đã làm xong yêu cầu; lúc đó mới cắt.
+	g.copy(down, up, func([]byte) bool { return !dropReply.Load() })
 	_, _ = down.Close(), up.Close()
 	<-done
 }
 
 // copy chuyển byte từ src sang dst, đứng lại trước mỗi khúc khi đường đang nghẽn. Khúc đã đọc
-// nhưng chưa ghi nằm trong buf suốt lúc nghẽn, rồi đi tiếp khi khôi phục.
-func (g *Gate) copy(dst, src net.Conn) {
+// nhưng chưa ghi nằm trong buf suốt lúc nghẽn, rồi đi tiếp khi khôi phục. keep trả false thì khúc
+// đó không được chuyển và copy dừng.
+func (g *Gate) copy(dst, src net.Conn, keep func([]byte) bool) {
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
-			if !g.pass() {
+			if !g.pass() || !keep(buf[:n]) {
 				return
 			}
 			if _, werr := dst.Write(buf[:n]); werr != nil {
