@@ -620,4 +620,4 @@ Các chỗ dưới đây không có trong ADR hay kế hoạch. ddevtk chấp nh
 | F | Mỗi lô một dòng log INFO | Truy được từ sự kiện về lô (T-24) | Khoảng 200 byte mỗi lô: 50 lô mỗi giây là gần 0,9 GB mỗi ngày |
 | G | Không cờ nào cho log cũ hơn thời gian giữ của nguồn | Một luật thời gian cho mọi nguồn | Mất cờ `time_suspect` ở log cũ từ thời gian giữ tới 365 ngày |
 
-**Còn một câu về cách làm, chưa có trả lời riêng:** viết LLD 04 (truy vấn, cảnh báo, luật, bộ giết) khi nửa này gần xong, thay vì viết ngay. Được: thiết kế nửa sau dựa trên mã thật. Mất: tới lúc đó chưa biết chắc có gì ở nửa sau buộc phải sửa nửa đầu; chỗ dễ đụng nhất là các cột của kho, và ticket 11 đã thêm hai cột mà nửa sau cần.
+**Cách làm, ddevtk đồng ý ngày 24/12/2026:** viết LLD 04 (truy vấn, cảnh báo, luật, bộ giết) khi nửa này gần xong, thay vì viết ngay. Được: thiết kế nửa sau dựa trên mã thật. Mất: tới lúc đó chưa biết chắc có gì ở nửa sau buộc phải sửa nửa đầu; chỗ dễ đụng nhất là các cột của kho, và ticket 11 đã thêm hai cột mà nửa sau cần.

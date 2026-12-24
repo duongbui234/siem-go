@@ -6,7 +6,7 @@ Khu vực: ingest, source, snapshot, normalize, query, storage, alert, api, dete
 
 Kế hoạch gốc: [giai-doan-1.md](../../docs/ke-hoach/giai-doan-1.md), grill xong ngày 24/12/2026. Quyết định: [ADR-0023](../../docs/adr/0023-ban-chup-nguon-va-token.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../../docs/adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../../docs/adr/0029-can-bang-tai-va-san-sang.md), [0033](../../docs/adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0039](../../docs/adr/0039-and-lan-or-phai-co-ngoac.md), [0040](../../docs/adr/0040-mot-dong-log-duoc-giu-the-nao.md). Số đo: [trước khi grill](../../docs/nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md), [khi viết LLD 03](../../docs/nghien-cuu/2026-12-24-do-khi-viet-lld-03.md).
 
-Thiết kế chi tiết: nửa đầu ở [LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md), ddevtk duyệt ngày 24/12/2026. Ticket nửa đầu: [issues/](issues/). Nửa sau là LLD 04, chưa viết.
+Thiết kế chi tiết: nửa đầu ở [LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md), ddevtk duyệt ngày 24/12/2026. Ticket nửa đầu: [issues/](issues/). Nửa sau là LLD 04, viết khi nửa đầu gần xong (ddevtk đồng ý, 24/12/2026).
 
 **Chưa bắt đầu mã:** ddevtk bảo chưa vội (24/12/2026). Chỉ làm ticket 01 khi ddevtk nói bắt đầu.
 
