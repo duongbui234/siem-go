@@ -1,6 +1,6 @@
 # Giai đoạn 1: Lát cắt dọc
 
-**Trạng thái:** Grill xong hai vòng ngày 24/12/2026 (ddevtk). Đang viết LLD và ticket. Cùng ngày đã soát lại theo mã giai đoạn 0 và [đo trước](../nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md). Chưa có mã.
+**Trạng thái:** Grill xong hai vòng ngày 24/12/2026 (ddevtk). Nửa đầu có [LLD 03](../thiet-ke/03-nhan-log-qua-http.md) và cách chia 14 ticket, chờ duyệt. Cùng ngày đã soát lại theo mã giai đoạn 0 và [đo trước](../nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md). Chưa có mã.
 
 **Cần xong trước:** [giai đoạn 0](giai-doan-0.md). **ADR:** [0017](../adr/0017-ngon-ngu-truy-van-mot-ngu-nghia.md), [0021](../adr/0021-kafka-la-diem-ben.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](../adr/0037-mot-engine-va-fsync.md), [0038](../adr/0038-kafka-4-3-2.md), [0039](../adr/0039-and-lan-or-phai-co-ngoac.md), [0040](../adr/0040-mot-dong-log-duoc-giu-the-nao.md). **Tag khi xong:** `v0.1.0`.
 
@@ -101,8 +101,8 @@ Mã khối giữ theo kế hoạch cũ. Thứ tự làm khác ở một chỗ: 1
 |---|---|---|---|
 | 1.1 | Nguồn và token trong PostgreSQL, `siemctl source`, `siemctl token` | 0.1 | 2 |
 | 1.2 | Bản chụp nguồn và token | 1.1 | 3 |
-| 1.9a | Đổi tên target | 0.7 | 1 |
-| 1.3 | `POST /ingest`, TLS cho 8444 | 1.2, 1.9a, 0.2 | 5 |
+| 1.9a | Đổi tên target (LLD 03 làm đầu tiên) | 0.7 | 1 |
+| 1.3 | `POST /ingest`, TLS cho 8444 | 1.2, 1.9a, 0.2 | 7 |
 | 1.4 | `loggen` gửi HTTP | 1.3 | 1 |
 | 1.5 | Ngôn ngữ truy vấn bản nhỏ | không | 2 |
 | 1.6 | Dịch sang ClickHouse, `siemctl query` | 1.5, 0.3 | 3 |
@@ -112,7 +112,7 @@ Mã khối giữ theo kế hoạch cũ. Thứ tự làm khác ở một chỗ: 1
 | 1.10 | E2E và bộ giết tiến trình | 1.4, 1.8 | 3 |
 | 1.11 | Quét đầu ra | 1.10 | 1 |
 
-Tổng khoảng 28 ticket.
+Tổng khoảng 30 ticket: 14 của nửa đầu (1.1 tới 1.4 và 1.9a, LLD 03), khoảng 16 của nửa sau (LLD 04).
 
 ### 1.1 Nguồn và token
 
@@ -168,14 +168,15 @@ func (h *Holder[T]) Get() (value *T, age time.Duration, ok bool)
 func (h *Holder[T]) Run(ctx context.Context) error // vòng làm mới, chặn tới khi ctx huỷ
 
 // Directory là thứ duy nhất ingest biết về nguồn; app đưa hiện thực vào (F-20).
-type Directory interface { Lookup(kind Kind, sha256 [32]byte) (src Source, known, fresh bool) }
+// Verdict: Unsure (503), Known, Rejected (401). LLD 03 mục 3.4.
+type Directory interface { Lookup(kind Kind, sha256 [32]byte) (sourceID string, v Verdict) }
 ```
 
 - **Năm điều phải đúng từ đầu:**
   - Số phiên bản và bảng đọc trong **một** giao dịch `REPEATABLE READ`. So bằng "khác", không so bằng "lớn hơn": khôi phục PostgreSQL từ bản sao lưu làm số lùi lại. Mỗi 60 giây vẫn đọc cả bảng dù số không đổi, để ai sửa tay trong `psql` cũng có hiệu lực.
   - Phép kiểm "mất quá nửa" đếm **cả dòng đã thu hồi**. Nếu chỉ đếm token còn sống thì bản cài có một token sẽ không bao giờ thu hồi được nó: 1 còn 0 trông y như bảng bị xoá.
   - Chưa từng có bản nào mà bảng rỗng: `/readyz` 503 và yêu cầu nhận 503, không phải 401. 401 làm người gửi bỏ log.
-  - Kết nối syslog sống nhiều ngày, nên chỉ tra lúc bắt tay thì thu hồi chứng chỉ không có tác dụng. `ingest` tra lại mỗi khi có bản chụp mới và đóng kết nối của chứng chỉ đã thu hồi, cũng trong 10 giây.
+  - Kết nối syslog sống nhiều ngày, nên chỉ tra lúc bắt tay thì thu hồi chứng chỉ không có tác dụng. `ingest` tra lại ở mỗi bản ghi: quá 10 giây sau khi thu hồi thì không bản ghi nào được nhận nữa, và kết nối bị đóng.
   - Bản chụp mang `install_id`; khác cấu hình thì `ingest` không khởi động (0.1 đã hẹn phần này).
 - **Lệnh và cấu hình:** `siemctl source confirm` (nhận bản mất quá nửa); `siemctl token block --local <mã>` và `unblock --local` (sửa tệp chặn khẩn trong `state_dir`, `ingest` đọc lại mỗi 5 giây; dùng khi PostgreSQL chết). Khoá mới: `state_dir`.
 - **Khi hỏng:**
@@ -221,7 +222,7 @@ Khác LLD 01 cũ: 429 chỉ còn là lỗi của nguồn (ADR-0029), và bỏ tr
   - Dòng JSON do bộ chuyển log bọc: parser đọc chữ được đưa phần trong `message` hoặc `log`, parser đọc JSON được đưa cả đối tượng; `raw_data` luôn là cả dòng đã nhận ([ADR-0040](../adr/0040-mot-dong-log-duoc-giu-the-nao.md)). Khoá ngoài vào `unmapped` với tiền tố `envelope.`; chúng không đổi được nguồn, parser hay thời gian.
   - Thời gian lệch quá +15 phút hoặc −365 ngày: dùng `received_at`, gắn `time_suspect`, giữ giờ gốc trong sự kiện (T-28). Mã hiện tại chỉ gắn cờ, ở +1 giờ và số ngày giữ của nguồn.
   - Nguồn chưa thấy trong bản chụp (token vừa cấp, `ingest` thấy trước): làm mới ngay, chờ tối đa 10 giây, rồi mới thành Base Event `unknown_source` ở lớp thời hạn 0. Chỉ chờ lâu khi PostgreSQL chết đúng lúc đó. Bản ghi không có khoá nên rải mọi partition: lúc chờ thì cả `normalizer` đứng. Mã hiện tại đẩy thẳng vào topic lỗi.
-- **Khi hỏng:** Kafka chết: 503 trong tối đa 10 giây, `/readyz` vẫn 200. PostgreSQL, ClickHouse chết: không ảnh hưởng. SIGTERM: ngừng nhận, trả lời nốt lô đang chờ, đẩy hết producer, thoát dưới 30 giây. Khai `ingest.http_tls` (chứng chỉ và khoá) thì cổng 8444 chạy TLS và được nghe địa chỉ ngoài; không khai mà địa chỉ nghe khác loopback thì tiến trình thoát mã 2 (T-21, câu G1-5). Cửa syslog TLS thành tuỳ chọn: không khai chứng chỉ thì không mở, `ingest` vẫn chạy.
+- **Khi hỏng:** Kafka chết: 503 trong tối đa 10 giây, `/readyz` vẫn 200. PostgreSQL, ClickHouse chết: không ảnh hưởng. SIGTERM: ngừng nhận, trả lời nốt lô đang chờ, đẩy hết producer, thoát dưới 30 giây. Khai `ingest.tls_cert` và `ingest.tls_key` (dùng chung cho hai cửa) thì cổng 8444 chạy TLS và được nghe địa chỉ ngoài; không khai mà địa chỉ nghe khác loopback thì tiến trình thoát mã 2 (T-21, câu G1-5). Cửa syslog TLS thành tuỳ chọn: không khai thêm `ingest.client_ca` thì không mở, `ingest` vẫn chạy.
 - **Test:**
   - `TestIngest_200OnlyAfterAllAcks_INV01`: 11 trên 12 bản ghi được xác nhận thì vẫn 503.
   - `TestIngest_KafkaStalled60s_INV10`: Kafka đứng 60 giây, không yêu cầu nào treo quá 11 giây, bộ nhớ không vượt trần.
@@ -494,10 +495,10 @@ Năm dòng đầu là điều kiện thoát của kế hoạch cũ. Bốn dòng 
 
 | Câu hỏi | Cách thử | Kết quả nào đổi thiết kế |
 |---|---|---|
-| Kafka đứng thì `franz-go` giữ bản ghi và bộ nhớ thế nào? | SIGSTOP broker 5 phút, gửi đều; đo RAM và lúc hàm báo xong được gọi | Bản ghi bị báo lỗi sớm hơn dự kiến: tính lại lúc trả chỗ |
-| Trần 64 MiB tốn bao nhiêu RAM thật? | Lô 10.000 dòng một byte; so với lô 16 dòng 256 KiB | Hơn 5 lần: đổi 512 byte tính thêm mỗi dòng |
+| Kafka đứng thì `franz-go` giữ bản ghi và bộ nhớ thế nào? | **Đã đo [24/12/2026](../nghien-cuu/2026-12-24-do-khi-viet-lld-03.md)**, đứng 65 giây | Giữ im lặng, không báo lỗi bản ghi nào; tỉnh lại thì xác nhận hết trong 0,7 giây. Không đổi thiết kế |
+| Trần 64 MiB tốn bao nhiêu RAM thật? | **Đã đo 24/12/2026** | Không quá 1,05 lần số đã tính, ở cả ba cỡ dòng. Giữ 512 byte |
 | Đếm khác nhau chính xác tốn bao nhiêu RAM ở 24 giờ? | **Đã đo 24/12/2026** | `uniqExact` cần 5,1–6,9 GiB, quá trần. Gom hai tầng có tràn ra đĩa: 2,1 GiB, 9,7 giây, số đúng. Dùng cách này, không phải nới ADR-0024 |
-| Một broker, `flush.messages=1`, gom 20 ms: bao nhiêu lô mỗi giây? | Lô 100 dòng; 1, 8, 32 client cùng lúc | Dưới 50 lô mỗi giây: mẫu cấu hình cho người gửi phải gom lô lớn hơn, và đo lại trước 5.3 |
+| Một broker, `flush.messages=1`, gom 20 ms: bao nhiêu lô mỗi giây? | **Đã đo 24/12/2026** | 1 client: 37 lô; 8: 208; 32: 528. Chỉ client gửi nối đuôi là dưới ngưỡng 50: mẫu cấu hình phải dặn gom lô lớn hoặc gửi song song |
 | Đặt `group.instance.id` cố định thì consumer bị SIGKILL quay lại nhanh hơn 45 giây không? | **Đã đo 24/12/2026** | Có: khoảng 11 mili giây. Dùng cho bản thật, và 1.10 ngắn lại (mục 1.10) |
 | IP ở cột kiểu IPv6 đọc ra có giống chữ của `netip` không? | **Đã đo 24/12/2026** | Không, với IPv4 nhúng và `::1.2.3.4`. `storage` đọc 16 byte rồi để Go viết ra chữ |
 | 10.000 câu so hai đường mất bao lâu trong CI? | Chạy thử 1.000 câu trên runner | Quá 5 phút: mỗi lần push chạy 1.000 câu, đủ 10.000 ở lượt đêm |
