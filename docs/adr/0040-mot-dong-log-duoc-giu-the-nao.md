@@ -1,6 +1,6 @@
 # ADR-0040. Một dòng log giữ nguyên như đã nhận, tối đa 256 KiB; parser quyết định có bóc vỏ JSON hay không
 
-- **Trạng thái:** Đề xuất. Hướng đã chốt ở câu G1-11 và G1-12 (ddevtk, 24/12/2026), chờ duyệt bản viết
+- **Trạng thái:** Chấp nhận (ddevtk, 24/12/2026)
 - **Ngày:** 24/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0021 và ADR-0029: nói rõ "200" hứa gì với một dòng quá dài

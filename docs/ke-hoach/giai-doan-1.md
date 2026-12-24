@@ -1,6 +1,6 @@
 # Giai đoạn 1: Lát cắt dọc
 
-**Trạng thái:** Đang grill, vòng 1 chốt ngày 24/12/2026. Cùng ngày đã soát lại theo mã giai đoạn 0 và [đo trước](../nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md). Chưa có mã.
+**Trạng thái:** Grill xong hai vòng ngày 24/12/2026 (ddevtk). Đang viết LLD và ticket. Cùng ngày đã soát lại theo mã giai đoạn 0 và [đo trước](../nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md). Chưa có mã.
 
 **Cần xong trước:** [giai đoạn 0](giai-doan-0.md). **ADR:** [0017](../adr/0017-ngon-ngu-truy-van-mot-ngu-nghia.md), [0021](../adr/0021-kafka-la-diem-ben.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](../adr/0037-mot-engine-va-fsync.md), [0038](../adr/0038-kafka-4-3-2.md), [0039](../adr/0039-and-lan-or-phai-co-ngoac.md), [0040](../adr/0040-mot-dong-log-duoc-giu-the-nao.md). **Tag khi xong:** `v0.1.0`.
 
@@ -189,7 +189,7 @@ type Directory interface { Lookup(kind Kind, sha256 [32]byte) (src Source, known
 
 ### 1.3 `POST /ingest`
 
-- **Việc:** cửa HTTP nhận NDJSON (mỗi dòng một bản ghi). `ingest` chỉ tách dòng, tính `event_id`, ghi Kafka; **không** mở JSON. `normalizer` mở phong bì JSON và lo thời gian sai.
+- **Việc:** cửa HTTP nhận NDJSON (mỗi dòng một bản ghi), hoặc một mảng JSON (mỗi phần tử một bản ghi, câu G1-13). `ingest` chỉ tách, tính `event_id`, ghi Kafka; **không** đọc nội dung bản ghi. `normalizer` mở phong bì JSON và lo thời gian sai.
 - **Chỗ chạm:** sửa `internal/ingest` (tệp HTTP mới), `internal/platform/kafkax`, `internal/normalize`, `internal/contract`, `Makefile` (`make run`).
 - **Hợp đồng:**
 
@@ -202,7 +202,7 @@ lỗi: application/problem+json (RFC 9457), type = urn:siem:problem:<loại>
 
 | Mã | Khi nào |
 |---|---|
-| 400 | Thân không có dòng nào khác trống; `Idempotency-Key` sai dạng |
+| 400 | Thân không có dòng nào khác trống; `Idempotency-Key` sai dạng; mảng JSON hỏng (không dòng nào được ghi) |
 | 401 | Token thiếu, sai, đã thu hồi, bị chặn khẩn. Cùng một câu trả lời |
 | 413 | Thân trên 4 MiB hoặc trên 10.000 dòng. Không dòng nào được ghi |
 | 415 | Có `Content-Encoding` (T-23) |
@@ -229,7 +229,7 @@ Khác LLD 01 cũ: 429 chỉ còn là lỗi của nguồn (ADR-0029), và bỏ tr
   - `TestNormalize_DottedKeyClash_Nano3` (ca nano số 3): một dòng có cả `"a.b"` và `a: {b}`; chỉ dòng đó bị xử lý riêng, cả lô vẫn vào.
   - `TestNormalize_OversizedEvent_INV04`: dòng 256 KiB toàn byte 0x01, partition vẫn chạy tiếp.
   - `TestIngest_PlainNonLoopbackRefused_T21`, `TestIngest_TLSNonLoopback_T21`; `TestIngest_LongLineFlagReachesStore_INV10`: từ HTTP và từ syslog.
-  - `TestIngest_BodyClaimsOtherSource_INV03_T01`; `TestIngest_SameKeyOtherContent_T32`: cả hai sự kiện đều tìm thấy; `TestIngest_SlowBody_T22`; `TestIngest_OneNoisySource_T03`; `TestNormalize_WrongClock_T28`; mỗi trần của mục 6 một ca; `FuzzSplitLines`; `BenchmarkIngest` làm mốc đầu cho F-05.
+  - `TestIngest_BodyClaimsOtherSource_INV03_T01`; `TestIngest_SameKeyOtherContent_T32`: cả hai sự kiện đều tìm thấy; `TestIngest_SlowBody_T22`; `TestIngest_OneNoisySource_T03`; `TestNormalize_WrongClock_T28`; mỗi trần của mục 6 một ca; `TestIngest_JSONArray_INV01`: mảng 500 phần tử ra 500 sự kiện, mảng đứt giữa chừng ra 400 và không dòng nào vào Kafka; `FuzzSplitLines`, `FuzzSplitArray`; `BenchmarkIngest` làm mốc đầu cho F-05.
 - **Bài học Go:** `net/http` và middleware (giống middleware của NestJS, nhưng chỉ là hàm bọc hàm), `context`, `http.MaxBytesReader`, `defer`, đếm xác nhận bằng channel và `select`.
 - **Xong khi:** `curl --data-binary @lo.ndjson` ra 200, và `siemctl query` ở 1.6 thấy đủ dòng.
 
@@ -528,28 +528,28 @@ Rủi ro đã biết, chấp nhận ở giai đoạn này:
 | **G1-11.** Dòng quá dài | Giữ 256 KiB đầu, trả 200 kèm `truncated`, cờ đi tới kho; một trần cho cả hai cửa: [ADR-0040](../adr/0040-mot-dong-log-duoc-giu-the-nao.md) | 413 cả lô: gửi lại mãi vẫn 413. Bỏ riêng dòng đó: trái ADR-0029 | **Phần đuôi của dòng đó, dù đã trả 200** (ddevtk đồng ý riêng); không nguồn nào nâng riêng được lên 1 MiB |
 | **G1-12.** Log bị bọc JSON | Parser quyết định có bóc hay không; `raw_data` luôn là cả dòng đã nhận: [ADR-0040](../adr/0040-mot-dong-log-duoc-giu-the-nao.md) | Cứ có `message` là bóc: log JSON của ứng dụng bị xé. Khai theo nguồn: quên khai là hỏng hết | Vài chục tới vài trăm byte mỗi dòng, trước khi nén |
 
-### Vòng 2
+### Vòng 2: đã chốt (ddevtk, 24/12/2026)
 
-**G1-9. Một đợt tấn công vắt qua hai cửa sổ?** (sau G1-6) Luật "10 lần trong 5 phút". Kẻ tấn công thử 8 lần lúc 09:04:40 và 8 lần lúc 09:05:10: 16 lần trong 30 giây, nhưng không cửa sổ nào đủ 10.
+| Câu | Chốt | Đã loại | Cái mất |
+|---|---|---|---|
+| **G1-9.** Đợt tấn công vắt qua hai cửa sổ | Cửa sổ rời nhau; ghi TD-15, trả ở giai đoạn 3 cùng thời gian nguội | Cửa sổ gối nhau ngay: một đợt ra 5–6 cảnh báo khi chưa có nguội, và tính lại nhiều gấp năm | Điểm mù ở ranh giới: 8 lần lúc 09:04:40 và 8 lần lúc 09:05:10 không ra cảnh báo nào. README phải nói ra |
+| **G1-10.** 1.000 điểm chạy ở đâu | GitHub Actions, lịch đêm, vài phần song song; ca hỏng chạy lại trên máy ddevtk bằng dòng lệnh in sẵn | Máy ddevtk: đêm tắt máy là đêm không thử | Lỗi chỉ hiện trên máy nhanh thì runner không thấy; GitHub [tự tắt lịch sau 60 ngày](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) repo không có hoạt động |
+| **G1-13.** Cả lô là một mảng JSON (câu mới, tìm ra sau vòng 1) | Nhận mảng: `Content-Type: application/json` và thân mở đầu bằng `[` thì mỗi phần tử là một log, giữ nguyên từng byte | Trả 400 kèm hướng dẫn: ai cũng vấp lần đầu, và bộ chuyển log thường bỏ luôn lô bị 400 | Nửa ticket ở 1.3; mảng hỏng giữa chừng thì cả lô bị từ chối; thêm một chỗ đọc byte do người lạ gửi, phải có fuzz |
 
-- **A.** Cửa sổ rời nhau. Chấp nhận và ghi TD-15, trả ở giai đoạn 3 cùng thời gian nguội. Được: mỗi sự kiện thuộc đúng một cửa sổ, khoá cảnh báo đơn giản. Mất: bỏ sót ca như trên; đợt dài 20 phút ra bốn, năm cảnh báo.
-- **B.** Cửa sổ gối nhau, trượt mỗi 1 phút, ngay bây giờ. Được: bắt được ca trên. Mất: một đợt ra tới 5–6 cảnh báo khi chưa có nguội, nên trượt bài thử số 1; phải làm luôn nguội của 3A.5; tính lại nhiều gấp năm, chỉ chịu được khi ClickHouse gom (G1-6 chọn A).
+Vì sao có G1-13: với cấu hình JSON mặc định, [Vector](https://vector.dev/docs/reference/configuration/sinks/http/) và [Fluent Bit](https://docs.fluentbit.io/manual/data-pipeline/outputs/http) gửi `[{…},{…}]` trên một dòng. Tách theo dòng thì 500 log thành một dòng, bị cắt ở 256 KiB, mà vẫn trả 200. Đo thử `encoding/json` tách 10.000 phần tử, 2 MB, hết 12 mili giây.
 
-➡️ **Đề nghị: A**, vì B kéo theo nửa khối 3A.5. **Cái mất:** `v0.1.0` có điểm mù ở ranh giới cửa sổ. Đây là chỗ yếu hơn về tính năng, và README phải nói ra.
+Không còn câu nào mở cho giai đoạn 1.
 
-**G1-10. 1.000 điểm chạy ở đâu?** (sau G1-8) Khoảng 1,5 giờ nếu chạy tuần tự, theo ước tính mới ở mục 1.10.
+### Chỗ yếu đã chấp nhận (ddevtk, 24/12/2026)
 
-- **A.** GitHub Actions, lịch đêm, vài phần song song. Runner cho repo công khai có [4 CPU, 16 GB RAM, 14 GB đĩa](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [không tốn tiền](https://docs.github.com/en/billing/concepts/product-billing/github-actions), mỗi job tối đa [6 giờ](https://docs.github.com/en/actions/reference/limits). Được: không cần máy bạn bật. Mất: lịch có thể chạy trễ, và [tự tắt sau 60 ngày](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) repo không có hoạt động.
-- **B.** Máy của bạn, ban đêm. Được: gần cấu hình cài thật; giữ được dữ liệu của ca hỏng để mổ. Mất: máy phải bật, chiếm vài GB RAM; đêm tắt máy là đêm không thử.
-
-➡️ **Đề nghị: A**, chạy lại ca hỏng trên máy bạn bằng dòng lệnh mà nó in ra. **Cái mất:** ca chỉ hỏng khi đĩa nhanh hoặc nhiều nhân thì runner không thấy.
-
-**G1-13 (mới). Cả lô là một mảng JSON?** Tìm ra ngày 24/12/2026, sau khi chốt G1-11. Để cấu hình mặc định thì [Vector](https://vector.dev/docs/reference/configuration/sinks/http/) và [Fluent Bit](https://docs.fluentbit.io/manual/data-pipeline/outputs/http) không gửi mỗi log một dòng, mà gửi `[{…},{…},{…}]` trên một dòng, kèm `Content-Type: application/json`. Cửa nhận tách theo dòng sẽ coi 500 log là **một** dòng, cắt ở 256 KiB, rồi trả 200.
-
-- **A.** Nhận mảng. `Content-Type: application/json` và thân mở đầu bằng `[` thì mỗi phần tử là một log, giữ nguyên từng byte. Mảng hỏng thì 400 cả lô. Được: Vector và Fluent Bit chạy được ngay. Mất: `ingest` phải đọc JSON ở đường này; đo thử 10.000 phần tử, 2 MB, hết 12 mili giây, tách dòng là 0,1 mili giây.
-- **B.** Trả 400 kèm câu chỉ cách đổi cấu hình sang mỗi log một dòng. Được: `ingest` không đọc JSON. Mất: ai cũng vấp lần đầu; bộ chuyển gặp 400 thì thường bỏ luôn lô đó.
-
-➡️ **Đề nghị: A**, vì mất log ở lần cài đầu tiên là ấn tượng tệ nhất, và chỉ cần `encoding/json` của Go. **Cái mất:** khoảng nửa ticket ở 1.3, và một chỗ nữa đọc byte do người lạ gửi, nên phải có fuzz.
+| Chỗ yếu | Cái mất | Hết khi |
+|---|---|---|
+| Chưa ngừng nhận khi Kafka sắp đầy | Kho chết lâu hơn thời gian Kafka giữ log thì mất log đã trả 200 | 2.2 |
+| Một Kafka, một kho, chưa sao lưu | Hỏng đĩa là mất dữ liệu | 2.3, 2.4 |
+| API dùng một token chung (TD-04) | Không biết ai đã đóng cảnh báo | 3A.1 |
+| Luật mới không xét log cũ | Thêm luật sau khi bị tấn công thì phải tự truy vấn | Xem lại ở 3A.5 |
+| Tên cố định cho thành viên nhóm Kafka | Tắt hẳn một bản thì phần việc của nó chờ 45 giây. Đổi lại, tiến trình sập rồi bật lại thì nhận việc gần như ngay | Không đổi |
+| Dòng không ghi giờ mà bị gửi lại | Có thể bị đếm ở hai cửa sổ | Ghi vào sổ nợ khi làm 1.3 |
 
 ## 10. Được phép nói
 

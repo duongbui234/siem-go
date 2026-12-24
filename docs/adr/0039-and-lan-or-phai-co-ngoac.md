@@ -1,6 +1,6 @@
 # ADR-0039. `AND` viết rõ đứng cạnh `OR` thì phải có ngoặc
 
-- **Trạng thái:** Đề xuất. Hướng đã chốt ở câu G1-3 (ddevtk, 24/12/2026), chờ duyệt bản viết
+- **Trạng thái:** Chấp nhận (ddevtk, 24/12/2026)
 - **Ngày:** 24/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0017: đổi một phần của dòng cuối trong bảng năm quy tắc, giữ nguyên mọi phần khác
