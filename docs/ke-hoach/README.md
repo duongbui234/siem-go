@@ -85,13 +85,14 @@ Một schema `siem`, một role ứng dụng `siem_app` ([ADR-0016](../adr/0016-
 | Bảng | Giữ gì | Tạo ở |
 |---|---|---|
 | `install` | `install_id`, kiểu cài | 0.1 |
-| `sources`, `source_tokens` | Nguồn, lớp thời hạn; băm của token, và vân tay chứng chỉ nếu G1-2 chọn A | 1.1 |
+| `sources`, `source_identities` | Nguồn; băm của token và vân tay chứng chỉ client | 1.1 |
+| `storage_classes` | Số ngày giữ của từng lớp thời hạn; lớp 0 có sẵn, 90 ngày | 1.1; lệnh đổi số ngày ở 2.3 |
 | `config_versions` | Số phiên bản của mỗi loại bản chụp | 1.2 |
 | `alerts` | Cảnh báo. Bảng cũ của `alertcase` ở lại tới 1.7; 1.7 thay nó trong cùng commit | 1.7 |
 | `rule_state`, `rule_gaps` | Mốc, quyền chạy, khoảng hở của từng luật | 1.8 |
 | `job_state` | Mốc, quyền chạy, lần chạy gần nhất của từng việc nền | 2.1 |
 | `reconcile_state` | Đã đối soát tới đâu, theo partition | 2.1 |
-| `archive_files`, `storage_classes` | Tệp đã xuất và băm; số ngày giữ của từng lớp | 2.3 |
+| `archive_files` | Tệp đã xuất và băm | 2.3 |
 | `health_issues` | Sự cố của chính siem-go (G2-13) | 2.6 |
 | `outbox`, `notify_channels` | Thông báo chờ gửi, nơi nhận | 2.8 |
 | `users`, `sessions`, `roles`, `api_keys` | Người và quyền | 3A.1 |
@@ -130,7 +131,7 @@ Hạn 30 giây, gia hạn mỗi 10 giây, `lease_epoch` tăng mỗi lần đổi
 | Web | `/` ở cổng 8086 | 3A.6 |
 | Quản trị | `/healthz`, `/readyz`, `/metrics` ở cổng 9464 | Đang có; `/readyz` trả JSON từ 0.6 |
 
-**TLS cho 8444 và 8086** làm ở 3A.6, sớm hơn nếu G1-5 chọn B. Trước đó hai cổng này chỉ nghe loopback (T-21). 3B.10 sinh chứng chỉ lúc cài, 5.1 thêm mTLS giữa các phần bên trong.
+**TLS cho 8444** có từ 1.3, khi khai chứng chỉ (G1-5); **cho 8086** ở 3A.6. Không có TLS thì cổng chỉ nghe loopback (T-21). 3B.10 sinh chứng chỉ lúc cài, 5.1 thêm mTLS giữa các phần bên trong.
 
 ### 3.9 Lệnh `siemctl`
 

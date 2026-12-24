@@ -225,7 +225,7 @@ CREATE TABLE siem.archive_files (
     sha256_plain bytea NOT NULL, sha256_stored bytea NOT NULL,
     uploaded_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (topic_id, partition, from_offset)
 );
-CREATE TABLE siem.storage_classes (class smallint PRIMARY KEY, retention_days integer NOT NULL CHECK (retention_days >= 7));
+-- siem.storage_classes có từ 1.1; ở đây thêm lệnh đổi số ngày
 ```
 
 ```json

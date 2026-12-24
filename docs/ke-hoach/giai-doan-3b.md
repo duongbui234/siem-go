@@ -565,7 +565,7 @@ siemctl install            chạy lại được: bước đã xong thì bỏ qu
 | Trần | Giá trị | Chạm thì sao | Số từ đâu |
 |---|---|---|---|
 | Tệp parser | 64 KiB, 200 ca, 3 bộ đọc nối nhau, không dùng alias YAML | Lỗi biên dịch | Đoán, chờ 20 parser |
-| Một dòng log | 256 KiB | `ingest` từ chối, đã có | LLD 01 |
+| Một dòng log | 256 KiB | `ingest` cắt, cờ `truncated`, đã có | ADR-0040 |
 | Phần tử của `split_array` | 1.000 mỗi dòng | Cả dòng thành Base Event | Đoán, chờ đo CloudTrail |
 | Sáu cổng cho một parser | 10 giây | Coi như hỏng cổng 2 | Đoán |
 | Luật tức thời đang chạy | 2.000 | Từ chối bật thêm | Đo nháp: 1.000 luật, 8 micro giây mỗi sự kiện |

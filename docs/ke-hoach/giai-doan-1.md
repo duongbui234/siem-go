@@ -1,12 +1,12 @@
 # Giai đoạn 1: Lát cắt dọc
 
-**Trạng thái:** Nháp để grill (23/12/2026). Chưa có mã.
+**Trạng thái:** Đang grill, vòng 1 chốt ngày 24/12/2026. Cùng ngày đã soát lại theo mã giai đoạn 0 và [đo trước](../nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md). Chưa có mã.
 
-**Cần xong trước:** [giai đoạn 0](giai-doan-0.md). **ADR:** [0017](../adr/0017-ngon-ngu-truy-van-mot-ngu-nghia.md), [0021](../adr/0021-kafka-la-diem-ben.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) (còn Đề xuất). **Tag khi xong:** `v0.1.0`.
+**Cần xong trước:** [giai đoạn 0](giai-doan-0.md). **ADR:** [0017](../adr/0017-ngon-ngu-truy-van-mot-ngu-nghia.md), [0021](../adr/0021-kafka-la-diem-ben.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0037](../adr/0037-mot-engine-va-fsync.md), [0038](../adr/0038-kafka-4-3-2.md), [0039](../adr/0039-and-lan-or-phai-co-ngoac.md), [0040](../adr/0040-mot-dong-log-duoc-giu-the-nao.md). **Tag khi xong:** `v0.1.0`.
 
 ## 1. Xong thì bạn làm được gì
 
-Bạn gửi log qua HTTP bằng token, và vài chục giây sau đọc được đúng một cảnh báo qua API. Bạn hỏi kho bằng ngôn ngữ truy vấn của siem-go. Bạn giết bất kỳ tiến trình nào giữa chừng, log đã nhận 200 vẫn đủ. Chưa có web, chưa có thông báo, chưa có người dùng.
+Bạn gửi log qua HTTP bằng token, và trong 2 phút đọc được đúng một cảnh báo qua API. Bạn hỏi kho bằng ngôn ngữ truy vấn của siem-go. Bạn giết bất kỳ tiến trình nào giữa chừng, log đã nhận 200 vẫn đủ. Chưa có web, chưa có thông báo, chưa có người dùng.
 
 Kết quả lệnh trong cả tệp này là **dự kiến**, chưa chạy.
 
@@ -30,19 +30,21 @@ curl -s -H "Authorization: Bearer $SIEM_API_TOKEN" http://127.0.0.1:8086/v1/aler
 
 ## 2. Hôm nay có gì
 
-Mã đọc ngày 23/12/2026, **trước** giai đoạn 0. Giai đoạn 0 sẽ đổi một phần: bỏ tenant, công thức định danh, cột kho, trần bộ đệm producer.
+Mã đọc lại ngày 24/12/2026, **sau** giai đoạn 0.
 
 | Có trong mã | Còn thiếu |
 |---|---|
-| `internal/ingest`: cửa syslog TLS, chứng chỉ client, hàng đợi theo tenant 8 MiB (`publish/publish.go`) | Không có HTTP, không có token |
-| `internal/ingest/identity`, `internal/normalize/catalog`: nguồn và parser đọc từ tệp YAML lúc khởi động (TD-01). `pgdb.Open` lỗi ngay nếu PostgreSQL đang chết | Không thu hồi được khi đang chạy; `ingest` cần khởi động được khi PostgreSQL chết |
-| `internal/platform/kafkax`: producer chờ mọi bản sao, nén zstd, gom 5 ms; consumer không tự commit | Bộ đệm chưa có trần byte (0.5 thêm); trần số bản ghi vẫn là mặc định |
-| `internal/normalize`: parser `sshd`, `syslog3164`, `syslog5424`; panic thành bản ghi lỗi; ghi xong mới commit | Lỗi ghi nào cũng thử lại mãi, kể cả "bản ghi quá lớn"; chưa mở dòng JSON; giờ lệch chỉ gắn cờ, chưa thay giờ |
+| `internal/ingest`: cửa syslog TLS, chứng chỉ client; hàng đợi 8 MiB mỗi nguồn, 64 MiB cả tiến trình (`publish/publish.go`) | Không có HTTP, không có token. Thiếu chứng chỉ TLS là cả target không khởi động |
+| `internal/ingest/identity`, `internal/normalize/catalog`: đọc cùng một tệp YAML lúc khởi động (TD-01), gồm **lớp thời hạn bắt buộc** cho mỗi nguồn | Không thu hồi được khi đang chạy; chưa có chỗ giữ lớp thời hạn trong PostgreSQL |
+| Dòng quá dài bị cắt ở `max_record_bytes` của nguồn (mặc định 64 KiB), có số đếm ở `ingest` | **Cờ `truncated` dừng ở `ingest.raw`:** sự kiện trong kho không nói nó đã bị cắt. Trái INV-10, sửa ở 1.3 |
+| `internal/platform/kafkax`: producer chờ mọi bản sao, trần 64 MiB và 1.048.576 bản ghi; kiểm topic trước khi đụng dữ liệu; consumer không tự commit | Đầy thì `Produce` đứng chờ, chưa có cách "đầy thì lỗi ngay". Thành viên nhóm đọc không có tên cố định, nên bị SIGKILL thì 44,5 giây sau mới đọc lại (đã đo) |
+| `internal/normalize`: ba parser viết bằng Go; panic thành thư lỗi; đầu ra quá 1 MiB thành thư lỗi **không nội dung** | Quá thời gian giữ của Kafka thì mất hẳn nội dung dòng đó; chưa bóc dòng JSON; giờ lệch chỉ gắn cờ, chưa thay giờ |
 | `internal/sink`: khai dải offset, ghi, commit; giết giữa chừng ghi lại đúng dải | Mã 516 (sai mật khẩu ClickHouse) chưa có trong bảng phân loại, nên bị coi là lỗi lập trình và làm tiến trình dừng |
-| `internal/storage/chquery`: `Insert` và `Query` có tham số phía máy chủ | Lỗi đọc chỉ bọc bằng `fmt.Errorf` nên bị coi là lỗi lập trình; hồ sơ tài khoản đọc để `result_overflow_mode='break'`, tức cắt kết quả mà không báo |
+| `internal/storage/chquery`: `Insert` và `Query` có tham số phía máy chủ | Lỗi đọc chỉ bọc bằng `fmt.Errorf` nên bị coi là lỗi lập trình; hồ sơ tài khoản đọc cắt ở 100.000 dòng mà không báo (`result_overflow_mode='break'`) |
 | `internal/alertcase`: `GET /v1/alerts`, token tĩnh, con trỏ phân trang có ký; đọc topic `alert` | Không ai ghi topic `alert`; chưa có đóng cảnh báo, chưa có luật nào |
 | `cmd/loggen`: bốn kịch bản, seed, syslog TLS, tệp đáp án | Không gửi HTTP; tệp đáp án chưa có IP của kẻ tấn công |
-| `internal/app`: `-target`, `-target=all`, `/healthz`, `/readyz`, `/metrics`. `siemctl migrate` | `detection-scheduler` là khung rỗng; `siemctl` chưa có lệnh nào khác; chưa có `make run` |
+| `internal/app`: `-target`, `-target=all`, `/readyz` trả JSON, `siem_dependency_up`. `siemctl migrate` tạo cả topic | `detection-scheduler` là khung rỗng; `siemctl` chưa có lệnh nào khác; chưa có `make run` |
+| `internal/e2e`: chạy nguyên chương trình trong test; giết `normalizer` đúng khe giữa ghi và commit bằng cách chen vào kết nối Kafka, không sửa mã sản phẩm | Chưa qua HTTP, chưa tới cảnh báo, chưa giết ngẫu nhiên |
 
 ## 3. Làm và không làm
 
@@ -100,7 +102,7 @@ Mã khối giữ theo kế hoạch cũ. Thứ tự làm khác ở một chỗ: 1
 | 1.1 | Nguồn và token trong PostgreSQL, `siemctl source`, `siemctl token` | 0.1 | 2 |
 | 1.2 | Bản chụp nguồn và token | 1.1 | 3 |
 | 1.9a | Đổi tên target | 0.7 | 1 |
-| 1.3 | `POST /ingest` | 1.2, 1.9a, 0.2 | 4 |
+| 1.3 | `POST /ingest`, TLS cho 8444 | 1.2, 1.9a, 0.2 | 5 |
 | 1.4 | `loggen` gửi HTTP | 1.3 | 1 |
 | 1.5 | Ngôn ngữ truy vấn bản nhỏ | không | 2 |
 | 1.6 | Dịch sang ClickHouse, `siemctl query` | 1.5, 0.3 | 3 |
@@ -110,30 +112,37 @@ Mã khối giữ theo kế hoạch cũ. Thứ tự làm khác ở một chỗ: 1
 | 1.10 | E2E và bộ giết tiến trình | 1.4, 1.8 | 3 |
 | 1.11 | Quét đầu ra | 1.10 | 1 |
 
-Tổng khoảng 27 ticket.
+Tổng khoảng 28 ticket.
 
 ### 1.1 Nguồn và token
 
-- **Việc:** hai bảng và các lệnh quản trị. Token chỉ hiện một lần; kho chỉ giữ SHA-256.
+- **Việc:** ba bảng và các lệnh quản trị. Token chỉ hiện một lần; kho chỉ giữ SHA-256.
 - **Chỗ chạm:** mới `internal/source`, `migrations/postgres/siem/`; sửa `internal/siemctl`.
 - **Hợp đồng:**
 
 ```sql
-CREATE TABLE siem.sources (
-    source_id text PRIMARY KEY CHECK (source_id ~ '^[a-z][a-z0-9-]{1,62}$' AND source_id NOT IN ('audit', 'findings')),
-    parser text NOT NULL, timezone text NOT NULL DEFAULT 'UTC', created_at timestamptz NOT NULL DEFAULT now()
+CREATE TABLE siem.storage_classes (                                        -- migration chèn sẵn lớp 0, 90 ngày (ADR-0026)
+    class smallint PRIMARY KEY CHECK (class BETWEEN 0 AND 7), retention_days integer NOT NULL CHECK (retention_days BETWEEN 7 AND 10000)
 );
-CREATE TABLE siem.source_tokens (
+CREATE TABLE siem.sources (
+    source_id text PRIMARY KEY CHECK (source_id ~ '^[a-z][a-z0-9-]{1,31}$' AND source_id NOT IN ('audit', 'findings', 'smoke')),
+    parser text NOT NULL, timezone text NOT NULL DEFAULT 'UTC', created_at timestamptz NOT NULL DEFAULT now(),
+    storage_class smallint NOT NULL DEFAULT 0 REFERENCES siem.storage_classes
+);
+CREATE TABLE siem.source_identities (                                      -- danh tính mạnh: token, chứng chỉ
     sha256 bytea PRIMARY KEY CHECK (octet_length(sha256) = 32), source_id text NOT NULL REFERENCES siem.sources,
-    kind text NOT NULL CHECK (kind IN ('token', 'cert')),                  -- 'cert' tuỳ câu G1-2
+    kind text NOT NULL CHECK (kind IN ('token', 'cert')),
     created_at timestamptz NOT NULL DEFAULT now(), revoked_at timestamptz  -- thu hồi là đánh dấu, không xoá dòng
 );
 ```
 
 - **Lệnh:**
-  - `siemctl source create <id> -parser <tên> [-tz <múi giờ>]`, `source list`. Parser không có trong binary hoặc múi giờ sai thì từ chối ngay.
+  - `siemctl source create <id> -parser <tên> [-tz <múi giờ>] [-class <lớp>]`, `source list`. Parser không có trong binary hoặc múi giờ sai thì từ chối ngay.
   - `siemctl token create <nguồn>`: token ra stdout, gồm `sgo_` và 32 byte ngẫu nhiên viết bằng base64url (47 ký tự). Mã token, là 12 ký tự hex đầu của băm, ra stderr.
   - `siemctl token list`, `token revoke <mã>`. `list` chỉ hiện mã, nguồn, ngày.
+  - `siemctl source cert add <nguồn> -file <chứng chỉ client>`, `cert list`, `cert revoke <mã>`: cùng bảng, `sha256` là vân tay chứng chỉ (câu G1-2).
+- `storage_classes` dời từ 2.3 lên đây: từ giai đoạn 0, không có lớp thời hạn thì `normalizer` không tính được `expires_at`. Lệnh đổi số ngày vẫn ở 2.3.
+- Khoá `allowed_channels` của tệp YAML bỏ đi: có token thì vào bằng HTTP, có chứng chỉ thì vào bằng syslog TLS.
 - **Khi hỏng:** PostgreSQL chết thì lệnh lỗi, thoát mã 1, không in token. Commit không rõ kết quả thì in cảnh báo "token này có thể chưa dùng được", vì không đọc lại được.
 - **Test:** `TestTokenCreate_OnlyHashStored_T05` quét cả database, không thấy token; `TestTokenRevoke_AmbiguousID` hai token trùng 12 ký tự đầu thì lỗi, không tự chọn; `TestSourceCreate_ReservedNames`.
 - **Bài học Go:** `crypto/rand`, `crypto/sha256`, lỗi sentinel và `%w`. `errors.Is` giống `instanceof` nhưng nhìn xuyên qua mọi lớp bọc.
@@ -141,7 +150,7 @@ CREATE TABLE siem.source_tokens (
 
 ### 1.2 Bản chụp nguồn và token
 
-- **Việc:** gói dùng chung `snapshot`: mỗi 5 giây đọc số phiên bản, khác thì đọc **cả** bảng, kiểm, đổi con trỏ, ghi đĩa. `ingest` dùng cho token, `normalizer` dùng cho parser và múi giờ (câu G1-1). Trả TD-01.
+- **Việc:** gói dùng chung `snapshot`: mỗi 5 giây đọc số phiên bản, khác thì đọc **cả** bảng, kiểm, đổi con trỏ, ghi đĩa. `ingest` dùng cho token, `normalizer` dùng cho parser, múi giờ và lớp thời hạn ([ADR-0023](../adr/0023-ban-chup-nguon-va-token.md)). Cửa syslog TLS tra vân tay chứng chỉ ở cùng bản chụp. Trả TD-01.
 - **Chỗ chạm:** mới `internal/snapshot`; sửa `internal/source`, `internal/ingest/identity`, `internal/normalize/catalog` (bỏ hai bộ đọc YAML), `internal/app`, `.golangci.yml`.
 - **Hợp đồng:**
 
@@ -162,10 +171,11 @@ func (h *Holder[T]) Run(ctx context.Context) error // vòng làm mới, chặn t
 type Directory interface { Lookup(kind Kind, sha256 [32]byte) (src Source, known, fresh bool) }
 ```
 
-- **Bốn điều phải đúng từ đầu:**
+- **Năm điều phải đúng từ đầu:**
   - Số phiên bản và bảng đọc trong **một** giao dịch `REPEATABLE READ`. So bằng "khác", không so bằng "lớn hơn": khôi phục PostgreSQL từ bản sao lưu làm số lùi lại. Mỗi 60 giây vẫn đọc cả bảng dù số không đổi, để ai sửa tay trong `psql` cũng có hiệu lực.
   - Phép kiểm "mất quá nửa" đếm **cả dòng đã thu hồi**. Nếu chỉ đếm token còn sống thì bản cài có một token sẽ không bao giờ thu hồi được nó: 1 còn 0 trông y như bảng bị xoá.
   - Chưa từng có bản nào mà bảng rỗng: `/readyz` 503 và yêu cầu nhận 503, không phải 401. 401 làm người gửi bỏ log.
+  - Kết nối syslog sống nhiều ngày, nên chỉ tra lúc bắt tay thì thu hồi chứng chỉ không có tác dụng. `ingest` tra lại mỗi khi có bản chụp mới và đóng kết nối của chứng chỉ đã thu hồi, cũng trong 10 giây.
   - Bản chụp mang `install_id`; khác cấu hình thì `ingest` không khởi động (0.1 đã hẹn phần này).
 - **Lệnh và cấu hình:** `siemctl source confirm` (nhận bản mất quá nửa); `siemctl token block --local <mã>` và `unblock --local` (sửa tệp chặn khẩn trong `state_dir`, `ingest` đọc lại mỗi 5 giây; dùng khi PostgreSQL chết). Khoá mới: `state_dir`.
 - **Khi hỏng:**
@@ -173,7 +183,7 @@ type Directory interface { Lookup(kind Kind, sha256 [32]byte) (src Source, known
   - Token lạ: bản chụp dưới 60 giây thì 401, cũ hơn thì 503.
   - Bảng rỗng hoặc mất quá nửa: giữ bản cũ, báo động.
   - Đĩa của máy không ghi được: `/readyz` 503 theo ADR-0029, nhưng yêu cầu tới vẫn được trả lời.
-- **Test:** `TestSnapshot_StartWithPostgresDown_INV15`; `TestSnapshot_EmptyTable_T33`; `TestSnapshot_RevokeLastToken_INV09`; `TestSnapshot_RevokeWithin10s_INV09` với đồng hồ giả, và chạy thật với ba tiến trình; `TestSnapshot_LocalBlock_T31` khi PostgreSQL dừng; `TestSnapshot_VersionGoesBack`; `TestSnapshot_CorruptFile_T33`. `TestSnapshot_ReleasesConnection_Nano19` (ca nano số 19, `LISTEN` ăn hết kết nối): siem-go hỏi định kỳ, không dùng `LISTEN`, nên thử điều tương đương: pool chỉ có **một** kết nối, giữa hai lần hỏi nó phải rảnh cho việc khác.
+- **Test:** `TestSnapshot_StartWithPostgresDown_INV15`; `TestSnapshot_EmptyTable_T33`; `TestSnapshot_RevokeLastToken_INV09`; `TestSnapshot_RevokeWithin10s_INV09` với đồng hồ giả, và chạy thật với ba tiến trình; `TestSnapshot_LocalBlock_T31` khi PostgreSQL dừng; `TestSyslog_RevokedCertClosesOpenConn_INV09`; `TestSnapshot_VersionGoesBack`; `TestSnapshot_CorruptFile_T33`. `TestSnapshot_ReleasesConnection_Nano19` (ca nano số 19, `LISTEN` ăn hết kết nối): siem-go hỏi định kỳ, không dùng `LISTEN`, nên thử điều tương đương: pool chỉ có **một** kết nối, giữa hai lần hỏi nó phải rảnh cho việc khác.
 - **Bài học Go:** `atomic.Pointer`, generics với một tham số kiểu, `time.Ticker` và `select` cùng `ctx.Done()`, `testing/synctest`. Đổi con trỏ nguyên tử giống gán lại một biến trong Node, nhưng Node chỉ có một luồng nên không phải nghĩ.
 - **Xong khi:** `docker compose stop postgres`, khởi động lại `ingest`, gửi một lô vẫn 200 (kiểm bằng test tích hợp).
 
@@ -186,7 +196,7 @@ type Directory interface { Lookup(kind Kind, sha256 [32]byte) (src Source, known
 ```text
 POST /ingest        một header Authorization: Bearer sgo_…  (hai header: 401)
 Idempotency-Key: tối đa 128 ký tự in được. Không có thì cổng tự sinh, và siem_ingest_batches_without_key_total tăng
-200 {"batch":"b-7","accepted":12}      mọi bản ghi của lô đã được Kafka xác nhận
+200 {"batch":"b-7","accepted":12}      mọi bản ghi của lô đã được Kafka xác nhận; có dòng bị cắt thì thêm "truncated":1
 lỗi: application/problem+json (RFC 9457), type = urn:siem:problem:<loại>
 ```
 
@@ -199,25 +209,26 @@ lỗi: application/problem+json (RFC 9457), type = urn:siem:problem:<loại>
 | 429 | **Nguồn này** đang có quá 8 MiB trong các yêu cầu chưa trả lời; kèm `Retry-After` |
 | 503 | Hết chỗ của cả tiến trình; Kafka không xác nhận trong 10 giây; chưa có bản chụp; đang tắt. `Retry-After` ngẫu nhiên 1–5 giây |
 
-Khác LLD 01 cũ: 429 chỉ còn là lỗi của nguồn (ADR-0029), và bỏ trường `unparsed`, vì `ingest` không chạy parser nên không biết dòng nào không hiểu. Mã lô có trong phản hồi và trong log của `ingest`, nên tính lại được `event_id` (T-24). Dòng dài quá 256 KiB: giữ 256 KiB đầu, gắn cờ `truncated`, `event_id` băm trên cả dòng gốc. **Cái mất:** phần đuôi của dòng đó; có số đo theo nguồn.
+Khác LLD 01 cũ: 429 chỉ còn là lỗi của nguồn (ADR-0029), và bỏ trường `unparsed`, vì `ingest` không chạy parser nên không biết dòng nào không hiểu. Mã lô có trong phản hồi và trong log của `ingest`, nên tính lại được `event_id` (T-24). Dòng dài quá 256 KiB: giữ 256 KiB đầu, gắn cờ `truncated`, `event_id` băm trên cả dòng gốc. **Cái mất:** phần đuôi của dòng đó; có số đo theo nguồn ([ADR-0040](../adr/0040-mot-dong-log-duoc-giu-the-nao.md)). Cờ đi tới tận kho bằng một trường mới ở `NormalizedEvent` và một cột mới, cho cả syslog. Khoá `max_record_bytes` theo nguồn bỏ đi, trả TD-26.
 
 - **Bốn chỗ dễ sai với producer**, đọc từ mã `franz-go` 1.22.4 ([`Produce`](https://pkg.go.dev/github.com/twmb/franz-go@v1.22.4/pkg/kgo#Client.Produce), [`TryProduce`](https://pkg.go.dev/github.com/twmb/franz-go@v1.22.4/pkg/kgo#Client.TryProduce)):
   - Bản ghi đã gửi mà chưa có trả lời thì thư viện **không** cho huỷ, vì không biết broker đã ghi chưa. Handler phải tự đặt đồng hồ 10 giây rồi trả 503.
   - Handler thoát không có nghĩa là bộ nhớ được trả. Chỗ của **tiến trình** chỉ trả khi Kafka trả lời bản ghi cuối; chỗ của **nguồn** trả khi handler thoát. Lẫn hai thứ này thì Kafka nghẽn vài phút là hết bộ nhớ.
   - Không đưa `context` của yêu cầu vào `Produce`. Trong một khối, chỉ `context` của bản ghi đầu được xét, nên một client bỏ đi có thể làm hỏng lô của người khác.
-  - Bộ đệm producer đầy thì `Produce` **đứng chờ**, không báo lỗi. Trần số bản ghi mặc định là 50.000: năm lô 10.000 dòng là đủ. Dùng `TryProduce`: đầy thì lỗi ngay, handler trả 503.
-- **Một dòng làm nghẽn cả partition.** Kafka nhận tối đa 1 MiB mỗi khối sau khi nén ([`max.message.bytes`](https://kafka.apache.org/44/configuration/topic-configs/)), và producer chặn ở 1.000.012 byte trước khi nén. Dòng 256 KiB toàn byte điều khiển vừa `ingest.raw`, nhưng viết thành `\u0001` trong JSON thì phình thành 1,5 MiB và không vừa `events.norm`. Hôm nay `normalizer` thử lại mọi lỗi ghi mãi mãi. Sửa ở đây: sự kiện quá 900 KB thành Base Event chỉ giữ bản gốc (`parse_error = too_big`).
+  - Bộ đệm producer đầy thì `Produce` **đứng chờ**, không báo lỗi. Trần số bản ghi đã nâng lên 1.048.576 ở 0.5 nên trần byte chạm trước, nhưng handler vẫn không được đứng chờ. Dùng `TryProduce`: đầy thì lỗi ngay, handler trả 503.
+- **Dòng làm sự kiện phình quá 1 MiB.** Dòng 256 KiB toàn byte điều khiển vừa `ingest.raw`, nhưng viết thành `\u0001` trong JSON thì phình thành 1,5 MiB. Từ 0.5, `normalizer` không nghẽn nữa mà ghi thư lỗi chỉ có vị trí; quá thời gian giữ của Kafka thì mất nội dung. Sửa ở đây: nó thành Base Event giữ bản gốc (`parse_error = too_big`), vì bản gốc tối đa 256 KiB luôn vừa. Thư lỗi không nội dung chỉ còn cho ca Base Event cũng quá to.
 - **Phần của `normalizer`:**
-  - Dòng là đối tượng JSON có `message` là chuỗi: `message` là bản gốc, khoá khác vào `unmapped` với tiền tố `envelope.`. Chúng không đổi được nguồn, parser hay thời gian.
-  - Thời gian lệch quá +15 phút hoặc −365 ngày: dùng `received_at`, gắn `time_suspect`, giữ giờ gốc trong sự kiện (T-28).
-  - Nguồn chưa thấy trong bản chụp (token vừa cấp, `ingest` thấy trước): làm mới ngay, chờ tối đa 10 giây, rồi mới thành Base Event `unknown_source`. Mã hiện tại đẩy thẳng vào topic lỗi.
-- **Khi hỏng:** Kafka chết: 503 trong tối đa 10 giây, `/readyz` vẫn 200. PostgreSQL, ClickHouse chết: không ảnh hưởng. SIGTERM: ngừng nhận, trả lời nốt lô đang chờ, đẩy hết producer, thoát dưới 30 giây. Chưa có TLS nên địa chỉ nghe khác loopback làm tiến trình thoát mã 2 (T-21, câu G1-5).
+  - Dòng JSON do bộ chuyển log bọc: parser đọc chữ được đưa phần trong `message` hoặc `log`, parser đọc JSON được đưa cả đối tượng; `raw_data` luôn là cả dòng đã nhận ([ADR-0040](../adr/0040-mot-dong-log-duoc-giu-the-nao.md)). Khoá ngoài vào `unmapped` với tiền tố `envelope.`; chúng không đổi được nguồn, parser hay thời gian.
+  - Thời gian lệch quá +15 phút hoặc −365 ngày: dùng `received_at`, gắn `time_suspect`, giữ giờ gốc trong sự kiện (T-28). Mã hiện tại chỉ gắn cờ, ở +1 giờ và số ngày giữ của nguồn.
+  - Nguồn chưa thấy trong bản chụp (token vừa cấp, `ingest` thấy trước): làm mới ngay, chờ tối đa 10 giây, rồi mới thành Base Event `unknown_source` ở lớp thời hạn 0. Chỉ chờ lâu khi PostgreSQL chết đúng lúc đó. Bản ghi không có khoá nên rải mọi partition: lúc chờ thì cả `normalizer` đứng. Mã hiện tại đẩy thẳng vào topic lỗi.
+- **Khi hỏng:** Kafka chết: 503 trong tối đa 10 giây, `/readyz` vẫn 200. PostgreSQL, ClickHouse chết: không ảnh hưởng. SIGTERM: ngừng nhận, trả lời nốt lô đang chờ, đẩy hết producer, thoát dưới 30 giây. Khai `ingest.http_tls` (chứng chỉ và khoá) thì cổng 8444 chạy TLS và được nghe địa chỉ ngoài; không khai mà địa chỉ nghe khác loopback thì tiến trình thoát mã 2 (T-21, câu G1-5). Cửa syslog TLS thành tuỳ chọn: không khai chứng chỉ thì không mở, `ingest` vẫn chạy.
 - **Test:**
   - `TestIngest_200OnlyAfterAllAcks_INV01`: 11 trên 12 bản ghi được xác nhận thì vẫn 503.
   - `TestIngest_KafkaStalled60s_INV10`: Kafka đứng 60 giây, không yêu cầu nào treo quá 11 giây, bộ nhớ không vượt trần.
   - `TestIngest_ErrorsAreOurs_Nano4` (ca nano số 4): mọi lỗi phía mình ra 503 kèm `Retry-After`; không 500; không 401 khi chưa có bản chụp.
   - `TestNormalize_DottedKeyClash_Nano3` (ca nano số 3): một dòng có cả `"a.b"` và `a: {b}`; chỉ dòng đó bị xử lý riêng, cả lô vẫn vào.
   - `TestNormalize_OversizedEvent_INV04`: dòng 256 KiB toàn byte 0x01, partition vẫn chạy tiếp.
+  - `TestIngest_PlainNonLoopbackRefused_T21`, `TestIngest_TLSNonLoopback_T21`; `TestIngest_LongLineFlagReachesStore_INV10`: từ HTTP và từ syslog.
   - `TestIngest_BodyClaimsOtherSource_INV03_T01`; `TestIngest_SameKeyOtherContent_T32`: cả hai sự kiện đều tìm thấy; `TestIngest_SlowBody_T22`; `TestIngest_OneNoisySource_T03`; `TestNormalize_WrongClock_T28`; mỗi trần của mục 6 một ca; `FuzzSplitLines`; `BenchmarkIngest` làm mốc đầu cho F-05.
 - **Bài học Go:** `net/http` và middleware (giống middleware của NestJS, nhưng chỉ là hàm bọc hàm), `context`, `http.MaxBytesReader`, `defer`, đếm xác nhận bằng channel và `select`.
 - **Xong khi:** `curl --data-binary @lo.ndjson` ra 200, và `siemctl query` ở 1.6 thấy đủ dòng.
@@ -240,7 +251,7 @@ Khác LLD 01 cũ: 429 chỉ còn là lỗi của nguồn (ADR-0029), và bỏ tr
 
 ```text
 query    = filter { "|" ( stats | where ) }          filter = "*" | and_expr
-and_expr = or_expr { [ "AND" ] or_expr }             thứ tự AND, OR: câu G1-3
+and_expr = or_expr { [ "AND" ] or_expr }             "AND" viết rõ cạnh "OR" không ngoặc: lỗi (ADR-0039)
 or_expr  = unary { "OR" unary }                      unary  = "NOT" unary | "(" and_expr ")" | field op value
 op       = "=" | "!=" | ">" | ">=" | "<" | "<="      where  = "where" and_expr
 stats    = "stats" "count" [ "()" ] [ "as" tên ] [ "by" field { "," field } ]
@@ -258,6 +269,7 @@ func Run(ctx context.Context, s Scanner, p *Plan, r TimeRange, l Limits) (Table,
 | `user.name!=root` | không có trường | Đúng. `!=` là phủ định của `=` |
 | `src_endpoint.port=0` | không có cổng | Sai. Thiếu là rỗng, không phải 0 |
 | `src_endpoint.pot=22` | | Lỗi biên dịch, gợi ý `src_endpoint.port` |
+| `a=1 AND b=2 OR c=3` | | Lỗi biên dịch, kèm hai cách viết có ngoặc. `a=1 b=2 OR c=3` vẫn chạy, nghĩa là `a=1 (b=2 OR c=3)` |
 | `user.name=web*` | | Lỗi "chưa hỗ trợ ký tự đại diện", để 3A.4 thêm vào mà không câu nào đổi nghĩa |
 
 - **Quy tắc kết quả:**
@@ -310,9 +322,11 @@ CREATE TABLE siem.alerts (
     source_ids text[] NOT NULL,                                     -- mọi nguồn góp vào; 3A.1 cần để lọc quyền
     status text NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'acknowledged', 'closed')),
     verdict text, note text NOT NULL DEFAULT '',                    -- true_positive | false_positive | benign
+    acknowledged_at timestamptz, closed_at timestamptz,             -- báo cáo ở 6.5 cần; không điền lại được
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
-    CHECK ((status = 'closed') = (verdict IS NOT NULL))
+    CHECK ((status = 'closed') = (verdict IS NOT NULL)), CHECK ((status = 'closed') = (closed_at IS NOT NULL))
 );
+CREATE INDEX ON siem.alerts (created_at DESC, alert_id DESC);       -- thứ tự của GET /v1/alerts, có ở bảng cũ
 ```
 
 - Upsert chỉ đổi dòng khi số đếm **tăng**; `source_ids` lấy hợp của cũ và mới. Cảnh báo đã đóng không tự mở lại, số đếm vẫn tăng.
@@ -414,12 +428,12 @@ CREATE TABLE siem.rule_gaps (
 ### 1.10 E2E và bộ giết tiến trình
 
 - **Việc:** chạy tiến trình thật, gửi qua HTTP, đọc cảnh báo qua API, giết bằng SIGKILL. Từ khối này trở đi, tính năng chỉ gọi là xong khi có test đi qua **cửa người dùng thật sự gọi** (ý 1 của AiSOC).
-- **Chỗ chạm:** mới `test/e2e`, `.github/workflows/nightly.yml`; mới `internal/platform/crashpoint` nếu chốt G1-8 theo đề nghị.
+- **Chỗ chạm:** sửa `internal/e2e` (đang có, chạy chương trình ngay trong test); thêm tuỳ chọn chen vào kết nối ClickHouse và PostgreSQL ở `internal/app`, như `WithKafkaDial`; mới `.github/workflows/nightly.yml`.
 - **Hợp đồng:** `make e2e`, `make chaos POINTS=20 SEED=7`. Khi hỏng, in một dòng chạy lại được: `make chaos SEED=7 FROM=412 POINTS=1`. Hai kiểu chạy: năm tiến trình riêng, và một tiến trình `-target=all`; kiểu sau là kiểu cài một máy, giết nó là giết mọi thứ cùng lúc.
-- **Một lượt 1.000 điểm mất khoảng 4,7 giờ** nếu tuần tự; chia năm phần song song thì khoảng 1 giờ mỗi phần. Tính tay, chưa đo. Consumer bị SIGKILL không kịp rời nhóm, nên Kafka chờ hết hạn phiên 45 giây (mặc định của `franz-go`, mã hiện tại không đổi) rồi mới chia lại partition:
-  - `ingest`: 300 điểm, mỗi điểm 5 giây, cộng 25 phút.
-  - `normalizer`, `event-sink`, `jobs`: mỗi thứ 200 điểm, 40–50 giây, giết chồng lên nhau, cộng 2,8 giờ.
-  - Tiến trình `-target=all`: 100 điểm, 55 giây, không chồng được, cộng 1,5 giờ.
+- **Thời gian một lượt 1.000 điểm**, tính tay, chưa đo cả lượt. Phần lớn là chờ thành viên đã chết hết hạn phiên Kafka. Đã đo: mặc định 44,5 giây, đặt `group.instance.id` cố định thì khoảng 11 mili giây.
+  - Giữ như mã hiện tại: khoảng 4,7 giờ nếu tuần tự.
+  - Đặt tên cố định, và `jobs` nhận lại ngay quyền chạy mang tên mình (thế hệ vẫn tăng, INV-14): khoảng 1,5 giờ. `ingest` 300 điểm × 5 giây; `normalizer`, `event-sink`, `jobs` mỗi thứ 200 điểm × 10 giây, giết chồng lên nhau; `-target=all` 100 điểm × 15 giây.
+- **Tên cố định cho thành viên nhóm đọc** cũng dùng ở bản thật: tiến trình sập rồi bật lại đọc tiếp ngay thay vì trễ 45 giây. **Cái mất:** tắt hẳn một bản thì partition của nó chờ hết 45 giây mới sang bản khác, vì thành viên có tên không báo rời nhóm; và hai bản trùng tên thì đá nhau, nên tên phải lấy từ cấu hình.
 - **Khi hỏng:** lab không dựng được thì lượt đó ghi "không chạy", không ghi "xanh".
 - **Test:**
   - `TestE2E_BruteForce_F07`: đúng một cảnh báo, IP khớp tệp đáp án.
@@ -432,7 +446,7 @@ CREATE TABLE siem.rule_gaps (
 ### 1.11 Quét đầu ra
 
 - **Việc:** gửi log có chuỗi mồi, rồi tìm chuỗi đó ở mọi nơi nó không được có mặt.
-- **Chỗ chạm:** `test/e2e`.
+- **Chỗ chạm:** `internal/e2e`.
 - **Hợp đồng:** mồi gồm tên người dùng, IP, mật khẩu trong dòng log, token nguồn, token API, DSN, mật khẩu ClickHouse. Nơi quét: stdout và stderr của mọi tiến trình ở mức `debug`, `/metrics`, thân mọi phản hồi lỗi, cột `last_error`, `reason` của khoảng hở.
 - **Khi hỏng:** đường lỗi là chỗ hay lộ nhất, nên lượt quét chạy cả khi parser panic, kho từ chối dòng, PostgreSQL từ chối giá trị, sai mật khẩu.
 - **Test:** `TestOutputs_NoCanary_F11_T17`; một ca cố ý in mồi ra log phải làm test đỏ, để biết bộ quét có chạy thật.
@@ -444,16 +458,16 @@ CREATE TABLE siem.rule_gaps (
 | Trần | Giá trị | Chạm thì sao | Số từ đâu |
 |---|---|---|---|
 | Thân một lô; số dòng | 4 MiB; 10.000 | 413 | T-23 |
-| Một dòng | 256 KiB | Cắt, cờ `truncated` | LLD 01; đoán |
+| Một dòng, cả HTTP lẫn syslog | 256 KiB | Cắt, cờ `truncated` tới tận kho | ADR-0040; con số là đoán |
 | Đang xử lý của một nguồn | 8 MiB | 429 | LLD 01; đoán, đo ở 1.3 |
 | Đang giữ của cả `ingest`, tới khi Kafka trả lời | 64 MiB, mỗi dòng tính thêm 512 byte | 503 | Đoán, đo ở mục 8. Cùng cỡ trần producer của 0.5 |
 | Chờ Kafka xác nhận | 10 giây | 503 | Đoán |
 | Header; đọc cả yêu cầu | 5 giây và 16 KiB; 30 giây | Cắt kết nối | T-22 |
-| Sự kiện ghi vào `events.norm` | 900 KB | Base Event `too_big` | Dưới khối 1.000.012 byte của producer |
+| Sự kiện ghi vào `events.norm` | 900 KB | Base Event `too_big` | Dưới trần 1 MiB một bản ghi của mọi topic (0.5) |
 | Bản chụp: làm mới; token lạ thành 503; báo động | 5 giây; 60 giây; 15 phút | Mục 1.2 | ADR-0023 |
 | Câu truy vấn; độ sâu; số nút; số lệnh; trường `by` | 8 KiB; 64; 256; 25; 4 | Lỗi biên dịch | LLD 01, ADR-0033 |
 | Go quét một câu | 1.000.000 dòng | `stats`: lỗi. Danh sách: cờ "chưa đủ" | LLD 01; đoán |
-| Số nhóm; thời gian; bộ nhớ một câu | 100.000; 30 giây; 4 GB | Lỗi | LLD 01; đo ở mục 8 |
+| Số nhóm; thời gian; bộ nhớ một câu | 100.000; 30 giây; 4 GB | Lỗi | LLD 01; đã đo: 86,4 triệu mã khác nhau vừa trần khi tràn ra đĩa |
 | Cửa sổ; chu kỳ của luật | 1 phút–24 giờ; 10 giây–24 giờ | Luật bị từ chối | LLD 01; đoán |
 | Cảnh báo mỗi lần chạy | 2.000 | Khoảng hở | Theo số của ADR-0034 |
 | Cửa sổ cũ; chạy bù; một khúc chạy bù | 96 giờ; 72 giờ; 1 giờ | Khoảng hở | ADR-0027; khúc 1 giờ là đoán |
@@ -482,10 +496,10 @@ Năm dòng đầu là điều kiện thoát của kế hoạch cũ. Bốn dòng 
 |---|---|---|
 | Kafka đứng thì `franz-go` giữ bản ghi và bộ nhớ thế nào? | SIGSTOP broker 5 phút, gửi đều; đo RAM và lúc hàm báo xong được gọi | Bản ghi bị báo lỗi sớm hơn dự kiến: tính lại lúc trả chỗ |
 | Trần 64 MiB tốn bao nhiêu RAM thật? | Lô 10.000 dòng một byte; so với lô 16 dòng 256 KiB | Hơn 5 lần: đổi 512 byte tính thêm mỗi dòng |
-| Đếm khác nhau chính xác tốn bao nhiêu RAM ở 24 giờ? | `uniqExact` trên 86,4 triệu mã 16 byte sinh bằng `numbers()`, không cần đĩa. [Tài liệu](https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/uniqexact) nói bộ nhớ tăng không giới hạn; riêng mã đã là 1,4 GB | Quá 4 GB: ADR-0024 phải cho đếm dòng ở khoảng đã đối soát sớm hơn 3A.4, hoặc luật cửa sổ dài bị giới hạn |
+| Đếm khác nhau chính xác tốn bao nhiêu RAM ở 24 giờ? | **Đã đo 24/12/2026** | `uniqExact` cần 5,1–6,9 GiB, quá trần. Gom hai tầng có tràn ra đĩa: 2,1 GiB, 9,7 giây, số đúng. Dùng cách này, không phải nới ADR-0024 |
 | Một broker, `flush.messages=1`, gom 20 ms: bao nhiêu lô mỗi giây? | Lô 100 dòng; 1, 8, 32 client cùng lúc | Dưới 50 lô mỗi giây: mẫu cấu hình cho người gửi phải gom lô lớn hơn, và đo lại trước 5.3 |
-| Đặt `group.instance.id` cố định thì consumer bị SIGKILL quay lại nhanh hơn 45 giây không? | Bật trong `franz-go`, giết và đo, trên Kafka 4.3.2 (ADR-0038) | Có: cân nhắc dùng cho bản thật, và 1.10 rút còn khoảng một phần ba |
-| IP ở cột kiểu IPv6 đọc ra có giống chữ của `netip` không? | 10.000 IP ngẫu nhiên, cả IPv4 nhúng | Khác: chuẩn hoá ở `storage`, nếu không hai đường tính lệch nhau |
+| Đặt `group.instance.id` cố định thì consumer bị SIGKILL quay lại nhanh hơn 45 giây không? | **Đã đo 24/12/2026** | Có: khoảng 11 mili giây. Dùng cho bản thật, và 1.10 ngắn lại (mục 1.10) |
+| IP ở cột kiểu IPv6 đọc ra có giống chữ của `netip` không? | **Đã đo 24/12/2026** | Không, với IPv4 nhúng và `::1.2.3.4`. `storage` đọc 16 byte rồi để Go viết ra chữ |
 | 10.000 câu so hai đường mất bao lâu trong CI? | Chạy thử 1.000 câu trên runner | Quá 5 phút: mỗi lần push chạy 1.000 câu, đủ 10.000 ở lượt đêm |
 
 Rủi ro đã biết, chấp nhận ở giai đoạn này:
@@ -496,68 +510,23 @@ Rủi ro đã biết, chấp nhận ở giai đoạn này:
 
 ## 9. Câu cần chốt khi grill
 
-### Vòng 1
+### Đã chốt từ trước, không hỏi lại
 
-**G1-1. Parser của một nguồn được chọn ở đâu?** Nguồn `bastion` dùng parser `sshd`. Đây là việc 7 còn mở của kế hoạch cũ.
+**G1-1. Parser của một nguồn được chọn ở đâu?** `normalizer` tra trong bản chụp của nó. [ADR-0023](../adr/0023-ban-chup-nguon-va-token.md) đã ghi vậy, và từ giai đoạn 0 nó còn phải tra lớp thời hạn ở cùng chỗ. **Cái mất:** nguồn vừa tạo đúng lúc PostgreSQL chết làm cả `normalizer` đứng tối đa 10 giây.
 
-- **A.** `normalizer` tra trong bản chụp của nó, đúng như ADR-0023 đã ghi. Được: bản ghi chỉ mang `source_id`; thêm thuộc tính cho nguồn không phải đổi protobuf; 3B.1 đằng nào cũng cần bản chụp parser ở đó. Mất: `normalizer` phụ thuộc thêm PostgreSQL lúc khởi động lần đầu, và có vài giây nó chưa thấy nguồn mới, nên phải chờ tối đa 10 giây như mục 1.3.
-- **B.** `ingest` ghi tên parser và múi giờ vào từng bản ghi. Khác ADR-0023, cần ADR mới. Được: không có khoảng lệch với nguồn mới; `normalizer` chưa cần bản chụp. Mất: mỗi thuộc tính mới là một trường protobuf; chọn nhầm parser thì phần đang chờ trong Kafka vẫn đi bằng parser sai; tới 3B.1 khoảng lệch quay lại vì định nghĩa parser vẫn phải tới `normalizer`.
+### Vòng 1: đã chốt (ddevtk, 24/12/2026)
 
-➡️ **Đề nghị: A**, vì B chỉ hoãn khoảng lệch tới 3B.1 rồi trả giá hai lần. **Cái mất:** một nguồn vừa tạo có thể làm partition của nó đứng tối đa 10 giây.
-
-**G1-2. Cửa syslog TLS đang có thì làm gì?** Nó nhận nguồn bằng chứng chỉ khai trong YAML, không thu hồi được khi đang chạy (TD-01, nợ đỏ phải trả ở giai đoạn này).
-
-- **A.** Đưa vân tay chứng chỉ vào `source_tokens` với `kind = 'cert'`, thêm `siemctl source cert add`. Được: một cơ chế thu hồi cho cả hai cửa; xoá hẳn hai bộ đọc YAML. Mất: thêm một ticket (đã tính trong 1.2).
-- **B.** Giữ YAML cho syslog tới 3A.7. Được: ít việc hơn. Mất: TD-01 trễ hẹn; hai chỗ khai nguồn, và nguồn trùng tên ở hai chỗ là một lỗi mới.
-- **C.** Tắt cửa syslog tới 3A.7. Được: giai đoạn này chỉ còn một cửa. Mất: bỏ không một phần đã chạy và đã có test.
-
-➡️ **Đề nghị: A**, vì chứng chỉ bị lộ cũng nguy hiểm như token bị lộ. **Cái mất:** bảng tên `source_tokens` nhưng giữ cả chứng chỉ.
-
-**G1-3. `a AND b OR c` nghĩa là gì?** ADR-0017 nói `OR` gắn chặt hơn, tức `a AND (b OR c)`. SQL hiểu ngược lại. Splunk có cả hai: `search` tính `OR` trước, `where` tính `AND` trước ([tài liệu Splunk](https://docs.splunk.com/Documentation/Splunk/8.1.2/Search/Booleanexpressions)).
-
-- **A.** Giữ ADR-0017 cho mọi chỗ. Được: một quy tắc, quen với ô tìm của Splunk. Mất: người quen SQL viết luật sai nghĩa mà không ai báo; luật sai nghĩa là điểm mù.
-- **B.** Có chữ `AND` đứng cạnh `OR` mà không có ngoặc thì là **lỗi**, kèm hai cách viết để chọn. Dấu cách (AND ngầm) vẫn như ADR-0017. Khác ADR-0017, cần ADR mới. Được: không câu nào bị hiểu ngược ý; sau này nới ra không làm đổi nghĩa câu cũ. Mất: phải gõ thêm ngoặc.
-- **C.** Theo SQL. Khác ADR-0017, cần ADR mới. Được: hợp với đa số lập trình viên. Mất: `class_uid=3002 user=root OR user=admin` quét cả sự kiện không phải đăng nhập, ngược với thói quen ở mọi ô tìm log.
-
-➡️ **Đề nghị: B**, vì báo lỗi rẻ hơn một luật âm thầm sai. **Cái mất:** câu chép từ Splunk có `AND` lẫn `OR` phải thêm ngoặc mới chạy.
-
-**G1-4. Token lộ thì chậm nhất bao lâu bị chặn, và khi PostgreSQL chết lâu thì sao?** ADR-0023 để hai con số này là "người viết chọn, cần xem".
-
-- **A.** Hỏi mỗi 5 giây, chặn trong 10 giây; bản chụp cũ bao lâu cũng vẫn nhận, quá 15 phút thì báo động. Được: PostgreSQL chết cả ngày vẫn nhận log. Mất: PostgreSQL chết mà không ai chạy lệnh chặn khẩn thì token lộ dùng được mãi.
-- **B.** Như A, nhưng bản chụp cũ quá 24 giờ thì trả 503. Khác ADR-0023, cần ADR mới. Được: token lộ có hạn chót. Mất: PostgreSQL hỏng cuối tuần là sáng thứ hai mất log của mọi nguồn không có đệm.
-- **C.** Hỏi mỗi giây, chặn trong 2 giây. Khác ADR-0023, cần ADR mới. Được: thu hồi gần như tức thì. Mất: mỗi tiến trình thêm một câu hỏi mỗi giây, và lượt làm mới lỗi một lần là đã trễ hẹn.
-
-➡️ **Đề nghị: A**, vì kẻ có token chỉ bịa được log cho đúng một nguồn, còn ngừng nhận là mù với mọi nguồn. **Cái mất:** 10 giây log giả cho nguồn đó, dài hơn nếu PostgreSQL đang chết.
-
-**G1-5. Cổng HTTP 8444 có TLS ngay không?** Không có TLS thì chỉ máy này gửi được (T-21). Kế hoạch chưa ghi khối nào thêm TLS cho cổng này, mà 3B.10 và 3C.1 đã cần nó.
-
-- **A.** Chưa. Chỉ nghe loopback; TLS thêm ở 3A.7 cùng mẫu cấu hình Vector, Fluent Bit. Được: ít hơn một ticket; lúc làm TLS có người gửi thật để thử. Mất: trước 3A.7, máy khác chỉ gửi được qua syslog TLS 6514 hoặc đường hầm SSH.
-- **B.** Có, dùng lại tệp chứng chỉ của cửa syslog. Có chứng chỉ thì được nghe địa chỉ ngoài. Được: nhận log thật của máy khác từ `v0.1.0`. Mất: thêm một ticket; hết hạn chứng chỉ thành một cách hỏng mới mà 5.1 mới lo việc thay khi đang chạy.
-
-➡️ **Đề nghị: A**, vì giai đoạn này chỉ có `loggen` gửi. Bạn có sẵn máy khác muốn gửi log thật ngay thì chọn B. **Cái mất:** `v0.1.0` chưa nhận HTTP từ ngoài máy.
-
-**G1-6. Cho ClickHouse gom `stats` ngay bây giờ?** ADR-0031 để ý này là "người viết chọn, cần xem".
-
-- **A.** Ngay ở 1.6. Được: câu lọc rộng chạy được. Ở 1.000 sự kiện mỗi giây, `* | stats count by source_id` trên một giờ là 3,6 triệu dòng, quá trần 1.000.000 dòng của đường Go. Mất: hai đường tính phải khớp nhau từ ngày đầu, nên có bài so 10.000 câu.
-- **B.** Chỉ đường Go; đẩy xuống ở 3A.4. Được: một cách tính, ít lỗi lệch. Mất: ở tải đó, `stats` không lọc trên quá 17 phút là lỗi chạm trần; điều kiện thoát số 5 dời sang 3A; và 3A.4 vừa thêm 14 lệnh vừa làm đường thứ hai.
-
-➡️ **Đề nghị: A**, vì so hai đường với hai lệnh dễ hơn nhiều so với 16 lệnh. **Cái mất:** một ticket nữa trước khi có cảnh báo đầu tiên.
-
-**G1-7. Cảnh báo giữ lại những gì?** Cảnh báo sống lâu hơn log (kho giữ có hạn), và thứ không ghi lúc tạo thì không điền lại được.
-
-- **A.** Số đếm, mọi nguồn, giờ đầu và cuối, câu truy vấn lúc đó. Xem log gốc thì hỏi lại kho. Được: không có nội dung log thô nào trong PostgreSQL. Mất: log hết hạn thì cảnh báo cũ không còn dòng nào để xem.
-- **B.** Như A, thêm 5 dòng log gốc đầu tiên. Được: cảnh báo cũ vẫn đọc được, email có sẵn bằng chứng. Mất: log thô nằm ở kho thứ hai với hạn giữ riêng; quyền theo nguồn (3A.1) phải lọc cả ở đó.
-- **C.** Như A, thêm 20 `event_id` mẫu, giống bảng hiện có. Được: mở đúng sự kiện nhanh. Mất: thành mã chết khi log hết hạn; trong hạn thì câu truy vấn cũng tìm ra.
-
-➡️ **Đề nghị: A**, vì kho còn dữ liệu thì hỏi lại ra đủ hơn 5 dòng. **Cái mất:** sau hạn giữ, cảnh báo chỉ còn con số và câu "vì sao".
-
-**G1-8. Bộ giết chọn điểm giết thế nào?** Hạt giống chọn được "giết ai, sau bao nhiêu mili giây", nhưng máy không chạy giống hệt hai lần, nên cùng hạt giống chưa chắc ra đúng lỗi cũ.
-
-- **A.** Chỉ SIGKILL ở lúc ngẫu nhiên. Được: không đụng mã sản phẩm; trúng cả chỗ không ai nghĩ tới. Mất: ca hỏng một phần nghìn có thể không lặp lại được.
-- **B.** Chỉ giết ở điểm đặt tên trong mã, ví dụ `sink.after_insert`, lần đi qua thứ 17. Được: lặp lại chính xác. Mất: chỉ thử nơi mình đã nghĩ tới.
-- **C.** Cả hai: khoảng 12 điểm đặt tên chạy mỗi lần push, 1.000 điểm ngẫu nhiên chạy đêm. Lượt đêm hỏng thì thêm một điểm đặt tên cho đúng chỗ đó. Được: tìm bằng ngẫu nhiên, giữ bằng điểm tên. Mất: mã có 12 lời gọi rỗng ở bản thật (biên dịch thành không làm gì bằng build tag).
-
-➡️ **Đề nghị: C**, vì "lặp lại được đúng ca vừa hỏng" chỉ đúng với điểm đặt tên. **Cái mất:** 12 dòng trong mã sản phẩm chỉ phục vụ test.
+| Câu | Chốt | Đã loại | Cái mất |
+|---|---|---|---|
+| **G1-2.** Danh tính của cửa syslog TLS | Vân tay chứng chỉ vào cùng bảng với token, `source_identities`; bỏ hai bộ đọc YAML | Giữ YAML tới 3A.7: TD-01 là nợ đỏ. Tắt cửa syslog: bỏ phần đã chạy | Thêm một ticket |
+| **G1-3.** `a AND b OR c` | `AND` viết rõ đứng cạnh `OR` mà không có ngoặc là lỗi: [ADR-0039](../adr/0039-and-lan-or-phai-co-ngoac.md) | Giữ nguyên ADR-0017, hoặc theo SQL: đều có người hiểu ngược mà không ai báo | Câu chép từ Splunk có `AND` lẫn `OR` phải thêm ngoặc |
+| **G1-4.** Token lộ | Hỏi mỗi 5 giây, chặn trong 10 giây; bản chụp cũ vẫn nhận, quá 15 phút thì báo động | Quá 24 giờ thì trả 503: mất log của mọi nguồn không có đệm. Hỏi mỗi giây: lỗi một lần là trễ hẹn | 10 giây log giả cho nguồn đó; dài hơn nếu PostgreSQL chết mà không ai chạy lệnh chặn khẩn |
+| **G1-5.** TLS cho cổng 8444 | Có chứng chỉ thì bật TLS và nghe được địa chỉ ngoài; không có thì chỉ loopback | Đợi 3A.6: máy khác không gửi HTTP được | Một ticket nhỏ; thay chứng chỉ phải khởi động lại; chưa có gì nhắc trước khi hết hạn |
+| **G1-6.** ClickHouse gom `stats` | Làm ngay ở 1.6, gom hai tầng, tràn ra đĩa | Để tới 3A.4: `stats` không lọc quá 17 phút là chạm trần | Thêm một ticket; hai đường phải khớp nhau; câu 24 giờ mất khoảng 10 giây |
+| **G1-7.** Cảnh báo giữ gì | Số đếm, nguồn, giờ đầu và cuối, câu truy vấn lúc đó | Chép 5 dòng log: log thô nằm ở kho thứ hai. Chép 20 `event_id`: thành mã chết khi log hết hạn | Sau 90 ngày chỉ còn con số và câu "vì sao" |
+| **G1-8.** Điểm giết | Khoảng 12 điểm đặt tên mỗi lần push, 1.000 điểm ngẫu nhiên mỗi đêm; điểm đặt tên nằm ở kết nối mạng, không thêm dòng nào vào mã sản phẩm | Chỉ một trong hai kiểu | Điểm không chạm mạng không đặt tên được, phải có test riêng |
+| **G1-11.** Dòng quá dài | Giữ 256 KiB đầu, trả 200 kèm `truncated`, cờ đi tới kho; một trần cho cả hai cửa: [ADR-0040](../adr/0040-mot-dong-log-duoc-giu-the-nao.md) | 413 cả lô: gửi lại mãi vẫn 413. Bỏ riêng dòng đó: trái ADR-0029 | **Phần đuôi của dòng đó, dù đã trả 200** (ddevtk đồng ý riêng); không nguồn nào nâng riêng được lên 1 MiB |
+| **G1-12.** Log bị bọc JSON | Parser quyết định có bóc hay không; `raw_data` luôn là cả dòng đã nhận: [ADR-0040](../adr/0040-mot-dong-log-duoc-giu-the-nao.md) | Cứ có `message` là bóc: log JSON của ứng dụng bị xé. Khai theo nguồn: quên khai là hỏng hết | Vài chục tới vài trăm byte mỗi dòng, trước khi nén |
 
 ### Vòng 2
 
@@ -566,14 +535,21 @@ Rủi ro đã biết, chấp nhận ở giai đoạn này:
 - **A.** Cửa sổ rời nhau. Chấp nhận và ghi TD-15, trả ở giai đoạn 3 cùng thời gian nguội. Được: mỗi sự kiện thuộc đúng một cửa sổ, khoá cảnh báo đơn giản. Mất: bỏ sót ca như trên; đợt dài 20 phút ra bốn, năm cảnh báo.
 - **B.** Cửa sổ gối nhau, trượt mỗi 1 phút, ngay bây giờ. Được: bắt được ca trên. Mất: một đợt ra tới 5–6 cảnh báo khi chưa có nguội, nên trượt bài thử số 1; phải làm luôn nguội của 3A.5; tính lại nhiều gấp năm, chỉ chịu được khi ClickHouse gom (G1-6 chọn A).
 
-➡️ **Đề nghị: A**, dù G1-6 chốt thế nào, vì B kéo theo nửa khối 3A.5. **Cái mất:** `v0.1.0` có điểm mù ở ranh giới cửa sổ. Đây là chỗ yếu hơn về tính năng, và README phải nói ra.
+➡️ **Đề nghị: A**, vì B kéo theo nửa khối 3A.5. **Cái mất:** `v0.1.0` có điểm mù ở ranh giới cửa sổ. Đây là chỗ yếu hơn về tính năng, và README phải nói ra.
 
-**G1-10. 1.000 điểm chạy ở đâu?** (sau G1-8) Khoảng 4,7 giờ nếu chạy tuần tự.
+**G1-10. 1.000 điểm chạy ở đâu?** (sau G1-8) Khoảng 1,5 giờ nếu chạy tuần tự, theo ước tính mới ở mục 1.10.
 
-- **A.** GitHub Actions, lịch đêm, năm phần song song, mỗi phần 200 điểm, khoảng 1 giờ. Runner cho repo công khai có [4 CPU, 16 GB RAM, 14 GB đĩa](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [không tốn tiền](https://docs.github.com/en/billing/concepts/product-billing/github-actions), mỗi job tối đa [6 giờ](https://docs.github.com/en/actions/reference/limits). Được: không cần máy bạn bật. Mất: lịch có thể chạy trễ, và [tự tắt sau 60 ngày](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) repo không có hoạt động.
+- **A.** GitHub Actions, lịch đêm, vài phần song song. Runner cho repo công khai có [4 CPU, 16 GB RAM, 14 GB đĩa](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [không tốn tiền](https://docs.github.com/en/billing/concepts/product-billing/github-actions), mỗi job tối đa [6 giờ](https://docs.github.com/en/actions/reference/limits). Được: không cần máy bạn bật. Mất: lịch có thể chạy trễ, và [tự tắt sau 60 ngày](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) repo không có hoạt động.
 - **B.** Máy của bạn, ban đêm. Được: gần cấu hình cài thật; giữ được dữ liệu của ca hỏng để mổ. Mất: máy phải bật, chiếm vài GB RAM; đêm tắt máy là đêm không thử.
 
 ➡️ **Đề nghị: A**, chạy lại ca hỏng trên máy bạn bằng dòng lệnh mà nó in ra. **Cái mất:** ca chỉ hỏng khi đĩa nhanh hoặc nhiều nhân thì runner không thấy.
+
+**G1-13 (mới). Cả lô là một mảng JSON?** Tìm ra ngày 24/12/2026, sau khi chốt G1-11. Để cấu hình mặc định thì [Vector](https://vector.dev/docs/reference/configuration/sinks/http/) và [Fluent Bit](https://docs.fluentbit.io/manual/data-pipeline/outputs/http) không gửi mỗi log một dòng, mà gửi `[{…},{…},{…}]` trên một dòng, kèm `Content-Type: application/json`. Cửa nhận tách theo dòng sẽ coi 500 log là **một** dòng, cắt ở 256 KiB, rồi trả 200.
+
+- **A.** Nhận mảng. `Content-Type: application/json` và thân mở đầu bằng `[` thì mỗi phần tử là một log, giữ nguyên từng byte. Mảng hỏng thì 400 cả lô. Được: Vector và Fluent Bit chạy được ngay. Mất: `ingest` phải đọc JSON ở đường này; đo thử 10.000 phần tử, 2 MB, hết 12 mili giây, tách dòng là 0,1 mili giây.
+- **B.** Trả 400 kèm câu chỉ cách đổi cấu hình sang mỗi log một dòng. Được: `ingest` không đọc JSON. Mất: ai cũng vấp lần đầu; bộ chuyển gặp 400 thì thường bỏ luôn lô đó.
+
+➡️ **Đề nghị: A**, vì mất log ở lần cài đầu tiên là ấn tượng tệ nhất, và chỉ cần `encoding/json` của Go. **Cái mất:** khoảng nửa ticket ở 1.3, và một chỗ nữa đọc byte do người lạ gửi, nên phải có fuzz.
 
 ## 10. Được phép nói
 
