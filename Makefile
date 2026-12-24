@@ -136,6 +136,7 @@ lab-down: ## Dừng lab và xoá volume dữ liệu của lab
 # Lab dùng mật khẩu công khai (config/known-public-secrets.txt) cho mọi tài khoản dịch vụ. Địa chỉ,
 # mã bản cài và tải thiết kế nằm ở deploy/lab/siem.yaml, tệp mà siem-go cũng đọc.
 LAB_MIGRATE_ENV = \
+	SIEM_CLICKHOUSE_ADDR=localhost:19001 \
 	SIEM_CLICKHOUSE_ADMIN_USER=siem_lab SIEM_CLICKHOUSE_ADMIN_PASSWORD=lab-only-clickhouse \
 	SIEM_POSTGRES_ADMIN_DSN='postgres://siem_lab:lab-only-postgres@localhost:5433/siem?sslmode=disable' \
 	SIEM_PASSWORD_SIEM_WRITER=lab-only-clickhouse SIEM_PASSWORD_SIEM_READER=lab-only-clickhouse \

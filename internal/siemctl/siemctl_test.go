@@ -75,6 +75,19 @@ func TestRunUsageErrors(t *testing.T) {
 		{name: "cert add thiếu -file", args: []string{"source", "cert", "add", "web"}, want: "needs -file"},
 		{name: "cert add cờ lạ", args: []string{"source", "cert", "add", "web", "-key", "x"}, want: "-key"},
 		{name: "cert add thừa đối số", args: []string{"source", "cert", "add", "web", "-file", "x.crt", "now"}, want: `"now"`},
+		// Lỗi của lệnh query được trả trước khi mở kết nối.
+		{name: "query thiếu câu", args: []string{"query", "-from", "-15m"}, want: "needs exactly one query"},
+		{name: "query hai đối số", args: []string{"query", "-from", "-15m", "status_id=2", "class_uid=1"}, want: "needs exactly one query"},
+		{name: "query cờ đứng sau câu", args: []string{"query", "-from", "-15m", "*", "-to", "-1m"}, want: "flags go before"},
+		{name: "query thiếu -from", args: []string{"query", "*"}, want: "needs -from"},
+		{name: "-from không phải giờ", args: []string{"query", "-from", "hôm qua", "*"}, want: `invalid -from "hôm qua"`},
+		{name: "-from tương đối phải âm", args: []string{"query", "-from", "15m", "*"}, want: `invalid -from "15m"`},
+		{name: "-to sai", args: []string{"query", "-from", "-15m", "-to", "now", "*"}, want: `invalid -to "now"`},
+		{name: "khoảng rỗng", args: []string{"query", "-from", "-1m", "-to", "-2m", "*"}, want: "-from must be before -to"},
+		{
+			name: "query thiếu biến", args: []string{"query", "-from", "-15m", "*"},
+			want: "missing environment variables: SIEM_CLICKHOUSE_ADDR, SIEM_PASSWORD_SIEM_READER",
+		},
 		{name: "tệp chứng chỉ được đọc trước khi nối", args: []string{"source", "cert", "add", "web", "-file", "/khong/co.pem"}, want: "read certificate"},
 	}
 	for _, tt := range tests {
@@ -129,5 +142,31 @@ func TestRun_UnknownEnvWarns(t *testing.T) {
 	}
 	if strings.Contains(errOut.String(), "gia-tri-bi-mat") || out.Len() != 0 {
 		t.Errorf("stdout = %q, stderr = %q; muốn stdout trống và không nêu giá trị biến", out, errOut)
+	}
+}
+
+// Câu sai thì lỗi nói chỗ sai bằng dấu ^ thẳng cột với câu, kể cả khi trước đó có chữ nhiều byte, và
+// câu in lại đã thoát ký tự điều khiển (T-42).
+func TestSiemctlQuery_SyntaxErrorCaret(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ src, want string }{
+		{
+			`user.name="đặng" clss_uid=1`,
+			`at byte 20: unknown field "clss_uid" (did you mean class_uid?)
+  user.name="đặng" clss_uid=1
+                   ^`,
+		},
+		{
+			"user.name=\"a\x1b\" clss_uid=1",
+			`at byte 15: unknown field "clss_uid" (did you mean class_uid?)
+  user.name="a\x1b" clss_uid=1
+                    ^`,
+		},
+	} {
+		var out, errOut bytes.Buffer
+		err := Run(context.Background(), []string{"query", "-from", "-15m", tc.src}, nil, &out, &errOut)
+		if err == nil || ExitCode(err) != 2 || err.Error() != tc.want || out.Len() != 0 {
+			t.Errorf("query %q: mã %d, lỗi:\n%v\nmuốn:\n%s", tc.src, ExitCode(err), err, tc.want)
+		}
 	}
 }

@@ -1,9 +1,10 @@
-// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Ba nhóm lệnh:
+// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Bốn nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
-// chặn khẩn trên máy (mục 3.6). migrate đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản
-// trị chỉ lấy từ biến môi trường của riêng siemctl.
+// chặn khẩn trên máy (mục 3.6). `siemctl query` hỏi kho bằng tài khoản chỉ đọc (LLD 04 mục 3.3).
+// migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
+// môi trường của riêng siemctl.
 package siemctl
 
 import (
@@ -44,7 +45,8 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl token create <name>
        siemctl token list
        siemctl token revoke <id>
-       siemctl token block|unblock <id> --local [-config path]`
+       siemctl token block|unblock <id> --local [-config path]
+       siemctl query [-config path] -from <time> [-to <time>] '<query>'`
 
 // installLock là khoá advisory của PostgreSQL mà `migrate up` giữ trong lúc đọc rồi ghi mã bản cài.
 // Không có nó, hai lệnh chạy cùng lúc trên bản cài mới sinh hai mã và ghi cả hai vào kho.
@@ -92,6 +94,8 @@ func Run(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 			return runSource(ctx, args[1:], env, out, errOut)
 		case "token":
 			return runIdentity(ctx, source.KindToken, args[1:], env, out, errOut)
+		case "query":
+			return runQuery(ctx, args[1:], env, out, errOut)
 		}
 	}
 	return &UsageError{Err: errors.New(usage)}

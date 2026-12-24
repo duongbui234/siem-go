@@ -19,7 +19,7 @@ import (
 //     tới địa chỉ broker quảng bá, không qua proxy nào.
 //
 // Ngoài ba trạng thái, CutAt đặt một bẫy nổ đúng lúc client gửi một chuỗi, cho những lỗi phải rơi vào
-// giữa hai câu lệnh mà công tắc bấm tay không trúng được.
+// giữa hai câu lệnh mà công tắc bấm tay không trúng được; CutReplyAfter nổ giữa một câu trả lời dài.
 //
 // Cả hai đều chèn một kết nối TCP thật ở giữa chứ không bọc net.Conn, nên hạn đọc ghi và Close
 // của client chạy đúng như khi mạng thật bị nghẽn.
@@ -47,6 +47,8 @@ type Gate struct {
 	listeners []net.Listener
 	closed    bool  // đã dọn: không mở thêm cổng
 	trap      *trap // bẫy đang chờ; nil là không có
+	replyLeft int   // byte chiều về còn được đi trước khi cắt
+	replyCap  bool  // replyLeft đang có hiệu lực
 }
 
 // trap là bẫy một lần của CutAt.
@@ -81,6 +83,28 @@ func (g *Gate) CutAt(pattern string, deliver bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.trap = &trap{pattern: []byte(pattern), deliver: deliver}
+}
+
+// CutReplyAfter cắt đường (như Cut) khi dịch vụ đã trả về quá n byte kể từ lúc gọi, cộng trên mọi
+// kết nối, cho lỗi rơi vào giữa lúc client đọc kết quả. Khúc làm tràn bị bỏ cả. Bẫy chỉ nổ một lần.
+func (g *Gate) CutReplyAfter(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.replyLeft, g.replyCap = n, true
+}
+
+// spend trừ n byte chiều về khỏi ngưỡng của CutReplyAfter; false thì ngưỡng vừa tràn và được gỡ.
+func (g *Gate) spend(n int) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.replyCap {
+		return true
+	}
+	if g.replyLeft -= n; g.replyLeft >= 0 {
+		return true
+	}
+	g.replyCap = false
+	return false
 }
 
 // spring trả bẫy nếu chunk làm nó nổ, và gỡ nó; không thì trả nil.
@@ -196,7 +220,13 @@ func (g *Gate) serve(down net.Conn, target string) {
 		_, _ = up.Close(), down.Close()
 	}()
 	// Chiều về nhận câu trả lời nghĩa là dịch vụ đã làm xong yêu cầu; lúc đó mới cắt.
-	g.copy(down, up, func([]byte) bool { return !dropReply.Load() })
+	g.copy(down, up, func(chunk []byte) bool {
+		if !g.spend(len(chunk)) {
+			g.Cut()
+			return false
+		}
+		return !dropReply.Load()
+	})
 	_, _ = down.Close(), up.Close()
 	<-done
 }

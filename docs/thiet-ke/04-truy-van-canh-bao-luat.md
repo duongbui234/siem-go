@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 19):** đường đứt giữa một khối kết quả là lỗi tạm thời, không phải lỗi lập trình (mục 3.2); `siemctl query` có `-config`, `-to` mặc định là bây giờ, cắt 100 dòng lúc in chứ không lúc tính (mục 3.3).
+
 **Thay đổi 25/12/2026 (ticket 18):** bản trùng có thể mang giờ khác nhau, nên đường Go cũng tính giờ đầu, giờ cuối trên mọi bản; câu quét chỉ `LIMIT 1 BY event_id` khi vừa là danh sách vừa lọc đúng hẳn; `type_uid >` và `>=` chặn thêm số quá 15 chữ số (mục 3.2); bài so hai đường đối chiếu cả hai với bộ tính Go trên dữ liệu trong bộ nhớ (mục 9).
 
 **Thay đổi 25/12/2026 (ticket 17):** câu quét bỏ trần `max_result_rows` của hồ sơ; thoát thêm CR và NUL (mục 3.2).
@@ -287,6 +289,7 @@ IP đọc ra là 16 byte; Go viết chữ bằng `netip.Addr.Unmap().String()`, 
 | 158, 396 | `LimitError{rows}` |
 | 159 | `LimitError{time}` |
 | 241 | `LimitError{memory}` |
+| Đường đứt, kể cả giữa một khối (driver báo bằng lỗi giải mã khối bọc `EOF`) | Tạm thời |
 | Hạn của client hết, đứt kết nối | Tạm thời |
 
 Hạn của máy chủ là 30 giây (`max_execution_time`), hạn của client 40 giây, để phân biệt câu chậm (159) với đường treo.
@@ -307,11 +310,12 @@ ALTER SETTINGS PROFILE siem_reader SETTINGS
 ### 3.3 `siemctl query`
 
 ```text
-siemctl query -from <t> [-to <t>] '<câu>'      t: RFC 3339, hay tương đối như -15m, -2h
+siemctl query [-config path] -from <t> [-to <t>] '<câu>'      t: RFC 3339, hay tương đối như -15m, -2h
 ```
 
 - Đọc bằng tài khoản `siem_reader`; mật khẩu từ `SIEM_PASSWORD_SIEM_READER`, địa chỉ từ cấu hình.
-- stdout: bảng ngăn bằng tab, dòng đầu là tên cột, tối đa 100 dòng.
+- `-to` bỏ trống là bây giờ. Cờ đứng trước câu.
+- stdout: bảng ngăn bằng tab, dòng đầu là tên cột, tối đa 100 dòng. Cắt **lúc in**: `where` sau `stats` vẫn thấy mọi nhóm, không chỉ 100 nhóm lớn nhất.
 - **Mọi ô được thoát:** `\`, tab, xuống dòng, và mọi ký tự mà `unicode.IsPrint` trả sai (gồm ESC, DEL, U+009B), byte không phải UTF-8 thành `\xNN`. Log do người lạ viết không được điều khiển terminal của người trực (T-42).
 - stderr: `đường tính: clickhouse|go`, và `chưa đủ: …` khi có cờ.
 - Thoát 1 khi kho lỗi (không in bảng nào), 2 khi câu sai, kèm dấu `^` dưới chỗ sai.

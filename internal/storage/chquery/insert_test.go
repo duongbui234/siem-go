@@ -2,9 +2,15 @@ package chquery_test
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/proto"
 
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -124,6 +130,26 @@ func TestServerErrorHidesMessage_T17(t *testing.T) {
 	err := chquery.ClientError(&clickhouse.Exception{Code: 469, Name: "DB::Exception", Message: "Constraint violated at row 1. Expression: (user_name = 's3cret')"})
 	if got, want := err.Error(), "clickhouse: VIOLATED_CONSTRAINT (469)"; got != want {
 		t.Errorf("lỗi = %q, muốn %q", got, want)
+	}
+}
+
+// Đường đứt giữa lúc đọc một khối kết quả: driver báo bằng lỗi giải mã khối (BlockError) bọc lỗi đứt
+// kết nối. Đó là chuyện đường mạng, thử lại được, không phải lỗi lập trình. Chuỗi lỗi này chép từ lỗi
+// thật của clickhouse-go khi cắt proxy giữa lúc đọc (INV-06).
+func TestClientError_CutWhileReadingBlock_INV06(t *testing.T) {
+	t.Parallel()
+	for _, cause := range []error{io.ErrUnexpectedEOF, io.EOF, &net.OpError{Op: "read", Err: syscall.ECONNRESET}} {
+		err := chquery.ClientError(fmt.Errorf("read data: failed to decode block (conn_id=1): %w",
+			&proto.BlockError{Op: "Decode", ColumnName: "event_id", Err: fmt.Errorf("read full: %w", cause)}))
+		var che *chquery.Error
+		if !errors.As(err, &che) || che.Kind() != "network" || errclass.Of(err) != errclass.Transient {
+			t.Errorf("đứt vì %v: %v (nhóm %v), muốn lỗi mạng tạm thời", cause, err, errclass.Of(err))
+		}
+	}
+	// Lỗi giải mã không kèm đứt kết nối vẫn là lỗi lập trình, và văn bản của nó không được lọt ra.
+	err := chquery.ClientError(&proto.BlockError{Op: "Append", ColumnName: "user_name", Err: errors.New("cannot convert s3cret")})
+	if errclass.Of(err) != errclass.Bug || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("lỗi kiểu cột: %v (nhóm %v), muốn Bug không kèm giá trị", err, errclass.Of(err))
 	}
 }
 

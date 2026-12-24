@@ -92,6 +92,26 @@ func TestProxy_CutAt(t *testing.T) {
 	}
 }
 
+// CutReplyAfter cắt đường giữa một câu trả lời dài: client nhận một phần, rồi kết nối đứt. Chỉ
+// chiều về được đếm, và kết nối mới sau đó thông lại khi Restore.
+func TestProxy_CutReplyAfter(t *testing.T) {
+	t.Parallel()
+	p := testkit.NewProxy(t, startEcho(t))
+	conn := dial(t, nil, p.Addr())
+	roundTrip(t, conn, "trước khi đặt bẫy, không tính")
+
+	p.CutReplyAfter(4)
+	roundTrip(t, conn, "abcd") // đúng bằng ngưỡng thì còn đi qua
+	if _, err := conn.Write([]byte("e")); err != nil {
+		t.Fatalf("ghi: %v", err)
+	}
+	wantClosed(t, conn)
+	wantClosed(t, dial(t, nil, p.Addr())) // cắt là cắt cả đường, như dịch vụ chết
+
+	p.Restore()
+	roundTrip(t, dial(t, nil, p.Addr()), "sau khi khôi phục, không còn ngưỡng")
+}
+
 // startRecorder là máy chủ dội lại cho một kết nối, ghi nhớ mọi byte nhận được từ kết nối ĐẦU TIÊN.
 // received chờ kết nối đó đóng rồi trả các byte.
 func startRecorder(t *testing.T) (addr string, received func() string) {

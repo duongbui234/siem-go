@@ -17,10 +17,11 @@ Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từ
 | Cửa HTTP | `POST /ingest` với token, lô theo dòng hay mảng JSON: trả 200 khi mọi bản ghi đã bền trong Kafka. Thử cho Kafka đứng 60 giây: không có 200 nào, yêu cầu nhận 503, gửi lại thì đủ sự kiện. Khai chứng chỉ thì chạy TLS; không khai thì chỉ nghe trên chính máy đó |
 | Nguồn và danh tính | `siemctl` tạo nguồn, cấp và thu hồi token, chứng chỉ khi đang chạy (ba tiến trình `ingest` từ chối token đã thu hồi trong 10 giây); chặn khẩn được cả khi PostgreSQL dừng |
 | Parser `sshd`, `syslog` | Dòng log thành sự kiện OCSF, kể cả dòng Vector hay Fluent Bit bọc trong JSON (thử bằng thân dựng theo dạng của chúng, chưa chạy với chính chúng). Giờ sai quá +15 phút hay −365 ngày thì dùng lúc nhận và gắn cờ |
+| Truy vấn | `siemctl query`: lọc theo trường, `stats count` theo nhóm, `where` sau `stats`; đọc bằng tài khoản chỉ đọc; log không điều khiển được terminal. Chưa có tìm toàn văn, ký tự đại diện, dải CIDR |
 | Kho cảnh báo | Đọc topic cảnh báo, gộp, lưu PostgreSQL, REST |
 | Lab, CI | Compose với Kafka 3 broker, linter, kiểm lỗ hổng, kiểm sơ đồ |
 
-Chưa thử: gửi từ một máy khác. Chưa có: bộ chạy luật, kho luật, tìm kiếm, web, dashboard, GeoIP, danh sách IP xấu, nhân bản kho.
+Chưa thử: gửi từ một máy khác. Chưa có: bộ chạy luật, kho luật, tìm toàn văn, web, dashboard, GeoIP, danh sách IP xấu, nhân bản kho.
 
 ## Hình dạng
 
@@ -67,6 +68,10 @@ go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/tr
 # gửi một đợt dò mật khẩu tới siem-go đang chạy (tệp token: xem `siemctl token create`)
 go run ./cmd/loggen -url https://127.0.0.1:8444/ingest -ca-file deploy/lab/certs/ca.crt \
   -token-file /tmp/bastion.token -scenario-once ssh-bruteforce
+
+# hỏi kho; -from nhận giờ RFC 3339 hay khoảng lùi như -15m, -2h
+eval "$(make -s lab-env)"
+go run ./cmd/siemctl query -from -15m 'class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip'
 ```
 
 Mới dùng Docker thì xem [bài học Docker](docs/docker-mini-siem.md).

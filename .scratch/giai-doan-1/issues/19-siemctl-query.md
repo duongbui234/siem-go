@@ -1,6 +1,6 @@
 # 19: `siemctl query`
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feature
 **Khu vực:** siemctl
 **Thiết kế:** mục 3.3 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)
@@ -12,10 +12,14 @@
 
 **Kiểm nhanh:** `go test -race -tags integration -run Query ./internal/siemctl/...`
 
-- [ ] `-from`, `-to`: RFC 3339 và tương đối; tối đa 100 dòng; đường tính và cờ ra stderr
-- [ ] Thoát 1 khi kho lỗi (không in bảng), 2 khi câu sai, có dấu `^` dưới chỗ sai
-- [ ] `TestSiemctlQuery_ControlChars_T42`: ESC, CR, U+009B, byte hỏng đều được thoát
-- [ ] `TestQuery_StoreDown_Nano12_INV06`: kho chết, kể cả giữa lúc đọc, ra lỗi chứ không ra bảng rỗng
-- [ ] README nói cách hỏi kho, chỉ điều đã thử
+- [x] `-from`, `-to`: RFC 3339 và tương đối; tối đa 100 dòng; đường tính và cờ ra stderr
+- [x] Thoát 1 khi kho lỗi (không in bảng), 2 khi câu sai, có dấu `^` dưới chỗ sai
+- [x] `TestSiemctlQuery_ControlChars_T42`: ESC, CR, U+009B, byte hỏng đều được thoát
+- [x] `TestQuery_StoreDown_Nano12_INV06`: kho chết, kể cả giữa lúc đọc, ra lỗi chứ không ra bảng rỗng
+- [x] README nói cách hỏi kho, chỉ điều đã thử
 
 ## Comments
+
+**25/12/2026.** Đã chạy thử trên lab: `loggen` gửi đợt dò mật khẩu, `siemctl query` ra 38 lần sai từ một địa chỉ. Thêm `SIEM_CLICKHOUSE_ADDR` vào `make lab-env`.
+
+Bài "đứt giữa lúc đọc" tìm ra một lỗi ở `chquery`: đường đứt giữa một khối kết quả bị xếp là lỗi lập trình (`Bug`) thay vì tạm thời, nên `jobs` sau này sẽ dừng thay vì thử lại. Đã sửa. Thêm `Gate.CutReplyAfter` vào `testkit`.

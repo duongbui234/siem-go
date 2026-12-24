@@ -3,6 +3,8 @@ package chquery
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"reflect"
 	"strconv"
@@ -99,6 +101,11 @@ func clientError(err error) error {
 	if op, ok := errors.AsType[*clickhouse.OpError](err); ok && op.ColumnName != "" {
 		return &Error{class: errclass.Bug, text: "driver could not scan column " + op.ColumnName}
 	}
+	// Đứng TRƯỚC driverBug: đường đứt giữa một khối kết quả cũng đến dưới dạng lỗi giải mã khối. Đọc
+	// lại là được. Văn bản lỗi của khối không được dùng, vì nó có thể chứa giá trị.
+	if brokenStream(err) {
+		return &Error{class: errclass.Transient, kind: "network", text: "network: connection lost while reading", cause: io.ErrUnexpectedEOF}
+	}
 	if driverBug(err) {
 		return &Error{class: errclass.Bug, text: "driver rejected data (" + reflect.TypeOf(err).String() + ")"}
 	}
@@ -123,6 +130,16 @@ func serverError(code int32) *Error {
 		e.class, e.kind = class, strings.ToLower(e.Name)
 	}
 	return e
+}
+
+// brokenStream báo err là do đường mạng đứt giữa chừng: hết luồng khi còn đang đọc, hay lỗi của
+// socket. Lô INSERT bị driver từ chối vì dữ liệu không mang những lỗi này.
+func brokenStream(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	_, ok := errors.AsType[*net.OpError](err)
+	return ok
 }
 
 // driverBug nhận ra lỗi do chính driver từ chối lô: cột không khớp bảng, kiểu Go không hợp kiểu
