@@ -5,7 +5,7 @@
 Vector và Fluent Bit với cấu hình JSON mặc định không gửi mỗi log một dòng: chúng gửi cả lô thành **một mảng trên một dòng**. Tách theo dòng thì 500 log thành một sự kiện bị cắt ở 256 KiB, mà vẫn trả 200. Giờ mỗi phần tử của mảng là một sự kiện. Mã mới ở `internal/ingest/array.go`.
 
 ```console
-$ curl -s http://127.0.0.1:8444/ingest -H "Authorization: Bearer $TOKEN" \
+$ curl -s --cacert deploy/lab/certs/ca.crt https://127.0.0.1:8444/ingest -H "Authorization: Bearer $TOKEN" \
     -H 'Idempotency-Key: b-09' -H 'Content-Type: application/json' --data-binary @lo.json
 {"batch":"b-09","accepted":2}
 ```

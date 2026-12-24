@@ -11,12 +11,14 @@ $ make run                                     # cửa sổ 1; Ctrl-C để tắ
 $ eval "$(make -s lab-env)"                    # cửa sổ 2
 $ bin/siemctl source create vps -parser sshd
 $ TOKEN=$(bin/siemctl token create vps)        # chờ tối đa 10 giây cho token tới cửa nhận
-$ curl -i http://127.0.0.1:8444/ingest -H "Authorization: Bearer $TOKEN" \
-    -H 'Idempotency-Key: b-08' --data-binary @lo.log
+$ curl -i --cacert deploy/lab/certs/ca.crt https://127.0.0.1:8444/ingest \
+    -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: b-08' --data-binary @lo.log
 HTTP/1.1 200 OK
 …
 {"batch":"b-08","accepted":2}
 ```
+
+Từ ticket 10, `make run` chạy cổng này bằng TLS ([bài 10](10-crypto-tls.md)), nên lệnh trên là `https`.
 
 ## 2. Đi theo một đầu vào
 

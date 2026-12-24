@@ -162,7 +162,7 @@ LAB_RUN_ENV = \
 	SIEM_INGEST_CLIENT_CA="$${SIEM_INGEST_CLIENT_CA:-$(LAB_CERTS)/ca.crt}"
 
 .PHONY: run
-run: build lab-certs ## Chạy siem-go -target=all với lab (cần `make lab-up` trước); Ctrl-C để tắt
+run: build lab-certs ## Chạy siem-go -target=all với lab (cần `make lab-up` trước; HTTPS ở :8444); Ctrl-C để tắt
 	$(LAB_RUN_ENV) bin/siem-go -target=all -config $(LAB_CONFIG)
 
 .PHONY: migrate-check

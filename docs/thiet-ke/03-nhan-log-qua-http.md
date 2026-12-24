@@ -55,14 +55,15 @@ make run                                                  # cửa sổ khác
 
 printf '%s\n' 'Dec 24 09:01:12 bastion sshd[811]: Failed password for root from 45.9.1.2 port 4022 ssh2' > /tmp/lo.ndjson
 curl -s -H "Authorization: Bearer $(cat /tmp/bastion.token)" -H 'Idempotency-Key: b-1' \
-  --data-binary @/tmp/lo.ndjson http://127.0.0.1:8444/ingest
+  --cacert deploy/lab/certs/ca.crt --data-binary @/tmp/lo.ndjson https://127.0.0.1:8444/ingest
 # {"batch":"b-1","accepted":1}
 
-bin/loggen -url http://127.0.0.1:8444/ingest -token-file /tmp/bastion.token -resend 3 -seed 7
+bin/loggen -url https://127.0.0.1:8444/ingest -ca-file deploy/lab/certs/ca.crt \
+  -token-file /tmp/bastion.token -resend 3 -seed 7
 docker compose -f deploy/lab/compose.yaml stop postgres   # rồi khởi động lại siem-go: curl ở trên vẫn 200
 ```
 
-Kết quả là dự kiến, chưa chạy. Dòng ví dụ không có `<PRI>`, nên tới ticket 12 mới được hiểu là đăng nhập hỏng; trước đó nó vào kho thành Base Event có `parse_error = syntax` (đã thử ở ticket 08). `make lab-env` là lệnh mới của ticket 02: in các dòng `export` mà `make migrate` đang dùng, trong đó có `SIEM_POSTGRES_ADMIN_DSN`.
+`make run` khai chứng chỉ lab (cửa syslog cần), và một cặp dùng cho cả hai cửa, nên cổng 8444 ở đây chạy TLS. Kết quả là dự kiến, chưa chạy. Dòng ví dụ không có `<PRI>`, nên tới ticket 12 mới được hiểu là đăng nhập hỏng; trước đó nó vào kho thành Base Event có `parse_error = syntax` (đã thử ở ticket 08). `make lab-env` là lệnh mới của ticket 02: in các dòng `export` mà `make migrate` đang dùng, trong đó có `SIEM_POSTGRES_ADMIN_DSN`.
 
 ## 3. Thiết kế
 
@@ -367,7 +368,7 @@ Câu của 503 sau khi lô đã giao cho Kafka (quá 10 giây, bản ghi bị t�
 
 **Máy chủ.** Chỉ HTTP/1.1. Header 5 giây và 16 KiB; đọc cả yêu cầu 30 giây; trả lời 45 giây tính từ khi đọc xong header; kết nối rảnh 60 giây; tối đa 1.024 kết nối, quá thì chờ ở hàng đợi của hệ điều hành.
 
-**TLS.** Khai `tls_cert`, `tls_key` thì cổng 8444 chạy TLS, cùng phiên bản tối thiểu với cửa syslog. Không khai mà `ingest.http_addr` không phải `localhost` hay địa chỉ loopback: lỗi cấu hình, mã 2, trước khi mở cổng nào (T-21). Trong container cổng phải nghe `:8444`, nên container **phải** có chứng chỉ.
+**TLS.** Khai `tls_cert`, `tls_key` thì cổng 8444 chạy TLS, cùng phiên bản tối thiểu với cửa syslog. Không khai mà `ingest.http_addr` không phải `localhost` hay địa chỉ loopback: lỗi cấu hình, mã 2, trước khi mở cổng nào (T-21). Trong container cổng phải nghe `:8444`, nên container **phải** có chứng chỉ. Cổng này chỉ nói HTTP/1.1 và không đòi chứng chỉ client. Bắt tay hỏng, kể cả gửi HTTP thường vào đây, được đếm ở `siem_ingest_rejected_total{reason="tls_handshake"}` và ghi DEBUG như ở cửa syslog. Khai thiếu một trong hai tệp, hay khai `client_ca` mà không có cặp chứng chỉ, là lỗi cấu hình.
 
 **Tắt êm.** SIGTERM:
 
@@ -547,6 +548,7 @@ Bỏ: `ingest.registry_file`, `normalizer.registry_file`, `ingest.listen_addr`.
 | `siem_ingest_auth_rejected_total` | `door`, `reason` | `unknown`, `revoked`, `blocked`, `malformed`, `unsure`. Không có nhãn nguồn cho mã lạ |
 | `siem_ingest_batches_without_key_total` | `source` | Bên gửi không có mã lô: gửi lại là nhân đôi |
 | `siem_ingest_truncated_records_total` | `source`, `door` | Dòng bị cắt |
+| `siem_ingest_rejected_total` | `reason` | `tls_handshake` (cả hai cửa), `unverified` |
 | `siem_ingest_client_gone_total` | | Client bỏ đi khi đang chờ Kafka |
 | `siem_snapshot_age_seconds`, `siem_snapshot_version` | `name` | Tuổi và phiên bản đang giữ |
 | `siem_snapshot_rejected_total` | `name`, `reason` | `empty`, `shrunk`, `too_large`, `install` |

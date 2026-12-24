@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	stdlog "log"
 	"log/slog"
 	"net"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
@@ -30,17 +34,44 @@ const (
 	httpDrain = ackTimeout + 5*time.Second
 )
 
-// newHTTPServer dựng máy chủ của cổng HTTP với mọi hạn ở trên. Không bật TLS nên chỉ nói HTTP/1.
-func newHTTPServer(h http.Handler, log *slog.Logger) *http.Server {
+// newHTTPServer dựng máy chủ của cổng HTTP với mọi hạn ở trên, chỉ nói HTTP/1. TLS nằm ở listener
+// của người gọi; bắt tay chịu hạn readHeaderTimeout. handshake đếm kết nối bắt tay hỏng.
+func newHTTPServer(h http.Handler, log *slog.Logger, handshake prometheus.Counter) *http.Server {
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
 	return &http.Server{
+		Protocols:         protocols,
 		Handler:           recoverPanic(h, log),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		ErrorLog:          stdlog.New(serverLog{log: log, handshake: handshake}, "", 0),
 	}
+}
+
+// handshakeError là đầu câu net/http ghi khi bắt tay TLS hỏng.
+// TestIngest_TLSNonLoopback_T21 đỏ nếu một bản Go đổi câu này.
+const handshakeError = "http: TLS handshake error"
+
+// serverLog nhận các dòng lỗi của net/http. Bắt tay hỏng được đếm và ghi DEBUG như cửa syslog: máy
+// quét trên mạng sinh rất nhiều, không được làm đầy đĩa (T-22). Lỗi khác ghi WARN.
+type serverLog struct {
+	log       *slog.Logger
+	handshake prometheus.Counter
+}
+
+// Write thoả io.Writer cho log.Logger: mỗi lần gọi là một dòng.
+func (s serverLog) Write(p []byte) (int, error) {
+	msg := strings.TrimSuffix(string(p), "\n")
+	if strings.HasPrefix(msg, handshakeError) {
+		s.handshake.Inc()
+		s.log.Debug("tls handshake rejected", logging.KeyError, msg)
+	} else {
+		s.log.Warn("http server error", logging.KeyError, msg)
+	}
+	return len(p), nil
 }
 
 // serveHTTP phục vụ l tới khi ctx bị huỷ rồi tắt êm: thôi nhận kết nối, chờ yêu cầu đang xử lý tối

@@ -161,8 +161,9 @@ type Sink struct {
 // Ingest cấu hình cửa nhận, target ingest. Các tệp TLS chỉ bắt buộc khi chạy target
 // đó: thiếu thì target báo lỗi ở New, tiến trình không khởi động.
 type Ingest struct {
-	// HTTPAddr là host:port của POST /ingest, mặc định 127.0.0.1:8444 (plan.md mục 7). Cửa này chưa
-	// có TLS nên chỉ nhận localhost hay địa chỉ loopback (T-21).
+	// HTTPAddr là host:port của POST /ingest, mặc định 127.0.0.1:8444 (plan.md mục 7). Có TLSCert và
+	// TLSKey thì cổng chạy TLS và nghe đâu cũng được; không có thì chỉ nhận localhost hay địa chỉ
+	// loopback (T-21).
 	HTTPAddr string `koanf:"http_addr"`
 	// SyslogTLSAddr là host:port của listener syslog TLS, mặc định 127.0.0.1:6514 (plan.md mục 7);
 	// trong Compose đặt ":6514". Cổng bận thì target không khởi động.
@@ -395,11 +396,23 @@ func (c Config) validate() error {
 	if _, _, err := net.SplitHostPort(c.Ingest.SyslogTLSAddr); err != nil {
 		errs = append(errs, fmt.Errorf("ingest.syslog_tls_addr %q: want host:port", c.Ingest.SyslogTLSAddr))
 	}
+	// Chứng chỉ và khoá đi cùng nhau, cho cả hai cửa. Khai thiếu một nửa mà bỏ qua im lặng thì người
+	// vận hành tưởng đang có TLS.
+	cert, key := c.Ingest.TLSCert != "", c.Ingest.TLSKey != ""
+	switch {
+	case cert && !key:
+		errs = append(errs, errors.New("ingest.tls_key: must be set together with ingest.tls_cert"))
+	case key && !cert:
+		errs = append(errs, errors.New("ingest.tls_cert: must be set together with ingest.tls_key"))
+	case !cert && !key && c.Ingest.ClientCA != "":
+		errs = append(errs, errors.New("ingest.client_ca: the syslog TLS door also needs ingest.tls_cert and ingest.tls_key"))
+	}
+	httpTLS := cert && key
 	if host, _, err := net.SplitHostPort(c.Ingest.HTTPAddr); err != nil {
 		errs = append(errs, fmt.Errorf("ingest.http_addr %q: want host:port", c.Ingest.HTTPAddr))
-	} else if !loopback(host) {
-		// Cổng này chưa có TLS: token đi trên dây ở dạng rõ, nên chỉ được nghe trên chính máy (T-21).
-		errs = append(errs, fmt.Errorf("ingest.http_addr %q: the HTTP door has no TLS yet, so it only listens on localhost or a loopback address", c.Ingest.HTTPAddr))
+	} else if !httpTLS && !loopback(host) {
+		// Không có TLS thì token đi trên dây ở dạng rõ, nên chỉ được nghe trên chính máy (T-21).
+		errs = append(errs, fmt.Errorf("ingest.http_addr %q: without ingest.tls_cert and ingest.tls_key the HTTP door only listens on localhost or a loopback address", c.Ingest.HTTPAddr))
 	}
 	switch q, total := c.Ingest.QueueBytes, c.Ingest.TotalQueueBytes; {
 	case q < 0:

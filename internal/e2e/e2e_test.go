@@ -68,13 +68,22 @@ func TestE2E_HTTPToStore(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+run.http+"/ingest", &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+run.http+"/ingest", &body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+in.token)
 	req.Header.Set("Idempotency-Key", "b-1")
-	resp, err := http.DefaultClient.Do(req)
+	// Bản cài của bài khai chứng chỉ nên cửa HTTP chạy TLS; client chỉ tin CA của bài.
+	caPEM, err := os.ReadFile(in.pki.CAFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(caPEM)
+	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	defer tr.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: tr}).Do(req)
 	if err != nil {
 		t.Fatalf("POST /ingest: %v", err)
 	}

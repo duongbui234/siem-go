@@ -250,6 +250,28 @@ func TestRun_InvalidConfigStopsBeforeListening(t *testing.T) {
 	}
 }
 
+// Không có chứng chỉ mà đòi nghe ngoài loopback: mã 2, chưa cổng nào mở, chưa target nào được tạo,
+// nên token không bao giờ đi trên mạng ở dạng rõ (T-21).
+func TestIngest_PlainNonLoopbackRefused_T21(t *testing.T) {
+	t.Parallel()
+	var newCalled, listened atomic.Bool
+	env := withInstall("SIEM_INGEST_HTTP_ADDR=0.0.0.0:8444")
+	// Nếu phép chặn hỏng thì tiến trình chạy tiếp: cắt nó sau một giây để bài đỏ bằng một câu rõ.
+	svc := newFakeService()
+	close(svc.release)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	err := app.Run(ctx, []string{"-target=ingest"}, env, io.Discard,
+		app.WithTargets(target("ingest", svc, &newCalled)),
+		app.WithListen(func(string) (net.Listener, error) { listened.Store(true); return newPipeListener(), nil }))
+	if got := app.ExitCode(err); got != 2 || err == nil || !strings.Contains(err.Error(), "ingest.http_addr") {
+		t.Fatalf("Run = %v (mã %d), muốn mã 2 và nêu ingest.http_addr", err, got)
+	}
+	if listened.Load() || newCalled.Load() {
+		t.Errorf("đã mở cổng (%v) hoặc tạo target (%v) dù cấu hình sai", listened.Load(), newCalled.Load())
+	}
+}
+
 // TestRun_MissingInstallIsUsageError: thiếu mục install.* thì không khởi động, mã 2, lỗi nêu mọi
 // mục thiếu một lượt và không tạo target nào.
 func TestRun_MissingInstallIsUsageError(t *testing.T) {

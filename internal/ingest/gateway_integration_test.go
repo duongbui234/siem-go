@@ -135,6 +135,10 @@ type options struct {
 	queueBytes int64    // trần mỗi nguồn; 0: mặc định 8 MiB
 	totalBytes int64    // trần cả tiến trình; 0: mặc định 64 MiB
 	brokers    []string // nil: Kafka của lab
+	httpAddr   string   // rỗng: 127.0.0.1:0
+	noClientCA bool     // không khai client_ca: cửa syslog không mở
+	noTLS      bool     // không khai chứng chỉ nào
+	logs       io.Writer
 }
 
 // testInstall là mã bản cài của gateway trong các bài này.
@@ -151,12 +155,26 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	if o.brokers == nil {
 		o.brokers = testkit.KafkaBrokers()
 	}
+	httpAddr := o.httpAddr
+	if httpAddr == "" {
+		httpAddr = "127.0.0.1:0"
+	}
 	cfg := config.Ingest{
-		HTTPAddr: "127.0.0.1:0", SyslogTLSAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
+		HTTPAddr: httpAddr, SyslogTLSAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
 		QueueBytes: o.queueBytes, TotalQueueBytes: o.totalBytes, GatewayID: "gw-test",
 	}
+	if o.noClientCA || o.noTLS {
+		cfg.ClientCA = ""
+	}
+	if o.noTLS {
+		cfg.TLSCert, cfg.TLSKey = "", ""
+	}
+	out := t.Output()
+	if o.logs != nil {
+		out = io.MultiWriter(out, o.logs)
+	}
 	reg := prometheus.NewRegistry()
-	log := slog.New(slog.NewTextHandler(t.Output(), &slog.HandlerOptions{Level: slog.LevelDebug}))
+	log := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	gw, err := ingest.New(t.Context(), cfg, testInstall, kafkax.Config{Brokers: o.brokers, ClientID: "ingest"}, o.topic, dir, log, reg)
 	if err != nil {
 		t.Fatalf("ingest.New: %v", err)
@@ -185,7 +203,9 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	case <-time.After(10 * time.Second):
 		t.Fatal("gateway không sẵn sàng sau 10 s")
 	}
-	g.addr = gw.Addr().String()
+	if a := gw.Addr(); a != nil {
+		g.addr = a.String()
+	}
 	return g
 }
 
@@ -831,22 +851,76 @@ func TestIngest_TopicDeletedKeepsRecords(t *testing.T) {
 	}
 }
 
-// postIngest gửi body tới cửa HTTP của g bằng token, mã lô batch.
+// rejected đọc số kết nối bị từ chối ở lớp TLS theo lý do.
+func (g *gateway) rejected(t *testing.T, reason string) float64 {
+	t.Helper()
+	return g.metric(t, "siem_ingest_rejected_total", map[string]string{"reason": reason})
+}
+
+// lockedBuffer gom log của gateway; nhiều goroutine ghi cùng lúc.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+// Write thoả io.Writer.
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+// String trả mọi thứ đã ghi.
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// httpsClient là client HTTP chỉ tin CA của bài, không dùng lại kết nối giữa các bài.
+func (g *gateway) httpsClient(t *testing.T) *http.Client {
+	t.Helper()
+	caPEM, err := os.ReadFile(g.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(caPEM)
+	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, ForceAttemptHTTP2: true}
+	t.Cleanup(tr.CloseIdleConnections)
+	return &http.Client{Transport: tr}
+}
+
+// httpURL là địa chỉ POST /ingest của g, gọi qua 127.0.0.1 kể cả khi cổng nghe mọi địa chỉ.
+func (g *gateway) httpURL(t *testing.T, scheme string) string {
+	t.Helper()
+	_, port, err := net.SplitHostPort(g.HTTPAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return scheme + "://127.0.0.1:" + port + "/ingest"
+}
+
+// postIngest gửi body tới cửa HTTP của g bằng token, mã lô batch, qua HTTPS.
 func (g *gateway) postIngest(t *testing.T, token, batch string, body []byte) (int, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+g.HTTPAddr().String()+"/ingest", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.httpURL(t, "https"), bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Idempotency-Key", batch)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := g.httpsClient(t).Do(req)
 	if err != nil {
 		t.Fatalf("POST /ingest: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// Cửa này chỉ nói HTTP/1.1, kể cả khi client đòi HTTP/2 (LLD 03 mục 3.8).
+	if resp.Proto != "HTTP/1.1" {
+		t.Errorf("giao thức %s, muốn HTTP/1.1", resp.Proto)
+	}
 	got, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -892,5 +966,90 @@ func TestIngest_HTTPReachesKafka_INV01(t *testing.T) {
 	}
 	if got := gw.acked("bastion"); got != 10_002 {
 		t.Errorf("bộ đếm đã nhận = %d, muốn 10002", got)
+	}
+}
+
+// Có chứng chỉ thì cổng HTTP nghe được ngoài loopback và chỉ nói TLS: gửi qua HTTPS thì bền trong
+// Kafka, gửi HTTP thường hay dùng TLS cũ thì không tới được handler. Bắt tay hỏng được đếm như ở
+// cửa syslog (T-21).
+func TestIngest_TLSNonLoopback_T21(t *testing.T) {
+	t.Parallel()
+	const token = "sgo_token-cua-bai-tls" //nolint:gosec // G101: token bịa của bài thử
+	topic := testkit.Topic(t, 1)
+	gw := startGateway(t, testkit.NewPKI(t), options{topic: topic, httpAddr: "0.0.0.0:0"})
+	gw.dir.addToken(token, "bastion")
+
+	if code, body := gw.postIngest(t, token, "b-1", []byte("một")); code != http.StatusOK {
+		t.Fatalf("HTTPS: %d %s", code, body)
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, gw.httpURL(t, "http"), strings.NewReader("hai"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("HTTP thường: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("HTTP thường tới cổng TLS: %d, muốn 400", resp.StatusCode)
+	}
+
+	before := gw.rejected(t, "tls_handshake")
+	old := &tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}} //nolint:gosec // G402: cố ý thử TLS cũ
+	_, port, _ := net.SplitHostPort(gw.HTTPAddr().String())
+	if c, err := old.DialContext(t.Context(), "tcp", "127.0.0.1:"+port); err == nil {
+		_ = c.Close()
+		t.Error("TLS 1.1 được nhận")
+	}
+	waitFor(t, "bắt tay hỏng được đếm", func() bool { return gw.rejected(t, "tls_handshake") > before })
+
+	recs := consume(t, topic, 1)
+	if len(recs) != 1 || string(decode(t, recs[0]).GetPayload()) != "một" {
+		t.Errorf("ingest.raw có %d bản ghi, muốn đúng bản gửi qua HTTPS", len(recs))
+	}
+}
+
+// Không khai client_ca thì cửa syslog không mở và log nói vậy; cửa HTTP vẫn chạy, có chứng chỉ thì
+// bằng TLS, không có thì HTTP thường trên loopback.
+func TestIngest_SyslogDoorClosedWithoutClientCA(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		noTLS  bool
+		scheme string
+	}{
+		{name: "chỉ có chứng chỉ máy chủ", scheme: "https"},
+		{name: "không chứng chỉ nào", noTLS: true, scheme: "http"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			const token = "sgo_token-cua-bai-khong-ca" //nolint:gosec // G101: token bịa của bài thử
+			logs := &lockedBuffer{}
+			gw := startGateway(t, testkit.NewPKI(t), options{topic: testkit.Topic(t, 1), noClientCA: true, noTLS: tt.noTLS, logs: logs})
+			gw.dir.addToken(token, "bastion")
+			if a := gw.Addr(); a != nil {
+				t.Errorf("cửa syslog đang nghe ở %v, muốn không mở", a)
+			}
+			if !strings.Contains(logs.String(), "syslog tls not opened") {
+				t.Errorf("log không nói cửa syslog đã không mở:\n%s", logs.String())
+			}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, gw.httpURL(t, tt.scheme), strings.NewReader("a"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			resp, err := gw.httpsClient(t).Do(req)
+			if err != nil {
+				t.Fatalf("POST /ingest: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("POST /ingest qua %s: %d, muốn 200", tt.scheme, resp.StatusCode)
+			}
+		})
 	}
 }

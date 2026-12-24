@@ -3,6 +3,7 @@ package ingest
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
 // pipeListener là listener trong bộ nhớ: synctest chỉ lái được đồng hồ khi không goroutine nào chờ
@@ -64,7 +66,7 @@ func serveDoor(t *testing.T, d *door) (l *pipeListener, stop func()) {
 	t.Helper()
 	l = newPipeListener()
 	served := make(chan error, 1)
-	go func() { served <- serveHTTP(d.ctx, newHTTPServer(d.httpDoor, d.log), l, d.log) }()
+	go func() { served <- serveHTTP(d.ctx, d.server(), l, d.log) }()
 	return l, func() {
 		t.Helper()
 		d.shutdown()
@@ -72,6 +74,11 @@ func serveDoor(t *testing.T, d *door) (l *pipeListener, stop func()) {
 			t.Errorf("serveHTTP: %v", err)
 		}
 	}
+}
+
+// server dựng máy chủ của d như Gateway.Run làm.
+func (d *door) server() *http.Server {
+	return newHTTPServer(d.httpDoor, d.log, d.m.rejected.WithLabelValues(reasonHandshake))
 }
 
 // send mở một kết nối và ghi raw lên đó.
@@ -195,7 +202,7 @@ func TestIngest_HalfClosedClientNeverGets200_INV01(t *testing.T) {
 		t.Fatal(err)
 	}
 	served := make(chan error, 1)
-	go func() { served <- serveHTTP(d.ctx, newHTTPServer(d.httpDoor, d.log), l, d.log) }()
+	go func() { served <- serveHTTP(d.ctx, d.server(), l, d.log) }()
 	defer func() {
 		d.shutdown()
 		if err := <-served; err != nil {
@@ -287,4 +294,63 @@ func TestLimitListener_T22(t *testing.T) {
 		}
 		_ = second.Close()
 	})
+}
+
+// Sau lớp TLS thì các hạn vẫn như cũ: thân nhỏ giọt là 408, và lúc tắt thân đang đọc dở nhận 503
+// ngay. Đặt hạn đọc trên kết nối TLS không làm hỏng chiều ghi.
+func TestIngest_SlowBodyOverTLS_T22(t *testing.T) {
+	t.Parallel()
+	pki := testkit.NewPKI(t)
+	pair := pki.Server(t)
+	cert, err := tls.LoadX509KeyPair(pair.CertFile, pair.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		stop bool // tắt cổng trong lúc thân đang đọc dở
+		code int
+		at   time.Duration
+	}{
+		{name: "thân không bao giờ xong", code: http.StatusRequestTimeout, at: readTimeout},
+		{name: "tắt khi đang đọc dở", stop: true, code: http.StatusServiceUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				d := newDoor(t, publish.Limits{})
+				l := newPipeListener()
+				served := make(chan error, 1)
+				go func() {
+					served <- serveHTTP(d.ctx, d.server(), tls.NewListener(l, httpTLSConfig(cert)), d.log)
+				}()
+				raw, err := l.dial()
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Đồng hồ giả bắt đầu năm 2000 nên chứng chỉ "chưa tới hạn": bài này không kiểm chuỗi.
+				// Tắt session ticket để net.Pipe (không đệm) không kẹt hai chiều ghi sau bắt tay.
+				c := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, SessionTicketsDisabled: true, MinVersion: tls.VersionTLS12}) //nolint:gosec // G402: xem trên
+				t.Cleanup(func() { _ = raw.Close() })
+				start := time.Now()
+				if _, err := io.WriteString(c, head("100")+"abc"); err != nil {
+					t.Fatal(err)
+				}
+				code := answered(t, c)
+				synctest.Wait()
+				if tt.stop {
+					d.shutdown()
+				}
+				if got, elapsed := <-code, time.Since(start); got != tt.code || elapsed != tt.at {
+					t.Errorf("mã %d sau %v, muốn %d sau %v", got, elapsed, tt.code, tt.at)
+				}
+				_ = raw.Close()
+				d.shutdown()
+				if err := <-served; err != nil {
+					t.Errorf("serveHTTP: %v", err)
+				}
+			})
+		})
+	}
 }

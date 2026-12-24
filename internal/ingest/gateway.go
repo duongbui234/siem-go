@@ -1,8 +1,10 @@
 // Package ingest là target ingest (ADR-0005): nhận log qua hai cửa, gắn nguồn từ danh tính kết nối,
 // ghi RawRecord vào ingest.raw và chỉ đếm là đã nhận sau khi Kafka xác nhận.
 //
-//   - syslog qua TLS có chứng chỉ client (conn.go): không có Ack, sức ép ngược là ngừng đọc socket.
-//   - POST /ingest với token (http.go): 200 nghĩa là cả lô đã bền; không được thì nguồn gửi lại.
+//   - POST /ingest với token (http.go): 200 nghĩa là cả lô đã bền; không được thì nguồn gửi lại. Chạy
+//     TLS khi khai chứng chỉ, HTTP thường trên loopback khi không.
+//   - syslog qua TLS có chứng chỉ client (conn.go), chỉ mở khi khai client_ca: không có Ack, sức ép
+//     ngược là ngừng đọc socket.
 package ingest
 
 import (
@@ -59,9 +61,10 @@ type Gateway struct {
 	addr      string // của syslog TLS
 	httpAddr  string // của POST /ingest
 	gatewayID string
-	tlsConfig *tls.Config
-	dir       identity.Directory
-	producer  *kafkax.Producer
+	// syslogTLS nil nghĩa là không mở cửa syslog; httpTLS nil nghĩa là cửa HTTP không có TLS.
+	syslogTLS, httpTLS *tls.Config
+	dir                identity.Directory
+	producer           *kafkax.Producer
 	// ready là kafka.Ready: chưa đóng thì chưa kết nối nào được đọc.
 	ready <-chan struct{}
 	pub   *publish.Publisher
@@ -70,19 +73,12 @@ type Gateway struct {
 	bound, boundHTTP atomic.Pointer[net.Addr]
 }
 
-// New tạo gateway từ cấu hình: đọc chứng chỉ và CA ingest, tạo producer. dir trả lời chứng chỉ nào
-// thuộc nguồn nào. Chưa mở cổng: cổng dịch vụ mở trong Run, sau cổng quản trị (quy-tac-code mục 6).
+// New tạo gateway từ cấu hình: đọc chứng chỉ và CA ingest nếu khai, tạo producer. dir trả lời danh
+// tính nào thuộc nguồn nào. Chưa mở cổng: cổng dịch vụ mở trong Run, sau cổng quản trị (quy-tac-code mục 6).
 func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Config, topic string, dir identity.Directory, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
 	var missing []error
-	for _, f := range []struct{ name, value string }{
-		{"ingest.tls_cert", ic.TLSCert},
-		{"ingest.tls_key", ic.TLSKey},
-		{"ingest.client_ca", ic.ClientCA},
-		{"ingest.http_addr", ic.HTTPAddr}, // rỗng là nghe mọi địa chỉ, cổng ngẫu nhiên
-	} {
-		if f.value == "" {
-			missing = append(missing, fmt.Errorf("%s is required for ingest", f.name))
-		}
+	if ic.HTTPAddr == "" { // rỗng là nghe mọi địa chỉ, cổng ngẫu nhiên
+		missing = append(missing, errors.New("ingest.http_addr is required for ingest"))
 	}
 	if len(kafka.Brokers) == 0 {
 		missing = append(missing, errors.New("kafka.brokers is required for ingest"))
@@ -90,7 +86,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 	if err := errors.Join(missing...); err != nil {
 		return nil, err
 	}
-	tlsConfig, err := serverTLS(ic)
+	syslogTLS, httpTLS, err := loadTLS(ic)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +122,8 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		addr:      ic.SyslogTLSAddr,
 		httpAddr:  ic.HTTPAddr,
 		gatewayID: gatewayID,
-		tlsConfig: tlsConfig,
+		syslogTLS: syslogTLS,
+		httpTLS:   httpTLS,
 		dir:       dir,
 		producer:  producer,
 		ready:     kafka.Ready,
@@ -135,26 +132,40 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 	}, nil
 }
 
-// serverTLS dựng cấu hình TLS của listener: TLS 1.2 trở lên, bộ mã
-// "intermediate" của Mozilla, bắt buộc chứng chỉ client do CA ingest ký và còn hạn.
-func serverTLS(ic config.Ingest) (*tls.Config, error) {
+// loadTLS đọc cặp chứng chỉ, dùng chung cho hai cửa (LLD 03 mục 3.6, 3.8). Không khai chứng chỉ thì
+// cả hai cấu hình là nil: chỉ còn cửa HTTP thường, mà config đã buộc nghe trên loopback. Khai
+// client_ca thì có thêm cửa syslog, và khi đó thiếu chứng chỉ là lỗi.
+func loadTLS(ic config.Ingest) (syslog, httpDoorTLS *tls.Config, err error) {
+	if ic.TLSCert == "" && ic.TLSKey == "" && ic.ClientCA == "" {
+		return nil, nil, nil
+	}
 	cert, err := tls.LoadX509KeyPair(ic.TLSCert, ic.TLSKey)
 	if err != nil {
-		return nil, fmt.Errorf("load ingest tls key pair: %w", err)
+		return nil, nil, fmt.Errorf("load ingest tls key pair: %w", err)
+	}
+	httpDoorTLS = httpTLSConfig(cert)
+	if ic.ClientCA == "" {
+		return nil, httpDoorTLS, nil
 	}
 	caPEM, err := os.ReadFile(ic.ClientCA)
 	if err != nil {
-		return nil, fmt.Errorf("read ingest client ca: %w", err)
+		return nil, nil, fmt.Errorf("read ingest client ca: %w", err)
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(caPEM) {
-		return nil, fmt.Errorf("ingest client ca %s: no PEM certificate", ic.ClientCA)
+		return nil, nil, fmt.Errorf("ingest client ca %s: no PEM certificate", ic.ClientCA)
 	}
+	syslog = serverTLS(cert)
+	syslog.ClientAuth = tls.RequireAndVerifyClientCert // chứng chỉ client do CA ingest ký và còn hạn
+	syslog.ClientCAs = pool
+	return syslog, httpDoorTLS, nil
+}
+
+// serverTLS là phần chung của hai cửa: TLS 1.2 trở lên, bộ mã "intermediate" của Mozilla.
+func serverTLS(cert tls.Certificate) *tls.Config {
 	return &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{cert},
-		ClientAuth:   tls.RequireAndVerifyClientCert,
-		ClientCAs:    pool,
 		// Chỉ áp cho TLS 1.2; bộ mã TLS 1.3 của Go đều thuộc danh sách intermediate.
 		CipherSuites: []uint16{
 			tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
@@ -164,7 +175,16 @@ func serverTLS(ic config.Ingest) (*tls.Config, error) {
 			tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
 			tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 		},
-	}, nil
+	}
+}
+
+// httpTLSConfig là TLS của cửa HTTP: không đòi chứng chỉ client vì danh tính là token. Chỉ chào
+// HTTP/1.1: hạn đọc theo từng yêu cầu và trần kết nối ở server.go được tính cho một yêu cầu trên một
+// kết nối.
+func httpTLSConfig(cert tls.Certificate) *tls.Config {
+	c := serverTLS(cert)
+	c.NextProtos = []string{"http/1.1"}
+	return c
 }
 
 // Counter trả bộ đếm đã nhận theo (nguồn, giờ), để test và đối soát đọc trực tiếp.
@@ -186,31 +206,38 @@ func (g *Gateway) HTTPAddr() net.Addr {
 	return nil
 }
 
-// Run mở hai cửa và phục vụ tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới; cửa syslog ngừng
+// Run mở các cửa và phục vụ tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới; cửa syslog ngừng
 // đọc mọi kết nối; cửa HTTP trả 503 cho thân đang đọc dở và chờ nốt lô đang chờ Kafka; cuối cùng
 // producer xả hàng đợi, cả thảy trong drainTimeout. Phần nguồn syslog đã gửi mà gateway chưa đọc
 // khỏi socket thì mất (syslog không có Ack) và không được đếm.
 func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	var lc net.ListenConfig
-	l, err := lc.Listen(ctx, "tcp", g.addr)
-	if err != nil {
-		return fmt.Errorf("listen syslog tls %s: %w", g.addr, err)
+	var syslog net.Listener // nil: cửa syslog không mở
+	if g.syslogTLS != nil {
+		l, err := lc.Listen(ctx, "tcp", g.addr)
+		if err != nil {
+			return fmt.Errorf("listen syslog tls %s: %w", g.addr, err)
+		}
+		addr := l.Addr()
+		g.bound.Store(&addr)
+		syslog = tls.NewListener(l, g.syslogTLS)
+		defer func() { _ = l.Close() }() // đã đóng khi tắt bình thường; đường lỗi bên dưới cần nó
 	}
 	hl, err := lc.Listen(ctx, "tcp", g.httpAddr)
 	if err != nil {
-		_ = l.Close()
 		return fmt.Errorf("listen http ingest %s: %w", g.httpAddr, err)
 	}
-	addr, httpAddr := l.Addr(), hl.Addr()
-	g.bound.Store(&addr)
+	httpAddr := hl.Addr()
 	g.boundHTTP.Store(&httpAddr)
-	tl := tls.NewListener(l, g.tlsConfig)
+	// Trần kết nối nằm dưới TLS, nên kết nối đang bắt tay cũng được tính.
+	web := net.Listener(newLimitListener(hl, maxHTTPConnections))
+	if g.httpTLS != nil {
+		web = tls.NewListener(web, g.httpTLS)
+	}
 	// fail dừng cả cổng từ goroutine của producer hay của một yêu cầu khi ingest.raw bị tạo lại, và
-	// khi cổng HTTP tự chết.
+	// khi một cửa tự chết.
 	ctx, fail := context.WithCancelCause(ctx)
 	defer fail(nil)
-	stopAccept := context.AfterFunc(ctx, func() { _ = l.Close() }) // Accept trả lỗi ngay khi tắt
-	defer stopAccept()
 	var stopped atomic.Pointer[time.Time] // lúc bắt đầu tắt, mốc của drainTimeout
 	stopMark := context.AfterFunc(ctx, func() { now := time.Now(); stopped.Store(&now) })
 	defer stopMark()
@@ -223,31 +250,23 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	wg.Go(func() { g.watchKafka(ctx, p) })
 	var httpErr error
 	wg.Go(func() {
-		if httpErr = serveHTTP(ctx, newHTTPServer(door, g.log), newLimitListener(hl, maxHTTPConnections), g.log); httpErr != nil {
+		srv := newHTTPServer(door, g.log, g.m.rejected.WithLabelValues(reasonHandshake))
+		if httpErr = serveHTTP(ctx, srv, web, g.log); httpErr != nil {
 			fail(httpErr)
 		}
 	})
-	g.log.InfoContext(ctx, "syslog tls listening", logging.KeyAddr, addr.String())
-	g.log.InfoContext(ctx, "http ingest listening", logging.KeyAddr, httpAddr.String())
+	if syslog != nil {
+		stopAccept := context.AfterFunc(ctx, func() { _ = syslog.Close() }) // Accept trả lỗi ngay khi tắt
+		defer stopAccept()
+		wg.Go(func() { g.acceptSyslog(ctx, syslog, &wg, fail) })
+		g.log.InfoContext(ctx, "syslog tls listening", logging.KeyAddr, g.Addr().String())
+	} else {
+		g.log.InfoContext(ctx, "syslog tls not opened: ingest.client_ca is not set")
+	}
+	g.log.InfoContext(ctx, "http ingest listening", logging.KeyAddr, httpAddr.String(), logging.KeyTLS, g.httpTLS != nil)
 	p.SetReady(true)
 
-	for {
-		conn, err := tl.Accept()
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
-				break
-			}
-			g.log.WarnContext(ctx, "accept syslog tls connection", logging.KeyError, err)
-			select {
-			case <-ctx.Done():
-			case <-time.After(acceptBackoff):
-			}
-			continue
-		}
-		wg.Go(func() { g.serve(ctx, conn, fail) })
-	}
-	_ = l.Close() // đã đóng bởi AfterFunc khi ctx huỷ; gọi lại vô hại khi thoát vì lý do khác
-	fail(nil)     // vòng Accept đã dừng thì cửa HTTP cũng phải dừng
+	<-ctx.Done()
 	wg.Wait()
 
 	// Bản ghi đã vào hàng đợi phải được gửi nốt: ctx đã huỷ nên dùng hạn riêng, tính từ lúc bắt đầu
@@ -270,6 +289,28 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		return fmt.Errorf("drain ingest queue: %w", err)
 	}
 	return nil
+}
+
+// acceptSyslog nhận kết nối syslog tới khi listener đóng, mỗi kết nối một goroutine trong wg. Người
+// gọi phải đang giữ một chỗ trong wg cho chính vòng này. Vòng nhận dừng vì lý do nào thì cả cổng
+// dừng theo, để tiến trình không chạy tiếp với một cửa đã chết.
+func (g *Gateway) acceptSyslog(ctx context.Context, l net.Listener, wg *sync.WaitGroup, fail context.CancelCauseFunc) {
+	defer fail(nil)
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			g.log.WarnContext(ctx, "accept syslog tls connection", logging.KeyError, err)
+			select {
+			case <-ctx.Done():
+			case <-time.After(acceptBackoff):
+			}
+			continue
+		}
+		wg.Go(func() { g.serve(ctx, conn, fail) })
+	}
 }
 
 // watchKafka báo trạng thái Kafka mỗi giây, từ việc ghi ingest.raw: quá stallAfter không có kết

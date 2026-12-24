@@ -189,6 +189,9 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{name: "HTTP để trống địa chỉ", env: []string{"SIEM_INGEST_HTTP_ADDR=:8444"}, wantKeys: []string{"ingest.http_addr"}},
 		{name: "HTTP nghe địa chỉ mạng nội bộ", env: []string{"SIEM_INGEST_HTTP_ADDR=10.0.0.5:8444"}, wantKeys: []string{"ingest.http_addr"}},
 		{name: "HTTP khai bằng tên máy", env: []string{"SIEM_INGEST_HTTP_ADDR=siem.local:8444"}, wantKeys: []string{"ingest.http_addr"}},
+		{name: "có chứng chỉ mà thiếu khoá", env: []string{"SIEM_INGEST_TLS_CERT=/c/ingest.crt"}, wantKeys: []string{"ingest.tls_key"}},
+		{name: "có khoá mà thiếu chứng chỉ", env: []string{"SIEM_INGEST_TLS_KEY=/c/ingest.key"}, wantKeys: []string{"ingest.tls_cert"}},
+		{name: "client_ca không có chứng chỉ", env: []string{"SIEM_INGEST_CLIENT_CA=/c/ca.crt"}, wantKeys: []string{"ingest.client_ca"}},
 		{name: "tiền tố topic có ký tự Kafka không nhận", env: []string{"SIEM_KAFKA_TOPIC_PREFIX=a/b"}, wantKeys: []string{"kafka.topic_prefix"}},
 		{name: "tiền tố topic dài 65 ký tự", env: []string{"SIEM_KAFKA_TOPIC_PREFIX=" + strings.Repeat("a", 65)}, wantKeys: []string{"kafka.topic_prefix"}},
 		{
@@ -365,6 +368,21 @@ func TestLoad_HTTPLoopbackOnly_T21(t *testing.T) {
 		t.Run(addr, func(t *testing.T) {
 			t.Parallel()
 			if _, err := config.Load([]string{"SIEM_INGEST_HTTP_ADDR=" + addr}, ""); err != nil {
+				t.Errorf("Load: %v", err)
+			}
+		})
+	}
+}
+
+// Khai chứng chỉ thì cổng HTTP chạy TLS, nên nghe được địa chỉ nào cũng được: trong container nó
+// phải nghe ":8444" (T-21).
+func TestLoad_HTTPWithTLSAnyAddress_T21(t *testing.T) {
+	t.Parallel()
+	for _, addr := range []string{":8444", "0.0.0.0:8444", "10.0.0.5:8444", "siem.local:8444"} {
+		t.Run(addr, func(t *testing.T) {
+			t.Parallel()
+			env := []string{"SIEM_INGEST_HTTP_ADDR=" + addr, "SIEM_INGEST_TLS_CERT=/c/ingest.crt", "SIEM_INGEST_TLS_KEY=/c/ingest.key"}
+			if _, err := config.Load(env, ""); err != nil {
 				t.Errorf("Load: %v", err)
 			}
 		})
