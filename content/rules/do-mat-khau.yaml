@@ -1,0 +1,14 @@
+# Dò mật khẩu SSH: một địa chỉ đăng nhập hỏng từ 10 lần trong một cửa sổ 5 phút.
+# class_uid=3002 là lớp Authentication của OCSF, status_id=2 là thất bại.
+id: do-mat-khau
+version: 1
+name: Dò mật khẩu SSH
+severity: high
+mode: alert
+every: 1m
+window: 5m
+entity: [src_endpoint.ip]
+query: |
+  class_uid=3002 status_id=2
+  | stats count() as lan by src_endpoint.ip
+  | where lan >= 10

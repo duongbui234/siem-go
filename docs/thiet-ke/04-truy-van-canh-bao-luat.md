@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 22):** đọc thư mục luật chặt thêm ba chỗ (tệp `.yml`, thư mục con, tài liệu YAML thứ hai là lỗi), `name` không chứa ký tự điều khiển, mọi khoá đều bắt buộc (mục 3.7).
+
 **Thay đổi 25/12/2026 (ticket 21):** nói rõ phần HTTP của các đường một cảnh báo: phương thức sai 405, mã không đúng dạng 404, thân `close` là đúng một đối tượng, `HEAD` đi theo `GET`, địa chỉ có zone viết trong ngoặc kép (mục 3.5).
 
 **Thay đổi 25/12/2026 (ticket 20):** cấu hình từ chối `api.listen_addr` không phải loopback; tham số lặp cũng là 400; 503 kèm `Retry-After: 5`; `api` báo PostgreSQL sống hay chết theo từng lần đọc (mục 3.5).
@@ -435,6 +437,7 @@ query: |
   | where lan >= 10
 ```
 
+- Cả chín khoá đều bắt buộc. Mỗi tệp đúng một tài liệu YAML; kiểu giá trị phải đúng, không nhận bí danh. `.yml` và thư mục con là lỗi chứ không bị lờ đi (tên mở đầu bằng `.` thì bỏ qua). `name` không chứa ký tự điều khiển. Mọi chỗ sai của mọi tệp ra cùng một lần, mỗi chỗ một dòng `tệp:dòng: khoá: sai gì`.
 - Đọc nghiêm ngặt: khoá lạ là lỗi; khoá của ADR-0034 chưa chạy (`cooldown`, `technique`, `tests`…) là lỗi "chưa hỗ trợ". `mode: draft`, `record` cũng vậy.
 - `id` khớp `^[a-z0-9][a-z0-9-]{0,63}$`, không trùng. `name` 1 tới 200 ký tự.
 - Câu phải có đúng một `stats`. `where` sau `stats` chỉ được dùng cột đếm với `>` hoặc `>=`, không đứng dưới `NOT`: số đếm của cửa sổ đang mở chỉ tăng, nên điều kiện đã đúng thì không thành sai (INV-05).

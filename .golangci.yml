@@ -173,19 +173,19 @@ linters:
             - github.com/duongbui234/siem-go/internal/platform
             - github.com/duongbui234/siem-go/internal/storage/chquery
             - github.com/duongbui234/siem-go/gen
+        # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
           files: ["**/internal/detect/**"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
-              desc: "Detection không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+              desc: "detect chỉ biết ngôn ngữ truy vấn, kho cảnh báo và platform; app đưa hiện thực của kho vào"
           allow:
             - github.com/duongbui234/siem-go/internal/detect
+            - github.com/duongbui234/siem-go/internal/alert
+            - github.com/duongbui234/siem-go/internal/query
             - github.com/duongbui234/siem-go/internal/ids
-            - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
-            - github.com/duongbui234/siem-go/internal/storage/chquery
-            - github.com/duongbui234/siem-go/gen
         # alert là nơi duy nhất chạm bảng cảnh báo: api và detect import nó, không ngược lại.
         alert:
           files: ["**/internal/alert/**"]

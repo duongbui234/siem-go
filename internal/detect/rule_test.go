@@ -1,0 +1,335 @@
+package detect_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/detect"
+)
+
+// validRule là tệp luật ở LLD 04 mục 3.7, chép nguyên. Mỗi bài sai sửa đúng một dòng của nó.
+const validRule = `id: do-mat-khau
+version: 1
+name: Dò mật khẩu SSH
+severity: high
+mode: alert
+every: 1m
+window: 5m
+entity: [src_endpoint.ip]
+query: |
+  class_uid=3002 status_id=2
+  | stats count() as lan by src_endpoint.ip
+  | where lan >= 10
+`
+
+// with trả validRule đã thay dòng bắt đầu bằng "key:" (và khối đi theo, với query) bằng line. line
+// rỗng là bỏ khoá đó.
+func with(t *testing.T, key, line string) string {
+	t.Helper()
+	lines := strings.Split(strings.TrimSuffix(validRule, "\n"), "\n")
+	var out []string
+	found, skipping := false, false
+	for _, l := range lines {
+		if skipping && strings.HasPrefix(l, "  ") {
+			continue
+		}
+		skipping = false
+		if !strings.HasPrefix(l, key+":") {
+			out = append(out, l)
+			continue
+		}
+		found, skipping = true, true
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	if !found {
+		t.Fatalf("validRule không có khoá %s", key)
+	}
+	return strings.Join(out, "\n") + "\n"
+}
+
+// TestRuleFile_Valid: tệp mẫu của LLD đọc ra đúng từng trường.
+func TestRuleFile_Valid(t *testing.T) {
+	t.Parallel()
+	r, err := detect.Parse("do-mat-khau.yaml", []byte(validRule))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	got := []any{r.ID, r.Version, r.Name, r.Severity, r.Paused, r.Every, r.Window, r.Query, r.Plan.String()}
+	want := []any{
+		"do-mat-khau", int32(1), "Dò mật khẩu SSH", alert.SeverityHigh, false, time.Minute, 5 * time.Minute,
+		"class_uid=3002 status_id=2\n| stats count() as lan by src_endpoint.ip\n| where lan >= 10\n",
+		"class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip | where lan>=10",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Rule (-muốn +nhận):\n%s", diff)
+	}
+	paused, err := detect.Parse("x.yaml", []byte(with(t, "mode", "mode: paused")))
+	if err != nil || !paused.Paused {
+		t.Errorf("mode: paused = %v, %v; muốn Paused", paused.Paused, err)
+	}
+}
+
+// rejects đọc data và đòi lỗi có mọi chuỗi trong want.
+func rejects(t *testing.T, data string, want ...string) {
+	t.Helper()
+	_, err := detect.Parse("x.yaml", []byte(data))
+	if err == nil {
+		t.Fatalf("Parse nhận tệp sai:\n%s", data)
+	}
+	for _, w := range want {
+		if !strings.Contains(err.Error(), w) {
+			t.Errorf("lỗi = %q\nmuốn có %q", err, w)
+		}
+	}
+}
+
+// TestRuleFile_UnknownKey: khoá lạ là lỗi, nêu dòng và tên khoá; không bao giờ bị lờ đi.
+func TestRuleFile_UnknownKey(t *testing.T) {
+	t.Parallel()
+	rejects(t, validRule+"threshold: 10\n", "x.yaml:13: threshold: unknown key")
+	rejects(t, with(t, "mode", "Mode: alert"), "x.yaml:5: Mode: unknown key", "x.yaml: mode: missing")
+}
+
+// TestRuleFile_Unsupported: thứ ADR-0034 có nói mà chưa chạy thì báo "chưa hỗ trợ", để người viết
+// không tưởng nó đang có tác dụng.
+func TestRuleFile_Unsupported(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"author", "cooldown", "technique", "tests", "dataset"} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			rejects(t, validRule+key+": x\n", "x.yaml:13: "+key+": not supported yet")
+		})
+	}
+	for _, mode := range []string{"draft", "record"} {
+		t.Run("mode "+mode, func(t *testing.T) {
+			t.Parallel()
+			rejects(t, with(t, "mode", "mode: "+mode), "x.yaml:5: mode:", "not supported yet")
+		})
+	}
+}
+
+// TestRuleFile_LessThanRejected: where sau stats chỉ được đòi số đếm đủ lớn. Số đếm của cửa sổ đang
+// mở chỉ tăng, nên điều kiện đã đúng thì không thành sai (INV-05).
+func TestRuleFile_LessThanRejected(t *testing.T) {
+	t.Parallel()
+	query := func(having string) string {
+		return with(t, "query", "query: '* | stats count() as lan by src_endpoint.ip | where "+having+"'")
+	}
+	for _, having := range []string{
+		"lan < 10", "lan <= 10", "lan = 10", "lan != 10", "NOT lan > 10", "NOT (lan >= 10 OR lan > 20)",
+		"lan > 5 lan < 10", `src_endpoint.ip = 45.9.1.2`,
+	} {
+		t.Run(having, func(t *testing.T) {
+			t.Parallel()
+			rejects(t, query(having), "x.yaml:9: query:", "after stats")
+		})
+	}
+	for _, having := range []string{"lan > 10", "lan >= 10 lan > 3", "lan > 10 OR lan >= 3"} {
+		t.Run("nhận "+having, func(t *testing.T) {
+			t.Parallel()
+			if _, err := detect.Parse("x.yaml", []byte(query(having))); err != nil {
+				t.Errorf("Parse: %v", err)
+			}
+		})
+	}
+}
+
+// TestRuleFile_BadValue: mỗi khoá có ít nhất một ca giá trị sai, và ranh giới của khoảng được nhận.
+func TestRuleFile_BadValue(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, key, line string
+		want            string // rỗng: phải được nhận
+	}{
+		{"id thiếu", "id", "", "id: missing"},
+		{"id chữ hoa", "id", "id: Do-mat-khau", "x.yaml:1: id:"},
+		{"id mở đầu bằng gạch", "id", "id: -a", "id:"},
+		{"id 65 ký tự", "id", "id: " + strings.Repeat("a", 65), "id:"},
+		{"id 64 ký tự", "id", "id: " + strings.Repeat("a", 64), ""},
+		{"version 0", "version", "version: 0", "x.yaml:2: version:"},
+		{"version là chữ", "version", `version: "1"`, "version: must be a whole number"},
+		{"version quá int32", "version", "version: 2147483648", "version:"},
+		{"name rỗng", "name", `name: ""`, "name:"},
+		{"name toàn dấu cách", "name", `name: "  "`, "name:"},
+		{"name 201 ký tự", "name", "name: " + strings.Repeat("ă", 201), "name:"},
+		{"name 200 ký tự", "name", "name: " + strings.Repeat("ă", 200), ""},
+		{"name có ký tự điều khiển", "name", `name: "a\x1b[2J"`, "name:"},
+		{"name là số", "name", "name: 7", "name: must be a string"},
+		{"severity lạ", "severity", "severity: urgent", "x.yaml:4: severity:"},
+		{"mode lạ", "mode", "mode: on", "mode:"},
+		{"every dưới 10s", "every", "every: 9s", "x.yaml:6: every:"},
+		{"every 10s", "every", "every: 10s", ""},
+		{"every 24h", "every", "every: 24h", ""},
+		{"every trên 24h", "every", "every: 24h1s", "every:"},
+		{"every không đơn vị", "every", "every: 60", "every:"},
+		{"window dưới 1m", "window", "window: 58s", "x.yaml:7: window:"},
+		{"window 1m", "window", "window: 1m", ""},
+		{"window giây lẻ", "window", "window: 61s", "window:"},
+		{"window lẻ mili giây", "window", "window: 60500ms", "window:"},
+		{"window trên 24h", "window", "window: 25h", "window:"},
+		{"entity rỗng", "entity", "entity: []", "x.yaml:8: entity:"},
+		{"entity không phải danh sách", "entity", "entity: src_endpoint.ip", "entity:"},
+		{"entity khác by", "entity", "entity: [user.name]", "entity: must be the same list as \"by\""},
+		{"entity thừa trường", "entity", "entity: [src_endpoint.ip, user.name]", "entity:"},
+		{"query thiếu", "query", "", "query: missing"},
+		{"query sai cú pháp", "query", "query: 'class_uid='", "x.yaml:9: query: at byte 10"},
+		{"query không có stats", "query", "query: 'class_uid=3002'", "query: must have a \"stats\""},
+		{"stats không by", "query", "query: '* | stats count()'", "entity:"},
+		{"by ba trường", "query", "query: '* | stats count() by src_endpoint.ip, user.name, source_id'", "entity:"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if tt.want == "" {
+				if _, err := detect.Parse("x.yaml", []byte(with(t, tt.key, tt.line))); err != nil {
+					t.Errorf("Parse: %v", err)
+				}
+				return
+			}
+			rejects(t, with(t, tt.key, tt.line), tt.want)
+		})
+	}
+}
+
+// TestRuleFile_Shape: tệp không phải một đối tượng YAML duy nhất với khoá không lặp bị từ chối.
+func TestRuleFile_Shape(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, data, want string }{
+		{"rỗng", "", "x.yaml: file is empty"},
+		{"chỉ chú thích", "# chưa viết\n", "x.yaml: file is empty"},
+		{"là danh sách", "- id: a\n", "must be a mapping"},
+		{"không phải YAML", "id: [", "x.yaml:"},
+		{"hai tài liệu", validRule + "---\nid: khac\n", "one YAML document"},
+		{"khoá lặp", validRule + "mode: paused\n", "x.yaml:13: mode: duplicate key"},
+		{"bí danh", "id: &a do-mat-khau\nname: *a\n", "name:"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rejects(t, tt.data, tt.want)
+		})
+	}
+}
+
+// TestRuleFile_AllProblems: mọi chỗ sai của một tệp ra cùng một lần, mỗi chỗ một dòng, để người viết
+// không phải sửa rồi chạy lại từng lỗi.
+func TestRuleFile_AllProblems(t *testing.T) {
+	t.Parallel()
+	data := "id: X\nversion: 0\nseverity: urgent\ncooldown: 1h\n"
+	_, err := detect.Parse("x.yaml", []byte(data))
+	if err == nil {
+		t.Fatal("Parse = nil")
+	}
+	for _, want := range []string{
+		"x.yaml:1: id:", "x.yaml:2: version:", "x.yaml:3: severity:", "x.yaml:4: cooldown: not supported yet",
+		"name: missing", "mode: missing", "every: missing", "window: missing", "entity: missing", "query: missing",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("lỗi thiếu %q:\n%v", want, err)
+		}
+	}
+	if n := len(strings.Split(err.Error(), "\n")); n != 10 {
+		t.Errorf("số dòng lỗi = %d, muốn 10:\n%v", n, err)
+	}
+}
+
+// file là một tệp trong thư mục giả, có nội dung data.
+func file(data string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(data)} }
+
+// TestLoad: đọc mọi *.yaml theo tên tệp; tệp khác và tệp ẩn bị bỏ qua.
+func TestLoad(t *testing.T) {
+	t.Parallel()
+	rules, err := detect.Load(fstest.MapFS{
+		"b.yaml":       file(with(t, "id", "id: hai")),
+		"a.yaml":       file(with(t, "id", "id: mot")),
+		"README.md":    file("không phải luật"),
+		".hidden.yaml": file("rác"),
+	})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	var ids []string
+	for _, r := range rules {
+		ids = append(ids, r.ID)
+	}
+	if diff := cmp.Diff([]string{"mot", "hai"}, ids); diff != "" {
+		t.Errorf("thứ tự luật (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// TestLoad_Rejects: những thư mục mà chạy tiếp là để lại một điểm mù.
+func TestLoad_Rejects(t *testing.T) {
+	t.Parallel()
+	many := fstest.MapFS{}
+	for i := range 201 {
+		many[fmt.Sprintf("%03d.yaml", i)] = file(with(t, "id", fmt.Sprintf("id: r%d", i)))
+	}
+	tests := []struct {
+		name string
+		fsys fstest.MapFS
+		want []string
+	}{
+		{"rỗng", fstest.MapFS{}, []string{"no rule files"}},
+		{"chỉ có tệp khác", fstest.MapFS{"README.md": file("x")}, []string{"no rule files"}},
+		{"id trùng", fstest.MapFS{"a.yaml": file(validRule), "b.yaml": file(validRule)}, []string{`b.yaml: id: "do-mat-khau" is already used by a.yaml`}},
+		{"quá 200 tệp", many, []string{"more than 200 rule files"}},
+		{"tệp quá 64 KiB", fstest.MapFS{"a.yaml": file(validRule + "# " + strings.Repeat("x", 64<<10) + "\n")}, []string{"a.yaml: larger than 65536 bytes"}},
+		{"đuôi yml", fstest.MapFS{"a.yaml": file(validRule), "b.yml": file(validRule)}, []string{"b.yml:", "rename it to .yaml"}},
+		{"thư mục con", fstest.MapFS{"a.yaml": file(validRule), "linux/b.yaml": file(validRule)}, []string{"linux:", "subdirectories are not read"}},
+		{"hai tệp sai", fstest.MapFS{"a.yaml": file("x: 1"), "b.yaml": file("y: 1")}, []string{"a.yaml:1: x: unknown key", "b.yaml:1: y: unknown key"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rules, err := detect.Load(tt.fsys)
+			if err == nil || rules != nil {
+				t.Fatalf("Load = %d luật, %v; muốn chỉ lỗi", len(rules), err)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("lỗi = %q\nmuốn có %q", err, w)
+				}
+			}
+		})
+	}
+}
+
+// FuzzParse: byte bất kỳ không làm Parse panic; thứ nó nhận thì thoả các điều mà bộ chạy luật dựa
+// vào.
+func FuzzParse(f *testing.F) {
+	f.Add([]byte(validRule))
+	f.Add([]byte("id: [\n"))
+	f.Add([]byte("a: &a [*a]\n"))
+	f.Add([]byte("query: '* | stats count() by user.name'\nentity: [user.name]\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		r, err := detect.Parse("x.yaml", data)
+		if err != nil {
+			return
+		}
+		if r.ID == "" || r.Version < 1 || r.Severity < alert.SeverityInfo || r.Severity > alert.SeverityCritical ||
+			r.Every < 10*time.Second || r.Window < time.Minute || r.Window%(2*time.Second) != 0 ||
+			r.Plan == nil || r.Plan.Stats == nil || len(r.Plan.Stats.By) < 1 || len(r.Plan.Stats.By) > 2 {
+			t.Errorf("Parse nhận một luật không dùng được: %+v", r)
+		}
+	})
+}
+
+// TestShippedRules: luật đi kèm repo đọc được. Sai thì jobs của một bản cài mới không khởi động.
+func TestShippedRules(t *testing.T) {
+	t.Parallel()
+	rules, err := detect.LoadDir("../../content/rules")
+	if err != nil {
+		t.Fatalf("content/rules: %v", err)
+	}
+	if len(rules) == 0 || rules[0].ID != "do-mat-khau" {
+		t.Errorf("content/rules = %v, muốn có do-mat-khau", rules)
+	}
+}

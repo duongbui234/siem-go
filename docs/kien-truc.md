@@ -151,7 +151,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
-| `detect`    | Luật theo lịch: cửa sổ bị chạm, quyền chạy, mốc                                                           | mới (01)    |
+| `detect`    | Luật theo lịch: đọc tệp luật, cửa sổ bị chạm, quyền chạy, mốc                      | có          |
 | `alert`     | Cảnh báo: khoá, upsert, trạng thái; outbox ở giai đoạn 2                                                  | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka                                                                   | mới (02)    |
