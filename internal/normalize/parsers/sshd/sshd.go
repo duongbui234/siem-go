@@ -34,15 +34,23 @@ var _ parsers.Parser = Parser{}
 func (Parser) Name() string { return "sshd" }
 
 // Version trả phiên bản đầu ra; đổi mapping là tăng minor và đổi golden cùng commit.
-func (Parser) Version() string { return "1.0.0" }
+func (Parser) Version() string { return "1.1.0" }
 
-// Parse đọc header syslog (5424 hoặc 3164, tự nhận) rồi dòng xác thực trong MSG.
+// Format báo parser đọc chữ: nếu dòng tới bị bọc trong JSON thì Normalizer bóc trước (ADR-0040).
+func (Parser) Format() parsers.Format { return parsers.Text }
+
+// Parse đọc header syslog (5424 hoặc 3164, tự nhận) rồi dòng xác thực trong MSG. Dòng không có header
+// nào được coi là MSG trần: bộ chuyển log đọc journald chỉ gửi phần thông điệp. Hai biểu thức neo cả
+// hai đầu nên chỉ dòng đúng dạng xác thực mới khớp; sự kiện đó không có giờ và máy.
 // Dòng sshd khác (mở phiên, ngắt kết nối) chưa có lớp OCSF ở Phase 1: trả lỗi cú pháp kèm
 // phần header, để thành Base Event có máy và thời gian (06-1 mục 5.6).
 func (Parser) Parse(_ context.Context, in parsers.Input) (ocsf.Event, error) {
-	m, err := syslog.Parse(in.Payload, in.Location, in.ReceivedAt)
-	if err != nil {
-		return ocsf.Event{}, err
+	m := syslog.Message{Msg: in.Payload}
+	if syslog.Detect(in.Payload) != 0 {
+		var err error
+		if m, err = syslog.Parse(in.Payload, in.Location, in.ReceivedAt); err != nil {
+			return ocsf.Event{}, err // có header mà hỏng: không đoán phần còn lại
+		}
 	}
 	partial := syslog.BaseEvent(m)
 

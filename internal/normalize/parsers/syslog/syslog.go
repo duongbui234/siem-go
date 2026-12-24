@@ -34,20 +34,42 @@ type Message struct {
 	Msg      []byte // trỏ vào bản ghi gốc, không sao chép
 }
 
-// Detect nhận ra định dạng theo phần đầu bản ghi: "<PRI>1 " là RFC 5424, "<PRI>" rồi tên
-// tháng là RFC 3164. Trả 0 khi không phải syslog.
+// Detect nhận ra định dạng theo phần đầu bản ghi: "<PRI>1 " là RFC 5424; còn lại là họ RFC 3164 khi
+// phần đầu (sau "<PRI>" nếu có) là giờ kiểu BSD ("Dec 24 …") hay giờ RFC 3339. Hai dạng không có PRI
+// là dạng rsyslog ghi ra tệp, tức thứ bộ chuyển log đọc từ /var/log rồi gửi đi; Ubuntu 24.04 mặc định
+// dùng giờ RFC 3339. Trả 0 khi không phải syslog.
 func Detect(b []byte) Format {
-	_, rest, err := pri(b)
+	rest := b
+	if len(b) > 0 && b[0] == '<' {
+		_, r, err := pri(b)
+		switch {
+		case err != nil:
+			return 0
+		case bytes.HasPrefix(r, []byte("1 ")):
+			return Format5424
+		}
+		rest = r
+	}
 	switch {
-	case err != nil:
-		return 0
-	case bytes.HasPrefix(rest, []byte("1 ")):
-		return Format5424
-	case len(rest) >= 3 && isMonth(rest[:3]):
+	case len(rest) >= 4 && isMonth(rest[:3]) && rest[3] == ' ', isISOStamp(rest):
 		return Format3164
 	default:
 		return 0
 	}
+}
+
+// isISOStamp báo b mở đầu bằng "2026-12-24T": đủ để phân biệt với tên tháng và với chữ thường. Phần
+// còn lại của giờ do time.Parse kiểm.
+func isISOStamp(b []byte) bool {
+	if len(b) < 11 || b[4] != '-' || b[7] != '-' || b[10] != 'T' {
+		return false
+	}
+	for _, i := range []int{0, 1, 2, 3, 5, 6, 8, 9} {
+		if b[i] < '0' || b[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // Parse tách header theo định dạng Detect nhận ra. loc là múi giờ cấu hình của nguồn,
@@ -146,26 +168,39 @@ func skipStructuredData(b []byte) ([]byte, error) {
 	return b, nil
 }
 
-// Parse3164 đọc <PRI>Mmm dd hh:mm:ss HOSTNAME TAG[PID]: MSG (RFC 3164 mục 4.1).
-// Năm lấy theo receivedAt trong múi giờ loc; ra thời điểm sau receivedAt hơn 1 ngày thì lùi
-// một năm, để log 31/12 nhận ngày 1/1 không nhảy sang cuối năm sau.
+// Parse3164 đọc [<PRI>]TIMESTAMP HOSTNAME TAG[PID]: MSG (RFC 3164 mục 4.1). TIMESTAMP là
+// "Mmm dd hh:mm:ss" hoặc RFC 3339; PRI vắng ở dòng đọc từ tệp. Giờ kiểu BSD không có năm và múi giờ:
+// múi lấy theo loc, năm theo guessYear. Trả lỗi bọc parsers.ErrSyntax khi phần đầu không đúng dạng.
 func Parse3164(b []byte, loc *time.Location, receivedAt time.Time) (Message, error) {
-	_, rest, err := pri(b)
-	if err != nil {
-		return Message{}, err
+	rest := b
+	if len(b) > 0 && b[0] == '<' {
+		var err error
+		if _, rest, err = pri(b); err != nil {
+			return Message{}, err
+		}
 	}
-	const stampLen = len(time.Stamp) // "Jan _2 15:04:05"
-	if len(rest) < stampLen+1 || rest[stampLen] != ' ' {
-		return Message{}, fmt.Errorf("%w: short rfc3164 timestamp", parsers.ErrSyntax)
+	var at time.Time
+	if isISOStamp(rest) {
+		stamp, after, ok := bytes.Cut(rest, []byte(" "))
+		t, err := time.Parse(time.RFC3339Nano, string(stamp))
+		if !ok || err != nil {
+			return Message{}, fmt.Errorf("%w: rfc3339 timestamp", parsers.ErrSyntax)
+		}
+		at, rest = t, after
+	} else {
+		const stampLen = len(time.Stamp) // "Jan _2 15:04:05"
+		if len(rest) < stampLen+1 || rest[stampLen] != ' ' {
+			return Message{}, fmt.Errorf("%w: short rfc3164 timestamp", parsers.ErrSyntax)
+		}
+		if loc == nil {
+			loc = time.UTC
+		}
+		ts, err := time.ParseInLocation(time.Stamp, string(rest[:stampLen]), loc)
+		if err != nil {
+			return Message{}, fmt.Errorf("%w: rfc3164 timestamp", parsers.ErrSyntax)
+		}
+		at, rest = guessYear(ts, loc, receivedAt), rest[stampLen+1:]
 	}
-	if loc == nil {
-		loc = time.UTC
-	}
-	ts, err := time.ParseInLocation(time.Stamp, string(rest[:stampLen]), loc)
-	if err != nil {
-		return Message{}, fmt.Errorf("%w: rfc3164 timestamp", parsers.ErrSyntax)
-	}
-	rest = rest[stampLen+1:]
 
 	host, rest, ok := bytes.Cut(rest, []byte(" "))
 	if !ok || len(host) == 0 {
@@ -189,13 +224,26 @@ func Parse3164(b []byte, loc *time.Location, receivedAt time.Time) (Message, err
 	}
 	m.Msg = bytes.TrimPrefix(rest[1:], []byte(" "))
 
-	recv := receivedAt.In(loc)
-	t := time.Date(recv.Year(), ts.Month(), ts.Day(), ts.Hour(), ts.Minute(), ts.Second(), 0, loc)
-	if t.After(receivedAt.Add(24 * time.Hour)) {
-		t = t.AddDate(-1, 0, 0)
-	}
-	m.Time = t
+	m.Time = at
 	return m, nil
+}
+
+// guessYear điền năm cho giờ kiểu BSD: trong năm trước, năm nay và năm sau của lúc nhận, lấy năm cho
+// ra thời điểm gần lúc nhận nhất. Nhờ vậy dòng 31/12 nhận ngày 1/1 thuộc năm cũ, dòng 1/1 của máy
+// chạy nhanh vài phút thuộc năm mới, và máy sai đồng hồ vài ngày hay vài tháng cho ra giờ lệch đúng
+// chừng đó, để Normalizer thấy và gắn cờ (T-28). Luật cũ lùi một năm khi giờ đi trước hơn một ngày
+// biến một máy chạy nhanh hai ngày thành dòng của năm ngoái, không cờ nào. Cái mất: dòng cũ hơn sáu
+// tháng bị đọc thành giờ tương lai, và cũng bị gắn cờ.
+func guessYear(ts time.Time, loc *time.Location, receivedAt time.Time) time.Time {
+	year := receivedAt.In(loc).Year()
+	var best time.Time
+	for y := year - 1; y <= year+1; y++ {
+		t := time.Date(y, ts.Month(), ts.Day(), ts.Hour(), ts.Minute(), ts.Second(), 0, loc)
+		if best.IsZero() || t.Sub(receivedAt).Abs() < best.Sub(receivedAt).Abs() {
+			best = t
+		}
+	}
+	return best
 }
 
 // pri đọc "<PRI>" với PRI 0..191 (RFC 5424 mục 6.2.1) và trả phần còn lại.

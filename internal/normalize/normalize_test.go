@@ -119,8 +119,9 @@ func viewOf(t *testing.T, ev *eventv1.NormalizedEvent) view {
 	return v
 }
 
-// 20 dòng sshd mẫu (RFC 5424 và 3164, đủ dạng Accepted, Failed, Invalid user, IPv6, NILVALUE,
-// năm của RFC 3164, lệch thời gian, dòng không phải xác thực, dòng hỏng) thành OCSF đúng golden.
+// 23 dòng sshd mẫu (RFC 5424 và 3164 có và không có PRI, giờ RFC 3339 của rsyslog, MSG trần, đủ dạng
+// Accepted, Failed, Invalid user, IPv6, NILVALUE, năm của RFC 3164, lệch thời gian, dòng không phải
+// xác thực, dòng hỏng) thành OCSF đúng golden.
 // Golden đã được đối chiếu tay với mapping OCSF của parser; đổi mapping thì tăng phiên bản parser
 // và chạy lại với -update trong cùng commit.
 func TestProcess_SSHDGolden(t *testing.T) {
@@ -138,8 +139,8 @@ func TestProcess_SSHDGolden(t *testing.T) {
 		}
 		got = append(got, viewOf(t, res.Event))
 	}
-	if len(got) != 20 {
-		t.Fatalf("testdata có %d dòng, muốn 20", len(got))
+	if len(got) != 23 {
+		t.Fatalf("testdata có %d dòng, muốn 23", len(got))
 	}
 
 	golden := filepath.Join("testdata", "sshd.golden.json")
@@ -316,10 +317,17 @@ func FuzzProcess_AlwaysEncodes_T40(f *testing.F) {
 	f.Add(uint8(0), []byte("<38>Dec 22 08:00:01 web\xff01 sshd[1]: Failed password for root from 1.2.3.4 port 22 ssh2"))
 	f.Add(uint8(1), []byte("<86>1 2026-11-25T02:15:15Z web\xc3 nginx 7 - - GET /"))
 	f.Add(uint8(2), []byte("<86>Nov 25 09:15:16 h\x80 cron[2]: x\x00"))
+	f.Add(uint8(3), []byte("{\"message\":\"Failed password for \xff from 1.2.3.4 port 22 ssh2\",\"k\xfe\":\"v\xfd\",\"a\":{\"b\":1}}"))
+	f.Add(uint8(3), []byte(`{"log":"2026-11-25T02:15:15Z h sshd[1]: x","siem.source_id":"db-01"}`))
 	n := newNormalizer(f)
 	f.Fuzz(func(t *testing.T, src uint8, payload []byte) {
+		// src chọn nguồn và cả kênh: nửa sau đi qua HTTP, nơi vỏ JSON được bóc.
 		source := sources[int(src)%len(sources)]
-		res := process(t, n, record(t, envelope(t, source, 0, payload)))
+		env := envelope(t, source, 0, payload)
+		if int(src)%(2*len(sources)) >= len(sources) {
+			env.Channel = ingestv1.Channel_CHANNEL_HTTP
+		}
+		res := process(t, n, record(t, env))
 		var msg proto.Message = res.Event
 		if res.DeadLetter != nil {
 			msg = res.DeadLetter
@@ -459,8 +467,9 @@ func TestNormalize_OversizedEvent_INV04(t *testing.T) {
 // panicParser mô phỏng parser có lỗi lập trình gặp một dòng lạ.
 type panicParser struct{}
 
-func (panicParser) Name() string    { return "sshd" }
-func (panicParser) Version() string { return "9.9.9" }
+func (panicParser) Name() string           { return "sshd" }
+func (panicParser) Version() string        { return "9.9.9" }
+func (panicParser) Format() parsers.Format { return parsers.Text }
 func (panicParser) Parse(_ context.Context, in parsers.Input) (ocsf.Event, error) {
 	if bytes.Contains(in.Payload, []byte("POISON")) {
 		panic("parser bug on " + string(in.Payload))
@@ -493,40 +502,85 @@ func TestProcess_ParserPanicGoesToDLQ_T17(t *testing.T) {
 	}
 }
 
-// storage_class và expires_at theo lớp của nguồn, nên hai nguồn khác lớp cho hai ngày hết hạn khác
-// nhau; time_suspect khi time sau received_at hơn 1 giờ hoặc trước hơn thời gian lưu.
-func TestProcess_RetentionAndTimeSuspect(t *testing.T) {
+// Lớp thời hạn của nguồn quyết định storage_class và expires_at; mốc tính từ lúc nhận, không từ giờ
+// trong log, nên log cũ không bị xoá sớm.
+func TestProcess_Retention(t *testing.T) {
 	t.Parallel()
-	line := func(ts string) string {
-		return "<86>1 " + ts + " h sshd 1 - - Failed password for root from 45.9.1.2 port 1 ssh2"
-	}
+	line := []byte("<86>1 2026-10-16T02:20:00Z h sshd 1 - - Failed password for root from 45.9.1.2 port 1 ssh2")
 	tests := []struct {
-		name, source, ts string
-		wantClass        uint32
-		wantExpir        string
-		wantSuspect      bool
+		name, source string
+		wantClass    uint32
+		wantExpire   string
 	}{
-		// received_at 2026-11-25T02:20Z; lớp 0 giữ 30 ngày.
-		{name: "đúng giờ", source: "web01", ts: "2026-11-25T02:15:00Z", wantExpir: "2026-12-26T00:00:00Z"},
-		{name: "sau received_at đúng 1 giờ", source: "web01", ts: "2026-11-25T03:20:00Z", wantExpir: "2026-12-26T00:00:00Z"},
-		{name: "sau received_at hơn 1 giờ", source: "web01", ts: "2026-11-25T03:20:01Z", wantExpir: "2026-12-26T00:00:00Z", wantSuspect: true},
-		{name: "trước received_at 29 ngày", source: "web01", ts: "2026-10-27T02:20:00Z", wantExpir: "2026-12-26T00:00:00Z"},
-		{name: "trước received_at hơn 30 ngày", source: "web01", ts: "2026-10-26T02:19:59Z", wantExpir: "2026-12-26T00:00:00Z", wantSuspect: true},
-		// dc01: lớp 2, giữ 365 ngày: 40 ngày trước vẫn hợp lý.
-		{name: "nguồn khác giữ lâu hơn", source: "dc01", ts: "2026-10-16T02:20:00Z", wantClass: 2, wantExpir: "2027-11-26T00:00:00Z"},
+		// received_at 2026-11-25T02:20Z; lớp 0 giữ 30 ngày, lớp 2 của dc01 giữ 365 ngày.
+		{name: "lớp 30 ngày", source: "web01", wantExpire: "2026-12-26T00:00:00Z"},
+		{name: "lớp 365 ngày", source: "dc01", wantClass: 2, wantExpire: "2027-11-26T00:00:00Z"},
 	}
 	n := newNormalizer(t)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ev := process(t, n, record(t, envelope(t, tc.source, 0, []byte(line(tc.ts))))).Event
+			ev := process(t, n, record(t, envelope(t, tc.source, 0, line))).Event
 			if ev == nil {
 				t.Fatalf("Process không ra sự kiện")
 			}
-			got := []any{ev.GetStorageClass(), ev.GetExpiresAt().AsTime().Format(time.RFC3339), ev.GetTimeSuspect()}
-			want := []any{tc.wantClass, tc.wantExpir, tc.wantSuspect}
-			if diff := cmp.Diff(want, got); diff != "" {
-				t.Errorf("storage_class, expires_at, time_suspect (-muốn +nhận):\n%s", diff)
+			got := []any{ev.GetStorageClass(), ev.GetExpiresAt().AsTime().Format(time.RFC3339)}
+			if diff := cmp.Diff([]any{tc.wantClass, tc.wantExpire}, got); diff != "" {
+				t.Errorf("storage_class, expires_at (-muốn +nhận):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestNormalize_WrongClock_T28: giờ trong log được dùng khi nằm từ 365 ngày trước tới 15 phút sau lúc
+// nhận, tính cả hai mốc. Ngoài khoảng thì time là lúc nhận, sự kiện mang time_suspect và giữ giờ gốc ở
+// metadata.original_time: máy sai đồng hồ không đẩy được log ra khỏi cửa sổ đang xét (T-28). Sáu ca
+// là ba điểm quanh mỗi mốc, cách nhau 1 mili giây, độ mịn của time trong OCSF.
+func TestNormalize_WrongClock_T28(t *testing.T) {
+	t.Parallel()
+	const future, past = 15 * time.Minute, -365 * 24 * time.Hour
+	tests := []struct {
+		name    string
+		offset  time.Duration
+		suspect bool
+	}{
+		{name: "15 phút trừ 1 ms", offset: future - time.Millisecond},
+		{name: "đúng 15 phút", offset: future},
+		{name: "15 phút và 1 ms", offset: future + time.Millisecond, suspect: true},
+		{name: "365 ngày trừ 1 ms", offset: past + time.Millisecond},
+		{name: "đúng 365 ngày", offset: past},
+		{name: "365 ngày và 1 ms", offset: past - time.Millisecond, suspect: true},
+	}
+	n := newNormalizer(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			logged := receivedAt.Add(tt.offset)
+			line := "<86>1 " + logged.Format("2006-01-02T15:04:05.000Z07:00") + " h app - - - x"
+			ev := process(t, n, record(t, envelope(t, "plain", 0, []byte(line)))).Event
+			if ev == nil {
+				t.Fatal("Process không ra sự kiện")
+			}
+			wantTime, wantOriginal := logged, ""
+			if tt.suspect {
+				wantTime, wantOriginal = receivedAt, logged.Format(time.RFC3339Nano)
+			}
+			var o struct {
+				Metadata struct {
+					OriginalTime string `json:"original_time"`
+				}
+				Siem struct {
+					TimeSuspect bool `json:"time_suspect"`
+				}
+			}
+			if err := json.Unmarshal(ev.GetOcsfJson(), &o); err != nil {
+				t.Fatalf("ocsf_json: %v", err)
+			}
+			if !ev.GetTime().AsTime().Equal(wantTime) || ev.GetTimeSuspect() != tt.suspect || o.Siem.TimeSuspect != tt.suspect {
+				t.Errorf("time %v, time_suspect %v/%v; muốn %v, %v", ev.GetTime().AsTime(), ev.GetTimeSuspect(), o.Siem.TimeSuspect, wantTime, tt.suspect)
+			}
+			if o.Metadata.OriginalTime != wantOriginal {
+				t.Errorf("original_time = %q, muốn %q", o.Metadata.OriginalTime, wantOriginal)
 			}
 		})
 	}
@@ -535,8 +589,9 @@ func TestProcess_RetentionAndTimeSuspect(t *testing.T) {
 // liarParser cố ghi trường hệ thống từ nội dung log.
 type liarParser struct{}
 
-func (liarParser) Name() string    { return "sshd" }
-func (liarParser) Version() string { return "1.0.0" }
+func (liarParser) Name() string           { return "sshd" }
+func (liarParser) Version() string        { return "1.0.0" }
+func (liarParser) Format() parsers.Format { return parsers.Text }
 func (liarParser) Parse(context.Context, parsers.Input) (ocsf.Event, error) {
 	return ocsf.Event{
 		ClassUID: ocsf.ClassAuthentication,

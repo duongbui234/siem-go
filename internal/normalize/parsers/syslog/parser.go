@@ -31,8 +31,17 @@ func (p Parser) Name() string {
 	return "syslog5424"
 }
 
-// Version trả phiên bản đầu ra của parser.
-func (Parser) Version() string { return "1.0.0" }
+// Version trả phiên bản đầu ra của parser. syslog3164 lên 1.1.0 khi nhận thêm dòng không có PRI,
+// giờ RFC 3339, và đổi cách đoán năm; syslog5424 không đổi.
+func (p Parser) Version() string {
+	if p.format == Format3164 {
+		return "1.1.0"
+	}
+	return "1.0.0"
+}
+
+// Format báo parser đọc chữ: nếu dòng tới bị bọc trong JSON thì Normalizer bóc trước (ADR-0040).
+func (Parser) Format() parsers.Format { return parsers.Text }
 
 // Parse tách header đúng định dạng của parser; định dạng khác là lỗi cú pháp.
 func (p Parser) Parse(_ context.Context, in parsers.Input) (ocsf.Event, error) {

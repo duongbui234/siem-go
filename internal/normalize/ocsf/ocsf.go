@@ -76,10 +76,12 @@ type Service struct {
 
 // Metadata là đối tượng metadata của OCSF.
 type Metadata struct {
-	Version string   `json:"version"`
-	UID     string   `json:"uid,omitempty"`
-	LogName string   `json:"log_name,omitempty"`
-	Product *Product `json:"product,omitempty"`
+	Version string `json:"version"`
+	UID     string `json:"uid,omitempty"`
+	LogName string `json:"log_name,omitempty"`
+	// OriginalTime là giờ ghi trong log, chỉ có khi giờ đó bị coi là sai và time lấy lúc nhận.
+	OriginalTime string   `json:"original_time,omitempty"`
+	Product      *Product `json:"product,omitempty"`
 }
 
 // Product là metadata.product.

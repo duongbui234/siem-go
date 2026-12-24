@@ -414,6 +414,20 @@ raw_data:  {"message":"Failed password for root from 45.9.1.2 port 4022 ssh2\n",
 
 Không bung khoá lồng nhau, nên dòng có cả `"a.b"` và `"a":{"b":…}` không bao giờ đụng khoá (ca nano số 3). Khoá ngoài tên `siem.source_id` thành `envelope.siem.source_id`: chỉ là chữ để đọc, không đổi được nguồn.
 
+Dòng bọc dài quá 256 KiB bị cắt giữa đối tượng JSON nên không bóc được: parser nhận cả dòng, sự kiện là Base Event lỗi cú pháp có cờ `truncated`.
+
+**Thứ parser `sshd` phải đọc được**, vì đó là những gì nằm trong `message`:
+
+| Bộ chuyển đọc từ | `message` | Cách đọc |
+|---|---|---|
+| Tệp do rsyslog ghi, Ubuntu 24.04 mặc định | `2026-12-24T09:01:12.324702+07:00 bastion sshd[811]: Failed …` | Họ RFC 3164, giờ RFC 3339, không `<PRI>` |
+| Tệp do rsyslog ghi, kiểu cũ | `Dec 24 09:01:12 bastion sshd[811]: Failed …` | Như trên, giờ BSD |
+| journald | `Failed password for root from …` | Không header: khớp đúng cả dòng với dạng xác thực; sự kiện không có giờ và máy |
+
+Hai dạng đầu cũng được parser `syslog3164` nhận. Hai parser lên `1.1.0`.
+
+**Năm của giờ BSD** (không có năm): lấy năm trước, năm nay hay năm sau, cái nào cho ra giờ gần lúc nhận nhất. Luật cũ (lùi một năm khi giờ đi trước hơn một ngày) ghi máy chạy nhanh hai ngày thành năm ngoái mà không cờ nào, tức đúng thứ T-28 cấm. Cái mất: dòng cũ hơn sáu tháng bị đọc thành giờ tương lai, và bị gắn cờ.
+
 ### 3.11 Thời gian sai
 
 | Giờ trong log, so với lúc nhận | `time` | Thêm |
@@ -421,6 +435,8 @@ Không bung khoá lồng nhau, nên dòng có cả `"a.b"` và `"a":{"b":…}` k
 | Không có | `received_at` | |
 | Từ −365 ngày tới +15 phút | Giờ trong log | |
 | Ngoài khoảng đó | `received_at` | `time_suspect = 1`; giờ gốc ở `metadata.original_time` |
+
+Hai mốc tính cả chính nó. `metadata.original_time` là giờ đã đọc từ log, viết lại theo RFC 3339 UTC; chữ gốc nguyên văn vẫn ở `raw_data`.
 
 Luật cũ (+1 giờ, và số ngày giữ của nguồn) bỏ đi. Log 60 ngày tuổi của nguồn giữ 30 ngày thôi bị gắn cờ: hạn xoá tính từ lúc nhận nên nó không mất sớm.
 
@@ -651,7 +667,7 @@ Mã có thời gian (bản chụp, 10 giây chờ, 408) thử bằng `testing/sy
 
 ## 11. Nợ và việc còn mở
 
-- **Nợ mới, ghi ở ticket 12:** dòng không có giờ mà bị gửi lại thì có hai `received_at`, có thể được đếm ở hai cửa sổ luật.
+- **Nợ mới, ghi ở ticket 12:** dòng không có giờ mà bị gửi lại thì có hai `received_at`, có thể được đếm ở hai cửa sổ luật (TD-30).
 - **Nợ mới, ghi ở ticket 10:** thay chứng chỉ phải khởi động lại `ingest`, và chưa có gì nhắc trước khi hết hạn.
 - **Nợ mới, ghi ở ticket 11:** cửa syslog chưa có trần số kết nối (TD-29).
 - Khôi phục PostgreSQL từ bản sao lưu cũ thì token tạo sau bản đó thành token lạ và nhận 401. Runbook khôi phục ở 2.5 phải nói điều này.

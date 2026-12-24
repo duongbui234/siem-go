@@ -16,6 +16,16 @@ import (
 // thử lại cùng byte sẽ lỗi y hệt (nhóm Data, quy-tac-code mục 3).
 var ErrSyntax = errors.New("syntax")
 
+// Format là dạng đầu vào một parser đọc được. Nó quyết định Normalizer có bóc vỏ JSON mà bộ
+// chuyển log bọc quanh dòng gốc hay không (ADR-0040).
+type Format int
+
+// Bắt đầu từ 1: giá trị 0 là "chưa khai", và không bóc gì.
+const (
+	Text Format = iota + 1 // một dòng chữ: syslog, sshd
+	JSON                   // cả đối tượng JSON
+)
+
 // Input là thứ parser được đọc. Không có nguồn hay định danh: parser không có chỗ
 // nào để ghi vào trường hệ thống (T-19).
 type Input struct {
@@ -31,6 +41,7 @@ type Input struct {
 type Parser interface {
 	Name() string    // ví dụ "sshd"; khớp giá trị parser của nguồn trong bảng nguồn
 	Version() string // semver; đổi đầu ra là tăng minor trở lên và đổi golden cùng commit
+	Format() Format  // dạng đầu vào parser chờ
 	Parse(ctx context.Context, in Input) (ocsf.Event, error)
 }
 

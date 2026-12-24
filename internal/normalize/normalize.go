@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"runtime/debug"
 	"slices"
@@ -71,6 +72,13 @@ const (
 // maxEventBytes là trần của một sự kiện đã mã hoá (LLD 03 mục 3.9), chừa khoảng trống dưới trần một
 // bản ghi Kafka (kafkax.MaxRecordBytes, 1 MiB) cho phần khung của lô ghi.
 const maxEventBytes = 900_000
+
+// Giờ trong log được tin khi nằm trong khoảng này quanh lúc nhận (LLD 03 mục 3.11). Ngoài khoảng là
+// đồng hồ nguồn sai hay bị giả: dùng nó thì sự kiện rơi ra ngoài mọi cửa sổ đang được xét (T-28).
+const (
+	maxFutureSkew = 15 * time.Minute
+	maxLogAge     = 365 * 24 * time.Hour
+)
 
 // schemaVersion là NormalizedEvent.schema_version hiện tại.
 const schemaVersion = 1
@@ -170,6 +178,10 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 //   - sự kiện mã hoá ra quá maxEventBytes: Base Event parse_error "too_big", chỉ còn dòng gốc;
 //   - còn lại: sự kiện OCSF của parser.
 //
+// Bản ghi HTTP của nguồn dùng parser đọc chữ mà là vỏ JSON của bộ chuyển log thì parser nhận dòng
+// bên trong, các khoá ngoài vào unmapped dưới "envelope." (unwrap). Giờ trong log ngoài khoảng tin được
+// thì time là lúc nhận (pickTime). raw_data luôn là cả bản ghi đã nhận.
+//
 // Nguồn lấy từ envelope, do cửa nhận đặt từ danh tính kết nối (INV-03): ingest.raw không có khoá,
 // và chỉ cửa nhận được ghi topic này.
 func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
@@ -209,11 +221,27 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 		parserName, parserVersion = p.Name(), p.Version()
 		var panicked bool
 		var err error
-		ev, panicked, err = n.safeParse(ctx, p, parsers.Input{Payload: env.GetPayload(), Location: src.Location, ReceivedAt: receivedAt}, r, env.GetSourceId())
+		input := env.GetPayload()
+		var wrapper map[string]string
+		// Chỉ bóc cho bản ghi HTTP và parser đọc chữ (ADR-0040): syslog là giao thức của chính dòng
+		// log, còn parser đọc JSON cần cả đối tượng. raw_data vẫn là cả dòng đã nhận.
+		if env.GetChannel() == ingestv1.Channel_CHANNEL_HTTP && p.Format() == parsers.Text {
+			if msg, extra, ok := unwrap(input); ok {
+				input, wrapper = msg, extra
+			}
+		}
+		ev, panicked, err = n.safeParse(ctx, p, parsers.Input{Payload: input, Location: src.Location, ReceivedAt: receivedAt}, r, env.GetSourceId())
 		if panicked {
 			return n.dead(r, StagePanic, reasonPanic), nil
 		}
 		parseErr = parseErrorKind(err)
+		// Khoá của vỏ có tiền tố "envelope." nên không đè khoá của parser, và không thành siem.*.
+		if len(wrapper) > 0 {
+			if ev.Unmapped == nil {
+				ev.Unmapped = make(map[string]string, len(wrapper))
+			}
+			maps.Copy(ev.Unmapped, wrapper)
+		}
 	}
 	if parseErr != "" {
 		// Base Event giữ phần parser đã đọc được trước chỗ hỏng: thời gian, máy, header.
@@ -289,15 +317,13 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 	unmapped := unmappedJSON(ev.Unmapped)
 	ev.Unmapped = nil
 
-	eventTime := receivedAt
-	if ev.Time != 0 {
-		eventTime = time.UnixMilli(ev.Time).UTC()
-	}
+	eventTime, originalTime := pickTime(ev.Time, receivedAt)
 	ev.Time = eventTime.UnixMilli()
-	timeSuspect := policy.TimeSuspect(eventTime, receivedAt)
+	timeSuspect := originalTime != ""
 
 	ev.Metadata.Version = ocsf.Version
 	ev.Metadata.UID = hex.EncodeToString(env.GetEventId())
+	ev.Metadata.OriginalTime = originalTime // ghi đè cả khi rỗng: parser không được tự đặt (T-19)
 	ev.Metadata.LogName = strings.ToLower(strings.TrimPrefix(env.GetChannel().String(), "CHANNEL_"))
 	ev.Siem = &ocsf.Siem{
 		SourceID:      env.GetSourceId(), // lớp 3: luôn từ envelope
@@ -340,6 +366,21 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 		Truncated:    env.GetTruncated(),
 		OriginalSize: env.GetOriginalSize(),
 	}
+}
+
+// pickTime chọn time của sự kiện từ giờ trong log (mili giây epoch, 0 là log không ghi) và lúc nhận.
+// Giờ trong log được dùng khi nằm từ maxLogAge trước tới maxFutureSkew sau lúc nhận, tính cả hai mốc.
+// Ngoài khoảng thì trả lúc nhận, và original là giờ trong log (RFC 3339, UTC) để người đọc còn thấy;
+// original khác rỗng nghĩa là giờ đáng ngờ. Hàm thuần.
+func pickTime(loggedMillis int64, receivedAt time.Time) (t time.Time, original string) {
+	if loggedMillis == 0 {
+		return receivedAt, ""
+	}
+	logged := time.UnixMilli(loggedMillis).UTC()
+	if logged.After(receivedAt.Add(maxFutureSkew)) || logged.Before(receivedAt.Add(-maxLogAge)) {
+		return receivedAt, logged.Format(time.RFC3339Nano)
+	}
+	return logged, ""
 }
 
 // columns trích cột lọc nhanh. Mọi chuỗi lấy từ nội dung log phải đi qua validUTF8: trường string

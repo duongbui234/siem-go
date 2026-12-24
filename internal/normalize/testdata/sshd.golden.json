@@ -33,7 +33,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -82,7 +82,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -131,7 +131,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -180,7 +180,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -228,7 +228,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -276,7 +276,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -325,7 +325,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -374,7 +374,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -420,7 +420,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -468,7 +468,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -517,7 +517,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -566,7 +566,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -615,7 +615,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -638,7 +638,7 @@
       "type_uid": 300201,
       "severity_id": 2,
       "status_id": 2,
-      "time": 1767200399000,
+      "time": 1795573200000,
       "auth_protocol": "password",
       "user": {
         "name": "root"
@@ -657,6 +657,7 @@
         "version": "1.10.0",
         "uid": "d169875730e4376e70211cf026e58b05",
         "log_name": "syslog_tls",
+        "original_time": "2026-12-31T16:59:59Z",
         "product": {
           "name": "OpenSSH"
         }
@@ -664,13 +665,13 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000,
         "time_suspect": true
       }
     },
     "unmapped_json": "{\"ssh_version\":\"ssh2\"}",
-    "time": "2025-12-31T16:59:59Z",
+    "time": "2026-11-25T02:20:00Z",
     "class_uid": 3002,
     "status_id": 2,
     "time_suspect": true,
@@ -714,7 +715,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000
       }
     },
@@ -736,7 +737,7 @@
       "type_uid": 300201,
       "severity_id": 2,
       "status_id": 2,
-      "time": 1795582800000,
+      "time": 1795573200000,
       "auth_protocol": "password",
       "user": {
         "name": "root"
@@ -755,6 +756,7 @@
         "version": "1.10.0",
         "uid": "add8d95d20c45d47c36a6ec335160db0",
         "log_name": "syslog_tls",
+        "original_time": "2026-11-25T05:00:00Z",
         "product": {
           "name": "OpenSSH"
         }
@@ -762,13 +764,13 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000,
         "time_suspect": true
       }
     },
     "unmapped_json": "{\"ssh_version\":\"ssh2\"}",
-    "time": "2026-11-25T05:00:00Z",
+    "time": "2026-11-25T02:20:00Z",
     "class_uid": 3002,
     "status_id": 2,
     "time_suspect": true,
@@ -798,7 +800,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000,
         "parse_error": "syntax"
       }
@@ -831,7 +833,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000,
         "parse_error": "syntax"
       }
@@ -847,29 +849,43 @@
   },
   {
     "ocsf": {
-      "class_uid": 0,
-      "category_uid": 0,
-      "activity_id": 0,
-      "type_uid": 0,
-      "severity_id": 0,
+      "class_uid": 3002,
+      "category_uid": 3,
+      "activity_id": 1,
+      "type_uid": 300201,
+      "severity_id": 2,
+      "status_id": 2,
       "time": 1795573200000,
+      "auth_protocol": "password",
+      "user": {
+        "name": "root"
+      },
+      "src_endpoint": {
+        "ip": "45.9.1.2",
+        "port": 3
+      },
       "metadata": {
         "version": "1.10.0",
         "uid": "1a7fad9a31178187721c0c43a447cb31",
-        "log_name": "syslog_tls"
+        "log_name": "syslog_tls",
+        "product": {
+          "name": "OpenSSH"
+        }
       },
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
-        "received_at": 1795573200000,
-        "parse_error": "syntax"
+        "parser_version": "1.1.0",
+        "received_at": 1795573200000
       }
     },
+    "unmapped_json": "{\"ssh_version\":\"ssh2\"}",
     "time": "2026-11-25T02:20:00Z",
-    "class_uid": 0,
-    "status_id": 0,
-    "parse_error": "syntax",
+    "class_uid": 3002,
+    "status_id": 2,
+    "user_name": "root",
+    "src_ip": "::ffff:45.9.1.2",
+    "src_port": 3,
     "storage_class": 0,
     "expires_at": "2026-12-26T00:00:00Z"
   },
@@ -892,7 +908,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.0.0",
+        "parser_version": "1.1.0",
         "received_at": 1795573200000,
         "parse_error": "syntax"
       }
@@ -903,6 +919,132 @@
     "status_id": 0,
     "parse_error": "syntax",
     "device_hostname": "acme-bastion-01",
+    "storage_class": 0,
+    "expires_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "ocsf": {
+      "class_uid": 3002,
+      "category_uid": 3,
+      "activity_id": 1,
+      "type_uid": 300201,
+      "severity_id": 2,
+      "status_id": 2,
+      "time": 1795572917324,
+      "auth_protocol": "password",
+      "user": {
+        "name": "root"
+      },
+      "src_endpoint": {
+        "ip": "45.9.1.2",
+        "port": 51300
+      },
+      "dst_endpoint": {
+        "hostname": "acme-bastion-01"
+      },
+      "service": {
+        "name": "sshd"
+      },
+      "metadata": {
+        "version": "1.10.0",
+        "uid": "e6e4c23e02509aa1d9e47d32133c0ddc",
+        "log_name": "syslog_tls",
+        "product": {
+          "name": "OpenSSH"
+        }
+      },
+      "siem": {
+        "source_id": "web01",
+        "parser": "sshd",
+        "parser_version": "1.1.0",
+        "received_at": 1795573200000
+      }
+    },
+    "unmapped_json": "{\"ssh_version\":\"ssh2\"}",
+    "time": "2026-11-25T02:15:17.324Z",
+    "class_uid": 3002,
+    "status_id": 2,
+    "user_name": "root",
+    "src_ip": "::ffff:45.9.1.2",
+    "src_port": 51300,
+    "device_hostname": "acme-bastion-01",
+    "storage_class": 0,
+    "expires_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "ocsf": {
+      "class_uid": 3002,
+      "category_uid": 3,
+      "activity_id": 1,
+      "type_uid": 300201,
+      "severity_id": 2,
+      "status_id": 2,
+      "time": 1795572918000,
+      "auth_protocol": "password",
+      "user": {
+        "name": "admin"
+      },
+      "src_endpoint": {
+        "ip": "45.9.1.2",
+        "port": 51301
+      },
+      "dst_endpoint": {
+        "hostname": "acme-bastion-01"
+      },
+      "service": {
+        "name": "sshd"
+      },
+      "metadata": {
+        "version": "1.10.0",
+        "uid": "d07004d6e5721e8fbb38266e4dadc2f1",
+        "log_name": "syslog_tls",
+        "product": {
+          "name": "OpenSSH"
+        }
+      },
+      "siem": {
+        "source_id": "web01",
+        "parser": "sshd",
+        "parser_version": "1.1.0",
+        "received_at": 1795573200000
+      }
+    },
+    "unmapped_json": "{\"ssh_version\":\"ssh2\"}",
+    "time": "2026-11-25T02:15:18Z",
+    "class_uid": 3002,
+    "status_id": 2,
+    "user_name": "admin",
+    "src_ip": "::ffff:45.9.1.2",
+    "src_port": 51301,
+    "device_hostname": "acme-bastion-01",
+    "storage_class": 0,
+    "expires_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "ocsf": {
+      "class_uid": 0,
+      "category_uid": 0,
+      "activity_id": 0,
+      "type_uid": 0,
+      "severity_id": 0,
+      "time": 1795573200000,
+      "metadata": {
+        "version": "1.10.0",
+        "uid": "24caca0d65955782b0c6699e928094bc",
+        "log_name": "syslog_tls"
+      },
+      "siem": {
+        "source_id": "web01",
+        "parser": "sshd",
+        "parser_version": "1.1.0",
+        "received_at": 1795573200000,
+        "parse_error": "syntax"
+      }
+    },
+    "time": "2026-11-25T02:20:00Z",
+    "class_uid": 0,
+    "status_id": 0,
+    "parse_error": "syntax",
     "storage_class": 0,
     "expires_at": "2026-12-26T00:00:00Z"
   }
