@@ -40,6 +40,8 @@ func TestRuleValidate_Rejects(t *testing.T) {
 		{"thư mục rỗng", []string{"rule", "validate", t.TempDir()}, []string{"no rule files"}},
 		{"hai thư mục", []string{"rule", "validate", "a", "b"}, []string{`"b"`}},
 		{"không lệnh con", []string{"rule"}, []string{"usage"}},
+		{"status thiếu DSN quản trị", []string{"rule", "status"}, []string{"SIEM_POSTGRES_ADMIN_DSN"}},
+		{"status thừa đối số", []string{"rule", "status", "do-mat-khau"}, []string{`"do-mat-khau"`}},
 		{"lệnh con lạ", []string{"rule", "sync"}, []string{"usage"}},
 	}
 	for _, tt := range tests {

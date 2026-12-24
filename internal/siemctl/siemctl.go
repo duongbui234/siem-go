@@ -3,7 +3,8 @@
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
 // chặn khẩn trên máy (mục 3.6). `siemctl query` hỏi kho bằng tài khoản chỉ đọc (LLD 04 mục 3.3).
-// `siemctl rule validate` kiểm tệp luật, không nối tới đâu cả (mục 3.11).
+// `siemctl rule validate` kiểm tệp luật, không nối tới đâu cả; `rule status` đọc trạng thái chạy
+// (mục 3.11).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl.
 package siemctl
@@ -48,7 +49,8 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl token revoke <id>
        siemctl token block|unblock <id> --local [-config path]
        siemctl query [-config path] -from <time> [-to <time>] '<query>'
-       siemctl rule validate [dir]`
+       siemctl rule validate [dir]
+       siemctl rule status`
 
 // installLock là khoá advisory của PostgreSQL mà `migrate up` giữ trong lúc đọc rồi ghi mã bản cài.
 // Không có nó, hai lệnh chạy cùng lúc trên bản cài mới sinh hai mã và ghi cả hai vào kho.
@@ -99,7 +101,7 @@ func Run(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 		case "query":
 			return runQuery(ctx, args[1:], env, out, errOut)
 		case "rule":
-			return runRule(args[1:], out)
+			return runRule(ctx, args[1:], env, out, errOut)
 		}
 	}
 	return &UsageError{Err: errors.New(usage)}

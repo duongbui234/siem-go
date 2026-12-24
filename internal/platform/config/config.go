@@ -52,6 +52,8 @@ type Config struct {
 	Ingest Ingest `koanf:"ingest"`
 	// API là phần của target api.
 	API API `koanf:"api"`
+	// Jobs là phần của target jobs.
+	Jobs Jobs `koanf:"jobs"`
 	// Sink là phần của target event-sink.
 	Sink Sink `koanf:"sink"`
 }
@@ -198,6 +200,13 @@ type API struct {
 	PostgresDSN logging.Secret `koanf:"postgres_dsn"`
 }
 
+// Jobs cấu hình target jobs.
+type Jobs struct {
+	// RulesDir là thư mục tệp luật, đọc một lần lúc khởi động; mặc định content/rules, tính từ thư
+	// mục làm việc. Mọi bản jobs của một bản cài phải cầm cùng bộ tệp.
+	RulesDir string `koanf:"rules_dir"`
+}
+
 // Biến chỉ siemctl đọc: tài khoản quản trị các kho và mật khẩu cấp cho tài khoản dịch vụ. Tên
 // khai ở đây, không ở siemctl, để siem-go chạy chung shell không coi chúng là biến gõ sai.
 const (
@@ -263,6 +272,8 @@ var envKeys = map[string]string{
 	"SIEM_API_TOKEN":        "api.token",
 	"SIEM_API_POSTGRES_DSN": "api.postgres_dsn",
 
+	"SIEM_JOBS_RULES_DIR": "jobs.rules_dir",
+
 	"SIEM_SINK_CLICKHOUSE_USER":     "sink.clickhouse_user",
 	"SIEM_SINK_CLICKHOUSE_PASSWORD": "sink.clickhouse_password",
 }
@@ -281,6 +292,7 @@ var defaults = map[string]any{
 	"ingest.total_queue_bytes": 64 << 20,
 
 	"api.listen_addr": "127.0.0.1:8086",
+	"jobs.rules_dir":  "content/rules",
 
 	"clickhouse.database":  "siem",
 	"sink.clickhouse_user": "siem_writer",

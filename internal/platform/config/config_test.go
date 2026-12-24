@@ -25,6 +25,7 @@ func TestLoad(t *testing.T) {
 		ShutdownTimeout: 30 * time.Second,
 		Ingest:          config.Ingest{HTTPAddr: "127.0.0.1:8444", SyslogTLSAddr: "127.0.0.1:6514", QueueBytes: 8 << 20, TotalQueueBytes: 64 << 20},
 		API:             config.API{ListenAddr: "127.0.0.1:8086"},
+		Jobs:            config.Jobs{RulesDir: "content/rules"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
 		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
 	}
@@ -133,6 +134,11 @@ func TestLoad(t *testing.T) {
 					PostgresDSN: logging.Secret("postgres://siem_app:p@h/db"),
 				}
 			},
+		},
+		{
+			name: "thư mục luật của jobs",
+			env:  []string{"SIEM_JOBS_RULES_DIR=/etc/siem/rules"},
+			want: func(c *config.Config) { c.Jobs.RulesDir = "/etc/siem/rules" },
 		},
 		{
 			name: "biến lạ và biến không có dấu bằng bị bỏ qua",

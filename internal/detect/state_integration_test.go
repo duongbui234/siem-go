@@ -1,0 +1,427 @@
+//go:build integration
+
+package detect_test
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/platform/health"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+)
+
+// waitLimit là hạn chờ của mỗi điều kiện; lần chạy đầu ở ngay nhịp đầu, nên dư nhiều.
+const waitLimit = 30 * time.Second
+
+// database dựng database đã migrate và ghi danh tính, trả pool quản trị và cấu hình jobs đăng nhập
+// bằng siem_app.
+func database(t *testing.T, rules ...string) (*pgxpool.Pool, detect.Config) {
+	t.Helper()
+	admin := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, admin)
+	pool := connect(t, admin)
+	cfg := detect.Config{
+		Install:     identity,
+		PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword),
+	}
+	for _, id := range rules {
+		cfg.Rules = append(cfg.Rules, detect.Rule{ID: id, Version: 1, Every: time.Minute, Window: 5 * time.Minute})
+	}
+	return pool, cfg
+}
+
+// connect mở pool tới dsn, đóng lúc bài xong.
+func connect(t *testing.T, dsn logging.Secret) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(t.Context(), dsn.Reveal())
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// exec chạy một câu bằng tài khoản quản trị, để bài dựng tình huống (quyền hết hạn).
+func exec(t *testing.T, pool *pgxpool.Pool, sql string) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), sql); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// TestStateStore_Epoch_INV14: mọi câu của quyền chạy trên PostgreSQL thật. Chủ cũ, có thế hệ cũ,
+// không gia hạn, không đánh dấu, không dời được mốc và không nhả được quyền của chủ mới.
+func TestStateStore_Epoch_INV14(t *testing.T) {
+	t.Parallel()
+	admin, cfg := database(t)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN))
+	ctx := t.Context()
+	v1 := []detect.RuleRef{{ID: "r", Version: 1}}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stored, err := store.Register(ctx, v1[0])
+	must(err)
+	if stored != 1 {
+		t.Fatalf("Register = %d, muốn 1", stored)
+	}
+	a, err := store.Acquire(ctx, "a", v1, 4)
+	must(err)
+	if len(a) != 1 || a[0].Epoch != 1 || a[0].Owner != "a" || a[0].Mark.IsZero() {
+		t.Fatalf("Acquire a = %+v, muốn một quyền thế hệ 1", a)
+	}
+	if b, err := store.Acquire(ctx, "b", v1, 4); err != nil || len(b) != 0 {
+		t.Fatalf("Acquire b khi a đang giữ = %v, %v; muốn rỗng", b, err)
+	}
+	if _, held, err := store.Start(ctx, a[0]); err != nil || !held {
+		t.Fatalf("Start a = %v, %v", held, err)
+	}
+	if held, err := store.Renew(ctx, a[0]); err != nil || !held {
+		t.Fatalf("Renew a = %v, %v", held, err)
+	}
+
+	// a đứng hình quá hạn. Dấu "đang chạy" còn, nên luật thành luật nghi.
+	exec(t, admin, `UPDATE siem.rule_state SET lease_until = now() - interval '1 second'`)
+	if b, err := store.Acquire(ctx, "b", v1, 4); err != nil || len(b) != 0 {
+		t.Fatalf("Acquire luật lành = %v, %v; muốn rỗng vì còn dấu", b, err)
+	}
+	due, err := store.SuspectDue(ctx, v1)
+	must(err)
+	b, ok, err := store.AcquireSuspect(ctx, "b", v1)
+	must(err)
+	if !due || !ok || b.Epoch != 2 || b.Crashes != 1 || !b.Crashed || !b.Mark.Equal(a[0].Mark) {
+		t.Fatalf("AcquireSuspect = due %v, ok %v, %+v; muốn thế hệ 2, một lần dừng giữa chừng", due, ok, b)
+	}
+
+	// a tỉnh dậy.
+	if held, err := store.Renew(ctx, a[0]); err != nil || held {
+		t.Errorf("Renew thế hệ cũ = %v, %v; muốn mất quyền", held, err)
+	}
+	if _, held, err := store.Start(ctx, a[0]); err != nil || held {
+		t.Errorf("Start thế hệ cũ = %v, %v; muốn mất quyền", held, err)
+	}
+	later := a[0].Mark.Add(time.Minute)
+	if held, err := store.Commit(ctx, a[0], detect.Result{CoveredUntil: later}, time.Minute); err != nil || held {
+		t.Errorf("Commit thế hệ cũ = %v, %v; muốn bị từ chối", held, err)
+	}
+	must(store.Release(ctx, a[0], time.Hour, "error"))
+	var owner string
+	var mark time.Time
+	must(admin.QueryRow(ctx, `SELECT lease_owner, covered_until FROM siem.rule_state`).Scan(&owner, &mark))
+	if owner != "b" || !mark.Equal(a[0].Mark) {
+		t.Errorf("sau mọi việc của a: chủ %q, mốc dời %v; muốn b và mốc đứng yên", owner, mark.Sub(a[0].Mark))
+	}
+
+	if held, err := store.Commit(ctx, b, detect.Result{CoveredUntil: later}, time.Minute); err != nil || !held {
+		t.Fatalf("Commit b = %v, %v", held, err)
+	}
+	// Ghi lại cùng quyền: mốc đã đổi nên không trúng dòng nào.
+	if held, err := store.Commit(ctx, b, detect.Result{CoveredUntil: later}, time.Minute); err != nil || held {
+		t.Errorf("Commit lần hai = %v, %v; muốn bị từ chối", held, err)
+	}
+	ages, err := store.Marks(ctx, []string{"r", "khong-co"})
+	must(err)
+	if len(ages) != 1 || ages["r"] > 0 || ages["r"] < -time.Minute {
+		t.Errorf("Marks = %v, muốn tuổi của r quanh -1 phút", ages)
+	}
+
+	// Bản mới hơn xoá số đếm và chạy được ngay; bản cũ hơn không nhận được.
+	exec(t, admin, `UPDATE siem.rule_state SET crashes = 3, disabled_at = now()`)
+	v2 := []detect.RuleRef{{ID: "r", Version: 2}}
+	if stored, err := store.Register(ctx, v2[0]); err != nil || stored != 2 {
+		t.Fatalf("Register v2 = %d, %v", stored, err)
+	}
+	if stored, err := store.Register(ctx, v1[0]); err != nil || stored != 2 {
+		t.Errorf("Register v1 sau v2 = %d, %v; muốn 2", stored, err)
+	}
+	if old, err := store.Acquire(ctx, "a", v1, 4); err != nil || len(old) != 0 {
+		t.Errorf("Acquire bằng bản cũ = %v, %v; muốn rỗng", old, err)
+	}
+	fresh, err := store.Acquire(ctx, "a", v2, 4)
+	must(err)
+	if len(fresh) != 1 {
+		t.Fatalf("Acquire bản mới = %v, muốn một quyền", fresh)
+	}
+	// Trả quyền giữ mốc, ghi loại lỗi; lỗi rỗng không xoá lỗi đang ghi.
+	must(store.Release(ctx, fresh[0], 0, "unavailable"))
+	again, err := store.Acquire(ctx, "a", v2, 4)
+	must(err)
+	if len(again) != 1 || !again[0].Mark.Equal(fresh[0].Mark) {
+		t.Fatalf("nhận lại sau Release = %+v, muốn cùng mốc", again)
+	}
+	must(store.Release(ctx, again[0], time.Hour, ""))
+	var lastError string
+	var nextIn float64
+	must(admin.QueryRow(ctx, `SELECT last_error, extract(epoch FROM next_run_at - now())::float8 FROM siem.rule_state`).Scan(&lastError, &nextIn))
+	if lastError != "unavailable" || nextIn < 3500 || nextIn > 3600 {
+		t.Errorf("sau Release: lỗi %q, chạy lại sau %.0f giây; muốn unavailable, ~3600", lastError, nextIn)
+	}
+}
+
+// TestStateStore_ConcurrentAcquire: nhiều bản hỏi đúng cùng một lúc thì mỗi luật vẫn chỉ vào tay
+// một bản. Lặp nhiều vòng, vì tranh chấp chỉ lộ ra khi các câu UPDATE thật sự chồng nhau.
+func TestStateStore_ConcurrentAcquire(t *testing.T) {
+	t.Parallel()
+	admin, cfg := database(t)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN))
+	var refs []detect.RuleRef
+	for i := range 40 {
+		ref := detect.RuleRef{ID: fmt.Sprintf("r%02d", i), Version: 1}
+		refs = append(refs, ref)
+		if _, err := store.Register(t.Context(), ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for round := range 20 {
+		exec(t, admin, `UPDATE siem.rule_state SET lease_owner = NULL, lease_until = NULL`)
+		var (
+			mu     sync.Mutex
+			owners = map[string]int{} // luật → số lần được cấp trong vòng này
+			wg     sync.WaitGroup
+		)
+		start := make(chan struct{})
+		for i := range 8 {
+			wg.Go(func() {
+				<-start
+				leases, err := store.Acquire(t.Context(), fmt.Sprintf("o%d", i), refs, len(refs))
+				if err != nil {
+					t.Error(err)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				for _, l := range leases {
+					owners[l.RuleID]++
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+		for id, n := range owners {
+			if n > 1 {
+				t.Fatalf("vòng %d: luật %s được cấp cho %d bản", round, id, n)
+			}
+		}
+		if len(owners) != len(refs) {
+			t.Fatalf("vòng %d: %d luật được cấp, muốn %d", round, len(owners), len(refs))
+		}
+	}
+}
+
+// overlap ghi lại lần chạy nào của luật nào chạy trên bản nào, và bắt hai lần chạy chồng nhau.
+type overlap struct {
+	mu      sync.Mutex
+	running map[string]string   // luật → bản đang chạy nó
+	runs    map[string][]string // bản → các luật đã chạy
+	clashes []string
+}
+
+// on trả Evaluator của bản name.
+func (o *overlap) on(name string) detect.Evaluator {
+	return evalFunc(func(ctx context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+		o.mu.Lock()
+		if other, busy := o.running[r.ID]; busy {
+			o.clashes = append(o.clashes, r.ID+" trên "+other+" và "+name)
+		}
+		o.running[r.ID] = name
+		o.runs[name] = append(o.runs[name], r.ID)
+		o.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-time.After(500 * time.Millisecond): // đủ lâu để bản kia hỏi trong lúc này
+		}
+		o.mu.Lock()
+		delete(o.running, r.ID)
+		o.mu.Unlock()
+		return detect.Result{CoveredUntil: now}, ctx.Err()
+	})
+}
+
+// count trả số lần chạy đã bắt đầu.
+func (o *overlap) count() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	n := 0
+	for _, r := range o.runs {
+		n += len(r)
+	}
+	return n
+}
+
+// TestLease_TwoInstances: hai bản jobs trên cùng PostgreSQL chia nhau tám luật, mỗi luật đúng một
+// chủ, và mọi mốc đều tiến.
+func TestLease_TwoInstances(t *testing.T) {
+	t.Parallel()
+	ids := []string{"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"}
+	admin, cfg := database(t, ids...)
+	seen := &overlap{running: map[string]string{}, runs: map[string][]string{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, name := range []string{"a", "b"} {
+		scheduler := detect.NewScheduler(detect.SchedulerConfig{
+			Rules: cfg.Rules, Store: detect.NewPostgresState(connect(t, cfg.PostgresDSN)), Evaluator: seen.on(name),
+			Owner: name, Log: slog.New(slog.DiscardHandler),
+		})
+		wg.Go(func() {
+			if err := scheduler.Run(ctx); err != nil {
+				t.Errorf("Run %s: %v", name, err)
+			}
+		})
+	}
+	eventually(t, "tám mốc đã ghi", func() bool {
+		var n int
+		err := admin.QueryRow(t.Context(), `SELECT count(*) FROM siem.rule_state WHERE last_ok_at IS NOT NULL AND lease_owner IS NULL`).Scan(&n)
+		return err == nil && n == len(ids)
+	})
+	cancel()
+	wg.Wait()
+
+	if len(seen.clashes) > 0 {
+		t.Errorf("hai lần chạy chồng nhau: %v", seen.clashes)
+	}
+	if got := seen.count(); got != len(ids) {
+		t.Errorf("số lần chạy = %d, muốn mỗi luật đúng một lần: %v", got, seen.runs)
+	}
+	var bad int
+	if err := admin.QueryRow(t.Context(), `SELECT count(*) FROM siem.rule_state WHERE lease_epoch <> 1 OR started_at IS NOT NULL`).Scan(&bad); err != nil {
+		t.Fatal(err)
+	}
+	if bad != 0 {
+		t.Errorf("%d luật được cấp quyền hơn một lần hay còn dấu", bad)
+	}
+}
+
+// running là một target jobs đang chạy.
+type running struct {
+	ready  *health.Checker
+	cancel context.CancelFunc
+	done   chan error
+}
+
+// start dựng và chạy target; lúc bài xong thì tắt.
+func start(t *testing.T, cfg detect.Config, reg *prometheus.Registry) *running {
+	t.Helper()
+	svc, err := detect.New(t.Context(), cfg, slog.New(slog.DiscardHandler), reg)
+	if err != nil {
+		t.Fatalf("detect.New: %v", err)
+	}
+	r := &running{ready: health.NewChecker(nil), done: make(chan error, 1)}
+	probe := r.ready.Probe("jobs")
+	ctx, cancel := context.WithCancel(t.Context())
+	r.cancel = cancel
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		err := svc.Run(ctx, probe)
+		if cerr := svc.Close(context.WithoutCancel(ctx)); cerr != nil {
+			t.Errorf("Close: %v", cerr)
+		}
+		r.done <- err
+	}()
+	t.Cleanup(func() { cancel(); <-stopped })
+	return r
+}
+
+// eventually hỏi ok mỗi 20 ms tới khi nó đúng; quá waitLimit thì hỏng bài và nói đang chờ gì.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(waitLimit); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("quá %s mà chưa: %s", waitLimit, what)
+		}
+	}
+}
+
+// TestJobs_PostgresDownAtStart: PostgreSQL chưa trả lời lúc khởi động thì jobs không thoát; khi nó
+// trở lại, luật được đăng ký, chạy, và metric tuổi mốc xuất hiện.
+func TestJobs_PostgresDownAtStart(t *testing.T) {
+	t.Parallel()
+	admin, cfg := database(t, "r1")
+	u, err := url.Parse(cfg.PostgresDSN.Reveal())
+	if err != nil {
+		t.Fatalf("DSN không phải URL: %v", err)
+	}
+	proxy := testkit.NewProxy(t, u.Host)
+	u.Host = proxy.Addr()
+	cfg.PostgresDSN = logging.Secret(u.String())
+	proxy.Cut()
+	reg := prometheus.NewRegistry()
+	r := start(t, cfg, reg)
+
+	select {
+	case err := <-r.done:
+		t.Fatalf("jobs thoát khi PostgreSQL chết: %v", err)
+	case <-time.After(2 * time.Second):
+	}
+	proxy.Restore()
+	eventually(t, "luật chạy sau khi PostgreSQL trở lại", func() bool {
+		var n int
+		err := admin.QueryRow(t.Context(), `SELECT count(*) FROM siem.rule_state WHERE last_ok_at IS NOT NULL`).Scan(&n)
+		return err == nil && n == 1
+	})
+	eventually(t, "metric tuổi mốc", func() bool {
+		families, err := reg.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, f := range families {
+			names = append(names, f.GetName())
+		}
+		return cmp.Equal(names, []string{"siem_detect_mark_age_seconds"})
+	})
+	r.cancel()
+	if err := <-r.done; err != nil {
+		t.Errorf("Run khi tắt = %v, muốn nil", err)
+	}
+}
+
+// TestStartup_RejectsDatabase: database của bản cài khác hay chưa migrate thì Run trả lỗi nói phải
+// sửa gì, và không ghi gì vào đó.
+func TestStartup_RejectsDatabase(t *testing.T) {
+	t.Parallel()
+	admin, base := database(t, "r1")
+	empty, _ := testkit.PostgresDatabase(t)
+	for _, tt := range []struct {
+		name string
+		edit func(*detect.Config)
+		want string
+	}{
+		{"bản cài khác", func(c *detect.Config) { c.Install.ID = uuid.MustParse("0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516") }, "does not match"},
+		{"chưa migrate", func(c *detect.Config) { c.PostgresDSN = empty }, "siemctl migrate up"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := base
+			tt.edit(&cfg)
+			select {
+			case err := <-start(t, cfg, prometheus.NewRegistry()).done:
+				if err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Errorf("Run = %v, muốn nêu %q", err, tt.want)
+				}
+			case <-time.After(waitLimit):
+				t.Fatal("jobs không thoát")
+			}
+		})
+	}
+	var rows int
+	if err := admin.QueryRow(t.Context(), `SELECT count(*) FROM siem.rule_state`).Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("database bị từ chối có %d dòng rule_state, %v; muốn 0", rows, err)
+	}
+}

@@ -11,6 +11,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -91,10 +93,19 @@ func (c sourceCommand) newSource() source.Source {
 	return src
 }
 
-// adminStore nối PostgreSQL bằng tài khoản quản trị (SIEM_POSTGRES_ADMIN_DSN) và trả Store trên kết
-// nối đó cùng hàm đóng nó. Dùng cho mọi lệnh đọc hay ghi bảng nguồn. Thiếu biến là lỗi dùng sai, trả
-// trước khi nối.
+// adminStore trả Store trên một kết nối quản trị (adminConn) cùng hàm đóng nó. Dùng cho mọi lệnh
+// đọc hay ghi bảng nguồn.
 func adminStore(ctx context.Context, env []string, errOut io.Writer) (*source.Store, func(), error) {
+	conn, closeConn, err := adminConn(ctx, env, errOut)
+	if err != nil {
+		return nil, nil, err
+	}
+	return source.NewStore(conn, normalize.ParserNames()), closeConn, nil
+}
+
+// adminConn nối PostgreSQL bằng tài khoản quản trị (SIEM_POSTGRES_ADMIN_DSN) và trả kết nối cùng hàm
+// đóng nó. Thiếu biến là lỗi dùng sai, trả trước khi nối.
+func adminConn(ctx context.Context, env []string, errOut io.Writer) (*pgx.Conn, func(), error) {
 	dsn := logging.Secret(envVars(env)[config.EnvPostgresAdminDSN])
 	if dsn == "" {
 		return nil, nil, &UsageError{Err: fmt.Errorf("missing environment variables: %s", config.EnvPostgresAdminDSN)}
@@ -105,8 +116,7 @@ func adminStore(ctx context.Context, env []string, errOut io.Writer) (*source.St
 		return nil, nil, err
 	}
 	// WithoutCancel: Ctrl-C vẫn đóng kết nối tử tế.
-	closeStore := func() { _ = conn.Close(context.WithoutCancel(ctx)) }
-	return source.NewStore(conn, normalize.ParserNames()), closeStore, nil
+	return conn, func() { _ = conn.Close(context.WithoutCancel(ctx)) }, nil
 }
 
 // runSource chạy `siemctl source ...` bằng tài khoản quản trị PostgreSQL. Dữ liệu (bảng của list) ra

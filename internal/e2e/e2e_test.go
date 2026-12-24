@@ -288,6 +288,7 @@ func newInstall(t *testing.T) *install {
 		"SIEM_STATE_DIR=" + t.TempDir(),
 		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
 		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_JOBS_RULES_DIR=../../content/rules",
 		"SIEM_API_TOKEN=integration-only-token-0123456789ab",
 	}
 	// Nhóm đọc không xoá được khi còn thành viên, nên đăng ký trước start: chạy sau khi app đã tắt.

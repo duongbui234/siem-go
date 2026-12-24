@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -462,6 +464,26 @@ func TestRun_NormalizerWithoutSnapshotConfigFails(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRun_JobsBadRulesIsUsageError: bộ luật sai hay rỗng thì không khởi động, mã 2, lỗi nêu thư mục
+// và chỗ sai; chưa cổng nào được mở.
+func TestRun_JobsBadRulesIsUsageError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "x.yaml"), []byte("cooldown: 1h\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{dir: "x.yaml:1: cooldown: not supported yet", t.TempDir(): "no rule files"} {
+		err := app.Run(t.Context(), []string{"-target=jobs"}, withInstall("SIEM_JOBS_RULES_DIR="+name), io.Discard,
+			app.WithListen(func(string) (net.Listener, error) {
+				t.Errorf("cổng quản trị được mở dù target không tạo được")
+				return newPipeListener(), nil
+			}))
+		if app.ExitCode(err) != 2 || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), name) {
+			t.Errorf("Run = %v (mã %d), muốn mã 2 nêu %q và %s", err, app.ExitCode(err), want, name)
+		}
 	}
 }
 

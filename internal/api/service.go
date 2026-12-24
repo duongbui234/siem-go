@@ -131,15 +131,8 @@ func (s *Service) reportStore(up bool) {
 
 // checkStore kiểm kho một lần: database đúng bản cài và đọc được bảng cảnh báo.
 func (s *Service) checkStore(ctx context.Context) error {
-	stored, found, err := install.Load(ctx, s.pool)
-	if err != nil {
+	if err := install.Check(ctx, s.pool, s.install); err != nil {
 		return err
-	}
-	if !found {
-		return errors.New("this database has no install id: run siemctl migrate up")
-	}
-	if err := s.install.Verify(stored); err != nil {
-		return fmt.Errorf("install identity does not match the database: %w", err)
 	}
 	if err := s.handler.Check(ctx); err != nil {
 		return fmt.Errorf("check alert schema: %w", err)

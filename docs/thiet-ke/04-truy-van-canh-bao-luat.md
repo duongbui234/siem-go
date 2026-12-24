@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 23):** `jobs` kiểm database đúng bản cài trước khi ghi gì; quyền không trả được thì thử lại ở nhịp sau, để một lần PostgreSQL chết không bị tính là luật làm sập; dừng gia hạn trước câu ghi; luật `paused` không đăng ký, không chạy (mục 3.8). `siemctl rule status` hiện thêm người đang giữ quyền (mục 3.11).
+
 **Thay đổi 25/12/2026 (ticket 22):** đọc thư mục luật chặt thêm ba chỗ (tệp `.yml`, thư mục con, tài liệu YAML thứ hai là lỗi), `name` không chứa ký tự điều khiển, mọi khoá đều bắt buộc (mục 3.7).
 
 **Thay đổi 25/12/2026 (ticket 21):** nói rõ phần HTTP của các đường một cảnh báo: phương thức sai 405, mã không đúng dạng 404, thân `close` là đúng một đối tượng, `HEAD` đi theo `GET`, địa chỉ có zone viết trong ngoặc kép (mục 3.5).
@@ -490,7 +492,13 @@ RETURNING s.rule_id, s.lease_epoch, s.covered_until;
 
 **Lùi sau khi sập** (ADR-0041). `crashed` và `crashes ≥ 2` thì **không chạy**, trả quyền với `next_run_at = now() + lùi(crashes)`: lần 2 lùi 5 phút, lần 3 lùi 30 phút, từ lần 4 lùi 6 giờ. Lần đầu chạy lại ngay. Chạy tốt thì về 0.
 
-**Gia hạn.** Mỗi lần chạy có một goroutine gia hạn mỗi 10 giây (`… SET lease_until = now() + interval '30 seconds' WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3`). Trúng 0 dòng, hay đã 25 giây kể từ lần gia hạn tốt cuối, thì huỷ `context` của lần chạy.
+**Ba chỗ quanh vòng này.**
+
+- Trước nhịp đầu tiên ghi gì, `jobs` kiểm `siem.install` khớp cấu hình. PostgreSQL chưa trả lời thì chờ nhịp sau; nhầm database hay chưa migrate thì thoát.
+- Lần chạy xong mà không trả được quyền (PostgreSQL chết) thì nhịp sau trả lại, trước khi nhận việc mới. Không làm vậy thì dấu "đang chạy" còn đó và lần nhận sau tính là một lần sập.
+- Luật `paused` không được đăng ký hay nhận. Đã từng chạy rồi mới `paused` thì mốc đứng yên, và bật lại là chạy bù từ mốc đó.
+
+**Gia hạn.** Mỗi lần chạy có một goroutine gia hạn mỗi 10 giây (`… SET lease_until = now() + interval '30 seconds' WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3`). Trúng 0 dòng, hay đã 25 giây kể từ lần gia hạn tốt cuối, thì huỷ `context` của lần chạy. Mốc 25 giây là một timer riêng, không chờ câu gia hạn: PostgreSQL treo thì câu đó treo theo. Gia hạn dừng trước câu ghi, vì câu ghi tự nhả quyền.
 
 **Panic** trong một lần chạy được `recover` ở đúng một chỗ, đầu goroutine chạy luật. Log kiểu của giá trị panic và stack, **không** log giá trị (nó có thể mang nội dung log, T-17). Đếm như một lần sập: `crashes + 1`, lùi theo bảng trên.
 
@@ -577,7 +585,7 @@ Lab đặt `instance: lab`.
 
 ```text
 siemctl rule validate [thư mục]        đọc tệp bằng đúng hàm của jobs; thoát 2 khi sai
-siemctl rule status                    bảng luật (bản, mốc, tuổi mốc, lần tốt cuối, lỗi, ngắt) và 20 khoảng hở mới nhất
+siemctl rule status                    bảng luật (bản, mốc, tuổi mốc, lần tốt cuối, lỗi, ngắt, người giữ) và 20 khoảng hở mới nhất
 ```
 
 `status` đọc PostgreSQL bằng DSN quản trị, như các lệnh `siemctl` khác.

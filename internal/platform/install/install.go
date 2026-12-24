@@ -87,6 +87,24 @@ func Load(ctx context.Context, q Querier) (i Identity, found bool, err error) {
 	return Identity{ID: parsed, Profile: Profile(profile)}, true, nil
 }
 
+// Check đòi database của q là database của bản cài want: đã ghi danh tính và danh tính đó khớp cấu
+// hình. Target nào ghi hay đọc PostgreSQL thì gọi nó trước lần đụng đầu tiên, để một DSN trỏ nhầm
+// không làm dữ liệu của hai bản cài lẫn vào nhau. Lỗi nối trả nguyên để người gọi phân loại và thử
+// lại; hai lỗi còn lại là sai cấu hình, chờ không làm nó khá hơn.
+func Check(ctx context.Context, q Querier, want Identity) error {
+	stored, found, err := Load(ctx, q)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errors.New("this database has no install id: run siemctl migrate up")
+	}
+	if err := want.Verify(stored); err != nil {
+		return fmt.Errorf("install identity does not match the database: %w", err)
+	}
+	return nil
+}
+
 // Save ghi danh tính vào siem.install, chỉ siemctl gọi: role ứng dụng không có quyền ghi bảng này.
 // Bảng chỉ có một dòng, nên ghi lần hai là lỗi khoá chính chứ không đè dòng cũ.
 func Save(ctx context.Context, e Execer, i Identity) error {

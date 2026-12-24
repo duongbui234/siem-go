@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/normalize"
-	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/sink"
@@ -21,7 +21,6 @@ func newIngest(ctx context.Context, d Deps) (Service, error) {
 
 // defaultTargets là bảng target mặc định. Bảng khai báo tường minh thay vì init() tự đăng ký
 // (quy-tac-code mục 6): nhìn một chỗ thấy đủ target, và F-10 so được với docs/kien-truc.md.
-// jobs còn là thân rỗng.
 func defaultTargets() []Target {
 	return []Target{
 		{Name: "ingest", New: newIngest, Sources: true, Topics: func(n kafkax.Names) []string {
@@ -33,26 +32,25 @@ func defaultTargets() []Target {
 		{Name: "event-sink", New: newEventSink, Topics: func(n kafkax.Names) []string {
 			return []string{n.EventsNorm, n.EventsNormDLQ}
 		}},
-		{Name: "jobs", New: newIdle},
+		{Name: "jobs", New: newJobs},
 		{Name: "api", New: newAPI},
 	}
 }
 
-// idle là thân tạm của target chưa viết: sẵn sàng ngay rồi chờ tắt.
-type idle struct{}
-
-// newIdle tạo thân rỗng; không mở kết nối nào và không bao giờ lỗi.
-func newIdle(context.Context, Deps) (Service, error) { return idle{}, nil }
-
-// Run báo sẵn sàng ngay rồi chặn tới khi ctx huỷ, để -target=all vẫn đủ probe cho /readyz.
-func (idle) Run(ctx context.Context, p *health.Probe) error {
-	p.SetReady(true)
-	<-ctx.Done()
-	return nil
+// newJobs tạo target jobs: đọc bộ luật rồi dựng vòng chạy luật. Bộ luật sai là lỗi cấu hình (mã
+// thoát 2), và với -target=all thì cả tiến trình không khởi động: chạy mà thiếu một luật là một điểm
+// mù không ai thấy.
+func newJobs(ctx context.Context, d Deps) (Service, error) {
+	rules, err := detect.LoadDir(d.Config.Jobs.RulesDir)
+	if err != nil {
+		return nil, &UsageError{Err: err}
+	}
+	return detect.New(ctx, detect.Config{
+		Install:     install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
+		PostgresDSN: d.Config.Postgres.DSN,
+		Rules:       rules,
+	}, d.Logger, d.Metrics)
 }
-
-// Close không có gì để đóng.
-func (idle) Close(context.Context) error { return nil }
 
 // newNormalizer tạo target normalizer từ cấu hình chung và bản chụp nguồn của tiến trình.
 func newNormalizer(_ context.Context, d Deps) (Service, error) {
