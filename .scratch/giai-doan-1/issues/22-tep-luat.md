@@ -1,6 +1,6 @@
 # 22: Tệp luật và `siemctl rule validate`
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feature
 **Khu vực:** detect, siemctl
 **Thiết kế:** mục 3.7, 3.11 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

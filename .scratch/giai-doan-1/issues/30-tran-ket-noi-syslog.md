@@ -1,6 +1,6 @@
 # 30: Trần số kết nối của cửa syslog (TD-29)
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** fix
 **Khu vực:** ingest
 **Thiết kế:** mục 5 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

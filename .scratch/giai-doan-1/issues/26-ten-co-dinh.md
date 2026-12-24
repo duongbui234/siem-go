@@ -1,6 +1,6 @@
 # 26: Khoá `instance`: tên cố định cho nhóm Kafka và quyền chạy
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feature
 **Khu vực:** platform, detect, ops
 **Thiết kế:** mục 3.10 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

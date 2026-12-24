@@ -2,7 +2,7 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
-**Thay đổi 24/12/2026:** thêm T-42, T-43 theo [LLD 04](thiet-ke/04-truy-van-canh-bao-luat.md), còn chờ duyệt.
+**Thay đổi 24/12/2026:** thêm T-42, T-43 theo [LLD 04](thiet-ke/04-truy-van-canh-bao-luat.md), duyệt ngày 25/12/2026.
 
 Đây là nguồn duy nhất cho mã `T-xx`. Mã giữ nguyên từ bản trước vì test trong mã đang dùng chúng; mã đã bỏ không dùng lại. Ticket nào chạm một biên dưới đây thì cập nhật tài liệu này trong cùng commit.
 

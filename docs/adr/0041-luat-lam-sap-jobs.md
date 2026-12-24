@@ -1,6 +1,6 @@
 # ADR-0041. Luật làm sập `jobs`: lần đầu chạy lại ngay, từ lần thứ hai mới lùi; luật bị nghi chạy một mình
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 25/12/2026)
 - **Ngày:** 24/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0027; đổi một câu của ADR-0034 (lùi dần sau khi sập). Phần còn lại của ADR-0034 giữ nguyên.

@@ -1,6 +1,6 @@
 # 25: Chạy bù, khoảng hở, luật hỏng và lùi sau khi sập
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feature
 **Khu vực:** detect
 **Thiết kế:** mục 3.8, 3.9, 5 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

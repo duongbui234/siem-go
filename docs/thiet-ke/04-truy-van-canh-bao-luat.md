@@ -1,8 +1,10 @@
 # LLD 04. Truy vấn, cảnh báo, luật và bộ giết tiến trình
 
-**Trạng thái:** Bản nháp.
+**Trạng thái:** Đã duyệt (ddevtk, 25/12/2026), gồm chín chỗ ở mục 12.
 
-**Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), còn Đề xuất.
+**Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
+
+**Thay đổi 25/12/2026:** ddevtk duyệt, cùng ADR-0041 và ticket 15 tới 31.
 
 **Thay đổi 24/12/2026:** bản đầu. Số đo ở [báo cáo khi viết LLD này](../nghien-cuu/2026-12-24-do-khi-viet-lld-04.md).
 
@@ -20,7 +22,7 @@
 - [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
 - [x] 9. Chuyển đổi từ mã hiện có (mục 8)
 - [x] 10. Việc còn mở không chặn mã (mục 11)
-- [ ] 11. ddevtk đã duyệt
+- [x] 11. ddevtk đã duyệt (25/12/2026)
 
 ## 1. Phạm vi
 
@@ -810,7 +812,7 @@ Ba bài cần thời gian thật (đứng hình, khởi động Kafka muộn, gi
 
 ## 12. Cần ddevtk xem
 
-Các chỗ dưới đây người viết tự chọn, hoặc khác điều đã duyệt.
+Các chỗ dưới đây người viết tự chọn, hoặc khác điều đã duyệt trước đó. ddevtk chấp nhận cả chín ngày 25/12/2026.
 
 | # | Chỗ | Được | Cái mất |
 |---|---|---|---|

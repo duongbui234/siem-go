@@ -1,6 +1,6 @@
 # 31: Quét đầu ra; đóng giai đoạn 1
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** test
 **Khu vực:** e2e, ops
 **Thiết kế:** mục 3.13 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 25/12/2026:** ddevtk duyệt LLD 04: TD-16 không sinh, TD-30 dời sang giai đoạn 3.
+
 **Thay đổi 24/12/2026 (8):** thêm TD-31.
 
 **Thay đổi 24/12/2026 (7):** thêm TD-30.
@@ -51,7 +53,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-13 | Gặp `TOO_MANY_PARTS` chỉ thử lại, không tự gom lô to hơn | 12 partition, xả mỗi 2–5 giây còn xa ngưỡng | Giai đoạn 4 | Vàng | Đang nợ |
 | TD-14 | Gửi lại sau 503 hoặc mất kết nối có thể nhân đôi sự kiện, vì chưa có mã lô của người gửi | Không sinh ra: cửa HTTP nhận `Idempotency-Key` từ ngày đầu, gửi lại đúng thân ra cùng `event_id` (ADR-0024). Nguồn không gửi mã lô thì mỗi lần gửi vẫn là sự kiện mới, đếm ở `siem_ingest_batches_without_key_total` | Giai đoạn 1 | Đỏ | Đã đóng 24/12/2026, không sinh |
 | TD-15 | Đợt tấn công vắt qua ranh giới cửa sổ có thể thành hai cảnh báo, hoặc không có cảnh báo nào | Cần cửa sổ gối nhau và thời gian nguội | Giai đoạn 3 | Đỏ | Sẽ sinh ở giai đoạn 1 |
-| TD-16 | Luật dạng "ít hơn N" báo sai trên cửa sổ đang mở | Lát cắt đầu chỉ có luật "ít nhất N" | Giai đoạn 3 | Vàng | Sẽ sinh ở giai đoạn 1 |
+| TD-16 | Luật dạng "ít hơn N" báo sai trên cửa sổ đang mở | Không sinh: tệp luật của giai đoạn 1 từ chối loại luật này (LLD 04 mục 3.7) | Giai đoạn 3, khi mở loại luật đó | Vàng | Không sinh (25/12/2026) |
 | TD-17 | Token khử trùng của khối ghi dùng tên topic, không có mã topic: tạo lại topic thì dữ liệu mới bị ClickHouse bỏ im lặng | Chưa từng tạo lại topic trên dữ liệu muốn giữ. Đã sửa: token theo công thức `block-v2` của ADR-0024; `TestSink_TopicRecreated_INV11` đỏ trên mã cũ (100 trong 200 dòng) | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-18 | 48 partition cho topic chính: khối quá nhỏ, cửa sổ khử trùng chỉ khoảng 7 phút | Tính cho 50.000 EPS của kiến trúc cũ. Đã sửa: hai topic chính 12 partition, danh sách nằm trong `kafkax.Topics` | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-19 | Kafka nghẽn 30 giây thì cửa nhận hạ `/readyz`; có ba bản thì cả ba cùng bị loại | Lúc đó chỉ có một bản. Đã sửa: `/readyz` chỉ 503 khi chính tiến trình không nhận việc được; hệ ngoài nằm trong thân và `siem_dependency_up` | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
@@ -65,5 +67,5 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-27 | `ctx` không chặn được việc ghi Kafka khi broker đã nhận yêu cầu rồi treo: hạn 30 giây của `normalizer`, `event-sink` và hạn lúc tắt không có hiệu lực | Huỷ bản ghi đang bay (`AllowIdempotentProduceCancellation`) thì gửi lại thành dòng trùng. Chờ thì chỉ mất ở lúc tắt: quá `shutdown_timeout`, mã thoát 1, lô chưa commit được đọc lại, không mất dữ liệu | Giai đoạn 4 | Vàng | Đang nợ |
 | TD-28 | Thay chứng chỉ máy chủ của `ingest` phải khởi động lại, và chưa có gì nhắc trước khi nó hết hạn: hết hạn thì mọi nguồn cùng bị từ chối | Đọc lại chứng chỉ khi đang chạy và số đo ngày hết hạn đi cùng việc cài đặt nhiều máy. Với cân bằng tải, khởi động lại từng bản không làm ngừng nhận | Giai đoạn 4 | Vàng | Đang nợ |
 | TD-29 | Cửa syslog không có trần số kết nối: mỗi kết nối, kể cả đang bắt tay, giữ một goroutine, bộ đệm đọc 64 KiB và trạng thái TLS; ai nối được tới cổng 6514 và mở đủ nhiều là làm cạn bộ nhớ hay bộ mô tả tệp | Có từ giai đoạn 0. Bắt tay có hạn 10 giây, và chưa đọc bản ghi nào khi chưa qua mTLS. Cửa HTTP đã có trần 1.024, cùng bộ đếm dùng lại được | Giai đoạn 1 | Vàng | Đang nợ |
-| TD-30 | Dòng không ghi giờ lấy `time` là lúc nhận: bên gửi gửi lại (mất câu trả lời) thì hai bản cùng `event_id` mang hai giờ, và có thể được đếm ở hai cửa sổ luật | Giờ ổn định cần lưu lại lần nhận đầu theo `event_id`, tức một kho tra cứu trên đường nhận. Chỉ xảy ra khi gửi lại rơi sang cửa sổ khác; log từ journald qua bộ chuyển là loại không có giờ | Giai đoạn 1, cùng bộ chạy luật | Vàng | Đang nợ |
+| TD-30 | Dòng không ghi giờ lấy `time` là lúc nhận: bên gửi gửi lại (mất câu trả lời) thì hai bản cùng `event_id` mang hai giờ, và có thể được đếm ở hai cửa sổ luật | Giờ ổn định cần lưu lại lần nhận đầu theo `event_id`, tức một kho tra cứu trên đường nhận. Chỉ xảy ra khi gửi lại rơi sang cửa sổ khác; log từ journald qua bộ chuyển là loại không có giờ | Giai đoạn 3 (3A.5), khi thời gian nguội chặn cảnh báo thứ hai | Vàng | Đang nợ |
 | TD-31 | F-05 (đường nóng không chậm đi quá 10%) mới có mốc là `BenchmarkIngest` và số đo ở LLD 03 mục 5; không có gì tự so, chậm đi thì không ai được báo | Số đo trên runner CI dùng chung dao động quá 10%, nên một phép chặn trong CI sẽ đỏ oan. Tới lúc trả: chạy `make bench` hai bên khi đụng đường nhận | Giai đoạn 5, cùng việc tối ưu (5.3) | Vàng | Đang nợ |

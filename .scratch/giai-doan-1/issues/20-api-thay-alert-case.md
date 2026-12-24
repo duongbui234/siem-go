@@ -1,6 +1,6 @@
 # 20: Target `api` thay `alert-case`: bảng cảnh báo mới và danh sách
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feature
 **Khu vực:** alert, api, app, platform, ops
 **Thiết kế:** mục 3.4, 3.5, 3.6, 4 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

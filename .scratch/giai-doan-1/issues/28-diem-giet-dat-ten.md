@@ -1,6 +1,6 @@
 # 28: Mười ba điểm giết đặt tên
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** test
 **Khu vực:** e2e
 **Thiết kế:** mục 3.12 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

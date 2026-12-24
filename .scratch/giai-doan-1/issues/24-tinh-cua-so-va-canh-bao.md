@@ -1,6 +1,6 @@
 # 24: Tính cửa sổ bị chạm, ghi cảnh báo và mốc trong một giao dịch
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feature
 **Khu vực:** detect, storage, app
 **Thiết kế:** mục 3.9 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

@@ -1,6 +1,6 @@
 # 17: Dịch bộ lọc sang ClickHouse, quét, và phân loại lỗi đọc
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feature
 **Khu vực:** storage, ops
 **Thiết kế:** mục 3.2 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

@@ -6,7 +6,7 @@ Khu vực: ingest, source, snapshot, normalize, query, storage, alert, api, dete
 
 Kế hoạch gốc: [giai-doan-1.md](../../docs/ke-hoach/giai-doan-1.md), grill xong ngày 24/12/2026. Quyết định: [ADR-0023](../../docs/adr/0023-ban-chup-nguon-va-token.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../../docs/adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../../docs/adr/0029-can-bang-tai-va-san-sang.md), [0033](../../docs/adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0039](../../docs/adr/0039-and-lan-or-phai-co-ngoac.md), [0040](../../docs/adr/0040-mot-dong-log-duoc-giu-the-nao.md). Số đo: [trước khi grill](../../docs/nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md), [khi viết LLD 03](../../docs/nghien-cuu/2026-12-24-do-khi-viet-lld-03.md).
 
-Thiết kế chi tiết: nửa đầu ở [LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md), ddevtk duyệt ngày 24/12/2026. Ticket nửa đầu: [issues/](issues/). Nửa sau ở [LLD 04](../../docs/thiet-ke/04-truy-van-canh-bao-luat.md), viết ngày 24/12/2026 sau khi nửa đầu xong, **chờ ddevtk duyệt**, cùng [ADR-0041](../../docs/adr/0041-luat-lam-sap-jobs.md). Ticket 15 tới 31 đang ở `needs-triage`.
+Thiết kế chi tiết: nửa đầu ở [LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md), ddevtk duyệt ngày 24/12/2026. Ticket nửa đầu: [issues/](issues/). Nửa sau ở [LLD 04](../../docs/thiet-ke/04-truy-van-canh-bao-luat.md), viết ngày 24/12/2026 sau khi nửa đầu xong, ddevtk duyệt ngày 25/12/2026 cùng [ADR-0041](../../docs/adr/0041-luat-lam-sap-jobs.md) và 17 ticket.
 
 **Mã bắt đầu ngày 24/12/2026:** ddevtk bảo làm ticket 01, rồi các ticket còn lại. Ticket 01 tới 14 xong cùng ngày; nửa đầu đủ. Bài thoát 6 và 7 đạt.
 
@@ -71,7 +71,7 @@ Người vận hành gõ hai lệnh để có một nguồn và một token. Má
 
 Nửa đầu, số 01 tới 14, ddevtk duyệt ngày 24/12/2026: bảng ở [mục 8 của LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md#8-chuyển-đổi-từ-mã-hiện-có).
 
-Nửa sau, số 15 tới 31, **chờ duyệt** cùng [LLD 04](../../docs/thiet-ke/04-truy-van-canh-bao-luat.md):
+Nửa sau, số 15 tới 31, ddevtk duyệt ngày 25/12/2026 cùng [LLD 04](../../docs/thiet-ke/04-truy-van-canh-bao-luat.md):
 
 | # | Khối | Ticket |
 |---|---|---|

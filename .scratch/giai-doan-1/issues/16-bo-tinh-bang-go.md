@@ -1,6 +1,6 @@
 # 16: Bộ tính bằng Go: lọc, `stats`, `where`, trần
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feature
 **Khu vực:** query
 **Thiết kế:** mục 3.1, 5 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

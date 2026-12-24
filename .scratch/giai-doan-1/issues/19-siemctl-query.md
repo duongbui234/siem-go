@@ -1,6 +1,6 @@
 # 19: `siemctl query`
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feature
 **Khu vực:** siemctl
 **Thiết kế:** mục 3.3 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)

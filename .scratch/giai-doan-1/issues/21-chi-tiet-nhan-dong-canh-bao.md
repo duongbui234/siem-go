@@ -1,6 +1,6 @@
 # 21: Chi tiết cảnh báo, `reason`, nhận và đóng
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feature
 **Khu vực:** api, alert
 **Thiết kế:** mục 3.4, 3.5 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)
