@@ -5,16 +5,19 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/query"
 )
 
 // errDown là lỗi của kho giả khi "PostgreSQL chết": được phân loại là tạm thời, như lỗi nối thật.
@@ -37,11 +40,13 @@ type fakeRow struct {
 	started   time.Time
 	crashes   int
 	lastError string
+	timeouts  int
+	disabled  bool
 }
 
-// free báo dòng nhận được lúc now: đúng bản, tới hạn và không ai giữ.
+// free báo dòng nhận được lúc now: đúng bản, chưa bị ngắt, tới hạn và không ai giữ.
 func (r *fakeRow) free(ref detect.RuleRef, now time.Time) bool {
-	return r.version == ref.Version && !r.nextRun.After(now) && r.until.Before(now)
+	return r.version == ref.Version && !r.disabled && !r.nextRun.After(now) && r.until.Before(now)
 }
 
 // suspect báo dòng thuộc luật nghi (ADR-0041).
@@ -107,25 +112,25 @@ func (s *fakeState) Register(_ context.Context, ref detect.RuleRef) (int32, erro
 		r = &fakeRow{version: ref.Version, covered: time.Now(), nextRun: time.Now()}
 		s.rows[ref.ID] = r
 	case r.version < ref.Version:
-		r.version, r.crashes, r.nextRun = ref.Version, 0, time.Now()
+		r.version, r.crashes, r.timeouts, r.disabled, r.nextRun = ref.Version, 0, 0, false, time.Now()
 	}
 	return r.version, nil
 }
 
-// Marks trả tuổi mốc của các luật.
-func (s *fakeState) Marks(_ context.Context, ids []string) (map[string]time.Duration, error) {
+// Marks trả tuổi mốc và trạng thái ngắt của các luật.
+func (s *fakeState) Marks(_ context.Context, ids []string) (map[string]detect.RuleMark, error) {
 	unlock, err := s.call()
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	ages := map[string]time.Duration{}
+	marks := map[string]detect.RuleMark{}
 	for _, id := range ids {
 		if r, ok := s.rows[id]; ok {
-			ages[id] = time.Since(r.covered)
+			marks[id] = detect.RuleMark{Age: time.Since(r.covered), Disabled: r.disabled}
 		}
 	}
-	return ages, nil
+	return marks, nil
 }
 
 // SuspectDue báo có luật nghi nhận được.
@@ -234,7 +239,10 @@ func (s *fakeState) Commit(_ context.Context, l detect.Lease, res detect.Result,
 		return detect.Written{}, false, nil
 	}
 	r.covered, r.nextRun = res.CoveredUntil, time.Now().Add(next)
-	r.owner, r.until, r.started, r.crashes, r.lastError = "", time.Time{}, time.Time{}, 0, ""
+	r.owner, r.until, r.started, r.crashes, r.timeouts, r.lastError = "", time.Time{}, time.Time{}, 0, 0, ""
+	if res.Limited {
+		r.lastError = "limit"
+	}
 	var w detect.Written
 	for range res.Firings {
 		w.Alerts = append(w.Alerts, detect.Recorded{Outcome: alert.Created})
@@ -242,22 +250,30 @@ func (s *fakeState) Commit(_ context.Context, l detect.Lease, res detect.Result,
 	return w, true, nil
 }
 
-// Release trả quyền mà không dời mốc.
-func (s *fakeState) Release(_ context.Context, l detect.Lease, next time.Duration, lastError string) error {
+// Release trả quyền mà không dời mốc, đếm lần sập hay hết giờ; lần hết giờ thứ ba thì ngắt.
+func (s *fakeState) Release(_ context.Context, l detect.Lease, f detect.Failure) (bool, error) {
 	unlock, err := s.call()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer unlock()
 	r := s.rows[l.RuleID]
 	if r.epoch != l.Epoch || r.owner != l.Owner {
-		return nil
+		return false, nil
 	}
-	r.owner, r.until, r.started, r.nextRun = "", time.Time{}, time.Time{}, time.Now().Add(next)
-	if lastError != "" {
-		r.lastError = lastError
+	r.owner, r.until, r.started, r.nextRun = "", time.Time{}, time.Time{}, time.Now().Add(f.Next)
+	if f.LastError != "" {
+		r.lastError = f.LastError
 	}
-	return nil
+	if f.Crash {
+		r.crashes++
+	}
+	if !f.Timeout {
+		return false, nil
+	}
+	r.timeouts++
+	r.disabled = r.disabled || r.timeouts >= 3
+	return r.disabled, nil
 }
 
 // evalFunc biến một hàm thành detect.Evaluator.
@@ -332,7 +348,9 @@ func rules(ids ...string) []detect.Rule {
 func startScheduler(t *testing.T, cfg detect.SchedulerConfig) (stop func() error) {
 	t.Helper()
 	cfg.Owner = "test-owner"
-	cfg.Log = slog.New(slog.DiscardHandler)
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- detect.NewScheduler(cfg).Run(ctx) }()
@@ -660,5 +678,352 @@ func TestLease_Synctest(t *testing.T) {
 				}
 			})
 		})
+	})
+}
+
+// metricValues đọc mọi chuỗi của một counter hay gauge, khoá là giá trị các nhãn nối bằng dấu phẩy
+// theo thứ tự tên nhãn.
+func metricValues(t *testing.T, reg *prometheus.Registry, name string) map[string]float64 {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]float64{}
+	for _, f := range families {
+		if f.GetName() != name {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			var labels []string
+			for _, l := range m.GetLabel() {
+				labels = append(labels, l.GetValue())
+			}
+			out[strings.Join(labels, ",")] = m.GetCounter().GetValue() + m.GetGauge().GetValue()
+		}
+	}
+	return out
+}
+
+// metered tạo bộ số đo có đăng ký, để bài đọc lại được.
+func metered(t *testing.T) (*detect.Metrics, *prometheus.Registry) {
+	t.Helper()
+	reg := prometheus.NewRegistry()
+	m, err := detect.NewMetrics(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, reg
+}
+
+// calls ghi lại lúc mỗi luật được tính, so với lúc bài bắt đầu.
+type calls struct {
+	mu    sync.Mutex
+	begin time.Time
+	at    map[string][]time.Duration
+}
+
+// newCalls tạo sổ ghi tính giờ từ bây giờ.
+func newCalls() *calls { return &calls{begin: time.Now(), at: map[string][]time.Duration{}} }
+
+// add ghi một lần tính của luật id và trả đó là lần thứ mấy.
+func (c *calls) add(id string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at[id] = append(c.at[id], time.Since(c.begin))
+	return len(c.at[id])
+}
+
+// of trả các lần tính của luật id.
+func (c *calls) of(id string) []time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.at[id])
+}
+
+// TestRule_CrashBackoff_Nano14_T16: luật làm sập lần chạy được lùi dần, không quay vòng giết tiến
+// trình mỗi 5 giây; một lần chạy tốt đưa nó về bình thường.
+func TestRule_CrashBackoff_Nano14_T16(t *testing.T) {
+	t.Parallel()
+
+	t.Run("panic liên tiếp: chạy lại ngay một mình, rồi lùi 5 phút, 30 phút, 6 giờ", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			store, seen := newFakeState(), newCalls()
+			metrics, reg := metered(t)
+			run := evalFunc(func(_ context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+				if seen.add(r.ID) <= 4 {
+					panic("boom")
+				}
+				return detect.Result{CoveredUntil: now}, nil
+			})
+			startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run, Metrics: metrics})
+			sleep(6*time.Hour + 35*time.Minute + 10*time.Second)
+			want := []time.Duration{0, 5 * time.Second, 5*time.Minute + 5*time.Second, 35*time.Minute + 5*time.Second, 6*time.Hour + 35*time.Minute + 5*time.Second}
+			if diff := cmp.Diff(want, seen.of("a")); diff != "" {
+				t.Errorf("các lần chạy (-muốn +nhận):\n%s", diff)
+			}
+			if r := store.row(t, "a"); r.crashes != 0 || r.lastError != "" || r.disabled {
+				t.Errorf("sau lần chạy tốt: %+v; muốn hết đếm, hết lỗi", r)
+			}
+			if got := metricValues(t, reg, "siem_detect_runs_total")["panic,a"]; got != 4 {
+				t.Errorf("siem_detect_runs_total{result=panic} = %v, muốn 4", got)
+			}
+		})
+	})
+
+	t.Run("tiến trình chết hai lần liền thì lùi mà không chạy", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			store, seen := newFakeState(), newCalls()
+			store.with(func(rows map[string]*fakeRow) {
+				rows["a"] = &fakeRow{
+					version: 1, covered: time.Now(), nextRun: time.Now().Add(-time.Second),
+					owner: "dead", until: time.Now().Add(-time.Second), started: time.Now().Add(-time.Minute), crashes: 1,
+				}
+			})
+			run := evalFunc(func(_ context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+				seen.add(r.ID)
+				return detect.Result{CoveredUntil: now}, nil
+			})
+			startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run})
+			sleep(4 * time.Minute)
+			if got := seen.of("a"); len(got) != 0 {
+				t.Errorf("đã chạy ở %v trong lúc phải lùi", got)
+			}
+			if r := store.row(t, "a"); r.crashes != 2 || r.owner != "" || !r.started.IsZero() || r.lastError != "crash" {
+				t.Errorf("đang lùi: %+v; muốn 2 lần sập, đã trả quyền, lỗi crash", r)
+			}
+			sleep(time.Minute)
+			if diff := cmp.Diff([]time.Duration{5 * time.Minute}, seen.of("a")); diff != "" {
+				t.Errorf("hết lùi (-muốn +nhận):\n%s", diff)
+			}
+		})
+	})
+}
+
+// TestRule_InnocentNotDelayed: hai luật đang chạy lúc tiến trình chết thì cả hai thành luật nghi,
+// nhưng luật vô can chạy lại ngay; chỉ luật làm sập bị lùi (ADR-0041).
+func TestRule_InnocentNotDelayed(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store, seen := newFakeState(), newCalls()
+		store.with(func(rows map[string]*fakeRow) {
+			for _, id := range []string{"xau", "tot"} {
+				rows[id] = &fakeRow{
+					version: 1, covered: time.Now(), nextRun: time.Now().Add(-time.Minute),
+					owner: "dead", until: time.Now().Add(-time.Second), started: time.Now().Add(-time.Minute),
+				}
+			}
+		})
+		run := evalFunc(func(_ context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+			seen.add(r.ID)
+			if r.ID == "xau" {
+				panic("boom")
+			}
+			return detect.Result{CoveredUntil: now}, nil
+		})
+		startScheduler(t, detect.SchedulerConfig{Rules: rules("xau", "tot"), Store: store, Evaluator: run})
+		sleep(4 * time.Minute)
+		if got := seen.of("tot"); len(got) == 0 || got[0] > 10*time.Second {
+			t.Errorf("luật vô can chạy ở %v, muốn trong 10 giây đầu", got)
+		}
+		if diff := cmp.Diff([]time.Duration{0}, seen.of("xau")); diff != "" {
+			t.Errorf("luật làm sập trong 4 phút đầu (-muốn +nhận):\n%s", diff)
+		}
+		if r := store.row(t, "tot"); r.crashes != 0 {
+			t.Errorf("luật vô can còn %d lần sập, muốn 0", r.crashes)
+		}
+	})
+}
+
+// logBuffer gom log của vòng lập lịch; nhiều goroutine ghi cùng lúc được.
+type logBuffer struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+// Write thêm một dòng log.
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.Write(p)
+}
+
+// String trả mọi thứ đã ghi.
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.String()
+}
+
+// TestRule_BrokenRuleBesideGood_T16: một luật hỏng theo bất kỳ kiểu nào không làm luật lành trễ
+// (NFR-17). Panic được ghi kèm kiểu và stack, không bao giờ giá trị: nó có thể mang nội dung log.
+func TestRule_BrokenRuleBesideGood_T16(t *testing.T) {
+	t.Parallel()
+	const canary = "GIA-TRI-BI-MAT-7f3a"
+	tests := []struct {
+		name string
+		fail func(ctx context.Context) error
+	}{
+		{"panic", func(context.Context) error { panic(canary) }},
+		{"lỗi lập trình", func(context.Context) error { return errors.New("boom") }},
+		{"hết giờ sau 30 giây", func(ctx context.Context) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(30 * time.Second):
+				return &query.LimitError{Limit: query.LimitTime}
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				store, seen, logs := newFakeState(), newCalls(), &logBuffer{}
+				run := evalFunc(func(ctx context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+					seen.add(r.ID)
+					if r.ID == "hong" {
+						return detect.Result{}, tt.fail(ctx)
+					}
+					return detect.Result{CoveredUntil: now}, nil
+				})
+				startScheduler(t, detect.SchedulerConfig{
+					Rules: rules("hong", "lanh"), Store: store, Evaluator: run, Log: slog.New(slog.NewJSONHandler(logs, nil)),
+				})
+				sleep(10*time.Minute + time.Second)
+				var want []time.Duration
+				for i := range 11 {
+					want = append(want, time.Duration(i)*time.Minute)
+				}
+				if diff := cmp.Diff(want, seen.of("lanh")); diff != "" {
+					t.Errorf("luật lành (-muốn +nhận):\n%s", diff)
+				}
+				if strings.Contains(logs.String(), canary) {
+					t.Errorf("giá trị của panic vào log:\n%s", logs)
+				}
+				if tt.name != "panic" {
+					return
+				}
+				for _, part := range []string{`"panic_type":"string"`, `"stack":"goroutine `, "scheduler_test.go"} {
+					if !strings.Contains(logs.String(), part) {
+						t.Errorf("log thiếu %s", part)
+					}
+				}
+			})
+		})
+	}
+}
+
+// TestRule_RepeatedFailureIsVisible_Nano9: hết giờ hay hết bộ nhớ ba lần liên tiếp thì luật bị ngắt,
+// thấy được ở metric và log; nâng số bản thì chạy lại.
+func TestRule_RepeatedFailureIsVisible_Nano9(t *testing.T) {
+	t.Parallel()
+	// Lỗi chạm trần thật bọc lỗi của kho, vốn tự xếp mình là tạm thời: phải được nhận ra trước đó.
+	timeout := &query.LimitError{Limit: query.LimitTime, Err: downError{}}
+	memory := &query.LimitError{Limit: query.LimitMemory, Err: downError{}}
+	tests := []struct {
+		name     string
+		results  []error // kết quả của từng lần tính; hết danh sách thì tính tốt
+		calls    int     // số lần được tính trong một giờ; 0: không chặn
+		disabled bool
+	}{
+		{"ba lần liên tiếp thì ngắt", []error{timeout, memory, timeout}, 3, true},
+		{"lỗi hạ tầng xen giữa không xoá số đếm", []error{timeout, downError{}, memory, downError{}, timeout}, 5, true},
+		{"một lần chạy tốt xoá số đếm", []error{timeout, timeout, nil, timeout, timeout}, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				store, seen, logs := newFakeState(), newCalls(), &logBuffer{}
+				metrics, reg := metered(t)
+				run := evalFunc(func(_ context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+					if n := seen.add(r.ID); n <= len(tt.results) && tt.results[n-1] != nil {
+						return detect.Result{}, tt.results[n-1]
+					}
+					return detect.Result{CoveredUntil: now}, nil
+				})
+				stop := startScheduler(t, detect.SchedulerConfig{
+					Rules: rules("a"), Store: store, Evaluator: run, Metrics: metrics, Log: slog.New(slog.NewJSONHandler(logs, nil)),
+				})
+				sleep(time.Hour)
+				r := store.row(t, "a")
+				if r.disabled != tt.disabled {
+					t.Fatalf("bị ngắt = %v, muốn %v (dòng %+v)", r.disabled, tt.disabled, r)
+				}
+				gauge := metricValues(t, reg, "siem_detect_rule_disabled")["a"]
+				if !tt.disabled {
+					if gauge != 0 || len(seen.of("a")) <= len(tt.results) {
+						t.Errorf("gauge = %v, chạy %d lần; muốn 0 và vẫn chạy tiếp", gauge, len(seen.of("a")))
+					}
+					return
+				}
+				if got := len(seen.of("a")); got != tt.calls {
+					t.Errorf("đã tính %d lần, muốn %d rồi dừng", got, tt.calls)
+				}
+				if gauge != 1 || metricValues(t, reg, "siem_detect_runs_total")["timeout,a"] != 3 {
+					t.Errorf("gauge = %v, runs = %v; muốn 1 và 3 lần timeout", gauge, metricValues(t, reg, "siem_detect_runs_total"))
+				}
+				if !strings.Contains(logs.String(), `"level":"ERROR","msg":"rule disabled`) {
+					t.Errorf("không có log ERROR khi ngắt:\n%s", logs)
+				}
+
+				// Người vận hành sửa luật, nâng số bản và khởi động lại.
+				if err := stop(); err != nil {
+					t.Fatal(err)
+				}
+				fixed := rules("a")
+				fixed[0].Version = 2
+				startScheduler(t, detect.SchedulerConfig{Rules: fixed, Store: store, Evaluator: run, Metrics: metrics})
+				sleep(time.Second)
+				if r := store.row(t, "a"); r.disabled || len(seen.of("a")) != tt.calls+1 {
+					t.Errorf("sau khi nâng bản: %+v, %d lần tính; muốn đã chạy lại", r, len(seen.of("a")))
+				}
+				if got := metricValues(t, reg, "siem_detect_rule_disabled")["a"]; got != 0 {
+					t.Errorf("gauge sau khi nâng bản = %v, muốn 0", got)
+				}
+			})
+		})
+	}
+}
+
+// TestRule_CatchUpRunsBackToBack_INV06: còn phần trễ thì lần sau chạy ngay, không chờ nhịp; bù 72 giờ
+// mất vài giây chứ không phải 6 phút.
+func TestRule_CatchUpRunsBackToBack_INV06(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store, seen := newFakeState(), newCalls()
+		run := evalFunc(func(_ context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+			return detect.Result{CoveredUntil: now, More: seen.add(r.ID) <= 3}, nil
+		})
+		startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run})
+		sleep(time.Minute + time.Second)
+		if diff := cmp.Diff([]time.Duration{0, 0, 0, 0, time.Minute}, seen.of("a")); diff != "" {
+			t.Errorf("các lần chạy (-muốn +nhận):\n%s", diff)
+		}
+	})
+}
+
+// TestRule_LimitedRunIsRecorded: lần chạy bỏ cửa sổ quá trần vẫn dời mốc, nhưng rule status và metric
+// phải nói đã bỏ.
+func TestRule_LimitedRunIsRecorded(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := newFakeState()
+		metrics, reg := metered(t)
+		begin := time.Now()
+		run := evalFunc(func(_ context.Context, _ detect.Rule, _, now time.Time) (detect.Result, error) {
+			return detect.Result{CoveredUntil: now, Limited: true}, nil
+		})
+		startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run, Metrics: metrics})
+		synctest.Wait()
+		if r := store.row(t, "a"); r.lastError != "limit" || r.nextRun.Sub(begin) != time.Minute {
+			t.Errorf("dòng = %+v; muốn lỗi limit và lịch như thường", r)
+		}
+		if got := metricValues(t, reg, "siem_detect_runs_total")["limit,a"]; got != 1 {
+			t.Errorf("siem_detect_runs_total{result=limit} = %v, muốn 1", got)
+		}
 	})
 }

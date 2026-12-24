@@ -34,10 +34,12 @@ import (
 type login struct {
 	at        time.Time
 	src, user string
+	arrived   time.Time // ingest_time; zero: bây giờ, do ClickHouse đóng dấu
 }
 
-// insertLogins ghi các lần đăng nhập hỏng vào database db. ingest_time do ClickHouse đóng dấu, nên
-// "tới muộn" nghĩa là at cũ mà ghi bây giờ. Ghi bằng tài khoản quản trị qua HTTP, không qua proxy.
+// insertLogins ghi các lần đăng nhập hỏng vào database db. ingest_time mặc định do ClickHouse đóng
+// dấu, nên "tới muộn" nghĩa là at cũ mà ghi bây giờ; đặt arrived để dựng dữ liệu đã nằm trong kho từ
+// trước. Ghi bằng tài khoản quản trị qua HTTP, không qua proxy.
 func insertLogins(t *testing.T, db string, logins ...login) {
 	t.Helper()
 	rows := make([]string, len(logins))
@@ -48,10 +50,14 @@ func insertLogins(t *testing.T, db string, logins ...login) {
 		if src == "" {
 			src = "::"
 		}
-		rows[i] = fmt.Sprintf("(unhex('%x'), 'bastion', '%s', '%s', now() + INTERVAL 3 DAY, 3002, 2, toIPv6('%s'), '%s')",
-			id[:], at, at, src, l.user)
+		arrived := "now64(3)"
+		if !l.arrived.IsZero() {
+			arrived = "'" + l.arrived.UTC().Format("2006-01-02 15:04:05.000") + "'"
+		}
+		rows[i] = fmt.Sprintf("(unhex('%x'), 'bastion', '%s', '%s', %s, now() + INTERVAL 3 DAY, 3002, 2, toIPv6('%s'), '%s')",
+			id[:], at, at, arrived, src, l.user)
 	}
-	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, source_id, time, received_at, expires_at, "+
+	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, source_id, time, received_at, ingest_time, expires_at, "+
 		"class_uid, status_id, src_ip, user_name) VALUES "+strings.Join(rows, ", "))
 }
 
@@ -98,29 +104,6 @@ func waitAlerts(t *testing.T, admin *pgxpool.Pool, want map[string]int64) {
 	eventually(t, fmt.Sprintf("cảnh báo %v", want), func() bool { return cmp.Equal(alerts(t, admin), want) })
 }
 
-// counters trả mọi giá trị của một counter có nhãn, khoá là các giá trị nhãn theo thứ tự tên nhãn.
-func counters(t *testing.T, reg *prometheus.Registry, name string) map[string]float64 {
-	t.Helper()
-	families, err := reg.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]float64{}
-	for _, f := range families {
-		if f.GetName() != name {
-			continue
-		}
-		for _, m := range f.GetMetric() {
-			var labels []string
-			for _, l := range m.GetLabel() {
-				labels = append(labels, l.GetValue())
-			}
-			out[strings.Join(labels, ",")] = m.GetCounter().GetValue()
-		}
-	}
-	return out
-}
-
 // TestRule_LateEvents_INV07: sự kiện tới muộn 1 giờ và 25 giờ vẫn thành cảnh báo. Thêm một sự kiện
 // vào cửa sổ cũ thì lần chạy sau tính lại trọn cửa sổ và cập nhật đúng cảnh báo đó, không đẻ cái
 // thứ hai (INV-05).
@@ -147,7 +130,7 @@ func TestRule_LateEvents_INV07(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	want := map[string]float64{"created,do-mat-khau": 2, "updated,do-mat-khau": 1}
-	if diff := cmp.Diff(want, counters(t, reg, "siem_alerts_total")); diff != "" {
+	if diff := cmp.Diff(want, metricValues(t, reg, "siem_alerts_total")); diff != "" {
 		t.Errorf("siem_alerts_total (-muốn +nhận):\n%s", diff)
 	}
 }
@@ -236,7 +219,7 @@ func TestRule_ClickHouseDown(t *testing.T) {
 	if err := <-r.done; err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	runs := counters(t, reg, "siem_detect_runs_total")
+	runs := metricValues(t, reg, "siem_detect_runs_total")
 	if runs["error,do-mat-khau"] < 2 || runs["ok,do-mat-khau"] < 1 {
 		t.Errorf("siem_detect_runs_total = %v, muốn các lần hỏng và ít nhất một lần tốt", runs)
 	}
@@ -268,7 +251,7 @@ func TestRule_WrongPassword(t *testing.T) {
 	r := start(t, cfg, reg)
 
 	eventually(t, "metric sai mật khẩu", func() bool {
-		return counters(t, reg, "siem_detect_store_errors_total")["authentication_failed"] > 0
+		return metricValues(t, reg, "siem_detect_store_errors_total")["authentication_failed"] > 0
 	})
 	select {
 	case err := <-r.done:
@@ -286,3 +269,62 @@ func TestRule_WrongPassword(t *testing.T) {
 }
 
 var _ detect.EventStore = (*storage.Events)(nil)
+
+// TestRule_Down80h_INV06: jobs tắt 80 giờ rồi bật lại. Cảnh báo của hiện tại có ngay, 72 giờ gần
+// nhất được bù đủ theo khúc 1 giờ, còn 8 giờ đầu thành một khoảng hở ghi rõ.
+func TestRule_Down80h_INV06(t *testing.T) {
+	t.Parallel()
+	admin, cfg, db := ruleLab(t)
+	cfg.Events = reader(t, chtest.Config(db, "siem_reader"))
+
+	// Dòng trạng thái của một bản cài đã chạy rồi đứng 80 giờ.
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	if _, err := store.Register(t.Context(), detect.RuleRef{ID: "do-mat-khau", Version: cfg.Rules[0].Version}); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, admin, `UPDATE siem.rule_state SET covered_until = now() - interval '80 hours'`)
+
+	now := time.Now().UTC()
+	var logins []login
+	for src, age := range map[string]time.Duration{"10.0.0.1": 75 * time.Hour, "10.0.0.2": 50 * time.Hour, "10.0.0.3": 0} {
+		arrived := now.Add(-age - time.Second)
+		at := arrived.Add(-time.Minute).Truncate(5 * time.Minute)
+		logins = append(logins, login{at: at, src: src, user: "root", arrived: arrived},
+			login{at: at.Add(time.Second), src: src, user: "admin", arrived: arrived})
+	}
+	insertLogins(t, db, logins...)
+
+	begin := time.Now()
+	start(t, cfg, prometheus.NewRegistry())
+	waitAlerts(t, admin, map[string]int64{"10.0.0.2": 2, "10.0.0.3": 2})
+	t.Logf("bù 72 giờ tới cảnh báo cũ sau %s", time.Since(begin).Round(time.Millisecond))
+	eventually(t, "mốc đuổi kịp", func() bool {
+		marks, err := store.Marks(t.Context(), []string{"do-mat-khau"})
+		return err == nil && marks["do-mat-khau"].Age < 10*time.Second
+	})
+	t.Logf("đuổi kịp sau %s", time.Since(begin).Round(time.Millisecond))
+
+	// Cảnh báo của hiện tại được tạo trước cảnh báo của 50 giờ trước.
+	list, err := alert.NewStore(admin).List(t.Context(), "", alert.Position{}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := map[string]time.Time{}
+	for _, a := range list {
+		created[a.Entity[0].Value] = a.CreatedAt
+	}
+	if !created["10.0.0.3"].Before(created["10.0.0.2"]) {
+		t.Errorf("cảnh báo mới tạo lúc %v, cũ lúc %v; muốn mới trước", created["10.0.0.3"], created["10.0.0.2"])
+	}
+
+	_, gaps, err := detect.Status(t.Context(), admin, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gaps) != 1 || gaps[0].Kind != "ingest_range" || gaps[0].Reason != "catch_up_limit" {
+		t.Fatalf("khoảng hở = %+v, muốn đúng một catch_up_limit", gaps)
+	}
+	if width := gaps[0].To.Sub(gaps[0].From); width < 8*time.Hour-time.Minute || width > 8*time.Hour+time.Minute {
+		t.Errorf("khoảng hở rộng %s, muốn khoảng 8 giờ", width)
+	}
+}

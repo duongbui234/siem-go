@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 25):** sau một lần chạy bù còn việc, vòng lập lịch làm nhịp kế ngay chứ không chờ 5 giây; câu ghi mốc nhận cờ "đã bỏ cửa sổ" thay vì một chuỗi lỗi, và thêm câu trả quyền có đếm; khoảng hở `too_many_results` ghi theo từng cửa sổ mất cảnh báo (mục 3.9).
+
 **Thay đổi 25/12/2026 (ticket 24):** trong giao dịch ghi, câu dời mốc đứng **đầu** thay vì cuối, để bản đã mất quyền dừng trước khi chạm bảng cảnh báo (mục 3.9); thêm metric `siem_detect_store_errors_total{kind}` cho sai mật khẩu và thiếu quyền (mục 7); lệnh ở mục 2 sửa theo lần chạy thật trên lab.
 
 **Thay đổi 25/12/2026 (ticket 23):** `jobs` kiểm database đúng bản cài trước khi ghi gì; quyền không trả được thì thử lại ở nhịp sau, để một lần PostgreSQL chết không bị tính là luật làm sập; dừng gia hạn trước câu ghi; luật `paused` không đăng ký, không chạy (mục 3.8). `siemctl rule status` hiện thêm người đang giữ quyền (mục 3.11).
@@ -548,19 +550,33 @@ WHERE ingest_time >= {from:…} AND ingest_time < {to:…} AND time < {oldest:�
 
 Cửa sổ canh theo epoch: cửa sổ 5 phút bắt đầu ở 09:00, 09:05…
 
-**Đang trễ.** `C − M > 72 giờ`: phần `[M, C − 72 giờ)` thành khoảng hở `ingest_range` lý do `catch_up_limit`, và M nhảy tới `C − 72 giờ`. `C − M > 1 giờ`: tính các cửa sổ chạm bởi `[C − 2 phút, C)` (hiện tại) **và** bởi `[M − 2 phút, M + 1 giờ)` (một khúc chạy bù), dời mốc tới `M + 1 giờ`, và đặt `next_run_at = now()` để chạy khúc kế ngay.
+**Đang trễ.** `C − M > 72 giờ`: phần `[M, C − 72 giờ)` thành khoảng hở `ingest_range` lý do `catch_up_limit`, và M nhảy tới `C − 72 giờ`. `C − M > 1 giờ`: tính các cửa sổ chạm bởi `[C − 2 phút, C)` (hiện tại) **và** bởi `[M − 2 phút, M + 1 giờ)` (một khúc chạy bù), dời mốc tới `M + 1 giờ`, và đặt `next_run_at = now()`; vòng lập lịch làm thêm một nhịp ngay khi lần chạy đó xong, nên bù hết 72 giờ tính bằng giây chứ không phải 72 nhịp.
 
 **Giao dịch ghi** (câu dời mốc đã chạy):
 
 ```sql
 UPDATE siem.rule_state
 SET covered_until = $4, next_run_at = now() + $5, lease_owner = NULL, lease_until = NULL, started_at = NULL,
-    crashes = 0, timeouts = 0, last_error = $6,
-    last_ok_at = CASE WHEN $6 IS NULL THEN now() ELSE last_ok_at END
+    crashes = 0, timeouts = 0,
+    last_error = CASE WHEN $6 THEN 'limit' END,      -- $6: có cửa sổ bị bỏ vì quá trần
+    last_ok_at = CASE WHEN $6 THEN last_ok_at ELSE now() END
 WHERE rule_id = $1 AND lease_epoch = $2 AND covered_until = $3;
 
 INSERT INTO siem.rule_gaps (rule_id, kind, from_time, to_time, reason) VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (rule_id, kind, from_time, reason) DO UPDATE SET to_time = greatest(siem.rule_gaps.to_time, excluded.to_time);
+```
+
+**Trả quyền không dời mốc** (lần chạy hỏng, panic, lùi, tắt êm):
+
+```sql
+UPDATE siem.rule_state
+SET lease_owner = NULL, lease_until = NULL, started_at = NULL, next_run_at = now() + $4,
+    last_error = coalesce(nullif($5, ''), last_error),
+    crashes = crashes + $6::boolean::int,            -- $6: panic
+    timeouts = timeouts + $7::boolean::int,          -- $7: mã 159, 241
+    disabled_at = CASE WHEN $7 AND timeouts >= 2 THEN now() ELSE disabled_at END
+WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3
+RETURNING $7 AND disabled_at IS NOT NULL;             -- true: lần này ngắt luật, log ERROR
 ```
 
 `$4` là `max(C, M)`: mốc không bao giờ lùi. Commit không rõ kết quả thì đọc lại `covered_until`: đã là `$4` thì xong, không thì để lần sau.
@@ -571,7 +587,7 @@ ON CONFLICT (rule_id, kind, from_time, reason) DO UPDATE SET to_time = greatest(
 |---|---|
 | Đường Go quá 1.000.000 dòng, mã 158, 396 | Khoảng hở `event_window` lý do `limit` cho cửa sổ đó, đi tiếp, `last_error = 'limit'` |
 | Quá 100.000 nhóm | Cảnh báo cho nhóm giữ được, khoảng hở `too_many_groups` |
-| Hơn 2.000 cảnh báo một lần chạy | Ghi 2.000 nhóm đếm lớn nhất, khoảng hở `too_many_results` |
+| Hơn 2.000 cảnh báo một lần chạy | Ghi 2.000 nhóm đếm lớn nhất, khoảng hở `too_many_results` cho mỗi cửa sổ có nhóm bị bỏ |
 | Cửa sổ cũ hơn 96 giờ; chạy bù quá 72 giờ | Khoảng hở `too_old`, `catch_up_limit` |
 | Mã 159 (quá 30 giây), 241 (bộ nhớ) | **Giữ mốc**, `timeouts + 1`; 3 lần liền thì ngắt luật (`disabled_at`), báo động. Lỗi hạ tầng xen giữa không xoá số đếm |
 | Kho hay PostgreSQL lỗi, hạn client hết | Giữ mốc, trả quyền, thử lại sau `min(every, 1 phút)` |

@@ -59,6 +59,8 @@ const (
 	KeyAlertID     = "alert_id"       // mã cảnh báo, 64 ký tự hex; không bao giờ giá trị thực thể
 	KeyFrom        = "from"           // đầu một khoảng hở của luật
 	KeyTo          = "to"             // cuối (không tính) một khoảng hở của luật
+	KeyPanicType   = "panic_type"     // kiểu của giá trị panic; không bao giờ giá trị
+	KeyCrashes     = "crashes"        // số lần dừng giữa chừng liên tiếp của một luật
 )
 
 const redacted = "[redacted]"

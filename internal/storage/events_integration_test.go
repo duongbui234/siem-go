@@ -297,6 +297,7 @@ func TestScan_ServerErrors(t *testing.T) {
 	}{
 		{"đọc quá nhiều dòng", "max_rows_to_read = 1", query.LimitRows},
 		{"hết bộ nhớ", "max_memory_usage = 1", query.LimitMemory},
+		{"quá giờ", "max_execution_time = 0.000001", query.LimitTime},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

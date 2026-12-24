@@ -3,12 +3,15 @@ package detect
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/query"
 )
 
 // Nhịp và hạn của vòng lập lịch (LLD 04 mục 3.8). Quyền ở kho sống 30 giây (trong câu SQL), gia hạn
@@ -23,6 +26,22 @@ const (
 	maxRuns        = 4 // số luật chạy cùng lúc trong một tiến trình
 )
 
+// backoff là thời gian chờ trước khi chạy lại một luật đã dừng giữa chừng crashes lần liên tiếp
+// (LLD 04 mục 3.8). Lần đầu chạy lại ngay, một mình: để biết có đúng nó làm sập không. Sau đó lùi
+// xa dần nhưng không ngắt hẳn, vì nguyên nhân có thể nằm ở dữ liệu rồi sẽ hết.
+func backoff(crashes int) time.Duration {
+	switch {
+	case crashes <= 1:
+		return 0
+	case crashes == 2:
+		return 5 * time.Minute
+	case crashes == 3:
+		return 30 * time.Minute
+	default:
+		return 6 * time.Hour
+	}
+}
+
 // Lý do một lần chạy bị huỷ, đọc bằng context.Cause.
 var (
 	// ErrLeaseLost: quyền đã sang bản khác.
@@ -36,6 +55,9 @@ var (
 const (
 	kindUnavailable = "unavailable"
 	kindError       = "error"
+	kindCrash       = "crash"  // tiến trình chết giữa lần chạy
+	kindPanic       = "panic"  // lần chạy panic và đã bắt được
+	kindMemory      = "memory" // hết bộ nhớ của câu; hết giờ dùng resultTimeout
 )
 
 // Result là thứ một lần tính muốn ghi, cùng một giao dịch với việc dời mốc.
@@ -44,6 +66,8 @@ type Result struct {
 	CoveredUntil time.Time
 	Firings      []alert.Firing // cảnh báo của mọi cửa sổ đã tính
 	Gaps         []Gap          // những đoạn lần chạy này không xét được
+	More         bool           // còn phần trễ chưa bù: chạy tiếp ngay
+	Limited      bool           // có cửa sổ bị bỏ vì quá trần số dòng; ghi vào last_error
 }
 
 // Evaluator làm phần việc của một lần chạy, giữa lúc đánh dấu và lúc ghi. Nó được gọi đồng thời cho
@@ -85,9 +109,8 @@ type Scheduler struct {
 
 // release là một lần trả quyền: giữ lại được để thử lại khi PostgreSQL đang chết.
 type release struct {
-	lease     Lease
-	next      time.Duration // bao lâu nữa luật tới hạn lại
-	lastError string        // rỗng: giữ nguyên lỗi đang ghi
+	lease   Lease
+	failure Failure
 }
 
 // kindedError là lỗi của kho sự kiện tự nói được loại của nó (network, authentication_failed…), dùng
@@ -100,6 +123,7 @@ type kindedError interface {
 // finished là báo cáo của một goroutine chạy luật khi nó xong.
 type finished struct {
 	suspect    bool
+	again      bool     // còn phần trễ: làm nhịp tiếp ngay thay vì chờ
 	unreleased *release // khác nil: trả quyền không được
 }
 
@@ -119,7 +143,8 @@ func NewScheduler(cfg SchedulerConfig) *Scheduler {
 	return s
 }
 
-// Run lập lịch tới khi ctx huỷ: mỗi 5 giây một nhịp, nhịp đầu ngay lập tức. Lúc tắt nó huỷ mọi lần
+// Run lập lịch tới khi ctx huỷ: mỗi 5 giây một nhịp, nhịp đầu ngay lập tức, và thêm một nhịp ngay
+// khi một lần chạy bù còn việc. Lúc tắt nó huỷ mọi lần
 // chạy, chờ chúng trả quyền rồi mới về, nên không goroutine nào sống quá Run. Chỉ trả lỗi khi
 // Verify từ chối database.
 func (s *Scheduler) Run(ctx context.Context) error {
@@ -148,6 +173,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 				return nil
 			case f := <-done:
 				s.settle(f)
+				waiting = !f.again
 			case <-ticker.C:
 				waiting = false
 			}
@@ -217,16 +243,28 @@ func (s *Scheduler) report(up bool) {
 	}
 }
 
+// giveBack trả một quyền mà không dời mốc, và báo khi lần trả đó ngắt luật: từ đó không còn gì tự
+// xảy ra với luật, nên đây là lúc duy nhất log nói được. Chặn tối đa releaseTimeout.
+func (s *Scheduler) giveBack(ctx context.Context, r release) error {
+	rctx, cancel := context.WithTimeout(ctx, releaseTimeout)
+	defer cancel()
+	disabled, err := s.cfg.Store.Release(rctx, r.lease, r.failure)
+	if err != nil {
+		return err
+	}
+	if disabled {
+		s.cfg.Log.ErrorContext(ctx, "rule disabled after repeated timeouts: fix it and raise its version",
+			logging.KeyRule, r.lease.RuleID)
+	}
+	return nil
+}
+
 // releasePending trả các quyền mà lúc chạy xong không trả được. Không trả thì dấu "đang chạy" còn
 // lại, và lần nhận sau sẽ tính một lần PostgreSQL chết thành một lần luật làm sập tiến trình. Quyền
 // đã sang bản khác thì câu trả quyền không trúng dòng nào.
 func (s *Scheduler) releasePending(ctx context.Context) error {
 	for len(s.pending) > 0 {
-		r := s.pending[0]
-		rctx, cancel := context.WithTimeout(ctx, releaseTimeout)
-		err := s.cfg.Store.Release(rctx, r.lease, r.next, r.lastError)
-		cancel()
-		if err != nil {
+		if err := s.giveBack(ctx, s.pending[0]); err != nil {
 			return err
 		}
 		s.pending = s.pending[1:]
@@ -256,8 +294,8 @@ func (s *Scheduler) register(ctx context.Context) error {
 	return nil
 }
 
-// observe đọc tuổi mốc của mọi luật đang chạy cho metric. Mọi bản đều xuất, kể cả bản không giữ
-// quyền nào, để một mốc đứng yên vẫn thấy được.
+// observe đọc tuổi mốc và trạng thái ngắt của mọi luật đang chạy cho metric. Mọi bản đều xuất, kể cả
+// bản không giữ quyền nào, để một mốc đứng yên hay một luật bị ngắt vẫn thấy được.
 func (s *Scheduler) observe(ctx context.Context) error {
 	ids := make([]string, len(s.refs))
 	for i, ref := range s.refs {
@@ -265,12 +303,17 @@ func (s *Scheduler) observe(ctx context.Context) error {
 	}
 	octx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	ages, err := s.cfg.Store.Marks(octx, ids)
+	marks, err := s.cfg.Store.Marks(octx, ids)
 	if err != nil {
 		return err
 	}
-	for id, age := range ages {
-		s.cfg.Metrics.markAge.WithLabelValues(id).Set(age.Seconds())
+	for id, m := range marks {
+		s.cfg.Metrics.markAge.WithLabelValues(id).Set(m.Age.Seconds())
+		disabled := 0.0
+		if m.Disabled {
+			disabled = 1
+		}
+		s.cfg.Metrics.disabled.WithLabelValues(id).Set(disabled)
 	}
 	return nil
 }
@@ -298,6 +341,15 @@ func (s *Scheduler) acquire(ctx context.Context, done chan<- finished) error {
 		if err != nil || !ok {
 			return err
 		}
+		// Dừng giữa chừng lần thứ hai liền thì lùi mà không chạy: chạy trước rồi mới lùi nghĩa là mỗi
+		// lần khởi động lại, luật đó lại được dịp giết tiến trình.
+		if l.Crashed && l.Crashes >= 2 {
+			r := release{lease: l, failure: Failure{Next: backoff(l.Crashes), LastError: kindCrash}}
+			s.cfg.Log.WarnContext(ctx, "rule backed off after stopping mid-run", logging.KeyRule, l.RuleID,
+				logging.KeyCrashes, l.Crashes, logging.KeyRetryIn, r.failure.Next)
+			s.pending = append(s.pending, r)
+			return s.releasePending(ctx)
+		}
 		s.suspectBusy = true
 		s.start(ctx, l, sent, true, done)
 		return nil
@@ -313,47 +365,91 @@ func (s *Scheduler) acquire(ctx context.Context, done chan<- finished) error {
 }
 
 // start chạy một lần chạy trên goroutine riêng; nó báo về done đúng một lần.
+//
+// Đây là chỗ duy nhất có recover: một panic của luật không được giết các luật khác đang chạy, và
+// ở đầu goroutine thì mọi defer bên trong (dừng gia hạn, rollback) đã chạy xong. Panic trên
+// goroutine khác hay lỗi chết người của runtime (hết bộ nhớ) không bắt được ở đây; chúng giết tiến
+// trình, và dấu "đang chạy" còn lại đưa luật vào đường lùi.
 func (s *Scheduler) start(ctx context.Context, l Lease, acquired time.Time, suspect bool, done chan<- finished) {
 	s.running++
 	rule := s.rules[l.RuleID]
 	go func() {
-		done <- finished{suspect: suspect, unreleased: s.run(ctx, rule, l, acquired)}
+		f := finished{suspect: suspect}
+		defer func() { done <- f }()
+		defer func() {
+			if p := recover(); p != nil {
+				f.unreleased = s.panicked(ctx, l, p)
+			}
+		}()
+		f.again, f.unreleased = s.run(ctx, rule, l, acquired)
 	}()
 }
 
-// run là một lần chạy trọn vẹn. Chạy tốt thì chính câu ghi mốc nhả quyền. Hỏng hay bị huỷ thì trả
-// quyền riêng, bằng context không bị huỷ theo ctx để lúc tắt vẫn trả được; trả không được thì trả
-// về lần trả đó cho nhịp sau.
-func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.Time) *release {
+// panicked ghi lại một lần chạy đã panic và trả quyền. Log kiểu và stack, không bao giờ giá trị: nó
+// có thể là một mảnh nội dung log (T-17). Stack của Go chỉ in địa chỉ và độ dài, không in chuỗi.
+// Phải gọi trong lúc stack panic còn đó, tức là từ hàm đã defer.
+func (s *Scheduler) panicked(ctx context.Context, l Lease, p any) *release {
+	r := release{lease: l, failure: Failure{Next: backoff(l.Crashes + 1), LastError: kindPanic, Crash: true}}
+	s.cfg.Metrics.runs.WithLabelValues(l.RuleID, resultPanic).Inc()
+	s.cfg.Log.ErrorContext(ctx, "rule run panicked", logging.KeyRule, l.RuleID, logging.KeyEpoch, l.Epoch,
+		logging.KeyPanicType, fmt.Sprintf("%T", p), logging.KeyStack, string(debug.Stack()), logging.KeyRetryIn, r.failure.Next)
+	return s.abandon(ctx, r)
+}
+
+// abandon trả quyền của một lần chạy hỏng bằng context không bị huỷ theo ctx, để lúc tắt vẫn trả
+// được. Trả không được thì trả về chính lần trả đó cho nhịp sau.
+func (s *Scheduler) abandon(ctx context.Context, r release) *release {
+	if err := s.giveBack(context.WithoutCancel(ctx), r); err != nil {
+		s.cfg.Log.WarnContext(ctx, "could not release the rule lease", logging.KeyRule, r.lease.RuleID, logging.KeyError, err)
+		return &r
+	}
+	return nil
+}
+
+// run là một lần chạy trọn vẹn. Chạy tốt thì chính câu ghi mốc nhả quyền; again = true khi còn phần
+// trễ phải bù. Hỏng hay bị huỷ thì trả quyền riêng; unreleased khác nil khi trả không được.
+func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.Time) (again bool, unreleased *release) {
 	log := s.cfg.Log.With(logging.KeyRule, l.RuleID, logging.KeyEpoch, l.Epoch)
-	err := s.attempt(ctx, log, rule, l, acquired)
+	res, err := s.attempt(ctx, log, rule, l, acquired)
 	s.cfg.Metrics.duration.WithLabelValues(l.RuleID).Observe(time.Since(acquired).Seconds())
 	if err == nil {
-		s.cfg.Metrics.runs.WithLabelValues(l.RuleID, resultOK).Inc()
+		result := resultOK
+		if res.Limited {
+			result = resultLimit
+		}
+		s.cfg.Metrics.runs.WithLabelValues(l.RuleID, result).Inc()
 		log.DebugContext(ctx, "rule run committed", logging.KeyDuration, time.Since(acquired))
-		return nil
+		return res.More, nil
 	}
-	r, result := release{lease: l}, resultError
+	f, result := Failure{}, resultError
+	limit, limited := errors.AsType[*query.LimitError](err)
 	switch {
 	case errors.Is(err, ErrLeaseLost):
 		s.cfg.Metrics.runs.WithLabelValues(l.RuleID, resultLostLease).Inc()
 		log.WarnContext(ctx, "rule run stopped", logging.KeyError, err)
-		return nil // dòng là của chủ mới
+		return false, nil // dòng là của chủ mới
 	case ctx.Err() != nil:
 		// Tắt êm: chạy được ngay ở bản khác, không ghi lỗi nào và không đếm là một lần hỏng.
 		result = ""
 	case errors.Is(err, ErrClockSkew):
-		r.next, r.lastError, result = min(rule.Every, time.Minute), resultClockSkew, resultClockSkew
-		log.ErrorContext(ctx, "rule run skipped: fix the clock", logging.KeyError, err, logging.KeyRetryIn, r.next)
+		f.Next, f.LastError, result = min(rule.Every, time.Minute), resultClockSkew, resultClockSkew
+		log.ErrorContext(ctx, "rule run skipped: fix the clock", logging.KeyError, err, logging.KeyRetryIn, f.Next)
 	case errors.Is(err, ErrLeaseExpired):
-		r.next, r.lastError, result = min(rule.Every, time.Minute), kindUnavailable, resultLostLease
-		log.WarnContext(ctx, "rule run failed, retrying", logging.KeyError, err, logging.KeyRetryIn, r.next)
+		f.Next, f.LastError, result = min(rule.Every, time.Minute), kindUnavailable, resultLostLease
+		log.WarnContext(ctx, "rule run failed, retrying", logging.KeyError, err, logging.KeyRetryIn, f.Next)
+	// Đứng trước nhánh tạm thời: lỗi chạm trần bọc lỗi của kho, vốn tự xếp mình là tạm thời.
+	case limited && limit.Limit != query.LimitRows:
+		f.Next, f.LastError, f.Timeout, result = max(rule.Every, time.Minute), resultTimeout, true, resultTimeout
+		if limit.Limit == query.LimitMemory {
+			f.LastError = kindMemory
+		}
+		log.ErrorContext(ctx, "rule run failed: the query is too expensive", logging.KeyError, err, logging.KeyRetryIn, f.Next)
 	case errclass.Of(err) == errclass.Transient:
-		r.next, r.lastError = min(rule.Every, time.Minute), kindUnavailable
-		log.WarnContext(ctx, "rule run failed, retrying", logging.KeyError, err, logging.KeyRetryIn, r.next)
+		f.Next, f.LastError = min(rule.Every, time.Minute), kindUnavailable
+		log.WarnContext(ctx, "rule run failed, retrying", logging.KeyError, err, logging.KeyRetryIn, f.Next)
 	default:
-		r.next, r.lastError = max(rule.Every, time.Minute), kindError
-		log.ErrorContext(ctx, "rule run failed", logging.KeyError, err, logging.KeyRetryIn, r.next)
+		f.Next, f.LastError = max(rule.Every, time.Minute), kindError
+		log.ErrorContext(ctx, "rule run failed", logging.KeyError, err, logging.KeyRetryIn, f.Next)
 	}
 	if result != "" {
 		s.cfg.Metrics.runs.WithLabelValues(l.RuleID, result).Inc()
@@ -361,18 +457,12 @@ func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.T
 			s.cfg.Metrics.stores.WithLabelValues(k.Kind()).Inc()
 		}
 	}
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
-	defer cancel()
-	if err := s.cfg.Store.Release(rctx, l, r.next, r.lastError); err != nil {
-		log.WarnContext(ctx, "could not release the rule lease", logging.KeyError, err)
-		return &r
-	}
-	return nil
+	return false, s.abandon(ctx, release{lease: l, failure: f})
 }
 
 // attempt đánh dấu, tính trong khi quyền được gia hạn, rồi ghi. Mọi đường mất quyền trả ErrLeaseLost
 // hay ErrLeaseExpired.
-func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l Lease, acquired time.Time) error {
+func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l Lease, acquired time.Time) (Result, error) {
 	leaseCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	stop := s.keepLease(leaseCtx, cancel, l, acquired)
@@ -385,7 +475,7 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 	switch {
 	case err != nil:
 	case !held:
-		return ErrLeaseLost
+		return Result{}, ErrLeaseLost
 	default:
 		res, err = s.cfg.Evaluator.Evaluate(leaseCtx, rule, l.Mark, now)
 	}
@@ -393,25 +483,29 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 	// quyền đã mất. Từ đây thế hệ trong WHERE là thứ canh.
 	stop()
 	if cause := context.Cause(leaseCtx); errors.Is(cause, ErrLeaseLost) || errors.Is(cause, ErrLeaseExpired) {
-		return cause
+		return Result{}, cause
 	}
 	if err != nil {
-		return err
+		return Result{}, err
 	}
 	if res.CoveredUntil.Before(l.Mark) {
 		res.CoveredUntil = l.Mark
 	}
 	cctx, stopCommit := context.WithTimeout(leaseCtx, commitTimeout)
 	defer stopCommit()
-	written, held, err := s.cfg.Store.Commit(cctx, l, res, rule.Every)
+	next := rule.Every
+	if res.More {
+		next = 0
+	}
+	written, held, err := s.cfg.Store.Commit(cctx, l, res, next)
 	switch {
 	case err != nil:
-		return err
+		return Result{}, err
 	case !held:
-		return ErrLeaseLost
+		return Result{}, ErrLeaseLost
 	}
 	s.announce(ctx, log, l.RuleID, written)
-	return nil
+	return res, nil
 }
 
 // announce đếm và log những gì một lần ghi đã đổi: cảnh báo mới ở INFO, khoảng hở mới ở WARN. Chỉ

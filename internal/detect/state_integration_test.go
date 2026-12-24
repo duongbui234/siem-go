@@ -125,7 +125,9 @@ func TestStateStore_Epoch_INV14(t *testing.T) {
 	if _, held, err := store.Commit(ctx, a[0], detect.Result{CoveredUntil: later}, time.Minute); err != nil || held {
 		t.Errorf("Commit thế hệ cũ = %v, %v; muốn bị từ chối", held, err)
 	}
-	must(store.Release(ctx, a[0], time.Hour, "error"))
+	if _, err := store.Release(ctx, a[0], detect.Failure{Next: time.Hour, LastError: "error", Timeout: true, Crash: true}); err != nil {
+		t.Errorf("Release thế hệ cũ: %v; muốn không làm gì", err)
+	}
 	var owner string
 	var mark time.Time
 	must(admin.QueryRow(ctx, `SELECT lease_owner, covered_until FROM siem.rule_state`).Scan(&owner, &mark))
@@ -142,7 +144,7 @@ func TestStateStore_Epoch_INV14(t *testing.T) {
 	}
 	ages, err := store.Marks(ctx, []string{"r", "khong-co"})
 	must(err)
-	if len(ages) != 1 || ages["r"] > 0 || ages["r"] < -time.Minute {
+	if len(ages) != 1 || ages["r"].Age > 0 || ages["r"].Age < -time.Minute || ages["r"].Disabled {
 		t.Errorf("Marks = %v, muốn tuổi của r quanh -1 phút", ages)
 	}
 
@@ -164,18 +166,107 @@ func TestStateStore_Epoch_INV14(t *testing.T) {
 		t.Fatalf("Acquire bản mới = %v, muốn một quyền", fresh)
 	}
 	// Trả quyền giữ mốc, ghi loại lỗi; lỗi rỗng không xoá lỗi đang ghi.
-	must(store.Release(ctx, fresh[0], 0, "unavailable"))
+	_, err = store.Release(ctx, fresh[0], detect.Failure{LastError: "unavailable"})
+	must(err)
 	again, err := store.Acquire(ctx, "a", v2, 4)
 	must(err)
 	if len(again) != 1 || !again[0].Mark.Equal(fresh[0].Mark) {
 		t.Fatalf("nhận lại sau Release = %+v, muốn cùng mốc", again)
 	}
-	must(store.Release(ctx, again[0], time.Hour, ""))
+	_, err = store.Release(ctx, again[0], detect.Failure{Next: time.Hour})
+	must(err)
 	var lastError string
 	var nextIn float64
 	must(admin.QueryRow(ctx, `SELECT last_error, extract(epoch FROM next_run_at - now())::float8 FROM siem.rule_state`).Scan(&lastError, &nextIn))
 	if lastError != "unavailable" || nextIn < 3500 || nextIn > 3600 {
 		t.Errorf("sau Release: lỗi %q, chạy lại sau %.0f giây; muốn unavailable, ~3600", lastError, nextIn)
+	}
+}
+
+// TestStateStore_Failures_T16: đếm, ngắt và ghi last_error trên PostgreSQL thật. Các biểu thức CASE
+// trong câu SQL là thứ kho giả không thử được.
+func TestStateStore_Failures_T16(t *testing.T) {
+	t.Parallel()
+	admin, cfg := database(t)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	ctx := t.Context()
+	ref := detect.RuleRef{ID: "r", Version: 1}
+	if _, err := store.Register(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	// take nhận luật lành đang tới hạn.
+	take := func(refs ...detect.RuleRef) detect.Lease {
+		t.Helper()
+		leases, err := store.Acquire(ctx, "a", refs, 1)
+		if err != nil || len(leases) != 1 {
+			t.Fatalf("Acquire = %v, %v; muốn một quyền", leases, err)
+		}
+		return leases[0]
+	}
+	// release trả quyền với lỗi f và kiểm xem lần đó có ngắt luật không.
+	release := func(l detect.Lease, f detect.Failure, disabled bool) {
+		t.Helper()
+		got, err := store.Release(ctx, l, f)
+		if err != nil || got != disabled {
+			t.Fatalf("Release(%+v) = %v, %v; muốn %v", f, got, err, disabled)
+		}
+	}
+	timeout := detect.Failure{LastError: "timeout", Timeout: true}
+	infrastructure := detect.Failure{LastError: "unavailable"}
+
+	release(take(ref), timeout, false)
+	release(take(ref), infrastructure, false) // không xoá số đếm
+	release(take(ref), timeout, false)
+	release(take(ref), infrastructure, false)
+	release(take(ref), timeout, true)
+	if leases, err := store.Acquire(ctx, "a", []detect.RuleRef{ref}, 1); err != nil || len(leases) != 0 {
+		t.Errorf("Acquire luật đã ngắt = %v, %v; muốn rỗng", leases, err)
+	}
+	marks, err := store.Marks(ctx, []string{"r"})
+	if err != nil || !marks["r"].Disabled {
+		t.Errorf("Marks = %v, %v; muốn đã ngắt", marks, err)
+	}
+
+	ref.Version = 2
+	if _, err := store.Register(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	l := take(ref)
+
+	// Cửa sổ bị bỏ: mốc dời, last_error nói đã bỏ, và lần này không tính là một lần chạy tốt.
+	if _, held, err := store.Commit(ctx, l, detect.Result{CoveredUntil: l.Mark.Add(time.Second), Limited: true}, 0); err != nil || !held {
+		t.Fatalf("Commit = %v, %v", held, err)
+	}
+	var lastError string
+	var ok bool
+	row := func() {
+		t.Helper()
+		err := admin.QueryRow(ctx, `SELECT coalesce(last_error, ''), last_ok_at IS NOT NULL FROM siem.rule_state`).Scan(&lastError, &ok)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	row()
+	if lastError != "limit" || ok {
+		t.Errorf("sau lần bỏ cửa sổ: lỗi %q, có last_ok_at %v; muốn limit, chưa có", lastError, ok)
+	}
+	l = take(ref)
+	if _, held, err := store.Commit(ctx, l, detect.Result{CoveredUntil: l.Mark.Add(time.Second)}, 0); err != nil || !held {
+		t.Fatalf("Commit = %v, %v", held, err)
+	}
+	row()
+	if lastError != "" || !ok {
+		t.Errorf("sau lần chạy tốt: lỗi %q, có last_ok_at %v; muốn hết lỗi", lastError, ok)
+	}
+
+	// Panic đẩy luật sang đường chạy một mình.
+	release(take(ref), detect.Failure{LastError: "panic", Crash: true}, false)
+	if leases, err := store.Acquire(ctx, "a", []detect.RuleRef{ref}, 1); err != nil || len(leases) != 0 {
+		t.Errorf("Acquire luật vừa panic = %v, %v; muốn rỗng", leases, err)
+	}
+	suspect, found, err := store.AcquireSuspect(ctx, "a", []detect.RuleRef{ref})
+	if err != nil || !found || suspect.Crashes != 1 || suspect.Crashed {
+		t.Errorf("AcquireSuspect = %+v, %v, %v; muốn 1 lần, không còn dấu", suspect, found, err)
 	}
 }
 

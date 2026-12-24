@@ -13,6 +13,9 @@ const (
 	resultError     = "error"      // lần chạy hỏng, mốc đứng, sẽ thử lại
 	resultLostLease = "lost_lease" // mất quyền giữa chừng hay không gia hạn được
 	resultClockSkew = "clock_skew" // đồng hồ kho sự kiện lệch PostgreSQL
+	resultLimit     = "limit"      // đã ghi, nhưng có cửa sổ bị bỏ vì quá trần
+	resultTimeout   = "timeout"    // hết giờ hay hết bộ nhớ, mốc đứng
+	resultPanic     = "panic"      // lần chạy panic, đã bắt được
 )
 
 // Metrics là các số đo của target jobs. Mọi trường an toàn khi ghi đồng thời.
@@ -23,6 +26,7 @@ type Metrics struct {
 	alerts   *prometheus.CounterVec
 	gaps     *prometheus.CounterVec
 	stores   *prometheus.CounterVec
+	disabled *prometheus.GaugeVec
 }
 
 // NewMetrics tạo các số đo và đăng ký vào reg; reg nil thì không đăng ký, cho người không cần đọc
@@ -56,12 +60,16 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "siem_detect_store_errors_total",
 			Help: "Rule runs that failed on the event store, by the store's error kind.",
 		}, []string{"kind"}),
+		disabled: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "siem_detect_rule_disabled",
+			Help: "1 when a rule was disabled after repeated timeouts and needs a new version.",
+		}, []string{"rule"}),
 	}
 	if reg == nil {
 		return m, nil
 	}
 	var errs []error
-	for _, c := range []prometheus.Collector{m.markAge, m.runs, m.duration, m.alerts, m.gaps, m.stores} {
+	for _, c := range []prometheus.Collector{m.markAge, m.runs, m.duration, m.alerts, m.gaps, m.stores, m.disabled} {
 		errs = append(errs, reg.Register(c))
 	}
 	if err := errors.Join(errs...); err != nil {

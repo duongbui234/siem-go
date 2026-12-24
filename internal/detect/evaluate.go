@@ -1,9 +1,12 @@
 package detect
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/alert"
@@ -40,12 +43,27 @@ const (
 	maxClockSkew = 5 * time.Second
 	// maxEventAge: cửa sổ cũ hơn chừng này không được tính lại.
 	maxEventAge = 96 * time.Hour
+	// catchUpSlice: trễ quá chừng này thì bù từng khúc, mỗi khúc một giao dịch, để cảnh báo của hiện
+	// tại không phải chờ hết phần cũ và một lần sập không mất công cả đợt.
+	catchUpSlice = time.Hour
+	// maxCatchUp: phần trễ cũ hơn chừng này bị bỏ thành khoảng hở.
+	maxCatchUp = 72 * time.Hour
+	// maxAlertsPerRun: trần cảnh báo một lần chạy, để một đợt ngập log không thành một giao dịch và
+	// một hàng đợi cảnh báo không ai đọc nổi (ADR-0034).
+	maxAlertsPerRun = 2000
 )
 
-// Loại và lý do của khoảng hở (cột kind và reason của rule_gaps).
+// Loại và lý do của khoảng hở (cột kind và reason của rule_gaps). Chỉ bỏ dữ liệu khi thử lại không
+// giúp được (LLD 04 mục 3.9).
 const (
+	gapIngestRange = "ingest_range" // from, to là giờ kho nhận
 	gapEventWindow = "event_window" // from, to là giờ sự kiện
-	reasonTooOld   = "too_old"
+
+	reasonCatchUp        = "catch_up_limit"   // trễ quá 72 giờ
+	reasonTooOld         = "too_old"          // giờ sự kiện cũ hơn 96 giờ
+	reasonLimit          = "limit"            // cửa sổ quá trần số dòng
+	reasonTooManyGroups  = "too_many_groups"  // cửa sổ quá 100.000 nhóm
+	reasonTooManyResults = "too_many_results" // lần chạy quá 2.000 cảnh báo
 )
 
 // ErrClockSkew là lỗi khi đồng hồ kho sự kiện lệch quá xa đồng hồ PostgreSQL. Người vận hành phải
@@ -63,8 +81,12 @@ func NewEvaluator(events EventStore) Evaluator { return windowEvaluator{events: 
 // đếm không phụ thuộc đã chạy mấy lần, nên chạy lại sau sập là vô hại (INV-05), và sự kiện tới muộn
 // vẫn được tính (INV-07).
 //
-// Trả ErrClockSkew khi đồng hồ kho lệch now quá 5 giây, hay lỗi của kho. Có lỗi thì Result rỗng:
-// không ghi một nửa lần chạy. Chặn tới khi xong hay ctx bị huỷ.
+// Trễ quá 1 giờ thì chỉ xét 2 phút gần nhất và một khúc 1 giờ kể từ mốc, đặt More để được chạy tiếp
+// ngay. Trễ quá 72 giờ thì phần cũ nhất thành khoảng hở.
+//
+// Trả ErrClockSkew khi đồng hồ kho lệch now quá 5 giây, *query.LimitError khi kho hết giờ hay hết bộ
+// nhớ (thử lại có thể được, nên mốc đứng), hay lỗi của kho. Có lỗi thì Result rỗng: không ghi một nửa
+// lần chạy. Chặn tới khi xong hay ctx bị huỷ.
 func (w windowEvaluator) Evaluate(ctx context.Context, r Rule, mark, now time.Time) (Result, error) {
 	clock, err := w.events.Now(ctx)
 	if err != nil {
@@ -73,33 +95,91 @@ func (w windowEvaluator) Evaluate(ctx context.Context, r Rule, mark, now time.Ti
 	if skew := clock.Sub(now); skew.Abs() > maxClockSkew {
 		return Result{}, fmt.Errorf("%w: difference %s", ErrClockSkew, skew.Round(time.Millisecond))
 	}
-	ingest := query.TimeRange{From: mark.Add(-lookback), To: clock}
-	oldest := clock.Add(-maxEventAge)
-	windows, err := w.events.TouchedWindows(ctx, r.Plan.Filter, ingest, oldest, r.Window)
-	if err != nil {
-		return Result{}, fmt.Errorf("find touched windows: %w", err)
-	}
-	tooOld, err := w.events.TooOld(ctx, r.Plan.Filter, ingest, oldest)
-	if err != nil {
-		return Result{}, fmt.Errorf("find events too old to evaluate: %w", err)
-	}
 	res := Result{CoveredUntil: clock}
-	if tooOld.Events > 0 {
-		// to_time không tính đầu cuối, nên cộng một mili giây (độ chính xác của cột time).
-		res.Gaps = append(res.Gaps, Gap{
-			RuleID: r.ID, Kind: gapEventWindow, Reason: reasonTooOld,
-			From: tooOld.First, To: tooOld.Last.Add(time.Millisecond),
-		})
+	if clock.Sub(mark) > maxCatchUp {
+		skipped := clock.Add(-maxCatchUp)
+		res.Gaps = append(res.Gaps, Gap{RuleID: r.ID, Kind: gapIngestRange, Reason: reasonCatchUp, From: mark, To: skipped})
+		mark = skipped
 	}
-	store := query.Store{Scanner: w.events, Aggregator: w.events}
-	for _, start := range windows {
-		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)}, query.DefaultLimits())
-		if err != nil {
-			return Result{}, fmt.Errorf("evaluate window %s: %w", start.Format(time.RFC3339), err)
-		}
-		res.Firings = append(res.Firings, firings(r, start, t)...)
+	ranges := []query.TimeRange{{From: mark.Add(-lookback), To: clock}}
+	if clock.Sub(mark) > catchUpSlice {
+		res.CoveredUntil, res.More = mark.Add(catchUpSlice), true
+		ranges = []query.TimeRange{{From: clock.Add(-lookback), To: clock}, {From: mark.Add(-lookback), To: res.CoveredUntil}}
+	}
+	windows, err := w.touched(ctx, r, ranges, clock.Add(-maxEventAge), &res)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := w.windows(ctx, r, windows, &res); err != nil {
+		return Result{}, err
 	}
 	return res, nil
+}
+
+// touched trả hợp của các cửa sổ mà sự kiện nhận trong ranges chạm tới, mỗi cửa sổ một lần, xếp tăng
+// dần, và thêm vào res khoảng hở cho sự kiện có giờ trước oldest.
+func (w windowEvaluator) touched(ctx context.Context, r Rule, ranges []query.TimeRange, oldest time.Time, res *Result) ([]time.Time, error) {
+	var windows []time.Time
+	for _, ingest := range ranges {
+		found, err := w.events.TouchedWindows(ctx, r.Plan.Filter, ingest, oldest, r.Window)
+		if err != nil {
+			return nil, fmt.Errorf("find touched windows: %w", err)
+		}
+		windows = append(windows, found...)
+		tooOld, err := w.events.TooOld(ctx, r.Plan.Filter, ingest, oldest)
+		if err != nil {
+			return nil, fmt.Errorf("find events too old to evaluate: %w", err)
+		}
+		if tooOld.Events > 0 {
+			// to_time không tính đầu cuối, nên cộng một mili giây (độ chính xác của cột time).
+			res.Gaps = append(res.Gaps, Gap{
+				RuleID: r.ID, Kind: gapEventWindow, Reason: reasonTooOld,
+				From: tooOld.First, To: tooOld.Last.Add(time.Millisecond),
+			})
+		}
+	}
+	slices.SortFunc(windows, time.Time.Compare)
+	return slices.CompactFunc(windows, time.Time.Equal), nil
+}
+
+// windows tính câu của luật trên từng cửa sổ và gom cảnh báo, khoảng hở vào res. Cửa sổ quá trần số
+// dòng thì tính lại cũng quá, nên bỏ riêng nó và đi tiếp: để một cửa sổ ngập log chặn mốc là đưa kẻ
+// tấn công công tắc tắt luật. Hết giờ hay hết bộ nhớ thì trả lỗi, vì lúc máy rảnh có thể được.
+func (w windowEvaluator) windows(ctx context.Context, r Rule, starts []time.Time, res *Result) error {
+	store := query.Store{Scanner: w.events, Aggregator: w.events}
+	dropped := map[time.Time]bool{} // đầu các cửa sổ mất cảnh báo vì trần một lần chạy
+	for _, start := range starts {
+		gap := func(reason string) {
+			res.Gaps = append(res.Gaps, Gap{RuleID: r.ID, Kind: gapEventWindow, Reason: reason, From: start, To: start.Add(r.Window)})
+		}
+		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)}, query.DefaultLimits())
+		if limit, ok := errors.AsType[*query.LimitError](err); ok && limit.Limit == query.LimitRows {
+			gap(reasonLimit)
+			res.Limited = true
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("evaluate window %s: %w", start.Format(time.RFC3339), err)
+		}
+		if t.Partial {
+			gap(reasonTooManyGroups)
+		}
+		// Cắt sau từng cửa sổ, nên bộ nhớ giữ không quá trần cộng một cửa sổ.
+		res.Firings = append(res.Firings, firings(r, start, t)...)
+		if len(res.Firings) > maxAlertsPerRun {
+			slices.SortStableFunc(res.Firings, func(a, b alert.Firing) int { return cmp.Compare(b.EventCount, a.EventCount) })
+			for _, f := range res.Firings[maxAlertsPerRun:] {
+				dropped[f.WindowStart] = true
+			}
+			res.Firings = res.Firings[:maxAlertsPerRun]
+		}
+	}
+	for _, start := range slices.SortedFunc(maps.Keys(dropped), time.Time.Compare) {
+		res.Gaps = append(res.Gaps, Gap{
+			RuleID: r.ID, Kind: gapEventWindow, Reason: reasonTooManyResults, From: start, To: start.Add(r.Window),
+		})
+	}
+	return nil
 }
 
 // firings đổi bảng của một cửa sổ thành cảnh báo: mỗi nhóm qua được where là một cảnh báo. Thực thể

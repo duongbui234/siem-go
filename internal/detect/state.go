@@ -31,13 +31,30 @@ type Lease struct {
 	Crashed bool      // lần chạy trước dừng giữa chừng
 }
 
+// RuleMark là thứ metric cần biết về một dòng trạng thái.
+type RuleMark struct {
+	Age      time.Duration // tuổi của mốc theo giờ của kho
+	Disabled bool          // đã bị ngắt, không chạy tới khi tăng số bản
+}
+
+// Failure là một lần trả quyền mà không dời mốc: vì sao, và bao lâu nữa luật tới hạn lại.
+type Failure struct {
+	Next      time.Duration
+	LastError string // loại lỗi, không bao giờ thông điệp (T-17); rỗng: giữ lỗi đang ghi
+	// Timeout: hết giờ hay hết bộ nhớ. Được đếm, và lần thứ 3 liên tiếp thì ngắt luật; lỗi của hạ
+	// tầng xen giữa không xoá số đếm, chỉ một lần chạy tốt mới xoá.
+	Timeout bool
+	// Crash: panic. Đếm như một lần dừng giữa chừng, nên từ đó luật chạy một mình và lùi dần.
+	Crash bool
+}
+
 // StateStore là mọi việc của vòng lập lịch với bảng rule_state (LLD 04 mục 3.7, 3.8). Mọi phương
 // thức gọi đồng thời được.
 type StateStore interface {
 	// Register ghi luật nếu chưa có (mốc bắt đầu từ bây giờ), hay nâng số bản. Trả số bản đang lưu.
 	Register(ctx context.Context, r RuleRef) (stored int32, err error)
-	// Marks trả tuổi mốc của các luật có dòng, theo giờ của kho.
-	Marks(ctx context.Context, ids []string) (map[string]time.Duration, error)
+	// Marks trả tuổi mốc và trạng thái ngắt của các luật có dòng.
+	Marks(ctx context.Context, ids []string) (map[string]RuleMark, error)
 	// SuspectDue báo có luật nghi tới hạn mà chưa ai giữ.
 	SuspectDue(ctx context.Context, rules []RuleRef) (bool, error)
 	// Acquire nhận tối đa limit luật lành tới hạn.
@@ -52,9 +69,9 @@ type StateStore interface {
 	// false khi quyền đã sang tay khác hay mốc đã đổi, và khi đó không gì được ghi. written nói lần
 	// ghi này đã thêm hay đổi gì, cho log và metric.
 	Commit(ctx context.Context, l Lease, res Result, next time.Duration) (written Written, held bool, err error)
-	// Release nhả quyền và xoá dấu mà không dời mốc, hẹn lần sau sau next. lastError rỗng thì giữ
-	// lỗi đang ghi. Quyền đã sang tay khác thì không làm gì.
-	Release(ctx context.Context, l Lease, next time.Duration, lastError string) error
+	// Release nhả quyền và xoá dấu mà không dời mốc. disabled = true khi chính lần này làm luật bị
+	// ngắt. Quyền đã sang tay khác thì không làm gì.
+	Release(ctx context.Context, l Lease, f Failure) (disabled bool, err error)
 }
 
 // Written là những gì một lần Commit đã đổi trong database.
@@ -96,7 +113,8 @@ ON CONFLICT (rule_id) DO UPDATE
 SET rule_version = excluded.rule_version, disabled_at = NULL, crashes = 0, timeouts = 0, next_run_at = now()
 WHERE siem.rule_state.rule_version < excluded.rule_version`
 	storedVersion = `SELECT rule_version FROM siem.rule_state WHERE rule_id = $1`
-	markAges      = `SELECT rule_id, extract(epoch FROM now() - covered_until)::float8 FROM siem.rule_state WHERE rule_id = ANY($1)`
+	markAges      = `SELECT rule_id, extract(epoch FROM now() - covered_until)::float8, disabled_at IS NOT NULL
+FROM siem.rule_state WHERE rule_id = ANY($1)`
 
 	// due là phần chung của ba câu chọn luật tới hạn; $1 và $2 là hai mảng song song mã và bản.
 	due = `(rule_id, rule_version) IN (SELECT * FROM unnest($1::text[], $2::int[]))
@@ -129,7 +147,8 @@ RETURNING s.rule_id, s.lease_epoch, s.covered_until, s.crashes, old.started_at I
 WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3`
 	commitMark = `UPDATE siem.rule_state
 SET covered_until = $4, next_run_at = now() + $5::interval, lease_owner = NULL, lease_until = NULL, started_at = NULL,
-    crashes = 0, timeouts = 0, last_error = NULL, last_ok_at = now()
+    crashes = 0, timeouts = 0,
+    last_error = CASE WHEN $6 THEN 'limit' END, last_ok_at = CASE WHEN $6 THEN last_ok_at ELSE now() END
 WHERE rule_id = $1 AND lease_epoch = $2 AND covered_until = $3`
 	// Cùng một khoảng được thấy ở nhiều lần chạy liên tiếp (phần lùi 2 phút), nên ghi lại chỉ nới
 	// đầu cuối. old.* (PostgreSQL 18) phân biệt khoảng mới với khoảng đã có.
@@ -140,10 +159,15 @@ RETURNING old.rule_id IS NULL`
 	// này thì giao dịch đã vào.
 	committedMark = `SELECT covered_until = $2 AND lease_owner IS NULL FROM siem.rule_state
 WHERE rule_id = $1 AND lease_epoch = $3`
+	// $6: tính một lần dừng giữa chừng; $7: tính một lần hết giờ, lần thứ ba thì ngắt. Trong SET,
+	// timeouts là giá trị trước câu UPDATE.
 	releaseLease = `UPDATE siem.rule_state
 SET lease_owner = NULL, lease_until = NULL, started_at = NULL, next_run_at = now() + $4::interval,
-    last_error = coalesce(nullif($5, ''), last_error)
-WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3`
+    last_error = coalesce(nullif($5, ''), last_error),
+    crashes = crashes + $6::boolean::int, timeouts = timeouts + $7::boolean::int,
+    disabled_at = CASE WHEN $7 AND timeouts >= 2 THEN now() ELSE disabled_at END
+WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3
+RETURNING $7 AND disabled_at IS NOT NULL`
 )
 
 // split đổi danh sách luật thành hai mảng song song cho unnest.
@@ -167,22 +191,23 @@ func (s *PostgresState) Register(ctx context.Context, r RuleRef) (int32, error) 
 	return stored, nil
 }
 
-// Marks đọc tuổi mốc.
-func (s *PostgresState) Marks(ctx context.Context, ids []string) (map[string]time.Duration, error) {
+// Marks đọc tuổi mốc và trạng thái ngắt.
+func (s *PostgresState) Marks(ctx context.Context, ids []string) (map[string]RuleMark, error) {
 	rows, err := s.db.Query(ctx, markAges, ids)
 	if err != nil {
 		return nil, fmt.Errorf("read marks: %w", err)
 	}
-	ages := map[string]time.Duration{}
+	marks := map[string]RuleMark{}
 	var id string
 	var seconds float64
-	if _, err := pgx.ForEachRow(rows, []any{&id, &seconds}, func() error {
-		ages[id] = time.Duration(seconds * float64(time.Second))
+	var disabled bool
+	if _, err := pgx.ForEachRow(rows, []any{&id, &seconds, &disabled}, func() error {
+		marks[id] = RuleMark{Age: time.Duration(seconds * float64(time.Second)), Disabled: disabled}
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("read marks: %w", err)
 	}
-	return ages, nil
+	return marks, nil
 }
 
 // SuspectDue hỏi có luật nghi tới hạn không.
@@ -271,7 +296,7 @@ func (s *PostgresState) Commit(ctx context.Context, l Lease, res Result, next ti
 		_ = tx.Rollback(rctx)
 	}()
 
-	tag, err := tx.Exec(ctx, commitMark, l.RuleID, l.Epoch, l.Mark, res.CoveredUntil, next)
+	tag, err := tx.Exec(ctx, commitMark, l.RuleID, l.Epoch, l.Mark, res.CoveredUntil, next, res.Limited)
 	if err != nil {
 		return Written{}, false, fmt.Errorf("move rule mark: %w", err)
 	}
@@ -327,12 +352,17 @@ func (s *PostgresState) committed(ctx context.Context, l Lease, mark time.Time) 
 	return err == nil && done
 }
 
-// Release nhả quyền.
-func (s *PostgresState) Release(ctx context.Context, l Lease, next time.Duration, lastError string) error {
-	if _, err := s.db.Exec(ctx, releaseLease, l.RuleID, l.Epoch, l.Owner, next, lastError); err != nil {
-		return fmt.Errorf("release lease: %w", err)
+// Release nhả quyền. Không dòng nào trúng nghĩa là quyền đã sang tay khác, không phải lỗi.
+func (s *PostgresState) Release(ctx context.Context, l Lease, f Failure) (bool, error) {
+	var disabled bool
+	err := s.db.QueryRow(ctx, releaseLease, l.RuleID, l.Epoch, l.Owner, f.Next, f.LastError, f.Crash, f.Timeout).Scan(&disabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
-	return nil
+	if err != nil {
+		return false, fmt.Errorf("release lease: %w", err)
+	}
+	return disabled, nil
 }
 
 // RuleStatus là trạng thái chạy của một luật, cho người vận hành đọc.

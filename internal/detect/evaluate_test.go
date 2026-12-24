@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"net/netip"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -31,6 +32,9 @@ type fakeEvents struct {
 	clock  func() time.Time // giờ của kho
 	events []fakeEvent
 	err    error // khác nil: mọi câu lỗi
+	// aggregate thay kho ở câu gom, để dựng trần dòng và trần nhóm mà không cần hàng triệu sự
+	// kiện. nil: query tự gom từ Scan.
+	aggregate func(p query.AggPlan) (query.Table, bool, error)
 }
 
 var _ detect.EventStore = (*fakeEvents)(nil)
@@ -89,8 +93,11 @@ func (f *fakeEvents) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, 
 	}
 }
 
-// Aggregate không gom hộ, để query gom bằng Go.
-func (f *fakeEvents) Aggregate(context.Context, query.AggPlan) (query.Table, bool, error) {
+// Aggregate không gom hộ, để query gom bằng Go, trừ khi bài dựng kết quả riêng.
+func (f *fakeEvents) Aggregate(_ context.Context, p query.AggPlan) (query.Table, bool, error) {
+	if f.aggregate != nil {
+		return f.aggregate(p)
+	}
 	return query.Table{}, false, f.err
 }
 
@@ -211,4 +218,150 @@ func TestRule_ClockSkew10s(t *testing.T) {
 				got.covered.Sub(begin), got.lastError, got.epoch)
 		}
 	})
+}
+
+// Mốc trễ quá 1 giờ thì mỗi lần chạy xét phần hiện tại và một khúc 1 giờ, rồi xin chạy tiếp; trễ quá
+// 72 giờ thì phần cũ nhất thành khoảng hở (ADR-0027).
+func TestRule_Evaluate_CatchUp_INV06(t *testing.T) {
+	t.Parallel()
+	now := at(12, 0, 0)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	// Mỗi sự kiện một địa chỉ, hai lần hỏng, để biết lần chạy đã xét khúc nào.
+	var all []fakeEvent
+	for src, age := range map[string]time.Duration{
+		"10.0.0.1": time.Minute, "10.0.0.2": 150 * time.Minute, "10.0.0.3": 79 * time.Hour, "10.0.0.4": 71*time.Hour + 30*time.Minute,
+	} {
+		e := fakeEvent{at: ago(age), ingest: ago(age), src: src}
+		all = append(all, e, e)
+	}
+	tests := []struct {
+		name    string
+		behind  time.Duration
+		covered time.Time
+		more    bool
+		sources []string
+		gaps    []detect.Gap
+	}{
+		{name: "trễ 30 phút: một khoảng tới giờ", behind: 30 * time.Minute, covered: now, sources: []string{"10.0.0.1"}},
+		{
+			name: "trễ 3 giờ: hiện tại và khúc 1 giờ đầu", behind: 3 * time.Hour,
+			covered: ago(2 * time.Hour), more: true, sources: []string{"10.0.0.2", "10.0.0.1"},
+		},
+		{
+			name: "trễ 80 giờ: 8 giờ đầu thành khoảng hở", behind: 80 * time.Hour,
+			covered: ago(71 * time.Hour), more: true, sources: []string{"10.0.0.4", "10.0.0.1"},
+			gaps: []detect.Gap{{
+				RuleID: "do-mat-khau", Kind: "ingest_range", Reason: "catch_up_limit", From: ago(80 * time.Hour), To: ago(72 * time.Hour),
+			}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			events := &fakeEvents{clock: func() time.Time { return now }, events: all}
+			got, err := detect.NewEvaluator(events).Evaluate(t.Context(), bruteForce(t), ago(tt.behind), now)
+			if err != nil {
+				t.Fatalf("Evaluate: %v", err)
+			}
+			var sources []string
+			for _, f := range got.Firings {
+				sources = append(sources, f.Entity[0].Value)
+			}
+			if !got.CoveredUntil.Equal(tt.covered) || got.More != tt.more {
+				t.Errorf("mốc mới trễ %v, còn nữa %v; muốn trễ %v, %v",
+					now.Sub(got.CoveredUntil), got.More, now.Sub(tt.covered), tt.more)
+			}
+			if diff := cmp.Diff(tt.sources, sources); diff != "" {
+				t.Errorf("địa chỉ có cảnh báo (-muốn +nhận):\n%s", diff)
+			}
+			if diff := cmp.Diff(tt.gaps, got.Gaps); diff != "" {
+				t.Errorf("khoảng hở (-muốn +nhận):\n%s", diff)
+			}
+		})
+	}
+}
+
+// groups dựng kết quả gom của kho với n địa chỉ; địa chỉ thứ i (từ 0) đếm count(i) lần.
+func groups(p query.AggPlan, n int, count func(i int) uint64) query.Table {
+	t := query.Table{}
+	for i := range n {
+		t.Rows = append(t.Rows, []string{netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}).String()})
+		t.Evidence = append(t.Evidence, query.Evidence{Events: count(i), Sources: []string{"bastion"}, First: p.Range.From, Last: p.Range.From})
+	}
+	return t
+}
+
+// Cửa sổ quá trần dòng thì bỏ riêng nó và ghi khoảng hở; cửa sổ quá trần nhóm thì vẫn ra cảnh báo
+// cho các nhóm giữ được và ghi khoảng hở. Cả hai không chặn mốc (INV-10).
+func TestRule_Evaluate_Limits_INV10(t *testing.T) {
+	t.Parallel()
+	mark, now := at(9, 1, 5), at(9, 2, 5)
+	events := &fakeEvents{clock: func() time.Time { return now }, events: []fakeEvent{
+		{at: at(8, 54, 0), ingest: at(9, 0, 0)}, {at: at(9, 1, 0), ingest: at(9, 1, 30)},
+	}}
+	events.aggregate = func(p query.AggPlan) (query.Table, bool, error) {
+		if p.Range.From.Equal(at(8, 50, 0)) {
+			return query.Table{}, false, &query.LimitError{Limit: query.LimitRows}
+		}
+		return groups(p, 100_001, func(i int) uint64 {
+			if i < 3 {
+				return 5
+			}
+			return 1
+		}), true, nil
+	}
+	got, err := detect.NewEvaluator(events).Evaluate(t.Context(), bruteForce(t), mark, now)
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	gap := func(window time.Time, reason string) detect.Gap {
+		return detect.Gap{RuleID: "do-mat-khau", Kind: "event_window", Reason: reason, From: window, To: window.Add(5 * time.Minute)}
+	}
+	want := []detect.Gap{gap(at(8, 50, 0), "limit"), gap(at(9, 0, 0), "too_many_groups")}
+	if diff := cmp.Diff(want, got.Gaps); diff != "" {
+		t.Errorf("khoảng hở (-muốn +nhận):\n%s", diff)
+	}
+	if len(got.Firings) != 3 || !got.Limited || !got.CoveredUntil.Equal(now) {
+		t.Errorf("%d cảnh báo, limited %v, mốc %v; muốn 3 cảnh báo, limited, mốc tới %v",
+			len(got.Firings), got.Limited, got.CoveredUntil, now)
+	}
+}
+
+// TestRule_TooManyResults_T43: ngập log để một lần chạy ra hơn 2.000 cảnh báo thì 2.000 nhóm đếm lớn
+// nhất được giữ, và mỗi cửa sổ bị bớt có một khoảng hở.
+func TestRule_TooManyResults_T43(t *testing.T) {
+	t.Parallel()
+	mark, now := at(9, 1, 5), at(9, 2, 5)
+	events := &fakeEvents{clock: func() time.Time { return now }, events: []fakeEvent{
+		{at: at(8, 54, 0), ingest: at(9, 0, 0)}, {at: at(9, 1, 0), ingest: at(9, 1, 30)},
+	}}
+	// Cửa sổ 08:50 có 1.500 nhóm đếm 3; cửa sổ 09:00 có 1.000 nhóm, 10 nhóm đầu đếm 50, còn lại 2.
+	events.aggregate = func(p query.AggPlan) (query.Table, bool, error) {
+		if p.Range.From.Equal(at(8, 50, 0)) {
+			return groups(p, 1500, func(int) uint64 { return 3 }), true, nil
+		}
+		return groups(p, 1000, func(i int) uint64 {
+			if i < 10 {
+				return 50
+			}
+			return 2
+		}), true, nil
+	}
+	got, err := detect.NewEvaluator(events).Evaluate(t.Context(), bruteForce(t), mark, now)
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	counts := map[int64]int{}
+	for _, f := range got.Firings {
+		counts[f.EventCount]++
+	}
+	if diff := cmp.Diff(map[int64]int{50: 10, 3: 1500, 2: 490}, counts); diff != "" {
+		t.Errorf("số cảnh báo theo số đếm (-muốn +nhận):\n%s", diff)
+	}
+	want := []detect.Gap{{
+		RuleID: "do-mat-khau", Kind: "event_window", Reason: "too_many_results", From: at(9, 0, 0), To: at(9, 5, 0),
+	}}
+	if diff := cmp.Diff(want, got.Gaps); diff != "" {
+		t.Errorf("khoảng hở (-muốn +nhận):\n%s", diff)
+	}
 }
