@@ -56,11 +56,11 @@ var (
 
 // Source là một nguồn log.
 type Source struct {
-	ID           string // tên, không đổi được sau khi tạo vì nằm trong event_id
-	Parser       string // tên parser gán cho nguồn
-	Timezone     string // tên IANA như "UTC" hay "Asia/Ho_Chi_Minh", cho log không ghi múi giờ
-	StorageClass int    // lớp thời hạn, 0 tới 7
-	CreatedAt    time.Time
+	ID           string    `json:"id"`            // tên, không đổi được sau khi tạo vì nằm trong event_id
+	Parser       string    `json:"parser"`        // tên parser gán cho nguồn
+	Timezone     string    `json:"timezone"`      // tên IANA như "UTC" hay "Asia/Ho_Chi_Minh", cho log không ghi múi giờ
+	StorageClass int       `json:"storage_class"` // lớp thời hạn, 0 tới 7
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // Change là phần cần sửa của một nguồn. Trường nil là giữ nguyên, khác với giá trị zero: lớp thời
@@ -189,10 +189,24 @@ func (s *Store) check(parser, timezone *string, class *int) error {
 //
 // Câu tăng số đứng đầu để khoá dòng config_versions: lệnh ghi thứ hai chờ ở câu này tới khi lệnh
 // trước COMMIT, rồi mới đọc bảng.
-//
-// Viết tay thay cho pgx.BeginFunc để tách lỗi của COMMIT: chỉ ở bước đó mới có chuyện "không biết đã
-// ghi hay chưa", và nó được bọc bằng ErrCommitUnknown.
 func (s *Store) write(ctx context.Context, fn func(pgx.Tx) error) error {
+	return s.transact(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "UPDATE siem.config_versions SET version = version + 1 WHERE kind = 'sources'")
+		if err != nil {
+			return err
+		}
+		// Thiếu dòng này (bị xoá tay) thì ghi vẫn chạy nhưng không tiến trình nào biết: báo lỗi.
+		if tag.RowsAffected() != 1 {
+			return errors.New("siem.config_versions has no row for sources")
+		}
+		return fn(tx)
+	})
+}
+
+// transact chạy fn trong một giao dịch; fn lỗi thì huỷ. Viết tay thay cho pgx.BeginFunc để tách lỗi của
+// COMMIT: chỉ ở bước đó mới có chuyện "không biết đã ghi hay chưa", và nó được bọc bằng
+// ErrCommitUnknown.
+func (s *Store) transact(ctx context.Context, fn func(pgx.Tx) error) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -200,14 +214,6 @@ func (s *Store) write(ctx context.Context, fn func(pgx.Tx) error) error {
 	// Sau COMMIT thì Rollback không làm gì. Lỗi của nó không thêm được gì cho lỗi đang trả.
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	tag, err := tx.Exec(ctx, "UPDATE siem.config_versions SET version = version + 1 WHERE kind = 'sources'")
-	if err != nil {
-		return err
-	}
-	// Thiếu dòng này (bị xoá tay) thì ghi vẫn chạy nhưng không tiến trình nào biết: báo lỗi.
-	if tag.RowsAffected() != 1 {
-		return errors.New("siem.config_versions has no row for sources")
-	}
 	if err := fn(tx); err != nil {
 		return err
 	}

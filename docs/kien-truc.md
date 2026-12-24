@@ -146,8 +146,8 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | ------------- | ------------------------------------------------------------------------------------------------------------------ | ------------ |
 | `ids`       | Định danh tất định: `event_id`, khoá cảnh báo, token khối ghi                                           | có          |
 | `ingest`    | Cửa nhận HTTP và syslog, hạn mức, ghi Kafka                                                                   | có          |
-| `source`    | Nguồn và token trong PostgreSQL                                                                                  | có          |
-| `snapshot`  | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | mới (01)    |
+| `source`    | Nguồn, token, chứng chỉ trong PostgreSQL; đọc cả bảng cho bản chụp                                  | có          |
+| `snapshot`  | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | có          |
 | `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O                                               | có          |
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | mới (01)    |
@@ -196,8 +196,9 @@ flowchart TB
     APP --> AR[archive]
     APP --> API[api]
     APP --> ST[storage]
-    IN --> SN[snapshot]
-    NO --> SN
+    APP --> SN[snapshot]
+    APP --> SR[source]
+    SR --> SN
     NO --> EN[enrich]
     MA --> SN
     MA --> Q[query]
@@ -228,7 +229,7 @@ flowchart TB
 
 `platform` và `contract` dùng được ở mọi nơi nên không vẽ. Bảy luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20):
 
-1. `ingest` không import `pgx`, `source`, `storage`. Nó chỉ biết một interface "token này là nguồn nào". Đây là cách máy canh INV-15.
+1. `ingest` không import `pgx`, `source`, `snapshot`, `storage`. Nó chỉ biết một interface "token này là nguồn nào"; `app` nối bản chụp vào. `normalize` cũng vậy, và `snapshot` không import `pgx`. Đây là cách máy canh INV-15.
 2. Chỉ `storage/chquery` import thư viện ClickHouse; chỉ `platform/kafkax` import `franz-go`.
 3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại.
 4. `detect`, `api`, `reconcile`, `archive`, `sink` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào.

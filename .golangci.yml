@@ -115,6 +115,8 @@ linters:
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
               desc: "ingest không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+            - pkg: github.com/jackc/pgx
+              desc: "cửa nhận không nói chuyện với PostgreSQL, chỉ hỏi bản chụp qua interface của nó (F-20, INV-15)"
           allow:
             - github.com/duongbui234/siem-go/internal/ingest
             - github.com/duongbui234/siem-go/internal/ids
@@ -127,12 +129,25 @@ linters:
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
               desc: "Normalizer không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+            - pkg: github.com/jackc/pgx
+              desc: "Normalizer không nói chuyện với PostgreSQL, chỉ hỏi bản chụp qua interface của nó (INV-15)"
           allow:
             - github.com/duongbui234/siem-go/internal/normalize
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
             - github.com/duongbui234/siem-go/gen
+        snapshot:
+          files: ["**/internal/snapshot/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "bản chụp không biết bảng chứa gì: bên có dữ liệu đưa vào một Loader (ADR-0023)"
+            - pkg: github.com/jackc/pgx
+              desc: "bản chụp không biết nơi giữ bảng là PostgreSQL; 3B dùng lại cho parser và luật (F-20)"
+          allow:
+            - github.com/duongbui234/siem-go/internal/snapshot
+            - github.com/duongbui234/siem-go/internal/platform
         sink:
           files: ["**/internal/sink/**"]
           list-mode: lax

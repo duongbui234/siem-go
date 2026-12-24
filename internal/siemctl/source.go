@@ -19,8 +19,8 @@ import (
 
 // sourceCommand là một lệnh `siemctl source` đã phân tích xong, chưa chạm kho.
 type sourceCommand struct {
-	verb   string        // "create", "update" hay "list"
-	id     string        // tên nguồn; rỗng với list
+	verb   string        // "create", "update", "list" hay "confirm"
+	id     string        // tên nguồn; rỗng với list và confirm
 	change source.Change // các cờ người dùng đã gõ; cờ không gõ là nil
 }
 
@@ -33,7 +33,7 @@ func parseSourceCommand(args []string) (sourceCommand, error) {
 	cmd := sourceCommand{verb: args[0]}
 	rest := args[1:]
 	switch cmd.verb {
-	case "list":
+	case "list", "confirm":
 		if len(rest) > 0 {
 			return sourceCommand{}, fmt.Errorf("unexpected argument %q; %s", rest[0], usage)
 		}
@@ -137,6 +137,8 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 			return asUsage(err)
 		}
 		_, _ = fmt.Fprintf(errOut, "source %s updated\n", cmd.id)
+	case "confirm":
+		return confirmSources(ctx, store, errOut)
 	default: // "list": parseSourceCommand không nhận từ nào khác
 		sources, err := store.Sources(ctx)
 		if err != nil {
@@ -144,6 +146,21 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 		}
 		return printSources(out, sources)
 	}
+	return nil
+}
+
+// confirmSources chạy `siemctl source confirm`: chấp nhận bảng hiện tại dù nó nhỏ hơn nhiều bản tiến
+// trình đang giữ, và nói rõ đang chấp nhận bao nhiêu dòng.
+func confirmSources(ctx context.Context, store *source.Store, errOut io.Writer) error {
+	c, err := store.Confirm(ctx)
+	if err != nil {
+		if errors.Is(err, source.ErrCommitUnknown) {
+			_, _ = fmt.Fprintln(errOut, "warning: the connection was lost while confirming: run `siemctl source confirm` again")
+		}
+		return err
+	}
+	_, _ = fmt.Fprintf(errOut, "version %d confirmed: %d sources, %d identities; processes accept it within 10 seconds\n",
+		c.Version, c.Sources, c.Identities)
 	return nil
 }
 

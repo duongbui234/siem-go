@@ -41,11 +41,11 @@ const shortLen = 12
 
 // Identity là một dòng danh tính trong kho. Không có token ở đây: kho không giữ nó.
 type Identity struct {
-	Kind      Kind
-	Sum       [32]byte // SHA-256 của token hay của chứng chỉ (DER)
-	SourceID  string
-	CreatedAt time.Time
-	RevokedAt time.Time // zero là chưa thu hồi
+	Kind      Kind      `json:"kind"`
+	Sum       Hash      `json:"sha256"` // SHA-256 của token hay của chứng chỉ (DER)
+	SourceID  string    `json:"source_id"`
+	CreatedAt time.Time `json:"created_at"`
+	RevokedAt time.Time `json:"revoked_at,omitzero"` // zero là chưa thu hồi
 }
 
 // NewToken sinh token mới: "sgo_" và 32 byte ngẫu nhiên viết bằng base64url, 47 ký tự. 256 bit ngẫu
@@ -110,7 +110,7 @@ func scanIdentity(k Kind) pgx.RowToFunc[Identity] {
 			return Identity{}, err
 		}
 		// Bảng có CHECK độ dài 32, nên phép đổi từ slice sang mảng không panic.
-		id.Sum = [32]byte(sum)
+		id.Sum = Hash(sum)
 		if revoked != nil {
 			id.RevokedAt = *revoked
 		}

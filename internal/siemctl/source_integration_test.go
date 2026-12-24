@@ -84,6 +84,29 @@ func TestSourceCreate_ThenList(t *testing.T) {
 	}
 }
 
+// TestSourceConfirm: confirm ghi đúng phiên bản hiện tại là đã xác nhận, không tăng phiên bản, và in
+// số dòng đang được xác nhận để người vận hành thấy mình đang đồng ý điều gì.
+func TestSourceConfirm(t *testing.T) {
+	t.Parallel()
+	pg, env := identityEnv(t)
+	createToken(t, env, "bastion")
+	version := sourceVersion(t, pg)
+
+	stdout, stderr, err := ctl(t, env, "source", "confirm")
+	if err != nil {
+		t.Fatalf("source confirm: %v\n%s", err, stderr)
+	}
+	want := "version " + strconv.FormatInt(version, 10) + " confirmed: 1 sources, 1 identities"
+	if stdout != "" || !strings.Contains(stderr, want) {
+		t.Errorf("stdout = %q, stderr = %q; muốn stderr có %q", stdout, stderr, want)
+	}
+	var confirmed int64
+	err = connectPostgres(t, pg).QueryRow(t.Context(), "SELECT confirmed FROM siem.config_versions WHERE kind = 'sources'").Scan(&confirmed)
+	if err != nil || confirmed != version || sourceVersion(t, pg) != version {
+		t.Errorf("confirmed = %d, version = %d (%v), muốn cả hai là %d", confirmed, sourceVersion(t, pg), err, version)
+	}
+}
+
 // unchanged bắt lỗi nếu bảng nguồn hay số phiên bản đã khác mức rows và version: dùng sau một lệnh
 // bị từ chối để chắc nó không ghi gì.
 func unchanged(t *testing.T, pg logging.Secret, rows []string, version int64) {

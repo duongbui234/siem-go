@@ -48,6 +48,7 @@ const (
 	KeyTopicPrefix = "topic_prefix"
 	KeyNote        = "note"     // câu người vận hành cần biết về cách cài này
 	KeyEnvVars     = "env_vars" // tên biến môi trường, không bao giờ giá trị
+	KeySnapshot    = "snapshot" // tên bản chụp, ví dụ sources
 )
 
 const redacted = "[redacted]"

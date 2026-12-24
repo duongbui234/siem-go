@@ -35,6 +35,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl source create <name> -parser <parser> [-tz <timezone>] [-class <class>]
        siemctl source update <name> [-parser <parser>] [-tz <timezone>] [-class <class>]
        siemctl source list
+       siemctl source confirm
        siemctl source cert add <name> -file <pem>
        siemctl source cert list
        siemctl source cert revoke <id>

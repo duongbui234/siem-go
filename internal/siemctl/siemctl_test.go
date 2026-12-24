@@ -53,6 +53,7 @@ func TestRunUsageErrors(t *testing.T) {
 		{name: "lớp không phải số", args: []string{"source", "create", "web", "-parser", "sshd", "-class", "hot"}, want: `"hot"`},
 		{name: "thừa đối số sau cờ", args: []string{"source", "create", "web", "-parser", "sshd", "now"}, want: `"now"`},
 		{name: "list thừa đối số", args: []string{"source", "list", "web"}, want: `"web"`},
+		{name: "confirm thừa đối số", args: []string{"source", "confirm", "812"}, want: `"812"`},
 		{
 			name: "source thiếu DSN quản trị", args: []string{"source", "list"},
 			want: "missing environment variables: SIEM_POSTGRES_ADMIN_DSN",

@@ -98,7 +98,16 @@ func (s *Store) Sources(ctx context.Context) ([]Source, error)                  
 func (s *Store) AddIdentity(ctx context.Context, k Kind, sum [32]byte, id string) error // ErrUnknownSource, ErrExists, ErrTooMany
 func (s *Store) Identities(ctx context.Context, k Kind) ([]Identity, error)             // cả dòng đã thu hồi; xếp theo nguồn, lúc tạo
 func (s *Store) Revoke(ctx context.Context, k Kind, shortID string) (Identity, error)   // ErrBadID, ErrNotFound, ErrAmbiguous
-func (s *Store) Confirm(ctx context.Context) (Counts, error)
+func (s *Store) Confirm(ctx context.Context) (Counts, error)                            // phiên bản và số dòng được xác nhận
+
+// Table là thứ bản chụp giữ: nguồn theo tên, danh tính (cả đã thu hồi) theo mã băm, lớp thời hạn → số ngày.
+type Table struct {
+	StorageClasses map[int]int
+	Sources        map[string]Source
+	Identities     map[Hash]Identity // Hash là [32]byte, ghi JSON bằng hex
+}
+
+func NewLoader(db LoaderDB, log *slog.Logger) *Loader // hiện thực snapshot.Loader[Table], dùng role siem_app
 ```
 
 Lỗi giá trị bị từ chối là `ErrBadName`, `ErrUnknownParser`, `ErrBadTimezone`, `ErrUnknownClass`, và `ErrBadID` (mã danh tính không phải 12 tới 64 ký tự hex). Múi giờ `Local` và `localtime` cũng bị từ chối: chúng đổi theo máy đang chạy. Mọi hàm ghi trả thêm `ErrCommitUnknown` khi mất liên lạc đúng lúc `COMMIT`: không chắc đã ghi hay chưa. "Chắc chưa ghi" chỉ khi PostgreSQL trả lỗi mức `ERROR`, đổi `COMMIT` thành `ROLLBACK`, hay câu lệnh chưa rời máy.
@@ -149,13 +158,14 @@ type Loader[T any] interface {
 	Load(ctx context.Context) (T, Meta, error) // cả bảng, một giao dịch REPEATABLE READ chỉ đọc
 }
 
-// Config: Sizes trả số dòng từng phần, để canh "mất quá nửa". T ghi được bằng encoding/json.
+// Config: Sizes trả số dòng và trần của từng phần, để canh rỗng, vượt trần, mất quá nửa. T ghi được
+// bằng encoding/json.
 type Config[T any] struct {
 	Name    string // "sources": tên tệp và nhãn metric
 	Dir     string // state_dir
 	Install uuid.UUID
 	Loader  Loader[T]
-	Sizes   func(T) []Size // [{sources 40} {identities 55}]
+	Sizes   func(T) []Size // [{sources 40 10000} {identities 55 50000}]
 }
 
 func New[T any](cfg Config[T], log *slog.Logger, reg prometheus.Registerer) (*Holder[T], error)
@@ -189,7 +199,8 @@ Thu hồi có hiệu lực chậm nhất 5 + 4 = 9 giây khi PostgreSQL trả l�
 - **Tệp trên đĩa:** `state_dir/sources.snapshot`, quyền 0600. Dòng đầu là `siem-snapshot 1 <sha256 của phần sau>`, phần sau là JSON gồm mã bản cài, phiên bản, `checked_at` và cả bảng. Chỉ có mã băm. Ghi lại ở mỗi lần đọc trọn, tức ít nhất mỗi 60 giây, nên đĩa hỏng lộ ra trong một phút chứ không phải lúc khởi động lại.
 - **Lúc khởi động:** đọc tệp trước, rồi mới hỏi PostgreSQL. Tệp thiếu là bình thường. Tệp hỏng: bỏ qua, báo động, chờ PostgreSQL. `checked_at` nằm ở tương lai thì coi như rất cũ.
 - **Mã bản cài lệch** ở tệp, hoặc ở câu trả lời đầu tiên của PostgreSQL: tiến trình thoát, lỗi nêu hai mã. Lệch về sau: giữ bản cũ, báo động.
-- **Chưa có nguồn nào:** `Get` trả `ok = false`, `/readyz` 503, mọi yêu cầu nhận 503.
+- **Chưa có nguồn nào, hay chưa có token hoặc chứng chỉ nào:** `Get` trả `ok = false`, `/readyz` 503, mọi yêu cầu nhận 503.
+- **Tệp đọc lúc khởi động** cũng qua phép kiểm rỗng và vượt trần; không qua thì bỏ qua như tệp hỏng.
 - **`siemctl source confirm`** đặt `confirmed = version`. Bảng **rỗng** không bao giờ được nhận, kể cả khi đã xác nhận: không lệnh nào xoá nguồn, nên rỗng luôn là hỏng.
 - **Dòng sai do sửa tay** (múi giờ lạ): nguồn đó dùng UTC, báo động; không chặn cả bản chụp. Parser lạ thì đã có đường `no_parser`.
 - `Refresh` gộp mọi người đang chờ vào một lượt đọc.
