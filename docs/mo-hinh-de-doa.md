@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 25/12/2026:** thêm T-44 cùng mã dịch câu truy vấn sang ClickHouse (ticket 17).
+
 **Thay đổi 24/12/2026:** thêm T-42, T-43 theo [LLD 04](thiet-ke/04-truy-van-canh-bao-luat.md), duyệt ngày 25/12/2026.
 
 Đây là nguồn duy nhất cho mã `T-xx`. Mã giữ nguyên từ bản trước vì test trong mã đang dùng chúng; mã đã bỏ không dùng lại. Ticket nào chạm một biên dưới đây thì cập nhật tài liệu này trong cùng commit.
@@ -63,6 +65,7 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 | T-41 | R | B1 | Người viết được vào log (tên đăng nhập SSH) độn byte điều khiển để sự kiện phình quá trần Kafka, và dòng của họ biến khỏi kho: tìm kiếm và luật không thấy | Sự kiện quá 900.000 byte thành Base Event `too_big` giữ nguyên dòng gốc, vẫn vào kho; dòng quá 256 KiB bị cắt, có cờ và cỡ gốc. Cái còn lại: sự kiện `too_big` không có trường phân tích, nên luật lọc theo tên đăng nhập không khớp nó | `TestNormalize_OversizedEvent_INV04`, `TestNormalizer_OversizedEventKeepsPartitionGoing_INV04` | Giai đoạn 1 |
 | T-42 | T, S | B1 → người vận hành | Giá trị trong log (tên đăng nhập, dòng gốc) chứa mã điều khiển terminal: in ra là giấu dòng, giả dòng khác, hay đổi tiêu đề cửa sổ của người trực | `siemctl` thoát mọi ký tự không in được ở mọi ô (LLD 04 mục 3.3); `reason` của cảnh báo viết giá trị chữ bằng `strconv.Quote`. Cái còn lại: JSON của API giữ nguyên giá trị, gồm ký tự C1, cho client xử lý | `TestSiemctlQuery_ControlChars_T42` | Giai đoạn 1 |
 | T-43 | R, D | B1 | Ngập log để một luật vượt trần (hơn 2.000 cảnh báo, hơn 100.000 nhóm, câu quá 30 giây), rồi nấp trong phần bị bỏ hay làm luật bị ngắt | Phần bị bỏ thành khoảng hở ghi trong bảng, có metric; giữ nhóm đếm lớn nhất; quá hạn thì giữ mốc trước khi ngắt, và luật bị ngắt là một metric báo động. Cái còn lại: kẻ tấn công ít sự kiện có thể bị đẩy khỏi 2.000 nhóm lớn nhất; khoảng hở nói có chuyện đó, không nói ai | `TestRule_TooManyResults_T43` | Giai đoạn 1 |
+| T-44 | T, I, E | B2, B4 → B3 | Hằng trong câu truy vấn hay trong tệp luật đổi câu SQL gửi ClickHouse (tiêm SQL), hay đổi nghĩa của nó mà không lỗi | Mọi hằng là tham số phía máy chủ, chỉ đặt được qua `chquery.Params` và đã thoát; tên cột lấy từ bảng cố định, không bao giờ từ chữ của câu; tài khoản đọc `readonly=2` | `TestFilter_ParamEscaping_INV08`, `TestCondition_INV08` | Giai đoạn 1 |
 
 Đã bỏ cùng phạm vi cũ: T-02, T-14, T-15, T-18, T-20 (đều về nhiều tenant hoặc collector từ xa), T-06 (xuất dữ liệu; xem lại ở giai đoạn 3).
 

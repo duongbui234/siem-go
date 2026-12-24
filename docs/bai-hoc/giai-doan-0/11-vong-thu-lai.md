@@ -106,7 +106,7 @@ Vòng ghi ở `internal/sink/writer/writer.go` còn thêm `jitter` (chờ ngẫu
 
 ## 4. Vì sao không làm cách khác
 
-**Kho chưa trả lời thì thoát, để Compose hay systemd khởi động lại.** Ít mã hơn. Nhưng sau mất điện, mọi thứ cùng khởi động và ClickHouse thường sẵn sàng sau cùng: `event-sink` sẽ chết đi sống lại liên tục, log đầy lỗi giả, và mỗi lần lại rời rồi vào nhóm Kafka. Chỉ lỗi **không** tạm thời (sai mật khẩu) mới đáng thoát, vì chờ không sửa được nó.
+**Kho chưa trả lời thì thoát, để Compose hay systemd khởi động lại.** Ít mã hơn. Nhưng sau mất điện, mọi thứ cùng khởi động và ClickHouse thường sẵn sàng sau cùng: `event-sink` sẽ chết đi sống lại liên tục, log đầy lỗi giả, và mỗi lần lại rời rồi vào nhóm Kafka. Chỉ lỗi **không** tạm thời (câu hỏi sai, lược đồ lạ) mới đáng thoát, vì chờ không sửa được nó. Sai mật khẩu kho từng bị xếp vào loại này; từ ticket 17 của giai đoạn 1 nó là tạm thời, vì người trực sửa được ở máy chủ mà không phải khởi động lại gì.
 
 **Không kiểm gì, để INSERT đầu tiên tự lỗi.** Nhầm database thì INSERT đúng là lỗi. Nhưng gắn nhầm ổ của bản cài khác thì INSERT **thành công**, dữ liệu hai tổ chức trộn vào nhau. Thiếu fsync cũng thành công, cho tới lần mất điện đầu tiên.
 

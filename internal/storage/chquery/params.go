@@ -1,0 +1,40 @@
+package chquery
+
+import (
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Params là giá trị của các tham số {name:Type} trong một câu. Chỉ đặt được qua các phương thức
+// dưới, nên mọi chuỗi đều đã thoát theo cú pháp TabSeparated mà máy chủ đọc: không có đường gửi
+// chuỗi thô (LLD 04 mục 3.2). Giá trị zero dùng được. Không an toàn khi ghi đồng thời.
+type Params struct{ values map[string]string }
+
+// stringEscaper đổi những byte mà máy chủ đọc theo nghĩa khác trong giá trị tham số. Gửi thô thì
+// "a\b" đổi nghĩa mà không lỗi, còn tab và xuống dòng làm câu lỗi 457. Đúng năm byte mà
+// clickhouse-go thoát khi tự gắn tham số; ta truyền thẳng map nên phải tự làm.
+var stringEscaper = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`, "\r", `\r`, "\x00", `\0`)
+
+// set ghi một giá trị đã ở dạng văn bản của máy chủ.
+func (p *Params) set(name, value string) {
+	if p.values == nil {
+		p.values = make(map[string]string)
+	}
+	p.values[name] = value
+}
+
+// String đặt tham số kiểu String (hay FixedString). Mọi byte của value đến máy chủ nguyên vẹn.
+func (p *Params) String(name, value string) { p.set(name, stringEscaper.Replace(value)) }
+
+// Uint đặt tham số kiểu số nguyên không âm.
+func (p *Params) Uint(name string, v uint64) { p.set(name, strconv.FormatUint(v, 10)) }
+
+// Float đặt tham số kiểu Float64, viết đủ chữ số để đọc lại đúng giá trị.
+func (p *Params) Float(name string, v float64) { p.set(name, strconv.FormatFloat(v, 'f', -1, 64)) }
+
+// Time đặt tham số kiểu DateTime64(3, 'UTC'). Phần lẻ dưới mili giây bị cắt, nên người gọi phải
+// làm tròn mốc trước (query.Run làm vậy).
+func (p *Params) Time(name string, t time.Time) {
+	p.set(name, t.UTC().Format("2006-01-02 15:04:05.000"))
+}

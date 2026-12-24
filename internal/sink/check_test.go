@@ -59,11 +59,12 @@ func TestCheckStore_BacksOffAndStops(t *testing.T) {
 	})
 }
 
-// Lỗi không tạm thời (sai mật khẩu, câu hỏi sai) thì hỏi một lần rồi thoát: chờ không sửa được nó.
+// Lỗi không tạm thời (câu hỏi sai, lược đồ lạ) thì hỏi một lần rồi thoát: chờ không sửa được nó. Sai
+// mật khẩu không thuộc loại này: chquery xếp nó là tạm thời.
 func TestCheckStore_PermanentErrorExits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		denied := errors.New("authentication failed")
+		denied := errors.New("unknown column")
 		calls := 0
 		err := checker().checkStore(t.Context(), func(context.Context, string) (chquery.StoreInfo, error) {
 			calls++

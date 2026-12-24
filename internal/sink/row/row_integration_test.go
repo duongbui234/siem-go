@@ -102,7 +102,9 @@ func TestColumns_RoundTrip(t *testing.T) {
 		}
 		sql := "SELECT [" + strings.Join(exprs, ", ") + "] FROM events WHERE event_id = {id:String}"
 		got := map[string]string{}
-		for n, v := range one(t, search, sql, chquery.Params{"id": id}) {
+		var params chquery.Params
+		params.String("id", id)
+		for n, v := range one(t, search, sql, &params) {
 			got[names[n]] = v
 		}
 		wantRow := map[string]string{}
@@ -116,7 +118,7 @@ func TestColumns_RoundTrip(t *testing.T) {
 }
 
 // one trả mảng chuỗi ở cột duy nhất của dòng duy nhất.
-func one(t *testing.T, c *chquery.Client, sql string, p chquery.Params) []string {
+func one(t *testing.T, c *chquery.Client, sql string, p *chquery.Params) []string {
 	t.Helper()
 	rows, err := c.Query(t.Context(), sql, p)
 	if err != nil {

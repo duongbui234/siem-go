@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 17):** câu quét bỏ trần `max_result_rows` của hồ sơ; thoát thêm CR và NUL (mục 3.2).
+
 **Thay đổi 25/12/2026 (ticket 16):** nói rõ `Row`, `ScanPlan.Fields` và việc làm tròn khoảng thời gian (mục 3.1); danh sách cột của câu quét theo `Fields` (mục 3.2).
 
 **Thay đổi 25/12/2026 (ticket 15):** chữ trần được mở đầu bằng `:`, vì bảng ngữ nghĩa mục 3.1 vốn viết `::ffff:45.9.1.2` không ngoặc.
@@ -233,7 +235,7 @@ Nằm trong `internal/storage` (import `query`). Mỗi nút của cây cho ra ha
 | `AND` | các nhánh đẩy được | đúng hẳn khi mọi nhánh đúng hẳn |
 | `OR` | chỉ khi **mọi** nhánh đẩy được | đúng hẳn khi mọi nhánh đúng hẳn |
 
-**Mọi hằng là tham số phía máy chủ, và tham số chuỗi phải thoát trước khi gửi:** `\` thành `\\`, tab thành `\t`, xuống dòng thành `\n`. ClickHouse đọc `{p:String}` theo cú pháp `TabSeparated`; gửi thô thì `a\b` đổi nghĩa mà không lỗi ([báo cáo mục 3](../nghien-cuu/2026-12-24-do-khi-viet-lld-04.md#3-tham-số-chuỗi-của-clickhouse-phải-thoát)). Hàm thoát nằm ở `storage/chquery` và là đường duy nhất tạo tham số chuỗi.
+**Mọi hằng là tham số phía máy chủ, và tham số chuỗi phải thoát trước khi gửi:** `\` thành `\\`, tab thành `\t`, xuống dòng thành `\n`, CR thành `\r`, NUL thành `\0`. ClickHouse đọc `{p:String}` theo cú pháp `TabSeparated`; gửi thô thì `a\b` đổi nghĩa mà không lỗi ([báo cáo mục 3](../nghien-cuu/2026-12-24-do-khi-viet-lld-04.md#3-tham-số-chuỗi-của-clickhouse-phải-thoát)). Hàm thoát nằm ở `storage/chquery` và là đường duy nhất tạo tham số chuỗi: `chquery.Params` không còn là map, chỉ đặt được qua các phương thức của nó.
 
 **Gom** chỉ khi cả bộ lọc đúng hẳn. Hai tầng, đã chạy:
 
@@ -263,6 +265,8 @@ ORDER BY time DESC, event_id DESC                           -- chỉ khi NewestF
 LIMIT 1 BY event_id
 LIMIT {max:UInt64}                                          -- chỉ khi bộ lọc ĐÚNG HẲN
 ```
+
+Câu quét đặt `SETTINGS max_result_rows = 0`: trần 200.000 của hồ sơ tài khoản đọc áp cả lên kết quả đi theo luồng, nên sẽ chặn đường Go trước trần 1.000.000 dòng của nó. Go tự đếm và huỷ câu; trần bộ nhớ và thời gian của máy chủ vẫn giữ.
 
 `LIMIT` trên một bộ lọc gần đúng sẽ cắt trước khi Go lọc, tức trả thiếu. Vì vậy lọc gần đúng thì không `LIMIT`: Go đọc theo dòng chảy, đủ số dòng thì huỷ câu; quá 1.000.000 dòng thì cờ "chưa đủ".
 

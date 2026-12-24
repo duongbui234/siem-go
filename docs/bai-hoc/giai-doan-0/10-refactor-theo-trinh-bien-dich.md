@@ -1,5 +1,7 @@
 # Bài 10: Đổi chữ ký ở gói dưới cùng rồi đi theo lỗi biên dịch
 
+> Từ ticket 17 của giai đoạn 1, `Params` không còn là `map[string]string` mà là struct chỉ đặt được qua phương thức ([bài 17 giai đoạn 1](../giai-doan-1/17-tham-so-phia-may-chu.md)). Chữ ký trong bài này là của lúc đó.
+
 ## 1. Ticket này làm gì
 
 Kho ClickHouse giờ có **một** bảng `siem.events` (trước đây là bảng Null, view, bảng local, bảng Distributed), nhân bản và fsync ngay cả khi một máy, với Keeper chạy ngay trong ClickHouse. Năm tài khoản còn hai: `siem_writer` chỉ ghi, `siem_reader` chỉ đọc. Đọc kho không còn tham số tenant.

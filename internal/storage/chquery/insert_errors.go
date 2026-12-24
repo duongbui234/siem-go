@@ -16,8 +16,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 )
 
-// serverClass xếp mã lỗi của ClickHouse mà INSERT nhận vào nhóm. Mã không có ở đây là Bug, tức
-// event-sink dừng; Transient thì giữ lô và thử lại (LLD 02 mục 3.9).
+// serverClass xếp mã lỗi của ClickHouse, của cả ghi lẫn đọc, vào nhóm. Mã không có ở đây là Bug, tức
+// target dừng; Transient thì giữ việc và thử lại (LLD 02 mục 3.9, LLD 04 mục 3.2).
 var serverClass = map[proto.Error]errclass.Class{
 	// Giá trị của một dòng: thử lại vô ích, phải tìm và tách dòng đó ra.
 	proto.ErrCannotParseText:                  errclass.Data,
@@ -39,6 +39,11 @@ var serverClass = map[proto.Error]errclass.Class{
 	proto.ErrCannotParseIpv4:                  errclass.Data,
 	proto.ErrCannotParseIpv6:                  errclass.Data,
 	proto.ErrUnknownElementOfEnum:             errclass.Data,
+
+	// Sai mật khẩu hay mất quyền là chuyện của vận hành, sửa ở máy chủ: dừng tiến trình chỉ thêm một
+	// thứ phải khởi động lại. Giữ lô, thử lại, và metric theo tên mã kêu cho người trực.
+	proto.ErrAuthenticationFailed: errclass.Transient,
+	proto.ErrAccessDenied:         errclass.Transient,
 
 	// Máy chủ hoặc đường mạng đang yếu: giữ lô, thử lại.
 	proto.ErrUnexpectedEndOfFile:        errclass.Transient,
@@ -81,13 +86,21 @@ var serverClass = map[proto.Error]errclass.Class{
 	proto.ErrPocoException:                     errclass.Transient,
 }
 
-// insertError đổi lỗi của clickhouse-go khi mở lô hoặc gửi lô thành *Error.
-func insertError(err error) error {
+// clientError đổi lỗi của clickhouse-go thành *Error: không mang thông điệp của máy chủ (nó có thể
+// chứa giá trị của dòng, T-17), và đã phân nhóm. nil ra nil.
+func clientError(err error) error {
+	if err == nil {
+		return nil
+	}
 	if ex, ok := errors.AsType[*clickhouse.Exception](err); ok {
 		return serverError(ex.Code)
 	}
+	// Lỗi Scan là kiểu Go không hợp kiểu cột: lỗi lập trình, đọc lại vẫn thế.
+	if op, ok := errors.AsType[*clickhouse.OpError](err); ok && op.ColumnName != "" {
+		return &Error{class: errclass.Bug, text: "driver could not scan column " + op.ColumnName}
+	}
 	if driverBug(err) {
-		return &Error{class: errclass.Bug, text: "driver rejected batch (" + reflect.TypeOf(err).String() + ")"}
+		return &Error{class: errclass.Bug, text: "driver rejected data (" + reflect.TypeOf(err).String() + ")"}
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
 		return &Error{class: errclass.Transient, kind: "timeout", text: "timeout: " + err.Error(), cause: err}

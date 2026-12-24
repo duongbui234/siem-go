@@ -69,6 +69,9 @@ func TestServerErrorClass(t *testing.T) {
 		{499, errclass.Transient, "s3_error"},
 		// Bảng đang được SYSTEM RESTART REPLICA dựng lại, như trong runbook mất dữ liệu Keeper.
 		{60, errclass.Transient, "unknown_table"},
+		// Sai mật khẩu, mất quyền: vận hành sửa ở máy chủ, tiến trình không được dừng (nano 1).
+		{497, errclass.Transient, "access_denied"},
+		{516, errclass.Transient, "authentication_failed"},
 		{667, errclass.Transient, "not_initialized"},
 		{733, errclass.Transient, "table_is_being_restarted"},
 		{745, errclass.Transient, "server_overloaded"},
@@ -81,14 +84,12 @@ func TestServerErrorClass(t *testing.T) {
 		{53, errclass.Bug, "other"},
 		{62, errclass.Bug, "other"},
 		{452, errclass.Bug, "other"},
-		{497, errclass.Bug, "other"},
-		{516, errclass.Bug, "other"},
 		{99999, errclass.Bug, "other"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.kind, func(t *testing.T) {
 			t.Parallel()
-			err := chquery.InsertError(&clickhouse.Exception{Code: tt.code, Message: "row (acme, s3cret)"})
+			err := chquery.ClientError(&clickhouse.Exception{Code: tt.code, Message: "row (acme, s3cret)"})
 			var che *chquery.Error
 			if !errors.As(err, &che) {
 				t.Fatalf("mã %d ra %T, muốn *chquery.Error", tt.code, err)
@@ -103,10 +104,24 @@ func TestServerErrorClass(t *testing.T) {
 	}
 }
 
+// Trần nào của máy chủ bị chạm: storage dựng query.LimitError từ đây (LLD 04 mục 3.2).
+func TestServerError_Limit_INV10(t *testing.T) {
+	t.Parallel()
+	for code, want := range map[int32]chquery.Limit{
+		158: chquery.LimitRows, 396: chquery.LimitRows, 159: chquery.LimitTime, 241: chquery.LimitMemory,
+		60: chquery.LimitNone, 516: chquery.LimitNone, 47: chquery.LimitNone,
+	} {
+		var che *chquery.Error
+		if err := chquery.ClientError(&clickhouse.Exception{Code: code}); !errors.As(err, &che) || che.Limit() != want {
+			t.Errorf("mã %d: Limit = %v, muốn %v", code, che.Limit(), want)
+		}
+	}
+}
+
 // Thông điệp của máy chủ có thể chứa giá trị của dòng (T-17): lỗi chỉ mang tên và mã.
 func TestServerErrorHidesMessage_T17(t *testing.T) {
 	t.Parallel()
-	err := chquery.InsertError(&clickhouse.Exception{Code: 469, Name: "DB::Exception", Message: "Constraint violated at row 1. Expression: (user_name = 's3cret')"})
+	err := chquery.ClientError(&clickhouse.Exception{Code: 469, Name: "DB::Exception", Message: "Constraint violated at row 1. Expression: (user_name = 's3cret')"})
 	if got, want := err.Error(), "clickhouse: VIOLATED_CONSTRAINT (469)"; got != want {
 		t.Errorf("lỗi = %q, muốn %q", got, want)
 	}

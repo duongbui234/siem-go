@@ -18,16 +18,19 @@ ALTER SETTINGS PROFILE siem_writer SETTINGS
     max_execution_time = 30 CONST;
 
 -- Đọc. readonly = 2 cho phép đặt setting của phiên mà không đổi được chính readonly. Người đọc xin
--- được tới 60 giây cho một câu nặng, không bỏ trần được. Ba trần còn lại chặn một câu đọc ăn hết
--- máy đang phải nhận log.
+-- được tới 60 giây cho một câu nặng, không bỏ trần được. Bộ nhớ và số dòng đọc chặn một câu ăn hết
+-- máy đang phải nhận log; quá 2 GB thì phép gom tràn ra đĩa thay vì chết, mà số đếm vẫn đúng.
+-- max_result_rows: kết quả quá trần thì lỗi, không cắt im lặng (ca gom trả tối đa 100.001 nhóm).
+-- Câu quét của bộ tính bằng Go tự bỏ trần này, vì Go đếm dòng nó đọc và huỷ câu khi đủ.
 CREATE SETTINGS PROFILE IF NOT EXISTS siem_reader;
 ALTER SETTINGS PROFILE siem_reader SETTINGS
     readonly = 2 CONST,
     max_execution_time = 30 MIN 1 MAX 60,
     max_rows_to_read = 2000000000,
-    max_memory_usage = 8000000000,
-    max_result_rows = 100000,
-    result_overflow_mode = 'break';
+    max_memory_usage = 4000000000,
+    max_bytes_before_external_group_by = 2000000000,
+    max_result_rows = 200000,
+    result_overflow_mode = 'throw';
 
 CREATE USER IF NOT EXISTS siem_writer IDENTIFIED WITH sha256_hash BY '${siem_writer_sha256}' SETTINGS PROFILE siem_writer;
 ALTER USER siem_writer IDENTIFIED WITH sha256_hash BY '${siem_writer_sha256}' SETTINGS PROFILE siem_writer;

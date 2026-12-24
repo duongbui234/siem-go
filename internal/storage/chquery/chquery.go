@@ -9,7 +9,6 @@ package chquery
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -28,10 +27,6 @@ type Config struct {
 	Username string         // siem_writer hay siem_reader (LLD 02 mục 4.1)
 	Password logging.Secret // không bao giờ in ra
 }
-
-// Params là giá trị của các tham số {name:Type} trong SQL, ở dạng văn bản ClickHouse
-// (ví dụ DateTime64 là "2026-12-13 08:00:00.000").
-type Params map[string]string
 
 // Rows là kết quả của Query. Là interface của chquery để gói gọi không phải import clickhouse-go.
 type Rows interface {
@@ -56,15 +51,35 @@ func Open(ctx context.Context, cfg Config) (*Client, error) {
 	return &Client{conn: conn}, nil
 }
 
-// Query chạy một câu SQL đọc. Mọi giá trị đi qua tham số {name:Type} trong p, do máy chủ gắn vào;
-// ctx huỷ thì câu đang chạy bị huỷ. Người gọi đóng Rows.
-func (c *Client) Query(ctx context.Context, sql string, p Params) (Rows, error) {
-	rows, err := c.conn.Query(clickhouse.Context(ctx, clickhouse.WithParameters(clickhouse.Parameters(p))), sql)
-	if err != nil {
-		return nil, fmt.Errorf("clickhouse query: %w", err)
+// Query chạy một câu SQL đọc. Mọi giá trị đi qua tham số {name:Type} trong p (nil: không có tham
+// số), do máy chủ gắn vào; ctx huỷ thì câu đang chạy bị huỷ. Người gọi đóng Rows. Lỗi, kể cả lỗi của
+// Rows, là *Error đã phân nhóm và không mang giá trị của dòng nào.
+func (c *Client) Query(ctx context.Context, sql string, p *Params) (Rows, error) {
+	var values clickhouse.Parameters
+	if p != nil {
+		values = p.values
 	}
-	return rows, nil
+	rows, err := c.conn.Query(clickhouse.Context(ctx, clickhouse.WithParameters(values)), sql)
+	if err != nil {
+		return nil, clientError(err)
+	}
+	return result{rows}, nil
 }
+
+// result bọc Rows của driver để mọi lỗi đi ra đều đã phân nhóm.
+type result struct{ rows driver.Rows }
+
+// Next đọc dòng kế; false khi hết hay lỗi, hỏi Err để phân biệt.
+func (r result) Next() bool { return r.rows.Next() }
+
+// Scan chép dòng hiện tại vào dest.
+func (r result) Scan(dest ...any) error { return clientError(r.rows.Scan(dest...)) }
+
+// Err trả lỗi đã làm Next dừng.
+func (r result) Err() error { return clientError(r.rows.Err()) }
+
+// Close trả kết nối. Huỷ ctx của câu trước khi Close thì phần chưa đọc bị bỏ thay vì đọc cho hết.
+func (r result) Close() error { return clientError(r.rows.Close()) }
 
 // Close đóng pool kết nối.
 func (c *Client) Close() error { return c.conn.Close() }

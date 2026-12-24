@@ -227,8 +227,9 @@ func TestInsert_ServerErrors(t *testing.T) {
 		{"bảng không có", writerConfig(db), "nope", rows(1, "root", 0), errclass.Transient, 60},
 		{"cột không có", writerConfig(db), "events", []chquery.Column{{Name: "nope", Values: []string{"x"}}}, errclass.Bug, 16},
 		{"kiểu Go sai", writerConfig(db), "events", []chquery.Column{{Name: "time", Values: []uint8{1}}}, errclass.Bug, 0},
-		{"sai mật khẩu", wrongPassword, "events", rows(1, "root", 0), errclass.Bug, 516},
-		{"tài khoản không có quyền ghi", readOnly, "events", rows(1, "root", 0), errclass.Bug, 497},
+		// Hai lỗi cấu hình mà vận hành sửa được ở máy chủ: giữ lô, không dừng.
+		{"sai mật khẩu", wrongPassword, "events", rows(1, "root", 0), errclass.Transient, 516},
+		{"tài khoản không có quyền ghi", readOnly, "events", rows(1, "root", 0), errclass.Transient, 497},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

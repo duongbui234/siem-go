@@ -1,0 +1,105 @@
+package storage
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/duongbui234/siem-go/internal/query"
+)
+
+// mustCompile biên dịch một câu của test.
+func mustCompile(t *testing.T, src string) *query.Plan {
+	t.Helper()
+	p, err := query.Compile(src)
+	if err != nil {
+		t.Fatalf("Compile(%q): %v", src, err)
+	}
+	return p
+}
+
+// Bảng ở LLD 04 mục 3.2: mỗi nút cho SQL gì, đúng hẳn hay gần đúng. Sai ở đây là trả thiếu (một
+// NOT quanh nút gần đúng) hay LIMIT cắt trước khi Go lọc (INV-08).
+func TestCondition_INV08(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		src, sql string
+		exact    bool
+	}{
+		{"*", "", true},
+		{"user.name=Root", "lower(user_name) = lower({p0:String})", true},
+		{`user.name=""`, "lower(user_name) = lower({p0:String})", true},
+		{"user.name!=root", "NOT (lower(user_name) = lower({p0:String}))", true},
+		// Hằng là số: "007" phải khớp "7", mà so chữ thì không.
+		{"user.name=7", "", false},
+		{"user.name!=7", "", false},
+		{"user.name>7", "", false},
+		{"class_uid=3002", "class_uid = {p0:Float64}", true},
+		{"class_uid!=3002", "NOT (class_uid = {p0:Float64})", true},
+		{"severity_id>=4", "severity_id >= {p0:Float64}", true},
+		// Cổng và original_size: 0 là thiếu, không được khớp phép so số nào.
+		{"src_endpoint.port<1024", "(src_port != 0 AND src_port < {p0:Float64})", true},
+		{"dst_endpoint.port=22", "(dst_port != 0 AND dst_port = {p0:Float64})", true},
+		{"original_size>100", "(original_size != 0 AND original_size > {p0:Float64})", true},
+		{`src_endpoint.port=""`, "src_port = 0", true},
+		{`original_size!=""`, "NOT (original_size = 0)", true},
+		{"src_endpoint.ip=45.9.1.2", "src_ip = toIPv6({p0:String})", true},
+		{`dst_endpoint.ip=""`, "dst_ip = toIPv6('::')", true},
+		{"event_id=000000000000000000000000000000ab", "event_id = unhex({p0:String})", true},
+		{"NOT status_id=2", "NOT (status_id = {p0:Float64})", true},
+		// Phủ định của "thừa" là "thiếu": NOT quanh nút gần đúng không đẩy gì.
+		{"NOT user.name=7", "", false},
+		{"NOT (status_id=2 user.name=7)", "", false},
+		{"class_uid=1 status_id=2", "(class_uid = {p0:Float64} AND status_id = {p1:Float64})", true},
+		{"class_uid=1 user.name=7", "(class_uid = {p0:Float64})", false},
+		{"user.name=7 user.name=8", "", false},
+		{"class_uid=1 OR status_id=2", "(class_uid = {p0:Float64} OR status_id = {p1:Float64})", true},
+		// OR chỉ đẩy khi mọi nhánh đẩy được: bỏ một nhánh là trả thiếu.
+		{"class_uid=1 OR user.name=7", "", false},
+		{"status_id=1 (class_uid=1 OR user.name=7)", "(status_id = {p0:Float64})", false},
+		// Nhánh đẩy được một phần vẫn là tập thừa, nên OR của nó vẫn đẩy được.
+		{"(class_uid=1 user.name=7) OR status_id=2", "((class_uid = {p0:Float64}) OR status_id = {p1:Float64})", false},
+	} {
+		var tr translator
+		sql, exact := tr.condition(mustCompile(t, tc.src).Filter)
+		if sql != tc.sql || exact != tc.exact {
+			t.Errorf("condition(%q) = %q, %v; muốn %q, %v", tc.src, sql, exact, tc.sql, tc.exact)
+		}
+	}
+}
+
+// Mỗi trường của ngôn ngữ truy vấn phải có cột: thiếu một dòng là câu trên trường đó chạy vào SQL
+// hỏng, chỉ thấy lúc người dùng gõ.
+func TestColumns_EveryField(t *testing.T) {
+	t.Parallel()
+	for _, f := range query.Fields() {
+		if columns[f] == "" {
+			t.Errorf("trường %s không có cột", f)
+		}
+	}
+}
+
+// LIMIT chỉ khi bộ lọc đúng hẳn; không thì cắt trước khi Go lọc là trả thiếu (INV-08).
+func TestScanSQL_LimitOnlyWhenExact_INV08(t *testing.T) {
+	t.Parallel()
+	from := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	plan := func(src string, newest bool) query.ScanPlan {
+		return query.ScanPlan{
+			Filter: mustCompile(t, src).Filter, Range: query.TimeRange{From: from, To: from.Add(time.Hour)},
+			Fields: []query.Field{query.FieldSrcPort, query.FieldSrcIP, query.FieldUserName, query.FieldEventID}, NewestFirst: newest, Max: 101,
+		}
+	}
+	sql, _ := scanSQL(plan("status_id=2", true))
+	want := "SELECT time, toUInt64(src_port), src_ip, user_name, lower(hex(event_id)) FROM events" +
+		" WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')} AND status_id = {p0:Float64}" +
+		" ORDER BY time DESC, event_id DESC LIMIT 1 BY event_id LIMIT {max:UInt64} SETTINGS max_result_rows = 0"
+	if diff := cmp.Diff(want, sql); diff != "" {
+		t.Errorf("SQL (-muốn +được):\n%s", diff)
+	}
+	sql, _ = scanSQL(plan("user.name=7", false))
+	if strings.Contains(sql, "{max") || strings.Contains(sql, "ORDER BY") || !strings.Contains(sql, "LIMIT 1 BY event_id") {
+		t.Errorf("lọc gần đúng, không cần thứ tự: %s", sql)
+	}
+}

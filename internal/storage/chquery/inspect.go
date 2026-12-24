@@ -38,7 +38,7 @@ func (i *Inserter) Inspect(ctx context.Context, table string) (StoreInfo, error)
 	for _, s := range ids {
 		id, err := uuid.Parse(s)
 		if err != nil {
-			return out, insertError(err)
+			return out, clientError(err)
 		}
 		out.Installs = append(out.Installs, id)
 	}
@@ -49,19 +49,19 @@ func (i *Inserter) Inspect(ctx context.Context, table string) (StoreInfo, error)
 func (i *Inserter) strings(ctx context.Context, sql string) ([]string, error) {
 	rows, err := i.conn.Query(ctx, sql)
 	if err != nil {
-		return nil, insertError(err)
+		return nil, clientError(err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var s string
 		if err := rows.Scan(&s); err != nil {
-			return nil, insertError(err)
+			return nil, clientError(err)
 		}
 		out = append(out, s)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, insertError(err)
+		return nil, clientError(err)
 	}
 	return out, nil
 }

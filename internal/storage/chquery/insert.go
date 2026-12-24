@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
@@ -54,7 +55,7 @@ func (i *Inserter) Insert(ctx context.Context, table, dedupToken string, cols []
 	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"insert_deduplication_token": dedupToken}))
 	batch, err := i.conn.PrepareBatch(ctx, sql)
 	if err != nil {
-		return insertError(err)
+		return clientError(err)
 	}
 	for n, c := range cols {
 		if err := batch.Column(n).Append(c.Values); err != nil {
@@ -63,7 +64,7 @@ func (i *Inserter) Insert(ctx context.Context, table, dedupToken string, cols []
 		}
 	}
 	if err := batch.Send(); err != nil {
-		return insertError(err)
+		return clientError(err)
 	}
 	return nil
 }
@@ -98,7 +99,7 @@ func insertSQL(table, dedupToken string, cols []Column) (string, error) {
 	return "INSERT INTO " + table + " (" + strings.Join(names, ", ") + ")", nil
 }
 
-// Error là lỗi của Insert. Nó không bao giờ mang thông điệp của máy chủ: thông điệp loại
+// Error là lỗi của một lần gọi ClickHouse. Nó không bao giờ mang thông điệp của máy chủ: thông điệp loại
 // VIOLATED_CONSTRAINT chứa giá trị của dòng, tức nội dung log (T-17).
 type Error struct {
 	Code  int32  // mã lỗi ClickHouse; 0 khi lỗi ở phía client
@@ -119,6 +120,29 @@ func (e *Error) Unwrap() error { return e.cause }
 
 // Class trả nhóm lỗi cho errclass.Of (bảng ở LLD 06-5 mục 3.2).
 func (e *Error) Class() errclass.Class { return e.class }
+
+// Limit là trần của máy chủ mà một câu đọc chạm phải.
+type Limit uint8
+
+// Các trần. LimitNone: lỗi không phải do chạm trần.
+const (
+	LimitNone Limit = iota
+	LimitRows
+	LimitTime
+	LimitMemory
+)
+
+// Limit cho biết lỗi có phải do câu chạm một trần của hồ sơ tài khoản đọc hay không: chạy lại y câu
+// đó thì vẫn thế, người gọi phải thu hẹp câu.
+func (e *Error) Limit() Limit { return limits[proto.Error(e.Code)] }
+
+// limits là mã lỗi của từng trần (158, 396, 159, 241); mã ngoài bảng là LimitNone.
+var limits = map[proto.Error]Limit{
+	proto.ErrTooManyRows:         LimitRows,
+	proto.ErrTooManyRowsOrBytes:  LimitRows,
+	proto.ErrTimeoutExceeded:     LimitTime,
+	proto.ErrMemoryLimitExceeded: LimitMemory,
+}
 
 // Kind trả nhãn metric của lỗi: tên mã viết thường của bảng, "network", "timeout" hoặc "other".
 // Tập đóng, để nhãn không tăng theo mã lạ.
