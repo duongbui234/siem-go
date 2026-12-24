@@ -64,7 +64,7 @@ func sshBruteforce(start time.Time, rng *rand.Rand) []Record {
 		t = t.Add(time.Duration(300+rng.IntN(700)) * time.Millisecond) // t = 09:00:00, nếu rút 120 ⇒ 09:00:00.420
 		recs = append(recs, Record{
 			Time: t, Host: host, App: "sshd", PID: 1000 + rng.IntN(60000),
-			Facility: FacilityAuthPriv, Severity: SeverityNotice, Kind: KindSSHD, Scenario: name,
+			Facility: FacilityAuthPriv, Severity: SeverityNotice, Kind: KindSSHD, Scenario: name, SrcIP: attacker,
 			Message: fmt.Sprintf("Failed password for %s from %s port %d ssh2",
 				oneOf(rng, users), attacker, ephemeralPort(rng)),
 		})
@@ -74,7 +74,7 @@ func sshBruteforce(start time.Time, rng *rand.Rand) []Record {
 		t = t.Add(time.Second)
 		recs = append(recs, Record{
 			Time: t, Host: host, App: "sshd", PID: 1000 + rng.IntN(60000),
-			Facility: FacilityAuthPriv, Severity: SeverityInfo, Kind: KindSSHD, Scenario: name,
+			Facility: FacilityAuthPriv, Severity: SeverityInfo, Kind: KindSSHD, Scenario: name, SrcIP: attacker,
 			Message: fmt.Sprintf("Accepted password for deploy from %s port %d ssh2", attacker, ephemeralPort(rng)),
 		})
 	}
@@ -107,7 +107,7 @@ func portScan(start time.Time, rng *rand.Rand) []Record {
 			time: t, sigID: "200", name: "traffic denied", severity: 3, action: "deny",
 			src: attacker, spt: ephemeralPort(rng), dst: target, dpt: dpt, proto: "TCP",
 		})
-		r.Scenario = "port-scan"
+		r.Scenario, r.SrcIP = "port-scan", attacker
 		recs = append(recs, r) // lượt đầu: [] ⇒ [r], phần tử đầu mang Time = 09:00:00.030
 	}
 	return recs
@@ -154,7 +154,7 @@ func webAttack(start time.Time, rng *rand.Rand) []Record {
 		}
 		recs = append(recs, Record{
 			Time: t, Host: host, App: "nginx",
-			Facility: FacilityLocal7, Severity: SeverityInfo, Kind: KindNginx, Scenario: "web-attack",
+			Facility: FacilityLocal7, Severity: SeverityInfo, Kind: KindNginx, Scenario: "web-attack", SrcIP: attacker,
 			Message: nginxLine(t, attacker, "GET", oneOf(rng, payloads), status, bytes, "-", ua),
 		})
 	}

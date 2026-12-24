@@ -87,6 +87,11 @@ type Record struct {
 	// "lộ đáp án" cho detector); chỉ dùng để đối chiếu khi kiểm thử.
 	Scenario string
 
+	// SrcIP là IP của kẻ tấn công khi nó là bên mở kết nối, để tệp đáp án nói được luật phải
+	// chỉ ra IP nào. Rỗng ở bản ghi thường và ở kịch bản PowerShell (ở đó kẻ tấn công là đích).
+	// Như Scenario, trường này không được mã hoá thêm vào log gửi đi: IP chỉ nằm trong Message.
+	SrcIP string
+
 	// Message là nội dung log đúng như ứng dụng viết ra: dòng sshd, dòng access
 	// log của nginx, JSON của Sysmon, chuỗi CEF của firewall.
 	// Bất biến: không chứa '\n' (xem TestSources_KhongCoXuongDong).

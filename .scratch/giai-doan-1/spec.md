@@ -8,7 +8,7 @@ Kế hoạch gốc: [giai-doan-1.md](../../docs/ke-hoach/giai-doan-1.md), grill 
 
 Thiết kế chi tiết: nửa đầu ở [LLD 03](../../docs/thiet-ke/03-nhan-log-qua-http.md), ddevtk duyệt ngày 24/12/2026. Ticket nửa đầu: [issues/](issues/). Nửa sau là LLD 04, viết khi nửa đầu gần xong (ddevtk đồng ý, 24/12/2026).
 
-**Mã bắt đầu ngày 24/12/2026:** ddevtk bảo làm ticket 01, rồi các ticket còn lại. Ticket 01 tới 12 xong cùng ngày.
+**Mã bắt đầu ngày 24/12/2026:** ddevtk bảo làm ticket 01, rồi các ticket còn lại. Ticket 01 tới 13 xong cùng ngày.
 
 ## Tiêu chí thoát
 

@@ -443,15 +443,23 @@ Luật cũ (+1 giờ, và số ngày giữ của nguồn) bỏ đi. Log 60 ngày
 ### 3.12 `loggen` gửi HTTP
 
 ```text
-sinh lô → mã lô UUID mới → gửi
-  200              → ghi số dòng vào tệp đáp án; -resend N thì gửi lại đúng lô đó cho đủ N lần
-  429, 503         → chờ Retry-After, gửi lại CÙNG mã lô, CÙNG byte
-  mất kết nối      → chờ 1, 2, 4… tối đa 30 giây, gửi lại như trên
-  4xx khác         → dừng, mã 1, in mã và type của lỗi
+gom lô (đủ -batch dòng, hoặc 200 ms sau dòng đầu) → mã lô UUID mới → gửi
+  200, đúng số dòng     → ghi đáp án; -resend N thì gửi lại đúng lô đó cho đủ N lần
+  200, sai số dòng      → dừng, mã 1: máy chủ đó không phải cửa nhận
+  429, 5xx              → chờ Retry-After, gửi lại CÙNG mã lô, CÙNG byte
+  mất kết nối, quá hạn  → chờ 1, 2, 4… tối đa 30 giây, gửi lại như trên
+  chứng chỉ không kiểm được, url https trỏ vào cổng không TLS → dừng, mã 1
+  mọi mã khác (kể cả 3xx, 4xx) → dừng, mã 1, in mã và type của lỗi
 quá 15 phút một lô chưa được 200 → dừng, mã 1, in số lô còn lại
 ```
 
-Cờ: `-url`, `-token-file`, `-ca-file` (khi cổng chạy TLS), `-scenario-once`, `-scenario-start`, `-resend`, `-batch` (mặc định 100 dòng), `-clients` (mặc định 8, vì một client gửi nối đuôi chỉ được 37 lô mỗi giây). Tệp đáp án thêm `src_ip` và số dòng đã nhận 200.
+Cờ: `-url`, `-token-file`, `-ca-file` (khi cổng chạy TLS), `-scenario-once`, `-scenario-start`, `-resend` (tổng số lần gửi), `-batch` (mặc định 100 dòng), `-clients` (mặc định 8, vì một client gửi nối đuôi chỉ được 37 lô mỗi giây). `-write-timeout` là hạn của một lần gửi, mặc định 30 giây.
+
+- `http://` chỉ được tới máy cục bộ, cùng luật với cửa nhận (T-21): token đi trong header. Không đi theo chuyển hướng, vì 301 đổi `POST` thành `GET`.
+- Kết nối được giữ lại, tối đa `-clients` cái. Cửa nhận chỉ nói HTTP/1.1.
+- `-scenario-once <tên>` phát đúng một kịch bản, không nhiễu nền, gửi ngay. `-scenario-start` mặc định là đầu phút hiện tại theo UTC. Cùng tên, giờ và `-seed` cho cùng log.
+- Tệp đáp án (JSONL) có hai loại dòng, đều ghi **sau** khi lô được 200: một dòng cho mỗi bản ghi tấn công (`time`, `host`, `kind`, `scenario`, `src_ip`) và một dòng `{"batch":…,"accepted_lines":…}` cho mỗi lô. `src_ip` vắng mặt ở kịch bản PowerShell, nơi kẻ tấn công là đích.
+- Ctrl+C lần đầu ngừng sinh và gửi nốt lô đã sinh, để đáp án khớp kho. Lần hai thoát ngay.
 
 ## 4. Dữ liệu
 

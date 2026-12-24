@@ -63,6 +63,10 @@ make lab-up     # dựng lab (chỉ nghe trên 127.0.0.1), áp lược đồ và
 make run        # chạy siem-go với lab: https POST /ingest ở 127.0.0.1:8444, syslog TLS ở 6514
 
 go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/truth.jsonl
+
+# gửi một đợt dò mật khẩu tới siem-go đang chạy (tệp token: xem `siemctl token create`)
+go run ./cmd/loggen -url https://127.0.0.1:8444/ingest -ca-file deploy/lab/certs/ca.crt \
+  -token-file /tmp/bastion.token -scenario-once ssh-bruteforce
 ```
 
 Mới dùng Docker thì xem [bài học Docker](docs/docker-mini-siem.md).

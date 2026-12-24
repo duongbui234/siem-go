@@ -36,12 +36,35 @@ type Stats struct {
 	ByScenario map[string]int
 }
 
+// newStats tạo Stats với hai map đã cấp, để add dùng được ngay (ghi vào map nil là panic).
+func newStats() Stats {
+	return Stats{ByKind: map[Kind]int{}, ByScenario: map[string]int{}}
+}
+
+// add đếm một bản ghi đã gửi đi. Không an toàn khi gọi đồng thời: người gọi có nhiều goroutine
+// thì tự giữ khoá.
+func (st *Stats) add(r Record) {
+	st.Total++
+	st.ByKind[r.Kind]++
+	if r.Scenario != "" {
+		st.ByScenario[r.Scenario]++
+	}
+}
+
 // TruthLine là một dòng trong tệp ground truth (JSONL): một bản ghi tấn công đã ghi ra đích.
 type TruthLine struct {
 	Time     time.Time `json:"time"`
 	Host     string    `json:"host"`
 	Kind     Kind      `json:"kind"`
 	Scenario string    `json:"scenario"`
+	// SrcIP là IP của kẻ tấn công; vắng mặt khi kịch bản không có IP nguồn.
+	SrcIP string `json:"src_ip,omitempty"`
+}
+
+// truthLine đổi một bản ghi tấn công thành dòng đáp án. Dùng chung cho cả đường ghi luồng
+// (Stream) và đường HTTP (HTTPSender), để hai đường không lệch nhau về trường.
+func truthLine(r Record) TruthLine {
+	return TruthLine{Time: r.Time, Host: r.Host, Kind: r.Kind, Scenario: r.Scenario, SrcIP: r.SrcIP}
 }
 
 // Stream đọc `in` cho tới khi kênh đóng, mã hoá từng bản ghi bằng enc, đóng khung
@@ -52,7 +75,7 @@ type TruthLine struct {
 // Ghi bị chặn quá lâu là việc của w: Conn đặt hạn ghi và cắt ngay khi ctx bị huỷ.
 // Lỗi ghi trả về ngay; người gọi phải đọc cạn `in` để generator thoát.
 func Stream(w, truth io.Writer, enc Encoder, framing Framing, in <-chan Record) (Stats, error) {
-	st := Stats{ByKind: map[Kind]int{}, ByScenario: map[string]int{}}
+	st := newStats()
 	if framing != FramingLF && framing != FramingOctetCounting {
 		return st, fmt.Errorf("loggen: unknown framing %d", framing)
 	}
@@ -85,14 +108,10 @@ func Stream(w, truth io.Writer, enc Encoder, framing Framing, in <-chan Record) 
 			if err := writeFrame(bw, framing, frame[:0], msg); err != nil {
 				return st, fmt.Errorf("write log: %w", err)
 			}
-			st.Total++
-			st.ByKind[r.Kind]++
-			if r.Scenario != "" {
-				st.ByScenario[r.Scenario]++
-				if tw != nil {
-					if err := tw.Encode(TruthLine{Time: r.Time, Host: r.Host, Kind: r.Kind, Scenario: r.Scenario}); err != nil {
-						return st, fmt.Errorf("write ground truth: %w", err)
-					}
+			st.add(r)
+			if r.Scenario != "" && tw != nil {
+				if err := tw.Encode(truthLine(r)); err != nil {
+					return st, fmt.Errorf("write ground truth: %w", err)
 				}
 			}
 		case <-flush.C:

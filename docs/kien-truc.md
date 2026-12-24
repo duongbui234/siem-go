@@ -177,7 +177,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `e2e`       | Bài thử đi hết đường, từ syslog và HTTP tới kho. Chỉ có tệp test                                                  | có          |
 | `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, trợ giúp test                                  | có          |
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |
-| `loggen`    | Sinh log giả và kịch bản tấn công                                                                            | có          |
+| `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |
 | `alertcase` | Tách thành `alert`, `api`                                                                                    | gỡ (01)     |
 
