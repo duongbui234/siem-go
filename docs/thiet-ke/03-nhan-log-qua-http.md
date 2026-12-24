@@ -59,11 +59,11 @@ curl -s -H "Authorization: Bearer $(cat /tmp/bastion.token)" -H 'Idempotency-Key
 # {"batch":"b-1","accepted":1}
 
 bin/loggen -url https://127.0.0.1:8444/ingest -ca-file deploy/lab/certs/ca.crt \
-  -token-file /tmp/bastion.token -resend 3 -seed 7
+  -token-file /tmp/bastion.token -resend 3 -seed 7         # Ctrl+C để dừng
 docker compose -f deploy/lab/compose.yaml stop postgres   # rồi khởi động lại siem-go: curl ở trên vẫn 200
 ```
 
-`make run` khai chứng chỉ lab (cửa syslog cần), và một cặp dùng cho cả hai cửa, nên cổng 8444 ở đây chạy TLS. Kết quả là dự kiến, chưa chạy. Dòng ví dụ không có `<PRI>`, nên tới ticket 12 mới được hiểu là đăng nhập hỏng; trước đó nó vào kho thành Base Event có `parse_error = syntax` (đã thử ở ticket 08). `make lab-env` là lệnh mới của ticket 02: in các dòng `export` mà `make migrate` đang dùng, trong đó có `SIEM_POSTGRES_ADMIN_DSN`.
+`make run` khai chứng chỉ lab (cửa syslog cần), và một cặp dùng cho cả hai cửa, nên cổng 8444 ở đây chạy TLS. Đã chạy ngày 24/12/2026 trên một bản cài có database riêng: hai `curl` ra 200, kể cả sau khi tắt PostgreSQL và khởi động lại (`/readyz` ghi `postgres: down`). Dòng ví dụ không có `<PRI>`, từ ticket 12 được hiểu là đăng nhập hỏng. `make lab-env` là lệnh mới của ticket 02: in các dòng `export` mà `make migrate` đang dùng, trong đó có `SIEM_POSTGRES_ADMIN_DSN`.
 
 ## 3. Thiết kế
 
@@ -312,7 +312,7 @@ Hai phần đếm, trả ở hai lúc:
 
 - Một dòng tính là cỡ của nó cộng 512 byte. Đo ở ba cỡ dòng, RAM thật không quá 1,05 lần số này. Cửa syslog tính cùng cách.
 - Phần đang rỗng luôn nhận **một** lô dù lớn hơn trần. Lô 4 MiB với 10.000 dòng cần 8,9 MiB, hơn trần của nguồn; không có luật này thì nó bị 429 mãi mãi.
-- Lúc dựng bản ghi, thân và bản mã hoá cùng nằm trong bộ nhớ. Vì vậy đỉnh thật có thể gần gấp đôi 64 MiB trong chốc lát; ticket 14 đo và đặt mốc.
+- Lúc dựng bản ghi, thân và bản mã hoá cùng nằm trong bộ nhớ, nên đỉnh thật cao hơn 64 MiB. Đo ở ticket 14, Kafka đứng và trần đầy: heap Go của `ingest` cao nhất 155 MiB, RSS 186 MiB (bản không `-race`). `TestIngest_KafkaStalled60s_INV10` đỏ khi heap quá 256 MiB.
 - `TryProduce` nhận `context.Background()`. Đưa `ctx` của yêu cầu vào thì một client bỏ đi có thể làm hỏng khối của người khác.
 - Bộ đệm của producer đặt bằng trần chung, không dưới 16 MiB: `publish` đếm mỗi dòng nhiều hơn franz-go đếm nên nó không phải chặn, còn lô duy nhất to hơn trần chung (khi `total_queue_bytes` đặt nhỏ) không bị nó từ chối.
 - "Kafka không trả lời" (`/readyz` ghi `down`) tính theo bản ghi **đã giao**, không theo chỗ đã giữ: một thân đang đọc chậm không nói gì về Kafka.
@@ -547,6 +547,16 @@ Bỏ: `ingest.registry_file`, `normalizer.registry_file`, `ingest.listen_addr`.
 | Header; cả yêu cầu; trả lời; rảnh | 5 giây và 16 KiB; 30 giây; 45 giây; 60 giây | 431 hoặc cắt; 408; cắt; đóng |
 | Sự kiện đã mã hoá | 900.000 byte | Base Event `too_big` |
 
+Số đo ngày 24/12/2026 trên máy của ddevtk (i7-12700H), mọi thứ chạy chung một máy. Đây là mốc để so, không phải cỡ máy cần mua:
+
+| Đo | Số |
+|---|---|
+| Heap, RSS của `ingest` khi Kafka đứng và trần 64 MiB đầy | 155 MiB, 186 MiB |
+| 1.024 kết nối TLS gửi dở header | heap 22 MiB, RSS 72 MiB |
+| Qua Kafka thật, `loggen` 8 luồng, dòng sshd, lô 100 dòng | khoảng 25.000 sự kiện mỗi giây (31 lô mỗi giây mỗi luồng) |
+| Như trên, lô 1.000 dòng | khoảng 197.000 sự kiện mỗi giây |
+| `BenchmarkIngest` (không TLS, không Kafka, một goroutine, dòng 310 byte): lô 1; 100; 1.000 dòng | 7,5 µs; 185 µs; 2,0 ms |
+
 ## 6. Khi lỗi
 
 | Tình huống | Người gọi thấy | Bên trong |
@@ -658,6 +668,8 @@ Mỗi ticket là một commit xanh, kèm bài học của nó.
 
 Mã có thời gian (bản chụp, 10 giây chờ, 408) thử bằng `testing/synctest`. Bài 60 giây thật chạy song song với các gói khác để không làm CI dài thêm.
 
+Hai bài thoát ở `internal/e2e` chạy `ingest` thành tiến trình con: bài Kafka đứng để đo bộ nhớ của riêng nó (nghẽn qua stdin), bài thu hồi để có ba tiến trình thật, mỗi cái một `state_dir`. Cả hai gửi một lô tới khi được 200 rồi mới bắt đầu, vì `/readyz` 200 chưa có nghĩa producer đã kiểm xong topic. Đo thu hồi: ba tiến trình trả 401 sau 0,7 tới 4,6 giây.
+
 ## 10. Phương án đã loại
 
 | Phương án | Vì sao loại |
@@ -680,7 +692,8 @@ Mã có thời gian (bản chụp, 10 giây chờ, 408) thử bằng `testing/sy
 - **Nợ mới, ghi ở ticket 11:** cửa syslog chưa có trần số kết nối (TD-29).
 - Khôi phục PostgreSQL từ bản sao lưu cũ thì token tạo sau bản đó thành token lạ và nhận 401. Runbook khôi phục ở 2.5 phải nói điều này.
 - Fluent Bit ở chế độ `json_stream` gửi các đối tượng dính liền; siem-go coi là một dòng. Tài liệu cho người gửi phải dặn dùng `json` hoặc `json_lines`.
-- Ba con số 8 MiB, 64 MiB và 1.024 kết nối vẫn là đoán, tới khi có số đo ở ticket 14 và 5.3.
+- Ba con số 8 MiB, 64 MiB và 1.024 kết nối: đo ở ticket 14 (bảng ở mục 5) thì **giữ nguyên**. 64 MiB tốn khoảng 190 MiB RSS; 1.024 kết nối thêm khoảng 45 MiB; 8 MiB là khoảng 100 lô 100 dòng cùng lúc của một nguồn. Chưa đo trên máy nhỏ hơn và trên ba máy; xem lại ở 5.3.
+- **Nợ mới, ghi ở ticket 14:** F-05 mới có mốc, chưa có gì tự so (TD-31).
 
 ## 12. Cần ddevtk xem
 

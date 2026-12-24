@@ -8,14 +8,14 @@ Một SIEM viết bằng Go cho một tổ chức: nhận log bảo mật, chu�
 
 ## Trạng thái
 
-Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từng giai đoạn; giai đoạn 0 (chốt hợp đồng dữ liệu) đã xong ngày 24/12/2026, chưa có giai đoạn nào sau nó.
+Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từng giai đoạn; giai đoạn 0 (chốt hợp đồng dữ liệu) và nửa đầu của giai đoạn 1 (nguồn, token, cửa HTTP) đã xong ngày 24/12/2026.
 
 | Có ngay | Việc |
 |---|---|
-| `loggen` | Sinh log sshd, nginx, Sysmon, firewall, kèm bốn kịch bản tấn công và tệp đáp án |
+| `loggen` | Sinh log sshd, nginx, Sysmon, firewall, kèm bốn kịch bản tấn công và tệp đáp án; gửi qua syslog TLS hay HTTP, gửi lại đúng lô khi cửa bận |
 | Đường ống Kafka | Syslog TLS (mTLS) → Kafka → chuẩn hoá → ClickHouse; ghi lại sau khi chết không nhân đôi khối ghi; dòng quá 256 KiB bị cắt, sự kiện trong kho mang cờ và cỡ gốc |
-| Cửa HTTP | `POST /ingest` với token, lô theo dòng hay mảng JSON: trả 200 khi mọi bản ghi đã bền trong Kafka. Khai chứng chỉ thì chạy TLS; không khai thì chỉ nghe trên chính máy đó |
-| Nguồn và danh tính | `siemctl` tạo nguồn, cấp và thu hồi token, chứng chỉ khi đang chạy; chặn khẩn được cả khi PostgreSQL dừng |
+| Cửa HTTP | `POST /ingest` với token, lô theo dòng hay mảng JSON: trả 200 khi mọi bản ghi đã bền trong Kafka. Thử cho Kafka đứng 60 giây: không có 200 nào, yêu cầu nhận 503, gửi lại thì đủ sự kiện. Khai chứng chỉ thì chạy TLS; không khai thì chỉ nghe trên chính máy đó |
+| Nguồn và danh tính | `siemctl` tạo nguồn, cấp và thu hồi token, chứng chỉ khi đang chạy (ba tiến trình `ingest` từ chối token đã thu hồi trong 10 giây); chặn khẩn được cả khi PostgreSQL dừng |
 | Parser `sshd`, `syslog` | Dòng log thành sự kiện OCSF, kể cả dòng Vector hay Fluent Bit bọc trong JSON (thử bằng thân dựng theo dạng của chúng, chưa chạy với chính chúng). Giờ sai quá +15 phút hay −365 ngày thì dùng lúc nhận và gắn cờ |
 | Kho cảnh báo | Đọc topic cảnh báo, gộp, lưu PostgreSQL, REST |
 | Lab, CI | Compose với Kafka 3 broker, linter, kiểm lỗ hổng, kiểm sơ đồ |

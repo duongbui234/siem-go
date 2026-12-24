@@ -174,7 +174,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `parsergen` | Sinh nháp parser YAML từ dòng chưa hiểu, không cần AI | mới (06) |
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
 | `app`       | Ghép target, vòng đời tiến trình, cổng quản trị                                                           | có          |
-| `e2e`       | Bài thử đi hết đường, từ syslog và HTTP tới kho. Chỉ có tệp test                                                  | có          |
+| `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
 | `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, trợ giúp test                                  | có          |
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
@@ -329,7 +329,7 @@ NFR-01, 02, 06–12, 14–16, 18 của bộ cũ đã bỏ; mã không dùng lạ
 | F-01 | Chiều phụ thuộc giữa các gói                                                         | `depguard` trong `make lint`    |
 | F-02 | Chỉ `storage/chquery` nói chuyện với ClickHouse, chỉ `platform/kafkax` với Kafka | `depguard`                        |
 | F-04 | Số sự kiện đã 200 bằng số `event_id` khác nhau trong kho                         | E2E                                 |
-| F-05 | Đường nóng không chậm đi quá 10%                                                   | Benchmark, từ giai đoạn 1        |
+| F-05 | Đường nóng không chậm đi quá 10%                                                   | `make bench`, so tay (TD-31)     |
 | F-07 | Đúng một cảnh báo cho kịch bản hồi quy                                             | E2E                                 |
 | F-08 | Hợp đồng không vỡ: protobuf qua `buf breaking`, JSON của API qua golden            | `make proto`, test                |
 | F-09 | Phụ thuộc không có lỗ hổng đã biết                                                | `make vuln`                       |

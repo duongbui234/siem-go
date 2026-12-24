@@ -190,24 +190,30 @@ func TestE2E_KafkaStalled_INV01(t *testing.T) {
 	run.waitEvents(t, sent)
 }
 
-// get hỏi một đường của cổng quản trị, trả mã và thân. Hạn 5 giây: cổng quản trị không được treo
-// theo hệ nó đang chờ.
+// get hỏi một đường của cổng quản trị, trả mã và thân.
 func (r *running) get(t *testing.T, path string) (int, string) {
+	t.Helper()
+	return httpGet(t, "http://"+r.admin+path)
+}
+
+// httpGet gửi GET tới url, trả mã và thân. Hạn 5 giây: cổng quản trị không được treo theo hệ nó
+// đang chờ.
+func httpGet(t *testing.T, url string) (int, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+r.admin+path, http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("GET %s: %v", path, err)
+		t.Fatalf("GET %s: %v", url, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatalf("đọc thân %s: %v", path, err)
+		t.Fatalf("đọc thân %s: %v", url, err)
 	}
 	return resp.StatusCode, strings.TrimSpace(string(body))
 }
@@ -241,6 +247,7 @@ type install struct {
 	prefix string // tiền tố topic và nhóm đọc
 	chDB   string
 	env    []string // biến môi trường của siem-go
+	admin  []string // biến môi trường của siemctl: quyền quản trị PostgreSQL
 	pki    *testkit.PKI
 	client testkit.Pair // chứng chỉ của nguồn web-01
 	token  string       // token của nguồn web-01
@@ -258,18 +265,10 @@ func newInstall(t *testing.T) *install {
 
 	// Cửa nhận và normalizer tra nguồn trong PostgreSQL; chứng chỉ và token là danh tính của web-01
 	// ở đó.
-	admin := []string{"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal()}
-	// siemctlRun chạy một lệnh và trả phần ra chuẩn: với token create đó là chính token.
-	siemctlRun := func(args ...string) string {
-		var out, errOut bytes.Buffer
-		if err := siemctl.Run(t.Context(), args, admin, &out, &errOut); err != nil {
-			t.Fatalf("siemctl %v: %v\n%s", args, err, errOut.String())
-		}
-		return strings.TrimSpace(out.String())
-	}
-	siemctlRun("source", "create", "web-01", "-parser", "sshd")
-	siemctlRun("source", "cert", "add", "web-01", "-file", in.client.CertFile)
-	in.token = siemctlRun("token", "create", "web-01")
+	in.admin = []string{"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal()}
+	in.siemctl(t, "source", "create", "web-01", "-parser", "sshd")
+	in.siemctl(t, "source", "cert", "add", "web-01", "-file", in.client.CertFile)
+	in.token, _ = in.siemctl(t, "token", "create", "web-01")
 
 	server := in.pki.Server(t)
 	in.env = []string{
@@ -303,6 +302,17 @@ func newInstall(t *testing.T) *install {
 		}
 	})
 	return in
+}
+
+// siemctl chạy một lệnh quản trị trên bản cài và trả phần ra chuẩn cùng phần ra lỗi, đã bỏ khoảng
+// trắng hai đầu. Với `token create`, ra chuẩn là chính token, ra lỗi có mã ngắn để thu hồi.
+func (in *install) siemctl(t *testing.T, args ...string) (stdout, stderr string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	if err := siemctl.Run(t.Context(), args, in.admin, &out, &errOut); err != nil {
+		t.Fatalf("siemctl %v: %v\n%s", args, err, errOut.String())
+	}
+	return strings.TrimSpace(out.String()), strings.TrimSpace(errOut.String())
 }
 
 // installID là mã bản cài của các bài e2e. Mỗi bài có database riêng nên dùng chung được.
