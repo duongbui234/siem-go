@@ -182,12 +182,17 @@ func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request) reply {
 
 // publish tách thân đã đọc thành bản ghi, giao cả lô cho Kafka và chờ kết quả.
 func (d *httpDoor) publish(r *http.Request, rep reply, sum [32]byte, hold *publish.Batch, body []byte) reply {
-	lines, ok := splitLines(body, maxRecordsPerBatch)
-	if !ok {
-		return rep.problem(http.StatusRequestEntityTooLarge, contract.ProblemTooManyRecords, "Một lô tối đa 10.000 dòng")
-	}
-	if len(lines) == 0 {
-		return rep.problem(http.StatusBadRequest, contract.ProblemEmptyBody, "Thân không có dòng nào")
+	lines, err := splitBody(r.Header.Get("Content-Type"), body, maxRecordsPerBatch)
+	switch {
+	case errors.Is(err, errTooManyRecords):
+		return rep.problem(http.StatusRequestEntityTooLarge, contract.ProblemTooManyRecords, "Một lô tối đa 10.000 bản ghi")
+	case err != nil:
+		rep = rep.problem(http.StatusBadRequest, contract.ProblemBadJSONArray, "Thân không phải một mảng JSON đúng")
+		rep.detail = "Mảng phải đóng đủ ngoặc, không lồng quá 10.000 mức và không còn gì sau dấu ]."
+		rep.cause = err
+		return rep
+	case len(lines) == 0:
+		return rep.problem(http.StatusBadRequest, contract.ProblemEmptyBody, "Thân không có bản ghi nào")
 	}
 	rep.lines = len(lines)
 	if err := hold.Grow(int64(len(lines)) * publish.LineOverhead); err != nil {

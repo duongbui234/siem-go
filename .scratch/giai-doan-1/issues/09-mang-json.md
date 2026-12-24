@@ -1,6 +1,6 @@
 # 09: Nhận cả lô là một mảng JSON
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** ingest
 **Thiết kế:** mục 3.8 của [LLD 03](../../../docs/thiet-ke/03-nhan-log-qua-http.md)
@@ -12,10 +12,12 @@
 
 **Kiểm nhanh:** `go test -race -tags integration ./internal/ingest/...`
 
-- [ ] `TestIngest_JSONArray_INV01`: 500 phần tử ra 500 sự kiện; mảng đứt, hoặc có chữ sau `]`, thì 400 và không dòng nào vào Kafka
-- [ ] `FuzzSplitArray`: mỗi phần tử giữ nguyên từng byte
-- [ ] Trên 10.000 phần tử thì 413; lồng quá sâu thì 400, không panic
-- [ ] `application/json` mà không mở đầu bằng `[` thì đi đường tách dòng
-- [ ] Thêm đường đọc này vào `mo-hinh-de-doa.md`
+- [x] `TestIngest_JSONArray_INV01`: 500 phần tử ra 500 sự kiện; mảng đứt, hoặc có chữ sau `]`, thì 400 và không dòng nào vào Kafka
+- [x] `FuzzSplitArray`: mỗi phần tử giữ nguyên từng byte
+- [x] Trên 10.000 phần tử thì 413; lồng quá sâu thì 400, không panic
+- [x] `application/json` mà không mở đầu bằng `[` thì đi đường tách dòng
+- [x] Thêm đường đọc này vào `mo-hinh-de-doa.md`
 
 ## Comments
+
+Xong ngày 24/12/2026. Fuzz `FuzzSplitArray` 45 giây, 748.000 lượt, không ra gì. Đã gửi một mảng hai phần tử dạng Vector vào bản cài tạm: hai sự kiện, `raw_data` nguyên byte, `parse_error = syntax` cho tới ticket 12.

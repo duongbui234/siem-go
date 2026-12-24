@@ -18,6 +18,7 @@ const (
 	ProblemEmptyBody           = "urn:siem:problem:empty-body"
 	ProblemBadIdempotencyKey   = "urn:siem:problem:bad-idempotency-key"
 	ProblemUnreadableBody      = "urn:siem:problem:unreadable-body"
+	ProblemBadJSONArray        = "urn:siem:problem:bad-json-array"
 	ProblemRequestTimeout      = "urn:siem:problem:request-timeout"
 	ProblemBodyTooLarge        = "urn:siem:problem:body-too-large"
 	ProblemTooManyRecords      = "urn:siem:problem:too-many-records"

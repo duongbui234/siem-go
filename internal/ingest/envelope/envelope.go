@@ -38,8 +38,8 @@ type Conn struct {
 	GatewayID    string
 }
 
-// BuildLine dựng RawRecord cho dòng thứ line (đếm từ 0, vị trí trong thân) của lô batchID. event_id
-// băm mã bản cài, nguồn, mã lô, số dòng và CẢ dòng trước khi cắt (ids.HTTPEventID): nguồn gửi lại
+// BuildLine dựng RawRecord cho bản ghi HTTP ở vị trí line (đếm từ 0: dòng trong thân, hay phần tử
+// trong mảng JSON) của lô batchID. event_id băm mã bản cài, nguồn, mã lô, vị trí và CẢ bản ghi trước khi cắt (ids.HTTPEventID): nguồn gửi lại
 // cùng mã lô và cùng byte thì ra đúng mã cũ (INV-11), hai dòng chỉ khác ở đuôi bị cắt vẫn khác mã.
 //
 // Payload trỏ thẳng vào data, không sao chép: thân của yêu cầu không bị dùng lại, và sao chép là

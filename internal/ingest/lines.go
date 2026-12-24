@@ -2,12 +2,13 @@ package ingest
 
 import "bytes"
 
-// line là một dòng có nội dung của thân yêu cầu.
+// line là một bản ghi tách từ thân yêu cầu: một dòng có nội dung, hay một phần tử của mảng JSON.
 type line struct {
-	// no là vị trí của dòng trong thân, đếm từ 0, tính cả dòng trống. Nó vào event_id, nên gửi lại
-	// cùng thân thì ra cùng mã (INV-11).
+	// no là vị trí trong thân, đếm từ 0: số thứ tự dòng, tính cả dòng trống, hay chỉ số trong mảng.
+	// Nó vào event_id, nên gửi lại cùng thân thì ra cùng mã (INV-11).
 	no uint64
-	// data không gồm "\n" và một "\r" đứng cuối; trỏ vào thân, không sao chép.
+	// data trỏ vào thân, không sao chép. Với dòng thì không gồm "\n" và một "\r" đứng cuối; với
+	// phần tử mảng thì đúng các byte của giá trị.
 	data []byte
 }
 

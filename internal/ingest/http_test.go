@@ -552,6 +552,63 @@ func TestIngest_LongLineTruncated_INV10(t *testing.T) {
 	}
 }
 
+// Một mảng JSON ra mỗi phần tử một sự kiện, giữ nguyên byte (INV-01); mảng hỏng thì không dòng nào
+// vào Kafka. Chỉ đi đường mảng khi Content-Type là application/json VÀ thân mở đầu bằng "[".
+func TestIngest_JSONArray_INV01(t *testing.T) {
+	t.Parallel()
+	elements := make([]string, 500)
+	for i := range elements {
+		elements[i] = `{"log": "sshd: Failed password", "n": ` + strconv.Itoa(i) + `}`
+	}
+	array := "[" + strings.Join(elements, ",") + "]"
+	tests := []struct {
+		name        string
+		contentType string
+		body        string
+		want        []string // payload của từng bản ghi, theo thứ tự
+		code        int
+		kind        string
+	}{
+		{name: "500 phần tử", contentType: "application/json", body: array, want: elements},
+		{name: "có charset, có khoảng trắng đầu", contentType: "Application/JSON; charset=utf-8", body: "\r\n [1,\n2]\n", want: []string{"1", "2"}},
+		{name: "json mà không mở bằng [", contentType: "application/json", body: "{\"a\":1}\n{\"a\":2}\n", want: []string{`{"a":1}`, `{"a":2}`}},
+		{name: "[ mà không phải json", contentType: "text/plain", body: "[1,2]\n[3]", want: []string{"[1,2]", "[3]"}},
+		{name: "[ không có Content-Type", body: "[1,2]", want: []string{"[1,2]"}},
+		{name: "mảng đứt giữa chừng", contentType: "application/json", body: array[:len(array)/2], code: 400, kind: "bad-json-array"},
+		{name: "chữ sau mảng", contentType: "application/json", body: array + "x", code: 400, kind: "bad-json-array"},
+		{name: "lồng quá sâu", contentType: "application/json", body: strings.Repeat("[", 100_000), code: 400, kind: "bad-json-array"},
+		{name: "mảng rỗng", contentType: "application/json", body: "[]", code: 400, kind: "empty-body"},
+		{name: "quá 10.000 phần tử", contentType: "application/json", body: "[" + strings.Repeat("1,", maxRecordsPerBatch) + "1]", code: 413, kind: "too-many-records"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newDoor(t, publish.Limits{})
+			d.kafka.auto = true
+			header := keyed("b-1")
+			if tt.contentType != "" {
+				header.Set("Content-Type", tt.contentType)
+			}
+			w := d.do(t.Context(), call{header: header, body: tt.body})
+			recs := d.kafka.sent(t)
+			if tt.code != 0 {
+				expectProblem(t, w, tt.code, tt.kind)
+				if len(recs) != 0 {
+					t.Errorf("%d bản ghi được giao dù lô bị từ chối", len(recs))
+				}
+				return
+			}
+			expectAccepted(t, w, `{"batch":"b-1","accepted":`+strconv.Itoa(len(tt.want))+`}`)
+			for i, rec := range recs {
+				want := ids.HTTPEventID(testInstall, "bastion", "b-1", uint64(i), []byte(tt.want[i])) //nolint:gosec // G115: i không âm
+				if string(rec.GetPayload()) != tt.want[i] || !bytes.Equal(rec.GetEventId(), want[:]) {
+					t.Fatalf("bản ghi %d: payload %q, muốn %q", i, rec.GetPayload(), tt.want[i])
+				}
+			}
+		})
+	}
+}
+
 // Thân tự khai nguồn khác bằng mọi cách thì bản ghi vẫn thuộc nguồn của token (INV-03, T-01).
 func TestIngest_BodyClaimsOtherSource_INV03_T01(t *testing.T) {
 	t.Parallel()

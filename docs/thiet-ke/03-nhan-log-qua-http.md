@@ -348,7 +348,7 @@ Trần 10.000 chỉ đếm dòng có nội dung; dòng trống không tính, dù
 
 **Tách dòng.** Cắt ở `\n`, bỏ một `\r` đứng cuối. Dòng chỉ có khoảng trắng thì bỏ qua, nhưng vẫn chiếm một số: số dòng là vị trí trong thân, nên gửi lại cùng thân ra cùng `event_id`. Dòng cuối không cần `\n`.
 
-**Mảng JSON.** Khi `Content-Type` là `application/json` **và** ký tự khác trống đầu tiên là `[`: mỗi phần tử là một bản ghi, giữ nguyên từng byte, số dòng là vị trí trong mảng. Phải tách hết mảng rồi mới gửi. Mảng hỏng, hoặc còn chữ sau dấu `]`: 400, không dòng nào vào Kafka. Mọi trường hợp khác đi theo đường tách dòng, không xét `Content-Type`.
+**Mảng JSON.** Khi `Content-Type` là `application/json` **và** ký tự khác trống đầu tiên là `[`: mỗi phần tử là một bản ghi, giữ nguyên từng byte, số dòng là vị trí trong mảng. Phải tách hết mảng rồi mới gửi. Mảng hỏng, lồng quá 10.000 mức, hoặc còn chữ sau dấu `]`: 400 `bad-json-array`, không dòng nào vào Kafka. Mảng rỗng là 400 `empty-body`. Trần 10.000 phần tử, quá thì 413 và thôi đọc. Mọi trường hợp khác đi theo đường tách dòng, không xét `Content-Type`.
 
 **Lỗi.** `application/problem+json`, `type` là `urn:siem:problem:` cộng tên dưới đây. Không bao giờ chép nội dung log hay token vào câu trả lời.
 
