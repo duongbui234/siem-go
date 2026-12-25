@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026:** đã thử Backblaze thật (ticket 15), giữ được bản gốc. Khoá của pgBackRest không cần quyền xoá phiên bản (mục 3.10, 3.14, 11).
+
 **Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5); `Fill` tách phần tính sang `backlog.go`, `Inspector` thêm `Sizes`, `RetentionBytes`, `Oldest`; phần đầu lấy cỡ trung bình của bản ghi vừa ghi khi nó lớn hơn số chia đều; một mẫu không bao giờ nhẹ hơn số byte tự ghi; ngưỡng 70% mở lại dưới 60% (mục 3.6, 5, 7, 9); chưa đọc hết topic lỗi thì chưa đọc bù và chưa gọi gì là `lost`, phần của dải nhờ kiểm mà Kafka không còn giữ là "không kiểm được", câu ghi lý do trừ phần đã có bằng `int8multirange`, và một lượt nhận tối đa 10.000 dải hết hạn mỗi partition (mục 3.4, 5); `*Trimmed` mang cả hai đầu quãng đã mất, và `ReadRange` không tự nhảy qua nó nữa (mục 3.1); báo cáo của việc nền đi vào `job_state` dưới dạng text để chạy được ở chế độ `exec` của pgx (mục 3.2); kiểu một máy: `siem-go` và `siemctl` chạy ở mạng của máy chủ vì `api` chỉ nghe loopback, Kafka có địa chỉ cố định trong mạng Compose và không mở cổng; bí mật vào container bằng tệp dưới `/run/secrets`, đọc qua `SIEM_SECRETS_DIR`, `siem-go` không cầm mật khẩu quản trị; thêm `compose.sh`, `up.sh`, `compose.env`; `siem-go` của kiểu cài khác `lab` từ chối mật khẩu công khai của repo; `make image-vuln` quét hai binary lấy ra từ image (mục 3.8, 5, 9, 10); mức đầy tính cả chỗ cửa nhận đã giữ, thay cho việc hỏi lại trước khi gửi, `normalizer` đọc tối đa 256 KiB mỗi partition một lần, `/readyz` có mục `paused` (mục 3.7); bản cài hằng ngày: ba nguồn thay vì hai, `releases/<phiên bản>` và `current` thay cho chạy thẳng từ cây mã, `ExecStop` dùng `stop` thay `down`, `make single-upgrade` cũng là lệnh đưa lên lần đầu, `loggen` ở image riêng, bật unit bằng đường dẫn đầy đủ của nó, và bộ đệm của Vector ở RAM thay vì 256 MB trên đĩa, vì bộ đệm đĩa làm con trỏ journald chạy trước câu 200 (mục 3.8); bài cắt điện: hai lớp ổ nền, sổ mang nguyên thân đã gửi, phép đối chứng đổi cấu hình Kafka lúc đang chạy, `up.sh` đòi Docker 28 (mục 3.9); xuất: đủ hay chưa xét bằng tập hợp, thêm `clickhouse.http_url`, độ trễ theo giờ đối soát của topic đang dùng, khoá nhận cả hai loại (mục 3.11, 7); tìm bản kê có sẵn khi số thế hệ của quyền chạy không liền, và kiểm bản kê trước khi nhận (mục 3.11); soát thấy cả bản kê mất, và đọc PostgreSQL trước khi liệt kê (mục 3.12); sao lưu: bật bằng tệp `pgbackrest.conf`, lệnh chạy trên máy chủ, canh WAL theo đoạn còn chờ chứ không theo tuổi (mục 3.14); phiếu có thêm vùng, khoá tải về là một khoá chỉ đọc cho cả hai bucket, và `storage.sh` khai chỗ lưu (mục 3.15); khôi phục thử: phần mất của sự kiện lấy từ giờ mọi partition đều đã xuất tới, tắt việc tự xoá dòng quá hạn ở kho tạm, một lượt mỗi lúc bằng khoá advisory, tên chỗ tạm theo mã bản cài (mục 3.16). Sau lượt soát mã cả nửa đầu: `reconcile run -mark-lost`, vì câu ở mục 3.4 và câu ở mục 3.11 nói ngược nhau về dải mà kho và Kafka cùng không còn (mục 3.4, 3.11); bản lưu vướng từ ngày đầu cũng có độ trễ và sự cố, bản kê gửi hai lần không phải là bị đè, `archive verify` thấy tệp bị che (mục 3.11, 3.12); ngày cũ không chiếm hết trần 3 GB (mục 3.16).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
@@ -18,7 +20,7 @@
 
 - [x] 1. Mục tiêu, không phải mục tiêu, `INV-xx` và `NFR-xx` liên quan (mục 1)
 - [x] 2. Phương án đã loại, kèm lý do (mục 10)
-- [x] 3. Hợp đồng đã chạy thử: DDL và SQL ở mục 3 và 4 chạy trên PostgreSQL 18.7 và ClickHouse 26.8.62.8; phần S3 mới chạy với SeaweedFS, **chưa** với Backblaze (mục 11)
+- [x] 3. Hợp đồng đã chạy thử: DDL và SQL ở mục 3 và 4 chạy trên PostgreSQL 18.7 và ClickHouse 26.8.62.8; phần S3 chạy với SeaweedFS, và với Backblaze từ ngày 26/12/2026 (mục 3.10)
 - [x] 4. Trình tự có nhánh lỗi; mỗi phụ thuộc chết hoặc chậm thì sao (mục 3, 6)
 - [x] 5. Danh tính lấy từ đâu (mục 3.2, 3.9, 3.12). `T-34`, `T-39` sửa theo ADR-0042 và 0044, `T-45`, `T-46` mới, đều ở [mô hình đe doạ](../mo-hinh-de-doa.md)
 - [x] 6. Mọi trần có số và có hành vi khi chạm (mục 5)
@@ -529,7 +531,17 @@ Lab thêm SeaweedFS ở cổng 8334, TLS bằng CA lab, ba khoá như thật: ch
 
 **Đã thử trên SeaweedFS 4.59, bằng khoá của `jobs`** (`TestS3_OriginalSurvives_T34`): ghi đè hay xoá xong thì phiên bản gốc vẫn tải về được; xoá đúng phiên bản, xoá theo lô, đòi bỏ qua governance, hay rút ngắn hạn khoá đều bị từ chối. Cũng khoá đó, trên một bucket giữ phiên bản mà **không** khoá, thì xoá được đúng phiên bản gốc (`TestS3_UnlockedOriginalDies_T34`): ở SeaweedFS quyền ghi gồm cả quyền xoá, và thứ giữ bản gốc là khoá chống xoá chứ không phải quyền của khoá.
 
-**Backblaze chưa thử** (mục 11). Bài đó chạy được với một bucket ngoài lab chỉ bằng cấu hình: khai `SIEM_TEST_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY`. Nó để lại hai phiên bản và một dấu xoá vài chục byte, không dọn được trong 12 tháng.
+**Đã thử trên Backblaze ngày 26/12/2026** ([báo cáo](../nghien-cuu/2026-12-26-thu-backblaze.md)): cùng bài, cùng kết quả. Ở đó khoá không có `deleteFiles` nên bị từ chối ngay ở quyền, trước cả khoá chống xoá. Quyền cần có, khai bằng `b2_create_key` vì trang web của họ không cho chọn từng quyền:
+
+| Khoá | Quyền |
+|---|---|
+| `jobs`, vào bucket sự kiện | `listBuckets`, `readBuckets`, `listFiles`, `readFiles`, `writeFiles`, `readBucketRetentions`, `readFileRetentions` |
+| pgBackRest, vào bucket PostgreSQL | `listBuckets`, `readBuckets`, `listFiles`, `readFiles`, `writeFiles` |
+| Tải về, vào cả hai | như khoá của `jobs`, bỏ `writeFiles` |
+
+Bucket sự kiện còn cần một quy tắc tự xoá: ẩn sau 365 ngày kể từ lúc gửi, xoá 1 ngày sau khi ẩn. siem-go không xoá gì ở đó (ADR-0044), và việc soát chỉ nhìn 364 ngày gần nhất. `Check` không kiểm quy tắc này: thiếu nó thì tốn tiền chứ không mất log.
+
+Bài đó chạy được với một bucket ngoài lab chỉ bằng cấu hình: khai `SIEM_TEST_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY`. Nó để lại hai phiên bản và một dấu xoá vài chục byte, không dọn được trong 12 tháng.
 
 ### 3.11 Xuất một dải
 
@@ -646,7 +658,7 @@ PostgreSQL chạy với `archive_mode=on`, `archive_timeout=60`, `archive_comman
 - Việc `wal-check` của `jobs`, mỗi phút: đọc `pg_stat_archiver` (role `siem_app` đọc được). Có đoạn đã đóng mà chưa ra được, và lần đẩy cuối quá 10 phút, là sự cố nhẹ; quá 1 giờ là gấp. "Có đoạn chưa ra" xét bằng số thứ tự đoạn hoặc lần đẩy hỏng gần nhất, không bằng tuổi: database không ai ghi thì lần đẩy cuối già đi mãi mà không có gì sai. Việc này cũng báo khi bản đầy đủ gần nhất quá 49 giờ.
 - **Bản dựng lại** (`deploy/single/verify.compose.yaml`) phải có `max_connections` bằng bản thật trở lên, không thì PostgreSQL dừng giữa lúc phát lại WAL.
 - `siemctl backup status`: bản đầy đủ gần nhất, tuổi của WAL cuối, lần kiểm phiếu cuối. Sao lưu đã chạy mà 49 giờ chưa ra bản nào cũng là sự cố, không chỉ khi bản cũ quá tuổi.
-- **Bucket riêng, khoá riêng.** pgBackRest phải tự xoá bản quá hạn nên khoá của nó xoá được; bucket giữ phiên bản cũ 30 ngày để kẻ cầm khoá đó không xoá được bản trước.
+- **Bucket riêng, khoá riêng.** pgBackRest phải tự xoá bản quá hạn nên khoá của nó xoá được theo tên; bucket giữ phiên bản cũ 30 ngày để kẻ cầm khoá đó không xoá được bản trước. Khoá không được có quyền xoá đúng phiên bản (`deleteFiles` ở Backblaze): có thì 30 ngày đó không giữ được gì. Đã thử, pgBackRest bỏ bản quá hạn mà không cần quyền này.
 - Bí mật vào container bằng tệp, không bằng biến môi trường: `docker inspect` in ra biến môi trường.
 
 ### 3.15 Phiếu khôi phục
@@ -935,7 +947,7 @@ Bài cần Docker riêng (19 tới 21) mang tag `recovery` và chạy bằng `ma
 
 ## 11. Nợ và việc còn mở
 
-- **Backblaze chưa thử.** ddevtk cần một tài khoản, bật xác thực hai bước. Trên bucket thật phải trả lời: khoá không có `deleteFiles` làm được gì; khoá đó có đọc được cấu hình khoá chống xoá không (`Check` cần); pgBackRest ghi được không. Bản gốc không tải lại được sau bất kỳ lệnh nào thì đổi nhà, đúng ADR-0044. Ticket 15 trả lời các câu này. ddevtk chọn ngày 25/12/2026: chưa có tài khoản thì viết ticket 16 tới 21 với SeaweedFS trước; cái mất là nếu Backblaze không giữ được bản gốc thì phải đổi nhà, và có thể phải sửa lại một phần của chúng. Ngoài ticket 15 chỉ ticket 22 cần tài khoản.
+- **Backblaze: đã thử ngày 26/12/2026, đạt** (ticket 15, [báo cáo](../nghien-cuu/2026-12-26-thu-backblaze.md)). Chưa thử: quy tắc 30 ngày có xoá thật không, tệp hết hạn 365 ngày, tệp cỡ thật. Phần cuối làm ở ticket 22.
 - **TD-36, sinh ở ticket 16:** kho tự xoá phần chưa xuất khi hết hạn. Trả ở 4.5.
 - **TD-37, sinh ở ticket 09:** mức đầy chỉ cộng byte của chính tiến trình này. Trả ở 3C, khi có nhiều bản cùng ghi. Đã vào [sổ nợ](../no-ky-thuat.md).
 - `siem_queue_*` chưa ai canh, sự cố chưa gửi cho ai: nửa sau.

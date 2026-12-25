@@ -13,12 +13,15 @@
 **Kiểm nhanh:** `systemctl list-timers 'siem-go-*'` và `siemctl restore verify --last`
 
 - [ ] **Cần ddevtk:** cài hai timer bằng `sudo`; in phiếu, cất ra ngoài máy, chạy `kit check`
+- [ ] **Cần ddevtk:** đặt quy tắc tự xoá cho bucket sự kiện trên trang web Backblaze: ẩn sau 365 ngày, xoá 1 ngày sau khi ẩn
 - [ ] Hai timer `Persistent=true`: tắt máy qua giờ hẹn thì bật lên chạy bù
 - [ ] `siemctl archive verify -all` xanh cho mọi tệp của một ngày chạy thật
 - [ ] Một lượt `restore verify` do timer chạy, ghi "đạt"; thời gian và phần mất ghi vào spec
 - [ ] Bài thoát 8 trên Backblaze: phá một tệp bằng khoá của `jobs`, có sự cố, bản gốc tải về được
 
 ## Comments
+
+**26/12/2026, Claude:** ticket 15 xong, hai bucket và ba khoá đã có. Chưa bật gì trên bản cài hằng ngày. Quy tắc tự xoá bị sót lúc tạo bucket; chưa gấp, tệp đầu tiên hết hạn vào tháng 12/2027.
 
 **25/12/2026, Claude:** chưa làm được phần nào trên máy thật: chờ ticket 15. Đã diễn tập trọn đường trên một bản cài riêng với SeaweedFS (`scripts/single-check.sh`, chạy cả trong CI): `storage.sh`, lên lại, `backup run`, xuất, in phiếu, `restore verify` đạt sau 13 giây với 6 sự kiện. Diễn tập tìm ra ba chỗ sẽ hỏng, đã sửa:
 

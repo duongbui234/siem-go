@@ -442,7 +442,7 @@ Kết quả ghi vào spec, kể cả lần thất bại.
 
 ## 8. Rủi ro, và việc phải thử trước khi viết LLD
 
-**Đã thử ngày 25/12/2026, trừ số 7:** không kết quả nào rơi vào cột cuối. Số 2: không có `flush.messages=1` thì mất sạch. Số 3: không mất, nhưng chỉ thử với khối mới ghi, chưa thử khối cũ hơn một giờ. Số 7 chờ tài khoản Backblaze của ddevtk (ticket 15). Số liệu ở [báo cáo](../nghien-cuu/2026-12-25-do-khi-viet-lld-05.md).
+**Đã thử ngày 25/12/2026, riêng số 7 ngày 26/12/2026:** không kết quả nào rơi vào cột cuối. Số 2: không có `flush.messages=1` thì mất sạch. Số 3: không mất, nhưng chỉ thử với khối mới ghi, chưa thử khối cũ hơn một giờ. Số 7: bản gốc còn sau mọi lệnh, không đổi nhà ([báo cáo](../nghien-cuu/2026-12-26-thu-backblaze.md)). Số liệu của các số khác ở [báo cáo khi viết LLD](../nghien-cuu/2026-12-25-do-khi-viet-lld-05.md).
 
 | # | Câu hỏi | Cách thử | Kết quả nào thì đổi thiết kế |
 |---|---|---|---|

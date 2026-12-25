@@ -17,7 +17,7 @@ Bản lưu: bucket siem-go-archive-tran ở localhost:8334 KHÔNG dùng được
 siemctl: bucket siem-go-archive-tran: bucket does not protect what is written to it: versioning is not enabled, so overwriting a file destroys it; object lock is not enabled, so a stored version can be deleted
 ```
 
-Mọi thứ ở đây chạy với SeaweedFS của lab. **Chưa thử với Backblaze**; ticket 15 làm việc đó.
+Mọi thứ ở đây chạy với SeaweedFS của lab. Backblaze thật thì ticket 15 đã thử, cùng kết quả ([báo cáo](../../nghien-cuu/2026-12-26-thu-backblaze.md)).
 
 ## 2. Đi theo một đầu vào
 

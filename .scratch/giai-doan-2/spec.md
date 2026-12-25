@@ -26,15 +26,15 @@ Chín bài ở [mục 7 của kế hoạch](../../docs/ke-hoach/giai-doan-2.md#7
 
 ## Kết quả thoát
 
-Đang dở: nửa đầu xong phần mã ngày 25/12/2026; bốn bài còn chờ nửa sau hay tài khoản Backblaze.
+Đang dở: nửa đầu xong phần mã ngày 25/12/2026; Backblaze thật đã thử ngày 26/12/2026 (ticket 15). Các bài còn lại chờ nửa sau hoặc ticket 22.
 
 | # | Bài thử | Chạy ở đâu | Kết quả |
 |---|---|---|---|
 | 1 | Xoá tay một khối | Lab, `TestReconcile_DropPart_INV12`, trước và sau mốc đã kiểm; `TestReconcile_RefillTriggersRule_INV07` | Đạt: kho đủ lại trong lượt đối soát kế; luật thấy dòng bù, không có cảnh báo thứ hai. Chưa làm trên bản cài hằng ngày: xoá dữ liệu thật thì phải hỏi ddevtk trước |
 | 2 | ClickHouse chết tới khi hàng đợi 90% | Lab, `TestQueue_StopsBothWriters_INV01` | Đạt: `events.norm` dừng ở 91% của trần, cửa nhận trả 503, `/readyz` vẫn 200 và nói vì sao, không đoạn chưa đọc nào bị xoá |
-| 3 | Khôi phục tự động bốn tuần liền | Bản cài hằng ngày | Chưa bắt đầu: chờ ticket 15, 22. Diễn tập trên một bản cài riêng với SeaweedFS (`make single-check`) đạt sau 13 giây |
+| 3 | Khôi phục tự động bốn tuần liền | Bản cài hằng ngày | Chưa bắt đầu: chờ ticket 22. Diễn tập trên một bản cài riêng với SeaweedFS (`make single-check`) đạt sau 13 giây |
 | 6 | Cắt điện | Máy ảo QEMU | Đạt 20/20 vòng với hạt giống 7 trên `5f3b701`: 111.049 dòng đã nhận 200, mất 0, đọc bù 0. Chạy lại trên mã cuối `8039d27`, hạt giống 11: 20/20 vòng, 109.264 dòng, mất 0, đọc bù 0; phép đối chứng mất 370 trên 3.371 dòng |
-| 8 | Phá bản lưu bằng khoá của `jobs` | Lab, `TestArchive_OriginalSurvives_T34` | Đạt trên SeaweedFS; **chưa** trên Backblaze |
+| 8 | Phá bản lưu bằng khoá của `jobs` | Lab, `TestArchive_OriginalSurvives_T34` | Đạt trên SeaweedFS. Trên Backblaze: bản gốc còn sau mọi lệnh (`TestS3_OriginalSurvives_T34`); **chưa** thử phần mở sự cố, làm ở ticket 22 |
 | 9 | Dựng lại chỉ với phiếu | Máy ảo trống | Chưa hẹn ngày. Phần máy làm được đã có bài: `TestBackup_KitIsEnough` |
 
 Bài 4, 5, 7 thuộc nửa sau.
@@ -104,7 +104,7 @@ Báo cáo đo ngày 25/12/2026 viết trước lần chia này: "ticket 10" ở 
 ## Cần ddevtk làm
 
 - Ticket 12: gõ `sudo systemctl enable --now siem-go`.
-- Ticket 15: tài khoản Backblaze B2 có xác thực hai bước. Dùng tiếp ở 22.
+- Ticket 15: tài khoản Backblaze B2 có xác thực hai bước. Xong 26/12/2026.
 - Ticket 22: cài hai timer; in phiếu, cất ra ngoài máy, chạy `kit check`.
 - Sau 23: bài thoát 9, dựng lại trên một máy ảo trống chỉ với phiếu.
 

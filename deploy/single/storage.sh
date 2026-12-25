@@ -5,9 +5,11 @@
 #   deploy/single/storage.sh <thư mục cài>
 #
 # Cần sẵn ở nhà cho thuê, ba khoá khác nhau:
-#   - một bucket cho sự kiện, bật khoá chống xoá kiểu governance, hạn mặc định 365 ngày; khoá ghi, đọc, liệt kê vào nó, có quyền đọc
+#   - một bucket cho sự kiện, bật khoá chống xoá kiểu governance, hạn mặc định 365 ngày, và quy tắc tự xoá tệp sau 365 ngày (ở
+#     Backblaze: ẩn sau 365 ngày, xoá 1 ngày sau khi ẩn), vì siem-go không xoá gì ở đó; khoá ghi, đọc, liệt kê vào nó, có quyền đọc
 #     cấu hình khoá chống xoá, KHÔNG có quyền xoá tệp hay bỏ qua governance;
-#   - một bucket cho PostgreSQL, giữ phiên bản cũ 30 ngày; khoá ghi, đọc, liệt kê, xoá vào nó;
+#   - một bucket cho PostgreSQL, giữ phiên bản cũ 30 ngày; khoá ghi, đọc, liệt kê vào nó, xoá được theo tên, KHÔNG xoá được đúng
+#     phiên bản (ở Backblaze: có writeFiles, không có deleteFiles);
 #   - một khoá chỉ đọc vào cả hai bucket. Khoá này lên phiếu khôi phục.
 #
 # Ghi ra, chỉ khi đã hỏi đủ và chưa tệp nào có sẵn:
