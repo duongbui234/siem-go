@@ -257,10 +257,10 @@ func TestRunner_RecordsResults_T17(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadStatus: %v", err)
 	}
-	if time.Since(got.LastOK) > time.Minute {
-		t.Errorf("LastOK = %s", got.LastOK)
+	if time.Since(got.LastOK) > time.Minute || got.Age < 0 || got.Age > time.Minute {
+		t.Errorf("LastOK = %s, Age = %s; muốn vừa xong", got.LastOK, got.Age)
 	}
-	got.LastOK = time.Time{}
+	got.LastOK, got.Age = time.Time{}, 0
 	want := lease.Status{Period: time.Hour, Problems: []lease.Problem{{Key: "k", Urgent: true, Text: "chỗ lệch"}}, Report: json.RawMessage(`{"turn": 3}`)}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("ReadStatus (-muốn +được):\n%s", diff)
