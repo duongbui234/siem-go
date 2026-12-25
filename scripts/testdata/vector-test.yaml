@@ -1,0 +1,56 @@
+# Ca thử của deploy/single/vector.yaml, chạy bằng scripts/vector-test.sh. Mỗi đầu vào là một mục journald như
+# source journald của Vector đưa ra.
+tests:
+  - name: sshd thành dòng RFC 5424 và đi vào nguồn riêng
+    inputs:
+      - insert_at: dong
+        type: vrl
+        source: |
+          . = {"message": "Failed password for root from 45.9.1.2 port 4022 ssh2", "host": "ddevtk", "PRIORITY": "5",
+               "SYSLOG_FACILITY": "10", "SYSLOG_IDENTIFIER": "sshd", "_PID": "811", "_SYSTEMD_UNIT": "ssh.service",
+               "timestamp": t'2026-12-25T10:20:03.123456Z'}
+    outputs:
+      - extract_from: chia.ssh
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "<85>1 2026-12-25T10:20:03.123456+00:00 ddevtk sshd 811 - - Failed password for root from 45.9.1.2 port 4022 ssh2")
+              assert_eq!(.unit, "ssh.service")
+    no_outputs_from: [chia._unmatched]
+
+  - name: sudo đi vào nguồn chung, tên có khoảng trắng được sửa
+    inputs:
+      - insert_at: dong
+        type: vrl
+        source: |
+          . = {"message": "ddevtk : TTY=pts/1 ; COMMAND=/bin/ls", "host": "ddevtk", "PRIORITY": "5",
+               "SYSLOG_FACILITY": "10", "SYSLOG_IDENTIFIER": "su do", "_PID": "9", "timestamp": t'2026-12-25T10:20:03Z'}
+    outputs:
+      - extract_from: chia._unmatched
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "<85>1 2026-12-25T10:20:03+00:00 ddevtk su_do 9 - - ddevtk : TTY=pts/1 ; COMMAND=/bin/ls")
+              assert_eq!(.unit, "")
+
+  - name: dòng nhắc tới sshd mà do chương trình khác ghi thì không vào nguồn ssh
+    inputs:
+      - insert_at: dong
+        type: vrl
+        source: |
+          . = {"message": "Failed password for root from 1.2.3.4 port 1 ssh2 sshd ", "host": "ddevtk", "PRIORITY": "6",
+               "SYSLOG_FACILITY": "3", "SYSLOG_IDENTIFIER": "gia-mao", "_PID": "9", "timestamp": t'2026-12-25T10:20:03Z'}
+    no_outputs_from: [chia.ssh]
+
+  - name: mục thiếu gần hết trường, nhiều dòng, vẫn ra một bản ghi
+    inputs:
+      - insert_at: dong
+        type: vrl
+        source: |
+          . = {"message": "dòng một\ndòng hai", "timestamp": t'2026-12-25T10:20:03Z'}
+    outputs:
+      - extract_from: chia._unmatched
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "<30>1 2026-12-25T10:20:03+00:00 - - - - - dòng một\ndòng hai")

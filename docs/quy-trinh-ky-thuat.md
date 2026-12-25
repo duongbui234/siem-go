@@ -108,6 +108,9 @@ siem-go/
 | `make test-integration` | Test trên lab đang chạy, mỗi test một database riêng |
 | `make chaos POINTS=20 SEED=7` | Giết tiến trình ở điểm ngẫu nhiên; `FROM=n POINTS=1` chạy lại một điểm |
 | `make single-check` | Dựng kiểu một máy từ image thật trong dự án riêng, gửi, tắt, dựng lại, rồi xoá; 1 tới 2 phút, không cần lab |
+| `make single-daily-check` | Như trên cho bản cài hằng ngày: journald thật của máy qua Vector, dừng siem-go rồi bật lại, lên bản mới, `migrate` hỏng; khoảng 5 phút, chỉ chạy tay |
+| `make vector-test` | Kiểm cấu hình Vector và phần đổi dòng của nó, vài giây |
+| `make single-upgrade` | Đưa bản cài hằng ngày lên đúng `origin/main` |
 | `make e2e` | Bốn bài đi qua cửa người dùng gọi, cắt đường tới từng kho; `E2E_DOWNTIME=10m` cắt 10 phút |
 
 ### 3.3 Ticket
@@ -168,6 +171,6 @@ Giữ những gì chạy tự động và rẻ (T-10, T-11):
 
 ## 8. CI
 
-`.github/workflows/ci.yml` có bốn job: `make check`; `make lab-up` rồi `make test-integration`; `make lab-up` rồi `make e2e`; `make image-vuln` rồi `make single-check`. Ba job sau chạy song song, và không chạy khi lần push chỉ đổi tài liệu. CI chỉ gọi lệnh Make, để "xanh ở máy" nghĩa là "xanh ở CI".
+`.github/workflows/ci.yml` có bốn job: `make check`; `make lab-up` rồi `make test-integration`; `make lab-up` rồi `make e2e`; `make image-vuln`, `make vector-test` rồi `make single-check`. Ba job sau chạy song song, và không chạy khi lần push chỉ đổi tài liệu. CI chỉ gọi lệnh Make, để "xanh ở máy" nghĩa là "xanh ở CI".
 
 `.github/workflows/nightly.yml` chạy mỗi đêm và khi bấm tay: 1.000 điểm giết ngẫu nhiên chia bốn job (hạt giống là ngày nối số phần, log giữ 14 ngày khi hỏng), và `make e2e` với mỗi kho bị cắt 10 phút.

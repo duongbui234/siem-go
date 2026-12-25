@@ -23,11 +23,18 @@ COPY . .
 ARG VERSION=dev
 RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags "-X github.com/duongbui234/siem-go/internal/app.version=${VERSION}" \
-      -o /out/ ./cmd/siem-go ./cmd/siemctl
+      -o /out/ ./cmd/siem-go ./cmd/siemctl ./cmd/loggen
 
 # Volume trống lấy chủ và quyền từ thư mục có sẵn trong image, nên thư mục này phải thuộc 65532 từ đây:
 # scratch không có chown.
 RUN install -d -m 0700 -o 65532 -g 65532 /out/state
+
+# Image riêng cho bộ sinh log giả của bản cài hằng ngày (docker build --target loggen). Nó không nằm trong
+# image của siem-go: một thứ sinh ra kịch bản tấn công không có việc gì trong bản cài thật.
+FROM scratch AS loggen
+COPY --from=build /out/loggen /
+USER 65532:65532
+ENTRYPOINT ["/loggen"]
 
 FROM scratch
 ARG VERSION=dev

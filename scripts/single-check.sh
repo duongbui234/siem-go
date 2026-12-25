@@ -25,7 +25,11 @@ exec 9>"/tmp/$SINGLE_PROJECT.lock"
 flock -n 9 || skip "một lượt single-check khác đang chạy trên máy này"
 
 # Đang giữ khoá, nên thư mục tạm nào mang tên này cũng là của một lượt đã bị kill -9; trong đó có mật khẩu.
-find /tmp -maxdepth 1 -type d -user "$(id -u)" -name "$SINGLE_PROJECT.??????" -exec rm -rf {} +
+# Dùng glob, không dùng find: find thoát 1 khi một thư mục của chương trình khác trong /tmp biến mất lúc nó
+# đang đọc, và set -e dừng luôn cả bài.
+for old in "/tmp/$SINGLE_PROJECT".??????; do
+  if [ -d "$old" ] && [ ! -L "$old" ] && [ -O "$old" ]; then rm -rf "$old"; fi
+done
 work=$(mktemp -d "/tmp/$SINGLE_PROJECT.XXXXXX")
 dir=$work/cai # thư mục cài
 fail=0

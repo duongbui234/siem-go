@@ -130,6 +130,27 @@ single-up: image ## Kiểu một máy: dựng image, áp lược đồ, chạy: 
 single-down: ## Dừng kiểu một máy, giữ dữ liệu: make single-down SINGLE_DIR=/duong/dan/cai
 	deploy/single/compose.sh "$(SINGLE_DIR)" down
 
+# Bản cài hằng ngày trên chính máy này: journald thật qua Vector, một sự kiện giả mỗi giây (LLD 05 mục 3.8).
+DAILY_DIR = $(or $(SINGLE_DIR),/etc/siem-go)
+
+.PHONY: single-setup
+single-setup: ## Sinh cấu hình bản cài hằng ngày vào /etc/siem-go (hay SINGLE_DIR=…), in lệnh sudo phải gõ
+	deploy/single/setup.sh --hang-ngay "$(DAILY_DIR)"
+	@printf '\nTiếp theo:\n  make single-upgrade%s\n  sudo systemctl enable --now %s/siem-go.service\n' \
+		"$(if $(SINGLE_DIR), SINGLE_DIR=$(SINGLE_DIR))" "$(DAILY_DIR)"
+
+.PHONY: single-upgrade
+single-upgrade: ## Đưa bản cài hằng ngày lên đúng origin/main; migrate hỏng thì bản cũ vẫn chạy
+	scripts/single-upgrade.sh "$(DAILY_DIR)"
+
+.PHONY: single-daily-check
+single-daily-check: ## Như single-check, thêm journald thật qua Vector, lên bản mới, migrate hỏng (khoảng 5 phút)
+	scripts/single-daily-check.sh
+
+.PHONY: vector-test
+vector-test: ## Thử riêng phần Vector đổi journald thành dòng syslog; cần Docker
+	scripts/vector-test.sh
+
 .PHONY: single-config-check
 single-config-check: ## Kiểm Compose, cổng, bước cài của kiểu một máy; không cần Docker daemon
 	scripts/single-config-check.sh

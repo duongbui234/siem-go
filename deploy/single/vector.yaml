@@ -1,0 +1,107 @@
+# Vector của bản cài hằng ngày: đọc journald của máy, gửi vào cửa HTTP của siem-go (LLD 05 mục 3.8). Chạy
+# trong container `vector` của compose.yaml, hồ sơ hang-ngay. Thử riêng phần đổi dòng: scripts/vector-test.sh.
+#
+# Ba điều giữ cho log không mất:
+# - acknowledgements: chỉ khi siem-go trả 200, tức log đã bền trong Kafka, thì con trỏ đọc journald mới tiến.
+# - Bộ đệm trong RAM, nhỏ, đầy thì thôi đọc: thứ giữ log lúc siem-go nghỉ là chính journald. Bộ đệm trên đĩa
+#   (type: disk) nghe chắc hơn nhưng yếu hơn: ghi vào nó là Vector đã cho con trỏ tiến, trong khi nó chỉ fsync
+#   mỗi nửa giây, nên mất điện là mất phần đó. Đã đo: siem-go chỉ trả 503 mà con trỏ vẫn chạy.
+# - siem-go trả 503 hay không trả lời thì gửi lại mãi.
+#
+# Trả 401 thì khác: Vector bỏ lô đó. Đừng thu hồi token của hai nguồn này khi Vector còn chạy.
+#
+# Cái không làm được: Vector không đặt được mã lô (Idempotency-Key) riêng cho từng lần gửi. Một lô mà siem-go
+# đã nhận nhưng câu 200 lạc mất thì được gửi lại và thành hai bản.
+data_dir: /var/lib/vector
+
+secret:
+  cai:
+    type: directory
+    path: /run/secrets
+    remove_trailing_whitespace: true
+
+sources:
+  journald:
+    type: journald
+    journal_directory: /var/log/journal
+    # Lần đầu chỉ lấy từ bây giờ, không kéo cả lịch sử của máy về. Từ lần sau thì đọc tiếp từ con trỏ đã lưu,
+    # kể cả phần ghi trong lúc Vector tắt.
+    since_now: true
+    # Và cả phần ghi ở lần bật máy trước, sau khi Vector đã dừng: đó là mọi thứ xảy ra lúc tắt máy. Hai cờ này
+    # là thứ giữ phần đó. journalctl của systemd 250 tới 257, là bản trong image này, tự thêm --boot khi có
+    # --follow, nên lặng lẽ nhảy qua nó; --merge bỏ cái tự thêm đó. current_boot_only: false thì đúng ý hơn
+    # nhưng Vector từ chối chạy với các bản journalctl ấy. Bài kiểm: scripts/vector-test.sh.
+    extra_args: ["--boot=all", "--merge"]
+    # Log của Docker và của chính siem-go: mỗi sự kiện vào kho mà lại sinh thêm log thì không bao giờ dừng.
+    # Container của siem-go không ghi vào journald (compose.yaml, logging: local), nên lọc theo unit là đủ.
+    exclude_units: [docker.service, containerd.service, siem-go.service]
+
+transforms:
+  # Dựng lại một dòng syslog RFC 5424, để parser đọc được giờ, máy và chương trình. Bọc trong JSON vì một mục
+  # journald có thể gồm nhiều dòng; siem-go bóc vỏ, và "unit" thành envelope.unit của sự kiện.
+  dong:
+    type: remap
+    inputs: [journald]
+    # Mục không đổi được thì vẫn đi tiếp, nguyên dạng: bỏ nó là mất log mà không ai biết.
+    drop_on_abort: false
+    drop_on_error: false
+    source: |
+      msg = to_string(.message) ?? encode_json(.message)
+      # Kiểm rỗng trước: to_int(null) là 0, tức "kernel, khẩn cấp", chứ không phải lỗi.
+      facility = 3
+      if !is_nullish(.SYSLOG_FACILITY) { facility = to_int(.SYSLOG_FACILITY) ?? 3 }
+      severity = 6
+      if !is_nullish(.PRIORITY) { severity = to_int(.PRIORITY) ?? 6 }
+      app = to_string(.SYSLOG_IDENTIFIER) ?? ""
+      if app == "" { app = to_string(._COMM) ?? "" }
+      # Header RFC 5424 chỉ nhận ký tự in được, không khoảng trắng; tên chương trình tối đa 48.
+      app = truncate(replace(app, r'[^\x21-\x7e]', "_"), limit: 48)
+      if app == "" { app = "-" }
+      pid = to_string(._PID) ?? "-"
+      if pid == "" { pid = "-" }
+      host = replace(to_string(.host) ?? "", r'[^\x21-\x7e]', "_")
+      if host == "" { host = "-" }
+      at = format_timestamp!(.timestamp, format: "%+")
+      unit = to_string(._SYSTEMD_UNIT) ?? ""
+      . = {
+        "message": "<" + to_string(facility * 8 + severity) + ">1 " + at + " " + host + " " + app + " " + pid + " - - " + msg,
+        "unit": unit
+      }
+      %app = app # để chia luồng; phần này không được gửi đi
+
+  # Dòng của sshd đi vào nguồn riêng, vì nguồn khai parser: parser sshd mới đọc ra được ai đăng nhập từ đâu, và
+  # luật dò mật khẩu chạy trên đó. Xét tên chương trình do journald ghi, không dò chữ trong dòng log: ai cũng
+  # viết được chữ "sshd" vào log của mình. Từ OpenSSH 9.8 phần đăng nhập tên là sshd-session.
+  chia:
+    type: route
+    inputs: [dong]
+    route:
+      ssh: 'includes(["sshd", "sshd-session"], %app)'
+
+sinks:
+  laptop:
+    type: http
+    inputs: [chia._unmatched]
+    uri: ${INGEST_URL}
+    method: post
+    auth: {strategy: bearer, token: "SECRET[cai.laptop_token]"}
+    tls: {ca_file: /etc/siem-go/certs/ca.crt}
+    encoding: {codec: json}
+    acknowledgements: {enabled: true}
+    # Cửa nhận từ chối thân quá 4 MiB hay 10.000 bản ghi, và lô bị từ chối thì Vector bỏ: để dư nhiều.
+    batch: {max_bytes: 1000000, max_events: 1000, timeout_secs: 1}
+    buffer: {type: memory, max_events: 1000, when_full: block}
+    request: {retry_max_duration_secs: 30, timeout_secs: 30}
+
+  laptop_ssh:
+    type: http
+    inputs: [chia.ssh]
+    uri: ${INGEST_URL}
+    method: post
+    auth: {strategy: bearer, token: "SECRET[cai.laptop_ssh_token]"}
+    tls: {ca_file: /etc/siem-go/certs/ca.crt}
+    encoding: {codec: json}
+    acknowledgements: {enabled: true}
+    batch: {max_bytes: 1000000, max_events: 1000, timeout_secs: 1}
+    buffer: {type: memory, max_events: 1000, when_full: block}
+    request: {retry_max_duration_secs: 30, timeout_secs: 30}

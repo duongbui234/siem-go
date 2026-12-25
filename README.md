@@ -28,6 +28,7 @@ Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từ
 | Hàng đợi có trần | `/metrics` của `ingest` và `normalizer` cho biết hàng đợi Kafka đầy bao nhiêu phần trăm, còn bao lâu thì phải dừng nếu cứ tăng như giờ qua, và ổ của Kafka còn bao nhiêu chỗ. Gần đầy thì hai bên ghi tự dừng, `/readyz` vẫn 200 và nói vì sao. Kafka không trả lời câu hỏi đo thì con số tăng theo phần tự ghi, và vẫn dừng đúng lúc |
 | Kho đối tượng cho bản lưu | Khai một bucket S3 thì `siemctl archive status` nói nó dùng được không; bucket không giữ phiên bản, không có khoá chống xoá, hay hạn khoá dưới 365 ngày bị từ chối kèm lý do. Thử trên SeaweedFS của lab: đè, xoá, xoá đúng phiên bản, rút hạn bằng khoá của `jobs` thì bản gốc vẫn tải về được. Chưa thử Backblaze, và chưa xuất sự kiện nào |
 | Kiểu một máy | Hai lệnh dựng Kafka, ClickHouse, PostgreSQL và siem-go bằng Docker trên một máy, mọi cổng chỉ ở 127.0.0.1, mật khẩu sinh ngẫu nhiên. Đã thử: `down` rồi `up` dữ liệu còn; giết cả bốn container cùng lúc rồi bật lại, kho đủ mọi sự kiện đã nhận 200. Chưa thử cắt điện; hỏng đĩa hay mất máy là mất dữ liệu |
+| Bản cài hằng ngày | Journald của chính máy này chảy vào siem-go qua Vector. Đã thử: dừng siem-go 2 phút trong lúc journald vẫn ghi, bật lại thì kho có đủ, không trùng; bản mới có `migrate` hỏng thì bản cũ vẫn chạy. Chưa thử khởi động lại máy. Log vào kho nguyên văn, kể cả câu lệnh `sudo`: chưa có phần che bí mật |
 | Tệp luật | Một luật một tệp YAML; `siemctl rule validate` nói tệp nào, dòng nào, khoá nào sai, không cần kho nào đang chạy. Đi kèm một luật dò mật khẩu SSH |
 | Chạy luật theo lịch | `jobs` nhận quyền từng luật trong PostgreSQL, gia hạn, dời mốc; `siemctl rule status` cho thấy mốc. Hai bản cùng chạy thì mỗi luật một chủ. Mỗi lần chạy tính lại những cửa sổ có sự kiện mới tới, kể cả sự kiện muộn 25 giờ, rồi ghi cảnh báo và mốc trong một giao dịch. Trên lab, một đợt dò mật khẩu gửi qua HTTP thành một cảnh báo sau khoảng một phút. Tắt lâu rồi bật lại thì bù theo khúc 1 giờ mà cảnh báo của hiện tại vẫn ra trước; phần trễ quá 72 giờ và cửa sổ quá trần thành khoảng hở ghi rõ. Luật quá hạn 3 lần liền bị ngắt tới khi tăng số bản; luật làm lần chạy panic hay chết thì bị lùi dần, luật khác vẫn chạy |
 | Tên cố định | Khoá `instance` (biến `SIEM_INSTANCE`): `normalizer`, `event-sink` bị `kill -9` rồi bật lại đọc tiếp dưới 10 giây thay vì 45, `jobs` nhận lại ngay luật mình đang giữ. Cái mất: tắt hẳn một bản thì phần việc Kafka của nó chờ 45 giây mới sang bản khác; hai tiến trình cùng tên thì bản vào trước thoát và nói tên trùng. Không đặt thì như trước |
@@ -98,6 +99,18 @@ make single-up SINGLE_DIR=$HOME/siem-go-single           # dựng image rồi ch
 deploy/single/compose.sh $HOME/siem-go-single run --rm siemctl source list
 make single-down SINGLE_DIR=$HOME/siem-go-single         # dừng, dữ liệu còn nguyên
 ```
+
+Để nó nhận log thật của máy mỗi ngày, tự lên cùng máy (Linux có systemd):
+
+```sh
+sudo install -d -o "$USER" -g "$USER" /etc/siem-go
+make single-setup                                        # cấu hình, mật khẩu, unit systemd
+make single-upgrade                                      # đưa lên lần đầu, và mỗi lần có bản mới
+sudo systemctl enable --now /etc/siem-go/siem-go.service
+/etc/siem-go/siemctl query -config /etc/siem-go/siem.yaml -from -1h '* | stats count by source_id'
+```
+
+Dòng log vào kho nguyên văn. Mật khẩu gõ thẳng trên một dòng lệnh `sudo` sẽ nằm trong kho 90 ngày, tới khi giai đoạn 3 có phần che.
 
 Mới dùng Docker thì xem [bài học Docker](docs/docker-mini-siem.md).
 

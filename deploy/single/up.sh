@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Đưa một bản cài kiểu một máy lên, hay lên bản mới, theo thứ tự: ba kho khoẻ → siemctl migrate up → siem-go
-# → chờ nó sẵn sàng. Chạy lại lúc nào cũng được.
+# → chờ nó sẵn sàng. Chạy lại lúc nào cũng được. Bản cài hằng ngày (setup.sh --hang-ngay) thì tạo thêm ba
+# nguồn cùng token của chúng, một lần, và bật Vector cùng loggen sau cùng.
 #
 #   deploy/single/setup.sh ~/siem-go-single && deploy/single/up.sh ~/siem-go-single
 #
@@ -12,9 +13,36 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 dir=${1:?dùng: deploy/single/up.sh <thư mục cài>; sinh nó bằng deploy/single/setup.sh}
 compose() { "$here/compose.sh" "$dir" "$@"; }
 dir=$(cd "$dir" && pwd -P) # lệnh in ra ở cuối phải chạy được từ thư mục khác
+daily=
+if grep -q '^COMPOSE_PROFILES=.*hang-ngay' "$dir/compose.env"; then daily=1; fi
+# Bản hằng ngày chạy từ thư mục current của nó, không từ cây mã: chạy nhầm từ đây thì bản đang dùng mỗi ngày
+# trỏ vào một cây còn đang sửa.
+if [ -e "$dir/current" ] && [ "$here" != "$(cd "$dir/current/single" && pwd -P)" ]; then
+  echo "up: $dir có bản triển khai riêng; dùng make single-upgrade SINGLE_DIR=$dir" >&2
+  exit 1
+fi
 
 compose up -d --wait --wait-timeout 300 kafka clickhouse postgres
 compose run --rm -T siemctl migrate up -config /etc/siem-go/siem.yaml
+
+# daily_source <nguồn> <parser> <biến>: tạo nguồn nếu chưa có, và một token cho nó nếu tokens.env chưa giữ cái
+# nào. Token chỉ hiện ra đúng một lần lúc tạo, nên ghi ngay vào tệp 0600. Chỉ cần PostgreSQL.
+daily_source() {
+  local name=$1 parser=$2 var=$3 token
+  grep -qs "^$var=." "$dir/tokens.env" && return 0
+  if ! compose --progress quiet run --rm -T siemctl source list | awk 'NR > 1 { print $1 }' | grep -qx "$name"; then
+    compose --progress quiet run --rm -T siemctl source create "$name" -parser "$parser"
+  fi
+  token=$(compose --progress quiet run --rm -T siemctl token create "$name" 2>/dev/null)
+  [ -n "$token" ] || { echo "up: siemctl không in ra token của $name" >&2; return 1; }
+  (umask 077 && printf '%s=%s\n' "$var" "$token" >>"$dir/tokens.env")
+  echo "up: đã tạo nguồn $name"
+}
+if [ -n "$daily" ]; then
+  daily_source laptop syslog5424 SINGLE_LAPTOP_TOKEN
+  daily_source laptop-ssh sshd SINGLE_LAPTOP_SSH_TOKEN
+  daily_source gia-lap sshd SINGLE_LOGGEN_TOKEN
+fi
 # --force-recreate: đổi siem.yaml hay secrets.env thì Compose không thấy gì khác, nên để yên container cũ
 # với cấu hình cũ.
 compose up -d --force-recreate --no-deps siem-go
@@ -52,3 +80,31 @@ fi
 # 120 giây là dư: chờ lâu nhất là chờ một thành viên cũ của nhóm Kafka hết hạn, 45 giây.
 wait_for /readyz 120
 echo "up: siem-go sẵn sàng"
+[ -n "$daily" ] || exit 0
+
+# Token vừa tạo có hiệu lực trong 10 giây (T-31). Trước lúc đó cửa trả 401, mà Vector coi 401 là lỗi không tự
+# hết và BỎ lô đó. Hỏi bằng thân rỗng: 400 nghĩa là đã nhận ra token, và không có gì được ghi.
+ingest=$(sed -nE 's/^  http_addr: ([0-9.]+:[0-9]+)$/\1/p' "$dir/siem.yaml" | head -n1)
+while IFS='=' read -r _ token; do
+  code=
+  for _ in $(seq 30); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$dir/certs/ca.crt" \
+      -H @<(printf 'Authorization: Bearer %s' "$token") -X POST "https://$ingest/ingest") || true
+    [ "$code" = 400 ] && break
+    sleep 1
+  done
+  [ "$code" = 400 ] || { echo "up: cửa nhận chưa nhận ra token sau 30 giây (trả $code); chưa bật Vector" >&2; exit 1; }
+done <"$dir/tokens.env"
+compose up -d
+# Compose coi một container là đã lên ngay khi nó chạy được một lúc. Cấu hình sai thì Vector thoát sau chưa tới
+# một giây rồi tự bật lại mãi, và máy này lặng lẽ không gửi gì.
+sleep 5
+for s in vector loggen; do
+  state=$(docker inspect "$(compose ps --all --quiet "$s")" --format '{{.State.Status}}, bật lại {{.RestartCount}} lần')
+  if [ "$state" != "running, bật lại 0 lần" ]; then
+    echo "up: $s không chạy được ($state); log cuối của nó:" >&2
+    compose logs --tail 10 "$s" >&2
+    exit 1
+  fi
+done
+echo "up: Vector và loggen đang gửi vào siem-go"

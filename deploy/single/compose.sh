@@ -31,4 +31,9 @@ export SINGLE_DIR=$dir
 SINGLE_INGEST_KEY=$(cat "$dir/certs/ingest.key")
 export SINGLE_INGEST_KEY
 
-exec docker compose -f "$here/compose.yaml" --env-file "$dir/compose.env" --env-file "$dir/secrets.env" "$@"
+env=(--env-file "$dir/compose.env")
+# image.env đi cùng một bản triển khai (scripts/single-upgrade.sh), nên nó thắng tên image trong compose.env.
+if [ -r "$here/image.env" ]; then env+=(--env-file "$here/image.env"); fi
+env+=(--env-file "$dir/secrets.env")
+if [ -r "$dir/tokens.env" ]; then env+=(--env-file "$dir/tokens.env"); fi
+exec docker compose -f "$here/compose.yaml" "${env[@]}" "$@"

@@ -145,6 +145,63 @@ services:
       clickhouse: {condition: service_healthy}
       postgres: {condition: service_healthy}
 
+  # Hai container của bản cài hằng ngày. Có mặt khi compose.env khai COMPOSE_PROFILES=hang-ngay (setup.sh
+  # --hang-ngay). Cả hai phụ thuộc siem-go nên cũng dừng trước nó, và phần chưa gửi vẫn nằm trong journald.
+  vector:
+    <<: *service
+    image: timberio/vector:0.64.0-debian@sha256:7082f74b3b403057f75fdde4233a61e91c665b3c94106cd1792b86c2a5042a63
+    profiles: [hang-ngay]
+    network_mode: host
+    # Vector mặc định không điền biến môi trường vào cấu hình, sợ lộ bí mật nằm trong đó. Môi trường của
+    # container này chỉ có hai dòng dưới; token thì đi bằng tệp.
+    command: ["--config", "/etc/vector/vector.yaml", "--graceful-shutdown-limit-secs", "20",
+              "--dangerously-allow-env-var-interpolation"]
+    environment:
+      INGEST_URL: https://127.0.0.1:${SINGLE_INGEST_PORT:-8445}/ingest
+      VECTOR_LOG: warn
+    secrets:
+      - {source: laptop_token, target: laptop_token, mode: 0400}
+      - {source: laptop_ssh_token, target: laptop_ssh_token, mode: 0400}
+    volumes:
+      - ./vector.yaml:/etc/vector/vector.yaml:ro
+      - ${SINGLE_DIR:-/etc/siem-go}/certs/ca.crt:/etc/siem-go/certs/ca.crt:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - vector:/var/lib/vector # con trỏ đọc journald
+    # Là root mà không có quyền năng nào: đọc được journald vì là chủ tệp, và không làm được gì khác. Không đặt
+    # read_only được: Compose không đưa bí mật lấy từ môi trường vào một container chỉ đọc.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    stop_grace_period: 30s
+    depends_on:
+      siem-go: {condition: service_started}
+
+  # Một sự kiện sshd giả mỗi giây vào nguồn gia-lap, để có thứ chảy đều cả khi máy yên. Kịch bản tấn công
+  # khoảng 6 giờ một lần, nên luật và cảnh báo cũng được chạy mỗi ngày.
+  loggen:
+    <<: *service
+    image: ${SINGLE_LOGGEN_IMAGE:-siem-go-loggen:local}
+    pull_policy: never
+    profiles: [hang-ngay]
+    network_mode: host
+    command:
+      - -url=https://127.0.0.1:${SINGLE_INGEST_PORT:-8445}/ingest
+      - -token-file=/run/secrets/token
+      - -ca-file=/etc/siem-go/certs/ca.crt
+      - -sources=sshd
+      - -rate=1
+      - -scenario-every=6h
+    secrets: [{source: loggen_token, target: token, uid: "65532", gid: "65532", mode: 0400}]
+    volumes:
+      - ${SINGLE_DIR:-/etc/siem-go}/certs/ca.crt:/etc/siem-go/certs/ca.crt:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    stop_grace_period: 30s
+    depends_on:
+      siem-go: {condition: service_started}
+
   # Chỉ chạy khi được gọi: compose.sh <thư mục> run --rm siemctl … Container này cầm mật khẩu quản trị, nên
   # siem-go không cầm chúng: chiếm được siem-go thì vẫn không tự cấp được token (T-05).
   siemctl:
@@ -182,6 +239,7 @@ volumes:
   clickhouse:
   postgres:
   state:
+  vector:
 
 # Giá trị lấy từ môi trường của lệnh compose, do compose.sh nạp từ secrets.env và certs/ingest.key.
 secrets:
@@ -196,3 +254,7 @@ secrets:
   siem_jobs_password: {environment: SIEM_JOBS_CLICKHOUSE_PASSWORD}
   siem_api_token: {environment: SIEM_API_TOKEN}
   ingest_key: {environment: SINGLE_INGEST_KEY}
+  # Ba token của bản cài hằng ngày, từ tokens.env do up.sh ghi.
+  laptop_token: {environment: SINGLE_LAPTOP_TOKEN}
+  laptop_ssh_token: {environment: SINGLE_LAPTOP_SSH_TOKEN}
+  loggen_token: {environment: SINGLE_LOGGEN_TOKEN}

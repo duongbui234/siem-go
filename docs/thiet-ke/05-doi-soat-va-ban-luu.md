@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5); `Fill` tách phần tính sang `backlog.go`, `Inspector` thêm `Sizes`, `RetentionBytes`, `Oldest`; phần đầu lấy cỡ trung bình của bản ghi vừa ghi khi nó lớn hơn số chia đều; một mẫu không bao giờ nhẹ hơn số byte tự ghi; ngưỡng 70% mở lại dưới 60% (mục 3.6, 5, 7, 9); chưa đọc hết topic lỗi thì chưa đọc bù và chưa gọi gì là `lost`, phần của dải nhờ kiểm mà Kafka không còn giữ là "không kiểm được", câu ghi lý do trừ phần đã có bằng `int8multirange`, và một lượt nhận tối đa 10.000 dải hết hạn mỗi partition (mục 3.4, 5); `*Trimmed` mang cả hai đầu quãng đã mất, và `ReadRange` không tự nhảy qua nó nữa (mục 3.1); báo cáo của việc nền đi vào `job_state` dưới dạng text để chạy được ở chế độ `exec` của pgx (mục 3.2); kiểu một máy: `siem-go` và `siemctl` chạy ở mạng của máy chủ vì `api` chỉ nghe loopback, Kafka có địa chỉ cố định trong mạng Compose và không mở cổng; bí mật vào container bằng tệp dưới `/run/secrets`, đọc qua `SIEM_SECRETS_DIR`, `siem-go` không cầm mật khẩu quản trị; thêm `compose.sh`, `up.sh`, `compose.env`; `siem-go` của kiểu cài khác `lab` từ chối mật khẩu công khai của repo; `make image-vuln` quét hai binary lấy ra từ image (mục 3.8, 5, 9, 10); mức đầy tính cả chỗ cửa nhận đã giữ, thay cho việc hỏi lại trước khi gửi, `normalizer` đọc tối đa 256 KiB mỗi partition một lần, `/readyz` có mục `paused` (mục 3.7).
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5); `Fill` tách phần tính sang `backlog.go`, `Inspector` thêm `Sizes`, `RetentionBytes`, `Oldest`; phần đầu lấy cỡ trung bình của bản ghi vừa ghi khi nó lớn hơn số chia đều; một mẫu không bao giờ nhẹ hơn số byte tự ghi; ngưỡng 70% mở lại dưới 60% (mục 3.6, 5, 7, 9); chưa đọc hết topic lỗi thì chưa đọc bù và chưa gọi gì là `lost`, phần của dải nhờ kiểm mà Kafka không còn giữ là "không kiểm được", câu ghi lý do trừ phần đã có bằng `int8multirange`, và một lượt nhận tối đa 10.000 dải hết hạn mỗi partition (mục 3.4, 5); `*Trimmed` mang cả hai đầu quãng đã mất, và `ReadRange` không tự nhảy qua nó nữa (mục 3.1); báo cáo của việc nền đi vào `job_state` dưới dạng text để chạy được ở chế độ `exec` của pgx (mục 3.2); kiểu một máy: `siem-go` và `siemctl` chạy ở mạng của máy chủ vì `api` chỉ nghe loopback, Kafka có địa chỉ cố định trong mạng Compose và không mở cổng; bí mật vào container bằng tệp dưới `/run/secrets`, đọc qua `SIEM_SECRETS_DIR`, `siem-go` không cầm mật khẩu quản trị; thêm `compose.sh`, `up.sh`, `compose.env`; `siem-go` của kiểu cài khác `lab` từ chối mật khẩu công khai của repo; `make image-vuln` quét hai binary lấy ra từ image (mục 3.8, 5, 9, 10); mức đầy tính cả chỗ cửa nhận đã giữ, thay cho việc hỏi lại trước khi gửi, `normalizer` đọc tối đa 256 KiB mỗi partition một lần, `/readyz` có mục `paused` (mục 3.7); bản cài hằng ngày: ba nguồn thay vì hai, `releases/<phiên bản>` và `current` thay cho chạy thẳng từ cây mã, `ExecStop` dùng `stop` thay `down`, `make single-upgrade` cũng là lệnh đưa lên lần đầu, `loggen` ở image riêng, bật unit bằng đường dẫn đầy đủ của nó, và bộ đệm của Vector ở RAM thay vì 256 MB trên đĩa, vì bộ đệm đĩa làm con trỏ journald chạy trước câu 200 (mục 3.8).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
@@ -86,7 +86,11 @@ make single-check
 # ok    sau down và up: 3 sự kiện cũ vẫn còn … single-check: đạt, đã dọn sạch                    đã chạy
 
 # bản cài hằng ngày
-make single-setup && make single-up
+make single-daily-check
+# ok    bật lại: kho có đủ 250 dòng, journald có 250, không trùng … đạt, đã dọn sạch           đã chạy
+sudo install -d -o "$USER" -g "$USER" /etc/siem-go
+make single-setup && make single-upgrade
+sudo systemctl enable --now /etc/siem-go/siem-go.service
 sudo siemctl backup kit                                      # in phiếu, cất ra ngoài máy
 sudo siemctl backup kit check
 sudo siemctl restore verify
@@ -411,8 +415,9 @@ tiến trình này ghi từ lần đo cuối            → 0,4 MB
 | `setup.sh <thư mục>` | Sinh mã bản cài, mật khẩu ngẫu nhiên, CA và chứng chỉ, `siem.yaml`, `secrets.env` (0600), `compose.env`. Chạy lại thì không ghi đè; mất khoá của cửa nhận thì cấp lại cả cặp; `ca.key` được phép cất đi chỗ khác. Từ chối thư mục nằm trong cây mã |
 | `compose.sh <thư mục> …` | `docker compose` của đúng bản cài đó. Mọi thứ khác gọi qua nó |
 | `up.sh <thư mục>` | Ba kho khoẻ → `siemctl migrate up` → `siem-go` → chờ sẵn sàng. `make single-up` dựng image rồi gọi nó |
-| `siem-go.service` | Unit systemd gọi `compose.sh … up`, `down` |
-| `vector.yaml` | Journald của máy, gửi HTTP tới `ingest` |
+| `setup.sh --hang-ngay <thư mục>` | Như trên, thêm hồ sơ `hang-ngay`, `siem-go.service` và lệnh `siemctl` của đúng bản cài đó. `make single-setup` gọi nó |
+| `siem-go.service` | Unit systemd: bật máy thì `compose.sh … up`, tắt máy thì `compose.sh … stop` |
+| `vector.yaml` | Journald của máy, gửi HTTP tới `ingest`. Kiểm bằng `make vector-test` |
 
 `Dockerfile` ở gốc repo: dựng tĩnh với `CGO_ENABLED=0`, rồi chép `siem-go`, `siemctl` và `content/rules` vào `scratch` cùng chứng chỉ gốc. Chạy bằng uid 65532. Mã commit đi vào bằng `-ldflags`, hiện ở `siem_build_info`: `.git` không vào image nên Go không tự ghi được.
 
@@ -425,11 +430,25 @@ tiến trình này ghi từ lần đo cuối            → 0,4 MB
 - **Chưa có nguồn nào** thì `/readyz` là 503, đúng T-33. `up.sh` nói lệnh phải gõ tiếp thay vì đứng chờ.
 - **Container nào cũng `restart: always`,** vì sau khi có điện lại không có ai gõ lệnh. Log container xoay vòng ở 5 tệp 20 MB.
 
-**Bản cài hằng ngày.** `make single-setup` dựng thư mục `/etc/siem-go`, hai nguồn `laptop` và `gia-lap`, và in ra lệnh `sudo systemctl enable --now siem-go` để ddevtk tự gõ. `design_eps: 10`.
+**Bản cài hằng ngày**, `design_eps: 10`, ở `/etc/siem-go`. Bốn lệnh, hai lệnh `sudo` do ddevtk gõ:
 
-- Vector đọc journald, bỏ qua các unit `docker` và `siem-go`: không bỏ thì log của siem-go quay lại chính nó. Bật xác nhận đầu cuối và bộ đệm trên đĩa 256 MB, nên 503 là chờ chứ không mất.
-- `loggen -rate 1` vào nguồn `gia-lap`.
-- `make single-upgrade`: cây làm việc phải sạch và nằm trên `origin/main`; dựng image mang mã commit, chạy `siemctl migrate up` bằng image mới, rồi `up -d`. Hỏng ở `migrate` thì bản cũ vẫn chạy.
+```sh
+sudo install -d -o "$USER" -g "$USER" /etc/siem-go
+make single-setup                                               # cấu hình, mật khẩu, chứng chỉ, unit
+make single-upgrade                                             # dựng image, áp lược đồ, ba nguồn, chạy
+sudo systemctl enable --now /etc/siem-go/siem-go.service        # từ đây tự lên cùng máy
+```
+
+- **Ba nguồn,** không phải hai: `laptop` (parser `syslog5424`), `laptop-ssh` (parser `sshd`) và `gia-lap` (`sshd`). Một nguồn chỉ có một parser, và luật dò mật khẩu cần parser `sshd`; gộp vào `laptop` thì đăng nhập sai vào chính máy này không bao giờ thành cảnh báo. `up.sh` tạo nguồn và token đúng một lần, token vào `tokens.env` (0600), tới container bằng tệp như mọi bí mật khác.
+- **Vector** đọc `/var/log/journal`, dựng lại từng mục thành một dòng RFC 5424 bọc trong JSON kèm tên unit. Chia luồng theo tên chương trình journald ghi, không dò chữ trong dòng. Bỏ qua unit `docker`, `containerd`, `siem-go`: không bỏ thì log của siem-go quay lại chính nó. Là root nhưng không có quyền năng nào, vì tệp của journald chỉ root và nhóm `systemd-journal` đọc được.
+- **Không mất khi siem-go nghỉ.** Bật xác nhận đầu cuối: con trỏ đọc journald chỉ tiến khi siem-go trả 200. Thứ giữ log trong lúc chờ là chính journald, và giới hạn là hạn giữ của nó. Bộ đệm của Vector nằm trong RAM, không trên đĩa như bản đã duyệt: với bộ đệm trên đĩa thì con trỏ tiến ngay khi log vào bộ đệm, mà bộ đệm chỉ fsync mỗi nửa giây, nên mất điện là mất phần đó. Đo: siem-go trả 503 mãi, sau 13 giây con trỏ vẫn chạy với bộ đệm đĩa, và đứng yên với bộ đệm RAM.
+- **Phần ghi lúc tắt máy,** sau khi Vector đã dừng, được đọc ở lần bật sau. Phải thêm `--merge` cho `journalctl`: bản 250 tới 257 của systemd tự bỏ qua lần bật máy trước khi có `--follow`, không báo gì.
+- **Có thể trùng.** Vector không đặt được mã lô riêng cho từng lần gửi, nên một lô đã nhận mà câu 200 bị lạc thì gửi lại và thành hai bản. Bộ gửi của siem-go (`loggen`) thì có mã lô nên không bị.
+- **401 thì mất:** Vector coi 401 là lỗi không tự hết và bỏ lô đó. Token mới có hiệu lực sau tối đa 10 giây (T-31), nên `up.sh` chờ cửa nhận ra cả ba token rồi mới bật Vector. Thu hồi token của `laptop` khi Vector còn chạy là mất log từ lúc đó.
+- **`loggen`** một sự kiện mỗi giây vào `gia-lap`, một kịch bản tấn công mỗi 6 giờ, nên luật và cảnh báo cũng chạy mỗi ngày. Nó ở image riêng, `siem-go-loggen`: image của siem-go vẫn chỉ có hai binary.
+- **`make single-upgrade`:** cây làm việc phải sạch và đúng bằng `origin/main`. Dựng image mang mã commit, chép tệp triển khai vào `releases/<phiên bản>`, chạy `siemctl migrate up` bằng image mới, rồi mới đổi `current` và chạy lại. Hỏng ở `migrate` thì bản cũ vẫn chạy, và khởi động lại máy vẫn lên bản cũ. Bản đang chạy không đọc gì từ cây mã, nên sửa mã giữa chừng không đụng tới nó. Giữ ba bản triển khai gần nhất.
+- **Hạn tắt lồng nhau:** `siem-go` tự cho mình 30 giây, Docker chờ nó 40, ba kho 60, Vector và `loggen` 30; cộng lại nhiều nhất 130 giây, và systemd chờ 240.
+- **Log thật chưa được che** (T-39, tới 3B): dòng `sudo` trong journald có nguyên câu lệnh, kể cả mật khẩu gõ trên dòng lệnh. Nó nằm trong kho 90 ngày và trong Kafka tới khi đủ dung lượng, ai đọc được kho thì thấy.
 
 ### 3.9 Cắt điện
 
@@ -883,7 +902,7 @@ Bài cần Docker riêng (19 tới 21) mang tag `recovery` và chạy bằng `ma
 - **TD-36, sinh ở ticket 16:** kho tự xoá phần chưa xuất khi hết hạn. Trả ở 4.5.
 - **TD-37, sinh ở ticket 09:** mức đầy chỉ cộng byte của chính tiến trình này. Trả ở 3C, khi có nhiều bản cùng ghi. Đã vào [sổ nợ](../no-ky-thuat.md).
 - `siem_queue_*` chưa ai canh, sự cố chưa gửi cho ai: nửa sau.
-- Bản cài hằng ngày cần ddevtk gõ `sudo` một lần để cài unit.
+- Bản cài hằng ngày cần ddevtk gõ `sudo` hai lần (tạo thư mục, bật unit), rồi khởi động lại máy một lần để thử.
 - Đo khi có số thật: đọc bù cả một ngày; thời gian và phần mất của một lần khôi phục thử; máy ảo khi đủ bốn container.
 
 ## 12. Cần ddevtk xem

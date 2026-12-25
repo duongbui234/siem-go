@@ -190,5 +190,8 @@ jobs:
       - name: Quét lỗ hổng trong image (T-10)
         run: make image-vuln
 
+      - name: make vector-test
+        run: make vector-test
+
       - name: make single-check
         run: make single-check

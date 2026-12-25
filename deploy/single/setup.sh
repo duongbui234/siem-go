@@ -2,11 +2,13 @@
 # Sinh cấu hình của một bản cài kiểu một máy vào thư mục cho trước (LLD 05 mục 3.8):
 #
 #   deploy/single/setup.sh ~/siem-go-single
+#   deploy/single/setup.sh --hang-ngay /etc/siem-go    # thêm Vector, loggen, unit systemd (make single-setup)
 #
 #   siem.yaml     mã bản cài, địa chỉ, tải thiết kế; không có bí mật
 #   secrets.env   mọi mật khẩu và token, ngẫu nhiên, 0600
 #   certs/        CA riêng và chứng chỉ của cửa nhận; ca.key và ingest.key là 0600
-#   compose.env   tên dự án Compose, cổng của hai kho, dải mạng
+#   compose.env   tên dự án Compose, cổng, dải mạng, và bản cài này có phải bản hằng ngày không
+#   siem-go.service, siemctl   chỉ với --hang-ngay: unit systemd, và lệnh siemctl của đúng bản cài này
 #
 # Chạy lại thì KHÔNG ghi đè tệp nào đang có: mật khẩu mới cho một kho cũ là tự khoá mình ở ngoài. Thiếu tệp
 # nào thì sinh đúng tệp đó; riêng ca.key được phép cất đi chỗ khác, chỉ cần lại khi cấp chứng chỉ. Mỗi tệp
@@ -17,7 +19,9 @@
 # SINGLE_NET (ba nhóm đầu của một dải /24), SINGLE_PORT_OFFSET (cộng vào mọi cổng).
 set -euo pipefail
 
-usage() { echo "dùng: deploy/single/setup.sh <thư mục cài>" >&2; exit 2; }
+usage() { echo "dùng: deploy/single/setup.sh [--hang-ngay] <thư mục cài>" >&2; exit 2; }
+daily=
+if [ "${1:-}" = --hang-ngay ]; then daily=1; shift; fi
 if [ $# -ne 1 ] || [ -z "$1" ]; then usage; fi
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
@@ -29,7 +33,10 @@ case "$dir/" in
   "$repo"/*) echo "setup: $dir nằm trong cây mã; chọn thư mục ở ngoài để bí mật không bao giờ bị commit" >&2; exit 1 ;;
 esac
 umask 077
-mkdir -p "$dir/certs"
+mkdir -p "$dir/certs" || {
+  echo "setup: không tạo được $dir; tạo nó một lần bằng: sudo install -d -o $(id -un) -g $(id -gn) $dir" >&2
+  exit 1
+}
 
 project=${SINGLE_PROJECT:-siem-go-single}
 image=${SINGLE_IMAGE:-siem-go:local}
@@ -120,7 +127,23 @@ SINGLE_PROJECT=$project
 SINGLE_IMAGE=$image
 # Dải mạng của Compose. Trùng mạng nhà hay VPN thì đổi ở đây VÀ ở kafka.brokers của siem.yaml.
 SINGLE_NET=$net
+SINGLE_INGEST_PORT=$((8445 + offset))
 SINGLE_POSTGRES_PORT=$postgres
 SINGLE_CLICKHOUSE_HTTP_PORT=$clickhouse_http
 SINGLE_CLICKHOUSE_PORT=$clickhouse
 ENV
+
+[ -n "$daily" ] || exit 0
+
+# Bản hằng ngày: compose.env đã có từ trước mà chưa khai hồ sơ thì thêm dòng đó.
+if ! grep -q '^COMPOSE_PROFILES=' "$dir/compose.env"; then
+  echo 'COMPOSE_PROFILES=hang-ngay' >>"$dir/compose.env"
+fi
+# Mọi đường dẫn đi qua current, là bản triển khai đang dùng, nên lên bản mới không phải sửa hai tệp này.
+sed "s|@DIR@|$dir|g" "$repo/deploy/single/siem-go.service" | write_new siem-go.service 0644
+write_new siemctl 0755 <<SH
+#!/bin/sh
+# siemctl của bản cài ở $dir, chạy trong container. Ví dụ:
+#   $dir/siemctl query -config /etc/siem-go/siem.yaml -from -1h '* | stats count by source_id'
+exec "$dir/current/single/compose.sh" "$dir" --progress quiet run --rm siemctl "\$@"
+SH

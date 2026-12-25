@@ -1,0 +1,23 @@
+# Unit systemd của bản cài hằng ngày (LLD 05 mục 3.8). setup.sh --hang-ngay điền @DIR@ rồi đặt vào thư mục
+# cài; bật bằng một lệnh: sudo systemctl enable --now @DIR@/siem-go.service
+#
+# Hạn dừng lồng nhau, hạn ngoài dài hơn tổng hạn trong: Vector và loggen 30 giây, rồi siem-go 40 giây (hạn tắt
+# êm của chính nó là 30), rồi ba kho 60 giây, đều do Docker đếm (stop_grace_period). Ngắn hơn thì systemd cắt
+# lệnh compose giữa chừng; các container còn lại bị Docker dừng cùng một lúc, kho có thể tắt trước siem-go.
+[Unit]
+Description=siem-go, kiểu một máy, ở @DIR@
+Documentation=https://github.com/duongbui234/siem-go
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=@DIR@/current/single/compose.sh @DIR@ up --detach
+# stop chứ không down: container còn nguyên thì log của chúng còn, và lần bật sau nhanh hơn.
+ExecStop=@DIR@/current/single/compose.sh @DIR@ stop
+TimeoutStartSec=600
+TimeoutStopSec=240
+
+[Install]
+WantedBy=multi-user.target

@@ -13,7 +13,9 @@
 #   5. Biến còn sót trong shell (của `make lab-env`, hay COMPOSE_PROJECT_NAME) không đổi được bản cài.
 #   6. Không bí mật nào hiện trong cấu hình đã ghép, kể cả của siemctl; tệp bí mật là 0400; siem-go chỉ
 #      cầm năm bí mật của nó, không cái nào là của quản trị (T-05, T-12).
-#   7. setup.sh từ chối thư mục nằm trong cây mã, không ghi mật khẩu rỗng khi openssl hỏng, và sinh lại
+#   7. Vector và loggen chỉ có mặt ở bản cài hằng ngày; Vector chờ siem-go thay vì bỏ log, đọc tiếp qua lần
+#      bật máy, và bỏ qua log của Docker cùng siem-go; hạn dừng trong unit systemd dài hơn tổng hạn của Compose.
+#   8. setup.sh từ chối thư mục nằm trong cây mã, không ghi mật khẩu rỗng khi openssl hỏng, và sinh lại
 #      đúng thứ bị mất của chứng chỉ.
 set -euo pipefail
 
@@ -83,6 +85,28 @@ held=$(q '.services["siem-go"].secrets[].source' | sort | paste -sd' ')
   && ok "siem-go không cầm mật khẩu quản trị" || bad "bí mật đưa cho siem-go" "$held"
 [ "$(q .services.siemctl.logging.driver)" = none ] \
   && ok "token mà siemctl in ra không vào log của Docker" || bad "log của siemctl" "phải là driver none"
+
+# --- Bản cài hằng ngày ---
+plain=$(deploy/single/compose.sh "$work/cai" config --services | sort | paste -sd' ')
+[ "$plain" = "clickhouse kafka postgres siem-go" ] && ok "bản cài thường không có Vector hay loggen" || bad "dịch vụ" "$plain"
+deploy/single/setup.sh --hang-ngay "$work/ngay" >/dev/null
+printf 'SINGLE_LAPTOP_TOKEN=thu-a\nSINGLE_LAPTOP_SSH_TOKEN=thu-b\nSINGLE_LOGGEN_TOKEN=thu-c\n' >"$work/ngay/tokens.env"
+deploy/single/compose.sh "$work/ngay" config --format json >"$work/ngay.json"
+daily=$(jq -r '.services | keys | join(" ")' "$work/ngay.json")
+[ "$daily" = "clickhouse kafka loggen postgres siem-go vector" ] && ok "bản hằng ngày có thêm Vector và loggen" || bad "dịch vụ" "$daily"
+if grep -q 'thu-[abc]' "$work/ngay.json"; then bad "token" "hiện trong cấu hình đã ghép"; else ok "token không hiện trong cấu hình đã ghép"; fi
+v=deploy/single/vector.yaml
+[ "$(grep -c 'acknowledgements: {enabled: true}' $v)" = 2 ] && [ "$(grep -c 'buffer: {type: memory, .*when_full: block}' $v)" = 2 ] \
+  && grep -q '^    extra_args: \["--boot=all", "--merge"\]$' $v && grep -q 'exclude_units: \[docker.service, containerd.service, siem-go.service\]' $v \
+  && ok "Vector chờ thay vì bỏ, đọc tiếp qua lần bật máy, bỏ qua log của Docker và siem-go" || bad "$v" "mất một trong các khoá giữ log"
+# Vector và loggen dừng cùng lúc, rồi siem-go, rồi ba kho cùng lúc.
+grace() { jq -r "[.services | to_entries[] | select(.key | IN($1)) | .value.stop_grace_period | rtrimstr(\"s\") | if contains(\"m\") then (split(\"m\") | (.[0] | tonumber) * 60 + (.[1] | if . == \"\" then 0 else tonumber end)) else tonumber end] | max" "$work/ngay.json"; }
+total=$(($(grace '"vector","loggen"') + $(grace '"siem-go"') + $(grace '"kafka","clickhouse","postgres"')))
+unit=$(sed -n 's/^TimeoutStopSec=//p' "$work/ngay/siem-go.service")
+[ "$unit" -gt "$total" ] && ok "systemd chờ $unit giây, Compose cần nhiều nhất $total" || bad "TimeoutStopSec" "$unit giây, Compose cần tới $total"
+grep -q '^RemainAfterExit=yes$' "$work/ngay/siem-go.service" && ok "unit còn active sau khi compose up thoát" \
+  || bad "RemainAfterExit" "thiếu thì systemd chạy ExecStop ngay sau khi lên"
+if grep -q '@DIR@' "$work/ngay/siem-go.service"; then bad "siem-go.service" "còn chỗ chưa điền"; else ok "siem-go.service đã điền thư mục cài"; fi
 
 inside=$(mktemp -u "$root/single-config-check.XXXXXX") # chỉ là một cái tên chưa ai dùng, không tạo gì
 if deploy/single/setup.sh "$inside" >/dev/null 2>&1 || [ -e "$inside" ]; then
