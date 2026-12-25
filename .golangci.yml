@@ -48,6 +48,9 @@ linters:
         - pattern: ^kgo\.NewClient$
           pkg: ^github\.com/twmb/franz-go/pkg/kgo$
           msg: "tạo client Kafka qua kafkax (mã sản phẩm) hoặc testkit (test): client trần nén snappy và thiếu chính sách của kafkax (TD-25)"
+        - pattern: ^http\.(Client|Transport|DefaultClient|DefaultTransport|Get|Head|Post|PostForm)$
+          pkg: ^net/http$
+          msg: "gọi ra Internet qua platform/egress: client trần nối được tới mạng nội bộ, đi theo chuyển hướng và chép URL vào lỗi (T-37, T-11)"
 
     depguard:
       rules:
@@ -361,6 +364,10 @@ linters:
       - path: (^|/)internal/platform/(kafkax/[^_/]+\.go|testkit/[^/]+\.go)$
         linters: [forbidigo]
         text: "kgo\\.NewClient"
+      # Những chỗ nói HTTP với đích do cấu hình của máy khai, không phải Internet; và mã chỉ dành cho test.
+      - path: (^|/)internal/(platform/egress/|storage/chquery/http\.go|loggen/|platform/testkit/|platform/s3x/s3test/)|_test\.go$
+        linters: [forbidigo]
+        text: "platform/egress"
 
 issues:
   uniq-by-line: false          # mặc định chỉ báo một lỗi mỗi dòng, che mất lỗi thứ hai

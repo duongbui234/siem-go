@@ -23,6 +23,7 @@ import (
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
 
+	"github.com/duongbui234/siem-go/internal/platform/egress"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
@@ -67,6 +68,15 @@ type Config struct {
 	Archive Archive `koanf:"archive"`
 	// Recovery là phần của siemctl backup và siemctl restore; siem-go không đọc.
 	Recovery Recovery `koanf:"recovery"`
+	// Egress là ngoại lệ của cửa ra Internet.
+	Egress Egress `koanf:"egress"`
+}
+
+// Egress khai những địa chỉ nội bộ mà siem-go vẫn được gọi tới khi gửi thông báo, ví dụ máy chủ thư trong nhà. Mọi địa chỉ nội bộ khác bị chặn (T-37, gói egress). Khai ở tệp của máy, không ở nơi khai kênh gửi: người thêm được kênh
+// chưa chắc là người được mở mạng nội bộ.
+type Egress struct {
+	// Allow là các địa chỉ hay dải nhỏ, ví dụ 192.168.1.20/32; rộng hơn /16 (IPv4) hay /48 (IPv6) thì bị từ chối.
+	Allow []string `koanf:"allow"`
 }
 
 // Install là mục install.* (LLD 02 mục 3.2). Load chỉ kiểm dạng của giá trị đã khai; bên đòi phải có
@@ -414,6 +424,8 @@ var envKeys = map[string]string{
 	"SIEM_SINK_CLICKHOUSE_USER":     "sink.clickhouse_user",
 	"SIEM_SINK_CLICKHOUSE_PASSWORD": "sink.clickhouse_password",
 
+	"SIEM_EGRESS_ALLOW": "egress.allow",
+
 	"SIEM_ARCHIVE_ENDPOINT":   "archive.endpoint",
 	"SIEM_ARCHIVE_REGION":     "archive.region",
 	"SIEM_ARCHIVE_BUCKET":     "archive.bucket",
@@ -434,7 +446,7 @@ var envKeys = map[string]string{
 }
 
 // listKeys là các khoá kiểu danh sách, trong biến môi trường ngăn bởi dấu phẩy.
-var listKeys = map[string]bool{"kafka.brokers": true, "clickhouse.addr": true, "install.accept_ids": true}
+var listKeys = map[string]bool{"kafka.brokers": true, "clickhouse.addr": true, "install.accept_ids": true, "egress.allow": true}
 
 var defaults = map[string]any{
 	"admin.addr":       "127.0.0.1:9464",
@@ -490,8 +502,8 @@ func Load(env []string, path string) (Config, error) {
 			for i := range items {
 				items[i] = strings.TrimSpace(items[i])
 			}
-			// Biến đặt mà rỗng ở accept_ids nghĩa là "không nhận thêm mã nào", không phải một mã rỗng.
-			if key == "install.accept_ids" && value == "" {
+			// Biến đặt mà rỗng ở hai khoá này nghĩa là "không có ngoại lệ nào", không phải một ngoại lệ rỗng.
+			if (key == "install.accept_ids" || key == "egress.allow") && value == "" {
 				items = nil
 			}
 			fromEnv[key] = items
@@ -554,6 +566,9 @@ func loopback(host string) bool {
 // errors.Join để người vận hành sửa một lượt. Trường chỉ một target cần thì target tự kiểm ở New.
 func (c Config) validate() error {
 	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.Recovery.validate(), c.publicSecrets())
+	if _, err := egress.ParseAllow(c.Egress.Allow); err != nil {
+		errs = append(errs, fmt.Errorf("egress.allow: %w", err))
+	}
 	var l slog.Level
 	if err := l.UnmarshalText([]byte(c.Log.Level)); err != nil {
 		errs = append(errs, fmt.Errorf("log.level %q: want debug, info, warn or error", c.Log.Level))

@@ -155,6 +155,11 @@ trên 20 tin chờ  →  gom thành một tin: tổng số và 20 mã đầu
 
 `platform/egress` trả một `http.Client` duy nhất cho mọi lời gọi ra Internet: hạn 20 giây, không theo chuyển hướng, không đọc proxy từ môi trường, và `Dialer.Control` từ chối địa chỉ nội bộ sau khi đã phân giải tên. Danh sách chặn như ở kế hoạch 2.8. `s3x` và `chquery` không đi qua đây: đích của chúng do người vận hành khai, và ở lab chính là loopback.
 
+- `egress.Client` có `Do` cho HTTP và `DialContext` cho giao thức khác (gửi thư), cùng một phép kiểm. IPv4 viết trong IPv6, NAT64, 6to4 và Teredo cũng bị chặn; NAT64 trỏ tới địa chỉ công cộng thì qua.
+- `Do` bóc URL ra khỏi mọi lỗi, nên người gọi không phải nhớ (T-11).
+- `egress.allow` nằm ở cấu hình của máy, tối đa /16 (IPv4) hay /48 (IPv6) mỗi dải. Người khai được kênh gửi không tự mở được mạng nội bộ.
+- `forbidigo` cấm `http.Client`, `http.Transport` và `http.Get` ở mọi gói khác.
+
 ### 3.9 Chuông canh
 
 `notify` gửi `POST` rỗng mỗi 60 giây tới `notify.heartbeat_url_file`, chỉ khi cả ba điều này đúng: PostgreSQL vừa ghi được, `issues` đã chạy xong một lượt trong 2 phút, và có ít nhất một kênh không kẹt quá 15 phút. Thiếu một điều thì im, và bên ngoài sẽ báo.

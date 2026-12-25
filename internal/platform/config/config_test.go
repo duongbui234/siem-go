@@ -166,6 +166,11 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "ngoại lệ ra mạng nội bộ, từ env",
+			env:  []string{"SIEM_EGRESS_ALLOW=192.168.1.20, 10.0.5.0/24"},
+			want: func(c *config.Config) { c.Egress.Allow = []string{"192.168.1.20", "10.0.5.0/24"} },
+		},
+		{
 			name: "tên cố định của tiến trình từ tệp",
 			yaml: "instance: may-1.lab_A\n",
 			want: func(c *config.Config) { c.Instance = "may-1.lab_A" },
@@ -261,6 +266,7 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{name: "REST nghe địa chỉ mạng", env: []string{"SIEM_API_LISTEN_ADDR=10.0.0.5:8086"}, wantKeys: []string{"api.listen_addr"}},
 		{name: "địa chỉ kho đối tượng có scheme", env: []string{"SIEM_ARCHIVE_ENDPOINT=https://kho.test"}, wantKeys: []string{"archive.endpoint"}},
 		{name: "địa chỉ kho đối tượng có đường dẫn", env: []string{"SIEM_ARCHIVE_ENDPOINT=kho.test/s3"}, wantKeys: []string{"archive.endpoint"}},
+		{name: "mở cả mạng nội bộ", env: []string{"SIEM_EGRESS_ALLOW=10.0.0.0/8"}, wantKeys: []string{"egress.allow"}},
 		{name: "trần âm", env: []string{"SIEM_ARCHIVE_MAX_BYTES=-1", "SIEM_RECOVERY_MAX_BYTES=-1"}, wantKeys: []string{"archive.max_bytes", "recovery.max_bytes"}},
 		{name: "xuất quá dày", env: []string{"SIEM_ARCHIVE_EVERY=1m"}, wantKeys: []string{"archive.every"}},
 		{name: "xuất quá thưa", env: []string{"SIEM_ARCHIVE_EVERY=13h"}, wantKeys: []string{"archive.every"}},
