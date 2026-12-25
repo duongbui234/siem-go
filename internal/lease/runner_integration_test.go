@@ -245,6 +245,8 @@ func TestRunner_RecordsResults_T17(t *testing.T) {
 		}),
 	)
 	eventually(t, "hai việc chạy xong", func() bool { return turns.Load() == 3 && d.row(t, "bad").LastError != "" && !d.row(t, "good").Held })
+	// Tuổi được đọc ở nhịp của vòng, riêng khỏi lúc việc xong: dừng ngay thì có khi chưa nhịp nào kịp đọc.
+	eventually(t, "tuổi của cả hai việc được đọc", func() bool { return len(metric(t, r.reg, "siem_job_last_ok_age_seconds")) == 2 })
 	r.stop()
 
 	if diff := cmp.Diff(row{Epoch: 3, OK: true}, d.row(t, "good")); diff != "" {
