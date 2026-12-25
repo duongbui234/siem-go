@@ -77,3 +77,21 @@ func TestIssues_SameTxAsMessage_INV05(t *testing.T) {
 		t.Errorf("ghi lại được (-muốn +được):\n%s", diff)
 	}
 }
+
+// TestIssues_RedChannelIsReplaced: kênh nhận mọi thứ đang đỏ thì kênh chỉ nhận chuyện gấp nhận thay cả chuyện nhẹ. Kênh đỏ mà vốn cũng chỉ nhận chuyện gấp thì chuyện nhẹ không phải của nó, nên không ai phải nhận thay.
+func TestIssues_RedChannelIsReplaced(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.exec(t, `INSERT INTO siem.notify_channels (name, kind, target, urgent_only, failures) VALUES ('mail', 'email', 'x', false, 3), ('phone', 'telegram', 'x', true, 0)`)
+	b.ran(t, "archive", nil, late)
+	b.open(t)
+	if diff := cmp.Diff([]string{"mail archive-late:open", "phone archive-late:open"}, b.told(t)); diff != "" {
+		t.Errorf("mail đang đỏ (-muốn +được):\n%s", diff)
+	}
+	b.exec(t, "UPDATE siem.notify_channels SET urgent_only = true WHERE name = 'mail'")
+	b.ran(t, "wal-check", nil, wal)
+	b.open(t)
+	if diff := cmp.Diff([]string{"mail archive-late:open", "phone archive-late:open"}, b.told(t)); diff != "" {
+		t.Errorf("mail đỏ mà chỉ nhận chuyện gấp (-muốn +được):\n%s", diff)
+	}
+}

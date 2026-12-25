@@ -51,7 +51,10 @@ func TestNotify_Commands(t *testing.T) {
 		{"notify"},
 		{"notify", "add"},
 		{"notify", "add", "mail"},
-		{"notify", "add", "mail", "-kind", "telegram", "-target", "x", "-server", "y:1"},
+		{"notify", "add", "mail", "-kind", "telegram", "-target", "42", "-server", "y:1"},
+		{"notify", "add", "mail", "-kind", "telegram"},
+		{"notify", "add", "mail", "-kind", "webhook", "-target", "http://vi-du.test/"},
+		{"notify", "add", "mail", "-kind", "fax", "-target", "x"},
 		{"notify", "add", "mail", "-kind", "email", "-target", "a@b.test,c@d.test", "-server", "x:587"},
 		{"notify", "add", "mail", "-kind", "email", "-target", "a@b.test", "-server", "x"},
 		{"notify", "update", "mail"},
@@ -116,6 +119,34 @@ func TestNotify_Commands(t *testing.T) {
 		t.Errorf("sau khi tắt:\n%s", out)
 	}
 	run(siemctl.Stdin{}, 1, "notify", "test", "mail")
+
+	// Ba kênh HTTP: bí mật sai dạng bị từ chối, và Telegram mặc định chỉ kêu cho chuyện đáng kêu.
+	typed := func(secret string) siemctl.Stdin { return siemctl.Stdin{Reader: strings.NewReader(secret + "\n")} }
+	run(typed("mat-khau-khong-phai-token"), 2, "notify", "add", "phone", "-kind", "telegram", "-target", "42")
+	run(typed("123456789:mat-khau_cho-bai-thu-0123456789abcdef"), 0, "notify", "add", "phone", "-kind", "telegram", "-target", "42")
+	run(typed("https://hooks.slack.com/services/mat-khau"), 0, "notify", "add", "phong-truc", "-kind", "slack")
+	run(typed("mat-khau-ky-du-dai"), 0, "notify", "add", "may-khac", "-kind", "webhook", "-target", "https://vi-du.test/hook", "-min-severity", "2")
+	run(typed("x"), 2, "notify", "update", "phone", "-server", "y:1")
+	out, _ = run(siemctl.Stdin{}, 0, "notify", "list")
+	rows := map[string]string{}
+	for line := range strings.Lines(out) {
+		if f := strings.Fields(line); len(f) > 0 {
+			rows[f[0]] = strings.Join(f[1:], " ")
+		}
+	}
+	for name, want := range map[string]string{
+		"phone": "telegram 42 cảnh báo từ mức 4, sự cố gấp", "phong-truc": "slack hooks.slack.com cảnh báo từ mức 1, mọi sự cố", "may-khac": "webhook https://vi-du.test/hook cảnh báo từ mức 2, mọi sự cố",
+	} {
+		if !strings.HasPrefix(rows[name], want) {
+			t.Errorf("%s: %q, muốn mở đầu bằng %q", name, rows[name], want)
+		}
+	}
+	if _, err := conn.Exec(t.Context(), "UPDATE siem.notify_channels SET failures = 3, last_error = 'http-403' WHERE name = 'phone'"); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := run(siemctl.Stdin{}, 0, "notify", "list"); !strings.Contains(out, "ĐỎ, hỏng 3 lần liền: http-403") {
+		t.Errorf("kênh đỏ:\n%s", out)
+	}
 }
 
 // errText là câu của err, rỗng khi nil.

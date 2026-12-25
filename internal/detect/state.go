@@ -162,13 +162,14 @@ WHERE rule_id = $1 AND lease_epoch = $2 AND covered_until = $3`
 ON CONFLICT (rule_id, kind, from_time, reason) DO UPDATE SET to_time = greatest(g.to_time, excluded.to_time)
 RETURNING old.rule_id IS NULL`
 	// tellAlerts đưa tin về các cảnh báo mới $1 vào hộp thư chờ của mọi kênh nhận mức đó (LLD 06 mục 3.7). Đọc từ chính dòng vừa ghi, nên tin chỉ có những giá trị mà bảng cảnh báo có: không có dòng log nào (G2-8).
-	// Khoá duy nhất của outbox chặn tin thứ hai về cùng một cảnh báo.
+	// Khoá duy nhất của outbox chặn tin thứ hai về cùng một cảnh báo. Có kênh đang đỏ mà đáng lẽ nhận tin này thì mọi kênh khác nhận thay, dù mức thấp hơn mức chúng chọn.
 	tellAlerts = `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
 SELECT c.id, 'alert', a.alert_id, jsonb_build_object('alert_id', a.alert_id, 'rule_id', a.rule_id, 'rule', a.rule_name, 'severity', a.severity,
     'fields', to_jsonb(a.entity_fields), 'values', to_jsonb(a.entity_values), 'events', a.event_count,
     'first_at', a.first_event_time, 'last_at', a.last_event_time, 'sources', to_jsonb(a.source_ids))
 FROM siem.alerts AS a CROSS JOIN siem.notify_channels AS c
-WHERE a.alert_id = ANY ($1) AND c.enabled AND a.severity >= c.min_severity
+WHERE a.alert_id = ANY ($1) AND c.enabled AND (a.severity >= c.min_severity
+    OR EXISTS (SELECT FROM siem.notify_channels AS red WHERE red.enabled AND red.failures >= 3 AND a.severity >= red.min_severity))
 ON CONFLICT DO NOTHING`
 	// Đọc lại sau một COMMIT không rõ kết quả: mốc đã là giá trị mới và quyền đã nhả ở đúng thế hệ
 	// này thì giao dịch đã vào.

@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (9), khi viết mã:** bị từ chối thẳng (4xx, SMTP 5xx) thì kênh đỏ ngay; kênh khác chỉ nhận thay những tin mà kênh đỏ đáng lẽ nhận; `channel-down` do việc nền `channel-check` báo; đích và bí mật của ba kênh HTTP (mục 3.7, ticket 32).
+
 **Thay đổi 26/12/2026 (8), khi viết mã:** kênh email khai thêm máy chủ thư, và đích lưu thành một dòng `smtp://…`; quãng lùi nằm ở kênh (`retry_at`), không ở từng tin; có `notify update`; tin thử đi qua `jobs` (mục 3.7, 4, ticket 31). Phần mã viết trước khi có thư thật, trái với mục 12: những phần đó không phụ thuộc nhà cung cấp thư.
 
 **Thay đổi 26/12/2026 (7), khi viết mã:** nguồn im là việc `source-check`; quãng im dài nhất giữ theo ngày ở `source_gaps` thay cho một cột; đã gom thì gom tới khi hết hẳn; nguồn `smoke` không canh (mục 3.6, 4, ticket 36).
@@ -201,6 +203,18 @@ trên 20 tin chờ  →  gom thành một tin: tổng số và 20 mã đầu
 - **Một tin được giữ một phút** cho người đang gửi nó (hạn gửi là 20 giây). Chết giữa chừng thì sau một phút tin tới hạn lại.
 - **`siemctl notify test`** đưa tin thử vào outbox và chờ `jobs` gửi, tối đa 40 giây, vì thứ cần biết là khoá, mạng và mật khẩu ở chỗ `jobs` chạy. Hỏng thì tin thử bị bỏ.
 - **Loại lỗi** lưu ở kênh là một từ (`smtp-535`, `timeout`, `blocked`, `secret-unreadable`…), không bao giờ là câu của máy chủ thư: câu đó hay chép lại địa chỉ (T-17).
+- **Ba kênh HTTP:**
+
+| Loại | Đích | Bí mật | Thân |
+|---|---|---|---|
+| `telegram` | Mã cuộc trò chuyện, hay `@tên` | Token của bot | Chữ thuần, không `parse_mode`, tối đa 4.000 đơn vị UTF-16. Mặc định chỉ nhận cảnh báo từ mức 4 và sự cố gấp |
+| `slack` | `hooks.slack.com` | Cả địa chỉ webhook | `text`, đã thoát `&`, `<`, `>` |
+| `webhook` | Địa chỉ `https`; `http` chỉ tới IP nội bộ viết thẳng | Khoá ký, từ 16 ký tự | JSON có `version`, kèm `Siem-Go-Delivery` và `Siem-Go-Signature: t=<giây>,v1=<HMAC-SHA256 của "giây.thân">` |
+
+- **Bị từ chối thẳng thì đỏ ngay:** HTTP 4xx (trừ 408, 429), SMTP 5xx, không mở được bí mật, máy chủ thư không có TLS. Thử thêm hai lần không cho biết gì hơn.
+- **Bên nhận bảo chờ thì chờ đúng chừng ấy,** tối đa một giờ: `parameters.retry_after` của Telegram, `Retry-After` tính bằng giây ở nơi khác.
+- **Kênh khác nhận thay** hai cách: mỗi lần kênh đỏ hỏng thêm thì chép phần nó còn nợ; và tin mới sinh ra lúc có kênh đỏ thì ghi luôn cho mọi kênh, nếu kênh đỏ đáng lẽ nhận tin đó. Điện thoại đỏ thì hộp thư không nhận thêm gì, vì nó vốn đã nhận hết.
+- **`channel-down:<tên>`** do việc nền `channel-check` báo mỗi phút, và đi qua `issues` như mọi sự cố.
 - **Lỗi của `net/http` chép cả URL,** mà URL của Slack và Telegram là bí mật. Bóc `*url.Error` như `chquery` đã làm.
 
 ### 3.8 HTTP ra ngoài
@@ -426,7 +440,8 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | Việc khác không đóng hộ | `TestIssues_OriginOwnsItsIssues` |
 | Nhẹ thành gấp | `TestIssues_EscalationReachesUrgentOnly` |
 | Nghỉ giữa quãng đang xét | `TestRunSpans_GapInTheMiddle` |
-| Kênh đỏ còn nợ tin | `TestChannel_RedHandsOverBacklog` |
+| Kênh đỏ còn nợ tin | `TestChannel_RedHandsOverBacklog`, `TestIssues_RedChannelIsReplaced` |
+| Bí mật trong URL không vào lỗi | `TestNotify_ErrorsHideURL_T11` |
 | Kho trễ không phải nguồn im | `TestSilence_StoreDownIsNotSilence` |
 | Lịch sử sự kiện thử qua lần khởi động lại | `TestProbe_RefusedSurvivesRestart` |
 | Sự kiện thử đi hết đường thật | `TestE2E_ProbeFindsItsOwnEvent` |

@@ -22,8 +22,13 @@ import (
 // Kind là loại kênh.
 type Kind string
 
-// Email là loại kênh duy nhất gửi được lúc này.
-const Email Kind = "email"
+// Các loại kênh, cùng chữ với cột kind.
+const (
+	Email    Kind = "email"
+	Telegram Kind = "telegram"
+	Slack    Kind = "slack"
+	Webhook  Kind = "webhook"
+)
 
 // Lỗi canh gác của gói.
 var (
@@ -39,10 +44,11 @@ var (
 
 // Channel là một nơi nhận tin.
 type Channel struct {
-	ID     uuid.UUID
-	Name   string
-	Kind   Kind
-	Target string // với email: smtp://người-dùng@máy:cổng/người-nhận, xem ParseEmailTarget
+	ID   uuid.UUID
+	Name string
+	Kind Kind
+	// Target là đích, không bao giờ có bí mật. Email: smtp://người-dùng@máy:cổng/người-nhận (ParseEmailTarget). Telegram: mã cuộc trò chuyện. Slack: tên máy hooks.slack.com. Webhook: địa chỉ https.
+	Target string
 	// MinSeverity là mức cảnh báo thấp nhất kênh nhận, 1 tới 5. UrgentOnly là chỉ nhận sự cố gấp.
 	MinSeverity int
 	UrgentOnly  bool
@@ -54,15 +60,41 @@ type Channel struct {
 	sealed    []byte
 }
 
+// Red báo kênh đã hỏng đủ nhiều lần liền để các kênh khác nhận thay.
+func (c Channel) Red() bool { return c.Failures >= redAfter }
+
 // bind là chỗ của bí mật: nó chỉ mở được khi kênh vẫn là kênh đó và đích vẫn là đích đó.
 func (c Channel) bind() []string { return []string{"channel", c.ID.String(), c.Target} }
 
-// check kiểm phần người vận hành đưa vào mà PostgreSQL không kiểm được.
-func (c Channel) check() error {
-	if c.Kind != Email {
-		return fmt.Errorf("%w: kind %q cannot be used yet, want %q", ErrBadChannel, c.Kind, Email)
+// CheckTarget kiểm đích của một kênh loại kind. Lỗi bọc ErrBadChannel.
+func CheckTarget(kind Kind, target string) error {
+	var err error
+	switch kind {
+	case Email:
+		_, err = ParseEmailTarget(target)
+	case Telegram, Slack, Webhook:
+		err = checkWeb(kind, target)
+	default:
+		err = fmt.Errorf("kind %q: want email, telegram, slack or webhook", kind)
 	}
-	if _, err := ParseEmailTarget(c.Target); err != nil {
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrBadChannel, err)
+	}
+	return nil
+}
+
+// checkBoth kiểm đích, và bí mật khi có đưa.
+func (c Channel) checkBoth(secret *logging.Secret) error {
+	if err := CheckTarget(c.Kind, c.Target); err != nil {
+		return err
+	}
+	if secret == nil {
+		return nil
+	}
+	if *secret == "" {
+		return fmt.Errorf("%w: %s needs a secret", ErrBadChannel, c.Kind)
+	}
+	if err := checkSecret(c.Kind, *secret); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadChannel, err)
 	}
 	return nil
@@ -87,11 +119,8 @@ FROM siem.notify_channels `
 
 // Add khai một kênh mới. secret được khoá bằng key trước khi rời hàm này. Cần tài khoản quản trị. Lỗi: ErrExists, ErrBadChannel.
 func Add(ctx context.Context, db DB, key secretbox.Key, c Channel, secret logging.Secret) error {
-	if err := c.check(); err != nil {
+	if err := c.checkBoth(&secret); err != nil {
 		return err
-	}
-	if secret == "" {
-		return fmt.Errorf("%w: %s needs a secret", ErrBadChannel, c.Kind)
 	}
 	c.ID = uuid.New()
 	_, err := db.Exec(ctx, insertChannel, c.ID, c.Name, c.Kind, c.Target, key.Seal([]byte(secret.Reveal()), c.bind()...), c.MinSeverity, c.UrgentOnly)
@@ -132,7 +161,7 @@ func Update(ctx context.Context, db DB, key secretbox.Key, name string, ch Chang
 	if ch.Enabled != nil {
 		c.Enabled = *ch.Enabled
 	}
-	if err := c.check(); err != nil {
+	if err := c.checkBoth(ch.Secret); err != nil {
 		return err
 	}
 	if ch.Secret != nil {

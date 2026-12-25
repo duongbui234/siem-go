@@ -269,4 +269,11 @@ func TestOutbox_SameTxAsAlert_INV05(t *testing.T) {
 		t.Fatalf("Commit = %v, %v", held, err)
 	}
 	check("cảnh báo mức 5 tới cả hai kênh", 2, "mail 10.0.0.1 5", "mail 10.0.0.2 7", "phone 10.0.0.2 7")
+
+	exec(t, admin, "UPDATE siem.notify_channels SET failures = 3 WHERE name = 'mail'")
+	l = due()
+	if held, err := commit(l, outcome("10.0.0.3", 8, now)); !held || err != nil {
+		t.Fatalf("Commit = %v, %v", held, err)
+	}
+	check("mail đang đỏ thì phone nhận thay cả mức 4", 3, "mail 10.0.0.1 5", "mail 10.0.0.2 7", "mail 10.0.0.3 8", "phone 10.0.0.2 7", "phone 10.0.0.3 8")
 }

@@ -1,6 +1,6 @@
 # 32: Telegram, Slack, webhook, và kênh nhận thay
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 **Loại:** feat
 **Khu vực:** notify
 **Thiết kế:** mục 3.7 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
@@ -13,10 +13,15 @@
 **Kiểm nhanh:** `siemctl notify test dien-thoai`: một tin Telegram thật
 
 - [ ] **Cần ddevtk:** một bot Telegram, token nhập qua ô riêng. Thử một tin thật trước khi viết tiếp
-- [ ] `TestChannel_RedHandsOverBacklog`: hỏng ba lần liền thì kênh đỏ, kênh khác nhận cả tin cũ
-- [ ] Quá 20 tin chờ thì gom thành một; 429 thì chờ đúng số giây được bảo
-- [ ] Chữ ký HMAC của webhook; `<!channel>` của Slack và Markdown của Telegram không có tác dụng (T-04)
-- [ ] Slack chỉ thử với máy chủ giả
-- [ ] `TestNotify_ErrorsHideURL_T11`: lỗi của `net/http` chép cả URL, mà URL của Slack và Telegram là bí mật (từ ticket 31)
+- [x] `TestChannel_RedHandsOverBacklog`: hỏng ba lần liền thì kênh đỏ, kênh khác nhận cả tin cũ
+- [x] Quá 20 tin chờ thì gom thành một; 429 thì chờ đúng số giây được bảo
+- [x] Chữ ký HMAC của webhook; `<!channel>` của Slack và Markdown của Telegram không có tác dụng (T-04)
+- [x] Slack chỉ thử với máy chủ giả
+- [x] `TestNotify_ErrorsHideURL_T11`: lỗi của `net/http` chép cả URL, mà URL của Slack và Telegram là bí mật (từ ticket 31)
 
 ## Comments
+
+**26/12/2026, Claude:** mã xong, thử với máy chủ giả. Còn đúng ô đầu: một tin Telegram thật.
+
+- Bị từ chối thẳng một lần (sai token, bot bị chặn, sai mật khẩu thư) là đỏ ngay, không đợi đủ ba lần.
+- Khi có token: `siemctl notify add dien-thoai -kind telegram -target <mã cuộc trò chuyện>`, rồi `siemctl notify test dien-thoai`.

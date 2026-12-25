@@ -5,6 +5,7 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -214,6 +215,16 @@ func TestRetention_DailyDrift_Nano6(t *testing.T) {
 	}
 }
 
+// diskLow báo máy đang chạy bài có dưới 16 GB trống. Khi đó disk-check mở một sự cố gấp thật, và bài nào đếm sự cố phải trừ nó ra.
+func (p jobsProcess) diskLow(t *testing.T) bool {
+	t.Helper()
+	s, err := lease.ReadStatus(t.Context(), p.conn, monitor.DiskJobName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(s.Problems) > 0
+}
+
 // TestIssues_FromRealJob: retention-check không biết gì về bảng sự cố; nó chỉ trả danh sách những gì đang sai, và sự cố tự có mặt ở siemctl issues cùng số đo (LLD 06 mục 3.1).
 func TestIssues_FromRealJob(t *testing.T) {
 	t.Parallel()
@@ -226,15 +237,23 @@ func TestIssues_FromRealJob(t *testing.T) {
 		return err == nil && check && issues
 	})
 	p.check(t)
+	waitUntil(t, "disk-check xong một lượt", func() bool {
+		s, err := lease.ReadStatus(t.Context(), p.conn, monitor.DiskJobName)
+		return err == nil && !s.LastOK.IsZero()
+	})
+	want := 1
+	if p.diskLow(t) {
+		want = 2
+	}
 	if _, err := lease.Do(t.Context(), p.conn, monitor.JobName, struct{}{}); err != nil {
 		t.Fatal(err)
 	}
-	if out := p.ctl(t, "issues"); !strings.Contains(out, "Đang mở 1 sự cố, 1 gấp") || !strings.Contains(out, "retention-ttl") {
+	if out := p.ctl(t, "issues"); !strings.Contains(out, fmt.Sprintf("Đang mở %d sự cố, %d gấp", want, want)) || !strings.Contains(out, "retention-ttl") {
 		t.Errorf("siemctl issues khi TTL bị sửa tay:\n%s", out)
 	}
 	waitUntil(t, "số đo thấy một sự cố gấp", func() bool {
 		_, metrics := p.adm.get("/metrics")
-		return strings.Contains(metrics, `siem_issues_open{urgent="true"} 1`) && strings.Contains(metrics, `siem_issues_open{urgent="false"} 0`)
+		return strings.Contains(metrics, fmt.Sprintf(`siem_issues_open{urgent="true"} %d`, want)) && strings.Contains(metrics, `siem_issues_open{urgent="false"} 0`)
 	})
 }
 

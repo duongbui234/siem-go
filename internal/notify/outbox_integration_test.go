@@ -78,7 +78,7 @@ func (p *post) put(t *testing.T, refs ...string) {
 // start chạy một Service cho tới khi stop được gọi. change sửa cấu hình của nó.
 func (p *post) start(t *testing.T, change ...func(*Config)) (stop func()) {
 	t.Helper()
-	cfg := Config{DB: p.app, Key: &p.key, Dial: loopback(), Roots: p.roots(), Log: slog.New(slog.NewTextHandler(&p.log, nil))}
+	cfg := Config{DB: p.app, Key: &p.key, Out: loopback(), Roots: p.roots(), Log: slog.New(slog.NewTextHandler(&p.log, nil))}
 	for _, c := range change {
 		c(&cfg)
 	}
@@ -224,8 +224,8 @@ func TestChannel_BacksOffAsAWhole(t *testing.T) {
 		t.Errorf("%d tin đã được thử trong mười giây đầu, muốn một", n)
 	}
 	c, err := Find(t.Context(), p.admin, "mail")
-	if err != nil || c.Failures != 1 || c.LastError == nil || *c.LastError != "smtp-535" {
-		t.Fatalf("kênh = %+v, %v; muốn một lần hỏng smtp-535", c, err)
+	if err != nil || !c.Red() || c.LastError == nil || *c.LastError != "smtp-535" {
+		t.Fatalf("kênh = %+v, %v; muốn đỏ ngay vì smtp-535: máy chủ đã nói rõ là không", c, err)
 	}
 	if log := p.log.String(); !strings.Contains(log, "smtp-535") || strings.Contains(log, "vi-du.test") {
 		t.Errorf("log:\n%s", log)
@@ -337,4 +337,94 @@ func TestNotify_Test(t *testing.T) {
 	if _, err := Test(t.Context(), p.admin, "khong-co", time.Second); !errors.Is(err, ErrUnknown) {
 		t.Errorf("kênh không có: %v", err)
 	}
+}
+
+// TestOutbox_Digest: quá hai mươi tin chờ thì cả đống thành một thư: nói tổng số, kể hai mươi tin, tin gấp đứng trước. Tin thử thì không bao giờ bị gom. Đúng hai mươi tin thì vẫn là hai mươi thư.
+func TestOutbox_Digest(t *testing.T) {
+	t.Parallel()
+	p := newPost(t)
+	p.exec(t, `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload, created_at) SELECT id, 'issue', g::text, jsonb_build_object('key', 'k', 'text', 'chuyện số ' || g, 'urgent', g = 25), now() - g * interval '1 minute' FROM siem.notify_channels, generate_series(1, 25) g`)
+	stop := p.start(t)
+	id, err := Test(t.Context(), p.admin, "mail", 20*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until(t, "mọi tin đã gửi", func() bool { return p.count(t, "sent_at IS NULL") == 0 })
+	stop()
+	got := p.got()
+	if len(got) != 2 {
+		t.Fatalf("nhận %d thư, muốn một thư gom và một thư thử", len(got))
+	}
+	var body string
+	for _, l := range got {
+		if _, subject, text := open(t, l); strings.Contains(subject, "25 tin đang chờ") {
+			body = text
+		} else if !strings.Contains(text, id.String()) {
+			t.Errorf("thư thứ hai không phải thư thử: %q", subject)
+		}
+	}
+	first := strings.Index(body, "GẤP: chuyện số 25")
+	if first < 0 || first > strings.Index(body, "chuyện số 24") || strings.Count(body, "chuyện số") != digestLines || !strings.Contains(body, "và 5 tin nữa") {
+		t.Errorf("thư gom:\n%s", body)
+	}
+
+	p.exec(t, `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload) SELECT id, 'issue', 'b' || g, '{"key":"k","text":"x"}' FROM siem.notify_channels, generate_series(1, 20) g`)
+	p.start(t)
+	until(t, "hai mươi thư riêng", func() bool { return len(p.got()) == 22 })
+}
+
+// TestChannel_RedHandsOverBacklog: kênh mail nhận mọi thứ và đang hỏng; phone chỉ nhận chuyện gấp. Hỏng lần thứ ba thì mail đỏ, và phone nhận cả những tin mail đang nợ, kể cả tin nhẹ. Mail khỏi thì hết đỏ, và phone thôi nhận thay.
+func TestChannel_RedHandsOverBacklog(t *testing.T) {
+	t.Parallel()
+	p := newPost(t)
+	web := newWebServer(t)
+	if err := Add(t.Context(), p.admin, p.key, Channel{Name: "phone", Kind: Telegram, Target: "42", MinSeverity: 4, UrgentOnly: true}, botToken); err != nil {
+		t.Fatal(err)
+	}
+	p.set(func(s *mailServer) { s.refuse["MAIL"] = "451 try later" }) // lỗi tạm: phải đủ ba lần mới đỏ
+	p.exec(t, `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload) SELECT id, 'issue', 'nhe:open', '{"key":"wal-late","text":"WAL chưa ra khỏi máy"}' FROM siem.notify_channels WHERE name = 'mail'`)
+	mail := func() Channel {
+		t.Helper()
+		c, err := Find(t.Context(), p.admin, "mail")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	stop := p.start(t, func(c *Config) { c.Out = both{loopback(), web} })
+	for n := 1; n <= 3; n++ {
+		until(t, "một lần hỏng nữa", func() bool { return mail().Failures == n })
+		if _, sent := web.last(); n < 3 && sent != 0 {
+			t.Fatalf("phone đã nhận %d tin khi mail mới hỏng %d lần", sent, n)
+		}
+		p.exec(t, "UPDATE siem.notify_channels SET retry_at = now() WHERE name = 'mail'")
+		p.exec(t, "UPDATE siem.outbox SET next_attempt_at = now() WHERE sent_at IS NULL")
+	}
+	until(t, "phone nhận thay", func() bool { _, n := web.last(); return n == 1 })
+	if got, _ := web.last(); !strings.Contains(got.body, "WAL chưa ra khỏi máy") {
+		t.Errorf("phone nhận %s", got.body)
+	}
+	if got := channelProblems([]Channel{mail(), {Name: "phone", Enabled: true}}); len(got) != 1 || got[0].Key != "channel-down:mail" || !got[0].Urgent || !strings.Contains(got[0].Text, "smtp-451") || !strings.Contains(got[0].Text, "đang nhận thay") {
+		t.Errorf("sự cố của kênh: %+v", got)
+	}
+
+	p.set(func(s *mailServer) { s.refuse = map[string]string{} })
+	if _, err := Retry(t.Context(), p.admin, "mail"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "mail gửi phần còn nợ", func() bool { return len(p.got()) == 1 })
+	until(t, "mail hết đỏ", func() bool { return mail().Failures == 0 })
+	stop()
+	if _, n := web.last(); n != 1 {
+		t.Errorf("phone nhận %d tin, muốn đúng một", n)
+	}
+	if got := channelProblems([]Channel{mail()}); len(got) != 0 {
+		t.Errorf("mail đã tốt mà còn %+v", got)
+	}
+}
+
+// both là cửa ra ngoài có thư đi tới máy chủ thư giả, còn HTTP đi tới bên nhận giả.
+type both struct {
+	dialer
+	doer
 }

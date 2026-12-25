@@ -1,8 +1,10 @@
 package notify
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +26,9 @@ const (
 // Message là một tin sẵn sàng gửi. Mọi loại kênh nhận cùng một Message rồi tự viết theo cách của mình.
 type Message struct {
 	ID      uuid.UUID // mã gửi; gửi lại vẫn là mã này, để bên nhận bỏ được bản trùng
+	Kind    string    // issue, alert, test, hay digest khi là nhiều tin gom lại
 	At      time.Time // lúc tin vào hộp chờ
+	Payload []byte    // nguyên payload của outbox, cho webhook; nil ở tin gom
 	Subject string
 	Body    string
 }
@@ -60,7 +64,7 @@ const maxEntity = 40
 
 // compose dựng tin từ một dòng của outbox. Payload hỏng, do một bản khác ghi, vẫn ra một tin nói rằng có chuyện: giữ nó lại thì không ai biết gì.
 func compose(id uuid.UUID, kind string, payload []byte, at time.Time) Message {
-	m := Message{ID: id, At: at}
+	m := Message{ID: id, Kind: kind, At: at, Payload: payload}
 	switch kind {
 	case "issue":
 		var i Issue
@@ -83,6 +87,39 @@ func compose(id uuid.UUID, kind string, payload []byte, at time.Time) Message {
 	m.Body = cut(printable(m.Body)+"\n\nMã gửi: "+id.String(), maxBody)
 	m.Subject = oneLine(m.Subject)
 	return m
+}
+
+// digest gom nhiều tin thành một: tổng số, và digestLines tin đầu, tin gấp đứng trước. Mã là mã của tin cũ nhất, nên gom lại sau khi gửi hỏng vẫn ra cùng một mã.
+func digest(all []Message) Message {
+	oldest := slices.MinFunc(all, func(a, b Message) int { return a.At.Compare(b.At) })
+	lines := slices.Clone(all)
+	slices.SortStableFunc(lines, func(a, b Message) int { return cmp.Or(-cmp.Compare(rank(a), rank(b)), a.At.Compare(b.At)) })
+	var b strings.Builder
+	fmt.Fprintf(&b, "Kênh này còn nợ %d tin, từ %s. Chúng được gom vào đây thay vì gửi từng cái.\n", len(all), oldest.At.UTC().Format(time.RFC3339))
+	for _, m := range lines[:min(len(lines), digestLines)] {
+		fmt.Fprintf(&b, "\n%s  %s\n  %s", m.At.UTC().Format("02/01 15:04Z"), strings.TrimPrefix(m.Subject, "[siem-go] "), m.ID)
+	}
+	if more := len(lines) - digestLines; more > 0 {
+		fmt.Fprintf(&b, "\n\n… và %d tin nữa.", more)
+	}
+	b.WriteString("\n\nXem đủ: siemctl issues -all, và danh sách cảnh báo.\n\nMã gửi: " + oldest.ID.String())
+	return Message{ID: oldest.ID, Kind: "digest", At: oldest.At, Subject: fmt.Sprintf("[siem-go] %d tin đang chờ", len(all)), Body: cut(b.String(), maxBody)}
+}
+
+// digestLines là số tin được kể ra trong một tin gom.
+const digestLines = 20
+
+// rank xếp tin trong một tin gom: sự cố gấp trước, rồi cảnh báo theo mức, rồi phần còn lại.
+func rank(m Message) int {
+	var p struct {
+		Urgent   bool `json:"urgent"`
+		Severity int  `json:"severity"`
+	}
+	_ = json.Unmarshal(m.Payload, &p) // payload hỏng thì đứng cuối
+	if p.Urgent {
+		return 100
+	}
+	return p.Severity
 }
 
 // issueText viết một sự cố cho người đang không ngồi trước máy: tiêu đề nói mức và chuyện gì, thân nói từ bao giờ và xem tiếp ở đâu.

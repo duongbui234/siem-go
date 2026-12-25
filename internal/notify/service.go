@@ -1,12 +1,16 @@
 package notify
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"net/http"
+	"net/textproto"
 	"sync"
 	"time"
 
@@ -28,6 +32,13 @@ const (
 	// Kênh hỏng thì lùi 10 giây, gấp đôi mỗi lần, tới 15 phút. Không bao giờ thôi thử.
 	firstRetry = 10 * time.Second
 	lastRetry  = 15 * time.Minute
+
+	// redAfter là số lần hỏng liên tiếp mà từ đó kênh là đỏ: các kênh khác nhận thay. Cùng số với hai câu ghi outbox ở monitor và detect.
+	redAfter = 3
+	// digestFrom là số tin chờ mà quá đó thì gom thành một.
+	digestFrom = 20
+	// maxDigest là số tin tối đa gom trong một lần.
+	maxDigest = 5000
 )
 
 // errSealed là lỗi khi không mở được bí mật của kênh: sai khoá bản cài, hay dòng trong bảng đã bị sửa.
@@ -38,19 +49,31 @@ const (
 	dueChannels = `WHERE enabled AND coalesce(retry_at <= now(), true) AND EXISTS (
     SELECT FROM siem.outbox AS o WHERE o.channel_id = notify_channels.id AND o.sent_at IS NULL AND o.dropped_at IS NULL AND o.next_attempt_at <= now()) ORDER BY name`
 
-	// claim nhận một tin và đẩy lần thử kế đi trước khi gửi. SKIP LOCKED để hai bản jobs không chờ nhau và không cùng nhận một tin.
-	claim = `WITH due AS (
-    SELECT id FROM siem.outbox WHERE channel_id = $1 AND sent_at IS NULL AND dropped_at IS NULL AND next_attempt_at <= now()
-    ORDER BY next_attempt_at, created_at LIMIT 1 FOR UPDATE SKIP LOCKED
+	// claim nhận một tin và đẩy lần thử kế đi trước khi gửi; quá $3 tin đang chờ thì nhận tất cả, để gom thành một. SKIP LOCKED để hai bản jobs không chờ nhau và không cùng nhận một tin. Tin thử đứng đầu và không bao giờ bị gom: có người đang chờ nó.
+	claim = `WITH backlog AS (
+    SELECT count(*) > $3 AS many FROM siem.outbox WHERE channel_id = $1 AND kind <> 'test' AND sent_at IS NULL AND dropped_at IS NULL
+), test AS (
+    SELECT id FROM siem.outbox WHERE channel_id = $1 AND kind = 'test' AND sent_at IS NULL AND dropped_at IS NULL AND next_attempt_at <= now()
+    ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
+), due AS (
+    SELECT id FROM siem.outbox WHERE channel_id = $1 AND kind <> 'test' AND sent_at IS NULL AND dropped_at IS NULL AND next_attempt_at <= now() AND NOT EXISTS (SELECT FROM test)
+    ORDER BY next_attempt_at, created_at LIMIT (SELECT CASE WHEN many THEN $4::bigint ELSE 1 END FROM backlog) FOR UPDATE SKIP LOCKED
 )
-UPDATE siem.outbox AS o SET attempts = o.attempts + 1, next_attempt_at = now() + $2::interval FROM due WHERE o.id = due.id
+UPDATE siem.outbox AS o SET attempts = o.attempts + 1, next_attempt_at = now() + $2::interval
+FROM (SELECT id FROM test UNION ALL SELECT id FROM due) AS picked WHERE o.id = picked.id
 RETURNING o.id, o.kind, o.payload, o.created_at, o.attempts`
 
-	markSent = `UPDATE siem.outbox SET sent_at = now() WHERE id = $1`
+	markSent = `UPDATE siem.outbox SET sent_at = now() WHERE id = ANY ($1)`
 	markOK   = `UPDATE siem.notify_channels SET failures = 0, retry_at = NULL, last_ok_at = now(), last_error = NULL WHERE id = $1`
 
-	putBack = `UPDATE siem.outbox SET next_attempt_at = now() + $2::interval WHERE id = $1`
-	markBad = `UPDATE siem.notify_channels SET failures = failures + 1, retry_at = now() + $2::interval, last_error = $3 WHERE id = $1`
+	putBack = `UPDATE siem.outbox SET next_attempt_at = now() + $2::interval WHERE id = ANY ($1)`
+	// markBad: $4 là bên nhận đã nói rõ là không (sai mật khẩu, kênh bị xoá). Khi đó thử thêm hai lần nữa không cho biết gì hơn, nên kênh đỏ ngay.
+	markBad = `UPDATE siem.notify_channels SET failures = CASE WHEN $4 THEN greatest(failures + 1, $5) ELSE failures + 1 END, retry_at = now() + $2::interval, last_error = $3 WHERE id = $1`
+	// handOver chép mọi tin mà một kênh đỏ còn nợ sang các kênh còn tốt, bỏ qua mức và loại mà các kênh đó chọn. Chạy ở mỗi lần kênh đỏ hỏng thêm, nên tin tới lúc nó đang đỏ cũng được chép; khoá duy nhất của outbox bỏ bản đã có.
+	handOver = `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
+SELECT c.id, o.kind, o.ref_id, o.payload FROM siem.outbox AS o JOIN siem.notify_channels AS red ON red.id = o.channel_id CROSS JOIN siem.notify_channels AS c
+WHERE red.id = $1 AND red.failures >= $2 AND o.kind <> 'test' AND o.sent_at IS NULL AND o.dropped_at IS NULL AND c.enabled AND c.id <> red.id AND c.failures < $2
+ON CONFLICT DO NOTHING`
 
 	waiting = `SELECT c.name, count(o.id), coalesce(extract(epoch FROM now() - min(o.created_at)), 0)::float8
 FROM siem.notify_channels AS c LEFT JOIN siem.outbox AS o ON o.channel_id = c.id AND o.sent_at IS NULL AND o.dropped_at IS NULL
@@ -59,18 +82,26 @@ WHERE c.enabled GROUP BY c.name`
 
 // Config là những gì một Service cần.
 type Config struct {
-	DB   DB             // đăng nhập bằng siem_app
-	Key  *secretbox.Key // khoá của bản cài; nil là chưa có, và khi đó không kênh nào gửi được
-	Dial dialer         // egress.Client: mọi kết nối ra ngoài đi qua phép chặn địa chỉ nội bộ
-	Log  *slog.Logger
-	// Roots thay CA của hệ điều hành; chỉ test đặt.
-	Roots *x509.CertPool
+	DB  DB             // đăng nhập bằng siem_app
+	Key *secretbox.Key // khoá của bản cài; nil là chưa có, và khi đó không kênh nào gửi được
+	Out Outside        // egress.Client: mọi kết nối ra ngoài đi qua phép chặn địa chỉ nội bộ
+	Log *slog.Logger
+	// Roots thay CA của hệ điều hành cho kênh email; Telegram thay địa chỉ của Bot API. Chỉ test đặt.
+	Roots    *x509.CertPool
+	Telegram string
+}
+
+// Outside là cửa ra ngoài.
+type Outside interface {
+	dialer
+	doer
 }
 
 // Service gửi các tin đang chờ. Nhiều bản jobs cùng chạy được.
 type Service struct {
 	cfg     Config
 	email   emailer
+	web     webSender
 	sent    *prometheus.CounterVec
 	waiting *prometheus.GaugeVec
 	oldest  *prometheus.GaugeVec
@@ -83,7 +114,7 @@ type Service struct {
 // New đăng ký số đo và trả Service; chưa gửi gì.
 func New(cfg Config, reg prometheus.Registerer) (*Service, error) {
 	s := &Service{
-		cfg: cfg, email: emailer{cfg.Dial, cfg.Roots}, busy: map[uuid.UUID]bool{},
+		cfg: cfg, email: emailer{cfg.Out, cfg.Roots}, web: webSender{cfg.Out, cmp.Or(cfg.Telegram, telegramAPI)}, busy: map[uuid.UUID]bool{},
 		sent: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_notify_total", Help: "Attempts to send a message, by channel and result (ok, error).",
 		}, []string{"channel", "result"}),
@@ -167,23 +198,21 @@ func (s *Service) drain(ctx context.Context, c *Channel) {
 	}
 }
 
-// one nhận một tin của kênh c, gửi nó, rồi ghi kết quả. more là false khi không còn tin nào. Ba bước là ba giao dịch riêng: không giữ khoá nào của PostgreSQL trong lúc chờ một máy chủ ở bên kia thế giới.
+// one nhận một tin của kênh c, hay mọi tin khi chúng đã quá digestFrom, gửi đi, rồi ghi kết quả. more là false khi không còn tin nào. Ba bước là ba giao dịch riêng: không giữ khoá nào của PostgreSQL trong lúc chờ một máy chủ ở bên kia thế giới.
 func (s *Service) one(ctx context.Context, c *Channel) (more bool, err error) {
-	var (
-		m        Message
-		kind     string
-		payload  []byte
-		attempts int
-	)
-	err = s.cfg.DB.QueryRow(ctx, claim, c.ID, holdFor).Scan(&m.ID, &kind, &payload, &m.At, &attempts)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+	picked, attempts, err := s.pick(ctx, c)
+	if err != nil || len(picked) == 0 {
+		return false, err
 	}
-	if err != nil {
-		return false, fmt.Errorf("claim a message: %w", err)
+	m, all := picked[0], make([]uuid.UUID, len(picked))
+	for i := range picked {
+		all[i] = picked[i].ID
+	}
+	if len(picked) > 1 {
+		m = digest(picked)
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
-	err = s.deliver(sendCtx, c, compose(m.ID, kind, payload, m.At))
+	err = s.deliver(sendCtx, c, m)
 	cancel()
 	if ctx.Err() != nil && err != nil {
 		return false, ctx.Err() // đang tắt: không phải lỗi của kênh; tin tự tới hạn lại sau holdFor
@@ -193,14 +222,54 @@ func (s *Service) one(ctx context.Context, c *Channel) (more bool, err error) {
 	defer cancel()
 	if err != nil {
 		s.sent.WithLabelValues(c.Name, "error").Inc()
+		wait, final := verdict(err, c.Failures+1)
 		return false, errors.Join(err, s.write(markCtx, []step{
-			{putBack, []any{m.ID, backoff(attempts)}},
-			{markBad, []any{c.ID, backoff(c.Failures + 1), errorKind(err)}},
+			{putBack, []any{all, max(wait, backoff(attempts))}},
+			{markBad, []any{c.ID, wait, errorKind(err), final, redAfter}},
+			{handOver, []any{c.ID, redAfter}},
 		}))
 	}
 	s.sent.WithLabelValues(c.Name, "ok").Inc()
 	c.Failures = 0
-	return true, s.write(markCtx, []step{{markSent, []any{m.ID}}, {markOK, []any{c.ID}}})
+	return true, s.write(markCtx, []step{{markSent, []any{all}}, {markOK, []any{c.ID}}})
+}
+
+// pick nhận các tin sẽ gửi trong lượt này, và trả số lần đã thử của tin bị thử nhiều nhất.
+func (s *Service) pick(ctx context.Context, c *Channel) (picked []Message, attempts int, err error) {
+	rows, err := s.cfg.DB.Query(ctx, claim, c.ID, holdFor, digestFrom, maxDigest)
+	if err != nil {
+		return nil, 0, fmt.Errorf("claim messages: %w", err)
+	}
+	var (
+		id      uuid.UUID
+		kind    string
+		payload []byte
+		at      time.Time
+		tried   int
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&id, &kind, &payload, &at, &tried}, func() error {
+		picked = append(picked, compose(id, kind, bytes.Clone(payload), at))
+		attempts = max(attempts, tried)
+		return nil
+	}); err != nil {
+		return nil, 0, fmt.Errorf("claim messages: %w", err)
+	}
+	return picked, attempts, nil
+}
+
+// verdict trả quãng chờ trước lần thử kế sau lần hỏng thứ n liên tiếp, và bên nhận có nói rõ là không hay không. Bên nhận bảo chờ bao lâu thì chờ đúng chừng ấy: gõ cửa sớm hơn thì Telegram chỉ bắt chờ thêm.
+func verdict(err error, n int) (wait time.Duration, final bool) {
+	wait = backoff(n)
+	if web, ok := errors.AsType[*statusError](err); ok {
+		if web.wait > 0 {
+			wait = web.wait
+		}
+		return wait, web.code/100 == 4 && web.code != http.StatusTooManyRequests && web.code != http.StatusRequestTimeout
+	}
+	if mail, ok := errors.AsType[*textproto.Error](err); ok {
+		return wait, mail.Code/100 == 5
+	}
+	return wait, errors.Is(err, errSealed) || errors.Is(err, errBadURL) || errors.Is(err, errNoTLS)
 }
 
 // step là một câu ghi cùng tham số của nó.
@@ -229,6 +298,9 @@ func (s *Service) deliver(ctx context.Context, c *Channel, m Message) error {
 	secret, err := s.cfg.Key.Open(c.sealed, c.bind()...)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errSealed, err)
+	}
+	if c.Kind != Email {
+		return s.web.send(ctx, c, logging.Secret(secret), m)
 	}
 	target, err := ParseEmailTarget(c.Target)
 	if err != nil {

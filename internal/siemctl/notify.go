@@ -26,8 +26,9 @@ const testWithin = 40 * time.Second
 // notifyCommand là một lệnh notify đã phân tích xong, chưa chạm kho.
 type notifyCommand struct {
 	verb, name string
-	kind       string
-	email      notify.EmailTarget // phần đã gõ; ô rỗng là không gõ
+	kind       notify.Kind
+	target     string             // -target nguyên văn; với email nó là người nhận
+	email      notify.EmailTarget // các cờ riêng của email đã gõ; ô rỗng là không gõ
 	change     notify.Change      // Target do run điền, vì với update nó phải ghép với đích đang có
 	askSecret  bool               // update: gõ -secret
 }
@@ -57,14 +58,14 @@ func parseNotify(args []string) (notifyCommand, error) {
 
 	flags := newFlags("siemctl notify " + cmd.verb)
 	if cmd.verb == "add" {
-		flags.StringVar(&cmd.kind, "kind", "", "email")
+		flags.StringVar((*string)(&cmd.kind), "kind", "", "email, telegram, slack or webhook")
 	} else {
 		flags.BoolVar(&cmd.askSecret, "secret", false, "enter the secret again")
 	}
-	flags.StringVar(&cmd.email.To, "target", "", "mail address that receives the messages")
-	flags.StringVar(&cmd.email.Server, "server", "", "mail server as host:port, for example smtp.gmail.com:587")
-	flags.StringVar(&cmd.email.User, "user", "", "login name on the mail server (default: the target)")
-	flags.StringVar(&cmd.email.From, "from", "", "sender address (default: the login name)")
+	flags.StringVar(&cmd.target, "target", "", "where to send: a mail address, a Telegram chat id, or the https address of a webhook; not needed for slack")
+	flags.StringVar(&cmd.email.Server, "server", "", "email only: mail server as host:port, for example smtp.gmail.com:587")
+	flags.StringVar(&cmd.email.User, "user", "", "email only: login name on the mail server (default: the target)")
+	flags.StringVar(&cmd.email.From, "from", "", "email only: sender address (default: the login name)")
 	severity := flags.Int("min-severity", 1, "lowest alert severity to send, 1 to 5")
 	urgent := flags.Bool("urgent-only", false, "only send urgent issues of siem-go itself")
 	enabled := flags.Bool("enabled", true, "whether the channel is used")
@@ -82,18 +83,57 @@ func parseNotify(args []string) (notifyCommand, error) {
 		}
 	})
 	if cmd.verb == "update" {
-		if cmd.email == (notify.EmailTarget{}) && cmd.change == (notify.Change{}) && !cmd.askSecret {
+		if cmd.target == "" && cmd.email == (notify.EmailTarget{}) && cmd.change == (notify.Change{}) && !cmd.askSecret {
 			return cmd, fmt.Errorf("notify update has nothing to change; %s", usage)
 		}
 		return cmd, nil
 	}
-	if cmd.kind != string(notify.Email) || cmd.email.To == "" || cmd.email.Server == "" {
-		return cmd, fmt.Errorf("notify add needs -kind email, -target and -server; %s", usage)
+	switch cmd.kind {
+	case notify.Email:
+		if cmd.target == "" || cmd.email.Server == "" {
+			return cmd, fmt.Errorf("notify add -kind email needs -target and -server; %s", usage)
+		}
+		cmd.email.To = cmd.target
+		if cmd.email.User == "" {
+			cmd.email.User = cmd.email.To
+		}
+		cmd.target = cmd.email.String()
+	case notify.Telegram:
+		// Điện thoại kêu lúc ba giờ sáng thì phải đáng: không gõ gì thì chỉ nhận cảnh báo từ mức cao và sự cố gấp (G2-18).
+		if cmd.change.MinSeverity == nil {
+			cmd.change.MinSeverity = new(4)
+		}
+		if cmd.change.UrgentOnly == nil {
+			cmd.change.UrgentOnly = new(true)
+		}
+	case notify.Slack:
+		if cmd.target == "" {
+			cmd.target = notify.SlackHost
+		}
+	case notify.Webhook:
+	default:
+		return cmd, fmt.Errorf("notify add needs -kind email, telegram, slack or webhook; %s", usage)
 	}
-	if cmd.email.User == "" {
-		cmd.email.User = cmd.email.To
+	if cmd.kind != notify.Email && cmd.email != (notify.EmailTarget{}) {
+		return cmd, fmt.Errorf("-server, -user and -from are only for -kind email; %s", usage)
 	}
-	return cmd, nil
+	return cmd, notify.CheckTarget(cmd.kind, cmd.target)
+}
+
+// secretName nói bí mật của kênh là gì, cho câu hỏi ở terminal.
+func secretName(kind notify.Kind, target string) string {
+	switch kind { //nolint:exhaustive // email ở dưới, vì phải đọc đích trước
+	case notify.Telegram:
+		return "Token of the bot that writes to chat " + target
+	case notify.Slack:
+		return "Incoming webhook address from Slack, the whole https:// line"
+	case notify.Webhook:
+		return "Signing key shared with " + target
+	}
+	if t, err := notify.ParseEmailTarget(target); err == nil {
+		return "Password of " + t.User + " on " + t.Server
+	}
+	return "Secret"
 }
 
 // runNotify chạy `siemctl notify ...`; args là phần đứng sau "notify". Bảng của list ra out; câu hỏi và lời báo ra errOut. Cần tài khoản quản trị PostgreSQL; add và update còn cần SIEM_INSTALL_KEY.
@@ -168,17 +208,14 @@ func installKey(ctx context.Context, conn *pgx.Conn, env []string) (secretbox.Ke
 
 // add khai kênh rồi nói việc nên làm tiếp.
 func (cmd notifyCommand) add(ctx context.Context, conn *pgx.Conn, key secretbox.Key, in Stdin, errOut io.Writer) error {
-	c := notify.Channel{Name: cmd.name, Kind: notify.Email, Target: cmd.email.String(), MinSeverity: 1}
+	c := notify.Channel{Name: cmd.name, Kind: cmd.kind, Target: cmd.target, MinSeverity: 1}
 	if cmd.change.MinSeverity != nil {
 		c.MinSeverity = *cmd.change.MinSeverity
 	}
 	if cmd.change.UrgentOnly != nil {
 		c.UrgentOnly = *cmd.change.UrgentOnly
 	}
-	if _, err := notify.ParseEmailTarget(c.Target); err != nil { // trước khi hỏi mật khẩu
-		return &UsageError{Err: err}
-	}
-	secret, err := askSecret(ctx, in, errOut, "Password of "+cmd.email.User+" on "+cmd.email.Server)
+	secret, err := askSecret(ctx, in, errOut, secretName(c.Kind, c.Target))
 	if err != nil {
 		return err
 	}
@@ -189,31 +226,20 @@ func (cmd notifyCommand) add(ctx context.Context, conn *pgx.Conn, key secretbox.
 	return nil
 }
 
-// update ghép phần đã gõ vào đích đang có rồi ghi. Đích đổi thì hỏi lại mật khẩu.
+// update ghép phần đã gõ vào đích đang có rồi ghi. Đích đổi thì hỏi lại bí mật.
 func (cmd notifyCommand) update(ctx context.Context, conn *pgx.Conn, key secretbox.Key, in Stdin, errOut io.Writer) error {
 	old, err := notify.Find(ctx, conn, cmd.name)
 	if err != nil {
 		return err
 	}
-	target, err := notify.ParseEmailTarget(old.Target)
+	target, err := cmd.newTarget(old)
 	if err != nil {
-		return err
-	}
-	for _, f := range []struct{ old, typed *string }{
-		{&target.To, &cmd.email.To}, {&target.Server, &cmd.email.Server}, {&target.User, &cmd.email.User}, {&target.From, &cmd.email.From},
-	} {
-		if *f.typed != "" {
-			*f.old = *f.typed
-		}
-	}
-	line := target.String()
-	if _, err := notify.ParseEmailTarget(line); err != nil {
 		return &UsageError{Err: err}
 	}
 	change := cmd.change
-	change.Target = &line
-	if cmd.askSecret || line != old.Target {
-		secret, err := askSecret(ctx, in, errOut, "Password of "+target.User+" on "+target.Server)
+	change.Target = &target
+	if cmd.askSecret || target != old.Target {
+		secret, err := askSecret(ctx, in, errOut, secretName(old.Kind, target))
 		if err != nil {
 			return err
 		}
@@ -224,6 +250,32 @@ func (cmd notifyCommand) update(ctx context.Context, conn *pgx.Conn, key secretb
 	}
 	_, _ = fmt.Fprintf(errOut, "channel %s updated; its waiting messages will be tried again within seconds\n", cmd.name)
 	return nil
+}
+
+// newTarget trả đích của kênh old sau khi ghép những cờ đã gõ. Email ghép từng phần: đổi người nhận thì máy chủ giữ nguyên.
+func (cmd notifyCommand) newTarget(old notify.Channel) (string, error) {
+	if old.Kind != notify.Email {
+		if cmd.email != (notify.EmailTarget{}) {
+			return "", fmt.Errorf("-server, -user and -from are only for email channels, %s is %s", old.Name, old.Kind)
+		}
+		target := old.Target
+		if cmd.target != "" {
+			target = cmd.target
+		}
+		return target, notify.CheckTarget(old.Kind, target)
+	}
+	t, err := notify.ParseEmailTarget(old.Target)
+	if err != nil {
+		return "", err
+	}
+	for _, f := range []struct{ old, typed *string }{
+		{&t.To, &cmd.target}, {&t.Server, &cmd.email.Server}, {&t.User, &cmd.email.User}, {&t.From, &cmd.email.From},
+	} {
+		if *f.typed != "" {
+			*f.old = *f.typed
+		}
+	}
+	return t.String(), notify.CheckTarget(notify.Email, t.String())
 }
 
 // askSecret hỏi một bí mật: ở terminal thì không hiện chữ gõ ra, còn script thì đưa nó vào stdin. Không bao giờ nhận trên dòng lệnh, nơi `ps` và lịch sử của shell đều thấy.
@@ -286,6 +338,8 @@ func listChannels(ctx context.Context, conn *pgx.Conn, out io.Writer) error {
 		switch {
 		case !c.Enabled:
 			state = "đã tắt"
+		case c.Red() && c.LastError != nil:
+			state = fmt.Sprintf("ĐỎ, hỏng %d lần liền: %s", c.Failures, *c.LastError)
 		case c.Failures > 0 && c.LastError != nil:
 			state = fmt.Sprintf("hỏng %d lần liền: %s", c.Failures, *c.LastError)
 		case c.LastOK == nil:

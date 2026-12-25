@@ -180,16 +180,21 @@ func mailText(t EmailTarget, m Message) []byte {
 // errorKind đổi một lỗi gửi thành loại lỗi để lưu và log: đủ để biết sửa ở đâu, và không bao giờ có chữ của bên nhận, vốn hay chép lại địa chỉ hay một phần thư (T-17).
 func errorKind(err error) string {
 	var (
-		reply *textproto.Error
-		cert  *tls.CertificateVerificationError
-		dns   *net.DNSError
-		op    net.Error
+		status *statusError
+		reply  *textproto.Error
+		cert   *tls.CertificateVerificationError
+		dns    *net.DNSError
+		op     net.Error
 	)
 	switch {
 	case errors.Is(err, errNoTLS):
 		return "no-tls"
 	case errors.Is(err, errSealed):
 		return "secret-unreadable"
+	case errors.Is(err, errBadURL):
+		return "bad-address"
+	case errors.As(err, &status):
+		return "http-" + strconv.Itoa(status.code)
 	case errors.As(err, &reply):
 		return "smtp-" + strconv.Itoa(reply.Code)
 	case errors.As(err, &cert):

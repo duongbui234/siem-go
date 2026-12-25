@@ -42,6 +42,8 @@ const (
 	//
 	// seen gộp khoá trùng: một câu INSERT chạm hai lần vào cùng một dòng là lỗi, và khi đó cả danh sách không tới nơi. Đã gấp thì giữ gấp tới khi đóng: tin gấp đã gửi đi
 	// rồi, hạ xuống chỉ làm người đọc phân vân. WHERE của DO UPDATE chặn một việc sửa sự cố của việc khác khi hai bên lỡ dùng chung một khoá.
+	//
+	// told ghi một tin cho mỗi kênh nhận loại này. Có kênh đang đỏ (hỏng từ ba lần liền) mà đáng lẽ nhận tin này thì mọi kênh khác nhận thay, dù chúng chọn chỉ nhận chuyện gấp.
 	syncIssues = `WITH seen AS (
     SELECT key, bool_or(urgent) AS urgent, string_agg(text, '; ' ORDER BY text) AS text
     FROM jsonb_to_recordset($2::text::jsonb) AS p(key text, urgent boolean, text text) GROUP BY key
@@ -60,7 +62,8 @@ const (
     INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
     SELECT c.id, 'issue', r.id || ':' || why, jsonb_build_object('key', r.issue_key, 'urgent', r.urgent, 'text', r.summary, 'opened_at', r.opened_at, 'why', why)
     FROM raised AS r CROSS JOIN LATERAL (SELECT CASE r.change WHEN 'opened' THEN 'open' ELSE r.change END AS why) AS w CROSS JOIN siem.notify_channels AS c
-    WHERE r.change IS NOT NULL AND c.enabled AND (r.urgent OR NOT c.urgent_only)
+    WHERE r.change IS NOT NULL AND c.enabled AND (r.urgent OR NOT c.urgent_only
+        OR EXISTS (SELECT FROM siem.notify_channels AS red WHERE red.enabled AND red.failures >= 3 AND NOT red.urgent_only))
     ON CONFLICT DO NOTHING
 )
 SELECT issue_key, urgent, change FROM closed
@@ -71,7 +74,8 @@ ORDER BY issue_key`
 	remind = `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
 SELECT c.id, 'issue', i.id || ':remind', jsonb_build_object('key', i.issue_key, 'urgent', i.urgent, 'text', i.summary, 'opened_at', i.opened_at, 'why', 'remind')
 FROM siem.health_issues AS i CROSS JOIN siem.notify_channels AS c
-WHERE i.closed_at IS NULL AND i.opened_at < now() - interval '24 hours' AND c.enabled AND (i.urgent OR NOT c.urgent_only)
+WHERE i.closed_at IS NULL AND i.opened_at < now() - interval '24 hours' AND c.enabled AND (i.urgent OR NOT c.urgent_only
+    OR EXISTS (SELECT FROM siem.notify_channels AS red WHERE red.enabled AND red.failures >= 3 AND NOT red.urgent_only))
 ON CONFLICT DO NOTHING`
 
 	// orphans là những việc còn sự cố mở mà bản cài không còn chạy.

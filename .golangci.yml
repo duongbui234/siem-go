@@ -273,6 +273,7 @@ linters:
               desc: "notify chỉ biết platform; bên có tin ghi thẳng vào siem.outbox"
           allow:
             - github.com/duongbui234/siem-go/internal/notify
+            - github.com/duongbui234/siem-go/internal/lease # việc nền báo kênh đang hỏng
             - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
