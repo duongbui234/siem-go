@@ -208,7 +208,11 @@ func TestRule_ClickHouseDown(t *testing.T) {
 	}
 	eventually(t, "lần chạy hỏng được ghi", func() bool { e, _, _ := state(); return e == "unavailable" })
 	_, mark, epoch := state()
-	eventually(t, "luật thử lại", func() bool { _, _, n := state(); return n > epoch })
+	// Đếm lần hỏng chứ không đếm lần nhận quyền: lần thử lại vừa bắt đầu mà mở kho ngay thì nó thành công.
+	eventually(t, "luật thử lại và lại hỏng", func() bool {
+		_, _, n := state()
+		return n > epoch && metricValues(t, reg, "siem_detect_runs_total")["error,do-mat-khau"] >= 2
+	})
 	if _, again, _ := state(); !again.Equal(mark) || len(alerts(t, admin)) != 0 {
 		t.Fatalf("kho chết mà mốc đi từ %v tới %v, cảnh báo %v", mark, again, alerts(t, admin))
 	}
