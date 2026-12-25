@@ -52,17 +52,18 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	// Không ping: ClickHouse chết lúc khởi động thì luật đứng mốc và thử lại, tiến trình vẫn chạy.
 	events, err := chquery.OpenLazy(chquery.Config{
 		Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
-		Username: d.Config.Jobs.ClickHouseUser, Password: d.Config.Jobs.ClickHousePassword,
+		Username: d.Config.Jobs.ClickHouseUser, Password: d.Config.Jobs.ClickHousePassword, Dial: d.ClickHouseDial,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("jobs event store: %w", err)
 	}
 	jobs, err := detect.New(ctx, detect.Config{
-		Install:     install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
-		PostgresDSN: d.Config.Postgres.DSN,
-		Rules:       rules,
-		Events:      storage.NewEvents(events),
-		Instance:    d.Config.Instance,
+		Install:      install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
+		PostgresDSN:  d.Config.Postgres.DSN,
+		PostgresDial: d.PostgresDial,
+		Rules:        rules,
+		Events:       storage.NewEvents(events),
+		Instance:     d.Config.Instance,
 	}, d.Logger, d.Metrics)
 	if err != nil {
 		return nil, errors.Join(err, events.Close())
@@ -103,10 +104,11 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		dsn = d.Config.Postgres.DSN
 	}
 	return api.New(ctx, api.Config{
-		Install:     install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
-		PostgresDSN: dsn,
-		ListenAddr:  c.ListenAddr,
-		Token:       c.Token,
+		Install:      install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
+		PostgresDSN:  dsn,
+		PostgresDial: d.PostgresDial,
+		ListenAddr:   c.ListenAddr,
+		Token:        c.Token,
 	}, d.Logger, d.Metrics)
 }
 
@@ -120,7 +122,7 @@ func newEventSink(_ context.Context, d Deps) (Service, error) {
 		DLQTopic: d.Topics.EventsNormDLQ,
 		ClickHouse: chquery.Config{
 			Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
-			Username: d.Config.Sink.ClickHouseUser, Password: d.Config.Sink.ClickHousePassword,
+			Username: d.Config.Sink.ClickHouseUser, Password: d.Config.Sink.ClickHousePassword, Dial: d.ClickHouseDial,
 		},
 	}, d.Logger, d.Metrics)
 }

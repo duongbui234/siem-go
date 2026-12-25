@@ -45,6 +45,8 @@ type Config struct {
 	Install install.Identity
 	// PostgresDSN là DSN của role siem_app. Bắt buộc.
 	PostgresDSN logging.Secret
+	// PostgresDial thay cách nối tới PostgreSQL; nil là mặc định. Chỉ test đặt.
+	PostgresDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// ListenAddr là host:port của REST, chỉ loopback (config kiểm).
 	ListenAddr string
 	// Token là token tĩnh của REST (TD-04). Bắt buộc.
@@ -91,7 +93,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	pool, err := pgdb.NewPool(ctx, cfg.PostgresDSN)
+	pool, err := pgdb.NewPool(ctx, cfg.PostgresDSN, pgdb.Dialer(cfg.PostgresDial))
 	if err != nil {
 		return nil, err
 	}

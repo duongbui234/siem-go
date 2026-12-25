@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sync"
 	"time"
 
@@ -44,8 +45,11 @@ type sourceSnapshot struct {
 
 // openSourceSnapshot dựng bản chụp nguồn, đọc ngay tệp bản chụp và tệp chặn khẩn trên đĩa nếu có. Không kết nối PostgreSQL:
 // PostgreSQL chết lúc khởi động không được làm tiến trình thoát. Thiếu state_dir hay postgres.dsn, hay
-// DSN hỏng, là *UsageError. Người gọi gọi close khi xong.
-func openSourceSnapshot(ctx context.Context, cfg config.Config, log *slog.Logger, reg prometheus.Registerer) (*sourceSnapshot, error) {
+// DSN hỏng, là *UsageError. dial thay cách nối tới PostgreSQL (nil: mặc định), chỉ test đặt. Người gọi
+// gọi close khi xong.
+func openSourceSnapshot(ctx context.Context, cfg config.Config, dial func(ctx context.Context, network, addr string) (net.Conn, error),
+	log *slog.Logger, reg prometheus.Registerer,
+) (*sourceSnapshot, error) {
 	var missing []error
 	if cfg.StateDir == "" {
 		missing = append(missing, errors.New("state_dir (SIEM_STATE_DIR) is not set: a directory on this machine for the source snapshot"))
@@ -57,7 +61,7 @@ func openSourceSnapshot(ctx context.Context, cfg config.Config, log *slog.Logger
 		return nil, &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
 	}
 	// Một kết nối là đủ: một Holder không bao giờ chạy hai lượt cùng lúc.
-	pool, err := pgdb.NewPool(ctx, cfg.Postgres.DSN, pgdb.MaxConns(1))
+	pool, err := pgdb.NewPool(ctx, cfg.Postgres.DSN, pgdb.MaxConns(1), pgdb.Dialer(dial))
 	if err != nil {
 		return nil, &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
 	}

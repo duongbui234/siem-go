@@ -290,7 +290,7 @@ func newInstall(t *testing.T) *install {
 		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
 		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_JOBS_RULES_DIR=../../content/rules",
-		"SIEM_API_TOKEN=integration-only-token-0123456789ab",
+		"SIEM_API_TOKEN=" + apiToken,
 	}
 	// Nhóm đọc không xoá được khi còn thành viên, nên đăng ký trước start: chạy sau khi app đã tắt.
 	t.Cleanup(func() {
@@ -314,6 +314,9 @@ func (in *install) siemctl(t *testing.T, args ...string) (stdout, stderr string)
 	}
 	return strings.TrimSpace(out.String()), strings.TrimSpace(errOut.String())
 }
+
+// apiToken là token REST của mọi bản cài trong bài: giá trị công khai, chỉ dùng cho lab.
+const apiToken = "integration-only-token-0123456789ab"
 
 // installID là mã bản cài của các bài e2e. Mỗi bài có database riêng nên dùng chung được.
 const installID = "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10"

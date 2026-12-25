@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 27):** nói rõ `make e2e` làm thế nào: mỗi target một tiến trình, "dừng" kho là cắt đường của từng tiến trình chứ không dừng container, bốn bài mang tag riêng và có job CI riêng, lab chưa dựng thì báo "không chạy" và thoát lỗi (mục 3.12).
+
 **Thay đổi 25/12/2026 (ticket 26):** ghi lại cách `franz-go` báo trùng `instance`, bản nào thoát, và `jobs` trùng tên thì sao (mục 3.10); `jobs` bỏ hạn quyền của mình bằng `Expire` trong `StateStore`.
 
 **Thay đổi 25/12/2026 (ticket 25):** sau một lần chạy bù còn việc, vòng lập lịch làm nhịp kế ngay chứ không chờ 5 giây; câu ghi mốc nhận cờ "đã bỏ cửa sổ" thay vì một chuỗi lỗi, và thêm câu trả quyền có đếm; khoảng hở `too_many_results` ghi theo từng cửa sổ mất cảnh báo (mục 3.9).
@@ -100,7 +102,7 @@ bin/siemctl rule status                                    # mốc, lần chạy
 make e2e && make chaos POINTS=20 SEED=7
 ```
 
-Kết quả ghi ở trên đã chạy trên lab ngày 25/12/2026 (cảnh báo đọc được sau 62 giây, luật chạy mỗi phút), trừ hai lệnh cuối: `make e2e` và `make chaos` chưa có.
+Kết quả ghi ở trên đã chạy trên lab ngày 25/12/2026 (cảnh báo đọc được sau 62 giây, luật chạy mỗi phút), trừ `make chaos`, chưa có.
 
 ## 3. Thiết kế
 
@@ -654,7 +656,12 @@ pgx mặc định chỉ gửi chữ SQL ở lần chuẩn bị đầu, nên DSN 
 2. Mỗi đợt có **đúng một** cảnh báo.
 3. Số đếm của cảnh báo bằng `uniqExact(event_id)` trong kho cho đợt đó, và bằng số dòng đã gửi (INV-02).
 
-`make e2e` chạy bốn bài đi qua cửa người dùng: dò mật khẩu tới API; dừng ClickHouse; dừng PostgreSQL rồi khởi động lại `ingest`; bật Kafka sau các tiến trình đọc 2 phút. Lượt mỗi lần push dừng 1 phút, lượt đêm dừng 10 phút. Lượt đêm (`.github/workflows/nightly.yml`) chạy 1.000 điểm chia 4 phần song song, hạt giống theo ngày và phần, giữ log khi hỏng. Thời gian một lượt chưa đo.
+`make e2e` chạy bốn bài đi qua cửa người dùng: dò mật khẩu tới API; dừng ClickHouse; dừng PostgreSQL rồi khởi động lại `ingest`; bật Kafka sau các tiến trình đọc 2 phút. Lượt mỗi lần push dừng 1 phút, lượt đêm dừng 10 phút (biến `E2E_DOWNTIME`).
+
+- Mỗi bài dựng năm tiến trình con, mỗi target một tiến trình. Log vào bằng `POST /ingest` qua bộ gửi của `loggen`, cảnh báo đọc bằng REST; đáp án (IP kẻ tấn công) lấy từ tệp đáp án của `loggen`.
+- "Dừng" một kho là cắt đường từ từng tiến trình tới kho đó, bằng công tắc đặt trong tiến trình con. Không dừng container: lab dùng chung cho mọi bài đang chạy. Cái không thử được theo cách này là việc kho tự khởi động lại và phục hồi dữ liệu của nó.
+- Bốn bài mang thêm tag `e2e` nên `make test-integration` không chạy chúng; CI chạy `make e2e` ở một job riêng, song song.
+- Lab chưa dựng thì mỗi bài hỏng với dòng `KHÔNG CHẠY`, không bỏ qua: lượt không thử gì không được hiện màu xanh. Lượt đêm (`.github/workflows/nightly.yml`) chạy 1.000 điểm chia 4 phần song song, hạt giống theo ngày và phần, giữ log khi hỏng. Thời gian một lượt chưa đo.
 
 ### 3.13 Quét đầu ra
 

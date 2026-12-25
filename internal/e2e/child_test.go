@@ -29,29 +29,60 @@ const childEnv = "E2E_CHILD_TARGET"
 // adminMarker đứng đầu dòng mà tiến trình con in ra để báo địa chỉ cổng quản trị của nó.
 const adminMarker = "E2E_ADMIN "
 
+// cutEnv liệt kê, cách nhau dấu phẩy, những hệ mà tiến trình con thấy đã chết ngay từ lúc khởi động
+// (kafka, clickhouse, postgres): bài cần khởi động một tiến trình trong lúc hệ đó đang chết.
+const cutEnv = "E2E_CUT"
+
+// ackMarker đứng đầu dòng tiến trình con in ra sau khi làm xong một lệnh, kèm nguyên lệnh. Bài cha
+// chờ dòng này rồi mới làm tiếp: không chờ thì log gửi ngay sau lệnh cắt có thể vẫn đi lọt.
+const ackMarker = "E2E_DONE "
+
 // TestAppHelper không phải test: nó là một tiến trình siem-go riêng, cho các bài cần nhiều tiến trình
-// thật hay cần đo bộ nhớ của đúng một tiến trình. Bài cha điều khiển qua stdin: "stall" làm nghẽn
-// đường tới Kafka, "restore" thông lại, đóng stdin là tắt êm.
+// thật hay cần đo bộ nhớ của đúng một tiến trình. Ba hệ ngoài được nối qua ba công tắc riêng; bài cha
+// điều khiển qua stdin, mỗi dòng "<cut|stall|restore> <kafka|clickhouse|postgres>". Đóng stdin là tắt
+// êm. Công tắc nằm trong tiến trình con nên làm hỏng đường của riêng nó, không đụng lab dùng chung.
 func TestAppHelper(t *testing.T) {
 	target := os.Getenv(childEnv)
 	if target == "" {
 		t.Skip("chỉ chạy như tiến trình con")
 	}
-	kafka := testkit.NewDialer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute) // bài cha chết thì con không sống mãi
+	deps := map[string]*testkit.Dialer{
+		"kafka": testkit.NewDialer(t), "clickhouse": testkit.NewDialer(t), "postgres": testkit.NewDialer(t),
+	}
+	for name := range strings.SplitSeq(os.Getenv(cutEnv), ",") {
+		if d, known := deps[name]; known {
+			d.Cut()
+		} else if name != "" {
+			t.Fatalf("%s: không có hệ %q", cutEnv, name)
+		}
+	}
+	// Hạn chỉ là chốt an toàn: bài cha chết thì stdin đóng và tiến trình con tắt theo. Phải dài hơn
+	// lượt đêm, nơi một hệ bị dừng 10 phút.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
 	defer cancel()
 	go func() {
 		defer cancel()
 		commands := bufio.NewScanner(os.Stdin)
 		for commands.Scan() {
-			switch commands.Text() {
-			case "stall":
-				kafka.Stall()
-			case "restore":
-				kafka.Restore()
+			verb, name, _ := strings.Cut(commands.Text(), " ")
+			d, known := deps[name]
+			switch {
+			case known && verb == "cut":
+				d.Cut()
+			case known && verb == "stall":
+				d.Stall()
+			case known && verb == "restore":
+				d.Restore()
+			default:
+				// Lệnh gõ sai mà bỏ qua thì bài "dừng kho" xanh trong khi không kho nào bị dừng.
+				t.Errorf("lệnh lạ %q", commands.Text())
+				continue
 			}
+			fmt.Println(ackMarker + commands.Text())
 		}
-		kafka.Restore() // đang nghẽn mà tắt thì producer không xả được
+		for _, d := range deps {
+			d.Restore() // đang nghẽn mà tắt thì producer không xả được
+		}
 	}()
 	listen := func(string) (net.Listener, error) {
 		var lc net.ListenConfig
@@ -61,7 +92,10 @@ func TestAppHelper(t *testing.T) {
 		}
 		return l, err
 	}
-	err := app.Run(ctx, []string{"-target=" + target}, os.Environ(), os.Stdout, app.WithKafkaDial(kafka.Dial), app.WithListen(listen))
+	err := app.Run(ctx, []string{"-target=" + target}, os.Environ(), os.Stdout, app.WithListen(listen),
+		app.WithKafkaDial(deps["kafka"].Dial),
+		app.WithClickHouseDial(deps["clickhouse"].Dial),
+		app.WithPostgresDial(deps["postgres"].Dial))
 	if err != nil {
 		t.Fatalf("app.Run = %v", err)
 	}
@@ -76,7 +110,8 @@ type child struct {
 	gone  bool          // bài đã giết hay chờ nó tự thoát: lúc dọn đừng đòi thoát êm
 	stdin io.WriteCloser
 	admin string // địa chỉ cổng quản trị
-	http  string // địa chỉ cửa HTTP
+	http  string // địa chỉ cửa HTTP nhận log; rỗng khi target không có ingest
+	api   string // địa chỉ REST của cảnh báo; rỗng khi target không có api
 }
 
 // startChild chạy chính binary test này thành một tiến trình siem-go với -target=target, chờ nó sẵn
@@ -126,6 +161,9 @@ func (in *install) startChild(t *testing.T, target string, env ...string) *child
 	waitReady(t, "http://"+c.admin+"/readyz", done)
 	if target == "all" || target == "ingest" {
 		c.http = listenAddr(t, out.String(), "http ingest listening")
+	}
+	if target == "all" || target == "api" {
+		c.api = listenAddr(t, out.String(), "api listening")
 	}
 	return c
 }
@@ -178,32 +216,47 @@ func tail(s string, n int) string {
 	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
-// tell gửi một lệnh cho tiến trình con.
+// tell gửi một lệnh cho tiến trình con và chờ nó báo đã làm xong. Chỉ gọi từ goroutine của bài.
 func (c *child) tell(t *testing.T, command string) {
 	t.Helper()
+	done := ackMarker + command + "\n"
+	before := strings.Count(c.out.String(), done)
 	if _, err := io.WriteString(c.stdin, command+"\n"); err != nil {
 		t.Fatalf("gửi %q cho tiến trình con: %v", command, err)
 	}
+	eventually(t, "tiến trình con làm lệnh "+command, 10*time.Second, func() bool {
+		return strings.Count(c.out.String(), done) > before
+	})
 }
 
-// metric đọc một số đo không nhãn từ /metrics của tiến trình con.
-func (c *child) metric(t *testing.T, name string) float64 {
+// gauge đọc một chuỗi số, ghi đúng như ở /metrics (kể cả nhãn, nhãn xếp theo tên), từ cổng quản trị
+// của tiến trình con; ok false khi chuỗi chưa có.
+func (c *child) gauge(t *testing.T, series string) (value float64, ok bool) {
 	t.Helper()
 	code, body := httpGet(t, "http://"+c.admin+"/metrics")
 	if code != http.StatusOK {
 		t.Fatalf("/metrics = %d", code)
 	}
 	for line := range strings.SplitSeq(body, "\n") {
-		if value, found := strings.CutPrefix(line, name+" "); found {
-			v, err := strconv.ParseFloat(value, 64)
+		if rest, found := strings.CutPrefix(line, series+" "); found {
+			v, err := strconv.ParseFloat(rest, 64)
 			if err != nil {
-				t.Fatalf("số đo %s = %q: %v", name, value, err)
+				t.Fatalf("số đo %s = %q: %v", series, rest, err)
 			}
-			return v
+			return v, true
 		}
 	}
-	t.Fatalf("/metrics không có %s", name)
-	return 0
+	return 0, false
+}
+
+// metric đọc một chuỗi số mà bài đòi phải có.
+func (c *child) metric(t *testing.T, series string) float64 {
+	t.Helper()
+	v, ok := c.gauge(t, series)
+	if !ok {
+		t.Fatalf("/metrics không có %s", series)
+	}
+	return v
 }
 
 // httpsClient trả client tin CA của bản cài, giữ tối đa perHost kết nối rảnh.

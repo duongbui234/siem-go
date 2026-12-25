@@ -167,6 +167,12 @@ LAB_RUN_ENV = \
 run: build lab-certs ## Chạy siem-go -target=all với lab (cần `make lab-up` trước; HTTPS ở :8444); Ctrl-C để tắt
 	$(LAB_RUN_ENV) bin/siem-go -target=all -config $(LAB_CONFIG)
 
+# Bốn bài đi qua cửa người dùng gọi (tag e2e), trên lab đang chạy. Lab chưa dựng thì bài tự in
+# "KHÔNG CHẠY" và thoát lỗi. E2E_DOWNTIME=10m dừng mỗi hệ 10 phút như lượt đêm (mặc định 1 phút).
+.PHONY: e2e
+e2e: ## Bốn bài qua HTTP và REST, dừng từng kho (cần `make lab-up`)
+	$(GO) test -race -count=1 -tags integration,e2e -timeout 45m -run '^TestE2E_(BruteForce|ClickHouseDown|PostgresDown|KafkaStartsLate)' ./internal/e2e/
+
 .PHONY: migrate-check
 migrate-check: ## Migration lên, chạy lại, xuống, lên trên database ngẫu nhiên của lab
 	$(GO) test -race -count=1 -tags integration -run 'TestUp' ./internal/storage/chquery/chmigrate/ ./internal/platform/pgdb/pgmigrate/

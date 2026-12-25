@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -43,6 +44,17 @@ type Option func(*pgxpool.Config)
 
 // MaxConns giới hạn số kết nối của pool, cho bên chỉ được chiếm vài kết nối của PostgreSQL. n từ 1.
 func MaxConns(n int32) Option { return func(c *pgxpool.Config) { c.MaxConns = n } }
+
+// Dialer thay cách mở kết nối TCP của pool; nil là giữ mặc định của pgx. Chỉ test đặt, để cắt đường
+// tới PostgreSQL của đúng một tiến trình (app.WithPostgresDial). f được gọi từ nhiều goroutine, với
+// địa chỉ pgx đã phân giải từ DSN.
+func Dialer(f func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
+	return func(c *pgxpool.Config) {
+		if f != nil {
+			c.ConnConfig.DialFunc = f
+		}
+	}
+}
 
 // NewPool tạo pool mà chưa kết nối: cho target phải khởi động được khi PostgreSQL đang chết và tự
 // chờ nó (LLD 02 mục 3.11). Lỗi chỉ khi DSN thiếu hay hỏng. Người gọi đóng pool bằng Close.

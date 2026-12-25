@@ -9,6 +9,7 @@ package chquery
 
 import (
 	"context"
+	"net"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -27,6 +28,9 @@ type Config struct {
 	Username string         // siem_writer hay siem_reader (LLD 02 mục 4.1)
 	Password logging.Secret // không bao giờ in ra
 	MaxConns int            // số kết nối tối đa trong pool; 0: mặc định của clickhouse-go
+	// Dial thay cách mở kết nối TCP tới kho; nil là mặc định. Chỉ test đặt (app.WithClickHouseDial).
+	// Phải dùng được từ nhiều goroutine.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Rows là kết quả của Query. Là interface của chquery để gói gọi không phải import clickhouse-go.

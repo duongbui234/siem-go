@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 25/12/2026 (2):** thêm TD-32.
+
 **Thay đổi 25/12/2026:** ddevtk duyệt LLD 04: TD-16 không sinh, TD-30 dời sang giai đoạn 3.
 
 **Thay đổi 24/12/2026 (8):** thêm TD-31.
@@ -69,3 +71,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-29 | Cửa syslog không có trần số kết nối: mỗi kết nối, kể cả đang bắt tay, giữ một goroutine, bộ đệm đọc 64 KiB và trạng thái TLS; ai nối được tới cổng 6514 và mở đủ nhiều là làm cạn bộ nhớ hay bộ mô tả tệp | Có từ giai đoạn 0. Bắt tay có hạn 10 giây, và chưa đọc bản ghi nào khi chưa qua mTLS. Cửa HTTP đã có trần 1.024, cùng bộ đếm dùng lại được | Giai đoạn 1 | Vàng | Đang nợ |
 | TD-30 | Dòng không ghi giờ lấy `time` là lúc nhận: bên gửi gửi lại (mất câu trả lời) thì hai bản cùng `event_id` mang hai giờ, và có thể được đếm ở hai cửa sổ luật | Giờ ổn định cần lưu lại lần nhận đầu theo `event_id`, tức một kho tra cứu trên đường nhận. Chỉ xảy ra khi gửi lại rơi sang cửa sổ khác; log từ journald qua bộ chuyển là loại không có giờ | Giai đoạn 3 (3A.5), khi thời gian nguội chặn cảnh báo thứ hai | Vàng | Đang nợ |
 | TD-31 | F-05 (đường nóng không chậm đi quá 10%) mới có mốc là `BenchmarkIngest` và số đo ở LLD 03 mục 5; không có gì tự so, chậm đi thì không ai được báo | Số đo trên runner CI dùng chung dao động quá 10%, nên một phép chặn trong CI sẽ đỏ oan. Tới lúc trả: chạy `make bench` hai bên khi đụng đường nhận | Giai đoạn 5, cùng việc tối ưu (5.3) | Vàng | Đang nợ |
+| TD-32 | `jobs` không đặt `siem_dependency_up` cho ClickHouse, chỉ cho PostgreSQL: kho sự kiện chết thì `/readyz` của `jobs` không nói gì, chỉ thấy qua `siem_detect_runs_total{result="error"}` và tuổi mốc tăng | Thấy khi viết bài e2e dừng ClickHouse; bài đó chỉ hỏi được `event-sink`. Luật vẫn giữ mốc và chạy bù, không mất cảnh báo | Giai đoạn 2, cùng gói `lease` khi sửa vòng chạy của `jobs` | Vàng | Đang nợ |

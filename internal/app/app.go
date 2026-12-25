@@ -69,8 +69,11 @@ type Deps struct {
 	Topics kafkax.Names
 	// accepted đếm bản ghi mang mã lạ được cho qua, nhãn target; Gate dùng.
 	accepted *prometheus.CounterVec
-	// KafkaDial thay cách nối tới broker; nil là mặc định. Chỉ test đặt (WithKafkaDial).
-	KafkaDial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// KafkaDial, ClickHouseDial, PostgresDial thay cách nối tới ba hệ ngoài; nil là mặc định. Chỉ test
+	// đặt (WithKafkaDial, WithClickHouseDial, WithPostgresDial).
+	KafkaDial      func(ctx context.Context, network, addr string) (net.Conn, error)
+	ClickHouseDial func(ctx context.Context, network, addr string) (net.Conn, error)
+	PostgresDial   func(ctx context.Context, network, addr string) (net.Conn, error)
 	// ready đóng khi Guard đã kiểm xong topic; nil khi không target nào dùng Kafka.
 	ready <-chan struct{}
 	// sources là bản chụp nguồn và tệp chặn khẩn của tiến trình; nil khi không target nào cần.
@@ -115,9 +118,11 @@ func ExitCode(err error) int {
 }
 
 type options struct {
-	targets   []Target
-	listen    func(addr string) (net.Listener, error)
-	kafkaDial func(ctx context.Context, network, addr string) (net.Conn, error)
+	targets        []Target
+	listen         func(addr string) (net.Listener, error)
+	kafkaDial      func(ctx context.Context, network, addr string) (net.Conn, error)
+	clickhouseDial func(ctx context.Context, network, addr string) (net.Conn, error)
+	postgresDial   func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Option chỉnh Run; dùng trong test để thay bảng target và cổng quản trị.
@@ -136,6 +141,18 @@ func WithListen(f func(addr string) (net.Listener, error)) Option {
 // kafka.brokers không chen vào được.
 func WithKafkaDial(f func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
 	return func(o *options) { o.kafkaDial = f }
+}
+
+// WithClickHouseDial thay cách nối tới ClickHouse của event-sink và jobs. Chỉ test dùng, để cắt kho
+// của đúng một tiến trình: ClickHouse của lab dùng chung nên không dừng container được.
+func WithClickHouseDial(f func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
+	return func(o *options) { o.clickhouseDial = f }
+}
+
+// WithPostgresDial thay cách nối tới PostgreSQL của mọi pool trong tiến trình. Chỉ test dùng, như
+// WithClickHouseDial.
+func WithPostgresDial(f func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
+	return func(o *options) { o.postgresDial = f }
 }
 
 // Run là toàn bộ đời một tiến trình siem-go. ctx bị huỷ khi nhận SIGTERM hoặc SIGINT.
@@ -213,7 +230,8 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 
 	deps := Deps{
 		Config: cfg, Logger: base, Metrics: reg,
-		Topics: kafkax.NewNames(cfg.Kafka.TopicPrefix), KafkaDial: o.kafkaDial, accepted: accepted,
+		Topics: kafkax.NewNames(cfg.Kafka.TopicPrefix), accepted: accepted,
+		KafkaDial: o.kafkaDial, ClickHouseDial: o.clickhouseDial, PostgresDial: o.postgresDial,
 	}
 	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
 	p.checker.SetInstall(string(cfg.Install.Profile), installNote(cfg.Install.Profile))
@@ -238,7 +256,7 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	}
 	var sources *sourceSnapshot
 	if slices.ContainsFunc(selected, func(t Target) bool { return t.Sources }) {
-		if sources, err = openSourceSnapshot(ctx, cfg, log, reg); err != nil {
+		if sources, err = openSourceSnapshot(ctx, cfg, deps.PostgresDial, log, reg); err != nil {
 			return err
 		}
 		defer sources.close() // sau p.run: mọi target và vòng làm mới đã dừng

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 
 	"github.com/google/uuid"
@@ -18,7 +19,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
-// Config là cấu hình của target jobs. Mọi trường bắt buộc, trừ Instance.
+// Config là cấu hình của target jobs. Mọi trường bắt buộc, trừ Instance và PostgresDial.
 type Config struct {
 	Install     install.Identity // so với bảng siem.install trước khi ghi gì
 	PostgresDSN logging.Secret   // DSN của role siem_app
@@ -27,6 +28,8 @@ type Config struct {
 	// Instance là tên cố định của tiến trình (khoá instance). Đặt thì nó là tên giữ quyền, và quyền
 	// của lần chạy trước được nhận lại ngay lúc khởi động. Rỗng: tên ngẫu nhiên.
 	Instance string
+	// PostgresDial thay cách nối tới PostgreSQL; nil là mặc định. Chỉ test đặt.
+	PostgresDial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // validate kiểm cấu hình trong New, gom mọi trường thiếu vào một lỗi.
@@ -71,7 +74,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err != nil {
 		return nil, err
 	}
-	pool, err := pgdb.NewPool(ctx, cfg.PostgresDSN)
+	pool, err := pgdb.NewPool(ctx, cfg.PostgresDSN, pgdb.Dialer(cfg.PostgresDial))
 	if err != nil {
 		return nil, err
 	}

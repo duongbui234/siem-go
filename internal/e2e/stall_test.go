@@ -70,7 +70,7 @@ func TestIngest_KafkaStalled60s_INV10(t *testing.T) {
 	url := "https://" + front.http + "/ingest"
 
 	front.waitAccepting(t, client, tokens[0], "warmup")
-	front.tell(t, "stall")
+	front.tell(t, "stall kafka")
 	restored := make(chan struct{})
 	ctx, cancel := context.WithTimeout(t.Context(), stallFor+2*time.Minute)
 	defer cancel()
@@ -135,7 +135,7 @@ func TestIngest_KafkaStalled60s_INV10(t *testing.T) {
 		time.Sleep(250 * time.Millisecond)
 	}
 	close(restored) // đóng TRƯỚC khi thông: câu trả lời về sau đây không còn tính là "lúc nghẽn"
-	front.tell(t, "restore")
+	front.tell(t, "restore kafka")
 	wg.Wait()
 
 	var stalled, fast int

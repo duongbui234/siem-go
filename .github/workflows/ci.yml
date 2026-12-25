@@ -1,6 +1,6 @@
 # CI của siem-go: chạy đúng `make check` như máy dev trên mỗi lần push lên main (commit thẳng
-# main, không PR: quy-trinh-ky-thuat.md mục 3.4), và test integration trên lab Compose dựng ngay
-# trên runner. Mọi action pin theo SHA đầy đủ để tag bị dời không đổi được mã chạy trong CI (T-10).
+# main, không PR: quy-trinh-ky-thuat.md mục 3.4), cùng test integration và `make e2e` trên lab Compose
+# dựng ngay trên runner. Mọi action pin theo SHA đầy đủ để tag bị dời không đổi được mã chạy trong CI (T-10).
 #
 # Chạy tay (Actions → ci → Run workflow) với `repeat` từ 2 đến 20 chạy test integration chừng ấy
 # lần song song trong một lượt, để tìm test chập chờn.
@@ -23,7 +23,7 @@ permissions:
 # lượt của commit trước bị huỷ, hoặc bị đẩy khỏi hàng chờ.
 
 jobs:
-  # Quyết có chạy test integration không (push toàn tài liệu thì không) và chạy mấy lần.
+  # Quyết có chạy test integration và e2e không (push toàn tài liệu thì không) và chạy mấy lần.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -121,3 +121,44 @@ jobs:
       - name: Log lab khi hỏng
         if: failure()
         run: docker compose -f deploy/lab/compose.yaml logs --tail 200
+
+  # Bốn bài đi qua cửa người dùng gọi (LLD 04 mục 3.12). Job riêng chạy song song với integration, nên
+  # hai phút chờ Kafka và một phút dừng kho không cộng vào thời gian của một lượt CI.
+  e2e:
+    needs: plan
+    if: needs.plan.outputs.integration == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Đọc toolchain từ go.mod
+        id: toolchain
+        run: echo "version=$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2 }' go.mod)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache-dependency-path: go.sum
+
+      - name: Dựng lab
+        id: lab
+        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres"
+
+      - name: make e2e
+        run: make e2e
+
+      # Lượt không dựng được lab không phải lượt đạt, cũng không phải lượt sản phẩm hỏng.
+      - name: Ghi "không chạy" khi không dựng được lab
+        if: failure() && steps.lab.outcome == 'failure'
+        run: echo '## e2e không chạy, vì không dựng được lab' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Trạng thái container và log khi hỏng
+        if: failure()
+        run: |
+          docker compose -f deploy/lab/compose.yaml ps --all
+          docker compose -f deploy/lab/compose.yaml logs --tail 200

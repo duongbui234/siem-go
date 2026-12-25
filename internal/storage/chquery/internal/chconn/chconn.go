@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -29,6 +30,8 @@ type Options struct {
 	Username string
 	Password logging.Secret
 	MaxConns int // 0: mặc định của driver
+	// Dial thay cách mở kết nối TCP; nil là mặc định của driver. Chỉ test đặt.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Open tạo pool mà chưa kết nối: kho không tới được thì lỗi hiện ra ở lệnh đầu tiên.
@@ -36,7 +39,7 @@ func Open(o Options) (driver.Conn, error) {
 	if len(o.Addr) == 0 {
 		return nil, ErrNoAddr
 	}
-	conn, err := clickhouse.Open(&clickhouse.Options{
+	opts := &clickhouse.Options{
 		Addr: o.Addr,
 		Auth: clickhouse.Auth{
 			Database: o.Database,
@@ -46,7 +49,11 @@ func Open(o Options) (driver.Conn, error) {
 		DialTimeout:  DialTimeout,
 		MaxOpenConns: o.MaxConns, // 0 để driver tự đặt
 		MaxIdleConns: o.MaxConns,
-	})
+	}
+	if dial := o.Dial; dial != nil {
+		opts.DialContext = func(ctx context.Context, addr string) (net.Conn, error) { return dial(ctx, "tcp", addr) }
+	}
+	conn, err := clickhouse.Open(opts)
 	if err != nil {
 		return nil, fmt.Errorf("open clickhouse: %w", err)
 	}

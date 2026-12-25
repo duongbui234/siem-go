@@ -102,6 +102,7 @@ siem-go/
 | `make check` | Mọi bước kiểm mà CI chạy khi push, trừ test tích hợp |
 | `make lab-up`, `make lab-down` | Dựng và dọn lab |
 | `make test-integration` | Test trên lab đang chạy, mỗi test một database riêng |
+| `make e2e` | Bốn bài đi qua cửa người dùng gọi, cắt đường tới từng kho; `E2E_DOWNTIME=10m` cắt 10 phút |
 
 ### 3.3 Ticket
 
@@ -161,4 +162,4 @@ Giữ những gì chạy tự động và rẻ (T-10, T-11):
 
 ## 8. CI
 
-`.github/workflows/ci.yml` có hai job: `make check`, và `make lab-up` rồi `make test-integration`. CI chỉ gọi lệnh Make, để "xanh ở máy" nghĩa là "xanh ở CI".
+`.github/workflows/ci.yml` có ba job: `make check`; `make lab-up` rồi `make test-integration`; `make lab-up` rồi `make e2e`. Hai job sau chạy song song, và không chạy khi lần push chỉ đổi tài liệu. CI chỉ gọi lệnh Make, để "xanh ở máy" nghĩa là "xanh ở CI".
