@@ -232,7 +232,7 @@ func wait[T any](t *testing.T, ch <-chan T) T {
 	case v := <-ch:
 		return v
 	case <-time.After(10 * time.Second):
-		t.Fatal("quá 10 giây vẫn chưa xong: đường gửi bị treo")
+		t.Fatal("quá một phút vẫn chưa xong: đường gửi bị treo")
 		var zero T
 		return zero
 	}

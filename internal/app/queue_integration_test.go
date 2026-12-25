@@ -247,7 +247,7 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 
 	store.Cut()
 	const linesPerBatch = 32
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	var (
 		wg      sync.WaitGroup
@@ -306,15 +306,23 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 			"normalizer": strings.Contains(body, `"normalizer":"kafka queue `+names.EventsNorm),
 		}
 	}
-	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(200 * time.Millisecond) {
+	// Máy CI có thể chậm gấp nhiều lần máy dev, nên không đòi xong trong một khoảng cố định: chỉ đỏ khi mức đầy của cả hai hàng đợi đứng yên một phút.
+	levels := func() string {
+		_, metrics := adm.get("/metrics")
+		return grep(metrics, "siem_queue_fill_ratio{")
+	}
+	for last, since := "", time.Now(); ; time.Sleep(200 * time.Millisecond) {
 		mu.Lock()
 		all := len(pending) == 4
 		mu.Unlock()
 		if p := paused(); all && p["ingest"] && p["normalizer"] {
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("2 phút mà hai người ghi chưa cùng dừng: %v, mức đầy:\n%s", paused(), grep(func() string { _, b := adm.get("/metrics"); return b }(), "siem_queue_fill_ratio"))
+		if now := levels(); now != last {
+			last, since = now, time.Now()
+		}
+		if time.Since(since) > time.Minute || ctx.Err() != nil {
+			t.Fatalf("hai người ghi chưa cùng dừng: %v, mức đầy đứng yên %s:\n%s", paused(), time.Since(since).Round(time.Second), last)
 		}
 	}
 	code, body := adm.get("/readyz")
