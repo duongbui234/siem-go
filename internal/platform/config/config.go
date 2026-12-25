@@ -62,6 +62,8 @@ type Config struct {
 	Jobs Jobs `koanf:"jobs"`
 	// Sink là phần của target event-sink.
 	Sink Sink `koanf:"sink"`
+	// Archive là nơi đặt bản lưu ngoài máy; để trống cả mục là không có bản lưu (Archive.Enabled).
+	Archive Archive `koanf:"archive"`
 }
 
 // Install là mục install.* (LLD 02 mục 3.2). Load chỉ kiểm dạng của giá trị đã khai; bên đòi phải có
@@ -218,6 +220,71 @@ type Jobs struct {
 	ClickHousePassword logging.Secret `koanf:"clickhouse_password"`
 }
 
+// Archive cấu hình bản lưu ngoài máy: một bucket S3 (LLD 05 mục 3.10). jobs xuất vào đó, siemctl kiểm nó.
+// Để trống cả mục là không dùng; khai một trường thì phải khai hết, trừ CAFile. Bên dùng hỏi Enabled.
+type Archive struct {
+	// Endpoint là host hoặc host:port của S3, không có scheme: kết nối luôn là TLS.
+	Endpoint string `koanf:"endpoint"`
+	// Region là vùng mà nhà cung cấp đòi trong chữ ký, ví dụ eu-central-003.
+	Region string `koanf:"region"`
+	// Bucket phải giữ phiên bản và có khoá chống xoá từ 365 ngày; không thì không xuất gì (T-34).
+	Bucket string `koanf:"bucket"`
+	// AccessKey và SecretKey là khoá ghi, đọc và liệt kê, không có quyền xoá phiên bản hay gỡ khoá chống
+	// xoá. SecretKey nên đi bằng SIEM_ARCHIVE_SECRET_KEY thay vì nằm trong tệp.
+	AccessKey logging.Secret `koanf:"access_key"`
+	SecretKey logging.Secret `koanf:"secret_key"`
+	// Recipient là khoá công khai age (age1…) mà mọi tệp được mã hoá cho nó trước khi rời máy. Khoá đọc
+	// không bao giờ nằm ở đây (ADR-0044).
+	Recipient string `koanf:"recipient"`
+	// CAFile là tệp PEM của CA ký chứng chỉ máy chủ, không bắt buộc. Đặt thì chỉ tin CA đó; dành cho lab, nơi
+	// chứng chỉ do CA tự ký cấp.
+	CAFile string `koanf:"ca_file"`
+}
+
+// Enabled trả true khi mục archive.* đã khai đủ, false khi chưa khai gì. Khai dở thì trả lỗi nêu mọi khoá còn
+// thiếu, và bên gọi phải dừng: coi khai dở là "chưa bật" thì người vận hành tưởng log đang được lưu ra ngoài.
+//
+// Load không gọi nó, vì khoá bí mật thường chỉ có mặt ở tiến trình cần tới: `siemctl query` đọc cùng tệp cấu
+// hình mà không được đòi khoá của bản lưu.
+func (a Archive) Enabled() (bool, error) {
+	if a == (Archive{}) {
+		return false, nil
+	}
+	var errs []error
+	for _, f := range []struct {
+		missing  bool
+		key, env string
+	}{
+		{a.Endpoint == "", "archive.endpoint", "SIEM_ARCHIVE_ENDPOINT"},
+		{a.Region == "", "archive.region", "SIEM_ARCHIVE_REGION"},
+		{a.Bucket == "", "archive.bucket", "SIEM_ARCHIVE_BUCKET"},
+		{a.AccessKey == "", "archive.access_key", "SIEM_ARCHIVE_ACCESS_KEY"},
+		{a.SecretKey == "", "archive.secret_key", "SIEM_ARCHIVE_SECRET_KEY"},
+		{a.Recipient == "", "archive.recipient", "SIEM_ARCHIVE_RECIPIENT"},
+	} {
+		if f.missing {
+			errs = append(errs, fmt.Errorf("%s (%s) is not set, but other archive.* keys are", f.key, f.env))
+		}
+	}
+	return len(errs) == 0, errors.Join(errs...)
+}
+
+// validate kiểm dạng các giá trị archive.* đã khai; thiếu hay không là việc của Enabled. Không câu lỗi nào chép
+// lại giá trị: chỗ này hay bị dán nhầm cả URL có mật khẩu, hoặc khoá riêng thay cho khoá công khai.
+func (a Archive) validate() []error {
+	var errs []error
+	if strings.ContainsAny(a.Endpoint, "/@?#") {
+		errs = append(errs, errors.New("archive.endpoint: want host or host:port without a scheme or path, the connection always uses TLS"))
+	}
+	switch {
+	case strings.HasPrefix(a.Recipient, "AGE-SECRET-KEY-"):
+		errs = append(errs, errors.New("archive.recipient: this is the private key, which must never be in the configuration; want the public key, starting with age1"))
+	case a.Recipient != "" && !strings.HasPrefix(a.Recipient, "age1"):
+		errs = append(errs, errors.New("archive.recipient: want an age public key, starting with age1"))
+	}
+	return errs
+}
+
 // Biến chỉ siemctl đọc: tài khoản quản trị các kho và mật khẩu cấp cho tài khoản dịch vụ. Tên
 // khai ở đây, không ở siemctl, để siem-go chạy chung shell không coi chúng là biến gõ sai.
 const (
@@ -290,6 +357,14 @@ var envKeys = map[string]string{
 
 	"SIEM_SINK_CLICKHOUSE_USER":     "sink.clickhouse_user",
 	"SIEM_SINK_CLICKHOUSE_PASSWORD": "sink.clickhouse_password",
+
+	"SIEM_ARCHIVE_ENDPOINT":   "archive.endpoint",
+	"SIEM_ARCHIVE_REGION":     "archive.region",
+	"SIEM_ARCHIVE_BUCKET":     "archive.bucket",
+	"SIEM_ARCHIVE_ACCESS_KEY": "archive.access_key",
+	"SIEM_ARCHIVE_SECRET_KEY": "archive.secret_key",
+	"SIEM_ARCHIVE_RECIPIENT":  "archive.recipient",
+	"SIEM_ARCHIVE_CA_FILE":    "archive.ca_file",
 }
 
 // listKeys là các khoá kiểu danh sách, trong biến môi trường ngăn bởi dấu phẩy.
@@ -412,7 +487,7 @@ func loopback(host string) bool {
 // validate kiểm các trường đã nạp; Load gọi nó trước khi cổng nào được mở. Gom mọi lỗi bằng
 // errors.Join để người vận hành sửa một lượt. Trường chỉ một target cần thì target tự kiểm ở New.
 func (c Config) validate() error {
-	errs := c.Install.validate()
+	errs := append(c.Install.validate(), c.Archive.validate()...)
 	var l slog.Level
 	if err := l.UnmarshalText([]byte(c.Log.Level)); err != nil {
 		errs = append(errs, fmt.Errorf("log.level %q: want debug, info, warn or error", c.Log.Level))

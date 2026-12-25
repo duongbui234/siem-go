@@ -1,8 +1,12 @@
 package config_test
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +142,28 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "mục archive từ tệp, khoá bí mật từ env",
+			yaml: "archive:\n  endpoint: kho.test:9000\n  region: r\n  bucket: b\n  access_key: a\n  recipient: age1xyz\n  ca_file: /c/ca.crt\n",
+			env:  []string{"SIEM_ARCHIVE_SECRET_KEY=s", "SIEM_ARCHIVE_BUCKET=b2"},
+			want: func(c *config.Config) {
+				c.Archive = config.Archive{
+					Endpoint: "kho.test:9000", Region: "r", Bucket: "b2", AccessKey: "a", SecretKey: "s", Recipient: "age1xyz", CAFile: "/c/ca.crt",
+				}
+			},
+		},
+		{
+			name: "cả mục archive từ env",
+			env: []string{
+				"SIEM_ARCHIVE_ENDPOINT=kho.test", "SIEM_ARCHIVE_REGION=r", "SIEM_ARCHIVE_BUCKET=b", "SIEM_ARCHIVE_ACCESS_KEY=a",
+				"SIEM_ARCHIVE_SECRET_KEY=s", "SIEM_ARCHIVE_RECIPIENT=age1xyz", "SIEM_ARCHIVE_CA_FILE=/c/ca.crt",
+			},
+			want: func(c *config.Config) {
+				c.Archive = config.Archive{
+					Endpoint: "kho.test", Region: "r", Bucket: "b", AccessKey: "a", SecretKey: "s", Recipient: "age1xyz", CAFile: "/c/ca.crt",
+				}
+			},
+		},
+		{
 			name: "tên cố định của tiến trình từ tệp",
 			yaml: "instance: may-1.lab_A\n",
 			want: func(c *config.Config) { c.Instance = "may-1.lab_A" },
@@ -231,6 +257,9 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{name: "cổng REST thiếu cổng", env: []string{"SIEM_API_LISTEN_ADDR=localhost"}, wantKeys: []string{"api.listen_addr"}},
 		{name: "REST nghe mọi địa chỉ khi chưa có TLS", env: []string{"SIEM_API_LISTEN_ADDR=:8086"}, wantKeys: []string{"api.listen_addr"}},
 		{name: "REST nghe địa chỉ mạng", env: []string{"SIEM_API_LISTEN_ADDR=10.0.0.5:8086"}, wantKeys: []string{"api.listen_addr"}},
+		{name: "địa chỉ kho đối tượng có scheme", env: []string{"SIEM_ARCHIVE_ENDPOINT=https://kho.test"}, wantKeys: []string{"archive.endpoint"}},
+		{name: "địa chỉ kho đối tượng có đường dẫn", env: []string{"SIEM_ARCHIVE_ENDPOINT=kho.test/s3"}, wantKeys: []string{"archive.endpoint"}},
+		{name: "khoá công khai sai dạng", env: []string{"SIEM_ARCHIVE_RECIPIENT=ssh-ed25519 AAAA"}, wantKeys: []string{"archive.recipient"}},
 		{
 			name:     "nhiều trường sai cùng lúc",
 			env:      []string{"SIEM_LOG_LEVEL=loud", "SIEM_ADMIN_ADDR=x", "SIEM_SHUTDOWN_TIMEOUT=-1s"},
@@ -365,6 +394,77 @@ func TestMissingInstall(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestArchive_Enabled: chưa khai gì là "chưa bật"; khai dở là lỗi nêu mọi khoá còn thiếu, kể cả khi chỉ có khoá bí
+// mật còn sót trong môi trường. ca_file không bắt buộc.
+func TestArchive_Enabled(t *testing.T) {
+	t.Parallel()
+	full := config.Archive{Endpoint: "e", Region: "r", Bucket: "b", AccessKey: "a", SecretKey: "s", Recipient: "age1x"}
+	required := []string{
+		"archive.endpoint (SIEM_ARCHIVE_ENDPOINT)", "archive.region (SIEM_ARCHIVE_REGION)", "archive.bucket (SIEM_ARCHIVE_BUCKET)",
+		"archive.access_key (SIEM_ARCHIVE_ACCESS_KEY)", "archive.secret_key (SIEM_ARCHIVE_SECRET_KEY)", "archive.recipient (SIEM_ARCHIVE_RECIPIENT)",
+	}
+	tests := []struct {
+		name    string
+		in      config.Archive
+		on      bool
+		missing []string
+	}{
+		{name: "chưa khai gì"},
+		{name: "đủ", in: full, on: true},
+		{name: "chỉ có ca_file", in: config.Archive{CAFile: "/c/ca.crt"}, missing: required},
+		{name: "chỉ có khoá bí mật", in: config.Archive{SecretKey: "s"}, missing: slices.Delete(slices.Clone(required), 4, 5)},
+	}
+	for i, change := range []func(*config.Archive){
+		func(a *config.Archive) { a.Endpoint = "" }, func(a *config.Archive) { a.Region = "" }, func(a *config.Archive) { a.Bucket = "" },
+		func(a *config.Archive) { a.AccessKey = "" }, func(a *config.Archive) { a.SecretKey = "" }, func(a *config.Archive) { a.Recipient = "" },
+	} {
+		one := full
+		change(&one)
+		tests = append(tests, struct {
+			name    string
+			in      config.Archive
+			on      bool
+			missing []string
+		}{name: "thiếu " + required[i], in: one, missing: required[i : i+1]})
+	}
+	for _, tt := range tests {
+		on, err := tt.in.Enabled()
+		if on != tt.on || (err == nil) != (len(tt.missing) == 0) {
+			t.Errorf("%s: Enabled = %v, %v; muốn %v, thiếu %q", tt.name, on, err, tt.on, tt.missing)
+			continue
+		}
+		for _, key := range required {
+			if err != nil && strings.Contains(err.Error(), key) != slices.Contains(tt.missing, key) {
+				t.Errorf("%s: lỗi %q, muốn nêu đúng %q", tt.name, err, tt.missing)
+			}
+		}
+	}
+}
+
+// TestArchive_ErrorsHideValues_T11: hai chỗ hay bị dán nhầm bí mật là địa chỉ (cả URL có mật khẩu) và khoá công khai
+// (dán khoá riêng). Load từ chối cả hai mà không chép lại giá trị, và một lệnh log cả cấu hình cũng không in khoá.
+func TestArchive_ErrorsHideValues_T11(t *testing.T) {
+	t.Parallel()
+	for _, env := range []string{
+		"SIEM_ARCHIVE_ENDPOINT=https://ai:BI-MAT@kho.test", "SIEM_ARCHIVE_ENDPOINT=ai:BI-MAT@kho.test",
+		"SIEM_ARCHIVE_RECIPIENT=AGE-SECRET-KEY-1BI-MAT", "SIEM_ARCHIVE_RECIPIENT=BI-MAT",
+	} {
+		_, err := config.Load([]string{env}, "")
+		if err == nil || strings.Contains(err.Error(), "BI-MAT") {
+			t.Errorf("Load(%s) = %v, muốn lỗi không chép lại giá trị", env, err)
+		}
+	}
+	c, err := config.Load([]string{"SIEM_ARCHIVE_ACCESS_KEY=BI-MAT", "SIEM_ARCHIVE_SECRET_KEY=BI-MAT"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("starting", logging.KeyConfig, c)
+	if strings.Contains(logged.String()+fmt.Sprintf("%+v", c), "BI-MAT") {
+		t.Errorf("cấu hình in ra khoá: %s", logged.String())
 	}
 }
 

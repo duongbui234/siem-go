@@ -176,7 +176,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
 | `app`       | Ghép target, vòng đời tiến trình, cổng quản trị                                                           | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
-| `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, phép tính trên dải offset, trợ giúp test       | có          |
+| `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, trợ giúp test       | có          |
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |
@@ -250,7 +250,7 @@ flowchart TB
 Bảy luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20):
 
 1. `ingest` không import `pgx`, `source`, `snapshot`, `storage`. Nó chỉ biết một interface "token hay chứng chỉ này là của nguồn nào"; `app` nối bản chụp và tệp chặn khẩn vào. `normalize` cũng vậy, và `snapshot` không import `pgx`. Đây là cách máy canh INV-15.
-2. Chỉ `storage/chquery` import thư viện ClickHouse; chỉ `platform/kafkax` import `franz-go`, gói khác dùng `kafkax.Record`. Ngoại lệ là `platform/errclass`, vì nó đọc mã lỗi của Kafka, và mã test.
+2. Chỉ `storage/chquery` import thư viện ClickHouse; chỉ `platform/kafkax` import `franz-go`, gói khác dùng `kafkax.Record`. Ngoại lệ là `platform/errclass`, vì nó đọc mã lỗi của Kafka, và mã test. Chỉ `platform/s3x` import `minio-go`, kể cả trong test, và gói đó không có hàm xoá (T-34).
 3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại.
 4. `detect`, `api`, `reconcile`, `archive`, `sink` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào.
 5. `match` không import `ingest` hay `storage`.
@@ -347,7 +347,7 @@ NFR-01, 02, 06–12, 14–16, 18 của bộ cũ đã bỏ; mã không dùng lạ
 | Mã  | Kiểm gì                                                                                  | Ở đâu                            |
 | ---- | ------------------------------------------------------------------------------------------ | ----------------------------------- |
 | F-01 | Chiều phụ thuộc giữa các gói                                                         | `depguard` trong `make lint`    |
-| F-02 | Chỉ `storage/chquery` nói chuyện với ClickHouse, chỉ `platform/kafkax` với Kafka | `depguard`                        |
+| F-02 | Chỉ `storage/chquery` nói chuyện với ClickHouse, chỉ `platform/kafkax` với Kafka, chỉ `platform/s3x` với kho đối tượng | `depguard`                        |
 | F-04 | Số sự kiện đã 200 bằng số `event_id` khác nhau trong kho                         | E2E                                 |
 | F-05 | Đường nóng không chậm đi quá 10%                                                   | `make bench`, so tay (TD-31)     |
 | F-07 | Đúng một cảnh báo cho kịch bản hồi quy                                             | E2E                                 |

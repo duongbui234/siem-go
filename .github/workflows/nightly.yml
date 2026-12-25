@@ -50,7 +50,7 @@ jobs:
 
       - name: Dựng lab
         id: lab
-        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres"
+        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres seaweedfs"
 
       # Hạt giống là ngày UTC nối số phần, nên mỗi đêm một kịch bản mới và mỗi phần một kịch bản khác.
       # Giá trị người bấm nhập đi qua biến môi trường, không dán vào câu lệnh.
@@ -107,7 +107,7 @@ jobs:
 
       - name: Dựng lab
         id: lab
-        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres"
+        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres seaweedfs"
 
       - name: make e2e
         env:

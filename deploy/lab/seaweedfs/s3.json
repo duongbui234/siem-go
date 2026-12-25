@@ -1,0 +1,19 @@
+{
+  "identities": [
+    {
+      "name": "owner", "credentials": [{"accessKey": "lab-owner", "secretKey": "lab-only-s3-owner"}],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    },
+    {
+      "name": "jobs", "credentials": [{"accessKey": "lab-jobs", "secretKey": "lab-only-s3-jobs"}],
+      "actions": [
+        "Read:siem-go-archive*", "List:siem-go-archive*", "Write:siem-go-archive*",
+        "GetBucketObjectLockConfiguration:siem-go-archive*", "GetObjectRetention:siem-go-archive*"
+      ]
+    },
+    {
+      "name": "pgbackrest", "credentials": [{"accessKey": "lab-pgbackrest", "secretKey": "lab-only-s3-pgbackrest"}],
+      "actions": ["Read:siem-go-pg*", "List:siem-go-pg*", "Write:siem-go-pg*"]
+    }
+  ]
+}

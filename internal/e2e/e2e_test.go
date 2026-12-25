@@ -294,6 +294,9 @@ func newInstall(t *testing.T) *install {
 		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_JOBS_RULES_DIR=../../content/rules",
 		"SIEM_API_TOKEN=" + apiToken,
+		// Tiến trình con nhận cả môi trường của shell. Shell đã chạy `make lab-env` thì có khoá này, và jobs từ chối khởi
+		// động vì mục archive.* khai dở; bản cài của bài không có bản lưu.
+		"SIEM_ARCHIVE_SECRET_KEY=",
 	}
 	// Nhóm đọc không xoá được khi còn thành viên, nên đăng ký trước start: chạy sau khi app đã tắt.
 	t.Cleanup(func() {

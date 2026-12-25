@@ -487,6 +487,24 @@ func TestRun_JobsBadRulesIsUsageError(t *testing.T) {
 	}
 }
 
+// TestRun_JobsHalfArchiveIsUsageError: khai dở mục archive.* thì jobs không khởi động, mã 2, lỗi nêu khoá còn thiếu:
+// người vận hành đã định có bản lưu, nên không được chạy như thể họ không cần.
+func TestRun_JobsHalfArchiveIsUsageError(t *testing.T) {
+	t.Parallel()
+	env := withInstall(
+		"SIEM_JOBS_RULES_DIR=../../content/rules", "SIEM_ARCHIVE_ENDPOINT=kho.test", "SIEM_ARCHIVE_REGION=r",
+		"SIEM_ARCHIVE_ACCESS_KEY=a", "SIEM_ARCHIVE_SECRET_KEY=BI-MAT", "SIEM_ARCHIVE_RECIPIENT=age1x",
+	)
+	err := app.Run(t.Context(), []string{"-target=jobs"}, env, io.Discard,
+		app.WithListen(func(string) (net.Listener, error) {
+			t.Errorf("cổng quản trị được mở dù cấu hình dở")
+			return newPipeListener(), nil
+		}))
+	if app.ExitCode(err) != 2 || !strings.Contains(err.Error(), "archive.bucket (SIEM_ARCHIVE_BUCKET)") || strings.Contains(err.Error(), "BI-MAT") {
+		t.Errorf("Run = %v (mã %d), muốn mã 2 nêu archive.bucket và không nêu khoá", err, app.ExitCode(err))
+	}
+}
+
 // api thiếu cấu hình thì không khởi động, và lỗi nêu mọi trường thiếu một lượt. api không dùng
 // Kafka nên không đòi broker.
 func TestRun_APIWithoutConfigFails(t *testing.T) {

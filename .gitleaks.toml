@@ -13,3 +13,5 @@ paths = [
   '''(^|/)\.git/''',
   '''(^|/)\.playwright-mcp/''',
 ]
+# Đúng một giá trị: khoá đọc bản lưu của lab, công khai có chủ ý (config/known-public-secrets.txt).
+regexes = ['''AGE-SECRET-KEY-13X5SEJ8TG2QPVFN83V9UVZS8P88EY46WDXXK2KJ0TUD58N4NSPEQ8JGJ96''']

@@ -10,7 +10,7 @@
 
 **Blocked by:** 14 (Kho đối tượng)
 
-**Kiểm nhanh:** `TestS3_OriginalSurvives_T34` chạy với bucket Backblaze
+**Kiểm nhanh:** khai `SIEM_TEST_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY`, rồi `go test -tags integration -v -run TestS3_OriginalSurvives_T34 ./internal/platform/s3x`. Bài gọi `Check` trước và in kho làm theo hay từ chối từng lệnh
 
 - [ ] **Cần ddevtk:** tài khoản Backblaze B2 có xác thực hai bước, hai bucket, các khoá; nhập qua ô riêng, không dán vào chat
 - [ ] `TestS3_OriginalSurvives_T34` và phép kiểm bucket đạt với khoá không có `deleteFiles`

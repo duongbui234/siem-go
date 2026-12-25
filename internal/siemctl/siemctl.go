@@ -1,4 +1,4 @@
-// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Bảy nhóm lệnh:
+// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Tám nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
@@ -6,7 +6,7 @@
 // `siemctl rule validate` kiểm tệp luật, không nối tới đâu cả; `rule status` đọc trạng thái chạy
 // (mục 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
 // `siemctl reconcile status` cho biết kho có đủ mọi sự kiện đã nhận không, `reconcile run` làm ngay một
-// lượt (mục 3.3, 3.4).
+// lượt (mục 3.3, 3.4). `siemctl archive status` cho biết bucket của bản lưu có dùng được không (mục 3.10).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl.
 package siemctl
@@ -54,6 +54,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl retention set <class> <days> [-confirm <days>]
        siemctl reconcile status
        siemctl reconcile run [-partition <n> -from <offset> -to <offset>]
+       siemctl archive status [-config path]
        siemctl query [-config path] -from <time> [-to <time>] '<query>'
        siemctl rule validate [dir]
        siemctl rule status`
@@ -109,6 +110,8 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runRetention(ctx, args[1:], env, in, out, errOut)
 		case "reconcile":
 			return runReconcile(ctx, args[1:], env, out, errOut)
+		case "archive":
+			return runArchive(ctx, args[1:], env, out, errOut)
 		case "query":
 			return runQuery(ctx, args[1:], env, out, errOut)
 		case "rule":

@@ -18,6 +18,8 @@
 #      min.insync.replicas=2, unclean.leader.election.enable=false.
 #   6. ClickHouse đã nạp cấu hình máy chủ của deploy/clickhouse/config.d/siem.xml (Keeper,
 #      storage policy siem_hot, macros); thiếu thì không tạo được bảng nhân bản.
+#   7. Kho đối tượng chỉ nói TLS, hai bucket đúng cấu hình, mỗi khoá chỉ chạm bucket của nó
+#      (scripts/lab-s3.sh check).
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -31,7 +33,7 @@ bad()  { printf 'HỎNG  %s: %s\n' "$1" "$2"; fail=1; }
 ports=(
   "kafka-1:19092:kafka-1" "kafka-2:29092:kafka-2" "kafka-3:39092:kafka-3"
   "clickhouse-http:8124:clickhouse" "clickhouse-native:19001:clickhouse"
-  "postgres:5433:postgres"
+  "postgres:5433:postgres" "s3:8334:seaweedfs"
   "prometheus:9091:prometheus" "grafana:3001:grafana"
   "jaeger-ui:16687:jaeger" "jaeger-otlp-grpc:14317:jaeger" "jaeger-otlp-http:14318:jaeger"
 )
@@ -98,6 +100,14 @@ chq() { "${compose[@]}" exec -T clickhouse sh -c "clickhouse-client --user \"\$C
 
 pg=$("${compose[@]}" exec -T postgres psql -U siem_lab -d siem -tAc 'SHOW server_version' 2>/dev/null | tr -d '[:space:]')
 check_version postgres "$(tag_of postgres)" "$pg"
+
+# --- 7. Kho đối tượng --------------------------------------------------------
+if wants seaweedfs; then
+  # Dòng mẫu: "version 30GB 4.59 60e76eee9 linux amd64".
+  weed=$("${compose[@]}" exec -T seaweedfs weed version 2>/dev/null | awk '$1 == "version" { print $3 }')
+  check_version seaweedfs "$(tag_of chrislusf/seaweedfs)" "$weed"
+  "$root/scripts/lab-s3.sh" check || fail=1
+fi
 
 if wants prometheus; then
   prom=$(curl -fsS --max-time 5 http://127.0.0.1:9091/api/v1/status/buildinfo 2>/dev/null | sed -nE 's/.*"version":"([^"]+)".*/\1/p')

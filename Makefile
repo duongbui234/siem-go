@@ -111,14 +111,18 @@ check: ## Đúng tập kiểm CI chạy; chạy trước mỗi commit
 
 LAB_COMPOSE = docker compose -f deploy/lab/compose.yaml
 
-# Service cần dựng; bỏ trống là tất cả. CI chỉ dựng ba hệ mà test integration cần. Phải gồm Kafka,
-# ClickHouse và PostgreSQL, vì lab-up cài lên cả ba.
+# Service cần dựng; bỏ trống là tất cả. CI chỉ dựng bốn hệ mà test integration cần. Phải gồm Kafka,
+# ClickHouse, PostgreSQL và SeaweedFS, vì lab-up cài lên cả bốn.
 LAB_SERVICES ?=
 
+# lab-certs đứng trước: SeaweedFS cần chứng chỉ TLS mới bật được. Không gọi $(MAKE) trong đoạn lệnh này: dòng có
+# $(MAKE) thì `make -n lab-up` vẫn chạy thật, tức là dựng lại lab trong lúc người gõ chỉ muốn xem trước.
 .PHONY: lab-up
-lab-up: ## Dựng lab (Kafka 3 broker, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger), cài rồi kiểm
+lab-up: ## Dựng lab (Kafka 3 broker, ClickHouse, PostgreSQL, SeaweedFS, Prometheus, Grafana, Jaeger), cài rồi kiểm
 	@start=$$(date +%s); \
-	$(LAB_COMPOSE) up -d --wait --wait-timeout 300 $(LAB_SERVICES) && $(MAKE) --no-print-directory migrate && LAB_SERVICES="$(LAB_SERVICES)" scripts/lab-check.sh; rc=$$?; \
+	scripts/lab-certs.sh --no-hint && \
+	$(LAB_COMPOSE) up -d --wait --wait-timeout 300 $(LAB_SERVICES) && scripts/lab-s3.sh setup && \
+	$(LAB_MIGRATE) && LAB_SERVICES="$(LAB_SERVICES)" scripts/lab-check.sh; rc=$$?; \
 	echo "lab-up: $$(( $$(date +%s) - start )) giây"; exit $$rc
 
 .PHONY: lab-check
@@ -144,11 +148,14 @@ LAB_MIGRATE_ENV = \
 	SIEM_CLICKHOUSE_ADMIN_USER=siem_lab SIEM_CLICKHOUSE_ADMIN_PASSWORD=lab-only-clickhouse \
 	SIEM_POSTGRES_ADMIN_DSN='postgres://siem_lab:lab-only-postgres@localhost:5433/siem?sslmode=disable' \
 	SIEM_PASSWORD_SIEM_WRITER=lab-only-clickhouse SIEM_PASSWORD_SIEM_READER=lab-only-clickhouse \
-	SIEM_PASSWORD_SIEM_APP=lab-only-postgres
+	SIEM_PASSWORD_SIEM_APP=lab-only-postgres \
+	SIEM_ARCHIVE_SECRET_KEY=lab-only-s3-jobs
+
+LAB_MIGRATE = $(LAB_MIGRATE_ENV) $(GO) run ./cmd/siemctl migrate up -config deploy/lab/siem.yaml
 
 .PHONY: migrate
 migrate: ## Áp lược đồ ClickHouse, PostgreSQL và tạo topic Kafka lên lab (siemctl migrate up)
-	$(LAB_MIGRATE_ENV) $(GO) run ./cmd/siemctl migrate up -config deploy/lab/siem.yaml
+	$(LAB_MIGRATE)
 
 # Mỗi biến của LAB_MIGRATE_ENV thành một dòng export có nháy đơn: DSN chứa "?" nên không để trần.
 .PHONY: lab-env
@@ -162,6 +169,7 @@ LAB_RUN_ENV = \
 	SIEM_SINK_CLICKHOUSE_PASSWORD="$${SIEM_SINK_CLICKHOUSE_PASSWORD:-lab-only-clickhouse}" \
 	SIEM_JOBS_CLICKHOUSE_PASSWORD="$${SIEM_JOBS_CLICKHOUSE_PASSWORD:-lab-only-clickhouse}" \
 	SIEM_POSTGRES_DSN="$${SIEM_POSTGRES_DSN:-postgres://siem_app:lab-only-postgres@localhost:5433/siem?sslmode=disable}" \
+	SIEM_ARCHIVE_SECRET_KEY="$${SIEM_ARCHIVE_SECRET_KEY:-lab-only-s3-jobs}" \
 	SIEM_API_TOKEN="$${SIEM_API_TOKEN:-lab-only-alert-api-token-0123456789}" \
 	SIEM_INGEST_TLS_CERT="$${SIEM_INGEST_TLS_CERT:-$(LAB_CERTS)/ingest.crt}" \
 	SIEM_INGEST_TLS_KEY="$${SIEM_INGEST_TLS_KEY:-$(LAB_CERTS)/ingest.key}" \

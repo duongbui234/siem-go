@@ -20,3 +20,15 @@ kafka:
   brokers: [localhost:19092, localhost:29092, localhost:39092]
 clickhouse:
   addr: [localhost:19001]
+# Bản lưu ngoài máy (LLD 05 mục 3.10), ở đây là SeaweedFS của lab. secret_key đi bằng
+# SIEM_ARCHIVE_SECRET_KEY.
+archive:
+  endpoint: localhost:8334
+  region: lab
+  bucket: siem-go-archive
+  access_key: lab-jobs
+  # Khoá công khai của age. Khoá đọc của lab nằm trong config/known-public-secrets.txt, nên bản lưu của lab ai
+  # cũng đọc được; khoá đọc của bản cài thật không bao giờ nằm trong tệp cấu hình.
+  recipient: age10wqf89jg9twrddxkjzkkq5ckq7p0k605sd32x5w7y3cn8qwdte7q54lzjj
+  # Chỉ lab cần: chứng chỉ của SeaweedFS do CA lab ký. Đường dẫn tính từ thư mục làm việc.
+  ca_file: deploy/lab/certs/ca.crt

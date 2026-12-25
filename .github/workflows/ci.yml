@@ -102,9 +102,9 @@ jobs:
           go-version: ${{ steps.toolchain.outputs.version }}
           cache-dependency-path: go.sum
 
-      # Chỉ ba hệ mà test cần: Prometheus, Grafana, Jaeger không test nào chạm tới.
+      # Chỉ bốn hệ mà test cần: Prometheus, Grafana, Jaeger không test nào chạm tới.
       - name: Dựng lab
-        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres"
+        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres seaweedfs"
 
       - name: make test-integration
         run: make test-integration
@@ -147,7 +147,7 @@ jobs:
 
       - name: Dựng lab
         id: lab
-        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres"
+        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres seaweedfs"
 
       - name: make e2e
         run: make e2e

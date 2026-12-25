@@ -124,6 +124,56 @@ services:
     # nên gắn volume ở thư mục cha.
     volumes: ["postgres:/var/lib/postgresql"]
 
+  # Kho đối tượng cho bản lưu và bản sao lưu (LLD 05 mục 3.10). Dữ liệu ở đây là của lab; bản cài thật dùng
+  # kho thuê ở nơi khác.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    restart: "no"
+    ports: ["127.0.0.1:8334:8334"]
+    # Khoá TLS của lab chỉ chủ tệp trên máy đọc được, mà SeaweedFS chạy bằng tài khoản khác: chép nó lúc
+    # container còn là root, rồi trả lại cho entrypoint của image (nó tự hạ quyền).
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        install -o seaweed -g seaweed -m 0400 /certs/s3.crt /certs/s3.key /etc/seaweedfs/
+        && exec /entrypoint.sh "$$@"
+      - seaweedfs
+    command:
+      - server
+      # Chỉ cửa S3 ra khỏi container. Cửa của filer và volume không hỏi khoá nào, nên mở chúng là có đường
+      # xoá không qua khoá chống xoá.
+      - -ip=127.0.0.1
+      - -ip.bind=127.0.0.1
+      - -s3
+      - -s3.ip.bind=0.0.0.0
+      - -s3.port=8334
+      - -s3.cert.file=/etc/seaweedfs/s3.crt
+      - -s3.key.file=/etc/seaweedfs/s3.key
+      - -s3.config=/etc/seaweedfs/s3.json
+      - -s3.autoCreateBucket=false
+      - -s3.port.iceberg=0
+      - -s3.port.lance=0
+      # Mặc định SeaweedFS gửi số liệu của cụm về nhà làm ra nó.
+      - -master.telemetry=false
+      # Mỗi bucket một nhóm tệp dữ liệu riêng; tệp nhỏ để nhiều bucket thử cùng sống được.
+      - -master.volumeSizeLimitMB=128
+      - -volume.max=0
+    environment:
+      WEED_MASTER_VOLUME_GROWTH_COPY_1: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsSk https://127.0.0.1:8334/readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    volumes:
+      - seaweedfs:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+      # create_host_path: false: chưa chạy make lab-certs thì báo thiếu tệp, thay vì Docker tạo một thư mục rỗng
+      # mang tên s3.crt.
+      - {type: bind, source: ./certs/s3.crt, target: /certs/s3.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./certs/s3.key, target: /certs/s3.key, read_only: true, bind: {create_host_path: false}}
+
   prometheus:
     image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     restart: "no"
@@ -173,5 +223,6 @@ volumes:
   kafka-3:
   clickhouse:
   postgres:
+  seaweedfs:
   prometheus:
   grafana:

@@ -493,7 +493,7 @@ func WithKafkaDial(f func(ctx context.Context, network, addr string) (net.Conn, 
 
 `app` đưa hàm đó vào `kafkax.Config.Dial` của mọi client, kể cả client đọc lag.
 
-**CI chạy lặp:** `workflow_dispatch` nhận `repeat` (1 đến 20). Job `plan` (`scripts/ci-plan.sh`) đổi số đó thành danh sách, job `integration` chạy theo ma trận với `fail-fast: false`, nên cả 20 lần nằm trong một lượt. Workflow không đặt `concurrency`, để mỗi commit lên `main` có kết quả riêng. Push chỉ đổi tài liệu thì bỏ job `integration`, `make check` vẫn chạy. Job `integration` dựng ba broker Kafka, ClickHouse và PostgreSQL bằng `make lab-up LAB_SERVICES=…`.
+**CI chạy lặp:** `workflow_dispatch` nhận `repeat` (1 đến 20). Job `plan` (`scripts/ci-plan.sh`) đổi số đó thành danh sách, job `integration` chạy theo ma trận với `fail-fast: false`, nên cả 20 lần nằm trong một lượt. Workflow không đặt `concurrency`, để mỗi commit lên `main` có kết quả riêng. Push chỉ đổi tài liệu thì bỏ job `integration`, `make check` vẫn chạy. Job `integration` dựng ba broker Kafka, ClickHouse, PostgreSQL và SeaweedFS bằng `make lab-up LAB_SERVICES=…`.
 
 **Lab:** `apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7`, `KAFKA_LOG_DIRS=/var/lib/kafka/data`.
 

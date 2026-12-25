@@ -205,7 +205,7 @@ Hai loại lỗi ở đây không tự lộ ra: log của nguồn này đội t�
 
 **Ranh giới** ([kien-truc.md mục 3.3](kien-truc.md#33-chiều-phụ-thuộc)):
 
-- Chỉ `internal/storage/chquery` import thư viện ClickHouse, chỉ `internal/platform/kafkax` import `franz-go`, gói khác dùng `kafkax.Record` (F-02; ngoại lệ là `errclass` và mã test). Tên cột ClickHouse chỉ có trong `internal/storage`.
+- Chỉ `internal/storage/chquery` import thư viện ClickHouse, chỉ `internal/platform/kafkax` import `franz-go`, gói khác dùng `kafkax.Record` (F-02; ngoại lệ là `errclass` và mã test). Chỉ `internal/platform/s3x` import `minio-go`, không ngoại lệ cho test. Tên cột ClickHouse chỉ có trong `internal/storage`.
 - `ingest` không import `pgx`, `source` hay `storage` (INV-15, F-20): đường nhận log không được chết theo PostgreSQL hay ClickHouse.
 - `sink`, `detect`, `api`, `reconcile`, `archive` khai interface nhỏ của mình và không import `storage`. `internal/app` là nơi duy nhất ghép mọi thứ.
 - Mỗi bảng PostgreSQL có đúng một gói viết SQL lên nó.

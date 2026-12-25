@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Sinh CA lab và chứng chỉ mẫu cho mTLS: một chứng chỉ server cho cửa nhận và chứng chỉ client
-# cho hai nguồn mẫu web-01, db-01 (một chứng chỉ mỗi nguồn). Cuối cùng in các lệnh khai hai nguồn đó
-# vào PostgreSQL của lab, vì cửa nhận tra chứng chỉ ở bảng nguồn.
+# Sinh CA lab và chứng chỉ mẫu cho mTLS: chứng chỉ server cho cửa nhận và cho kho đối tượng (SeaweedFS),
+# chứng chỉ client cho hai nguồn mẫu web-01, db-01 (một chứng chỉ mỗi nguồn). Cuối cùng in các lệnh khai
+# hai nguồn đó vào PostgreSQL của lab, vì cửa nhận tra chứng chỉ ở bảng nguồn; --no-hint thì không in, cho
+# `make lab-up`, vốn chỉ cần chứng chỉ của kho đối tượng.
 #
 # Khoá CA lab nằm trong tệp cục bộ, bị gitignore: chấp nhận cho lab, là nợ TD-07
 # (trả ở 7.7 bằng dịch vụ ký riêng). Chạy lại thì giữ CA cũ, chỉ sinh chứng chỉ còn thiếu,
@@ -45,10 +46,13 @@ issue() {
 }
 
 issue "$dir/ingest" "/O=siem-go lab/CN=ingest.lab" serverAuth "DNS:localhost,DNS:ingest.lab,IP:127.0.0.1"
+issue "$dir/s3" "/O=siem-go lab/CN=s3.lab" serverAuth "DNS:localhost,DNS:seaweedfs,IP:127.0.0.1"
 # Nguồn KHÔNG đọc từ subject (ADR-0023): bảng nguồn tra theo vân tay. Subject chỉ giúp người đọc
 # nhận ra chứng chỉ.
 issue "$dir/sources/web-01" "/O=siem-go lab/CN=web-01" clientAuth
 issue "$dir/sources/db-01" "/O=siem-go lab/CN=db-01" clientAuth
+
+[ "${1:-}" = "--no-hint" ] && exit 0
 
 cat <<EOF
 

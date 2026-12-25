@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2).
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
@@ -66,7 +66,8 @@ bin/siemctl reconcile run      # … đang thiếu 0 … Thiếu 66, đã bù 66
 
 curl -s 127.0.0.1:9464/metrics | grep siem_queue_
 
-bin/siemctl archive status
+bin/siemctl archive status -config deploy/lab/siem.yaml                                      # đã chạy
+# Bản lưu: bucket siem-go-archive ở localhost:8334 dùng được: giữ mọi phiên bản, khoá chống xoá ít nhất 365 ngày.
 bin/siemctl archive verify events/dt=2026-12-26/p=3/0b9d6c1e-0-70000.parquet.age
 
 make powercut ROUNDS=20 SEED=7
@@ -402,14 +403,32 @@ Bản thử đó cũng cho thấy ClickHouse **không có** fsync thì không m�
 ```go
 package s3x // nơi duy nhất import minio-go
 
-func New(cfg Config) (*Client, error) // luôn TLS; CAFile chỉ để lab dùng CA tự ký
+func New(cfg Config) (*Client, error) // luôn TLS; có CAFile thì CHỈ tin CA trong tệp, chỉ lab dùng
 func (c *Client) Check(ctx context.Context) error // có phiên bản, có khoá chống xoá, hạn mặc định ≥ 365 ngày
 func (c *Client) Put(ctx context.Context, key string, f io.ReadSeeker, size int64) (version string, err error)
 func (c *Client) Get(ctx context.Context, key, version string) (io.ReadCloser, error)
 func (c *Client) Versions(ctx context.Context, prefix string) iter.Seq2[Version, error]
+
+var ErrUnprotected error // bucket nối được mà không giữ được T-34: phải có người sửa
+type Error struct{ … }   // kho từ chối hay không tới được: Op, Status, Code; errclass.Of xếp nhóm được
 ```
 
-Không có hàm xoá: `jobs` không cần, và không có thì không gọi nhầm được. `Check` sai là **không xuất** và mở sự cố gấp: xuất vào một bucket không khoá là hứa T-34 mà không giữ được.
+Không có hàm xoá: `jobs` không cần, và không có thì không gọi nhầm được (`TestClient_NoDelete_T34` đỏ khi ai thêm). `Check` sai là **không xuất** và mở sự cố gấp: xuất vào một bucket không khoá là hứa T-34 mà không giữ được.
+
+| Chỗ | Cách làm | Vì sao |
+|---|---|---|
+| `Check` | Nêu mọi chỗ thiếu một lượt. `ErrUnprotected` khác với "không hỏi được" (`*Error`) | Lỗi đầu cần người sửa bucket, lỗi sau thường tự hết. Nhận cả khoá compliance, vì nó chặt hơn |
+| `Put` | Một yêu cầu cho cả tệp, không chia phần. Trần của S3 là 5 GiB, tệp thật khoảng 50 MB | Chết giữa lúc gửi nhiều phần là để lại những phần không ai thấy mà vẫn tính tiền, và khoá của `jobs` không dọn được. Cái mất: đứt mạng thì gửi lại từ đầu tệp |
+| | `Content-MD5` đi kèm | Ghi vào bucket có khoá chống xoá thì [S3 đòi một mã kiểm](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html): cái này, hoặc kiểu mới hơn mà không phải nhà nào cũng nhận |
+| | `size` khác phần còn lại của `f` thì từ chối trước khi gửi | Quên tua tệp tạm về đầu là gửi lên một tệp rỗng |
+| | Kho không trả mã phiên bản thì là `ErrUnprotected` | Lần ghi sau sẽ đè mất tệp |
+| `Get` | Bắt buộc có `version` | Bỏ trống là đọc bản mới nhất, tức bản mà kẻ cầm khoá vừa ghi đè |
+| `Versions` | `ctx` huỷ giữa hai trang thì vòng kết thúc bằng lỗi | `minio-go` im lặng ở chỗ này, và mục 3.12 coi tệp không thấy là tệp đã mất. Cùng tên thì mới trước cũ sau; xếp theo thứ tự này, không theo giờ, vì SeaweedFS chỉ giữ tới giây |
+| Lỗi | Từ phản hồi của kho chỉ giữ mã lỗi S3 và mã HTTP. Kho nói 200 mà thân không đọc được thì chỉ nói kiểu lỗi | Câu trả lời "sai chữ ký" của S3 chép lại cả mã khoá (T-11), và bộ đọc XML dán chữ của máy chủ vào câu lỗi |
+| | Kho hỏng hay quá tải, mạng đứt, bị huỷ: Transient. Sai khoá, thiếu quyền, sai chứng chỉ, nhầm cổng, HTTP 501: Bug | Nhóm sau chờ bao lâu cũng không hết |
+| Hạn | `s3x` không tự đặt; mọi lời gọi phải mang `ctx` có hạn | Kho từ chối kết nối thì thư viện bỏ cuộc sau 3–6 giây. Kho nhận kết nối rồi im lặng thì mỗi lần thử chờ một phút, 10 lần; đang gửi hay tải thân thì không có hạn nào |
+
+Khoá của `jobs` cần thêm quyền **đọc cấu hình** của bucket: `GetBucketVersioning` và `GetBucketObjectLockConfiguration`. Thiếu quyền thứ hai thì `Check` báo `AccessDenied`, không bao giờ báo "dùng được".
 
 ```yaml
 clickhouse:
@@ -421,9 +440,18 @@ archive:                               # trống endpoint thì không xuất, `a
   access_key: …
   # secret_key đi bằng SIEM_ARCHIVE_SECRET_KEY
   recipient: age1…                     # khoá công khai; khoá đọc không bao giờ nằm trong tệp này
+  ca_file: …                           # chỉ lab: CA tự ký
 ```
 
-Lab thêm SeaweedFS ở cổng 8334, TLS bằng CA lab, ba khoá như thật: chủ, `jobs`, pgBackRest. Đã thử: khoá của `jobs` ghi đè hay xoá xong thì phiên bản gốc vẫn tải về được; xoá đúng phiên bản, đòi bỏ qua governance, hay rút ngắn hạn khoá đều bị từ chối.
+Khai một khoá `archive.*` thì phải khai hết, trừ `ca_file`. Khai dở thì `jobs` và `siemctl archive status` thoát mã 2, nêu mọi khoá còn thiếu. Lệnh khác không đòi: `siemctl query` đọc cùng tệp cấu hình mà không phải cầm khoá của bản lưu. Khoá riêng dán nhầm vào `recipient` bị từ chối mà không chép lại.
+
+`siemctl archive status` hỏi bucket bằng đúng khoá của `jobs`: mã 0 là dùng được hoặc chưa bật, mã 1 là không dùng được hoặc chưa kiểm được, kèm lý do. Nó chỉ đọc cấu hình, **không thử ghi**: một tệp thử sẽ nằm đó đủ 12 tháng. Khoá thiếu quyền ghi vì vậy chỉ lộ ra ở lần xuất đầu.
+
+Lab thêm SeaweedFS ở cổng 8334, TLS bằng CA lab, ba khoá như thật: chủ, `jobs`, pgBackRest (`deploy/lab/seaweedfs/s3.json`). `scripts/lab-s3.sh setup`, do `make lab-up` gọi, tạo hai bucket: `siem-go-archive` khoá governance 365 ngày, và `siem-go-pg` giữ phiên bản cũ 30 ngày. Mỗi khoá chỉ vào được bucket của nó. Cửa của filer và volume chỉ nghe bên trong container: chúng không hỏi khoá nào, nên mở ra là có đường xoá không qua khoá chống xoá. Số liệu mà SeaweedFS mặc định gửi về nhà làm ra nó đã tắt.
+
+**Đã thử trên SeaweedFS 4.59, bằng khoá của `jobs`** (`TestS3_OriginalSurvives_T34`): ghi đè hay xoá xong thì phiên bản gốc vẫn tải về được; xoá đúng phiên bản, xoá theo lô, đòi bỏ qua governance, hay rút ngắn hạn khoá đều bị từ chối. Cũng khoá đó, trên một bucket giữ phiên bản mà **không** khoá, thì xoá được đúng phiên bản gốc (`TestS3_UnlockedOriginalDies_T34`): ở SeaweedFS quyền ghi gồm cả quyền xoá, và thứ giữ bản gốc là khoá chống xoá chứ không phải quyền của khoá.
+
+**Backblaze chưa thử** (mục 11). Bài đó chạy được với một bucket ngoài lab chỉ bằng cấu hình: khai `SIEM_TEST_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY`. Nó để lại hai phiên bản và một dấu xoá vài chục byte, không dọn được trong 12 tháng.
 
 ### 3.11 Xuất một dải
 
@@ -672,6 +700,7 @@ Không migration ClickHouse nào. Kafka: `retention.ms=-1` cho hai topic chính,
 | Mẫu mỗi partition | 4.096 | Gộp hai mẫu kề | Tính: khoảng 100 KB mỗi partition |
 | Một tệp Parquet | 500.000 offset | Tệp kế | Đo: 49 MB |
 | Tệp tạm | 1 tệp mỗi lúc | | |
+| Một lần gửi lên S3 | 5 GiB; thư viện thử tối đa 10 lần | Lỗi, lượt sau gửi lại | S3; đo: bỏ cuộc sau 3–6 giây khi kho từ chối kết nối, còn kho im lặng thì mỗi phút mới thử một lần |
 | Khôi phục thử | 3 GB Parquet; cần 8 GB trống; 2 giờ | Lấy mẫu; "không chạy"; không đạt | Kế hoạch; 2 giờ là đoán |
 | Máy ảo cắt điện | 4 GB RAM, 4 nhân, 12 GB đĩa | | Đo với Kafka và ClickHouse; thêm PostgreSQL và siem-go thì đo lại |
 
@@ -688,7 +717,7 @@ Trần là hằng trong mã, chưa phải cấu hình.
 | PostgreSQL quay về hôm qua | Không gì | Kiểm lại từ mốc cũ; bản kê có sẵn được nhận lại |
 | Chết giữa đọc bù | Không gì | Lượt sau dùng số kế tiếp; tệ nhất là dòng trùng, `event_id` như cũ |
 | Topic bị tạo lại | Tiến trình thoát, khởi động lại | Mã topic mới là dòng trạng thái mới; tên tệp có mã topic nên không đè |
-| Kho đối tượng chết | Không gì | Dải dồn lại, xuất bù theo thứ tự; trễ 2 giờ sự cố nhẹ, 24 giờ gấp |
+| Kho đối tượng chết | `archive status`: "chưa kiểm được", kèm lý do | Dải dồn lại, xuất bù theo thứ tự; trễ 2 giờ sự cố nhẹ, 24 giờ gấp |
 | Bucket không có khoá chống xoá | `archive status` nói rõ | Không xuất, sự cố gấp |
 | Xuất trễ hơn hạn giữ log | | Kho tự xoá phần chưa xuất. Lỗ này còn tới 4.5; hạn tối thiểu 7 ngày và báo ở 24 giờ là hai thứ chặn |
 | Đĩa còn dưới 5 GB | 503 | Phần đã nhận vẫn vào kho |
@@ -755,7 +784,7 @@ Cây xanh sau mỗi ticket. Thư viện mới: [`filippo.io/age`](https://pkg.go
 | Dừng ghi | `TestQueue_StopsBothWriters_INV01`; `TestQueue_ResumeBelow80`; `TestQueue_StopsOnLowDisk_INV10`; `TestQueue_WaitingDoesNotBlockRebalance` | 10 |
 | Kiểu một máy | `scripts/single-check.sh`: dựng, gửi, tìm thấy, dừng, bật lại; `docker compose config` trong `make check` | 11 |
 | Cắt điện | `TestPowerCut_SingleNode_INV01`, `TestPowerCut_ControlLoses` | 13 |
-| S3 | `TestCheck_RefusesUnlockedBucket_T34`; `TestS3_OriginalSurvives_T34` trên SeaweedFS | 14; trên Backblaze ở 15 |
+| S3 | `TestCheck_RefusesUnlockedBucket_T34`; `TestS3_OriginalSurvives_T34` trên SeaweedFS; `TestS3_UnlockedOriginalDies_T34`; `TestPut_ResendsWholeFile`, `TestPut_LargeFile`, `TestVersions_Incomplete`; `TestErrors_NoKeys_T11`, `TestErrors_UnreadableAnswer_T11`; `TestArchiveStatus_Bucket_T34` | 14; trên Backblaze ở 15 |
 | Xuất | `TestArchive_RoundTrip`; `TestArchive_KillEveryStep_INV12`; `TestArchive_QueryKilledMidway`; `TestArchive_ShortRangeNotExported`; `TestArchive_PostgresRestoredToYesterday`; `TestArchive_TopicRecreatedSameDay`; `TestArchive_CiphertextOnly_T34` | 16, 17 |
 | Soát | `TestArchive_FlipOneByte_T34`; `TestArchive_HiddenFileOpensIssue_T34`; `TestArchive_OriginalSurvives_T34` | 18 |
 | Hạn giữ | `TestRetention_ShortenNeedsConfirm_Nano6`; `TestRetention_DailyDrift_Nano6` | 03, 04 |

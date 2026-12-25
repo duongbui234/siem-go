@@ -77,13 +77,15 @@ linters:
             - pkg: math/rand/v2
               desc: "token, khoá, định danh phải không đoán được; dùng crypto/rand"
         testonly:
-          files: ["$all", "!$test", "!**/internal/storage/chquery/chtest/**"]
+          files: ["$all", "!$test", "!**/internal/storage/chquery/chtest/**", "!**/internal/platform/s3x/s3test/**"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal/platform/testkit
               desc: "chỉ dùng trong test integration"
             - pkg: github.com/duongbui234/siem-go/internal/storage/chquery/chtest
               desc: "chỉ dùng trong test integration"
+            - pkg: github.com/duongbui234/siem-go/internal/platform/s3x/s3test
+              desc: "chỉ dùng trong test integration: nó cầm khoá chủ của lab và xoá được mọi thứ"
         platform:
           files: ["**/internal/platform/**", "**/internal/ids/**"]
           list-mode: lax
@@ -109,6 +111,13 @@ linters:
           deny:
             - pkg: github.com/twmb/franz-go
               desc: "client Kafka chỉ qua internal/platform/kafkax: một chỗ giữ acks, nén, trần bộ đệm; bản ghi thì dùng kafkax.Record (ADR-0021, F-02)"
+        # Khác Kafka, test cũng không được miễn: bài nào cần xoá hay đè một tệp thì xin client trần từ s3test.
+        s3:
+          files: ["$all", "!**/internal/platform/s3x/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/minio/minio-go
+              desc: "S3 chỉ qua internal/platform/s3x: một chỗ giữ TLS và phiên bản, và không có hàm xoá (T-34)"
         chmigrate:
           files: ["$all", "!**/internal/siemctl/**", "!**/internal/storage/chquery/**"]
           list-mode: lax
