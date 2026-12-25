@@ -433,8 +433,10 @@ func tlsDoor(t *testing.T, handler http.HandlerFunc, onConn func(net.Conn, http.
 	return srv.URL + "/ingest", caFile
 }
 
-// Gửi 400 lô qua TLS thật bằng 8 goroutine: mọi dòng tới nơi và không mở quá 8 kết nối. Bỏ
-// MaxIdleConnsPerHost hay không đọc hết thân trả lời thì test này đỏ.
+// Gửi 400 lô qua TLS thật bằng 8 goroutine: mọi dòng tới nơi, và kết nối được dùng lại. Bỏ
+// MaxIdleConnsPerHost thì ra khoảng 170 kết nối, không đọc hết thân trả lời thì mỗi lô một kết nối. Trần
+// là 40 chứ không phải 8: net/http bỏ một kết nối khi goroutine ghi của nó báo xong trễ quá 50 ms, nên máy
+// đang bận thì ra 9, 10 mà không có gì sai. Trần 8 kết nối cùng lúc là một trường của Transport, kiểm thẳng.
 func TestHTTPSender_ReusesConnections(t *testing.T) {
 	t.Parallel()
 	var conns, lines atomic.Int64
@@ -459,8 +461,15 @@ func TestHTTPSender_ReusesConnections(t *testing.T) {
 	if st.Total != 800 || lines.Load() != 800 {
 		t.Errorf("gửi %d, nhận %d dòng; muốn 800", st.Total, lines.Load())
 	}
-	if n := conns.Load(); n > 8 {
-		t.Errorf("số kết nối = %d, muốn tối đa 8", n)
+	if n := conns.Load(); n > 40 {
+		t.Errorf("số kết nối = %d cho 400 lô, muốn khoảng 8", n)
+	}
+	tr, err := newTransport(ca, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.MaxConnsPerHost != 8 || tr.MaxIdleConnsPerHost != 8 {
+		t.Errorf("trần kết nối = %d, giữ rảnh = %d; muốn 8 và 8", tr.MaxConnsPerHost, tr.MaxIdleConnsPerHost)
 	}
 }
 

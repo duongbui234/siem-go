@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -21,12 +22,16 @@ const PostgresServicePassword = logging.Secret("lab-only-postgres")
 // PostgreSQL báo "tuple concurrently updated", mà `go test ./...` chạy các gói song song.
 const rolesLock = 0x51E3_0001
 
+// rolesWait là hạn xếp hàng chờ rolesLock. Mỗi người giữ khoá một hai giây, và hàng chục bài thử song song
+// cùng đứng đợi, nên hạn của một bước dựng thường (setupTimeout) là quá ngắn: bài đỏ mà không có gì hỏng.
+const rolesWait = 3 * time.Minute
+
 // LockPostgresRoles giữ quyền chạy bootstrap role PostgreSQL trên lab tới khi unlock được gọi
 // hoặc test kết thúc. Khoá lấy ở database siem dùng chung, vì khoá advisory chỉ có phạm vi một
 // database còn mỗi test có database riêng.
 func LockPostgresRoles(t testing.TB) (unlock func()) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), rolesWait)
 	defer cancel()
 	conn, err := pgx.Connect(ctx, PostgresDSN().Reveal())
 	if err != nil {
