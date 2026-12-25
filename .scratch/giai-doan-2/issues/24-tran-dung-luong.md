@@ -20,9 +20,11 @@ ddevtk duyệt cả ba việc ngày 26/12/2026:
 - [x] `archive.max_bytes`: sắp quá trần thì ngừng gửi sự kiện và mở sự cố, không gửi tệp dở, không bao giờ vượt; bản cài hằng ngày đặt 9 GB
 - [x] Gần tới trần thì báo trước khi chạm
 - [x] Phần của PostgreSQL có số đo, để biết 1 GB còn lại có đủ không
-- [ ] **Cần ddevtk:** đặt trần lưu trữ thấp nhất ở Caps & Alerts của Backblaze; quy tắc tự xoá ở ticket 22
+- [ ] **Cần ddevtk:** xem dòng Storage ở Caps & Alerts của Backblaze ghi gì; quy tắc tự xoá ở ticket 22 đã xong
 
 ## Comments
+
+**26/12/2026, Claude:** Backblaze đòi có thẻ thanh toán mới cho sửa trần, mà ddevtk không thêm thẻ. Vậy lớp chặn thứ hai chỉ có nếu tài khoản không thẻ vốn đã bị giới hạn sẵn; tài liệu của họ không nói. Dòng Storage ghi "No Cap" thì phải siết thêm phần PostgreSQL, vì siem-go chỉ báo chứ không chặn phần đó.
 
 **26/12/2026, Claude:** phần mã xong, đã chạy trên bản cài hằng ngày từ bản `v0.1.0-46-g42d6e65`. Còn ô cuối chờ ddevtk.
 

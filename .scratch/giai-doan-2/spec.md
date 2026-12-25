@@ -105,7 +105,7 @@ Báo cáo đo ngày 25/12/2026 viết trước lần chia này: "ticket 10" ở 
 
 - Ticket 12: gõ `sudo systemctl enable --now siem-go`.
 - Ticket 15: tài khoản Backblaze B2 có xác thực hai bước. Xong 26/12/2026.
-- Ticket 24: đặt trần lưu trữ thấp nhất ở Caps & Alerts của Backblaze.
+- Ticket 24: xem dòng Storage ở Caps & Alerts của Backblaze ghi gì.
 - Ticket 22: cài hai timer; in phiếu, cất ra ngoài máy, chạy `kit check`.
 - Sau 23: bài thoát 9, dựng lại trên một máy ảo trống chỉ với phiếu.
 

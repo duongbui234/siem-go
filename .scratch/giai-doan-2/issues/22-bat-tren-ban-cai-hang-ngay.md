@@ -13,13 +13,15 @@
 **Kiểm nhanh:** `systemctl list-timers 'siem-go-*'` và `siemctl restore verify --last`
 
 - [x] **Cần ddevtk:** cài hai timer bằng `sudo`; in phiếu, cất ra ngoài máy, chạy `kit check`
-- [ ] **Cần ddevtk:** đặt quy tắc tự xoá cho bucket sự kiện trên trang web Backblaze: ẩn sau 365 ngày, xoá 1 ngày sau khi ẩn
+- [x] **Cần ddevtk:** đặt quy tắc tự xoá cho bucket sự kiện trên trang web Backblaze: ẩn sau 365 ngày, xoá 1 ngày sau khi ẩn
 - [ ] Hai timer `Persistent=true`: tắt máy qua giờ hẹn thì bật lên chạy bù
 - [ ] `siemctl archive verify -all` xanh cho mọi tệp của một ngày chạy thật
 - [ ] Một lượt `restore verify` do timer chạy, ghi "đạt"; thời gian và phần mất ghi vào spec
 - [ ] Bài thoát 8 trên Backblaze: phá một tệp bằng khoá của `jobs`, có sự cố, bản gốc tải về được
 
 ## Comments
+
+**26/12/2026, Claude:** ddevtk đã đặt quy tắc tự xoá; đọc lại bằng `b2_list_buckets` thấy đúng 365 và 1 ngày. Đường S3 thì khoá của siem-go bị từ chối (`not entitled`), nên siem-go không tự kiểm được quy tắc này.
 
 **26/12/2026, Claude:** đã bật trên bản cài hằng ngày, bản `v0.1.0-43-g69ab547`, khoá đọc loại hậu lượng tử.
 
