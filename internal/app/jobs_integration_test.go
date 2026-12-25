@@ -303,6 +303,7 @@ func TestJobs_ClickHouseDependency_TD32(t *testing.T) {
 		p := startJobs(t, `INSERT INTO siem.rule_state (rule_id, rule_version, covered_until, next_run_at)
 			VALUES ('do-mat-khau', 1, now(), now() + interval '1 day')`, app.WithClickHouseDial(store.Dial))
 		waitUntil(t, "kho sống", up(p, "1"))
+		p.check(t) // không chỉ mình retention-check đọc kho, nên "kho sống" chưa nói rằng nó đã chạy tốt lần nào
 		store.Cut()
 		if err := lease.Ask(t.Context(), p.conn, retention.CheckJob, struct{}{}); err != nil {
 			t.Fatal(err)
