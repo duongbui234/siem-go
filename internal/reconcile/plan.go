@@ -12,11 +12,12 @@ import (
 type limits struct {
 	perRun  int64 // offset đếm trong một lượt, mọi partition cộng lại
 	recent  int64 // khi vượt perRun: phần đã kiểm được đếm lại trước, tính từ mới nhất
-	excused int   // dải có lý do của một partition mà một lượt chịu được
+	excused int   // dải có lý do của một partition mà một lượt đọc lên, và dải hết hạn mà nó thêm vào
 	refill  int64 // offset đọc bù trong một lượt, mọi partition cộng lại
+	letters int64 // thư của topic lỗi đọc trong một lượt
 }
 
-var defaultLimits = limits{perRun: 300_000_000, recent: 200_000_000, excused: 10_000, refill: 5_000_000}
+var defaultLimits = limits{perRun: 300_000_000, recent: 200_000_000, excused: 10_000, refill: 5_000_000, letters: 100_000}
 
 // partition là những gì một lượt biết về một partition trước khi đếm.
 type partition struct {

@@ -10,7 +10,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kgo"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/sink"
 )
 
 // Đối soát trên cả chương trình: log vào bằng cửa thật, qua Kafka và ClickHouse thật, người vận hành dùng
@@ -82,6 +93,172 @@ func TestReconcile_DropPart_INV12(t *testing.T) {
 
 	testkit.ClickHouseExec(t, "ALTER TABLE "+in.chDB+".events DELETE WHERE 1 SETTINGS mutations_sync = 1")
 	check("dòng mất mà Keeper còn nhớ token", strconv.Itoa(2*n))
+}
+
+// normalized ghi n sự kiện đã chuẩn hoá của nguồn web-01 thẳng vào partition 0 của events.norm, như
+// normalizer ghi: Kafka ghi giờ stamped, sự kiện hết hạn giữ lúc expires. Bài nào cần đúng một partition,
+// hay cần thời gian trôi mà không chờ, thì vào hệ từ đây thay vì từ cửa nhận.
+func (in *install) normalized(t *testing.T, n int, stamped, expires time.Time) {
+	t.Helper()
+	recs := make([]*kgo.Record, n)
+	for i := range recs {
+		id := uuid.New()
+		value, err := proto.Marshal(&eventv1.NormalizedEvent{
+			SchemaVersion: 1, EventId: id[:], SourceId: "web-01", InstallId: testkit.InstallID[:], SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_TOKEN,
+			Time: timestamppb.New(stamped), ReceivedAt: timestamppb.New(stamped), ExpiresAt: timestamppb.New(expires),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs[i] = &kgo.Record{Topic: kafkax.NewNames(in.prefix).EventsNorm, Partition: 0, Value: value, Timestamp: stamped}
+	}
+	in.produce(t, recs...)
+}
+
+// produce ghi các bản ghi vào đúng partition ghi trong chúng.
+func (in *install) produce(t *testing.T, recs ...*kgo.Record) {
+	t.Helper()
+	if err := testkit.Producer(t, kgo.RecordPartitioner(kgo.ManualPartitioner())).ProduceSync(t.Context(), recs...).FirstErr(); err != nil {
+		t.Fatalf("produce: %v", err)
+	}
+}
+
+// waitRead chờ event-sink đã chốt mọi bản ghi của events.norm: vào kho, hay vào topic lỗi.
+func (in *install) waitRead(t *testing.T) {
+	t.Helper()
+	adm := testkit.Admin(t)
+	eventually(t, "event-sink đọc hết events.norm", time.Minute, func() bool {
+		return drained(t, adm, kafkax.Group(in.prefix, sink.Group), kafkax.NewNames(in.prefix).EventsNorm)
+	})
+}
+
+// wantLines hỏng bài khi out thiếu một trong các đoạn want.
+func wantLines(t *testing.T, what, out string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Errorf("%s: siemctl không in %q:\n%s", what, w, out)
+		}
+	}
+}
+
+// TestReconcile_DLQIsReason: event-sink để ba bản ghi hỏng vào topic lỗi rồi chốt offset qua chúng. Đối
+// soát biết chúng ở đâu, không báo thiếu, và nói vì sao.
+func TestReconcile_DLQIsReason(t *testing.T) {
+	t.Parallel()
+	in := newInstall(t)
+	in.start(t)
+	in.normalized(t, 5, time.Now(), time.Now().Add(time.Hour))
+	for range 3 {
+		in.produce(t, &kgo.Record{Topic: kafkax.NewNames(in.prefix).EventsNorm, Value: []byte{0xff, 0xff}})
+	}
+	in.waitRead(t)
+	for range 2 { // lượt sau đọc lại lý do đã ghi
+		wantLines(t, "ba bản ghi hỏng", in.reconcileNow(t), "đang thiếu 0, có lý do 3", "có lý do: kho từ chối (bản gốc ở topic lỗi) 3\n",
+			"Lượt cuối xét 8 sự kiện", "không thấy sự cố")
+	}
+}
+
+// TestReconcile_ExpiredIsNotMissing: kho đã xoá đúng hạn những dòng mà Kafka vẫn giữ. Lượt thường không hỏi
+// tới chúng, vì chúng cũ hơn 6 ngày. Người vận hành nhờ kiểm đúng dải đó thì đối soát đọc lại, thấy hết hạn,
+// và không ghi bù: ghi thì kho xoá ngay, và lượt nào cũng lại thấy thiếu.
+func TestReconcile_ExpiredIsNotMissing(t *testing.T) {
+	t.Parallel()
+	const n = 30
+	in := newInstall(t)
+	run := in.start(t)
+	in.normalized(t, n, time.Now().Add(-156*time.Hour), time.Now().Add(10*time.Second)) // 6 ngày rưỡi trước
+	in.waitRead(t)
+	wantLines(t, "trước khi hết hạn", in.reconcileNow(t), "đang thiếu 0")
+
+	run.waitExpired(t, 0)
+	usual := in.reconcileNow(t)
+	wantLines(t, "lượt thường", usual, "đang thiếu 0", "Lượt cuối xét 0 sự kiện", "không thấy sự cố")
+	asked := in.reconcileNow(t, "-partition", "0", "-from", "0", "-to", strconv.Itoa(n))
+	wantLines(t, "nhờ kiểm dải đã hết hạn", asked, "đang thiếu 0, có lý do 30", "đã quá hạn giữ 30", "xét thêm 30 sự kiện", "không thấy sự cố")
+	if strings.Contains(usual+asked, "đã bù") {
+		t.Errorf("đọc bù cả dòng đã hết hạn:\n%s\n%s", usual, asked)
+	}
+}
+
+// TestReconcile_LateNormalizedAlreadyExpired: hệ dừng chín ngày rồi sống lại. Dòng thô nhận từ chín ngày
+// trước giờ mới được chuẩn hoá, nên với Kafka nó là bản ghi của hôm nay, trong khi lớp giữ 7 ngày đã hết
+// hạn. Kho nhận rồi xoá nó ở lần dọn kế, và đó không phải là mất.
+func TestReconcile_LateNormalizedAlreadyExpired(t *testing.T) {
+	t.Parallel()
+	in := newInstall(t)
+	in.siemctl(t, "retention", "set", "1", "7")
+	in.siemctl(t, "source", "update", "web-01", "-class", "1")
+	run := in.start(t)
+	topic := kafkax.NewNames(in.prefix).IngestRaw
+	received := time.Now().Add(-9 * 24 * time.Hour)
+	in.produce(t, rawRecord(t, topic, installID, 0, received), rawRecord(t, topic, installID, 1, received), rawRecord(t, topic, installID, 2, time.Now()))
+	run.waitAllRead(t)
+	run.waitExpired(t, 1)
+	for range 2 {
+		out := in.reconcileNow(t)
+		wantLines(t, "hai dòng tới muộn", out, "đang thiếu 0, có lý do 2", "đã quá hạn giữ 2", "Lượt cuối xét 3 sự kiện", "không thấy sự cố")
+		if strings.Contains(out, "đã bù") {
+			t.Errorf("đọc bù dòng đã hết hạn:\n%s", out)
+		}
+	}
+}
+
+// waitExpired giục kho dọn dòng hết hạn tới khi nó còn đúng left dòng. Bình thường kho tự dọn lúc gộp khối,
+// sớm muộn tuỳ nó, nên không chờ được.
+func (r *running) waitExpired(t *testing.T, left uint64) {
+	t.Helper()
+	eventually(t, fmt.Sprintf("kho xoá dòng hết hạn, còn %d dòng", left), time.Minute, func() bool {
+		testkit.ClickHouseExec(t, "OPTIMIZE TABLE "+r.in.chDB+".events FINAL")
+		rows, _ := r.stored(t)
+		return rows == left
+	})
+}
+
+// waitAllRead chờ hai nhóm đọc đã đọc hết phần của mình, không đòi kho có bao nhiêu dòng.
+func (r *running) waitAllRead(t *testing.T) {
+	t.Helper()
+	adm := testkit.Admin(t)
+	eventually(t, "normalizer đọc hết ingest.raw", time.Minute, func() bool {
+		return drained(t, adm, kafkax.Group(r.in.prefix, normalize.Group), kafkax.NewNames(r.in.prefix).IngestRaw)
+	})
+	r.in.waitRead(t)
+}
+
+// TestReconcile_KafkaAlreadyDeleted_INV06: kho mất 30 dòng chưa kiểm, và Kafka đã xoá 20 dòng trong đó. Mười
+// dòng còn lại quay về; 20 dòng kia được nói thẳng là mất hẳn, ở dải nào, tới khi người quản trị gõ ack. Mốc
+// vẫn đi tiếp, nên log mới vẫn được kiểm.
+func TestReconcile_KafkaAlreadyDeleted_INV06(t *testing.T) {
+	t.Parallel()
+	in := newInstall(t)
+	run := in.start(t)
+	later := time.Now().Add(24 * time.Hour)
+	in.normalized(t, 20, time.Now(), later)
+	in.waitRead(t)
+	wantLines(t, "chưa mất gì", in.reconcileNow(t), "đang thiếu 0, có lý do 0", "không thấy sự cố")
+
+	in.normalized(t, 30, time.Now(), later) // offset 20 tới 49
+	in.waitRead(t)
+	testkit.ClickHouseExec(t, "TRUNCATE TABLE "+in.chDB+".events")
+	var gone kadm.Offsets
+	gone.Add(kadm.Offset{Topic: kafkax.NewNames(in.prefix).EventsNorm, At: 40})
+	if _, err := testkit.Admin(t).DeleteRecords(t.Context(), gone); err != nil {
+		t.Fatalf("DeleteRecords: %v", err)
+	}
+	const lost = "mất hẳn, chưa ai xác nhận: 20 sự kiện ở 1 dải"
+	wantLines(t, "sau khi mất", in.reconcileNow(t), "đã kiểm tới", "đang thiếu 0, có lý do 20", lost, "partition 0 mất hẳn [20, 40), 20 sự kiện", "đã bù 10 từ Kafka", "thấy 1 sự cố")
+	if got := run.rows(t, "SELECT toString(offset) FROM events ORDER BY offset"); len(got) != 10 || got[0] != "40" {
+		t.Errorf("kho có các offset %v, muốn 40 tới 49", got)
+	}
+
+	in.normalized(t, 5, time.Now(), later)
+	in.waitRead(t)
+	wantLines(t, "lượt sau vẫn nhắc", in.reconcileNow(t), "đang thiếu 0", lost, "thấy 1 sự cố")
+	out, _ := in.siemctl(t, "reconcile", "ack")
+	wantLines(t, "ack", out, "Đã xác nhận 20 sự kiện mất hẳn ở 1 dải", "partition 0 mất hẳn [20, 40), 20 sự kiện")
+	if out := in.reconcileNow(t); strings.Contains(out, "mất hẳn, chưa") || !strings.Contains(out, "không thấy sự cố") {
+		t.Errorf("sau khi ack:\n%s", out)
+	}
 }
 
 // TestReconcile_RefillTriggersRule_INV07: một đợt tấn công nằm trong khối đã mất trước khi luật kịp chạy.

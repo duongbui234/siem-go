@@ -15,10 +15,33 @@ import (
 // span là một phần của một partition đang được kiểm, và kết quả của nó.
 type span struct {
 	r       offsets.Range
-	want    offsets.Set // những offset phải có trong kho
-	excused int64       // số offset trong r thiếu có lý do, đã trừ khỏi want
-	missing int64       // số offset của want không có trong kho
-	gaps    offsets.Set // chúng ở đâu; có thể chưa đủ missing khi có quá nhiều chỗ
+	want    offsets.Set      // những offset phải có trong kho
+	excused map[Reason]int64 // số offset trong r thiếu có lý do, theo lý do; đã trừ khỏi want
+	missing int64            // số offset của want không có trong kho
+	gaps    offsets.Set      // chúng ở đâu; có thể chưa đủ missing khi có quá nhiều chỗ
+	gone    int64            // chỉ ở dải nhờ kiểm: số offset không kiểm được vì Kafka không còn giữ
+}
+
+// excuse thôi đòi những offset của set, vì chúng vắng mặt có lý do why. Phần của set nằm ngoài want không
+// tính, nên gọi với hai tập chồng nhau vẫn không đếm một offset hai lần. missing và gaps giữ kết quả cũ cho
+// tới lần compare kế tiếp. Trả số offset vừa thôi đòi.
+func (s *span) excuse(set offsets.Set, why Reason) int64 {
+	left := s.want.Minus(set)
+	n := s.want.Len() - left.Len()
+	if n > 0 {
+		s.want = left
+		s.excused[why] += n
+	}
+	return n
+}
+
+// checked là số offset đã được xét ở span này: có trong kho, đang thiếu, hay thiếu có lý do.
+func (s *span) checked() int64 {
+	n := s.want.Len()
+	for _, e := range s.excused {
+		n += e
+	}
+	return n
 }
 
 // checks là mọi span của một lượt, theo partition. Ba nhóm không bao giờ chung một offset, nên cộng số của
@@ -69,14 +92,49 @@ func (c checks) short() checks {
 	return checks{tails: pick(c.tails), sweeps: pick(c.sweeps), asked: pick(c.asked)}
 }
 
+// excuse thôi đòi set của partition id ở mọi span, và trả số offset vừa thôi đòi.
+func (c checks) excuse(id int32, set offsets.Set, why Reason) int64 {
+	var n int64
+	for _, spans := range c.groups() {
+		if s := spans[id]; s != nil {
+			n += s.excuse(set, why)
+		}
+	}
+	return n
+}
+
+// forget bỏ phần gone, mà Kafka không còn giữ, ra khỏi dải người vận hành nhờ kiểm ở partition id. Dải đó
+// có thể cũ hơn hạn giữ log, và khi bản ghi gốc không còn thì không ai biết kho đã xoá nó đúng hạn hay làm
+// mất: gọi nó là mất hẳn thì mỗi lần kiểm một dải cũ là một sự cố giả. Trả phần còn lại của gone, và số
+// offset vừa bỏ.
+func (c checks) forget(id int32, gone offsets.Set) (rest offsets.Set, dropped int64) {
+	s := c.asked[id]
+	if s == nil {
+		return gone, 0
+	}
+	left := s.want.Minus(gone)
+	dropped = s.want.Len() - left.Len()
+	rest = gone.Minus(s.want)
+	s.want = left
+	s.gone += dropped
+	return rest, dropped
+}
+
 // fill điền các con số đếm được vào báo cáo; q là yêu cầu của người vận hành, zero khi không có.
 func (c checks) fill(rep *Report, q Request) {
+	by := map[Reason]int64{}
 	for _, spans := range c.groups() {
 		for _, s := range spans {
-			rep.Checked += s.want.Len() + s.excused
-			rep.Excused += s.excused
+			rep.Checked += s.checked()
 			rep.Missing += s.missing
+			for why, n := range s.excused {
+				rep.Excused += n
+				by[why] += n
+			}
 		}
+	}
+	if rep.Excused > 0 {
+		rep.ExcusedBy = by
 	}
 	gaps := c.gaps()
 	for _, id := range slices.Sorted(maps.Keys(gaps)) {
@@ -89,7 +147,7 @@ func (c checks) fill(rep *Report, q Request) {
 	if q.Len() > 0 {
 		rep.Asked = &Asked{Gap: q}
 		if s := c.asked[q.Partition]; s != nil {
-			rep.Asked.Checked = s.want.Len() + s.excused
+			rep.Asked.Checked, rep.Asked.Gone = s.checked(), s.gone
 		}
 	}
 }
@@ -119,12 +177,15 @@ func (r *Reconciler) prepare(ctx context.Context, topicID [16]byte, parts []part
 			continue
 		}
 		// Dưới first thì đối soát chưa từng biết gì, trên to thì event-sink chưa ghi: hai phần đó không gọi là
-		// thiếu được. Phần mà hai span kia đã đếm thì bỏ ra.
-		from := max(q.From, p.first)
-		asked, err := r.span(ctx, topicID, p.id, offsets.Range{From: from, To: min(q.To, p.to, from+r.limits.perRun)}, tail.r, sweep.r)
+		// thiếu được. Dưới chỗ Kafka còn giữ thì không kiểm được, xem checks.forget. Phần mà hai span kia đã
+		// đếm thì bỏ ra.
+		from, to := max(q.From, p.first), min(q.To, p.to)
+		held := max(from, p.kept.From)
+		asked, err := r.span(ctx, topicID, p.id, offsets.Range{From: held, To: min(to, held+r.limits.perRun)}, tail.r, sweep.r)
 		if err != nil {
 			return checks{}, nil, err
 		}
+		asked.gone = offsets.NewSet(offsets.Range{From: from, To: min(to, held)}).Minus(offsets.NewSet(tail.r, sweep.r)).Len()
 		c.asked[p.id] = asked
 	}
 	return c, problems, nil
@@ -133,16 +194,19 @@ func (r *Reconciler) prepare(ctx context.Context, topicID [16]byte, parts []part
 // span dựng dải rng của một partition, bỏ những phần đã có trong counted và phần thiếu có lý do. Có quá
 // nhiều dải có lý do thì span bị cắt ngắn lại ở chỗ đọc được tới.
 func (r *Reconciler) span(ctx context.Context, topicID [16]byte, id int32, rng offsets.Range, counted ...offsets.Range) (*span, error) {
+	s := &span{r: rng, excused: map[Reason]int64{}}
 	if rng.Len() == 0 {
-		return &span{r: rng}, nil
+		return s, nil
 	}
 	excused, covered, err := readExcused(ctx, r.cfg.DB, topicID, id, rng, r.limits.excused)
 	if err != nil {
 		return nil, err
 	}
-	all := offsets.NewSet(covered).Minus(offsets.NewSet(counted...))
-	want := all.Minus(excused)
-	return &span{r: covered, want: want, excused: all.Len() - want.Len()}, nil
+	s.r, s.want = covered, offsets.NewSet(covered).Minus(offsets.NewSet(counted...))
+	for _, why := range Reasons {
+		s.excuse(excused[why], why)
+	}
+	return s, nil
 }
 
 // tail dựng dải chính của partition p. Quá nhiều dải có lý do (crowded) thì bỏ phần kiểm lại và chỉ giữ
@@ -156,11 +220,13 @@ func (r *Reconciler) tail(ctx context.Context, topicID [16]byte, p partition, rn
 }
 
 // compare đếm mọi span của c, mỗi nhóm một câu, rồi đi tìm chỗ thiếu ở những span không đủ. Gọi lại được:
-// kết quả cũ của span bị thay. Hai câu trả lời của kho mâu thuẫn nhau thì ErrCountMismatch.
+// kết quả cũ của span bị thay, kể cả khi span không còn offset nào phải có. Hai câu trả lời của kho mâu
+// thuẫn nhau thì ErrCountMismatch.
 func (r *Reconciler) compare(ctx context.Context, topicID [16]byte, c checks) error {
 	for _, spans := range c.groups() {
 		sets := make(map[int32]offsets.Set, len(spans))
 		for id, s := range spans {
+			s.missing, s.gaps = 0, offsets.Set{}
 			if s.want.Len() > 0 {
 				sets[id] = s.want
 			}
@@ -181,9 +247,9 @@ func (r *Reconciler) compare(ctx context.Context, topicID [16]byte, c checks) er
 	return nil
 }
 
-// locate điền missing và gaps của s, biết kho có have offset của nó.
+// locate điền missing và gaps của s, vừa được compare xoá trắng, biết kho có have offset của nó.
 func (r *Reconciler) locate(ctx context.Context, topicID [16]byte, id int32, s *span, have int64) (err error) {
-	s.missing, s.gaps = s.want.Len()-have, offsets.Set{}
+	s.missing = s.want.Len() - have
 	if s.missing < 0 {
 		return fmt.Errorf("%w: partition %d has %d offsets where only %d exist", ErrCountMismatch, id, have, s.want.Len())
 	}

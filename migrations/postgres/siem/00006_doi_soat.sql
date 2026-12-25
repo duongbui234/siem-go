@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS siem.reconcile_state (
     refills       bigint  NOT NULL DEFAULT 0 CHECK (refills BETWEEN 0 AND 4294967295),
     PRIMARY KEY (topic_id, partition)
 );
--- Phần thiếu có lý do. Các dải có thể chồng nhau: một bản ghi vào topic lỗi hai lần là hai dòng.
+-- Phần thiếu có lý do. Khoá chính là đầu dải và siem_app không sửa được dòng cũ, nên câu ghi trừ phần đã có
+-- rồi mới chèn: một bản ghi vào topic lỗi hai lần vẫn là một dòng.
 CREATE TABLE IF NOT EXISTS siem.reconcile_excused (
     topic_id    uuid        NOT NULL,
     partition   integer     NOT NULL,

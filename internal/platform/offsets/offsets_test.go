@@ -47,6 +47,21 @@ func TestSet(t *testing.T) {
 	}
 }
 
+// TestAppend: số liền nhau nằm chung một dải, chỗ đứt mở dải mới, và số tới không theo thứ tự thì tập dựng
+// từ nó vẫn đúng.
+func TestAppend(t *testing.T) {
+	var got []offsets.Range
+	for _, o := range []int64{4, 5, 6, 9, 10, 2, 3} {
+		got = offsets.Append(got, o)
+	}
+	if diff := cmp.Diff([]offsets.Range{r(4, 7), r(9, 11), r(2, 4)}, got); diff != "" {
+		t.Errorf("các dải (-muốn +được):\n%s", diff)
+	}
+	if diff := cmp.Diff([]offsets.Range{r(2, 7), r(9, 11)}, offsets.NewSet(got...).Ranges()); diff != "" {
+		t.Errorf("tập (-muốn +được):\n%s", diff)
+	}
+}
+
 // FuzzSet so ba phép với cách tính ngây thơ trên từng offset: dựng tập từ byte bất kỳ rồi hỏi từng số
 // một. Phép trừ sai một offset là đối soát che đúng một dòng mất.
 func FuzzSet(f *testing.F) {

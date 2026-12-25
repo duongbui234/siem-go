@@ -2,7 +2,7 @@
 
 ## 1. Ticket này làm gì
 
-Mỗi 5 phút `jobs` đếm lại mọi sự kiện mà `event-sink` nói đã ghi xong trong 6 ngày gần nhất, rồi so với kho. Thiếu thì nói thiếu bao nhiêu, ở dải nào. Bài này chỉ nói phần đếm; đọc bù ở [bài 06](06-iter-giu-tai-nguyen.md). Mã dưới đây đã gồm chỗ ticket 06 sửa.
+Mỗi 5 phút `jobs` đếm lại mọi sự kiện mà `event-sink` nói đã ghi xong trong 6 ngày gần nhất, rồi so với kho. Thiếu thì nói thiếu bao nhiêu, ở dải nào. Bài này chỉ nói phần đếm; đọc bù ở [bài 06](06-iter-giu-tai-nguyen.md). Mã dưới đây đã gồm chỗ ticket 06 và 07 sửa.
 
 ```sh
 eval "$(make -s lab-env)"
@@ -33,8 +33,10 @@ to:   max(m.verified, done)                          // done = 928, số nhóm �
 `span` bỏ phần thiếu có lý do ra khỏi dải; ở đây chưa có lý do nào:
 
 ```go
-all := offsets.NewSet(covered).Minus(offsets.NewSet(counted...)) // {[0, 928)}: chưa phần nào được đếm ở chỗ khác
-want := all.Minus(excused)                                       // trừ {} = {[0, 928)}, Len() = 928
+s.r, s.want = covered, offsets.NewSet(covered).Minus(offsets.NewSet(counted...)) // {[0, 928)}: chưa phần nào được đếm ở chỗ khác
+for _, why := range Reasons {
+	s.excuse(excused[why], why) // want trừ {}, bốn lần; vẫn {[0, 928)}, Len() = 928
+}
 ```
 
 `compare` hỏi kho bao nhiêu, rồi `locate` hỏi thiếu ở đâu, chỉ khi câu trước không đủ:

@@ -24,6 +24,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/offsets"
@@ -67,11 +68,13 @@ type Replica interface {
 // Config là những gì một Reconciler cần; mọi trường bắt buộc.
 type Config struct {
 	Topic    string // events.norm, đã ghép tiền tố
+	DLQTopic string // events.norm.dlq, nơi event-sink và Refiller để bản ghi mà kho từ chối
 	Group    string // nhóm đọc của event-sink, đã ghép tiền tố
 	Kafka    Kafka
 	Replica  Replica
 	Refiller Refiller
-	DB       lease.DB // đăng nhập bằng siem_app
+	DB       lease.DB      // đăng nhập bằng siem_app
+	Gate     *install.Gate // nhận ra thư lỗi của bản cài khác
 	Log      *slog.Logger
 }
 
@@ -81,6 +84,7 @@ type Reconciler struct {
 	limits   limits
 	missing  prometheus.Gauge
 	refilled prometheus.Counter
+	excused  *prometheus.CounterVec
 }
 
 // New đăng ký số đo và trả Reconciler; chưa hỏi hệ nào.
@@ -91,11 +95,17 @@ func New(cfg Config, reg prometheus.Registerer) (*Reconciler, error) {
 	}), refilled: prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "siem_reconcile_refilled_total",
 		Help: "Events this process read back from Kafka because the store had lost them.",
-	})}
+	}), excused: prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "siem_reconcile_excused_total",
+		Help: "Offsets this process recorded as absent from the store for a known reason. Reason lost means they are gone from Kafka too.",
+	}, []string{"reason"})}
 	// 0 nghĩa là "đã kiểm và đủ". Trước lượt đầu thì chưa biết, và NaN không khớp phép so sánh nào của cảnh
 	// báo.
 	r.missing.Set(math.NaN())
-	if err := errors.Join(reg.Register(r.missing), reg.Register(r.refilled)); err != nil {
+	for _, why := range Reasons {
+		r.excused.WithLabelValues(string(why)) // có mặt từ đầu, để lần tăng đầu tiên cũng là một lần tăng
+	}
+	if err := errors.Join(reg.Register(r.missing), reg.Register(r.refilled), reg.Register(r.excused)); err != nil {
 		return nil, fmt.Errorf("register reconcile metrics: %w", err)
 	}
 	return r, nil
@@ -115,18 +125,19 @@ func (r *Reconciler) observe(s lease.Status) {
 
 // Report là kết quả một lượt, lưu trong job_state để siemctl in và số đo đọc lại.
 type Report struct {
-	Topic      string        `json:"topic"`
-	TopicID    uuid.UUID     `json:"topic_id"`
-	Partitions int           `json:"partitions"`         // số partition của topic
-	NotRead    []int32       `json:"not_read,omitempty"` // partition có bản ghi mà event-sink chưa chốt gì
-	CheckedTo  time.Time     `json:"checked_to"`         // mọi offset event-sink đã chốt trước giờ này đều đã được xét; zero khi còn dồn
-	Checked    int64         `json:"checked"`            // số offset xét trong lượt
-	Excused    int64         `json:"excused"`            // trong đó: thiếu có lý do
-	Missing    int64         `json:"missing"`            // trong đó: vẫn thiếu không lý do sau khi đọc bù
-	Refilled   int64         `json:"refilled,omitempty"` // lượt này đã lấy lại được từ Kafka
-	Gaps       []Gap         `json:"gaps,omitempty"`     // Missing nằm ở đâu, tối đa shownGaps dải đầu
-	Asked      *Asked        `json:"asked,omitempty"`    // dải người vận hành nhờ kiểm, khi có
-	Took       time.Duration `json:"took_ns"`
+	Topic      string           `json:"topic"`
+	TopicID    uuid.UUID        `json:"topic_id"`
+	Partitions int              `json:"partitions"`           // số partition của topic
+	NotRead    []int32          `json:"not_read,omitempty"`   // partition có bản ghi mà event-sink chưa chốt gì
+	CheckedTo  time.Time        `json:"checked_to"`           // mọi offset event-sink đã chốt trước giờ này đều đã được xét; zero khi còn dồn
+	Checked    int64            `json:"checked"`              // số offset xét trong lượt
+	Excused    int64            `json:"excused"`              // trong đó: thiếu có lý do
+	ExcusedBy  map[Reason]int64 `json:"excused_by,omitempty"` // Excused, chia theo lý do
+	Missing    int64            `json:"missing"`              // trong đó: vẫn thiếu không lý do sau khi đọc bù
+	Refilled   int64            `json:"refilled,omitempty"`   // lượt này đã lấy lại được từ Kafka
+	Gaps       []Gap            `json:"gaps,omitempty"`       // Missing nằm ở đâu, tối đa shownGaps dải đầu
+	Asked      *Asked           `json:"asked,omitempty"`      // dải người vận hành nhờ kiểm, khi có
+	Took       time.Duration    `json:"took_ns"`
 	// FullSweep là thời gian để mọi phần được đếm lại một lần; 0 khi mỗi lượt đếm hết.
 	FullSweep time.Duration `json:"full_sweep_ns,omitempty"`
 }
@@ -144,7 +155,8 @@ type Request = Gap
 // Asked là phần của báo cáo nói về dải trong Request.
 type Asked struct {
 	Gap
-	Checked int64 `json:"checked"` // số offset của dải được xét thêm; phần lượt nào cũng xét, hay chưa nhận, thì không tính
+	Checked int64 `json:"checked"`        // số offset của dải được xét thêm; phần lượt nào cũng xét, hay chưa nhận, thì không tính
+	Gone    int64 `json:"gone,omitempty"` // số offset của dải mà Kafka không còn giữ, nên không kiểm được
 }
 
 // ReadReport lấy báo cáo của lượt tốt gần nhất ra khỏi trạng thái việc; ok = false khi chưa có lượt nào.
@@ -155,9 +167,9 @@ func ReadReport(s lease.Status) (rep Report, ok bool) {
 	return rep, true
 }
 
-// run là một lượt đối soát: đếm, đọc bù chỗ thiếu, đếm lại chỗ đó, rồi ghi mốc sau cùng trong một giao
-// dịch có kiểm thế hệ. Lỗi ở bất cứ bước nào thì mốc đứng yên và lượt sau làm lại từ đầu; phần đã bù thì
-// ở lại trong kho.
+// run là một lượt đối soát: đếm, tìm lý do và đọc bù cho chỗ thiếu, đếm lại chỗ đó, rồi ghi mốc cùng các lý
+// do mới sau cùng, trong một giao dịch có kiểm thế hệ. Lỗi ở bất cứ bước nào thì mốc đứng yên và lượt sau
+// làm lại từ đầu; phần đã bù thì ở lại trong kho.
 func (r *Reconciler) run(ctx context.Context, h *lease.Held) (lease.Outcome, error) {
 	started := time.Now()
 	rep := Report{Topic: r.cfg.Topic, CheckedTo: started}
@@ -175,15 +187,12 @@ func (r *Reconciler) run(ctx context.Context, h *lease.Held) (lease.Outcome, err
 	if err := r.compare(ctx, rep.TopicID, c); err != nil {
 		return lease.Outcome{}, err
 	}
-	pending := map[int32]offsets.Set{}
-	if lost := c.missing(); lost > 0 {
-		if pending, err = r.refill(ctx, h, rep.TopicID, parts, c.gaps()); err != nil {
+	var m mended
+	if c.missing() > 0 {
+		if m, err = r.mend(ctx, h, rep.TopicID, parts, c); err != nil {
 			return lease.Outcome{}, err
 		}
-		if err := r.compare(ctx, rep.TopicID, c.short()); err != nil {
-			return lease.Outcome{}, err
-		}
-		rep.Refilled = max(0, lost-c.missing())
+		rep.Refilled = m.refilled
 		r.refilled.Add(float64(rep.Refilled))
 	}
 
@@ -201,12 +210,27 @@ func (r *Reconciler) run(ctx context.Context, h *lease.Held) (lease.Outcome, err
 		}
 		save = append(save, done)
 	}
-	stuck, err := r.stuck(ctx, rep.TopicID, c.gaps(), pending)
+	stuck, err := r.stuck(ctx, rep.TopicID, c.gaps(), m.pending)
 	if err != nil {
 		return lease.Outcome{}, err
 	}
-	if err := h.Tx(ctx, func(tx pgx.Tx) error { return write(ctx, tx, rep.TopicID, save) }); err != nil {
+	var added map[Reason]int64
+	if err := h.Tx(ctx, func(tx pgx.Tx) (err error) {
+		if added, err = insertNotes(ctx, tx, m.notes); err != nil {
+			return err
+		}
+		return write(ctx, tx, rep.TopicID, save)
+	}); err != nil {
 		return lease.Outcome{}, err
+	}
+	r.count(added)
+	r.logLost(ctx, m.notes)
+	lost, found, err := r.lost(ctx)
+	if err != nil {
+		return lease.Outcome{}, err
+	}
+	if found {
+		problems = append(problems, lost)
 	}
 	c.fill(&rep, asked)
 	rep.Took = time.Since(started)
@@ -225,10 +249,23 @@ func (r *Reconciler) run(ctx context.Context, h *lease.Held) (lease.Outcome, err
 	}
 	return lease.Outcome{
 		Report: rep, Problems: problems,
-		// Còn chỗ thiếu chưa thử thì chạy tiếp ngay, nhưng chỉ khi lượt này có lấy lại được gì: không thì mỗi
-		// lượt lại đọc đúng những offset không cứu được, liên tục.
-		Again: behind || rep.Refilled > 0 && (len(pending) > 0 || listed < rep.Missing),
+		// Còn chỗ thiếu chưa thử thì chạy tiếp ngay, nhưng chỉ khi lượt này có lấy lại hay hiểu ra được gì:
+		// không thì mỗi lượt lại đọc đúng những offset không cứu được, liên tục. Topic lỗi chưa đọc hết thì
+		// lượt nào cũng đi tiếp được, nên luôn chạy tiếp.
+		Again: behind || m.unread || m.refilled+m.excused > 0 && (len(m.pending) > 0 || listed < rep.Missing),
 	}, nil
+}
+
+// logLost ghi một dòng ERROR cho mỗi partition vừa có phần mất hẳn. Gọi sau khi phần đó đã nằm trong
+// PostgreSQL, nên mỗi chỗ mất chỉ được log một lần, dù sự cố của nó còn đứng ở mọi lượt sau.
+func (r *Reconciler) logLost(ctx context.Context, ns notes) {
+	for at, rs := range ns {
+		if at.why == Lost {
+			r.cfg.Log.ErrorContext(ctx, "committed events are gone from both the store and kafka",
+				logging.KeyTopic, r.cfg.Topic, logging.KeyPartition, at.partition, logging.KeyCount, offsets.NewSet(rs...).Len(),
+				logging.KeyFirstOffset, rs[0].From, logging.KeyLastOffset, rs[len(rs)-1].To-1)
+		}
+	}
 }
 
 // asked đọc yêu cầu của người vận hành; zero khi việc chạy theo lịch hay yêu cầu không nêu dải. Yêu cầu

@@ -2,7 +2,7 @@
 
 ## 1. Ticket này làm gì
 
-Sự kiện mất trong kho tự quay lại. Bước so ở [bài 05](05-tap-hop-va-dai.md) cho biết thiếu những offset nào; giờ cùng lượt đó `jobs` đọc lại chúng từ Kafka, ghi vào kho, rồi đếm lại.
+Sự kiện mất trong kho tự quay lại. Bước so ở [bài 05](05-tap-hop-va-dai.md) cho biết thiếu những offset nào; giờ cùng lượt đó `jobs` đọc lại chúng từ Kafka, ghi vào kho, rồi đếm lại. Ticket 07 thêm phần tìm lý do trước và sau bước đọc bù ([bài 07](07-loi-mang-du-lieu.md)); đoạn mã dưới đây lược phần đó.
 
 ```sh
 eval "$(make -s lab-env)"
@@ -40,12 +40,12 @@ for _, span := range missing.Bridge(bridge) {           // một dải: [862, 92
 INFO refilled events from kafka  partition=8 first_offset=862 last_offset=927 count=66
 ```
 
-Quay lại `run`, đếm lại đúng những span vừa thiếu:
+Quay lại `mend`, đếm lại đúng những span vừa thiếu, rồi `run` dời mốc:
 
 ```go
-r.compare(ctx, rep.TopicID, c.short())     // kho có 928/928 → missing = 0
-rep.Refilled = max(0, lost-c.missing())    // 66 − 0 = 66
-tail.verified(p.verified)                  // không còn chỗ thiếu → mốc 862 đi tới 928
+r.compare(ctx, topicID, c.short())                   // kho có 928/928 → missing = 0
+m.refilled = max(0, before-explained-c.missing())    // 66 − 0 − 0 = 66
+tail.verified(p.verified)                            // không còn chỗ thiếu → mốc 862 đi tới 928
 ```
 
 ```text
@@ -75,7 +75,7 @@ Người gọi viết `break` mà không phải nhớ gọi `Close`. So với h�
 
 TypeScript có `async function*` với `try … finally`: `break` trong `for await` cũng chạy `finally`. Khác ở chỗ Go không tạm dừng hàm sinh rồi quay lại sau. Thân vòng chạy **bên trong** lời gọi `yield`, cùng goroutine.
 
-**Hai luật của hàm sinh.** `yield` trả `false` rồi thì không được gọi nó nữa, nếu không chương trình panic. Và lỗi đi ra cặp `(nil, err)` đúng một lần rồi hết, nên người gọi luôn viết:
+**Hai luật của hàm sinh.** `yield` trả `false` rồi thì không được gọi nó nữa, nếu không chương trình panic. Và lỗi đi ra cặp `(nil, err)` đúng một lần rồi hết, nên người gọi viết như dưới. Từ ticket 07 có đúng một ngoại lệ, `*Trimmed`, mà sau nó vòng lặp đi tiếp ([bài 07](07-loi-mang-du-lieu.md)).
 
 ```go
 for rec, err := range ReadRange(ctx, cfg, slice) {

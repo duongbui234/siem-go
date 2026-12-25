@@ -277,6 +277,28 @@ func TestRunner_RecordsResults_T17(t *testing.T) {
 	}
 }
 
+// TestRunner_ExecMode: ở chế độ exec của pgx, chế độ duy nhất dùng được sau một bộ gộp kết nối, kiểu tham số
+// suy từ kiểu Go. Kết quả của một lượt, cùng yêu cầu mà nó nhận, vẫn phải ghi được: bị từ chối thì việc nào
+// cũng trông như sập giữa chừng và lùi dần tới 6 giờ.
+func TestRunner_ExecMode(t *testing.T) {
+	t.Parallel()
+	d := newDatabase(t)
+	d.app = connect(t, d.dsn+"&default_query_exec_mode=exec")
+	d.exec(t, `INSERT INTO siem.job_state (job, period, request) VALUES ('good', '1 hour', '{"partition": 3}')`)
+	r := d.start(t, "a", job("good", func(_ context.Context, h *lease.Held) (lease.Outcome, error) {
+		return lease.Outcome{Report: h.Request}, nil
+	}))
+	eventually(t, "việc chạy xong", func() bool { return d.row(t, "good").OK })
+	r.stop()
+	if diff := cmp.Diff(row{Epoch: 1, OK: true}, d.row(t, "good")); diff != "" {
+		t.Errorf("dòng của việc (-muốn +được):\n%s", diff)
+	}
+	s, err := lease.ReadStatus(t.Context(), d.app, "good")
+	if err != nil || string(s.Report) != `{"partition": 3}` {
+		t.Errorf("báo cáo = %s, %v; muốn đúng yêu cầu đã nhận", s.Report, err)
+	}
+}
+
 // TestRunner_KilledMidRun_INV14: tiến trình đang làm dở bị kill -9. Bản khác không nhận được việc khi
 // quyền còn hạn; quyền hết hạn thì nhận với thế hệ mới, thấy đó là một lần sập, và chạy lại ngay.
 func TestRunner_KilledMidRun_INV14(t *testing.T) {

@@ -30,17 +30,17 @@ import (
 // foreignID là mã của một bản cài khác, như khi hai bản cài lỡ dùng chung topic.
 const foreignID = "0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516"
 
-// rawRecord dựng bản ghi ingest.raw như cửa nhận của bản cài mang mã id ghi cho nguồn web-01. Bản
-// ghi ghim vào partition 0 (cần producer có kgo.ManualPartitioner), để bài thử biết thứ tự đọc.
-func rawRecord(t *testing.T, topic, id string, index uint64) *kgo.Record {
+// rawRecord dựng bản ghi ingest.raw như cửa nhận của bản cài mang mã id ghi cho nguồn web-01 lúc received.
+// Bản ghi ghim vào partition 0 (cần producer có kgo.ManualPartitioner), để bài thử biết thứ tự đọc.
+func rawRecord(t *testing.T, topic, id string, index uint64, received time.Time) *kgo.Record {
 	t.Helper()
-	line := "<86>1 " + time.Now().UTC().Format(time.RFC3339Nano) +
+	line := "<86>1 " + received.UTC().Format(time.RFC3339Nano) +
 		" web-01 sshd 2211 - - Failed password for root from 45.9.1.2 port 40000 ssh2"
 	rec := envelope.Build(envelope.Conn{
 		Install: uuid.MustParse(id), Auth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
 		SourceID: "web-01",
 		Channel:  ingestv1.Channel_CHANNEL_SYSLOG_TLS, ConnectionID: uuid.NewString(),
-	}, index, framing.Frame{Data: []byte(line), OriginalSize: len(line)}, time.Now())
+	}, index, framing.Frame{Data: []byte(line), OriginalSize: len(line)}, received)
 	value, err := proto.Marshal(rec)
 	if err != nil {
 		t.Fatalf("mã hoá RawRecord: %v", err)
@@ -86,9 +86,9 @@ func TestNormalize_InstallMismatchStops_INV01(t *testing.T) {
 	in := newInstall(t)
 	names := kafkax.NewNames(in.prefix)
 	recs := []*kgo.Record{
-		rawRecord(t, names.IngestRaw, installID, 0),
-		rawRecord(t, names.IngestRaw, foreignID, 1),
-		rawRecord(t, names.IngestRaw, installID, 2),
+		rawRecord(t, names.IngestRaw, installID, 0, time.Now()),
+		rawRecord(t, names.IngestRaw, foreignID, 1, time.Now()),
+		rawRecord(t, names.IngestRaw, installID, 2, time.Now()),
 	}
 	// Cùng partition: bản lạ đứng giữa hai bản của mình, ở offset 1.
 	producer := testkit.Producer(t, kgo.RecordPartitioner(kgo.ManualPartitioner()))

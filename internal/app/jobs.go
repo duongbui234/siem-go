@@ -123,8 +123,8 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	return s, nil
 }
 
-// newReconciler dựng việc đối soát cùng những kết nối riêng của nó: hỏi offset, đọc lại topic, ghi kho
-// bằng tài khoản siem_writer và ghi topic lỗi. Ghi bù đi qua đúng writer của event-sink, nên một dòng bù
+// newReconciler dựng việc đối soát cùng những kết nối riêng của nó: hỏi offset, đọc topic và topic lỗi, ghi
+// kho bằng tài khoản siem_writer và ghi topic lỗi. Ghi bù đi qua đúng writer của event-sink, nên một dòng bù
 // vào kho giống hệt dòng đã mất, và dòng kho từ chối cũng vào topic lỗi như thường.
 func (s *jobsService) newReconciler(d Deps, events *storage.Events, pool *pgxpool.Pool) (*reconcile.Reconciler, error) {
 	cfg := d.Kafka("jobs")
@@ -146,10 +146,11 @@ func (s *jobsService) newReconciler(d Deps, events *storage.Events, pool *pgxpoo
 		return nil, fmt.Errorf("jobs event store writer: %w", err)
 	}
 	s.closer.add(store.Close)
+	gate := d.Gate("jobs")
 	return reconcile.New(reconcile.Config{
-		Topic: d.Topics.EventsNorm, Group: d.Group(sink.Group),
-		Kafka: reportingKafka{insp, cfg, s.kafkaUp}, Replica: events, DB: pool, Log: d.Logger,
-		Refiller: writer.New(writer.Config{DLQTopic: d.Topics.EventsNormDLQ, Gate: d.Gate("jobs")}, store, prod, writer.Hooks{}),
+		Topic: d.Topics.EventsNorm, DLQTopic: d.Topics.EventsNormDLQ, Group: d.Group(sink.Group),
+		Kafka: reportingKafka{insp, cfg, s.kafkaUp}, Replica: events, DB: pool, Gate: gate, Log: d.Logger,
+		Refiller: writer.New(writer.Config{DLQTopic: d.Topics.EventsNormDLQ, Gate: gate}, store, prod, writer.Hooks{}),
 	}, d.Metrics)
 }
 

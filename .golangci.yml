@@ -224,6 +224,7 @@ linters:
             - github.com/duongbui234/siem-go/internal/reconcile
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/platform
+            - github.com/duongbui234/siem-go/gen
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
           files: ["**/internal/detect/**", "!$test"]

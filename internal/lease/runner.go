@@ -336,7 +336,7 @@ func (r *Runner) settle(ctx context.Context, log *slog.Logger, job Job, end *end
 	var err error
 	switch {
 	case end.ok:
-		_, err = r.cfg.DB.Exec(sctx, finishJob, job.Name, end.epoch, end.request, end.next, end.detail)
+		_, err = r.cfg.DB.Exec(sctx, finishJob, job.Name, end.epoch, end.request, end.next, string(end.detail))
 	case end.crash:
 		_, err = r.cfg.DB.Exec(sctx, crashJob, job.Name, end.epoch, end.kind)
 	default:

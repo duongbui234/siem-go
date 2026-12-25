@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5); `Fill` tách phần tính sang `backlog.go`, `Inspector` thêm `Sizes`, `RetentionBytes`, `Oldest`; phần đầu lấy cỡ trung bình của bản ghi vừa ghi khi nó lớn hơn số chia đều; một mẫu không bao giờ nhẹ hơn số byte tự ghi; ngưỡng 70% mở lại dưới 60% (mục 3.6, 5, 7, 9).
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5); `Fill` tách phần tính sang `backlog.go`, `Inspector` thêm `Sizes`, `RetentionBytes`, `Oldest`; phần đầu lấy cỡ trung bình của bản ghi vừa ghi khi nó lớn hơn số chia đều; một mẫu không bao giờ nhẹ hơn số byte tự ghi; ngưỡng 70% mở lại dưới 60% (mục 3.6, 5, 7, 9); chưa đọc hết topic lỗi thì chưa đọc bù và chưa gọi gì là `lost`, phần của dải nhờ kiểm mà Kafka không còn giữ là "không kiểm được", câu ghi lý do trừ phần đã có bằng `int8multirange`, và một lượt nhận tối đa 10.000 dải hết hạn mỗi partition (mục 3.4, 5); `*Trimmed` mang cả hai đầu quãng đã mất, và `ReadRange` không tự nhảy qua nó nữa (mục 3.1); báo cáo của việc nền đi vào `job_state` dưới dạng text để chạy được ở chế độ `exec` của pgx (mục 3.2).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
@@ -64,6 +64,11 @@ bin/siemctl reconcile status
 clickhouse-client … -q "ALTER TABLE siem.events DROP PART '…'"
 bin/siemctl reconcile run      # … đang thiếu 0 … Thiếu 66, đã bù 66 từ Kafka.                  đã chạy
 
+# kho mất trắng, Kafka cũng đã xoá một đoạn chưa kiểm, và có ba bản ghi hỏng
+bin/siemctl reconcile status   #   có lý do: mất hẳn 60, kho từ chối (bản gốc ở topic lỗi) 3    đã chạy
+                               #   partition 11 mất hẳn [157, 217), 60 sự kiện
+bin/siemctl reconcile ack      # Đã xác nhận 60 sự kiện mất hẳn ở 1 dải: …                      đã chạy
+
 curl -s 127.0.0.1:9464/metrics | grep siem_queue_
 # siem_queue_fill_ratio{topic="events.norm"} 0, siem_queue_stopped{topic="events.norm"} 0, …        đã chạy
 
@@ -120,10 +125,13 @@ type Slice struct {
 }
 
 // ReadRange đọc đúng dải của s bằng client riêng, đóng khi vòng range kết thúc bằng bất cứ cách nào.
-// 30 giây không có bản ghi nào thì là lỗi. Kafka đã xoá phần đầu thì lỗi
-// là *Trimmed, mang offset đầu tiên còn giữ, và vòng lặp đi tiếp từ đó.
+// 30 giây không có bản ghi nào thì là lỗi. Kafka đã xoá phần đầu, trước hay trong lúc đọc, thì lỗi
+// là *Trimmed, mang quãng đã mất [From, Start), và vòng lặp đi tiếp từ Start.
 func ReadRange(ctx context.Context, cfg Config, s Slice) iter.Seq2[*Record, error]
+type Trimmed struct { Topic string; Partition int32; From, Start int64 }
 ```
+
+Client của `ReadRange` không được tự nhảy khi offset không còn (`NoResetOffset`): Kafka trả `OFFSET_OUT_OF_RANGE`, `ReadRange` hỏi offset đầu còn giữ rồi mới đi tiếp. Dải nằm quá cuối topic là lỗi thường, không phải "đã hết dải". Nhờ vậy vòng kết thúc mà không có lỗi nào khác `*Trimmed` nghĩa là đã đi hết dải: offset vắng mặt ngoài quãng của `*Trimmed` đúng là không có bản ghi. `Trimmed` mang cả `From`, chỗ đã đọc tới. Chỉ có `Start` thì một offset không có bản ghi mà vòng lặp đã đi qua, rồi Kafka mới xoá, trông giống hệt một offset đã mất.
 
 Partition nào không hỏi được thì `Bounds` bỏ nó khỏi kết quả và trả kèm lỗi: số đo dùng phần có được, đối soát bỏ cả lượt. `RegisterLag` bỏ client riêng, nhận thêm tên topic và hỏi qua `Inspector`; tên metric và nhãn giữ nguyên. Nhờ vậy đối soát và phép đo hàng đợi không phải chờ nhau.
 
@@ -252,12 +260,14 @@ SELECT DISTINCT offset … ORDER BY offset                                      
 
 ```text
 thiếu ở partition 3                          → [18.390.000, 18.390.100)
-1. đọc tiếp topic lỗi từ chỗ đã đọc          → 3 thư mới, không thư nào ở dải này; ghi 3 dòng "dead_letter"
+1. đọc tiếp topic lỗi từ chỗ đã đọc          → 3 thư mới, không thư nào ở dải này; Tx: 3 dòng "dead_letter" + chỗ đọc
+   chưa đọc hết topic lỗi?                   → không          còn thì dừng ở đây, Again; chưa kết luận gì
 2. dưới offset đầu Kafka còn giữ?            → không          nhánh "lost" KHÔNG chạy
 3. Tx: refills 0 → 1                         → commit TRƯỚC khi ghi kho
 4. ReadRange, từng bản ghi:
      expires_at đã qua                       → không ghi, gom vào "expired"
      offset nhảy qua                         → "no_record"
+     Kafka vừa xoá trước chỗ đọc tới         → quãng chưa kịp đọc là "lost"
      còn lại                                 → Refill(refill = 1), lô như event-sink
 5. đếm lại những dải vừa thiếu               → đủ → xong
                                              → còn thiếu → đọc topic lỗi lần nữa, vì kho có thể vừa từ chối
@@ -272,23 +282,28 @@ thiếu ở partition 3                          → [18.390.000, 18.390.100)
 | `no_record` | Kafka không có bản ghi ở offset đó | Không cần, có đếm |
 | `lost` | Kafka đã xoá, kho không có | Người gõ `reconcile ack`; tới lúc đó là sự cố gấp |
 
-- **Ghi mọi thư lỗi đọc được,** kể cả thư chưa ai hỏi tới. Chỉ ghi thư đang thiếu thì mốc đọc đi qua những thư của offset chưa chốt, và lượt sau không tìm lại được.
-- **`expired` là cần cả khi có trần 6 ngày.** Kho hỏng 8 ngày rồi sống lại: bản ghi thô vừa được chuẩn hoá nên giờ Kafka là hôm nay, nhưng `received_at` là 8 ngày trước và lớp 7 ngày đã hết hạn.
+- **Ghi mọi thư lỗi đọc được,** kể cả thư chưa ai hỏi tới. Chỉ ghi thư đang thiếu thì mốc đọc đi qua những thư của offset chưa chốt, và lượt sau không tìm lại được. Thư và chỗ đã đọc nằm trong một giao dịch có kiểm thế hệ. Thư không giải mã được, của bản cài khác, hay không chỉ tới bản ghi nào thì bỏ qua và đếm trong log: dòng nó nói tới vẫn bị coi là thiếu, tức sai về phía báo thừa.
+- **Chưa đọc hết topic lỗi thì chưa đọc bù và chưa gọi gì là `lost`.** Cứ đọc bù thì mỗi dòng kho từ chối lại sinh một thư mới: một triệu dòng như vậy làm topic lỗi dài ra nhanh hơn 100.000 thư một lượt. `event-sink` ghi thư trước khi chốt offset, nên đọc tới cuối topic lỗi là đủ thư của mọi offset đang xét.
+- **`lost` chỉ ở phần lượt nào cũng xét.** Dải người vận hành nhờ kiểm được cắt ở offset đầu Kafka còn giữ. Dưới đó, kho có thể đã xoá dòng đúng hạn, và không còn bản ghi gốc để biết; `status` nói bao nhiêu sự kiện "không kiểm được".
+- **Các dải ghi vào không chồng nhau.** Câu ghi trừ phần đã có trong bảng bằng `int8multirange`, rồi mới chèn. Khoá chính là đầu dải và `siem_app` không sửa được dòng cũ, nên chèn thẳng `[10, 20)` khi đã có `[10, 11)` thì hoặc lỗi, hoặc mất chín offset. Đo với 1 triệu dải sẵn có trong một partition: thêm 100.000 dải rời mất 2,4 giây.
+- **Sự cố `reconcile-lost`** đứng ở mọi lượt tới khi có người gõ `ack`, kể cả phần của topic đã bị tạo lại. Dòng log ERROR thì chỉ một lần cho mỗi chỗ mất.
+- **`expired` là cần cả khi có trần 6 ngày.** Kho hỏng 8 ngày rồi sống lại: bản ghi thô vừa được chuẩn hoá nên giờ Kafka là hôm nay, nhưng `received_at` là 8 ngày trước và lớp 7 ngày đã hết hạn. ClickHouse vẫn nhận dòng đó, rồi xoá nó khi gộp khối.
 - **Token.** Dải của lô, `refill` lấy từ PostgreSQL. Trong một lượt, gửi lại cùng token nên không trùng; lượt sau là số khác nên Keeper không bỏ nhầm. Đo ngày 25/12/2026: `DROP PART`, `DETACH PART` và `TRUNCATE` xoá luôn token của khối; dòng mất vì `DELETE` thì Keeper còn nhớ, và chỉ số `refill` cứu được.
 - **Đếm lại** là gọi lại nguyên bước so của mục 3.3 cho những dải đang thiếu, không phải một phép tính riêng: cùng một đường kiểm mâu thuẫn, và mốc luôn tính từ kết quả sau cùng.
 - **Hai chỗ thiếu cách nhau dưới 10.000 offset** được đọc trong một lần, phần nằm giữa bỏ qua. Mở một client Kafka đắt hơn đọc thừa vài nghìn bản ghi.
 - **Lô ghi bù:** 50.000 dòng như `event-sink`, nhưng 16 MiB thay vì 64, vì `jobs` còn chạy luật: bốn partition cùng lúc giữ tối đa 64 MiB. Kho không nhận một lô trong 1 phút thì cả lượt là lỗi, thử lại sau 1 phút.
 - **Sự cố chỉ từ lượt thứ hai:** chỗ mà lượt này đã thử bù không được và báo cáo lượt trước cũng nêu.
-- **Trần một lượt:** 5 triệu offset đọc bù, 100.000 thư lỗi, 4 partition cùng lúc. Chạm thì `Again`: lượt kế chạy ngay, luật xen vào được. Chỉ khi lượt này có lấy lại được gì; không thì mỗi lượt lại đọc đúng phần không cứu được, liên tục.
+- **Trần một lượt:** 5 triệu offset đọc bù, 10.000 dải hết hạn mỗi partition, 100.000 thư lỗi, 4 partition cùng lúc. Chạm thì `Again`: lượt kế chạy ngay, luật xen vào được. Chỉ khi lượt này có lấy lại được gì, tìm ra lý do nào, hay còn thư lỗi chưa đọc; không thì mỗi lượt lại đọc đúng phần không cứu được, liên tục.
+- **Vì sao đếm dải hết hạn.** Sau một lần kho hỏng dài, dòng của lớp 7 ngày nằm xen kẽ dòng của lớp dài hơn, mỗi dòng thành một dải. Đo ngày 25/12/2026: `CountOffsets` nhận 1 triệu dải trong 6,3 giây, và bị từ chối ở 2,5 triệu dải (`TOO_LARGE_ARRAY_SIZE`); PostgreSQL thêm 2,5 triệu dải vào một bảng tạm mất 21 giây, gần hết 25 giây của quyền chạy. Không có trần thì lượt nào cũng lỗi ở cùng một chỗ và mốc đứng yên mãi.
 - **Dòng bù vào có `ingest_time` mới** nên luật tính lại đúng cửa sổ bị chạm (INV-07), khoá cảnh báo chặn cảnh báo thứ hai (INV-05).
 
 `siemctl`:
 
 | Lệnh | Việc |
 |---|---|
-| `reconcile status` | Mốc, đang thiếu, có lý do theo loại, mất hẳn kèm dải, thời gian một lượt |
+| `reconcile status` | Mốc, đang thiếu, có lý do theo loại, mất hẳn chưa xác nhận kèm dải (tối đa 20), thời gian một lượt |
 | `reconcile run [-partition 3 -from … -to …]` | Ghi `request`, đặt `next_run_at = now()`, chờ và in kết quả. Có dải thì kiểm cả phần cũ hơn 6 ngày. Không bản `jobs` nào nhận trong 30 giây, hay lượt đó lỗi, thì mã thoát 1 |
-| `reconcile ack` | Đặt `acked_at` cho mọi dòng `lost`. Chỉ tài khoản quản trị sửa được |
+| `reconcile ack` | Đặt `acked_at` cho mọi dòng `lost`, và in đúng những dải vừa đóng. `siemctl` tự ghi bằng tài khoản quản trị, câu SQL nằm trong gói `reconcile`: `siem_app` không sửa được bảng này. Sự cố đóng ở lượt kế |
 
 ### 3.5 Hai topic chính không xoá theo giờ
 
@@ -682,7 +697,7 @@ REVOKE DELETE ON siem.job_state, siem.reconcile_state, siem.reconcile_dlq FROM s
 REVOKE UPDATE, DELETE ON siem.reconcile_excused, siem.archive_files FROM siem_app;
 ```
 
-Các dải trong `reconcile_excused` có thể chồng nhau (một bản ghi vào topic lỗi hai lần), nên Go hợp chúng lại trước khi dùng, không bao giờ cộng độ dài.
+Lược đồ không cấm các dải trong `reconcile_excused` chồng nhau; câu ghi giữ điều đó (mục 3.4). Go vẫn hợp chúng lại trước khi dùng, không bao giờ cộng độ dài. Tìm phần `lost` chưa xác nhận là đọc cả bảng, mỗi lượt một lần: 78 ms với 1 triệu dòng, nên chưa cần chỉ mục.
 
 Nhận quyền, cho mỗi việc:
 
@@ -711,9 +726,10 @@ Không migration ClickHouse nào. Kafka: `retention.ms=-1` cho hai topic chính,
 |---|---|---|---|
 | Offset một lượt đối soát | 300 triệu | Phần mới trước, phần cũ quay vòng | ADR-0043; khoảng 7–12 giây suy từ số đo |
 | Dải có lý do mỗi partition | 10.000 | Partition đó chỉ kiểm phần mới, sự cố gấp | Đoán; 1 triệu offset dựng tập hợp mất 12 ms |
+| Dải hết hạn tìm ra trong một lượt, mỗi partition | 10.000 | Lượt kế chạy ngay | Đo: kho từ chối câu đếm có 2,5 triệu dải |
 | Đọc bù một lượt; partition cùng lúc | 5 triệu offset; 4 | Lượt kế chạy ngay | Đoán |
 | Kết nối PostgreSQL mỗi pool | 8 | Câu kế chờ | Mặc định của pgx là số nhân CPU: máy 64 nhân vượt trần 100 của PostgreSQL |
-| Thư lỗi đọc mỗi lượt | 100.000 | Lượt kế chạy ngay | Kế hoạch |
+| Thư lỗi đọc mỗi lượt | 100.000, hai lần đọc cộng lại | Chưa đọc bù; lượt kế chạy ngay | Kế hoạch |
 | Mức đầy | 90%, mở lại dưới 80%; chưa đủ mẫu thì 70%, mở lại dưới 60% | 503, ngừng đọc | ADR-0021, 0042 |
 | Đĩa trống | 15 GB báo; 5 GB dừng nhận, 6 GB mở lại | 503 | G2-4 |
 | Mẫu mỗi partition | 4.096 | Gộp hai mẫu kề | Tính: khoảng 100 KB mỗi partition |
@@ -734,6 +750,8 @@ Trần là hằng trong mã, chưa phải cấu hình.
 | Kafka ghi được mà hỏi số đo lỗi | Không gì trong nhiều giờ | Mức đầy tăng theo byte tự ghi; log ERROR sau 5 phút |
 | PostgreSQL chết | Vẫn 200 | Không việc nền nào chạy; `Fill` không cần PostgreSQL (INV-15) |
 | PostgreSQL quay về hôm qua | Không gì | Kiểm lại từ mốc cũ; bản kê có sẵn được nhận lại |
+| Kafka xoá phần kho đang thiếu | `status` nói mất hẳn, ở dải nào | Sự cố gấp tới khi `ack`; mốc vẫn đi tiếp. Phần đã kiểm xong từ trước mà cả hai nơi cùng mất thì đối soát không thấy (ADR-0043), chỉ còn trong bản lưu |
+| Topic lỗi không đọc được | Không gì | Lượt có chỗ thiếu thì lỗi, thử lại sau 1 phút; mốc đứng yên |
 | Chết giữa đọc bù | Không gì | Lượt sau dùng số kế tiếp; tệ nhất là dòng trùng, `event_id` như cũ |
 | Topic bị tạo lại | Tiến trình thoát, khởi động lại | Mã topic mới là dòng trạng thái mới; tên tệp có mã topic nên không đè |
 | Kho đối tượng chết | `archive status`: "chưa kiểm được", kèm lý do | Dải dồn lại, xuất bù theo thứ tự; trễ 2 giờ sự cố nhẹ, 24 giờ gấp |
@@ -750,7 +768,7 @@ Trần là hằng trong mã, chưa phải cấu hình.
 | `siem_job_run_seconds` | `job` | histogram |
 | `siem_job_last_ok_age_seconds` | `job` | Đọc từ `job_state` ở mỗi nhịp |
 | `siem_reconcile_missing_offsets` | | Đang thiếu, sau lượt cuối; mọi bản `jobs` đọc lại từ `job_state` mỗi 5 giây. `NaN` khi chưa lượt nào xong |
-| `siem_reconcile_refilled_total`, `siem_reconcile_excused_total` | `reason` ở cái sau | Đếm của riêng tiến trình này |
+| `siem_reconcile_refilled_total`, `siem_reconcile_excused_total` | `reason` ở cái sau | Đếm của riêng tiến trình này. Cái sau có đủ bốn `reason` từ lúc khởi động, ở số 0 |
 | `siem_queue_fill_ratio` | `topic` | Của partition đầy nhất, tính lúc Prometheus hỏi nên gồm cả phần vừa tự ghi. Vắng trước lần đo đầu tiên |
 | `siem_queue_stopped` | `topic` | 1 khi người ghi phải dừng, kể cả khi chưa đo được lần nào |
 | `siem_queue_held_hours` | `topic` | Tuổi của bản ghi cũ nhất, ở partition giữ được ít giờ nhất |
@@ -799,7 +817,7 @@ Cây xanh sau mỗi ticket. Thư viện mới: [`filippo.io/age`](https://pkg.go
 | Quyền chạy | `TestKeep_Synctest`; `TestRunner_KilledMidRun_INV14`; `TestRunner_CrashBackoff`; `TestHeld_StaleEpochWritesNothing_INV14`; bài cũ của `detect` vẫn xanh | 02, 04 |
 | Kho chết thấy được | `TestJobs_ClickHouseDependency_TD32` | 04 |
 | Đếm | `TestCount_OverlapDoesNotHideLoss`: 5 dòng có lý do, một dòng trong đó lại có trong kho, thêm một dòng thiếu thật; `TestReconcile_BlindCounter` | 05 |
-| Đọc bù | `TestReconcile_DropPart_INV12` (F-13), trước và sau mốc; `TestReconcile_KillEveryStep_INV12`; `TestReconcile_DLQIsReason`, lượt sau không hỏi lại; `TestReconcile_ExpiredIsNotMissing`; `TestReconcile_LateNormalizedAlreadyExpired`; `TestReconcile_KafkaAlreadyDeleted_INV06`; `TestReconcile_StaleOwner_INV14`; `TestReconcile_RefillTriggersRule_INV07` | 06, 07 |
+| Đọc bù | `TestReconcile_DropPart_INV12` (F-13), trước và sau mốc; `TestReconcile_KillEveryStep_INV12`; `TestReconcile_DLQIsReason`, lượt sau không hỏi lại; `TestReconcile_ExpiredIsNotMissing`; `TestReconcile_ExpiredScattered`, quá trần dải thì đi tiếp ở lượt kế; `TestReconcile_LateNormalizedAlreadyExpired`; `TestReconcile_KafkaAlreadyDeleted_INV06`; `TestReconcile_ReasonAndMarkTogether`: lý do không ghi được thì mốc không đi qua phần mất; `TestReconcile_StaleOwner_INV14`; `TestReconcile_RefillTriggersRule_INV07` | 06, 07 |
 | Đọc một dải | `TestReadRange_TrimmedHead`, `TestReadRange_StopsAtEnd`, `TestReadRange_DoesNotMoveGroup` | 06, 07 |
 | Topic | `TestTopics_NoTimeRetention_INV01`: topic cũ 7 ngày bị `migrate up` đổi, và bị Guard từ chối nếu chưa đổi | 08 |
 | Mức đầy | `TestFill_NewRecordsTenTimesBigger_INV01`; `TestFill_SegmentDeletedBetweenSamples`; `TestFill_FloodOnSmallInstall_INV01`; `TestFill_BlindEstimateStops_INV01`; `TestFill_BlindShortOutage`; `TestFill_ForecastText`; `TestFill_UnreplicatedBatch_INV01`. Các bài có chữ INV-01 và bài mất số đo ngắn chạy trên một Kafka giả xoá đoạn theo đúng luật của Kafka, với đồng hồ giả. `TestFill_RandomHistory_INV01`: lịch sử ngẫu nhiên, con số không bao giờ thấp hơn sự thật. Trên Kafka thật: `TestFill_OwnBytesMatchKafka`, `TestFill_StopsRealWriter_INV01`, `TestInspector_OneBrokerRefuses`, `TestFill_PostgresDown_INV15`; bài cuối còn canh chỗ ghép của hai target | 09 |

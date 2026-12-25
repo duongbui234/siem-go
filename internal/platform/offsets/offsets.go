@@ -46,6 +46,17 @@ func NewSet(rs ...Range) Set {
 	return Set{ranges: merged}
 }
 
+// Append nối offset o vào cuối rs: dài thêm dải cuối khi o đứng liền sau nó, không thì mở một dải mới. Cho
+// người gom từng offset một theo thứ tự tăng: bộ nhớ theo số chỗ đứt chứ không theo số offset. Không theo
+// thứ tự thì vẫn đúng sau NewSet, chỉ nhiều dải hơn. Như append, dùng kết quả thay cho rs.
+func Append(rs []Range, o int64) []Range {
+	if n := len(rs); n > 0 && rs[n-1].To == o {
+		rs[n-1].To++
+		return rs
+	}
+	return append(rs, Range{From: o, To: o + 1})
+}
+
 // Ranges trả các dải của tập, tăng dần, rời nhau. Không được sửa.
 func (s Set) Ranges() []Range { return s.ranges }
 

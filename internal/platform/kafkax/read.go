@@ -7,6 +7,8 @@ import (
 	"iter"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/duongbui234/siem-go/internal/platform/offsets"
@@ -26,15 +28,35 @@ type Slice struct {
 	offsets.Range
 }
 
+// Trimmed nói Kafka đã xoá quãng [From, Start) trước khi ReadRange đọc tới. Đây là lỗi duy nhất của
+// ReadRange mà vòng range đi tiếp sau nó, vì phần từ Start trở lên vẫn đọc được. Nó là lỗi chứ không phải
+// một giá trị trả riêng, để người gọi quên xét thì dừng lại, thay vì tưởng dải đã đọc đủ. Đọc bằng
+// errors.AsType[*Trimmed].
+type Trimmed struct {
+	Topic     string
+	Partition int32
+	From      int64 // offset kế tiếp phải đọc; dưới đó, trong dải đang đọc, thì đã đi qua hết
+	Start     int64 // offset đầu tiên Kafka còn giữ; có thể nằm quá cả cuối dải đang đọc
+}
+
+// Error nêu topic, partition và chỗ bắt đầu của phần còn giữ.
+func (e *Trimmed) Error() string {
+	return fmt.Sprintf("kafka no longer holds %s[%d] below offset %d", e.Topic, e.Partition, e.Start)
+}
+
 // ReadRange đọc các bản ghi của s, theo thứ tự offset, bằng một client riêng: không vào nhóm nào, không
 // chốt offset nào, nên nhóm đang đọc topic đó không thấy gì. Đối soát dùng nó để lấy lại phần kho đánh
 // mất. Client được tạo khi vòng range bắt đầu và đóng khi vòng kết thúc bằng bất cứ cách nào, kể cả
 // người gọi break hay return giữa chừng.
 //
-// Offset không có bản ghi (dấu của giao dịch, hay phần đầu mà Kafka đã xoá) thì vắng, không phải lỗi:
-// người gọi so offset là biết. Lỗi được đưa ra một lần, với bản ghi nil, rồi vòng kết thúc: ctx huỷ, Kafka
-// không trả lời trong readStall, hay ErrTopicRecreated. Thời gian người gọi xử lý một bản ghi không tính
-// vào hạn đó. Chờ Config.Ready trước khi đọc.
+// Lỗi đi ra với bản ghi nil. Kafka đã xoá phần đầu, trước hay trong lúc đọc, thì lỗi là *Trimmed và vòng
+// lặp đi tiếp từ chỗ còn giữ. Mọi lỗi khác được đưa ra một lần rồi vòng kết thúc: ctx huỷ, Kafka không trả
+// lời trong readStall, dải nằm quá cuối topic, hay ErrTopicRecreated. Thời gian người gọi xử lý một bản
+// ghi không tính vào readStall. Chờ Config.Ready trước khi đọc.
+//
+// Offset không có bản ghi (dấu của giao dịch) thì vắng, không phải lỗi: vòng kết thúc mà không có lỗi nào
+// khác *Trimmed nghĩa là đã đi hết dải, nên offset nào vắng mặt mà không nằm trong quãng của một *Trimmed
+// là Kafka không có bản ghi ở đó.
 func ReadRange(ctx context.Context, cfg Config, s Slice) iter.Seq2[*Record, error] {
 	return func(yield func(*Record, error) bool) {
 		if s.Len() == 0 {
@@ -50,8 +72,8 @@ func ReadRange(ctx context.Context, cfg Config, s Slice) iter.Seq2[*Record, erro
 		}
 		cl, err := kgo.NewClient(append(cfg.opts(),
 			kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{s.Topic: {s.Partition: kgo.NewOffset().At(s.From)}}),
-			// Phần đầu của dải đã bị Kafka xoá thì đọc từ chỗ còn giữ.
-			kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
+			// Offset cần đọc không còn ở đó thì báo, đừng tự nhảy: người gọi phải biết phần nào đã mất.
+			kgo.ConsumeResetOffset(kgo.NoResetOffset()),
 			// Dấu kết giao dịch chiếm một offset mà không mang dữ liệu. Phải thấy nó mới biết đã đi hết một
 			// dải kết thúc ở đó.
 			kgo.KeepControlRecords(),
@@ -63,6 +85,17 @@ func ReadRange(ctx context.Context, cfg Config, s Slice) iter.Seq2[*Record, erro
 		defer cl.Close()
 		for next := s.From; next < s.To; {
 			recs, err := pollSlice(ctx, cl, s)
+			if errors.Is(err, kerr.OffsetOutOfRange) {
+				var start int64
+				if start, err = skipTrimmed(ctx, cl, s, next); err == nil {
+					gone := &Trimmed{Topic: s.Topic, Partition: s.Partition, From: next, Start: start}
+					next = start
+					if !yield(nil, gone) {
+						return
+					}
+					continue
+				}
+			}
 			if err != nil {
 				yield(nil, fmt.Errorf("read %s[%d] from offset %d: %w", s.Topic, s.Partition, next, err))
 				return
@@ -101,4 +134,27 @@ func pollSlice(ctx context.Context, cl *kgo.Client, s Slice) ([]*Record, error) 
 	var errs []error
 	fetches.EachError(func(_ string, _ int32, err error) { errs = append(errs, recreated(err)) })
 	return fetches.Records(), errors.Join(errs...)
+}
+
+// skipTrimmed được gọi khi Kafka nói không có offset next: hỏi offset đầu còn giữ của partition và đưa cl
+// tới đó. Offset đầu không lớn hơn next nghĩa là không phải Kafka đã xoá phần đầu, mà next nằm quá cuối
+// topic: đó là lỗi, vì người gọi vừa thấy topic dài hơn thế.
+func skipTrimmed(ctx context.Context, cl *kgo.Client, s Slice, next int64) (start int64, err error) {
+	sctx, cancel := context.WithTimeout(ctx, readStall)
+	defer cancel()
+	starts, err := kadm.NewClient(cl).ListStartOffsets(sctx, s.Topic)
+	if err != nil {
+		return 0, fmt.Errorf("list start offsets: %w", err)
+	}
+	first, ok := starts.Lookup(s.Topic, s.Partition)
+	switch {
+	case !ok:
+		return 0, errNoAnswer
+	case first.Err != nil:
+		return 0, fmt.Errorf("list start offsets: %w", first.Err)
+	case first.Offset <= next:
+		return 0, fmt.Errorf("partition starts at %d: %w", first.Offset, kerr.OffsetOutOfRange)
+	}
+	cl.SetOffsets(map[string]map[int32]kgo.EpochOffset{s.Topic: {s.Partition: {Epoch: -1, Offset: first.Offset}}})
+	return first.Offset, nil
 }

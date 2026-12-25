@@ -4,6 +4,7 @@ package kafkax_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"maps"
 	"net"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -101,6 +104,119 @@ func TestReadRange_StopsAtEnd(t *testing.T) {
 		if diff := cmp.Diff(c.want, read(t, s, c.from, c.to)); diff != "" {
 			t.Errorf("%s (-muốn +được):\n%s", c.name, diff)
 		}
+	}
+}
+
+// trim xoá mọi bản ghi dưới offset to của partition 0, như Kafka làm khi hết hạn hay hết chỗ.
+func trim(t *testing.T, topic string, to int64) {
+	t.Helper()
+	var at kadm.Offsets
+	at.Add(kadm.Offset{Topic: topic, At: to})
+	if _, err := testkit.Admin(t).DeleteRecords(t.Context(), at); err != nil {
+		t.Fatalf("DeleteRecords: %v", err)
+	}
+}
+
+// readTrimmed đọc hết dải của s, và trả các offset nhận được cùng quãng [From, Start) của từng *Trimmed.
+// each được gọi ở mỗi bản ghi.
+func readTrimmed(t *testing.T, s kafkax.Slice, each func(offset int64)) (got []int64, trimmed []offsets.Range) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	for r, err := range kafkax.ReadRange(ctx, kafkax.Config{Brokers: testkit.KafkaBrokers()}, s) {
+		if gone, ok := errors.AsType[*kafkax.Trimmed](err); ok {
+			trimmed = append(trimmed, offsets.Range{From: gone.From, To: gone.Start})
+			continue
+		}
+		if err != nil {
+			t.Fatalf("ReadRange %s: %v", s.Range, err)
+		}
+		got = append(got, r.Offset)
+		each(r.Offset)
+	}
+	return got, trimmed
+}
+
+// TestReadRange_TrimmedHead: Kafka đã xoá phần đầu thì người gọi nhận *Trimmed mang đúng quãng đã mất, tới
+// offset đầu còn giữ, đúng một lần, rồi vẫn nhận phần còn lại.
+func TestReadRange_TrimmedHead(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name             string
+		trimTo, from, to int64
+		trimmed          []offsets.Range
+		want             []int64
+	}{
+		{"dải nằm trên chỗ xoá", 40, 40, 50, nil, seq(40, 50)},
+		{"mất phần đầu", 40, 30, 50, []offsets.Range{{From: 30, To: 40}}, seq(40, 50)},
+		{"mất cả dải", 40, 10, 20, []offsets.Range{{From: 10, To: 40}}, nil},
+		{"topic không còn bản ghi nào", 100, 90, 100, []offsets.Range{{From: 90, To: 100}}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := filled(t, 100)
+			s.Range = offsets.Range{From: c.from, To: c.to}
+			trim(t, s.Topic, c.trimTo)
+			got, trimmed := readTrimmed(t, s, func(int64) {})
+			if diff := cmp.Diff(c.trimmed, trimmed); diff != "" {
+				t.Errorf("quãng đã mất (-muốn +được):\n%s", diff)
+			}
+			if diff := cmp.Diff(c.want, got); diff != "" {
+				t.Errorf("bản ghi (-muốn +được):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestReadRange_TrimmedWhileReading: Kafka xoá tới offset 50 ngay khi người gọi vừa nhận bản ghi đầu tiên.
+// Bản ghi to và không nén được để client chỉ kịp lấy trước một phần: đọc tới đâu là tuỳ lúc, nhưng chỗ đứt
+// phải được nói ra, và từ 50 trở đi không thiếu gì.
+func TestReadRange_TrimmedWhileReading(t *testing.T) {
+	t.Parallel()
+	const n = 60
+	s := kafkax.Slice{Topic: testkit.Topic(t, 1), To: n}
+	producer := testkit.Producer(t)
+	for range n {
+		value := make([]byte, 200_000)
+		_, _ = rand.Read(value)
+		if err := producer.ProduceSync(t.Context(), &kgo.Record{Topic: s.Topic, Value: value}).FirstErr(); err != nil {
+			t.Fatalf("produce: %v", err)
+		}
+	}
+	b, err := inspector(t, kafkax.Config{Brokers: testkit.KafkaBrokers()}).Bounds(t.Context(), s.Topic, time.Time{})
+	if err != nil {
+		t.Fatalf("Bounds: %v", err)
+	}
+	s.TopicID = b.TopicID
+	got, trimmed := readTrimmed(t, s, func(o int64) {
+		if o == 0 {
+			trim(t, s.Topic, 50)
+		}
+	})
+	head := int64(len(got)) - 10 // phần đọc kịp trước chỗ đứt
+	if diff := cmp.Diff([]offsets.Range{{From: head, To: 50}}, trimmed); diff != "" {
+		t.Errorf("quãng đã mất (-muốn +được):\n%s", diff)
+	}
+	if head < 1 || head >= 50 || !slices.Equal(got, slices.Concat(seq(0, head), seq(50, n))) {
+		t.Errorf("bản ghi = %v; muốn một đoạn liền từ 0, rồi đủ [50, 60)", got)
+	}
+}
+
+// TestReadRange_PastEnd: dải nằm quá cuối topic là lỗi, không phải "đã đi hết dải": coi nó là hết thì người
+// gọi ghi nhận những offset chưa hề có là không có bản ghi.
+func TestReadRange_PastEnd(t *testing.T) {
+	t.Parallel()
+	s := filled(t, 5)
+	s.Range = offsets.Range{From: 8, To: 12}
+	var errs []error
+	for r, err := range kafkax.ReadRange(t.Context(), kafkax.Config{Brokers: testkit.KafkaBrokers()}, s) {
+		if r != nil {
+			t.Errorf("đưa ra bản ghi ở offset %d", r.Offset)
+		}
+		errs = append(errs, err)
+	}
+	if len(errs) != 1 || !errors.Is(errs[0], kerr.OffsetOutOfRange) {
+		t.Errorf("lỗi = %v, muốn đúng một lỗi OFFSET_OUT_OF_RANGE", errs)
 	}
 }
 

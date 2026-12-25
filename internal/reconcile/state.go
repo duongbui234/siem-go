@@ -37,9 +37,46 @@ SELECT $1, p, f, f, 1 FROM unnest($2::integer[], $3::bigint[]) AS t (p, f)
 ON CONFLICT (topic_id, partition) DO UPDATE SET refills = s.refills + 1
 RETURNING partition, refills`
 
-	loadExcused = `SELECT from_offset, to_offset FROM siem.reconcile_excused
+	loadExcused = `SELECT from_offset, to_offset, reason FROM siem.reconcile_excused
 WHERE topic_id = $1 AND partition = $2 AND to_offset > $3 AND from_offset < $4
 ORDER BY from_offset LIMIT $5`
+
+	// Ghi các dải có lý do, trừ phần đã có trong bảng. Phép trừ cần vì khoá chính là đầu dải và siem_app
+	// không sửa được dòng cũ: đã có [10, 11) mà chèn [10, 15) thì hoặc lỗi, hoặc (với ON CONFLICT DO
+	// NOTHING) mất [11, 15). Trừ xong thì không dải mới nào chung offset với dải cũ, nên không thể trùng
+	// khoá. Chỉ đúng khi mỗi lúc một người ghi, và Held.Tx giữ điều đó.
+	addExcused = `WITH fresh AS (
+    SELECT t, p, why, range_agg(int8range(f, e)) AS found
+    FROM unnest($1::text[]::uuid[], $2::integer[], $3::bigint[], $4::bigint[], $5::text[]) AS n (t, p, f, e, why)
+    GROUP BY t, p, why
+), added AS (
+    INSERT INTO siem.reconcile_excused (topic_id, partition, from_offset, to_offset, reason)
+    SELECT t, p, lower(r), upper(r), why
+    FROM fresh, LATERAL unnest(found - coalesce((
+        SELECT range_agg(int8range(from_offset, to_offset)) FROM siem.reconcile_excused
+        WHERE topic_id = t AND partition = p AND to_offset > lower(found) AND from_offset < upper(found)
+    ), '{}')) AS r
+    RETURNING reason, to_offset - from_offset AS n
+)
+SELECT reason, sum(n)::bigint FROM added GROUP BY reason`
+
+	loadLetterMarks = `SELECT partition, read_to FROM siem.reconcile_dlq WHERE topic_id = $1`
+
+	saveLetterMark = `INSERT INTO siem.reconcile_dlq AS d (topic_id, partition, read_to)
+SELECT $1, p, o FROM unnest($2::integer[], $3::bigint[]) AS t (p, o)
+ON CONFLICT (topic_id, partition) DO UPDATE SET read_to = greatest(d.read_to, excluded.read_to)`
+
+	// Phần mất hẳn chưa ai xác nhận, và câu xác nhận nó. Cùng dạng kết quả. Không lọc theo topic: topic bị
+	// tạo lại thì phần đã mất của topic cũ vẫn là đã mất.
+	loadLost = `SELECT topic_id, partition, from_offset, to_offset, count(*) OVER (), (sum(to_offset - from_offset) OVER ())::bigint
+FROM siem.reconcile_excused WHERE reason = 'lost' AND acked_at IS NULL
+ORDER BY noted_at, partition, from_offset LIMIT $1`
+	ackLost = `WITH acked AS (
+    UPDATE siem.reconcile_excused SET acked_at = now() WHERE reason = 'lost' AND acked_at IS NULL
+    RETURNING topic_id, partition, from_offset, to_offset, noted_at
+)
+SELECT topic_id, partition, from_offset, to_offset, count(*) OVER (), (sum(to_offset - from_offset) OVER ())::bigint
+FROM acked ORDER BY noted_at, partition, from_offset LIMIT $1`
 )
 
 // mark là mốc đối soát của một partition.
@@ -69,23 +106,139 @@ func readMarks(ctx context.Context, db lease.DB, topicID uuid.UUID) (map[int32]m
 	return out, nil
 }
 
-// readExcused đọc phần thiếu có lý do của một partition trong dải r, đã hợp lại. Quá limit dải thì chỉ đọc
-// limit dải đầu, và covered.To lùi về chỗ dải kế tiếp bắt đầu: trong covered thì kết quả luôn đủ, và
+// readExcused đọc phần thiếu có lý do của một partition trong dải r, theo từng lý do. Quá limit dải thì chỉ
+// đọc limit dải đầu, và covered.To lùi về chỗ dải kế tiếp bắt đầu: trong covered thì kết quả luôn đủ, và
 // covered luôn dài hơn 0 nên người gọi vẫn đi tiếp được.
-func readExcused(ctx context.Context, db lease.DB, topicID uuid.UUID, partition int32, r offsets.Range, limit int) (excused offsets.Set, covered offsets.Range, err error) {
+func readExcused(ctx context.Context, db lease.DB, topicID uuid.UUID, partition int32, r offsets.Range, limit int) (excused map[Reason]offsets.Set, covered offsets.Range, err error) {
 	rows, err := db.Query(ctx, loadExcused, topicID, partition, r.From, r.To, limit+1)
 	if err != nil {
-		return offsets.Set{}, offsets.Range{}, fmt.Errorf("read excused offsets of partition %d: %w", partition, err)
+		return nil, offsets.Range{}, fmt.Errorf("read excused offsets of partition %d: %w", partition, err)
 	}
-	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[offsets.Range])
+	type line struct {
+		offsets.Range
+		Reason Reason
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[line])
 	if err != nil {
-		return offsets.Set{}, offsets.Range{}, fmt.Errorf("read excused offsets of partition %d: %w", partition, err)
+		return nil, offsets.Range{}, fmt.Errorf("read excused offsets of partition %d: %w", partition, err)
 	}
 	if len(found) > limit {
 		r.To = found[limit].From
 		found = found[:limit]
 	}
-	return offsets.NewSet(found...).Within(r), r, nil
+	by := map[Reason][]offsets.Range{}
+	for _, l := range found {
+		by[l.Reason] = append(by[l.Reason], l.Range)
+	}
+	excused = make(map[Reason]offsets.Set, len(by))
+	for why, rs := range by {
+		excused[why] = offsets.NewSet(rs...).Within(r)
+	}
+	return excused, r, nil
+}
+
+// insertNotes ghi những dải có lý do trong giao dịch tx, bỏ phần đã ghi từ trước, và trả số offset thật sự
+// thêm vào theo lý do. Các nhóm của ns không được chung offset. Gọi trong Held.Tx.
+func insertNotes(ctx context.Context, tx pgx.Tx, ns notes) (map[Reason]int64, error) {
+	var (
+		topics, reasons []string
+		partitions      []int32
+		from, to        []int64
+	)
+	for at, rs := range ns {
+		for _, r := range rs {
+			topics, partitions, reasons = append(topics, at.topicID.String()), append(partitions, at.partition), append(reasons, string(at.why))
+			from, to = append(from, r.From), append(to, r.To)
+		}
+	}
+	added := map[Reason]int64{}
+	if len(topics) == 0 {
+		return added, nil
+	}
+	rows, err := tx.Query(ctx, addExcused, topics, partitions, from, to, reasons)
+	if err != nil {
+		return nil, fmt.Errorf("record excused offsets: %w", err)
+	}
+	var (
+		why Reason
+		n   int64
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&why, &n}, func() error {
+		added[why] = n
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("record excused offsets: %w", err)
+	}
+	return added, nil
+}
+
+// readLetterMarks đọc topic lỗi mang mã topicID đã được đọc tới đâu; partition chưa đọc lần nào thì vắng.
+func readLetterMarks(ctx context.Context, db lease.DB, topicID uuid.UUID) (map[int32]int64, error) {
+	rows, err := db.Query(ctx, loadLetterMarks, topicID)
+	if err != nil {
+		return nil, fmt.Errorf("read dead letter marks: %w", err)
+	}
+	var (
+		id  int32
+		to  int64
+		out = map[int32]int64{}
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&id, &to}, func() error {
+		out[id] = to
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read dead letter marks: %w", err)
+	}
+	return out, nil
+}
+
+// saveLetterMarks ghi chỗ đã đọc tới của topic lỗi, trong cùng giao dịch với lý do lấy từ các thư đó: chết ở
+// giữa thì hoặc có cả hai, hoặc không có gì và thư được đọc lại.
+func saveLetterMarks(ctx context.Context, tx pgx.Tx, topicID uuid.UUID, readTo map[int32]int64) error {
+	ids := slices.Sorted(maps.Keys(readTo))
+	to := make([]int64, len(ids))
+	for i, id := range ids {
+		to[i] = readTo[id]
+	}
+	if _, err := tx.Exec(ctx, saveLetterMark, topicID, ids, to); err != nil {
+		return fmt.Errorf("save dead letter marks: %w", err)
+	}
+	return nil
+}
+
+// Unacked đọc phần mất hẳn mà chưa ai xác nhận. siemctl và chính đối soát dùng nó.
+func Unacked(ctx context.Context, db lease.DB) (Losses, error) {
+	l, err := losses(ctx, db, loadLost)
+	if err != nil {
+		return Losses{}, fmt.Errorf("read lost offsets: %w", err)
+	}
+	return l, nil
+}
+
+// Ack ghi rằng người quản trị đã xem mọi phần mất hẳn tới lúc này, và trả đúng những phần vừa được xác
+// nhận: có dải mới ghi vào giữa lúc người đó đọc và lúc gõ lệnh thì nó hiện ra ở đây. Cần tài khoản quản
+// trị; siem_app không có quyền UPDATE trên bảng này, để ai chiếm được jobs cũng không giấu được một chỗ mất
+// (T-46). Dữ liệu không quay lại, chỉ sự cố đóng ở lượt đối soát kế.
+func Ack(ctx context.Context, db lease.DB) (Losses, error) {
+	l, err := losses(ctx, db, ackLost)
+	if err != nil {
+		return Losses{}, fmt.Errorf("acknowledge lost offsets: %w", err)
+	}
+	return l, nil
+}
+
+// losses chạy một trong hai câu loadLost, ackLost và gom kết quả.
+func losses(ctx context.Context, db lease.DB, sql string) (l Losses, err error) {
+	rows, err := db.Query(ctx, sql, shownGaps)
+	if err != nil {
+		return Losses{}, err
+	}
+	var one Loss
+	_, err = pgx.ForEachRow(rows, []any{&one.TopicID, &one.Partition, &one.From, &one.To, &l.Ranges, &l.Events}, func() error {
+		l.First = append(l.First, one)
+		return nil
+	})
+	return l, err
 }
 
 // progress là phần của mốc mà một lượt ghi lại.

@@ -55,9 +55,10 @@ WHERE job = $1 AND lease_epoch = $2 AND lease_owner = $3`
 	holdJob = `SELECT FROM siem.job_state WHERE job = $1 AND lease_epoch = $2 AND lease_owner IS NOT NULL FOR UPDATE`
 
 	// Ba câu nhả quyền. $3 là yêu cầu mà lần chạy đã nhận: siemctl đặt một yêu cầu KHÁC trong lúc việc
-	// đang chạy thì yêu cầu đó phải còn lại và được chạy ngay, chứ không bị xoá cùng cái cũ.
+	// đang chạy thì yêu cầu đó phải còn lại và được chạy ngay, chứ không bị xoá cùng cái cũ. JSON đi vào
+	// dưới dạng text: ở chế độ exec của pgx, []byte được gửi như bytea và PostgreSQL từ chối cả câu.
 	finishJob = `UPDATE siem.job_state
-SET last_ok_at = now(), last_error = NULL, detail = $5, crashes = 0, started_at = NULL, lease_owner = NULL, lease_until = NULL,
+SET last_ok_at = now(), last_error = NULL, detail = $5::text::jsonb, crashes = 0, started_at = NULL, lease_owner = NULL, lease_until = NULL,
     next_run_at = CASE WHEN request IS NOT DISTINCT FROM $3::text::jsonb THEN now() + $4::interval ELSE now() END,
     request = CASE WHEN request IS NOT DISTINCT FROM $3::text::jsonb THEN NULL ELSE request END
 WHERE job = $1 AND lease_epoch = $2`

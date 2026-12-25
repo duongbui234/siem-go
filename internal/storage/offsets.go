@@ -148,12 +148,7 @@ func (e *Events) present(ctx context.Context, topicID [16]byte, partition int32,
 		out []offsets.Range
 	)
 	err := e.each(ctx, "SELECT DISTINCT offset"+inSets+" ORDER BY offset SETTINGS max_result_rows = 0", params, []any{&o}, func() {
-		at := int64(o) //nolint:gosec // G115: offset của Kafka là int64
-		if n := len(out); n > 0 && out[n-1].To == at {
-			out[n-1].To++
-			return
-		}
-		out = append(out, offsets.Range{From: at, To: at + 1})
+		out = offsets.Append(out, int64(o)) //nolint:gosec // G115: offset của Kafka là int64
 	})
 	if err != nil {
 		return offsets.Set{}, err
