@@ -1,5 +1,5 @@
 // Package pgdb mở pool PostgreSQL (pgx v5) cho target dùng kho điều khiển (ADR-0004,
-// ADR-0010, LLD 06-12 mục 3). Tên gói là pgdb, không phải pgx, vì mọi gói gọi cũng import
+// ADR-0010, LLD 02 mục 3.11). Tên gói là pgdb, không phải pgx, vì mọi gói gọi cũng import
 // github.com/jackc/pgx/v5 (pgx.Rows, pgx.ErrNoRows).
 package pgdb
 
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,8 +17,13 @@ import (
 )
 
 // connectTimeout là hạn mỗi lần mở kết nối mới khi ctx không có hạn sớm hơn: PostgreSQL chết
-// thì target báo lỗi sau chừng này, không treo lúc khởi động (LLD 06-12 mục 5).
+// thì target báo lỗi sau chừng này, không treo lúc khởi động.
 const connectTimeout = 5 * time.Second
+
+// defaultMaxConns là trần kết nối của một pool. Mặc định của pgx là số nhân CPU: trên máy 64 nhân, hai bản
+// api và hai bản jobs (mỗi bản hai pool) đòi được 384 kết nối, trong khi PostgreSQL mặc định cho 100, và
+// cái bị từ chối có thể là câu gia hạn quyền. Hết chỗ trong pool thì câu kế chờ, không lỗi.
+const defaultMaxConns = 8
 
 // ErrNoDSN là lỗi mở pool khi cấu hình không có DSN.
 var ErrNoDSN = errors.New("postgres dsn not configured")
@@ -69,6 +75,9 @@ func NewPool(ctx context.Context, dsn logging.Secret, opts ...Option) (*pgxpool.
 		return nil, fmt.Errorf("parse postgres dsn: %w", err)
 	}
 	cfg.ConnConfig.ConnectTimeout = connectTimeout
+	if !strings.Contains(dsn.Reveal(), "pool_max_conns") { // người vận hành khai trong DSN thì theo họ
+		cfg.MaxConns = defaultMaxConns
+	}
 	for _, o := range opts {
 		o(cfg)
 	}

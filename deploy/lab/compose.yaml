@@ -118,6 +118,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 24
+    # Bài e2e dựng nhiều bản cài cùng lúc, mỗi bản năm tiến trình; mặc định 100 kết nối không đủ.
+    command: ["postgres", "-c", "max_connections=300"]
     # Từ PostgreSQL 18, image đặt dữ liệu dưới /var/lib/postgresql/<bản>/docker,
     # nên gắn volume ở thư mục cha.
     volumes: ["postgres:/var/lib/postgresql"]
