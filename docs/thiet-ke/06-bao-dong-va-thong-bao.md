@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (12), khi viết mã:** bảng báo động cho người vận hành ở [bao-dong.md](../van-hanh/bao-dong.md), giữ khớp với mã bằng một bài test; Prometheus và Grafana của lab chạy trong mạng của máy chủ để hỏi được cổng quản trị (ticket 39).
+
 **Thay đổi 26/12/2026 (11), khi viết mã:** `siemctl smoke` có `-wait`; chặng cuối đòi mọi kênh đang bật gửi được, và chưa khai kênh nào là hỏng; luật thử đi kèm là `thu-duong-di` (mục 3.10, ticket 38).
 
 **Thay đổi 26/12/2026 (10), khi viết mã:** địa chỉ nhận nhịp là `SIEM_NOTIFY_HEARTBEAT_URL`, đi từ `secrets.env` như mọi bí mật, thay cho đường dẫn tới một tệp; chưa khai kênh nào thì nhịp vẫn đi (mục 3.9, ticket 37). Unit tạm dừng chưa viết: chờ thử trên máy thật.
@@ -420,7 +422,7 @@ WHERE NOT isempty(o);
 | `siem_normalize_records_total`, `siem_normalize_parse_errors_total` | thêm `source` | Tên nguồn chỉ do người quản trị tạo, nên nhãn có hạn (T-17) |
 | `siem_heartbeat_last_ok_age_seconds` | | |
 
-Tệp luật Prometheus mẫu nằm ở `deploy/lab/`, cho ai đã có sẵn Alertmanager. siem-go không cần nó.
+Tệp luật Prometheus mẫu là `deploy/lab/prometheus-rules.yml`, cho ai đã có sẵn Alertmanager. siem-go không cần nó. Bảng Grafana là `deploy/lab/grafana/dashboards/siem-go.json`; nó đọc được cả bản chạy từ cây mã lẫn bản cài kiểu một máy trên cùng máy.
 
 ## 8. Chuyển đổi từ mã hiện có
 
@@ -460,6 +462,7 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | Sự kiện thử đi hết đường thật | `TestE2E_ProbeFindsItsOwnEvent` |
 | Chỉ có nhịp khi còn báo được cho người | `TestHeartbeat_StopsWhenBlind`, `TestHeartbeat_BodyIsEmpty_T11` |
 | Từng chặng của `siemctl smoke` hỏng được | `TestSmoke_EachStageCanFail` |
+| Báo động nào cũng có bài và có dòng trong bảng; số đo của bảng Grafana có thật; khoá cấu hình nào cũng được dùng | `TestAlarms_EveryOneCanFire`, `TestDashboards_MetricsExist`, `TestConfig_EveryKeyIsRead` |
 | Đổi đích của kênh | `TestChannel_NewTargetNeedsSecret_Nano18` |
 | `siem_app` không xoá, không thêm kênh | `TestNotify_AppCannotHide` |
 | Chết giữa lúc gửi và lúc ghi | `TestOutbox_KillBetweenSendAndMark`, `TestOutbox_KillBeforeSend` |

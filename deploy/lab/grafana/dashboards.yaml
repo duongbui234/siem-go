@@ -1,0 +1,9 @@
+# Bảng trong dashboards/ được nạp lúc khởi động và mỗi 30 giây. Sửa trong giao diện thì không lưu được: tệp trong repo là bản duy nhất.
+apiVersion: 1
+providers:
+  - name: siem-go
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options: {path: /etc/grafana/dashboards}

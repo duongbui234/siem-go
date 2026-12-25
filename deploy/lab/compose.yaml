@@ -177,10 +177,14 @@ services:
   prometheus:
     image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     restart: "no"
-    ports: ["127.0.0.1:9091:9090"]
-    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro", "prometheus:/prometheus"]
+    network_mode: host # để tới được cổng quản trị của siem-go, vốn chỉ nghe ở 127.0.0.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--web.listen-address=127.0.0.1:9091"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus-rules.yml:/etc/prometheus/rules.yml:ro
+      - prometheus:/prometheus
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/ready >/dev/null"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9091/-/ready >/dev/null"]
       interval: 5s
       timeout: 5s
       retries: 24
@@ -188,31 +192,23 @@ services:
   grafana:
     image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     restart: "no"
-    ports: ["127.0.0.1:3001:3000"]
+    network_mode: host # Prometheus ở đó
     environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: "3001"
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: lab-only-grafana
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
-    volumes: ["./grafana/datasources.yaml:/etc/grafana/provisioning/datasources/lab.yaml:ro", "grafana:/var/lib/grafana"]
+    volumes:
+      - ./grafana/datasources.yaml:/etc/grafana/provisioning/datasources/lab.yaml:ro
+      - ./grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/siem-go.yaml:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
     depends_on:
       prometheus: {condition: service_healthy}
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health | grep -q '\"database\": *\"ok\"'"]
-      interval: 5s
-      timeout: 5s
-      retries: 24
-
-  jaeger:
-    # Jaeger v2 all-in-one, lưu trong bộ nhớ: đủ cho lab, mất trace khi khởi động lại.
-    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
-    restart: "no"
-    ports:
-      - "127.0.0.1:16687:16686" # UI
-      - "127.0.0.1:14317:4317"  # OTLP gRPC
-      - "127.0.0.1:14318:4318"  # OTLP HTTP
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:16686/ >/dev/null"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/health | grep -q '\"database\": *\"ok\"'"]
       interval: 5s
       timeout: 5s
       retries: 24

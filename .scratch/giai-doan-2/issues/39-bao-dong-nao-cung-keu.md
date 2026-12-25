@@ -1,6 +1,6 @@
 # 39: Báo động nào cũng kêu được
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 **Loại:** test
 **Khu vực:** monitor, ops
 **Thiết kế:** mục 9 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
@@ -12,9 +12,13 @@
 
 **Kiểm nhanh:** `go test -race -run 'EveryOneCanFire|MetricsExist|EveryKeyIsRead' ./...`
 
-- [ ] `TestAlarms_EveryOneCanFire`: thêm báo động mà không có ca làm nó kêu thì đỏ
-- [ ] `TestDashboards_MetricsExist`; `TestConfig_EveryKeyIsRead`
-- [ ] Dashboard của lab, tệp luật Prometheus mẫu
+- [x] `TestAlarms_EveryOneCanFire`: thêm báo động mà không có ca làm nó kêu thì đỏ
+- [x] `TestDashboards_MetricsExist`; `TestConfig_EveryKeyIsRead`
+- [x] Dashboard của lab, tệp luật Prometheus mẫu
 - [ ] Bài thoát 7 trên lab: mỗi dòng một thư thật
 
 ## Comments
+
+**26/12/2026, Claude:** mã xong. Còn đúng ô cuối: bài thoát 7, mỗi dòng của [bảng báo động](../../../docs/van-hanh/bao-dong.md) một thư thật. Nó chờ hộp thư của ticket 31.
+
+- Bảng Grafana: `docker compose -f deploy/lab/compose.yaml up -d prometheus grafana`, rồi mở http://127.0.0.1:3001 (tài khoản của lab nằm trong compose.yaml).

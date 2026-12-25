@@ -354,8 +354,8 @@ func TestVerifyProblems(t *testing.T) {
 		want int
 	}{{"vừa đạt", 0, 0}, {"bảy ngày rưỡi", 7*day + 12*time.Hour, 0}, {"tám ngày", 8 * day, 1}, {"một tháng", 30 * day, 1}} {
 		got := VerifyProblems(lease.Status{Age: tt.age}, true)
-		if len(got) != tt.want || tt.want == 1 && !got[0].Urgent {
-			t.Errorf("%s: %+v, muốn %d sự cố gấp", tt.name, got, tt.want)
+		if len(got) != tt.want || tt.want == 1 && (!got[0].Urgent || got[0].Key != "restore-verify-late") {
+			t.Errorf("%s: %+v, muốn %d sự cố gấp restore-verify-late", tt.name, got, tt.want)
 		}
 	}
 }

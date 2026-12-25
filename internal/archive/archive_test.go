@@ -68,6 +68,13 @@ func TestProblems(t *testing.T) {
 			if tt.want == 1 && (got[0].Urgent != tt.urgent || !strings.Contains(got[0].Text, tt.text)) {
 				t.Errorf("sự cố %+v, muốn urgent=%v và có %q", got[0], tt.urgent, tt.text)
 			}
+			key := "archive-late"
+			if tt.rep.MaxBytes > 0 {
+				key = map[bool]string{false: "archive-nearly-full", true: "archive-full"}[tt.rep.Full]
+			}
+			if tt.want == 1 && got[0].Key != key {
+				t.Errorf("khoá %q, muốn %q", got[0].Key, key)
+			}
 		})
 	}
 }

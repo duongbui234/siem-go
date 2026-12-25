@@ -1,12 +1,14 @@
-# Grafana của lab nhận sẵn Prometheus và Jaeger, để không phải cấu hình tay sau mỗi lần dựng.
+# Grafana của lab nhận sẵn Prometheus, để không phải cấu hình tay sau mỗi lần dựng. uid cố định vì bảng ở dashboards/ gọi nó bằng tên này.
 apiVersion: 1
+# Xoá rồi tạo lại: volume của lab dựng trước 26/12/2026 còn Jaeger, và có Prometheus mang một uid khác. Grafana không khởi động được khi uid
+# trong tệp khác uid đã lưu.
+deleteDatasources:
+  - {name: Jaeger, orgId: 1}
+  - {name: Prometheus, orgId: 1}
 datasources:
   - name: Prometheus
+    uid: prometheus
     type: prometheus
     access: proxy
-    url: http://prometheus:9090
+    url: http://127.0.0.1:9091
     isDefault: true
-  - name: Jaeger
-    type: jaeger
-    access: proxy
-    url: http://jaeger:16686

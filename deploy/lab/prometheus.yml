@@ -1,9 +1,15 @@
-# Prometheus của lab. Phase 0 chỉ tự đo chính nó; các target siem-go
-# (-target=ingest, pipeline…) thêm vào đây ở Phase 1.
+# Prometheus của lab, chạy trong mạng của máy chủ: cổng quản trị của siem-go chỉ nghe ở 127.0.0.1, nên từ mạng của Compose thì không tới được.
 global:
   scrape_interval: 15s
+
+rule_files: [/etc/prometheus/rules.yml]
 
 scrape_configs:
   - job_name: prometheus
     static_configs:
-      - targets: ["localhost:9090"]
+      - targets: ["127.0.0.1:9091"]
+  # siem-go chạy từ cây mã, và bản cài kiểu một máy trên cùng máy. Bên nào không chạy thì chỉ là một target "down".
+  - job_name: siem-go
+    static_configs:
+      - {targets: ["127.0.0.1:9464"], labels: {ban_cai: dev}}
+      - {targets: ["127.0.0.1:9465"], labels: {ban_cai: single}}

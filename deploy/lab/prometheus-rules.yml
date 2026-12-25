@@ -1,0 +1,30 @@
+# Luật mẫu cho ai đã có sẵn Prometheus và Alertmanager. siem-go không cần tệp này: nó tự báo sự cố qua email, Telegram, webhook (siemctl notify),
+# và tự biết những điều mà Prometheus không thấy, như bản lưu có mở ra được không. Ở đây chỉ có những gì đáng canh từ BÊN NGOÀI tiến trình.
+groups:
+  - name: siem-go
+    rules:
+      - alert: SiemGoKhongTraLoi
+        expr: up{job="siem-go"} == 0
+        for: 3m
+        labels: {severity: critical}
+        annotations: {summary: "Không hỏi được số đo của siem-go ở {{ $labels.instance }}"}
+      - alert: SiemGoCoSuCoGap
+        expr: max by (instance) (siem_issues_open{urgent="true"}) > 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "siem-go có {{ $value }} sự cố gấp; xem siemctl issues"}
+      - alert: SiemGoKhongBiet
+        expr: max by (instance) (siem_unstored_age_seconds) != max by (instance) (siem_unstored_age_seconds)
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "siem-go không biết log đã vào kho chưa: Kafka không trả lời nó"}
+      - alert: SiemGoTinBiKet
+        expr: max by (instance, channel) (siem_outbox_oldest_seconds) > 900
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "Kênh {{ $labels.channel }} nợ tin đã {{ $value | humanizeDuration }}"}
+      - alert: SiemGoLogVaoKhoTre
+        expr: max by (instance) (siem_unstored_age_seconds) > 300
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "Log nhận từ {{ $value | humanizeDuration }} trước vẫn chưa vào kho"}

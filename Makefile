@@ -174,7 +174,7 @@ LAB_SERVICES ?=
 # lab-certs đứng trước: SeaweedFS cần chứng chỉ TLS mới bật được. Không gọi $(MAKE) trong đoạn lệnh này: dòng có
 # $(MAKE) thì `make -n lab-up` vẫn chạy thật, tức là dựng lại lab trong lúc người gõ chỉ muốn xem trước.
 .PHONY: lab-up
-lab-up: ## Dựng lab (Kafka 3 broker, ClickHouse, PostgreSQL, SeaweedFS, Prometheus, Grafana, Jaeger), cài rồi kiểm
+lab-up: ## Dựng lab (Kafka 3 broker, ClickHouse, PostgreSQL, SeaweedFS, Prometheus, Grafana), cài rồi kiểm
 	@start=$$(date +%s); \
 	scripts/lab-certs.sh --no-hint && \
 	$(LAB_COMPOSE) up -d --wait --wait-timeout 300 $(LAB_SERVICES) && scripts/lab-s3.sh setup && \

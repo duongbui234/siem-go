@@ -5,7 +5,7 @@
 # hay từ chối chúng theo danh sách trong Go.
 #
 # Mỗi kiểm in một dòng "ok" hoặc "HỎNG" kèm tên; mã thoát khác 0 khi có kiểm hỏng.
-# LAB_SERVICES="a b c" thì chỉ kiểm chừng ấy service (CI không dựng Prometheus, Grafana, Jaeger);
+# LAB_SERVICES="a b c" thì chỉ kiểm chừng ấy service (CI không dựng Prometheus, Grafana);
 # bỏ trống là mọi service của Compose.
 # Các kiểm:
 #   1. Mọi service của Compose đang chạy và healthy.
@@ -35,7 +35,6 @@ ports=(
   "clickhouse-http:8124:clickhouse" "clickhouse-native:19001:clickhouse"
   "postgres:5433:postgres" "s3:8334:seaweedfs"
   "prometheus:9091:prometheus" "grafana:3001:grafana"
-  "jaeger-ui:16687:jaeger" "jaeger-otlp-grpc:14317:jaeger" "jaeger-otlp-http:14318:jaeger"
 )
 
 if [ -n "${LAB_SERVICES:-}" ]; then
