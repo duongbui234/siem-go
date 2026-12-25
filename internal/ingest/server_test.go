@@ -435,8 +435,18 @@ func TestSyslog_HalfHandshakeAndStop_T22(t *testing.T) {
 				}
 				got := <-second
 				if tt.stop {
-					if !errors.Is(got.err, net.ErrClosed) {
-						t.Errorf("client đang chờ lúc tắt: %v, muốn bị từ chối", got.err)
+					// Lúc tắt, chỗ của kết nối dở có thể được trả trước khi listener kịp đóng, nên client
+					// đang chờ hoặc bị từ chối, hoặc được nhận rồi bị đóng ngay. Mã không hứa thứ tự nào;
+					// điều phải đúng là nó không bị giữ lại.
+					if got.err != nil {
+						if !errors.Is(got.err, net.ErrClosed) {
+							t.Errorf("client đang chờ lúc tắt: %v, muốn bị từ chối", got.err)
+						}
+						return
+					}
+					defer func() { _ = got.conn.Close() }()
+					if _, err := got.conn.Read(make([]byte, 1)); err == nil {
+						t.Error("client được nhận lúc tắt mà kết nối không bị đóng")
 					}
 					return
 				}
@@ -444,6 +454,10 @@ func TestSyslog_HalfHandshakeAndStop_T22(t *testing.T) {
 					t.Fatalf("client thứ hai: lỗi %v sau %v, muốn vào sau %v", got.err, got.after, tt.at)
 				}
 				defer func() { _ = got.conn.Close() }()
+				// Chỗ được trả trước khi serve đếm xong: quá hạn thì crypto/tls tự đóng kết nối từ
+				// goroutine riêng của nó, nên client thứ hai có thể vào khi serve còn đang chạy. Chờ
+				// mọi goroutine đứng lại rồi mới đọc bộ đếm.
+				synctest.Wait()
 				if n := counter(t, reg, "siem_ingest_rejected_total"); n != 1 {
 					t.Errorf("siem_ingest_rejected_total = %v, muốn 1 lần bắt tay quá hạn", n)
 				}

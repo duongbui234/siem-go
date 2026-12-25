@@ -77,6 +77,16 @@ type limitListener struct {
 
 **`sync.OnceFunc`** trả một hàm chỉ chạy thân đúng một lần, gọi bao nhiêu lần cũng được. Cần nó vì một kết nối có thể bị đóng hai lần ngay trên đường thật: khi bắt tay quá hạn, `crypto/tls` tự đóng kết nối bên dưới, rồi `serve` lại đóng trong `defer`.
 
+**Chờ goroutine kia xong rồi mới đọc kết quả của nó.** `crypto/tls` đóng kết nối quá hạn từ một goroutine riêng (`context.AfterFunc`), nên chỗ được trả **trước** khi `serve` kịp đếm lần bắt tay hỏng. Bản đầu của bài `HalfHandshake` đọc bộ đếm ngay khi client thứ hai vào: đỏ 82 trên 3.000 lượt ở máy dev, vậy mà CI của ticket 30 vẫn xanh. Sửa bằng một dòng:
+
+```go
+got := <-second    // client thứ hai đã vào, serve của client đầu có thể còn đang chạy
+synctest.Wait()    // chờ mọi goroutine trong bong bóng đứng lại: serve đã đếm xong
+counter(t, reg, "siem_ingest_rejected_total") // 1
+```
+
+Cùng gốc đó ở ca tắt: client đang chờ có thể được nhận trước khi listener kịp đóng, rồi bị đóng ngay. Mã không hứa thứ tự nào, nên bài chỉ đòi client không bị giữ lại. Ở TypeScript một luồng, thứ tự các callback thường tự ổn định; ở Go các goroutine chạy song song thật, nên thứ tự nào không được đồng bộ thì không có.
+
 ## 4. Vì sao không làm cách khác
 
 **Một trần chung 1.024 cho cả hai cửa.** Đơn giản hơn để giải thích, nhưng kẻ mở 1.024 kết nối syslog không cần chứng chỉ nào sẽ làm cửa HTTP hết chỗ luôn. Nên mỗi cửa một `limitListener`.
