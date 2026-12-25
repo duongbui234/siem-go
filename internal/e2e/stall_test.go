@@ -58,7 +58,8 @@ type answered struct {
 // Bài cố ý KHÔNG gọi t.Parallel: mốc 11 giây chỉ để dư 1 giây cho phần đọc thân và dựng bản ghi, mà
 // phần đó chậm đi khi bài khác trong gói tranh CPU. Chạy chung với các bài giết tiến trình (mỗi bài
 // năm tiến trình -race) đã ra 11,109 giây trên CI. Go chạy xong mọi bài tuần tự rồi mới thả các bài
-// song song, nên lúc này trong gói chỉ có nó; gói khác vẫn chạy cùng lúc.
+// song song, nên lúc này trong gói chỉ có nó. Gói khác cũng không được chạy cùng lúc: chúng đã làm bài
+// ra 11,38 giây trên CI, nên make test-integration để gói này chạy sau cùng, một mình.
 func TestIngest_KafkaStalled60s_INV10(t *testing.T) {
 	in := newInstall(t)
 	tokens := make([]string, stallSources)

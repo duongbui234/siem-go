@@ -29,7 +29,9 @@ test: ## Chạy unit test kèm race detector
 
 .PHONY: test-integration
 test-integration: ## Test integration trên lab đang chạy (cần `make lab-up`)
-	$(GO) test -race -count=1 -tags integration -timeout 10m ./...
+	@# e2e chạy sau cùng, một mình: vài bài của nó đo giờ, và gói khác tranh CPU thì chúng đỏ trên runner 4 nhân.
+	$(GO) test -race -count=1 -tags integration -timeout 10m $(filter-out %/internal/e2e,$(shell $(GO) list -tags integration ./...))
+	$(GO) test -race -count=1 -tags integration -timeout 10m ./internal/e2e
 
 .PHONY: cover
 cover: ## Đo độ phủ test, mở báo cáo HTML
