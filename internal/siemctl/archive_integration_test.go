@@ -82,14 +82,14 @@ func TestArchiveStatus_Progress(t *testing.T) {
 		`INSERT INTO siem.archive_files (topic_id, partition, from_offset, to_offset, key, version_id, row_count, bytes, sha256_plain, sha256_stored)
 VALUES ('` + topic + "', 3, 0, 100, 'k', 'v', 98, 2500000, sha256('a'), sha256('b'))",
 		`INSERT INTO siem.job_state (job, period, last_ok_at, detail) VALUES ('archive', '30 minutes', now() - interval '1 day', '{"report":{"exported_to":"` +
-			to.Format(time.RFC3339) + `","held":[{"topic_id":"` + topic + `","partition":3,"from":100,"to":150,"missing":2}]}}')`,
+			to.Format(time.RFC3339) + `","stored_bytes":9500000,"max_bytes":10000000,"held":[{"topic_id":"` + topic + `","partition":3,"from":100,"to":150,"missing":2}]}}')`,
 	} {
 		if _, err := db.Exec(t.Context(), sql); err != nil {
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
 	wants(status(), "Đã xuất tới: "+to.Format(time.RFC3339)+", trễ 25h", "1 tệp, 98 sự kiện, 2.5 MB; còn 50 sự kiện",
-		"partition 3 chưa xuất [100, 150): kho thiếu 2 sự kiện", "SỰ CỐ: bản lưu trễ 25h", "reconcile run -partition 3 -from 100 -to 150")
+		"partition 3 chưa xuất [100, 150): kho thiếu 2 sự kiện", "SỰ CỐ: bản lưu trễ 25h", "Dung lượng: đã dùng 9.5 trên 10 MB", "SỰ CỐ: bản lưu sắp chạm trần", "reconcile run -partition 3 -from 100 -to 150")
 }
 
 // TestArchiveStatus_Bucket_T34: một dòng kết luận ở stdout, lý do ở lỗi, và mã thoát phân biệt được dùng được với không.

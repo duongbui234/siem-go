@@ -2,7 +2,9 @@ package recovery
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"iter"
 	"os"
 	"slices"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/s3x"
 )
 
 // TestParseInfo: câu trả lời thật của pgBackRest 2.60.1. Kho chết thì lệnh vẫn thoát 0 và danh sách trống; không nhìn mã trạng thái
@@ -141,6 +144,67 @@ func TestProblems(t *testing.T) {
 	}
 	if p := BackupProblems(lease.Status{Age: time.Hour}); len(p) != 0 {
 		t.Errorf("lần đầu vừa hỏng: %+v", p)
+	}
+}
+
+// TestBackupProblems_RepoSize: báo từ 80% chỗ dành cho kho PostgreSQL; chưa đo được hay không đặt thì không báo. Vừa cũ vừa gần đầy thì có cả hai.
+func TestBackupProblems_RepoSize(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		b    Backup
+		age  time.Duration
+		want []string
+	}{
+		{name: "79%", b: Backup{Stored: 799e6, MaxStored: 1000e6}},
+		{name: "80%", b: Backup{Stored: 800e6, MaxStored: 1000e6}, want: []string{"backup-nearly-full"}},
+		{name: "không đặt", b: Backup{Stored: 800e6}},
+		{name: "chưa đo được", b: Backup{MaxStored: 1000e6}},
+		{name: "vừa cũ vừa gần đầy", b: Backup{Stored: 2000e6, MaxStored: 1000e6}, age: 50 * time.Hour, want: []string{"backup-nearly-full", "backup-late"}},
+	} {
+		raw, err := json.Marshal(tt.b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, p := range BackupProblems(lease.Status{LastOK: time.Now(), Age: tt.age, Report: raw}) {
+			got = append(got, p.Key)
+		}
+		if diff := cmp.Diff(tt.want, got); diff != "" {
+			t.Errorf("%s (-muốn +được):\n%s", tt.name, diff)
+		}
+	}
+}
+
+// versions là một bucket chỉ biết liệt kê; err khác nil thì danh sách đứt ở cuối.
+type versions struct {
+	sizes []int64
+	err   error
+}
+
+// Versions cài Lister.
+func (v versions) Versions(context.Context, string) iter.Seq2[s3x.Version, error] {
+	return func(yield func(s3x.Version, error) bool) {
+		for _, n := range v.sizes {
+			if !yield(s3x.Version{Size: n}, nil) {
+				return
+			}
+		}
+		if v.err != nil {
+			yield(s3x.Version{}, v.err)
+		}
+	}
+}
+
+// TestRepoBytes: cộng mọi phiên bản; danh sách đứt là lỗi chứ không phải một con số nhỏ hơn thật.
+func TestRepoBytes(t *testing.T) {
+	t.Parallel()
+	if n, err := RepoBytes(t.Context(), versions{sizes: []int64{5, 0, 7}}); n != 12 || err != nil {
+		t.Errorf("RepoBytes = %d, %v; muốn 12", n, err)
+	}
+	cut := errors.New("đứt")
+	if n, err := RepoBytes(t.Context(), versions{sizes: []int64{5}, err: cut}); n != 0 || !errors.Is(err, cut) {
+		t.Errorf("danh sách đứt: %d, %v; muốn lỗi", n, err)
 	}
 }
 

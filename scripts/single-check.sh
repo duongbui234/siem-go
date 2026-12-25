@@ -269,12 +269,14 @@ printf '%s\n' "$s3" lab siem-go-archive lab-jobs "$(s3_secret jobs)" siem-go-pg 
   lab-recovery "$(s3_secret recovery)" | "$root/deploy/single/storage.sh" "$dir" >"$work/storage.log" 2>&1 || die "storage.sh" "$(cat "$work/storage.log")"
 # Ba dòng này chỉ có vì chứng chỉ của SeaweedFS do CA riêng ký; nhà cho thuê thật thì không cần.
 sed -i "s|^archive:|archive:\n  ca_file: /etc/siem-go/certs/ca.crt|" "$dir/siem.yaml"
+sed -i "s|^  # max_bytes: 9000000000$|  max_bytes: 50000000|; s|^recovery:|recovery:\n  max_bytes: 100000000|" "$dir/siem.yaml"
 echo repo1-storage-verify-tls=n >>"$dir/pgbackrest.conf"
 echo "SIEM_ARCHIVE_CA_FILE=$dir/certs/ca.crt" >>"$dir/recovery.env" # siemctl trên máy chủ thấy tệp đó ở chỗ khác
 "$root/deploy/single/up.sh" "$dir" >"$work/up.log" 2>&1 || { cat "$work/up.log" >&2; die "lên lại sau storage.sh" "up.sh hỏng"; }
 ok "khai chỗ lưu rồi lên lại được"
 
-said=$("$dir/siemctl" backup run 2>&1) && ok "backup run: $(tail -n1 <<<"$said")" || die "backup run" "$said"
+said=$("$dir/siemctl" backup run 2>&1) && ok "backup run: $(grep '^Đã sao lưu' <<<"$said")" || die "backup run" "$said"
+grep -qE '^Dung lượng cả kho: [0-9.]+ trên 100 MB' <<<"$said" && ok "backup run đo được dung lượng cả kho PostgreSQL" || bad "dung lượng kho PostgreSQL" "$said"
 # job <tên>: cho một việc nền chạy ngay thay vì chờ tới lượt.
 sql() { compose exec -T postgres psql -U siem_admin -d siem -qtAc "$1"; }
 job() { sql "UPDATE siem.job_state SET next_run_at = now() WHERE job = '$1'"; }
@@ -285,6 +287,7 @@ for _ in $(seq 40); do
   sleep 3
 done
 grep -q '6 sự kiện' "$work/archive" && ok "cả 6 sự kiện đã có trong bản lưu" || die "xuất" "$(cat "$work/archive")"
+grep -qE '^Dung lượng: đã dùng [0-9.]+ trên 50 MB' "$work/archive" && ok "archive status nói đã dùng bao nhiêu trên trần" || bad "trần của bản lưu" "$(cat "$work/archive")"
 
 [ "$("$dir/siemctl" backup kit -force | grep -c 'AGE-SECRET-KEY')" = 1 ] && ok "in được phiếu khôi phục" || bad "backup kit" "không in ra phiếu"
 sql 'SELECT pg_switch_wal()' >/dev/null

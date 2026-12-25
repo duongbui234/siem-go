@@ -122,6 +122,10 @@ type Backup struct {
 	Size  int64     `json:"size"`  // cỡ của database
 	Bytes int64     `json:"bytes"` // cỡ trên kho, đã nén và mã hoá
 	Count int       `json:"count"` // số bản đang giữ, tính cả bản này; chỉ có ở kết quả của Backup
+	// Stored là byte của mọi phiên bản trong bucket của pgBackRest, kể cả bản quá hạn mà bucket còn giữ và WAL; MaxStored là phần dành cho nó.
+	// Người gọi Backup điền, 0 là chưa đo được hay không đặt.
+	Stored    int64 `json:"stored_bytes,omitempty"`
+	MaxStored int64 `json:"max_stored_bytes,omitempty"`
 }
 
 // Info hỏi kho sao lưu những bản đang có, cũ trước mới sau. Bản hỏng thì bị bỏ ra. Kho trống trả danh sách rỗng, không

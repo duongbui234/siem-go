@@ -143,11 +143,11 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "mục archive từ tệp, khoá bí mật từ env",
-			yaml: "archive:\n  endpoint: kho.test:9000\n  region: r\n  bucket: b\n  access_key: a\n  recipient: age1xyz\n  ca_file: /c/ca.crt\n",
+			yaml: "archive:\n  endpoint: kho.test:9000\n  region: r\n  bucket: b\n  access_key: a\n  recipient: age1xyz\n  ca_file: /c/ca.crt\n  max_bytes: 9000000000\n",
 			env:  []string{"SIEM_ARCHIVE_SECRET_KEY=s", "SIEM_ARCHIVE_BUCKET=b2"},
 			want: func(c *config.Config) {
 				c.Archive = config.Archive{
-					Endpoint: "kho.test:9000", Region: "r", Bucket: "b2", AccessKey: "a", SecretKey: "s", Recipient: "age1xyz", CAFile: "/c/ca.crt",
+					Endpoint: "kho.test:9000", Region: "r", Bucket: "b2", AccessKey: "a", SecretKey: "s", Recipient: "age1xyz", CAFile: "/c/ca.crt", MaxBytes: 9e9,
 				}
 			},
 		},
@@ -155,11 +155,11 @@ func TestLoad(t *testing.T) {
 			name: "cả mục archive từ env",
 			env: []string{
 				"SIEM_ARCHIVE_ENDPOINT=kho.test", "SIEM_ARCHIVE_REGION=r", "SIEM_ARCHIVE_BUCKET=b", "SIEM_ARCHIVE_ACCESS_KEY=a",
-				"SIEM_ARCHIVE_SECRET_KEY=s", "SIEM_ARCHIVE_RECIPIENT=age1xyz", "SIEM_ARCHIVE_CA_FILE=/c/ca.crt",
+				"SIEM_ARCHIVE_SECRET_KEY=s", "SIEM_ARCHIVE_RECIPIENT=age1xyz", "SIEM_ARCHIVE_CA_FILE=/c/ca.crt", "SIEM_ARCHIVE_MAX_BYTES=5",
 			},
 			want: func(c *config.Config) {
 				c.Archive = config.Archive{
-					Endpoint: "kho.test", Region: "r", Bucket: "b", AccessKey: "a", SecretKey: "s", Recipient: "age1xyz", CAFile: "/c/ca.crt",
+					Endpoint: "kho.test", Region: "r", Bucket: "b", AccessKey: "a", SecretKey: "s", Recipient: "age1xyz", CAFile: "/c/ca.crt", MaxBytes: 5,
 				}
 			},
 		},
@@ -259,6 +259,7 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{name: "REST nghe địa chỉ mạng", env: []string{"SIEM_API_LISTEN_ADDR=10.0.0.5:8086"}, wantKeys: []string{"api.listen_addr"}},
 		{name: "địa chỉ kho đối tượng có scheme", env: []string{"SIEM_ARCHIVE_ENDPOINT=https://kho.test"}, wantKeys: []string{"archive.endpoint"}},
 		{name: "địa chỉ kho đối tượng có đường dẫn", env: []string{"SIEM_ARCHIVE_ENDPOINT=kho.test/s3"}, wantKeys: []string{"archive.endpoint"}},
+		{name: "trần âm", env: []string{"SIEM_ARCHIVE_MAX_BYTES=-1", "SIEM_RECOVERY_MAX_BYTES=-1"}, wantKeys: []string{"archive.max_bytes", "recovery.max_bytes"}},
 		{name: "khoá công khai sai dạng", env: []string{"SIEM_ARCHIVE_RECIPIENT=ssh-ed25519 AAAA"}, wantKeys: []string{"archive.recipient"}},
 		{
 			name:     "nhiều trường sai cùng lúc",

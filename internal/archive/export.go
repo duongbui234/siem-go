@@ -42,6 +42,9 @@ func (e *shortError) Error() string {
 // Thứ tự là phần quan trọng nhất: tệp, tải về băm lại, bản kê, rồi mới tới PostgreSQL. Chết ở đâu thì thứ đứng sau cũng
 // chưa có, nên không bao giờ có một bản kê trỏ vào tệp dở.
 //
+// Tệp này sẽ làm bucket quá trần thì trả *fullError, cũng chưa ghi gì ra ngoài. Chỉ biết cỡ thật sau khi đã nén và mã hoá, nên phải làm xong
+// tệp tạm rồi mới hỏi được.
+//
 // s khác nil thì trước hết tìm trên kho đối tượng xem dải này đã được xuất chưa; thấy thì chỉ ghi nhận nó.
 func (a *Archiver) export(ctx context.Context, h *lease.Held, s *shelf, topicID uuid.UUID, partition int32, r offsets.Range) (File, error) {
 	excused, r, err := reconcile.ReadExcused(ctx, a.cfg.DB, topicID, partition, r, maxExcused)
@@ -84,6 +87,13 @@ func (a *Archiver) export(ctx context.Context, h *lease.Held, s *shelf, topicID 
 	}()
 	if err := a.seal(ctx, tmp, &m); err != nil {
 		return File{}, fmt.Errorf("archive partition %d %s: %w", partition, r, err)
+	}
+	manifest, err := encodeManifest(&m)
+	if err != nil {
+		return File{}, err
+	}
+	if err := a.budget.take(m.Bytes + int64(len(manifest)) + versionRoom); err != nil {
+		return File{}, err
 	}
 	if err := a.upload(ctx, key, tmp, &m); err != nil {
 		return File{}, err
@@ -165,12 +175,21 @@ func (a *Archiver) upload(ctx context.Context, key string, tmp *os.File, m *Mani
 	if got != m.SHA256Stored {
 		return fmt.Errorf("object store: %q version %q reads back with a different hash: %w", key, m.VersionID, ErrDamaged)
 	}
-	body, err := json.MarshalIndent(m, "", " ")
+	body, err := encodeManifest(m)
 	if err != nil {
-		return fmt.Errorf("encode manifest: %w", err)
+		return err
 	}
 	_, err = a.cfg.Store.Put(ctx, manifestKey(key), bytes.NewReader(body), int64(len(body)))
 	return err
+}
+
+// encodeManifest viết bản kê đúng như nó nằm trên kho.
+func encodeManifest(m *Manifest) ([]byte, error) {
+	body, err := json.MarshalIndent(m, "", " ")
+	if err != nil {
+		return nil, fmt.Errorf("encode manifest: %w", err)
+	}
+	return body, nil
 }
 
 // ErrDamaged là lỗi khi một tệp của bản lưu đọc về không khớp băm đã ghi.

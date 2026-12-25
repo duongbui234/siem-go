@@ -111,6 +111,8 @@ archive:
   access_key: $events_key
   # Khoá công khai: máy này mã hoá được, không đọc lại được.
   recipient: $recipient
+  # Trần của cả bucket, byte. Chạm trần thì ngừng gửi và báo sự cố; bỏ dấu # để dùng. Phần PostgreSQL là recovery.max_bytes, chỉ để báo.
+  # max_bytes: 9000000000
 YAML
 } >"$dir/siem.yaml.new"
 { cat "$dir/secrets.env"; echo "SIEM_ARCHIVE_SECRET_KEY=$events_secret"; } >"$dir/secrets.env.new"

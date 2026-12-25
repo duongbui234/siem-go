@@ -151,6 +151,9 @@ func printArchive(out io.Writer, s lease.Status, total archive.Totals, behind in
 	}
 	p.printf("Trong bản lưu: %d tệp, %d sự kiện, %.1f MB; còn %d sự kiện đã đối soát chưa xuất\n",
 		total.Files, total.Rows, float64(total.Bytes)/1e6, behind)
+	if rep.MaxBytes > 0 {
+		p.printf("Dung lượng: đã dùng %.1f trên %.0f MB, tính mọi phiên bản trong bucket\n", float64(rep.Stored)/1e6, float64(rep.MaxBytes)/1e6)
+	}
 	for _, h := range rep.Held {
 		note := ""
 		if h.OldTopic {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/s3x"
 	"github.com/duongbui234/siem-go/internal/recovery"
 )
 
@@ -74,15 +75,51 @@ func runBackupRun(ctx context.Context, args, env []string, out, errOut io.Writer
 	defer cancel()
 	pg := recovery.PgBackRest{Container: cfg.Recovery.PostgresContainer, Run: recovery.Exec}
 	b, runErr := pg.Backup(bctx)
+	if runErr == nil {
+		b.MaxStored = cfg.Recovery.MaxBytes
+		if b.Stored, err = measureRepo(ctx, *path, env); err != nil {
+			_, _ = fmt.Fprintf(errOut, "Bản sao lưu tốt, nhưng chưa đo được dung lượng của kho: %v\n", err)
+		}
+	}
 	// WithoutCancel: Ctrl-C hay hết hạn thì "lượt này hỏng" vẫn phải được ghi lại.
 	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer done()
 	if err := errors.Join(runErr, recovery.RecordBackup(rctx, conn, b, runErr)); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Đã sao lưu: %s, %.1f MB trên kho, mất %s. Đang giữ %d bản.\n",
-		b.Label, float64(b.Bytes)/1e6, b.Stop.Sub(b.Start), b.Count)
-	return err
+	p := &printer{w: out}
+	p.printf("Đã sao lưu: %s, %.1f MB trên kho, mất %s. Đang giữ %d bản.\n", b.Label, float64(b.Bytes)/1e6, b.Stop.Sub(b.Start), b.Count)
+	printRepo(p, b)
+	return p.err
+}
+
+// measureRepo cộng dung lượng thật của bucket pgBackRest bằng khoá chỉ đọc của phiếu khôi phục. Chưa khai khoá đó thì là lỗi: người gọi in ra chứ không coi
+// là sao lưu hỏng, vì bản sao lưu vẫn tốt.
+func measureRepo(ctx context.Context, path string, env []string) (int64, error) {
+	kit, err := readKit(path, env)
+	if err != nil {
+		return 0, err
+	}
+	where := kit.Store()
+	where.Bucket = kit.PostgresBucket
+	bucket, err := s3x.New(where)
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, bucketTimeout)
+	defer cancel()
+	return recovery.RepoBytes(ctx, bucket)
+}
+
+// printRepo in dung lượng cả kho của pgBackRest; chưa đo được thì không in gì.
+func printRepo(p *printer, b recovery.Backup) {
+	switch {
+	case b.Stored == 0:
+	case b.MaxStored == 0:
+		p.printf("Dung lượng cả kho: %.1f MB, tính cả WAL và bản cũ bucket còn giữ\n", float64(b.Stored)/1e6)
+	default:
+		p.printf("Dung lượng cả kho: %.1f trên %.0f MB, tính cả WAL và bản cũ bucket còn giữ\n", float64(b.Stored)/1e6, float64(b.MaxStored)/1e6)
+	}
 }
 
 // runBackupStatus in bản sao lưu gần nhất và tình trạng đẩy WAL. Chỉ hỏi PostgreSQL, không hỏi kho đối tượng, nên chạy được từ
@@ -122,6 +159,7 @@ func printBackup(out io.Writer, kit, s lease.Status, w recovery.WAL) error {
 	if b, ok := recovery.ReadBackup(s); ok {
 		p.printf("Sao lưu đầy đủ: %s, xong lúc %s, %s trước, %.1f MB trên kho; đang giữ %d bản\n",
 			b.Label, b.Stop.Format(time.RFC3339), s.Age.Truncate(time.Second), float64(b.Bytes)/1e6, b.Count)
+		printRepo(p, b)
 	} else {
 		p.printf("Sao lưu đầy đủ: chưa có bản nào\n")
 	}

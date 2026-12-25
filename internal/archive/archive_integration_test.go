@@ -137,6 +137,7 @@ type bench struct {
 	bucket     s3x.Config
 	db         string // database ClickHouse
 	state      string // state_dir
+	max        int64  // archive.max_bytes; đổi xong thì restart
 	key        *age.HybridIdentity
 	admin, app *pgxpool.Pool
 	runnerDB   lease.DB     // DB của vòng việc nền, tức của Held.Tx; nil là app
@@ -208,6 +209,7 @@ func (b *bench) withStore(t *testing.T, objects archive.Store) {
 	if b.arc, err = archive.New(archive.Config{
 		Install: testkit.InstallID, Recipient: b.key.Recipient().String(), StateDir: b.state,
 		Replica: b.replica, Store: objects, DB: b.app, Log: slog.New(slog.NewJSONHandler(&b.log, nil)),
+		MaxBytes: b.max,
 	}, b.reg); err != nil {
 		t.Fatalf("New: %v", err)
 	}

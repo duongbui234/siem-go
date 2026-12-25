@@ -79,7 +79,7 @@ type Store interface {
 	Versions(ctx context.Context, prefix string) iter.Seq2[s3x.Version, error]
 }
 
-// Config là những gì một Archiver cần; mọi trường bắt buộc.
+// Config là những gì một Archiver cần; mọi trường bắt buộc, trừ MaxBytes.
 type Config struct {
 	Install   uuid.UUID
 	Recipient string // khoá công khai age1…, dạng thường hay hậu lượng tử
@@ -88,6 +88,8 @@ type Config struct {
 	Store     Store
 	DB        lease.DB // đăng nhập bằng siem_app
 	Log       *slog.Logger
+	// MaxBytes là trần của cả bucket, tính mọi phiên bản; 0 là không đặt trần.
+	MaxBytes int64
 }
 
 // Archiver là việc xuất. Mỗi lúc chỉ một lượt chạy: vòng việc nền giữ quyền cho nó.
@@ -96,6 +98,7 @@ type Archiver struct {
 	dir        string // chỗ của tệp tạm
 	recipients []age.Recipient
 	maxRows    int64
+	budget     budget
 	rows       prometheus.Counter
 	lag        prometheus.Gauge
 
@@ -118,6 +121,7 @@ func New(cfg Config, reg prometheus.Registerer) (*Archiver, error) {
 	}
 	a := &Archiver{
 		cfg: cfg, dir: filepath.Join(cfg.StateDir, "archive"), recipients: recipients, maxRows: maxRows, epoch: noEpoch,
+		budget: budget{store: cfg.Store, max: cfg.MaxBytes},
 		rows: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "siem_archive_exported_rows_total",
 			Help: "Events this process wrote to the archive, each counted once its file was read back and recorded.",
@@ -166,13 +170,18 @@ type Report struct {
 	ExportedTo time.Time `json:"exported_to"`
 	// StuckSince là lúc lượt đầu tiên thấy có dải không xuất được trong khi ExportedTo còn zero. Không có nó thì một bản lưu vướng từ
 	// ngày đầu không có con số nào để gọi là trễ.
-	StuckSince time.Time     `json:"stuck_since,omitzero"`
-	Files      int           `json:"files"` // lượt này đã xuất, cùng hai trường dưới
-	Rows       int64         `json:"rows"`
-	Bytes      int64         `json:"bytes"`
-	Adopted    int           `json:"adopted,omitempty"` // số tệp có sẵn trên kho được ghi nhận lại
-	Held       []Held        `json:"held,omitempty"`    // tối đa shownHeld dải đầu
-	Took       time.Duration `json:"took_ns"`
+	StuckSince time.Time `json:"stuck_since,omitzero"`
+	Files      int       `json:"files"` // lượt này đã xuất, cùng hai trường dưới
+	Rows       int64     `json:"rows"`
+	Bytes      int64     `json:"bytes"`
+	Adopted    int       `json:"adopted,omitempty"` // số tệp có sẵn trên kho được ghi nhận lại
+	Held       []Held    `json:"held,omitempty"`    // tối đa shownHeld dải đầu
+	// Stored là byte của mọi thứ trong bucket sau lượt này, MaxBytes là trần của nó; cả hai là 0 khi không đặt trần.
+	Stored   int64 `json:"stored_bytes,omitempty"`
+	MaxBytes int64 `json:"max_bytes,omitempty"`
+	// Full là lượt này dừng vì tệp kế tiếp sẽ làm bucket quá trần: còn sự kiện đã đối soát chưa có bản sao ngoài máy.
+	Full bool          `json:"full,omitempty"`
+	Took time.Duration `json:"took_ns"`
 }
 
 // Held là một dải chưa xuất vì kho thiếu sự kiện mà đối soát chưa nói được vì sao.
@@ -195,6 +204,9 @@ func ReadReport(s lease.Status) (rep Report, ok bool) {
 //
 // Dải còn thiếu sự kiện mà không rõ lý do thì không xuất: bản lưu thiếu dòng mà trông như đủ thì tệ hơn chưa có. Partition
 // đó chờ đối soát, các partition khác vẫn đi tiếp. Lỗi của kho đối tượng thì dừng cả lượt.
+//
+// Chạm trần dung lượng cũng dừng cả lượt, nhưng là một kết luận chứ không phải lỗi. Không thử partition khác: tệp nhỏ hơn có thể còn lọt, và
+// khi đó phần cuối của bucket đầy những tệp vụn trong khi chỗ thiếu vẫn thiếu.
 func (a *Archiver) run(ctx context.Context, h *lease.Held) (lease.Outcome, error) {
 	started := time.Now()
 	status, err := lease.ReadStatus(ctx, a.cfg.DB, JobName)
@@ -226,14 +238,23 @@ func (a *Archiver) run(ctx context.Context, h *lease.Held) (lease.Outcome, error
 	// kê. Còn lại đều có thể sót: tiến trình vừa khởi động, lượt trước lỗi, sập hay bị ngắt, một bản jobs khác vừa chạy, hay
 	// PostgreSQL vừa quay về quá khứ (số thế hệ cũng quay về). Không dựa vào LastError được: lượt bị ngắt vì tắt không ghi lỗi.
 	var s *shelf
-	if h.Epoch() != a.epoch+1 {
+	trusted := h.Epoch() == a.epoch+1
+	if !trusted {
 		s = newShelf(a.cfg.Store)
+	}
+	if err := a.budget.refresh(ctx, trusted); err != nil {
+		return lease.Outcome{}, err
 	}
 	live, to := reached(parts)
 	rep := Report{ExportedTo: to}
 	var old []Held // của topic đã bị xoá: đứng sau, để không chiếm chỗ của topic đang dùng
 	for _, p := range parts {
 		held, err := a.partition(ctx, h, s, p, &rep)
+		if full, ok := errors.AsType[*fullError](err); ok {
+			a.cfg.Log.WarnContext(ctx, "the archive bucket reached its size limit, exporting nothing more", logging.KeyError, full)
+			rep.Full, rep.ExportedTo = true, last.ExportedTo
+			break
+		}
 		switch {
 		case err != nil:
 			return lease.Outcome{}, err
@@ -246,14 +267,18 @@ func (a *Archiver) run(ctx context.Context, h *lease.Held) (lease.Outcome, error
 			rep.Held = append(rep.Held, *held)
 		}
 	}
-	if len(rep.Held) > 0 && rep.ExportedTo.IsZero() {
+	if (len(rep.Held) > 0 || rep.Full) && rep.ExportedTo.IsZero() {
 		if rep.StuckSince = last.StuckSince; rep.StuckSince.IsZero() {
 			rep.StuckSince = started
 		}
 	}
 	rep.Held = append(rep.Held, old...)
 	rep.Held = rep.Held[:min(len(rep.Held), shownHeld)]
-	a.epoch = h.Epoch()
+	if !rep.Full {
+		// Lượt dừng vì đầy chưa xem hết các partition, nên lượt sau vẫn phải tìm lại trên kho, và đếm lại xem đã có chỗ chưa.
+		a.epoch = h.Epoch()
+	}
+	rep.Stored, rep.MaxBytes = a.budget.used, a.budget.max
 	rep.Took = time.Since(started)
 	return lease.Outcome{Report: rep, Problems: Problems(rep, time.Now())}, nil
 }
@@ -316,22 +341,40 @@ func reached(parts []reconcile.Verified) (live uuid.UUID, to time.Time) {
 //
 // Lệnh nêu trong câu báo phủ hết phần chưa xuất của partition, không chỉ tệp đầu tiên: bật bản lưu trên một bản cài đã chạy lâu
 // thì có thể vướng ở hàng trăm tệp liền nhau.
+//
+// Bucket đầy thì chỉ báo điều đó, vì trễ là hệ quả của nó; sắp đầy thì báo trước, cạnh sự cố trễ nếu có.
 func Problems(rep Report, now time.Time) []lease.Problem {
+	if rep.Full {
+		return []lease.Problem{{Key: "archive-full", Urgent: true, Text: fmt.Sprintf(
+			"bản lưu đã chạm trần: đã dùng %d trên %d MB (archive.max_bytes), nên ngừng gửi. Log mới không có bản sao ngoài máy, và hết hạn giữ log thì kho xoá cả phần chưa gửi",
+			rep.Stored/1e6, rep.MaxBytes/1e6)}}
+	}
+	out := late(rep, now)
+	if rep.MaxBytes > 0 && rep.Stored >= rep.MaxBytes/100*warnPercent {
+		out = append(out, lease.Problem{Key: "archive-nearly-full", Text: fmt.Sprintf(
+			"bản lưu sắp chạm trần: đã dùng %d trên %d MB (archive.max_bytes); tới trần thì ngừng gửi. Bớt nguồn log, hay tăng trần",
+			rep.Stored/1e6, rep.MaxBytes/1e6)})
+	}
+	return out
+}
+
+// late là phần độ trễ của Problems.
+func late(rep Report, now time.Time) []lease.Problem {
 	since := rep.behindSince()
-	late := now.Sub(since)
-	if since.IsZero() || late < lateAfter {
+	age := now.Sub(since)
+	if since.IsZero() || age < lateAfter {
 		return nil
 	}
-	text := fmt.Sprintf("bản lưu trễ %s; hết hạn giữ log thì kho xoá cả phần chưa xuất", late.Truncate(time.Minute))
+	text := fmt.Sprintf("bản lưu trễ %s; hết hạn giữ log thì kho xoá cả phần chưa xuất", age.Truncate(time.Minute))
 	if rep.ExportedTo.IsZero() {
-		text = fmt.Sprintf("bản lưu chưa xuất hết được lần nào, đã vướng %s; hết hạn giữ log thì kho xoá cả phần chưa xuất", late.Truncate(time.Minute))
+		text = fmt.Sprintf("bản lưu chưa xuất hết được lần nào, đã vướng %s; hết hạn giữ log thì kho xoá cả phần chưa xuất", age.Truncate(time.Minute))
 	}
 	if len(rep.Held) > 0 && !rep.Held[0].OldTopic {
 		g := rep.Held[0]
 		text += fmt.Sprintf(". Vướng ở partition %d offset %s: kho thiếu %d sự kiện chưa rõ lý do; chạy siemctl reconcile run -partition %d -from %d -to %d, rồi thêm -mark-lost nếu nó nói Kafka không còn giữ",
 			g.Partition, g.Range, g.Missing, g.Partition, g.From, max(g.To, g.Until))
 	}
-	return []lease.Problem{{Key: "archive-late", Urgent: late >= urgentAfter, Text: text}}
+	return []lease.Problem{{Key: "archive-late", Urgent: age >= urgentAfter, Text: text}}
 }
 
 // sweep tạo chỗ của tệp tạm, 0700, và xoá tệp của lần chết trước. Nội dung của chúng đã mã hoá, nhưng mỗi tệp khoảng 50 MB

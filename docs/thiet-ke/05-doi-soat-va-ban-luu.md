@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (2):** bucket của bản lưu có trần, chạm thì ngừng gửi chứ không vượt; kho PostgreSQL được đo và báo khi gần hết chỗ; bản cài hằng ngày bớt được unit không muốn thu và nhịp log giả lập (ticket 24, mục 3.8, 3.11, 3.14, 5). ddevtk duyệt cùng ngày.
+
 **Thay đổi 26/12/2026:** đã thử Backblaze thật (ticket 15), giữ được bản gốc. Khoá của pgBackRest không cần quyền xoá phiên bản (mục 3.10, 3.14, 11).
 
 **Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5); `Fill` tách phần tính sang `backlog.go`, `Inspector` thêm `Sizes`, `RetentionBytes`, `Oldest`; phần đầu lấy cỡ trung bình của bản ghi vừa ghi khi nó lớn hơn số chia đều; một mẫu không bao giờ nhẹ hơn số byte tự ghi; ngưỡng 70% mở lại dưới 60% (mục 3.6, 5, 7, 9); chưa đọc hết topic lỗi thì chưa đọc bù và chưa gọi gì là `lost`, phần của dải nhờ kiểm mà Kafka không còn giữ là "không kiểm được", câu ghi lý do trừ phần đã có bằng `int8multirange`, và một lượt nhận tối đa 10.000 dải hết hạn mỗi partition (mục 3.4, 5); `*Trimmed` mang cả hai đầu quãng đã mất, và `ReadRange` không tự nhảy qua nó nữa (mục 3.1); báo cáo của việc nền đi vào `job_state` dưới dạng text để chạy được ở chế độ `exec` của pgx (mục 3.2); kiểu một máy: `siem-go` và `siemctl` chạy ở mạng của máy chủ vì `api` chỉ nghe loopback, Kafka có địa chỉ cố định trong mạng Compose và không mở cổng; bí mật vào container bằng tệp dưới `/run/secrets`, đọc qua `SIEM_SECRETS_DIR`, `siem-go` không cầm mật khẩu quản trị; thêm `compose.sh`, `up.sh`, `compose.env`; `siem-go` của kiểu cài khác `lab` từ chối mật khẩu công khai của repo; `make image-vuln` quét hai binary lấy ra từ image (mục 3.8, 5, 9, 10); mức đầy tính cả chỗ cửa nhận đã giữ, thay cho việc hỏi lại trước khi gửi, `normalizer` đọc tối đa 256 KiB mỗi partition một lần, `/readyz` có mục `paused` (mục 3.7); bản cài hằng ngày: ba nguồn thay vì hai, `releases/<phiên bản>` và `current` thay cho chạy thẳng từ cây mã, `ExecStop` dùng `stop` thay `down`, `make single-upgrade` cũng là lệnh đưa lên lần đầu, `loggen` ở image riêng, bật unit bằng đường dẫn đầy đủ của nó, và bộ đệm của Vector ở RAM thay vì 256 MB trên đĩa, vì bộ đệm đĩa làm con trỏ journald chạy trước câu 200 (mục 3.8); bài cắt điện: hai lớp ổ nền, sổ mang nguyên thân đã gửi, phép đối chứng đổi cấu hình Kafka lúc đang chạy, `up.sh` đòi Docker 28 (mục 3.9); xuất: đủ hay chưa xét bằng tập hợp, thêm `clickhouse.http_url`, độ trễ theo giờ đối soát của topic đang dùng, khoá nhận cả hai loại (mục 3.11, 7); tìm bản kê có sẵn khi số thế hệ của quyền chạy không liền, và kiểm bản kê trước khi nhận (mục 3.11); soát thấy cả bản kê mất, và đọc PostgreSQL trước khi liệt kê (mục 3.12); sao lưu: bật bằng tệp `pgbackrest.conf`, lệnh chạy trên máy chủ, canh WAL theo đoạn còn chờ chứ không theo tuổi (mục 3.14); phiếu có thêm vùng, khoá tải về là một khoá chỉ đọc cho cả hai bucket, và `storage.sh` khai chỗ lưu (mục 3.15); khôi phục thử: phần mất của sự kiện lấy từ giờ mọi partition đều đã xuất tới, tắt việc tự xoá dòng quá hạn ở kho tạm, một lượt mỗi lúc bằng khoá advisory, tên chỗ tạm theo mã bản cài (mục 3.16). Sau lượt soát mã cả nửa đầu: `reconcile run -mark-lost`, vì câu ở mục 3.4 và câu ở mục 3.11 nói ngược nhau về dải mà kho và Kafka cùng không còn (mục 3.4, 3.11); bản lưu vướng từ ngày đầu cũng có độ trễ và sự cố, bản kê gửi hai lần không phải là bị đè, `archive verify` thấy tệp bị che (mục 3.11, 3.12); ngày cũ không chiếm hết trần 3 GB (mục 3.16).
@@ -521,9 +523,10 @@ archive:                               # trống endpoint thì không xuất, `a
   # secret_key đi bằng SIEM_ARCHIVE_SECRET_KEY
   recipient: age1…                     # khoá công khai; khoá đọc không bao giờ nằm trong tệp này
   ca_file: …                           # chỉ lab: CA tự ký
+  max_bytes: 9000000000                # trần của cả bucket; trống là không có (mục 3.11)
 ```
 
-Khai một khoá `archive.*` thì phải khai hết, trừ `ca_file`. Khai dở thì `jobs` và `siemctl archive status` thoát mã 2, nêu mọi khoá còn thiếu. Lệnh khác không đòi: `siemctl query` đọc cùng tệp cấu hình mà không phải cầm khoá của bản lưu. Khoá riêng dán nhầm vào `recipient` bị từ chối mà không chép lại.
+Khai một khoá `archive.*` thì phải khai hết, trừ `ca_file` và `max_bytes`. Khai dở thì `jobs` và `siemctl archive status` thoát mã 2, nêu mọi khoá còn thiếu. Lệnh khác không đòi: `siemctl query` đọc cùng tệp cấu hình mà không phải cầm khoá của bản lưu. Khoá riêng dán nhầm vào `recipient` bị từ chối mà không chép lại.
 
 `siemctl archive status` hỏi bucket bằng đúng khoá của `jobs`: mã 0 là dùng được hoặc chưa bật, mã 1 là không dùng được hoặc chưa kiểm được, kèm lý do. Nó chỉ đọc cấu hình, **không thử ghi**: một tệp thử sẽ nằm đó đủ 12 tháng. Khoá thiếu quyền ghi vì vậy chỉ lộ ra ở lần xuất đầu.
 
@@ -555,6 +558,7 @@ partition 3, đã xuất tới 18.380.000, verified_to 18.450.000
                                            thiếu mà không có lý do → bỏ dải này, chờ đối soát
 4. ClickHouse → sha256 → age → sha256 → tệp tạm 0600 trong state_dir/archive
 5. result_rows trong X-ClickHouse-Summary → 70.000, khớp bước 2
+   cỡ tệp + bản kê có quá archive.max_bytes? → quá thì dừng cả lượt, chưa gửi gì
 6. Put                                   → phiên bản 670b97c0…
 7. Get đúng phiên bản đó, băm lại        → khớp sha256_stored
 8. Put bản kê                            → từ đây tệp là "trọn"
@@ -590,6 +594,11 @@ Vì `age` mã hoá ra byte khác nhau mỗi lần, làm lại không bao giờ c
 - **Dải vướng mãi** (kho xoá theo hạn trước khi kịp xuất) thì câu báo sự cố nêu sẵn lệnh `siemctl reconcile run -partition … -from … -to …`, phủ hết phần chưa xuất của partition: Kafka còn giữ thì đối soát ghi lý do, và lượt sau xuất được. Kafka cũng không còn thì phải thêm `-mark-lost`. Bật bản lưu trên một bản cài đã chạy lâu hơn hạn giữ log là gặp ngay ca này, mỗi partition một lệnh.
 - **Chưa từng xuất hết lần nào** thì báo cáo giữ giờ bắt đầu vướng, và độ trễ tính từ giờ đó. Nếu không, bản lưu vướng từ ngày đầu không có con số nào để gọi là trễ, và không ai được báo.
 - **Dải vướng của topic đã bị xoá** hiện ở `archive status` nhưng không làm trễ topic đang dùng: không còn gì để đối soát nó.
+- **Trần của bucket** (`archive.max_bytes`, 0 là không có). Hỏi **trước khi gửi**, vì tệp đã gửi bị khoá 365 ngày, không ai trong hệ xoá được. Tệp kế tiếp sẽ quá trần thì dừng cả lượt, mở sự cố gấp `archive-full`; từ 90% thì báo trước bằng `archive-nearly-full`.
+  - **Đếm thứ đang nằm trên kho,** mọi phiên bản của cả bucket, không đếm `archive_files`: lần gửi đứt giữa chừng để lại một tệp mà PostgreSQL không biết, vẫn bị khoá và vẫn tính tiền. Không đếm được thì không gửi.
+  - Liệt kê cả bucket khi có lý do để ngờ (cùng điều kiện với việc tìm bản kê), khi lần đếm trước đã 24 giờ, và ở mọi lượt trong lúc đang đầy. Còn lại thì cộng dồn những gì chính tiến trình này gửi, tính cả lần gửi hỏng. Một năm là 420.000 tên, nên không liệt kê mỗi lượt.
+  - **Cái mất khi chạm trần:** log mới không còn bản sao ngoài máy, và hết hạn giữ log thì kho xoá cả phần chưa gửi (TD-36). Không tự xoá tệp cũ để lấy chỗ: khoá của `jobs` cố ý không có quyền đó (T-34).
+  - Hai chỗ hở nhỏ: thư viện S3 tự gửi lại một tệp mà kho đã nhận thì bản thừa chỉ được thấy ở lần đếm sau, tối đa 24 giờ; và chỉ một bản `jobs` xuất mỗi lúc. Vì vậy đặt trần thấp hơn mức thật sự không được vượt.
 - **Khoá:** `recipient` nhận cả X25519 (`age1…`) lẫn khoá hậu lượng tử (`age1pq1…`). Bản cài thật dùng khoá hậu lượng tử (ddevtk, 26/12/2026): log chép trộm hôm nay thì sau này cũng khó mở. Khoá đọc trên phiếu dài 77 ký tự, X25519 là 74, nên gõ tay như nhau; phần dài là khoá công khai trong `siem.yaml`, 1.959 ký tự.
 
 ### 3.12 Soát bản lưu và T-34
@@ -658,6 +667,7 @@ PostgreSQL chạy với `archive_mode=on`, `archive_timeout=60`, `archive_comman
 - Việc `wal-check` của `jobs`, mỗi phút: đọc `pg_stat_archiver` (role `siem_app` đọc được). Có đoạn đã đóng mà chưa ra được, và lần đẩy cuối quá 10 phút, là sự cố nhẹ; quá 1 giờ là gấp. "Có đoạn chưa ra" xét bằng số thứ tự đoạn hoặc lần đẩy hỏng gần nhất, không bằng tuổi: database không ai ghi thì lần đẩy cuối già đi mãi mà không có gì sai. Việc này cũng báo khi bản đầy đủ gần nhất quá 49 giờ.
 - **Bản dựng lại** (`deploy/single/verify.compose.yaml`) phải có `max_connections` bằng bản thật trở lên, không thì PostgreSQL dừng giữa lúc phát lại WAL.
 - `siemctl backup status`: bản đầy đủ gần nhất, tuổi của WAL cuối, lần kiểm phiếu cuối. Sao lưu đã chạy mà 49 giờ chưa ra bản nào cũng là sự cố, không chỉ khi bản cũ quá tuổi.
+- **Dung lượng:** `backup run` cộng mọi phiên bản trong bucket này bằng khoá chỉ đọc của phiếu, và `backup status` in ra. Từ 80% của `recovery.max_bytes` là sự cố nhẹ. siem-go không tự chặn phần này: ngừng gửi thì WAL dồn lại tới khi đầy ổ đĩa của PostgreSQL. Đo ngày 26/12/2026: mỗi bản đầy đủ 5 MB, WAL khoảng 3 KB mỗi phút.
 - **Bucket riêng, khoá riêng.** pgBackRest phải tự xoá bản quá hạn nên khoá của nó xoá được theo tên; bucket giữ phiên bản cũ 30 ngày để kẻ cầm khoá đó không xoá được bản trước. Khoá không được có quyền xoá đúng phiên bản (`deleteFiles` ở Backblaze): có thì 30 ngày đó không giữ được gì. Đã thử, pgBackRest bỏ bản quá hạn mà không cần quyền này.
 - Bí mật vào container bằng tệp, không bằng biến môi trường: `docker inspect` in ra biến môi trường.
 
@@ -823,12 +833,14 @@ Không migration ClickHouse nào. Kafka: `retention.ms=-1` cho hai topic chính,
 | Mẫu mỗi partition | 4.096 | Gộp hai mẫu kề | Tính: khoảng 100 KB mỗi partition |
 | Một tệp Parquet | 500.000 offset | Tệp kế | Đo: 49 MB |
 | Tệp tạm | 1 tệp mỗi lúc | | |
+| Bucket của bản lưu | `archive.max_bytes`, mặc định không có; bản cài hằng ngày 9 GB | Ngừng gửi sự kiện, sự cố gấp; báo trước từ 90% | 10 GB miễn phí của Backblaze, chừa 1 GB cho PostgreSQL (ddevtk, 26/12/2026) |
+| Kho của pgBackRest | `recovery.max_bytes`, mặc định không có; bản cài hằng ngày 1 GB | Chỉ báo, từ 80% | Đo 5 MB mỗi ngày, giữ 44 ngày: khoảng nửa GB cả WAL |
 | Một lần gửi lên S3 | 5 GiB; thư viện thử tối đa 10 lần | Lỗi, lượt sau gửi lại | S3; đo: bỏ cuộc sau 3–6 giây khi kho từ chối kết nối, còn kho im lặng thì mỗi phút mới thử một lần |
 | Khôi phục thử | 3 GB Parquet; cần 8 GB trống; 2 giờ | Lấy mẫu; "không chạy"; không đạt | Kế hoạch; 2 giờ là đoán |
 | RAM của kiểu một máy | Kafka 1 GB, ClickHouse 3 GB, PostgreSQL 512 MB, `siem-go` 1 GB | Container bị giết rồi tự bật lại; ClickHouse từ chối câu vượt trần trước | Đo lúc gần như không tải: 416, 224, 37, 9 MB; ở 1.000 EPS trong một phút: 461 (cao nhất 604), 302, 55, 90 MB. `siemctl` cũng có trần 1 GB. Một câu tìm ở đây dùng tối đa khoảng 2,7 GB, không phải 4 GB như ở lab |
 | Máy ảo cắt điện | 4 GB RAM, 4 nhân, 12 GB đĩa | Bài từ chối chạy khi máy còn dưới 5 GB RAM | Đo khi đủ bốn container: 1,3–1,5 GB trong máy ảo, QEMU giữ 2,7–2,8 GB |
 
-Trần là hằng trong mã, chưa phải cấu hình.
+Trần là hằng trong mã, chưa phải cấu hình, trừ hai trần tính bằng tiền: `archive.max_bytes` và `recovery.max_bytes`.
 
 ## 6. Khi lỗi
 
@@ -915,6 +927,7 @@ Cây xanh sau mỗi ticket. Thư viện mới: [`filippo.io/age`](https://pkg.go
 | Kiểu một máy | `scripts/single-check.sh`: dựng, gửi, tìm thấy, dừng, bật lại, rồi `storage.sh`, sao lưu, xuất, in phiếu, khôi phục thử với một SeaweedFS riêng; dự án Compose, cổng và mạng riêng; có job CI riêng. `scripts/single-config-check.sh` trong `make check`: `docker compose config`, cổng so với `plan.md`, image so với lab, bí mật nào vào container nào, `setup.sh` khi `openssl` hỏng hay khi mất khoá; không cần Docker daemon. `TestGuard_SingleNeedsFlush_INV01`; `TestWithSecretFiles_T11`; `TestLoad_PublicSecretsRefused_T11`; `make image-vuln` | 11 |
 | Cắt điện | `TestPowerCut_SingleNode_INV01`, `TestPowerCut_ControlLoses` | 13 |
 | S3 | `TestCheck_RefusesUnlockedBucket_T34`; `TestS3_OriginalSurvives_T34` trên SeaweedFS; `TestS3_UnlockedOriginalDies_T34`; `TestPut_ResendsWholeFile`, `TestPut_LargeFile`, `TestVersions_Incomplete`; `TestErrors_NoKeys_T11`, `TestErrors_UnreadableAnswer_T11`; `TestArchiveStatus_Bucket_T34` | 14; trên Backblaze ở 15 |
+| Trần của bucket | `TestArchive_StopsAtLimit`; `TestArchive_LimitCountsLostUploads`; `TestArchive_LimitUnknownUsage`; `TestBudget_Take`, `TestBudget_Refresh`; `TestBackupProblems_RepoSize`, `TestRepoBytes` | 24 |
 | Xuất | `TestArchive_RoundTrip`; `TestArchive_KillEveryStep_INV12`; `TestArchive_QueryKilledMidway`; `TestArchive_ShortRangeNotExported`; `TestArchive_PostgresRestoredToYesterday`; `TestArchive_TopicRecreatedSameDay`; `TestArchive_CiphertextOnly_T34`; `TestArchive_StuckFromTheStart`; `TestArchive_OldTopicStuck`; `TestReconcile_MarkLost` | 16, 17 |
 | Soát | `TestArchive_FlipOneByte_T34`; `TestArchive_HiddenFileOpensIssue_T34`; `TestArchive_OriginalSurvives_T34`; `TestArchive_ManifestSentTwice` | 18 |
 | Hạn giữ | `TestRetention_ShortenNeedsConfirm_Nano6`; `TestRetention_DailyDrift_Nano6` | 03, 04 |

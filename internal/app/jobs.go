@@ -193,6 +193,7 @@ func (s *jobsService) newArchiver(d Deps, events *storage.Events, pool *pgxpool.
 	arc, err := archive.New(archive.Config{
 		Install: d.Config.Install.UUID(), Recipient: a.Recipient, StateDir: d.Config.StateDir,
 		Replica: archiveReplica{events, storage.NewExporter(http)}, Store: store, DB: pool, Log: d.Logger,
+		MaxBytes: a.MaxBytes,
 	}, d.Metrics)
 	if err != nil {
 		return nil, &UsageError{Err: err}

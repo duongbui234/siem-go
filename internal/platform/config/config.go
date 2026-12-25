@@ -227,7 +227,7 @@ type Jobs struct {
 }
 
 // Archive cấu hình bản lưu ngoài máy: một bucket S3 (LLD 05 mục 3.10). jobs xuất vào đó, siemctl kiểm nó.
-// Để trống cả mục là không dùng; khai một trường thì phải khai hết, trừ CAFile. Bên dùng hỏi Enabled.
+// Để trống cả mục là không dùng; khai một trường thì phải khai hết, trừ CAFile và MaxBytes. Bên dùng hỏi Enabled.
 type Archive struct {
 	// Endpoint là host hoặc host:port của S3, không có scheme: kết nối luôn là TLS.
 	Endpoint string `koanf:"endpoint"`
@@ -245,15 +245,21 @@ type Archive struct {
 	// CAFile là tệp PEM của CA ký chứng chỉ máy chủ, không bắt buộc. Đặt thì chỉ tin CA đó; dành cho lab, nơi
 	// chứng chỉ do CA tự ký cấp.
 	CAFile string `koanf:"ca_file"`
+	// MaxBytes là trần của cả bucket, byte, tính mọi phiên bản và cả tệp gửi dở. Tệp kế tiếp sẽ quá trần thì jobs ngừng gửi và mở sự cố; nó không
+	// xoá gì để lấy chỗ, vì tệp đã gửi bị khoá 365 ngày. 0, là mặc định, thì không có trần.
+	MaxBytes int64 `koanf:"max_bytes"`
 }
 
 // Recovery cho siemctl biết PostgreSQL chạy ở container nào. pgBackRest nằm trong container đó, và siemctl gọi nó qua docker trên
 // máy chủ (LLD 05 mục 3.14).
 //
-// Ba trường sau là thứ đọc được mọi bản lưu. Chúng nằm ở recovery.env của thư mục cài, chỉ siemctl trên máy chủ đọc, và không
+// AccessKey, SecretKey và Identity là thứ đọc được mọi bản lưu. Chúng nằm ở recovery.env của thư mục cài, chỉ siemctl trên máy chủ đọc, và không
 // bao giờ vào container nào (ADR-0044): siem-go chỉ cần khoá công khai.
 type Recovery struct {
 	PostgresContainer string `koanf:"postgres_container"`
+	// MaxBytes là chỗ dành cho kho của pgBackRest, byte, tính cả bản cũ mà bucket còn giữ. Chỉ để báo khi gần hết: ngừng gửi WAL thì WAL dồn lại trên ổ
+	// đĩa của PostgreSQL, tệ hơn là quá trần. 0, là mặc định, thì không báo.
+	MaxBytes int64 `koanf:"max_bytes"`
 	// AccessKey và SecretKey là khoá chỉ đọc vào cả hai bucket.
 	AccessKey logging.Secret `koanf:"access_key"`
 	SecretKey logging.Secret `koanf:"secret_key"`
@@ -295,6 +301,9 @@ func (a Archive) validate() []error {
 	var errs []error
 	if strings.ContainsAny(a.Endpoint, "/@?#") {
 		errs = append(errs, errors.New("archive.endpoint: want host or host:port without a scheme or path, the connection always uses TLS"))
+	}
+	if a.MaxBytes < 0 {
+		errs = append(errs, fmt.Errorf("archive.max_bytes: want 0 (no limit) or more, got %d", a.MaxBytes))
 	}
 	switch {
 	case strings.HasPrefix(a.Recipient, "AGE-SECRET-KEY-"):
@@ -387,11 +396,13 @@ var envKeys = map[string]string{
 	"SIEM_ARCHIVE_SECRET_KEY": "archive.secret_key",
 	"SIEM_ARCHIVE_RECIPIENT":  "archive.recipient",
 	"SIEM_ARCHIVE_CA_FILE":    "archive.ca_file",
+	"SIEM_ARCHIVE_MAX_BYTES":  "archive.max_bytes",
 
 	"SIEM_RECOVERY_POSTGRES_CONTAINER": "recovery.postgres_container",
 	"SIEM_RECOVERY_ACCESS_KEY":         "recovery.access_key",
 	"SIEM_RECOVERY_SECRET_KEY":         "recovery.secret_key",
 	"SIEM_RECOVERY_IDENTITY":           "recovery.identity",
+	"SIEM_RECOVERY_MAX_BYTES":          "recovery.max_bytes",
 }
 
 // listKeys là các khoá kiểu danh sách, trong biến môi trường ngăn bởi dấu phẩy.
@@ -515,6 +526,9 @@ func loopback(host string) bool {
 // errors.Join để người vận hành sửa một lượt. Trường chỉ một target cần thì target tự kiểm ở New.
 func (c Config) validate() error {
 	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.publicSecrets())
+	if c.Recovery.MaxBytes < 0 {
+		errs = append(errs, fmt.Errorf("recovery.max_bytes: want 0 (no warning) or more, got %d", c.Recovery.MaxBytes))
+	}
 	var l slog.Level
 	if err := l.UnmarshalText([]byte(c.Log.Level)); err != nil {
 		errs = append(errs, fmt.Errorf("log.level %q: want debug, info, warn or error", c.Log.Level))
