@@ -2,11 +2,15 @@ package recovery
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // SandboxCA là chỗ mà tệp CA của kho đối tượng được gắn vào trong container tạm (VERIFY_CA_FILE).
@@ -17,8 +21,45 @@ const SandboxCA = "/etc/pgbackrest/ca.crt"
 type Sandbox struct {
 	File    string // đường dẫn verify.compose.yaml
 	Project string // tên dự án; khác tên của bản đang chạy
-	// Run chạy docker, mang sẵn các biến mà tệp Compose đòi: SINGLE_PGBACKREST_CONF, SINGLE_POSTGRES_IMAGE.
+	// Run chạy docker, mang sẵn các biến mà tệp Compose đòi: SINGLE_PGBACKREST_CONF, SINGLE_POSTGRES_IMAGE,
+	// VERIFY_CLICKHOUSE_PASSWORD.
 	Run Command
+	// Password là mật khẩu quản trị của ClickHouse tạm, cùng giá trị với VERIFY_CLICKHOUSE_PASSWORD.
+	Password logging.Secret
+}
+
+// NewPassword sinh mật khẩu cho kho tạm của một lượt.
+func NewPassword() logging.Secret { return logging.Secret(rand.Text()) }
+
+// Free trả số byte trống ở nơi Docker giữ volume. Docker phải chạy trên chính máy này.
+func (s Sandbox) Free(ctx context.Context) (uint64, error) {
+	root, err := s.Run(ctx, "docker", "info", "--format", "{{.DockerRootDir}}")
+	if err != nil {
+		return 0, err
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(strings.TrimSpace(string(root)), &fs); err != nil {
+		return 0, fmt.Errorf("free space of docker: %w", err)
+	}
+	return fs.Bavail * uint64(fs.Bsize), nil //nolint:gosec // G115: cỡ khối luôn dương
+}
+
+// StartClickHouse bật kho sự kiện trống và trả hai địa chỉ của nó trên máy này, native và HTTP. Cổng do Docker chọn.
+func (s Sandbox) StartClickHouse(ctx context.Context) (addr, url string, password logging.Secret, err error) {
+	if _, err := s.compose(ctx, "up", "--detach", "--wait", "--wait-timeout", "180", "clickhouse"); err != nil {
+		return "", "", "", fmt.Errorf("start the temporary clickhouse: %w", err)
+	}
+	// published hỏi cổng trên máy chủ của một cổng trong container.
+	published := func(port string) (string, error) {
+		out, err := s.compose(ctx, "port", "clickhouse", port)
+		return strings.TrimSpace(string(out)), err
+	}
+	addr, errNative := published("9000")
+	http, errHTTP := published("8123")
+	if err := errors.Join(errNative, errHTTP); err != nil {
+		return "", "", "", fmt.Errorf("find the port of the temporary clickhouse: %w", err)
+	}
+	return addr, "http://" + http, s.Password, nil
 }
 
 // compose chạy một lệnh docker compose trong dự án tạm.

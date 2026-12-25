@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"filippo.io/age"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -22,14 +21,10 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/offsets"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
-	"github.com/duongbui234/siem-go/internal/platform/s3x/s3test"
 	"github.com/duongbui234/siem-go/internal/recovery"
 )
 
 const eventsBucket = "siem-go-archive"
-
-// installID là mã bản cài của bài.
-var installID = uuid.MustParse("7a1e4c52-3b9d-4f6a-9c0e-5d2b8f1a6e34")
 
 // plainText là nội dung của "tệp Parquet" trong các bài phiếu: phiếu chỉ cần giải mã được, không cần đọc được nó.
 const plainText = "PAR1 nội dung chỉ người có khoá mới đọc được PAR1"
@@ -73,16 +68,13 @@ func (s *site) export(t *testing.T, key *age.HybridIdentity, replica archive.Rep
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	cfg := s.eventStore("lab-jobs", "lab-only-s3-jobs")
-	if err := s3test.NewOwner(t, cfg).MakeLocked(t.Context()); err != nil {
-		t.Fatalf("tạo bucket sự kiện: %v", err)
-	}
-	store, err := s3x.New(cfg)
+	s.exec(t, "UPDATE siem.job_state SET next_run_at = now()") // lượt trước vừa hẹn lượt kế
+	store, err := s3x.New(s.eventStore("lab-jobs", "lab-only-s3-jobs"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	arc, err := archive.New(archive.Config{
-		Install: installID, Recipient: key.Recipient().String(), StateDir: t.TempDir(),
+		Install: s.install, Recipient: key.Recipient().String(), StateDir: t.TempDir(),
 		Replica: replica, Store: store, DB: pool, Log: slog.New(slog.DiscardHandler),
 	}, prometheus.NewRegistry())
 	if err != nil {
@@ -129,19 +121,19 @@ func newKey(t *testing.T) *age.HybridIdentity {
 // kitOf là phiếu đúng của bản cài này. Khoá tải về là khoá chỉ đọc, không phải khoá của jobs hay của pgBackRest.
 func (s *site) kitOf(key *age.HybridIdentity) recovery.Kit {
 	return recovery.Kit{ //nolint:gosec // G101: khoá công khai của lab
-		Install: installID, Endpoint: s.s3.Endpoint, Region: s.s3.Region, EventsBucket: eventsBucket, PostgresBucket: pgBucket, CAFile: s.s3.CAFile,
+		Install: s.install, Endpoint: s.s3.Endpoint, Region: s.s3.Region, EventsBucket: eventsBucket, PostgresBucket: pgBucket, CAFile: s.s3.CAFile,
 		AccessKey: "lab-recovery", SecretKey: "lab-only-s3-recovery", Identity: logging.Secret(key.String()), CipherPass: cipherPass,
 		Version: "v0.1.0",
 	}
 }
 
-// boxFor dựng chỗ khôi phục thử từ một cấu hình pgBackRest tên project. Trong mạng của bài, kho đối tượng có tên khác.
+// boxFor dựng chỗ khôi phục thử từ một cấu hình pgBackRest tên project.
 func (s *site) boxFor(project string) func(recovery.PgConf) recovery.Sandbox {
 	return func(c recovery.PgConf) recovery.Sandbox {
-		c.Endpoint, c.CAFile = "seaweedfs:8334", recovery.SandboxCA
+		c.CAFile = recovery.SandboxCA
 		return recovery.Sandbox{
 			File: s.sandbox.File, Project: s.project + "-" + project,
-			Run: recovery.ExecEnv("SINGLE_PGBACKREST_CONF="+c.Text(), "VERIFY_CA_FILE="+s.ca, "VERIFY_NETWORK="+s.project+"_default", "VERIFY_NETWORK_EXTERNAL=true"),
+			Run: recovery.ExecEnv("SINGLE_PGBACKREST_CONF="+c.Text(), "VERIFY_CA_FILE="+s.ca, "RECOVERY_NETWORK="+s.project+"_default"),
 		}
 	}
 }

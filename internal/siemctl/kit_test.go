@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/recovery"
 	"github.com/duongbui234/siem-go/internal/siemctl"
 )
 
@@ -146,3 +148,39 @@ func TestKeygen(t *testing.T) {
 
 // errNoPTY là lý do bỏ qua bài cần một terminal thật.
 var errNoPTY = errors.New("máy này không mở được terminal giả")
+
+// TestRestoreVerify_Refuses_T11: thiếu một mục thì `restore verify` dừng trước khi chạm vào Docker hay PostgreSQL, nói đúng thứ thiếu, và
+// không chép lại khoá nào. "Không chạy" có mã thoát riêng.
+func TestRestoreVerify_Refuses_T11(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, drop, set, want string
+	}{
+		{name: "thiếu khoá đọc sự kiện", drop: "SIEM_RECOVERY_IDENTITY", want: "khoá đọc sự kiện"},
+		{name: "thiếu khoá tải về", drop: "SIEM_RECOVERY_SECRET_KEY", want: "SIEM_RECOVERY_SECRET_KEY"},
+		{name: "chưa khai sao lưu PostgreSQL", drop: "SINGLE_PGBACKREST_CONF", want: "bucket PostgreSQL"},
+		{name: "gọi thẳng, không qua thư mục cài", drop: "SINGLE_VERIFY_FILE", want: "SINGLE_VERIFY_FILE"},
+		{name: "khoá đọc sai dạng", drop: "SIEM_RECOVERY_IDENTITY", set: "AGE-SECRET-KEY-1SAIDANG", want: "SIEM_RECOVERY_IDENTITY"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := slices.DeleteFunc(kitEnv(), func(kv string) bool { return strings.HasPrefix(kv, tt.drop+"=") })
+			if tt.set != "" {
+				env = append(env, tt.drop+"="+tt.set)
+			}
+			var out, errOut bytes.Buffer
+			err := siemctl.Run(t.Context(), []string{"restore", "verify"}, env, siemctl.Stdin{}, &out, &errOut)
+			if siemctl.ExitCode(err) != 2 || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("lỗi %v, muốn mã 2 và có %q", err, tt.want)
+			}
+			for _, secret := range []string{kitSecret, kitKey, kitCipher, "SAIDANG"} {
+				if strings.Contains(out.String()+errOut.String()+err.Error(), secret) {
+					t.Errorf("chép lại %s", secret)
+				}
+			}
+		})
+	}
+	if got := siemctl.ExitCode(fmt.Errorf("%w: đĩa đầy", recovery.ErrNotRun)); got != 3 {
+		t.Errorf("không chạy thoát mã %d, muốn 3", got)
+	}
+}

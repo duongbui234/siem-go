@@ -1,4 +1,4 @@
-// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Chín nhóm lệnh:
+// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Mười nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
@@ -9,7 +9,7 @@
 // lượt, `reconcile ack` đóng sự cố mất hẳn (mục 3.3, 3.4). `siemctl archive status` cho biết bản lưu dùng
 // được không và đã tới đâu, `archive verify` tải tệp về băm lại (mục 3.10 tới 3.12). `siemctl backup run`
 // sao lưu PostgreSQL, `backup status` nói bản gần nhất và WAL có ra khỏi máy đều không, `backup kit` in
-// phiếu khôi phục và kiểm nó (mục 3.14, 3.15).
+// phiếu khôi phục và kiểm nó, `siemctl restore verify` dựng lại cả hai kho ở chỗ tạm rồi so (mục 3.14 tới 3.16).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl, hay tệp cùng tên trong SIEM_SECRETS_DIR (config.WithSecretFiles).
 package siemctl
@@ -34,6 +34,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb/pgmigrate"
+	"github.com/duongbui234/siem-go/internal/recovery"
 	"github.com/duongbui234/siem-go/internal/source"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chmigrate"
@@ -65,6 +66,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl backup kit [-config path] [-force]
        siemctl backup kit [-config path] check
        siemctl backup keygen [-classic]
+       siemctl restore verify [-config path] [-last]
        siemctl query [-config path] -from <time> [-to <time>] '<query>'
        siemctl rule validate [dir]
        siemctl rule status`
@@ -89,7 +91,7 @@ func (e *UsageError) Error() string { return e.Err.Error() }
 // Unwrap cho errors.Is và errors.As nhìn vào lỗi bên trong.
 func (e *UsageError) Unwrap() error { return e.Err }
 
-// ExitCode trả mã thoát: 0 khi nil, 2 khi dùng sai, 1 với lỗi khác.
+// ExitCode trả mã thoát: 0 khi nil, 2 khi dùng sai, 3 khi khôi phục thử không chạy được nên chưa kết luận gì, 1 với lỗi khác.
 func ExitCode(err error) int {
 	var u *UsageError
 	switch {
@@ -97,6 +99,8 @@ func ExitCode(err error) int {
 		return 0
 	case errors.As(err, &u):
 		return 2
+	case errors.Is(err, recovery.ErrNotRun):
+		return notRunCode
 	default:
 		return 1
 	}
@@ -128,6 +132,8 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runArchive(ctx, args[1:], env, out, errOut)
 		case "backup":
 			return runBackup(ctx, args[1:], env, in, out, errOut)
+		case "restore":
+			return runRestore(ctx, args[1:], env, out, errOut)
 		case "query":
 			return runQuery(ctx, args[1:], env, out, errOut)
 		case "rule":

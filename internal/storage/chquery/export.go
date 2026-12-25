@@ -149,3 +149,39 @@ func statusError(resp *http.Response) error {
 	}
 	return serverError(int32(code))
 }
+
+// Load nạp một tệp Parquet đọc từ r vào bảng table, và chỉ về khi ClickHouse đã ghi xong. r trả lỗi giữa chừng thì yêu cầu bị cắt và
+// không dòng nào được ghi. Cột mà tệp không có thì lấy giá trị mặc định của bảng: tệp cũ nạp được vào lược đồ mới hơn.
+//
+// Tài khoản phải ghi được vào bảng. Chỉ bài khôi phục thử dùng, trên một kho tạm; đường ghi của sản phẩm là Inserter.
+func (e *Exporter) Load(ctx context.Context, table string, r io.Reader) error {
+	return e.post(ctx, url.Values{"query": {"INSERT INTO " + table + " FORMAT Parquet"}, "input_format_parquet_allow_missing_columns": {"1"}}, r)
+}
+
+// Exec chạy một câu không trả dòng nào. Client.Query không làm được việc này: driver coi một câu trả lời không có cột là mất kết nối.
+func (e *Exporter) Exec(ctx context.Context, sql string) error {
+	return e.post(ctx, url.Values{}, strings.NewReader(sql))
+}
+
+// post gửi body cùng các tham số q tới database đã chọn, và chờ ClickHouse làm xong.
+func (e *Exporter) post(ctx context.Context, q url.Values, body io.Reader) error {
+	q.Set("database", e.cfg.Database)
+	u := *e.base
+	u.Path, u.RawQuery = "/", q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), body)
+	if err != nil {
+		return &Error{class: errclass.Bug, text: "invalid request"}
+	}
+	req.Header.Set("X-ClickHouse-User", e.cfg.Username)
+	req.Header.Set("X-ClickHouse-Key", e.cfg.Password.Reveal())
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return httpError(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return statusError(resp)
+	}
+	_, err = io.Copy(io.Discard, bodyReader{resp.Body})
+	return err
+}

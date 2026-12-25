@@ -1,0 +1,3 @@
+# Chỗ khôi phục thử đúng như bản cài thật dùng, ghép thêm verify-s3.yaml để tới được kho đối tượng của bài.
+include:
+  - path: [../../../deploy/single/verify.compose.yaml, verify-s3.yaml]

@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 25/12/2026 (giai đoạn 2, ticket 21):** Khôi phục thử chạy bằng root trên máy chủ, do systemd gọi, nên `jobs` không cầm quyền Docker (T-34, T-45). Nó dùng khoá chỉ đọc của phiếu, nên không ghi được lên hai bucket. Trong lúc chạy, log đã giải mã nằm trong một volume tạm trên đúng ổ đĩa của bản thật và bị xoá khi xong; kho tạm chỉ mở cổng trên 127.0.0.1 với mật khẩu ngẫu nhiên.
+
 **Thay đổi 25/12/2026 (giai đoạn 2, ticket 20):** T-45 có biện pháp và bài thử thật.
 
 **Thay đổi 25/12/2026 (giai đoạn 2, ticket 19):** T-34 có phần sao lưu PostgreSQL: mã hoá trước khi rời máy, bucket và khoá riêng, phiên bản cũ giữ 30 ngày. Khoá sao lưu nằm trong container PostgreSQL bằng tệp 0400 và ở `pgbackrest.conf` của thư mục cài; không ở `siem-go`, không trên dòng lệnh, không trong `docker inspect`. Lệnh sao lưu cần quyền dùng Docker, nên nó chạy trên máy chủ bằng systemd chứ không trong `jobs`.

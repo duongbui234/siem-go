@@ -51,7 +51,8 @@ func (k Kit) Missing() []string {
 		{"vùng", k.Region},
 		{"bucket sự kiện", k.EventsBucket},
 		{"bucket PostgreSQL", k.PostgresBucket},
-		{"khoá tải về (SIEM_RECOVERY_ACCESS_KEY, SIEM_RECOVERY_SECRET_KEY)", k.AccessKey.Reveal() + k.SecretKey.Reveal()},
+		{"khoá tải về, mã (SIEM_RECOVERY_ACCESS_KEY)", k.AccessKey.Reveal()},
+		{"khoá tải về, bí mật (SIEM_RECOVERY_SECRET_KEY)", k.SecretKey.Reveal()},
 		{"khoá đọc sự kiện (SIEM_RECOVERY_IDENTITY)", k.Identity.Reveal()},
 		{"khoá đọc PostgreSQL (repo1-cipher-pass)", k.CipherPass.Reveal()},
 	} {

@@ -62,17 +62,29 @@ func ReadAudit(s lease.Status) (rep Audit, ok bool) {
 	return rep, true
 }
 
-// audit là một lượt soát: đọc những tệp đã ghi nhận, rồi liệt kê mọi phiên bản trên kho đối tượng và so. Đọc PostgreSQL
-// trước, nên tệp nào trong đó cũng phải có mặt trong danh sách; tệp đang được xuất đúng lúc này thì chưa có trong đó và
-// không bị xét.
-//
-// Nó không tải tệp nào: nội dung của một phiên bản không đổi được, chỉ có thể có thêm phiên bản mới. Kho giữ sai byte thì
-// `siemctl archive verify` và bài khôi phục hằng tuần thấy.
+// audit là một lượt soát. Đọc PostgreSQL trước rồi mới liệt kê kho đối tượng, nên tệp nào trong đó cũng phải có mặt trong danh
+// sách; tệp đang được xuất đúng lúc này thì chưa có trong đó và không bị xét.
 func (a *Archiver) audit(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
 	files, err := Recorded(ctx, a.cfg.DB, time.Now().Add(-auditFor))
 	if err != nil {
 		return lease.Outcome{}, err
 	}
+	rep, err := Compare(ctx, a.cfg.Store, files)
+	if err != nil {
+		return lease.Outcome{}, err
+	}
+	for _, f := range rep.Findings {
+		a.cfg.Log.ErrorContext(ctx, "an archived file is not as it was written", logging.KeyFile, f.Key, logging.KeyReason, f.Why)
+	}
+	return lease.Outcome{Report: rep, Problems: rep.problems()}, nil
+}
+
+// Compare liệt kê mọi phiên bản trên kho đối tượng và so với những tệp đã ghi nhận. Danh sách đứt giữa chừng là lỗi, không phải kết
+// luận.
+//
+// Nó không tải tệp nào: nội dung của một phiên bản không đổi được, chỉ có thể có thêm phiên bản mới. Kho giữ sai byte thì
+// `siemctl archive verify` và bài khôi phục hằng tuần thấy.
+func Compare(ctx context.Context, store Store, files []RecordedFile) (Audit, error) {
 	// state là những gì đã thấy của một tệp đã ghi nhận.
 	type state struct {
 		version        string // phiên bản đã ghi
@@ -87,14 +99,13 @@ func (a *Archiver) audit(ctx context.Context, _ *lease.Held) (lease.Outcome, err
 		if len(rep.Findings) < shownFindings {
 			rep.Findings = append(rep.Findings, Finding{Key: key, Why: why})
 		}
-		a.cfg.Log.ErrorContext(ctx, "an archived file is not as it was written", logging.KeyFile, key, logging.KeyReason, why)
 	}
 
-	lctx, cancel := context.WithTimeout(ctx, auditTimeout)
+	ctx, cancel := context.WithTimeout(ctx, auditTimeout)
 	defer cancel()
-	for versions, err := range byKey(a.cfg.Store.Versions(lctx, Prefix)) {
+	for versions, err := range byKey(store.Versions(ctx, Prefix)) {
 		if err != nil {
-			return lease.Outcome{}, err // danh sách dở mà coi là đủ thì mọi tệp chưa thấy thành "đã mất"
+			return Audit{}, err // danh sách dở mà coi là đủ thì mọi tệp chưa thấy thành "đã mất"
 		}
 		key := versions[0].Key
 		if strings.HasSuffix(key, manifestSuffix) {
@@ -138,7 +149,7 @@ func (a *Archiver) audit(ctx context.Context, _ *lease.Held) (lease.Outcome, err
 			found(f.Key, "bản kê của nó không còn trên kho")
 		}
 	}
-	return lease.Outcome{Report: rep, Problems: rep.problems()}, nil
+	return rep, nil
 }
 
 // problems đổi kết quả soát thành sự cố; cả hai loại đều gấp.

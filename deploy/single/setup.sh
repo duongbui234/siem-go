@@ -8,7 +8,8 @@
 #   secrets.env   mọi mật khẩu và token, ngẫu nhiên, 0600
 #   certs/        CA riêng và chứng chỉ của cửa nhận; ca.key và ingest.key là 0600
 #   compose.env   tên dự án Compose, cổng, dải mạng, và bản cài này có phải bản hằng ngày không
-#   siem-go.service, siem-go-backup.*   chỉ với --hang-ngay: unit systemd của bản cài, và của sao lưu mỗi ngày
+#   siem-go.service, siem-go-backup.*, siem-go-restore-verify.*   chỉ với --hang-ngay: unit systemd của bản cài, của sao lưu mỗi ngày,
+#                    và của khôi phục thử mỗi tuần
 #
 # Chạy lại thì KHÔNG ghi đè tệp nào đang có: mật khẩu mới cho một kho cũ là tự khoá mình ở ngoài. Thiếu tệp
 # nào thì sinh đúng tệp đó; riêng ca.key được phép cất đi chỗ khác, chỉ cần lại khi cấp chứng chỉ. Mỗi tệp
@@ -143,6 +144,6 @@ if ! grep -q '^COMPOSE_PROFILES=' "$dir/compose.env"; then
   echo 'COMPOSE_PROFILES=hang-ngay' >>"$dir/compose.env"
 fi
 # Mọi đường dẫn đi qua current, là bản triển khai đang dùng, nên lên bản mới không phải sửa các tệp này.
-for unit in siem-go.service siem-go-backup.service siem-go-backup.timer; do
+for unit in siem-go.service siem-go-backup.service siem-go-backup.timer siem-go-restore-verify.service siem-go-restore-verify.timer; do
   sed "s|@DIR@|$dir|g" "$repo/deploy/single/$unit" | write_new "$unit" 0644
 done

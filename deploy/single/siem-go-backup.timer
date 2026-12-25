@@ -1,5 +1,7 @@
 # Mỗi ngày một bản đầy đủ. Persistent: máy tắt qua giờ hẹn thì chạy bù ngay khi bật. Bật bằng:
+#   sudo systemctl link @DIR@/siem-go-backup.service
 #   sudo systemctl enable --now @DIR@/siem-go-backup.timer
+# Thiếu dòng link thì timer không chạy: systemd không tự tìm unit đi kèm ở ngoài các thư mục của nó.
 [Unit]
 Description=Sao lưu PostgreSQL của siem-go mỗi ngày
 

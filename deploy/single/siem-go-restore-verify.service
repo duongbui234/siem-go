@@ -1,0 +1,14 @@
+# Khôi phục thử (LLD 05 mục 3.16): dựng lại cả hai kho từ bản lưu ở ngoài máy, vào một chỗ tạm, rồi so với bản kê.
+# siem-go-restore-verify.timer gọi mỗi tuần; gọi tay cũng được:
+#   sudo systemctl start siem-go-restore-verify && journalctl -u siem-go-restore-verify -n 20
+[Unit]
+Description=Khôi phục thử bản sao lưu của siem-go ở @DIR@
+After=siem-go.service docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=@DIR@/siemctl restore verify
+# Lệnh tự đặt hạn 2 giờ rồi dọn chỗ tạm; hai hạn này chỉ để chắc rằng nó được dọn xong.
+TimeoutStartSec=2h30min
+TimeoutStopSec=3min

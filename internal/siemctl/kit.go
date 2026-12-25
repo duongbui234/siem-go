@@ -40,16 +40,9 @@ func runBackupKit(ctx context.Context, args, env []string, in Stdin, out, errOut
 	if flags.NArg() > 0 && !check {
 		return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)}
 	}
-	cfg, err := config.Load(env, *path)
+	kit, err := readKit(*path, env)
 	if err != nil {
-		return &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
-	}
-	bucket, cipher := recovery.ReadPgConf(envVars(env)[envPgConf])
-	kit := recovery.Kit{
-		Install: cfg.Install.UUID(), Endpoint: cfg.Archive.Endpoint, Region: cfg.Archive.Region,
-		EventsBucket: cfg.Archive.Bucket, PostgresBucket: bucket, CAFile: cfg.Archive.CAFile,
-		AccessKey: cfg.Recovery.AccessKey, SecretKey: cfg.Recovery.SecretKey, Identity: cfg.Recovery.Identity, CipherPass: cipher,
-		Version: buildinfo.Version(),
+		return err
 	}
 	if check {
 		return checkKit(ctx, env, kit.Places, in, out, errOut)
@@ -62,6 +55,21 @@ func runBackupKit(ctx context.Context, args, env []string, in Stdin, out, errOut
 		return &UsageError{Err: errors.New("the recovery kit holds every key, so it is only printed to a terminal; use -force if the output really is safe")}
 	}
 	return kit.Print(out, time.Now())
+}
+
+// readKit gom từ thư mục cài mọi thứ cần để khôi phục: cấu hình ở path, các khoá trong env. Thứ chưa khai thì để trống; hỏi Missing.
+func readKit(path string, env []string) (recovery.Kit, error) {
+	cfg, err := config.Load(env, path)
+	if err != nil {
+		return recovery.Kit{}, &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
+	}
+	bucket, cipher := recovery.ReadPgConf(envVars(env)[envPgConf])
+	return recovery.Kit{
+		Install: cfg.Install.UUID(), Endpoint: cfg.Archive.Endpoint, Region: cfg.Archive.Region,
+		EventsBucket: cfg.Archive.Bucket, PostgresBucket: bucket, CAFile: cfg.Archive.CAFile,
+		AccessKey: cfg.Recovery.AccessKey, SecretKey: cfg.Recovery.SecretKey, Identity: cfg.Recovery.Identity, CipherPass: cipher,
+		Version: buildinfo.Version(),
+	}, nil
 }
 
 // checkKit hỏi ba mục bí mật của phiếu, không hiện chữ gõ, rồi chứng minh chúng dùng được. Không dùng khoá nào của máy này. Kết quả
@@ -109,7 +117,7 @@ func checkKit(ctx context.Context, env []string, where recovery.Places, in Stdin
 	cctx, cancel := context.WithTimeout(ctx, kitCheckTimeout)
 	defer cancel()
 	checkErr := recovery.CheckKit(cctx, where, typed, func(c recovery.PgConf) recovery.Sandbox {
-		return kitSandbox(file, c)
+		return sandboxFor(file, "siem-go-kit-check", c)
 	})
 	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), archiveTimeout)
 	defer done()
@@ -120,15 +128,14 @@ func checkKit(ctx context.Context, env []string, where recovery.Places, in Stdin
 	return err
 }
 
-// kitSandbox dựng chỗ chạy pgBackRest bằng khoá vừa gõ. Khoá đi qua môi trường của lệnh docker compose, không qua dòng lệnh. CA của kho
-// đối tượng, chỉ lab và bài thử có, được gắn vào chỗ mà cấu hình trỏ tới.
-func kitSandbox(file string, c recovery.PgConf) recovery.Sandbox {
-	env := []string{}
+// sandboxFor dựng chỗ khôi phục thử tên project, pgBackRest trong đó chạy với cấu hình c. Khoá, và các biến env thêm vào, đi qua môi
+// trường của lệnh docker compose, không qua dòng lệnh. CA của kho đối tượng, chỉ lab và bài thử có, được gắn vào chỗ mà cấu hình trỏ tới.
+func sandboxFor(file, project string, c recovery.PgConf, env ...string) recovery.Sandbox {
 	if c.CAFile != "" {
 		env = append(env, "VERIFY_CA_FILE="+c.CAFile)
 		c.CAFile = recovery.SandboxCA
 	}
-	return recovery.Sandbox{File: file, Project: "siem-go-kit-check", Run: recovery.ExecEnv(append(env, envPgConf+"="+c.Text())...)}
+	return recovery.Sandbox{File: file, Project: project, Run: recovery.ExecEnv(append(env, envPgConf+"="+c.Text())...)}
 }
 
 // runBackupKeygen chạy `siemctl backup keygen`: sinh cặp khoá của bản lưu cho một bản cài mới và in ra hai dòng TÊN=giá trị. Chỉ

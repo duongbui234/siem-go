@@ -1,15 +1,20 @@
 package archive
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"filippo.io/age"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
 )
@@ -47,6 +52,10 @@ func Open(ctx context.Context, store Store, f File, key age.Identity, w io.Write
 		return fmt.Errorf("%s: %w: %w", f.Key, ErrDamaged, err)
 	}
 	if _, err := io.Copy(io.MultiWriter(w, plain), parquet); err != nil {
+		// age dừng ở khối sai đầu tiên, trước khi băm nói được gì. Đọc nốt để biết là tệp hỏng, hay chỉ là mạng đứt hay w không nhận nữa.
+		if _, rest := io.Copy(io.Discard, sealed); rest == nil && Digest(stored.Sum(nil)) != f.SHA256Stored {
+			return fmt.Errorf("%s: %w: %w", f.Key, ErrDamaged, err)
+		}
 		return fmt.Errorf("%s: decrypt: %w", f.Key, err)
 	}
 	// age đã đọc hết phần của nó; còn byte nào phía sau thì tệp dài hơn thứ ta đã gửi, và băm phải thấy cả phần đó.
@@ -88,6 +97,47 @@ func Latest(ctx context.Context, store Store, now time.Time) (f File, ok bool, e
 	}
 	return File{}, false, nil
 }
+
+// Day đọc mọi bản kê của một ngày UTC, mỗi tên lấy phiên bản đầu tiên, vài bản cùng lúc: một ngày có khoảng 600 tên, và mỗi lần hỏi một
+// kho thuê mất khoảng 100 ms. Kết quả xếp theo topic, partition rồi offset. Không bản kê nào bị bỏ qua: đọc không được là lỗi.
+func Day(ctx context.Context, store Store, day time.Time) ([]File, error) {
+	s := newShelf(store)
+	names, err := s.day(ctx, day.UTC().Format(time.DateOnly))
+	if err != nil {
+		return nil, err
+	}
+	var (
+		mu  sync.Mutex // bảo vệ out
+		out = make([]File, 0, len(names))
+	)
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(readAtOnce)
+	for _, v := range names {
+		g.Go(func() error {
+			f, err := s.file(ctx, v)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			out = append(out, f)
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b File) int {
+		return cmp.Or(bytes.Compare(a.TopicID[:], b.TopicID[:]), cmp.Compare(a.Partition, b.Partition), cmp.Compare(a.From, b.From))
+	})
+	return out, nil
+}
+
+// readAtOnce là số bản kê đọc cùng lúc.
+const readAtOnce = 8
+
+// DayOf đọc ngày trong tên một tệp của bản lưu; zero khi tên không đúng dạng.
+func DayOf(key string) time.Time { return dayOf(key) }
 
 // file đọc đúng phiên bản v của một bản kê. Không đọc được là ErrDamaged: khôi phục mà lặng lẽ bỏ qua nó thì mất một dải mà không
 // ai biết.

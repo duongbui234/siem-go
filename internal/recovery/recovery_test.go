@@ -49,21 +49,26 @@ type site struct {
 	sandbox recovery.Sandbox
 	dsn     string
 	db      *pgx.Conn
+	install uuid.UUID
 	s3      s3x.Config // khoá của pgBackRest
 	conf    string     // secret.conf của pgBackRest
 	ca      string     // tệp CA mà uid khác cũng đọc được
+	// Hai cổng của kho sự kiện sống; chỉ có gì nghe ở đó sau withEvents.
+	chNative, chHTTP string
 }
 
-// newSite dựng hai container, tạo bucket giữ phiên bản, áp lược đồ PostgreSQL. Dọn hết khi bài xong, kể cả khi hỏng.
+// newSite dựng hai container, tạo hai bucket đúng như bản cài thật đòi, áp lược đồ PostgreSQL. Dọn hết khi bài xong, kể cả khi hỏng.
 func newSite(t *testing.T) *site {
 	t.Helper()
 	if _, err := os.Stat(abs(t, "deploy/lab/certs/s3.key")); err != nil {
 		t.Fatalf("KHÔNG CHẠY: %v; chạy `scripts/lab-certs.sh --no-hint`", err)
 	}
-	s := &site{project: "siem-go-recovery-" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")}
-	s3Port, pgPort := freePort(t), freePort(t)
+	s := &site{install: uuid.New()}
+	s.project = "siem-go-recovery-" + s.install.String()[:8]
+	s3Port, pgPort, chNative, chHTTP := strconv.Itoa(freePort(t)), strconv.Itoa(freePort(t)), strconv.Itoa(freePort(t)), strconv.Itoa(freePort(t))
+	s.chNative, s.chHTTP = "127.0.0.1:"+chNative, "http://127.0.0.1:"+chHTTP
 	s.s3 = s3x.Config{ //nolint:gosec // G101: khoá công khai của lab
-		Endpoint: "localhost:" + strconv.Itoa(s3Port), Region: "lab", Bucket: pgBucket,
+		Endpoint: "localhost:" + s3Port, Region: "lab", Bucket: pgBucket,
 		AccessKey: "lab-pgbackrest", SecretKey: "lab-only-s3-pgbackrest",
 		CAFile: abs(t, "deploy/lab/certs/ca.crt"),
 	}
@@ -90,35 +95,39 @@ func newSite(t *testing.T) *site {
 	s.ca = ca
 	s.docker = recovery.ExecEnv(
 		"RECOVERY_CA_FILE="+ca,
-		"RECOVERY_PROJECT="+s.project, "RECOVERY_S3_PORT="+strconv.Itoa(s3Port), "RECOVERY_POSTGRES_PORT="+strconv.Itoa(pgPort),
-		"SINGLE_POSTGRES_PASSWORD="+adminPassword, "SINGLE_PGBACKREST_CONF="+s.conf,
+		"RECOVERY_PROJECT="+s.project, "RECOVERY_S3_PORT="+s3Port, "RECOVERY_POSTGRES_PORT="+pgPort,
+		"RECOVERY_CLICKHOUSE_PORT="+chNative, "RECOVERY_CLICKHOUSE_HTTP_PORT="+chHTTP,
+		"SINGLE_POSTGRES_PASSWORD="+adminPassword, "SIEM_CLICKHOUSE_ADMIN_PASSWORD="+adminPassword, "SINGLE_PGBACKREST_CONF="+s.conf,
 	)
 	t.Cleanup(func() {
 		if t.Failed() {
-			out, _ := s.compose(context.Background(), "logs", "--tail", "15", "--no-color", "postgres")
-			t.Logf("log của PostgreSQL:\n%s", out)
+			out, _ := s.compose(context.Background(), "logs", "--tail", "15", "--no-color", "postgres", "clickhouse")
+			t.Logf("log của hai kho:\n%s", out)
 		}
 		if _, err := s.compose(context.Background(), "down", "--volumes", "--timeout", "2"); err != nil {
 			t.Logf("dọn %s: %v", s.project, err)
 		}
 	})
-	s.must(t, "up", "--detach", "--wait", "--wait-timeout", "120")
+	s.must(t, "up", "--detach", "--wait", "--wait-timeout", "120", "postgres", "seaweedfs")
 	if err := s3test.NewOwner(t, s.s3).MakeBucket(t.Context(), true); err != nil {
 		t.Fatalf("tạo bucket: %v", err)
 	}
+	if err := s3test.NewOwner(t, s.eventStore("", "")).MakeLocked(t.Context()); err != nil {
+		t.Fatalf("tạo bucket sự kiện: %v", err)
+	}
 
 	s.pg = recovery.PgBackRest{Container: s.project + "-postgres-1", Run: recovery.Exec}
-	s.sandbox = recovery.Sandbox{
-		File: abs(t, "deploy/single/verify.compose.yaml"), Project: s.project + "-verify",
-		// Nhà cho thuê thật thì ai cũng tới được; SeaweedFS của bài thì chỉ mạng của bài mới tới.
-		Run: recovery.ExecEnv("SINGLE_PGBACKREST_CONF="+s.conf, "VERIFY_CA_FILE="+ca, "VERIFY_NETWORK="+s.project+"_default", "VERIFY_NETWORK_EXTERNAL=true"),
+	s.sandbox = recovery.Sandbox{ //nolint:gosec // G101: mật khẩu của container tạm
+		File: abs(t, "internal/recovery/testdata/verify.yaml"), Project: s.project + "-verify", Password: adminPassword,
+		Run: recovery.ExecEnv("SINGLE_PGBACKREST_CONF="+s.conf, "VERIFY_CA_FILE="+ca, "RECOVERY_NETWORK="+s.project+"_default",
+			"VERIFY_CLICKHOUSE_PASSWORD="+adminPassword),
 	}
 	t.Cleanup(func() {
 		if err := s.sandbox.Clean(context.Background()); err != nil {
 			t.Log(err)
 		}
 	})
-	s.dsn = fmt.Sprintf("postgres://siem_admin:%s@127.0.0.1:%d/siem?sslmode=disable", adminPassword, pgPort)
+	s.dsn = fmt.Sprintf("postgres://siem_admin:%s@127.0.0.1:%s/siem?sslmode=disable", adminPassword, pgPort)
 	passwords := map[string]logging.Secret{}
 	for _, r := range pgmigrate.ServiceRoles {
 		passwords[r] = "x"
@@ -127,6 +136,7 @@ func newSite(t *testing.T) *site {
 		t.Fatalf("áp lược đồ: %v", err)
 	}
 	s.connect(t)
+	s.exec(t, "INSERT INTO siem.install (install_id, profile) VALUES ($1, 'single')", s.install.String())
 	return s
 }
 

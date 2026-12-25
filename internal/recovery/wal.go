@@ -85,12 +85,19 @@ func WALJob(db lease.DB, log *slog.Logger) lease.Job {
 			for range problems {
 				log.WarnContext(ctx, "postgres wal is not leaving this machine", logging.KeyDuration, w.Age)
 			}
-			// Bản đầy đủ do systemd gọi. Nó thôi chạy thì không ai nói gì, nên việc này nhìn hộ.
-			s, err := lease.ReadStatus(ctx, db, BackupJobName)
-			if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
-				return lease.Outcome{}, err
+			// Hai việc này do systemd gọi. Chúng thôi chạy thì không ai nói gì, nên việc canh WAL nhìn hộ. Chưa chạy lần nào thì có
+			// thể người vận hành chưa bật.
+			for job, check := range map[string]func(lease.Status) []lease.Problem{BackupJobName: BackupProblems, VerifyJobName: VerifyProblems} {
+				s, err := lease.ReadStatus(ctx, db, job)
+				if errors.Is(err, lease.ErrUnknownJob) {
+					continue
+				}
+				if err != nil {
+					return lease.Outcome{}, err
+				}
+				problems = append(problems, check(s)...)
 			}
-			return lease.Outcome{Problems: append(problems, BackupProblems(s)...)}, nil
+			return lease.Outcome{Problems: problems}, nil
 		},
 	}
 }

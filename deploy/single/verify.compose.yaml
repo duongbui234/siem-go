@@ -1,8 +1,8 @@
 # Chỗ khôi phục thử: hai kho trống dựng lại từ bản lưu và bản sao lưu ở ngoài máy, chạy cạnh bản thật rồi bị xoá (LLD 05
 # mục 3.16). Chỉ `siemctl restore verify` và bài thử dùng tệp này.
 #
-# Không đụng được bản đang chạy: tên dự án, mạng, volume đều riêng, không cổng nào mở ra máy chủ, và không service nào cầm mật
-# khẩu của bản thật.
+# Không đụng được bản đang chạy: tên dự án, mạng, volume đều riêng, cổng do Docker chọn, và không service nào cầm mật khẩu của
+# bản thật.
 name: ${VERIFY_PROJECT:-siem-go-verify}
 
 x-postgres: &postgres
@@ -42,14 +42,34 @@ services:
       timeout: 5s
       retries: 300
 
+  # Lược đồ do siemctl áp bằng đúng migration của sản phẩm. Cổng ngẫu nhiên trên 127.0.0.1, để không bao giờ trùng bản đang chạy;
+  # mật khẩu ngẫu nhiên cho mỗi lượt.
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.62.8-alpine@sha256:ac676ad1e567aa1a925850ded53ee614052560cbcde772229b36439d98b1da81
+    restart: "no"
+    ports: ["127.0.0.1::8123", "127.0.0.1::9000"]
+    environment:
+      CLICKHOUSE_USER: siem_admin
+      CLICKHOUSE_PASSWORD_FILE: /run/secrets/password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    secrets: [{source: clickhouse_password, target: password, mode: 0400}]
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ../clickhouse/config.d/siem.xml:/etc/clickhouse-server/config.d/siem.xml:ro
+    logging: {driver: local, options: {max-size: 10m, max-file: "2"}}
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
 volumes:
   postgres:
-
-networks:
-  # Mạng riêng của dự án. Bài thử chỉ sang mạng của nó, vì kho đối tượng của bài nằm ở đó.
-  default:
-    name: ${VERIFY_NETWORK:-siem-go-verify}
-    external: ${VERIFY_NETWORK_EXTERNAL:-false}
+  clickhouse:
 
 secrets:
   pgbackrest: {environment: SINGLE_PGBACKREST_CONF}
+  clickhouse_password: {environment: VERIFY_CLICKHOUSE_PASSWORD}

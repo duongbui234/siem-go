@@ -16,14 +16,22 @@ services:
       - -carchive_timeout=2
       - -carchive_command=pgbackrest --stanza=siem archive-push %p
 
+  # Kho sự kiện sống. Chỉ bài khôi phục thử nào cần sự kiện thật mới bật nó.
+  clickhouse:
+    extends: {file: ../../../deploy/single/compose.yaml, service: clickhouse}
+    restart: "no"
+    ports: !override ["127.0.0.1:${RECOVERY_CLICKHOUSE_HTTP_PORT:?}:8123", "127.0.0.1:${RECOVERY_CLICKHOUSE_PORT:?}:9000"]
+
   seaweedfs:
     extends: {file: ../../../deploy/lab/compose.yaml, service: seaweedfs}
     ports: !override ["127.0.0.1:${RECOVERY_S3_PORT:?}:8334"]
 
 volumes:
   postgres:
+  clickhouse:
   seaweedfs:
 
 secrets:
   postgres_admin_password: {environment: SINGLE_POSTGRES_PASSWORD}
+  clickhouse_admin_password: {environment: SIEM_CLICKHOUSE_ADMIN_PASSWORD}
   pgbackrest: {environment: SINGLE_PGBACKREST_CONF}

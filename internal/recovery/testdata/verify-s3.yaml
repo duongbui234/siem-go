@@ -1,0 +1,9 @@
+# Ghép lên deploy/single/verify.compose.yaml; xem verify.yaml. Nhà cho thuê thật thì từ đâu cũng tới được bằng một tên. SeaweedFS của
+# bài thì có hai tên: "localhost:cổng" từ máy chủ, và "seaweedfs:8334" từ trong mạng của bài. Biến môi trường của pgBackRest thắng tệp
+# cấu hình của nó.
+services:
+  pgbackrest: {environment: {PGBACKREST_REPO1_S3_ENDPOINT: "seaweedfs:8334"}}
+  postgres: {environment: {PGBACKREST_REPO1_S3_ENDPOINT: "seaweedfs:8334"}}
+
+networks:
+  default: {name: "${RECOVERY_NETWORK:?}", external: true}

@@ -145,7 +145,24 @@ unit=$(sed -n 's/^TimeoutStopSec=//p' "$work/ngay/siem-go.service")
 [ "$unit" -gt "$total" ] && ok "systemd chờ $unit giây, Compose cần nhiều nhất $total" || bad "TimeoutStopSec" "$unit giây, Compose cần tới $total"
 grep -q '^RemainAfterExit=yes$' "$work/ngay/siem-go.service" && ok "unit còn active sau khi compose up thoát" \
   || bad "RemainAfterExit" "thiếu thì systemd chạy ExecStop ngay sau khi lên"
-if grep -q '@DIR@' "$work/ngay/siem-go.service"; then bad "siem-go.service" "còn chỗ chưa điền"; else ok "siem-go.service đã điền thư mục cài"; fi
+units=0
+for u in deploy/single/*.service deploy/single/*.timer; do
+  made=$work/ngay/$(basename "$u")
+  if [ -e "$made" ] && ! grep -q '@DIR@' "$made"; then units=$((units + 1)); else bad "$(basename "$u")" "setup.sh không sinh ra, hay còn chỗ chưa điền"; fi
+done
+[ "$units" -ge 5 ] && ok "$units unit systemd đã điền thư mục cài" || bad "unit systemd" "chỉ có $units"
+
+# --- Khôi phục thử ---
+# Chỗ tạm chạy cạnh bản thật: không được trùng cổng, không được đẩy WAL, và phải dùng đúng image của bản thật.
+SINGLE_PGBACKREST_CONF=x VERIFY_CLICKHOUSE_PASSWORD=khoa-thu-tam \
+  docker compose -f deploy/single/verify.compose.yaml --project-name siem-go-verify-thu --profile '*' config --format json >"$work/verify.json"
+v() { jq -r "$1" "$work/verify.json"; }
+[ -z "$(v '.services[].ports // [] | .[] | select(.host_ip != "127.0.0.1" or .published != null) | .target')" ] \
+  && ok "chỗ khôi phục thử chỉ mở cổng ngẫu nhiên trên 127.0.0.1" || bad "cổng của chỗ khôi phục thử" "cố định, hay mở ra ngoài"
+[ "$(archiving "$work/verify.json")" = off ] && ok "PostgreSQL dựng lại có archive_mode=off" || bad "verify.compose.yaml" "PostgreSQL dựng lại đẩy WAL vào kho của bản thật"
+[ "$(v .services.clickhouse.image)" = "$(q .services.clickhouse.image)" ] && ok "chỗ khôi phục thử cùng image ClickHouse với bản thật" \
+  || bad "image của verify.compose.yaml" "$(v .services.clickhouse.image)"
+if grep -q khoa-thu-tam "$work/verify.json"; then bad "mật khẩu kho tạm" "hiện trong cấu hình đã ghép"; else ok "mật khẩu kho tạm không hiện trong cấu hình đã ghép"; fi
 
 inside=$(mktemp -u "$root/single-config-check.XXXXXX") # chỉ là một cái tên chưa ai dùng, không tạo gì
 if deploy/single/setup.sh "$inside" >/dev/null 2>&1 || [ -e "$inside" ]; then
