@@ -117,6 +117,7 @@ ok "đưa lên lần đầu sau $((SECONDS - start)) giây"
 [ "$(stat -c %a "$dir/tokens.env")" = 600 ] && ok "tokens.env là 0600" || bad "tokens.env" "quyền sai"
 leaked=$(while IFS='=' read -r name value; do docker inspect $(compose ps --quiet) | grep -qF -- "$value" && echo "$name"; done <"$dir/tokens.env" || true)
 [ -z "$leaked" ] && ok "token không có trong docker inspect" || bad "token trong docker inspect" "$leaked"
+grep -q '^SINGLE_SMOKE_TOKEN=sgo_' "$dir/tokens.env" && ok "sự kiện thử bật từ lần đầu" || bad "tokens.env" "không có token của smoke"
 
 # --- journald thật tới kho -------------------------------------------------------
 write 1 50

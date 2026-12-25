@@ -261,6 +261,7 @@ linters:
               desc: "monitor chỉ biết quyền chạy và platform; app đưa phần còn lại vào"
           allow:
             - github.com/duongbui234/siem-go/internal/monitor
+            - github.com/duongbui234/siem-go/internal/ids # tự tính event_id của sự kiện thử
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
@@ -365,7 +366,7 @@ linters:
         linters: [forbidigo]
         text: "kgo\\.NewClient"
       # Những chỗ nói HTTP với đích do cấu hình của máy khai, không phải Internet; và mã chỉ dành cho test.
-      - path: (^|/)internal/(platform/egress/|storage/chquery/http\.go|loggen/|platform/testkit/|platform/s3x/s3test/)|_test\.go$
+      - path: (^|/)internal/(platform/egress/|monitor/door\.go|storage/chquery/http\.go|loggen/|platform/testkit/|platform/s3x/s3test/)|_test\.go$
         linters: [forbidigo]
         text: "platform/egress"
 

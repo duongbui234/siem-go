@@ -70,6 +70,17 @@ if [ -n "$daily" ]; then
   daily_source laptop-ssh sshd SINGLE_LAPTOP_SSH_TOKEN
   daily_source gia-lap sshd SINGLE_LOGGEN_TOKEN
 fi
+# count_sources: in số nguồn đang có.
+count_sources() { compose --progress quiet run --rm -T siemctl source list | tail -n +2 | wc -l; }
+sources=$(count_sources)
+# Nguồn smoke và token của nó, cho sự kiện thử mỗi 10 giây (LLD 06 mục 3.3). Chưa có nguồn nào thì chưa tạo: bảng nguồn rỗng là dấu hiệu
+# nối nhầm database (T-33), và nguồn này sẽ che nó. Muốn tắt sự kiện thử thì để dòng SINGLE_SMOKE_TOKEN= trống trong tokens.env.
+if [ "$sources" -gt 0 ] && ! grep -qs '^SINGLE_SMOKE_TOKEN=' "$dir/tokens.env"; then
+  token=$(compose --progress quiet run --rm -T siemctl smoke setup 2>/dev/null)
+  [ -n "$token" ] || { echo "up: siemctl smoke setup không in ra token" >&2; exit 1; }
+  (umask 077 && printf 'SINGLE_SMOKE_TOKEN=%s\n' "$token" >>"$dir/tokens.env")
+  echo "up: đã bật sự kiện thử mỗi 10 giây; xem bằng: $dir/siemctl smoke status"
+fi
 # --force-recreate: đổi siem.yaml hay secrets.env thì Compose không thấy gì khác, nên để yên container cũ
 # với cấu hình cũ.
 compose up -d --force-recreate --no-deps siem-go
@@ -94,7 +105,6 @@ wait_for /healthz 60
 
 # Bản cài mới chưa có nguồn nào, và siem-go cố ý không sẵn sàng khi bảng nguồn rỗng (T-33): rỗng cũng là
 # dấu hiệu nối nhầm database. Đứng chờ ở đây thì chờ mãi, nên nói việc phải làm tiếp.
-sources=$(compose --progress quiet run --rm -T siemctl source list | tail -n +2 | wc -l)
 if [ "$sources" -eq 0 ]; then
   cat <<NEXT
 up: siem-go đang chạy, nhưng chưa có nguồn log nào nên http://$admin/readyz còn 503. Tạo nguồn đầu tiên:
@@ -113,6 +123,7 @@ echo "up: siem-go sẵn sàng"
 # hết và BỎ lô đó. Hỏi bằng thân rỗng: 400 nghĩa là đã nhận ra token, và không có gì được ghi.
 ingest=$(sed -nE 's/^  http_addr: ([0-9.]+:[0-9]+)$/\1/p' "$dir/siem.yaml" | head -n1)
 while IFS='=' read -r _ token; do
+  [ -n "$token" ] || continue
   code=
   for _ in $(seq 30); do
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$dir/certs/ca.crt" \

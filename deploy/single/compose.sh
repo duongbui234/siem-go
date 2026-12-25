@@ -36,6 +36,8 @@ export SINGLE_INGEST_KEY
 if ! grep -q '^SIEM_ARCHIVE_SECRET_KEY=' "$dir/secrets.env"; then export SIEM_ARCHIVE_SECRET_KEY=; fi
 # Bản cài sinh trước ngày 26/12/2026 chưa có khoá này; install-key.sh thêm nó lúc lên bản mới.
 if ! grep -q '^SIEM_INSTALL_KEY=' "$dir/secrets.env"; then export SIEM_INSTALL_KEY=; fi
+# up.sh tạo token của sự kiện thử khi bản cài đã có nguồn đầu tiên.
+if ! grep -qs '^SINGLE_SMOKE_TOKEN=' "$dir/tokens.env"; then export SINGLE_SMOKE_TOKEN=; fi
 SINGLE_PGBACKREST_CONF='' SINGLE_ARCHIVE_MODE=off SINGLE_BACKUP_REV=off
 if [ -r "$dir/pgbackrest.conf" ]; then
   SINGLE_PGBACKREST_CONF=$(cat "$dir/pgbackrest.conf")

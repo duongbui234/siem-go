@@ -118,6 +118,7 @@ T-27 là lỗi có thật trong `internal/ids` hiện tại: tên đăng nhập 
 
 - Ai đọc được bộ nhớ hay biến môi trường của tiến trình thì có token API và mật khẩu kho.
 - Người cầm token của một nguồn có thể bịa log cho nguồn đó. Hệ thống chỉ bảo đảm họ không bịa được cho nguồn khác.
+- Tiến trình `jobs` cầm token của nguồn `smoke` để gửi sự kiện thử. Ai lấy được token đó thì bịa được sự kiện cho riêng nguồn `smoke`, không làm siem-go tưởng mình khoẻ được: `jobs` chỉ đếm sự kiện mang mã mà chính nó vừa sinh.
 - Token đã thu hồi còn bịa được log cho đúng nguồn của nó trong khoảng trễ của bản chụp. Đổi lại, PostgreSQL chết không làm mất log của mọi nguồn khác.
 - Syslog UDP và TCP không mã hoá: nghe lén và giả địa chỉ được. Dùng khi thiết bị không có lựa chọn khác.
 - Người bật một danh sách IP xấu là tin bên phát hành danh sách đó. Một IP bị thêm oan vẫn ra cảnh báo; cảnh báo ghi rõ nó đến từ danh sách nào.

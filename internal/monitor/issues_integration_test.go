@@ -82,7 +82,13 @@ func (b *bench) pass(t *testing.T) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, done, once := m.Job(), make(chan error, 1), false
+	return b.once(t, m.Job())
+}
+
+// once chạy đúng một lượt của job trong một vòng việc nền thật, rồi trả lỗi của lượt đó. Lượt sau chờ tới khi vòng tắt, nên kết quả của lượt đầu đã nằm trong job_state.
+func (b *bench) once(t *testing.T, job lease.Job) error {
+	t.Helper()
+	done, once := make(chan error, 1), false
 	run := job.Run
 	job.Run = func(ctx context.Context, h *lease.Held) (lease.Outcome, error) {
 		if once {
@@ -105,7 +111,7 @@ func (b *bench) pass(t *testing.T) error {
 	select {
 	case err = <-done:
 	case <-ctx.Done():
-		t.Fatal("lượt issues không xong trong 30 giây")
+		t.Fatalf("lượt %s không xong trong 30 giây", job.Name)
 	}
 	cancel()
 	if err := <-stopped; err != nil {

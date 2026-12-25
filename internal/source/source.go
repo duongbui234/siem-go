@@ -92,9 +92,29 @@ func NewStore(db DB, parsers []string) *Store {
 	return &Store{db: db, parsers: slices.Clone(parsers)}
 }
 
+// Smoke là nguồn dành riêng cho sự kiện thử của chính siem-go (LLD 06 mục 3.3).
+const Smoke = "smoke"
+
 // CreateSource tạo một nguồn; CreatedAt do PostgreSQL điền, giá trị người gọi đưa bị bỏ qua. Lỗi:
-// ErrExists, ErrTooMany, và bốn lỗi giá trị bị từ chối.
+// ErrExists, ErrTooMany, và bốn lỗi giá trị bị từ chối. Tên Smoke bị từ chối ở đây chứ không ở ràng buộc của bảng, vì EnsureSmoke tạo nó.
 func (s *Store) CreateSource(ctx context.Context, src Source) error {
+	if src.ID == Smoke {
+		return fmt.Errorf("create source %q: %w", src.ID, errReserved)
+	}
+	return s.createSource(ctx, src)
+}
+
+// EnsureSmoke tạo nguồn Smoke nếu chưa có, dùng parser mà nó đưa: sự kiện thử là một dòng syslog do siem-go viết, nên người vận hành không có gì để chọn. Gọi lại thì không đổi gì, và không tăng số phiên bản.
+func (s *Store) EnsureSmoke(ctx context.Context, parser string) error {
+	err := s.createSource(ctx, Source{ID: Smoke, Parser: parser, Timezone: "UTC"})
+	if errors.Is(err, ErrExists) {
+		return nil
+	}
+	return err
+}
+
+// createSource là thân chung của CreateSource và EnsureSmoke.
+func (s *Store) createSource(ctx context.Context, src Source) error {
 	if err := s.check(&src.Parser, &src.Timezone, &src.StorageClass); err != nil {
 		return fmt.Errorf("create source %q: %w", src.ID, err)
 	}
@@ -237,6 +257,10 @@ func rolledBack(err error) bool {
 	return errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err)
 }
 
+// errReserved là ErrBadName kèm luật đặt tên, cho cả tên mà PostgreSQL từ chối lẫn tên Smoke.
+var errReserved = fmt.Errorf("%w: want 2 to 32 characters of a-z, 0-9 and -, starting with a letter; "+
+	"audit, findings and smoke are reserved", ErrBadName)
+
 // constraintError đổi lỗi ràng buộc của PostgreSQL thành lỗi canh gác của gói, để người gọi không cần
 // biết SQL. Nhận diện theo tên ràng buộc chứ không chỉ theo mã lỗi: mã 23505 là "trùng khoá" của bất kỳ
 // bảng nào. Lỗi khác trả nguyên.
@@ -249,8 +273,7 @@ func constraintError(err error) error {
 	case "sources_pkey":
 		return ErrExists
 	case "sources_source_id_check":
-		return fmt.Errorf("%w: want 2 to 32 characters of a-z, 0-9 and -, starting with a letter; "+
-			"audit, findings and smoke are reserved", ErrBadName)
+		return errReserved
 	case "sources_storage_class_fkey":
 		return ErrUnknownClass
 	case "source_identities_pkey":

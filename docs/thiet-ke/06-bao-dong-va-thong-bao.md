@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (5), khi viết mã:** sự kiện thử bật bằng `probe.token`; lượt nào có lần hỏng thì xét ngân sách ngay; Kafka chết thì sự cố mở sau khoảng một phút rưỡi, không phải năm; tên `smoke` bị chặn ở gói `source` thay vì ở ràng buộc (mục 3.3, ticket 34).
+
 **Thay đổi 26/12/2026 (4), khi viết mã:** khoá bản cài là `SIEM_INSTALL_KEY` thay cho đường dẫn `install.key_file`; có dấu ở PostgreSQL; phiếu chưa kiểm hay thiếu mục là một sự cố nhẹ (mục 3.7, ticket 30).
 
 **Thay đổi 26/12/2026 (3), khi viết mã:** `run_spans` nằm ở gói `lease`; sao lưu và khôi phục thử không xét theo tổng thời gian chạy; hai mức của `job-late` (mục 3.2, ticket 28).
@@ -118,7 +120,17 @@ cửa sổ 5 phút: 30 lần thử, 6 hỏng  →  20% / 0,1%   = 200 lần   > 
 một lần hỏng lẻ: 1/360 = 2,8 lần                                        →  không
 ```
 
-Dưới 30 mẫu, hay dưới 5 lần hỏng, thì không tính. `smoke` là một trong ba tên dành riêng mà `siem.sources` đang cấm, nên `siemctl smoke setup` cần nới đúng tên đó trong ràng buộc.
+Dưới 30 mẫu, hay dưới 5 lần hỏng, thì không tính. Cặp cửa sổ thứ hai là 6 giờ và 30 phút, ngưỡng 6 lần. Tìm thấy trễ có đích 99% nên ngân sách là 1%, cùng bốn cửa sổ đó. Cửa sổ tính tròn theo thùng, nên năm phút thật ra là năm tới mười phút.
+
+Khi viết mã:
+
+- **Công tắc là `probe.token`** (`SIEM_PROBE_TOKEN`), đi với `probe.url` và `probe.ca_file`. Token do `siemctl smoke setup` in ra; bản cài một máy thì `up.sh` tự làm khi đã có nguồn đầu tiên. Chưa có nguồn nào thì chưa tạo: bảng nguồn rỗng là dấu hiệu nối nhầm database (T-33), và nguồn `smoke` sẽ che nó. Muốn tắt thì để dòng `SINGLE_SMOKE_TOKEN=` trống trong `tokens.env`.
+- **Một lượt của việc là một phút, sáu sự kiện.** Có lần hỏng thì lượt dừng để xét ngân sách ngay. Đo ngày 26/12/2026: Kafka treo thì `ingest-failing` mở sau 77 giây.
+- **Mỗi lần gửi có hạn 8 giây,** ngắn hơn nhịp. Kafka treo thì cửa nhận cũng treo; chờ trọn mười giây là lỡ nhịp sau, mất nửa số mẫu.
+- **Đích là cửa của chính bản cài** nên không đi qua `platform/egress`. `http` trần chỉ được tới loopback, và không theo chuyển hướng, vì token nằm trong header.
+- **Tên `smoke` vẫn không tạo được bằng `source create`:** gói `source` từ chối nó, còn ràng buộc của bảng chỉ cấm `audit` và `findings`.
+- **`siemctl smoke status`** in hai tỉ lệ của 28 ngày, cắt xuống chứ không làm tròn, và ghi rõ không gồm lúc máy tắt.
+- **Cái mất:** khởi động lại thì vài sự kiện đang chờ tìm bị quên. Chúng không được đếm là trễ, nên con số đẹp hơn thật một chút. Sự kiện thử cũng là sự kiện thật: 8.640 dòng mỗi ngày trong kho và bản lưu.
 
 ### 3.4 Bản ghi chưa vào kho quá già
 
@@ -316,7 +328,7 @@ WHERE NOT isempty(o);
 |---|---|---|
 | PostgreSQL chết | Chuông canh báo sau khoảng 3 phút | Không mở, không gửi được gì; nhịp chuông ngừng |
 | ClickHouse chết | Một tin "bản ghi chưa vào kho quá già" sau 5 phút | Nguồn im đứng yên, không mở không đóng |
-| Kafka chết | Một tin "nhận log hỏng" sau khoảng 5 phút | Sự kiện thử bị 503 |
+| Kafka chết | Một tin "nhận log hỏng" sau khoảng một phút rưỡi; siem-go vừa bật dưới 5 phút thì chờ đủ 30 mẫu | Sự kiện thử bị 503 hay không được trả lời |
 | `jobs` chết | Chuông canh báo | Không gì khác báo được |
 | Một kênh hỏng | Tin tới bằng kênh kia, kèm sự cố `channel-down` | Kênh đỏ vẫn thử lại; được một lần là hết đỏ |
 | Mọi kênh hỏng quá 15 phút | Chuông canh báo | Nhịp ngừng dù siem-go còn sống |
@@ -372,6 +384,8 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | Nhẹ thành gấp | `TestIssues_EscalationReachesUrgentOnly` |
 | Nghỉ giữa quãng đang xét | `TestRunSpans_GapInTheMiddle` |
 | Kênh đỏ còn nợ tin | `TestChannel_RedHandsOverBacklog` |
+| Lịch sử sự kiện thử qua lần khởi động lại | `TestProbe_RefusedSurvivesRestart` |
+| Sự kiện thử đi hết đường thật | `TestE2E_ProbeFindsItsOwnEvent` |
 | Đổi đích của kênh | `TestChannel_NewTargetNeedsSecret_Nano18` |
 | `siem_app` không xoá, không thêm kênh | `TestNotify_AppCannotHide` |
 

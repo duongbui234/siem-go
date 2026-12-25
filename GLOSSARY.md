@@ -246,6 +246,10 @@ _Tránh_: zone, node (khi nói về việc hỏng cùng nhau)
 **Nguồn im lặng**:
 Nguồn đã khai mà quá lâu không gửi log nào, tính trong lúc siem-go đang chạy. Là một sự cố, không phải cảnh báo.
 
+**Sự kiện thử**:
+Một dòng log do chính siem-go gửi vào cửa nhận của nó mỗi mười giây, dưới nguồn `smoke`, rồi đi tìm lại trong kho. Đo việc nhận và tìm đúng như một nguồn thật thấy.
+_Tránh_: probe, heartbeat, nhịp tim
+
 **Báo động**:
 Điều kiện mà siem-go tự canh về chính nó, ví dụ "đĩa còn dưới 15 GB". Khác với luật, vốn canh hành vi trong log.
 _Tránh_: cảnh báo vận hành, alarm

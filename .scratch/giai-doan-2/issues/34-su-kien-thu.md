@@ -1,6 +1,6 @@
 # 34: Sự kiện thử mỗi 10 giây
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** monitor, siemctl
 **Thiết kế:** mục 3.3 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
@@ -12,9 +12,14 @@
 
 **Kiểm nhanh:** dừng Kafka của lab, có sự cố trong hai phút
 
-- [ ] `TestBurnRate_OneMinuteOutage`: sáu lần hỏng liền thì mở, một lần lẻ thì không; dưới 30 mẫu thì không tính
-- [ ] `siemctl smoke setup` tạo nguồn dành riêng `smoke` và token của nó
-- [ ] Khởi động lại không mất lịch sử; giữ 28 ngày
-- [ ] Số NFR-03 và NFR-19 thật, ghi rõ không gồm lúc máy tắt
+- [x] `TestBurnRate_OneMinuteOutage`: sáu lần hỏng liền thì mở, một lần lẻ thì không; dưới 30 mẫu thì không tính
+- [x] `siemctl smoke setup` tạo nguồn dành riêng `smoke` và token của nó
+- [x] Khởi động lại không mất lịch sử; giữ 28 ngày
+- [x] Số NFR-03 và NFR-19 thật, ghi rõ không gồm lúc máy tắt
 
 ## Comments
+
+**26/12/2026, Claude:** xong. Kafka treo thì `ingest-failing` mở sau 77 giây.
+
+- Bản cài một máy tự bật sự kiện thử ở lần lên bản kế tiếp, vì nó đã có nguồn. Từ lúc đó kho và bản lưu có thêm 8.640 dòng mỗi ngày.
+- Hai con số của NFR-03 và NFR-19 bắt đầu đo từ lần lên bản đó; đủ 28 ngày mới là con số của cả cửa sổ.

@@ -102,6 +102,8 @@ for f in secrets.env certs/ca.key certs/ingest.key; do
 done
 
 # --- Dựng ----------------------------------------------------------------------
+# Các phần dưới đếm đúng từng sự kiện, nên tắt sự kiện thử; phần cuối bật nó lại.
+(umask 077 && echo SINGLE_SMOKE_TOKEN= >"$dir/tokens.env")
 # Shell đang giữ biến của `make lab-env` là ca hay gặp nhất khi dựng bản thật: chúng không được lọt vào.
 start=$SECONDS
 SIEM_PASSWORD_SIEM_APP=lab-only-postgres SIEM_API_TOKEN=lab-only-alert-api-token-0123456789 \
@@ -301,6 +303,21 @@ grep -q '^ĐẠT .* 6 sự kiện' <<<"$said" && ok "khôi phục thử đạt s
 "$dir/siemctl" restore verify -last | grep -q '^ĐẠT' && ok "kết quả khôi phục thử được ghi lại" || bad "restore verify -last" "không thấy lần đạt"
 left=$(docker ps --all --quiet --filter name=siem-go-verify; docker volume ls --quiet --filter name=siem-go-verify)
 [ -z "$left" ] && ok "khôi phục thử không để lại gì" || bad "khôi phục thử" "còn sót: $(paste -sd' ' <<<"$left")"
+
+# --- Sự kiện thử ----------------------------------------------------------------
+# Như một bản cài đã có nguồn, lên bản có sự kiện thử lần đầu.
+rm "$dir/tokens.env"
+"$root/deploy/single/up.sh" "$dir" >"$work/up.log" 2>&1 || { cat "$work/up.log" >&2; die "bật sự kiện thử" "up.sh hỏng"; }
+[ "$(stat -c %a "$dir/tokens.env")" = 600 ] && grep -q '^SINGLE_SMOKE_TOKEN=sgo_' "$dir/tokens.env" || bad "tokens.env" "không có token của smoke, hay quyền sai"
+probed=
+for _ in $(seq 45); do
+  curl -fsS --max-time 2 "http://$admin/metrics" >"$work/metrics" || true
+  probed=$(sed -n 's/^siem_probe_total{result="ok"} //p' "$work/metrics")
+  [ "${probed:-0}" != 0 ] && break
+  sleep 2
+done
+[ "${probed:-0}" != 0 ] && ok "siem-go gửi sự kiện thử qua cửa của chính nó và tìm lại được" || bad "sự kiện thử" "$(grep '^siem_probe_total' "$work/metrics" | paste -sd' ')"
+said=$("$dir/siemctl" smoke status 2>&1) && grep -q 'sự kiện thử từ' <<<"$said" && ok "siemctl smoke status đọc được số đo" || bad "smoke status" "$said"
 
 compose ps --all --quiet | xargs docker stats --no-stream --format 'ram   {{.Name}} {{.MemUsage}}'
 exit "$fail"

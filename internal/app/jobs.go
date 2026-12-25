@@ -127,6 +127,13 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		}
 		background = append(background, arc.Job(), arc.AuditJob())
 	}
+	if d.Config.Probe.Token != "" {
+		job, err := s.newProbe(d, events, pool)
+		if err != nil {
+			return fail(err)
+		}
+		background = append(background, job)
+	}
 	issues, err := monitor.New(monitor.Config{DB: pool, Jobs: jobNames(background), Log: d.Logger}, d.Metrics)
 	if err != nil {
 		return fail(err)
@@ -141,6 +148,23 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	return s, nil
+}
+
+// newProbe dựng việc gửi sự kiện thử vào cửa nhận ở probe.url. Địa chỉ hay CA sai là lỗi cấu hình (mã thoát 2): bỏ qua thì người vận hành tưởng đường nhận log đang được canh.
+func (s *jobsService) newProbe(d Deps, events *storage.Events, pool *pgxpool.Pool) (lease.Job, error) {
+	c := d.Config.Probe
+	door, err := monitor.NewHTTPDoor(c.URL, c.CAFile, c.Token)
+	if err != nil {
+		return lease.Job{}, &UsageError{Err: err}
+	}
+	s.closer.add(quiet(door.Close))
+	p, err := monitor.NewProber(monitor.ProbeConfig{
+		Install: d.Config.Install.UUID(), Source: source.Smoke, Door: door, Finder: events, DB: pool, Log: d.Logger,
+	}, d.Metrics)
+	if err != nil {
+		return lease.Job{}, err
+	}
+	return p.Job(), nil
 }
 
 // jobNames trả tên các việc nền, cho việc canh sự cố biết bản cài này đang chạy những gì.

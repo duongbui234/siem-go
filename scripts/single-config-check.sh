@@ -86,7 +86,7 @@ done <"$work/cai/secrets.env"
 loose=$(q '.services | to_entries[] | .key as $s | .value.secrets // [] | .[] | select(.mode != "0400") | "\($s):\(.source)"')
 [ -z "$loose" ] && ok "mọi tệp bí mật là 0400" || bad "quyền tệp bí mật" "$loose"
 held=$(q '.services["siem-go"].secrets[].source' | sort | paste -sd' ')
-[ "$held" = "ingest_key siem_api_token siem_archive_secret_key siem_install_key siem_jobs_password siem_postgres_dsn siem_sink_password" ] \
+[ "$held" = "ingest_key siem_api_token siem_archive_secret_key siem_install_key siem_jobs_password siem_postgres_dsn siem_sink_password smoke_token" ] \
   && ok "siem-go không cầm mật khẩu quản trị" || bad "bí mật đưa cho siem-go" "$held"
 [ "$(q .services.siemctl.logging.driver)" = none ] \
   && ok "token mà siemctl in ra không vào log của Docker" || bad "log của siemctl" "phải là driver none"
@@ -152,11 +152,11 @@ deploy/single/install-key.sh "$work/cu" >/dev/null
 plain=$(deploy/single/compose.sh "$work/cai" config --services | sort | paste -sd' ')
 [ "$plain" = "clickhouse kafka postgres siem-go" ] && ok "bản cài thường không có Vector hay loggen" || bad "dịch vụ" "$plain"
 deploy/single/setup.sh --hang-ngay "$work/ngay" >/dev/null
-printf 'SINGLE_LAPTOP_TOKEN=thu-a\nSINGLE_LAPTOP_SSH_TOKEN=thu-b\nSINGLE_LOGGEN_TOKEN=thu-c\n' >"$work/ngay/tokens.env"
+printf 'SINGLE_LAPTOP_TOKEN=thu-a\nSINGLE_LAPTOP_SSH_TOKEN=thu-b\nSINGLE_LOGGEN_TOKEN=thu-c\nSINGLE_SMOKE_TOKEN=thu-d\n' >"$work/ngay/tokens.env"
 deploy/single/compose.sh "$work/ngay" config --format json >"$work/ngay.json"
 daily=$(jq -r '.services | keys | join(" ")' "$work/ngay.json")
 [ "$daily" = "clickhouse kafka loggen postgres siem-go vector" ] && ok "bản hằng ngày có thêm Vector và loggen" || bad "dịch vụ" "$daily"
-if grep -q 'thu-[abc]' "$work/ngay.json"; then bad "token" "hiện trong cấu hình đã ghép"; else ok "token không hiện trong cấu hình đã ghép"; fi
+if grep -q 'thu-[abcd]' "$work/ngay.json"; then bad "token" "hiện trong cấu hình đã ghép"; else ok "token không hiện trong cấu hình đã ghép"; fi
 v=deploy/single/vector.yaml
 [ "$(grep -c 'acknowledgements: {enabled: true}' $v)" = 2 ] && [ "$(grep -c 'buffer: {type: memory, .*when_full: block}' $v)" = 2 ] \
   && grep -q '^    extra_args: \["--boot=all", "--merge"\]$' $v && grep -q 'exclude_units: \[docker.service, containerd.service, siem-go.service\]' $v \

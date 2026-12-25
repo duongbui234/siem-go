@@ -144,6 +144,7 @@ func TestLoad_PublicSecretsRefused_T11(t *testing.T) {
 		"SIEM_POSTGRES_DSN=postgres://siem_app:lab-only-postgres@localhost:5433/siem",
 		"SIEM_API_POSTGRES_DSN=postgres://siem_app:lab-only-postgres@localhost:5433/siem",
 		"SIEM_API_TOKEN=lab-only-alert-api-token-0123456789",
+		"SIEM_PROBE_TOKEN=lab-only-alert-api-token-0123456789",
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=lab-only-clickhouse",
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=lab-only-clickhouse",
 		"SIEM_ARCHIVE_ACCESS_KEY=lab-only-s3-jobs",
@@ -164,7 +165,7 @@ func TestLoad_PublicSecretsRefused_T11(t *testing.T) {
 	for _, tt := range tests {
 		t.Run("kiểu cài "+tt.profile, func(t *testing.T) {
 			t.Parallel()
-			_, err := config.Load(append([]string{"SIEM_INSTALL_PROFILE=" + tt.profile}, lab...), "")
+			_, err := config.Load(append([]string{"SIEM_INSTALL_PROFILE=" + tt.profile, "SIEM_PROBE_URL=https://localhost/ingest"}, lab...), "")
 			if !tt.refused {
 				if err != nil {
 					t.Fatalf("Load() lỗi = %v, muốn nil", err)

@@ -71,6 +71,18 @@ type Config struct {
 	Recovery Recovery `koanf:"recovery"`
 	// Egress là ngoại lệ của cửa ra Internet.
 	Egress Egress `koanf:"egress"`
+	// Probe là sự kiện thử mà target jobs tự gửi; không có token thì không gửi.
+	Probe Probe `koanf:"probe"`
+}
+
+// Probe khai cửa nhận mà target jobs gửi sự kiện thử vào mỗi mười giây (LLD 06 mục 3.3). Công tắc là Token: hai trường kia trỏ vào chính bản cài nên có mặt sẵn trong Compose, còn token phải tạo bằng `siemctl smoke setup`.
+type Probe struct {
+	// URL là địa chỉ POST /ingest, ví dụ https://127.0.0.1:8444/ingest. Khai Token thì phải khai nó.
+	URL string `koanf:"url"`
+	// CAFile là tệp PEM của CA ký chứng chỉ cửa nhận; trống thì tin CA của hệ điều hành.
+	CAFile string `koanf:"ca_file"`
+	// Token là token của nguồn dành riêng smoke. Nên đi bằng SIEM_PROBE_TOKEN thay vì nằm trong tệp.
+	Token logging.Secret `koanf:"token"`
 }
 
 // Egress khai những địa chỉ nội bộ mà siem-go vẫn được gọi tới khi gửi thông báo, ví dụ máy chủ thư trong nhà. Mọi địa chỉ nội bộ khác bị chặn (T-37, gói egress). Khai ở tệp của máy, không ở nơi khai kênh gửi: người thêm được kênh
@@ -430,6 +442,10 @@ var envKeys = map[string]string{
 	"SIEM_INSTALL_KEY":  "install.key",
 	"SIEM_EGRESS_ALLOW": "egress.allow",
 
+	"SIEM_PROBE_URL":     "probe.url",
+	"SIEM_PROBE_CA_FILE": "probe.ca_file",
+	"SIEM_PROBE_TOKEN":   "probe.token",
+
 	"SIEM_ARCHIVE_ENDPOINT":   "archive.endpoint",
 	"SIEM_ARCHIVE_REGION":     "archive.region",
 	"SIEM_ARCHIVE_BUCKET":     "archive.bucket",
@@ -572,6 +588,9 @@ func (c Config) validate() error {
 	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.Recovery.validate(), c.publicSecrets())
 	if _, err := egress.ParseAllow(c.Egress.Allow); err != nil {
 		errs = append(errs, fmt.Errorf("egress.allow: %w", err))
+	}
+	if c.Probe.Token != "" && c.Probe.URL == "" {
+		errs = append(errs, errors.New("probe.url (SIEM_PROBE_URL): must be set together with probe.token"))
 	}
 	var l slog.Level
 	if err := l.UnmarshalText([]byte(c.Log.Level)); err != nil {
