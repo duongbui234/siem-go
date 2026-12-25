@@ -117,6 +117,11 @@ func passable(ready <-chan struct{}) bool {
 	}
 }
 
+// Record là một bản ghi Kafka: topic, partition, khoá, giá trị, offset. Đây là tên khác của Record,
+// không phải kiểu mới, nên gán qua lại không cần đổi và không chép. Nhờ nó, ngoài errclass không gói
+// nào của sản phẩm phải import franz-go (ADR-0021; luật depguard "kafka" canh).
+type Record = kgo.Record
+
 // Producer ghi bản ghi và chờ xác nhận.
 type Producer struct {
 	cl    *kgo.Client
@@ -213,13 +218,13 @@ func NewProducer(cfg Config, opts ...ProducerOption) (*Producer, error) {
 // Config.Ready chưa đóng thì rec bị từ chối ngay với ErrNotVerified, không chờ: người gọi thường
 // đưa ctx không huỷ được, nên chờ ở đây sẽ treo cả lúc tắt. Người dùng Produce phải tự chờ Await
 // trước khi nhận việc, như ingest làm trước khi đọc socket.
-func (p *Producer) Produce(ctx context.Context, rec *kgo.Record, done func(*kgo.Record, error)) {
+func (p *Producer) Produce(ctx context.Context, rec *Record, done func(*Record, error)) {
 	if !passable(p.ready) {
 		done(rec, fmt.Errorf("produce %s: %w", rec.Topic, ErrNotVerified))
 		return
 	}
 	rec.Context = nil // xem ProduceEach
-	p.cl.Produce(ctx, rec, func(r *kgo.Record, err error) {
+	p.cl.Produce(ctx, rec, func(r *Record, err error) {
 		if err != nil {
 			err = produceError(r.Topic, err)
 		}
@@ -234,13 +239,13 @@ func (p *Producer) Produce(ctx context.Context, rec *kgo.Record, done func(*kgo.
 // Không nhận ctx vì không có gì để chờ. Bản ghi đã vào bộ đệm thì được gửi cho tới khi Kafka trả
 // lời; gắn nó vào ctx của một yêu cầu thì client bỏ đi có thể làm hỏng cả khối đang gom chung với
 // bản ghi của người khác.
-func (p *Producer) TryProduce(rec *kgo.Record, done func(*kgo.Record, error)) {
+func (p *Producer) TryProduce(rec *Record, done func(*Record, error)) {
 	if !passable(p.ready) {
 		done(rec, fmt.Errorf("produce %s: %w", rec.Topic, ErrNotVerified))
 		return
 	}
 	rec.Context = nil // xem ProduceEach
-	p.cl.TryProduce(context.Background(), rec, func(r *kgo.Record, err error) {
+	p.cl.TryProduce(context.Background(), rec, func(r *Record, err error) {
 		if err != nil {
 			err = produceError(r.Topic, err)
 		}
@@ -276,7 +281,7 @@ func (p *Producer) Flush(ctx context.Context) error {
 // ctx chặn việc chờ Config.Ready, chờ chỗ trong bộ đệm, và bản ghi chưa gửi. Bản đã gửi mà broker
 // chưa trả lời thì KHÔNG huỷ được: producer idempotent không biết nó đã được ghi hay chưa, nên
 // franz-go chờ tới khi biết. Kafka treo thì lời gọi này treo theo, quá cả hạn của ctx.
-func (p *Producer) ProduceEach(ctx context.Context, recs ...*kgo.Record) []error {
+func (p *Producer) ProduceEach(ctx context.Context, recs ...*Record) []error {
 	errs := make([]error, len(recs))
 	if err := Await(ctx, p.ready); err != nil {
 		for i, r := range recs {
@@ -284,7 +289,7 @@ func (p *Producer) ProduceEach(ctx context.Context, recs ...*kgo.Record) []error
 		}
 		return errs
 	}
-	at := make(map[*kgo.Record]int, len(recs))
+	at := make(map[*Record]int, len(recs))
 	for i, r := range recs {
 		// franz-go ghi ctx của lần gửi đầu vào r.Context khi trường còn trống, rồi không bao giờ
 		// thay. Gửi lại đúng Record đó sau khi ctx kia đã huỷ thì hỏng ngay, mãi mãi. Xoá đi để ctx
@@ -303,7 +308,7 @@ func (p *Producer) ProduceEach(ctx context.Context, recs ...*kgo.Record) []error
 // ProduceSync là ProduceEach cho người gọi chỉ cần biết cả lô đã bền hay chưa: nil nghĩa là mọi bản
 // đã bền. Có lỗi thì trả lỗi của bản đầu tiên hỏng, nêu topic; nhưng ErrTopicRecreated của bất kỳ
 // bản nào được trả trước, để người gọi không thử lại mãi một lô không bao giờ ghi được.
-func (p *Producer) ProduceSync(ctx context.Context, recs ...*kgo.Record) error {
+func (p *Producer) ProduceSync(ctx context.Context, recs ...*Record) error {
 	var first error
 	for _, err := range p.ProduceEach(ctx, recs...) {
 		if errors.Is(err, ErrTopicRecreated) {
@@ -447,7 +452,7 @@ func (c *Consumer) onOffsetsFetched(_ context.Context, _ *kgo.Client, resp *kmsg
 //
 // Config.Ready chưa đóng thì Poll chờ, không trả bản ghi nào. franz-go có thể đã kéo sẵn bản ghi
 // vào bộ đệm của nó ở nền; chúng chưa tới tay người gọi và chưa offset nào được commit.
-func (c *Consumer) Poll(ctx context.Context) ([]*kgo.Record, error) {
+func (c *Consumer) Poll(ctx context.Context) ([]*Record, error) {
 	if err := Await(ctx, c.ready); err != nil {
 		return nil, err
 	}
@@ -463,7 +468,7 @@ func (c *Consumer) Poll(ctx context.Context) ([]*kgo.Record, error) {
 // bản ghi mới, trả rỗng không lỗi, và rebalance vẫn bị giữ vì người gọi còn bản ghi chưa xử lý.
 // Gọi được nhiều lần liên tiếp; kết thúc lô bằng AllowRebalance. Config.Ready chưa đóng cũng là
 // chưa có bản ghi mới.
-func (c *Consumer) PollHeld(ctx context.Context) ([]*kgo.Record, error) {
+func (c *Consumer) PollHeld(ctx context.Context) ([]*Record, error) {
 	if Await(ctx, c.ready) != nil {
 		return nil, nil
 	}
@@ -476,7 +481,7 @@ func (c *Consumer) PollHeld(ctx context.Context) ([]*kgo.Record, error) {
 
 // split tách bản ghi đọc được khỏi lỗi fetch của từng partition, và nhớ mã topic của bản ghi.
 // Mã topic sai thì bỏ cả lần đọc: Unusable(err) và người gọi dừng mà chưa commit gì.
-func (c *Consumer) split(fetches kgo.Fetches) ([]*kgo.Record, error) {
+func (c *Consumer) split(fetches kgo.Fetches) ([]*Record, error) {
 	var errs []error
 	fetches.EachError(func(topic string, partition int32, err error) {
 		errs = append(errs, fmt.Errorf("fetch %s[%d]: %w", topic, partition, c.named(recreated(err))))
@@ -529,7 +534,7 @@ func (c *Consumer) TopicID(topic string) (id [16]byte, ok bool) {
 
 // Commit ghi offset sau bản ghi cao nhất của mỗi partition trong recs, rồi cho phép rebalance.
 // Chỉ gọi sau khi mọi bản ghi tới đó đã xử lý xong (đã ghi kho, đã produce tiếp).
-func (c *Consumer) Commit(ctx context.Context, recs ...*kgo.Record) error {
+func (c *Consumer) Commit(ctx context.Context, recs ...*Record) error {
 	defer c.cl.AllowRebalance()
 	if err := c.cl.CommitRecords(ctx, recs...); err != nil {
 		// Có lỗi nghĩa là recs không rỗng: lô rỗng thì CommitRecords không gửi gì và trả nil.

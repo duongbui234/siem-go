@@ -7,36 +7,27 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/twmb/franz-go/pkg/kadm"
-	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 // lagTimeout là hạn đọc lag trong một lần scrape; nhỏ hơn scrape_timeout mặc định 10 s của
 // Prometheus để Kafka chết không làm hỏng cả lần scrape.
 const lagTimeout = 5 * time.Second
 
-// lagCollector hỏi broker lag của một group mỗi lần scrape.
+// lagCollector hỏi broker lag của một group trên một topic mỗi lần scrape.
 type lagCollector struct {
-	adm   *kadm.Client
-	group string
-	desc  *prometheus.Desc
+	insp         *Inspector
+	group, topic string
+	desc         *prometheus.Desc
 }
 
-// RegisterLag đăng ký metric siem_kafka_consumer_lag_records của group (LLD 06-12 mục 3, 6).
-// Lag đọc từ broker thay vì từ consumer: consumer đang kẹt thử lại thì không biết topic đã dài
-// thêm, mà đó là lúc cần thấy lag nhất. Broker không trả lời trong hạn thì lần scrape đó không có
-// mẫu lag, các metric khác vẫn ra.
+// RegisterLag đăng ký metric siem_kafka_consumer_lag_records của group trên topic. Lag đọc từ broker
+// qua insp thay vì từ consumer: consumer đang kẹt thử lại thì không biết topic đã dài thêm, mà đó là
+// lúc cần thấy lag nhất. Broker không trả lời trong hạn thì lần scrape đó không có mẫu lag, các
+// metric khác vẫn ra.
 //
-// stop gỡ metric và đóng kết nối; gọi khi target đóng.
-func RegisterLag(reg prometheus.Registerer, cfg Config, group string) (stop func(), err error) {
-	if len(cfg.Brokers) == 0 {
-		return nil, ErrNoBrokers
-	}
-	cl, err := kgo.NewClient(cfg.opts()...)
-	if err != nil {
-		return nil, fmt.Errorf("create kafka client for lag of group %s: %w", group, err)
-	}
-	c := &lagCollector{adm: kadm.NewClient(cl), group: group, desc: prometheus.NewDesc(
+// unregister gỡ metric; gọi nó trước insp.Close. insp vẫn là của người gọi.
+func RegisterLag(reg prometheus.Registerer, insp *Inspector, group, topic string) (unregister func(), err error) {
+	c := &lagCollector{insp: insp, group: group, topic: topic, desc: prometheus.NewDesc(
 		"siem_kafka_consumer_lag_records",
 		"Records between the committed offset of a consumer group and the end of the partition, read from the broker at scrape time.",
 		// group là nhãn cố định của collector để hai target trong cùng tiến trình (-target=all)
@@ -44,38 +35,30 @@ func RegisterLag(reg prometheus.Registerer, cfg Config, group string) (stop func
 		[]string{"topic", "partition"}, prometheus.Labels{"group": group},
 	)}
 	if err := reg.Register(c); err != nil {
-		cl.Close()
 		return nil, fmt.Errorf("register lag metric of group %s: %w", group, err)
 	}
-	return func() {
-		reg.Unregister(c)
-		cl.Close()
-	}, nil
+	return func() { reg.Unregister(c) }, nil
 }
 
 // Describe cài prometheus.Collector.
 func (c *lagCollector) Describe(ch chan<- *prometheus.Desc) { ch <- c.desc }
 
-// Collect cài prometheus.Collector.
+// Collect cài prometheus.Collector: hỏi offset đã chốt trước, offset cuối sau, nên một lần chốt xen
+// giữa chỉ làm lag trông lớn hơn, không bao giờ âm. Partition nhóm chưa chốt thì mọi bản ghi Kafka
+// còn giữ đều là chưa đọc, vì consumer của gói này đọc từ đầu.
 func (c *lagCollector) Collect(ch chan<- prometheus.Metric) {
 	ctx, cancel := context.WithTimeout(context.Background(), lagTimeout)
 	defer cancel()
-	lags, err := c.adm.Lag(ctx, c.group)
+	committed, err := c.insp.Committed(ctx, c.group, c.topic)
 	if err != nil {
 		return
 	}
-	for _, g := range lags {
-		if g.Error() != nil {
-			continue
+	b, _ := c.insp.Bounds(ctx, c.topic) // partition hỏi hỏng thì vắng mẫu, phần còn lại vẫn đúng
+	for p, end := range b.End {
+		at, ok := committed[p]
+		if !ok || at < b.Start[p] { // Kafka đã xoá qua chỗ nhóm chốt: phần đã xoá không đọc được nữa
+			at = b.Start[p]
 		}
-		for topic, partitions := range g.Lag {
-			for partition, l := range partitions {
-				if l.Err != nil {
-					continue
-				}
-				ch <- prometheus.MustNewConstMetric(c.desc, prometheus.GaugeValue, float64(l.Lag),
-					topic, strconv.Itoa(int(partition)))
-			}
-		}
+		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.GaugeValue, float64(end-at), c.topic, strconv.Itoa(int(p)))
 	}
 }

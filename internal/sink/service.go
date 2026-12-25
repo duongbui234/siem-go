@@ -11,10 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/twmb/franz-go/pkg/kgo"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
@@ -100,6 +100,8 @@ type Service struct {
 	prod    *kafkax.Producer // chỉ để ghi DLQ
 	writer  *writer.Writer
 	deps    *dependencies
+	// insp chỉ để đo tồn đọng; stopLag gỡ số đo đó, gọi trước khi đóng insp.
+	insp    *kafkax.Inspector
 	stopLag func()
 
 	// cons bị thay khi nhóm loại thành viên này; chỉ goroutine của vòng xử lý dùng.
@@ -138,20 +140,28 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	if s.store, err = chquery.OpenInserter(cfg.ClickHouse); err != nil {
 		return nil, err
 	}
+	// opened là các bước lùi của những gì đã mở, chạy ngược khi một bước sau hỏng.
+	opened := []func(){func() { _ = s.store.Close() }}
+	fail := func(err error) (*Service, error) {
+		for _, undo := range slices.Backward(opened) {
+			undo()
+		}
+		return nil, err
+	}
 	if s.prod, err = kafkax.NewProducer(cfg.Kafka); err != nil {
-		_ = s.store.Close()
-		return nil, err
+		return fail(err)
 	}
-	if s.stopLag, err = kafkax.RegisterLag(reg, cfg.Kafka, cfg.Group); err != nil {
-		s.prod.Close()
-		_ = s.store.Close()
-		return nil, err
+	opened = append(opened, s.prod.Close)
+	if s.insp, err = kafkax.NewInspector(cfg.Kafka); err != nil {
+		return fail(err)
 	}
+	opened = append(opened, s.insp.Close)
+	if s.stopLag, err = kafkax.RegisterLag(reg, s.insp, cfg.Group, cfg.Topic); err != nil {
+		return fail(err)
+	}
+	opened = append(opened, s.stopLag)
 	if s.cons, err = kafkax.NewConsumer(cfg.Kafka, cfg.Group, cfg.Topic); err != nil {
-		s.stopLag()
-		s.prod.Close()
-		_ = s.store.Close()
-		return nil, err
+		return fail(err)
 	}
 	s.writer = writer.New(writer.Config{DLQTopic: cfg.DLQTopic, Gate: cfg.Gate}, o.wrapStore(s.store), s.prod, writer.Hooks{
 		Inserted: s.metrics.inserted,
@@ -180,6 +190,7 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 func (s *Service) Close(ctx context.Context) error {
 	s.cons.Close(ctx)
 	s.stopLag()
+	s.insp.Close()
 	s.prod.Close()
 	if err := s.store.Close(); err != nil {
 		return fmt.Errorf("close clickhouse: %w", err)
@@ -228,7 +239,7 @@ func (s *Service) consume(ctx context.Context) error {
 }
 
 // poll đọc thêm bản ghi: chờ không hạn khi bộ đệm rỗng, chờ tới hạn của lô khi đang gom.
-func (s *Service) poll(ctx context.Context, buf *batch.Buffer) ([]*kgo.Record, error) {
+func (s *Service) poll(ctx context.Context, buf *batch.Buffer) ([]*kafkax.Record, error) {
 	if !buf.Empty() {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, buf.Wait(time.Now()))

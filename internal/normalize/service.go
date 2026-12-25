@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
@@ -150,7 +149,7 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 // outgoing là một đầu ra đang chờ bền, cùng bản ghi vào và kết quả chuẩn hoá của nó, để dựng thư
 // lỗi thay thế khi Kafka từ chối nó vì quá to.
 type outgoing struct {
-	rec *kgo.Record
+	rec *kafkax.Record
 	in  Record
 	res Result
 }
@@ -158,7 +157,7 @@ type outgoing struct {
 // handle xử lý một lô và commit. Trả nil kể cả khi bỏ lô lúc tắt: lô chưa commit sẽ được
 // đọc lại, không mất. Trả lỗi khi lô có bản ghi của bản cài khác: cả lô được biến đổi xong mới ghi,
 // nên lúc đó chưa có gì được ghi và khởi động lại bao nhiêu lần cũng không sinh bản trùng.
-func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kgo.Record) error {
+func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Record) error {
 	out := make([]outgoing, 0, len(recs))
 	for _, r := range recs {
 		topicID, _ := s.cons.TopicID(r.Topic) // r vừa được đọc, nên mã đã có
@@ -218,7 +217,7 @@ func (s *Service) produce(ctx context.Context, p *health.Probe, out []outgoing) 
 		if ctx.Err() != nil {
 			limit = drainTimeout
 		}
-		recs := make([]*kgo.Record, len(out))
+		recs := make([]*kafkax.Record, len(out))
 		for i, o := range out {
 			recs[i] = o.rec
 		}
@@ -288,9 +287,9 @@ func hasContent(res Result) bool {
 // lỗi để producer rải trên các partition của topic lỗi và tự giữ khoá gốc trong DeadLetter.key.
 func (s *Service) encode(in Record, res Result) (outgoing, error) {
 	var msg proto.Message = res.Event
-	rec := &kgo.Record{Topic: s.out, Partition: in.Partition}
+	rec := &kafkax.Record{Topic: s.out, Partition: in.Partition}
 	if res.DeadLetter != nil {
-		msg, rec = res.DeadLetter, &kgo.Record{Topic: s.dlq}
+		msg, rec = res.DeadLetter, &kafkax.Record{Topic: s.dlq}
 	}
 	b, err := proto.Marshal(msg)
 	if err != nil {

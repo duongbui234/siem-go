@@ -54,13 +54,14 @@ func TestRegisterLag(t *testing.T) {
 	group := testkit.Name(t, "lag")
 	cfg := kafkax.Config{Brokers: testkit.KafkaBrokers()}
 	reg := prometheus.NewRegistry()
-	stop, err := kafkax.RegisterLag(reg, cfg, group)
+	insp := inspector(t, cfg)
+	stop, err := kafkax.RegisterLag(reg, insp, group, topic)
 	if err != nil {
 		t.Fatalf("RegisterLag: %v", err)
 	}
 	t.Cleanup(stop)
 	// -target=all: mỗi target một group, cùng một registry.
-	stopOther, err := kafkax.RegisterLag(reg, cfg, testkit.Name(t, "lag"))
+	stopOther, err := kafkax.RegisterLag(reg, insp, testkit.Name(t, "lag"), topic)
 	if err != nil {
 		t.Fatalf("RegisterLag group thứ hai: %v", err)
 	}
@@ -100,7 +101,7 @@ func TestRegisterLag_BrokerDown(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	up := prometheus.NewGauge(prometheus.GaugeOpts{Name: "siem_test_other", Help: "other"})
 	reg.MustRegister(up)
-	stop, err := kafkax.RegisterLag(reg, kafkax.Config{Brokers: []string{"127.0.0.1:1"}}, "g")
+	stop, err := kafkax.RegisterLag(reg, inspector(t, kafkax.Config{Brokers: []string{"127.0.0.1:1"}}), "g", "t")
 	if err != nil {
 		t.Fatalf("RegisterLag: %v", err)
 	}

@@ -241,10 +241,10 @@ flowchart TB
 
 `platform` và `contract` dùng được ở mọi nơi nên không vẽ. `storage/chquery` vẽ riêng vì `sink` ghi thẳng qua lớp bọc client đó mà không qua gói `storage`. `siemctl` là gốc ghép thứ hai, như `app`: lệnh quản trị gọi thẳng các gói, không qua `api`.
 
-Bảy luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20), trừ phần `franz-go` của luật 2 (TD-35):
+Bảy luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20):
 
 1. `ingest` không import `pgx`, `source`, `snapshot`, `storage`. Nó chỉ biết một interface "token hay chứng chỉ này là của nguồn nào"; `app` nối bản chụp và tệp chặn khẩn vào. `normalize` cũng vậy, và `snapshot` không import `pgx`. Đây là cách máy canh INV-15.
-2. Chỉ `storage/chquery` import thư viện ClickHouse; chỉ `platform/kafkax` import `franz-go`. Phần sau mã chưa theo: chỉ việc **tạo** client bị giữ trong `kafkax`, bằng `forbidigo` (TD-35).
+2. Chỉ `storage/chquery` import thư viện ClickHouse; chỉ `platform/kafkax` import `franz-go`, gói khác dùng `kafkax.Record`. Ngoại lệ là `platform/errclass`, vì nó đọc mã lỗi của Kafka, và mã test.
 3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại.
 4. `detect`, `api`, `reconcile`, `archive`, `sink` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào.
 5. `match` không import `ingest` hay `storage`.

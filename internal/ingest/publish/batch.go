@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 )
 
 var (
@@ -136,7 +136,7 @@ func (b *Batch) Send(recs []*ingestv1.RawRecord) <-chan error {
 	for i, rec := range recs {
 		about := describe(rec)
 		// Không giữ mu ở đây: producer từ chối thì gọi callback, callback lấy mu.
-		p.send.TryProduce(&kgo.Record{Topic: p.topic, Value: values[i]}, func(_ *kgo.Record, err error) {
+		p.send.TryProduce(&kafkax.Record{Topic: p.topic, Value: values[i]}, func(_ *kafkax.Record, err error) {
 			p.observe(about, start, err)
 			b.answer(err)
 		})

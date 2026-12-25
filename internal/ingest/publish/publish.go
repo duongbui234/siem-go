@@ -20,10 +20,10 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 )
 
 // LineOverhead là số byte tính thêm cho mỗi dòng đang giữ, ngoài cỡ của chính nó: phong bì
@@ -46,9 +46,9 @@ var ErrBackpressure = errors.New("ingest queue full")
 // TryProduce khi bộ đệm đầy.
 type Sender interface {
 	// Produce chặn khi bộ đệm của producer đầy, tới khi có chỗ hay ctx huỷ. Cửa syslog dùng.
-	Produce(ctx context.Context, rec *kgo.Record, done func(*kgo.Record, error))
+	Produce(ctx context.Context, rec *kafkax.Record, done func(*kafkax.Record, error))
 	// TryProduce không chờ chỗ trong bộ đệm. Cửa HTTP dùng.
-	TryProduce(rec *kgo.Record, done func(*kgo.Record, error))
+	TryProduce(rec *kafkax.Record, done func(*kafkax.Record, error))
 }
 
 // Limits là hai trần của hàng đợi, byte. Mỗi dòng tính là cỡ của nó cộng LineOverhead: cửa syslog
@@ -150,8 +150,8 @@ func (p *Publisher) publish(ctx context.Context, rec *ingestv1.RawRecord, done f
 	// Không đặt khoá: franz-go dồn vào một partition tới 64 KiB rồi đổi, nên một kết nối lớn
 	// trải ra mọi partition và normalizer chia được việc. Thứ tự theo nguồn không cần giữ: thời
 	// điểm của sự kiện nằm trong bản ghi, không suy từ thứ tự đọc.
-	kr := &kgo.Record{Topic: p.topic, Value: value}
-	p.send.Produce(context.WithoutCancel(ctx), kr, func(_ *kgo.Record, err error) {
+	kr := &kafkax.Record{Topic: p.topic, Value: value}
+	p.send.Produce(context.WithoutCancel(ctx), kr, func(_ *kafkax.Record, err error) {
 		p.release(about.source, size)
 		p.observe(about, start, err)
 		if done != nil {

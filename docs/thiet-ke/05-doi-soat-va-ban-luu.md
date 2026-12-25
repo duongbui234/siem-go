@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1).
+
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
 **Thay đổi 25/12/2026 (2):** chia lại thành 23 ticket, ddevtk duyệt cách chia cùng ngày. Bài cắt điện so sổ mà không nhờ đọc bù (mục 3.9).
@@ -103,7 +105,7 @@ type Bounds struct {
 func ReadRange(ctx context.Context, cfg Config, topic string, partition int32, from, to int64) iter.Seq2[*Record, error]
 ```
 
-`RegisterLag` bỏ client riêng, nhận thêm tên topic và hỏi qua `Inspector`; tên metric và nhãn giữ nguyên. Nhờ vậy đối soát và phép đo hàng đợi không phải chờ nhau.
+Partition nào không hỏi được thì `Bounds` bỏ nó khỏi kết quả và trả kèm lỗi: số đo dùng phần có được, đối soát bỏ cả lượt. `RegisterLag` bỏ client riêng, nhận thêm tên topic và hỏi qua `Inspector`; tên metric và nhãn giữ nguyên. Nhờ vậy đối soát và phép đo hàng đợi không phải chờ nhau.
 
 Luật `depguard` mới: chỉ `platform/kafkax`, `platform/errclass` và mã test được import `franz-go`. Tệp nào đang viết `kgo.Record` thì đổi thành `kafkax.Record`; không đổi hành vi nào.
 

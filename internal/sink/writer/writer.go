@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -55,7 +54,7 @@ type Store interface {
 
 // Producer là phần của kafkax.Producer mà writer dùng để ghi DLQ.
 type Producer interface {
-	ProduceEach(ctx context.Context, recs ...*kgo.Record) []error
+	ProduceEach(ctx context.Context, recs ...*kafkax.Record) []error
 }
 
 // contentOmitted nối vào lý do của thư lỗi bị bỏ khoá và giá trị vì quá to cho Kafka.
@@ -65,7 +64,7 @@ const contentOmitted = " (content omitted: too_large)"
 // mã hoá từ nó.
 type letter struct {
 	msg *dlqv1.DeadLetter
-	rec *kgo.Record
+	rec *kafkax.Record
 }
 
 // hasContent báo thư còn khoá hay giá trị để bỏ.
@@ -127,7 +126,7 @@ func New(cfg Config, store Store, dlq Producer, h Hooks) *Writer {
 
 // item là một bản ghi hợp lệ cùng dòng đã đổi của nó.
 type item struct {
-	rec *kgo.Record
+	rec *kafkax.Record
 	row row.Row
 }
 
@@ -222,7 +221,7 @@ func (w *Writer) sendDead(ctx context.Context, letters []letter) error {
 	pending := letters
 	err := w.retry(ctx, Kafka, func() error {
 		for {
-			recs := make([]*kgo.Record, len(pending))
+			recs := make([]*kafkax.Record, len(pending))
 			for i, l := range pending {
 				recs[i] = l.rec
 			}
@@ -327,7 +326,7 @@ func rejection(err error) string {
 }
 
 // deadLetter gói bản ghi hỏng cùng toạ độ của nó. Khoá giữ nguyên như Normalizer làm.
-func (w *Writer) deadLetter(r *kgo.Record, topicID [16]byte, reason string) (letter, error) {
+func (w *Writer) deadLetter(r *kafkax.Record, topicID [16]byte, reason string) (letter, error) {
 	return w.encode(&dlqv1.DeadLetter{
 		SourceTopic:     r.Topic,
 		SourceTopicId:   topicID[:],
@@ -348,5 +347,5 @@ func (w *Writer) encode(msg *dlqv1.DeadLetter) (letter, error) {
 	if err != nil {
 		return letter{}, fmt.Errorf("encode dead letter: %w", err)
 	}
-	return letter{msg: msg, rec: &kgo.Record{Topic: w.cfg.DLQTopic, Key: msg.GetKey(), Value: v}}, nil
+	return letter{msg: msg, rec: &kafkax.Record{Topic: w.cfg.DLQTopic, Key: msg.GetKey(), Value: v}}, nil
 }

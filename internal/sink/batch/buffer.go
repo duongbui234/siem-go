@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 )
 
 // Limits là các ngưỡng gom lô (06-5 mục 3.1).
@@ -21,7 +21,7 @@ type Limits struct {
 type Batch struct {
 	Partition int32
 	Range     Range
-	Records   []*kgo.Record // theo thứ tự offset, mọi offset nằm trong Range
+	Records   []*kafkax.Record // theo thứ tự offset, mọi offset nằm trong Range
 }
 
 // Sub trả phần của lô nằm trong r, một nửa khi chia đôi. Records dùng chung mảng với lô gốc.
@@ -33,7 +33,7 @@ func (b Batch) Sub(r Range) Batch {
 
 // queue là phần chưa cắt của một partition. Không bao giờ rỗng khi còn nằm trong Buffer.
 type queue struct {
-	recs     []*kgo.Record
+	recs     []*kafkax.Record
 	bytes    int
 	since    time.Time // lúc bản ghi đầu tiên vào
 	declared *Range    // dải đã khai báo trước khi sập; lô kế tiếp phải đúng dải này
@@ -59,7 +59,7 @@ func NewBuffer(l Limits) *Buffer {
 // Add thêm bản ghi vừa đọc, theo thứ tự offset trong mỗi partition. declared được hỏi một lần cho
 // mỗi partition bắt đầu có bản ghi, với offset của bản ghi đầu tiên: trả dải mà lô đầu tiên của
 // partition đó buộc phải có. Lỗi của declared trả nguyên; người gọi dừng, không dùng tiếp Buffer.
-func (b *Buffer) Add(now time.Time, recs []*kgo.Record, declared func(partition int32, first int64) (Range, bool, error)) error {
+func (b *Buffer) Add(now time.Time, recs []*kafkax.Record, declared func(partition int32, first int64) (Range, bool, error)) error {
 	for _, r := range recs {
 		q := b.parts[r.Partition]
 		if q == nil {
