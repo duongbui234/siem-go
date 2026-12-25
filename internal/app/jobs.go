@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"iter"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/reconcile"
 	"github.com/duongbui234/siem-go/internal/retention"
 	"github.com/duongbui234/siem-go/internal/sink"
+	"github.com/duongbui234/siem-go/internal/sink/writer"
 	"github.com/duongbui234/siem-go/internal/source"
 	"github.com/duongbui234/siem-go/internal/storage"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -35,9 +37,31 @@ type jobsService struct {
 	rules  *detect.Service
 	runner *lease.Runner
 	probe  atomic.Pointer[health.Probe] // đặt ở đầu Run; clickhouse đọc từ goroutine bất kỳ
-	pool   *pgxpool.Pool                // của vòng việc nền; bộ chạy luật có pool riêng
-	kafka  *kafkax.Inspector
-	events io.Closer
+	closer closer                       // mọi kết nối của phần việc nền
+}
+
+// closer đóng những gì đã mở, theo thứ tự ngược. Dùng cho cả lúc tắt lẫn lúc dựng dở mà hỏng, nên một kết
+// nối mới chỉ phải khai cách đóng ở một chỗ.
+type closer []func() error
+
+// add ghi thêm một thứ vừa mở.
+func (c *closer) add(undo func() error) { *c = append(*c, undo) }
+
+// Close đóng tất cả, kể cả khi có cái lỗi.
+func (c closer) Close() error {
+	var errs []error
+	for _, undo := range slices.Backward(c) {
+		errs = append(errs, undo())
+	}
+	return errors.Join(errs...)
+}
+
+// quiet đổi một hàm đóng không báo lỗi thành dạng closer nhận.
+func quiet(undo func()) func() error {
+	return func() error {
+		undo()
+		return nil
+	}
 }
 
 // newJobs tạo target jobs: đọc bộ luật rồi dựng bộ chạy luật và vòng việc nền. Bộ luật sai là lỗi cấu
@@ -56,7 +80,9 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("jobs event store: %w", err)
 	}
-	s := &jobsService{events: client}
+	s := &jobsService{}
+	s.closer.add(client.Close)
+	fail := func(err error) (Service, error) { return nil, errors.Join(err, s.closer.Close()) }
 	events := storage.NewEvents(client.Reporting(s.clickhouse))
 	identity := install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile}
 	s.rules, err = detect.New(ctx, detect.Config{
@@ -70,32 +96,58 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		WrapEvaluator: d.WrapEvaluator,
 	}, d.Logger, d.Metrics)
 	if err != nil {
-		return nil, errors.Join(err, client.Close())
+		return fail(err)
 	}
-	if s.kafka, err = kafkax.NewInspector(d.Kafka("jobs")); err != nil {
-		return nil, errors.Join(fmt.Errorf("jobs: %w", err), s.rules.Close(ctx), client.Close())
-	}
+	s.closer.add(func() error { return s.rules.Close(context.WithoutCancel(ctx)) })
 	// Pool riêng, để một lượt ghi hàng nghìn cảnh báo không làm việc nền hụt nhịp gia hạn.
-	if s.pool, err = pgdb.NewPool(ctx, d.Config.Postgres.DSN, pgdb.Dialer(d.PostgresDial)); err != nil {
-		s.kafka.Close()
-		return nil, errors.Join(err, s.rules.Close(ctx), client.Close())
-	}
-	rec, err := reconcile.New(reconcile.Config{
-		Topic: d.Topics.EventsNorm, Group: d.Group(sink.Group),
-		Kafka: reportingKafka{s.kafka, s.kafkaUp}, Replica: events, DB: s.pool, Log: d.Logger,
-	}, d.Metrics)
+	pool, err := pgdb.NewPool(ctx, d.Config.Postgres.DSN, pgdb.Dialer(d.PostgresDial))
 	if err != nil {
-		return nil, errors.Join(err, s.Close(ctx))
+		return fail(err)
+	}
+	s.closer.add(quiet(pool.Close))
+	rec, err := s.newReconciler(d, events, pool)
+	if err != nil {
+		return fail(err)
 	}
 	s.runner, err = lease.NewRunner(lease.RunnerConfig{
-		DB: s.pool, Owner: lease.Owner(d.Config.Instance), Reclaim: d.Config.Instance != "", Log: d.Logger,
-		Jobs:   []lease.Job{retentionCheck(source.NewStore(s.pool, nil), events, d.Logger), rec.Job()},
-		Verify: func(ctx context.Context) error { return install.Check(ctx, s.pool, identity) },
+		DB: pool, Owner: lease.Owner(d.Config.Instance), Reclaim: d.Config.Instance != "", Log: d.Logger,
+		Jobs:   []lease.Job{retentionCheck(source.NewStore(pool, nil), events, d.Logger), rec.Job()},
+		Verify: func(ctx context.Context) error { return install.Check(ctx, pool, identity) },
 	}, d.Metrics)
 	if err != nil {
-		return nil, errors.Join(err, s.Close(ctx))
+		return fail(err)
 	}
 	return s, nil
+}
+
+// newReconciler dựng việc đối soát cùng những kết nối riêng của nó: hỏi offset, đọc lại topic, ghi kho
+// bằng tài khoản siem_writer và ghi topic lỗi. Ghi bù đi qua đúng writer của event-sink, nên một dòng bù
+// vào kho giống hệt dòng đã mất, và dòng kho từ chối cũng vào topic lỗi như thường.
+func (s *jobsService) newReconciler(d Deps, events *storage.Events, pool *pgxpool.Pool) (*reconcile.Reconciler, error) {
+	cfg := d.Kafka("jobs")
+	insp, err := kafkax.NewInspector(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("jobs: %w", err)
+	}
+	s.closer.add(quiet(insp.Close))
+	prod, err := kafkax.NewProducer(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("jobs: %w", err)
+	}
+	s.closer.add(quiet(prod.Close))
+	store, err := chquery.OpenInserter(chquery.Config{
+		Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
+		Username: d.Config.Sink.ClickHouseUser, Password: d.Config.Sink.ClickHousePassword, Dial: d.ClickHouseDial,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("jobs event store writer: %w", err)
+	}
+	s.closer.add(store.Close)
+	return reconcile.New(reconcile.Config{
+		Topic: d.Topics.EventsNorm, Group: d.Group(sink.Group),
+		Kafka: reportingKafka{insp, cfg, s.kafkaUp}, Replica: events, DB: pool, Log: d.Logger,
+		Refiller: writer.New(writer.Config{DLQTopic: d.Topics.EventsNormDLQ, Gate: d.Gate("jobs")}, store, prod, writer.Hooks{}),
+	}, d.Metrics)
 }
 
 // clickhouse đưa kết quả mỗi lần đọc kho, từ luật lẫn từ việc nền, vào phần phụ thuộc của /readyz (TD-32).
@@ -111,10 +163,16 @@ func (s *jobsService) report(dependency string, up bool) {
 	}
 }
 
-// reportingKafka là Inspector mà mỗi lần hỏi đều báo Kafka có trả lời không.
+// reportingKafka là reconcile.Kafka trên Kafka thật, mà mỗi lần hỏi offset đều báo Kafka có trả lời không.
 type reportingKafka struct {
 	insp   *kafkax.Inspector
+	cfg    kafkax.Config
 	report func(up bool)
+}
+
+// ReadRange như kafkax.ReadRange. Không báo gì: nó chỉ chạy ngay sau hai lần hỏi offset thành công.
+func (k reportingKafka) ReadRange(ctx context.Context, s kafkax.Slice) iter.Seq2[*kafkax.Record, error] {
+	return kafkax.ReadRange(ctx, k.cfg, s)
 }
 
 // Bounds như kafkax.Inspector.Bounds.
@@ -154,12 +212,8 @@ func (s *jobsService) Run(ctx context.Context, p *health.Probe) error {
 	return g.Wait()
 }
 
-// Close đóng hai pool PostgreSQL, kết nối Kafka và kết nối kho. Run đã trả về nên không còn việc nào dở.
-func (s *jobsService) Close(ctx context.Context) error {
-	s.pool.Close()
-	s.kafka.Close()
-	return errors.Join(s.rules.Close(ctx), s.events.Close())
-}
+// Close đóng mọi kết nối. Run đã trả về nên không còn việc nào dở.
+func (s *jobsService) Close(context.Context) error { return s.closer.Close() }
 
 // Chu kỳ của việc canh hạn giữ log (LLD 05 mục 3.13). Kho chết thì hỏi lại sau 5 phút chứ không đợi tới
 // ngày mai.

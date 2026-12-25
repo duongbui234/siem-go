@@ -58,6 +58,39 @@ func (s Set) Len() int64 {
 	return n
 }
 
+// Has báo offset o có trong tập không.
+func (s Set) Has(o int64) bool {
+	i, _ := slices.BinarySearchFunc(s.ranges, o, func(have Range, o int64) int { return cmp.Compare(have.To, o+1) })
+	return i < len(s.ranges) && s.ranges[i].From <= o
+}
+
+// Split tách n offset nhỏ nhất của tập ra khỏi phần còn lại. n vượt cả tập thì rest rỗng.
+func (s Set) Split(n int64) (head, rest Set) {
+	for i, r := range s.ranges {
+		if n >= r.Len() {
+			n -= r.Len()
+			continue
+		}
+		cut := r.From + max(n, 0)
+		return s.Within(Range{From: s.ranges[0].From, To: cut}), Set{ranges: append([]Range{{From: cut, To: r.To}}, s.ranges[i+1:]...)}
+	}
+	return s, Set{}
+}
+
+// Bridge trả các dải phủ hết tập mà hai dải liên tiếp cách nhau hơn gap offset: những chỗ hở nhỏ hơn bị
+// phủ luôn. Cho người phải trả giá cho mỗi dải, như mở một kết nối, và chịu được việc đọc thừa.
+func (s Set) Bridge(gap int64) []Range {
+	var out []Range
+	for _, r := range s.ranges {
+		if n := len(out); n > 0 && r.From-out[n-1].To <= gap {
+			out[n-1].To = r.To
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 // Within trả phần của tập nằm trong r. Tìm dải đầu bằng tìm nhị phân, nên cắt một tập lớn thành nhiều
 // khúc không phải đọc lại cả tập ở mỗi khúc.
 func (s Set) Within(r Range) Set {

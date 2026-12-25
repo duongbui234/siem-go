@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 25/12/2026 (giai đoạn 2, ticket 06):** `jobs` cầm thêm tài khoản ghi kho `siem_writer` và ghi được topic lỗi, để đọc bù (LLD 05 mục 12, chỗ B): ai chiếm được `jobs` thì chèn được sự kiện giả vào kho, nhưng vẫn không sửa, không xoá được dòng đã có.
+
 **Thay đổi 25/12/2026 (giai đoạn 2, ticket 05):** T-46 có bảng, quyền và bài thử; `jobs` nối Kafka để đọc offset.
 
 **Thay đổi 25/12/2026 (giai đoạn 2, ticket 04):** T-17 gồm cả việc nền: `job_state.last_error` chỉ là loại lỗi, panic chỉ log kiểu.
@@ -81,7 +83,7 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 | T-43 | R, D | B1 | Ngập log để một luật vượt trần (hơn 2.000 cảnh báo, hơn 100.000 nhóm, câu quá 30 giây), rồi nấp trong phần bị bỏ hay làm luật bị ngắt | Phần bị bỏ thành khoảng hở ghi trong bảng, có metric; giữ nhóm đếm lớn nhất; quá hạn thì giữ mốc trước khi ngắt, và luật bị ngắt là một metric báo động. Cái còn lại: kẻ tấn công ít sự kiện có thể bị đẩy khỏi 2.000 nhóm lớn nhất; khoảng hở nói có chuyện đó, không nói ai | `TestRule_TooManyResults_T43`, `TestRule_Evaluate_Limits_INV10` | Giai đoạn 1 |
 | T-44 | T, I, E | B2, B4 → B3 | Hằng trong câu truy vấn hay trong tệp luật đổi câu SQL gửi ClickHouse (tiêm SQL), hay đổi nghĩa của nó mà không lỗi | Mọi hằng là tham số phía máy chủ, chỉ đặt được qua `chquery.Params` và đã thoát; tên cột lấy từ bảng cố định, không bao giờ từ chữ của câu; tài khoản đọc `readonly=2` | `TestFilter_ParamEscaping_INV08`, `TestCondition_INV08` | Giai đoạn 1 |
 | T-45 | I | B8, vận hành | Khoá đọc bản lưu và khoá tải về nằm trên phiếu khôi phục và ở tài khoản root của máy: ai nhặt được phiếu, hay vào được root, đọc được mọi log trong bản lưu từ bất cứ đâu | `jobs` chỉ có khoá công khai, nên chiếm `jobs` không đọc được bản lưu. Phiếu chỉ in ra terminal, không ghi tệp, không vào log; không để trên máy. Cái còn lại: phiếu là chìa khoá đầy đủ, mất phiếu thì phải đổi khoá và coi mọi bản lưu cũ là đã lộ | `TestKit_NeverLogged_T11`, `TestArchive_CiphertextOnly_T34` | Giai đoạn 2 |
-| T-46 | T, R | B3 | Kẻ chiếm được `jobs` ghi "thiếu có lý do" giả để giấu một chỗ mất trong kho: đối soát không báo, bản kê coi như đủ. Tài khoản ghi kho của `jobs` chỉ chèn được, nên muốn tự gây ra chỗ mất thì còn phải có quyền quản trị ClickHouse | `siem_app` chỉ chèn được vào `reconcile_excused`, không sửa, không xoá; số có lý do theo loại hiện ở `reconcile status` và số đo, và nằm trong bản kê đã khoá. Cái còn lại: không gì tự báo khi số đó tăng lạ; `jobs` có mật khẩu ghi kho nên cũng ghi được sự kiện giả | `TestReconcile_AppCannotRewriteReasons` | Giai đoạn 2 |
+| T-46 | T, R | B3 | Kẻ chiếm được `jobs` ghi "thiếu có lý do" giả để giấu một chỗ mất trong kho: đối soát không báo, bản kê coi như đủ. Tài khoản ghi kho của `jobs` (từ ticket 06, để đọc bù) chỉ chèn được, nên muốn tự gây ra chỗ mất thì còn phải có quyền quản trị ClickHouse | `siem_app` chỉ chèn được vào `reconcile_excused`, không sửa, không xoá; số có lý do theo loại hiện ở `reconcile status` và số đo, và nằm trong bản kê đã khoá. Cái còn lại: không gì tự báo khi số đó tăng lạ; `jobs` có mật khẩu ghi kho nên cũng ghi được sự kiện giả | `TestReconcile_AppCannotRewriteReasons` | Giai đoạn 2 |
 
 Đã bỏ cùng phạm vi cũ: T-02, T-14, T-15, T-18, T-20 (đều về nhiều tenant hoặc collector từ xa), T-06 (xuất dữ liệu; xem lại ở giai đoạn 3).
 

@@ -9,6 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/duongbui234/siem-go/internal/lease"
 )
 
@@ -166,4 +168,46 @@ func TestOwner(t *testing.T) {
 	if a == b || strings.Count(a, "-") < 2 {
 		t.Errorf("Owner rỗng = %q và %q, muốn hai tên khác nhau dạng máy-tiến trình-ngẫu nhiên", a, b)
 	}
+}
+
+// idleDB là một job_state không bản jobs nào đụng tới: yêu cầu đặt được, rồi nằm đó mãi.
+type idleDB struct{ lease.DB }
+
+// idleRow trả đúng những cột mà câu đặt yêu cầu (hai cột) hay câu đọc trạng thái hỏi.
+type idleRow struct{}
+
+// QueryRow cài lease.DB.
+func (idleDB) QueryRow(context.Context, string, ...any) pgx.Row { return idleRow{} }
+
+// Scan điền giờ đặt vào cột chuỗi, JSON rỗng vào cột detail, và để mọi cột khác ở giá trị zero.
+func (idleRow) Scan(dest ...any) error {
+	for _, d := range dest {
+		switch v := d.(type) {
+		case *string:
+			*v = "2026-12-25T10:00:00Z"
+		case *[]byte:
+			*v = []byte("{}")
+		}
+	}
+	return nil
+}
+
+// TestDo_NobodyPicksUp: jobs không chạy thì sau 30 giây người vận hành được biết, thay vì chờ mãi; và bấm
+// Ctrl-C trước đó thì về ngay.
+func TestDo_NobodyPicksUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if _, err := lease.Do(t.Context(), idleDB{}, "idle", struct{}{}); !errors.Is(err, lease.ErrNotPickedUp) {
+			t.Errorf("Do = %v, muốn ErrNotPickedUp", err)
+		}
+		if took := time.Since(start); took != 30*time.Second {
+			t.Errorf("chờ %s, muốn 30 giây", took)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		if _, err := lease.Do(ctx, idleDB{}, "idle", struct{}{}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Do khi ctx hết hạn = %v", err)
+		}
+	})
 }

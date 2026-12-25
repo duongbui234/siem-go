@@ -13,16 +13,18 @@ type limits struct {
 	perRun  int64 // offset đếm trong một lượt, mọi partition cộng lại
 	recent  int64 // khi vượt perRun: phần đã kiểm được đếm lại trước, tính từ mới nhất
 	excused int   // dải có lý do của một partition mà một lượt chịu được
+	refill  int64 // offset đọc bù trong một lượt, mọi partition cộng lại
 }
 
-var defaultLimits = limits{perRun: 300_000_000, recent: 200_000_000, excused: 10_000}
+var defaultLimits = limits{perRun: 300_000_000, recent: 200_000_000, excused: 10_000, refill: 5_000_000}
 
 // partition là những gì một lượt biết về một partition trước khi đếm.
 type partition struct {
 	id int32
 	mark
-	from int64 // đầu của phần phải kiểm
-	to   int64 // cuối của phần phải kiểm: dưới số này event-sink đã ghi xong
+	from int64         // đầu của phần phải kiểm
+	to   int64         // cuối của phần phải kiểm: dưới số này event-sink đã ghi xong
+	kept offsets.Range // phần Kafka đang giữ, tức phần đọc bù được
 }
 
 // work là phần của một partition được kiểm trong lượt này. tail luôn chạm verified: nó gồm phần chưa kiểm

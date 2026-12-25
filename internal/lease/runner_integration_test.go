@@ -504,6 +504,55 @@ func TestAsk_DuringRun(t *testing.T) {
 	}
 }
 
+// TestDo: chờ đúng lượt đã thấy yêu cầu. Lượt đang chạy dở lúc đặt mà hỏng thì không phải câu trả lời; lượt
+// nhận yêu cầu tốt thì trả báo cáo của nó, hỏng thì trả loại lỗi.
+func TestDo(t *testing.T) {
+	t.Parallel()
+	d := newDatabase(t)
+	seen, reply := make(chan json.RawMessage), make(chan error)
+	r := d.start(t, "a", job("now", func(_ context.Context, h *lease.Held) (lease.Outcome, error) {
+		seen <- h.Request
+		return lease.Outcome{Report: string(h.Request)}, <-reply
+	}))
+	defer r.stop()
+	type done struct {
+		s   lease.Status
+		err error
+	}
+	do := func(request map[string]int) <-chan done {
+		out := make(chan done, 1)
+		go func() {
+			s, err := lease.Do(t.Context(), d.app, "now", request)
+			out <- done{s, err}
+		}()
+		return out
+	}
+
+	receive(t, "lượt theo lịch", seen)
+	first := do(map[string]int{"n": 1})
+	eventually(t, "yêu cầu được đặt", func() bool { return d.row(t, "now").Request })
+	reply <- errors.New("lượt cũ hỏng")
+	if got := receive(t, "lượt có yêu cầu", seen); !strings.Contains(string(got), `"n": 1`) {
+		t.Errorf("lượt kế nhận %s", got)
+	}
+	select {
+	case early := <-first:
+		t.Fatalf("Do trả về khi lượt của nó còn đang chạy: %+v", early)
+	default:
+	}
+	reply <- nil
+	if got := receive(t, "Do lần một", first); got.err != nil || !strings.Contains(string(got.s.Report), `\"n\": 1`) {
+		t.Errorf("Do = báo cáo %s, %v", got.s.Report, got.err)
+	}
+
+	second := do(map[string]int{"n": 2})
+	receive(t, "lượt có yêu cầu thứ hai", seen)
+	reply <- errors.New("lỗi")
+	if got := receive(t, "Do lần hai", second); !errors.Is(got.err, lease.ErrRunFailed) || got.s.LastError != "error" {
+		t.Errorf("Do khi lượt hỏng = %v, %q; muốn ErrRunFailed, error", got.err, got.s.LastError)
+	}
+}
+
 // TestRunner_ShutdownReleases: tắt giữa một lượt thì quyền được nhả, việc tới hạn ngay cho bản khác, và
 // lần đó không bị tính là sập hay lỗi.
 func TestRunner_ShutdownReleases(t *testing.T) {

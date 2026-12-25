@@ -31,9 +31,10 @@ func defaultTargets() []Target {
 		{Name: "event-sink", New: newEventSink, Topics: func(n kafkax.Names) []string {
 			return []string{n.EventsNorm, n.EventsNormDLQ}
 		}},
-		// jobs không ghi topic nào, nhưng đối soát một topic sai cấu hình là canh một thứ đang mất.
+		// jobs đối soát events.norm, và đọc bù thì dòng kho từ chối đi vào topic lỗi. Đối soát một topic sai
+		// cấu hình là canh một thứ đang mất.
 		{Name: "jobs", New: newJobs, Topics: func(n kafkax.Names) []string {
-			return []string{n.EventsNorm}
+			return []string{n.EventsNorm, n.EventsNormDLQ}
 		}},
 		{Name: "api", New: newAPI},
 	}

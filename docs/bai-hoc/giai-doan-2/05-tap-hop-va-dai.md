@@ -2,11 +2,11 @@
 
 ## 1. Ticket này làm gì
 
-Mỗi 5 phút `jobs` đếm lại mọi sự kiện mà `event-sink` nói đã ghi xong trong 6 ngày gần nhất, rồi so với kho. Thiếu thì nói thiếu bao nhiêu, ở dải nào. Chưa tự bù: việc đó ở bài 06.
+Mỗi 5 phút `jobs` đếm lại mọi sự kiện mà `event-sink` nói đã ghi xong trong 6 ngày gần nhất, rồi so với kho. Thiếu thì nói thiếu bao nhiêu, ở dải nào. Bài này chỉ nói phần đếm; đọc bù ở [bài 06](06-iter-giu-tai-nguyen.md). Mã dưới đây đã gồm chỗ ticket 06 sửa.
 
 ```sh
 eval "$(make -s lab-env)"
-bin/siemctl reconcile status -config deploy/lab/siem.yaml
+bin/siemctl reconcile status
 ```
 
 Kết quả thật ngày 25/12/2026, sau khi tôi gửi 5.995 dòng rồi xoá tay một khối 66 dòng trong ClickHouse:
@@ -33,14 +33,15 @@ to:   max(m.verified, done)                          // done = 928, số nhóm �
 `span` bỏ phần thiếu có lý do ra khỏi dải; ở đây chưa có lý do nào:
 
 ```go
-want: offsets.NewSet(covered).Minus(excused) // {[0, 928)} trừ {} = {[0, 928)}, Len() = 928
+all := offsets.NewSet(covered).Minus(offsets.NewSet(counted...)) // {[0, 928)}: chưa phần nào được đếm ở chỗ khác
+want := all.Minus(excused)                                       // trừ {} = {[0, 928)}, Len() = 928
 ```
 
-`compare` hỏi kho hai câu, câu sau chỉ khi câu trước không đủ:
+`compare` hỏi kho bao nhiêu, rồi `locate` hỏi thiếu ở đâu, chỉ khi câu trước không đủ:
 
 ```go
-have, err := r.cfg.Replica.CountOffsets(ctx, topicID, sets) // have[8] = 862
-s.missing = s.want.Len() - have[id]                          // 928 − 862 = 66
+have, err := r.cfg.Replica.CountOffsets(ctx, topicID, sets) // have[8] = 862, đưa cho locate
+s.missing = s.want.Len() - have                              // 928 − 862 = 66
 // 66 < 0 ? không → số đếm hợp lý
 // 66 == 0 ? không → đi tìm chỗ thiếu
 s.gaps, err = r.cfg.Replica.MissingOffsets(ctx, topicID, id, s.want) // {[862, 928)}
@@ -60,7 +61,7 @@ Cuối cùng `verified` tính mốc mới:
 if g.To > old { return max(old, g.From) } // 928 > 0 → mốc = 862, không phải 928
 ```
 
-Mốc dừng ngay trước chỗ thiếu, nên các lượt sau còn thấy nó, và bản lưu (ticket 16) không xuất một ngày còn lỗ.
+Mốc dừng ngay trước chỗ thiếu, nên các lượt sau còn thấy nó, và bản lưu (ticket 16) không xuất một ngày còn lỗ. Từ ticket 06, bước này chạy sau khi đã đọc bù và đếm lại.
 
 ## 3. Khái niệm Go mới
 

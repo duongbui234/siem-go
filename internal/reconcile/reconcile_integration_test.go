@@ -3,12 +3,16 @@
 package reconcile_test
 
 import (
+	cmp2 "cmp"
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +47,19 @@ type world struct {
 	counted    []map[int32][]offsets.Range
 	foundNone  bool // MissingOffsets nói không thiếu gì
 	sinceAsked time.Time
+
+	mu       sync.Mutex // bảo vệ các trường dưới: nhiều partition được đọc bù cùng lúc
+	reads    []kafkax.Slice
+	refills  []refill
+	refuse   offsets.Set // kho nhận lời mà không giữ những offset này, ở mọi partition
+	onRefill func() error
+}
+
+// refill là một lần Refill mà kho giả nhận.
+type refill struct {
+	Partition int32
+	Number    uint32
+	Offsets   []offsets.Range
 }
 
 // Bounds cài reconcile.Kafka.
@@ -59,6 +76,42 @@ func (w *world) Bounds(_ context.Context, _ string, since time.Time) (kafkax.Bou
 // Committed cài reconcile.Kafka.
 func (w *world) Committed(context.Context, string, string) (map[int32]int64, error) {
 	return w.committed, w.kafkaDown
+}
+
+// ReadRange cài reconcile.Kafka: mỗi offset của dải là một bản ghi.
+func (w *world) ReadRange(ctx context.Context, s kafkax.Slice) iter.Seq2[*kafkax.Record, error] {
+	w.mu.Lock()
+	w.reads = append(w.reads, s)
+	w.mu.Unlock()
+	return func(yield func(*kafkax.Record, error) bool) {
+		for o := s.From; o < s.To && ctx.Err() == nil; o++ {
+			if !yield(&kafkax.Record{Topic: s.Topic, Partition: s.Partition, Offset: o, Value: make([]byte, 100)}, nil) {
+				return
+			}
+		}
+	}
+}
+
+// Refill cài reconcile.Refiller.
+func (w *world) Refill(_ context.Context, id [16]byte, p int32, number uint32, recs []*kafkax.Record) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if id != w.topicID {
+		return fmt.Errorf("ghi bù cho topic %x, muốn %x", id, w.topicID)
+	}
+	var got []offsets.Range
+	for _, r := range recs {
+		got = append(got, offsets.Range{From: r.Offset, To: r.Offset + 1})
+	}
+	in := set(got...)
+	w.refills = append(w.refills, refill{p, number, in.Ranges()})
+	if w.onRefill != nil {
+		if err := w.onRefill(); err != nil {
+			return err
+		}
+	}
+	w.stored[p] = set(append(slices.Clone(w.stored[p].Ranges()), in.Minus(w.refuse).Ranges()...)...)
+	return nil
 }
 
 // CountOffsets cài reconcile.Replica trên tập stored, và nhớ đã bị hỏi những dải nào.
@@ -115,7 +168,7 @@ func newBench(t *testing.T, w *world) *bench {
 	}
 	var err error
 	if b.rec, err = reconcile.New(reconcile.Config{
-		Topic: "events.norm", Group: "event-sink", Kafka: w, Replica: w, DB: b.app, Log: slog.New(slog.DiscardHandler),
+		Topic: "events.norm", Group: "event-sink", Kafka: w, Replica: w, Refiller: w, DB: b.app, Log: slog.New(slog.DiscardHandler),
 	}, b.reg); err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -134,7 +187,7 @@ func (b *bench) exec(t *testing.T, sql string, args ...any) {
 func (b *bench) pass(t *testing.T) (lease.Outcome, error) {
 	t.Helper()
 	b.exec(t, "UPDATE siem.job_state SET next_run_at = now()")
-	b.counted = nil
+	b.counted, b.reads, b.refills = nil, nil, nil
 	type ended struct {
 		out lease.Outcome
 		err error
@@ -207,19 +260,33 @@ func (b *bench) verified(t *testing.T, p int32) int64 {
 func r(from, to int64) offsets.Range      { return offsets.Range{From: from, To: to} }
 func set(rs ...offsets.Range) offsets.Set { return offsets.NewSet(rs...) }
 
+// metric đọc một số đo của Reconciler.
+func (b *bench) metric(t *testing.T, name string) float64 {
+	t.Helper()
+	families, err := b.reg.Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	for _, f := range families {
+		if f.GetName() == name {
+			m := f.GetMetric()[0]
+			return m.GetGauge().GetValue() + m.GetCounter().GetValue() // cái không phải loại của nó là 0
+		}
+	}
+	t.Fatalf("không có số đo %s", name)
+	return 0
+}
+
 // gauge đọc siem_reconcile_missing_offsets.
 func (b *bench) gauge(t *testing.T) float64 {
 	t.Helper()
-	families, err := b.reg.Gather()
-	if err != nil || len(families) != 1 {
-		t.Fatalf("Gather = %d họ, %v", len(families), err)
-	}
-	return families[0].GetMetric()[0].GetGauge().GetValue()
+	return b.metric(t, "siem_reconcile_missing_offsets")
 }
 
-// TestReconcile_FindsLoss: đi qua ba lượt. Lượt đầu bắt đầu từ chỗ Kafka còn giữ và bỏ qua partition chưa
-// ai đọc, chỉ nêu tên khi nó có gì để đọc. Rồi mất hai chỗ, một dưới mốc và một trên mốc: cả hai được nói ra, mốc đi tới chỗ thiếu đầu
-// tiên phía trên và không lùi vì chỗ thiếu phía dưới. Rồi đủ lại: sự cố hết, mốc đi tiếp.
+// TestReconcile_FindsLoss: đi qua bốn lượt. Lượt đầu bắt đầu từ chỗ Kafka còn giữ và bỏ qua partition chưa
+// ai đọc, chỉ nêu tên khi nó có gì để đọc. Rồi mất hai chỗ, một dưới mốc và một trên mốc, mà kho không nhận
+// bù: cả hai được nói ra, mốc đi tới chỗ thiếu đầu tiên phía trên và không lùi vì chỗ thiếu phía dưới; tới
+// lượt thứ hai không bù được mới là sự cố. Rồi kho nhận: bù đủ, sự cố hết, mốc đi tiếp.
 func TestReconcile_FindsLoss(t *testing.T) {
 	t.Parallel()
 	w := &world{
@@ -245,6 +312,10 @@ func TestReconcile_FindsLoss(t *testing.T) {
 
 	w.committed[0] = 2000
 	w.stored[0] = set(r(100, 300), r(310, 1500), r(1501, 2000))
+	w.refuse = set(r(0, 5000))
+	if out, err := b.pass(t); err != nil || len(out.Problems) != 0 || out.Again {
+		t.Errorf("lượt đầu không bù được = %+v, %v; muốn chưa phải sự cố, và không chạy lại ngay", out, err)
+	}
 	lost, err := b.pass(t)
 	if err != nil {
 		t.Fatal(err)
@@ -256,17 +327,23 @@ func TestReconcile_FindsLoss(t *testing.T) {
 	if !rep.CheckedTo.IsZero() {
 		t.Error("còn thiếu mà vẫn nói đã kiểm xong")
 	}
-	if len(lost.Problems) != 1 || lost.Problems[0].Key != "reconcile-missing" || !lost.Problems[0].Urgent || !strings.Contains(lost.Problems[0].Text, "[300, 310)") {
+	if len(lost.Problems) != 1 || lost.Problems[0].Key != "reconcile-stuck" || !lost.Problems[0].Urgent || !strings.Contains(lost.Problems[0].Text, "[300, 310)") {
 		t.Errorf("sự cố = %+v, muốn một sự cố gấp nêu chỗ đầu tiên", lost.Problems)
 	}
 	if got := b.verified(t, 0); got != 1500 {
 		t.Errorf("mốc = %d, muốn 1500: dưới đó phần mới đã đủ", got)
 	}
 
-	w.stored[0] = set(r(100, 2000))
+	w.refuse = offsets.Set{}
 	healed, err := b.pass(t)
 	if err != nil || len(healed.Problems) != 0 || b.verified(t, 0) != 2000 {
-		t.Errorf("sau khi đủ lại: %+v, %v, mốc %d; muốn không sự cố, mốc 2000", healed, err, b.verified(t, 0))
+		t.Errorf("sau khi bù được: %+v, %v, mốc %d; muốn không sự cố, mốc 2000", healed, err, b.verified(t, 0))
+	}
+	if rep := healed.Report.(reconcile.Report); rep.Refilled != 11 || rep.Missing != 0 || rep.CheckedTo.IsZero() {
+		t.Errorf("báo cáo sau khi bù: %+v; muốn đã bù 11, thiếu 0, đã kiểm xong", rep)
+	}
+	if got := b.metric(t, "siem_reconcile_refilled_total"); got != 11 {
+		t.Errorf("siem_reconcile_refilled_total = %v, muốn 11", got)
 	}
 }
 
@@ -305,10 +382,11 @@ func TestReconcile_BlindCounter(t *testing.T) {
 			stored: map[int32]offsets.Set{0: set(r(0, 150), r(160, 200))},
 		}
 		b := newBench(t, w)
-		honest := b.report(t).Missing
+		honest := b.report(t).Refilled
+		w.stored[0] = set(r(0, 150), r(160, 200))
 		w.miscount = func(int32, int64) int64 { return 200 }
-		if blind := b.report(t).Missing; honest != 10 || blind == honest {
-			t.Errorf("đếm thật thấy thiếu %d, đếm mù thấy %d: hai số phải khác nhau, nếu không thì bài nào cũng xanh", honest, blind)
+		if blind := b.report(t).Refilled; honest != 10 || blind == honest {
+			t.Errorf("đếm thật bù %d, đếm mù bù %d: hai số phải khác nhau, nếu không thì bài nào cũng xanh", honest, blind)
 		}
 	})
 }
@@ -338,7 +416,7 @@ func TestReconcile_WhatIsChecked(t *testing.T) {
 			b.report(t)
 			c.change(b)
 			b.report(t)
-			if diff := cmp.Diff([]map[int32][]offsets.Range{{0: c.want}, {}}, b.counted); diff != "" {
+			if diff := cmp.Diff([]map[int32][]offsets.Range{{0: c.want}}, b.counted); diff != "" {
 				t.Errorf("dải đã hỏi (-muốn +được):\n%s", diff)
 			}
 			if got := b.verified(t, 0); got != c.verified {
@@ -354,7 +432,7 @@ func TestReconcile_OverBudget(t *testing.T) {
 	t.Parallel()
 	w := &world{topicID: topicID, start: map[int32]int64{0: 0}, committed: map[int32]int64{0: 250}, stored: map[int32]offsets.Set{0: set(r(0, 250))}}
 	b := newBench(t, w)
-	b.rec.SetLimits(100, 60, 10)
+	b.rec.SetLimits(100, 60, 10, 100)
 	var asked [][]offsets.Range
 	for range 5 {
 		out, err := b.pass(t)
@@ -365,7 +443,11 @@ func TestReconcile_OverBudget(t *testing.T) {
 		if out.Again != again || out.Report.(reconcile.Report).CheckedTo.IsZero() != again {
 			t.Errorf("mốc %d mà Again = %v, CheckedTo = %v", b.verified(t, 0), out.Again, out.Report.(reconcile.Report).CheckedTo)
 		}
-		asked = append(asked, append(b.counted[0][0], b.counted[1][0]...))
+		var got []offsets.Range
+		for _, c := range b.counted {
+			got = append(got, c[0]...)
+		}
+		asked = append(asked, got)
 	}
 	want := [][]offsets.Range{
 		{r(0, 100)}, {r(100, 200)}, // chỉ phần mới
@@ -383,7 +465,7 @@ func TestReconcile_Excused(t *testing.T) {
 	t.Parallel()
 	w := &world{topicID: topicID, start: map[int32]int64{0: 0}, committed: map[int32]int64{0: 100}, stored: map[int32]offsets.Set{0: set(r(0, 10), r(14, 1000))}}
 	b := newBench(t, w)
-	b.rec.SetLimits(10_000, 10_000, 3)
+	b.rec.SetLimits(10_000, 10_000, 3, 10_000)
 	excuse := func(from, to int64) {
 		b.exec(t, "INSERT INTO siem.reconcile_excused (topic_id, partition, from_offset, to_offset, reason) VALUES ($1, 0, $2, $3, 'dead_letter')", topicID, from, to)
 	}
@@ -418,6 +500,181 @@ func TestReconcile_Excused(t *testing.T) {
 	}
 }
 
+// TestReconcile_Refill: đọc bù ghi đúng những offset thiếu, không hơn: phần nằm giữa hai chỗ thiếu gần nhau
+// được đọc trong cùng một lần mà không bị ghi lại, chỗ thiếu ở xa thì đọc riêng. Số lần đọc bù của từng
+// partition tăng theo từng lượt có bù, và partition không thiếu gì thì không tốn số nào.
+func TestReconcile_Refill(t *testing.T) {
+	t.Parallel()
+	w := &world{
+		topicID: topicID, start: map[int32]int64{0: 0, 1: 0, 2: 0}, committed: map[int32]int64{0: 50_000, 1: 100, 2: 100},
+		stored: map[int32]offsets.Set{0: set(r(0, 10), r(12, 500), r(501, 50_000)), 1: set(r(0, 90)), 2: set(r(0, 100))},
+	}
+	b := newBench(t, w)
+	if rep := b.report(t); rep.Refilled != 13 || rep.Missing != 0 || b.verified(t, 0) != 50_000 || b.verified(t, 1) != 100 {
+		t.Errorf("đã bù %d, còn thiếu %d, mốc %d và %d; muốn 13, 0, 50000, 100", rep.Refilled, rep.Missing, b.verified(t, 0), b.verified(t, 1))
+	}
+	first := []refill{{0, 1, []offsets.Range{r(10, 12), r(500, 501)}}, {1, 1, []offsets.Range{r(90, 100)}}}
+	if diff := cmp.Diff(first, byPartition(w.refills)); diff != "" {
+		t.Errorf("lần ghi bù (-muốn +được):\n%s", diff)
+	}
+
+	w.stored[0] = set(r(0, 10), r(11, 49_000), r(49_001, 50_000))
+	if rep := b.report(t); rep.Refilled != 2 {
+		t.Errorf("lượt hai bù %d, muốn 2", rep.Refilled)
+	}
+	second := []refill{{0, 2, []offsets.Range{r(10, 11)}}, {0, 2, []offsets.Range{r(49_000, 49_001)}}}
+	if diff := cmp.Diff(second, byPartition(w.refills)); diff != "" {
+		t.Errorf("lần ghi bù lượt hai (-muốn +được):\n%s", diff)
+	}
+	for _, read := range w.reads {
+		if read.TopicID != topicID || read.Topic != "events.norm" || read.Len() != 1 {
+			t.Errorf("đọc %+v; muốn hai lần đọc, mỗi lần một offset, vì hai chỗ cách nhau quá xa", read)
+		}
+	}
+	var refills [3]int64
+	for p := range refills {
+		if err := b.admin.QueryRow(t.Context(), "SELECT refills FROM siem.reconcile_state WHERE topic_id = $1 AND partition = $2", topicID, p).Scan(&refills[p]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refills != [3]int64{2, 1, 0} {
+		t.Errorf("số lần đọc bù = %v, muốn [2 1 0]", refills)
+	}
+}
+
+// byPartition xếp các lần ghi bù theo partition rồi theo offset: các partition được bù song song nên thứ tự
+// giữa chúng là ngẫu nhiên.
+func byPartition(rs []refill) []refill {
+	out := slices.Clone(rs)
+	slices.SortFunc(out, func(a, b refill) int {
+		return cmp2.Or(cmp2.Compare(a.Partition, b.Partition), cmp2.Compare(a.Offsets[0].From, b.Offsets[0].From))
+	})
+	return out
+}
+
+// TestReconcile_RefillBudget: trần 10 offset đọc bù một lượt. Mất 25 thì ba lượt liền nhau (Again) lấy lại
+// hết. Phần Kafka đã xoá không tiêu hạn mức, không bị đọc, và tới lượt thứ hai là sự cố.
+func TestReconcile_RefillBudget(t *testing.T) {
+	t.Parallel()
+	w := &world{topicID: topicID, start: map[int32]int64{0: 0}, committed: map[int32]int64{0: 100}, stored: map[int32]offsets.Set{0: set(r(0, 100))}}
+	b := newBench(t, w)
+	b.rec.SetLimits(1000, 1000, 10, 10)
+	b.report(t)
+	w.stored[0] = set(r(0, 5), r(8, 60), r(85, 100)) // mất 3 ở đầu, 25 ở sau
+	w.start[0] = 20                                  // Kafka chỉ còn từ 20
+	w.since = map[int32]int64{0: 0}
+	var got []int64
+	for n := range 4 {
+		b.exec(t, "UPDATE siem.reconcile_state SET verified_to = 0") // để phần đầu vẫn nằm trong dải kiểm
+		out, err := b.pass(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep := out.Report.(reconcile.Report)
+		got = append(got, rep.Refilled)
+		if out.Again != (n < 2) {
+			t.Errorf("lượt %d: Again = %v", n, out.Again)
+		}
+		if stuck := len(out.Problems) == 1 && strings.Contains(out.Problems[0].Text, "[5, 8)"); stuck != (n > 0) {
+			t.Errorf("lượt %d: sự cố = %+v; muốn sự cố ở [5, 8) từ lượt thứ hai", n, out.Problems)
+		}
+		for _, read := range w.reads {
+			if read.From < 20 {
+				t.Errorf("lượt %d đọc %s, phần Kafka không còn giữ", n, read.Range)
+			}
+		}
+	}
+	if diff := cmp.Diff([]int64{10, 10, 5, 0}, got); diff != "" {
+		t.Errorf("số đã bù qua bốn lượt (-muốn +được):\n%s", diff)
+	}
+}
+
+// TestReconcile_StoreRefusesRefill: kho chết giữa lúc bù thì lượt lỗi, mốc đứng yên. Lượt sau dùng số kế
+// tiếp, vì không ai biết khối dở kia đã được Keeper nhớ hay chưa.
+func TestReconcile_StoreRefusesRefill(t *testing.T) {
+	t.Parallel()
+	w := &world{topicID: topicID, start: map[int32]int64{0: 0}, committed: map[int32]int64{0: 100}, stored: map[int32]offsets.Set{0: set(r(0, 90))}}
+	b := newBench(t, w)
+	down := fmt.Errorf("insert: %w", context.DeadlineExceeded)
+	w.onRefill = func() error { return down }
+	if _, err := b.pass(t); !errors.Is(err, down) || b.verified(t, 0) != 0 {
+		t.Errorf("lượt = %v, mốc %d; muốn lỗi của kho, mốc 0", err, b.verified(t, 0))
+	}
+	w.onRefill = nil
+	if rep := b.report(t); rep.Refilled != 10 || w.refills[0].Number != 2 {
+		t.Errorf("lượt sau bù %d với số %d, muốn 10 với số 2", rep.Refilled, w.refills[0].Number)
+	}
+}
+
+// TestReconcile_StaleOwner_INV14: bản khác nhận quyền trước khi chủ cũ lấy số đọc bù thì chủ cũ không ghi
+// được dòng nào; nhận quyền giữa lúc ghi thì chủ cũ không dời được mốc.
+func TestReconcile_StaleOwner_INV14(t *testing.T) {
+	t.Parallel()
+	const steal = "UPDATE siem.job_state SET lease_epoch = lease_epoch + 1, lease_owner = 'b', lease_until = now() + interval '1 minute'"
+	for _, c := range []struct {
+		name    string
+		when    func(b *bench, do func())
+		refills int
+	}{
+		{"trước khi lấy số", func(b *bench, do func()) { b.miscount = func(_ int32, n int64) int64 { do(); return n } }, 0},
+		{"giữa lúc ghi", func(b *bench, do func()) { b.onRefill = func() error { do(); return nil } }, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := &world{topicID: topicID, start: map[int32]int64{0: 0}, committed: map[int32]int64{0: 50}, stored: map[int32]offsets.Set{0: set(r(0, 50))}}
+			b := newBench(t, w)
+			b.report(t)
+			w.committed[0], w.stored[0] = 100, set(r(0, 90))
+			stolen := false
+			c.when(b, func() {
+				if !stolen {
+					b.exec(t, steal)
+					stolen = true
+				}
+			})
+			if _, err := b.pass(t); !errors.Is(err, lease.ErrLost) {
+				t.Errorf("lượt của chủ cũ = %v, muốn ErrLost", err)
+			}
+			if len(w.refills) != c.refills || b.verified(t, 0) != 50 {
+				t.Errorf("chủ cũ ghi bù %d lần, mốc %d; muốn %d lần, mốc 50", len(w.refills), b.verified(t, 0), c.refills)
+			}
+		})
+	}
+}
+
+// TestReconcile_Asked: dải người vận hành nhờ được kiểm và bù kể cả khi cũ hơn 6 ngày; phần đã đếm trong
+// lượt thì không đếm lần hai, phần chưa nhận thì không gọi là thiếu, và yêu cầu hỏng không làm lượt lỗi mãi.
+func TestReconcile_Asked(t *testing.T) {
+	t.Parallel()
+	w := &world{topicID: topicID, start: map[int32]int64{0: 0}, committed: map[int32]int64{0: 1000}, stored: map[int32]offsets.Set{0: set(r(0, 1000))}}
+	b := newBench(t, w)
+	b.report(t)
+	w.since = map[int32]int64{0: 800}
+	w.stored[0] = set(r(0, 300), r(310, 1000))
+	for _, c := range []struct {
+		name     string
+		request  string
+		asked    *reconcile.Asked
+		checked  int64
+		refilled int64
+	}{
+		{"không nêu dải: phần cũ không được xét", `{}`, nil, 200, 0},
+		{"yêu cầu hỏng", `{"partition": "ba"}`, nil, 200, 0},
+		{"partition không có", `{"partition": 9, "from": 0, "to": 10}`, &reconcile.Asked{Partition: 9, Range: r(0, 10)}, 200, 0},
+		{
+			"dải cũ, lấn sang phần đã xét và phần chưa nhận", `{"partition": 0, "from": 250, "to": 5000}`,
+			&reconcile.Asked{Partition: 0, Range: r(250, 5000), Checked: 550}, 750, 10,
+		},
+	} {
+		b.exec(t, "UPDATE siem.job_state SET request = $1::text::jsonb", c.request)
+		rep := b.report(t)
+		if diff := cmp.Diff(c.asked, rep.Asked); diff != "" || rep.Checked != c.checked || rep.Refilled != c.refilled || rep.Missing != 0 {
+			t.Errorf("%s: xét %d, bù %d, thiếu %d; muốn %d, %d, 0. Asked (-muốn +được):\n%s",
+				c.name, rep.Checked, rep.Refilled, rep.Missing, c.checked, c.refilled, diff)
+		}
+	}
+}
+
 // TestReconcile_KafkaDown: Kafka chết thì lượt lỗi, mốc đứng yên, và kho không bị hỏi gì.
 func TestReconcile_KafkaDown(t *testing.T) {
 	t.Parallel()
@@ -434,7 +691,7 @@ func TestReconcile_KafkaDown(t *testing.T) {
 // khởi động lại, cũng xuất đúng số của lượt cuối.
 func TestReconcile_ObserveStoredReport(t *testing.T) {
 	t.Parallel()
-	w := &world{topicID: topicID, start: map[int32]int64{0: 0}, committed: map[int32]int64{0: 100}, stored: map[int32]offsets.Set{0: set(r(0, 93))}}
+	w := &world{topicID: topicID, start: map[int32]int64{0: 0}, committed: map[int32]int64{0: 100}, stored: map[int32]offsets.Set{0: set(r(0, 93))}, refuse: set(r(0, 100))}
 	b := newBench(t, w)
 	b.report(t)
 	fresh := newBench(t, w) // tiến trình khác, chưa chạy lượt nào

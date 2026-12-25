@@ -1,6 +1,7 @@
 package offsets_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -38,6 +39,12 @@ func TestSet(t *testing.T) {
 	if got := a.Len(); got != 24 {
 		t.Errorf("Len = %d, muốn 24", got)
 	}
+	// a là [0, 14) và [20, 30): chỗ hở dài 6.
+	for gap, want := range map[int64][]offsets.Range{5: {r(0, 14), r(20, 30)}, 6: {r(0, 30)}} {
+		if diff := cmp.Diff(want, a.Bridge(gap)); diff != "" {
+			t.Errorf("Bridge(%d) (-muốn +được):\n%s", gap, diff)
+		}
+	}
 }
 
 // FuzzSet so ba phép với cách tính ngây thơ trên từng offset: dựng tập từ byte bất kỳ rồi hỏi từng số
@@ -58,12 +65,23 @@ func FuzzSet(f *testing.F) {
 			if want := inA[o] && !inB[o]; minus[o] != want {
 				t.Fatalf("Minus: offset %d có = %v, muốn %v (%v trừ %v)", o, minus[o], want, setA, setB)
 			}
+			if setA.Has(o) != inA[o] {
+				t.Fatalf("Has(%d) = %v, muốn %v (%v)", o, setA.Has(o), inA[o], setA)
+			}
 			if want := inA[o] && o >= window.From && o < window.To; within[o] != want {
 				t.Fatalf("Within %v: offset %d có = %v, muốn %v (%v)", window, o, within[o], want, setA)
 			}
 		}
 		if setA.Len() != n {
 			t.Fatalf("Len = %d, muốn %d (%v)", setA.Len(), n, setA)
+		}
+		// Split: hai nửa ghép lại là tập cũ, nửa đầu đúng số phần tử, và mọi số của nó đứng trước nửa sau.
+		head, rest := setA.Split(int64(length))
+		if head.Len() != min(n, int64(length)) || !slices.Equal(offsets.NewSet(append(slices.Clone(head.Ranges()), rest.Ranges()...)...).Ranges(), setA.Ranges()) {
+			t.Fatalf("Split(%d) của %v = %v và %v", length, setA, head, rest)
+		}
+		if h, b := head.Ranges(), rest.Ranges(); len(h) > 0 && len(b) > 0 && h[len(h)-1].To > b[0].From {
+			t.Fatalf("Split(%d): nửa đầu %v lấn sang %v", length, head, rest)
 		}
 	})
 }

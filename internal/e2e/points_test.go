@@ -2,7 +2,7 @@
 
 package e2e_test
 
-// Mười ba điểm giết đặt tên (LLD 04 mục 3.12). Mỗi ca dựng một bản cài năm tiến trình, giết đúng một
+// Mười ba điểm giết đặt tên của LLD 04 mục 3.12; bốn điểm của đọc bù ở reconcile_test.go. Mỗi ca dựng một bản cài năm tiến trình, giết đúng một
 // tiến trình ở đúng một khe, bật lại, gửi tiếp, rồi đòi ba điều: mọi dòng đã nhận 200 có trong kho,
 // mỗi đợt tấn công đúng một cảnh báo, và số đếm của cảnh báo bằng số dòng đã gửi.
 
@@ -307,6 +307,17 @@ func (c *cluster) runDue(t *testing.T) {
 	t.Helper()
 	c.database(t, func(ctx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(ctx, `UPDATE siem.rule_state SET next_run_at = now() WHERE rule_id = 'do-mat-khau'`)
+		return err
+	})
+}
+
+// reconcileDue kéo lượt đối soát kế về bây giờ, như runDue làm với luật. Bỏ luôn thời gian lùi sau một lần
+// sập: bài giết jobs có chủ ý, và khoảng lùi đã có bài riêng ở gói lease.
+func (c *cluster) reconcileDue(t *testing.T) {
+	t.Helper()
+	c.database(t, func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `UPDATE siem.job_state SET next_run_at = now(),
+			started_at = CASE WHEN lease_until > now() THEN started_at ELSE started_at - interval '1 day' END WHERE job = 'reconcile'`)
 		return err
 	})
 }

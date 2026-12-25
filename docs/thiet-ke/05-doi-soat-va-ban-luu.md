@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3).
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
@@ -62,7 +62,7 @@ bin/siemctl reconcile status
 
 # xoá nhầm một khối, rồi chờ lượt kế
 clickhouse-client … -q "ALTER TABLE siem.events DROP PART '…'"
-bin/siemctl reconcile run && bin/siemctl reconcile status    # lượt vừa rồi: thiếu 4.812, đã bù 4.812
+bin/siemctl reconcile run      # … đang thiếu 0 … Thiếu 66, đã bù 66 từ Kafka.                  đã chạy
 
 curl -s 127.0.0.1:9464/metrics | grep siem_queue_
 
@@ -78,7 +78,7 @@ sudo siemctl backup kit check
 sudo siemctl restore verify
 ```
 
-Chưa lệnh nào trong số này chạy được; ticket nào xong thì sửa khối này theo kết quả thật.
+Dòng nào có chữ "đã chạy" là kết quả thật; các dòng khác chưa chạy được, ticket nào xong thì sửa dòng của nó.
 
 ## 3. Thiết kế
 
@@ -100,9 +100,19 @@ type Bounds struct {
 	Start, Since, End map[int32]int64 // Since: offset đầu tiên có giờ Kafka từ since trở đi; since zero thì nil
 }
 
-// ReadRange đọc đúng [from, to) của một partition bằng client riêng. Kafka đã xoá phần đầu thì lỗi
+// Slice là một dải offset của một partition, kèm mã topic lúc quyết định đọc: topic bị tạo lại giữa
+// chừng thì ReadRange trả ErrTopicRecreated, thay vì đưa ra bản ghi khác dưới cùng số offset.
+type Slice struct {
+	Topic     string
+	TopicID   [16]byte
+	Partition int32
+	offsets.Range
+}
+
+// ReadRange đọc đúng dải của s bằng client riêng, đóng khi vòng range kết thúc bằng bất cứ cách nào.
+// 30 giây không có bản ghi nào thì là lỗi. Kafka đã xoá phần đầu thì lỗi
 // là *Trimmed, mang offset đầu tiên còn giữ, và vòng lặp đi tiếp từ đó.
-func ReadRange(ctx context.Context, cfg Config, topic string, partition int32, from, to int64) iter.Seq2[*Record, error]
+func ReadRange(ctx context.Context, cfg Config, s Slice) iter.Seq2[*Record, error]
 ```
 
 Partition nào không hỏi được thì `Bounds` bỏ nó khỏi kết quả và trả kèm lỗi: số đo dùng phần có được, đối soát bỏ cả lượt. `RegisterLag` bỏ client riêng, nhận thêm tên topic và hỏi qua `Inspector`; tên metric và nhãn giữ nguyên. Nhờ vậy đối soát và phép đo hàng đợi không phải chờ nhau.
@@ -177,14 +187,14 @@ Việc `reconcile`, chu kỳ 5 phút, lỗi thì thử lại sau 1 phút. `inter
 ```go
 // platform/offsets: Range là [From, To); Set là các dải rời nhau, chỉ tạo được qua NewSet, có Minus và
 // Within. Dải chồng nhau không bao giờ bị cộng độ dài hai lần.
-type Kafka interface { /* Bounds, Committed của kafkax.Inspector */ }
+type Kafka interface { /* Bounds, Committed của kafkax.Inspector, và kafkax.ReadRange */ }
 type Replica interface {
 	// Đếm bao nhiêu offset của mỗi tập có trong kho. Tập = dải phải kiểm trừ phần có lý do.
 	CountOffsets(ctx context.Context, topicID [16]byte, sets map[int32]offsets.Set) (map[int32]int64, error)
 	// Những offset của want không có trong kho, từ thấp lên; dừng sau 32 khúc phải mở.
 	MissingOffsets(ctx context.Context, topicID [16]byte, partition int32, want offsets.Set) (offsets.Set, error)
 }
-type Refiller interface { // sink/writer: giải mã, ghi kho, bản hỏng vào topic lỗi (ticket 06)
+type Refiller interface { // sink/writer: giải mã, ghi kho, bản hỏng vào topic lỗi
 	Refill(ctx context.Context, topicID [16]byte, partition int32, refill uint32, recs []*kafkax.Record) error
 }
 ```
@@ -239,7 +249,7 @@ thiếu ở partition 3                          → [18.390.000, 18.390.100)
      expires_at đã qua                       → không ghi, gom vào "expired"
      offset nhảy qua                         → "no_record"
      còn lại                                 → Refill(refill = 1), lô như event-sink
-5. đếm lại đúng dải đó                       → đủ → xong
+5. đếm lại những dải vừa thiếu               → đủ → xong
                                              → còn thiếu → đọc topic lỗi lần nữa, vì kho có thể vừa từ chối
                                              → vẫn thiếu → giữ, sự cố "reconcile-stuck" từ lượt thứ hai
 6. Tx: phần có lý do, verified_to, detail
@@ -254,8 +264,12 @@ thiếu ở partition 3                          → [18.390.000, 18.390.100)
 
 - **Ghi mọi thư lỗi đọc được,** kể cả thư chưa ai hỏi tới. Chỉ ghi thư đang thiếu thì mốc đọc đi qua những thư của offset chưa chốt, và lượt sau không tìm lại được.
 - **`expired` là cần cả khi có trần 6 ngày.** Kho hỏng 8 ngày rồi sống lại: bản ghi thô vừa được chuẩn hoá nên giờ Kafka là hôm nay, nhưng `received_at` là 8 ngày trước và lớp 7 ngày đã hết hạn.
-- **Token.** Dải của lô, `refill` lấy từ PostgreSQL. Trong một lượt, gửi lại cùng token nên không trùng; lượt sau là số khác nên Keeper không bỏ nhầm.
-- **Trần một lượt:** 5 triệu offset đọc bù, 100.000 thư lỗi, 4 partition cùng lúc. Chạm thì `Again`: lượt kế chạy ngay, luật xen vào được.
+- **Token.** Dải của lô, `refill` lấy từ PostgreSQL. Trong một lượt, gửi lại cùng token nên không trùng; lượt sau là số khác nên Keeper không bỏ nhầm. Đo ngày 25/12/2026: `DROP PART`, `DETACH PART` và `TRUNCATE` xoá luôn token của khối; dòng mất vì `DELETE` thì Keeper còn nhớ, và chỉ số `refill` cứu được.
+- **Đếm lại** là gọi lại nguyên bước so của mục 3.3 cho những dải đang thiếu, không phải một phép tính riêng: cùng một đường kiểm mâu thuẫn, và mốc luôn tính từ kết quả sau cùng.
+- **Hai chỗ thiếu cách nhau dưới 10.000 offset** được đọc trong một lần, phần nằm giữa bỏ qua. Mở một client Kafka đắt hơn đọc thừa vài nghìn bản ghi.
+- **Lô ghi bù:** 50.000 dòng như `event-sink`, nhưng 16 MiB thay vì 64, vì `jobs` còn chạy luật: bốn partition cùng lúc giữ tối đa 64 MiB. Kho không nhận một lô trong 1 phút thì cả lượt là lỗi, thử lại sau 1 phút.
+- **Sự cố chỉ từ lượt thứ hai:** chỗ mà lượt này đã thử bù không được và báo cáo lượt trước cũng nêu.
+- **Trần một lượt:** 5 triệu offset đọc bù, 100.000 thư lỗi, 4 partition cùng lúc. Chạm thì `Again`: lượt kế chạy ngay, luật xen vào được. Chỉ khi lượt này có lấy lại được gì; không thì mỗi lượt lại đọc đúng phần không cứu được, liên tục.
 - **Dòng bù vào có `ingest_time` mới** nên luật tính lại đúng cửa sổ bị chạm (INV-07), khoá cảnh báo chặn cảnh báo thứ hai (INV-05).
 
 `siemctl`:
@@ -263,7 +277,7 @@ thiếu ở partition 3                          → [18.390.000, 18.390.100)
 | Lệnh | Việc |
 |---|---|
 | `reconcile status` | Mốc, đang thiếu, có lý do theo loại, mất hẳn kèm dải, thời gian một lượt |
-| `reconcile run [-partition 3 -from … -to …]` | Ghi `request`, đặt `next_run_at = now()`, chờ và in kết quả. Có dải thì kiểm cả phần cũ hơn 6 ngày |
+| `reconcile run [-partition 3 -from … -to …]` | Ghi `request`, đặt `next_run_at = now()`, chờ và in kết quả. Có dải thì kiểm cả phần cũ hơn 6 ngày. Không bản `jobs` nào nhận trong 30 giây, hay lượt đó lỗi, thì mã thoát 1 |
 | `reconcile ack` | Đặt `acked_at` cho mọi dòng `lost`. Chỉ tài khoản quản trị sửa được |
 
 ### 3.5 Hai topic chính không xoá theo giờ
@@ -642,6 +656,7 @@ Không migration ClickHouse nào. Kafka: `retention.ms=-1` cho hai topic chính,
 | Offset một lượt đối soát | 300 triệu | Phần mới trước, phần cũ quay vòng | ADR-0043; khoảng 7–12 giây suy từ số đo |
 | Dải có lý do mỗi partition | 10.000 | Partition đó chỉ kiểm phần mới, sự cố gấp | Đoán; 1 triệu offset dựng tập hợp mất 12 ms |
 | Đọc bù một lượt; partition cùng lúc | 5 triệu offset; 4 | Lượt kế chạy ngay | Đoán |
+| Kết nối PostgreSQL mỗi pool | 8 | Câu kế chờ | Mặc định của pgx là số nhân CPU: máy 64 nhân vượt trần 100 của PostgreSQL |
 | Thư lỗi đọc mỗi lượt | 100.000 | Lượt kế chạy ngay | Kế hoạch |
 | Mức đầy | 90%; 70% khi chưa đủ mẫu; mở lại dưới 80% | 503, ngừng đọc | ADR-0021, 0042 |
 | Đĩa trống | 15 GB báo; 5 GB dừng nhận, 6 GB mở lại | 503 | G2-4 |
@@ -678,7 +693,7 @@ Trần là hằng trong mã, chưa phải cấu hình.
 | `siem_job_run_seconds` | `job` | histogram |
 | `siem_job_last_ok_age_seconds` | `job` | Đọc từ `job_state` ở mỗi nhịp |
 | `siem_reconcile_missing_offsets` | | Đang thiếu, sau lượt cuối; mọi bản `jobs` đọc lại từ `job_state` mỗi 5 giây. `NaN` khi chưa lượt nào xong |
-| `siem_reconcile_refilled_total`, `siem_reconcile_excused_total` | `reason` ở cái sau | |
+| `siem_reconcile_refilled_total`, `siem_reconcile_excused_total` | `reason` ở cái sau | Đếm của riêng tiến trình này |
 | `siem_queue_fill_ratio`, `siem_queue_stopped`, `siem_queue_held_hours`, `siem_queue_measure_age_seconds` | `topic` | |
 | `siem_queue_stop_in_seconds` | `topic` | Không có giá trị khi hàng đợi đang giảm |
 | `siem_disk_usable_bytes` | | Ổ của Kafka |

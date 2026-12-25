@@ -5,7 +5,8 @@
 // chặn khẩn trên máy (mục 3.6). `siemctl query` hỏi kho bằng tài khoản chỉ đọc (LLD 04 mục 3.3).
 // `siemctl rule validate` kiểm tệp luật, không nối tới đâu cả; `rule status` đọc trạng thái chạy
 // (mục 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
-// `siemctl reconcile status` cho biết kho có đủ mọi sự kiện đã nhận không (mục 3.3).
+// `siemctl reconcile status` cho biết kho có đủ mọi sự kiện đã nhận không, `reconcile run` làm ngay một
+// lượt (mục 3.3, 3.4).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl.
 package siemctl
@@ -52,6 +53,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl retention show [-config path]
        siemctl retention set <class> <days> [-confirm <days>]
        siemctl reconcile status
+       siemctl reconcile run [-partition <n> -from <offset> -to <offset>]
        siemctl query [-config path] -from <time> [-to <time>] '<query>'
        siemctl rule validate [dir]
        siemctl rule status`

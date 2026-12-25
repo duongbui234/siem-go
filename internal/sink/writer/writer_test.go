@@ -517,3 +517,59 @@ func TestWrite_ForeignInstallStops(t *testing.T) {
 		t.Errorf("đã gọi INSERT %d lần, DLQ %d bản; muốn không gì", len(f.store.calls), len(f.dlq.letters))
 	}
 }
+
+// TestRefill_NewTokenPerNumber: đọc bù ghi lại đúng dải đã ghi mà vẫn được kho nhận, vì token mang số lần
+// đọc bù. Cùng số thì kho bỏ lần thứ hai, nên thử lại trong một lượt không nhân đôi. Lô có dòng hỏng thì
+// mọi nửa của nó cũng mang số đó.
+func TestRefill_NewTokenPerNumber(t *testing.T) {
+	t.Parallel()
+	f := newFixture()
+	b := lot(t, 100, 103)
+	if err := f.w.Write(t.Context(), topicID, b); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	f.store.events = nil // khối đã mất khỏi kho, token thì còn
+	if err := f.w.Write(t.Context(), topicID, b); err != nil || len(f.store.events) != 0 {
+		t.Fatalf("ghi lại bằng đường thường: %v, kho nhận %v; muốn bị bỏ vì token cũ", err, f.store.events)
+	}
+	for range 2 {
+		if err := f.w.Refill(t.Context(), topicID, 3, 7, b.Records); err != nil {
+			t.Fatalf("Refill: %v", err)
+		}
+	}
+	check(t, "sự kiện sau hai lần đọc bù cùng số", eventIDs(100, 103), f.store.events)
+	check(t, "token đọc bù", ids.BlockToken(topicID, 3, 100, 103, 0, 7), f.store.calls[2].token)
+
+	f.store.events, f.store.calls = nil, nil
+	f.store.poison[id(102)] = true
+	if err := f.w.Refill(t.Context(), topicID, 3, 8, b.Records); err != nil {
+		t.Fatalf("Refill lô có dòng hỏng: %v", err)
+	}
+	check(t, "sự kiện của lô có dòng hỏng", eventIDs(100, 103, 102), f.store.events)
+	check(t, "thư lỗi", []int64{102}, f.dlq.offsets())
+	want := map[string]bool{}
+	for _, r := range [][2]int64{{100, 103}, {100, 101}, {102, 103}, {102, 102}, {103, 103}} {
+		want[ids.BlockToken(topicID, 3, r[0], r[1], 0, 8)] = true
+	}
+	for i, c := range f.store.calls {
+		if !want[c.token] {
+			t.Errorf("lần INSERT %d dùng token không mang số đọc bù 8", i)
+		}
+	}
+}
+
+// TestRefill_Edges: số 0 là token của đường thường nên bị từ chối, không ghi gì; không có bản ghi nào thì
+// không làm gì.
+func TestRefill_Edges(t *testing.T) {
+	t.Parallel()
+	f := newFixture()
+	if err := f.w.Refill(t.Context(), topicID, 3, 0, lot(t, 1, 2).Records); !errors.Is(err, writer.ErrNoRefillNumber) {
+		t.Errorf("Refill số 0 = %v, muốn ErrNoRefillNumber", err)
+	}
+	if err := f.w.Refill(t.Context(), topicID, 3, 1, nil); err != nil {
+		t.Errorf("Refill không bản ghi = %v", err)
+	}
+	if len(f.store.calls) != 0 {
+		t.Errorf("kho bị gọi %d lần, muốn 0", len(f.store.calls))
+	}
+}

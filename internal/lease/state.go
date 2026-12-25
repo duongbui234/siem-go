@@ -73,9 +73,11 @@ WHERE job = $1 AND lease_epoch = $2`
 	// clock_timestamp làm hai yêu cầu cùng nội dung vẫn khác nhau, để câu nhả quyền phân biệt được.
 	askJob = `UPDATE siem.job_state
 SET request = $2::text::jsonb || jsonb_build_object('asked_at', clock_timestamp()), next_run_at = least(next_run_at, now())
-WHERE job = $1`
+WHERE job = $1
+RETURNING request->>'asked_at', lease_epoch`
 
-	jobStatus = `SELECT period, coalesce(lease_until > now(), false), crashes, last_ok_at, now() - coalesce(last_ok_at, registered_at), last_error, detail
+	jobStatus = `SELECT period, coalesce(lease_until > now(), false), lease_epoch, crashes, last_ok_at,
+    now() - coalesce(last_ok_at, registered_at), last_error, detail, coalesce(request->>'asked_at', '')
 FROM siem.job_state WHERE job = $1`
 )
 
@@ -135,22 +137,76 @@ func (h *Held) Tx(ctx context.Context, f func(pgx.Tx) error) error {
 	})
 }
 
+// Nhịp và hạn của Do.
+const (
+	pollEvery = 500 * time.Millisecond
+	// pickupWithin là hạn để một bản jobs nhận yêu cầu: nhịp của vòng việc nền là 5 giây, và một lượt đang
+	// chạy dở của chính việc đó phải xong trước.
+	pickupWithin = 30 * time.Second
+)
+
+// ErrRunFailed là lỗi khi lượt chạy theo yêu cầu kết thúc bằng lỗi. Yêu cầu vẫn còn đó và jobs sẽ thử lại.
+var ErrRunFailed = errors.New("background job run failed")
+
+// ErrNotPickedUp là lỗi khi không bản jobs nào nhận yêu cầu. Yêu cầu vẫn còn đó.
+var ErrNotPickedUp = errors.New("no jobs process picked up the request")
+
+// Do đặt một yêu cầu như Ask rồi chờ lượt chạy nhận nó xong, và trả trạng thái sau lượt đó. Cho lệnh quản
+// trị "làm ngay". Không có hạn cho chính lượt chạy, vì đọc bù nhiều thì mất nhiều phút: người gọi muốn thôi
+// chờ thì huỷ ctx, và lượt đó vẫn chạy tiếp trong jobs.
+func Do(ctx context.Context, db DB, job string, request any) (Status, error) {
+	asked, epoch, err := ask(ctx, db, job, request)
+	if err != nil {
+		return Status{}, err
+	}
+	tick := time.NewTicker(pollEvery)
+	defer tick.Stop()
+	for idle := time.Duration(0); ; idle += pollEvery {
+		s, err := readMoment(ctx, db, job)
+		if err != nil {
+			return Status{}, err
+		}
+		switch {
+		case s.asked != asked: // chỉ một lượt tốt mới xoá yêu cầu
+			return s.Status, nil
+		case s.Running:
+			idle = 0
+		case s.epoch > epoch && s.LastError != "": // lượt đang chạy dở lúc đặt mang epoch cũ, không tính
+			return s.Status, fmt.Errorf("%w: job %s: %s", ErrRunFailed, job, s.LastError)
+		case idle >= pickupWithin:
+			return s.Status, fmt.Errorf("%w of job %s within %s", ErrNotPickedUp, job, pickupWithin)
+		}
+		select {
+		case <-ctx.Done():
+			return s.Status, fmt.Errorf("wait for job %s: %w", job, ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
 // Ask đặt một yêu cầu cho việc job và hẹn nó chạy ngay ở nhịp kế, thường trong 5 giây. request được mã
 // hoá thành một đối tượng JSON. siemctl gọi hàm này thay vì tự làm việc, để nó không phải cầm mật khẩu
 // của Kafka hay của kho. Yêu cầu đặt sau thay yêu cầu đang chờ. Việc chưa từng đăng ký: ErrUnknownJob.
 func Ask(ctx context.Context, db DB, job string, request any) error {
+	_, _, err := ask(ctx, db, job, request)
+	return err
+}
+
+// ask là thân của Ask và Do. asked là giờ đặt, nhận ra đúng yêu cầu này; epoch là thế hệ quyền lúc đặt, nên
+// lượt nào mang số lớn hơn là lượt đã thấy yêu cầu.
+func ask(ctx context.Context, db DB, job string, request any) (asked string, epoch int64, err error) {
 	body, err := json.Marshal(request)
 	if err != nil {
-		return fmt.Errorf("encode request for job %s: %w", job, err)
+		return "", 0, fmt.Errorf("encode request for job %s: %w", job, err)
 	}
-	tag, err := db.Exec(ctx, askJob, job, string(body))
+	err = db.QueryRow(ctx, askJob, job, string(body)).Scan(&asked, &epoch)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", 0, fmt.Errorf("%w %s: is the jobs target running?", ErrUnknownJob, job)
+	}
 	if err != nil {
-		return fmt.Errorf("ask job %s: %w", job, err)
+		return "", 0, fmt.Errorf("ask job %s: %w", job, err)
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w %s: is the jobs target running?", ErrUnknownJob, job)
-	}
-	return nil
+	return asked, epoch, nil
 }
 
 // Problem là một sự cố đang đúng mà một việc thấy. Key ổn định qua các lần chạy, để nửa sau của giai
@@ -181,20 +237,34 @@ type Status struct {
 	Report    json.RawMessage
 }
 
+// moment là Status cùng hai số mà chỉ Do cần, để biết lượt vừa xong có phải lượt nó đang chờ không.
+type moment struct {
+	Status
+
+	epoch int64  // số lần việc này được nhận
+	asked string // giờ đặt của yêu cầu đang chờ; rỗng là không có
+}
+
 // ReadStatus đọc trạng thái của việc job; chưa từng đăng ký thì trả ErrUnknownJob.
 func ReadStatus(ctx context.Context, db DB, job string) (Status, error) {
+	m, err := readMoment(ctx, db, job)
+	return m.Status, err
+}
+
+// readMoment là thân của ReadStatus; lỗi thì trả giá trị zero.
+func readMoment(ctx context.Context, db DB, job string) (moment, error) {
 	var (
-		s         Status
+		s         moment
 		lastOK    *time.Time
 		lastError *string
 		raw       []byte
 	)
-	err := db.QueryRow(ctx, jobStatus, job).Scan(&s.Period, &s.Running, &s.Crashes, &lastOK, &s.Age, &lastError, &raw)
+	err := db.QueryRow(ctx, jobStatus, job).Scan(&s.Period, &s.Running, &s.epoch, &s.Crashes, &lastOK, &s.Age, &lastError, &raw, &s.asked)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Status{}, fmt.Errorf("%w %s", ErrUnknownJob, job)
+		return moment{}, fmt.Errorf("%w %s", ErrUnknownJob, job)
 	}
 	if err != nil {
-		return Status{}, fmt.Errorf("read status of job %s: %w", job, err)
+		return moment{}, fmt.Errorf("read status of job %s: %w", job, err)
 	}
 	if lastOK != nil {
 		s.LastOK = *lastOK
@@ -207,7 +277,7 @@ func ReadStatus(ctx context.Context, db DB, job string) (Status, error) {
 		Problems []Problem       `json:"problems"`
 	}{}
 	if err := json.Unmarshal(raw, &stored); err != nil {
-		return Status{}, fmt.Errorf("decode detail of job %s: %w", job, err)
+		return moment{}, fmt.Errorf("decode detail of job %s: %w", job, err)
 	}
 	s.Report, s.Problems = stored.Report, stored.Problems
 	return s, nil

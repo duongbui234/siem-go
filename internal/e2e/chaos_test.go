@@ -7,6 +7,9 @@ package e2e_test
 // lại những lô chưa được 200. Cứ 50 điểm thì chờ hệ thống đứng yên rồi đòi: dòng nào đã nhận 200 cũng
 // có trong kho, mỗi đợt tấn công đúng một cảnh báo, số đếm bằng số dòng đã gửi (INV-02).
 //
+// Điểm nào giết jobs thì kho còn mất thêm một khối ngay trước đó, và đối soát được giục chạy, nên cú giết
+// rơi cả vào giữa lúc đọc bù (LLD 05 mục 3.4, INV-12).
+//
 // Hạt giống quyết kịch bản của từng điểm (giết tiến trình nào, ở gói thứ mấy, hạn đồng hồ bao lâu) chỉ
 // từ (hạt giống, số thứ tự), nên chạy lại được đúng một điểm. Nó không quyết thứ tự xen kẽ giữa các tiến
 // trình, nên có lỗi chỉ hiện đôi lần.
@@ -202,8 +205,12 @@ func (r *chaosRun) point(t *testing.T, step chaosStep) {
 	c := r.cluster(t, step.target)
 	r.alive(t, c)
 	victim := c.process(step.target)
-	// jobs chỉ có việc khi luật tới hạn; kéo lịch để cú giết rơi vào giữa các lần chạy thật.
-	busyRule := step.target == "jobs" || step.target == "all"
+	// jobs chỉ có việc khi luật hay đối soát tới hạn; kéo lịch để cú giết rơi vào giữa các lần chạy thật.
+	busyJobs := step.target == "jobs" || step.target == "all"
+	if busyJobs {
+		c.in.dropPart(t, c.reader.rows)
+		c.reconcileDue(t)
+	}
 	victim.arm(t, afterPrefix+strconv.Itoa(step.k))
 	deadline := time.After(step.window)
 
@@ -214,7 +221,7 @@ func (r *chaosRun) point(t *testing.T, step chaosStep) {
 	defer pace.Stop()
 	for waiting := true; waiting; {
 		if len(parts) > 0 {
-			if busyRule {
+			if busyJobs {
 				c.runDue(t)
 			}
 			if status, err := c.post(t, parts[0]); err != nil || status != http.StatusOK {
@@ -278,6 +285,12 @@ func (r *chaosRun) check(t *testing.T) {
 	for c, waves := range r.sent {
 		r.alive(t, c)
 		c.settle(t)
+		sent := 0
+		for _, w := range waves {
+			sent += len(w.lines)
+		}
+		c.refilled(t, sent)
+		c.settle(t) // luật còn phải chạy trên những dòng vừa bù
 		stored := map[string]bool{}
 		for _, line := range c.reader.rows(t, "SELECT DISTINCT raw_data FROM events") {
 			stored[line] = true

@@ -21,6 +21,13 @@ func TestReconcile_BadArgs(t *testing.T) {
 		{"lệnh con lạ", "reconcile sửa", "usage:"},
 		{"đối số thừa", "reconcile status 3", `unexpected argument "3"`},
 		{"thiếu DSN", "reconcile status", "SIEM_POSTGRES_ADMIN_DSN"},
+		{"run thiếu DSN", "reconcile run", "SIEM_POSTGRES_ADMIN_DSN"},
+		{"run với dải, thiếu DSN", "reconcile run -partition 0 -from 0 -to 5", "SIEM_POSTGRES_ADMIN_DSN"},
+		{"run thiếu -to", "reconcile run -partition 3 -from 5", "all of -partition, -from and -to"},
+		{"run dải ngược", "reconcile run -partition 3 -from 5 -to 5", "invalid range"},
+		{"run partition âm", "reconcile run -partition -1 -from 5 -to 9", "invalid range"},
+		{"run cờ lạ", "reconcile run -topic x", "flag provided but not defined"},
+		{"run đối số thừa", "reconcile run ngay", `unexpected argument "ngay"`},
 	} {
 		var out, errOut bytes.Buffer
 		err := Run(t.Context(), strings.Fields(tt.args), nil, Stdin{}, &out, &errOut)
@@ -61,6 +68,15 @@ func TestReconcile_Print(t *testing.T) {
 			"",
 			"Lượt cuối xét 900 sự kiện trong 0s. Nhiều hơn mức một lượt: phần cũ được xét lại mỗi 35m0s.",
 			"Đối soát: lần cuối 2026-12-25T10:20:03Z, thấy 1 sự cố",
+		}},
+		{"đã bù, và kiểm thêm một dải cũ", lease.Status{LastOK: at}, &reconcile.Report{
+			Topic: "events.norm", Partitions: 12, CheckedTo: at, Checked: 6000, Refilled: 66, Took: 45 * time.Millisecond,
+			Asked: &reconcile.Asked{Partition: 3, From: 10, To: 5000, Checked: 900},
+		}, []string{
+			"events.norm: 12 partition, đã kiểm tới 2026-12-25T10:20:03Z, đang thiếu 0, có lý do 0",
+			"",
+			"Lượt cuối xét 6000 sự kiện trong 45ms. Thiếu 66, đã bù 66 từ Kafka. Dải đã nhờ, partition 3 [10, 5000): xét thêm 900 sự kiện.",
+			"Đối soát: lần cuối 2026-12-25T10:20:03Z, không thấy sự cố",
 		}},
 	} {
 		if tt.report != nil {

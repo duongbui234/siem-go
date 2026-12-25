@@ -37,7 +37,8 @@ const killMarker = "E2E_KILL "
 // lúc đặt, tính chung mọi kết nối.
 const afterPrefix = "after:"
 
-// Mười ba điểm của LLD 04 mục 3.12. Phần trước dấu chấm là tiến trình bị giết.
+// Mười ba điểm của LLD 04 mục 3.12, và bốn điểm của đọc bù (LLD 05 mục 3.4). Phần trước dấu chấm là tiến
+// trình bị giết.
 const (
 	ingestBeforeProduce     = "ingest.before-produce"
 	ingestAfterProduce      = "ingest.after-produce"
@@ -51,6 +52,10 @@ const (
 	jobsAfterAcquire        = "jobs.after-acquire"
 	jobsBeforeCommit        = "jobs.before-commit"
 	jobsAfterCommit         = "jobs.after-commit"
+	jobsBeforeRefillNumber  = "jobs.before-refill-number"
+	jobsBeforeRefill        = "jobs.before-refill"
+	jobsAfterRefill         = "jobs.after-refill"
+	jobsAfterMark           = "jobs.after-mark"
 	apiDuringClose          = "api.during-close"
 )
 
@@ -60,6 +65,7 @@ var killPoints = []string{
 	normalizerBeforeProduce, normalizerBeforeCommit, normalizerAfterCommit,
 	sinkBeforeDeclare, sinkBeforeInsert, sinkBeforeCommit, sinkAfterCommit,
 	jobsAfterAcquire, jobsBeforeCommit, jobsAfterCommit,
+	jobsBeforeRefillNumber, jobsBeforeRefill, jobsAfterRefill, jobsAfterMark,
 	apiDuringClose,
 }
 
@@ -67,11 +73,13 @@ var killPoints = []string{
 // default_query_exec_mode=exec: mặc định pgx chỉ gửi chữ của câu ở lần chuẩn bị đầu.
 var (
 	sinkIntent   = []byte("siem-sink-batch/")            // metadata khai dải của event-sink
-	chInsert     = []byte("INSERT INTO events")          // câu ghi lô của event-sink
+	chInsert     = []byte("INSERT INTO events")          // câu ghi lô của event-sink, và của đọc bù trong jobs
 	pgAcquire    = []byte("lease_epoch = s.lease_epoch") // cả hai câu nhận quyền của jobs
 	pgAlert      = []byte("INSERT INTO siem.alerts")     // câu ghi cảnh báo, trong giao dịch của jobs
 	pgCommit     = []byte("commit\x00")                  // câu kết giao dịch mà pgx gửi
 	pgCloseAlert = []byte("SET status = 'closed'")       // câu đóng cảnh báo của api
+	pgRefill     = []byte("refills = s.refills + 1")     // câu lấy số lần đọc bù của jobs
+	pgMark       = []byte("verified_to = greatest(")     // câu ghi mốc đối soát của jobs
 )
 
 // killer giữ điểm đang đặt và những gì tiến trình đã làm, để một gói chỉ tính là đúng khe khi các bước
@@ -82,7 +90,7 @@ type killer struct {
 	armed    string // điểm đang đặt; rỗng: không giết
 	left     int    // điểm ngẫu nhiên: còn bao nhiêu gói đi ra thì chết; 0: không đếm
 	declared bool   // event-sink đã gửi commit khai dải
-	inserted bool   // event-sink đã gửi câu INSERT
+	inserted bool   // tiến trình đã gửi câu INSERT vào kho
 	acquired bool   // jobs đã gửi câu nhận quyền
 }
 
@@ -178,7 +186,7 @@ func (k *killer) clickhouseWrite(b []byte) action {
 		return dieNow
 	}
 	if bytes.Contains(b, chInsert) {
-		if k.armed == sinkBeforeInsert && k.declared {
+		if k.armed == sinkBeforeInsert && k.declared || k.armed == jobsBeforeRefill {
 			return dieNow
 		}
 		k.inserted = true
@@ -186,25 +194,41 @@ func (k *killer) clickhouseWrite(b []byte) action {
 	return pass
 }
 
-// postgresWrite xét một lần ghi ra PostgreSQL. alerting là trạng thái của riêng kết nối đó: giao dịch
-// đang mở trên nó đã ghi cảnh báo.
-func (k *killer) postgresWrite(b []byte, alerting *bool) action {
+// openTx là những gì giao dịch đang mở trên một kết nối PostgreSQL đã làm.
+type openTx struct {
+	alerted bool // đã ghi cảnh báo
+	marked  bool // đã ghi mốc đối soát, ở một lượt có ghi bù
+}
+
+// postgresWrite xét một lần ghi ra PostgreSQL. tx là trạng thái của riêng kết nối đó.
+func (k *killer) postgresWrite(b []byte, tx *openTx) action {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if bytes.Contains(b, pgAcquire) {
 		k.acquired = true
 	}
 	if bytes.Contains(b, pgAlert) {
-		*alerting = true
+		tx.alerted = true
 	}
-	if *alerting && bytes.Contains(b, pgCommit) {
-		*alerting = false
-		switch k.armed {
-		case jobsBeforeCommit:
+	// Mốc được ghi ở mọi lượt đối soát; chỉ lượt đã ghi bù mới là khe cần thử.
+	if k.inserted && bytes.Contains(b, pgMark) {
+		tx.marked = true
+		if k.armed == jobsAfterRefill {
 			return dieNow
-		case jobsAfterCommit:
+		}
+	}
+	if bytes.Contains(b, pgCommit) {
+		done := *tx
+		*tx = openTx{}
+		switch {
+		case k.armed == jobsBeforeCommit && done.alerted:
+			return dieNow
+		case k.armed == jobsAfterCommit && done.alerted, k.armed == jobsAfterMark && done.marked:
 			return dieOnAnswer
 		}
+	}
+	if k.armed == jobsBeforeRefillNumber && bytes.Contains(b, pgRefill) {
+		return dieNow
 	}
 	if k.armed == apiDuringClose && bytes.Contains(b, pgCloseAlert) {
 		return dieOnAnswer // câu tự commit: có câu trả lời nghĩa là đã ghi, mà người gọi chưa biết
@@ -336,16 +360,16 @@ type postgresConn struct {
 	k *killer
 
 	// mu bảo vệ các trường dưới: pgx có thể đọc nền trong lúc đang ghi một gói lớn
-	mu       sync.Mutex
-	alerting bool // giao dịch đang mở đã ghi cảnh báo
-	waiting  bool // câu vừa gửi là điểm giết khi được trả lời
+	mu      sync.Mutex
+	tx      openTx
+	waiting bool // câu vừa gửi là điểm giết khi được trả lời
 }
 
 // Write soi trước khi gửi.
 func (c *postgresConn) Write(b []byte) (int, error) {
 	c.k.packet()
 	c.mu.Lock()
-	act := c.k.postgresWrite(b, &c.alerting)
+	act := c.k.postgresWrite(b, &c.tx)
 	c.waiting = c.waiting || act == dieOnAnswer
 	c.mu.Unlock()
 	if act == dieNow {

@@ -29,6 +29,9 @@ import (
 // ở lần chạy sau; người gọi không được commit nó.
 var ErrStopped = errors.New("batch left unfinished on shutdown")
 
+// ErrNoRefillNumber là lỗi gọi Refill với số 0, tức token của đường thường: lỗi lập trình.
+var ErrNoRefillNumber = errors.New("refill needs a refill number above zero")
+
 const (
 	// insertTimeout bằng max_execution_time của profile siem_writer.
 	insertTimeout = 30 * time.Second
@@ -42,9 +45,8 @@ const (
 	stage = "sink"
 	// shard: mới có một shard nên lô không bị chia.
 	shard = 0
-	// refill là số lần đọc bù nằm trong token khối ghi. Đường thường luôn là 0; đọc bù (việc 2.1 của
-	// kế hoạch) sẽ dùng 1, 2, … để kho nhận lại khối mà Keeper còn nhớ nhưng bản sao đang thiếu.
-	refill = 0
+	// firstWrite là số lần đọc bù trong token của đường thường. Đọc bù dùng 1, 2, …
+	firstWrite = 0
 )
 
 // Store là phần của chquery.Inserter mà writer dùng.
@@ -137,6 +139,27 @@ type item struct {
 // khác là lỗi lập trình hay cấu hình: dừng target. Bản ghi của bản cài khác là lỗi cấu hình, được
 // phát hiện trong lúc giải mã cả lô, trước khi ghi bất cứ gì của lô.
 func (w *Writer) Write(ctx context.Context, topicID [16]byte, b batch.Batch) error {
+	return w.write(ctx, topicID, b, firstWrite)
+}
+
+// Refill ghi lại recs, những bản ghi đọc lại từ Kafka mà kho đang thiếu: cùng partition, xếp theo offset.
+// Như Write về lỗi, về topic lỗi và về lúc tắt, trừ một điều: token mang thêm số lần đọc bù refill, từ 1.
+// Keeper còn nhớ token của lần ghi đầu dù dòng đã mất, nên ghi lại bằng token cũ thì bị bỏ mà không báo gì
+// (ADR-0024). Mỗi lượt đối soát phải đưa một số chưa dùng, và đưa mỗi bản ghi một lần.
+func (w *Writer) Refill(ctx context.Context, topicID [16]byte, partition int32, refill uint32, recs []*kafkax.Record) error {
+	if refill == firstWrite {
+		return ErrNoRefillNumber
+	}
+	if len(recs) == 0 {
+		return nil
+	}
+	return w.write(ctx, topicID, batch.Batch{
+		Partition: partition, Range: batch.Range{First: recs[0].Offset, Last: recs[len(recs)-1].Offset}, Records: recs,
+	}, refill)
+}
+
+// write là thân chung của Write và Refill; refill đi vào token của mọi khối ghi.
+func (w *Writer) write(ctx context.Context, topicID [16]byte, b batch.Batch, refill uint32) error {
 	var (
 		good []item
 		bad  []letter
@@ -161,17 +184,20 @@ func (w *Writer) Write(ctx context.Context, topicID [16]byte, b batch.Batch) err
 	if err := w.sendDead(ctx, bad); err != nil {
 		return err
 	}
-	return w.insert(ctx, topicID, b.Partition, b.Range, good)
+	// Mã topic chứ không phải tên: topic bị tạo lại đếm offset lại từ 0, token theo tên sẽ làm kho
+	// bỏ dữ liệu mới (ADR-0024).
+	return w.insert(ctx, topicID, func(r batch.Range) string {
+		return ids.BlockToken(topicID, b.Partition, r.First, r.Last, shard, refill)
+	}, b.Range, good)
 }
 
-// insert ghi các bản ghi nằm trong dải r, chia đôi khi kho từ chối dữ liệu.
-func (w *Writer) insert(ctx context.Context, topicID [16]byte, partition int32, r batch.Range, items []item) error {
+// insert ghi các bản ghi nằm trong dải r, chia đôi khi kho từ chối dữ liệu. token trả token khử trùng của
+// một dải; các nửa có token riêng.
+func (w *Writer) insert(ctx context.Context, topicID [16]byte, token func(batch.Range) string, r batch.Range, items []item) error {
 	if len(items) == 0 {
 		return nil
 	}
-	// Mã topic chứ không phải tên: topic bị tạo lại đếm offset lại từ 0, token theo tên sẽ làm kho
-	// bỏ dữ liệu mới (ADR-0024).
-	err := w.insertOnce(ctx, ids.BlockToken(topicID, partition, r.First, r.Last, shard, refill), items)
+	err := w.insertOnce(ctx, token(r), items)
 	if err == nil || errors.Is(err, ErrStopped) || errclass.Of(err) != errclass.Data {
 		return err
 	}
@@ -187,10 +213,10 @@ func (w *Writer) insert(ctx context.Context, topicID [16]byte, partition int32, 
 	for cut < len(items) && items[cut].rec.Offset <= first.Last {
 		cut++
 	}
-	if err := w.insert(ctx, topicID, partition, first, items[:cut]); err != nil {
+	if err := w.insert(ctx, topicID, token, first, items[:cut]); err != nil {
 		return err
 	}
-	return w.insert(ctx, topicID, partition, second, items[cut:])
+	return w.insert(ctx, topicID, token, second, items[cut:])
 }
 
 // insertOnce gửi một câu INSERT, thử lại lỗi tạm thời với cùng token tới khi kho nhận hoặc từ chối.

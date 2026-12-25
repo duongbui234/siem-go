@@ -3,8 +3,10 @@ package siemctl
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/lease"
@@ -13,13 +15,21 @@ import (
 
 // `siemctl reconcile ...`: đối soát Kafka với kho sự kiện (LLD 05 mục 3.3, 3.4).
 
-// runReconcile chạy `siemctl reconcile status`; args là phần đứng sau "reconcile". Chỉ cần PostgreSQL:
-// siemctl đọc kết quả mà jobs đã ghi, nên không phải cầm mật khẩu của Kafka hay của kho.
+// runReconcile chạy `siemctl reconcile status|run`; args là phần đứng sau "reconcile". Chỉ cần PostgreSQL:
+// status đọc kết quả mà jobs đã ghi, run nhờ jobs làm rồi chờ, nên siemctl không phải cầm mật khẩu của
+// Kafka hay của kho.
 func runReconcile(ctx context.Context, args, env []string, out, errOut io.Writer) error {
-	if len(args) == 0 || args[0] != "status" {
+	if len(args) == 0 || (args[0] != "status" && args[0] != "run") {
 		return &UsageError{Err: errors.New(usage)}
 	}
-	if len(args) > 1 {
+	var asked reconcile.Request
+	switch {
+	case args[0] == "run":
+		var err error
+		if asked, err = parseReconcileRun(args[1:]); err != nil {
+			return &UsageError{Err: err}
+		}
+	case len(args) > 1:
 		return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", args[1], usage)}
 	}
 	conn, closeConn, err := adminConn(ctx, env, errOut)
@@ -27,11 +37,46 @@ func runReconcile(ctx context.Context, args, env []string, out, errOut io.Writer
 		return err
 	}
 	defer closeConn()
+	if args[0] == "run" {
+		_, _ = fmt.Fprintln(errOut, "Đã nhờ jobs đối soát, đang chờ kết quả…")
+		s, err := lease.Do(ctx, conn, reconcile.JobName, asked)
+		if err != nil {
+			return err
+		}
+		return printReconcile(out, s)
+	}
 	s, err := lease.ReadStatus(ctx, conn, reconcile.JobName)
 	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
 		return err
 	}
 	return printReconcile(out, s)
+}
+
+// parseReconcileRun đọc cờ của `siemctl reconcile run`. Không cờ nào thì là một lượt như thường. Nêu dải
+// thì phải đủ cả ba cờ: thiếu một cờ mà tự điền là kiểm một dải khác điều người vận hành nghĩ.
+func parseReconcileRun(args []string) (reconcile.Request, error) {
+	flags := flag.NewFlagSet("siemctl reconcile run", flag.ContinueOnError)
+	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	partition := flags.Int("partition", 0, "partition of the range to check")
+	from := flags.Int64("from", 0, "first offset of the range")
+	to := flags.Int64("to", 0, "offset after the last one of the range")
+	if err := flags.Parse(args); err != nil {
+		return reconcile.Request{}, fmt.Errorf("%w; %s", err, usage)
+	}
+	if flags.NArg() > 0 {
+		return reconcile.Request{}, fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)
+	}
+	switch flags.NFlag() {
+	case 0:
+		return reconcile.Request{}, nil
+	case 3:
+	default:
+		return reconcile.Request{}, fmt.Errorf("a range needs all of -partition, -from and -to; %s", usage)
+	}
+	if *partition < 0 || *partition > math.MaxInt32 || *from < 0 || *to <= *from {
+		return reconcile.Request{}, fmt.Errorf("invalid range: partition %d, offsets %d to %d", *partition, *from, *to)
+	}
+	return reconcile.Request{Partition: int32(*partition), From: *from, To: *to}, nil
 }
 
 // printReconcile in kết quả lượt đối soát gần nhất: một dòng tổng, mỗi dải thiếu một dòng, rồi lượt đó
@@ -52,6 +97,12 @@ func printReconcile(out io.Writer, s lease.Status) error {
 			p.printf("  event-sink chưa đọc partition %v\n", rep.NotRead)
 		}
 		p.printf("\nLượt cuối xét %d sự kiện trong %s.", rep.Checked, rep.Took.Round(time.Millisecond))
+		if rep.Refilled > 0 {
+			p.printf(" Thiếu %d, đã bù %d từ Kafka.", rep.Refilled+rep.Missing, rep.Refilled)
+		}
+		if rep.Asked != nil {
+			p.printf(" Dải đã nhờ, partition %d %s: xét thêm %d sự kiện.", rep.Asked.Partition, rep.Asked.Range, rep.Asked.Checked)
+		}
 		if rep.FullSweep > 0 {
 			p.printf(" Nhiều hơn mức một lượt: phần cũ được xét lại mỗi %s.", rep.FullSweep)
 		}
