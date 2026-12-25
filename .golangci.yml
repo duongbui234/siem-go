@@ -2,7 +2,7 @@
 version: "2"
 
 run:
-  build-tags: [integration, e2e, chaos]    # lint cả test integration, dù `make test` không biên dịch chúng
+  build-tags: [integration, e2e, chaos, powercut]    # lint cả test integration, dù `make test` không biên dịch chúng
   allow-parallel-runners: true             # khoá của nó chung cho cả máy: worktree hay dự án khác đang lint thì make check đỏ oan
 
 linters:

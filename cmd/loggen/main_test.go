@@ -50,6 +50,10 @@ func TestCheckDestFlags(t *testing.T) {
 			wantErr: []string{"-addr"},
 		},
 		{
+			name: "-ledger không có -url", flags: destFlags{out: "-", set: map[string]bool{"ledger": true}},
+			wantErr: []string{"-ledger", "-url"},
+		},
+		{
 			name: "-url thiếu token", flags: destFlags{url: url, out: "-"},
 			wantErr: []string{"-token-file"},
 		},

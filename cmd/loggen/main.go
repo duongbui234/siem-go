@@ -10,6 +10,9 @@
 //	go run ./cmd/loggen -url https://127.0.0.1:8444/ingest -ca-file deploy/lab/certs/ca.crt \
 //	    -token-file /tmp/bastion.token -scenario-once ssh-bruteforce -truth /tmp/truth.jsonl
 //
+// Thêm -ledger so.jsonl để có sổ đối chiếu sau một lần mất điện: mỗi lô đã nhận 200 là một dòng nằm chắc
+// trên đĩa trước khi lô kế đi (make powercut).
+//
 // Một lần chạy là một nguồn: cửa nhận lấy nguồn từ token hay vân tay chứng chỉ client (ADR-0023,
 // T-01), không từ nội dung. Cần nhiều nguồn thì chạy nhiều loggen, mỗi cái một token hay chứng chỉ.
 //
@@ -86,6 +89,7 @@ func run() error {
 		seed          = flag.Uint64("seed", uint64(time.Now().UnixNano()), "seed ngẫu nhiên; cố định để tái lập")
 		duration      = flag.Duration("duration", 0, "chạy trong bao lâu rồi tự dừng; 0 = tới khi Ctrl+C")
 		outPath       = flag.String("out", "-", `file ghi log; "-" là stdout`)
+		ledgerPath    = flag.String("ledger", "", "sổ mọi lô đã nhận 200, ghi chắc xuống đĩa trước khi gửi lô kế; cần -url, tệp phải chưa có")
 		truthPath     = flag.String("truth", "", "file JSONL ghi lại bản ghi tấn công (ground truth); rỗng = không ghi")
 		addr          = flag.String("addr", "", `gửi syslog TLS tới "host:port" (ví dụ localhost:6514) thay vì ghi -out; cần đủ -tls-cert, -tls-key, -tls-ca`)
 		tlsFiles      loggen.TLSFiles
@@ -170,6 +174,15 @@ func run() error {
 	var sender *loggen.HTTPSender
 	if web.URL != "" {
 		web.Timeout, web.Logger = *writeTimeout, logger
+		if *ledgerPath != "" {
+			f, err := loggen.CreateLedger(*ledgerPath)
+			if err != nil {
+				return err
+			}
+			// Mỗi dòng đã Sync ngay sau khi ghi, nên lỗi lúc đóng không làm mất dòng nào.
+			defer func() { _ = f.Close() }()
+			web.Ledger = f
+		}
 		if sender, err = loggen.NewHTTPSender(web); err != nil {
 			return err
 		}
@@ -326,6 +339,9 @@ func checkDestFlags(f destFlags) error {
 	}
 	if f.tokenFile != "" {
 		return errors.New("-token-file requires -url")
+	}
+	if f.set["ledger"] {
+		return errors.New("-ledger requires -url")
 	}
 	if f.caFile != "" {
 		return errors.New("-ca-file requires -url")

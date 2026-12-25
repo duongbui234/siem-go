@@ -109,6 +109,7 @@ siem-go/
 | `make chaos POINTS=20 SEED=7` | Giết tiến trình ở điểm ngẫu nhiên; `FROM=n POINTS=1` chạy lại một điểm |
 | `make single-check` | Dựng kiểu một máy từ image thật trong dự án riêng, gửi, tắt, dựng lại, rồi xoá; 1 tới 2 phút, không cần lab |
 | `make single-daily-check` | Như trên cho bản cài hằng ngày: journald thật của máy qua Vector, dừng siem-go rồi bật lại, lên bản mới, `migrate` hỏng; khoảng 5 phút, chỉ chạy tay |
+| `make powercut ROUNDS=20 SEED=7` | Cắt điện kiểu một máy trong máy ảo QEMU, so từng dòng đã nhận 200 với kho. Cần `/dev/kvm`; mỗi vòng 2 tới 6 phút tuỳ máy bận; chạy tay, bắt buộc trước mỗi tag |
 | `make vector-test` | Kiểm cấu hình Vector và phần đổi dòng của nó, vài giây |
 | `make single-upgrade` | Đưa bản cài hằng ngày lên đúng `origin/main` |
 | `make e2e` | Bốn bài đi qua cửa người dùng gọi, cắt đường tới từng kho; `E2E_DOWNTIME=10m` cắt 10 phút |

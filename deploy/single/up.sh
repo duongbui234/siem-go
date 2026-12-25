@@ -22,6 +22,14 @@ if [ -e "$dir/current" ] && [ "$here" != "$(cd "$dir/current/single" && pwd -P)"
   exit 1
 fi
 
+# Docker 26, bản docker.io của Debian 13, không đưa được bí mật vào image của siem-go: nó tìm getent bên trong
+# image, mà image không có chương trình nào khác. Lỗi đó hiện ra sau khi ba kho đã lên, và không ai đoán được
+# nó nói gì. 28.0 là bản thấp nhất đã thử (CI).
+engine=$(docker version --format '{{.Server.Version}}')
+case ${engine%%.*} in
+  [0-9]|1[0-9]|2[0-7]) echo "up: Docker Engine $engine cũ quá, cần 28 trở lên" >&2; exit 1 ;;
+esac
+
 compose up -d --wait --wait-timeout 300 kafka clickhouse postgres
 compose run --rm -T siemctl migrate up -config /etc/siem-go/siem.yaml
 

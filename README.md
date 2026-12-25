@@ -27,7 +27,7 @@ Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từ
 | Đối soát | Mỗi 5 phút `jobs` đếm lại mọi sự kiện đã nhận trong 6 ngày gần nhất và so với kho; thiếu thì đọc lại từ Kafka ngay trong lượt đó. `siemctl reconcile status` nói còn thiếu bao nhiêu, ở dải nào, và bao nhiêu vắng mặt có lý do: kho từ chối, đã quá hạn giữ, Kafka không có bản ghi. Phần chưa kiểm mà kho không có và Kafka cũng đã xoá thì được nói là mất hẳn, và là sự cố tới khi gõ `reconcile ack`; phần đã kiểm rồi mới mất ở cả hai nơi thì chưa thấy được. `reconcile run` làm ngay. Đã thử xoá tay một khối, giết `jobs` ở bốn bước của lượt bù (kho về đủ, cảnh báo không ra lần hai), và xoá cùng một đoạn ở cả kho lẫn Kafka |
 | Hàng đợi có trần | `/metrics` của `ingest` và `normalizer` cho biết hàng đợi Kafka đầy bao nhiêu phần trăm, còn bao lâu thì phải dừng nếu cứ tăng như giờ qua, và ổ của Kafka còn bao nhiêu chỗ. Gần đầy thì hai bên ghi tự dừng, `/readyz` vẫn 200 và nói vì sao. Kafka không trả lời câu hỏi đo thì con số tăng theo phần tự ghi, và vẫn dừng đúng lúc |
 | Kho đối tượng cho bản lưu | Khai một bucket S3 thì `siemctl archive status` nói nó dùng được không; bucket không giữ phiên bản, không có khoá chống xoá, hay hạn khoá dưới 365 ngày bị từ chối kèm lý do. Thử trên SeaweedFS của lab: đè, xoá, xoá đúng phiên bản, rút hạn bằng khoá của `jobs` thì bản gốc vẫn tải về được. Chưa thử Backblaze, và chưa xuất sự kiện nào |
-| Kiểu một máy | Hai lệnh dựng Kafka, ClickHouse, PostgreSQL và siem-go bằng Docker trên một máy, mọi cổng chỉ ở 127.0.0.1, mật khẩu sinh ngẫu nhiên. Đã thử: `down` rồi `up` dữ liệu còn; giết cả bốn container cùng lúc rồi bật lại, kho đủ mọi sự kiện đã nhận 200. Chưa thử cắt điện; hỏng đĩa hay mất máy là mất dữ liệu |
+| Kiểu một máy | Hai lệnh dựng Kafka, ClickHouse, PostgreSQL và siem-go bằng Docker trên một máy, mọi cổng chỉ ở 127.0.0.1, mật khẩu sinh ngẫu nhiên. Đã thử: `down` rồi `up` dữ liệu còn; giết cả bốn container cùng lúc rồi bật lại, kho đủ mọi sự kiện đã nhận 200. Cắt điện trong máy ảo giữa lúc nhận log, hai vòng: không mất dòng nào đã trả 200, có dòng nằm trong kho hai lần. Hỏng đĩa hay mất máy là mất dữ liệu |
 | Bản cài hằng ngày | Journald của chính máy này chảy vào siem-go qua Vector. Đã thử: dừng siem-go 2 phút trong lúc journald vẫn ghi, bật lại thì kho có đủ, không trùng; bản mới có `migrate` hỏng thì bản cũ vẫn chạy; tắt máy rồi bật lại thì tự lên, 7.929 dòng journald quanh lần đó có đủ trong kho. Log vào kho nguyên văn, kể cả câu lệnh `sudo`: chưa có phần che bí mật |
 | Tệp luật | Một luật một tệp YAML; `siemctl rule validate` nói tệp nào, dòng nào, khoá nào sai, không cần kho nào đang chạy. Đi kèm một luật dò mật khẩu SSH |
 | Chạy luật theo lịch | `jobs` nhận quyền từng luật trong PostgreSQL, gia hạn, dời mốc; `siemctl rule status` cho thấy mốc. Hai bản cùng chạy thì mỗi luật một chủ. Mỗi lần chạy tính lại những cửa sổ có sự kiện mới tới, kể cả sự kiện muộn 25 giờ, rồi ghi cảnh báo và mốc trong một giao dịch. Trên lab, một đợt dò mật khẩu gửi qua HTTP thành một cảnh báo sau khoảng một phút. Tắt lâu rồi bật lại thì bù theo khúc 1 giờ mà cảnh báo của hiện tại vẫn ra trước; phần trễ quá 72 giờ và cửa sổ quá trần thành khoảng hở ghi rõ. Luật quá hạn 3 lần liền bị ngắt tới khi tăng số bản; luật làm lần chạy panic hay chết thì bị lùi dần, luật khác vẫn chạy |
@@ -69,7 +69,7 @@ Bảy giai đoạn tới bản 1.0 và một giai đoạn sau đó, ở [docs/pl
 
 ## Chạy thử
 
-Cần Go 1.27 và Docker.
+Cần Go 1.27 và Docker 28 trở lên.
 
 ```sh
 make            # xem các lệnh

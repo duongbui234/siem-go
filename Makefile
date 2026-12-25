@@ -245,6 +245,15 @@ FROM ?= 0
 chaos: ## Giết tiến trình ở điểm ngẫu nhiên (cần `make lab-up`): make chaos POINTS=20 SEED=7
 	CHAOS_POINTS=$(POINTS) CHAOS_SEED=$(SEED) CHAOS_FROM=$(FROM) $(GO) test -race -count=1 -tags integration,chaos -timeout 3h -v -run '^TestChaos_F15$$' ./internal/e2e/
 
+# Cắt điện kiểu một máy trong máy ảo QEMU (tag powercut, LLD 05 mục 3.9). Cần /dev/kvm, 5 GB RAM trống cho mỗi máy
+# ảo và 20 GB đĩa; lần đầu tải khoảng 1 GB vào ~/.cache/siem-go/powercut. Không chạy trong CI: bắt buộc trước mỗi tag.
+ROUNDS ?= 20
+VMS ?= 2
+
+.PHONY: powercut
+powercut: image ## Cắt điện giữa lúc nhận log, so sổ với kho: make powercut ROUNDS=20 SEED=7 (VMS=2 máy ảo cùng lúc)
+	POWERCUT_ROUNDS=$(ROUNDS) POWERCUT_SEED=$(SEED) POWERCUT_FROM=$(FROM) $(GO) test -race -count=1 -tags powercut -timeout 3h -v -parallel $(VMS) ./test/powercut/
+
 .PHONY: migrate-check
 migrate-check: ## Migration lên, chạy lại, xuống, lên trên database ngẫu nhiên của lab
 	$(GO) test -race -count=1 -tags integration -run 'TestUp' ./internal/storage/chquery/chmigrate/ ./internal/platform/pgdb/pgmigrate/

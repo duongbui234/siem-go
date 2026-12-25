@@ -59,6 +59,8 @@ type HTTPConfig struct {
 	Timeout time.Duration
 	// Logger ghi mỗi lần phải thử lại; nil là không ghi. Không bao giờ có token hay nội dung log.
 	Logger *slog.Logger
+	// Ledger nhận mỗi lô đã được 200, và được Sync trước khi goroutine đó gửi lô kế; nil là không ghi.
+	Ledger Ledger
 	// Transport thay mạng thật trong test; nil là kết nối TCP/TLS thật.
 	Transport http.RoundTripper
 }
@@ -96,6 +98,7 @@ type HTTPSender struct {
 	token  string
 	client *http.Client
 	log    *slog.Logger
+	ledger Ledger // nil = không ghi sổ
 
 	batch, clients, resend int
 }
@@ -152,6 +155,7 @@ func NewHTTPSender(cfg HTTPConfig) (*HTTPSender, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		log:     log,
+		ledger:  cfg.Ledger,
 		batch:   cfg.Batch,
 		clients: cfg.Clients,
 		resend:  cfg.Resend,
@@ -224,34 +228,42 @@ func (b *httpBatch) add(enc Encoder, r Record) {
 	b.records = append(b.records, r)
 }
 
-// ledger là sổ chung của các goroutine gửi: số đếm và tệp đáp án.
-type ledger struct {
+// tally là chỗ chung của các goroutine gửi: số đếm, tệp đáp án và sổ.
+type tally struct {
 	// mu bảo vệ các trường dưới
-	mu    sync.Mutex
-	st    HTTPStats
-	truth *json.Encoder // nil = không ghi đáp án
+	mu     sync.Mutex
+	st     HTTPStats
+	truth  *json.Encoder // nil = không ghi đáp án
+	ledger Ledger        // nil = không ghi sổ
 }
 
 // request đếm một yêu cầu sắp gửi.
-func (l *ledger) request() {
+func (l *tally) request() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.st.Requests++
 }
 
 // retry đếm một lần phải gửi lại.
-func (l *ledger) retry() {
+func (l *tally) retry() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.st.Retries++
 }
 
-// acked ghi một lô vừa nhận 200 lần đầu: đếm, rồi ghi vào tệp đáp án từng bản ghi tấn công và một
-// dòng số dòng của lô. Chỉ lúc này dữ liệu mới bền, nên tệp đáp án không bao giờ hứa nhiều hơn
+// acked ghi một lô vừa nhận 200 lần đầu: vào sổ (nếu có), đếm, rồi ghi vào tệp đáp án từng bản ghi tấn
+// công và một dòng số dòng của lô. Chỉ lúc này dữ liệu mới bền, nên tệp đáp án không bao giờ hứa nhiều hơn
 // siem-go đã hứa (INV-01).
-func (l *ledger) acked(b *httpBatch) error {
+func (l *tally) acked(b *httpBatch) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.ledger != nil {
+		// Trước mọi thứ khác: phần còn lại của hàm này là để đếm, còn sổ là lời hứa sẽ bị đem ra so. Giữ khoá
+		// trong lúc Sync nên các goroutine khác chờ; bài cắt điện chạy 200 EPS, không phải bài đo tải.
+		if err := appendEntry(l.ledger, b); err != nil {
+			return err
+		}
+	}
 	l.st.Batches++
 	for _, r := range b.records {
 		l.st.add(r)
@@ -284,7 +296,7 @@ func (s *HTTPSender) Send(ctx context.Context, truth io.Writer, enc Encoder, in 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
-	book := &ledger{st: HTTPStats{Stats: newStats()}}
+	book := &tally{st: HTTPStats{Stats: newStats()}, ledger: s.ledger}
 	if truth != nil {
 		book.truth = json.NewEncoder(truth)
 	}
@@ -358,7 +370,7 @@ gather:
 
 // deliver gửi b cho đủ Resend lần được 200. Lô được ghi sổ sau lần 200 đầu tiên: các lần sau chỉ
 // để thử chống trùng, hỏng cũng không làm dữ liệu kém bền đi.
-func (s *HTTPSender) deliver(ctx context.Context, b *httpBatch, book *ledger) error {
+func (s *HTTPSender) deliver(ctx context.Context, b *httpBatch, book *tally) error {
 	for i := range s.resend {
 		if err := s.post(ctx, b, book); err != nil {
 			return err
@@ -375,7 +387,7 @@ func (s *HTTPSender) deliver(ctx context.Context, b *httpBatch, book *ledger) er
 // post gửi b cho tới khi được 200 một lần. 429 và 5xx thì chờ theo Retry-After, mất kết nối thì
 // chờ 1, 2, 4… tối đa 30 giây, rồi gửi lại cùng mã lô và cùng byte. Câu trả lời khác là
 // RejectedError. Quá giveUpAfter thì bỏ.
-func (s *HTTPSender) post(ctx context.Context, b *httpBatch, book *ledger) error {
+func (s *HTTPSender) post(ctx context.Context, b *httpBatch, book *tally) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, giveUpAfter, errNotAccepted)
 	defer cancel()
 	backoff := time.Second
