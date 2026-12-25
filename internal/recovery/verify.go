@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"slices"
 	"strings"
@@ -31,8 +32,8 @@ const (
 	verifyEvery = 7 * 24 * time.Hour
 	// verifyLate là hạn phải có một lần đạt: một tuần, cộng một ngày cho máy tắt đúng giờ hẹn.
 	verifyLate = 8 * 24 * time.Hour
-	// recentDays là số ngày gần nhất được kiểm hết; thêm một ngày cũ hơn, lấy ngẫu nhiên.
-	recentDays = 7
+	// defaultDays là số ngày gần nhất được kiểm hết khi cấu hình không nói; luôn thêm một ngày cũ hơn, lấy ngẫu nhiên.
+	defaultDays = 7
 	// cleanTimeout là hạn dọn chỗ tạm. Riêng, vì lúc phải dọn thường là lúc hạn của cả lượt vừa hết.
 	cleanTimeout = 2 * time.Minute
 )
@@ -108,6 +109,10 @@ type VerifyConfig struct {
 	MinFree uint64
 	// MaxBytes là tổng cỡ tệp được tải trong một lượt; quá thì bỏ bớt tệp cũ và nói rõ đã bỏ gì.
 	MaxBytes int64
+	// RecentDays là số ngày gần nhất phải có dải nối nhau; 0 là 7. Bản kê của chúng được đọc hết, mỗi tệp một lượt gọi kho, dù tệp đó có được tải hay không.
+	RecentDays int
+	// MaxFiles là số tệp được tải trong một lượt, bỏ bớt như MaxBytes; 0 là không giới hạn. Có nhà cho thuê đếm lượt gọi chứ không chỉ đếm byte.
+	MaxFiles int
 	// Pick chọn một số trong [0, n); nil là ngẫu nhiên. Chỉ test đặt.
 	Pick func(n int) int
 	// Say nhận từng câu báo tiến độ; nil là im lặng.
@@ -122,7 +127,7 @@ type Verdict struct {
 	Rows    int64         `json:"rows"`
 	Bytes   int64         `json:"bytes"`
 	OldDay  string        `json:"old_day,omitempty"` // ngày cũ đã lấy ngẫu nhiên
-	Skipped int           `json:"skipped,omitempty"` // số tệp trong khoảng mà không tải, vì quá MaxBytes
+	Skipped int           `json:"skipped,omitempty"` // số tệp trong khoảng mà không tải, vì quá MaxBytes hay MaxFiles
 	SkipGB  float64       `json:"skipped_gb,omitempty"`
 	// Mất máy trong lúc chạy lượt này thì mất không quá ngần ấy phút cuối ở mỗi kho. Của PostgreSQL thì tính từ giao dịch cuối, nên máy
 	// vắng log thì con số lớn hơn phần mất thật. Của sự kiện thì tính từ giờ mà mọi partition đều đã xuất tới; zero là chưa biết.
@@ -240,9 +245,10 @@ func verifyPostgres(ctx context.Context, cfg VerifyConfig, v *Verdict) ([]archiv
 // chooseFiles là bước 2: đọc bản kê của các ngày gần nhất và một ngày cũ, đòi các dải nối nhau, rồi chọn những tệp sẽ tải. Bản kê lấy từ
 // kho đối tượng chứ không từ PostgreSQL: mất cả PostgreSQL thì vẫn phải dựng lại được.
 func chooseFiles(ctx context.Context, cfg VerifyConfig, recorded []archive.RecordedFile, v *Verdict) ([]archive.File, error) {
-	cfg.Say("Bước 2: đọc bản kê %d ngày gần nhất", recentDays)
+	days := cmp.Or(cfg.RecentDays, defaultDays)
+	cfg.Say("Bước 2: đọc bản kê %d ngày gần nhất", days)
 	today := v.At.UTC().Truncate(24 * time.Hour)
-	oldest, newest := today.AddDate(0, 0, -recentDays), today.AddDate(0, 0, 1)
+	oldest, newest := today.AddDate(0, 0, -days), today.AddDate(0, 0, 1)
 	var recent []archive.File
 	for d := oldest; !d.After(newest); d = d.AddDate(0, 0, 1) {
 		files, err := archive.Day(ctx, cfg.Store, d)
@@ -252,7 +258,7 @@ func chooseFiles(ctx context.Context, cfg VerifyConfig, recorded []archive.Recor
 		recent = append(recent, files...)
 	}
 	if len(recent) == 0 {
-		return nil, &StepError{Step: StepRanges, Err: fmt.Errorf("no file in the last %d days: has the export stopped?", recentDays)}
+		return nil, &StepError{Step: StepRanges, Err: fmt.Errorf("no file in the last %d days: has the export stopped?", days)}
 	}
 	if err := continuous(recent, elsewhere(recorded, func(d time.Time) bool { return !d.Before(oldest) && !d.After(newest) })); err != nil {
 		return nil, err
@@ -260,12 +266,12 @@ func chooseFiles(ctx context.Context, cfg VerifyConfig, recorded []archive.Recor
 
 	// Một ngày cũ, lấy ngẫu nhiên trong những ngày PostgreSQL ghi nhận: tệp nằm yên một năm cũng phải còn đọc được.
 	var old []archive.File
-	if days := oldDays(recorded, oldest); len(days) > 0 {
+	if older := oldDays(recorded, oldest); len(older) > 0 {
 		pick := cfg.Pick
 		if pick == nil {
 			pick = randomIndex
 		}
-		day := days[pick(len(days))]
+		day := older[pick(len(older))]
 		v.OldDay = day.Format(time.DateOnly)
 		var err error
 		if old, err = archive.Day(ctx, cfg.Store, day); err != nil {
@@ -278,8 +284,9 @@ func chooseFiles(ctx context.Context, cfg VerifyConfig, recorded []archive.Recor
 	// Vượt trần thì bỏ phần giữa: ngày cũ được một phần ba chỗ, hay hơn khi các ngày gần không dùng hết, rồi tới tệp mới nhất lùi về. Chỉ
 	// kiểm ngày cũ mà bỏ mất những phút cuối thì chữ "đạt" không nói gì về lần mất máy sắp tới.
 	slices.SortFunc(recent, func(a, b archive.File) int { return b.MaxIngestTime.Compare(a.MaxIngestTime) })
-	chosen, used := v.take(old, max(cfg.MaxBytes/3, cfg.MaxBytes-size(recent)))
-	rest, _ := v.take(recent, cfg.MaxBytes-used)
+	most := cmp.Or(cfg.MaxFiles, math.MaxInt)
+	chosen, used := v.take(old, max(cfg.MaxBytes/3, cfg.MaxBytes-size(recent)), max(most/3, most-len(recent)))
+	rest, _ := v.take(recent, cfg.MaxBytes-used, most-len(chosen))
 	return append(chosen, rest...), nil
 }
 
@@ -291,10 +298,10 @@ func size(files []archive.File) (n int64) {
 	return n
 }
 
-// take chọn files theo thứ tự, tệp nào làm tổng vượt limit byte thì bỏ và ghi vào v. Trả những tệp đã chọn và tổng cỡ của chúng.
-func (v *Verdict) take(files []archive.File, limit int64) (chosen []archive.File, used int64) {
+// take chọn files theo thứ tự, tệp nào làm tổng vượt limit byte hay làm số tệp vượt most thì bỏ và ghi vào v. Trả những tệp đã chọn và tổng cỡ của chúng.
+func (v *Verdict) take(files []archive.File, limit int64, most int) (chosen []archive.File, used int64) {
 	for _, f := range files {
-		if used+f.Bytes > limit {
+		if used+f.Bytes > limit || len(chosen) == most {
 			v.Skipped++
 			v.SkipGB += float64(f.Bytes) / 1e9
 			continue

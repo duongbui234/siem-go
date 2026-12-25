@@ -143,12 +143,14 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "mục archive từ tệp, khoá bí mật từ env",
-			yaml: "archive:\n  endpoint: kho.test:9000\n  region: r\n  bucket: b\n  access_key: a\n  recipient: age1xyz\n  ca_file: /c/ca.crt\n  max_bytes: 9000000000\n",
+			yaml: "archive:\n  endpoint: kho.test:9000\n  region: r\n  bucket: b\n  access_key: a\n  recipient: age1xyz\n  ca_file: /c/ca.crt\n  max_bytes: 9000000000\n  every: 2h\nrecovery:\n  verify_days: 3\n  verify_files: 500\n",
 			env:  []string{"SIEM_ARCHIVE_SECRET_KEY=s", "SIEM_ARCHIVE_BUCKET=b2"},
 			want: func(c *config.Config) {
 				c.Archive = config.Archive{
 					Endpoint: "kho.test:9000", Region: "r", Bucket: "b2", AccessKey: "a", SecretKey: "s", Recipient: "age1xyz", CAFile: "/c/ca.crt", MaxBytes: 9e9,
+					Every: 2 * time.Hour,
 				}
+				c.Recovery = config.Recovery{VerifyDays: 3, VerifyFiles: 500}
 			},
 		},
 		{
@@ -260,6 +262,9 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{name: "địa chỉ kho đối tượng có scheme", env: []string{"SIEM_ARCHIVE_ENDPOINT=https://kho.test"}, wantKeys: []string{"archive.endpoint"}},
 		{name: "địa chỉ kho đối tượng có đường dẫn", env: []string{"SIEM_ARCHIVE_ENDPOINT=kho.test/s3"}, wantKeys: []string{"archive.endpoint"}},
 		{name: "trần âm", env: []string{"SIEM_ARCHIVE_MAX_BYTES=-1", "SIEM_RECOVERY_MAX_BYTES=-1"}, wantKeys: []string{"archive.max_bytes", "recovery.max_bytes"}},
+		{name: "xuất quá dày", env: []string{"SIEM_ARCHIVE_EVERY=1m"}, wantKeys: []string{"archive.every"}},
+		{name: "xuất quá thưa", env: []string{"SIEM_ARCHIVE_EVERY=13h"}, wantKeys: []string{"archive.every"}},
+		{name: "khôi phục thử với số vô lý", env: []string{"SIEM_RECOVERY_VERIFY_DAYS=32", "SIEM_RECOVERY_VERIFY_FILES=-1"}, wantKeys: []string{"recovery.verify_days", "recovery.verify_files"}},
 		{name: "khoá công khai sai dạng", env: []string{"SIEM_ARCHIVE_RECIPIENT=ssh-ed25519 AAAA"}, wantKeys: []string{"archive.recipient"}},
 		{
 			name:     "nhiều trường sai cùng lúc",

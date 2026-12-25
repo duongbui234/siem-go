@@ -227,7 +227,7 @@ type Jobs struct {
 }
 
 // Archive cấu hình bản lưu ngoài máy: một bucket S3 (LLD 05 mục 3.10). jobs xuất vào đó, siemctl kiểm nó.
-// Để trống cả mục là không dùng; khai một trường thì phải khai hết, trừ CAFile và MaxBytes. Bên dùng hỏi Enabled.
+// Để trống cả mục là không dùng; khai một trường thì phải khai hết, trừ CAFile, MaxBytes và Every. Bên dùng hỏi Enabled.
 type Archive struct {
 	// Endpoint là host hoặc host:port của S3, không có scheme: kết nối luôn là TLS.
 	Endpoint string `koanf:"endpoint"`
@@ -248,6 +248,9 @@ type Archive struct {
 	// MaxBytes là trần của cả bucket, byte, tính mọi phiên bản và cả tệp gửi dở. Tệp kế tiếp sẽ quá trần thì jobs ngừng gửi và mở sự cố; nó không
 	// xoá gì để lấy chỗ, vì tệp đã gửi bị khoá 365 ngày. 0, là mặc định, thì không có trần.
 	MaxBytes int64 `koanf:"max_bytes"`
+	// Every là khoảng cách giữa hai lượt xuất, 5 phút tới 12 giờ; 0, là mặc định, thì 30 phút. Mỗi lượt gửi ít nhất một tệp cho mỗi partition và đọc lại nó,
+	// nên thưa hơn là ít lượt gọi kho hơn. Cái mất: máy hỏng thì mất nhiều log cuối hơn, đúng bằng khoảng này.
+	Every time.Duration `koanf:"every"`
 }
 
 // Recovery cho siemctl biết PostgreSQL chạy ở container nào. pgBackRest nằm trong container đó, và siemctl gọi nó qua docker trên
@@ -260,11 +263,30 @@ type Recovery struct {
 	// MaxBytes là chỗ dành cho kho của pgBackRest, byte, tính cả bản cũ mà bucket còn giữ. Chỉ để báo khi gần hết: ngừng gửi WAL thì WAL dồn lại trên ổ
 	// đĩa của PostgreSQL, tệ hơn là quá trần. 0, là mặc định, thì không báo.
 	MaxBytes int64 `koanf:"max_bytes"`
+	// VerifyDays là số ngày gần nhất mà khôi phục thử đọc hết bản kê, tối đa 31; 0, là mặc định, thì 7. Ngoài chúng luôn có một ngày cũ lấy ngẫu nhiên.
+	VerifyDays int `koanf:"verify_days"`
+	// VerifyFiles là số tệp tối đa mà khôi phục thử tải về; 0, là mặc định, thì chỉ còn trần theo dung lượng.
+	VerifyFiles int `koanf:"verify_files"`
 	// AccessKey và SecretKey là khoá chỉ đọc vào cả hai bucket.
 	AccessKey logging.Secret `koanf:"access_key"`
 	SecretKey logging.Secret `koanf:"secret_key"`
 	// Identity là khoá đọc của bản lưu sự kiện, AGE-SECRET-KEY-…, đi với archive.recipient.
 	Identity logging.Secret `koanf:"identity"`
+}
+
+// validate kiểm các con số của recovery.*.
+func (r Recovery) validate() []error {
+	var errs []error
+	if r.MaxBytes < 0 {
+		errs = append(errs, fmt.Errorf("recovery.max_bytes: want 0 (no warning) or more, got %d", r.MaxBytes))
+	}
+	if r.VerifyDays < 0 || r.VerifyDays > 31 {
+		errs = append(errs, fmt.Errorf("recovery.verify_days: want 1 to 31, or 0 for the default, got %d", r.VerifyDays))
+	}
+	if r.VerifyFiles < 0 {
+		errs = append(errs, fmt.Errorf("recovery.verify_files: want 0 (no limit) or more, got %d", r.VerifyFiles))
+	}
+	return errs
 }
 
 // Enabled trả true khi mục archive.* đã khai đủ, false khi chưa khai gì. Khai dở thì trả lỗi nêu mọi khoá còn
@@ -304,6 +326,9 @@ func (a Archive) validate() []error {
 	}
 	if a.MaxBytes < 0 {
 		errs = append(errs, fmt.Errorf("archive.max_bytes: want 0 (no limit) or more, got %d", a.MaxBytes))
+	}
+	if a.Every != 0 && (a.Every < 5*time.Minute || a.Every > 12*time.Hour) {
+		errs = append(errs, fmt.Errorf("archive.every: want 5m to 12h, got %s", a.Every))
 	}
 	switch {
 	case strings.HasPrefix(a.Recipient, "AGE-SECRET-KEY-"):
@@ -397,12 +422,15 @@ var envKeys = map[string]string{
 	"SIEM_ARCHIVE_RECIPIENT":  "archive.recipient",
 	"SIEM_ARCHIVE_CA_FILE":    "archive.ca_file",
 	"SIEM_ARCHIVE_MAX_BYTES":  "archive.max_bytes",
+	"SIEM_ARCHIVE_EVERY":      "archive.every",
 
 	"SIEM_RECOVERY_POSTGRES_CONTAINER": "recovery.postgres_container",
 	"SIEM_RECOVERY_ACCESS_KEY":         "recovery.access_key",
 	"SIEM_RECOVERY_SECRET_KEY":         "recovery.secret_key",
 	"SIEM_RECOVERY_IDENTITY":           "recovery.identity",
 	"SIEM_RECOVERY_MAX_BYTES":          "recovery.max_bytes",
+	"SIEM_RECOVERY_VERIFY_DAYS":        "recovery.verify_days",
+	"SIEM_RECOVERY_VERIFY_FILES":       "recovery.verify_files",
 }
 
 // listKeys là các khoá kiểu danh sách, trong biến môi trường ngăn bởi dấu phẩy.
@@ -525,10 +553,7 @@ func loopback(host string) bool {
 // validate kiểm các trường đã nạp; Load gọi nó trước khi cổng nào được mở. Gom mọi lỗi bằng
 // errors.Join để người vận hành sửa một lượt. Trường chỉ một target cần thì target tự kiểm ở New.
 func (c Config) validate() error {
-	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.publicSecrets())
-	if c.Recovery.MaxBytes < 0 {
-		errs = append(errs, fmt.Errorf("recovery.max_bytes: want 0 (no warning) or more, got %d", c.Recovery.MaxBytes))
-	}
+	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.Recovery.validate(), c.publicSecrets())
 	var l slog.Level
 	if err := l.UnmarshalText([]byte(c.Log.Level)); err != nil {
 		errs = append(errs, fmt.Errorf("log.level %q: want debug, info, warn or error", c.Log.Level))

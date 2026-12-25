@@ -150,6 +150,11 @@ printf 'SINGLE_JOURNAL_EXCLUDE=a.service b.service\nSINGLE_LOGGEN_RATE=0.1\n' >>
 deploy/single/compose.sh "$work/ngay-rieng" config --format json >"$work/ngay-rieng.json"
 [ "$(tuned "$work/ngay.json") $(tuned "$work/ngay-rieng.json")" = "|-rate=1 a.service b.service|-rate=0.1" ] \
   && ok "compose.env bớt được unit không muốn thu và nhịp của loggen; không khai thì như cũ" || bad "compose.env" "$(tuned "$work/ngay.json") $(tuned "$work/ngay-rieng.json")"
+wal() { jq -r '.services.postgres.command[] | select(startswith("-carchive_timeout="))' "$1"; }
+echo SINGLE_WAL_SECONDS=300 >>"$work/ngay-rieng/compose.env"
+deploy/single/compose.sh "$work/ngay-rieng" config --format json >"$work/ngay-rieng.json"
+[ "$(wal "$work/ngay.json") $(wal "$work/ngay-rieng.json")" = "-carchive_timeout=60 -carchive_timeout=300" ] \
+  && ok "compose.env giãn được nhịp đẩy WAL; không khai thì 60 giây" || bad "SINGLE_WAL_SECONDS" "$(wal "$work/ngay.json") $(wal "$work/ngay-rieng.json")"
 # Vector và loggen dừng cùng lúc, rồi siem-go, rồi ba kho cùng lúc.
 grace() { jq -r "[.services | to_entries[] | select(.key | IN($1)) | .value.stop_grace_period | rtrimstr(\"s\") | if contains(\"m\") then (split(\"m\") | (.[0] | tonumber) * 60 + (.[1] | if . == \"\" then 0 else tonumber end)) else tonumber end] | max" "$work/ngay.json"; }
 total=$(($(grace '"vector","loggen"') + $(grace '"siem-go"') + $(grace '"kafka","clickhouse","postgres"')))

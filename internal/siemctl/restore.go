@@ -13,6 +13,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/offsets"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
@@ -111,11 +112,16 @@ func verifyConfig(path string, env []string, errOut io.Writer) (recovery.VerifyC
 	if err != nil {
 		return none, &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
 	}
+	cfg, err := config.Load(env, path) // readKit đã đọc tệp này một lần và chỉ giữ phần của phiếu
+	if err != nil {
+		return none, &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
+	}
 	password := recovery.NewPassword()
 	box := sandboxFor(file, "siem-go-verify-"+kit.Install.String()[:8], kit.PgConf(), "VERIFY_CLICKHOUSE_PASSWORD="+password.Reveal())
 	box.Password = password
 	return recovery.VerifyConfig{
 		Install: kit.Install, Key: key, Store: store, Sandbox: box, OpenEvents: RebuildEvents, MinFree: verifyMinFree, MaxBytes: verifyMaxBytes,
+		RecentDays: cfg.Recovery.VerifyDays, MaxFiles: cfg.Recovery.VerifyFiles,
 		Say: func(format string, args ...any) { _, _ = fmt.Fprintf(errOut, format+"\n", args...) },
 	}, nil
 }

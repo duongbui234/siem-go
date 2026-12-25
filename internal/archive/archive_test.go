@@ -52,6 +52,8 @@ func TestProblems(t *testing.T) {
 		{name: "đầy 90%", rep: archive.Report{ExportedTo: now, Stored: 900e6, MaxBytes: 1000e6}, want: 1, text: "đã dùng 900 trên 1000 MB"},
 		{name: "không đặt trần", rep: archive.Report{ExportedTo: now, Stored: 900}},
 		{name: "chạm trần thì chỉ báo điều đó, dù đã trễ một ngày", rep: archive.Report{ExportedTo: now.Add(-24 * time.Hour), Stored: 990e6, MaxBytes: 1000e6, Full: true}, want: 1, urgent: true, text: "ngừng gửi"},
+		{name: "xuất hai giờ một lượt, trễ 209 phút", rep: archive.Report{ExportedTo: now.Add(-209 * time.Minute), Every: 2 * time.Hour}},
+		{name: "xuất hai giờ một lượt, trễ 210 phút", rep: archive.Report{ExportedTo: now.Add(-210 * time.Minute), Every: 2 * time.Hour}, want: 1, text: "trễ 3h30m0s"},
 		{name: "trễ 24 giờ", rep: archive.Report{ExportedTo: now.Add(-24 * time.Hour), Held: held}, want: 1, urgent: true, text: "-partition 3 -from 10 -to 20"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

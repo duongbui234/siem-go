@@ -110,14 +110,16 @@ services:
     # siem-go -target=all mở ba pool, mỗi pool tối đa 8 (pgdb), và một kết nối của bản chụp nguồn: 25. Cộng
     # siemctl và 3 chỗ PostgreSQL giữ cho quản trị thì 100 còn dư nhiều, kể cả lúc hai bản cùng chạy.
     #
-    # Bật sao lưu thì mỗi đoạn WAL được đẩy ra ngoài máy ngay khi đầy, và chậm nhất là 60 giây sau khi có thứ mới
+    # Bật sao lưu thì mỗi đoạn WAL được đẩy ra ngoài máy ngay khi đầy, và chậm nhất là 60 giây sau khi có thứ mới.
+    # Mỗi lần đẩy là một lượt đọc, một lượt liệt kê và một lượt ghi; nhà cho thuê có đếm lượt thì đặt SINGLE_WAL_SECONDS thưa hơn, tối đa 300: thưa
+    # hơn nữa thì sự cố "WAL chưa ra được" (10 phút) kêu nhầm. Cái mất: mất máy thì mất ngần ấy giây cuối
     # (LLD 05 mục 3.14). Đẩy không được thì PostgreSQL giữ lại và thử mãi. Chưa bật thì archive_mode là off, và lệnh
     # đứng đó không làm gì.
     command:
       - postgres
       - -cmax_connections=100
       - -carchive_mode=${SINGLE_ARCHIVE_MODE:-off}
-      - -carchive_timeout=60
+      - -carchive_timeout=${SINGLE_WAL_SECONDS:-60}
       - -carchive_command=pgbackrest --stanza=siem archive-push %p
     volumes: ["postgres:/var/lib/postgresql"]
     mem_limit: 512m

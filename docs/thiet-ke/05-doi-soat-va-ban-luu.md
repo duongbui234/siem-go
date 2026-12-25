@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (3):** nhịp xuất, nhịp đẩy WAL và cỡ của khôi phục thử thành cấu hình, vì tài khoản Backblaze không thẻ có giới hạn lượt gọi mỗi ngày (ticket 25, mục 3.11, 3.14, 3.16, 5; [số đếm](../nghien-cuu/2026-12-26-gioi-han-backblaze-khong-the.md)). ddevtk chọn cùng ngày: không thêm thẻ, chấp nhận mất tối đa khoảng 2 giờ log cuối và 5 phút PostgreSQL cuối khi hỏng máy.
+
 **Thay đổi 26/12/2026 (2):** bucket của bản lưu có trần, chạm thì ngừng gửi chứ không vượt; kho PostgreSQL được đo và báo khi gần hết chỗ; bản cài hằng ngày bớt được unit không muốn thu và nhịp log giả lập (ticket 24, mục 3.8, 3.11, 3.14, 5). ddevtk duyệt cùng ngày.
 
 **Thay đổi 26/12/2026:** đã thử Backblaze thật (ticket 15), giữ được bản gốc. Khoá của pgBackRest không cần quyền xoá phiên bản (mục 3.10, 3.14, 11).
@@ -524,9 +526,10 @@ archive:                               # trống endpoint thì không xuất, `a
   recipient: age1…                     # khoá công khai; khoá đọc không bao giờ nằm trong tệp này
   ca_file: …                           # chỉ lab: CA tự ký
   max_bytes: 9000000000                # trần của cả bucket; trống là không có (mục 3.11)
+  every: 2h                            # khoảng cách giữa hai lượt gửi; trống là 30 phút
 ```
 
-Khai một khoá `archive.*` thì phải khai hết, trừ `ca_file` và `max_bytes`. Khai dở thì `jobs` và `siemctl archive status` thoát mã 2, nêu mọi khoá còn thiếu. Lệnh khác không đòi: `siemctl query` đọc cùng tệp cấu hình mà không phải cầm khoá của bản lưu. Khoá riêng dán nhầm vào `recipient` bị từ chối mà không chép lại.
+Khai một khoá `archive.*` thì phải khai hết, trừ `ca_file`, `max_bytes` và `every`. Khai dở thì `jobs` và `siemctl archive status` thoát mã 2, nêu mọi khoá còn thiếu. Lệnh khác không đòi: `siemctl query` đọc cùng tệp cấu hình mà không phải cầm khoá của bản lưu. Khoá riêng dán nhầm vào `recipient` bị từ chối mà không chép lại.
 
 `siemctl archive status` hỏi bucket bằng đúng khoá của `jobs`: mã 0 là dùng được hoặc chưa bật, mã 1 là không dùng được hoặc chưa kiểm được, kèm lý do. Nó chỉ đọc cấu hình, **không thử ghi**: một tệp thử sẽ nằm đó đủ 12 tháng. Khoá thiếu quyền ghi vì vậy chỉ lộ ra ở lần xuất đầu.
 
@@ -548,7 +551,7 @@ Bài đó chạy được với một bucket ngoài lab chỉ bằng cấu hình
 
 ### 3.11 Xuất một dải
 
-Việc `archive`, chu kỳ 30 phút, lỗi thì thử lại sau 5 phút. Từng partition một, từng dải tối đa 500.000 offset.
+Việc `archive`, mặc định 30 phút một lượt (`archive.every`, 5 phút tới 12 giờ), lỗi thì thử lại sau 5 phút. Bản lưu trễ hơn khoảng cách đó 90 phút là sự cố nhẹ, trễ 24 giờ là gấp. Mỗi lượt gửi ít nhất một tệp cho mỗi partition có gì mới, và đọc lại từng tệp, nên số lượt gọi kho tỉ lệ với số lượt xuất; máy của ddevtk dùng 2 giờ. Từng partition một, từng dải tối đa 500.000 offset.
 
 ```text
 partition 3, đã xuất tới 18.380.000, verified_to 18.450.000
@@ -658,7 +661,7 @@ pg1-user=siem_admin                  # image này không có role postgres
 pg1-database=siem
 ```
 
-PostgreSQL chạy với `archive_mode=on`, `archive_timeout=60`, `archive_command='pgbackrest --stanza=siem archive-push %p'`. Lab giữ `archive_mode=off`, trừ bài thử.
+PostgreSQL chạy với `archive_mode=on`, `archive_timeout=60` (`SINGLE_WAL_SECONDS` ở `compose.env`, tối đa 300; mỗi đoạn là ba lượt gọi kho), `archive_command='pgbackrest --stanza=siem archive-push %p'`. Lab giữ `archive_mode=off`, trừ bài thử.
 
 - **Bật bằng một tệp:** thư mục cài có `pgbackrest.conf` thì `compose.sh` đưa nó vào container và đặt `archive_mode=on`; không có thì mọi thứ như trước. Nội dung tệp đổi thì nhãn của container đổi, nên `up.sh` tạo lại PostgreSQL. Image là `siem-go-postgres`, dựng từ `deploy/postgres`, tên theo nội dung thư mục đó: lên bản mới của siem-go không khởi động lại PostgreSQL.
 - `siemctl backup run` chạy **trên máy chủ**, không trong container: `up.sh` lấy binary ra từ image, và `deploy/single/siemctl.sh` chọn chỗ chạy cho từng lệnh. Nó gọi `stanza-create`, `backup --type=full` rồi `info --output=json` bằng `docker exec`, và ghi dòng `backup` của `job_state` kể cả khi hỏng. `info` thoát 0 cả khi không nối được kho, nên phải đọc mã trạng thái trong JSON.
@@ -708,6 +711,7 @@ Cất xong thì chạy: siemctl backup kit check
    install_id đúng                          → giờ của WAL cuối = phần mất của PostgreSQL
 2. liệt kê bản kê 7 ngày gần nhất           → các dải nối nhau, chỗ hở phải nằm trong "excused"
    cộng một ngày cũ lấy ngẫu nhiên          → tối đa 3 GB, quá thì lấy mẫu và nói rõ
+                                              recovery.verify_days, recovery.verify_files đổi được cả hai
 3. từng tệp: tải, băm, giải mã, băm         → khớp bản kê
 4. bảng dựng bằng migration thật            → nạp Parquet, đếm dòng và event_id → khớp bản kê
 5. archive_files của PostgreSQL vừa khôi phục → mọi dòng của nó có trên kho đối tượng, đúng phiên bản
@@ -718,6 +722,7 @@ Cất xong thì chạy: siemctl backup kit check
 - **Phần mất không lấy từ tệp mới nhất.** Một partition kẹt cả tuần sẽ bị tệp mới của partition khác che. `exported_to` là giờ mà mọi partition đều đã xuất tới. Chưa có nó thì lệnh nói "chưa biết".
 - **Kho tạm không tự xoá dòng quá hạn** (`SYSTEM STOP TTL MERGES`). Bản lưu giữ một năm, còn kho chỉ giữ tới `expires_at`: để yên thì tệp cũ vừa nạp xong đã mất dòng.
 - **Quá 3 GB thì bỏ phần giữa.** Ngày cũ được tối đa một phần ba, hay phần mà các ngày gần không dùng tới; còn lại lấy từ tệp mới nhất lùi về. Chung một trần thì ở khoảng 350 EPS trở lên riêng ngày cũ đã hết 3 GB, và chữ "đạt" không nói gì về những phút cuối.
+- **Trần theo số tệp** (`recovery.verify_files`) chia như trần theo dung lượng. Bản kê thì vẫn đọc hết trong khoảng `recovery.verify_days`, vì phải biết các dải có nối nhau không. Máy của ddevtk: 3 ngày, 500 tệp, khoảng 1.250 lượt đọc mỗi tuần thay vì 9.200. Cái mất: tệp từ ngày thứ tư trở đi chỉ được mở thử khi trúng "ngày cũ"; việc soát mỗi ngày vẫn thấy tệp nào mất hay bị đè.
 - **Chỗ hở ở bước 2 được bỏ qua khi có tệp ở ngày khác lấp đúng chỗ đó.** Một dải toàn phần thiếu có lý do không có giờ nhận nào, nên tệp của nó mang ngày xuất.
 - **Mỗi lúc một lượt,** bằng khoá advisory trên PostgreSQL của bản cài: lượt sau dọn chỗ tạm trước khi bắt đầu, nên sẽ xoá kho của lượt đang chạy. Tên dự án tạm có tám ký tự đầu của mã bản cài, nên hai bản cài trên một máy không đụng nhau.
 - Hai bucket đều vào bằng khoá chỉ đọc của phiếu. Mật khẩu của ClickHouse tạm là ngẫu nhiên cho mỗi lượt.
@@ -836,11 +841,12 @@ Không migration ClickHouse nào. Kafka: `retention.ms=-1` cho hai topic chính,
 | Bucket của bản lưu | `archive.max_bytes`, mặc định không có; bản cài hằng ngày 9 GB | Ngừng gửi sự kiện, sự cố gấp; báo trước từ 90% | 10 GB miễn phí của Backblaze, chừa 1 GB cho PostgreSQL (ddevtk, 26/12/2026) |
 | Kho của pgBackRest | `recovery.max_bytes`, mặc định không có; bản cài hằng ngày 1 GB | Chỉ báo, từ 80% | Đo 5 MB mỗi ngày, giữ 44 ngày: khoảng nửa GB cả WAL |
 | Một lần gửi lên S3 | 5 GiB; thư viện thử tối đa 10 lần | Lỗi, lượt sau gửi lại | S3; đo: bỏ cuộc sau 3–6 giây khi kho từ chối kết nối, còn kho im lặng thì mỗi phút mới thử một lần |
+| Lượt gọi kho | Backblaze không thẻ: mỗi ngày 2.500 đọc, 2.500 liệt kê, 1 GB tải về | Kho từ chối tới 0 giờ GMT; WAL và sự kiện chờ rồi gửi tiếp | Trang Caps & Alerts; siem-go dùng khoảng 480 lượt đọc ngày thường, 1.700 ngày khôi phục thử |
 | Khôi phục thử | 3 GB Parquet; cần 8 GB trống; 2 giờ | Lấy mẫu; "không chạy"; không đạt | Kế hoạch; 2 giờ là đoán |
 | RAM của kiểu một máy | Kafka 1 GB, ClickHouse 3 GB, PostgreSQL 512 MB, `siem-go` 1 GB | Container bị giết rồi tự bật lại; ClickHouse từ chối câu vượt trần trước | Đo lúc gần như không tải: 416, 224, 37, 9 MB; ở 1.000 EPS trong một phút: 461 (cao nhất 604), 302, 55, 90 MB. `siemctl` cũng có trần 1 GB. Một câu tìm ở đây dùng tối đa khoảng 2,7 GB, không phải 4 GB như ở lab |
 | Máy ảo cắt điện | 4 GB RAM, 4 nhân, 12 GB đĩa | Bài từ chối chạy khi máy còn dưới 5 GB RAM | Đo khi đủ bốn container: 1,3–1,5 GB trong máy ảo, QEMU giữ 2,7–2,8 GB |
 
-Trần là hằng trong mã, chưa phải cấu hình, trừ hai trần tính bằng tiền: `archive.max_bytes` và `recovery.max_bytes`.
+Trần là hằng trong mã, chưa phải cấu hình, trừ những trần do nhà cho thuê đặt ra: `archive.max_bytes`, `recovery.max_bytes`, `recovery.verify_files`.
 
 ## 6. Khi lỗi
 
@@ -927,6 +933,7 @@ Cây xanh sau mỗi ticket. Thư viện mới: [`filippo.io/age`](https://pkg.go
 | Kiểu một máy | `scripts/single-check.sh`: dựng, gửi, tìm thấy, dừng, bật lại, rồi `storage.sh`, sao lưu, xuất, in phiếu, khôi phục thử với một SeaweedFS riêng; dự án Compose, cổng và mạng riêng; có job CI riêng. `scripts/single-config-check.sh` trong `make check`: `docker compose config`, cổng so với `plan.md`, image so với lab, bí mật nào vào container nào, `setup.sh` khi `openssl` hỏng hay khi mất khoá; không cần Docker daemon. `TestGuard_SingleNeedsFlush_INV01`; `TestWithSecretFiles_T11`; `TestLoad_PublicSecretsRefused_T11`; `make image-vuln` | 11 |
 | Cắt điện | `TestPowerCut_SingleNode_INV01`, `TestPowerCut_ControlLoses` | 13 |
 | S3 | `TestCheck_RefusesUnlockedBucket_T34`; `TestS3_OriginalSurvives_T34` trên SeaweedFS; `TestS3_UnlockedOriginalDies_T34`; `TestPut_ResendsWholeFile`, `TestPut_LargeFile`, `TestVersions_Incomplete`; `TestErrors_NoKeys_T11`, `TestErrors_UnreadableAnswer_T11`; `TestArchiveStatus_Bucket_T34` | 14; trên Backblaze ở 15 |
+| Giới hạn lượt gọi | `TestVerify_FileLimit_F18`; hai ca "xuất hai giờ một lượt" của `TestProblems` | 25 |
 | Trần của bucket | `TestArchive_StopsAtLimit`; `TestArchive_LimitCountsLostUploads`; `TestArchive_LimitUnknownUsage`; `TestBudget_Take`, `TestBudget_Refresh`; `TestBackupProblems_RepoSize`, `TestRepoBytes` | 24 |
 | Xuất | `TestArchive_RoundTrip`; `TestArchive_KillEveryStep_INV12`; `TestArchive_QueryKilledMidway`; `TestArchive_ShortRangeNotExported`; `TestArchive_PostgresRestoredToYesterday`; `TestArchive_TopicRecreatedSameDay`; `TestArchive_CiphertextOnly_T34`; `TestArchive_StuckFromTheStart`; `TestArchive_OldTopicStuck`; `TestReconcile_MarkLost` | 16, 17 |
 | Soát | `TestArchive_FlipOneByte_T34`; `TestArchive_HiddenFileOpensIssue_T34`; `TestArchive_OriginalSurvives_T34`; `TestArchive_ManifestSentTwice` | 18 |

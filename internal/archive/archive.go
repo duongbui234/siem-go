@@ -6,6 +6,7 @@
 package archive
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,14 +34,16 @@ import (
 const JobName = "archive"
 
 const (
-	every      = 30 * time.Minute
-	retryAfter = 5 * time.Minute
+	// defaultEvery là khoảng cách giữa hai lượt khi cấu hình không nói.
+	defaultEvery = 30 * time.Minute
+	retryAfter   = 5 * time.Minute
 	// maxRows là số offset của một tệp: khoảng 50 MB Parquet, hai giây của kho (báo cáo đo ngày 25/12/2026).
 	maxRows = 500_000
 	// maxExcused là số dải có lý do của một tệp; hơn thì dải ngắn lại. Bản kê phải đọc được bằng mắt.
 	maxExcused = 10_000
-	// Trễ hơn ngần này thì là sự cố. Hạn giữ log ngắn nhất là 7 ngày: hết hạn thì kho tự xoá cả phần chưa xuất (TD-36).
-	lateAfter   = 2 * time.Hour
+	// Trễ hơn khoảng cách giữa hai lượt ngần này thì là sự cố: ngay trước mỗi lượt, bản lưu nào cũng trễ đúng bằng khoảng cách đó. Hạn giữ log ngắn nhất
+	// là 7 ngày: hết hạn thì kho tự xoá cả phần chưa xuất (TD-36).
+	lateSlack   = 90 * time.Minute
 	urgentAfter = 24 * time.Hour
 	// checkTimeout là hạn hỏi cấu hình bucket; s3x tự thử lại trong đó.
 	checkTimeout = 30 * time.Second
@@ -79,7 +82,7 @@ type Store interface {
 	Versions(ctx context.Context, prefix string) iter.Seq2[s3x.Version, error]
 }
 
-// Config là những gì một Archiver cần; mọi trường bắt buộc, trừ MaxBytes.
+// Config là những gì một Archiver cần; mọi trường bắt buộc, trừ MaxBytes và Every.
 type Config struct {
 	Install   uuid.UUID
 	Recipient string // khoá công khai age1…, dạng thường hay hậu lượng tử
@@ -90,6 +93,8 @@ type Config struct {
 	Log       *slog.Logger
 	// MaxBytes là trần của cả bucket, tính mọi phiên bản; 0 là không đặt trần.
 	MaxBytes int64
+	// Every là khoảng cách giữa hai lượt; 0 là 30 phút.
+	Every time.Duration
 }
 
 // Archiver là việc xuất. Mỗi lúc chỉ một lượt chạy: vòng việc nền giữ quyền cho nó.
@@ -110,6 +115,7 @@ type Archiver struct {
 // New kiểm khoá công khai, đăng ký số đo và trả Archiver; chưa hỏi hệ nào và chưa tạo tệp nào. Lỗi là lỗi cấu hình, và
 // không chép lại khoá.
 func New(cfg Config, reg prometheus.Registerer) (*Archiver, error) {
+	cfg.Every = cmp.Or(cfg.Every, defaultEvery)
 	if cfg.StateDir == "" {
 		return nil, errors.New("state_dir (SIEM_STATE_DIR) is not set: the archive needs it for one temporary file")
 	}
@@ -140,7 +146,7 @@ func New(cfg Config, reg prometheus.Registerer) (*Archiver, error) {
 
 // Job trả việc để đưa cho vòng việc nền.
 func (a *Archiver) Job() lease.Job {
-	return lease.Job{Name: JobName, Period: every, Retry: retryAfter, Run: a.run, Observe: a.observe}
+	return lease.Job{Name: JobName, Period: a.cfg.Every, Retry: retryAfter, Run: a.run, Observe: a.observe}
 }
 
 // observe đặt số đo trễ từ báo cáo của lượt tốt gần nhất. Vòng việc nền gọi nó vài giây một lần, nên kho đối tượng chết
@@ -180,8 +186,10 @@ type Report struct {
 	Stored   int64 `json:"stored_bytes,omitempty"`
 	MaxBytes int64 `json:"max_bytes,omitempty"`
 	// Full là lượt này dừng vì tệp kế tiếp sẽ làm bucket quá trần: còn sự kiện đã đối soát chưa có bản sao ngoài máy.
-	Full bool          `json:"full,omitempty"`
-	Took time.Duration `json:"took_ns"`
+	Full bool `json:"full,omitempty"`
+	// Every là khoảng cách giữa hai lượt lúc báo cáo được viết; 0 ở báo cáo cũ hơn trường này, và khi đó là 30 phút.
+	Every time.Duration `json:"every_ns,omitempty"`
+	Took  time.Duration `json:"took_ns"`
 }
 
 // Held là một dải chưa xuất vì kho thiếu sự kiện mà đối soát chưa nói được vì sao.
@@ -246,7 +254,7 @@ func (a *Archiver) run(ctx context.Context, h *lease.Held) (lease.Outcome, error
 		return lease.Outcome{}, err
 	}
 	live, to := reached(parts)
-	rep := Report{ExportedTo: to}
+	rep := Report{ExportedTo: to, Every: a.cfg.Every}
 	var old []Held // của topic đã bị xoá: đứng sau, để không chiếm chỗ của topic đang dùng
 	for _, p := range parts {
 		held, err := a.partition(ctx, h, s, p, &rep)
@@ -336,7 +344,7 @@ func reached(parts []reconcile.Verified) (live uuid.UUID, to time.Time) {
 	return newest.TopicID, at
 }
 
-// Problems đổi độ trễ của bản lưu thành sự cố, theo giờ now: quá 2 giờ là nhẹ, quá 24 giờ là gấp. Dưới 2 giờ thì chưa gì:
+// Problems đổi độ trễ của bản lưu thành sự cố, theo giờ now: quá khoảng cách giữa hai lượt 90 phút là nhẹ (2 giờ, ở mặc định), quá 24 giờ là gấp. Dưới đó thì chưa gì:
 // đối soát chạy 5 phút một lần và thường tự lấy lại được chỗ thiếu.
 //
 // Lệnh nêu trong câu báo phủ hết phần chưa xuất của partition, không chỉ tệp đầu tiên: bật bản lưu trên một bản cài đã chạy lâu
@@ -362,7 +370,7 @@ func Problems(rep Report, now time.Time) []lease.Problem {
 func late(rep Report, now time.Time) []lease.Problem {
 	since := rep.behindSince()
 	age := now.Sub(since)
-	if since.IsZero() || age < lateAfter {
+	if since.IsZero() || age < cmp.Or(rep.Every, defaultEvery)+lateSlack {
 		return nil
 	}
 	text := fmt.Sprintf("bản lưu trễ %s; hết hạn giữ log thì kho xoá cả phần chưa xuất", age.Truncate(time.Minute))

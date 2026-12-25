@@ -113,6 +113,8 @@ archive:
   recipient: $recipient
   # Trần của cả bucket, byte. Chạm trần thì ngừng gửi và báo sự cố; bỏ dấu # để dùng. Phần PostgreSQL là recovery.max_bytes, chỉ để báo.
   # max_bytes: 9000000000
+  # Khoảng cách giữa hai lượt gửi, mặc định 30m; nhà cho thuê đếm lượt gọi thì đặt thưa hơn, kèm SINGLE_WAL_SECONDS ở compose.env.
+  # every: 2h
 YAML
 } >"$dir/siem.yaml.new"
 { cat "$dir/secrets.env"; echo "SIEM_ARCHIVE_SECRET_KEY=$events_secret"; } >"$dir/secrets.env.new"

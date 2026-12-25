@@ -180,6 +180,33 @@ func TestVerify_BigOldDayLeavesRoom_F18(t *testing.T) {
 	}
 }
 
+// TestVerify_FileLimit_F18: trần theo số tệp chia như trần theo dung lượng: ngày cũ được một phần ba, còn lại là những tệp mới nhất. Và chỉ những ngày được hỏi
+// mới bị đọc: tệp của ngày thứ tư nằm ngoài khoảng ba ngày, nên nó thành ngày cũ.
+func TestVerify_FileLimit_F18(t *testing.T) {
+	t.Parallel()
+	files := []archive.File{
+		file(0, span(0, 10), 4, 1), file(0, span(10, 20), 4, 1), file(0, span(20, 30), 4, 1),
+		file(0, span(30, 40), 2, 1), file(0, span(40, 50), 1, 1), file(0, span(50, 60), 0, 1),
+	}
+	store, recorded := shelve(t, files...)
+	for _, tt := range []struct {
+		name    string
+		most    int
+		want    string
+		skipped int
+	}{
+		{"không giới hạn", 0, "p0[0,10) p0[10,20) p0[20,30) p0[50,60) p0[40,50) p0[30,40)", 0},
+		{"ba tệp", 3, "p0[0,10) p0[50,60) p0[40,50)", 3},
+		{"đủ cho mọi tệp gần, thừa một", 4, "p0[0,10) p0[50,60) p0[40,50) p0[30,40)", 2},
+	} {
+		v := Verdict{At: today}
+		got, err := chooseFiles(t.Context(), VerifyConfig{Store: store, MaxBytes: 1000, RecentDays: 3, MaxFiles: tt.most, Say: func(string, ...any) {}}, recorded, &v)
+		if err != nil || ranges(got) != tt.want || v.Skipped != tt.skipped {
+			t.Errorf("%s: chọn %s, bỏ %d (%v); muốn %s, bỏ %d", tt.name, ranges(got), v.Skipped, err, tt.want, tt.skipped)
+		}
+	}
+}
+
 // atStep cho biết err có phải kết luận ở đúng bước step, về một tệp có tên chứa name không.
 func atStep(err error, step int, name string) bool {
 	e, ok := errors.AsType[*StepError](err)
