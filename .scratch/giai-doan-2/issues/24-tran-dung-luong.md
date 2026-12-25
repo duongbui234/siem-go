@@ -1,6 +1,6 @@
 # 24: Bản lưu không vượt 10 GB
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 **Loại:** feat
 **Khu vực:** archive, ops
 **Thiết kế:** mục 3.8, 3.11, 5 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)
@@ -16,10 +16,18 @@ Số đo ngày 26/12/2026, trung bình sáu ngày log của máy này: để ngu
 
 ddevtk duyệt cả ba việc ngày 26/12/2026:
 
-- [ ] `compose.env` khai được unit không thu và nhịp của `loggen`; bản cài hằng ngày bỏ `warp-svc.service`, nhịp 0,1
-- [ ] `archive.max_bytes`: sắp quá trần thì ngừng gửi sự kiện và mở sự cố, không gửi tệp dở, không bao giờ vượt; bản cài hằng ngày đặt 9 GB
-- [ ] Gần tới trần thì báo trước khi chạm
-- [ ] Phần của PostgreSQL có số đo, để biết 1 GB còn lại có đủ không
+- [x] `compose.env` khai được unit không thu và nhịp của `loggen`; bản cài hằng ngày bỏ `warp-svc.service`, nhịp 0,1
+- [x] `archive.max_bytes`: sắp quá trần thì ngừng gửi sự kiện và mở sự cố, không gửi tệp dở, không bao giờ vượt; bản cài hằng ngày đặt 9 GB
+- [x] Gần tới trần thì báo trước khi chạm
+- [x] Phần của PostgreSQL có số đo, để biết 1 GB còn lại có đủ không
 - [ ] **Cần ddevtk:** đặt trần lưu trữ thấp nhất ở Caps & Alerts của Backblaze; quy tắc tự xoá ở ticket 22
 
 ## Comments
+
+**26/12/2026, Claude:** phần mã xong, đã chạy trên bản cài hằng ngày từ bản `v0.1.0-46-g42d6e65`. Còn ô cuối chờ ddevtk.
+
+- Trong 11 phút đầu, journald có 17.376 dòng của WARP, siem-go không nhận dòng nào; log giả lập còn 0,1 mỗi giây.
+- Bucket sự kiện 41,6 trên 9.000 MB; kho PostgreSQL 22,1 trên 1.000 MB, trong đó 12 MB là tệp thử của ticket 15, tự hết sau 30 ngày.
+- Năm chỗ phá mã đều làm đỏ đúng bài. Đáng kể nhất: đếm bằng `archive_files`, hay chỉ đếm bản mới nhất, thì mạng chập chờn làm bucket quá trần mà không ai biết.
+- Biến môi trường không điền được vào giữa một danh sách YAML của Vector, nên unit không thu đi qua một bước `filter` riêng.
+- Cỡ sau một năm là ước tính từ sáu ngày log. Trần mới là thứ bảo đảm, không phải ước tính.
