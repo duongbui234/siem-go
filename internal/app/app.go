@@ -496,13 +496,16 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error, watchers ..
 			errs = append(errs, err)
 		}
 	case r := <-results:
-		// Target trả về khi chưa ai yêu cầu tắt là target hỏng, kể cả khi lỗi là nil.
+		// Target trả về khi chưa ai yêu cầu tắt là target hỏng, kể cả khi lỗi là nil. Phải hỏi lại ctx: lệnh tắt tới đúng lúc target vừa xong thì hai nhánh cùng sẵn sàng, và
+		// select chọn ngẫu nhiên, nên vào nhánh này chưa có nghĩa là chưa ai yêu cầu.
 		done[r.name] = true
 		err := r.err
-		if err == nil {
+		if err == nil && ctx.Err() == nil {
 			err = errExitedEarly
 		}
-		errs = append(errs, fmt.Errorf("target %s: %w", r.name, err))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("target %s: %w", r.name, err))
+		}
 	}
 
 	// Bước 1–2: /readyz 503 trước, rồi mới huỷ ctx để target ngừng nhận việc.
