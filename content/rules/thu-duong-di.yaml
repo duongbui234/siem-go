@@ -1,0 +1,14 @@
+# Luật thử của `siemctl smoke`: kêu khi thấy đúng dòng log mà lệnh đó gửi, để biết cả đường từ cửa nhận tới tin báo có
+# thông không. Chỉ nhận nguồn smoke, mà chỉ siem-go cầm token của nguồn đó. Sự kiện thử mỗi mười giây của target jobs mang
+# tên máy siem-go nên không khớp. Lệnh tự đóng cảnh báo nó tạo ra.
+id: thu-duong-di
+version: 1
+name: Bài thử của siemctl smoke
+severity: info
+mode: alert
+every: 30s
+window: 5m
+entity: [device.hostname]
+query: |
+  source_id=smoke device.hostname!=siem-go
+  | stats count() as lan by device.hostname

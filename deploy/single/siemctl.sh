@@ -28,6 +28,8 @@ if [ -z "$host" ]; then
   # Lệnh nào đọc cấu hình thì chỉ cho nó tệp của bản cài, ở chỗ container thấy. Người gõ tự nêu -config thì cái sau thắng.
   case "$1 ${2:-}" in
     "archive status" | "archive verify" | "retention show" | "source health") set -- "$1" "$2" -config /etc/siem-go/siem.yaml "${@:3}" ;;
+    "smoke setup" | "smoke status") ;;
+    smoke\ *) set -- smoke -config /etc/siem-go/siem.yaml "${@:2}" ;;
     query\ *) set -- query -config /etc/siem-go/siem.yaml "${@:2}" ;;
   esac
   exec "$here/compose.sh" "$dir" --progress quiet run --rm siemctl "$@"

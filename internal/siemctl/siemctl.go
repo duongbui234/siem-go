@@ -11,7 +11,7 @@
 // sao lưu PostgreSQL, `backup status` nói bản gần nhất và WAL có ra khỏi máy đều không, `backup kit` in
 // phiếu khôi phục và kiểm nó, `siemctl restore verify` dựng lại cả hai kho ở chỗ tạm rồi so (mục 3.14 tới 3.16).
 // `siemctl issues` nói siem-go đang hỏng gì, từ bao giờ (LLD 06 mục 3.1). `siemctl smoke setup` tạo nguồn và token cho sự kiện thử,
-// `smoke status` nói bao nhiêu phần sự kiện thử được nhận và tìm thấy kịp (mục 3.3).
+// `smoke status` nói bao nhiêu phần sự kiện thử được nhận và tìm thấy kịp (mục 3.3), còn `siemctl smoke` không thôi thì đi thử cả đường từ cửa nhận tới tin báo (mục 3.10).
 // `siemctl notify` khai kênh gửi tin ra ngoài và xem hộp thư chờ (mục 3.7).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl, hay tệp cùng tên trong SIEM_SECRETS_DIR (config.WithSecretFiles).
@@ -77,6 +77,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl notify update <name> [-secret] [-enabled=false] [the flags of add, except -kind]
        siemctl notify test|retry|drop <name>
        siemctl notify list
+       siemctl smoke [-config path] [-wait <duration>]
        siemctl smoke setup
        siemctl smoke status
        siemctl query [-config path] -from <time> [-to <time>] '<query>'

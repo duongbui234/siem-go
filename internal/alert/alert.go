@@ -336,6 +336,19 @@ func (s *Store) Get(ctx context.Context, id string) (Alert, error) {
 	return a, nil
 }
 
+// OpenOf trả mã mọi cảnh báo chưa đóng của luật ruleID, cũ trước. Dùng cho luật thử, vốn có vài cảnh báo.
+func (s *Store) OpenOf(ctx context.Context, ruleID string) ([]string, error) {
+	rows, err := s.db.Query(ctx, "SELECT alert_id FROM siem.alerts WHERE rule_id = $1 AND status <> 'closed' ORDER BY created_at, alert_id", ruleID)
+	if err != nil {
+		return nil, fmt.Errorf("list open alerts of rule %s: %w", ruleID, err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list open alerts of rule %s: %w", ruleID, err)
+	}
+	return ids, nil
+}
+
 // Acknowledge đánh dấu đã có người nhận cảnh báo mã id và trả nó. Đã nhận rồi thì trả nó nguyên như
 // cũ; đã đóng là ErrClosed; không có là ErrNotFound.
 func (s *Store) Acknowledge(ctx context.Context, id string) (Alert, error) {

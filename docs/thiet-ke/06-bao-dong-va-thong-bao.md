@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (11), khi viết mã:** `siemctl smoke` có `-wait`; chặng cuối đòi mọi kênh đang bật gửi được, và chưa khai kênh nào là hỏng; luật thử đi kèm là `thu-duong-di` (mục 3.10, ticket 38).
+
 **Thay đổi 26/12/2026 (10), khi viết mã:** địa chỉ nhận nhịp là `SIEM_NOTIFY_HEARTBEAT_URL`, đi từ `secrets.env` như mọi bí mật, thay cho đường dẫn tới một tệp; chưa khai kênh nào thì nhịp vẫn đi (mục 3.9, ticket 37). Unit tạm dừng chưa viết: chờ thử trên máy thật.
 
 **Thay đổi 26/12/2026 (9), khi viết mã:** bị từ chối thẳng (4xx, SMTP 5xx) thì kênh đỏ ngay; kênh khác chỉ nhận thay những tin mà kênh đỏ đáng lẽ nhận; `channel-down` do việc nền `channel-check` báo; đích và bí mật của ba kênh HTTP (mục 3.7, ticket 32).
@@ -238,6 +240,15 @@ Unit `siem-go-heartbeat-pause.service` gọi lệnh tạm dừng của Healthche
 
 Bảy chặng, mỗi chặng một câu hỏi có hoặc không: cửa nhận trả 200; bản ghi ở `ingest.raw`; đã chuẩn hoá; đã vào kho; tìm thấy bằng `siemctl query`; luật thử đã kêu; thông báo thử đã ở outbox và được gửi. Hỏng ở đâu thì in chặng đó, lệnh nên xem tiếp, và thoát mã 1. Luật thử chỉ nhận nguồn `smoke`; lệnh tự đóng cảnh báo nó tạo ra.
 
+Khi viết mã:
+
+- **Luật thử là `content/rules/thu-duong-di.yaml`,** mức thấp nhất, chạy mỗi 30 giây, đi kèm mọi bản cài. Nó loại sự kiện thử của mục 3.3 bằng tên máy.
+- Mã sự kiện và mã cảnh báo tính trước khi gửi, nên không chặng nào nhầm với lần thử trước.
+- **Chặng 7 đòi mọi kênh đang bật gửi được:** kênh nhận mức thấp nhất thì phải gửi tin về chính cảnh báo thử, kênh chỉ nhận mức cao thì nhận một tin thử. Chưa khai kênh nào là hỏng.
+- Lệnh đóng mọi cảnh báo còn mở của luật thử, kể cả của lần trước dừng giữa chừng.
+- Cần mục `probe.*` như `jobs`, tài khoản quản trị PostgreSQL, tài khoản đọc ClickHouse và Kafka. `-wait` thay hạn của mọi chặng.
+- Đo trên lab: bốn chặng đầu 2 giây, tới cảnh báo 35 giây, tới khi mọi kênh gửi xong 40 giây.
+
 ### 3.11 Luật chạy trễ
 
 Mỗi phút, việc `rule-check` của gói `detect` đọc `siem.rule_state` và `siem.rule_gaps`, là hai bảng `detect` đã ghi từ giai đoạn 1:
@@ -448,6 +459,7 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | Lịch sử sự kiện thử qua lần khởi động lại | `TestProbe_RefusedSurvivesRestart` |
 | Sự kiện thử đi hết đường thật | `TestE2E_ProbeFindsItsOwnEvent` |
 | Chỉ có nhịp khi còn báo được cho người | `TestHeartbeat_StopsWhenBlind`, `TestHeartbeat_BodyIsEmpty_T11` |
+| Từng chặng của `siemctl smoke` hỏng được | `TestSmoke_EachStageCanFail` |
 | Đổi đích của kênh | `TestChannel_NewTargetNeedsSecret_Nano18` |
 | `siem_app` không xoá, không thêm kênh | `TestNotify_AppCannotHide` |
 | Chết giữa lúc gửi và lúc ghi | `TestOutbox_KillBetweenSendAndMark`, `TestOutbox_KillBeforeSend` |

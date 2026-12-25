@@ -17,7 +17,7 @@ func TestRuleValidate(t *testing.T) {
 		t.Fatalf("rule validate: %v", err)
 	}
 	// Mỗi luật một dòng "id, bản, chế độ" cách nhau bằng tab, dòng cuối là số luật.
-	if got, want := out.String(), "do-mat-khau\tv1\talert\nvalid rules: 1\n"; got != want {
+	if got, want := out.String(), "do-mat-khau\tv1\talert\nthu-duong-di\tv1\talert\nvalid rules: 2\n"; got != want {
 		t.Errorf("out = %q, muốn %q", got, want)
 	}
 }

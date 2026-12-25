@@ -242,6 +242,9 @@ services:
     environment:
       SIEM_SECRETS_DIR: /run/secrets
       SIEM_CLICKHOUSE_ADMIN_USER: siem_admin
+      # Cho `siemctl smoke`: gửi một dòng log vào chính cửa nhận này.
+      SIEM_PROBE_URL: https://127.0.0.1:${SINGLE_INGEST_PORT:-8445}/ingest
+      SIEM_PROBE_CA_FILE: /etc/siem-go/certs/ca.crt
     secrets:
       - {source: clickhouse_admin_password, target: SIEM_CLICKHOUSE_ADMIN_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
       - {source: postgres_admin_dsn, target: SIEM_POSTGRES_ADMIN_DSN, uid: "65532", gid: "65532", mode: 0400}
@@ -250,6 +253,7 @@ services:
       - {source: password_siem_app, target: SIEM_PASSWORD_SIEM_APP, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_archive_secret_key, target: SIEM_ARCHIVE_SECRET_KEY, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_install_key, target: SIEM_INSTALL_KEY, uid: "65532", gid: "65532", mode: 0400}
+      - {source: smoke_token, target: SIEM_PROBE_TOKEN, uid: "65532", gid: "65532", mode: 0400}
     volumes:
       - ${SINGLE_DIR:-/etc/siem-go}/siem.yaml:/etc/siem-go/siem.yaml:ro
       - ${SINGLE_DIR:-/etc/siem-go}/certs/ca.crt:/etc/siem-go/certs/ca.crt:ro # cho archive.ca_file, như ở siem-go

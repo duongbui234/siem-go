@@ -1,6 +1,6 @@
 # 38: `siemctl smoke`: bảy chặng
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** siemctl, monitor
 **Thiết kế:** mục 3.10 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
@@ -12,7 +12,12 @@
 
 **Kiểm nhanh:** `siemctl smoke`
 
-- [ ] `TestSmoke_EachStageCanFail`: phá từng chặng, lệnh chỉ đúng chặng đó và thoát mã 1
-- [ ] Luật thử chỉ nhận nguồn `smoke`; cảnh báo thử tự đóng
+- [x] `TestSmoke_EachStageCanFail`: phá từng chặng, lệnh chỉ đúng chặng đó và thoát mã 1
+- [x] Luật thử chỉ nhận nguồn `smoke`; cảnh báo thử tự đóng
 
 ## Comments
+
+**26/12/2026, Claude:** xong. Trên lab bảy chặng mất 40 giây, phần lớn là chờ luật chạy.
+
+- Chưa khai kênh nào thì chặng 7 hỏng, có chủ ý: bản cài hằng ngày sẽ dừng ở đó tới khi có kênh đầu tiên (ticket 31, 32).
+- Sáu chặng đầu đã chạy trên bản cài một máy dựng từ image (`make single-check`).

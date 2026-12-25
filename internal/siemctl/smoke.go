@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/source"
@@ -12,8 +13,11 @@ import (
 
 // `siemctl smoke`: sự kiện thử mà target jobs tự gửi (LLD 06 mục 3.3).
 
-// runSmoke chạy `siemctl smoke setup|status`; args là phần đứng sau "smoke". Cả hai dùng tài khoản quản trị PostgreSQL.
+// runSmoke chạy `siemctl smoke setup|status`, hay cả bài thử khi không có từ nào (smokeThrough); args là phần đứng sau "smoke". Mọi lệnh dùng tài khoản quản trị PostgreSQL.
 func runSmoke(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return smokeThrough(ctx, args, env, out, errOut)
+	}
 	if len(args) != 1 || args[0] != "setup" && args[0] != "status" {
 		return &UsageError{Err: errors.New(usage)}
 	}

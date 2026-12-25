@@ -320,6 +320,10 @@ done
 said=$("$dir/siemctl" smoke status 2>&1) && grep -q 'sự kiện thử từ' <<<"$said" && ok "siemctl smoke status đọc được số đo" || bad "smoke status" "$said"
 said=$("$dir/siemctl" source health 2>&1) && grep -q '^may-thu ' <<<"$said" && ok "siemctl source health đọc được cả hai kho" || bad "source health" "$said"
 
+# Sáu chặng đầu của siemctl smoke phải đạt; chặng thứ bảy hỏng, và nói vì sao, vì bản cài này chưa khai kênh nào.
+said=$("$dir/siemctl" smoke 2>&1) && bad "siemctl smoke" "đạt khi chưa có kênh nào" \
+  || { [ "$(grep -c ' đạt ' <<<"$said")" = 6 ] && grep -q '^7 .*chưa có kênh nào' <<<"$said" && ok "siemctl smoke đi được từ cửa nhận tới cảnh báo" || bad "siemctl smoke" "$said"; }
+
 # --- Kênh gửi ---------------------------------------------------------------------
 # Đích là loopback nên jobs phải từ chối nối, và từ chối vì đúng lý do đó: tức là nó đã mở được bí mật bằng khoá bản cài.
 said=$("$dir/siemctl" notify add thu -kind email -target nhan@vi-du.test -server 127.0.0.1:2525 <<<'mat-khau-thu' 2>&1) \
