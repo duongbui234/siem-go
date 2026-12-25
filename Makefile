@@ -73,10 +73,12 @@ lint-actions: ## actionlint và zizmor cho .github/workflows (T-10)
 vuln: ## govulncheck: phụ thuộc có lỗ hổng đã biết (F-09)
 	$(GOTOOL) govulncheck ./...
 
+# Lịch sử: mọi ref trừ refs/t3/*, nơi T3 Code giữ ảnh chụp cây làm việc của máy này. Ảnh đó không
+# bao giờ được push, và cây làm việc hiện tại đã quét ở bước trên.
 .PHONY: secrets
 secrets: ## gitleaks: cây làm việc và toàn bộ lịch sử git (T-11)
 	docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) dir /repo --config /repo/.gitleaks.toml --redact --no-banner
-	docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) git /repo --config /repo/.gitleaks.toml --redact --no-banner
+	docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) git /repo --config /repo/.gitleaks.toml --redact --no-banner --log-opts="--full-history --exclude=refs/t3/* --all"
 
 .PHONY: docs-check
 docs-check: ## Mọi sơ đồ Mermaid dựng được; bảng target và gói khớp mã (F-10)
