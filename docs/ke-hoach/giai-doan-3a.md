@@ -491,7 +491,7 @@ ADR-0036 mục 5 đã theo thứ tự này. Còn một điều nó để lại c
 | c | `/rules`, `/rules/{id}`, `/exceptions` | Sửa, thử, đổi chế độ, phiên bản, sức khoẻ, ngoại lệ sắp hết hạn |
 | c | `/sources` | Tạo nguồn, token hiện một lần, mẫu cấu hình; nhãn **danh tính yếu**; "gửi không có mã lô" |
 | c | `/health` | Kiểu cài; sự cố đang mở của 2.6; hàng đợi, đối soát, khoảng hở, đĩa, hạn chứng chỉ, bản sao kiểm toán |
-| c | `/admin` | Người, vai trò, khoá API, kênh thông báo của 2.8, kiểm toán |
+| c | `/admin` | Người, vai trò, khoá API, kênh thông báo của 2.8 (thêm Teams, dời từ G2-7), kiểm toán |
 
 - Câu **"vì sao có cảnh báo này"** (ý 9 của báo cáo AiSOC) lấy trường `reason` của 1.7, ghép từ khuôn và số liệu, không dùng AI. Web thêm ba thứ: ngưỡng của đúng phiên bản luật lúc đó, "đã nhập thêm N lần trong thời gian nguội", và liên kết mở đúng câu truy vấn với đúng khoảng giờ.
 - `/health` ở kiểu `single` hiện "bản cài này không chịu được mất máy" (ADR-0030). Trang chỉ đọc PostgreSQL, nên độ đầy hàng đợi (2.2) và dự báo đĩa (2.6) phải có số mới nhất trong `job_state.detail`.

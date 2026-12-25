@@ -67,7 +67,7 @@ Năm topic và số partition theo [ADR-0021](../adr/0021-kafka-la-diem-ben.md):
 
 `ingest.raw` không có khoá, kể cả với syslog; `events.norm` giữ đúng số partition của bản ghi vào.
 
-Bản ghi của topic `alert` có header `kind`: `signal` hoặc `rule_health`. `retention.ms` của hai topic chính đang là 7 ngày; G2-2 hỏi có bỏ không.
+Bản ghi của topic `alert` có header `kind`: `signal` hoặc `rule_health`. `retention.ms` của hai topic chính đang là 7 ngày; khối 2.2 bỏ hạn này ([ADR-0042](../adr/0042-kafka-khong-xoa-theo-gio.md)).
 
 ### 3.4 Kho sự kiện
 

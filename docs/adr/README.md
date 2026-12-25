@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 25/12/2026 (2):** thêm ADR-0042, 0043 (Đề xuất) từ vòng 1 của lần grill giai đoạn 2.
+
 **Thay đổi 25/12/2026:** ADR-0041 chuyển sang Chấp nhận (ddevtk).
 
 **Thay đổi 24/12/2026 (3):** thêm ADR-0041 (Đề xuất), tìm ra khi viết LLD 04.
@@ -90,6 +92,8 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0039](0039-and-lan-or-phai-co-ngoac.md) | `AND` viết rõ đứng cạnh `OR` thì phải có ngoặc | Chấp nhận (ddevtk, 24/12/2026) | INV-08; bổ sung 0017 |
 | [0040](0040-mot-dong-log-duoc-giu-the-nao.md) | Một dòng log giữ nguyên như đã nhận, tối đa 256 KiB; parser quyết định có bóc vỏ JSON hay không | Chấp nhận (ddevtk, 24/12/2026) | INV-04, 10; TD-26; bổ sung 0021, 0029 |
 | [0041](0041-luat-lam-sap-jobs.md) | Luật làm sập `jobs`: lần đầu chạy lại ngay, từ lần hai mới lùi; luật bị nghi chạy một mình | Chấp nhận (ddevtk, 25/12/2026) | T-16; bổ sung 0027, 0034 |
+| [0042](0042-kafka-khong-xoa-theo-gio.md) | Kafka chỉ xoá log theo dung lượng; mất số đo hàng đợi thì tính theo mức xấu nhất | Đề xuất | INV-01, 10; bổ sung 0021 |
+| [0043](0043-doi-soat-dem-lai-phan-da-kiem.md) | Mỗi lượt đối soát đếm lại cả phần đã kiểm, tới 6 ngày gần nhất | Đề xuất | INV-12; bổ sung 0024, 0026 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 

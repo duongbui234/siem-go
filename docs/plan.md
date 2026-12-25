@@ -8,7 +8,7 @@
 
 Đích là một SIEM cài xong là dùng được, thiết kế để chạy trên ba máy và mất một máy vẫn không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Mọi thứ tới bản 1.0 làm và thử trên một máy của ddevtk. Claude viết mã, ddevtk đọc, chạy thử và duyệt. Mỗi ticket có mã kèm một bài học Go.
 
-**Đang ở:** [giai đoạn 1](ke-hoach/giai-doan-1.md) xong ngày 25/12/2026: đủ 31 ticket, chín bài thoát đạt ([kết quả](../.scratch/giai-doan-1/spec.md#kết-quả-thoát)); đã gắn tag `v0.1.0`. Việc tiếp theo là grill [giai đoạn 2](ke-hoach/giai-doan-2.md). [Giai đoạn 0](ke-hoach/giai-doan-0.md) xong ngày 24/12/2026: đủ 24 ticket, bảy bài thoát đạt ([kết quả](../.scratch/giai-doan-0/spec.md#kết-quả-thoát)). 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
+**Đang ở:** [giai đoạn 1](ke-hoach/giai-doan-1.md) xong ngày 25/12/2026: đủ 31 ticket, chín bài thoát đạt ([kết quả](../.scratch/giai-doan-1/spec.md#kết-quả-thoát)); đã gắn tag `v0.1.0`. [Giai đoạn 2](ke-hoach/giai-doan-2.md) đang grill: vòng 1 chốt cùng ngày. [Giai đoạn 0](ke-hoach/giai-doan-0.md) xong ngày 24/12/2026: đủ 24 ticket, bảy bài thoát đạt ([kết quả](../.scratch/giai-doan-0/spec.md#kết-quả-thoát)). 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
 
 ## 1. Đích
 
@@ -169,7 +169,7 @@ Việc còn mở của từng giai đoạn nằm ở mục 8 và mục 9 của t
 
 | Việc | Cần trước |
 |---|---|
-| Một chỗ lưu **ngoài** máy này cho bản sao lưu: ổ rời, máy khác, hay kho đối tượng thuê (G2-1) | Giai đoạn 2 |
-| Dọn đĩa: máy còn khoảng 31 GB trống, đã dùng 92%. Bài tìm trên 86 triệu sự kiện và lab đủ bản sao cần nhiều hơn (G3A-10) | Giai đoạn 3 |
+| Mở tài khoản kho đối tượng thuê, dự kiến Backblaze B2 (G2-1); tài khoản Healthchecks.io (G2-9); một bot Telegram và mật khẩu ứng dụng của hộp thư (G2-7) | Giai đoạn 2 |
+| Giữ đĩa trống: còn 98 GB ngày 25/12/2026. Bài tìm trên 86 triệu sự kiện và lab đủ bản sao cần nhiều hơn (G3A-10) | Giai đoạn 3 |
 | Một máy Windows để lấy sự kiện thật (G3B-3) | Giai đoạn 3B |
 | Một người chưa từng cài (G5-10), một người ngoài dùng hai tuần (G6-1), một người xem bảo mật (G6-2) | Giai đoạn 5, 6 |

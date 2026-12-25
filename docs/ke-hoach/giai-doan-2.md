@@ -1,15 +1,15 @@
 # Giai đoạn 2: Khôi phục, đo, biết mình mù
 
-**Trạng thái:** Nháp để grill (23/12/2026). Chưa có mã.
+**Trạng thái:** Vòng 1 của lần grill chốt ngày 25/12/2026 (ddevtk); vòng 2 đang chờ. Cùng ngày đã soát lại theo mã giai đoạn 1 và [đo trước](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md). Chưa có mã.
 
-**Cần xong trước:** giai đoạn 0 và 1, một chỗ lưu ngoài máy (câu G2-1). **ADR:** [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md). **Tag khi xong:** `v0.2.0`.
+**Cần xong trước:** giai đoạn 0 và 1, một chỗ lưu ngoài máy (câu G2-1). **ADR:** [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md), [0043](../adr/0043-doi-soat-dem-lai-phan-da-kiem.md). **Tag khi xong:** `v0.2.0`.
 
 Một SIEM im lặng có hai nghĩa: không có tấn công, hoặc nó đã hỏng. Giai đoạn này làm cho hai nghĩa đó phân biệt được.
 
 ## 1. Xong thì bạn làm được gì
 
 - Hỏi "có mất gì không" và nhận một con số. Thiếu thì siem-go tự lấy lại từ Kafka.
-- Nhận email hay tin Slack khi có cảnh báo, khi một nguồn ngừng gửi, khi đĩa sắp đầy, khi một việc nền không chạy.
+- Nhận email hay tin Telegram khi có cảnh báo, khi một nguồn ngừng gửi, khi đĩa sắp đầy, khi một việc nền không chạy.
 - Hỏng cả ổ đĩa thì dựng lại được từ bản lưu ở chỗ khác. Mỗi tuần máy tự khôi phục thử và ghi lại kết quả.
 - Tắt hẳn siem-go thì một thứ **bên ngoài** báo cho bạn.
 
@@ -36,9 +36,11 @@ $ siemctl restore verify --last
 
 | Có trong mã | Còn thiếu |
 |---|---|
-| `internal/platform/kafkax/lag.go`: số bản ghi tồn đọng theo nhóm, `event-sink` và `alertcase` có gọi | `normalizer` không gọi. Không đo byte, không ai dừng khi hàng đợi đầy |
+| `internal/platform/kafkax/lag.go`: số bản ghi tồn đọng theo nhóm, chỉ `event-sink` gọi | `normalizer` không gọi. Không đo byte, không ai dừng khi hàng đợi đầy |
 | `internal/platform/kafkax/kafkax.go`: đọc theo nhóm, tự chốt offset | Không có cách đọc lại một dải offset cho trước |
-| `internal/sink`: khai báo dải trước khi ghi, thử lại mãi khi lỗi tạm, chia đôi để tìm dòng hỏng, đẩy vào topic lỗi | Không ai kiểm lại kho sau khi ghi. Giai đoạn 0 thêm cột vị trí và token có số lần đọc bù |
+| `internal/sink`: khai báo dải trước khi ghi, thử lại mãi khi lỗi tạm, chia đôi để tìm dòng hỏng, đẩy vào topic lỗi | Không ai kiểm lại kho sau khi ghi. Cột vị trí, chỉ mục `idx_offset` và số lần đọc bù trong token đã có từ giai đoạn 0 |
+| `internal/detect/state.go`, `scheduler.go`: quyền chạy, gia hạn, thế hệ, luật nghi | Gắn chặt với luật; việc nền khác chưa dùng được |
+| `kafkax.Topics`: `retention.ms` 7 ngày, `flush.messages=1` cho kiểu `single` | Bỏ hạn giờ ở hai topic chính (ADR-0042) |
 | Số đo `siem_ingest_*`, `siem_normalize_*`, `siem_sink_*`, `siem_dlq_records_total` ở cổng 9464 | `deploy/lab/prometheus.yml` chỉ thu số của chính Prometheus; Grafana chưa có bảng nào; chưa có báo động nào |
 | `siem_normalize_parse_errors_total{parser,kind}` | Không biết **nguồn** nào gửi log hỏng |
 | Lab: Kafka ×3, ClickHouse, PostgreSQL, Prometheus, Grafana, Jaeger | Không có kho đối tượng, không sao lưu, không lưu nhật ký PostgreSQL; chưa mã nào gửi gì tới Jaeger; chưa có Compose cho kiểu `single` |
@@ -52,6 +54,7 @@ Outbox, email, webhook, Parquet, khôi phục: chưa có dòng mã nào.
 **Không làm:**
 
 - Trang web cho sức khoẻ, nguồn và kênh gửi: 3A.6. Giai đoạn này chỉ có `siemctl`.
+- Gửi Teams: 3A.6 (G2-7).
 - Báo khi định dạng log của một nguồn đổi: 3B.1. Ở đây chỉ đếm log hỏng.
 - `siemctl doctor`, cài bằng một lệnh: 3B.10.
 - Tầng lạnh trên S3, giữ log theo yêu cầu 24 tháng, chặn xoá phần chưa xuất: 4.5. PostgreSQL ba bản: 4.4.
@@ -66,15 +69,15 @@ Lô `b-7` của nguồn `bastion`: 100 dòng, vào kho lúc 10:02, ở partition
 10:15:00  jobs, việc "reconcile", giữ quyền chạy, thế hệ 4
   event-sink đã chốt tới                       → 18.450.000
   mốc đã kiểm (verified_to)                    → 18.420.000   khối bị xoá nằm TRƯỚC mốc
-  đếm lại từ mốc lùi 1 giờ                     → [18.380.000, 18.450.000) = 70.000 offset
-  kho có                                       → 69.900       thiếu 100
-  hỏi khoảng nào thiếu, không lọc theo giờ     → [18.390.000, 18.390.100)
+  đếm lại từ offset đầu Kafka còn giữ          → [14.100.000, 18.450.000) = 4.350.000 offset
+  kho có                                       → 4.349.900    thiếu 100
+  hỏi khoảng nào thiếu                         → [18.390.000, 18.390.100)
   tìm trong events.norm.dlq                    → không có     nhánh "thiếu có lý do" KHÔNG chạy
   Kafka còn giữ dải đó không                   → còn          nhánh "mất hẳn" KHÔNG chạy
   PostgreSQL: số lần đọc bù 0 → 1, commit      → trước khi ghi kho
   đọc riêng dải đó từ Kafka, ngoài mọi nhóm    → 100 bản ghi
   INSERT, token có số lần đọc bù 1             → 100 dòng, event_id như cũ, ingest_time 10:15:02
-  đếm lại                                      → 70.000; verified_to = 18.450.000
+  đếm lại                                      → 4.350.000; verified_to = 18.450.000
 
 10:16:00  luật "do-mat-khau" thấy dòng có ingest_time mới
   tính lại cửa sổ 10:00–10:05                  → vẫn 31 lần, cùng alert_id
@@ -100,7 +103,7 @@ Không có thông báo nào trong cả câu chuyện: thiếu và bù xong trong
 |---|---|---|---|
 | 2.1 | Đối soát offset, đọc bù; tách `lease`, thêm `job_state` | 0.3, 0.4, 1.8 | 4 |
 | 2.2 | Đo hàng đợi, dừng ghi ở 90%, dự báo | 0.5, 1.3 | 3 |
-| 2.10 | Kiểu một máy, cắt điện bằng máy ảo | 0.5, 1.10, 2.1 | 2 |
+| 2.10 | Kiểu một máy, bản cài hằng ngày, cắt điện bằng máy ảo | 0.5, 1.10, 2.1 | 3 |
 | 2.3 | Xuất Parquet ra ngoài máy, hạn giữ log | 2.1, G2-1, G2-12 | 4 |
 | 2.4 | Sao lưu PostgreSQL liên tục | 2.3 (chỗ lưu) | 2 |
 | 2.5 | Khôi phục tự động mỗi tuần | 2.3, 2.4, 2.10 | 2 |
@@ -109,11 +112,11 @@ Không có thông báo nào trong cả câu chuyện: thiếu và bù xong trong
 | 2.7 | Nguồn im lặng, đếm log hỏng | 2.6, 2.8 | 2 |
 | 2.9 | Chuông canh ngoài | 2.8 | 1 |
 
-Cộng 29 ticket. Báo động nhắc ở 2.1 tới 2.5 được nối vào đường gửi khi 2.8 và 2.6 xong; trước đó chúng chỉ hiện trong `siemctl … status`.
+Cộng 30 ticket. Báo động nhắc ở 2.1 tới 2.5 được nối vào đường gửi khi 2.8 và 2.6 xong; trước đó chúng chỉ hiện trong `siemctl … status`.
 
 ### 2.1 Đối soát offset và đọc bù
 
-- **Việc:** mỗi 5 phút so offset đã chốt với offset có trong kho, thiếu thì đọc lại đúng dải đó từ Kafka và ghi bù. Bộ đối soát sai thì tệ hơn không có, nên test phải cố tình làm mất dòng.
+- **Việc:** mỗi 5 phút đếm lại mọi offset Kafka còn giữ, tới 6 ngày gần nhất, và so với kho; thiếu thì đọc lại đúng dải đó từ Kafka và ghi bù ([ADR-0043](../adr/0043-doi-soat-dem-lai-phan-da-kiem.md)). Trả luôn TD-32 (khi tách `lease`) và TD-35 (`kafkax` có tên riêng cho `kgo.Record`). Bộ đối soát sai thì tệ hơn không có, nên test phải cố tình làm mất dòng.
 - **Chỗ chạm:** mới `internal/reconcile`, `internal/lease` (tách từ `detect`), `kafkax/range.go`; sửa `storage`, `siemctl`, `app`.
 - **Hợp đồng:**
 
@@ -137,11 +140,12 @@ CREATE TABLE siem.reconcile_state (
 
 ```go
 // ReadRange đọc đúng [from, to) của một partition bằng client riêng, không vào nhóm nào.
-func ReadRange(ctx context.Context, cfg Config, topic string, partition int32, from, to int64) iter.Seq2[*kgo.Record, error]
+func ReadRange(ctx context.Context, cfg Config, topic string, partition int32, from, to int64) iter.Seq2[*Record, error]
 
 // Replica là một bản sao của kho. Giai đoạn này app đưa vào một; 4.2 đưa vào hai.
 type Replica interface {
-    CountOffsets(ctx context.Context, r Range, since time.Time) (uint64, error)
+    // CountOffsets đếm offset khác nhau của mọi partition trong một câu, bằng groupBitmap.
+    CountOffsets(ctx context.Context, topicID [16]byte, ranges map[int32]Range) (map[int32]uint64, error)
     MissingOffsets(ctx context.Context, r Range) ([]Range, error)
 }
 ```
@@ -151,8 +155,8 @@ type Replica interface {
 Bốn điều phải đúng từ đầu:
 
 - **Client riêng.** Nhóm đọc chỉ có một mốc, đọc lại bằng nhóm `event-sink` là kéo lùi mốc của nó. `franz-go` cho đọc thẳng bằng [`ConsumePartitions`](https://pkg.go.dev/github.com/twmb/franz-go@v1.22.4/pkg/kgo#ConsumePartitions), và ghi rõ nó không dùng chung với nhóm.
-- **Đếm rẻ trước, đếm chắc sau.** Lần đầu lọc `ingest_time` từ giờ Kafka của offset đầu dải trừ 5 phút. Chỉ khi thiếu mới đếm lại không lọc. Không bao giờ đọc bù dựa trên phép đếm có lọc.
-- **Đếm lại phần đã kiểm.** Chỉ kiểm phần mới như ADR-0024 viết thì ví dụ ở mục 4 không bao giờ bị phát hiện. Xem câu G2-3.
+- **Một phép đếm.** Chỉ lọc theo `offset`, có `idx_offset` đỡ, không lọc theo giờ. Đo được: nhanh ngang lọc theo giờ, và không có kết quả "có lẽ thiếu" nào phải đếm lại.
+- **Hết hạn không phải là mất.** Kho được xoá dòng quá hạn trong lúc Kafka còn giữ bản ghi. Vì vậy phần đếm lại dừng ở 6 ngày, và lúc đọc bù thì bản ghi quá `expires_at` là "thiếu có lý do".
 - **Topic lỗi.** Chỉ đọc `events.norm.dlq` khi đang thấy thiếu, từ giờ của dải trở đi. So cả `topic_id` (0.3 đã cho vào bản ghi lỗi).
 
 - **Khi hỏng:**
@@ -166,8 +170,8 @@ Bốn điều phải đúng từ đầu:
 | Nhóm `event-sink` chưa chốt offset nào | Chờ, không coi là thiếu |
 | Topic bị tạo lại | `topic_id` mới là dòng mới, bắt đầu từ offset đầu tiên Kafka còn giữ; dòng cũ thôi được canh |
 
-- **Test:** `TestReconcile_DropPart_INV12` (F-13): xoá tay một khối, cả trước và sau mốc. `TestReconcile_KillEveryStep_INV12`. `TestReconcile_DLQIsReason`: 5 dòng trong topic lỗi, không đọc bù. `TestReconcile_KafkaAlreadyDeleted_INV06`. `TestReconcile_StaleOwner_INV14`. `TestReconcile_RefillTriggersRule_INV07`. `TestReconcile_BlindCounter`: kho giả luôn trả "đủ" thì `BlindCounter` phải đỏ, để biết bộ test không tự lừa mình.
-- **Bài học Go:** `errgroup` và semaphore để đếm 12 partition mà chỉ bốn câu chạy cùng lúc. Giống `Promise.all` có giới hạn, thêm việc một câu lỗi thì huỷ các câu còn lại. `iter.Seq2`.
+- **Test:** `TestReconcile_DropPart_INV12` (F-13): xoá tay một khối, cả trước và sau mốc. `TestReconcile_ExpiredIsNotMissing`: lớp 7 ngày, Kafka giữ 20 ngày, không đọc bù mãi. `TestReconcile_KillEveryStep_INV12`. `TestReconcile_DLQIsReason`: 5 dòng trong topic lỗi, không đọc bù. `TestReconcile_KafkaAlreadyDeleted_INV06`. `TestReconcile_StaleOwner_INV14`. `TestReconcile_RefillTriggersRule_INV07`. `TestReconcile_BlindCounter`: kho giả luôn trả "đủ" thì `BlindCounter` phải đỏ, để biết bộ test không tự lừa mình.
+- **Bài học Go:** `errgroup` có giới hạn để đọc bù vài partition cùng lúc. Giống `Promise.all` có giới hạn, thêm việc một nhánh lỗi thì huỷ các nhánh còn lại. `iter.Seq2`; `type Record = kgo.Record` là một tên khác, không phải kiểu mới.
 - **Xong khi:** `go test -run INV12 ./internal/reconcile/...` xanh trên ClickHouse và Kafka thật.
 
 ### 2.2 Hàng đợi: đo, báo, dừng ở 90%, dự báo
@@ -185,20 +189,21 @@ chưa đọc = 600 − 540                                   → 60 MB
 một giờ trước là 41%, tăng 15 điểm mỗi giờ             → chạm 90% sau 2 giờ 16 phút
 ```
 
-- Con số của topic là của partition đầy nhất. Tổng byte đã ghi cộng dồn từ mức tăng cỡ giữa hai lần hỏi [`DescribeLogDirs`](https://github.com/apache/kafka/blob/4.4/clients/src/main/resources/common/message/DescribeLogDirsResponse.json).
-- **Mới khởi động, chưa có mẫu tới offset đã chốt:** chia đều cỡ đang có theo số bản ghi, và dừng sớm ở 70%. Chia đều mà vẫn đợi tới 90% thì sai: bản ghi mới to hơn bản ghi cũ quá 2 lần là phần chưa đọc đã vượt `retention.bytes`, và [Kafka được phép xoá một đoạn khi phần còn lại vẫn đủ mức đó](https://github.com/apache/kafka/blob/4.4/storage/src/main/java/org/apache/kafka/storage/internals/log/UnifiedLog.java). **Cái mất:** khởi động lại đúng lúc hàng đợi đang dồn thì dừng sớm hơn 20 điểm.
+- Con số của topic là của partition đầy nhất. Tổng byte đã ghi cộng dồn từ mức tăng cỡ giữa hai lần hỏi [`DescribeLogDirs`](https://github.com/apache/kafka/blob/4.3.2/clients/src/main/resources/common/message/DescribeLogDirsResponse.json).
+- **Mới khởi động, chưa có mẫu tới offset đã chốt:** chia đều cỡ đang có theo số bản ghi, và dừng sớm ở 70%. Chia đều mà vẫn đợi tới 90% thì sai: bản ghi mới to hơn bản ghi cũ quá 2 lần là phần chưa đọc đã vượt `retention.bytes`, và [Kafka được phép xoá một đoạn khi phần còn lại vẫn đủ mức đó](https://github.com/apache/kafka/blob/4.3.2/storage/src/main/java/org/apache/kafka/storage/internals/log/UnifiedLog.java). **Cái mất:** khởi động lại đúng lúc hàng đợi đang dồn thì dừng sớm hơn 20 điểm.
 - Số đo: `siem_queue_fill_ratio{topic}`, `siem_queue_stop_in_seconds{topic}` (không có giá trị khi hàng đợi đang giảm), `siem_queue_stopped{topic}`, `siem_queue_held_hours{topic}` (tuổi của bản ghi cũ nhất còn giữ). Trang sức khoẻ đặt số giờ thật này cạnh 72 giờ đã tính từ tải khai lúc cài; topic đã từng đầy mà số giờ thật thấp hơn thì tải hoặc độ dài log đã vượt mức khai (G0-13).
 - `ingest` trả 503 kèm `Retry-After: 30`; syslog TLS thì ngừng đọc socket. `ingest` chỉ hỏi Kafka, giữ INV-15.
 - Cùng câu trả lời đó có `UsableBytes`, chỗ còn trống của ổ đĩa. Dưới 5 GB thì `ingest` cũng dừng nhận, vì trên một máy cả ba kho dữ liệu chung ổ (câu G2-4).
 
-- **Khi hỏng:** hỏi Kafka lỗi thì giữ số cũ và báo tuổi của nó; quá 5 phút mà vẫn ghi được thì tiếp tục ghi và mở sự cố, vì tự dừng do mất số đo là tự làm hỏng việc nhận log. Nhóm chưa có offset thì coi mọi thứ là chưa đọc. `matcher` chậm không làm ai dừng.
-- **Test:** `TestFill_NewRecordsTenTimesBigger_INV01`, có và không có mẫu: offset đầu của Kafka không bao giờ vượt offset đã chốt; `TestQueue_StopsBothWriters_INV01`: `retention.bytes` 64 MB, tắt ClickHouse, `normalizer` dừng rồi `ingest` 503; `TestQueue_ResumeBelow80`; `TestQueue_StopsOnLowDisk_INV10`; `TestFill_ForecastText`: đang giảm thì không in số giờ.
+- **Khi hỏng:** hỏi Kafka lỗi thì ghi tiếp theo ước tính xấu nhất: mức đo cuối cộng byte đã ghi từ đó, coi như không ai đọc; ước tính chạm 90% thì dừng ([ADR-0042](../adr/0042-kafka-khong-xoa-theo-gio.md)). Quá 5 phút thì mở sự cố. Vừa khởi động mà chưa đo được lần nào thì chưa nhận. Nhóm chưa có offset thì coi mọi thứ là chưa đọc. `matcher` chậm không làm ai dừng.
+- **Test:** `TestFill_NewRecordsTenTimesBigger_INV01`, có và không có mẫu: offset đầu của Kafka không bao giờ vượt offset đã chốt; `TestQueue_StopsBothWriters_INV01`: `retention.bytes` 64 MB, tắt ClickHouse, `normalizer` dừng rồi `ingest` 503; `TestQueue_ResumeBelow80`; `TestFill_BlindEstimateStops_INV01`; `TestFill_BlindShortOutage`; `TestTopics_NoTimeRetention_INV01`; `TestQueue_StopsOnLowDisk_INV10`; `TestFill_ForecastText`: đang giảm thì không in số giờ.
 - **Bài học Go:** `time.Ticker` và việc tick bị bỏ khi người nhận chậm; Prometheus collector tự viết: Prometheus gọi hàm của mình lúc nó hỏi, thay vì mình đẩy số vào.
 - **Xong khi:** bài `StopsBothWriters` xanh, và `curl :9464/metrics` có đủ ba số trên.
 
 ### 2.10 Thử mất điện, kiểu một máy
 
 - **Việc:** tạo `deploy/single/compose.yaml` (một Kafka với `flush.messages=1`, một ClickHouse, một PostgreSQL, siem-go `-target=all`), rồi chạy nó trong một máy ảo và cắt nguồn khi đang ghi. `kill -9` không bắt được lỗi quên fsync, vì hệ điều hành vẫn ghi nốt phần đang nằm trong bộ nhớ.
+- **Bản cài hằng ngày (G2-15):** cùng tệp Compose đó chạy trên laptop này bằng một unit systemd, cạnh lab nên phải tránh cổng của lab và của `make run`. Vector đọc journald gửi vào nguồn `laptop`; `loggen` gửi 1 EPS vào nguồn `gia-lap`. Đây là lần đầu siem-go nhận log từ Vector thật.
 - **Chỗ chạm:** mới `deploy/single/`, `test/powercut/`. 3B.10 dùng lại tệp Compose này.
 - **Hợp đồng:** `make powercut ROUNDS=20 SEED=7`. `loggen` chạy **ngoài** máy ảo, ghi sổ mọi lô đã nhận 200. Giết tiến trình QEMU ở thời điểm lấy từ hạt giống, bật lại, chờ đối soát, so sổ với kho.
 
@@ -206,7 +211,7 @@ một giờ trước là 41%, tăng 15 điểm mỗi giờ             → chạ
 
 **Máy ảo không bắt được gì:** QEMU mặc định báo ghi xong khi dữ liệu [vào bộ nhớ của máy chủ](https://www.qemu.org/docs/master/system/invocation.html), và bộ nhớ đó còn nguyên khi chỉ QEMU bị giết. Vậy bài này bắt được phần mềm quên fsync, không bắt được hệ tệp quên lệnh đẩy của ổ, cũng không thử được ổ nói dối. Cấm `cache=unsafe` và `-snapshot`, vì hai kiểu đó bỏ qua cả fsync.
 
-- **Khi hỏng:** [phần giải thích `old_parts_lifetime` của ClickHouse](https://github.com/ClickHouse/ClickHouse/blob/26.8/src/Storages/MergeTree/MergeTreeSettings.cpp) nói khối mới không được fsync và có thể mất khi mất điện. Giai đoạn 0 đã bật fsync cho mỗi lần ghi ([ADR-0037](../adr/0037-mot-engine-va-fsync.md)), nên chỗ còn ngờ là mảnh vừa **gộp**. Kafka vẫn giữ, và lượt đối soát sau khi bật lại đếm lùi 1 giờ dữ liệu nên bù được.
+- **Khi hỏng:** [phần giải thích `old_parts_lifetime` của ClickHouse](https://github.com/ClickHouse/ClickHouse/blob/26.8/src/Storages/MergeTree/MergeTreeSettings.cpp) nói khối mới không được fsync và có thể mất khi mất điện. Giai đoạn 0 đã bật fsync cho mỗi lần ghi ([ADR-0037](../adr/0037-mot-engine-va-fsync.md)), kể cả cho mảnh vừa gộp (`min_rows_to_fsync_after_merge = 1`); bài này kiểm xem các cấu hình đó có đủ không. Còn sót chỗ nào thì Kafka vẫn giữ, và lượt đối soát sau khi bật lại bù được.
 - **Test:** `TestPowerCut_SingleNode_INV01`: 20 lần cắt, 0 mất, mỗi cảnh báo đúng một lần. **Phép đối chứng:** cùng bài với `flush.messages` bỏ trống phải mất dữ liệu ở ít nhất một vòng; không mất thì bài thử chưa đủ sức và chưa được tính.
 - **Bài học Go:** `os/exec` với nhóm tiến trình, `context` có hạn cho từng vòng, sổ ghi có `Sync`.
 - **Xong khi:** hai lượt trên có kết quả đúng như mong đợi, số ghi vào spec.
@@ -292,8 +297,8 @@ pgBackRest phải tự xoá bản quá hạn nên khoá của nó có quyền xo
 ```sql
 CREATE TABLE siem.notify_channels (
     id uuid PRIMARY KEY, name text NOT NULL UNIQUE,
-    kind text NOT NULL CHECK (kind IN ('email', 'webhook', 'slack', 'teams')),
-    target text NOT NULL,                     -- địa chỉ thư, hoặc tên máy đích; không chứa bí mật
+    kind text NOT NULL CHECK (kind IN ('email', 'webhook', 'slack', 'telegram')),
+    target text NOT NULL,                     -- địa chỉ thư, tên máy đích, hoặc mã cuộc trò chuyện Telegram; không chứa bí mật
     secret_sealed bytea,                      -- câu G2-14
     min_severity smallint NOT NULL DEFAULT 3, enabled boolean NOT NULL DEFAULT true,
     last_ok_at timestamptz, last_error text
@@ -313,19 +318,20 @@ CREATE TABLE siem.outbox (
 - `siemctl notify add | test | list | retry | drop`. `test` gửi thật một tin.
 - **Không tự bỏ.** Lùi dần 10 giây tới 15 phút, thử mãi tới khi được hoặc người gõ `drop`. Hỏng 3 lần liền thì kênh đỏ và mở sự cố, báo qua kênh **khác**. Trên 20 tin chờ trong một kênh thì gom thành một tin: tổng số và 20 mã đầu.
 - **Email:** `net/smtp`, bắt buộc TLS. Gói này [đã đóng băng](https://pkg.go.dev/net/smtp) nhưng đủ dùng; `SendMail` của nó không có hạn thời gian, nên tự nối bằng `net.Dialer` có hạn. `Message-ID` lấy từ mã gửi.
-- **Slack:** thân JSON có `text`; [địa chỉ webhook tự nó là bí mật](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks). **Teams:** dùng webhook của ứng dụng Workflows với Adaptive Card, vì [kiểu connector cũ đã ngừng](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/connectors-using).
+- **Slack:** thân JSON có `text`; [địa chỉ webhook tự nó là bí mật](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks). Chỉ thử với máy chủ giả.
+- **Telegram:** gọi [`sendMessage`](https://core.telegram.org/bots/api#sendmessage) của Bot API, gửi chữ thuần, không đặt `parse_mode`, tắt xem trước liên kết. Token của bot nằm ngay trong URL, nên URL là bí mật như của Slack. Bị trả 429 thì chờ đúng `retry_after`. Từ laptop này gọi thẳng được (25/12/2026); đổi nhà mạng mà bị chặn thì kênh đỏ và báo qua email, vì 2.8 không dùng proxy.
 - **Webhook chung:** JSON có phiên bản, đầu mục `Siem-Go-Delivery` và chữ ký HMAC-SHA256.
 - **Chặn mạng nội bộ (T-37):** kiểm địa chỉ IP trong [`net.Dialer.Control`](https://pkg.go.dev/net#Dialer), chạy sau khi phân giải tên và trước khi nối, nên đổi DNS giữa chừng cũng không lọt. Chặn loopback, mạng riêng, link-local, 100.64.0.0/10, 0.0.0.0/8, multicast, và các dải đó viết dưới dạng IPv6. Không theo chuyển hướng, không dùng proxy từ biến môi trường. Ngoại lệ chỉ khai trong tệp cấu hình máy: `egress.allow: [192.168.1.20/32]`.
 
 - **Khi hỏng:** chết giữa lúc gửi và lúc đánh dấu thì gửi lại, cùng mã. PostgreSQL chết thì không gửi; chuông canh lo phần này. Mã 4xx vẫn thử lại nhưng kênh đỏ ngay.
-- **Test:** `TestOutbox_KillBetweenSendAndMark`: hai tin cùng mã, không bao giờ không tin nào. `TestOutbox_SameTxAsAlert_INV05`. `TestEgress_BlocksInternal_T37`: bảng 20 địa chỉ, cả tên miền đổi IP sau lần hỏi đầu, cả chuyển hướng về `169.254.169.254`. `TestNotify_EvilStrings_T04`: xuống dòng trong tiêu đề thư, `<!channel>` của Slack, liên kết giả trong thẻ Teams. **Ca nano số 18:** `TestChannel_NewTargetNeedsSecret_Nano18`. `TestNotify_ErrorsHideURL_T11`: lỗi HTTP của Go in cả URL, mà URL của Slack là bí mật.
+- **Test:** `TestOutbox_KillBetweenSendAndMark`: hai tin cùng mã, không bao giờ không tin nào. `TestOutbox_SameTxAsAlert_INV05`. `TestEgress_BlocksInternal_T37`: bảng 20 địa chỉ, cả tên miền đổi IP sau lần hỏi đầu, cả chuyển hướng về `169.254.169.254`. `TestNotify_EvilStrings_T04`: xuống dòng trong tiêu đề thư, `<!channel>` của Slack, cú pháp Markdown và HTML trong tin Telegram. **Ca nano số 18:** `TestChannel_NewTargetNeedsSecret_Nano18`. `TestNotify_ErrorsHideURL_T11`: lỗi HTTP của Go in cả URL, mà URL của Slack và Telegram là bí mật.
 - **Bài học Go:** giao dịch và outbox; `net/smtp`; HTTP client có thử lại: đọc hết rồi đóng thân trả lời, lùi dần có ngẫu nhiên, khác `axios-retry` ở chỗ phải tự quyết lỗi nào thử lại.
 - **Xong khi:** `siemctl notify test mail` ra một thư thật, và bảng `_T37` xanh.
 
 ### 2.6 Sự kiện thử, báo động, dự báo, `smoke`
 
 - **Việc:** cứ 10 giây gửi một sự kiện thật qua cửa thật rồi đi tìm nó trong kho. Từ đó tính NFR-03, NFR-19 và báo động theo **tốc độ tiêu ngân sách lỗi**: đích 99,9% thì ngân sách là 0,1% yêu cầu được phép hỏng. Báo động ít mà đúng.
-- **Chỗ chạm:** mới `internal/monitor`, `deploy/lab/grafana/dashboards/`; sửa `app`, `siemctl`, `deploy/lab/prometheus.yml`. Bỏ Jaeger khỏi `deploy/lab/compose.yaml`, `grafana/datasources.yaml`, `scripts/lab-check.sh` nếu chốt G2-11 theo đề nghị.
+- **Chỗ chạm:** mới `internal/monitor`, `deploy/lab/grafana/dashboards/`; sửa `app`, `siemctl`, `deploy/lab/prometheus.yml`. Bỏ Jaeger khỏi `deploy/lab/compose.yaml`, `grafana/datasources.yaml`, `scripts/lab-check.sh`, và bảng cổng ở `docs/plan.md` mục 7 (G2-11).
 - **Hợp đồng:** tên nguồn dành riêng thứ ba: `smoke`. `siemctl smoke setup` tạo nguồn và tệp token.
 
 ```sql
@@ -350,6 +356,8 @@ Mở sự cố và ghi outbox trong một giao dịch, nên một sự cố đú
 | Đĩa | Dự báo đầy trong 7 ngày, hoặc còn dưới 15 GB | INV-10 |
 | Xuất, sao lưu, hạn giữ log lệch, kênh gửi hỏng, nguồn im lặng | Như 2.3, 2.4, 2.8, 2.7 | |
 
+**Máy tắt không phải là sự cố.** Mọi điều kiện kiểu "quá lâu chưa…" trừ đi khoảng siem-go không chạy; vòng báo động ghi giờ chạy cuối vào PostgreSQL nên biết mình đã nghỉ bao lâu. Trừ ra chứ không đếm lại từ 0: đếm lại thì một `jobs` cứ 5 phút sập một lần sẽ không bao giờ báo gì. Không có quy tắc này thì sáng nào cũng có thư "mọi nguồn im 8 giờ".
+
 Hai con số nhìn về phía trước. Thiếu mẫu thì in "chưa đo", không in 0:
 
 ```text
@@ -361,7 +369,7 @@ nếu mỗi ngày 0,3 GB (kho 6 GB): đủ hạn 27 GB, còn lớn thêm 21 GB <
 `siemctl smoke` (ý 5 của [báo cáo AiSOC](../nghien-cuu/2026-12-23-aisoc-tai-lieu.md)) đi bảy chặng ở mục 1. Chặng nào hỏng thì in chặng đó, cách xem tiếp, và thoát mã 1. Nó dùng một luật thử đi kèm, chỉ nhận nguồn `smoke`, và tự đóng cảnh báo nó tạo ra.
 
 - **Khi hỏng:** `jobs` chết thì không ai tính báo động; chuông canh (2.9) là lưới cho đúng trường hợp này. Dưới 30 mẫu hoặc dưới 5 lần hỏng thì không tính tốc độ. Máy tắt thì không có mẫu, nên số NFR-19 tự đo **không** gồm lúc máy tắt; bảng số liệu ghi rõ điều đó.
-- **Test:** `TestBurnRate_OneMinuteOutage` với đồng hồ giả: 6 lần hỏng liền thì mở, một lần lẻ thì không. `TestJobs_NeverRan_Nano7`. `TestAge_ClickHouseDown_Nano8`. `TestDiskForecast` ba hàng. `TestSmoke_EachStageCanFail`: phá từng chặng, lệnh chỉ đúng chặng đó. **Ý 6 của AiSOC, bắt đồ chết:** `TestAlarms_EveryOneCanFire` (mỗi báo động có một ca làm nó kêu); `TestDashboards_MetricsExist` (tên số đo trong Grafana và Prometheus phải có trong mã); `TestConfig_EveryKeyIsRead`.
+- **Test:** `TestAlarms_MachineOff8Hours`: tắt 8 giờ rồi bật, không sự cố nào mở; `TestAlarms_CrashLoopStillFires`: `jobs` sập mỗi 5 phút, nguồn im vẫn bị báo. `TestBurnRate_OneMinuteOutage` với đồng hồ giả: 6 lần hỏng liền thì mở, một lần lẻ thì không. `TestJobs_NeverRan_Nano7`. `TestAge_ClickHouseDown_Nano8`. `TestDiskForecast` ba hàng. `TestSmoke_EachStageCanFail`: phá từng chặng, lệnh chỉ đúng chặng đó. **Ý 6 của AiSOC, bắt đồ chết:** `TestAlarms_EveryOneCanFire` (mỗi báo động có một ca làm nó kêu); `TestDashboards_MetricsExist` (tên số đo trong Grafana và Prometheus phải có trong mã); `TestConfig_EveryKeyIsRead`.
 - **Bài học Go:** `testing/synctest` cho sáu giờ chạy trong một mili giây; vòng đệm cố định; `go/ast` để đọc chính mã của mình trong test.
 - **Xong khi:** `siemctl smoke` đạt đủ bảy chặng, và mỗi báo động trong bảng đã kêu thật một lần trong lab.
 
@@ -378,7 +386,7 @@ bastion   3 s        41 s                 8 phút    0/86.400
 may-in    2 giờ      19 giờ               8 phút    3/12 (25%, không đọc được giờ)   gợi ý: đặt ngưỡng 38 giờ
 ```
 
-**Kho trễ không phải nguồn im.** Lần cuối so với giờ mà kho đã đủ tới (giờ Kafka của bản ghi chưa đọc cũ nhất), không so với bây giờ. Nếu không, ClickHouse chết 8 phút là mọi nguồn cùng bị báo im.
+**Kho trễ không phải nguồn im.** Lần cuối so với giờ mà kho đã đủ tới (giờ Kafka của bản ghi chưa đọc cũ nhất), không so với bây giờ. Nếu không, ClickHouse chết 8 phút là mọi nguồn cùng bị báo im. Khoảng siem-go không chạy cũng được trừ ra (2.6).
 
 - **Khi hỏng:** ClickHouse chết thì ngừng xét, không mở không đóng. Từ 4 nguồn im trong cùng một lượt thì gom một tin. Nguồn chưa gửi lần nào, hoặc đã thu hồi hết token, thì không canh.
 - **Test:** `TestSilence_OneNotice_NFR27`: tắt nguồn, đúng một tin trong 10 phút, bật lại tự đóng. `TestSilence_StoreDownIsNotSilence`. `TestSilence_RestartKeepsState`: khởi động lại `jobs` không gửi tin lần hai. `TestParseErrors_LabelsAreBounded_T17`.
@@ -388,10 +396,11 @@ may-in    2 giờ      19 giờ               8 phút    3/12 (25%, không đọ
 ### 2.9 Chuông canh ngoài
 
 - **Việc:** `jobs` gửi một nhịp mỗi 60 giây ra **ngoài** máy. Hết nhịp thì bên đó báo. Nó phải sống khi siem-go chết hẳn.
-- **Chỗ chạm:** `notify`, cấu hình `notify.heartbeat_url_file`.
-- **Hợp đồng:** `POST` thân **rỗng**; bên ngoài chỉ biết địa chỉ IP và "còn sống". Chỉ gửi khi PostgreSQL ghi được, vòng báo động vừa chạy trong 2 phút, và không phải mọi kênh gửi đều kẹt quá 15 phút. Vậy chuông kêu cả khi siem-go sống mà không báo được cho ai. Nơi nhận ở câu G2-9.
-- **Khi hỏng:** mất mạng Internet cũng làm chuông kêu. Tắt máy có chủ ý cũng kêu, mỗi lần một thư.
-- **Test:** `TestHeartbeat_StopsWhenBlind`: mọi kênh kẹt thì ngừng nhịp. `TestHeartbeat_BodyIsEmpty_T11`. Bài thật: tắt máy, bấm giờ.
+- **Chỗ chạm:** `notify`, `siemctl`, cấu hình `notify.heartbeat_url_file`; một unit systemd trong `deploy/single/`.
+- **Hợp đồng:** `POST` thân **rỗng**; bên ngoài chỉ biết địa chỉ IP và "còn sống". Chỉ gửi khi PostgreSQL ghi được, vòng báo động vừa chạy trong 2 phút, và không phải mọi kênh gửi đều kẹt quá 15 phút. Vậy chuông kêu cả khi siem-go sống mà không báo được cho ai. Nơi nhận là Healthchecks.io (G2-9).
+- **Tắt máy êm:** unit systemd gọi [lệnh tạm dừng](https://healthchecks.io/docs/api/) lúc hệ điều hành tắt hoặc ngủ; nhịp đầu tiên sau khi bật [tự mở lại](https://healthchecks.io/docs/configuring_checks/). Chỉ gắn vào việc tắt **máy**: `docker compose down` hay siem-go sập vẫn làm chuông kêu. Khoá API đọc-ghi nằm trên máy chỉ có hiệu lực trong dự án của chuông này; kẻ chiếm máy tạm dừng được chuông, nhưng cũng giả nhịp được, nên không mất thêm gì.
+- **Khi hỏng:** mất mạng Internet cũng làm chuông kêu. Mất mạng đúng lúc tắt máy thì không tạm dừng được, và có một thư thừa.
+- **Test:** `TestHeartbeat_StopsWhenBlind`: mọi kênh kẹt thì ngừng nhịp. Bài thật: tắt laptop êm thì không có thư, bật lại thì chuông tự chạy tiếp. `TestHeartbeat_BodyIsEmpty_T11`. Bài thật: tắt máy, bấm giờ.
 - **Bài học Go:** `http.Client` có hạn; vì sao `http.DefaultClient` không có hạn là bẫy.
 - **Xong khi:** `docker compose down` thì có thư trong 5 phút.
 
@@ -400,16 +409,16 @@ may-in    2 giờ      19 giờ               8 phút    3/12 (25%, không đọ
 | Trần | Giá trị | Chạm thì sao | Số từ đâu |
 |---|---|---|---|
 | Hàng đợi | 90% `retention.bytes` ở partition đầy nhất | Người ghi dừng tới dưới 80% | ADR-0021; 70% lúc chưa đủ mẫu là tính |
-| Đĩa trống | Dưới 15 GB báo động, dưới 5 GB dừng nhận | 503 (câu G2-4) | Đoán: đủ cho gộp khối của ClickHouse và một lượt 2.5 |
-| Một lượt đối soát | 1 triệu offset mỗi partition | Phần còn lại sang lượt sau, chạy ngay | Đoán, chờ đo |
+| Đĩa trống | Dưới 15 GB báo động, dưới 5 GB dừng nhận | 503 (G2-4) | Đoán: đủ cho gộp khối của ClickHouse và một lượt 2.5 |
+| Một lượt đối soát | 300 triệu offset, 6 ngày gần nhất | Kiểm phần mới nhất trước, phần còn lại quay vòng | 259 triệu đo được 5 giây (ADR-0043) |
 | Quét topic lỗi mỗi lượt | 100.000 bản ghi | Giữ mốc, báo động | Đoán |
-| Hạn chót đọc bù | 72 giờ, hoặc tới khi Kafka xoá | Tính là mất hẳn, báo động | ADR-0024 |
+| Hạn chót đọc bù | Tới khi Kafka xoá bản ghi | Tính là mất hẳn, báo động | ADR-0042, 0043 |
 | Một tệp Parquet | 500.000 offset, cỡ 80 MB | Cắt thành tệp kế | Tính từ 162 byte mỗi sự kiện của giai đoạn 4 |
 | Số tệp | 12 partition × 48 lượt = 576 mỗi ngày | Không chặn; bản cài ít log có nhiều tệp nhỏ | Tính |
 | Mất tối đa khi hỏng cả máy | 30 phút xuất + 5 phút đối soát + thời gian gửi | Trên 1 giờ là vi phạm NFR-23 | Tính, đo ở 2.5 |
-| Khôi phục thử | 3 GB Parquet, cần 8 GB đĩa trống | Lấy mẫu; thiếu đĩa thì "không chạy" | Đoán theo 30 GB đang trống |
-| Tin chờ trong một kênh | 20 | Gom thành một tin | [Teams cho 100 yêu cầu mỗi giờ](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/connectors-using) |
-| Thân một tin | 20 KB | Cắt, có dòng "đã cắt" | Teams nhận tối đa 28 KB |
+| Khôi phục thử | 3 GB Parquet, cần 8 GB đĩa trống | Lấy mẫu; thiếu đĩa thì "không chạy" | Đoán |
+| Tin chờ trong một kênh | 20 | Gom thành một tin | Đoán; Telegram [khuyên không quá một tin mỗi giây](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this) cho một cuộc trò chuyện |
+| Thân một tin | 20 KB; Telegram 4.000 ký tự | Cắt, có dòng "đã cắt" | [`sendMessage` nhận tối đa 4.096 ký tự](https://core.telegram.org/bots/api#sendmessage) |
 | Máy ảo cắt điện | 6 GB RAM, 10 GB đĩa | Không chạy cùng lab đủ bản sao | Đoán, chờ đo |
 
 ## 7. Bài thử để thoát giai đoạn
@@ -418,9 +427,9 @@ may-in    2 giờ      19 giờ               8 phút    3/12 (25%, không đọ
 |---|---|---|---|---|
 | 1 | Xoá tay một khối trong kho | `DROP PART` trên bản cài đang nhận log, khối ghi trong vòng 1 giờ | 15 phút sau tự có lại, số thiếu về 0 | INV-12, F-13 |
 | 2 | ClickHouse chết tới khi hàng đợi 90% | `retention.bytes` nhỏ, `loggen` chạy liên tục | `normalizer` dừng, `ingest` trả 503; không đoạn chưa đọc nào bị xoá ở cả hai topic; bật lại thì về 0 | INV-01, INV-10 |
-| 3 | Khôi phục tự động | Timer hằng tuần, không ai đụng vào | Đạt bốn tuần liền, mỗi lần có thời gian và phần mất | F-18, NFR-23 |
+| 3 | Khôi phục tự động | Timer hằng tuần trên bản cài hằng ngày, không ai đụng vào; máy tắt đúng giờ thì chạy bù lúc bật | Đạt bốn tuần liền, mỗi lần có thời gian và phần mất | F-18, NFR-23 |
 | 4 | Tắt một nguồn rồi bật lại | Dừng `loggen` của một nguồn | Đúng một thông báo trong 10 phút; bật lại tự đóng | NFR-27 |
-| 5 | Tắt hẳn siem-go | `docker compose down` | Chuông canh báo trong 5 phút | INV-06 |
+| 5 | Tắt hẳn siem-go | `docker compose down`; rồi riêng một lần tắt laptop êm | Lần đầu: chuông canh báo trong 5 phút. Lần sau: không có thư, bật lại thì chuông tự chạy tiếp | INV-06 |
 | 6 | Cắt điện kiểu một máy khi đang ghi | `make powercut ROUNDS=20` | 0 mất; phép đối chứng phải mất | INV-01 |
 | 7 | Mọi báo động đều kêu được | Phá từng thứ trong lab | Mỗi dòng của bảng ở 2.6 có một thư thật | INV-06 |
 | 8 | Xoá bằng khoá của `jobs` | `aws s3api delete-object` với khoá đó | Bị từ chối | T-34 |
@@ -431,19 +440,19 @@ Kết quả ghi vào spec, kể cả lần thất bại.
 
 | # | Câu hỏi | Cách thử | Kết quả nào thì đổi thiết kế |
 |---|---|---|---|
-| 1 | Đếm offset của một giờ tốn bao nhiêu? Bảng xếp theo giờ và loại sự kiện, không theo offset | 86 triệu dòng, `uniqExact(offset)` có lọc và không lọc, `EXPLAIN indexes = 1` | Trên 2 giây mỗi partition: thêm projection theo (topic_id, partition, offset) |
+| 1 | Đếm lại mọi offset tốn bao nhiêu trên `siem.events` thật? Bảng 9 cột: [259 triệu offset trong 5 giây](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md#2-đếm-offset) | Đủ cột, đang có người ghi, kho giữ 90 ngày | Trên 30 giây ở 1.000 EPS: hạ trần mỗi lượt, hoặc thêm projection theo (topic_id, partition, offset) |
 | 2 | Không có `flush.messages=1` thì cắt điện có mất thật không? | 20 vòng của 2.10 | Không mất vòng nào: tăng tải và cắt sớm hơn, tới khi phép đối chứng đỏ |
-| 3 | Khối ClickHouse ghi hơn 1 giờ trước lúc cắt điện có mất được không? | Cắt điện, đếm lại đủ 72 giờ | Có: `fsync_after_insert` đã bật từ giai đoạn 0, nên lỗ nằm ở lúc gộp; bật thêm fsync cho mảnh gộp và đo cái giá |
+| 3 | Khối ClickHouse ghi hơn 1 giờ trước lúc cắt điện có mất được không? | Cắt điện, đếm lại đủ 72 giờ | Có: fsync đã bật cả lúc ghi lẫn lúc gộp từ giai đoạn 0, nên phải tìm chỗ sót trước khi đi tiếp |
 | 4 | `flush.messages=1` trên ổ này thêm bao nhiêu độ trễ? | 100 EPS và 1.000 EPS, p99 | Trên 200 ms: tăng thời gian gom của producer |
 | 5 | Câu Parquet bị giết giữa chừng với `wait_end_of_query=1` có trả lỗi không? | `KILL QUERY` lúc đang trả | Trả 200 với tệp cụt: đếm dòng của tệp trước khi ghi bản kê |
 | 6 | Khoá chống xoá của SeaweedFS có thật không? [Tài liệu nói có](https://github.com/seaweedfs/seaweedfs/wiki/S3-Object-Lock-and-Retention), phải bật lúc tạo bucket | Ghi, xoá, ghi đè bằng khoá của `jobs` | Không: lab chỉ thử được phần băm, bài số 8 chạy trên chỗ lưu thật |
-| 7 | Chỗ lưu ở G2-1 cấp được khoá "ghi, đọc, không xoá" không? Với Backblaze, [tài liệu có governance và compliance](https://www.backblaze.com/docs/cloud-storage-object-lock); quyền của khoá thì chưa kiểm | Tạo bucket thật, thử bốn lệnh | Không: chọn nhà khác |
+| 7 | Trên Backblaze, khoá ghi, đọc, liệt kê mà không có `deleteFiles` làm được gì? [Tài liệu tự mâu thuẫn](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md#3-chỗ-lưu-ngoài-backblaze-b2) | Tạo bucket thật có khoá chống xoá; ghi, ghi đè, xoá không nêu phiên bản, xoá đúng phiên bản | Bản gốc không tải lại được sau bất kỳ lệnh nào: chọn nhà khác |
 | 8 | pgBackRest gửi tới SeaweedFS, và tới bucket có khoá chống xoá, được không? Nó cần TLS; [tài liệu của chính nó](https://github.com/pgbackrest/pgbackrest/blob/main/doc/xml/user-guide.xml) dựng thử với SeaweedFS | Sao lưu và khôi phục trong lab với CA tự ký | Không: thử thẳng với chỗ lưu thật |
 
 Rủi ro khác:
 
 - **pgBackRest phụ thuộc ít người.** Dự án [từng bị tác giả ngừng tháng 4/2026 rồi chạy lại nhờ tài trợ](https://blog.vonng.com/en/pg/pgbackrest-resume/); [bản mới nhất ra ngày 21/12/2026](https://pgbackrest.org/release.html). Ngừng lần nữa thì thay bằng `pg_basebackup` và `pg_receivewal` có sẵn của PostgreSQL; bản sao lưu cũ vẫn đọc được bằng binary cũ.
-- **Đĩa.** Phân vùng đang đầy 92%, còn trống 30 GB. Vì vậy mọi ngưỡng đĩa tính bằng GB, không bằng phần trăm.
+- **Đĩa.** Còn trống 98 GB (25/12/2026), dùng chung với dự án khác. Vì vậy mọi ngưỡng đĩa tính bằng GB, không bằng phần trăm.
 - **Sự kiện thử nằm trong kho thật.** Nó dùng tên nguồn riêng để dashboard ở 3B.8 lọc ra được.
 - **Hỏng ổ vẫn là mất phần chưa xuất**, tối đa khoảng 35–45 phút. Kiểu một máy không có cách nào khác.
 
@@ -451,116 +460,84 @@ Rủi ro khác:
 
 Câu nào ghi "khác ADR" mà được chọn thì gom vào một ADR mới trước khi viết LLD.
 
-### Vòng 1
+### Vòng 1: đã chốt (ddevtk, 25/12/2026)
 
-**G2-1. Bản lưu ngoài máy đặt ở đâu?** SeaweedFS chạy trên chính máy này không tính: hỏng ổ là mất cả hai. Cỡ ước tính ở 10 EPS: khoảng 0,14 GB mỗi ngày, 53 GB cho 12 tháng.
+| Câu | Chốt | Đã loại | Cái mất |
+|---|---|---|---|
+| **G2-1.** Bản lưu ngoài máy | Kho đối tượng thuê, dự kiến Backblaze B2; mã chỉ dùng phần S3 chung | Máy khác trong nhà: cháy, trộm là mất cả hai. Ổ USB: root trên máy xoá được | Phụ thuộc một nhà cung cấp; log nằm ở nhà người khác (G2-12) |
+| **G2-2.** Kafka xoá theo giờ | Bỏ giới hạn giờ ở hai topic chính, chỉ còn dung lượng: [ADR-0042](../adr/0042-kafka-khong-xoa-theo-gio.md) | 7 ngày, 30 ngày: vẫn là lời hứa có điều kiện | Ít tải thì log gốc nằm trong Kafka vài tuần thay vì 3 ngày |
+| **G2-3.** Đếm lại phần đã kiểm | Mỗi lượt đếm lại hết, tới 6 ngày gần nhất: [ADR-0043](../adr/0043-doi-soat-dem-lai-phan-da-kiem.md). Đề nghị cũ (1 giờ cộng lát quay vòng) bị đảo vì [đo thấy rẻ](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md#2-đếm-offset) | Chỉ phần mới: khối mất sau khi kiểm thì không ai biết | Khoảng 5 giây của 8 luồng mỗi 5 phút ở 1.000 EPS |
+| **G2-4.** Đĩa gần đầy | Báo khi còn 15 GB, còn 5 GB thì trả 503 | Tự xoá ngày cũ nhất: kẻ phun rác đẩy được bằng chứng ra khỏi kho. Chỉ báo: đầy ổ là cả ba kho cùng hỏng | Dự án khác trên máy làm đầy đĩa thì siem-go cũng ngừng nhận |
+| **G2-5.** Ai tính báo động | `jobs`, gửi qua cùng outbox; kèm một tệp luật Prometheus mẫu | Bắt buộc Prometheus và Alertmanager: thêm hai dịch vụ, vẫn cần chuông canh | `jobs` chết thì chỉ còn chuông canh; thêm điều kiện phải sửa mã |
+| **G2-6.** Nguồn im lặng | Mặc định 8 phút, chỉnh từng nguồn, có gợi ý. **Đồng hồ của mọi báo động chỉ chạy khi siem-go chạy** | Tự học ngưỡng: khó giải thích. Bắt khai lúc tạo: hỏi lúc chưa biết trả lời | Vài thư thừa với nguồn thưa; bật máy xong phải chờ đủ ngưỡng |
+| **G2-7.** Kênh thử thật | Email qua hộp thư sẵn có, và **Telegram**. Slack vẫn làm nhưng chỉ thử với máy chủ giả; Teams dời sang 3A.6 | Chỉ email: kênh hỏng thì không có kênh khác để báo | Tài liệu ghi Slack là "chưa thử với dịch vụ thật"; giai đoạn này không có Teams |
+| **G2-8.** Thông báo chứa gì | Tên luật, mức, thực thể, số sự kiện, giờ, nguồn, mã. Không bao giờ có dòng log gốc | Chỉ mức và mã: thư nào cũng giống nhau, không ai đọc | IP và tên tài khoản nằm trên máy chủ của bên thứ ba |
+| **G2-9.** Chuông canh | Healthchecks.io, nhịp 60 giây, trễ 3 phút; hệ điều hành tắt êm thì tự tạm dừng, nhịp đầu tiên sau khi bật tự mở lại | Không tạm dừng: đêm nào cũng có một thư, rồi thư thật cũng bị bỏ qua. Tự dựng trong nhà: mất điện là mất cả hai | Tắt êm rồi quên bật thì không ai nhắc; bên đó biết IP và giờ bật tắt |
+| **G2-10.** Bốn tuần khôi phục có chặn giai đoạn 3 | Không. Làm 3A ngay; tag `v0.2.0` và câu "khôi phục được" chờ đủ bốn tuần | Chặn: bốn tuần ngồi không. Bốn ngày liền: không thử được thứ hỏng theo thời gian | 3A đổi lược đồ có thể làm hỏng một lượt, và hỏng là đếm lại từ đầu |
+| **G2-11.** Jaeger trong lab | Bỏ | Giữ và gửi trace: một khối việc riêng chưa ai cần | Lúc đo tải ở 5.3 chỉ có `pprof` và số đo |
+| **G2-15** (mới). Bản cài hằng ngày ở đâu | Chính laptop này, chấp nhận tắt đêm; nhận journald thật qua Vector, cộng `loggen` 1 EPS | Máy luôn bật: trái điều chốt ngày 23/12 là làm trên một máy. Chỉ lab: không có gì để khôi phục thật | Số liệu sẵn sàng chỉ tính lúc máy bật; log thật, kể cả lệnh `sudo`, ra ngoài khi chưa có phần che bí mật (T-39) |
+| **G2-16** (mới). Không đo được hàng đợi | Ghi tiếp theo ước tính xấu nhất, chạm 90% thì dừng: [ADR-0042](../adr/0042-kafka-khong-xoa-theo-gio.md) | Ghi tiếp không giới hạn: mất log đã nhận 200 mà không biết. Dừng ngay: hỏi lỗi một lần là 503 | Mất số đo rất lâu thì ngừng nhận dù hàng đợi có thể đang trống |
 
-- **A.** Kho đối tượng thuê (S3 của bên thứ ba). Được: xa nhà, tự chạy, có khoá chống xoá; 53 GB ở [Backblaze giá 6,95 USD mỗi TB mỗi tháng](https://www.backblaze.com/cloud-storage/pricing) là dưới 0,5 USD mỗi tháng. Mất: cần thẻ thanh toán và Internet; log nằm ở nhà người khác, nên phải mã hoá (G2-12).
-- **B.** Máy khác trong nhà chạy SeaweedFS. Được: không gửi gì ra ngoài. Mất: máy đó phải luôn bật; cháy, trộm hay sét là mất cả hai.
-- **C.** Ổ USB cắm thường xuyên. Được: rẻ nhất, không cần mạng. Mất: cùng nguồn điện, cùng quyền root, nên mã độc tống tiền xoá được; T-34 không giữ được.
+Vì sao có G2-15: kế hoạch cũ ngầm coi máy luôn bật, trong khi [máy này là laptop, tắt gần như mỗi đêm](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md#1-tóm-tắt).
 
-➡️ **Đề nghị: A**, vì chỉ A chịu được mất cả địa điểm (NFR-23) và chỉ A có khoá chống xoá mà root trên máy này không gỡ được. **Cái mất:** phụ thuộc một nhà cung cấp và khoảng nửa đô mỗi tháng. Mã chỉ dùng S3 chung nên đổi nhà là đổi cấu hình.
+### Vòng 2: đang hỏi
 
-**G2-2. Kafka có được xoá theo giờ không?** Khác ADR-0021, cần ADR mới. ADR đặt 72 giờ theo dung lượng và `retention.ms` 7 ngày. Ví dụ: thiết kế 8 EPS mà log thật 1 EPS, bạn đi vắng và ClickHouse chết 8 ngày. Hàng đợi mới đầy 33%, không ai dừng ghi, nhưng sang ngày thứ 8 Kafka xoá ngày đầu tiên dù chưa ai đọc. [Mã Kafka xoá theo giờ không nhìn nhóm đọc](https://github.com/apache/kafka/blob/4.4/storage/src/main/java/org/apache/kafka/storage/internals/log/UnifiedLog.java).
+**G2-12. Mã hoá trước khi rời máy, và ai giữ khoá?** Khác ADR-0026 bước 2 ("ClickHouse ghi thẳng ra S3"), cần ADR mới.
 
-- **A.** Tắt giới hạn giờ (`retention.ms=-1`) cho `ingest.raw` và `events.norm`, chỉ giới hạn theo dung lượng. Được: câu "không bao giờ xoá phần chưa vào kho" đúng ở mọi tải. Mất: bản cài ít log thì dòng gốc nằm trong Kafka lâu hơn, ví dụ trên là 24 ngày thay vì 3; bí mật lỡ có trong log cũng nằm lâu như vậy (T-39).
-- **B.** Giữ 7 ngày, dựa vào báo động "bản ghi quá già". Được: không đổi ADR. Mất: đi vắng quá 7 ngày là mất log đã nhận 200.
-- **C.** 30 ngày. Được: trung gian. Mất: vẫn là một lời hứa có điều kiện, chỉ xa hơn.
-
-➡️ **Đề nghị: A**, vì "200 nghĩa là đã bền, không có ngoại lệ". **Cái mất:** log gốc nằm trong Kafka lâu hơn 72 giờ khi ít tải.
-
-**G2-3. Đối soát có đếm lại phần đã kiểm không?** Khác ADR-0024, cần ADR mới. ADR chỉ kiểm phần mới sau `verified_to`. Khối bị xoá sau khi đã kiểm, như ở mục 4, sẽ không bao giờ được phát hiện, và bài thử thoát số 1 chỉ đạt khi may.
-
-- **A.** Mỗi lượt đếm lại 1 giờ dữ liệu gần nhất, cộng một lát 15 phút của 72 giờ trước, quay vòng. Được: mất trong 1 giờ gần nhất thì 5 phút sau biết; mất ở chỗ cũ hơn thì trong một ngày; che luôn phần ClickHouse chưa fsync khi mất điện. Mất: đọc thêm mỗi 5 phút, cỡ 5 triệu offset ở 1.000 EPS.
-- **B.** Đúng chữ ADR: chỉ phần mới. Được: rẻ nhất. Mất: hai trường hợp vừa nêu.
-- **C.** Mỗi lượt đếm lại cả 72 giờ. Được: 5 phút là biết ở mọi chỗ. Mất: ở 1.000 EPS là 259 triệu offset mỗi 5 phút.
-
-➡️ **Đề nghị: A**, vì nó che đúng chỗ hay mất nhất với giá thấp. **Cái mất:** khối cũ hơn 1 giờ bị xoá thì có thể một ngày sau mới có lại. ADR mới ghi kèm hai chỗ nhỏ: chỉ có một bản sao thì bù ngay, không chờ 10 phút cho "nhân bản"; tên tệp Parquet thêm 8 ký tự của `topic_id`.
-
-**G2-4. Đĩa gần đầy thì làm gì?** Kafka, ClickHouse, PostgreSQL chung một ổ, và đầy ổ thì cả ba cùng hỏng. ADR-0021 chỉ nói về hàng đợi.
-
-- **A.** Báo sớm (dự báo 7 ngày, còn 15 GB), còn 5 GB thì ngừng nhận, trả 503. Được: không xoá gì, người gửi có đệm giữ hộ. Mất: nguồn không có đệm thì mất log từ lúc đó.
-- **B.** Tự xoá ngày cũ nhất **đã xuất** để lấy chỗ. Được: vẫn nhận log. Mất: log rời kho sớm hơn hạn bạn đã khai; một nguồn phun rác đẩy được bằng chứng cũ ra khỏi kho.
-- **C.** Chỉ báo. Được: đơn giản. Mất: đầy ổ là PostgreSQL và Kafka tự dừng, khôi phục khó hơn nhiều.
-
-➡️ **Đề nghị: A**, vì kẻ tấn công không được phép dùng lượng log để xoá dấu vết. **Cái mất:** đi vắng mà đĩa đầy thì siem-go ngừng nhận.
-
-**G2-5. Ai tính báo động?**
-
-- **A.** `jobs` tự tính khoảng mười điều kiện ở 2.6, gửi qua cùng outbox. Prometheus và Grafana là tuỳ chọn, để xem biểu đồ. Được: kiểu một máy không cần thêm dịch vụ; chung một chỗ khai kênh gửi. Mất: `jobs` chết là không còn báo động, chỉ còn chuông canh; muốn thêm điều kiện phải sửa mã.
-- **B.** Prometheus và Alertmanager bắt buộc. Được: công cụ chuẩn, viết thêm báo động không cần mã, sống khi `jobs` chết. Mất: thêm hai dịch vụ và một chỗ khai kênh gửi thứ hai; bộ chặn mạng nội bộ của 2.8 không che được Alertmanager.
-
-➡️ **Đề nghị: A**, vì B vẫn cần chuông canh, và người cài một máy sẽ không dựng thêm hai dịch vụ. Kèm một tệp luật Prometheus mẫu cho ai đã có sẵn. **Cái mất:** không tự viết thêm báo động được trước khi có luật trên số đo.
-
-**G2-6. Bao lâu thì gọi là nguồn im lặng?** Tường lửa im 5 phút là có chuyện; máy in im cả đêm là bình thường.
-
-- **A.** Mặc định 8 phút cho mọi nguồn, chỉnh từng nguồn, có gợi ý từ 7 ngày qua. Được: không khai gì vẫn được canh. Mất: nguồn thưa sẽ báo nhầm cho tới khi chỉnh.
-- **B.** Tự học: gấp đôi khoảng im dài nhất 7 ngày qua. Được: ít báo nhầm. Mất: nguồn từng chết 2 ngày thì ngưỡng thành 4 ngày; con số khó giải thích.
-- **C.** Bắt khai khi tạo nguồn. Được: không có mặc định sai. Mất: thêm một câu hỏi lúc người ta chưa biết trả lời.
-
-➡️ **Đề nghị: A**, vì báo nhầm thì nhìn thấy và sửa một lần, còn không báo thì không ai biết. **Cái mất:** vài thư thừa trong tuần đầu với nguồn thưa.
-
-**G2-7. Kênh nào dùng thật trong giai đoạn này?** Mã làm cả bốn loại; câu này là bài thử nào chạy với dịch vụ thật.
-
-- **A.** Email thật qua hộp thư sẵn có, Slack thật bằng một không gian miễn phí, Teams chỉ thử định dạng với máy chủ giả. Được: hai kênh đã chứng minh. Mất: cần tạo mật khẩu ứng dụng cho hộp thư ([Google không khuyến khích](https://support.google.com/mail/answer/185833) nhưng còn cho dùng).
-- **B.** Chỉ email. Được: ít việc nhất. Mất: một kênh hỏng là không có kênh khác để báo rằng nó hỏng.
-- **C.** Cả ba. Được: câu "gửi được Teams" có bằng chứng. Mất: cần một tài khoản Microsoft 365 của tổ chức.
-
-➡️ **Đề nghị: A**, vì quy tắc "kênh đỏ thì báo qua kênh khác" cần ít nhất hai kênh. **Cái mất:** tài liệu phải ghi Teams là "chưa thử với dịch vụ thật".
-
-**G2-8. Thông báo chứa bao nhiêu chi tiết?** Email và Slack nằm trên máy chủ của người khác.
-
-- **A.** Tên luật, mức, thực thể (`45.9.1.2`), số sự kiện, giờ, nguồn, mã. Không bao giờ có dòng log gốc. Được: đọc trên điện thoại là biết có gấp không. Mất: IP và tên tài khoản ra ngoài.
-- **B.** Chỉ mức, mã cảnh báo và cách mở. Được: không lộ gì. Mất: thư nào cũng giống nhau, dễ thành thói quen bỏ qua; trang web để bấm vào tới 3A.6 mới có.
-- **C.** Chọn theo từng kênh, mặc định A. Được: kênh nội bộ đủ, kênh ngoài kín. Mất: thêm một tuỳ chọn phải thử ở cả bốn loại kênh.
-
-➡️ **Đề nghị: A**, vì thông báo không đủ để quyết thì không ai đọc. C thêm sau không đổi dữ liệu. **Cái mất:** thực thể của cảnh báo nằm trong hộp thư và Slack.
-
-**G2-9. Ai giữ chuông canh?**
-
-- **A.** Dịch vụ ngoài kiểu [Healthchecks.io](https://healthchecks.io/docs/http_api/), gói miễn phí. Nhịp 60 giây, cho trễ 3 phút, báo sau khoảng 4 phút. Được: sống khi cả nhà mất điện; mã nguồn mở nên sau tự dựng được. Mất: bên đó biết địa chỉ IP và lúc nào siem-go sống.
-- **B.** Tự dựng cùng phần mềm đó trên máy thứ hai trong nhà. Được: không ai ngoài biết. Mất: mất điện là mất cả hai; thêm một máy phải canh.
-- **C.** Điện thoại chạy một lệnh kiểm định kỳ. Được: không thêm dịch vụ. Mất: hệ điều hành điện thoại hay tắt việc nền, tức là chuông có thể im mà không ai biết.
-
-➡️ **Đề nghị: A**, vì nó là thứ duy nhất không chung số phận với căn nhà. **Cái mất:** mỗi lần tắt máy có chủ ý cũng nhận một thư.
-
-**G2-10. "Khôi phục đạt bốn tuần liền" có chặn giai đoạn 3 không?** Mã xong rồi thì phần còn lại chỉ là chờ lịch.
-
-- **A.** Không chặn. Sang 3A ngay; giai đoạn 2 vẫn ghi là đang mở, tag `v0.2.0` và câu "khôi phục được" chờ đủ bốn tuần. Được: không ngồi không. Mất: 3A đổi lược đồ trong lúc đếm, nên một lượt có thể hỏng vì mã mới; hỏng là đếm lại từ đầu.
-- **B.** Chặn. Được: nền chắc rồi mới xây tiếp. Mất: bốn tuần không có gì mới.
-- **C.** Thay bằng bốn lần liền, mỗi ngày một lần. Được: xong nhanh. Mất: không thử được thứ chỉ hỏng theo thời gian: hết hạn khoá, đầy chỗ lưu, máy tắt đúng giờ chạy.
-
-➡️ **Đề nghị: A**, vì lược đồ đổi trong lúc đếm chính là điều bài thử cần chứng minh. **Cái mất:** `v0.2.0` ra sau khi 3A đã có vài commit; tag đặt vào commit của lượt thứ tư.
-
-**G2-11. Jaeger trong lab: giữ hay bỏ?** Chưa mã nào gửi gì tới nó.
-
-- **A.** Bỏ. Được: bớt một container không ai dùng; `siemctl smoke` và `event_id` đủ để lần một sự kiện. Mất: khi cần xem thời gian từng chặng của nhiều yêu cầu thì không có sẵn.
-- **B.** Giữ và cho siem-go gửi trace. Được: thấy từng chặng. Mất: thêm OpenTelemetry vào đường nhận log, và trace qua Kafka phải mang mã trong từng bản ghi.
-
-➡️ **Đề nghị: A**, vì B là một khối việc riêng mà chưa có câu hỏi nào cần nó. **Cái mất:** lúc đo tải ở 5.3 chỉ có `pprof` và số đo. Thêm lại là một đoạn Compose.
-
-### Vòng 2
-
-**G2-12. Mã hoá trước khi rời máy, và ai giữ khoá?** Phụ thuộc G2-1. Khác ADR-0026 bước 2 ("ClickHouse ghi thẳng ra S3"), cần ADR mới.
-
-- **A.** `jobs` lấy Parquet từ ClickHouse, mã hoá bằng [`age`](https://pkg.go.dev/filippo.io/age), rồi gửi. Máy chỉ giữ khoá công khai; khoá đọc nằm trong phiếu khôi phục và ở tài khoản chạy `restore verify`. Được: nhà cho thuê không đọc được; ai chiếm `jobs` cũng không đọc được log cũ. Mất: mất khoá đọc là mất sạch bản lưu; ClickHouse không hỏi thẳng tệp trên S3 được, phải giải mã về trước.
+- **A.** `jobs` lấy Parquet từ ClickHouse, mã hoá bằng [`age`](https://pkg.go.dev/filippo.io/age), rồi gửi. `jobs` chỉ có khoá công khai; khoá đọc nằm trong phiếu khôi phục và ở tài khoản chạy `restore verify`. Được: nhà cho thuê không đọc được; ai chiếm `jobs` cũng không đọc được log cũ. Mất: mất khoá đọc là mất sạch bản lưu; ClickHouse không hỏi thẳng tệp trên S3 được.
 - **B.** ClickHouse ghi thẳng, dựa vào mã hoá của nhà cung cấp. Được: đúng ADR, ít mã, hỏi thẳng được bằng `s3()`. Mất: nhà cung cấp giữ khoá, đọc được mọi dòng log.
 
-➡️ **Đề nghị: A nếu G2-1 chọn A**, vì log có tên người dùng, IP và đôi khi cả mật khẩu gõ nhầm. G2-1 chọn B hay C thì chọn B ở đây. **Cái mất:** thêm một khoá phải giữ cả đời bản cài, và tìm trong log quá hạn chậm hơn.
+➡️ **Đề nghị: A.** Tìm trong log đã rời kho thì đi qua một lệnh tải về, giải mã, nạp vào bảng tạm; làm ở 4.5, dùng lại phần nạp của 2.5. **Cái mất:** ai chiếm được quyền root trên máy vẫn đọc được tất cả, vì bài khôi phục hằng tuần và pgBackRest cần khoá đọc nằm trên máy; tìm trong log quá hạn chậm hơn ADR-0026 đã hứa.
 
-**G2-13. Sự cố của chính siem-go để ở đâu?** Phụ thuộc G2-5.
+**G2-13. Sự cố của chính siem-go để ở đâu?**
 
-- **A.** Bảng riêng `health_issues`. Được: INV-02 giữ nguyên ("cảnh báo chỉ sinh từ sự kiện đã bền"); số liệu cảnh báo không lẫn "đĩa sắp đầy". Mất: người trực có hai danh sách; 3A.6 phải làm thêm một trang.
-- **B.** Dùng chung bảng `alerts`, thêm loại `system`. Được: một danh sách, có sẵn nhận và đóng. Mất: sửa INV-02; mọi phép đếm sau này phải nhớ trừ ra; cột bắt buộc như câu truy vấn, cửa sổ, thực thể phải điền giả.
+- **A.** Bảng riêng `health_issues`. Được: INV-02 giữ nguyên; số liệu cảnh báo không lẫn "đĩa sắp đầy". Mất: người trực có hai danh sách; 3A.6 phải làm thêm một trang.
+- **B.** Dùng chung bảng `alerts`, thêm loại `system`. Được: một danh sách. Mất: sửa INV-02; mọi phép đếm phải nhớ trừ ra; cột bắt buộc như câu truy vấn, cửa sổ, thực thể phải điền giả.
 
-➡️ **Đề nghị: A**, vì cảnh báo nói về người tấn công, còn sự cố nói về siem-go, và hai thứ có vòng đời khác nhau: một cái người đóng, một cái tự đóng. **Cái mất:** thêm một bảng và một trang.
+➡️ **Đề nghị: A**, vì hai thứ có vòng đời khác nhau: cảnh báo do người đóng, sự cố tự đóng. **Cái mất:** thêm một bảng và một trang.
 
-**G2-14. Bí mật của kênh gửi để ở đâu?** Phụ thuộc G2-7. Gồm địa chỉ Slack, khoá ký webhook. Mật khẩu hộp thư thì luôn nằm ở tệp máy (`notify.smtp.password_file`).
+**G2-14. Bí mật của kênh gửi để ở đâu?** Gồm token bot Telegram, địa chỉ Slack, khoá ký webhook. Mật khẩu hộp thư luôn nằm ở tệp máy (`notify.smtp.password_file`).
 
-- **A.** Trong PostgreSQL, mã hoá AES-256-GCM bằng **khoá bản cài**, một tệp ngoài database (`install.key_file`), gắn với mã kênh và địa chỉ đích. Được: 3A.6 thêm kênh trên web được; bản sao lưu lộ cũng không lộ bí mật; đổi địa chỉ thì giải mã hỏng, nên ca nano số 18 được giữ bằng toán chứ không bằng một câu `if`; 3A.2 và 6.3 dùng lại. Mất: tệp khoá phải vào phiếu khôi phục, mất nó thì nhập lại mọi bí mật.
+- **A.** Trong PostgreSQL, mã hoá AES-256-GCM bằng **khoá bản cài**, một tệp ngoài database (`install.key_file`), gắn với mã kênh và địa chỉ đích. Được: 3A.6 thêm kênh trên web được; bản sao lưu lộ cũng không lộ bí mật; đổi địa chỉ thì giải mã hỏng, nên ca nano số 18 được giữ bằng toán chứ không bằng một câu `if`. Mất: tệp khoá phải vào phiếu khôi phục, mất nó thì nhập lại mọi bí mật.
 - **B.** Mỗi kênh một tệp trên máy. Được: không cần mã mật mã nào. Mất: không thêm kênh từ web được; chạy nhiều bản `jobs` ở 3C thì phải chép tệp.
 
-➡️ **Đề nghị: A**, vì web ở 3A và connector ở 6.3 đều cần đúng thứ này. Chỉ gọi `crypto/cipher` của Go, không tự viết mật mã. **Cái mất:** thêm một tệp khoá phải giữ.
+➡️ **Đề nghị: A.** Chỉ gọi `crypto/cipher` của Go, không tự viết mật mã. **Cái mất:** thêm một tệp khoá phải giữ.
+
+**G2-17 (mới). Làm sao biết phiếu khôi phục dùng được?** Bài khôi phục hằng tuần dùng khoá nằm trên máy, nên nó xanh suốt bốn tuần cả khi phiếu chưa từng được cất, hoặc chép sai. Tới lúc mất máy mới biết.
+
+- **A.** `siemctl backup kit check` đòi gõ khoá từ phiếu, rồi giải mã thật một tệp mới nhất trên chỗ lưu. Chưa kiểm lần nào thì có một sự cố mở mãi; 90 ngày nhắc kiểm lại. Vẫn xuất và sao lưu bình thường trong lúc đó.
+- **B.** Như A, nhưng chưa kiểm thì không xuất gì.
+- **C.** Chỉ in phiếu và nhắc một câu.
+
+➡️ **Đề nghị: A**, và thêm bài thoát số 9: khôi phục cả hai kho trên một máy ảo trống, chỉ với phiếu. B làm mất bản lưu của những ngày đầu mà không đổi lại được gì. **Cái mất:** mỗi 90 ngày phải gõ khoá một lần.
+
+**G2-18 (mới). Kênh nào nhận tin gì?**
+
+- **A.** Email nhận mọi tin. Telegram chỉ nhận cảnh báo từ mức `high` và sự cố mức gấp. Kênh hỏng thì kênh kia nhận thay mọi tin.
+- **B.** Cả hai nhận mọi tin.
+
+➡️ **Đề nghị: A**, vì điện thoại kêu quá nhiều thì người ta tắt tiếng. Ngưỡng nằm ở cột `min_severity`, đổi được từng kênh. **Cái mất:** sự cố nhẹ, ví dụ hàng đợi đầy 50%, chỉ nằm trong hộp thư.
+
+**G2-19 (mới). Khoá chống xoá kiểu nào, và T-34 hứa gì?** Trên Backblaze, khoá chỉ có quyền ghi có thể vẫn gọi được lệnh xoá, nhưng [lệnh đó chỉ ẩn tệp](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md#3-chỗ-lưu-ngoài-backblaze-b2). Vậy "khoá của `jobs` xoá thì bị từ chối" (bài thoát số 8) có thể đỏ dù không mất gì.
+
+- **A.** Khoá kiểu governance, 12 tháng. Lời hứa thành: *với khoá của `jobs`, xoá hay ghi đè xong thì bản gốc vẫn tải về được, băm vẫn khớp; xoá đúng phiên bản thì bị từ chối; `archive verify` thấy tệp bị ẩn và mở sự cố.* Chủ tài khoản vẫn gỡ khoá được.
+- **B.** Khoá kiểu compliance, 12 tháng. Không ai xoá được, kể cả chủ tài khoản.
+
+➡️ **Đề nghị: A**, vì phần che bí mật (T-39) tới 3B mới có: lỡ có mật khẩu trong log thì chủ tài khoản còn gỡ được. **Cái mất:** kẻ chiếm được **tài khoản** Backblaze thì xoá được hết, nên tài khoản đó phải bật xác thực hai bước.
+
+**G2-20 (mới). Ba từ đang bị dùng lẫn.** ADR-0021 viết "50% thì cảnh báo, 80% thì báo động", trong khi GLOSSARY dành "cảnh báo" cho kết quả của luật. Đề nghị:
+
+| Từ | Nghĩa |
+|---|---|
+| **Cảnh báo** | Chỉ về an ninh, do luật sinh ra. Giữ nguyên |
+| **Báo động** | Điều kiện siem-go tự canh về chính nó, ví dụ "đĩa còn dưới 15 GB" |
+| **Sự cố** | Một lần báo động đúng, có lúc mở và lúc tự đóng. Hai mức: **nhẹ** và **gấp** |
+| **Thông báo** | Một tin gửi ra một kênh, về một cảnh báo hoặc một sự cố |
+| **Bản lưu**, **bản sao lưu** | Tệp Parquet của sự kiện; bản chép của PostgreSQL |
+
+Hàng đợi 50% thành "sự cố nhẹ", 80% thành "sự cố gấp". "Nguồn im lặng" trong GLOSSARY là sự cố, không phải "cảnh báo vận hành". Tín hiệu gửi cho chuông canh gọi là **nhịp chuông**, vì "nhịp" đang là một lần bộ lập lịch thức dậy.
+
+**G2-21 (mới). Duyệt văn bản [ADR-0042](../adr/0042-kafka-khong-xoa-theo-gio.md) và [ADR-0043](../adr/0043-doi-soat-dem-lai-phan-da-kiem.md).** ADR-0043 có một điều chưa nói lúc hỏi G2-3: phần đếm lại dừng ở **6 ngày gần nhất**. Từ ADR-0042, bản cài ít tải giữ log trong Kafka lâu hơn hạn ngắn nhất của kho (7 ngày); không có trần thì đối soát cứ đọc bù những dòng đã hết hạn, mãi mãi. **Cái mất:** khối cũ hơn 6 ngày bị xoá nhầm thì không tự bù, phải lấy từ bản lưu.
 
 ## 10. Được phép nói
 
