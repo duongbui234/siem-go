@@ -3,7 +3,10 @@
 # êm, `down`, `up`, dữ liệu vẫn còn. Cùng lượt đó kiểm những thứ chỉ thấy được khi đang chạy: bí mật không
 # nằm trong `docker inspect`, tiến trình là uid 65532, Kafka fsync mọi topic, cổng chỉ mở ở loopback.
 #
-#   scripts/single-check.sh          # hoặc make single-check; 1 tới 2 phút, cần Docker và khoảng 1 GB RAM trống
+# Rồi đi trọn đường của người vận hành với chỗ lưu ngoài máy (mục 3.10 tới 3.16), trên một SeaweedFS riêng: storage.sh, lên lại, sao lưu,
+# xuất, in phiếu, khôi phục thử.
+#
+#   scripts/single-check.sh          # hoặc make single-check; 2 tới 4 phút, cần Docker, khoảng 3 GB RAM và 8 GB đĩa trống
 #
 # Chạy được khi lab và bản cài thật đang chạy: dự án Compose, image, volume, dải mạng và cổng (cộng 10000)
 # đều riêng. Mọi thứ nó tạo mang tên siem-go-single-check, và nó chỉ xoá theo đúng tên đó, ở mọi đường thoát.
@@ -43,6 +46,11 @@ compose() { "$root/deploy/single/compose.sh" "$dir" "$@"; }
 # cài, và không bao giờ chạm dự án khác.
 clean() {
   local label=label=com.docker.compose.project=$SINGLE_PROJECT ids left
+  # Chỗ khôi phục thử có dự án Compose riêng, và siemctl tự dọn nó. Chỉ còn lại khi bài chết giữa lúc siemctl đang chạy.
+  if [ -r "$dir/siem.yaml" ]; then
+    SINGLE_PGBACKREST_CONF=x VERIFY_CLICKHOUSE_PASSWORD=x docker compose --progress quiet -f "$root/deploy/single/verify.compose.yaml" \
+      --project-name "siem-go-verify-$(sed -n 's/^  id: //p' "$dir/siem.yaml" | cut -c1-8)" --profile '*' down --volumes || true
+  fi
   ids=$(docker ps --all --quiet --filter "$label");      [ -z "$ids" ] || docker rm --force --volumes $ids >/dev/null
   ids=$(docker volume ls --quiet --filter "$label");     [ -z "$ids" ] || docker volume rm $ids >/dev/null
   ids=$(docker network ls --quiet --filter "$label");    [ -z "$ids" ] || docker network rm $ids >/dev/null
@@ -145,6 +153,7 @@ siemctl token create may-thu 2>/dev/null >"$work/token" # token ra stdout, lời
 [ -s "$work/token" ] || die "tạo token" "siemctl không in ra token"
 # Lệnh siemctl mà người vận hành gõ: phần lớn chạy trong container, `backup run` chạy trên máy chủ bằng binary lấy từ image. Chưa
 # khai chỗ sao lưu nên lệnh sau phải từ chối, và nói vì sao.
+"$dir/siemctl" retention show >/dev/null 2>"$work/show.log" || bad "retention show" "$(cat "$work/show.log")"
 "$dir/siemctl" source list 2>/dev/null | grep -q may-thu && ok "siemctl của bản cài chạy được" || bad "siemctl" "source list không thấy nguồn vừa tạo"
 said=$("$dir/siemctl" backup status 2>&1) || true
 grep -q 'chưa bật sao lưu' <<<"$said" && ok "backup status nói chưa bật sao lưu" || bad "backup status" "$said"
@@ -178,7 +187,7 @@ send() {
 found() {
   local got=
   for _ in $(seq 30); do
-    got=$(siemctl query -config /etc/siem-go/siem.yaml -from -1h "user.name=$1 | stats count() as n" 2>"$work/query.log" | tail -n1) || true
+    got=$("$dir/siemctl" query -from -1h "user.name=$1 | stats count() as n" 2>"$work/query.log" | tail -n1) || true
     [ "$got" = "$2" ] && return 0
     sleep 2
   done
@@ -232,6 +241,63 @@ found lo-mot 3 && ok "sau down và up: 3 sự kiện cũ vẫn còn" || die "tì
   || bad "dữ liệu Kafka" "events.norm là một topic mới: volume không giữ gì"
 send lo-hai || die "gửi sau khi dựng lại" "token cũ không còn dùng được, hay cửa nhận hỏng"
 found lo-hai 3 && ok "sau down và up: gửi tiếp bằng token cũ, tìm thấy" || die "tìm sau khi gửi tiếp" "không đủ sự kiện"
+
+# --- Chỗ lưu ngoài máy ------------------------------------------------------------
+# SeaweedFS đứng thay nhà cho thuê, ở địa chỉ mà cả máy chủ lẫn mọi container tới được, với khoá ngẫu nhiên: kiểu single từ chối các khoá
+# công khai của lab.
+gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+s3=$gateway:18334
+mkdir -p "$work/s3"
+sed "s/lab-only-s3/$(openssl rand -hex 16)/" "$root/deploy/lab/seaweedfs/s3.json" >"$work/s3/s3.json"
+chmod 0644 "$work/s3/s3.json" # chỉ sống trong thư mục 0700 của bài
+# shellcheck source=certs.sh
+. "$root/scripts/certs.sh"
+certs_issue "$dir/certs" "$work/s3/s3" "/O=siem-go/CN=s3" serverAuth "IP:$gateway" >/dev/null
+lab() { docker compose -f "$root/deploy/lab/compose.yaml" config --format json | jq -r ".services.seaweedfs.$1"; }
+mapfile -t weed < <(lab 'command[]')
+docker run --detach --name "$SINGLE_PROJECT-s3" --label "com.docker.compose.project=$SINGLE_PROJECT" --publish "$s3:8334" \
+  --volume "$work/s3:/certs:ro" --volume "$work/s3/s3.json:/etc/seaweedfs/s3.json:ro" --entrypoint sh "$(lab image)" \
+  -c 'install -o seaweed -g seaweed -m 0400 /certs/s3.crt /certs/s3.key /etc/seaweedfs/ && exec /entrypoint.sh "$@"' seaweedfs "${weed[@]}" >/dev/null
+for _ in $(seq 60); do
+  if curl -fsS --max-time 2 --cacert "$dir/certs/ca.crt" "https://$s3/readyz" >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+S3_URL=https://$s3 S3_CA=$dir/certs/ca.crt S3_IDENTITIES=$work/s3/s3.json "$root/scripts/lab-s3.sh" setup >"$work/s3.log" 2>&1 \
+  || { docker logs --tail 20 "$SINGLE_PROJECT-s3" >&2; die "SeaweedFS" "$(cat "$work/s3.log")"; }
+s3_secret() { jq -r ".identities[] | select(.name == \"$1\") | .credentials[0].secretKey" "$work/s3/s3.json"; }
+printf '%s\n' "$s3" lab siem-go-archive lab-jobs "$(s3_secret jobs)" siem-go-pg lab-pgbackrest "$(s3_secret pgbackrest)" \
+  lab-recovery "$(s3_secret recovery)" | "$root/deploy/single/storage.sh" "$dir" >"$work/storage.log" 2>&1 || die "storage.sh" "$(cat "$work/storage.log")"
+# Ba dòng này chỉ có vì chứng chỉ của SeaweedFS do CA riêng ký; nhà cho thuê thật thì không cần.
+sed -i "s|^archive:|archive:\n  ca_file: /etc/siem-go/certs/ca.crt|" "$dir/siem.yaml"
+echo repo1-storage-verify-tls=n >>"$dir/pgbackrest.conf"
+echo "SIEM_ARCHIVE_CA_FILE=$dir/certs/ca.crt" >>"$dir/recovery.env" # siemctl trên máy chủ thấy tệp đó ở chỗ khác
+"$root/deploy/single/up.sh" "$dir" >"$work/up.log" 2>&1 || { cat "$work/up.log" >&2; die "lên lại sau storage.sh" "up.sh hỏng"; }
+ok "khai chỗ lưu rồi lên lại được"
+
+said=$("$dir/siemctl" backup run 2>&1) && ok "backup run: $(tail -n1 <<<"$said")" || die "backup run" "$said"
+# job <tên>: cho một việc nền chạy ngay thay vì chờ tới lượt.
+sql() { compose exec -T postgres psql -U siem_admin -d siem -qtAc "$1"; }
+job() { sql "UPDATE siem.job_state SET next_run_at = now() WHERE job = '$1'"; }
+for _ in $(seq 40); do
+  job reconcile; job archive
+  "$dir/siemctl" archive status >"$work/archive" 2>&1 || true
+  if grep -q 'Trong bản lưu: [0-9]* tệp, 6 sự kiện.*còn 0 sự kiện' "$work/archive"; then break; fi
+  sleep 3
+done
+grep -q '6 sự kiện' "$work/archive" && ok "cả 6 sự kiện đã có trong bản lưu" || die "xuất" "$(cat "$work/archive")"
+
+[ "$("$dir/siemctl" backup kit -force | grep -c 'AGE-SECRET-KEY')" = 1 ] && ok "in được phiếu khôi phục" || bad "backup kit" "không in ra phiếu"
+sql 'SELECT pg_switch_wal()' >/dev/null
+for _ in $(seq 60); do
+  [ "$(sql "SELECT last_archived_time > now() - interval '1 minute' FROM pg_stat_archiver")" = t ] && break
+  sleep 1
+done
+start=$SECONDS
+said=$("$dir/siemctl" restore verify 2>&1) || die "restore verify" "$said"
+grep -q '^ĐẠT .* 6 sự kiện' <<<"$said" && ok "khôi phục thử đạt sau $((SECONDS - start)) giây, đủ 6 sự kiện" || bad "restore verify" "$said"
+"$dir/siemctl" restore verify -last | grep -q '^ĐẠT' && ok "kết quả khôi phục thử được ghi lại" || bad "restore verify -last" "không thấy lần đạt"
+left=$(docker ps --all --quiet --filter name=siem-go-verify; docker volume ls --quiet --filter name=siem-go-verify)
+[ -z "$left" ] && ok "khôi phục thử không để lại gì" || bad "khôi phục thử" "còn sót: $(paste -sd' ' <<<"$left")"
 
 compose ps --all --quiet | xargs docker stats --no-stream --format 'ram   {{.Name}} {{.MemUsage}}'
 exit "$fail"

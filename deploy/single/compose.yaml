@@ -242,6 +242,7 @@ services:
       - {source: siem_archive_secret_key, target: SIEM_ARCHIVE_SECRET_KEY, uid: "65532", gid: "65532", mode: 0400}
     volumes:
       - ${SINGLE_DIR:-/etc/siem-go}/siem.yaml:/etc/siem-go/siem.yaml:ro
+      - ${SINGLE_DIR:-/etc/siem-go}/certs/ca.crt:/etc/siem-go/certs/ca.crt:ro # cho archive.ca_file, như ở siem-go
       - state:/var/lib/siem-go # `token block --local` ghi tệp chặn ở đây
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

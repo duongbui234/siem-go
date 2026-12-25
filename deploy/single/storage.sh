@@ -11,7 +11,7 @@
 #   - một khoá chỉ đọc vào cả hai bucket. Khoá này lên phiếu khôi phục.
 #
 # Ghi ra, chỉ khi đã hỏi đủ và chưa tệp nào có sẵn:
-#   siem.yaml         thêm mục archive.*; không có bí mật
+#   siem.yaml         thêm mục archive.*, và hai khoá mà bản cài sinh trước ngày 25/12/2026 chưa có; không có bí mật
 #   secrets.env       thêm SIEM_ARCHIVE_SECRET_KEY
 #   pgbackrest.conf   0600: bucket, khoá và khoá mã hoá của bản sao lưu
 #   recovery.env      0600: khoá chỉ đọc và khoá đọc sự kiện. Không container nào nhận tệp này
@@ -91,8 +91,15 @@ SIEM_RECOVERY_ACCESS_KEY=$read_key
 SIEM_RECOVERY_SECRET_KEY=$read_secret
 SIEM_RECOVERY_IDENTITY=$identity
 ENV
+# setup.sh không ghi đè siem.yaml đang có, nên bản cài cũ thiếu hai khoá: nơi jobs lấy tệp Parquet, và container để gọi pgBackRest. Thiếu
+# cái đầu thì jobs từ chối khởi động ngay khi có mục archive.
+# setting <biến> <mặc định>: đọc một dòng của compose.env.
+setting() { local v; v=$(sed -n "s/^$1=//p" "$dir/compose.env"); echo "${v:-$2}"; }
+url=
+grep -q '^  http_url:' "$dir/siem.yaml" || url=http://127.0.0.1:$(setting SINGLE_CLICKHOUSE_HTTP_PORT 8125)
 {
-  cat "$dir/siem.yaml"
+  awk -v url="$url" '{ print } /^clickhouse:/ && url != "" { print "  http_url: " url }' "$dir/siem.yaml"
+  grep -q '^recovery:' "$dir/siem.yaml" || printf 'recovery:\n  postgres_container: %s-postgres-1\n' "$(setting SINGLE_PROJECT siem-go-single)"
   cat <<YAML
 # Bản lưu sự kiện ngoài máy (LLD 05 mục 3.10), do deploy/single/storage.sh thêm. secret_key nằm ở secrets.env.
 archive:
@@ -109,13 +116,22 @@ chmod 0644 "$dir/siem.yaml.new"
 # recovery.env đổi tên trước tiên: bị ngắt ở giữa thì khoá đọc đã có chỗ, và lần chạy sau dừng lại thay vì sinh khoá khác.
 for f in recovery.env pgbackrest.conf secrets.env siem.yaml; do mv "$dir/$f.new" "$dir/$f"; done
 
+up="$here/up.sh $dir"
+if [ -e "$dir/siem-go.service" ]; then up="make single-upgrade SINGLE_DIR=$dir"; fi
 cat <<NEXT
 
 Đã khai chỗ lưu. Việc tiếp theo, theo đúng thứ tự:
 
-  1. $here/up.sh $dir          (bản cài hằng ngày: make single-upgrade)
-  2. $here/siemctl.sh $dir archive status      bucket sự kiện có giữ được bản gốc không
-  3. $here/siemctl.sh $dir backup run
-  4. $here/siemctl.sh $dir backup kit          in phiếu, CẤT RA NGOÀI MÁY NÀY
-  5. $here/siemctl.sh $dir backup kit check
+  1. $up
+  2. $dir/siemctl archive status      bucket sự kiện có giữ được bản gốc không
+  3. $dir/siemctl backup run
+  4. $dir/siemctl backup kit          in phiếu, CẤT RA NGOÀI MÁY NÀY
+  5. $dir/siemctl backup kit check    gõ lại khoá từ phiếu
+  6. $dir/siemctl restore verify      dựng lại thử; chờ có tệp đầu tiên trong bản lưu, khoảng 30 phút
 NEXT
+if [ -e "$dir/siem-go-backup.timer" ]; then
+  cat <<NEXT
+  7. sudo systemctl link $dir/siem-go-backup.service $dir/siem-go-restore-verify.service
+  8. sudo systemctl enable --now $dir/siem-go-backup.timer $dir/siem-go-restore-verify.timer
+NEXT
+fi

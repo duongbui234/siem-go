@@ -42,7 +42,7 @@ tree=$here
 cat >"$dir/siemctl.new" <<SH
 #!/bin/sh
 # siemctl của bản cài ở $dir, do up.sh sinh. Ví dụ:
-#   $dir/siemctl query -config /etc/siem-go/siem.yaml -from -1h '* | stats count by source_id'
+#   $dir/siemctl query -from -1h '* | stats count by source_id'
 exec "$tree/siemctl.sh" "$dir" "\$@"
 SH
 chmod 0755 "$dir/siemctl.new"

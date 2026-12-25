@@ -19,3 +19,11 @@
 - [ ] Bài thoát 8 trên Backblaze: phá một tệp bằng khoá của `jobs`, có sự cố, bản gốc tải về được
 
 ## Comments
+
+**25/12/2026, Claude:** chưa làm được phần nào trên máy thật: chờ ticket 15. Đã diễn tập trọn đường trên một bản cài riêng với SeaweedFS (`scripts/single-check.sh`, chạy cả trong CI): `storage.sh`, lên lại, `backup run`, xuất, in phiếu, `restore verify` đạt sau 13 giây với 6 sự kiện. Diễn tập tìm ra ba chỗ sẽ hỏng, đã sửa:
+
+- `siem.yaml` của bản cài sinh trước đó thiếu `clickhouse.http_url` và `recovery.postgres_container`; `storage.sh` giờ tự thêm.
+- `siemctl archive status` không có `-config` thì không biết tệp cấu hình ở đâu; lệnh của bản cài giờ tự điền.
+- Bật timer mà chưa `systemctl link` tệp `.service` thì timer không chạy.
+
+Việc phải làm trên máy này, sau khi có bucket và khoá: `make single-setup` (sinh bốn unit còn thiếu, không ghi đè gì), `make single-upgrade` (lấy `siemctl` mới), `deploy/single/storage.sh /etc/siem-go`, rồi đúng các bước nó in ra. Lệnh `sudo` duy nhất là hai lệnh `systemctl`.

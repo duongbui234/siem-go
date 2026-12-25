@@ -10,12 +10,14 @@
 #
 # Gọi thẳng S3 bằng curl tự ký, nên không cần cài công cụ nào. Khoá đọc từ deploy/lab/seaweedfs/s3.json, chính
 # tệp mà SeaweedFS đọc, để không có bản chép thứ hai.
+#
+# S3_URL, S3_CA, S3_IDENTITIES trỏ `setup` sang một SeaweedFS khác (scripts/single-check.sh).
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
-url=https://localhost:8334
-ca="$root/deploy/lab/certs/ca.crt"
-identities="$root/deploy/lab/seaweedfs/s3.json"
+url=${S3_URL:-https://localhost:8334}
+ca=${S3_CA:-$root/deploy/lab/certs/ca.crt}
+identities=${S3_IDENTITIES:-$root/deploy/lab/seaweedfs/s3.json}
 ns='xmlns="http://s3.amazonaws.com/doc/2006-03-01/"'
 
 # key <tên> in "accessKey:secretKey" của một khoá trong s3.json. Tên và khoá nằm trên cùng một dòng của tệp đó.
@@ -45,7 +47,7 @@ setup() {
   put siem-go-pg
   put 'siem-go-pg?versioning=' --data "<VersioningConfiguration $ns><Status>Enabled</Status></VersioningConfiguration>"
   put 'siem-go-pg?lifecycle=' --data "<LifecycleConfiguration $ns><Rule><ID>old-versions</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><NoncurrentVersionExpiration><NoncurrentDays>30</NoncurrentDays></NoncurrentVersionExpiration></Rule></LifecycleConfiguration>"
-  echo "lab-s3: bucket siem-go-archive và siem-go-pg đã sẵn sàng"
+  echo "lab-s3: bucket siem-go-archive và siem-go-pg ở $url đã sẵn sàng"
 }
 
 fail=0

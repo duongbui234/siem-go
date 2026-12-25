@@ -162,7 +162,7 @@ single-config-check: ## Kiểm Compose, cổng, bước cài của kiểu một 
 	scripts/single-config-check.sh
 
 .PHONY: single-check
-single-check: ## Dựng kiểu một máy trong dự án riêng, gửi, tắt, dựng lại, rồi xoá (1 tới 2 phút)
+single-check: ## Dựng kiểu một máy trong dự án riêng, gửi, tắt, dựng lại, sao lưu ra ngoài, khôi phục thử, rồi xoá (2 tới 4 phút)
 	scripts/single-check.sh
 
 LAB_COMPOSE = docker compose -f deploy/lab/compose.yaml

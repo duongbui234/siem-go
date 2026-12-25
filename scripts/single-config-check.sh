@@ -110,9 +110,15 @@ rm "$work/cai/pgbackrest.conf"
 deploy/single/setup.sh "$work/luu" >/dev/null
 mkdir -p "$work/luu/bin"
 go build -o "$work/luu/bin/siemctl" ./cmd/siemctl
+cp -r "$work/luu" "$work/luu-moi"
+sed -i '/^  http_url:/d; /^recovery:/,$d' "$work/luu/siem.yaml" # như một bản cài sinh từ trước khi có hai khoá này
 printf '%s\n' s3.vi-du.test vung-1 kho-su-kien ma-jobs bi-mat-jobs kho-pg ma-pg bi-mat-pg ma-doc bi-mat-doc >"$work/tra-loi"
 said=$(deploy/single/storage.sh "$work/luu" <"$work/tra-loi" 2>&1) || bad "storage.sh" "$said"
 if grep -qE 'bi-mat-(jobs|pg|doc)|AGE-SECRET' <<<"$said"; then bad "storage.sh" "in khoá ra màn hình"; else ok "storage.sh không in khoá nào"; fi
+deploy/single/storage.sh "$work/luu-moi" <"$work/tra-loi" >/dev/null 2>&1 || bad "storage.sh" "hỏng trên bản cài mới sinh"
+kept=$(sed -n 's/^  http_url: \|^  postgres_container: //p' "$work/luu/siem.yaml" | cut -d' ' -f1 | paste -sd' ')
+[ "$kept" = "http://127.0.0.1:8125 siem-go-single-postgres-1" ] && [ "$(grep -cE '^  (http_url|postgres_container):' "$work/luu-moi/siem.yaml")" = 2 ] \
+  && ok "storage.sh thêm hai khoá mà siem.yaml cũ thiếu, và không thêm lần hai" || bad "siem.yaml sau storage.sh" "'$kept'"
 [ "$(stat -c %a "$work/luu/pgbackrest.conf" "$work/luu/recovery.env" "$work/luu/secrets.env" | sort -u)" = 600 ] \
   && ok "ba tệp có khoá là 0600" || bad "quyền tệp" "có tệp không phải 0600"
 if grep -qE 'bi-mat|AGE-SECRET' "$work/luu/siem.yaml"; then bad "siem.yaml" "có bí mật"; else ok "siem.yaml vẫn không có bí mật"; fi
