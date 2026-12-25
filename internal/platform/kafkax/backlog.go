@@ -41,10 +41,12 @@ type reading struct {
 //
 // Phần đầu là thứ có từ trước lần đo đầu tiên: chỉ biết tổng cỡ của nó. Không dùng đồng thời được.
 type backlog struct {
-	last   reading // lần đo trước
-	seen   bool    // đã có lần đo nào chưa
-	cut    bool    // lần đo trước thấy Kafka vừa xoá đoạn cũ
-	origin int64   // từ đây trở đi thì biết byte nằm ở đâu
+	last reading // lần đo trước
+	seen bool    // đã có lần đo nào chưa
+	// resumed: mọi điều ở đây là của tiến trình trước, và tiến trình này chưa đo lần nào (memory.go).
+	resumed bool
+	cut     bool  // lần đo trước thấy Kafka vừa xoá đoạn cũ
+	origin  int64 // từ đây trở đi thì biết byte nằm ở đâu
 	// samples theo thứ tự offset, end tăng dần, mọi end đều lớn hơn origin.
 	samples []sample
 	// rates là số byte mỗi bản ghi của những mẫu gần nhất đo được thẳng, không qua phép đoán.
@@ -56,13 +58,21 @@ type backlog struct {
 // thuộc lần này, nên hiệu thiếu đúng phần đó. Khi Kafka vừa xoá đoạn cũ (offset đầu nhảy), hay leader
 // đổi, thì hiệu còn trừ cả phần bị xoá; lúc ấy lấy thêm một sàn nữa: số bản ghi mới nhân cỡ bản ghi lớn
 // nhất gần đây. Đoán dư chỉ làm dừng sớm; đoán thiếu là để Kafka xoá phần chưa đọc.
+//
+// Lần đo đầu tiên sau khi khởi động lại nối vào trí nhớ của tiến trình trước. Quãng giữa có thể dài, và sàn "byte tự ghi" chỉ biết tới lúc lưu, nên phần Kafka đã xoá
+// trong quãng đó được cộng trả vào hiệu hai cỡ. Kafka đã xoá quá cả chỗ nhớ tới thì trí nhớ không còn nói gì về phần đang nằm trên đĩa.
 func (b *backlog) observe(r reading) {
 	added := r.end - b.last.end
-	if !b.seen || added < 0 { // lần đầu; hoặc offset lùi, tức mọi điều đã nhớ không còn đúng
+	forgotten := b.resumed && r.start > b.last.end
+	if !b.seen || added < 0 || forgotten { // lần đầu; hoặc offset lùi, tức mọi điều đã nhớ không còn đúng
 		*b = backlog{last: r, seen: true, origin: r.end, rates: []float64{perRecord(r.size, r.end-r.start)}}
 		return
 	}
 	grown := r.size - b.last.size
+	if b.resumed {
+		grown += b.below(r.start)
+		b.resumed = false
+	}
 	// Cỡ và offset đầu được hỏi ở hai lúc khác nhau, nên một lần xoá có thể hiện ra ở offset đầu trước,
 	// rồi lần đo sau mới hiện ra ở cỡ. Vì vậy lần đo ngay sau một lần xoá cũng không tin hiệu.
 	cut := r.start != b.last.start || r.leader != b.last.leader
@@ -128,6 +138,27 @@ func (b *backlog) unread(read int64) unreadPart {
 	u.share = min(u.head, int64(math.Ceil(perRecord(u.head, b.origin-b.last.start)*float64(u.records))))
 	u.bytes = min(tail+u.share, b.last.size)
 	return u
+}
+
+// below là số byte đã nhớ nằm dưới offset at. Mẫu chứa at tính cả. Trong phần đầu thì phải chia đều. Chỉ gọi sau lần đo đầu tiên.
+func (b *backlog) below(at int64) int64 {
+	if at <= b.last.start {
+		return 0
+	}
+	var all, above int64
+	from := b.origin
+	for _, s := range b.samples {
+		all += s.bytes
+		if from >= at {
+			above += s.bytes
+		}
+		from = s.end
+	}
+	if at >= b.origin {
+		return max(0, b.last.size-above)
+	}
+	head := max(0, b.last.size-all)
+	return min(head, int64(math.Ceil(perRecord(head, b.origin-b.last.start)*float64(at-b.last.start))))
 }
 
 // perRecord là cỡ trung bình một bản ghi; không có bản ghi nào thì 0.

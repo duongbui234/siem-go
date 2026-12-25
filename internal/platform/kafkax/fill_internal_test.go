@@ -104,6 +104,7 @@ type rig struct {
 	// xảy ra trong lúc đó.
 	during func()
 	logs   bytes.Buffer
+	dir    string // chỗ Fill giữ trí nhớ; rỗng là không có
 }
 
 // newRig dựng topic n partition, mỗi partition giữ retention byte, đoạn bằng một phần tám như sản phẩm.
@@ -117,10 +118,10 @@ func newRig(t *testing.T, n int, retention int64, change ...func(*FillConfig)) *
 	return r
 }
 
-// restart thay Fill bằng một cái mới, như khi tiến trình khởi động lại: mọi mẫu mất, Kafka còn nguyên.
+// restart thay Fill bằng một cái mới, như khi tiến trình chết rồi bật lại: Kafka còn nguyên, còn các mẫu thì chỉ còn những gì đã nằm trong dir.
 func (r *rig) restart(change ...func(*FillConfig)) {
 	r.t.Helper()
-	cfg := FillConfig{Kafka: Config{Brokers: []string{"127.0.0.1:1"}}, Topic: "events.norm", Readers: []string{"event-sink"}}
+	cfg := FillConfig{Kafka: Config{Brokers: []string{"127.0.0.1:1"}}, Topic: "events.norm", Readers: []string{"event-sink"}, Dir: r.dir}
 	for _, c := range change {
 		c(&cfg)
 	}
@@ -129,6 +130,7 @@ func (r *rig) restart(change ...func(*FillConfig)) {
 		r.t.Fatalf("NewFill: %v", err)
 	}
 	r.f = f
+	f.load(r.t.Context())
 }
 
 // look là câu trả lời của Kafka giả cho một lần đo.

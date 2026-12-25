@@ -17,14 +17,16 @@ import (
 // trống của ổ đĩa: đó là cửa duy nhất log mới đi vào.
 func ingestQueue(d Deps) kafkax.FillConfig {
 	return kafkax.FillConfig{
-		Kafka: d.Kafka("ingest"), Topic: d.Topics.IngestRaw, Readers: []string{d.Group(normalize.Group)}, Disk: true,
+		Kafka: d.Kafka("ingest"), Topic: d.Topics.IngestRaw, Readers: []string{d.Group(normalize.Group)}, Disk: true, Dir: d.Config.StateDir,
 	}
 }
 
 // normalizerQueue nói normalizer canh hàng đợi nào: phần của events.norm mà event-sink chưa ghi vào kho. Nó
 // không dừng vì ổ đĩa: phần đã nhận mà không vào kho thì Kafka không bao giờ được dọn (LLD 05 mục 3.6).
 func normalizerQueue(d Deps) kafkax.FillConfig {
-	return kafkax.FillConfig{Kafka: d.Kafka("normalizer"), Topic: d.Topics.EventsNorm, Readers: []string{d.Group(sink.Group)}}
+	return kafkax.FillConfig{
+		Kafka: d.Kafka("normalizer"), Topic: d.Topics.EventsNorm, Readers: []string{d.Group(sink.Group)}, Dir: d.Config.StateDir,
+	}
 }
 
 // newIngest tạo target ingest: hai cửa nhận, ghi vào topic ingest.raw của bản cài.

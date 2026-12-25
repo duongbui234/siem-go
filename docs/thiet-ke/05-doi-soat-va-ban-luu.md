@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (4):** phép đo hàng đợi nhớ các mẫu qua lần khởi động lại, trả TD-38 (ticket 26, mục 3.6). ddevtk chọn làm ngay, cùng ngày.
+
 **Thay đổi 26/12/2026 (3):** nhịp xuất, nhịp đẩy WAL và cỡ của khôi phục thử thành cấu hình, vì tài khoản Backblaze không thẻ có giới hạn lượt gọi mỗi ngày (ticket 25, mục 3.11, 3.14, 3.16, 5; [số đếm](../nghien-cuu/2026-12-26-gioi-han-backblaze-khong-the.md)). ddevtk chọn cùng ngày: không thêm thẻ, chấp nhận mất tối đa khoảng 2 giờ log cuối và 5 phút PostgreSQL cuối khi hỏng máy.
 
 **Thay đổi 26/12/2026 (2):** bucket của bản lưu có trần, chạm thì ngừng gửi chứ không vượt; kho PostgreSQL được đo và báo khi gần hết chỗ; bản cài hằng ngày bớt được unit không muốn thu và nhịp log giả lập (ticket 24, mục 3.8, 3.11, 3.14, 5). ddevtk duyệt cùng ngày.
@@ -352,6 +354,7 @@ type FillConfig struct {
 	Topic   string
 	Readers []string // nhóm phải đọc xong thì mới tính là đã đọc; matcher không nằm ở đây
 	Disk    bool     // canh cả chỗ trống của ổ; chỉ ingest bật
+	Dir     string   // giữ mẫu đo qua lần khởi động lại; rỗng là không giữ
 }
 func NewFill(cfg FillConfig, log *slog.Logger, reg prometheus.Registerer) (*Fill, error)
 func (f *Fill) Run(ctx context.Context) error        // đo mỗi 10 giây tới khi ctx huỷ; mở và đóng kết nối của nó
@@ -393,7 +396,9 @@ tiến trình này ghi từ lần đo cuối            → 0,4 MB
 
 **Đã đối chiếu với Kafka thật** ngày 25/12/2026, một partition 16 MB trong 11 phút. Nhóm đọc dừng ở offset 142.504 rồi bản ghi to gấp mười tiếp tục tới; người ghi bị chặn lúc `Fill` nói 90,3%, và phần chưa đọc thật là 90,2%. Kafka chỉ dọn 5 phút một lần, nên topic lên tới 34 MB rồi bị cắt còn 18 MB trong lúc cửa đang đóng: offset đầu nhảy tới 127.370, chưa chạm phần chưa đọc.
 
-**Chỗ còn hở, chỉ khi vừa khởi động lại giữa lúc đang ứ:** phần chưa đọc có từ trước nặng hơn phần đã đọc trên khoảng hai lần, *và* bản ghi mới lại nhẹ. Khi đó không có gì cho biết phần cũ nặng, và chia đều có thể thiếu quá 30 điểm. Đủ mẫu, tức sau khi nhóm đọc đi qua lần đo đầu tiên, thì hết. Bịt hẳn thì phải giữ mẫu qua lần khởi động lại, ví dụ trong `state_dir`.
+**Nhớ qua lần khởi động lại** (ticket 26, trả TD-38). Mỗi phút, và một lần lúc tắt êm, `Fill` ghi các mẫu ra `queue-<topic>.json` trong `state_dir`. Lần đo đầu tiên sau khi bật lại nối vào đó: phần ghi thêm là hiệu hai cỡ, cộng trả phần Kafka đã xoá trong quãng giữa. Tệp vắng, hỏng, của topic khác, hay Kafka đã xoá quá cả chỗ nhớ tới thì phép đo chia đều như trên. Không xét tuổi của tệp: tắt máy qua đêm giữa lúc đang ứ là đúng ca cần nó nhất. Đo trên Kafka thật với phần chưa đọc 50%: bật lại không có tệp thì nói 0,1%, có thì nói 54,5%.
+
+Còn hở: máy mất `state_dir` (đổi máy, container không gắn volume) giữa lúc đang ứ. Phần chưa đọc nặng hơn phần đã đọc trên khoảng hai lần, *và* bản ghi mới lại nhẹ và tới dồn, thì con số có thể thiếu quá 30 điểm tới khi nhóm đọc đi qua lần đo đầu tiên.
 
 ### 3.7 Hai người ghi dừng
 

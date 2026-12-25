@@ -85,6 +85,8 @@ type FillConfig struct {
 	// Disk bật việc đóng khi ổ của Kafka gần hết chỗ. Chỉ ingest bật: những target phía sau dừng theo thì
 	// phần đã nhận không bao giờ vào kho để Kafka dọn được.
 	Disk bool
+	// Dir là chỗ giữ các mẫu đo qua lần khởi động lại (state_dir), riêng cho mỗi máy; rỗng là không giữ, và khởi động lại giữa lúc đang ứ thì phải đoán.
+	Dir string
 }
 
 // ErrFillConfig là lỗi NewFill khi thiếu topic hay nhóm đọc: không có nhóm thì mọi thứ trông như đã đọc,
@@ -132,12 +134,18 @@ type Fill struct {
 	changed chan struct{}
 	// measured đóng một lần, khi ready thành true.
 	measured chan struct{}
+	// recalled là trí nhớ của lần chạy trước, chờ lần đo đầu tiên; nil là không có hay đã dùng.
+	recalled *memory
+	// recalledAge là tuổi của trí nhớ vừa được dùng, chờ report log; 0 là không có gì để log.
+	recalledAge time.Duration
 
 	// Các trường dưới nhớ điều đã log, để mỗi chuyện chỉ một dòng. Chỉ goroutine của Run đụng tới.
-	alarmed int  // số mức của alarms đã log mà chưa xuống lại
-	diskLow bool // đã log ổ đĩa sắp hết
-	failing bool // đã log lần đo hỏng
-	blind   bool // đã log mất số đo quá lâu
+	alarmed int       // số mức của alarms đã log mà chưa xuống lại
+	diskLow bool      // đã log ổ đĩa sắp hết
+	failing bool      // đã log lần đo hỏng
+	blind   bool      // đã log mất số đo quá lâu
+	saved   time.Time // lần ghi trí nhớ gần nhất
+	unsaved bool      // đã log lần ghi trí nhớ hỏng
 }
 
 // part là một partition: phần đo được và phần tự đếm.
@@ -195,12 +203,13 @@ func (f *Fill) Run(ctx context.Context) error {
 	if Await(ctx, f.cfg.Kafka.Ready) != nil {
 		return nil
 	}
+	f.load(ctx)
 	f.loop(ctx, func(ctx context.Context) (view, error) { return ask(ctx, insp, f.cfg) })
 	return nil
 }
 
 // loop là vòng đo của Run, tách ra để test đưa vào một Kafka giả và đồng hồ giả. fillTimeout ngắn hơn
-// nhịp đo, nên một lần đo treo không lấn sang nhịp sau.
+// nhịp đo, nên một lần đo treo không lấn sang nhịp sau. Lúc tắt thì lưu lại những gì vừa đo.
 func (f *Fill) loop(ctx context.Context, look func(context.Context) (view, error)) {
 	t := time.NewTicker(fillInterval)
 	defer t.Stop()
@@ -208,6 +217,7 @@ func (f *Fill) loop(ctx context.Context, look func(context.Context) (view, error
 		f.measure(ctx, look)
 		select {
 		case <-ctx.Done():
+			f.save(ctx, true)
 			return
 		case <-t.C:
 		}
@@ -270,6 +280,7 @@ func (f *Fill) measure(ctx context.Context, look func(context.Context) (view, er
 		f.disk.Set(knownBytes(v.sizes.Usable))
 	}
 	f.report(ctx, err)
+	f.save(ctx, false)
 }
 
 // writtenSoFar chụp bộ đếm byte tự ghi của mọi partition.
@@ -294,6 +305,9 @@ func (f *Fill) record(v view, err error, written []int64) error {
 		return fmt.Errorf("measure topic %s: %w", f.cfg.Topic, ErrTopicRecreated)
 	}
 	now := time.Now()
+	if v.bounds.TopicID != none {
+		f.recall(v.bounds.TopicID, now)
+	}
 	for id, end := range v.bounds.End {
 		size, ok := v.sizes.Bytes[id]
 		if !ok {
@@ -495,9 +509,14 @@ func (f *Fill) report(ctx context.Context, err error) {
 		f.history = remember(f.history, point{now, s.ratio})
 	}
 	ahead := forecast(f.history, now, s)
+	recalled := f.recalledAge
+	f.recalledAge = 0
 	f.mu.Unlock()
 
 	topic := []any{logging.KeyTopic, f.cfg.Topic}
+	if recalled > 0 {
+		f.log.InfoContext(ctx, "kafka queue history restored", append(topic, logging.KeyDuration, recalled.Round(time.Second))...)
+	}
 	switch {
 	case err != nil && !f.failing:
 		f.log.WarnContext(ctx, "kafka queue could not be measured", append(topic, logging.KeyError, err)...)

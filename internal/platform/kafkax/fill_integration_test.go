@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -68,16 +69,17 @@ type queue struct {
 	reg  *prometheus.Registry
 	prod *kafkax.Producer
 	link *testkit.Dialer
+	stop func() // tắt êm phép đo, như khi tiến trình nhận SIGTERM; gọi lại lần nữa thì không sao
 }
 
-// startQueue dựng queue cho topic với nhóm đọc group, và chờ tới lần đo đầu tiên.
-func startQueue(t *testing.T, topic, group string) queue {
+// startQueue dựng queue cho topic với nhóm đọc group, và chờ tới lần đo đầu tiên. dir là chỗ giữ mẫu đo qua lần khởi động lại, rỗng là không giữ.
+func startQueue(t *testing.T, topic, group, dir string) queue {
 	t.Helper()
 	q := queue{reg: prometheus.NewRegistry(), link: testkit.NewDialer(t)}
 	var err error
 	q.Fill, err = kafkax.NewFill(kafkax.FillConfig{
 		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers(), Dial: q.link.Dial},
-		Topic: topic, Readers: []string{group},
+		Topic: topic, Readers: []string{group}, Dir: dir,
 	}, slog.New(slog.DiscardHandler), q.reg)
 	if err != nil {
 		t.Fatalf("NewFill: %v", err)
@@ -90,12 +92,13 @@ func startQueue(t *testing.T, topic, group string) queue {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- q.Run(ctx) }()
-	t.Cleanup(func() {
+	q.stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-done; err != nil {
 			t.Errorf("Fill.Run = %v, muốn nil khi ctx huỷ", err)
 		}
 	})
+	t.Cleanup(q.stop)
 	if ok, why := q.Open(); ok {
 		t.Errorf("Open trước lần đo đầu tiên = true (%s)", why)
 	}
@@ -190,7 +193,7 @@ func TestFill_OwnBytesMatchKafka(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			topic := queueTopic(t, 3)
-			q := startQueue(t, topic, testkit.Name(t, "reader"))
+			q := startQueue(t, topic, testkit.Name(t, "reader"), "")
 			q.link.Cut()
 			rnd := rand.New(rand.NewPCG(9, 1)) //nolint:gosec // G404: dữ liệu thử, cần lặp lại được
 			for range tt.batches {
@@ -224,7 +227,7 @@ func TestFill_OwnBytesMatchKafka(t *testing.T) {
 func TestFill_StopsRealWriter_INV01(t *testing.T) {
 	t.Parallel()
 	topic, group := queueTopic(t, 1), testkit.Name(t, "reader")
-	q := startQueue(t, topic, group)
+	q := startQueue(t, topic, group, "")
 	insp := inspector(t, kafkax.Config{Brokers: testkit.KafkaBrokers()})
 	size := func() int64 {
 		s, err := insp.Sizes(t.Context(), topic)
@@ -292,5 +295,67 @@ func TestFill_StopsRealWriter_INV01(t *testing.T) {
 	}
 	if diff := cmp.Diff(map[int32]int64{0: int64(total)}, b.End); diff != "" {
 		t.Errorf("End (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// TestFill_RemembersAcrossRestart_INV01 là TD-38 trên Kafka thật: phần đã đọc là hàng vạn dòng ngắn, phần chưa đọc là vài chục dòng rất dài. Phép đo bật lại mà không có trí nhớ thì
+// tưởng hàng đợi gần trống; có trí nhớ thì nói đúng ngay ở lần đo đầu tiên, và một đợt lũ sau đó, không lần đo nào nữa, vẫn bị chặn kịp.
+func TestFill_RemembersAcrossRestart_INV01(t *testing.T) {
+	t.Parallel()
+	topic, group, dir := queueTopic(t, 1), testkit.Name(t, "reader"), t.TempDir()
+	insp := inspector(t, kafkax.Config{Brokers: testkit.KafkaBrokers()})
+	size := func() float64 {
+		s, err := insp.Sizes(t.Context(), topic)
+		if err != nil {
+			t.Fatalf("Sizes: %v", err)
+		}
+		return float64(s.Bytes[0])
+	}
+	rnd := rand.New(rand.NewPCG(38, 1)) //nolint:gosec // G404: dữ liệu thử, cần lặp lại được
+	write := func(q queue, n, each int) {
+		if err := q.prod.ProduceSync(t.Context(), lines(rnd, topic, n, each)...); err != nil {
+			t.Fatalf("ProduceSync: %v", err)
+		}
+	}
+
+	before := startQueue(t, topic, group, dir)
+	const short = 20_000
+	write(before, short, 100)
+	c := newConsumer(t, group, topic)
+	t.Cleanup(func() { c.Close(context.Background()) })
+	if err := c.Commit(t.Context(), pollN(t, c, short)...); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	read := size()
+	for range 40 {
+		write(before, 1, 400_000)
+	}
+	unread := (size() - read) / queueRetention
+	before.stop()
+
+	blind := startQueue(t, topic, group, "")
+	if got := blind.metric(t, "siem_queue_fill_ratio"); got > unread/2 {
+		t.Errorf("đối chứng: không có trí nhớ mà nói %.1f%%, thật %.1f%%; bài không thử được điều nó nói", got*100, unread*100)
+	}
+	blind.stop()
+
+	after := startQueue(t, topic, group, dir)
+	after.link.Cut()
+	got := after.metric(t, "siem_queue_fill_ratio")
+	t.Logf("chưa đọc %.1f%%; bật lại không trí nhớ nói %.1f%%, có trí nhớ nói %.1f%%", unread*100, blind.metric(t, "siem_queue_fill_ratio")*100, got*100)
+	if got < unread || got > unread+0.1 { // mẫu chứa chỗ đang đọc được tính cả, nên luôn dư một chút
+		t.Errorf("có trí nhớ mà nói %.1f%%, thật %.1f%%", got*100, unread*100)
+	}
+	for deadline := time.Now().Add(2 * time.Minute); ; {
+		if ok, _ := after.Open(); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("ghi hai phút mà Fill chưa đóng")
+		}
+		write(after, 100, 2000)
+	}
+	if stopped := (size() - read) / queueRetention; stopped < 0.85 || stopped >= 1 {
+		t.Errorf("đóng khi phần chưa đọc là %.1f%%, muốn quanh 90%% và dưới 100%%", stopped*100)
 	}
 }
