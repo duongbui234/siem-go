@@ -21,6 +21,8 @@
 
 ## Comments
 
+**26/12/2026, Claude:** lượt sao lưu đầu tiên do timer chạy đạt: 02:30:33, 11 giây, 3,9 MB, cả kho PostgreSQL 27,3 MB. Còn chờ lượt khôi phục thử Chủ nhật.
+
 **26/12/2026, Claude:** ddevtk đã đặt quy tắc tự xoá; đọc lại bằng `b2_list_buckets` thấy đúng 365 và 1 ngày. Đường S3 thì khoá của siem-go bị từ chối (`not entitled`), nên siem-go không tự kiểm được quy tắc này.
 
 **26/12/2026, Claude:** đã bật trên bản cài hằng ngày, bản `v0.1.0-43-g69ab547`, khoá đọc loại hậu lượng tử.

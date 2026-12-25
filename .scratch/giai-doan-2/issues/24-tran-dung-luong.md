@@ -1,6 +1,6 @@
 # 24: Bản lưu không vượt 10 GB
 
-**Status:** ready-for-human
+**Status:** done
 **Loại:** feat
 **Khu vực:** archive, ops
 **Thiết kế:** mục 3.8, 3.11, 5 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)
@@ -20,9 +20,11 @@ ddevtk duyệt cả ba việc ngày 26/12/2026:
 - [x] `archive.max_bytes`: sắp quá trần thì ngừng gửi sự kiện và mở sự cố, không gửi tệp dở, không bao giờ vượt; bản cài hằng ngày đặt 9 GB
 - [x] Gần tới trần thì báo trước khi chạm
 - [x] Phần của PostgreSQL có số đo, để biết 1 GB còn lại có đủ không
-- [ ] **Cần ddevtk:** xem dòng Storage ở Caps & Alerts của Backblaze ghi gì; quy tắc tự xoá ở ticket 22 đã xong
+- [x] **Cần ddevtk:** xem dòng Storage ở Caps & Alerts của Backblaze ghi gì; quy tắc tự xoá ở ticket 22 đã xong
 
 ## Comments
+
+**26/12/2026, Claude:** trang Caps & Alerts ghi Storage 0 USD, 10 GB: tài khoản không thẻ đã bị chặn sẵn ở đó, nên có đủ hai lớp. Cùng trang có thêm giới hạn lượt gọi mỗi ngày: ticket 25.
 
 **26/12/2026, Claude:** Backblaze đòi có thẻ thanh toán mới cho sửa trần, mà ddevtk không thêm thẻ. Vậy lớp chặn thứ hai chỉ có nếu tài khoản không thẻ vốn đã bị giới hạn sẵn; tài liệu của họ không nói. Dòng Storage ghi "No Cap" thì phải siết thêm phần PostgreSQL, vì siem-go chỉ báo chứ không chặn phần đó.
 
