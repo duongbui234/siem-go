@@ -4,7 +4,7 @@ Một SIEM viết bằng Go cho một tổ chức: nhận log bảo mật, chu�
 
 Đích là một SIEM cài xong là dùng được: có sẵn luật, parser, vị trí địa lý của IP, dashboard; thiết kế để chạy trên ba máy và mất một máy vẫn không mất log đã nhận. Dự án cũng là một cách học Go, nên mỗi phần có một bài giải thích đi kèm. Ý tưởng ban đầu đến từ hành vi của [nano](https://github.com/nano-rs/nano), một SIEM mã mở; thiết kế và mã ở đây là của riêng dự án, không có dòng mã nào của nano.
 
-**Chưa dùng được để giữ log thật.** Chưa có bản phát hành, chưa điều gì ở đoạn trên được làm xong. Bản 1.0 nhắm tới một máy; việc thử trên ba máy thật nằm sau 1.0.
+**Chưa dùng được để giữ log thật.** Chưa có bản phát hành để cài (tag `v0.1.0` chỉ đánh dấu hết giai đoạn 1), và chưa điều gì ở đoạn trên được làm xong. Bản 1.0 nhắm tới một máy; việc thử trên ba máy thật nằm sau 1.0.
 
 ## Trạng thái
 

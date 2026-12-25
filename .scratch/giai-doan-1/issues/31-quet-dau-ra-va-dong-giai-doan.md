@@ -30,4 +30,4 @@ Ba chỗ người viết tự chọn:
 
 Phát hiện khi viết bài học: `logging.RawLine` chưa được mã sản phẩm nào dùng (TD-34), và luật "chỉ `kafkax` import `franz-go`" của ADR-0021 chưa được mã theo (TD-35).
 
-**25/12/2026: đóng giai đoạn.** Chín bài đạt trên mã `c73da5d`, [kết quả ở spec](../spec.md#kết-quả-thoát). Lượt đêm [run 51719164569](https://github.com/duongbui234/siem-go/actions/runs/51719164569) chạy bằng tay với hạt giống 20261299, khác hạt giống theo ngày của các lượt trước. Tag `v0.1.0` đã đề nghị, chờ ddevtk.
+**25/12/2026: đóng giai đoạn.** Chín bài đạt trên mã `c73da5d`, [kết quả ở spec](../spec.md#kết-quả-thoát). Lượt đêm [run 51719164569](https://github.com/duongbui234/siem-go/actions/runs/51719164569) chạy bằng tay với hạt giống 20261299, khác hạt giống theo ngày của các lượt trước. ddevtk đồng ý ngày 25/12/2026, tag `v0.1.0` gắn ở `c6eeacf`.
