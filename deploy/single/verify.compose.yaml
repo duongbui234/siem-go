@@ -18,16 +18,16 @@ x-postgres: &postgres
   mem_limit: 512m
 
 services:
-  # Chạy một lần rồi thoát: chép bản sao lưu vào volume trống. Tham số thêm vào của pgbackrest đi sau tên service.
-  restore:
+  # Chạy một lệnh pgbackrest rồi thoát: `restore` chép bản sao lưu vào volume trống, `info` đọc danh sách bản sao lưu.
+  pgbackrest:
     <<: *postgres
     user: postgres
     profiles: [cong-cu]
     entrypoint:
       - sh
       - -c
-      - 'install -d -m 0700 "$$PGDATA" && exec pgbackrest --stanza=siem "$$@" restore'
-      - restore
+      - 'install -d -m 0700 "$$PGDATA" && exec pgbackrest --stanza=siem "$$@"'
+      - pgbackrest
 
   postgres:
     <<: *postgres

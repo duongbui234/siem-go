@@ -13,6 +13,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/s3x"
 )
 
 // Tệp này là phần "làm lại không ghi thêm" (LLD 05 mục 3.11). Lần trước chết sau khi gửi bản kê mà chưa kịp ghi vào
@@ -26,27 +27,29 @@ const maxManifest = 4 << 20
 // shelf là những bản kê thấy được trên kho đối tượng, đọc từng ngày một khi cần tới. Sống trong một lượt.
 type shelf struct {
 	store Store
-	days  map[string]map[string]string // ngày → tên bản kê → phiên bản ĐẦU TIÊN của nó
+	days  map[string]map[string]s3x.Version // ngày → tên bản kê → phiên bản ĐẦU TIÊN của nó
 }
 
 // newShelf trả một shelf chưa đọc gì.
-func newShelf(store Store) *shelf { return &shelf{store: store, days: map[string]map[string]string{}} }
+func newShelf(store Store) *shelf {
+	return &shelf{store: store, days: map[string]map[string]s3x.Version{}}
+}
 
 // day liệt kê các bản kê của một ngày, một lần cho mỗi ngày. Tên có nhiều phiên bản thì lấy bản đầu tiên: khoá của jobs
 // đè được một bản kê, nhưng không xoá được bản gốc (T-34).
-func (s *shelf) day(ctx context.Context, day string) (map[string]string, error) {
+func (s *shelf) day(ctx context.Context, day string) (map[string]s3x.Version, error) {
 	if seen, ok := s.days[day]; ok {
 		return seen, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	seen := map[string]string{}
+	seen := map[string]s3x.Version{}
 	for v, err := range s.store.Versions(ctx, Prefix+"dt="+day+"/") {
 		if err != nil {
 			return nil, err
 		}
 		if !v.Deleted && strings.HasSuffix(v.Key, manifestSuffix) {
-			seen[v.Key] = v.ID // cùng tên thì mới trước cũ sau, nên lần ghi cuối cùng là bản đầu tiên
+			seen[v.Key] = v // cùng tên thì mới trước cũ sau, nên lần ghi cuối cùng là bản đầu tiên
 		}
 	}
 	s.days[day] = seen
@@ -65,9 +68,9 @@ func (s *shelf) find(ctx context.Context, topicID uuid.UUID, partition int32, fr
 			return "", "", err
 		}
 		prefix := filePrefix(d, topicID, partition, from)
-		for name, id := range names {
+		for name, first := range names {
 			if strings.HasPrefix(name, prefix) {
-				return name, id, nil
+				return name, first.ID, nil
 			}
 		}
 	}

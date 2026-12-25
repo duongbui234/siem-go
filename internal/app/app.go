@@ -14,7 +14,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -26,33 +25,13 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
+	"github.com/duongbui234/siem-go/internal/platform/buildinfo"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
-
-// version là phiên bản đặt lúc build bằng -ldflags "-X …/internal/app.version=v0.1.0-3-gabc". Chỉ
-// Dockerfile đặt nó: bên trong image không có .git nên Go không tự ghi được mã commit. Trống ở mọi bản
-// build khác; hỏi buildVersion, đừng đọc thẳng biến này.
-var version string
-
-// buildVersion trả phiên bản ghi vào siem_build_info, để nhìn /metrics là biết tiến trình đang chạy
-// commit nào. linked là giá trị -ldflags (biến version), thắng khi có. Không có thì dùng thứ `go build` tự
-// ghi vào binary khi build trong một cây git: phiên bản suy từ tag, giờ và mã commit, kèm "+dirty" khi cây
-// còn sửa dở. Không có cả hai (go test, `go run` một tệp) thì là "dev". info nil được: binary không mang
-// thông tin build.
-func buildVersion(linked string, info *debug.BuildInfo) string {
-	switch {
-	case linked != "":
-		return linked
-	case info != nil && info.Main.Version != "" && info.Main.Version != "(devel)":
-		return info.Main.Version
-	default:
-		return "dev"
-	}
-}
 
 // allTargets là giá trị -target chạy mọi target trong một tiến trình (lab, test e2e).
 const allTargets = "all"
@@ -255,11 +234,10 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	}
 	logInstallation(ctx, log, cfg)
 
-	info, _ := debug.ReadBuildInfo() // nil khi không đọc được: buildVersion trả "dev"
 	buildInfo := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name:        "siem_build_info",
 		Help:        "Build version and target of this process; value is always 1.",
-		ConstLabels: prometheus.Labels{"version": buildVersion(version, info), "target": *targetFlag},
+		ConstLabels: prometheus.Labels{"version": buildinfo.Version(), "target": *targetFlag},
 	})
 	buildInfo.Set(1)
 	accepted := prometheus.NewCounterVec(prometheus.CounterOpts{

@@ -22,7 +22,7 @@ COPY . .
 # thứ trình gỡ lỗi cần khi phải mổ một lần sập.
 ARG VERSION=dev
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags "-X github.com/duongbui234/siem-go/internal/app.version=${VERSION}" \
+    go build -trimpath -ldflags "-X github.com/duongbui234/siem-go/internal/platform/buildinfo.linked=${VERSION}" \
       -o /out/ ./cmd/siem-go ./cmd/siemctl ./cmd/loggen
 
 # Volume trống lấy chủ và quyền từ thư mục có sẵn trong image, nên thư mục này phải thuộc 65532 từ đây:

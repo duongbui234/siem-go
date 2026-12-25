@@ -185,6 +185,15 @@ func (v Vandal) MakeBucket(ctx context.Context, versioned bool) error {
 	return v.api.EnableVersioning(ctx, v.bucket)
 }
 
+// MakeLocked tạo bucket của cfg đúng như ADR-0044 đòi: khoá chống xoá governance, hạn mặc định 365 ngày.
+func (v Vandal) MakeLocked(ctx context.Context) error {
+	if err := v.api.MakeBucket(ctx, v.bucket, minio.MakeBucketOptions{ObjectLocking: true}); err != nil {
+		return err
+	}
+	mode, unit, days := minio.Governance, minio.Days, uint(s3x.MinLockDays)
+	return v.api.SetObjectLockConfig(ctx, v.bucket, &mode, &days, &unit)
+}
+
 // Overwrite ghi content thành phiên bản mới của key.
 func (v Vandal) Overwrite(ctx context.Context, key, content string) error {
 	_, err := v.api.PutObject(ctx, v.bucket, key, strings.NewReader(content), int64(len(content)), minio.PutObjectOptions{})

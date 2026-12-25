@@ -111,6 +111,9 @@ func (c Config) publicSecrets() []error {
 		{"jobs.clickhouse_password", c.Jobs.ClickHousePassword},
 		{"archive.access_key", c.Archive.AccessKey},
 		{"archive.secret_key", c.Archive.SecretKey},
+		{"recovery.access_key", c.Recovery.AccessKey},
+		{"recovery.secret_key", c.Recovery.SecretKey},
+		{"recovery.identity", c.Recovery.Identity},
 	} {
 		for _, public := range repoconfig.PublicSecrets() {
 			if strings.Contains(s.value.Reveal(), public) {

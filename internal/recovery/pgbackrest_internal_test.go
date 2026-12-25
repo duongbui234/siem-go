@@ -37,6 +37,7 @@ func TestParseInfo(t *testing.T) {
 		{name: "chưa có bản nào", in: `[{"backup":[],"name":"siem","status":{"code":2,"message":"no valid backups"}}]`},
 		{name: "của bản cài khác", in: strings.Replace(string(good), `"name": "siem"`, `"name": "khac"`, 1)},
 		{name: "kho chết", in: dead, wantErr: "HostConnectError"},
+		{name: "khoá mã hoá sai, câu lỗi có byte rác", in: strings.Replace(dead, "[HostConnectError] unable to get address for 'kho'", "[FormatError] unable to load info file: \x19\x1b[2J\xff\x01", 1), wantErr: "unable to load info file: "},
 		{name: "không phải JSON", in: "ERROR: ...", wantErr: "unreadable answer"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -47,6 +48,9 @@ func TestParseInfo(t *testing.T) {
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("parseInfo() (-muốn +được):\n%s", diff)
+			}
+			if err != nil && strings.ContainsFunc(err.Error(), func(r rune) bool { return r < ' ' || r == '\uFFFD' }) {
+				t.Errorf("câu lỗi mang byte rác ra terminal (T-42): %q", err)
 			}
 		})
 	}
@@ -133,5 +137,37 @@ func TestProblems(t *testing.T) {
 	}
 	if p := BackupProblems(lease.Status{Age: 1000 * time.Hour}); len(p) != 0 {
 		t.Errorf("chưa bật sao lưu bao giờ mà báo %+v", p)
+	}
+}
+
+// TestKitNotice: nhắc khi chưa kiểm lần nào và khi đã quá 90 ngày.
+func TestKitNotice(t *testing.T) {
+	t.Parallel()
+	const day = 24 * time.Hour
+	for _, tt := range []struct {
+		name string
+		s    lease.Status
+		want string
+	}{
+		{"chưa lần nào", lease.Status{Age: day}, "CHƯA ĐƯỢC KIỂM"},
+		{"90 ngày", lease.Status{LastOK: time.Now(), Age: 90 * day}, ""},
+		{"91 ngày", lease.Status{LastOK: time.Now(), Age: 91 * day}, "đã 91 ngày"},
+	} {
+		if got := KitNotice(tt.s); (got == "") != (tt.want == "") || !strings.Contains(got, tt.want) {
+			t.Errorf("%s: %q, muốn có %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestPgConf_RoundTrip: thứ storage.sh và phiếu cần đọc lại từ secret.conf ra đúng như đã ghi; trường trống thì không có dòng nào.
+func TestPgConf_RoundTrip(t *testing.T) {
+	t.Parallel()
+	c := PgConf{Endpoint: "s3.vi-du", Region: "r", Bucket: "kho", AccessKey: "a", SecretKey: "b=c", CipherPass: "d=="}
+	text := c.Text()
+	if bucket, cipher := ReadPgConf("# repo1-s3-bucket=cu\n" + text); bucket != "kho" || cipher.Reveal() != "d==" {
+		t.Errorf("đọc lại ra %q, %q từ:\n%s", bucket, cipher.Reveal(), text)
+	}
+	if strings.Contains(text, "ca-file") || !strings.HasPrefix(text, "[global]\n") {
+		t.Errorf("secret.conf:\n%s", text)
 	}
 }

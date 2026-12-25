@@ -1,4 +1,4 @@
-package app
+package buildinfo
 
 import (
 	"runtime/debug"
@@ -25,8 +25,8 @@ func TestBuildVersion(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := buildVersion(tt.linked, tt.info); got != tt.want {
-				t.Errorf("buildVersion(%q, …) = %q, muốn %q", tt.linked, got, tt.want)
+			if got := choose(tt.linked, tt.info); got != tt.want {
+				t.Errorf("choose(%q, …) = %q, muốn %q", tt.linked, got, tt.want)
 			}
 		})
 	}

@@ -19,8 +19,8 @@ import (
 // lệnh của systemd tới lượt ngày mai.
 const backupTimeout = 2 * time.Hour
 
-// runBackup chạy `siemctl backup run|status`; args là phần đứng sau "backup".
-func runBackup(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+// runBackup chạy `siemctl backup run|status|kit|keygen`; args là phần đứng sau "backup".
+func runBackup(ctx context.Context, args, env []string, in Stdin, out, errOut io.Writer) error {
 	if len(args) > 0 {
 		switch args[0] {
 		case "run":
@@ -30,6 +30,10 @@ func runBackup(ctx context.Context, args, env []string, out, errOut io.Writer) e
 				return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", args[1], usage)}
 			}
 			return runBackupStatus(ctx, env, out, errOut)
+		case "kit":
+			return runBackupKit(ctx, args[1:], env, in, out, errOut)
+		case "keygen":
+			return runBackupKeygen(args[1:], out)
 		}
 	}
 	return &UsageError{Err: errors.New(usage)}
@@ -94,6 +98,10 @@ func runBackupStatus(ctx context.Context, env []string, out, errOut io.Writer) e
 		return err
 	}
 	defer closeConn()
+	kit, err := lease.ReadStatus(ctx, conn, recovery.KitJobName)
+	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
+		return err
+	}
 	s, err := lease.ReadStatus(ctx, conn, recovery.BackupJobName)
 	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
 		return err
@@ -102,12 +110,16 @@ func runBackupStatus(ctx context.Context, env []string, out, errOut io.Writer) e
 	if err != nil {
 		return err
 	}
-	return printBackup(out, s, w)
+	return printBackup(out, kit, s, w)
 }
 
-// printBackup in kết quả của `siemctl backup status`.
-func printBackup(out io.Writer, s lease.Status, w recovery.WAL) error {
+// printBackup in kết quả của `siemctl backup status`. Phiếu chưa kiểm thì câu đó đứng đầu: bản sao lưu nào cũng vô dụng khi tờ giấy
+// để mở nó bị chép sai. Chưa bật sao lưu thì chưa có gì để kiểm, nên không nhắc.
+func printBackup(out io.Writer, kit, s lease.Status, w recovery.WAL) error {
 	p := &printer{w: out}
+	if notice := recovery.KitNotice(kit); notice != "" && w.On {
+		p.printf("%s\n\n", notice)
+	}
 	if b, ok := recovery.ReadBackup(s); ok {
 		p.printf("Sao lưu đầy đủ: %s, xong lúc %s, %s trước, %.1f MB trên kho; đang giữ %d bản\n",
 			b.Label, b.Stop.Format(time.RFC3339), s.Age.Truncate(time.Second), float64(b.Bytes)/1e6, b.Count)

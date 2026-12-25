@@ -42,7 +42,7 @@ load() {
 }
 load "$dir/secrets.env"
 if [ -r "$dir/recovery.env" ]; then load "$dir/recovery.env"; fi
-export SIEM_RECOVERY_VERIFY_FILE=$here/verify.compose.yaml
+export SINGLE_VERIFY_FILE=$here/verify.compose.yaml
 if [ -r "$here/image.env" ]; then load "$here/image.env"; fi
 if [ -r "$dir/pgbackrest.conf" ]; then
   SINGLE_PGBACKREST_CONF=$(cat "$dir/pgbackrest.conf")

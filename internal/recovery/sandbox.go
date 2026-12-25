@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// SandboxCA là chỗ mà tệp CA của kho đối tượng được gắn vào trong container tạm (VERIFY_CA_FILE).
+const SandboxCA = "/etc/pgbackrest/ca.crt"
+
 // Sandbox là chỗ khôi phục thử: một dự án Compose riêng dựng từ deploy/single/verify.compose.yaml. Mọi thứ nó tạo ra mang tên
 // dự án đó, nên Clean dọn hết mà không đụng thứ khác.
 type Sandbox struct {
@@ -23,14 +26,28 @@ func (s Sandbox) compose(ctx context.Context, args ...string) ([]byte, error) {
 	return s.Run(ctx, "docker", slices.Concat([]string{"compose", "--progress", "quiet", "--file", s.File, "--project-name", s.Project}, args)...)
 }
 
+// pgbackrest chạy một lệnh pgbackrest trong container tạm.
+func (s Sandbox) pgbackrest(ctx context.Context, args ...string) ([]byte, error) {
+	return s.compose(ctx, append([]string{"run", "--rm", "--no-deps", "-T", "pgbackrest"}, args...)...)
+}
+
+// Backups hỏi kho sao lưu những bản đang có, bằng cấu hình của chỗ này chứ không phải của bản đang chạy.
+func (s Sandbox) Backups(ctx context.Context) ([]Backup, error) {
+	raw, err := s.pgbackrest(ctx, "--output=json", "info")
+	if err != nil {
+		return nil, fmt.Errorf("list postgres backups: %w", err)
+	}
+	return parseInfo(raw)
+}
+
 // RestorePostgres chép bản sao lưu vào một volume trống rồi bật PostgreSQL trên đó, và chờ nó phát lại xong WAL. target là giờ
-// phải quay về; zero là tới hết WAL đã ra khỏi máy. Giờ nằm ngoài khoảng đang giữ thì PostgreSQL không lên được và hàm trả lỗi.
+// phải quay về; zero là tới hết WAL đã ra khỏi máy. Giờ trước lúc bản đầy đủ cũ nhất xong, hay sau đoạn WAL cuối, thì trả lỗi.
 func (s Sandbox) RestorePostgres(ctx context.Context, target time.Time) error {
-	args := []string{"run", "--rm", "--no-deps", "-T", "restore"}
+	var args []string
 	if !target.IsZero() {
 		args = append(args, "--type=time", "--target="+target.UTC().Format("2006-01-02 15:04:05.000000+00"), "--target-action=promote")
 	}
-	if _, err := s.compose(ctx, args...); err != nil {
+	if _, err := s.pgbackrest(ctx, append(args, "restore")...); err != nil {
 		return fmt.Errorf("restore postgres: %w", err)
 	}
 	if _, err := s.compose(ctx, "up", "--detach", "--wait", "--wait-timeout", "900", "postgres"); err != nil {

@@ -249,8 +249,16 @@ type Archive struct {
 
 // Recovery cho siemctl biết PostgreSQL chạy ở container nào. pgBackRest nằm trong container đó, và siemctl gọi nó qua docker trên
 // máy chủ (LLD 05 mục 3.14).
+//
+// Ba trường sau là thứ đọc được mọi bản lưu. Chúng nằm ở recovery.env của thư mục cài, chỉ siemctl trên máy chủ đọc, và không
+// bao giờ vào container nào (ADR-0044): siem-go chỉ cần khoá công khai.
 type Recovery struct {
 	PostgresContainer string `koanf:"postgres_container"`
+	// AccessKey và SecretKey là khoá chỉ đọc vào cả hai bucket.
+	AccessKey logging.Secret `koanf:"access_key"`
+	SecretKey logging.Secret `koanf:"secret_key"`
+	// Identity là khoá đọc của bản lưu sự kiện, AGE-SECRET-KEY-…, đi với archive.recipient.
+	Identity logging.Secret `koanf:"identity"`
 }
 
 // Enabled trả true khi mục archive.* đã khai đủ, false khi chưa khai gì. Khai dở thì trả lỗi nêu mọi khoá còn
@@ -381,6 +389,9 @@ var envKeys = map[string]string{
 	"SIEM_ARCHIVE_CA_FILE":    "archive.ca_file",
 
 	"SIEM_RECOVERY_POSTGRES_CONTAINER": "recovery.postgres_container",
+	"SIEM_RECOVERY_ACCESS_KEY":         "recovery.access_key",
+	"SIEM_RECOVERY_SECRET_KEY":         "recovery.secret_key",
+	"SIEM_RECOVERY_IDENTITY":           "recovery.identity",
 }
 
 // listKeys là các khoá kiểu danh sách, trong biến môi trường ngăn bởi dấu phẩy.

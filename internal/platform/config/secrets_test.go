@@ -147,6 +147,9 @@ func TestLoad_PublicSecretsRefused_T11(t *testing.T) {
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=lab-only-clickhouse",
 		"SIEM_ARCHIVE_ACCESS_KEY=lab-only-s3-jobs",
 		"SIEM_ARCHIVE_SECRET_KEY=lab-only-s3-jobs",
+		"SIEM_RECOVERY_ACCESS_KEY=lab-only-s3-recovery",
+		"SIEM_RECOVERY_SECRET_KEY=lab-only-s3-recovery",
+		"SIEM_RECOVERY_IDENTITY=AGE-SECRET-KEY-13X5SEJ8TG2QPVFN83V9UVZS8P88EY46WDXXK2KJ0TUD58N4NSPEQ8JGJ96",
 	}
 	// Hỏi chính Config: thêm một trường bí mật mà quên so nó thì bài này đỏ.
 	keys := secretKeys(reflect.TypeFor[config.Config](), "")

@@ -14,9 +14,10 @@
 #   6. Không bí mật nào hiện trong cấu hình đã ghép, kể cả của siemctl; tệp bí mật là 0400; siem-go chỉ
 #      cầm sáu bí mật của nó, không cái nào là của quản trị (T-05, T-12).
 #   7. Có pgbackrest.conf thì PostgreSQL mới đẩy WAL ra ngoài, và chỉ nó cầm khoá sao lưu (T-34).
-#   8. Vector và loggen chỉ có mặt ở bản cài hằng ngày; Vector chờ siem-go thay vì bỏ log, đọc tiếp qua lần
+#   8. storage.sh khai chỗ lưu mà không in khoá, khoá đọc không vào container nào, phiếu in ra đủ mục (T-11, T-45).
+#   9. Vector và loggen chỉ có mặt ở bản cài hằng ngày; Vector chờ siem-go thay vì bỏ log, đọc tiếp qua lần
 #      bật máy, và bỏ qua log của Docker cùng siem-go; hạn dừng trong unit systemd dài hơn tổng hạn của Compose.
-#   9. setup.sh từ chối thư mục nằm trong cây mã, không ghi mật khẩu rỗng khi openssl hỏng, và sinh lại
+#  10. setup.sh từ chối thư mục nằm trong cây mã, không ghi mật khẩu rỗng khi openssl hỏng, và sinh lại
 #      đúng thứ bị mất của chứng chỉ.
 set -euo pipefail
 
@@ -103,6 +104,26 @@ if grep -q khoa-thu-sao-luu "$work/backup.json"; then bad "khoá sao lưu" "hi�
 [ "$(jq -r '.services | to_entries[] | select(any(.value.secrets[]?; .source == "pgbackrest")) | .key' "$work/backup.json")" = postgres ] \
   && ok "chỉ PostgreSQL cầm khoá sao lưu" || bad "khoá sao lưu" "có ở container khác"
 rm "$work/cai/pgbackrest.conf"
+
+# --- Khai chỗ lưu ngoài máy ---
+# storage.sh hỏi mười câu; ở đây trả lời thay. siemctl sinh khoá thì lấy từ cây mã, vì không có image nào ở bước này.
+deploy/single/setup.sh "$work/luu" >/dev/null
+mkdir -p "$work/luu/bin"
+go build -o "$work/luu/bin/siemctl" ./cmd/siemctl
+printf '%s\n' s3.vi-du.test vung-1 kho-su-kien ma-jobs bi-mat-jobs kho-pg ma-pg bi-mat-pg ma-doc bi-mat-doc >"$work/tra-loi"
+said=$(deploy/single/storage.sh "$work/luu" <"$work/tra-loi" 2>&1) || bad "storage.sh" "$said"
+if grep -qE 'bi-mat-(jobs|pg|doc)|AGE-SECRET' <<<"$said"; then bad "storage.sh" "in khoá ra màn hình"; else ok "storage.sh không in khoá nào"; fi
+[ "$(stat -c %a "$work/luu/pgbackrest.conf" "$work/luu/recovery.env" "$work/luu/secrets.env" | sort -u)" = 600 ] \
+  && ok "ba tệp có khoá là 0600" || bad "quyền tệp" "có tệp không phải 0600"
+if grep -qE 'bi-mat|AGE-SECRET' "$work/luu/siem.yaml"; then bad "siem.yaml" "có bí mật"; else ok "siem.yaml vẫn không có bí mật"; fi
+deploy/single/compose.sh "$work/luu" --profile '*' config --format json >"$work/luu.json"
+if grep -qE 'bi-mat-(jobs|pg|doc)|AGE-SECRET' "$work/luu.json"; then bad "chỗ lưu" "khoá hiện trong cấu hình đã ghép"; else ok "khoá của chỗ lưu không hiện trong cấu hình đã ghép"; fi
+if grep -q SIEM_RECOVERY "$work/luu.json"; then bad "khoá đọc" "đưa vào một container"; else ok "khoá đọc bản lưu không vào container nào"; fi
+kit=$(deploy/single/siemctl.sh "$work/luu" backup kit -force) || bad "backup kit" "không in được phiếu từ thư mục cài vừa khai"
+[ "$(grep -cE 's3.vi-du.test|vung-1|kho-su-kien|kho-pg|ma-doc|bi-mat-doc|AGE-SECRET-KEY-PQ-1' <<<"$kit")" = 7 ] && ! grep -qE 'bi-mat-(jobs|pg)$' <<<"$kit" \
+  && ok "phiếu in từ thư mục cài có đủ mục, và chỉ có khoá đọc" || bad "phiếu" "thiếu mục, hay có khoá ghi"
+again=$(deploy/single/storage.sh "$work/luu" <"$work/tra-loi" 2>&1) && bad "storage.sh lần hai" "khai đè lên chỗ lưu đang dùng" || {
+  grep -q 'đã có' <<<"$again" && ok "khai lần hai thì từ chối" || bad "storage.sh lần hai" "$again"; }
 
 # --- Bản cài hằng ngày ---
 plain=$(deploy/single/compose.sh "$work/cai" config --services | sort | paste -sd' ')

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -139,6 +140,45 @@ const (
 	infoNoBackup = 2
 )
 
+// RepoError là câu trả lời "không đọc được kho sao lưu" của pgBackRest.
+type RepoError struct {
+	// Kind là loại lỗi mà pgBackRest tự đặt, ví dụ HostConnectError; rỗng khi nó không nói.
+	Kind string
+	// Text là dòng đầu của câu lỗi, chỉ gồm ký tự in được: phần còn lại có khi là byte rác, và nó sắp ra terminal (T-42).
+	Text string
+}
+
+// Error nêu dòng đầu của câu lỗi.
+func (e *RepoError) Error() string { return "list postgres backups: " + e.Text }
+
+// Undecryptable cho biết lỗi có phải do khoá mã hoá sai không. aes-256-cbc không tự biết khoá sai: nó giải ra byte ngẫu nhiên, rồi
+// người đọc thấy một tệp sai dạng.
+func (e *RepoError) Undecryptable() bool {
+	return slices.Contains([]string{"FormatError", "CryptoError", "ChecksumError", "JsonFormatError"}, e.Kind)
+}
+
+// Refused cho biết kho đối tượng từ chối khoá truy cập.
+func (e *RepoError) Refused() bool { return e.Kind == "ProtocolError" }
+
+// repoKind là tên loại lỗi đứng đầu câu, trong ngoặc vuông.
+var repoKind = regexp.MustCompile(`^\[([A-Za-z]+)\] *`)
+
+// newRepoError đọc một câu lỗi của pgBackRest.
+func newRepoError(message string) *RepoError {
+	e := &RepoError{}
+	if m := repoKind.FindStringSubmatch(message); m != nil {
+		e.Kind = m[1]
+	}
+	line, _, _ := strings.Cut(message, "\n")
+	for _, r := range line {
+		if len(e.Text) >= 200 || r < ' ' || r > '~' {
+			break
+		}
+		e.Text += string(r)
+	}
+	return e
+}
+
 // parseInfo đọc JSON của `pgbackrest info`. Tách ra để thử bằng dữ liệu mẫu.
 func parseInfo(raw []byte) ([]Backup, error) {
 	type status struct {
@@ -168,7 +208,15 @@ func parseInfo(raw []byte) ([]Backup, error) {
 			} `json:"info"`
 		} `json:"backup"`
 	}
-	if err := json.Unmarshal(raw, &stanzas); err != nil {
+	// Khoá mã hoá sai thì pgBackRest chép thứ nó giải mã ra, tức là byte ngẫu nhiên, vào câu lỗi mà không thoát ký tự, và JSON hỏng.
+	// Đổi byte điều khiển thành dấu cách: ngoài chuỗi thì chúng vốn là khoảng trắng, trong chuỗi thì chúng không được có mặt.
+	clean := bytes.Map(func(r rune) rune {
+		if r < ' ' && r != '\n' {
+			return ' '
+		}
+		return r
+	}, raw)
+	if err := json.Unmarshal(clean, &stanzas); err != nil {
 		return nil, fmt.Errorf("list postgres backups: unreadable answer from pgbackrest: %w", err)
 	}
 	var out []Backup
@@ -183,7 +231,7 @@ func parseInfo(raw []byte) ([]Backup, error) {
 					why = r.Status.Message
 				}
 			}
-			return nil, fmt.Errorf("list postgres backups: %s (code %d)", why, c)
+			return nil, newRepoError(why)
 		}
 		for _, b := range s.Backup {
 			if b.Type != "full" || b.Error != nil && *b.Error {

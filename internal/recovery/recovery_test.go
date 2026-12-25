@@ -3,8 +3,11 @@
 package recovery_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -24,6 +27,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
 	"github.com/duongbui234/siem-go/internal/platform/s3x/s3test"
 	"github.com/duongbui234/siem-go/internal/recovery"
+	"github.com/duongbui234/siem-go/internal/siemctl"
 	"github.com/duongbui234/siem-go/migrations"
 )
 
@@ -47,6 +51,7 @@ type site struct {
 	db      *pgx.Conn
 	s3      s3x.Config // khoá của pgBackRest
 	conf    string     // secret.conf của pgBackRest
+	ca      string     // tệp CA mà uid khác cũng đọc được
 }
 
 // newSite dựng hai container, tạo bucket giữ phiên bản, áp lược đồ PostgreSQL. Dọn hết khi bài xong, kể cả khi hỏng.
@@ -82,6 +87,7 @@ func newSite(t *testing.T) *site {
 	if err := os.WriteFile(ca, pem, 0o644); err != nil { //nolint:gosec // G306: chứng chỉ CA là thứ công khai
 		t.Fatal(err)
 	}
+	s.ca = ca
 	s.docker = recovery.ExecEnv(
 		"RECOVERY_CA_FILE="+ca,
 		"RECOVERY_PROJECT="+s.project, "RECOVERY_S3_PORT="+strconv.Itoa(s3Port), "RECOVERY_POSTGRES_PORT="+strconv.Itoa(pgPort),
@@ -184,6 +190,9 @@ func abs(t *testing.T, rel string) string {
 	return p
 }
 
+// asKitError lấy kết luận về một mục của phiếu ra khỏi err.
+func asKitError(err error) (*recovery.KitError, bool) { return errors.AsType[*recovery.KitError](err) }
+
 // freePort trả một cổng loopback đang trống.
 func freePort(t *testing.T) int {
 	t.Helper()
@@ -217,6 +226,8 @@ func TestBackup_PointInTime(t *testing.T) {
 	if b.Count != 1 || b.Bytes <= 0 || !strings.HasSuffix(b.Label, "F") || time.Since(b.Stop) > time.Minute {
 		t.Errorf("bản sao lưu %+v", b)
 	}
+	// pgBackRest giữ giờ xong của bản sao lưu tới giây. Quay về một lúc trong chính giây đó thì nó không tìm ra bản nào đủ cũ.
+	time.Sleep(time.Until(b.Stop.Add(2 * time.Second)))
 	s.exec(t, insert, 2)
 	var between time.Time
 	if err := s.db.QueryRow(t.Context(), "SELECT clock_timestamp()").Scan(&between); err != nil {
@@ -340,5 +351,30 @@ func TestBackup_IdleIsNotLate(t *testing.T) {
 	}
 	if got, ok := recovery.ReadBackup(st); !ok || got.Label != b.Label || st.LastError == "" {
 		t.Errorf("sau một lần tốt rồi một lần hỏng: %+v, lỗi %q", got, st.LastError)
+	}
+
+	// Phiếu chưa kiểm thì câu đó phải là dòng đầu tiên; một lần không đạt vẫn là chưa kiểm; đạt rồi thì thôi nhắc.
+	status := func() string {
+		var out bytes.Buffer
+		if err := siemctl.Run(t.Context(), []string{"backup", "status"}, []string{"SIEM_POSTGRES_ADMIN_DSN=" + s.dsn}, siemctl.Stdin{}, &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	for _, step := range []struct {
+		name   string
+		record func() error
+		nags   bool
+	}{
+		{"chưa kiểm lần nào", func() error { return nil }, true},
+		{"kiểm mà không đạt", func() error { return recovery.RecordKit(t.Context(), s.db, errors.New("mục 4 sai")) }, true},
+		{"đã đạt", func() error { return recovery.RecordKit(t.Context(), s.db, nil) }, false},
+	} {
+		if err := step.record(); err != nil {
+			t.Fatal(err)
+		}
+		if out := status(); strings.HasPrefix(out, "PHIẾU KHÔI PHỤC CHƯA ĐƯỢC KIỂM") != step.nags {
+			t.Errorf("%s, `backup status` in:\n%s", step.name, out)
+		}
 	}
 }

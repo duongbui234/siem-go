@@ -91,12 +91,12 @@ build   vcs.revision=5041ba4c84634fdb2ea231bdaa78ea061f052bc7
 build   vcs.modified=true
 ```
 
-`buildVersion` trong `internal/app/app.go` dùng nó cho số đo `siem_build_info`, nên nhìn `/metrics` là biết đang chạy commit nào. `package.json` thì có `version` do người gõ; ở đây công cụ tự ghi, nên không quên được.
+`buildinfo.Version` trong `internal/platform/buildinfo` dùng nó cho số đo `siem_build_info`, nên nhìn `/metrics` là biết đang chạy commit nào. `package.json` thì có `version` do người gõ; ở đây công cụ tự ghi, nên không quên được.
 
 **`-ldflags "-X …"`.** Trong image thì cách trên không dùng được: `.git` không có ở đó, Go ghi `(devel)`. `Dockerfile` nhận mã commit từ bên ngoài và nhờ trình liên kết đặt giá trị cho một biến:
 
 ```go
-var version string // -X github.com/duongbui234/siem-go/internal/app.version=v0.1.0-17-g5041ba4-dirty
+var linked string // -X github.com/duongbui234/siem-go/internal/platform/buildinfo.linked=v0.1.0-17-g5041ba4-dirty
 ```
 
 `-X` chỉ đặt được biến `string` ở mức gói. Gõ sai tên biến thì không có lỗi nào, biến cứ trống. Vì vậy `single-check` đọc `/metrics` và so với `git describe`.

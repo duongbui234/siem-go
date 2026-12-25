@@ -14,6 +14,10 @@
     {
       "name": "pgbackrest", "credentials": [{"accessKey": "lab-pgbackrest", "secretKey": "lab-only-s3-pgbackrest"}],
       "actions": ["Read:siem-go-pg*", "List:siem-go-pg*", "Write:siem-go-pg*"]
+    },
+    {
+      "name": "recovery", "credentials": [{"accessKey": "lab-recovery", "secretKey": "lab-only-s3-recovery"}],
+      "actions": ["Read:siem-go-*", "List:siem-go-*"]
     }
   ]
 }
