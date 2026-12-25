@@ -17,7 +17,6 @@ package siemctl
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -57,7 +56,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl retention show [-config path]
        siemctl retention set <class> <days> [-confirm <days>]
        siemctl reconcile status
-       siemctl reconcile run [-partition <n> -from <offset> -to <offset>]
+       siemctl reconcile run [-partition <n> -from <offset> -to <offset> [-mark-lost]]
        siemctl reconcile ack
        siemctl archive status [-config path]
        siemctl archive verify [-config path] (<file> | -all)
@@ -150,18 +149,14 @@ func runMigrate(ctx context.Context, args, env []string, out, errOut io.Writer) 
 		return &UsageError{Err: errors.New(usage)}
 	}
 	isUp := args[0] == "up"
-	flags := flag.NewFlagSet("siemctl migrate "+args[0], flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl migrate " + args[0])
 	path := flags.String("config", "", "path to the YAML config file")
 	var newStore bool
 	if isUp {
 		flags.BoolVar(&newStore, "new-store", false, "the ClickHouse database is new: write the existing install id to it")
 	}
-	if err := flags.Parse(args[1:]); err != nil {
-		return &UsageError{Err: fmt.Errorf("%w; %s", err, usage)}
-	}
-	if flags.NArg() > 0 {
-		return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)}
+	if err := parseFlags(flags, args[1:], 0); err != nil {
+		return err
 	}
 	cfg, err := loadMigrateConfig(env, *path, isUp)
 	if err != nil {

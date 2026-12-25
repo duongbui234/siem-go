@@ -3,8 +3,11 @@ package archive
 import (
 	"cmp"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -118,7 +121,33 @@ func fileOf(name string) string { return strings.TrimSuffix(name, manifestSuffix
 
 // dayOf đọc ngày trong một tên tệp hay bản kê; zero khi tên không đúng dạng.
 func dayOf(name string) time.Time {
-	day, _, _ := strings.Cut(strings.TrimPrefix(name, Prefix+"dt="), "/")
-	t, _ := time.Parse(time.DateOnly, day)
-	return t
+	n, _ := ParseName(name)
+	return n.Day
 }
+
+// Name là những gì tên một tệp của bản lưu nói về nó.
+type Name struct {
+	Day       time.Time // ngày UTC
+	Partition int32
+	Topic     string // tám ký tự đầu của mã topic
+	offsets.Range
+}
+
+// ParseName đọc tên một tệp hay bản kê; ok = false khi tên không đúng dạng của fileKey.
+func ParseName(key string) (n Name, ok bool) {
+	parts := nameForm.FindStringSubmatch(key)
+	if parts == nil {
+		return Name{}, false
+	}
+	day, errDay := time.Parse(time.DateOnly, parts[1])
+	partition, errPartition := strconv.ParseInt(parts[2], 10, 32)
+	from, errFrom := strconv.ParseInt(parts[4], 10, 64)
+	to, errTo := strconv.ParseInt(parts[5], 10, 64)
+	if errors.Join(errDay, errPartition, errFrom, errTo) != nil {
+		return Name{}, false
+	}
+	return Name{Day: day, Partition: int32(partition), Topic: parts[3], From: from, To: to}, true
+}
+
+// nameForm là dạng của một tên: ngày, partition, topic, đầu dải, cuối dải.
+var nameForm = regexp.MustCompile(`^events/dt=(\d{4}-\d{2}-\d{2})/p=(\d+)/([0-9a-f]{8})-(\d+)-(\d+)\.(?:parquet\.age|json)$`)

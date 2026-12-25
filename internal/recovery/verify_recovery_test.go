@@ -79,18 +79,19 @@ ON CONFLICT (topic_id, partition) DO UPDATE SET verified_to = excluded.verified_
 func (s *site) seed(t *testing.T, key *age.HybridIdentity) (oldDay string) {
 	t.Helper()
 	s.must(t, "up", "--detach", "--wait", "clickhouse")
+	native, web := s.published(t, "clickhouse", 9000), "http://"+s.published(t, "clickhouse", 8123)
 	// Đúng cách mà bài khôi phục thử dựng kho trống: lược đồ thật, và không tự xoá dòng quá hạn.
-	schema, err := siemctl.RebuildEvents(t.Context(), s.chNative, s.chHTTP, adminPassword)
+	schema, err := siemctl.RebuildEvents(t.Context(), native, web, adminPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = schema.Close() })
-	client, err := chquery.Open(t.Context(), chquery.Config{Addr: []string{s.chNative}, Database: "siem", Username: "siem_admin", Password: adminPassword})
+	client, err := chquery.Open(t.Context(), chquery.Config{Addr: []string{native}, Database: "siem", Username: "siem_admin", Password: adminPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	http, err := chquery.NewExporter(chquery.ExportConfig{URL: s.chHTTP, Database: "siem", Username: "siem_admin", Password: adminPassword})
+	http, err := chquery.NewHTTPClient(chquery.HTTPConfig{URL: web, Database: "siem", Username: "siem_admin", Password: adminPassword})
 	if err != nil {
 		t.Fatal(err)
 	}

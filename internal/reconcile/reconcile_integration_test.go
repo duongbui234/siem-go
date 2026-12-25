@@ -347,8 +347,10 @@ func (b *bench) verified(t *testing.T, p int32) int64 {
 	return v
 }
 
-// r viết gọn một dải, set một tập.
-func r(from, to int64) offsets.Range      { return offsets.Range{From: from, To: to} }
+// r viết gọn một dải.
+func r(from, to int64) offsets.Range { return offsets.Range{From: from, To: to} }
+
+// set viết gọn một tập.
 func set(rs ...offsets.Range) offsets.Set { return offsets.NewSet(rs...) }
 
 // metric đọc một số đo của Reconciler.
@@ -1108,6 +1110,33 @@ func TestReconcile_AskedBelowKafka(t *testing.T) {
 	}
 	if len(out.Problems) != 0 || len(b.reasons(t, topicID)) != 0 {
 		t.Errorf("sự cố %+v, lý do %v; muốn không có gì", out.Problems, b.reasons(t, topicID))
+	}
+}
+
+// TestReconcile_MarkLost: như bài trên, nhưng người vận hành nói phần không còn ở đâu thì cứ coi là mất: đúng phần đó thành "mất hẳn", có
+// sự cố, và phần kho vẫn còn thì không bị đụng tới. Không có cách này thì bản lưu đứng mãi trước một dải như vậy.
+func TestReconcile_MarkLost(t *testing.T) {
+	t.Parallel()
+	w := &world{topicID: topicID, start: map[int32]int64{0: 0}, committed: map[int32]int64{0: 1000}, stored: map[int32]offsets.Set{0: set(r(0, 1000))}}
+	b := newBench(t, w)
+	b.report(t)
+	w.start[0], w.since, w.trimmed = 300, map[int32]int64{0: 800}, 350
+	w.stored[0] = set(r(0, 100), r(250, 260), r(400, 1000))
+	b.exec(t, `UPDATE siem.job_state SET request = '{"partition": 0, "from": 50, "to": 500, "mark_lost": true}'`)
+	out, err := b.pass(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := out.Report.(reconcile.Report)
+	// [100, 250) và [260, 300) Kafka đã xoá từ trước, [300, 350) xoá lúc đang đọc: 240 offset mất. [350, 400) bù được.
+	if rep.Missing != 0 || rep.Refilled != 50 || rep.Asked == nil || rep.Asked.Gone != 0 || rep.ExcusedBy[reconcile.Lost] != 240 {
+		t.Errorf("báo cáo %+v, dải đã nhờ %+v; muốn thiếu 0, bù 50, mất hẳn 240", rep, rep.Asked)
+	}
+	if diff := cmp.Diff(map[string]int64{"lost": 240}, b.reasons(t, topicID)); diff != "" {
+		t.Errorf("các dòng trong bảng (-muốn +được):\n%s", diff)
+	}
+	if len(out.Problems) != 1 || out.Problems[0].Key != "reconcile-lost" {
+		t.Errorf("sự cố %+v, muốn reconcile-lost", out.Problems)
 	}
 }
 

@@ -107,7 +107,7 @@ siem-go/
 | `make lab-up`, `make lab-down` | Dựng và dọn lab |
 | `make test-integration` | Test trên lab đang chạy, mỗi test một database riêng |
 | `make chaos POINTS=20 SEED=7` | Giết tiến trình ở điểm ngẫu nhiên; `FROM=n POINTS=1` chạy lại một điểm |
-| `make single-check` | Dựng kiểu một máy từ image thật trong dự án riêng, gửi, tắt, dựng lại, rồi xoá; 1 tới 2 phút, không cần lab |
+| `make single-check` | Dựng kiểu một máy từ image thật trong dự án riêng, gửi, tắt, dựng lại, khai chỗ lưu ngoài máy, sao lưu, khôi phục thử, rồi xoá; 2 tới 4 phút, không cần lab |
 | `make single-daily-check` | Như trên cho bản cài hằng ngày: journald thật của máy qua Vector, dừng siem-go rồi bật lại, lên bản mới, `migrate` hỏng; khoảng 5 phút, chỉ chạy tay |
 | `make recovery-test` | Sao lưu, khôi phục PostgreSQL trên container thật; khoảng 2 phút, không cần lab |
 | `make powercut ROUNDS=20 SEED=7` | Cắt điện kiểu một máy trong máy ảo QEMU, so từng dòng đã nhận 200 với kho. Cần `/dev/kvm`; mỗi vòng 2 tới 6 phút tuỳ máy bận; chạy tay, bắt buộc trước mỗi tag |

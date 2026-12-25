@@ -153,6 +153,33 @@ func TestVerify_ChoosesFiles_F18(t *testing.T) {
 	}
 }
 
+// TestVerify_BigOldDayLeavesRoom_F18: một ngày cũ to bằng cả trần không được chiếm hết chỗ: những phút cuối vẫn phải được thử. Các ngày
+// gần nhỏ thì ngày cũ được dùng phần chúng để lại.
+func TestVerify_BigOldDayLeavesRoom_F18(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name   string
+		recent int64 // cỡ mỗi tệp trong hai tệp của ngày gần
+		want   string
+	}{
+		{"ngày gần cũng to", 300, "p0[0,10) p0[50,60) p0[40,50)"},
+		{"ngày gần nhỏ", 50, "p0[0,10) p0[10,20) p0[20,30) p0[50,60) p0[40,50)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			files := []archive.File{
+				file(0, span(0, 10), 40, 300), file(0, span(10, 20), 40, 300), file(0, span(20, 30), 40, 300),
+				file(0, span(40, 50), 1, tt.recent), file(0, span(50, 60), 0, tt.recent),
+			}
+			store, recorded := shelve(t, files...)
+			got, err := chooseFiles(t.Context(), VerifyConfig{Store: store, MaxBytes: 1000, Say: func(string, ...any) {}}, recorded, &Verdict{At: today})
+			if err != nil || ranges(got) != tt.want {
+				t.Errorf("chọn %s (%v), muốn %s", ranges(got), err, tt.want)
+			}
+		})
+	}
+}
+
 // atStep cho biết err có phải kết luận ở đúng bước step, về một tệp có tên chứa name không.
 func atStep(err error, step int, name string) bool {
 	e, ok := errors.AsType[*StepError](err)
@@ -171,9 +198,10 @@ func TestVerify_Continuous_F18(t *testing.T) {
 		return f
 	}
 	for _, tt := range []struct {
-		name  string
-		files []archive.File
-		bad   string // một phần tên tệp phải bị nêu; rỗng là đạt
+		name   string
+		files  []archive.File
+		others []archive.File // những tệp PostgreSQL ghi nhận ở ngày khác
+		bad    string         // một phần tên tệp phải bị nêu; rỗng là đạt
 	}{
 		{name: "liền nhau, không theo thứ tự", files: []archive.File{file(0, span(10, 20), 0, 1), file(0, span(0, 10), 1, 1), file(1, span(5, 9), 0, 1)}},
 		{name: "hở", files: []archive.File{file(0, span(0, 10), 0, 1), file(0, span(11, 20), 0, 1)}, bad: "-11-20."},
@@ -184,10 +212,15 @@ func TestVerify_Continuous_F18(t *testing.T) {
 		{name: "hai lý do chồng nhau chỉ tính một lần", files: []archive.File{short(span(0, 10), 6, span(2, 5), span(3, 5))}, bad: "-0-10."},
 		{name: "lý do nằm ngoài dải", files: []archive.File{short(span(0, 10), 8, span(9, 20))}, bad: "-0-10."},
 		{name: "nhiều dòng hơn dải", files: []archive.File{short(span(0, 10), 11)}, bad: "-0-10."},
+		{name: "chỗ hở nằm trọn ở ngày khác", files: []archive.File{file(0, span(0, 10), 9, 1), file(0, span(20, 30), 9, 1)}, others: []archive.File{file(0, span(10, 20), 3, 1)}},
+		{name: "ngày khác chỉ phủ một phần chỗ hở", files: []archive.File{file(0, span(0, 10), 9, 1), file(0, span(20, 30), 9, 1)}, others: []archive.File{file(0, span(10, 19), 3, 1)}, bad: "-20-30."},
+		{name: "ngày khác của partition khác", files: []archive.File{file(0, span(0, 10), 9, 1), file(0, span(20, 30), 9, 1)}, others: []archive.File{file(1, span(10, 20), 3, 1)}, bad: "-20-30."},
+		{name: "chồng thì không ngày nào cứu", files: []archive.File{file(0, span(0, 10), 9, 1), file(0, span(9, 20), 9, 1)}, others: []archive.File{file(0, span(0, 20), 3, 1)}, bad: "-9-20."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := continuous(tt.files)
+			_, recorded := shelve(t, tt.others...)
+			err := continuous(tt.files, elsewhere(recorded, func(time.Time) bool { return false }))
 			if tt.bad == "" && err != nil || tt.bad != "" && !atStep(err, StepRanges, tt.bad) {
 				t.Errorf("lỗi %v, muốn nêu tệp %q", err, tt.bad)
 			}

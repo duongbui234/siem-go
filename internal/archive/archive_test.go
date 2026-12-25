@@ -43,7 +43,9 @@ func TestProblems(t *testing.T) {
 		urgent bool
 		text   string
 	}{
-		{name: "chưa biết tới đâu", rep: archive.Report{}},
+		{name: "chưa có gì để xuất", rep: archive.Report{}},
+		{name: "chưa lần nào xuất hết, vướng 1 giờ", rep: archive.Report{StuckSince: now.Add(-time.Hour), Held: held}},
+		{name: "chưa lần nào xuất hết, vướng một ngày", rep: archive.Report{StuckSince: now.Add(-24 * time.Hour), Held: held}, want: 1, urgent: true, text: "chưa xuất hết được lần nào"},
 		{name: "trễ 119 phút", rep: archive.Report{ExportedTo: now.Add(-119 * time.Minute), Held: held}},
 		{name: "trễ 2 giờ", rep: archive.Report{ExportedTo: now.Add(-2 * time.Hour)}, want: 1, text: "trễ 2h0m0s"},
 		{name: "trễ 24 giờ", rep: archive.Report{ExportedTo: now.Add(-24 * time.Hour), Held: held}, want: 1, urgent: true, text: "-partition 3 -from 10 -to 20"},
@@ -90,5 +92,24 @@ func TestNew_Recipients(t *testing.T) {
 				t.Errorf("lỗi chép lại khoá: %v", err)
 			}
 		})
+	}
+}
+
+// TestParseName: đọc lại đúng tên mà fileKey đặt, cả tệp lẫn bản kê; tên lạ thì từ chối thay vì đọc bừa.
+func TestParseName(t *testing.T) {
+	t.Parallel()
+	want := archive.Name{Day: time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), Partition: 3, Topic: "0b9d6c1e", From: 18380000, To: 18450000}
+	for _, suffix := range []string{".parquet.age", ".json"} {
+		if got, ok := archive.ParseName("events/dt=2026-12-23/p=3/0b9d6c1e-18380000-18450000" + suffix); !ok || got != want {
+			t.Errorf("đọc tên %s: %+v, %v", suffix, got, ok)
+		}
+	}
+	for _, bad := range []string{
+		"", "events/", "events/dt=2026-13-01/p=3/0b9d6c1e-1-2.json", "events/dt=2026-12-23/p=99999999999/0b9d6c1e-1-2.json",
+		"events/dt=2026-12-23/p=3/0b9d6c1e-1-99999999999999999999.json", "x/events/dt=2026-12-23/p=3/0b9d6c1e-1-2.json", "events/dt=2026-12-23/p=3/0b9d6c1e-1-2.json.bak",
+	} {
+		if got, ok := archive.ParseName(bad); ok {
+			t.Errorf("nhận tên %q là %+v", bad, got)
+		}
 	}
 }

@@ -26,10 +26,10 @@ bin/siemctl archive verify -config deploy/lab/siem.yaml -all
 …-20-30.parquet.age  v6
 ```
 
-`byKey` gom chúng thành từng nhóm cùng tên, và `audit` xét từng nhóm:
+`byKey` gom chúng thành từng nhóm cùng tên, và `Compare` xét từng nhóm:
 
 ```go
-for versions, err := range byKey(a.cfg.Store.Versions(lctx, Prefix)) {
+for versions, err := range byKey(store.Versions(ctx, Prefix)) {
 	key := versions[0].Key            // "…-10-20.parquet.age", nhóm này có 2 phần tử: v9, v4
 	f := known[key]                   // PostgreSQL ghi: phiên bản v4
 	at := indexOf(versions, f.version) // 1, không phải 0

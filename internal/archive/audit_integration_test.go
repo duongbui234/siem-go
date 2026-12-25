@@ -3,6 +3,7 @@
 package archive_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -100,8 +101,9 @@ func TestArchive_OriginalSurvives_T34(t *testing.T) {
 			if len(rep.Findings) != 1 || !strings.Contains(rep.Findings[0].Why, tt.why) || !strings.HasPrefix(rep.Findings[0].Key, strings.TrimSuffix(victim.Key, ".parquet.age")) {
 				t.Errorf("chỗ lệch %+v, muốn nêu %s vì %q", rep.Findings, victim.Key, tt.why)
 			}
-			if err := archive.Verify(t.Context(), b.store, victim); err != nil {
-				t.Errorf("bản gốc không còn đọc được: %v", err)
+			// Bản gốc còn nguyên, và verify nói đúng cả hai điều: còn nguyên, và đang bị che.
+			if err := archive.Verify(t.Context(), b.store, victim); !errors.Is(err, archive.ErrShadowed) || errors.Is(err, archive.ErrDamaged) {
+				t.Errorf("verify: %v, muốn ErrShadowed", err)
 			}
 		})
 	}
@@ -125,6 +127,10 @@ func TestArchive_HiddenFileOpensIssue_T34(t *testing.T) {
 	}
 	destroy(files[0].Key)
 	destroy(archive.ManifestKey(files[1].Key))
+	// Rồi để lại một dấu xoá ở chỗ bản kê vừa mất: tên vẫn còn trong danh sách, mà không còn gì để đọc.
+	if err := s3test.NewVandal(t, b.bucket).Hide(t.Context(), archive.ManifestKey(files[1].Key)); err != nil {
+		t.Fatal(err)
+	}
 	// Bản gốc bị thay: tên còn, phiên bản đã ghi thì không.
 	destroy(files[2].Key)
 	if _, err := b.store.Client.Put(t.Context(), files[2].Key, strings.NewReader("khác"), 5); err != nil {
@@ -139,6 +145,38 @@ func TestArchive_HiddenFileOpensIssue_T34(t *testing.T) {
 		if err := archive.Verify(t.Context(), b.store, f); errors.Is(err, archive.ErrDamaged) != (i < 3) || i == 3 && err != nil {
 			t.Errorf("verify %s: %v", f.Key, err)
 		}
+	}
+}
+
+// TestArchive_ManifestSentTwice: mạng đứt lúc kho vừa nhận xong thì thư viện S3 gửi lại, và bản kê có hai phiên bản giống hệt nhau. Không ai
+// phá gì, nên không được có sự cố: phiên bản thừa nằm đó đủ 12 tháng, và một sự cố giả suốt 12 tháng che mất sự cố thật.
+func TestArchive_ManifestSentTwice(t *testing.T) {
+	t.Parallel()
+	b := exported(t, 2)
+	f := b.recorded(t)[0]
+	name := archive.ManifestKey(f.Key)
+	var id string
+	for _, v := range b.versions(t) {
+		if v.Key == name {
+			id = v.ID
+		}
+	}
+	body, err := b.store.Client.Get(t.Context(), name, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(body)
+	if err := errors.Join(err, body.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.store.Client.Put(t.Context(), name, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	if rep, problems := b.audit(t); rep.Tampered+rep.Missing != 0 || rep.Orphans != 1 || len(problems) != 0 {
+		t.Errorf("soát: %+v, sự cố %v; muốn một phiên bản mồ côi và không sự cố", rep, problems)
+	}
+	if err := archive.Verify(t.Context(), b.store, f); err != nil {
+		t.Errorf("verify: %v", err)
 	}
 }
 

@@ -3,7 +3,6 @@ package siemctl
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,9 +20,13 @@ import (
 
 // `siemctl archive ...`: bản lưu sự kiện ngoài máy (LLD 05 mục 3.10).
 
-// archiveTimeout là hạn của lần hỏi bucket. Client tự thử lại vài giây khi kho không trả lời; quá hạn này thì
-// người đang ngồi chờ cần một câu trả lời hơn là thêm một lần thử.
-const archiveTimeout = 30 * time.Second
+const (
+	// bucketTimeout là hạn của lần hỏi bucket. Client tự thử lại vài giây khi kho không trả lời; quá hạn này thì
+	// người đang ngồi chờ cần một câu trả lời hơn là thêm một lần thử.
+	bucketTimeout = 30 * time.Second
+	// storeTimeout là hạn của phần chỉ đọc hay ghi vài dòng trong PostgreSQL.
+	storeTimeout = 30 * time.Second
+)
 
 // runArchive chạy `siemctl archive status|verify`; args là phần đứng sau "archive".
 func runArchive(ctx context.Context, args, env []string, out, errOut io.Writer) error {
@@ -74,14 +77,10 @@ func openArchive(ctx context.Context, path string, env []string, errOut io.Write
 // Dòng đầu nói về bucket. Có tài khoản quản trị PostgreSQL thì các dòng sau nói đã xuất tới đâu, trễ bao lâu; không có thì
 // nói vậy ở errOut, vì phần bucket vẫn đứng riêng được.
 func runArchiveStatus(ctx context.Context, args, env []string, out, errOut io.Writer) error {
-	flags := flag.NewFlagSet("siemctl archive status", flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl archive status")
 	path := flags.String("config", "", "path to the YAML config file")
-	if err := flags.Parse(args); err != nil {
-		return &UsageError{Err: fmt.Errorf("%w; %s", err, usage)}
-	}
-	if flags.NArg() > 0 {
-		return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)}
+	if err := parseFlags(flags, args, 0); err != nil {
+		return err
 	}
 	a, store, err := openArchive(ctx, *path, env, errOut)
 	if err != nil {
@@ -91,9 +90,9 @@ func runArchiveStatus(ctx context.Context, args, env []string, out, errOut io.Wr
 		_, err := fmt.Fprintln(out, "Bản lưu: chưa bật. Khai mục archive.* trong cấu hình để bật.")
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, archiveTimeout)
+	bctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 	defer cancel()
-	checkErr := store.Check(ctx)
+	checkErr := store.Check(bctx)
 	switch {
 	case checkErr == nil:
 		_, err = fmt.Fprintf(out, "Bản lưu: bucket %s ở %s dùng được: giữ mọi phiên bản, khoá chống xoá ít nhất %d ngày.\n",
@@ -103,7 +102,10 @@ func runArchiveStatus(ctx context.Context, args, env []string, out, errOut io.Wr
 	default:
 		_, err = fmt.Fprintf(out, "Bản lưu: chưa kiểm được bucket %s ở %s.\n", a.Bucket, a.Endpoint)
 	}
-	return errors.Join(checkErr, err, archiveProgress(ctx, env, out, errOut))
+	// Hạn riêng: kho đối tượng im lặng thì đã dùng hết hạn trên, và đó đúng là lúc cần biết bản lưu đã trễ bao lâu.
+	pctx, done := context.WithTimeout(ctx, storeTimeout)
+	defer done()
+	return errors.Join(checkErr, err, archiveProgress(pctx, env, out, errOut))
 }
 
 // archiveProgress in bản lưu đã tới đâu, đọc từ PostgreSQL. ctx phải có hạn.
@@ -150,7 +152,11 @@ func printArchive(out io.Writer, s lease.Status, total archive.Totals, behind in
 	p.printf("Trong bản lưu: %d tệp, %d sự kiện, %.1f MB; còn %d sự kiện đã đối soát chưa xuất\n",
 		total.Files, total.Rows, float64(total.Bytes)/1e6, behind)
 	for _, h := range rep.Held {
-		p.printf("  partition %d chưa xuất %s: kho thiếu %d sự kiện chưa rõ lý do\n", h.Partition, h.Range, h.Missing)
+		note := ""
+		if h.OldTopic {
+			note = "; của topic cũ đã bị xoá, không đối soát lại được nữa"
+		}
+		p.printf("  partition %d chưa xuất %s: kho thiếu %d sự kiện chưa rõ lý do%s\n", h.Partition, h.Range, h.Missing, note)
 	}
 	for _, problem := range archive.Problems(rep, now) {
 		p.printf("  SỰ CỐ: %s\n", problem.Text)
@@ -183,14 +189,13 @@ func printAudit(out io.Writer, s lease.Status) error {
 //
 // Kiểm tất cả là tải cả bản lưu về, nên chỉ làm khi được nói rõ bằng -all.
 func runArchiveVerify(ctx context.Context, args, env []string, out, errOut io.Writer) error {
-	flags := flag.NewFlagSet("siemctl archive verify", flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl archive verify")
 	path := flags.String("config", "", "path to the YAML config file")
 	all := flags.Bool("all", false, "download and check every archived file")
-	if err := flags.Parse(args); err != nil {
-		return &UsageError{Err: fmt.Errorf("%w; %s", err, usage)}
+	if err := parseFlags(flags, args, 1); err != nil {
+		return err
 	}
-	if flags.NArg() > 1 || (flags.NArg() == 1) == *all {
+	if (flags.NArg() == 1) == *all {
 		return &UsageError{Err: fmt.Errorf("give exactly one file name or -all; %s", usage)}
 	}
 	_, store, err := openArchive(ctx, *path, env, errOut)
@@ -237,7 +242,7 @@ func verifyFiles(ctx context.Context, store archive.Store, files []archive.Recor
 		}
 		g.Go(func() error {
 			err := archive.Verify(ctx, store, f)
-			if err != nil && !errors.Is(err, archive.ErrDamaged) {
+			if err != nil && !errors.Is(err, archive.ErrDamaged) && !errors.Is(err, archive.ErrShadowed) {
 				return err
 			}
 			mu.Lock()

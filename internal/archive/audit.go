@@ -2,10 +2,10 @@ package archive
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,10 +56,7 @@ type Finding struct {
 
 // ReadAudit lấy kết quả soát tốt gần nhất ra khỏi trạng thái việc; ok = false khi chưa có lượt nào.
 func ReadAudit(s lease.Status) (rep Audit, ok bool) {
-	if s.LastOK.IsZero() || len(s.Report) == 0 || json.Unmarshal(s.Report, &rep) != nil {
-		return Audit{}, false
-	}
-	return rep, true
+	return lease.ReportOf[Audit](s)
 }
 
 // audit là một lượt soát. Đọc PostgreSQL trước rồi mới liệt kê kho đối tượng, nên tệp nào trong đó cũng phải có mặt trong danh
@@ -82,8 +79,9 @@ func (a *Archiver) audit(ctx context.Context, _ *lease.Held) (lease.Outcome, err
 // Compare liệt kê mọi phiên bản trên kho đối tượng và so với những tệp đã ghi nhận. Danh sách đứt giữa chừng là lỗi, không phải kết
 // luận.
 //
-// Nó không tải tệp nào: nội dung của một phiên bản không đổi được, chỉ có thể có thêm phiên bản mới. Kho giữ sai byte thì
-// `siemctl archive verify` và bài khôi phục hằng tuần thấy.
+// Nó không tải tệp dữ liệu nào: nội dung của một phiên bản không đổi được, chỉ có thể có thêm phiên bản mới. Kho giữ sai byte thì
+// `siemctl archive verify` và bài khôi phục hằng tuần thấy. Chỉ bản kê có hơn một phiên bản mới được tải về, để biết đó là cùng một bản
+// kê gửi hai lần hay là bị đè.
 func Compare(ctx context.Context, store Store, files []RecordedFile) (Audit, error) {
 	// state là những gì đã thấy của một tệp đã ghi nhận.
 	type state struct {
@@ -109,12 +107,20 @@ func Compare(ctx context.Context, store Store, files []RecordedFile) (Audit, err
 		}
 		key := versions[0].Key
 		if strings.HasSuffix(key, manifestSuffix) {
-			if f := known[fileOf(key)]; f != nil {
-				f.manifest = true
-				if len(versions) > 1 {
-					rep.Tampered++
-					found(key, "bản kê bị đè hay bị ẩn; phiên bản đầu tiên của nó là bản đúng")
-				}
+			f := known[fileOf(key)]
+			if f == nil || !slices.ContainsFunc(versions, func(v s3x.Version) bool { return !v.Deleted }) {
+				continue // chỉ còn dấu xoá thì bản kê đã mất, và vòng cuối nói điều đó
+			}
+			f.manifest = true
+			same, err := sameContent(ctx, store, versions)
+			if err != nil {
+				return Audit{}, err
+			}
+			if same {
+				rep.Orphans += len(versions) - 1
+			} else {
+				rep.Tampered++
+				found(key, "bản kê bị đè hay bị ẩn; phiên bản đầu tiên của nó là bản đúng")
 			}
 			continue
 		}
@@ -169,6 +175,36 @@ func (rep Audit) problems() []lease.Problem {
 	return out
 }
 
+// maxCopies là số phiên bản nhiều nhất mà sameContent còn chịu tải về để so.
+const maxCopies = 8
+
+// sameContent cho biết mọi phiên bản của một tên có cùng nội dung không. Một phiên bản thì không phải hỏi gì. Mạng đứt đúng lúc kho vừa
+// nhận xong thì thư viện S3 gửi lại, và cùng một bản kê có hai phiên bản: không ai phá gì, mà phiên bản thừa nằm đó đủ 12 tháng vì đã bị
+// khoá. Có dấu xoá, hay có quá nhiều phiên bản, thì trả false.
+func sameContent(ctx context.Context, store Store, versions []s3x.Version) (bool, error) {
+	if len(versions) == 1 {
+		return !versions[0].Deleted, nil
+	}
+	if len(versions) > maxCopies || slices.ContainsFunc(versions, func(v s3x.Version) bool { return v.Deleted }) {
+		return false, nil
+	}
+	var first Digest
+	for i, v := range versions {
+		dctx, cancel := context.WithTimeout(ctx, transferTime(v.Size))
+		got, err := digestOf(dctx, store, v.Key, v.ID)
+		cancel()
+		if err != nil {
+			return false, err
+		}
+		if i == 0 {
+			first = got
+		} else if got != first {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // indexOf trả chỗ của phiên bản id trong versions, 0 là mới nhất; -1 khi không có.
 func indexOf(versions []s3x.Version, id string) int {
 	for i, v := range versions {
@@ -204,41 +240,74 @@ func byKey(seq iter.Seq2[s3x.Version, error]) iter.Seq2[[]s3x.Version, error] {
 	}
 }
 
-// Verify tải đúng phiên bản đã ghi của f, băm nó và so với băm đã ghi; rồi so bản kê đầu tiên với cùng dòng đó. Không giải
-// mã nên không cần khoá đọc. nil là khớp. Lỗi bọc ErrDamaged là một kết luận về tệp; lỗi khác là chưa kiểm được.
+// ErrShadowed là lỗi khi bản gốc còn nguyên mà một phiên bản mới hơn, hay một dấu xoá, đang che nó: ai đọc tệp mà không nêu phiên bản thì
+// thấy thứ khác. Khôi phục thì không bị ảnh hưởng.
+var ErrShadowed = errors.New("a newer version hides the recorded one, which is intact")
+
+// Verify tải đúng phiên bản đã ghi của f, băm nó và so với băm đã ghi; so bản kê đầu tiên với cùng dòng đó; rồi xem có phiên bản nào che
+// hai tệp đó không. Không giải mã nên không cần khoá đọc. nil là khớp. Lỗi bọc ErrDamaged hay ErrShadowed là một kết luận về tệp; lỗi
+// khác là chưa kiểm được.
 func Verify(ctx context.Context, store Store, f RecordedFile) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*transferTime(f.Bytes))
 	defer cancel()
 	got, err := digestOf(ctx, store, f.Key, f.VersionID)
 	switch {
 	case gone(err):
-		return fmt.Errorf("%s: phiên bản đã ghi không còn trên kho: %w", f.Key, ErrDamaged)
+		return fmt.Errorf("%s: the recorded version is gone: %w", f.Key, ErrDamaged)
 	case err != nil:
 		return err
 	case got != f.SHA256Stored:
-		return fmt.Errorf("%s: băm là %s, đã ghi %s: %w", f.Key, got, f.SHA256Stored, ErrDamaged)
+		return fmt.Errorf("%s: stored hash is %s, recorded %s: %w", f.Key, got, f.SHA256Stored, ErrDamaged)
 	}
 	name := manifestKey(f.Key)
-	first := ""
-	for v, err := range store.Versions(ctx, name) {
-		if err != nil {
-			return err
-		}
-		if v.Key == name && !v.Deleted {
+	manifests, err := versionsOf(ctx, store, name)
+	if err != nil {
+		return err
+	}
+	first := "" // phiên bản đầu tiên, tức phiên bản cuối cùng trong danh sách
+	for _, v := range manifests {
+		if !v.Deleted {
 			first = v.ID
 		}
 	}
 	if first == "" {
-		return fmt.Errorf("%s: bản kê không còn trên kho: %w", f.Key, ErrDamaged)
+		return fmt.Errorf("%s: its manifest is gone: %w", f.Key, ErrDamaged)
 	}
 	m, err := readManifest(ctx, store, name, first)
 	if err != nil {
 		return err
 	}
 	if m == nil || m.VersionID != f.VersionID || m.SHA256Stored != f.SHA256Stored {
-		return fmt.Errorf("%s: bản kê không khớp thứ đã ghi trong PostgreSQL: %w", f.Key, ErrDamaged)
+		return fmt.Errorf("%s: its manifest does not match what postgres recorded: %w", f.Key, ErrDamaged)
+	}
+
+	files, err := versionsOf(ctx, store, f.Key)
+	if err != nil {
+		return err
+	}
+	if indexOf(files, f.VersionID) != 0 {
+		return fmt.Errorf("%s: %w", f.Key, ErrShadowed)
+	}
+	if same, err := sameContent(ctx, store, manifests); err != nil {
+		return err
+	} else if !same {
+		return fmt.Errorf("%s: %w", name, ErrShadowed)
 	}
 	return nil
+}
+
+// versionsOf liệt kê mọi phiên bản và dấu xoá của đúng một tên, mới trước cũ sau.
+func versionsOf(ctx context.Context, store Store, key string) ([]s3x.Version, error) {
+	var out []s3x.Version
+	for v, err := range store.Versions(ctx, key) {
+		if err != nil {
+			return nil, err
+		}
+		if v.Key == key {
+			out = append(out, v)
+		}
+	}
+	return out, nil
 }
 
 // gone cho biết lỗi là câu trả lời "không có phiên bản đó" của kho, chứ không phải không hỏi được.

@@ -44,14 +44,10 @@ func parseRetentionSet(args []string) (retentionSet, error) {
 	if cmd.days, err = strconv.Atoi(args[1]); err != nil {
 		return retentionSet{}, fmt.Errorf("invalid number of days %q; %s", args[1], usage)
 	}
-	flags := flag.NewFlagSet("siemctl retention set", flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl retention set")
 	confirm := flags.Int("confirm", 0, "the new number of days again, required to shorten without a terminal")
-	if err := flags.Parse(args[2:]); err != nil {
-		return retentionSet{}, fmt.Errorf("%w; %s", err, usage)
-	}
-	if flags.NArg() > 0 {
-		return retentionSet{}, fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)
+	if err := parseFlags(flags, args[2:], 0); err != nil {
+		return retentionSet{}, err
 	}
 	// Visit chỉ đi qua cờ người dùng đã gõ, nên phân biệt được "-confirm 0" với không gõ gì.
 	flags.Visit(func(*flag.Flag) { cmd.confirm = confirm })
@@ -144,14 +140,10 @@ func (c retentionSet) confirmed(ctx context.Context, in Stdin, errOut io.Writer)
 // là phần đứng sau "show". Cần tài khoản quản trị PostgreSQL và tài khoản đọc
 // ClickHouse.
 func showRetention(ctx context.Context, args, env []string, out, errOut io.Writer) error {
-	flags := flag.NewFlagSet("siemctl retention show", flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl retention show")
 	path := flags.String("config", "", "path to the YAML config file")
-	if err := flags.Parse(args); err != nil {
-		return &UsageError{Err: fmt.Errorf("%w; %s", err, usage)}
-	}
-	if flags.NArg() > 0 {
-		return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)}
+	if err := parseFlags(flags, args, 0); err != nil {
+		return err
 	}
 	cfg, err := loadReaderConfig(env, *path)
 	if err != nil {

@@ -3,7 +3,6 @@ package siemctl
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -47,15 +46,11 @@ func runRestore(ctx context.Context, args, env []string, out, errOut io.Writer) 
 	if len(args) == 0 || args[0] != "verify" {
 		return &UsageError{Err: errors.New(usage)}
 	}
-	flags := flag.NewFlagSet("siemctl restore verify", flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl restore verify")
 	path := flags.String("config", "", "path to the YAML config file")
 	last := flags.Bool("last", false, "only print the result of the last run")
-	if err := flags.Parse(args[1:]); err != nil {
-		return &UsageError{Err: fmt.Errorf("%w; %s", err, usage)}
-	}
-	if flags.NArg() > 0 {
-		return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)}
+	if err := parseFlags(flags, args[1:], 0); err != nil {
+		return err
 	}
 	var cfg recovery.VerifyConfig
 	if !*last {
@@ -78,12 +73,12 @@ func runRestore(ctx context.Context, args, env []string, out, errOut io.Writer) 
 		return fmt.Errorf("lock restore verify: %w", err)
 	}
 	if !locked {
-		return fmt.Errorf("%w: một lượt khác đang chạy", recovery.ErrNotRun) // không ghi gì: lượt kia sẽ ghi
+		return fmt.Errorf("%w: another run is in progress", recovery.ErrNotRun) // không ghi gì: lượt kia sẽ ghi
 	}
 	vctx, cancel := context.WithTimeout(ctx, verifyTimeout)
 	defer cancel()
 	v, runErr := recovery.Verify(vctx, cfg)
-	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), archiveTimeout)
+	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer done()
 	if err := errors.Join(runErr, recovery.RecordVerify(rctx, conn, v, runErr)); err != nil {
 		return err
@@ -112,17 +107,12 @@ func verifyConfig(path string, env []string, errOut io.Writer) (recovery.VerifyC
 	if err != nil {
 		return none, &UsageError{Err: fmt.Errorf("SIEM_RECOVERY_IDENTITY: %w", err)}
 	}
-	store, err := s3x.New(s3x.Config{
-		Endpoint: kit.Endpoint, Region: kit.Region, Bucket: kit.EventsBucket, AccessKey: kit.AccessKey, SecretKey: kit.SecretKey, CAFile: kit.CAFile,
-	})
+	store, err := s3x.New(kit.Store())
 	if err != nil {
 		return none, &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
 	}
 	password := recovery.NewPassword()
-	box := sandboxFor(file, "siem-go-verify-"+kit.Install.String()[:8], recovery.PgConf{
-		Endpoint: kit.Endpoint, Region: kit.Region, Bucket: kit.PostgresBucket, CAFile: kit.CAFile,
-		AccessKey: kit.AccessKey, SecretKey: kit.SecretKey, CipherPass: kit.CipherPass,
-	}, "VERIFY_CLICKHOUSE_PASSWORD="+password.Reveal())
+	box := sandboxFor(file, "siem-go-verify-"+kit.Install.String()[:8], kit.PgConf(), "VERIFY_CLICKHOUSE_PASSWORD="+password.Reveal())
 	box.Password = password
 	return recovery.VerifyConfig{
 		Install: kit.Install, Key: key, Store: store, Sandbox: box, OpenEvents: RebuildEvents, MinFree: verifyMinFree, MaxBytes: verifyMaxBytes,
@@ -171,28 +161,24 @@ func RebuildEvents(ctx context.Context, addr, url string, password logging.Secre
 	if err != nil {
 		return nil, err
 	}
-	http, err := chquery.NewExporter(chquery.ExportConfig{URL: url, Database: db, Username: user, Password: password})
+	http, err := chquery.NewHTTPClient(chquery.HTTPConfig{URL: url, Database: db, Username: user, Password: password})
 	if err != nil {
 		return nil, errors.Join(err, client.Close())
 	}
-	// Bản lưu giữ một năm, kho chỉ giữ tới expires_at. Không tắt việc này thì ClickHouse xoá những dòng cũ ngay sau khi nạp, và phép đếm
-	// báo một tệp lành là thiếu.
-	if err := http.Exec(ctx, "SYSTEM STOP TTL MERGES "+db+".events"); err != nil {
+	loader, err := storage.NewLoader(ctx, http)
+	if err != nil {
+		http.Close()
 		return nil, errors.Join(err, client.Close())
 	}
-	return &rebuilt{client: client, events: storage.NewEvents(client), http: http}, nil
+	return &rebuilt{Loader: loader, client: client, events: storage.NewEvents(client), http: http}, nil
 }
 
 // rebuilt là recovery.EventStore trên một ClickHouse tạm.
 type rebuilt struct {
+	*storage.Loader
 	client *chquery.Client
 	events *storage.Events
-	http   *chquery.Exporter
-}
-
-// Load nạp một tệp Parquet vào bảng events.
-func (r *rebuilt) Load(ctx context.Context, parquet io.Reader) error {
-	return r.http.Load(ctx, "events", parquet)
+	http   *chquery.HTTPClient
 }
 
 // Count đếm một dải.

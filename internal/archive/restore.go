@@ -136,9 +136,6 @@ func Day(ctx context.Context, store Store, day time.Time) ([]File, error) {
 // readAtOnce là số bản kê đọc cùng lúc.
 const readAtOnce = 8
 
-// DayOf đọc ngày trong tên một tệp của bản lưu; zero khi tên không đúng dạng.
-func DayOf(key string) time.Time { return dayOf(key) }
-
 // file đọc đúng phiên bản v của một bản kê. Không đọc được là ErrDamaged: khôi phục mà lặng lẽ bỏ qua nó thì mất một dải mà không
 // ai biết.
 func (s *shelf) file(ctx context.Context, v s3x.Version) (File, error) {

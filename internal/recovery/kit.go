@@ -43,24 +43,37 @@ type Kit struct {
 	Version string // bản siem-go đang chạy
 }
 
-// Missing trả tên những mục còn trống. Phiếu thiếu một mục thì không dựng lại được gì, nên không được in ra như thể đủ.
+// Missing trả tên những cấu hình còn trống, đúng chỗ người vận hành phải điền. Phiếu thiếu một mục thì không dựng lại được gì, nên không
+// được in ra như thể đủ.
 func (k Kit) Missing() []string {
 	var out []string
 	for _, f := range []struct{ name, value string }{
-		{"chỗ lưu", k.Endpoint},
-		{"vùng", k.Region},
-		{"bucket sự kiện", k.EventsBucket},
-		{"bucket PostgreSQL", k.PostgresBucket},
-		{"khoá tải về, mã (SIEM_RECOVERY_ACCESS_KEY)", k.AccessKey.Reveal()},
-		{"khoá tải về, bí mật (SIEM_RECOVERY_SECRET_KEY)", k.SecretKey.Reveal()},
-		{"khoá đọc sự kiện (SIEM_RECOVERY_IDENTITY)", k.Identity.Reveal()},
-		{"khoá đọc PostgreSQL (repo1-cipher-pass)", k.CipherPass.Reveal()},
+		{"archive.endpoint", k.Endpoint},
+		{"archive.region", k.Region},
+		{"archive.bucket", k.EventsBucket},
+		{confBucket + " (pgbackrest.conf)", k.PostgresBucket},
+		{"SIEM_RECOVERY_ACCESS_KEY", k.AccessKey.Reveal()},
+		{"SIEM_RECOVERY_SECRET_KEY", k.SecretKey.Reveal()},
+		{"SIEM_RECOVERY_IDENTITY", k.Identity.Reveal()},
+		{confCipher + " (pgbackrest.conf)", k.CipherPass.Reveal()},
 	} {
 		if f.value == "" {
 			out = append(out, f.name)
 		}
 	}
 	return out
+}
+
+// Store là cấu hình để vào bucket sự kiện bằng khoá chỉ đọc của phiếu.
+func (k Kit) Store() s3x.Config {
+	return s3x.Config{Endpoint: k.Endpoint, Region: k.Region, Bucket: k.EventsBucket, AccessKey: k.AccessKey, SecretKey: k.SecretKey, CAFile: k.CAFile}
+}
+
+// PgConf là cấu hình để pgBackRest đọc bản sao lưu bằng khoá của phiếu.
+func (k Kit) PgConf() PgConf {
+	return PgConf{
+		Endpoint: k.Endpoint, Region: k.Region, Bucket: k.PostgresBucket, AccessKey: k.AccessKey, SecretKey: k.SecretKey, CipherPass: k.CipherPass, CAFile: k.CAFile,
+	}
 }
 
 // Print in phiếu ra w. Đây là chỗ DUY NHẤT trong siem-go in khoá ra; người gọi phải chắc w là màn hình của người đang ngồi đó, không
@@ -146,7 +159,7 @@ type KitError struct {
 
 // Error nêu số mục và lý do.
 func (e *KitError) Error() string {
-	return fmt.Sprintf("mục %d của phiếu không dùng được: %v", e.Item, e.Err)
+	return fmt.Sprintf("item %d of the kit does not work: %v", e.Item, e.Err)
 }
 
 // Unwrap trả lý do.
@@ -154,21 +167,19 @@ func (e *KitError) Unwrap() error { return e.Err }
 
 // ErrNothingToTry là lỗi khi chưa có gì trên kho để thử khoá: chưa sao lưu lần nào, hay chưa xuất tệp nào. Không phải lỗi của phiếu,
 // nhưng cũng không phải "đạt".
-var ErrNothingToTry = errors.New("chưa có gì trên kho để thử khoá này")
+var ErrNothingToTry = errors.New("there is nothing in the store yet to try this key on")
 
 // CheckKit chứng minh ba khoá trong typed dùng được, chỉ bằng chính chúng: tải tệp sự kiện mới nhất về và giải mã nó tới byte cuối, rồi
 // đọc danh sách bản sao lưu PostgreSQL. Không lấy khoá nào từ máy này: khoá trên máy đúng không nói gì về tờ giấy.
 //
 // Sai thì trả *KitError nêu đúng mục. newSandbox dựng chỗ chạy pgBackRest từ cấu hình của nó; chỗ đó được dọn trước khi hàm về.
 func CheckKit(ctx context.Context, where Places, typed Keys, newSandbox func(PgConf) Sandbox) error {
+	kit := Kit{Places: where, Keys: typed}
 	key, err := archive.ParseIdentity(typed.Identity.Reveal())
 	if err != nil {
 		return &KitError{Item: 4, Err: err}
 	}
-	store, err := s3x.New(s3x.Config{
-		Endpoint: where.Endpoint, Region: where.Region, Bucket: where.EventsBucket,
-		AccessKey: typed.AccessKey, SecretKey: typed.SecretKey, CAFile: where.CAFile,
-	})
+	store, err := s3x.New(kit.Store())
 	if err != nil {
 		return &KitError{Item: 3, Err: err}
 	}
@@ -190,10 +201,7 @@ func CheckKit(ctx context.Context, where Places, typed Keys, newSandbox func(PgC
 		}
 		return err
 	}
-	return checkCipher(ctx, newSandbox(PgConf{
-		Endpoint: where.Endpoint, Region: where.Region, Bucket: where.PostgresBucket,
-		AccessKey: typed.AccessKey, SecretKey: typed.SecretKey, CipherPass: typed.CipherPass, CAFile: where.CAFile,
-	}))
+	return checkCipher(ctx, newSandbox(kit.PgConf()))
 }
 
 // checkCipher đọc danh sách bản sao lưu bằng cấu hình của box. Danh sách đó đã mã hoá, nên đọc được là khoá đúng.
@@ -207,9 +215,9 @@ func checkCipher(ctx context.Context, box Sandbox) (err error) {
 	repo, ok := errors.AsType[*RepoError](err)
 	switch {
 	case ok && repo.Undecryptable():
-		return &KitError{Item: 5, Err: errors.New("bản sao lưu PostgreSQL không giải mã được bằng khoá này")}
+		return &KitError{Item: 5, Err: errors.New("the postgres backup cannot be decrypted with this key")}
 	case ok && repo.Refused():
-		return &KitError{Item: 3, Err: errors.New("kho không cho khoá này đọc bucket PostgreSQL")}
+		return &KitError{Item: 3, Err: errors.New("the store does not let this key read the postgres bucket")}
 	case err != nil:
 		return err
 	case len(backups) == 0:

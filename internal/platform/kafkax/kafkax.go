@@ -121,7 +121,7 @@ func passable(ready <-chan struct{}) bool {
 	}
 }
 
-// Record là một bản ghi Kafka: topic, partition, khoá, giá trị, offset. Đây là tên khác của Record,
+// Record là một bản ghi Kafka: topic, partition, khoá, giá trị, offset. Đây là tên khác của kgo.Record,
 // không phải kiểu mới, nên gán qua lại không cần đổi và không chép. Nhờ nó, ngoài errclass không gói
 // nào của sản phẩm phải import franz-go (ADR-0021; luật depguard "kafka" canh).
 type Record = kgo.Record

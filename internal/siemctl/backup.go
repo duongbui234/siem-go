@@ -3,7 +3,6 @@ package siemctl
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"time"
@@ -45,14 +44,10 @@ func runBackup(ctx context.Context, args, env []string, in Stdin, out, errOut io
 // Sao lưu hỏng thì cũng ghi lại là hỏng. Ghi không được thì vẫn là lỗi dù bản sao lưu tốt: `backup status` sẽ nói một điều
 // không đúng.
 func runBackupRun(ctx context.Context, args, env []string, out, errOut io.Writer) error {
-	flags := flag.NewFlagSet("siemctl backup run", flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl backup run")
 	path := flags.String("config", "", "path to the YAML config file")
-	if err := flags.Parse(args); err != nil {
-		return &UsageError{Err: fmt.Errorf("%w; %s", err, usage)}
-	}
-	if flags.NArg() > 0 {
-		return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)}
+	if err := parseFlags(flags, args, 0); err != nil {
+		return err
 	}
 	cfg, err := config.Load(env, *path)
 	if err != nil {
@@ -80,7 +75,7 @@ func runBackupRun(ctx context.Context, args, env []string, out, errOut io.Writer
 	pg := recovery.PgBackRest{Container: cfg.Recovery.PostgresContainer, Run: recovery.Exec}
 	b, runErr := pg.Backup(bctx)
 	// WithoutCancel: Ctrl-C hay hết hạn thì "lượt này hỏng" vẫn phải được ghi lại.
-	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), archiveTimeout)
+	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer done()
 	if err := errors.Join(runErr, recovery.RecordBackup(rctx, conn, b, runErr)); err != nil {
 		return err
@@ -117,8 +112,12 @@ func runBackupStatus(ctx context.Context, env []string, out, errOut io.Writer) e
 // để mở nó bị chép sai. Chưa bật sao lưu thì chưa có gì để kiểm, nên không nhắc.
 func printBackup(out io.Writer, kit, s lease.Status, w recovery.WAL) error {
 	p := &printer{w: out}
-	if notice := recovery.KitNotice(kit); notice != "" && w.On {
+	switch notice := recovery.KitNotice(kit); {
+	case !w.On:
+	case notice != "":
 		p.printf("%s\n\n", notice)
+	default:
+		p.printf("Phiếu khôi phục: kiểm đạt lần cuối %s\n", kit.LastOK.UTC().Format(time.RFC3339))
 	}
 	if b, ok := recovery.ReadBackup(s); ok {
 		p.printf("Sao lưu đầy đủ: %s, xong lúc %s, %s trước, %.1f MB trên kho; đang giữ %d bản\n",

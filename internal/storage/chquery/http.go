@@ -17,11 +17,12 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// Tệp này là đường thứ hai tới ClickHouse, qua cổng HTTP, chỉ để lấy cả một tệp Parquet do chính máy chủ dựng.
-// clickhouse-go trả từng khối cột, nên đi đường kia thì ta phải tự viết Parquet.
+// Tệp này là đường thứ hai tới ClickHouse, qua cổng HTTP, cho những thứ mà đường native không làm được: lấy hay nạp cả một tệp Parquet do
+// chính máy chủ dựng và đọc, và chạy một câu không trả dòng nào. clickhouse-go trả từng khối cột, nên đi đường kia thì ta phải tự viết
+// Parquet.
 
-// ExportConfig là cấu hình của Exporter. URL, Username và Password bắt buộc.
-type ExportConfig struct {
+// HTTPConfig là cấu hình của HTTPClient. URL, Username và Password bắt buộc.
+type HTTPConfig struct {
 	URL      string // http://host:port hoặc https://host:port, không có đường dẫn
 	Database string
 	Username string
@@ -30,16 +31,16 @@ type ExportConfig struct {
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
-// Exporter lấy kết quả của một câu dưới dạng tệp Parquet. An toàn khi dùng đồng thời.
-type Exporter struct {
+// HTTPClient hỏi ClickHouse qua cổng HTTP. An toàn khi dùng đồng thời.
+type HTTPClient struct {
 	base   *url.URL
-	cfg    ExportConfig
+	cfg    HTTPConfig
 	client *http.Client
 }
 
-// NewExporter kiểm địa chỉ và dựng client; chưa mở kết nối nào, nên kho chết thì lỗi hiện ra ở câu đầu tiên. Lỗi ở đây
+// NewHTTPClient kiểm địa chỉ và dựng client; chưa mở kết nối nào, nên kho chết thì lỗi hiện ra ở câu đầu tiên. Lỗi ở đây
 // là lỗi cấu hình và không chép lại địa chỉ: người ta hay dán cả URL có mật khẩu.
-func NewExporter(cfg ExportConfig) (*Exporter, error) {
+func NewHTTPClient(cfg HTTPConfig) (*HTTPClient, error) {
 	u, err := url.Parse(cfg.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.Trim(u.Path, "/") != "" || u.User != nil || u.RawQuery != "" {
 		return nil, errors.New("clickhouse http url: want http://host:port or https://host:port and nothing else")
@@ -48,7 +49,7 @@ func NewExporter(cfg ExportConfig) (*Exporter, error) {
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: dialTimeout}).DialContext
 	}
-	return &Exporter{base: u, cfg: cfg, client: &http.Client{
+	return &HTTPClient{base: u, cfg: cfg, client: &http.Client{
 		// Không đặt Timeout: thời gian tuỳ cỡ tệp, và ctx của người gọi đã có hạn.
 		Transport: &http.Transport{DialContext: dial, MaxIdleConns: 1, IdleConnTimeout: time.Minute, DisableCompression: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -61,7 +62,7 @@ func NewExporter(cfg ExportConfig) (*Exporter, error) {
 const dialTimeout = 5 * time.Second
 
 // Close đóng các kết nối rảnh.
-func (e *Exporter) Close() { e.client.CloseIdleConnections() }
+func (e *HTTPClient) Close() { e.client.CloseIdleConnections() }
 
 // Parquet chạy một câu SELECT chưa có FORMAT, chép kết quả dạng Parquet vào w, và trả số dòng máy chủ nói nó đã gửi.
 // Người gọi phải so số đó với số mình chờ. Dữ liệu chảy thẳng từ kết nối vào w, không nằm trong bộ nhớ.
@@ -71,11 +72,10 @@ func (e *Exporter) Close() { e.client.CloseIdleConnections() }
 //
 // Lỗi của kho là *Error đã phân nhóm, không mang câu chữ của máy chủ (T-17). Lỗi của w được trả nguyên. Có lỗi thì w đã
 // nhận một phần không dùng được.
-func (e *Exporter) Parquet(ctx context.Context, sql string, p *Params, w io.Writer) (rows int64, err error) {
+func (e *HTTPClient) Parquet(ctx context.Context, sql string, p *Params, w io.Writer) (rows int64, err error) {
 	q := url.Values{
-		"database":          {e.cfg.Database},
-		"wait_end_of_query": {"1"},
-		"max_result_rows":   {"0"}, // hồ sơ của tài khoản đọc chặn 200.000 dòng; số dòng ở đây do người gọi chọn
+		"wait_end_of_query":                        {"1"},
+		"max_result_rows":                          {"0"}, // hồ sơ của tài khoản đọc chặn 200.000 dòng; số dòng ở đây do người gọi chọn
 		"output_format_parquet_compression_method": {"zstd"},
 		// Dòng dài thì sắp xếp ra đĩa thay vì ăn hết trần bộ nhớ của kiểu một máy.
 		"max_bytes_before_external_sort": {"536870912"},
@@ -85,30 +85,14 @@ func (e *Exporter) Parquet(ctx context.Context, sql string, p *Params, w io.Writ
 			q.Set("param_"+name, value)
 		}
 	}
-	u := *e.base
-	u.Path, u.RawQuery = "/", q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(sql+" FORMAT Parquet"))
+	header, err := e.post(ctx, q, strings.NewReader(sql+" FORMAT Parquet"), w)
 	if err != nil {
-		return 0, &Error{class: errclass.Bug, text: "invalid export request"}
-	}
-	// Header chứ không phải URL: URL hay nằm trong log của proxy và của chính ClickHouse.
-	req.Header.Set("X-ClickHouse-User", e.cfg.Username)
-	req.Header.Set("X-ClickHouse-Key", e.cfg.Password.Reveal())
-	resp, err := e.client.Do(req)
-	if err != nil {
-		return 0, httpError(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return 0, statusError(resp)
-	}
-	if _, err := io.Copy(w, bodyReader{resp.Body}); err != nil {
 		return 0, err
 	}
 	var summary struct {
 		Rows string `json:"result_rows"`
 	}
-	if err := json.Unmarshal([]byte(resp.Header.Get("X-ClickHouse-Summary")), &summary); err != nil {
+	if err := json.Unmarshal([]byte(header.Get("X-ClickHouse-Summary")), &summary); err != nil {
 		return 0, &Error{class: errclass.Bug, text: "export answer has no readable summary"}
 	}
 	rows, err = strconv.ParseInt(summary.Rows, 10, 64)
@@ -150,38 +134,43 @@ func statusError(resp *http.Response) error {
 	return serverError(int32(code))
 }
 
-// Load nạp một tệp Parquet đọc từ r vào bảng table, và chỉ về khi ClickHouse đã ghi xong. r trả lỗi giữa chừng thì yêu cầu bị cắt và
-// không dòng nào được ghi. Cột mà tệp không có thì lấy giá trị mặc định của bảng: tệp cũ nạp được vào lược đồ mới hơn.
-//
-// Tài khoản phải ghi được vào bảng. Chỉ bài khôi phục thử dùng, trên một kho tạm; đường ghi của sản phẩm là Inserter.
-func (e *Exporter) Load(ctx context.Context, table string, r io.Reader) error {
-	return e.post(ctx, url.Values{"query": {"INSERT INTO " + table + " FORMAT Parquet"}, "input_format_parquet_allow_missing_columns": {"1"}}, r)
+// Load chạy một câu INSERT chưa có FORMAT với dữ liệu là tệp Parquet đọc từ r, và chỉ về khi ClickHouse đã ghi xong. r trả lỗi giữa chừng
+// thì yêu cầu bị cắt và không dòng nào được ghi. Cột mà tệp không có thì lấy giá trị mặc định của bảng.
+func (e *HTTPClient) Load(ctx context.Context, sql string, r io.Reader) error {
+	q := url.Values{"query": {sql + " FORMAT Parquet"}, "input_format_parquet_allow_missing_columns": {"1"}}
+	_, err := e.post(ctx, q, r, io.Discard)
+	return err
 }
 
 // Exec chạy một câu không trả dòng nào. Client.Query không làm được việc này: driver coi một câu trả lời không có cột là mất kết nối.
-func (e *Exporter) Exec(ctx context.Context, sql string) error {
-	return e.post(ctx, url.Values{}, strings.NewReader(sql))
+func (e *HTTPClient) Exec(ctx context.Context, sql string) error {
+	_, err := e.post(ctx, url.Values{}, strings.NewReader(sql), io.Discard)
+	return err
 }
 
-// post gửi body cùng các tham số q tới database đã chọn, và chờ ClickHouse làm xong.
-func (e *Exporter) post(ctx context.Context, q url.Values, body io.Reader) error {
+// post gửi body cùng các tham số q tới database đã chọn, chép câu trả lời vào w, và trả header của nó khi mọi thứ đều ổn. Lỗi như của
+// Parquet.
+func (e *HTTPClient) post(ctx context.Context, q url.Values, body io.Reader, w io.Writer) (http.Header, error) {
 	q.Set("database", e.cfg.Database)
 	u := *e.base
 	u.Path, u.RawQuery = "/", q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), body)
 	if err != nil {
-		return &Error{class: errclass.Bug, text: "invalid request"}
+		return nil, &Error{class: errclass.Bug, text: "invalid http request"}
 	}
+	// Header chứ không phải URL: URL hay nằm trong log của proxy và của chính ClickHouse.
 	req.Header.Set("X-ClickHouse-User", e.cfg.Username)
 	req.Header.Set("X-ClickHouse-Key", e.cfg.Password.Reveal())
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return httpError(err)
+		return nil, httpError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return statusError(resp)
+		return nil, statusError(resp)
 	}
-	_, err = io.Copy(io.Discard, bodyReader{resp.Body})
-	return err
+	if _, err := io.Copy(w, bodyReader{resp.Body}); err != nil {
+		return nil, err
+	}
+	return resp.Header, nil
 }

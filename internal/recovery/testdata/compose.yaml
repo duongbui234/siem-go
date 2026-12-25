@@ -1,12 +1,14 @@
 # Hệ của bài thử khôi phục (make recovery-test): đúng service PostgreSQL mà bản cài thật chạy, và một SeaweedFS riêng để bài được
 # quyền tắt nó giữa chừng. Không dùng chung gì với lab hay bản cài đang chạy trên máy.
+#
+# Cổng nào cũng do Docker chọn: bài tự tìm một cổng trống rồi mới dùng thì bài chạy cạnh nó có thể lấy mất trong lúc đó.
 name: ${RECOVERY_PROJECT:?}
 
 services:
   postgres:
     extends: {file: ../../../deploy/single/compose.yaml, service: postgres}
     restart: "no"
-    ports: !override ["127.0.0.1:${RECOVERY_POSTGRES_PORT:?}:5432"]
+    ports: !override ["127.0.0.1::5432"]
     volumes:
       - ${RECOVERY_CA_FILE:?}:/etc/pgbackrest/ca.crt:ro
     # Bản thật chờ 60 giây rồi mới đóng một đoạn WAL đang dở; bài thử thì không chờ được.
@@ -20,11 +22,11 @@ services:
   clickhouse:
     extends: {file: ../../../deploy/single/compose.yaml, service: clickhouse}
     restart: "no"
-    ports: !override ["127.0.0.1:${RECOVERY_CLICKHOUSE_HTTP_PORT:?}:8123", "127.0.0.1:${RECOVERY_CLICKHOUSE_PORT:?}:9000"]
+    ports: !override ["127.0.0.1::8123", "127.0.0.1::9000"]
 
   seaweedfs:
     extends: {file: ../../../deploy/lab/compose.yaml, service: seaweedfs}
-    ports: !override ["127.0.0.1:${RECOVERY_S3_PORT:?}:8334"]
+    ports: !override ["127.0.0.1::8334"]
 
 volumes:
   postgres:

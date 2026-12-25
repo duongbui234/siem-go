@@ -202,6 +202,8 @@ flowchart TB
     SR --> SN
     NO --> EN[enrich]
     NO --> RT[retention]
+    APP --> RT
+    CTL --> RT
     SR --> RT
     ST --> RT
     MA --> SN

@@ -171,7 +171,7 @@ VALUES ('0b9d6c1e-4a2f-4c11-9e55-730d128abb01', 0, $1::bigint, $1::bigint + 1, $
 		wants []string // trong đầu ra và câu lỗi
 	}{
 		{"một tệp lành", cfg, []string{"verify", "events/a.parquet.age"}, 0, []string{"Đã kiểm 1 trên 1 tệp, 0 lệch"}},
-		{"một tệp hỏng", cfg, []string{"verify", "events/b.parquet.age"}, 1, []string{"LỆCH events/b.parquet.age: băm là", "1 lệch"}},
+		{"một tệp hỏng", cfg, []string{"verify", "events/b.parquet.age"}, 1, []string{"LỆCH events/b.parquet.age: stored hash is", "1 lệch"}},
 		{"tất cả", cfg, []string{"verify", "-all"}, 1, []string{"LỆCH events/b", "Đã kiểm 3 trên 3 tệp, 1 lệch", "1 archived file(s) do not match"}},
 		{"tên không có", cfg, []string{"verify", "events/x"}, 1, []string{`no archived file is recorded under the name "events/x"`}},
 		{"kho chết", dead, []string{"verify", "-all"}, 1, []string{"0 lệch", "could not check every file"}},

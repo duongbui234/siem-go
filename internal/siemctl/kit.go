@@ -3,7 +3,6 @@ package siemctl
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -29,14 +28,13 @@ const kitCheckTimeout = 15 * time.Minute
 
 // runBackupKit chạy `siemctl backup kit` và `siemctl backup kit check`.
 func runBackupKit(ctx context.Context, args, env []string, in Stdin, out, errOut io.Writer) error {
-	flags := flag.NewFlagSet("siemctl backup kit", flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl backup kit")
 	path := flags.String("config", "", "path to the YAML config file")
 	force := flags.Bool("force", false, "print the kit even when the output is not a terminal")
-	if err := flags.Parse(args); err != nil {
-		return &UsageError{Err: fmt.Errorf("%w; %s", err, usage)}
+	if err := parseFlags(flags, args, 1); err != nil {
+		return err
 	}
-	check := flags.NArg() == 1 && flags.Arg(0) == "check"
+	check := flags.Arg(0) == "check"
 	if flags.NArg() > 0 && !check {
 		return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)}
 	}
@@ -119,7 +117,7 @@ func checkKit(ctx context.Context, env []string, where recovery.Places, in Stdin
 	checkErr := recovery.CheckKit(cctx, where, typed, func(c recovery.PgConf) recovery.Sandbox {
 		return sandboxFor(file, "siem-go-kit-check", c)
 	})
-	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), archiveTimeout)
+	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer done()
 	if err := errors.Join(checkErr, recovery.RecordKit(rctx, conn, checkErr)); err != nil {
 		return err
@@ -141,11 +139,10 @@ func sandboxFor(file, project string, c recovery.PgConf, env ...string) recovery
 // runBackupKeygen chạy `siemctl backup keygen`: sinh cặp khoá của bản lưu cho một bản cài mới và in ra hai dòng TÊN=giá trị. Chỉ
 // deploy/single/storage.sh gọi nó, và ghi thẳng vào tệp 0600.
 func runBackupKeygen(args []string, out io.Writer) error {
-	flags := flag.NewFlagSet("siemctl backup keygen", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
+	flags := newFlags("siemctl backup keygen")
 	classic := flags.Bool("classic", false, "make an X25519 key instead of a post-quantum one")
-	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
-		return &UsageError{Err: errors.New(usage)}
+	if err := parseFlags(flags, args, 0); err != nil {
+		return err
 	}
 	identity, recipient, err := archive.NewKey(*classic)
 	if err != nil {

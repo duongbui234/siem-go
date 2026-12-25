@@ -575,6 +575,19 @@ func TestDo(t *testing.T) {
 	if got := receive(t, "Do lần hai", second); !errors.Is(got.err, lease.ErrRunFailed) || got.s.LastError != "error" {
 		t.Errorf("Do khi lượt hỏng = %v, %q; muốn ErrRunFailed, error", got.err, got.s.LastError)
 	}
+
+	// Yêu cầu bị thay trước khi xong: người đặt trước không được nhận báo cáo của lượt nào khác như thể là của mình.
+	third := do(map[string]int{"n": 3})
+	receive(t, "lượt có yêu cầu thứ ba", seen)
+	if err := lease.Ask(t.Context(), d.app, "now", map[string]int{"n": 4}); err != nil {
+		t.Fatal(err)
+	}
+	if got := receive(t, "Do bị thay", third); !errors.Is(got.err, lease.ErrReplaced) {
+		t.Errorf("Do khi yêu cầu bị thay = %v, muốn ErrReplaced", got.err)
+	}
+	reply <- nil
+	receive(t, "lượt của yêu cầu thứ tư", seen)
+	reply <- nil
 }
 
 // TestRunner_ShutdownReleases: tắt giữa một lượt thì quyền được nhả, việc tới hạn ngay cho bản khác, và

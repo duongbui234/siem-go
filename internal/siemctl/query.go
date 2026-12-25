@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -40,13 +39,12 @@ type queryCommand struct {
 // now. Mọi lỗi là dùng sai, được trả trước khi mở kết nối nào; câu sai thì lỗi in lại câu với dấu ^
 // dưới chỗ sai.
 func parseQueryCommand(args []string, now time.Time) (queryCommand, error) {
-	flags := flag.NewFlagSet("siemctl query", flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl query")
 	path := flags.String("config", "", "path to the YAML config file")
 	from := flags.String("from", "", "start of the time range: RFC 3339, or relative like -15m")
 	to := flags.String("to", "", "end of the time range, default now")
-	if err := flags.Parse(args); err != nil {
-		return queryCommand{}, fmt.Errorf("%w; %s", err, usage)
+	if err := parseFlags(flags, args, len(args)); err != nil {
+		return queryCommand{}, err
 	}
 	// Gói flag dừng ở đối số đầu tiên không phải cờ, nên cờ đứng sau câu bị coi là đối số thừa.
 	switch {

@@ -7,7 +7,6 @@ package archive
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -125,7 +124,7 @@ func New(cfg Config, reg prometheus.Registerer) (*Archiver, error) {
 		}),
 		lag: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "siem_archive_lag_seconds",
-			Help: "Age of the oldest moment not fully in the archive: events stored before it are all there. NaN until one run completes.",
+			Help: "Age of the oldest moment not fully in the archive: events stored before it are all there. Before the first full export, time since exporting began to fail. NaN when there is nothing to export yet.",
 		}),
 	}
 	a.lag.Set(math.NaN()) // 0 nghĩa là "đã xuất hết"; trước lượt đầu thì chưa biết
@@ -141,17 +140,33 @@ func (a *Archiver) Job() lease.Job {
 }
 
 // observe đặt số đo trễ từ báo cáo của lượt tốt gần nhất. Vòng việc nền gọi nó vài giây một lần, nên kho đối tượng chết
-// thì con số vẫn tăng dù không lượt nào xong.
+// thì con số vẫn tăng dù không lượt nào xong. Chưa lượt nào tốt thì tính từ lúc việc được đăng ký: một khoá không có quyền ghi
+// làm mọi lượt hỏng từ ngày đầu, và khi đó cũng phải có một con số đang tăng.
 func (a *Archiver) observe(s lease.Status) {
-	if rep, ok := ReadReport(s); ok && !rep.ExportedTo.IsZero() {
-		a.lag.Set(time.Since(rep.ExportedTo).Seconds())
+	rep, ok := ReadReport(s)
+	switch since := rep.behindSince(); {
+	case !since.IsZero():
+		a.lag.Set(time.Since(since).Seconds())
+	case !ok:
+		a.lag.Set(s.Age.Seconds())
 	}
+}
+
+// behindSince là giờ để tính độ trễ: chỗ đã xuất hết tới, hay lúc bắt đầu vướng khi chưa từng xuất hết. Zero là chưa có gì để xuất.
+func (rep Report) behindSince() time.Time {
+	if rep.ExportedTo.IsZero() {
+		return rep.StuckSince
+	}
+	return rep.ExportedTo
 }
 
 // Report là kết quả một lượt, lưu trong job_state để siemctl in và số đo đọc lại.
 type Report struct {
-	// ExportedTo: mọi sự kiện event-sink đã ghi vào kho trước giờ này đều có trong bản lưu. Zero là chưa biết.
-	ExportedTo time.Time     `json:"exported_to"`
+	// ExportedTo: mọi sự kiện event-sink đã ghi vào kho trước giờ này đều có trong bản lưu. Zero là chưa lần nào xuất hết được.
+	ExportedTo time.Time `json:"exported_to"`
+	// StuckSince là lúc lượt đầu tiên thấy có dải không xuất được trong khi ExportedTo còn zero. Không có nó thì một bản lưu vướng từ
+	// ngày đầu không có con số nào để gọi là trễ.
+	StuckSince time.Time     `json:"stuck_since,omitzero"`
 	Files      int           `json:"files"` // lượt này đã xuất, cùng hai trường dưới
 	Rows       int64         `json:"rows"`
 	Bytes      int64         `json:"bytes"`
@@ -165,15 +180,14 @@ type Held struct {
 	TopicID   uuid.UUID `json:"topic_id"`
 	Partition int32     `json:"partition"`
 	offsets.Range
-	Missing int64 `json:"missing"`
+	Missing  int64 `json:"missing"`
+	Until    int64 `json:"until"`               // cuối phần đã đối soát mà chưa xuất của partition: Range chỉ là tệp đầu tiên trong đó
+	OldTopic bool  `json:"old_topic,omitempty"` // của một topic đã bị xoá: không ai đối soát nó nữa, và nó không làm trễ topic đang dùng
 }
 
 // ReadReport lấy báo cáo của lượt tốt gần nhất ra khỏi trạng thái việc; ok = false khi chưa có lượt nào.
 func ReadReport(s lease.Status) (rep Report, ok bool) {
-	if s.LastOK.IsZero() || len(s.Report) == 0 || json.Unmarshal(s.Report, &rep) != nil {
-		return Report{}, false
-	}
-	return rep, true
+	return lease.ReportOf[Report](s)
 }
 
 // run là một lượt: xuất mọi phần đã đối soát mà chưa có trong bản lưu, từng partition một, từng tệp một. Mỗi tệp xong thì
@@ -215,19 +229,30 @@ func (a *Archiver) run(ctx context.Context, h *lease.Held) (lease.Outcome, error
 	if h.Epoch() != a.epoch+1 {
 		s = newShelf(a.cfg.Store)
 	}
-	rep := Report{ExportedTo: reached(parts)}
+	live, to := reached(parts)
+	rep := Report{ExportedTo: to}
+	var old []Held // của topic đã bị xoá: đứng sau, để không chiếm chỗ của topic đang dùng
 	for _, p := range parts {
 		held, err := a.partition(ctx, h, s, p, &rep)
-		if err != nil {
+		switch {
+		case err != nil:
 			return lease.Outcome{}, err
-		}
-		if held != nil {
+		case held == nil:
+		case p.TopicID != live:
+			held.OldTopic = true
+			old = append(old, *held)
+		default:
 			rep.ExportedTo = last.ExportedTo // chỗ này chưa qua được, nên không biết gì hơn lượt trước
-			if len(rep.Held) < shownHeld {
-				rep.Held = append(rep.Held, *held)
-			}
+			rep.Held = append(rep.Held, *held)
 		}
 	}
+	if len(rep.Held) > 0 && rep.ExportedTo.IsZero() {
+		if rep.StuckSince = last.StuckSince; rep.StuckSince.IsZero() {
+			rep.StuckSince = started
+		}
+	}
+	rep.Held = append(rep.Held, old...)
+	rep.Held = rep.Held[:min(len(rep.Held), shownHeld)]
 	a.epoch = h.Epoch()
 	rep.Took = time.Since(started)
 	return lease.Outcome{Report: rep, Problems: Problems(rep, time.Now())}, nil
@@ -249,7 +274,7 @@ func (a *Archiver) partition(ctx context.Context, h *lease.Held, s *shelf, p rec
 		if short, ok := errors.AsType[*shortError](err); ok {
 			a.cfg.Log.WarnContext(ctx, "not archiving a range while the store lacks part of it",
 				logging.KeyPartition, p.Partition, logging.KeyFirstOffset, short.r.From, logging.KeyLastOffset, short.r.To-1, logging.KeyCount, short.missing)
-			return &Held{TopicID: p.TopicID, Partition: p.Partition, Range: short.r, Missing: short.missing}, nil
+			return &Held{TopicID: p.TopicID, Partition: p.Partition, Range: short.r, Missing: short.missing, Until: p.To}, nil
 		}
 		if err != nil {
 			return nil, err
@@ -267,10 +292,10 @@ func (a *Archiver) partition(ctx context.Context, h *lease.Held, s *shelf, p rec
 	return nil, nil
 }
 
-// reached trả giờ mà mọi thứ kho nhận trước đó đều nằm trong phần sắp xuất: giờ đối soát sớm nhất trong các partition của
-// topic đang dùng, tức topic được đối soát gần đây nhất. Topic đã bị xoá thì không ai đối soát nữa; tính cả nó thì độ trễ
-// tăng mãi. Có partition chưa đuổi kịp lần nào thì trả zero.
-func reached(parts []reconcile.Verified) time.Time {
+// reached trả topic đang dùng, tức topic được đối soát gần đây nhất, và giờ mà mọi thứ kho nhận trước đó đều nằm trong phần sắp
+// xuất: giờ đối soát sớm nhất trong các partition của topic đó. Topic đã bị xoá thì không ai đối soát nữa; tính cả nó thì độ trễ
+// tăng mãi. Có partition chưa đuổi kịp lần nào thì giờ là zero.
+func reached(parts []reconcile.Verified) (live uuid.UUID, to time.Time) {
 	var newest reconcile.Verified
 	for _, p := range parts {
 		if p.At.After(newest.At) {
@@ -283,21 +308,28 @@ func reached(parts []reconcile.Verified) time.Time {
 			at = p.At
 		}
 	}
-	return at
+	return newest.TopicID, at
 }
 
 // Problems đổi độ trễ của bản lưu thành sự cố, theo giờ now: quá 2 giờ là nhẹ, quá 24 giờ là gấp. Dưới 2 giờ thì chưa gì:
 // đối soát chạy 5 phút một lần và thường tự lấy lại được chỗ thiếu.
+//
+// Lệnh nêu trong câu báo phủ hết phần chưa xuất của partition, không chỉ tệp đầu tiên: bật bản lưu trên một bản cài đã chạy lâu
+// thì có thể vướng ở hàng trăm tệp liền nhau.
 func Problems(rep Report, now time.Time) []lease.Problem {
-	late := now.Sub(rep.ExportedTo)
-	if rep.ExportedTo.IsZero() || late < lateAfter {
+	since := rep.behindSince()
+	late := now.Sub(since)
+	if since.IsZero() || late < lateAfter {
 		return nil
 	}
 	text := fmt.Sprintf("bản lưu trễ %s; hết hạn giữ log thì kho xoá cả phần chưa xuất", late.Truncate(time.Minute))
-	if len(rep.Held) > 0 {
+	if rep.ExportedTo.IsZero() {
+		text = fmt.Sprintf("bản lưu chưa xuất hết được lần nào, đã vướng %s; hết hạn giữ log thì kho xoá cả phần chưa xuất", late.Truncate(time.Minute))
+	}
+	if len(rep.Held) > 0 && !rep.Held[0].OldTopic {
 		g := rep.Held[0]
-		text += fmt.Sprintf(". Vướng ở partition %d offset %s: kho thiếu %d sự kiện chưa rõ lý do; chạy siemctl reconcile run -partition %d -from %d -to %d",
-			g.Partition, g.Range, g.Missing, g.Partition, g.From, g.To)
+		text += fmt.Sprintf(". Vướng ở partition %d offset %s: kho thiếu %d sự kiện chưa rõ lý do; chạy siemctl reconcile run -partition %d -from %d -to %d, rồi thêm -mark-lost nếu nó nói Kafka không còn giữ",
+			g.Partition, g.Range, g.Missing, g.Partition, g.From, max(g.To, g.Until))
 	}
 	return []lease.Problem{{Key: "archive-late", Urgent: late >= urgentAfter, Text: text}}
 }

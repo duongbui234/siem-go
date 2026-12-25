@@ -182,7 +182,7 @@ func (s *jobsService) newArchiver(d Deps, events *storage.Events, pool *pgxpool.
 	if d.Config.ClickHouse.HTTPURL == "" {
 		return nil, &UsageError{Err: errors.New("clickhouse.http_url (SIEM_CLICKHOUSE_HTTP_URL) is not set, but archive.* is: the archive needs it to read Parquet")}
 	}
-	http, err := chquery.NewExporter(chquery.ExportConfig{
+	http, err := chquery.NewHTTPClient(chquery.HTTPConfig{
 		URL: d.Config.ClickHouse.HTTPURL, Database: d.Config.ClickHouse.Database,
 		Username: d.Config.Jobs.ClickHouseUser, Password: d.Config.Jobs.ClickHousePassword, Dial: d.ClickHouseDial,
 	})

@@ -156,9 +156,9 @@ func TestRestoreVerify_Refuses_T11(t *testing.T) {
 	for _, tt := range []struct {
 		name, drop, set, want string
 	}{
-		{name: "thiếu khoá đọc sự kiện", drop: "SIEM_RECOVERY_IDENTITY", want: "khoá đọc sự kiện"},
+		{name: "thiếu khoá đọc sự kiện", drop: "SIEM_RECOVERY_IDENTITY", want: "SIEM_RECOVERY_IDENTITY"},
 		{name: "thiếu khoá tải về", drop: "SIEM_RECOVERY_SECRET_KEY", want: "SIEM_RECOVERY_SECRET_KEY"},
-		{name: "chưa khai sao lưu PostgreSQL", drop: "SINGLE_PGBACKREST_CONF", want: "bucket PostgreSQL"},
+		{name: "chưa khai sao lưu PostgreSQL", drop: "SINGLE_PGBACKREST_CONF", want: "repo1-s3-bucket (pgbackrest.conf), repo1-cipher-pass"},
 		{name: "gọi thẳng, không qua thư mục cài", drop: "SINGLE_VERIFY_FILE", want: "SINGLE_VERIFY_FILE"},
 		{name: "khoá đọc sai dạng", drop: "SIEM_RECOVERY_IDENTITY", set: "AGE-SECRET-KEY-1SAIDANG", want: "SIEM_RECOVERY_IDENTITY"},
 	} {

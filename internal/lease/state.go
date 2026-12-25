@@ -159,6 +159,10 @@ const (
 // ErrRunFailed là lỗi khi lượt chạy theo yêu cầu kết thúc bằng lỗi. Yêu cầu vẫn còn đó và jobs sẽ thử lại.
 var ErrRunFailed = errors.New("background job run failed")
 
+// ErrReplaced là lỗi khi một yêu cầu đặt sau đã thay yêu cầu đang chờ. Không biết yêu cầu này đã được làm hay chưa: đọc trạng thái, hay
+// đặt lại.
+var ErrReplaced = errors.New("another request took the place of this one")
+
 // ErrNotPickedUp là lỗi khi không bản jobs nào nhận yêu cầu. Yêu cầu vẫn còn đó.
 var ErrNotPickedUp = errors.New("no jobs process picked up the request")
 
@@ -178,8 +182,10 @@ func Do(ctx context.Context, db DB, job string, request any) (Status, error) {
 			return Status{}, err
 		}
 		switch {
-		case s.asked != asked: // chỉ một lượt tốt mới xoá yêu cầu
+		case s.asked == "": // chỉ một lượt tốt mới xoá yêu cầu
 			return s.Status, nil
+		case s.asked != asked: // người khác vừa đặt; báo cáo đang có không phải của yêu cầu này
+			return s.Status, fmt.Errorf("%w: job %s", ErrReplaced, job)
 		case s.Running:
 			idle = 0
 		case s.epoch > epoch && s.LastError != "": // lượt đang chạy dở lúc đặt mang epoch cũ, không tính
@@ -312,4 +318,38 @@ func readMoment(ctx context.Context, db DB, job string) (moment, error) {
 	}
 	s.Report, s.Problems = stored.Report, stored.Problems
 	return s, nil
+}
+
+// ReportOf lấy báo cáo của lượt tốt gần nhất, dạng T, ra khỏi trạng thái một việc. ok = false khi chưa có lượt nào tốt, hay báo cáo do một
+// bản khác ghi mà bản này không đọc được: cả hai đều là "chưa biết", không phải lỗi.
+func ReportOf[T any](s Status) (rep T, ok bool) {
+	var none T
+	if s.LastOK.IsZero() || len(s.Report) == 0 || json.Unmarshal(s.Report, &rep) != nil {
+		return none, false
+	}
+	return rep, true
+}
+
+// DumpSQL trả cả bảng dưới dạng một đối tượng JSON, cho nơi chỉ có psql: bài khôi phục thử hỏi một PostgreSQL vừa dựng lại, không mở cổng
+// nào. Đọc bằng ParseDump.
+const DumpSQL = `SELECT coalesce(json_object_agg(job, json_build_object('last_ok_at', last_ok_at, 'report', detail->'report')), '{}') FROM siem.job_state`
+
+// ParseDump đọc kết quả của DumpSQL: trạng thái theo tên việc, chỉ có giờ của lượt tốt gần nhất và báo cáo của nó.
+func ParseDump(text string) (map[string]Status, error) {
+	var rows map[string]struct {
+		LastOK *time.Time      `json:"last_ok_at"`
+		Report json.RawMessage `json:"report"`
+	}
+	if err := json.Unmarshal([]byte(text), &rows); err != nil {
+		return nil, fmt.Errorf("read dumped job state: %w", err)
+	}
+	out := make(map[string]Status, len(rows))
+	for job, r := range rows {
+		s := Status{Report: r.Report}
+		if r.LastOK != nil {
+			s.LastOK = *r.LastOK
+		}
+		out[job] = s
+	}
+	return out, nil
 }

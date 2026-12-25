@@ -22,13 +22,14 @@ import (
 // stanza là tên của bản cài trong kho sao lưu; phải trùng deploy/postgres/pgbackrest.conf và archive_command.
 const stanza = "siem"
 
-// RetentionFull là số bản đầy đủ được giữ (repo1-retention-full).
-const RetentionFull = 14
+// pipeGrace là thời gian chờ các tiến trình cháu buông ống dẫn sau khi chương trình đã bị giết. `docker compose` chạy dưới dạng tiến
+// trình con của `docker`, và nó còn giữ ống thì Run chờ nó mãi.
+const pipeGrace = 5 * time.Second
 
 // Command chạy một chương trình bên ngoài và trả stdout. Lỗi phải nói được vì sao, và không bao giờ mang bí mật.
 type Command func(ctx context.Context, name string, args ...string) ([]byte, error)
 
-// Exec chạy name bằng os/exec, không qua shell. Lỗi mang mã thoát cùng dòng cuối của stderr.
+// Exec chạy name bằng os/exec, không qua shell. Lỗi mang mã thoát cùng dòng cuối nó in ra; pgBackRest nói lý do ở stdout.
 //
 // Đừng bao giờ đưa bí mật vào args: danh sách tiến trình của máy ai cũng đọc được. Ở đây khoá đi vào container bằng tệp.
 //
@@ -51,6 +52,7 @@ func ExecEnv(env ...string) Command {
 func run(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: tên lệnh là hằng, tham số không qua shell
 	cmd.Env = append(os.Environ(), env...)
+	cmd.WaitDelay = pipeGrace
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

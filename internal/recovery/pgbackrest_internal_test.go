@@ -135,8 +135,12 @@ func TestProblems(t *testing.T) {
 			t.Errorf("bản gần nhất %s tuổi: %+v, muốn %d sự cố", age, p, want)
 		}
 	}
-	if p := BackupProblems(lease.Status{Age: 1000 * time.Hour}); len(p) != 0 {
-		t.Errorf("chưa bật sao lưu bao giờ mà báo %+v", p)
+	// Có dòng trạng thái mà chưa lần nào đạt: sao lưu đã chạy và hỏng suốt. WAL vẫn ra đều, nên không chỗ nào khác nói.
+	if p := BackupProblems(lease.Status{Age: 50 * time.Hour}); len(p) != 1 || !p[0].Urgent || !strings.Contains(p[0].Text, "chưa ra bản nào") {
+		t.Errorf("chạy 50 giờ mà chưa lần nào đạt: %+v, muốn một sự cố gấp", p)
+	}
+	if p := BackupProblems(lease.Status{Age: time.Hour}); len(p) != 0 {
+		t.Errorf("lần đầu vừa hỏng: %+v", p)
 	}
 }
 
@@ -169,5 +173,18 @@ func TestPgConf_RoundTrip(t *testing.T) {
 	}
 	if strings.Contains(text, "ca-file") || !strings.HasPrefix(text, "[global]\n") {
 		t.Errorf("secret.conf:\n%s", text)
+	}
+}
+
+// TestExec_GrandchildHoldsPipe: huỷ thì phải về, kể cả khi một tiến trình cháu còn giữ ống dẫn, như `docker compose` chạy dưới `docker`. Không
+// thì hạn của cả lượt khôi phục thử hết rồi mà việc dọn vẫn chưa được bắt đầu.
+func TestExec_GrandchildHoldsPipe(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := Exec(ctx, "sh", "-c", "sleep 30 & wait")
+	if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > pipeGrace+5*time.Second {
+		t.Errorf("về sau %s với %v, muốn hết hạn sau khoảng %s", took, err, pipeGrace)
 	}
 }

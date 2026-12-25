@@ -118,8 +118,8 @@ SINGLE_DIR ?=
 image: ## Dựng image siem-go từ Dockerfile, mang mã commit (tên: IMAGE=siem-go:local)
 	docker build --build-arg VERSION="$$(git describe --tags --always --dirty)" -t $(IMAGE) .
 
-# Tên theo nội dung thư mục, nên image chỉ đổi khi Dockerfile hay pgbackrest.conf đổi: lên bản mới của siem-go không kéo theo
-# một lần khởi động lại PostgreSQL.
+# Cho lab, bài thử và kiểu một máy dựng tay. Bản cài hằng ngày đặt tên theo nội dung thư mục (scripts/single-upgrade.sh), để lên bản mới
+# của siem-go không kéo theo một lần khởi động lại PostgreSQL.
 .PHONY: image-postgres
 image-postgres: ## Dựng image PostgreSQL có pgBackRest (LLD 05 mục 3.14)
 	docker build -t siem-go-postgres:local deploy/postgres

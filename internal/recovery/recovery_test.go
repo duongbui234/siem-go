@@ -53,8 +53,6 @@ type site struct {
 	s3      s3x.Config // khoá của pgBackRest
 	conf    string     // secret.conf của pgBackRest
 	ca      string     // tệp CA mà uid khác cũng đọc được
-	// Hai cổng của kho sự kiện sống; chỉ có gì nghe ở đó sau withEvents.
-	chNative, chHTTP string
 }
 
 // newSite dựng hai container, tạo hai bucket đúng như bản cài thật đòi, áp lược đồ PostgreSQL. Dọn hết khi bài xong, kể cả khi hỏng.
@@ -65,10 +63,8 @@ func newSite(t *testing.T) *site {
 	}
 	s := &site{install: uuid.New()}
 	s.project = "siem-go-recovery-" + s.install.String()[:8]
-	s3Port, pgPort, chNative, chHTTP := strconv.Itoa(freePort(t)), strconv.Itoa(freePort(t)), strconv.Itoa(freePort(t)), strconv.Itoa(freePort(t))
-	s.chNative, s.chHTTP = "127.0.0.1:"+chNative, "http://127.0.0.1:"+chHTTP
 	s.s3 = s3x.Config{ //nolint:gosec // G101: khoá công khai của lab
-		Endpoint: "localhost:" + s3Port, Region: "lab", Bucket: pgBucket,
+		Region: "lab", Bucket: pgBucket,
 		AccessKey: "lab-pgbackrest", SecretKey: "lab-only-s3-pgbackrest",
 		CAFile: abs(t, "deploy/lab/certs/ca.crt"),
 	}
@@ -95,8 +91,7 @@ func newSite(t *testing.T) *site {
 	s.ca = ca
 	s.docker = recovery.ExecEnv(
 		"RECOVERY_CA_FILE="+ca,
-		"RECOVERY_PROJECT="+s.project, "RECOVERY_S3_PORT="+s3Port, "RECOVERY_POSTGRES_PORT="+pgPort,
-		"RECOVERY_CLICKHOUSE_PORT="+chNative, "RECOVERY_CLICKHOUSE_HTTP_PORT="+chHTTP,
+		"RECOVERY_PROJECT="+s.project,
 		"SINGLE_POSTGRES_PASSWORD="+adminPassword, "SIEM_CLICKHOUSE_ADMIN_PASSWORD="+adminPassword, "SINGLE_PGBACKREST_CONF="+s.conf,
 	)
 	t.Cleanup(func() {
@@ -109,6 +104,11 @@ func newSite(t *testing.T) *site {
 		}
 	})
 	s.must(t, "up", "--detach", "--wait", "--wait-timeout", "120", "postgres", "seaweedfs")
+	_, port, err := net.SplitHostPort(s.published(t, "seaweedfs", 8334))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.s3.Endpoint = "localhost:" + port // chứng chỉ của lab có tên này, không có 127.0.0.1
 	if err := s3test.NewOwner(t, s.s3).MakeBucket(t.Context(), true); err != nil {
 		t.Fatalf("tạo bucket: %v", err)
 	}
@@ -127,7 +127,7 @@ func newSite(t *testing.T) *site {
 			t.Log(err)
 		}
 	})
-	s.dsn = fmt.Sprintf("postgres://siem_admin:%s@127.0.0.1:%s/siem?sslmode=disable", adminPassword, pgPort)
+	s.dsn = fmt.Sprintf("postgres://siem_admin:%s@%s/siem?sslmode=disable", adminPassword, s.published(t, "postgres", 5432))
 	passwords := map[string]logging.Secret{}
 	for _, r := range pgmigrate.ServiceRoles {
 		passwords[r] = "x"
@@ -203,23 +203,14 @@ func abs(t *testing.T, rel string) string {
 // asKitError lấy kết luận về một mục của phiếu ra khỏi err.
 func asKitError(err error) (*recovery.KitError, bool) { return errors.AsType[*recovery.KitError](err) }
 
-// freePort trả một cổng loopback đang trống.
-func freePort(t *testing.T) int {
+// published trả địa chỉ trên máy này của một cổng trong container của service. Container bật lại thì Docker chọn cổng khác.
+func (s *site) published(t *testing.T, service string, port int) string {
 	t.Helper()
-	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	out, err := s.compose(t.Context(), "port", service, strconv.Itoa(port))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = l.Close() }()
-	_, port, err := net.SplitHostPort(l.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return n
+	return strings.TrimSpace(string(out))
 }
 
 // TestBackup_PointInTime: ghi A, sao lưu, ghi B, xoá nhầm cả bảng. Quay về giữa lúc ghi B và lúc xoá thì có đủ A và B. Bản dựng lại
@@ -267,8 +258,21 @@ func TestBackup_PointInTime(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(v.Key, "backup.info") || strings.Contains(v.Key, "archive.info") {
-			files++
+		// Hai loại tệp này là INI, nên quên bật mã hoá thì phần [backrest] đọc được bằng mắt.
+		if v.Deleted || !strings.HasSuffix(v.Key, "backup.info") && !strings.HasSuffix(v.Key, "archive.info") {
+			continue
+		}
+		files++
+		body, err := store.Get(t.Context(), v.Key, v.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(body)
+		if err := errors.Join(err, body.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte("backrest")) || len(raw) == 0 {
+			t.Errorf("%s đọc được mà không cần khoá", v.Key)
 		}
 	}
 	if files == 0 {

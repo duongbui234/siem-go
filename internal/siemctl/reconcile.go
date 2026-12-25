@@ -3,7 +3,6 @@ package siemctl
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"math"
@@ -70,28 +69,29 @@ func runReconcile(ctx context.Context, args, env []string, out, errOut io.Writer
 // parseReconcileRun đọc cờ của `siemctl reconcile run`. Không cờ nào thì là một lượt như thường. Nêu dải
 // thì phải đủ cả ba cờ: thiếu một cờ mà tự điền là kiểm một dải khác điều người vận hành nghĩ.
 func parseReconcileRun(args []string) (reconcile.Request, error) {
-	flags := flag.NewFlagSet("siemctl reconcile run", flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl reconcile run")
 	partition := flags.Int("partition", 0, "partition of the range to check")
 	from := flags.Int64("from", 0, "first offset of the range")
 	to := flags.Int64("to", 0, "offset after the last one of the range")
-	if err := flags.Parse(args); err != nil {
-		return reconcile.Request{}, fmt.Errorf("%w; %s", err, usage)
+	markLost := flags.Bool("mark-lost", false, "record what is gone from both the store and kafka as lost")
+	if err := parseFlags(flags, args, 0); err != nil {
+		return reconcile.Request{}, err
 	}
-	if flags.NArg() > 0 {
-		return reconcile.Request{}, fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)
+	given := flags.NFlag()
+	if *markLost {
+		given--
 	}
-	switch flags.NFlag() {
-	case 0:
+	switch {
+	case given == 0 && !*markLost:
 		return reconcile.Request{}, nil
-	case 3:
+	case given == 3:
 	default:
 		return reconcile.Request{}, fmt.Errorf("a range needs all of -partition, -from and -to; %s", usage)
 	}
 	if *partition < 0 || *partition > math.MaxInt32 || *from < 0 || *to <= *from {
 		return reconcile.Request{}, fmt.Errorf("invalid range: partition %d, offsets %d to %d", *partition, *from, *to)
 	}
-	return reconcile.Request{Partition: int32(*partition), From: *from, To: *to}, nil
+	return reconcile.Request{Partition: int32(*partition), From: *from, To: *to, MarkLost: *markLost}, nil
 }
 
 // excusedNames là cách nói từng lý do với người vận hành.
@@ -139,7 +139,7 @@ func printReconcile(out io.Writer, s lease.Status, lost reconcile.Losses) error 
 		if rep.Asked != nil {
 			p.printf(" Dải đã nhờ, partition %d %s: xét thêm %d sự kiện.", rep.Asked.Partition, rep.Asked.Range, rep.Asked.Checked)
 			if rep.Asked.Gone > 0 {
-				p.printf(" Không kiểm được %d sự kiện của dải vì Kafka không còn giữ.", rep.Asked.Gone)
+				p.printf(" Không kiểm được %d sự kiện của dải vì Kafka không còn giữ. Bản lưu vướng ở đó thì chạy lại với -mark-lost: phần nào kho cũng không có sẽ được ghi là mất hẳn.", rep.Asked.Gone)
 			}
 		}
 		if rep.FullSweep > 0 {

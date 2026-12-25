@@ -29,6 +29,9 @@ func TestReconcile_BadArgs(t *testing.T) {
 		{"run thiếu -to", "reconcile run -partition 3 -from 5", "all of -partition, -from and -to"},
 		{"run dải ngược", "reconcile run -partition 3 -from 5 -to 5", "invalid range"},
 		{"run partition âm", "reconcile run -partition -1 -from 5 -to 9", "invalid range"},
+		{"run -mark-lost mà không nêu dải", "reconcile run -mark-lost", "all of -partition, -from and -to"},
+		{"run -mark-lost thiếu một cờ", "reconcile run -mark-lost -partition 0 -from 5", "all of -partition, -from and -to"},
+		{"run -mark-lost với dải, thiếu DSN", "reconcile run -partition 0 -from 0 -to 5 -mark-lost", "SIEM_POSTGRES_ADMIN_DSN"},
 		{"run cờ lạ", "reconcile run -topic x", "flag provided but not defined"},
 		{"run đối số thừa", "reconcile run ngay", `unexpected argument "ngay"`},
 	} {
@@ -84,7 +87,7 @@ func TestReconcile_Print(t *testing.T) {
 		}, reconcile.Losses{}, []string{
 			"events.norm: 12 partition, đã kiểm tới 2026-12-25T10:20:03Z, đang thiếu 0, có lý do 0",
 			"",
-			"Lượt cuối xét 6000 sự kiện trong 45ms. Thiếu 66, đã bù 66 từ Kafka. Dải đã nhờ, partition 3 [10, 5000): xét thêm 900 sự kiện. Không kiểm được 40 sự kiện của dải vì Kafka không còn giữ.",
+			"Lượt cuối xét 6000 sự kiện trong 45ms. Thiếu 66, đã bù 66 từ Kafka. Dải đã nhờ, partition 3 [10, 5000): xét thêm 900 sự kiện. Không kiểm được 40 sự kiện của dải vì Kafka không còn giữ. Bản lưu vướng ở đó thì chạy lại với -mark-lost: phần nào kho cũng không có sẽ được ghi là mất hẳn.",
 			"Đối soát: lần cuối 2026-12-25T10:20:03Z, không thấy sự cố",
 		}},
 		{"mất hẳn, cả ở topic cũ", lease.Status{LastOK: at, Problems: make([]lease.Problem, 1)}, &reconcile.Report{

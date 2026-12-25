@@ -20,6 +20,7 @@ import (
 const (
 	tickEvery    = 5 * time.Second
 	storeTimeout = 5 * time.Second
+	outageAfter  = 5 * time.Minute // PostgreSQL im lâu hơn thế thì log ERROR, một lần cho mỗi sự cố
 )
 
 // Loại lỗi mà chính vòng việc nền ghi vào job_state.last_error; kho nào tự nói được loại lỗi của nó
@@ -72,6 +73,7 @@ type RunnerConfig struct {
 type Runner struct {
 	cfg     RunnerConfig
 	tick    time.Duration // tickEvery; test rút ngắn
+	outage  *errclass.OutageTracker
 	runs    *prometheus.CounterVec
 	seconds *prometheus.HistogramVec
 	age     *prometheus.GaugeVec
@@ -90,7 +92,7 @@ func NewRunner(cfg RunnerConfig, reg prometheus.Registerer) (*Runner, error) {
 		seen[j.Name] = true
 	}
 	r := &Runner{
-		cfg: cfg, tick: tickEvery,
+		cfg: cfg, tick: tickEvery, outage: errclass.NewOutageTracker(outageAfter),
 		runs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_job_runs_total",
 			Help: "Background job runs finished by this process, by result.",
@@ -185,11 +187,12 @@ func (r *Runner) prepare(ctx context.Context) (ready bool, err error) {
 	}()
 	switch {
 	case err == nil:
+		r.storeUp(ctx)
 		return true, nil
 	case ctx.Err() != nil:
 		return false, nil
 	case errclass.Of(err) == errclass.Transient:
-		r.cfg.Log.WarnContext(ctx, "background job store unavailable", logging.KeyError, err)
+		r.storeDown(ctx, err)
 		return false, nil
 	default:
 		return false, err
@@ -206,7 +209,7 @@ func (r *Runner) observe(ctx context.Context) {
 		s, err := ReadStatus(octx, r.cfg.DB, j.Name)
 		if err != nil {
 			if ctx.Err() == nil {
-				r.cfg.Log.WarnContext(ctx, "background job store unavailable", logging.KeyError, err)
+				r.storeDown(ctx, err)
 			}
 			return
 		}
@@ -214,6 +217,26 @@ func (r *Runner) observe(ctx context.Context) {
 		if j.Observe != nil {
 			j.Observe(s)
 		}
+	}
+	r.storeUp(ctx)
+}
+
+// storeDown log một lần PostgreSQL không trả lời, theo sự cố chứ không theo từng lần (quy-tac-code mục 4): WARN mỗi nhịp, và đúng một
+// ERROR khi đã quá outageAfter.
+func (r *Runner) storeDown(ctx context.Context, err error) {
+	o := r.outage.Failed(time.Now())
+	log := r.cfg.Log.With(logging.KeyError, err, logging.KeyCount, o.Failures, logging.KeyDuration, o.Duration, logging.KeyRetryIn, r.tick)
+	if o.Prolonged {
+		log.ErrorContext(ctx, "background job store unavailable for too long")
+		return
+	}
+	log.WarnContext(ctx, "background job store unavailable, retrying")
+}
+
+// storeUp log khi PostgreSQL vừa trả lời lại sau một sự cố.
+func (r *Runner) storeUp(ctx context.Context) {
+	if o, was := r.outage.Recovered(time.Now()); was {
+		r.cfg.Log.InfoContext(ctx, "background job store is back", logging.KeyCount, o.Failures, logging.KeyDuration, o.Duration)
 	}
 }
 

@@ -1,15 +1,21 @@
 package lease_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"net"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/lease"
 )
@@ -210,4 +216,87 @@ func TestDo_NobodyPicksUp(t *testing.T) {
 			t.Errorf("Do khi ctx hết hạn = %v", err)
 		}
 	})
+}
+
+// flakyDB là một PostgreSQL chết tới khi up được đặt; sống lại thì không việc nào tới hạn.
+type flakyDB struct {
+	lease.DB
+	up atomic.Bool
+}
+
+// noRow là câu trả lời không có dòng nào.
+type noRow struct{}
+
+// Scan cài pgx.Row.
+func (noRow) Scan(...any) error { return pgx.ErrNoRows }
+
+// Exec cài lease.DB.
+func (f *flakyDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	if !f.up.Load() {
+		return pgconn.CommandTag{}, &net.OpError{Op: "dial", Err: errors.New("connection refused")}
+	}
+	return pgconn.CommandTag{}, nil
+}
+
+// QueryRow cài lease.DB: câu nhận quyền không thấy việc nào, câu đọc trạng thái thấy một việc chưa chạy lần nào.
+func (f *flakyDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	if strings.HasPrefix(sql, "SELECT") {
+		return idleRow{}
+	}
+	return noRow{}
+}
+
+// TestRunner_LogsOutageOnce: PostgreSQL chết bảy phút thì có đúng một dòng ERROR, và một dòng nói nó đã trả lời lại. Mỗi nhịp một ERROR thì
+// một lần khởi động lại kho thành một cơn bão; không có dòng nào thì không ai biết việc nền đã ngừng.
+func TestRunner_LogsOutageOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer
+		db := &flakyDB{}
+		r, err := lease.NewRunner(lease.RunnerConfig{
+			DB: db, Owner: "a", Log: slog.New(slog.NewTextHandler(&log, nil)),
+			Jobs: []lease.Job{{Name: "idle", Period: time.Hour, Retry: time.Minute, Run: func(context.Context, *lease.Held) (lease.Outcome, error) {
+				return lease.Outcome{}, nil
+			}}},
+		}, prometheus.NewRegistry())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		time.Sleep(7 * time.Minute)
+		db.up.Store(true)
+		time.Sleep(time.Minute)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		for level, want := range map[string]int{"level=ERROR": 1, "background job store is back": 1} {
+			if got := strings.Count(log.String(), level); got != want {
+				t.Errorf("%d dòng có %q, muốn %d", got, level, want)
+			}
+		}
+	})
+}
+
+// TestParseDump: đọc lại đúng thứ mà DumpSQL viết ra; việc chưa có lượt nào tốt thì không có báo cáo.
+func TestParseDump(t *testing.T) {
+	t.Parallel()
+	jobs, err := lease.ParseDump(`{"a": {"last_ok_at": "2026-12-25T10:00:00.5+00:00", "report": {"n": 3}}, "b": {"last_ok_at": null, "report": null}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type report struct{ N int }
+	if rep, ok := lease.ReportOf[report](jobs["a"]); !ok || rep.N != 3 || jobs["a"].LastOK.IsZero() {
+		t.Errorf("việc a: %+v, %v", rep, ok)
+	}
+	for _, name := range []string{"b", "không có"} {
+		if rep, ok := lease.ReportOf[report](jobs[name]); ok {
+			t.Errorf("việc %s: %+v, muốn chưa biết", name, rep)
+		}
+	}
+	if _, err := lease.ParseDump("lỗi của psql"); err == nil {
+		t.Error("nhận một câu trả lời không phải JSON")
+	}
 }

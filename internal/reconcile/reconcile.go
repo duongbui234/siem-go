@@ -150,7 +150,13 @@ type Gap struct {
 
 // Request là yêu cầu của `siemctl reconcile run`. Giá trị zero là một lượt như thường, chạy ngay. Có dải
 // thì dải đó được kiểm thêm, kể cả phần cũ hơn 6 ngày.
-type Request = Gap
+type Request struct {
+	Gap
+	// MarkLost: phần của dải mà kho không có và Kafka cũng không còn giữ thì ghi là mất hẳn, thay vì chỉ nói là không kiểm được. Không
+	// ai biết kho đã xoá phần đó đúng hạn hay làm mất nó, nên chỉ người vận hành quyết được; nói quá phần mất thì an toàn hơn nói thiếu.
+	// Bản lưu đứng chờ ở một chỗ như vậy tới khi có câu trả lời.
+	MarkLost bool `json:"mark_lost,omitempty"`
+}
 
 // Asked là phần của báo cáo nói về dải trong Request.
 type Asked struct {
@@ -161,10 +167,7 @@ type Asked struct {
 
 // ReadReport lấy báo cáo của lượt tốt gần nhất ra khỏi trạng thái việc; ok = false khi chưa có lượt nào.
 func ReadReport(s lease.Status) (rep Report, ok bool) {
-	if s.LastOK.IsZero() || len(s.Report) == 0 || json.Unmarshal(s.Report, &rep) != nil {
-		return Report{}, false
-	}
-	return rep, true
+	return lease.ReportOf[Report](s)
 }
 
 // run là một lượt đối soát: đếm, tìm lý do và đọc bù cho chỗ thiếu, đếm lại chỗ đó, rồi ghi mốc cùng các lý

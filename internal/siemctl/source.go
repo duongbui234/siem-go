@@ -50,16 +50,12 @@ func parseSourceCommand(args []string) (sourceCommand, error) {
 		return sourceCommand{}, errors.New(usage)
 	}
 
-	flags := flag.NewFlagSet("siemctl source "+cmd.verb, flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	flags := newFlags("siemctl source " + cmd.verb)
 	parser := flags.String("parser", "", "parser of the source")
 	timezone := flags.String("tz", "", "IANA timezone of log lines without one")
 	class := flags.Int("class", 0, "storage class")
-	if err := flags.Parse(rest); err != nil {
-		return sourceCommand{}, fmt.Errorf("%w; %s", err, usage)
-	}
-	if flags.NArg() > 0 {
-		return sourceCommand{}, fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)
+	if err := parseFlags(flags, rest, 0); err != nil {
+		return sourceCommand{}, err
 	}
 	// Visit chỉ đi qua cờ người dùng đã gõ, nên phân biệt được "-class 0" với không gõ gì.
 	flags.Visit(func(f *flag.Flag) {

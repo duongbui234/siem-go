@@ -159,7 +159,7 @@ func newBench(t *testing.T) *bench {
 		t.Fatalf("chquery.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	http, err := chquery.NewExporter(chquery.ExportConfig{URL: testkit.ClickHouseHTTP(), Database: b.db, Username: cfg.Username, Password: cfg.Password})
+	http, err := chquery.NewHTTPClient(chquery.HTTPConfig{URL: testkit.ClickHouseHTTP(), Database: b.db, Username: cfg.Username, Password: cfg.Password})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func TestArchive_ShortRangeNotExported(t *testing.T) {
 	b.exec(t, "INSERT INTO siem.reconcile_excused (topic_id, partition, from_offset, to_offset, reason) VALUES ($1, 0, 5, 6, 'dead_letter')", topicID)
 
 	rep, problems := b.report(t)
-	want := []archive.Held{{TopicID: topicID, Partition: 0, From: 0, To: 50, Missing: 1}}
+	want := []archive.Held{{TopicID: topicID, Partition: 0, From: 0, To: 50, Missing: 1, Until: 50}}
 	if diff := cmp.Diff(want, rep.Held); diff != "" {
 		t.Errorf("dải chưa xuất (-muốn +được):\n%s", diff)
 	}
@@ -671,6 +671,54 @@ func TestArchive_AppCannotRewrite_T34(t *testing.T) {
 		if _, err := b.app.Exec(t.Context(), sql); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("%s: %v, muốn bị từ chối", sql, err)
 		}
+	}
+}
+
+// TestArchive_StuckFromTheStart: bật bản lưu trên một bản cài đã chạy lâu hơn hạn giữ log. Phần cũ không còn ở kho lẫn Kafka, nên bản lưu
+// vướng ngay ở tệp đầu tiên và chưa từng xuất hết lần nào. Vẫn phải có độ trễ, có sự cố nêu một lệnh phủ hết phần vướng, và khi phần đó
+// đã được ghi là mất hẳn thì đi tiếp được.
+func TestArchive_StuckFromTheStart(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.arc.SetMaxRows(10)
+	b.fill(t, topicID, 0, span(35, 50))
+	now := time.Now().Truncate(time.Millisecond)
+	b.verified(t, topicID, 0, 0, 50, now)
+	first, problems := b.report(t)
+	if !first.ExportedTo.IsZero() || first.StuckSince.IsZero() || len(problems) != 0 {
+		t.Fatalf("lượt đầu: %+v, sự cố %v; muốn có giờ bắt đầu vướng, chưa có sự cố", first, problems)
+	}
+	rep, _ := b.report(t)
+	if !rep.StuckSince.Equal(first.StuckSince) {
+		t.Errorf("giờ bắt đầu vướng dời từ %s sang %s", first.StuckSince, rep.StuckSince)
+	}
+	got := archive.Problems(rep, now.Add(25*time.Hour))
+	if len(got) != 1 || !got[0].Urgent || !strings.Contains(got[0].Text, "chưa xuất hết được lần nào") || !strings.Contains(got[0].Text, "-partition 0 -from 0 -to 50, rồi thêm -mark-lost") {
+		t.Errorf("sau 25 giờ: %+v, muốn một sự cố gấp nêu lệnh cho cả [0, 50)", got)
+	}
+
+	b.exec(t, "INSERT INTO siem.reconcile_excused (topic_id, partition, from_offset, to_offset, reason) VALUES ($1, 0, 0, 35, 'lost')", topicID)
+	if rep, problems := b.report(t); rep.Files != 5 || rep.Rows != 15 || !rep.ExportedTo.Equal(now) || !rep.StuckSince.IsZero() || len(problems) != 0 {
+		t.Errorf("sau khi ghi là mất hẳn: %+v, sự cố %v", rep, problems)
+	}
+}
+
+// TestArchive_OldTopicStuck: topic cũ đã bị xoá mà còn một dòng thiếu không rõ lý do. Không ai đối soát nó được nữa; topic đang dùng vẫn xuất
+// như thường, và độ trễ của nó không bị kéo theo.
+func TestArchive_OldTopicStuck(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	old, now := uuid.New(), time.Now().Truncate(time.Millisecond)
+	b.fill(t, old, 0, span(0, 10).Minus(span(4, 5)))
+	b.verified(t, old, 0, 0, 10, now.Add(-72*time.Hour))
+	b.fill(t, topicID, 0, span(0, 5))
+	b.verified(t, topicID, 0, 0, 5, now)
+	rep, problems := b.report(t)
+	if rep.Files != 1 || !rep.ExportedTo.Equal(now) || len(problems) != 0 {
+		t.Errorf("báo cáo %+v, sự cố %v; muốn topic đang dùng đã xuất tới %s", rep, problems, now)
+	}
+	if len(rep.Held) != 1 || !rep.Held[0].OldTopic || rep.Held[0].TopicID != old {
+		t.Errorf("dải vướng %+v, muốn một dải của topic cũ", rep.Held)
 	}
 }
 

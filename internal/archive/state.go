@@ -2,6 +2,7 @@ package archive
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -107,6 +108,20 @@ func Recorded(ctx context.Context, db lease.DB, since time.Time) ([]RecordedFile
 		return nil, fmt.Errorf("read archived files: %w", err)
 	}
 	return files, nil
+}
+
+// DumpSQL trả đúng những dòng mà lượt soát xét (auditFor), dưới dạng một mảng JSON, cho nơi chỉ có psql: xem lease.DumpSQL. Đọc bằng
+// ParseDump.
+const DumpSQL = `SELECT coalesce(json_agg(json_build_object('Key', key, 'VersionID', version_id, 'Bytes', bytes, 'SHA256Stored', encode(sha256_stored, 'hex'))
+    ORDER BY uploaded_at, key), '[]') FROM siem.archive_files WHERE uploaded_at > now() - interval '364 days'`
+
+// ParseDump đọc kết quả của DumpSQL.
+func ParseDump(text string) ([]RecordedFile, error) {
+	var out []RecordedFile
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		return nil, fmt.Errorf("read dumped archive files: %w", err)
+	}
+	return out, nil
 }
 
 // Totals là cỡ của cả bản lưu.

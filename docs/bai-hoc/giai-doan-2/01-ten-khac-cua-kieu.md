@@ -19,7 +19,7 @@ go test -race -tags integration -run 'Inspector|RegisterLag' ./internal/platform
 
 ```go
 committed, err := c.insp.Committed(ctx, c.group, c.topic) // {1: 3}; partition 0 vắng mặt: chưa chốt lần nào
-b, _ := c.insp.Bounds(ctx, c.topic)                       // Start {0:0, 1:0}, End {0:0, 1:5}
+b, _ := c.insp.Bounds(ctx, c.topic, time.Time{})          // Start {0:0, 1:0}, End {0:0, 1:5}
 for p, end := range b.End {                               // lượt p = 1, end = 5
 	at, ok := committed[p]                                // 3, true
 	if !ok || at < b.Start[p] {                           // không vào nhánh này

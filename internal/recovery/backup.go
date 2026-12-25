@@ -2,7 +2,6 @@ package recovery
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -26,20 +25,19 @@ func RecordBackup(ctx context.Context, db lease.DB, b Backup, runErr error) erro
 
 // ReadBackup lấy bản tốt gần nhất ra khỏi trạng thái việc; ok = false khi chưa có bản nào.
 func ReadBackup(s lease.Status) (b Backup, ok bool) {
-	if s.LastOK.IsZero() || len(s.Report) == 0 || json.Unmarshal(s.Report, &b) != nil {
-		return Backup{}, false
-	}
-	return b, true
+	return lease.ReportOf[Backup](s)
 }
 
-// BackupProblems báo khi đã từng sao lưu mà bản gần nhất quá cũ. Chưa từng thì không phải việc của hàm này: có thể người
-// vận hành chưa bật, và `backup status` nói riêng điều đó.
+// BackupProblems báo khi bản gần nhất quá cũ, hay khi việc sao lưu đã chạy mà ngần ấy lâu chưa ra bản nào: Age tính từ lần đạt gần nhất,
+// chưa có thì từ lần chạy đầu tiên. Chưa chạy lần nào thì không có dòng trạng thái, và người gọi không hỏi tới hàm này: có thể người vận
+// hành chưa bật.
 func BackupProblems(s lease.Status) []lease.Problem {
-	if s.LastOK.IsZero() || s.Age < backupLate {
+	if s.Age < backupLate {
 		return nil
 	}
-	return []lease.Problem{{
-		Key: "backup-late", Urgent: true,
-		Text: fmt.Sprintf("bản sao lưu PostgreSQL gần nhất đã %s tuổi; mỗi ngày phải có một bản", s.Age.Truncate(time.Hour)),
-	}}
+	text := "bản sao lưu PostgreSQL gần nhất đã %s tuổi; mỗi ngày phải có một bản"
+	if s.LastOK.IsZero() {
+		text = "sao lưu PostgreSQL đã chạy %s mà chưa ra bản nào; xem journalctl -u siem-go-backup"
+	}
+	return []lease.Problem{{Key: "backup-late", Urgent: true, Text: fmt.Sprintf(text, s.Age.Truncate(time.Hour))}}
 }

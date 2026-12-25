@@ -14,3 +14,7 @@ coverage.out
 
 # Bí mật của một bản cài kiểu một máy. setup.sh đã từ chối thư mục trong cây mã; dòng này chặn việc chép tay.
 secrets.env
+recovery.env
+tokens.env
+pgbackrest.conf
+!/deploy/postgres/pgbackrest.conf

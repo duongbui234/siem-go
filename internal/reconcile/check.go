@@ -49,6 +49,7 @@ func (s *span) checked() int64 {
 // mà người vận hành nhờ kiểm.
 type checks struct {
 	tails, sweeps, asked map[int32]*span
+	markLost             bool // Request.MarkLost: forget không bỏ gì
 }
 
 // groups trả ba nhóm, theo thứ tự ưu tiên.
@@ -89,7 +90,7 @@ func (c checks) short() checks {
 		}
 		return out
 	}
-	return checks{tails: pick(c.tails), sweeps: pick(c.sweeps), asked: pick(c.asked)}
+	return checks{tails: pick(c.tails), sweeps: pick(c.sweeps), asked: pick(c.asked), markLost: c.markLost}
 }
 
 // excuse thôi đòi set của partition id ở mọi span, và trả số offset vừa thôi đòi.
@@ -105,11 +106,11 @@ func (c checks) excuse(id int32, set offsets.Set, why Reason) int64 {
 
 // forget bỏ phần gone, mà Kafka không còn giữ, ra khỏi dải người vận hành nhờ kiểm ở partition id. Dải đó
 // có thể cũ hơn hạn giữ log, và khi bản ghi gốc không còn thì không ai biết kho đã xoá nó đúng hạn hay làm
-// mất: gọi nó là mất hẳn thì mỗi lần kiểm một dải cũ là một sự cố giả. Trả phần còn lại của gone, và số
-// offset vừa bỏ.
+// mất: gọi nó là mất hẳn thì mỗi lần kiểm một dải cũ là một sự cố giả. Người vận hành đã nói cứ coi là mất
+// thì không bỏ gì. Trả phần còn lại của gone, và số offset vừa bỏ.
 func (c checks) forget(id int32, gone offsets.Set) (rest offsets.Set, dropped int64) {
 	s := c.asked[id]
-	if s == nil {
+	if s == nil || c.markLost {
 		return gone, 0
 	}
 	left := s.want.Minus(gone)
@@ -145,7 +146,7 @@ func (c checks) fill(rep *Report, q Request) {
 		}
 	}
 	if q.Len() > 0 {
-		rep.Asked = &Asked{Gap: q}
+		rep.Asked = &Asked{Gap: q.Gap}
 		if s := c.asked[q.Partition]; s != nil {
 			rep.Asked.Checked, rep.Asked.Gone = s.checked(), s.gone
 		}
@@ -155,7 +156,7 @@ func (c checks) fill(rep *Report, q Request) {
 // prepare dựng mọi span của lượt theo todo, cùng dải mà người vận hành nhờ. Partition có quá nhiều dải có
 // lý do thì sinh một sự cố và chỉ phần mới của nó được kiểm.
 func (r *Reconciler) prepare(ctx context.Context, topicID [16]byte, parts []partition, todo map[int32]work, q Request) (checks, []lease.Problem, error) {
-	c := checks{tails: map[int32]*span{}, sweeps: map[int32]*span{}, asked: map[int32]*span{}}
+	c := checks{tails: map[int32]*span{}, sweeps: map[int32]*span{}, asked: map[int32]*span{}, markLost: q.MarkLost}
 	var problems []lease.Problem
 	for _, p := range parts {
 		tail, crowded, err := r.tail(ctx, topicID, p, todo[p.id].tail)
@@ -177,10 +178,13 @@ func (r *Reconciler) prepare(ctx context.Context, topicID [16]byte, parts []part
 			continue
 		}
 		// Dưới first thì đối soát chưa từng biết gì, trên to thì event-sink chưa ghi: hai phần đó không gọi là
-		// thiếu được. Dưới chỗ Kafka còn giữ thì không kiểm được, xem checks.forget. Phần mà hai span kia đã
-		// đếm thì bỏ ra.
+		// thiếu được. Dưới chỗ Kafka còn giữ thì không kiểm được, trừ khi người vận hành đã nói cứ coi là mất,
+		// xem checks.forget. Phần mà hai span kia đã đếm thì bỏ ra.
 		from, to := max(q.From, p.first), min(q.To, p.to)
 		held := max(from, p.kept.From)
+		if q.MarkLost {
+			held = from
+		}
 		asked, err := r.span(ctx, topicID, p.id, offsets.Range{From: held, To: min(to, held+r.limits.perRun)}, tail.r, sweep.r)
 		if err != nil {
 			return checks{}, nil, err

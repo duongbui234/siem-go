@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -59,12 +58,11 @@ func parseIdentityCommand(kind source.Kind, args []string) (identityCommand, err
 			return cmd, fmt.Errorf("%s %s needs an id before its flags; %s", name, cmd.verb, usage)
 		}
 		cmd.id, rest = rest[0], rest[1:]
-		flags := flag.NewFlagSet("siemctl "+name+" "+cmd.verb, flag.ContinueOnError)
-		flags.SetOutput(io.Discard)
+		flags := newFlags("siemctl " + name + " " + cmd.verb)
 		local := flags.Bool("local", false, "change the blocklist of this machine")
 		flags.StringVar(&cmd.configFile, "config", "", "config file of the ingest process, for state_dir")
-		if err := flags.Parse(rest); err != nil {
-			return cmd, fmt.Errorf("%w; %s", err, usage)
+		if err := parseFlags(flags, rest, len(rest)); err != nil {
+			return cmd, err
 		}
 		rest = flags.Args()
 		// Bắt buộc gõ --local: người gọi phải biết lệnh chỉ có hiệu lực trên một máy.
@@ -79,11 +77,10 @@ func parseIdentityCommand(kind source.Kind, args []string) (identityCommand, err
 		}
 		cmd.sourceID, rest = rest[0], rest[1:]
 		if kind == source.KindCert {
-			flags := flag.NewFlagSet("siemctl source cert add", flag.ContinueOnError)
-			flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+			flags := newFlags("siemctl source cert add")
 			flags.StringVar(&cmd.certFile, "file", "", "PEM file with the client certificate")
-			if err := flags.Parse(rest); err != nil {
-				return cmd, fmt.Errorf("%w; %s", err, usage)
+			if err := parseFlags(flags, rest, len(rest)); err != nil {
+				return cmd, err
 			}
 			rest = flags.Args()
 			if cmd.certFile == "" {

@@ -40,10 +40,10 @@ AES-256-CBC không tự biết khoá sai. Nó giải ra byte ngẫu nhiên, rồ
 ```go
 repo, ok := errors.AsType[*RepoError](err) // Kind = "FormatError"
 case ok && repo.Undecryptable():           // vào nhánh này
-	return &KitError{Item: 5, Err: errors.New("bản sao lưu PostgreSQL không giải mã được bằng khoá này")}
+	return &KitError{Item: 5, Err: errors.New("the postgres backup cannot be decrypted with this key")}
 ```
 
-Người đọc thấy "mục 5 của phiếu không dùng được", không thấy khoá đã gõ, và không thấy byte rác.
+Người đọc thấy "item 5 of the kit does not work", không thấy khoá đã gõ, và không thấy byte rác.
 
 ## 3. Khái niệm Go mới
 

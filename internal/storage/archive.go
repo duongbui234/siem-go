@@ -55,14 +55,32 @@ func (e *Events) Summarize(ctx context.Context, topicID [16]byte, partition int3
 }
 
 // Exporter lấy cả một dải của bảng events dưới dạng tệp Parquet.
-type Exporter struct{ http *chquery.Exporter }
+type Exporter struct{ http *chquery.HTTPClient }
 
-// NewExporter bọc một chquery.Exporter đã trỏ vào database của bảng events.
-func NewExporter(http *chquery.Exporter) *Exporter { return &Exporter{http: http} }
+// NewExporter bọc một chquery.HTTPClient đã trỏ vào database của bảng events.
+func NewExporter(http *chquery.HTTPClient) *Exporter { return &Exporter{http: http} }
 
 // WriteParquet ghi mọi cột của dải r vào w, mỗi offset đúng một dòng, xếp theo offset, và trả số dòng máy chủ nói nó đã
 // gửi. Hai lần gọi trên cùng dữ liệu ra cùng byte. Offset có nhiều dòng thì lấy dòng vào kho sớm nhất: các dòng đó mang
-// cùng một sự kiện, chỉ khác giờ vào kho. Lỗi như của chquery.Exporter.Parquet.
+// cùng một sự kiện, chỉ khác giờ vào kho. Lỗi như của chquery.HTTPClient.Parquet.
 func (x *Exporter) WriteParquet(ctx context.Context, topicID [16]byte, partition int32, r offsets.Range, w io.Writer) (int64, error) {
 	return x.http.Parquet(ctx, "SELECT *"+inRange+" ORDER BY offset, ingest_time LIMIT 1 BY offset", rangeParams(topicID, partition, r), w)
+}
+
+// Loader nạp lại tệp Parquet của bản lưu vào một bảng events trống. Chỉ bài khôi phục thử dùng, trên một kho tạm: đường ghi của sản phẩm là
+// event-sink.
+type Loader struct{ http *chquery.HTTPClient }
+
+// NewLoader bọc một chquery.HTTPClient trỏ vào database của kho tạm, và tắt việc kho tự xoá dòng quá hạn. Bản lưu giữ một năm, còn
+// expires_at chỉ vài tuần tới vài tháng: để yên thì ClickHouse xoá những dòng cũ ngay sau khi nạp, và phép đếm báo một tệp lành là thiếu.
+func NewLoader(ctx context.Context, http *chquery.HTTPClient) (*Loader, error) {
+	if err := http.Exec(ctx, "SYSTEM STOP TTL MERGES events"); err != nil {
+		return nil, err
+	}
+	return &Loader{http: http}, nil
+}
+
+// Load nạp một tệp Parquet đọc từ r; r lỗi giữa chừng thì không dòng nào được ghi. Tệp cũ thiếu cột mới thì cột đó lấy giá trị mặc định.
+func (l *Loader) Load(ctx context.Context, r io.Reader) error {
+	return l.http.Load(ctx, "INSERT INTO events", r)
 }

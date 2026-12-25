@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -47,13 +46,13 @@ const (
 	StepRecorded = 5 // mọi tệp PostgreSQL ghi nhận đều có trên kho đối tượng
 )
 
-// stepNames là cách nói từng bước với người vận hành.
+// stepNames là tên từng bước trong câu lỗi.
 var stepNames = map[int]string{
-	StepPostgres: "dựng lại PostgreSQL",
-	StepRanges:   "các dải của bản kê nối nhau",
-	StepFiles:    "tải về, băm, giải mã, băm lại",
-	StepEvents:   "nạp vào kho trống rồi đếm lại",
-	StepRecorded: "mọi tệp đã ghi nhận còn trên kho đối tượng",
+	StepPostgres: "rebuild postgres",
+	StepRanges:   "manifests cover every range",
+	StepFiles:    "download, hash, decrypt, hash",
+	StepEvents:   "load into an empty store and count",
+	StepRecorded: "every recorded file is in the object store",
 }
 
 // StepError là kết luận "không đạt" ở một bước. Lỗi khác, ví dụ kho đối tượng không trả lời, cũng là không đạt nhưng không nói gì về dữ
@@ -66,7 +65,7 @@ type StepError struct {
 
 // Error nêu bước, tệp và lý do.
 func (e *StepError) Error() string {
-	where, why := fmt.Sprintf("bước %d, %s: ", e.Step, stepNames[e.Step]), e.Err.Error()
+	where, why := fmt.Sprintf("step %d, %s: ", e.Step, stepNames[e.Step]), e.Err.Error()
 	if e.File != "" && !strings.HasPrefix(why, e.File) { // gói archive tự nêu tên tệp ở nhiều câu lỗi
 		where += e.File + ": "
 	}
@@ -83,7 +82,7 @@ var ErrNotRun = &notRun{"not_run"}
 type notRun struct{ kind string }
 
 // Error trả câu cho người đọc.
-func (e *notRun) Error() string { return "khôi phục thử không chạy" }
+func (e *notRun) Error() string { return "restore verify did not run" }
 
 // Kind là loại lỗi ghi vào job_state.last_error.
 func (e *notRun) Kind() string { return e.kind }
@@ -158,7 +157,7 @@ func Verify(ctx context.Context, cfg VerifyConfig) (v Verdict, err error) {
 		return v, err
 	}
 	if free < cfg.MinFree {
-		return v, fmt.Errorf("%w: đĩa của Docker còn %.1f GB trống, cần %.0f GB", ErrNotRun, float64(free)/1e9, float64(cfg.MinFree)/1e9)
+		return v, fmt.Errorf("%w: the disk of docker has %.1f GB free, it needs %.0f GB", ErrNotRun, float64(free)/1e9, float64(cfg.MinFree)/1e9)
 	}
 
 	recorded, err := verifyPostgres(ctx, cfg, &v)
@@ -179,7 +178,7 @@ func Verify(ctx context.Context, cfg VerifyConfig) (v Verdict, err error) {
 	}
 	if bad := audit.Missing + audit.Tampered; bad > 0 {
 		f := audit.Findings[0]
-		return v, &StepError{Step: StepRecorded, File: f.Key, Err: fmt.Errorf("%s (%d tệp lệch)", f.Why, bad)}
+		return v, &StepError{Step: StepRecorded, File: f.Key, Err: fmt.Errorf("%d recorded files differ, see siemctl archive status; the first one: %s", bad, f.Why)}
 	}
 	return v, nil
 }
@@ -199,7 +198,7 @@ func verifyPostgres(ctx context.Context, cfg VerifyConfig, v *Verdict) ([]archiv
 		return fail(err)
 	}
 	if id != cfg.Install.String() {
-		return fail(fmt.Errorf("bản sao lưu là của bản cài %q, không phải %s", id, cfg.Install))
+		return fail(fmt.Errorf("the backup belongs to install %q, not %s", id, cfg.Install))
 	}
 	// Giao dịch cuối cùng được phát lại: mọi thứ ghi sau lúc đó sẽ mất.
 	last, err := cfg.Sandbox.SQL(ctx, "SELECT to_char(pg_last_xact_replay_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
@@ -207,7 +206,7 @@ func verifyPostgres(ctx context.Context, cfg VerifyConfig, v *Verdict) ([]archiv
 		return fail(err)
 	}
 	if last == "" {
-		return fail(errors.New("không có WAL nào sau bản đầy đủ: PostgreSQL chỉ quay về được lúc sao lưu"))
+		return fail(errors.New("there is no wal after the full backup: postgres can only go back to the moment of the backup"))
 	}
 	at, err := time.Parse(time.RFC3339Nano, last)
 	if err != nil {
@@ -217,32 +216,25 @@ func verifyPostgres(ctx context.Context, cfg VerifyConfig, v *Verdict) ([]archiv
 	v.PostgresLoss = restored.Sub(at)
 
 	// Giờ mà việc xuất nói mọi partition đều đã tới. Nhìn tệp mới nhất thì sai: một partition kẹt cả tuần vẫn bị che bởi partition khác.
-	reached, err := cfg.Sandbox.SQL(ctx, "SELECT detail->'report'->>'exported_to' FROM siem.job_state WHERE job = '"+archive.JobName+"'")
+	text, err := cfg.Sandbox.SQL(ctx, lease.DumpSQL)
 	if err != nil {
 		return fail(err)
 	}
-	if to, err := time.Parse(time.RFC3339Nano, reached); err == nil && !to.IsZero() {
-		v.EventsLoss = restored.Sub(to)
-	}
-
-	raw, err := cfg.Sandbox.SQL(ctx, `SELECT coalesce(json_agg(json_build_object('key', key, 'version', version_id, 'bytes', bytes) ORDER BY key), '[]')
-FROM siem.archive_files WHERE uploaded_at > now() - interval '364 days'`)
+	jobs, err := lease.ParseDump(text)
 	if err != nil {
 		return fail(err)
 	}
-	var rows []struct {
-		Key     string `json:"key"`
-		Version string `json:"version"`
-		Bytes   int64  `json:"bytes"`
+	if rep, ok := archive.ReadReport(jobs[archive.JobName]); ok && !rep.ExportedTo.IsZero() {
+		v.EventsLoss = restored.Sub(rep.ExportedTo)
 	}
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
-		return fail(fmt.Errorf("đọc archive_files: %w", err))
+	if text, err = cfg.Sandbox.SQL(ctx, archive.DumpSQL); err != nil {
+		return fail(err)
 	}
-	out := make([]archive.RecordedFile, len(rows))
-	for i, r := range rows {
-		out[i] = archive.RecordedFile{Key: r.Key, VersionID: r.Version, Bytes: r.Bytes}
+	files, err := archive.ParseDump(text)
+	if err != nil {
+		return fail(err)
 	}
-	return out, nil
+	return files, nil
 }
 
 // chooseFiles là bước 2: đọc bản kê của các ngày gần nhất và một ngày cũ, đòi các dải nối nhau, rồi chọn những tệp sẽ tải. Bản kê lấy từ
@@ -250,9 +242,9 @@ FROM siem.archive_files WHERE uploaded_at > now() - interval '364 days'`)
 func chooseFiles(ctx context.Context, cfg VerifyConfig, recorded []archive.RecordedFile, v *Verdict) ([]archive.File, error) {
 	cfg.Say("Bước 2: đọc bản kê %d ngày gần nhất", recentDays)
 	today := v.At.UTC().Truncate(24 * time.Hour)
-	oldest := today.AddDate(0, 0, -recentDays)
+	oldest, newest := today.AddDate(0, 0, -recentDays), today.AddDate(0, 0, 1)
 	var recent []archive.File
-	for d := oldest; !d.After(today.AddDate(0, 0, 1)); d = d.AddDate(0, 0, 1) {
+	for d := oldest; !d.After(newest); d = d.AddDate(0, 0, 1) {
 		files, err := archive.Day(ctx, cfg.Store, d)
 		if err != nil {
 			return nil, stepOf(StepRanges, "", err)
@@ -260,9 +252,9 @@ func chooseFiles(ctx context.Context, cfg VerifyConfig, recorded []archive.Recor
 		recent = append(recent, files...)
 	}
 	if len(recent) == 0 {
-		return nil, &StepError{Step: StepRanges, Err: fmt.Errorf("không có tệp nào trong %d ngày gần nhất: việc xuất đã ngừng?", recentDays)}
+		return nil, &StepError{Step: StepRanges, Err: fmt.Errorf("no file in the last %d days: has the export stopped?", recentDays)}
 	}
-	if err := continuous(recent); err != nil {
+	if err := continuous(recent, elsewhere(recorded, func(d time.Time) bool { return !d.Before(oldest) && !d.After(newest) })); err != nil {
 		return nil, err
 	}
 
@@ -279,24 +271,38 @@ func chooseFiles(ctx context.Context, cfg VerifyConfig, recorded []archive.Recor
 		if old, err = archive.Day(ctx, cfg.Store, day); err != nil {
 			return nil, stepOf(StepRanges, "", err)
 		}
-		if err := continuous(old); err != nil {
+		if err := continuous(old, elsewhere(recorded, day.Equal)); err != nil {
 			return nil, err
 		}
 	}
-	// Ngày cũ trước, rồi tệp mới tới tệp cũ: vượt trần thì bỏ phần giữa, chứ không bỏ mất ngày cũ hay những phút cuối.
+	// Vượt trần thì bỏ phần giữa: ngày cũ được một phần ba chỗ, hay hơn khi các ngày gần không dùng hết, rồi tới tệp mới nhất lùi về. Chỉ
+	// kiểm ngày cũ mà bỏ mất những phút cuối thì chữ "đạt" không nói gì về lần mất máy sắp tới.
 	slices.SortFunc(recent, func(a, b archive.File) int { return b.MaxIngestTime.Compare(a.MaxIngestTime) })
-	var chosen []archive.File
-	left := cfg.MaxBytes
-	for _, f := range append(old, recent...) {
-		if f.Bytes > left {
+	chosen, used := v.take(old, max(cfg.MaxBytes/3, cfg.MaxBytes-size(recent)))
+	rest, _ := v.take(recent, cfg.MaxBytes-used)
+	return append(chosen, rest...), nil
+}
+
+// size là tổng cỡ trên kho của files.
+func size(files []archive.File) (n int64) {
+	for _, f := range files {
+		n += f.Bytes
+	}
+	return n
+}
+
+// take chọn files theo thứ tự, tệp nào làm tổng vượt limit byte thì bỏ và ghi vào v. Trả những tệp đã chọn và tổng cỡ của chúng.
+func (v *Verdict) take(files []archive.File, limit int64) (chosen []archive.File, used int64) {
+	for _, f := range files {
+		if used+f.Bytes > limit {
 			v.Skipped++
 			v.SkipGB += float64(f.Bytes) / 1e9
 			continue
 		}
-		left -= f.Bytes
+		used += f.Bytes
 		chosen = append(chosen, f)
 	}
-	return chosen, nil
+	return chosen, used
 }
 
 // randomIndex chọn một số trong [0, n). math/rand bị cấm trong mã sản phẩm (depguard), và ở đây chậm hơn vài micro giây thì không sao.
@@ -312,24 +318,43 @@ func randomIndex(n int) int {
 func oldDays(files []archive.RecordedFile, before time.Time) []time.Time {
 	var out []time.Time
 	for _, f := range files {
-		if d := archive.DayOf(f.Key); !d.IsZero() && d.Before(before) {
-			out = append(out, d)
+		if n, ok := archive.ParseName(f.Key); ok && n.Day.Before(before) {
+			out = append(out, n.Day)
 		}
 	}
 	slices.SortFunc(out, time.Time.Compare)
 	return slices.CompactFunc(out, time.Time.Equal)
 }
 
-// continuous đòi các dải của mỗi partition nối nhau, không hở không chồng, và mỗi tệp đủ dòng, trừ phần thiếu có lý do. Tệp đầu tiên của
-// mỗi partition không có gì đứng trước để so.
-func continuous(files []archive.File) error {
-	type owner struct {
-		topicID   uuid.UUID
-		partition int32
+// owner là một partition của một topic, gọi theo cách tên tệp gọi nó.
+type owner struct {
+	topic     string
+	partition int32
+}
+
+// elsewhere gom dải của những tệp mà PostgreSQL ghi nhận ở các ngày khác, tức ngày mà listed trả false. Một dải toàn phần thiếu có lý do
+// không có giờ nhận nào để theo, nên tệp của nó mang ngày xuất, và nằm khác ngày với hai tệp hai bên. Bước 5 kiểm những tệp này còn đó.
+func elsewhere(recorded []archive.RecordedFile, listed func(day time.Time) bool) map[owner]offsets.Set {
+	ranges := map[owner][]offsets.Range{}
+	for _, f := range recorded {
+		if n, ok := archive.ParseName(f.Key); ok && !listed(n.Day) {
+			o := owner{n.Topic, n.Partition}
+			ranges[o] = append(ranges[o], n.Range)
+		}
 	}
+	out := make(map[owner]offsets.Set, len(ranges))
+	for o, rs := range ranges {
+		out[o] = offsets.NewSet(rs...)
+	}
+	return out
+}
+
+// continuous đòi các dải của mỗi partition nối nhau, không hở không chồng, và mỗi tệp đủ dòng, trừ phần thiếu có lý do. Chỗ hở nằm trọn
+// trong others, là những tệp ở ngày khác, thì không phải là hở. Tệp đầu tiên của mỗi partition không có gì đứng trước để so.
+func continuous(files []archive.File, others map[owner]offsets.Set) error {
 	byOwner := map[owner][]archive.File{}
 	for _, f := range files {
-		o := owner{f.TopicID, f.Partition}
+		o := owner{f.TopicID.String()[:8], f.Partition}
 		byOwner[o] = append(byOwner[o], f)
 	}
 	for o, fs := range byOwner {
@@ -340,10 +365,14 @@ func continuous(files []archive.File) error {
 				excused = offsets.NewSet(append(slices.Clone(excused.Ranges()), e.Range)...)
 			}
 			if f.Rows < f.Len()-excused.Within(f.Range).Len() || f.Rows > f.Len() {
-				return &StepError{Step: StepRanges, File: f.Key, Err: fmt.Errorf("bản kê có %d dòng cho dải %s, phần thiếu có lý do là %d", f.Rows, f.Range, excused.Len())}
+				return &StepError{Step: StepRanges, File: f.Key, Err: fmt.Errorf("the manifest has %d rows for %s, with %d excused", f.Rows, f.Range, excused.Len())}
 			}
-			if i > 0 && fs[i-1].To != f.From {
-				return &StepError{Step: StepRanges, File: f.Key, Err: fmt.Errorf("partition %d: tệp trước tới %d, tệp này bắt đầu ở %d", o.partition, fs[i-1].To, f.From)}
+			if i == 0 || fs[i-1].To == f.From {
+				continue
+			}
+			hole := offsets.Range{From: fs[i-1].To, To: f.From}
+			if hole.Len() <= 0 || offsets.NewSet(hole).Minus(others[o]).Len() > 0 {
+				return &StepError{Step: StepRanges, File: f.Key, Err: fmt.Errorf("partition %d: the file before ends at %d, this one starts at %d", o.partition, fs[i-1].To, f.From)}
 			}
 		}
 	}
@@ -359,7 +388,7 @@ func verifyEvents(ctx context.Context, cfg VerifyConfig, files []archive.File, v
 	}
 	events, err := cfg.OpenEvents(ctx, addr, url, password)
 	if err != nil {
-		return stepOf(StepEvents, "", fmt.Errorf("áp lược đồ lên kho trống: %w", err))
+		return stepOf(StepEvents, "", fmt.Errorf("apply the schema to the empty store: %w", err))
 	}
 	defer func() { err = errors.Join(err, events.Close()) }()
 	for i, f := range files {
@@ -371,7 +400,7 @@ func verifyEvents(ctx context.Context, cfg VerifyConfig, files []archive.File, v
 			return stepOf(StepEvents, f.Key, err)
 		}
 		if rows != f.Rows || ids != f.EventIDs {
-			return &StepError{Step: StepEvents, File: f.Key, Err: fmt.Errorf("kho dựng lại có %d dòng, %d event_id; bản kê ghi %d và %d", rows, ids, f.Rows, f.EventIDs)}
+			return &StepError{Step: StepEvents, File: f.Key, Err: fmt.Errorf("the rebuilt store has %d rows and %d event ids, the manifest says %d and %d", rows, ids, f.Rows, f.EventIDs)}
 		}
 		v.Files++
 		v.Rows += f.Rows
@@ -424,10 +453,7 @@ func RecordVerify(ctx context.Context, db lease.DB, v Verdict, runErr error) err
 
 // ReadVerify lấy lần đạt gần nhất ra khỏi trạng thái việc; ok = false khi chưa có lần nào.
 func ReadVerify(s lease.Status) (v Verdict, ok bool) {
-	if s.LastOK.IsZero() || len(s.Report) == 0 || json.Unmarshal(s.Report, &v) != nil {
-		return Verdict{}, false
-	}
-	return v, true
+	return lease.ReportOf[Verdict](s)
 }
 
 // VerifyProblems báo khi đã từng chạy khôi phục thử mà quá 8 ngày chưa có lần đạt. Age tính từ lần đạt gần nhất, hay từ lần chạy đầu tiên
