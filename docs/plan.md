@@ -8,7 +8,7 @@
 
 Đích là một SIEM cài xong là dùng được, thiết kế để chạy trên ba máy và mất một máy vẫn không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Mọi thứ tới bản 1.0 làm và thử trên một máy của ddevtk. Claude viết mã, ddevtk đọc, chạy thử và duyệt. Mỗi ticket có mã kèm một bài học Go.
 
-**Đang ở:** [giai đoạn 1](ke-hoach/giai-doan-1.md) xong ngày 25/12/2026: đủ 31 ticket, chín bài thoát đạt ([kết quả](../.scratch/giai-doan-1/spec.md#kết-quả-thoát)); đã gắn tag `v0.1.0`. [Giai đoạn 2](ke-hoach/giai-doan-2.md) grill xong cùng ngày; chờ duyệt [ADR-0044](adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) rồi viết LLD nửa đầu. [Giai đoạn 0](ke-hoach/giai-doan-0.md) xong ngày 24/12/2026: đủ 24 ticket, bảy bài thoát đạt ([kết quả](../.scratch/giai-doan-0/spec.md#kết-quả-thoát)). 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
+**Đang ở:** [giai đoạn 1](ke-hoach/giai-doan-1.md) xong ngày 25/12/2026: đủ 31 ticket, chín bài thoát đạt ([kết quả](../.scratch/giai-doan-1/spec.md#kết-quả-thoát)); đã gắn tag `v0.1.0`. [Giai đoạn 2](ke-hoach/giai-doan-2.md) grill xong cùng ngày; [LLD 05](thiet-ke/05-doi-soat-va-ban-luu.md) và 18 ticket cho nửa đầu chờ ddevtk duyệt, chưa có mã. [Giai đoạn 0](ke-hoach/giai-doan-0.md) xong ngày 24/12/2026: đủ 24 ticket, bảy bài thoát đạt ([kết quả](../.scratch/giai-doan-0/spec.md#kết-quả-thoát)). 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
 
 ## 1. Đích
 
@@ -140,6 +140,8 @@ Lệch khỏi mặc định để không đụng dự án khác trên cùng máy
 | Grafana | 3001 |
 | Jaeger UI, OTLP gRPC, OTLP HTTP | 16687, 14317, 14318 |
 
+Kiểu một máy (`deploy/single`, giai đoạn 2) chạy cạnh lab nên dùng cổng khác, cũng chỉ trên 127.0.0.1: `ingest` 8445, syslog TLS 6515, `api` 8087, quản trị 9465, PostgreSQL 5434, ClickHouse 8125 và 19002. Kafka của nó không mở cổng nào ra ngoài mạng Compose.
+
 Ba cỡ lab, và vì sao phải dọn đĩa trước khi dựng cỡ thứ hai: [ADR-0030](adr/0030-ba-mien-loi-hai-kieu-cai.md).
 
 ## 8. Thư viện
@@ -157,6 +159,9 @@ Mặc định dùng thư viện chuẩn. Thêm thư viện mới thì ghi lý do
 | Cấu hình, YAML | `koanf`, `go.yaml.in/yaml/v3` |
 | Metric | `prometheus/client_golang` |
 | Đồng thời | `sync`, `golang.org/x/sync` |
+| Mã hoá bản lưu (giai đoạn 2) | `filippo.io/age` |
+| Kho đối tượng S3 (giai đoạn 2) | `minio-go/v7`, chỉ trong `platform/s3x` |
+| Gõ khoá không hiện chữ (giai đoạn 2) | `golang.org/x/term` |
 | OIDC (giai đoạn 3) | `go-oidc`, `golang.org/x/oauth2` |
 
 Tự viết, không dùng thư viện: parser ngôn ngữ truy vấn, bộ khớp luật, bộ lập lịch và quyền chạy, bản chụp, đối soát, bộ gom lô, PROXY protocol, bộ đọc MMDB, bộ dịch Sigma, bộ chạy parser khai báo, hình SVG, bộ phá và bộ kiểm lịch sử.

@@ -98,6 +98,12 @@ _Tránh_: audit, reconcile (trong văn bản tiếng Việt)
 Đọc lại từ Kafka đúng phần mà đối soát thấy thiếu rồi ghi vào kho. Khác với **chạy bù**, là luật tính lại phần thời gian nó đã ngừng.
 _Tránh_: replay, backfill
 
+**Thiếu có lý do**:
+Offset không có trong kho mà siem-go biết vì sao: kho từ chối, đã quá hạn giữ, hay Kafka không có bản ghi ở đó. Không tính là mất.
+
+**Mất hẳn**:
+Offset không có trong kho và Kafka cũng không còn giữ, nên không đọc bù được. Luôn là sự cố gấp, tới khi có người xác nhận.
+
 **Tầng nóng**, **tầng lạnh**, **bản lưu**:
 Ba chỗ một sự kiện đi qua theo tuổi. Hai chỗ đầu tìm được ngay; bản lưu chỉ tìm được bằng truy vấn chạy nền.
 

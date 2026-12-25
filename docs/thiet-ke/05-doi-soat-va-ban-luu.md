@@ -1,0 +1,755 @@
+# LLD 05. Đối soát, hàng đợi, kiểu một máy, bản lưu và khôi phục thử
+
+**Trạng thái:** Bản nháp, chờ ddevtk duyệt.
+
+**Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 18 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
+
+**Thay đổi 25/12/2026:** bản đầu. Số đo ở [báo cáo khi viết LLD này](../nghien-cuu/2026-12-25-do-khi-viet-lld-05.md).
+
+Đọc [kế hoạch giai đoạn 2](../ke-hoach/giai-doan-2.md) trước. Kế hoạch nói **làm gì và vì sao**; tài liệu này nói **làm thế nào**. Nửa sau (thông báo, báo động, nguồn im lặng, chuông canh) là LLD 06, viết khi nửa đầu gần xong.
+
+## Tiêu chí đủ thiết kế
+
+- [x] 1. Mục tiêu, không phải mục tiêu, `INV-xx` và `NFR-xx` liên quan (mục 1)
+- [x] 2. Phương án đã loại, kèm lý do (mục 10)
+- [x] 3. Hợp đồng đã chạy thử: DDL và SQL ở mục 3 và 4 chạy trên PostgreSQL 18.7 và ClickHouse 26.8.62.8; phần S3 mới chạy với SeaweedFS, **chưa** với Backblaze (mục 11)
+- [x] 4. Trình tự có nhánh lỗi; mỗi phụ thuộc chết hoặc chậm thì sao (mục 3, 6)
+- [x] 5. Danh tính lấy từ đâu (mục 3.2, 3.9, 3.12). `T-34`, `T-39` sửa theo ADR-0042 và 0044, `T-45`, `T-46` mới, đều ở [mô hình đe doạ](../mo-hinh-de-doa.md)
+- [x] 6. Mọi trần có số và có hành vi khi chạm (mục 5)
+- [x] 7. Metric và log (mục 7)
+- [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
+- [x] 9. Chuyển đổi từ mã hiện có (mục 8)
+- [x] 10. Việc còn mở không chặn mã (mục 11)
+- [ ] 11. ddevtk đã duyệt
+
+## 1. Phạm vi
+
+**Mục tiêu.** Mất dòng nào trong kho thì trong khoảng 5 phút siem-go tự biết và lấy lại từ Kafka. Hàng đợi sắp đầy thì ngừng nhận, không để Kafka xoá phần chưa đọc. Kiểu một máy cắt điện giữa chừng không mất log đã trả 200. Mọi sự kiện đã kiểm rời khỏi máy trong khoảng nửa giờ, đã mã hoá; mỗi tuần máy tự dựng lại từ bản lưu và so số.
+
+**Liên quan.** INV-01, 05, 06, 07, 10, 11, 12, 14, 15; NFR-05, 23; F-13, 18, 20; T-11, 12, 17, 34, 39, 45, 46. Trả TD-32, TD-35.
+
+**Không làm ở đây.** Gửi thông báo, bảng sự cố, dự báo đĩa, `smoke` (nửa sau). Che bí mật trong log (3B). Tìm bằng siem-go trong bản lưu, chặn xoá phần chưa xuất (4.5). Nhiều bản cùng ghi một topic (3C). Dựng lại thành hệ đang chạy (5.4).
+
+**Chỗ LLD này thêm hoặc khác kế hoạch.** Mục 12 nói cái mất.
+
+| Chỗ | Vì sao |
+|---|---|
+| Bảng `reconcile_excused` thay cho cột `lost` | "Thiếu có lý do" phải nhớ lại được. Không nhớ thì 5 dòng trong topic lỗi bị coi là thiếu ở mọi lượt suốt 6 ngày, và bản kê không có gì để ghi vào `excused` |
+| Topic lỗi đọc tiếp từ chỗ đã đọc, có bảng `reconcile_dlq` | Kế hoạch đọc lại từ giờ của dải mỗi lượt, tối đa 100.000 bản ghi. Quá số đó thì không bao giờ đọc tới cuối |
+| `verified_time` là giờ lượt kiểm, không phải giờ Kafka của offset | Partition không có log mới thì giờ Kafka đứng yên và trông như đối soát bị chậm |
+| `reconcile run` và `ack` chỉ ghi yêu cầu vào PostgreSQL, `jobs` làm | Nếu không, `siemctl` cũng phải cầm mật khẩu Kafka và mật khẩu ghi kho |
+| Mức đầy **luôn** cộng phần tiến trình tự ghi từ lần đo cuối | Bản cài khai 1 EPS chỉ có 16 MB mỗi partition; một đợt lũ giữa hai lần đo vượt qua 10% dự trữ. Vậy "mất số đo" (ADR-0042) không còn là một chế độ riêng |
+| So `retention.ms` phải hiểu `-1` ở cả hai phía | Mã hiện có coi 7 ngày là "mạnh hơn" `-1`, nên `migrate up` sẽ không đổi gì và bước kiểm cho qua |
+| Kiểu một máy fsync **mọi** topic, kể cả `__consumer_offsets` | Cắt điện mà mất mốc đọc thì hai nhóm đọc lại từ mốc cũ, và mọi dòng đọc lại nằm hai lần trong kho |
+| Phiếu khôi phục có thêm khoá truy cập chỉ đọc | Bài thoát số 9 đòi dựng lại chỉ với phiếu. Có khoá giải mã mà không có khoá tải về thì không dựng được |
+| Gói mới `recovery` | Gọi pgBackRest, phiếu và khôi phục thử không thuộc `archive`, và không nên nằm trong `siemctl` |
+| 18 ticket | Đúng số dự kiến của sáu khối |
+
+## 2. Chạy thử khi xong
+
+```sh
+make lab-up && make migrate && make build && make run        # lab có thêm SeaweedFS ở cổng 8334
+
+bin/siemctl reconcile status
+# events.norm: 12 partition, đã kiểm tới 10:20:03, đang thiếu 0, có lý do 5, mất hẳn 0
+
+# xoá nhầm một khối, rồi chờ lượt kế
+clickhouse-client … -q "ALTER TABLE siem.events DROP PART '…'"
+bin/siemctl reconcile run && bin/siemctl reconcile status    # lượt vừa rồi: thiếu 4.812, đã bù 4.812
+
+curl -s 127.0.0.1:9464/metrics | grep siem_queue_
+
+bin/siemctl archive status
+bin/siemctl archive verify events/dt=2026-12-26/p=3/0b9d6c1e-0-70000.parquet.age
+
+make powercut ROUNDS=20 SEED=7
+
+# bản cài hằng ngày
+make single-setup && make single-up
+sudo siemctl backup kit                                      # in phiếu, cất ra ngoài máy
+sudo siemctl backup kit check
+sudo siemctl restore verify
+```
+
+Chưa lệnh nào trong số này chạy được; ticket nào xong thì sửa khối này theo kết quả thật.
+
+## 3. Thiết kế
+
+### 3.1 `kafkax`: bản ghi có tên riêng, hỏi offset, đọc một dải
+
+```go
+// Record là tên khác của kgo.Record, không phải kiểu mới: gán qua lại không cần đổi. Nhờ nó, ngoài
+// errclass không gói nào phải import franz-go (TD-35).
+type Record = kgo.Record
+
+// Inspector hỏi Kafka về offset và dung lượng. Không đọc bản ghi, không vào nhóm nào.
+func NewInspector(cfg Config) (*Inspector, error)
+func (i *Inspector) Bounds(ctx context.Context, topic string, since time.Time) (Bounds, error)
+func (i *Inspector) Committed(ctx context.Context, group, topic string) (map[int32]int64, error)
+func (i *Inspector) Sizes(ctx context.Context, topic string) (Sizes, error) // DescribeLogDirs
+
+type Bounds struct {
+	TopicID           [16]byte
+	Start, Since, End map[int32]int64 // Since: offset đầu tiên có giờ Kafka từ since trở đi
+}
+
+// ReadRange đọc đúng [from, to) của một partition bằng client riêng. Kafka đã xoá phần đầu thì lỗi
+// là *Trimmed, mang offset đầu tiên còn giữ, và vòng lặp đi tiếp từ đó.
+func ReadRange(ctx context.Context, cfg Config, topic string, partition int32, from, to int64) iter.Seq2[*Record, error]
+```
+
+Luật `depguard` mới: chỉ `platform/kafkax`, `platform/errclass` và mã test được import `franz-go`. Tệp nào đang viết `kgo.Record` thì đổi thành `kafkax.Record`; không đổi hành vi nào.
+
+### 3.2 `lease`: quyền chạy và vòng việc nền
+
+Gói mới, tách từ `detect`. Phần chung của hai bên chỉ có bốn thứ; câu nhận quyền của luật giữ nguyên trong `detect` vì nó còn mang luật nghi, phiên bản luật và mốc.
+
+```go
+func Owner(instance string) string          // tên giữ quyền; instance rỗng thì ngẫu nhiên
+func Backoff(crashes int) time.Duration     // 0; 5 phút; 30 phút; 6 giờ (ADR-0041)
+var ErrLost, ErrExpired error
+
+// Keep gia hạn mỗi 10 giây tới khi stop. ctx trả về bị huỷ với ErrLost khi quyền sang bản khác, với
+// ErrExpired khi 25 giây không gia hạn được.
+func Keep(ctx context.Context, acquired time.Time, renew func(context.Context) (bool, error)) (held context.Context, stop func())
+```
+
+Vòng việc nền chạy các việc trong bảng `job_state` (mục 4.1):
+
+```go
+type Job struct {
+	Name   string        // 'reconcile', 'archive'…
+	Period time.Duration // chu kỳ mong đợi
+	Retry  time.Duration // chờ bao lâu sau một lần lỗi
+	Run    func(ctx context.Context, h *Held) (Outcome, error)
+}
+type Held struct { Request json.RawMessage } // yêu cầu do siemctl đặt, thường là rỗng
+// Tx mở một giao dịch mà câu đầu tiên là khoá dòng việc và so thế hệ. Mất quyền thì ErrLost, chưa
+// ghi gì (INV-14). Mọi lần ghi trạng thái của một việc đi qua đây.
+func (h *Held) Tx(ctx context.Context, f func(pgx.Tx) error) error
+
+type Outcome struct {
+	Detail   any       // JSON vào job_state.detail
+	Problems []Problem // sự cố đang đúng; siemctl in ra, nửa sau biến thành thông báo
+	Again    bool      // còn việc dở: chạy tiếp ngay
+}
+type Problem struct { Key string; Urgent bool; Text string }
+```
+
+```text
+nhịp 5 giây của bản "lab", việc "reconcile" đến hạn
+nhận quyền              → thế hệ 5, started_at = 10:15:00
+Keep                    → gia hạn 10:15:10, 10:15:20 …
+Run trả về không lỗi    → last_ok_at, detail, next_run_at = +5 phút, started_at = NULL
+Run trả về lỗi          → last_error = loại lỗi, next_run_at = +Retry; last_ok_at đứng yên
+tiến trình chết giữa    → quyền hết hạn sau 30 giây; bản khác nhận, crashes 0 → 1, chạy lại ngay
+```
+
+- **`last_error` chỉ là loại lỗi**, như `rule_state` (T-17).
+- **Việc của máy, không phải của `jobs`** (sao lưu, kiểm phiếu, khôi phục thử) cũng có dòng trong `job_state`, do `siemctl` ghi bằng `lease.Record`. Vòng việc nền không nhận chúng. Nửa sau canh "quá hạn" trên cùng một bảng cho mọi việc.
+- **`jobs` có thêm hai mật khẩu và một phụ thuộc:** tài khoản ghi của ClickHouse (`sink.clickhouse_*`), khoá S3, và Kafka. Vì vậy nó vào danh sách topic của Guard: topic sai cấu hình thì `jobs` thoát, việc trước đây không xảy ra. Kafka **chết** thì luật vẫn chạy như cũ, vì chỉ client Kafka chờ Guard.
+- **TD-32:** `jobs` báo `siem_dependency_up{dependency="clickhouse"}` theo kết quả thật của mỗi lần đọc kho, từ luật lẫn từ việc nền.
+
+### 3.3 Một lượt đối soát
+
+Việc `reconcile`, chu kỳ 5 phút, lỗi thì thử lại sau 1 phút. `internal/reconcile` khai ba interface nhỏ; `app` đưa hiện thực vào.
+
+```go
+type Kafka interface { /* Bounds, Committed, ReadRange của kafkax */ }
+type Replica interface {
+	CountOffsets(ctx context.Context, topicID [16]byte, ranges map[int32]Range) (map[int32]uint64, error)
+	CountOutside(ctx context.Context, topicID [16]byte, partition int32, r Range, excused []Range) (uint64, error)
+	MissingOffsets(ctx context.Context, topicID [16]byte, partition int32, r Range) ([]Range, error)
+}
+type Refiller interface { // sink/writer: giải mã, ghi kho, bản hỏng vào topic lỗi
+	Refill(ctx context.Context, topicID [16]byte, partition int32, refill uint32, recs []*kafkax.Record) error
+}
+```
+
+Với mỗi partition:
+
+```text
+partition 3, lượt 10:15
+Committed(event-sink)                       → 18.450.000        đích của lượt này
+Bounds: Start 14.100.000, Since(6 ngày)     → 9.800.000
+verified_to trong PostgreSQL                → 18.420.000
+đầu dải = min(verified_to, max(Start, Since)) → 14.100.000
+phần có lý do trong dải                     → {[15.000.000, 15.000.005)} = 5
+CountOutside: đếm trừ phần có lý do         → 4.349.895
+cần có = 4.350.000 − 5                      → 4.349.995         thiếu 100 → mục 3.4
+```
+
+- **Nhóm chưa chốt offset nào** ở partition đó: bỏ qua partition, không phải thiếu.
+- **Chưa có dòng trạng thái:** `first_offset = verified_to = Start`. Phần Kafka đã xoá trước lần chạy đầu không kiểm được, và không bị coi là mất.
+- **Partition không có phần có lý do** đếm chung một câu `CountOffsets`; partition có thì mỗi partition một câu `CountOutside`.
+- **Đủ rồi** thì ghi `verified_to = 18.450.000`, `verified_time` = giờ bắt đầu lượt. Mốc không bao giờ lùi.
+- **Quá 300 triệu offset một lượt:** phần chưa kiểm trước, rồi 200 triệu mới nhất, rồi một lát của phần còn lại, nhớ chỗ dừng ở `sweep_to`. `detail` ghi một vòng mất bao lâu.
+
+```sql
+-- CountOffsets: một câu cho mọi partition. Lọc theo biên chung trước để idx_offset cắt được.
+SELECT partition, groupBitmap(offset) FROM siem.events
+WHERE topic_id = {t:UUID} AND partition IN ({p:Array(UInt16)})
+  AND offset >= arrayMin({f:Array(UInt64)}) AND offset < arrayMax({e:Array(UInt64)})
+  AND offset >= {f:Array(UInt64)}[indexOf({p:Array(UInt16)}, partition)]
+  AND offset <  {e:Array(UInt64)}[indexOf({p:Array(UInt16)}, partition)]
+GROUP BY partition;
+
+-- CountOutside: như trên cho một partition, nhưng đếm bằng
+WITH bitmapBuild(arrayFlatten(arrayMap((a, b) -> range(a, b), {xf:Array(UInt64)}, {xe:Array(UInt64)}))) AS excused
+SELECT bitmapAndnotCardinality(groupBitmapState(offset), excused) …
+
+-- MissingOffsets, bước 1: khúc 65.536 offset nào không đủ. Bước 2, cho từng khúc đó:
+WITH bitmapAndnot(bitmapBuild(range({f:UInt64}, {e:UInt64})),
+     (SELECT groupBitmapState(offset) FROM siem.events WHERE … AND offset >= {f:UInt64} AND offset < {e:UInt64})) AS gone
+SELECT … bitmapToArray(gone) …                              -- Go ghép số liền nhau thành dải
+```
+
+**Vì sao trừ bằng tập hợp chứ không trừ số.** Lấy độ dài trừ 5 rồi so với số đếm là sai khi một trong năm dòng đó lại có trong kho (nâng phiên bản, dòng từng bị từ chối nay nhận được): nó che đúng một dòng thiếu thật.
+
+**Giá, đã đo:** bảng đủ cột, 30 triệu offset mất 0,7–0,8 giây, 0,9–1,2 giây khi đang có người ghi nặng, đọc 26 byte mỗi dòng, 32 MiB bộ nhớ. Suy ra 72 giờ ở 1.000 EPS là khoảng 6–10 giây mỗi lượt, dưới mức 30 giây phải đổi thiết kế. Kho 90 ngày không làm chậm: soi chỉ số của 940.000 khối con mất dưới 20 ms.
+
+### 3.4 Thiếu thì làm gì
+
+```text
+thiếu ở partition 3                          → [18.390.000, 18.390.100)
+1. đọc tiếp topic lỗi từ chỗ đã đọc          → 3 thư mới, không thư nào ở dải này; ghi 3 dòng "dead_letter"
+2. dưới offset đầu Kafka còn giữ?            → không          nhánh "lost" KHÔNG chạy
+3. Tx: refills 0 → 1                         → commit TRƯỚC khi ghi kho
+4. ReadRange, từng bản ghi:
+     expires_at đã qua                       → không ghi, gom vào "expired"
+     offset nhảy qua                         → "no_record"
+     còn lại                                 → Refill(refill = 1), lô như event-sink
+5. đếm lại đúng dải đó                       → đủ → xong
+                                             → còn thiếu → đọc topic lỗi lần nữa, vì kho có thể vừa từ chối
+                                             → vẫn thiếu → giữ, sự cố "reconcile_stuck" từ lượt thứ hai
+6. Tx: phần có lý do, verified_to, detail
+```
+
+| Lý do | Nghĩa | Ai đóng |
+|---|---|---|
+| `dead_letter` | Kho từ chối, bản gốc ở `events.norm.dlq` | Không cần |
+| `expired` | Đã quá `expires_at` của chính nó | Không cần |
+| `no_record` | Kafka không có bản ghi ở offset đó | Không cần, có đếm |
+| `lost` | Kafka đã xoá, kho không có | Người gõ `reconcile ack`; tới lúc đó là sự cố gấp |
+
+- **Ghi mọi thư lỗi đọc được,** kể cả thư chưa ai hỏi tới. Chỉ ghi thư đang thiếu thì mốc đọc đi qua những thư của offset chưa chốt, và lượt sau không tìm lại được.
+- **`expired` là cần cả khi có trần 6 ngày.** Kho hỏng 8 ngày rồi sống lại: bản ghi thô vừa được chuẩn hoá nên giờ Kafka là hôm nay, nhưng `received_at` là 8 ngày trước và lớp 7 ngày đã hết hạn.
+- **Token.** Dải của lô, `refill` lấy từ PostgreSQL. Trong một lượt, gửi lại cùng token nên không trùng; lượt sau là số khác nên Keeper không bỏ nhầm.
+- **Trần một lượt:** 5 triệu offset đọc bù, 100.000 thư lỗi, 4 partition cùng lúc. Chạm thì `Again`: lượt kế chạy ngay, luật xen vào được.
+- **Dòng bù vào có `ingest_time` mới** nên luật tính lại đúng cửa sổ bị chạm (INV-07), khoá cảnh báo chặn cảnh báo thứ hai (INV-05).
+
+`siemctl`:
+
+| Lệnh | Việc |
+|---|---|
+| `reconcile status` | Mốc, đang thiếu, có lý do theo loại, mất hẳn kèm dải, thời gian một lượt |
+| `reconcile run [-partition 3 -from … -to …]` | Ghi `request`, đặt `next_run_at = now()`, chờ và in kết quả. Có dải thì kiểm cả phần cũ hơn 6 ngày |
+| `reconcile ack` | Đặt `acked_at` cho mọi dòng `lost`. Chỉ tài khoản quản trị sửa được |
+
+### 3.5 Hai topic chính không xoá theo giờ
+
+`TopicSpec.Retention = kafkax.Forever` cho `ingest.raw` và `events.norm`, ra `retention.ms=-1`. Hai chỗ so sánh phải sửa cùng lúc:
+
+```text
+topic đang có 604.800.000 (7 ngày), spec cần -1
+stronger hôm nay: h == -1 || h > w   → 604.800.000 > -1 → true   "mạnh hơn, giữ nguyên"   SAI
+stronger mới:     h == -1 || (w != -1 && h > w) → false          → migrate up đổi, Guard từ chối
+```
+
+Bản cài đã có thì phải chạy `siemctl migrate up` trước khi chạy bản mới; quên thì tiến trình thoát và câu lỗi nói đúng lệnh đó.
+
+### 3.6 `Fill`: đo phần chưa đọc
+
+```go
+type FillConfig struct {
+	Kafka   Config
+	Topic   string
+	Readers []string // nhóm phải đọc xong thì mới tính là đã đọc; matcher không nằm ở đây
+	Disk    bool     // canh cả chỗ trống của ổ; chỉ ingest bật
+}
+func NewFill(cfg FillConfig, log *slog.Logger, reg prometheus.Registerer) (*Fill, error)
+func (f *Fill) Run(ctx context.Context) error        // đo mỗi 10 giây tới khi ctx huỷ
+func (f *Fill) Open() (ok bool, why string)          // không chặn; gọi ở mỗi yêu cầu
+func (f *Fill) Wait(ctx context.Context) error       // chặn tới khi Open
+func (f *Fill) Hook() ProducerOption                 // đếm byte tiến trình này ghi, theo partition
+```
+
+Kafka không nói một offset nằm ở byte thứ mấy. Vì vậy cứ 10 giây ghi một mẫu `(offset cuối, byte thêm từ mẫu trước)` cho mỗi partition:
+
+```text
+partition 3 của events.norm, retention.bytes = 108 MB, event-sink đã chốt tới 200.000
+
+mẫu      offset cuối   thêm
+10:00    190.000       —
+10:10    210.000       2 MB      ← chứa offset 200.000: tính CẢ mẫu, làm tròn lên
+…        …             …
+11:40    500.000       1 MB
+chưa đọc = tổng "thêm" từ mẫu 10:10          → 60 MB
+tiến trình này ghi từ lần đo cuối            → 0,4 MB
+đang nằm trong bộ đệm producer, chia 12      → 0,1 MB
+đầy = 60,5 / 108                             → 56% → log WARN "quá 50%"
+```
+
+- **Kafka vừa xoá một đoạn giữa hai mẫu** (offset đầu nhảy): hiệu hai cỡ không còn là phần thêm. Lấy số bản ghi mới nhân byte mỗi bản ghi, lớn nhất trong 10 mẫu gần nhất.
+- **Chưa có mẫu tới offset đã chốt** (vừa khởi động): phần trước mẫu đầu tiên chia đều cỡ đang có theo số bản ghi, và dừng ở 70% thay vì 90%. Chưa đo được lần nào thì chưa nhận.
+- **Không đo được:** không có nhánh riêng. Lần đo cuối cộng byte tự ghi cứ tăng tới 90% rồi dừng, đúng ADR-0042. Quá 5 phút thì log ERROR và `siem_queue_measure_age_seconds` cho thấy.
+- **Byte tự ghi** lấy ở hook `OnProduceBatchWritten` của `franz-go`: số sau nén, cộng 61 byte phần đầu mỗi lô mà hook không tính. Đo: tổng đó khớp từng byte với cỡ Kafka báo.
+- **Dừng ở 90%, mở lại dưới 80%.** Mẫu cũ hơn offset đã chốt thì bỏ; quá 4.096 mẫu một partition thì gộp hai mẫu kề nhau, tổng vẫn đúng.
+- **Đĩa** (`UsableBytes` trong cùng câu trả lời): dưới 15 GB log ERROR, dưới 5 GB `Open` trả `false`, mở lại từ 6 GB. Chỉ `ingest` dừng vì đĩa: `normalizer` và `event-sink` dừng theo thì phần đã nhận không bao giờ vào kho để được dọn.
+
+**Vì sao 90% là đủ xa.** Kafka chỉ xoá một đoạn khi phần còn lại vẫn từ `retention.bytes` trở lên, nên phần chưa đọc còn dưới 100% là chưa bị đụng. 10% còn lại trả cho sai số một mẫu và phần chưa kịp tính.
+
+### 3.7 Hai người ghi dừng
+
+- **HTTP:** sau khi biết nguồn, trước khi đọc thân: `Open()` sai thì 503, `Retry-After: 30`, thân lỗi `unavailable`, log lý do. Trả 503 trước khi đọc nên không tốn băng thông của lô sẽ bị bỏ.
+- **Syslog TLS:** `Wait` trước mỗi lần đọc socket. Kết nối mới vẫn bắt tay, nhưng chưa đọc. Người gửi thấy TCP nghẽn.
+- **`normalizer`:** `Wait` trước mỗi `Poll`, và gọi `AllowRebalance` trước khi chờ. Không gọi thì một bản đang chờ giữ cả nhóm không chia lại được. Lô đang cầm dở vẫn ghi nốt.
+- Topic lỗi không bị canh: chúng nhỏ, có hạn giờ, và dừng ở đó là dừng cả đường chính.
+
+`/readyz` của `ingest` là 503 tới khi có lần đo đầu tiên. Sau đó hàng đợi đầy **không** làm `/readyz` đỏ: mọi bản `ingest` cùng đầy, bỏ hết chúng khỏi cân bằng tải thì người gửi nhận lỗi kết nối thay vì `Retry-After`.
+
+### 3.8 Kiểu một máy
+
+`deploy/single/`:
+
+| Tệp | Việc |
+|---|---|
+| `compose.yaml` | `kafka`, `clickhouse`, `postgres`, `siem-go`; hồ sơ `hang-ngay` thêm `vector`, `loggen` |
+| `setup.sh <thư mục>` | Sinh mã bản cài, mật khẩu ngẫu nhiên, CA và chứng chỉ, `siem.yaml`, `secrets.env` (0600). Chạy lại thì không ghi đè |
+| `siem-go.service` | Unit systemd gọi `docker compose up`, `down` |
+| `vector.yaml` | Journald của máy, gửi HTTP tới `ingest` |
+
+`Dockerfile` ở gốc repo: dựng tĩnh với `CGO_ENABLED=0`, rồi chép `siem-go`, `siemctl` và `content/rules` vào `scratch` cùng chứng chỉ gốc. Chạy bằng uid 65532.
+
+- **Kafka:** một broker, `log.flush.interval.messages=1` ở mức broker, nên mọi topic kể cả `__consumer_offsets` được fsync. Hai topic chính vẫn mang `flush.messages=1` của riêng chúng vì Guard kiểm cái đó. Đo: p99 của Ack ở 1.000 EPS từ 7 ms lên 13 ms, ở 5.000 EPS từ 7 ms lên 27 ms.
+- **ClickHouse, PostgreSQL:** cùng image và cấu hình với lab. PostgreSQL dùng image của mục 3.14.
+- **Mạng:** Kafka chỉ nghe trong mạng Compose. Các cổng khác mở trên 127.0.0.1, lệch khỏi lab và `make run`: `ingest` 8445, syslog TLS 6515, `api` 8087, quản trị 9465, PostgreSQL 5434, ClickHouse 8125 và 19002. Cửa `ingest` nghe trên mạng thật là việc của 3B.10.
+- **Container nào cũng `restart: always`,** vì sau khi có điện lại không có ai gõ lệnh.
+
+**Bản cài hằng ngày.** `make single-setup` dựng thư mục `/etc/siem-go`, hai nguồn `laptop` và `gia-lap`, và in ra lệnh `sudo systemctl enable --now siem-go` để ddevtk tự gõ. `design_eps: 10`.
+
+- Vector đọc journald, bỏ qua các unit `docker` và `siem-go`: không bỏ thì log của siem-go quay lại chính nó. Bật xác nhận đầu cuối và bộ đệm trên đĩa 256 MB, nên 503 là chờ chứ không mất.
+- `loggen -rate 1` vào nguồn `gia-lap`.
+- `make single-upgrade`: cây làm việc phải sạch và nằm trên `origin/main`; dựng image mang mã commit, chạy `siemctl migrate up` bằng image mới, rồi `up -d`. Hỏng ở `migrate` thì bản cũ vẫn chạy.
+
+### 3.9 Cắt điện
+
+`test/powercut/`, tag `powercut`, chạy bằng `make powercut ROUNDS=20 SEED=7`. Cần `/dev/kvm`; thiếu thì in "KHÔNG CHẠY" và thoát lỗi như `make e2e`.
+
+```text
+dựng nền, một lần   ảnh Debian 13 ghim SHA-512 → cloud-init cài Docker → nạp image → compose up → tắt êm → base.qcow2
+mỗi vòng            đĩa phủ mới trên base.qcow2 → bật → chờ /readyz
+                    loggen -ledger so.jsonl gửi từ NGOÀI máy ảo, 200 EPS, có một kịch bản dò mật khẩu
+                    sau t giây, t lấy từ (hạt giống, số vòng), 10 tới 40  → SIGKILL tiến trình QEMU
+                    bật lại đúng đĩa đó → chờ /readyz → siemctl reconcile run
+                    so sổ với kho
+```
+
+- **Sổ:** `loggen -ledger` ghi một dòng cho mỗi lô **sau khi** nhận 200, `Sync` rồi mới gửi lô kế. Dòng gồm mã lô và số dòng log. Bài thử tính lại `event_id` bằng `ids.HTTPEventID`, nên so được từng sự kiện, không chỉ so số lượng.
+- **Đạt:** mọi `event_id` trong sổ có trong kho; kịch bản ra đúng một cảnh báo; đối soát không báo `lost`.
+- **Phép đối chứng** là một vòng riêng chạy trước, với `log.flush.interval.messages` bỏ trống và hai topic không có `flush.messages`: phải mất. Bản thử ngày 25/12/2026 mất **sạch** ở mọi vòng đã so sổ ([mục 4 của báo cáo](../nghien-cuu/2026-12-25-do-khi-viet-lld-05.md#4-cắt-điện)), nên một vòng là đủ.
+- **Ổ của máy ảo:** `cache=writeback`, không `unsafe`, không `-snapshot`; bài thử đọc lại dòng lệnh QEMU và từ chối hai chữ đó.
+- Không chạy trong CI: một vòng khoảng một phút, và ảnh nền tải hơn 1 GB.
+
+Bản thử đó cũng cho thấy ClickHouse **không có** fsync thì không mở nổi bảng sau khi có điện lại, còn cấu hình của ADR-0037 giữ đủ mọi khối, kể cả dòng nằm trong mảnh đã gộp.
+
+### 3.10 `s3x`: phần S3 dùng chung
+
+```go
+package s3x // nơi duy nhất import minio-go
+
+func New(cfg Config) (*Client, error) // luôn TLS; CAFile chỉ để lab dùng CA tự ký
+func (c *Client) Check(ctx context.Context) error // có phiên bản, có khoá chống xoá, hạn mặc định ≥ 365 ngày
+func (c *Client) Put(ctx context.Context, key string, f io.ReadSeeker, size int64) (version string, err error)
+func (c *Client) Get(ctx context.Context, key, version string) (io.ReadCloser, error)
+func (c *Client) Versions(ctx context.Context, prefix string) iter.Seq2[Version, error]
+```
+
+Không có hàm xoá: `jobs` không cần, và không có thì không gọi nhầm được. `Check` sai là **không xuất** và mở sự cố gấp: xuất vào một bucket không khoá là hứa T-34 mà không giữ được.
+
+```yaml
+clickhouse:
+  http_url: http://127.0.0.1:8124      # mới, chỉ jobs dùng, để lấy Parquet
+archive:                               # trống endpoint thì không xuất, `archive status` nói "chưa bật"
+  endpoint: s3.eu-central-003.backblazeb2.com
+  region: eu-central-003
+  bucket: siem-go-archive
+  access_key: …
+  # secret_key đi bằng SIEM_ARCHIVE_SECRET_KEY
+  recipient: age1…                     # khoá công khai; khoá đọc không bao giờ nằm trong tệp này
+```
+
+Lab thêm SeaweedFS ở cổng 8334, TLS bằng CA lab, ba khoá như thật: chủ, `jobs`, pgBackRest. Đã thử: khoá của `jobs` ghi đè hay xoá xong thì phiên bản gốc vẫn tải về được; xoá đúng phiên bản, đòi bỏ qua governance, hay rút ngắn hạn khoá đều bị từ chối.
+
+### 3.11 Xuất một dải
+
+Việc `archive`, chu kỳ 30 phút, lỗi thì thử lại sau 5 phút. Từng partition một, từng dải tối đa 500.000 offset.
+
+```text
+partition 3, đã xuất tới 18.380.000, verified_to 18.450.000
+1. chọn dải                              → [18.380.000, 18.450.000)
+2. hỏi tóm tắt                           → 70.000 dòng, 70.000 event_id, min/max của time, ingest_time, received_at
+3. dòng + phần có lý do = độ dài dải?    → 70.000 + 0 = 70.000 → được
+                                           thiếu mà không có lý do → bỏ dải này, chờ đối soát
+4. ClickHouse → sha256 → age → sha256 → tệp tạm 0600 trong state_dir/archive
+5. result_rows trong X-ClickHouse-Summary → 70.000, khớp bước 2
+6. Put                                   → phiên bản 670b97c0…
+7. Get đúng phiên bản đó, băm lại        → khớp sha256_stored
+8. Put bản kê                            → từ đây tệp là "trọn"
+9. Held.Tx: INSERT archive_files         → rồi xoá tệp tạm
+```
+
+```sql
+SELECT * FROM siem.events
+WHERE topic_id = {t:UUID} AND partition = {p:UInt16} AND offset >= {f:UInt64} AND offset < {e:UInt64}
+ORDER BY offset, ingest_time LIMIT 1 BY offset FORMAT Parquet
+-- wait_end_of_query=1, max_result_rows=0, output_format_parquet_compression_method=zstd
+```
+
+- **`max_result_rows=0` là bắt buộc.** Hồ sơ đọc chặn 200.000 dòng, và câu xuất 500.000 dòng lỗi 396 nếu không bỏ (đã thử bằng đúng tài khoản `siem_reader`).
+- **`wait_end_of_query=1`:** đã thử `KILL QUERY` giữa chừng, câu trả về là 500. Không có tuỳ chọn này thì là 200 với tệp cụt.
+- **Giá:** 500.000 dòng ra 49 MB trong 2 giây; `age` thêm 0,4 giây và 12 KB. Chỉ `storage/chquery` nói HTTP với ClickHouse (F-02).
+
+| Chết ở bước | Lần sau |
+|---|---|
+| 4, 5 | Tệp tạm bị dọn lúc bắt đầu lượt; làm lại từ đầu |
+| 6, 7 | Có phiên bản mà không có bản kê: mồ côi. Ghi phiên bản mới, bản kê trỏ vào phiên bản mới |
+| 8 | Thấy bản kê: tải tệp, băm, khớp thì chỉ ghi `archive_files` |
+| 9 | Xong rồi |
+
+Vì `age` mã hoá ra byte khác nhau mỗi lần, làm lại không bao giờ cho "đúng tệp cũ". Đó là lý do nhận ra việc đã xong bằng **bản kê**, không bằng băm.
+
+- **Tìm bản kê có sẵn** chỉ ở lượt đầu sau khi `jobs` khởi động và lượt sau một lần lỗi: liệt kê vài ngày gần nhất. Nhờ vậy PostgreSQL quay về hôm qua thì bản kê của hôm nay được nhận lại, không ghi thêm tệp.
+- **Tên:** `events/dt=2026-12-23/p=3/0b9d6c1e-18380000-18450000.parquet.age`, bản kê cùng tên, đuôi `.json`. `dt` là ngày `received_at` nhỏ nhất của dải.
+- **Bản kê** như ở kế hoạch, thêm `version_id`, và `excused` là danh sách `[từ, tới, lý do]`. Nó không mã hoá, và không chứa gì từ nội dung log.
+
+### 3.12 Soát bản lưu và T-34
+
+Việc `archive-audit`, mỗi 24 giờ: `Versions("events/")` rồi so với `archive_files` của 12 tháng gần nhất.
+
+| Thấy | Thì |
+|---|---|
+| Phiên bản đã ghi không còn | Sự cố gấp `archive_missing` |
+| Phiên bản mới nhất khác phiên bản đã ghi, hoặc là dấu xoá | Sự cố gấp `archive_tampered` |
+| Bản kê có hơn một phiên bản | Sự cố gấp `archive_tampered`; phiên bản **đầu tiên** là bản đúng |
+| Phiên bản cũ hơn phiên bản đã ghi | Mồ côi của mục 3.11, chỉ đếm |
+
+`siemctl archive verify <tên>` tải đúng phiên bản, băm, so. `-all` làm hết. Lệnh này không giải mã nên không cần khoá đọc.
+
+### 3.13 Hạn giữ log
+
+```text
+$ siemctl retention show
+lớp   khai      log mới nhất giữ   TTL của bảng
+0     90 ngày   90 ngày            có
+
+$ siemctl retention set 0 30
+Rút lớp 0 từ 90 xuống 30 ngày. Chỉ áp cho log nhận từ bây giờ; log cũ giữ hạn cũ.
+Gõ lại số ngày để xác nhận: 30
+```
+
+- Ghi `storage_classes` và tăng số phiên bản trong cùng giao dịch, qua `source.Store`; `normalizer` nhận trong 10 giây như mọi thay đổi nguồn. Không có terminal thì phải truyền `-confirm 30`. Kéo dài không hỏi.
+- Việc `retention-check`, mỗi 24 giờ (**ca nano số 6**): với từng lớp, so số ngày khai với `expires_at − received_at` của dòng mới nhất, và so `TTL` của bảng với `TTL expires_at`. Lệch thì sự cố gấp. Mới đổi trong 1 giờ thì chưa xét.
+
+### 3.14 Sao lưu PostgreSQL
+
+`deploy/postgres/Dockerfile`: image PostgreSQL của lab thêm gói `pgbackrest` 2.60 của Alpine. Cấu hình đã chạy thử, sao lưu ba lần, bỏ bản quá hạn, rồi quay về đúng giữa hai câu lệnh:
+
+```ini
+[global]
+repo1-type=s3
+repo1-s3-uri-style=path
+repo1-cipher-type=aes-256-cbc
+repo1-retention-full=14
+repo1-bundle=y
+compress-type=zst
+start-fast=y
+# bucket, endpoint, khoá và repo1-cipher-pass ở /etc/pgbackrest/conf.d/secret.conf, 0600
+[siem]
+pg1-path=/var/lib/postgresql/18/docker
+```
+
+PostgreSQL chạy với `archive_mode=on`, `archive_timeout=60`, `archive_command='pgbackrest --stanza=siem archive-push %p'`. Lab giữ `archive_mode=off`, trừ bài thử.
+
+- `siemctl backup run`: gọi `pgbackrest … backup` trong container `postgres`, đọc `info --output=json`, ghi dòng `backup` của `job_state`. Timer `siem-go-backup.timer` gọi nó mỗi ngày, `Persistent=true`. Không nằm trong `jobs`: việc này cần đọc thẳng thư mục dữ liệu.
+- Việc `wal-check` của `jobs`, mỗi phút: đọc `pg_stat_archiver` (role `siem_app` đọc được). WAL cuối quá 10 phút là sự cố nhẹ, quá 1 giờ là gấp.
+- `siemctl backup status`: bản đầy đủ gần nhất, tuổi của WAL cuối, lần kiểm phiếu cuối.
+- **Bucket riêng, khoá riêng.** pgBackRest phải tự xoá bản quá hạn nên khoá của nó xoá được; bucket giữ phiên bản cũ 30 ngày để kẻ cầm khoá đó không xoá được bản trước.
+- Bí mật vào container bằng tệp, không bằng biến môi trường: `docker inspect` in ra biến môi trường.
+
+### 3.15 Phiếu khôi phục
+
+```text
+$ sudo siemctl backup kit
+PHIẾU KHÔI PHỤC siem-go · 26/12/2026 · mã bản cài 6f1c…
+  1  chỗ lưu           s3.eu-central-003.backblazeb2.com
+  2  bucket sự kiện     siem-go-archive          bucket PostgreSQL   siem-go-pg
+  3  khoá tải về        0035f1…  /  K003…        (chỉ đọc)
+  4  khoá đọc sự kiện   AGE-SECRET-KEY-1…
+  5  khoá đọc PostgreSQL …
+  6  bản siem-go        2f3c1ab
+In ra giấy hoặc cất vào trình quản lý mật khẩu. Không để trên máy này.
+Cất xong thì chạy: siemctl backup kit check
+```
+
+- Chỉ in ra terminal; đầu ra không phải terminal thì từ chối, trừ khi có `-force`. Không ghi gì vào log.
+- `kit check` hỏi mục 3, 4, 5, không hiện chữ gõ vào. Rồi, **chỉ bằng thứ vừa gõ**: tải bản kê và tệp mới nhất, giải mã, so `sha256_plain`; chạy `pgbackrest info` với khoá vừa gõ. Đạt thì ghi dòng `kit-check` của `job_state`, chu kỳ 90 ngày.
+- Chưa đạt lần nào thì `backup status` nói "phiếu chưa được kiểm" ở dòng đầu. Nửa sau biến nó thành sự cố.
+- Nửa sau thêm mục 7: khoá bản cài.
+
+### 3.16 Khôi phục thử hằng tuần
+
+`siemctl restore verify`, chạy bằng root trên máy chủ, timer Chủ nhật 03:00, `Persistent=true`. `deploy/single/verify.compose.yaml` là một dự án Compose riêng, mạng riêng, volume riêng, không cổng nào trùng bản đang chạy.
+
+```text
+0. đĩa trống ≥ 8 GB                         → không đủ: "không chạy", thoát 3
+1. pgBackRest restore vào volume trống      → bật với archive_mode=off
+   install_id đúng                          → giờ của WAL cuối = phần mất của PostgreSQL
+2. liệt kê bản kê 7 ngày gần nhất           → các dải nối nhau, chỗ hở phải nằm trong "excused"
+   cộng một ngày cũ lấy ngẫu nhiên          → tối đa 3 GB, quá thì lấy mẫu và nói rõ
+3. từng tệp: tải, băm, giải mã, băm         → khớp bản kê
+4. bảng dựng bằng migration thật            → nạp Parquet, đếm dòng và event_id → khớp bản kê
+5. archive_files của PostgreSQL vừa khôi phục → mọi dòng của nó có trên kho đối tượng, đúng phiên bản
+6. phần mất = bây giờ − max_ingest_time của dải cuối
+7. ghi job_state của bản đang chạy; xoá hai kho tạm, kể cả khi hỏng giữa chừng
+```
+
+- **`archive_mode=off` ở bản khôi phục là bắt buộc.** Nếu không, nó đẩy WAL của mình vào đúng kho sao lưu của bản thật.
+- **Bước 4 dùng `chmigrate`,** không chép DDL: Parquet cũ nạp vào lược đồ mới cũng là thứ cần thử. Cột mới thiếu trong tệp cũ thì lấy mặc định.
+- Dọn dẹp dùng `context.WithoutCancel` có hạn riêng. Lần trước chết giữa chừng thì lần này xoá dự án tạm cũ trước khi bắt đầu.
+- Thoát 0 là đạt, 1 là không đạt kèm bước và tên tệp, 3 là không chạy.
+
+## 4. Dữ liệu
+
+### 4.1 PostgreSQL
+
+Đã chạy trên 18.7, hai lần liên tiếp không lỗi. `00005_viec_nen.sql` (ticket 02), `00006_doi_soat.sql` (03), `00007_ban_luu.sql` (12).
+
+```sql
+CREATE TABLE IF NOT EXISTS siem.job_state (
+    job           text PRIMARY KEY CHECK (job ~ '^[a-z][a-z-]{1,31}$'),
+    period        interval    NOT NULL CHECK (period > interval '0'),
+    next_run_at   timestamptz NOT NULL DEFAULT now(),
+    lease_owner   text,
+    lease_until   timestamptz,
+    lease_epoch   bigint      NOT NULL DEFAULT 0,
+    started_at    timestamptz,                 -- khác NULL mà quyền đã hết hạn: lần trước sập
+    crashes       smallint    NOT NULL DEFAULT 0,
+    last_ok_at    timestamptz,
+    last_error    text,                        -- chỉ loại lỗi (T-17)
+    request       jsonb,                       -- siemctl đặt, lần chạy kế đọc rồi xoá
+    detail        jsonb       NOT NULL DEFAULT '{}',
+    registered_at timestamptz NOT NULL DEFAULT now()   -- "chưa chạy lần nào" tính từ đây
+);
+CREATE TABLE IF NOT EXISTS siem.reconcile_state (
+    topic_id      uuid    NOT NULL,
+    partition     integer NOT NULL CHECK (partition >= 0),
+    first_offset  bigint  NOT NULL CHECK (first_offset >= 0),            -- bản lưu bắt đầu từ đây
+    verified_to   bigint  NOT NULL CHECK (verified_to >= first_offset),
+    verified_time timestamptz,
+    sweep_to      bigint,
+    refills       bigint  NOT NULL DEFAULT 0 CHECK (refills BETWEEN 0 AND 4294967295),
+    PRIMARY KEY (topic_id, partition)
+);
+CREATE TABLE IF NOT EXISTS siem.reconcile_excused (
+    topic_id    uuid        NOT NULL,
+    partition   integer     NOT NULL,
+    from_offset bigint      NOT NULL,
+    to_offset   bigint      NOT NULL CHECK (to_offset > from_offset),
+    reason      text        NOT NULL CHECK (reason IN ('dead_letter', 'expired', 'no_record', 'lost')),
+    noted_at    timestamptz NOT NULL DEFAULT now(),
+    acked_at    timestamptz,                   -- chỉ cho 'lost'
+    PRIMARY KEY (topic_id, partition, from_offset)
+);
+CREATE TABLE IF NOT EXISTS siem.reconcile_dlq (
+    topic_id uuid NOT NULL, partition integer NOT NULL, read_to bigint NOT NULL,
+    PRIMARY KEY (topic_id, partition)
+);
+CREATE TABLE IF NOT EXISTS siem.archive_files (
+    topic_id      uuid        NOT NULL,
+    partition     integer     NOT NULL,
+    from_offset   bigint      NOT NULL,
+    to_offset     bigint      NOT NULL CHECK (to_offset > from_offset),
+    key           text        NOT NULL UNIQUE,
+    version_id    text        NOT NULL,
+    row_count     bigint      NOT NULL,
+    bytes         bigint      NOT NULL,
+    sha256_plain  bytea       NOT NULL CHECK (octet_length(sha256_plain) = 32),
+    sha256_stored bytea       NOT NULL CHECK (octet_length(sha256_stored) = 32),
+    min_time      timestamptz,                 -- NULL khi cả dải là phần có lý do
+    max_time      timestamptz,
+    uploaded_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (topic_id, partition, from_offset)
+);
+REVOKE DELETE ON siem.job_state, siem.reconcile_state, siem.reconcile_dlq FROM siem_app;
+REVOKE UPDATE, DELETE ON siem.reconcile_excused, siem.archive_files FROM siem_app;
+```
+
+Các dải trong `reconcile_excused` có thể chồng nhau (một bản ghi vào topic lỗi hai lần), nên Go hợp chúng lại trước khi dùng, không bao giờ cộng độ dài.
+
+Nhận quyền, cho mỗi việc:
+
+```sql
+UPDATE siem.job_state j
+SET lease_owner = $1, lease_until = now() + interval '30 seconds', lease_epoch = j.lease_epoch + 1,
+    started_at = now(), crashes = j.crashes + (j.started_at IS NOT NULL)::int
+FROM (
+    SELECT job FROM siem.job_state
+    WHERE job = ANY($2) AND next_run_at <= now() AND (lease_until IS NULL OR lease_until < now())
+      AND (started_at IS NULL OR started_at + CASE crashes WHEN 0 THEN interval '0' WHEN 1 THEN interval '5 minutes'
+                                              WHEN 2 THEN interval '30 minutes' ELSE interval '6 hours' END <= now())
+    ORDER BY next_run_at LIMIT 1 FOR UPDATE SKIP LOCKED
+) due
+WHERE j.job = due.job
+RETURNING j.job, j.lease_epoch, j.crashes, j.request;
+```
+
+### 4.2 ClickHouse và Kafka
+
+Không migration ClickHouse nào. Kafka: `retention.ms=-1` cho hai topic chính, qua `siemctl migrate up`.
+
+## 5. Trần
+
+| Trần | Giá trị | Chạm thì | Số từ đâu |
+|---|---|---|---|
+| Offset một lượt đối soát | 300 triệu | Phần mới trước, phần cũ quay vòng | ADR-0043; khoảng 7–12 giây suy từ số đo |
+| Dải có lý do mỗi partition | 10.000 | Partition đó chỉ kiểm phần mới, sự cố gấp | Đoán; 1 triệu offset dựng tập hợp mất 12 ms |
+| Đọc bù một lượt; partition cùng lúc | 5 triệu offset; 4 | Lượt kế chạy ngay | Đoán |
+| Thư lỗi đọc mỗi lượt | 100.000 | Lượt kế chạy ngay | Kế hoạch |
+| Mức đầy | 90%; 70% khi chưa đủ mẫu; mở lại dưới 80% | 503, ngừng đọc | ADR-0021, 0042 |
+| Đĩa trống | 15 GB báo; 5 GB dừng nhận, 6 GB mở lại | 503 | G2-4 |
+| Mẫu mỗi partition | 4.096 | Gộp hai mẫu kề | Tính: khoảng 100 KB mỗi partition |
+| Một tệp Parquet | 500.000 offset | Tệp kế | Đo: 49 MB |
+| Tệp tạm | 1 tệp mỗi lúc | | |
+| Khôi phục thử | 3 GB Parquet; cần 8 GB trống; 2 giờ | Lấy mẫu; "không chạy"; không đạt | Kế hoạch; 2 giờ là đoán |
+| Máy ảo cắt điện | 4 GB RAM, 4 nhân, 12 GB đĩa | | Đo với Kafka và ClickHouse; thêm PostgreSQL và siem-go thì đo lại |
+
+Trần là hằng trong mã, chưa phải cấu hình.
+
+## 6. Khi lỗi
+
+| Tình huống | Người dùng thấy | Bên trong |
+|---|---|---|
+| ClickHouse chết | Không gì mới; hàng đợi tăng | `reconcile`, `archive` lỗi, thử lại; mốc đứng yên. Hàng đợi 90% thì `normalizer` rồi `ingest` dừng |
+| Kafka chết | 503 như giai đoạn 1 | Đối soát lỗi, giữ mốc. Luật và `archive` vẫn chạy |
+| Kafka ghi được mà hỏi số đo lỗi | Không gì trong nhiều giờ | Mức đầy tăng theo byte tự ghi; log ERROR sau 5 phút |
+| PostgreSQL chết | Vẫn 200 | Không việc nền nào chạy; `Fill` không cần PostgreSQL (INV-15) |
+| PostgreSQL quay về hôm qua | Không gì | Kiểm lại từ mốc cũ; bản kê có sẵn được nhận lại |
+| Chết giữa đọc bù | Không gì | Lượt sau dùng số kế tiếp; tệ nhất là dòng trùng, `event_id` như cũ |
+| Topic bị tạo lại | Tiến trình thoát, khởi động lại | Mã topic mới là dòng trạng thái mới; tên tệp có mã topic nên không đè |
+| Kho đối tượng chết | Không gì | Dải dồn lại, xuất bù theo thứ tự; trễ 2 giờ sự cố nhẹ, 24 giờ gấp |
+| Bucket không có khoá chống xoá | `archive status` nói rõ | Không xuất, sự cố gấp |
+| Xuất trễ hơn hạn giữ log | | Kho tự xoá phần chưa xuất. Lỗ này còn tới 4.5; hạn tối thiểu 7 ngày và báo ở 24 giờ là hai thứ chặn |
+| Đĩa còn dưới 5 GB | 503 | Phần đã nhận vẫn vào kho |
+| Mất điện kiểu một máy | Dừng tới khi có điện | Tự bật lại; không mất gì đã 200; có thể có dòng trùng |
+
+## 7. Quan sát
+
+| Metric | Nhãn | Ý nghĩa |
+|---|---|---|
+| `siem_job_runs_total` | `job`, `result` = `ok`, `error`, `lost_lease` | |
+| `siem_job_run_seconds` | `job` | histogram |
+| `siem_job_last_ok_age_seconds` | `job` | Đọc từ `job_state` ở mỗi nhịp |
+| `siem_reconcile_missing_offsets` | | Đang thiếu, sau lượt cuối |
+| `siem_reconcile_refilled_total`, `siem_reconcile_excused_total` | `reason` ở cái sau | |
+| `siem_queue_fill_ratio`, `siem_queue_stopped`, `siem_queue_held_hours`, `siem_queue_measure_age_seconds` | `topic` | |
+| `siem_queue_stop_in_seconds` | `topic` | Không có giá trị khi hàng đợi đang giảm |
+| `siem_disk_usable_bytes` | | Ổ của Kafka |
+| `siem_archive_exported_rows_total`, `siem_archive_lag_seconds` | | |
+
+Log: mỗi lần đọc bù INFO kèm partition, dải, số dòng; `lost` là ERROR; hàng đợi qua 50, 80, 90% là WARN, ERROR, ERROR, mỗi mức một lần. Không log nội dung bản ghi, khoá, hay URL đã ký.
+
+## 8. Chuyển đổi từ mã hiện có
+
+| Mã | Việc | Ticket |
+|---|---|---|
+| `platform/kafkax`, mọi chỗ dùng `kgo`, `.golangci.yml` | `Record`, luật `depguard` (TD-35) | 01 |
+| `internal/lease` (mới), `detect`, `app`, `00005` | Tách quyền chạy, vòng việc nền, TD-32 | 02 |
+| `internal/reconcile` (mới), `kafkax`, `storage`, `siemctl`, `00006` | Đếm, tìm chỗ thiếu, mốc | 03 |
+| `reconcile`, `kafkax`, `sink/writer` | Đọc bù; `writer` nhận số lần đọc bù làm tham số thay cho hằng 0 | 04 |
+| `kafkax`, `siemctl` | Bỏ hạn giờ, sửa so sánh `-1` | 05 |
+| `kafkax/fill.go` (mới) | Đo, ước tính | 06 |
+| `ingest`, `normalize`, `app` | Hai người ghi dừng | 07 |
+| `Dockerfile`, `deploy/single` (mới) | Image, kiểu một máy | 08 |
+| `deploy/single`, `Makefile` | Bản cài hằng ngày | 09 |
+| `test/powercut` (mới), `loggen` | Cắt điện, sổ | 10 |
+| `platform/s3x` (mới), `config`, lab | S3, SeaweedFS | 11 |
+| `internal/archive` (mới), `storage/chquery`, `00007` | Xuất | 12 |
+| `archive`, `siemctl` | Soát, `verify`, T-34 | 13 |
+| `source`, `siemctl`, `storage` | Hạn giữ log | 14 |
+| `deploy/postgres` (mới), `internal/recovery` (mới), `siemctl` | Sao lưu PostgreSQL | 15 |
+| `recovery`, `siemctl` | Phiếu | 16 |
+| `recovery`, `deploy/single` | Khôi phục thử | 17 |
+| `deploy/single` | Timer hằng tuần trên bản cài hằng ngày; đóng nửa đầu | 18 |
+
+Cây xanh sau mỗi ticket. Thư viện mới: [`filippo.io/age`](https://pkg.go.dev/filippo.io/age) (BSD-3) và [`minio-go/v7`](https://pkg.go.dev/github.com/minio/minio-go/v7) (Apache-2.0). Mật mã thì không tự viết; ký yêu cầu S3 cũng vậy. Ticket 16 thêm [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term) của nhóm Go, để gõ khoá mà không hiện chữ.
+
+## 9. Test
+
+| Kiểm | Tên hoặc cách | Ticket |
+|---|---|---|
+| Ranh giới `franz-go` | `make lint`; `scripts/lint-proof.sh` thêm một ca phải đỏ | 01 |
+| Quyền chạy | `TestKeep_Synctest`; `TestRunner_KilledMidRun_INV14`; `TestRunner_CrashBackoff`; `TestHeld_StaleEpochWritesNothing_INV14`; bài cũ của `detect` vẫn xanh | 02 |
+| Kho chết thấy được | `TestJobs_ClickHouseDependency_TD32` | 02 |
+| Đếm | `TestCount_OverlapDoesNotHideLoss`: 5 dòng có lý do, một dòng trong đó lại có trong kho, thêm một dòng thiếu thật; `TestReconcile_BlindCounter` | 03 |
+| Đọc bù | `TestReconcile_DropPart_INV12` (F-13), trước và sau mốc; `TestReconcile_KillEveryStep_INV12`; `TestReconcile_DLQIsReason`, lượt sau không hỏi lại; `TestReconcile_ExpiredIsNotMissing`; `TestReconcile_LateNormalizedAlreadyExpired`; `TestReconcile_KafkaAlreadyDeleted_INV06`; `TestReconcile_StaleOwner_INV14`; `TestReconcile_RefillTriggersRule_INV07` | 04 |
+| Đọc một dải | `TestReadRange_TrimmedHead`, `TestReadRange_StopsAtEnd`, `TestReadRange_DoesNotMoveGroup` | 04 |
+| Topic | `TestTopics_NoTimeRetention_INV01`: topic cũ 7 ngày bị `migrate up` đổi, và bị Guard từ chối nếu chưa đổi | 05 |
+| Mức đầy | `TestFill_NewRecordsTenTimesBigger_INV01`; `TestFill_SegmentDeletedBetweenSamples`; `TestFill_FloodOnSmallInstall_INV01`; `TestFill_BlindEstimateStops_INV01`; `TestFill_BlindShortOutage`; `TestFill_ForecastText` | 06 |
+| Dừng ghi | `TestQueue_StopsBothWriters_INV01`; `TestQueue_ResumeBelow80`; `TestQueue_StopsOnLowDisk_INV10`; `TestQueue_WaitingDoesNotBlockRebalance` | 07 |
+| Kiểu một máy | `scripts/single-check.sh`: dựng, gửi, tìm thấy, dừng, bật lại; `docker compose config` trong `make check` | 08 |
+| Cắt điện | `TestPowerCut_SingleNode_INV01`, `TestPowerCut_ControlLoses` | 10 |
+| S3 | `TestCheck_RefusesUnlockedBucket_T34`; `TestS3_OriginalSurvives_T34` trên SeaweedFS | 11 |
+| Xuất | `TestArchive_KillEveryStep_INV12`; `TestArchive_QueryKilledMidway`; `TestArchive_ShortRangeNotExported`; `TestArchive_PostgresRestoredToYesterday`; `TestArchive_TopicRecreatedSameDay`; `TestArchive_CiphertextOnly_T34` | 12 |
+| Soát | `TestArchive_FlipOneByte_T34`; `TestArchive_HiddenFileOpensIssue_T34`; `TestArchive_OriginalSurvives_T34` trên Backblaze | 13 |
+| Hạn giữ | `TestRetention_ShortenNeedsConfirm_Nano6`; `TestRetention_DailyDrift_Nano6` | 14 |
+| Sao lưu | `TestBackup_PointInTime`; `TestBackup_StoreDown` | 15 |
+| Phiếu | `TestKit_WrongKeyFails`, `TestKit_NeverLogged_T11`; `TestBackup_KitIsEnough` | 16 |
+| Khôi phục thử | `TestRestoreVerify_OK_F18`, `_MissingFile_`, `_FlippedByte_`, `_GapInRange_`; `TestRestoreVerify_NeverTouchesLive`; `TestRestoreVerify_DoesNotPushWAL` | 17 |
+
+Bài cần Docker riêng (15 tới 17) mang tag `recovery` và chạy bằng `make recovery-test`, có job CI riêng như `make e2e`.
+
+## 10. Phương án đã loại
+
+| Phương án | Vì sao loại |
+|---|---|
+| Đối soát đếm bằng số dòng | Gửi lại sau khi chết tạo dòng trùng: thừa một, thiếu một thì tổng vẫn đúng |
+| Chỉ ghi số lượng phần có lý do | Không biết dòng nào thì không trừ đúng được, và bản kê không ghi được |
+| `siemctl reconcile run` tự làm việc | Thêm một chỗ cầm mật khẩu Kafka và mật khẩu ghi kho |
+| Mỗi partition một quyền chạy | Mười hai dòng, mười hai lần gia hạn, để tiết kiệm vài giây |
+| `detect` dùng luôn `job_state` | Luật nhiều và có mốc riêng; gộp lại thì một bảng mang hai nghĩa |
+| Tính mức đầy bằng số bản ghi | Bản ghi to nhỏ chênh nhau trăm lần; Kafka xoá theo byte |
+| Hỏi Kafka ở mỗi yêu cầu HTTP | Thêm một lượt mạng cho mỗi lô, và Kafka chậm thì cửa nhận chậm theo |
+| `kill -9` tiến trình thay cho cắt điện | Hệ điều hành vẫn ghi nốt bộ nhớ đệm; bài luôn xanh |
+| Go tự viết Parquet | ClickHouse làm được trong một câu; thêm một bộ mã hoá phải tự chứng minh |
+| ClickHouse ghi thẳng S3 | ADR-0044 |
+| `aws-sdk-go-v2` | Kéo hơn chục mô-đun; bản mới tự thêm kiểu mã kiểm mà không phải nhà nào cũng nhận. `minio-go` đủ phần chung đang cần |
+| Ghi tệp chưa mã hoá ra đĩa rồi mới mã hoá | Tiến trình chết là để lại log gốc trong thư mục tạm |
+| Khôi phục thử trong `jobs` | Phải đưa quyền điều khiển Docker, tức quyền root, cho tiến trình nhận dữ liệu từ ngoài |
+| Bản khôi phục chạy cạnh bản thật trong cùng PostgreSQL | Một câu nhầm database là ghi vào dữ liệu thật |
+
+## 11. Nợ và việc còn mở
+
+- **Backblaze chưa thử.** ddevtk cần một tài khoản, bật xác thực hai bước. Trên bucket thật phải trả lời: khoá không có `deleteFiles` làm được gì; khoá đó có đọc được cấu hình khoá chống xoá không (`Check` cần); pgBackRest ghi được không. Bản gốc không tải lại được sau bất kỳ lệnh nào thì đổi nhà, đúng ADR-0044. Chỉ ticket 13, 15, 16 và 18 cần tài khoản này, và chỉ ở phần chạy thật.
+- **TD-36, sinh ở ticket 12:** kho tự xoá phần chưa xuất khi hết hạn. Trả ở 4.5.
+- **TD-37, sinh ở ticket 06:** mức đầy chỉ cộng byte của chính tiến trình này. Trả ở 3C, khi có nhiều bản cùng ghi.
+- `siem_queue_*` chưa ai canh, sự cố chưa gửi cho ai: nửa sau.
+- Bản cài hằng ngày cần ddevtk gõ `sudo` một lần để cài unit.
+- Đo khi có số thật: đọc bù cả một ngày; thời gian và phần mất của một lần khôi phục thử; máy ảo khi đủ bốn container.
+
+## 12. Cần ddevtk xem
+
+Các chỗ dưới đây người viết tự chọn, hoặc khác điều đã duyệt trước đó.
+
+| # | Chỗ | Được | Cái mất |
+|---|---|---|---|
+| A | `reconcile_excused` ghi từng dải "thiếu có lý do" | Không hỏi lại một dòng hỏng 1.700 lần trong 6 ngày; bản kê nói được vì sao thiếu | Kẻ chiếm được `jobs` ghi lý do giả để giấu chỗ mất (T-46). Chỉ thấy qua số đếm ở `reconcile status` |
+| B | `jobs` cầm thêm mật khẩu ghi kho và khoá S3; topic sai cấu hình thì `jobs` thoát | Không thêm target mới | Chiếm được `jobs` là ghi được sự kiện giả vào kho. Bản lưu vẫn không đọc và không xoá được |
+| C | Hàng đợi đầy **không** làm `/readyz` đỏ | Người gửi nhận 503 kèm giờ thử lại, không phải lỗi kết nối | Ai chỉ nhìn `/readyz` thì không biết đang ngừng nhận |
+| D | Kiểu một máy fsync cả topic nội bộ | Cắt điện thì mốc đọc còn nguyên | Mỗi lần chốt offset là một lần ghi đĩa |
+| E | Đĩa dưới 5 GB chỉ dừng `ingest` | Phần đã nhận vẫn vào kho | Phần đang chờ trong Kafka vẫn làm đĩa đầy thêm một ít |
+| F | Phiếu có cả khoá tải về | Một tờ là đủ để dựng lại | **Ai nhặt được phiếu thì đọc được mọi log, từ bất cứ đâu.** Không có khoá đó thì họ còn phải vào tài khoản Backblaze |
+| G | Chết giữa lúc gửi thì để lại một phiên bản mồ côi | Không bao giờ ghi đè lên tệp đã trọn | Mỗi lần khoảng 50 MB, nằm đủ 12 tháng vì đã bị khoá |
+| H | `restore verify` và `backup` chạy bằng root trên máy chủ | `jobs` không phải cầm quyền Docker | Thêm hai timer systemd ngoài Compose |
+| I | Bài cắt điện không chạy trong CI | Mỗi lượt đủ 20 vòng mất hơn 20 phút, và cần KVM | Hỏng fsync thì chỉ thấy khi có người gõ `make powercut`; bắt buộc chạy trước mỗi tag |
+| J | Thêm ba thư viện: `age`, `minio-go`, `x/term` | Không tự viết mật mã | Thêm nguồn phụ thuộc phải canh lỗ hổng, nhất là `minio-go` |

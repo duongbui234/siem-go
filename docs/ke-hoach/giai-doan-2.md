@@ -1,6 +1,6 @@
 # Giai đoạn 2: Khôi phục, đo, biết mình mù
 
-**Trạng thái:** Grill xong hai vòng ngày 25/12/2026 (ddevtk); chờ duyệt [ADR-0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) rồi viết LLD nửa đầu. Cùng ngày đã soát lại theo mã giai đoạn 1 và [đo trước](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md). Chưa có mã.
+**Trạng thái:** Grill xong hai vòng ngày 25/12/2026 (ddevtk); [ADR-0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) duyệt cùng ngày. [LLD 05](../thiet-ke/05-doi-soat-va-ban-luu.md) cho nửa đầu và [18 ticket](../../.scratch/giai-doan-2/spec.md) đã viết, chờ ddevtk duyệt. Chưa có mã.
 
 **Cần xong trước:** giai đoạn 0 và 1, một chỗ lưu ngoài máy (câu G2-1). **ADR:** [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md), [0043](../adr/0043-doi-soat-dem-lai-phan-da-kiem.md), [0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md). **Tag khi xong:** `v0.2.0`.
 
@@ -441,6 +441,8 @@ may-in    2 giờ      19 giờ               8 phút    3/12 (25%, không đọ
 Kết quả ghi vào spec, kể cả lần thất bại.
 
 ## 8. Rủi ro, và việc phải thử trước khi viết LLD
+
+**Đã thử ngày 25/12/2026, trừ số 7:** không kết quả nào rơi vào cột cuối. Số 2: không có `flush.messages=1` thì mất sạch. Số 3: không mất, nhưng chỉ thử với khối mới ghi, chưa thử khối cũ hơn một giờ. Số 7 chờ tài khoản Backblaze của ddevtk (ticket 13). Số liệu ở [báo cáo](../nghien-cuu/2026-12-25-do-khi-viet-lld-05.md).
 
 | # | Câu hỏi | Cách thử | Kết quả nào thì đổi thiết kế |
 |---|---|---|---|

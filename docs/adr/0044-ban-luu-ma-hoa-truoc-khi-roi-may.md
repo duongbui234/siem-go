@@ -1,8 +1,8 @@
 # ADR-0044. Bản lưu được mã hoá trước khi rời máy; chống xoá bằng phiên bản và khoá governance, không bằng việc cấm lệnh xoá
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 25/12/2026)
 - **Ngày:** 25/12/2026
-- **Người quyết định:** ddevtk (chốt hướng ở G2-12, G2-17, G2-19; chưa duyệt văn bản này)
+- **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0026; đổi bước 2 của mục "Xuất Parquet", cách tìm trong tầng "Lưu", và câu "`jobs` chỉ có quyền thêm". Phần còn lại giữ nguyên
 
 ## Bối cảnh và vấn đề
