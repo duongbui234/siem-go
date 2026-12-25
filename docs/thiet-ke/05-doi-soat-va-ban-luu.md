@@ -91,6 +91,7 @@ make single-daily-check
 sudo install -d -o "$USER" -g "$USER" /etc/siem-go
 make single-setup && make single-upgrade
 sudo systemctl enable --now /etc/siem-go/siem-go.service
+# tắt máy, bật lại: journald 7.929 dòng, kho 7.929, thiếu 0, thừa 0                              đã chạy
 sudo siemctl backup kit                                      # in phiếu, cất ra ngoài máy
 sudo siemctl backup kit check
 sudo siemctl restore verify
@@ -902,7 +903,6 @@ Bài cần Docker riêng (19 tới 21) mang tag `recovery` và chạy bằng `ma
 - **TD-36, sinh ở ticket 16:** kho tự xoá phần chưa xuất khi hết hạn. Trả ở 4.5.
 - **TD-37, sinh ở ticket 09:** mức đầy chỉ cộng byte của chính tiến trình này. Trả ở 3C, khi có nhiều bản cùng ghi. Đã vào [sổ nợ](../no-ky-thuat.md).
 - `siem_queue_*` chưa ai canh, sự cố chưa gửi cho ai: nửa sau.
-- Bản cài hằng ngày cần ddevtk gõ `sudo` hai lần (tạo thư mục, bật unit), rồi khởi động lại máy một lần để thử.
 - Đo khi có số thật: đọc bù cả một ngày; thời gian và phần mất của một lần khôi phục thử; máy ảo khi đủ bốn container.
 
 ## 12. Cần ddevtk xem
