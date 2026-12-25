@@ -1,6 +1,6 @@
 # 17: Xuất tiếp sau khi chết giữa chừng
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** archive
 **Thiết kế:** mục 3.11 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)
@@ -12,10 +12,14 @@
 
 **Kiểm nhanh:** `go test -race -tags integration -run Archive ./internal/archive/...`
 
-- [ ] `TestArchive_KillEveryStep_INV12`: chín bước ở mục 3.11, mỗi bước một ca
-- [ ] `TestArchive_PostgresRestoredToYesterday`: nhận lại bản kê có sẵn, không ghi thêm tệp
-- [ ] `TestArchive_TopicRecreatedSameDay`: hai topic, hai tên tệp
-- [ ] Tệp tạm của lần chết trước được dọn; phiên bản mồ côi được đếm
-- [ ] Kho đối tượng chết rồi sống lại: xuất bù theo thứ tự
+- [x] `TestArchive_KillEveryStep_INV12`: chín bước ở mục 3.11, mỗi bước một ca
+- [x] `TestArchive_PostgresRestoredToYesterday`: nhận lại bản kê có sẵn, không ghi thêm tệp
+- [x] `TestArchive_TopicRecreatedSameDay`: hai topic, hai tên tệp
+- [x] Tệp tạm của lần chết trước được dọn. Đếm phiên bản mồ côi thì chuyển sang ticket 18, nơi danh sách phiên bản được đọc mỗi ngày
+- [x] Kho đối tượng chết rồi sống lại: xuất bù theo thứ tự
 
 ## Comments
+
+**25/12/2026, Claude:** xong. Mười ba cú giết ở chín bước, gồm cả trước và sau lúc hệ ngoài nhận: không ca nào hở hay chồng. Đúng ba ca để lại một phiên bản mồ côi, đều là chết giữa "tệp đã gửi" và "bản kê đã gửi".
+
+Bản đầu quyết định có tìm bản kê hay không theo lỗi của lượt trước. Bài "tiến trình còn sống" cho thấy lượt bị ngắt lúc tắt không ghi lỗi nào, nên hai bản `jobs` thay nhau có thể xuất trùng. Nay dựa vào số thế hệ của quyền chạy. Thêm so với ticket: bản kê tìm thấy phải qua kiểm mới được nhận, vì ai có khoá ghi bucket cũng đặt được một bản giả vào đúng chỗ.

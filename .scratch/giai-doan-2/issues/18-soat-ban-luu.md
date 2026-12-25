@@ -14,7 +14,7 @@
 
 - [ ] `TestArchive_FlipOneByte_T34`, `TestArchive_HiddenFileOpensIssue_T34`
 - [ ] `TestArchive_OriginalSurvives_T34`: phá bằng khoá của `jobs`: bản gốc tải về được, băm khớp, và có sự cố
-- [ ] Phiên bản mồ côi không thành sự cố
+- [ ] Phiên bản mồ côi được đếm (chuyển từ ticket 17) và không thành sự cố
 - [ ] `archive verify <tên>` và `-all`; thoát khác 0 khi lệch; không cần khoá đọc
 
 ## Comments

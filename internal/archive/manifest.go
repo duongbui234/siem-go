@@ -96,13 +96,29 @@ func excuses(by map[reconcile.Reason]offsets.Set) []Excuse {
 type File struct {
 	Key string
 	Manifest
+	fresh bool // lượt này vừa xuất nó, chứ không phải nhận lại tệp có sẵn
 }
 
 // fileKey đặt tên tệp. day là ngày UTC dòng đầu tiên được nhận. Tám ký tự đầu của mã topic nằm trong tên vì topic bị xoá rồi
 // tạo lại trong cùng ngày thì offset đếm lại từ 0.
 func fileKey(day time.Time, topicID uuid.UUID, partition int32, r offsets.Range) string {
-	return fmt.Sprintf("%sdt=%s/p=%d/%s-%d-%d%s", Prefix, day.UTC().Format(time.DateOnly), partition, topicID.String()[:8], r.From, r.To, fileSuffix)
+	return fmt.Sprint(filePrefix(day, topicID, partition, r.From), r.To, fileSuffix)
+}
+
+// filePrefix là phần tên chung của mọi tệp có dải bắt đầu ở from, trong ngày day.
+func filePrefix(day time.Time, topicID uuid.UUID, partition int32, from int64) string {
+	return fmt.Sprintf("%sdt=%s/p=%d/%s-%d-", Prefix, day.UTC().Format(time.DateOnly), partition, topicID.String()[:8], from)
 }
 
 // manifestKey đổi tên tệp thành tên bản kê của nó.
 func manifestKey(key string) string { return strings.TrimSuffix(key, fileSuffix) + manifestSuffix }
+
+// fileOf là chiều ngược của manifestKey.
+func fileOf(name string) string { return strings.TrimSuffix(name, manifestSuffix) + fileSuffix }
+
+// dayOf đọc ngày trong một tên tệp hay bản kê; zero khi tên không đúng dạng.
+func dayOf(name string) time.Time {
+	day, _, _ := strings.Cut(strings.TrimPrefix(name, Prefix+"dt="), "/")
+	t, _ := time.Parse(time.DateOnly, day)
+	return t
+}

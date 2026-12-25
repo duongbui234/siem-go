@@ -41,7 +41,9 @@ func (e *shortError) Error() string {
 //
 // Thứ tự là phần quan trọng nhất: tệp, tải về băm lại, bản kê, rồi mới tới PostgreSQL. Chết ở đâu thì thứ đứng sau cũng
 // chưa có, nên không bao giờ có một bản kê trỏ vào tệp dở.
-func (a *Archiver) export(ctx context.Context, h *lease.Held, topicID uuid.UUID, partition int32, r offsets.Range) (File, error) {
+//
+// s khác nil thì trước hết tìm trên kho đối tượng xem dải này đã được xuất chưa; thấy thì chỉ ghi nhận nó.
+func (a *Archiver) export(ctx context.Context, h *lease.Held, s *shelf, topicID uuid.UUID, partition int32, r offsets.Range) (File, error) {
 	excused, r, err := reconcile.ReadExcused(ctx, a.cfg.DB, topicID, partition, r, maxExcused)
 	if err != nil {
 		return File{}, err
@@ -49,6 +51,17 @@ func (a *Archiver) export(ctx context.Context, h *lease.Held, topicID uuid.UUID,
 	sum, err := a.cfg.Replica.Summarize(ctx, topicID, partition, r)
 	if err != nil {
 		return File{}, fmt.Errorf("archive partition %d %s: %w", partition, r, err)
+	}
+	day := sum.MinReceived
+	if sum.Offsets == 0 {
+		day = time.Now() // cả dải là phần có lý do: không có giờ nhận nào để theo
+	}
+	if s != nil {
+		// Trước khi xét đủ hay chưa: tệp có sẵn đã được xét lúc nó được xuất, và dải của nó có thể dài hơn phần PostgreSQL
+		// còn nhớ là đã đối soát.
+		if f, ok, err := a.adopt(ctx, h, s, topicID, partition, r.From, day); err != nil || ok {
+			return f, err
+		}
 	}
 	if err := a.complete(ctx, topicID, partition, r, excused); err != nil {
 		return File{}, err
@@ -58,10 +71,6 @@ func (a *Archiver) export(ctx context.Context, h *lease.Held, topicID uuid.UUID,
 		Version: manifestVersion, Install: a.cfg.Install, TopicID: topicID, Partition: partition, Range: r,
 		Rows: sum.Offsets, EventIDs: sum.EventIDs, Excused: excuses(excused), Schema: Schema,
 		MinTime: sum.MinTime, MaxTime: sum.MaxTime, MaxIngestTime: sum.MaxIngest,
-	}
-	day := sum.MinReceived
-	if sum.Offsets == 0 {
-		day = time.Now() // cả dải là phần có lý do: không có giờ nhận nào để theo
 	}
 	key := fileKey(day, topicID, partition, r)
 
@@ -79,7 +88,7 @@ func (a *Archiver) export(ctx context.Context, h *lease.Held, topicID uuid.UUID,
 	if err := a.upload(ctx, key, tmp, &m); err != nil {
 		return File{}, err
 	}
-	f := File{Key: key, Manifest: m}
+	f := File{Key: key, Manifest: m, fresh: true}
 	if err := h.Tx(ctx, func(tx pgx.Tx) error { return insertFile(ctx, tx, f) }); err != nil {
 		return File{}, err
 	}

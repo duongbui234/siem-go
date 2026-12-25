@@ -120,6 +120,10 @@ type Held struct {
 	epoch int64
 }
 
+// Epoch là số thứ tự của lần chạy này: mỗi lần nhận quyền, ở bất cứ bản jobs nào, tăng đúng một. Lần chạy trước của chính
+// mình tốt và mang số liền trước thì không ai khác, và không lần lỗi nào, chen vào giữa.
+func (h *Held) Epoch() int64 { return h.epoch }
+
 // Tx chạy f trong một giao dịch mà câu đầu tiên khoá dòng việc và so thế hệ (INV-14). Mọi lần ghi trạng
 // thái của việc phải đi qua đây: bản khác đã nhận quyền thì trả ErrLost và không ghi gì; đã qua câu đó
 // thì không bản nào nhận được quyền trước khi giao dịch này xong. f trả lỗi thì huỷ hết.

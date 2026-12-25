@@ -47,18 +47,34 @@ const canary = "MOI-khong-duoc-ra-khoi-may"
 // received là giờ nhận của mọi dòng trong bài: gần nửa đêm UTC, để tên tệp sai múi giờ thì lộ ra.
 const received = "2026-12-23 23:59:30"
 
-// replica là kho thật, với một chỗ để chen vào lúc xuất.
+// replica là kho thật, với những chỗ để chen vào.
 type replica struct {
 	*storage.Events
 	parquet *storage.Exporter
+	before  func(op string) error // gọi trước Summarize và CountOffsets; lỗi thì lời gọi thật không xảy ra
 	// around, nếu có, thay cho lời gọi WriteParquet; next là lời gọi thật.
 	around func(ctx context.Context, w io.Writer, next func(context.Context, io.Writer) (int64, error)) (int64, error)
 }
 
 // Summarize cài archive.Replica.
 func (r *replica) Summarize(ctx context.Context, id [16]byte, p int32, rng offsets.Range) (archive.Summary, error) {
+	if r.before != nil {
+		if err := r.before("summarize"); err != nil {
+			return archive.Summary{}, err
+		}
+	}
 	s, err := r.Events.Summarize(ctx, id, p, rng)
 	return archive.Summary(s), err
+}
+
+// CountOffsets cài archive.Replica.
+func (r *replica) CountOffsets(ctx context.Context, id [16]byte, sets map[int32]offsets.Set) (map[int32]int64, error) {
+	if r.before != nil {
+		if err := r.before("count"); err != nil {
+			return nil, err
+		}
+	}
+	return r.Events.CountOffsets(ctx, id, sets)
 }
 
 // WriteParquet cài archive.Replica.
@@ -93,6 +109,16 @@ func (s *store) Put(ctx context.Context, key string, f io.ReadSeeker, size int64
 	return v, err
 }
 
+// Check cài archive.Store.
+func (s *store) Check(ctx context.Context) error {
+	if s.before != nil {
+		if err := s.before("check", ""); err != nil {
+			return err
+		}
+	}
+	return s.Client.Check(ctx)
+}
+
 // Get cài archive.Store.
 func (s *store) Get(ctx context.Context, key, version string) (io.ReadCloser, error) {
 	if s.before != nil {
@@ -113,6 +139,7 @@ type bench struct {
 	state      string // state_dir
 	key        *age.HybridIdentity
 	admin, app *pgxpool.Pool
+	runnerDB   lease.DB     // DB của vòng việc nền, tức của Held.Tx; nil là app
 	log        bytes.Buffer // chỉ đọc khi không lượt nào đang chạy
 	reg        *prometheus.Registry
 }
@@ -180,6 +207,20 @@ func (b *bench) restart(t *testing.T) {
 	}
 }
 
+// testInstall là mã bản cài của bài, dạng chữ.
+var testInstall = testkit.InstallID.String()
+
+// replaceBucket đổi sang một bucket trống khác, như khi bài muốn tự dựng nội dung của nó.
+func (b *bench) replaceBucket(t *testing.T) {
+	t.Helper()
+	b.bucket = s3test.Bucket(t, s3test.Protected)
+	client, err := s3x.New(b.bucket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.store.Client = client
+}
+
 // fill ghi vào kho một dòng cho mỗi offset của set, dòng nào cũng mang chuỗi mồi. Offset chia hết cho 10 có hai dòng, như
 // sau một lần gửi lại.
 func (b *bench) fill(t *testing.T, topic uuid.UUID, partition int32, set offsets.Set) {
@@ -231,8 +272,12 @@ func (b *bench) pass(t *testing.T) (lease.Outcome, error) {
 		done <- ended{out, err}
 		return out, err
 	}
+	var db lease.DB = b.app
+	if b.runnerDB != nil {
+		db = b.runnerDB
+	}
 	r, err := lease.NewRunner(lease.RunnerConfig{
-		DB: b.app, Owner: "test", Reclaim: true, Jobs: []lease.Job{job}, Log: slog.New(slog.DiscardHandler),
+		DB: db, Owner: "test", Reclaim: true, Jobs: []lease.Job{job}, Log: slog.New(slog.DiscardHandler),
 	}, prometheus.NewRegistry())
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
@@ -482,7 +527,7 @@ func TestArchive_QueryKilledMidway(t *testing.T) {
 			return func(ctx context.Context, w io.Writer, next func(context.Context, io.Writer) (int64, error)) (int64, error) {
 				ctx, cancel := context.WithCancel(ctx)
 				defer cancel()
-				return next(ctx, &tripwire{w: w, left: 100_000, trip: cancel})
+				return next(ctx, &tripwire{w: w, left: 100_000, trip: func() error { cancel(); return nil }})
 			}
 		}},
 	} {
@@ -509,17 +554,19 @@ func TestArchive_QueryKilledMidway(t *testing.T) {
 	}
 }
 
-// tripwire chuyển byte sang w và gọi trip khi đã qua left byte.
+// tripwire chuyển byte sang w, và gọi trip khi đã qua left byte; trip trả lỗi thì Write trả lỗi đó.
 type tripwire struct {
 	w    io.Writer
 	left int
-	trip func()
+	trip func() error
 }
 
 // Write cài io.Writer.
 func (t *tripwire) Write(p []byte) (int, error) {
 	if t.left -= len(p); t.left <= 0 {
-		t.trip()
+		if err := t.trip(); err != nil {
+			return 0, err
+		}
 	}
 	return t.w.Write(p)
 }

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log/slog"
 	"math"
 	"os"
@@ -48,6 +49,10 @@ const (
 	shownHeld = 20
 )
 
+// noEpoch là "chưa lượt nào". Không dùng 0 được: lần chạy đầu tiên của một PostgreSQL mới mang số 1, và 1 đứng liền sau 0, nên
+// một bản cài dựng lại sẽ tưởng kho đối tượng trống.
+const noEpoch = -1
+
 // Replica là những gì việc xuất hỏi kho sự kiện. storage.Events và storage.Exporter hiện thực nó, qua một lớp nối ở app.
 type Replica interface {
 	// Summarize tóm tắt những gì kho có trong dải r.
@@ -72,6 +77,7 @@ type Store interface {
 	Check(ctx context.Context) error
 	Put(ctx context.Context, key string, f io.ReadSeeker, size int64) (version string, err error)
 	Get(ctx context.Context, key, version string) (io.ReadCloser, error)
+	Versions(ctx context.Context, prefix string) iter.Seq2[s3x.Version, error]
 }
 
 // Config là những gì một Archiver cần; mọi trường bắt buộc.
@@ -93,6 +99,10 @@ type Archiver struct {
 	maxRows    int64
 	rows       prometheus.Counter
 	lag        prometheus.Gauge
+
+	// epoch là số của lượt tốt gần nhất do chính tiến trình này chạy; noEpoch khi chưa có. Chỉ run chạm nó, và mỗi lúc chỉ
+	// một lượt chạy.
+	epoch int64
 }
 
 // New kiểm khoá công khai, đăng ký số đo và trả Archiver; chưa hỏi hệ nào và chưa tạo tệp nào. Lỗi là lỗi cấu hình, và
@@ -108,7 +118,7 @@ func New(cfg Config, reg prometheus.Registerer) (*Archiver, error) {
 		return nil, errors.New("archive.recipient: not a valid age public key")
 	}
 	a := &Archiver{
-		cfg: cfg, dir: filepath.Join(cfg.StateDir, "archive"), recipients: recipients, maxRows: maxRows,
+		cfg: cfg, dir: filepath.Join(cfg.StateDir, "archive"), recipients: recipients, maxRows: maxRows, epoch: noEpoch,
 		rows: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "siem_archive_exported_rows_total",
 			Help: "Events this process wrote to the archive, each counted once its file was read back and recorded.",
@@ -142,10 +152,11 @@ func (a *Archiver) observe(s lease.Status) {
 type Report struct {
 	// ExportedTo: mọi sự kiện event-sink đã ghi vào kho trước giờ này đều có trong bản lưu. Zero là chưa biết.
 	ExportedTo time.Time     `json:"exported_to"`
-	Files      int           `json:"files"` // của lượt này, cùng hai trường dưới
+	Files      int           `json:"files"` // lượt này đã xuất, cùng hai trường dưới
 	Rows       int64         `json:"rows"`
 	Bytes      int64         `json:"bytes"`
-	Held       []Held        `json:"held,omitempty"` // tối đa shownHeld dải đầu
+	Adopted    int           `json:"adopted,omitempty"` // số tệp có sẵn trên kho được ghi nhận lại
+	Held       []Held        `json:"held,omitempty"`    // tối đa shownHeld dải đầu
 	Took       time.Duration `json:"took_ns"`
 }
 
@@ -197,9 +208,16 @@ func (a *Archiver) run(ctx context.Context, h *lease.Held) (lease.Outcome, error
 	if err != nil {
 		return lease.Outcome{}, err
 	}
+	// Lượt liền trước là lượt tốt của chính tiến trình này thì mọi tệp trên kho đối tượng đều đã được ghi nhận, khỏi phải liệt
+	// kê. Còn lại đều có thể sót: tiến trình vừa khởi động, lượt trước lỗi, sập hay bị ngắt, một bản jobs khác vừa chạy, hay
+	// PostgreSQL vừa quay về quá khứ (số thế hệ cũng quay về). Không dựa vào LastError được: lượt bị ngắt vì tắt không ghi lỗi.
+	var s *shelf
+	if h.Epoch() != a.epoch+1 {
+		s = newShelf(a.cfg.Store)
+	}
 	rep := Report{ExportedTo: reached(parts)}
 	for _, p := range parts {
-		held, err := a.partition(ctx, h, p, &rep)
+		held, err := a.partition(ctx, h, s, p, &rep)
 		if err != nil {
 			return lease.Outcome{}, err
 		}
@@ -210,6 +228,7 @@ func (a *Archiver) run(ctx context.Context, h *lease.Held) (lease.Outcome, error
 			}
 		}
 	}
+	a.epoch = h.Epoch()
 	rep.Took = time.Since(started)
 	return lease.Outcome{Report: rep, Problems: Problems(rep, time.Now())}, nil
 }
@@ -221,12 +240,12 @@ func (a *Archiver) check(ctx context.Context) error {
 	return a.cfg.Store.Check(ctx)
 }
 
-// partition xuất phần còn lại của p, từng tệp, và cộng vào rep. Trả dải đầu tiên không xuất được vì thiếu sự kiện; nil khi
-// đã đuổi kịp.
-func (a *Archiver) partition(ctx context.Context, h *lease.Held, p reconcile.Verified, rep *Report) (*Held, error) {
+// partition xuất phần còn lại của p, từng tệp, và cộng vào rep. Trả dải đầu tiên không xuất được vì thiếu sự kiện, nil khi
+// đã đuổi kịp. s như ở export.
+func (a *Archiver) partition(ctx context.Context, h *lease.Held, s *shelf, p reconcile.Verified, rep *Report) (*Held, error) {
 	for p.From < p.To {
 		r := offsets.Range{From: p.From, To: min(p.To, p.From+a.maxRows)}
-		f, err := a.export(ctx, h, p.TopicID, p.Partition, r)
+		f, err := a.export(ctx, h, s, p.TopicID, p.Partition, r)
 		if short, ok := errors.AsType[*shortError](err); ok {
 			a.cfg.Log.WarnContext(ctx, "not archiving a range while the store lacks part of it",
 				logging.KeyPartition, p.Partition, logging.KeyFirstOffset, short.r.From, logging.KeyLastOffset, short.r.To-1, logging.KeyCount, short.missing)
@@ -235,11 +254,15 @@ func (a *Archiver) partition(ctx context.Context, h *lease.Held, p reconcile.Ver
 		if err != nil {
 			return nil, err
 		}
+		p.From = f.To
+		if !f.fresh {
+			rep.Adopted++
+			continue
+		}
 		a.rows.Add(float64(f.Rows))
 		rep.Files++
 		rep.Rows += f.Rows
 		rep.Bytes += f.Bytes
-		p.From = f.To
 	}
 	return nil, nil
 }
