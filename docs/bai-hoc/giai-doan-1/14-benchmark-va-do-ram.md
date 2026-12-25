@@ -82,9 +82,18 @@ stdin, _ := cmd.StdinPipe()
 
 `os.Args[0]` là binary test đang chạy; nó đã chứa toàn bộ siem-go. `TestAppHelper` tự bỏ qua nếu không có biến môi trường. Đóng `stdin` là lệnh tắt, nên bài cha có chết thì con cũng nhận EOF và thoát.
 
-### Thời gian thật với `t.Parallel`
+### Thời gian thật, và khi nào đừng gọi `t.Parallel`
 
-Các test khác dùng `synctest` để đồng hồ giả. Hai bài này phải dùng đồng hồ thật, vì có Kafka, PostgreSQL và nhiều tiến trình ở ngoài. Giá là 70 giây, trả bằng cách `t.Parallel()`: nó chạy cùng lúc với bài nghẽn 60 giây đã có.
+Các test khác dùng `synctest` để đồng hồ giả. Bài Kafka đứng và bài thu hồi phải dùng đồng hồ thật, vì có Kafka, PostgreSQL và nhiều tiến trình ở ngoài. Bài thu hồi gọi `t.Parallel()` để chạy cùng các bài khác trong gói. Bài Kafka đứng thì cố ý không gọi:
+
+```go
+func TestIngest_KafkaStalled60s_INV10(t *testing.T) {
+	in := newInstall(t) // không có t.Parallel() ở trên
+```
+
+Go chạy lần lượt các bài trong một gói. Bài nào gọi `t.Parallel` thì dừng ngay ở dòng đó, chờ mọi bài tuần tự xong rồi mới chạy tiếp, nhiều bài cùng lúc. Nên khi bài Kafka đứng đang chạy, trong gói không bài nào khác chạy. Trong Jest, tương tự là `test` thường so với `test.concurrent`.
+
+Lý do: mốc 11 giây của bài chỉ dư 1 giây cho phần đọc thân và dựng bản ghi, và phần đó chậm đi khi bài khác tranh CPU. Lúc đầu bài này cũng chạy song song và xanh. Sau khi gói có thêm các bài giết tiến trình, mỗi bài năm tiến trình bản `-race`, một lượt trên CI ra 11,109 giây. Gói khác vẫn chạy cùng lúc, nên đây bớt tranh chấp chứ không hết. Giá là cả gói lâu thêm chừng 70 giây.
 
 ## 4. Vì sao không làm cách khác
 

@@ -54,8 +54,12 @@ type answered struct {
 //
 // ingest là tiến trình con, để số đo bộ nhớ là của riêng nó; normalizer và event-sink chạy trong
 // tiến trình test và không bị nghẽn.
+//
+// Bài cố ý KHÔNG gọi t.Parallel: mốc 11 giây chỉ để dư 1 giây cho phần đọc thân và dựng bản ghi, mà
+// phần đó chậm đi khi bài khác trong gói tranh CPU. Chạy chung với các bài giết tiến trình (mỗi bài
+// năm tiến trình -race) đã ra 11,109 giây trên CI. Go chạy xong mọi bài tuần tự rồi mới thả các bài
+// song song, nên lúc này trong gói chỉ có nó; gói khác vẫn chạy cùng lúc.
 func TestIngest_KafkaStalled60s_INV10(t *testing.T) {
-	t.Parallel()
 	in := newInstall(t)
 	tokens := make([]string, stallSources)
 	for i := range tokens {
