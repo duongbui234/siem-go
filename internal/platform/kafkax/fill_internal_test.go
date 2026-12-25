@@ -1114,6 +1114,36 @@ func TestNewFill_SharedRegistry(t *testing.T) {
 	}
 }
 
+// TestQueue_CountHeld_INV01: phần người ghi đã hứa nhận được tính ngay, chia đều cho các partition, và thay
+// hẳn phần của bộ đệm producer chứ không cộng chồng. Kafka xác nhận xong thì nó rời đi.
+func TestQueue_CountHeld_INV01(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, 4, 100*mb)
+	r.measure()
+	select {
+	case <-r.f.Measured():
+	default:
+		t.Fatal("đã đo xong một lần mà Measured chưa đóng")
+	}
+	r.f.pending = func() int64 { return 40 * mb } // bộ đệm producer, do Hook gắn
+	held := int64(40 * mb)
+	r.f.CountHeld(func() int64 { return held })
+	if got := r.ratio(); got != 0.10 {
+		t.Errorf("giữ 40 MB trên 4 partition 100 MB: mức đầy = %v, muốn 0,10", got)
+	}
+	if ok, _ := r.f.Open(); !ok {
+		t.Error("mới 10% mà đã đóng")
+	}
+	held = 364 * mb
+	if ok, why := r.f.Open(); ok || !strings.Contains(why, "91%") {
+		t.Errorf("đã hứa nhận 91%% mà Open = %v, %q", ok, why)
+	}
+	held = 0
+	if ok, why := r.f.Open(); !ok {
+		t.Errorf("chỗ đã trả hết mà vẫn đóng: %s", why)
+	}
+}
+
 // openFill trả một Fill đang mở với 12 partition như topic thật, cho benchmark và bài đếm cấp phát.
 func openFill(tb testing.TB) *Fill {
 	tb.Helper()

@@ -38,7 +38,8 @@ const doorSyslog = "syslog"
 // Tra ở mỗi bản ghi nên thu hồi có hiệu lực cả trên kết nối đang mở (INV-09).
 // Đọc khung kế tiếp chỉ sau khi khung trước đã vào hàng đợi: hàng đợi của nguồn (hay của cả tiến
 // trình) đầy thì vòng này dừng ở PublishWait, socket không được đọc, nguồn tự chậm lại.
-// Topic chưa được kiểm thì kết nối được nhận và xác thực, nhưng chưa byte log nào được đọc.
+// Topic chưa được kiểm, hay hàng đợi ingest.raw gần đầy, thì kết nối được nhận và xác thực, nhưng chưa
+// byte log nào được đọc; kết nối đang mở thì đứng yên chứ không bị đóng.
 // Chặn tới khi kết nối đóng hoặc ctx bị huỷ; mỗi kết nối chạy trong goroutine riêng. fail dừng cả
 // cổng (onPublished dùng).
 func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCauseFunc) {
@@ -103,6 +104,12 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 	truncated := g.m.truncated.WithLabelValues(sourceID, doorSyslog)
 	r := framing.NewReader(tc, framing.MaxRecordBytes)
 	for index := uint64(0); ; index++ {
+		// Hàng đợi gần đầy thì thôi đọc socket: bộ đệm TCP đầy lên và người gửi tự chậm lại (LLD 05 mục 3.7).
+		// Kết nối đang nằm chờ ở Next từ trước thì vẫn nhận nốt một khung: giữ nó lại thì lúc tắt sẽ mất, còn
+		// một khung mỗi kết nối thì phần dự trữ của Fill chứa được.
+		if g.fill.Wait(ctx) != nil {
+			return // đang tắt: khung kế tiếp chưa được đọc nên không bỏ gì
+		}
 		f, err := r.Next()
 		if err != nil {
 			g.endOfStream(ctx, log, err)

@@ -56,6 +56,16 @@ func newAllTargets(t *testing.T, extra ...string) allTargets {
 	return a
 }
 
+// database trả tên database ClickHouse riêng của bài.
+func (a allTargets) database() string {
+	for _, kv := range a.env {
+		if name, ok := strings.CutPrefix(kv, "SIEM_CLICKHOUSE_DATABASE="); ok {
+			return name
+		}
+	}
+	return ""
+}
+
 // run chạy app.Run với -target=all trong một goroutine. Trả cổng quản trị, log, và stop: tắt tiến
 // trình rồi trả lỗi của Run. Bài hỏng giữa chừng thì Cleanup tắt.
 func (a allTargets) run(t *testing.T, opts ...app.Option) (adm *admin, logs *logBuffer, stop func() error) {
@@ -190,10 +200,10 @@ func TestHealthz_NeverAsksDependencies(t *testing.T) {
 	adm, _, _ := a.run(t, app.WithKafkaDial(kafka.Dial))
 	// Chạy trước khi tắt tiến trình (Cleanup gọi ngược): cắt để lời gọi đang treo trả về ngay.
 	t.Cleanup(func() { kafka.Cut(); clickhouse.Cut(); postgres.Cut() })
-	// Mọi target đã chạy khi thứ duy nhất còn chờ là bản chụp nguồn.
-	waitUntil(t, `/readyz chỉ còn chờ "snapshot" khi mọi hệ treo`, func() bool {
+	// Mọi target đã chạy khi chỉ còn hai thứ phải chờ: bản chụp nguồn, và lần đo hàng đợi đầu tiên của ingest.
+	waitUntil(t, `/readyz chỉ còn chờ "ingest" và "snapshot" khi mọi hệ treo`, func() bool {
 		_, body := adm.get("/readyz")
-		return strings.Contains(body, `"waiting":["snapshot"]`)
+		return strings.Contains(body, `"waiting":["ingest","snapshot"]`)
 	})
 	time.Sleep(time.Second) // để các target thật sự đang kẹt trong lời gọi của chúng
 

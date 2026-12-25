@@ -6,7 +6,6 @@ import (
 	"context"
 	"io"
 	"net"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -21,8 +20,9 @@ import (
 // kiểm kho lúc khởi động; kho là một database riêng đã migrate, vì kho không trả lời thì event-sink
 // báo chưa sẵn sàng.
 //
-// Kafka trỏ vào cổng không ai nghe: client chưa kết nối khi tạo, nên target vẫn khởi động và sẵn
-// sàng, và test không đụng topic dùng chung của lab. Đường Kafka có test integration riêng.
+// Kafka trỏ vào cổng không ai nghe: client chưa kết nối khi tạo, nên mọi target vẫn khởi động, và test không
+// đụng topic dùng chung của lab. Chỉ ingest chưa sẵn sàng, vì nó chưa đo được hàng đợi. Đường Kafka có test
+// integration riêng.
 func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	t.Parallel()
 	pki := testkit.NewPKI(t)
@@ -69,11 +69,11 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	a := newAdmin(t, l)
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		code, body := a.get("/readyz")
-		if code == http.StatusOK {
+		if strings.Contains(body, `"waiting":["ingest"]`) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("/readyz = %d %q sau 10 s với -target=all, muốn 200", code, body)
+			t.Fatalf("/readyz = %d %q sau 10 s với -target=all, muốn chỉ còn ingest phải chờ", code, body)
 		}
 	}
 	cancel()

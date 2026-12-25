@@ -32,6 +32,10 @@ const (
 	// stallAfter là lúc một lần ghi chưa trả lời bị coi là Kafka chết trong /readyz. Cần đồng hồ
 	// riêng vì bản ghi đã gửi không huỷ được (TD-27): lời gọi có thể treo quá produceTimeout.
 	stallAfter = 30 * time.Second
+	// partitionFetch là trần byte mỗi partition trong một lần đọc. Lô đã đọc thì được ghi nốt dù hàng đợi vừa
+	// chạm ngưỡng, nên một lần đọc phải nhỏ so với phần dự trữ 10% của events.norm: với mặc định 1 MiB, bản
+	// cài khai 1 EPS (partition 16 MB) và dòng log ngắn thì một lần đọc sinh ra khoảng 2,5 MB, tức 16%.
+	partitionFetch = 256 << 10
 )
 
 // Config là cấu hình của target normalizer.
@@ -39,8 +43,8 @@ type Config struct {
 	Kafka kafkax.Config
 	// Gate kiểm mã bản cài của từng bản ghi đọc được. Bắt buộc.
 	Gate *install.Gate
-	// Fill đo hàng đợi OutputTopic. Bắt buộc. Hiện chỉ đo và phơi số đo: target chưa hỏi nó trước khi đọc
-	// thêm (ticket 10 của giai đoạn 2).
+	// Fill đo hàng đợi OutputTopic. Bắt buộc. Nó gần đầy thì target thôi đọc InputTopic, để Kafka không
+	// phải xoá phần event-sink chưa ghi vào kho (INV-01).
 	Fill *kafkax.Fill
 	// Table là bảng nguồn đang giữ. Bắt buộc. Chưa có bản đầu tiên thì target không đọc Kafka.
 	Table Table
@@ -102,7 +106,9 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	if err != nil {
 		return nil, err
 	}
-	cons, err := kafkax.NewConsumer(cfg.Kafka, cfg.Group, cfg.InputTopic)
+	kafka := cfg.Kafka
+	kafka.PartitionFetch = partitionFetch
+	cons, err := kafkax.NewConsumer(kafka, cfg.Group, cfg.InputTopic)
 	if err != nil {
 		prod.Close()
 		return nil, err
@@ -146,6 +152,9 @@ func (s *Service) consume(ctx context.Context, p *health.Probe) error {
 		}
 	}
 	for {
+		if s.waitForRoom(ctx, p) != nil {
+			return nil // đang tắt
+		}
 		recs, err := s.cons.Poll(ctx)
 		if ctx.Err() != nil {
 			return nil
@@ -174,6 +183,30 @@ type outgoing struct {
 	rec *kafkax.Record
 	in  Record
 	res Result
+}
+
+// waitForRoom chờ tới khi events.norm còn chỗ rồi mới cho đọc thêm; đang còn chỗ thì về ngay. Chỉ trả lỗi
+// khi ctx huỷ. Phải gọi lúc không cầm lô nào: Poll giữ rebalance tới khi lô được chốt, nên vừa cầm lô vừa
+// chờ thì cả nhóm không chia lại partition được, có khi nhiều giờ. ingest.raw đầy lên trong lúc này, và tới
+// lượt ingest ngừng nhận.
+func (s *Service) waitForRoom(ctx context.Context, p *health.Probe) error {
+	select {
+	case <-s.fill.Measured():
+	default: // chưa đo lần nào: chuyện thường lúc khởi động, không đáng một dòng WARN
+		return s.fill.Wait(ctx)
+	}
+	ok, why := s.fill.Open()
+	if ok {
+		return nil
+	}
+	s.log.WarnContext(ctx, "stopped reading ingest.raw", logging.KeyReason, why)
+	p.SetPaused(why)
+	defer p.SetPaused("")
+	if err := s.fill.Wait(ctx); err != nil {
+		return err
+	}
+	s.log.InfoContext(ctx, "reading ingest.raw again")
+	return nil
 }
 
 // handle xử lý một lô và commit. Trả nil kể cả khi bỏ lô lúc tắt: lô chưa commit sẽ được

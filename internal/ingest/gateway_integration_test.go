@@ -136,12 +136,17 @@ type options struct {
 	queueBytes int64    // trần mỗi nguồn; 0: mặc định 8 MiB
 	totalBytes int64    // trần cả tiến trình; 0: mặc định 64 MiB
 	brokers    []string // nil: Kafka của lab
-	httpAddr   string   // rỗng: 127.0.0.1:0
-	noClientCA bool     // không khai client_ca: cửa syslog không mở
-	noTLS      bool     // không khai chứng chỉ nào
+	// kafka thay đường nối tới Kafka, cho bài cần cắt nó SAU khi cửa đã mở; nil: nối thẳng. Cắt từ trước thì
+	// chưa đo được hàng đợi, và cửa đúng là chưa nhận gì.
+	kafka      *testkit.Dialer
+	httpAddr   string // rỗng: 127.0.0.1:0
+	noClientCA bool   // không khai client_ca: cửa syslog không mở
+	noTLS      bool   // không khai chứng chỉ nào
 	logs       io.Writer
 	// syslogLimit hạ trần kết nối của cửa syslog; 0: giữ mặc định.
 	syslogLimit int
+	// reader là nhóm phải đọc xong ingest.raw; rỗng: "normalizer", chưa chốt gì ở topic của bài.
+	reader string
 }
 
 // testInstall là mã bản cài của gateway trong các bài này.
@@ -179,7 +184,13 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	reg := prometheus.NewRegistry()
 	log := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	kafka := kafkax.Config{Brokers: o.brokers, ClientID: "ingest"}
-	fill, err := kafkax.NewFill(kafkax.FillConfig{Kafka: kafka, Topic: o.topic, Readers: []string{"normalizer"}, Disk: true}, log, reg)
+	if o.kafka != nil {
+		kafka.Dial = o.kafka.Dial
+	}
+	if o.reader == "" {
+		o.reader = "normalizer"
+	}
+	fill, err := kafkax.NewFill(kafkax.FillConfig{Kafka: kafka, Topic: o.topic, Readers: []string{o.reader}, Disk: true}, log, reg)
 	if err != nil {
 		t.Fatalf("NewFill: %v", err)
 	}
@@ -513,14 +524,14 @@ func TestIngest_NoisySourceDoesNotBlockOthers_INV10(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			topic := testkit.Topic(t, 3)
-			proxy := testkit.NewProxy(t, testkit.KafkaBrokers()[0])
-			proxy.Cut()
+			kafka := testkit.NewDialer(t)
 			pki := testkit.NewPKI(t)
 			sources := []source{{"quiet-1", pki.Client(t, "quiet-1", time.Now().Add(24*time.Hour))}}
 			for _, id := range tt.noisy {
 				sources = append(sources, source{id, pki.Client(t, id, time.Now().Add(24*time.Hour))})
 			}
-			gw := startGateway(t, pki, options{topic: topic, queueBytes: perSource, totalBytes: total, brokers: []string{proxy.Addr()}}, sources...)
+			gw := startGateway(t, pki, options{topic: topic, queueBytes: perSource, totalBytes: total, kafka: kafka}, sources...)
+			kafka.Cut()
 
 			sendErr := make(chan error, len(sources))
 			send := func(s source, count int) {
@@ -575,7 +586,7 @@ func TestIngest_NoisySourceDoesNotBlockOthers_INV10(t *testing.T) {
 				t.Errorf("tổng hàng đợi = %v byte, muốn ≤ %d", q, total)
 			}
 
-			proxy.Restore()
+			kafka.Restore()
 			for range sources {
 				select {
 				case err := <-sendErr:
@@ -796,12 +807,11 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	const recSize = 4 << 10
 	const queueBytes = 64 << 10
 	topic := testkit.Topic(t, 3)
-	proxy := testkit.NewProxy(t, testkit.KafkaBrokers()[0])
-	proxy.Cut()
+	kafka := testkit.NewDialer(t)
 	pki := testkit.NewPKI(t)
 	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
-	gw := startGateway(t, pki, options{topic: topic, queueBytes: queueBytes, brokers: []string{proxy.Addr()}},
-		source{"web-01", web})
+	gw := startGateway(t, pki, options{topic: topic, queueBytes: queueBytes, kafka: kafka}, source{"web-01", web})
+	kafka.Cut()
 
 	conn, err := gw.dial(t, &web)
 	if err != nil {
@@ -843,7 +853,7 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	}
 	t.Logf("Kafka dừng: nguồn bị chặn sau %d/%d bản ghi", last, n)
 
-	proxy.Restore() // Kafka tới được trở lại
+	kafka.Restore() // Kafka tới được trở lại
 	select {
 	case err := <-writeErr:
 		if err != nil {

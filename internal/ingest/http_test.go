@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -143,6 +144,7 @@ var testInstall = uuid.MustParse("6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10")
 type door struct {
 	*httpDoor
 	kafka *heldKafka
+	queue *fakeQueue
 	dir   *tokenDirectory
 	reg   *prometheus.Registry
 	// logs là mọi dòng log, mức DEBUG trở lên.
@@ -172,6 +174,34 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
+// fakeQueue là phép đo hàng đợi do bài quyết: why rỗng là còn chỗ.
+type fakeQueue struct {
+	mu   sync.Mutex
+	why  string
+	held func() int64 // nil: không hỏi
+	saw  []int64      // held trả gì ở mỗi lần Open
+}
+
+// set đổi câu trả lời của Open.
+func (q *fakeQueue) set(why string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.why = why
+}
+
+// Open thoả queue.
+func (q *fakeQueue) Open() (ok bool, why string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.held != nil {
+		q.saw = append(q.saw, q.held())
+	}
+	return q.why == "", q.why
+}
+
+// Wait thoả queue; cửa HTTP không gọi nó.
+func (q *fakeQueue) Wait(context.Context) error { return nil }
+
 // newDoor dựng cửa HTTP với hai trần limits; token của bastion và web-01 đã khai.
 func newDoor(t *testing.T, limits publish.Limits) *door {
 	t.Helper()
@@ -191,6 +221,7 @@ func newDoor(t *testing.T, limits publish.Limits) *door {
 	logs := &syncBuffer{}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	q := &fakeQueue{}
 	return &door{
 		httpDoor: &httpDoor{
 			log:       slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -198,11 +229,12 @@ func newDoor(t *testing.T, limits publish.Limits) *door {
 			gatewayID: "gw-1",
 			dir:       dir,
 			pub:       pub,
+			queue:     q,
 			m:         m,
 			stop:      ctx,
 			fail:      func(error) {},
 		},
-		kafka: k, dir: dir, reg: reg, logs: logs, ctx: ctx, shutdown: cancel,
+		kafka: k, queue: q, dir: dir, reg: reg, logs: logs, ctx: ctx, shutdown: cancel,
 	}
 }
 
@@ -273,7 +305,8 @@ func problemType(t *testing.T, w *httptest.ResponseRecorder) string {
 	return strings.TrimPrefix(p.Type, "urn:siem:problem:")
 }
 
-// expectProblem kiểm mã và type của câu trả lời lỗi; 503 và 429 phải kèm Retry-After.
+// expectProblem kiểm mã và type của câu trả lời lỗi; 503 và 429 phải kèm Retry-After. 503 vì hàng đợi đầy
+// mang 30 giây, mọi 503 khác mang 1 tới 5.
 func expectProblem(t *testing.T, w *httptest.ResponseRecorder, code int, kind string) {
 	t.Helper()
 	if w.Code != code {
@@ -285,8 +318,8 @@ func expectProblem(t *testing.T, w *httptest.ResponseRecorder, code int, kind st
 	retry := w.Header().Get("Retry-After")
 	switch code {
 	case http.StatusServiceUnavailable:
-		if s, err := strconv.Atoi(retry); err != nil || s < 1 || s > 5 {
-			t.Errorf("Retry-After = %q, muốn 1 tới 5", retry)
+		if s, err := strconv.Atoi(retry); err != nil || s < 1 || s > 5 && s != retryWhenFull {
+			t.Errorf("Retry-After = %q, muốn 1 tới 5, hay 30 khi hàng đợi đầy", retry)
 		}
 	case http.StatusTooManyRequests:
 		if retry != "1" {
@@ -712,6 +745,53 @@ func TestIngest_OneNoisySource_T03(t *testing.T) {
 		expectAccepted(t, <-web, `{"batch":"w-1","accepted":1}`)
 		<-first
 	})
+}
+
+// untouched là thân mà ai đọc thì bài hỏng.
+type untouched struct{ t *testing.T }
+
+// Read thoả io.Reader.
+func (u untouched) Read([]byte) (int, error) {
+	u.t.Error("thân đã bị đọc dù lô sẽ bị trả lại")
+	return 0, io.EOF
+}
+
+// TestQueue_HTTPAnswersBeforeBody: hàng đợi gần đầy thì trả 503 kèm 30 giây trước khi đọc byte nào của thân,
+// không giao gì cho Kafka, trả lại chỗ đã giữ, và log lý do. Hết đầy thì nhận tiếp. Yêu cầu sai vẫn nhận
+// đúng lỗi của nó: đang đầy không phải cớ để giấu một token hỏng. Lúc hỏi, chỗ của chính yêu cầu đã được
+// tính, nếu không thì nhiều yêu cầu cùng lúc cùng lọt qua một khe.
+func TestQueue_HTTPAnswersBeforeBody(t *testing.T) {
+	t.Parallel()
+	d := newDoor(t, publish.Limits{})
+	d.kafka.auto = true
+	d.queue.held = d.pub.Held
+	const why = "kafka disk has only 4.9 GB left"
+	d.queue.set(why)
+
+	r := call{header: keyed("b-1")}.request(t.Context())
+	r.Body, r.ContentLength = io.NopCloser(untouched{t}), 5000
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, r)
+	expectProblem(t, w, http.StatusServiceUnavailable, "unavailable")
+	if got := w.Header().Get("Retry-After"); got != "30" {
+		t.Errorf("Retry-After = %q, muốn 30", got)
+	}
+	if strings.Contains(w.Body.String(), "GB") {
+		t.Errorf("câu trả lời nói chuyện nội bộ với người gửi: %s", w.Body.String())
+	}
+	if !strings.Contains(d.logs.String(), why) {
+		t.Errorf("log không nêu lý do %q:\n%s", why, d.logs.String())
+	}
+	if n := len(d.kafka.sent(t)); n != 0 || d.pub.Held() != 0 {
+		t.Errorf("giao %d bản ghi, còn giữ %d byte; muốn 0 và 0", n, d.pub.Held())
+	}
+	if !slices.Equal(d.queue.saw, []int64{5000}) {
+		t.Errorf("lúc hỏi hàng đợi, cửa đang giữ %v byte; muốn [5000], tức đã gồm chính yêu cầu này", d.queue.saw)
+	}
+	expectProblem(t, d.do(t.Context(), call{auth: []string{"Bearer sgo_la"}, body: "a"}), http.StatusUnauthorized, "unauthenticated")
+
+	d.queue.set("")
+	expectAccepted(t, d.do(t.Context(), call{header: keyed("b-1"), body: "a"}), `{"batch":"b-1","accepted":1}`)
 }
 
 // Token bị thu hồi trong lúc thân còn đang tới thì lô không được nhận (INV-09).

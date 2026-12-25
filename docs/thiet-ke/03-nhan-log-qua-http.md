@@ -362,7 +362,7 @@ Trần 10.000 chỉ đếm dòng có nội dung; dòng trống không tính, dù
 | 413 | `body-too-large`, `too-many-records` | Trên 4 MiB; trên 10.000 dòng |
 | 415 | `unsupported-encoding` | Bước 3 |
 | 429 | `source-busy` | `ErrSourceBusy`. `Retry-After: 1` |
-| 503 | `unavailable` | `Unsure`; `ErrProcessFull`; quá 10 giây; bản ghi bị producer từ chối; đang tắt. `Retry-After` ngẫu nhiên 1 tới 5 giây |
+| 503 | `unavailable` | `Unsure`; `ErrProcessFull`; quá 10 giây; bản ghi bị producer từ chối; đang tắt. `Retry-After` ngẫu nhiên 1 tới 5 giây. Hàng đợi gần đầy, hay chưa đo được lần nào: `Retry-After: 30` ([LLD 05 mục 3.7](05-doi-soat-va-ban-luu.md)) |
 
 Câu của 503 sau khi lô đã giao cho Kafka (quá 10 giây, bản ghi bị từ chối, client đi) nói rõ: lô có thể đã hoặc chưa được ghi, gửi lại với **cùng** `Idempotency-Key`.
 
@@ -561,7 +561,7 @@ Số đo ngày 24/12/2026 trên máy của ddevtk (i7-12700H), mọi thứ chạ
 
 | Tình huống | Người gọi thấy | Bên trong |
 |---|---|---|
-| Kafka chết hoặc đứng | 503 sau tối đa 10 giây; khi 64 MiB đã đầy thì 503 ngay | `/readyz` vẫn 200. Bản ghi đang giữ được gửi nốt khi Kafka tỉnh; bên gửi gửi lại thì trùng `event_id` |
+| Kafka chết hoặc đứng | 503 sau tối đa 10 giây; khi 64 MiB đã đầy thì 503 ngay | `/readyz` vẫn 200; chết ngay từ lúc khởi động thì 503, vì chưa đo được hàng đợi (LLD 05 mục 3.7). Bản ghi đang giữ được gửi nốt khi Kafka tỉnh; bên gửi gửi lại thì trùng `event_id` |
 | PostgreSQL chết khi đang chạy | Không gì cả | Tuổi bản chụp tăng; quá 60 giây thì token lạ nhận 503; quá 15 phút thì báo động |
 | PostgreSQL chết, `ingest` khởi động lại | Không gì cả | Đọc tệp trong `state_dir` |
 | PostgreSQL chết, tệp cũng hỏng hoặc chưa có | 503 | `/readyz` 503, chờ PostgreSQL. `normalizer` không đọc Kafka |

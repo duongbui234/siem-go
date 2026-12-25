@@ -301,6 +301,15 @@ func (p *Publisher) release(source string, size int64) {
 	p.giveTotal(size)
 }
 
+// Held trả số byte đang giữ của mọi nguồn: bản ghi chờ Kafka, và chỗ đã xin cho yêu cầu HTTP kể cả khi thân
+// chưa đọc xong. Phép đo hàng đợi cộng số này vào phần chưa đọc, nên mọi thứ đã hứa nhận đều được tính
+// (LLD 05 mục 3.7). Rẻ, gọi ở mỗi yêu cầu được.
+func (p *Publisher) Held() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.used
+}
+
 // Stalled báo có bản ghi đang chờ mà Kafka không trả kết quả nào trong after tính tới now.
 // Gateway dùng nó để báo Kafka "down" khi không ghi được quá 30 s.
 func (p *Publisher) Stalled(now time.Time, after time.Duration) bool {

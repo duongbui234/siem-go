@@ -13,13 +13,24 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
-// newIngest tạo target ingest: hai cửa nhận, ghi vào topic ingest.raw của bản cài. Hàng đợi của nó là
-// phần normalizer chưa đọc. Chỉ ingest canh chỗ trống của ổ đĩa: đó là cửa duy nhất log mới đi vào.
+// ingestQueue nói ingest canh hàng đợi nào: phần của ingest.raw mà normalizer chưa đọc. Chỉ ingest canh chỗ
+// trống của ổ đĩa: đó là cửa duy nhất log mới đi vào.
+func ingestQueue(d Deps) kafkax.FillConfig {
+	return kafkax.FillConfig{
+		Kafka: d.Kafka("ingest"), Topic: d.Topics.IngestRaw, Readers: []string{d.Group(normalize.Group)}, Disk: true,
+	}
+}
+
+// normalizerQueue nói normalizer canh hàng đợi nào: phần của events.norm mà event-sink chưa ghi vào kho. Nó
+// không dừng vì ổ đĩa: phần đã nhận mà không vào kho thì Kafka không bao giờ được dọn (LLD 05 mục 3.6).
+func normalizerQueue(d Deps) kafkax.FillConfig {
+	return kafkax.FillConfig{Kafka: d.Kafka("normalizer"), Topic: d.Topics.EventsNorm, Readers: []string{d.Group(sink.Group)}}
+}
+
+// newIngest tạo target ingest: hai cửa nhận, ghi vào topic ingest.raw của bản cài.
 func newIngest(ctx context.Context, d Deps) (Service, error) {
 	dir := &sourceDirectory{sources: d.sources.holder, blocked: d.sources.blocked}
-	fill, err := kafkax.NewFill(kafkax.FillConfig{
-		Kafka: d.Kafka("ingest"), Topic: d.Topics.IngestRaw, Readers: []string{d.Group(normalize.Group)}, Disk: true,
-	}, d.Logger, d.Metrics)
+	fill, err := kafkax.NewFill(ingestQueue(d), d.Logger, d.Metrics)
 	if err != nil {
 		return nil, fmt.Errorf("ingest: %w", err)
 	}
@@ -48,16 +59,13 @@ func defaultTargets() []Target {
 	}
 }
 
-// newNormalizer tạo target normalizer từ cấu hình chung và bản chụp nguồn của tiến trình. Hàng đợi của nó
-// là phần event-sink chưa ghi vào kho.
+// newNormalizer tạo target normalizer từ cấu hình chung và bản chụp nguồn của tiến trình.
 func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	var opts []normalize.Option
 	for _, p := range d.Parsers {
 		opts = append(opts, normalize.WithParser(p))
 	}
-	fill, err := kafkax.NewFill(kafkax.FillConfig{
-		Kafka: d.Kafka("normalizer"), Topic: d.Topics.EventsNorm, Readers: []string{d.Group(sink.Group)},
-	}, d.Logger, d.Metrics)
+	fill, err := kafkax.NewFill(normalizerQueue(d), d.Logger, d.Metrics)
 	if err != nil {
 		return nil, fmt.Errorf("normalizer: %w", err)
 	}

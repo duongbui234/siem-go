@@ -9,6 +9,7 @@ package health
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -38,6 +39,7 @@ type Checker struct {
 	probes []*Probe
 	// up là lần dùng gần nhất của mỗi (target, hệ) có thành công không; chưa dùng thì không có mục.
 	up      map[dependency]bool
+	paused  map[string]string // target → vì sao nó đang tự ngừng nhận việc
 	profile string
 	note    string
 }
@@ -48,7 +50,7 @@ type dependency struct{ target, name string }
 // NewChecker tạo Checker chưa có target nào. onReady (có thể nil) được gọi đúng một lần,
 // lần đầu mọi target đã đăng ký cùng sẵn sàng; app dùng nó để log mốc "ready".
 func NewChecker(onReady func()) *Checker {
-	return &Checker{onReady: onReady, up: map[dependency]bool{}}
+	return &Checker{onReady: onReady, up: map[dependency]bool{}, paused: map[string]string{}}
 }
 
 // SetInstall đặt kiểu cài và câu cảnh báo (rỗng: không có) mà /readyz trả kèm, để người nhìn một
@@ -87,6 +89,19 @@ func (p *Probe) SetDependency(name string, up bool) {
 	p.c.up[dependency{p.name, name}] = up
 }
 
+// SetPaused ghi vì sao target đang tự ngừng nhận việc; why rỗng là nó nhận lại rồi. Chỉ vào thân của
+// /readyz, không đổi mã: hàng đợi đầy là đầy với mọi bản, và bộ cân bằng tải bỏ hết chúng thì người gửi
+// nhận lỗi kết nối thay vì 503 kèm giờ gửi lại (LLD 05 mục 3.7). Rẻ, gọi mỗi giây được.
+func (p *Probe) SetPaused(why string) {
+	p.c.mu.Lock()
+	defer p.c.mu.Unlock()
+	if why == "" {
+		delete(p.c.paused, p.name)
+		return
+	}
+	p.c.paused[p.name] = why
+}
+
 // Probe đăng ký một target và trả Probe của nó, ban đầu chưa sẵn sàng.
 func (c *Checker) Probe(name string) *Probe {
 	c.mu.Lock()
@@ -122,6 +137,7 @@ type status struct {
 	Waiting      []string          `json:"waiting,omitempty"`
 	Profile      string            `json:"profile,omitempty"`
 	Dependencies map[string]string `json:"dependencies,omitempty"` // tên hệ → up, down
+	Paused       map[string]string `json:"paused,omitempty"`       // tên target → vì sao nó ngừng nhận việc
 	Note         string            `json:"note,omitempty"`
 }
 
@@ -140,6 +156,9 @@ func (c *Checker) status() (int, status) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s.Profile, s.Note = c.profile, c.note
+	if len(c.paused) > 0 {
+		s.Paused = maps.Clone(c.paused) // thân được mã hoá sau khi nhả khoá
+	}
 	for d, up := range c.up {
 		if s.Dependencies == nil {
 			s.Dependencies = map[string]string{}

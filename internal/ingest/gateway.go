@@ -71,8 +71,8 @@ type Gateway struct {
 	syslogLimit int
 	dir         identity.Directory
 	producer    *kafkax.Producer
-	// fill đo hàng đợi ingest.raw. Hiện chỉ đo và phơi số đo: chưa cửa nào hỏi nó trước khi nhận (ticket
-	// 10 của giai đoạn 2).
+	// fill đo hàng đợi ingest.raw. Cả hai cửa hỏi nó trước khi nhận thêm, để Kafka không bao giờ phải xoá
+	// phần normalizer chưa đọc (INV-01).
 	fill *kafkax.Fill
 	// ready là kafka.Ready: chưa đóng thì chưa kết nối nào được đọc.
 	ready <-chan struct{}
@@ -128,6 +128,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		producer.Close()
 		return nil, err
 	}
+	fill.CountHeld(pub.Held)
 	m := newMetrics()
 	if err := m.register(reg); err != nil {
 		producer.Close()
@@ -229,7 +230,8 @@ func (g *Gateway) HTTPAddr() net.Addr {
 // Run mở các cửa và phục vụ tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới; cửa syslog ngừng
 // đọc mọi kết nối; cửa HTTP trả 503 cho thân đang đọc dở và chờ nốt lô đang chờ Kafka; cuối cùng
 // producer xả hàng đợi, cả thảy trong drainTimeout. Phần nguồn syslog đã gửi mà gateway chưa đọc
-// khỏi socket thì mất (syslog không có Ack) và không được đếm. Phép đo hàng đợi chạy cạnh hai cửa.
+// khỏi socket thì mất (syslog không có Ack) và không được đếm. Phép đo hàng đợi chạy cạnh hai cửa;
+// target chỉ báo sẵn sàng sau lần đo đầu tiên (watchQueue).
 func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	var lc net.ListenConfig
 	var syslog net.Listener // nil: cửa syslog không mở
@@ -263,11 +265,12 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	defer stopMark()
 
 	door := &httpDoor{
-		log: g.log, install: g.install, gatewayID: g.gatewayID, dir: g.dir, pub: g.pub, m: g.m,
+		log: g.log, install: g.install, gatewayID: g.gatewayID, dir: g.dir, pub: g.pub, queue: g.fill, m: g.m,
 		stop: ctx, fail: fail,
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() { g.watchKafka(ctx, p) })
+	wg.Go(func() { g.watchQueue(ctx, p) })
 	var fillErr, httpErr error
 	wg.Go(func() {
 		if fillErr = g.fill.Run(ctx); fillErr != nil {
@@ -289,7 +292,6 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		g.log.InfoContext(ctx, "syslog tls not opened: ingest.client_ca is not set")
 	}
 	g.log.InfoContext(ctx, "http ingest listening", logging.KeyAddr, httpAddr.String(), logging.KeyTLS, g.httpTLS != nil)
-	p.SetReady(true)
 
 	<-ctx.Done()
 	wg.Wait()
@@ -342,6 +344,36 @@ func (g *Gateway) acceptSyslog(ctx context.Context, l net.Listener, wg *sync.Wai
 			continue
 		}
 		wg.Go(func() { g.serve(ctx, conn, fail) })
+	}
+}
+
+// watchQueue báo target sẵn sàng khi hàng đợi đã được đo lần đầu: trước đó mọi lô đều nhận 503, nên chưa có
+// gì để bộ cân bằng tải gửi tới. Từ đó mỗi giây nó chép lý do đang ngừng nhận vào thân của /readyz, và log
+// một dòng mỗi lần ngừng hay nhận lại. Mã của /readyz không đổi theo hàng đợi (health.Probe.SetPaused).
+func (g *Gateway) watchQueue(ctx context.Context, p *health.Probe) {
+	measured := g.fill.Measured()
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	stopped := false // chỉ tính từ lần đo đầu: lúc khởi động đã có dòng log của Guard
+	for {
+		_, why := g.fill.Open()
+		p.SetPaused(why)
+		if measured == nil && (why != "") != stopped {
+			stopped = why != ""
+			if stopped {
+				g.log.WarnContext(ctx, "stopped accepting logs", logging.KeyReason, why)
+			} else {
+				g.log.InfoContext(ctx, "accepting logs again")
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-measured:
+			measured = nil // kênh nil không bao giờ sẵn, nên nhánh này chỉ chạy một lần
+			p.SetReady(true)
+		case <-t.C:
+		}
 	}
 }
 

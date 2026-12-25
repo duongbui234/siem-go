@@ -137,8 +137,8 @@ func dialSyslog(t *testing.T, addr string, pki *testkit.PKI, client testkit.Pair
 	return c.(*tls.Conn)
 }
 
-// Kafka chết lúc khởi động: tiến trình chờ chứ không thoát, /readyz vẫn 200, và cửa nhận bắt tay
-// xong nhưng chưa đọc dòng log nào. Kafka sống lại thì topic mới được kiểm: đạt thì log đang chờ
+// Kafka chết lúc khởi động: tiến trình chờ chứ không thoát, /readyz 503 vì chưa đo được hàng đợi nên chưa lô
+// nào được nhận, và cửa syslog bắt tay xong nhưng chưa đọc dòng log nào. Kafka sống lại thì topic mới được kiểm: đạt thì log đang chờ
 // được đọc và ghi; còn một bản sao thì tiến trình thoát và không bản ghi nào được ghi (LLD 02 mục
 // 3.5, F-14). Kafka "chết" ở đây là đường quay số bị cắt, vì lab dùng chung cho mọi bài.
 func TestApp_KafkaDownAtStart_F14(t *testing.T) {
@@ -201,11 +201,17 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 				_ = l.Close()
 			}()
 			defer func() { cancel(); <-done }()
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("log của tiến trình:\n%s", strings.Join(logs.lines(), "\n"))
+				}
+			})
 
 			a := newAdmin(t, l)
-			waitUntil(t, "/readyz 200 khi Kafka chết", func() bool {
-				code, _ := a.get("/readyz")
-				return code == http.StatusOK
+			// Bảng nguồn đã nạp thì cửa mới biết chứng chỉ của ai; thứ duy nhất còn chờ là lần đo hàng đợi.
+			waitUntil(t, "chỉ còn ingest phải chờ khi Kafka chết", func() bool {
+				_, body := a.get("/readyz")
+				return strings.Contains(body, `"waiting":["ingest"]`) && logValue(logs, "syslog tls listening", "addr") != ""
 			})
 			// Hai kết nối cùng chờ một cổng: mở cổng phải đánh thức cả hai, không chỉ một.
 			addr := logValue(logs, "syslog tls listening", "addr")
@@ -228,8 +234,10 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 				t.Fatalf("Run = %v khi Kafka chết lúc khởi động, muốn chờ", runErr)
 			default:
 			}
-			if _, body := a.get("/readyz"); !strings.Contains(body, `"kafka":"down"`) {
-				t.Errorf("/readyz = %s khi Kafka chết lúc khởi động, muốn kafka \"down\"", body)
+			code, body := a.get("/readyz")
+			if code != http.StatusServiceUnavailable || !strings.Contains(body, `"waiting":["ingest"]`) ||
+				!strings.Contains(body, `"kafka":"down"`) || !strings.Contains(body, "has not been measured yet") {
+				t.Errorf("/readyz = %d %s khi Kafka chết lúc khởi động, muốn 503, kafka \"down\" và lý do chưa nhận", code, body)
 			}
 			// Chuỗi số đo theo nguồn chỉ có khi một bản ghi của nguồn đã vào hàng đợi, tức đã được đọc.
 			if _, body := a.get("/metrics"); strings.Contains(body, "siem_ingest_queue_bytes{source=") {
@@ -239,6 +247,10 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 			kafka.Restore()
 			if len(tt.wantErr) == 0 {
 				waitUntil(t, "6 bản ghi vào ingest.raw", func() bool { return endOffsets(t, names.IngestRaw) == 6 })
+				waitUntil(t, "/readyz 200 khi Kafka sống lại", func() bool {
+					code, _ := a.get("/readyz")
+					return code == http.StatusOK
+				})
 				cancel()
 				<-done
 				if runErr != nil {
@@ -269,9 +281,15 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 // waitUntil thăm ok mỗi 50 ms tới khi trả true, tối đa 30 s. what nói đang chờ gì, cho lỗi.
 func waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); !ok(); time.Sleep(50 * time.Millisecond) {
+	waitUntilFor(t, what, 30*time.Second, ok)
+}
+
+// waitUntilFor như waitUntil với hạn limit, cho việc phải đi qua nhiều dữ liệu.
+func waitUntilFor(t *testing.T, what string, limit time.Duration, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(limit); !ok(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("chờ quá 30 s: %s", what)
+			t.Fatalf("chờ quá %s: %s", limit, what)
 		}
 	}
 }

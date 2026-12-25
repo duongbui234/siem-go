@@ -30,6 +30,9 @@ const (
 	maxBodyBytes       = 4 << 20
 	maxRecordsPerBatch = 10_000
 	maxBatchIDLen      = 128
+	// retryWhenFull là số giây của Retry-After khi hàng đợi gần đầy: nó vơi theo tốc độ của event-sink, nên
+	// gửi lại sau một hai giây chỉ nhận thêm một 503.
+	retryWhenFull = 30
 	// ackTimeout là hạn chờ Kafka xác nhận cả lô, tính từ lúc giao. Quá hạn là 503: lô có thể đã
 	// hoặc chưa được ghi, và nguồn gửi lại cùng mã lô.
 	ackTimeout = 10 * time.Second
@@ -40,6 +43,14 @@ const (
 	doorHTTP = "http"
 )
 
+// queue là phép đo hàng đợi ingest.raw như hai cửa nhìn thấy; *kafkax.Fill hiện thực nó.
+type queue interface {
+	// Open trả lời ngay: còn được nhận thêm không, và nếu không thì vì sao.
+	Open() (ok bool, why string)
+	// Wait chặn tới khi được nhận tiếp, hay ctx huỷ (trả lỗi của ctx).
+	Wait(ctx context.Context) error
+}
+
 // httpDoor là POST /ingest (LLD 03 mục 3.8): xác thực, đọc, tách, giữ chỗ, giao cho Kafka, chờ xác
 // nhận rồi mới trả 200. Đây là biên tin cậy B1: mọi byte vào đều do người lạ gửi. An toàn khi dùng
 // đồng thời.
@@ -49,6 +60,7 @@ type httpDoor struct {
 	gatewayID string
 	dir       identity.Directory
 	pub       *publish.Publisher
+	queue     queue
 	m         metrics
 	// stop bị huỷ khi cổng bắt đầu tắt: thân đang đọc dở bị bỏ ngay. Context nằm trong struct vì
 	// nó là vòng đời của cả cổng, không phải của một yêu cầu.
@@ -173,6 +185,15 @@ func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request) reply {
 		return rep.refused(err)
 	}
 	defer hold.Close()
+	// Hỏi hàng đợi SAU khi giữ chỗ và TRƯỚC khi đọc thân. Chỗ vừa giữ đã nằm trong con số mà Open xét, nên
+	// nhiều yêu cầu tới cùng lúc không cùng lọt qua một khe; và lô sẽ bị trả lại thì không tốn băng thông
+	// nào. Đã qua đây thì lô được đi tới cùng, dù hàng đợi đầy lên trong lúc thân còn đang tới: phần của nó
+	// đã được tính cho mọi người hỏi sau.
+	if ok, why := d.queue.Open(); !ok {
+		rep = rep.unavailable(errors.New(why))
+		rep.detail, rep.retry = "Hàng đợi sắp đầy nên siem-go tạm ngừng nhận. Lô này chưa được đọc; gửi lại sau.", retryWhenFull
+		return rep
+	}
 	body, rep, ok := d.readBody(w, r, rep)
 	if !ok {
 		return rep

@@ -117,7 +117,8 @@ type Fill struct {
 	limit int64    // retention.bytes; -1 là không giới hạn
 	// ready: đã có ít nhất một lần đo đủ mọi partition. Chưa có thì chưa có con số nào để cộng tiếp.
 	ready bool
-	// pending trả số byte đang nằm trong bộ đệm của producer; nil khi chưa ai gắn Hook.
+	// pending trả số byte đã nhận mà Kafka chưa xác nhận: bộ đệm của producer (Hook), hay con số rộng hơn
+	// mà người ghi đưa (CountHeld). nil khi chưa ai gắn.
 	pending func() int64
 	// full và diskFull là hai lý do đang đóng, tách nhau vì mỗi lý do có ngưỡng mở lại riêng. why là câu
 	// nói lý do, rỗng là đang mở; nó được dựng sẵn để Open không phải cấp phát.
@@ -129,6 +130,8 @@ type Fill struct {
 	history []point
 	// changed đóng sau mỗi lần đo rồi được thay bằng kênh mới, để đánh thức mọi người đang Wait.
 	changed chan struct{}
+	// measured đóng một lần, khi ready thành true.
+	measured chan struct{}
 
 	// Các trường dưới nhớ điều đã log, để mỗi chuyện chỉ một dòng. Chỉ goroutine của Run đụng tới.
 	alarmed int  // số mức của alarms đã log mà chưa xuống lại
@@ -172,7 +175,7 @@ func NewFill(cfg FillConfig, log *slog.Logger, reg prometheus.Registerer) (*Fill
 	if err != nil {
 		return nil, err
 	}
-	f := &Fill{cfg: cfg, log: log, disk: disk, born: time.Now(), usable: -1, changed: make(chan struct{})}
+	f := &Fill{cfg: cfg, log: log, disk: disk, born: time.Now(), usable: -1, changed: make(chan struct{}), measured: make(chan struct{})}
 	f.why = "kafka queue " + cfg.Topic + " has not been measured yet"
 	if err := reg.Register(newFillCollector(f)); err != nil {
 		return nil, fmt.Errorf("register queue metrics of topic %s: %w", cfg.Topic, err)
@@ -306,6 +309,9 @@ func (f *Fill) record(v view, err error, written []int64) error {
 		p.at = now
 	}
 	if err == nil {
+		if !f.ready {
+			close(f.measured)
+		}
 		f.topic, f.limit, f.usable, f.ready = v.bounds.TopicID, v.limit, v.sizes.Usable, true
 		f.kept = time.Time{}
 		for _, at := range v.oldest {
@@ -346,8 +352,8 @@ type standing struct {
 	stop float64 // ngưỡng dừng của partition cho ra room
 }
 
-// standing tính mức đầy ngay lúc này: số đo cuối, cộng phần tiến trình tự ghi từ đó, cộng phần còn trong
-// bộ đệm của producer chia đều cho các partition. Gọi khi đang giữ mu, sau khi đã ready.
+// standing tính mức đầy ngay lúc này: số đo cuối, cộng phần tiến trình tự ghi từ đó, cộng phần đã nhận mà
+// Kafka chưa xác nhận (pending) chia đều cho các partition. Gọi khi đang giữ mu, sau khi đã ready.
 func (f *Fill) standing() standing {
 	s := standing{room: stopRatio, stop: stopRatio}
 	if f.limit <= 0 || len(f.parts) == 0 { // retention.bytes = -1: Kafka không bao giờ xoá theo dung lượng
@@ -432,6 +438,21 @@ func (f *Fill) Wait(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
+}
+
+// Measured trả kênh đóng khi đã có lần đo đầu tiên. Trước đó Open luôn là không, và người ghi chưa sẵn
+// sàng nhận việc.
+func (f *Fill) Measured() <-chan struct{} { return f.measured }
+
+// CountHeld thay phần "đang nằm trong bộ đệm của producer" bằng số byte mà held trả: mọi thứ người ghi đã
+// hứa nhận mà Kafka chưa xác nhận, gồm cả chỗ đã giữ cho một thân còn chưa đọc xong. Không có nó thì hai
+// mươi yêu cầu cùng hỏi Open một lúc đều nghe "còn chỗ", rồi cùng gửi. held phải gồm trọn bộ đệm của
+// producer, được gọi khi Fill đang giữ khoá nên không được gọi ngược lại Fill, và được gọi từ nhiều
+// goroutine. Gọi CountHeld sau khi producer mang Hook đã tạo, trước khi nhận việc đầu tiên.
+func (f *Fill) CountHeld(held func() int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pending = held
 }
 
 // Hook trả tuỳ chọn để producer ghi topic này báo từng lô đã ghi cho phép đo. Đưa cho đúng một producer:

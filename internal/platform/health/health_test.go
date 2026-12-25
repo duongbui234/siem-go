@@ -73,6 +73,19 @@ func TestReadyz_StoreDown(t *testing.T) {
 			code: http.StatusOK, body: `{"status":"ready","profile":"lab","dependencies":{"clickhouse":"down","kafka":"up"}}`,
 		},
 		{
+			name: "hàng đợi đầy: vẫn 200, thân nói vì sao",
+			setup: func(c *health.Checker) {
+				lab(c)
+				p, q := c.Probe("ingest"), c.Probe("normalizer")
+				p.SetReady(true)
+				q.SetReady(true)
+				p.SetPaused("kafka queue ingest.raw is 91% full")
+				q.SetPaused("kafka queue events.norm is 92% full")
+				q.SetPaused("")
+			},
+			code: http.StatusOK, body: `{"status":"ready","profile":"lab","paused":{"ingest":"kafka queue ingest.raw is 91% full"}}`,
+		},
+		{
 			name: "hai target chung một hệ, một bên thấy chết",
 			setup: func(c *health.Checker) {
 				lab(c)

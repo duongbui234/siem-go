@@ -48,6 +48,12 @@ func (r rig) put(t *testing.T, partition int32, values ...[]byte) []*kgo.Record 
 // chạy normalizer trên chúng tới khi test xong.
 func startRig(t *testing.T, partitions, dlqPartitions int32) rig {
 	t.Helper()
+	return startRigLogged(t, partitions, dlqPartitions, slog.New(slog.DiscardHandler))
+}
+
+// startRigLogged như startRig, và đưa log của normalizer cho bài đọc.
+func startRigLogged(t *testing.T, partitions, dlqPartitions int32, log *slog.Logger) rig {
+	t.Helper()
 	r := rig{
 		in: testkit.Topic(t, partitions), out: testkit.Topic(t, partitions), dlq: testkit.Topic(t, dlqPartitions),
 		group: testkit.Name(t, "normalizer"),
@@ -58,7 +64,7 @@ func startRig(t *testing.T, partitions, dlqPartitions int32) rig {
 		Table: newFakeTable(t),
 		Fill:  queueFill(t, r.out),
 		Group: r.group, InputTopic: r.in, OutputTopic: r.out, DLQTopic: r.dlq,
-	}, slog.New(slog.DiscardHandler), nil)
+	}, log, nil)
 	if err != nil {
 		t.Fatalf("normalize.New: %v", err)
 	}

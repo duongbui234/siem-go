@@ -3,14 +3,29 @@
 package app_test
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/sink"
+	"github.com/duongbui234/siem-go/internal/source"
 )
 
 // sampleOf đọc giá trị của đúng một chuỗi số trong thân /metrics, ví dụ `siem_queue_stopped{topic="t"}`;
@@ -122,6 +137,239 @@ func TestFill_PostgresDown_INV15(t *testing.T) {
 		}
 		return true
 	})
+	if err := stop(); err != nil {
+		t.Errorf("Run khi tắt = %v, muốn nil", err)
+	}
+}
+
+// seedToken cấp cho nguồn sourceID một token mà bài biết giá trị, như `siemctl token create`.
+func seedToken(t *testing.T, admin logging.Secret, sourceID string) (token string) {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), admin.Reveal())
+	if err != nil {
+		t.Fatalf("nối PostgreSQL: %v", err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	token = source.NewToken()
+	if err := source.NewStore(conn, normalize.ParserNames()).AddIdentity(t.Context(), source.KindToken, source.Sum([]byte(token)), sourceID); err != nil {
+		t.Fatalf("tạo token của %s: %v", sourceID, err)
+	}
+	return token
+}
+
+// randomLines trả một lô n dòng sshd, mỗi dòng dài khoảng size ký tự ngẫu nhiên nên nén gần như không nhỏ đi.
+func randomLines(n, size int) string {
+	var b strings.Builder
+	raw := make([]byte, size*3/4)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for range n {
+		_, _ = rand.Read(raw) // crypto/rand.Read không bao giờ trả lỗi
+		b.WriteString("<86>1 " + now + " web-01 sshd 1 - - " + base64.RawStdEncoding.EncodeToString(raw) + "\n")
+	}
+	return b.String()
+}
+
+// sender gửi lô qua cửa HTTP, và gửi lại đúng lô đó tới khi được 200, như một bộ chuyển log.
+type sender struct {
+	client *http.Client
+	url    string
+	token  string
+}
+
+// newSender dựng sender nói chuyện với cửa HTTP ở addr, tin CA của pki.
+func newSender(t *testing.T, pki *testkit.PKI, addr, token string) sender {
+	t.Helper()
+	pem, err := os.ReadFile(pki.CAFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(pem)
+	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	t.Cleanup(tr.CloseIdleConnections)
+	return sender{client: &http.Client{Transport: tr, Timeout: 40 * time.Second}, url: "https://" + addr + "/ingest", token: token}
+}
+
+// post gửi một lô một lần. full là 503 vì hàng đợi gần đầy, phân biệt với 503 của một lúc bận.
+func (s sender) post(ctx context.Context, batch, body string) (code int, full bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, strings.NewReader(body))
+	if err != nil {
+		return 0, false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.token)
+	req.Header.Set("Idempotency-Key", batch)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, err = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") == "30", err
+}
+
+// TestQueue_StopsBothWriters_INV01 (bài thoát 2 của giai đoạn 2): ClickHouse chết và log vẫn tới. events.norm
+// gần đầy thì normalizer dừng, rồi ingest.raw gần đầy thì ingest dừng: người gửi nhận 503 kèm giờ gửi lại.
+// Không partition nào của hai topic chạm trần dung lượng, là lúc Kafka bắt đầu xoá, dù người gửi cứ thử
+// tiếp. /readyz vẫn 200 và nói vì sao. ClickHouse sống lại thì cả hai tự chạy tiếp, và mọi dòng đã nhận 200
+// có trong kho.
+//
+// Bản cài khai 1 EPS, nên mỗi partition nhỏ nhất có thể: 6 MB ở ingest.raw, 12 MB ở events.norm.
+func TestQueue_StopsBothWriters_INV01(t *testing.T) {
+	t.Parallel()
+	db := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, db)
+	seedSource(t, db, web01)
+	token := seedToken(t, db, "web-01")
+	names := kafkax.NewNames(testkit.Name(t, "full") + "-")
+	limits := map[string]int64{}
+	small := kafkax.Topics(names, identity.Profile, kafkax.Load{EPS: 1, LogBytes: 100})
+	createTopics(t, identity.Profile, names, func(s *kafkax.TopicSpec) {
+		for _, want := range small {
+			if want.Name == s.Name {
+				*s = want
+				limits[s.Name] = s.RetentionBytes
+			}
+		}
+	}, names.IngestRaw, names.EventsNorm, names.IngestRawDLQ, names.EventsNormDLQ)
+	store := testkit.NewProxy(t, testkit.ClickHouseAddr()[0])
+	a := newAllTargets(t,
+		"SIEM_INSTALL_ID="+identity.ID.String(),
+		"SIEM_INSTALL_PROFILE="+string(identity.Profile),
+		"SIEM_INSTALL_DESIGN_EPS=1",
+		"SIEM_INSTALL_DESIGN_LOG_BYTES=100",
+		"SIEM_KAFKA_TOPIC_PREFIX="+strings.TrimSuffix(names.IngestRaw, "ingest.raw"),
+		"SIEM_CLICKHOUSE_ADDR="+store.Addr(),
+		"SIEM_POSTGRES_DSN="+testkit.PostgresDSNAs(t, db, "siem_app", testkit.PostgresServicePassword).Reveal())
+	seedCert(t, db, "web-01", a.web)
+	adm, logs, stop := a.run(t)
+	waitUntil(t, "/readyz 200", func() bool { code, _ := adm.get("/readyz"); return code == http.StatusOK })
+	send := newSender(t, a.pki, logValue(logs, "http ingest listening", "addr"), token)
+
+	store.Cut()
+	const linesPerBatch = 32
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		pending = map[string]string{} // lô đang bị trả lại
+		sent    int                   // số lô đã được 200
+	)
+	restored := make(chan struct{})
+	for w := range 4 {
+		wg.Go(func() {
+			for n := 0; ; n++ {
+				batch, body := fmt.Sprintf("b-%d-%d", w, n), randomLines(linesPerBatch, 16<<10)
+				for stopped := false; ; {
+					code, full, err := send.post(ctx, batch, body)
+					if err != nil {
+						t.Errorf("lô %s: %v", batch, err)
+						return
+					}
+					mu.Lock()
+					if code == http.StatusOK {
+						sent++
+						delete(pending, batch)
+						mu.Unlock()
+						break
+					}
+					if full {
+						stopped = true
+						pending[batch] = body
+					}
+					mu.Unlock()
+					pause := 200 * time.Millisecond
+					if stopped {
+						pause = time.Second // người gửi thật chờ 30 giây; ở đây thử dày hơn để tìm khe
+					}
+					select {
+					case <-time.After(pause):
+					case <-ctx.Done():
+						t.Errorf("lô %s chưa được 200 khi hết giờ", batch)
+						return
+					}
+				}
+				select {
+				case <-restored: // lô đang bị trả lại đã được nhận: xong
+					return
+				default:
+				}
+			}
+		})
+	}
+	defer func() { cancel(); wg.Wait() }()
+
+	paused := func() map[string]bool {
+		_, body := adm.get("/readyz")
+		return map[string]bool{
+			"ingest":     strings.Contains(body, `"ingest":"kafka queue `+names.IngestRaw),
+			"normalizer": strings.Contains(body, `"normalizer":"kafka queue `+names.EventsNorm),
+		}
+	}
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		mu.Lock()
+		all := len(pending) == 4
+		mu.Unlock()
+		if p := paused(); all && p["ingest"] && p["normalizer"] {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("2 phút mà hai người ghi chưa cùng dừng: %v, mức đầy:\n%s", paused(), grep(func() string { _, b := adm.get("/metrics"); return b }(), "siem_queue_fill_ratio"))
+		}
+	}
+	code, body := adm.get("/readyz")
+	t.Logf("/readyz khi cả hai dừng: %d %s", code, body)
+	if code != http.StatusOK {
+		t.Errorf("/readyz = %d khi hàng đợi đầy, muốn 200", code)
+	}
+	// Để người gửi đập cửa thêm qua hai lần đo rồi mới xét.
+	time.Sleep(22 * time.Second)
+	insp, err := kafkax.NewInspector(kafkax.Config{Brokers: testkit.KafkaBrokers()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer insp.Close()
+	prefix := strings.TrimSuffix(names.IngestRaw, "ingest.raw")
+	for topic, reader := range map[string]string{names.IngestRaw: normalize.Group, names.EventsNorm: sink.Group} {
+		limit := limits[topic]
+		read, err := insp.Committed(t.Context(), kafkax.Group(prefix, reader), topic)
+		if err != nil {
+			t.Fatalf("Committed: %v", err)
+		}
+		sizes, err := insp.Sizes(t.Context(), topic)
+		if err != nil {
+			t.Fatalf("Sizes: %v", err)
+		}
+		bounds, err := insp.Bounds(t.Context(), topic, time.Time{})
+		if err != nil {
+			t.Fatalf("Bounds: %v", err)
+		}
+		// Kafka xoá từ đoạn cũ nhất và luôn để lại ít nhất limit byte, nên phần chưa đọc còn dưới limit là chưa
+		// bị đụng. Mọi bản ghi của bài cùng cỡ, nên chia cỡ theo số bản ghi là đúng.
+		var fullest int64
+		for p, size := range sizes.Bytes {
+			unread := size * (bounds.End[p] - read[p]) / max(1, bounds.End[p]-bounds.Start[p])
+			fullest = max(fullest, unread)
+			if unread >= limit || bounds.Start[p] > read[p] {
+				t.Errorf("%s partition %d còn %d byte chưa đọc trên trần %d; đã đọc tới %d, offset đầu %d: Kafka được phép xoá phần chưa đọc",
+					topic, p, unread, limit, read[p], bounds.Start[p])
+			}
+		}
+		t.Logf("%s: partition đầy nhất còn chưa đọc %d%% của trần", topic, 100*fullest/limit)
+		// Lũ dồn trong vài giây thì một mẫu của phép đo rất to và được tính cả, nên cửa đóng sớm hơn 90% thật.
+		if fullest*4 < limit {
+			t.Errorf("%s mới đầy %d%%: bài chưa làm hàng đợi đầy thật", topic, 100*fullest/limit)
+		}
+	}
+
+	close(restored)
+	store.Restore()
+	wg.Wait()
+	want := strconv.Itoa(sent * linesPerBatch)
+	waitUntilFor(t, "mọi dòng đã nhận 200 có trong kho: "+want, 2*time.Minute, func() bool {
+		return strings.TrimSpace(testkit.ClickHouseExec(t, "SELECT uniqExact(event_id) FROM "+a.database()+".events")) == want
+	})
+	waitUntil(t, "/readyz thôi nói đang dừng", func() bool { p := paused(); return !p["ingest"] && !p["normalizer"] })
 	if err := stop(); err != nil {
 		t.Errorf("Run khi tắt = %v, muốn nil", err)
 	}

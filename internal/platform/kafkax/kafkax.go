@@ -71,6 +71,10 @@ type Config struct {
 	// group.instance.id. Đặt thì bản bật lại cùng tên nhận lại partition ngay; đổi lại, bản tắt hẳn
 	// giữ chỗ tới hết session timeout (45 giây) vì không báo rời nhóm. Rỗng: thành viên không tên.
 	InstanceID string
+	// PartitionFetch là trần byte (đã nén) của một partition trong một lần đọc, chỉ consumer dùng; 0 là mặc
+	// định của franz-go, 1 MiB. Broker vẫn trả trọn một khối lớn hơn trần. Hạ nó khi một lần Poll không
+	// được kéo về quá nhiều việc.
+	PartitionFetch int32
 	// Ready chặn mọi lần đọc và ghi bản ghi của client tới khi kênh đóng: app đặt kênh của Guard
 	// vào đây, nên không target nào đụng dữ liệu trước khi topic được kiểm (LLD 02 mục 3.5). nil
 	// là không chặn: siemctl, test, và tiến trình không có Guard.
@@ -407,6 +411,9 @@ func NewConsumer(cfg Config, group string, topics ...string) (*Consumer, error) 
 	)
 	if cfg.InstanceID != "" {
 		opts = append(opts, kgo.InstanceID(cfg.InstanceID))
+	}
+	if cfg.PartitionFetch > 0 {
+		opts = append(opts, kgo.FetchMaxPartitionBytes(cfg.PartitionFetch))
 	}
 	cl, err := kgo.NewClient(opts...)
 	if err != nil {
