@@ -226,12 +226,13 @@ func listen(t *testing.T, cfg *tls.Config) (addr string, result <-chan received)
 	return ln.Addr().String(), ch
 }
 
+// wait chờ một giá trị từ ch. Hạn chỉ để thấy đường gửi bị treo, nên dài hơn hẳn mọi hạn của mã: máy đang bận thì chậm, không phải treo.
 func wait[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
 	select {
 	case v := <-ch:
 		return v
-	case <-time.After(10 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("quá một phút vẫn chưa xong: đường gửi bị treo")
 		var zero T
 		return zero
