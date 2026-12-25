@@ -48,6 +48,7 @@ if [ "$(readlink "$dir/current" 2>/dev/null || true)" != "releases/$version" ]; 
   mv "$release/image.env.tmp" "$release/single/image.env"
 fi
 compose() { "$release/single/compose.sh" "$dir" "$@"; }
+"$release/single/install-key.sh" "$dir"
 
 # Lần đầu thì chưa có kho nào để áp lược đồ. Từ lần sau, kho đang chạy được để yên tới khi migrate xong:
 # up ở đây sẽ tạo lại chúng theo bản mới, trong khi chưa biết bản mới có dùng được không.

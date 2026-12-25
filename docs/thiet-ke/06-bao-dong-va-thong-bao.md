@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (4), khi viết mã:** khoá bản cài là `SIEM_INSTALL_KEY` thay cho đường dẫn `install.key_file`; có dấu ở PostgreSQL; phiếu chưa kiểm hay thiếu mục là một sự cố nhẹ (mục 3.7, ticket 30).
+
 **Thay đổi 26/12/2026 (3), khi viết mã:** `run_spans` nằm ở gói `lease`; sao lưu và khôi phục thử không xét theo tổng thời gian chạy; hai mức của `job-late` (mục 3.2, ticket 28).
 
 **Thay đổi 26/12/2026 (2), khi viết mã:** gói tên `monitor`; mỗi việc một giao dịch, nên danh sách hỏng của một việc không giữ sự cố của việc khác; việc đã gỡ khỏi cấu hình thì sự cố của nó đóng; `siemctl issues` thoát lỗi khi việc canh đã dừng; `siem_app` chỉ sửa được năm cột (mục 3.1, 4, ticket 27).
@@ -18,7 +20,7 @@
 - [x] 2. Phương án đã loại, kèm lý do (mục 10)
 - [ ] 3. Hợp đồng đã chạy thử: DDL và ba câu SQL khó ở mục 4 đã chạy trên PostgreSQL 18.7. **Chưa** thử: SMTP và Telegram thật, tạm dừng Healthchecks.io lúc tắt máy, câu hỏi nguồn im trên kho lớn
 - [x] 4. Trình tự có nhánh lỗi; mỗi phụ thuộc chết hoặc chậm thì sao (mục 3, 6)
-- [ ] 5. Danh tính và mối đe doạ: T-37 đã có trong mô hình; khoá bản cài và URL của kênh gửi là T-47, viết ở ticket 30
+- [x] 5. Danh tính và mối đe doạ: T-37; khoá bản cài và bí mật của kênh gửi là T-47
 - [x] 6. Mọi trần có số và có hành vi khi chạm (mục 5)
 - [x] 7. Metric và log (mục 7)
 - [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
@@ -148,7 +150,8 @@ trên 20 tin chờ  →  gom thành một tin: tổng số và 20 mã đầu
 
 - **Cảnh báo:** `detect` ghi outbox trong đúng giao dịch ghi cảnh báo. Cùng cửa sổ chạy lại trúng `UNIQUE (channel_id, kind, ref_id)` nên không sinh tin thứ hai.
 - **Nội dung:** tên luật, mức, thực thể, số sự kiện, giờ, nguồn, mã. Không bao giờ có dòng log (G2-8). Xuống dòng và ký tự điều khiển bị thay trước khi vào tiêu đề thư (T-04).
-- **Bí mật của kênh** nằm trong `secret_sealed`: AES-256-GCM, khoá từ `install.key_file`, dữ liệu kèm là mã kênh và `target`. Đổi đích mà không nhập lại bí mật thì không mở được: chặn việc lái một token đang có sang máy khác (ca nano số 18).
+- **Bí mật của kênh** nằm trong `secret_sealed`: AES-256-GCM (gói `secretbox`), khoá là `SIEM_INSTALL_KEY`, đi từ `secrets.env` như mọi bí mật khác của bản cài; dữ liệu kèm là mã kênh và `target`. Đổi đích mà không nhập lại bí mật thì không mở được: chặn việc lái một token đang có sang máy khác (ca nano số 18).
+- **Dấu của khoá** ở `siem.install.key_check`: `siemctl migrate up` ghi lần đầu, và từ đó từ chối mọi khoá khác. Nhờ vậy gõ nhầm khoá lúc dựng lại máy thì biết ngay, không phải tới lần gửi đầu tiên. Bản cài cũ được `install-key.sh` thêm khoá khi lên bản mới; script không bao giờ thay khoá đang có.
 - **Lỗi của `net/http` chép cả URL,** mà URL của Slack và Telegram là bí mật. Bóc `*url.Error` như `chquery` đã làm.
 
 ### 3.8 HTTP ra ngoài
@@ -346,7 +349,7 @@ Mỗi dòng một ticket, tự chạy thử được, cây xanh sau mỗi dòng.
 | 27 | `00008_su_co.sql`; việc `issues`, `siemctl issues`; mọi sự cố của nửa đầu tự có mặt |
 | 28 | `run_spans`, tuổi chỉ tính lúc chạy; `job-late` cho cả việc chưa chạy lần nào |
 | 29 | `platform/egress`, bảng 20 địa chỉ của T-37 |
-| 30 | `platform/secretbox`, `install.key_file`; phiếu khôi phục có thêm một mục |
+| 30 | `platform/secretbox`, `SIEM_INSTALL_KEY`; phiếu khôi phục có thêm một mục |
 | 31 | `notify`: outbox, vòng gửi, kênh email; `siemctl notify` |
 | 32 | Telegram, Slack, webhook; kênh đỏ và nhận thay |
 | 33 | Cảnh báo của `detect` vào outbox |
@@ -385,7 +388,8 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 ## 11. Việc còn mở
 
 - Phải thử trước khi duyệt: một thư SMTP thật và một tin Telegram thật từ laptop này; lệnh tạm dừng Healthchecks.io chạy được lúc `shutdown.target`, khi mạng có thể đã tắt; giá của câu hỏi nguồn im trên kho 90 ngày.
-- Khoá bản cài (`install.key_file`) phải lên phiếu khôi phục. Phiếu đã in ở ticket 22 thì phải in lại.
+- Khoá bản cài đã lên phiếu khôi phục, mục 6. Phiếu in ở ticket 22 chưa có nó: phải in lại, và tới lúc đó có một sự cố nhẹ `kit-unchecked`.
+- Chưa có lệnh đổi khoá bản cài. Mất khoá thì nhập lại bí mật của từng kênh, sau khi quản trị xoá dấu cũ bằng `UPDATE siem.install SET key_check = NULL`.
 - Healthchecks.io và Telegram cần tài khoản của ddevtk.
 
 ## 12. Cần ddevtk xem

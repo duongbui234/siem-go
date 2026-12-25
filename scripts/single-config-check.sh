@@ -86,10 +86,12 @@ done <"$work/cai/secrets.env"
 loose=$(q '.services | to_entries[] | .key as $s | .value.secrets // [] | .[] | select(.mode != "0400") | "\($s):\(.source)"')
 [ -z "$loose" ] && ok "mọi tệp bí mật là 0400" || bad "quyền tệp bí mật" "$loose"
 held=$(q '.services["siem-go"].secrets[].source' | sort | paste -sd' ')
-[ "$held" = "ingest_key siem_api_token siem_archive_secret_key siem_jobs_password siem_postgres_dsn siem_sink_password" ] \
+[ "$held" = "ingest_key siem_api_token siem_archive_secret_key siem_install_key siem_jobs_password siem_postgres_dsn siem_sink_password" ] \
   && ok "siem-go không cầm mật khẩu quản trị" || bad "bí mật đưa cho siem-go" "$held"
 [ "$(q .services.siemctl.logging.driver)" = none ] \
   && ok "token mà siemctl in ra không vào log của Docker" || bad "log của siemctl" "phải là driver none"
+# Lúc khởi tạo, image của PostgreSQL bật một máy chủ tạm chỉ nghe trên socket, rồi tắt nó. Hỏi qua socket thì up.sh tưởng đã xong, và migrate nối vào đúng lúc máy chủ tạm đang tắt.
+q '.services.postgres.healthcheck.test[]' | grep -q 'pg_isready -h 127.0.0.1' && ok "PostgreSQL chỉ khoẻ khi nghe được TCP" || bad "healthcheck của PostgreSQL" "phải hỏi qua -h 127.0.0.1"
 
 # --- Sao lưu PostgreSQL ---
 # archiving <tệp json>: in archive_mode mà PostgreSQL sẽ chạy với.
@@ -126,10 +128,25 @@ deploy/single/compose.sh "$work/luu" --profile '*' config --format json >"$work/
 if grep -qE 'bi-mat-(jobs|pg|doc)|AGE-SECRET' "$work/luu.json"; then bad "chỗ lưu" "khoá hiện trong cấu hình đã ghép"; else ok "khoá của chỗ lưu không hiện trong cấu hình đã ghép"; fi
 if grep -q SIEM_RECOVERY "$work/luu.json"; then bad "khoá đọc" "đưa vào một container"; else ok "khoá đọc bản lưu không vào container nào"; fi
 kit=$(deploy/single/siemctl.sh "$work/luu" backup kit -force) || bad "backup kit" "không in được phiếu từ thư mục cài vừa khai"
-[ "$(grep -cE 's3.vi-du.test|vung-1|kho-su-kien|kho-pg|ma-doc|bi-mat-doc|AGE-SECRET-KEY-PQ-1' <<<"$kit")" = 7 ] && ! grep -qE 'bi-mat-(jobs|pg)$' <<<"$kit" \
+install_key() { sed -n 's/^SIEM_INSTALL_KEY=//p' "$1/secrets.env"; }
+[ "$(grep -cE 's3.vi-du.test|vung-1|kho-su-kien|kho-pg|ma-doc|bi-mat-doc|AGE-SECRET-KEY-PQ-1' <<<"$kit")" = 7 ] && grep -qF "$(install_key "$work/luu")" <<<"$kit" && ! grep -qE 'bi-mat-(jobs|pg)$' <<<"$kit" \
   && ok "phiếu in từ thư mục cài có đủ mục, và chỉ có khoá đọc" || bad "phiếu" "thiếu mục, hay có khoá ghi"
 again=$(deploy/single/storage.sh "$work/luu" <"$work/tra-loi" 2>&1) && bad "storage.sh lần hai" "khai đè lên chỗ lưu đang dùng" || {
   grep -q 'đã có' <<<"$again" && ok "khai lần hai thì từ chối" || bad "storage.sh lần hai" "$again"; }
+
+# --- Khoá của bản cài ---
+# Một bản cài sinh từ trước khi có khoá này: secrets.env không có dòng của nó.
+cp -r "$work/cai" "$work/cu"
+grep -vE 'SIEM_INSTALL_KEY|Khoá của bản cài' "$work/cai/secrets.env" >"$work/cu/secrets.env"
+before=$(cat "$work/cu/secrets.env")
+deploy/single/compose.sh "$work/cu" config --quiet && ok "bản cài cũ chưa có khoá bản cài vẫn ghép được cấu hình" || bad "compose.sh" "dừng khi thiếu SIEM_INSTALL_KEY"
+deploy/single/install-key.sh "$work/cu" >/dev/null
+first=$(install_key "$work/cu")
+deploy/single/install-key.sh "$work/cu" >/dev/null
+[[ $first =~ ^[0-9a-f]{64}$ ]] && [ "$first" != "$(install_key "$work/cai")" ] && [ "$(install_key "$work/cu")" = "$first" ] \
+  && ok "install-key.sh thêm khoá một lần, không thay khoá đang có" || bad "install-key.sh" "'$first' rồi '$(install_key "$work/cu")'"
+[ "$(head -n "$(wc -l <<<"$before")" "$work/cu/secrets.env")" = "$before" ] && [ "$(stat -c %a "$work/cu/secrets.env")" = 600 ] \
+  && ok "install-key.sh giữ nguyên các bí mật khác, tệp vẫn 0600" || bad "install-key.sh" "đổi nội dung hay quyền của secrets.env"
 
 # --- Bản cài hằng ngày ---
 plain=$(deploy/single/compose.sh "$work/cai" config --services | sort | paste -sd' ')

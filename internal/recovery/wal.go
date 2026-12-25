@@ -104,6 +104,13 @@ func WALJob(db lease.DB, log *slog.Logger) lease.Job {
 				}
 				problems = append(problems, check(s, settled)...)
 			}
+			if w.On {
+				kit, err := lease.ReadStatus(ctx, db, KitJobName)
+				if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
+					return lease.Outcome{}, err
+				}
+				problems = append(problems, KitProblems(kit)...)
+			}
 			return lease.Outcome{Problems: problems}, nil
 		},
 	}

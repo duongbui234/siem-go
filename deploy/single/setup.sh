@@ -110,6 +110,7 @@ writer=$(secret)
 reader=$(secret)
 app=$(secret)
 token=$(secret)
+install_key=$(openssl rand -hex 32)
 write_new secrets.env 0600 <<ENV
 # Bí mật của bản cài, do deploy/single/setup.sh sinh. Không chép đi đâu, không commit.
 # compose.sh đưa từng giá trị vào đúng container cần nó, dưới dạng tệp trong /run/secrets.
@@ -123,6 +124,8 @@ SIEM_SINK_CLICKHOUSE_PASSWORD=$writer
 SIEM_JOBS_CLICKHOUSE_PASSWORD=$reader
 SIEM_POSTGRES_DSN=postgres://siem_app:$app@127.0.0.1:$postgres/siem?sslmode=disable
 SIEM_API_TOKEN=$token
+# Khoá của bản cài: nó khoá mọi bí mật nằm trong PostgreSQL. KHÔNG đổi, và phải có trên phiếu khôi phục.
+SIEM_INSTALL_KEY=$install_key
 ENV
 
 write_new compose.env 0644 <<ENV

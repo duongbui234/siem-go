@@ -140,6 +140,7 @@ func secretKeys(t reflect.Type, prefix string) []string {
 func TestLoad_PublicSecretsRefused_T11(t *testing.T) {
 	t.Parallel()
 	lab := []string{
+		"SIEM_INSTALL_KEY=" + strings.Repeat("1ab0", 16),
 		"SIEM_POSTGRES_DSN=postgres://siem_app:lab-only-postgres@localhost:5433/siem",
 		"SIEM_API_POSTGRES_DSN=postgres://siem_app:lab-only-postgres@localhost:5433/siem",
 		"SIEM_API_TOKEN=lab-only-alert-api-token-0123456789",

@@ -114,7 +114,7 @@ services:
       POSTGRES_PASSWORD: lab-only-postgres
       POSTGRES_DB: siem
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U siem_lab -d siem"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U siem_lab -d siem"]
       interval: 5s
       timeout: 5s
       retries: 24

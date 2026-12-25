@@ -5,6 +5,7 @@ package siemctl_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/siemctl"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
@@ -399,5 +401,50 @@ func TestMigrate_RefusesPartitionChange_INV01(t *testing.T) {
 	}
 	if got := testkit.ClickHouseExec(t, "SELECT count() FROM system.databases WHERE name = '"+ch+"'"); strings.TrimSpace(got) != "0" {
 		t.Errorf("database %s đã được tạo dù migrate bị từ chối", ch)
+	}
+}
+
+// TestMigrate_InstallKey: lần đầu có khoá thì PostgreSQL ghi một dấu của nó. Từ đó khoá khác bị từ chối ngay ở migrate up, thay vì tới lúc gửi thông báo mới biết; và dấu cũ không bị thay. Không khai khoá
+// thì migrate vẫn chạy: bản cài chưa cần kênh gửi nào.
+func TestMigrate_InstallKey(t *testing.T) {
+	t.Parallel()
+	pg, _ := testkit.PostgresDatabase(t)
+	ch, prefix := testkit.ClickHouseDatabase(t), topicPrefix(t)
+	up := func(key logging.Secret) (string, error) {
+		return migrate(t, migrateEnv(prefix, ch, pg, "SIEM_INSTALL_ID="+idA, "SIEM_INSTALL_KEY="+key.Reveal()))
+	}
+	check := func() []byte {
+		t.Helper()
+		db, err := pgx.Connect(t.Context(), pg.Reveal())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close(context.WithoutCancel(t.Context())) }()
+		got, err := install.KeyCheck(t.Context(), db)
+		if err != nil && !errors.Is(err, install.ErrKeyUnknown) {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first, second := secretbox.NewKey(), secretbox.NewKey()
+	if out, err := up(""); err != nil || check() != nil {
+		t.Fatalf("không khai khoá: %v\n%s", err, out)
+	}
+	if out, err := up(first); err != nil {
+		t.Fatalf("khai khoá lần đầu: %v\n%s", err, out)
+	}
+	mark := check()
+	if out, err := up(first); err != nil || !bytes.Equal(check(), mark) || mark == nil {
+		t.Fatalf("chạy lại với cùng khoá: %v\n%s", err, out)
+	}
+	out, err := up(second)
+	if siemctl.ExitCode(err) != 1 || !strings.Contains(err.Error(), "item 6 of the recovery kit") || strings.Contains(out+err.Error(), second.Reveal()) {
+		t.Errorf("khoá khác: %v, muốn từ chối và không chép lại khoá\n%s", err, out)
+	}
+	if !bytes.Equal(check(), mark) {
+		t.Error("dấu cũ đã bị thay")
+	}
+	if _, err := up(""); err != nil {
+		t.Errorf("thôi khai khoá: %v", err)
 	}
 }

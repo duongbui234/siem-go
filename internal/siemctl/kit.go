@@ -11,6 +11,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/platform/buildinfo"
 	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/recovery"
 )
@@ -65,12 +66,12 @@ func readKit(path string, env []string) (recovery.Kit, error) {
 	return recovery.Kit{
 		Install: cfg.Install.UUID(), Endpoint: cfg.Archive.Endpoint, Region: cfg.Archive.Region,
 		EventsBucket: cfg.Archive.Bucket, PostgresBucket: bucket, CAFile: cfg.Archive.CAFile,
-		AccessKey: cfg.Recovery.AccessKey, SecretKey: cfg.Recovery.SecretKey, Identity: cfg.Recovery.Identity, CipherPass: cipher,
+		AccessKey: cfg.Recovery.AccessKey, SecretKey: cfg.Recovery.SecretKey, Identity: cfg.Recovery.Identity, CipherPass: cipher, InstallKey: cfg.Install.Key,
 		Version: buildinfo.Version(),
 	}, nil
 }
 
-// checkKit hỏi ba mục bí mật của phiếu, không hiện chữ gõ, rồi chứng minh chúng dùng được. Không dùng khoá nào của máy này. Kết quả
+// checkKit hỏi bốn mục bí mật của phiếu, không hiện chữ gõ, rồi chứng minh chúng dùng được. Không dùng khoá nào của máy này. Kết quả
 // được ghi lại, kể cả khi không đạt; `backup status` nhắc tới khi có một lần đạt.
 func checkKit(ctx context.Context, env []string, where recovery.Places, in Stdin, out, errOut io.Writer) error {
 	if where.Endpoint == "" || where.EventsBucket == "" || where.PostgresBucket == "" {
@@ -93,6 +94,7 @@ func checkKit(ctx context.Context, env []string, where recovery.Places, in Stdin
 		{"3  khoá tải về, bí mật: ", &typed.SecretKey},
 		{"4  khoá đọc sự kiện: ", &typed.Identity},
 		{"5  khoá đọc PostgreSQL: ", &typed.CipherPass},
+		{"6  khoá bản cài: ", &typed.InstallKey},
 	} {
 		_, _ = fmt.Fprint(errOut, q.ask)
 		answer, err := in.Secret(ctx)
@@ -111,10 +113,14 @@ func checkKit(ctx context.Context, env []string, where recovery.Places, in Stdin
 		return err
 	}
 	defer closeConn()
+	keyCheck, err := install.KeyCheck(ctx, conn)
+	if err != nil {
+		return err
+	}
 	_, _ = fmt.Fprintln(errOut, "Đang tải tệp mới nhất về giải mã, rồi đọc bản sao lưu PostgreSQL…")
 	cctx, cancel := context.WithTimeout(ctx, kitCheckTimeout)
 	defer cancel()
-	checkErr := recovery.CheckKit(cctx, where, typed, func(c recovery.PgConf) recovery.Sandbox {
+	checkErr := recovery.CheckKit(cctx, where, typed, keyCheck, func(c recovery.PgConf) recovery.Sandbox {
 		return sandboxFor(file, "siem-go-kit-check", c)
 	})
 	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
@@ -122,7 +128,7 @@ func checkKit(ctx context.Context, env []string, where recovery.Places, in Stdin
 	if err := errors.Join(checkErr, recovery.RecordKit(rctx, conn, checkErr)); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(out, "Phiếu đúng: đã giải mã được tệp sự kiện mới nhất và đọc được bản sao lưu PostgreSQL. Lần kiểm kế: trong 90 ngày.")
+	_, err = fmt.Fprintln(out, "Phiếu đúng: khoá bản cài khớp, đã giải mã được tệp sự kiện mới nhất và đọc được bản sao lưu PostgreSQL. Lần kiểm kế: trong 90 ngày.")
 	return err
 }
 

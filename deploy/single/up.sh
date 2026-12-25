@@ -48,6 +48,7 @@ SH
 chmod 0755 "$dir/siemctl.new"
 mv "$dir/siemctl.new" "$dir/siemctl"
 
+"$here/install-key.sh" "$dir"
 compose up -d --wait --wait-timeout 300 kafka clickhouse postgres
 compose run --rm -T siemctl migrate up -config /etc/siem-go/siem.yaml
 

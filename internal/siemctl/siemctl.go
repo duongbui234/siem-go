@@ -34,6 +34,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb/pgmigrate"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/recovery"
 	"github.com/duongbui234/siem-go/internal/source"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -329,6 +330,15 @@ func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, lo
 	}
 	if plan.writePostgres {
 		if err := install.Save(ctx, admin, install.Identity{ID: plan.id, Profile: cfg.install.Profile}); err != nil {
+			return err
+		}
+	}
+	if cfg.install.Key != "" {
+		key, err := secretbox.ParseKey(cfg.install.Key)
+		if err != nil {
+			return err
+		}
+		if err := install.BindKey(ctx, admin, plan.id, key); err != nil {
 			return err
 		}
 	}

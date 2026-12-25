@@ -167,7 +167,7 @@ func (s *site) siemctl(t *testing.T, key *age.HybridIdentity) func(args ...strin
 		"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"),
 		"RECOVERY_NETWORK=" + s.project + "_default",
 		"SIEM_POSTGRES_ADMIN_DSN=" + s.dsn, "SIEM_ARCHIVE_SECRET_KEY=lab-only-s3-jobs",
-		"SIEM_RECOVERY_ACCESS_KEY=lab-recovery", "SIEM_RECOVERY_SECRET_KEY=lab-only-s3-recovery", "SIEM_RECOVERY_IDENTITY=" + key.String(),
+		"SIEM_RECOVERY_ACCESS_KEY=lab-recovery", "SIEM_RECOVERY_SECRET_KEY=lab-only-s3-recovery", "SIEM_RECOVERY_IDENTITY=" + key.String(), "SIEM_INSTALL_KEY=" + installKey.Reveal(),
 		"SINGLE_VERIFY_FILE=" + s.sandbox.File, "SINGLE_PGBACKREST_CONF=" + s.conf,
 	}
 	return func(args ...string) *exec.Cmd {

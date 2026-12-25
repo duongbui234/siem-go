@@ -18,9 +18,11 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/offsets"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/recovery"
 )
 
@@ -118,12 +120,32 @@ func newKey(t *testing.T) *age.HybridIdentity {
 	return key
 }
 
+// installKey là khoá bản cài của các bài ở đây.
+var installKey = secretbox.NewKey()
+
+// sealed trả dấu của installKey trong PostgreSQL của bản cài, ghi nó nếu chưa có.
+func (s *site) sealed(t *testing.T) []byte {
+	t.Helper()
+	k, err := secretbox.ParseKey(installKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := install.BindKey(t.Context(), s.db, s.install, k); err != nil {
+		t.Fatal(err)
+	}
+	check, err := install.KeyCheck(t.Context(), s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return check
+}
+
 // kitOf là phiếu đúng của bản cài này. Khoá tải về là khoá chỉ đọc, không phải khoá của jobs hay của pgBackRest.
 func (s *site) kitOf(key *age.HybridIdentity) recovery.Kit {
 	return recovery.Kit{ //nolint:gosec // G101: khoá công khai của lab
 		Install: s.install, Endpoint: s.s3.Endpoint, Region: s.s3.Region, EventsBucket: eventsBucket, PostgresBucket: pgBucket, CAFile: s.s3.CAFile,
 		AccessKey: "lab-recovery", SecretKey: "lab-only-s3-recovery", Identity: logging.Secret(key.String()), CipherPass: cipherPass,
-		Version: "v0.1.0",
+		InstallKey: installKey, Version: "v0.1.0",
 	}
 }
 
@@ -146,13 +168,13 @@ func TestKit_WrongKeyFails(t *testing.T) {
 	s.exec(t, "INSERT INTO siem.reconcile_state (topic_id, partition, first_offset, verified_to, verified_time) VALUES (gen_random_uuid(), 0, 0, 10, now())")
 	good := s.kitOf(key)
 	s.export(t, key, fixedReplica{})
-	if err := recovery.CheckKit(t.Context(), good.Places, good.Keys, s.boxFor("trong")); !isItem(err, 5) {
+	if err := recovery.CheckKit(t.Context(), good.Places, good.Keys, s.sealed(t), s.boxFor("trong")); !isItem(err, 5) {
 		t.Errorf("chưa sao lưu lần nào: %v, muốn nói về mục 5", err)
 	}
 	if _, err := s.pg.Backup(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := recovery.CheckKit(t.Context(), good.Places, good.Keys, s.boxFor("dung")); err != nil {
+	if err := recovery.CheckKit(t.Context(), good.Places, good.Keys, s.sealed(t), s.boxFor("dung")); err != nil {
 		t.Fatalf("phiếu đúng mà không đạt: %v", err)
 	}
 
@@ -169,11 +191,13 @@ func TestKit_WrongKeyFails(t *testing.T) {
 		}},
 		{"khoá đọc sự kiện chép thiếu một chữ", 4, func(k *recovery.Keys) logging.Secret { k.Identity = k.Identity[:len(k.Identity)-1]; return k.Identity }},
 		{"khoá đọc PostgreSQL", 5, func(k *recovery.Keys) logging.Secret { k.CipherPass = "khoa-ma-hoa-go-nham"; return k.CipherPass }},
+		{"khoá bản cài của bản cài khác", 6, func(k *recovery.Keys) logging.Secret { k.InstallKey = secretbox.NewKey(); return k.InstallKey }},
+		{"khoá bản cài chép thiếu một chữ", 6, func(k *recovery.Keys) logging.Secret { k.InstallKey = k.InstallKey[:63]; return k.InstallKey }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			typed := good.Keys
 			wrong := tt.edit(&typed)
-			err := recovery.CheckKit(t.Context(), good.Places, typed, s.boxFor("sai"))
+			err := recovery.CheckKit(t.Context(), good.Places, typed, s.sealed(t), s.boxFor("sai"))
 			if !isItem(err, tt.item) {
 				t.Errorf("lỗi %v, muốn nêu mục %d", err, tt.item)
 			}

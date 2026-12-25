@@ -212,21 +212,26 @@ func TestRepoBytes(t *testing.T) {
 	}
 }
 
-// TestKitNotice: nhắc khi chưa kiểm lần nào và khi đã quá 90 ngày.
+// TestKitNotice: nhắc khi chưa kiểm lần nào, khi đã quá 90 ngày, và khi phiếu thiếu mục mới. Câu nhắc cũng là một sự cố nhẹ.
 func TestKitNotice(t *testing.T) {
 	t.Parallel()
 	const day = 24 * time.Hour
+	full := json.RawMessage(`{"items":6}`)
 	for _, tt := range []struct {
 		name string
 		s    lease.Status
 		want string
 	}{
 		{"chưa lần nào", lease.Status{Age: day}, "CHƯA ĐƯỢC KIỂM"},
-		{"90 ngày", lease.Status{LastOK: time.Now(), Age: 90 * day}, ""},
-		{"91 ngày", lease.Status{LastOK: time.Now(), Age: 91 * day}, "đã 91 ngày"},
+		{"90 ngày", lease.Status{LastOK: time.Now(), Age: 90 * day, Report: full}, ""},
+		{"91 ngày", lease.Status{LastOK: time.Now(), Age: 91 * day, Report: full}, "đã 91 ngày"},
+		{"phiếu in trước khi có mục 6", lease.Status{LastOK: time.Now(), Age: day}, "ĐÃ CŨ"},
 	} {
 		if got := KitNotice(tt.s); (got == "") != (tt.want == "") || !strings.Contains(got, tt.want) {
 			t.Errorf("%s: %q, muốn có %q", tt.name, got, tt.want)
+		}
+		if got := KitProblems(tt.s); (len(got) == 1) != (tt.want != "") || len(got) == 1 && (got[0].Key != "kit-unchecked" || got[0].Urgent) {
+			t.Errorf("%s: sự cố %+v", tt.name, got)
 		}
 	}
 }

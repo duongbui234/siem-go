@@ -12,8 +12,10 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 )
 
 // Tệp này là phiếu khôi phục (LLD 05 mục 3.15): tờ giấy đủ để dựng lại bản cài khi cả máy đã mất, và cách chứng minh tờ giấy đó đúng.
@@ -29,11 +31,12 @@ type Places struct {
 	CAFile string
 }
 
-// Keys là ba mục bí mật của phiếu, mục 3, 4 và 5. Có đủ ba là đọc được mọi thứ trong hai bucket.
+// Keys là bốn mục bí mật của phiếu, mục 3 tới 6. Có đủ là đọc được mọi thứ trong hai bucket, và mở được mọi bí mật mà bản sao lưu PostgreSQL mang theo.
 type Keys struct {
 	AccessKey, SecretKey logging.Secret // mục 3: khoá chỉ đọc vào cả hai bucket
 	Identity             logging.Secret // mục 4: khoá đọc sự kiện
 	CipherPass           logging.Secret // mục 5: khoá đọc bản sao lưu PostgreSQL
+	InstallKey           logging.Secret // mục 6: khoá của bản cài, mở các bí mật nằm trong PostgreSQL
 }
 
 // Kit là cả tờ phiếu.
@@ -56,6 +59,7 @@ func (k Kit) Missing() []string {
 		{"SIEM_RECOVERY_SECRET_KEY", k.SecretKey.Reveal()},
 		{"SIEM_RECOVERY_IDENTITY", k.Identity.Reveal()},
 		{confCipher + " (pgbackrest.conf)", k.CipherPass.Reveal()},
+		{"SIEM_INSTALL_KEY", k.InstallKey.Reveal()},
 	} {
 		if f.value == "" {
 			out = append(out, f.name)
@@ -89,14 +93,15 @@ func (k Kit) Print(w io.Writer, now time.Time) error {
      khoá tải về, bí mật    %s
   4  khoá đọc sự kiện       %s
   5  khoá đọc PostgreSQL    %s
-  6  bản siem-go            %s
+  6  khoá bản cài           %s
+  7  bản siem-go            %s
 
 In ra giấy hoặc cất vào trình quản lý mật khẩu. Không để trên máy này: mất máy mà mất cả phiếu thì bản lưu thành rác.
 Ai có tờ này đọc được mọi log và cảnh báo đã lưu.
 Cất xong thì chạy: siemctl backup kit check
 `,
 		now.Format("02/01/2006"), k.Install, k.Endpoint, k.Region, k.EventsBucket, k.PostgresBucket,
-		k.AccessKey.Reveal(), k.SecretKey.Reveal(), k.Identity.Reveal(), k.CipherPass.Reveal(), k.Version)
+		k.AccessKey.Reveal(), k.SecretKey.Reveal(), k.Identity.Reveal(), k.CipherPass.Reveal(), k.InstallKey.Reveal(), k.Version)
 	return err
 }
 
@@ -169,12 +174,19 @@ func (e *KitError) Unwrap() error { return e.Err }
 // nhưng cũng không phải "đạt".
 var ErrNothingToTry = errors.New("there is nothing in the store yet to try this key on")
 
-// CheckKit chứng minh ba khoá trong typed dùng được, chỉ bằng chính chúng: tải tệp sự kiện mới nhất về và giải mã nó tới byte cuối, rồi
+// CheckKit chứng minh các khoá trong typed dùng được, chỉ bằng chính chúng: mở keyCheck, dấu của khoá bản cài trong PostgreSQL; tải tệp sự kiện mới nhất về và giải mã nó tới byte cuối, rồi
 // đọc danh sách bản sao lưu PostgreSQL. Không lấy khoá nào từ máy này: khoá trên máy đúng không nói gì về tờ giấy.
 //
 // Sai thì trả *KitError nêu đúng mục. newSandbox dựng chỗ chạy pgBackRest từ cấu hình của nó; chỗ đó được dọn trước khi hàm về.
-func CheckKit(ctx context.Context, where Places, typed Keys, newSandbox func(PgConf) Sandbox) error {
+func CheckKit(ctx context.Context, where Places, typed Keys, keyCheck []byte, newSandbox func(PgConf) Sandbox) error {
 	kit := Kit{Places: where, Keys: typed}
+	installKey, err := secretbox.ParseKey(typed.InstallKey)
+	if err == nil {
+		err = install.VerifyKey(keyCheck, where.Install, installKey)
+	}
+	if err != nil {
+		return &KitError{Item: 6, Err: err}
+	}
 	key, err := archive.ParseIdentity(typed.Identity.Reveal())
 	if err != nil {
 		return &KitError{Item: 4, Err: err}
@@ -232,20 +244,45 @@ const KitJobName = "kit-check"
 // kitEvery là hạn phải kiểm lại phiếu: giấy thất lạc, trình quản lý mật khẩu đổi, và không gì khác nhắc.
 const kitEvery = 90 * 24 * time.Hour
 
-// RecordKit ghi một lần kiểm phiếu; runErr khác nil là không đạt.
-func RecordKit(ctx context.Context, db lease.DB, runErr error) error {
-	return lease.Record(ctx, db, KitJobName, kitEvery, lease.Outcome{}, runErr)
+// kitItems là số mục có khoá cuối cùng trên phiếu của bản này. Phiếu kiểm đạt với ít mục hơn là phiếu in từ trước khi mục mới ra đời: nó đúng, nhưng không còn đủ.
+const kitItems = 6
+
+// kitReport là thứ một lần kiểm đạt để lại.
+type kitReport struct {
+	Items int `json:"items"`
 }
 
-// KitNotice trả câu nhắc về phiếu, rỗng khi đã kiểm trong 90 ngày. Nó phải là dòng đầu tiên người vận hành thấy: mọi bản sao lưu đều vô
+// RecordKit ghi một lần kiểm phiếu; runErr khác nil là không đạt.
+func RecordKit(ctx context.Context, db lease.DB, runErr error) error {
+	return lease.Record(ctx, db, KitJobName, kitEvery, lease.Outcome{Report: kitReport{Items: kitItems}}, runErr)
+}
+
+// KitProblems đổi câu nhắc về phiếu thành một sự cố nhẹ, mở cho tới khi phiếu được kiểm (ADR-0044). Chỉ gọi khi đã bật sao lưu: chưa sao lưu thì chưa có gì để dựng lại.
+func KitProblems(s lease.Status) []lease.Problem {
+	notice := KitNotice(s)
+	if notice == "" {
+		return nil
+	}
+	return []lease.Problem{{Key: "kit-unchecked", Text: notice}}
+}
+
+// KitNotice trả câu nhắc về phiếu, rỗng khi phiếu đủ mục và đã kiểm trong 90 ngày. Nó phải là dòng đầu tiên người vận hành thấy: mọi bản sao lưu đều vô
 // dụng nếu tờ giấy sai.
 func KitNotice(s lease.Status) string {
 	switch {
 	case s.LastOK.IsZero():
 		return "PHIẾU KHÔI PHỤC CHƯA ĐƯỢC KIỂM lần nào: mất máy lúc này thì chưa chắc dựng lại được. Chạy siemctl backup kit, cất phiếu, rồi siemctl backup kit check"
+	case !complete(s):
+		return "PHIẾU KHÔI PHỤC ĐÃ CŨ: nó được in trước khi có khoá bản cài (mục 6). Chạy siemctl backup kit, cất phiếu mới, huỷ phiếu cũ, rồi siemctl backup kit check"
 	case s.Age > kitEvery:
 		return fmt.Sprintf("PHIẾU KHÔI PHỤC đã %d ngày chưa kiểm lại; chạy siemctl backup kit check", int(s.Age.Hours()/24))
 	default:
 		return ""
 	}
+}
+
+// complete báo lần kiểm đạt gần nhất có gồm mọi mục của phiếu bây giờ không.
+func complete(s lease.Status) bool {
+	rep, ok := lease.ReportOf[kitReport](s)
+	return ok && rep.Items >= kitItems
 }

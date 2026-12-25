@@ -104,6 +104,7 @@ func (c Config) publicSecrets() []error {
 		key   string
 		value logging.Secret
 	}{
+		{"install.key", c.Install.Key},
 		{"postgres.dsn", c.Postgres.DSN},
 		{"api.postgres_dsn", c.API.PostgresDSN},
 		{"api.token", c.API.Token},

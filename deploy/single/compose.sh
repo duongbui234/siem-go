@@ -34,6 +34,8 @@ export SINGLE_INGEST_KEY
 # (mục 3.10). Chưa bật thì biến vẫn phải có mặt, để trống: Compose dừng khi thiếu biến, còn trống thì nó không tạo tệp bí mật
 # nào.
 if ! grep -q '^SIEM_ARCHIVE_SECRET_KEY=' "$dir/secrets.env"; then export SIEM_ARCHIVE_SECRET_KEY=; fi
+# Bản cài sinh trước ngày 26/12/2026 chưa có khoá này; install-key.sh thêm nó lúc lên bản mới.
+if ! grep -q '^SIEM_INSTALL_KEY=' "$dir/secrets.env"; then export SIEM_INSTALL_KEY=; fi
 SINGLE_PGBACKREST_CONF='' SINGLE_ARCHIVE_MODE=off SINGLE_BACKUP_REV=off
 if [ -r "$dir/pgbackrest.conf" ]; then
   SINGLE_PGBACKREST_CONF=$(cat "$dir/pgbackrest.conf")

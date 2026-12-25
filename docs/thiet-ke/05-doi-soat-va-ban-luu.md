@@ -693,7 +693,8 @@ PHIẾU KHÔI PHỤC siem-go · 26/12/2026 · mã bản cài 6f1c…
      khoá tải về, bí mật    K003…
   4  khoá đọc sự kiện       AGE-SECRET-KEY-PQ-1…
   5  khoá đọc PostgreSQL    …
-  6  bản siem-go            v0.2.0
+  6  khoá bản cài           …
+  7  bản siem-go            v0.2.0
 
 In ra giấy hoặc cất vào trình quản lý mật khẩu. Không để trên máy này…
 Cất xong thì chạy: siemctl backup kit check
@@ -701,10 +702,10 @@ Cất xong thì chạy: siemctl backup kit check
 
 - Chỉ in ra terminal; đầu ra không phải terminal thì từ chối, trừ khi có `-force`. Không ghi gì vào log. Thiếu một mục thì từ chối in: phiếu thiếu không dựng lại được gì.
 - **Khoá nằm ở đâu trên máy:** `pgbackrest.conf` và `recovery.env` của thư mục cài, 0600. `recovery.env` không vào container nào. `deploy/single/storage.sh` hỏi chỗ lưu và ba khoá của nhà cho thuê, sinh hai khoá mã hoá, ghi cả bốn tệp, và từ chối chạy lần hai: khai đè là đổi khoá giữa chừng.
-- `kit check` hỏi mục 3, 4, 5, không hiện chữ gõ vào. Rồi, **chỉ bằng thứ vừa gõ**: tải bản kê và tệp mới nhất, giải mã, so `sha256_plain`; chạy `pgbackrest info` với khoá vừa gõ. Đạt thì ghi dòng `kit-check` của `job_state`, chu kỳ 90 ngày.
+- `kit check` hỏi mục 3 tới 6, không hiện chữ gõ vào. Rồi, **chỉ bằng thứ vừa gõ**: mở dấu của khoá bản cài ở PostgreSQL; tải bản kê và tệp mới nhất, giải mã, so `sha256_plain`; chạy `pgbackrest info` với khoá vừa gõ. Đạt thì ghi dòng `kit-check` của `job_state`, chu kỳ 90 ngày.
 - Sai thì nói mục nào sai và không chép lại thứ đã gõ. Khoá PostgreSQL sai không báo là "sai khoá": AES-CBC giải ra byte ngẫu nhiên và pgBackRest than tệp sai dạng, nên siem-go đổi loại lỗi đó thành "mục 5". Chưa có gì trên kho để thử cũng không phải là đạt.
-- Chưa đạt lần nào, hay quá 90 ngày, thì `backup status` nói ở dòng đầu. Nửa sau biến nó thành sự cố.
-- Nửa sau thêm mục 7: khoá bản cài.
+- Chưa đạt lần nào, hay quá 90 ngày, thì `backup status` nói ở dòng đầu, và có một sự cố nhẹ `kit-unchecked` mở cho tới lần kiểm đạt kế.
+- Mục 6, khoá bản cài, có từ ticket 30. Lần kiểm đạt ghi lại số mục, nên phiếu in từ trước đó bị nhắc là đã cũ.
 
 ### 3.16 Khôi phục thử hằng tuần
 

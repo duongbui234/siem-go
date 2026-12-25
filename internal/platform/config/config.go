@@ -26,6 +26,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/egress"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 )
 
 // Config là cấu hình chung. Mỗi target thêm phần của nó dưới khoá riêng ở ticket của nó.
@@ -93,6 +94,8 @@ type Install struct {
 	// AcceptIDs là mã bản cài khác mà bên đọc vẫn nhận, ví dụ bản ghi còn trong Kafka từ một lần
 	// cấu hình sai (ADR-0036 mục 8). Trong biến môi trường ngăn bởi dấu phẩy.
 	AcceptIDs []string `koanf:"accept_ids"`
+	// Key là khoá của bản cài, 64 ký tự hex: nó khoá mọi bí mật nằm trong PostgreSQL, như mật khẩu của kênh gửi (gói secretbox). Đặt bằng SIEM_INSTALL_KEY thay vì trong tệp. Trống thì không khai được kênh nào cần bí mật.
+	Key logging.Secret `koanf:"key"`
 }
 
 // UUID trả mã bản cài đã khai; uuid.Nil khi để trống. Chỉ gọi sau khi Load đã kiểm dạng.
@@ -424,6 +427,7 @@ var envKeys = map[string]string{
 	"SIEM_SINK_CLICKHOUSE_USER":     "sink.clickhouse_user",
 	"SIEM_SINK_CLICKHOUSE_PASSWORD": "sink.clickhouse_password",
 
+	"SIEM_INSTALL_KEY":  "install.key",
 	"SIEM_EGRESS_ALLOW": "egress.allow",
 
 	"SIEM_ARCHIVE_ENDPOINT":   "archive.endpoint",
@@ -660,6 +664,11 @@ func (i Install) validate() []error {
 	for _, s := range i.AcceptIDs {
 		if _, err := uuid.Parse(s); err != nil {
 			errs = append(errs, fmt.Errorf("install.accept_ids %q: want a UUID", s))
+		}
+	}
+	if i.Key != "" {
+		if _, err := secretbox.ParseKey(i.Key); err != nil {
+			errs = append(errs, fmt.Errorf("install.key (SIEM_INSTALL_KEY): %w", err))
 		}
 	}
 	return errs
