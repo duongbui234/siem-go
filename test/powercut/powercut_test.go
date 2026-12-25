@@ -36,7 +36,7 @@ const (
 	minSend  = 10 * time.Second
 	maxSend  = 40 * time.Second
 	// roundLimit là hạn của một vòng: quá nó thì bài hỏng, thay vì đứng tới hết hạn của cả lượt.
-	roundLimit = 8 * time.Minute
+	roundLimit = 20 * time.Minute
 )
 
 // plan là kịch bản của một vòng. Chỉ phụ thuộc hạt giống và số vòng, nên chạy lại được đúng một vòng bằng FROM.
@@ -141,7 +141,7 @@ func round(t *testing.T, in *install, name string, p plan, durable bool) result 
 	overlay(ctx, t, in.disk, disk)
 
 	v := boot(ctx, t, disk, in.key, "")
-	v.waitReady(ctx, t, 2*time.Minute)
+	v.waitReady(ctx, t, 5*time.Minute)
 	up := time.Since(start)
 	if !durable {
 		v.setFlush(ctx, t, false)
@@ -158,7 +158,7 @@ func round(t *testing.T, in *install, name string, p plan, durable bool) result 
 		})
 		again.setFlush(ctx, t, true)
 	}
-	again.waitReady(ctx, t, 3*time.Minute)
+	again.waitReady(ctx, t, 5*time.Minute)
 	back := time.Since(cut)
 	again.waitDrained(ctx, t)
 
@@ -266,7 +266,7 @@ func (v *vm) setFlush(ctx context.Context, t *testing.T, on bool) {
 func (v *vm) waitDrained(ctx context.Context, t *testing.T) {
 	t.Helper()
 	calm := 0
-	v.wait(ctx, t, "hai nhóm đọc hết", 2*time.Minute, time.Second, func(ctx context.Context) (bool, string) {
+	v.wait(ctx, t, "hai nhóm đọc hết", 6*time.Minute, time.Second, func(ctx context.Context) (bool, string) {
 		out, err := v.ssh(ctx, nil, kafka+"kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups 2>&1")
 		if err != nil {
 			return false, err.Error()
@@ -368,7 +368,7 @@ func (v *vm) waitAlert(ctx context.Context, t *testing.T) int {
 		}
 		return n
 	}
-	for deadline := time.Now().Add(3 * time.Minute); count() == 0; {
+	for deadline := time.Now().Add(5 * time.Minute); count() == 0; {
 		if time.Now().After(deadline) {
 			return 0
 		}

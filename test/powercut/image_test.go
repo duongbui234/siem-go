@@ -360,7 +360,7 @@ func installDisk(ctx context.Context, t *testing.T, base, key, work string) *ins
 			t.Fatal(err)
 		}
 	}
-	v.waitReady(ctx, t, 2*time.Minute)
+	v.waitReady(ctx, t, 5*time.Minute)
 	v.must(ctx, t, "dừng bản cài", nil, compose+"stop 2>&1")
 	v.poweroff(ctx, t)
 	return in

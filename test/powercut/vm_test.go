@@ -26,7 +26,7 @@ type vm struct {
 	exited chan struct{} // đóng khi tiến trình QEMU đã được thu dọn
 }
 
-// boot bật máy ảo từ ổ disk và chờ SSH trả lời, tối đa 90 giây. Màn hình nối tiếp ghi vào disk + ".log".
+// boot bật máy ảo từ ổ disk và chờ SSH trả lời, tối đa ba phút. Màn hình nối tiếp ghi vào disk + ".log".
 // Máy ảo bị giết khi bài kết thúc, dù bài hỏng ở đâu.
 func boot(ctx context.Context, t *testing.T, disk, key, seed string) *vm {
 	t.Helper()
@@ -54,18 +54,32 @@ func boot(ctx context.Context, t *testing.T, disk, key, seed string) *vm {
 	}()
 	t.Cleanup(v.kill)
 
-	line, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", v.cmd.Process.Pid))
-	if err != nil {
-		t.Fatalf("đọc dòng lệnh của QEMU: %v", err)
-	}
-	if err := checkArgs(strings.Split(strings.TrimRight(string(line), "\x00"), "\x00")[1:]); err != nil {
+	if err := checkArgs(v.commandLine(ctx, t)); err != nil {
 		t.Fatalf("KHÔNG CHẠY: %v", err)
 	}
-	v.wait(ctx, t, "SSH trả lời", 90*time.Second, time.Second, func(ctx context.Context) (bool, string) {
+	v.wait(ctx, t, "SSH trả lời", 3*time.Minute, time.Second, func(ctx context.Context) (bool, string) {
 		_, err := v.ssh(ctx, nil, "true")
 		return err == nil, fmt.Sprint(err)
 	})
 	return v
+}
+
+// commandLine đọc tham số thật của tiến trình QEMU, bỏ tên chương trình. Start về ngay khi exec thành công, mà lúc đó kernel có
+// khi chưa đặt xong tham số và /proc còn trống, nên phải đọc lại tới khi có.
+func (v *vm) commandLine(ctx context.Context, t *testing.T) []string {
+	t.Helper()
+	for range 100 {
+		line, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", v.cmd.Process.Pid))
+		if err != nil {
+			t.Fatalf("đọc dòng lệnh của QEMU: %v", err)
+		}
+		if len(line) > 0 {
+			return strings.Split(strings.TrimRight(string(line), "\x00"), "\x00")[1:]
+		}
+		sleep(ctx, t, 20*time.Millisecond)
+	}
+	t.Fatalf("QEMU không có dòng lệnh nào trong /proc: %s", v.output.String())
+	return nil
 }
 
 // kill giết QEMU và chờ nó được thu dọn. Gọi nhiều lần được.
@@ -128,15 +142,19 @@ func (v *vm) must(ctx context.Context, t *testing.T, what string, stdin io.Reade
 	return strings.TrimSpace(out)
 }
 
+// callLimit là hạn của một lệnh trong máy ảo. Lệnh nặng nhất là công cụ của Kafka, một JVM mới mỗi lần: 3 giây lúc máy yên,
+// quá 20 giây khi máy chủ có hàng chục tiến trình tranh CPU.
+const callLimit = time.Minute
+
 // wait gọi check mỗi every tới khi nó báo xong. Quá limit thì dừng bài, kèm trạng thái cuối cùng check thấy và
-// phần cuối màn hình của máy ảo. Mỗi lần gọi check có tối đa 20 giây, để một lệnh treo không ăn hết hạn.
+// phần cuối màn hình của máy ảo. Mỗi lần gọi check có tối đa callLimit, để một lệnh treo không ăn hết hạn.
 func (v *vm) wait(ctx context.Context, t *testing.T, what string, limit, every time.Duration, check func(context.Context) (bool, string)) {
 	t.Helper()
 	ctx, cancel := context.WithTimeoutCause(ctx, limit, fmt.Errorf("quá %v", limit))
 	defer cancel()
 	state := "chưa hỏi được lần nào"
 	for {
-		one, done := context.WithTimeout(ctx, 20*time.Second)
+		one, done := context.WithTimeout(ctx, callLimit)
 		ok, now := check(one)
 		done()
 		if ok {

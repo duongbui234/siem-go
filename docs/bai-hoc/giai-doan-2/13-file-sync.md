@@ -72,7 +72,7 @@ v.cmd.SysProcAttr = &syscall.SysProcAttr{
 
 **Biết con chết vì gì.** `cmd.Process.Kill()` chỉ gửi tín hiệu. Phải `Wait` rồi đọc `ProcessState` mới biết nó chết vì tín hiệu nào. `cut` đòi đúng `SIGKILL`: QEMU đã tự thoát từ trước thì vòng đó không đo gì cả.
 
-**Hai tầng hạn.** `context.WithTimeoutCause` cho cả vòng (8 phút), và một hạn ngắn hơn cho từng lần hỏi (20 giây). Thiếu tầng trong thì một lệnh `ssh` treo ăn hết hạn của cả vòng, và câu lỗi không nói được nó treo ở đâu.
+**Hai tầng hạn.** `context.WithTimeoutCause` cho cả vòng (20 phút), và một hạn ngắn hơn cho từng lần hỏi (một phút). Thiếu tầng trong thì một lệnh `ssh` treo ăn hết hạn của cả vòng, và câu lỗi không nói được nó treo ở đâu.
 
 ## 4. Vì sao không làm cách khác
 
