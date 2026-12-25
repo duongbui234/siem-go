@@ -3,6 +3,8 @@ package siemctl
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -11,6 +13,11 @@ import (
 // kết nối nào.
 func TestRunUsageErrors(t *testing.T) {
 	t.Parallel()
+	// Một tệp trong SIEM_SECRETS_DIR phải tới được cấu hình: đặt vào đó một giá trị mà cấu hình từ chối.
+	secrets := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secrets, "SIEM_INSTALL_PROFILE"), []byte("prod\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name string
 		args []string
@@ -23,6 +30,14 @@ func TestRunUsageErrors(t *testing.T) {
 		{name: "-new-store chỉ cho up", args: []string{"migrate", "down", "-new-store"}, want: "new-store"},
 		{name: "thừa đối số", args: []string{"migrate", "up", "now"}, want: `"now"`},
 		{name: "tệp cấu hình không có", args: []string{"migrate", "up", "-config", "/khong/co.yaml"}, want: "/khong/co.yaml"},
+		{
+			name: "thư mục bí mật không đọc được", args: []string{"migrate", "up"}, env: []string{"SIEM_SECRETS_DIR=/khong/co"},
+			want: "read SIEM_SECRETS_DIR",
+		},
+		{
+			name: "giá trị sai trong tệp bí mật", args: []string{"migrate", "up"}, env: []string{"SIEM_SECRETS_DIR=" + secrets},
+			want: `install.profile "prod"`,
+		},
 		{
 			name: "cấu hình sai dạng", args: []string{"migrate", "up"}, env: []string{"SIEM_INSTALL_PROFILE=prod"},
 			want: "install.profile",

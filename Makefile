@@ -102,12 +102,41 @@ proto-gen: ## Sinh lại mã Go từ api/proto vào gen/ (commit gen/ cùng .pro
 # Các bước của check độc lập với nhau (không bước nào ghi vào cây mã) nên chạy song song. -k: một
 # bước hỏng vẫn chạy hết các bước kia để thấy mọi lỗi trong một lượt, và lệnh vẫn thoát khác 0.
 # --output-sync=target: đầu ra của mỗi bước in liền một khối khi bước đó xong.
-CHECKS = fmt-check toolchain-check proto vet lint-go lint-md lint-actions vuln secrets docs-check test
+CHECKS = fmt-check toolchain-check proto vet lint-go lint-md lint-actions vuln secrets docs-check single-config-check test
 CHECK_JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 
 .PHONY: check
 check: ## Đúng tập kiểm CI chạy; chạy trước mỗi commit
 	@$(MAKE) --no-print-directory -k -j$(CHECK_JOBS) --output-sync=target $(CHECKS)
+
+# Kiểu một máy (deploy/single, LLD 05 mục 3.8). SINGLE_DIR là thư mục cài do deploy/single/setup.sh sinh;
+# không có mặc định, để không lệnh nào đụng nhầm bản cài khác: up.sh và compose.sh báo lỗi khi thiếu.
+IMAGE ?= siem-go:local
+SINGLE_DIR ?=
+
+.PHONY: image
+image: ## Dựng image siem-go từ Dockerfile, mang mã commit (tên: IMAGE=siem-go:local)
+	docker build --build-arg VERSION="$$(git describe --tags --always --dirty)" -t $(IMAGE) .
+
+.PHONY: image-vuln
+image-vuln: image ## govulncheck trên hai binary nằm trong image (F-09, T-10)
+	scripts/image-vuln.sh $(IMAGE) $(GOTOOL) govulncheck
+
+.PHONY: single-up
+single-up: image ## Kiểu một máy: dựng image, áp lược đồ, chạy: make single-up SINGLE_DIR=/duong/dan/cai
+	deploy/single/up.sh "$(SINGLE_DIR)"
+
+.PHONY: single-down
+single-down: ## Dừng kiểu một máy, giữ dữ liệu: make single-down SINGLE_DIR=/duong/dan/cai
+	deploy/single/compose.sh "$(SINGLE_DIR)" down
+
+.PHONY: single-config-check
+single-config-check: ## Kiểm Compose, cổng, bước cài của kiểu một máy; không cần Docker daemon
+	scripts/single-config-check.sh
+
+.PHONY: single-check
+single-check: ## Dựng kiểu một máy trong dự án riêng, gửi, tắt, dựng lại, rồi xoá (1 tới 2 phút)
+	scripts/single-check.sh
 
 LAB_COMPOSE = docker compose -f deploy/lab/compose.yaml
 

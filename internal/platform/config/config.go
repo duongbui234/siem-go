@@ -2,7 +2,8 @@
 // và kiểm hợp lệ trước khi mở bất kỳ cổng nào (quy-tac-code mục 6).
 //
 // Thứ tự nguồn: mặc định, rồi tệp YAML (nếu có), rồi biến môi trường SIEM_* đè lên,
-// để triển khai đổi một giá trị mà không phải sửa tệp.
+// để triển khai đổi một giá trị mà không phải sửa tệp. Bí mật còn vào được bằng tệp, mỗi biến một tệp
+// (WithSecretFiles): container không để lộ chúng qua `docker inspect`.
 package config
 
 import (
@@ -300,14 +301,15 @@ const (
 // tên biến thì giá trị bị bỏ qua, mà không được thành lỗi vì Kubernetes tự đặt biến SIEM_* theo
 // tên service. Chỉ trả tên, không bao giờ giá trị: biến gõ sai có thể đang mang mật khẩu.
 func UnknownEnv(env []string) []string {
-	siemctlOnly := []string{EnvClickHouseAdminUser, EnvClickHouseAdminPassword, EnvPostgresAdminDSN}
+	// Biến có người đọc mà không phải khoá cấu hình: ba biến của riêng siemctl, và thư mục tệp bí mật.
+	elsewhere := []string{EnvClickHouseAdminUser, EnvClickHouseAdminPassword, EnvPostgresAdminDSN, EnvSecretsDir}
 	var unknown []string
 	for _, kv := range env {
 		name, _, ok := strings.Cut(kv, "=")
 		if !ok || !strings.HasPrefix(name, "SIEM_") || strings.HasPrefix(name, EnvPasswordPrefix) {
 			continue
 		}
-		if _, known := envKeys[name]; known || slices.Contains(siemctlOnly, name) {
+		if _, known := envKeys[name]; known || slices.Contains(elsewhere, name) {
 			continue
 		}
 		unknown = append(unknown, name)
@@ -487,7 +489,7 @@ func loopback(host string) bool {
 // validate kiểm các trường đã nạp; Load gọi nó trước khi cổng nào được mở. Gom mọi lỗi bằng
 // errors.Join để người vận hành sửa một lượt. Trường chỉ một target cần thì target tự kiểm ở New.
 func (c Config) validate() error {
-	errs := append(c.Install.validate(), c.Archive.validate()...)
+	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.publicSecrets())
 	var l slog.Level
 	if err := l.UnmarshalText([]byte(c.Log.Level)); err != nil {
 		errs = append(errs, fmt.Errorf("log.level %q: want debug, info, warn or error", c.Log.Level))

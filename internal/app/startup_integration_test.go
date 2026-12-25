@@ -152,14 +152,14 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 		{
 			name:    "sống lại với topic một bản sao",
 			adjust:  func(s *kafkax.TopicSpec) { s.Replicas, s.MinInSync = 1, 1 },
-			wantErr: []string{"ingest.raw: replication factor is 1, need at least 3", "(install.profile=cluster)"},
+			wantErr: []string{"ingest.raw: replication factor is 1, need at least 3", "(install.profile=lab)"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			prefix := testkit.Name(t, "start") + "-"
 			names := kafkax.NewNames(prefix)
-			createTopics(t, install.Cluster, names, tt.adjust, names.IngestRaw)
+			createTopics(t, install.Lab, names, tt.adjust, names.IngestRaw)
 
 			pki := testkit.NewPKI(t)
 			server := pki.Server(t)
@@ -171,7 +171,8 @@ func TestApp_KafkaDownAtStart_F14(t *testing.T) {
 			seedCert(t, db, "web-01", web)
 			env := []string{
 				"SIEM_INSTALL_ID=" + identity.ID.String(),
-				"SIEM_INSTALL_PROFILE=cluster",
+				// lab đòi topic y như cluster; cluster thì bị từ chối ngay vì cầm mật khẩu công khai của lab.
+				"SIEM_INSTALL_PROFILE=lab",
 				"SIEM_INSTALL_DESIGN_EPS=5",
 				"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
 				"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),

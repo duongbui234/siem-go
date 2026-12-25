@@ -9,7 +9,7 @@
 // lượt, `reconcile ack` đóng sự cố mất hẳn (mục 3.3, 3.4). `siemctl archive status` cho biết bucket của
 // bản lưu có dùng được không (mục 3.10).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
-// môi trường của riêng siemctl.
+// môi trường của riêng siemctl, hay tệp cùng tên trong SIEM_SECRETS_DIR (config.WithSecretFiles).
 package siemctl
 
 import (
@@ -69,7 +69,7 @@ const installLock = 0x7369656d_696e7374 // "siem" "inst"
 // vì treo.
 const topicTimeout = time.Minute
 
-// clickhouseAccounts là tài khoản trong migrations/clickhouse/accounts.sql (06-1 mục 6.4).
+// clickhouseAccounts là tài khoản trong migrations/clickhouse/accounts.sql (LLD 02 mục 4.1).
 var clickhouseAccounts = []string{"siem_writer", "siem_reader"}
 
 // UsageError là lỗi dùng sai lệnh hay thiếu cấu hình; main thoát mã 2.
@@ -100,6 +100,10 @@ func ExitCode(err error) int {
 // với lỗi của dòng lệnh và biến môi trường thì chưa có kết nối nào được mở, với giá trị mà kho từ
 // chối thì đã nối nhưng chưa ghi gì. Chặn tới khi xong hoặc ctx huỷ.
 func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Writer) error {
+	env, err := config.WithSecretFiles(env)
+	if err != nil {
+		return &UsageError{Err: err}
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "migrate":

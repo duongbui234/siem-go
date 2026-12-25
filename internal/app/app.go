@@ -14,6 +14,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -32,8 +33,26 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// version là phiên bản của bản build, đặt bằng -ldflags "-X …/internal/app.version=v0.1.0".
-var version = "dev"
+// version là phiên bản đặt lúc build bằng -ldflags "-X …/internal/app.version=v0.1.0-3-gabc". Chỉ
+// Dockerfile đặt nó: bên trong image không có .git nên Go không tự ghi được mã commit. Trống ở mọi bản
+// build khác; hỏi buildVersion, đừng đọc thẳng biến này.
+var version string
+
+// buildVersion trả phiên bản ghi vào siem_build_info, để nhìn /metrics là biết tiến trình đang chạy
+// commit nào. linked là giá trị -ldflags (biến version), thắng khi có. Không có thì dùng thứ `go build` tự
+// ghi vào binary khi build trong một cây git: phiên bản suy từ tag, giờ và mã commit, kèm "+dirty" khi cây
+// còn sửa dở. Không có cả hai (go test, `go run` một tệp) thì là "dev". info nil được: binary không mang
+// thông tin build.
+func buildVersion(linked string, info *debug.BuildInfo) string {
+	switch {
+	case linked != "":
+		return linked
+	case info != nil && info.Main.Version != "" && info.Main.Version != "(devel)":
+		return info.Main.Version
+	default:
+		return "dev"
+	}
+}
 
 // allTargets là giá trị -target chạy mọi target trong một tiến trình (lab, test e2e).
 const allTargets = "all"
@@ -107,7 +126,10 @@ func (d Deps) Group(name string) string { return kafkax.Group(d.Config.Kafka.Top
 // UsageError là lỗi do người chạy truyền sai cờ hay cấu hình; main thoát mã 2.
 type UsageError struct{ Err error }
 
+// Error trả thông điệp của lỗi bên trong.
 func (e *UsageError) Error() string { return e.Err.Error() }
+
+// Unwrap cho errors.Is và errors.As nhìn vào lỗi bên trong.
 func (e *UsageError) Unwrap() error { return e.Err }
 
 // ExitCode trả mã thoát cho lỗi của Run: 0 khi nil, 2 khi dùng sai, 1 với mọi lỗi khác.
@@ -207,6 +229,9 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	if err != nil {
 		return &UsageError{Err: err}
 	}
+	if env, err = config.WithSecretFiles(env); err != nil {
+		return &UsageError{Err: err}
+	}
 	cfg, err := config.Load(env, *configPath)
 	if err != nil {
 		return &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
@@ -230,10 +255,11 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	}
 	logInstallation(ctx, log, cfg)
 
+	info, _ := debug.ReadBuildInfo() // nil khi không đọc được: buildVersion trả "dev"
 	buildInfo := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name:        "siem_build_info",
 		Help:        "Build version and target of this process; value is always 1.",
-		ConstLabels: prometheus.Labels{"version": version, "target": *targetFlag},
+		ConstLabels: prometheus.Labels{"version": buildVersion(version, info), "target": *targetFlag},
 	})
 	buildInfo.Set(1)
 	accepted := prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -433,6 +459,8 @@ type adminServer struct {
 	served chan struct{}
 }
 
+// serveAdmin mở /healthz, /readyz và /metrics trên l, phục vụ ở goroutine riêng tới khi stop. Run gọi sau
+// khi mọi target đã tạo xong. Không chặn; l thuộc về máy chủ trả ra từ đây.
 func serveAdmin(l net.Listener, c *health.Checker, reg *prometheus.Registry) *adminServer {
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", c.Handler())
@@ -560,6 +588,7 @@ func (p *process) closeReturned(ctx context.Context, returned map[string]bool) {
 	}
 }
 
+// targetNames trả tên mọi target của ts, xếp theo chữ cái: cho -list-targets và câu báo lỗi.
 func targetNames(ts []Target) []string {
 	names := make([]string, 0, len(ts))
 	for _, t := range ts {
@@ -569,6 +598,8 @@ func targetNames(ts []Target) []string {
 	return names
 }
 
+// selectTargets trả các target mà -target=name chọn: một cái theo tên, hay tất cả khi name là "all". Trống
+// hay không có trong bảng thì lỗi kể ra mọi tên hợp lệ.
 func selectTargets(ts []Target, name string) ([]Target, error) {
 	valid := strings.Join(append(targetNames(ts), allTargets), ", ")
 	switch name {

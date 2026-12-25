@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# Bài thử của kiểu một máy trên container thật (LLD 05 mục 3.8, 9): dựng, tạo nguồn, gửi, tìm thấy, tắt
+# êm, `down`, `up`, dữ liệu vẫn còn. Cùng lượt đó kiểm những thứ chỉ thấy được khi đang chạy: bí mật không
+# nằm trong `docker inspect`, tiến trình là uid 65532, Kafka fsync mọi topic, cổng chỉ mở ở loopback.
+#
+#   scripts/single-check.sh          # hoặc make single-check; 1 tới 2 phút, cần Docker và khoảng 1 GB RAM trống
+#
+# Chạy được khi lab và bản cài thật đang chạy: dự án Compose, image, volume, dải mạng và cổng (cộng 10000)
+# đều riêng. Mọi thứ nó tạo mang tên siem-go-single-check, và nó chỉ xoá theo đúng tên đó, ở mọi đường thoát.
+# Bị kill -9 thì phần sót lại được dọn ở lượt sau, trước khi dựng. Mỗi lúc một lượt trên cả máy.
+#
+# Mã thoát khác 0 khi một kiểm hỏng, hay khi không chạy được (in "KHÔNG CHẠY").
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+export SINGLE_PROJECT=siem-go-single-check SINGLE_IMAGE=siem-go:single-check
+export SINGLE_NET=10.91.85 SINGLE_PORT_OFFSET=10000
+ingest=127.0.0.1:18445 api=127.0.0.1:18087 admin=127.0.0.1:19465
+
+skip() { echo "KHÔNG CHẠY: $1" >&2; exit 1; }
+docker info >/dev/null 2>&1 || skip "không nối được Docker"
+# Khoá và thư mục tạm ở /tmp, không theo TMPDIR: dự án Compose là của cả máy, nên hai lượt có TMPDIR khác
+# nhau vẫn phải thấy nhau.
+exec 9>"/tmp/$SINGLE_PROJECT.lock"
+flock -n 9 || skip "một lượt single-check khác đang chạy trên máy này"
+
+# Đang giữ khoá, nên thư mục tạm nào mang tên này cũng là của một lượt đã bị kill -9; trong đó có mật khẩu.
+find /tmp -maxdepth 1 -type d -user "$(id -u)" -name "$SINGLE_PROJECT.??????" -exec rm -rf {} +
+work=$(mktemp -d "/tmp/$SINGLE_PROJECT.XXXXXX")
+dir=$work/cai # thư mục cài
+fail=0
+ok()  { printf 'ok    %s\n' "$1"; }
+bad() { printf 'HỎNG  %s: %s\n' "$1" "$2" >&2; fail=1; }
+die() { bad "$1" "$2"; exit 1; }
+compose() { "$root/deploy/single/compose.sh" "$dir" "$@"; }
+
+# clean xoá image của bài và mọi container, volume, mạng mang nhãn của dự án thử, rồi đếm lại; trả 1 và nói
+# ra khi còn sót. Tìm theo nhãn chứ không qua compose.yaml, nên vẫn dọn được khi hỏng trước lúc có thư mục
+# cài, và không bao giờ chạm dự án khác.
+clean() {
+  local label=label=com.docker.compose.project=$SINGLE_PROJECT ids left
+  ids=$(docker ps --all --quiet --filter "$label");      [ -z "$ids" ] || docker rm --force --volumes $ids >/dev/null
+  ids=$(docker volume ls --quiet --filter "$label");     [ -z "$ids" ] || docker volume rm $ids >/dev/null
+  ids=$(docker network ls --quiet --filter "$label");    [ -z "$ids" ] || docker network rm $ids >/dev/null
+  ids=$(docker images --quiet "$SINGLE_IMAGE");          [ -z "$ids" ] || docker image rm "$SINGLE_IMAGE" >/dev/null
+  left=$(docker ps --all --quiet --filter "$label"; docker volume ls --quiet --filter "$label"
+    docker network ls --quiet --filter "$label"; docker images --quiet "$SINGLE_IMAGE")
+  [ -z "$left" ] || { echo "single-check: còn sót, chưa xoá được: $(paste -sd' ' <<<"$left")" >&2; return 1; }
+}
+# finish chạy ở mọi đường thoát: in log khi hỏng, rồi dọn. Dọn không sạch cũng là hỏng. Bỏ qua Ctrl+C trong
+# lúc dọn, để bấm hai lần không bỏ lại container đang chạy.
+finish() {
+  local rc=$? cleaned="đã dọn sạch"
+  trap - EXIT
+  trap '' INT TERM
+  set +e
+  if [ "$rc" -ne 0 ] && [ -e "$dir/compose.env" ]; then
+    echo "--- trạng thái và log khi hỏng" >&2
+    compose ps --all >&2
+    compose logs --tail 60 >&2
+  fi
+  clean || { cleaned="CHƯA dọn sạch"; [ "$rc" -ne 0 ] || rc=1; }
+  rm -rf "$work"
+  if [ "$rc" -eq 0 ]; then echo "single-check: đạt, $cleaned"; else echo "single-check: HỎNG (mã $rc), $cleaned" >&2; fi
+  exit "$rc"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+clean
+
+# --- Image -------------------------------------------------------------------
+version=$(git -C "$root" describe --tags --always --dirty)
+make -C "$root" --no-print-directory image IMAGE="$SINGLE_IMAGE" >"$work/build.log" 2>&1 || {
+  tail -n 40 "$work/build.log" >&2
+  die "dựng image" "xem log ở trên"
+}
+user=$(docker image inspect "$SINGLE_IMAGE" --format '{{.Config.User}}')
+[ "$user" = 65532:65532 ] && ok "image khai uid $user" || bad "uid của image" "thấy '$user', muốn 65532:65532"
+
+# --- Bước cài đặt chạy lại được --------------------------------------------------
+"$root/deploy/single/setup.sh" "$dir" >/dev/null
+sums() { (cd "$dir" && find . -type f -exec sha256sum {} + | sort -k2); }
+before=$(sums)
+"$root/deploy/single/setup.sh" "$dir" >/dev/null
+[ "$before" = "$(sums)" ] && ok "chạy lại setup.sh không đổi tệp nào" || bad "chạy lại setup.sh" "có tệp bị đổi"
+for f in secrets.env certs/ca.key certs/ingest.key; do
+  mode=$(stat -c %a "$dir/$f")
+  [ "$mode" = 600 ] && ok "$f là 0600" || bad "quyền của $f" "thấy $mode"
+done
+
+# --- Dựng ----------------------------------------------------------------------
+# Shell đang giữ biến của `make lab-env` là ca hay gặp nhất khi dựng bản thật: chúng không được lọt vào.
+start=$SECONDS
+SIEM_PASSWORD_SIEM_APP=lab-only-postgres SIEM_API_TOKEN=lab-only-alert-api-token-0123456789 \
+  "$root/deploy/single/up.sh" "$dir" >"$work/up.log" 2>&1 || { cat "$work/up.log" >&2; die "dựng lần đầu" "up.sh hỏng"; }
+ok "dựng xong sau $((SECONDS - start)) giây"
+# Ghi ra tệp rồi mới tìm: `grep -q` thoát ngay ở dòng khớp, curl đang ghi dở thì lỗi, và pipefail biến một
+# lần khớp thành hỏng, lúc có lúc không.
+curl -fsS --max-time 5 "http://$admin/metrics" >"$work/metrics" || die "/metrics" "cổng quản trị không trả lời"
+grep -qF "siem_build_info{target=\"all\",version=\"$version\"} 1" "$work/metrics" \
+  && ok "siem_build_info mang $version" || bad "phiên bản đang chạy" "không thấy $version ở /metrics"
+
+# --- Những thứ chỉ thấy khi đang chạy ------------------------------------------------
+pid=$(docker inspect "$(compose ps --quiet siem-go)" --format '{{.State.Pid}}')
+uid=$(awk '$1 == "Uid:" { print $2, $3, $4, $5 }' "/proc/$pid/status")
+[ "$uid" = "65532 65532 65532 65532" ] && ok "tiến trình siem-go chạy bằng uid 65532" || bad "uid của tiến trình" "thấy '$uid'"
+
+# siemctl chỉ sống vài giây mỗi lần gọi, mà nó cầm mật khẩu quản trị: tạo sẵn một container của nó, không
+# chạy, để cùng được soi.
+compose create siemctl >/dev/null 2>&1 || bad "container siemctl" "không tạo được"
+mapfile -t containers < <(docker ps --all --quiet --filter "label=com.docker.compose.project=$SINGLE_PROJECT")
+[ "${#containers[@]}" -eq 5 ] || bad "số container" "thấy ${#containers[@]}, muốn 5"
+docker inspect "${containers[@]}" >"$work/inspect.json"
+leaked=0
+while IFS='=' read -r name value; do
+  case "$name" in '' | '#'*) continue ;; esac
+  if grep -qF -- "$value" "$work/inspect.json"; then bad "bí mật trong docker inspect" "$name"; leaked=1; fi
+done <"$dir/secrets.env"
+if grep -qF -- "$(sed -n 2p "$dir/certs/ingest.key")" "$work/inspect.json"; then bad "bí mật trong docker inspect" "ingest.key"; leaked=1; fi
+[ "$leaked" -eq 0 ] && ok "không bí mật nào trong docker inspect của năm container"
+docker rm "$(compose --profile cong-cu ps --all --quiet siemctl)" >/dev/null
+
+# siem-go nghe thẳng ở mạng của máy chủ nên Docker không biết cổng của nó: hỏi nhân.
+heard=$(for port in "${ingest##*:}" 16515 "${api##*:}" "${admin##*:}"; do ss -ltnH "sport = :$port" | awk '{ print $4 }'; done | sort | paste -sd' ')
+[ "$heard" = "127.0.0.1:16515 127.0.0.1:18087 127.0.0.1:18445 127.0.0.1:19465" ] \
+  && ok "bốn cổng của siem-go nghe chỉ ở 127.0.0.1" || bad "cổng của siem-go" "thấy '$heard'"
+ports=$(jq -r '.[].NetworkSettings.Ports // {} | to_entries[] | .value // [] | .[] | .HostIp' "$work/inspect.json" | sort -u)
+[ "$ports" = 127.0.0.1 ] && ok "cổng Docker mở chỉ ở 127.0.0.1" || bad "địa chỉ nghe" "thấy '$ports'"
+
+unnamed=$(jq -r '.[].Mounts[] | select(.Type == "volume") | .Name' "$work/inspect.json" | grep -v "^${SINGLE_PROJECT}_" || true)
+[ -z "$unnamed" ] && ok "mọi volume đều có tên, down không để sót cái nào" || bad "volume không tên" "$(paste -sd' ' <<<"$unnamed")"
+
+conns=$(compose exec -T postgres psql -U siem_admin -d siem -tAc 'SHOW max_connections')
+[ "$conns" -ge 40 ] && ok "PostgreSQL cho $conns kết nối, ba pool của siem-go cần tối đa 25" || bad "max_connections" "$conns là quá ít"
+
+# --- Nguồn, gửi, tìm ---------------------------------------------------------------
+siemctl() { compose run --rm -T siemctl "$@"; }
+siemctl source create may-thu -parser sshd -tz Asia/Ho_Chi_Minh 2>/dev/null
+siemctl token create may-thu 2>/dev/null >"$work/token" # token ra stdout, lời báo ra stderr
+[ -s "$work/token" ] || die "tạo token" "siemctl không in ra token"
+for _ in $(seq 30); do
+  if curl -fsS --max-time 2 "http://$admin/readyz" >"$work/ready" 2>/dev/null; then break; fi
+  sleep 1
+done
+grep -q '"status":"ready"' "$work/ready" && ok "có nguồn đầu tiên thì /readyz 200" || die "/readyz" "chưa 200 sau 30 giây"
+
+# bearer <token>: header xác thực cho curl đọc từ tệp, để token không nằm trên dòng lệnh mà `ps` thấy.
+bearer() { printf 'Authorization: Bearer %s' "$1"; }
+# send <mã lô>: gửi ba dòng sshd mang mã lô đó; thành công nghĩa là 200, tức Kafka đã fsync. Thử lại tới 20
+# giây: token mới có hiệu lực trong 10 giây (T-31). Cùng mã lô và cùng thân nên gửi lại không sinh bản thứ hai.
+send() {
+  local now
+  now=$(LC_ALL=C TZ=Asia/Ho_Chi_Minh date '+%b %e %T')
+  for i in 1 2 3; do
+    echo "$now may-thu sshd[$i]: Failed password for invalid user $1 from 203.0.113.$i port 4242 ssh2"
+  done >"$work/lo"
+  for _ in $(seq 10); do
+    curl -fsS --max-time 20 --cacert "$dir/certs/ca.crt" -H @<(bearer "$(cat "$work/token")") -H "Idempotency-Key: $1" \
+      --data-binary @"$work/lo" "https://$ingest/ingest" >/dev/null 2>"$work/curl.log" && return 0
+    sleep 2
+  done
+  cat "$work/curl.log" >&2
+  return 1
+}
+# found <mã lô> <số>: chờ tới 60 giây cho đúng ngần ấy sự kiện khác nhau của lô nằm trong kho.
+found() {
+  local got=
+  for _ in $(seq 30); do
+    got=$(siemctl query -config /etc/siem-go/siem.yaml -from -1h "user.name=$1 | stats count() as n" 2>"$work/query.log" | tail -n1) || true
+    [ "$got" = "$2" ] && return 0
+    sleep 2
+  done
+  echo "thấy '$got' sự kiện của $1, muốn $2" >&2
+  cat "$work/query.log" >&2
+  return 1
+}
+send lo-mot || die "gửi lần đầu" "cửa nhận không trả 200"
+found lo-mot 3 && ok "gửi 3 dòng, tìm thấy 3" || die "tìm lần đầu" "không đủ sự kiện"
+
+token=$(sed -n 's/^SIEM_API_TOKEN=//p' "$dir/secrets.env")
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @<(bearer "$token") "http://$api/v1/alerts")
+[ "$code" = 200 ] && ok "api trả 200 với token của bản cài" || bad "api" "trả $code"
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @<(bearer lab-only-alert-api-token-0123456789) "http://$api/v1/alerts")
+[ "$code" = 401 ] && ok "token công khai của lab bị từ chối" || bad "token của lab" "api trả $code, muốn 401"
+
+# --- Kafka fsync mọi topic -----------------------------------------------------------
+# Hỏi giá trị CÓ HIỆU LỰC (--all) sau khi đã có nhóm đọc, để __consumer_offsets có mặt.
+kafka() { compose exec -T kafka "/opt/kafka/bin/$1" --bootstrap-server localhost:9092 "${@:2}"; }
+kafka kafka-topics.sh --list | sort >"$work/topics"
+grep -qx __consumer_offsets "$work/topics" || bad "danh sách topic" "thiếu __consumer_offsets"
+kafka kafka-configs.sh --describe --all --entity-type topics >"$work/configs"
+while read -r topic; do
+  flush=$(awk -v t="$topic" '/^All configs for topic / { inside = ($5 == t) } inside && $1 ~ /^flush\.messages=/ { print $1; exit }' "$work/configs")
+  [ "$flush" = flush.messages=1 ] && ok "topic $topic được fsync từng lô" || bad "topic $topic" "'$flush', muốn flush.messages=1"
+done <"$work/topics"
+# topic_id in mã của events.norm: mã do Kafka sinh lúc tạo topic, nên đổi mã nghĩa là topic đã mất và được
+# tạo lại, dù kho vẫn còn đủ sự kiện.
+topic_id() { kafka kafka-topics.sh --describe --topic events.norm | sed -nE 's/.*TopicId: ([^[:space:]]+).*/\1/p'; }
+id_before=$(topic_id)
+
+# --- Tắt êm ----------------------------------------------------------------------
+app=$(compose ps --quiet siem-go)
+start=$SECONDS
+docker stop "$app" >/dev/null
+code=$(docker inspect "$app" --format '{{.State.ExitCode}}')
+last=$(compose logs --no-log-prefix --tail 1 siem-go)
+if [ "$code" = 0 ] && [[ $last == *'"msg":"stopped"'* ]]; then
+  ok "docker stop: thoát 0 sau $((SECONDS - start)) giây, dòng log cuối là stopped"
+else
+  bad "docker stop" "mã thoát $code, muốn 0 và dòng cuối là stopped"
+fi
+
+# --- down rồi up ----------------------------------------------------------------
+compose down >/dev/null 2>&1
+left=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$SINGLE_PROJECT" | wc -l)
+[ "$left" -eq 0 ] || bad "down" "còn $left container"
+"$root/deploy/single/up.sh" "$dir" >"$work/up.log" 2>&1 || { cat "$work/up.log" >&2; die "dựng lần hai" "up.sh hỏng"; }
+found lo-mot 3 && ok "sau down và up: 3 sự kiện cũ vẫn còn" || die "tìm sau khi dựng lại" "mất dữ liệu cũ"
+[ -n "$id_before" ] && [ "$(topic_id)" = "$id_before" ] && ok "sau down và up: vẫn đúng topic cũ của Kafka" \
+  || bad "dữ liệu Kafka" "events.norm là một topic mới: volume không giữ gì"
+send lo-hai || die "gửi sau khi dựng lại" "token cũ không còn dùng được, hay cửa nhận hỏng"
+found lo-hai 3 && ok "sau down và up: gửi tiếp bằng token cũ, tìm thấy" || die "tìm sau khi gửi tiếp" "không đủ sự kiện"
+
+compose ps --all --quiet | xargs docker stats --no-stream --format 'ram   {{.Name}} {{.MemUsage}}'
+exit "$fail"

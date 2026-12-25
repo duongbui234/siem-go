@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Kiểm phiên bản Go đi cùng nhau và còn được hỗ trợ (ticket 07, quy-tac-code.md mục 1).
-#  1. Dòng `go` và `toolchain` của go.mod và tools/go.mod giống nhau.
+# Kiểm phiên bản Go đi cùng nhau và còn được hỗ trợ (quy-tac-code.md mục 1).
+#  1. Dòng `go` và `toolchain` của go.mod và tools/go.mod giống nhau, và image build trong Dockerfile là
+#     đúng bản đó: lệch thì binary phát hành được build bằng bản Go chưa bài nào chạy qua.
 #  2. Go đang chạy (`go env GOVERSION`) đúng bằng toolchain đã khai; trong CI đặt
 #     GOTOOLCHAIN=local nên lệch nghĩa là CI dùng sai bản.
 #  3. Toolchain thuộc hai bản chính mới nhất mà go.dev còn hỗ trợ.
-# Dockerfile chưa có ở Phase 0; thêm vào phép so ở Phase 1.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -21,6 +21,9 @@ main_tc=$(directive toolchain go.mod); tools_tc=$(directive toolchain tools/go.m
 [ -n "$main_tc" ] || report "go.mod thiếu dòng toolchain"
 [ "$main_go" = "$tools_go" ] || report "dòng go lệch: go.mod=$main_go, tools/go.mod=$tools_go"
 [ "$main_tc" = "$tools_tc" ] || report "dòng toolchain lệch: go.mod=$main_tc, tools/go.mod=$tools_tc"
+
+image_tc=go$(sed -nE 's/^FROM golang:([0-9.]+)-alpine@sha256:[0-9a-f]{64} AS build$/\1/p' Dockerfile)
+[ "$image_tc" = "$main_tc" ] || report "Dockerfile build bằng '$image_tc', toolchain khai là $main_tc (dòng FROM phải ghim digest)"
 
 running=$(go env GOVERSION)
 [ "$running" = "$main_tc" ] || report "Go đang chạy là $running, toolchain khai là $main_tc"

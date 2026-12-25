@@ -178,6 +178,8 @@ func (s Secret) Reveal() string { return string(s) }
 ## 6. Cấu hình, khởi động và tắt
 
 - Cấu hình đọc **một lần** ở `internal/app` (koanf: biến môi trường `SIEM_*`, rồi tệp nếu có), kiểm hợp lệ **trước khi mở bất kỳ cổng nào**, rồi truyền xuống bằng struct. Không biến toàn cục có thể đổi, không `init()` .
+- Bí mật vào bằng biến môi trường, hay bằng tệp cùng tên trong thư mục `SIEM_SECRETS_DIR` (container dùng cách này, vì `docker inspect` in ra biến môi trường). Có ở cả hai nơi là lỗi.
+- Kiểu cài khác `lab` mà một bí mật của cấu hình chứa giá trị trong `config/known-public-secrets.txt` thì `siem-go` không khởi động, mã 2. Thêm mật khẩu mẫu vào repo thì thêm nó vào tệp đó. Mật khẩu quản trị mà chỉ `siemctl` đọc thì chưa kiểm, vì bài integration cài thử kiểu `single` lên kho của lab.
 - Mỗi trường cấu hình có comment: điều khiển gì, đơn vị, giá trị mặc định, sai thì hỏng thế nào.
 - Thứ tự khởi động: đọc và kiểm cấu hình → log, metric, trace → kết nối phụ thuộc có timeout → mở cổng quản trị (`/healthz`, `/metrics`) → mở cổng dịch vụ → `MarkReady()`.
 - Thứ tự tắt khi nhận SIGTERM: `/readyz` trả 503 → ngừng nhận việc mới → làm xong việc dở (không trả 200 cho cái chưa bền, không tiến mốc khi cửa sổ chưa xong) → đóng phụ thuộc. Tổng thời gian tắt có hạn (mặc định 30 s), nhỏ hơn thời gian chờ của nền tảng chạy.
@@ -264,5 +266,4 @@ Golangci-lint chạy với build tag `integration` để lint cả test tích h�
 
 | # | Việc | Khi nào |
 |---|---|---|
-| 1 | Từ chối khởi động khi bí mật bằng giá trị mẫu đã công khai trong repo. Danh sách `config/known-public-secrets.txt` đã có, mã kiểm thì chưa | Khi có cách chạy ngoài lab |
-| 2 | Luật nào của `gosec`, `revive`, `gocritic` cần tắt, vì sao | Khi gặp cảnh báo sai lặp lại |
+| 1 | Luật nào của `gosec`, `revive`, `gocritic` cần tắt, vì sao | Khi gặp cảnh báo sai lặp lại |

@@ -59,7 +59,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-01 | Nguồn khai trong tệp YAML, không thu hồi được khi đang chạy | Lát cắt cũ chưa có kho điều khiển. Đã sửa: nguồn và chứng chỉ ở PostgreSQL, cửa nhận và `normalizer` đọc bản chụp; hai bộ đọc YAML đã xoá | Giai đoạn 1 | Đỏ | Đã trả 24/12/2026 |
 | TD-02 | `loggen` ghi tenant vào STRUCTURED-DATA của syslog | Có từ thời dự án học 30 ngày | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-04 | API dùng một token tĩnh trong cấu hình: không hạn, không thu hồi, không biết ai làm gì; khoá ký con trỏ phân trang sinh theo tiến trình | Cần đọc cảnh báo trước khi có người dùng | Giai đoạn 3 | Đỏ | Đang nợ |
-| TD-07 | Khoá CA lab nằm trong tệp cục bộ (`deploy/lab/certs/ca.key`, gitignore) | Chỉ dùng cho test TLS của lab | Giai đoạn 5, cùng việc cấp và đổi chứng chỉ | Xanh | Đang nợ |
+| TD-07 | Khoá CA nằm trong tệp cục bộ: của lab ở `deploy/lab/certs/ca.key` (gitignore), của kiểu một máy ở `certs/ca.key` trong thư mục cài (0600, không gắn vào container nào) | Của lab chỉ dùng cho test TLS. Của kiểu một máy: ai đọc được nó thì ký được chứng chỉ máy chủ giả, nhưng không giả được nguồn, vì nguồn tra theo vân tay (ADR-0023) | Giai đoạn 5, cùng việc cấp và đổi chứng chỉ | Xanh | Đang nợ |
 | TD-09 | Parser viết bằng Go, gán thẳng cho nguồn; thêm một loại log là phải build lại | Cần dòng `sshd` thành OCSF trước khi có parser khai báo | Giai đoạn 3 | Đỏ | Đang nợ |
 | TD-10 | `go.mod` còn Go 1.25, đã hết hỗ trợ | Có từ thời dự án học 30 ngày | | | Đã trả 12/12/2026 |
 | TD-11 | Migration chạy bằng tài khoản quản trị của ClickHouse và superuser của PostgreSQL | Lab một người vận hành | Giai đoạn 5, trong bộ cài | Vàng | Đang nợ |

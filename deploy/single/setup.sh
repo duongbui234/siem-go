@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Sinh cấu hình của một bản cài kiểu một máy vào thư mục cho trước (LLD 05 mục 3.8):
+#
+#   deploy/single/setup.sh ~/siem-go-single
+#
+#   siem.yaml     mã bản cài, địa chỉ, tải thiết kế; không có bí mật
+#   secrets.env   mọi mật khẩu và token, ngẫu nhiên, 0600
+#   certs/        CA riêng và chứng chỉ của cửa nhận; ca.key và ingest.key là 0600
+#   compose.env   tên dự án Compose, cổng của hai kho, dải mạng
+#
+# Chạy lại thì KHÔNG ghi đè tệp nào đang có: mật khẩu mới cho một kho cũ là tự khoá mình ở ngoài. Thiếu tệp
+# nào thì sinh đúng tệp đó; riêng ca.key được phép cất đi chỗ khác, chỉ cần lại khi cấp chứng chỉ. Mỗi tệp
+# ghi ra tên tạm rồi đổi tên, nên bị ngắt giữa chừng không để lại tệp cụt. Không cần quyền root: ai chạy tệp
+# này thì người đó chạy compose.sh và up.sh.
+#
+# Biến chỉ dùng khi dựng bản thứ hai cạnh bản thật (scripts/single-check.sh): SINGLE_PROJECT, SINGLE_IMAGE,
+# SINGLE_NET (ba nhóm đầu của một dải /24), SINGLE_PORT_OFFSET (cộng vào mọi cổng).
+set -euo pipefail
+
+usage() { echo "dùng: deploy/single/setup.sh <thư mục cài>" >&2; exit 2; }
+if [ $# -ne 1 ] || [ -z "$1" ]; then usage; fi
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+# shellcheck source=scripts/certs.sh
+. "$repo/scripts/certs.sh"
+
+dir=$(realpath -m "$1") # chưa tạo gì trước khi biết chỗ này dùng được
+case "$dir/" in
+  "$repo"/*) echo "setup: $dir nằm trong cây mã; chọn thư mục ở ngoài để bí mật không bao giờ bị commit" >&2; exit 1 ;;
+esac
+umask 077
+mkdir -p "$dir/certs"
+
+project=${SINGLE_PROJECT:-siem-go-single}
+image=${SINGLE_IMAGE:-siem-go:local}
+net=${SINGLE_NET:-10.91.84}
+offset=${SINGLE_PORT_OFFSET:-0}
+# Cổng gốc: docs/plan.md mục 7 (scripts/single-config-check.sh so hai chỗ).
+postgres=$((5434 + offset)) clickhouse_http=$((8125 + offset)) clickhouse=$((19002 + offset))
+
+# write_new <tên> <quyền>: ghi stdin vào tệp nếu chưa có; có rồi thì giữ nguyên và nói vậy.
+write_new() {
+  local path=$dir/$1 mode=$2
+  if [ -e "$path" ]; then
+    cat >/dev/null
+    echo "giữ nguyên: $path"
+    return 0
+  fi
+  cat >"$path.tmp"
+  chmod "$mode" "$path.tmp"
+  mv "$path.tmp" "$path"
+  echo "đã tạo: $path"
+}
+
+# secret in một mật khẩu 192 bit chỉ gồm chữ số và a tới f: đặt vào URL, YAML hay dòng lệnh đều không phải
+# thoát ký tự.
+secret() { openssl rand -hex 24; }
+
+certs_ca "$dir/certs" "siem-go"
+certs_issue "$dir/certs" "$dir/certs/ingest" "/O=siem-go/CN=ingest" serverAuth "DNS:localhost,IP:127.0.0.1"
+# Hai chứng chỉ là thứ công khai và được gắn thẳng vào container chạy uid 65532, nên ai cũng đọc được.
+chmod 0644 "$dir/certs/ca.crt" "$dir/certs/ingest.crt"
+
+id=$(cat /proc/sys/kernel/random/uuid)
+write_new siem.yaml 0644 <<YAML
+# Cấu hình bản cài kiểu một máy, do deploy/single/setup.sh sinh. siem-go và siemctl cùng đọc tệp này. Không
+# có bí mật ở đây: chúng nằm ở secrets.env. Sửa xong thì chạy lại deploy/single/up.sh <thư mục này>.
+install:
+  # Đứng trong mọi bản ghi và mọi định danh. KHÔNG đổi sau lần cài đầu.
+  id: $id
+  profile: single
+  # Tải thiết kế: sự kiện mỗi giây và cỡ trung bình một dòng log, byte. Kafka giữ được 72 giờ ở tải này.
+  design_eps: 10
+  design_log_bytes: 310
+# Tên cố định của tiến trình: bật lại là đọc tiếp ngay, không chờ 45 giây (LLD 04 mục 3.10).
+instance: single
+state_dir: /var/lib/siem-go
+admin:
+  addr: 127.0.0.1:$((9465 + offset))
+kafka:
+  brokers: ["$net.10:9092"] # chỉ có trong mạng Compose
+clickhouse:
+  addr: ["127.0.0.1:$clickhouse"]
+ingest:
+  http_addr: 127.0.0.1:$((8445 + offset))
+  syslog_tls_addr: 127.0.0.1:$((6515 + offset))
+  tls_cert: /etc/siem-go/certs/ingest.crt
+  tls_key: /run/secrets/ingest.key
+  client_ca: /etc/siem-go/certs/ca.crt
+api:
+  listen_addr: 127.0.0.1:$((8087 + offset))
+YAML
+
+# Mỗi mật khẩu một lệnh gán, trước khi ghi tệp: `set -e` không thấy lệnh hỏng nằm trong heredoc, cũng không
+# thấy khi nó không phải cái cuối của một dòng nhiều phép gán. Một mật khẩu rỗng sẽ được ghi ra như thật.
+ch_admin=$(secret)
+pg_admin=$(secret)
+writer=$(secret)
+reader=$(secret)
+app=$(secret)
+token=$(secret)
+write_new secrets.env 0600 <<ENV
+# Bí mật của bản cài, do deploy/single/setup.sh sinh. Không chép đi đâu, không commit.
+# compose.sh đưa từng giá trị vào đúng container cần nó, dưới dạng tệp trong /run/secrets.
+SIEM_CLICKHOUSE_ADMIN_PASSWORD=$ch_admin
+SINGLE_POSTGRES_PASSWORD=$pg_admin
+SIEM_POSTGRES_ADMIN_DSN=postgres://siem_admin:$pg_admin@127.0.0.1:$postgres/siem?sslmode=disable
+SIEM_PASSWORD_SIEM_WRITER=$writer
+SIEM_PASSWORD_SIEM_READER=$reader
+SIEM_PASSWORD_SIEM_APP=$app
+SIEM_SINK_CLICKHOUSE_PASSWORD=$writer
+SIEM_JOBS_CLICKHOUSE_PASSWORD=$reader
+SIEM_POSTGRES_DSN=postgres://siem_app:$app@127.0.0.1:$postgres/siem?sslmode=disable
+SIEM_API_TOKEN=$token
+ENV
+
+write_new compose.env 0644 <<ENV
+# Phần của deploy/single/compose.yaml riêng cho bản cài này, do deploy/single/setup.sh sinh.
+SINGLE_PROJECT=$project
+SINGLE_IMAGE=$image
+# Dải mạng của Compose. Trùng mạng nhà hay VPN thì đổi ở đây VÀ ở kafka.brokers của siem.yaml.
+SINGLE_NET=$net
+SINGLE_POSTGRES_PORT=$postgres
+SINGLE_CLICKHOUSE_HTTP_PORT=$clickhouse_http
+SINGLE_CLICKHOUSE_PORT=$clickhouse
+ENV

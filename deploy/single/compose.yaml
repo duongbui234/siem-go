@@ -1,0 +1,198 @@
+# Kiểu một máy: một Kafka, một ClickHouse, một PostgreSQL, và siem-go -target=all (ADR-0030, LLD 05 mục
+# 3.8). Chịu được tiến trình chết và mất điện; KHÔNG chịu được hỏng đĩa hay mất máy.
+#
+# Đừng gọi `docker compose` thẳng vào tệp này: dùng `deploy/single/compose.sh <thư mục cài> …`, nó nạp địa
+# chỉ, mật khẩu và khoá TLS của đúng bản cài đó. Dựng lần đầu: setup.sh rồi up.sh.
+#
+# Vì sao như vậy:
+# - siem-go chạy ở mạng của máy chủ. api không có TLS nên chỉ chịu nghe loopback (T-25), mà cổng Docker
+#   chuyển vào container không bao giờ tới loopback của container. Nhờ vậy siemctl trên máy chủ và siemctl
+#   trong container cũng dùng chung một siem.yaml.
+# - Kafka không mở cổng nào, chỉ có một địa chỉ cố định trong mạng Compose để siem-go tìm ra nó.
+# - Mật khẩu vào container bằng tệp 0400 dưới /run/secrets, không bằng biến môi trường: `docker inspect` in
+#   ra biến môi trường. Compose chép tệp vào lúc TẠO container, nên đổi mật khẩu thì phải
+#   `up -d --force-recreate`.
+# - restart: always, vì sau khi có điện lại không có ai gõ lệnh.
+# - mem_limit là trần chứ không phải phần giữ chỗ. log có trần cỡ: container chạy hàng tháng, mặc định của
+#   Docker thì không xoay vòng.
+name: ${SINGLE_PROJECT:-siem-go-single}
+
+x-service: &service
+  restart: always
+  logging:
+    driver: local
+    options: {max-size: 20m, max-file: "5"}
+
+services:
+  kafka:
+    <<: *service
+    # Cùng image với lab (scripts/single-config-check.sh canh); lý do ghim 4.3.2 ở deploy/lab/compose.yaml.
+    image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+    networks:
+      default: {ipv4_address: "${SINGLE_NET:-10.91.84}.10"}
+    environment:
+      CLUSTER_ID: c2llbS1nby1zaW5nbGUtMQ
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://${SINGLE_NET:-10.91.84}.10:9092
+      # Fsync từng lô trước khi trả lời người ghi. Đặt ở broker nên MỌI topic đều có, kể cả
+      # __consumer_offsets mà không ai tạo tường minh: mất mốc đọc lúc cắt điện thì hai nhóm đọc lại từ mốc
+      # cũ và ghi kho hai lần. Chỉ có một bản sao, nên không có máy nào khác để trông vào (INV-01).
+      KAFKA_LOG_FLUSH_INTERVAL_MESSAGES: "1"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: "1"
+      KAFKA_MIN_INSYNC_REPLICAS: "1"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE: "false"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      # Phải trùng chỗ gắn volume; mặc định của image là /tmp, mất khi container được tạo lại.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes: ["kafka:/var/lib/kafka/data"]
+    # Image khai thêm hai volume mà ta không dùng. Để trống thì mỗi lần tạo container Docker sinh hai volume
+    # không tên, và `down` không xoá chúng: mỗi lần lên bản mới lại sót thêm hai.
+    tmpfs: [/etc/kafka/secrets, /mnt/shared/config]
+    mem_limit: 1g
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  clickhouse:
+    <<: *service
+    image: clickhouse/clickhouse-server:26.8.62.8-alpine@sha256:ac676ad1e567aa1a925850ded53ee614052560cbcde772229b36439d98b1da81
+    ports:
+      - "127.0.0.1:${SINGLE_CLICKHOUSE_HTTP_PORT:-8125}:8123"
+      - "127.0.0.1:${SINGLE_CLICKHOUSE_PORT:-19002}:9000"
+    environment:
+      CLICKHOUSE_USER: siem_admin
+      CLICKHOUSE_PASSWORD_FILE: /run/secrets/password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    secrets: [{source: clickhouse_admin_password, target: password, mode: 0400}]
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ../clickhouse/config.d/siem.xml:/etc/clickhouse-server/config.d/siem.xml:ro
+    mem_limit: 3g
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  postgres:
+    <<: *service
+    image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    ports: ["127.0.0.1:${SINGLE_POSTGRES_PORT:-5434}:5432"]
+    environment:
+      POSTGRES_USER: siem_admin
+      POSTGRES_PASSWORD_FILE: /run/secrets/password
+      POSTGRES_DB: siem
+    secrets: [{source: postgres_admin_password, target: password, mode: 0400}]
+    # siem-go -target=all mở ba pool, mỗi pool tối đa 8 (pgdb), và một kết nối của bản chụp nguồn: 25. Cộng
+    # siemctl và 3 chỗ PostgreSQL giữ cho quản trị thì 100 còn dư nhiều, kể cả lúc hai bản cùng chạy.
+    command: ["postgres", "-c", "max_connections=100"]
+    volumes: ["postgres:/var/lib/postgresql"]
+    mem_limit: 512m
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U siem_admin -d siem"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  siem-go:
+    <<: *service
+    image: ${SINGLE_IMAGE:-siem-go:local}
+    # Image chỉ có trên máy này. Không có dòng này thì Compose đi hỏi Docker Hub một image cùng tên của
+    # người lạ.
+    pull_policy: never
+    network_mode: host
+    command: ["-target=all", "-config", "/etc/siem-go/siem.yaml"]
+    environment:
+      SIEM_SECRETS_DIR: /run/secrets
+      GOMEMLIMIT: 800MiB # Go không tự đọc mem_limit; dưới trần để GC dọn trước khi bị giết
+    secrets:
+      - {source: siem_postgres_dsn, target: SIEM_POSTGRES_DSN, uid: "65532", gid: "65532", mode: 0400}
+      - {source: siem_sink_password, target: SIEM_SINK_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
+      - {source: siem_jobs_password, target: SIEM_JOBS_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
+      - {source: siem_api_token, target: SIEM_API_TOKEN, uid: "65532", gid: "65532", mode: 0400}
+      - {source: ingest_key, target: ingest.key, uid: "65532", gid: "65532", mode: 0400}
+    volumes:
+      - ${SINGLE_DIR:-/etc/siem-go}/siem.yaml:/etc/siem-go/siem.yaml:ro
+      - ${SINGLE_DIR:-/etc/siem-go}/certs/ca.crt:/etc/siem-go/certs/ca.crt:ro
+      - ${SINGLE_DIR:-/etc/siem-go}/certs/ingest.crt:/etc/siem-go/certs/ingest.crt:ro
+      - state:/var/lib/siem-go
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    # Dài hơn shutdown_timeout (30 giây): ngắn hơn thì Docker giết tiến trình giữa lúc nó đang ghi nốt.
+    stop_grace_period: 40s
+    # Cũng là thứ tự tắt: siem-go dừng trước, lúc ba kho còn sống để nó ghi nốt và chốt mốc.
+    depends_on:
+      kafka: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+
+  # Chỉ chạy khi được gọi: compose.sh <thư mục> run --rm siemctl … Container này cầm mật khẩu quản trị, nên
+  # siem-go không cầm chúng: chiếm được siem-go thì vẫn không tự cấp được token (T-05).
+  siemctl:
+    image: ${SINGLE_IMAGE:-siem-go:local}
+    pull_policy: never
+    profiles: [cong-cu]
+    restart: "no"
+    network_mode: host
+    entrypoint: ["/siemctl"]
+    # `token create` in token ra stdout; không có dòng này thì Docker chép nó vào log của container trên đĩa.
+    logging: {driver: none}
+    environment:
+      SIEM_SECRETS_DIR: /run/secrets
+      SIEM_CLICKHOUSE_ADMIN_USER: siem_admin
+    secrets:
+      - {source: clickhouse_admin_password, target: SIEM_CLICKHOUSE_ADMIN_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
+      - {source: postgres_admin_dsn, target: SIEM_POSTGRES_ADMIN_DSN, uid: "65532", gid: "65532", mode: 0400}
+      - {source: password_siem_writer, target: SIEM_PASSWORD_SIEM_WRITER, uid: "65532", gid: "65532", mode: 0400}
+      - {source: password_siem_reader, target: SIEM_PASSWORD_SIEM_READER, uid: "65532", gid: "65532", mode: 0400}
+      - {source: password_siem_app, target: SIEM_PASSWORD_SIEM_APP, uid: "65532", gid: "65532", mode: 0400}
+    volumes:
+      - ${SINGLE_DIR:-/etc/siem-go}/siem.yaml:/etc/siem-go/siem.yaml:ro
+      - state:/var/lib/siem-go # `token block --local` ghi tệp chặn ở đây
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+
+networks:
+  default:
+    ipam:
+      config: [{subnet: "${SINGLE_NET:-10.91.84}.0/24"}]
+
+volumes:
+  kafka:
+  clickhouse:
+  postgres:
+  state:
+
+# Giá trị lấy từ môi trường của lệnh compose, do compose.sh nạp từ secrets.env và certs/ingest.key.
+secrets:
+  clickhouse_admin_password: {environment: SIEM_CLICKHOUSE_ADMIN_PASSWORD}
+  postgres_admin_password: {environment: SINGLE_POSTGRES_PASSWORD}
+  postgres_admin_dsn: {environment: SIEM_POSTGRES_ADMIN_DSN}
+  password_siem_writer: {environment: SIEM_PASSWORD_SIEM_WRITER}
+  password_siem_reader: {environment: SIEM_PASSWORD_SIEM_READER}
+  password_siem_app: {environment: SIEM_PASSWORD_SIEM_APP}
+  siem_postgres_dsn: {environment: SIEM_POSTGRES_DSN}
+  siem_sink_password: {environment: SIEM_SINK_CLICKHOUSE_PASSWORD}
+  siem_jobs_password: {environment: SIEM_JOBS_CLICKHOUSE_PASSWORD}
+  siem_api_token: {environment: SIEM_API_TOKEN}
+  ingest_key: {environment: SINGLE_INGEST_KEY}

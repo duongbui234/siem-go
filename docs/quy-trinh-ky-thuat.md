@@ -79,7 +79,11 @@ siem-go/
 ├── migrations/
 │   ├── clickhouse/       # NNNN_ten.{up,down}.sql, accounts.sql
 │   └── postgres/         # bootstrap.sql, <schema>/NNNNN_ten.sql (khuôn goose)
-├── deploy/lab/           # Compose của lab
+├── Dockerfile            # image của siem-go và siemctl
+├── config/               # dữ liệu nhúng: danh sách bí mật đã công khai
+├── deploy/
+│   ├── lab/              # Compose của lab
+│   └── single/           # kiểu một máy: Compose, sinh cấu hình, đưa lên
 ├── hoc/                  # nhánh học (WAL, kho cột), go.mod riêng; chưa có
 ├── docs/                 # bảng tài liệu ở docs/plan.md mục 3
 ├── .scratch/             # spec và ticket
@@ -103,6 +107,7 @@ siem-go/
 | `make lab-up`, `make lab-down` | Dựng và dọn lab |
 | `make test-integration` | Test trên lab đang chạy, mỗi test một database riêng |
 | `make chaos POINTS=20 SEED=7` | Giết tiến trình ở điểm ngẫu nhiên; `FROM=n POINTS=1` chạy lại một điểm |
+| `make single-check` | Dựng kiểu một máy từ image thật trong dự án riêng, gửi, tắt, dựng lại, rồi xoá; 1 tới 2 phút, không cần lab |
 | `make e2e` | Bốn bài đi qua cửa người dùng gọi, cắt đường tới từng kho; `E2E_DOWNTIME=10m` cắt 10 phút |
 
 ### 3.3 Ticket
@@ -157,12 +162,12 @@ Tag `vX.Y.0` theo SemVer khi một giai đoạn của kế hoạch đạt tiêu 
 Giữ những gì chạy tự động và rẻ (T-10, T-11):
 
 - Mọi GitHub Action ghim SHA, quyền mặc định rỗng; `actionlint` và `zizmor` kiểm workflow.
-- `gitleaks` và `govulncheck` mỗi lần push. Image ghim digest.
+- `gitleaks` và `govulncheck` mỗi lần push; `govulncheck` quét cả mã nguồn lẫn hai binary lấy ra từ image (`make image-vuln`). Image ghim digest; image của Kafka, ClickHouse, PostgreSQL thì chưa có gì quét.
 - Phụ thuộc mới: ghi lý do trong thân commit, xem giấy phép. siem-go là MIT nên không nhận mã hay thư viện GPL, AGPL. Riêng nano: không mở mã nguồn của nó ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)).
 - Lỗ hổng báo theo [SECURITY.md](../SECURITY.md).
 
 ## 8. CI
 
-`.github/workflows/ci.yml` có ba job: `make check`; `make lab-up` rồi `make test-integration`; `make lab-up` rồi `make e2e`. Hai job sau chạy song song, và không chạy khi lần push chỉ đổi tài liệu. CI chỉ gọi lệnh Make, để "xanh ở máy" nghĩa là "xanh ở CI".
+`.github/workflows/ci.yml` có bốn job: `make check`; `make lab-up` rồi `make test-integration`; `make lab-up` rồi `make e2e`; `make image-vuln` rồi `make single-check`. Ba job sau chạy song song, và không chạy khi lần push chỉ đổi tài liệu. CI chỉ gọi lệnh Make, để "xanh ở máy" nghĩa là "xanh ở CI".
 
 `.github/workflows/nightly.yml` chạy mỗi đêm và khi bấm tay: 1.000 điểm giết ngẫu nhiên chia bốn job (hạt giống là ngày nối số phần, log giữ 14 ngày khi hỏng), và `make e2e` với mỗi kho bị cắt 10 phút.

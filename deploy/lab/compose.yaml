@@ -10,7 +10,7 @@
 #   không bầu leader bẩn, mỗi broker một rack) để lab hành xử như profile chuẩn.
 #   Ba broker trên một máy không chịu được mất máy (ADR-0030).
 # - Mật khẩu ở đây là giá trị lab công khai (danh sách ở config/known-public-secrets.txt);
-#   bản thật từ chối khởi động nếu gặp chúng (quy-tac-code.md mục 13 việc 7).
+#   bản cài có install.profile khác lab từ chối khởi động nếu gặp chúng (quy-tac-code.md mục 6).
 name: siem-go-lab
 
 x-kafka: &kafka

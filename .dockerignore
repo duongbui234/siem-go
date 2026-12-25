@@ -1,0 +1,11 @@
+# Chỉ gửi thứ cần để build. Liệt kê cái được phép thay vì cái bị cấm: thư mục mới, tệp bí mật, .git hay log
+# nằm trong cây mã không bao giờ tự lọt vào image hay bộ đệm build.
+*
+!go.mod
+!go.sum
+!cmd
+!config
+!content/rules
+!gen
+!internal
+!migrations

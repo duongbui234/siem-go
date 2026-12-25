@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5); `Fill` tách phần tính sang `backlog.go`, `Inspector` thêm `Sizes`, `RetentionBytes`, `Oldest`; phần đầu lấy cỡ trung bình của bản ghi vừa ghi khi nó lớn hơn số chia đều; một mẫu không bao giờ nhẹ hơn số byte tự ghi; ngưỡng 70% mở lại dưới 60% (mục 3.6, 5, 7, 9); chưa đọc hết topic lỗi thì chưa đọc bù và chưa gọi gì là `lost`, phần của dải nhờ kiểm mà Kafka không còn giữ là "không kiểm được", câu ghi lý do trừ phần đã có bằng `int8multirange`, và một lượt nhận tối đa 10.000 dải hết hạn mỗi partition (mục 3.4, 5); `*Trimmed` mang cả hai đầu quãng đã mất, và `ReadRange` không tự nhảy qua nó nữa (mục 3.1); báo cáo của việc nền đi vào `job_state` dưới dạng text để chạy được ở chế độ `exec` của pgx (mục 3.2).
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5); `Fill` tách phần tính sang `backlog.go`, `Inspector` thêm `Sizes`, `RetentionBytes`, `Oldest`; phần đầu lấy cỡ trung bình của bản ghi vừa ghi khi nó lớn hơn số chia đều; một mẫu không bao giờ nhẹ hơn số byte tự ghi; ngưỡng 70% mở lại dưới 60% (mục 3.6, 5, 7, 9); chưa đọc hết topic lỗi thì chưa đọc bù và chưa gọi gì là `lost`, phần của dải nhờ kiểm mà Kafka không còn giữ là "không kiểm được", câu ghi lý do trừ phần đã có bằng `int8multirange`, và một lượt nhận tối đa 10.000 dải hết hạn mỗi partition (mục 3.4, 5); `*Trimmed` mang cả hai đầu quãng đã mất, và `ReadRange` không tự nhảy qua nó nữa (mục 3.1); báo cáo của việc nền đi vào `job_state` dưới dạng text để chạy được ở chế độ `exec` của pgx (mục 3.2); kiểu một máy: `siem-go` và `siemctl` chạy ở mạng của máy chủ vì `api` chỉ nghe loopback, Kafka có địa chỉ cố định trong mạng Compose và không mở cổng; bí mật vào container bằng tệp dưới `/run/secrets`, đọc qua `SIEM_SECRETS_DIR`, `siem-go` không cầm mật khẩu quản trị; thêm `compose.sh`, `up.sh`, `compose.env`; `siem-go` của kiểu cài khác `lab` từ chối mật khẩu công khai của repo; `make image-vuln` quét hai binary lấy ra từ image (mục 3.8, 5, 9, 10).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
@@ -77,6 +77,13 @@ bin/siemctl archive status -config deploy/lab/siem.yaml                         
 bin/siemctl archive verify events/dt=2026-12-26/p=3/0b9d6c1e-0-70000.parquet.age
 
 make powercut ROUNDS=20 SEED=7
+
+# kiểu một máy, ở thư mục nào ngoài cây mã cũng được
+deploy/single/setup.sh $HOME/siem-go-single
+make single-up SINGLE_DIR=$HOME/siem-go-single
+# up: siem-go đang chạy, nhưng chưa có nguồn log nào … Tạo nguồn đầu tiên:                       đã chạy
+make single-check
+# ok    sau down và up: 3 sự kiện cũ vẫn còn … single-check: đạt, đã dọn sạch                    đã chạy
 
 # bản cài hằng ngày
 make single-setup && make single-up
@@ -392,17 +399,23 @@ tiến trình này ghi từ lần đo cuối            → 0,4 MB
 
 | Tệp | Việc |
 |---|---|
-| `compose.yaml` | `kafka`, `clickhouse`, `postgres`, `siem-go`; hồ sơ `hang-ngay` thêm `vector`, `loggen` |
-| `setup.sh <thư mục>` | Sinh mã bản cài, mật khẩu ngẫu nhiên, CA và chứng chỉ, `siem.yaml`, `secrets.env` (0600). Chạy lại thì không ghi đè |
-| `siem-go.service` | Unit systemd gọi `docker compose up`, `down` |
+| `compose.yaml` | `kafka`, `clickhouse`, `postgres`, `siem-go`; `siemctl` chỉ chạy khi được gọi; hồ sơ `hang-ngay` thêm `vector`, `loggen` |
+| `setup.sh <thư mục>` | Sinh mã bản cài, mật khẩu ngẫu nhiên, CA và chứng chỉ, `siem.yaml`, `secrets.env` (0600), `compose.env`. Chạy lại thì không ghi đè; mất khoá của cửa nhận thì cấp lại cả cặp; `ca.key` được phép cất đi chỗ khác. Từ chối thư mục nằm trong cây mã |
+| `compose.sh <thư mục> …` | `docker compose` của đúng bản cài đó. Mọi thứ khác gọi qua nó |
+| `up.sh <thư mục>` | Ba kho khoẻ → `siemctl migrate up` → `siem-go` → chờ sẵn sàng. `make single-up` dựng image rồi gọi nó |
+| `siem-go.service` | Unit systemd gọi `compose.sh … up`, `down` |
 | `vector.yaml` | Journald của máy, gửi HTTP tới `ingest` |
 
-`Dockerfile` ở gốc repo: dựng tĩnh với `CGO_ENABLED=0`, rồi chép `siem-go`, `siemctl` và `content/rules` vào `scratch` cùng chứng chỉ gốc. Chạy bằng uid 65532.
+`Dockerfile` ở gốc repo: dựng tĩnh với `CGO_ENABLED=0`, rồi chép `siem-go`, `siemctl` và `content/rules` vào `scratch` cùng chứng chỉ gốc. Chạy bằng uid 65532. Mã commit đi vào bằng `-ldflags`, hiện ở `siem_build_info`: `.git` không vào image nên Go không tự ghi được.
 
 - **Kafka:** một broker, `log.flush.interval.messages=1` ở mức broker, nên mọi topic kể cả `__consumer_offsets` được fsync. Hai topic chính vẫn mang `flush.messages=1` của riêng chúng vì Guard kiểm cái đó. Đo: p99 của Ack ở 1.000 EPS từ 7 ms lên 13 ms, ở 5.000 EPS từ 7 ms lên 27 ms.
-- **ClickHouse, PostgreSQL:** cùng image và cấu hình với lab. PostgreSQL dùng image của mục 3.14.
-- **Mạng:** Kafka chỉ nghe trong mạng Compose. Các cổng khác mở trên 127.0.0.1, lệch khỏi lab và `make run`: `ingest` 8445, syslog TLS 6515, `api` 8087, quản trị 9465, PostgreSQL 5434, ClickHouse 8125 và 19002. Cửa `ingest` nghe trên mạng thật là việc của 3B.10.
-- **Container nào cũng `restart: always`,** vì sau khi có điện lại không có ai gõ lệnh.
+- **ClickHouse, PostgreSQL:** cùng image và cấu hình với lab. PostgreSQL dùng image của mục 3.14 từ ticket 19; `max_connections=100`, trong khi `siem-go -target=all` cần tối đa 25 (ba pool 8 và một kết nối của bản chụp nguồn).
+- **Mạng:** `siem-go` và `siemctl` chạy ở **mạng của máy chủ**, đúng cách 3B.10 đã định, và tự nghe ở 127.0.0.1. Lý do: `api` chưa có TLS nên chỉ chịu nghe loopback (T-25), mà cổng Docker chuyển vào container không tới được loopback của container. Được thêm: `siemctl` trong container và `siemctl` trên máy chủ dùng chung một `siem.yaml`. Cái mất: tiến trình `siem-go` bị chiếm thì tới được mọi cổng loopback của máy, như khi chạy bằng `make run`.
+- **Cổng**, đều ở 127.0.0.1, lệch khỏi lab và `make run`: `ingest` 8445, syslog TLS 6515, `api` 8087, quản trị 9465, PostgreSQL 5434, ClickHouse 8125 và 19002. Kafka không mở cổng nào; nó có một địa chỉ cố định, 10.91.84.10, trong mạng Compose. Trùng mạng nhà thì đổi `SINGLE_NET`. Cửa `ingest` nghe trên mạng thật là việc của 3B.10.
+- **Bí mật** vào container bằng tệp 0400 của uid 65532 dưới `/run/secrets`, vì `docker inspect` in ra biến môi trường. Compose chép tệp vào lúc tạo container (`secrets` lấy từ môi trường của lệnh `compose`); gắn thẳng tệp 0600 của người cài thì uid 65532 không đọc được. `SIEM_SECRETS_DIR` cho `siem-go` và `siemctl` đọc: tệp `SIEM_X` là giá trị của biến `SIEM_X`; một tên có ở cả hai nơi là lỗi. `siem-go` không được đưa mật khẩu quản trị nào, chỉ `siemctl` có. `siemctl` in token mới ra stdout, nên container của nó tắt log của Docker.
+- **Mật khẩu công khai của repo** làm `siem-go` không khởi động khi kiểu cài khác `lab`; mật khẩu quản trị của `siemctl` thì chưa kiểm. `compose.sh` xoá mọi biến `SIEM_*`, `SINGLE_*`, `COMPOSE_*` của shell trước khi gọi Compose, vì Compose cho shell thắng tệp: shell còn giữ `make lab-env` thì bản cài thật nhận mật khẩu lab.
+- **Chưa có nguồn nào** thì `/readyz` là 503, đúng T-33. `up.sh` nói lệnh phải gõ tiếp thay vì đứng chờ.
+- **Container nào cũng `restart: always`,** vì sau khi có điện lại không có ai gõ lệnh. Log container xoay vòng ở 5 tệp 20 MB.
 
 **Bản cài hằng ngày.** `make single-setup` dựng thư mục `/etc/siem-go`, hai nguồn `laptop` và `gia-lap`, và in ra lệnh `sudo systemctl enable --now siem-go` để ddevtk tự gõ. `design_eps: 10`.
 
@@ -737,6 +750,7 @@ Không migration ClickHouse nào. Kafka: `retention.ms=-1` cho hai topic chính,
 | Tệp tạm | 1 tệp mỗi lúc | | |
 | Một lần gửi lên S3 | 5 GiB; thư viện thử tối đa 10 lần | Lỗi, lượt sau gửi lại | S3; đo: bỏ cuộc sau 3–6 giây khi kho từ chối kết nối, còn kho im lặng thì mỗi phút mới thử một lần |
 | Khôi phục thử | 3 GB Parquet; cần 8 GB trống; 2 giờ | Lấy mẫu; "không chạy"; không đạt | Kế hoạch; 2 giờ là đoán |
+| RAM của kiểu một máy | Kafka 1 GB, ClickHouse 3 GB, PostgreSQL 512 MB, `siem-go` 1 GB | Container bị giết rồi tự bật lại; ClickHouse từ chối câu vượt trần trước | Đo lúc gần như không tải: 416, 224, 37, 9 MB; ở 1.000 EPS trong một phút: 461 (cao nhất 604), 302, 55, 90 MB. `siemctl` cũng có trần 1 GB. Một câu tìm ở đây dùng tối đa khoảng 2,7 GB, không phải 4 GB như ở lab |
 | Máy ảo cắt điện | 4 GB RAM, 4 nhân, 12 GB đĩa | | Đo với Kafka và ClickHouse; thêm PostgreSQL và siem-go thì đo lại |
 
 Trần là hằng trong mã, chưa phải cấu hình.
@@ -793,7 +807,7 @@ Log: mỗi lần đọc bù INFO kèm partition, dải, số dòng; `lost` là E
 | `kafkax`, `siemctl` | Bỏ hạn giờ, sửa so sánh `-1` | 08 |
 | `kafkax/fill.go` (mới), `ingest`, `normalize`, `app` | Đo, ước tính, số đo ở hai target | 09 |
 | `ingest`, `normalize`, `app` | Hai người ghi dừng | 10 |
-| `Dockerfile`, `deploy/single` (mới) | Image, kiểu một máy | 11 |
+| `Dockerfile`, `deploy/single`, gói `config` ở gốc repo (mới); `platform/config`, `app`, `siemctl` | Image, kiểu một máy, bí mật bằng tệp, từ chối mật khẩu công khai | 11 |
 | `deploy/single`, `Makefile` | Bản cài hằng ngày | 12 |
 | `test/powercut` (mới), `loggen` | Cắt điện, sổ | 13 |
 | `platform/s3x` (mới), `config`, `siemctl`, lab | S3, SeaweedFS, `archive status` | 14 |
@@ -822,7 +836,7 @@ Cây xanh sau mỗi ticket. Thư viện mới: [`filippo.io/age`](https://pkg.go
 | Topic | `TestTopics_NoTimeRetention_INV01`: topic cũ 7 ngày bị `migrate up` đổi, và bị Guard từ chối nếu chưa đổi | 08 |
 | Mức đầy | `TestFill_NewRecordsTenTimesBigger_INV01`; `TestFill_SegmentDeletedBetweenSamples`; `TestFill_FloodOnSmallInstall_INV01`; `TestFill_BlindEstimateStops_INV01`; `TestFill_BlindShortOutage`; `TestFill_ForecastText`; `TestFill_UnreplicatedBatch_INV01`. Các bài có chữ INV-01 và bài mất số đo ngắn chạy trên một Kafka giả xoá đoạn theo đúng luật của Kafka, với đồng hồ giả. `TestFill_RandomHistory_INV01`: lịch sử ngẫu nhiên, con số không bao giờ thấp hơn sự thật. Trên Kafka thật: `TestFill_OwnBytesMatchKafka`, `TestFill_StopsRealWriter_INV01`, `TestInspector_OneBrokerRefuses`, `TestFill_PostgresDown_INV15`; bài cuối còn canh chỗ ghép của hai target | 09 |
 | Dừng ghi | `TestQueue_StopsBothWriters_INV01`; `TestQueue_ResumeBelow80`; `TestQueue_StopsOnLowDisk_INV10`; `TestQueue_WaitingDoesNotBlockRebalance` | 10 |
-| Kiểu một máy | `scripts/single-check.sh`: dựng, gửi, tìm thấy, dừng, bật lại; `docker compose config` trong `make check` | 11 |
+| Kiểu một máy | `scripts/single-check.sh`: dựng, gửi, tìm thấy, dừng, bật lại, trong dự án Compose, cổng và mạng riêng; có job CI riêng. `scripts/single-config-check.sh` trong `make check`: `docker compose config`, cổng so với `plan.md`, image so với lab, bí mật nào vào container nào, `setup.sh` khi `openssl` hỏng hay khi mất khoá; không cần Docker daemon. `TestGuard_SingleNeedsFlush_INV01`; `TestWithSecretFiles_T11`; `TestLoad_PublicSecretsRefused_T11`; `make image-vuln` | 11 |
 | Cắt điện | `TestPowerCut_SingleNode_INV01`, `TestPowerCut_ControlLoses` | 13 |
 | S3 | `TestCheck_RefusesUnlockedBucket_T34`; `TestS3_OriginalSurvives_T34` trên SeaweedFS; `TestS3_UnlockedOriginalDies_T34`; `TestPut_ResendsWholeFile`, `TestPut_LargeFile`, `TestVersions_Incomplete`; `TestErrors_NoKeys_T11`, `TestErrors_UnreadableAnswer_T11`; `TestArchiveStatus_Bucket_T34` | 14; trên Backblaze ở 15 |
 | Xuất | `TestArchive_RoundTrip`; `TestArchive_KillEveryStep_INV12`; `TestArchive_QueryKilledMidway`; `TestArchive_ShortRangeNotExported`; `TestArchive_PostgresRestoredToYesterday`; `TestArchive_TopicRecreatedSameDay`; `TestArchive_CiphertextOnly_T34` | 16, 17 |
@@ -845,6 +859,8 @@ Bài cần Docker riêng (19 tới 21) mang tag `recovery` và chạy bằng `ma
 | `detect` dùng luôn `job_state` | Luật nhiều và có mốc riêng; gộp lại thì một bảng mang hai nghĩa |
 | Tính mức đầy bằng số bản ghi | Bản ghi to nhỏ chênh nhau trăm lần; Kafka xoá theo byte |
 | Hỏi Kafka ở mỗi yêu cầu HTTP | Thêm một lượt mạng cho mỗi lô, và Kafka chậm thì cửa nhận chậm theo |
+| `siem-go` ở mạng riêng của Compose, mở cổng bằng Docker | `api` chỉ nghe loopback, nên cổng 8087 không tới được. Nới luật đó hay đặt thêm một chương trình chuyển tiếp là bỏ T-25 trước khi có TLS cho `api` (3A.6) |
+| Đọc bí mật từ biến môi trường của container | `docker inspect` in ra hết |
 | `kill -9` tiến trình thay cho cắt điện | Hệ điều hành vẫn ghi nốt bộ nhớ đệm; bài luôn xanh |
 | Go tự viết Parquet | ClickHouse làm được trong một câu; thêm một bộ mã hoá phải tự chứng minh |
 | ClickHouse ghi thẳng S3 | ADR-0044 |

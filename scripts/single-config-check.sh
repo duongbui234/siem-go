@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Kiểm cấu hình của kiểu một máy mà không dựng gì: chạy setup.sh vào thư mục tạm rồi đọc thứ Compose hiểu
+# được (LLD 05 mục 3.8). Nằm trong `make check`; chỉ cần lệnh docker, không cần Docker daemon. Phần chỉ
+# thấy được khi container chạy thật ở scripts/single-check.sh.
+#
+# Các kiểm, mỗi kiểm một dòng "ok" hoặc "HỎNG":
+#   1. compose.yaml hợp lệ, kể cả khi chưa có thư mục cài.
+#   2. Bảy cổng của siem-go và hai kho đúng bằng câu "Kiểu một máy" ở docs/plan.md mục 7, đều ở 127.0.0.1;
+#      Kafka không mở cổng nào.
+#   3. Ba kho chạy đúng image của lab: đổi một bên mà quên bên kia là lab thôi không thử thứ đang chạy thật.
+#   4. Kafka fsync từng lô ở mức broker; bốn container chạy lâu đều restart: always, container nào cũng có
+#      trần bộ nhớ; hạn dừng của siem-go dài hơn hạn tắt êm của nó.
+#   5. Biến còn sót trong shell (của `make lab-env`, hay COMPOSE_PROJECT_NAME) không đổi được bản cài.
+#   6. Không bí mật nào hiện trong cấu hình đã ghép, kể cả của siemctl; tệp bí mật là 0400; siem-go chỉ
+#      cầm năm bí mật của nó, không cái nào là của quản trị (T-05, T-12).
+#   7. setup.sh từ chối thư mục nằm trong cây mã, không ghi mật khẩu rỗng khi openssl hỏng, và sinh lại
+#      đúng thứ bị mất của chứng chỉ.
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+# Trỏ vào chỗ không có daemon nào: kiểm nào lỡ cần daemon thì đỏ ở mọi máy, không chỉ ở máy không có nó.
+export DOCKER_HOST=unix:///khong-co-daemon
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fail=0
+ok()  { printf 'ok    %s\n' "$1"; }
+bad() { printf 'HỎNG  %s: %s\n' "$1" "$2"; fail=1; }
+
+docker compose -f deploy/single/compose.yaml config --quiet && ok "deploy/single/compose.yaml hợp lệ" \
+  || bad "deploy/single/compose.yaml" "docker compose config báo lỗi"
+
+deploy/single/setup.sh "$work/cai" >/dev/null
+SIEM_PASSWORD_SIEM_APP=lab-only-postgres COMPOSE_PROJECT_NAME=khong-phai-toi SINGLE_POSTGRES_PORT=5433 \
+  deploy/single/compose.sh "$work/cai" --profile '*' config --format json >"$work/config.json"
+SIEM_PASSWORD_SIEM_APP=lab-only-postgres \
+  deploy/single/compose.sh "$work/cai" config --environment >"$work/env"
+q() { jq -r "$1" "$work/config.json"; }
+
+[ "$(q .name)" = siem-go-single ] && ok "tên dự án siem-go-single" || bad "tên dự án" "thấy '$(q .name)'"
+if grep -q 'lab-only' "$work/env"; then bad "biến của shell" "lọt vào bản cài"; else ok "biến của shell không lọt vào bản cài"; fi
+
+# Cổng: bốn cổng siem-go tự nghe (siem.yaml) cộng ba cổng Compose mở.
+want=$(sed -nE 's/^Kiểu một máy \(`deploy\/single`[^:]*: (.*)\. Kafka của nó không mở.*/\1/p' docs/plan.md | grep -oE '\b[0-9]{4,5}\b' | sort -n | paste -sd' ')
+got=$({ sed -nE 's/^  [a-z_]*addr: 127\.0\.0\.1:([0-9]+)$/\1/p' "$work/cai/siem.yaml"
+  q '.services[].ports // [] | .[] | select(.host_ip == "127.0.0.1") | .published'; } | sort -n | paste -sd' ')
+[ -n "$want" ] && [ "$got" = "$want" ] && ok "cổng khớp plan.md mục 7: $got" || bad "cổng" "đang mở '$got', plan.md ghi '$want'"
+open=$(q '.services[].ports // [] | .[] | select(.host_ip != "127.0.0.1") | .published')
+[ -z "$open" ] && ok "không cổng nào ngoài 127.0.0.1" || bad "địa chỉ nghe" "cổng $open mở ra mạng"
+[ "$(q '.services.kafka.ports // [] | length')" = 0 ] && ok "Kafka không mở cổng" || bad "Kafka" "có mở cổng"
+# Hai chỗ khai cổng của kho phải là một: siem.yaml và DSN trỏ vào đúng cổng Compose mở.
+ch=$(q '.services.clickhouse.ports[] | select(.target == 9000) | .published')
+pg=$(q '.services.postgres.ports[] | .published')
+grep -q "\"127.0.0.1:$ch\"" "$work/cai/siem.yaml" && [ "$(grep -c "@127.0.0.1:$pg/siem" "$work/cai/secrets.env")" = 2 ] \
+  && ok "siem.yaml và DSN trỏ đúng cổng của hai kho" || bad "địa chỉ kho" "lệch với cổng Compose mở ($ch, $pg)"
+
+lab=$(docker compose -f deploy/lab/compose.yaml config --format json)
+for s in kafka:kafka-1 clickhouse:clickhouse postgres:postgres; do
+  mine=$(q ".services[\"${s%%:*}\"].image") theirs=$(jq -r ".services[\"${s##*:}\"].image" <<<"$lab")
+  [ "$mine" = "$theirs" ] && ok "${s%%:*} cùng image với lab" || bad "image của ${s%%:*}" "$mine, lab dùng $theirs"
+done
+
+[ "$(q .services.kafka.environment.KAFKA_LOG_FLUSH_INTERVAL_MESSAGES)" = 1 ] \
+  && ok "Kafka fsync từng lô ở mức broker" || bad "KAFKA_LOG_FLUSH_INTERVAL_MESSAGES" "không phải 1"
+weak=$(q '.services | to_entries[] | select((.value.restart != "always" and .key != "siemctl") or (.value.mem_limit // "0") == "0") | .key')
+[ -z "$weak" ] && ok "container chạy lâu tự bật lại, container nào cũng có trần bộ nhớ" || bad "container" "thiếu restart: always hay mem_limit: $weak"
+# Mặc định của shutdown_timeout là 30 giây (internal/platform/config), và siem.yaml không đổi nó.
+grace=$(q '.services["siem-go"].stop_grace_period')
+[[ $grace =~ ^([0-9]+)s$ ]] && [ "${BASH_REMATCH[1]}" -gt 30 ] \
+  && ok "Docker chờ siem-go $grace, dài hơn 30 giây tắt êm" || bad "stop_grace_period của siem-go" "'$grace', muốn trên 30 giây"
+
+leaked=0
+while IFS='=' read -r name value; do
+  case "$name" in '' | '#'*) continue ;; esac
+  if grep -qF -- "$value" "$work/config.json"; then bad "bí mật trong cấu hình đã ghép" "$name"; leaked=1; fi
+done <"$work/cai/secrets.env"
+[ "$leaked" -eq 0 ] && ok "không bí mật nào trong cấu hình đã ghép"
+loose=$(q '.services | to_entries[] | .key as $s | .value.secrets // [] | .[] | select(.mode != "0400") | "\($s):\(.source)"')
+[ -z "$loose" ] && ok "mọi tệp bí mật là 0400" || bad "quyền tệp bí mật" "$loose"
+held=$(q '.services["siem-go"].secrets[].source' | sort | paste -sd' ')
+[ "$held" = "ingest_key siem_api_token siem_jobs_password siem_postgres_dsn siem_sink_password" ] \
+  && ok "siem-go không cầm mật khẩu quản trị" || bad "bí mật đưa cho siem-go" "$held"
+[ "$(q .services.siemctl.logging.driver)" = none ] \
+  && ok "token mà siemctl in ra không vào log của Docker" || bad "log của siemctl" "phải là driver none"
+
+inside=$(mktemp -u "$root/single-config-check.XXXXXX") # chỉ là một cái tên chưa ai dùng, không tạo gì
+if deploy/single/setup.sh "$inside" >/dev/null 2>&1 || [ -e "$inside" ]; then
+  bad "setup.sh" "chịu ghi vào cây mã, xoá tay $inside"
+else
+  ok "setup.sh từ chối thư mục trong cây mã"
+fi
+
+# setup.sh khi openssl hỏng ở mật khẩu thứ hai: phải dừng, không để lại secrets.env có chỗ rỗng.
+mkdir "$work/bin"
+cat >"$work/bin/openssl" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = rand ]; then echo x >>"$work/rand"; [ "\$(wc -l <"$work/rand")" -ne 2 ] || exit 1; fi
+exec "$(command -v openssl)" "\$@"
+SH
+chmod +x "$work/bin/openssl"
+if PATH="$work/bin:$PATH" deploy/single/setup.sh "$work/hong" >/dev/null 2>&1 || [ -e "$work/hong/secrets.env" ]; then
+  bad "setup.sh khi openssl hỏng" "vẫn ghi secrets.env"
+else
+  ok "openssl hỏng giữa chừng thì setup.sh dừng, không ghi mật khẩu rỗng"
+fi
+
+# Mất khoá của cửa nhận thì có cặp mới khớp nhau, do CA cũ ký. Cất ca.key đi thì không sinh khoá CA lạ; tới
+# lúc phải ký mới đòi nó.
+crt=$work/cai/certs
+rm "$crt/ingest.key"
+deploy/single/setup.sh "$work/cai" >/dev/null
+if [ "$(openssl pkey -in "$crt/ingest.key" -pubout)" = "$(openssl x509 -in "$crt/ingest.crt" -pubkey -noout)" ] \
+  && openssl verify -CAfile "$crt/ca.crt" "$crt/ingest.crt" >/dev/null 2>&1; then
+  ok "mất ingest.key thì cấp lại cả cặp"
+else
+  bad "cấp lại chứng chỉ" "ingest.key và ingest.crt không khớp nhau hay không do CA cũ ký"
+fi
+rm "$crt/ca.key"
+deploy/single/setup.sh "$work/cai" >/dev/null && [ ! -e "$crt/ca.key" ] \
+  && ok "cất ca.key đi thì setup.sh vẫn chạy lại được, không sinh khoá CA khác" || bad "ca.key" "bị sinh lại, không khớp ca.crt"
+rm "$crt/ingest.crt"
+said=$(deploy/single/setup.sh "$work/cai" 2>&1 >/dev/null) && bad "thiếu ca.key khi phải ký" "setup.sh vẫn thoát 0"
+[[ $said == *"$crt/ca.key"* ]] && ok "phải ký mà thiếu ca.key thì nói rõ" || bad "thiếu ca.key khi phải ký" "không nói lý do: '$said'"
+
+exit "$fail"
