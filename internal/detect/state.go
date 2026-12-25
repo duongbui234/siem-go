@@ -161,6 +161,15 @@ WHERE rule_id = $1 AND lease_epoch = $2 AND covered_until = $3`
 	insertGap = `INSERT INTO siem.rule_gaps AS g (rule_id, kind, from_time, to_time, reason) VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (rule_id, kind, from_time, reason) DO UPDATE SET to_time = greatest(g.to_time, excluded.to_time)
 RETURNING old.rule_id IS NULL`
+	// tellAlerts đưa tin về các cảnh báo mới $1 vào hộp thư chờ của mọi kênh nhận mức đó (LLD 06 mục 3.7). Đọc từ chính dòng vừa ghi, nên tin chỉ có những giá trị mà bảng cảnh báo có: không có dòng log nào (G2-8).
+	// Khoá duy nhất của outbox chặn tin thứ hai về cùng một cảnh báo.
+	tellAlerts = `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
+SELECT c.id, 'alert', a.alert_id, jsonb_build_object('alert_id', a.alert_id, 'rule_id', a.rule_id, 'rule', a.rule_name, 'severity', a.severity,
+    'fields', to_jsonb(a.entity_fields), 'values', to_jsonb(a.entity_values), 'events', a.event_count,
+    'first_at', a.first_event_time, 'last_at', a.last_event_time, 'sources', to_jsonb(a.source_ids))
+FROM siem.alerts AS a CROSS JOIN siem.notify_channels AS c
+WHERE a.alert_id = ANY ($1) AND c.enabled AND a.severity >= c.min_severity
+ON CONFLICT DO NOTHING`
 	// Đọc lại sau một COMMIT không rõ kết quả: mốc đã là giá trị mới và quyền đã nhả ở đúng thế hệ
 	// này thì giao dịch đã vào.
 	committedMark = `SELECT covered_until = $2 AND lease_owner IS NULL FROM siem.rule_state
@@ -331,11 +340,12 @@ func (s *PostgresState) Commit(ctx context.Context, l Lease, res Result, next ti
 	return written, true, nil
 }
 
-// write ghi cảnh báo và khoảng hở của res trong giao dịch tx. Lỗi đầu tiên dừng ngay, vì PostgreSQL
+// write ghi cảnh báo, tin về những cảnh báo mới, và khoảng hở của res trong giao dịch tx. Chỉ cảnh báo mới có tin: số đếm tăng thêm thì không, vì một đợt dò mật khẩu kéo dài sẽ thành một tin mỗi phút. Lỗi đầu tiên dừng ngay, vì PostgreSQL
 // từ chối mọi câu sau một câu lỗi trong cùng giao dịch.
 func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res Result) (Written, error) {
 	var w Written
 	alerts := alert.NewStore(tx)
+	var created []string
 	for _, f := range res.Firings {
 		id, outcome, err := alerts.Record(ctx, s.install, f)
 		if err != nil {
@@ -343,6 +353,14 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 		}
 		if outcome != alert.Unchanged {
 			w.Alerts = append(w.Alerts, Recorded{ID: id, Outcome: outcome})
+		}
+		if outcome == alert.Created {
+			created = append(created, id.String())
+		}
+	}
+	if len(created) > 0 {
+		if _, err := tx.Exec(ctx, tellAlerts, created); err != nil {
+			return Written{}, fmt.Errorf("queue messages about new alerts: %w", err)
 		}
 	}
 	for _, g := range res.Gaps {

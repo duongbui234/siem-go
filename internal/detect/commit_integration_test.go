@@ -186,3 +186,87 @@ func TestStateStore_UnclearCommit(t *testing.T) {
 		})
 	}
 }
+
+// channels khai hai kênh: mail nhận mọi mức, phone chỉ nhận từ mức 5; và một kênh đã tắt.
+func channels(t *testing.T, admin *pgxpool.Pool) {
+	t.Helper()
+	exec(t, admin, `INSERT INTO siem.notify_channels (name, kind, target, min_severity, enabled) VALUES ('mail', 'email', 'x', 1, true), ('phone', 'telegram', 'x', 5, true), ('off', 'email', 'x', 1, false)`)
+}
+
+// queued trả các tin đang chờ, dạng "kênh địa-chỉ số-sự-kiện".
+func queued(t *testing.T, admin *pgxpool.Pool) []string {
+	t.Helper()
+	rows, err := admin.Query(t.Context(), `SELECT c.name || ' ' || (o.payload->'values'->>0) || ' ' || (o.payload->>'events')
+FROM siem.outbox AS o JOIN siem.notify_channels AS c ON c.id = o.channel_id JOIN siem.alerts AS a ON a.alert_id = o.ref_id WHERE o.kind = 'alert' ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestOutbox_SameTxAsAlert_INV05: cảnh báo và tin của nó cùng có hoặc cùng không. Chủ cũ của quyền ghi thì không có cả hai; hộp thư chờ từ chối thì cảnh báo cũng không ở lại, và mốc của luật đứng yên để lần sau tính lại. Cùng cửa sổ chạy lại, kể cả với số đếm lớn hơn, không sinh tin thứ hai.
+func TestOutbox_SameTxAsAlert_INV05(t *testing.T) {
+	t.Parallel()
+	admin, cfg := database(t)
+	channels(t, admin)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	now := time.Now().Truncate(time.Millisecond)
+	due := func() detect.Lease {
+		t.Helper()
+		exec(t, admin, "UPDATE siem.rule_state SET next_run_at = now(), lease_until = NULL, lease_owner = NULL")
+		return mustAcquire(t, store, "a")
+	}
+	commit := func(l detect.Lease, res detect.Result) (bool, error) {
+		_, held, err := store.Commit(t.Context(), l, res, time.Minute)
+		return held, err
+	}
+	check := func(what string, alerts int, messages ...string) {
+		t.Helper()
+		got, _, _ := stored(t, admin)
+		if len(got) != alerts {
+			t.Errorf("%s: %d cảnh báo, muốn %d", what, len(got), alerts)
+		}
+		if diff := cmp.Diff(append([]string{}, messages...), queued(t, admin)); diff != "" {
+			t.Errorf("%s: các tin (-muốn +được):\n%s", what, diff)
+		}
+	}
+
+	lost := mustAcquire(t, store, "a")
+	exec(t, admin, "UPDATE siem.rule_state SET lease_epoch = lease_epoch + 1")
+	if held, err := commit(lost, outcome("10.0.0.1", 5, now)); held || err != nil {
+		t.Fatalf("chủ cũ ghi được: %v, %v", held, err)
+	}
+	check("chủ cũ", 0)
+
+	exec(t, admin, "REVOKE INSERT ON siem.outbox FROM siem_app")
+	l := due()
+	if _, err := commit(l, outcome("10.0.0.1", 5, now)); err == nil {
+		t.Fatal("hộp thư chờ từ chối mà lần ghi vẫn được")
+	}
+	check("hộp thư chờ từ chối", 0)
+	exec(t, admin, "GRANT INSERT ON siem.outbox TO siem_app")
+
+	l = due()
+	if held, err := commit(l, outcome("10.0.0.1", 5, now)); !held || err != nil {
+		t.Fatalf("Commit = %v, %v", held, err)
+	}
+	check("cảnh báo mức 4", 1, "mail 10.0.0.1 5")
+
+	l = due()
+	if held, err := commit(l, outcome("10.0.0.1", 9, now)); !held || err != nil {
+		t.Fatalf("Commit = %v, %v", held, err)
+	}
+	check("cùng cửa sổ, đếm được nhiều hơn", 1, "mail 10.0.0.1 5")
+
+	l = due()
+	critical := outcome("10.0.0.2", 7, now)
+	critical.Firings[0].Severity = alert.SeverityCritical
+	if held, err := commit(l, critical); !held || err != nil {
+		t.Fatalf("Commit = %v, %v", held, err)
+	}
+	check("cảnh báo mức 5 tới cả hai kênh", 2, "mail 10.0.0.1 5", "mail 10.0.0.2 7", "phone 10.0.0.2 7")
+}

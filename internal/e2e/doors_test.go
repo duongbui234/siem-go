@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/loggen"
 )
@@ -219,12 +220,28 @@ func waitUp(t *testing.T, dependency string, procs map[string]*child) {
 }
 
 // TestE2E_BruteForce_F07: một đợt dò mật khẩu gửi qua HTTP ra đúng một cảnh báo ở REST, đúng IP kẻ
-// tấn công của tệp đáp án và đếm đủ số lần sai (bài thoát 1).
+// tấn công của tệp đáp án và đếm đủ số lần sai (bài thoát 1). Bản cài có một kênh gửi thì cảnh báo đó để lại đúng một
+// tin trong hộp thư chờ, dù luật tính lại cửa sổ nhiều lần trong lúc chờ.
 func TestE2E_BruteForce_F07(t *testing.T) {
 	c := startCluster(t, door(t))
+	c.database(t, func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "INSERT INTO siem.notify_channels (name, kind, target) VALUES ('mail', 'email', 'smtp://khong-gui-di-dau')")
+		return err
+	})
 	want := c.attack(t)
 	c.waitStored(t, want)
 	c.waitAlert(t, want)
+	c.database(t, func(ctx context.Context, conn *pgx.Conn) error {
+		var n int
+		var ip string
+		if err := conn.QueryRow(ctx, "SELECT count(*), coalesce(min(payload->'values'->>0), '') FROM siem.outbox WHERE kind = 'alert'").Scan(&n, &ip); err != nil {
+			return err
+		}
+		if n != 1 || ip != want.ip {
+			t.Errorf("hộp thư chờ có %d tin về cảnh báo, địa chỉ %q; muốn một tin về %s", n, ip, want.ip)
+		}
+		return nil
+	})
 }
 
 // TestE2E_ClickHouseDown_F04: ClickHouse chết thì cửa nhận vẫn 200, API vẫn trả lời, không tiến trình

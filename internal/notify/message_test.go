@@ -48,3 +48,18 @@ func TestCompose(t *testing.T) {
 		}
 	}
 }
+
+// TestCompose_LongEntity: giá trị thực thể do người gửi log đặt. Dài nghìn ký tự thì tiêu đề vẫn còn tên luật và mức, còn thân mang đủ; mức lạ vẫn ra một con số.
+func TestCompose_LongEntity(t *testing.T) {
+	t.Parallel()
+	m := compose(uuid.New(), "alert", mustJSON(t, Alert{ID: "ab", Rule: "Dò mật khẩu SSH", Severity: 9, Fields: []string{"user.name"}, Values: []string{strings.Repeat("a", 1000)}}), time.Now())
+	if !strings.HasPrefix(m.Subject, "[siem-go] Cảnh báo mức 9: Dò mật khẩu SSH (aaa") || !strings.HasSuffix(m.Subject, "a…)") {
+		t.Errorf("tiêu đề %q", m.Subject)
+	}
+	if !strings.Contains(m.Body, "Mã gửi: ") {
+		t.Errorf("thân %q", m.Body)
+	}
+	if m := compose(uuid.New(), "alert", []byte(`{"alert_id":"ab","fields":["x"],"values":[]}`), time.Now()); !strings.Contains(m.Subject, "Có chuyện cần xem") {
+		t.Errorf("trường và giá trị lệch nhau: %q", m.Subject)
+	}
+}

@@ -192,7 +192,7 @@ failures = 3  →  kênh đỏ: sự cố gấp "channel-down:<tên>"; các tin 
 trên 20 tin chờ  →  gom thành một tin: tổng số và 20 mã đầu
 ```
 
-- **Cảnh báo:** `detect` ghi outbox trong đúng giao dịch ghi cảnh báo. Cùng cửa sổ chạy lại trúng `UNIQUE (channel_id, kind, ref_id)` nên không sinh tin thứ hai.
+- **Cảnh báo:** `detect` ghi outbox trong đúng giao dịch ghi cảnh báo. Chỉ cảnh báo **mới** có tin; số đếm tăng thêm thì không. Cùng cửa sổ chạy lại trúng `UNIQUE (channel_id, kind, ref_id)` nên không sinh tin thứ hai. Hộp thư chờ từ chối thì cảnh báo và mốc của luật cũng không ghi (ticket 33).
 - **Nội dung:** tên luật, mức, thực thể, số sự kiện, giờ, nguồn, mã. Không bao giờ có dòng log (G2-8). Xuống dòng và ký tự điều khiển bị thay trước khi vào tiêu đề thư (T-04).
 - **Bí mật của kênh** nằm trong `secret_sealed`: AES-256-GCM (gói `secretbox`), khoá là `SIEM_INSTALL_KEY`, đi từ `secrets.env` như mọi bí mật khác của bản cài; dữ liệu kèm là mã kênh và `target`. Đổi đích mà không nhập lại bí mật thì không mở được: chặn việc lái một token đang có sang máy khác (ca nano số 18).
 - **Dấu của khoá** ở `siem.install.key_check`: `siemctl migrate up` ghi lần đầu, và từ đó từ chối mọi khoá khác. Nhờ vậy gõ nhầm khoá lúc dựng lại máy thì biết ngay, không phải tới lần gửi đầu tiên. Bản cài cũ được `install-key.sh` thêm khoá khi lên bản mới; script không bao giờ thay khoá đang có.
@@ -434,6 +434,8 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | `siem_app` không xoá, không thêm kênh | `TestNotify_AppCannotHide` |
 | Chết giữa lúc gửi và lúc ghi | `TestOutbox_KillBetweenSendAndMark`, `TestOutbox_KillBeforeSend` |
 | Sự cố và tin cùng một giao dịch | `TestIssues_SameTxAsMessage_INV05` |
+| Cảnh báo và tin cùng một giao dịch | `TestOutbox_SameTxAsAlert_INV05` |
+| Bên ghi và bên gửi hiểu payload như nhau | `TestLetters_FromRealWriters` |
 | Mật khẩu sai không bị gõ lại theo số tin | `TestChannel_BacksOffAsAWhole` |
 
 ## 10. Phương án đã loại
