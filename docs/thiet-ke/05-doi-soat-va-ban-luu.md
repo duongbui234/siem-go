@@ -2,7 +2,9 @@
 
 **Trạng thái:** Bản nháp, chờ ddevtk duyệt.
 
-**Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 18 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
+**Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
+
+**Thay đổi 25/12/2026 (2):** chia lại thành 23 ticket, ddevtk duyệt cách chia cùng ngày. Bài cắt điện so sổ mà không nhờ đọc bù (mục 3.9).
 
 **Thay đổi 25/12/2026:** bản đầu. Số đo ở [báo cáo khi viết LLD này](../nghien-cuu/2026-12-25-do-khi-viet-lld-05.md).
 
@@ -43,7 +45,8 @@
 | Kiểu một máy fsync **mọi** topic, kể cả `__consumer_offsets` | Cắt điện mà mất mốc đọc thì hai nhóm đọc lại từ mốc cũ, và mọi dòng đọc lại nằm hai lần trong kho |
 | Phiếu khôi phục có thêm khoá truy cập chỉ đọc | Bài thoát số 9 đòi dựng lại chỉ với phiếu. Có khoá giải mã mà không có khoá tải về thì không dựng được |
 | Gói mới `recovery` | Gọi pgBackRest, phiếu và khôi phục thử không thuộc `archive`, và không nên nằm trong `siemctl` |
-| 18 ticket | Đúng số dự kiến của sáu khối |
+| Bài cắt điện không nhờ đọc bù | Kế hoạch so sổ sau khi đối soát chạy. Đọc bù thì che mất lỗi fsync của ClickHouse, đúng thứ bài này phải bắt |
+| 23 ticket, kế hoạch dự kiến 18 | Tách phần dọn mã, phần thử Backblaze và phần làm lại sau khi chết ra riêng, để mỗi ticket tự chạy thử được |
 
 ## 2. Chạy thử khi xong
 
@@ -97,6 +100,8 @@ type Bounds struct {
 // là *Trimmed, mang offset đầu tiên còn giữ, và vòng lặp đi tiếp từ đó.
 func ReadRange(ctx context.Context, cfg Config, topic string, partition int32, from, to int64) iter.Seq2[*Record, error]
 ```
+
+`RegisterLag` bỏ client riêng, nhận thêm tên topic và hỏi qua `Inspector`; tên metric và nhãn giữ nguyên. Nhờ vậy đối soát và phép đo hàng đợi không phải chờ nhau.
 
 Luật `depguard` mới: chỉ `platform/kafkax`, `platform/errclass` và mã test được import `franz-go`. Tệp nào đang viết `kgo.Record` thì đổi thành `kafkax.Record`; không đổi hành vi nào.
 
@@ -341,12 +346,13 @@ dựng nền, một lần   ảnh Debian 13 ghim SHA-512 → cloud-init cài Doc
 mỗi vòng            đĩa phủ mới trên base.qcow2 → bật → chờ /readyz
                     loggen -ledger so.jsonl gửi từ NGOÀI máy ảo, 200 EPS, có một kịch bản dò mật khẩu
                     sau t giây, t lấy từ (hạt giống, số vòng), 10 tới 40  → SIGKILL tiến trình QEMU
-                    bật lại đúng đĩa đó → chờ /readyz → siemctl reconcile run
-                    so sổ với kho
+                    bật lại đúng đĩa đó → chờ /readyz → chờ hai nhóm đọc hết phần còn lại
+                    so sổ với kho, không nhờ đọc bù
 ```
 
 - **Sổ:** `loggen -ledger` ghi một dòng cho mỗi lô **sau khi** nhận 200, `Sync` rồi mới gửi lô kế. Dòng gồm mã lô và số dòng log. Bài thử tính lại `event_id` bằng `ids.HTTPEventID`, nên so được từng sự kiện, không chỉ so số lượng.
-- **Đạt:** mọi `event_id` trong sổ có trong kho; kịch bản ra đúng một cảnh báo; đối soát không báo `lost`.
+- **Đạt:** mọi `event_id` trong sổ có trong kho; kịch bản ra đúng một cảnh báo.
+- **Không nhờ đọc bù.** Mất một khối trong ClickHouse mà Kafka còn giữ thì đối soát lấy lại được, nên so sổ sau đó sẽ xanh dù fsync hỏng. Bài này viết trước khi có đọc bù. Khi đã có, nó đòi thêm: sau khi bật lại, không lượt đối soát nào phải đọc bù, và không có `lost`.
 - **Phép đối chứng** là một vòng riêng chạy trước, với `log.flush.interval.messages` bỏ trống và hai topic không có `flush.messages`: phải mất. Bản thử ngày 25/12/2026 mất **sạch** ở mọi vòng đã so sổ ([mục 4 của báo cáo](../nghien-cuu/2026-12-25-do-khi-viet-lld-05.md#4-cắt-điện)), nên một vòng là đủ.
 - **Ổ của máy ảo:** `cache=writeback`, không `unsafe`, không `-snapshot`; bài thử đọc lại dòng lệnh QEMU và từ chối hai chữ đó.
 - Không chạy trong CI: một vòng khoảng một phút, và ảnh nền tải hơn 1 GB.
@@ -523,7 +529,7 @@ Cất xong thì chạy: siemctl backup kit check
 
 ### 4.1 PostgreSQL
 
-Đã chạy trên 18.7, hai lần liên tiếp không lỗi. `00005_viec_nen.sql` (ticket 02), `00006_doi_soat.sql` (03), `00007_ban_luu.sql` (12).
+Đã chạy trên 18.7, hai lần liên tiếp không lỗi. `00005_viec_nen.sql` (ticket 04), `00006_doi_soat.sql` (05), `00007_ban_luu.sql` (16).
 
 ```sql
 CREATE TABLE IF NOT EXISTS siem.job_state (
@@ -663,51 +669,56 @@ Log: mỗi lần đọc bù INFO kèm partition, dải, số dòng; `lost` là E
 
 | Mã | Việc | Ticket |
 |---|---|---|
-| `platform/kafkax`, mọi chỗ dùng `kgo`, `.golangci.yml` | `Record`, luật `depguard` (TD-35) | 01 |
-| `internal/lease` (mới), `detect`, `app`, `00005` | Tách quyền chạy, vòng việc nền, TD-32 | 02 |
-| `internal/reconcile` (mới), `kafkax`, `storage`, `siemctl`, `00006` | Đếm, tìm chỗ thiếu, mốc | 03 |
-| `reconcile`, `kafkax`, `sink/writer` | Đọc bù; `writer` nhận số lần đọc bù làm tham số thay cho hằng 0 | 04 |
-| `kafkax`, `siemctl` | Bỏ hạn giờ, sửa so sánh `-1` | 05 |
-| `kafkax/fill.go` (mới) | Đo, ước tính | 06 |
-| `ingest`, `normalize`, `app` | Hai người ghi dừng | 07 |
-| `Dockerfile`, `deploy/single` (mới) | Image, kiểu một máy | 08 |
-| `deploy/single`, `Makefile` | Bản cài hằng ngày | 09 |
-| `test/powercut` (mới), `loggen` | Cắt điện, sổ | 10 |
-| `platform/s3x` (mới), `config`, lab | S3, SeaweedFS | 11 |
-| `internal/archive` (mới), `storage/chquery`, `00007` | Xuất | 12 |
-| `archive`, `siemctl` | Soát, `verify`, T-34 | 13 |
-| `source`, `siemctl`, `storage` | Hạn giữ log | 14 |
-| `deploy/postgres` (mới), `internal/recovery` (mới), `siemctl` | Sao lưu PostgreSQL | 15 |
-| `recovery`, `siemctl` | Phiếu | 16 |
-| `recovery`, `deploy/single` | Khôi phục thử | 17 |
-| `deploy/single` | Timer hằng tuần trên bản cài hằng ngày; đóng nửa đầu | 18 |
+| `platform/kafkax`, mọi chỗ dùng `kgo`, `.golangci.yml` | `Record`, `Inspector`, luật `depguard` (TD-35) | 01 |
+| `internal/lease` (mới), `detect` | Tách quyền chạy | 02 |
+| `source`, `siemctl`, `storage` | `retention show`, `set` | 03 |
+| `lease`, `app`, `00005` | Vòng việc nền, việc `retention-check`, TD-32 | 04 |
+| `internal/reconcile` (mới), `kafkax`, `storage`, `siemctl`, `00006` | Đếm, tìm chỗ thiếu, mốc | 05 |
+| `reconcile`, `kafkax`, `sink/writer`, `siemctl` | Đọc bù; `writer` nhận số lần đọc bù làm tham số thay cho hằng 0 | 06 |
+| `reconcile`, `siemctl` | Topic lỗi, quá hạn, mất hẳn, `ack` | 07 |
+| `kafkax`, `siemctl` | Bỏ hạn giờ, sửa so sánh `-1` | 08 |
+| `kafkax/fill.go` (mới), `ingest`, `normalize`, `app` | Đo, ước tính, số đo ở hai target | 09 |
+| `ingest`, `normalize`, `app` | Hai người ghi dừng | 10 |
+| `Dockerfile`, `deploy/single` (mới) | Image, kiểu một máy | 11 |
+| `deploy/single`, `Makefile` | Bản cài hằng ngày | 12 |
+| `test/powercut` (mới), `loggen` | Cắt điện, sổ | 13 |
+| `platform/s3x` (mới), `config`, `siemctl`, lab | S3, SeaweedFS, `archive status` | 14 |
+| | Thử Backblaze thật | 15 |
+| `internal/archive` (mới), `storage/chquery`, `00007` | Xuất | 16 |
+| `archive` | Làm lại sau khi chết, nhận bản kê có sẵn | 17 |
+| `archive`, `siemctl` | Soát, `verify`, T-34 | 18 |
+| `deploy/postgres` (mới), `internal/recovery` (mới), `siemctl` | Sao lưu PostgreSQL | 19 |
+| `recovery`, `siemctl` | Phiếu | 20 |
+| `recovery`, `deploy/single` | Khôi phục thử | 21 |
+| `deploy/single` | Bật tất cả trên bản cài hằng ngày, hai timer | 22 |
+| Tài liệu | Đóng nửa đầu | 23 |
 
-Cây xanh sau mỗi ticket. Thư viện mới: [`filippo.io/age`](https://pkg.go.dev/filippo.io/age) (BSD-3) và [`minio-go/v7`](https://pkg.go.dev/github.com/minio/minio-go/v7) (Apache-2.0). Mật mã thì không tự viết; ký yêu cầu S3 cũng vậy. Ticket 16 thêm [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term) của nhóm Go, để gõ khoá mà không hiện chữ.
+Cây xanh sau mỗi ticket. Thư viện mới: [`filippo.io/age`](https://pkg.go.dev/filippo.io/age) (BSD-3) và [`minio-go/v7`](https://pkg.go.dev/github.com/minio/minio-go/v7) (Apache-2.0). Mật mã thì không tự viết; ký yêu cầu S3 cũng vậy. Ticket 20 thêm [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term) của nhóm Go, để gõ khoá mà không hiện chữ.
 
 ## 9. Test
 
 | Kiểm | Tên hoặc cách | Ticket |
 |---|---|---|
 | Ranh giới `franz-go` | `make lint`; `scripts/lint-proof.sh` thêm một ca phải đỏ | 01 |
-| Quyền chạy | `TestKeep_Synctest`; `TestRunner_KilledMidRun_INV14`; `TestRunner_CrashBackoff`; `TestHeld_StaleEpochWritesNothing_INV14`; bài cũ của `detect` vẫn xanh | 02 |
-| Kho chết thấy được | `TestJobs_ClickHouseDependency_TD32` | 02 |
-| Đếm | `TestCount_OverlapDoesNotHideLoss`: 5 dòng có lý do, một dòng trong đó lại có trong kho, thêm một dòng thiếu thật; `TestReconcile_BlindCounter` | 03 |
-| Đọc bù | `TestReconcile_DropPart_INV12` (F-13), trước và sau mốc; `TestReconcile_KillEveryStep_INV12`; `TestReconcile_DLQIsReason`, lượt sau không hỏi lại; `TestReconcile_ExpiredIsNotMissing`; `TestReconcile_LateNormalizedAlreadyExpired`; `TestReconcile_KafkaAlreadyDeleted_INV06`; `TestReconcile_StaleOwner_INV14`; `TestReconcile_RefillTriggersRule_INV07` | 04 |
-| Đọc một dải | `TestReadRange_TrimmedHead`, `TestReadRange_StopsAtEnd`, `TestReadRange_DoesNotMoveGroup` | 04 |
-| Topic | `TestTopics_NoTimeRetention_INV01`: topic cũ 7 ngày bị `migrate up` đổi, và bị Guard từ chối nếu chưa đổi | 05 |
-| Mức đầy | `TestFill_NewRecordsTenTimesBigger_INV01`; `TestFill_SegmentDeletedBetweenSamples`; `TestFill_FloodOnSmallInstall_INV01`; `TestFill_BlindEstimateStops_INV01`; `TestFill_BlindShortOutage`; `TestFill_ForecastText` | 06 |
-| Dừng ghi | `TestQueue_StopsBothWriters_INV01`; `TestQueue_ResumeBelow80`; `TestQueue_StopsOnLowDisk_INV10`; `TestQueue_WaitingDoesNotBlockRebalance` | 07 |
-| Kiểu một máy | `scripts/single-check.sh`: dựng, gửi, tìm thấy, dừng, bật lại; `docker compose config` trong `make check` | 08 |
-| Cắt điện | `TestPowerCut_SingleNode_INV01`, `TestPowerCut_ControlLoses` | 10 |
-| S3 | `TestCheck_RefusesUnlockedBucket_T34`; `TestS3_OriginalSurvives_T34` trên SeaweedFS | 11 |
-| Xuất | `TestArchive_KillEveryStep_INV12`; `TestArchive_QueryKilledMidway`; `TestArchive_ShortRangeNotExported`; `TestArchive_PostgresRestoredToYesterday`; `TestArchive_TopicRecreatedSameDay`; `TestArchive_CiphertextOnly_T34` | 12 |
-| Soát | `TestArchive_FlipOneByte_T34`; `TestArchive_HiddenFileOpensIssue_T34`; `TestArchive_OriginalSurvives_T34` trên Backblaze | 13 |
-| Hạn giữ | `TestRetention_ShortenNeedsConfirm_Nano6`; `TestRetention_DailyDrift_Nano6` | 14 |
-| Sao lưu | `TestBackup_PointInTime`; `TestBackup_StoreDown` | 15 |
-| Phiếu | `TestKit_WrongKeyFails`, `TestKit_NeverLogged_T11`; `TestBackup_KitIsEnough` | 16 |
-| Khôi phục thử | `TestRestoreVerify_OK_F18`, `_MissingFile_`, `_FlippedByte_`, `_GapInRange_`; `TestRestoreVerify_NeverTouchesLive`; `TestRestoreVerify_DoesNotPushWAL` | 17 |
+| Quyền chạy | `TestKeep_Synctest`; `TestRunner_KilledMidRun_INV14`; `TestRunner_CrashBackoff`; `TestHeld_StaleEpochWritesNothing_INV14`; bài cũ của `detect` vẫn xanh | 02, 04 |
+| Kho chết thấy được | `TestJobs_ClickHouseDependency_TD32` | 04 |
+| Đếm | `TestCount_OverlapDoesNotHideLoss`: 5 dòng có lý do, một dòng trong đó lại có trong kho, thêm một dòng thiếu thật; `TestReconcile_BlindCounter` | 05 |
+| Đọc bù | `TestReconcile_DropPart_INV12` (F-13), trước và sau mốc; `TestReconcile_KillEveryStep_INV12`; `TestReconcile_DLQIsReason`, lượt sau không hỏi lại; `TestReconcile_ExpiredIsNotMissing`; `TestReconcile_LateNormalizedAlreadyExpired`; `TestReconcile_KafkaAlreadyDeleted_INV06`; `TestReconcile_StaleOwner_INV14`; `TestReconcile_RefillTriggersRule_INV07` | 06, 07 |
+| Đọc một dải | `TestReadRange_TrimmedHead`, `TestReadRange_StopsAtEnd`, `TestReadRange_DoesNotMoveGroup` | 06, 07 |
+| Topic | `TestTopics_NoTimeRetention_INV01`: topic cũ 7 ngày bị `migrate up` đổi, và bị Guard từ chối nếu chưa đổi | 08 |
+| Mức đầy | `TestFill_NewRecordsTenTimesBigger_INV01`; `TestFill_SegmentDeletedBetweenSamples`; `TestFill_FloodOnSmallInstall_INV01`; `TestFill_BlindEstimateStops_INV01`; `TestFill_BlindShortOutage`; `TestFill_ForecastText` | 09 |
+| Dừng ghi | `TestQueue_StopsBothWriters_INV01`; `TestQueue_ResumeBelow80`; `TestQueue_StopsOnLowDisk_INV10`; `TestQueue_WaitingDoesNotBlockRebalance` | 10 |
+| Kiểu một máy | `scripts/single-check.sh`: dựng, gửi, tìm thấy, dừng, bật lại; `docker compose config` trong `make check` | 11 |
+| Cắt điện | `TestPowerCut_SingleNode_INV01`, `TestPowerCut_ControlLoses` | 13 |
+| S3 | `TestCheck_RefusesUnlockedBucket_T34`; `TestS3_OriginalSurvives_T34` trên SeaweedFS | 14; trên Backblaze ở 15 |
+| Xuất | `TestArchive_RoundTrip`; `TestArchive_KillEveryStep_INV12`; `TestArchive_QueryKilledMidway`; `TestArchive_ShortRangeNotExported`; `TestArchive_PostgresRestoredToYesterday`; `TestArchive_TopicRecreatedSameDay`; `TestArchive_CiphertextOnly_T34` | 16, 17 |
+| Soát | `TestArchive_FlipOneByte_T34`; `TestArchive_HiddenFileOpensIssue_T34`; `TestArchive_OriginalSurvives_T34` | 18 |
+| Hạn giữ | `TestRetention_ShortenNeedsConfirm_Nano6`; `TestRetention_DailyDrift_Nano6` | 03, 04 |
+| Sao lưu | `TestBackup_PointInTime`; `TestBackup_StoreDown` | 19 |
+| Phiếu | `TestKit_WrongKeyFails`, `TestKit_NeverLogged_T11`; `TestBackup_KitIsEnough` | 20 |
+| Khôi phục thử | `TestRestoreVerify_OK_F18`, `_MissingFile_`, `_FlippedByte_`, `_GapInRange_`; `TestRestoreVerify_NeverTouchesLive`; `TestRestoreVerify_DoesNotPushWAL` | 21 |
 
-Bài cần Docker riêng (15 tới 17) mang tag `recovery` và chạy bằng `make recovery-test`, có job CI riêng như `make e2e`.
+Bài cần Docker riêng (19 tới 21) mang tag `recovery` và chạy bằng `make recovery-test`, có job CI riêng như `make e2e`.
 
 ## 10. Phương án đã loại
 
@@ -730,9 +741,9 @@ Bài cần Docker riêng (15 tới 17) mang tag `recovery` và chạy bằng `ma
 
 ## 11. Nợ và việc còn mở
 
-- **Backblaze chưa thử.** ddevtk cần một tài khoản, bật xác thực hai bước. Trên bucket thật phải trả lời: khoá không có `deleteFiles` làm được gì; khoá đó có đọc được cấu hình khoá chống xoá không (`Check` cần); pgBackRest ghi được không. Bản gốc không tải lại được sau bất kỳ lệnh nào thì đổi nhà, đúng ADR-0044. Chỉ ticket 13, 15, 16 và 18 cần tài khoản này, và chỉ ở phần chạy thật.
-- **TD-36, sinh ở ticket 12:** kho tự xoá phần chưa xuất khi hết hạn. Trả ở 4.5.
-- **TD-37, sinh ở ticket 06:** mức đầy chỉ cộng byte của chính tiến trình này. Trả ở 3C, khi có nhiều bản cùng ghi.
+- **Backblaze chưa thử.** ddevtk cần một tài khoản, bật xác thực hai bước. Trên bucket thật phải trả lời: khoá không có `deleteFiles` làm được gì; khoá đó có đọc được cấu hình khoá chống xoá không (`Check` cần); pgBackRest ghi được không. Bản gốc không tải lại được sau bất kỳ lệnh nào thì đổi nhà, đúng ADR-0044. Ticket 15 trả lời các câu này, trước khi viết phần xuất. Ngoài nó chỉ ticket 22 cần tài khoản.
+- **TD-36, sinh ở ticket 16:** kho tự xoá phần chưa xuất khi hết hạn. Trả ở 4.5.
+- **TD-37, sinh ở ticket 09:** mức đầy chỉ cộng byte của chính tiến trình này. Trả ở 3C, khi có nhiều bản cùng ghi.
 - `siem_queue_*` chưa ai canh, sự cố chưa gửi cho ai: nửa sau.
 - Bản cài hằng ngày cần ddevtk gõ `sudo` một lần để cài unit.
 - Đo khi có số thật: đọc bù cả một ngày; thời gian và phần mất của một lần khôi phục thử; máy ảo khi đủ bốn container.

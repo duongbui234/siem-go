@@ -6,7 +6,7 @@ Khu vực: reconcile, archive, recovery, lease, platform, ingest, normalize, sie
 
 Kế hoạch gốc: [giai-doan-2.md](../../docs/ke-hoach/giai-doan-2.md), grill xong ngày 25/12/2026. Quyết định: [ADR-0042](../../docs/adr/0042-kafka-khong-xoa-theo-gio.md), [0043](../../docs/adr/0043-doi-soat-dem-lai-phan-da-kiem.md), [0044](../../docs/adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md), cùng [0021](../../docs/adr/0021-kafka-la-diem-ben.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../../docs/adr/0026-tang-luu-tru-va-sao-luu.md), [0030](../../docs/adr/0030-ba-mien-loi-hai-kieu-cai.md). Số đo: [trước khi grill](../../docs/nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md), [khi viết LLD 05](../../docs/nghien-cuu/2026-12-25-do-khi-viet-lld-05.md).
 
-Thiết kế chi tiết: nửa đầu ở [LLD 05](../../docs/thiet-ke/05-doi-soat-va-ban-luu.md), **chờ ddevtk duyệt**. Ticket nửa đầu: [issues/](issues/), số 01 tới 18. Nửa sau là LLD 06, viết khi nửa đầu gần xong. Chưa có mã.
+Thiết kế chi tiết: nửa đầu ở [LLD 05](../../docs/thiet-ke/05-doi-soat-va-ban-luu.md), **chờ ddevtk duyệt**. Ticket nửa đầu: [issues/](issues/), số 01 tới 23. Nửa sau là LLD 06, viết khi nửa đầu gần xong. Chưa có mã.
 
 ## Tiêu chí thoát
 
@@ -14,15 +14,15 @@ Chín bài ở [mục 7 của kế hoạch](../../docs/ke-hoach/giai-doan-2.md#7
 
 | Bài | Ticket |
 |---|---|
-| 1. Xoá tay một khối, tự có lại | 04; chạy lại trên bản cài hằng ngày ở 18 |
-| 2. ClickHouse chết tới khi hàng đợi 90% | 07 |
-| 3. Khôi phục tự động bốn tuần liền | 17; đồng hồ bắt đầu ở 18 |
+| 1. Xoá tay một khối, tự có lại | 06; chạy lại ở 23 |
+| 2. ClickHouse chết tới khi hàng đợi 90% | 10; chạy lại ở 23 |
+| 3. Khôi phục tự động bốn tuần liền | 21; đồng hồ bắt đầu ở 22 |
 | 4. Tắt một nguồn rồi bật lại | Nửa sau |
 | 5. Tắt hẳn siem-go | Nửa sau |
-| 6. Cắt điện kiểu một máy | 10 |
+| 6. Cắt điện kiểu một máy | 13; chạy lại ở 23 |
 | 7. Mọi báo động đều kêu được | Nửa sau |
-| 8. Phá bản lưu bằng khoá của `jobs`, trên kho thật | 13 |
-| 9. Dựng lại chỉ với phiếu, ddevtk làm tay | Sau 18 |
+| 8. Phá bản lưu bằng khoá của `jobs`, trên kho thật | 18; chạy trên Backblaze ở 22 |
+| 9. Dựng lại chỉ với phiếu, ddevtk làm tay | Sau 23 |
 
 ## Vấn đề
 
@@ -63,23 +63,35 @@ Cứ 5 phút `jobs` đếm lại kho theo offset và lấy lại chỗ thiếu t
 
 ## Cách chia ticket
 
+23 ticket, ddevtk duyệt cách chia ngày 25/12/2026.
+
 | # | Khối | Ticket |
 |---|---|---|
-| 01–04 | 2.1 | `kafkax.Record`; việc nền có quyền chạy; đếm; đọc bù |
-| 05–07 | 2.2 | Bỏ hạn giờ; đo hàng đợi; ngừng ghi |
-| 08–10 | 2.10 | Kiểu một máy; bản cài hằng ngày; cắt điện |
-| 11–14 | 2.3 | S3; xuất; soát; hạn giữ log |
-| 15–16 | 2.4 | Sao lưu PostgreSQL; phiếu |
-| 17–18 | 2.5 | Khôi phục thử; timer, đóng nửa đầu |
+| 01–02 | chung | Dọn đường, không đổi hành vi: `kafkax`; quyền chạy |
+| 03–04 | 2.3 | Hạn giữ log; việc nền đầu tiên canh nó |
+| 05–07 | 2.1 | Đối soát; đọc bù; thiếu có lý do và mất hẳn |
+| 08–10 | 2.2 | Kafka không xoá theo giờ; đo hàng đợi; ngừng nhận |
+| 11–13 | 2.10 | Kiểu một máy; bản cài hằng ngày; cắt điện |
+| 14–18 | 2.3 | Kho đối tượng; thử Backblaze; xuất; xuất tiếp sau khi chết; soát |
+| 19–20 | 2.4 | Sao lưu PostgreSQL; phiếu |
+| 21–22 | 2.5 | Khôi phục thử; bật tất cả trên bản cài hằng ngày |
+| 23 | | Đóng nửa đầu |
 
-Thứ tự theo dòng `Blocked by` của từng ticket; 01, 02, 05, 11 làm được ngay.
+Thứ tự theo dòng `Blocked by` của từng ticket. Làm được ngay: 01, 02, 03, 08, 11, 14.
+
+Hai quan hệ chặn cố ý nới:
+
+- **12 không chờ 10.** Có log thật sớm hơn. Trong lúc chưa có 10, ClickHouse chết lâu thì bản cài hằng ngày có thể mất log.
+- **13 không chờ 06.** Bài cắt điện phải đạt mà không nhờ đọc bù.
+
+Báo cáo đo ngày 25/12/2026 viết trước lần chia này: "ticket 10" ở đó nay là 13.
 
 ## Cần ddevtk làm
 
-- Ticket 09: gõ `sudo systemctl enable --now siem-go`.
-- Ticket 13: tài khoản Backblaze B2 có xác thực hai bước. Dùng tiếp ở 16 và 18.
-- Ticket 16: in phiếu, cất ra ngoài máy, chạy `kit check`.
-- Sau 18: bài thoát 9, dựng lại trên một máy ảo trống chỉ với phiếu.
+- Ticket 12: gõ `sudo systemctl enable --now siem-go`.
+- Ticket 15: tài khoản Backblaze B2 có xác thực hai bước. Dùng tiếp ở 22.
+- Ticket 22: cài hai timer; in phiếu, cất ra ngoài máy, chạy `kit check`.
+- Sau 23: bài thoát 9, dựng lại trên một máy ảo trống chỉ với phiếu.
 
 ## Ngoài phạm vi
 

@@ -1,14 +1,14 @@
-# 17: `siemctl restore verify`
+# 21: Khôi phục thử
 
 **Status:** needs-triage
 **Loại:** feat
 **Khu vực:** recovery, ops
 **Thiết kế:** mục 3.16 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)
-**Bài học:** `docs/bai-hoc/giai-doan-2/17-context-withoutcancel.md`, `context.WithoutCancel` cho việc dọn dẹp, thứ tự `defer`
+**Bài học:** `docs/bai-hoc/giai-doan-2/21-context-withoutcancel.md`, `context.WithoutCancel` cho việc dọn dẹp, thứ tự `defer`
 
-**What to build:** Một lệnh dựng lại cả hai kho từ bản lưu ở chỗ tạm, so với bản kê, nói đạt hay không, mất bao nhiêu phút cuối và chạy bao lâu.
+**What to build:** `siemctl restore verify` dựng lại cả hai kho từ bản lưu ở chỗ tạm, so với bản kê, nói đạt hay không, mất bao nhiêu phút cuối và chạy bao lâu.
 
-**Blocked by:** 12, 15
+**Blocked by:** 16 (Xuất sự kiện đã kiểm, có mã hoá); 19 (Sao lưu PostgreSQL)
 
 **Kiểm nhanh:** `make recovery-test`
 
