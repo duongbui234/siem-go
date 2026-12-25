@@ -37,6 +37,9 @@ SELECT $1, p, f, f, 1 FROM unnest($2::integer[], $3::bigint[]) AS t (p, f)
 ON CONFLICT (topic_id, partition) DO UPDATE SET refills = s.refills + 1
 RETURNING partition, refills`
 
+	loadVerified = `SELECT topic_id, partition, first_offset, verified_to, verified_time FROM siem.reconcile_state
+ORDER BY topic_id, partition`
+
 	loadExcused = `SELECT from_offset, to_offset, reason FROM siem.reconcile_excused
 WHERE topic_id = $1 AND partition = $2 AND to_offset > $3 AND from_offset < $4
 ORDER BY from_offset LIMIT $5`
@@ -106,10 +109,45 @@ func readMarks(ctx context.Context, db lease.DB, topicID uuid.UUID) (map[int32]m
 	return out, nil
 }
 
-// readExcused đọc phần thiếu có lý do của một partition trong dải r, theo từng lý do. Quá limit dải thì chỉ
+// Verified là phần đã đối soát của một partition: mọi offset trong Range có trong kho, hoặc nằm trong
+// reconcile_excused.
+type Verified struct {
+	TopicID   uuid.UUID
+	Partition int32
+	offsets.Range
+	// At: mọi thứ event-sink đã chốt trước giờ này đều nằm trong Range. Zero khi đối soát chưa đuổi kịp lần nào.
+	At time.Time
+}
+
+// ReadVerified đọc phần đã đối soát của mọi partition, kể cả của topic đã bị xoá: phần của nó vẫn còn trong kho và vẫn
+// phải được lưu ra ngoài. Việc xuất bản lưu dùng nó.
+func ReadVerified(ctx context.Context, db lease.DB) ([]Verified, error) {
+	rows, err := db.Query(ctx, loadVerified)
+	if err != nil {
+		return nil, fmt.Errorf("read verified offsets: %w", err)
+	}
+	var (
+		v   Verified
+		at  *time.Time
+		out []Verified
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&v.TopicID, &v.Partition, &v.From, &v.To, &at}, func() error {
+		v.At = time.Time{}
+		if at != nil {
+			v.At = *at
+		}
+		out = append(out, v)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read verified offsets: %w", err)
+	}
+	return out, nil
+}
+
+// ReadExcused đọc phần thiếu có lý do của một partition trong dải r, theo từng lý do. Quá limit dải thì chỉ
 // đọc limit dải đầu, và covered.To lùi về chỗ dải kế tiếp bắt đầu: trong covered thì kết quả luôn đủ, và
 // covered luôn dài hơn 0 nên người gọi vẫn đi tiếp được.
-func readExcused(ctx context.Context, db lease.DB, topicID uuid.UUID, partition int32, r offsets.Range, limit int) (excused map[Reason]offsets.Set, covered offsets.Range, err error) {
+func ReadExcused(ctx context.Context, db lease.DB, topicID uuid.UUID, partition int32, r offsets.Range, limit int) (excused map[Reason]offsets.Set, covered offsets.Range, err error) {
 	rows, err := db.Query(ctx, loadExcused, topicID, partition, r.From, r.To, limit+1)
 	if err != nil {
 		return nil, offsets.Range{}, fmt.Errorf("read excused offsets of partition %d: %w", partition, err)

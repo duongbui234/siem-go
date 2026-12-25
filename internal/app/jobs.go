@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"log/slog"
 	"slices"
@@ -13,13 +14,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/offsets"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/platform/s3x"
 	"github.com/duongbui234/siem-go/internal/reconcile"
 	"github.com/duongbui234/siem-go/internal/retention"
 	"github.com/duongbui234/siem-go/internal/sink"
@@ -72,7 +76,8 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return nil, &UsageError{Err: err}
 	}
-	if _, err := d.Config.Archive.Enabled(); err != nil {
+	archiving, err := d.Config.Archive.Enabled()
+	if err != nil {
 		return nil, &UsageError{Err: err}
 	}
 	// Không ping: ClickHouse chết lúc khởi động thì luật đứng mốc và thử lại, tiến trình vẫn chạy.
@@ -112,9 +117,17 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return fail(err)
 	}
+	background := []lease.Job{retentionCheck(source.NewStore(pool, nil), events, d.Logger), rec.Job()}
+	if archiving {
+		arc, err := s.newArchiver(d, events, pool)
+		if err != nil {
+			return fail(err)
+		}
+		background = append(background, arc.Job())
+	}
 	s.runner, err = lease.NewRunner(lease.RunnerConfig{
 		DB: pool, Owner: lease.Owner(d.Config.Instance), Reclaim: d.Config.Instance != "", Log: d.Logger,
-		Jobs:   []lease.Job{retentionCheck(source.NewStore(pool, nil), events, d.Logger), rec.Job()},
+		Jobs:   background,
 		Verify: func(ctx context.Context) error { return install.Check(ctx, pool, identity) },
 	}, d.Metrics)
 	if err != nil {
@@ -152,6 +165,56 @@ func (s *jobsService) newReconciler(d Deps, events *storage.Events, pool *pgxpoo
 		Kafka: reportingKafka{insp, cfg, s.kafkaUp}, Replica: events, DB: pool, Gate: gate, Log: d.Logger,
 		Refiller: writer.New(writer.Config{DLQTopic: d.Topics.EventsNormDLQ, Gate: gate}, store, prod, writer.Hooks{}),
 	}, d.Metrics)
+}
+
+// newArchiver dựng việc xuất bản lưu. Mọi lỗi ở đây là lỗi cấu hình (mã thoát 2): khai bản lưu mà nó không chạy được thì
+// người vận hành tưởng log đang được lưu ra ngoài.
+func (s *jobsService) newArchiver(d Deps, events *storage.Events, pool *pgxpool.Pool) (*archive.Archiver, error) {
+	a := d.Config.Archive
+	store, err := s3x.New(s3x.Config{
+		Endpoint: a.Endpoint, Region: a.Region, Bucket: a.Bucket,
+		AccessKey: a.AccessKey, SecretKey: a.SecretKey, CAFile: a.CAFile,
+	})
+	if err != nil {
+		return nil, &UsageError{Err: fmt.Errorf("archive: %w", err)}
+	}
+	if d.Config.ClickHouse.HTTPURL == "" {
+		return nil, &UsageError{Err: errors.New("clickhouse.http_url (SIEM_CLICKHOUSE_HTTP_URL) is not set, but archive.* is: the archive needs it to read Parquet")}
+	}
+	http, err := chquery.NewExporter(chquery.ExportConfig{
+		URL: d.Config.ClickHouse.HTTPURL, Database: d.Config.ClickHouse.Database,
+		Username: d.Config.Jobs.ClickHouseUser, Password: d.Config.Jobs.ClickHousePassword, Dial: d.ClickHouseDial,
+	})
+	if err != nil {
+		return nil, &UsageError{Err: err}
+	}
+	s.closer.add(quiet(http.Close))
+	arc, err := archive.New(archive.Config{
+		Install: d.Config.Install.UUID(), Recipient: a.Recipient, StateDir: d.Config.StateDir,
+		Replica: archiveReplica{events, storage.NewExporter(http)}, Store: store, DB: pool, Log: d.Logger,
+	}, d.Metrics)
+	if err != nil {
+		return nil, &UsageError{Err: err}
+	}
+	return arc, nil
+}
+
+// archiveReplica ghép hai đường đọc kho, native và HTTP, thành archive.Replica.
+type archiveReplica struct {
+	*storage.Events
+	parquet *storage.Exporter
+}
+
+// Summarize như storage.Events.Summarize. Hai kiểu có cùng các trường: storage không import archive, và archive không
+// import storage.
+func (r archiveReplica) Summarize(ctx context.Context, topicID [16]byte, partition int32, rng offsets.Range) (archive.Summary, error) {
+	s, err := r.Events.Summarize(ctx, topicID, partition, rng)
+	return archive.Summary(s), err
+}
+
+// WriteParquet như storage.Exporter.WriteParquet.
+func (r archiveReplica) WriteParquet(ctx context.Context, topicID [16]byte, partition int32, rng offsets.Range, w io.Writer) (int64, error) {
+	return r.parquet.WriteParquet(ctx, topicID, partition, rng, w)
 }
 
 // clickhouse đưa kết quả mỗi lần đọc kho, từ luật lẫn từ việc nền, vào phần phụ thuộc của /readyz (TD-32).

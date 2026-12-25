@@ -505,6 +505,39 @@ func TestRun_JobsHalfArchiveIsUsageError(t *testing.T) {
 	}
 }
 
+// TestRun_JobsArchiveMisconfigured: bản lưu đã khai đủ mà không chạy được, vì thiếu cổng HTTP của ClickHouse hay khoá công
+// khai không đọc được, thì jobs cũng dừng với mã 2 và nêu đúng khoá phải sửa.
+func TestRun_JobsArchiveMisconfigured(t *testing.T) {
+	t.Parallel()
+	base := []string{
+		"SIEM_JOBS_RULES_DIR=../../content/rules", "SIEM_CLICKHOUSE_ADDR=127.0.0.1:1", "SIEM_KAFKA_BROKERS=127.0.0.1:1",
+		"SIEM_POSTGRES_DSN=postgres://127.0.0.1:1/siem", "SIEM_JOBS_CLICKHOUSE_PASSWORD=x", "SIEM_SINK_CLICKHOUSE_PASSWORD=x",
+		"SIEM_ARCHIVE_ENDPOINT=kho.test", "SIEM_ARCHIVE_REGION=r", "SIEM_ARCHIVE_BUCKET=kho", "SIEM_ARCHIVE_ACCESS_KEY=a", "SIEM_ARCHIVE_SECRET_KEY=BI-MAT",
+	}
+	const key = "SIEM_ARCHIVE_RECIPIENT=age10wqf89jg9twrddxkjzkkq5ckq7p0k605sd32x5w7y3cn8qwdte7q54lzjj"
+	for _, tt := range []struct {
+		name, want string
+		env        []string
+	}{
+		{"thiếu cổng HTTP", "clickhouse.http_url (SIEM_CLICKHOUSE_HTTP_URL)", []string{key, "SIEM_STATE_DIR=/tmp"}},
+		{"cổng HTTP sai dạng", "clickhouse http url", []string{key, "SIEM_STATE_DIR=/tmp", "SIEM_CLICKHOUSE_HTTP_URL=http://u:MAT-KHAU@kho:8123"}},
+		{"khoá công khai hỏng", "archive.recipient", []string{"SIEM_ARCHIVE_RECIPIENT=age1x", "SIEM_STATE_DIR=/tmp", "SIEM_CLICKHOUSE_HTTP_URL=http://127.0.0.1:1"}},
+		{"thiếu state_dir", "state_dir (SIEM_STATE_DIR)", []string{key, "SIEM_CLICKHOUSE_HTTP_URL=http://127.0.0.1:1"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := app.Run(t.Context(), []string{"-target=jobs"}, withInstall(append(slices.Clone(base), tt.env...)...), io.Discard,
+				app.WithListen(func(string) (net.Listener, error) {
+					t.Errorf("cổng quản trị được mở dù bản lưu không chạy được")
+					return newPipeListener(), nil
+				}))
+			if app.ExitCode(err) != 2 || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "BI-MAT") || strings.Contains(err.Error(), "MAT-KHAU") {
+				t.Errorf("Run = %v (mã %d), muốn mã 2 nêu %q và không nêu bí mật", err, app.ExitCode(err), tt.want)
+			}
+		})
+	}
+}
+
 // api thiếu cấu hình thì không khởi động, và lỗi nêu mọi trường thiếu một lượt. api không dùng
 // Kafka nên không đòi broker.
 func TestRun_APIWithoutConfigFails(t *testing.T) {

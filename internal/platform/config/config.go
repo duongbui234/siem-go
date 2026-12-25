@@ -156,6 +156,9 @@ type ClickHouse struct {
 	// có mặc định. Phần tử rỗng là lỗi khởi động; trống cả danh sách thì target cần ClickHouse báo
 	// lỗi ở New; sai địa chỉ thì target chạy nhưng không sẵn sàng và thử lại.
 	Addr []string `koanf:"addr"`
+	// HTTPURL là cổng HTTP của ClickHouse, http://host:port. Chỉ target jobs dùng, để lấy tệp Parquet cho bản lưu; bắt
+	// buộc khi mục archive.* đã khai.
+	HTTPURL string `koanf:"http_url"`
 	// Database là database chứa bảng sự kiện, mặc định siem.
 	Database string `koanf:"database"`
 }
@@ -338,6 +341,7 @@ var envKeys = map[string]string{
 	"SIEM_KAFKA_TOPIC_PREFIX": "kafka.topic_prefix",
 
 	"SIEM_CLICKHOUSE_ADDR":     "clickhouse.addr",
+	"SIEM_CLICKHOUSE_HTTP_URL": "clickhouse.http_url",
 	"SIEM_CLICKHOUSE_DATABASE": "clickhouse.database",
 
 	"SIEM_INGEST_HTTP_ADDR":         "ingest.http_addr",

@@ -88,6 +88,7 @@ kafka:
   brokers: ["$net.10:9092"] # chỉ có trong mạng Compose
 clickhouse:
   addr: ["127.0.0.1:$clickhouse"]
+  http_url: http://127.0.0.1:$clickhouse_http # jobs lấy tệp Parquet cho bản lưu qua đây
 ingest:
   http_addr: 127.0.0.1:$((8445 + offset))
   syslog_tls_addr: 127.0.0.1:$((6515 + offset))

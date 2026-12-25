@@ -198,7 +198,7 @@ func (r *Reconciler) span(ctx context.Context, topicID [16]byte, id int32, rng o
 	if rng.Len() == 0 {
 		return s, nil
 	}
-	excused, covered, err := readExcused(ctx, r.cfg.DB, topicID, id, rng, r.limits.excused)
+	excused, covered, err := ReadExcused(ctx, r.cfg.DB, topicID, id, rng, r.limits.excused)
 	if err != nil {
 		return nil, err
 	}

@@ -156,7 +156,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `alert`     | Cảnh báo: khoá, upsert, trạng thái; outbox ở giai đoạn 2                                                  | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka                                                                   | có          |
-| `archive`   | Xuất Parquet, bản kê, kiểm băm                                                                                | mới (02)    |
+| `archive`   | Xuất Parquet đã mã hoá, bản kê                                                                                 | có          |
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | mới (02)    |
 | `notify`    | Gửi outbox: email, webhook, chuông canh                                                                          | mới (02)    |
 | `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập; vòng việc nền và bảng `job_state` | có    |
@@ -211,6 +211,7 @@ flowchart TB
     DE --> LE[lease]
     RE --> LE
     AR --> LE
+    AR --> RE
     RV[recovery] --> AR
     RV --> LE
     CTL --> RV
@@ -243,6 +244,7 @@ flowchart TB
     CTL --> NO
     CTL --> LE
     CTL --> RE
+    CTL --> AR
 ```
 
 `platform` và `contract` dùng được ở mọi nơi nên không vẽ. `storage/chquery` vẽ riêng vì `sink` ghi thẳng qua lớp bọc client đó mà không qua gói `storage`. `siemctl` là gốc ghép thứ hai, như `app`: lệnh quản trị gọi thẳng các gói, không qua `api`.

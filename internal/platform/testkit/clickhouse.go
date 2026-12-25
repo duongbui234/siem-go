@@ -78,10 +78,14 @@ func dropClickHouseDatabase(t testing.TB, name string) {
 	}
 }
 
+// ClickHouseHTTP trả địa chỉ cổng HTTP của ClickHouse lab, http://host:port.
+func ClickHouseHTTP() string { return envOr("SIEM_TEST_CLICKHOUSE_HTTP", defaultClickHouseHTTP) }
+
+// clickHouseHTTP chạy một câu bằng tài khoản quản trị qua cổng HTTP và trả thân câu trả lời.
 func clickHouseHTTP(sql string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, envOr("SIEM_TEST_CLICKHOUSE_HTTP", defaultClickHouseHTTP), bytes.NewBufferString(sql))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ClickHouseHTTP(), bytes.NewBufferString(sql))
 	if err != nil {
 		return "", err
 	}

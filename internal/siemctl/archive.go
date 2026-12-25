@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/duongbui234/siem-go/internal/archive"
+	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
 )
@@ -25,6 +27,9 @@ const archiveTimeout = 30 * time.Second
 //
 // Lệnh hỏi thẳng kho bằng đúng khoá mà jobs sẽ dùng: dùng khoá khác thì câu "dùng được" không nói gì về jobs. Nó chỉ
 // đọc cấu hình bucket, không thử ghi: tệp thử sẽ bị khoá đủ 12 tháng.
+//
+// Dòng đầu nói về bucket. Có tài khoản quản trị PostgreSQL thì các dòng sau nói đã xuất tới đâu, trễ bao lâu; không có thì
+// nói vậy ở errOut, vì phần bucket vẫn đứng riêng được.
 func runArchive(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] != "status" {
 		return &UsageError{Err: errors.New(usage)}
@@ -71,5 +76,54 @@ func runArchive(ctx context.Context, args, env []string, out, errOut io.Writer) 
 	default:
 		_, err = fmt.Fprintf(out, "Bản lưu: chưa kiểm được bucket %s ở %s.\n", a.Bucket, a.Endpoint)
 	}
-	return errors.Join(checkErr, err)
+	return errors.Join(checkErr, err, archiveProgress(ctx, env, out, errOut))
+}
+
+// archiveProgress in bản lưu đã tới đâu, đọc từ PostgreSQL. ctx phải có hạn.
+func archiveProgress(ctx context.Context, env []string, out, errOut io.Writer) error {
+	if envVars(env)[config.EnvPostgresAdminDSN] == "" {
+		_, err := fmt.Fprintf(errOut, "Chưa đặt %s nên không biết đã xuất tới đâu.\n", config.EnvPostgresAdminDSN)
+		return err
+	}
+	conn, closeConn, err := adminConn(ctx, env, io.Discard) // biến lạ đã được cảnh báo ở trên
+	if err != nil {
+		return err
+	}
+	defer closeConn()
+	s, err := lease.ReadStatus(ctx, conn, archive.JobName)
+	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
+		return err
+	}
+	total, err := archive.ReadTotals(ctx, conn)
+	if err != nil {
+		return err
+	}
+	behind, err := archive.Behind(ctx, conn)
+	if err != nil {
+		return err
+	}
+	return printArchive(out, s, total, behind, time.Now())
+}
+
+// printArchive in phần tiến độ của `siemctl archive status`: đã xuất tới giờ nào, cả bản lưu có gì, còn bao nhiêu chưa
+// xuất, dải nào đang vướng, và lượt cuối. Độ trễ tính tới now chứ không tới lượt cuối: kho đối tượng chết từ hôm qua thì
+// phải thấy một ngày.
+func printArchive(out io.Writer, s lease.Status, total archive.Totals, behind int64, now time.Time) error {
+	p := &printer{w: out}
+	rep, _ := archive.ReadReport(s)
+	if rep.ExportedTo.IsZero() {
+		p.printf("Đã xuất tới: chưa biết, chưa lượt nào xuất hết phần đã đối soát\n")
+	} else {
+		p.printf("Đã xuất tới: %s, trễ %s\n", rep.ExportedTo.UTC().Format(time.RFC3339), max(0, now.Sub(rep.ExportedTo)).Truncate(time.Second))
+	}
+	p.printf("Trong bản lưu: %d tệp, %d sự kiện, %.1f MB; còn %d sự kiện đã đối soát chưa xuất\n",
+		total.Files, total.Rows, float64(total.Bytes)/1e6, behind)
+	for _, h := range rep.Held {
+		p.printf("  partition %d chưa xuất %s: kho thiếu %d sự kiện chưa rõ lý do\n", h.Partition, h.Range, h.Missing)
+	}
+	for _, problem := range archive.Problems(rep, now) {
+		p.printf("  SỰ CỐ: %s\n", problem.Text)
+	}
+	p.printf("Xuất: %s\n", describeJob(s))
+	return p.err
 }

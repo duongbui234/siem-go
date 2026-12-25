@@ -225,6 +225,18 @@ linters:
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/platform
             - github.com/duongbui234/siem-go/gen
+        # archive đọc mốc và phần thiếu có lý do qua reconcile, gói giữ hai bảng đó; kho và S3 thì app đưa vào.
+        archive:
+          files: ["**/internal/archive/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "archive chỉ biết quyền chạy, reconcile và platform; app đưa hiện thực của kho vào"
+          allow:
+            - github.com/duongbui234/siem-go/internal/archive
+            - github.com/duongbui234/siem-go/internal/lease
+            - github.com/duongbui234/siem-go/internal/reconcile
+            - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
           files: ["**/internal/detect/**", "!$test"]
@@ -302,19 +314,6 @@ linters:
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
-            - github.com/duongbui234/siem-go/gen
-        archive:
-          files: ["**/internal/archive/**"]
-          list-mode: lax
-          deny:
-            - pkg: github.com/duongbui234/siem-go/internal
-              desc: "Archiver không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
-          allow:
-            - github.com/duongbui234/siem-go/internal/archive
-            - github.com/duongbui234/siem-go/internal/ids
-            - github.com/duongbui234/siem-go/internal/contract
-            - github.com/duongbui234/siem-go/internal/platform
-            - github.com/duongbui234/siem-go/internal/storage/chquery
             - github.com/duongbui234/siem-go/gen
   exclusions:
     generated: strict          # bỏ qua tệp có dòng "Code generated ... DO NOT EDIT"

@@ -1,0 +1,108 @@
+package archive
+
+import (
+	"cmp"
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/duongbui234/siem-go/internal/platform/offsets"
+	"github.com/duongbui234/siem-go/internal/reconcile"
+)
+
+// manifestVersion là phiên bản dạng của bản kê. Thêm trường thì giữ nguyên; đổi nghĩa một trường thì tăng.
+const manifestVersion = 1
+
+// Schema là số migration ClickHouse mới nhất đổi cột của bảng events: người nạp lại tệp dựng bảng tới đúng số đó.
+// TestSchema_MatchesMigrations đỏ khi có migration mới mà chưa ai xem lại số này.
+const Schema = 5
+
+// Prefix đứng đầu tên mọi tệp của bản lưu sự kiện.
+const Prefix = "events/"
+
+const (
+	fileSuffix     = ".parquet.age"
+	manifestSuffix = ".json"
+)
+
+// Digest là một băm SHA-256, viết ra dạng hex.
+type Digest [32]byte
+
+// String trả 64 ký tự hex.
+func (d Digest) String() string { return hex.EncodeToString(d[:]) }
+
+// MarshalText cho encoding/json viết băm dạng hex.
+func (d Digest) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
+
+// UnmarshalText đọc lại dạng hex; sai độ dài hay ký tự lạ là lỗi.
+func (d *Digest) UnmarshalText(text []byte) error {
+	raw, err := hex.DecodeString(string(text))
+	if err != nil || len(raw) != len(d) {
+		return fmt.Errorf("want %d hex characters", 2*len(d))
+	}
+	copy(d[:], raw)
+	return nil
+}
+
+// Manifest là bản kê của một tệp, nằm cạnh nó trên kho đối tượng. Đủ để dựng lại kho mà không cần PostgreSQL: có bản kê
+// nghĩa là phiên bản VersionID của tệp đã nằm trọn ở đó và khớp SHA256Stored.
+//
+// Bản kê không mã hoá, nên không trường nào lấy từ nội dung log.
+type Manifest struct {
+	Version   int       `json:"version"`
+	Install   uuid.UUID `json:"install_id"`
+	TopicID   uuid.UUID `json:"topic_id"`
+	Partition int32     `json:"partition"`
+	offsets.Range
+	Rows     int64 `json:"rows"`      // số dòng Parquet, mỗi offset một dòng
+	EventIDs int64 `json:"event_ids"` // số event_id khác nhau
+	// Excused là phần của dải mà đối soát ghi là thiếu có lý do. Vài dòng trong đó vẫn có thể có mặt trong tệp, nên
+	// Rows cộng độ dài của nó không nhỏ hơn độ dài dải, nhưng có thể lớn hơn.
+	Excused []Excuse `json:"excused"`
+	// Ba giờ là zero, và vắng trong JSON, khi tệp không có dòng nào.
+	MinTime       time.Time `json:"min_time,omitzero"`
+	MaxTime       time.Time `json:"max_time,omitzero"`
+	MaxIngestTime time.Time `json:"max_ingest_time,omitzero"`
+	Schema        int       `json:"schema"`
+	VersionID     string    `json:"version_id"`
+	Bytes         int64     `json:"bytes"`         // cỡ tệp trên kho, đã mã hoá
+	SHA256Plain   Digest    `json:"sha256_plain"`  // của Parquet
+	SHA256Stored  Digest    `json:"sha256_stored"` // của tệp trên kho
+}
+
+// Excuse là một dải thiếu có lý do.
+type Excuse struct {
+	offsets.Range
+	Reason reconcile.Reason `json:"reason"`
+}
+
+// excuses trải phần có lý do thành danh sách xếp theo offset; không bao giờ nil, để JSON là [] chứ không phải null.
+func excuses(by map[reconcile.Reason]offsets.Set) []Excuse {
+	out := []Excuse{}
+	for why, set := range by {
+		for _, r := range set.Ranges() {
+			out = append(out, Excuse{Range: r, Reason: why})
+		}
+	}
+	slices.SortFunc(out, func(a, b Excuse) int { return cmp.Compare(a.From, b.From) })
+	return out
+}
+
+// File là một tệp đã được ghi nhận: tên của nó và bản kê.
+type File struct {
+	Key string
+	Manifest
+}
+
+// fileKey đặt tên tệp. day là ngày UTC dòng đầu tiên được nhận. Tám ký tự đầu của mã topic nằm trong tên vì topic bị xoá rồi
+// tạo lại trong cùng ngày thì offset đếm lại từ 0.
+func fileKey(day time.Time, topicID uuid.UUID, partition int32, r offsets.Range) string {
+	return fmt.Sprintf("%sdt=%s/p=%d/%s-%d-%d%s", Prefix, day.UTC().Format(time.DateOnly), partition, topicID.String()[:8], r.From, r.To, fileSuffix)
+}
+
+// manifestKey đổi tên tệp thành tên bản kê của nó.
+func manifestKey(key string) string { return strings.TrimSuffix(key, fileSuffix) + manifestSuffix }
