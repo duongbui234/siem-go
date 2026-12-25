@@ -39,8 +39,9 @@ const ackMarker = "E2E_DONE "
 
 // TestAppHelper không phải test: nó là một tiến trình siem-go riêng, cho các bài cần nhiều tiến trình
 // thật hay cần đo bộ nhớ của đúng một tiến trình. Ba hệ ngoài được nối qua ba công tắc riêng; bài cha
-// điều khiển qua stdin, mỗi dòng "<cut|stall|restore> <kafka|clickhouse|postgres>". Đóng stdin là tắt
-// êm. Công tắc nằm trong tiến trình con nên làm hỏng đường của riêng nó, không đụng lab dùng chung.
+// điều khiển qua stdin, mỗi dòng "<cut|stall|restore> <kafka|clickhouse|postgres>" hay "kill <điểm>"
+// (killer_test.go, chỉ khi đặt E2E_KILLABLE). Đóng stdin là tắt êm. Công tắc nằm trong tiến trình con nên
+// làm hỏng đường của riêng nó, không đụng lab dùng chung.
 func TestAppHelper(t *testing.T) {
 	target := os.Getenv(childEnv)
 	if target == "" {
@@ -56,6 +57,12 @@ func TestAppHelper(t *testing.T) {
 			t.Fatalf("%s: không có hệ %q", cutEnv, name)
 		}
 	}
+	kafka, clickhouse, postgres := deps["kafka"].Dial, deps["clickhouse"].Dial, deps["postgres"].Dial
+	var kill *killer
+	if name, value, _ := strings.Cut(killableEnv, "="); os.Getenv(name) == value {
+		kill = &killer{}
+		kafka, clickhouse, postgres = kill.kafka(kafka), kill.clickhouse(clickhouse), kill.postgres(postgres)
+	}
 	// Hạn chỉ là chốt an toàn: bài cha chết thì stdin đóng và tiến trình con tắt theo. Phải dài hơn
 	// lượt đêm, nơi một hệ bị dừng 10 phút.
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
@@ -64,9 +71,16 @@ func TestAppHelper(t *testing.T) {
 		defer cancel()
 		commands := bufio.NewScanner(os.Stdin)
 		for commands.Scan() {
-			verb, name, _ := strings.Cut(commands.Text(), " ")
+			line := commands.Text()
+			ack := func() { fmt.Println(ackMarker + line) }
+			verb, name, _ := strings.Cut(line, " ")
 			d, known := deps[name]
 			switch {
+			case verb == "kill" && kill != nil:
+				if err := kill.arm(name, ack); err != nil {
+					t.Error(err)
+				}
+				continue
 			case known && verb == "cut":
 				d.Cut()
 			case known && verb == "stall":
@@ -75,10 +89,10 @@ func TestAppHelper(t *testing.T) {
 				d.Restore()
 			default:
 				// Lệnh gõ sai mà bỏ qua thì bài "dừng kho" xanh trong khi không kho nào bị dừng.
-				t.Errorf("lệnh lạ %q", commands.Text())
+				t.Errorf("lệnh lạ %q", line)
 				continue
 			}
-			fmt.Println(ackMarker + commands.Text())
+			ack()
 		}
 		for _, d := range deps {
 			d.Restore() // đang nghẽn mà tắt thì producer không xả được
@@ -93,9 +107,9 @@ func TestAppHelper(t *testing.T) {
 		return l, err
 	}
 	err := app.Run(ctx, []string{"-target=" + target}, os.Environ(), os.Stdout, app.WithListen(listen),
-		app.WithKafkaDial(deps["kafka"].Dial),
-		app.WithClickHouseDial(deps["clickhouse"].Dial),
-		app.WithPostgresDial(deps["postgres"].Dial))
+		app.WithKafkaDial(kafka),
+		app.WithClickHouseDial(clickhouse),
+		app.WithPostgresDial(postgres))
 	if err != nil {
 		t.Fatalf("app.Run = %v", err)
 	}

@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 28):** ghi cách bộ giết nhận ra từng khe, hai bài chia nhau mười ba điểm, và bài kéo hạn của luật về bây giờ thay vì chờ nhịp một phút (mục 3.12).
+
 **Thay đổi 25/12/2026 (ticket 27):** nói rõ `make e2e` làm thế nào: mỗi target một tiến trình, "dừng" kho là cắt đường của từng tiến trình chứ không dừng container, bốn bài mang tag riêng và có job CI riêng, lab chưa dựng thì báo "không chạy" và thoát lỗi (mục 3.12).
 
 **Thay đổi 25/12/2026 (ticket 26):** ghi lại cách `franz-go` báo trùng `instance`, bản nào thoát, và `jobs` trùng tên thì sao (mục 3.10); `jobs` bỏ hạn quyền của mình bằng `Expire` trong `StateStore`.
@@ -644,6 +646,21 @@ siemctl rule status                    bảng luật (bản, mốc, tuổi mốc
 
 pgx mặc định chỉ gửi chữ SQL ở lần chuẩn bị đầu, nên DSN của bài thử đặt `default_query_exec_mode=exec` để soi được mọi lần.
 
+Gói mà bộ giết (`internal/e2e/killer_test.go`) nhận ra ở từng khe:
+
+| Điểm | Gói |
+|---|---|
+| `ingest.*`, `normalizer.before-produce` | yêu cầu `Produce`, hay câu trả lời mang `correlation_id` của nó |
+| `normalizer.*-commit` | yêu cầu `OffsetCommit`, hay câu trả lời của nó |
+| `sink.before-declare` | `OffsetCommit` mang metadata `siem-sink-batch/` |
+| `sink.before-insert` | `INSERT INTO events`, sau khi đã khai dải |
+| `sink.before-commit`, `sink.after-commit` | `OffsetCommit` không mang metadata, sau `INSERT` |
+| `jobs.after-acquire` | byte đầu tiên gửi ClickHouse sau câu nhận quyền |
+| `jobs.before-commit`, `jobs.after-commit` | `commit` của giao dịch đã ghi `siem.alerts` |
+| `api.during-close` | câu trả lời của `UPDATE` đóng: đã ghi, người gọi chưa biết |
+
+Mười điểm của đường dữ liệu và `api` ở `TestKill_Points_INV01`, ba điểm của `jobs` ở `TestRule_KillEveryStep_INV05`; cả hai mang tag `integration`. Mỗi ca: đặt điểm qua `stdin` của tiến trình con, đòi nó kết thúc bằng `SIGKILL` sau khi in đúng tên điểm, bật lại, gửi thêm một đợt, rồi kiểm ba điều bên dưới. Để không chờ nhịp một phút của luật, bài đặt `next_run_at = now()` trong `rule_state`; nhận quyền, tính và ghi vẫn đi đường thật.
+
 **Điểm ngẫu nhiên.** Hạt giống sinh chuỗi (tiến trình, gói thứ k đi ra, k từ 1 tới 200); không tới gói k trong 10 giây thì giết theo đồng hồ. `make chaos SEED=7 FROM=412 POINTS=1` chạy lại đúng kịch bản đó. **Cùng hạt giống không cho cùng thứ tự xen kẽ**, nên có lỗi chỉ hiện đôi lần.
 
 **Kiểu chạy.** Năm tiến trình riêng, và một tiến trình `-target=all`. Mọi tiến trình đặt `instance`.
@@ -853,7 +870,7 @@ Cây xanh sau mỗi ticket. `make docs-check` canh bảng target và gói của 
 | Hỏng và lùi | `TestRule_Down80h_INV06`; `TestRule_CrashBackoff_Nano14_T16`; `TestRule_InnocentNotDelayed`; `TestRule_RepeatedFailureIsVisible_Nano9`; `_T16` luật hỏng cạnh luật tốt; `TestRule_TooManyResults_T43` | 25 |
 | Tên cố định | SIGKILL rồi bật lại, đọc tiếp dưới 10 giây; hai tiến trình trùng tên thì một thoát | 26 |
 | Qua cửa thật | `TestE2E_BruteForce_F07`, `TestE2E_ClickHouseDown_F04`, `TestE2E_PostgresDown_INV15`, `TestE2E_KafkaStartsLate` | 27 |
-| Giết | `TestRule_KillEveryStep_INV05` và 13 điểm đặt tên; `TestChaos_F15` | 28, 29 |
+| Giết | `TestKill_Points_INV01`, `TestRule_KillEveryStep_INV05` (13 điểm đặt tên); `TestChaos_F15` | 28, 29 |
 | Trần syslog | Kết nối thứ n+1 chờ; đóng một thì vào | 30 |
 | Đầu ra | `TestOutputs_NoCanary_F11_T17` | 31 |
 

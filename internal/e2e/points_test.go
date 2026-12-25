@@ -1,0 +1,421 @@
+//go:build integration
+
+package e2e_test
+
+// Mười ba điểm giết đặt tên (LLD 04 mục 3.12). Mỗi ca dựng một bản cài năm tiến trình, giết đúng một
+// tiến trình ở đúng một khe, bật lại, gửi tiếp, rồi đòi ba điều: mọi dòng đã nhận 200 có trong kho,
+// mỗi đợt tấn công đúng một cảnh báo, và số đếm của cảnh báo bằng số dòng đã gửi.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/sink"
+)
+
+// TestKill_Points_INV01: mười điểm trên đường nhận, chuẩn hoá, lưu và trả lời. Giết ở đâu thì dòng đã
+// nhận 200 vẫn đủ trong kho và vẫn đúng một cảnh báo.
+func TestKill_Points_INV01(t *testing.T) {
+	t.Parallel()
+	for _, point := range []string{
+		ingestBeforeProduce, ingestAfterProduce,
+		normalizerBeforeProduce, normalizerBeforeCommit, normalizerAfterCommit,
+		sinkBeforeDeclare, sinkBeforeInsert, sinkBeforeCommit, sinkAfterCommit,
+	} {
+		t.Run(point, func(t *testing.T) {
+			t.Parallel()
+			killInPipeline(t, point)
+		})
+	}
+	t.Run(apiDuringClose, func(t *testing.T) {
+		t.Parallel()
+		killDuringClose(t)
+	})
+}
+
+// TestRule_KillEveryStep_INV05: jobs chết ở bất kỳ bước nào của một lần chạy thì lần chạy sau vẫn cho
+// đúng một cảnh báo: chết trước khi ghi thì tính lại, chết sau khi ghi thì tính lại mà không thêm.
+func TestRule_KillEveryStep_INV05(t *testing.T) {
+	t.Parallel()
+	for _, point := range []string{jobsAfterAcquire, jobsBeforeCommit, jobsAfterCommit} {
+		t.Run(point, func(t *testing.T) {
+			t.Parallel()
+			c := startKillable(t)
+			// Lượt đầu chạy ngay lúc bật, trên kho rỗng. Chờ nó xong rồi mới đặt điểm: lượt kế cách một
+			// phút, đủ để đợt tấn công nằm trong kho trước đó. Rồi mới kéo lượt kế về ngay, nên tiến trình
+			// chết khi thật sự có việc để làm dở.
+			c.waitRuleRan(t)
+			c.jobs.arm(t, point)
+			first := newWave(1)
+			c.mustPost(t, first)
+			c.waitDrained(t)
+			c.runDue(t)
+			c.jobs.diedAt(t, point)
+			c.restart(t, point)
+			second := newWave(2)
+			c.mustPost(t, second)
+			c.verify(t, first, second)
+		})
+	}
+}
+
+// killInPipeline đặt point ở tiến trình của nó, gửi một đợt, chờ tiến trình chết đúng đó, bật lại, gửi
+// lại đợt nếu chưa được 200, gửi thêm đợt thứ hai (tiến trình mới phải làm tiếp được), rồi kiểm.
+func killInPipeline(t *testing.T, point string) {
+	t.Helper()
+	c := startKillable(t)
+	victim := c.process(point)
+	victim.arm(t, point)
+
+	first := newWave(1)
+	status, err := c.post(t, first)
+	victim.diedAt(t, point)
+	// Hai điểm của ingest chết trước khi trả lời, nên bên gửi không được 200. Các điểm khác nằm sau Kafka.
+	if inIngest := strings.HasPrefix(point, "ingest."); inIngest == (err == nil && status == http.StatusOK) {
+		t.Errorf("POST /ingest trả %d, %v khi giết ở %s", status, err, point)
+	}
+	c.restart(t, point)
+	if err != nil || status != http.StatusOK {
+		c.mustPost(t, first) // đúng byte, đúng mã lô
+	}
+	second := newWave(2)
+	c.mustPost(t, second)
+	c.verify(t, first, second)
+}
+
+// killDuringClose giết api sau khi câu đóng đã ghi mà người gọi chưa được trả lời. Bật lại thì cảnh
+// báo đã đóng, và gửi lại đúng yêu cầu đó được 200, nên người gọi thử lại được.
+func killDuringClose(t *testing.T) {
+	t.Helper()
+	c := startKillable(t)
+	first := newWave(1)
+	c.mustPost(t, first)
+	c.verify(t, first)
+	id := c.alertsByIP(t)[first.ip][0].ID
+
+	c.api.arm(t, apiDuringClose)
+	if status, body, err := c.closeAlert(t, id); err == nil {
+		t.Errorf("close trả %d %s, muốn đứt kết nối vì api chết trước khi trả lời", status, body)
+	}
+	c.api.diedAt(t, apiDuringClose)
+	c.restart(t, apiDuringClose)
+
+	code, body := c.getAlert(t, id)
+	if code != http.StatusOK || !strings.Contains(body, `"status":"closed"`) || !strings.Contains(body, `"verdict":"true_positive"`) {
+		t.Errorf("sau khi bật lại: GET cảnh báo = %d %s, muốn đã đóng với true_positive", code, body)
+	}
+	if code, body, err := c.closeAlert(t, id); err != nil || code != http.StatusOK {
+		t.Errorf("gửi lại yêu cầu đóng: %d %s %v, muốn 200", code, body, err)
+	}
+	second := newWave(2)
+	c.mustPost(t, second)
+	c.verify(t, first, second)
+}
+
+// startKillable dựng một bản cài năm tiến trình mà tiến trình nào cũng đặt điểm giết được, và pgx gửi
+// chữ của mọi câu trong mọi lần (default_query_exec_mode=exec) để bộ giết đọc được.
+func startKillable(t *testing.T) *cluster {
+	t.Helper()
+	in := newInstall(t)
+	var dsn string
+	for _, kv := range in.env {
+		if v, ok := strings.CutPrefix(kv, "SIEM_POSTGRES_DSN="); ok {
+			dsn = v
+		}
+	}
+	u, err := url.Parse(dsn)
+	if err != nil || dsn == "" {
+		t.Fatal("bản cài không có DSN PostgreSQL dạng URL") // không in err: nó chép cả mật khẩu
+	}
+	q := u.Query()
+	q.Set("default_query_exec_mode", "exec")
+	u.RawQuery = q.Encode()
+	in.env = append(in.env, killableEnv, "SIEM_POSTGRES_DSN="+u.String())
+	return startCluster(t, in)
+}
+
+// arm đặt điểm giết point ở tiến trình con.
+func (c *child) arm(t *testing.T, point string) {
+	t.Helper()
+	c.tell(t, "kill "+point)
+}
+
+// diedAt chờ tiến trình con chết và đòi nó chết đúng vì point: bị SIGKILL, và đã in dấu của điểm đó.
+// Chờ đủ cho một lượt của jobs (mỗi phút một lần).
+func (c *child) diedAt(t *testing.T, point string) {
+	t.Helper()
+	select {
+	case <-c.done:
+	case <-time.After(150 * time.Second):
+		t.Fatalf("tiến trình không chết ở %s; log:\n%s", point, tail(c.out.String(), 50))
+	}
+	c.gone = true
+	var exit *exec.ExitError
+	if !errors.As(c.err, &exit) {
+		t.Fatalf("tiến trình kết thúc với %v, muốn SIGKILL ở %s:\n%s", c.err, point, tail(c.out.String(), 50))
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); !ok || status.Signal() != syscall.SIGKILL {
+		t.Fatalf("tiến trình kết thúc với %v, muốn SIGKILL ở %s:\n%s", c.err, point, tail(c.out.String(), 50))
+	}
+	if !strings.Contains(c.out.String(), "\n"+killMarker+point+"\n") {
+		t.Fatalf("tiến trình bị SIGKILL nhưng không phải ở %s:\n%s", point, tail(c.out.String(), 50))
+	}
+}
+
+// process trả tiến trình mà point giết.
+func (c *cluster) process(point string) *child {
+	target, _, _ := strings.Cut(point, ".")
+	return map[string]*child{"ingest": c.ingest, "normalizer": c.normalizer, "sink": c.sink, "jobs": c.jobs, "api": c.api}[target]
+}
+
+// restart bật lại tiến trình mà point đã giết, cùng tên và cùng cấu hình, không còn điểm nào đặt.
+func (c *cluster) restart(t *testing.T, point string) {
+	t.Helper()
+	switch target, _, _ := strings.Cut(point, "."); target {
+	case "ingest":
+		c.ingest = c.startIngest(t)
+	case "normalizer":
+		c.normalizer = c.in.startChild(t, "normalizer", instanceEnv)
+	case "sink":
+		c.sink = c.in.startChild(t, "event-sink", instanceEnv)
+	case "jobs":
+		c.jobs = c.in.startChild(t, "jobs", instanceEnv)
+	case "api":
+		c.api = c.in.startChild(t, "api", instanceEnv)
+	default:
+		t.Fatalf("điểm %q không nói tiến trình nào", point)
+	}
+}
+
+// wave là một đợt dò mật khẩu: một địa chỉ riêng, đủ số lần sai để luật kêu, giờ sự kiện nằm trọn
+// trong một cửa sổ 5 phút đã đóng. Gửi lại dùng đúng byte và đúng mã lô.
+type wave struct {
+	ip    string
+	batch string
+	lines []string
+}
+
+// waveLines là số dòng của một đợt, trên ngưỡng 10 của luật do-mat-khau.
+const waveLines = 20
+
+// newWave sinh đợt thứ n. Mỗi dòng mang một số cổng riêng, nên không hai dòng nào giống nhau và kho
+// đối chiếu được từng dòng.
+func newWave(n int) wave {
+	var b [4]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read không bao giờ trả lỗi
+	w := wave{ip: fmt.Sprintf("203.0.113.%d", n), batch: hex.EncodeToString(b[:])}
+	start := time.Now().UTC().Truncate(5 * time.Minute).Add(-9 * time.Minute)
+	for i := range waveLines {
+		w.lines = append(w.lines, fmt.Sprintf("<86>1 %s web01 sshd 1 - - Failed password for root from %s port %d ssh2",
+			start.Add(time.Duration(i)*time.Second).Format(time.RFC3339), w.ip, 40000+i))
+	}
+	return w
+}
+
+// post gửi đợt w một lần tới cửa ingest đang chạy.
+func (c *cluster) post(t *testing.T, w wave) (status int, err error) {
+	t.Helper()
+	client := c.in.httpsClient(t, 1)
+	a, err := postBatch(t.Context(), client, "https://"+c.ingest.http+"/ingest", c.in.token, w.batch,
+		[]byte(strings.Join(w.lines, "\n")+"\n"))
+	return a.status, err
+}
+
+// mustPost gửi w tới khi được 200, như bộ chuyển log: ingest vừa bật lại trả 503 cho tới khi producer
+// nối xong.
+func (c *cluster) mustPost(t *testing.T, w wave) {
+	t.Helper()
+	eventually(t, "lô của đợt "+w.ip+" được 200", time.Minute, func() bool {
+		status, err := c.post(t, w)
+		return err == nil && status == http.StatusOK
+	})
+}
+
+// database mở một kết nối quản trị tới PostgreSQL của bản cài cho đúng một việc.
+func (c *cluster) database(t *testing.T, do func(ctx context.Context, conn *pgx.Conn) error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, c.in.pg.Reveal())
+	if err != nil {
+		t.Fatalf("nối PostgreSQL: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	if err := do(ctx, conn); err != nil {
+		t.Fatalf("PostgreSQL của bài: %v", err)
+	}
+}
+
+// ruleState đọc mốc của luật và giờ lần chạy tốt gần nhất, thẳng từ PostgreSQL. ok false khi luật chưa
+// chạy tốt lần nào.
+func (c *cluster) ruleState(t *testing.T) (mark time.Time, ok bool) {
+	t.Helper()
+	var lastOK *time.Time
+	c.database(t, func(ctx context.Context, conn *pgx.Conn) error {
+		err := conn.QueryRow(ctx, `SELECT covered_until, last_ok_at FROM siem.rule_state WHERE rule_id = 'do-mat-khau'`).Scan(&mark, &lastOK)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // jobs chưa đăng ký luật
+		}
+		return err
+	})
+	return mark, lastOK != nil
+}
+
+// runDue kéo lần chạy kế của luật về bây giờ, để bài không phải chờ nhịp một phút; jobs thấy ở nhịp 5
+// giây kế. Chỉ đổi lúc luật tới hạn, còn nhận quyền, tính và ghi vẫn đi đường thật. Một lần chạy đang dở
+// sẽ ghi đè lại hạn khi nó xong, nên người gọi đang chờ kết quả phải gọi lại.
+func (c *cluster) runDue(t *testing.T) {
+	t.Helper()
+	c.database(t, func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `UPDATE siem.rule_state SET next_run_at = now() WHERE rule_id = 'do-mat-khau'`)
+		return err
+	})
+}
+
+// waitRuleRan chờ luật chạy tốt lần đầu.
+func (c *cluster) waitRuleRan(t *testing.T) {
+	t.Helper()
+	eventually(t, "luật chạy lần đầu", time.Minute, func() bool {
+		_, ok := c.ruleState(t)
+		return ok
+	})
+}
+
+// waitDrained chờ hai nhóm đọc đã đọc hết, tức mọi dòng đã nhận 200 đã đi tới kho.
+func (c *cluster) waitDrained(t *testing.T) {
+	t.Helper()
+	names := kafkax.NewNames(c.in.prefix)
+	adm := testkit.Admin(t)
+	eventually(t, "hai nhóm Kafka đọc hết", 2*time.Minute, func() bool {
+		return drained(t, adm, kafkax.Group(c.in.prefix, normalize.Group), names.IngestRaw) &&
+			drained(t, adm, kafkax.Group(c.in.prefix, sink.Group), names.EventsNorm)
+	})
+}
+
+// settle chờ đường dữ liệu đứng yên: hai nhóm đọc đã đọc hết, và mốc của luật đã vượt giờ nhận mới nhất
+// trong kho. Sau đó số cảnh báo và số đếm là số cuối, không phải số đang chạy dở.
+func (c *cluster) settle(t *testing.T) {
+	t.Helper()
+	c.waitDrained(t)
+	latest := c.reader.rows(t, "SELECT toString(toUnixTimestamp64Milli(max(ingest_time))) FROM events")
+	ms, err := strconv.ParseInt(latest[0], 10, 64)
+	if err != nil {
+		t.Fatalf("giờ nhận mới nhất %q: %v", latest, err)
+	}
+	eventually(t, "mốc của luật vượt giờ nhận mới nhất", 2*time.Minute, func() bool {
+		mark, ok := c.ruleState(t)
+		if ok && mark.After(time.UnixMilli(ms)) {
+			return true
+		}
+		c.runDue(t)
+		return false
+	})
+}
+
+// alertsByIP gom cảnh báo của API theo địa chỉ tấn công.
+func (c *cluster) alertsByIP(t *testing.T) map[string][]apiAlert {
+	t.Helper()
+	code, alerts := c.alerts(t)
+	if code != http.StatusOK {
+		t.Fatalf("GET /v1/alerts = %d", code)
+	}
+	byIP := map[string][]apiAlert{}
+	for _, a := range alerts {
+		for _, e := range a.Entity {
+			byIP[e.Value] = append(byIP[e.Value], a)
+		}
+	}
+	return byIP
+}
+
+// verify kiểm ba điều của LLD 04 mục 3.12 cho các đợt đã nhận 200: mọi dòng có trong kho; mỗi đợt đúng
+// một cảnh báo; số đếm của cảnh báo bằng số event_id khác nhau trong kho và bằng số dòng đã gửi
+// (INV-02). Dòng trùng trong kho là bình thường sau khi giết, đếm trùng thì không.
+func (c *cluster) verify(t *testing.T, waves ...wave) {
+	t.Helper()
+	c.settle(t)
+	stored := map[string]bool{}
+	for _, line := range c.reader.rows(t, "SELECT DISTINCT raw_data FROM events") {
+		stored[line] = true
+	}
+	byIP := c.alertsByIP(t)
+	total := 0
+	for _, alerts := range byIP {
+		total += len(alerts)
+	}
+	if total != len(waves) {
+		t.Errorf("có %d cảnh báo cho %d đợt: %+v", total, len(waves), byIP)
+	}
+	for _, w := range waves {
+		missing := 0
+		for _, line := range w.lines {
+			if !stored[line] {
+				missing++
+			}
+		}
+		if missing > 0 {
+			t.Errorf("đợt %s: %d/%d dòng đã nhận 200 không có trong kho", w.ip, missing, len(w.lines))
+		}
+		unique := c.reader.rows(t, fmt.Sprintf(
+			"SELECT toString(uniqExact(event_id)) FROM events WHERE position(raw_data, 'from %s port ') > 0", w.ip))
+		if len(byIP[w.ip]) != 1 {
+			t.Errorf("đợt %s có %d cảnh báo, muốn đúng một", w.ip, len(byIP[w.ip]))
+			continue
+		}
+		if got := byIP[w.ip][0].EventCount; got != len(w.lines) || unique[0] != strconv.Itoa(len(w.lines)) {
+			t.Errorf("đợt %s: cảnh báo đếm %d, kho có %s sự kiện khác nhau, đã gửi %d", w.ip, got, unique[0], len(w.lines))
+		}
+	}
+}
+
+// do gửi một yêu cầu REST tới api bằng token của bài; trả mã và thân, hay lỗi của đường truyền.
+func (c *cluster) do(t *testing.T, method, path, body string) (status int, response string, err error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+c.api.api+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+apiToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(raw), err
+}
+
+// closeAlert đóng cảnh báo id với kết luận true_positive.
+func (c *cluster) closeAlert(t *testing.T, id string) (int, string, error) {
+	t.Helper()
+	return c.do(t, http.MethodPost, "/v1/alerts/"+id+"/close", `{"verdict":"true_positive","note":"bài thử"}`)
+}
+
+// getAlert đọc chi tiết cảnh báo id.
+func (c *cluster) getAlert(t *testing.T, id string) (int, string) {
+	t.Helper()
+	code, body, err := c.do(t, http.MethodGet, "/v1/alerts/"+id, "")
+	if err != nil {
+		t.Fatalf("GET cảnh báo: %v", err)
+	}
+	return code, body
+}

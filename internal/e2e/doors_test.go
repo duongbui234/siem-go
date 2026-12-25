@@ -31,8 +31,6 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/loggen"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
-	"github.com/duongbui234/siem-go/internal/storage/chquery"
-	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
 // downtimeEnv đặt thời gian một hệ bị dừng ở các bài e2e, dạng của time.ParseDuration. Lượt mỗi lần
@@ -84,40 +82,6 @@ func downtime(t *testing.T) time.Duration {
 		t.Fatalf("%s=%q: muốn một khoảng thời gian dương như 10m", downtimeEnv, v)
 	}
 	return d
-}
-
-// cluster là một bản cài chạy bằng năm tiến trình thật, mỗi target một tiến trình.
-type cluster struct {
-	in                                  *install
-	ingest, normalizer, sink, jobs, api *child
-	ingestState                         string   // thư mục trạng thái riêng của ingest, giữ qua lần khởi động lại
-	reader                              *running // chỉ dùng để đếm trong kho, nối thẳng, không bị cắt
-}
-
-// startCluster bật năm tiến trình của bản cài in, tiến trình nào cũng có tên cố định. readerEnv đi
-// riêng vào normalizer và event-sink, hai tiến trình đọc Kafka.
-func startCluster(t *testing.T, in *install, readerEnv ...string) *cluster {
-	t.Helper()
-	search, err := chquery.Open(t.Context(), chtest.Config(in.chDB, "siem_reader"))
-	if err != nil {
-		t.Fatalf("chquery.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = search.Close() })
-	c := &cluster{in: in, ingestState: t.TempDir(), reader: &running{in: in, search: search}}
-	c.ingest = c.startIngest(t)
-	readers := append([]string{instanceEnv}, readerEnv...)
-	c.normalizer = in.startChild(t, "normalizer", readers...)
-	c.sink = in.startChild(t, "event-sink", readers...)
-	c.jobs = in.startChild(t, "jobs", instanceEnv)
-	c.api = in.startChild(t, "api", instanceEnv)
-	return c
-}
-
-// startIngest bật tiến trình ingest với thư mục trạng thái riêng của nó. Riêng, để bản khởi động lại
-// lúc PostgreSQL chết chỉ có đúng tệp bản chụp mà chính ingest đã ghi, như trên một máy của nó.
-func (c *cluster) startIngest(t *testing.T, env ...string) *child {
-	t.Helper()
-	return c.in.startChild(t, "ingest", append([]string{instanceEnv, "SIEM_STATE_DIR=" + c.ingestState}, env...)...)
 }
 
 // answer là đáp án của một đợt tấn công.
@@ -182,42 +146,6 @@ func (c *cluster) attack(t *testing.T) answer {
 	}
 	t.Logf("đợt tấn công: IP %s, %d dòng, %d lần đăng nhập hỏng, giờ sự kiện từ %s", want.ip, want.events, want.failed, start.Format(time.TimeOnly))
 	return want
-}
-
-// apiAlert là phần của một cảnh báo trả về từ REST mà bài cần so.
-type apiAlert struct {
-	RuleID     string `json:"rule_id"`
-	EventCount int    `json:"event_count"`
-	Entity     []struct {
-		Field string `json:"field"`
-		Value string `json:"value"`
-	} `json:"entity"`
-}
-
-// alerts gọi GET /v1/alerts như người trực, trả mã HTTP và, khi 200, danh sách cảnh báo.
-func (c *cluster) alerts(t *testing.T) (int, []apiAlert) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+c.api.api+"/v1/alerts", http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+apiToken)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("GET /v1/alerts: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var body struct {
-		Alerts []apiAlert `json:"alerts"`
-	}
-	if resp.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-			t.Fatalf("đọc thân /v1/alerts: %v", err)
-		}
-	}
-	return resp.StatusCode, body.Alerts
 }
 
 // waitAlert chờ API trả đúng một cảnh báo đã đếm đủ đợt tấn công, rồi so luật, thực thể và số đếm.
