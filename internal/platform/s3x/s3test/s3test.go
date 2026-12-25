@@ -157,6 +157,44 @@ func Raw(t testing.TB, cfg s3x.Config) *minio.Client {
 	return cl
 }
 
+// Vandal làm đúng những việc mà s3x cố ý không có: đè, ẩn, xoá hẳn. Cho bài thử ngoài cây s3x, nơi không được import
+// minio-go.
+type Vandal struct {
+	api    *minio.Client
+	bucket string
+}
+
+// NewVandal trả Vandal cầm đúng khoá trong cfg; dùng cấu hình mà Bucket trả thì đó là khoá của jobs.
+func NewVandal(t testing.TB, cfg s3x.Config) Vandal {
+	t.Helper()
+	return Vandal{api: Raw(t, cfg), bucket: cfg.Bucket}
+}
+
+// NewOwner như NewVandal, với khoá chủ của lab: xoá được cả phiên bản đang bị khoá.
+func NewOwner(t testing.TB, cfg s3x.Config) Vandal {
+	t.Helper()
+	return Vandal{api: Owner(t, cfg), bucket: cfg.Bucket}
+}
+
+// Overwrite ghi content thành phiên bản mới của key.
+func (v Vandal) Overwrite(ctx context.Context, key, content string) error {
+	_, err := v.api.PutObject(ctx, v.bucket, key, strings.NewReader(content), int64(len(content)), minio.PutObjectOptions{})
+	return err
+}
+
+// Hide xoá key mà không nêu phiên bản: kho đặt một dấu xoá lên trên.
+func (v Vandal) Hide(ctx context.Context, key string) error {
+	return v.api.RemoveObject(ctx, v.bucket, key, minio.RemoveObjectOptions{})
+}
+
+// Destroy xoá hẳn một phiên bản, đòi bỏ qua governance.
+func (v Vandal) Destroy(ctx context.Context, key, version string) error {
+	return v.api.RemoveObject(ctx, v.bucket, key, minio.RemoveObjectOptions{VersionID: version, GovernanceBypass: true})
+}
+
+// Denied cho biết err là câu "không được phép" của kho, chứ không phải không hỏi được.
+func Denied(err error) bool { return minio.ToErrorResponse(err).Code == "AccessDenied" }
+
 // labConfig trả cấu hình nối tới SeaweedFS của lab. CA nằm trong deploy/lab/certs của cây mã đang chạy;
 // SIEM_TEST_LAB_CA chỉ chỗ khác, cho bản sao của cây không mang theo thư mục bị gitignore đó.
 func labConfig(t testing.TB, bucket string, key, secret logging.Secret) s3x.Config {

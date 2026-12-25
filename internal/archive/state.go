@@ -24,6 +24,8 @@ ORDER BY topic_id, partition, from_offset DESC`
     (topic_id, partition, from_offset, to_offset, key, version_id, row_count, bytes, sha256_plain, sha256_stored, min_time, max_time)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
 
+	loadFiles = `SELECT key, version_id, bytes, sha256_stored FROM siem.archive_files WHERE uploaded_at > $1 ORDER BY uploaded_at, key`
+
 	sumFiles = `SELECT count(*), coalesce(sum(row_count), 0)::bigint, coalesce(sum(bytes), 0)::bigint FROM siem.archive_files`
 )
 
@@ -76,6 +78,35 @@ func known(t time.Time) *time.Time {
 		return nil
 	}
 	return &t
+}
+
+// RecordedFile là phần của một dòng archive_files mà việc soát cần.
+type RecordedFile struct {
+	Key          string
+	VersionID    string
+	Bytes        int64
+	SHA256Stored Digest
+}
+
+// Recorded đọc mọi tệp đã ghi nhận sau since, cũ trước mới sau; since zero là tất cả. Một năm là khoảng 210.000 tệp, vài
+// chục MB bộ nhớ.
+func Recorded(ctx context.Context, db lease.DB, since time.Time) ([]RecordedFile, error) {
+	rows, err := db.Query(ctx, loadFiles, since)
+	if err != nil {
+		return nil, fmt.Errorf("read archived files: %w", err)
+	}
+	files, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (f RecordedFile, err error) {
+		var sum []byte
+		if err := r.Scan(&f.Key, &f.VersionID, &f.Bytes, &sum); err != nil {
+			return f, err
+		}
+		f.SHA256Stored = Digest(sum) // bảng đòi đúng 32 byte
+		return f, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read archived files: %w", err)
+	}
+	return files, nil
 }
 
 // Totals là cỡ của cả bản lưu.

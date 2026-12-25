@@ -197,11 +197,17 @@ func newBench(t *testing.T) *bench {
 // restart dựng lại Archiver từ đầu, như khi tiến trình jobs khởi động lại.
 func (b *bench) restart(t *testing.T) {
 	t.Helper()
+	b.withStore(t, b.store)
+}
+
+// withStore như restart, với một kho đối tượng khác.
+func (b *bench) withStore(t *testing.T, objects archive.Store) {
+	t.Helper()
 	b.reg = prometheus.NewRegistry()
 	var err error
 	if b.arc, err = archive.New(archive.Config{
 		Install: testkit.InstallID, Recipient: b.key.Recipient().String(), StateDir: b.state,
-		Replica: b.replica, Store: b.store, DB: b.app, Log: slog.New(slog.NewJSONHandler(&b.log, nil)),
+		Replica: b.replica, Store: objects, DB: b.app, Log: slog.New(slog.NewJSONHandler(&b.log, nil)),
 	}, b.reg); err != nil {
 		t.Fatalf("New: %v", err)
 	}

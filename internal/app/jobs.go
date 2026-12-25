@@ -123,7 +123,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		if err != nil {
 			return fail(err)
 		}
-		background = append(background, arc.Job())
+		background = append(background, arc.Job(), arc.AuditJob())
 	}
 	s.runner, err = lease.NewRunner(lease.RunnerConfig{
 		DB: pool, Owner: lease.Owner(d.Config.Instance), Reclaim: d.Config.Instance != "", Log: d.Logger,
