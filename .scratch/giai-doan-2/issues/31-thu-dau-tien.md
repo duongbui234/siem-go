@@ -1,6 +1,6 @@
 # 31: Lá thư đầu tiên
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** notify, siemctl, monitor
 **Thiết kế:** mục 3.1, 3.7, 4 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

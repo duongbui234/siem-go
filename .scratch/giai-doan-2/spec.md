@@ -6,7 +6,7 @@ Khu vực: reconcile, archive, recovery, lease, platform, ingest, normalize, sie
 
 Kế hoạch gốc: [giai-doan-2.md](../../docs/ke-hoach/giai-doan-2.md), grill xong ngày 25/12/2026. Quyết định: [ADR-0042](../../docs/adr/0042-kafka-khong-xoa-theo-gio.md), [0043](../../docs/adr/0043-doi-soat-dem-lai-phan-da-kiem.md), [0044](../../docs/adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md), cùng [0021](../../docs/adr/0021-kafka-la-diem-ben.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../../docs/adr/0026-tang-luu-tru-va-sao-luu.md), [0030](../../docs/adr/0030-ba-mien-loi-hai-kieu-cai.md). Số đo: [trước khi grill](../../docs/nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md), [khi viết LLD 05](../../docs/nghien-cuu/2026-12-25-do-khi-viet-lld-05.md).
 
-Thiết kế chi tiết: nửa đầu ở [LLD 05](../../docs/thiet-ke/05-doi-soat-va-ban-luu.md), ddevtk duyệt ngày 25/12/2026. Ticket nửa đầu: [issues/](issues/), số 01 tới 23. Nửa sau là [LLD 06](../../docs/thiet-ke/06-bao-dong-va-thong-bao.md), ddevtk duyệt ngày 26/12/2026; ticket số 27 tới 40, cách chia **chưa duyệt**.
+Thiết kế chi tiết: nửa đầu ở [LLD 05](../../docs/thiet-ke/05-doi-soat-va-ban-luu.md), ddevtk duyệt ngày 25/12/2026. Ticket nửa đầu: [issues/](issues/), số 01 tới 23. Nửa sau là [LLD 06](../../docs/thiet-ke/06-bao-dong-va-thong-bao.md), ddevtk duyệt ngày 26/12/2026; ticket số 27 tới 40, cách chia duyệt cùng ngày.
 
 ## Tiêu chí thoát
 
@@ -96,7 +96,7 @@ Thứ tự theo dòng `Blocked by` của từng ticket. Làm được ngay: 01, 
 
 Thêm trong lúc bật thật, ngày 26/12/2026: 24 (không vượt 10 GB), 25 (giới hạn lượt gọi của Backblaze), 26 (trả TD-38).
 
-**Nửa sau**, 14 ticket, cách chia chưa duyệt:
+**Nửa sau**, 14 ticket, ddevtk duyệt cách chia ngày 26/12/2026:
 
 | # | Khối | Ticket |
 |---|---|---|
@@ -108,7 +108,7 @@ Thêm trong lúc bật thật, ngày 26/12/2026: 24 (không vượt 10 GB), 25 (
 | 38–39 | 2.6 | `siemctl smoke`; báo động nào cũng kêu được |
 | 40 | | Bật trên bản cài hằng ngày, đóng nửa sau |
 
-Làm được ngay khi duyệt: 27, 29, 30.
+Làm được ngay: 27, 29, 30.
 
 Hai quan hệ chặn cố ý nới, ở nửa đầu:
 

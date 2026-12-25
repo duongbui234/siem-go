@@ -1,6 +1,6 @@
 # 39: Báo động nào cũng kêu được
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** test
 **Khu vực:** monitor, ops
 **Thiết kế:** mục 9 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

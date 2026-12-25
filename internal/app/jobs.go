@@ -17,6 +17,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -126,6 +127,11 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		}
 		background = append(background, arc.Job(), arc.AuditJob())
 	}
+	issues, err := monitor.New(monitor.Config{DB: pool, Jobs: jobNames(background), Log: d.Logger}, d.Metrics)
+	if err != nil {
+		return fail(err)
+	}
+	background = append(background, issues.Job())
 	s.runner, err = lease.NewRunner(lease.RunnerConfig{
 		DB: pool, Owner: lease.Owner(d.Config.Instance), Reclaim: d.Config.Instance != "", Log: d.Logger,
 		Jobs:   background,
@@ -135,6 +141,15 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	return s, nil
+}
+
+// jobNames trả tên các việc nền, cho việc canh sự cố biết bản cài này đang chạy những gì.
+func jobNames(jobs []lease.Job) []string {
+	names := make([]string, len(jobs))
+	for i, j := range jobs {
+		names[i] = j.Name
+	}
+	return names
 }
 
 // newReconciler dựng việc đối soát cùng những kết nối riêng của nó: hỏi offset, đọc topic và topic lỗi, ghi

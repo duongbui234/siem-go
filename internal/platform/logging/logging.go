@@ -63,6 +63,8 @@ const (
 	KeyPanicType   = "panic_type"     // kiểu của giá trị panic; không bao giờ giá trị
 	KeyCrashes     = "crashes"        // số lần dừng giữa chừng liên tiếp của một luật hay một việc nền
 	KeyJob         = "job"            // tên việc nền trong siem.job_state
+	KeyIssue       = "issue"          // khoá của một sự cố, ví dụ archive-late
+	KeyUrgent      = "urgent"
 )
 
 const redacted = "[redacted]"

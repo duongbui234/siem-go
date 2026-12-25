@@ -1,6 +1,6 @@
 # 29: HTTP ra ngoài không chạm được mạng trong
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** platform/egress
 **Thiết kế:** mục 3.8 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

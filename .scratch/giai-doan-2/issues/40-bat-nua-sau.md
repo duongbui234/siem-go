@@ -1,6 +1,6 @@
 # 40: Bật nửa sau trên bản cài hằng ngày
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** ops
 **Khu vực:** ops
 **Thiết kế:** mục 8 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

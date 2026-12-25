@@ -1,4 +1,4 @@
-// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Mười nhóm lệnh:
+// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Mười một nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
@@ -10,6 +10,7 @@
 // được không và đã tới đâu, `archive verify` tải tệp về băm lại (mục 3.10 tới 3.12). `siemctl backup run`
 // sao lưu PostgreSQL, `backup status` nói bản gần nhất và WAL có ra khỏi máy đều không, `backup kit` in
 // phiếu khôi phục và kiểm nó, `siemctl restore verify` dựng lại cả hai kho ở chỗ tạm rồi so (mục 3.14 tới 3.16).
+// `siemctl issues` nói siem-go đang hỏng gì, từ bao giờ (LLD 06 mục 3.1).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl, hay tệp cùng tên trong SIEM_SECRETS_DIR (config.WithSecretFiles).
 package siemctl
@@ -66,6 +67,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl backup kit [-config path] check
        siemctl backup keygen [-classic]
        siemctl restore verify [-config path] [-last]
+       siemctl issues [-all]
        siemctl query [-config path] -from <time> [-to <time>] '<query>'
        siemctl rule validate [dir]
        siemctl rule status`
@@ -133,6 +135,8 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runBackup(ctx, args[1:], env, in, out, errOut)
 		case "restore":
 			return runRestore(ctx, args[1:], env, out, errOut)
+		case "issues":
+			return runIssues(ctx, args[1:], env, out, errOut)
 		case "query":
 			return runQuery(ctx, args[1:], env, out, errOut)
 		case "rule":

@@ -16,6 +16,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -193,6 +194,30 @@ func TestRetention_DailyDrift_Nano6(t *testing.T) {
 	if diff := cmp.Diff([]string{"retention-class-0"}, p.check(t)); diff != "" {
 		t.Errorf("đổi hạn đã hai giờ mà log mới vẫn mang hạn cũ (-muốn +được):\n%s", diff)
 	}
+}
+
+// TestIssues_FromRealJob: retention-check không biết gì về bảng sự cố; nó chỉ trả danh sách những gì đang sai, và sự cố tự có mặt ở siemctl issues cùng số đo (LLD 06 mục 3.1).
+func TestIssues_FromRealJob(t *testing.T) {
+	t.Parallel()
+	p := startJobs(t, "")
+	testkit.ClickHouseExec(t, "ALTER TABLE "+p.store+".events MODIFY TTL received_at + INTERVAL 3 DAY SETTINGS materialize_ttl_after_modify = 0")
+	waitUntil(t, "jobs đăng ký hai việc", func() bool {
+		all, err := lease.ReadAll(t.Context(), p.conn)
+		_, check := all[retention.CheckJob]
+		_, issues := all[monitor.JobName]
+		return err == nil && check && issues
+	})
+	p.check(t)
+	if _, err := lease.Do(t.Context(), p.conn, monitor.JobName, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if out := p.ctl(t, "issues"); !strings.Contains(out, "Đang mở 1 sự cố, 1 gấp") || !strings.Contains(out, "retention-ttl") {
+		t.Errorf("siemctl issues khi TTL bị sửa tay:\n%s", out)
+	}
+	waitUntil(t, "số đo thấy một sự cố gấp", func() bool {
+		_, metrics := p.adm.get("/metrics")
+		return strings.Contains(metrics, `siem_issues_open{urgent="true"} 1`) && strings.Contains(metrics, `siem_issues_open{urgent="false"} 0`)
+	})
 }
 
 // TestJobs_ClickHouseDependency_TD32: jobs báo ClickHouse sống hay chết theo kết quả thật của lần đọc kho

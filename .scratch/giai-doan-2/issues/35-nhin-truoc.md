@@ -1,6 +1,6 @@
 # 35: Chưa vào kho, sắp đầy, chạy trễ
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** monitor, kafkax, detect
 **Thiết kế:** mục 3.4, 3.5, 3.11, 3.12 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

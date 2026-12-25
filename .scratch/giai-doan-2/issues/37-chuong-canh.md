@@ -1,6 +1,6 @@
 # 37: Chuông canh ở ngoài
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** notify, ops
 **Thiết kế:** mục 3.9 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

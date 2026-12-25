@@ -1,6 +1,6 @@
 # 28: Máy tắt không phải là sự cố
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** monitor, lease
 **Thiết kế:** mục 3.2 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

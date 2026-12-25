@@ -1,6 +1,6 @@
 # 36: Nguồn im lặng
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** monitor, normalize, siemctl
 **Thiết kế:** mục 3.6 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

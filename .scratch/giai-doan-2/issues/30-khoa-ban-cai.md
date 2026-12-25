@@ -1,6 +1,6 @@
 # 30: Khoá của bản cài
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** platform/secretbox, recovery, siemctl, ops
 **Thiết kế:** mục 3.7 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

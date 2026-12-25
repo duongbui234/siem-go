@@ -1,6 +1,6 @@
 # 32: Telegram, Slack, webhook, và kênh nhận thay
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** notify
 **Thiết kế:** mục 3.7 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

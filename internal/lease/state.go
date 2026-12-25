@@ -83,9 +83,10 @@ ON CONFLICT (job) DO UPDATE SET period = excluded.period, next_run_at = excluded
 	recordFailed = `INSERT INTO siem.job_state AS s (job, period, next_run_at, last_error) VALUES ($1, $2, now() + $2::interval, $3)
 ON CONFLICT (job) DO UPDATE SET period = excluded.period, last_error = excluded.last_error`
 
-	jobStatus = `SELECT period, coalesce(lease_until > now(), false), lease_epoch, crashes, last_ok_at,
+	allStatus = `SELECT job, period, coalesce(lease_until > now(), false), lease_epoch, crashes, last_ok_at,
     now() - coalesce(last_ok_at, registered_at), last_error, detail, coalesce(request->>'asked_at', '')
-FROM siem.job_state WHERE job = $1`
+FROM siem.job_state`
+	jobStatus = allStatus + ` WHERE job = $1`
 )
 
 // grant là một lần được cấp quyền chạy.
@@ -246,8 +247,8 @@ func Record(ctx context.Context, db DB, job string, period time.Duration, out Ou
 	return nil
 }
 
-// Problem là một sự cố đang đúng mà một việc thấy. Key ổn định qua các lần chạy, để nửa sau của giai
-// đoạn 2 biết sự cố nào là mới và sự cố nào đã hết. Text cho người đọc và không chứa nội dung log (T-17).
+// Problem là một sự cố đang đúng mà một việc thấy. Key ổn định qua các lần chạy, để gói monitor
+// biết sự cố nào là mới và sự cố nào đã hết; nó phải khớp ràng buộc issue_key của siem.health_issues. Text cho người đọc và không chứa nội dung log (T-17).
 type Problem struct {
 	Key    string `json:"key"`
 	Urgent bool   `json:"urgent"`
@@ -288,36 +289,64 @@ func ReadStatus(ctx context.Context, db DB, job string) (Status, error) {
 	return m.Status, err
 }
 
+// ReadAll đọc trạng thái của mọi việc từng đăng ký, theo tên, trong một câu hỏi: các con số là của cùng một lúc.
+func ReadAll(ctx context.Context, db DB) (map[string]Status, error) {
+	rows, err := db.Query(ctx, allStatus)
+	if err != nil {
+		return nil, fmt.Errorf("read status of all jobs: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]Status{}
+	for rows.Next() {
+		job, m, err := scanMoment(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read status of all jobs: %w", err)
+		}
+		out[job] = m.Status
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read status of all jobs: %w", err)
+	}
+	return out, nil
+}
+
 // readMoment là thân của ReadStatus; lỗi thì trả giá trị zero.
 func readMoment(ctx context.Context, db DB, job string) (moment, error) {
-	var (
-		s         moment
-		lastOK    *time.Time
-		lastError *string
-		raw       []byte
-	)
-	err := db.QueryRow(ctx, jobStatus, job).Scan(&s.Period, &s.Running, &s.epoch, &s.Crashes, &lastOK, &s.Age, &lastError, &raw, &s.asked)
+	_, m, err := scanMoment(db.QueryRow(ctx, jobStatus, job))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return moment{}, fmt.Errorf("%w %s", ErrUnknownJob, job)
 	}
 	if err != nil {
 		return moment{}, fmt.Errorf("read status of job %s: %w", job, err)
 	}
+	return m, nil
+}
+
+// scanMoment đọc một dòng của allStatus hay jobStatus; lỗi thì trả giá trị zero.
+func scanMoment(row pgx.Row) (job string, m moment, err error) {
+	var (
+		lastOK    *time.Time
+		lastError *string
+		raw       []byte
+	)
+	if err := row.Scan(&job, &m.Period, &m.Running, &m.epoch, &m.Crashes, &lastOK, &m.Age, &lastError, &raw, &m.asked); err != nil {
+		return "", moment{}, err
+	}
 	if lastOK != nil {
-		s.LastOK = *lastOK
+		m.LastOK = *lastOK
 	}
 	if lastError != nil {
-		s.LastError = *lastError
+		m.LastError = *lastError
 	}
 	stored := struct {
 		Report   json.RawMessage `json:"report"`
 		Problems []Problem       `json:"problems"`
 	}{}
 	if err := json.Unmarshal(raw, &stored); err != nil {
-		return moment{}, fmt.Errorf("decode detail of job %s: %w", job, err)
+		return "", moment{}, fmt.Errorf("decode detail of job %s: %w", job, err)
 	}
-	s.Report, s.Problems = stored.Report, stored.Problems
-	return s, nil
+	m.Report, m.Problems = stored.Report, stored.Problems
+	return job, m, nil
 }
 
 // ReportOf lấy báo cáo của lượt tốt gần nhất, dạng T, ra khỏi trạng thái một việc. ok = false khi chưa có lượt nào tốt, hay báo cáo do một

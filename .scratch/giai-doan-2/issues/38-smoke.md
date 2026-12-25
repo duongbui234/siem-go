@@ -1,6 +1,6 @@
 # 38: `siemctl smoke`: bảy chặng
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** siemctl, monitor
 **Thiết kế:** mục 3.10 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)

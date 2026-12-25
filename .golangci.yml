@@ -249,6 +249,17 @@ linters:
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/archive
             - github.com/duongbui234/siem-go/internal/platform
+        # monitor đọc kết quả các việc nền qua lease, không biết việc nào là việc nào.
+        monitor:
+          files: ["**/internal/monitor/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "monitor chỉ biết quyền chạy và platform; app đưa phần còn lại vào"
+          allow:
+            - github.com/duongbui234/siem-go/internal/monitor
+            - github.com/duongbui234/siem-go/internal/lease
+            - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
           files: ["**/internal/detect/**", "!$test"]

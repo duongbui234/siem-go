@@ -1,8 +1,10 @@
 # LLD 06. Sự cố, thông báo, nguồn im lặng và chuông canh
 
-**Trạng thái:** Đã duyệt (ddevtk, 26/12/2026), gồm sáu chỗ A–F ở mục 12. Mục 3.11, 3.12 và chỗ G, H thêm sau đó, **chưa duyệt**.
+**Trạng thái:** Đã duyệt (ddevtk, 26/12/2026), gồm tám chỗ ở mục 12 và cách chia 14 ticket.
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
+
+**Thay đổi 26/12/2026 (2), khi viết mã:** gói tên `monitor`; mỗi việc một giao dịch, nên danh sách hỏng của một việc không giữ sự cố của việc khác; việc đã gỡ khỏi cấu hình thì sự cố của nó đóng; `siemctl issues` thoát lỗi khi việc canh đã dừng; `siem_app` chỉ sửa được năm cột (mục 3.1, 4, ticket 27).
 
 **Thay đổi 26/12/2026:** chia 14 ticket (mục 8). Khi chia thì thấy hai dòng trong bảng báo động của kế hoạch chưa có cách làm: luật chạy trễ (mục 3.11) và hàng đợi sắp đầy (mục 3.12). Các phép thử ghi "phải thử trước khi duyệt" cần tài khoản của ddevtk, nên thành ô đầu tiên của ticket 31, 32 và 37: thử hỏng thì sửa thiết kế trước khi viết tiếp.
 
@@ -20,7 +22,7 @@
 - [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
 - [x] 9. Chuyển đổi từ mã hiện có (mục 8)
 - [x] 10. Việc còn mở không chặn mã (mục 11)
-- [x] 11. ddevtk đã duyệt (26/12/2026), trừ mục 3.11, 3.12
+- [x] 11. ddevtk đã duyệt (26/12/2026)
 
 ## 1. Phạm vi
 
@@ -60,7 +62,7 @@ bin/siemctl source health
 ```text
 việc nền (archive, reconcile, wal-check, health…)
   └─ trả []lease.Problem{Key, Urgent, Text}  →  job_state.detail.problems        đã có từ nửa đầu
-việc "issues", mỗi 30 giây, trong một Held.Tx:
+việc "issues", mỗi 30 giây, mỗi việc nền một Held.Tx riêng:
   1. với mỗi việc: đọc detail.problems
        lượt cuối lỗi, hay việc trễ quá 3 chu kỳ  →  "không biết": không mở thêm, KHÔNG đóng gì của nó
   2. so với health_issues đang mở cùng origin
@@ -74,6 +76,11 @@ việc "issues", mỗi 30 giây, trong một Held.Tx:
 "Không biết" là chỗ dễ sai nhất. Kho chết thì việc `archive` không chạy được; coi danh sách cũ của nó là hiện tại thì một sự cố đã hết vẫn mở, còn coi là rỗng thì mọi sự cố của nó tự đóng đúng lúc hệ đang hỏng. Vì vậy trạng thái đứng yên, và bản thân việc `archive` không chạy là một sự cố của `issues`.
 
 `job_state.detail.problems` chỉ ghi khi lượt tốt, nên một việc hỏng từ ngày đầu không có danh sách nào. `issues` tự sinh sự cố `job-late:<việc>` từ `last_ok_at` và `registered_at` (ca nano số 7). Đó cũng là thứ báo cho bản lưu mà mọi lượt đều lỗi.
+
+- **Mỗi việc một giao dịch riêng.** Một việc trả khoá sai dạng thì chỉ phần của nó không tới nơi; lượt của `issues` vẫn là lỗi, để có người thấy. Khoá trùng trong một danh sách thì gộp: gấp nếu có một cái gấp, câu mô tả nối nhau.
+- **Khoá dùng chung.** Hai việc lỡ trả cùng một khoá thì việc thứ hai không sửa và không đóng được sự cố của việc đầu.
+- **Việc đã gỡ khỏi cấu hình** (tắt `archive.*`) thì không ai đóng hộ, nên sự cố của nó đóng ở lượt kế.
+- **`siemctl issues`** thoát mã 1 khi `issues` chưa chạy lần nào hay đã dừng quá 2 phút: danh sách trống khi đó nghĩa là "không biết". Có sự cố đang mở thì vẫn thoát 0. `-all` thêm phần đã đóng trong 7 ngày.
 
 ### 3.2 Đồng hồ chỉ chạy khi siem-go chạy
 
@@ -239,7 +246,9 @@ CREATE TABLE siem.source_seen (
 );
 ```
 
-Quyền: `siem_app` không xoá được dòng nào ở `health_issues` và `outbox`, và trong `notify_channels` chỉ sửa được `failures`, `last_ok_at`, `last_error`. Chiếm được `jobs` thì không giấu được một sự cố đã mở, và không thêm được kênh gửi ra ngoài.
+Quyền: `siem_app` không xoá được dòng nào ở `health_issues` và `outbox`, ở `health_issues` chỉ sửa được `urgent`, `summary`, `seen_at`, `urgent_at`, `closed_at`, và trong `notify_channels` chỉ sửa được `failures`, `last_ok_at`, `last_error`. Chiếm được `jobs` thì không giấu được một sự cố đã mở, và không thêm được kênh gửi ra ngoài.
+
+Mã ở ticket 27 viết phần `closed` và `raised`, có gộp khoá trùng và chặn sửa sự cố của việc khác; phần `tell` cùng `outbox` tới ở ticket 31. Nó dùng `old` của PostgreSQL 18 thay cho phép so `opened_at = now()`.
 
 Câu đồng bộ của mục 3.1 cho một `origin` ($1) và danh sách sự cố đang đúng ($2, JSON). Đã thử năm bước: mở một nhẹ một gấp ra ba tin cho hai kênh; lặp lại y hệt ra 0 tin; nhẹ thành gấp ra thêm một tin cho mỗi kênh; sự cố không còn thì tự đóng; việc khác gửi danh sách rỗng thì không đóng được gì của việc này.
 
@@ -376,5 +385,5 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | D | `jobs` cầm khoá bản cài, tức mở được bí mật của mọi kênh | Không thêm tiến trình | Chiếm được `jobs` là gửi được tin giả bằng kênh của bạn |
 | E | Mọi kênh kẹt 15 phút thì ngừng nhịp chuông, dù siem-go còn sống | Không có lúc nào hỏng mà không ai biết | Nhà mạng chặn Telegram và hộp thư cùng lúc thì có một báo động từ Healthchecks.io |
 | F | Bỏ trống `silent_after` là không canh nguồn đó | Máy in không làm phiền | Người quên đặt lại thì nguồn đó im mãi không ai biết; `source health` ghi rõ "không canh" |
-| G (chưa duyệt) | Luật trễ xét bằng tuổi của mốc, không bằng phần trăm số lần (mục 3.11) | Không phải lưu lịch sử chạy của từng luật | Luật chậm vài phút lặp đi lặp lại thì chỉ thấy ở số đo |
-| H (chưa duyệt) | `jobs` tự đo hàng đợi lần nữa (mục 3.12) | `ingest` vẫn không cần PostgreSQL | Thêm vài câu hỏi Kafka mỗi 10 giây; con số lệch vài phần trăm |
+| G | Luật trễ xét bằng tuổi của mốc, không bằng phần trăm số lần (mục 3.11) | Không phải lưu lịch sử chạy của từng luật | Luật chậm vài phút lặp đi lặp lại thì chỉ thấy ở số đo |
+| H | `jobs` tự đo hàng đợi lần nữa (mục 3.12) | `ingest` vẫn không cần PostgreSQL | Thêm vài câu hỏi Kafka mỗi 10 giây; con số lệch vài phần trăm |

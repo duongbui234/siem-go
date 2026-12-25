@@ -1,6 +1,6 @@
 # 33: Cảnh báo của luật cũng đi ra ngoài
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** detect, notify
 **Thiết kế:** mục 3.7 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
