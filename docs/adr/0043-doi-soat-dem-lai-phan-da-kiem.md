@@ -1,8 +1,8 @@
 # ADR-0043. Mỗi lượt đối soát đếm lại cả phần đã kiểm, tới 6 ngày gần nhất
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 25/12/2026)
 - **Ngày:** 25/12/2026
-- **Người quyết định:** ddevtk (chốt hướng ở G2-3; chưa duyệt văn bản này, nhất là trần 6 ngày)
+- **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0024 (mục Đối soát) và ADR-0026 (tên tệp Parquet)
 
 ## Bối cảnh và vấn đề

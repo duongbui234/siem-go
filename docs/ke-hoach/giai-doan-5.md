@@ -187,7 +187,7 @@ Báo từng hệ nạp lại chứng chỉ: Kafka thì đặt lại cấu hình 
 | Chuyện | Kết quả |
 |---|---|
 | Tệp mới hỏng, khoá không khớp | Giữ bản cũ, đếm lỗi, báo động. Hệ vẫn chạy |
-| Tự đổi không chạy | Còn 21 ngày thì cảnh báo, 7 ngày thì báo động gửi ra ngoài |
+| Tự đổi không chạy | Còn 21 ngày là sự cố nhẹ, 7 ngày là sự cố gấp |
 | Chứng chỉ của một target hết hạn | Kết nối mới lỗi. `ingest` trả 503; `normalizer`, `event-sink` giữ offset và thử lại. Không mất log. `siemctl cert renew` chạy được dù mọi hệ đang chết |
 | Quyền Kafka đặt thiếu | Như trên: `errclass` xếp lỗi quyền và lỗi chứng chỉ vào nhóm hạ tầng, giữ mốc (INV-07), log nêu tên danh tính và topic |
 | Khoá của một target bị lấy | Bỏ quyền của danh tính đó ở Kafka, khoá tài khoản ở hai kho, rồi cấp danh tính mới. Kết nối TLS đang mở không tự đứt khi chứng chỉ hết hạn, nên không trông vào hạn để chặn |
@@ -376,7 +376,7 @@ siemctl restore --kit khoi-phuc.siemkit --into-new
 
 | Trần | Giá trị | Chạm thì sao | Số này từ đâu |
 |---|---|---|---|
-| Hạn chứng chỉ | 90 ngày, tự đổi khi còn 30 | 21 ngày: cảnh báo; 7 ngày: báo động | Người viết chọn, xem G5-2 |
+| Hạn chứng chỉ | 90 ngày, tự đổi khi còn 30 | 21 ngày: sự cố nhẹ; 7 ngày: sự cố gấp | Người viết chọn, xem G5-2 |
 | Hạn CA | 10 năm | Báo trước một năm; đổi theo ba bước | Người viết chọn |
 | Nhịp xem tệp chứng chỉ | 30 giây | | Người viết chọn |
 | Bắt tay TLS | 10 giây | Đóng kết nối | Có sẵn trong `ingest` |

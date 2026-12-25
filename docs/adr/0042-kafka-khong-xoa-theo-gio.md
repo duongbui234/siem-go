@@ -1,8 +1,8 @@
 # ADR-0042. Kafka chỉ xoá log theo dung lượng, không theo giờ; mất số đo hàng đợi thì tính theo mức xấu nhất
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 25/12/2026)
 - **Ngày:** 25/12/2026
-- **Người quyết định:** ddevtk (chốt hướng ở G2-2 và G2-16; chưa duyệt văn bản này)
+- **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0021; đổi một dòng của nó (`retention.ms` 7 ngày). Phần còn lại giữ nguyên
 
 ## Bối cảnh và vấn đề

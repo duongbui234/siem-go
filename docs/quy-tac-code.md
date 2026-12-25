@@ -108,7 +108,7 @@ Mọi nơi quyết định thử lại, bỏ qua hay dừng đều hỏi cùng m
 
 | Mức | Dùng cho | Không dùng cho |
 |---|---|---|
-| ERROR | Việc cần người xử lý, hoặc một lỗi lập trình. Mỗi loại ERROR có cảnh báo vận hành hoặc là bug | Lỗi đã tự thử lại thành công |
+| ERROR | Việc cần người xử lý, hoặc một lỗi lập trình. Mỗi loại ERROR có một báo động hoặc là bug | Lỗi đã tự thử lại thành công |
 | WARN | Hệ thống tự hồi phục nhưng đang suy giảm: thử lại, ClickHouse chậm, có khoảng hở | |
 | INFO | Vòng đời (khởi động, sẵn sàng, tắt), tóm tắt cấu hình (đã che bí mật), thống kê lô theo chu kỳ | Một dòng cho mỗi bản ghi |
 | DEBUG | Chẩn đoán, tắt ở production | |

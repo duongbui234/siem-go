@@ -324,7 +324,7 @@ Ca thứ ba là bẫy mà ADR-0028 chưa chặn hết. Hết hạn thì `pgx` [t
 
 ### 4.5 Tầng lạnh S3, vòng đời dữ liệu, giữ theo yêu cầu
 
-- **Việc:** sự kiện 30–90 ngày nằm trên S3 mà vẫn tìm ngay được. Dữ liệu hết hạn được xoá, nhưng **không bao giờ xoá thứ chưa vào bản lưu**. Một khoảng ngày bị yêu cầu giữ thì giữ được 24 tháng.
+- **Việc:** sự kiện 30–90 ngày nằm trên S3 mà vẫn tìm ngay được. Dữ liệu hết hạn được xoá, nhưng **không bao giờ xoá thứ chưa vào bản lưu**. Một khoảng ngày bị yêu cầu giữ thì giữ được 24 tháng. Thêm lệnh nạp một khoảng ngày của bản lưu vào bảng tạm để hỏi bằng ngôn ngữ truy vấn thường: tệp đã mã hoá nên không dùng thẳng `s3()` như ADR-0026 ([ADR-0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md), nhận từ G2-12).
 - **Chỗ chạm:** `deploy/clickhouse/`, một migration thêm chính sách lưu, `archive` (vòng đời, giữ theo yêu cầu), `siemctl archive`, [mo-hinh-de-doa.md](../mo-hinh-de-doa.md) (T-34; log gốc giờ nằm trên kho đối tượng, có thể là của bên thứ ba).
 - **Hợp đồng:** mỗi bản sao một thư mục; [đường dẫn S3 nhận macro `{replica}`](https://clickhouse.com/docs/operations/storing-data), ví dụ `http://s3:8333/siem-cold/{replica}/`. Không dùng nhân bản zero-copy (ADR-0025).
 

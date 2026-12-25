@@ -238,11 +238,47 @@ Nhóm thứ chết cùng nhau. Ở đây là một máy có điện, đĩa và m
 _Tránh_: zone, node (khi nói về việc hỏng cùng nhau)
 
 **Nguồn im lặng**:
-Nguồn đã khai mà quá lâu không gửi log nào. Là một cảnh báo vận hành, không phải cảnh báo an ninh.
+Nguồn đã khai mà quá lâu không gửi log nào, tính trong lúc siem-go đang chạy. Là một sự cố, không phải cảnh báo.
+
+**Báo động**:
+Điều kiện mà siem-go tự canh về chính nó, ví dụ "đĩa còn dưới 15 GB". Khác với luật, vốn canh hành vi trong log.
+_Tránh_: cảnh báo vận hành, alarm
+
+**Sự cố**:
+Một lần một báo động đúng: có lúc mở, và tự đóng khi điều kiện hết. Có hai mức, **nhẹ** và **gấp**.
+_Tránh_: cảnh báo (đó là kết quả của luật), vụ việc, incident
+
+**Kênh**:
+Một nơi nhận thông báo đã khai trước, ví dụ một hộp thư hay một cuộc trò chuyện Telegram.
+_Tránh_: channel (trong văn bản tiếng Việt), đích
+
+**Thông báo**:
+Một tin gửi ra một kênh, nói về một cảnh báo hoặc một sự cố. Có thể tới hai lần, không được không tới.
+_Tránh_: notification, cảnh báo (khi muốn nói về cái tin)
+
+**Sự kiện thử**:
+Sự kiện do chính siem-go gửi đều qua cửa nhận rồi tự đi tìm, để biết cả đường ống còn chạy.
+_Tránh_: canary, ping
 
 **Chuông canh**:
-Dịch vụ nằm ngoài bản cài, báo động khi không còn nhận được nhịp từ siem-go.
-_Tránh_: watchdog, heartbeat
+Dịch vụ nằm ngoài bản cài, báo cho người trực khi không còn nhận được nhịp chuông từ siem-go.
+_Tránh_: watchdog
+
+**Nhịp chuông**:
+Tín hiệu "còn sống" siem-go gửi đều cho chuông canh. Khác với **nhịp**, là một lần bộ lập lịch thức dậy.
+_Tránh_: heartbeat, nhịp (khi nói về chuông canh)
+
+**Bản sao lưu**:
+Bản chép của trạng thái (nguồn, mốc, cảnh báo) để quay về một thời điểm. Sự kiện thì có **bản lưu**.
+_Tránh_: backup (trong văn bản tiếng Việt), bản sao (đó là bản nhân đôi đang chạy)
+
+**Bản kê**:
+Tờ khai đi kèm mỗi tệp của bản lưu: gồm những sự kiện nào, bao nhiêu, băm là gì. Có bản kê nghĩa là tệp đã trọn.
+_Tránh_: manifest
+
+**Phiếu khôi phục**:
+Các khoá và địa chỉ cần để dựng lại bản cài khi mất máy, cất ở ngoài máy đó.
+_Tránh_: recovery kit, gói khôi phục (đó là tệp mã hoá thay cho phiếu về sau)
 
 **Diễn tập**:
 Cố ý làm hỏng hoặc khôi phục trên hệ thật để đo, có biên bản.

@@ -8,7 +8,7 @@
 
 Đích là một SIEM cài xong là dùng được, thiết kế để chạy trên ba máy và mất một máy vẫn không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Mọi thứ tới bản 1.0 làm và thử trên một máy của ddevtk. Claude viết mã, ddevtk đọc, chạy thử và duyệt. Mỗi ticket có mã kèm một bài học Go.
 
-**Đang ở:** [giai đoạn 1](ke-hoach/giai-doan-1.md) xong ngày 25/12/2026: đủ 31 ticket, chín bài thoát đạt ([kết quả](../.scratch/giai-doan-1/spec.md#kết-quả-thoát)); đã gắn tag `v0.1.0`. [Giai đoạn 2](ke-hoach/giai-doan-2.md) đang grill: vòng 1 chốt cùng ngày. [Giai đoạn 0](ke-hoach/giai-doan-0.md) xong ngày 24/12/2026: đủ 24 ticket, bảy bài thoát đạt ([kết quả](../.scratch/giai-doan-0/spec.md#kết-quả-thoát)). 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
+**Đang ở:** [giai đoạn 1](ke-hoach/giai-doan-1.md) xong ngày 25/12/2026: đủ 31 ticket, chín bài thoát đạt ([kết quả](../.scratch/giai-doan-1/spec.md#kết-quả-thoát)); đã gắn tag `v0.1.0`. [Giai đoạn 2](ke-hoach/giai-doan-2.md) grill xong cùng ngày; chờ duyệt [ADR-0044](adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) rồi viết LLD nửa đầu. [Giai đoạn 0](ke-hoach/giai-doan-0.md) xong ngày 24/12/2026: đủ 24 ticket, bảy bài thoát đạt ([kết quả](../.scratch/giai-doan-0/spec.md#kết-quả-thoát)). 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
 
 ## 1. Đích
 

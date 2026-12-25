@@ -1,8 +1,8 @@
 # Giai đoạn 2: Khôi phục, đo, biết mình mù
 
-**Trạng thái:** Vòng 1 của lần grill chốt ngày 25/12/2026 (ddevtk); vòng 2 đang chờ. Cùng ngày đã soát lại theo mã giai đoạn 1 và [đo trước](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md). Chưa có mã.
+**Trạng thái:** Grill xong hai vòng ngày 25/12/2026 (ddevtk); chờ duyệt [ADR-0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) rồi viết LLD nửa đầu. Cùng ngày đã soát lại theo mã giai đoạn 1 và [đo trước](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md). Chưa có mã.
 
-**Cần xong trước:** giai đoạn 0 và 1, một chỗ lưu ngoài máy (câu G2-1). **ADR:** [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md), [0043](../adr/0043-doi-soat-dem-lai-phan-da-kiem.md). **Tag khi xong:** `v0.2.0`.
+**Cần xong trước:** giai đoạn 0 và 1, một chỗ lưu ngoài máy (câu G2-1). **ADR:** [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md), [0043](../adr/0043-doi-soat-dem-lai-phan-da-kiem.md), [0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md). **Tag khi xong:** `v0.2.0`.
 
 Một SIEM im lặng có hai nghĩa: không có tấn công, hoặc nó đã hỏng. Giai đoạn này làm cho hai nghĩa đó phân biệt được.
 
@@ -23,7 +23,7 @@ $ siemctl smoke
 4 tìm thấy   kho có đúng event_id                đạt   2,3 s
 5 luật       cảnh báo của luật thử               đạt   64 s
 6 thông báo  kênh "mail" nhận tin thử            đạt   66 s
-7 chuông     nhịp gần nhất cách đây 22 s         đạt
+7 chuông     nhịp chuông gần nhất cách đây 22 s         đạt
 
 $ siemctl reconcile status
 events.norm: 12 partition, đã kiểm tới 10:20:03, đang thiếu 0, mất hẳn 0
@@ -59,7 +59,7 @@ Outbox, email, webhook, Parquet, khôi phục: chưa có dòng mã nào.
 - `siemctl doctor`, cài bằng một lệnh: 3B.10.
 - Tầng lạnh trên S3, giữ log theo yêu cầu 24 tháng, chặn xoá phần chưa xuất: 4.5. PostgreSQL ba bản: 4.4.
 - Dựng lại thành một hệ **đang chạy** và bấm giờ cả quá trình: 5.4. Ở đây chỉ khôi phục rồi so số.
-- Tìm bằng siem-go trong tệp Parquet: ADR-0026 có hứa, **chưa khối nào nhận**. Tới lúc có, log đã rời kho phải tải về và đọc bằng `clickhouse local` hay DuckDB.
+- Tìm bằng siem-go trong bản lưu: 4.5 (G2-12). Tới lúc có, log đã rời kho phải tải về, giải mã bằng `age` và đọc bằng `clickhouse local` hay DuckDB.
 
 ## 4. Đi theo một ví dụ
 
@@ -176,7 +176,7 @@ Bốn điều phải đúng từ đầu:
 
 ### 2.2 Hàng đợi: đo, báo, dừng ở 90%, dự báo
 
-- **Việc:** đo phần chưa đọc theo byte. 50% cảnh báo, 80% báo động, 90% thì **người ghi** topic đó tự dừng cho tới dưới 80%. Cả `ingest` lẫn `normalizer` đều phải dừng; thiếu một là Kafka xoá phần chưa vào kho.
+- **Việc:** đo phần chưa đọc theo byte. 50% là sự cố nhẹ, 80% là sự cố gấp, 90% thì **người ghi** topic đó tự dừng cho tới dưới 80%. Cả `ingest` lẫn `normalizer` đều phải dừng; thiếu một là Kafka xoá phần chưa vào kho.
 - **Chỗ chạm:** mới `kafkax/fill.go`; sửa `internal/ingest`, `internal/normalize`, `app`.
 - **Hợp đồng:** Kafka không cho biết byte tại một offset, nên phải suy ra:
 
@@ -185,7 +185,7 @@ partition 3 của events.norm, retention.bytes = 108 MB
 event-sink đã chốt tới offset                          → 200.000
 mẫu mỗi phút (offset cuối, tổng byte đã ghi)           → (200.000, 540 MB) … (500.000, 600 MB)
 chưa đọc = 600 − 540                                   → 60 MB
-đầy      = 60 / 108                                    → 56% → cảnh báo
+đầy      = 60 / 108                                    → 56% → sự cố nhẹ
 một giờ trước là 41%, tăng 15 điểm mỗi giờ             → chạm 90% sau 2 giờ 16 phút
 ```
 
@@ -226,7 +226,8 @@ một giờ trước là 41%, tăng 15 điểm mỗi giờ             → chạ
 CREATE TABLE siem.archive_files (
     topic_id uuid NOT NULL, partition integer NOT NULL,
     from_offset bigint NOT NULL, to_offset bigint NOT NULL,
-    key text NOT NULL UNIQUE, rows bigint NOT NULL, bytes bigint NOT NULL,
+    key text NOT NULL UNIQUE, version_id text NOT NULL,   -- phiên bản đã băm; đè hay ẩn tệp thì phiên bản này vẫn còn
+    rows bigint NOT NULL, bytes bigint NOT NULL,
     sha256_plain bytea NOT NULL, sha256_stored bytea NOT NULL,
     uploaded_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (topic_id, partition, from_offset)
 );
@@ -244,11 +245,11 @@ CREATE TABLE siem.archive_files (
 - **Chạy lại:** đã có bản kê thì đọc, kiểm băm, ghi nhận vào PostgreSQL, **không** ghi lại tệp. Nhờ vậy khôi phục PostgreSQL về hôm qua không làm hỏng các tệp hôm nay. Có tệp mà chưa có bản kê là dở dang, ghi đè được.
 - **Tên tệp** có 8 ký tự đầu của `topic_id`. ADR-0026 không có phần này, nên topic tạo lại trong cùng ngày sẽ trùng tên với tệp cũ (câu G2-3).
 - `dt=` là ngày nhận của dòng đầu dải. Bản kê giữ `min_time` và `max_time` thật.
-- **Khoá S3 của `jobs`** không có quyền xoá. Quyền ghi của S3 cho **ghi đè** tệp cũ, nên "chỉ được thêm" (T-34) chỉ đúng khi bucket bật phiên bản và khoá chống xoá. Bucket tạo kèm khoá ngay từ đầu, kiểu governance, 12 tháng: người giữ tài khoản gỡ được, khoá của `jobs` thì không.
+- **Khoá S3 của `jobs`** không xoá được phiên bản nào. Nó vẫn ghi đè được, và có thể vẫn gọi được lệnh xoá không nêu phiên bản, nên thứ giữ dữ liệu là phiên bản cộng khoá chống xoá ([ADR-0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md)). Bucket bật khoá ngay từ đầu, kiểu governance, 12 tháng: chủ tài khoản gỡ được, khoá của `jobs` thì không. Hết 12 tháng thì quy tắc của bucket xoá.
 - `siemctl archive status | verify <tên> | retention show | retention set <lớp> <ngày>`. Rút ngắn phải gõ lại số ngày để xác nhận. Hạn đi tới `normalizer` cùng bản chụp nguồn (1.2) và chỉ áp cho log mới (G0-9). Mặc định 90 ngày.
 
-- **Khi hỏng:** chỗ lưu ngoài chết thì dải dồn lại, xuất bù theo thứ tự; trễ 2 giờ thì cảnh báo, 24 giờ thì báo động. ClickHouse hỏng giữa câu: hỏi với [`wait_end_of_query=1`](https://clickhouse.com/docs/interfaces/http) để lỗi hiện ở mã HTTP, và vẫn so số dòng. **Cái còn hở tới 4.5:** hết hạn thì ClickHouse tự xoá, kể cả phần chưa xuất. Hạn tối thiểu 7 ngày và báo động 24 giờ là hai thứ chặn.
-- **Test:** `TestArchive_KillEveryStep_INV12`: giết ở từng bước, hợp các dải không thiếu không chồng. `TestArchive_FlipOneByte_T34`. `TestArchive_AppendOnlyKey_T34`: khoá của `jobs` xoá tệp thì bị từ chối, ghi đè thì bản cũ còn. `TestArchive_PostgresRestoredToYesterday`. `TestArchive_TopicRecreatedSameDay`. **Ca nano số 6:** `TestRetention_ShortenNeedsConfirm_Nano6`; `TestRetention_DailyDrift_Nano6`: mỗi ngày so hạn đã khai với hạn thật trên dòng mới nhất và với `TTL` của bảng, sửa tay một bên thì mở sự cố.
+- **Khi hỏng:** chỗ lưu ngoài chết thì dải dồn lại, xuất bù theo thứ tự; trễ 2 giờ là sự cố nhẹ, 24 giờ là sự cố gấp. ClickHouse hỏng giữa câu: hỏi với [`wait_end_of_query=1`](https://clickhouse.com/docs/interfaces/http) để lỗi hiện ở mã HTTP, và vẫn so số dòng. **Cái còn hở tới 4.5:** hết hạn thì ClickHouse tự xoá, kể cả phần chưa xuất. Hạn tối thiểu 7 ngày và báo động 24 giờ là hai thứ chặn.
+- **Test:** `TestArchive_KillEveryStep_INV12`: giết ở từng bước, hợp các dải không thiếu không chồng. `TestArchive_FlipOneByte_T34`. `TestArchive_OriginalSurvives_T34`: khoá của `jobs` ghi đè hay xoá xong thì bản gốc vẫn tải về được, xoá đúng phiên bản thì bị từ chối. `TestArchive_HiddenFileOpensIssue_T34`. `TestArchive_CiphertextOnly_T34`. `TestArchive_PostgresRestoredToYesterday`. `TestArchive_TopicRecreatedSameDay`. **Ca nano số 6:** `TestRetention_ShortenNeedsConfirm_Nano6`; `TestRetention_DailyDrift_Nano6`: mỗi ngày so hạn đã khai với hạn thật trên dòng mới nhất và với `TTL` của bảng, sửa tay một bên thì mở sự cố.
 - **Bài học Go:** nối ống `io.Reader`: thân HTTP → `io.TeeReader` băm → mã hoá → `io.TeeReader` băm → tệp tạm → S3, không giữ cả tệp trong bộ nhớ. `hash.Hash` là một `io.Writer`. Giống `stream.pipeline` của Node, nhưng người đọc kéo chứ người ghi không đẩy.
 - **Xong khi:** `siemctl archive verify` xanh cho mọi tệp của một ngày chạy thật.
 
@@ -256,13 +257,13 @@ CREATE TABLE siem.archive_files (
 
 - **Việc:** sao lưu đầy đủ mỗi ngày, đẩy nhật ký ghi trước (WAL) ra ngoài mỗi 60 giây, quay về được một thời điểm bất kỳ.
 - **Chỗ chạm:** mới `deploy/postgres/Dockerfile` (image PostgreSQL thêm pgBackRest), `deploy/postgres/pgbackrest.conf`; sửa hai tệp Compose, `siemctl`.
-- **Hợp đồng:** `archive_mode=on`, `archive_timeout=60`; chỗ lưu của G2-1, **bucket riêng và khoá riêng**; mã hoá trước khi rời máy bằng [`repo-cipher-type=aes-256-cbc`](https://pgbackrest.org/configuration.html); giữ 14 bản đầy đủ. `siemctl backup run | status | kit`.
+- **Hợp đồng:** `archive_mode=on`, `archive_timeout=60`; chỗ lưu của G2-1, **bucket riêng và khoá riêng**; mã hoá trước khi rời máy bằng [`repo-cipher-type=aes-256-cbc`](https://pgbackrest.org/configuration.html); giữ 14 bản đầy đủ. `siemctl backup run | status | kit | kit check`.
 
-`siemctl backup kit` in ra **phiếu khôi phục**: `install_id`, địa chỉ hai bucket, hai khoá giải mã, khoá bản cài. In ra giấy hoặc cất vào trình quản lý mật khẩu, không để trên máy này. Mất phiếu cùng lúc mất máy là bản lưu thành rác. Khối 5.4 thay phiếu này bằng gói khôi phục.
+`siemctl backup kit` in ra **phiếu khôi phục**: `install_id`, địa chỉ hai bucket, hai khoá giải mã, khoá bản cài. In ra giấy hoặc cất vào trình quản lý mật khẩu, không để trên máy này. Mất phiếu cùng lúc mất máy là bản lưu thành rác. `kit check` đòi gõ khoá từ phiếu rồi giải mã thật tệp mới nhất; chưa kiểm lần nào thì có một sự cố mở mãi, và 90 ngày nhắc kiểm lại (G2-17). Khối 5.4 thay phiếu này bằng gói khôi phục.
 
 pgBackRest phải tự xoá bản quá hạn nên khoá của nó có quyền xoá. Bucket này vì vậy giữ mọi phiên bản cũ 30 ngày: kẻ cầm khoá đó xoá được bản hiện tại, không xoá được phiên bản trước (T-34).
 
-- **Khi hỏng:** đẩy WAL lỗi thì PostgreSQL giữ lại trên đĩa và thử mãi. `jobs` đọc [`pg_stat_archiver`](https://www.postgresql.org/docs/18/monitoring-stats.html): trễ 10 phút thì cảnh báo, 1 giờ thì báo động. Không đặt `archive-push-queue-max`: nó tránh đầy đĩa bằng cách bỏ WAL, tức là lặng lẽ mất khả năng quay về.
+- **Khi hỏng:** đẩy WAL lỗi thì PostgreSQL giữ lại trên đĩa và thử mãi. `jobs` đọc [`pg_stat_archiver`](https://www.postgresql.org/docs/18/monitoring-stats.html): trễ 10 phút là sự cố nhẹ, 1 giờ là sự cố gấp. Không đặt `archive-push-queue-max`: nó tránh đầy đĩa bằng cách bỏ WAL, tức là lặng lẽ mất khả năng quay về.
 - **Test:** `TestBackup_PointInTime`: ghi A, ghi B, `DROP TABLE siem.alerts`, quay về giữa B và lệnh xoá, có đủ A và B. `TestBackup_StoreDown`: chỗ lưu chết 15 phút rồi sống lại, chuỗi WAL liền. `TestBackup_KitIsEnough`: khôi phục trên máy trống chỉ với phiếu.
 - **Bài học Go:** gọi chương trình ngoài bằng `exec.CommandContext`, đọc mã thoát, không đưa khoá lên dòng lệnh.
 - **Xong khi:** `siemctl backup status` in bản đầy đủ gần nhất và tuổi của WAL cuối, dưới 2 phút.
@@ -299,8 +300,10 @@ CREATE TABLE siem.notify_channels (
     id uuid PRIMARY KEY, name text NOT NULL UNIQUE,
     kind text NOT NULL CHECK (kind IN ('email', 'webhook', 'slack', 'telegram')),
     target text NOT NULL,                     -- địa chỉ thư, tên máy đích, hoặc mã cuộc trò chuyện Telegram; không chứa bí mật
-    secret_sealed bytea,                      -- câu G2-14
-    min_severity smallint NOT NULL DEFAULT 3, enabled boolean NOT NULL DEFAULT true,
+    secret_sealed bytea,                      -- mã hoá bằng khoá bản cài (G2-14)
+    min_severity smallint NOT NULL DEFAULT 1, -- mức cảnh báo thấp nhất được gửi; Telegram để 4 (high)
+    urgent_only boolean NOT NULL DEFAULT false, -- chỉ nhận sự cố gấp; Telegram để true (G2-18)
+    enabled boolean NOT NULL DEFAULT true,
     last_ok_at timestamptz, last_error text
 );
 CREATE TABLE siem.outbox (
@@ -316,7 +319,7 @@ CREATE TABLE siem.outbox (
 ```
 
 - `siemctl notify add | test | list | retry | drop`. `test` gửi thật một tin.
-- **Không tự bỏ.** Lùi dần 10 giây tới 15 phút, thử mãi tới khi được hoặc người gõ `drop`. Hỏng 3 lần liền thì kênh đỏ và mở sự cố, báo qua kênh **khác**. Trên 20 tin chờ trong một kênh thì gom thành một tin: tổng số và 20 mã đầu.
+- **Không tự bỏ.** Lùi dần 10 giây tới 15 phút, thử mãi tới khi được hoặc người gõ `drop`. Hỏng 3 lần liền thì kênh đỏ và mở sự cố; các kênh khác nhận thay **mọi** tin của nó, bỏ qua ngưỡng riêng, tới khi nó hết đỏ. Trên 20 tin chờ trong một kênh thì gom thành một tin: tổng số và 20 mã đầu.
 - **Email:** `net/smtp`, bắt buộc TLS. Gói này [đã đóng băng](https://pkg.go.dev/net/smtp) nhưng đủ dùng; `SendMail` của nó không có hạn thời gian, nên tự nối bằng `net.Dialer` có hạn. `Message-ID` lấy từ mã gửi.
 - **Slack:** thân JSON có `text`; [địa chỉ webhook tự nó là bí mật](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks). Chỉ thử với máy chủ giả.
 - **Telegram:** gọi [`sendMessage`](https://core.telegram.org/bots/api#sendmessage) của Bot API, gửi chữ thuần, không đặt `parse_mode`, tắt xem trước liên kết. Token của bot nằm ngay trong URL, nên URL là bí mật như của Slack. Bị trả 429 thì chờ đúng `retry_after`. Từ laptop này gọi thẳng được (25/12/2026); đổi nhà mạng mà bị chặn thì kênh đỏ và báo qua email, vì 2.8 không dùng proxy.
@@ -335,9 +338,9 @@ CREATE TABLE siem.outbox (
 - **Hợp đồng:** tên nguồn dành riêng thứ ba: `smoke`. `siemctl smoke setup` tạo nguồn và tệp token.
 
 ```sql
-CREATE TABLE siem.health_issues (                 -- câu G2-13
+CREATE TABLE siem.health_issues (                 -- G2-13
     id uuid PRIMARY KEY, issue_key text NOT NULL,  -- 'source_silent:bastion'
-    severity smallint NOT NULL, summary text NOT NULL,
+    urgent boolean NOT NULL, summary text NOT NULL,   -- sự cố gấp hay nhẹ (G2-20)
     opened_at timestamptz NOT NULL DEFAULT now(), notified_at timestamptz, closed_at timestamptz
 );
 CREATE UNIQUE INDEX ON siem.health_issues (issue_key) WHERE closed_at IS NULL;
@@ -395,7 +398,7 @@ may-in    2 giờ      19 giờ               8 phút    3/12 (25%, không đọ
 
 ### 2.9 Chuông canh ngoài
 
-- **Việc:** `jobs` gửi một nhịp mỗi 60 giây ra **ngoài** máy. Hết nhịp thì bên đó báo. Nó phải sống khi siem-go chết hẳn.
+- **Việc:** `jobs` gửi một nhịp chuông mỗi 60 giây ra **ngoài** máy. Hết nhịp chuông thì bên đó báo. Nó phải sống khi siem-go chết hẳn.
 - **Chỗ chạm:** `notify`, `siemctl`, cấu hình `notify.heartbeat_url_file`; một unit systemd trong `deploy/single/`.
 - **Hợp đồng:** `POST` thân **rỗng**; bên ngoài chỉ biết địa chỉ IP và "còn sống". Chỉ gửi khi PostgreSQL ghi được, vòng báo động vừa chạy trong 2 phút, và không phải mọi kênh gửi đều kẹt quá 15 phút. Vậy chuông kêu cả khi siem-go sống mà không báo được cho ai. Nơi nhận là Healthchecks.io (G2-9).
 - **Tắt máy êm:** unit systemd gọi [lệnh tạm dừng](https://healthchecks.io/docs/api/) lúc hệ điều hành tắt hoặc ngủ; nhịp đầu tiên sau khi bật [tự mở lại](https://healthchecks.io/docs/configuring_checks/). Chỉ gắn vào việc tắt **máy**: `docker compose down` hay siem-go sập vẫn làm chuông kêu. Khoá API đọc-ghi nằm trên máy chỉ có hiệu lực trong dự án của chuông này; kẻ chiếm máy tạm dừng được chuông, nhưng cũng giả nhịp được, nên không mất thêm gì.
@@ -409,10 +412,10 @@ may-in    2 giờ      19 giờ               8 phút    3/12 (25%, không đọ
 | Trần | Giá trị | Chạm thì sao | Số từ đâu |
 |---|---|---|---|
 | Hàng đợi | 90% `retention.bytes` ở partition đầy nhất | Người ghi dừng tới dưới 80% | ADR-0021; 70% lúc chưa đủ mẫu là tính |
-| Đĩa trống | Dưới 15 GB báo động, dưới 5 GB dừng nhận | 503 (G2-4) | Đoán: đủ cho gộp khối của ClickHouse và một lượt 2.5 |
+| Đĩa trống | Dưới 15 GB là sự cố gấp, dưới 5 GB dừng nhận | 503 (G2-4) | Đoán: đủ cho gộp khối của ClickHouse và một lượt 2.5 |
 | Một lượt đối soát | 300 triệu offset, 6 ngày gần nhất | Kiểm phần mới nhất trước, phần còn lại quay vòng | 259 triệu đo được 5 giây (ADR-0043) |
-| Quét topic lỗi mỗi lượt | 100.000 bản ghi | Giữ mốc, báo động | Đoán |
-| Hạn chót đọc bù | Tới khi Kafka xoá bản ghi | Tính là mất hẳn, báo động | ADR-0042, 0043 |
+| Quét topic lỗi mỗi lượt | 100.000 bản ghi | Giữ mốc, sự cố gấp | Đoán |
+| Hạn chót đọc bù | Tới khi Kafka xoá bản ghi | Tính là mất hẳn, sự cố gấp | ADR-0042, 0043 |
 | Một tệp Parquet | 500.000 offset, cỡ 80 MB | Cắt thành tệp kế | Tính từ 162 byte mỗi sự kiện của giai đoạn 4 |
 | Số tệp | 12 partition × 48 lượt = 576 mỗi ngày | Không chặn; bản cài ít log có nhiều tệp nhỏ | Tính |
 | Mất tối đa khi hỏng cả máy | 30 phút xuất + 5 phút đối soát + thời gian gửi | Trên 1 giờ là vi phạm NFR-23 | Tính, đo ở 2.5 |
@@ -432,7 +435,8 @@ may-in    2 giờ      19 giờ               8 phút    3/12 (25%, không đọ
 | 5 | Tắt hẳn siem-go | `docker compose down`; rồi riêng một lần tắt laptop êm | Lần đầu: chuông canh báo trong 5 phút. Lần sau: không có thư, bật lại thì chuông tự chạy tiếp | INV-06 |
 | 6 | Cắt điện kiểu một máy khi đang ghi | `make powercut ROUNDS=20` | 0 mất; phép đối chứng phải mất | INV-01 |
 | 7 | Mọi báo động đều kêu được | Phá từng thứ trong lab | Mỗi dòng của bảng ở 2.6 có một thư thật | INV-06 |
-| 8 | Xoá bằng khoá của `jobs` | `aws s3api delete-object` với khoá đó | Bị từ chối | T-34 |
+| 8 | Phá bản lưu bằng khoá của `jobs` | Trên chỗ lưu thật: ghi đè, xoá không nêu phiên bản, xoá đúng phiên bản | Hai lệnh đầu xong thì bản gốc vẫn tải về được, băm khớp, và có sự cố mở; lệnh thứ ba bị từ chối | T-34 |
+| 9 | Dựng lại chỉ với phiếu | ddevtk làm tay trên một máy ảo trống, không chép gì từ máy này ngoài phiếu | Có lại cả hai kho; số dòng khớp bản kê | NFR-23 |
 
 Kết quả ghi vào spec, kể cả lần thất bại.
 
@@ -480,64 +484,28 @@ Câu nào ghi "khác ADR" mà được chọn thì gom vào một ADR mới trư
 
 Vì sao có G2-15: kế hoạch cũ ngầm coi máy luôn bật, trong khi [máy này là laptop, tắt gần như mỗi đêm](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md#1-tóm-tắt).
 
-### Vòng 2: đang hỏi
+### Vòng 2: đã chốt (ddevtk, 25/12/2026)
 
-**G2-12. Mã hoá trước khi rời máy, và ai giữ khoá?** Khác ADR-0026 bước 2 ("ClickHouse ghi thẳng ra S3"), cần ADR mới.
+| Câu | Chốt | Đã loại | Cái mất |
+|---|---|---|---|
+| **G2-12.** Mã hoá bản lưu | `jobs` mã hoá bằng `age` rồi mới gửi, chỉ có khoá công khai; khoá đọc ở phiếu khôi phục và ở tài khoản chạy `restore verify`: [ADR-0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) | ClickHouse ghi thẳng: nhà cung cấp đọc được mọi dòng log | Mất khoá đọc là mất sạch bản lưu; root trên máy vẫn đọc được hết; tìm trong log đã rời kho phải nạp lại, làm ở 4.5 |
+| **G2-13.** Sự cố để ở đâu | Bảng riêng `health_issues` | Chung bảng `alerts`: sửa INV-02, cột bắt buộc phải điền giả | Thêm một bảng, và một trang ở 3A.6 |
+| **G2-14.** Bí mật của kênh gửi | Trong PostgreSQL, mã hoá AES-256-GCM bằng khoá bản cài (`install.key_file`), gắn với mã kênh và địa chỉ đích. Mật khẩu hộp thư ở tệp máy | Mỗi kênh một tệp: không thêm kênh từ web được | Thêm một tệp khoá phải giữ, nằm trong phiếu khôi phục |
+| **G2-17** (mới). Phiếu khôi phục dùng được không | `siemctl backup kit check` đòi gõ khoá từ phiếu và giải mã thật; chưa kiểm thì có sự cố mở mãi; 90 ngày kiểm lại; thêm bài thoát số 9 | Chưa kiểm thì không sao lưu: chỉ mất thêm dữ liệu. Chỉ nhắc một câu: tới lúc mất máy mới biết phiếu sai | 90 ngày phải gõ khoá một lần |
+| **G2-18** (mới). Kênh nào nhận tin gì | Email nhận mọi tin; Telegram chỉ nhận cảnh báo từ mức `high` và sự cố gấp; kênh hỏng thì kênh kia nhận thay mọi tin | Cả hai nhận mọi tin: điện thoại kêu nhiều thì bị tắt tiếng | Sự cố nhẹ chỉ nằm trong hộp thư |
+| **G2-19** (mới). Khoá chống xoá | Governance, 12 tháng; T-34 hứa "bản gốc vẫn tải về được", không hứa "lệnh xoá bị từ chối": [ADR-0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) | Compliance: lỡ có mật khẩu trong log thì không ai gỡ được, mà T-39 tới 3B mới có | Kẻ chiếm được tài khoản nhà cung cấp thì xoá được hết; tài khoản phải bật xác thực hai bước |
+| **G2-20** (mới). Từ ngữ | Cảnh báo, báo động, sự cố, thông báo, bản lưu, bản sao lưu, nhịp chuông: mỗi từ một nghĩa, ở [GLOSSARY](../../GLOSSARY.md#vận-hành) | | Chữ "cảnh báo" ở mức 50% của ADR-0021 đọc là "sự cố nhẹ" |
+| **G2-21** (mới). ADR-0042, 0043 | Duyệt cả hai, gồm trần 6 ngày của phần đếm lại | | Khối cũ hơn 6 ngày bị xoá nhầm thì không tự bù, phải lấy từ bản lưu |
 
-- **A.** `jobs` lấy Parquet từ ClickHouse, mã hoá bằng [`age`](https://pkg.go.dev/filippo.io/age), rồi gửi. `jobs` chỉ có khoá công khai; khoá đọc nằm trong phiếu khôi phục và ở tài khoản chạy `restore verify`. Được: nhà cho thuê không đọc được; ai chiếm `jobs` cũng không đọc được log cũ. Mất: mất khoá đọc là mất sạch bản lưu; ClickHouse không hỏi thẳng tệp trên S3 được.
-- **B.** ClickHouse ghi thẳng, dựa vào mã hoá của nhà cung cấp. Được: đúng ADR, ít mã, hỏi thẳng được bằng `s3()`. Mất: nhà cung cấp giữ khoá, đọc được mọi dòng log.
+Vì sao có G2-17: bài khôi phục hằng tuần dùng khoá nằm trên máy, nên nó xanh cả khi phiếu chép sai hay chưa từng được cất.
 
-➡️ **Đề nghị: A.** Tìm trong log đã rời kho thì đi qua một lệnh tải về, giải mã, nạp vào bảng tạm; làm ở 4.5, dùng lại phần nạp của 2.5. **Cái mất:** ai chiếm được quyền root trên máy vẫn đọc được tất cả, vì bài khôi phục hằng tuần và pgBackRest cần khoá đọc nằm trên máy; tìm trong log quá hạn chậm hơn ADR-0026 đã hứa.
+Không còn câu nào mở cho giai đoạn 2.
 
-**G2-13. Sự cố của chính siem-go để ở đâu?**
+### Tự quyết, đã nói với ddevtk
 
-- **A.** Bảng riêng `health_issues`. Được: INV-02 giữ nguyên; số liệu cảnh báo không lẫn "đĩa sắp đầy". Mất: người trực có hai danh sách; 3A.6 phải làm thêm một trang.
-- **B.** Dùng chung bảng `alerts`, thêm loại `system`. Được: một danh sách. Mất: sửa INV-02; mọi phép đếm phải nhớ trừ ra; cột bắt buộc như câu truy vấn, cửa sổ, thực thể phải điền giả.
-
-➡️ **Đề nghị: A**, vì hai thứ có vòng đời khác nhau: cảnh báo do người đóng, sự cố tự đóng. **Cái mất:** thêm một bảng và một trang.
-
-**G2-14. Bí mật của kênh gửi để ở đâu?** Gồm token bot Telegram, địa chỉ Slack, khoá ký webhook. Mật khẩu hộp thư luôn nằm ở tệp máy (`notify.smtp.password_file`).
-
-- **A.** Trong PostgreSQL, mã hoá AES-256-GCM bằng **khoá bản cài**, một tệp ngoài database (`install.key_file`), gắn với mã kênh và địa chỉ đích. Được: 3A.6 thêm kênh trên web được; bản sao lưu lộ cũng không lộ bí mật; đổi địa chỉ thì giải mã hỏng, nên ca nano số 18 được giữ bằng toán chứ không bằng một câu `if`. Mất: tệp khoá phải vào phiếu khôi phục, mất nó thì nhập lại mọi bí mật.
-- **B.** Mỗi kênh một tệp trên máy. Được: không cần mã mật mã nào. Mất: không thêm kênh từ web được; chạy nhiều bản `jobs` ở 3C thì phải chép tệp.
-
-➡️ **Đề nghị: A.** Chỉ gọi `crypto/cipher` của Go, không tự viết mật mã. **Cái mất:** thêm một tệp khoá phải giữ.
-
-**G2-17 (mới). Làm sao biết phiếu khôi phục dùng được?** Bài khôi phục hằng tuần dùng khoá nằm trên máy, nên nó xanh suốt bốn tuần cả khi phiếu chưa từng được cất, hoặc chép sai. Tới lúc mất máy mới biết.
-
-- **A.** `siemctl backup kit check` đòi gõ khoá từ phiếu, rồi giải mã thật một tệp mới nhất trên chỗ lưu. Chưa kiểm lần nào thì có một sự cố mở mãi; 90 ngày nhắc kiểm lại. Vẫn xuất và sao lưu bình thường trong lúc đó.
-- **B.** Như A, nhưng chưa kiểm thì không xuất gì.
-- **C.** Chỉ in phiếu và nhắc một câu.
-
-➡️ **Đề nghị: A**, và thêm bài thoát số 9: khôi phục cả hai kho trên một máy ảo trống, chỉ với phiếu. B làm mất bản lưu của những ngày đầu mà không đổi lại được gì. **Cái mất:** mỗi 90 ngày phải gõ khoá một lần.
-
-**G2-18 (mới). Kênh nào nhận tin gì?**
-
-- **A.** Email nhận mọi tin. Telegram chỉ nhận cảnh báo từ mức `high` và sự cố mức gấp. Kênh hỏng thì kênh kia nhận thay mọi tin.
-- **B.** Cả hai nhận mọi tin.
-
-➡️ **Đề nghị: A**, vì điện thoại kêu quá nhiều thì người ta tắt tiếng. Ngưỡng nằm ở cột `min_severity`, đổi được từng kênh. **Cái mất:** sự cố nhẹ, ví dụ hàng đợi đầy 50%, chỉ nằm trong hộp thư.
-
-**G2-19 (mới). Khoá chống xoá kiểu nào, và T-34 hứa gì?** Trên Backblaze, khoá chỉ có quyền ghi có thể vẫn gọi được lệnh xoá, nhưng [lệnh đó chỉ ẩn tệp](../nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md#3-chỗ-lưu-ngoài-backblaze-b2). Vậy "khoá của `jobs` xoá thì bị từ chối" (bài thoát số 8) có thể đỏ dù không mất gì.
-
-- **A.** Khoá kiểu governance, 12 tháng. Lời hứa thành: *với khoá của `jobs`, xoá hay ghi đè xong thì bản gốc vẫn tải về được, băm vẫn khớp; xoá đúng phiên bản thì bị từ chối; `archive verify` thấy tệp bị ẩn và mở sự cố.* Chủ tài khoản vẫn gỡ khoá được.
-- **B.** Khoá kiểu compliance, 12 tháng. Không ai xoá được, kể cả chủ tài khoản.
-
-➡️ **Đề nghị: A**, vì phần che bí mật (T-39) tới 3B mới có: lỡ có mật khẩu trong log thì chủ tài khoản còn gỡ được. **Cái mất:** kẻ chiếm được **tài khoản** Backblaze thì xoá được hết, nên tài khoản đó phải bật xác thực hai bước.
-
-**G2-20 (mới). Ba từ đang bị dùng lẫn.** ADR-0021 viết "50% thì cảnh báo, 80% thì báo động", trong khi GLOSSARY dành "cảnh báo" cho kết quả của luật. Đề nghị:
-
-| Từ | Nghĩa |
-|---|---|
-| **Cảnh báo** | Chỉ về an ninh, do luật sinh ra. Giữ nguyên |
-| **Báo động** | Điều kiện siem-go tự canh về chính nó, ví dụ "đĩa còn dưới 15 GB" |
-| **Sự cố** | Một lần báo động đúng, có lúc mở và lúc tự đóng. Hai mức: **nhẹ** và **gấp** |
-| **Thông báo** | Một tin gửi ra một kênh, về một cảnh báo hoặc một sự cố |
-| **Bản lưu**, **bản sao lưu** | Tệp Parquet của sự kiện; bản chép của PostgreSQL |
-
-Hàng đợi 50% thành "sự cố nhẹ", 80% thành "sự cố gấp". "Nguồn im lặng" trong GLOSSARY là sự cố, không phải "cảnh báo vận hành". Tín hiệu gửi cho chuông canh gọi là **nhịp chuông**, vì "nhịp" đang là một lần bộ lập lịch thức dậy.
-
-**G2-21 (mới). Duyệt văn bản [ADR-0042](../adr/0042-kafka-khong-xoa-theo-gio.md) và [ADR-0043](../adr/0043-doi-soat-dem-lai-phan-da-kiem.md).** ADR-0043 có một điều chưa nói lúc hỏi G2-3: phần đếm lại dừng ở **6 ngày gần nhất**. Từ ADR-0042, bản cài ít tải giữ log trong Kafka lâu hơn hạn ngắn nhất của kho (7 ngày); không có trần thì đối soát cứ đọc bù những dòng đã hết hạn, mãi mãi. **Cái mất:** khối cũ hơn 6 ngày bị xoá nhầm thì không tự bù, phải lấy từ bản lưu.
+- Hai LLD như giai đoạn 1. Nửa đầu: 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. Nửa sau, viết khi nửa đầu gần xong: 2.8, 2.6, 2.7, 2.9.
+- Bản cài hằng ngày lên `main` mới mỗi tuần bằng một lệnh ddevtk gõ, để bốn tuần khôi phục thử luôn việc đổi lược đồ.
+- TD-35 trả bằng `type Record = kgo.Record` trong `kafkax`: ngoài `errclass`, đó là thứ duy nhất của `franz-go` lọt ra ngoài gói này.
 
 ## 10. Được phép nói
 
