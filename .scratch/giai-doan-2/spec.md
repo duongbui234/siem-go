@@ -6,7 +6,7 @@ Khu vực: reconcile, archive, recovery, lease, platform, ingest, normalize, sie
 
 Kế hoạch gốc: [giai-doan-2.md](../../docs/ke-hoach/giai-doan-2.md), grill xong ngày 25/12/2026. Quyết định: [ADR-0042](../../docs/adr/0042-kafka-khong-xoa-theo-gio.md), [0043](../../docs/adr/0043-doi-soat-dem-lai-phan-da-kiem.md), [0044](../../docs/adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md), cùng [0021](../../docs/adr/0021-kafka-la-diem-ben.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../../docs/adr/0026-tang-luu-tru-va-sao-luu.md), [0030](../../docs/adr/0030-ba-mien-loi-hai-kieu-cai.md). Số đo: [trước khi grill](../../docs/nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md), [khi viết LLD 05](../../docs/nghien-cuu/2026-12-25-do-khi-viet-lld-05.md).
 
-Thiết kế chi tiết: nửa đầu ở [LLD 05](../../docs/thiet-ke/05-doi-soat-va-ban-luu.md), ddevtk duyệt ngày 25/12/2026. Ticket nửa đầu: [issues/](issues/), số 01 tới 23. Nửa sau là [LLD 06](../../docs/thiet-ke/06-bao-dong-va-thong-bao.md), bản nháp, chưa duyệt.
+Thiết kế chi tiết: nửa đầu ở [LLD 05](../../docs/thiet-ke/05-doi-soat-va-ban-luu.md), ddevtk duyệt ngày 25/12/2026. Ticket nửa đầu: [issues/](issues/), số 01 tới 23. Nửa sau là [LLD 06](../../docs/thiet-ke/06-bao-dong-va-thong-bao.md), ddevtk duyệt ngày 26/12/2026; ticket số 27 tới 40, cách chia **chưa duyệt**.
 
 ## Tiêu chí thoát
 
@@ -17,10 +17,10 @@ Chín bài ở [mục 7 của kế hoạch](../../docs/ke-hoach/giai-doan-2.md#7
 | 1. Xoá tay một khối, tự có lại | 06; chạy lại ở 23 |
 | 2. ClickHouse chết tới khi hàng đợi 90% | 10; chạy lại ở 23 |
 | 3. Khôi phục tự động bốn tuần liền | 21; đồng hồ bắt đầu ở 22 |
-| 4. Tắt một nguồn rồi bật lại | Nửa sau |
-| 5. Tắt hẳn siem-go | Nửa sau |
+| 4. Tắt một nguồn rồi bật lại | 36; bản cài hằng ngày ở 40 |
+| 5. Tắt hẳn siem-go | 37; bản cài hằng ngày ở 40 |
 | 6. Cắt điện kiểu một máy | 13; chạy lại ở 23 |
-| 7. Mọi báo động đều kêu được | Nửa sau |
+| 7. Mọi báo động đều kêu được | 39 |
 | 8. Phá bản lưu bằng khoá của `jobs`, trên kho thật | 18; chạy trên Backblaze ở 22 |
 | 9. Dựng lại chỉ với phiếu, ddevtk làm tay | Sau 23 |
 
@@ -94,7 +94,23 @@ Cứ 5 phút `jobs` đếm lại kho theo offset và lấy lại chỗ thiếu t
 
 Thứ tự theo dòng `Blocked by` của từng ticket. Làm được ngay: 01, 02, 03, 08, 11, 14.
 
-Hai quan hệ chặn cố ý nới:
+Thêm trong lúc bật thật, ngày 26/12/2026: 24 (không vượt 10 GB), 25 (giới hạn lượt gọi của Backblaze), 26 (trả TD-38).
+
+**Nửa sau**, 14 ticket, cách chia chưa duyệt:
+
+| # | Khối | Ticket |
+|---|---|---|
+| 27–28 | 2.6 | Sự cố ở một chỗ; máy tắt không phải là sự cố |
+| 29–33 | 2.8 | HTTP ra ngoài; khoá bản cài; thư; các kênh còn lại; cảnh báo của luật |
+| 34–35 | 2.6 | Sự kiện thử; chưa vào kho, sắp đầy, chạy trễ |
+| 36 | 2.7 | Nguồn im lặng |
+| 37 | 2.9 | Chuông canh |
+| 38–39 | 2.6 | `siemctl smoke`; báo động nào cũng kêu được |
+| 40 | | Bật trên bản cài hằng ngày, đóng nửa sau |
+
+Làm được ngay khi duyệt: 27, 29, 30.
+
+Hai quan hệ chặn cố ý nới, ở nửa đầu:
 
 - **12 không chờ 10.** Có log thật sớm hơn. Trong lúc chưa có 10, ClickHouse chết lâu thì bản cài hằng ngày có thể mất log.
 - **13 không chờ 06.** Bài cắt điện phải đạt mà không nhờ đọc bù.
@@ -105,7 +121,8 @@ Báo cáo đo ngày 25/12/2026 viết trước lần chia này: "ticket 10" ở 
 
 - Ticket 12: gõ `sudo systemctl enable --now siem-go`.
 - Ticket 15: tài khoản Backblaze B2 có xác thực hai bước. Xong 26/12/2026.
-- Ticket 24: xem dòng Storage ở Caps & Alerts của Backblaze ghi gì.
+- Ticket 25: ảnh trang Caps & Alerts của Backblaze trước 7 giờ sáng 27/12/2026.
+- Ticket 30: in lại phiếu khôi phục. Ticket 31: mật khẩu ứng dụng của hộp thư. Ticket 32: bot Telegram. Ticket 37: tài khoản Healthchecks.io.
 - Ticket 22: cài hai timer; in phiếu, cất ra ngoài máy, chạy `kit check`.
 - Sau 23: bài thoát 9, dựng lại trên một máy ảo trống chỉ với phiếu.
 

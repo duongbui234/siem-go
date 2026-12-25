@@ -1,0 +1,21 @@
+# 32: Telegram, Slack, webhook, và kênh nhận thay
+
+**Status:** needs-triage
+**Loại:** feat
+**Khu vực:** notify
+**Thiết kế:** mục 3.7 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
+**Bài học:** `docs/bai-hoc/giai-doan-2/32-http-thu-lai.md`, thử lại có lùi dần, 429 và `Retry-After`, đọc hết rồi đóng thân trả lời
+
+**What to build:** Sự cố gấp kêu trên điện thoại. Kênh nào hỏng thì kênh khác nhận thay, kể cả những tin kênh đó còn nợ, và việc kênh hỏng cũng là một sự cố.
+
+**Blocked by:** 29 (HTTP ra ngoài); 31 (Lá thư đầu tiên)
+
+**Kiểm nhanh:** `siemctl notify test dien-thoai`: một tin Telegram thật
+
+- [ ] **Cần ddevtk:** một bot Telegram, token nhập qua ô riêng. Thử một tin thật trước khi viết tiếp
+- [ ] `TestChannel_RedHandsOverBacklog`: hỏng ba lần liền thì kênh đỏ, kênh khác nhận cả tin cũ
+- [ ] Quá 20 tin chờ thì gom thành một; 429 thì chờ đúng số giây được bảo
+- [ ] Chữ ký HMAC của webhook; `<!channel>` của Slack và Markdown của Telegram không có tác dụng (T-04)
+- [ ] Slack chỉ thử với máy chủ giả
+
+## Comments

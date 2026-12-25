@@ -1,8 +1,10 @@
 # LLD 06. Sự cố, thông báo, nguồn im lặng và chuông canh
 
-**Trạng thái:** Nháp, **chưa duyệt**. Chưa ticket nào, chưa dòng mã nào dựa vào tài liệu này.
+**Trạng thái:** Đã duyệt (ddevtk, 26/12/2026), gồm sáu chỗ A–F ở mục 12. Mục 3.11, 3.12 và chỗ G, H thêm sau đó, **chưa duyệt**.
 
-**Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md).
+**Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
+
+**Thay đổi 26/12/2026:** chia 14 ticket (mục 8). Khi chia thì thấy hai dòng trong bảng báo động của kế hoạch chưa có cách làm: luật chạy trễ (mục 3.11) và hàng đợi sắp đầy (mục 3.12). Các phép thử ghi "phải thử trước khi duyệt" cần tài khoản của ddevtk, nên thành ô đầu tiên của ticket 31, 32 và 37: thử hỏng thì sửa thiết kế trước khi viết tiếp.
 
 Đọc [kế hoạch giai đoạn 2](../ke-hoach/giai-doan-2.md) trước. Kế hoạch nói **làm gì và vì sao**; tài liệu này nói **làm thế nào**. Từ ngữ theo [GLOSSARY](../../GLOSSARY.md#vận-hành): "cảnh báo" là của luật, "sự cố" là của chính siem-go, "thông báo" là tin đã gửi đi.
 
@@ -12,13 +14,13 @@
 - [x] 2. Phương án đã loại, kèm lý do (mục 10)
 - [ ] 3. Hợp đồng đã chạy thử: DDL và ba câu SQL khó ở mục 4 đã chạy trên PostgreSQL 18.7. **Chưa** thử: SMTP và Telegram thật, tạm dừng Healthchecks.io lúc tắt máy, câu hỏi nguồn im trên kho lớn
 - [x] 4. Trình tự có nhánh lỗi; mỗi phụ thuộc chết hoặc chậm thì sao (mục 3, 6)
-- [ ] 5. Danh tính và mối đe doạ: T-37 đã có trong mô hình; khoá bản cài và URL của kênh gửi cần một mã mới
+- [ ] 5. Danh tính và mối đe doạ: T-37 đã có trong mô hình; khoá bản cài và URL của kênh gửi là T-47, viết ở ticket 30
 - [x] 6. Mọi trần có số và có hành vi khi chạm (mục 5)
 - [x] 7. Metric và log (mục 7)
 - [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
 - [x] 9. Chuyển đổi từ mã hiện có (mục 8)
 - [x] 10. Việc còn mở không chặn mã (mục 11)
-- [ ] 11. ddevtk đã duyệt
+- [x] 11. ddevtk đã duyệt (26/12/2026), trừ mục 3.11, 3.12
 
 ## 1. Phạm vi
 
@@ -148,6 +150,30 @@ Unit `siem-go-heartbeat-pause.service` gọi lệnh tạm dừng của Healthche
 ### 3.10 `siemctl smoke`
 
 Bảy chặng, mỗi chặng một câu hỏi có hoặc không: cửa nhận trả 200; bản ghi ở `ingest.raw`; đã chuẩn hoá; đã vào kho; tìm thấy bằng `siemctl query`; luật thử đã kêu; thông báo thử đã ở outbox và được gửi. Hỏng ở đâu thì in chặng đó, lệnh nên xem tiếp, và thoát mã 1. Luật thử chỉ nhận nguồn `smoke`; lệnh tự đóng cảnh báo nó tạo ra.
+
+### 3.11 Luật chạy trễ
+
+Mỗi nhịp, `issues` đọc `siem.rule_state` và `siem.rule_gaps`, là hai bảng `detect` đã ghi từ giai đoạn 1:
+
+| Khoá | Điều kiện | Loại |
+|---|---|---|
+| `rule-late:<luật>` | Mốc cũ hơn chu kỳ của luật 5 phút, tính theo mục 3.2 | Nhẹ; từ 1 giờ là gấp |
+| `rule-disabled:<luật>` | Luật đã bị ngắt vì sập hay hết giờ nhiều lần | Gấp: từ đó không gì tự bật lại nó |
+| `rule-gap:<luật>` | Có khoảng hở mới trong 24 giờ qua | Nhẹ; tự đóng sau 24 giờ |
+
+Kế hoạch viết "chậm hơn chu kỳ cộng 60 giây quá 1% số lần". Đếm phần trăm thì phải lưu từng lần chạy của từng luật; mốc cũ 5 phút thì không phải lưu gì. Cái mất: luật chậm vài phút, lặp đi lặp lại, không thành sự cố, chỉ thấy ở `siem_detect_mark_age_seconds`. Từ 4 luật cùng trễ thì gom thành một sự cố `rule-late:many`, vì nguyên nhân gần như chắc chắn là kho.
+
+### 3.12 Hàng đợi sắp đầy
+
+`ingest` và `normalizer` đã đo mức đầy, nhưng chúng không được cần tới PostgreSQL (INV-15), nên không mở sự cố được. Việc nền `queue-check` của `jobs` tự đo lấy, bằng chính `kafkax.Fill` ở chế độ chỉ đọc: không gắn vào producer nào, không đăng ký số đo, tệp nhớ riêng trong `state_dir`.
+
+| Điều kiện, ở `ingest.raw` hay `events.norm` | Loại |
+|---|---|
+| Từ 50%, hoặc dự báo chạm ngưỡng dừng trong 6 giờ | Nhẹ |
+| Từ 80%, hoặc người ghi phải dừng | Gấp |
+| Không đo được quá 5 phút | Gấp |
+
+Con số có thể lệch với `ingest` vài phần trăm, vì `jobs` không thấy phần còn nằm trong bộ đệm của `ingest`. Nó chỉ để báo, không để dừng ai.
 
 ## 4. Dữ liệu
 
@@ -291,24 +317,24 @@ Tệp luật Prometheus mẫu nằm ở `deploy/lab/`, cho ai đã có sẵn Ale
 
 ## 8. Chuyển đổi từ mã hiện có
 
-Dự kiến, chưa phải ticket. Mỗi dòng tự chạy thử được, cây xanh sau mỗi dòng.
+Mỗi dòng một ticket, tự chạy thử được, cây xanh sau mỗi dòng.
 
-| Bước | Việc |
+| Ticket | Việc |
 |---|---|
-| 1 | `00008_su_co.sql`; việc `issues`, `siemctl issues`; mọi sự cố của nửa đầu tự có mặt |
-| 2 | `run_spans`, tuổi chỉ tính lúc chạy; `job-late` cho cả việc chưa chạy lần nào |
-| 3 | `platform/egress`, bảng 20 địa chỉ của T-37 |
-| 4 | `platform/secretbox`, `install.key_file`; phiếu khôi phục có thêm một mục |
-| 5 | `notify`: outbox, vòng gửi, kênh email; `siemctl notify` |
-| 6 | Telegram, Slack, webhook; kênh đỏ và nhận thay |
-| 7 | Cảnh báo của `detect` vào outbox |
-| 8 | Nguồn `smoke`, việc `probe`, ngân sách lỗi |
-| 9 | Bản ghi chưa vào kho; dự báo đĩa; luật trễ |
-| 10 | Nguồn im lặng, `siemctl source health`, nhãn nguồn ở số đo của `normalize` |
-| 11 | Chuông canh, unit tạm dừng |
-| 12 | `siemctl smoke` |
-| 13 | Bài "báo động nào cũng kêu được", dashboard, bỏ Jaeger |
-| 14 | Bật trên bản cài hằng ngày; bài thoát 4, 5, 7 |
+| 27 | `00008_su_co.sql`; việc `issues`, `siemctl issues`; mọi sự cố của nửa đầu tự có mặt |
+| 28 | `run_spans`, tuổi chỉ tính lúc chạy; `job-late` cho cả việc chưa chạy lần nào |
+| 29 | `platform/egress`, bảng 20 địa chỉ của T-37 |
+| 30 | `platform/secretbox`, `install.key_file`; phiếu khôi phục có thêm một mục |
+| 31 | `notify`: outbox, vòng gửi, kênh email; `siemctl notify` |
+| 32 | Telegram, Slack, webhook; kênh đỏ và nhận thay |
+| 33 | Cảnh báo của `detect` vào outbox |
+| 34 | Nguồn `smoke`, việc `probe`, ngân sách lỗi |
+| 35 | Bản ghi chưa vào kho; dự báo đĩa; luật trễ; hàng đợi |
+| 36 | Nguồn im lặng, `siemctl source health`, nhãn nguồn ở số đo của `normalize` |
+| 37 | Chuông canh, unit tạm dừng |
+| 38 | `siemctl smoke` |
+| 39 | Bài "báo động nào cũng kêu được", dashboard, bỏ Jaeger |
+| 40 | Bật trên bản cài hằng ngày; bài thoát 4, 5, 7 |
 
 ## 9. Test
 
@@ -350,3 +376,5 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | D | `jobs` cầm khoá bản cài, tức mở được bí mật của mọi kênh | Không thêm tiến trình | Chiếm được `jobs` là gửi được tin giả bằng kênh của bạn |
 | E | Mọi kênh kẹt 15 phút thì ngừng nhịp chuông, dù siem-go còn sống | Không có lúc nào hỏng mà không ai biết | Nhà mạng chặn Telegram và hộp thư cùng lúc thì có một báo động từ Healthchecks.io |
 | F | Bỏ trống `silent_after` là không canh nguồn đó | Máy in không làm phiền | Người quên đặt lại thì nguồn đó im mãi không ai biết; `source health` ghi rõ "không canh" |
+| G (chưa duyệt) | Luật trễ xét bằng tuổi của mốc, không bằng phần trăm số lần (mục 3.11) | Không phải lưu lịch sử chạy của từng luật | Luật chậm vài phút lặp đi lặp lại thì chỉ thấy ở số đo |
+| H (chưa duyệt) | `jobs` tự đo hàng đợi lần nữa (mục 3.12) | `ingest` vẫn không cần PostgreSQL | Thêm vài câu hỏi Kafka mỗi 10 giây; con số lệch vài phần trăm |
