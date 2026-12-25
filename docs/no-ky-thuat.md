@@ -2,6 +2,10 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 25/12/2026 (5):** thêm TD-35; TD-15 đã sinh cùng luật theo lịch.
+
+**Thay đổi 25/12/2026 (4):** thêm TD-34.
+
 **Thay đổi 25/12/2026 (3):** trả TD-29; thêm TD-33.
 
 **Thay đổi 25/12/2026 (2):** thêm TD-32.
@@ -56,7 +60,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-12 | Phân loại lỗi PostgreSQL riêng của Alert & Case | Hai ticket làm song song | | | Đã trả 22/12/2026 |
 | TD-13 | Gặp `TOO_MANY_PARTS` chỉ thử lại, không tự gom lô to hơn | 12 partition, xả mỗi 2–5 giây còn xa ngưỡng | Giai đoạn 4 | Vàng | Đang nợ |
 | TD-14 | Gửi lại sau 503 hoặc mất kết nối có thể nhân đôi sự kiện, vì chưa có mã lô của người gửi | Không sinh ra: cửa HTTP nhận `Idempotency-Key` từ ngày đầu, gửi lại đúng thân ra cùng `event_id` (ADR-0024). Nguồn không gửi mã lô thì mỗi lần gửi vẫn là sự kiện mới, đếm ở `siem_ingest_batches_without_key_total` | Giai đoạn 1 | Đỏ | Đã đóng 24/12/2026, không sinh |
-| TD-15 | Đợt tấn công vắt qua ranh giới cửa sổ có thể thành hai cảnh báo, hoặc không có cảnh báo nào | Cần cửa sổ gối nhau và thời gian nguội | Giai đoạn 3 | Đỏ | Sẽ sinh ở giai đoạn 1 |
+| TD-15 | Đợt tấn công vắt qua ranh giới cửa sổ có thể thành hai cảnh báo, hoặc không có cảnh báo nào | Cần cửa sổ gối nhau và thời gian nguội | Giai đoạn 3 | Đỏ | Đang nợ |
 | TD-16 | Luật dạng "ít hơn N" báo sai trên cửa sổ đang mở | Không sinh: tệp luật của giai đoạn 1 từ chối loại luật này (LLD 04 mục 3.7) | Giai đoạn 3, khi mở loại luật đó | Vàng | Không sinh (25/12/2026) |
 | TD-17 | Token khử trùng của khối ghi dùng tên topic, không có mã topic: tạo lại topic thì dữ liệu mới bị ClickHouse bỏ im lặng | Chưa từng tạo lại topic trên dữ liệu muốn giữ. Đã sửa: token theo công thức `block-v2` của ADR-0024; `TestSink_TopicRecreated_INV11` đỏ trên mã cũ (100 trong 200 dòng) | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-18 | 48 partition cho topic chính: khối quá nhỏ, cửa sổ khử trùng chỉ khoảng 7 phút | Tính cho 50.000 EPS của kiến trúc cũ. Đã sửa: hai topic chính 12 partition, danh sách nằm trong `kafkax.Topics` | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
@@ -75,3 +79,5 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-31 | F-05 (đường nóng không chậm đi quá 10%) mới có mốc là `BenchmarkIngest` và số đo ở LLD 03 mục 5; không có gì tự so, chậm đi thì không ai được báo | Số đo trên runner CI dùng chung dao động quá 10%, nên một phép chặn trong CI sẽ đỏ oan. Tới lúc trả: chạy `make bench` hai bên khi đụng đường nhận | Giai đoạn 5, cùng việc tối ưu (5.3) | Vàng | Đang nợ |
 | TD-32 | `jobs` không đặt `siem_dependency_up` cho ClickHouse, chỉ cho PostgreSQL: kho sự kiện chết thì `/readyz` của `jobs` không nói gì, chỉ thấy qua `siem_detect_runs_total{result="error"}` và tuổi mốc tăng | Thấy khi viết bài e2e dừng ClickHouse; bài đó chỉ hỏi được `event-sink`. Luật vẫn giữ mốc và chạy bù, không mất cảnh báo | Giai đoạn 2, cùng gói `lease` khi sửa vòng chạy của `jobs` | Vàng | Đang nợ |
 | TD-33 | Trần kết nối syslog là một trần chung cho mọi nguồn: một nguồn có chứng chỉ hợp lệ (cấu hình sai, hay bị chiếm) mở đủ 1.024 kết nối rồi để im thì không nguồn syslog nào nối mới được. Thu hồi chứng chỉ chỉ đóng kết nối ở bản ghi kế tiếp của nó, nên kết nối im phải khởi động lại `ingest` mới dứt | Trước ticket 30 cùng hành vi đó làm cạn bộ nhớ, tệ hơn. Kết nối đang mở và cửa HTTP không bị ảnh hưởng. Trần theo nguồn cần một con số và một cách báo cho nguồn, chưa thiết kế | Giai đoạn 3C, cùng hạn mức theo nguồn (3C.2) | Vàng | Đang nợ |
+| TD-34 | `logging.RawLine` chưa được mã sản phẩm nào dùng: nội dung log đi trong `[]byte` và `string`, nên không có gì ở mức kiểu chặn một lệnh log hay `fmt` đưa cả dòng vào, trái với quy-tac-code mục 4 | Không lệnh log nào nhận payload, và `TestOutputs_NoCanary_F11_T17` canh điều đó trên các đường bài đi qua; đường lỗi mới không nằm trong bài thì lọt. Thấy khi viết bài 31. Trả: đổi trường giữ dòng gốc (`parsers.Input.Payload`, `framing.Frame.Data`) sang `RawLine`; payload trong protobuf vẫn là `[]byte` nên kiểu không che được hết | Giai đoạn 3B, khi parser khai báo viết lại `Input` | Vàng | Đang nợ |
+| TD-35 | ADR-0021 nói `depguard` chỉ cho `platform/kafkax` import `franz-go`. Không có luật đó: `ingest/publish`, `normalize`, `sink`, `sink/batch`, `sink/writer` và `platform/errclass` đều import `kgo` hay `kerr` | Client vẫn chỉ được tạo trong `kafkax` (`forbidigo` chặn `kgo.NewClient`), nên chính sách client không lệch giữa các target; cái lệch là kiểu `kgo.Record` đi suốt đường ống. Trả: bọc kiểu bản ghi trong `kafkax` rồi thêm luật `depguard`, hoặc ADR mới nới luật cho đúng mã | Giai đoạn 2, trước khi `reconcile` thêm một bên đọc Kafka | Vàng | Đang nợ |

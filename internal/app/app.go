@@ -23,6 +23,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
@@ -74,6 +76,10 @@ type Deps struct {
 	KafkaDial      func(ctx context.Context, network, addr string) (net.Conn, error)
 	ClickHouseDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	PostgresDial   func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Parsers thêm hay thay parser của normalizer; WrapEvaluator bọc bộ tính luật của jobs. Chỉ test
+	// đặt (WithParser, WithRuleEvaluator), để đi các đường lỗi không tạo được từ ngoài.
+	Parsers       []parsers.Parser
+	WrapEvaluator func(detect.Evaluator) detect.Evaluator
 	// ready đóng khi Guard đã kiểm xong topic; nil khi không target nào dùng Kafka.
 	ready <-chan struct{}
 	// sources là bản chụp nguồn và tệp chặn khẩn của tiến trình; nil khi không target nào cần.
@@ -123,6 +129,8 @@ type options struct {
 	kafkaDial      func(ctx context.Context, network, addr string) (net.Conn, error)
 	clickhouseDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	postgresDial   func(ctx context.Context, network, addr string) (net.Conn, error)
+	parsers        []parsers.Parser
+	wrapEvaluator  func(detect.Evaluator) detect.Evaluator
 }
 
 // Option chỉnh Run; dùng trong test để thay bảng target và cổng quản trị.
@@ -153,6 +161,18 @@ func WithClickHouseDial(f func(ctx context.Context, network, addr string) (net.C
 // WithClickHouseDial.
 func WithPostgresDial(f func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
 	return func(o *options) { o.postgresDial = f }
+}
+
+// WithParser thêm hay thay parser cùng tên của normalizer. Chỉ test dùng, để cài một parser panic và
+// đi đúng đường lỗi đó của cả chương trình.
+func WithParser(p parsers.Parser) Option {
+	return func(o *options) { o.parsers = append(o.parsers, p) }
+}
+
+// WithRuleEvaluator bọc bộ tính luật của jobs. Chỉ test dùng, để làm một luật panic: không dữ liệu nào
+// làm bộ tính thật panic theo ý được.
+func WithRuleEvaluator(wrap func(detect.Evaluator) detect.Evaluator) Option {
+	return func(o *options) { o.wrapEvaluator = wrap }
 }
 
 // Run là toàn bộ đời một tiến trình siem-go. ctx bị huỷ khi nhận SIGTERM hoặc SIGINT.
@@ -232,6 +252,7 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		Config: cfg, Logger: base, Metrics: reg,
 		Topics: kafkax.NewNames(cfg.Kafka.TopicPrefix), accepted: accepted,
 		KafkaDial: o.kafkaDial, ClickHouseDial: o.clickhouseDial, PostgresDial: o.postgresDial,
+		Parsers: o.parsers, WrapEvaluator: o.wrapEvaluator,
 	}
 	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
 	p.checker.SetInstall(string(cfg.Install.Profile), installNote(cfg.Install.Profile))

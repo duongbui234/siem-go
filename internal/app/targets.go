@@ -64,6 +64,8 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		Rules:        rules,
 		Events:       storage.NewEvents(events),
 		Instance:     d.Config.Instance,
+
+		WrapEvaluator: d.WrapEvaluator,
 	}, d.Logger, d.Metrics)
 	if err != nil {
 		return nil, errors.Join(err, events.Close())
@@ -85,6 +87,10 @@ func (c closing) Close(ctx context.Context) error {
 
 // newNormalizer tạo target normalizer từ cấu hình chung và bản chụp nguồn của tiến trình.
 func newNormalizer(_ context.Context, d Deps) (Service, error) {
+	var opts []normalize.Option
+	for _, p := range d.Parsers {
+		opts = append(opts, normalize.WithParser(p))
+	}
 	return normalize.New(normalize.Config{
 		Kafka:       d.Kafka("normalizer"),
 		Gate:        d.Gate("normalizer"),
@@ -93,7 +99,7 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 		InputTopic:  d.Topics.IngestRaw,
 		OutputTopic: d.Topics.EventsNorm,
 		DLQTopic:    d.Topics.IngestRawDLQ,
-	}, d.Logger, d.Metrics)
+	}, d.Logger, d.Metrics, opts...)
 }
 
 // newAPI tạo target api từ cấu hình chung. api không dùng Kafka, chỉ PostgreSQL.

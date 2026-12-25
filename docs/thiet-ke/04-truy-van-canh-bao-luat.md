@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
-**Thay đổi 25/12/2026 (ticket 30):** cửa syslog có trần riêng, không dùng chung với cửa HTTP, và `siem_syslog_connections` thay tên `siem_ingest_connections` (mục 5 và 7); một nguồn chiếm hết trần là nợ TD-33.
+**Thay đổi 25/12/2026 (ticket 31):** quét đầu ra gồm cả câu lỗi trong hai topic lỗi và dạng base64 của mồi; trường `instance` của thân lỗi được bỏ đúng bản chép đường dẫn; hai đường lỗi tạo bằng tuỳ chọn chỉ dành cho test của `app` (mục 3.13).\n\n**Thay đổi 25/12/2026 (ticket 30):** cửa syslog có trần riêng, không dùng chung với cửa HTTP, và `siem_syslog_connections` thay tên `siem_ingest_connections` (mục 5 và 7); một nguồn chiếm hết trần là nợ TD-33.
 
 **Thay đổi 25/12/2026 (ticket 29):** điểm ngẫu nhiên sinh từ cặp (hạt giống, số điểm), hạn đồng hồ ngẫu nhiên dưới 10 giây thay vì đúng 10 giây, hai bản cài chạy song song cho hai kiểu; lượt đêm thêm e2e 10 phút (mục 3.12).
 
@@ -686,7 +686,9 @@ Mười điểm của đường dữ liệu và `api` ở `TestKill_Points_INV01
 
 ### 3.13 Quét đầu ra
 
-Chuỗi mồi: tên người dùng, IP, mật khẩu trong dòng log, token nguồn, token API, mật khẩu trong DSN, mật khẩu ClickHouse. Nơi quét: stdout và stderr của mọi tiến trình ở mức `debug`, `/metrics`, thân mọi phản hồi lỗi, `rule_state.last_error`, `rule_gaps.reason`. Chạy cả đường lỗi: parser panic (`normalize.WithParser`), luật panic, kho từ chối dòng, PostgreSQL lỗi, sai mật khẩu kho. Một ca cố ý log mồi ra, và bộ quét **phải** bắt được.
+Chuỗi mồi: tên người dùng, IP, mật khẩu trong dòng log, token nguồn, token API, mật khẩu trong DSN, mật khẩu ClickHouse. Nơi quét: stdout và stderr của mọi tiến trình ở mức `debug`, `/metrics`, thân mọi phản hồi lỗi, `rule_state.last_error`, `rule_gaps.reason`, và trường `error` của bản tin trong `ingest.raw.dlq`, `events.norm.dlq` (phần còn lại của bản tin giữ bản ghi gốc, đúng việc của nó). Mỗi mồi được tìm cả nguyên văn lẫn dạng base64 ở ba độ lệch, vì `slog` viết `[]byte` ra JSON thành base64. Trường `instance` của thân `problem+json` chép đường dẫn mà chính người gọi gửi, nên đúng bản chép đó được bỏ trước khi quét.
+
+Chạy cả đường lỗi: parser panic, luật panic, kho từ chối dòng, PostgreSQL từ chối cảnh báo, PostgreSQL bị cắt, sai mật khẩu của cả hai kho. Parser panic và luật panic không tạo được từ ngoài, nên `app` có thêm `WithParser` và `WithRuleEvaluator`, chỉ test dùng, như `WithKafkaDial`. Mỗi đường lỗi phải để lại bằng chứng đã chạy (metric hay câu lỗi), không thì bài hỏng. Một ca cố ý ghi mồi ra, và bộ quét **phải** bắt được. Bài chạy trong `make e2e`.
 
 ## 4. Dữ liệu
 

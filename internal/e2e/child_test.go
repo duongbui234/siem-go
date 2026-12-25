@@ -39,8 +39,9 @@ const ackMarker = "E2E_DONE "
 
 // TestAppHelper không phải test: nó là một tiến trình siem-go riêng, cho các bài cần nhiều tiến trình
 // thật hay cần đo bộ nhớ của đúng một tiến trình. Ba hệ ngoài được nối qua ba công tắc riêng; bài cha
-// điều khiển qua stdin, mỗi dòng "<cut|stall|restore> <kafka|clickhouse|postgres>" hay "kill <điểm>"
-// (killer_test.go, chỉ khi đặt E2E_KILLABLE). Đóng stdin là tắt êm. Công tắc nằm trong tiến trình con nên
+// điều khiển qua stdin, mỗi dòng "<cut|stall|restore> <kafka|clickhouse|postgres>", "kill <điểm>"
+// (killer_test.go, chỉ khi đặt E2E_KILLABLE) hay "leak" (faults_test.go). Lỗi cài sẵn đọc từ
+// E2E_FAULT. Đóng stdin là tắt êm. Công tắc nằm trong tiến trình con nên
 // làm hỏng đường của riêng nó, không đụng lab dùng chung.
 func TestAppHelper(t *testing.T) {
 	target := os.Getenv(childEnv)
@@ -73,6 +74,11 @@ func TestAppHelper(t *testing.T) {
 		for commands.Scan() {
 			line := commands.Text()
 			ack := func() { fmt.Println(ackMarker + line) }
+			if line == "leak" {
+				leak(ctx)
+				ack()
+				continue
+			}
 			verb, name, _ := strings.Cut(line, " ")
 			d, known := deps[name]
 			switch {
@@ -106,10 +112,11 @@ func TestAppHelper(t *testing.T) {
 		}
 		return l, err
 	}
-	err := app.Run(ctx, []string{"-target=" + target}, os.Environ(), os.Stdout, app.WithListen(listen),
+	opts := append(faultOptions(), app.WithListen(listen),
 		app.WithKafkaDial(kafka),
 		app.WithClickHouseDial(clickhouse),
 		app.WithPostgresDial(postgres))
+	err := app.Run(ctx, []string{"-target=" + target}, os.Environ(), os.Stdout, opts...)
 	if err != nil {
 		t.Fatalf("app.Run = %v", err)
 	}

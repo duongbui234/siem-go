@@ -1,8 +1,9 @@
 // Package logging là phần dùng chung để log an toàn (quy-tac-code mục 4).
 //
-// Cách chống lộ nội dung log và bí mật (T-17) là kiểu dữ liệu, không phải sự cẩn
-// thận: mọi giá trị nhạy cảm mang kiểu RawLine hoặc Secret, hai kiểu này tự che khi đi vào
-// slog hay fmt. Khoá thuộc tính là hằng ở đây để log của mọi target dùng cùng tên.
+// Bí mật đọc từ cấu hình mang kiểu Secret, tự che khi đi vào slog hay fmt (T-17). RawLine làm cùng
+// việc cho nội dung log, nhưng đường ống chưa giữ nội dung bằng kiểu đó (TD-34): hiện nội dung không
+// lọt ra vì không lệnh log nào nhận payload, và bài quét đầu ra ở internal/e2e canh điều đó. Khoá
+// thuộc tính là hằng ở đây để log của mọi target dùng cùng tên.
 package logging
 
 import (

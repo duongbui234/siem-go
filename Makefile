@@ -172,8 +172,8 @@ run: build lab-certs ## Chạy siem-go -target=all với lab (cần `make lab-up
 # Bốn bài đi qua cửa người dùng gọi (tag e2e), trên lab đang chạy. Lab chưa dựng thì bài tự in
 # "KHÔNG CHẠY" và thoát lỗi. E2E_DOWNTIME=10m dừng mỗi hệ 10 phút như lượt đêm (mặc định 1 phút).
 .PHONY: e2e
-e2e: ## Bốn bài qua HTTP và REST, dừng từng kho (cần `make lab-up`)
-	$(GO) test -race -count=1 -tags integration,e2e -timeout 45m -run '^TestE2E_(BruteForce|ClickHouseDown|PostgresDown|KafkaStartsLate)' ./internal/e2e/
+e2e: ## Bốn bài qua HTTP và REST, dừng từng kho, và quét đầu ra tìm bí mật (cần `make lab-up`)
+	$(GO) test -race -count=1 -tags integration,e2e -timeout 45m -run '^(TestE2E_(BruteForce|ClickHouseDown|PostgresDown|KafkaStartsLate)|TestOutputs_|TestScanner_)' ./internal/e2e/
 
 # Giết tiến trình ở POINTS điểm ngẫu nhiên, kịch bản theo SEED, bắt đầu từ điểm FROM (tag chaos). Hỏng
 # thì bài in dòng chạy lại đúng điểm đó. Lượt đêm chạy 1.000 điểm chia 4 phần (.github/workflows/nightly.yml).

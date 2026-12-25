@@ -12,10 +12,20 @@
 
 **Kiểm nhanh:** `make e2e && make check`
 
-- [ ] `TestOutputs_NoCanary_F11_T17`: mức `debug`, `/metrics`, thân lỗi, `last_error`, `reason` khoảng hở
-- [ ] Chạy cả parser panic, luật panic, kho từ chối dòng, PostgreSQL lỗi, sai mật khẩu kho
-- [ ] Một ca cố ý log mồi ra và bộ quét bắt được
+- [x] `TestOutputs_NoCanary_F11_T17`: mức `debug`, `/metrics`, thân lỗi, `last_error`, `reason` khoảng hở
+- [x] Chạy cả parser panic, luật panic, kho từ chối dòng, PostgreSQL lỗi, sai mật khẩu kho
+- [x] Một ca cố ý log mồi ra và bộ quét bắt được
 - [ ] Chín bài ở mục 7 của kế hoạch chạy đủ, kết quả ghi vào `spec.md`
 - [ ] README: câu "được phép nói" ở mục 10 của kế hoạch, và điểm mù TD-15; `plan.md`, sổ nợ, sơ đồ khớp mã; đề nghị tag `v0.1.0`
 
 ## Comments
+
+**25/12/2026: bài quét.** `TestOutputs_NoCanary_F11_T17` xanh. Đột biến đã thử: ghi giá trị panic ở `normalizer`, và ở `jobs`, thì bài đỏ. Giữ thông điệp máy chủ trong `chquery.Error` thì bài vẫn xanh, vì `event-sink` không log gì khi từ chối dòng và câu lỗi của bản tin dựng từ mã lỗi; bỏ cả hai lớp thì đỏ.
+
+Ba chỗ người viết tự chọn:
+
+- Trường `instance` của thân 404 chép đường dẫn người gọi vừa gửi; bài bỏ đúng bản chép đó rồi mới quét.
+- Bài quét thêm trường câu lỗi của hai topic lỗi, không quét bản ghi gốc nằm trong đó.
+- Đường lỗi parser panic và luật panic cần hai cửa chỉ dành cho test, `app.WithParser` và `app.WithRuleEvaluator`.
+
+Phát hiện khi viết bài học: `logging.RawLine` chưa được mã sản phẩm nào dùng (TD-34), và luật "chỉ `kafkax` import `franz-go`" của ADR-0021 chưa được mã theo (TD-35).

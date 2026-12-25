@@ -19,7 +19,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
-// Config là cấu hình của target jobs. Mọi trường bắt buộc, trừ Instance và PostgresDial.
+// Config là cấu hình của target jobs. Mọi trường bắt buộc, trừ Instance, PostgresDial và WrapEvaluator.
 type Config struct {
 	Install     install.Identity // so với bảng siem.install trước khi ghi gì
 	PostgresDSN logging.Secret   // DSN của role siem_app
@@ -30,6 +30,8 @@ type Config struct {
 	Instance string
 	// PostgresDial thay cách nối tới PostgreSQL; nil là mặc định. Chỉ test đặt.
 	PostgresDial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// WrapEvaluator bọc bộ tính cửa sổ; nil là dùng nguyên. Chỉ test đặt, để làm một luật panic.
+	WrapEvaluator func(Evaluator) Evaluator
 }
 
 // validate kiểm cấu hình trong New, gom mọi trường thiếu vào một lỗi.
@@ -62,6 +64,7 @@ type Service struct {
 	rules    []Rule
 	events   EventStore
 	metrics  *Metrics
+	wrap     func(Evaluator) Evaluator // Config.WrapEvaluator
 }
 
 // New tạo pool PostgreSQL mà chưa kết nối và đăng ký metric. PostgreSQL được hỏi trong Run, để nó
@@ -80,7 +83,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	return &Service{
 		log: log, pool: pool, install: cfg.Install, rules: cfg.Rules, events: cfg.Events, metrics: metrics,
-		instance: cfg.Instance,
+		instance: cfg.Instance, wrap: cfg.WrapEvaluator,
 	}, nil
 }
 
@@ -94,8 +97,12 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	if owner == "" {
 		owner = ownerName()
 	}
+	evaluator := NewEvaluator(s.events)
+	if s.wrap != nil {
+		evaluator = s.wrap(evaluator)
+	}
 	return NewScheduler(SchedulerConfig{
-		Rules: s.rules, Store: store, Evaluator: NewEvaluator(s.events), Owner: owner, Reclaim: s.instance != "",
+		Rules: s.rules, Store: store, Evaluator: evaluator, Owner: owner, Reclaim: s.instance != "",
 		Log: s.log, Metrics: s.metrics,
 		Verify: func(ctx context.Context) error {
 			if err := install.Check(ctx, s.pool, s.install); err != nil {
