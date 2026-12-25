@@ -12,6 +12,8 @@ Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từ
 
 **Log đã nhận không mất khi một tiến trình bị giết.** Điều đã thử: giết tiến trình siem-go ở 13 điểm đặt tên và 1.000 điểm ngẫu nhiên, trên một máy. Kafka, ClickHouse và PostgreSQL không bị giết trong các bài đó. Chưa nói gì về mất điện, mất đĩa hay mất máy.
 
+**Chỗ lời đó chưa đủ.** Nếu `normalizer`, `event-sink` hay ClickHouse đứng lâu hơn thời gian Kafka còn giữ log, phần log đã trả 200 mà chưa vào kho bị mất, vì `ingest` chưa biết ngừng nhận khi hàng đợi sắp đầy (việc của giai đoạn 2). Kafka giữ theo dung lượng, tính cho 72 giờ ở tải khai lúc cài, và không quá 7 ngày; log tới nhanh hơn hay dòng dài hơn mức khai thì còn ngắn hơn 72 giờ.
+
 | Có ngay | Việc |
 |---|---|
 | `loggen` | Sinh log sshd, nginx, Sysmon, firewall, kèm bốn kịch bản tấn công và tệp đáp án; gửi qua syslog TLS hay HTTP, gửi lại đúng lô khi cửa bận |
