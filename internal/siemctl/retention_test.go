@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/duongbui234/siem-go/internal/normalize/retention"
-	"github.com/duongbui234/siem-go/internal/storage"
+	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/retention"
 )
 
 // TestRetention_BadArgs: dùng sai thì mã 2 và chưa nối đâu cả (không ca nào có DSN), kể cả số ngày dưới
@@ -45,32 +45,70 @@ func TestRetention_BadArgs(t *testing.T) {
 	}
 }
 
-// TestPrintRetention: bảng có mọi lớp đã khai và mọi lớp có log, kể cả lớp có log mà chưa khai; TTL mất
-// hay bị đổi thì nói rõ, không in "có".
+// TestPrintRetention: bảng có mọi lớp đã khai và mọi lớp có log, kể cả lớp có log mà chưa khai; mỗi chỗ
+// lệch một dòng; TTL mất thì nói rõ, không in "có"; và trạng thái của việc kiểm hằng ngày.
 func TestPrintRetention(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 25, 10, 20, 0, 0, time.UTC)
-	kept := func(ttl string) storage.Kept {
-		row := func(days int) storage.NewestRow {
-			return storage.NewestRow{ReceivedAt: at, ExpiresAt: retention.Policy{RetentionDays: days}.ExpiresAt(at)}
-		}
-		return storage.Kept{TTL: ttl, Newest: map[int]storage.NewestRow{0: row(90), 3: row(365)}}
+	row := func(days int) retention.Row {
+		return retention.Row{ReceivedAt: at, ExpiresAt: retention.Policy{RetentionDays: days}.ExpiresAt(at)}
 	}
-	for ttl, want := range map[string]string{
-		storage.ExpiresTTL:               "có",
-		"":                               "KHÔNG CÓ",
-		"received_at + toIntervalDay(3)": "KHÁC: received_at + toIntervalDay(3)",
+	for _, tt := range []struct {
+		name     string
+		declared map[int]retention.Declared
+		kept     retention.Kept
+		job      lease.Status
+		want     string
+	}{
+		{
+			name:     "khớp",
+			declared: map[int]retention.Declared{0: {Days: 90}, 2: {Days: 7}},
+			kept:     retention.Kept{TTL: retention.ExpiresTTL, Newest: map[int]retention.Row{0: row(90)}},
+			job:      lease.Status{LastOK: at},
+			want: `
+LỚP   KHAI      LOG MỚI NHẤT GIỮ   TTL CỦA BẢNG
+0     90 ngày   90 ngày            có
+2     7 ngày    chưa có log        có
+
+Kiểm hằng ngày: lần cuối 2026-12-25T10:20:00Z, không thấy sự cố
+`,
+		},
+		{
+			name:     "lệch mọi đường",
+			declared: map[int]retention.Declared{0: {Days: 30}},
+			kept:     retention.Kept{Newest: map[int]retention.Row{0: row(90), 3: row(365)}},
+			job:      lease.Status{LastOK: at, LastError: "network", Problems: make([]lease.Problem, 3)},
+			want: `
+LỚP   KHAI        LOG MỚI NHẤT GIỮ   TTL CỦA BẢNG
+0     30 ngày     90 ngày            KHÔNG CÓ
+3     chưa khai   365 ngày           KHÔNG CÓ
+
+LỆCH: bảng events không có TTL: log không bao giờ tự hết hạn
+LỆCH: lớp 0 khai 30 ngày, log mới nhất giữ 90 ngày
+LỆCH: lớp 3 có log mà chưa được khai
+Kiểm hằng ngày: lần cuối 2026-12-25T10:20:00Z, thấy 3 sự cố; lần chạy sau đó lỗi: network
+`,
+		},
+		{
+			name: "TTL bị đổi, jobs chưa chạy bao giờ",
+			kept: retention.Kept{TTL: "received_at", Newest: map[int]retention.Row{}},
+			want: `
+LỚP   KHAI   LOG MỚI NHẤT GIỮ   TTL CỦA BẢNG
+
+LỆCH: TTL của bảng events là "received_at", không phải "expires_at": log hết hạn sai ngày
+Kiểm hằng ngày: chưa chạy lần nào
+`,
+		},
 	} {
-		var out bytes.Buffer
-		if err := printRetention(&out, map[int]int{0: 30, 2: 7}, kept(ttl)); err != nil {
-			t.Fatal(err)
-		}
-		wantTable := "LỚP   KHAI        LOG MỚI NHẤT GIỮ   TTL CỦA BẢNG\n" +
-			"0     30 ngày     90 ngày            " + want + "\n" +
-			"2     7 ngày      chưa có log        " + want + "\n" +
-			"3     chưa khai   365 ngày           " + want + "\n"
-		if diff := cmp.Diff(wantTable, out.String()); diff != "" {
-			t.Errorf("TTL %q (-muốn +được):\n%s", ttl, diff)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			if err := printRetention(&out, tt.declared, tt.kept, tt.job); err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(strings.TrimPrefix(tt.want, "\n"), out.String()); diff != "" {
+				t.Errorf("bảng (-muốn +được):\n%s", diff)
+			}
+		})
 	}
 }

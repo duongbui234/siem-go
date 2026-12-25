@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13).
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
@@ -140,11 +140,15 @@ type Held struct { Request json.RawMessage } // yêu cầu do siemctl đặt, th
 func (h *Held) Tx(ctx context.Context, f func(pgx.Tx) error) error
 
 type Outcome struct {
-	Detail   any       // JSON vào job_state.detail
+	Report   any       // báo cáo riêng của việc
 	Problems []Problem // sự cố đang đúng; siemctl in ra, nửa sau biến thành thông báo
 	Again    bool      // còn việc dở: chạy tiếp ngay
 }
 type Problem struct { Key string; Urgent bool; Text string }
+
+// siemctl đặt yêu cầu và đọc trạng thái; việc chưa từng đăng ký thì ErrUnknownJob.
+func Ask(ctx context.Context, db DB, job string, request any) error
+func ReadStatus(ctx context.Context, db DB, job string) (Status, error)
 ```
 
 ```text
@@ -156,7 +160,11 @@ Run trả về lỗi          → last_error = loại lỗi, next_run_at = +Retr
 tiến trình chết giữa    → quyền hết hạn sau 30 giây; bản khác nhận, crashes 0 → 1, chạy lại ngay
 ```
 
-- **`last_error` chỉ là loại lỗi**, như `rule_state` (T-17).
+- **`last_error` chỉ là loại lỗi**, như `rule_state` (T-17): loại do chính kho nói (`network`…), không thì `unavailable`, `error`, `lost_lease`, `panic`, `crash`.
+- **Mỗi việc một goroutine**, và bên trong nó mọi thứ tuần tự: một lượt xuất bù kéo cả giờ không được chặn đối soát 5 phút một lượt. Một goroutine riêng đọc tuổi lần chạy tốt của mọi việc, nên việc bị kẹt vẫn thấy trên metric.
+- **Panic của một việc** được bắt ngay ở vòng: các luật và việc khác chạy tiếp. Dấu "đang chạy" được giữ lại, nên việc đó lùi đúng như khi cả tiến trình sập. Log ghi kiểu và stack, không ghi giá trị của panic.
+- **Tắt êm:** việc đang chạy bị huỷ, nhả quyền và hẹn chạy ngay, không đếm là lỗi hay sập. Kết quả ghi hụt vì PostgreSQL chết thì giữ lại và ghi ở nhịp sau.
+- **Yêu cầu** mang thêm khoá `asked_at` do PostgreSQL đặt. Lúc nhả quyền, việc chỉ xoá đúng yêu cầu nó đã nhận; yêu cầu đặt trong lúc đang chạy, kể cả giống hệt nội dung, được giữ và chạy ngay sau đó. Lần chạy lỗi thì yêu cầu còn nguyên.
 - **Việc của máy, không phải của `jobs`** (sao lưu, kiểm phiếu, khôi phục thử) cũng có dòng trong `job_state`, do `siemctl` ghi bằng `lease.Record`. Vòng việc nền không nhận chúng. Nửa sau canh "quá hạn" trên cùng một bảng cho mọi việc.
 - **`jobs` có thêm hai mật khẩu và một phụ thuộc:** tài khoản ghi của ClickHouse (`sink.clickhouse_*`), khoá S3, và Kafka. Vì vậy nó vào danh sách topic của Guard: topic sai cấu hình thì `jobs` thoát, việc trước đây không xảy ra. Kafka **chết** thì luật vẫn chạy như cũ, vì chỉ client Kafka chờ Guard.
 - **TD-32:** `jobs` báo `siem_dependency_up{dependency="clickhouse"}` theo kết quả thật của mỗi lần đọc kho, từ luật lẫn từ việc nền.
@@ -464,7 +472,9 @@ Gõ lại số ngày để xác nhận: 30
 - Ghi `storage_classes` và tăng số phiên bản trong cùng giao dịch, qua `source.Store`; `normalizer` nhận trong 10 giây như mọi thay đổi nguồn. Không có terminal thì phải truyền `-confirm 30`. Kéo dài không hỏi.
 - Câu ghi so cả số ngày cũ đã cho người vận hành xem: ai đó đổi nó trong lúc đang hỏi thì từ chối, không áp lời xác nhận "từ 90 xuống 30" lên một con số khác. Lớp chưa khai thì `set` khai nó và không hỏi, vì chưa có log nào của nó.
 - "Log mới nhất giữ" đọc từ dòng có `received_at` lớn nhất của từng lớp, đếm theo ngày UTC. Giờ nhận lớn nhất lấy từ chỉ mục min-max của phân vùng nên không quét bảng: đo với 6 triệu dòng, 27 part, câu chỉ mở 3 part và mất 8 ms.
-- Việc `retention-check`, mỗi 24 giờ (**ca nano số 6**): với từng lớp, so số ngày khai với `expires_at − received_at` của dòng mới nhất, và so `TTL` của bảng với `TTL expires_at`. Lệch thì sự cố gấp. Mới đổi trong 1 giờ thì chưa xét.
+- Việc `retention-check`, mỗi 24 giờ (**ca nano số 6**): với từng lớp, so số ngày khai với `expires_at − received_at` của dòng mới nhất, và so `TTL` của bảng với `TTL expires_at`. Lệch thì sự cố gấp. Dòng nhận trước lúc đổi hạn cộng 1 giờ thì chưa xét, theo cột `storage_classes.changed_at`; sửa tay bằng SQL không đặt cột đó nên bị bắt ngay.
+- `show` tự so tại chỗ và in từng dòng `LỆCH`, thay vì chờ kết quả hằng ngày: vừa sửa xong mà còn thấy sự cố của hôm qua thì không ai tin lệnh này nữa. Dòng cuối nói lần kiểm hằng ngày gần nhất, để thấy việc nền có còn sống không.
+- Công thức hạn giữ (`Policy`) và phép so nằm ở gói `retention`, tầng dưới cùng, để `normalize`, `source`, `storage` cùng dùng mà không gói nào import gói nào.
 
 ### 3.14 Sao lưu PostgreSQL
 
@@ -556,6 +566,7 @@ CREATE TABLE IF NOT EXISTS siem.job_state (
     detail        jsonb       NOT NULL DEFAULT '{}',
     registered_at timestamptz NOT NULL DEFAULT now()   -- "chưa chạy lần nào" tính từ đây
 );
+ALTER TABLE siem.storage_classes ADD COLUMN IF NOT EXISTS changed_at timestamptz NOT NULL DEFAULT now(); -- mục 3.13
 CREATE TABLE IF NOT EXISTS siem.reconcile_state (
     topic_id      uuid    NOT NULL,
     partition     integer NOT NULL CHECK (partition >= 0),
@@ -662,7 +673,7 @@ Trần là hằng trong mã, chưa phải cấu hình.
 
 | Metric | Nhãn | Ý nghĩa |
 |---|---|---|
-| `siem_job_runs_total` | `job`, `result` = `ok`, `error`, `lost_lease` | |
+| `siem_job_runs_total` | `job`, `result` = `ok`, `error`, `lost_lease`, `panic` | Một lượt bị ngắt vì tắt thì không đếm |
 | `siem_job_run_seconds` | `job` | histogram |
 | `siem_job_last_ok_age_seconds` | `job` | Đọc từ `job_state` ở mỗi nhịp |
 | `siem_reconcile_missing_offsets` | | Đang thiếu, sau lượt cuối |

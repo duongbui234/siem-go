@@ -124,7 +124,8 @@ func TestRetention_Show(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retention show: %v\n%s", err, stderr)
 	}
-	want := "LỚP   KHAI      LOG MỚI NHẤT GIỮ   TTL CỦA BẢNG\n0     90 ngày   2 ngày             có\n"
+	// Bảng vừa được khai trong bài nên chưa quá một giờ: hai số khác nhau mà chưa bị coi là lệch.
+	want := "LỚP   KHAI      LOG MỚI NHẤT GIỮ   TTL CỦA BẢNG\n0     90 ngày   2 ngày             có\n\nKiểm hằng ngày: chưa chạy lần nào\n"
 	if stdout != want || stderr != "" {
 		t.Errorf("stdout =\n%s\nmuốn\n%s\nstderr = %q", stdout, want, stderr)
 	}

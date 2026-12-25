@@ -9,7 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
-	"github.com/duongbui234/siem-go/internal/storage"
+	"github.com/duongbui234/siem-go/internal/retention"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
@@ -26,7 +26,7 @@ func TestEvents_Kept(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Kept trên kho trống: %v", err)
 	}
-	if diff := cmp.Diff(storage.Kept{TTL: storage.ExpiresTTL, Newest: map[int]storage.NewestRow{}}, empty); diff != "" {
+	if diff := cmp.Diff(retention.Kept{TTL: retention.ExpiresTTL, Newest: map[int]retention.Row{}}, empty); diff != "" {
 		t.Errorf("kho trống (-muốn +được):\n%s", diff)
 	}
 
@@ -53,7 +53,7 @@ func TestEvents_Kept(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Kept: %v", err)
 	}
-	want := storage.Kept{TTL: "", Newest: map[int]storage.NewestRow{
+	want := retention.Kept{TTL: "", Newest: map[int]retention.Row{
 		0: {ReceivedAt: now, ExpiresAt: now.Add(20 * day)},
 		2: {ReceivedAt: old, ExpiresAt: old.Add(365 * day)},
 	}}

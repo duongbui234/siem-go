@@ -11,8 +11,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/normalize"
-	"github.com/duongbui234/siem-go/internal/normalize/retention"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/retention"
 )
 
 // Seam: Normalizer.Process đứng trên normalize.NewSources, với một bảng nguồn giả ở dưới. Bài dùng

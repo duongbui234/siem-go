@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
@@ -275,6 +276,10 @@ func TestStore_SetRetention(t *testing.T) {
 	t.Parallel()
 	conn := connect(t, testkit.MigratedPostgres(t))
 	store := source.NewStore(conn, parsers)
+	// Lùi giờ đổi của lớp có sẵn, để thấy được SetRetention có đặt lại nó không.
+	if _, err := conn.Exec(t.Context(), "UPDATE siem.storage_classes SET changed_at = now() - interval '1 year'"); err != nil {
+		t.Fatal(err)
+	}
 	for _, s := range []struct {
 		name              string
 		class, from, days int
@@ -299,7 +304,14 @@ func TestStore_SetRetention(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Retention: %v", err)
 	}
-	if diff := cmp.Diff(map[int]int{0: 365, 2: 30}, got); diff != "" {
+	days := map[int]int{}
+	for class, d := range got {
+		days[class] = d.Days
+		if age := time.Since(d.ChangedAt); age < -time.Minute || age > time.Minute {
+			t.Errorf("lớp %d: giờ đổi cách đây %s, muốn vừa xong", class, age)
+		}
+	}
+	if diff := cmp.Diff(map[int]int{0: 365, 2: 30}, days); diff != "" {
 		t.Errorf("Retention (-muốn +được):\n%s", diff)
 	}
 }

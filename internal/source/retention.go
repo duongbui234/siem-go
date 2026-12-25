@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/retention"
 )
 
 // Hạn giữ log của từng lớp (LLD 05 mục 3.13). Đổi hạn đi cùng đường với đổi nguồn: ghi bảng và tăng số
@@ -26,10 +28,19 @@ var (
 	ErrRetentionChanged = errors.New("retention changed meanwhile")
 )
 
-// Retention trả số ngày giữ của mọi lớp đã khai, khoá là lớp.
-func (s *Store) Retention(ctx context.Context) (map[int]int, error) {
-	out := map[int]int{}
-	if err := readClasses(ctx, s.db, out); err != nil {
+// Retention trả hạn của mọi lớp đã khai, khoá là lớp.
+func (s *Store) Retention(ctx context.Context) (map[int]retention.Declared, error) {
+	rows, err := s.db.Query(ctx, "SELECT class, retention_days, changed_at FROM siem.storage_classes")
+	if err != nil {
+		return nil, fmt.Errorf("read retention: %w", err)
+	}
+	out := map[int]retention.Declared{}
+	var class int
+	var d retention.Declared
+	if _, err := pgx.ForEachRow(rows, []any{&class, &d.Days, &d.ChangedAt}, func() error {
+		out[class] = d
+		return nil
+	}); err != nil {
 		return nil, fmt.Errorf("read retention: %w", err)
 	}
 	return out, nil
@@ -46,7 +57,7 @@ func (s *Store) SetRetention(ctx context.Context, class, from, days int) error {
 		return err
 	}
 	err := s.write(ctx, func(tx pgx.Tx) error {
-		sql, args := "UPDATE siem.storage_classes SET retention_days = $2 WHERE class = $1 AND retention_days = $3", []any{class, days, from}
+		sql, args := "UPDATE siem.storage_classes SET retention_days = $2, changed_at = now() WHERE class = $1 AND retention_days = $3", []any{class, days, from}
 		if from == 0 {
 			sql, args = "INSERT INTO siem.storage_classes (class, retention_days) VALUES ($1, $2) ON CONFLICT DO NOTHING", []any{class, days}
 		}

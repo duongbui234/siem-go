@@ -11,9 +11,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
-	"github.com/duongbui234/siem-go/internal/normalize/retention"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/retention"
 	"github.com/duongbui234/siem-go/internal/siemctl"
 )
 
@@ -56,7 +56,7 @@ func TestRetention_NewLogsOnly_Nano6(t *testing.T) {
 		if err := proto.Unmarshal(fetches.Records()[0].Value, &ev); err != nil {
 			t.Fatal(err)
 		}
-		return retention.Days(ev.GetReceivedAt().AsTime(), ev.GetExpiresAt().AsTime())
+		return retention.Row{ReceivedAt: ev.GetReceivedAt().AsTime(), ExpiresAt: ev.GetExpiresAt().AsTime()}.Days()
 	}
 	if got := next(); got != 90 {
 		t.Fatalf("trước khi đổi: giữ %d ngày, muốn 90", got)

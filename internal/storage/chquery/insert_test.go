@@ -1,6 +1,7 @@
 package chquery_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -188,5 +189,32 @@ func TestInsert_RejectsBadCall(t *testing.T) {
 	}
 	if _, err := chquery.OpenInserter(chquery.Config{}); !errors.Is(err, chquery.ErrNoAddr) {
 		t.Errorf("OpenInserter không địa chỉ = %v, muốn ErrNoAddr", err)
+	}
+}
+
+// TestStoreUp_TD32: jobs báo ClickHouse sống hay chết theo lỗi của câu thật. Máy chủ đã trả lời, dù bằng
+// cách từ chối câu quá nặng, là còn sống; câu bị chính mình huỷ thì không nói lên gì.
+func TestStoreUp_TD32(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name      string
+		err       error
+		up, known bool
+	}{
+		{name: "thành công", up: true, known: true},
+		{name: "mất kết nối", err: syscall.ECONNREFUSED, known: true},
+		{name: "đứt giữa lúc đọc", err: io.ErrUnexpectedEOF, known: true},
+		{name: "hết giờ phía client", err: context.DeadlineExceeded, known: true},
+		{name: "tự huỷ câu", err: context.Canceled},
+		{name: "sai mật khẩu", err: &clickhouse.Exception{Code: 516}, known: true},
+		{name: "máy chủ quá tải", err: &clickhouse.Exception{Code: 202}, known: true},
+		{name: "câu quá trần thời gian", err: &clickhouse.Exception{Code: 159}, up: true, known: true},
+		{name: "câu quá trần bộ nhớ", err: &clickhouse.Exception{Code: 241}, up: true, known: true},
+		{name: "câu viết sai", err: &clickhouse.Exception{Code: 62}, up: true, known: true},
+		{name: "kiểu Go không hợp cột", err: &clickhouse.OpError{Op: "Scan", ColumnName: "n", Err: errors.New("x")}},
+	} {
+		if up, known := chquery.StoreUp(chquery.ClientError(tt.err)); up != tt.up || known != tt.known {
+			t.Errorf("%s: sống = %v, biết = %v; muốn %v, %v", tt.name, up, known, tt.up, tt.known)
+		}
 	}
 }

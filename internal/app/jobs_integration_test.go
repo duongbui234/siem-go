@@ -1,0 +1,232 @@
+//go:build integration
+
+package app_test
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/retention"
+	"github.com/duongbui234/siem-go/internal/siemctl"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
+)
+
+// Vòng việc nền trong tiến trình -target=jobs thật (LLD 05 mục 3.2, 3.13).
+
+// jobsProcess là một tiến trình -target=jobs đang chạy, cùng hai kho của riêng nó.
+type jobsProcess struct {
+	adm   *admin
+	conn  *pgx.Conn      // tài khoản quản trị
+	admin logging.Secret // DSN của conn
+	store string         // database ClickHouse
+}
+
+// startJobs dựng hai kho riêng rồi chạy -target=jobs trên chúng. before (nếu có) sửa PostgreSQL trước khi
+// tiến trình khởi động. Tắt êm ở Cleanup, và đòi Run không lỗi.
+func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
+	t.Helper()
+	p := jobsProcess{admin: testkit.MigratedPostgres(t), store: chtest.Database(t)}
+	identity := testkit.InstallPostgres(t, p.admin)
+	var err error
+	if p.conn, err = pgx.Connect(t.Context(), p.admin.Reveal()); err != nil {
+		t.Fatalf("nối PostgreSQL: %v", err)
+	}
+	t.Cleanup(func() { _ = p.conn.Close(context.Background()) })
+	p.exec(t, before)
+	env := []string{
+		"SIEM_INSTALL_ID=" + identity.ID.String(),
+		"SIEM_INSTALL_PROFILE=" + string(identity.Profile),
+		"SIEM_INSTALL_DESIGN_EPS=5",
+		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
+		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, p.admin, "siem_app", testkit.PostgresServicePassword).Reveal(),
+		"SIEM_CLICKHOUSE_ADDR=" + testkit.ClickHouseAddr()[0],
+		"SIEM_CLICKHOUSE_DATABASE=" + p.store,
+		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_JOBS_RULES_DIR=../../content/rules",
+	}
+	l, logs := newPipeListener(), &logBuffer{}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- app.Run(ctx, []string{"-target=jobs"}, env, logs,
+			append(opts, app.WithListen(func(string) (net.Listener, error) { return l, nil }))...)
+		_ = l.Close()
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run khi tắt = %v, muốn nil", err)
+		}
+	})
+	p.adm = newAdmin(t, l)
+	return p
+}
+
+// exec chạy các câu sql bằng tài khoản quản trị; rỗng thì thôi.
+func (p jobsProcess) exec(t *testing.T, sql string) {
+	t.Helper()
+	if sql == "" {
+		return
+	}
+	if _, err := p.conn.Exec(t.Context(), sql); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// check nhờ jobs chạy retention-check ngay rồi trả khoá các sự cố mà lượt đó thấy.
+func (p jobsProcess) check(t *testing.T) []string {
+	t.Helper()
+	before, err := lease.ReadStatus(t.Context(), p.conn, retention.CheckJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Ask(t.Context(), p.conn, retention.CheckJob, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	var s lease.Status
+	waitUntil(t, "retention-check chạy tốt một lượt", func() bool {
+		if s, err = lease.ReadStatus(t.Context(), p.conn, retention.CheckJob); err != nil {
+			t.Fatal(err)
+		}
+		return s.LastOK.After(before.LastOK)
+	})
+	var keys []string
+	for _, problem := range s.Problems {
+		if !problem.Urgent {
+			t.Errorf("sự cố %q không gấp", problem.Text)
+		}
+		keys = append(keys, problem.Key)
+	}
+	return keys
+}
+
+// ctl chạy một lệnh siemctl như người vận hành và trả stdout.
+func (p jobsProcess) ctl(t *testing.T, args ...string) string {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	if err := siemctl.Run(t.Context(), args, []string{
+		"SIEM_POSTGRES_ADMIN_DSN=" + p.admin.Reveal(),
+		"SIEM_CLICKHOUSE_ADDR=" + testkit.ClickHouseAddr()[0],
+		"SIEM_CLICKHOUSE_DATABASE=" + p.store,
+		"SIEM_PASSWORD_SIEM_READER=" + chtest.Password.Reveal(),
+	}, siemctl.Stdin{}, &out, &errOut); err != nil {
+		t.Fatalf("siemctl %v: %v\n%s", args, err, errOut.String())
+	}
+	return out.String()
+}
+
+// TestRetention_DailyDrift_Nano6: việc nền trong jobs so hạn khai với hạn thật của kho. Sửa tay hạn khai,
+// hay sửa tay TTL của bảng, mỗi ca đúng một sự cố gấp, và `retention show` nói ra cùng chỗ đó. Đổi hạn
+// đúng cách trong vòng một giờ thì chưa xét, vì log mới nhất còn mang hạn cũ một cách hợp lệ.
+func TestRetention_DailyDrift_Nano6(t *testing.T) {
+	t.Parallel()
+	const settled = "UPDATE siem.storage_classes SET changed_at = now() - interval '2 hours'; "
+	p := startJobs(t, settled)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	ins, err := chquery.OpenInserter(chtest.Config(p.store, "siem_writer"))
+	if err != nil {
+		t.Fatalf("OpenInserter: %v", err)
+	}
+	defer func() { _ = ins.Close() }()
+	if err := ins.Insert(t.Context(), "events", "drift", []chquery.Column{
+		{Name: "event_id", Values: []string{strings.Repeat("e", 16)}},
+		{Name: "time", Values: []time.Time{now}},
+		{Name: "received_at", Values: []time.Time{now}},
+		{Name: "expires_at", Values: []time.Time{retention.Policy{RetentionDays: 90}.ExpiresAt(now)}},
+	}); err != nil {
+		t.Fatalf("Insert: %v", err)
+	}
+	waitUntil(t, "jobs đăng ký việc", func() bool {
+		_, err := lease.ReadStatus(t.Context(), p.conn, retention.CheckJob)
+		return err == nil
+	})
+
+	if got := p.check(t); got != nil {
+		t.Errorf("chưa ai sửa gì mà có sự cố %v", got)
+	}
+	if out := p.ctl(t, "retention", "show"); strings.Contains(out, "LỆCH") || !strings.Contains(out, "không thấy sự cố") {
+		t.Errorf("retention show khi khớp:\n%s", out)
+	}
+
+	p.exec(t, "UPDATE siem.storage_classes SET retention_days = 30")
+	if diff := cmp.Diff([]string{"retention-class-0"}, p.check(t)); diff != "" {
+		t.Errorf("sửa tay hạn khai (-muốn +được):\n%s", diff)
+	}
+	out := p.ctl(t, "retention", "show")
+	if !strings.Contains(out, "LỆCH: lớp 0 khai 30 ngày, log mới nhất giữ 90 ngày") || !strings.Contains(out, "thấy 1 sự cố") {
+		t.Errorf("retention show khi lệch:\n%s", out)
+	}
+
+	p.exec(t, "UPDATE siem.storage_classes SET retention_days = 90")
+	testkit.ClickHouseExec(t, "ALTER TABLE "+p.store+".events MODIFY TTL received_at + INTERVAL 3 DAY SETTINGS materialize_ttl_after_modify = 0")
+	if diff := cmp.Diff([]string{"retention-ttl"}, p.check(t)); diff != "" {
+		t.Errorf("sửa tay TTL (-muốn +được):\n%s", diff)
+	}
+
+	testkit.ClickHouseExec(t, "ALTER TABLE "+p.store+".events MODIFY TTL expires_at SETTINGS materialize_ttl_after_modify = 0")
+	p.ctl(t, "retention", "set", "0", "30", "-confirm", "30")
+	if got := p.check(t); got != nil {
+		t.Errorf("vừa đổi hạn đúng cách mà có sự cố %v", got)
+	}
+	p.exec(t, settled)
+	if diff := cmp.Diff([]string{"retention-class-0"}, p.check(t)); diff != "" {
+		t.Errorf("đổi hạn đã hai giờ mà log mới vẫn mang hạn cũ (-muốn +được):\n%s", diff)
+	}
+}
+
+// TestJobs_ClickHouseDependency_TD32: jobs báo ClickHouse sống hay chết theo kết quả thật của lần đọc kho
+// gần nhất, từ việc nền lẫn từ luật. /readyz vẫn 200: kho chết không phải lỗi của tiến trình (ADR-0029).
+func TestJobs_ClickHouseDependency_TD32(t *testing.T) {
+	t.Parallel()
+	up := func(p jobsProcess, want string) func() bool {
+		return func() bool {
+			_, metrics := p.adm.get("/metrics")
+			code, ready := p.adm.get("/readyz")
+			state := map[string]string{"0": "down", "1": "up"}[want]
+			return strings.Contains(metrics, `siem_dependency_up{dependency="clickhouse",target="jobs"} `+want) &&
+				code == http.StatusOK && strings.Contains(ready, `"clickhouse":"`+state+`"`)
+		}
+	}
+	t.Run("việc nền", func(t *testing.T) {
+		t.Parallel()
+		store := testkit.NewDialer(t)
+		// Luật tới hạn sau một ngày: chỉ còn việc nền đọc kho.
+		p := startJobs(t, `INSERT INTO siem.rule_state (rule_id, rule_version, covered_until, next_run_at)
+			VALUES ('do-mat-khau', 1, now(), now() + interval '1 day')`, app.WithClickHouseDial(store.Dial))
+		waitUntil(t, "kho sống", up(p, "1"))
+		store.Cut()
+		if err := lease.Ask(t.Context(), p.conn, retention.CheckJob, struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "thấy kho chết", up(p, "0"))
+		waitUntil(t, "loại lỗi được ghi", func() bool {
+			s, err := lease.ReadStatus(t.Context(), p.conn, retention.CheckJob)
+			return err == nil && s.LastError == "network" && !s.LastOK.IsZero()
+		})
+		store.Restore()
+		p.check(t)
+		waitUntil(t, "kho sống lại", up(p, "1"))
+	})
+	t.Run("luật", func(t *testing.T) {
+		t.Parallel()
+		store := testkit.NewDialer(t)
+		store.Cut()
+		// Ngược lại: việc nền tới hạn sau một ngày.
+		p := startJobs(t, `INSERT INTO siem.job_state (job, period, next_run_at)
+			VALUES ('`+retention.CheckJob+`', interval '1 day', now() + interval '1 day')`, app.WithClickHouseDial(store.Dial))
+		waitUntil(t, "thấy kho chết", up(p, "0"))
+	})
+}

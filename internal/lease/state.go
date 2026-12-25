@@ -1,0 +1,214 @@
+package lease
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// Tệp này là mọi câu SQL lên bảng siem.job_state (LLD 05 mục 4.1). Đồng hồ là của PostgreSQL (now()),
+// nên hai bản jobs lệch giờ máy vẫn hiểu một quyền hết hạn như nhau.
+
+// ErrUnknownJob là lỗi khi chưa bản jobs nào từng đăng ký việc được hỏi.
+var ErrUnknownJob = errors.New("unknown background job")
+
+// DB là phần của *pgxpool.Pool (hay *pgx.Conn) mà gói này dùng.
+type DB interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+const (
+	registerJob = `INSERT INTO siem.job_state AS s (job, period) VALUES ($1, $2)
+ON CONFLICT (job) DO UPDATE SET period = excluded.period WHERE s.period <> excluded.period`
+
+	// Chỉ bỏ hạn, giữ started_at: lần nhận sau thấy dấu "đang chạy" và đếm một lần sập, đúng như khi
+	// quyền tự hết hạn.
+	expireOwnedJobs = `UPDATE siem.job_state SET lease_until = now()
+WHERE lease_owner = $1 AND job = ANY($2) AND lease_until > now()`
+
+	// Nhận quyền chạy một việc tới hạn. started_at còn đó nghĩa là lần trước sập: phải chờ đủ
+	// $3[số lần sập đã đếm] mới được chạy lại, và lần nhận này đếm thêm một. SKIP LOCKED: dòng đang bị
+	// chủ của nó khoá trong Held.Tx thì coi như chưa nhận được, thay vì đứng chờ.
+	acquireJob = `UPDATE siem.job_state AS j
+SET lease_owner = $2, lease_until = now() + interval '30 seconds', lease_epoch = j.lease_epoch + 1, started_at = now(),
+    crashes = j.crashes + (j.started_at IS NOT NULL)::int,
+    last_error = CASE WHEN j.started_at IS NOT NULL THEN 'crash' ELSE j.last_error END
+FROM (SELECT job FROM siem.job_state
+      WHERE job = $1 AND next_run_at <= now() AND (lease_until IS NULL OR lease_until < now())
+        AND (started_at IS NULL OR started_at + ($3::interval[])[least(crashes + 1, cardinality($3::interval[]))] <= now())
+      FOR UPDATE SKIP LOCKED) AS due
+WHERE j.job = due.job
+RETURNING j.lease_epoch, j.crashes, old.started_at IS NOT NULL, j.request::text`
+
+	renewJob = `UPDATE siem.job_state SET lease_until = now() + interval '30 seconds'
+WHERE job = $1 AND lease_epoch = $2 AND lease_owner = $3`
+
+	// FOR UPDATE giữ dòng tới hết giao dịch, nên không bản nào nhận được quyền giữa lúc kiểm và COMMIT.
+	holdJob = `SELECT FROM siem.job_state WHERE job = $1 AND lease_epoch = $2 AND lease_owner IS NOT NULL FOR UPDATE`
+
+	// Ba câu nhả quyền. $3 là yêu cầu mà lần chạy đã nhận: siemctl đặt một yêu cầu KHÁC trong lúc việc
+	// đang chạy thì yêu cầu đó phải còn lại và được chạy ngay, chứ không bị xoá cùng cái cũ.
+	finishJob = `UPDATE siem.job_state
+SET last_ok_at = now(), last_error = NULL, detail = $5, crashes = 0, started_at = NULL, lease_owner = NULL, lease_until = NULL,
+    next_run_at = CASE WHEN request IS NOT DISTINCT FROM $3::text::jsonb THEN now() + $4::interval ELSE now() END,
+    request = CASE WHEN request IS NOT DISTINCT FROM $3::text::jsonb THEN NULL ELSE request END
+WHERE job = $1 AND lease_epoch = $2`
+	// Không tốt thì giữ cả yêu cầu cũ để lần sau làm lại. $5 NULL: giữ lỗi đang ghi (bị ngắt vì tắt).
+	failJob = `UPDATE siem.job_state
+SET last_error = coalesce($5, last_error), started_at = NULL, lease_owner = NULL, lease_until = NULL,
+    next_run_at = CASE WHEN request IS NOT DISTINCT FROM $3::text::jsonb THEN now() + $4::interval ELSE now() END
+WHERE job = $1 AND lease_epoch = $2`
+	// Panic: giữ started_at, để lần nhận sau đếm và lùi đúng như khi cả tiến trình chết.
+	crashJob = `UPDATE siem.job_state SET last_error = $3, lease_owner = NULL, lease_until = NULL
+WHERE job = $1 AND lease_epoch = $2`
+
+	jobAges = `SELECT job, extract(epoch FROM now() - coalesce(last_ok_at, registered_at))::float8
+FROM siem.job_state WHERE job = ANY($1)`
+
+	// clock_timestamp làm hai yêu cầu cùng nội dung vẫn khác nhau, để câu nhả quyền phân biệt được.
+	askJob = `UPDATE siem.job_state
+SET request = $2::text::jsonb || jsonb_build_object('asked_at', clock_timestamp()), next_run_at = least(next_run_at, now())
+WHERE job = $1`
+
+	jobStatus = `SELECT period, coalesce(lease_until > now(), false), crashes, last_ok_at, last_error, detail
+FROM siem.job_state WHERE job = $1`
+)
+
+// grant là một lần được cấp quyền chạy.
+type grant struct {
+	epoch   int64
+	crashes int     // số lần sập liên tiếp, gồm cả lần vừa thấy
+	crashed bool    // lần chạy trước dừng giữa chừng
+	request *string // yêu cầu do siemctl đặt, dạng JSON; nil là không có
+}
+
+// backoffs là bảng lùi mà acquireJob dùng, lấy từ Backoff để hai nơi không lệch nhau: phần tử thứ n
+// (đếm từ 1) là thời gian chờ sau lần sập thứ n liên tiếp, phần tử cuối dùng cho mọi lần sau.
+func backoffs() []time.Duration {
+	return []time.Duration{Backoff(1), Backoff(2), Backoff(3), Backoff(4)}
+}
+
+// acquire thử nhận quyền chạy việc job cho owner; ok = false khi chưa tới hạn, bản khác đang giữ, hay
+// đang trong thời gian lùi.
+func acquire(ctx context.Context, db DB, job, owner string) (g grant, ok bool, err error) {
+	err = db.QueryRow(ctx, acquireJob, job, owner, backoffs()).Scan(&g.epoch, &g.crashes, &g.crashed, &g.request)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return grant{}, false, nil
+	}
+	if err != nil {
+		return grant{}, false, fmt.Errorf("acquire job %s: %w", job, err)
+	}
+	return g, true, nil
+}
+
+// Held là quyền đang giữ của một lần chạy, đưa cho hàm Run của việc.
+type Held struct {
+	// Request là yêu cầu người vận hành đặt bằng Ask, kèm khoá asked_at; nil khi việc chạy theo lịch.
+	// Lần chạy tốt thì yêu cầu được xoá, lần lỗi thì lần sau nhận lại đúng nó.
+	Request json.RawMessage
+
+	db    DB
+	job   string
+	epoch int64
+}
+
+// Tx chạy f trong một giao dịch mà câu đầu tiên khoá dòng việc và so thế hệ (INV-14). Mọi lần ghi trạng
+// thái của việc phải đi qua đây: bản khác đã nhận quyền thì trả ErrLost và không ghi gì; đã qua câu đó
+// thì không bản nào nhận được quyền trước khi giao dịch này xong. f trả lỗi thì huỷ hết.
+//
+// f phải ngắn, vài giây trở lại: dòng việc đang bị khoá nên không gia hạn được quyền trong lúc f chạy.
+func (h *Held) Tx(ctx context.Context, f func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, h.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, holdJob, h.job, h.epoch)
+		if err != nil {
+			return fmt.Errorf("check lease of job %s: %w", h.job, err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrLost
+		}
+		return f(tx)
+	})
+}
+
+// Ask đặt một yêu cầu cho việc job và hẹn nó chạy ngay ở nhịp kế, thường trong 5 giây. request được mã
+// hoá thành một đối tượng JSON. siemctl gọi hàm này thay vì tự làm việc, để nó không phải cầm mật khẩu
+// của Kafka hay của kho. Yêu cầu đặt sau thay yêu cầu đang chờ. Việc chưa từng đăng ký: ErrUnknownJob.
+func Ask(ctx context.Context, db DB, job string, request any) error {
+	body, err := json.Marshal(request)
+	if err != nil {
+		return fmt.Errorf("encode request for job %s: %w", job, err)
+	}
+	tag, err := db.Exec(ctx, askJob, job, string(body))
+	if err != nil {
+		return fmt.Errorf("ask job %s: %w", job, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w %s: is the jobs target running?", ErrUnknownJob, job)
+	}
+	return nil
+}
+
+// Problem là một sự cố đang đúng mà một việc thấy. Key ổn định qua các lần chạy, để nửa sau của giai
+// đoạn 2 biết sự cố nào là mới và sự cố nào đã hết. Text cho người đọc và không chứa nội dung log (T-17).
+type Problem struct {
+	Key    string `json:"key"`
+	Urgent bool   `json:"urgent"`
+	Text   string `json:"text"`
+}
+
+// detail là thứ lưu trong cột cùng tên: báo cáo riêng của việc, và các sự cố.
+type detail struct {
+	Report   any       `json:"report,omitempty"`
+	Problems []Problem `json:"problems,omitempty"`
+}
+
+// Status là trạng thái một việc như người vận hành cần thấy.
+type Status struct {
+	Period    time.Duration
+	Running   bool      // có bản jobs đang giữ quyền
+	Crashes   int       // số lần sập liên tiếp
+	LastOK    time.Time // zero: chưa lần nào chạy tốt
+	LastError string    // loại lỗi của lần chạy cuối; rỗng khi lần cuối tốt
+	Problems  []Problem // sự cố mà lần chạy tốt gần nhất thấy
+	Report    json.RawMessage
+}
+
+// ReadStatus đọc trạng thái của việc job; chưa từng đăng ký thì trả ErrUnknownJob.
+func ReadStatus(ctx context.Context, db DB, job string) (Status, error) {
+	var (
+		s         Status
+		lastOK    *time.Time
+		lastError *string
+		raw       []byte
+	)
+	err := db.QueryRow(ctx, jobStatus, job).Scan(&s.Period, &s.Running, &s.Crashes, &lastOK, &lastError, &raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Status{}, fmt.Errorf("%w %s", ErrUnknownJob, job)
+	}
+	if err != nil {
+		return Status{}, fmt.Errorf("read status of job %s: %w", job, err)
+	}
+	if lastOK != nil {
+		s.LastOK = *lastOK
+	}
+	if lastError != nil {
+		s.LastError = *lastError
+	}
+	stored := struct {
+		Report   json.RawMessage `json:"report"`
+		Problems []Problem       `json:"problems"`
+	}{}
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return Status{}, fmt.Errorf("decode detail of job %s: %w", job, err)
+	}
+	s.Report, s.Problems = stored.Report, stored.Problems
+	return s, nil
+}

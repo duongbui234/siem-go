@@ -5,6 +5,7 @@ package pgmigrate_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"strings"
@@ -21,7 +22,7 @@ import (
 	"github.com/duongbui234/siem-go/migrations"
 )
 
-// Seam: pgmigrate trên PostgreSQL lab (LLD 06-13 mục 8.1), database tên ngẫu nhiên. Role là của
+// Seam: pgmigrate trên PostgreSQL lab, database tên ngẫu nhiên. Role là của
 // cả cụm và dùng mật khẩu công khai của lab. Không t.Parallel: hai bootstrap cùng ALTER ROLE một
 // role thì PostgreSQL có thể báo "tuple concurrently updated"; gói test khác chạy cùng lúc thì
 // chờ nhau bằng testkit.LockPostgresRoles.
@@ -35,19 +36,28 @@ func passwords() map[string]logging.Secret {
 	return map[string]logging.Secret{"siem_app": labPassword}
 }
 
-// siemFiles là các tệp của schema siem theo thứ tự phiên bản.
-var siemFiles = []string{"00001_quyen.sql", "00002_canh_bao.sql", "00003_nguon.sql", "00004_canh_bao_luat.sql"}
+// siemFiles trả các tệp của schema siem theo thứ tự phiên bản, đọc từ chính bộ nhúng: tệp mới tự có mặt
+// trong mọi bài ở đây. Tệp thứ n phải mang số n, vì các bài coi vị trí là phiên bản.
+func siemFiles(t *testing.T) []string {
+	t.Helper()
+	names, err := fs.Glob(migrations.Postgres(), "siem/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range names {
+		if !strings.HasPrefix(name, fmt.Sprintf("siem/%05d_", i+1)) {
+			t.Fatalf("tệp migration thứ %d là %s: số phiên bản bị nhảy", i+1, name)
+		}
+	}
+	return names
+}
 
 // upTo trả bộ migration chỉ gồm bootstrap.sql và n tệp đầu của schema siem, để dựng database ở
 // đúng phiên bản n mà pgmigrate không có lệnh "up tới phiên bản".
 func upTo(t *testing.T, n int) fstest.MapFS {
 	t.Helper()
-	names := []string{"bootstrap.sql"}
-	for _, f := range siemFiles[:n] {
-		names = append(names, "siem/"+f)
-	}
 	out := fstest.MapFS{}
-	for _, name := range names {
+	for _, name := range append([]string{"bootstrap.sql"}, siemFiles(t)[:n]...) {
 		b, err := fs.ReadFile(migrations.Postgres(), name)
 		if err != nil {
 			t.Fatalf("đọc %s: %v", name, err)
@@ -57,7 +67,7 @@ func upTo(t *testing.T, n int) fstest.MapFS {
 	return out
 }
 
-// TestUpTwiceDownUp: chạy lại từng tệp lần hai ngay sau lần đầu (06-1 mục 8), xuống từng bước, lên
+// TestUpTwiceDownUp: chạy lại từng tệp lần hai ngay sau lần đầu, xuống từng bước, lên
 // lại trên database rỗng. Chạy lại một tệp cũ sau khi tệp mới đã đổi lược đồ thì không phải tình
 // huống có thật: goose chạy mỗi tệp và ghi phiên bản trong cùng một giao dịch.
 func TestUpTwiceDownUp(t *testing.T) {
@@ -65,22 +75,22 @@ func TestUpTwiceDownUp(t *testing.T) {
 	testkit.LockPostgresRoles(t)
 	ctx := t.Context()
 	fsys := migrations.Postgres()
-	want := map[string]int64{"siem": int64(len(siemFiles))}
+	files := siemFiles(t)
+	want := map[string]int64{"siem": int64(len(files))}
 
 	conn := connect(t, dsn)
-	for n := 1; n <= len(siemFiles); n++ {
+	for n := 1; n <= len(files); n++ {
 		if _, err := pgmigrate.Up(ctx, dsn, upTo(t, n), passwords(), discard); err != nil {
-			t.Fatalf("Up tới %s: %v", siemFiles[n-1], err)
+			t.Fatalf("Up tới %s: %v", files[n-1], err)
 		}
 		// Xoá dấu phiên bản để goose chạy lại đúng tệp cuối.
 		if _, err := conn.Exec(ctx, "DELETE FROM siem.goose_db_version WHERE version_id = $1", n); err != nil {
 			t.Fatalf("xoá phiên bản %d: %v", n, err)
 		}
 		if _, err := pgmigrate.Up(ctx, dsn, upTo(t, n), passwords(), discard); err != nil {
-			t.Fatalf("chạy lại %s: %v", siemFiles[n-1], err)
+			t.Fatalf("chạy lại %s: %v", files[n-1], err)
 		}
 	}
-	// Bộ thật trùng với các tệp đã kể: thêm tệp mới mà quên siemFiles thì bài này đỏ.
 	got, err := pgmigrate.Up(ctx, dsn, fsys, passwords(), discard)
 	if err != nil {
 		t.Fatalf("Up bộ thật: %v", err)
@@ -143,8 +153,8 @@ func TestMigration00004_RefusesOldAlerts(t *testing.T) {
 		t.Fatalf("dọn bảng cũ: %v", err)
 	}
 	got, err := pgmigrate.Up(ctx, dsn, migrations.Postgres(), passwords(), discard)
-	if err != nil || got["siem"] != 4 {
-		t.Errorf("Up sau khi dọn = %v, %v; muốn phiên bản 4", got, err)
+	if want := int64(len(siemFiles(t))); err != nil || got["siem"] != want {
+		t.Errorf("Up sau khi dọn = %v, %v; muốn phiên bản %d", got, err, want)
 	}
 }
 

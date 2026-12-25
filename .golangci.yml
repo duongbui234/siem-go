@@ -127,6 +127,17 @@ linters:
               desc: "query không làm I/O"
           allow:
             - github.com/duongbui234/siem-go/internal/query
+        # Quy tắc hạn giữ là hàm thuần: normalize tính bằng nó, storage và siemctl kiểm bằng nó.
+        retention:
+          files: ["**/internal/retention/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "retention chỉ là quy tắc: normalize, source, storage import nó, không ngược lại"
+            - pkg: github.com/jackc/pgx
+              desc: "retention không làm I/O"
+          allow:
+            - github.com/duongbui234/siem-go/internal/retention
         # Mỗi container chỉ import gói của chính nó và phần dùng chung; chỉ internal/app ghép
         # các container lại (F-01, ADR-0005). Thêm container mới thì thêm một luật cùng dạng.
         ingest:
@@ -153,6 +164,7 @@ linters:
               desc: "Normalizer không nói chuyện với PostgreSQL, chỉ hỏi bản chụp qua interface của nó (INV-15)"
           allow:
             - github.com/duongbui234/siem-go/internal/normalize
+            - github.com/duongbui234/siem-go/internal/retention
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform

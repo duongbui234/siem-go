@@ -9,11 +9,13 @@ package chquery
 
 import (
 	"context"
+	"errors"
 	"net"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/internal/chconn"
 )
@@ -43,7 +45,44 @@ type Rows interface {
 
 // Client là kết nối ClickHouse dùng chung của một target, an toàn khi dùng đồng thời.
 type Client struct {
-	conn driver.Conn
+	conn   driver.Conn
+	report func(up bool) // nil: không ai nghe; đặt ở Reporting và không đổi nữa
+}
+
+// Reporting trả một Client dùng chung pool với c, mà mỗi câu thật đều báo cho report biết kho có dùng
+// được không: target đưa nó vào siem_dependency_up mà không phải tự hỏi thăm kho. Đóng một trong hai là
+// đóng cả hai. report được gọi từ nhiều goroutine và phải về ngay.
+//
+// Câu chạm trần hay viết sai vẫn là "kho sống": máy chủ đã trả lời. Câu bị chính người gọi huỷ thì không
+// nói lên điều gì về kho, nên không báo.
+func (c *Client) Reporting(report func(up bool)) *Client {
+	return &Client{conn: c.conn, report: report}
+}
+
+// used báo kết quả một câu cho report, nếu có người nghe. err đã qua clientError.
+func (c *Client) used(err error) {
+	if c.report == nil {
+		return
+	}
+	if up, known := storeUp(err); known {
+		c.report(up)
+	}
+}
+
+// storeUp đổi lỗi của một câu thành "kho dùng được không". known = false khi lỗi không nói lên điều đó:
+// người gọi huỷ câu, hay driver từ chối kiểu dữ liệu.
+func storeUp(err error) (up, known bool) {
+	e, ok := errors.AsType[*Error](err)
+	switch {
+	case err == nil:
+		return true, true
+	case !ok || errors.Is(err, context.Canceled):
+		return false, false
+	case e.Code == 0:
+		return false, e.Class() == errclass.Transient // mạng đứt hay hết giờ; lỗi của driver là Bug
+	default:
+		return e.Limit() != LimitNone || e.Class() != errclass.Transient, true
+	}
 }
 
 // Open mở pool kết nối và ping một lần trong hạn (5 s); lỗi thì trả lỗi, không treo.
@@ -75,14 +114,19 @@ func (c *Client) Query(ctx context.Context, sql string, p *Params) (Rows, error)
 		values = p.values
 	}
 	rows, err := c.conn.Query(clickhouse.Context(ctx, clickhouse.WithParameters(values)), sql)
+	err = clientError(err)
+	c.used(err)
 	if err != nil {
-		return nil, clientError(err)
+		return nil, err
 	}
-	return result{rows}, nil
+	return result{rows, c}, nil
 }
 
 // result bọc Rows của driver để mọi lỗi đi ra đều đã phân nhóm.
-type result struct{ rows driver.Rows }
+type result struct {
+	rows   driver.Rows
+	client *Client
+}
 
 // Next đọc dòng kế; false khi hết hay lỗi, hỏi Err để phân biệt.
 func (r result) Next() bool { return r.rows.Next() }
@@ -90,8 +134,15 @@ func (r result) Next() bool { return r.rows.Next() }
 // Scan chép dòng hiện tại vào dest.
 func (r result) Scan(dest ...any) error { return clientError(r.rows.Scan(dest...)) }
 
-// Err trả lỗi đã làm Next dừng.
-func (r result) Err() error { return clientError(r.rows.Err()) }
+// Err trả lỗi đã làm Next dừng. Đường đứt giữa lúc đọc chỉ hiện ra ở đây, nên lỗi cũng được báo cho
+// Reporting; hết dòng mà không lỗi thì thôi, vì Query đã báo rồi.
+func (r result) Err() error {
+	err := clientError(r.rows.Err())
+	if err != nil {
+		r.client.used(err)
+	}
+	return err
+}
 
 // Close trả kết nối. Huỷ ctx của câu trước khi Close thì phần chưa đọc bị bỏ thay vì đọc cho hết.
 func (r result) Close() error { return clientError(r.rows.Close()) }

@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
-	"github.com/duongbui234/siem-go/internal/normalize/retention"
+	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/retention"
 	"github.com/duongbui234/siem-go/internal/source"
 	"github.com/duongbui234/siem-go/internal/storage"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -93,7 +95,7 @@ func (c retentionSet) run(ctx context.Context, env []string, in Stdin, errOut io
 	if err != nil {
 		return err
 	}
-	old := declared[c.class] // 0 khi lớp chưa khai
+	old := declared[c.class].Days // 0 khi lớp chưa khai
 	switch {
 	case old == c.days:
 		_, _ = fmt.Fprintf(errOut, "Lớp %d đang giữ %d ngày rồi, không đổi gì.\n", c.class, old)
@@ -140,8 +142,8 @@ func (c retentionSet) confirmed(ctx context.Context, in Stdin, errOut io.Writer)
 }
 
 // showRetention chạy `siemctl retention show`: số đã khai từ PostgreSQL, đặt cạnh điều kho đang làm thật
-// (hạn của dòng mới nhất, TTL của bảng). Hai cột sau là thứ đáng xem: chúng lệch cột khai thì log đang bị
-// giữ sai hạn. args là phần đứng sau "show". Cần tài khoản quản trị PostgreSQL và tài khoản đọc
+// (hạn của dòng mới nhất, TTL của bảng), rồi những chỗ lệch và lần kiểm hằng ngày gần nhất của jobs. args
+// là phần đứng sau "show". Cần tài khoản quản trị PostgreSQL và tài khoản đọc
 // ClickHouse.
 func showRetention(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 	flags := flag.NewFlagSet("siemctl retention show", flag.ContinueOnError)
@@ -157,12 +159,12 @@ func showRetention(ctx context.Context, args, env []string, out, errOut io.Write
 	if err != nil {
 		return &UsageError{Err: err}
 	}
-	store, closeStore, err := adminStore(ctx, env, errOut)
+	conn, closeConn, err := adminConn(ctx, env, errOut)
 	if err != nil {
 		return err
 	}
-	defer closeStore()
-	declared, err := store.Retention(ctx)
+	defer closeConn()
+	declared, err := source.NewStore(conn, nil).Retention(ctx)
 	if err != nil {
 		return err
 	}
@@ -175,15 +177,20 @@ func showRetention(ctx context.Context, args, env []string, out, errOut io.Write
 	if err != nil {
 		return err
 	}
-	return printRetention(out, declared, kept)
+	job, err := lease.ReadStatus(ctx, conn, retention.CheckJob)
+	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
+		return err
+	}
+	return printRetention(out, declared, kept, job)
 }
 
-// printRetention in một dòng cho mỗi lớp đã khai hoặc có log, cột thẳng hàng. Lỗi trả về là lỗi ghi ra
-// out.
-func printRetention(out io.Writer, declared map[int]int, kept storage.Kept) error {
+// printRetention in một dòng cho mỗi lớp đã khai hoặc có log, mỗi chỗ lệch một dòng, rồi trạng thái của
+// việc retention-check. Chỗ lệch tính ngay từ hai cột vừa đọc chứ không lấy của lần kiểm trước, để người
+// vừa sửa xong thấy được là đã hết. Lỗi trả về là lỗi ghi ra out.
+func printRetention(out io.Writer, declared map[int]retention.Declared, kept retention.Kept, job lease.Status) error {
 	ttl := "có"
 	switch kept.TTL {
-	case storage.ExpiresTTL:
+	case retention.ExpiresTTL:
 	case "":
 		ttl = "KHÔNG CÓ"
 	default:
@@ -198,16 +205,39 @@ func printRetention(out io.Writer, declared map[int]int, kept storage.Kept) erro
 	slices.Sort(classes)
 
 	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	_, _ = fmt.Fprintln(w, strings.Join([]string{"LỚP", "KHAI", "LOG MỚI NHẤT GIỮ", "TTL CỦA BẢNG"}, "\t"))
+	_, _ = fmt.Fprintln(w, "LỚP\tKHAI\tLOG MỚI NHẤT GIỮ\tTTL CỦA BẢNG")
 	for _, class := range classes {
 		want, newest := "chưa khai", "chưa có log"
-		if days, ok := declared[class]; ok {
-			want = fmt.Sprintf("%d ngày", days)
+		if d, ok := declared[class]; ok {
+			want = fmt.Sprintf("%d ngày", d.Days)
 		}
 		if row, ok := kept.Newest[class]; ok {
-			newest = fmt.Sprintf("%d ngày", retention.Days(row.ReceivedAt, row.ExpiresAt))
+			newest = fmt.Sprintf("%d ngày", row.Days())
 		}
 		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", class, want, newest, ttl)
 	}
+	_, _ = fmt.Fprintln(w)
+	for _, d := range retention.Check(declared, kept) {
+		_, _ = fmt.Fprintf(w, "LỆCH: %s\n", d.Text)
+	}
+	_, _ = fmt.Fprintf(w, "Kiểm hằng ngày: %s\n", describeJob(job))
 	return w.Flush()
+}
+
+// describeJob nói một câu về lần chạy gần nhất của một việc nền. Status zero là việc chưa bản jobs nào
+// đăng ký.
+func describeJob(s lease.Status) string {
+	var b strings.Builder
+	switch {
+	case s.LastOK.IsZero():
+		b.WriteString("chưa chạy lần nào")
+	case len(s.Problems) == 0:
+		fmt.Fprintf(&b, "lần cuối %s, không thấy sự cố", s.LastOK.UTC().Format(time.RFC3339))
+	default:
+		fmt.Fprintf(&b, "lần cuối %s, thấy %d sự cố", s.LastOK.UTC().Format(time.RFC3339), len(s.Problems))
+	}
+	if s.LastError != "" {
+		fmt.Fprintf(&b, "; lần chạy sau đó lỗi: %s", s.LastError)
+	}
+	return b.String()
 }

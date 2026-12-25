@@ -33,10 +33,10 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/sshd"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/syslog"
-	"github.com/duongbui234/siem-go/internal/normalize/retention"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/retention"
 )
 
 // Giai đoạn ghi vào DeadLetter.stage (quy-tac-code mục 3).

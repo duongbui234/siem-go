@@ -61,7 +61,8 @@ const (
 	KeyFrom        = "from"           // đầu một khoảng hở của luật
 	KeyTo          = "to"             // cuối (không tính) một khoảng hở của luật
 	KeyPanicType   = "panic_type"     // kiểu của giá trị panic; không bao giờ giá trị
-	KeyCrashes     = "crashes"        // số lần dừng giữa chừng liên tiếp của một luật
+	KeyCrashes     = "crashes"        // số lần dừng giữa chừng liên tiếp của một luật hay một việc nền
+	KeyJob         = "job"            // tên việc nền trong siem.job_state
 )
 
 const redacted = "[redacted]"

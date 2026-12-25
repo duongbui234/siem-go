@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/duongbui234/siem-go/internal/normalize/retention"
+	"github.com/duongbui234/siem-go/internal/retention"
 )
 
 // Tra nguồn khi chuẩn hoá (LLD 03 mục 3.5). Normalizer không biết bảng nguồn nằm ở đâu: app đưa vào

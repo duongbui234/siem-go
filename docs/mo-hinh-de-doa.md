@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 25/12/2026 (giai đoạn 2, ticket 04):** T-17 gồm cả việc nền: `job_state.last_error` chỉ là loại lỗi, panic chỉ log kiểu.
+
 **Thay đổi 25/12/2026 (LLD 05):** T-34 sửa theo [ADR-0044](adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md): lời hứa là bản gốc vẫn tải về được, không phải lệnh xoá bị từ chối. T-29, T-39 sửa theo [ADR-0042](adr/0042-kafka-khong-xoa-theo-gio.md): Kafka có thể giữ dòng gốc vài tuần. Thêm T-45, T-46. Các biện pháp này chưa có mã.
 
 **Thay đổi 25/12/2026 (ticket 31):** T-17 có bài quét đầu ra cho cả chương trình (F-11).
