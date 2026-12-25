@@ -32,7 +32,7 @@ Chín bài ở [mục 7 của kế hoạch](../../docs/ke-hoach/giai-doan-2.md#7
 |---|---|---|---|
 | 1 | Xoá tay một khối | Lab, `TestReconcile_DropPart_INV12`, trước và sau mốc đã kiểm; `TestReconcile_RefillTriggersRule_INV07` | Đạt: kho đủ lại trong lượt đối soát kế; luật thấy dòng bù, không có cảnh báo thứ hai. Chưa làm trên bản cài hằng ngày: xoá dữ liệu thật thì phải hỏi ddevtk trước |
 | 2 | ClickHouse chết tới khi hàng đợi 90% | Lab, `TestQueue_StopsBothWriters_INV01` | Đạt: `events.norm` dừng ở 91% của trần, cửa nhận trả 503, `/readyz` vẫn 200 và nói vì sao, không đoạn chưa đọc nào bị xoá |
-| 3 | Khôi phục tự động bốn tuần liền | Bản cài hằng ngày | Chưa bắt đầu: chờ ticket 22. Diễn tập trên một bản cài riêng với SeaweedFS (`make single-check`) đạt sau 13 giây |
+| 3 | Khôi phục tự động bốn tuần liền | Bản cài hằng ngày | Đã bật ngày 26/12/2026, lượt tự động đầu tiên 27/12. Lượt gõ tay từ Backblaze đạt sau 1 phút 21 giây: 435.940 sự kiện, mất tối đa 25 giây cuối của PostgreSQL và 4 phút cuối của sự kiện. Diễn tập trên một bản cài riêng với SeaweedFS (`make single-check`) đạt sau 13 giây |
 | 6 | Cắt điện | Máy ảo QEMU | Đạt 20/20 vòng với hạt giống 7 trên `5f3b701`: 111.049 dòng đã nhận 200, mất 0, đọc bù 0. Chạy lại trên mã cuối `8039d27`, hạt giống 11: 20/20 vòng, 109.264 dòng, mất 0, đọc bù 0; phép đối chứng mất 370 trên 3.371 dòng |
 | 8 | Phá bản lưu bằng khoá của `jobs` | Lab, `TestArchive_OriginalSurvives_T34` | Đạt trên SeaweedFS. Trên Backblaze: bản gốc còn sau mọi lệnh (`TestS3_OriginalSurvives_T34`); **chưa** thử phần mở sự cố, làm ở ticket 22 |
 | 9 | Dựng lại chỉ với phiếu | Máy ảo trống | Chưa hẹn ngày. Phần máy làm được đã có bài: `TestBackup_KitIsEnough` |

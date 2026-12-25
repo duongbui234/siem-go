@@ -12,7 +12,7 @@
 
 **Kiểm nhanh:** `systemctl list-timers 'siem-go-*'` và `siemctl restore verify --last`
 
-- [ ] **Cần ddevtk:** cài hai timer bằng `sudo`; in phiếu, cất ra ngoài máy, chạy `kit check`
+- [x] **Cần ddevtk:** cài hai timer bằng `sudo`; in phiếu, cất ra ngoài máy, chạy `kit check`
 - [ ] **Cần ddevtk:** đặt quy tắc tự xoá cho bucket sự kiện trên trang web Backblaze: ẩn sau 365 ngày, xoá 1 ngày sau khi ẩn
 - [ ] Hai timer `Persistent=true`: tắt máy qua giờ hẹn thì bật lên chạy bù
 - [ ] `siemctl archive verify -all` xanh cho mọi tệp của một ngày chạy thật
@@ -20,6 +20,14 @@
 - [ ] Bài thoát 8 trên Backblaze: phá một tệp bằng khoá của `jobs`, có sự cố, bản gốc tải về được
 
 ## Comments
+
+**26/12/2026, Claude:** đã bật trên bản cài hằng ngày, bản `v0.1.0-43-g69ab547`, khoá đọc loại hậu lượng tử.
+
+- Phần tồn đọng 435.940 sự kiện, 12 tệp, 36 MB ra hết trong khoảng một phút; `archive verify -all` 12/12 tệp khớp sau 12 giây.
+- `backup run` 12 giây, 3,9 MB trên kho.
+- `restore verify` gõ tay: đạt sau 1 phút 21 giây, đủ 435.940 sự kiện, mất tối đa 25 giây cuối của PostgreSQL và 4 phút cuối của sự kiện.
+- ddevtk đã cất phiếu, `kit check` đạt, hai timer đang chạy. Lượt sao lưu tự động đầu tiên 26/12 02:30, khôi phục thử tự động đầu tiên 27/12 03:00.
+- Còn lại: các ô chưa tick. Bốn tuần của bài thoát 3 tính từ lượt do timer chạy, không tính lượt gõ tay.
 
 **26/12/2026, Claude:** ticket 15 xong, hai bucket và ba khoá đã có. Chưa bật gì trên bản cài hằng ngày. Quy tắc tự xoá bị sót lúc tạo bucket; chưa gấp, tệp đầu tiên hết hạn vào tháng 12/2027.
 

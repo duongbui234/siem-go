@@ -590,7 +590,7 @@ Vì `age` mã hoá ra byte khác nhau mỗi lần, làm lại không bao giờ c
 - **Dải vướng mãi** (kho xoá theo hạn trước khi kịp xuất) thì câu báo sự cố nêu sẵn lệnh `siemctl reconcile run -partition … -from … -to …`, phủ hết phần chưa xuất của partition: Kafka còn giữ thì đối soát ghi lý do, và lượt sau xuất được. Kafka cũng không còn thì phải thêm `-mark-lost`. Bật bản lưu trên một bản cài đã chạy lâu hơn hạn giữ log là gặp ngay ca này, mỗi partition một lệnh.
 - **Chưa từng xuất hết lần nào** thì báo cáo giữ giờ bắt đầu vướng, và độ trễ tính từ giờ đó. Nếu không, bản lưu vướng từ ngày đầu không có con số nào để gọi là trễ, và không ai được báo.
 - **Dải vướng của topic đã bị xoá** hiện ở `archive status` nhưng không làm trễ topic đang dùng: không còn gì để đối soát nó.
-- **Khoá:** `recipient` nhận cả X25519 (`age1…`) lẫn khoá hậu lượng tử (`age1pq1…`). Bản cài thật dùng loại nào thì ddevtk chưa chốt; phải chốt trước khi sinh khoá ở ticket 22.
+- **Khoá:** `recipient` nhận cả X25519 (`age1…`) lẫn khoá hậu lượng tử (`age1pq1…`). Bản cài thật dùng khoá hậu lượng tử (ddevtk, 26/12/2026): log chép trộm hôm nay thì sau này cũng khó mở. Khoá đọc trên phiếu dài 77 ký tự, X25519 là 74, nên gõ tay như nhau; phần dài là khoá công khai trong `siem.yaml`, 1.959 ký tự.
 
 ### 3.12 Soát bản lưu và T-34
 
@@ -947,7 +947,7 @@ Bài cần Docker riêng (19 tới 21) mang tag `recovery` và chạy bằng `ma
 
 ## 11. Nợ và việc còn mở
 
-- **Backblaze: đã thử ngày 26/12/2026, đạt** (ticket 15, [báo cáo](../nghien-cuu/2026-12-26-thu-backblaze.md)). Chưa thử: quy tắc 30 ngày có xoá thật không, tệp hết hạn 365 ngày, tệp cỡ thật. Phần cuối làm ở ticket 22.
+- **Backblaze: đã thử ngày 26/12/2026, đạt** (ticket 15, [báo cáo](../nghien-cuu/2026-12-26-thu-backblaze.md)). Bản cài hằng ngày gửi ra đó từ cùng ngày; một lượt khôi phục thử 435.940 sự kiện, 36 MB, mất 1 phút 21 giây. Chưa thử: quy tắc 30 ngày có xoá thật không, tệp hết hạn 365 ngày, tệp đủ 500.000 offset.
 - **TD-36, sinh ở ticket 16:** kho tự xoá phần chưa xuất khi hết hạn. Trả ở 4.5.
 - **TD-37, sinh ở ticket 09:** mức đầy chỉ cộng byte của chính tiến trình này. Trả ở 3C, khi có nhiều bản cùng ghi. Đã vào [sổ nợ](../no-ky-thuat.md).
 - `siem_queue_*` chưa ai canh, sự cố chưa gửi cho ai: nửa sau.
