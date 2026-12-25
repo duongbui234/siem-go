@@ -20,6 +20,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
+	"github.com/duongbui234/siem-go/internal/notify"
+	"github.com/duongbui234/siem-go/internal/platform/egress"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -27,6 +29,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/offsets"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/reconcile"
 	"github.com/duongbui234/siem-go/internal/recovery"
 	"github.com/duongbui234/siem-go/internal/retention"
@@ -45,6 +48,7 @@ type jobsService struct {
 	rules  *detect.Service
 	runner *lease.Runner
 	queues []*kafkax.Fill               // phép đo chỉ xem của hai hàng đợi; Run chạy chúng
+	sender *notify.Service              // gửi sự cố và cảnh báo ra ngoài
 	probe  atomic.Pointer[health.Probe] // đặt ở đầu Run; clickhouse đọc từ goroutine bất kỳ
 	closer closer                       // mọi kết nối của phần việc nền
 }
@@ -154,6 +158,9 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	background = append(background, issues.Job())
+	if s.sender, err = newSender(d, pool); err != nil {
+		return fail(err)
+	}
 	s.runner, err = lease.NewRunner(lease.RunnerConfig{
 		DB: pool, Owner: lease.Owner(d.Config.Instance), Reclaim: d.Config.Instance != "", Log: d.Logger,
 		Jobs:   background,
@@ -244,6 +251,23 @@ func (s *jobsService) newProbe(d Deps, events *storage.Events, pool *pgxpool.Poo
 		return lease.Job{}, err
 	}
 	return p.Job(), nil
+}
+
+// newSender dựng phần gửi tin ra ngoài. Nó là một vòng riêng chứ không phải việc nền: tin phải đi trong vài giây, và một kênh treo không được giữ kênh khác. Chưa có khoá bản cài thì vẫn chạy: kênh nào có tin sẽ hỏng với lý do nói rõ.
+func newSender(d Deps, pool *pgxpool.Pool) (*notify.Service, error) {
+	var key *secretbox.Key
+	if d.Config.Install.Key != "" {
+		k, err := secretbox.ParseKey(d.Config.Install.Key)
+		if err != nil {
+			return nil, &UsageError{Err: fmt.Errorf("install.key (SIEM_INSTALL_KEY): %w", err)}
+		}
+		key = &k
+	}
+	allow, err := egress.ParseAllow(d.Config.Egress.Allow)
+	if err != nil {
+		return nil, &UsageError{Err: fmt.Errorf("egress.allow: %w", err)}
+	}
+	return notify.New(notify.Config{DB: pool, Key: key, Dial: egress.New(egress.Config{Allow: allow}), Log: d.Logger}, d.Metrics)
 }
 
 // jobNames trả tên các việc nền, cho việc canh sự cố biết bản cài này đang chạy những gì.
@@ -385,7 +409,7 @@ func (k reportingKafka) asked(ctx context.Context, err error) {
 	}
 }
 
-// Run chạy hai phần, cùng phép đo hàng đợi, tới khi ctx huỷ; một phần hỏng thì phần kia cũng dừng. Bộ chạy luật báo sẵn sàng cho
+// Run chạy hai phần, cùng phần gửi tin và phép đo hàng đợi, tới khi ctx huỷ; một phần hỏng thì phần kia cũng dừng. Bộ chạy luật báo sẵn sàng cho
 // cả target.
 func (s *jobsService) Run(ctx context.Context, p *health.Probe) error {
 	s.probe.Store(p)
@@ -397,6 +421,7 @@ func (s *jobsService) Run(ctx context.Context, p *health.Probe) error {
 		}
 		return nil
 	})
+	g.Go(func() error { return s.sender.Run(ctx) })
 	for _, q := range s.queues {
 		g.Go(func() error { return q.Run(ctx) })
 	}

@@ -19,8 +19,11 @@ import (
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
+	"github.com/duongbui234/siem-go/internal/notify"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/reconcile"
 	"github.com/duongbui234/siem-go/internal/retention"
@@ -41,6 +44,9 @@ type jobsProcess struct {
 	names kafkax.Names
 }
 
+// installKey là khoá bản cài của mọi bài ở tệp này: giá trị công khai của lab.
+var installKey = strings.Repeat("1ab0", 16)
+
 // startJobs dựng hai kho và ba topic riêng, ingest.raw, events.norm và topic lỗi của nó, rồi chạy -target=jobs trên chúng. before (nếu có) sửa PostgreSQL trước khi
 // tiến trình khởi động. Tắt êm ở Cleanup, và đòi Run không lỗi.
 func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
@@ -50,14 +56,21 @@ func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
 	prefix := testkit.Name(t, "jobs") + "-"
 	names := kafkax.NewNames(prefix)
 	p.names = names
+	key, err := secretbox.ParseKey(logging.Secret(installKey))
+	if err != nil {
+		t.Fatal(err)
+	}
 	createTopics(t, identity.Profile, names, nil, names.EventsNorm, names.EventsNormDLQ, names.IngestRaw)
-	var err error
 	if p.conn, err = pgx.Connect(t.Context(), p.admin.Reveal()); err != nil {
 		t.Fatalf("nối PostgreSQL: %v", err)
 	}
 	t.Cleanup(func() { _ = p.conn.Close(context.Background()) })
+	if err := install.BindKey(t.Context(), p.conn, identity.ID, key); err != nil {
+		t.Fatal(err)
+	}
 	p.exec(t, before)
 	env := []string{
+		"SIEM_INSTALL_KEY=" + installKey,
 		"SIEM_INSTALL_ID=" + identity.ID.String(),
 		"SIEM_INSTALL_PROFILE=" + string(identity.Profile),
 		"SIEM_INSTALL_DESIGN_EPS=5",
@@ -135,7 +148,8 @@ func (p jobsProcess) ctl(t *testing.T, args ...string) string {
 		"SIEM_CLICKHOUSE_ADDR=" + testkit.ClickHouseAddr()[0],
 		"SIEM_CLICKHOUSE_DATABASE=" + p.store,
 		"SIEM_PASSWORD_SIEM_READER=" + chtest.Password.Reveal(),
-	}, siemctl.Stdin{}, &out, &errOut); err != nil {
+		"SIEM_INSTALL_KEY=" + installKey,
+	}, siemctl.Stdin{Reader: strings.NewReader("mat-khau-thu\n")}, &out, &errOut); err != nil {
 		t.Fatalf("siemctl %v: %v\n%s", args, err, errOut.String())
 	}
 	return out.String()
@@ -281,6 +295,36 @@ func TestJobs_EarlyWarningsRun(t *testing.T) {
 		s, err := lease.ReadStatus(t.Context(), p.conn, monitor.QueueJobName)
 		return err == nil && strings.Count(string(s.Report), `"measured": true`) == 2
 	})
+}
+
+// TestJobs_SendsThroughEgress_T37: tin thử đi từ siemctl qua hộp thư chờ tới jobs, jobs mở được bí mật của kênh bằng khoá bản cài, rồi bị cửa ra Internet chặn vì đích là loopback. Kênh trỏ vào máy trong nhà mà không khai egress.allow thì phải ra đúng chữ "blocked", và không gói tin nào tới đó.
+func TestJobs_SendsThroughEgress_T37(t *testing.T) {
+	t.Parallel()
+	inside, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // cổng của bài
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = inside.Close() })
+	reached := make(chan struct{}, 1)
+	go func() {
+		if conn, err := inside.Accept(); err == nil {
+			_ = conn.Close()
+			reached <- struct{}{}
+		}
+	}()
+	p := startJobs(t, "")
+	p.ctl(t, "notify", "add", "mail", "-kind", "email", "-target", "ban@vi-du.test", "-server", inside.Addr().String())
+	if _, err := notify.Test(t.Context(), p.conn, "mail", 30*time.Second); err == nil || !strings.Contains(err.Error(), "blocked") {
+		t.Errorf("tin thử tới một địa chỉ nội bộ: %v, muốn blocked", err)
+	}
+	select {
+	case <-reached:
+		t.Error("jobs đã nối tới địa chỉ nội bộ")
+	default:
+	}
+	if out := p.ctl(t, "notify", "list"); !strings.Contains(out, "hỏng 1 lần liền: blocked") || strings.Contains(out, "mat-khau-thu") {
+		t.Errorf("notify list:\n%s", out)
+	}
 }
 
 // TestJobs_ClickHouseDependency_TD32: jobs báo ClickHouse sống hay chết theo kết quả thật của lần đọc kho

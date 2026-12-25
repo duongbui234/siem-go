@@ -264,6 +264,16 @@ linters:
             - github.com/duongbui234/siem-go/internal/ids # tự tính event_id của sự kiện thử
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/platform
+        # notify chỉ biết hộp thư chờ và cách gửi; ai có chuyện để nói thì tự ghi vào outbox, không import nó.
+        notify:
+          files: ["**/internal/notify/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "notify chỉ biết platform; bên có tin ghi thẳng vào siem.outbox"
+          allow:
+            - github.com/duongbui234/siem-go/internal/notify
+            - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
           files: ["**/internal/detect/**", "!$test"]

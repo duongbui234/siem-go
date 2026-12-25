@@ -158,7 +158,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka                                                                   | có          |
 | `archive`   | Xuất Parquet đã mã hoá, bản kê                                                                                 | có          |
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
-| `notify`    | Gửi outbox: email, webhook, chuông canh                                                                          | mới (02)    |
+| `notify`    | Kênh gửi và hộp thư chờ (outbox): email; Telegram, Slack, webhook, chuông canh còn chờ                            | có          |
 | `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập; vòng việc nền và bảng `job_state` | có    |
 | `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im              | có          |
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |

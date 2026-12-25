@@ -1,0 +1,297 @@
+package siemctl
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/notify"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
+)
+
+// `siemctl notify`: khai kênh gửi và xem hộp thư chờ (LLD 06 mục 3.7).
+
+// testWithin là hạn chờ tin thử: một nhịp tìm tin của jobs, một lần gửi, và dư ra cho máy chủ thư chậm.
+const testWithin = 40 * time.Second
+
+// notifyCommand là một lệnh notify đã phân tích xong, chưa chạm kho.
+type notifyCommand struct {
+	verb, name string
+	kind       string
+	email      notify.EmailTarget // phần đã gõ; ô rỗng là không gõ
+	change     notify.Change      // Target do run điền, vì với update nó phải ghép với đích đang có
+	askSecret  bool               // update: gõ -secret
+}
+
+// parseNotify đọc phần đứng sau `siemctl notify`. Mọi lỗi là dùng sai, trả trước khi mở kết nối nào.
+func parseNotify(args []string) (notifyCommand, error) {
+	if len(args) == 0 {
+		return notifyCommand{}, errors.New(usage)
+	}
+	cmd, rest := notifyCommand{verb: args[0]}, args[1:]
+	switch cmd.verb {
+	case "list":
+	case "add", "update", "test", "retry", "drop":
+		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+			return cmd, fmt.Errorf("notify %s needs a channel name before its flags; %s", cmd.verb, usage)
+		}
+		cmd.name, rest = rest[0], rest[1:]
+	default:
+		return cmd, errors.New(usage)
+	}
+	if cmd.verb != "add" && cmd.verb != "update" {
+		if len(rest) > 0 {
+			return cmd, fmt.Errorf("unexpected argument %q; %s", rest[0], usage)
+		}
+		return cmd, nil
+	}
+
+	flags := newFlags("siemctl notify " + cmd.verb)
+	if cmd.verb == "add" {
+		flags.StringVar(&cmd.kind, "kind", "", "email")
+	} else {
+		flags.BoolVar(&cmd.askSecret, "secret", false, "enter the secret again")
+	}
+	flags.StringVar(&cmd.email.To, "target", "", "mail address that receives the messages")
+	flags.StringVar(&cmd.email.Server, "server", "", "mail server as host:port, for example smtp.gmail.com:587")
+	flags.StringVar(&cmd.email.User, "user", "", "login name on the mail server (default: the target)")
+	flags.StringVar(&cmd.email.From, "from", "", "sender address (default: the login name)")
+	severity := flags.Int("min-severity", 1, "lowest alert severity to send, 1 to 5")
+	urgent := flags.Bool("urgent-only", false, "only send urgent issues of siem-go itself")
+	enabled := flags.Bool("enabled", true, "whether the channel is used")
+	if err := parseFlags(flags, rest, 0); err != nil {
+		return cmd, err
+	}
+	flags.Visit(func(f *flag.Flag) { // chỉ cờ người dùng đã gõ
+		switch f.Name {
+		case "min-severity":
+			cmd.change.MinSeverity = severity
+		case "urgent-only":
+			cmd.change.UrgentOnly = urgent
+		case "enabled":
+			cmd.change.Enabled = enabled
+		}
+	})
+	if cmd.verb == "update" {
+		if cmd.email == (notify.EmailTarget{}) && cmd.change == (notify.Change{}) && !cmd.askSecret {
+			return cmd, fmt.Errorf("notify update has nothing to change; %s", usage)
+		}
+		return cmd, nil
+	}
+	if cmd.kind != string(notify.Email) || cmd.email.To == "" || cmd.email.Server == "" {
+		return cmd, fmt.Errorf("notify add needs -kind email, -target and -server; %s", usage)
+	}
+	if cmd.email.User == "" {
+		cmd.email.User = cmd.email.To
+	}
+	return cmd, nil
+}
+
+// runNotify chạy `siemctl notify ...`; args là phần đứng sau "notify". Bảng của list ra out; câu hỏi và lời báo ra errOut. Cần tài khoản quản trị PostgreSQL; add và update còn cần SIEM_INSTALL_KEY.
+func runNotify(ctx context.Context, args, env []string, in Stdin, out, errOut io.Writer) error {
+	cmd, err := parseNotify(args)
+	if err != nil {
+		return &UsageError{Err: err}
+	}
+	conn, closeConn, err := adminConn(ctx, env, errOut)
+	if err != nil {
+		return err
+	}
+	defer closeConn()
+	switch cmd.verb {
+	case "add", "update":
+		key, err := installKey(ctx, conn, env)
+		if err != nil {
+			return err
+		}
+		if cmd.verb == "add" {
+			return cmd.add(ctx, conn, key, in, errOut)
+		}
+		return cmd.update(ctx, conn, key, in, errOut)
+	case "test":
+		start := time.Now()
+		id, err := notify.Test(ctx, conn, cmd.name, testWithin)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(errOut, "sent through %s in %s; the message carries the id %s\n", cmd.name, time.Since(start).Truncate(100*time.Millisecond), id)
+	case "retry":
+		n, err := notify.Retry(ctx, conn, cmd.name)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(errOut, "%d waiting messages of %s will be tried again within seconds\n", n, cmd.name)
+	case "drop":
+		n, err := notify.Drop(ctx, conn, cmd.name)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(errOut, "%d waiting messages of %s dropped; they stay in siem.outbox\n", n, cmd.name)
+	default: // "list": parseNotify không nhận từ nào khác
+		return listChannels(ctx, conn, out)
+	}
+	return nil
+}
+
+// installKey đọc SIEM_INSTALL_KEY và đòi nó đúng là khoá của bản cài này. Khoá nhầm mà vẫn dùng thì bí mật vừa nhập không bao giờ mở ra được, và chỉ jobs biết điều đó, lúc có tin đầu tiên phải gửi.
+func installKey(ctx context.Context, conn *pgx.Conn, env []string) (secretbox.Key, error) {
+	raw := logging.Secret(envVars(env)["SIEM_INSTALL_KEY"])
+	if raw == "" {
+		return secretbox.Key{}, &UsageError{Err: errors.New("missing environment variables: SIEM_INSTALL_KEY")}
+	}
+	key, err := secretbox.ParseKey(raw)
+	if err != nil {
+		return key, &UsageError{Err: fmt.Errorf("SIEM_INSTALL_KEY: %w", err)}
+	}
+	identity, found, err := install.Load(ctx, conn)
+	if err != nil {
+		return key, err
+	}
+	if !found {
+		return key, errors.New("this database has no install id: run siemctl migrate up")
+	}
+	check, err := install.KeyCheck(ctx, conn)
+	if err != nil {
+		return key, err
+	}
+	return key, install.VerifyKey(check, identity.ID, key)
+}
+
+// add khai kênh rồi nói việc nên làm tiếp.
+func (cmd notifyCommand) add(ctx context.Context, conn *pgx.Conn, key secretbox.Key, in Stdin, errOut io.Writer) error {
+	c := notify.Channel{Name: cmd.name, Kind: notify.Email, Target: cmd.email.String(), MinSeverity: 1}
+	if cmd.change.MinSeverity != nil {
+		c.MinSeverity = *cmd.change.MinSeverity
+	}
+	if cmd.change.UrgentOnly != nil {
+		c.UrgentOnly = *cmd.change.UrgentOnly
+	}
+	if _, err := notify.ParseEmailTarget(c.Target); err != nil { // trước khi hỏi mật khẩu
+		return &UsageError{Err: err}
+	}
+	secret, err := askSecret(ctx, in, errOut, "Password of "+cmd.email.User+" on "+cmd.email.Server)
+	if err != nil {
+		return err
+	}
+	if err := notify.Add(ctx, conn, key, c, secret); err != nil {
+		return channelUsage(err)
+	}
+	_, _ = fmt.Fprintf(errOut, "channel %s added; try it with `siemctl notify test %s`\n", cmd.name, cmd.name)
+	return nil
+}
+
+// update ghép phần đã gõ vào đích đang có rồi ghi. Đích đổi thì hỏi lại mật khẩu.
+func (cmd notifyCommand) update(ctx context.Context, conn *pgx.Conn, key secretbox.Key, in Stdin, errOut io.Writer) error {
+	old, err := notify.Find(ctx, conn, cmd.name)
+	if err != nil {
+		return err
+	}
+	target, err := notify.ParseEmailTarget(old.Target)
+	if err != nil {
+		return err
+	}
+	for _, f := range []struct{ old, typed *string }{
+		{&target.To, &cmd.email.To}, {&target.Server, &cmd.email.Server}, {&target.User, &cmd.email.User}, {&target.From, &cmd.email.From},
+	} {
+		if *f.typed != "" {
+			*f.old = *f.typed
+		}
+	}
+	line := target.String()
+	if _, err := notify.ParseEmailTarget(line); err != nil {
+		return &UsageError{Err: err}
+	}
+	change := cmd.change
+	change.Target = &line
+	if cmd.askSecret || line != old.Target {
+		secret, err := askSecret(ctx, in, errOut, "Password of "+target.User+" on "+target.Server)
+		if err != nil {
+			return err
+		}
+		change.Secret = &secret
+	}
+	if err := notify.Update(ctx, conn, key, cmd.name, change); err != nil {
+		return channelUsage(err)
+	}
+	_, _ = fmt.Fprintf(errOut, "channel %s updated; its waiting messages will be tried again within seconds\n", cmd.name)
+	return nil
+}
+
+// askSecret hỏi một bí mật: ở terminal thì không hiện chữ gõ ra, còn script thì đưa nó vào stdin. Không bao giờ nhận trên dòng lệnh, nơi `ps` và lịch sử của shell đều thấy.
+func askSecret(ctx context.Context, in Stdin, errOut io.Writer, what string) (secret logging.Secret, err error) {
+	switch {
+	case in.Secret != nil:
+		_, _ = fmt.Fprintf(errOut, "%s (not shown): ", what)
+		secret, err = in.Secret(ctx)
+		_, _ = fmt.Fprintln(errOut)
+	case in.Reader != nil:
+		var text string
+		text, err = in.line(ctx)
+		secret = logging.Secret(text)
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if secret == "" {
+		return "", &UsageError{Err: errors.New("no secret given: type it at the prompt, or feed it to stdin")}
+	}
+	return secret, nil
+}
+
+// channelUsage đổi lỗi "giá trị bị từ chối" thành UsageError (mã thoát 2).
+func channelUsage(err error) error {
+	if errors.Is(err, notify.ErrBadChannel) || errors.Is(err, notify.ErrSecretNeeded) {
+		return &UsageError{Err: err}
+	}
+	return err
+}
+
+// listChannels in mỗi kênh một dòng: gửi tới đâu, nhận những gì, còn nợ bao nhiêu tin, và lần hỏng gần nhất. Không bao giờ in bí mật.
+func listChannels(ctx context.Context, conn *pgx.Conn, out io.Writer) error {
+	channels, err := notify.Channels(ctx, conn)
+	if err != nil {
+		return err
+	}
+	owed, err := notify.Backlogs(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if len(channels) == 0 {
+		_, err := fmt.Fprintln(out, "Chưa có kênh nào: siem-go hỏng hay có cảnh báo thì không ai được báo. Thêm bằng siemctl notify add")
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
+	_, _ = fmt.Fprintln(w, "KÊNH\tLOẠI\tGỬI TỚI\tNHẬN\tCÒN NỢ\tLẦN CUỐI ĐƯỢC\tTÌNH TRẠNG")
+	for _, c := range channels {
+		gets := fmt.Sprintf("cảnh báo từ mức %d, mọi sự cố", c.MinSeverity)
+		if c.UrgentOnly {
+			gets = fmt.Sprintf("cảnh báo từ mức %d, sự cố gấp", c.MinSeverity)
+		}
+		debt, last, state := "0", "chưa lần nào", "tốt"
+		if b := owed[c.ID]; b.Waiting > 0 {
+			debt = fmt.Sprintf("%d, từ %s trước", b.Waiting, ago(time.Since(b.Oldest)))
+		}
+		if c.LastOK != nil {
+			last = ago(time.Since(*c.LastOK)) + " trước"
+		}
+		switch {
+		case !c.Enabled:
+			state = "đã tắt"
+		case c.Failures > 0 && c.LastError != nil:
+			state = fmt.Sprintf("hỏng %d lần liền: %s", c.Failures, *c.LastError)
+		case c.LastOK == nil:
+			state = "chưa thử"
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c.Name, c.Kind, cell(c.Target), gets, debt, last, state)
+	}
+	return w.Flush()
+}

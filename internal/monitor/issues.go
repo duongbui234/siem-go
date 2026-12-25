@@ -55,11 +55,24 @@ const (
     ON CONFLICT (issue_key) WHERE closed_at IS NULL DO UPDATE
     SET seen_at = now(), summary = excluded.summary, urgent = i.urgent OR excluded.urgent, urgent_at = coalesce(i.urgent_at, excluded.urgent_at)
     WHERE i.origin = excluded.origin
-    RETURNING i.issue_key, i.urgent, CASE WHEN old.id IS NULL THEN 'opened' WHEN i.urgent AND NOT old.urgent THEN 'urgent' END AS change
+    RETURNING i.id, i.issue_key, i.urgent, i.summary, i.opened_at, CASE WHEN old.id IS NULL THEN 'opened' WHEN i.urgent AND NOT old.urgent THEN 'urgent' END AS change
+), told AS (
+    INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
+    SELECT c.id, 'issue', r.id || ':' || why, jsonb_build_object('key', r.issue_key, 'urgent', r.urgent, 'text', r.summary, 'opened_at', r.opened_at, 'why', why)
+    FROM raised AS r CROSS JOIN LATERAL (SELECT CASE r.change WHEN 'opened' THEN 'open' ELSE r.change END AS why) AS w CROSS JOIN siem.notify_channels AS c
+    WHERE r.change IS NOT NULL AND c.enabled AND (r.urgent OR NOT c.urgent_only)
+    ON CONFLICT DO NOTHING
 )
 SELECT issue_key, urgent, change FROM closed
 UNION ALL SELECT issue_key, urgent, change FROM raised WHERE change IS NOT NULL
 ORDER BY issue_key`
+
+	// remind nhắc đúng một lần về mỗi sự cố còn mở sau 24 giờ. Khoá duy nhất của outbox giữ cho nó là một lần, nên câu này chạy lại mỗi lượt được.
+	remind = `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
+SELECT c.id, 'issue', i.id || ':remind', jsonb_build_object('key', i.issue_key, 'urgent', i.urgent, 'text', i.summary, 'opened_at', i.opened_at, 'why', 'remind')
+FROM siem.health_issues AS i CROSS JOIN siem.notify_channels AS c
+WHERE i.closed_at IS NULL AND i.opened_at < now() - interval '24 hours' AND c.enabled AND (i.urgent OR NOT c.urgent_only)
+ON CONFLICT DO NOTHING`
 
 	// orphans là những việc còn sự cố mở mà bản cài không còn chạy.
 	orphans = `SELECT DISTINCT origin FROM siem.health_issues WHERE closed_at IS NULL AND origin <> ALL ($1)`
@@ -144,6 +157,12 @@ func (m *Monitor) run(ctx context.Context, h *lease.Held) (lease.Outcome, error)
 	}
 	for _, name := range gone {
 		errs = append(errs, m.sync(ctx, h, name, nil))
+	}
+	if err := h.Tx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, remind)
+		return err
+	}); err != nil {
+		errs = append(errs, fmt.Errorf("remind of issues still open: %w", err))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return lease.Outcome{}, err

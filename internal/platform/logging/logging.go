@@ -34,6 +34,7 @@ const (
 	KeyConnection  = "connection_id" // UUIDv7 của một kết nối syslog, cùng giá trị trong bản ghi
 	KeyRecordIndex = "record_index"  // thứ tự của bản ghi trên kết nối, đếm từ 0
 	KeyReason      = "reason"        // lý do từ chối, cùng giá trị với nhãn reason của metric
+	KeyChannel     = "channel"       // tên kênh gửi, do người vận hành đặt
 	KeyIdentity    = "identity"      // 12 ký tự hex đầu SHA-256 của token hay chứng chỉ, không phải bí mật
 	KeyFile        = "file"          // tệp migration vừa áp hay gỡ (siemctl migrate)
 	KeyRequestID   = "request_id"    // mã yêu cầu REST, cùng giá trị với header X-Request-Id

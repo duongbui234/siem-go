@@ -17,5 +17,6 @@
 - [ ] Quá 20 tin chờ thì gom thành một; 429 thì chờ đúng số giây được bảo
 - [ ] Chữ ký HMAC của webhook; `<!channel>` của Slack và Markdown của Telegram không có tác dụng (T-04)
 - [ ] Slack chỉ thử với máy chủ giả
+- [ ] `TestNotify_ErrorsHideURL_T11`: lỗi của `net/http` chép cả URL, mà URL của Slack và Telegram là bí mật (từ ticket 31)
 
 ## Comments

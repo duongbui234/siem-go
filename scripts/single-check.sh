@@ -320,5 +320,12 @@ done
 said=$("$dir/siemctl" smoke status 2>&1) && grep -q 'sự kiện thử từ' <<<"$said" && ok "siemctl smoke status đọc được số đo" || bad "smoke status" "$said"
 said=$("$dir/siemctl" source health 2>&1) && grep -q '^may-thu ' <<<"$said" && ok "siemctl source health đọc được cả hai kho" || bad "source health" "$said"
 
+# --- Kênh gửi ---------------------------------------------------------------------
+# Đích là loopback nên jobs phải từ chối nối, và từ chối vì đúng lý do đó: tức là nó đã mở được bí mật bằng khoá bản cài.
+said=$("$dir/siemctl" notify add thu -kind email -target nhan@vi-du.test -server 127.0.0.1:2525 <<<'mat-khau-thu' 2>&1) \
+  && ok "khai được một kênh gửi" || bad "notify add" "$said"
+said=$("$dir/siemctl" notify test thu 2>&1) && bad "notify test" "gửi được tới loopback" \
+  || { grep -q 'not sent: blocked' <<<"$said" && ok "tin thử tới jobs, và cửa ra chặn địa chỉ nội bộ" || bad "notify test" "$said"; }
+
 compose ps --all --quiet | xargs docker stats --no-stream --format 'ram   {{.Name}} {{.MemUsage}}'
 exit "$fail"

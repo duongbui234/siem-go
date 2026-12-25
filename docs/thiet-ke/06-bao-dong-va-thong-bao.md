@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (8), khi viết mã:** kênh email khai thêm máy chủ thư, và đích lưu thành một dòng `smtp://…`; quãng lùi nằm ở kênh (`retry_at`), không ở từng tin; có `notify update`; tin thử đi qua `jobs` (mục 3.7, 4, ticket 31). Phần mã viết trước khi có thư thật, trái với mục 12: những phần đó không phụ thuộc nhà cung cấp thư.
+
 **Thay đổi 26/12/2026 (7), khi viết mã:** nguồn im là việc `source-check`; quãng im dài nhất giữ theo ngày ở `source_gaps` thay cho một cột; đã gom thì gom tới khi hết hẳn; nguồn `smoke` không canh (mục 3.6, 4, ticket 36).
 
 **Thay đổi 26/12/2026 (6), khi viết mã:** bốn việc riêng thay cho phần thêm vào `issues`: `store-check`, `queue-check`, `disk-check`, `rule-check`. Tuổi của log chờ xét ở cả hai chặng; mẫu của đĩa nằm trong `job_state`, không thêm bảng; ba loại sự cố của luật đều gom từ bốn (mục 3.4, 3.5, 3.11, 3.12, ticket 35).
@@ -56,7 +58,7 @@
 
 ```sh
 bin/siemctl smoke setup                       # tạo nguồn smoke và tệp token của nó
-bin/siemctl notify add mail -kind email -target ban@vi-du.vn
+bin/siemctl notify add mail -kind email -target ban@vi-du.vn -server smtp.vi-du.vn:587
 bin/siemctl notify test mail                  # một thư thật trong hộp thư
 bin/siemctl smoke                             # bảy chặng, mỗi chặng một dòng "ok"
 docker compose -f deploy/lab/compose.yaml stop clickhouse
@@ -184,7 +186,7 @@ Khi viết mã, việc này tên `source-check`:
 nhận tin tới hạn (FOR UPDATE SKIP LOCKED), tăng attempts và ĐẨY next_attempt_at đi trước  →  commit
 gửi, có hạn 20 giây
   được   →  sent_at, kênh: failures = 0, last_ok_at
-  hỏng   →  failures + 1; lùi 10 giây × 2ⁿ, trần 15 phút; thử mãi
+  hỏng   →  failures + 1; cả kênh lùi 10 giây × 2ⁿ, trần 15 phút; thử mãi
 chết giữa hai bước  →  tới next_attempt_at thì gửi lại, cùng mã: có thể trùng, không bao giờ thiếu
 failures = 3  →  kênh đỏ: sự cố gấp "channel-down:<tên>"; các tin nó còn nợ được chép sang mọi kênh khác
 trên 20 tin chờ  →  gom thành một tin: tổng số và 20 mã đầu
@@ -194,6 +196,11 @@ trên 20 tin chờ  →  gom thành một tin: tổng số và 20 mã đầu
 - **Nội dung:** tên luật, mức, thực thể, số sự kiện, giờ, nguồn, mã. Không bao giờ có dòng log (G2-8). Xuống dòng và ký tự điều khiển bị thay trước khi vào tiêu đề thư (T-04).
 - **Bí mật của kênh** nằm trong `secret_sealed`: AES-256-GCM (gói `secretbox`), khoá là `SIEM_INSTALL_KEY`, đi từ `secrets.env` như mọi bí mật khác của bản cài; dữ liệu kèm là mã kênh và `target`. Đổi đích mà không nhập lại bí mật thì không mở được: chặn việc lái một token đang có sang máy khác (ca nano số 18).
 - **Dấu của khoá** ở `siem.install.key_check`: `siemctl migrate up` ghi lần đầu, và từ đó từ chối mọi khoá khác. Nhờ vậy gõ nhầm khoá lúc dựng lại máy thì biết ngay, không phải tới lần gửi đầu tiên. Bản cài cũ được `install-key.sh` thêm khoá khi lên bản mới; script không bao giờ thay khoá đang có.
+- **Đích của email** là một dòng: `smtp://người-dùng@máy:cổng/người-nhận`, thêm `?from=` khi khác tên đăng nhập. Không bao giờ có mật khẩu trong đó. Đổi máy chủ, tên đăng nhập hay người nhận đều là đổi đích, nên phải nhập lại mật khẩu. Cổng 465 là TLS từ đầu, mọi cổng khác là STARTTLS; máy chủ không nói TLS thì không gửi.
+- **Quãng lùi nằm ở kênh.** Lùi theo từng tin thì hai mươi tin chờ là hai mươi lần gõ sai mật khẩu mỗi lượt. Sửa kênh hay `notify retry` thì thử lại ngay.
+- **Một tin được giữ một phút** cho người đang gửi nó (hạn gửi là 20 giây). Chết giữa chừng thì sau một phút tin tới hạn lại.
+- **`siemctl notify test`** đưa tin thử vào outbox và chờ `jobs` gửi, tối đa 40 giây, vì thứ cần biết là khoá, mạng và mật khẩu ở chỗ `jobs` chạy. Hỏng thì tin thử bị bỏ.
+- **Loại lỗi** lưu ở kênh là một từ (`smtp-535`, `timeout`, `blocked`, `secret-unreadable`…), không bao giờ là câu của máy chủ thư: câu đó hay chép lại địa chỉ (T-17).
 - **Lỗi của `net/http` chép cả URL,** mà URL của Slack và Telegram là bí mật. Bóc `*url.Error` như `chquery` đã làm.
 
 ### 3.8 HTTP ra ngoài
@@ -267,6 +274,7 @@ CREATE TABLE siem.notify_channels (
     urgent_only   boolean     NOT NULL DEFAULT false,
     enabled       boolean     NOT NULL DEFAULT true,
     failures      integer     NOT NULL DEFAULT 0, -- liên tiếp; từ 3 là đỏ
+    retry_at      timestamptz,                    -- chưa tới lúc này thì kênh không được thử
     last_ok_at    timestamptz,
     last_error    text                            -- chỉ loại lỗi (T-17)
 );
@@ -308,7 +316,7 @@ CREATE TABLE siem.source_gaps (                   -- quãng im dài nhất mỗi
 );
 ```
 
-Quyền: `siem_app` không xoá được dòng nào ở `health_issues` và `outbox`, ở `health_issues` chỉ sửa được `urgent`, `summary`, `seen_at`, `urgent_at`, `closed_at`, và trong `notify_channels` chỉ sửa được `failures`, `last_ok_at`, `last_error`. Chiếm được `jobs` thì không giấu được một sự cố đã mở, và không thêm được kênh gửi ra ngoài.
+Quyền: `siem_app` không xoá được dòng nào ở `health_issues` và `outbox`, ở `health_issues` chỉ sửa được `urgent`, `summary`, `seen_at`, `urgent_at`, `closed_at`, và trong `notify_channels` chỉ sửa được `failures`, `retry_at`, `last_ok_at`, `last_error`. Ở `outbox` nó chỉ sửa được `attempts`, `next_attempt_at`, `sent_at`. Chiếm được `jobs` thì không giấu được một sự cố đã mở, và không thêm được kênh gửi ra ngoài.
 
 Mã ở ticket 27 viết phần `closed` và `raised`, có gộp khoá trùng và chặn sửa sự cố của việc khác; phần `tell` cùng `outbox` tới ở ticket 31. Nó dùng `old` của PostgreSQL 18 thay cho phép so `opened_at = now()`.
 
@@ -424,6 +432,9 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | Sự kiện thử đi hết đường thật | `TestE2E_ProbeFindsItsOwnEvent` |
 | Đổi đích của kênh | `TestChannel_NewTargetNeedsSecret_Nano18` |
 | `siem_app` không xoá, không thêm kênh | `TestNotify_AppCannotHide` |
+| Chết giữa lúc gửi và lúc ghi | `TestOutbox_KillBetweenSendAndMark`, `TestOutbox_KillBeforeSend` |
+| Sự cố và tin cùng một giao dịch | `TestIssues_SameTxAsMessage_INV05` |
+| Mật khẩu sai không bị gõ lại theo số tin | `TestChannel_BacksOffAsAWhole` |
 
 ## 10. Phương án đã loại
 

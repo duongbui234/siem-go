@@ -1,0 +1,338 @@
+// Package notify gửi tin ra ngoài: sự cố của siem-go và cảnh báo của luật tới email, và về sau tới Telegram, Slack, webhook (LLD 06 mục 3.7). Đây là nơi duy nhất đọc và ghi siem.notify_channels, và gửi những gì
+// nằm trong siem.outbox.
+//
+// Không ai gọi gói này để gửi. Bên có chuyện để nói (monitor, detect) ghi một dòng vào outbox trong đúng giao dịch ghi chuyện đó, nên có chuyện thì có tin và không có chuyện thì không có tin (INV-05). Gói này lấy
+// từng dòng ra gửi, và chỉ đánh dấu đã gửi sau khi bên nhận đã nhận: chết ở giữa thì gửi lại cùng mã, có thể trùng, không bao giờ thiếu.
+package notify
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
+)
+
+// Kind là loại kênh.
+type Kind string
+
+// Email là loại kênh duy nhất gửi được lúc này.
+const Email Kind = "email"
+
+// Lỗi canh gác của gói.
+var (
+	// ErrExists: đã có kênh mang tên này.
+	ErrExists = errors.New("channel already exists")
+	// ErrUnknown: không có kênh mang tên này.
+	ErrUnknown = errors.New("unknown channel")
+	// ErrBadChannel: tên, đích hay mức của kênh không dùng được.
+	ErrBadChannel = errors.New("bad channel")
+	// ErrSecretNeeded: đổi đích thì phải nhập lại bí mật. Không thì ai sửa được bảng là lái được một mật khẩu đang có sang máy chủ của họ (ca nano số 18).
+	ErrSecretNeeded = errors.New("the target changed, so the secret must be entered again")
+)
+
+// Channel là một nơi nhận tin.
+type Channel struct {
+	ID     uuid.UUID
+	Name   string
+	Kind   Kind
+	Target string // với email: smtp://người-dùng@máy:cổng/người-nhận, xem ParseEmailTarget
+	// MinSeverity là mức cảnh báo thấp nhất kênh nhận, 1 tới 5. UrgentOnly là chỉ nhận sự cố gấp.
+	MinSeverity int
+	UrgentOnly  bool
+	Enabled     bool
+
+	Failures  int // liên tiếp
+	LastOK    *time.Time
+	LastError *string
+	sealed    []byte
+}
+
+// bind là chỗ của bí mật: nó chỉ mở được khi kênh vẫn là kênh đó và đích vẫn là đích đó.
+func (c Channel) bind() []string { return []string{"channel", c.ID.String(), c.Target} }
+
+// check kiểm phần người vận hành đưa vào mà PostgreSQL không kiểm được.
+func (c Channel) check() error {
+	if c.Kind != Email {
+		return fmt.Errorf("%w: kind %q cannot be used yet, want %q", ErrBadChannel, c.Kind, Email)
+	}
+	if _, err := ParseEmailTarget(c.Target); err != nil {
+		return fmt.Errorf("%w: %w", ErrBadChannel, err)
+	}
+	return nil
+}
+
+// DB là phần của *pgxpool.Pool và *pgx.Conn mà gói này dùng.
+type DB interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+const (
+	insertChannel = `INSERT INTO siem.notify_channels (id, name, kind, target, secret_sealed, min_severity, urgent_only)
+VALUES ($1, $2, $3, $4, $5, $6, $7)`
+	selectChannels = `SELECT id, name, kind, target, min_severity, urgent_only, enabled, failures, last_ok_at, last_error, secret_sealed
+FROM siem.notify_channels `
+	updateChannel = `UPDATE siem.notify_channels SET target = $2, secret_sealed = $3, min_severity = $4, urgent_only = $5, enabled = $6,
+    failures = 0, retry_at = NULL WHERE id = $1`
+)
+
+// Add khai một kênh mới. secret được khoá bằng key trước khi rời hàm này. Cần tài khoản quản trị. Lỗi: ErrExists, ErrBadChannel.
+func Add(ctx context.Context, db DB, key secretbox.Key, c Channel, secret logging.Secret) error {
+	if err := c.check(); err != nil {
+		return err
+	}
+	if secret == "" {
+		return fmt.Errorf("%w: %s needs a secret", ErrBadChannel, c.Kind)
+	}
+	c.ID = uuid.New()
+	_, err := db.Exec(ctx, insertChannel, c.ID, c.Name, c.Kind, c.Target, key.Seal([]byte(secret.Reveal()), c.bind()...), c.MinSeverity, c.UrgentOnly)
+	if err != nil {
+		return fmt.Errorf("add channel %q: %w", c.Name, constraint(err))
+	}
+	return nil
+}
+
+// Change là phần cần sửa của một kênh; trường nil là giữ nguyên.
+type Change struct {
+	Target      *string
+	Secret      *logging.Secret
+	MinSeverity *int
+	UrgentOnly  *bool
+	Enabled     *bool
+}
+
+// Update sửa kênh name, và cho nó thử lại ngay: người vừa sửa mật khẩu không phải đợi hết quãng lùi. Đổi Target mà không đưa Secret là ErrSecretNeeded. Cần tài khoản quản trị.
+func Update(ctx context.Context, db DB, key secretbox.Key, name string, ch Change) error {
+	c, err := Find(ctx, db, name)
+	if err != nil {
+		return err
+	}
+	moved := ch.Target != nil && *ch.Target != c.Target
+	if moved && ch.Secret == nil {
+		return fmt.Errorf("update channel %q: %w", name, ErrSecretNeeded)
+	}
+	if ch.Target != nil {
+		c.Target = *ch.Target
+	}
+	if ch.MinSeverity != nil {
+		c.MinSeverity = *ch.MinSeverity
+	}
+	if ch.UrgentOnly != nil {
+		c.UrgentOnly = *ch.UrgentOnly
+	}
+	if ch.Enabled != nil {
+		c.Enabled = *ch.Enabled
+	}
+	if err := c.check(); err != nil {
+		return err
+	}
+	if ch.Secret != nil {
+		c.sealed = key.Seal([]byte(ch.Secret.Reveal()), c.bind()...)
+	}
+	if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, updateChannel, c.ID, c.Target, c.sealed, c.MinSeverity, c.UrgentOnly, c.Enabled); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, retryWaiting, c.ID)
+		return err
+	}); err != nil {
+		return fmt.Errorf("update channel %q: %w", name, constraint(err))
+	}
+	return nil
+}
+
+// Find trả kênh mang tên name, hay ErrUnknown.
+func Find(ctx context.Context, db DB, name string) (Channel, error) {
+	found, err := channels(ctx, db, "WHERE name = $1", name)
+	if err != nil {
+		return Channel{}, err
+	}
+	if len(found) == 0 {
+		return Channel{}, fmt.Errorf("%w %q", ErrUnknown, name)
+	}
+	return found[0], nil
+}
+
+// Channels trả mọi kênh, xếp theo tên.
+func Channels(ctx context.Context, db DB) ([]Channel, error) {
+	return channels(ctx, db, "ORDER BY name")
+}
+
+// channels đọc các kênh theo phần đuôi where của câu hỏi.
+func channels(ctx context.Context, db DB, where string, args ...any) ([]Channel, error) {
+	rows, err := db.Query(ctx, selectChannels+where, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read channels: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (c Channel, err error) {
+		err = row.Scan(&c.ID, &c.Name, &c.Kind, &c.Target, &c.MinSeverity, &c.UrgentOnly, &c.Enabled, &c.Failures, &c.LastOK, &c.LastError, &c.sealed)
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read channels: %w", err)
+	}
+	return out, nil
+}
+
+// constraint đổi lỗi ràng buộc của PostgreSQL thành lỗi canh gác của gói; lỗi khác trả nguyên.
+func constraint(err error) error {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok {
+		return err
+	}
+	switch pgErr.ConstraintName {
+	case "notify_channels_name_key":
+		return ErrExists
+	case "notify_channels_name_check":
+		return fmt.Errorf("%w: want a name of 1 to 32 characters of a-z, 0-9 and -, starting with a letter", ErrBadChannel)
+	case "notify_channels_min_severity_check":
+		return fmt.Errorf("%w: want a severity from 1 to 5", ErrBadChannel)
+	}
+	return err
+}
+
+const (
+	retryWaiting = `UPDATE siem.outbox SET next_attempt_at = now() WHERE channel_id = $1 AND sent_at IS NULL AND dropped_at IS NULL`
+	wakeChannel  = `UPDATE siem.notify_channels SET retry_at = NULL WHERE id = $1`
+	dropWaiting  = `UPDATE siem.outbox SET dropped_at = now() WHERE channel_id = $1 AND sent_at IS NULL AND dropped_at IS NULL` //nolint:gosec // G101: câu SQL, không phải mật khẩu
+	countWaiting = `SELECT channel_id, count(*), min(created_at) FROM siem.outbox WHERE sent_at IS NULL AND dropped_at IS NULL GROUP BY channel_id`
+
+	insertTest = `INSERT INTO siem.outbox (id, channel_id, kind, ref_id, payload) VALUES ($1::uuid, $2, 'test', $1::uuid::text, '{}')`
+	readTest   = `SELECT o.sent_at IS NOT NULL, o.attempts, c.failures, coalesce(c.last_error, '') FROM siem.outbox AS o JOIN siem.notify_channels AS c ON c.id = o.channel_id WHERE o.id = $1`
+	dropTest   = `UPDATE siem.outbox SET dropped_at = now() WHERE id = $1 AND sent_at IS NULL`
+)
+
+// Retry cho kênh name gửi lại ngay mọi tin đang chờ, và trả số tin đó.
+func Retry(ctx context.Context, db DB, name string) (n int64, err error) {
+	c, err := Find(ctx, db, name)
+	if err != nil {
+		return 0, err
+	}
+	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, retryWaiting, c.ID)
+		if err != nil {
+			return err
+		}
+		n = tag.RowsAffected()
+		_, err = tx.Exec(ctx, wakeChannel, c.ID)
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("retry channel %q: %w", name, err)
+	}
+	return n, nil
+}
+
+// Drop bỏ mọi tin đang chờ của kênh name, và trả số tin đó. Dòng còn trong bảng, có giờ bị bỏ. Cần tài khoản quản trị: tiến trình không tự bỏ tin nào.
+func Drop(ctx context.Context, db DB, name string) (int64, error) {
+	c, err := Find(ctx, db, name)
+	if err != nil {
+		return 0, err
+	}
+	tag, err := db.Exec(ctx, dropWaiting, c.ID)
+	if err != nil {
+		return 0, fmt.Errorf("drop messages of channel %q: %w", name, err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// Backlog là những gì một kênh còn nợ.
+type Backlog struct {
+	Waiting int
+	Oldest  time.Time
+}
+
+// Backlogs trả phần còn nợ của mọi kênh có tin đang chờ.
+func Backlogs(ctx context.Context, db DB) (map[uuid.UUID]Backlog, error) {
+	rows, err := db.Query(ctx, countWaiting)
+	if err != nil {
+		return nil, fmt.Errorf("count waiting messages: %w", err)
+	}
+	var (
+		id  uuid.UUID
+		b   Backlog
+		out = map[uuid.UUID]Backlog{}
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&id, &b.Waiting, &b.Oldest}, func() error {
+		out[id] = b
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("count waiting messages: %w", err)
+	}
+	return out, nil
+}
+
+// testEvery là nhịp hỏi của Test.
+const testEvery = 500 * time.Millisecond
+
+// ErrNotSent là lỗi khi tin thử không tới nơi; câu lỗi mang loại lỗi của kênh.
+var ErrNotSent = errors.New("the test message was not sent")
+
+// Test đưa một tin thử vào hộp chờ và chờ target jobs gửi nó, tối đa within. Đi qua jobs chứ không gửi từ đây: thứ cần biết là khoá, mạng và mật khẩu ở chỗ jobs chạy có đúng không. Không gửi được thì tin thử bị bỏ, để nó không tới
+// nơi vào ba giờ sau. Trả mã gửi. Cần tài khoản quản trị.
+func Test(ctx context.Context, db DB, name string, within time.Duration) (uuid.UUID, error) {
+	c, err := Find(ctx, db, name)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if !c.Enabled {
+		return uuid.Nil, fmt.Errorf("%w: channel %q is disabled", ErrNotSent, name)
+	}
+	id := uuid.New()
+	if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, wakeChannel, c.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, insertTest, id, c.ID)
+		return err
+	}); err != nil {
+		return uuid.Nil, fmt.Errorf("queue a test message: %w", err)
+	}
+	limit, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	t := time.NewTicker(testEvery)
+	defer t.Stop()
+	for {
+		var (
+			sent     bool
+			attempts int
+			failures int
+			failure  string
+		)
+		err := db.QueryRow(ctx, readTest, id).Scan(&sent, &attempts, &failures, &failure)
+		switch {
+		case err != nil:
+			return id, fmt.Errorf("read the test message: %w", err)
+		case sent:
+			return id, nil
+		case attempts > 0 && failures > c.Failures: // lỗi của lần này, không phải lỗi cũ còn ghi ở kênh
+			return id, errors.Join(fmt.Errorf("%w: %s", ErrNotSent, failure), dropOne(ctx, db, id))
+		}
+		select {
+		case <-limit.Done():
+			why := "the jobs target did not pick it up; is it running with SIEM_INSTALL_KEY?"
+			if attempts > 0 {
+				why = "the other side has not answered yet"
+			}
+			return id, errors.Join(fmt.Errorf("%w: %s", ErrNotSent, why), dropOne(ctx, db, id))
+		case <-t.C:
+		}
+	}
+}
+
+// dropOne bỏ một tin thử chưa gửi được.
+func dropOne(ctx context.Context, db DB, id uuid.UUID) error {
+	if _, err := db.Exec(ctx, dropTest, id); err != nil {
+		return fmt.Errorf("drop the test message: %w", err)
+	}
+	return nil
+}
