@@ -166,9 +166,9 @@ func TestProducer_UnknownTopicStopsOnCancel(t *testing.T) {
 	p := newProducer(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	start := time.Now() // bấm trước khi hẹn giờ huỷ: bấm sau thì máy bận làm số đo ngắn hơn hẹn
 	time.AfterFunc(2*time.Second, cancel)
 	done := make(chan error, 1)
-	start := time.Now()
 	go func() { done <- p.ProduceSync(ctx, records(testkit.Name(t, "missing"), 1)...) }()
 
 	select {
