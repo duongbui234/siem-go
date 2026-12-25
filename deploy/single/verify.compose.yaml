@@ -1,0 +1,55 @@
+# Chỗ khôi phục thử: hai kho trống dựng lại từ bản lưu và bản sao lưu ở ngoài máy, chạy cạnh bản thật rồi bị xoá (LLD 05
+# mục 3.16). Chỉ `siemctl restore verify` và bài thử dùng tệp này.
+#
+# Không đụng được bản đang chạy: tên dự án, mạng, volume đều riêng, không cổng nào mở ra máy chủ, và không service nào cầm mật
+# khẩu của bản thật.
+name: ${VERIFY_PROJECT:-siem-go-verify}
+
+x-postgres: &postgres
+  image: ${SINGLE_POSTGRES_IMAGE:-siem-go-postgres:local}
+  pull_policy: never
+  restart: "no"
+  volumes:
+    - postgres:/var/lib/postgresql
+    - ${VERIFY_CA_FILE:-/dev/null}:/etc/pgbackrest/ca.crt:ro
+  # Đọc được bản sao lưu là phải có khoá truy cập và khoá mã hoá; chúng đi bằng tệp như ở bản thật.
+  secrets: [{source: pgbackrest, target: /etc/pgbackrest/conf.d/secret.conf, uid: "70", gid: "70", mode: 0400}]
+  logging: {driver: local, options: {max-size: 10m, max-file: "2"}}
+  mem_limit: 512m
+
+services:
+  # Chạy một lần rồi thoát: chép bản sao lưu vào volume trống. Tham số thêm vào của pgbackrest đi sau tên service.
+  restore:
+    <<: *postgres
+    user: postgres
+    profiles: [cong-cu]
+    entrypoint:
+      - sh
+      - -c
+      - 'install -d -m 0700 "$$PGDATA" && exec pgbackrest --stanza=siem "$$@" restore'
+      - restore
+
+  postgres:
+    <<: *postgres
+    # archive_mode=off là bắt buộc: bản dựng lại mang đúng cấu hình của bản thật, và để yên thì nó đẩy WAL của mình vào đúng
+    # kho sao lưu của bản thật.
+    # max_connections phải bằng bản thật trở lên (compose.yaml): thấp hơn thì PostgreSQL dừng giữa lúc phát lại WAL.
+    command: ["postgres", "-carchive_mode=off", "-cmax_connections=100"]
+    healthcheck:
+      # Chờ hết phát lại WAL: trong lúc đó PostgreSQL đã nhận kết nối nhưng dữ liệu còn đang chạy tới.
+      test: ["CMD-SHELL", "[ \"$$(psql -U siem_admin -d siem -Atc 'SELECT pg_is_in_recovery()')\" = f ]"]
+      interval: 2s
+      timeout: 5s
+      retries: 300
+
+volumes:
+  postgres:
+
+networks:
+  # Mạng riêng của dự án. Bài thử chỉ sang mạng của nó, vì kho đối tượng của bài nằm ở đó.
+  default:
+    name: ${VERIFY_NETWORK:-siem-go-verify}
+    external: ${VERIFY_NETWORK_EXTERNAL:-false}
+
+secrets:
+  pgbackrest: {environment: SINGLE_PGBACKREST_CONF}

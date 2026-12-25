@@ -2,7 +2,7 @@
 version: "2"
 
 run:
-  build-tags: [integration, e2e, chaos, powercut]    # lint cả test integration, dù `make test` không biên dịch chúng
+  build-tags: [integration, e2e, chaos, powercut, recovery]    # lint cả test integration, dù `make test` không biên dịch chúng
   allow-parallel-runners: true             # khoá của nó chung cho cả máy: worktree hay dự án khác đang lint thì make check đỏ oan
 
 linters:
@@ -236,6 +236,18 @@ linters:
             - github.com/duongbui234/siem-go/internal/archive
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/reconcile
+            - github.com/duongbui234/siem-go/internal/platform
+        # recovery đọc bản kê qua archive và ghi kết quả qua lease; nó gọi Docker, nên siem-go chỉ được dùng việc canh WAL của nó.
+        recovery:
+          files: ["**/internal/recovery/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "recovery chỉ biết quyền chạy, bản lưu và platform; siemctl đưa phần còn lại vào"
+          allow:
+            - github.com/duongbui234/siem-go/internal/recovery
+            - github.com/duongbui234/siem-go/internal/lease
+            - github.com/duongbui234/siem-go/internal/archive
             - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:

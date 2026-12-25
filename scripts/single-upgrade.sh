@@ -4,7 +4,8 @@
 #   scripts/single-upgrade.sh /etc/siem-go        # hoặc make single-upgrade
 #
 #   1. Cây mã phải sạch và đúng bằng origin/main: thứ chạy mỗi ngày phải là thứ CI đã thấy.
-#   2. Dựng image mang mã commit: siem-go:<phiên bản>. Tên theo phiên bản nên image cũ còn nguyên.
+#   2. Dựng image mang mã commit: siem-go:<phiên bản>. Tên theo phiên bản nên image cũ còn nguyên. Image PostgreSQL thì
+#      mang tên theo nội dung của deploy/postgres: không đổi gì ở đó thì PostgreSQL không phải khởi động lại.
 #   3. Chép tệp triển khai vào releases/<phiên bản>. Bản đang chạy không đọc gì từ cây mã.
 #   4. siemctl migrate up bằng image mới. Hỏng ở đây thì dừng: current vẫn trỏ bản cũ, siem-go cũ vẫn chạy,
 #      và khởi động lại máy vẫn lên bản cũ.
@@ -34,6 +35,8 @@ version=$(git describe --tags --always)
 image=siem-go:$version loggen=siem-go-loggen:$version
 docker build --quiet --build-arg VERSION="$version" -t "$image" . >/dev/null
 docker build --quiet --target loggen -t "$loggen" . >/dev/null
+postgres=siem-go-postgres:$(cat deploy/postgres/* | sha256sum | cut -c1-12)
+docker image inspect "$postgres" >/dev/null 2>&1 || docker build --quiet -t "$postgres" deploy/postgres >/dev/null
 echo "upgrade: đã dựng $image"
 
 release=$dir/releases/$version
@@ -41,7 +44,7 @@ if [ "$(readlink "$dir/current" 2>/dev/null || true)" != "releases/$version" ]; 
   rm -rf "$release" # của một lần trước hỏng ở migrate; bản đang chạy thì không bao giờ vào nhánh này
   mkdir -p "$release"
   cp -R deploy/single deploy/clickhouse "$release/"
-  printf 'SINGLE_IMAGE=%s\nSINGLE_LOGGEN_IMAGE=%s\n' "$image" "$loggen" >"$release/image.env.tmp"
+  printf 'SINGLE_IMAGE=%s\nSINGLE_LOGGEN_IMAGE=%s\nSINGLE_POSTGRES_IMAGE=%s\n' "$image" "$loggen" "$postgres" >"$release/image.env.tmp"
   mv "$release/image.env.tmp" "$release/single/image.env"
 fi
 compose() { "$release/single/compose.sh" "$dir" "$@"; }

@@ -25,6 +25,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
 	"github.com/duongbui234/siem-go/internal/reconcile"
+	"github.com/duongbui234/siem-go/internal/recovery"
 	"github.com/duongbui234/siem-go/internal/retention"
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/sink/writer"
@@ -117,7 +118,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return fail(err)
 	}
-	background := []lease.Job{retentionCheck(source.NewStore(pool, nil), events, d.Logger), rec.Job()}
+	background := []lease.Job{retentionCheck(source.NewStore(pool, nil), events, d.Logger), rec.Job(), recovery.WALJob(pool, d.Logger)}
 	if archiving {
 		arc, err := s.newArchiver(d, events, pool)
 		if err != nil {

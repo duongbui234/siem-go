@@ -118,12 +118,18 @@ SINGLE_DIR ?=
 image: ## Dựng image siem-go từ Dockerfile, mang mã commit (tên: IMAGE=siem-go:local)
 	docker build --build-arg VERSION="$$(git describe --tags --always --dirty)" -t $(IMAGE) .
 
+# Tên theo nội dung thư mục, nên image chỉ đổi khi Dockerfile hay pgbackrest.conf đổi: lên bản mới của siem-go không kéo theo
+# một lần khởi động lại PostgreSQL.
+.PHONY: image-postgres
+image-postgres: ## Dựng image PostgreSQL có pgBackRest (LLD 05 mục 3.14)
+	docker build -t siem-go-postgres:local deploy/postgres
+
 .PHONY: image-vuln
 image-vuln: image ## govulncheck trên hai binary nằm trong image (F-09, T-10)
 	scripts/image-vuln.sh $(IMAGE) $(GOTOOL) govulncheck
 
 .PHONY: single-up
-single-up: image ## Kiểu một máy: dựng image, áp lược đồ, chạy: make single-up SINGLE_DIR=/duong/dan/cai
+single-up: image image-postgres ## Kiểu một máy: dựng image, áp lược đồ, chạy: make single-up SINGLE_DIR=/duong/dan/cai
 	deploy/single/up.sh "$(SINGLE_DIR)"
 
 .PHONY: single-down
@@ -245,13 +251,20 @@ FROM ?= 0
 chaos: ## Giết tiến trình ở điểm ngẫu nhiên (cần `make lab-up`): make chaos POINTS=20 SEED=7
 	CHAOS_POINTS=$(POINTS) CHAOS_SEED=$(SEED) CHAOS_FROM=$(FROM) $(GO) test -race -count=1 -tags integration,chaos -timeout 3h -v -run '^TestChaos_F15$$' ./internal/e2e/
 
+# Sao lưu, phiếu và khôi phục trên container thật (tag recovery): mỗi bài một dự án Compose riêng với PostgreSQL và SeaweedFS của
+# nó, nên không cần lab. RECOVERY_DOWNTIME=15m để kho đối tượng chết đúng 15 phút thay vì 20 giây.
+.PHONY: recovery-test
+recovery-test: image-postgres ## Sao lưu và khôi phục PostgreSQL trên container thật; khoảng 2 phút, không cần lab
+	scripts/lab-certs.sh --no-hint
+	$(GO) test -race -count=1 -tags recovery -timeout 40m ./internal/recovery/
+
 # Cắt điện kiểu một máy trong máy ảo QEMU (tag powercut, LLD 05 mục 3.9). Cần /dev/kvm, 5 GB RAM trống cho mỗi máy
 # ảo và 20 GB đĩa; lần đầu tải khoảng 1 GB vào ~/.cache/siem-go/powercut. Không chạy trong CI: bắt buộc trước mỗi tag.
 ROUNDS ?= 20
 VMS ?= 2
 
 .PHONY: powercut
-powercut: image ## Cắt điện giữa lúc nhận log, so sổ với kho: make powercut ROUNDS=20 SEED=7 (VMS=2 máy ảo cùng lúc)
+powercut: image image-postgres ## Cắt điện giữa lúc nhận log, so sổ với kho: make powercut ROUNDS=20 SEED=7 (VMS=2 máy ảo cùng lúc)
 	POWERCUT_ROUNDS=$(ROUNDS) POWERCUT_SEED=$(SEED) POWERCUT_FROM=$(FROM) $(GO) test -race -count=1 -tags powercut -timeout 3h -v -parallel $(VMS) ./test/powercut/
 
 .PHONY: migrate-check

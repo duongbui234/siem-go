@@ -190,7 +190,7 @@ func needMemory(t *testing.T) {
 	}
 }
 
-// baseDisk trả ổ nền (Debian, Docker, ba image kho) và khoá SSH của nó, dựng nếu bộ đệm chưa có. Tên thư mục là
+// baseDisk trả ổ nền (Debian, Docker, image Kafka và ClickHouse) và khoá SSH của nó, dựng nếu bộ đệm chưa có. Tên thư mục là
 // băm của mọi thứ quyết định nội dung, nên đổi ảnh Debian hay image kho là ổ mới, không bao giờ dùng nhầm ổ cũ.
 func baseDisk(ctx context.Context, t *testing.T, cache string) (disk, key string) {
 	t.Helper()
@@ -201,8 +201,9 @@ func baseDisk(ctx context.Context, t *testing.T, cache string) (disk, key string
 			pulls = append(pulls, image)
 		}
 	}
-	if len(pulls) != 3 {
-		t.Fatalf("deploy/single/compose.yaml có %d image ghim digest, muốn 3 kho: %q", len(pulls), pulls)
+	// Image PostgreSQL dựng từ deploy/postgres nên đi cùng image siem-go, không kéo từ mạng.
+	if len(pulls) != 2 {
+		t.Fatalf("deploy/single/compose.yaml có %d image ghim digest, muốn 2, Kafka và ClickHouse: %q", len(pulls), pulls)
 	}
 	sum := sha256.Sum256([]byte(debianSHA512 + userData + strings.Join(pulls, "\n")))
 	dir := filepath.Join(cache, "base-"+hex.EncodeToString(sum[:8]))
@@ -211,7 +212,7 @@ func baseDisk(ctx context.Context, t *testing.T, cache string) (disk, key string
 		return disk, key
 	}
 
-	t.Log("dựng ổ nền lần đầu: Debian, Docker, ba image kho; tải khoảng 1 GB")
+	t.Log("dựng ổ nền lần đầu: Debian, Docker, image Kafka và ClickHouse; tải khoảng 1 GB")
 	needMemory(t)
 	tmp := filepath.Join(prepared.work, "base")
 	if err := os.Mkdir(tmp, 0o700); err != nil {
@@ -240,7 +241,7 @@ func baseDisk(ctx context.Context, t *testing.T, cache string) (disk, key string
 	defer func() { _ = f.Close() }()
 	v.must(ctx, t, "chép plugin Compose", f, "d=/usr/local/lib/docker/cli-plugins; mkdir -p $d && cat >$d/docker-compose && chmod 755 $d/docker-compose && docker compose version")
 	// Kéo từ trong máy ảo: docker save rồi load thì mất digest, và compose.yaml gọi image bằng digest.
-	v.must(ctx, t, "kéo ba image kho", nil, "set -e; echo '"+strings.Join(pulls, "\n")+"' | xargs -P 3 -n 1 docker pull -q")
+	v.must(ctx, t, "kéo hai image kho", nil, "set -e; echo '"+strings.Join(pulls, "\n")+"' | xargs -P 3 -n 1 docker pull -q")
 	v.poweroff(ctx, t)
 	if err := os.Rename(tmp, dir); err != nil {
 		t.Fatal(err)
@@ -347,7 +348,7 @@ func installDisk(ctx context.Context, t *testing.T, base, key, work string) *ins
 	needMemory(t)
 	overlay(ctx, t, base, in.disk)
 	v := boot(ctx, t, in.disk, key, "")
-	image := exec.CommandContext(ctx, "docker", "save", "siem-go:local")
+	image := exec.CommandContext(ctx, "docker", "save", "siem-go:local", "siem-go-postgres:local")
 	v.pipe(ctx, t, image, "docker load -q")
 	v.pipe(ctx, t, exec.CommandContext(ctx, "tar", "-C", work, "-c", "siem-go"), "tar -C /etc --no-same-owner -x")                                     //nolint:gosec // G204: thư mục của bài
 	v.pipe(ctx, t, exec.CommandContext(ctx, "tar", "-C", repo(t, "."), "-c", "deploy/single", "deploy/clickhouse"), "tar -C /root --no-same-owner -x") //nolint:gosec // G204: thư mục của repo

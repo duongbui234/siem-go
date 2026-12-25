@@ -1,0 +1,29 @@
+# Hệ của bài thử khôi phục (make recovery-test): đúng service PostgreSQL mà bản cài thật chạy, và một SeaweedFS riêng để bài được
+# quyền tắt nó giữa chừng. Không dùng chung gì với lab hay bản cài đang chạy trên máy.
+name: ${RECOVERY_PROJECT:?}
+
+services:
+  postgres:
+    extends: {file: ../../../deploy/single/compose.yaml, service: postgres}
+    restart: "no"
+    ports: !override ["127.0.0.1:${RECOVERY_POSTGRES_PORT:?}:5432"]
+    volumes:
+      - ${RECOVERY_CA_FILE:?}:/etc/pgbackrest/ca.crt:ro
+    # Bản thật chờ 60 giây rồi mới đóng một đoạn WAL đang dở; bài thử thì không chờ được.
+    command:
+      - postgres
+      - -carchive_mode=on
+      - -carchive_timeout=2
+      - -carchive_command=pgbackrest --stanza=siem archive-push %p
+
+  seaweedfs:
+    extends: {file: ../../../deploy/lab/compose.yaml, service: seaweedfs}
+    ports: !override ["127.0.0.1:${RECOVERY_S3_PORT:?}:8334"]
+
+volumes:
+  postgres:
+  seaweedfs:
+
+secrets:
+  postgres_admin_password: {environment: SINGLE_POSTGRES_PASSWORD}
+  pgbackrest: {environment: SINGLE_PGBACKREST_CONF}

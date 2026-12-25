@@ -1,4 +1,4 @@
-// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Tám nhóm lệnh:
+// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Chín nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
@@ -7,7 +7,8 @@
 // (mục 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
 // `siemctl reconcile status` cho biết kho có đủ mọi sự kiện đã nhận không, `reconcile run` làm ngay một
 // lượt, `reconcile ack` đóng sự cố mất hẳn (mục 3.3, 3.4). `siemctl archive status` cho biết bản lưu dùng
-// được không và đã tới đâu, `archive verify` tải tệp về băm lại (mục 3.10 tới 3.12).
+// được không và đã tới đâu, `archive verify` tải tệp về băm lại (mục 3.10 tới 3.12). `siemctl backup run`
+// sao lưu PostgreSQL, `backup status` nói bản gần nhất và WAL có ra khỏi máy đều không (mục 3.14).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl, hay tệp cùng tên trong SIEM_SECRETS_DIR (config.WithSecretFiles).
 package siemctl
@@ -58,6 +59,8 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl reconcile ack
        siemctl archive status [-config path]
        siemctl archive verify [-config path] (<file> | -all)
+       siemctl backup run [-config path]
+       siemctl backup status
        siemctl query [-config path] -from <time> [-to <time>] '<query>'
        siemctl rule validate [dir]
        siemctl rule status`
@@ -119,6 +122,8 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runReconcile(ctx, args[1:], env, out, errOut)
 		case "archive":
 			return runArchive(ctx, args[1:], env, out, errOut)
+		case "backup":
+			return runBackup(ctx, args[1:], env, out, errOut)
 		case "query":
 			return runQuery(ctx, args[1:], env, out, errOut)
 		case "rule":

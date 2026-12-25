@@ -164,6 +164,31 @@ jobs:
           docker compose -f deploy/lab/compose.yaml ps --all
           docker compose -f deploy/lab/compose.yaml logs --tail 200
 
+  # Sao lưu và khôi phục PostgreSQL trên container thật (LLD 05 mục 3.14 tới 3.16). Mỗi bài tự dựng PostgreSQL và SeaweedFS của
+  # nó, nên job này không cần lab.
+  recovery:
+    needs: plan
+    if: needs.plan.outputs.integration == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Đọc toolchain từ go.mod
+        id: toolchain
+        run: echo "version=$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2 }' go.mod)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+
+      - name: make recovery-test
+        run: make recovery-test
+
   # Kiểu một máy (LLD 05 mục 3.8): image đem chạy thật, bốn container trong dự án riêng. Bài tự in log khi
   # hỏng rồi tự dọn, nên không có bước giữ log ở đây.
   single:

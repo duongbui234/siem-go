@@ -12,10 +12,11 @@
 #      trần bộ nhớ; hạn dừng của siem-go dài hơn hạn tắt êm của nó.
 #   5. Biến còn sót trong shell (của `make lab-env`, hay COMPOSE_PROJECT_NAME) không đổi được bản cài.
 #   6. Không bí mật nào hiện trong cấu hình đã ghép, kể cả của siemctl; tệp bí mật là 0400; siem-go chỉ
-#      cầm năm bí mật của nó, không cái nào là của quản trị (T-05, T-12).
-#   7. Vector và loggen chỉ có mặt ở bản cài hằng ngày; Vector chờ siem-go thay vì bỏ log, đọc tiếp qua lần
+#      cầm sáu bí mật của nó, không cái nào là của quản trị (T-05, T-12).
+#   7. Có pgbackrest.conf thì PostgreSQL mới đẩy WAL ra ngoài, và chỉ nó cầm khoá sao lưu (T-34).
+#   8. Vector và loggen chỉ có mặt ở bản cài hằng ngày; Vector chờ siem-go thay vì bỏ log, đọc tiếp qua lần
 #      bật máy, và bỏ qua log của Docker cùng siem-go; hạn dừng trong unit systemd dài hơn tổng hạn của Compose.
-#   8. setup.sh từ chối thư mục nằm trong cây mã, không ghi mật khẩu rỗng khi openssl hỏng, và sinh lại
+#   9. setup.sh từ chối thư mục nằm trong cây mã, không ghi mật khẩu rỗng khi openssl hỏng, và sinh lại
 #      đúng thứ bị mất của chứng chỉ.
 set -euo pipefail
 
@@ -59,7 +60,10 @@ grep -q "\"127.0.0.1:$ch\"" "$work/cai/siem.yaml" && [ "$(grep -c "@127.0.0.1:$p
 
 lab=$(docker compose -f deploy/lab/compose.yaml config --format json)
 for s in kafka:kafka-1 clickhouse:clickhouse postgres:postgres; do
-  mine=$(q ".services[\"${s%%:*}\"].image") theirs=$(jq -r ".services[\"${s##*:}\"].image" <<<"$lab")
+  mine=$(q ".services[\"${s%%:*}\"].image")
+  # Của PostgreSQL thì so image nền: phần thêm vào chỉ là pgBackRest.
+  [ "$s" != postgres:postgres ] || mine=$(sed -n 's/^FROM //p' deploy/postgres/Dockerfile)
+  theirs=$(jq -r ".services[\"${s##*:}\"].image" <<<"$lab")
   [ "$mine" = "$theirs" ] && ok "${s%%:*} cùng image với lab" || bad "image của ${s%%:*}" "$mine, lab dùng $theirs"
 done
 
@@ -81,10 +85,24 @@ done <"$work/cai/secrets.env"
 loose=$(q '.services | to_entries[] | .key as $s | .value.secrets // [] | .[] | select(.mode != "0400") | "\($s):\(.source)"')
 [ -z "$loose" ] && ok "mọi tệp bí mật là 0400" || bad "quyền tệp bí mật" "$loose"
 held=$(q '.services["siem-go"].secrets[].source' | sort | paste -sd' ')
-[ "$held" = "ingest_key siem_api_token siem_jobs_password siem_postgres_dsn siem_sink_password" ] \
+[ "$held" = "ingest_key siem_api_token siem_archive_secret_key siem_jobs_password siem_postgres_dsn siem_sink_password" ] \
   && ok "siem-go không cầm mật khẩu quản trị" || bad "bí mật đưa cho siem-go" "$held"
 [ "$(q .services.siemctl.logging.driver)" = none ] \
   && ok "token mà siemctl in ra không vào log của Docker" || bad "log của siemctl" "phải là driver none"
+
+# --- Sao lưu PostgreSQL ---
+# archiving <tệp json>: in archive_mode mà PostgreSQL sẽ chạy với.
+archiving() { jq -r '.services.postgres.command[]' "$1" | sed -n 's/^-carchive_mode=//p'; }
+[ "$(archiving "$work/config.json")" = off ] && ok "chưa khai chỗ sao lưu thì archive_mode=off" || bad "archive_mode" "bật khi chưa có pgbackrest.conf"
+printf '[global]\nrepo1-cipher-pass=khoa-thu-sao-luu\n' >"$work/cai/pgbackrest.conf"
+deploy/single/compose.sh "$work/cai" config --format json >"$work/backup.json"
+rev() { jq -r '.services.postgres.labels["siem-go.backup"]' "$1"; }
+[ "$(archiving "$work/backup.json")" = on ] && [ "$(rev "$work/backup.json")" != "$(rev "$work/config.json")" ] \
+  && ok "có pgbackrest.conf thì archive_mode=on, và container được tạo lại" || bad "bật sao lưu" "archive_mode hay nhãn không đổi"
+if grep -q khoa-thu-sao-luu "$work/backup.json"; then bad "khoá sao lưu" "hiện trong cấu hình đã ghép"; else ok "khoá sao lưu không hiện trong cấu hình đã ghép"; fi
+[ "$(jq -r '.services | to_entries[] | select(any(.value.secrets[]?; .source == "pgbackrest")) | .key' "$work/backup.json")" = postgres ] \
+  && ok "chỉ PostgreSQL cầm khoá sao lưu" || bad "khoá sao lưu" "có ở container khác"
+rm "$work/cai/pgbackrest.conf"
 
 # --- Bản cài hằng ngày ---
 plain=$(deploy/single/compose.sh "$work/cai" config --services | sort | paste -sd' ')

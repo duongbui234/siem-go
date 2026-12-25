@@ -75,7 +75,7 @@ clean
 
 # --- Image -------------------------------------------------------------------
 version=$(git -C "$root" describe --tags --always --dirty)
-make -C "$root" --no-print-directory image IMAGE="$SINGLE_IMAGE" >"$work/build.log" 2>&1 || {
+make -C "$root" --no-print-directory image image-postgres IMAGE="$SINGLE_IMAGE" >"$work/build.log" 2>&1 || {
   tail -n 40 "$work/build.log" >&2
   die "dựng image" "xem log ở trên"
 }
@@ -143,6 +143,13 @@ siemctl() { compose run --rm -T siemctl "$@"; }
 siemctl source create may-thu -parser sshd -tz Asia/Ho_Chi_Minh 2>/dev/null
 siemctl token create may-thu 2>/dev/null >"$work/token" # token ra stdout, lời báo ra stderr
 [ -s "$work/token" ] || die "tạo token" "siemctl không in ra token"
+# Lệnh siemctl mà người vận hành gõ: phần lớn chạy trong container, `backup run` chạy trên máy chủ bằng binary lấy từ image. Chưa
+# khai chỗ sao lưu nên lệnh sau phải từ chối, và nói vì sao.
+"$dir/siemctl" source list 2>/dev/null | grep -q may-thu && ok "siemctl của bản cài chạy được" || bad "siemctl" "source list không thấy nguồn vừa tạo"
+said=$("$dir/siemctl" backup status 2>&1) || true
+grep -q 'chưa bật sao lưu' <<<"$said" && ok "backup status nói chưa bật sao lưu" || bad "backup status" "$said"
+said=$("$dir/siemctl" backup run 2>&1) && bad "backup run" "chạy khi chưa có chỗ sao lưu" || {
+  grep -q 'archive_mode is off' <<<"$said" && ok "backup run từ chối khi chưa có chỗ sao lưu" || bad "backup run" "$said"; }
 for _ in $(seq 30); do
   if curl -fsS --max-time 2 "http://$admin/readyz" >"$work/ready" 2>/dev/null; then break; fi
   sleep 1

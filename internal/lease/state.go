@@ -77,6 +77,12 @@ SET request = $2::text::jsonb || jsonb_build_object('asked_at', clock_timestamp(
 WHERE job = $1
 RETURNING request->>'asked_at', lease_epoch`
 
+	// Hai câu cho việc chạy ngoài jobs. Lượt lỗi không đụng last_ok_at lẫn detail: báo cáo tốt gần nhất vẫn còn đó.
+	recordOK = `INSERT INTO siem.job_state AS s (job, period, next_run_at, last_ok_at, detail) VALUES ($1, $2, now() + $2::interval, now(), $3::text::jsonb)
+ON CONFLICT (job) DO UPDATE SET period = excluded.period, next_run_at = excluded.next_run_at, last_ok_at = excluded.last_ok_at, detail = excluded.detail, last_error = NULL`
+	recordFailed = `INSERT INTO siem.job_state AS s (job, period, next_run_at, last_error) VALUES ($1, $2, now() + $2::interval, $3)
+ON CONFLICT (job) DO UPDATE SET period = excluded.period, last_error = excluded.last_error`
+
 	jobStatus = `SELECT period, coalesce(lease_until > now(), false), lease_epoch, crashes, last_ok_at,
     now() - coalesce(last_ok_at, registered_at), last_error, detail, coalesce(request->>'asked_at', '')
 FROM siem.job_state WHERE job = $1`
@@ -212,6 +218,26 @@ func ask(ctx context.Context, db DB, job string, request any) (asked string, epo
 		return "", 0, fmt.Errorf("ask job %s: %w", job, err)
 	}
 	return asked, epoch, nil
+}
+
+// Record ghi kết quả một lượt của việc chạy NGOÀI vòng việc nền, như sao lưu do systemd gọi, vào cùng bảng: nhờ vậy "việc này
+// chạy tốt lần cuối khi nào" chỉ có một chỗ để hỏi. runErr khác nil thì chỉ ghi loại lỗi (T-17) và giữ báo cáo tốt gần nhất.
+// Không giữ quyền: người gọi tự bảo đảm mỗi lúc một lượt.
+func Record(ctx context.Context, db DB, job string, period time.Duration, out Outcome, runErr error) error {
+	sql, arg := recordFailed, ""
+	if runErr != nil {
+		arg = kindOf(runErr)
+	} else {
+		body, err := json.Marshal(detail{Report: out.Report, Problems: out.Problems})
+		if err != nil {
+			return fmt.Errorf("encode report of job %s: %w", job, err)
+		}
+		sql, arg = recordOK, string(body)
+	}
+	if _, err := db.Exec(ctx, sql, job, period, arg); err != nil {
+		return fmt.Errorf("record job %s: %w", job, err)
+	}
+	return nil
 }
 
 // Problem là một sự cố đang đúng mà một việc thấy. Key ổn định qua các lần chạy, để nửa sau của giai

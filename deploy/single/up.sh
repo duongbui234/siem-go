@@ -5,7 +5,7 @@
 #
 #   deploy/single/setup.sh ~/siem-go-single && deploy/single/up.sh ~/siem-go-single
 #
-# Image phải có sẵn (make image). migrate hỏng thì dừng ở đó: siem-go đang chạy (nếu có) không bị đụng tới.
+# Hai image phải có sẵn (make image image-postgres). migrate hỏng thì dừng ở đó: siem-go đang chạy (nếu có) không bị đụng tới.
 # Mã thoát khác 0 khi bước nào hỏng; siem-go không lên thì in 40 dòng log cuối của nó.
 set -euo pipefail
 
@@ -29,6 +29,24 @@ engine=$(docker version --format '{{.Server.Version}}')
 case ${engine%%.*} in
   [0-9]|1[0-9]|2[0-7]) echo "up: Docker Engine $engine cũ quá, cần 28 trở lên" >&2; exit 1 ;;
 esac
+
+# siemctl cho những lệnh phải chạy trên máy chủ (siemctl.sh), lấy từ đúng image sắp chạy.
+box=$(docker create "$(compose config --images siemctl)")
+mkdir -p "$dir/bin"
+docker cp -q "$box:/siemctl" "$dir/bin/siemctl.new"
+docker rm "$box" >/dev/null
+mv "$dir/bin/siemctl.new" "$dir/bin/siemctl"
+# Lệnh ngắn để gõ mỗi ngày. Sinh lại mỗi lần lên, nên không sửa tay vào nó.
+tree=$here
+[ -z "$daily" ] || tree=$dir/current/single # bản hằng ngày: đi theo bản triển khai đang dùng
+cat >"$dir/siemctl.new" <<SH
+#!/bin/sh
+# siemctl của bản cài ở $dir, do up.sh sinh. Ví dụ:
+#   $dir/siemctl query -config /etc/siem-go/siem.yaml -from -1h '* | stats count by source_id'
+exec "$tree/siemctl.sh" "$dir" "\$@"
+SH
+chmod 0755 "$dir/siemctl.new"
+mv "$dir/siemctl.new" "$dir/siemctl"
 
 compose up -d --wait --wait-timeout 300 kafka clickhouse postgres
 compose run --rm -T siemctl migrate up -config /etc/siem-go/siem.yaml

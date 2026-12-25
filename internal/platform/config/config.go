@@ -65,6 +65,8 @@ type Config struct {
 	Sink Sink `koanf:"sink"`
 	// Archive là nơi đặt bản lưu ngoài máy; để trống cả mục là không có bản lưu (Archive.Enabled).
 	Archive Archive `koanf:"archive"`
+	// Recovery là phần của siemctl backup và siemctl restore; siem-go không đọc.
+	Recovery Recovery `koanf:"recovery"`
 }
 
 // Install là mục install.* (LLD 02 mục 3.2). Load chỉ kiểm dạng của giá trị đã khai; bên đòi phải có
@@ -245,6 +247,12 @@ type Archive struct {
 	CAFile string `koanf:"ca_file"`
 }
 
+// Recovery cho siemctl biết PostgreSQL chạy ở container nào. pgBackRest nằm trong container đó, và siemctl gọi nó qua docker trên
+// máy chủ (LLD 05 mục 3.14).
+type Recovery struct {
+	PostgresContainer string `koanf:"postgres_container"`
+}
+
 // Enabled trả true khi mục archive.* đã khai đủ, false khi chưa khai gì. Khai dở thì trả lỗi nêu mọi khoá còn
 // thiếu, và bên gọi phải dừng: coi khai dở là "chưa bật" thì người vận hành tưởng log đang được lưu ra ngoài.
 //
@@ -371,6 +379,8 @@ var envKeys = map[string]string{
 	"SIEM_ARCHIVE_SECRET_KEY": "archive.secret_key",
 	"SIEM_ARCHIVE_RECIPIENT":  "archive.recipient",
 	"SIEM_ARCHIVE_CA_FILE":    "archive.ca_file",
+
+	"SIEM_RECOVERY_POSTGRES_CONTAINER": "recovery.postgres_container",
 }
 
 // listKeys là các khoá kiểu danh sách, trong biến môi trường ngăn bởi dấu phẩy.

@@ -176,6 +176,15 @@ func NewOwner(t testing.TB, cfg s3x.Config) Vandal {
 	return Vandal{api: Owner(t, cfg), bucket: cfg.Bucket}
 }
 
+// MakeBucket tạo bucket của cfg, giữ phiên bản hay không. Cho bài dựng kho riêng của nó thay vì dùng kho của lab; chỉ khoá chủ
+// làm được.
+func (v Vandal) MakeBucket(ctx context.Context, versioned bool) error {
+	if err := v.api.MakeBucket(ctx, v.bucket, minio.MakeBucketOptions{}); err != nil || !versioned {
+		return err
+	}
+	return v.api.EnableVersioning(ctx, v.bucket)
+}
+
 // Overwrite ghi content thành phiên bản mới của key.
 func (v Vandal) Overwrite(ctx context.Context, key, content string) error {
 	_, err := v.api.PutObject(ctx, v.bucket, key, strings.NewReader(content), int64(len(content)), minio.PutObjectOptions{})

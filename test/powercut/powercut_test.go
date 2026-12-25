@@ -281,23 +281,6 @@ func (v *vm) waitDrained(ctx context.Context, t *testing.T) {
 	})
 }
 
-// drained đọc đầu ra của kafka-consumer-groups: đủ hai nhóm, mỗi nhóm đủ 12 partition, và không partition nào có bản
-// ghi chưa chốt. Partition chưa có mốc in "-" ở cột mốc và cột lag; nó xong khi cuối topic cũng là 0.
-func drained(out string) bool {
-	seen := map[string]int{}
-	for line := range strings.Lines(out) {
-		f := strings.Fields(line)
-		if len(f) < 6 || f[0] == "GROUP" || (f[1] != "ingest.raw" && f[1] != "events.norm") {
-			continue
-		}
-		if lag := f[5]; lag != "0" && (lag != "-" || f[4] != "0") {
-			return false
-		}
-		seen[f[1]]++
-	}
-	return seen["ingest.raw"] == 12 && seen["events.norm"] == 12
-}
-
 // ledgerIDs đọc sổ và tính lại event_id của từng dòng, theo đúng công thức của cửa nhận.
 func (in *install) ledgerIDs(t *testing.T, path, source string) []string {
 	t.Helper()

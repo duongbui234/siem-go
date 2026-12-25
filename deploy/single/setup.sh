@@ -8,7 +8,7 @@
 #   secrets.env   mọi mật khẩu và token, ngẫu nhiên, 0600
 #   certs/        CA riêng và chứng chỉ của cửa nhận; ca.key và ingest.key là 0600
 #   compose.env   tên dự án Compose, cổng, dải mạng, và bản cài này có phải bản hằng ngày không
-#   siem-go.service, siemctl   chỉ với --hang-ngay: unit systemd, và lệnh siemctl của đúng bản cài này
+#   siem-go.service, siem-go-backup.*   chỉ với --hang-ngay: unit systemd của bản cài, và của sao lưu mỗi ngày
 #
 # Chạy lại thì KHÔNG ghi đè tệp nào đang có: mật khẩu mới cho một kho cũ là tự khoá mình ở ngoài. Thiếu tệp
 # nào thì sinh đúng tệp đó; riêng ca.key được phép cất đi chỗ khác, chỉ cần lại khi cấp chứng chỉ. Mỗi tệp
@@ -97,6 +97,8 @@ ingest:
   client_ca: /etc/siem-go/certs/ca.crt
 api:
   listen_addr: 127.0.0.1:$((8087 + offset))
+recovery:
+  postgres_container: $project-postgres-1 # siemctl backup gọi pgBackRest ở đây
 YAML
 
 # Mỗi mật khẩu một lệnh gán, trước khi ghi tệp: `set -e` không thấy lệnh hỏng nằm trong heredoc, cũng không
@@ -140,11 +142,7 @@ ENV
 if ! grep -q '^COMPOSE_PROFILES=' "$dir/compose.env"; then
   echo 'COMPOSE_PROFILES=hang-ngay' >>"$dir/compose.env"
 fi
-# Mọi đường dẫn đi qua current, là bản triển khai đang dùng, nên lên bản mới không phải sửa hai tệp này.
-sed "s|@DIR@|$dir|g" "$repo/deploy/single/siem-go.service" | write_new siem-go.service 0644
-write_new siemctl 0755 <<SH
-#!/bin/sh
-# siemctl của bản cài ở $dir, chạy trong container. Ví dụ:
-#   $dir/siemctl query -config /etc/siem-go/siem.yaml -from -1h '* | stats count by source_id'
-exec "$dir/current/single/compose.sh" "$dir" --progress quiet run --rm siemctl "\$@"
-SH
+# Mọi đường dẫn đi qua current, là bản triển khai đang dùng, nên lên bản mới không phải sửa các tệp này.
+for unit in siem-go.service siem-go-backup.service siem-go-backup.timer; do
+  sed "s|@DIR@|$dir|g" "$repo/deploy/single/$unit" | write_new "$unit" 0644
+done

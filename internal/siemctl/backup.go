@@ -1,0 +1,134 @@
+package siemctl
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/recovery"
+)
+
+// `siemctl backup ...`: sao lưu PostgreSQL ra ngoài máy (LLD 05 mục 3.14).
+
+// backupTimeout là hạn của một bản sao lưu đầy đủ. Bản thật mất vài giây; hạn này để một kho đối tượng im lặng không giữ
+// lệnh của systemd tới lượt ngày mai.
+const backupTimeout = 2 * time.Hour
+
+// runBackup chạy `siemctl backup run|status`; args là phần đứng sau "backup".
+func runBackup(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "run":
+			return runBackupRun(ctx, args[1:], env, out, errOut)
+		case "status":
+			if len(args) > 1 {
+				return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", args[1], usage)}
+			}
+			return runBackupStatus(ctx, env, out, errOut)
+		}
+	}
+	return &UsageError{Err: errors.New(usage)}
+}
+
+// runBackupRun làm một bản sao lưu đầy đủ rồi ghi kết quả vào PostgreSQL. Chạy trên máy chủ, không trong container của
+// siemctl: nó gọi pgBackRest qua `docker exec`. systemd gọi nó mỗi ngày (siem-go-backup.timer).
+//
+// Sao lưu hỏng thì cũng ghi lại là hỏng. Ghi không được thì vẫn là lỗi dù bản sao lưu tốt: `backup status` sẽ nói một điều
+// không đúng.
+func runBackupRun(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+	flags := flag.NewFlagSet("siemctl backup run", flag.ContinueOnError)
+	flags.SetOutput(io.Discard) // lỗi cờ đi ra qua UsageError, như mọi lỗi dùng sai khác
+	path := flags.String("config", "", "path to the YAML config file")
+	if err := flags.Parse(args); err != nil {
+		return &UsageError{Err: fmt.Errorf("%w; %s", err, usage)}
+	}
+	if flags.NArg() > 0 {
+		return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", flags.Arg(0), usage)}
+	}
+	cfg, err := config.Load(env, *path)
+	if err != nil {
+		return &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
+	}
+	if cfg.Recovery.PostgresContainer == "" {
+		return &UsageError{Err: errors.New("recovery.postgres_container (SIEM_RECOVERY_POSTGRES_CONTAINER) is not set: which container runs PostgreSQL?")}
+	}
+	conn, closeConn, err := adminConn(ctx, env, errOut)
+	if err != nil {
+		return err
+	}
+	defer closeConn()
+	w, err := recovery.ReadWAL(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if !w.On {
+		return errors.New("postgres does not archive its wal (archive_mode is off), so a backup could not be restored to a point in time: configure the backup repository first")
+	}
+
+	_, _ = fmt.Fprintln(errOut, "Đang sao lưu…")
+	bctx, cancel := context.WithTimeout(ctx, backupTimeout)
+	defer cancel()
+	pg := recovery.PgBackRest{Container: cfg.Recovery.PostgresContainer, Run: recovery.Exec}
+	b, runErr := pg.Backup(bctx)
+	// WithoutCancel: Ctrl-C hay hết hạn thì "lượt này hỏng" vẫn phải được ghi lại.
+	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), archiveTimeout)
+	defer done()
+	if err := errors.Join(runErr, recovery.RecordBackup(rctx, conn, b, runErr)); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "Đã sao lưu: %s, %.1f MB trên kho, mất %s. Đang giữ %d bản.\n",
+		b.Label, float64(b.Bytes)/1e6, b.Stop.Sub(b.Start), b.Count)
+	return err
+}
+
+// runBackupStatus in bản sao lưu gần nhất và tình trạng đẩy WAL. Chỉ hỏi PostgreSQL, không hỏi kho đối tượng, nên chạy được từ
+// container của siemctl. Mã thoát 0 kể cả khi có sự cố: lệnh này để đọc.
+func runBackupStatus(ctx context.Context, env []string, out, errOut io.Writer) error {
+	conn, closeConn, err := adminConn(ctx, env, errOut)
+	if err != nil {
+		return err
+	}
+	defer closeConn()
+	s, err := lease.ReadStatus(ctx, conn, recovery.BackupJobName)
+	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
+		return err
+	}
+	w, err := recovery.ReadWAL(ctx, conn)
+	if err != nil {
+		return err
+	}
+	return printBackup(out, s, w)
+}
+
+// printBackup in kết quả của `siemctl backup status`.
+func printBackup(out io.Writer, s lease.Status, w recovery.WAL) error {
+	p := &printer{w: out}
+	if b, ok := recovery.ReadBackup(s); ok {
+		p.printf("Sao lưu đầy đủ: %s, xong lúc %s, %s trước, %.1f MB trên kho; đang giữ %d bản\n",
+			b.Label, b.Stop.Format(time.RFC3339), s.Age.Truncate(time.Second), float64(b.Bytes)/1e6, b.Count)
+	} else {
+		p.printf("Sao lưu đầy đủ: chưa có bản nào\n")
+	}
+	if s.LastError != "" {
+		p.printf("  lần chạy sau đó hỏng: %s; xem journalctl -u siem-go-backup\n", s.LastError)
+	}
+	switch {
+	case !w.On:
+		p.printf("WAL: PostgreSQL chưa bật sao lưu (archive_mode tắt); mất máy là mất cảnh báo, nguồn và trạng thái\n")
+	case w.Last.IsZero():
+		p.printf("WAL: chưa đoạn nào ra khỏi máy\n")
+	case w.Pending:
+		p.printf("WAL: đoạn cuối ra khỏi máy lúc %s, %s trước; CÒN ĐOẠN CHƯA RA ĐƯỢC\n", w.Last.UTC().Format(time.RFC3339), w.Age.Truncate(time.Second))
+	default:
+		p.printf("WAL: đoạn cuối ra khỏi máy lúc %s, %s trước; không còn đoạn nào chờ\n", w.Last.UTC().Format(time.RFC3339), w.Age.Truncate(time.Second))
+	}
+	for _, problem := range append(recovery.BackupProblems(s), w.Problems()...) {
+		p.printf("  SỰ CỐ: %s\n", problem.Text)
+	}
+	return p.err
+}

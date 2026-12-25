@@ -30,6 +30,17 @@ export SINGLE_DIR=$dir
 # Khoá nhiều dòng nên không nằm trong secrets.env, mà đọc từ chính tệp của nó: chỉ có một bản khoá trên đĩa.
 SINGLE_INGEST_KEY=$(cat "$dir/certs/ingest.key")
 export SINGLE_INGEST_KEY
+# Có pgbackrest.conf là đã bật sao lưu PostgreSQL (LLD 05 mục 3.14); có khoá trong secrets.env là đã bật bản lưu sự kiện
+# (mục 3.10). Chưa bật thì biến vẫn phải có mặt, để trống: Compose dừng khi thiếu biến, còn trống thì nó không tạo tệp bí mật
+# nào.
+if ! grep -q '^SIEM_ARCHIVE_SECRET_KEY=' "$dir/secrets.env"; then export SIEM_ARCHIVE_SECRET_KEY=; fi
+SINGLE_PGBACKREST_CONF='' SINGLE_ARCHIVE_MODE=off SINGLE_BACKUP_REV=off
+if [ -r "$dir/pgbackrest.conf" ]; then
+  SINGLE_PGBACKREST_CONF=$(cat "$dir/pgbackrest.conf")
+  SINGLE_ARCHIVE_MODE=on
+  SINGLE_BACKUP_REV=$(sha256sum <"$dir/pgbackrest.conf" | cut -c1-12)
+fi
+export SINGLE_PGBACKREST_CONF SINGLE_ARCHIVE_MODE SINGLE_BACKUP_REV
 
 env=(--env-file "$dir/compose.env")
 # image.env đi cùng một bản triển khai (scripts/single-upgrade.sh), nên nó thắng tên image trong compose.env.

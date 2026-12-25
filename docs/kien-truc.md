@@ -157,7 +157,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka                                                                   | có          |
 | `archive`   | Xuất Parquet đã mã hoá, bản kê                                                                                 | có          |
-| `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | mới (02)    |
+| `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
 | `notify`    | Gửi outbox: email, webhook, chuông canh                                                                          | mới (02)    |
 | `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập; vòng việc nền và bảng `job_state` | có    |
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
@@ -194,6 +194,7 @@ flowchart TB
     APP --> DE[detect]
     APP --> RE[reconcile]
     APP --> AR[archive]
+    APP --> RV
     APP --> API[api]
     APP --> ST[storage]
     APP --> SN[snapshot]

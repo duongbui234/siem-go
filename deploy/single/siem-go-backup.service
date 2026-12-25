@@ -1,0 +1,11 @@
+# Sao lưu PostgreSQL ra ngoài máy (LLD 05 mục 3.14). siem-go-backup.timer gọi mỗi ngày; gọi tay cũng được:
+#   sudo systemctl start siem-go-backup && journalctl -u siem-go-backup -n 20
+[Unit]
+Description=Sao lưu PostgreSQL của siem-go ở @DIR@
+After=siem-go.service docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=@DIR@/siemctl backup run
+TimeoutStartSec=3h

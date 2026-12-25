@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 25/12/2026 (giai đoạn 2, ticket 19):** T-34 có phần sao lưu PostgreSQL: mã hoá trước khi rời máy, bucket và khoá riêng, phiên bản cũ giữ 30 ngày. Khoá sao lưu nằm trong container PostgreSQL bằng tệp 0400 và ở `pgbackrest.conf` của thư mục cài; không ở `siem-go`, không trên dòng lệnh, không trong `docker inspect`. Lệnh sao lưu cần quyền dùng Docker, nên nó chạy trên máy chủ bằng systemd chứ không trong `jobs`.
+
 **Thay đổi 25/12/2026 (giai đoạn 2, ticket 18):** T-34 có phần soát mỗi ngày và mọi bài thử đã nêu, vẫn chỉ trên SeaweedFS. Kẻ chiếm được cả `jobs` lẫn khoá của nó thì tắt được việc soát; khi đó thứ còn lại là bản gốc không xoá được, và số đo `siem_job_last_ok_age_seconds` ngừng về 0.
 
 **Thay đổi 25/12/2026 (giai đoạn 2, ticket 16):** T-34, T-39: sự kiện bắt đầu rời máy, đã mã hoá bằng khoá công khai trước khi chạm đĩa tạm. `jobs` không có khoá đọc. Bản kê không mã hoá và không mang gì từ nội dung log; nó để lộ số sự kiện, giờ và mã bản cài. `siem_app` không sửa, không xoá được `archive_files`.

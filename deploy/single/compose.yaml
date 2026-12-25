@@ -93,16 +93,32 @@ services:
 
   postgres:
     <<: *service
-    image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    # Image của lab thêm pgBackRest: deploy/postgres/Dockerfile, make image-postgres.
+    image: ${SINGLE_POSTGRES_IMAGE:-siem-go-postgres:local}
+    pull_policy: never
     ports: ["127.0.0.1:${SINGLE_POSTGRES_PORT:-5434}:5432"]
     environment:
       POSTGRES_USER: siem_admin
       POSTGRES_PASSWORD_FILE: /run/secrets/password
       POSTGRES_DB: siem
-    secrets: [{source: postgres_admin_password, target: password, mode: 0400}]
+    secrets:
+      - {source: postgres_admin_password, target: password, mode: 0400}
+      # Chỗ sao lưu, khoá truy cập và khoá mã hoá của pgBackRest; uid 70 là postgres trong image.
+      - {source: pgbackrest, target: /etc/pgbackrest/conf.d/secret.conf, uid: "70", gid: "70", mode: 0400}
+    # Đổi cấu hình sao lưu thì nhãn này đổi, nên `up` tạo lại container; Compose không nhìn vào nội dung bí mật.
+    labels: {siem-go.backup: "${SINGLE_BACKUP_REV:-off}"}
     # siem-go -target=all mở ba pool, mỗi pool tối đa 8 (pgdb), và một kết nối của bản chụp nguồn: 25. Cộng
     # siemctl và 3 chỗ PostgreSQL giữ cho quản trị thì 100 còn dư nhiều, kể cả lúc hai bản cùng chạy.
-    command: ["postgres", "-c", "max_connections=100"]
+    #
+    # Bật sao lưu thì mỗi đoạn WAL được đẩy ra ngoài máy ngay khi đầy, và chậm nhất là 60 giây sau khi có thứ mới
+    # (LLD 05 mục 3.14). Đẩy không được thì PostgreSQL giữ lại và thử mãi. Chưa bật thì archive_mode là off, và lệnh
+    # đứng đó không làm gì.
+    command:
+      - postgres
+      - -cmax_connections=100
+      - -carchive_mode=${SINGLE_ARCHIVE_MODE:-off}
+      - -carchive_timeout=60
+      - -carchive_command=pgbackrest --stanza=siem archive-push %p
     volumes: ["postgres:/var/lib/postgresql"]
     mem_limit: 512m
     stop_grace_period: 60s
@@ -128,6 +144,7 @@ services:
       - {source: siem_sink_password, target: SIEM_SINK_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_jobs_password, target: SIEM_JOBS_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_api_token, target: SIEM_API_TOKEN, uid: "65532", gid: "65532", mode: 0400}
+      - {source: siem_archive_secret_key, target: SIEM_ARCHIVE_SECRET_KEY, uid: "65532", gid: "65532", mode: 0400}
       - {source: ingest_key, target: ingest.key, uid: "65532", gid: "65532", mode: 0400}
     volumes:
       - ${SINGLE_DIR:-/etc/siem-go}/siem.yaml:/etc/siem-go/siem.yaml:ro
@@ -222,6 +239,7 @@ services:
       - {source: password_siem_writer, target: SIEM_PASSWORD_SIEM_WRITER, uid: "65532", gid: "65532", mode: 0400}
       - {source: password_siem_reader, target: SIEM_PASSWORD_SIEM_READER, uid: "65532", gid: "65532", mode: 0400}
       - {source: password_siem_app, target: SIEM_PASSWORD_SIEM_APP, uid: "65532", gid: "65532", mode: 0400}
+      - {source: siem_archive_secret_key, target: SIEM_ARCHIVE_SECRET_KEY, uid: "65532", gid: "65532", mode: 0400}
     volumes:
       - ${SINGLE_DIR:-/etc/siem-go}/siem.yaml:/etc/siem-go/siem.yaml:ro
       - state:/var/lib/siem-go # `token block --local` ghi tệp chặn ở đây
@@ -245,6 +263,7 @@ volumes:
 secrets:
   clickhouse_admin_password: {environment: SIEM_CLICKHOUSE_ADMIN_PASSWORD}
   postgres_admin_password: {environment: SINGLE_POSTGRES_PASSWORD}
+  pgbackrest: {environment: SINGLE_PGBACKREST_CONF}
   postgres_admin_dsn: {environment: SIEM_POSTGRES_ADMIN_DSN}
   password_siem_writer: {environment: SIEM_PASSWORD_SIEM_WRITER}
   password_siem_reader: {environment: SIEM_PASSWORD_SIEM_READER}
@@ -253,6 +272,8 @@ secrets:
   siem_sink_password: {environment: SIEM_SINK_CLICKHOUSE_PASSWORD}
   siem_jobs_password: {environment: SIEM_JOBS_CLICKHOUSE_PASSWORD}
   siem_api_token: {environment: SIEM_API_TOKEN}
+  # Trống khi chưa bật bản lưu: khi đó Compose không tạo tệp, và siem-go thấy là chưa khai.
+  siem_archive_secret_key: {environment: SIEM_ARCHIVE_SECRET_KEY}
   ingest_key: {environment: SINGLE_INGEST_KEY}
   # Ba token của bản cài hằng ngày, từ tokens.env do up.sh ghi.
   laptop_token: {environment: SINGLE_LAPTOP_TOKEN}

@@ -1,0 +1,12 @@
+# Mỗi ngày một bản đầy đủ. Persistent: máy tắt qua giờ hẹn thì chạy bù ngay khi bật. Bật bằng:
+#   sudo systemctl enable --now @DIR@/siem-go-backup.timer
+[Unit]
+Description=Sao lưu PostgreSQL của siem-go mỗi ngày
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
