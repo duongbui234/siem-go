@@ -343,3 +343,59 @@ func TestReadRange_Errors(t *testing.T) {
 		})
 	}
 }
+
+// TestOldestUnread: giờ của bản ghi cũ nhất chưa chốt, trên mọi partition. Nhóm chưa chốt gì thì tính từ đầu topic, phần Kafka đã xoá thì bỏ qua, đọc hết thì là "không có", và topic không có là lỗi chứ không phải "đã đọc hết".
+func TestOldestUnread(t *testing.T) {
+	t.Parallel()
+	topic, group := testkit.Topic(t, 2), testkit.Name(t, "oldest")
+	base := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	put := func(partition int32, minutes ...int) {
+		t.Helper()
+		for _, m := range minutes {
+			rec := &kgo.Record{Topic: topic, Partition: partition, Value: []byte("x"), Timestamp: base.Add(time.Duration(m) * time.Minute)}
+			if err := testkit.Producer(t, kgo.RecordPartitioner(kgo.ManualPartitioner())).ProduceSync(t.Context(), rec).FirstErr(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	commit := func(p0, p1 int64) {
+		t.Helper()
+		var o kadm.Offsets
+		o.AddOffset(topic, 0, p0, -1)
+		o.AddOffset(topic, 1, p1, -1)
+		if err := testkit.Admin(t).CommitAllOffsets(t.Context(), group, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := kafkax.Config{Brokers: testkit.KafkaBrokers()}
+	insp := inspector(t, cfg)
+	committed(t, insp, group, topic) // chờ Kafka cử broker giữ nhóm mới
+	want := func(what string, minute int) {
+		t.Helper()
+		at, ok, err := kafkax.OldestUnread(t.Context(), insp, cfg, group, topic)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if ok != (minute >= 0) || ok && !at.Equal(base.Add(time.Duration(minute)*time.Minute)) {
+			t.Errorf("%s: %v, %v; muốn phút %d", what, at, ok, minute)
+		}
+	}
+
+	want("topic rỗng", -1)
+	put(0, 10, 20, 30)
+	put(1, 5, 25)
+	want("nhóm chưa chốt gì", 5)
+	commit(1, 1)
+	want("đã đọc một bản ghi ở mỗi partition", 20)
+	commit(3, 1)
+	want("một partition đã đọc hết", 25)
+	commit(3, 2)
+	want("đọc hết", -1)
+	commit(0, 2)
+	trim(t, topic, 2)
+	want("Kafka đã xoá hai bản ghi đầu", 30)
+
+	if _, _, err := kafkax.OldestUnread(t.Context(), insp, cfg, group, topic+"-khong-co"); err == nil {
+		t.Error("topic không có: muốn lỗi")
+	}
+}

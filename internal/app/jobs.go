@@ -7,6 +7,8 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -42,6 +44,7 @@ import (
 type jobsService struct {
 	rules  *detect.Service
 	runner *lease.Runner
+	queues []*kafkax.Fill               // phép đo chỉ xem của hai hàng đợi; Run chạy chúng
 	probe  atomic.Pointer[health.Probe] // đặt ở đầu Run; clickhouse đọc từ goroutine bất kỳ
 	closer closer                       // mọi kết nối của phần việc nền
 }
@@ -115,11 +118,23 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	s.closer.add(quiet(pool.Close))
-	rec, err := s.newReconciler(d, events, pool)
+	insp, err := kafkax.NewInspector(d.Kafka("jobs"))
+	if err != nil {
+		return fail(fmt.Errorf("jobs: %w", err))
+	}
+	s.closer.add(quiet(insp.Close))
+	kafka := reportingKafka{insp, d.Kafka("jobs"), s.kafkaUp}
+	rec, err := s.newReconciler(d, events, pool, kafka)
 	if err != nil {
 		return fail(err)
 	}
-	background := []lease.Job{retentionCheck(source.NewStore(pool, nil), events, d.Logger), rec.Job(), recovery.WALJob(pool, d.Logger)}
+	classes := source.NewStore(pool, nil)
+	background := []lease.Job{retentionCheck(classes, events, d.Logger), rec.Job(), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, rules)}
+	early, err := s.earlyWarnings(d, events, pool, classes, kafka)
+	if err != nil {
+		return fail(err)
+	}
+	background = append(background, early...)
 	if archiving {
 		arc, err := s.newArchiver(d, events, pool)
 		if err != nil {
@@ -150,6 +165,66 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	return s, nil
 }
 
+// earlyWarnings dựng ba việc báo trước khi thành mất log: hàng đợi sắp đầy, log chờ quá lâu mà chưa vào kho, và đĩa sắp hết (LLD 06 mục 3.4, 3.5, 3.12). Lỗi khi không tạo được chỗ nhớ mẫu đo trong state_dir.
+func (s *jobsService) earlyWarnings(d Deps, events *storage.Events, pool *pgxpool.Pool, classes *source.Store, kafka reportingKafka) ([]lease.Job, error) {
+	var queues []monitor.Queue
+	var stages []monitor.Stage
+	names := kafkax.NewNames("")
+	raw, norm := ingestQueue(d), normalizerQueue(d)
+	for _, q := range []struct {
+		name string
+		cfg  kafkax.FillConfig
+	}{{names.IngestRaw, raw}, {names.EventsNorm, norm}} {
+		q.cfg.Kafka = d.Kafka("jobs")
+		if q.cfg.Dir != "" {
+			// Thư mục riêng: ingest và normalizer trên cùng máy giữ tệp cùng tên cho phép đo của chúng.
+			q.cfg.Dir = filepath.Join(q.cfg.Dir, "jobs")
+			if err := os.MkdirAll(q.cfg.Dir, 0o700); err != nil {
+				return nil, fmt.Errorf("jobs: %w", err)
+			}
+		}
+		// Không log và không ra số đo: người ghi của topic đã làm cả hai, và ở đây con số thành sự cố.
+		fill, err := kafkax.NewFill(q.cfg, slog.New(slog.DiscardHandler), nil)
+		if err != nil {
+			return nil, err
+		}
+		s.queues = append(s.queues, fill)
+		queues = append(queues, monitor.Queue{Name: q.name, Status: fill.Status})
+		stages = append(stages, monitor.Stage{Name: q.name, Oldest: func(ctx context.Context) (time.Time, bool, error) {
+			return kafka.OldestUnread(ctx, q.cfg.Readers[0], q.cfg.Topic)
+		}})
+	}
+	return []lease.Job{
+		monitor.QueueJob(queues), monitor.StoreJob(pool, stages),
+		monitor.DiskJob(monitor.DiskConfig{DB: pool, Store: events.Disk, Days: longestRetention(classes), KafkaFree: func() int64 { return queues[0].Status().Usable }}),
+	}, nil
+}
+
+// longestRetention trả hàm hỏi hạn giữ dài nhất trong các lớp mà nguồn đang dùng; chưa có nguồn nào thì của mọi lớp. Lấy số dài nhất cho cả kho là đoán về phía hết chỗ sớm hơn.
+func longestRetention(classes *source.Store) func(context.Context) (int, error) {
+	return func(ctx context.Context) (int, error) {
+		declared, err := classes.Retention(ctx)
+		if err != nil {
+			return 0, err
+		}
+		sources, err := classes.Sources(ctx)
+		if err != nil {
+			return 0, err
+		}
+		longest, declaredMax := 0, 0
+		for _, c := range declared {
+			declaredMax = max(declaredMax, c.Days)
+		}
+		for _, src := range sources {
+			longest = max(longest, declared[src.StorageClass].Days)
+		}
+		if longest == 0 {
+			longest = declaredMax
+		}
+		return longest, nil
+	}
+}
+
 // newProbe dựng việc gửi sự kiện thử vào cửa nhận ở probe.url. Địa chỉ hay CA sai là lỗi cấu hình (mã thoát 2): bỏ qua thì người vận hành tưởng đường nhận log đang được canh.
 func (s *jobsService) newProbe(d Deps, events *storage.Events, pool *pgxpool.Pool) (lease.Job, error) {
 	c := d.Config.Probe
@@ -176,17 +251,11 @@ func jobNames(jobs []lease.Job) []string {
 	return names
 }
 
-// newReconciler dựng việc đối soát cùng những kết nối riêng của nó: hỏi offset, đọc topic và topic lỗi, ghi
+// newReconciler dựng việc đối soát cùng những kết nối riêng của nó: đọc topic và topic lỗi, ghi
 // kho bằng tài khoản siem_writer và ghi topic lỗi. Ghi bù đi qua đúng writer của event-sink, nên một dòng bù
 // vào kho giống hệt dòng đã mất, và dòng kho từ chối cũng vào topic lỗi như thường.
-func (s *jobsService) newReconciler(d Deps, events *storage.Events, pool *pgxpool.Pool) (*reconcile.Reconciler, error) {
-	cfg := d.Kafka("jobs")
-	insp, err := kafkax.NewInspector(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("jobs: %w", err)
-	}
-	s.closer.add(quiet(insp.Close))
-	prod, err := kafkax.NewProducer(cfg)
+func (s *jobsService) newReconciler(d Deps, events *storage.Events, pool *pgxpool.Pool, kafka reportingKafka) (*reconcile.Reconciler, error) {
+	prod, err := kafkax.NewProducer(kafka.cfg)
 	if err != nil {
 		return nil, fmt.Errorf("jobs: %w", err)
 	}
@@ -202,7 +271,7 @@ func (s *jobsService) newReconciler(d Deps, events *storage.Events, pool *pgxpoo
 	gate := d.Gate("jobs")
 	return reconcile.New(reconcile.Config{
 		Topic: d.Topics.EventsNorm, DLQTopic: d.Topics.EventsNormDLQ, Group: d.Group(sink.Group),
-		Kafka: reportingKafka{insp, cfg, s.kafkaUp}, Replica: events, DB: pool, Gate: gate, Log: d.Logger,
+		Kafka: kafka, Replica: events, DB: pool, Gate: gate, Log: d.Logger,
 		Refiller: writer.New(writer.Config{DLQTopic: d.Topics.EventsNormDLQ, Gate: gate}, store, prod, writer.Hooks{}),
 	}, d.Metrics)
 }
@@ -297,6 +366,13 @@ func (k reportingKafka) Committed(ctx context.Context, group, topic string) (map
 	return out, err
 }
 
+// OldestUnread như kafkax.OldestUnread.
+func (k reportingKafka) OldestUnread(ctx context.Context, group, topic string) (time.Time, bool, error) {
+	at, ok, err := kafkax.OldestUnread(ctx, k.insp, k.cfg, group, topic)
+	k.asked(ctx, err)
+	return at, ok, err
+}
+
 // asked báo kết quả một lần hỏi. Lần hỏi bị chính người gọi huỷ (đang tắt) không nói gì về Kafka; hết giờ
 // thì có, vì hạn đó đặt ra để phát hiện đúng ca Kafka không trả lời.
 func (k reportingKafka) asked(ctx context.Context, err error) {
@@ -305,7 +381,7 @@ func (k reportingKafka) asked(ctx context.Context, err error) {
 	}
 }
 
-// Run chạy hai phần tới khi ctx huỷ; một phần hỏng thì phần kia cũng dừng. Bộ chạy luật báo sẵn sàng cho
+// Run chạy hai phần, cùng phép đo hàng đợi, tới khi ctx huỷ; một phần hỏng thì phần kia cũng dừng. Bộ chạy luật báo sẵn sàng cho
 // cả target.
 func (s *jobsService) Run(ctx context.Context, p *health.Probe) error {
 	s.probe.Store(p)
@@ -317,6 +393,9 @@ func (s *jobsService) Run(ctx context.Context, p *health.Probe) error {
 		}
 		return nil
 	})
+	for _, q := range s.queues {
+		g.Go(func() error { return q.Run(ctx) })
+	}
 	return g.Wait()
 }
 

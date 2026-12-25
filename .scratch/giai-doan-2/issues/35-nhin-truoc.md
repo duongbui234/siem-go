@@ -1,6 +1,6 @@
 # 35: Chưa vào kho, sắp đầy, chạy trễ
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** monitor, kafkax, detect
 **Thiết kế:** mục 3.4, 3.5, 3.11, 3.12 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
@@ -12,9 +12,14 @@
 
 **Kiểm nhanh:** dừng ClickHouse của lab, có sự cố sau 5 phút
 
-- [ ] `TestAge_ClickHouseDown_Nano8`: kho chết vẫn báo được, vì đo từ Kafka
-- [ ] `TestDiskForecast`: ba hàng của kế hoạch; thiếu mẫu thì in "chưa đo"
-- [ ] `queue-check`: 50%, 80%, dự báo 6 giờ, không đo được 5 phút
-- [ ] `rule-late`, `rule-disabled`, `rule-gap`; từ 4 luật cùng trễ thì gom một
+- [x] `TestAge_ClickHouseDown_Nano8`: kho chết vẫn báo được, vì đo từ Kafka
+- [x] `TestDiskForecast`: ba hàng của kế hoạch; thiếu mẫu thì in "chưa đo"
+- [x] `queue-check`: 50%, 80%, dự báo 6 giờ, không đo được 5 phút
+- [x] `rule-late`, `rule-disabled`, `rule-gap`; từ 4 luật cùng trễ thì gom một
 
 ## Comments
+
+**26/12/2026, Claude:** xong. Đo thật: ClickHouse chết thì `store-late` mở sau 6 phút, sống lại thì đóng sau 1 phút.
+
+- Tuổi của log chờ xét cả chặng `normalizer`, không chỉ `event-sink`: thiếu nó thì ticket 36 đổ oan cho nguồn khi `normalizer` chết.
+- `siemctl retention show` có thêm một dòng về đĩa. Cần một ngày số liệu mới có tốc độ.

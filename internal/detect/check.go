@@ -1,0 +1,112 @@
+package detect
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/lease"
+)
+
+// Luật chạy trễ, bị ngắt, hay bỏ sót một quãng (LLD 06 mục 3.11). Bộ chạy luật đã ghi cả ba vào PostgreSQL và ra số đo; tệp này đổi chúng thành sự cố để có người biết.
+
+// CheckJobName là tên việc trong siem.job_state.
+const CheckJobName = "rule-check"
+
+const (
+	checkEvery = time.Minute
+	// Mốc của luật được cũ bằng chu kỳ của nó cộng ngần này. Từ lateUrgent là gấp.
+	lateAfter  = 5 * time.Minute
+	lateUrgent = time.Hour
+	// Từ groupFrom luật cùng một chuyện thì gom thành một sự cố: nguyên nhân gần như chắc chắn là kho, và 200 tin không nói được gì hơn một tin.
+	groupFrom = 4
+)
+
+// recentGaps gom khoảng hở ghi trong 24 giờ qua theo luật. Sau đó sự cố tự đóng; khoảng hở vẫn còn trong `siemctl rule status`.
+const recentGaps = `SELECT rule_id, count(*), min(from_time), max(to_time), string_agg(DISTINCT reason, ', ' ORDER BY reason)
+FROM siem.rule_gaps WHERE created_at > now() - interval '24 hours' GROUP BY rule_id ORDER BY rule_id`
+
+// CheckJob là việc nền canh các luật của rules, mỗi phút một lần. db đăng nhập bằng siem_app.
+func CheckJob(db lease.DB, rules []Rule) lease.Job {
+	active := map[string]Rule{}
+	for _, r := range rules {
+		if !r.Paused {
+			active[r.ID] = r
+		}
+	}
+	return lease.Job{Name: CheckJobName, Period: checkEvery, Retry: checkEvery, Run: func(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
+		problems, err := check(ctx, db, active)
+		return lease.Outcome{Problems: problems}, err
+	}}
+}
+
+// check đọc trạng thái và khoảng hở, rồi trả mọi sự cố. Dòng của luật đã gỡ hay đang tạm dừng thì bỏ qua: mốc của nó đứng yên là đúng.
+func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Problem, error) {
+	status, _, err := Status(ctx, db, 0)
+	if err != nil {
+		return nil, err
+	}
+	var late, disabled, gaps []lease.Problem
+	for _, s := range status {
+		r, ok := active[s.ID]
+		if !ok {
+			continue
+		}
+		if !s.Disabled.IsZero() {
+			disabled = append(disabled, lease.Problem{Key: "rule-disabled:" + s.ID, Urgent: true, Text: fmt.Sprintf(
+				"luật %s đã bị ngắt từ %s (%s) và không tự chạy lại; sửa nó rồi tăng version", s.ID, s.Disabled.UTC().Format(time.RFC3339), s.LastError)})
+			continue
+		}
+		if s.Age <= r.Every+lateAfter {
+			continue
+		}
+		// Chỉ tính lúc siem-go chạy: bật máy buổi sáng thì mốc cũ tám giờ, và luật đang chạy bù.
+		awake, err := lease.Uptime(ctx, db, s.Age)
+		if err != nil {
+			return nil, err
+		}
+		if behind := awake - r.Every; behind > lateAfter {
+			late = append(late, lease.Problem{Key: "rule-late:" + s.ID, Urgent: behind >= lateUrgent, Text: fmt.Sprintf(
+				"luật %s mới xét tới %s, chậm %s; chuyện xảy ra từ đó chưa thành cảnh báo", s.ID, s.Mark.UTC().Format(time.RFC3339), s.Age.Truncate(time.Minute))})
+		}
+	}
+	rows, err := db.Query(ctx, recentGaps)
+	if err != nil {
+		return nil, fmt.Errorf("read recent rule gaps: %w", err)
+	}
+	var (
+		id, reasons string
+		n           int
+		from, to    time.Time
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&id, &n, &from, &to, &reasons}, func() error {
+		gaps = append(gaps, lease.Problem{Key: "rule-gap:" + id, Text: fmt.Sprintf(
+			"luật %s bỏ %d quãng trong khoảng %s tới %s (%s); xem siemctl rule status", id, n, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339), reasons)})
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read recent rule gaps: %w", err)
+	}
+	var out []lease.Problem
+	out = append(out, group("rule-disabled:", "đã bị ngắt và không tự chạy lại", disabled)...)
+	out = append(out, group("rule-late:", "chạy trễ quá 5 phút so với chu kỳ", late)...)
+	return append(out, group("rule-gap:", "có quãng không xét trong 24 giờ qua", gaps)...), nil
+}
+
+// group trả nguyên problems khi còn ít; từ groupFrom thì trả một sự cố prefix+"many", gấp khi có cái nào gấp.
+func group(prefix, what string, problems []lease.Problem) []lease.Problem {
+	if len(problems) < groupFrom {
+		return problems
+	}
+	one, names := lease.Problem{Key: prefix + "many"}, make([]string, 0, groupFrom)
+	for _, p := range problems {
+		one.Urgent = one.Urgent || p.Urgent
+		if len(names) < cap(names) {
+			names = append(names, strings.TrimPrefix(p.Key, prefix))
+		}
+	}
+	one.Text = fmt.Sprintf("%d luật %s, trong đó có %s; nguyên nhân thường là kho", len(problems), what, strings.Join(names, ", "))
+	return []lease.Problem{one}
+}

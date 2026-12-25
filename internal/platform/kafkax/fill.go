@@ -172,7 +172,8 @@ type view struct {
 	oldest map[int32]time.Time
 }
 
-// NewFill tạo phép đo cho một topic và đăng ký số đo của nó vào reg. Chưa kết nối gì: Run mở và đóng kết
+// NewFill tạo phép đo cho một topic và đăng ký số đo của nó vào reg. reg nil là chỉ xem: không số đo nào được đăng ký, dành cho
+// tiến trình không ghi topic đó mà cần biết nó đầy tới đâu (Status). Chưa kết nối gì: Run mở và đóng kết
 // nối của nó, nên người gọi bỏ dở trước Run không phải dọn; thiếu broker cũng chỉ lộ ra ở Run. Tới lần đo
 // đầu tiên thì Open trả false. Lỗi khi thiếu topic hay nhóm đọc, hay khi trùng số đo.
 func NewFill(cfg FillConfig, log *slog.Logger, reg prometheus.Registerer) (*Fill, error) {
@@ -185,6 +186,9 @@ func NewFill(cfg FillConfig, log *slog.Logger, reg prometheus.Registerer) (*Fill
 	}
 	f := &Fill{cfg: cfg, log: log, disk: disk, born: time.Now(), usable: -1, changed: make(chan struct{}), measured: make(chan struct{})}
 	f.why = "kafka queue " + cfg.Topic + " has not been measured yet"
+	if reg == nil {
+		return f, nil
+	}
 	if err := reg.Register(newFillCollector(f)); err != nil {
 		return nil, fmt.Errorf("register queue metrics of topic %s: %w", cfg.Topic, err)
 	}
@@ -434,6 +438,31 @@ func (f *Fill) Open() (ok bool, why string) {
 	return f.why == "", f.why
 }
 
+// FillStatus là hàng đợi đang đứng ở đâu, theo lần đo cuối.
+type FillStatus struct {
+	// Measured là đã có lần đo đủ đầu tiên. Chưa có thì chỉ Age là có nghĩa.
+	Measured bool
+	Age      time.Duration // từ số đo cũ nhất đang dùng; chưa đo được lần nào thì từ lúc tạo Fill
+	Ratio    float64       // mức đầy của partition đầy nhất
+	Stopped  bool          // người ghi phải dừng, vì hàng đợi hay vì ổ đĩa
+	StopIn   time.Duration // còn bao lâu tới lúc phải dừng nếu cứ tăng thế này; 0 là không có dự báo
+	Usable   int64         // chỗ trống của ổ Kafka ít chỗ nhất, byte; -1 là không biết
+}
+
+// Status trả trạng thái cho người chỉ xem. Không hỏi Kafka, nên không chặn. Người chỉ xem không thấy phần còn nằm trong bộ đệm của
+// người ghi, nên con số có thể thấp hơn của người ghi vài phần trăm.
+func (f *Fill) Status() FillStatus {
+	now := time.Now()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.judge()
+	out := FillStatus{Measured: f.ready, Age: now.Sub(f.measuredAt()), Usable: f.usable}
+	if f.ready {
+		out.Ratio, out.Stopped, out.StopIn = s.ratio, f.why != "", forecast(f.history, now, s)
+	}
+	return out
+}
+
 // Wait chặn tới khi Open trả true, hay ctx huỷ (trả lỗi của ctx). Đang mở thì trả về ngay, không cấp phát
 // và không nhìn ctx. Đang đóng thì chỉ thức dậy sau mỗi lần đo. Giữa hai lần đo con số chỉ có thể giảm khi
 // producer xả bộ đệm (byte trong đó chưa nén); bỏ lỡ lúc đó thì chờ thêm nhiều nhất một nhịp.
@@ -641,6 +670,9 @@ func diskGauge(reg prometheus.Registerer) (prometheus.Gauge, error) {
 		Help: "Free bytes on the fullest Kafka disk that holds the measured topics; NaN until measured.",
 	})
 	g.Set(math.NaN())
+	if reg == nil {
+		return g, nil
+	}
 	err := reg.Register(g)
 	if err == nil {
 		return g, nil

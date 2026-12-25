@@ -13,8 +13,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
+	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -36,9 +38,10 @@ type jobsProcess struct {
 	conn  *pgx.Conn      // tài khoản quản trị
 	admin logging.Secret // DSN của conn
 	store string         // database ClickHouse
+	names kafkax.Names
 }
 
-// startJobs dựng hai kho và topic events.norm riêng rồi chạy -target=jobs trên chúng. before (nếu có) sửa PostgreSQL trước khi
+// startJobs dựng hai kho và ba topic riêng, ingest.raw, events.norm và topic lỗi của nó, rồi chạy -target=jobs trên chúng. before (nếu có) sửa PostgreSQL trước khi
 // tiến trình khởi động. Tắt êm ở Cleanup, và đòi Run không lỗi.
 func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
 	t.Helper()
@@ -46,7 +49,8 @@ func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
 	identity := testkit.InstallPostgres(t, p.admin)
 	prefix := testkit.Name(t, "jobs") + "-"
 	names := kafkax.NewNames(prefix)
-	createTopics(t, identity.Profile, names, nil, names.EventsNorm)
+	p.names = names
+	createTopics(t, identity.Profile, names, nil, names.EventsNorm, names.EventsNormDLQ, names.IngestRaw)
 	var err error
 	if p.conn, err = pgx.Connect(t.Context(), p.admin.Reveal()); err != nil {
 		t.Fatalf("nối PostgreSQL: %v", err)
@@ -220,6 +224,65 @@ func TestIssues_FromRealJob(t *testing.T) {
 	})
 }
 
+// TestAge_ClickHouseDown_Nano8: kho sự kiện chết từ đầu, và một bản ghi đã chờ mười phút trong events.norm. Sự cố vẫn mở, vì tuổi đo từ Kafka. Đo từ kho thì "log mới nhất" chỉ đứng yên, mà không ai biết nó đứng yên.
+func TestAge_ClickHouseDown_Nano8(t *testing.T) {
+	t.Parallel()
+	store := testkit.NewDialer(t)
+	store.Cut()
+	p := startJobs(t, "INSERT INTO siem.run_spans (started_at, last_tick_at) VALUES (now() - interval '1 hour', now())", app.WithClickHouseDial(store.Dial))
+	waiting := &kgo.Record{Topic: p.names.EventsNorm, Value: []byte("đang chờ"), Timestamp: time.Now().Add(-10 * time.Minute)}
+	if err := testkit.Producer(t).ProduceSync(t.Context(), waiting).FirstErr(); err != nil {
+		t.Fatal(err)
+	}
+	var s lease.Status
+	waitUntil(t, "store-check thấy bản ghi đang chờ", func() bool {
+		if err := lease.Ask(t.Context(), p.conn, monitor.StoreJobName, struct{}{}); err != nil {
+			return false // việc chưa được đăng ký
+		}
+		var err error
+		s, err = lease.ReadStatus(t.Context(), p.conn, monitor.StoreJobName)
+		return err == nil && len(s.Problems) > 0
+	})
+	if got := s.Problems[0]; got.Key != "store-late" || !got.Urgent || !strings.Contains(got.Text, "events.norm") {
+		t.Errorf("sự cố %+v, muốn store-late gấp ở events.norm", got)
+	}
+	// Việc hỏi thẳng kho thì hỏng, và nói là hỏng: không có con số nào thay cho "không biết".
+	waitUntil(t, "disk-check hỏng", func() bool {
+		s, err := lease.ReadStatus(t.Context(), p.conn, monitor.DiskJobName)
+		return err == nil && s.LastError != "" && s.LastOK.IsZero()
+	})
+}
+
+// TestJobs_EarlyWarningsRun: trên một bản cài khoẻ, bốn việc báo trước đều chạy tốt một lượt mà không thấy gì, và mỗi việc để lại số đo thật.
+func TestJobs_EarlyWarningsRun(t *testing.T) {
+	t.Parallel()
+	p := startJobs(t, "")
+	reports := map[string]string{}
+	for _, job := range []string{monitor.QueueJobName, monitor.StoreJobName, monitor.DiskJobName, detect.CheckJobName} {
+		waitUntil(t, job+" chạy tốt một lượt", func() bool {
+			s, err := lease.ReadStatus(t.Context(), p.conn, job)
+			if len(s.Problems) > 0 && s.Problems[0].Key != "disk-low" { // máy chạy bài có thể gần hết đĩa thật
+				t.Fatalf("%s thấy %+v", job, s.Problems)
+			}
+			reports[job] = string(s.Report)
+			return err == nil && !s.LastOK.IsZero()
+		})
+	}
+	if disk := reports[monitor.DiskJobName]; !strings.Contains(disk, `"days": 90`) || strings.Contains(disk, `"free": 0`) {
+		t.Errorf("disk-check: %s, muốn 90 ngày và chỗ trống thật", disk)
+	}
+	if out := p.ctl(t, "retention", "show"); !strings.Contains(out, "chưa đo, cần số liệu của một ngày") {
+		t.Errorf("retention show không nói gì về đĩa:\n%s", out)
+	}
+	waitUntil(t, "phép đo hàng đợi đủ hai topic", func() bool {
+		if err := lease.Ask(t.Context(), p.conn, monitor.QueueJobName, struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+		s, err := lease.ReadStatus(t.Context(), p.conn, monitor.QueueJobName)
+		return err == nil && strings.Count(string(s.Report), `"measured": true`) == 2
+	})
+}
+
 // TestJobs_ClickHouseDependency_TD32: jobs báo ClickHouse sống hay chết theo kết quả thật của lần đọc kho
 // gần nhất, từ việc nền lẫn từ luật. /readyz vẫn 200: kho chết không phải lỗi của tiến trình (ADR-0029).
 func TestJobs_ClickHouseDependency_TD32(t *testing.T) {
@@ -259,7 +322,7 @@ func TestJobs_ClickHouseDependency_TD32(t *testing.T) {
 		store.Cut()
 		// Ngược lại: mọi việc nền tới hạn sau một ngày.
 		p := startJobs(t, `INSERT INTO siem.job_state (job, period, next_run_at)
-			SELECT job, interval '1 day', now() + interval '1 day' FROM unnest(ARRAY['`+retention.CheckJob+`', '`+reconcile.JobName+`']) AS job`,
+			SELECT job, interval '1 day', now() + interval '1 day' FROM unnest(ARRAY['`+retention.CheckJob+`', '`+reconcile.JobName+`', '`+monitor.DiskJobName+`']) AS job`,
 			app.WithClickHouseDial(store.Dial))
 		waitUntil(t, "thấy kho chết", up(p, "0"))
 	})

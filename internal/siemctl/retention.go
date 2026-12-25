@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/retention"
 	"github.com/duongbui234/siem-go/internal/source"
 	"github.com/duongbui234/siem-go/internal/storage"
@@ -171,7 +172,15 @@ func showRetention(ctx context.Context, args, env []string, out, errOut io.Write
 	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
 		return err
 	}
-	return printRetention(out, declared, kept, job)
+	disk, err := monitor.ReadDisk(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if err := printRetention(out, declared, kept, job); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, disk)
+	return err
 }
 
 // printRetention in một dòng cho mỗi lớp đã khai hoặc có log, mỗi chỗ lệch một dòng, rồi trạng thái của

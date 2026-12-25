@@ -113,6 +113,42 @@ func ReadRange(ctx context.Context, cfg Config, s Slice) iter.Seq2[*Record, erro
 	}
 }
 
+// OldestUnread trả giờ Kafka của bản ghi cũ nhất trong topic mà group chưa chốt; ok là false khi nhóm đã đọc hết. Đó là câu trả lời cho "log
+// nhận lúc nào thì chưa đi qua chặng này", mà số bản ghi tồn đọng không nói được. Nhóm chưa chốt gì ở một partition thì coi như chưa đọc gì ở đó.
+//
+// Đọc đúng một bản ghi ở mỗi partition còn tồn đọng, không vào nhóm nào. Một partition không trả lời là cả câu hỏi hỏng: nó có thể chính là
+// partition đang kẹt. Chặn tới khi Kafka trả lời hoặc ctx hết hạn.
+func OldestUnread(ctx context.Context, insp *Inspector, cfg Config, group, topic string) (oldest time.Time, ok bool, err error) {
+	// Hỏi "đã đọc tới đâu" trước: phần nhóm đọc thêm trong lúc hỏi chỉ làm câu trả lời già hơn thật một chút, không trẻ hơn.
+	read, err := insp.Committed(ctx, group, topic)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	b, err := insp.Bounds(ctx, topic, time.Time{})
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	for p, end := range b.End {
+		next := max(read[p], b.Start[p])
+		if next >= end {
+			continue
+		}
+		one := Slice{Topic: topic, TopicID: b.TopicID, Partition: p, From: next, To: next + 1}
+		for r, err := range ReadRange(ctx, cfg, one) {
+			if _, gone := errors.AsType[*Trimmed](err); gone {
+				continue // Kafka vừa xoá đúng bản ghi đó; đối soát lo phần mất, lượt sau hỏi lại
+			}
+			if err != nil {
+				return time.Time{}, false, err
+			}
+			if !ok || r.Timestamp.Before(oldest) {
+				oldest, ok = r.Timestamp, true
+			}
+		}
+	}
+	return oldest, ok, nil
+}
+
 // pollSlice chờ lô kế tiếp của cl, không quá readStall, và kiểm nó đúng là của topic mang mã s.TopicID.
 func pollSlice(ctx context.Context, cl *kgo.Client, s Slice) ([]*Record, error) {
 	pctx, cancel := context.WithTimeout(ctx, readStall)

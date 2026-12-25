@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (6), khi viết mã:** bốn việc riêng thay cho phần thêm vào `issues`: `store-check`, `queue-check`, `disk-check`, `rule-check`. Tuổi của log chờ xét ở cả hai chặng; mẫu của đĩa nằm trong `job_state`, không thêm bảng; ba loại sự cố của luật đều gom từ bốn (mục 3.4, 3.5, 3.11, 3.12, ticket 35).
+
 **Thay đổi 26/12/2026 (5), khi viết mã:** sự kiện thử bật bằng `probe.token`; lượt nào có lần hỏng thì xét ngân sách ngay; Kafka chết thì sự cố mở sau khoảng một phút rưỡi, không phải năm; tên `smoke` bị chặn ở gói `source` thay vì ở ràng buộc (mục 3.3, ticket 34).
 
 **Thay đổi 26/12/2026 (4), khi viết mã:** khoá bản cài là `SIEM_INSTALL_KEY` thay cho đường dẫn `install.key_file`; có dấu ở PostgreSQL; phiếu chưa kiểm hay thiếu mục là một sự cố nhẹ (mục 3.7, ticket 30).
@@ -134,11 +136,25 @@ Khi viết mã:
 
 ### 3.4 Bản ghi chưa vào kho quá già
 
-Mức trễ tính bằng số bản ghi không nói được bao lâu. `issues` đọc đúng một bản ghi ở offset mà `event-sink` sắp đọc, bằng `kafkax.Inspector.ReadRange` đã có, và lấy giờ Kafka của nó. Quá 5 phút là sự cố gấp. Câu hỏi này không chạm ClickHouse, nên kho chết vẫn báo được (ca nano số 8). Giờ đó cũng là mốc "kho đã đủ tới" của mục 3.6.
+Mức trễ tính bằng số bản ghi không nói được bao lâu. Việc `store-check`, mỗi phút, đọc đúng một bản ghi ở offset mà nhóm sắp đọc, trên mỗi partition còn tồn (`kafkax.OldestUnread`), và lấy giờ Kafka của nó. Quá 5 phút lúc siem-go chạy là sự cố gấp `store-late`. Câu hỏi này không chạm ClickHouse, nên kho chết vẫn báo được (ca nano số 8).
+
+Khi viết mã:
+
+- **Hỏi cả hai chặng:** phần `ingest.raw` mà `normalizer` chưa đọc, và phần `events.norm` mà `event-sink` chưa ghi. Chỉ hỏi chặng sau thì `normalizer` chết trông như đã đọc hết, và mọi nguồn bị mục 3.6 đổ oan là im lặng.
+- Báo cáo của việc mang `through`: mọi log nhận trước lúc đó đã vào kho. Đó là mốc "kho đã đủ tới" của mục 3.6.
+- **Một chặng không trả lời thì cả lượt hỏng,** nên sự cố đang mở đứng yên. Vì vậy nó là một việc riêng, không nằm chung với `queue-check`, vốn không bao giờ hỏng.
 
 ### 3.5 Đĩa
 
-Mỗi giờ ghi cỡ kho và chỗ trống. Tốc độ là độ dốc của 7 ngày gần nhất. Cỡ lúc đủ hạn = tốc độ × số ngày giữ. Còn lớn thêm nhiều hơn chỗ trống thì đầy sau (chỗ trống ÷ tốc độ) ngày; dưới 7 ngày là sự cố. Chưa đủ 24 giờ mẫu thì in "chưa đo". Còn dưới 15 GB là sự cố gấp mà không cần dự báo.
+Việc `disk-check` chạy mỗi 5 phút, và mỗi giờ ghi một mẫu cỡ kho. Tốc độ là độ dốc của 7 ngày gần nhất. Cỡ lúc đủ hạn = tốc độ × số ngày giữ. Còn lớn thêm nhiều hơn chỗ trống thì đầy sau (chỗ trống ÷ tốc độ) ngày; dưới 7 ngày là sự cố. Chưa đủ 24 giờ mẫu thì in "chưa đo". Còn dưới 15 GB là sự cố gấp mà không cần dự báo.
+
+Khi viết mã:
+
+- **Độ dốc là đường thẳng khớp nhất** (bình phương nhỏ nhất) qua mọi mẫu, không phải hiệu hai đầu. Kho đã đủ hạn giữ thì mỗi nửa đêm tụt đúng một ngày, và hiệu hai đầu tuỳ vào chúng rơi trước hay sau lần tụt.
+- **Mẫu nằm trong `job_state`,** trong báo cáo của chính việc này: 168 mẫu, khoảng 4 KB. Không thêm bảng.
+- Số ngày giữ là hạn dài nhất trong các lớp mà nguồn đang dùng. Cái mất: bản cài có vài lớp thì dự báo sớm hơn thật.
+- Một khoá `disk-low` cho cả ổ của ClickHouse lẫn ổ của Kafka: ở kiểu một máy chúng là một ổ. Đã báo gấp thì phải lên quá 16 GB mới thôi.
+- `siemctl retention show` in dòng dự báo. Cái mất: phần khác trên cùng ổ, như ảnh Docker hay tệp của bạn, không nằm trong tốc độ; ngưỡng 15 GB lo phần đó.
 
 ### 3.6 Nguồn im lặng
 
@@ -187,7 +203,7 @@ Bảy chặng, mỗi chặng một câu hỏi có hoặc không: cửa nhận tr
 
 ### 3.11 Luật chạy trễ
 
-Mỗi nhịp, `issues` đọc `siem.rule_state` và `siem.rule_gaps`, là hai bảng `detect` đã ghi từ giai đoạn 1:
+Mỗi phút, việc `rule-check` của gói `detect` đọc `siem.rule_state` và `siem.rule_gaps`, là hai bảng `detect` đã ghi từ giai đoạn 1:
 
 | Khoá | Điều kiện | Loại |
 |---|---|---|
@@ -195,11 +211,11 @@ Mỗi nhịp, `issues` đọc `siem.rule_state` và `siem.rule_gaps`, là hai b�
 | `rule-disabled:<luật>` | Luật đã bị ngắt vì sập hay hết giờ nhiều lần | Gấp: từ đó không gì tự bật lại nó |
 | `rule-gap:<luật>` | Có khoảng hở mới trong 24 giờ qua | Nhẹ; tự đóng sau 24 giờ |
 
-Kế hoạch viết "chậm hơn chu kỳ cộng 60 giây quá 1% số lần". Đếm phần trăm thì phải lưu từng lần chạy của từng luật; mốc cũ 5 phút thì không phải lưu gì. Cái mất: luật chậm vài phút, lặp đi lặp lại, không thành sự cố, chỉ thấy ở `siem_detect_mark_age_seconds`. Từ 4 luật cùng trễ thì gom thành một sự cố `rule-late:many`, vì nguyên nhân gần như chắc chắn là kho.
+Kế hoạch viết "chậm hơn chu kỳ cộng 60 giây quá 1% số lần". Đếm phần trăm thì phải lưu từng lần chạy của từng luật; mốc cũ 5 phút thì không phải lưu gì. Cái mất: luật chậm vài phút, lặp đi lặp lại, không thành sự cố, chỉ thấy ở `siem_detect_mark_age_seconds`. Từ 4 luật cùng trễ thì gom thành một sự cố `rule-late:many`, vì nguyên nhân gần như chắc chắn là kho. Luật bị ngắt và khoảng hở cũng gom như vậy: tắt máy năm ngày thì mọi luật cùng có một khoảng hở. Luật đã gỡ khỏi tệp hay đang tạm dừng thì không xét.
 
 ### 3.12 Hàng đợi sắp đầy
 
-`ingest` và `normalizer` đã đo mức đầy, nhưng chúng không được cần tới PostgreSQL (INV-15), nên không mở sự cố được. Việc nền `queue-check` của `jobs` tự đo lấy, bằng chính `kafkax.Fill` ở chế độ chỉ đọc: không gắn vào producer nào, không đăng ký số đo, tệp nhớ riêng trong `state_dir`.
+`ingest` và `normalizer` đã đo mức đầy, nhưng chúng không được cần tới PostgreSQL (INV-15), nên không mở sự cố được. Việc nền `queue-check` của `jobs` tự đo lấy, bằng chính `kafkax.Fill` ở chế độ chỉ đọc: không gắn vào producer nào, không đăng ký số đo, tệp nhớ riêng ở `state_dir/jobs`. Khoá là `queue-filling:<topic>`, tên topic không có tiền tố. Hai hàng đợi cùng không đo được thì là một sự cố `queue-unmeasured`: nguyên nhân luôn là Kafka.
 
 | Điều kiện, ở `ingest.raw` hay `events.norm` | Loại |
 |---|---|
@@ -327,7 +343,7 @@ WHERE NOT isempty(o);
 | Tình huống | Người dùng thấy | Bên trong |
 |---|---|---|
 | PostgreSQL chết | Chuông canh báo sau khoảng 3 phút | Không mở, không gửi được gì; nhịp chuông ngừng |
-| ClickHouse chết | Một tin "bản ghi chưa vào kho quá già" sau 5 phút | Nguồn im đứng yên, không mở không đóng |
+| ClickHouse chết | Một tin "log chưa vào kho" sau 6 phút (đo 26/12/2026), đóng 1 phút sau khi kho sống lại | Nguồn im đứng yên, không mở không đóng |
 | Kafka chết | Một tin "nhận log hỏng" sau khoảng một phút rưỡi; siem-go vừa bật dưới 5 phút thì chờ đủ 30 mẫu | Sự kiện thử bị 503 hay không được trả lời |
 | `jobs` chết | Chuông canh báo | Không gì khác báo được |
 | Một kênh hỏng | Tin tới bằng kênh kia, kèm sự cố `channel-down` | Kênh đỏ vẫn thử lại; được một lần là hết đỏ |
