@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 30):** cửa syslog có trần riêng, không dùng chung với cửa HTTP, và `siem_syslog_connections` thay tên `siem_ingest_connections` (mục 5 và 7); một nguồn chiếm hết trần là nợ TD-33.
+
 **Thay đổi 25/12/2026 (ticket 29):** điểm ngẫu nhiên sinh từ cặp (hạt giống, số điểm), hạn đồng hồ ngẫu nhiên dưới 10 giây thay vì đúng 10 giây, hai bản cài chạy song song cho hai kiểu; lượt đêm thêm e2e 10 phút (mục 3.12).
 
 **Thay đổi 25/12/2026 (ticket 28):** ghi cách bộ giết nhận ra từng khe, hai bài chia nhau mười ba điểm, và bài kéo hạn của luật về bây giờ thay vì chờ nhịp một phút (mục 3.12).
@@ -795,7 +797,7 @@ Kho sự kiện không đổi lược đồ; chỉ hồ sơ tài khoản đọc 
 | Lùi sau khi sập | 0; 5 phút; 30 phút; 6 giờ | | ADR-0041 |
 | Giá trị thực thể lưu | 1.024 byte | Cắt, cờ | Đoán |
 | API `limit`; con trỏ; thân `close`; `note` | 1–500; 1 giờ; 8 KiB; 4 KiB | 400 | |
-| Kết nối syslog cùng lúc (TD-29) | 1.024 | Kết nối mới chờ ở hàng đợi của hệ điều hành | Cùng số với cửa HTTP |
+| Kết nối syslog cùng lúc (TD-29) | 1.024, kể cả đang bắt tay | Kết nối mới chờ ở hàng đợi của hệ điều hành; `siem_syslog_connections` đứng ở 1.024 | Cùng số với cửa HTTP nhưng đếm riêng, để kết nối chưa xác thực của cửa này không lấy chỗ của cửa kia. Chung cho mọi nguồn (TD-33) |
 
 Trần là hằng trong mã, chưa phải cấu hình.
 
@@ -825,7 +827,7 @@ Trần là hằng trong mã, chưa phải cấu hình.
 | `siem_detect_rule_disabled` | `rule` | 0 hay 1 |
 | `siem_alerts_total` | `rule`, `outcome` = `created`, `updated` | |
 | `siem_detect_store_errors_total` | `kind` | Lần chạy hỏng vì kho sự kiện, theo loại lỗi của `chquery` (`authentication_failed`, `access_denied`, `network`…). Chỗ đặt báo động khi sai mật khẩu |
-| `siem_syslog_connections` | | gauge |
+| `siem_syslog_connections` | | gauge, tính cả kết nối đang bắt tay; thay `siem_ingest_connections` của giai đoạn 0 |
 
 Log: lần chạy ở DEBUG; khoảng hở WARN; ngắt luật ERROR; cảnh báo mới INFO kèm `rule_id`, `alert_id`. **Không log giá trị thực thể hay câu chứa nội dung log** (T-17).
 

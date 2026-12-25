@@ -179,7 +179,7 @@ func TestReader_DefaultLimit(t *testing.T) {
 
 // TestReader_ReleasesLargeBuffer: sau một dòng dài, bộ đệm lớn được nhả ngay ở lời gọi Next kế tiếp,
 // trước khi nó chặn chờ byte mới. Không nhả thì mỗi kết nối từng gửi một dòng dài giữ 256 KiB cho tới
-// khi đóng, mà số kết nối syslog chưa có trần (TD-29).
+// khi đóng: nhân với 1.024 kết nối mà cửa syslog cho phép là 256 MiB.
 func TestReader_ReleasesLargeBuffer(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("x", 200<<10)

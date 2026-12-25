@@ -6,12 +6,15 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -349,6 +352,100 @@ func TestIngest_SlowBodyOverTLS_T22(t *testing.T) {
 				d.shutdown()
 				if err := <-served; err != nil {
 					t.Errorf("serveHTTP: %v", err)
+				}
+			})
+		})
+	}
+}
+
+// Trần của cửa syslog tính cả kết nối đang bắt tay, và không kết nối dở hay việc tắt nào giữ chỗ mãi
+// (T-22, TD-29). Bài chạy vòng nhận thật trên listener trong bộ nhớ, theo đồng hồ giả; client không
+// gửi byte nào nên bắt tay không bao giờ xong và không cần chứng chỉ. Kết nối đã xác thực thì ở
+// TestSyslog_ConnectionLimit_T22.
+func TestSyslog_HalfHandshakeAndStop_T22(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		stop bool // tắt cổng khi client thứ hai còn đang chờ chỗ
+		at   time.Duration
+	}{
+		{name: "bắt tay dở trả chỗ khi quá hạn", at: handshakeTimeout},
+		{name: "tắt không chờ bắt tay dở", stop: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				g := &Gateway{
+					log:         slog.New(slog.DiscardHandler),
+					m:           newMetrics(),
+					syslogTLS:   &tls.Config{MinVersion: tls.VersionTLS12},
+					syslogLimit: 1,
+				}
+				reg := prometheus.NewRegistry()
+				if err := g.m.register(reg); err != nil {
+					t.Fatal(err)
+				}
+				inner := newPipeListener()
+				l := g.syslogListener(inner)
+				ctx, cancel := context.WithCancelCause(t.Context())
+				var wg sync.WaitGroup
+				wg.Go(func() { g.acceptSyslog(ctx, l, &wg, cancel) })
+				stop := func() {
+					cancel(nil)
+					_ = l.Close() // Run đóng listener khi ctx huỷ
+					wg.Wait()
+				}
+				defer stop()
+
+				first, err := inner.dial()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = first.Close() }()
+				start := time.Now()
+				type dialed struct {
+					conn  net.Conn
+					err   error
+					after time.Duration
+				}
+				second := make(chan dialed, 1)
+				go func() {
+					c, err := inner.dial()
+					second <- dialed{conn: c, err: err, after: time.Since(start)}
+				}()
+				synctest.Wait()
+				select {
+				case <-second:
+					t.Fatal("kết nối thứ hai được nhận khi trần là 1")
+				default:
+				}
+				if n := counter(t, reg, "siem_syslog_connections"); n != 1 {
+					t.Errorf("siem_syslog_connections = %v, muốn 1", n)
+				}
+
+				if tt.stop {
+					stop()
+					if elapsed := time.Since(start); elapsed != tt.at {
+						t.Errorf("tắt mất %v, muốn %v", elapsed, tt.at)
+					}
+					if n := counter(t, reg, "siem_syslog_connections"); n != 0 {
+						t.Errorf("sau khi tắt còn %v kết nối", n)
+					}
+				}
+				got := <-second
+				if tt.stop {
+					if !errors.Is(got.err, net.ErrClosed) {
+						t.Errorf("client đang chờ lúc tắt: %v, muốn bị từ chối", got.err)
+					}
+					return
+				}
+				if got.err != nil || got.after != tt.at {
+					t.Fatalf("client thứ hai: lỗi %v sau %v, muốn vào sau %v", got.err, got.after, tt.at)
+				}
+				defer func() { _ = got.conn.Close() }()
+				if n := counter(t, reg, "siem_ingest_rejected_total"); n != 1 {
+					t.Errorf("siem_ingest_rejected_total = %v, muốn 1 lần bắt tay quá hạn", n)
 				}
 			})
 		})

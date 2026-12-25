@@ -140,6 +140,8 @@ type options struct {
 	noClientCA bool     // không khai client_ca: cửa syslog không mở
 	noTLS      bool     // không khai chứng chỉ nào
 	logs       io.Writer
+	// syslogLimit hạ trần kết nối của cửa syslog; 0: giữ mặc định.
+	syslogLimit int
 }
 
 // testInstall là mã bản cài của gateway trong các bài này.
@@ -180,6 +182,9 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	if err != nil {
 		t.Fatalf("ingest.New: %v", err)
 	}
+	if o.syslogLimit > 0 {
+		gw.SetSyslogLimit(o.syslogLimit)
+	}
 	ready := make(chan struct{})
 	probe := health.NewChecker(func() { close(ready) }).Probe("ingest")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -210,8 +215,9 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	return g
 }
 
-// dial mở kết nối TLS tới gateway bằng chứng chỉ client (nil: không trình chứng chỉ).
-func (g *gateway) dial(t *testing.T, client *testkit.Pair) (*tls.Conn, error) {
+// clientTLS là cấu hình TLS của một nguồn: tin CA của máy chủ, trình chứng chỉ client (nil: không
+// trình). ServerName lấy từ địa chỉ cửa, cần khi bài tự bọc kết nối TCP bằng tls.Client.
+func (g *gateway) clientTLS(t *testing.T, client *testkit.Pair) *tls.Config {
 	t.Helper()
 	caPEM, err := os.ReadFile(g.ca)
 	if err != nil {
@@ -219,7 +225,11 @@ func (g *gateway) dial(t *testing.T, client *testkit.Pair) (*tls.Conn, error) {
 	}
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(caPEM)
-	cfg := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	host, _, err := net.SplitHostPort(g.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &tls.Config{RootCAs: roots, ServerName: host, MinVersion: tls.VersionTLS12}
 	if client != nil {
 		pair, err := tls.LoadX509KeyPair(client.CertFile, client.KeyFile)
 		if err != nil {
@@ -227,7 +237,13 @@ func (g *gateway) dial(t *testing.T, client *testkit.Pair) (*tls.Conn, error) {
 		}
 		cfg.Certificates = []tls.Certificate{pair}
 	}
-	d := tls.Dialer{Config: cfg}
+	return cfg
+}
+
+// dial mở kết nối TLS tới gateway bằng chứng chỉ client (nil: không trình chứng chỉ).
+func (g *gateway) dial(t *testing.T, client *testkit.Pair) (*tls.Conn, error) {
+	t.Helper()
+	d := tls.Dialer{Config: g.clientTLS(t, client)}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	c, err := d.DialContext(ctx, "tcp", g.addr)
@@ -635,6 +651,67 @@ func TestSyslog_RevokedCertClosesOpenConn_INV09(t *testing.T) {
 				t.Errorf("đã nhận %d bản ghi, muốn 1", got)
 			}
 		})
+	}
+}
+
+// Cửa syslog giữ tối đa n kết nối: kết nối thứ n+1 nối được TCP nhưng chờ ở hàng đợi của hệ điều
+// hành, không bị từ chối; một kết nối đóng thì nó bắt tay xong và log của nó được nhận (T-22, TD-29).
+// Trần đặt là 2 bằng SetSyslogLimit.
+func TestSyslog_ConnectionLimit_T22(t *testing.T) {
+	t.Parallel()
+	topic := testkit.Topic(t, 1)
+	pki := testkit.NewPKI(t)
+	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
+	gw := startGateway(t, pki, options{topic: topic, syslogLimit: 2}, source{"web-01", web})
+
+	// send ghi dòng thứ i lên c.
+	send := func(c *tls.Conn, i int) {
+		t.Helper()
+		if _, err := c.Write(octet(syslog("web-01", i, 0))); err != nil {
+			t.Fatalf("gửi dòng %d: %v", i, err)
+		}
+	}
+	var open []*tls.Conn
+	for i := range 2 {
+		c, err := gw.dial(t, &web)
+		if err != nil {
+			t.Fatalf("kết nối %d: %v", i+1, err)
+		}
+		open = append(open, c)
+		send(c, i)
+	}
+	gw.waitAcked(t, "web-01", 2, 30*time.Second)
+
+	var d net.Dialer
+	raw, err := d.DialContext(t.Context(), "tcp", gw.addr)
+	if err != nil {
+		t.Fatalf("kết nối thứ ba phải nằm ở hàng đợi, không bị từ chối: %v", err)
+	}
+	third := tls.Client(raw, gw.clientTLS(t, &web))
+	t.Cleanup(func() { _ = third.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	handshake := make(chan error, 1)
+	go func() { handshake <- third.HandshakeContext(ctx) }()
+	select {
+	case err := <-handshake:
+		t.Fatalf("kết nối thứ ba bắt tay xong khi trần là 2 (lỗi %v)", err)
+	case <-time.After(time.Second):
+	}
+	if n := gw.metric(t, "siem_syslog_connections", nil); n != 2 {
+		t.Errorf("siem_syslog_connections = %v khi chạm trần, muốn 2", n)
+	}
+
+	if err := open[0].Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-handshake; err != nil {
+		t.Fatalf("một kết nối đã đóng mà kết nối thứ ba không vào: %v", err)
+	}
+	send(third, 2)
+	gw.waitAcked(t, "web-01", 3, 30*time.Second)
+	if n := gw.metric(t, "siem_syslog_connections", nil); n != 2 {
+		t.Errorf("siem_syslog_connections = %v sau khi một kết nối thay chỗ, muốn 2", n)
 	}
 }
 

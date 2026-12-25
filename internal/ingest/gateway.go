@@ -46,6 +46,10 @@ const (
 	// produceLinger là thời gian producer chờ gom lô. Dài hơn mặc định vì một kết nối gửi liên tục
 	// thì lô to đỡ tốn yêu cầu, còn syslog không có Ack nên nguồn không thấy độ trễ này.
 	produceLinger = 20 * time.Millisecond
+	// maxSyslogConnections là trần số kết nối cùng lúc của cửa syslog, kể cả kết nối đang bắt tay
+	// (T-22). Cùng số với cửa HTTP. Nguồn syslog giữ kết nối lâu, nên đây cũng là trần số nguồn gửi
+	// cùng lúc vào một bản ingest; con số chưa đo.
+	maxSyslogConnections = 1024
 	// maxBufferedRecords đủ lớn để trần byte, không phải trần số bản ghi, là thứ chạm trước.
 	maxBufferedRecords = 1 << 20
 	// minProducerBufferBytes đủ cho bản ghi Kafka của một lô HTTP lớn nhất: thân 4 MiB cộng phong bì
@@ -63,8 +67,10 @@ type Gateway struct {
 	gatewayID string
 	// syslogTLS nil nghĩa là không mở cửa syslog; httpTLS nil nghĩa là cửa HTTP không có TLS.
 	syslogTLS, httpTLS *tls.Config
-	dir                identity.Directory
-	producer           *kafkax.Producer
+	// syslogLimit là maxSyslogConnections; chỉ test hạ nó xuống, trước khi gọi Run.
+	syslogLimit int
+	dir         identity.Directory
+	producer    *kafkax.Producer
 	// ready là kafka.Ready: chưa đóng thì chưa kết nối nào được đọc.
 	ready <-chan struct{}
 	pub   *publish.Publisher
@@ -129,6 +135,8 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		ready:     kafka.Ready,
 		pub:       pub,
 		m:         m,
+
+		syslogLimit: maxSyslogConnections,
 	}, nil
 }
 
@@ -220,7 +228,7 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		}
 		addr := l.Addr()
 		g.bound.Store(&addr)
-		syslog = tls.NewListener(l, g.syslogTLS)
+		syslog = g.syslogListener(l)
 		defer func() { _ = l.Close() }() // đã đóng khi tắt bình thường; đường lỗi bên dưới cần nó
 	}
 	hl, err := lc.Listen(ctx, "tcp", g.httpAddr)
@@ -289,6 +297,13 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		return fmt.Errorf("drain ingest queue: %w", err)
 	}
 	return nil
+}
+
+// syslogListener dựng listener của cửa syslog trên l: trần kết nối nằm dưới TLS, nên kết nối đang bắt
+// tay cũng được tính. Accept của nó trả *tls.Conn như serve đòi; đóng nó thì đóng l và đánh thức
+// Accept đang chờ chỗ. Dùng trong Run và trong test của chính việc nối dây này.
+func (g *Gateway) syslogListener(l net.Listener) net.Listener {
+	return tls.NewListener(newLimitListener(l, g.syslogLimit), g.syslogTLS)
 }
 
 // acceptSyslog nhận kết nối syslog tới khi listener đóng, mỗi kết nối một goroutine trong wg. Người

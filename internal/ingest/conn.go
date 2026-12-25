@@ -186,8 +186,8 @@ type metrics struct {
 func newMetrics() metrics {
 	return metrics{
 		connections: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "siem_ingest_connections",
-			Help: "Open syslog TLS connections.",
+			Name: "siem_syslog_connections",
+			Help: "Open syslog TLS connections, handshaking ones included.",
 		}),
 		rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_ingest_rejected_total",

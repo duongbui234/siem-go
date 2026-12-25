@@ -406,7 +406,8 @@ func TestIngest_Unauthorized_T05(t *testing.T) {
 	}
 }
 
-// counter đọc một counter có nhãn door và reason, hay code; 0 khi chưa có chuỗi đó.
+// counter đọc một counter hay gauge có các giá trị nhãn labels (door và reason, hay code); 0 khi chưa
+// có chuỗi đó.
 func counter(t *testing.T, reg *prometheus.Registry, name string, labels ...string) float64 {
 	t.Helper()
 	mfs, err := reg.Gather()
@@ -428,7 +429,8 @@ func counter(t *testing.T, reg *prometheus.Registry, name string, labels ...stri
 					continue metric
 				}
 			}
-			return m.GetCounter().GetValue()
+			// Getter của protobuf chịu nil: số đo chỉ mang một trong hai.
+			return m.GetCounter().GetValue() + m.GetGauge().GetValue()
 		}
 	}
 	return 0
