@@ -35,19 +35,30 @@ func (in *install) reconcileNow(t *testing.T, args ...string) string {
 }
 
 // dropPart xoá khối lớn nhất của kho, và trả số sự kiện đã mất cùng nó; "0" khi kho rỗng. Dừng gộp khối
-// trong lúc đó: khối vừa chọn mà bị gộp vào khối khác thì không còn tên ấy để xoá.
+// trong lúc đó: khối vừa chọn mà bị gộp vào khối khác thì không còn tên ấy để xoá. Khối đã được hẹn gộp từ trước thì
+// ClickHouse không cho xoá, mà dừng gộp là lượt gộp đó không bao giờ xong: khi ấy thả cho nó chạy rồi chọn lại. Lượt gộp
+// vừa xong ngay trước lệnh xoá cũng vậy: tên khối không còn.
 func (in *install) dropPart(t *testing.T, rows func(*testing.T, string) []string) string {
 	t.Helper()
 	table := in.chDB + ".events"
-	testkit.ClickHouseExec(t, "SYSTEM STOP MERGES "+table)
 	defer testkit.ClickHouseExec(t, "SYSTEM START MERGES "+table)
-	biggest := rows(t, "SELECT concat(_part, ' ', toString(count())) FROM events GROUP BY _part ORDER BY count() DESC, _part LIMIT 1")
-	if len(biggest) == 0 {
-		return "0"
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		testkit.ClickHouseExec(t, "SYSTEM STOP MERGES "+table)
+		biggest := rows(t, "SELECT concat(_part, ' ', toString(count())) FROM events GROUP BY _part ORDER BY count() DESC, _part LIMIT 1")
+		if len(biggest) == 0 {
+			return "0"
+		}
+		part, gone, _ := strings.Cut(biggest[0], " ")
+		err := testkit.ClickHouseTry("ALTER TABLE " + table + " DROP PART '" + part + "'")
+		if err == nil {
+			return gone
+		}
+		merging := strings.Contains(err.Error(), "PART_IS_TEMPORARILY_LOCKED") || strings.Contains(err.Error(), "NO_SUCH_DATA_PART")
+		if !merging || time.Now().After(deadline) {
+			t.Fatalf("xoá khối %s: %v", part, err)
+		}
+		testkit.ClickHouseExec(t, "SYSTEM START MERGES "+table)
 	}
-	part, gone, _ := strings.Cut(biggest[0], " ")
-	testkit.ClickHouseExec(t, "ALTER TABLE "+table+" DROP PART '"+part+"'")
-	return gone
 }
 
 // TestReconcile_DropPart_INV12 (F-13): mất khối trong kho thì một lượt đối soát lấy lại đúng những dòng đó,

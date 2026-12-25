@@ -44,6 +44,12 @@ func ClickHouseExec(t testing.TB, sql string) string {
 	return out
 }
 
+// ClickHouseTry như ClickHouseExec nhưng trả lỗi, cho bài mà một lời từ chối của máy chủ là chuyện phải xử lý chứ chưa phải là hỏng.
+func ClickHouseTry(sql string) error {
+	_, err := clickHouseHTTP(sql)
+	return err
+}
+
 // ClickHouseDatabase trả tên database ngẫu nhiên cho một test; database chưa được tạo, để test
 // migration thấy đúng một database rỗng. Khi test xong, testkit gỡ quyền trên database đó rồi xoá
 // nó bằng DROP … SYNC, để nhánh trong Keeper cũng mất: ClickHouse không tự gỡ quyền khi DROP
