@@ -7,11 +7,15 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Metrics là metric của Normalizer. Nhãn chỉ có tên parser, loại lỗi, topic, giai đoạn: số giá trị
-// có hạn, không có nguồn hay định danh (quy-tac-code mục 10).
+// sourceUnknown là nhãn nguồn của bản ghi mà bảng nguồn không có, hay không đọc được tới tên nguồn. Tên trong bản ghi không bao giờ thành nhãn khi chưa thấy nó
+// trong bảng: nhãn chỉ được mang những tên do người quản trị đặt, nên số chuỗi có hạn (T-17). Trùng tên với một nguồn thật thì không được, vì "_" không có trong tên nguồn.
+const sourceUnknown = "_unknown"
+
+// Metrics là metric của Normalizer. Nhãn chỉ có tên nguồn trong bảng, tên parser, loại lỗi, topic, giai đoạn: số giá trị
+// có hạn, không có định danh nào (quy-tac-code mục 10).
 type Metrics struct {
-	records          *prometheus.CounterVec // result: event, base_event, dlq
-	parseErrors      *prometheus.CounterVec // parser, kind
+	records          *prometheus.CounterVec // source; result: event, base_event, dlq
+	parseErrors      *prometheus.CounterVec // source, parser, kind
 	dlq              *prometheus.CounterVec // topic, stage
 	panics           *prometheus.CounterVec // stage
 	reservedStripped *prometheus.CounterVec // parser
@@ -25,12 +29,12 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	m := &Metrics{
 		records: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_normalize_records_total",
-			Help: "Records read from ingest.raw by outcome (event, base_event, dlq).",
-		}, []string{"result"}),
+			Help: "Records read from ingest.raw by source and outcome (event, base_event, dlq).",
+		}, []string{"source", "result"}),
 		parseErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_normalize_parse_errors_total",
-			Help: "Records turned into Base Event because parsing failed, by parser and kind.",
-		}, []string{"parser", "kind"}),
+			Help: "Records turned into Base Event because parsing failed, by source, parser and kind.",
+		}, []string{"source", "parser", "kind"}),
 		dlq: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_dlq_records_total",
 			Help: "Records written to a dead letter topic, by topic and stage.",

@@ -2,7 +2,6 @@ package monitor
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -87,10 +86,7 @@ func ReadDisk(ctx context.Context, db lease.DB) (DiskReport, error) {
 	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
 		return DiskReport{}, err
 	}
-	var r DiskReport
-	if json.Unmarshal(s.Report, &r) != nil {
-		return DiskReport{}, nil
-	}
+	r, _ := lease.ReportOf[DiskReport](s)
 	return r, nil
 }
 

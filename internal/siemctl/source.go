@@ -54,6 +54,7 @@ func parseSourceCommand(args []string) (sourceCommand, error) {
 	parser := flags.String("parser", "", "parser of the source")
 	timezone := flags.String("tz", "", "IANA timezone of log lines without one")
 	class := flags.Int("class", 0, "storage class")
+	silent := flags.String("silent-after", "", "open an issue when the source sends nothing for this long, for example 30m or 38h; empty stops watching it")
 	if err := parseFlags(flags, rest, 0); err != nil {
 		return sourceCommand{}, err
 	}
@@ -66,8 +67,18 @@ func parseSourceCommand(args []string) (sourceCommand, error) {
 			cmd.change.Timezone = timezone
 		case "class":
 			cmd.change.StorageClass = class
+		case "silent-after":
+			cmd.change.SilentAfter = new(*time.Duration)
 		}
 	})
+	// Cờ có gõ mà rỗng là "thôi canh", khác với "0 phút", vốn không phải một ngưỡng dùng được.
+	if cmd.change.SilentAfter != nil && *silent != "" {
+		d, err := time.ParseDuration(*silent)
+		if err != nil {
+			return sourceCommand{}, fmt.Errorf("-silent-after %q: want something like 30m or 38h, or an empty value to stop watching; %s", *silent, usage)
+		}
+		*cmd.change.SilentAfter = &d
+	}
 	switch {
 	case cmd.verb == "create" && cmd.change.Parser == nil:
 		return sourceCommand{}, fmt.Errorf("source create needs -parser; %s", usage)
@@ -77,9 +88,12 @@ func parseSourceCommand(args []string) (sourceCommand, error) {
 	return cmd, nil
 }
 
-// newSource dựng nguồn của `source create` từ các cờ: không gõ -tz là UTC, không gõ -class là lớp 0.
+// newSource dựng nguồn của `source create` từ các cờ: không gõ -tz là UTC, không gõ -class là lớp 0, không gõ -silent-after là ngưỡng mặc định.
 func (c sourceCommand) newSource() source.Source {
-	src := source.Source{ID: c.id, Parser: *c.change.Parser, Timezone: "UTC"}
+	src := source.Source{ID: c.id, Parser: *c.change.Parser, Timezone: "UTC", SilentAfter: new(source.DefaultSilentAfter)}
+	if c.change.SilentAfter != nil {
+		src.SilentAfter = *c.change.SilentAfter
+	}
 	if c.change.Timezone != nil {
 		src.Timezone = *c.change.Timezone
 	}
@@ -121,6 +135,9 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 	// Chứng chỉ của nguồn là danh tính, đi cùng đường với token.
 	if len(args) > 0 && args[0] == "cert" {
 		return runIdentity(ctx, source.KindCert, args[1:], env, out, errOut)
+	}
+	if len(args) > 0 && args[0] == "health" {
+		return sourceHealth(ctx, args[1:], env, out, errOut)
 	}
 	cmd, err := parseSourceCommand(args)
 	if err != nil {
@@ -173,7 +190,7 @@ func confirmSources(ctx context.Context, store *source.Store, errOut io.Writer) 
 // asUsage đổi lỗi "giá trị bị từ chối" của kho thành UsageError (mã thoát 2). Lỗi khác, kể cả nguồn
 // đã có hay không có, giữ mã 1.
 func asUsage(err error) error {
-	for _, rejected := range []error{source.ErrBadName, source.ErrUnknownParser, source.ErrBadTimezone, source.ErrUnknownClass, source.ErrBadID, source.ErrBadRetention} {
+	for _, rejected := range []error{source.ErrBadName, source.ErrUnknownParser, source.ErrBadTimezone, source.ErrUnknownClass, source.ErrBadSilence, source.ErrBadID, source.ErrBadRetention} {
 		if errors.Is(err, rejected) {
 			return &UsageError{Err: err}
 		}
@@ -181,7 +198,7 @@ func asUsage(err error) error {
 	return err
 }
 
-// printSources in bảng nguồn, cột thẳng hàng. Lỗi trả về là lỗi ghi ra out.
+// printSources in bảng nguồn, cột thẳng hàng. Ngưỡng im lặng nằm ở `source health`, cạnh con số để so nó. Lỗi trả về là lỗi ghi ra out.
 func printSources(out io.Writer, sources []source.Source) error {
 	// tabwriter giữ lại cả bảng rồi mới căn cột theo ô rộng nhất, nên lỗi ghi chỉ lộ ra ở Flush.
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)

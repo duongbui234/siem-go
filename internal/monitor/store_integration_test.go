@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
 )
@@ -44,7 +46,11 @@ func TestStoreLate(t *testing.T) {
 			return time.Now().Add(-age), ok, broken
 		}}
 	}
-	job := monitor.StoreJob(b.app, []monitor.Stage{stage("ingest.raw"), stage("events.norm")})
+	pipeline, err := monitor.NewPipeline([]monitor.Stage{stage("ingest.raw"), stage("events.norm")}, prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := pipeline.StoreJob(b.app)
 	step := func(what string, list ...string) {
 		t.Helper()
 		keys, err := b.run(t, job)

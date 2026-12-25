@@ -3,8 +3,11 @@ package monitor
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -95,29 +98,59 @@ type Stage struct {
 	Oldest func(ctx context.Context) (at time.Time, ok bool, err error)
 }
 
+// Pipeline là đường từ cửa nhận tới kho, theo thứ tự các chặng. Hai việc hỏi nó: store-check, và source-check để không đổ oan cho nguồn khi chính đường này đang kẹt.
+type Pipeline struct {
+	stages []Stage
+	age    prometheus.Gauge
+}
+
+// NewPipeline đăng ký số đo vào reg.
+func NewPipeline(stages []Stage, reg prometheus.Registerer) (*Pipeline, error) {
+	p := &Pipeline{stages: stages, age: prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "siem_unstored_age_seconds",
+		Help: "Age of the oldest accepted record that is not in the event store yet; NaN when Kafka did not answer.",
+	})}
+	p.age.Set(math.NaN())
+	if err := reg.Register(p.age); err != nil {
+		return nil, fmt.Errorf("register pipeline metrics: %w", err)
+	}
+	return p, nil
+}
+
+// through trả lúc mà mọi log nhận trước đó đã vào kho, và chặng đang giữ mốc đó lại; không chặng nào giữ thì là lúc bắt đầu hỏi. Một chặng không trả lời thì không có mốc nào: nó có thể chính là chặng đang kẹt.
+func (p *Pipeline) through(ctx context.Context) (at time.Time, stuck string, err error) {
+	now := time.Now() // trước khi hỏi: log tới trong lúc hỏi không được tính là đã vào kho
+	at = now
+	for _, s := range p.stages {
+		oldest, ok, err := s.Oldest(ctx)
+		if err != nil {
+			p.age.Set(math.NaN())
+			return time.Time{}, "", fmt.Errorf("read the oldest waiting record of %s: %w", s.Name, err)
+		}
+		if ok && oldest.Before(at) {
+			at, stuck = oldest, s.Name
+		}
+	}
+	p.age.Set(now.Sub(at).Seconds())
+	return at.UTC(), stuck, nil
+}
+
 // StoreReport là kết quả một lượt của store-check, lưu trong job_state.
 type StoreReport struct {
-	// Through là lúc mà mọi log nhận trước đó đã vào kho. Kho trễ thì nó đứng lại, nên ai xét "nguồn này im bao lâu" bằng nó sẽ không đổ oan cho nguồn.
+	// Through là lúc mà mọi log nhận trước đó đã vào kho.
 	Through time.Time `json:"through"`
 }
 
 // StoreJob là việc nền báo khi log đã nhận chờ quá lâu mà chưa vào kho. Hỏi Kafka chứ không hỏi ClickHouse, nên kho chết vẫn báo được (ca nano số 8). Một chặng không trả lời thì cả lượt hỏng,
 // và sự cố đang mở giữ nguyên.
-func StoreJob(db lease.DB, stages []Stage) lease.Job {
+func (p *Pipeline) StoreJob(db lease.DB) lease.Job {
 	return lease.Job{Name: StoreJobName, Period: checkEvery, Retry: checkEvery, Run: func(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
-		now := time.Now() // trước khi hỏi: log tới trong lúc hỏi không được tính là đã vào kho
-		oldest, stuck := now, ""
-		for _, s := range stages {
-			at, ok, err := s.Oldest(ctx)
-			if err != nil {
-				return lease.Outcome{}, fmt.Errorf("read the oldest waiting record of %s: %w", s.Name, err)
-			}
-			if ok && at.Before(oldest) {
-				oldest, stuck = at, s.Name
-			}
+		oldest, stuck, err := p.through(ctx)
+		if err != nil {
+			return lease.Outcome{}, err
 		}
-		out := lease.Outcome{Report: StoreReport{Through: oldest.UTC()}}
-		age := now.Sub(oldest)
+		out := lease.Outcome{Report: StoreReport{Through: oldest}}
+		age := time.Since(oldest)
 		if age <= storeLate {
 			return out, nil
 		}
@@ -128,7 +161,7 @@ func StoreJob(db lease.DB, stages []Stage) lease.Job {
 		}
 		if awake > storeLate {
 			out.Problems = []lease.Problem{{Key: "store-late", Urgent: true, Text: fmt.Sprintf(
-				"log nhận từ %s chưa vào kho, đang chờ ở %s từ %s; tìm kiếm và luật chưa thấy phần đó", oldest.UTC().Format(time.RFC3339), stuck, age.Truncate(time.Minute))}}
+				"log nhận từ %s chưa vào kho, đang chờ ở %s từ %s; tìm kiếm và luật chưa thấy phần đó", oldest.Format(time.RFC3339), stuck, age.Truncate(time.Minute))}}
 		}
 		return out, nil
 	}}

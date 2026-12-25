@@ -187,24 +187,24 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 	var env ingestv1.RawRecord
 	if err := proto.Unmarshal(r.Value, &env); err != nil {
-		return n.dead(r, StageNormalize, reasonEnvelope), nil
+		return n.dead(r, sourceUnknown, StageNormalize, reasonEnvelope), nil
 	}
 	// Mã bản cài trước mọi kiểm khác: bản ghi của bản cài khác phải làm cả đường dừng, không được
 	// rơi vào topic lỗi vì một lý do phụ (nguồn lạ, chẳng hạn).
 	switch err := n.gate.Check(env.GetInstallId()); {
 	case errors.Is(err, install.ErrMalformed):
-		return n.dead(r, StageNormalize, reasonInstall), nil
+		return n.dead(r, sourceUnknown, StageNormalize, reasonInstall), nil
 	case err != nil:
 		return Result{}, fmt.Errorf("%w (topic %s, partition %d, offset %d)", err, r.Topic, r.Partition, r.Offset)
 	}
 	if env.GetSourceAuth() == ingestv1.SourceAuth_SOURCE_AUTH_UNSPECIFIED || ingestv1.SourceAuth_name[int32(env.GetSourceAuth())] == "" {
-		return n.dead(r, StageNormalize, reasonAuth), nil
+		return n.dead(r, sourceUnknown, StageNormalize, reasonAuth), nil
 	}
 	if len(env.GetEventId()) != 16 {
-		return n.dead(r, StageNormalize, reasonEventID), nil
+		return n.dead(r, sourceUnknown, StageNormalize, reasonEventID), nil
 	}
 	if env.GetSourceId() == "" {
-		return n.dead(r, StageNormalize, reasonNoSource), nil
+		return n.dead(r, sourceUnknown, StageNormalize, reasonNoSource), nil
 	}
 	src, known, err := n.sources.Lookup(ctx, env.GetSourceId())
 	if err != nil {
@@ -232,7 +232,7 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 		}
 		ev, panicked, err = n.safeParse(ctx, p, parsers.Input{Payload: input, Location: src.Location, ReceivedAt: receivedAt}, r, env.GetSourceId())
 		if panicked {
-			return n.dead(r, StagePanic, reasonPanic), nil
+			return n.dead(r, env.GetSourceId(), StagePanic, reasonPanic), nil
 		}
 		parseErr = parseErrorKind(err)
 		// Khoá của vỏ có tiền tố "envelope." nên không đè khoá của parser, và không thành siem.*.
@@ -257,12 +257,15 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 		event = n.build(&env, ocsf.Event{}, src.Policy, parserName, parserVersion, parseErr)
 	}
 	// Đếm sau khi đã biết kết cục, để một bản ghi vào chỉ được đếm một lần.
-	result := "event"
+	result, label := "event", env.GetSourceId()
+	if !known {
+		label = sourceUnknown
+	}
 	if parseErr != "" {
 		result = "base_event"
-		n.m.parseErrors.WithLabelValues(parserName, parseErr).Inc()
+		n.m.parseErrors.WithLabelValues(label, parserName, parseErr).Inc()
 	}
-	n.m.records.WithLabelValues(result).Inc()
+	n.m.records.WithLabelValues(label, result).Inc()
 	return Result{Event: event}, nil
 }
 
@@ -438,8 +441,9 @@ func unmappedJSON(m map[string]string) string {
 }
 
 // dead dựng DeadLetter giữ nguyên khoá và giá trị gốc, để phát lại về ingest.raw sau khi sửa.
-func (n *Normalizer) dead(r Record, stage, reason string) Result {
-	n.m.records.WithLabelValues("dlq").Inc()
+// source là nhãn của số đo: tên nguồn khi bảng nguồn có nó, không thì sourceUnknown.
+func (n *Normalizer) dead(r Record, source, stage, reason string) Result {
+	n.m.records.WithLabelValues(source, "dlq").Inc()
 	n.m.dlq.WithLabelValues(n.dlqTopic, stage).Inc()
 	return Result{DeadLetter: &dlqv1.DeadLetter{
 		SourceTopic:     r.Topic,

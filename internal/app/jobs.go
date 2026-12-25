@@ -165,7 +165,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	return s, nil
 }
 
-// earlyWarnings dựng ba việc báo trước khi thành mất log: hàng đợi sắp đầy, log chờ quá lâu mà chưa vào kho, và đĩa sắp hết (LLD 06 mục 3.4, 3.5, 3.12). Lỗi khi không tạo được chỗ nhớ mẫu đo trong state_dir.
+// earlyWarnings dựng bốn việc báo trước khi thành mất log: hàng đợi sắp đầy, log chờ quá lâu mà chưa vào kho, đĩa sắp hết, và nguồn im lặng (LLD 06 mục 3.4, 3.5, 3.6, 3.12). Lỗi khi không tạo được chỗ nhớ mẫu đo trong state_dir.
 func (s *jobsService) earlyWarnings(d Deps, events *storage.Events, pool *pgxpool.Pool, classes *source.Store, kafka reportingKafka) ([]lease.Job, error) {
 	var queues []monitor.Queue
 	var stages []monitor.Stage
@@ -194,8 +194,12 @@ func (s *jobsService) earlyWarnings(d Deps, events *storage.Events, pool *pgxpoo
 			return kafka.OldestUnread(ctx, q.cfg.Readers[0], q.cfg.Topic)
 		}})
 	}
+	pipeline, err := monitor.NewPipeline(stages, d.Metrics)
+	if err != nil {
+		return nil, err
+	}
 	return []lease.Job{
-		monitor.QueueJob(queues), monitor.StoreJob(pool, stages),
+		monitor.QueueJob(queues), pipeline.StoreJob(pool), pipeline.SourceJob(pool, events.LastReceived),
 		monitor.DiskJob(monitor.DiskConfig{DB: pool, Store: events.Disk, Days: longestRetention(classes), KafkaFree: func() int64 { return queues[0].Status().Usable }}),
 	}, nil
 }

@@ -318,6 +318,7 @@ for _ in $(seq 45); do
 done
 [ "${probed:-0}" != 0 ] && ok "siem-go gửi sự kiện thử qua cửa của chính nó và tìm lại được" || bad "sự kiện thử" "$(grep '^siem_probe_total' "$work/metrics" | paste -sd' ')"
 said=$("$dir/siemctl" smoke status 2>&1) && grep -q 'sự kiện thử từ' <<<"$said" && ok "siemctl smoke status đọc được số đo" || bad "smoke status" "$said"
+said=$("$dir/siemctl" source health 2>&1) && grep -q '^may-thu ' <<<"$said" && ok "siemctl source health đọc được cả hai kho" || bad "source health" "$said"
 
 compose ps --all --quiet | xargs docker stats --no-stream --format 'ram   {{.Name}} {{.MemUsage}}'
 exit "$fail"

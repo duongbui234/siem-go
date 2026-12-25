@@ -1,7 +1,7 @@
 // Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Mười hai nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
-// chúng, `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
+// chúng, `siemctl source health` nói nguồn nào im hay gửi log hỏng (LLD 06 mục 3.6), `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
 // chặn khẩn trên máy (mục 3.6). `siemctl query` hỏi kho bằng tài khoản chỉ đọc (LLD 04 mục 3.3).
 // `siemctl rule validate` kiểm tệp luật, không nối tới đâu cả; `rule status` đọc trạng thái chạy
 // (mục 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
@@ -44,9 +44,10 @@ import (
 )
 
 const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
-       siemctl source create <name> -parser <parser> [-tz <timezone>] [-class <class>]
-       siemctl source update <name> [-parser <parser>] [-tz <timezone>] [-class <class>]
+       siemctl source create <name> -parser <parser> [-tz <timezone>] [-class <class>] [-silent-after <duration>]
+       siemctl source update <name> [-parser <parser>] [-tz <timezone>] [-class <class>] [-silent-after <duration>]
        siemctl source list
+       siemctl source health [-config path]
        siemctl source confirm
        siemctl source cert add <name> -file <pem>
        siemctl source cert list

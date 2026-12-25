@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (7), khi viết mã:** nguồn im là việc `source-check`; quãng im dài nhất giữ theo ngày ở `source_gaps` thay cho một cột; đã gom thì gom tới khi hết hẳn; nguồn `smoke` không canh (mục 3.6, 4, ticket 36).
+
 **Thay đổi 26/12/2026 (6), khi viết mã:** bốn việc riêng thay cho phần thêm vào `issues`: `store-check`, `queue-check`, `disk-check`, `rule-check`. Tuổi của log chờ xét ở cả hai chặng; mẫu của đĩa nằm trong `job_state`, không thêm bảng; ba loại sự cố của luật đều gom từ bốn (mục 3.4, 3.5, 3.11, 3.12, ticket 35).
 
 **Thay đổi 26/12/2026 (5), khi viết mã:** sự kiện thử bật bằng `probe.token`; lượt nào có lần hỏng thì xét ngân sách ngay; Kafka chết thì sự cố mở sau khoảng một phút rưỡi, không phải năm; tên `smoke` bị chặn ở gói `source` thay vì ở ràng buộc (mục 3.3, ticket 34).
@@ -162,6 +164,18 @@ Mỗi phút, hỏi kho giờ nhận mới nhất của từng nguồn trong ph�
 
 Im = (giờ kho đã đủ tới − lần cuối thấy), tính theo mục 3.2. Kho trễ thì "giờ kho đã đủ tới" đứng lại, nên không nguồn nào bị báo oan. Từ 4 nguồn cùng im trong một lượt thì gom thành một sự cố `source-silent:many`. Nguồn chưa gửi lần nào, đã thu hồi hết token, hay `silent_after` là NULL thì không canh.
 
+Khi viết mã, việc này tên `source-check`:
+
+- **Nó tự hỏi Kafka mốc "kho đã đủ tới",** thay vì đọc báo cáo của `store-check`: báo cáo đó cũ tới một phút, và phút đó ăn vào mười phút của NFR-27. Nó cũng ghi nhịp `run_spans` trước khi tính, vì cùng lý do.
+- **Hỏi mốc trước, hỏi kho sau.** Kafka hay kho không trả lời thì lượt hỏng, nên không mở và không đóng gì.
+- Mỗi lượt hỏi lại 2 phút cuối của lượt trước: `ingest_time` đóng dấu lúc bắt đầu câu `INSERT`, còn dòng hiện ra lúc xong. Lượt đầu tiên nhìn lại 24 giờ.
+- **Giá, đo 26/12/2026:** kho 90 ngày với 9 triệu sự kiện mất 9 ms một lượt, kho một ngày mất 7 ms.
+- **Đo thật, 26/12/2026:** nguồn ngừng gửi thì sự cố mở sau 8 phút 41 giây, gửi lại thì đóng sau 1 phút, cả thảy một sự cố.
+- **Đã gom thì gom tới khi hết hẳn.** Tách ra khi còn ba nguồn là ba tin mới, đúng lúc mọi thứ đang tốt lên.
+- Quãng im dài nhất giữ mỗi ngày một dòng ở `source_gaps`, bảy ngày. Một cột duy nhất thì không biết khi nào con số cũ hết hạn. Độ mịn là một phút, vì ghi ở mỗi lượt.
+- `siemctl source update -silent-after 38h`; để trống thì thôi canh. Nguồn có sẵn nhận ngưỡng 8 phút lúc lên bản mới, nên nguồn vốn thưa log sẽ báo ngay: `source health` in sẵn lệnh nới.
+- `smoke` không canh: sự kiện thử có ngân sách lỗi của riêng nó.
+
 ### 3.7 Gửi đi
 
 `notify` là một vòng riêng trong `jobs`, không phải việc nền: nó phải gửi được trong vài giây, và một kênh treo không được chặn kênh khác. Mỗi kênh một goroutine.
@@ -284,8 +298,13 @@ CREATE TABLE siem.probe_buckets (
 ALTER TABLE siem.sources ADD COLUMN silent_after interval DEFAULT '8 minutes' CHECK (silent_after >= interval '2 minutes');
 CREATE TABLE siem.source_seen (
     source_id   text PRIMARY KEY REFERENCES siem.sources,
-    last_at     timestamptz NOT NULL,
-    longest_gap interval NOT NULL DEFAULT '0'     -- của 7 ngày gần nhất, cho gợi ý ngưỡng
+    last_at     timestamptz NOT NULL
+);
+CREATE TABLE siem.source_gaps (                   -- quãng im dài nhất mỗi ngày, giữ 7 ngày, cho gợi ý ngưỡng
+    source_id text     NOT NULL REFERENCES siem.sources,
+    day       date     NOT NULL,
+    longest   interval NOT NULL,
+    PRIMARY KEY (source_id, day)
 );
 ```
 
@@ -335,7 +354,7 @@ WHERE NOT isempty(o);
 | Thân một tin | 20 KB; Telegram 4.000 ký tự | Cắt, có dòng "đã cắt" | `sendMessage` nhận tối đa 4.096 |
 | Lùi khi gửi hỏng | 10 giây tới 15 phút | Thử mãi | Kế hoạch |
 | Hạn một lần gửi | 20 giây | Tính là hỏng | Đoán |
-| Số nguồn canh trong một lượt | Không chặn | | `source_seen` một dòng mỗi nguồn |
+| Số nguồn canh trong một lượt | Không chặn | | `source_seen` một dòng mỗi nguồn, `source_gaps` bảy |
 | `probe_buckets` | 28 ngày, 8.064 dòng | Xoá dòng cũ | Cửa sổ của NFR-19 |
 
 ## 6. Khi lỗi
@@ -400,6 +419,7 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | Nhẹ thành gấp | `TestIssues_EscalationReachesUrgentOnly` |
 | Nghỉ giữa quãng đang xét | `TestRunSpans_GapInTheMiddle` |
 | Kênh đỏ còn nợ tin | `TestChannel_RedHandsOverBacklog` |
+| Kho trễ không phải nguồn im | `TestSilence_StoreDownIsNotSilence` |
 | Lịch sử sự kiện thử qua lần khởi động lại | `TestProbe_RefusedSurvivesRestart` |
 | Sự kiện thử đi hết đường thật | `TestE2E_ProbeFindsItsOwnEvent` |
 | Đổi đích của kênh | `TestChannel_NewTargetNeedsSecret_Nano18` |

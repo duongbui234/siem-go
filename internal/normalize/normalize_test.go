@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -461,6 +462,50 @@ func TestNormalize_OversizedEvent_INV04(t *testing.T) {
 				t.Errorf("siem_normalize_records_total = %v, muốn 1", got)
 			}
 		})
+	}
+}
+
+// TestParseErrors_LabelsAreBounded_T17: số chuỗi của hai số đo chỉ theo số nguồn trong bảng. Nghìn tên lạ trong bản ghi, từ một cấu hình sai hay một bản ghi giả, dồn vào đúng một nhãn, và không tên nào trong số đó ra /metrics.
+func TestParseErrors_LabelsAreBounded_T17(t *testing.T) {
+	t.Parallel()
+	reg := prometheus.NewRegistry()
+	m, err := normalize.NewMetrics(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := newNormalizer(t, normalize.WithMetrics(m))
+	for i := range uint64(1000) {
+		process(t, n, record(t, envelope(t, "la-"+strconv.FormatUint(i, 10), i, []byte("x"))))
+	}
+	process(t, n, record(t, envelope(t, "web01", 0, []byte("không phải sshd"))))
+	process(t, n, normalize.Record{Topic: "ingest.raw", Value: []byte("không phải protobuf")})
+
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, f := range families {
+		if name := f.GetName(); name != "siem_normalize_records_total" && name != "siem_normalize_parse_errors_total" {
+			continue
+		}
+		for _, metric := range f.GetMetric() {
+			key := strings.TrimPrefix(f.GetName(), "siem_normalize_")
+			for _, l := range metric.GetLabel() {
+				key += " " + l.GetName() + "=" + l.GetValue()
+			}
+			got[key] = metric.GetCounter().GetValue()
+		}
+	}
+	want := map[string]float64{
+		"records_total result=base_event source=_unknown":                1000,
+		"records_total result=dlq source=_unknown":                       1,
+		"records_total result=base_event source=web01":                   1,
+		"parse_errors_total kind=unknown_source parser= source=_unknown": 1000,
+		"parse_errors_total kind=syntax parser=sshd source=web01":        1,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("các chuỗi số đo (-muốn +được):\n%s", diff)
 	}
 }
 

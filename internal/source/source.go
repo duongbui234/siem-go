@@ -50,6 +50,8 @@ var (
 	ErrBadTimezone = errors.New("unknown timezone")
 	// ErrUnknownClass: lớp thời hạn chưa được khai trong siem.storage_classes.
 	ErrUnknownClass = errors.New("storage class not declared")
+	// ErrBadSilence: ngưỡng im lặng ngắn hơn MinSilentAfter.
+	ErrBadSilence = errors.New("silence threshold too short")
 	// ErrBadID: mã danh tính sai dạng.
 	ErrBadID = errors.New("bad identity id")
 )
@@ -61,7 +63,16 @@ type Source struct {
 	Timezone     string    `json:"timezone"`      // tên IANA như "UTC" hay "Asia/Ho_Chi_Minh", cho log không ghi múi giờ
 	StorageClass int       `json:"storage_class"` // lớp thời hạn, 0 tới 7
 	CreatedAt    time.Time `json:"created_at"`
+	// SilentAfter là ngưỡng im lặng: quá ngần ấy không có log nào thì là một sự cố. nil là không canh, và là giá trị zero, nên người tạo nguồn phải nói ra
+	// DefaultSilentAfter. Không vào bản chụp trên đĩa: chỉ jobs cần nó, và jobs đọc thẳng PostgreSQL.
+	SilentAfter *time.Duration `json:"-"`
 }
+
+// Hai số của ngưỡng im lặng. Mặc định tám phút: cộng nhịp hỏi và lúc gửi tin thì vẫn dưới mười phút (NFR-27).
+const (
+	DefaultSilentAfter = 8 * time.Minute
+	MinSilentAfter     = 2 * time.Minute
+)
 
 // Change là phần cần sửa của một nguồn. Trường nil là giữ nguyên, khác với giá trị zero: lớp thời
 // hạn 0 là một lớp thật.
@@ -69,6 +80,8 @@ type Change struct {
 	Parser       *string
 	Timezone     *string
 	StorageClass *int
+	// SilentAfter có ba trạng thái: nil là giữ nguyên, trỏ tới nil là thôi canh, trỏ tới một số là ngưỡng mới.
+	SilentAfter **time.Duration
 }
 
 // DB là phần của *pgx.Conn và *pgxpool.Pool mà Store dùng: siemctl đưa một kết nối, tiến trình đưa
@@ -106,6 +119,7 @@ func (s *Store) CreateSource(ctx context.Context, src Source) error {
 
 // EnsureSmoke tạo nguồn Smoke nếu chưa có, dùng parser mà nó đưa: sự kiện thử là một dòng syslog do siem-go viết, nên người vận hành không có gì để chọn. Gọi lại thì không đổi gì, và không tăng số phiên bản.
 func (s *Store) EnsureSmoke(ctx context.Context, parser string) error {
+	// Không canh im lặng: sự kiện thử có ngân sách lỗi của riêng nó.
 	err := s.createSource(ctx, Source{ID: Smoke, Parser: parser, Timezone: "UTC"})
 	if errors.Is(err, ErrExists) {
 		return nil
@@ -128,8 +142,8 @@ func (s *Store) createSource(ctx context.Context, src Source) error {
 			return fmt.Errorf("%w: %d sources", ErrTooMany, n)
 		}
 		_, err := tx.Exec(ctx,
-			"INSERT INTO siem.sources (source_id, parser, timezone, storage_class) VALUES ($1, $2, $3, $4)",
-			src.ID, src.Parser, src.Timezone, src.StorageClass)
+			"INSERT INTO siem.sources (source_id, parser, timezone, storage_class, silent_after) VALUES ($1, $2, $3, $4, $5)",
+			src.ID, src.Parser, src.Timezone, src.StorageClass, src.SilentAfter)
 		return err
 	})
 	if err != nil {
@@ -139,18 +153,23 @@ func (s *Store) createSource(ctx context.Context, src Source) error {
 }
 
 // UpdateSource sửa các trường khác nil của c trên nguồn id. Lỗi: ErrUnknownSource, ErrUnknownParser,
-// ErrBadTimezone, ErrUnknownClass; khi có lỗi thì không trường nào đổi.
+// ErrBadTimezone, ErrUnknownClass, ErrBadSilence; khi có lỗi thì không trường nào đổi.
 func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error {
 	if err := s.check(c.Parser, c.Timezone, c.StorageClass); err != nil {
 		return fmt.Errorf("update source %q: %w", id, err)
 	}
 	err := s.write(ctx, func(tx pgx.Tx) error {
-		// Con trỏ nil đi tới PostgreSQL thành NULL, và coalesce giữ giá trị đang có.
+		var silent *time.Duration
+		if c.SilentAfter != nil {
+			silent = *c.SilentAfter
+		}
+		// Con trỏ nil đi tới PostgreSQL thành NULL, và coalesce giữ giá trị đang có. Riêng silent_after thì NULL là một giá trị thật, nên có cờ đi kèm.
 		tag, err := tx.Exec(ctx, `UPDATE siem.sources SET
 				parser = coalesce($2, parser),
 				timezone = coalesce($3, timezone),
-				storage_class = coalesce($4, storage_class)
-			WHERE source_id = $1`, id, c.Parser, c.Timezone, c.StorageClass)
+				storage_class = coalesce($4, storage_class),
+				silent_after = CASE WHEN $5::boolean THEN $6::interval ELSE silent_after END
+			WHERE source_id = $1`, id, c.Parser, c.Timezone, c.StorageClass, c.SilentAfter != nil, silent)
 		if err != nil {
 			return err
 		}
@@ -168,14 +187,14 @@ func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error {
 // Sources trả mọi nguồn, xếp theo tên.
 func (s *Store) Sources(ctx context.Context) ([]Source, error) {
 	rows, err := s.db.Query(ctx,
-		"SELECT source_id, parser, timezone, storage_class, created_at FROM siem.sources ORDER BY source_id")
+		"SELECT source_id, parser, timezone, storage_class, created_at, silent_after FROM siem.sources ORDER BY source_id")
 	if err != nil {
 		return nil, fmt.Errorf("list sources: %w", err)
 	}
 	// CollectRows đóng rows và trả cả lỗi xảy ra giữa chừng khi đọc.
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Source, error) {
 		var src Source
-		err := row.Scan(&src.ID, &src.Parser, &src.Timezone, &src.StorageClass, &src.CreatedAt)
+		err := row.Scan(&src.ID, &src.Parser, &src.Timezone, &src.StorageClass, &src.CreatedAt, &src.SilentAfter)
 		return src, err
 	})
 	if err != nil {
@@ -274,6 +293,8 @@ func constraintError(err error) error {
 		return ErrExists
 	case "sources_source_id_check":
 		return errReserved
+	case "sources_silent_after_check":
+		return fmt.Errorf("%w: want at least %s, or none to stop watching the source", ErrBadSilence, MinSilentAfter)
 	case "sources_storage_class_fkey":
 		return ErrUnknownClass
 	case "source_identities_pkey":

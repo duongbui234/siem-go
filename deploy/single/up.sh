@@ -52,13 +52,14 @@ mv "$dir/siemctl.new" "$dir/siemctl"
 compose up -d --wait --wait-timeout 300 kafka clickhouse postgres
 compose run --rm -T siemctl migrate up -config /etc/siem-go/siem.yaml
 
-# daily_source <nguồn> <parser> <biến>: tạo nguồn nếu chưa có, và một token cho nó nếu tokens.env chưa giữ cái
+# daily_source <nguồn> <parser> <biến> [cờ của source create…]: tạo nguồn nếu chưa có, và một token cho nó nếu tokens.env chưa giữ cái
 # nào. Token chỉ hiện ra đúng một lần lúc tạo, nên ghi ngay vào tệp 0600. Chỉ cần PostgreSQL.
 daily_source() {
   local name=$1 parser=$2 var=$3 token
+  shift 3
   grep -qs "^$var=." "$dir/tokens.env" && return 0
   if ! compose --progress quiet run --rm -T siemctl source list | awk 'NR > 1 { print $1 }' | grep -qx "$name"; then
-    compose --progress quiet run --rm -T siemctl source create "$name" -parser "$parser"
+    compose --progress quiet run --rm -T siemctl source create "$name" -parser "$parser" "$@"
   fi
   token=$(compose --progress quiet run --rm -T siemctl token create "$name" 2>/dev/null)
   [ -n "$token" ] || { echo "up: siemctl không in ra token của $name" >&2; return 1; }
@@ -67,7 +68,8 @@ daily_source() {
 }
 if [ -n "$daily" ]; then
   daily_source laptop syslog5424 SINGLE_LAPTOP_TOKEN
-  daily_source laptop-ssh sshd SINGLE_LAPTOP_SSH_TOKEN
+  # sshd của laptop im cả tuần là thường: không canh.
+  daily_source laptop-ssh sshd SINGLE_LAPTOP_SSH_TOKEN -silent-after ''
   daily_source gia-lap sshd SINGLE_LOGGEN_TOKEN
 fi
 # count_sources: in số nguồn đang có.
