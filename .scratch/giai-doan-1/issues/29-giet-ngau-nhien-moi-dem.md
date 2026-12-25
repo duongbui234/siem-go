@@ -12,9 +12,9 @@
 
 **Kiểm nhanh:** `make chaos POINTS=20 SEED=7`
 
-- [ ] Hai kiểu chạy: năm tiến trình, và `-target=all`
-- [ ] `TestChaos_F15`: kiểm sau mỗi 50 điểm
-- [ ] Hỏng thì in `make chaos SEED=… FROM=… POINTS=1` và giữ log
+- [x] Hai kiểu chạy: năm tiến trình, và `-target=all`
+- [x] `TestChaos_F15`: kiểm sau mỗi 50 điểm
+- [x] Hỏng thì in `make chaos SEED=… FROM=… POINTS=1` và giữ log
 - [ ] `.github/workflows/nightly.yml`: 4 phần song song; đo thời gian một lượt và ghi vào Comments
 - [ ] Một lượt 1.000 điểm xanh; ghi ngày và hạt giống
 

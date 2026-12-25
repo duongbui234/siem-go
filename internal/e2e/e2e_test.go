@@ -248,6 +248,7 @@ type install struct {
 	env    []string       // biến môi trường của siem-go
 	admin  []string       // biến môi trường của siemctl: quyền quản trị PostgreSQL
 	pg     logging.Secret // DSN quản trị của database của bản cài, cho bài đọc thẳng trạng thái luật
+	quiet  bool           // bài dựng hàng trăm tiến trình: đừng đổ log của từng cái vào kết quả
 	pki    *testkit.PKI
 	client testkit.Pair // chứng chỉ của nguồn web-01
 	token  string       // token của nguồn web-01

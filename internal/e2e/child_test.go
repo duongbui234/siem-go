@@ -63,9 +63,9 @@ func TestAppHelper(t *testing.T) {
 		kill = &killer{}
 		kafka, clickhouse, postgres = kill.kafka(kafka), kill.clickhouse(clickhouse), kill.postgres(postgres)
 	}
-	// Hạn chỉ là chốt an toàn: bài cha chết thì stdin đóng và tiến trình con tắt theo. Phải dài hơn
-	// lượt đêm, nơi một hệ bị dừng 10 phút.
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
+	// Hạn chỉ là chốt an toàn: bài cha chết thì stdin đóng và tiến trình con tắt theo. Phải dài hơn một
+	// phần của lượt giết ngẫu nhiên, nơi có tiến trình không bị giết lần nào suốt cả lượt.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Hour)
 	defer cancel()
 	go func() {
 		defer cancel()
@@ -161,7 +161,7 @@ func (in *install) startChild(t *testing.T, target string, env ...string) *child
 		if c.err != nil && !c.gone {
 			t.Errorf("tiến trình con %s: %v, muốn thoát êm", target, c.err)
 		}
-		if t.Failed() {
+		if t.Failed() && !in.quiet {
 			t.Logf("log của tiến trình con %s:\n%s", target, tail(out.String(), 100))
 		}
 	})

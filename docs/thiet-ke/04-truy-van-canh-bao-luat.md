@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 25/12/2026 (ticket 29):** điểm ngẫu nhiên sinh từ cặp (hạt giống, số điểm), hạn đồng hồ ngẫu nhiên dưới 10 giây thay vì đúng 10 giây, hai bản cài chạy song song cho hai kiểu; lượt đêm thêm e2e 10 phút (mục 3.12).
+
 **Thay đổi 25/12/2026 (ticket 28):** ghi cách bộ giết nhận ra từng khe, hai bài chia nhau mười ba điểm, và bài kéo hạn của luật về bây giờ thay vì chờ nhịp một phút (mục 3.12).
 
 **Thay đổi 25/12/2026 (ticket 27):** nói rõ `make e2e` làm thế nào: mỗi target một tiến trình, "dừng" kho là cắt đường của từng tiến trình chứ không dừng container, bốn bài mang tag riêng và có job CI riêng, lab chưa dựng thì báo "không chạy" và thoát lỗi (mục 3.12).
@@ -104,7 +106,7 @@ bin/siemctl rule status                                    # mốc, lần chạy
 make e2e && make chaos POINTS=20 SEED=7
 ```
 
-Kết quả ghi ở trên đã chạy trên lab ngày 25/12/2026 (cảnh báo đọc được sau 62 giây, luật chạy mỗi phút), trừ `make chaos`, chưa có.
+Kết quả ghi ở trên đã chạy trên lab ngày 25/12/2026 (cảnh báo đọc được sau 62 giây, luật chạy mỗi phút), còn `make chaos` chạy từ ticket 29.
 
 ## 3. Thiết kế
 
@@ -661,13 +663,13 @@ Gói mà bộ giết (`internal/e2e/killer_test.go`) nhận ra ở từng khe:
 
 Mười điểm của đường dữ liệu và `api` ở `TestKill_Points_INV01`, ba điểm của `jobs` ở `TestRule_KillEveryStep_INV05`; cả hai mang tag `integration`. Mỗi ca: đặt điểm qua `stdin` của tiến trình con, đòi nó kết thúc bằng `SIGKILL` sau khi in đúng tên điểm, bật lại, gửi thêm một đợt, rồi kiểm ba điều bên dưới. Để không chờ nhịp một phút của luật, bài đặt `next_run_at = now()` trong `rule_state`; nhận quyền, tính và ghi vẫn đi đường thật.
 
-**Điểm ngẫu nhiên.** Hạt giống sinh chuỗi (tiến trình, gói thứ k đi ra, k từ 1 tới 200); không tới gói k trong 10 giây thì giết theo đồng hồ. `make chaos SEED=7 FROM=412 POINTS=1` chạy lại đúng kịch bản đó. **Cùng hạt giống không cho cùng thứ tự xen kẽ**, nên có lỗi chỉ hiện đôi lần.
+**Điểm ngẫu nhiên** (`TestChaos_F15`, tag `chaos`). Điểm số `n` của hạt giống `s` chỉ sinh từ cặp `(s, n)`: tiến trình (`ingest` 30%, `normalizer`, `event-sink`, `jobs` mỗi thứ 20%, `-target=all` 10%), gói đi ra thứ k (k từ 1 tới 200), và hạn đồng hồ ngẫu nhiên dưới 10 giây. Chưa tới gói k khi hết hạn thì bài giết từ ngoài; phần lớn điểm rơi vào nhánh này. Hạn không cố định vì tải của một điểm hết sau vài giây: mọi cú giết theo đồng hồ sẽ rơi vào lúc hệ thống đứng yên. `make chaos SEED=7 FROM=412 POINTS=1` chạy lại đúng kịch bản đó. **Cùng hạt giống không cho cùng thứ tự xen kẽ**, nên có lỗi chỉ hiện đôi lần.
 
-**Kiểu chạy.** Năm tiến trình riêng, và một tiến trình `-target=all`. Mọi tiến trình đặt `instance`.
+**Kiểu chạy.** Hai bản cài đứng cạnh nhau suốt lượt: một bản năm tiến trình riêng, một bản một tiến trình `-target=all`. Mọi tiến trình đặt `instance`. Ở điểm của `jobs` và `-target=all`, bài kéo hạn của luật về bây giờ để cú giết rơi vào giữa các lần chạy; việc đó cũng bỏ qua phần lùi sau khi sập (mục 3.9), phần đó có bài `synctest` riêng.
 
-**Tải và đáp án.** Bài thử tự gửi các đợt dò mật khẩu, mỗi đợt một IP riêng, giờ sự kiện nằm trọn trong một cửa sổ 5 phút đã đóng, gửi lại đúng byte khi không có 200.
+**Tải và đáp án.** Bài thử tự gửi các đợt dò mật khẩu, mỗi đợt một IP riêng, giờ sự kiện nằm trọn trong một cửa sổ 5 phút đã đóng, gửi lại đúng byte khi không có 200. Đợt của điểm `n` mang địa chỉ suy từ `n` và được gửi từng dòng, rải suốt hạn của điểm.
 
-**Kiểm sau mỗi 50 điểm:** chờ nhóm Kafka đọc hết và mốc của `jobs` vượt `max(ingest_time)` trong kho; rồi:
+**Kiểm sau mỗi 50 điểm,** mọi đợt đã gửi từ đầu lượt: chờ nhóm Kafka đọc hết và mốc của `jobs` vượt `max(ingest_time)` trong kho; rồi:
 
 1. Mọi dòng đã nhận 200 có trong kho (so theo số thứ tự trong dòng).
 2. Mỗi đợt có **đúng một** cảnh báo.

@@ -133,6 +133,12 @@ func killDuringClose(t *testing.T) {
 // chữ của mọi câu trong mọi lần (default_query_exec_mode=exec) để bộ giết đọc được.
 func startKillable(t *testing.T) *cluster {
 	t.Helper()
+	return startCluster(t, killableInstall(t))
+}
+
+// killableInstall dựng một bản cài với cấu hình mà bộ giết cần.
+func killableInstall(t *testing.T) *install {
+	t.Helper()
 	in := newInstall(t)
 	var dsn string
 	for _, kv := range in.env {
@@ -148,7 +154,7 @@ func startKillable(t *testing.T) *cluster {
 	q.Set("default_query_exec_mode", "exec")
 	u.RawQuery = q.Encode()
 	in.env = append(in.env, killableEnv, "SIEM_POSTGRES_DSN="+u.String())
-	return startCluster(t, in)
+	return in
 }
 
 // arm đặt điểm giết point ở tiến trình con.
@@ -182,10 +188,10 @@ func (c *child) diedAt(t *testing.T, point string) {
 // process trả tiến trình mà point giết.
 func (c *cluster) process(point string) *child {
 	target, _, _ := strings.Cut(point, ".")
-	return map[string]*child{"ingest": c.ingest, "normalizer": c.normalizer, "sink": c.sink, "jobs": c.jobs, "api": c.api}[target]
+	return map[string]*child{"ingest": c.ingest, "normalizer": c.normalizer, "sink": c.sink, "jobs": c.jobs, "api": c.api, "all": c.ingest}[target]
 }
 
-// restart bật lại tiến trình mà point đã giết, cùng tên và cùng cấu hình, không còn điểm nào đặt.
+// restart bật (lại) tiến trình mà point nói, cùng tên và cùng cấu hình, không còn điểm nào đặt.
 func (c *cluster) restart(t *testing.T, point string) {
 	t.Helper()
 	switch target, _, _ := strings.Cut(point, "."); target {
@@ -199,6 +205,9 @@ func (c *cluster) restart(t *testing.T, point string) {
 		c.jobs = c.in.startChild(t, "jobs", instanceEnv)
 	case "api":
 		c.api = c.in.startChild(t, "api", instanceEnv)
+	case "all":
+		p := c.in.startChild(t, "all", instanceEnv, "SIEM_STATE_DIR="+c.ingestState)
+		c.ingest, c.normalizer, c.sink, c.jobs, c.api = p, p, p, p, p
 	default:
 		t.Fatalf("điểm %q không nói tiến trình nào", point)
 	}
@@ -232,8 +241,7 @@ func newWave(n int) wave {
 // post gửi đợt w một lần tới cửa ingest đang chạy.
 func (c *cluster) post(t *testing.T, w wave) (status int, err error) {
 	t.Helper()
-	client := c.in.httpsClient(t, 1)
-	a, err := postBatch(t.Context(), client, "https://"+c.ingest.http+"/ingest", c.in.token, w.batch,
+	a, err := postBatch(t.Context(), c.client, "https://"+c.ingest.http+"/ingest", c.in.token, w.batch,
 		[]byte(strings.Join(w.lines, "\n")+"\n"))
 	return a.status, err
 }

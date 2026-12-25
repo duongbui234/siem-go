@@ -173,6 +173,16 @@ run: build lab-certs ## Chạy siem-go -target=all với lab (cần `make lab-up
 e2e: ## Bốn bài qua HTTP và REST, dừng từng kho (cần `make lab-up`)
 	$(GO) test -race -count=1 -tags integration,e2e -timeout 45m -run '^TestE2E_(BruteForce|ClickHouseDown|PostgresDown|KafkaStartsLate)' ./internal/e2e/
 
+# Giết tiến trình ở POINTS điểm ngẫu nhiên, kịch bản theo SEED, bắt đầu từ điểm FROM (tag chaos). Hỏng
+# thì bài in dòng chạy lại đúng điểm đó. Lượt đêm chạy 1.000 điểm chia 4 phần (.github/workflows/nightly.yml).
+POINTS ?= 20
+SEED ?= 1
+FROM ?= 0
+
+.PHONY: chaos
+chaos: ## Giết tiến trình ở điểm ngẫu nhiên (cần `make lab-up`): make chaos POINTS=20 SEED=7
+	CHAOS_POINTS=$(POINTS) CHAOS_SEED=$(SEED) CHAOS_FROM=$(FROM) $(GO) test -race -count=1 -tags integration,chaos -timeout 3h -v -run '^TestChaos_F15$$' ./internal/e2e/
+
 .PHONY: migrate-check
 migrate-check: ## Migration lên, chạy lại, xuống, lên trên database ngẫu nhiên của lab
 	$(GO) test -race -count=1 -tags integration -run 'TestUp' ./internal/storage/chquery/chmigrate/ ./internal/platform/pgdb/pgmigrate/

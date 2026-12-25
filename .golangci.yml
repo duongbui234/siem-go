@@ -2,7 +2,7 @@
 version: "2"
 
 run:
-  build-tags: [integration, e2e]    # lint cả test integration, dù `make test` không biên dịch chúng
+  build-tags: [integration, e2e, chaos]    # lint cả test integration, dù `make test` không biên dịch chúng
 
 linters:
   default: standard            # errcheck, govet, ineffassign, staticcheck, unused

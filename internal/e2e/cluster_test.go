@@ -8,32 +8,77 @@ package e2e_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"net/url"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
+
+// labReachable thử mở một kết nối TCP tới Kafka, ClickHouse và PostgreSQL của lab, một lần cho cả
+// lượt. Chỉ để phân biệt "không có lab" với "bài hỏng"; lab dựng dở thì các bài tự báo.
+var labReachable = sync.OnceValue(func() error {
+	pg, err := url.Parse(testkit.PostgresDSN().Reveal())
+	if err != nil {
+		return errors.New("postgres dsn: not a URL") // không bọc err: nó chép cả DSN có mật khẩu
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var d net.Dialer
+	for _, addr := range []string{testkit.KafkaBrokers()[0], testkit.ClickHouseAddr()[0], pg.Host} {
+		conn, err := d.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return fmt.Errorf("dial %s: %w", addr, err)
+		}
+		_ = conn.Close()
+	}
+	return nil
+})
 
 // cluster là một bản cài chạy bằng năm tiến trình thật, mỗi target một tiến trình.
 type cluster struct {
 	in                                  *install
 	ingest, normalizer, sink, jobs, api *child
-	ingestState                         string   // thư mục trạng thái riêng của ingest, giữ qua lần khởi động lại
-	reader                              *running // chỉ dùng để đếm trong kho, nối thẳng, không bị cắt
+	ingestState                         string       // thư mục trạng thái riêng của ingest, giữ qua lần khởi động lại
+	reader                              *running     // chỉ dùng để đếm trong kho, nối thẳng, không bị cắt
+	client                              *http.Client // dùng lại cho mọi lô gửi vào
+	single                              bool         // một tiến trình -target=all: năm trường trên cùng trỏ vào nó
 }
 
-// startCluster bật năm tiến trình của bản cài in, tiến trình nào cũng có tên cố định. readerEnv đi
-// riêng vào normalizer và event-sink, hai tiến trình đọc Kafka.
-func startCluster(t *testing.T, in *install, readerEnv ...string) *cluster {
+// newCluster dựng phần chung của cụm: đường đọc kho và client gửi log.
+func newCluster(t *testing.T, in *install) *cluster {
 	t.Helper()
 	search, err := chquery.Open(t.Context(), chtest.Config(in.chDB, "siem_reader"))
 	if err != nil {
 		t.Fatalf("chquery.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = search.Close() })
-	c := &cluster{in: in, ingestState: t.TempDir(), reader: &running{in: in, search: search}}
+	return &cluster{in: in, reader: &running{in: in, search: search}, client: in.httpsClient(t, 4)}
+}
+
+// startAllInOne bật bản cài kiểu một máy: một tiến trình chạy mọi target, nên giết nó là giết mọi thứ
+// cùng lúc.
+func startAllInOne(t *testing.T, in *install) *cluster {
+	t.Helper()
+	c := newCluster(t, in)
+	c.single, c.ingestState = true, t.TempDir()
+	c.restart(t, "all")
+	return c
+}
+
+// startCluster bật năm tiến trình của bản cài in, tiến trình nào cũng có tên cố định. readerEnv đi
+// riêng vào normalizer và event-sink, hai tiến trình đọc Kafka.
+func startCluster(t *testing.T, in *install, readerEnv ...string) *cluster {
+	t.Helper()
+	c := newCluster(t, in)
+	c.ingestState = t.TempDir()
 	c.ingest = c.startIngest(t)
 	readers := append([]string{instanceEnv}, readerEnv...)
 	c.normalizer = in.startChild(t, "normalizer", readers...)

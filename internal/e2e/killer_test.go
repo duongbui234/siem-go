@@ -17,6 +17,8 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -30,6 +32,10 @@ const killableEnv = "E2E_KILLABLE=1"
 // killMarker đứng đầu dòng tiến trình con in ra ngay trước khi tự giết, kèm tên điểm. Bài cha đòi dòng
 // này: chết vì lý do khác (panic, lỗi khởi động) thì không tính là đã thử điểm đó.
 const killMarker = "E2E_KILL "
+
+// afterPrefix đứng đầu tên của điểm ngẫu nhiên: "after:17" là chết ngay trước khi gói đi ra thứ 17 kể từ
+// lúc đặt, tính chung mọi kết nối.
+const afterPrefix = "after:"
 
 // Mười ba điểm của LLD 04 mục 3.12. Phần trước dấu chấm là tiến trình bị giết.
 const (
@@ -74,6 +80,7 @@ type killer struct {
 	// mu bảo vệ các trường dưới
 	mu       sync.Mutex
 	armed    string // điểm đang đặt; rỗng: không giết
+	left     int    // điểm ngẫu nhiên: còn bao nhiêu gói đi ra thì chết; 0: không đếm
 	declared bool   // event-sink đã gửi commit khai dải
 	inserted bool   // event-sink đã gửi câu INSERT
 	acquired bool   // jobs đã gửi câu nhận quyền
@@ -91,12 +98,19 @@ const (
 // arm đặt điểm giết. ack được gọi khi đang giữ khoá, nên dòng báo "đã đặt" luôn ra trước mọi cái chết
 // do điểm đó gây ra: bài cha chờ dòng báo, và không được lỡ nó.
 func (k *killer) arm(point string, ack func()) error {
-	if !slices.Contains(killPoints, point) {
+	left := 0
+	if count, ok := strings.CutPrefix(point, afterPrefix); ok {
+		n, err := strconv.Atoi(count)
+		if err != nil || n < 1 {
+			return fmt.Errorf("điểm giết %q: muốn số gói dương", point)
+		}
+		left = n
+	} else if !slices.Contains(killPoints, point) {
 		return fmt.Errorf("không có điểm giết %q", point)
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.armed = point
+	k.armed, k.left = point, left
 	ack()
 	return nil
 }
@@ -109,6 +123,19 @@ func (k *killer) die() {
 	_, _ = os.Stdout.WriteString("\n" + killMarker + k.armed + "\n")
 	_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 	select {}
+}
+
+// packet đếm một gói sắp đi ra, cho điểm ngẫu nhiên, và giết khi tới lượt. Gọi được từ nhiều goroutine.
+func (k *killer) packet() {
+	k.mu.Lock()
+	last := k.left == 1
+	if k.left > 0 {
+		k.left--
+	}
+	k.mu.Unlock()
+	if last {
+		k.die()
+	}
 }
 
 // kafkaRequest xét một yêu cầu Kafka sắp gửi, theo api_key của nó.
@@ -229,6 +256,7 @@ type kafkaConn struct {
 
 // Write soi đầu yêu cầu trước khi gửi.
 func (c *kafkaConn) Write(b []byte) (int, error) {
+	c.k.packet()
 	if len(b) >= 12 {
 		key := kmsg.Key(binary.BigEndian.Uint16(b[4:6])) //nolint:gosec // G115: api_key là int16 không âm
 		switch c.k.kafkaRequest(key, b) {
@@ -294,6 +322,7 @@ type clickhouseConn struct {
 
 // Write soi trước khi gửi.
 func (c *clickhouseConn) Write(b []byte) (int, error) {
+	c.k.packet()
 	if c.k.clickhouseWrite(b) == dieNow {
 		c.k.die()
 	}
@@ -314,6 +343,7 @@ type postgresConn struct {
 
 // Write soi trước khi gửi.
 func (c *postgresConn) Write(b []byte) (int, error) {
+	c.k.packet()
 	c.mu.Lock()
 	act := c.k.postgresWrite(b, &c.alerting)
 	c.waiting = c.waiting || act == dieOnAnswer

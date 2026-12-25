@@ -66,6 +66,7 @@ make check      # mọi bước kiểm mà CI chạy
 make lab-up     # dựng lab (chỉ nghe trên 127.0.0.1), áp lược đồ và tạo topic Kafka
 make run        # chạy siem-go với lab: https POST /ingest ở 127.0.0.1:8444, syslog TLS ở 6514
 make e2e        # bốn bài qua HTTP và REST, cắt đường tới từng kho (cần make lab-up, khoảng 3 phút)
+make chaos      # giết tiến trình ở điểm ngẫu nhiên, chạy lại được: make chaos POINTS=20 SEED=7
 
 go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/truth.jsonl
 

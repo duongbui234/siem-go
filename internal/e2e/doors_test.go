@@ -14,48 +14,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/duongbui234/siem-go/internal/loggen"
-	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
 // downtimeEnv đặt thời gian một hệ bị dừng ở các bài e2e, dạng của time.ParseDuration. Lượt mỗi lần
 // push dùng mặc định 1 phút; lượt đêm đặt 10m.
 const downtimeEnv = "E2E_DOWNTIME"
-
-// labReachable thử mở một kết nối TCP tới Kafka, ClickHouse và PostgreSQL của lab, một lần cho cả bốn
-// bài. Chỉ để phân biệt "không có lab" với "bài hỏng"; lab dựng dở thì các bài tự báo.
-var labReachable = sync.OnceValue(func() error {
-	pg, err := url.Parse(testkit.PostgresDSN().Reveal())
-	if err != nil {
-		return errors.New("postgres dsn: not a URL") // không bọc err: nó chép cả DSN có mật khẩu
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var d net.Dialer
-	for _, addr := range []string{testkit.KafkaBrokers()[0], testkit.ClickHouseAddr()[0], pg.Host} {
-		conn, err := d.DialContext(ctx, "tcp", addr)
-		if err != nil {
-			return fmt.Errorf("dial %s: %w", addr, err)
-		}
-		_ = conn.Close()
-	}
-	return nil
-})
 
 // door mở đầu một bài cửa: chạy song song, và đòi lab đang chạy. Lab chưa dựng thì bài nói thẳng là nó
 // KHÔNG CHẠY rồi hỏng: để từng bài hỏng sau 30 giây chờ thì người đọc tưởng sản phẩm hỏng, còn bỏ qua
