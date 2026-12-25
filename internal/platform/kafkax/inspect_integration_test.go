@@ -4,6 +4,9 @@ package kafkax_test
 
 import (
 	"context"
+	"net"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,6 +135,59 @@ func TestInspector_Since(t *testing.T) {
 		}
 		if diff := cmp.Diff(c.want, b.Since); diff != "" {
 			t.Errorf("%s: Since (-muốn +nhận):\n%s", c.name, diff)
+		}
+	}
+}
+
+// Một broker từ chối kết nối: partition nó dẫn đầu thì vắng mặt và có lỗi, các partition kia vẫn có đủ số.
+// Trả rỗng hết thì một broker hỏng làm mù cả số đo tồn đọng lẫn phép đo hàng đợi. Broker "hỏng" bằng cách
+// lái đường quay số vào một cổng không ai nghe, vì lab dùng chung.
+func TestInspector_OneBrokerRefuses(t *testing.T) {
+	t.Parallel()
+	topic := testkit.Topic(t, 6)
+	brokers, err := testkit.Admin(t).ListBrokers(t.Context())
+	if err != nil {
+		t.Fatalf("ListBrokers: %v", err)
+	}
+	whole, err := inspector(t, kafkax.Config{Brokers: testkit.KafkaBrokers()}).Sizes(t.Context(), topic)
+	if err != nil {
+		t.Fatalf("Sizes khi mọi broker sống: %v", err)
+	}
+	dead := whole.Leader[0]
+	alive := map[int32]int64{} // topic trống nên cỡ và offset đều là 0
+	for p, leader := range whole.Leader {
+		if leader != dead {
+			alive[p] = 0
+		}
+	}
+	var down string
+	for _, b := range brokers {
+		if b.NodeID == dead {
+			down = net.JoinHostPort(b.Host, strconv.Itoa(int(b.Port)))
+		}
+	}
+	if down == "" || len(alive) == 0 || len(alive) == 6 {
+		t.Fatalf("broker %d ở %q dẫn đầu %d trong 6 partition: bài không thử được điều nó nói", dead, down, 6-len(alive))
+	}
+	i := inspector(t, kafkax.Config{Brokers: testkit.KafkaBrokers(), Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr == down {
+			addr = "127.0.0.1:1"
+		}
+		var d net.Dialer
+		return d.DialContext(ctx, network, addr)
+	}})
+
+	s, err := i.Sizes(t.Context(), topic)
+	if diff := cmp.Diff(alive, s.Bytes); diff != "" || err == nil {
+		t.Errorf("Sizes: lỗi %v; Bytes (-muốn +nhận):\n%s", err, diff)
+	}
+	b, err := i.Bounds(t.Context(), topic, time.Now().Add(-time.Hour))
+	if err == nil || !strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("Bounds: lỗi %v; muốn một lỗi nói vì sao thiếu, không thì đối soát tưởng đã kiểm đủ", err)
+	}
+	for name, got := range map[string]map[int32]int64{"Start": b.Start, "End": b.End, "Since": b.Since} {
+		if diff := cmp.Diff(alive, got); diff != "" {
+			t.Errorf("%s (-muốn +nhận):\n%s", name, diff)
 		}
 	}
 }

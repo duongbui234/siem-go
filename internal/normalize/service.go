@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
@@ -38,6 +39,9 @@ type Config struct {
 	Kafka kafkax.Config
 	// Gate kiểm mã bản cài của từng bản ghi đọc được. Bắt buộc.
 	Gate *install.Gate
+	// Fill đo hàng đợi OutputTopic. Bắt buộc. Hiện chỉ đo và phơi số đo: target chưa hỏi nó trước khi đọc
+	// thêm (ticket 10 của giai đoạn 2).
+	Fill *kafkax.Fill
 	// Table là bảng nguồn đang giữ. Bắt buộc. Chưa có bản đầu tiên thì target không đọc Kafka.
 	Table Table
 	// Group, InputTopic, OutputTopic, DLQTopic là tên thật, đã ghép tiền tố. Bắt buộc: không có
@@ -51,6 +55,10 @@ var ErrNoTable = errors.New("normalizer source table missing")
 // ErrNoGate là lỗi tạo target khi thiếu cửa kiểm mã bản cài: lỗi ghép target.
 var ErrNoGate = errors.New("normalizer install gate missing")
 
+// ErrNoFill là lỗi tạo target khi thiếu phép đo hàng đợi: lỗi ghép target. Chạy thiếu nó thì không ai biết
+// events.norm sắp đầy.
+var ErrNoFill = errors.New("normalizer queue measurement missing")
+
 // ErrNoTopics là lỗi tạo target khi thiếu tên nhóm đọc hay topic: lỗi ghép target, không phải cấu hình.
 var ErrNoTopics = errors.New("normalizer group or topic name missing")
 
@@ -59,6 +67,7 @@ type Service struct {
 	cons *kafkax.Consumer
 	prod *kafkax.Producer
 	n    *Normalizer
+	fill *kafkax.Fill
 	log  *slog.Logger
 	out  string
 	dlq  string
@@ -77,6 +86,9 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	if cfg.Gate == nil {
 		return nil, ErrNoGate
 	}
+	if cfg.Fill == nil {
+		return nil, ErrNoFill
+	}
 	m, err := NewMetrics(reg)
 	if err != nil {
 		return nil, err
@@ -86,7 +98,7 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	}
 	// Sự kiện đi đúng số partition của bản ghi vào: events.norm và ingest.raw cùng 12 partition
 	// (Guard kiểm), nên tải chia như nhau. Topic lỗi ít partition hơn nên không giữ số.
-	prod, err := kafkax.NewProducer(cfg.Kafka, kafkax.KeepPartition(cfg.OutputTopic))
+	prod, err := kafkax.NewProducer(cfg.Kafka, kafkax.KeepPartition(cfg.OutputTopic), cfg.Fill.Hook())
 	if err != nil {
 		return nil, err
 	}
@@ -97,12 +109,22 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	}
 	opts = append([]Option{WithLogger(log), WithMetrics(m), WithDLQTopic(cfg.DLQTopic)}, opts...)
 	return &Service{
-		cons: cons, prod: prod, n: NewNormalizer(NewSources(cfg.Table), cfg.Gate, opts...), log: log,
+		cons: cons, prod: prod, n: NewNormalizer(NewSources(cfg.Table), cfg.Gate, opts...), fill: cfg.Fill, log: log,
 		out: cfg.OutputTopic, dlq: cfg.DLQTopic, loaded: cfg.Table.Loaded(),
 	}, nil
 }
 
-// Run đọc ingest.raw tới khi ctx bị huỷ (trả nil) hay gặp bản ghi của bản cài khác (trả lỗi, không
+// Run chạy hai việc cạnh nhau tới khi ctx bị huỷ (trả nil): chuẩn hoá (consume), và đo hàng đợi của
+// events.norm. Một việc hỏng thì việc kia dừng theo và lỗi được trả về. Phép đo chạy cả khi target còn
+// đang chờ bảng nguồn: hàng đợi có thể đã đầy từ trước.
+func (s *Service) Run(ctx context.Context, p *health.Probe) error {
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return s.fill.Run(ctx) })
+	g.Go(func() error { return s.consume(ctx, p) })
+	return g.Wait()
+}
+
+// consume đọc ingest.raw tới khi ctx bị huỷ (trả nil) hay gặp bản ghi của bản cài khác (trả lỗi, không
 // commit lô đó, ADR-0036 mục 8). Trước khi đọc, nó chờ bảng nguồn có bản đầu tiên: đọc sớm thì mọi
 // nguồn đều "lạ" và cả hàng đợi thành Base Event không parser; log nằm yên trong Kafka thì không mất
 // gì (LLD 03 mục 3.5). Mỗi lô Poll được xử lý tuần tự theo thứ tự đọc (giữ
@@ -110,7 +132,7 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 // của lô (F-04). Sập giữa lô thì lô được đọc lại: events.norm có thêm bản trùng ở offset khác và
 // kho có dòng trùng. event_id không đổi, nên phép đếm theo số event_id khác nhau vẫn đúng
 // (INV-11, ADR-0024); kho không tự bỏ dòng trùng đó.
-func (s *Service) Run(ctx context.Context, p *health.Probe) error {
+func (s *Service) consume(ctx context.Context, p *health.Probe) error {
 	// Target đã khởi động; thiếu bảng nguồn được /readyz nói riêng, ở phần "snapshot".
 	p.SetReady(true)
 	select {

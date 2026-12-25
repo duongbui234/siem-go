@@ -178,7 +178,12 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	}
 	reg := prometheus.NewRegistry()
 	log := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	gw, err := ingest.New(t.Context(), cfg, testInstall, kafkax.Config{Brokers: o.brokers, ClientID: "ingest"}, o.topic, dir, log, reg)
+	kafka := kafkax.Config{Brokers: o.brokers, ClientID: "ingest"}
+	fill, err := kafkax.NewFill(kafkax.FillConfig{Kafka: kafka, Topic: o.topic, Readers: []string{"normalizer"}, Disk: true}, log, reg)
+	if err != nil {
+		t.Fatalf("NewFill: %v", err)
+	}
+	gw, err := ingest.New(t.Context(), cfg, testInstall, kafka, o.topic, fill, dir, log, reg)
 	if err != nil {
 		t.Fatalf("ingest.New: %v", err)
 	}

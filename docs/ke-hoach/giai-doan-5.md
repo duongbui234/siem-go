@@ -169,7 +169,7 @@ Quyền Kafka, `allow.everyone.if.no.acl.found=false`, danh tính lấy từ `CN
 | `jobs` | `alert`, `events.norm`, hai topic lỗi | `events.norm` | `jobs` | cả ba nhóm kia |
 | `api` | Không có quyền nào | | | |
 
-- Cột cuối cần cho mức dừng 90% (2.2). Mọi danh tính được đọc cấu hình của topic nó dùng, để F-14 còn chạy. Bên ghi được thêm `IdempotentWrite`, vì producer của ta là idempotent và bảng quyền của Kafka 4.4 ghi là cần.
+- Cột cuối cần cho mức dừng 90% (2.2). `ingest` và `normalizer` còn cần `Describe` trên cụm để hỏi cỡ topic và chỗ trống của ổ; thiếu thì [Kafka không trả cỡ nào](https://kafka.apache.org/43/security/authorization-and-acls/), và phép đo coi đó là đo hỏng nên không mở cửa nhận. Mọi danh tính được đọc cấu hình của topic nó dùng, để F-14 còn chạy. Bên ghi được thêm `IdempotentWrite`, vì producer của ta là idempotent và bảng quyền của Kafka 4.4 ghi là cần.
 - `siemctl` và các broker là siêu người dùng. Khoá của `siemctl` chỉ root đọc được, không nằm trong container nào.
 - Quyền chặn theo topic, không theo nguồn: ai chiếm được `jobs` hay `normalizer` thì vẫn bịa được sự kiện trong `events.norm`.
 

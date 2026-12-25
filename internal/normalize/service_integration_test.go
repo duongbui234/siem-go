@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
@@ -48,6 +49,19 @@ func readN(t *testing.T, group, topic string, n int) []*kgo.Record {
 		c.AllowRebalance()
 	}
 	return got
+}
+
+// queueFill trả phép đo hàng đợi mà normalize.New đòi, cho topic đầu ra out. Nhóm đọc là một tên không có
+// thật: các bài ở gói này không thử mức đầy.
+func queueFill(t *testing.T, out string) *kafkax.Fill {
+	t.Helper()
+	f, err := kafkax.NewFill(kafkax.FillConfig{
+		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()}, Topic: out, Readers: []string{testkit.Name(t, "event-sink")},
+	}, slog.New(slog.DiscardHandler), prometheus.NewRegistry())
+	if err != nil {
+		t.Fatalf("NewFill: %v", err)
+	}
+	return f
 }
 
 // TestService_IngestRawToEventsNorm: ba dòng log và một bản ghi hỏng đi vào ingest.raw, ra ba sự
@@ -89,6 +103,7 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
 		Gate:  testkit.InstallGate(),
 		Table: newFakeTable(t),
+		Fill:  queueFill(t, out),
 		Group: group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
 	}, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
@@ -193,6 +208,7 @@ func TestNormalize_WaitsForFirstSnapshot_INV04(t *testing.T) {
 		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
 		Gate:  testkit.InstallGate(),
 		Table: table,
+		Fill:  queueFill(t, out),
 		Group: group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
 	}, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
@@ -259,6 +275,7 @@ func TestNormalizer_OutputTopicRecreated(t *testing.T) {
 		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
 		Gate:  testkit.InstallGate(),
 		Table: newFakeTable(t),
+		Fill:  queueFill(t, out),
 		Group: group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
 	}, slog.New(slog.DiscardHandler), nil)
 	if err != nil {

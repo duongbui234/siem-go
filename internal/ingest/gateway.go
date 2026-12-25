@@ -71,6 +71,9 @@ type Gateway struct {
 	syslogLimit int
 	dir         identity.Directory
 	producer    *kafkax.Producer
+	// fill đo hàng đợi ingest.raw. Hiện chỉ đo và phơi số đo: chưa cửa nào hỏi nó trước khi nhận (ticket
+	// 10 của giai đoạn 2).
+	fill *kafkax.Fill
 	// ready là kafka.Ready: chưa đóng thì chưa kết nối nào được đọc.
 	ready <-chan struct{}
 	pub   *publish.Publisher
@@ -79,9 +82,17 @@ type Gateway struct {
 	bound, boundHTTP atomic.Pointer[net.Addr]
 }
 
+// ErrNoFill là lỗi tạo target khi thiếu phép đo hàng đợi: lỗi ghép target, không phải cấu hình. Chạy
+// thiếu nó thì không ai biết hàng đợi sắp đầy.
+var ErrNoFill = errors.New("ingest queue measurement missing")
+
 // New tạo gateway từ cấu hình: đọc chứng chỉ và CA ingest nếu khai, tạo producer. dir trả lời danh
-// tính nào thuộc nguồn nào. Chưa mở cổng: cổng dịch vụ mở trong Run, sau cổng quản trị (quy-tac-code mục 6).
-func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Config, topic string, dir identity.Directory, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
+// tính nào thuộc nguồn nào; fill đo hàng đợi của topic, bắt buộc, và Run chạy nó. Chưa mở cổng: cổng
+// dịch vụ mở trong Run, sau cổng quản trị (quy-tac-code mục 6).
+func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Config, topic string, fill *kafkax.Fill, dir identity.Directory, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
+	if fill == nil {
+		return nil, ErrNoFill
+	}
 	var missing []error
 	if ic.HTTPAddr == "" { // rỗng là nghe mọi địa chỉ, cổng ngẫu nhiên
 		missing = append(missing, errors.New("ingest.http_addr is required for ingest"))
@@ -108,7 +119,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 	// Ngoại lệ là lô duy nhất được publish nhận dù to hơn trần chung, nên không đặt dưới
 	// minProducerBufferBytes.
 	producer, err := kafkax.NewProducer(kafka, kafkax.Linger(produceLinger),
-		kafkax.BufferLimit(int(max(limits.Total, minProducerBufferBytes)), maxBufferedRecords))
+		kafkax.BufferLimit(int(max(limits.Total, minProducerBufferBytes)), maxBufferedRecords), fill.Hook())
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +143,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		httpTLS:   httpTLS,
 		dir:       dir,
 		producer:  producer,
+		fill:      fill,
 		ready:     kafka.Ready,
 		pub:       pub,
 		m:         m,
@@ -217,7 +229,7 @@ func (g *Gateway) HTTPAddr() net.Addr {
 // Run mở các cửa và phục vụ tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới; cửa syslog ngừng
 // đọc mọi kết nối; cửa HTTP trả 503 cho thân đang đọc dở và chờ nốt lô đang chờ Kafka; cuối cùng
 // producer xả hàng đợi, cả thảy trong drainTimeout. Phần nguồn syslog đã gửi mà gateway chưa đọc
-// khỏi socket thì mất (syslog không có Ack) và không được đếm.
+// khỏi socket thì mất (syslog không có Ack) và không được đếm. Phép đo hàng đợi chạy cạnh hai cửa.
 func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	var lc net.ListenConfig
 	var syslog net.Listener // nil: cửa syslog không mở
@@ -256,7 +268,12 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() { g.watchKafka(ctx, p) })
-	var httpErr error
+	var fillErr, httpErr error
+	wg.Go(func() {
+		if fillErr = g.fill.Run(ctx); fillErr != nil {
+			fail(fillErr)
+		}
+	})
 	wg.Go(func() {
 		srv := newHTTPServer(door, g.log, g.m.rejected.WithLabelValues(reasonHandshake))
 		if httpErr = serveHTTP(ctx, srv, web, g.log); httpErr != nil {
@@ -290,8 +307,8 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	if cause := context.Cause(ctx); errors.Is(cause, kafkax.ErrTopicRecreated) {
 		return cause
 	}
-	if httpErr != nil {
-		return httpErr
+	if err := errors.Join(httpErr, fillErr); err != nil {
+		return err
 	}
 	if err != nil {
 		return fmt.Errorf("drain ingest queue: %w", err)

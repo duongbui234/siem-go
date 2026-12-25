@@ -56,6 +56,7 @@ func startRig(t *testing.T, partitions, dlqPartitions int32) rig {
 		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
 		Gate:  testkit.InstallGate(),
 		Table: newFakeTable(t),
+		Fill:  queueFill(t, r.out),
 		Group: r.group, InputTopic: r.in, OutputTopic: r.out, DLQTopic: r.dlq,
 	}, slog.New(slog.DiscardHandler), nil)
 	if err != nil {

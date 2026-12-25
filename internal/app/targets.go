@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/ingest"
@@ -12,10 +13,17 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
-// newIngest tạo target ingest: cửa nhận syslog TLS, ghi vào topic ingest.raw của bản cài.
+// newIngest tạo target ingest: hai cửa nhận, ghi vào topic ingest.raw của bản cài. Hàng đợi của nó là
+// phần normalizer chưa đọc. Chỉ ingest canh chỗ trống của ổ đĩa: đó là cửa duy nhất log mới đi vào.
 func newIngest(ctx context.Context, d Deps) (Service, error) {
 	dir := &sourceDirectory{sources: d.sources.holder, blocked: d.sources.blocked}
-	return ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest"), d.Topics.IngestRaw, dir, d.Logger, d.Metrics)
+	fill, err := kafkax.NewFill(kafkax.FillConfig{
+		Kafka: d.Kafka("ingest"), Topic: d.Topics.IngestRaw, Readers: []string{d.Group(normalize.Group)}, Disk: true,
+	}, d.Logger, d.Metrics)
+	if err != nil {
+		return nil, fmt.Errorf("ingest: %w", err)
+	}
+	return ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest"), d.Topics.IngestRaw, fill, dir, d.Logger, d.Metrics)
 }
 
 // defaultTargets là bảng target mặc định. Bảng khai báo tường minh thay vì init() tự đăng ký
@@ -40,13 +48,21 @@ func defaultTargets() []Target {
 	}
 }
 
-// newNormalizer tạo target normalizer từ cấu hình chung và bản chụp nguồn của tiến trình.
+// newNormalizer tạo target normalizer từ cấu hình chung và bản chụp nguồn của tiến trình. Hàng đợi của nó
+// là phần event-sink chưa ghi vào kho.
 func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	var opts []normalize.Option
 	for _, p := range d.Parsers {
 		opts = append(opts, normalize.WithParser(p))
 	}
+	fill, err := kafkax.NewFill(kafkax.FillConfig{
+		Kafka: d.Kafka("normalizer"), Topic: d.Topics.EventsNorm, Readers: []string{d.Group(sink.Group)},
+	}, d.Logger, d.Metrics)
+	if err != nil {
+		return nil, fmt.Errorf("normalizer: %w", err)
+	}
 	return normalize.New(normalize.Config{
+		Fill:        fill,
 		Kafka:       d.Kafka("normalizer"),
 		Gate:        d.Gate("normalizer"),
 		Table:       &sourceTable{holder: d.sources.holder},

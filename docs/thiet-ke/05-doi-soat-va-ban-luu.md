@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5).
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3); `ReadRange` nhận mã topic, đọc bù xong thì đếm lại bằng đúng bước so của mục 3.3, lô ghi bù tối đa 16 MiB (mục 3.1, 3.4); `lease.Do` chờ kết quả một yêu cầu (mục 3.2); `s3x` gửi cả tệp trong một yêu cầu, bắt buộc nêu phiên bản khi đọc, và coi danh sách phiên bản bị huỷ giữa chừng là lỗi; khai dở `archive.*` thì chỉ `jobs` và `archive status` thoát mã 2; thêm khoá `archive.ca_file` cho lab (mục 3.10, 5); `Fill` tách phần tính sang `backlog.go`, `Inspector` thêm `Sizes`, `RetentionBytes`, `Oldest`; phần đầu lấy cỡ trung bình của bản ghi vừa ghi khi nó lớn hơn số chia đều; một mẫu không bao giờ nhẹ hơn số byte tự ghi; ngưỡng 70% mở lại dưới 60% (mục 3.6, 5, 7, 9).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
@@ -65,6 +65,7 @@ clickhouse-client … -q "ALTER TABLE siem.events DROP PART '…'"
 bin/siemctl reconcile run      # … đang thiếu 0 … Thiếu 66, đã bù 66 từ Kafka.                  đã chạy
 
 curl -s 127.0.0.1:9464/metrics | grep siem_queue_
+# siem_queue_fill_ratio{topic="events.norm"} 0, siem_queue_stopped{topic="events.norm"} 0, …        đã chạy
 
 bin/siemctl archive status -config deploy/lab/siem.yaml                                      # đã chạy
 # Bản lưu: bucket siem-go-archive ở localhost:8334 dùng được: giữ mọi phiên bản, khoá chống xoá ít nhất 365 ngày.
@@ -95,10 +96,18 @@ func NewInspector(cfg Config) (*Inspector, error)
 func (i *Inspector) Bounds(ctx context.Context, topic string, since time.Time) (Bounds, error)
 func (i *Inspector) Committed(ctx context.Context, group, topic string) (map[int32]int64, error)
 func (i *Inspector) Sizes(ctx context.Context, topic string) (Sizes, error) // DescribeLogDirs
+func (i *Inspector) RetentionBytes(ctx context.Context, topic string) (int64, error) // số đang có hiệu lực
+func (i *Inspector) Oldest(ctx context.Context, topic string) (map[int32]time.Time, error) // giờ bản ghi cũ nhất
 
 type Bounds struct {
 	TopicID           [16]byte
 	Start, Since, End map[int32]int64 // Since: offset đầu tiên có giờ Kafka từ since trở đi; since zero thì nil
+}
+
+type Sizes struct {
+	Bytes  map[int32]int64 // cỡ bản của leader: mỗi bản sao tự xoá đoạn cũ vào lúc riêng
+	Leader map[int32]int32
+	Usable int64 // ổ ít chỗ nhất; -1 khi broker không nói
 }
 
 // Slice là một dải offset của một partition, kèm mã topic lúc quyết định đọc: topic bị tạo lại giữa
@@ -312,11 +321,13 @@ type FillConfig struct {
 	Disk    bool     // canh cả chỗ trống của ổ; chỉ ingest bật
 }
 func NewFill(cfg FillConfig, log *slog.Logger, reg prometheus.Registerer) (*Fill, error)
-func (f *Fill) Run(ctx context.Context) error        // đo mỗi 10 giây tới khi ctx huỷ
-func (f *Fill) Open() (ok bool, why string)          // không chặn; gọi ở mỗi yêu cầu
+func (f *Fill) Run(ctx context.Context) error        // đo mỗi 10 giây tới khi ctx huỷ; mở và đóng kết nối của nó
+func (f *Fill) Open() (ok bool, why string)          // không chặn, không cấp phát; gọi ở mỗi yêu cầu
 func (f *Fill) Wait(ctx context.Context) error       // chặn tới khi Open
 func (f *Fill) Hook() ProducerOption                 // đếm byte tiến trình này ghi, theo partition
 ```
+
+Phần tính nằm riêng ở `backlog.go`: hàm thuần, không hỏi Kafka, không đọc đồng hồ. `fill.go` hỏi Kafka, đếm, log và phơi số đo.
 
 Kafka không nói một offset nằm ở byte thứ mấy. Vì vậy cứ 10 giây ghi một mẫu `(offset cuối, byte thêm từ mẫu trước)` cho mỗi partition:
 
@@ -334,14 +345,22 @@ tiến trình này ghi từ lần đo cuối            → 0,4 MB
 đầy = 60,5 / 108                             → 56% → log WARN "quá 50%"
 ```
 
-- **Kafka vừa xoá một đoạn giữa hai mẫu** (offset đầu nhảy): hiệu hai cỡ không còn là phần thêm. Lấy số bản ghi mới nhân byte mỗi bản ghi, lớn nhất trong 10 mẫu gần nhất.
-- **Chưa có mẫu tới offset đã chốt** (vừa khởi động): phần trước mẫu đầu tiên chia đều cỡ đang có theo số bản ghi, và dừng ở 70% thay vì 90%. Chưa đo được lần nào thì chưa nhận.
+- **Thứ tự hỏi:** chụp bộ đếm byte tự ghi, hỏi offset nhóm đã chốt, hỏi cỡ, rồi mới hỏi offset cuối. Mọi thứ tiến trình này ghi hay nhóm đọc thêm giữa hai câu chỉ làm con số dư, không làm nó thiếu.
+- **Một mẫu không bao giờ nhẹ hơn số byte tự ghi giữa hai lần đo.** Cỡ mà leader báo gồm cả lô chưa đủ bản sao, còn offset cuối thì chưa. Nhóm đọc tới đúng offset cuối đó thì mẫu bị bỏ, kéo theo cỡ của lô. Đo trên lab lúc ghi dồn: 108 trong 256 lần hỏi, cỡ gồm bản ghi nằm ngoài offset cuối, nhiều nhất 1,0 MB, tức 6% của một partition 16 MB.
+- **Kafka vừa xoá một đoạn giữa hai mẫu** (offset đầu nhảy, leader đổi, hay cỡ tụt): hiệu hai cỡ không còn là phần thêm. Lấy số lớn nhất trong ba: hiệu đó; số bản ghi mới nhân byte mỗi bản ghi, lớn nhất trong 10 mẫu gần nhất; và byte tự ghi. Mẫu ngay sau đó cũng tính vậy, vì offset đầu có thể nhảy trước, cỡ tụt sau.
+- **Chưa có mẫu tới offset đã chốt** (vừa khởi động): phần trước mẫu đầu tiên chia đều cỡ đang có theo số bản ghi, và dừng ở 70% thay vì 90%. Đã ghi từ 100 bản ghi thì lấy cỡ trung bình của chúng nếu lớn hơn số chia đều: phần chưa đọc là phần mới nhất, nên giống bản ghi vừa ghi hơn là giống trung bình. Chưa đo được đủ mọi partition lần nào thì chưa nhận.
 - **Không đo được:** không có nhánh riêng. Lần đo cuối cộng byte tự ghi cứ tăng tới 90% rồi dừng, đúng ADR-0042. Quá 5 phút thì log ERROR và `siem_queue_measure_age_seconds` cho thấy.
-- **Byte tự ghi** lấy ở hook `OnProduceBatchWritten` của `franz-go`: số sau nén, cộng 61 byte phần đầu mỗi lô mà hook không tính. Đo: tổng đó khớp từng byte với cỡ Kafka báo.
-- **Dừng ở 90%, mở lại dưới 80%.** Mẫu cũ hơn offset đã chốt thì bỏ; quá 4.096 mẫu một partition thì gộp hai mẫu kề nhau, tổng vẫn đúng.
-- **Đĩa** (`UsableBytes` trong cùng câu trả lời): dưới 15 GB log ERROR, dưới 5 GB `Open` trả `false`, mở lại từ 6 GB. Chỉ `ingest` dừng vì đĩa: `normalizer` và `event-sink` dừng theo thì phần đã nhận không bao giờ vào kho để được dọn.
+- **Đo được một phần:** một broker từ chối kết nối thì chỉ các partition nó dẫn đầu giữ số cũ, còn lại lấy số mới. Broker đó đang giữ nhóm đọc, hay treo mà không từ chối (ăn hết hạn 5 giây), thì cả lần đo hỏng.
+- **Byte tự ghi** lấy ở hook `OnProduceBatchWritten` của `franz-go`: số sau nén, cộng 61 byte phần đầu mỗi lô mà hook không tính. Đo trên lab: 31.598 và 1.530.145 byte, đều khớp từng byte với cỡ Kafka báo.
+- **Dừng ở 90%, mở lại dưới 80%;** ngưỡng 70% thì mở lại dưới 60%. Mẫu cũ hơn offset đã chốt thì bỏ; quá 4.096 mẫu một partition thì gộp hai mẫu kề nhau, tổng vẫn đúng.
+- **Đĩa** (`UsableBytes` trong cùng câu trả lời): dưới 15 GB log ERROR, dưới 5 GB `Open` trả `false`, mở lại từ 6 GB. Câu trả lời thiếu broker chỉ được làm số này nhỏ đi. Chỉ `ingest` dừng vì đĩa: `normalizer` và `event-sink` dừng theo thì phần đã nhận không bao giờ vào kho để được dọn.
+- **Dự báo:** lấy tốc độ tăng của một giờ qua; 41% lên 56% thì chạm 90% sau 2 giờ 16 phút. Không có dự báo khi 5 phút gần nhất không tăng, khi chưa đủ 5 phút quá khứ, hay khi còn hơn 30 ngày.
 
 **Vì sao 90% là đủ xa.** Kafka chỉ xoá một đoạn khi phần còn lại vẫn từ `retention.bytes` trở lên, nên phần chưa đọc còn dưới 100% là chưa bị đụng. 10% còn lại trả cho sai số một mẫu và phần chưa kịp tính.
+
+**Đã đối chiếu với Kafka thật** ngày 25/12/2026, một partition 16 MB trong 11 phút. Nhóm đọc dừng ở offset 142.504 rồi bản ghi to gấp mười tiếp tục tới; người ghi bị chặn lúc `Fill` nói 90,3%, và phần chưa đọc thật là 90,2%. Kafka chỉ dọn 5 phút một lần, nên topic lên tới 34 MB rồi bị cắt còn 18 MB trong lúc cửa đang đóng: offset đầu nhảy tới 127.370, chưa chạm phần chưa đọc.
+
+**Chỗ còn hở, chỉ khi vừa khởi động lại giữa lúc đang ứ:** phần chưa đọc có từ trước nặng hơn phần đã đọc trên khoảng hai lần, *và* bản ghi mới lại nhẹ. Khi đó không có gì cho biết phần cũ nặng, và chia đều có thể thiếu quá 30 điểm. Đủ mẫu, tức sau khi nhóm đọc đi qua lần đo đầu tiên, thì hết. Bịt hẳn thì phải giữ mẫu qua lần khởi động lại, ví dụ trong `state_dir`.
 
 ### 3.7 Hai người ghi dừng
 
@@ -695,7 +714,7 @@ Không migration ClickHouse nào. Kafka: `retention.ms=-1` cho hai topic chính,
 | Đọc bù một lượt; partition cùng lúc | 5 triệu offset; 4 | Lượt kế chạy ngay | Đoán |
 | Kết nối PostgreSQL mỗi pool | 8 | Câu kế chờ | Mặc định của pgx là số nhân CPU: máy 64 nhân vượt trần 100 của PostgreSQL |
 | Thư lỗi đọc mỗi lượt | 100.000 | Lượt kế chạy ngay | Kế hoạch |
-| Mức đầy | 90%; 70% khi chưa đủ mẫu; mở lại dưới 80% | 503, ngừng đọc | ADR-0021, 0042 |
+| Mức đầy | 90%, mở lại dưới 80%; chưa đủ mẫu thì 70%, mở lại dưới 60% | 503, ngừng đọc | ADR-0021, 0042 |
 | Đĩa trống | 15 GB báo; 5 GB dừng nhận, 6 GB mở lại | 503 | G2-4 |
 | Mẫu mỗi partition | 4.096 | Gộp hai mẫu kề | Tính: khoảng 100 KB mỗi partition |
 | Một tệp Parquet | 500.000 offset | Tệp kế | Đo: 49 MB |
@@ -732,12 +751,15 @@ Trần là hằng trong mã, chưa phải cấu hình.
 | `siem_job_last_ok_age_seconds` | `job` | Đọc từ `job_state` ở mỗi nhịp |
 | `siem_reconcile_missing_offsets` | | Đang thiếu, sau lượt cuối; mọi bản `jobs` đọc lại từ `job_state` mỗi 5 giây. `NaN` khi chưa lượt nào xong |
 | `siem_reconcile_refilled_total`, `siem_reconcile_excused_total` | `reason` ở cái sau | Đếm của riêng tiến trình này |
-| `siem_queue_fill_ratio`, `siem_queue_stopped`, `siem_queue_held_hours`, `siem_queue_measure_age_seconds` | `topic` | |
+| `siem_queue_fill_ratio` | `topic` | Của partition đầy nhất, tính lúc Prometheus hỏi nên gồm cả phần vừa tự ghi. Vắng trước lần đo đầu tiên |
+| `siem_queue_stopped` | `topic` | 1 khi người ghi phải dừng, kể cả khi chưa đo được lần nào |
+| `siem_queue_held_hours` | `topic` | Tuổi của bản ghi cũ nhất, ở partition giữ được ít giờ nhất |
+| `siem_queue_measure_age_seconds` | `topic` | Tuổi của số đo cũ nhất đang dùng; chưa đo được lần nào thì tính từ lúc khởi động |
 | `siem_queue_stop_in_seconds` | `topic` | Không có giá trị khi hàng đợi đang giảm |
-| `siem_disk_usable_bytes` | | Ổ của Kafka |
+| `siem_disk_usable_bytes` | | Ổ ít chỗ nhất của Kafka. `NaN` tới lần đo đầu tiên. Hai target chung tiến trình dùng chung một số |
 | `siem_archive_exported_rows_total`, `siem_archive_lag_seconds` | | |
 
-Log: mỗi lần đọc bù INFO kèm partition, dải, số dòng; `lost` là ERROR; hàng đợi qua 50, 80, 90% là WARN, ERROR, ERROR, mỗi mức một lần. Không log nội dung bản ghi, khoá, hay URL đã ký.
+Log: mỗi lần đọc bù INFO kèm partition, dải, số dòng; `lost` là ERROR; hàng đợi qua 50, 80, 90% là WARN, ERROR, ERROR, mỗi mức một lần, xuống hẳn 10 điểm rồi lên lại mới log nữa. Không log nội dung bản ghi, khoá, hay URL đã ký.
 
 ## 8. Chuyển đổi từ mã hiện có
 
@@ -780,7 +802,7 @@ Cây xanh sau mỗi ticket. Thư viện mới: [`filippo.io/age`](https://pkg.go
 | Đọc bù | `TestReconcile_DropPart_INV12` (F-13), trước và sau mốc; `TestReconcile_KillEveryStep_INV12`; `TestReconcile_DLQIsReason`, lượt sau không hỏi lại; `TestReconcile_ExpiredIsNotMissing`; `TestReconcile_LateNormalizedAlreadyExpired`; `TestReconcile_KafkaAlreadyDeleted_INV06`; `TestReconcile_StaleOwner_INV14`; `TestReconcile_RefillTriggersRule_INV07` | 06, 07 |
 | Đọc một dải | `TestReadRange_TrimmedHead`, `TestReadRange_StopsAtEnd`, `TestReadRange_DoesNotMoveGroup` | 06, 07 |
 | Topic | `TestTopics_NoTimeRetention_INV01`: topic cũ 7 ngày bị `migrate up` đổi, và bị Guard từ chối nếu chưa đổi | 08 |
-| Mức đầy | `TestFill_NewRecordsTenTimesBigger_INV01`; `TestFill_SegmentDeletedBetweenSamples`; `TestFill_FloodOnSmallInstall_INV01`; `TestFill_BlindEstimateStops_INV01`; `TestFill_BlindShortOutage`; `TestFill_ForecastText` | 09 |
+| Mức đầy | `TestFill_NewRecordsTenTimesBigger_INV01`; `TestFill_SegmentDeletedBetweenSamples`; `TestFill_FloodOnSmallInstall_INV01`; `TestFill_BlindEstimateStops_INV01`; `TestFill_BlindShortOutage`; `TestFill_ForecastText`; `TestFill_UnreplicatedBatch_INV01`. Các bài có chữ INV-01 và bài mất số đo ngắn chạy trên một Kafka giả xoá đoạn theo đúng luật của Kafka, với đồng hồ giả. `TestFill_RandomHistory_INV01`: lịch sử ngẫu nhiên, con số không bao giờ thấp hơn sự thật. Trên Kafka thật: `TestFill_OwnBytesMatchKafka`, `TestFill_StopsRealWriter_INV01`, `TestInspector_OneBrokerRefuses`, `TestFill_PostgresDown_INV15`; bài cuối còn canh chỗ ghép của hai target | 09 |
 | Dừng ghi | `TestQueue_StopsBothWriters_INV01`; `TestQueue_ResumeBelow80`; `TestQueue_StopsOnLowDisk_INV10`; `TestQueue_WaitingDoesNotBlockRebalance` | 10 |
 | Kiểu một máy | `scripts/single-check.sh`: dựng, gửi, tìm thấy, dừng, bật lại; `docker compose config` trong `make check` | 11 |
 | Cắt điện | `TestPowerCut_SingleNode_INV01`, `TestPowerCut_ControlLoses` | 13 |
@@ -817,7 +839,7 @@ Bài cần Docker riêng (19 tới 21) mang tag `recovery` và chạy bằng `ma
 
 - **Backblaze chưa thử.** ddevtk cần một tài khoản, bật xác thực hai bước. Trên bucket thật phải trả lời: khoá không có `deleteFiles` làm được gì; khoá đó có đọc được cấu hình khoá chống xoá không (`Check` cần); pgBackRest ghi được không. Bản gốc không tải lại được sau bất kỳ lệnh nào thì đổi nhà, đúng ADR-0044. Ticket 15 trả lời các câu này. ddevtk chọn ngày 25/12/2026: chưa có tài khoản thì viết ticket 16 tới 21 với SeaweedFS trước; cái mất là nếu Backblaze không giữ được bản gốc thì phải đổi nhà, và có thể phải sửa lại một phần của chúng. Ngoài ticket 15 chỉ ticket 22 cần tài khoản.
 - **TD-36, sinh ở ticket 16:** kho tự xoá phần chưa xuất khi hết hạn. Trả ở 4.5.
-- **TD-37, sinh ở ticket 09:** mức đầy chỉ cộng byte của chính tiến trình này. Trả ở 3C, khi có nhiều bản cùng ghi.
+- **TD-37, sinh ở ticket 09:** mức đầy chỉ cộng byte của chính tiến trình này. Trả ở 3C, khi có nhiều bản cùng ghi. Đã vào [sổ nợ](../no-ky-thuat.md).
 - `siem_queue_*` chưa ai canh, sự cố chưa gửi cho ai: nửa sau.
 - Bản cài hằng ngày cần ddevtk gõ `sudo` một lần để cài unit.
 - Đo khi có số thật: đọc bù cả một ngày; thời gian và phần mất của một lần khôi phục thử; máy ảo khi đủ bốn container.
