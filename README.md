@@ -8,7 +8,9 @@ Một SIEM viết bằng Go cho một tổ chức: nhận log bảo mật, chu�
 
 ## Trạng thái
 
-Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từng giai đoạn; giai đoạn 0 (chốt hợp đồng dữ liệu) và nửa đầu của giai đoạn 1 (nguồn, token, cửa HTTP) đã xong ngày 24/12/2026.
+Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từng giai đoạn; giai đoạn 0 (chốt hợp đồng dữ liệu) xong ngày 24/12/2026, giai đoạn 1 (lát cắt dọc, từ HTTP tới cảnh báo) xong ngày 25/12/2026.
+
+**Log đã nhận không mất khi một tiến trình bị giết.** Điều đã thử: giết tiến trình siem-go ở 13 điểm đặt tên và 1.000 điểm ngẫu nhiên, trên một máy. Kafka, ClickHouse và PostgreSQL không bị giết trong các bài đó. Chưa nói gì về mất điện, mất đĩa hay mất máy.
 
 | Có ngay | Việc |
 |---|---|
@@ -24,7 +26,9 @@ Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từ
 | Tên cố định | Khoá `instance` (biến `SIEM_INSTANCE`): `normalizer`, `event-sink` bị `kill -9` rồi bật lại đọc tiếp dưới 10 giây thay vì 45, `jobs` nhận lại ngay luật mình đang giữ. Cái mất: tắt hẳn một bản thì phần việc Kafka của nó chờ 45 giây mới sang bản khác; hai tiến trình cùng tên thì bản vào trước thoát và nói tên trùng. Không đặt thì như trước |
 | Lab, CI | Compose với Kafka 3 broker, linter, kiểm lỗ hổng, kiểm sơ đồ |
 
-Chưa thử: gửi từ một máy khác. Chưa có: luật tức thời, kho luật, tìm toàn văn, web, dashboard, GeoIP, danh sách IP xấu, nhân bản kho.
+Chưa thử: gửi từ một máy khác. Chưa có: luật tức thời, kho luật, tìm toàn văn, web, dashboard, GeoIP, danh sách IP xấu, nhân bản kho, sao lưu.
+
+Điểm mù đã biết của luật theo lịch: một đợt tấn công vắt qua ranh giới hai cửa sổ (5 phút ở luật đi kèm) có thể thành hai cảnh báo, hoặc không có cảnh báo nào ([TD-15](docs/no-ky-thuat.md), trả ở giai đoạn 3).
 
 ## Hình dạng
 
@@ -65,7 +69,7 @@ make loggen     # sinh log mẫu 10 giây ra màn hình
 make check      # mọi bước kiểm mà CI chạy
 make lab-up     # dựng lab (chỉ nghe trên 127.0.0.1), áp lược đồ và tạo topic Kafka
 make run        # chạy siem-go với lab: https POST /ingest ở 127.0.0.1:8444, syslog TLS ở 6514
-make e2e        # bốn bài qua HTTP và REST, cắt đường tới từng kho (cần make lab-up, khoảng 3 phút)
+make e2e        # bốn bài qua HTTP và REST, cắt đường tới từng kho, và quét đầu ra (cần make lab-up, vài phút)
 make chaos      # giết tiến trình ở điểm ngẫu nhiên, chạy lại được: make chaos POINTS=20 SEED=7
 
 go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/truth.jsonl

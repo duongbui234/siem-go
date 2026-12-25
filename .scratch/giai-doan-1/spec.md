@@ -1,6 +1,6 @@
 # Giai đoạn 1: lát cắt dọc, từ HTTP tới cảnh báo
 
-Status: ready-for-agent
+Status: done
 Loại: feature
 Khu vực: ingest, source, snapshot, normalize, query, storage, alert, api, detect, siemctl, loggen, app, ops
 
@@ -13,6 +13,30 @@ Thiết kế chi tiết: nửa đầu ở [LLD 03](../../docs/thiet-ke/03-nhan-l
 ## Tiêu chí thoát
 
 Chín bài ở [mục 7 của kế hoạch](../../docs/ke-hoach/giai-doan-1.md#7-bài-thử-để-thoát-giai-đoạn). Nửa đầu trả bài 6 (Kafka đứng 60 giây) và bài 7 (thu hồi token với ba tiến trình). Tag `v0.1.0` khi cả chín xanh.
+
+## Kết quả thoát
+
+Cả chín đạt ngày 25/12/2026, mã ở commit `c73da5d`. Bài 4 và lượt cắt 10 phút của bài 2, 3 chạy trên runner GitHub ([run 51719164569](https://github.com/duongbui234/siem-go/actions/runs/51719164569)); còn lại chạy trên máy dev, lab có Kafka 3 broker.
+
+| # | Bài thử | Test | Kết quả |
+|---|---|---|---|
+| 1 | Dò mật khẩu: HTTP vào, API ra | `TestE2E_BruteForce_F07` | Đúng một cảnh báo, đúng IP |
+| 2 | Dừng ClickHouse khi đang gửi | `TestE2E_ClickHouseDown_F04` | Mọi lô 200, bật lại thì kho đủ; 1 phút trên máy dev, 10 phút trên runner |
+| 3 | Dừng PostgreSQL, khởi động lại `ingest` | `TestE2E_PostgresDown_INV15` | Vẫn 200; 1 phút trên máy dev, 10 phút trên runner |
+| 4 | Giết ở 1.000 điểm ngẫu nhiên | `TestChaos_F15` | Không mất sự kiện, không cảnh báo trùng; `CHAOS_SEED` 202612991 tới 202612994: 222 lần chết đúng gói, 778 lần theo đồng hồ; mỗi phần 19 tới 21 phút |
+| 5 | Đường tính Go và đường ClickHouse | `TestTwoPaths_INV08` | 10.000 câu trong 45 giây, không câu nào lệch; 8.211 câu có kết quả. Chạy lại: `SIEM_TWOPATHS_SEED=9775585636958300895` |
+| 6 | Kafka đứng 60 giây | `TestIngest_KafkaStalled60s_INV10` | 166 câu trả lời, chậm nhất 10,13 giây (mốc 11 giây) |
+| 7 | Thu hồi token, ba tiến trình `ingest` | `TestSnapshot_RevokeWithin10s_INV09` | 401 ở cả ba sau 3,2; 3,9; 4,3 giây |
+| 8 | Quét đầu ra | `TestOutputs_NoCanary_F11_T17` | Không thấy mồi; ca cố ý ghi ra thì bắt được |
+| 9 | Một luật hỏng, một luật tốt | `TestRule_BrokenRuleBesideGood_T16` | Luật tốt vẫn ra cảnh báo |
+
+Năm điều cần biết khi đọc lại:
+
+- **Chỉ tiến trình siem-go bị giết.** Bài 4 và các điểm giết đặt tên không giết Kafka, ClickHouse hay PostgreSQL. "Dừng" một kho ở bài 2 và 3 là cắt đường của từng tiến trình tới kho đó, không dừng container.
+- **Ở bài 4, khoảng ba phần tư số điểm chết theo đồng hồ,** không phải đúng gói đã định.
+- **CI đỏ hai lần trong lúc đóng giai đoạn, cả hai do bài thử.** Bài 6 ra 11,109 giây khi chạy chung với các bài giết tiến trình; nay chạy một mình trong gói, nhưng lỗi chưa tái hiện được trên máy dev nên bản sửa chưa được chứng minh. Điểm giết `api.during-close` hỏi `api` trước khi nó kiểm xong kho; tái hiện được và đã sửa.
+- **Một bài của ticket 30 chập chờn** (`TestSyslog_HalfHandshakeAndStop_T22`, đỏ chừng 3% số lượt) mà CI vẫn xanh; đã sửa, 20.000 lượt xanh.
+- **Điểm mù còn lại:** đợt tấn công vắt qua ranh giới cửa sổ có thể thành hai cảnh báo hoặc không có cảnh báo nào (TD-15, giai đoạn 3).
 
 ## Vấn đề
 

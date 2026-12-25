@@ -1,6 +1,6 @@
 # 31: Quét đầu ra; đóng giai đoạn 1
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** test
 **Khu vực:** e2e, ops
 **Thiết kế:** mục 3.13 của [LLD 04](../../../docs/thiet-ke/04-truy-van-canh-bao-luat.md)
@@ -15,8 +15,8 @@
 - [x] `TestOutputs_NoCanary_F11_T17`: mức `debug`, `/metrics`, thân lỗi, `last_error`, `reason` khoảng hở
 - [x] Chạy cả parser panic, luật panic, kho từ chối dòng, PostgreSQL lỗi, sai mật khẩu kho
 - [x] Một ca cố ý log mồi ra và bộ quét bắt được
-- [ ] Chín bài ở mục 7 của kế hoạch chạy đủ, kết quả ghi vào `spec.md`
-- [ ] README: câu "được phép nói" ở mục 10 của kế hoạch, và điểm mù TD-15; `plan.md`, sổ nợ, sơ đồ khớp mã; đề nghị tag `v0.1.0`
+- [x] Chín bài ở mục 7 của kế hoạch chạy đủ, kết quả ghi vào `spec.md`
+- [x] README: câu "được phép nói" ở mục 10 của kế hoạch, và điểm mù TD-15; `plan.md`, sổ nợ, sơ đồ khớp mã; đề nghị tag `v0.1.0`
 
 ## Comments
 
@@ -29,3 +29,5 @@ Ba chỗ người viết tự chọn:
 - Đường lỗi parser panic và luật panic cần hai cửa chỉ dành cho test, `app.WithParser` và `app.WithRuleEvaluator`.
 
 Phát hiện khi viết bài học: `logging.RawLine` chưa được mã sản phẩm nào dùng (TD-34), và luật "chỉ `kafkax` import `franz-go`" của ADR-0021 chưa được mã theo (TD-35).
+
+**25/12/2026: đóng giai đoạn.** Chín bài đạt trên mã `c73da5d`, [kết quả ở spec](../spec.md#kết-quả-thoát). Lượt đêm [run 51719164569](https://github.com/duongbui234/siem-go/actions/runs/51719164569) chạy bằng tay với hạt giống 20261299, khác hạt giống theo ngày của các lượt trước. Tag `v0.1.0` đã đề nghị, chờ ddevtk.
