@@ -1,0 +1,352 @@
+# LLD 06. Sự cố, thông báo, nguồn im lặng và chuông canh
+
+**Trạng thái:** Nháp, **chưa duyệt**. Chưa ticket nào, chưa dòng mã nào dựa vào tài liệu này.
+
+**Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md).
+
+Đọc [kế hoạch giai đoạn 2](../ke-hoach/giai-doan-2.md) trước. Kế hoạch nói **làm gì và vì sao**; tài liệu này nói **làm thế nào**. Từ ngữ theo [GLOSSARY](../../GLOSSARY.md#vận-hành): "cảnh báo" là của luật, "sự cố" là của chính siem-go, "thông báo" là tin đã gửi đi.
+
+## Tiêu chí đủ thiết kế
+
+- [x] 1. Mục tiêu, không phải mục tiêu, `INV-xx` và `NFR-xx` liên quan (mục 1)
+- [x] 2. Phương án đã loại, kèm lý do (mục 10)
+- [ ] 3. Hợp đồng đã chạy thử: DDL và ba câu SQL khó ở mục 4 đã chạy trên PostgreSQL 18.7. **Chưa** thử: SMTP và Telegram thật, tạm dừng Healthchecks.io lúc tắt máy, câu hỏi nguồn im trên kho lớn
+- [x] 4. Trình tự có nhánh lỗi; mỗi phụ thuộc chết hoặc chậm thì sao (mục 3, 6)
+- [ ] 5. Danh tính và mối đe doạ: T-37 đã có trong mô hình; khoá bản cài và URL của kênh gửi cần một mã mới
+- [x] 6. Mọi trần có số và có hành vi khi chạm (mục 5)
+- [x] 7. Metric và log (mục 7)
+- [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
+- [x] 9. Chuyển đổi từ mã hiện có (mục 8)
+- [x] 10. Việc còn mở không chặn mã (mục 11)
+- [ ] 11. ddevtk đã duyệt
+
+## 1. Phạm vi
+
+**Mục tiêu.** Thứ gì trong siem-go hỏng, hay một nguồn ngừng gửi, thì có người biết trong vài phút, đúng một tin cho mỗi sự cố. siem-go chết hẳn thì một dịch vụ ở ngoài báo thay. Cảnh báo của luật cũng đi ra bằng cùng đường đó.
+
+**Liên quan.** INV-05, 06, 10, 14, 15; NFR-03, 04, 19, 20, 27; T-04, 11, 16, 17, 37. Trả phần "chưa báo cho ai" mà LLD 05 để lại ở mọi mục.
+
+**Không làm ở đây.** Trang web cho sự cố, nguồn và kênh gửi; Teams (3A.6). Báo khi định dạng log của một nguồn đổi (3B.1). Điều kiện báo động do người dùng tự viết.
+
+**Chỗ khác kế hoạch.** Mục 12 nói cái mất.
+
+| Chỗ | Vì sao |
+|---|---|
+| Không việc nào tự ghi `health_issues`. Mỗi việc trả danh sách sự cố đang đúng, một việc mới tên `issues` so với bảng rồi mở, đóng, gửi | Nửa đầu đã làm vậy: `lease.Problem` nằm sẵn trong `job_state.detail`. Mở và đóng ở một chỗ thì "một sự cố, một tin" chỉ phải đúng một lần |
+| Bảng `health_issues` có cột `origin` | Việc nào thấy thì chỉ việc đó được đóng. Lượt đối soát xanh không nói gì về bản lưu |
+| Sự cố nhẹ thành gấp thì gửi thêm một tin | Kế hoạch nói một sự cố một tin. Nhưng Telegram chỉ nhận tin gấp (G2-18): không gửi lại thì điện thoại không bao giờ biết bản lưu đã trễ một ngày |
+| Khoảng siem-go không chạy nằm trong một bảng riêng, `run_spans` | Mọi điều kiện "quá lâu chưa…" cần trừ khoảng đó, kể cả khi khoảng nghỉ nằm giữa quãng đang xét. Một cột "giờ chạy cuối" chỉ biết lần nghỉ gần nhất |
+| Kênh vừa đỏ thì chép các tin nó còn nợ sang kênh khác | Kế hoạch nói kênh khác "nhận thay mọi tin". Chỉ áp dụng cho tin mới thì tin làm kênh đỏ, thường là tin quan trọng nhất, vẫn kẹt lại |
+
+## 2. Chạy thử khi xong
+
+```sh
+bin/siemctl smoke setup                       # tạo nguồn smoke và tệp token của nó
+bin/siemctl notify add mail -kind email -target ban@vi-du.vn
+bin/siemctl notify test mail                  # một thư thật trong hộp thư
+bin/siemctl smoke                             # bảy chặng, mỗi chặng một dòng "ok"
+docker compose -f deploy/lab/compose.yaml stop clickhouse
+# khoảng 5 phút sau: một thư "bản ghi chưa vào kho quá già"; bật lại thì sự cố tự đóng, không có thư thứ hai
+bin/siemctl issues                            # đang mở gì, từ lúc nào, đã báo ai
+bin/siemctl source health
+```
+
+## 3. Thiết kế
+
+### 3.1 Từ một sự cố tới một tin
+
+```text
+việc nền (archive, reconcile, wal-check, health…)
+  └─ trả []lease.Problem{Key, Urgent, Text}  →  job_state.detail.problems        đã có từ nửa đầu
+việc "issues", mỗi 30 giây, trong một Held.Tx:
+  1. với mỗi việc: đọc detail.problems
+       lượt cuối lỗi, hay việc trễ quá 3 chu kỳ  →  "không biết": không mở thêm, KHÔNG đóng gì của nó
+  2. so với health_issues đang mở cùng origin
+       mới thấy                 →  INSERT, tin "<id>:open"
+       nhẹ thành gấp            →  UPDATE, tin "<id>:urgent"
+       không còn                →  closed_at = now(), không gửi gì
+  3. mở quá 24 giờ mà chưa nhắc →  tin "<id>:remind"
+  4. INSERT outbox cho từng kênh, cùng giao dịch                                  INV-05 cho sự cố
+```
+
+"Không biết" là chỗ dễ sai nhất. Kho chết thì việc `archive` không chạy được; coi danh sách cũ của nó là hiện tại thì một sự cố đã hết vẫn mở, còn coi là rỗng thì mọi sự cố của nó tự đóng đúng lúc hệ đang hỏng. Vì vậy trạng thái đứng yên, và bản thân việc `archive` không chạy là một sự cố của `issues`.
+
+`job_state.detail.problems` chỉ ghi khi lượt tốt, nên một việc hỏng từ ngày đầu không có danh sách nào. `issues` tự sinh sự cố `job-late:<việc>` từ `last_ok_at` và `registered_at` (ca nano số 7). Đó cũng là thứ báo cho bản lưu mà mọi lượt đều lỗi.
+
+### 3.2 Đồng hồ chỉ chạy khi siem-go chạy
+
+Mỗi nhịp, `issues` nối dài dòng cuối của `run_spans`; cách nhịp trước quá 2 phút thì mở dòng mới. Tuổi của mọi thứ "quá lâu chưa…" là tổng phần giao của `[mốc, bây giờ]` với các dòng đó.
+
+```text
+nguồn "bastion" gửi lần cuối 22:58; máy tắt 23:00, bật 07:00; bây giờ 07:03
+  run_spans      … → 23:00   07:00 → 07:03
+  tuổi thật      8 giờ 5 phút
+  tuổi để xét    2 phút + 3 phút = 5 phút   < 8 phút → chưa báo
+jobs sập mỗi 5 phút, mỗi lần 10 giây mới lên lại; nguồn im từ 09:00, bây giờ 09:10
+  run_spans      một dòng duy nhất, vì lần nghỉ nào cũng dưới 2 phút
+  tuổi để xét    10 phút                      ≥ 8 phút → báo
+```
+
+Ca thứ hai là lý do không đếm lại từ 0 sau mỗi lần khởi động: làm vậy thì `jobs` sập đều đặn không bao giờ báo gì.
+
+### 3.3 Sự kiện thử và ngân sách lỗi
+
+Việc `probe` gửi mỗi 10 giây một dòng vào cửa HTTP thật, bằng token của nguồn `smoke`, rồi hỏi kho theo `event_id` mà nó tự tính được. Ba kết cục: `refused` (không phải 200), `late` (sau 60 giây chưa thấy), còn lại là tốt. Mỗi 5 phút một dòng trong `probe_buckets`, nên khởi động lại không mất lịch sử.
+
+```text
+đích 99,9%  →  ngân sách 0,1%
+cửa sổ 1 giờ: 360 lần thử, 6 hỏng  →  1,67% / 0,1% = 16,7 lần  > 14,4
+cửa sổ 5 phút: 30 lần thử, 6 hỏng  →  20% / 0,1%   = 200 lần   > 14,4   →  mở sự cố gấp
+một lần hỏng lẻ: 1/360 = 2,8 lần                                        →  không
+```
+
+Dưới 30 mẫu, hay dưới 5 lần hỏng, thì không tính. `smoke` là một trong ba tên dành riêng mà `siem.sources` đang cấm, nên `siemctl smoke setup` cần nới đúng tên đó trong ràng buộc.
+
+### 3.4 Bản ghi chưa vào kho quá già
+
+Mức trễ tính bằng số bản ghi không nói được bao lâu. `issues` đọc đúng một bản ghi ở offset mà `event-sink` sắp đọc, bằng `kafkax.Inspector.ReadRange` đã có, và lấy giờ Kafka của nó. Quá 5 phút là sự cố gấp. Câu hỏi này không chạm ClickHouse, nên kho chết vẫn báo được (ca nano số 8). Giờ đó cũng là mốc "kho đã đủ tới" của mục 3.6.
+
+### 3.5 Đĩa
+
+Mỗi giờ ghi cỡ kho và chỗ trống. Tốc độ là độ dốc của 7 ngày gần nhất. Cỡ lúc đủ hạn = tốc độ × số ngày giữ. Còn lớn thêm nhiều hơn chỗ trống thì đầy sau (chỗ trống ÷ tốc độ) ngày; dưới 7 ngày là sự cố. Chưa đủ 24 giờ mẫu thì in "chưa đo". Còn dưới 15 GB là sự cố gấp mà không cần dự báo.
+
+### 3.6 Nguồn im lặng
+
+Mỗi phút, hỏi kho giờ nhận mới nhất của từng nguồn trong phần **vừa vào kho** từ lượt trước (`ingest_time`, có `idx_ingest_time`), rồi cập nhật `source_seen`. Không quét cả bảng, nên giá không tăng theo hạn giữ log.
+
+Im = (giờ kho đã đủ tới − lần cuối thấy), tính theo mục 3.2. Kho trễ thì "giờ kho đã đủ tới" đứng lại, nên không nguồn nào bị báo oan. Từ 4 nguồn cùng im trong một lượt thì gom thành một sự cố `source-silent:many`. Nguồn chưa gửi lần nào, đã thu hồi hết token, hay `silent_after` là NULL thì không canh.
+
+### 3.7 Gửi đi
+
+`notify` là một vòng riêng trong `jobs`, không phải việc nền: nó phải gửi được trong vài giây, và một kênh treo không được chặn kênh khác. Mỗi kênh một goroutine.
+
+```text
+nhận tin tới hạn (FOR UPDATE SKIP LOCKED), tăng attempts và ĐẨY next_attempt_at đi trước  →  commit
+gửi, có hạn 20 giây
+  được   →  sent_at, kênh: failures = 0, last_ok_at
+  hỏng   →  failures + 1; lùi 10 giây × 2ⁿ, trần 15 phút; thử mãi
+chết giữa hai bước  →  tới next_attempt_at thì gửi lại, cùng mã: có thể trùng, không bao giờ thiếu
+failures = 3  →  kênh đỏ: sự cố gấp "channel-down:<tên>"; các tin nó còn nợ được chép sang mọi kênh khác
+trên 20 tin chờ  →  gom thành một tin: tổng số và 20 mã đầu
+```
+
+- **Cảnh báo:** `detect` ghi outbox trong đúng giao dịch ghi cảnh báo. Cùng cửa sổ chạy lại trúng `UNIQUE (channel_id, kind, ref_id)` nên không sinh tin thứ hai.
+- **Nội dung:** tên luật, mức, thực thể, số sự kiện, giờ, nguồn, mã. Không bao giờ có dòng log (G2-8). Xuống dòng và ký tự điều khiển bị thay trước khi vào tiêu đề thư (T-04).
+- **Bí mật của kênh** nằm trong `secret_sealed`: AES-256-GCM, khoá từ `install.key_file`, dữ liệu kèm là mã kênh và `target`. Đổi đích mà không nhập lại bí mật thì không mở được: chặn việc lái một token đang có sang máy khác (ca nano số 18).
+- **Lỗi của `net/http` chép cả URL,** mà URL của Slack và Telegram là bí mật. Bóc `*url.Error` như `chquery` đã làm.
+
+### 3.8 HTTP ra ngoài
+
+`platform/egress` trả một `http.Client` duy nhất cho mọi lời gọi ra Internet: hạn 20 giây, không theo chuyển hướng, không đọc proxy từ môi trường, và `Dialer.Control` từ chối địa chỉ nội bộ sau khi đã phân giải tên. Danh sách chặn như ở kế hoạch 2.8. `s3x` và `chquery` không đi qua đây: đích của chúng do người vận hành khai, và ở lab chính là loopback.
+
+### 3.9 Chuông canh
+
+`notify` gửi `POST` rỗng mỗi 60 giây tới `notify.heartbeat_url_file`, chỉ khi cả ba điều này đúng: PostgreSQL vừa ghi được, `issues` đã chạy xong một lượt trong 2 phút, và có ít nhất một kênh không kẹt quá 15 phút. Thiếu một điều thì im, và bên ngoài sẽ báo.
+
+Unit `siem-go-heartbeat-pause.service` gọi lệnh tạm dừng của Healthchecks.io khi máy tắt hay ngủ. Nó gắn vào `shutdown.target` và `sleep.target`, không gắn vào `siem-go.service`: `docker compose down` vẫn phải làm chuông kêu.
+
+### 3.10 `siemctl smoke`
+
+Bảy chặng, mỗi chặng một câu hỏi có hoặc không: cửa nhận trả 200; bản ghi ở `ingest.raw`; đã chuẩn hoá; đã vào kho; tìm thấy bằng `siemctl query`; luật thử đã kêu; thông báo thử đã ở outbox và được gửi. Hỏng ở đâu thì in chặng đó, lệnh nên xem tiếp, và thoát mã 1. Luật thử chỉ nhận nguồn `smoke`; lệnh tự đóng cảnh báo nó tạo ra.
+
+## 4. Dữ liệu
+
+Đã chạy trên PostgreSQL 18.7, trong một database trống, ngày 25/12/2026.
+
+```sql
+CREATE TABLE siem.health_issues (
+    id         uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    issue_key  text        NOT NULL CHECK (issue_key ~ '^[a-z][a-z0-9:._-]{2,199}$'),
+    origin     text        NOT NULL,             -- việc đã thấy; chỉ nó đóng được
+    urgent     boolean     NOT NULL,
+    summary    text        NOT NULL,             -- không bao giờ có nội dung log (T-17)
+    opened_at  timestamptz NOT NULL DEFAULT now(),
+    seen_at    timestamptz NOT NULL DEFAULT now(),
+    urgent_at  timestamptz,                      -- khác NULL: đã từng gấp, và đã báo là gấp
+    closed_at  timestamptz
+);
+CREATE UNIQUE INDEX health_issues_open_idx ON siem.health_issues (issue_key) WHERE closed_at IS NULL;
+
+CREATE TABLE siem.notify_channels (
+    id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    name          text        NOT NULL UNIQUE CHECK (name ~ '^[a-z][a-z0-9-]{0,31}$'),
+    kind          text        NOT NULL CHECK (kind IN ('email', 'webhook', 'slack', 'telegram')),
+    target        text        NOT NULL,
+    secret_sealed bytea,
+    min_severity  smallint    NOT NULL DEFAULT 1 CHECK (min_severity BETWEEN 1 AND 5),
+    urgent_only   boolean     NOT NULL DEFAULT false,
+    enabled       boolean     NOT NULL DEFAULT true,
+    failures      integer     NOT NULL DEFAULT 0, -- liên tiếp; từ 3 là đỏ
+    last_ok_at    timestamptz,
+    last_error    text                            -- chỉ loại lỗi (T-17)
+);
+CREATE TABLE siem.outbox (
+    id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    channel_id      uuid        NOT NULL REFERENCES siem.notify_channels,
+    kind            text        NOT NULL CHECK (kind IN ('alert', 'issue', 'test')),
+    ref_id          text        NOT NULL,         -- mã cảnh báo; hoặc '<mã sự cố>:open|urgent|remind'
+    payload         jsonb       NOT NULL,
+    attempts        integer     NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    sent_at         timestamptz,
+    dropped_at      timestamptz,                  -- chỉ người vận hành, bằng `notify drop`
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (channel_id, kind, ref_id)
+);
+CREATE INDEX outbox_due_idx ON siem.outbox (channel_id, next_attempt_at) WHERE sent_at IS NULL AND dropped_at IS NULL;
+
+CREATE TABLE siem.run_spans (
+    started_at   timestamptz PRIMARY KEY,
+    last_tick_at timestamptz NOT NULL CHECK (last_tick_at >= started_at)
+);
+CREATE TABLE siem.probe_buckets (
+    bucket  timestamptz PRIMARY KEY,              -- đầu của 5 phút
+    sent    integer NOT NULL DEFAULT 0,
+    refused integer NOT NULL DEFAULT 0 CHECK (refused <= sent),
+    late    integer NOT NULL DEFAULT 0 CHECK (late <= sent)
+);
+ALTER TABLE siem.sources ADD COLUMN silent_after interval DEFAULT '8 minutes' CHECK (silent_after >= interval '2 minutes');
+CREATE TABLE siem.source_seen (
+    source_id   text PRIMARY KEY REFERENCES siem.sources,
+    last_at     timestamptz NOT NULL,
+    longest_gap interval NOT NULL DEFAULT '0'     -- của 7 ngày gần nhất, cho gợi ý ngưỡng
+);
+```
+
+Quyền: `siem_app` không xoá được dòng nào ở `health_issues` và `outbox`, và trong `notify_channels` chỉ sửa được `failures`, `last_ok_at`, `last_error`. Chiếm được `jobs` thì không giấu được một sự cố đã mở, và không thêm được kênh gửi ra ngoài.
+
+Câu đồng bộ của mục 3.1 cho một `origin` ($1) và danh sách sự cố đang đúng ($2, JSON). Đã thử năm bước: mở một nhẹ một gấp ra ba tin cho hai kênh; lặp lại y hệt ra 0 tin; nhẹ thành gấp ra thêm một tin cho mỗi kênh; sự cố không còn thì tự đóng; việc khác gửi danh sách rỗng thì không đóng được gì của việc này.
+
+```sql
+WITH seen AS (SELECT * FROM jsonb_to_recordset($2) AS p(key text, urgent boolean, text text)),
+closed AS (
+    UPDATE siem.health_issues i SET closed_at = now()
+    WHERE i.origin = $1 AND i.closed_at IS NULL AND NOT EXISTS (SELECT FROM seen s WHERE s.key = i.issue_key) RETURNING i.id
+), raised AS (
+    INSERT INTO siem.health_issues AS i (issue_key, origin, urgent, summary, urgent_at)
+    SELECT key, $1, urgent, text, CASE WHEN urgent THEN now() END FROM seen
+    ON CONFLICT (issue_key) WHERE closed_at IS NULL DO UPDATE
+    SET seen_at = now(), summary = excluded.summary, urgent = i.urgent OR excluded.urgent, urgent_at = coalesce(i.urgent_at, excluded.urgent_at)
+    RETURNING i.id, i.issue_key, i.urgent, i.summary, i.opened_at = now() AS fresh, i.urgent_at = now() AS now_urgent
+), tell AS (
+    SELECT *, id || CASE WHEN fresh THEN ':open' ELSE ':urgent' END AS ref FROM raised WHERE fresh OR now_urgent
+)
+INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
+SELECT c.id, 'issue', t.ref, jsonb_build_object('key', t.issue_key, 'urgent', t.urgent, 'text', t.summary)
+FROM tell t CROSS JOIN siem.notify_channels c
+WHERE c.enabled AND (t.urgent OR NOT c.urgent_only OR EXISTS (SELECT FROM siem.notify_channels r WHERE r.enabled AND r.failures >= 3))
+ON CONFLICT DO NOTHING;
+```
+
+Tuổi chỉ tính lúc siem-go chạy, từ mốc $1. Đã thử với hai khoảng chạy cách nhau 8 giờ: hỏi từ 13 giờ trước thì ra 5 giờ.
+
+```sql
+SELECT coalesce(sum(upper(o) - lower(o)), '0')
+FROM (SELECT tstzrange(started_at, last_tick_at) * tstzrange($1, now()) AS o FROM siem.run_spans WHERE last_tick_at > $1) s
+WHERE NOT isempty(o);
+```
+
+## 5. Trần
+
+| Trần | Giá trị | Chạm thì | Số từ đâu |
+|---|---|---|---|
+| Nhịp của `issues` | 30 giây | | NFR-27: 8 phút im, cộng 1 phút hỏi kho, 30 giây nhịp, vài giây gửi, vẫn dưới 10 phút |
+| Nghỉ bao lâu thì tính là không chạy | 2 phút | Mở dòng mới trong `run_spans` | Bốn nhịp lỡ |
+| Tin chờ trong một kênh | 20 | Gom thành một tin | Kế hoạch, đoán |
+| Thân một tin | 20 KB; Telegram 4.000 ký tự | Cắt, có dòng "đã cắt" | `sendMessage` nhận tối đa 4.096 |
+| Lùi khi gửi hỏng | 10 giây tới 15 phút | Thử mãi | Kế hoạch |
+| Hạn một lần gửi | 20 giây | Tính là hỏng | Đoán |
+| Số nguồn canh trong một lượt | Không chặn | | `source_seen` một dòng mỗi nguồn |
+| `probe_buckets` | 28 ngày, 8.064 dòng | Xoá dòng cũ | Cửa sổ của NFR-19 |
+
+## 6. Khi lỗi
+
+| Tình huống | Người dùng thấy | Bên trong |
+|---|---|---|
+| PostgreSQL chết | Chuông canh báo sau khoảng 3 phút | Không mở, không gửi được gì; nhịp chuông ngừng |
+| ClickHouse chết | Một tin "bản ghi chưa vào kho quá già" sau 5 phút | Nguồn im đứng yên, không mở không đóng |
+| Kafka chết | Một tin "nhận log hỏng" sau khoảng 5 phút | Sự kiện thử bị 503 |
+| `jobs` chết | Chuông canh báo | Không gì khác báo được |
+| Một kênh hỏng | Tin tới bằng kênh kia, kèm sự cố `channel-down` | Kênh đỏ vẫn thử lại; được một lần là hết đỏ |
+| Mọi kênh hỏng quá 15 phút | Chuông canh báo | Nhịp ngừng dù siem-go còn sống |
+| Mất Internet | Chuông canh báo | Tin nằm trong outbox, có mạng lại thì gửi |
+| Máy tắt êm 8 giờ | Không tin nào | Chuông được tạm dừng; tuổi trừ khoảng nghỉ |
+| Máy mất điện | Chuông canh báo | Không kịp tạm dừng |
+| Đồng hồ máy nhảy lùi | Không gì | `last_tick_at` không lùi: lấy `greatest` |
+
+## 7. Quan sát
+
+| Metric | Nhãn | Ý nghĩa |
+|---|---|---|
+| `siem_issues_open` | `urgent` | Số sự cố đang mở |
+| `siem_outbox_waiting`, `siem_outbox_oldest_seconds` | `channel` | Tên kênh do người vận hành đặt, số lượng có hạn |
+| `siem_notify_total` | `channel`, `result` = `ok`, `error` | |
+| `siem_probe_total` | `result` = `ok`, `refused`, `late` | |
+| `siem_probe_seconds` | | histogram từ lúc gửi tới lúc tìm thấy |
+| `siem_unstored_age_seconds` | | Tuổi của bản ghi cũ nhất chưa vào kho; `NaN` khi không hỏi được |
+| `siem_normalize_records_total`, `siem_normalize_parse_errors_total` | thêm `source` | Tên nguồn chỉ do người quản trị tạo, nên nhãn có hạn (T-17) |
+| `siem_heartbeat_last_ok_age_seconds` | | |
+
+Tệp luật Prometheus mẫu nằm ở `deploy/lab/`, cho ai đã có sẵn Alertmanager. siem-go không cần nó.
+
+## 8. Chuyển đổi từ mã hiện có
+
+Dự kiến, chưa phải ticket. Mỗi dòng tự chạy thử được, cây xanh sau mỗi dòng.
+
+| Bước | Việc |
+|---|---|
+| 1 | `00008_su_co.sql`; việc `issues`, `siemctl issues`; mọi sự cố của nửa đầu tự có mặt |
+| 2 | `run_spans`, tuổi chỉ tính lúc chạy; `job-late` cho cả việc chưa chạy lần nào |
+| 3 | `platform/egress`, bảng 20 địa chỉ của T-37 |
+| 4 | `platform/secretbox`, `install.key_file`; phiếu khôi phục có thêm một mục |
+| 5 | `notify`: outbox, vòng gửi, kênh email; `siemctl notify` |
+| 6 | Telegram, Slack, webhook; kênh đỏ và nhận thay |
+| 7 | Cảnh báo của `detect` vào outbox |
+| 8 | Nguồn `smoke`, việc `probe`, ngân sách lỗi |
+| 9 | Bản ghi chưa vào kho; dự báo đĩa; luật trễ |
+| 10 | Nguồn im lặng, `siemctl source health`, nhãn nguồn ở số đo của `normalize` |
+| 11 | Chuông canh, unit tạm dừng |
+| 12 | `siemctl smoke` |
+| 13 | Bài "báo động nào cũng kêu được", dashboard, bỏ Jaeger |
+| 14 | Bật trên bản cài hằng ngày; bài thoát 4, 5, 7 |
+
+## 9. Test
+
+Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông-báo), cùng mã `INV`, `NFR`, `T` và ca nano đã nêu ở đó. Thêm:
+
+| Kiểm | Tên |
+|---|---|
+| Không biết thì đứng yên | `TestIssues_FailedJobClosesNothing_INV06` |
+| Việc khác không đóng hộ | `TestIssues_OriginOwnsItsIssues` |
+| Nhẹ thành gấp | `TestIssues_EscalationReachesUrgentOnly` |
+| Nghỉ giữa quãng đang xét | `TestRunSpans_GapInTheMiddle` |
+| Kênh đỏ còn nợ tin | `TestChannel_RedHandsOverBacklog` |
+| Đổi đích của kênh | `TestChannel_NewTargetNeedsSecret_Nano18` |
+| `siem_app` không xoá, không thêm kênh | `TestNotify_AppCannotHide` |
+
+## 10. Phương án đã loại
+
+| Phương án | Vì sao loại |
+|---|---|
+| Mỗi việc tự mở, tự đóng sự cố của mình | "Một sự cố một tin" phải đúng ở mười chỗ; và việc đã chết thì không ai đóng hay báo hộ |
+| `LISTEN/NOTIFY` để gửi ngay | Mất kết nối là mất tín hiệu, nên vẫn phải quét. Quét mỗi 5 giây là đủ |
+| Đặt lại đồng hồ khi khởi động | `jobs` sập mỗi 5 phút thì không báo động nào bao giờ kêu |
+| Thư viện gửi thư của bên thứ ba | `net/smtp` đủ dùng, và là thứ đáng tự nối một lần |
+| Prometheus tính báo động | G2-5: thêm hai dịch vụ mà vẫn cần chuông canh |
+
+## 11. Việc còn mở
+
+- Phải thử trước khi duyệt: một thư SMTP thật và một tin Telegram thật từ laptop này; lệnh tạm dừng Healthchecks.io chạy được lúc `shutdown.target`, khi mạng có thể đã tắt; giá của câu hỏi nguồn im trên kho 90 ngày.
+- Khoá bản cài (`install.key_file`) phải lên phiếu khôi phục. Phiếu đã in ở ticket 22 thì phải in lại.
+- Healthchecks.io và Telegram cần tài khoản của ddevtk.
+
+## 12. Cần ddevtk xem
+
+| # | Chỗ | Được | Cái mất |
+|---|---|---|---|
+| A | Sự cố nhẹ thành gấp thì gửi tin thứ hai | Điện thoại biết khi một chuyện nhỏ kéo dài thành chuyện lớn | Hộp thư có hai thư cho cùng một sự cố |
+| B | Việc không chạy được thì sự cố cũ của nó đứng yên | Không tự đóng đúng lúc hệ đang hỏng | Một sự cố đã hết có thể còn mở tới khi việc đó chạy lại được |
+| C | Đóng thì không gửi tin | Ít thư | Muốn biết đã hết chưa thì phải gõ `siemctl issues` |
+| D | `jobs` cầm khoá bản cài, tức mở được bí mật của mọi kênh | Không thêm tiến trình | Chiếm được `jobs` là gửi được tin giả bằng kênh của bạn |
+| E | Mọi kênh kẹt 15 phút thì ngừng nhịp chuông, dù siem-go còn sống | Không có lúc nào hỏng mà không ai biết | Nhà mạng chặn Telegram và hộp thư cùng lúc thì có một báo động từ Healthchecks.io |
+| F | Bỏ trống `silent_after` là không canh nguồn đó | Máy in không làm phiền | Người quên đặt lại thì nguồn đó im mãi không ai biết; `source health` ghi rõ "không canh" |

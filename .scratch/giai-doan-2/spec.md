@@ -6,7 +6,7 @@ Khu vực: reconcile, archive, recovery, lease, platform, ingest, normalize, sie
 
 Kế hoạch gốc: [giai-doan-2.md](../../docs/ke-hoach/giai-doan-2.md), grill xong ngày 25/12/2026. Quyết định: [ADR-0042](../../docs/adr/0042-kafka-khong-xoa-theo-gio.md), [0043](../../docs/adr/0043-doi-soat-dem-lai-phan-da-kiem.md), [0044](../../docs/adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md), cùng [0021](../../docs/adr/0021-kafka-la-diem-ben.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../../docs/adr/0026-tang-luu-tru-va-sao-luu.md), [0030](../../docs/adr/0030-ba-mien-loi-hai-kieu-cai.md). Số đo: [trước khi grill](../../docs/nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md), [khi viết LLD 05](../../docs/nghien-cuu/2026-12-25-do-khi-viet-lld-05.md).
 
-Thiết kế chi tiết: nửa đầu ở [LLD 05](../../docs/thiet-ke/05-doi-soat-va-ban-luu.md), ddevtk duyệt ngày 25/12/2026. Ticket nửa đầu: [issues/](issues/), số 01 tới 23. Nửa sau là LLD 06, viết khi nửa đầu gần xong.
+Thiết kế chi tiết: nửa đầu ở [LLD 05](../../docs/thiet-ke/05-doi-soat-va-ban-luu.md), ddevtk duyệt ngày 25/12/2026. Ticket nửa đầu: [issues/](issues/), số 01 tới 23. Nửa sau là [LLD 06](../../docs/thiet-ke/06-bao-dong-va-thong-bao.md), bản nháp, chưa duyệt.
 
 ## Tiêu chí thoát
 
@@ -23,6 +23,21 @@ Chín bài ở [mục 7 của kế hoạch](../../docs/ke-hoach/giai-doan-2.md#7
 | 7. Mọi báo động đều kêu được | Nửa sau |
 | 8. Phá bản lưu bằng khoá của `jobs`, trên kho thật | 18; chạy trên Backblaze ở 22 |
 | 9. Dựng lại chỉ với phiếu, ddevtk làm tay | Sau 23 |
+
+## Kết quả thoát
+
+Đang dở: nửa đầu xong phần mã ngày 25/12/2026; bốn bài còn chờ nửa sau hay tài khoản Backblaze.
+
+| # | Bài thử | Chạy ở đâu | Kết quả |
+|---|---|---|---|
+| 1 | Xoá tay một khối | Lab, `TestReconcile_DropPart_INV12`, trước và sau mốc đã kiểm; `TestReconcile_RefillTriggersRule_INV07` | Đạt: kho đủ lại trong lượt đối soát kế; luật thấy dòng bù, không có cảnh báo thứ hai. Chưa làm trên bản cài hằng ngày: xoá dữ liệu thật thì phải hỏi ddevtk trước |
+| 2 | ClickHouse chết tới khi hàng đợi 90% | Lab, `TestQueue_StopsBothWriters_INV01` | Đạt: `events.norm` dừng ở 91% của trần, cửa nhận trả 503, `/readyz` vẫn 200 và nói vì sao, không đoạn chưa đọc nào bị xoá |
+| 3 | Khôi phục tự động bốn tuần liền | Bản cài hằng ngày | Chưa bắt đầu: chờ ticket 15, 22. Diễn tập trên một bản cài riêng với SeaweedFS (`make single-check`) đạt sau 13 giây |
+| 6 | Cắt điện | Máy ảo QEMU | Đạt 20/20 vòng với hạt giống 7 trên `5f3b701`: 111.049 dòng đã nhận 200, mất 0, đọc bù 0. Lượt trên mã cuối: xem ticket 23 |
+| 8 | Phá bản lưu bằng khoá của `jobs` | Lab, `TestArchive_OriginalSurvives_T34` | Đạt trên SeaweedFS; **chưa** trên Backblaze |
+| 9 | Dựng lại chỉ với phiếu | Máy ảo trống | Chưa hẹn ngày. Phần máy làm được đã có bài: `TestBackup_KitIsEnough` |
+
+Bài 4, 5, 7 thuộc nửa sau.
 
 ## Vấn đề
 
