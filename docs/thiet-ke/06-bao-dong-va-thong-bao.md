@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (10), khi viết mã:** địa chỉ nhận nhịp là `SIEM_NOTIFY_HEARTBEAT_URL`, đi từ `secrets.env` như mọi bí mật, thay cho đường dẫn tới một tệp; chưa khai kênh nào thì nhịp vẫn đi (mục 3.9, ticket 37). Unit tạm dừng chưa viết: chờ thử trên máy thật.
+
 **Thay đổi 26/12/2026 (9), khi viết mã:** bị từ chối thẳng (4xx, SMTP 5xx) thì kênh đỏ ngay; kênh khác chỉ nhận thay những tin mà kênh đỏ đáng lẽ nhận; `channel-down` do việc nền `channel-check` báo; đích và bí mật của ba kênh HTTP (mục 3.7, ticket 32).
 
 **Thay đổi 26/12/2026 (8), khi viết mã:** kênh email khai thêm máy chủ thư, và đích lưu thành một dòng `smtp://…`; quãng lùi nằm ở kênh (`retry_at`), không ở từng tin; có `notify update`; tin thử đi qua `jobs` (mục 3.7, 4, ticket 31). Phần mã viết trước khi có thư thật, trái với mục 12: những phần đó không phụ thuộc nhà cung cấp thư.
@@ -228,7 +230,7 @@ trên 20 tin chờ  →  gom thành một tin: tổng số và 20 mã đầu
 
 ### 3.9 Chuông canh
 
-`notify` gửi `POST` rỗng mỗi 60 giây tới `notify.heartbeat_url_file`, chỉ khi cả ba điều này đúng: PostgreSQL vừa ghi được, `issues` đã chạy xong một lượt trong 2 phút, và có ít nhất một kênh không kẹt quá 15 phút. Thiếu một điều thì im, và bên ngoài sẽ báo.
+`notify` gửi `POST` rỗng mỗi 60 giây tới `notify.heartbeat_url` (`SIEM_NOTIFY_HEARTBEAT_URL`, chỉ nhận `https`), chỉ khi cả ba điều này đúng: PostgreSQL vừa ghi được, `issues` đã chạy xong một lượt trong 2 phút, và có ít nhất một kênh không kẹt quá 15 phút. Hai điều đầu là một: `issues` ghi PostgreSQL ở mỗi lượt. Kẹt là đang hỏng **và** còn nợ một tin già hơn 15 phút: máy vừa bật, tin của tối qua đang chờ mà kênh chưa hỏng lần nào, thì chưa phải kẹt. Chưa khai kênh nào thì nhịp vẫn đi. Thiếu một điều thì im, và bên ngoài sẽ báo.
 
 Unit `siem-go-heartbeat-pause.service` gọi lệnh tạm dừng của Healthchecks.io khi máy tắt hay ngủ. Nó gắn vào `shutdown.target` và `sleep.target`, không gắn vào `siem-go.service`: `docker compose down` vẫn phải làm chuông kêu.
 
@@ -445,6 +447,7 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | Kho trễ không phải nguồn im | `TestSilence_StoreDownIsNotSilence` |
 | Lịch sử sự kiện thử qua lần khởi động lại | `TestProbe_RefusedSurvivesRestart` |
 | Sự kiện thử đi hết đường thật | `TestE2E_ProbeFindsItsOwnEvent` |
+| Chỉ có nhịp khi còn báo được cho người | `TestHeartbeat_StopsWhenBlind`, `TestHeartbeat_BodyIsEmpty_T11` |
 | Đổi đích của kênh | `TestChannel_NewTargetNeedsSecret_Nano18` |
 | `siem_app` không xoá, không thêm kênh | `TestNotify_AppCannotHide` |
 | Chết giữa lúc gửi và lúc ghi | `TestOutbox_KillBetweenSendAndMark`, `TestOutbox_KillBeforeSend` |

@@ -1,6 +1,6 @@
 # 37: Chuông canh ở ngoài
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 **Loại:** feat
 **Khu vực:** notify, ops
 **Thiết kế:** mục 3.9 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
@@ -13,8 +13,12 @@
 **Kiểm nhanh:** `docker compose down` trên lab, một thư từ Healthchecks.io trong 5 phút
 
 - [ ] **Cần ddevtk:** tài khoản Healthchecks.io, một mục canh, khoá API của riêng dự án đó. Thử lệnh tạm dừng lúc tắt máy trước khi viết tiếp
-- [ ] `TestHeartbeat_StopsWhenBlind`: mọi kênh kẹt 15 phút thì ngừng nhịp
-- [ ] `TestHeartbeat_BodyIsEmpty_T11`: bên ngoài không biết gì ngoài "còn sống"
+- [x] `TestHeartbeat_StopsWhenBlind`: mọi kênh kẹt 15 phút thì ngừng nhịp
+- [x] `TestHeartbeat_BodyIsEmpty_T11`: bên ngoài không biết gì ngoài "còn sống"
 - [ ] Unit tạm dừng gắn vào việc tắt **máy**, không gắn vào `siem-go.service`
 
 ## Comments
+
+**26/12/2026, Claude:** phần nhịp chuông xong, thử với bên nhận giả. Còn hai ô cần ddevtk: tài khoản Healthchecks.io, và unit tạm dừng lúc tắt máy (chưa viết, vì phải thử lệnh đó đúng lúc máy tắt).
+
+- Khi có địa chỉ: thêm dòng `SIEM_NOTIFY_HEARTBEAT_URL=…` vào `/etc/siem-go/secrets.env` rồi lên lại.

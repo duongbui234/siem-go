@@ -152,6 +152,7 @@ services:
       - {source: siem_archive_secret_key, target: SIEM_ARCHIVE_SECRET_KEY, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_install_key, target: SIEM_INSTALL_KEY, uid: "65532", gid: "65532", mode: 0400}
       - {source: smoke_token, target: SIEM_PROBE_TOKEN, uid: "65532", gid: "65532", mode: 0400}
+      - {source: siem_heartbeat_url, target: SIEM_NOTIFY_HEARTBEAT_URL, uid: "65532", gid: "65532", mode: 0400}
       - {source: ingest_key, target: ingest.key, uid: "65532", gid: "65532", mode: 0400}
     volumes:
       - ${SINGLE_DIR:-/etc/siem-go}/siem.yaml:/etc/siem-go/siem.yaml:ro
@@ -286,6 +287,8 @@ secrets:
   siem_archive_secret_key: {environment: SIEM_ARCHIVE_SECRET_KEY}
   siem_install_key: {environment: SIEM_INSTALL_KEY}
   ingest_key: {environment: SINGLE_INGEST_KEY}
+  # Trống khi chưa khai chuông canh ở ngoài.
+  siem_heartbeat_url: {environment: SIEM_NOTIFY_HEARTBEAT_URL}
   # Trống khi bản cài chưa có nguồn nào, hay khi người vận hành tắt sự kiện thử.
   smoke_token: {environment: SINGLE_SMOKE_TOKEN}
   # Ba token của bản cài hằng ngày, từ tokens.env do up.sh ghi.

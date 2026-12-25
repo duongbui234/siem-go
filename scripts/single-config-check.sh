@@ -86,7 +86,7 @@ done <"$work/cai/secrets.env"
 loose=$(q '.services | to_entries[] | .key as $s | .value.secrets // [] | .[] | select(.mode != "0400") | "\($s):\(.source)"')
 [ -z "$loose" ] && ok "mọi tệp bí mật là 0400" || bad "quyền tệp bí mật" "$loose"
 held=$(q '.services["siem-go"].secrets[].source' | sort | paste -sd' ')
-[ "$held" = "ingest_key siem_api_token siem_archive_secret_key siem_install_key siem_jobs_password siem_postgres_dsn siem_sink_password smoke_token" ] \
+[ "$held" = "ingest_key siem_api_token siem_archive_secret_key siem_heartbeat_url siem_install_key siem_jobs_password siem_postgres_dsn siem_sink_password smoke_token" ] \
   && ok "siem-go không cầm mật khẩu quản trị" || bad "bí mật đưa cho siem-go" "$held"
 [ "$(q .services.siemctl.logging.driver)" = none ] \
   && ok "token mà siemctl in ra không vào log của Docker" || bad "log của siemctl" "phải là driver none"

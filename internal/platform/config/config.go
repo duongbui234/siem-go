@@ -73,6 +73,15 @@ type Config struct {
 	Egress Egress `koanf:"egress"`
 	// Probe là sự kiện thử mà target jobs tự gửi; không có token thì không gửi.
 	Probe Probe `koanf:"probe"`
+	// Notify là phần gửi ra ngoài mà không nằm trong PostgreSQL. Các kênh thì khai bằng siemctl notify.
+	Notify Notify `koanf:"notify"`
+}
+
+// Notify cấu hình chuông canh ở ngoài.
+type Notify struct {
+	// HeartbeatURL là địa chỉ nhận một nhịp mỗi phút, ví dụ https://hc-ping.com/<mã>. Trống thì không có chuông: siem-go chết hẳn thì không ai báo. Ai có địa chỉ này thì giả được nhịp, nên đặt nó bằng
+	// SIEM_NOTIFY_HEARTBEAT_URL thay vì trong tệp.
+	HeartbeatURL logging.Secret `koanf:"heartbeat_url"`
 }
 
 // Probe khai cửa nhận mà target jobs gửi sự kiện thử vào mỗi mười giây (LLD 06 mục 3.3). Công tắc là Token: hai trường kia trỏ vào chính bản cài nên có mặt sẵn trong Compose, còn token phải tạo bằng `siemctl smoke setup`.
@@ -441,6 +450,8 @@ var envKeys = map[string]string{
 
 	"SIEM_INSTALL_KEY":  "install.key",
 	"SIEM_EGRESS_ALLOW": "egress.allow",
+
+	"SIEM_NOTIFY_HEARTBEAT_URL": "notify.heartbeat_url",
 
 	"SIEM_PROBE_URL":     "probe.url",
 	"SIEM_PROBE_CA_FILE": "probe.ca_file",
