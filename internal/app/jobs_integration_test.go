@@ -16,8 +16,10 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/reconcile"
 	"github.com/duongbui234/siem-go/internal/retention"
 	"github.com/duongbui234/siem-go/internal/siemctl"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -26,20 +28,24 @@ import (
 
 // Vòng việc nền trong tiến trình -target=jobs thật (LLD 05 mục 3.2, 3.13).
 
-// jobsProcess là một tiến trình -target=jobs đang chạy, cùng hai kho của riêng nó.
+// jobsProcess là một tiến trình -target=jobs đang chạy, cùng hai kho và topic của riêng nó.
 type jobsProcess struct {
 	adm   *admin
+	logs  *logBuffer
 	conn  *pgx.Conn      // tài khoản quản trị
 	admin logging.Secret // DSN của conn
 	store string         // database ClickHouse
 }
 
-// startJobs dựng hai kho riêng rồi chạy -target=jobs trên chúng. before (nếu có) sửa PostgreSQL trước khi
+// startJobs dựng hai kho và topic events.norm riêng rồi chạy -target=jobs trên chúng. before (nếu có) sửa PostgreSQL trước khi
 // tiến trình khởi động. Tắt êm ở Cleanup, và đòi Run không lỗi.
 func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
 	t.Helper()
-	p := jobsProcess{admin: testkit.MigratedPostgres(t), store: chtest.Database(t)}
+	p := jobsProcess{admin: testkit.MigratedPostgres(t), store: chtest.Database(t), logs: &logBuffer{}}
 	identity := testkit.InstallPostgres(t, p.admin)
+	prefix := testkit.Name(t, "jobs") + "-"
+	names := kafkax.NewNames(prefix)
+	createTopics(t, identity.Profile, names, nil, names.EventsNorm)
 	var err error
 	if p.conn, err = pgx.Connect(t.Context(), p.admin.Reveal()); err != nil {
 		t.Fatalf("nối PostgreSQL: %v", err)
@@ -56,12 +62,14 @@ func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
 		"SIEM_CLICKHOUSE_DATABASE=" + p.store,
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_JOBS_RULES_DIR=../../content/rules",
+		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
+		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
 	}
-	l, logs := newPipeListener(), &logBuffer{}
+	l := newPipeListener()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- app.Run(ctx, []string{"-target=jobs"}, env, logs,
+		done <- app.Run(ctx, []string{"-target=jobs"}, env, p.logs,
 			append(opts, app.WithListen(func(string) (net.Listener, error) { return l, nil }))...)
 		_ = l.Close()
 	}()
@@ -224,9 +232,75 @@ func TestJobs_ClickHouseDependency_TD32(t *testing.T) {
 		t.Parallel()
 		store := testkit.NewDialer(t)
 		store.Cut()
-		// Ngược lại: việc nền tới hạn sau một ngày.
+		// Ngược lại: mọi việc nền tới hạn sau một ngày.
 		p := startJobs(t, `INSERT INTO siem.job_state (job, period, next_run_at)
-			VALUES ('`+retention.CheckJob+`', interval '1 day', now() + interval '1 day')`, app.WithClickHouseDial(store.Dial))
+			SELECT job, interval '1 day', now() + interval '1 day' FROM unnest(ARRAY['`+retention.CheckJob+`', '`+reconcile.JobName+`']) AS job`,
+			app.WithClickHouseDial(store.Dial))
 		waitUntil(t, "thấy kho chết", up(p, "0"))
 	})
+}
+
+// TestJobs_KafkaDown: đối soát là thứ đầu tiên trong jobs cần Kafka. Kafka chết từ lúc khởi động thì luật
+// và việc nền khác vẫn chạy, /readyz vẫn 200 và nói Kafka chết; Kafka sống lại thì đối soát tự chạy được.
+func TestJobs_KafkaDown(t *testing.T) {
+	t.Parallel()
+	kafka := testkit.NewDialer(t)
+	kafka.Cut()
+	p := startJobs(t, "", app.WithKafkaDial(kafka.Dial))
+	waitUntil(t, "luật chạy được khi Kafka chết", func() bool {
+		_, metrics := p.adm.get("/metrics")
+		return strings.Contains(metrics, `siem_detect_runs_total{result="ok",rule="do-mat-khau"}`)
+	})
+	p.check(t) // retention-check xong một lượt
+	waitUntil(t, "/readyz nói Kafka chết", func() bool {
+		code, ready := p.adm.get("/readyz")
+		return code == http.StatusOK && strings.Contains(ready, `"kafka":"down"`)
+	})
+	if s, err := lease.ReadStatus(t.Context(), p.conn, reconcile.JobName); err != nil || !s.LastOK.IsZero() {
+		t.Errorf("đối soát = %+v, %v; muốn chưa lượt nào tốt", s, err)
+	}
+
+	kafka.Restore()
+	waitUntil(t, "đối soát chạy được", func() bool {
+		if err := lease.Ask(t.Context(), p.conn, reconcile.JobName, struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+		s, err := lease.ReadStatus(t.Context(), p.conn, reconcile.JobName)
+		return err == nil && !s.LastOK.IsZero()
+	})
+	waitUntil(t, "/readyz nói Kafka sống", func() bool {
+		_, ready := p.adm.get("/readyz")
+		return strings.Contains(ready, `"kafka":"up"`)
+	})
+}
+
+// TestJobs_WeakTopicExits: events.norm sai cấu hình thì jobs thoát và nêu tên topic, như mọi target dùng
+// Kafka: đối soát một topic có thể mất dữ liệu mà không ai biết là vô nghĩa.
+func TestJobs_WeakTopicExits(t *testing.T) {
+	t.Parallel()
+	pg := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, pg)
+	prefix := testkit.Name(t, "jobs-weak") + "-"
+	topic := kafkax.NewNames(prefix).EventsNorm
+	testkit.CreateTopic(t, topic, 1)
+	t.Cleanup(func() { testkit.DeleteTopic(t, topic) })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	l := newPipeListener()
+	defer func() { _ = l.Close() }()
+	err := app.Run(ctx, []string{"-target=jobs"}, []string{
+		"SIEM_INSTALL_ID=" + identity.ID.String(),
+		"SIEM_INSTALL_PROFILE=" + string(identity.Profile),
+		"SIEM_INSTALL_DESIGN_EPS=5",
+		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
+		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
+		"SIEM_CLICKHOUSE_ADDR=" + testkit.ClickHouseAddr()[0],
+		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_JOBS_RULES_DIR=../../content/rules",
+		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
+		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
+	}, &logBuffer{}, app.WithListen(func(string) (net.Listener, error) { return l, nil }))
+	if err == nil || !strings.Contains(err.Error(), "topic "+topic+": has 1 partitions, need 12") {
+		t.Errorf("app.Run = %v, muốn lỗi nêu topic %s và số partition", err, topic)
+	}
 }

@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Params là giá trị của các tham số {name:Type} trong một câu. Chỉ đặt được qua các phương thức
@@ -38,3 +40,19 @@ func (p *Params) Float(name string, v float64) { p.set(name, strconv.FormatFloat
 func (p *Params) Time(name string, t time.Time) {
 	p.set(name, t.UTC().Format("2006-01-02 15:04:05.000"))
 }
+
+// Uints đặt tham số kiểu Array(UInt64), hay mảng số nguyên nhỏ hơn. Hàng chục nghìn phần tử vẫn được: giá
+// trị đi riêng khỏi câu SQL nên không chạm trần độ dài câu.
+func (p *Params) Uints(name string, vs []uint64) {
+	b := []byte{'['}
+	for i, v := range vs {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = strconv.AppendUint(b, v, 10)
+	}
+	p.set(name, string(append(b, ']')))
+}
+
+// UUID đặt tham số kiểu UUID từ 16 byte theo thứ tự chuẩn.
+func (p *Params) UUID(name string, id [16]byte) { p.set(name, uuid.UUID(id).String()) }

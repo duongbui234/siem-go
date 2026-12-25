@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1).
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13); mỗi việc nền một goroutine, panic của một việc tính như một lần sập của riêng nó, yêu cầu mang giờ đặt (mục 3.2); `storage_classes` có cột `changed_at`, công thức hạn giữ thành gói `retention` (mục 3.13, 4.1); đối soát đếm bằng một câu nhận danh sách dải, thay cho `CountOutside` và tập bit, và có gói `platform/offsets` (mục 3.3).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
@@ -58,7 +58,7 @@
 make lab-up && make migrate && make build && make run        # lab có thêm SeaweedFS ở cổng 8334
 
 bin/siemctl reconcile status
-# events.norm: 12 partition, đã kiểm tới 10:20:03, đang thiếu 0, có lý do 5, mất hẳn 0
+# events.norm: 12 partition, đã kiểm tới 2026-12-25T07:26:09Z, đang thiếu 0, có lý do 0      đã chạy
 
 # xoá nhầm một khối, rồi chờ lượt kế
 clickhouse-client … -q "ALTER TABLE siem.events DROP PART '…'"
@@ -97,7 +97,7 @@ func (i *Inspector) Sizes(ctx context.Context, topic string) (Sizes, error) // D
 
 type Bounds struct {
 	TopicID           [16]byte
-	Start, Since, End map[int32]int64 // Since: offset đầu tiên có giờ Kafka từ since trở đi
+	Start, Since, End map[int32]int64 // Since: offset đầu tiên có giờ Kafka từ since trở đi; since zero thì nil
 }
 
 // ReadRange đọc đúng [from, to) của một partition bằng client riêng. Kafka đã xoá phần đầu thì lỗi
@@ -129,10 +129,11 @@ Vòng việc nền chạy các việc trong bảng `job_state` (mục 4.1):
 
 ```go
 type Job struct {
-	Name   string        // 'reconcile', 'archive'…
-	Period time.Duration // chu kỳ mong đợi
-	Retry  time.Duration // chờ bao lâu sau một lần lỗi
-	Run    func(ctx context.Context, h *Held) (Outcome, error)
+	Name    string        // 'reconcile', 'archive'…
+	Period  time.Duration // chu kỳ mong đợi
+	Retry   time.Duration // chờ bao lâu sau một lần lỗi
+	Run     func(ctx context.Context, h *Held) (Outcome, error)
+	Observe func(Status) // số đo riêng của việc, gọi mỗi nhịp ở mọi bản, kể cả bản không giữ quyền
 }
 type Held struct { Request json.RawMessage } // yêu cầu do siemctl đặt, thường là rỗng
 // Tx mở một giao dịch mà câu đầu tiên là khoá dòng việc và so thế hệ. Mất quyền thì ErrLost, chưa
@@ -174,13 +175,16 @@ tiến trình chết giữa    → quyền hết hạn sau 30 giây; bản khác
 Việc `reconcile`, chu kỳ 5 phút, lỗi thì thử lại sau 1 phút. `internal/reconcile` khai ba interface nhỏ; `app` đưa hiện thực vào.
 
 ```go
-type Kafka interface { /* Bounds, Committed, ReadRange của kafkax */ }
+// platform/offsets: Range là [From, To); Set là các dải rời nhau, chỉ tạo được qua NewSet, có Minus và
+// Within. Dải chồng nhau không bao giờ bị cộng độ dài hai lần.
+type Kafka interface { /* Bounds, Committed của kafkax.Inspector */ }
 type Replica interface {
-	CountOffsets(ctx context.Context, topicID [16]byte, ranges map[int32]Range) (map[int32]uint64, error)
-	CountOutside(ctx context.Context, topicID [16]byte, partition int32, r Range, excused []Range) (uint64, error)
-	MissingOffsets(ctx context.Context, topicID [16]byte, partition int32, r Range) ([]Range, error)
+	// Đếm bao nhiêu offset của mỗi tập có trong kho. Tập = dải phải kiểm trừ phần có lý do.
+	CountOffsets(ctx context.Context, topicID [16]byte, sets map[int32]offsets.Set) (map[int32]int64, error)
+	// Những offset của want không có trong kho, từ thấp lên; dừng sau 32 khúc phải mở.
+	MissingOffsets(ctx context.Context, topicID [16]byte, partition int32, want offsets.Set) (offsets.Set, error)
 }
-type Refiller interface { // sink/writer: giải mã, ghi kho, bản hỏng vào topic lỗi
+type Refiller interface { // sink/writer: giải mã, ghi kho, bản hỏng vào topic lỗi (ticket 06)
 	Refill(ctx context.Context, topicID [16]byte, partition int32, refill uint32, recs []*kafkax.Record) error
 }
 ```
@@ -194,34 +198,31 @@ Bounds: Start 14.100.000, Since(6 ngày)     → 9.800.000
 verified_to trong PostgreSQL                → 18.420.000
 đầu dải = min(verified_to, max(Start, Since)) → 14.100.000
 phần có lý do trong dải                     → {[15.000.000, 15.000.005)} = 5
-CountOutside: đếm trừ phần có lý do         → 4.349.895
-cần có = 4.350.000 − 5                      → 4.349.995         thiếu 100 → mục 3.4
+tập phải có = dải trừ phần có lý do         → {[14.100.000, 15.000.000), [15.000.005, 18.450.000)} = 4.349.995
+CountOffsets trên tập đó                    → 4.349.895         thiếu 100 → mục 3.4
 ```
 
-- **Nhóm chưa chốt offset nào** ở partition đó: bỏ qua partition, không phải thiếu.
+- **Nhóm chưa chốt offset nào** ở partition đó: bỏ qua partition, không phải thiếu; `status` nêu tên nó nếu Kafka đang có bản ghi ở đó. Nhóm bị đặt lại offset thì mốc không lùi, phần đã kiểm vẫn được đếm.
 - **Chưa có dòng trạng thái:** `first_offset = verified_to = Start`. Phần Kafka đã xoá trước lần chạy đầu không kiểm được, và không bị coi là mất.
-- **Partition không có phần có lý do** đếm chung một câu `CountOffsets`; partition có thì mỗi partition một câu `CountOutside`.
-- **Đủ rồi** thì ghi `verified_to = 18.450.000`, `verified_time` = giờ bắt đầu lượt. Mốc không bao giờ lùi.
-- **Quá 300 triệu offset một lượt:** phần chưa kiểm trước, rồi 200 triệu mới nhất, rồi một lát của phần còn lại, nhớ chỗ dừng ở `sweep_to`. `detail` ghi một vòng mất bao lâu.
+- **Mọi partition đếm chung một câu**, dù có phần có lý do hay không.
+- **Đủ rồi** thì ghi `verified_to = 18.450.000`, `verified_time` = giờ bắt đầu lượt. Mốc không bao giờ lùi. Còn thiếu thì mốc đi tới chỗ thiếu đầu tiên phía trên nó; chỗ thiếu phía dưới không kéo mốc lùi.
+- **Kho trả số không thể đúng** (đếm được nhiều hơn số có thể có, hay nói thiếu mà không chỉ ra được chỗ nào) thì cả lượt là lỗi `ErrCountMismatch`, mốc đứng yên.
+- **Quá 300 triệu offset một lượt:** phần chưa kiểm trước, rồi 200 triệu mới nhất, rồi một lát của phần còn lại, nhớ chỗ dừng ở `sweep_to`. Hạn mức chia cho các partition theo nhu cầu, partition cần ít được đủ. Báo cáo ghi một vòng mất bao lâu.
+- **Quá 10.000 dải có lý do ở một partition:** lượt đó chỉ kiểm phần mới của nó, và nếu ngay phần mới cũng quá thì tới dải thứ 10.001; mốc vẫn đi tiếp, kèm sự cố gấp `reconcile-excused-<partition>`.
 
 ```sql
--- CountOffsets: một câu cho mọi partition. Lọc theo biên chung trước để idx_offset cắt được.
-SELECT partition, groupBitmap(offset) FROM siem.events
-WHERE topic_id = {t:UUID} AND partition IN ({p:Array(UInt16)})
-  AND offset >= arrayMin({f:Array(UInt64)}) AND offset < arrayMax({e:Array(UInt64)})
-  AND offset >= {f:Array(UInt64)}[indexOf({p:Array(UInt16)}, partition)]
-  AND offset <  {e:Array(UInt64)}[indexOf({p:Array(UInt16)}, partition)]
-GROUP BY partition;
+-- Phần chung của mọi câu: các dòng có offset nằm trong danh sách dải p, f, e.
+FROM siem.events ASOF JOIN (SELECT arrayJoin(arrayZip({p}, {f}, {e})) AS r, r.1 AS partition, r.2 AS first, r.3 AS past) AS wanted
+  ON events.partition = wanted.partition AND events.offset >= wanted.first          -- dải gần nhất phía trước
+WHERE topic_id = {t:UUID} AND offset >= {min} AND offset < {max}                     -- cho idx_offset cắt
+  AND offset < wanted.past                                                           -- chưa qua đuôi dải đó
 
--- CountOutside: như trên cho một partition, nhưng đếm bằng
-WITH bitmapBuild(arrayFlatten(arrayMap((a, b) -> range(a, b), {xf:Array(UInt64)}, {xe:Array(UInt64)}))) AS excused
-SELECT bitmapAndnotCardinality(groupBitmapState(offset), excused) …
-
--- MissingOffsets, bước 1: khúc 65.536 offset nào không đủ. Bước 2, cho từng khúc đó:
-WITH bitmapAndnot(bitmapBuild(range({f:UInt64}, {e:UInt64})),
-     (SELECT groupBitmapState(offset) FROM siem.events WHERE … AND offset >= {f:UInt64} AND offset < {e:UInt64})) AS gone
-SELECT … bitmapToArray(gone) …                              -- Go ghép số liền nhau thành dải
+SELECT partition, groupBitmap(offset) … GROUP BY partition                           -- CountOffsets
+SELECT intDiv(offset, 65536) AS c, groupBitmap(offset) … GROUP BY c                  -- MissingOffsets, bước 1
+SELECT DISTINCT offset … ORDER BY offset                                             -- bước 2, chỉ các khúc thiếu một phần
 ```
+
+**Vì sao `ASOF JOIN` thay cho tập bit.** Bản đầu của LLD dựng mỗi dải có lý do thành tập bit rồi trừ. Một dải `lost` có thể dài hàng chục triệu offset, và tập bit tốn bộ nhớ theo độ dài đó. Danh sách dải thì chỉ tốn theo số dải. Đo ngày 25/12/2026 với 30 triệu dòng: lọc thường 0,33–0,36 giây, `ASOF JOIN` với 12 dải 0,30–0,36 giây, với 120.000 dải 0,35 giây.
 
 **Vì sao trừ bằng tập hợp chứ không trừ số.** Lấy độ dài trừ 5 rồi so với số đếm là sai khi một trong năm dòng đó lại có trong kho (nâng phiên bản, dòng từng bị từ chối nay nhận được): nó che đúng một dòng thiếu thật.
 
@@ -240,7 +241,7 @@ thiếu ở partition 3                          → [18.390.000, 18.390.100)
      còn lại                                 → Refill(refill = 1), lô như event-sink
 5. đếm lại đúng dải đó                       → đủ → xong
                                              → còn thiếu → đọc topic lỗi lần nữa, vì kho có thể vừa từ chối
-                                             → vẫn thiếu → giữ, sự cố "reconcile_stuck" từ lượt thứ hai
+                                             → vẫn thiếu → giữ, sự cố "reconcile-stuck" từ lượt thứ hai
 6. Tx: phần có lý do, verified_to, detail
 ```
 
@@ -573,7 +574,7 @@ CREATE TABLE IF NOT EXISTS siem.reconcile_state (
     first_offset  bigint  NOT NULL CHECK (first_offset >= 0),            -- bản lưu bắt đầu từ đây
     verified_to   bigint  NOT NULL CHECK (verified_to >= first_offset),
     verified_time timestamptz,
-    sweep_to      bigint,
+    sweep_to      bigint,                                                -- NULL: quay vòng từ đầu
     refills       bigint  NOT NULL DEFAULT 0 CHECK (refills BETWEEN 0 AND 4294967295),
     PRIMARY KEY (topic_id, partition)
 );
@@ -676,7 +677,7 @@ Trần là hằng trong mã, chưa phải cấu hình.
 | `siem_job_runs_total` | `job`, `result` = `ok`, `error`, `lost_lease`, `panic` | Một lượt bị ngắt vì tắt thì không đếm |
 | `siem_job_run_seconds` | `job` | histogram |
 | `siem_job_last_ok_age_seconds` | `job` | Đọc từ `job_state` ở mỗi nhịp |
-| `siem_reconcile_missing_offsets` | | Đang thiếu, sau lượt cuối |
+| `siem_reconcile_missing_offsets` | | Đang thiếu, sau lượt cuối; mọi bản `jobs` đọc lại từ `job_state` mỗi 5 giây. `NaN` khi chưa lượt nào xong |
 | `siem_reconcile_refilled_total`, `siem_reconcile_excused_total` | `reason` ở cái sau | |
 | `siem_queue_fill_ratio`, `siem_queue_stopped`, `siem_queue_held_hours`, `siem_queue_measure_age_seconds` | `topic` | |
 | `siem_queue_stop_in_seconds` | `topic` | Không có giá trị khi hàng đợi đang giảm |

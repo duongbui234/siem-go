@@ -155,7 +155,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `detect`    | Luật theo lịch: đọc tệp luật, cửa sổ bị chạm, quyền chạy, mốc                      | có          |
 | `alert`     | Cảnh báo: khoá, upsert, trạng thái; outbox ở giai đoạn 2                                                  | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | có          |
-| `reconcile` | Đối soát offset với kho, đọc bù từ Kafka                                                                   | mới (02)    |
+| `reconcile` | Đối soát offset với kho, đọc bù từ Kafka                                                                   | có          |
 | `archive`   | Xuất Parquet, bản kê, kiểm băm                                                                                | mới (02)    |
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | mới (02)    |
 | `notify`    | Gửi outbox: email, webhook, chuông canh                                                                          | mới (02)    |
@@ -176,7 +176,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
 | `app`       | Ghép target, vòng đời tiến trình, cổng quản trị                                                           | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
-| `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, trợ giúp test                                  | có          |
+| `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, phép tính trên dải offset, trợ giúp test       | có          |
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |
@@ -242,6 +242,7 @@ flowchart TB
     CTL --> DE
     CTL --> NO
     CTL --> LE
+    CTL --> RE
 ```
 
 `platform` và `contract` dùng được ở mọi nơi nên không vẽ. `storage/chquery` vẽ riêng vì `sink` ghi thẳng qua lớp bọc client đó mà không qua gói `storage`. `siemctl` là gốc ghép thứ hai, như `app`: lệnh quản trị gọi thẳng các gói, không qua `api`.

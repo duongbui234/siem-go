@@ -52,7 +52,7 @@ func TestInspector_BoundsAndCommitted(t *testing.T) {
 	cfg := kafkax.Config{Brokers: testkit.KafkaBrokers()}
 	i := inspector(t, cfg)
 
-	empty, err := i.Bounds(t.Context(), topic)
+	empty, err := i.Bounds(t.Context(), topic, time.Time{})
 	if err != nil {
 		t.Fatalf("Bounds topic trống: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestInspector_BoundsAndCommitted(t *testing.T) {
 		t.Fatalf("Commit: %v", err)
 	}
 
-	got, err := i.Bounds(t.Context(), topic)
+	got, err := i.Bounds(t.Context(), topic, time.Time{})
 	if err != nil {
 		t.Fatalf("Bounds: %v", err)
 	}
@@ -95,12 +95,53 @@ func TestInspector_BoundsAndCommitted(t *testing.T) {
 	}
 }
 
+// Since phải trỏ đúng bản ghi đầu tiên từ mốc trở đi, kể cả hai đầu: mốc trước mọi bản ghi, và mốc sau
+// mọi bản ghi. Đối soát lấy nó làm trần 6 ngày; trỏ quá sớm là đọc bù thứ kho đã xoá đúng hạn.
+func TestInspector_Since(t *testing.T) {
+	t.Parallel()
+	topic := testkit.Topic(t, 1)
+	cfg := kafkax.Config{Brokers: testkit.KafkaBrokers()}
+	i := inspector(t, cfg)
+	p, err := kafkax.NewProducer(cfg)
+	if err != nil {
+		t.Fatalf("NewProducer: %v", err)
+	}
+	t.Cleanup(p.Close)
+	now := time.Now().Truncate(time.Millisecond)
+	recs := records(topic, 4)
+	for n, age := range []time.Duration{9 * 24 * time.Hour, 7 * 24 * time.Hour, 2 * 24 * time.Hour, 0} {
+		recs[n].Timestamp = now.Add(-age)
+		if err := p.ProduceSync(t.Context(), recs[n]); err != nil {
+			t.Fatalf("ProduceSync: %v", err)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		since time.Time
+		want  map[int32]int64
+	}{
+		{"sáu ngày trước", now.Add(-6 * 24 * time.Hour), map[int32]int64{0: 2}},
+		{"đúng giờ của một bản ghi", now.Add(-7 * 24 * time.Hour), map[int32]int64{0: 1}},
+		{"trước mọi bản ghi", now.Add(-30 * 24 * time.Hour), map[int32]int64{0: 0}},
+		{"sau mọi bản ghi", now.Add(time.Hour), map[int32]int64{0: 4}},
+		{"không hỏi", time.Time{}, nil},
+	} {
+		b, err := i.Bounds(t.Context(), topic, c.since)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if diff := cmp.Diff(c.want, b.Since); diff != "" {
+			t.Errorf("%s: Since (-muốn +nhận):\n%s", c.name, diff)
+		}
+	}
+}
+
 // Topic không có thì phải là lỗi, không phải biên rỗng: biên rỗng làm đối soát tưởng không có gì để
 // kiểm.
 func TestInspector_UnknownTopic(t *testing.T) {
 	t.Parallel()
 	i := inspector(t, kafkax.Config{Brokers: testkit.KafkaBrokers()})
-	if b, err := i.Bounds(t.Context(), testkit.Name(t, "missing")); err == nil {
+	if b, err := i.Bounds(t.Context(), testkit.Name(t, "missing"), time.Time{}); err == nil {
 		t.Errorf("Bounds topic không có = %+v, muốn lỗi", b)
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
@@ -41,6 +40,10 @@ type Job struct {
 	// Mọi lần ghi trạng thái đi qua h.Tx. Lỗi trả về được log và đổi thành loại lỗi, nên không được
 	// chứa nội dung log. Panic được bắt và tính như một lần sập.
 	Run func(ctx context.Context, h *Held) (Outcome, error)
+	// Observe, nếu có, được gọi mỗi nhịp với trạng thái đang lưu của việc, ở mọi bản jobs. Việc nào có số đo
+	// của riêng nó thì đặt ở đây chứ không đặt trong Run: bản không giữ quyền, hay vừa khởi động lại, cũng
+	// phải xuất đúng con số của lượt cuối. Phải về ngay.
+	Observe func(Status)
 }
 
 // Outcome là kết quả một lượt tốt.
@@ -193,27 +196,24 @@ func (r *Runner) prepare(ctx context.Context) (ready bool, err error) {
 	}
 }
 
-// observe đọc tuổi lần chạy tốt của mọi việc cho metric. Mọi bản đều xuất, kể cả bản không giữ quyền
-// nào, để một việc không ai chạy vẫn thấy được. Đây cũng là chỗ duy nhất log PostgreSQL đang chết: mỗi
-// việc tự log thì một sự cố thành một dòng cho mỗi việc ở mỗi nhịp.
+// observe đọc trạng thái mọi việc cho số đo. Mọi bản đều xuất, kể cả bản không giữ quyền nào, để một việc
+// không ai chạy vẫn thấy được. Đây cũng là chỗ duy nhất log PostgreSQL đang chết: mỗi việc tự log thì một
+// sự cố thành một dòng cho mỗi việc ở mỗi nhịp.
 func (r *Runner) observe(ctx context.Context) {
-	names := make([]string, len(r.cfg.Jobs))
-	for i, j := range r.cfg.Jobs {
-		names[i] = j.Name
-	}
 	octx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	rows, err := r.cfg.DB.Query(octx, jobAges, names)
-	if err == nil {
-		var name string
-		var age float64
-		_, err = pgx.ForEachRow(rows, []any{&name, &age}, func() error {
-			r.age.WithLabelValues(name).Set(age)
-			return nil
-		})
-	}
-	if err != nil && ctx.Err() == nil {
-		r.cfg.Log.WarnContext(ctx, "background job store unavailable", logging.KeyError, err)
+	for _, j := range r.cfg.Jobs {
+		s, err := ReadStatus(octx, r.cfg.DB, j.Name)
+		if err != nil {
+			if ctx.Err() == nil {
+				r.cfg.Log.WarnContext(ctx, "background job store unavailable", logging.KeyError, err)
+			}
+			return
+		}
+		r.age.WithLabelValues(j.Name).Set(s.Age.Seconds())
+		if j.Observe != nil {
+			j.Observe(s)
+		}
 	}
 }
 

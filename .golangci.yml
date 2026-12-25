@@ -203,6 +203,17 @@ linters:
           allow:
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/platform
+        # reconcile hỏi kho và Kafka qua interface nhỏ của nó: app nối storage và kafkax vào (kien-truc 3.3).
+        reconcile:
+          files: ["**/internal/reconcile/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "reconcile chỉ biết quyền chạy và platform; app đưa hiện thực của kho và của sink vào"
+          allow:
+            - github.com/duongbui234/siem-go/internal/reconcile
+            - github.com/duongbui234/siem-go/internal/lease
+            - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
           files: ["**/internal/detect/**", "!$test"]

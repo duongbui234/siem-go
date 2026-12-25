@@ -16,9 +16,12 @@ import (
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/reconcile"
 	"github.com/duongbui234/siem-go/internal/retention"
+	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/source"
 	"github.com/duongbui234/siem-go/internal/storage"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -33,6 +36,7 @@ type jobsService struct {
 	runner *lease.Runner
 	probe  atomic.Pointer[health.Probe] // đặt ở đầu Run; clickhouse đọc từ goroutine bất kỳ
 	pool   *pgxpool.Pool                // của vòng việc nền; bộ chạy luật có pool riêng
+	kafka  *kafkax.Inspector
 	events io.Closer
 }
 
@@ -68,13 +72,24 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return nil, errors.Join(err, client.Close())
 	}
+	if s.kafka, err = kafkax.NewInspector(d.Kafka("jobs")); err != nil {
+		return nil, errors.Join(fmt.Errorf("jobs: %w", err), s.rules.Close(ctx), client.Close())
+	}
 	// Pool riêng, để một lượt ghi hàng nghìn cảnh báo không làm việc nền hụt nhịp gia hạn.
 	if s.pool, err = pgdb.NewPool(ctx, d.Config.Postgres.DSN, pgdb.Dialer(d.PostgresDial)); err != nil {
+		s.kafka.Close()
 		return nil, errors.Join(err, s.rules.Close(ctx), client.Close())
+	}
+	rec, err := reconcile.New(reconcile.Config{
+		Topic: d.Topics.EventsNorm, Group: d.Group(sink.Group),
+		Kafka: reportingKafka{s.kafka, s.kafkaUp}, Replica: events, DB: s.pool, Log: d.Logger,
+	}, d.Metrics)
+	if err != nil {
+		return nil, errors.Join(err, s.Close(ctx))
 	}
 	s.runner, err = lease.NewRunner(lease.RunnerConfig{
 		DB: s.pool, Owner: lease.Owner(d.Config.Instance), Reclaim: d.Config.Instance != "", Log: d.Logger,
-		Jobs:   []lease.Job{retentionCheck(source.NewStore(s.pool, nil), events, d.Logger)},
+		Jobs:   []lease.Job{retentionCheck(source.NewStore(s.pool, nil), events, d.Logger), rec.Job()},
 		Verify: func(ctx context.Context) error { return install.Check(ctx, s.pool, identity) },
 	}, d.Metrics)
 	if err != nil {
@@ -84,9 +99,43 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 }
 
 // clickhouse đưa kết quả mỗi lần đọc kho, từ luật lẫn từ việc nền, vào phần phụ thuộc của /readyz (TD-32).
-func (s *jobsService) clickhouse(up bool) {
+func (s *jobsService) clickhouse(up bool) { s.report(health.ClickHouse, up) }
+
+// kafkaUp là cùng việc đó cho Kafka, mà jobs chỉ hỏi ở mỗi lượt đối soát.
+func (s *jobsService) kafkaUp(up bool) { s.report(health.Kafka, up) }
+
+// report ghi trạng thái một hệ ngoài; trước Run thì chưa có nơi nào để ghi.
+func (s *jobsService) report(dependency string, up bool) {
 	if p := s.probe.Load(); p != nil {
-		p.SetDependency(health.ClickHouse, up)
+		p.SetDependency(dependency, up)
+	}
+}
+
+// reportingKafka là Inspector mà mỗi lần hỏi đều báo Kafka có trả lời không.
+type reportingKafka struct {
+	insp   *kafkax.Inspector
+	report func(up bool)
+}
+
+// Bounds như kafkax.Inspector.Bounds.
+func (k reportingKafka) Bounds(ctx context.Context, topic string, since time.Time) (kafkax.Bounds, error) {
+	b, err := k.insp.Bounds(ctx, topic, since)
+	k.asked(ctx, err)
+	return b, err
+}
+
+// Committed như kafkax.Inspector.Committed.
+func (k reportingKafka) Committed(ctx context.Context, group, topic string) (map[int32]int64, error) {
+	out, err := k.insp.Committed(ctx, group, topic)
+	k.asked(ctx, err)
+	return out, err
+}
+
+// asked báo kết quả một lần hỏi. Lần hỏi bị chính người gọi huỷ (đang tắt) không nói gì về Kafka; hết giờ
+// thì có, vì hạn đó đặt ra để phát hiện đúng ca Kafka không trả lời.
+func (k reportingKafka) asked(ctx context.Context, err error) {
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		k.report(err == nil)
 	}
 }
 
@@ -105,9 +154,10 @@ func (s *jobsService) Run(ctx context.Context, p *health.Probe) error {
 	return g.Wait()
 }
 
-// Close đóng hai pool PostgreSQL và kết nối kho. Run đã trả về nên không còn việc nào dở.
+// Close đóng hai pool PostgreSQL, kết nối Kafka và kết nối kho. Run đã trả về nên không còn việc nào dở.
 func (s *jobsService) Close(ctx context.Context) error {
 	s.pool.Close()
+	s.kafka.Close()
 	return errors.Join(s.rules.Close(ctx), s.events.Close())
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -42,12 +43,16 @@ type Bounds struct {
 	TopicID [16]byte
 	// Start là offset nhỏ nhất Kafka còn giữ; End là offset mà bản ghi kế tiếp sẽ nhận.
 	Start, End map[int32]int64
+	// Since là offset đầu tiên có giờ Kafka từ mốc đã hỏi trở đi; không có bản ghi nào mới như vậy thì
+	// bằng End. nil khi không hỏi mốc nào.
+	Since map[int32]int64
 }
 
-// Bounds hỏi biên của topic. Partition nào không hỏi được thì vắng trong cả hai map và góp một lỗi,
-// nên kết quả và lỗi có thể cùng khác rỗng: số đo dùng phần có được, còn đối soát phải bỏ cả lượt.
-// Chặn tới khi Kafka trả lời hoặc ctx hết hạn.
-func (i *Inspector) Bounds(ctx context.Context, topic string) (Bounds, error) {
+// Bounds hỏi biên của topic, và chỗ bắt đầu của phần mới từ since; since zero thì không hỏi phần đó.
+// Partition nào không hỏi được thì vắng trong mọi map và góp một lỗi, nên kết quả và lỗi có thể cùng
+// khác rỗng: số đo dùng phần có được, còn đối soát phải bỏ cả lượt. Chặn tới khi Kafka trả lời hoặc ctx
+// hết hạn.
+func (i *Inspector) Bounds(ctx context.Context, topic string, since time.Time) (Bounds, error) {
 	meta, err := i.adm.Metadata(ctx, topic)
 	if err != nil {
 		return Bounds{}, fmt.Errorf("read metadata of topic %s: %w", topic, err)
@@ -67,20 +72,31 @@ func (i *Inspector) Bounds(ctx context.Context, topic string) (Bounds, error) {
 	if err != nil {
 		return Bounds{}, fmt.Errorf("list start offsets of topic %s: %w", topic, err)
 	}
+	b := Bounds{TopicID: [16]byte(t.ID), Start: map[int32]int64{}, End: map[int32]int64{}}
+	var recent kadm.ListedOffsets
+	if !since.IsZero() {
+		if recent, err = i.adm.ListOffsetsAfterMilli(ctx, since.UnixMilli(), topic); err != nil {
+			return Bounds{}, fmt.Errorf("list offsets of topic %s by time: %w", topic, err)
+		}
+		b.Since = map[int32]int64{}
+	}
 	ends, err := i.adm.ListEndOffsets(ctx, topic)
 	if err != nil {
 		return Bounds{}, fmt.Errorf("list end offsets of topic %s: %w", topic, err)
 	}
-	b := Bounds{TopicID: [16]byte(t.ID), Start: map[int32]int64{}, End: map[int32]int64{}}
 	var errs []error
 	for p := range t.Partitions {
 		start, sok := starts.Lookup(topic, p)
 		end, eok := ends.Lookup(topic, p)
-		if err := errors.Join(start.Err, end.Err); err != nil || !sok || !eok {
+		first, fok := recent.Lookup(topic, p)
+		if err := errors.Join(start.Err, end.Err, first.Err); err != nil || !sok || !eok || fok != (b.Since != nil) {
 			errs = append(errs, fmt.Errorf("list offsets of %s[%d]: %w", topic, p, cmp.Or(err, errNoAnswer)))
 			continue
 		}
 		b.Start[p], b.End[p] = start.Offset, end.Offset
+		if b.Since != nil {
+			b.Since[p] = first.Offset
+		}
 	}
 	return b, errors.Join(errs...)
 }

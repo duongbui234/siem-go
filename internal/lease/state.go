@@ -70,15 +70,12 @@ WHERE job = $1 AND lease_epoch = $2`
 	crashJob = `UPDATE siem.job_state SET last_error = $3, lease_owner = NULL, lease_until = NULL
 WHERE job = $1 AND lease_epoch = $2`
 
-	jobAges = `SELECT job, extract(epoch FROM now() - coalesce(last_ok_at, registered_at))::float8
-FROM siem.job_state WHERE job = ANY($1)`
-
 	// clock_timestamp làm hai yêu cầu cùng nội dung vẫn khác nhau, để câu nhả quyền phân biệt được.
 	askJob = `UPDATE siem.job_state
 SET request = $2::text::jsonb || jsonb_build_object('asked_at', clock_timestamp()), next_run_at = least(next_run_at, now())
 WHERE job = $1`
 
-	jobStatus = `SELECT period, coalesce(lease_until > now(), false), crashes, last_ok_at, last_error, detail
+	jobStatus = `SELECT period, coalesce(lease_until > now(), false), crashes, last_ok_at, now() - coalesce(last_ok_at, registered_at), last_error, detail
 FROM siem.job_state WHERE job = $1`
 )
 
@@ -172,10 +169,13 @@ type detail struct {
 
 // Status là trạng thái một việc như người vận hành cần thấy.
 type Status struct {
-	Period    time.Duration
-	Running   bool      // có bản jobs đang giữ quyền
-	Crashes   int       // số lần sập liên tiếp
-	LastOK    time.Time // zero: chưa lần nào chạy tốt
+	Period  time.Duration
+	Running bool      // có bản jobs đang giữ quyền
+	Crashes int       // số lần sập liên tiếp
+	LastOK  time.Time // zero: chưa lần nào chạy tốt
+	// Age là đã bao lâu từ lần chạy tốt, hay từ lúc việc được đăng ký nếu chưa có lần nào, theo đồng hồ
+	// của PostgreSQL. So nó với Period là biết việc có quá hạn không.
+	Age       time.Duration
 	LastError string    // loại lỗi của lần chạy cuối; rỗng khi lần cuối tốt
 	Problems  []Problem // sự cố mà lần chạy tốt gần nhất thấy
 	Report    json.RawMessage
@@ -189,7 +189,7 @@ func ReadStatus(ctx context.Context, db DB, job string) (Status, error) {
 		lastError *string
 		raw       []byte
 	)
-	err := db.QueryRow(ctx, jobStatus, job).Scan(&s.Period, &s.Running, &s.Crashes, &lastOK, &lastError, &raw)
+	err := db.QueryRow(ctx, jobStatus, job).Scan(&s.Period, &s.Running, &s.Crashes, &lastOK, &s.Age, &lastError, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Status{}, fmt.Errorf("%w %s", ErrUnknownJob, job)
 	}

@@ -53,7 +53,7 @@ func (c *lagCollector) Collect(ch chan<- prometheus.Metric) {
 	if err != nil {
 		return
 	}
-	b, _ := c.insp.Bounds(ctx, c.topic) // partition hỏi hỏng thì vắng mẫu, phần còn lại vẫn đúng
+	b, _ := c.insp.Bounds(ctx, c.topic, time.Time{}) // partition hỏi hỏng thì vắng mẫu, phần còn lại vẫn đúng
 	for p, end := range b.End {
 		at, ok := committed[p]
 		if !ok || at < b.Start[p] { // Kafka đã xoá qua chỗ nhóm chốt: phần đã xoá không đọc được nữa
