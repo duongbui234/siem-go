@@ -205,12 +205,26 @@ func (c *cluster) restart(t *testing.T, point string) {
 		c.jobs = c.in.startChild(t, "jobs", instanceEnv)
 	case "api":
 		c.api = c.in.startChild(t, "api", instanceEnv)
+		c.waitServing(t)
 	case "all":
 		p := c.in.startChild(t, "all", instanceEnv, "SIEM_STATE_DIR="+c.ingestState)
 		c.ingest, c.normalizer, c.sink, c.jobs, c.api = p, p, p, p, p
+		c.waitServing(t)
 	default:
 		t.Fatalf("điểm %q không nói tiến trình nào", point)
 	}
+}
+
+// waitServing chờ api của c đọc được kho cảnh báo. /readyz 200 chưa có nghĩa là vậy: api mở cổng và
+// báo sẵn sàng trước khi kiểm xong PostgreSQL, để lúc PostgreSQL chết vẫn trả được 503 có giải thích
+// (ADR-0029). Bài hỏi api ngay sau khi bật lại phải chờ bước đó, như waitAccepting chờ producer của
+// cửa nhận. Chỉ gọi khi đường tới PostgreSQL của api đang thông.
+func (c *cluster) waitServing(t *testing.T) {
+	t.Helper()
+	eventually(t, "api đọc được kho cảnh báo", 30*time.Second, func() bool {
+		status, _, err := c.do(t, http.MethodGet, "/v1/alerts?limit=1", "")
+		return err == nil && status == http.StatusOK
+	})
 }
 
 // wave là một đợt dò mật khẩu: một địa chỉ riêng, đủ số lần sai để luật kêu, giờ sự kiện nằm trọn
