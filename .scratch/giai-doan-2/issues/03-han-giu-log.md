@@ -1,6 +1,6 @@
 # 03: Xem và đổi hạn giữ log
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** source, siemctl, storage
 **Thiết kế:** mục 3.13 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

@@ -1,6 +1,6 @@
 # 10: Ngừng nhận khi hàng đợi gần đầy
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** ingest, normalize, app
 **Thiết kế:** mục 3.7 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

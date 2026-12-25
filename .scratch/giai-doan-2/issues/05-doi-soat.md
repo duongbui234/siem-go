@@ -1,6 +1,6 @@
 # 05: Đối soát: thiếu bao nhiêu, ở đâu
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** reconcile, platform, storage, siemctl
 **Thiết kế:** mục 3.1, 3.3, 4.1 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

@@ -1,6 +1,6 @@
 # 09: Đo hàng đợi
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** platform, ingest, normalize, app
 **Thiết kế:** mục 3.6 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

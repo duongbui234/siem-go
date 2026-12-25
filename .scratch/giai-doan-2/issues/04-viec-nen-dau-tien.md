@@ -1,6 +1,6 @@
 # 04: Việc nền đầu tiên: canh hạn giữ log mỗi ngày
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** lease, app, storage, siemctl
 **Thiết kế:** mục 3.2, 3.13, 4.1 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

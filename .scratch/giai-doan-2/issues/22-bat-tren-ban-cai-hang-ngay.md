@@ -1,6 +1,6 @@
 # 22: Bật tất cả trên bản cài hằng ngày
 
-**Status:** needs-triage
+**Status:** ready-for-human
 **Loại:** ops
 **Khu vực:** ops
 **Thiết kế:** mục 3.14, 3.15, 3.16 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

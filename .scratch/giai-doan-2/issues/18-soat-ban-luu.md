@@ -1,6 +1,6 @@
 # 18: Soát bản lưu mỗi ngày
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** archive, siemctl
 **Thiết kế:** mục 3.12 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

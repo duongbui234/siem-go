@@ -1,6 +1,6 @@
 # 21: Khôi phục thử
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** recovery, ops
 **Thiết kế:** mục 3.16 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

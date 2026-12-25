@@ -1,6 +1,6 @@
 # 15: Thử Backblaze thật
 
-**Status:** needs-triage
+**Status:** ready-for-human
 **Loại:** test
 **Khu vực:** ops
 **Thiết kế:** mục 3.10, 11 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

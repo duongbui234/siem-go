@@ -1,6 +1,6 @@
 # Giai đoạn 2: Khôi phục, đo, biết mình mù
 
-**Trạng thái:** Grill xong hai vòng ngày 25/12/2026 (ddevtk); [ADR-0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) duyệt cùng ngày. [LLD 05](../thiet-ke/05-doi-soat-va-ban-luu.md) cho nửa đầu đã viết, chờ ddevtk duyệt; cách chia [23 ticket](../../.scratch/giai-doan-2/spec.md) đã duyệt. Chưa có mã.
+**Trạng thái:** Grill xong hai vòng ngày 25/12/2026 (ddevtk); [ADR-0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) duyệt cùng ngày. [LLD 05](../thiet-ke/05-doi-soat-va-ban-luu.md) cho nửa đầu duyệt cùng ngày; cách chia [23 ticket](../../.scratch/giai-doan-2/spec.md) đang làm.
 
 **Cần xong trước:** giai đoạn 0 và 1, một chỗ lưu ngoài máy (câu G2-1). **ADR:** [0021](../adr/0021-kafka-la-diem-ben.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../adr/0026-tang-luu-tru-va-sao-luu.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md), [0043](../adr/0043-doi-soat-dem-lai-phan-da-kiem.md), [0044](../adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md). **Tag khi xong:** `v0.2.0`.
 

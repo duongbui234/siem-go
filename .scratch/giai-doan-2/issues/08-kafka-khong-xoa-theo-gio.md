@@ -1,6 +1,6 @@
 # 08: Kafka không xoá theo giờ
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** platform, siemctl
 **Thiết kế:** mục 3.5 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

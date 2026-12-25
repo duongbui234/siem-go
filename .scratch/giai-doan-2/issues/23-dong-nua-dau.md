@@ -1,6 +1,6 @@
 # 23: Đóng nửa đầu
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** test
 **Khu vực:** ops
 **Thiết kế:** mục 9 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

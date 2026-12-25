@@ -1,6 +1,6 @@
 # 02: Tách quyền chạy khỏi `detect`
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** refactor
 **Khu vực:** lease, detect
 **Thiết kế:** mục 3.2 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

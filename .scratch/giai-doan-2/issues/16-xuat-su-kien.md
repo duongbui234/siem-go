@@ -1,6 +1,6 @@
 # 16: Xuất sự kiện đã kiểm, có mã hoá
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** archive, storage, platform, siemctl
 **Thiết kế:** mục 3.11, 4.1 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

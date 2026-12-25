@@ -1,6 +1,6 @@
 # 14: Kho đối tượng
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** platform, siemctl, ops
 **Thiết kế:** mục 3.10 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

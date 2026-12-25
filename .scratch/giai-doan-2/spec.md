@@ -1,12 +1,12 @@
 # Giai đoạn 2: khôi phục, đo, biết mình mù
 
-Status: needs-triage
+Status: ready-for-agent
 Loại: feature
 Khu vực: reconcile, archive, recovery, lease, platform, ingest, normalize, siemctl, loggen, ops
 
 Kế hoạch gốc: [giai-doan-2.md](../../docs/ke-hoach/giai-doan-2.md), grill xong ngày 25/12/2026. Quyết định: [ADR-0042](../../docs/adr/0042-kafka-khong-xoa-theo-gio.md), [0043](../../docs/adr/0043-doi-soat-dem-lai-phan-da-kiem.md), [0044](../../docs/adr/0044-ban-luu-ma-hoa-truoc-khi-roi-may.md), cùng [0021](../../docs/adr/0021-kafka-la-diem-ben.md), [0024](../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0026](../../docs/adr/0026-tang-luu-tru-va-sao-luu.md), [0030](../../docs/adr/0030-ba-mien-loi-hai-kieu-cai.md). Số đo: [trước khi grill](../../docs/nghien-cuu/2026-12-25-do-truoc-giai-doan-2.md), [khi viết LLD 05](../../docs/nghien-cuu/2026-12-25-do-khi-viet-lld-05.md).
 
-Thiết kế chi tiết: nửa đầu ở [LLD 05](../../docs/thiet-ke/05-doi-soat-va-ban-luu.md), **chờ ddevtk duyệt**. Ticket nửa đầu: [issues/](issues/), số 01 tới 23. Nửa sau là LLD 06, viết khi nửa đầu gần xong. Chưa có mã.
+Thiết kế chi tiết: nửa đầu ở [LLD 05](../../docs/thiet-ke/05-doi-soat-va-ban-luu.md), ddevtk duyệt ngày 25/12/2026. Ticket nửa đầu: [issues/](issues/), số 01 tới 23. Nửa sau là LLD 06, viết khi nửa đầu gần xong.
 
 ## Tiêu chí thoát
 

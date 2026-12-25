@@ -1,8 +1,10 @@
 # LLD 05. Đối soát, hàng đợi, kiểu một máy, bản lưu và khôi phục thử
 
-**Trạng thái:** Bản nháp, chờ ddevtk duyệt.
+**Trạng thái:** Đã duyệt (ddevtk, 25/12/2026), gồm mười chỗ ở mục 12.
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
+
+**Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
 **Thay đổi 25/12/2026 (2):** chia lại thành 23 ticket, ddevtk duyệt cách chia cùng ngày. Bài cắt điện so sổ mà không nhờ đọc bù (mục 3.9).
 
@@ -22,7 +24,7 @@
 - [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
 - [x] 9. Chuyển đổi từ mã hiện có (mục 8)
 - [x] 10. Việc còn mở không chặn mã (mục 11)
-- [ ] 11. ddevtk đã duyệt
+- [x] 11. ddevtk đã duyệt
 
 ## 1. Phạm vi
 
@@ -741,7 +743,7 @@ Bài cần Docker riêng (19 tới 21) mang tag `recovery` và chạy bằng `ma
 
 ## 11. Nợ và việc còn mở
 
-- **Backblaze chưa thử.** ddevtk cần một tài khoản, bật xác thực hai bước. Trên bucket thật phải trả lời: khoá không có `deleteFiles` làm được gì; khoá đó có đọc được cấu hình khoá chống xoá không (`Check` cần); pgBackRest ghi được không. Bản gốc không tải lại được sau bất kỳ lệnh nào thì đổi nhà, đúng ADR-0044. Ticket 15 trả lời các câu này, trước khi viết phần xuất. Ngoài nó chỉ ticket 22 cần tài khoản.
+- **Backblaze chưa thử.** ddevtk cần một tài khoản, bật xác thực hai bước. Trên bucket thật phải trả lời: khoá không có `deleteFiles` làm được gì; khoá đó có đọc được cấu hình khoá chống xoá không (`Check` cần); pgBackRest ghi được không. Bản gốc không tải lại được sau bất kỳ lệnh nào thì đổi nhà, đúng ADR-0044. Ticket 15 trả lời các câu này. ddevtk chọn ngày 25/12/2026: chưa có tài khoản thì viết ticket 16 tới 21 với SeaweedFS trước; cái mất là nếu Backblaze không giữ được bản gốc thì phải đổi nhà, và có thể phải sửa lại một phần của chúng. Ngoài ticket 15 chỉ ticket 22 cần tài khoản.
 - **TD-36, sinh ở ticket 16:** kho tự xoá phần chưa xuất khi hết hạn. Trả ở 4.5.
 - **TD-37, sinh ở ticket 09:** mức đầy chỉ cộng byte của chính tiến trình này. Trả ở 3C, khi có nhiều bản cùng ghi.
 - `siem_queue_*` chưa ai canh, sự cố chưa gửi cho ai: nửa sau.

@@ -1,6 +1,6 @@
 # 06: Đọc bù
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** reconcile, platform, sink, siemctl
 **Thiết kế:** mục 3.1, 3.4 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

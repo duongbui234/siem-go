@@ -1,6 +1,6 @@
 # 19: Sao lưu PostgreSQL
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** recovery, siemctl, ops
 **Thiết kế:** mục 3.14 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)

@@ -1,6 +1,6 @@
 # 01: Dọn `kafkax`: `Record`, một chỗ hỏi offset
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** refactor
 **Khu vực:** platform, ingest, normalize, sink
 **Thiết kế:** mục 3.1 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)
