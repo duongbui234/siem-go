@@ -30,7 +30,7 @@ type TopicSpec struct {
 	MinInSync int
 	// RetentionBytes là trần dung lượng của mỗi partition.
 	RetentionBytes int64
-	// Retention là trần thời gian giữ; cái nào tới trước thì đoạn cũ bị xoá.
+	// Retention là trần thời gian giữ, hoặc Forever; có cả hai trần thì cái nào tới trước, đoạn cũ bị xoá.
 	Retention time.Duration
 	// SegmentBytes là cỡ một tệp đoạn. Kafka xoá nguyên từng tệp, nên đoạn to hơn nhiều so với
 	// RetentionBytes thì partition phình quá trần.
@@ -40,13 +40,16 @@ type TopicSpec struct {
 	FlushEach bool
 }
 
+// Forever là Retention của topic không xoá theo giờ: retention.ms = -1, giá trị Kafka hiểu là không có hạn.
+// Kafka xoá theo giờ mà không nhìn ai đã đọc, nên một kho hỏng lâu ngày làm mất log đã trả 200 (ADR-0042).
+const Forever = -time.Millisecond
+
 const (
 	mainPartitions  = 12
 	alertPartitions = 6
 	dlqPartitions   = 3
 
 	day            = 24 * time.Hour
-	mainRetention  = 7 * day // trần thời gian; trần thật của hai topic chính là dung lượng
 	alertRetention = 7 * day
 	dlqRetention   = 14 * day
 
@@ -113,8 +116,8 @@ func Topics(n Names, p install.Profile, load Load) []TopicSpec {
 	dlq := small(2*mib, 16*mib, 2*gib)
 	raw, norm := compression(load.EPS)
 	return []TopicSpec{
-		spec(n.IngestRaw, mainPartitions, perPartition(load, rawShell, raw), mainRetention),
-		spec(n.EventsNorm, mainPartitions, perPartition(load, normShell, norm), mainRetention),
+		spec(n.IngestRaw, mainPartitions, perPartition(load, rawShell, raw), Forever),
+		spec(n.EventsNorm, mainPartitions, perPartition(load, normShell, norm), Forever),
 		spec(n.Alert, alertPartitions, alert, alertRetention),
 		spec(n.IngestRawDLQ, dlqPartitions, dlq, dlqRetention),
 		spec(n.EventsNormDLQ, dlqPartitions, dlq, dlqRetention),

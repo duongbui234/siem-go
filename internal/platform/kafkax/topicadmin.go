@@ -59,8 +59,12 @@ func (c TopicChange) String() string {
 	var parts []string
 	switch {
 	case c.Create:
+		limit := "with no time limit"
+		if c.Spec.Retention != Forever {
+			limit = "at most " + c.Spec.Retention.String()
+		}
 		parts = append(parts, fmt.Sprint("created with ", c.Spec.Partitions, " partitions, replication ", c.Spec.Replicas,
-			", keeping ", c.Spec.RetentionBytes, " bytes per partition, at most ", c.Spec.Retention))
+			", keeping ", c.Spec.RetentionBytes, " bytes per partition, ", limit))
 	case len(c.Set) == 0:
 		parts = append(parts, "unchanged")
 	default:
@@ -93,7 +97,8 @@ func (s TopicSpec) configs() map[string]string {
 }
 
 // stronger báo giá trị have của mục key mạnh hơn want, nên không được hạ xuống: giữ lâu hơn hay
-// nhiều hơn (-1 là không giới hạn), hoặc đòi nhiều bản sao đồng bộ hơn mà topic vẫn ghi được.
+// nhiều hơn, hoặc đòi nhiều bản sao đồng bộ hơn mà topic vẫn ghi được. -1 ở hai mục giữ là không giới hạn,
+// tức lớn hơn mọi số chứ không phải nhỏ hơn: xét nó riêng ở cả hai phía, không so như một con số.
 func stronger(key, have, want string, replicas int) bool {
 	h, herr := strconv.ParseInt(have, 10, 64)
 	w, werr := strconv.ParseInt(want, 10, 64)
@@ -102,7 +107,7 @@ func stronger(key, have, want string, replicas int) bool {
 	}
 	switch key {
 	case cfgRetentionBytes, cfgRetentionMs:
-		return h == -1 || h > w
+		return h == -1 || (w != -1 && h > w)
 	case cfgMinInSync:
 		return h > w && h <= int64(replicas)
 	default:

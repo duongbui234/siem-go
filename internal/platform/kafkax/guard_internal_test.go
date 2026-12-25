@@ -34,6 +34,8 @@ func TestTopicCheck_RejectsWeakTopic_F14(t *testing.T) {
 	ok := func(changes map[string]string) topicState { return state(12, 3, changes) }
 	flush := spec
 	flush.FlushEach = true
+	forever := spec
+	forever.Retention = Forever
 
 	tests := []struct {
 		name string
@@ -56,11 +58,11 @@ func TestTopicCheck_RejectsWeakTopic_F14(t *testing.T) {
 		},
 		{
 			name: "ISR tối thiểu 1", spec: spec, have: ok(map[string]string{"min.insync.replicas": "1"}),
-			want: "topic events.norm: min.insync.replicas is 1, need at least 2",
+			want: "topic events.norm: min.insync.replicas is 1, need at least 2; siemctl migrate up fixes it",
 		},
 		{
 			name: "ISR tối thiểu nhiều hơn số bản sao", spec: spec, have: ok(map[string]string{"min.insync.replicas": "4"}),
-			want: "topic events.norm: min.insync.replicas is 4, but it has only 3 replicas",
+			want: "topic events.norm: min.insync.replicas is 4, but it has only 3 replicas; siemctl migrate up fixes it",
 		},
 		{
 			name: "ít partition", spec: spec, have: state(3, 3, nil),
@@ -72,38 +74,43 @@ func TestTopicCheck_RejectsWeakTopic_F14(t *testing.T) {
 		},
 		{
 			name: "giữ thiếu dung lượng", spec: spec, have: ok(map[string]string{"retention.bytes": "1000"}),
-			want: "topic events.norm: retention.bytes is 1000, need at least 80000000",
+			want: "topic events.norm: retention.bytes is 1000, need at least 80000000; siemctl migrate up fixes it",
 		},
 		{
 			name: "giữ thiếu thời gian", spec: spec, have: ok(map[string]string{"retention.ms": "3600000"}),
-			want: "topic events.norm: retention.ms is 3600000, need at least 604800000",
+			want: "topic events.norm: retention.ms is 3600000, need at least 604800000; siemctl migrate up fixes it",
+		},
+		{name: "chấp nhận: không xoá theo giờ", spec: forever, have: ok(map[string]string{"retention.ms": "-1"})},
+		{
+			name: "còn xoá theo giờ", spec: forever, have: ok(nil),
+			want: "topic events.norm: retention.ms is 604800000, need -1 (no limit); siemctl migrate up fixes it",
 		},
 		{
 			name: "compact", spec: spec, have: ok(map[string]string{"cleanup.policy": "compact"}),
-			want: "topic events.norm: cleanup.policy is compact, need delete",
+			want: "topic events.norm: cleanup.policy is compact, need delete; siemctl migrate up fixes it",
 		},
 		{
 			name: "cho bầu leader chưa đồng bộ", spec: spec, have: ok(map[string]string{"unclean.leader.election.enable": "true"}),
-			want: "topic events.norm: unclean.leader.election.enable is true, need false",
+			want: "topic events.norm: unclean.leader.election.enable is true, need false; siemctl migrate up fixes it",
 		},
 		{
 			name: "trần bản ghi nhỏ", spec: spec, have: ok(map[string]string{"max.message.bytes": "1000"}),
-			want: "topic events.norm: max.message.bytes is 1000, need at least 1048576",
+			want: "topic events.norm: max.message.bytes is 1000, need at least 1048576; siemctl migrate up fixes it",
 		},
 		{
 			name: "một máy mà không fsync từng bản ghi", spec: flush, have: ok(nil),
-			want: "topic events.norm: flush.messages is 9223372036854775807, need 1",
+			want: "topic events.norm: flush.messages is 9223372036854775807, need 1; siemctl migrate up fixes it",
 		},
 		{
 			name: "mục Kafka không trả", spec: spec, have: ok(map[string]string{"retention.ms": ""}),
-			want: "topic events.norm: retention.ms is unknown, need at least 604800000",
+			want: "topic events.norm: retention.ms is unknown, need at least 604800000; siemctl migrate up fixes it",
 		},
 		{
 			name: "nhiều chỗ yếu thì nêu hết", spec: spec, have: state(3, 1, map[string]string{"min.insync.replicas": "1"}),
 			want: strings.Join([]string{
 				"topic events.norm: has 3 partitions, need 12",
 				"topic events.norm: replication factor is 1, need at least 3",
-				"topic events.norm: min.insync.replicas is 1, need at least 2",
+				"topic events.norm: min.insync.replicas is 1, need at least 2; siemctl migrate up fixes it",
 			}, "\n"),
 		},
 	}

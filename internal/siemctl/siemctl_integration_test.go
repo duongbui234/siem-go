@@ -5,6 +5,7 @@ package siemctl_test
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -249,8 +250,8 @@ func TestMigrate_NeverShrinksTopic_INV01(t *testing.T) {
 		t.Fatalf("cài mới: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"kafka topic " + names.IngestRaw + ": created with 12 partitions, replication 3, keeping 53431579 bytes",
-		"kafka topic " + names.Alert + ": created with 6 partitions",
+		"kafka topic " + names.IngestRaw + ": created with 12 partitions, replication 3, keeping 53431579 bytes per partition, with no time limit",
+		"kafka topic " + names.Alert + ": created with 6 partitions, replication 3, keeping 8388608 bytes per partition, at most 168h0m0s",
 		"kafka topic " + names.EventsNormDLQ + ": created with 3 partitions",
 		"kafka keeps 72 hours of logs at 5 events/s with 310-byte log lines",
 	} {
@@ -288,6 +289,82 @@ func TestMigrate_NeverShrinksTopic_INV01(t *testing.T) {
 	waitTopicConfig(t, names.EventsNorm, "retention.bytes", computed)
 	if got := topicConfig(t, names.IngestRaw, "retention.bytes"); got != "999999999" {
 		t.Errorf("retention.bytes của ingest.raw = %s, muốn giữ 999999999", got)
+	}
+}
+
+// TestTopics_NoTimeRetention_INV01: bản cài cũ có hai topic chính giữ 7 ngày. Chưa chạy migrate up thì
+// tiến trình từ chối làm việc và câu lỗi nói đúng lệnh cần chạy; chạy rồi thì cả hai thành -1 và Guard cho
+// qua. Hai topic lỗi vẫn có hạn giờ: chúng nhỏ, và không ai chờ đọc chúng.
+func TestTopics_NoTimeRetention_INV01(t *testing.T) {
+	t.Parallel()
+	pg, _ := testkit.PostgresDatabase(t)
+	prefix := topicPrefix(t)
+	env := migrateEnv(prefix, testkit.ClickHouseDatabase(t), pg, "SIEM_INSTALL_ID="+idA)
+	names := kafkax.NewNames(prefix)
+	if out, err := migrate(t, env); err != nil {
+		t.Fatalf("cài mới: %v\n%s", err, out)
+	}
+	specs := kafkax.Topics(names, install.Lab, kafkax.Load{EPS: 5, LogBytes: 310})
+	for _, spec := range specs {
+		testkit.WaitTopic(t, spec.Name, spec.Partitions, int(spec.Replicas))
+	}
+	// guard chạy bước kiểm của một tiến trình thật tới khi nó cho qua (nil) hay từ chối.
+	guard := func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		g, err := kafkax.NewGuard(kafkax.Config{Brokers: testkit.KafkaBrokers()}, specs, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- g.Run(ctx) }()
+		select {
+		case <-g.Ready():
+			cancel()
+			return <-done
+		case err := <-done:
+			if err == nil {
+				t.Fatal("Guard không kiểm xong trong 30 giây")
+			}
+			return err
+		}
+	}
+	if err := guard(); err != nil {
+		t.Fatalf("Guard từ chối topic vừa cài: %v", err)
+	}
+
+	const week = "604800000"
+	main := []string{names.IngestRaw, names.EventsNorm}
+	for _, topic := range main {
+		setTopicConfig(t, topic, "retention.ms", week)
+	}
+	err := guard()
+	if err == nil {
+		t.Fatal("Guard cho qua topic đang xoá log theo giờ")
+	}
+	for _, topic := range main {
+		if want := "topic " + topic + ": retention.ms is " + week + ", need -1 (no limit); siemctl migrate up fixes it"; !strings.Contains(err.Error(), want) {
+			t.Errorf("lỗi của Guard %q không có %q", err, want)
+		}
+	}
+
+	out, err := migrate(t, env)
+	if err != nil {
+		t.Fatalf("migrate up trên bản cài cũ: %v\n%s", err, out)
+	}
+	for _, topic := range main {
+		if want := "kafka topic " + topic + ": set retention.ms=-1 (was " + week + ")"; !strings.Contains(out, want) {
+			t.Errorf("đầu ra thiếu %q:\n%s", want, out)
+		}
+		waitTopicConfig(t, topic, "retention.ms", "-1")
+	}
+	if err := guard(); err != nil {
+		t.Errorf("Guard sau migrate up: %v", err)
+	}
+	for _, topic := range []string{names.IngestRawDLQ, names.EventsNormDLQ} {
+		if got := topicConfig(t, topic, "retention.ms"); got != "1209600000" {
+			t.Errorf("%s giữ %s ms, muốn 14 ngày", topic, got)
+		}
 	}
 }
 

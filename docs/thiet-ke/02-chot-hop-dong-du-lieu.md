@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 0](../ke-hoach/giai-doan-0.md). **Spec:** [.scratch/giai-doan-0/spec.md](../../.scratch/giai-doan-0/spec.md). **Ticket:** [.scratch/giai-doan-0/issues/](../../.scratch/giai-doan-0/issues/), 24 ticket; ddevtk nhận cách chia ngày 23/12/2026.
 
+**Thay đổi 25/12/2026 (giai đoạn 2, ticket 08):** hai topic chính có `retention.ms=-1`, và phép so "lớn hơn" hiểu `-1` ở cả hai phía ([LLD 05 mục 3.5](05-doi-soat-va-ban-luu.md)).
+
 **Thay đổi 23/12/2026:** bản đầu. Số đo trong tài liệu lấy từ [báo cáo trước khi grill](../nghien-cuu/2026-12-23-do-truoc-giai-doan-0.md) và [báo cáo khi viết LLD này](../nghien-cuu/2026-12-23-do-khi-viet-lld-02.md).
 
 Đọc [kế hoạch giai đoạn 0](../ke-hoach/giai-doan-0.md) trước. Tài liệu này không nhắc lại **vì sao**; nó nói **làm thế nào**: chữ ký hàm, thứ tự bước, DDL đã chạy, và từng chỗ hỏng thì chuyện gì xảy ra. Bảng giá trị mẫu của định danh và bảng dung lượng Kafka nằm ở kế hoạch, khối 0.2 và 0.5; ở đây chỉ trỏ tới.
@@ -194,7 +196,7 @@ type TopicSpec struct {
     Replicas       int16 // single: 1, còn lại: 3
     MinInSync      int   // single: 1, còn lại: 2
     RetentionBytes int64 // mỗi partition
-    Retention      time.Duration
+    Retention      time.Duration // Forever: không xoá theo giờ, hai topic chính (ADR-0042)
     SegmentBytes   int64 // RetentionBytes/8, kẹp trong [1 MiB, 1 GiB]
     FlushEach      bool  // single: flush.messages=1
 }
@@ -272,7 +274,7 @@ Bước kiểm chấp nhận mọi giá trị không yếu hơn `TopicSpec`, và
 | Số partition | Bằng |
 | Số bản sao | Bằng hoặc nhiều hơn |
 | `min.insync.replicas` | Bằng hoặc nhiều hơn, không quá số bản sao |
-| `retention.bytes`, `retention.ms` | Bằng, lớn hơn, hoặc `-1` |
+| `retention.bytes`, `retention.ms` | Bằng, lớn hơn, hoặc `-1`; cần `-1` thì chỉ `-1` đạt |
 | `max.message.bytes` | Bằng hoặc lớn hơn |
 | `cleanup.policy`, `unclean.leader.election.enable`, `flush.messages` (chỉ `single`) | Đúng giá trị |
 | `segment.bytes` | Không xét: nó chỉ đổi mức partition phình quá trần giữ |

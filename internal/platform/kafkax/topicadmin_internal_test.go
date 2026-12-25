@@ -98,6 +98,34 @@ func TestPlanTopic_INV01(t *testing.T) {
 	}
 }
 
+// TestStronger: mọi cặp của -1 (mãi mãi), nhỏ hơn, bằng và lớn hơn. Chỗ dễ sai là -1 ở phía cần: so như số
+// thì bảy ngày "lớn hơn" -1, tức một topic đang xoá log theo giờ được coi là giữ lâu hơn mãi mãi.
+func TestStronger(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		key, have, want string
+		stronger        bool
+	}{
+		{cfgRetentionMs, "604800000", "-1", false},
+		{cfgRetentionMs, "0", "-1", false},
+		{cfgRetentionMs, "-1", "-1", true},
+		{cfgRetentionMs, "-1", "604800000", true},
+		{cfgRetentionMs, "1000", "2000", false},
+		{cfgRetentionMs, "2000", "2000", false},
+		{cfgRetentionMs, "3000", "2000", true},
+		{cfgRetentionBytes, "9223372036854775807", "-1", false},
+		{cfgRetentionBytes, "-1", "1000", true},
+		{cfgRetentionBytes, "1001", "1000", true},
+		{cfgMinInSync, "3", "2", true},
+		{cfgMinInSync, "4", "2", false}, // chỉ có 3 bản sao: không bản ghi nào ghi được
+		{cfgRetentionMs, "", "-1", false},
+	} {
+		if got := stronger(c.key, c.have, c.want, 3); got != c.stronger {
+			t.Errorf("%s: đang có %q, cần %q → mạnh hơn = %v, muốn %v", c.key, c.have, c.want, got, c.stronger)
+		}
+	}
+}
+
 // Kiểu một máy đặt thêm flush.messages=1; kiểu khác không quản mục đó, nên giá trị đang có ở lại.
 func TestPlanTopic_FlushEach(t *testing.T) {
 	t.Parallel()

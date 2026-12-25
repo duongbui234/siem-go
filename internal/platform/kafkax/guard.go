@@ -223,7 +223,8 @@ func (g *Guard) remember(name string, id [16]byte) error {
 }
 
 // checkTopic so topic đang có với spec và trả lỗi nêu mọi chỗ yếu hơn, mỗi chỗ một dòng gồm tên
-// topic, giá trị đang có và giá trị cần. Hàm thuần, nên mọi ca kiểm được không cần Kafka. Khác
+// topic, giá trị đang có, giá trị cần, và lệnh sửa nếu có lệnh sửa được (số partition và số bản sao thì
+// siemctl không tự đổi). Hàm thuần, nên mọi ca kiểm được không cần Kafka. Khác
 // planTopic (của siemctl) ở chỗ nó không sửa gì, và chấp nhận mọi giá trị không yếu hơn:
 // segment.bytes không xét, vì nó chỉ đổi mức partition phình quá trần giữ.
 func checkTopic(spec TopicSpec, have topicState) error {
@@ -238,7 +239,7 @@ func checkTopic(spec TopicSpec, have topicState) error {
 	delete(want, cfgSegmentBytes)
 	for _, k := range slices.Sorted(maps.Keys(want)) {
 		if gap := weakConfig(k, have.configs[k], want[k], have.replicas); gap != "" {
-			errs = append(errs, errors.New("topic "+spec.Name+": "+k+" "+gap))
+			errs = append(errs, errors.New("topic "+spec.Name+": "+k+" "+gap+"; siemctl migrate up fixes it"))
 		}
 	}
 	return errors.Join(errs...)
@@ -264,6 +265,9 @@ func weakConfig(key, have, want string, replicas int) string {
 		}
 		return "is " + have + ", need at least " + want
 	case cfgMaxMessage, cfgRetentionBytes, cfgRetentionMs:
+		if want == "-1" {
+			return "is " + have + ", need -1 (no limit)"
+		}
 		return "is " + have + ", need at least " + want
 	default:
 		return "is " + have + ", need " + want

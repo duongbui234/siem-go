@@ -290,7 +290,16 @@ stronger hôm nay: h == -1 || h > w   → 604.800.000 > -1 → true   "mạnh h�
 stronger mới:     h == -1 || (w != -1 && h > w) → false          → migrate up đổi, Guard từ chối
 ```
 
-Bản cài đã có thì phải chạy `siemctl migrate up` trước khi chạy bản mới; quên thì tiến trình thoát và câu lỗi nói đúng lệnh đó.
+Bản cài đã có thì phải chạy `siemctl migrate up` trước khi chạy bản mới; quên thì tiến trình thoát và câu lỗi nói đúng lệnh đó. Kết quả thật trên lab ngày 25/12/2026:
+
+```text
+$ siem-go -target=all …        # chưa migrate, mã thoát 1
+siem-go: topic guard: topic ingest.raw: retention.ms is 604800000, need -1 (no limit); siemctl migrate up fixes it
+$ siemctl migrate up
+kafka topic ingest.raw: set retention.ms=-1 (was 604800000)
+```
+
+Bản cũ chạy cạnh topic đã đổi thì vẫn được: nó coi `-1` là mạnh hơn 7 ngày. Vậy thứ tự nâng cấp là `migrate up` trước, tiến trình sau.
 
 ### 3.6 `Fill`: đo phần chưa đọc
 

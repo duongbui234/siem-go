@@ -59,8 +59,8 @@ func TestTopics_Lab(t *testing.T) {
 		retention  time.Duration
 		bytes      int64 // 0: hai topic chính, đã kiểm ở TestRetentionBytes
 	}{
-		{"x-ingest.raw", 12, 7 * day, 0},
-		{"x-events.norm", 12, 7 * day, 0},
+		{"x-ingest.raw", 12, kafkax.Forever, 0},
+		{"x-events.norm", 12, kafkax.Forever, 0},
 		{"x-alert", 6, 7 * day, 8 * mib},
 		{"x-ingest.raw.dlq", 3, 14 * day, 16 * mib},
 		{"x-events.norm.dlq", 3, 14 * day, 16 * mib},
