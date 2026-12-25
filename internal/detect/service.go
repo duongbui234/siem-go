@@ -2,17 +2,16 @@ package detect
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -93,16 +92,12 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	p.SetReady(true)
 	store := NewPostgresState(s.pool, s.install.ID)
-	owner := s.instance
-	if owner == "" {
-		owner = ownerName()
-	}
 	evaluator := NewEvaluator(s.events)
 	if s.wrap != nil {
 		evaluator = s.wrap(evaluator)
 	}
 	return NewScheduler(SchedulerConfig{
-		Rules: s.rules, Store: store, Evaluator: evaluator, Owner: owner, Reclaim: s.instance != "",
+		Rules: s.rules, Store: store, Evaluator: evaluator, Owner: lease.Owner(s.instance), Reclaim: s.instance != "",
 		Log: s.log, Metrics: s.metrics,
 		Verify: func(ctx context.Context) error {
 			if err := install.Check(ctx, s.pool, s.install); err != nil {
@@ -121,16 +116,4 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 func (s *Service) Close(context.Context) error {
 	s.pool.Close()
 	return nil
-}
-
-// ownerName là tên của tiến trình này trong lease_owner: tên máy, số tiến trình và 8 ký tự ngẫu
-// nhiên, để hai bản không bao giờ trùng và người vận hành vẫn đọc ra được máy nào.
-func ownerName() string {
-	host, err := os.Hostname()
-	if err != nil {
-		host = "unknown"
-	}
-	var b [4]byte
-	_, _ = rand.Read(b[:]) // từ Go 1.24 rand.Read không trả lỗi
-	return fmt.Sprintf("%s-%d-%x", host, os.Getpid(), b)
 }

@@ -158,7 +158,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `archive`   | Xuất Parquet, bản kê, kiểm băm                                                                                | mới (02)    |
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | mới (02)    |
 | `notify`    | Gửi outbox: email, webhook, chuông canh                                                                          | mới (02)    |
-| `lease`     | Quyền chạy có hạn và số thế hệ, tách khỏi `detect` khi có người dùng thứ hai                      | mới (02)    |
+| `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập                      | có    |
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
 | `lookup` | Bảng tra: khoá chính xác hoặc dải CIDR, tải danh sách từ ngoài, dò lùi | mới (03) |
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`; bộ đọc tệp MMDB. Không gọi mạng | mới (03) |

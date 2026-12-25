@@ -1,5 +1,7 @@
 # Bài 24. Một lần chạy luật, `context.WithCancelCause` và một giao dịch nhiều việc ghi
 
+> Mã đã đổi ở [ticket 02 của giai đoạn 2](../giai-doan-2/02-huy-kem-nguyen-nhan.md): `keepLease`, `backoff`, `ErrLeaseLost`, `ErrLeaseExpired` nay là `lease.Keep`, `lease.Backoff`, `lease.ErrLost`, `lease.ErrExpired`. Cách chạy không đổi.
+
 ## 1. Ticket này làm gì
 
 `jobs` giờ tính thật. Mỗi lần chạy một luật nó hỏi ClickHouse những cửa sổ thời gian có sự kiện mới tới, chạy câu của luật trên từng cửa sổ, rồi ghi cảnh báo và dời mốc trong **một** giao dịch PostgreSQL.

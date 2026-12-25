@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1).
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
@@ -120,7 +120,9 @@ var ErrLost, ErrExpired error
 
 // Keep gia hạn mỗi 10 giây tới khi stop. ctx trả về bị huỷ với ErrLost khi quyền sang bản khác, với
 // ErrExpired khi 25 giây không gia hạn được.
+// stop dừng gia hạn và huỷ held; câu ghi cuối chạy sau đó, bằng ctx gốc.
 func Keep(ctx context.Context, acquired time.Time, renew func(context.Context) (bool, error)) (held context.Context, stop func())
+func Lost(held context.Context) error // ErrLost, ErrExpired, hay nil khi held bị huỷ vì lý do khác
 ```
 
 Vòng việc nền chạy các việc trong bảng `job_state` (mục 4.1):

@@ -1,5 +1,7 @@
 # Bài 25. `recover` ở đúng một chỗ, lùi dần, và lỗi nào đáng thử lại
 
+> Mã đã đổi ở [ticket 02 của giai đoạn 2](../giai-doan-2/02-huy-kem-nguyen-nhan.md): `keepLease`, `backoff`, `ErrLeaseLost`, `ErrLeaseExpired` nay là `lease.Keep`, `lease.Backoff`, `lease.ErrLost`, `lease.ErrExpired`. Cách chạy không đổi.
+
 ## 1. Ticket này làm gì
 
 Ticket 24 cho `jobs` ra cảnh báo khi mọi thứ bình thường. Ticket này lo phần còn lại:

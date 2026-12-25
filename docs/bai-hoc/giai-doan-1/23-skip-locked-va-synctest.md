@@ -1,5 +1,7 @@
 # Bài 23. `FOR UPDATE SKIP LOCKED`, gia hạn bằng goroutine, và `testing/synctest`
 
+> Mã đã đổi ở [ticket 02 của giai đoạn 2](../giai-doan-2/02-huy-kem-nguyen-nhan.md): `keepLease`, `backoff`, `ErrLeaseLost`, `ErrLeaseExpired` nay là `lease.Keep`, `lease.Backoff`, `lease.ErrLost`, `lease.ErrExpired`. Cách chạy không đổi.
+
 ## 1. Ticket này làm gì
 
 Target `jobs` hết là thân rỗng. Nó đăng ký luật vào `siem.rule_state`, nhận **quyền chạy** từng luật, gia hạn trong lúc chạy, dời **mốc** rồi nhả quyền. Chưa tính cảnh báo: lần "tính" chỉ dời mốc tới giờ hiện tại. Nhiều bản `jobs` cùng chạy thì mỗi luật vẫn chỉ một chủ.

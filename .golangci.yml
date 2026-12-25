@@ -181,6 +181,16 @@ linters:
             - github.com/duongbui234/siem-go/internal/platform
             - github.com/duongbui234/siem-go/internal/storage/chquery
             - github.com/duongbui234/siem-go/gen
+        # lease nằm dưới mọi việc nền: detect, reconcile, archive, recovery dùng nó, không ngược lại.
+        lease:
+          files: ["**/internal/lease/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "lease chỉ biết giữ quyền chạy, không biết việc nào chạy trong đó"
+          allow:
+            - github.com/duongbui234/siem-go/internal/lease
+            - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
           files: ["**/internal/detect/**", "!$test"]
@@ -190,6 +200,7 @@ linters:
               desc: "detect chỉ biết ngôn ngữ truy vấn, kho cảnh báo và platform; app đưa hiện thực của kho vào"
           allow:
             - github.com/duongbui234/siem-go/internal/detect
+            - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/alert
             - github.com/duongbui234/siem-go/internal/query
             - github.com/duongbui234/siem-go/internal/ids
@@ -203,6 +214,7 @@ linters:
               desc: "test của detect chỉ thêm kho thật (storage, chquery) vào những gói mã được dùng"
           allow:
             - github.com/duongbui234/siem-go/internal/detect
+            - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/alert
             - github.com/duongbui234/siem-go/internal/query
             - github.com/duongbui234/siem-go/internal/ids

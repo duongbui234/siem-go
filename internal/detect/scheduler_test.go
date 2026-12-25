@@ -16,6 +16,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/query"
 )
@@ -456,8 +457,8 @@ func TestLease_Synctest(t *testing.T) {
 			store.with(func(rows map[string]*fakeRow) { rows["a"].epoch, rows["a"].owner = 2, "other" })
 			sleep(10 * time.Second)
 			after, cause := run.stopped("a")
-			if after != 10*time.Second || !errors.Is(cause, detect.ErrLeaseLost) {
-				t.Errorf("huỷ sau %v vì %v; muốn sau 10s vì ErrLeaseLost", after, cause)
+			if after != 10*time.Second || !errors.Is(cause, lease.ErrLost) {
+				t.Errorf("huỷ sau %v vì %v; muốn sau 10s vì lease.ErrLost", after, cause)
 			}
 			if r := store.row(t, "a"); r.owner != "other" || !r.covered.Equal(begin) {
 				t.Errorf("dòng = %+v; lần chạy mất quyền không được đụng vào dòng của chủ mới", r)
@@ -474,8 +475,8 @@ func TestLease_Synctest(t *testing.T) {
 			store.setDown(true)
 			sleep(40 * time.Second)
 			after, cause := run.stopped("a")
-			if after != 25*time.Second || !errors.Is(cause, detect.ErrLeaseExpired) {
-				t.Errorf("huỷ sau %v vì %v; muốn sau 25s vì ErrLeaseExpired", after, cause)
+			if after != 25*time.Second || !errors.Is(cause, lease.ErrExpired) {
+				t.Errorf("huỷ sau %v vì %v; muốn sau 25s vì lease.ErrExpired", after, cause)
 			}
 		})
 	})

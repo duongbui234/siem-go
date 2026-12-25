@@ -9,45 +9,19 @@ import (
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/query"
 )
 
-// Nhịp và hạn của vòng lập lịch (LLD 04 mục 3.8). Quyền ở kho sống 30 giây (trong câu SQL), gia hạn
-// mỗi 10 giây, và lần chạy tự dừng sau 25 giây không gia hạn được: dừng trước khi bản khác nhận.
+// Nhịp và hạn của vòng lập lịch (LLD 04 mục 3.8). Nhịp giữ quyền ở lease.Keep.
 const (
 	tickEvery      = 5 * time.Second
-	renewEvery     = 10 * time.Second
-	leaseValid     = 25 * time.Second
 	storeTimeout   = 5 * time.Second
 	commitTimeout  = 30 * time.Second // lần ghi có thể mang hàng nghìn cảnh báo; dòng luật đã khoá
 	releaseTimeout = 5 * time.Second
 	maxRuns        = 4 // số luật chạy cùng lúc trong một tiến trình
-)
-
-// backoff là thời gian chờ trước khi chạy lại một luật đã dừng giữa chừng crashes lần liên tiếp
-// (LLD 04 mục 3.8). Lần đầu chạy lại ngay, một mình: để biết có đúng nó làm sập không. Sau đó lùi
-// xa dần nhưng không ngắt hẳn, vì nguyên nhân có thể nằm ở dữ liệu rồi sẽ hết.
-func backoff(crashes int) time.Duration {
-	switch {
-	case crashes <= 1:
-		return 0
-	case crashes == 2:
-		return 5 * time.Minute
-	case crashes == 3:
-		return 30 * time.Minute
-	default:
-		return 6 * time.Hour
-	}
-}
-
-// Lý do một lần chạy bị huỷ, đọc bằng context.Cause.
-var (
-	// ErrLeaseLost: quyền đã sang bản khác.
-	ErrLeaseLost = errors.New("lease lost to another owner")
-	// ErrLeaseExpired: quá lâu không gia hạn được, nên không còn chắc mình giữ quyền.
-	ErrLeaseExpired = errors.New("lease could not be renewed in time")
 )
 
 // Loại lỗi ghi vào rule_state.last_error. Chỉ loại, không bao giờ thông điệp: lỗi của kho có thể
@@ -367,7 +341,7 @@ func (s *Scheduler) acquire(ctx context.Context, done chan<- finished) error {
 		// Dừng giữa chừng lần thứ hai liền thì lùi mà không chạy: chạy trước rồi mới lùi nghĩa là mỗi
 		// lần khởi động lại, luật đó lại được dịp giết tiến trình.
 		if l.Crashed && l.Crashes >= 2 {
-			r := release{lease: l, failure: Failure{Next: backoff(l.Crashes), LastError: kindCrash}}
+			r := release{lease: l, failure: Failure{Next: lease.Backoff(l.Crashes), LastError: kindCrash}}
 			s.cfg.Log.WarnContext(ctx, "rule backed off after stopping mid-run", logging.KeyRule, l.RuleID,
 				logging.KeyCrashes, l.Crashes, logging.KeyRetryIn, r.failure.Next)
 			s.pending = append(s.pending, r)
@@ -412,7 +386,7 @@ func (s *Scheduler) start(ctx context.Context, l Lease, acquired time.Time, susp
 // có thể là một mảnh nội dung log (T-17). Stack của Go chỉ in địa chỉ và độ dài, không in chuỗi.
 // Phải gọi trong lúc stack panic còn đó, tức là từ hàm đã defer.
 func (s *Scheduler) panicked(ctx context.Context, l Lease, p any) *release {
-	r := release{lease: l, failure: Failure{Next: backoff(l.Crashes + 1), LastError: kindPanic, Crash: true}}
+	r := release{lease: l, failure: Failure{Next: lease.Backoff(l.Crashes + 1), LastError: kindPanic, Crash: true}}
 	s.cfg.Metrics.runs.WithLabelValues(l.RuleID, resultPanic).Inc()
 	s.cfg.Log.ErrorContext(ctx, "rule run panicked", logging.KeyRule, l.RuleID, logging.KeyEpoch, l.Epoch,
 		logging.KeyPanicType, fmt.Sprintf("%T", p), logging.KeyStack, string(debug.Stack()), logging.KeyRetryIn, r.failure.Next)
@@ -447,7 +421,7 @@ func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.T
 	f, result := Failure{}, resultError
 	limit, limited := errors.AsType[*query.LimitError](err)
 	switch {
-	case errors.Is(err, ErrLeaseLost):
+	case errors.Is(err, lease.ErrLost):
 		s.cfg.Metrics.runs.WithLabelValues(l.RuleID, resultLostLease).Inc()
 		log.WarnContext(ctx, "rule run stopped", logging.KeyError, err)
 		return false, nil // dòng là của chủ mới
@@ -457,7 +431,7 @@ func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.T
 	case errors.Is(err, ErrClockSkew):
 		f.Next, f.LastError, result = min(rule.Every, time.Minute), resultClockSkew, resultClockSkew
 		log.ErrorContext(ctx, "rule run skipped: fix the clock", logging.KeyError, err, logging.KeyRetryIn, f.Next)
-	case errors.Is(err, ErrLeaseExpired):
+	case errors.Is(err, lease.ErrExpired):
 		f.Next, f.LastError, result = min(rule.Every, time.Minute), kindUnavailable, resultLostLease
 		log.WarnContext(ctx, "rule run failed, retrying", logging.KeyError, err, logging.KeyRetryIn, f.Next)
 	// Đứng trước nhánh tạm thời: lỗi chạm trần bọc lỗi của kho, vốn tự xếp mình là tạm thời.
@@ -483,30 +457,26 @@ func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.T
 	return false, s.abandon(ctx, release{lease: l, failure: f})
 }
 
-// attempt đánh dấu, tính trong khi quyền được gia hạn, rồi ghi. Mọi đường mất quyền trả ErrLeaseLost
-// hay ErrLeaseExpired.
+// attempt đánh dấu, tính trong khi quyền được gia hạn, rồi ghi. Mọi đường mất quyền trả lease.ErrLost
+// hay lease.ErrExpired.
 func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l Lease, acquired time.Time) (Result, error) {
-	leaseCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	stop := s.keepLease(leaseCtx, cancel, l, acquired)
+	held, stop := lease.Keep(ctx, acquired, s.renewer(l))
 	defer stop()
 
-	sctx, stopStart := context.WithTimeout(leaseCtx, storeTimeout)
-	now, held, err := s.cfg.Store.Start(sctx, l)
+	sctx, stopStart := context.WithTimeout(held, storeTimeout)
+	now, ours, err := s.cfg.Store.Start(sctx, l)
 	stopStart()
 	var res Result
 	switch {
 	case err != nil:
-	case !held:
-		return Result{}, ErrLeaseLost
+	case !ours:
+		return Result{}, lease.ErrLost
 	default:
-		res, err = s.cfg.Evaluator.Evaluate(leaseCtx, rule, l.Mark, now)
+		res, err = s.cfg.Evaluator.Evaluate(held, rule, l.Mark, now)
 	}
-	// Dừng gia hạn trước câu ghi: câu ghi tự nhả quyền, nên một lần gia hạn chen vào sau nó sẽ tưởng
-	// quyền đã mất. Từ đây thế hệ trong WHERE là thứ canh.
-	stop()
-	if cause := context.Cause(leaseCtx); errors.Is(cause, ErrLeaseLost) || errors.Is(cause, ErrLeaseExpired) {
-		return Result{}, cause
+	stop() // trước câu ghi, vì câu đó tự nhả quyền; từ đây thế hệ trong WHERE là thứ canh
+	if lost := lease.Lost(held); lost != nil {
+		return Result{}, lost
 	}
 	if err != nil {
 		return Result{}, err
@@ -514,18 +484,18 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 	if res.CoveredUntil.Before(l.Mark) {
 		res.CoveredUntil = l.Mark
 	}
-	cctx, stopCommit := context.WithTimeout(leaseCtx, commitTimeout)
+	cctx, stopCommit := context.WithTimeout(ctx, commitTimeout)
 	defer stopCommit()
 	next := rule.Every
 	if res.More {
 		next = 0
 	}
-	written, held, err := s.cfg.Store.Commit(cctx, l, res, next)
+	written, ours, err := s.cfg.Store.Commit(cctx, l, res, next)
 	switch {
 	case err != nil:
 		return Result{}, err
-	case !held:
-		return Result{}, ErrLeaseLost
+	case !ours:
+		return Result{}, lease.ErrLost
 	}
 	s.announce(ctx, log, l.RuleID, written)
 	return res, nil
@@ -549,44 +519,14 @@ func (s *Scheduler) announce(ctx context.Context, log *slog.Logger, rule string,
 	}
 }
 
-// keepLease gia hạn quyền mỗi 10 giây trên một goroutine riêng và huỷ ctx của lần chạy khi mất
-// quyền. Hạn 25 giây là một timer riêng, không chờ câu gia hạn: PostgreSQL treo thì câu đó treo
-// theo, mà lần chạy vẫn phải dừng đúng hạn. Hàm trả về dừng goroutine và chờ nó thoát; gọi nhiều
-// lần được.
-func (s *Scheduler) keepLease(ctx context.Context, cancel context.CancelCauseFunc, l Lease, acquired time.Time) (stop func()) {
-	expiry := time.AfterFunc(leaseValid-time.Since(acquired), func() { cancel(ErrLeaseExpired) })
-	renewCtx, stopRenew := context.WithCancel(ctx)
-	exited := make(chan struct{})
-	go func() {
-		defer close(exited)
-		ticker := time.NewTicker(renewEvery)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-renewCtx.Done():
-				return
-			case <-ticker.C:
-			}
-			sent := time.Now()
-			rctx, done := context.WithTimeout(renewCtx, storeTimeout)
-			held, err := s.cfg.Store.Renew(rctx, l)
-			done()
-			switch {
-			case err != nil:
-				if renewCtx.Err() == nil {
-					s.cfg.Log.WarnContext(ctx, "could not renew the rule lease", logging.KeyRule, l.RuleID, logging.KeyError, err)
-				}
-			case !held:
-				cancel(ErrLeaseLost)
-				return
-			default:
-				expiry.Reset(leaseValid - time.Since(sent))
-			}
+// renewer trả hàm gia hạn quyền l cho lease.Keep, log lần không hỏi được kho. Lần bị cắt vì lần chạy
+// đã xong hay tiến trình đang tắt thì không log: đó không phải lỗi của kho.
+func (s *Scheduler) renewer(l Lease) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		held, err := s.cfg.Store.Renew(ctx, l)
+		if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+			s.cfg.Log.WarnContext(ctx, "could not renew the rule lease", logging.KeyRule, l.RuleID, logging.KeyError, err)
 		}
-	}()
-	return func() {
-		stopRenew()
-		<-exited
-		expiry.Stop()
+		return held, err
 	}
 }

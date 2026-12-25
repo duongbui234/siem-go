@@ -1,6 +1,6 @@
 # 02: Tách quyền chạy khỏi `detect`
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** refactor
 **Khu vực:** lease, detect
 **Thiết kế:** mục 3.2 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)
@@ -12,8 +12,10 @@
 
 **Kiểm nhanh:** `go test -race -tags integration ./internal/lease/... ./internal/detect/...`
 
-- [ ] `TestKeep_Synctest`: gia hạn mỗi 10 giây; `ErrLost` khi bản khác giữ quyền; `ErrExpired` sau 25 giây không gia hạn được
-- [ ] `detect` dùng `lease.Keep`, `Owner`, `Backoff`; mọi bài cũ của nó xanh mà không sửa kỳ vọng, câu nhận quyền của luật không đổi
-- [ ] Các điểm giết của `jobs` ở giai đoạn 1 vẫn xanh
+- [x] `TestKeep_Synctest`: gia hạn mỗi 10 giây; `ErrLost` khi bản khác giữ quyền; `ErrExpired` sau 25 giây không gia hạn được
+- [x] `detect` dùng `lease.Keep`, `Owner`, `Backoff`; mọi bài cũ của nó xanh mà không sửa kỳ vọng, câu nhận quyền của luật không đổi
+- [x] Các điểm giết của `jobs` ở giai đoạn 1 vẫn xanh
 
 ## Comments
+
+Xong ngày 25/12/2026. Bài cũ của `detect` chỉ đổi tên hai lỗi (`detect.ErrLeaseLost` thành `lease.ErrLost`), không đổi con số hay hành vi nào được đòi. Mọi điểm giết của giai đoạn 1 xanh.
