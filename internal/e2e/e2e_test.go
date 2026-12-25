@@ -312,7 +312,7 @@ func newInstall(t *testing.T) *install {
 func (in *install) siemctl(t *testing.T, args ...string) (stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	if err := siemctl.Run(t.Context(), args, in.admin, &out, &errOut); err != nil {
+	if err := siemctl.Run(t.Context(), args, in.admin, siemctl.Stdin{}, &out, &errOut); err != nil {
 		t.Fatalf("siemctl %v: %v\n%s", args, err, errOut.String())
 	}
 	return strings.TrimSpace(out.String()), strings.TrimSpace(errOut.String())
@@ -356,7 +356,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 	})
 	defer testkit.LockPostgresRoles(t)()
 	var out bytes.Buffer
-	if err := siemctl.Run(t.Context(), []string{"migrate", "up"}, env, &out, &out); err != nil {
+	if err := siemctl.Run(t.Context(), []string{"migrate", "up"}, env, siemctl.Stdin{}, &out, &out); err != nil {
 		t.Fatalf("siemctl migrate up: %v\n%s", err, out.String())
 	}
 	for _, spec := range kafkax.Topics(names, pinstall.Lab, kafkax.Load{EPS: 5, LogBytes: 310}) {

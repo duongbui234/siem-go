@@ -127,9 +127,15 @@ func (l *Loader) Load(ctx context.Context) (Table, snapshot.Meta, error) {
 	return t, meta, nil
 }
 
-// readClasses đọc các lớp thời hạn vào into.
-func readClasses(ctx context.Context, tx pgx.Tx, into map[int]int) error {
-	rows, err := tx.Query(ctx, "SELECT class, retention_days FROM siem.storage_classes")
+// querier là phần chung của một giao dịch và một kết nối mà readClasses cần.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// readClasses đọc các lớp thời hạn vào into: khoá là lớp, giá trị là số ngày giữ. Bản chụp gọi nó
+// trong giao dịch của mình, Store.Retention gọi nó trên kết nối thường.
+func readClasses(ctx context.Context, db querier, into map[int]int) error {
+	rows, err := db.Query(ctx, "SELECT class, retention_days FROM siem.storage_classes")
 	if err != nil {
 		return err
 	}

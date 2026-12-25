@@ -21,7 +21,7 @@ func TestRuleStatus(t *testing.T) {
 	status := func() string {
 		t.Helper()
 		var out, errOut bytes.Buffer
-		if err := Run(t.Context(), []string{"rule", "status"}, env, &out, &errOut); err != nil {
+		if err := Run(t.Context(), []string{"rule", "status"}, env, Stdin{}, &out, &errOut); err != nil {
 			t.Fatalf("rule status: %v (%s)", err, errOut.String())
 		}
 		return out.String()

@@ -93,7 +93,7 @@ func TestRunUsageErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := Run(t.Context(), tt.args, tt.env, &bytes.Buffer{}, &bytes.Buffer{})
+			err := Run(t.Context(), tt.args, tt.env, Stdin{}, &bytes.Buffer{}, &bytes.Buffer{})
 			if code := ExitCode(err); code != 2 {
 				t.Errorf("ExitCode = %d, muốn 2 (lỗi %v)", code, err)
 			}
@@ -115,7 +115,7 @@ func TestRetentionBytes_MissingLoad(t *testing.T) {
 		"SIEM_INSTALL_DESIGN_EPS=5":         "install.design_log_bytes",
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=310": "install.design_eps",
 	} {
-		err := Run(t.Context(), []string{"migrate", "up"}, []string{"SIEM_INSTALL_PROFILE=lab", set}, &bytes.Buffer{}, &bytes.Buffer{})
+		err := Run(t.Context(), []string{"migrate", "up"}, []string{"SIEM_INSTALL_PROFILE=lab", set}, Stdin{}, &bytes.Buffer{}, &bytes.Buffer{})
 		if ExitCode(err) != 2 || !strings.Contains(err.Error(), want) {
 			t.Errorf("chỉ có %s: lỗi = %v, muốn mã 2 nêu %s", set, err, want)
 		}
@@ -133,7 +133,7 @@ func TestRun_UnknownEnvWarns(t *testing.T) {
 	err := Run(ctx, []string{"migrate", "down"}, []string{
 		"SIEM_CLICKHOUSE_ADDR=127.0.0.1:1", "SIEM_CLICKHOUSE_ADMIN_USER=u", "SIEM_CLICKHOUSE_ADMIN_PASSWORD=p",
 		"SIEM_POSTGRES_ADMIN_DSN=postgres://u:p@127.0.0.1:1/db", "SIEM_KAFKA_TOPIC_PREFX=gia-tri-bi-mat",
-	}, out, errOut)
+	}, Stdin{}, out, errOut)
 	if ExitCode(err) != 1 {
 		t.Fatalf("Run = %v, muốn lỗi nối kho (mã 1)", err)
 	}
@@ -164,7 +164,7 @@ func TestSiemctlQuery_SyntaxErrorCaret(t *testing.T) {
 		},
 	} {
 		var out, errOut bytes.Buffer
-		err := Run(context.Background(), []string{"query", "-from", "-15m", tc.src}, nil, &out, &errOut)
+		err := Run(context.Background(), []string{"query", "-from", "-15m", tc.src}, nil, Stdin{}, &out, &errOut)
 		if err == nil || ExitCode(err) != 2 || err.Error() != tc.want || out.Len() != 0 {
 			t.Errorf("query %q: mã %d, lỗi:\n%v\nmuốn:\n%s", tc.src, ExitCode(err), err, tc.want)
 		}

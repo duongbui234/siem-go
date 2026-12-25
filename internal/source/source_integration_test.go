@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -264,5 +265,41 @@ func TestStore_IdentityLimit(t *testing.T) {
 	}
 	if got := count(t, conn, "SELECT count(*) FROM siem.source_identities"); got != source.MaxIdentities {
 		t.Errorf("bảng có %d danh tính, muốn %d", got, source.MaxIdentities)
+	}
+}
+
+// TestStore_SetRetention: đổi hạn và khai lớp mới đều tăng số phiên bản đúng một; số cũ không khớp, giá
+// trị bị từ chối thì không đổi gì. Ca "người khác vừa đổi" là lý do SetRetention nhận số cũ: người vận
+// hành xác nhận "từ 90 xuống 30" không được áp lên bảng đã thành 365.
+func TestStore_SetRetention(t *testing.T) {
+	t.Parallel()
+	conn := connect(t, testkit.MigratedPostgres(t))
+	store := source.NewStore(conn, parsers)
+	for _, s := range []struct {
+		name              string
+		class, from, days int
+		wantErr           error
+		version           int64
+	}{
+		{name: "đổi", class: 0, from: 90, days: 365, version: 1},
+		{name: "người khác vừa đổi", class: 0, from: 90, days: 30, wantErr: source.ErrRetentionChanged, version: 1},
+		{name: "khai lớp mới", class: 2, days: 30, version: 2},
+		{name: "khai lớp người khác vừa khai", class: 2, days: 7, wantErr: source.ErrRetentionChanged, version: 2},
+		{name: "dưới 7 ngày", class: 0, from: 365, days: 6, wantErr: source.ErrBadRetention, version: 2},
+		{name: "lớp quá 7", class: 8, days: 30, wantErr: source.ErrUnknownClass, version: 2},
+	} {
+		if err := store.SetRetention(t.Context(), s.class, s.from, s.days); !errors.Is(err, s.wantErr) {
+			t.Errorf("%s: lỗi = %v, muốn %v", s.name, err, s.wantErr)
+		}
+		if got := count(t, conn, versionQuery); got != s.version {
+			t.Errorf("%s: số phiên bản = %d, muốn %d", s.name, got, s.version)
+		}
+	}
+	got, err := store.Retention(t.Context())
+	if err != nil {
+		t.Fatalf("Retention: %v", err)
+	}
+	if diff := cmp.Diff(map[int]int{0: 365, 2: 30}, got); diff != "" {
+		t.Errorf("Retention (-muốn +được):\n%s", diff)
 	}
 }

@@ -1,10 +1,10 @@
-// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Năm nhóm lệnh:
+// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Sáu nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
 // chặn khẩn trên máy (mục 3.6). `siemctl query` hỏi kho bằng tài khoản chỉ đọc (LLD 04 mục 3.3).
 // `siemctl rule validate` kiểm tệp luật, không nối tới đâu cả; `rule status` đọc trạng thái chạy
-// (mục 3.11).
+// (mục 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl.
 package siemctl
@@ -48,6 +48,8 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl token list
        siemctl token revoke <id>
        siemctl token block|unblock <id> --local [-config path]
+       siemctl retention show [-config path]
+       siemctl retention set <class> <days> [-confirm <days>]
        siemctl query [-config path] -from <time> [-to <time>] '<query>'
        siemctl rule validate [dir]
        siemctl rule status`
@@ -85,11 +87,12 @@ func ExitCode(err error) int {
 	}
 }
 
-// Run chạy một lệnh siemctl. env là os.Environ(). Dữ liệu người dùng hỏi ra out; lời báo, cảnh báo
-// và log ra errOut, để out dùng được trong script. Lỗi dùng sai hay thiếu cấu hình là *UsageError:
+// Run chạy một lệnh siemctl. env là os.Environ(); in là đường vào của lệnh phải hỏi lại người vận hành.
+// Dữ liệu người dùng hỏi ra out; câu hỏi, lời báo, cảnh báo và log ra errOut, để out dùng được trong
+// script. Lỗi dùng sai hay thiếu cấu hình là *UsageError:
 // với lỗi của dòng lệnh và biến môi trường thì chưa có kết nối nào được mở, với giá trị mà kho từ
 // chối thì đã nối nhưng chưa ghi gì. Chặn tới khi xong hoặc ctx huỷ.
-func Run(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Writer) error {
 	if len(args) > 0 {
 		switch args[0] {
 		case "migrate":
@@ -98,6 +101,8 @@ func Run(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 			return runSource(ctx, args[1:], env, out, errOut)
 		case "token":
 			return runIdentity(ctx, source.KindToken, args[1:], env, out, errOut)
+		case "retention":
+			return runRetention(ctx, args[1:], env, in, out, errOut)
 		case "query":
 			return runQuery(ctx, args[1:], env, out, errOut)
 		case "rule":

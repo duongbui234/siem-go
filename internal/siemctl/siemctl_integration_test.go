@@ -73,7 +73,7 @@ func migrate(t *testing.T, env []string, args ...string) (string, error) {
 	t.Helper()
 	defer testkit.LockPostgresRoles(t)()
 	var out bytes.Buffer
-	err := siemctl.Run(t.Context(), append([]string{"migrate", "up"}, args...), env, &out, &out)
+	err := siemctl.Run(t.Context(), append([]string{"migrate", "up"}, args...), env, siemctl.Stdin{}, &out, &out)
 	return out.String(), err
 }
 

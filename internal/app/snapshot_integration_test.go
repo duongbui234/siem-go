@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -23,6 +22,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -93,6 +93,66 @@ func firstEvent(t *testing.T, topic string) *eventv1.NormalizedEvent {
 	return &ev
 }
 
+// normalizerEnv là môi trường của một tiến trình -target=normalizer: topic mang prefix, bảng nguồn đọc
+// qua dsn, state_dir riêng.
+func normalizerEnv(t *testing.T, id install.Identity, prefix, dsn string) []string {
+	t.Helper()
+	return []string{
+		"SIEM_INSTALL_ID=" + id.ID.String(),
+		"SIEM_INSTALL_PROFILE=" + string(id.Profile),
+		"SIEM_INSTALL_DESIGN_EPS=5",
+		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
+		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
+		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
+		"SIEM_STATE_DIR=" + t.TempDir(),
+		"SIEM_POSTGRES_DSN=" + dsn,
+	}
+}
+
+// putRaw ghi vào ingest.raw một dòng sshd của nguồn sourceID, nhận lúc này, đúng dạng cửa nhận ghi. seq
+// là số thứ tự trong kết nối giả, khác nhau thì event_id khác nhau.
+func putRaw(t *testing.T, id install.Identity, topic, sourceID string, seq uint64) {
+	t.Helper()
+	eventID := ids.SyslogEventID(id.ID, sourceID, "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", seq)
+	value, err := proto.Marshal(&ingestv1.RawRecord{
+		EnvelopeVersion: 1, EventId: eventID[:], SourceId: sourceID, Channel: ingestv1.Channel_CHANNEL_SYSLOG_TLS,
+		ReceivedAt: timestamppb.Now(), InstallId: id.ID[:], SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
+		Payload: []byte("<86>Nov 25 09:15:12 " + sourceID + " sshd[1]: Failed password for root from 45.9.1.2 port 1 ssh2"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := kafkax.NewProducer(kafkax.Config{Brokers: testkit.KafkaBrokers()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if err := p.ProduceSync(t.Context(), &kafkax.Record{Topic: topic, Value: value}); err != nil {
+		t.Fatalf("ghi %s: %v", topic, err)
+	}
+}
+
+// startNormalizer chạy tiến trình -target=normalizer thật trong bài. Trả cổng admin, log của nó, và hàm
+// tắt êm: chờ Run về, đòi không lỗi. Người gọi phải gọi hàm tắt.
+func startNormalizer(t *testing.T, env []string) (*admin, *logBuffer, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	logs := &logBuffer{}
+	l := newPipeListener()
+	done := make(chan error, 1)
+	go func() {
+		done <- app.Run(ctx, []string{"-target=normalizer"}, env, logs,
+			app.WithListen(func(string) (net.Listener, error) { return l, nil }))
+		_ = l.Close()
+	}()
+	return newAdmin(t, l), logs, func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run khi tắt = %v, muốn nil", err)
+		}
+	}
+}
+
 // PostgreSQL chết lúc khởi động và bảng còn trống: normalizer chờ, không thoát, không đọc; /readyz nói
 // đang chờ "snapshot" chứ không phải target nào. PostgreSQL sống lại và có nguồn thì log đang nằm trong
 // Kafka được xử lý. Khởi động lại khi PostgreSQL chết thì đọc bản chụp trong state_dir và chạy ngay.
@@ -110,54 +170,12 @@ func TestReadyz_NormalizerWaitsForSources(t *testing.T) {
 			t.Logf("xoá nhóm đọc: %v", err)
 		}
 	})
-	env := []string{
-		"SIEM_INSTALL_ID=" + identity.ID.String(),
-		"SIEM_INSTALL_PROFILE=" + string(identity.Profile),
-		"SIEM_INSTALL_DESIGN_EPS=5",
-		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
-		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
-		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
-		"SIEM_STATE_DIR=" + t.TempDir(),
-		"SIEM_POSTGRES_DSN=" + dsn,
-	}
+	env := normalizerEnv(t, identity, prefix, dsn)
 
 	// Một bản ghi của web-09 nằm sẵn trong ingest.raw, đúng dạng cửa nhận ghi.
-	eventID := ids.SyslogEventID(identity.ID, "web-09", "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", 0)
-	value, err := proto.Marshal(&ingestv1.RawRecord{
-		EnvelopeVersion: 1, EventId: eventID[:], SourceId: "web-09", Channel: ingestv1.Channel_CHANNEL_SYSLOG_TLS,
-		ReceivedAt: timestamppb.Now(), InstallId: identity.ID[:], SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_MTLS,
-		Payload: []byte("<86>Nov 25 09:15:12 web-09 sshd[1]: Failed password for root from 45.9.1.2 port 1 ssh2"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := kafkax.NewProducer(kafkax.Config{Brokers: testkit.KafkaBrokers()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
-	if err := p.ProduceSync(t.Context(), &kgo.Record{Topic: names.IngestRaw, Value: value}); err != nil {
-		t.Fatalf("ghi ingest.raw: %v", err)
-	}
+	putRaw(t, identity, names.IngestRaw, "web-09", 0)
 
-	start := func() (*admin, *logBuffer, func()) {
-		ctx, cancel := context.WithCancel(t.Context())
-		logs := &logBuffer{}
-		l := newPipeListener()
-		done := make(chan error, 1)
-		go func() {
-			done <- app.Run(ctx, []string{"-target=normalizer"}, env, logs,
-				app.WithListen(func(string) (net.Listener, error) { return l, nil }))
-			_ = l.Close()
-		}()
-		stop := func() {
-			cancel()
-			if err := <-done; err != nil {
-				t.Errorf("Run khi tắt = %v, muốn nil", err)
-			}
-		}
-		return newAdmin(t, l), logs, stop
-	}
+	start := func() (*admin, *logBuffer, func()) { return startNormalizer(t, env) }
 	waiting := func(a *admin) bool {
 		code, body := a.get("/readyz")
 		return code == http.StatusServiceUnavailable && strings.Contains(body, `"waiting":["snapshot"]`)
@@ -294,7 +312,7 @@ func TestSnapshot_LocalBlock_T31(t *testing.T) {
 		var out bytes.Buffer
 		args := []string{"source", "cert", verb, web.Fingerprint[:12], "--local"}
 		// Chỉ state_dir, không DSN nào: lệnh không được cần PostgreSQL.
-		if err := siemctl.Run(t.Context(), args, []string{"SIEM_STATE_DIR=" + stateDir}, &out, &out); err != nil {
+		if err := siemctl.Run(t.Context(), args, []string{"SIEM_STATE_DIR=" + stateDir}, siemctl.Stdin{}, &out, &out); err != nil {
 			t.Fatalf("siemctl %v: %v\n%s", args, err, out.String())
 		}
 	}

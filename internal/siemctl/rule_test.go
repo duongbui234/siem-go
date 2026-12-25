@@ -13,7 +13,7 @@ import (
 func TestRuleValidate(t *testing.T) {
 	t.Parallel()
 	var out, errOut bytes.Buffer
-	if err := Run(context.Background(), []string{"rule", "validate", "../../content/rules"}, nil, &out, &errOut); err != nil {
+	if err := Run(context.Background(), []string{"rule", "validate", "../../content/rules"}, nil, Stdin{}, &out, &errOut); err != nil {
 		t.Fatalf("rule validate: %v", err)
 	}
 	// Mỗi luật một dòng "id, bản, chế độ" cách nhau bằng tab, dòng cuối là số luật.
@@ -48,7 +48,7 @@ func TestRuleValidate_Rejects(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var out, errOut bytes.Buffer
-			err := Run(context.Background(), tt.args, nil, &out, &errOut)
+			err := Run(context.Background(), tt.args, nil, Stdin{}, &out, &errOut)
 			if ExitCode(err) != 2 {
 				t.Fatalf("Run = %v (mã %d), muốn mã 2", err, ExitCode(err))
 			}

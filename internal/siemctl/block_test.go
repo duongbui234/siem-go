@@ -15,7 +15,7 @@ import (
 func blockRun(t *testing.T, env []string, args ...string) (string, error) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	err := Run(t.Context(), args, env, &out, &errOut)
+	err := Run(t.Context(), args, env, Stdin{}, &out, &errOut)
 	if out.Len() != 0 {
 		t.Errorf("siemctl %v ghi ra stdout: %q", args, out.String())
 	}

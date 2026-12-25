@@ -177,7 +177,7 @@ func confirmSources(ctx context.Context, store *source.Store, errOut io.Writer) 
 // asUsage đổi lỗi "giá trị bị từ chối" của kho thành UsageError (mã thoát 2). Lỗi khác, kể cả nguồn
 // đã có hay không có, giữ mã 1.
 func asUsage(err error) error {
-	for _, rejected := range []error{source.ErrBadName, source.ErrUnknownParser, source.ErrBadTimezone, source.ErrUnknownClass, source.ErrBadID} {
+	for _, rejected := range []error{source.ErrBadName, source.ErrUnknownParser, source.ErrBadTimezone, source.ErrUnknownClass, source.ErrBadID, source.ErrBadRetention} {
 		if errors.Is(err, rejected) {
 			return &UsageError{Err: err}
 		}

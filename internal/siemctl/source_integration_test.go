@@ -27,12 +27,18 @@ func sourceEnv(pg logging.Secret) []string {
 	return []string{"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal()}
 }
 
-// ctl chạy một lệnh siemctl như người vận hành gõ, và trả riêng stdout, stderr cùng lỗi để bài thử
-// kiểm được dữ liệu đi ra đường nào.
+// ctl chạy một lệnh siemctl như một script gọi (không có terminal), và trả riêng stdout, stderr cùng lỗi
+// để bài thử kiểm được dữ liệu đi ra đường nào.
 func ctl(t *testing.T, env []string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
+	return ctlWith(t, siemctl.Stdin{}, env, args...)
+}
+
+// ctlWith như ctl, với đường vào do bài thử đưa: dùng cho lệnh hỏi lại người vận hành.
+func ctlWith(t *testing.T, in siemctl.Stdin, env []string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
 	var out, errOut bytes.Buffer
-	err = siemctl.Run(t.Context(), args, env, &out, &errOut)
+	err = siemctl.Run(t.Context(), args, env, in, &out, &errOut)
 	return out.String(), errOut.String(), err
 }
 

@@ -14,7 +14,7 @@ import (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	err := siemctl.Run(ctx, os.Args[1:], os.Environ(), os.Stdout, os.Stderr)
+	err := siemctl.Run(ctx, os.Args[1:], os.Environ(), siemctl.OpenStdin(os.Stdin), os.Stdout, os.Stderr)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "siemctl:", err)

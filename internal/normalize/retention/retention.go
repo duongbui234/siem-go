@@ -23,3 +23,11 @@ func startOfDay(t time.Time) time.Time {
 	y, m, d := t.UTC().Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
+
+// Days đọc ngược ExpiresAt: sự kiện nhận lúc receivedAt, hết hạn lúc expiresAt, được giữ bao nhiêu
+// ngày. Dùng để hỏi kho "log mới nhất đang thật sự giữ bao lâu" rồi so với số đã khai. Đếm theo ngày
+// UTC chứ không lấy hiệu hai mốc chia 24 giờ: hiệu đó thay đổi theo giờ nhận trong ngày. Hạn không
+// do ExpiresAt tính ra (sớm hơn cả ngày nhận) cho số âm, tức vẫn khác số đã khai.
+func Days(receivedAt, expiresAt time.Time) int {
+	return int(startOfDay(expiresAt).Sub(startOfDay(receivedAt))/(24*time.Hour)) - 1
+}

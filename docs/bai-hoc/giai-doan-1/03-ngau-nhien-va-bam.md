@@ -93,7 +93,7 @@ pgx cần slice để ghi cột `bytea`, nên mã viết `sum[:]`. Chiều ngư�
 Chương trình có hai đường ra. `>` của shell chỉ hứng stdout. `siemctl` để **dữ liệu người dùng hỏi** ra stdout và mọi lời báo ra stderr, nên `token create bastion > tệp` cho ra đúng một token. `Run` nhận hai `io.Writer`, và test đưa vào hai `bytes.Buffer` để kiểm từng đường:
 
 ```go
-err = siemctl.Run(t.Context(), args, env, &out, &errOut)
+err = siemctl.Run(t.Context(), args, env, in, &out, &errOut) // in: đường vào, thêm ở bài 03 của giai đoạn 2
 ```
 
 Trong Node là `console.log` và `console.error`.

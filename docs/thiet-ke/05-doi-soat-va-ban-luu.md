@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2).
+**Thay đổi 25/12/2026 (4), khi viết mã:** `Bounds` trả được phần hỏi được kèm lỗi của phần hỏng (mục 3.1); `stop` của `lease.Keep` huỷ luôn `held`, và `lease.Lost` nói vì sao mất quyền (mục 3.2); `retention set` khai được lớp mới, và từ chối khi hạn đã bị người khác đổi trong lúc hỏi (mục 3.13).
 
 **Thay đổi 25/12/2026 (3):** ddevtk duyệt, và chọn viết ticket 16 tới 21 trên lab trước khi có tài khoản Backblaze (mục 11).
 
@@ -452,15 +452,18 @@ Việc `archive-audit`, mỗi 24 giờ: `Versions("events/")` rồi so với `ar
 
 ```text
 $ siemctl retention show
-lớp   khai      log mới nhất giữ   TTL của bảng
+LỚP   KHAI      LOG MỚI NHẤT GIỮ   TTL CỦA BẢNG
 0     90 ngày   90 ngày            có
 
 $ siemctl retention set 0 30
 Rút lớp 0 từ 90 xuống 30 ngày. Chỉ áp cho log nhận từ bây giờ; log cũ giữ hạn cũ.
 Gõ lại số ngày để xác nhận: 30
+Đã ghi. Các tiến trình nhận hạn mới trong 10 giây.
 ```
 
 - Ghi `storage_classes` và tăng số phiên bản trong cùng giao dịch, qua `source.Store`; `normalizer` nhận trong 10 giây như mọi thay đổi nguồn. Không có terminal thì phải truyền `-confirm 30`. Kéo dài không hỏi.
+- Câu ghi so cả số ngày cũ đã cho người vận hành xem: ai đó đổi nó trong lúc đang hỏi thì từ chối, không áp lời xác nhận "từ 90 xuống 30" lên một con số khác. Lớp chưa khai thì `set` khai nó và không hỏi, vì chưa có log nào của nó.
+- "Log mới nhất giữ" đọc từ dòng có `received_at` lớn nhất của từng lớp, đếm theo ngày UTC. Giờ nhận lớn nhất lấy từ chỉ mục min-max của phân vùng nên không quét bảng: đo với 6 triệu dòng, 27 part, câu chỉ mở 3 part và mất 8 ms.
 - Việc `retention-check`, mỗi 24 giờ (**ca nano số 6**): với từng lớp, so số ngày khai với `expires_at − received_at` của dòng mới nhất, và so `TTL` của bảng với `TTL expires_at`. Lệch thì sự cố gấp. Mới đổi trong 1 giờ thì chưa xét.
 
 ### 3.14 Sao lưu PostgreSQL
