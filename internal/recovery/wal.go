@@ -41,6 +41,7 @@ type WAL struct {
 	On      bool          // archive_mode; tắt nghĩa là chưa bật sao lưu
 	Last    time.Time     // lần đẩy xong gần nhất; zero là chưa lần nào từ khi số đếm được đặt lại
 	Age     time.Duration // từ lần đó tới giờ, theo đồng hồ của PostgreSQL
+	Awake   time.Duration // siem-go đã chạy bao lâu trong quãng Age đó
 	Pending bool          // có đoạn đã đầy mà chưa ra được
 }
 
@@ -56,17 +57,19 @@ func ReadWAL(ctx context.Context, db lease.DB) (WAL, error) {
 	if last != nil {
 		w.Last = *last
 	}
-	return w, nil
+	var err error
+	w.Awake, err = lease.Uptime(ctx, db, w.Age)
+	return w, err
 }
 
 // Problems đổi tình trạng thành sự cố: có đoạn chưa ra được quá 10 phút là nhẹ, quá 1 giờ là gấp. Chưa bật sao lưu, hay
-// không có gì mới để đẩy, thì không có gì để báo.
+// không có gì mới để đẩy, thì không có gì để báo. Xét bằng thời gian siem-go chạy: vừa bật máy buổi sáng thì đoạn cuối của tối qua đang trên đường ra, chưa phải là kẹt tám giờ.
 func (w WAL) Problems() []lease.Problem {
-	if !w.On || !w.Pending || w.Age < walLate {
+	if !w.On || !w.Pending || w.Awake < walLate {
 		return nil
 	}
 	return []lease.Problem{{
-		Key: "wal-late", Urgent: w.Age >= walUrgent,
+		Key: "wal-late", Urgent: w.Awake >= walUrgent,
 		Text: fmt.Sprintf("WAL của PostgreSQL chưa ra khỏi máy từ %s; mất máy lúc này là mất ngần ấy cảnh báo và cấu hình, và WAL dồn lại đang ăn đĩa",
 			w.Age.Truncate(time.Minute)),
 	}}
@@ -87,7 +90,11 @@ func WALJob(db lease.DB, log *slog.Logger) lease.Job {
 			}
 			// Hai việc này do systemd gọi. Chúng thôi chạy thì không ai nói gì, nên việc canh WAL nhìn hộ. Chưa chạy lần nào thì có
 			// thể người vận hành chưa bật.
-			for job, check := range map[string]func(lease.Status) []lease.Problem{BackupJobName: BackupProblems, VerifyJobName: VerifyProblems} {
+			settled, err := Settled(ctx, db)
+			if err != nil {
+				return lease.Outcome{}, err
+			}
+			for job, check := range map[string]func(lease.Status, bool) []lease.Problem{BackupJobName: BackupProblems, VerifyJobName: VerifyProblems} {
 				s, err := lease.ReadStatus(ctx, db, job)
 				if errors.Is(err, lease.ErrUnknownJob) {
 					continue
@@ -95,7 +102,7 @@ func WALJob(db lease.DB, log *slog.Logger) lease.Job {
 				if err != nil {
 					return lease.Outcome{}, err
 				}
-				problems = append(problems, check(s)...)
+				problems = append(problems, check(s, settled)...)
 			}
 			return lease.Outcome{Problems: problems}, nil
 		},

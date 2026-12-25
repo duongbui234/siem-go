@@ -78,6 +78,7 @@ func TestArchiveStatus_Progress(t *testing.T) {
 	const topic = "0b9d6c1e-4a2f-4c11-9e55-730d128abb01"
 	to := time.Now().Add(-25 * time.Hour).UTC().Truncate(time.Second)
 	for _, sql := range []string{
+		"INSERT INTO siem.run_spans VALUES (now() - interval '2 days', now())", // không tắt máy lúc nào: trễ bao lâu là chạy bấy lâu
 		"INSERT INTO siem.reconcile_state (topic_id, partition, first_offset, verified_to, verified_time) VALUES ('" + topic + "', 3, 0, 150, now())",
 		`INSERT INTO siem.archive_files (topic_id, partition, from_offset, to_offset, key, version_id, row_count, bytes, sha256_plain, sha256_stored)
 VALUES ('` + topic + "', 3, 0, 100, 'k', 'v', 98, 2500000, sha256('a'), sha256('b'))",

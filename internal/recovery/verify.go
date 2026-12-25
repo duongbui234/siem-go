@@ -464,9 +464,9 @@ func ReadVerify(s lease.Status) (v Verdict, ok bool) {
 }
 
 // VerifyProblems báo khi đã từng chạy khôi phục thử mà quá 8 ngày chưa có lần đạt. Age tính từ lần đạt gần nhất, hay từ lần chạy đầu tiên
-// khi chưa lần nào đạt.
-func VerifyProblems(s lease.Status) []lease.Problem {
-	if s.Age < verifyLate {
+// khi chưa lần nào đạt. settled như ở BackupProblems.
+func VerifyProblems(s lease.Status, settled bool) []lease.Problem {
+	if s.Age < verifyLate || !settled {
 		return nil
 	}
 	return []lease.Problem{{

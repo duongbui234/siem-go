@@ -482,6 +482,7 @@ func TestArchive_ShortRangeNotExported(t *testing.T) {
 	b.fill(t, topicID, 1, span(0, 30))
 	b.verified(t, topicID, 0, 0, 50, now)
 	b.verified(t, topicID, 1, 0, 30, now)
+	b.exec(t, "INSERT INTO siem.run_spans VALUES (now() - interval '1 day', now())") // không tắt máy lúc nào: trễ 3 giờ là chạy 3 giờ
 	// Một dòng có lý do mà lại có trong kho: trừ số thì 1 thiếu − 1 có lý do = "đủ".
 	b.exec(t, "INSERT INTO siem.reconcile_excused (topic_id, partition, from_offset, to_offset, reason) VALUES ($1, 0, 5, 6, 'dead_letter')", topicID)
 
@@ -694,7 +695,7 @@ func TestArchive_StuckFromTheStart(t *testing.T) {
 	if !rep.StuckSince.Equal(first.StuckSince) {
 		t.Errorf("giờ bắt đầu vướng dời từ %s sang %s", first.StuckSince, rep.StuckSince)
 	}
-	got := archive.Problems(rep, now.Add(25*time.Hour))
+	got := archive.Problems(rep, now.Add(25*time.Hour), 25*time.Hour)
 	if len(got) != 1 || !got[0].Urgent || !strings.Contains(got[0].Text, "chưa xuất hết được lần nào") || !strings.Contains(got[0].Text, "-partition 0 -from 0 -to 50, rồi thêm -mark-lost") {
 		t.Errorf("sau 25 giờ: %+v, muốn một sự cố gấp nêu lệnh cho cả [0, 50)", got)
 	}

@@ -135,13 +135,19 @@ func archiveProgress(ctx context.Context, env []string, out, errOut io.Writer) e
 	if err != nil {
 		return err
 	}
-	return errors.Join(printArchive(out, s, total, behind, time.Now()), printAudit(out, audited))
+	now := time.Now()
+	rep, _ := archive.ReadReport(s)
+	awake, err := archive.Awake(ctx, conn, rep, now)
+	if err != nil {
+		return err
+	}
+	return errors.Join(printArchive(out, s, total, behind, now, awake), printAudit(out, audited))
 }
 
 // printArchive in phần tiến độ của `siemctl archive status`: đã xuất tới giờ nào, cả bản lưu có gì, còn bao nhiêu chưa
 // xuất, dải nào đang vướng, và lượt cuối. Độ trễ tính tới now chứ không tới lượt cuối: kho đối tượng chết từ hôm qua thì
-// phải thấy một ngày.
-func printArchive(out io.Writer, s lease.Status, total archive.Totals, behind int64, now time.Time) error {
+// phải thấy một ngày. awake là thời gian siem-go chạy trong lúc trễ; chỉ nó quyết có phải sự cố không.
+func printArchive(out io.Writer, s lease.Status, total archive.Totals, behind int64, now time.Time, awake time.Duration) error {
 	p := &printer{w: out}
 	rep, _ := archive.ReadReport(s)
 	if rep.ExportedTo.IsZero() {
@@ -161,7 +167,7 @@ func printArchive(out io.Writer, s lease.Status, total archive.Totals, behind in
 		}
 		p.printf("  partition %d chưa xuất %s: kho thiếu %d sự kiện chưa rõ lý do%s\n", h.Partition, h.Range, h.Missing, note)
 	}
-	for _, problem := range archive.Problems(rep, now) {
+	for _, problem := range archive.Problems(rep, now, awake) {
 		p.printf("  SỰ CỐ: %s\n", problem.Text)
 	}
 	p.printf("Xuất: %s\n", describeJob(s))

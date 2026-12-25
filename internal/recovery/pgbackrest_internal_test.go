@@ -123,26 +123,30 @@ func TestProblems(t *testing.T) {
 		w            WAL
 		want, urgent bool
 	}{
-		{"chưa bật sao lưu", WAL{Pending: true, Age: 5 * time.Hour}, false, false},
-		{"không ai ghi suốt đêm", WAL{On: true, Age: 9 * time.Hour}, false, false},
-		{"trễ 9 phút", WAL{On: true, Pending: true, Age: 9 * time.Minute}, false, false},
-		{"trễ 10 phút", WAL{On: true, Pending: true, Age: 10 * time.Minute}, true, false},
-		{"trễ 1 giờ", WAL{On: true, Pending: true, Age: time.Hour}, true, true},
+		{"chưa bật sao lưu", WAL{Pending: true, Age: 5 * time.Hour, Awake: 5 * time.Hour}, false, false},
+		{"không ai ghi suốt đêm", WAL{On: true, Age: 9 * time.Hour, Awake: 9 * time.Hour}, false, false},
+		{"trễ 9 phút", WAL{On: true, Pending: true, Age: 9 * time.Minute, Awake: 9 * time.Minute}, false, false},
+		{"trễ 10 phút", WAL{On: true, Pending: true, Age: 10 * time.Minute, Awake: 10 * time.Minute}, true, false},
+		{"trễ tám giờ, bảy giờ 58 phút là tắt máy", WAL{On: true, Pending: true, Age: 8 * time.Hour, Awake: 2 * time.Minute}, false, false},
+		{"trễ 1 giờ", WAL{On: true, Pending: true, Age: time.Hour, Awake: time.Hour}, true, true},
 	} {
 		if p := tt.w.Problems(); (len(p) == 1) != tt.want || tt.want && p[0].Urgent != tt.urgent {
 			t.Errorf("%s: %+v", tt.name, p)
 		}
 	}
 	for age, want := range map[time.Duration]int{25 * time.Hour: 0, 50 * time.Hour: 1} {
-		if p := BackupProblems(lease.Status{LastOK: time.Now(), Age: age}); len(p) != want {
+		if p := BackupProblems(lease.Status{LastOK: time.Now(), Age: age}, true); len(p) != want {
 			t.Errorf("bản gần nhất %s tuổi: %+v, muốn %d sự cố", age, p, want)
 		}
 	}
 	// Có dòng trạng thái mà chưa lần nào đạt: sao lưu đã chạy và hỏng suốt. WAL vẫn ra đều, nên không chỗ nào khác nói.
-	if p := BackupProblems(lease.Status{Age: 50 * time.Hour}); len(p) != 1 || !p[0].Urgent || !strings.Contains(p[0].Text, "chưa ra bản nào") {
+	if p := BackupProblems(lease.Status{Age: 50 * time.Hour}, true); len(p) != 1 || !p[0].Urgent || !strings.Contains(p[0].Text, "chưa ra bản nào") {
 		t.Errorf("chạy 50 giờ mà chưa lần nào đạt: %+v, muốn một sự cố gấp", p)
 	}
-	if p := BackupProblems(lease.Status{Age: time.Hour}); len(p) != 0 {
+	if p := BackupProblems(lease.Status{LastOK: time.Now(), Age: 72 * time.Hour}, false); len(p) != 0 {
+		t.Errorf("vừa bật máy sau ba ngày, bản sao lưu đang chạy bù: %+v", p)
+	}
+	if p := BackupProblems(lease.Status{Age: time.Hour}, true); len(p) != 0 {
 		t.Errorf("lần đầu vừa hỏng: %+v", p)
 	}
 }
@@ -167,7 +171,7 @@ func TestBackupProblems_RepoSize(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got []string
-		for _, p := range BackupProblems(lease.Status{LastOK: time.Now(), Age: tt.age, Report: raw}) {
+		for _, p := range BackupProblems(lease.Status{LastOK: time.Now(), Age: tt.age, Report: raw}, true) {
 			got = append(got, p.Key)
 		}
 		if diff := cmp.Diff(tt.want, got); diff != "" {

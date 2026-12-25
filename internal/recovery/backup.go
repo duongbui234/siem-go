@@ -18,6 +18,8 @@ const (
 	backupEvery = 24 * time.Hour
 	// backupLate là tuổi mà bản gần nhất bị coi là cũ: lỡ một ngày là máy tắt, lỡ hai ngày là có gì đó hỏng.
 	backupLate = 49 * time.Hour
+	// catchUp là thời gian để dành cho việc chạy bù sau khi bật máy; khôi phục thử là việc lâu nhất, thường dưới nửa giờ.
+	catchUp = time.Hour
 	// repoWarnPercent là phần của chỗ dành cho pgBackRest mà từ đó phải báo.
 	repoWarnPercent = 80
 )
@@ -30,6 +32,15 @@ func RecordBackup(ctx context.Context, db lease.DB, b Backup, runErr error) erro
 // ReadBackup lấy bản tốt gần nhất ra khỏi trạng thái việc; ok = false khi chưa có bản nào.
 func ReadBackup(s lease.Status) (b Backup, ok bool) {
 	return lease.ReportOf[Backup](s)
+}
+
+// Settled báo siem-go đã chạy đủ lâu để các việc mà systemd hẹn giờ kịp chạy bù chưa: ít nhất một giờ trong hai giờ qua. Hai việc đó có Persistent=true, nên tắt máy ba ngày rồi bật thì bản
+// sao lưu tới sau vài phút; báo "đã cũ" ngay lúc bật là báo nhầm.
+//
+// Không tính theo tổng thời gian chạy như các điều kiện khác: máy chỉ bật hai giờ mỗi ngày thì 49 giờ chạy là gần một tháng không có bản sao lưu.
+func Settled(ctx context.Context, db lease.DB) (bool, error) {
+	up, err := lease.Uptime(ctx, db, 2*catchUp)
+	return up >= catchUp, err
 }
 
 // Lister là phần của s3x.Client mà RepoBytes dùng.
@@ -52,15 +63,15 @@ func RepoBytes(ctx context.Context, bucket Lister) (int64, error) {
 
 // BackupProblems báo khi kho của pgBackRest gần hết chỗ dành cho nó, khi bản gần nhất quá cũ, hay khi việc sao lưu đã chạy mà ngần ấy lâu chưa ra bản nào: Age tính từ lần đạt gần nhất,
 // chưa có thì từ lần chạy đầu tiên. Chưa chạy lần nào thì không có dòng trạng thái, và người gọi không hỏi tới hàm này: có thể người vận
-// hành chưa bật.
-func BackupProblems(s lease.Status) []lease.Problem {
+// hành chưa bật. settled là kết quả của Settled: vừa bật máy thì chưa nói bản nào là cũ.
+func BackupProblems(s lease.Status, settled bool) []lease.Problem {
 	var out []lease.Problem
 	if b, ok := ReadBackup(s); ok && b.MaxStored > 0 && b.Stored >= b.MaxStored/100*repoWarnPercent {
 		out = append(out, lease.Problem{Key: "backup-nearly-full", Text: fmt.Sprintf(
 			"kho sao lưu PostgreSQL đã dùng %d trên %d MB dành cho nó (recovery.max_bytes); siem-go không tự chặn phần này, vì ngừng gửi thì WAL đầy ổ đĩa",
 			b.Stored/1e6, b.MaxStored/1e6)})
 	}
-	if s.Age < backupLate {
+	if s.Age < backupLate || !settled {
 		return out
 	}
 	text := "bản sao lưu PostgreSQL gần nhất đã %s tuổi; mỗi ngày phải có một bản"

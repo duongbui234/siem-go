@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 26/12/2026 (3), khi viết mã:** `run_spans` nằm ở gói `lease`; sao lưu và khôi phục thử không xét theo tổng thời gian chạy; hai mức của `job-late` (mục 3.2, ticket 28).
+
 **Thay đổi 26/12/2026 (2), khi viết mã:** gói tên `monitor`; mỗi việc một giao dịch, nên danh sách hỏng của một việc không giữ sự cố của việc khác; việc đã gỡ khỏi cấu hình thì sự cố của nó đóng; `siemctl issues` thoát lỗi khi việc canh đã dừng; `siem_app` chỉ sửa được năm cột (mục 3.1, 4, ticket 27).
 
 **Thay đổi 26/12/2026:** chia 14 ticket (mục 8). Khi chia thì thấy hai dòng trong bảng báo động của kế hoạch chưa có cách làm: luật chạy trễ (mục 3.11) và hàng đợi sắp đầy (mục 3.12). Các phép thử ghi "phải thử trước khi duyệt" cần tài khoản của ddevtk, nên thành ô đầu tiên của ticket 31, 32 và 37: thử hỏng thì sửa thiết kế trước khi viết tiếp.
@@ -97,6 +99,11 @@ jobs sập mỗi 5 phút, mỗi lần 10 giây mới lên lại; nguồn im từ
 ```
 
 Ca thứ hai là lý do không đếm lại từ 0 sau mỗi lần khởi động: làm vậy thì `jobs` sập đều đặn không bao giờ báo gì.
+
+- **Bảng thuộc gói `lease`** (`Tick`, `Uptime`), vì `archive` và `recovery` cũng phải hỏi, mà chúng không biết `monitor`.
+- **Ngưỡng xét bằng thời gian chạy, câu báo nói giờ thật:** "WAL chưa ra khỏi máy từ 8 giờ" là số người đọc cần, dù chỉ 10 phút trong đó siem-go chạy.
+- **Sao lưu và khôi phục thử thì khác:** chúng xét bằng giờ thật, nhưng chỉ khi siem-go đã chạy ít nhất một giờ trong hai giờ qua, đủ để systemd chạy bù. Tính theo tổng thời gian chạy thì máy bật hai giờ mỗi ngày phải gần một tháng mới báo.
+- **`job-late:<việc>`:** quá ba chu kỳ và ít nhất 5 phút là nhẹ; quá sáu chu kỳ và ít nhất một giờ là gấp. Tính từ lần chạy tốt gần nhất, hay từ lúc đăng ký. Câu báo mang loại lỗi của lượt cuối.
 
 ### 3.3 Sự kiện thử và ngân sách lỗi
 
@@ -286,6 +293,7 @@ WHERE NOT isempty(o);
 | Trần | Giá trị | Chạm thì | Số từ đâu |
 |---|---|---|---|
 | Nhịp của `issues` | 30 giây | | NFR-27: 8 phút im, cộng 1 phút hỏi kho, 30 giây nhịp, vài giây gửi, vẫn dưới 10 phút |
+| Việc nền trễ | 3 chu kỳ, sàn 5 phút; gấp từ 6 chu kỳ, sàn 1 giờ | Sự cố `job-late:<việc>` | Đoán |
 | Nghỉ bao lâu thì tính là không chạy | 2 phút | Mở dòng mới trong `run_spans` | Bốn nhịp lỡ |
 | Tin chờ trong một kênh | 20 | Gom thành một tin | Kế hoạch, đoán |
 | Thân một tin | 20 KB; Telegram 4.000 ký tự | Cắt, có dòng "đã cắt" | `sendMessage` nhận tối đa 4.096 |

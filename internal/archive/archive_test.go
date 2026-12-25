@@ -39,6 +39,7 @@ func TestProblems(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		rep    archive.Report
+		off    time.Duration // máy tắt bao lâu trong lúc trễ
 		want   int
 		urgent bool
 		text   string
@@ -54,11 +55,13 @@ func TestProblems(t *testing.T) {
 		{name: "chạm trần thì chỉ báo điều đó, dù đã trễ một ngày", rep: archive.Report{ExportedTo: now.Add(-24 * time.Hour), Stored: 990e6, MaxBytes: 1000e6, Full: true}, want: 1, urgent: true, text: "ngừng gửi"},
 		{name: "xuất hai giờ một lượt, trễ 209 phút", rep: archive.Report{ExportedTo: now.Add(-209 * time.Minute), Every: 2 * time.Hour}},
 		{name: "xuất hai giờ một lượt, trễ 210 phút", rep: archive.Report{ExportedTo: now.Add(-210 * time.Minute), Every: 2 * time.Hour}, want: 1, text: "trễ 3h30m0s"},
+		{name: "tắt máy qua đêm", rep: archive.Report{ExportedTo: now.Add(-9 * time.Hour)}, off: 8 * time.Hour},
+		{name: "tắt máy qua đêm, rồi vướng cả buổi", rep: archive.Report{ExportedTo: now.Add(-11 * time.Hour)}, off: 8 * time.Hour, want: 1, text: "trễ 11h0m0s"},
 		{name: "trễ 24 giờ", rep: archive.Report{ExportedTo: now.Add(-24 * time.Hour), Held: held}, want: 1, urgent: true, text: "-partition 3 -from 10 -to 20"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := archive.Problems(tt.rep, now)
+			got := archive.Problems(tt.rep, now, now.Sub(tt.rep.BehindSince())-tt.off)
 			if len(got) != tt.want {
 				t.Fatalf("%d sự cố, muốn %d: %+v", len(got), tt.want, got)
 			}

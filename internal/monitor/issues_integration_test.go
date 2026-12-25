@@ -272,3 +272,79 @@ func TestIssues_AppCannotErase(t *testing.T) {
 		}
 	}
 }
+
+// off cho d trôi qua mà siem-go không chạy: mọi giờ đã ghi lùi về quá khứ chừng ấy.
+func (b *bench) off(t *testing.T, d time.Duration) {
+	t.Helper()
+	b.exec(t, "UPDATE siem.run_spans SET started_at = started_at - $1::interval, last_tick_at = last_tick_at - $1::interval", d)
+	b.exec(t, "UPDATE siem.job_state SET last_ok_at = last_ok_at - $1::interval, registered_at = registered_at - $1::interval, next_run_at = next_run_at - $1::interval", d)
+}
+
+// on bật siem-go và cho nó chạy d mà không việc nào khác chạy được, mỗi phút một nhịp.
+func (b *bench) on(t *testing.T, d time.Duration) {
+	t.Helper()
+	for i := range int(d/time.Minute) + 1 {
+		if i > 0 {
+			b.off(t, time.Minute)
+		}
+		if err := lease.Tick(t.Context(), b.app); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestAlarms_MachineOff8Hours: tắt máy qua đêm rồi bật lại thì không sự cố nào mở, dù mọi việc nền đều đã lỡ tám giờ. Để máy chạy tiếp mà chúng vẫn không chạy thì có.
+func TestAlarms_MachineOff8Hours(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	for _, job := range b.jobs {
+		b.ran(t, job, nil)
+	}
+	want(t, "đang chạy tốt", b.open(t))
+	b.off(t, 8*time.Hour)
+	want(t, "vừa bật máy", b.open(t))
+	b.on(t, 20*time.Minute)
+	want(t, "bật được 20 phút, chu kỳ là 10 phút", b.open(t))
+	b.ran(t, "archive", nil)
+	b.ran(t, "wal-check", nil)
+	b.on(t, 11*time.Minute)
+	want(t, "một việc vẫn chưa chạy", b.open(t), "job-late:reconcile/issues")
+	b.ran(t, "reconcile", nil)
+	want(t, "nó chạy được", b.open(t))
+}
+
+// TestAlarms_CrashLoopStillFires: jobs cứ năm phút sập một lần, mỗi lần 90 giây mới lên lại, và một việc nền không bao giờ kịp xong. Đếm lại từ 0 sau mỗi lần bật thì không gì được báo.
+func TestAlarms_CrashLoopStillFires(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.ran(t, "archive", nil)
+	b.ran(t, "wal-check", nil)
+	b.ran(t, "reconcile", nil)
+	want(t, "đang chạy tốt", b.open(t))
+	for range 5 {
+		b.on(t, 5*time.Minute)
+		b.off(t, 90*time.Second)
+	}
+	b.ran(t, "archive", nil)
+	b.ran(t, "wal-check", nil)
+	b.ran(t, "reconcile", errBroken)
+	want(t, "sau năm lần sập", b.open(t), "job-late:reconcile/issues")
+	b.on(t, 40*time.Minute)
+	b.ran(t, "archive", nil)
+	b.ran(t, "wal-check", nil)
+	want(t, "hơn một giờ thì là gấp", b.open(t), "job-late:reconcile/issues!")
+}
+
+// TestJobs_NeverRan_Nano7: việc hỏng từ ngày đầu không có lần tốt nào để đo tuổi. Nó vẫn phải được báo, tính từ lúc đăng ký, và câu báo nói loại lỗi.
+func TestJobs_NeverRan_Nano7(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.ran(t, "archive", errBroken)
+	want(t, "vừa đăng ký", b.open(t))
+	b.on(t, 31*time.Minute)
+	want(t, "quá ba chu kỳ", b.open(t), "job-late:archive/issues")
+	issues, err := monitor.Open(t.Context(), b.admin)
+	if err != nil || len(issues) != 1 || !strings.Contains(issues[0].Summary, "chưa chạy xong lần nào") || !strings.Contains(issues[0].Summary, "lỗi: error") {
+		t.Errorf("%+v, %v; muốn câu nói chưa chạy xong lần nào và loại lỗi", issues, err)
+	}
+}

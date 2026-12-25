@@ -142,12 +142,16 @@ func runBackupStatus(ctx context.Context, env []string, out, errOut io.Writer) e
 	if err != nil {
 		return err
 	}
-	return printBackup(out, kit, s, w)
+	settled, err := recovery.Settled(ctx, conn)
+	if err != nil {
+		return err
+	}
+	return printBackup(out, kit, s, w, settled)
 }
 
 // printBackup in kết quả của `siemctl backup status`. Phiếu chưa kiểm thì câu đó đứng đầu: bản sao lưu nào cũng vô dụng khi tờ giấy
-// để mở nó bị chép sai. Chưa bật sao lưu thì chưa có gì để kiểm, nên không nhắc.
-func printBackup(out io.Writer, kit, s lease.Status, w recovery.WAL) error {
+// để mở nó bị chép sai. Chưa bật sao lưu thì chưa có gì để kiểm, nên không nhắc. settled là kết quả của recovery.Settled.
+func printBackup(out io.Writer, kit, s lease.Status, w recovery.WAL, settled bool) error {
 	p := &printer{w: out}
 	switch notice := recovery.KitNotice(kit); {
 	case !w.On:
@@ -176,7 +180,7 @@ func printBackup(out io.Writer, kit, s lease.Status, w recovery.WAL) error {
 	default:
 		p.printf("WAL: đoạn cuối ra khỏi máy lúc %s, %s trước; không còn đoạn nào chờ\n", w.Last.UTC().Format(time.RFC3339), w.Age.Truncate(time.Second))
 	}
-	for _, problem := range append(recovery.BackupProblems(s), w.Problems()...) {
+	for _, problem := range append(recovery.BackupProblems(s, settled), w.Problems()...) {
 		p.printf("  SỰ CỐ: %s\n", problem.Text)
 	}
 	return p.err

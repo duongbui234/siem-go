@@ -30,6 +30,11 @@ const (
 	every = 30 * time.Second
 	// forgetAfter là số chu kỳ mà quá đó danh sách của một việc không còn nói về hiện tại.
 	forgetAfter = 3
+
+	// Một việc nền chưa chạy tốt lâu hơn forgetAfter chu kỳ, và ít nhất lateFloor, là sự cố nhẹ; gấp khi lâu gấp đôi thế và ít nhất urgentFloor. Có sàn vì việc chạy mỗi phút mà lỡ ba phút thì
+	// thường tự lấy lại được.
+	lateFloor   = 5 * time.Minute
+	urgentFloor = time.Hour
 )
 
 const (
@@ -116,11 +121,18 @@ func (m *Monitor) Job() lease.Job {
 
 // run là một lượt: đưa bảng về đúng những gì các việc đang thấy. Mỗi việc một giao dịch riêng, nên danh sách hỏng của một việc không giữ sự cố của các việc khác lại; lượt đó vẫn là lỗi.
 func (m *Monitor) run(ctx context.Context, h *lease.Held) (lease.Outcome, error) {
+	if err := h.Tx(ctx, func(tx pgx.Tx) error { return lease.Tick(ctx, tx) }); err != nil {
+		return lease.Outcome{}, err
+	}
 	jobs, err := lease.ReadAll(ctx, m.cfg.DB)
 	if err != nil {
 		return lease.Outcome{}, err
 	}
-	var errs []error
+	late, err := m.late(ctx, jobs)
+	if err != nil {
+		return lease.Outcome{}, err
+	}
+	errs := []error{m.sync(ctx, h, JobName, late)}
 	for _, name := range m.cfg.Jobs {
 		if s, ok := jobs[name]; ok && known(s) {
 			errs = append(errs, m.sync(ctx, h, name, s.Problems))
@@ -147,6 +159,35 @@ func (m *Monitor) run(ctx context.Context, h *lease.Held) (lease.Outcome, error)
 // Coi như đã hết thì mọi sự cố tự đóng đúng lúc hệ đang hỏng (INV-06).
 func known(s lease.Status) bool {
 	return !s.LastOK.IsZero() && s.LastError == "" && s.Age <= forgetAfter*s.Period
+}
+
+// late trả một sự cố cho mỗi việc nền đã quá lâu chưa chạy tốt, kể cả việc chưa chạy tốt lần nào từ khi đăng ký. Danh sách sự cố của chính việc đó khi ấy không còn tin được, nên phải có người khác nói hộ.
+// Chỉ tính thời gian siem-go chạy: bật máy buổi sáng thì mọi việc đều đã lỡ cả đêm.
+func (m *Monitor) late(ctx context.Context, jobs map[string]lease.Status) ([]lease.Problem, error) {
+	var out []lease.Problem
+	for _, name := range m.cfg.Jobs {
+		s, ok := jobs[name]
+		limit := max(forgetAfter*s.Period, lateFloor)
+		if !ok || s.Age < limit { // giờ tường còn chưa quá thì thời gian chạy cũng chưa
+			continue
+		}
+		up, err := lease.Uptime(ctx, m.cfg.DB, s.Age)
+		if err != nil {
+			return nil, err
+		}
+		if up < limit {
+			continue
+		}
+		text := fmt.Sprintf("việc nền %s đã %s chưa chạy xong lượt nào, trong khi chu kỳ của nó là %s", name, up.Truncate(time.Minute), s.Period)
+		if s.LastOK.IsZero() {
+			text = fmt.Sprintf("việc nền %s chưa chạy xong lần nào từ khi có, đã %s", name, up.Truncate(time.Minute))
+		}
+		if s.LastError != "" {
+			text += "; lượt gần nhất lỗi: " + s.LastError
+		}
+		out = append(out, lease.Problem{Key: "job-late:" + name, Urgent: up >= max(2*limit, urgentFloor), Text: text + ". Xem log của target jobs"})
+	}
+	return out, nil
 }
 
 // gone trả những việc đã bị gỡ khỏi cấu hình mà còn sự cố mở. Không ai chạy chúng nữa nên cũng không ai đóng hộ: tắt bản lưu thì "bản lưu trễ" không còn là chuyện phải xem.

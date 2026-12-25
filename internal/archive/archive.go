@@ -154,7 +154,7 @@ func (a *Archiver) Job() lease.Job {
 // làm mọi lượt hỏng từ ngày đầu, và khi đó cũng phải có một con số đang tăng.
 func (a *Archiver) observe(s lease.Status) {
 	rep, ok := ReadReport(s)
-	switch since := rep.behindSince(); {
+	switch since := rep.BehindSince(); {
 	case !since.IsZero():
 		a.lag.Set(time.Since(since).Seconds())
 	case !ok:
@@ -162,8 +162,8 @@ func (a *Archiver) observe(s lease.Status) {
 	}
 }
 
-// behindSince là giờ để tính độ trễ: chỗ đã xuất hết tới, hay lúc bắt đầu vướng khi chưa từng xuất hết. Zero là chưa có gì để xuất.
-func (rep Report) behindSince() time.Time {
+// BehindSince là giờ để tính độ trễ: chỗ đã xuất hết tới, hay lúc bắt đầu vướng khi chưa từng xuất hết. Zero là chưa có gì để xuất.
+func (rep Report) BehindSince() time.Time {
 	if rep.ExportedTo.IsZero() {
 		return rep.StuckSince
 	}
@@ -288,7 +288,11 @@ func (a *Archiver) run(ctx context.Context, h *lease.Held) (lease.Outcome, error
 	}
 	rep.Stored, rep.MaxBytes = a.budget.used, a.budget.max
 	rep.Took = time.Since(started)
-	return lease.Outcome{Report: rep, Problems: Problems(rep, time.Now())}, nil
+	awake, err := Awake(ctx, a.cfg.DB, rep, time.Now())
+	if err != nil {
+		return lease.Outcome{}, err
+	}
+	return lease.Outcome{Report: rep, Problems: Problems(rep, time.Now(), awake)}, nil
 }
 
 // check hỏi bucket có giữ được T-34 không, có hạn.
@@ -344,20 +348,29 @@ func reached(parts []reconcile.Verified) (live uuid.UUID, to time.Time) {
 	return newest.TopicID, at
 }
 
-// Problems đổi độ trễ của bản lưu thành sự cố, theo giờ now: quá khoảng cách giữa hai lượt 90 phút là nhẹ (2 giờ, ở mặc định), quá 24 giờ là gấp. Dưới đó thì chưa gì:
+// Awake trả siem-go đã chạy bao lâu từ lúc bản lưu bắt đầu trễ theo rep, cho Problems.
+func Awake(ctx context.Context, db lease.DB, rep Report, now time.Time) (time.Duration, error) {
+	since := rep.BehindSince()
+	if since.IsZero() {
+		return 0, nil
+	}
+	return lease.Uptime(ctx, db, max(0, now.Sub(since)))
+}
+
+// Problems đổi độ trễ của bản lưu thành sự cố. Ngưỡng xét bằng awake, thời gian siem-go chạy trong lúc trễ, còn câu báo nói độ trễ thật tới giờ now: tắt máy cả đêm thì bản lưu trễ tám giờ mà không có gì hỏng. Các ngưỡng: quá khoảng cách giữa hai lượt 90 phút là nhẹ (2 giờ, ở mặc định), quá 24 giờ là gấp. Dưới đó thì chưa gì:
 // đối soát chạy 5 phút một lần và thường tự lấy lại được chỗ thiếu.
 //
 // Lệnh nêu trong câu báo phủ hết phần chưa xuất của partition, không chỉ tệp đầu tiên: bật bản lưu trên một bản cài đã chạy lâu
 // thì có thể vướng ở hàng trăm tệp liền nhau.
 //
 // Bucket đầy thì chỉ báo điều đó, vì trễ là hệ quả của nó; sắp đầy thì báo trước, cạnh sự cố trễ nếu có.
-func Problems(rep Report, now time.Time) []lease.Problem {
+func Problems(rep Report, now time.Time, awake time.Duration) []lease.Problem {
 	if rep.Full {
 		return []lease.Problem{{Key: "archive-full", Urgent: true, Text: fmt.Sprintf(
 			"bản lưu đã chạm trần: đã dùng %d trên %d MB (archive.max_bytes), nên ngừng gửi. Log mới không có bản sao ngoài máy, và hết hạn giữ log thì kho xoá cả phần chưa gửi",
 			rep.Stored/1e6, rep.MaxBytes/1e6)}}
 	}
-	out := late(rep, now)
+	out := late(rep, now, awake)
 	if rep.MaxBytes > 0 && rep.Stored >= rep.MaxBytes/100*warnPercent {
 		out = append(out, lease.Problem{Key: "archive-nearly-full", Text: fmt.Sprintf(
 			"bản lưu sắp chạm trần: đã dùng %d trên %d MB (archive.max_bytes); tới trần thì ngừng gửi. Bớt nguồn log, hay tăng trần",
@@ -367,10 +380,10 @@ func Problems(rep Report, now time.Time) []lease.Problem {
 }
 
 // late là phần độ trễ của Problems.
-func late(rep Report, now time.Time) []lease.Problem {
-	since := rep.behindSince()
+func late(rep Report, now time.Time, awake time.Duration) []lease.Problem {
+	since := rep.BehindSince()
 	age := now.Sub(since)
-	if since.IsZero() || age < cmp.Or(rep.Every, defaultEvery)+lateSlack {
+	if since.IsZero() || awake < cmp.Or(rep.Every, defaultEvery)+lateSlack {
 		return nil
 	}
 	text := fmt.Sprintf("bản lưu trễ %s; hết hạn giữ log thì kho xoá cả phần chưa xuất", age.Truncate(time.Minute))
@@ -382,7 +395,7 @@ func late(rep Report, now time.Time) []lease.Problem {
 		text += fmt.Sprintf(". Vướng ở partition %d offset %s: kho thiếu %d sự kiện chưa rõ lý do; chạy siemctl reconcile run -partition %d -from %d -to %d, rồi thêm -mark-lost nếu nó nói Kafka không còn giữ",
 			g.Partition, g.Range, g.Missing, g.Partition, g.From, max(g.To, g.Until))
 	}
-	return []lease.Problem{{Key: "archive-late", Urgent: age >= urgentAfter, Text: text}}
+	return []lease.Problem{{Key: "archive-late", Urgent: awake >= urgentAfter, Text: text}}
 }
 
 // sweep tạo chỗ của tệp tạm, 0700, và xoá tệp của lần chết trước. Nội dung của chúng đã mã hoá, nhưng mỗi tệp khoảng 50 MB
