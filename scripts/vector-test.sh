@@ -19,11 +19,12 @@ image=$(jq -r .services.vector.image "$work/compose.json")
 flags=$(jq -r '.services.vector.command[] | select(endswith("env-var-interpolation"))' "$work/compose.json")
 for t in laptop_token laptop_ssh_token; do echo thu >"$work/$t"; done
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=thu -keyout /dev/null -out "$work/ca.crt" 2>/dev/null
-opts=(--rm --network none --tmpfs /var/lib/vector -e INGEST_URL=https://127.0.0.1:1/ingest
+opts=(--rm --network none --tmpfs /var/lib/vector -e INGEST_URL=https://127.0.0.1:1/ingest -e JOURNAL_EXCLUDE=
   -v "$root/deploy/single/vector.yaml:/etc/vector/vector.yaml:ro" -v "$work:/run/secrets:ro"
   -v "$work/ca.crt:/etc/siem-go/certs/ca.crt:ro" -v "$root/scripts/testdata/vector-test.yaml:/thu.yaml:ro")
 docker run "${opts[@]}" "$image" ${flags:+"$flags"} validate --skip-healthchecks /etc/vector/vector.yaml
-docker run "${opts[@]}" "$image" ${flags:+"$flags"} test /etc/vector/vector.yaml /thu.yaml
+# Ca thử khai hai unit không thu; các ca khác không mang hai tên đó nên không đổi.
+docker run "${opts[@]}" -e 'JOURNAL_EXCLUDE=on-ao.service khac.service' "$image" ${flags:+"$flags"} test /etc/vector/vector.yaml /thu.yaml
 
 previous=$(journalctl --boot=-1 --lines=1 --output=json --no-pager 2>/dev/null | jq -r ._BOOT_ID || true)
 if [ -z "$previous" ] || [ ! -d /var/log/journal ]; then

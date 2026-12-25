@@ -54,3 +54,45 @@ tests:
           - type: vrl
             source: |
               assert_eq!(.message, "<30>1 2026-12-25T10:20:03+00:00 - - - - - dòng một\ndòng hai")
+
+  - name: unit khai trong JOURNAL_EXCLUDE thì bỏ
+    inputs:
+      - insert_at: giu
+        type: vrl
+        source: |
+          . = {"message": "một dòng", "host": "ddevtk", "PRIORITY": "6", "SYSLOG_IDENTIFIER": "x", "_SYSTEMD_UNIT": "on-ao.service", "timestamp": t'2026-12-25T10:20:03Z'}
+    no_outputs_from: [giu]
+
+  - name: tên thứ hai trong JOURNAL_EXCLUDE cũng bỏ
+    inputs:
+      - insert_at: giu
+        type: vrl
+        source: |
+          . = {"message": "một dòng", "host": "ddevtk", "PRIORITY": "6", "SYSLOG_IDENTIFIER": "x", "_SYSTEMD_UNIT": "khac.service", "timestamp": t'2026-12-25T10:20:03Z'}
+    no_outputs_from: [giu]
+
+  - name: unit chỉ giống một phần tên thì giữ
+    inputs:
+      - insert_at: giu
+        type: vrl
+        source: |
+          . = {"message": "một dòng", "host": "ddevtk", "PRIORITY": "6", "SYSLOG_IDENTIFIER": "x", "_SYSTEMD_UNIT": "on-ao.service.d", "timestamp": t'2026-12-25T10:20:03Z'}
+    outputs:
+      - extract_from: chia._unmatched
+        conditions:
+          - type: vrl
+            source: |
+              assert!(contains(string!(.message), "một dòng"))
+
+  - name: mục không có unit thì giữ
+    inputs:
+      - insert_at: giu
+        type: vrl
+        source: |
+          . = {"message": "một dòng", "host": "ddevtk", "PRIORITY": "6", "SYSLOG_IDENTIFIER": "x", "timestamp": t'2026-12-25T10:20:03Z'}
+    outputs:
+      - extract_from: chia._unmatched
+        conditions:
+          - type: vrl
+            source: |
+              assert!(contains(string!(.message), "một dòng"))

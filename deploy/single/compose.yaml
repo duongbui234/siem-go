@@ -170,12 +170,13 @@ services:
     profiles: [hang-ngay]
     network_mode: host
     # Vector mặc định không điền biến môi trường vào cấu hình, sợ lộ bí mật nằm trong đó. Môi trường của
-    # container này chỉ có hai dòng dưới; token thì đi bằng tệp.
+    # container này chỉ có ba dòng dưới; token thì đi bằng tệp.
     command: ["--config", "/etc/vector/vector.yaml", "--graceful-shutdown-limit-secs", "20",
               "--dangerously-allow-env-var-interpolation"]
     environment:
       INGEST_URL: https://127.0.0.1:${SINGLE_INGEST_PORT:-8445}/ingest
       VECTOR_LOG: warn
+      JOURNAL_EXCLUDE: ${SINGLE_JOURNAL_EXCLUDE:-}
     secrets:
       - {source: laptop_token, target: laptop_token, mode: 0400}
       - {source: laptop_ssh_token, target: laptop_ssh_token, mode: 0400}
@@ -194,8 +195,8 @@ services:
     depends_on:
       siem-go: {condition: service_started}
 
-  # Một sự kiện sshd giả mỗi giây vào nguồn gia-lap, để có thứ chảy đều cả khi máy yên. Kịch bản tấn công
-  # khoảng 6 giờ một lần, nên luật và cảnh báo cũng được chạy mỗi ngày.
+  # Sự kiện sshd giả vào nguồn gia-lap, mặc định mỗi giây một cái, để có thứ chảy đều cả khi máy yên. Kịch bản tấn
+  # công khoảng 6 giờ một lần, không theo nhịp đó, nên luật và cảnh báo cũng được chạy mỗi ngày.
   loggen:
     <<: *service
     image: ${SINGLE_LOGGEN_IMAGE:-siem-go-loggen:local}
@@ -207,7 +208,7 @@ services:
       - -token-file=/run/secrets/token
       - -ca-file=/etc/siem-go/certs/ca.crt
       - -sources=sshd
-      - -rate=1
+      - -rate=${SINGLE_LOGGEN_RATE:-1}
       - -scenario-every=6h
     secrets: [{source: loggen_token, target: token, uid: "65532", gid: "65532", mode: 0400}]
     volumes:

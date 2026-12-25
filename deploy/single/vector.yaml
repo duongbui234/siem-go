@@ -37,11 +37,19 @@ sources:
     exclude_units: [docker.service, containerd.service, siem-go.service]
 
 transforms:
+  # Unit mà riêng máy này không muốn thu: SINGLE_JOURNAL_EXCLUDE ở compose.env, các tên cách nhau một dấu cách, trống là
+  # thu hết. Log của chúng không vào siem-go, chỉ còn ở journald. Không gộp vào exclude_units ở trên được: Vector đọc YAML xong
+  # mới điền biến, nên một biến không thành nhiều phần tử của danh sách.
+  giu:
+    type: filter
+    inputs: [journald]
+    condition: '!includes(split("${JOURNAL_EXCLUDE}", " "), ._SYSTEMD_UNIT)'
+
   # Dựng lại một dòng syslog RFC 5424, để parser đọc được giờ, máy và chương trình. Bọc trong JSON vì một mục
   # journald có thể gồm nhiều dòng; siem-go bóc vỏ, và "unit" thành envelope.unit của sự kiện.
   dong:
     type: remap
-    inputs: [journald]
+    inputs: [giu]
     # Mục không đổi được thì vẫn đi tiếp, nguyên dạng: bỏ nó là mất log mà không ai biết.
     drop_on_abort: false
     drop_on_error: false

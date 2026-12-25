@@ -144,6 +144,12 @@ v=deploy/single/vector.yaml
 [ "$(grep -c 'acknowledgements: {enabled: true}' $v)" = 2 ] && [ "$(grep -c 'buffer: {type: memory, .*when_full: block}' $v)" = 2 ] \
   && grep -q '^    extra_args: \["--boot=all", "--merge"\]$' $v && grep -q 'exclude_units: \[docker.service, containerd.service, siem-go.service\]' $v \
   && ok "Vector chờ thay vì bỏ, đọc tiếp qua lần bật máy, bỏ qua log của Docker và siem-go" || bad "$v" "mất một trong các khoá giữ log"
+tuned() { jq -r '[.services.vector.environment.JOURNAL_EXCLUDE, (.services.loggen.command[] | select(startswith("-rate=")))] | join("|")' "$1"; }
+cp -R "$work/ngay" "$work/ngay-rieng"
+printf 'SINGLE_JOURNAL_EXCLUDE=a.service b.service\nSINGLE_LOGGEN_RATE=0.1\n' >>"$work/ngay-rieng/compose.env"
+deploy/single/compose.sh "$work/ngay-rieng" config --format json >"$work/ngay-rieng.json"
+[ "$(tuned "$work/ngay.json") $(tuned "$work/ngay-rieng.json")" = "|-rate=1 a.service b.service|-rate=0.1" ] \
+  && ok "compose.env bớt được unit không muốn thu và nhịp của loggen; không khai thì như cũ" || bad "compose.env" "$(tuned "$work/ngay.json") $(tuned "$work/ngay-rieng.json")"
 # Vector và loggen dừng cùng lúc, rồi siem-go, rồi ba kho cùng lúc.
 grace() { jq -r "[.services | to_entries[] | select(.key | IN($1)) | .value.stop_grace_period | rtrimstr(\"s\") | if contains(\"m\") then (split(\"m\") | (.[0] | tonumber) * 60 + (.[1] | if . == \"\" then 0 else tonumber end)) else tonumber end] | max" "$work/ngay.json"; }
 total=$(($(grace '"vector","loggen"') + $(grace '"siem-go"') + $(grace '"kafka","clickhouse","postgres"')))

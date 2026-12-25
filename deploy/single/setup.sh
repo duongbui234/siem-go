@@ -135,6 +135,9 @@ SINGLE_INGEST_PORT=$((8445 + offset))
 SINGLE_POSTGRES_PORT=$postgres
 SINGLE_CLICKHOUSE_HTTP_PORT=$clickhouse_http
 SINGLE_CLICKHOUSE_PORT=$clickhouse
+# Bản hằng ngày khai thêm được hai dòng, bỏ dấu # là dùng: unit của journald không thu, cách nhau một dấu cách; số sự kiện giả mỗi giây.
+#SINGLE_JOURNAL_EXCLUDE=a.service b.service
+#SINGLE_LOGGEN_RATE=1
 ENV
 
 [ -n "$daily" ] || exit 0
