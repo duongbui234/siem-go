@@ -682,7 +682,7 @@ Mười điểm của đường dữ liệu và `api` ở `TestKill_Points_INV01
 - Mỗi bài dựng năm tiến trình con, mỗi target một tiến trình. Log vào bằng `POST /ingest` qua bộ gửi của `loggen`, cảnh báo đọc bằng REST; đáp án (IP kẻ tấn công) lấy từ tệp đáp án của `loggen`.
 - "Dừng" một kho là cắt đường từ từng tiến trình tới kho đó, bằng công tắc đặt trong tiến trình con. Không dừng container: lab dùng chung cho mọi bài đang chạy. Cái không thử được theo cách này là việc kho tự khởi động lại và phục hồi dữ liệu của nó.
 - Bốn bài mang thêm tag `e2e` nên `make test-integration` không chạy chúng; CI chạy `make e2e` ở một job riêng, song song.
-- Lab chưa dựng thì mỗi bài hỏng với dòng `KHÔNG CHẠY`, không bỏ qua: lượt không thử gì không được hiện màu xanh. Lượt đêm (`.github/workflows/nightly.yml`) chạy 1.000 điểm chia 4 phần song song, hạt giống theo ngày và phần, giữ log khi hỏng. Thời gian một lượt chưa đo.
+- Lab chưa dựng thì mỗi bài hỏng với dòng `KHÔNG CHẠY`, không bỏ qua: lượt không thử gì không được hiện màu xanh. Lượt đêm (`.github/workflows/nightly.yml`) chạy 1.000 điểm chia 4 phần song song, hạt giống theo ngày và phần, giữ log khi hỏng. Một phần 250 điểm mất 19 tới 21 phút (đo ngày 25/12/2026 trên runner GitHub, và trên máy dev 20 luồng chạy cả bốn phần cùng lúc); job CI chừng 22 phút, hạn 180 phút.
 
 ### 3.13 Quét đầu ra
 
@@ -903,7 +903,7 @@ Ba bài cần thời gian thật (đứng hình, khởi động Kafka muộn, gi
 - **TD-16** (luật "ít hơn N"): **đề xuất không sinh**, vì tệp luật từ chối chúng.
 - **TD-30** (dòng không giờ bị gửi lại đếm ở hai cửa sổ): **đề xuất dời sang 3A.5**, khi thời gian nguội chặn cảnh báo thứ hai.
 - **TD-04** không đổi: con trỏ phân trang của API chết theo tiến trình, và hai bản `api` sau cân bằng tải không đọc được con trỏ của nhau.
-- Đo khi có số thật: thời gian một lượt 1.000 điểm; lần chạy bù nhiều cửa sổ; 4 luật cùng lúc trên một máy đang nhận log.
+- Đo khi có số thật: lần chạy bù nhiều cửa sổ; 4 luật cùng lúc trên một máy đang nhận log.
 
 ## 12. Cần ddevtk xem
 
