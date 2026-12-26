@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -340,13 +341,20 @@ func TestTopics_NoTimeRetention_INV01(t *testing.T) {
 	for _, topic := range main {
 		setTopicConfig(t, topic, "retention.ms", week)
 	}
-	err := guard()
-	if err == nil {
-		t.Fatal("Guard cho qua topic đang xoá log theo giờ")
-	}
-	for _, topic := range main {
-		if want := "topic " + topic + ": retention.ms is " + week + ", need -1 (no limit); siemctl migrate up fixes it"; !strings.Contains(err.Error(), want) {
-			t.Errorf("lỗi của Guard %q không có %q", err, want)
+	// Mỗi broker áp cấu hình mới vào một lúc khác nhau, và Guard chỉ kể được những topic mà broker trả lời nó đã thấy: hỏi lại tới khi nó kể đủ hai.
+	var refused string
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		if err := guard(); err != nil {
+			refused = err.Error()
+		}
+		missing := slices.IndexFunc(main, func(topic string) bool {
+			return !strings.Contains(refused, "topic "+topic+": retention.ms is "+week+", need -1 (no limit); siemctl migrate up fixes it")
+		})
+		if missing < 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("lỗi của Guard %q không kể %s", refused, main[missing])
 		}
 	}
 
