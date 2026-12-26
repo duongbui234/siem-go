@@ -26,7 +26,8 @@ return &statusError{code: 429, wait: 37 * time.Second}
 channel, message := waits(err, 1, 5)      // tin này đã thử năm lần: backoff(5) = 160s,
                                           // nhưng web.wait = 37s → cả hai là 37s
 final(err)                                // 429 không phải "không" hẳn → false
-putBack                                   // tin: next_attempt_at = bây giờ + 37 giây
+lockChannel                               // khoá kênh trước, rồi mới tới tin (bài 31)
+putBack                                   // tin: next_attempt_at = bây giờ + 37 giây; sửa đủ 1 dòng nên đi tiếp
 markBad                                   // kênh: failures 0 → 1, retry_at = bây giờ + 37 giây
 handOver                                  // failures 1 < 3: không chép gì
 ```

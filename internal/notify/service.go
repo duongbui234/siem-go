@@ -65,14 +65,18 @@ const (
 )
 UPDATE siem.outbox AS o SET attempts = o.attempts + 1, next_attempt_at = now() + $2::interval
 FROM (SELECT id FROM test UNION ALL SELECT id FROM due) AS picked WHERE o.id = picked.id
-RETURNING o.id, o.kind, o.payload, o.created_at, o.attempts`
+RETURNING o.id, o.kind, o.payload, o.created_at, o.attempts, o.next_attempt_at`
 
-	markSent = `UPDATE siem.outbox SET sent_at = now() WHERE id = ANY ($1)`
-	markOK   = `UPDATE siem.notify_channels SET failures = 0, retry_at = NULL, last_ok_at = now(), last_error = NULL WHERE id = $1`
+	// Giao dịch nào đụng cả kênh lẫn tin của nó đều khoá dòng kênh trước (Update, Retry, Test, và hai hàm delivered, failed ở dưới). Hai bên khoá ngược nhau thì chờ nhau, PostgreSQL giết một bên, và bên bị giết có khi là câu ghi "đã gửi".
+	markOK      = `UPDATE siem.notify_channels SET failures = 0, retry_at = NULL, last_ok_at = now(), last_error = NULL WHERE id = $1`
+	markSent    = `UPDATE siem.outbox SET sent_at = now() WHERE id = ANY ($1)`
+	lockChannel = `SELECT FROM siem.notify_channels WHERE id = $1 FOR NO KEY UPDATE`
 
-	putBack = `UPDATE siem.outbox SET next_attempt_at = now() + $2::interval WHERE id = ANY ($1)`
-	// markBad: $4 là bên nhận đã nói rõ là không (sai mật khẩu, kênh bị xoá). Khi đó thử thêm hai lần nữa không cho biết gì hơn, nên kênh đỏ ngay.
-	markBad = `UPDATE siem.notify_channels SET failures = CASE WHEN $4 THEN greatest(failures + 1, $5) ELSE failures + 1 END, retry_at = now() + $2::interval, last_error = $3 WHERE id = $1`
+	// putBack chỉ sửa tin còn đúng mốc giữ $3 mà claim đã ghi. Mốc khác đi là đã có người gọi kênh dậy trong lúc tin đang bay.
+	putBack = `UPDATE siem.outbox SET next_attempt_at = now() + $2::interval WHERE id = ANY ($1) AND next_attempt_at = $3`
+	// markBad: $4 là bên nhận đã nói rõ là không (sai mật khẩu, kênh bị xoá). Khi đó thử thêm hai lần nữa không cho biết gì hơn, nên kênh đỏ ngay. Có tin thử chưa ai đụng tới thì không ghi gì: Test gọi kênh dậy mà không sửa tin nào khác, và người gõ nó đang chờ.
+	markBad = `UPDATE siem.notify_channels SET failures = CASE WHEN $4 THEN greatest(failures + 1, $5) ELSE failures + 1 END, retry_at = now() + $2::interval, last_error = $3
+WHERE id = $1 AND NOT EXISTS (SELECT FROM siem.outbox WHERE channel_id = $1 AND kind = 'test' AND attempts = 0 AND sent_at IS NULL AND dropped_at IS NULL)`
 	// handOver chép mọi tin mà một kênh đỏ còn nợ sang các kênh còn tốt, bỏ qua mức và loại mà các kênh đó chọn. Chạy ở mỗi lần kênh đỏ hỏng thêm, nên tin tới lúc nó đang đỏ cũng được chép; khoá duy nhất của outbox bỏ bản đã có.
 	handOver = `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
 SELECT c.id, o.kind, o.ref_id, o.payload FROM siem.outbox AS o JOIN siem.notify_channels AS red ON red.id = o.channel_id CROSS JOIN siem.notify_channels AS c
@@ -222,16 +226,13 @@ func (s *Service) drain(ctx context.Context, c *Channel) {
 // one nhận một tin của kênh c, hay mọi tin khi chúng đã quá digestFrom, gửi đi, rồi ghi kết quả. more là false khi không còn tin nào. refused là lỗi của kênh, err là lỗi của PostgreSQL; có thể có cả hai. Ba bước là ba giao dịch riêng: không giữ khoá nào của
 // PostgreSQL trong lúc chờ một máy chủ ở bên kia thế giới.
 func (s *Service) one(ctx context.Context, c *Channel) (more bool, refused, err error) {
-	picked, attempts, err := s.pick(ctx, c)
-	if err != nil || len(picked) == 0 {
+	b, err := s.pick(ctx, c)
+	if err != nil || len(b.messages) == 0 {
 		return false, nil, err
 	}
-	m, all := picked[0], make([]uuid.UUID, len(picked))
-	for i := range picked {
-		all[i] = picked[i].ID
-	}
-	if len(picked) > 1 {
-		m = digest(picked)
+	m := b.messages[0]
+	if len(b.messages) > 1 {
+		m = digest(b.messages)
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 	refused = s.deliver(sendCtx, c, m)
@@ -244,23 +245,26 @@ func (s *Service) one(ctx context.Context, c *Channel) (more bool, refused, err 
 	defer cancel()
 	if refused != nil {
 		s.sent.WithLabelValues(c.Name, "error").Inc()
-		channel, message := waits(refused, c.Failures+1, attempts)
-		return false, refused, s.write(markCtx, []step{
-			{putBack, []any{all, message}},
-			{markBad, []any{c.ID, channel, errorKind(refused), final(refused), redAfter}},
-			{handOver, []any{c.ID, redAfter}},
-		})
+		return false, refused, s.write(markCtx, func(tx pgx.Tx) error { return failed(markCtx, tx, c, b, refused) })
 	}
 	s.sent.WithLabelValues(c.Name, "ok").Inc()
 	c.Failures = 0
-	return true, nil, s.write(markCtx, []step{{markSent, []any{all}}, {markOK, []any{c.ID}}})
+	return true, nil, s.write(markCtx, func(tx pgx.Tx) error { return delivered(markCtx, tx, c, b) })
 }
 
-// pick nhận các tin sẽ gửi trong lượt này, và trả số lần đã thử của tin bị thử nhiều nhất.
-func (s *Service) pick(ctx context.Context, c *Channel) (picked []Message, attempts int, err error) {
+// batch là các tin nhận trong một lượt gửi; rỗng là không có tin nào tới hạn.
+type batch struct {
+	messages []Message
+	ids      []uuid.UUID
+	attempts int       // của tin bị thử nhiều nhất, tính cả lần này
+	heldTo   time.Time // mốc giữ mà claim ghi lên mọi tin trong lượt; failed dùng nó để biết có ai đụng vào tin từ lúc đó
+}
+
+// pick nhận các tin sẽ gửi trong lượt này của kênh c, và giữ chúng trong holdFor.
+func (s *Service) pick(ctx context.Context, c *Channel) (b batch, err error) {
 	rows, err := s.cfg.DB.Query(ctx, claim, c.ID, holdFor, digestFrom, maxDigest)
 	if err != nil {
-		return nil, 0, fmt.Errorf("claim messages: %w", err)
+		return batch{}, fmt.Errorf("claim messages: %w", err)
 	}
 	var (
 		id      uuid.UUID
@@ -269,14 +273,47 @@ func (s *Service) pick(ctx context.Context, c *Channel) (picked []Message, attem
 		at      time.Time
 		tried   int
 	)
-	if _, err := pgx.ForEachRow(rows, []any{&id, &kind, &payload, &at, &tried}, func() error {
-		picked = append(picked, compose(id, kind, bytes.Clone(payload), at))
-		attempts = max(attempts, tried)
+	if _, err := pgx.ForEachRow(rows, []any{&id, &kind, &payload, &at, &tried, &b.heldTo}, func() error {
+		b.messages = append(b.messages, compose(id, kind, bytes.Clone(payload), at))
+		b.ids = append(b.ids, id)
+		b.attempts = max(b.attempts, tried)
 		return nil
 	}); err != nil {
-		return nil, 0, fmt.Errorf("claim messages: %w", err)
+		return batch{}, fmt.Errorf("claim messages: %w", err)
 	}
-	return picked, attempts, nil
+	return b, nil
+}
+
+// delivered ghi trong tx rằng các tin của b đã tới nơi, và kênh c tốt.
+func delivered(ctx context.Context, tx pgx.Tx, c *Channel, b batch) error {
+	if _, err := tx.Exec(ctx, markOK, c.ID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, markSent, b.ids)
+	return err
+}
+
+// failed ghi trong tx rằng kênh c vừa từ chối b vì lỗi refused: tin và kênh cùng lùi, và kênh đỏ thì phần nó còn nợ được giao cho kênh khác.
+//
+// Người vận hành gọi kênh dậy đúng lúc tin đang bay thì lệnh của họ thắng: lần hỏng này nói về mật khẩu hay mạng của lúc trước đó, nên không đếm và không ghi quãng lùi đè lên. Nhịp kế thử lại, và lần đó mới nói kênh giờ ra sao. Khoá kênh trước khi so mốc, nên
+// lệnh kia hoặc đã xong và thấy được ở đây, hoặc đến sau và tự xoá quãng lùi này.
+func failed(ctx context.Context, tx pgx.Tx, c *Channel, b batch, refused error) error {
+	if _, err := tx.Exec(ctx, lockChannel, c.ID); err != nil {
+		return err
+	}
+	channel, message := waits(refused, c.Failures+1, b.attempts)
+	tag, err := tx.Exec(ctx, putBack, b.ids, message, b.heldTo)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() < int64(len(b.ids)) {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, markBad, c.ID, channel, errorKind(refused), final(refused), redAfter); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, handOver, c.ID, redAfter)
+	return err
 }
 
 // waits trả hai quãng chờ sau một lần hỏng: của cả kênh, đã hỏng failures lần liền, và của riêng tin vừa thử, đã thử attempts lần. Bên nhận bảo chờ bao lâu thì cả hai chờ đúng chừng ấy: gõ cửa sớm hơn thì Telegram chỉ bắt chờ thêm, muộn hơn thì tin tới muộn vô ích.
@@ -301,22 +338,12 @@ func final(err error) bool {
 	return errors.Is(err, errSealed) || errors.Is(err, errBadURL) || errors.Is(err, errNoTLS)
 }
 
-// step là một câu ghi cùng tham số của nó.
-type step struct {
-	sql  string
-	args []any
-}
-
-// write chạy các câu ghi trong một giao dịch.
-func (s *Service) write(ctx context.Context, steps []step) error {
-	return pgx.BeginFunc(ctx, s.cfg.DB, func(tx pgx.Tx) error {
-		for _, st := range steps {
-			if _, err := tx.Exec(ctx, st.sql, st.args...); err != nil {
-				return fmt.Errorf("record the result of a message: %w", err)
-			}
-		}
-		return nil
-	})
+// write chạy record trong một giao dịch: kết quả của một lần gửi được ghi trọn, hay không ghi gì và tin tự tới hạn lại sau holdFor.
+func (s *Service) write(ctx context.Context, record func(pgx.Tx) error) error {
+	if err := pgx.BeginFunc(ctx, s.cfg.DB, record); err != nil {
+		return fmt.Errorf("record the result of a message: %w", err)
+	}
+	return nil
 }
 
 // deliver mở bí mật của kênh rồi gửi. ctx phải có hạn.

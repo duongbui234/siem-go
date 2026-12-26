@@ -26,7 +26,7 @@ Tối đa năm giây sau, `look` thấy kênh `mail` có tin tới hạn và b�
 ```go
 claim          // attempts 0 → 1, next_attempt_at = bây giờ + 1 phút, COMMIT
 deliver(…)     // mở bí mật, nối, STARTTLS, đăng nhập, DATA → máy chủ trả "250 queued"
-markSent       // sent_at = bây giờ, COMMIT
+delivered      // một giao dịch: markOK (kênh tốt), rồi markSent (sent_at = bây giờ), COMMIT
 ```
 
 Giết tiến trình ở ba chỗ:
@@ -35,9 +35,23 @@ Giết tiến trình ở ba chỗ:
 |---|---|---|
 | Trước `claim` | Tin chưa ai đụng | Tiến trình kế gửi |
 | Sau `claim`, trước khi máy chủ nhận | `sent_at` rỗng, tới hạn sau 1 phút | Gửi lại. Một thư |
-| Sau "250 queued", trước `markSent` | Như trên | Gửi lại, **cùng mã**. Hai thư |
+| Sau "250 queued", trước `delivered` | Như trên | Gửi lại, **cùng mã**. Hai thư |
 
 Không có chỗ thứ tư, nơi tin bị ghi là đã gửi mà chưa ai nhận.
+
+Giờ cho máy chủ thư hỏng, và cho bạn gõ `siemctl notify retry mail` đúng lúc tin đang bay. Kênh đã hỏng 5 lần liền:
+
+```go
+claim            // 10:00:00  next_attempt_at = 10:01:00; Go nhớ heldTo = 10:01:00
+deliver(…)       // 10:00:00  đang chờ máy chủ…
+Retry            // 10:00:08  retry_at = NULL, next_attempt_at = 10:00:08
+                 // 10:00:20  deliver trả lỗi hết giờ → failed:
+lockChannel      //           khoá dòng của kênh
+putBack          //           … AND next_attempt_at = 10:01:00 → tin đang là 10:00:08 → sửa 0 dòng
+RowsAffected() < 1  // đúng → return nil: markBad và handOver không chạy
+```
+
+Nhịp kế thấy tin tới hạn và gửi lại ngay. Trước đây `putBack` không so mốc: nó ghi 10:05:40 (lần hỏng thứ sáu, lùi 320 giây) đè lên, và lệnh bạn vừa gõ coi như chưa gõ.
 
 ## 3. Khái niệm mới
 
@@ -50,6 +64,10 @@ Nhờ vậy có chỗ cho luật "một nguyên nhân, một tin": ClickHouse ch
 **`FOR UPDATE SKIP LOCKED`.** Hai bản `jobs` cùng tìm tin. `FOR UPDATE` thường thì bản thứ hai đứng chờ bản thứ nhất. Thêm `SKIP LOCKED` thì nó bỏ qua dòng đang bị khoá và lấy dòng kế: một bảng thành một hàng đợi, không cần Redis hay BullMQ.
 
 **Không giữ khoá trong lúc chờ mạng.** Khoá dòng chỉ sống trong câu `claim`. Nếu giữ nó suốt lúc gửi thì một máy chủ thư treo giữ một kết nối PostgreSQL và một giao dịch mở. Thay vào đó, `next_attempt_at` bị đẩy đi một phút: "đừng ai đụng vào tin này trong một phút". Nó phải dài hơn hạn gửi 20 giây.
+
+**So với giá trị mình đã ghi, thay vì giữ khoá.** Khoá đã nhả từ lúc `claim` xong, nên trong 20 giây sau đó ai cũng sửa được tin. Lúc quay lại, `WHERE next_attempt_at = $3` hỏi "tin còn đúng như tôi để lại không", và số dòng sửa được là câu trả lời. Giống `UPDATE … WHERE version = 7` ở TypeORM, chỉ là không cần thêm cột `version`: mốc giữ đã là một dấu riêng của lượt gửi này.
+
+**Mọi giao dịch khoá theo cùng một thứ tự.** `Update` khoá kênh rồi tới tin. Câu ghi kết quả trước đây khoá tin rồi tới kênh. Hai bên gặp nhau ở giữa: mỗi bên giữ thứ bên kia cần, và sau một giây PostgreSQL giết một bên (`40P01`). Bên bị giết là câu ghi "đã gửi" thì một phút sau người nhận có thư thứ hai. Không cần thử lại hay khoá to hơn, chỉ cần ai cũng khoá kênh trước. `FOR NO KEY UPDATE` ở `lockChannel` là khoá vừa đủ: nó chặn người sửa kênh, không chặn người chèn tin mới trỏ tới kênh.
 
 **`net/smtp` không có hạn thời gian.** `smtp.SendMail` nhận năm tham số và không tham số nào là `ctx`. Máy chủ nhận kết nối rồi im thì goroutine kẹt mãi. Nên phải tự nối, rồi đặt hạn lên kết nối:
 
@@ -70,7 +88,7 @@ stop := context.AfterFunc(ctx, func() { conn.Close() })     // bị huỷ thì c
 
 ## 5. Thử phá
 
-Đã tự thử ngày 26/12/2026.
+Đã tự thử ngày 26 và 27/12/2026.
 
 | Đổi | Thấy gì |
 |---|---|
@@ -81,6 +99,9 @@ stop := context.AfterFunc(ctx, func() { conn.Close() })     // bị huỷ thì c
 | Tiêu đề không lọc xuống dòng | `TestNotify_EvilStrings_T04` |
 | Hệ quả chỉ đợi 3 phút | `TestIssues_SearchLateOutlivesItsCause`. Bài này viết sau một lần đo thật: cắt ClickHouse trên lab thì hai thư tới, cách nhau một phút, trong khi mọi bài gieo sẵn sự cố đều xanh |
 | Tin về hệ quả được xét trước khi nguyên nhân được ghi | Cùng bài. Đây là lỗi thật: các việc được đồng bộ theo thứ tự khai, nên phải xếp việc nào thấy nguyên nhân lên trước |
+| `putBack` không so mốc giữ | `TestChannel_WokenWhileSending`: gõ `notify retry` xong mà nhịp kế không gửi gì |
+| `markBad` không nhìn tin thử đang chờ | Cùng bài, ca `notify test` |
+| Bỏ `lockChannel`, hay đổi thứ tự hai câu trong `delivered` hoặc `Retry` | `TestChannel_OneLockOrder`: `deadlock detected`. Lỗi thật, lộ ra lúc sửa TD-45 ngày 27/12/2026 |
 | Một goroutine cho mọi kênh | `TestChannel_HangingOneDoesNotBlockTheOther`. Lần đầu bài không bắt được, vì kênh tốt đứng trước theo tên; phải đặt tên kênh treo là `a-treo` |
 
 ## 6. Tự kiểm

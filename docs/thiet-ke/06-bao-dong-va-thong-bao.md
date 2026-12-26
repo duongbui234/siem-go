@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 27/12/2026 (17), khi trả TD-45:** lệnh của người vận hành thắng lần gửi đang bay, và mọi giao dịch khoá kênh trước, tin sau (mục 3.7).
+
 **Thay đổi 27/12/2026 (16), ddevtk chốt:** làm báo động "mốc đối soát chậm" mà bản trước bỏ: khoá `reconcile-late`, việc nền `watermark-check` (mục 3.13).
 
 **Thay đổi 27/12/2026 (15), sau bài thoát 7:** thêm bài diễn tập làm mọi báo động kêu (`internal/e2e/drill_test.go`, `make alarm-drill`); `TestAlarms_EveryOneCanFire` đòi thêm mỗi khoá có một kịch bản ở đó, và không tính tệp đó là bài thử (mục 9). Thư không nói của bản cài nào: TD-42.
@@ -265,7 +267,9 @@ trên 20 tin chờ  →  gom thành một tin: tổng số và 20 mã đầu
 - **Bí mật của kênh** nằm trong `secret_sealed`: AES-256-GCM (gói `secretbox`), khoá là `SIEM_INSTALL_KEY`, đi từ `secrets.env` như mọi bí mật khác của bản cài; dữ liệu kèm là mã kênh và `target`. Đổi đích mà không nhập lại bí mật thì không mở được: chặn việc lái một token đang có sang máy khác (ca nano số 18).
 - **Dấu của khoá** ở `siem.install.key_check`: `siemctl migrate up` ghi lần đầu, và từ đó từ chối mọi khoá khác. Nhờ vậy gõ nhầm khoá lúc dựng lại máy thì biết ngay, không phải tới lần gửi đầu tiên. Bản cài cũ được `install-key.sh` thêm khoá khi lên bản mới; script không bao giờ thay khoá đang có.
 - **Đích của email** là một dòng: `smtp://người-dùng@máy:cổng/người-nhận`, thêm `?from=` khi khác tên đăng nhập. Không bao giờ có mật khẩu trong đó. Đổi máy chủ, tên đăng nhập hay người nhận đều là đổi đích, nên phải nhập lại mật khẩu. Cổng 465 là TLS từ đầu, mọi cổng khác là STARTTLS; máy chủ không nói TLS thì không gửi.
-- **Quãng lùi nằm ở kênh.** Lùi theo từng tin thì hai mươi tin chờ là hai mươi lần gõ sai mật khẩu mỗi lượt. Sửa kênh hay `notify retry` thì thử lại ngay.
+- **Quãng lùi nằm ở kênh.** Lùi theo từng tin thì hai mươi tin chờ là hai mươi lần gõ sai mật khẩu mỗi lượt. Sửa kênh, `notify retry` hay `notify test` thì thử lại ngay.
+- **Lệnh của người thắng lần gửi đang bay.** Lần gửi đó hỏng sau khi có lệnh thì nó nói về mật khẩu hay mạng của lúc trước lệnh: không đếm là kênh hỏng, không ghi quãng lùi, nhịp kế thử lại. Nhận ra bằng mốc giữ mà lúc nhận tin đã ghi lên từng tin: mốc đổi là đã có người đụng vào. `notify test` không đổi tin nào khác, nên dấu của nó là một tin thử chưa ai gửi.
+- **Khoá kênh trước, tin sau,** ở mọi giao dịch ghi cả hai bảng. Ngược nhau thì hai bên chờ nhau và PostgreSQL giết một bên; bên đó là câu ghi "đã gửi" thì người nhận có hai thư.
 - **Tin cũng có quãng lùi riêng,** theo số lần chính nó đã thử, và tin chờ quãng dài hơn trong hai quãng. Kênh gửi được một tin là hết lùi; một tin mà bên nhận không bao giờ nhận sẽ đứng đầu hàng mãi nếu nó không tự lùi ra sau.
 - **Tắt một kênh** (`notify update -enabled=false`) thì tin nó còn nợ được giao cho mọi kênh khác đang bật. Không còn kênh nào thì tin nằm lại, và lệnh nói còn bao nhiêu.
 - **Một tin được giữ một phút** cho người đang gửi nó (hạn gửi là 20 giây). Chết giữa chừng thì sau một phút tin tới hạn lại.

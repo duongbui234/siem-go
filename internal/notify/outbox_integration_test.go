@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -261,6 +263,142 @@ func TestChannel_BacksOffAsAWhole(t *testing.T) {
 	})
 }
 
+// heldDialer là đường ra ngoài đứng lại giữa lần gửi: báo ở started khi có người nối, chờ release đóng rồi trả lỗi. Nhờ vậy bài chen được một lệnh của người vận hành vào đúng lúc tin đang bay.
+type heldDialer struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+// DialContext luôn hỏng, sau khi release đóng hay ctx hết.
+func (h heldDialer) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	h.started <- struct{}{}
+	select {
+	case <-h.release:
+	case <-ctx.Done():
+	}
+	return nil, errors.New("mạng hỏng")
+}
+
+// failMidway cho p gửi một tin bằng đường ra bị giữ, chạy during lúc tin đang bay, rồi để lần gửi đó hỏng và chờ nó ghi xong.
+func (p *post) failMidway(t *testing.T, during func()) {
+	t.Helper()
+	held := heldDialer{started: make(chan struct{}), release: make(chan struct{})}
+	s := p.service(t, func(c *Config) { c.Out = both{held, nil} })
+	if err := s.look(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	<-held.started
+	during()
+	close(held.release)
+	s.wg.Wait()
+}
+
+// TestChannel_WokenWhileSending: người vận hành gõ `notify retry`, `notify test` hay sửa mật khẩu đúng lúc một lần gửi đang bay. Lần đó hỏng thì kết quả của nó nói về lúc trước lệnh, nên không được ghi quãng lùi mới đè lên lệnh (TD-45), và không được làm kênh vừa sửa thành đỏ. Không ai gõ gì thì lần hỏng vẫn được đếm và kênh vẫn lùi.
+func TestChannel_WokenWhileSending(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		during   func(t *testing.T, p *post)
+		failures int // sau lần hỏng
+		letters  int // thư đi được ở nhịp ngay sau đó
+	}{
+		{"không ai gõ gì", func(*testing.T, *post) {}, 6, 0},
+		{"notify retry", func(t *testing.T, p *post) {
+			if n, err := Retry(t.Context(), p.admin, "mail"); err != nil || n != 1 {
+				t.Errorf("Retry = %d, %v", n, err)
+			}
+		}, 5, 1},
+		{"notify update", func(t *testing.T, p *post) {
+			secret := logging.Secret("mat-khau-moi")
+			if _, err := Update(t.Context(), p.admin, p.key, "mail", Change{Secret: &secret}); err != nil {
+				t.Error(err)
+			}
+		}, 0, 1},
+		// Chỉ tin thử đi: tin kia đã tự lùi, vì lệnh này không đòi gửi lại nó.
+		{"notify test", func(t *testing.T, p *post) {
+			mail, err := Find(t.Context(), p.admin, "mail")
+			if err != nil {
+				t.Error(err)
+			}
+			p.exec(t, wakeChannel, mail.ID)
+			p.exec(t, insertTest, uuid.New(), mail.ID)
+		}, 5, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := newPost(t)
+			p.put(t, "a:open")
+			p.exec(t, "UPDATE siem.notify_channels SET failures = 5") // quãng lùi kế là 5 phút: bị ghi đè thì nhịp sau không gửi gì
+			p.failMidway(t, func() { tt.during(t, p) })
+			if c, err := Find(t.Context(), p.admin, "mail"); err != nil || c.Failures != tt.failures {
+				t.Errorf("kênh hỏng %d lần liền, %v; muốn %d", c.Failures, err, tt.failures)
+			}
+			pass(t, p.service(t))
+			if n := len(p.got()); n != tt.letters {
+				t.Errorf("nhịp kế gửi %d thư, muốn %d", n, tt.letters)
+			}
+		})
+	}
+}
+
+// TestChannel_OneLockOrder: Update khoá dòng kênh rồi mới tới các tin của nó. Ai ghi cùng hai bảng đó mà khoá ngược thứ tự thì hai bên chờ nhau, và PostgreSQL giết một bên; bên bị giết là câu ghi "đã gửi" thì người nhận có hai thư. Bài đứng vào giữa hai câu của Update, chờ bên kia phải đợi khoá, rồi làm nốt câu sau.
+func TestChannel_OneLockOrder(t *testing.T) {
+	t.Parallel()
+	// rival chạy ở goroutine khác, nên trả lỗi thay vì gọi t.Fatal.
+	for _, tt := range []struct {
+		name  string
+		rival func(ctx context.Context, p *post, s *Service) error
+	}{
+		{"gửi được", func(ctx context.Context, _ *post, s *Service) error { return s.look(ctx) }},
+		{"gửi hỏng", func(ctx context.Context, p *post, s *Service) error {
+			p.set(func(s *mailServer) { s.refuse["MAIL"] = "451 try later" })
+			return s.look(ctx)
+		}},
+		{"notify retry", func(ctx context.Context, p *post, _ *Service) error {
+			_, err := Retry(ctx, p.admin, "mail")
+			return err
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := newPost(t)
+			p.put(t, "a:open")
+			mail, err := Find(t.Context(), p.admin, "mail")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := p.service(t)
+			var rival sync.WaitGroup
+			if err := pgx.BeginFunc(t.Context(), p.admin, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(t.Context(), wakeChannel, mail.ID); err != nil {
+					return err
+				}
+				rival.Go(func() {
+					if err := tt.rival(t.Context(), p, s); err != nil {
+						t.Error(err)
+					}
+				})
+				until(t, "bên kia đứng chờ khoá", func() bool {
+					var n int
+					if err := p.admin.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
+						t.Fatal(err)
+					}
+					return n == 1
+				})
+				_, err := tx.Exec(t.Context(), retryWaiting, mail.ID)
+				return err
+			}); err != nil {
+				t.Errorf("Update bị chặn: %v", err)
+			}
+			rival.Wait()
+			s.wg.Wait()
+			if log := p.log.String(); strings.Contains(log, "message store") {
+				t.Errorf("lần ghi kết quả hỏng:\n%s", log)
+			}
+		})
+	}
+}
+
 // TestChannel_HangingOneDoesNotBlockTheOther: máy chủ của một kênh nhận kết nối rồi im; kênh kia vẫn gửi trong vài giây.
 func TestChannel_HangingOneDoesNotBlockTheOther(t *testing.T) {
 	t.Parallel()
@@ -420,11 +558,6 @@ func TestChannel_RedHandsOverBacklog(t *testing.T) {
 		until(t, "một lần hỏng nữa", func() bool { return mail().Failures == n })
 		if _, sent := web.last(); n < 3 && sent != 0 {
 			t.Fatalf("phone đã nhận %d tin khi mail mới hỏng %d lần", sent, n)
-		}
-		// Sau lần thứ ba thì không hẹn lại nữa. Hẹn lại là có lần thử thứ tư còn đang bay lúc bài chữa máy chủ rồi gọi Retry,
-		// và lần hỏng đó ghi quãng lùi mới đè lên chỗ Retry vừa xoá (TD-45).
-		if n == 3 {
-			break
 		}
 		p.exec(t, "UPDATE siem.notify_channels SET retry_at = now() WHERE name = 'mail'")
 		p.exec(t, "UPDATE siem.outbox SET next_attempt_at = now() WHERE sent_at IS NULL")

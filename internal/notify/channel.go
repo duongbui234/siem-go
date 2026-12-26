@@ -266,19 +266,18 @@ const (
 	dropTest   = `UPDATE siem.outbox SET dropped_at = now() WHERE id = $1 AND sent_at IS NULL`
 )
 
-// Retry cho kênh name gửi lại ngay mọi tin đang chờ, và trả số tin đó.
+// Retry cho kênh name gửi lại ngay mọi tin đang chờ, và trả số tin đó. Một lần gửi đang bay mà hỏng sau lệnh này thì không ghi đè lên nó (failed ở service.go).
 func Retry(ctx context.Context, db DB, name string) (n int64, err error) {
 	c, err := Find(ctx, db, name)
 	if err != nil {
 		return 0, err
 	}
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, retryWaiting, c.ID)
-		if err != nil {
+		if _, err := tx.Exec(ctx, wakeChannel, c.ID); err != nil { // kênh trước, tin sau
 			return err
 		}
+		tag, err := tx.Exec(ctx, retryWaiting, c.ID)
 		n = tag.RowsAffected()
-		_, err = tx.Exec(ctx, wakeChannel, c.ID)
 		return err
 	})
 	if err != nil {
