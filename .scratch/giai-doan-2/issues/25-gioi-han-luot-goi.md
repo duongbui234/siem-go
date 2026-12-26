@@ -21,3 +21,19 @@
 ## Comments
 
 **26/12/2026, Claude:** phần mã xong, bản cài hằng ngày chạy từ `v0.1.0-49-ge2e3d95`. PostgreSQL đẩy 6 đoạn WAL trong 17 phút, kể cả phần của một lượt sao lưu, thay vì khoảng 17. Số lượt gọi mỗi ngày mới là số tính; ô cuối chờ ảnh trang Caps & Alerts trước 7 giờ sáng Chủ nhật 27/12, giờ Việt Nam, là lúc bộ đếm về 0.
+
+**27/12/2026, ddevtk gửi ảnh trang Caps & Alerts, chụp lúc 03:39 giờ Việt Nam.** Đây là ngày GMT 26/12, có lượt khôi phục thử đầu tiên do timer chạy:
+
+| Mục | Đo được | Giới hạn |
+|---|---|---|
+| Lưu trữ | 97 MB | 10 GB |
+| Tải về | 143 MB | 1 GB |
+| Lượt Class B | 1.077 | 2.500 |
+| Lượt Class C | 618 | 2.500 |
+
+Cả bốn đều dưới giới hạn. Đọc số này thì nhớ:
+
+- Ngày đó lẫn việc gõ tay lúc bật bản cài, và có thể vài giờ còn chạy nhịp cũ, nên không tách được phần nào của riêng timer. Class C cao hơn mức tính từ riêng WAL và lượt xuất (khoảng 330); chưa rõ vì đâu.
+- Khôi phục thử hôm đó mới đọc 175 tệp vì bản cài còn non. Đủ ba ngày là khoảng 430 tệp (12 tệp mỗi lượt, 12 lượt mỗi ngày), nên Chủ nhật sau sẽ cao hơn; số tính là khoảng 1.700 lượt B.
+
+Ô đếm còn thiếu ảnh của một ngày thường.
