@@ -4,8 +4,9 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
-**Thay đổi 26/12/2026 (13), sau khi rà soát mã:** mười hai chỗ làm khác trước.
+**Thay đổi 26/12/2026 (13), sau khi rà soát mã:**
 
+- Đo thật rồi sửa tiếp: ClickHouse chết ra hai tin, vì `search-late` mở sớm hơn `store-late` 4 phút và đóng muộn hơn nửa giờ (mục 3.1).
 - Tin suy từ trạng thái của bảng ở mỗi lượt, không từ "vừa đổi"; một nguyên nhân một tin, hệ quả của nó im (mục 3.1).
 - Không biết thì giữ nguyên, cả ở hàng đợi lẫn ổ của Kafka (mục 3.5, 3.12).
 - Tuổi của log chưa vào kho tính từ lúc cửa nhận nhận nó (mục 3.4); cửa nhận vừa từ chối thì không nguồn nào bị đổ oan (mục 3.6).
@@ -107,29 +108,35 @@ việc "issues", mỗi 30 giây, mỗi việc nền một Held.Tx riêng:
 
 **Tin suy từ trạng thái.** Bước 3 hỏi "bây giờ đáng nói gì", không phải "lượt này vừa đổi gì". Khoá duy nhất của outbox bỏ tin đã có, nên kể lại ở mỗi lượt là vô hại. Nhờ vậy tin bị hoãn tự ra ở lượt sau, và kênh vừa khai nhận đúng một tin về mỗi sự cố đang mở, với lý do gần nhất.
 
-**Một nguyên nhân, một tin.** ClickHouse chết mười phút thì có khoảng năm sự cố, mà người đọc cần một:
+**Một nguyên nhân, một tin.** Đo thật ngày 26/12/2026: cắt ClickHouse 14 phút trên một bản cài vừa bật 6 phút, giờ tính từ lúc cắt:
 
 ```text
-09:00  ClickHouse chết
-09:06  store-late                     →  tin gấp "log nhận từ 09:00 chưa vào kho"
-09:06  rule-late:do-mat-khau          →  mở, chưa nói: store-late đang mở
-09:07  job-late:source-check          →  mở, chưa nói
-09:20  ClickHouse sống lại; 09:21 store-late đóng
-09:22  luật đuổi kịp, việc nền chạy lại  →  cả hai tự đóng, không tin nào
+ 0:00  ClickHouse chết
+ 2:00  search-late                      →  mở, chưa nói: có thể store-late sắp mở
+ 4:00  job-late:source-check            →  mở, chưa nói
+ 6:00  store-late                       →  tin gấp "log nhận từ … chưa vào kho"
+ 6:00  rule-late của hai luật           →  mở, không nói: store-late đang mở
+14:00  ClickHouse sống lại
+15:00  store-late, rule-late, job-late đóng
+43:32  search-late đóng, vì cửa sổ 30 phút của nó vẫn chứa đoạn hỏng tới lúc này  →  không nói
 ```
 
-| Đang mở, hay vừa đóng chưa quá 10 phút | Thì im |
-|---|---|
-| `store-late` | `search-late`, `rule-late:`, `job-late:` của việc cần ClickHouse |
-| `search-late` | `rule-late:` |
-| `ingest-failing` | `queue-unmeasured`, `job-late:` của việc cần Kafka |
-| `queue-unmeasured` | `job-late:` của việc cần Kafka |
+Cả thảy một tin. Cắt Kafka 14 phút cũng một tin, `ingest-failing`, sau 1 phút; bốn sự cố kia im.
 
-- Sự cố ở cột phải đợi 3 phút từ lúc mở rồi mới được nói, vì nguyên nhân thường lộ ra sau hệ quả một hai phút. `siemctl issues` vẫn in đủ mọi sự cố ngay.
+| Khi cái này đang mở | Thì im | Đóng rồi còn che |
+|---|---|---|
+| `store-late` | `search-late` | 45 phút |
+| `store-late` | `rule-late:`, `job-late:` của việc cần ClickHouse | 10 phút |
+| `search-late` | `rule-late:` | 10 phút |
+| `ingest-failing` | `queue-unmeasured`, `job-late:` của việc cần Kafka | 10 phút |
+| `queue-unmeasured` | `job-late:` của việc cần Kafka | 10 phút |
+
+- Sự cố ở cột "thì im" luôn đợi 6 phút từ lúc mở rồi mới được nói, vì nguyên nhân có khi lộ ra sau nó. `siemctl issues` vẫn in đủ mọi sự cố ngay.
+- Trong một lượt, việc thấy nguyên nhân gốc được ghi trước. `search-late` vừa là nguyên nhân vừa là hệ quả nên đứng giữa.
 - `ingest-failing` không bao giờ là hệ quả: log đang bị từ chối là chuyện nặng nhất.
-- Lời nhắc 24 giờ không bị che. Quá 10 phút từ lúc nguyên nhân đóng mà hệ quả vẫn mở thì nó là chuyện riêng, và được nói.
+- Lời nhắc 24 giờ không bị che. Hết quãng che mà hệ quả vẫn mở thì nó là chuyện riêng, và được nói.
 - `app` khai việc nào cần ClickHouse, việc nào cần Kafka. Bỏ sót một việc chỉ là thừa một tin.
-- **Cái mất:** luật tự nó hỏng đúng lúc kho cũng chết thì tin về luật tới muộn, chậm nhất là lời nhắc 24 giờ. Và `rule-late`, `search-late` đứng một mình tới muộn hơn trước 3 phút.
+- **Cái mất:** luật tự nó hỏng đúng lúc kho cũng chết thì tin về luật tới muộn, chậm nhất là lời nhắc 24 giờ. Kho chậm mà không chết, tức `search-late` đứng một mình, thì tin tới sau khoảng 8 phút thay vì 2; luật hay việc nền tự nó trễ cũng muộn thêm 6 phút.
 - Sự cố mở ra đã gấp thì dòng log của nó là ERROR, như khi nhẹ thành gấp.
 
 "Không biết" là chỗ dễ sai nhất. Kho chết thì việc `archive` không chạy được; coi danh sách cũ của nó là hiện tại thì một sự cố đã hết vẫn mở, còn coi là rỗng thì mọi sự cố của nó tự đóng đúng lúc hệ đang hỏng. Vì vậy trạng thái đứng yên, và bản thân việc `archive` không chạy là một sự cố của `issues`.
@@ -213,9 +220,9 @@ Mỗi phút, hỏi kho giờ nhận mới nhất của từng nguồn trong ph�
 
 Im = (giờ kho đã đủ tới − lần cuối thấy), tính theo mục 3.2. Kho trễ thì "giờ kho đã đủ tới" đứng lại, nên không nguồn nào bị báo oan. Từ 4 nguồn cùng im trong một lượt thì gom thành một sự cố `source-silent:many`. Nguồn chưa gửi lần nào, đã thu hồi hết token, hay `silent_after` là NULL thì không canh.
 
-**Cửa nhận phải thông 5 phút liền** rồi một nguồn mới bị coi là im. siem-go vừa từ chối log mười phút thì nguồn nào cũng im mười phút, và bộ chuyển log cần một lúc để gửi lại phần nó giữ. Đồng hồ 5 phút đó tính lại từ đầu khi lượt tốt trước đã quá 3 phút (Kafka, kho hay `jobs` vừa chết), khi hàng đợi bắt `ingest` ngừng nhận, hay khi `ingest-failing` đang mở. Nguồn đã bị báo từ trước mà chưa gửi lại thì sự cố của nó vẫn mở.
+**Cửa nhận phải thông 5 phút liền** rồi một nguồn mới bị coi là im. siem-go vừa từ chối log mười phút thì nguồn nào cũng im mười phút, và bộ chuyển log cần một lúc để gửi lại phần nó giữ. Đồng hồ 5 phút đó tính lại từ đầu khi lượt tốt trước đã quá 3 phút (Kafka, kho hay `jobs` vừa chết), khi hàng đợi bắt `ingest` ngừng nhận, hay khi `ingest-failing` đang mở và lượt thử gần nhất còn bị từ chối. Phải đủ cả hai: một yêu cầu rớt lẻ không tính, và sự cố đó còn mở nửa giờ sau khi cửa đã thông. Nguồn đã bị báo từ trước mà chưa gửi lại thì sự cố của nó vẫn mở.
 
-**Cái mất:** nguồn chết đúng lúc cửa nhận cũng hỏng thì biết muộn, sau khi cửa thông lại 5 phút. Token của sự kiện thử bị thu hồi thì `ingest-failing` mở mãi, và trong lúc đó không nguồn mới nào bị báo im: phải sửa `ingest-failing` trước.
+**Cái mất:** nguồn chết đúng lúc cửa nhận cũng hỏng thì biết muộn, sau khi cửa thông lại 5 phút (đo: đúng 5 phút, với cả ClickHouse lẫn Kafka chết 14 phút; nguồn khoẻ không bị báo). Token của sự kiện thử bị thu hồi thì `ingest-failing` mở mãi, và trong lúc đó không nguồn mới nào bị báo im: phải sửa `ingest-failing` trước.
 
 Khi viết mã, việc này tên `source-check`:
 
@@ -460,7 +467,8 @@ WHERE NOT isempty(o);
 | Số nguồn canh trong một lượt | Không chặn | | `source_seen` một dòng mỗi nguồn, `source_gaps` bảy |
 | `probe_buckets` | 28 ngày, 8.064 dòng | Xoá dòng cũ | Cửa sổ của NFR-19 |
 | Tin gom trong một lần | 5.000 | Phần còn lại gom ở lần sau | Đoán |
-| Hệ quả đợi nguyên nhân; nguyên nhân đã đóng còn che | 3 phút; 10 phút | Được nói như một chuyện riêng | `store-late` mở sau 6 phút (đo); ngưỡng của việc nền là 5 phút, nên có thể lộ ra trước nó một phút |
+| Hệ quả đợi nguyên nhân | 6 phút | Được nói như một chuyện riêng | Đo: `search-late` mở sau 2 phút, `store-late` sau 6 |
+| Nguyên nhân đã đóng còn che hệ quả | 10 phút; 45 phút với `search-late` | Như trên | Luật đuổi kịp trong một phút (đo); cửa sổ ngắn 30 phút của ngân sách lỗi, tròn lên 35 |
 | Cửa nhận thông bao lâu rồi mới đổ cho nguồn | 5 phút | | Bộ chuyển log gửi lại trong một hai phút |
 | Dòng đã gửi trong `outbox` | **Chưa có trần** (TD-40) | Bảng lớn dần, khoảng 1 KB mỗi tin mỗi kênh | Nghìn tin một ngày là 0,4 GB một năm |
 
@@ -538,7 +546,7 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | `siem_app` không xoá, không thêm kênh | `TestNotify_AppCannotHide` |
 | Chết giữa lúc gửi và lúc ghi | `TestOutbox_KillBetweenSendAndMark`, `TestOutbox_KillBeforeSend` |
 | Sự cố và tin cùng một giao dịch | `TestIssues_SameTxAsMessage_INV05` |
-| Một nguyên nhân một tin; kênh vừa khai nghe đúng một lần | `TestIssues_OneCauseOneMessage`, `TestIssues_NewChannelHearsOnce` |
+| Một nguyên nhân một tin; kênh vừa khai nghe đúng một lần | `TestIssues_OneCauseOneMessage`, `TestIssues_SearchLateOutlivesItsCause`, `TestIssues_NewChannelHearsOnce` |
 | Ai nhận tin nào; tắt kênh thì tin sang kênh khác | `TestTell_WhoGetsWhat`, `TestChannel_DisabledHandsOverDebt` |
 | Không biết thì giữ nguyên | `TestQueueProblems_INV06`, `TestDiskReport_Next_INV06` |
 | Cửa nhận từ chối không phải là nguồn im | `TestSilence_ClosedDoorIsNotSilence`, `TestReceivedAt` |

@@ -8,7 +8,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 - Hết thì tự đóng, không có tin nào. Còn mở sau 24 giờ thì nhắc một lần.
 - "Bao lâu" chỉ tính lúc siem-go chạy. Tắt máy qua đêm không sinh báo động nào.
 - Khoá kết thúc bằng `:` hay `-` là có tên đi sau, ví dụ `source-silent:bastion`. Riêng nguồn im (`source-silent:`) và luật (`rule-late:`, `rule-disabled:`, `rule-gap:`) thì từ bốn cái cùng loại gom thành một, `…:many`.
-- **Một nguyên nhân, một tin.** ClickHouse chết thì chỉ `store-late` thành tin. Luật trễ và việc nền trễ vì nó vẫn hiện ở `siemctl issues`, và chỉ thành tin khi còn mở 10 phút sau khi kho đã sống lại. Chúng luôn đợi 3 phút trước khi được nói, để nguyên nhân kịp lộ ra.
+- **Một nguyên nhân, một tin.** ClickHouse chết thì chỉ `store-late` thành tin. Luật trễ và việc nền trễ vì nó vẫn hiện ở `siemctl issues`, và chỉ thành tin khi còn mở 10 phút sau khi kho đã sống lại (`search-late` là 45 phút, vì nó tính trên nửa giờ gần nhất). Chúng luôn đợi 6 phút trước khi được nói, để nguyên nhân kịp lộ ra.
 
 ## Log có vào không
 
@@ -69,7 +69,7 @@ Hai chuyện không nằm trong bảng, vì siem-go không báo được chúng:
 
 `TestAlarms_EveryOneCanFire` chỉ biết có bài nêu khoá đó, không biết bài ấy có làm báo động kêu thật hay không. Vì vậy vẫn cần bảng này.
 
-Bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đòi mỗi dòng ở trên có một thư thật. Chưa có thư nào, vì chưa khai kênh nào. Những gì đã đo trên hệ thật, chưa qua thư:
+Bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đòi mỗi dòng ở trên có một thư thật. Chưa có thư nào, vì chưa khai kênh thật nào. Những gì đã đo trên hệ thật, chưa qua thư:
 
 | Khoá | Ngày | Thấy gì |
 |---|---|---|
@@ -77,3 +77,5 @@ Bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-đ�
 | `store-late` | 26/12/2026 | ClickHouse chết, mở sau 6 phút; sống lại thì đóng sau 1 phút |
 | `source-silent:` | 26/12/2026 | Nguồn ngừng gửi, mở sau 8 phút 41 giây; gửi lại thì đóng sau 1 phút |
 | `disk-low` | 26/12/2026 | Tự kêu trên máy dev khi còn 11,8 GB |
+
+Cắt thật ClickHouse, rồi Kafka, mỗi lần 14 phút, với một webhook thử nhận tin (26/12/2026): mỗi lần đúng một tin về nguyên nhân, dù `siemctl issues` có tới sáu sự cố. Một nguồn chết cùng lúc thì có tin của riêng nó, 5 phút sau khi mọi thứ thông lại.

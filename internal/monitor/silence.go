@@ -47,8 +47,8 @@ ON CONFLICT (source_id) DO UPDATE SET last_at = excluded.last_at WHERE excluded.
 SELECT source_id, (now() AT TIME ZONE 'UTC')::date, quiet FROM unnest($1::text[], $2::interval[]) AS n(source_id, quiet) WHERE quiet >= interval '1 minute'
 ON CONFLICT (source_id, day) DO UPDATE SET longest = excluded.longest WHERE excluded.longest > g.longest`
 
-	// refusing hỏi sự kiện thử có đang bị cửa nhận từ chối không: nguồn thật khi đó cũng vậy.
-	refusing = `SELECT EXISTS (SELECT FROM siem.health_issues WHERE issue_key = '` + ingestFailing + `' AND closed_at IS NULL)`
+	// failing hỏi có sự cố "cửa nhận từ chối sự kiện thử" đang mở không.
+	failing = `SELECT EXISTS (SELECT FROM siem.health_issues WHERE issue_key = '` + ingestFailing + `' AND closed_at IS NULL)`
 
 	dropGaps = `DELETE FROM siem.source_gaps WHERE day <= (now() AT TIME ZONE 'UTC')::date - 7`
 )
@@ -134,14 +134,31 @@ func (p *Pipeline) SourceJob(cfg SilenceConfig) lease.Job {
 // steadySince trả lúc mà từ đó tới giờ không có gì ở phía siem-go cản log vào. Tính lại từ đầu khi lượt tốt trước đã quá steadyGap, hay khi cửa nhận đang từ chối.
 func (cfg SilenceConfig) steadySince(ctx context.Context, old lastReport) (time.Time, error) {
 	now := time.Now()
-	var refused bool
-	if err := cfg.DB.QueryRow(ctx, refusing).Scan(&refused); err != nil {
-		return now, fmt.Errorf("ask whether the ingest door refuses events: %w", err)
+	refusing, err := cfg.refusing(ctx)
+	if err != nil {
+		return now, err
 	}
-	if refused || cfg.Stopped() || old.age < 0 || old.age > steadyGap || old.Steady.IsZero() || old.Steady.After(now) {
+	if refusing || cfg.Stopped() || old.age < 0 || old.age > steadyGap || old.Steady.IsZero() || old.Steady.After(now) {
 		return now, nil
 	}
 	return old.Steady, nil
+}
+
+// refusing báo cửa nhận có đang từ chối sự kiện thử không: nguồn thật khi đó cũng vậy. Phải đủ cả hai: sự cố đang mở, để một yêu cầu rớt lẻ không tính; và lượt thử gần nhất còn bị từ chối, vì sự cố đó còn mở nửa giờ sau khi cửa đã thông.
+func (cfg SilenceConfig) refusing(ctx context.Context) (bool, error) {
+	var open bool
+	if err := cfg.DB.QueryRow(ctx, failing).Scan(&open); err != nil {
+		return false, fmt.Errorf("ask whether the ingest door refuses events: %w", err)
+	}
+	if !open {
+		return false, nil
+	}
+	probe, err := lease.ReadStatus(ctx, cfg.DB, ProbeJobName)
+	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
+		return false, err
+	}
+	last, ok := lease.ReportOf[ProbeReport](probe)
+	return !ok || last.Refused > 0, nil
 }
 
 // lastReport là những gì lượt tốt trước để lại.

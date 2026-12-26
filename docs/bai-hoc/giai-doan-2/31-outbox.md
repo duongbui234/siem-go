@@ -79,7 +79,7 @@ stop := context.AfterFunc(ctx, func() { conn.Close() })     // bị huỷ thì c
 | Bí mật không buộc vào đích | `TestChannel_NewTargetNeedsSecret_Nano18`: sửa một ô trong bảng, và mật khẩu đi tới máy chủ của kẻ khác |
 | Không có TLS vẫn gửi | `TestEmail_Failures`: mật khẩu đi trần |
 | Tiêu đề không lọc xuống dòng | `TestNotify_EvilStrings_T04` |
-| Không đợi nguyên nhân 3 phút | `TestIssues_OneCauseOneMessage`: thêm một thư "luật chậm" ngay trước thư "kho chết" |
+| Hệ quả chỉ đợi 3 phút | `TestIssues_SearchLateOutlivesItsCause`. Bài này viết sau một lần đo thật: cắt ClickHouse trên lab thì hai thư tới, cách nhau một phút, trong khi mọi bài gieo sẵn sự cố đều xanh |
 | Tin về hệ quả được xét trước khi nguyên nhân được ghi | Cùng bài. Đây là lỗi thật: các việc được đồng bộ theo thứ tự khai, nên phải xếp việc nào thấy nguyên nhân lên trước |
 | Một goroutine cho mọi kênh | `TestChannel_HangingOneDoesNotBlockTheOther`. Lần đầu bài không bắt được, vì kênh tốt đứng trước theo tên; phải đặt tên kênh treo là `a-treo` |
 

@@ -157,10 +157,12 @@ func TestSilence_ClosedDoorIsNotSilence(t *testing.T) {
 			func(t *testing.T, q *quietBench) {
 				t.Helper()
 				q.exec(t, "INSERT INTO siem.health_issues (issue_key, origin, urgent, summary) VALUES ('ingest-failing', 'probe', true, 'x')")
+				q.exec(t, `INSERT INTO siem.job_state (job, period, last_ok_at, detail) VALUES ('probe', '1 minute', now(), '{"report":{"refused":1}}')`)
 			},
 			func(t *testing.T, q *quietBench) {
 				t.Helper()
-				q.exec(t, "UPDATE siem.health_issues SET closed_at = now()")
+				// Sự cố vẫn mở: nó tính trên cửa sổ 30 phút, còn cửa thì đã thông.
+				q.exec(t, `UPDATE siem.job_state SET detail = '{"report":{"refused":0}}' WHERE job = 'probe'`)
 			},
 		},
 	} {
