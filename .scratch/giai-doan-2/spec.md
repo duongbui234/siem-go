@@ -36,10 +36,9 @@ Chín bài ở [mục 7 của kế hoạch](../../docs/ke-hoach/giai-doan-2.md#7
 | 4 | Tắt một nguồn rồi bật lại | Bản cài hằng ngày | Đạt ngày 26/12/2026: sự cố mở sau 8 phút 40 giây, đúng một thư, bật lại tự đóng sau 53 giây |
 | 5 | Tắt hẳn siem-go | Bản cài hằng ngày | Phần một đạt ngày 27/12/2026: `down` thì chuông ngoài báo sau 215 giây. Phần tắt laptop êm chưa làm |
 | 6 | Cắt điện | Máy ảo QEMU | Đạt 20/20 vòng với hạt giống 7 trên `5f3b701`: 111.049 dòng đã nhận 200, mất 0, đọc bù 0. Chạy lại trên mã cuối `8039d27`, hạt giống 11: 20/20 vòng, 109.264 dòng, mất 0, đọc bù 0; phép đối chứng mất 370 trên 3.371 dòng |
+| 7 | Mọi báo động đều kêu được | Lab và các bản cài tạm, `make alarm-drill` với thư thật | Đạt ngày 27/12/2026: 28/28 khoá của [bảng báo động](../../docs/van-hanh/bao-dong.md) có thư, 28 sự cố thành tin, 16 phút. Sáu loại trạng thái được giả chứ không hỏng thật, kê ở mục "Đã kêu thật chưa" của bảng |
 | 8 | Phá bản lưu bằng khoá của `jobs` | Lab, `TestArchive_OriginalSurvives_T34` | Đạt trên SeaweedFS. Trên Backblaze: bản gốc còn sau mọi lệnh (`TestS3_OriginalSurvives_T34`); **chưa** thử phần mở sự cố, làm ở ticket 22 |
 | 9 | Dựng lại chỉ với phiếu | Máy ảo trống | Chưa hẹn ngày. Phần máy làm được đã có bài: `TestBackup_KitIsEnough` |
-
-Bài 7 thuộc nửa sau, chưa chạy.
 
 ## Vấn đề
 

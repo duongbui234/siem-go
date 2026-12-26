@@ -1,0 +1,820 @@
+//go:build integration
+
+// Bài diễn tập báo động: bài thoát 7 của giai đoạn 2. Mỗi kịch bản dựng một bản cài riêng trên lab, làm hỏng đúng kiểu mà một
+// dòng của docs/van-hanh/bao-dong.md nói, rồi chờ tới khi tin của khoá đó được gửi thật qua kênh đã khai.
+//
+// Bài không chạy trong `make check`: nó mất hàng chục phút và có thể gửi thư thật. Cách chạy ở docs/van-hanh/dien-tap-bao-dong.md.
+package e2e_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/twmb/franz-go/pkg/kadm"
+
+	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/archive"
+	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/notify"
+	pinstall "github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/s3x"
+	"github.com/duongbui234/siem-go/internal/platform/s3x/s3test"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/query"
+	"github.com/duongbui234/siem-go/internal/recovery"
+	"github.com/duongbui234/siem-go/internal/siemctl"
+)
+
+// TestDrill_EveryAlarmSendsAMessage_INV06 chạy mọi kịch bản của một nhóm. SIEM_DRILL chọn nhóm, vì hai nhóm cần một máy chủ
+// riêng được dựng sẵn: "lab" chạy trên lab thường; "disk" cần một ClickHouse có ổ nhỏ; "wal" cần một PostgreSQL bật lưu WAL mà
+// lệnh lưu luôn hỏng. Để trống thì bỏ qua.
+func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
+	groups := map[string]map[string]func(*drill){
+		"lab": {
+			"cua-nhan-tu-choi":    (*drill).ingestFailing,
+			"tim-thay-tre":        (*drill).searchLate,
+			"chua-vao-kho":        (*drill).storeLate,
+			"hang-doi-day":        (*drill).queueFilling,
+			"khong-do-duoc":       (*drill).queueUnmeasured,
+			"nguon-im":            (*drill).sourceSilent,
+			"doc-bu-khong-duoc":   (*drill).reconcileStuck,
+			"mat-han":             (*drill).reconcileLost,
+			"qua-nhieu-cho-thieu": (*drill).reconcileExcused,
+			"han-giu-log-lech":    (*drill).retentionDrift,
+			"luat-tre-viec-tre":   (*drill).storeCutForJobs,
+			"luat-bi-ngat":        (*drill).ruleDisabledAndGap,
+			"ban-luu-khong-khoa":  (*drill).archiveUnprotected,
+			"ban-luu-day":         (*drill).archiveFull,
+			"ban-luu-sap-day":     (*drill).archiveNearlyFull,
+			"ban-luu-bi-pha":      (*drill).archiveDamaged,
+			"ban-luu-tre":         (*drill).archiveLate,
+			"sao-luu-tre":         (*drill).backupsLate,
+			"kenh-hong":           (*drill).channelDown,
+		},
+		"disk": {"o-dia-sap-het": (*drill).diskLow},
+		"wal":  {"wal-va-phieu": (*drill).walLateAndKit},
+	}
+	scenarios, ok := groups[os.Getenv("SIEM_DRILL")]
+	if !ok {
+		t.Skip("bài diễn tập chạy hàng chục phút; đặt SIEM_DRILL=lab, disk hay wal để chạy")
+	}
+	for name, play := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			play(newDrill(t))
+		})
+	}
+}
+
+// drill là một bản cài đã khai kênh gửi, cùng kết nối quản trị để bài đọc và dựng trạng thái. Mỗi kịch bản giữ một drill riêng
+// và chạy tuần tự trong nó, nên kết nối không cần khoá.
+type drill struct {
+	*install
+	t       *testing.T
+	db      *pgx.Conn
+	batches int // số lô đã gửi, để mỗi lô có mã riêng
+}
+
+// newDrill dựng bản cài, gắn khoá bản cài và khai kênh "mail". Có SIEM_DRILL_MAIL (dạng smtp://người-dùng@máy:cổng/người-nhận)
+// thì kênh là thư thật, mật khẩu đọc từ tệp SIEM_DRILL_MAIL_SECRET và đi vào siemctl qua stdin; không có thì kênh là một webhook
+// chạy ngay trong bài, để chạy nháp mà không làm phiền hộp thư. Lúc kết thúc, nó in mọi sự cố bản cài đã mở và tin nào đã đi.
+func newDrill(t *testing.T) *drill {
+	t.Helper()
+	d := &drill{install: newInstall(t), t: t}
+	conn, err := pgx.Connect(t.Context(), d.pg.Reveal())
+	if err != nil {
+		t.Fatalf("PostgreSQL: %v", err)
+	}
+	d.db = conn
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	t.Cleanup(d.report) // đăng ký sau nên chạy trước khi đóng kết nối
+
+	raw := secretbox.NewKey()
+	key, err := secretbox.ParseKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pinstall.BindKey(t.Context(), conn, uuid.MustParse(installID), key); err != nil {
+		t.Fatalf("gắn khoá bản cài: %v", err)
+	}
+	d.env = append(d.env, "SIEM_INSTALL_KEY="+raw.Reveal(), "SIEM_EGRESS_ALLOW=127.0.0.1/32")
+	d.admin = append(d.admin, "SIEM_INSTALL_KEY="+raw.Reveal())
+
+	// -min-severity 5: cảnh báo của luật không đi vào hộp thư trong lúc diễn tập, chỉ sự cố của chính siem-go.
+	if target := os.Getenv("SIEM_DRILL_MAIL"); target != "" {
+		mail, err := notify.ParseEmailTarget(target)
+		if err != nil {
+			t.Fatal("SIEM_DRILL_MAIL: không đúng dạng smtp://người-dùng@máy:cổng/người-nhận")
+		}
+		secret, err := os.ReadFile(os.Getenv("SIEM_DRILL_MAIL_SECRET")) //nolint:gosec // G703: đường dẫn do người chạy bài nêu, trên máy của chính họ
+		if err != nil {
+			t.Fatalf("SIEM_DRILL_MAIL_SECRET: %v", err)
+		}
+		d.addChannel(string(secret), "mail", "-kind", "email", "-target", mail.To, "-server", mail.Server, "-user", mail.User, "-min-severity", "5")
+		return d
+	}
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(sink.Close)
+	d.addChannel(sink.URL+"/ khoa-ky-cua-bai-dien-tap-0123456789abcdef\n", "mail", "-kind", "webhook", "-min-severity", "5")
+	return d
+}
+
+// addChannel chạy `siemctl notify add`, đưa bí mật vào stdin như một script làm: bí mật không bao giờ nằm trên dòng lệnh.
+func (d *drill) addChannel(secret string, args ...string) {
+	d.t.Helper()
+	var out, errOut bytes.Buffer
+	args = append([]string{"notify", "add"}, args...)
+	if err := siemctl.Run(d.t.Context(), args, d.admin, siemctl.Stdin{Reader: strings.NewReader(secret)}, &out, &errOut); err != nil {
+		d.t.Fatalf("siemctl notify add: %v\n%s", err, errOut.String())
+	}
+}
+
+// run bật một target của bản cài trong tiến trình test, đợi /readyz trả 200, rồi trả log của nó và hàm tắt. Không dùng
+// startTarget vì vài kịch bản phải tắt jobs giữa chừng rồi bật lại với cấu hình khác. extra đứng sau môi trường của bản cài nên
+// đè lên nó.
+func (d *drill) run(target string, extra []string, opts ...app.Option) (*syncBuffer, func()) {
+	d.t.Helper()
+	var lc net.ListenConfig
+	admin, err := lc.Listen(d.t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	opts = append(opts, app.WithListen(func(string) (net.Listener, error) { return admin, nil }))
+	env := slices.Concat(d.env, extra)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		runErr = app.Run(ctx, []string{"-target=" + target}, env, logs, opts...)
+		_ = admin.Close()
+	}()
+	stop := sync.OnceFunc(func() {
+		cancel()
+		<-done
+		if runErr != nil {
+			d.t.Errorf("app.Run %s = %v, muốn nil", target, runErr)
+		}
+	})
+	d.t.Cleanup(stop)
+	waitReady(d.t, "http://"+admin.Addr().String()+"/readyz", done)
+	return logs, stop
+}
+
+// pipeline bật ba chặng của đường log, mỗi chặng một tiến trình, rồi trả địa chỉ cửa HTTP. Tách ra để kịch bản chọn được lúc
+// nào jobs bắt đầu chạy, và chặng nào bị làm hỏng.
+func (d *drill) pipeline(sinkEnv ...string) string {
+	d.t.Helper()
+	logs, _ := d.run("ingest", nil)
+	d.run("normalizer", nil)
+	d.run("event-sink", sinkEnv)
+	return listenAddr(d.t, logs.String(), "http ingest listening")
+}
+
+// send gửi n dòng sshd đăng nhập hỏng qua POST /ingest, mỗi lô tối đa 2.000 dòng, và đòi lô nào cũng được 200.
+func (d *drill) send(addr string, n int) {
+	d.t.Helper()
+	door := &running{in: d.install, http: addr}
+	for sent := 0; sent < n; {
+		var body bytes.Buffer
+		for range min(2000, n-sent) {
+			fmt.Fprintf(&body, "%s bastion sshd[811]: Failed password for root from 203.0.113.9 port %d ssh2\n",
+				time.Now().UTC().Format(time.Stamp), 1024+sent%60000)
+			sent++
+		}
+		d.batches++
+		door.post(d.t, fmt.Sprintf("dien-tap-%d", d.batches), body.Bytes())
+	}
+}
+
+// waitFor hỏi done mỗi 5 giây tới khi nó đúng, hỏng bài nếu hết within. what là câu nói đang chờ gì.
+func (d *drill) waitFor(within time.Duration, what string, done func() bool) {
+	d.t.Helper()
+	for deadline := time.Now().Add(within); ; time.Sleep(5 * time.Second) {
+		if done() {
+			return
+		}
+		if time.Now().After(deadline) {
+			d.t.Fatalf("hết %s mà vẫn chưa %s", within, what)
+		}
+	}
+}
+
+// count chạy một câu đếm trên PostgreSQL của bản cài.
+func (d *drill) count(sql string, args ...any) int {
+	d.t.Helper()
+	var n int
+	if err := d.db.QueryRow(d.t.Context(), sql, args...).Scan(&n); err != nil {
+		d.t.Fatalf("%s: %v", sql, err)
+	}
+	return n
+}
+
+// exec chạy một câu lệnh trên PostgreSQL của bản cài bằng quyền quản trị, dùng để dựng trạng thái mà bài không chờ được.
+func (d *drill) exec(sql string, args ...any) {
+	d.t.Helper()
+	if _, err := d.db.Exec(d.t.Context(), sql, args...); err != nil {
+		d.t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// sentKeys là khoá của mọi sự cố đã có tin đi qua kênh "mail". Tin chỉ được đánh dấu đã gửi sau khi máy nhận trả lời nhận.
+func (d *drill) sentKeys() []string {
+	d.t.Helper()
+	rows, err := d.db.Query(d.t.Context(), `SELECT DISTINCT i.issue_key FROM siem.outbox o
+		JOIN siem.notify_channels c ON c.id = o.channel_id AND c.name = 'mail'
+		JOIN siem.health_issues i ON starts_with(o.ref_id, i.id::text || ':')
+		WHERE o.kind = 'issue' AND o.sent_at IS NOT NULL`)
+	if err != nil {
+		d.t.Fatalf("đọc hộp thư đi: %v", err)
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		d.t.Fatalf("đọc hộp thư đi: %v", err)
+	}
+	return keys
+}
+
+// waitSent chờ tới khi mỗi tiền tố trong prefixes có ít nhất một tin đã đi, và ghi ra khoá nào đi sau bao lâu. Khớp theo tiền tố
+// vì nhiều khoá mang tên đi sau (rule-late:do-mat-khau).
+func (d *drill) waitSent(within time.Duration, prefixes ...string) {
+	d.t.Helper()
+	start, waiting := time.Now(), map[string]bool{}
+	for _, p := range prefixes {
+		waiting[p] = true
+	}
+	for {
+		for _, key := range d.sentKeys() {
+			for p := range waiting {
+				if strings.HasPrefix(key, p) {
+					delete(waiting, p)
+					d.t.Logf("ĐÃ GỬI %s, %s sau khi bắt đầu chờ", key, time.Since(start).Round(time.Second))
+				}
+			}
+		}
+		if len(waiting) == 0 {
+			return
+		}
+		if time.Since(start) > within {
+			d.t.Fatalf("hết %s mà chưa có tin cho %v", within, slices.Sorted(maps.Keys(waiting)))
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
+// noneYet đòi chưa có sự cố nào mang một trong các tiền tố đó. Gọi ngay trước lúc phá: báo động đã mở từ trước thì tin đi sau đó
+// không chứng minh được gì về cách phá.
+func (d *drill) noneYet(prefixes ...string) {
+	d.t.Helper()
+	for _, p := range prefixes {
+		if d.count("SELECT count(*) FROM siem.health_issues WHERE starts_with(issue_key, $1)", p) != 0 {
+			d.t.Fatalf("%s đã mở trước khi phá: kết quả giả", p)
+		}
+	}
+}
+
+// report in mọi sự cố bản cài đã mở trong kịch bản, sự cố nào thành tin và sự cố nào không. Đây là chỗ thấy tin thừa: một
+// nguyên nhân mà ra nhiều tin. Chạy trong Cleanup nên dùng context riêng: context của bài đã bị huỷ.
+func (d *drill) report() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rows, err := d.db.Query(ctx, `SELECT i.issue_key || ' | ' || CASE WHEN i.urgent THEN 'gấp' ELSE 'nhẹ' END || ' | ' ||
+		CASE WHEN min(o.sent_at) IS NULL THEN 'không thành tin' ELSE 'có tin sau ' || round(extract(epoch FROM min(o.sent_at) - i.opened_at))::text || ' s' END
+		FROM siem.health_issues i
+		LEFT JOIN siem.notify_channels c ON c.name = 'mail'
+		LEFT JOIN siem.outbox o ON o.channel_id = c.id AND o.kind = 'issue' AND starts_with(o.ref_id, i.id::text || ':')
+		GROUP BY i.id ORDER BY i.opened_at`)
+	if err != nil {
+		d.t.Logf("đọc sự cố: %v", err)
+		return
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		d.t.Logf("đọc sự cố: %v", err)
+		return
+	}
+	for _, line := range lines {
+		d.t.Log("SỰ CỐ " + line)
+	}
+}
+
+// ask đặt yêu cầu cho một việc nền chạy ngay, thay vì chờ tới chu kỳ của nó.
+func (d *drill) ask(job string) {
+	d.t.Helper()
+	if err := lease.Ask(d.t.Context(), d.db, job, struct{}{}); err != nil {
+		d.t.Fatalf("gọi việc %s: %v", job, err)
+	}
+}
+
+// pastRun ghi rằng siem-go đã chạy suốt quãng span vừa qua. Các điều kiện "quá lâu chưa…" trừ đi lúc siem-go không chạy, nên bản
+// cài mới dựng muốn có chúng thì phải được coi là đã chạy từ lâu. Đây là giả mốc thời gian, không phải hỏng thật.
+func (d *drill) pastRun(span time.Duration) {
+	d.t.Helper()
+	d.exec("INSERT INTO siem.run_spans (started_at, last_tick_at) VALUES (now() - $1::interval, now() - interval '30 seconds')", span)
+}
+
+// cut là một Dialer kèm việc nối lại lúc bài xong. Phải gọi sau khi đã bật tiến trình dùng nó thì Restore mới chạy trước lúc tắt;
+// vì vậy trả cả hàm đăng ký.
+func (d *drill) cut() (dialer *testkit.Dialer, restoreBeforeStop func()) {
+	d.t.Helper()
+	dialer = testkit.NewDialer(d.t)
+	return dialer, func() { d.t.Cleanup(dialer.Restore) }
+}
+
+// ingestFailing: cửa nhận mất Kafka. Sự kiện thử chạy khoẻ sáu phút trước đó để đủ mẫu, như một bản cài đang chạy.
+func (d *drill) ingestFailing() {
+	d.t.Helper()
+	kafka, restore := d.cut()
+	logs, _ := d.run("ingest", nil, app.WithKafkaDial(kafka.Dial))
+	restore()
+	d.run("normalizer", nil)
+	d.run("event-sink", nil)
+	d.run("jobs", d.probeEnv(listenAddr(d.t, logs.String(), "http ingest listening")))
+	time.Sleep(6 * time.Minute)
+	d.noneYet("ingest-failing")
+	kafka.Cut()
+	d.waitSent(20*time.Minute, "ingest-failing")
+}
+
+// probeEnv cấp token cho nguồn smoke và trả môi trường để jobs gửi sự kiện thử vào cửa ở addr.
+func (d *drill) probeEnv(addr string) []string {
+	d.t.Helper()
+	token, _ := d.siemctl(d.t, "smoke", "setup")
+	return []string{"SIEM_PROBE_URL=https://" + addr + "/ingest", "SIEM_PROBE_CA_FILE=" + d.pki.CAFile, "SIEM_PROBE_TOKEN=" + token}
+}
+
+// searchLate: event-sink ghi nhầm sang một database khác. Cửa nhận vẫn trả 200 và hàng đợi vẫn vơi, chỉ có việc tìm là không
+// thấy; đúng loại hỏng mà chỉ sự kiện thử phát hiện.
+func (d *drill) searchLate() {
+	d.t.Helper()
+	other := *d.install
+	other.chDB = testkit.ClickHouseDatabase(d.t)
+	pg, _ := testkit.PostgresDatabase(d.t)
+	other.migrate(d.t, pg)
+
+	addr := d.pipeline("SIEM_CLICKHOUSE_DATABASE=" + other.chDB)
+	d.run("jobs", d.probeEnv(addr))
+	d.waitSent(20*time.Minute, "search-late")
+}
+
+// storeLate: ClickHouse không nối được trong khi log vẫn tới.
+func (d *drill) storeLate() {
+	d.t.Helper()
+	store, restore := d.cut()
+	logs, _ := d.run("all", nil, app.WithClickHouseDial(store.Dial))
+	restore()
+	d.noneYet("store-late")
+	store.Cut()
+	d.send(listenAddr(d.t, logs.String(), "http ingest listening"), 20)
+	d.waitSent(20*time.Minute, "store-late")
+}
+
+// tryPost gửi body tới POST /ingest và trả mã HTTP thay vì đòi 200 như running.post: hàng đợi đầy thì 503 là câu trả lời đúng.
+func (d *drill) tryPost(addr, batch string, body []byte) int {
+	d.t.Helper()
+	ctx, cancel := context.WithTimeout(d.t.Context(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+addr+"/ingest", bytes.NewReader(body))
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+d.token)
+	req.Header.Set("Idempotency-Key", batch)
+	ca, err := os.ReadFile(d.pki.CAFile)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(ca)
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	defer transport.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: transport}).Do(req)
+	if err != nil {
+		d.t.Fatalf("POST /ingest: %v", err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+// queueFilling: không chặng nào đọc ingest.raw, và trần dung lượng của topic được hạ xuống để vài chục MB là quá nửa. Phải hạ
+// sau khi các tiến trình đã chạy: lúc khởi động siem-go từ chối topic có trần nhỏ hơn mức tính từ tải thiết kế.
+func (d *drill) queueFilling() {
+	d.t.Helper()
+	topic := kafkax.NewNames(d.prefix).IngestRaw
+	logs, _ := d.run("ingest", nil)
+	d.run("jobs", nil)
+	d.noneYet("queue-filling:")
+	small := "4194304"
+	altered, err := testkit.Admin(d.t).AlterTopicConfigs(d.t.Context(), []kadm.AlterConfig{{Name: "retention.bytes", Value: &small}}, topic)
+	if err != nil || len(altered) != 1 || altered[0].Err != nil {
+		d.t.Fatalf("hạ retention.bytes của %s: %v %+v", topic, err, altered)
+	}
+	addr := listenAddr(d.t, logs.String(), "http ingest listening")
+	// Phần độn phải ngẫu nhiên: Kafka nén cả lô, nên chữ lặp lại chiếm gần như không chỗ nào. 32 lô 1 MB chia cho 12 partition
+	// là quá nửa 4 MB; partition nào chạm ngưỡng dừng thì cửa nhận trả 503 và bài ngừng gửi, lúc đó báo động cũng đã đủ cớ.
+	for i := range 32 {
+		var body bytes.Buffer
+		for range 64 {
+			noise := make([]byte, 12<<10) // 12 KB ngẫu nhiên thành 16 KB base64
+			_, _ = rand.Read(noise)
+			fmt.Fprintf(&body, "<86>1 %s web01 sshd 1 - - %s\n", time.Now().UTC().Format(time.RFC3339), base64.StdEncoding.EncodeToString(noise))
+		}
+		if status := d.tryPost(addr, fmt.Sprintf("day-%d", i), body.Bytes()); status != http.StatusOK {
+			d.t.Logf("cửa nhận trả %d ở lô %d, ngừng gửi", status, i)
+			break
+		}
+	}
+	d.waitSent(20*time.Minute, "queue-filling:")
+}
+
+// queueUnmeasured: jobs mất Kafka, còn đường nhận thì vẫn chạy.
+func (d *drill) queueUnmeasured() {
+	d.t.Helper()
+	kafka, restore := d.cut()
+	d.run("jobs", nil, app.WithKafkaDial(kafka.Dial))
+	restore()
+	time.Sleep(90 * time.Second) // đo được một lần trước đã
+	d.noneYet("queue-unmeasured")
+	kafka.Cut()
+	d.waitSent(20*time.Minute, "queue-unmeasured")
+}
+
+// sourceSilent: web-01 gửi vài dòng rồi im. Ngưỡng hạ xuống mức thấp nhất cho phép.
+func (d *drill) sourceSilent() {
+	d.t.Helper()
+	d.siemctl(d.t, "source", "update", "web-01", "-silent-after", "2m")
+	logs, _ := d.run("all", nil)
+	d.noneYet("source-silent:")
+	d.send(listenAddr(d.t, logs.String(), "http ingest listening"), 5)
+	d.waitSent(20*time.Minute, "source-silent:")
+}
+
+// reconcileStuck: kho nhận lệnh ghi nhưng việc nền đọc lại không thấy gì, do một row policy chặn tài khoản của nó. Đọc bù ghi
+// xong mà lượt sau vẫn thiếu đúng chỗ đó.
+func (d *drill) reconcileStuck() {
+	d.t.Helper()
+	policy := "dien_tap_an ON " + d.chDB + ".events"
+	testkit.ClickHouseExec(d.t, "CREATE ROW POLICY "+policy+" FOR SELECT USING 0 TO siem_reader")
+	d.t.Cleanup(func() { testkit.ClickHouseExec(d.t, "DROP ROW POLICY "+policy) })
+
+	logs, _ := d.run("all", nil)
+	d.send(listenAddr(d.t, logs.String(), "http ingest listening"), 50)
+	time.Sleep(30 * time.Second) // cho event-sink ghi và chốt
+	for range 2 {
+		d.siemctl(d.t, "reconcile", "run")
+		time.Sleep(30 * time.Second)
+	}
+	d.waitSent(15*time.Minute, "reconcile-stuck")
+}
+
+// reconcileLost: xoá sự kiện khỏi kho rồi xoá cả bản ghi trong Kafka, sau đó người vận hành chạy đúng lệnh mà bảng báo động
+// nói.
+func (d *drill) reconcileLost() {
+	d.t.Helper()
+	logs, _ := d.run("all", nil)
+	d.send(listenAddr(d.t, logs.String(), "http ingest listening"), 50)
+	time.Sleep(30 * time.Second)
+	d.siemctl(d.t, "reconcile", "run")
+	d.noneYet("reconcile-lost")
+	ends := d.loseEvents()
+	for partition, end := range ends {
+		d.siemctl(d.t, "reconcile", "run", "-partition", fmt.Sprint(partition), "-from", "0", "-to", fmt.Sprint(end), "-mark-lost")
+	}
+	d.waitSent(15*time.Minute, "reconcile-lost")
+}
+
+// loseEvents xoá mọi sự kiện của bản cài khỏi kho và mọi bản ghi của events.norm khỏi Kafka, trả offset cuối của từng partition
+// có dữ liệu.
+func (d *drill) loseEvents() map[int32]int64 {
+	d.t.Helper()
+	topic := kafkax.NewNames(d.prefix).EventsNorm
+	adm := testkit.Admin(d.t)
+	ends := d.ends(topic)
+	testkit.ClickHouseExec(d.t, "ALTER TABLE "+d.chDB+".events DELETE WHERE 1 SETTINGS mutations_sync = 2")
+	offsets := kadm.Offsets{}
+	for partition, end := range ends {
+		offsets.AddOffset(topic, partition, end, -1)
+	}
+	deleted, err := adm.DeleteRecords(d.t.Context(), offsets)
+	if err == nil {
+		err = deleted.Error()
+	}
+	if err != nil {
+		d.t.Fatalf("xoá bản ghi của %s: %v", topic, err)
+	}
+	return ends
+}
+
+// ends là offset cuối của mọi partition có dữ liệu của topic.
+func (d *drill) ends(topic string) map[int32]int64 {
+	d.t.Helper()
+	listed, err := testkit.Admin(d.t).ListEndOffsets(d.t.Context(), topic)
+	if err == nil {
+		err = listed.Error()
+	}
+	if err != nil {
+		d.t.Fatalf("offset cuối của %s: %v", topic, err)
+	}
+	out := map[int32]int64{}
+	listed.Each(func(o kadm.ListedOffset) {
+		if o.Offset > 0 {
+			out[o.Partition] = o.Offset
+		}
+	})
+	return out
+}
+
+// reconcileExcused: hơn 10.000 dải thiếu có lý do trong một partition. Ngoài thực tế cần hơn mười nghìn bản ghi hỏng rải rác,
+// nên bài ghi thẳng các dải đó vào bảng: đây là giả trạng thái.
+func (d *drill) reconcileExcused() {
+	d.t.Helper()
+	topic := kafkax.NewNames(d.prefix).EventsNorm
+	addr := d.pipeline()
+	var partition int32
+	d.waitFor(10*time.Minute, "có partition nào đủ 10.001 bản ghi", func() bool {
+		for p, end := range d.ends(topic) {
+			if end > 10_001 {
+				partition = p
+				return true
+			}
+		}
+		d.send(addr, 20_000)
+		return false
+	})
+	details, err := testkit.Admin(d.t).ListTopics(d.t.Context(), topic)
+	if err != nil {
+		d.t.Fatalf("topic %s: %v", topic, err)
+	}
+	d.exec(`INSERT INTO siem.reconcile_excused (topic_id, partition, from_offset, to_offset, reason)
+		SELECT $1, $2, g, g + 1, 'dead_letter' FROM generate_series(0, 10000) AS g`, uuid.UUID(details[topic].ID), partition)
+	d.run("jobs", nil)
+	d.waitSent(15*time.Minute, "reconcile-excused-")
+}
+
+// retentionDrift: ai đó đổi tay TTL của bảng, và đổi số ngày của lớp 0 trong PostgreSQL mà không qua siemctl.
+func (d *drill) retentionDrift() {
+	d.t.Helper()
+	addr := d.pipeline()
+	d.send(addr, 20)
+	time.Sleep(30 * time.Second)
+	testkit.ClickHouseExec(d.t, "ALTER TABLE "+d.chDB+".events MODIFY TTL received_at + INTERVAL 3 DAY SETTINGS materialize_ttl_after_modify = 0")
+	// Lùi giờ đổi hai tiếng: dòng nhận trong một giờ sau lúc đổi hạn được phép còn mang hạn cũ nên không bị xét.
+	d.exec("UPDATE siem.storage_classes SET retention_days = retention_days + 1, changed_at = now() - interval '2 hours' WHERE class = 0")
+	d.run("jobs", nil)
+	d.waitSent(15*time.Minute, "retention-ttl", "retention-class-")
+}
+
+// storeCutForJobs: jobs mất ClickHouse lúc không có log nào đang tới. Luật không xét được nên trễ, và vài việc nền không chạy
+// được.
+func (d *drill) storeCutForJobs() {
+	d.t.Helper()
+	store, restore := d.cut()
+	d.run("jobs", nil, app.WithClickHouseDial(store.Dial))
+	restore()
+	time.Sleep(90 * time.Second) // cho mỗi luật xét được một lần
+	d.noneYet("rule-late:", "job-late:")
+	store.Cut()
+	d.waitSent(30*time.Minute, "rule-late:", "job-late:")
+}
+
+// slowRule giả một luật luôn hết giờ; các luật khác vẫn chạy bộ đánh giá thật.
+type slowRule struct {
+	detect.Evaluator
+	id string
+}
+
+// Evaluate trả lỗi hết giờ cho luật id, đúng loại lỗi mà kho trả khi một câu truy vấn chạm trần thời gian.
+func (s slowRule) Evaluate(ctx context.Context, r detect.Rule, mark, now time.Time) (detect.Result, error) {
+	if r.ID == s.id {
+		return detect.Result{}, &query.LimitError{Limit: query.LimitTime}
+	}
+	return s.Evaluator.Evaluate(ctx, r, mark, now)
+}
+
+// ruleDisabledAndGap: một luật hết giờ ba lần nên bị ngắt; luật kia bị lùi mốc 80 giờ, như sau khi máy tắt quá lâu.
+func (d *drill) ruleDisabledAndGap() {
+	d.t.Helper()
+	d.run("jobs", nil, app.WithRuleEvaluator(func(e detect.Evaluator) detect.Evaluator { return slowRule{e, "do-mat-khau"} }))
+	d.waitFor(3*time.Minute, "xét xong luật thu-duong-di", func() bool {
+		return d.count("SELECT count(*) FROM siem.rule_state WHERE rule_id = 'thu-duong-di' AND last_ok_at IS NOT NULL") == 1
+	})
+	d.exec("UPDATE siem.rule_state SET covered_until = now() - interval '80 hours' WHERE rule_id = 'thu-duong-di'")
+	d.waitSent(20*time.Minute, "rule-disabled:", "rule-gap:")
+}
+
+// archiveEnv là mục archive.* trỏ vào bucket, kèm một người nhận age mới sinh.
+func (d *drill) archiveEnv(bucket s3x.Config, extra ...string) []string {
+	d.t.Helper()
+	identity, err := age.GenerateHybridIdentity()
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return append([]string{
+		"SIEM_ARCHIVE_ENDPOINT=" + bucket.Endpoint, "SIEM_ARCHIVE_REGION=" + bucket.Region, "SIEM_ARCHIVE_BUCKET=" + bucket.Bucket,
+		"SIEM_ARCHIVE_ACCESS_KEY=" + bucket.AccessKey.Reveal(), "SIEM_ARCHIVE_SECRET_KEY=" + bucket.SecretKey.Reveal(),
+		"SIEM_ARCHIVE_RECIPIENT=" + identity.Recipient().String(), "SIEM_ARCHIVE_CA_FILE=" + bucket.CAFile,
+		"SIEM_CLICKHOUSE_HTTP_URL=" + testkit.ClickHouseHTTP(), // kho viết Parquet qua cửa HTTP của ClickHouse
+	}, extra...)
+}
+
+// archiveUnprotected: bucket giữ phiên bản nhưng không có khoá chống xoá.
+func (d *drill) archiveUnprotected() {
+	d.t.Helper()
+	d.run("jobs", d.archiveEnv(s3test.Bucket(d.t, s3test.Shape{Versioned: true})))
+	d.waitSent(15*time.Minute, "archive-unprotected")
+}
+
+// archived là các tệp dữ liệu đang có trong bucket.
+func (d *drill) archived(bucket s3x.Config) []s3x.Version {
+	d.t.Helper()
+	client, err := s3x.New(bucket)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	var out []s3x.Version
+	for v, err := range client.Versions(d.t.Context(), "") {
+		if err != nil {
+			d.t.Fatalf("liệt kê bucket: %v", err)
+		}
+		if strings.HasSuffix(v.Key, ".parquet.age") {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// exportUntil gửi thêm log, cho đối soát kiểm rồi gọi việc xuất, lặp tới khi bucket có ít nhất files tệp.
+func (d *drill) exportUntil(addr string, bucket s3x.Config, files int) {
+	d.t.Helper()
+	d.waitFor(12*time.Minute, fmt.Sprintf("xuất được %d tệp", files), func() bool {
+		if len(d.archived(bucket)) >= files {
+			return true
+		}
+		d.send(addr, 20)
+		time.Sleep(20 * time.Second)
+		d.siemctl(d.t, "reconcile", "run")
+		d.ask(archive.JobName)
+		time.Sleep(10 * time.Second)
+		return false
+	})
+}
+
+// archiveFull: trần của bản lưu nhỏ hơn cả tệp đầu tiên.
+func (d *drill) archiveFull() {
+	d.t.Helper()
+	addr := d.pipeline()
+	d.run("jobs", d.archiveEnv(s3test.Bucket(d.t, s3test.Protected), "SIEM_ARCHIVE_MAX_BYTES=1000"))
+	d.send(addr, 200)
+	d.waitFor(12*time.Minute, "gửi được tin archive-full", func() bool {
+		d.siemctl(d.t, "reconcile", "run")
+		d.ask(archive.JobName)
+		time.Sleep(20 * time.Second)
+		return slices.Contains(d.sentKeys(), "archive-full")
+	})
+	d.waitSent(time.Minute, "archive-full")
+}
+
+// archiveNearlyFull: xuất một lượt không đặt trần để biết đã dùng bao nhiêu, rồi bật lại jobs với trần sát con số đó.
+func (d *drill) archiveNearlyFull() {
+	d.t.Helper()
+	addr := d.pipeline()
+	bucket := s3test.Bucket(d.t, s3test.Protected)
+	env := d.archiveEnv(bucket)
+	// Trần rất lớn chứ không để trống: kho chỉ đếm dung lượng đã dùng khi có trần.
+	_, stop := d.run("jobs", append(env, "SIEM_ARCHIVE_MAX_BYTES=1099511627776"))
+	d.exportUntil(addr, bucket, 1)
+	var stored int64
+	d.waitFor(2*time.Minute, "đọc được dung lượng đã dùng", func() bool {
+		s, err := lease.ReadStatus(d.t.Context(), d.db, archive.JobName)
+		if err != nil {
+			d.t.Fatal(err)
+		}
+		rep, ok := archive.ReadReport(s)
+		stored = rep.Stored
+		return ok && stored > 0
+	})
+	stop()
+	d.noneYet("archive-nearly-full", "archive-full")
+	d.run("jobs", append(env, fmt.Sprintf("SIEM_ARCHIVE_MAX_BYTES=%d", stored*100/95)))
+	d.ask(archive.JobName)
+	d.waitSent(15*time.Minute, "archive-nearly-full")
+}
+
+// archiveDamaged: một tệp bị ghi đè bằng khoá của jobs, một tệp khác bị khoá chủ xoá hẳn mọi phiên bản.
+func (d *drill) archiveDamaged() {
+	d.t.Helper()
+	addr := d.pipeline()
+	bucket := s3test.Bucket(d.t, s3test.Protected)
+	d.run("jobs", d.archiveEnv(bucket))
+	d.exportUntil(addr, bucket, 1)
+	d.exportUntil(addr, bucket, 2)
+	files := d.archived(bucket)
+	d.noneYet("archive-tampered", "archive-missing")
+	if err := s3test.NewVandal(d.t, bucket).Overwrite(d.t.Context(), files[0].Key, "đã bị đè"); err != nil {
+		d.t.Fatal(err)
+	}
+	if err := s3test.NewOwner(d.t, bucket).Destroy(d.t.Context(), files[1].Key, files[1].ID); err != nil {
+		d.t.Fatal(err)
+	}
+	d.ask(archive.AuditJobName)
+	d.waitSent(15*time.Minute, "archive-tampered", "archive-missing")
+}
+
+// archiveLate: phần đã đối soát biến mất khỏi kho trước khi được xuất, và bản lưu đã trễ ba ngày. Sự kiện mất là thật; mốc ba
+// ngày và mười ngày đã chạy là giả.
+func (d *drill) archiveLate() {
+	d.t.Helper()
+	addr := d.pipeline()
+	_, stop := d.run("jobs", nil)
+	d.send(addr, 50)
+	time.Sleep(30 * time.Second)
+	d.siemctl(d.t, "reconcile", "run")
+	stop()
+	d.loseEvents()
+
+	d.pastRun(240 * time.Hour)
+	last := archive.Report{ExportedTo: time.Now().Add(-72 * time.Hour)}
+	if err := lease.Record(d.t.Context(), d.db, archive.JobName, 30*time.Minute, lease.Outcome{Report: last}, nil); err != nil {
+		d.t.Fatal(err)
+	}
+	d.exec("UPDATE siem.job_state SET next_run_at = now() WHERE job = $1", archive.JobName)
+	d.run("jobs", d.archiveEnv(s3test.Bucket(d.t, s3test.Protected)))
+	d.waitSent(15*time.Minute, "archive-late")
+}
+
+// backupsLate: ba báo động đọc trạng thái mà hai hẹn giờ ngoài jobs để lại. Bài ghi trạng thái cũ vào thẳng bảng: đây là giả mốc
+// thời gian, vì chờ thật mất chín ngày.
+func (d *drill) backupsLate() {
+	d.t.Helper()
+	d.pastRun(3 * time.Hour)
+	for job, state := range map[string]struct {
+		report any
+		age    time.Duration
+	}{
+		recovery.BackupJobName: {recovery.Backup{Stored: 900, MaxStored: 1000}, 50 * time.Hour},
+		recovery.VerifyJobName: {recovery.Verdict{}, 9 * 24 * time.Hour},
+	} {
+		if err := lease.Record(d.t.Context(), d.db, job, 24*time.Hour, lease.Outcome{Report: state.report}, nil); err != nil {
+			d.t.Fatal(err)
+		}
+		d.exec("UPDATE siem.job_state SET last_ok_at = now() - $2::interval WHERE job = $1", job, state.age)
+	}
+	d.run("jobs", nil)
+	d.waitSent(15*time.Minute, "backup-late", "backup-nearly-full", "restore-verify-late")
+}
+
+// channelDown: kênh thứ hai trỏ vào một cổng không ai nghe. Kênh "mail" phải là kênh báo việc đó. Không phá mật khẩu của hộp
+// thư thật: thử sai nhiều lần dễ bị nhà cung cấp khoá tài khoản.
+func (d *drill) channelDown() {
+	d.t.Helper()
+	d.addChannel("http://127.0.0.1:9/ khoa-ky-cua-kenh-hong-0123456789abcdef\n", "hong", "-kind", "webhook")
+	d.run("jobs", nil)
+	d.noneYet("channel-down:")
+	// Kênh bị coi là hỏng sau ba lần hỏng liền; mỗi lần thử chỉ tính một lần, rồi tin thử bị bỏ.
+	for range 3 {
+		var errOut bytes.Buffer
+		err := siemctl.Run(d.t.Context(), []string{"notify", "test", "hong"}, d.admin, siemctl.Stdin{}, io.Discard, &errOut)
+		d.t.Logf("notify test hong (phải hỏng): %v", err)
+	}
+	d.waitSent(15*time.Minute, "channel-down:hong")
+}
+
+// diskLow: ClickHouse của nhóm này có ổ nhỏ hơn 15 GB, nên lượt đo đầu tiên đã thấy.
+func (d *drill) diskLow() {
+	d.t.Helper()
+	d.run("jobs", nil)
+	d.waitSent(10*time.Minute, "disk-low")
+}
+
+// walLateAndKit: PostgreSQL của nhóm này bật lưu WAL mà lệnh lưu luôn hỏng, và bản cài mới chưa ai kiểm phiếu khôi phục. Bài ép
+// đóng một đoạn WAL rồi chờ thật mười phút.
+func (d *drill) walLateAndKit() {
+	d.t.Helper()
+	d.exec("SELECT pg_switch_wal()")
+	d.run("jobs", nil)
+	d.waitSent(30*time.Minute, "wal-late", "kit-unchecked")
+}

@@ -2,13 +2,13 @@
 
 siem-go tự canh chính nó. Bảng này nói mỗi sự cố nghĩa là gì, làm gì tiếp, và làm sao cho nó kêu thử trên lab. `siemctl issues` in những gì đang mở; `siemctl issues -all` thêm phần đã đóng trong bảy ngày.
 
-Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo động mà quên dòng ở đây, hay quên bài làm nó kêu, thì bài đó đỏ.
+Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo động mà quên dòng ở đây, quên bài thử, hay quên kịch bản diễn tập, thì bài đó đỏ. `make alarm-drill` làm cả bảng kêu trong một lượt, trên lab và trên các bản cài tạm. Cột "Cho kêu thử" là cách làm tay cho một dòng; đừng làm trên bản cài đang dùng.
 
 - **Gấp** là đang mất gì đó, hay sắp mất trong ngày. **Nhẹ** là cần xem trong tuần. Nhẹ thành gấp thì có thêm một tin; đã gấp thì giữ gấp tới khi hết.
 - Hết thì tự đóng, không có tin nào. Còn mở sau 24 giờ thì nhắc một lần.
 - "Bao lâu" chỉ tính lúc siem-go chạy. Tắt máy qua đêm không sinh báo động nào.
 - Khoá kết thúc bằng `:` hay `-` là có tên đi sau, ví dụ `source-silent:bastion`. Riêng nguồn im (`source-silent:`) và luật (`rule-late:`, `rule-disabled:`, `rule-gap:`) thì từ bốn cái cùng loại gom thành một, `…:many`.
-- **Một nguyên nhân, một tin.** ClickHouse chết thì chỉ `store-late` thành tin. Luật trễ và việc nền trễ vì nó vẫn hiện ở `siemctl issues`, và chỉ thành tin khi còn mở 10 phút sau khi kho đã sống lại (`search-late` là 45 phút, vì nó tính trên nửa giờ gần nhất). Chúng luôn đợi 6 phút trước khi được nói, để nguyên nhân kịp lộ ra.
+- **Một nguyên nhân, một tin.** ClickHouse chết thì chỉ `store-late` thành tin. Luật trễ và việc nền trễ vì nó vẫn hiện ở `siemctl issues`, và chỉ thành tin khi còn mở 10 phút sau khi kho đã sống lại (`search-late` là 45 phút, vì nó tính trên nửa giờ gần nhất). Chúng luôn đợi 6 phút trước khi được nói, để nguyên nhân kịp lộ ra. `search-late` và `queue-unmeasured` cũng là loại đi sau một nguyên nhân (`store-late`, `ingest-failing`), nên cũng đợi 6 phút: tin của chúng tới khoảng 11 phút sau khi hỏng.
 
 ## Log có vào không
 
@@ -25,12 +25,12 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
 |---|---|---|---|---|
-| `reconcile-stuck` | Gấp | Kho thiếu sự kiện đã nhận, và đọc bù từ Kafka không lấy lại được | `siemctl reconcile status`; log của `jobs` | Xoá một khối trong kho rồi dừng Kafka |
+| `reconcile-stuck` | Gấp | Kho thiếu sự kiện đã nhận, và đọc bù từ Kafka không lấy lại được | `siemctl reconcile status`; log của `jobs` | Tạo row policy che bảng `events` khỏi tài khoản `siem_reader`: đọc bù ghi xong mà vẫn không thấy |
 | `reconcile-lost` | Gấp, đứng yên tới khi có người xác nhận | Sự kiện đã trả 200 mà không còn ở đâu nữa | Xem dải nào, lúc nào; ghi lại vì sao; rồi `siemctl reconcile ack` | `siemctl reconcile run -partition … -mark-lost` trên một dải thử |
 | `reconcile-excused-` | Gấp | Một partition có quá nhiều chỗ thiếu có lý do, nên chỉ phần mới được kiểm | Vì sao nhiều bản ghi vào topic lỗi đến vậy | Chỉ có trong bài thử |
 | `retention-ttl` | Gấp | Bảng sự kiện không còn xoá log theo hạn đã khai | Ai vừa sửa bảng? `siemctl retention show` | Đổi tay TTL của bảng `events` |
 | `retention-class-` | Gấp | Log mới nhất của một lớp mang hạn khác số đã khai | `siemctl retention show`; `normalizer` có đang chạy bằng bản chụp cũ không | Sửa tay hạn trong PostgreSQL, bỏ qua `siemctl` |
-| `disk-low` | Nhẹ khi dự báo đầy trong 7 ngày; gấp khi còn dưới 15 GB | Ổ của ClickHouse hay Kafka sắp hết. Dưới 5 GB thì siem-go ngừng nhận log | Dọn ổ, hay giữ log ngắn lại: `siemctl retention set` | Tạo một tệp lớn cho tới khi còn 14 GB |
+| `disk-low` | Nhẹ khi dự báo đầy trong 7 ngày; gấp khi còn dưới 15 GB | Ổ của ClickHouse hay Kafka sắp hết. Dưới 5 GB thì siem-go ngừng nhận log | Dọn ổ, hay giữ log ngắn lại: `siemctl retention set` | Chạy `jobs` với một ClickHouse có ổ dưới 15 GB (ổ trong RAM là đủ) |
 
 ## Luật có chạy không
 
@@ -44,7 +44,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
 |---|---|---|---|---|
-| `archive-late` | Nhẹ khi quá khoảng cách hai lượt 90 phút; gấp sau 24 giờ | Phần log mới chưa có bản lưu ngoài máy | `siemctl archive status`; mạng; khoá của kho đối tượng | Dừng SeaweedFS của lab |
+| `archive-late` | Nhẹ khi quá khoảng cách hai lượt 90 phút; gấp sau 24 giờ | Phần log mới chưa có bản lưu ngoài máy | `siemctl archive status` nói vướng ở đâu. Kho đối tượng không tới được thì tin là `job-late:archive`, không phải khoá này | Xoá khỏi kho phần đã đối soát mà chưa xuất |
 | `archive-full` | Gấp | Đã chạm trần `archive.max_bytes`, nên ngừng gửi | Tăng trần, hay chờ tệp cũ hết hạn khoá | Đặt trần nhỏ hơn phần đã dùng |
 | `archive-nearly-full` | Nhẹ | Sắp chạm trần đó | Như trên, còn thời gian | Đặt trần sát phần đã dùng |
 | `archive-unprotected` | Gấp | Bucket không giữ phiên bản hay không có khoá chống xoá, nên chưa gửi gì | `siemctl archive status` nói thiếu gì | Khai một bucket không có khoá chống xoá |
@@ -61,20 +61,25 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
 |---|---|---|---|---|
 | `job-late:` | Nhẹ sau 3 chu kỳ, gấp sau gấp đôi thế và ít nhất 1 giờ | Một việc nền không chạy tốt, nên những gì nó canh là "không biết" | Tin nói loại lỗi gần nhất; log của `jobs`. `job-late:wal-check` là nặng nhất: việc đó canh WAL, cả sao lưu, khôi phục thử và phiếu khôi phục | Dừng ClickHouse 15 phút: `disk-check` hỏng. Nó hiện ở `siemctl issues`, còn tin thì `store-late` đã mang |
-| `channel-down:` | Gấp | Một kênh gửi không gửi được; các kênh khác đang nhận thay | `siemctl notify list` nói loại lỗi; `siemctl notify update`, rồi `notify test` | Đổi mật khẩu hộp thư |
+| `channel-down:` | Gấp | Một kênh gửi không gửi được; các kênh khác đang nhận thay | `siemctl notify list` nói loại lỗi; `siemctl notify update`, rồi `notify test` | Thêm kênh webhook trỏ vào cổng không ai nghe, gõ `notify test` ba lần. Đừng sai mật khẩu hộp thư thật: dễ bị khoá tài khoản |
 
 Hai chuyện không nằm trong bảng, vì siem-go không báo được chúng: PostgreSQL chết, và cả máy chết. Chuông canh ở ngoài lo hai chuyện đó.
 
 ## Đã kêu thật chưa
 
-`TestAlarms_EveryOneCanFire` chỉ biết có bài nêu khoá đó, không biết bài ấy có làm báo động kêu thật hay không. Vì vậy vẫn cần bảng này.
+Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đã chạy: cả 28 khoá ở trên mỗi khoá có ít nhất một thư thật qua Gmail, từ các bản cài tạm trên lab (`make alarm-drill` kèm `SIEM_DRILL_MAIL`). Cả lượt 16 phút, 28 sự cố thành tin. 5 sự cố đi kèm một nguyên nhân (luật trễ, việc nền trễ) không thành tin trong lúc bài còn chạy.
 
-Bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đòi mỗi dòng ở trên có một thư thật. Mới có một dòng có thư thật: `source-silent:`, ngày 26/12/2026, trên bản cài hằng ngày chứ không trên lab (dừng `loggen`: sự cố mở sau 8 phút 40 giây, đúng một thư, tự đóng sau 53 giây khi bật lại). Những gì đã đo trên hệ thật, chưa qua thư:
+Điều lượt đó **chưa** chứng minh:
 
-| Khoá | Ngày | Thấy gì |
-|---|---|---|
-| `ingest-failing` | 26/12/2026 | Kafka treo, mở sau 77 giây |
-| `store-late` | 26/12/2026 | ClickHouse chết, mở sau 6 phút; sống lại thì đóng sau 1 phút |
-| `disk-low` | 26/12/2026 | Tự kêu trên máy dev khi còn 11,8 GB |
+| Khoá | Vì sao yếu hơn một lần hỏng thật |
+|---|---|
+| `rule-disabled:` | Lỗi hết giờ được tiêm vào bộ đánh giá luật, không phải một câu truy vấn nặng thật |
+| `rule-gap:`, `backup-late`, `backup-nearly-full`, `restore-verify-late` | Mốc thời gian và trạng thái việc được ghi thẳng vào PostgreSQL, vì chờ thật mất nhiều ngày |
+| `reconcile-excused-` | 10.001 dải được ghi thẳng vào bảng, không phải hơn mười nghìn bản ghi hỏng thật |
+| `archive-late` | Sự kiện mất thật, còn mốc trễ ba ngày và mười ngày đã chạy là ghi vào |
+| `disk-low` | Ổ 13 GB trong RAM, không phải ổ của bản cài đầy dần |
+| Mọi khoá | Một kênh thư. Telegram, Slack, webhook không đi qua lượt này |
 
-Cắt thật ClickHouse, rồi Kafka, mỗi lần 14 phút, với một webhook thử nhận tin (26/12/2026): mỗi lần đúng một tin về nguyên nhân, dù `siemctl issues` có tới sáu sự cố. Một nguồn chết cùng lúc thì có tin của riêng nó, 5 phút sau khi mọi thứ thông lại.
+Thời gian chờ đo được ở lượt đó, tính từ lúc bài bắt đầu chờ tới lúc thư đi: `store-late` 6 phút 10 giây, `source-silent:` (ngưỡng 2 phút) 5 phút 10 giây, `wal-late` 11 phút 10 giây, `search-late` 11 phút 10 giây, `queue-unmeasured` 11 phút 45 giây, `job-late:` 10 phút 40 giây, `rule-late:` 12 phút 40 giây, `ingest-failing` 1 phút 10 giây (sau sáu phút chạy khoẻ).
+
+Trước đó, trên bản cài hằng ngày, `source-silent:` đã kêu thật ngày 26/12/2026: dừng `loggen`, sự cố mở sau 8 phút 40 giây, đúng một thư, tự đóng sau 53 giây khi bật lại. Cắt thật ClickHouse, rồi Kafka, mỗi lần 14 phút, với một webhook thử (cùng ngày): mỗi lần đúng một tin về nguyên nhân, dù `siemctl issues` có tới sáu sự cố.

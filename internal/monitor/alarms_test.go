@@ -188,8 +188,35 @@ func alarmKeys(t *testing.T, files []sourceFile) map[string]string {
 	return out
 }
 
-// TestAlarms_EveryOneCanFire: mỗi sự cố mà siem-go biết báo phải có ít nhất một bài nêu đúng khoá đó, và một dòng trong docs/van-hanh/bao-dong.md nói nó nghĩa là gì, làm gì, và làm sao cho nó kêu thử. Thêm một báo động mà quên một trong hai thì đỏ: báo động chưa ai thấy kêu bao giờ thì
-// không biết nó có kêu được không.
+// waitedFor trả mọi chuỗi mà bài diễn tập đưa cho waitSent, tức là những khoá nó thật sự chờ thành tin. Chỉ đếm chuỗi ở đó chứ
+// không đếm mọi chuỗi trong tệp: nêu tên một khoá chưa phải là làm nó kêu.
+func waitedFor(file *ast.File) []string {
+	var out []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if method, ok := call.Fun.(*ast.SelectorExpr); !ok || method.Sel.Name != "waitSent" {
+			return true
+		}
+		for _, arg := range call.Args {
+			if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if value, err := strconv.Unquote(lit.Value); err == nil {
+					out = append(out, value)
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// TestAlarms_EveryOneCanFire: mỗi sự cố mà siem-go biết báo phải có ba thứ. Một bài thử nêu đúng khoá đó; một kịch bản trong bài
+// diễn tập (internal/e2e/drill_test.go) chờ tin của nó; và một dòng trong docs/van-hanh/bao-dong.md nói nó nghĩa là gì, làm gì,
+// và làm sao cho nó kêu thử. Thêm một báo động mà quên một trong ba thì đỏ: báo động chưa ai thấy kêu bao giờ thì không biết nó
+// có kêu được không. Bài diễn tập không được tính vào điều kiện đầu: nó bị bỏ qua khi chạy test thường, nên tính nó thì xoá bài
+// thử thật của một báo động cũng không ai biết.
 func TestAlarms_EveryOneCanFire(t *testing.T) {
 	t.Parallel()
 	files := parseRepo(t)
@@ -197,17 +224,23 @@ func TestAlarms_EveryOneCanFire(t *testing.T) {
 	if len(keys) < 25 {
 		t.Fatalf("chỉ đọc được %d khoá: %v; bài này đang nhìn sai chỗ", len(keys), slices.Sorted(maps.Keys(keys)))
 	}
-	tested := map[string]bool{}
-	for _, f := range files {
-		if !f.test || strings.HasSuffix(f.path, "monitor/alarms_test.go") {
-			continue
-		}
-		for _, s := range stringsIn(f.File) {
+	tested, drilled := map[string]bool{}, map[string]bool{}
+	mark := func(into map[string]bool, texts []string) {
+		for _, s := range texts {
 			for key := range keys {
 				if strings.Contains(s, key) {
-					tested[key] = true
+					into[key] = true
 				}
 			}
+		}
+	}
+	for _, f := range files {
+		switch {
+		case !f.test || strings.HasSuffix(f.path, "monitor/alarms_test.go"):
+		case strings.HasSuffix(f.path, "e2e/drill_test.go"):
+			mark(drilled, waitedFor(f.File))
+		default:
+			mark(tested, stringsIn(f.File))
 		}
 	}
 	page, err := os.ReadFile("../../docs/van-hanh/bao-dong.md")
@@ -221,6 +254,9 @@ func TestAlarms_EveryOneCanFire(t *testing.T) {
 	for _, key := range slices.Sorted(maps.Keys(keys)) {
 		if !tested[key] {
 			t.Errorf("%s (%s): không bài nào nêu khoá này, nên không biết nó có kêu được không", key, keys[key])
+		}
+		if !drilled[key] {
+			t.Errorf("%s (%s): bài diễn tập không có kịch bản nào chờ tin của khoá này (internal/e2e/drill_test.go)", key, keys[key])
 		}
 		if !rows[key] {
 			t.Errorf("%s (%s): thiếu dòng trong docs/van-hanh/bao-dong.md", key, keys[key])

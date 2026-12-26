@@ -139,7 +139,7 @@ Lệch khỏi mặc định để không đụng dự án khác trên cùng máy
 | Prometheus | 9091 |
 | Grafana | 3001 |
 
-Kiểu một máy (`deploy/single`, giai đoạn 2) chạy cạnh lab nên dùng cổng khác, cũng chỉ trên 127.0.0.1: `ingest` 8445, syslog TLS 6515, `api` 8087, quản trị 9465, PostgreSQL 5434, ClickHouse 8125 và 19002. Kafka của nó không mở cổng nào ra ngoài mạng Compose; mạng đó dùng dải 10.91.84.0/24. Bài thử `make single-check` cộng 10000 vào mỗi cổng và dùng dải 10.91.85.0/24; `make single-daily-check` cộng 20000 và dùng 10.91.86.0/24.
+Kiểu một máy (`deploy/single`, giai đoạn 2) chạy cạnh lab nên dùng cổng khác, cũng chỉ trên 127.0.0.1: `ingest` 8445, syslog TLS 6515, `api` 8087, quản trị 9465, PostgreSQL 5434, ClickHouse 8125 và 19002. Kafka của nó không mở cổng nào ra ngoài mạng Compose; mạng đó dùng dải 10.91.84.0/24. Bài thử `make single-check` cộng 10000 vào mỗi cổng và dùng dải 10.91.85.0/24; `make single-daily-check` cộng 20000 và dùng 10.91.86.0/24. Bài diễn tập báo động (`make alarm-drill`) dựng thêm hai container tạm trên lab: ClickHouse ở 8135 và 19012, PostgreSQL ở 5444.
 
 Ba cỡ lab, và vì sao phải dọn đĩa trước khi dựng cỡ thứ hai: [ADR-0030](adr/0030-ba-mien-loi-hai-kieu-cai.md).
 

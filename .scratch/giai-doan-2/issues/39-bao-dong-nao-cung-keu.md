@@ -1,6 +1,6 @@
 # 39: Báo động nào cũng kêu được
 
-**Status:** ready-for-human
+**Status:** done
 **Loại:** test
 **Khu vực:** monitor, ops
 **Thiết kế:** mục 9 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
@@ -15,7 +15,7 @@
 - [x] `TestAlarms_EveryOneCanFire`: thêm báo động mà không có ca làm nó kêu thì đỏ
 - [x] `TestDashboards_MetricsExist`; `TestConfig_EveryKeyIsRead`
 - [x] Dashboard của lab, tệp luật Prometheus mẫu
-- [ ] Bài thoát 7 trên lab: mỗi dòng một thư thật
+- [x] Bài thoát 7 trên lab: mỗi dòng một thư thật (27/12/2026)
 
 ## Comments
 
@@ -24,3 +24,5 @@
 - Bảng Grafana: `docker compose -f deploy/lab/compose.yaml up -d prometheus grafana`, rồi mở http://127.0.0.1:3001 (tài khoản của lab nằm trong compose.yaml).
 
 **26/12/2026, Claude, sau rà soát mã:** giới hạn của `TestAlarms_EveryOneCanFire`: nó chỉ thấy khoá có mặt trong một tệp test, không chứng minh bài đó làm báo động kêu. Thứ chứng minh là bài thoát 7, mỗi dòng một thư thật.
+
+**27/12/2026, Claude:** bài thoát 7 đạt. `make alarm-drill` với thư thật: 28/28 khoá có thư, 28 sự cố thành tin, 16 phút. Trước đó một lượt nháp với máy nhận giả để sửa bài. Dòng nào giả trạng thái thay vì hỏng thật thì ghi ở [bảng báo động](../../../docs/van-hanh/bao-dong.md#đã-kêu-thật-chưa). `TestAlarms_EveryOneCanFire` giờ đòi thêm mỗi khoá có một kịch bản diễn tập, và không còn tính tệp diễn tập là "có bài thử".

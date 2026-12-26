@@ -161,6 +161,10 @@ vector-test: ## Thử riêng phần Vector đổi journald thành dòng syslog; 
 single-config-check: ## Kiểm Compose, cổng, bước cài của kiểu một máy; không cần Docker daemon
 	scripts/single-config-check.sh
 
+.PHONY: alarm-drill
+alarm-drill: ## Làm hỏng từng thứ trên lab cho tới khi mỗi báo động có một tin (20 tới 35 phút, cần make lab-up)
+	scripts/alarm-drill.sh
+
 .PHONY: single-check
 single-check: ## Dựng kiểu một máy trong dự án riêng, gửi, tắt, dựng lại, sao lưu ra ngoài, khôi phục thử, rồi xoá (2 tới 4 phút)
 	scripts/single-check.sh

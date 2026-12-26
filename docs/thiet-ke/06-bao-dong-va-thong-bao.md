@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 27/12/2026 (15), sau bài thoát 7:** thêm bài diễn tập làm mọi báo động kêu (`internal/e2e/drill_test.go`, `make alarm-drill`); `TestAlarms_EveryOneCanFire` đòi thêm mỗi khoá có một kịch bản ở đó, và không tính tệp đó là bài thử (mục 9). Thư không nói của bản cài nào: TD-42.
+
 **Thay đổi 27/12/2026 (14), khi viết mã:** phần tạm dừng chuông đã viết: `deploy/single/heartbeat-pause.sh` và hai unit thay vì một, khoá API là `SINGLE_HEARTBEAT_API_KEY` trong `secrets.env`, unit chạy bằng chủ thư mục cài. Đã thử lệnh với Healthchecks.io thật; chưa thử lúc tắt hay ngủ máy thật (mục 3.9, T-48, TD-41).
 
 **Thay đổi 26/12/2026 (13), sau khi rà soát mã:**
@@ -543,7 +545,8 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | Sự kiện thử đi hết đường thật | `TestE2E_ProbeFindsItsOwnEvent` |
 | Chỉ có nhịp khi còn báo được cho người | `TestHeartbeat_StopsWhenBlind`, `TestHeartbeat_BodyIsEmpty_T11` |
 | Từng chặng của `siemctl smoke` hỏng được | `TestSmoke_StopsAtTheBrokenStage` (đủ bảy, chặng giả), `TestSmoke_EachStageCanFail` (tiến trình thật) |
-| Báo động nào cũng có bài và có dòng trong bảng; số đo của bảng Grafana có thật; khoá cấu hình nào cũng được dùng | `TestAlarms_EveryOneCanFire`, `TestDashboards_MetricsExist`, `TestConfig_EveryKeyIsRead` |
+| Báo động nào cũng có bài, có kịch bản diễn tập và có dòng trong bảng; số đo của bảng Grafana có thật; khoá cấu hình nào cũng được dùng | `TestAlarms_EveryOneCanFire`, `TestDashboards_MetricsExist`, `TestConfig_EveryKeyIsRead` |
+| Mỗi báo động thành một tin thật trên bản cài thử (bài thoát 7; chạy tay, không nằm trong CI, TD-43) | `TestDrill_EveryAlarmSendsAMessage_INV06`, qua `make alarm-drill` |
 | Đổi đích của kênh | `TestChannel_NewTargetNeedsSecret_Nano18` |
 | `siem_app` không xoá, không thêm kênh | `TestNotify_AppCannotHide` |
 | Chết giữa lúc gửi và lúc ghi | `TestOutbox_KillBetweenSendAndMark`, `TestOutbox_KillBeforeSend` |
