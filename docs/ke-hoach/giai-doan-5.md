@@ -126,7 +126,7 @@ Bước 14 là lý do có hai CA. Chứng chỉ nội bộ vứt đi được; c
 
 Bảy ticket: cấp chứng chỉ; gói `tlsconf`; Kafka và quyền; ClickHouse; PostgreSQL và TD-11; giữa các bản sao; đổi chứng chỉ khi có tải và canh hạn.
 
-**Chỗ chạm:** mới là `internal/platform/tlsconf`, lệnh `cert` của `siemctl`, bảng quyền trong `kafkax`. Sửa `kafkax`, `chconn`, `pgdb`, `ingest`, `api`, `errclass`, `migrations/`, `deploy/`. Xoá `scripts/lab-certs.sh`: `make lab-certs` gọi `siemctl cert init`, nên lab và bản cài đi chung một đường.
+**Chỗ chạm:** mới là lệnh `cert` của `siemctl`, bảng quyền trong `kafkax`. Mở rộng `internal/platform/tlsconf`, gói 3A.6d tạo cho chứng chỉ máy chủ của cửa vào. Sửa `kafkax`, `chconn`, `pgdb`, `ingest`, `api`, `errclass`, `migrations/`, `deploy/`. Xoá `scripts/lab-certs.sh`: `make lab-certs` gọi `siemctl cert init`, nên lab và bản cài đi chung một đường.
 
 **Hợp đồng.** Hai CA, đều do `siemctl` tạo bằng `crypto/x509`:
 

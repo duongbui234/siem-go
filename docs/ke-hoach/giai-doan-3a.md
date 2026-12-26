@@ -1,14 +1,14 @@
 # Giai đoạn 3A: Màn hình và con người
 
-**Trạng thái:** Nháp để grill (23/12/2026). Chưa có mã.
+**Trạng thái:** Nháp để grill. Ngày 27/12/2026 đã soát lại theo mã giai đoạn 2 và [đo trước](../nghien-cuu/2026-12-27-do-truoc-giai-doan-3.md). Chưa có mã.
 
-**Cần xong trước:** [giai đoạn 1](giai-doan-1.md) là bắt buộc; đề nghị làm sau [giai đoạn 2](giai-doan-2.md), và dọn đĩa trước khi đóng (câu G3A-10). **ADR:** [0019](../adr/0019-web-html-template.md), [0020](../adr/0020-san-pham-ha-mot-to-chuc.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) (còn Đề xuất). **Tag khi xong:** không có; `v0.3.0` đặt sau 3C.
+**Cần xong trước:** mã của [giai đoạn 1](giai-doan-1.md) và [2](giai-doan-2.md), đã có. Không phải chờ bốn tuần khôi phục thử (G2-10). **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0019](../adr/0019-web-html-template.md), [0020](../adr/0020-san-pham-ha-mot-to-chuc.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0041](../adr/0041-luat-lam-sap-jobs.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md). **Tag khi xong:** không có; `v0.3.0` đặt sau 3C.
 
 ## 1. Xong thì bạn làm được gì
 
 Bạn mở trình duyệt, đăng nhập, thấy cảnh báo và câu "vì sao có cảnh báo này", bấm một cái ra đúng log gốc, rồi đóng kèm kết luận. Bạn tìm kiếm bằng 16 lệnh, câu nặng thì chạy nền và huỷ được. Bạn viết luật ngay trên web, thử nó với log tuần trước, cho nó "chỉ ghi nhận" vài ngày rồi mới bật. Mỗi người chỉ thấy nguồn mình được xem, và mọi thao tác để lại một dòng kiểm toán không sửa lén được. Máy khác gửi log vào được qua TLS bằng Splunk HEC, OpenTelemetry, hoặc syslog thường.
 
-Việc chia bốn đợt. **Hết đợt 1 là bạn mở được web**, ở `http://localhost:8086` trên chính máy này.
+Việc chia bốn đợt. **Hết đợt 1 là bạn mở được web** trên chính máy này: `http://localhost:8086` là lab, `http://localhost:8087` là bản cài hằng ngày. Mỗi đợt xong thì nâng bản cài hằng ngày một lần, để dùng thật.
 
 | Đợt | Xong thì thấy gì |
 |---|---|
@@ -27,8 +27,8 @@ bin/siemctl user create -name admin-1 -role admin     # hỏi mật khẩu hai l
 xdg-open http://localhost:8086
 
 # hết đợt 4
-bin/siemctl cert init -host siem.lan                  # CA cửa vào và chứng chỉ cho 8086, 8444
-curl --cacert "$SIEM_TLS_DIR/front-ca.crt" https://siem.lan:8444/services/collector/event \
+# chứng chỉ của 8086 và 8444 do CA sẵn có của bản cài ký, có tên siem.lan (3A.6d)
+curl --cacert deploy/lab/certs/ca.crt https://siem.lan:8444/services/collector/event \
   -H "Authorization: Splunk $TOKEN" -d '{"event":"Failed password for root from 45.9.1.2 port 4022 ssh2"}'
 # {"text":"Success","code":0}
 bin/siemctl audit verify
@@ -37,34 +37,44 @@ bin/siemctl audit verify
 
 ## 2. Hôm nay có gì
 
-Cột trái là mã đọc ngày 23/12/2026, **trước** giai đoạn 0. Tên gói sẽ đổi ở giai đoạn 1 (`alertcase` thành `alert` và `api`).
+Cột trái là mã đọc ngày 27/12/2026, sau 35 trên 40 ticket của giai đoạn 2.
 
 | Có trong mã | Còn thiếu |
 |---|---|
-| `internal/alertcase/api/api.go`: một đường `GET /v1/alerts`, một token tĩnh, xác thực đứng trước định tuyến | Người dùng, phiên, vai trò, quyền. Không biết ai làm gì (TD-04) |
-| `internal/alertcase/api/cursor.go`: con trỏ phân trang ký HMAC, hạn một giờ | Khoá ký sinh theo tiến trình: hai bản `api` không đọc được con trỏ của nhau (TD-04) |
-| `internal/contract/problem.go`: lỗi theo RFC 9457, tám mã | Mã cho "thiếu quyền", "cần đăng nhập lại" |
-| `internal/ingest/gateway.go`: syslog TLS ở 6514, bắt buộc chứng chỉ client; `framing` tách bản ghi, cửa TCP dùng lại nguyên | HTTP có TLS, HEC, OTLP, syslog UDP và TCP |
-| `api/proto/siem/ingest/v1/ingest.proto`: kênh `SYSLOG_UDP`, `SYSLOG_TCP`, `HTTP`, `OTLP_HTTP` | Kênh HEC; chỗ để `host`, `sourcetype` và thuộc tính mà người gửi kèm theo |
-| `migrations/clickhouse/0001`: chỉ mục chữ trên `lower(raw_data)`, cột IP kiểu IPv6 | Chưa câu truy vấn nào dùng tới |
-| `scripts/lab-certs.sh`: CA lab và chứng chỉ mẫu bằng `openssl` | Chỉ cho lab (TD-07) |
+| `internal/api`: xem danh sách và chi tiết cảnh báo, nhận, đóng kèm kết luận; một token tĩnh; xác thực đứng trước định tuyến; chỉ nghe loopback | Người dùng, phiên, vai trò, quyền. Không biết ai làm gì (TD-04). `api` chưa nối ClickHouse, nên chưa tìm kiếm được |
+| Con trỏ phân trang ký HMAC; `HandlerConfig.CursorKey` nhận khoá từ ngoài | Chưa ai đưa khoá vào: khoá vẫn sinh theo tiến trình (TD-04) |
+| `internal/contract/problem.go`: lỗi theo RFC 9457 cho API và cửa nhận | Mã cho "thiếu quyền", "cần đăng nhập lại" |
+| Khoá bản cài `install.key` và gói `secretbox` để khoá bí mật trong PostgreSQL | Dùng nó cho bí mật mã hai lớp, refresh token, khoá ký con trỏ |
+| `internal/query`, `internal/storage`: phép so cơ bản, `stats count() by` tối đa bốn trường, `where`; hai đường tính có test so (INV-08) | 14 lệnh, ký tự đại diện, regex, tìm chữ trong log gốc, hàm; chạy nền |
+| `internal/detect`: luật đọc từ thư mục `jobs.rules_dir`, chế độ `alert` và `paused`; lùi dần khi luật làm sập `jobs` (ADR-0041); khoảng hở ghi trong bảng | Luật trong PostgreSQL, "nháp" và "chỉ ghi nhận", tín hiệu, ngoại lệ, nguội, cửa sổ gối nhau. Khoá `author`, `cooldown`, `technique`, `tests`, `dataset` đang bị từ chối "chưa hỗ trợ" |
+| `internal/monitor`, `internal/notify`, `internal/lease`: sự cố, việc nền, hộp thư chờ, email, webhook, Slack, Telegram | Trang web cho chúng; Teams; dọn hộp thư chờ (TD-40) |
+| `POST /ingest` và syslog TLS, cả hai có TLS bằng `ingest.tls_cert`, `ingest.tls_key`; CA và chứng chỉ do `scripts/certs.sh` sinh, `deploy/single/setup.sh` gọi | TLS cho `api`; tên máy ngoài `localhost` trong chứng chỉ; đổi chứng chỉ khi đang chạy (TD-28); HEC, OTLP, syslog UDP và TCP |
+| `ingest.proto`: kênh `SYSLOG_UDP`, `SYSLOG_TCP`, `HTTP`, `OTLP_HTTP` | Kênh HEC; chỗ để `host`, `sourcetype` và thuộc tính mà người gửi kèm theo |
+| `siem.events`: chỉ mục chữ trên `lower(raw_data)`, cột IP kiểu IPv6 | Chưa câu truy vấn nào dùng chỉ mục chữ |
 
-Chưa có dòng nào dùng `html/template`, SSE, `net.PacketConn` hay `compress/gzip`. Ngôn ngữ truy vấn, luật, API đóng cảnh báo (giai đoạn 1) và khoá bản cài (2.8) cũng chưa có.
+Chưa có dòng nào dùng `html/template`, SSE, `net.PacketConn`. Cửa HTTP trả 415 cho thân nén.
+
+**Hai điều có sẵn mà giai đoạn này va vào:**
+
+- **`siem_app` cố ý không ghi được** bảng nguồn, token, lớp thời hạn, kênh gửi (T-05): ai chiếm được một tiến trình cũng không tự cấp được token. Trang quản trị của 3A.6c lại cần ghi đúng các bảng đó. Ngược lại, bảng **mới** thì `siem_app` mặc định ghi được hết, nên bảng người dùng mà không chặn thì tiến trình `ingest` tự tạo được quản trị. Câu G3A-14.
+- **Bản cài hằng ngày đang giữ dữ liệu thật.** Mỗi ticket có migration phải nâng được một bản có dữ liệu cũ, và lượt khôi phục thử hằng tuần chạy trên lược đồ mới đó.
 
 ## 3. Làm và không làm
 
 **Làm:**
 
 - Bảy khối 3A.1 đến 3A.7 của kế hoạch cũ.
-- **TLS cho cổng 8086 và 8444.** Kế hoạch cũ bỏ sót: không khối nào thêm TLS cho hai cổng này, trong khi T-21 chỉ cho nghe loopback khi chưa có TLS. Không vá thì web và HEC chỉ dùng được trên chính máy đó. Việc này nằm ở lát 3A.6d (gói chung và web) và 3A.7a (cửa nhận).
-- Trả TD-04, TD-15, TD-16.
+- **TLS cho cổng 8086, và đổi chứng chỉ khi đang chạy cho cả hai cổng** (3A.6d). Cổng 8444 đã có TLS từ 1.3. Không có TLS thì web chỉ mở được trên chính máy đó (T-21).
+- **Đường đếm nhanh** cho câu gom cả ngày (3A.4e): đo rồi, đường hiện có mất khoảng 10 giây ở 86 triệu sự kiện, NFR-21 cần 3 giây.
+- Loại luật "ít hơn N", mà giai đoạn 1 từ chối để TD-16 không sinh ra.
+- Trả nợ: TD-04 (3A.1), TD-37 (3A.3b, vì từ đó `events.norm` có hai bên ghi), TD-15 và TD-30 (3A.5), TD-40 (3A.6c), TD-28 (3A.6d).
 
 **Không làm:**
 
 - Luật tức thời: 3B.4. `lookup`, danh sách IP xấu: 3B.5. Tệp luật trong Git, Sigma: 3B.7. Dashboard: 3B.8.
 - Parser khai báo, trang thử parser, che bí mật trong log: 3B.1.
 - Cân bằng tải, PROXY protocol, hạn mức chia theo bản: 3C.1, 3C.2.
-- CA nội bộ, mTLS giữa các hệ, chứng chỉ tự gia hạn: 5.1.
+- Lệnh `siemctl cert`, CA nội bộ, mTLS giữa các hệ, chứng chỉ tự gia hạn: 5.1. Tới đó chứng chỉ vẫn do `scripts/certs.sh` sinh.
 - Vụ việc, phân công, ghi chú trên cảnh báo: 6.1. Bảy lệnh truy vấn còn lại, điểm rủi ro: 6.2.
 - SAML, SCIM: không có trong kế hoạch.
 
@@ -110,7 +120,7 @@ Mã khối giữ nguyên. Chữ cái sau mã là lát của khối đó, vì b�
 |---|---|---|---|
 | **Đợt 1** | | | |
 | 3A.1a | Người dùng, mật khẩu, phiên, `siemctl user` | 1.7 | 2 |
-| 3A.1b | Vai trò, phạm vi nguồn, một chỗ kiểm quyền | 3A.1a | 2 |
+| 3A.1b | Vai trò, phạm vi nguồn, một chỗ kiểm quyền; tài khoản PostgreSQL của `api` | 3A.1a | 3 |
 | 3A.3a | Ghi kiểm toán, chuỗi băm | 3A.1a | 1 |
 | 3A.6a | Khung web, đăng nhập, trang cảnh báo | 3A.1b, 3A.3a | 3 |
 | **Đợt 2** | | | |
@@ -120,14 +130,15 @@ Mã khối giữ nguyên. Chữ cái sau mã là lát của khối đó, vì b�
 | 3A.4c | Đẩy xuống ClickHouse, so hai đường | 3A.4b, 1.6 | 2 |
 | 3A.4d | Chạy nền, tiến độ, huỷ, lưu | 3A.1b | 2 |
 | 3A.6b | Trang tìm kiếm, trang một sự kiện | 3A.4d | 2 |
+| 3A.4e | Đường đếm nhanh cho khoảng không trùng | 3A.4c, 2.1 | 2 |
 | **Đợt 3** | | | |
 | 3A.5a | Luật trong PostgreSQL, bốn chế độ | 1.8, 3A.1b | 2 |
 | 3A.5b | Tín hiệu, ngoại lệ, thời gian nguội | 3A.5a | 3 |
 | 3A.5c | Cửa sổ gối nhau, luật "ít hơn N" | 3A.5b | 2 |
 | 3A.5d | Thử trên dữ liệu cũ, sức khoẻ luật | 3A.4d, 3A.5c | 2 |
-| 3A.6c | Trang luật, ngoại lệ, nguồn, sức khoẻ | 3A.5d | 2 |
+| 3A.6c | Trang luật, ngoại lệ, nguồn, sức khoẻ, tin đã gửi; dọn hộp thư chờ | 3A.5d | 3 |
 | **Đợt 4** | | | |
-| 3A.6d | TLS cho web và cửa nhận | 3A.6a | 2 |
+| 3A.6d | TLS cho web, đổi chứng chỉ khi đang chạy | 3A.6a | 2 |
 | 3A.2a | OIDC, thu quyền theo nhà cung cấp | 3A.6d | 3 |
 | 3A.2b | Mã hai lớp, tài khoản khẩn cấp | 3A.1a | 2 |
 | 3A.7a | Lõi nhận chung, gzip, HEC | 1.3, 3A.6d | 2 |
@@ -137,7 +148,7 @@ Mã khối giữ nguyên. Chữ cái sau mã là lát của khối đó, vì b�
 | 3A.3b | Đẩy bản sao ra ngoài, `siemctl audit verify` | 3A.3a, 2.3 | 1 |
 | Thoát | Chạy trọn mục 7, đo NFR-21 | tất cả | 1 |
 
-Tổng khoảng 45 ticket. Đợt 4 không được đảo lên trước: trước nó, web chỉ nghe loopback nên chưa có mã hai lớp vẫn chấp nhận được.
+Tổng khoảng 49 ticket. Việc cần bạn ngồi máy (Keycloak, tự đi hết đường trên trình duyệt, bài 9 và 10 của mục 7) dồn vào ticket "Thoát", không chặn lát nào. Đợt 4 không được đảo lên trước: trước nó, web chỉ nghe loopback nên chưa có mã hai lớp vẫn chấp nhận được.
 
 **Khái niệm Go của giai đoạn:** `html/template`, SSE, `go/ast` để viết test quét mã, `crypto/*`, `net.PacketConn`, máy trạng thái bằng kiểu.
 
@@ -177,6 +188,8 @@ CREATE TABLE siem.api_keys (
 );
 ```
 
+**Ai ghi được các bảng này** (câu G3A-14): role mới `siem_api`, chỉ tiến trình `api` dùng, ghi được bảng người, vai trò, phiên, khoá API, nguồn, token, kênh gửi, luật. `siem_app` của `ingest`, `normalizer`, `event-sink`, `jobs` không đọc được mật khẩu băm hay phiên, và không ghi được bảng nào trong số đó. `siemctl` vẫn dùng tài khoản quản trị.
+
 Mỗi người có **đúng một** vai trò; vai trò gồm quyền và phạm vi nguồn. Người cần hai vai trò thì tạo một vai trò ghép. Được: nhìn một dòng là biết ai làm được gì. Cái mất: nhiều nhóm chồng nhau thì phải đẻ thêm vai trò.
 
 | Quyền | `admin` | `analyst` | `viewer` |
@@ -215,9 +228,9 @@ Mọi hàm đọc cảnh báo, sự kiện, tín hiệu đều đòi `Scope`, n�
 
 Phiên: token 32 byte ngẫu nhiên, kho giữ SHA-256. Hết hạn sau 60 phút không dùng, tối đa 12 giờ; [NIST 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) khuyên không quá 1 giờ và 24 giờ ở mức AAL2. Mỗi yêu cầu tra PostgreSQL một lần, nên khoá người dùng là hết quyền ngay ở yêu cầu kế (INV-09). Cookie `HttpOnly`, `SameSite=Lax`; có TLS thì thêm `Secure` và tiền tố `__Host-`. Chống yêu cầu giả từ trang khác bằng `http.CrossOriginProtection` của thư viện chuẩn.
 
-Mật khẩu: Argon2id 19 MiB, 2 vòng, theo [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), từ `golang.org/x/crypto` (thư viện chuẩn không có, và ta không tự viết mật mã). Tối thiểu 15 ký tự. Tối đa 4 phép băm cùng lúc, không thì trang đăng nhập là chỗ làm cạn RAM. Tên không tồn tại vẫn băm một lần, để thời gian trả lời không lộ tên nào có thật. Sai nhiều thì chậm dần tới 60 giây, đếm theo địa chỉ gửi trước rồi mới theo tài khoản. **Cái mất:** kẻ biết tên đăng nhập và có nhiều địa chỉ vẫn làm chủ tài khoản phải chờ; mở bằng `siemctl user unlock`.
+Mật khẩu: Argon2id 19 MiB, 2 vòng, theo [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), từ `golang.org/x/crypto` (đang là phụ thuộc gián tiếp; thư viện chuẩn không có, và ta không tự viết mật mã). Tối thiểu 15 ký tự. Tối đa 4 phép băm cùng lúc, không thì trang đăng nhập là chỗ làm cạn RAM. Tên không tồn tại vẫn băm một lần, để thời gian trả lời không lộ tên nào có thật. Sai nhiều thì chậm dần tới 60 giây, đếm theo địa chỉ gửi trước rồi mới theo tài khoản. **Cái mất:** kẻ biết tên đăng nhập và có nhiều địa chỉ vẫn làm chủ tài khoản phải chờ; mở bằng `siemctl user unlock`.
 
-Khoá API: tiền tố `sgk_`, hạn bắt buộc, tối đa một năm. Quyền lúc chạy là phần chung của quyền ghi trên khoá và quyền **hiện tại** của chủ; phạm vi nguồn là của chủ. Khoá ký con trỏ phân trang dẫn xuất từ **khoá bản cài** (`install.key_file`, tệp ngoài database, có từ 2.8), nên bản `api` nào cũng đọc được con trỏ của bản kia.
+Khoá API: tiền tố `sgk_`, hạn bắt buộc, tối đa một năm. Quyền lúc chạy là phần chung của quyền ghi trên khoá và quyền **hiện tại** của chủ; phạm vi nguồn là của chủ. Khoá ký con trỏ phân trang dẫn xuất từ **khoá bản cài** (`install.key`, có từ 2.8), đưa vào `HandlerConfig.CursorKey` đang có, nên bản `api` nào cũng đọc được con trỏ của bản kia.
 
 **Khi hỏng:** PostgreSQL chết: mọi yêu cầu có đăng nhập trả 503, không trả 401, để trình duyệt không vứt phiên. Mất khoá bản cài: `api` không khởi động và nói rõ thiếu tệp nào.
 
@@ -227,6 +240,7 @@ Khoá API: tiền tố `sgk_`, hạn bắt buộc, tối đa một năm. Quyền
 - `TestRoutes_EveryRouteDenied`: chạy **từng dòng** của bảng `Route`: không phiên thì 401 hoặc về trang đăng nhập, vai trò rỗng thì 403.
 - `TestAlerts_AllSourcesRequired_Nano16` (ca nano số 16): cảnh báo góp từ `bastion` và `web`; người chỉ xem `bastion` không thấy ở danh sách, ở số đếm, ở URL thẳng, ở tín hiệu.
 - `TestUsers_LastAdmin_Nano17` (ca nano số 17): hai quản trị khoá nhau cùng lúc, còn đúng một người.
+- `TestRoles_AppCannotWriteUsers_T05`: `siem_app` thử tạo người, phiên, token, kênh; PostgreSQL từ chối cả bốn.
 - `TestSession_DisabledNextRequest_INV09`; `TestAPIKey_FollowsOwner_INV09`; `TestCursor_AcrossInstances` (TD-04).
 - `TestLogin_HashFlood_T08`: 200 đăng nhập cùng lúc, RAM không vượt trần. `TestAuth_PostgresDown`: 503, phiên còn dùng được khi PostgreSQL sống lại.
 
@@ -305,6 +319,10 @@ func Append(ctx context.Context, tx pgx.Tx, e Entry) error
 
 **Ra ngoài** (câu G3A-11): một việc trong `jobs` đọc `seq` lớn hơn mốc, ghi vào `events.norm` với nguồn `audit`, chờ Kafka xác nhận rồi mới dời mốc. Từ đó nó đi như mọi log: ClickHouse, Parquet, kho đối tượng mà `jobs` chỉ có quyền thêm. Đăng nhập là lớp OCSF 3002, nên luật dò mật khẩu bắt được cả việc dò mật khẩu của chính siem-go. `siemctl audit verify` tính lại chuỗi và so băm với bản sao.
 
+Từ lát này `events.norm` có **hai** bên ghi, `normalizer` và `jobs`, mà mỗi bên chỉ đếm byte của mình khi mất số đo hàng đợi (TD-37). Trả ngay ở đây theo cách ADR-0042 đã chọn: mỗi bên nhân phần mình ghi với số bên đang ghi, hôm nay là 2. `jobs` cũng dừng ở 90% như `normalizer`. 3C.2 thay số 2 bằng số bản đang sống.
+
+Nguồn `audit` và `findings` không có dòng trong bảng nguồn, nên không có lớp thời hạn. Cả hai dùng lớp 0 (90 ngày, đổi được bằng `siemctl retention set`) cho tới khi có người cần khác; bản lưu ngoài máy vẫn giữ 12 tháng.
+
 Chuỗi băm một mình **không** chặn được người có quyền cao nhất trên PostgreSQL: họ tính lại cả chuỗi được. Thứ bắt được họ là bản sao ngoài.
 
 **Khi hỏng:** Kafka chết: mốc đứng yên, dòng vẫn nằm đủ trong PostgreSQL, trang sức khoẻ ghi "bản sao trễ". Chuỗi gãy: báo động, việc xuất dừng ở dòng gãy.
@@ -315,6 +333,7 @@ Chuỗi băm một mình **không** chặn được người có quyền cao nh�
 - `TestAudit_TamperedRow_T07`: superuser sửa một dòng giữa, `verify` chỉ đúng dòng đó; superuser tính lại cả chuỗi, `verify` vẫn đỏ nhờ bản sao.
 - `TestAudit_ConcurrentAppend`: 50 goroutine, hai kết nối `api`; `seq` liền, chuỗi liền.
 - `TestAudit_EveryMutatingRoute`: gọi từng `Route` có `Action`, mỗi lần thêm đúng một dòng.
+- `TestFill_TwoWriters_TD37`: mất số đo, hai bên cùng ghi; tổng không vượt 90%.
 - `TestAudit_ExportKilled_INV11`: giết `jobs` giữa ghi Kafka và dời mốc; bản sao không có dòng nào đếm hai lần.
 
 **Bài học Go:** `crypto/sha256` và cách ghép trường theo độ dài; `time.Time` có nano giây còn PostgreSQL giữ micro giây, nên phải cắt **trước** khi băm.
@@ -345,7 +364,9 @@ queued → running → done | failed | canceled        done → expired (sau 24 
 running, api chết → quyền chạy hết hạn sau 30 giây → queued, tối đa 2 lần, rồi failed
 ```
 
-`api` nhận yêu cầu thì tự chạy, dưới một semaphore. Trạng thái ở bảng `searches`, nên `api` nào cũng trả lời được. Huỷ là đặt cờ trong bảng; bản đang chạy thấy cờ ở lần ghi tiến độ kế tiếp (mỗi giây), huỷ `context`, và thư viện gửi lệnh huỷ tới ClickHouse. `now` trong `earliest=-24h` tính một lần lúc tạo, nên chạy lại ra đúng khoảng cũ. Kết quả nằm ở bảng mới `search_results`, kèm phạm vi nguồn lúc chạy: người xem bị thu bớt nguồn thì kết quả cũ cũng thành 404.
+`api` nhận yêu cầu thì tự chạy, dưới một semaphore. Trạng thái ở bảng `searches`, nên `api` nào cũng trả lời được. Huỷ là đặt cờ trong bảng; bản đang chạy thấy cờ ở lần ghi tiến độ kế tiếp (mỗi giây), huỷ `context`, và thư viện gửi lệnh huỷ tới ClickHouse. Tìm kiếm có tài khoản ClickHouse riêng, `siem_search`. `siem_reader` của luật cho mỗi câu tới 4 GB, còn ClickHouse của bản cài một máy chỉ có 3 GB cho mọi việc: dùng chung thì một câu tìm nặng làm luật trễ và làm chậm cả đường ghi. Trần riêng ở mục 6. **Cái mất:** ở bản một máy, câu gom lớn tràn ra đĩa sớm hơn nên chậm hơn, và chỉ hai câu chạy cùng lúc.
+
+`now` trong `earliest=-24h` tính một lần lúc tạo, nên chạy lại ra đúng khoảng cũ. Kết quả nằm ở bảng mới `search_results`, kèm phạm vi nguồn lúc chạy: người xem bị thu bớt nguồn thì kết quả cũ cũng thành 404.
 
 **Hợp đồng, ngôn ngữ.** Bộ tính bằng Go là chuẩn. Phần đầu của chuỗi lệnh được giao cho ClickHouse khi mọi thứ trong đó đã qua test so hai đường; phần còn lại chạy ở Go.
 
@@ -371,7 +392,21 @@ Chỗ hai đường dễ lệch, mỗi chỗ một nhóm ca:
 | Boolean, mảng, khoá có dấu chấm trong `unmapped` | So theo kiểu JSON; trường danh sách theo ADR-0033 |
 | Hai dòng cùng khoá sắp xếp | Phân thắng bằng `event_id`, để lật trang không sót |
 
-Đếm vẫn theo `event_id` khác nhau. Việc này có thể quá chậm ở 86 triệu sự kiện; mục 8 đo trước, và nếu cần thì dùng đường đếm dòng mà ADR-0024 cho phép ở khoảng đã đối soát là không trùng.
+**Đếm nhanh (3A.4e, câu G3A-15).** Đếm theo `event_id` khác nhau luôn đúng, nhưng ở 86 triệu sự kiện mất 9,7 giây với 2,1 GiB; đếm dòng chỉ mất 0,3 giây ([số đo](../nghien-cuu/2026-12-24-do-truoc-giai-doan-1.md)). ADR-0024 cho đếm dòng ở khoảng đã chứng minh là không trùng, nhưng chưa ai chứng minh: đối soát chỉ đếm offset, và một sự kiện gửi hai lần nằm ở hai offset khác nhau.
+
+```text
+việc nền, mỗi giờ của time đã qua   → count() = uniqExact(event_id)?   3,6 triệu dòng: 0,2 giây, 0,3 GiB
+  bằng nhau                         → ghi "09:00–10:00 không trùng, xét lúc 10:20"
+câu tìm 24 giờ                      → 23 giờ không trùng: đếm dòng
+                                      giờ đang chạy, giờ có trùng, giờ có dòng tới sau lúc xét: đếm theo event_id
+```
+
+Hai chỗ dễ sai, LLD phải giải được rồi mới làm:
+
+- Dòng tới muộn sau lúc xét có thể là bản trùng. Câu tìm phải biết giờ đó đã cũ.
+- Dòng không ghi giờ lấy giờ nhận (TD-30), nên hai bản của nó có thể nằm ở hai giờ khác nhau, và xét từng giờ riêng thì không thấy.
+
+Lát này đứng cuối đợt 2, sau khi tìm kiếm đã chạy: bản cài hằng ngày có 0,7 triệu sự kiện trong hai ngày, và đường đang có gom hết trong khoảng 0,2 giây.
 
 **Khi hỏng:** ClickHouse chết giữa chừng: `failed`, kèm lý do; không bao giờ ra bảng rỗng (INV-06). `api` chết: bản khác, hoặc chính nó khi sống lại, chạy lại từ đầu; tìm kiếm chỉ đọc nên lặp vô hại. PostgreSQL chết giữa lúc chạy: câu bị huỷ sau 30 giây vì không gia hạn được quyền chạy.
 
@@ -379,6 +414,8 @@ Chỗ hai đường dễ lệch, mỗi chỗ một nhóm ca:
 
 - `TestTwoPaths_AllCommands_INV08`: sinh câu ngẫu nhiên trên 16 lệnh và mọi hàm; dữ liệu có trường thiếu, mảng, boolean, chữ có dấu, byte hỏng.
 - `TestSearch_SortHeadWholeRange_Nano10` (ca nano số 10): dòng lớn nhất nằm ở khối đọc cuối vẫn ra đầu; `dc` bỏ giá trị thiếu; so được boolean và mảng trong `unmapped`.
+- `TestCount_FastEqualsExact_INV11`: kho có trùng trong một giờ, trùng vắt hai giờ, và dòng trùng tới sau lúc xét; hai cách đếm ra cùng số.
+- `TestSearch_DoesNotStarveRules`: bốn câu nặng cùng lúc; luật vẫn đúng hạn (NFR-17).
 - `TestSearch_CancelOwnerOnly_Nano17` (ca nano số 17): huỷ câu người khác ra 404 và câu đó vẫn chạy.
 - `TestSearch_CancelReachesClickHouse_T08`: 3 giây sau khi huỷ, `system.processes` không còn truy vấn.
 - `TestSearch_ScopeInPlan_Nano16`: đọc câu SQL gửi đi, phải có điều kiện nguồn; kết quả lưu không xem được sau khi thu quyền.
@@ -392,11 +429,11 @@ Chỗ hai đường dễ lệch, mỗi chỗ một nhóm ca:
 
 ### 3A.5 Vòng đời của luật
 
-**Việc:** Luật chuyển từ tệp vào PostgreSQL, có phiên bản và bốn chế độ của [ADR-0034](../adr/0034-hanh-vi-va-tep-luat.md). Mỗi lần khớp ra tín hiệu; tín hiệu qua ngoại lệ và thời gian nguội mới thành cảnh báo. Trả TD-15 bằng cửa sổ gối nhau, TD-16 bằng cách chờ cửa sổ đóng.
+**Việc:** Luật chuyển từ tệp vào PostgreSQL, có phiên bản và bốn chế độ của [ADR-0034](../adr/0034-hanh-vi-va-tep-luat.md). Mỗi lần khớp ra tín hiệu; tín hiệu qua ngoại lệ và thời gian nguội mới thành cảnh báo. Trả TD-15 bằng cửa sổ gối nhau, TD-30 bằng thời gian nguội; nhận loại luật "ít hơn N" bằng cách chờ cửa sổ đóng.
 
-**Chỗ chạm:** sửa `internal/detect`, `internal/alert`, `internal/api`, `internal/app`; bỏ khoá cấu hình thư mục luật của 1.8.
+**Chỗ chạm:** sửa `internal/detect`, `internal/alert`, `internal/api`, `internal/app`.
 
-**Chuyển luật vào PostgreSQL:** `jobs` khởi động thì chèn mọi luật nhúng từ `content/rules/` mà bảng chưa có `id` đó. Giữ nguyên `id`, nên mốc và cảnh báo cũ còn nguyên. Từ đó PostgreSQL là sự thật; tệp chỉ là hạt giống. 3B.7 thêm đường Git và ghi "do Git quản" cho luật nào web chỉ được xem.
+**Chuyển luật vào PostgreSQL:** `siemctl migrate up` chèn mọi luật trong `jobs.rules_dir` mà bảng chưa có `id` đó; `jobs` không tự chèn, vì tài khoản của nó không ghi được bảng luật (G3A-14). Giữ nguyên `id`, nên mốc và cảnh báo cũ còn nguyên, và luật tự viết đặt ở thư mục đó cũng vào theo. Từ đó PostgreSQL là sự thật; tệp chỉ là hạt giống. Tệp khác bản đang chạy thì lệnh đó in ra, để không ai sửa tệp rồi tưởng luật đã đổi. 3B.7 thêm đường Git và ghi "do Git quản" cho luật nào web chỉ được xem.
 
 **Hợp đồng:**
 
@@ -430,6 +467,10 @@ cooldown: 60m      # nguội; mặc định 60m, 0 là tắt
 wait: 5m           # chỉ cho luật "ít hơn N": chờ sau khi cửa sổ đóng rồi mới tính
 ```
 
+Khoá `cooldown`, `author`, `technique`, `tests` đang bị từ chối "chưa hỗ trợ"; lát này nhận chúng. `step` và `wait` là khoá mới, hôm nay là "khoá lạ". Khoảng nghỉ khi tạm dừng dùng loại `event_window` đang có của `rule_gaps`, với lý do `paused`.
+
+**Luật không đọc tín hiệu.** Câu của luật theo lịch hôm nay đọc mọi nguồn. Từ lát 3A.5b, bộ biên dịch thêm điều kiện bỏ nguồn `findings`, nếu không một luật rộng sẽ khớp chính tín hiệu của nó (ADR-0036 mục 5). Nguồn `audit` thì vẫn đọc.
+
 **Một lần chạy**, nối vào bốn bước của ADR-0027:
 
 1. Tính trọn từng cửa sổ bị chạm, theo thứ tự thời gian.
@@ -457,7 +498,7 @@ ADR-0036 mục 5 đã theo thứ tự này. Còn một điều nó để lại c
 
 **Sức khoẻ luật** thêm vào `rule_state`: lần khớp cuối, hỏng từ lúc nào, lần chạy "một phần", tỉ lệ thực thể rỗng kèm cỡ mẫu. "Chưa từng chạy" và "30 ngày không khớp" là hai trạng thái có tên.
 
-**Khi hỏng:** Kafka chết hoặc `events.norm` đầy 90%: tín hiệu không ghi được, luật giữ mốc, chưa ra cảnh báo; sống lại thì chạy bù. Chết giữa bước 3 và 4: chạy lại, tín hiệu cùng khoá. Câu trong bảng không biên dịch được (nâng rồi lùi phiên bản): riêng luật đó đỏ, luật khác chạy.
+**Khi hỏng:** Kafka chết hoặc `events.norm` đầy 90%: tín hiệu không ghi được, luật giữ mốc, chưa ra cảnh báo; sống lại thì chạy bù. Chết giữa bước 3 và 4: chạy lại, tín hiệu cùng khoá. Câu trong bảng không biên dịch được (nâng rồi lùi phiên bản): riêng luật đó đỏ, luật khác chạy. `jobs` chết khi luật đang chạy dở: đã chốt và đã có mã ở ADR-0041.
 
 **Test:**
 
@@ -465,8 +506,9 @@ ADR-0036 mục 5 đã theo thứ tự này. Còn một điều nó để lại c
 - `TestRule_OverlapStillOneAlert_INV05_F07`: đợt 20 phút ra một cảnh báo, số đếm bằng số sự kiện trong kho.
 - `TestCooldown_Entity32KB_Nano15` (ca nano số 15): dòng lệnh 32 KB làm thực thể; lần hai bị nguội chặn, không lỗi chỉ mục.
 - `TestCooldown_LateEarlierWindow`: cửa sổ sớm hơn tới sau; vẫn một cảnh báo. `TestCooldown_EmptyEntity`: mười máy cùng thiếu trường, không máy nào làm máy khác im.
+- `TestRule_IgnoresFindings_INV05`: luật khớp mọi thứ chạy mười lượt; số cảnh báo không tăng theo tín hiệu của chính nó. `TestRule_ResentUntimedLine_TD30`: dòng không giờ gửi lại ở cửa sổ sau; một cảnh báo.
 - `TestRuleSave_Rejected_Nano11` (ca nano số 11): trường lạ, thiếu `every`, thiếu `window`, ngoại lệ nhắc cột lạ; tất cả 400, kèm dòng sai.
-- `TestRule_LessThan_ClosedOnly_TD16`: cửa sổ đang mở không báo; đóng và chờ xong mới báo. `TestException_SuppressedSignalVisible`; `TestException_Expires` với đồng hồ giả.
+- `TestRule_LessThan_ClosedOnly`: cửa sổ đang mở không báo; đóng và chờ xong mới báo. `TestException_SuppressedSignalVisible`; `TestException_Expires` với đồng hồ giả.
 - `TestRule_KillBetweenSignalAndCommit_INV05`; `TestBacktest_SameAsLive`: thử trên dữ liệu cũ ra cùng tập cảnh báo với chạy thật.
 - `TestRules_OnePoisonedRule_T16`: luật panic và luật quá nặng bị ngắt, có báo động; luật khác vẫn đúng hạn (NFR-17).
 
@@ -478,7 +520,7 @@ ADR-0036 mục 5 đã theo thứ tự này. Còn một điều nó để lại c
 
 **Việc:** Trang do máy chủ dựng bằng `html/template`, nhúng trong binary, gọi cùng gói Go với REST. Lát cuối thêm TLS để máy khác mở được.
 
-**Chỗ chạm:** mới `internal/web` (bảng gói của [kien-truc.md](../kien-truc.md) chưa có, phải thêm vì F-10 canh), mới `internal/platform/tlsconf`, `siemctl cert`; sửa `internal/api`, `internal/ingest`, `.golangci.yml`.
+**Chỗ chạm:** mới `internal/web` (bảng gói của [kien-truc.md](../kien-truc.md) chưa có, phải thêm vì F-10 canh), mới `internal/platform/tlsconf`; sửa `internal/api`, `internal/ingest`, `scripts/certs.sh`, `deploy/single/setup.sh`, `.golangci.yml`.
 
 **Hợp đồng, trang:**
 
@@ -491,10 +533,11 @@ ADR-0036 mục 5 đã theo thứ tự này. Còn một điều nó để lại c
 | c | `/rules`, `/rules/{id}`, `/exceptions` | Sửa, thử, đổi chế độ, phiên bản, sức khoẻ, ngoại lệ sắp hết hạn |
 | c | `/sources` | Tạo nguồn, token hiện một lần, mẫu cấu hình; nhãn **danh tính yếu**; "gửi không có mã lô" |
 | c | `/health` | Kiểu cài; sự cố đang mở của 2.6; hàng đợi, đối soát, khoảng hở, đĩa, hạn chứng chỉ, bản sao kiểm toán |
-| c | `/admin` | Người, vai trò, khoá API, kênh thông báo của 2.8 (thêm Teams, dời từ G2-7), kiểm toán |
+| c | `/admin` | Người, vai trò, khoá API, kênh thông báo của 2.8 (thêm Teams, dời từ G2-7), tin đã gửi, kiểm toán |
 
 - Câu **"vì sao có cảnh báo này"** (ý 9 của báo cáo AiSOC) lấy trường `reason` của 1.7, ghép từ khuôn và số liệu, không dùng AI. Web thêm ba thứ: ngưỡng của đúng phiên bản luật lúc đó, "đã nhập thêm N lần trong thời gian nguội", và liên kết mở đúng câu truy vấn với đúng khoảng giờ.
 - `/health` ở kiểu `single` hiện "bản cài này không chịu được mất máy" (ADR-0030). Trang chỉ đọc PostgreSQL, nên độ đầy hàng đợi (2.2) và dự báo đĩa (2.6) phải có số mới nhất trong `job_state.detail`.
+- Hộp thư chờ có trần (TD-40): `siemctl migrate up` xoá tin cũ hơn 90 ngày mà sự cố hay cảnh báo của nó đã đóng. Dọn bằng tài khoản quản trị, vì `siem_app` cố ý không xoá được.
 - Luật sửa bằng ô YAML, cùng khuôn với tệp trong Git (3B.7), kiểm ngay và có nút "thử". Ngoại lệ có form riêng, điền sẵn từ cảnh báo. Cái mất: người chưa quen YAML thấy khó hơn một form từng ô.
 - Mọi trang chạy được khi tắt JavaScript, trừ thanh tiến độ. Đổi trạng thái chỉ bằng form `POST`, xong thì chuyển hướng.
 
@@ -510,7 +553,9 @@ Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'
 - Nút đăng nhập OIDC là liên kết, không phải form: trình duyệt xử lý `form-action` khi bị chuyển hướng [không giống nhau](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/form-action).
 - SSE chỉ mở khi một câu tìm đang chạy. Không có HTTP/2 thì trình duyệt giữ tối đa [6 kết nối](https://developer.mozilla.org/en-US/docs/Web/API/EventSource) cho một tên miền, nên giữ SSE ở mọi trang là treo ở thẻ thứ bảy. Trang cảnh báo hỏi lại mỗi 15 giây. Mỗi luồng tự đóng sau 5 phút để kiểm lại phiên (INV-09).
 
-**Hợp đồng, TLS** (câu G3A-1): `siemctl cert init -host <tên hoặc IP>` tạo CA cửa vào và `front.pem` trong `tls.dir`, quyền 0600. `tls.dir` trống thì `api.listen_addr` và `ingest.http_addr` chỉ được là loopback, như T-21. Có `front.pem` thì nghe được địa chỉ khác, tối thiểu TLS 1.2. Tệp đổi thì nạp lại trong 30 giây; tệp hỏng thì giữ bản cũ và báo. Tên gói, tên khoá và cách nạp lấy đúng của [5.1](giai-doan-5.md); 5.1 thêm CA nội bộ và phía client.
+**Hợp đồng, TLS** (câu G3A-1): thêm `api.tls_cert`, `api.tls_key`, cùng nghĩa với `ingest.tls_cert`, `ingest.tls_key` đang có. Trống thì `api.listen_addr` chỉ được là loopback, như T-21; có thì nghe được địa chỉ khác, tối thiểu TLS 1.2. `setup.sh` nhận thêm tên hoặc IP của máy và cấp chứng chỉ có tên đó, ký bằng CA sẵn có của bản cài; hôm nay chứng chỉ chỉ có `localhost`.
+
+Đổi chứng chỉ khi đang chạy, cho cả 8086, 8444 và 6514 (TD-28): gói `tlsconf` xem tệp mỗi 30 giây. Khoá và chứng chỉ nằm ở hai tệp, nên có lúc đọc phải khoá mới với chứng chỉ cũ: hai thứ không khớp thì giữ bản đang dùng và thử lại lượt sau, quá 5 phút thì mở sự cố. Còn dưới 21 ngày là hết hạn thì cũng mở sự cố. 5.1 mở rộng gói này cho phía client và CA nội bộ.
 
 **Khi hỏng:** ClickHouse chết: trang cảnh báo vẫn dùng được, trang tìm kiếm nói rõ kho đang chết. PostgreSQL chết: mọi trang ra một trang 503 tĩnh, không chuyển về đăng nhập. Mẫu trang lỗi giữa chừng: dựng vào bộ đệm trước, nên không bao giờ gửi nửa trang.
 
@@ -535,7 +580,7 @@ Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'
 
 **Hợp đồng, chung cho HTTP:**
 
-- **Nhận gzip.** Hôm nay T-23 cấm `Content-Encoding`, nhưng [OTLP](https://opentelemetry.io/docs/specs/otlp/) bắt máy chủ phải hiểu gzip, và [bộ gửi của Collector](https://github.com/open-telemetry/opentelemetry-collector/tree/main/exporter/otlphttpexporter) bật gzip sẵn. Cách làm: giữ chỗ đủ 4 MiB trong trần của tiến trình **trước** khi giải nén, đọc tối đa 4 MiB cộng một byte, vượt thì 413; giải nén xong thì trả lại phần thừa ngay. Như vậy vừa đúng ADR-0029 (trần tính trước khi giải nén) vừa đúng T-23 (cỡ sau giải nén). Kiểu nén khác: 415. Áp cho cả `/ingest`. Cái mất: trần 64 MiB của tiến trình chỉ cho 16 lô nén được **giải** cùng lúc; lô thứ 17 nhận 503.
+- **Nhận gzip.** Hôm nay cửa trả 415 cho mọi `Content-Encoding` (T-23), nhưng [OTLP](https://opentelemetry.io/docs/specs/otlp/) bắt máy chủ phải hiểu gzip, và [bộ gửi của Collector](https://github.com/open-telemetry/opentelemetry-collector/tree/main/exporter/otlphttpexporter) bật gzip sẵn. Cách làm: giữ chỗ đủ 4 MiB trong trần của tiến trình **trước** khi giải nén, đọc tối đa 4 MiB cộng một byte, vượt thì 413; giải nén xong thì trả lại phần thừa ngay. Như vậy vừa đúng ADR-0029 (trần tính trước khi giải nén) vừa đúng T-23 (cỡ sau giải nén). Kiểu nén khác: 415. Áp cho cả `/ingest`. Cái mất: trần 64 MiB của tiến trình chỉ cho 16 lô nén được **giải** cùng lúc; lô thứ 17 nhận 503.
 - `host`, `source`, `sourcetype`, `index`, thuộc tính OTLP vào `unmapped["envelope.…"]`. Không cái nào đổi được nguồn (INV-03, T-01).
 - `event_id` theo ADR-0036: công thức HTTP, băm trên **cả** bản ghi kể cả phần vỏ. Không có `Idempotency-Key` thì cổng tự sinh mã lô, và trang nguồn đếm.
 - Mọi lỗi phía mình là 503 kèm `Retry-After`. OTLP nói rõ client chỉ gửi lại khi gặp 408, 429, 502, 503, 504; gặp 500 là bỏ lô.
@@ -597,12 +642,13 @@ CREATE TABLE siem.source_addresses (
 | Mật khẩu ngắn nhất; băm cùng lúc | 15 ký tự; 4, chờ 2 giây | Từ chối; 503 | NIST khi chỉ có mật khẩu; đoán (4 × 19 MiB) |
 | Đăng nhập sai | Từ lần 5 chậm dần, tối đa 60 giây | 429 | Đoán; NIST cho tối đa 100 lần liền |
 | Hạn khoá API; ngoại lệ | 1 năm; 1 năm | Từ chối lúc tạo | Người viết chọn; ADR-0034 |
-| Tìm kiếm cùng lúc: mỗi `api`; mỗi người | 4; 3 | Xếp hàng; 429 khi quá 20 câu chờ | Đoán, đo cùng NFR-21 |
-| Một câu tìm: thời gian; bộ nhớ ClickHouse | 30 giây; 4 GB | `failed`, nói tên trần | Giai đoạn 1 |
+| Tìm kiếm cùng lúc: mỗi `api`; mỗi người | 4; 3. Kiểu một máy: 2; 2 | Xếp hàng; 429 khi quá 20 câu chờ | Đoán, đo cùng NFR-21 |
+| Một câu tìm: thời gian; bộ nhớ ClickHouse | 30 giây; 4 GB. Kiểu một máy: 800 MB, tràn ra đĩa từ 400 MB | `failed`, nói tên trần | Giai đoạn 1; kiểu một máy là đoán, vì ClickHouse ở đó có 3 GB cho mọi việc |
 | Dòng về Go; số nhóm | 1.000.000; 100.000 | Số tính từ dữ liệu chưa đọc hết: lỗi. Quá số nhóm, hoặc danh sách bị cắt: cờ | Giai đoạn 1, ADR-0036 |
 | `sort` ở Go; `values`; đường trong `timechart … by` | 10.000 dòng; 100; 12, còn lại gộp "khác" | Cờ "chưa đủ" | Người viết chọn; ADR-0033; người viết chọn |
 | Kết quả lưu: một câu; giữ; tổng | 10.000 dòng hoặc 16 MiB; 24 giờ; 2 GB | Cờ; xoá; xoá cái cũ nhất | Đoán; đĩa hẹp |
 | Luồng SSE: mỗi `api`; mỗi luồng | 200; 5 phút | 503; tự nối lại | Đoán |
+| Tin giữ trong hộp thư chờ | 90 ngày | Xoá lúc `migrate up` | Người viết chọn |
 | Bước cửa sổ | Từ một phần mười tới trọn `window` | Từ chối lúc lưu | Người viết chọn |
 | Khớp mỗi lần chạy, luật không có `stats` | 2.000, ít nhất một mỗi thực thể | "Một phần"; báo động | ADR-0034 |
 | Thử trên dữ liệu cũ | 30 ngày, 5 phút | Báo phần đã chạy tới đâu | Đoán |
@@ -616,7 +662,7 @@ Dòng 1 và 2 là hai dòng "Thoát khi" của kế hoạch cũ thuộc 3A. Các
 | # | Bài thử | Cách chạy | Đạt khi | Mã |
 |---|---|---|---|---|
 | 1 | Trên trình duyệt: thấy cảnh báo, xem sự kiện, đóng kèm kết luận | `TestE2E_BrowserPath`, rồi bạn tự làm một lần | Mọi thao tác có dòng kiểm toán | F-07, T-07 |
-| 2 | Bộ 20 câu tìm trên 86 triệu sự kiện, đang nhận 1.000 sự kiện mỗi giây | `make bench-search`, mỗi câu 20 lần, bỏ lần đầu | 95% dưới 3 giây, 99% dưới 10 giây | NFR-21 |
+| 2 | Bộ 20 câu tìm trên 86 triệu sự kiện, đang nhận 1.000 sự kiện mỗi giây | `make bench-search`, mỗi câu 20 lần, bỏ lần đầu | 95% dưới 3 giây, 99% dưới 10 giây. Chạy ở lab, không ở bản cài hằng ngày | NFR-21 |
 | 3 | So hai đường tính, 16 lệnh, 10.000 câu ngẫu nhiên | CI | 0 lệch | INV-08 |
 | 4 | Chuỗi độc ở mọi trang | CI | Không có gì chạy được | T-04 |
 | 5 | Sửa một dòng kiểm toán bằng superuser | `siemctl audit verify` | Chỉ đúng dòng đó | T-07 |
@@ -632,30 +678,60 @@ Bộ 20 câu nằm trong repo: 6 câu lọc rồi lấy 100 dòng, 3 câu tìm c
 
 | # | Câu hỏi | Cách thử | Kết quả nào đổi thiết kế |
 |---|---|---|---|
-| 1 | `stats` đếm theo `event_id` khác nhau trên 86 triệu dòng có dưới 3 giây không? **Rủi ro lớn nhất**; giai đoạn 1 chỉ đo RAM | `uniqExact` theo 1, 100, 100.000 nhóm trên mã sinh bằng `numbers()`, không cần đĩa | Quá 3 giây hoặc 4 GB: phải có đường đếm dòng cho khoảng đã chứng minh không trùng, và 2.1 phải ghi thêm "khoảng này không trùng" |
-| 2 | 86 triệu sự kiện nặng bao nhiêu? ADR-0030 đoán 12–36 GB | Nạp 5 triệu, xem cỡ sau khi gộp | Câu G3A-10 |
 | 3 | Hai đường RE2 và chữ có dấu lệch ở đâu? | 1.000 mẫu, 10.000 chuỗi có byte hỏng, trên ClickHouse 26.8 | Lệch nhiều: `=~` luôn tính ở Go |
-| 4 | Trình duyệt nhận cookie `__Host-` trên `http://localhost` không? [Tài liệu](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) chỉ nói `Secure` thì được | Firefox và Chrome | Không: tên cookie khác khi chưa có TLS |
 | 5 | Nhà cung cấp trong lab có trả `amr` (cho biết đã dùng mã hai lớp chưa) và nhóm không? [Chuẩn](https://openid.net/specs/openid-connect-core-1_0.html) ghi `amr` là tuỳ chọn | Đăng nhập, in token | Không có `amr`: ở câu G3A-12, A cho kết quả như C |
 | 6 | Bốn collector phản ứng ra sao với 503, 413 và phản hồi HEC không có `ackId`? | Máy chủ giả trả từng mã | Bên nào bỏ lô khi gặp 503 thì mẫu cấu hình phải khác, hoặc không khuyên dùng |
-| 7 | Chạy trong container, `ingest` có thấy đúng địa chỉ gửi không? Docker có thể thay bằng địa chỉ cổng mạng | Gửi UDP từ máy khác và từ chính máy, xem địa chỉ nhận | Sai: cửa 5514 phải chạy ở mạng của máy, và 3B.10 phải biết điều đó |
 | 8 | UDP mất bao nhiêu gói ở 1.000 và 3.000 gói mỗi giây? | `loggen` gửi UDP, so số đếm, xem cột `drops` của nhân | Trên 0,1% ở 1.000: tăng bộ đệm của nhân, ghi vào `siemctl doctor` |
 | 9 | Kiểm toán nối đuôi được bao nhiêu dòng mỗi giây? | 50 giao dịch song song | Dưới 100 dòng mỗi giây: câu tìm kiếm phải ghi theo cụm |
-| 10 | RAM của ClickHouse khi 4 câu nặng chạy cùng lúc với nhận log | Bộ 20 câu, 4 luồng, `docker stats` | Quá 10 GB: hạ trần bộ nhớ mỗi câu, hoặc còn 2 câu cùng lúc |
+| 10 | RAM của ClickHouse khi 4 câu nặng chạy cùng lúc với nhận log | Bộ 20 câu, 4 luồng ở lab và 2 luồng với ClickHouse 3 GB, `docker stats` | Lab quá 10 GB, hay kiểu một máy làm luật trễ: hạ trần bộ nhớ mỗi câu |
+
+Bốn câu đã có câu trả lời, nên không còn trong bảng:
+
+| Câu hỏi cũ | Trả lời |
+|---|---|
+| 1. Đếm theo `event_id` trên 86 triệu dòng có dưới 3 giây không? | Không: 9,7 giây với 2,1 GiB, đo 24/12/2026. Sinh ra lát 3A.4e và câu G3A-15 |
+| 2. 86 triệu sự kiện nặng bao nhiêu? | Khoảng 9 GB nếu giống log của bản cài hằng ngày, 102,6 byte mỗi dòng, đo 27/12/2026. Log ít lặp hơn thì nặng hơn; ADR-0030 đoán 12–36 GB |
+| 4. Cookie `__Host-` trên `http://localhost`? | Không cần biết nữa: chưa có TLS thì dùng tên cookie thường, có TLS mới dùng `__Host-` |
+| 7. `ingest` trong container có thấy đúng địa chỉ gửi không? | Có: kiểu một máy chạy `siem-go` thẳng ở mạng của máy, không qua NAT của Docker. Test ở 3A.7c vẫn phải gửi UDP từ một máy khác |
 
 Rủi ro khác:
 
 - **Khối 3A.4 là chỗ dễ trễ nhất.** 16 lệnh và khoảng 45 hàm, mỗi thứ hai đường tính. Lối thoát: hàm nào chưa so được thì để Go tính, không chặn đợt 2.
-- **Bốn mối đe doạ chưa có mã** trong [mô hình đe doạ](../mo-hinh-de-doa.md): yêu cầu giả từ trang khác, đoán mật khẩu và làm cạn RAM ở trang đăng nhập, tự nâng quyền qua vai trò hay khoá API, cướp phiên. Phải thêm trước ticket đầu của 3A.1.
+- **Bốn mối đe doạ chưa có mã** trong [mô hình đe doạ](../mo-hinh-de-doa.md): yêu cầu giả từ trang khác, đoán mật khẩu và làm cạn RAM ở trang đăng nhập, tự nâng quyền qua vai trò hay khoá API, cướp phiên. Phải thêm trước ticket đầu của 3A.1, từ mã T-49.
 - **Khoá bản cài giờ giữ thêm nhiều thứ:** bí mật mã hai lớp, refresh token, khoá ký con trỏ. Mất nó thì mọi người phải đăng ký lại mã hai lớp. Bản lưu của nó **không** được để cạnh bản lưu PostgreSQL.
 
 ## 9. Câu cần chốt khi grill
 
+Mười ba câu, câu nào cũng có đề nghị. Đợt 1 chỉ phụ thuộc G3A-14, nên chốt câu đó trước là viết được LLD của đợt 1. G3A-8 và G3A-10 không còn phải hỏi.
+
+| Cần trước | Câu |
+|---|---|
+| Đợt 1 | G3A-14 |
+| Đợt 2 | G3A-9, G3A-15 |
+| Đợt 3 | G3A-5, G3A-6, G3A-7 |
+| Đợt 4 | G3A-1, 2, 3, 4, 11, 12, 13 |
+
 ### Vòng 1
+
+**G3A-14. Web ghi vào PostgreSQL bằng tài khoản nào?** Ví dụ kẻ tấn công chiếm được `ingest`, tiến trình đứng ngoài cùng, nhận byte của người lạ. Hôm nay nó cầm mật khẩu của `siem_app`, và PostgreSQL từ chối khi nó thử tự thêm một token. Web của 3A.6 thì cần thêm được token.
+
+- **A.** Thêm role `siem_api` cho riêng `api`: chỉ nó ghi được bảng người, phiên, khoá API, nguồn, token, kênh gửi, luật. Được: khi các tiến trình chạy rời, chiếm `ingest` vẫn không tạo được quản trị hay token. Mất: thêm một mật khẩu; kiểu một máy chạy mọi target trong một tiến trình, nên ở đó chưa tách được gì; và ai chiếm được `api` thì cấp được token.
+- **B.** Web chỉ xem. Người, nguồn, token, kênh đều tạo bằng `siemctl`. Được: T-05 giữ nguyên. Mất: thêm một nguồn là phải vào dòng lệnh của máy chủ, kém nano ở việc dùng hằng ngày; phiên đăng nhập vẫn cần một bảng ghi được.
+- **C.** Cho `siem_app` ghi hết. Được: không thêm gì. Mất: bỏ hẳn T-05, chiếm `ingest` là thành quản trị.
+
+➡️ **Đề nghị: A**, ghi thành ADR bổ sung ADR-0016, kèm tài khoản `siem_search` của ClickHouse. **Cái mất:** bản cài hằng ngày chưa an toàn hơn cho tới khi `api` chạy thành tiến trình riêng, và mô hình đe doạ phải ghi thẳng điều đó.
+
+**G3A-15. Câu đếm trên cả ngày ở 1.000 EPS làm sao xuống dưới 3 giây?** `class_uid>=0 | stats count() by source_id` trên 86 triệu sự kiện: 9,7 giây. NFR-21 cần 95% số câu dưới 3 giây, và 9 trong 20 câu của bộ thử là câu gom.
+
+- **A.** Làm đường đếm nhanh 3A.4e. Được: đạt tiêu chí đã duyệt, số vẫn đúng tuyệt đối. Mất: hai ticket, một việc nền mới, và một chỗ sai là ra số sai, nên phải có test so hai cách đếm.
+- **B.** Giữ một cách đếm, đổi NFR-21 cho câu gom cả ngày thành 15 giây. Được: không thêm mã. Mất: **yếu hơn tiêu chí đã duyệt**, và dashboard của 3B.8 gồm toàn câu gom nên sẽ chậm.
+- **C.** Đếm ước lượng. Được: nhanh, ít bộ nhớ. Mất: số không còn chính xác, trái ADR-0033 và INV-08.
+
+➡️ **Đề nghị: A**, làm cuối đợt 2 để không chặn trang tìm kiếm. **Cái mất:** tới lát đó, câu gom cả ngày ở tải 1.000 EPS mất khoảng 10 giây; bản cài hằng ngày thì không thấy gì.
 
 **G3A-1. Chứng chỉ TLS cho web và cửa nhận lấy từ đâu?** Ví dụ `siem.lan` trong mạng nội bộ, không có tên miền công khai.
 
-- **A.** `siemctl cert init` tạo một CA riêng của bản cài; ai có chứng chỉ sẵn thì đặt tệp của mình vào `tls.dir`. Được: chạy ở mọi mạng, kể cả không có internet; đúng hướng của 5.1. Mất: mỗi trình duyệt và collector phải tin CA này, không thì thấy cảnh báo đỏ.
+- **A.** CA riêng của bản cài, thứ `setup.sh` đã sinh cho cổng 8444, ký thêm chứng chỉ cho web; ai có chứng chỉ sẵn thì trỏ `api.tls_cert`, `api.tls_key` vào tệp của mình. Được: chạy ở mọi mạng, kể cả không có internet; không thêm lệnh mới. Mất: mỗi trình duyệt và collector phải tin CA này, không thì thấy cảnh báo đỏ.
 - **B.** Xin tự động từ Let's Encrypt bằng `autocert`. Được: không ai phải cài CA. Mất: [chỉ xác minh qua cổng 80 hoặc 443](https://pkg.go.dev/golang.org/x/crypto/acme/autocert) nhìn thấy từ internet, tức là phải phơi SIEM ra ngoài.
 - **C.** Để một proxy đứng trước lo TLS. Được: siem-go không có dòng TLS nào cho HTTP. Mất: người cài một máy phải tự dựng thêm một thứ; đoạn proxy tới siem-go đi rõ.
 
@@ -707,12 +783,7 @@ Rủi ro khác:
 
 ➡️ **Đề nghị: A**, và ghi thành ADR bổ sung ADR-0034. **Cái mất:** quy tắc nguội có thêm một điều kiện phải nhớ.
 
-**G3A-8. Luật đang chạy mà `jobs` chết: lần sau chạy ngay hay lùi 5 phút?** Khác ADR-0034, cần ADR mới nếu chọn A. ADR-0034 cho luật đang chạy dở lùi 5 phút ngay từ lần sập đầu. ADR-0027 hứa bản kia nhận luật trong 35 giây. Bị `kill -9` hay mất điện thì hai điều này đá nhau.
-
-- **A.** Lần đầu chạy lại ngay; sập lần thứ hai liền nhau mới lùi 5 phút, 30 phút, 6 giờ. Được: `jobs` bị giết hay mất điện thì luật vẫn chạy lại trong 35 giây. Mất: luật thật sự có độc làm sập `jobs` hai lần thay vì một.
-- **B.** Giữ ADR-0034. Được: sập tối đa một lần. Mất: mỗi lần `jobs` bị giết, mọi luật đang chạy dở trễ 5 phút dù vô tội.
-
-➡️ **Đề nghị: A.** **Cái mất:** thêm một lần sập trong ca hiếm.
+**G3A-8. Đã chốt, không hỏi lại.** Luật đang chạy mà `jobs` chết thì lần đầu chạy lại ngay, từ lần thứ hai mới lùi: ADR-0041 (ddevtk, 25/12/2026), đã có mã.
 
 **G3A-9. Tìm kiếm chạy ở đâu, kết quả để đâu?**
 
@@ -722,20 +793,14 @@ Rủi ro khác:
 
 ➡️ **Đề nghị: A.** **Cái mất:** kết quả tìm kiếm là thứ duy nhất trong hệ được phép mất. Câu truy vấn thì không mất.
 
-**G3A-10. Bài 86 triệu sự kiện chạy thế nào khi đĩa còn 31 GB?** Cần 12–36 GB cho dữ liệu, thêm chỗ cho ClickHouse gộp khối.
-
-- **A.** Bạn dọn cho trống ít nhất 45 GB trước khi đóng 3A; nạp 5 triệu trước để biết con số thật. Được: đo đúng tiêu chí thoát. Mất: việc dọn đĩa là của bạn.
-- **B.** Đo ở 20 triệu, công bố đúng 20 triệu. Được: chạy được ngay. Mất: **yếu hơn tiêu chí đã duyệt**; NFR-21 ghi "chưa đạt" cho tới giai đoạn 5.
-- **C.** Đặt dữ liệu thử lên một đĩa khác cắm thêm. Được: không phải xoá gì. Mất: phải là SSD, không thì số đo là của đĩa chứ không phải của siem-go.
-
-➡️ **Đề nghị: A.** Dữ liệu sinh thẳng trong ClickHouse bằng `INSERT … SELECT`, ở database riêng, đo xong xoá. **Cái mất:** 5 triệu đo ra trên 0,45 GB mỗi triệu thì 45 GB cũng không đủ, và phải quay lại câu này.
+**G3A-10. Đã có số, không cần dọn đĩa.** 86 triệu sự kiện khoảng 9 GB, đĩa còn trống 59 GB (27/12/2026). Dữ liệu sinh thẳng trong ClickHouse của lab bằng `INSERT … SELECT`, ở database riêng, đo xong xoá. Nạp 5 triệu trước: quá 0,3 GB mỗi triệu thì dừng và hỏi lại câu này.
 
 **G3A-11. Bản sao kiểm toán đi ra ngoài bằng đường nào?**
 
-- **A.** Đi chung đường với log: `events.norm`, ClickHouse, Parquet, kho đối tượng chỉ cho thêm. Được: không có đường ống mới; tìm và viết luật trên kiểm toán được ngay. Mất: khoảng 35 phút mới tới kho ngoài; kho đó ở **cùng máy** thì ai có root xoá được cả hai.
+- **A.** Đi chung đường với log: `events.norm`, ClickHouse, Parquet, kho đối tượng chỉ cho thêm. Được: không có đường ống mới; tìm và viết luật trên kiểm toán được ngay. Mất: khoảng 35 phút mới tới kho ngoài. Bản cài hằng ngày đã lưu ra Backblaze có khoá chống xoá, nên ai có root trên máy cũng không xoá được bản đã ra ngoài; bản cài nào để kho đối tượng ở **cùng máy** thì xoá được cả hai.
 - **B.** Như A, cộng gửi từng dòng qua webhook tới một nơi khác trong vài giây. Được: kẻ chiếm máy không kịp xoá dấu vết. Mất: nơi nhận phải có sẵn, và câu truy vấn của người trực đi ra ngoài.
 
-➡️ **Đề nghị: A**, trang sức khoẻ hiện "bản sao đang ở cùng máy" tới khi kho đối tượng là máy khác. **Cái mất:** 35 phút đó, và trên một máy thì chữ "ra ngoài" chỉ đúng khi bạn khai một kho ở nơi khác.
+➡️ **Đề nghị: A**, trang sức khoẻ hiện "bản sao đang ở cùng máy" khi kho đối tượng là máy này. **Cái mất:** 35 phút đó.
 
 ### Vòng 2
 
@@ -762,6 +827,6 @@ Rủi ro khác:
 Vẫn dùng câu của giai đoạn trước:
 
 - "Log đã nhận không mất khi một tiến trình bị giết."
-- "Khôi phục được từ bản lưu ngoài cụm; thử lại hằng tuần."
+- "Khôi phục được từ bản lưu ngoài cụm; thử lại hằng tuần." Chỉ dùng khi đã đủ bốn lượt khôi phục thử (G2-10), sớm nhất 17/01/2027.
 
 Chưa được nói sau 3A: "HA", "sẵn sàng", "không mất log qua syslog UDP", "chống lừa đảo khi đăng nhập", hay con số tìm kiếm nào chưa có biên bản đo.

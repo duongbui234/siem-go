@@ -1,8 +1,8 @@
 # Giai đoạn 3B: Nội dung đi kèm, cài bằng một lệnh
 
-**Trạng thái:** Nháp để grill (23/12/2026). Chưa có mã.
+**Trạng thái:** Nháp để grill. Ngày 27/12/2026 đã soát mục 2 theo mã giai đoạn 2; soát lại lần nữa ngay trước khi grill. Chưa có mã.
 
-**Cần xong trước:** 3A (web, người dùng, tìm kiếm, vòng đời luật). **ADR:** [0008](../adr/0008-goi-noi-dung-co-chu-ky.md), [0019](../adr/0019-web-html-template.md), [0022](../adr/0022-luat-tuc-thoi-doc-kafka.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0032](../adr/0032-cai-xong-la-dung-duoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) (đề xuất). **Tag khi xong:** không có tag riêng; `v0.3.0` gắn sau 3C.
+**Cần xong trước:** 3A (web, người dùng, tìm kiếm, vòng đời luật). **ADR:** [0008](../adr/0008-goi-noi-dung-co-chu-ky.md), [0019](../adr/0019-web-html-template.md), [0022](../adr/0022-luat-tuc-thoi-doc-kafka.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0032](../adr/0032-cai-xong-la-dung-duoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md). **Tag khi xong:** không có tag riêng; `v0.3.0` gắn sau 3C.
 
 ## 1. Xong thì bạn làm được gì
 
@@ -37,16 +37,18 @@ siemctl parser test hang-la.yaml                  # sáu cổng: đạt 5, hỏn
 | Có trong mã | Còn thiếu |
 |---|---|
 | `internal/normalize/parsers`: interface `Parser`, ba parser viết bằng Go (`syslog5424`, `syslog3164`, `sshd`) | Parser khai báo. Thêm loại log là phải build lại (TD-09) |
-| `internal/normalize/normalize.go`: `Process` là hàm thuần, `recover` từng dòng, trường hệ thống ghi sau parser (T-19), parser lỗi thành Base Event | Nguồn chọn parser từ tệp YAML nạp một lần lúc khởi động; không che bí mật; không làm giàu |
+| `internal/normalize/normalize.go`: `Process` là hàm thuần, `recover` từng dòng, trường hệ thống ghi sau parser (T-19), parser lỗi thành Base Event | Không che bí mật; không làm giàu. Nguồn chọn parser trong PostgreSQL (từ 1.1), nhưng tên parser chỉ nhận ba cái đã viết |
 | `internal/normalize/ocsf`: struct cố định, hai lớp (0 và 3002) | Tiến trình, HTTP, DNS, tệp, vị trí, nhà mạng |
 | `internal/normalize/testdata/sshd.in` và `sshd.golden.json`: 20 dòng, kết quả đúng | Mẫu cho mọi loại log khác |
 | Bảng `siem.events` có sẵn cột `src_country`, `dst_ip`, `process_cmd_line`, `http_url`, `dns_query`… | Chưa ai điền các cột đó |
-| `api/proto/siem/signal/v1`: `Signal`, `RuleMode`, `RunKind` (có `REALTIME`, `BACKMATCH`) | Chưa ai ghi |
+| `api/proto/siem/alert/v1`: `Alert` có `signal_id`, `signal_ids`; topic `alert` đã tạo | Chưa ai ghi vào topic đó |
 | `internal/loggen`: `sshd`, nginx, Sysmon dạng JSON, tường lửa CEF; bốn kịch bản tấn công có đáp án | Windows Security, DNS; kịch bản khớp với kho luật |
-| `deploy/lab/compose.yaml`: Kafka, ClickHouse, PostgreSQL cho lab, mật khẩu công khai | Dockerfile, image siem-go, bộ cài |
-| `internal/siemctl`: chỉ `migrate up`, `migrate down` | Mọi lệnh ở mục 1 |
+| `Dockerfile` và image `scratch`; `deploy/single/`: `setup.sh` sinh bí mật, CA, chứng chỉ; `up.sh` bật theo thứ tự và chờ khoẻ; `storage.sh`, `verify.compose.yaml` cho sao lưu và khôi phục thử | Tất cả là bash, chạy từ bản chép của repo; chưa kiểm máy trước khi cài, chưa có một lệnh cho máy trống |
+| `scripts/single-upgrade.sh`: dựng image, chép bản mới, `migrate up`, đổi con trỏ `current`, chờ sẵn sàng; giữ ba bản để quay lui bằng tay | Tự quay lui khi hỏng; sao lưu trước khi nâng |
+| `siemctl`: `migrate`, `source`, `token`, `retention`, `reconcile`, `archive`, `backup`, `restore`, `query`, `rule validate`, `rule status`, `issues`, `notify`, `smoke` | `install`, `doctor`, `upgrade`, `parser`, `lookup`, `rule test`, `rule diff`, `rule sync` |
+| `content/rules/`: hai luật; image mang theo thư mục này | Parser, bảng tra, dashboard, giấy phép và tác giả từng tệp |
 
-Chưa có thư mục `content/`, chưa có gói `match`, `lookup`, `enrich`, `content`, `sigma`, `dashboard`. Giai đoạn 0 đến 3A sẽ đổi vài dòng của bảng này; lúc grill thì đọc lại.
+Chưa có gói `match`, `lookup`, `enrich`, `content`, `sigma`, `dashboard`. 3A sẽ đổi vài dòng của bảng này; lúc grill thì đọc lại.
 
 ## 3. Làm và không làm
 
@@ -54,7 +56,8 @@ Chưa có thư mục `content/`, chưa có gói `match`, `lookup`, `enrich`, `co
 
 - Bộ chạy parser bằng YAML, 20 parser, GeoIP, bảng tra, luật tức thời, dò lùi, kho luật có bộ dịch Sigma.
 - Sáu trang có sẵn, trang tự tạo, độ phủ ATT&CK, hồ sơ máy, người và IP.
-- Bộ cài, nâng cấp, `doctor` cho kiểu cài `single`.
+- Bộ cài, nâng cấp, `doctor` cho kiểu cài `single`, thay các script bash đang có và tiếp quản được bản cài hằng ngày.
+- Trả nợ: TD-09, TD-34 và TD-39 (3B.1).
 
 **Không làm:**
 
@@ -137,7 +140,12 @@ Giai đoạn này lớn nhất kế hoạch: 10 khối, dự kiến 51 ticket. V
 
 ### 3B.1 Parser khai báo
 
-**Việc:** chạy parser viết bằng YAML, đổi khi đang chạy, không mất log. Chuyển `sshd` sang dạng này và trả TD-09. Mỗi parser qua sáu cổng mới được chạy. Che bí mật. Báo khi một nguồn đổi định dạng.
+**Việc:** chạy parser viết bằng YAML, đổi khi đang chạy, không mất log. Chuyển `sshd` sang dạng này và trả TD-09. Hai nợ nữa trả cùng chỗ:
+
+- **TD-39:** hôm nay dòng `sshd` đọc được mà không phải đăng nhập cũng mang `parse_error = syntax`, nên bản cài hằng ngày báo một nửa số dòng là hỏng. Cần một giá trị riêng cho "đọc được, chưa có lớp OCSF". Đó là hợp đồng dữ liệu, nên có ADR trước, và phải xong trước khi báo "định dạng đổi" dựa vào con số này.
+- **TD-34:** `Input` viết lại ở đây, nên trường giữ dòng gốc đổi sang `logging.RawLine`.
+
+ Mỗi parser qua sáu cổng mới được chạy. Che bí mật. Báo khi một nguồn đổi định dạng.
 
 **Chỗ chạm:** `internal/normalize/decl` (mới: biên dịch và chạy), `internal/normalize/parsers` (mỗi định dạng một bộ đọc), `internal/normalize/ocsf` (thêm đối tượng), `content/parsers/`, bảng `parsers`, `parser_versions`, `source_format_stats`, lệnh `siemctl parser`, trang "Parser". Xoá `parsers/sshd`.
 
@@ -212,7 +220,7 @@ samples: samples/sshd.ndjson          # dòng thô, sự kiện đúng, nguồn 
 
 **Test:**
 
-- `TestDecl_SshdGolden`: 20 dòng cũ ra đúng từng byte như `sshd.golden.json`.
+- `TestDecl_SshdGolden`: 20 dòng cũ ra đúng từng byte như `sshd.golden.json`, trừ `parse_error` của những dòng thuộc TD-39.
 - `TestDecl_SwapUnderLoad_INV11` (ca nano số 2): đổi parser 200 lần khi đang có tải; số sự kiện vào bằng số dòng gửi.
 - `TestDecl_DottedKeyConflict` (ca nano số 3): một dòng có cả `"a.b"` và `a: {b: 1}`; dòng đó giữ cả hai trong `unmapped`, dòng khác trong lô không đổi.
 - `TestDecl_NaiveTime` (ca nano số 23): giờ không kèm múi lấy theo nguồn; lệch 30 phút trở lên so với giờ nhận thì có báo động.
@@ -524,7 +532,11 @@ panels:
 
 **Việc:** một lệnh từ máy trống tới bản đang chạy. Nâng cấp, tự khám, bản cài thử để xem trước.
 
-**Chỗ chạm:** `internal/siemctl` (`install`, `upgrade`, `doctor`), `deploy/single/` (khuôn Compose), Dockerfile (mới), `docs/van-hanh/`.
+**Chỗ chạm:** `internal/siemctl` (`install`, `upgrade`, `doctor`), `deploy/single/`, `docs/van-hanh/`.
+
+**Đã có từ giai đoạn 2:** các bước 3, 5, 6, 8, 9 dưới đây đang chạy bằng `setup.sh`, `up.sh` và `single-upgrade.sh`. Khối này chuyển chúng vào `siemctl` rồi xoá script, thêm bước 1, 2, 7, 10 và đường tự quay lui. Hai đường cài song song thì sớm muộn cũng lệch nhau, nên không giữ cả hai.
+
+**Tiếp quản bản cài hằng ngày:** `siemctl install` thấy `/etc/siem-go` đang có thì giữ nguyên bí mật, mã bản cài, CA và dữ liệu, chỉ đổi cách quản lý. Đó là bản đang giữ log thật, nên thử trên một bản khôi phục trước.
 
 **Hợp đồng** (theo đề nghị ở câu G3B-2):
 
@@ -554,7 +566,7 @@ siemctl install            chạy lại được: bước đã xong thì bỏ qu
 
 **Khi hỏng:** đứt giữa chừng thì chạy lại lệnh. Xoá thư mục cấu hình mà còn volume: bước 2 dừng, thay vì sinh mật khẩu mới rồi bị cơ sở dữ liệu từ chối.
 
-**Test:** `TestInstall_VerifyRunningVersion` (ca nano số 20). `TestInstall_RefuseLostKey` (ca nano số 21). `TestStart_WrongDataVolume` (ca nano số 5): thư mục dữ liệu trống mà cấu hình có `install_id` cũ thì từ chối. `TestInstall_Rerun`: giết ở từng bước rồi chạy lại. `TestUpgrade_SmokeFail_Rollback`. `TestInstall_OnlyLoopback`: quét cổng từ ngoài, chỉ thấy cổng đã định.
+**Test:** `TestInstall_VerifyRunningVersion` (ca nano số 20). `TestInstall_RefuseLostKey` (ca nano số 21). `TestStart_WrongDataVolume` (ca nano số 5): thư mục dữ liệu trống mà cấu hình có `install_id` cũ thì từ chối. `TestInstall_Rerun`: giết ở từng bước rồi chạy lại. `TestUpgrade_SmokeFail_Rollback`. `TestInstall_AdoptsScriptInstall`: bản do `setup.sh` dựng, có dữ liệu; chạy `siemctl install`; số sự kiện, token và kênh gửi còn nguyên. `TestInstall_OnlyLoopback`: quét cổng từ ngoài, chỉ thấy cổng đã định.
 
 **Bài học Go:** `os/exec` với `CommandContext`; máy trạng thái ghi tệp bằng tạm, `fsync`, đổi tên; `crypto/x509` tự cấp chứng chỉ; `syscall.Statfs` xem đĩa trống.
 

@@ -2,6 +2,8 @@
 
 **Trạng thái:** Hướng đi và phạm vi đã duyệt (ddevtk, 23/12/2026). Chi tiết từng giai đoạn ở [ke-hoach/](ke-hoach/README.md), chốt dần qua từng lần grill.
 
+**Thay đổi 27/12/2026:** soát lại kế hoạch 3A theo mã giai đoạn 2, thêm hai câu grill (G3A-14, G3A-15) và lát 3A.4e. Không cần dọn đĩa trước 3A nữa: 86 triệu sự kiện khoảng 9 GB.
+
 **Thay đổi 23/12/2026 (2):** ddevtk duyệt và xin kế hoạch chi tiết cho mọi giai đoạn trước khi grill. Khối việc, bài thử để thoát, khái niệm Go và câu được phép nói của mỗi giai đoạn chuyển sang tệp riêng trong [ke-hoach/](ke-hoach/README.md); mã khối (0.1, 3B.4…) giữ nguyên.
 
 **Thay đổi 23/12/2026:** ddevtk chốt hạ tầng là một máy hiện có, và tính năng dùng hằng ngày phải đủ như nano bản mở. Vì vậy: thêm khối 3B (luật, parser, GeoIP, IP xấu, dashboard đi kèm); phần dùng hằng ngày đi trước phần nhân bản; giai đoạn 5 và 6 làm trọn trên một máy; việc cắt máy thật và đo 99,9% thành giai đoạn 7, sau 1.0. Cùng ngày, sau khi đọc hết tài liệu nano: thêm ADR-0033 đến 0035, các khối 3B.10, 6.2, 6.10, 6.11, và [24 ca thử lấy từ lỗi nano đã gặp](nghien-cuu/2026-12-23-nano-tai-lieu-chinh-thuc.md#4-ca-thử-lấy-từ-lỗi-của-nano). Ticket của khối nào phải có ca thử của khối đó.
@@ -60,7 +62,7 @@ Tài liệu cũ gọi là "bước 0–11"; từ 22/12/2026 là "giai đoạn 0�
 | [0](ke-hoach/giai-doan-0.md) | Chốt những thứ sửa sau là phải viết lại dữ liệu | Máy hiện có | |
 | [1](ke-hoach/giai-doan-1.md) | Một dòng log đi hết đường, ra đúng một cảnh báo | Máy hiện có | `v0.1.0` |
 | [2](ke-hoach/giai-doan-2.md) | Tự biết mình thiếu gì, và khôi phục được | Máy hiện có, thêm một chỗ lưu ngoài máy | `v0.2.0` |
-| [3A](ke-hoach/giai-doan-3a.md) | Con người dùng được: web, người dùng và quyền, tìm kiếm, vòng đời luật | Máy hiện có, dọn đĩa trước | |
+| [3A](ke-hoach/giai-doan-3a.md) | Con người dùng được: web, người dùng và quyền, tìm kiếm, vòng đời luật | Máy hiện có | |
 | [3B](ke-hoach/giai-doan-3b.md) | Nội dung đi kèm: luật, parser, GeoIP, IP xấu, dashboard; cài bằng một lệnh | Máy hiện có | |
 | [3C](ke-hoach/giai-doan-3c.md) | Phần Go chạy nhiều bản | Máy hiện có | `v0.3.0` |
 | [4](ke-hoach/giai-doan-4.md) | Kafka, ClickHouse, PostgreSQL chạy nhiều bản | Máy hiện có, từng hệ một, phá ban đêm | `v0.4.0` |
@@ -174,6 +176,6 @@ Việc còn mở của từng giai đoạn nằm ở mục 8 và mục 9 của t
 | Việc | Cần trước |
 |---|---|
 | Mở tài khoản kho đối tượng thuê, dự kiến Backblaze B2 (G2-1); tài khoản Healthchecks.io (G2-9); một bot Telegram và mật khẩu ứng dụng của hộp thư (G2-7) | Giai đoạn 2 |
-| Giữ đĩa trống: còn 98 GB ngày 25/12/2026. Bài tìm trên 86 triệu sự kiện và lab đủ bản sao cần nhiều hơn (G3A-10) | Giai đoạn 3 |
+| Giữ đĩa trống: còn 59 GB ngày 27/12/2026. Bài tìm trên 86 triệu sự kiện cần khoảng 9 GB (G3A-10); lab đủ bản sao cần nhiều hơn | Giai đoạn 4 |
 | Một máy Windows để lấy sự kiện thật (G3B-3) | Giai đoạn 3B |
 | Một người chưa từng cài (G5-10), một người ngoài dùng hai tuần (G6-1), một người xem bảo mật (G6-2) | Giai đoạn 5, 6 |

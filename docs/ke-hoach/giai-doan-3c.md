@@ -1,6 +1,6 @@
 # Giai đoạn 3C: Nhân bản phần Go
 
-**Trạng thái:** Nháp để grill (23/12/2026). Chưa có mã.
+**Trạng thái:** Nháp để grill. Ngày 27/12/2026 đã soát mục 2 theo mã giai đoạn 2; soát lại lần nữa ngay trước khi grill. Chưa có mã.
 
 **Cần xong trước:** giai đoạn [2](giai-doan-2.md) và [3B](giai-doan-3b.md). **ADR:** [0022](../adr/0022-luat-tuc-thoi-doc-kafka.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md). **Tag khi xong:** `v0.3.0`, tag chung của cả giai đoạn 3.
 
@@ -33,12 +33,14 @@ make drill-rolling FROM=v0.3.0-rc.1 TO=HEAD    # nâng từng tiến trình rồ
 | Trong mã | Còn thiếu |
 |---|---|
 | `internal/app/app.go`: nhận SIGTERM thì hạ `/readyz` rồi **huỷ ngay** mọi việc; `-target` nhận một tên hoặc `all`; hạn tắt mặc định 30 giây | Khoảng chờ 6–10 giây của ADR-0029. Hôm nay cổng đóng trước khi cân bằng tải biết |
-| `internal/ingest/gateway.go`: chỉ có syslog TLS; Kafka đứng 30 giây thì hạ `/readyz` (TD-19) | HTTP (1.3), syslog UDP và TCP (3A.7). TD-19 trả ở 0.6 |
+| `internal/ingest`: syslog TLS và `POST /ingest`; Kafka đứng thì trả 503 mà `/readyz` vẫn 200 | HEC, OTLP, syslog UDP và TCP (3A.7) |
 | `internal/ingest/conn.go`: địa chỉ người gửi là `RemoteAddr()`; lúc tắt thì ngừng đọc ngay | Sau cân bằng tải, `RemoteAddr()` là địa chỉ cân bằng tải. Dữ liệu đã tới socket mà chưa đọc thì mất |
-| `internal/ingest/publish`: trần 8 MiB chưa được Kafka xác nhận, theo từng tenant | Trần của cả tiến trình (1.3 làm cho HTTP). `eps_limit` có trong tệp YAML nhưng **không đoạn mã nào dùng** |
+| `ingest.queue_bytes` 8 MiB mỗi nguồn, `ingest.total_queue_bytes` 64 MiB cả tiến trình; mỗi cửa tối đa 1.024 kết nối | Hạn mức theo giây cho từng nguồn; trần kết nối theo nguồn (TD-33) |
+| `kafkax.Fill`: đo hàng đợi, dừng ở 90% | Mất số đo thì mỗi bản chỉ đếm byte của mình. 3A.3b đã nhân với số bên ghi cố định; ở đây phải là số bản đang sống (TD-37) |
+| `internal/lease`: quyền chạy, thế hệ, trả quyền khi tắt; dùng cho luật và mọi việc nền | Không thiếu |
 | `internal/platform/kafkax`: nhận ra lúc bị loại khỏi nhóm đọc (`ErrFenced`), không tự commit | Không thiếu; `matcher` (3B.4) dùng lại |
 | `internal/sink`: test hai bản chia lại, bị loại khi đang ghi, bị giết sau khi ghi | Test hai bản cho `matcher`, `jobs`, `normalizer`; test dừng hình tiến trình thật |
-| `deploy/lab/compose.yaml`: 3 Kafka, 1 ClickHouse, 1 PostgreSQL, Prometheus, Grafana, Jaeger | Chưa có siem-go trong container, chưa có Dockerfile, chưa có cân bằng tải |
+| `deploy/lab/compose.yaml`: 3 Kafka, 1 ClickHouse, 1 PostgreSQL, Prometheus, Grafana, Jaeger | Chưa có cân bằng tải. siem-go đã có image và chạy trong container ở `deploy/single/`, nhưng chỉ một tiến trình |
 | `.github/workflows/ci.yml`: `buf breaking` so lược đồ protobuf với commit trước | Không chỗ nào chạy **bản cũ** của chương trình |
 
 ## 3. Làm và không làm
@@ -47,6 +49,7 @@ make drill-rolling FROM=v0.3.0-rc.1 TO=HEAD    # nâng từng tiến trình rồ
 
 - Hai HAProxy, một địa chỉ ảo, ba `ingest`; PROXY protocol chỉ tin địa chỉ đã khai.
 - Hạn mức theo nguồn, tự chia lại khi số `ingest` đổi; trần byte của cả tiến trình.
+- Trả nợ ở 3C.2: TD-33 (trần kết nối syslog theo nguồn, và đóng ngay kết nối im của chứng chỉ đã thu hồi), TD-37 (mức đầy hàng đợi khi nhiều bản cùng ghi).
 - Tắt có thứ tự; đóng êm kết nối syslog sống lâu.
 - Hai `jobs`, hai `matcher`: chết, dừng hình, lệch giờ.
 - Bài thử chạy lẫn hai phiên bản, nâng rồi lùi (F-17), nằm trong CI.
@@ -69,7 +72,7 @@ Nguồn `bastion` có hạn mức 3 MB/giây. Nó gửi lô `b-7`, 500 dòng, 18
 09:01:00  ingest-2 nhận SIGTERM
           /readyz của nó                      → 503
           cổng 8444 của nó                    → VẪN mở, vẫn nhận
-          dòng của nó ở siem.ingest_instances → đã xoá
+          dòng của nó ở siem.instances → đã xoá
 
 09:01:02  lb-1 hỏi /readyz của ingest-2       → hỏng 1/3 lần, vẫn còn trong danh sách
 09:01:03  lô b-7 tới 172.31.86.100:8444       → lb-1 giữ địa chỉ ảo, chọn đúng ingest-2
@@ -118,7 +121,7 @@ flowchart LR
   L1 --> P["api-1, api-2"]
 ```
 
-**Chỗ chạm:** mới `internal/platform/proxyproto`, `deploy/lab/compose.multi.yaml`, `deploy/lab/lb/`; sửa `internal/ingest`, `internal/api` (tin `X-Forwarded-For`), `scripts/lab-certs.sh` (chứng chỉ có địa chỉ ảo), [mo-hinh-de-doa.md](../mo-hinh-de-doa.md) (T-30). Image của siem-go lấy từ 3B.10.
+**Chỗ chạm:** mới `internal/platform/proxyproto`, `deploy/lab/compose.multi.yaml`, `deploy/lab/lb/`; sửa `internal/ingest`, `internal/api` (tin `X-Forwarded-For`), `scripts/lab-certs.sh` (chứng chỉ có địa chỉ ảo), [mo-hinh-de-doa.md](../mo-hinh-de-doa.md) (T-30). Image của siem-go đã có từ 2.10.
 
 **Hợp đồng:**
 
@@ -195,7 +198,7 @@ Trong container, `ingest` không còn chỉ nghe ở `127.0.0.1`, nên theo T-21
 
 ```text
 ingest-1 (gói app nối dây)
-  mỗi 5 giây, gói source:  UPSERT dòng của mình vào siem.ingest_instances
+  mỗi 5 giây, gói source:  UPSERT dòng của mình vào siem.instances
                            đếm dòng có last_seen trong 15 giây, giờ của PostgreSQL  → 3
   gói ingest:              chỉ thấy một hàm Live() int                              → 3
 ```
@@ -205,13 +208,19 @@ ingest-1 (gói app nối dây)
 **Hợp đồng:**
 
 ```sql
-CREATE TABLE siem.ingest_instances (
+CREATE TABLE siem.instances (
   instance_id uuid PRIMARY KEY,            -- sinh lúc tiến trình khởi động
+  target      text NOT NULL,               -- ingest, normalizer, jobs…; hạn mức chỉ đếm ingest
   last_seen   timestamptz NOT NULL         -- now() của PostgreSQL
 );
 -- cột mới ở siem.sources, đơn vị theo câu G3C-5
 ALTER TABLE siem.sources ADD COLUMN max_bytes_per_second bigint;
 ```
+
+Hai chỗ khác dùng cùng con số N:
+
+- **Mức đầy hàng đợi (TD-37):** khi mất số đo, mỗi `ingest` nhân phần mình ghi với N (ADR-0042). `normalizer` và `jobs` cùng ghi `events.norm` nên dùng số bản đang sống của hai target đó, đếm theo cột `target`.
+- **Trần kết nối syslog (TD-33):** mỗi nguồn tối đa một phần tư trần chung (đoán, chốt ở LLD). Thu hồi chứng chỉ thì đóng luôn các kết nối đang im của nó, không đợi bản ghi kế tiếp.
 
 `siemctl source limit <id> <byte mỗi giây>` đổi hạn mức; có hiệu lực ở mọi `ingest` trong 10 giây, như thu token.
 
@@ -483,7 +492,7 @@ Rủi ro khác:
 **G3C-5. Hạn mức tính bằng gì?**
 
 - **A.** Byte mỗi giây, sau giải nén. Được: đúng thứ làm đầy Kafka và đĩa; từ chối được trước khi đọc thân. Mất: người dùng quen nói EPS; web phải hiện quy đổi.
-- **B.** EPS. Được: quen, `eps_limit` đã có tên trong tệp YAML. Mất: một dòng 60 KB tính như một dòng 200 byte; phải tách dòng mới đếm được.
+- **B.** EPS. Được: quen. Mất: một dòng 60 KB tính như một dòng 200 byte; phải tách dòng mới đếm được.
 
 ➡️ **Đề nghị: A**. **Cái mất:** nguồn gửi rất nhiều dòng rất ngắn vẫn tốn CPU mà chưa chạm hạn mức; trần của tiến trình là lưới đỡ.
 

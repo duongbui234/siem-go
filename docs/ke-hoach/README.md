@@ -103,7 +103,7 @@ Một schema `siem`, một role ứng dụng `siem_app` ([ADR-0016](../adr/0016-
 | `parsers`, `parser_versions`, `source_format_stats` | Parser khai báo, tỉ lệ đọc được theo nguồn | 3B.1 |
 | `lookups`, `lookup_versions` | Bảng tra | 3B.5 |
 | `dashboards` | Trang và ô | 3B.8 |
-| `ingest_instances` | Bản `ingest` đang sống, để chia hạn mức | 3C.2 |
+| `instances` | Bản `ingest` đang sống, để chia hạn mức | 3C.2 |
 | `archive_holds` | Phần giữ theo yêu cầu | 4.5 |
 | `cases`, `timeline_entries` | Vụ việc, dòng thời gian chỉ thêm | 6.1 |
 | `connectors`, `connector_seen`, `connector_gaps` | Connector, mốc, bản ghi đã thấy, phần không lấy được nữa | 6.3 |
@@ -131,7 +131,7 @@ Hạn 30 giây, gia hạn mỗi 10 giây, `lease_epoch` tăng mỗi lần đổi
 | Web | `/` ở cổng 8086 | 3A.6 |
 | Quản trị | `/healthz`, `/readyz`, `/metrics` ở cổng 9464 | Đang có; `/readyz` trả JSON từ 0.6 |
 
-**TLS cho 8444** có từ 1.3, khi khai chứng chỉ (G1-5); **cho 8086** ở 3A.6. Không có TLS thì cổng chỉ nghe loopback (T-21). 3B.10 sinh chứng chỉ lúc cài, 5.1 thêm mTLS giữa các phần bên trong.
+**TLS cho 8444** có từ 1.3, khi khai chứng chỉ (G1-5); **cho 8086** ở 3A.6. Không có TLS thì cổng chỉ nghe loopback (T-21). `deploy/single/setup.sh` sinh CA và chứng chỉ lúc cài, 5.1 thêm lệnh `siemctl cert` và mTLS giữa các phần bên trong.
 
 ### 3.9 Lệnh `siemctl`
 
@@ -146,7 +146,7 @@ Hạn 30 giây, gia hạn mỗi 10 giây, `lease_epoch` tăng mỗi lần đổi
 | `smoke` | 2.6 |
 | `notify` | 2.8 |
 | `user` | 3A.1 |
-| `cert` | 3A.6; mTLS bên trong ở 5.1 |
+| `cert` | 5.1 |
 | `audit` | 3A.3 |
 | `parser` | 3B.1; `parser reapply` ở 6.4, `parser draft` ở 6.10 |
 | `lookup` | 3B.5 |
