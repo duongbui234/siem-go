@@ -122,7 +122,7 @@ Báo cáo đo ngày 25/12/2026 viết trước lần chia này: "ticket 10" ở 
 - Ticket 12: gõ `sudo systemctl enable --now siem-go`.
 - Ticket 15: tài khoản Backblaze B2 có xác thực hai bước. Xong 26/12/2026.
 - Ticket 25: ảnh trang Caps & Alerts của Backblaze trước 7 giờ sáng 27/12/2026.
-- Ticket 30: in lại phiếu khôi phục (xong 26/12/2026). Ticket 31: mật khẩu ứng dụng của hộp thư. Ticket 32: bot Telegram. Ticket 37: tài khoản Healthchecks.io.
+- Ticket 30: in lại phiếu khôi phục (xong 26/12/2026). Ticket 31: mật khẩu ứng dụng của hộp thư (xong 26/12/2026). Ticket 32: bot Telegram. Ticket 37: tài khoản Healthchecks.io.
 - Ticket 22: cài hai timer; in phiếu, cất ra ngoài máy, chạy `kit check`.
 - Sau 23: bài thoát 9, dựng lại trên một máy ảo trống chỉ với phiếu.
 

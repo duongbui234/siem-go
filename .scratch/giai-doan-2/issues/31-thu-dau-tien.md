@@ -1,6 +1,6 @@
 # 31: Lá thư đầu tiên
 
-**Status:** ready-for-human
+**Status:** done
 **Loại:** feat
 **Khu vực:** notify, siemctl, monitor
 **Thiết kế:** mục 3.1, 3.7, 4 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
@@ -12,7 +12,7 @@
 
 **Kiểm nhanh:** `siemctl notify test mail`: một thư thật
 
-- [ ] **Cần ddevtk:** mật khẩu ứng dụng của hộp thư, nhập qua ô riêng. Thử một thư thật trước khi viết tiếp
+- [x] **Cần ddevtk:** mật khẩu ứng dụng của hộp thư, nhập qua ô riêng. Thử một thư thật trước khi viết tiếp
 - [x] `TestOutbox_KillBetweenSendAndMark`: có thể hai thư cùng mã, không bao giờ không thư nào
 - [x] `TestChannel_NewTargetNeedsSecret_Nano18`; `TestNotify_AppCannotHide`
 - [x] `TestNotify_EvilStrings_T04`: xuống dòng trong tiêu đề thư. `TestNotify_ErrorsHideURL_T11` chuyển sang ticket 32: chỉ kênh HTTP mới có URL bí mật
@@ -29,3 +29,5 @@ Tôi viết mã trước khi có thư thật, trái với thứ tự ghi ở ô 
 - Kênh đỏ, kênh nhận thay và gom tin là ticket 32.
 
 **26/12/2026, Claude, sau rà soát mã:** mọi SQL lên `outbox` và `notify_channels` dồn về `notify`; Ctrl-C hay hết hạn thì tin thử thật sự bị bỏ; PostgreSQL chết thì log nói PostgreSQL, không đổ cho kênh. Thêm `00014_giu_tin.sql`: xoá kênh không cuốn theo tin. `outbox` chưa có trần, ghi thành TD-40.
+
+**26/12/2026, Claude:** xong. Kênh `mail` đã khai trên bản cài hằng ngày qua Gmail (cổng 587); thư thử đi sau 4,5 giây và ddevtk thấy nó ở hộp chính, không phải Spam. Không phải sửa `notify/email.go`.
