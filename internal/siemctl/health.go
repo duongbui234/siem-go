@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/monitor"
+	"github.com/duongbui234/siem-go/internal/source"
 	"github.com/duongbui234/siem-go/internal/storage"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
@@ -37,7 +38,15 @@ func sourceHealth(ctx context.Context, args, env []string, out, errOut io.Writer
 		return err
 	}
 	defer closeConn()
-	sources, err := monitor.ReadSources(ctx, conn)
+	watched, err := source.NewStore(conn, nil).Watched(ctx)
+	if err != nil {
+		return err
+	}
+	declared := make([]monitor.Source, len(watched))
+	for i, s := range watched {
+		declared[i] = monitor.Source(s)
+	}
+	sources, err := monitor.ReadSources(ctx, conn, declared)
 	if err != nil {
 		return err
 	}
@@ -65,8 +74,8 @@ func printSourceHealth(out io.Writer, sources []monitor.SourceHealth, broken map
 		switch {
 		case !s.Active:
 			after = "đã thu hồi"
-		case s.After != nil:
-			after = ago(*s.After)
+		case s.SilentAfter != nil:
+			after = ago(*s.SilentAfter)
 		}
 		b := broken[s.ID]
 		bad := fmt.Sprintf("%d/%d", b.Broken, b.Events)

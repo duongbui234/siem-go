@@ -46,10 +46,10 @@ Câu nhận quyền (`acquireHealthy` trong `internal/detect/state.go`):
 
 ```sql
 UPDATE siem.rule_state AS s
-SET lease_owner = $3, lease_until = now() + interval '30 seconds', lease_epoch = s.lease_epoch + 1
+SET lease_owner = $4, lease_until = now() + interval '30 seconds', lease_epoch = s.lease_epoch + 1
 FROM (SELECT rule_id FROM siem.rule_state
-      WHERE … next_run_at <= now() AND (lease_until IS NULL OR lease_until < now()) AND started_at IS NULL
-      ORDER BY next_run_at LIMIT $4
+      WHERE … next_run_at <= now() … AND (lease_until IS NULL OR lease_until < now()) AND started_at IS NULL
+      ORDER BY next_run_at LIMIT $5
       FOR UPDATE SKIP LOCKED) AS d
 WHERE s.rule_id = d.rule_id
 RETURNING s.rule_id, s.lease_epoch, s.covered_until

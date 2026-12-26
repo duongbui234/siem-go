@@ -62,7 +62,7 @@ func parseNotify(args []string) (notifyCommand, error) {
 	} else {
 		flags.BoolVar(&cmd.askSecret, "secret", false, "enter the secret again")
 	}
-	flags.StringVar(&cmd.target, "target", "", "where to send: a mail address, a Telegram chat id, or the https address of a webhook; not needed for slack")
+	flags.StringVar(&cmd.target, "target", "", "where to send: a mail address or a Telegram chat id; slack and webhook ask for their address, because it is a secret")
 	flags.StringVar(&cmd.email.Server, "server", "", "email only: mail server as host:port, for example smtp.gmail.com:587")
 	flags.StringVar(&cmd.email.User, "user", "", "email only: login name on the mail server (default: the target)")
 	flags.StringVar(&cmd.email.From, "from", "", "email only: sender address (default: the login name)")
@@ -88,52 +88,107 @@ func parseNotify(args []string) (notifyCommand, error) {
 		}
 		return cmd, nil
 	}
-	switch cmd.kind {
-	case notify.Email:
-		if cmd.target == "" || cmd.email.Server == "" {
-			return cmd, fmt.Errorf("notify add -kind email needs -target and -server; %s", usage)
-		}
-		cmd.email.To = cmd.target
-		if cmd.email.User == "" {
-			cmd.email.User = cmd.email.To
-		}
-		cmd.target = cmd.email.String()
-	case notify.Telegram:
-		// Điện thoại kêu lúc ba giờ sáng thì phải đáng: không gõ gì thì chỉ nhận cảnh báo từ mức cao và sự cố gấp (G2-18).
-		if cmd.change.MinSeverity == nil {
-			cmd.change.MinSeverity = new(4)
-		}
-		if cmd.change.UrgentOnly == nil {
-			cmd.change.UrgentOnly = new(true)
-		}
-	case notify.Slack:
-		if cmd.target == "" {
-			cmd.target = notify.SlackHost
-		}
-	case notify.Webhook:
-	default:
+	kind, ok := channelKinds[cmd.kind]
+	if !ok {
 		return cmd, fmt.Errorf("notify add needs -kind email, telegram, slack or webhook; %s", usage)
 	}
 	if cmd.kind != notify.Email && cmd.email != (notify.EmailTarget{}) {
 		return cmd, fmt.Errorf("-server, -user and -from are only for -kind email; %s", usage)
 	}
-	return cmd, notify.CheckTarget(cmd.kind, cmd.target)
+	return cmd, kind.prepare(&cmd)
 }
 
-// secretName nói bí mật của kênh là gì, cho câu hỏi ở terminal.
-func secretName(kind notify.Kind, target string) string {
-	switch kind { //nolint:exhaustive // email ở dưới, vì phải đọc đích trước
-	case notify.Telegram:
-		return "Token of the bot that writes to chat " + target
-	case notify.Slack:
-		return "Incoming webhook address from Slack, the whole https:// line"
-	case notify.Webhook:
-		return "Signing key shared with " + target
+// channelKind là cách siemctl hỏi về một loại kênh.
+type channelKind struct {
+	// prepare kiểm các cờ của `notify add` và điền phần không gõ.
+	prepare func(cmd *notifyCommand) error
+	// ask hỏi bí mật của kênh gửi tới target, và trả đích đi với nó: với webhook, đích nằm ngay trong địa chỉ vừa nhập.
+	ask func(ctx context.Context, in Stdin, errOut io.Writer, target string) (string, logging.Secret, error)
+}
+
+// channelKinds là mọi loại kênh mà siemctl khai được.
+var channelKinds = map[notify.Kind]channelKind{
+	notify.Email:    {prepare: prepareEmail, ask: askOne(mailboxPassword)},
+	notify.Telegram: {prepare: prepareTelegram, ask: askOne(func(target string) string { return "Token of the bot that writes to chat " + target })},
+	notify.Slack:    {prepare: prepareSlack, ask: askOne(func(string) string { return "Incoming webhook address from Slack, the whole https:// line" })},
+	notify.Webhook:  {prepare: prepareWebhook, ask: askWebhook},
+}
+
+// prepareEmail ghép người nhận, máy chủ và tên đăng nhập thành một đích.
+func prepareEmail(cmd *notifyCommand) error {
+	if cmd.target == "" || cmd.email.Server == "" {
+		return fmt.Errorf("notify add -kind email needs -target and -server; %s", usage)
 	}
+	cmd.email.To = cmd.target
+	if cmd.email.User == "" {
+		cmd.email.User = cmd.email.To
+	}
+	cmd.target = cmd.email.String()
+	return notify.CheckTarget(notify.Email, cmd.target)
+}
+
+// prepareTelegram đặt hai mặc định riêng của điện thoại: kêu lúc ba giờ sáng thì phải đáng, nên không gõ gì thì chỉ nhận cảnh báo từ mức cao và sự cố gấp (G2-18).
+func prepareTelegram(cmd *notifyCommand) error {
+	if cmd.change.MinSeverity == nil {
+		cmd.change.MinSeverity = new(4)
+	}
+	if cmd.change.UrgentOnly == nil {
+		cmd.change.UrgentOnly = new(true)
+	}
+	return notify.CheckTarget(notify.Telegram, cmd.target)
+}
+
+// prepareSlack điền máy chủ duy nhất của Slack.
+func prepareSlack(cmd *notifyCommand) error {
+	if cmd.target == "" {
+		cmd.target = notify.SlackHost
+	}
+	return notify.CheckTarget(notify.Slack, cmd.target)
+}
+
+// prepareWebhook từ chối -target: địa chỉ thường mang token, nên nó được hỏi như một bí mật chứ không nằm trên dòng lệnh.
+func prepareWebhook(cmd *notifyCommand) error {
+	if cmd.target != "" {
+		return fmt.Errorf("notify add -kind webhook takes no -target: it asks for the address, which often carries a token; %s", usage)
+	}
+	return nil
+}
+
+// askOne trả hàm hỏi đúng một bí mật; what nói bí mật đó là gì.
+func askOne(what func(target string) string) func(context.Context, Stdin, io.Writer, string) (string, logging.Secret, error) {
+	return func(ctx context.Context, in Stdin, errOut io.Writer, target string) (string, logging.Secret, error) {
+		secret, err := askSecret(ctx, in, errOut, what(target))
+		return target, secret, err
+	}
+}
+
+// mailboxPassword nói mật khẩu nào đang được hỏi.
+func mailboxPassword(target string) string {
 	if t, err := notify.ParseEmailTarget(target); err == nil {
 		return "Password of " + t.User + " on " + t.Server
 	}
-	return "Secret"
+	return "Password of the mailbox"
+}
+
+// askWebhook hỏi địa chỉ rồi khoá ký. Ở terminal là hai câu hỏi; từ script là một dòng stdin, "địa chỉ khoá", cách nhau một dấu cách.
+func askWebhook(ctx context.Context, in Stdin, errOut io.Writer, _ string) (string, logging.Secret, error) {
+	if in.Secret == nil {
+		both, err := askSecret(ctx, in, errOut, "")
+		if err != nil {
+			return "", "", err
+		}
+		address, key, _ := strings.Cut(both.Reveal(), " ")
+		return notify.WebhookSecret(logging.Secret(address), logging.Secret(strings.TrimSpace(key)))
+	}
+	address, err := askSecret(ctx, in, errOut, "Webhook address, the whole https:// line")
+	if err != nil {
+		return "", "", err
+	}
+	key, err := askSecret(ctx, in, errOut, "Signing key shared with that webhook")
+	if err != nil {
+		return "", "", err
+	}
+	return notify.WebhookSecret(address, key)
 }
 
 // runNotify chạy `siemctl notify ...`; args là phần đứng sau "notify". Bảng của list ra out; câu hỏi và lời báo ra errOut. Cần tài khoản quản trị PostgreSQL; add và update còn cần SIEM_INSTALL_KEY.
@@ -208,19 +263,27 @@ func installKey(ctx context.Context, conn *pgx.Conn, env []string) (secretbox.Ke
 
 // add khai kênh rồi nói việc nên làm tiếp.
 func (cmd notifyCommand) add(ctx context.Context, conn *pgx.Conn, key secretbox.Key, in Stdin, errOut io.Writer) error {
-	c := notify.Channel{Name: cmd.name, Kind: cmd.kind, Target: cmd.target, MinSeverity: 1}
+	c := notify.Channel{Name: cmd.name, Kind: cmd.kind, MinSeverity: 1, Enabled: true}
 	if cmd.change.MinSeverity != nil {
 		c.MinSeverity = *cmd.change.MinSeverity
 	}
 	if cmd.change.UrgentOnly != nil {
 		c.UrgentOnly = *cmd.change.UrgentOnly
 	}
-	secret, err := askSecret(ctx, in, errOut, secretName(c.Kind, c.Target))
-	if err != nil {
-		return err
+	if cmd.change.Enabled != nil {
+		c.Enabled = *cmd.change.Enabled
 	}
+	target, secret, err := channelKinds[c.Kind].ask(ctx, in, errOut, cmd.target)
+	if err != nil {
+		return channelUsage(err)
+	}
+	c.Target = target
 	if err := notify.Add(ctx, conn, key, c, secret); err != nil {
 		return channelUsage(err)
+	}
+	if !c.Enabled {
+		_, _ = fmt.Fprintf(errOut, "channel %s added but not used; turn it on with `siemctl notify update %s -enabled`\n", cmd.name, cmd.name)
+		return nil
 	}
 	_, _ = fmt.Fprintf(errOut, "channel %s added; try it with `siemctl notify test %s`\n", cmd.name, cmd.name)
 	return nil
@@ -239,20 +302,32 @@ func (cmd notifyCommand) update(ctx context.Context, conn *pgx.Conn, key secretb
 	change := cmd.change
 	change.Target = &target
 	if cmd.askSecret || target != old.Target {
-		secret, err := askSecret(ctx, in, errOut, secretName(old.Kind, target))
+		at, secret, err := channelKinds[old.Kind].ask(ctx, in, errOut, target)
 		if err != nil {
-			return err
+			return channelUsage(err)
 		}
-		change.Secret = &secret
+		change.Target, change.Secret = &at, &secret
 	}
-	if err := notify.Update(ctx, conn, key, cmd.name, change); err != nil {
+	debt, err := notify.Update(ctx, conn, key, cmd.name, change)
+	if err != nil {
 		return channelUsage(err)
 	}
-	_, _ = fmt.Fprintf(errOut, "channel %s updated; its waiting messages will be tried again within seconds\n", cmd.name)
+	on := old.Enabled
+	if change.Enabled != nil {
+		on = *change.Enabled
+	}
+	switch {
+	case on:
+		_, _ = fmt.Fprintf(errOut, "channel %s updated; its waiting messages will be tried again within seconds\n", cmd.name)
+	case debt.Kept > 0:
+		_, _ = fmt.Fprintf(errOut, "channel %s updated and off; its %d waiting messages stay with it, because no other channel is on\n", cmd.name, debt.Kept)
+	default:
+		_, _ = fmt.Fprintf(errOut, "channel %s updated and off; %d waiting messages went to the other channels\n", cmd.name, debt.Moved)
+	}
 	return nil
 }
 
-// newTarget trả đích của kênh old sau khi ghép những cờ đã gõ. Email ghép từng phần: đổi người nhận thì máy chủ giữ nguyên.
+// newTarget trả đích của kênh old sau khi ghép những cờ đã gõ. Email ghép từng phần: đổi người nhận thì máy chủ giữ nguyên. Đích của webhook chỉ đổi được bằng -secret, vì nó nằm trong địa chỉ.
 func (cmd notifyCommand) newTarget(old notify.Channel) (string, error) {
 	if old.Kind != notify.Email {
 		if cmd.email != (notify.EmailTarget{}) {
@@ -260,6 +335,9 @@ func (cmd notifyCommand) newTarget(old notify.Channel) (string, error) {
 		}
 		target := old.Target
 		if cmd.target != "" {
+			if old.Kind == notify.Webhook {
+				return "", fmt.Errorf("%s is a webhook: use -secret, which asks for the whole address again", old.Name)
+			}
 			target = cmd.target
 		}
 		return target, notify.CheckTarget(old.Kind, target)

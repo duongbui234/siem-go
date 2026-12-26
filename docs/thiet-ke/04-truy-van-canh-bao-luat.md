@@ -488,14 +488,15 @@ Luật mới bắt đầu từ bây giờ, theo giờ PostgreSQL: kho chết lú
 ```sql
 -- luật lành
 UPDATE siem.rule_state AS s
-SET lease_owner = $1, lease_until = now() + interval '30 seconds', lease_epoch = s.lease_epoch + 1
+SET lease_owner = $4, lease_until = now() + interval '30 seconds', lease_epoch = s.lease_epoch + 1
 FROM (
     SELECT rule_id FROM siem.rule_state
-    WHERE (rule_id, rule_version) IN (SELECT * FROM unnest($2::text[], $3::int[]))
-      AND disabled_at IS NULL AND next_run_at <= now()
-      AND (lease_until IS NULL OR lease_until < now())
+    -- giờ hẹn xa hơn mức có thể là đồng hồ máy vừa bị chỉnh lùi: coi là tới hạn
+    WHERE EXISTS (SELECT FROM unnest($1::text[], $2::int[], $3::interval[]) AS r(id, version, every) WHERE r.id = rule_id AND r.version = rule_version
+          AND (next_run_at <= now() OR next_run_at > now() + r.every + CASE WHEN crashes = 0 THEN interval '2 minutes' ELSE interval '6 hours 1 minute' END))
+      AND disabled_at IS NULL AND (lease_until IS NULL OR lease_until < now())
       AND crashes = 0 AND started_at IS NULL
-    ORDER BY next_run_at LIMIT $4
+    ORDER BY next_run_at LIMIT $5
     FOR UPDATE SKIP LOCKED
 ) AS due
 WHERE s.rule_id = due.rule_id
@@ -589,7 +590,7 @@ WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3
 RETURNING $7 AND disabled_at IS NOT NULL;             -- true: lần này ngắt luật, log ERROR
 ```
 
-`$4` là `max(C, M)`: mốc không bao giờ lùi. Commit không rõ kết quả thì đọc lại `covered_until`: đã là `$4` thì xong, không thì để lần sau.
+`$4` là `max(C, M)`: mốc không bao giờ lùi. Mốc nằm ở tương lai, vì đồng hồ máy vừa bị chỉnh lùi, thì mỗi lần chạy xét một chu kỳ gần nhất tới khi đồng hồ đuổi kịp; bám đúng mốc thì luật mù suốt quãng đó mà vẫn báo là chạy tốt. Commit không rõ kết quả thì đọc lại `covered_until`: đã là `$4` thì xong, không thì để lần sau.
 
 **Khi nào ghi khoảng hở, khi nào giữ mốc.** Chỉ bỏ dữ liệu khi **thử lại không thể giúp**:
 

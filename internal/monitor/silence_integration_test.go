@@ -12,8 +12,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
+	"github.com/duongbui234/siem-go/internal/source"
 )
 
 // quietBench là bench cùng một kho giả: bài nói nguồn nào vừa gửi lúc nào, và kho đang trễ bao lâu.
@@ -25,9 +27,10 @@ type quietBench struct {
 	kafka  error
 	store  error
 	asked  []time.Time // since của từng lần hỏi kho
+	full   bool        // ingest đang ngừng nhận vì hàng đợi đầy
 }
 
-// newQuietBench dựng nguồn names, mỗi nguồn có một token, ngưỡng tám phút, và siem-go đã chạy một ngày.
+// newQuietBench dựng nguồn names, mỗi nguồn có một token, ngưỡng tám phút, và siem-go đã chạy một ngày, cửa nhận thông suốt cả ngày.
 func newQuietBench(t *testing.T, names ...string) *quietBench {
 	t.Helper()
 	q := &quietBench{bench: newBench(t), last: map[string]time.Time{}}
@@ -36,6 +39,7 @@ func newQuietBench(t *testing.T, names ...string) *quietBench {
 		q.exec(t, "INSERT INTO siem.sources (source_id, parser) VALUES ($1, 'sshd')", name)
 		q.exec(t, "INSERT INTO siem.source_identities (sha256, kind, source_id) VALUES (decode(lpad($1, 64, '0'), 'hex'), 'token', $2)", fmt.Sprint(i), name)
 	}
+	q.exec(t, `INSERT INTO siem.job_state (job, period, last_ok_at, detail) VALUES ('source-check', '1 minute', now(), jsonb_build_object('report', jsonb_build_object('steady', now() - interval '1 day')))`)
 	q.restart(t)
 	return q
 }
@@ -49,10 +53,16 @@ func (q *quietBench) restart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q.job = p.SourceJob(q.app, func(_ context.Context, since time.Time) (map[string]time.Time, time.Time, error) {
+	q.job = p.SourceJob(monitor.SilenceConfig{DB: q.app, Last: func(_ context.Context, since time.Time) (map[string]time.Time, time.Time, error) {
 		q.asked = append(q.asked, since)
 		return q.last, time.Now(), q.store
-	})
+	}, Sources: app.WatchedSources(source.NewStore(q.app, nil)), Stopped: func() bool { return q.full }})
+}
+
+// steady nói cửa nhận đã thông liên tục từ lúc nào, để bài không phải chờ năm phút thật.
+func (q *quietBench) steady(t *testing.T, ago time.Duration) {
+	t.Helper()
+	q.exec(t, `UPDATE siem.job_state SET detail = jsonb_set(detail, '{report,steady}', to_jsonb(now() - $1::interval)) WHERE job = 'source-check'`, ago)
 }
 
 // sent nói các nguồn names vừa gửi, ago trước.
@@ -127,6 +137,51 @@ func TestSilence_StoreDownIsNotSilence(t *testing.T) {
 	q.pass(t, "mọi thứ chạy lại", 0, "source-silent:im-that")
 }
 
+// TestSilence_ClosedDoorIsNotSilence: chính siem-go vừa từ chối log mười phút (Kafka chết, hàng đợi đầy, hay sự kiện thử bị từ chối) thì nguồn nào cũng im mười phút. Không ai bị đổ oan lúc đó, và cả trong năm phút sau khi cửa mở lại, để bộ chuyển log gửi lại phần nó giữ.
+// Nguồn đã bị báo từ trước thì vẫn mở, vì nó chưa gửi gì. Hết năm phút mà vẫn im thì là lỗi của nguồn.
+func TestSilence_ClosedDoorIsNotSilence(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct{ shut, open func(*testing.T, *quietBench) }{
+		"Kafka chết mười phút": {
+			func(t *testing.T, q *quietBench) {
+				t.Helper()
+				q.exec(t, "UPDATE siem.job_state SET last_ok_at = now() - interval '10 minutes' WHERE job = 'source-check'")
+			},
+			func(*testing.T, *quietBench) {},
+		},
+		"hàng đợi đầy": {
+			func(_ *testing.T, q *quietBench) { q.full = true },
+			func(_ *testing.T, q *quietBench) { q.full = false },
+		},
+		"sự kiện thử bị từ chối": {
+			func(t *testing.T, q *quietBench) {
+				t.Helper()
+				q.exec(t, "INSERT INTO siem.health_issues (issue_key, origin, urgent, summary) VALUES ('ingest-failing', 'probe', true, 'x')")
+			},
+			func(t *testing.T, q *quietBench) {
+				t.Helper()
+				q.exec(t, "UPDATE siem.health_issues SET closed_at = now()")
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := newQuietBench(t, "bastion", "im-that")
+			q.sent(0, "bastion")
+			q.sent(10*time.Minute, "im-that")
+			q.pass(t, "một nguồn im thật", 0, "source-silent:im-that")
+			tt.shut(t, q)
+			q.pass(t, "cửa đóng mười phút", 10*time.Minute, "source-silent:im-that")
+			tt.open(t, q)
+			q.pass(t, "cửa vừa mở", 0, "source-silent:im-that")
+			q.steady(t, 4*time.Minute)
+			q.pass(t, "mở được bốn phút", 0, "source-silent:im-that")
+			q.steady(t, 6*time.Minute)
+			q.pass(t, "mở được sáu phút mà bastion vẫn im", 0, "source-silent:bastion", "source-silent:im-that")
+		})
+	}
+}
+
 // TestSilence_MachineOff: tắt máy tám giờ không làm nguồn nào im tám giờ.
 func TestSilence_MachineOff(t *testing.T) {
 	t.Parallel()
@@ -181,7 +236,11 @@ func TestSilence_LongestGap(t *testing.T) {
 	q.sent(0, "may-in", "bastion")
 	q.pass(t, "cả hai gửi lại", 0)
 
-	got, err := monitor.ReadSources(t.Context(), q.admin)
+	declared, err := app.WatchedSources(source.NewStore(q.admin, nil))(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := monitor.ReadSources(t.Context(), q.admin, declared)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("ReadSources = %+v, %v", got, err)
 	}
@@ -192,7 +251,7 @@ func TestSilence_LongestGap(t *testing.T) {
 	if longest := bastion.Longest.Round(time.Minute); longest != 19*time.Minute || !bastion.Active || bastion.Last == nil {
 		t.Errorf("bastion = %+v: 30 giờ của ngày thứ tám phải bị bỏ", bastion)
 	}
-	if s := (monitor.SourceHealth{After: new(8 * time.Minute), Longest: 19 * time.Hour}).Suggest(); s != 38*time.Hour {
+	if s := (monitor.SourceHealth{SilentAfter: new(8 * time.Minute), Longest: 19 * time.Hour}).Suggest(); s != 38*time.Hour {
 		t.Errorf("im 19 giờ thì gợi ý %s, muốn 38 giờ", s)
 	}
 	if s := (monitor.SourceHealth{Longest: 19 * time.Hour}).Suggest(); s != 0 {

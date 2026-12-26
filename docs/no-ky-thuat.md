@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 26/12/2026 (3):** thêm TD-40.
+
 **Thay đổi 26/12/2026 (2):** thêm TD-39.
 
 **Thay đổi 26/12/2026:** trả TD-38.
@@ -97,3 +99,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-37 | Giữa hai lần đo, và khi mất số đo, mức đầy của hàng đợi chỉ cộng byte do chính tiến trình này ghi (`kafkax.Fill`). Có hai bản `ingest` cùng ghi `ingest.raw` thì mỗi bản chỉ thấy phần của mình: mù số đo thì hai bản cộng lại vượt 90% mà không bản nào dừng, và Kafka có thể xoá phần chưa đọc | Hiện mỗi topic chỉ có một tiến trình ghi. Còn đo được thì sai số chỉ là phần các bản kia ghi trong 10 giây. ADR-0042 đã chọn cách trả: mỗi bản nhân phần mình ghi với số bản đang sống | Giai đoạn 3C, khi có nhiều bản cùng ghi | Đỏ | Đang nợ |
 | TD-38 | Mức đầy của hàng đợi có thể thấp hơn sự thật ngay sau khi khởi động lại giữa lúc đang ứ: tiến trình không nhớ phần chưa đọc nặng bao nhiêu, nên chia đều. Phần cũ nặng hơn phần đã đọc trên khoảng hai lần, mà bản ghi mới lại nhẹ, thì con số thiếu quá 30 điểm và Kafka có thể xoá phần chưa đọc (INV-01) | Cần ba điều cùng lúc, và hết ngay khi nhóm đọc đi qua lần đo đầu tiên; LLD 05 mục 3.6 đã nói trước. Lúc chưa đủ mẫu thì ngưỡng dừng đã hạ xuống 70% để chừa chỗ. Trả bằng cách lưu mẫu đo ra `state_dir` và đọc lại khi khởi động | Giai đoạn 2, ticket 26 (ddevtk, 26/12/2026) | Đỏ | Đã trả 26/12/2026 |
 | TD-39 | Parser `sshd` trả `ErrSyntax` cho mọi dòng sshd không phải đăng nhập (đóng kết nối, mở phiên, khởi động), nên sự kiện đó mang `parse_error = syntax` như một dòng hỏng thật. `siemctl source health` và `siem_normalize_parse_errors_total` vì vậy luôn cao ở nguồn sshd: bản cài hằng ngày 49,9% ở `gia-lap`, 100% ở `laptop-ssh` (26/12/2026), mà không dòng nào hỏng | Log gốc vẫn được giữ và tìm được, luật đăng nhập không bị ảnh hưởng. Trả thì phải tách "không đọc được" khỏi "đọc được mà chưa có lớp OCSF cho nó", tức thêm một giá trị cho cột `parse_error`: một hợp đồng dữ liệu, nên cần ADR | Trước khi dùng số log hỏng để báo động, hay khi thêm parser thứ hai có nhiều loại dòng (giai đoạn 3) | Vàng | Đang nợ |
+| TD-40 | `siem.outbox` không có trần: tin đã gửi hay đã bỏ nằm lại mãi, trái với INV-10. `siem_app` cố ý không xoá được dòng nào ở đó, để ai chiếm được `jobs` không xoá được dấu vết của một tin | Khoảng 1 KB mỗi tin mỗi kênh: một bản cài có vài chục tin mỗi ngày thì 10 MB một năm, còn nghìn tin mỗi ngày thì 0,4 GB. Trả bằng một câu dọn chạy bằng tài khoản quản trị (lúc `siemctl migrate up`), hay chia bảng theo tháng rồi bỏ tháng cũ. Khoá chống gửi trùng nằm trong chính các dòng này, nên chỉ được dọn tin mà sự cố của nó đã đóng, hay cảnh báo của nó đã qua hạn chạy bù | Giai đoạn 3 (3A.6), cùng trang xem tin đã gửi | Vàng | Đang nợ |

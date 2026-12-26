@@ -13,12 +13,12 @@ Lệnh tạm dừng chuông lúc tắt máy êm chưa có trong phần này: nó
 Hộp thư đổi mật khẩu lúc 02:00. Kênh `mail`, kênh duy nhất, bắt đầu hỏng. Bây giờ 02:16.
 
 ```go
-h.cfg.DB.QueryRow(ctx, canSpeak, "issues", 2*time.Minute, 15*time.Minute).Scan(&watching, &open)
-// watching: issues chạy tốt 20 giây trước → true
-// open:     có kênh đang bật → không phải "chưa khai kênh nào"
-//           mail: failures = 7, và có một tin từ 02:00 chưa gửi, già hơn 15 phút → mail kẹt
-//           không kênh nào khác → false
-case !open: return errAllStuck      // không gửi nhịp
+h.canSpeak(ctx)
+// lease.ReadStatus("issues"): lượt tốt 20 giây trước → việc canh còn chạy
+// anyOpen: có kênh đang bật → không phải "chưa khai kênh nào"
+//          mail: failures = 7, và có một tin từ 02:00 chưa gửi, già hơn 15 phút → mail kẹt
+//          không kênh nào khác → false
+// → errAllStuck: không gửi nhịp
 ```
 
 `Run` log đúng một dòng, rồi im. Healthchecks.io chờ hết thời gian ân hạn rồi gửi thư tới một địa chỉ khác, bằng máy chủ của họ. Không có luật này thì tiến trình vẫn sống khoẻ, nhịp vẫn đều, và sự cố nằm trong hộp thư chờ tới sáng.

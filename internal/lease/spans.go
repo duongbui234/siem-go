@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Tệp này là mọi câu SQL lên bảng siem.run_spans (LLD 06 mục 3.2): siem-go đã chạy vào những lúc nào. Mọi điều kiện kiểu "quá lâu chưa…" xét bằng thời gian chạy, không bằng giờ tường: laptop tắt
@@ -21,11 +23,14 @@ const (
 INSERT INTO siem.run_spans (started_at, last_tick_at) SELECT now(), now() WHERE NOT EXISTS (SELECT FROM extended)
 ON CONFLICT (started_at) DO NOTHING`
 
-	// uptime cộng phần giao của mỗi khoảng với quãng đang xét.
-	uptime = `SELECT coalesce(sum(upper(o) - lower(o)), interval '0')
-FROM (SELECT tstzrange(started_at, last_tick_at) * tstzrange(now() - $1::interval, now()) AS o
-      FROM siem.run_spans WHERE last_tick_at > now() - $1::interval) AS s
-WHERE NOT isempty(o)`
+	// awake cộng phần giao của mỗi khoảng với quãng [q.start, q.stop).
+	awake = `(SELECT coalesce(sum(upper(o) - lower(o)), interval '0')
+FROM (SELECT tstzrange(started_at, last_tick_at) * tstzrange(q.start, q.stop) AS o FROM siem.run_spans WHERE last_tick_at > q.start) AS s
+WHERE NOT isempty(o))`
+
+	uptime = `SELECT ` + awake + ` FROM (SELECT now() - $1::interval, now()) AS q(start, stop)`
+	// greatest: mốc đứng sau $2 thì quãng rỗng, thay vì là một quãng ngược mà PostgreSQL từ chối.
+	uptimes = `SELECT ` + awake + ` FROM (SELECT at, greatest($2::timestamptz, at), n FROM unnest($1::timestamptz[]) WITH ORDINALITY AS f(at, n)) AS q(start, stop, n) ORDER BY q.n`
 )
 
 // Tick ghi rằng siem-go đang chạy. Việc issues gọi nó ở mỗi nhịp, 30 giây một lần; lỡ bốn nhịp thì thành một khoảng nghỉ.
@@ -42,4 +47,17 @@ func Uptime(ctx context.Context, db DB, within time.Duration) (up time.Duration,
 		return 0, fmt.Errorf("read how long siem-go has been running: %w", err)
 	}
 	return up, nil
+}
+
+// UptimeSince trả, cho mỗi mốc trong since, siem-go đã chạy bao lâu từ mốc đó tới until; mốc sau until thì 0. Một câu hỏi cho cả nghìn mốc.
+func UptimeSince(ctx context.Context, db DB, since []time.Time, until time.Time) ([]time.Duration, error) {
+	rows, err := db.Query(ctx, uptimes, since, until)
+	if err != nil {
+		return nil, fmt.Errorf("read how long siem-go has been running: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[time.Duration])
+	if err != nil {
+		return nil, fmt.Errorf("read how long siem-go has been running: %w", err)
+	}
+	return out, nil
 }

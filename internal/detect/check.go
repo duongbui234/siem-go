@@ -83,6 +83,9 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 		from, to    time.Time
 	)
 	if _, err := pgx.ForEachRow(rows, []any{&id, &n, &from, &to, &reasons}, func() error {
+		if _, ok := active[id]; !ok {
+			return nil
+		}
 		gaps = append(gaps, lease.Problem{Key: "rule-gap:" + id, Text: fmt.Sprintf(
 			"luật %s bỏ %d quãng trong khoảng %s tới %s (%s); xem siemctl rule status", id, n, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339), reasons)})
 		return nil

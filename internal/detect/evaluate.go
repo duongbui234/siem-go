@@ -96,6 +96,11 @@ func (w windowEvaluator) Evaluate(ctx context.Context, r Rule, mark, now time.Ti
 		return Result{}, fmt.Errorf("%w: difference %s", ErrClockSkew, skew.Round(time.Millisecond))
 	}
 	res := Result{CoveredUntil: clock}
+	if mark.Sub(clock) > maxClockSkew {
+		// Mốc ở tương lai: đồng hồ máy vừa bị chỉnh lùi, và cả hai kho cùng lùi nên phép so ở trên không thấy gì. Mốc không bao giờ lùi theo (LLD 04 mục 3.9), nên tới khi đồng hồ đuổi kịp nó thì mỗi lần chạy xét một chu kỳ gần nhất. Bám đúng mốc thì khoảng phải xét là
+		// một khoảng ngược, và luật mù mà vẫn báo là chạy tốt.
+		mark = clock.Add(-r.Every)
+	}
 	if clock.Sub(mark) > maxCatchUp {
 		skipped := clock.Add(-maxCatchUp)
 		res.Gaps = append(res.Gaps, Gap{RuleID: r.ID, Kind: gapIngestRange, Reason: reasonCatchUp, From: mark, To: skipped})

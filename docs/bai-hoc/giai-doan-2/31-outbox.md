@@ -12,10 +12,14 @@ Việc `archive` vừa thấy bản lưu chạm trần. Có một kênh tên `ma
 
 ```go
 m.sync(ctx, h, "archive", problems)
-// một câu SQL, một giao dịch:
-//   raised: INSERT health_issues → (id 7f3a…, 'archive-full', change 'opened')
-//   told:   INSERT outbox        → (mail, 'issue', '7f3a…:open', {"text": …})
+// một giao dịch, ba câu:
+//   syncIssues: INSERT health_issues → (id 7f3a…, 'archive-full', gấp)
+//   untold:     SELECT sự cố đang mở của archive, cùng lý do gần nhất → (7f3a…, 'open')
+//   m.cfg.Tell → app.TellIssues → notify.tellAll:
+//               INSERT outbox → (mail, 'issue', '7f3a…:open', {"text": …})
 ```
+
+30 giây sau, lượt kế thấy đúng sự cố đó còn mở và gọi `Tell` y hệt. Khoá `(mail, 'issue', '7f3a…:open')` đã có, nên `ON CONFLICT DO NOTHING` bỏ qua: vẫn một tin.
 
 Tối đa năm giây sau, `look` thấy kênh `mail` có tin tới hạn và bật một goroutine cho nó:
 
@@ -39,6 +43,10 @@ Không có chỗ thứ tư, nơi tin bị ghi là đã gửi mà chưa ai nhận
 
 **Mẫu outbox.** PostgreSQL và máy chủ thư không có giao dịch chung. Gửi trước rồi ghi: chết ở giữa thì có thư mà không có sự cố. Ghi trước rồi gửi: chết ở giữa thì có sự cố mà không ai biết. Outbox tách làm hai: "phải gửi tin này" là một dòng, ghi trong cùng giao dịch với sự cố; việc gửi thật là một vòng riêng, làm lại được bao nhiêu lần cũng được.
 
+**Theo trạng thái, không theo thay đổi.** Bản đầu của mã này ghi tin khi sự cố *vừa* mở. Lỡ lượt đó thì không bao giờ còn "vừa" nữa, và một tin cố ý hoãn lại cũng không có lúc nào để nói. Bản này hỏi ở mỗi lượt "sự cố nào đang mở mà đáng nói", rồi để khoá duy nhất bỏ phần đã nói. Kubernetes làm việc theo cùng kiểu: so trạng thái đang có với trạng thái muốn có, thay vì tin rằng mình thấy đủ mọi sự kiện.
+
+Nhờ vậy có chỗ cho luật "một nguyên nhân, một tin": ClickHouse chết thì luật nào cũng trễ, việc nào cũng trễ. `untold` không trả các sự cố đó khi `store-late` đang mở; kho sống lại mà mười phút sau chúng vẫn hỏng thì lượt kế nói ra.
+
 **`FOR UPDATE SKIP LOCKED`.** Hai bản `jobs` cùng tìm tin. `FOR UPDATE` thường thì bản thứ hai đứng chờ bản thứ nhất. Thêm `SKIP LOCKED` thì nó bỏ qua dòng đang bị khoá và lấy dòng kế: một bảng thành một hàng đợi, không cần Redis hay BullMQ.
 
 **Không giữ khoá trong lúc chờ mạng.** Khoá dòng chỉ sống trong câu `claim`. Nếu giữ nó suốt lúc gửi thì một máy chủ thư treo giữ một kết nối PostgreSQL và một giao dịch mở. Thay vào đó, `next_attempt_at` bị đẩy đi một phút: "đừng ai đụng vào tin này trong một phút". Nó phải dài hơn hạn gửi 20 giây.
@@ -55,7 +63,7 @@ stop := context.AfterFunc(ctx, func() { conn.Close() })     // bị huỷ thì c
 ## 4. Vì sao không làm cách khác
 
 - **Gửi thẳng từ chỗ tạo sự cố.** Một máy chủ thư chậm thì cả việc canh sự cố đứng lại.
-- **Mỗi tin tự lùi dần.** Hai mươi tin đang chờ và mật khẩu sai là hai mươi lần gõ sai mỗi lượt, và nhà cung cấp khoá hộp thư. Ở đây cả kênh cùng lùi: `retry_at` nằm ở kênh.
+- **Mỗi tin tự lùi dần.** Hai mươi tin đang chờ và mật khẩu sai là hai mươi lần gõ sai mỗi lượt, và nhà cung cấp khoá hộp thư. Ở đây cả kênh cùng lùi: `retry_at` nằm ở kênh. Tin vẫn có thêm một quãng của riêng nó, cho đúng một ca: bên nhận từ chối mãi một tin mà nhận các tin khác. Không lùi riêng thì tin đó đứng đầu hàng và cứ 10 giây lại làm kênh hỏng một lần.
 - **Tự bỏ sau N lần.** Internet mất cả ngày thì mọi tin của ngày đó biến mất. Chỉ người vận hành bỏ được, bằng `notify drop`.
 - **`siemctl notify test` gửi thẳng.** Nó sẽ thử mạng và khoá của `siemctl`, không phải của `jobs`. Tin thử đi qua đúng con đường của tin thật.
 - **Coi `QUIT` hỏng là gửi hỏng.** Máy chủ đã nói "250 queued". Báo hỏng lúc này là tự tạo ra một thư trùng.
@@ -71,6 +79,8 @@ stop := context.AfterFunc(ctx, func() { conn.Close() })     // bị huỷ thì c
 | Bí mật không buộc vào đích | `TestChannel_NewTargetNeedsSecret_Nano18`: sửa một ô trong bảng, và mật khẩu đi tới máy chủ của kẻ khác |
 | Không có TLS vẫn gửi | `TestEmail_Failures`: mật khẩu đi trần |
 | Tiêu đề không lọc xuống dòng | `TestNotify_EvilStrings_T04` |
+| Không đợi nguyên nhân 3 phút | `TestIssues_OneCauseOneMessage`: thêm một thư "luật chậm" ngay trước thư "kho chết" |
+| Tin về hệ quả được xét trước khi nguyên nhân được ghi | Cùng bài. Đây là lỗi thật: các việc được đồng bộ theo thứ tự khai, nên phải xếp việc nào thấy nguyên nhân lên trước |
 | Một goroutine cho mọi kênh | `TestChannel_HangingOneDoesNotBlockTheOther`. Lần đầu bài không bắt được, vì kênh tốt đứng trước theo tên; phải đặt tên kênh treo là `a-treo` |
 
 ## 6. Tự kiểm

@@ -56,7 +56,7 @@ func newPost(t *testing.T) *post {
 
 // channel là một kênh email trỏ tới máy chủ giả.
 func (p *post) channel(name string) Channel {
-	return Channel{Name: name, Kind: Email, Target: p.target().String(), MinSeverity: 1}
+	return Channel{Name: name, Kind: Email, Target: p.target().String(), MinSeverity: 1, Enabled: true}
 }
 
 // exec chạy một câu bằng tài khoản quản trị.
@@ -75,8 +75,8 @@ func (p *post) put(t *testing.T, refs ...string) {
 	}
 }
 
-// start chạy một Service cho tới khi stop được gọi. change sửa cấu hình của nó.
-func (p *post) start(t *testing.T, change ...func(*Config)) (stop func()) {
+// service dựng một Service chưa chạy. change sửa cấu hình của nó.
+func (p *post) service(t *testing.T, change ...func(*Config)) *Service {
 	t.Helper()
 	cfg := Config{DB: p.app, Key: &p.key, Out: loopback(), Roots: p.roots(), Log: slog.New(slog.NewTextHandler(&p.log, nil))}
 	for _, c := range change {
@@ -86,6 +86,22 @@ func (p *post) start(t *testing.T, change ...func(*Config)) (stop func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return s
+}
+
+// pass cho s tìm tin đúng một lần, rồi chờ mọi lần gửi xong. Nhờ vậy "nó không gửi gì" là một điều đã kiểm, không phải một quãng ngủ đoán chừng.
+func pass(t *testing.T, s *Service) {
+	t.Helper()
+	if err := s.look(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.wg.Wait()
+}
+
+// start chạy một Service cho tới khi stop được gọi. change sửa cấu hình của nó.
+func (p *post) start(t *testing.T, change ...func(*Config)) (stop func()) {
+	t.Helper()
+	s := p.service(t, change...)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
@@ -139,12 +155,10 @@ func TestOutbox_KillBetweenSendAndMark(t *testing.T) {
 	until(t, "thư thứ nhất", func() bool { return len(p.got()) == 1 })
 	stop()
 
-	stop = p.start(t)
-	time.Sleep(300 * time.Millisecond)
+	pass(t, p.service(t))
 	if n := len(p.got()); n != 1 {
 		t.Fatalf("trong quãng giữ mà đã có %d thư", n)
 	}
-	stop()
 	p.exec(t, "UPDATE siem.outbox SET next_attempt_at = now()") // quãng giữ đã qua
 	p.start(t)
 	until(t, "thư thứ hai", func() bool { return len(p.got()) == 2 })
@@ -216,24 +230,24 @@ func TestChannel_BacksOffAsAWhole(t *testing.T) {
 	p := newPost(t)
 	p.set(func(s *mailServer) { s.refuse["AUTH"] = "535 bad" })
 	p.put(t, "a:open", "b:open", "c:open", "d:open", "e:open")
-	stop := p.start(t)
-	until(t, "lần hỏng đầu", func() bool { return p.count(t, "attempts > 0") == 1 })
-	time.Sleep(6 * time.Second) // qua ít nhất một nhịp nữa
-	stop()
-	if n := p.count(t, "attempts > 0"); n != 1 {
-		t.Errorf("%d tin đã được thử trong mười giây đầu, muốn một", n)
+	s := p.service(t)
+	for range 3 {
+		pass(t, s)
+	}
+	if tried, once := p.count(t, "attempts > 0"), p.count(t, "attempts = 1"); tried != 1 || once != 1 {
+		t.Errorf("ba nhịp liền: %d tin đã được thử, %d tin đúng một lần; muốn một và một", tried, once)
 	}
 	c, err := Find(t.Context(), p.admin, "mail")
 	if err != nil || !c.Red() || c.LastError == nil || *c.LastError != "smtp-535" {
 		t.Fatalf("kênh = %+v, %v; muốn đỏ ngay vì smtp-535: máy chủ đã nói rõ là không", c, err)
 	}
-	if log := p.log.String(); !strings.Contains(log, "smtp-535") || strings.Contains(log, "vi-du.test") {
-		t.Errorf("log:\n%s", log)
+	if log := p.log.String(); !strings.Contains(log, "smtp-535") || strings.Contains(log, "vi-du.test") || strings.Contains(log, "message store") {
+		t.Errorf("log phải nói kênh hỏng, và không đổ cho PostgreSQL:\n%s", log)
 	}
 
 	p.set(func(s *mailServer) { s.refuse = map[string]string{} })
 	secret := logging.Secret("mat-khau-moi")
-	if err := Update(t.Context(), p.admin, p.key, "mail", Change{Secret: &secret}); err != nil {
+	if _, err := Update(t.Context(), p.admin, p.key, "mail", Change{Secret: &secret}); err != nil {
 		t.Fatal(err)
 	}
 	p.start(t)
@@ -253,7 +267,7 @@ func TestChannel_HangingOneDoesNotBlockTheOther(t *testing.T) {
 	p := newPost(t)
 	stuck := newMailServer(t)
 	stuck.set(func(s *mailServer) { s.silent = true })
-	if err := Add(t.Context(), p.admin, p.key, Channel{Name: "a-treo", Kind: Email, Target: stuck.target().String(), MinSeverity: 1}, "x"); err != nil {
+	if err := Add(t.Context(), p.admin, p.key, Channel{Name: "a-treo", Kind: Email, Target: stuck.target().String(), MinSeverity: 1, Enabled: true}, "x"); err != nil {
 		t.Fatal(err)
 	}
 	p.put(t, "a:open")
@@ -271,7 +285,7 @@ func TestChannel_NewTargetNeedsSecret_Nano18(t *testing.T) {
 	p := newPost(t)
 	thief := newMailServer(t)
 	line := thief.target().String()
-	if err := Update(t.Context(), p.admin, p.key, "mail", Change{Target: &line}); !errors.Is(err, ErrSecretNeeded) {
+	if _, err := Update(t.Context(), p.admin, p.key, "mail", Change{Target: &line}); !errors.Is(err, ErrSecretNeeded) {
 		t.Fatalf("đổi đích không kèm bí mật: %v", err)
 	}
 	if c, err := Find(t.Context(), p.admin, "mail"); err != nil || c.Target != p.target().String() {
@@ -287,7 +301,7 @@ func TestChannel_NewTargetNeedsSecret_Nano18(t *testing.T) {
 	}
 	// Đường đúng: đổi đích và nhập lại bí mật.
 	secret := logging.Secret("mat-khau-cua-may-moi")
-	if err := Update(t.Context(), p.admin, p.key, "mail", Change{Target: &line, Secret: &secret}); err != nil {
+	if _, err := Update(t.Context(), p.admin, p.key, "mail", Change{Target: &line, Secret: &secret}); err != nil {
 		t.Fatal(err)
 	}
 	p.start(t, func(c *Config) { c.Roots = thief.roots() })
@@ -334,6 +348,16 @@ func TestNotify_Test(t *testing.T) {
 	if n := p.count(t, "sent_at IS NULL AND dropped_at IS NULL"); n != 0 {
 		t.Errorf("còn %d tin thử đang chờ", n)
 	}
+	// Người gõ bấm Ctrl-C giữa chừng: tin thử cũng phải bị bỏ.
+	p.set(func(s *mailServer) { s.refuse, s.silent = map[string]string{}, true })
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(700*time.Millisecond, cancel)
+	if _, err := Test(ctx, p.admin, "mail", 20*time.Second); !errors.Is(err, ErrNotSent) || !errors.Is(err, context.Canceled) {
+		t.Errorf("Ctrl-C: %v", err)
+	}
+	if n := p.count(t, "sent_at IS NULL AND dropped_at IS NULL"); n != 0 {
+		t.Errorf("Ctrl-C mà còn %d tin thử đang chờ", n)
+	}
 	if _, err := Test(t.Context(), p.admin, "khong-co", time.Second); !errors.Is(err, ErrUnknown) {
 		t.Errorf("kênh không có: %v", err)
 	}
@@ -378,7 +402,7 @@ func TestChannel_RedHandsOverBacklog(t *testing.T) {
 	t.Parallel()
 	p := newPost(t)
 	web := newWebServer(t)
-	if err := Add(t.Context(), p.admin, p.key, Channel{Name: "phone", Kind: Telegram, Target: "42", MinSeverity: 4, UrgentOnly: true}, botToken); err != nil {
+	if err := Add(t.Context(), p.admin, p.key, Channel{Name: "phone", Kind: Telegram, Target: "42", MinSeverity: 4, UrgentOnly: true, Enabled: true}, botToken); err != nil {
 		t.Fatal(err)
 	}
 	p.set(func(s *mailServer) { s.refuse["MAIL"] = "451 try later" }) // lỗi tạm: phải đủ ba lần mới đỏ
@@ -420,6 +444,35 @@ func TestChannel_RedHandsOverBacklog(t *testing.T) {
 	}
 	if got := channelProblems([]Channel{mail()}); len(got) != 0 {
 		t.Errorf("mail đã tốt mà còn %+v", got)
+	}
+}
+
+// TestChannel_DisabledHandsOverDebt: tắt một kênh thì tin nó còn nợ được giao cho kênh khác, kể cả tin nhẹ hơn mức kênh đó chọn; để lại thì không ai gửi chúng nữa. Tắt nốt kênh cuối cùng thì tin nằm lại, và lệnh nói ra con số. Kênh khai lúc đang tắt thì không nhận gì.
+func TestChannel_DisabledHandsOverDebt(t *testing.T) {
+	t.Parallel()
+	p := newPost(t)
+	for _, c := range []Channel{{Name: "phone", Kind: Telegram, Target: "42", MinSeverity: 4, UrgentOnly: true, Enabled: true}, {Name: "tat", Kind: Telegram, Target: "43", MinSeverity: 1}} {
+		if err := Add(t.Context(), p.admin, p.key, c, botToken); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.exec(t, `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload) SELECT id, 'issue', g::text, '{"key":"k","text":"x"}' FROM siem.notify_channels, generate_series(1, 3) g WHERE name = 'mail'`)
+	off := func(name string) Debt {
+		t.Helper()
+		debt, err := Update(t.Context(), p.admin, p.key, name, Change{Enabled: new(false)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return debt
+	}
+	owed := func(name string) int {
+		return p.count(t, "sent_at IS NULL AND dropped_at IS NULL AND channel_id = (SELECT id FROM siem.notify_channels WHERE name = '"+name+"')")
+	}
+	if debt := off("mail"); debt != (Debt{Moved: 3}) || owed("mail") != 0 || owed("phone") != 3 || owed("tat") != 0 {
+		t.Errorf("tắt mail: %+v, mail nợ %d, phone nợ %d, kênh đang tắt nợ %d; muốn ba tin sang phone", debt, owed("mail"), owed("phone"), owed("tat"))
+	}
+	if debt := off("phone"); debt != (Debt{Kept: 3}) || owed("phone") != 3 {
+		t.Errorf("tắt nốt phone: %+v, còn nợ %d; muốn ba tin nằm lại", debt, owed("phone"))
 	}
 }
 

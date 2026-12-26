@@ -60,10 +60,12 @@ func printIssues(out io.Writer, watch lease.Status, issues []monitor.Issue, now 
 			}
 		}
 	}
-	stopped := watch.LastOK.IsZero() || watch.Age > staleIssues
+	stopped := watch.LastOK.IsZero() || watch.Age > staleIssues || watch.Age < 0
 	switch {
 	case watch.LastOK.IsZero():
 		p.printf("CHƯA BIẾT có gì hỏng không: việc canh sự cố chưa chạy lần nào. Target jobs có đang chạy không?\n")
+	case watch.Age < 0:
+		p.printf("CHƯA BIẾT có gì hỏng không: lần canh cuối nằm %s ở tương lai, tức đồng hồ máy vừa bị chỉnh lùi. Dưới đây là những gì nó thấy lần đó.\n", (-watch.Age).Truncate(time.Second))
 	case stopped:
 		p.printf("CHƯA BIẾT gì từ %s trước: việc canh sự cố đã dừng. Dưới đây là những gì nó thấy lần cuối.\n", watch.Age.Truncate(time.Second))
 	}

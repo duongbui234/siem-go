@@ -20,12 +20,14 @@ HTTP/1.1 429 Too Many Requests
 ```go
 reply, _ := io.ReadAll(io.LimitReader(resp.Body, maxReply))
 resp.StatusCode/100 != 2                  // 429/100 = 4 → true
-askedToWait(Telegram, resp, reply)        // đọc JSON → 37s
+askedToWait(kinds[Telegram], resp, reply) // waitIn đọc JSON → 37s
 return &statusError{code: 429, wait: 37 * time.Second}
 
-wait, final := verdict(err, c.Failures+1) // backoff(1) = 10s, nhưng web.wait = 37s → 37s
-                                          // 429 không phải "không" hẳn → final = false
-markBad                                   // failures 0 → 1, retry_at = bây giờ + 37 giây
+channel, message := waits(err, 1, 5)      // tin này đã thử năm lần: backoff(5) = 160s,
+                                          // nhưng web.wait = 37s → cả hai là 37s
+final(err)                                // 429 không phải "không" hẳn → false
+putBack                                   // tin: next_attempt_at = bây giờ + 37 giây
+markBad                                   // kênh: failures 0 → 1, retry_at = bây giờ + 37 giây
 handOver                                  // failures 1 < 3: không chép gì
 ```
 
@@ -37,6 +39,14 @@ Cùng chỗ đó mà Telegram trả 403 "bot was blocked by the user": `final` l
 
 **Kiểu lỗi mang dữ liệu.** `statusError` có mã và quãng chờ. Tầng gửi không biết "lùi dần" là gì, tầng lùi dần không biết HTTP là gì; chúng gặp nhau ở `errors.AsType[*statusError](err)`.
 
+**Bảng thay cho `switch`.** Mỗi loại kênh khác nhau ở năm chỗ: kiểm đích, kiểm bí mật, dựng yêu cầu, tiêu đề, đọc quãng chờ. Viết bằng `switch c.Kind` thì năm chỗ là năm câu `switch` ở năm hàm, và loại thứ năm bị quên ở một trong số đó sẽ lặng lẽ rơi vào nhánh `default`. Ở đây mỗi loại là một dòng của `kinds`, giá trị là các hàm:
+
+```go
+Webhook: {checkTarget: checkOrigin, checkSecret: checkWebhookSecret, request: webhookRequest, headers: webhookHeaders},
+```
+
+Trường hàm bỏ trống là `nil`, và `k.waitIn != nil` là câu hỏi "loại này có cách riêng không". Trong TypeScript đó là một `Record<Kind, Spec>`.
+
 **Lùi dần, và khi nào thì không.** 10 giây, 20, 40, tới 15 phút. Hai ngoại lệ: bên nhận nói một con số thì nghe nó, và bên nhận nói "không" thì báo người ngay. Mã 4xx nghĩa là yêu cầu của mình sai, gửi lại y hệt vẫn sai; trừ 429 và 408, vốn chỉ nói "chưa phải lúc".
 
 **Bí mật nằm trong URL.** `net/http` chép cả URL vào lỗi:
@@ -46,6 +56,8 @@ Post "https://api.telegram.org/bot123:AA…/sendMessage": dial tcp: connection r
 ```
 
 Dòng đó vào log là lộ token. `egress.Client` bóc nó ra. Nhưng còn một chỗ nữa: `http.NewRequest` với một URL hỏng cũng trả lỗi chép lại URL, trước khi `egress` kịp thấy gì.
+
+Webhook chung cũng vậy: phần lớn dịch vụ để token ngay trong đường dẫn. Nên cả địa chỉ được khoá cùng khoá ký, và bảng chỉ giữ `https://máy`. Đích chỉ là tên máy thì kẻ sửa được bảng vẫn không lái tin đi đâu được: `checkWebhookSecret` so địa chỉ mở ra với đích.
 
 **Ký một thân tin bằng HMAC.** Bên nhận webhook có cùng khoá, tính lại chữ ký và so. Giờ gửi nằm trong phần được ký, nên bắt được một tin rồi phát lại hôm sau thì bên nhận từ chối được.
 
@@ -64,6 +76,8 @@ Dòng đó vào log là lộ token. `egress.Client` bóc nó ra. Nhưng còn m�
 |---|---|
 | Kênh đỏ không chép tin | `TestChannel_RedHandsOverBacklog`: điện thoại im |
 | Không nghe `retry_after` | `TestWeb_Refusals`: gõ cửa lại sau 10 giây thay vì 37 |
+| Tin chờ theo số lần của nó dù bên nhận đã nói 37 giây | Cùng bài: tin tới muộn hai phút vô ích |
+| Không so địa chỉ webhook với đích | `TestNotify_ErrorsHideURL_T11`: tin đi tới máy khác |
 | Không thoát chữ cho Slack | `TestWeb_Bodies`: `<!channel>` còn nguyên |
 | Gom cả tin thử | `TestOutbox_Digest`: người gõ `notify test` không thấy mã của mình |
 | Bỏ phép kiểm token lúc gửi | `TestNotify_ErrorsHideURL_T11`: cả token nằm trong câu lỗi |

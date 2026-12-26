@@ -25,3 +25,5 @@
 - `TestSilence_RestartKeepsState` là một bước trong `TestSilence_OneNotice_NFR27`: tạo lại việc giữa lúc nguồn đang im.
 - Bản cài hằng ngày: nguồn `laptop-ssh` vốn cả ngày không có dòng nào, nên phải thôi canh nó ngay sau khi lên bản mới. `up.sh` tạo nguồn đó với ngưỡng trống cho bản cài mới.
 - "Một tin" mới là một sự cố; tin gửi đi thật là ticket 31.
+
+**26/12/2026, Claude, sau rà soát mã:** nguồn không bị đổ oan khi chính cửa nhận vừa từ chối: phải thông 5 phút liền rồi mới tính (LLD 06 mục 3.6).

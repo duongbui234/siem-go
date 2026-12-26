@@ -248,7 +248,7 @@ Nguồn đã khai mà quá lâu không gửi log nào, tính trong lúc siem-go 
 
 **Sự kiện thử**:
 Một dòng log do chính siem-go gửi vào cửa nhận của nó mỗi mười giây, dưới nguồn `smoke`, rồi đi tìm lại trong kho. Đo việc nhận và tìm đúng như một nguồn thật thấy.
-_Tránh_: probe, heartbeat, nhịp tim
+_Tránh_: probe, canary, ping, heartbeat, nhịp tim
 
 **Báo động**:
 Điều kiện mà siem-go tự canh về chính nó, ví dụ "đĩa còn dưới 15 GB". Khác với luật, vốn canh hành vi trong log.
@@ -265,10 +265,6 @@ _Tránh_: channel (trong văn bản tiếng Việt), đích
 **Thông báo**:
 Một tin gửi ra một kênh, nói về một cảnh báo hoặc một sự cố. Có thể tới hai lần, không được không tới.
 _Tránh_: notification, cảnh báo (khi muốn nói về cái tin)
-
-**Sự kiện thử**:
-Sự kiện do chính siem-go gửi đều qua cửa nhận rồi tự đi tìm, để biết cả đường ống còn chạy.
-_Tránh_: canary, ping
 
 **Chuông canh**:
 Dịch vụ nằm ngoài bản cài, báo cho người trực khi không còn nhận được nhịp chuông từ siem-go.

@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -32,6 +33,8 @@ const (
 	queueBlind = 5 * time.Minute
 	// storeLate là tuổi của bản ghi cũ nhất chưa vào kho mà quá đó là sự cố gấp: từ đó tìm kiếm và luật đang nhìn vào quá khứ.
 	storeLate = 5 * time.Minute
+
+	queueFilling = "queue-filling:"
 )
 
 // Queue là một hàng đợi Kafka cần canh.
@@ -49,29 +52,41 @@ type QueueReport struct {
 }
 
 // QueueJob là việc nền báo khi hàng đợi sắp đầy. ingest và normalizer tự đo và tự dừng được, nhưng chúng không được cần tới PostgreSQL (INV-15), nên không mở sự cố được: jobs
-// đo riêng để nói hộ. Nó chỉ đọc số đo có sẵn trong tiến trình, không bao giờ lỗi.
-func QueueJob(queues []Queue) lease.Job {
-	return lease.Job{Name: QueueJobName, Period: checkEvery, Retry: checkEvery, Run: func(context.Context, *lease.Held) (lease.Outcome, error) {
+// đo riêng để nói hộ. Nó chỉ đọc số đo có sẵn trong tiến trình, và sự cố của lượt trước trong db: hàng đợi không đo được thì sự cố cũ của nó phải còn nguyên, kể cả ngay sau khi jobs khởi động lại.
+func QueueJob(db lease.DB, queues []Queue) lease.Job {
+	return lease.Job{Name: QueueJobName, Period: checkEvery, Retry: checkEvery, Run: func(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
+		old, err := lease.ReadStatus(ctx, db, QueueJobName)
+		if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
+			return lease.Outcome{}, err
+		}
 		status, report := make([]kafkax.FillStatus, len(queues)), map[string]QueueReport{}
 		for i, q := range queues {
 			s := q.Status()
 			status[i], report[q.Name] = s, QueueReport{Measured: s.Measured, Ratio: s.Ratio, Stopped: s.Stopped, StopIn: s.StopIn}
 		}
-		return lease.Outcome{Report: report, Problems: queueProblems(queues, status)}, nil
+		return lease.Outcome{Report: report, Problems: queueProblems(queues, status, old.Problems)}, nil
 	}}
 }
 
-// queueProblems đổi số đo thành sự cố; status[i] là của queues[i]. Các hàng đợi không đo được gom vào một sự cố: nguyên nhân luôn là Kafka.
-func queueProblems(queues []Queue, status []kafkax.FillStatus) []lease.Problem {
+// queueProblems đổi số đo thành sự cố; status[i] là của queues[i]. Các hàng đợi không đo được gom vào một sự cố: nguyên nhân luôn là Kafka. Chưa đo được, hay số đã quá cũ, là "không biết": khi đó sự cố của hàng đợi ấy trong old, tức lượt trước, đứng yên. Bỏ nó
+// thì "sắp đầy" tự đóng đúng lúc Kafka chết (INV-06).
+func queueProblems(queues []Queue, status []kafkax.FillStatus, old []lease.Problem) []lease.Problem {
 	var out []lease.Problem
 	var blind []string
 	for i, s := range status {
 		name := queues[i].Name
 		if s.Age > queueBlind {
 			blind = append(blind, name)
-			continue // số cũ quá năm phút thì không nói thêm gì từ nó
 		}
-		if !s.Measured || s.Ratio < queueHalf && !s.Stopped && (s.StopIn == 0 || s.StopIn > queueAhead) {
+		if !s.Measured || s.Age > queueBlind {
+			for _, p := range old {
+				if p.Key == queueFilling+name {
+					out = append(out, p)
+				}
+			}
+			continue
+		}
+		if s.Ratio < queueHalf && !s.Stopped && (s.StopIn == 0 || s.StopIn > queueAhead) {
 			continue
 		}
 		text := fmt.Sprintf("hàng đợi %s đầy %d%%", name, int(s.Ratio*100))
@@ -83,10 +98,10 @@ func queueProblems(queues []Queue, status []kafkax.FillStatus) []lease.Problem {
 		case s.StopIn > 0:
 			text += fmt.Sprintf(", cứ thế này thì %s nữa siem-go phải ngừng nhận thêm", s.StopIn.Round(time.Minute))
 		}
-		out = append(out, lease.Problem{Key: "queue-filling:" + name, Urgent: s.Stopped || s.Ratio >= queueHigh, Text: text})
+		out = append(out, lease.Problem{Key: queueFilling + name, Urgent: s.Stopped || s.Ratio >= queueHigh, Text: text})
 	}
 	if len(blind) > 0 {
-		out = append(out, lease.Problem{Key: "queue-unmeasured", Urgent: true, Text: "không đo được hàng đợi " + strings.Join(blind, ", ") + " quá 5 phút: Kafka không trả lời, hay thiếu quyền"})
+		out = append(out, lease.Problem{Key: queueUnmeasured, Urgent: true, Text: "không đo được hàng đợi " + strings.Join(blind, ", ") + " quá 5 phút: Kafka không trả lời, hay thiếu quyền"})
 	}
 	return out
 }
@@ -94,7 +109,7 @@ func queueProblems(queues []Queue, status []kafkax.FillStatus) []lease.Problem {
 // Stage là một chặng trên đường vào kho.
 type Stage struct {
 	Name string // topic mà chặng đọc, không có tiền tố
-	// Oldest trả giờ của bản ghi cũ nhất mà chặng chưa đọc xong; ok là false khi đã đọc hết.
+	// Oldest trả lúc CỬA NHẬN nhận bản ghi cũ nhất mà chặng chưa đọc xong; ok là false khi đã đọc hết. Không phải lúc bản ghi vào topic của chặng: normalizer vừa đọc bù một giờ tồn đọng thì mọi bản ghi nó ghi ra đều mới tinh, và mốc sẽ nói kho đã đủ tới bây giờ.
 	Oldest func(ctx context.Context) (at time.Time, ok bool, err error)
 }
 
@@ -160,7 +175,7 @@ func (p *Pipeline) StoreJob(db lease.DB) lease.Job {
 			return lease.Outcome{}, err
 		}
 		if awake > storeLate {
-			out.Problems = []lease.Problem{{Key: "store-late", Urgent: true, Text: fmt.Sprintf(
+			out.Problems = []lease.Problem{{Key: storeLateKey, Urgent: true, Text: fmt.Sprintf(
 				"log nhận từ %s chưa vào kho, đang chờ ở %s từ %s; tìm kiếm và luật chưa thấy phần đó", oldest.Format(time.RFC3339), stuck, age.Truncate(time.Minute))}}
 		}
 		return out, nil

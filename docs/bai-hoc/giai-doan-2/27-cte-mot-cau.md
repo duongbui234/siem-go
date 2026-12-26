@@ -30,7 +30,7 @@ raised -- archive-late đã có: DO UPDATE, nhẹ → gấp                     
        -- archive-unprotected chưa có: INSERT                                    → ('archive-unprotected', 'opened')
 ```
 
-Lượt kế trả y hệt: `closed` rỗng, `raised` chạm hai dòng nhưng `change` đều NULL, nên không có gì để log và sau này không có tin nào để gửi.
+Lượt kế trả y hệt: `closed` rỗng, `raised` chạm hai dòng nhưng `change` đều NULL, nên không có gì để log. `change` chỉ dùng cho log: tin thì suy từ trạng thái của bảng (bài 31).
 
 ## 3. Khái niệm mới
 

@@ -56,6 +56,8 @@ type DiskReport struct {
 	PerDay  *float64     `json:"per_day"` // byte mỗi ngày; null là chưa đo
 	Samples []DiskSample `json:"samples"`
 	Low     bool         `json:"low"` // đang dưới diskLow; lên quá thêm 1 GB mới thôi
+	// KafkaFree là chỗ trống trên ổ của Kafka lần cuối đo được; null là chưa lần nào.
+	KafkaFree *int64 `json:"kafka_free"`
 }
 
 // DiskJob là việc nền canh chỗ trống, năm phút một lần. Kho không trả lời thì lượt hỏng, và các mẫu cũ còn nguyên cho lượt sau.
@@ -73,8 +75,8 @@ func DiskJob(cfg DiskConfig) lease.Job {
 		if err != nil {
 			return lease.Outcome{}, err
 		}
-		r := old.next(time.Now(), size, free, days)
-		problems := r.problems(cfg.KafkaFree(), old.Low)
+		r := old.next(time.Now(), size, free, cfg.KafkaFree(), days)
+		problems := r.problems(old.Low)
 		r.Low = len(problems) > 0 && problems[0].Urgent
 		return lease.Outcome{Report: r, Problems: problems}, nil
 	}}
@@ -90,9 +92,12 @@ func ReadDisk(ctx context.Context, db lease.DB) (DiskReport, error) {
 	return r, nil
 }
 
-// next là báo cáo của lượt lúc now, nối tiếp r. Mẫu ở tương lai bị bỏ: đồng hồ máy vừa lùi lại.
-func (r DiskReport) next(now time.Time, size, free int64, days int) DiskReport {
-	out := DiskReport{Size: size, Free: free, Days: days}
+// next là báo cáo của lượt lúc now, nối tiếp r. Mẫu ở tương lai bị bỏ: đồng hồ máy vừa lùi lại. kafkaFree là -1 khi không đo được, và khi đó số của lượt trước được giữ: coi "không biết" là "đủ chỗ" thì sự cố tự đóng đúng lúc Kafka chết vì hết đĩa (INV-06).
+func (r DiskReport) next(now time.Time, size, free, kafkaFree int64, days int) DiskReport {
+	out := DiskReport{Size: size, Free: free, Days: days, KafkaFree: r.KafkaFree}
+	if kafkaFree >= 0 {
+		out.KafkaFree = &kafkaFree
+	}
 	for _, s := range r.Samples {
 		if age := now.Sub(s.at()); age >= 0 && age <= diskWindow {
 			out.Samples = append(out.Samples, s)
@@ -142,9 +147,9 @@ func (r DiskReport) fullIn() time.Duration {
 // growth là số byte kho còn lớn thêm tới khi đủ hạn giữ. Chỉ gọi khi đã đo.
 func (r DiskReport) growth() float64 { return *r.PerDay*float64(r.Days) - float64(r.Size) }
 
-// problems trả sự cố của báo cáo; kafkaFree là chỗ trống trên ổ của Kafka, -1 khi không biết. Một khoá cho cả hai ổ và cả hai mức: ở kiểu một máy chúng là cùng một ổ. wasLow là lượt
+// problems trả sự cố của báo cáo. Một khoá cho cả hai ổ và cả hai mức: ở kiểu một máy chúng là cùng một ổ. wasLow là lượt
 // trước đã báo hết chỗ: khi đó phải hơn ngưỡng 1 GB mới thôi, để chỗ trống đứng quanh 15 GB không mở rồi đóng sự cố cả ngày.
-func (r DiskReport) problems(kafkaFree int64, wasLow bool) []lease.Problem {
+func (r DiskReport) problems(wasLow bool) []lease.Problem {
 	limit := int64(diskLow)
 	if wasLow {
 		limit += gigabyte
@@ -153,8 +158,8 @@ func (r DiskReport) problems(kafkaFree int64, wasLow bool) []lease.Problem {
 	if r.Free < limit {
 		low = append(low, "ổ của ClickHouse còn "+size(r.Free))
 	}
-	if kafkaFree >= 0 && kafkaFree < limit {
-		low = append(low, "ổ của Kafka còn "+size(kafkaFree))
+	if r.KafkaFree != nil && *r.KafkaFree < limit {
+		low = append(low, "ổ của Kafka còn "+size(*r.KafkaFree))
 	}
 	if len(low) > 0 {
 		return []lease.Problem{{Key: "disk-low", Urgent: true, Text: strings.Join(low, ", ") + "; dưới 5 GB thì siem-go ngừng nhận log"}}

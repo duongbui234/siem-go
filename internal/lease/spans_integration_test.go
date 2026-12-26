@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/lease"
@@ -131,5 +132,27 @@ func TestRunSpans_AppCannotRewrite(t *testing.T) {
 		if _, err := s.app.Exec(t.Context(), sql); err == nil {
 			t.Errorf("%s: được, muốn bị từ chối", sql)
 		}
+	}
+}
+
+// TestRunSpans_ManyStarts: hỏi nhiều mốc một lần thì mỗi mốc ra đúng con số của riêng nó, theo đúng thứ tự đã hỏi: mốc trong lúc chạy, mốc trong lúc nghỉ, mốc trước mọi khoảng, và mốc sau lúc xét tới.
+func TestRunSpans_ManyStarts(t *testing.T) {
+	t.Parallel()
+	s := newSpans(t)
+	base := time.Now().Add(-10 * time.Hour).Truncate(time.Second)
+	if _, err := s.admin.Exec(t.Context(), "INSERT INTO siem.run_spans VALUES ($1, $2), ($3, $4)", base, base.Add(time.Hour), base.Add(3*time.Hour), base.Add(5*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	at := func(h float64) time.Time { return base.Add(time.Duration(h * float64(time.Hour))) }
+	got, err := lease.UptimeSince(t.Context(), s.app, []time.Time{at(4.5), at(2), at(-1), at(6), at(0.5)}, at(4.75))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []time.Duration{15 * time.Minute, 105 * time.Minute, 165 * time.Minute, 0, 135 * time.Minute}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("UptimeSince (-muốn +được):\n%s", diff)
+	}
+	if got, err := lease.UptimeSince(t.Context(), s.app, nil, at(4)); err != nil || len(got) != 0 {
+		t.Errorf("không mốc nào: %v, %v", got, err)
 	}
 }

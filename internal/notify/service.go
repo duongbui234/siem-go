@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 )
@@ -33,12 +34,15 @@ const (
 	firstRetry = 10 * time.Second
 	lastRetry  = 15 * time.Minute
 
-	// redAfter là số lần hỏng liên tiếp mà từ đó kênh là đỏ: các kênh khác nhận thay. Cùng số với hai câu ghi outbox ở monitor và detect.
+	// redAfter là số lần hỏng liên tiếp mà từ đó kênh là đỏ: các kênh khác nhận thay.
 	redAfter = 3
 	// digestFrom là số tin chờ mà quá đó thì gom thành một.
 	digestFrom = 20
 	// maxDigest là số tin tối đa gom trong một lần.
 	maxDigest = 5000
+
+	// outageAfter là lúc PostgreSQL chết đã quá lâu: từ đó là một dòng ERROR, một lần cho mỗi sự cố.
+	outageAfter = 5 * time.Minute
 )
 
 // errSealed là lỗi khi không mở được bí mật của kênh: sai khoá bản cài, hay dòng trong bảng đã bị sửa.
@@ -106,6 +110,8 @@ type Service struct {
 	waiting *prometheus.GaugeVec
 	oldest  *prometheus.GaugeVec
 
+	outage *errclass.OutageTracker // PostgreSQL, không phải các kênh
+
 	mu   sync.Mutex
 	busy map[uuid.UUID]bool // kênh đang có goroutine gửi
 	wg   sync.WaitGroup
@@ -115,6 +121,7 @@ type Service struct {
 func New(cfg Config, reg prometheus.Registerer) (*Service, error) {
 	s := &Service{
 		cfg: cfg, email: emailer{cfg.Out, cfg.Roots}, web: webSender{cfg.Out, cmp.Or(cfg.Telegram, telegramAPI)}, busy: map[uuid.UUID]bool{},
+		outage: errclass.NewOutageTracker(outageAfter),
 		sent: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_notify_total", Help: "Attempts to send a message, by channel and result (ok, error).",
 		}, []string{"channel", "result"}),
@@ -131,29 +138,40 @@ func New(cfg Config, reg prometheus.Registerer) (*Service, error) {
 	return s, nil
 }
 
-// Run gửi tin tới khi ctx huỷ, rồi chờ các lần gửi đang dở thôi hẳn. Mỗi kênh có tin là một goroutine riêng, nên một máy chủ thư đang treo không giữ tin của kênh khác. PostgreSQL chết thì log một lần và thử lại ở nhịp sau: tin còn nguyên trong bảng.
+// Run gửi tin tới khi ctx huỷ, rồi chờ các lần gửi đang dở thôi hẳn. Mỗi kênh có tin là một goroutine riêng, nên một máy chủ thư đang treo không giữ tin của kênh khác. PostgreSQL chết thì thử lại ở nhịp sau: tin còn nguyên trong bảng.
 func (s *Service) Run(ctx context.Context) error {
 	defer s.wg.Wait()
 	t := time.NewTicker(lookEvery)
 	defer t.Stop()
-	down := false
 	for {
 		err := s.look(ctx)
-		switch {
-		case ctx.Err() != nil:
+		if ctx.Err() != nil {
 			return nil
-		case err != nil && !down:
-			s.cfg.Log.WarnContext(ctx, "could not look for messages to send", logging.KeyError, err)
-		case err == nil && down:
-			s.cfg.Log.InfoContext(ctx, "looking for messages to send again")
 		}
-		down = err != nil
+		s.store(ctx, err)
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
 		}
 	}
+}
+
+// store log PostgreSQL có trả lời hay không, theo sự cố chứ không theo từng lần (quy-tac-code mục 4). Tách khỏi lỗi của kênh: hai chuyện khác nhau, và sửa ở hai nơi khác nhau. Dùng được từ nhiều goroutine.
+func (s *Service) store(ctx context.Context, err error) {
+	if err == nil {
+		if o, was := s.outage.Recovered(time.Now()); was {
+			s.cfg.Log.InfoContext(ctx, "message store is back", logging.KeyCount, o.Failures, logging.KeyDuration, o.Duration)
+		}
+		return
+	}
+	o := s.outage.Failed(time.Now())
+	log := s.cfg.Log.With(logging.KeyError, err, logging.KeyCount, o.Failures, logging.KeyDuration, o.Duration, logging.KeyRetryIn, lookEvery)
+	if o.Prolonged {
+		log.ErrorContext(ctx, "message store unavailable for too long, nobody is being told anything")
+		return
+	}
+	log.WarnContext(ctx, "message store unavailable, retrying")
 }
 
 // look bật một goroutine cho mỗi kênh có tin tới hạn mà chưa có ai gửi, rồi đọc lại số đo.
@@ -184,25 +202,29 @@ func (s *Service) look(ctx context.Context) error {
 
 // drain gửi từng tin của kênh c tới khi hết hay tới lần hỏng đầu tiên.
 func (s *Service) drain(ctx context.Context, c *Channel) {
-	for ctx.Err() == nil {
-		more, err := s.one(ctx, c)
-		if err != nil {
-			if ctx.Err() == nil {
-				s.cfg.Log.WarnContext(ctx, "could not send a message", logging.KeyChannel, c.Name, logging.KeyReason, errorKind(err))
-			}
+	for {
+		more, refused, err := s.one(ctx, c)
+		if ctx.Err() != nil {
 			return
 		}
-		if !more {
+		if refused != nil {
+			s.cfg.Log.WarnContext(ctx, "could not send a message", logging.KeyChannel, c.Name, logging.KeyReason, errorKind(refused))
+		}
+		if err != nil {
+			s.store(ctx, err)
+		}
+		if !more || refused != nil || err != nil {
 			return
 		}
 	}
 }
 
-// one nhận một tin của kênh c, hay mọi tin khi chúng đã quá digestFrom, gửi đi, rồi ghi kết quả. more là false khi không còn tin nào. Ba bước là ba giao dịch riêng: không giữ khoá nào của PostgreSQL trong lúc chờ một máy chủ ở bên kia thế giới.
-func (s *Service) one(ctx context.Context, c *Channel) (more bool, err error) {
+// one nhận một tin của kênh c, hay mọi tin khi chúng đã quá digestFrom, gửi đi, rồi ghi kết quả. more là false khi không còn tin nào. refused là lỗi của kênh, err là lỗi của PostgreSQL; có thể có cả hai. Ba bước là ba giao dịch riêng: không giữ khoá nào của
+// PostgreSQL trong lúc chờ một máy chủ ở bên kia thế giới.
+func (s *Service) one(ctx context.Context, c *Channel) (more bool, refused, err error) {
 	picked, attempts, err := s.pick(ctx, c)
 	if err != nil || len(picked) == 0 {
-		return false, err
+		return false, nil, err
 	}
 	m, all := picked[0], make([]uuid.UUID, len(picked))
 	for i := range picked {
@@ -212,26 +234,26 @@ func (s *Service) one(ctx context.Context, c *Channel) (more bool, err error) {
 		m = digest(picked)
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
-	err = s.deliver(sendCtx, c, m)
+	refused = s.deliver(sendCtx, c, m)
 	cancel()
-	if ctx.Err() != nil && err != nil {
-		return false, ctx.Err() // đang tắt: không phải lỗi của kênh; tin tự tới hạn lại sau holdFor
+	if ctx.Err() != nil && refused != nil {
+		return false, nil, ctx.Err() // đang tắt: không phải lỗi của kênh; tin tự tới hạn lại sau holdFor
 	}
 	// Đang tắt mà thư vừa đi xong thì vẫn phải ghi: không ghi là gửi lại.
 	markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lookEvery)
 	defer cancel()
-	if err != nil {
+	if refused != nil {
 		s.sent.WithLabelValues(c.Name, "error").Inc()
-		wait, final := verdict(err, c.Failures+1)
-		return false, errors.Join(err, s.write(markCtx, []step{
-			{putBack, []any{all, max(wait, backoff(attempts))}},
-			{markBad, []any{c.ID, wait, errorKind(err), final, redAfter}},
+		channel, message := waits(refused, c.Failures+1, attempts)
+		return false, refused, s.write(markCtx, []step{
+			{putBack, []any{all, message}},
+			{markBad, []any{c.ID, channel, errorKind(refused), final(refused), redAfter}},
 			{handOver, []any{c.ID, redAfter}},
-		}))
+		})
 	}
 	s.sent.WithLabelValues(c.Name, "ok").Inc()
 	c.Failures = 0
-	return true, s.write(markCtx, []step{{markSent, []any{all}}, {markOK, []any{c.ID}}})
+	return true, nil, s.write(markCtx, []step{{markSent, []any{all}}, {markOK, []any{c.ID}}})
 }
 
 // pick nhận các tin sẽ gửi trong lượt này, và trả số lần đã thử của tin bị thử nhiều nhất.
@@ -257,19 +279,26 @@ func (s *Service) pick(ctx context.Context, c *Channel) (picked []Message, attem
 	return picked, attempts, nil
 }
 
-// verdict trả quãng chờ trước lần thử kế sau lần hỏng thứ n liên tiếp, và bên nhận có nói rõ là không hay không. Bên nhận bảo chờ bao lâu thì chờ đúng chừng ấy: gõ cửa sớm hơn thì Telegram chỉ bắt chờ thêm.
-func verdict(err error, n int) (wait time.Duration, final bool) {
-	wait = backoff(n)
+// waits trả hai quãng chờ sau một lần hỏng: của cả kênh, đã hỏng failures lần liền, và của riêng tin vừa thử, đã thử attempts lần. Bên nhận bảo chờ bao lâu thì cả hai chờ đúng chừng ấy: gõ cửa sớm hơn thì Telegram chỉ bắt chờ thêm, muộn hơn thì tin tới muộn vô ích.
+//
+// Tin có quãng riêng vì kênh được một lần là hết lùi. Một tin mà bên nhận không bao giờ nhận, giữa những tin vẫn đi được, sẽ đứng đầu hàng mãi và cứ 10 giây lại làm kênh hỏng một lần; lùi riêng thì nó ra sau, và các tin khác đi trước.
+func waits(err error, failures, attempts int) (channel, message time.Duration) {
+	if web, ok := errors.AsType[*statusError](err); ok && web.wait > 0 {
+		return web.wait, web.wait
+	}
+	channel = backoff(failures)
+	return channel, max(channel, backoff(attempts))
+}
+
+// final báo bên nhận đã nói rõ là không, nên thử thêm cũng vậy.
+func final(err error) bool {
 	if web, ok := errors.AsType[*statusError](err); ok {
-		if web.wait > 0 {
-			wait = web.wait
-		}
-		return wait, web.code/100 == 4 && web.code != http.StatusTooManyRequests && web.code != http.StatusRequestTimeout
+		return web.code/100 == 4 && web.code != http.StatusTooManyRequests && web.code != http.StatusRequestTimeout
 	}
 	if mail, ok := errors.AsType[*textproto.Error](err); ok {
-		return wait, mail.Code/100 == 5
+		return mail.Code/100 == 5
 	}
-	return wait, errors.Is(err, errSealed) || errors.Is(err, errBadURL) || errors.Is(err, errNoTLS)
+	return errors.Is(err, errSealed) || errors.Is(err, errBadURL) || errors.Is(err, errNoTLS)
 }
 
 // step là một câu ghi cùng tham số của nó.

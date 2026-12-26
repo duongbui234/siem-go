@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -38,6 +40,7 @@ func database(t *testing.T, rules ...string) (*pgxpool.Pool, detect.Config) {
 		PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword),
 		// Kho sự kiện rỗng: các bài ở tệp này xét quyền và mốc. Bài có kho thật ở rule_integration_test.
 		Events: &fakeEvents{clock: time.Now},
+		Tell:   func(context.Context, pgx.Tx, []alert.Alert) error { return nil },
 	}
 	for _, id := range rules {
 		rule := bruteForce(t)
@@ -71,7 +74,7 @@ func exec(t *testing.T, pool *pgxpool.Pool, sql string) {
 func TestStateStore_Epoch_INV14(t *testing.T) {
 	t.Parallel()
 	admin, cfg := database(t)
-	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil)
 	ctx := t.Context()
 	v1 := []detect.RuleRef{{ID: "r", Version: 1}}
 	must := func(err error) {
@@ -188,7 +191,7 @@ func TestStateStore_Epoch_INV14(t *testing.T) {
 func TestStateStore_Failures_T16(t *testing.T) {
 	t.Parallel()
 	admin, cfg := database(t)
-	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil)
 	ctx := t.Context()
 	ref := detect.RuleRef{ID: "r", Version: 1}
 	if _, err := store.Register(ctx, ref); err != nil {
@@ -274,7 +277,7 @@ func TestStateStore_Failures_T16(t *testing.T) {
 func TestStateStore_ExpireOwnLeases(t *testing.T) {
 	t.Parallel()
 	_, cfg := database(t)
-	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil)
 	ctx := t.Context()
 	refs := []detect.RuleRef{{ID: "a", Version: 1}, {ID: "b", Version: 1}}
 	for i, owner := range []string{"may-1", "may-2"} {
@@ -297,12 +300,42 @@ func TestStateStore_ExpireOwnLeases(t *testing.T) {
 	}
 }
 
+// TestStateStore_ClockGoesBack: đồng hồ vừa bị chỉnh lùi bảy giờ thì giờ hẹn của mọi luật nằm ở tương lai xa. Luật lành hẹn quá một chu kỳ, và luật từng sập hẹn quá sáu giờ, là tới hạn ngay; giờ hẹn hợp lý thì vẫn phải chờ.
+func TestStateStore_ClockGoesBack(t *testing.T) {
+	t.Parallel()
+	admin, cfg := database(t)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil)
+	ctx := t.Context()
+	refs := make([]detect.RuleRef, 0, 4)
+	for _, id := range []string{"lanh", "lanh-dung-hen", "sap", "sap-dung-hen"} {
+		refs = append(refs, detect.RuleRef{ID: id, Version: 1, Every: time.Minute})
+		if _, err := store.Register(ctx, refs[len(refs)-1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(t, admin, `UPDATE siem.rule_state SET crashes = CASE WHEN rule_id LIKE 'sap%' THEN 4 ELSE 0 END,
+		next_run_at = now() + CASE rule_id WHEN 'lanh-dung-hen' THEN interval '1 minute' WHEN 'sap-dung-hen' THEN interval '6 hours' ELSE interval '7 hours' END`)
+	healthy, err := store.Acquire(ctx, "a", refs, 4)
+	if err != nil || len(healthy) != 1 || healthy[0].RuleID != "lanh" {
+		t.Errorf("Acquire = %+v, %v; muốn đúng luật lành hẹn ở tương lai xa", healthy, err)
+	}
+	if due, err := store.SuspectDue(ctx, refs); err != nil || !due {
+		t.Errorf("SuspectDue = %v, %v", due, err)
+	}
+	if l, ok, err := store.AcquireSuspect(ctx, "a", refs); err != nil || !ok || l.RuleID != "sap" {
+		t.Errorf("AcquireSuspect = %+v, %v, %v; muốn luật sap", l, ok, err)
+	}
+	if l, ok, err := store.AcquireSuspect(ctx, "a", refs); err != nil || ok {
+		t.Errorf("AcquireSuspect lần hai = %+v, %v; luật kia chưa hết sáu giờ lùi", l, err)
+	}
+}
+
 // TestStateStore_ConcurrentAcquire: nhiều bản hỏi đúng cùng một lúc thì mỗi luật vẫn chỉ vào tay
 // một bản. Lặp nhiều vòng, vì tranh chấp chỉ lộ ra khi các câu UPDATE thật sự chồng nhau.
 func TestStateStore_ConcurrentAcquire(t *testing.T) {
 	t.Parallel()
 	admin, cfg := database(t)
-	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil)
 	var refs []detect.RuleRef
 	for i := range 40 {
 		ref := detect.RuleRef{ID: fmt.Sprintf("r%02d", i), Version: 1}
@@ -398,7 +431,7 @@ func TestLease_TwoInstances(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, name := range []string{"a", "b"} {
 		scheduler := detect.NewScheduler(detect.SchedulerConfig{
-			Rules: cfg.Rules, Store: detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID), Evaluator: seen.on(name),
+			Rules: cfg.Rules, Store: detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil), Evaluator: seen.on(name),
 			Owner: name, Log: slog.New(slog.DiscardHandler),
 		})
 		wg.Go(func() {

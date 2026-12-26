@@ -14,6 +14,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -28,13 +29,10 @@ const (
 	beatStuck = 15 * time.Minute
 )
 
-// canSpeak hỏi hai điều trong một câu: việc canh sự cố $1 có vừa chạy tốt không (nó ghi PostgreSQL ở mỗi lượt, nên cũng là câu trả lời cho "PostgreSQL có ghi được không"), và có còn kênh nào thông không. Chưa khai kênh nào thì không tính là kẹt:
-// đó là lựa chọn của người vận hành, không phải chuyện vừa hỏng.
-const canSpeak = `SELECT
-    coalesce((SELECT last_ok_at > now() - $2::interval FROM siem.job_state WHERE job = $1), false),
-    NOT EXISTS (SELECT FROM siem.notify_channels WHERE enabled) OR EXISTS (
-        SELECT FROM siem.notify_channels AS c WHERE c.enabled AND (c.failures = 0 OR NOT EXISTS (
-            SELECT FROM siem.outbox AS o WHERE o.channel_id = c.id AND o.sent_at IS NULL AND o.dropped_at IS NULL AND o.created_at < now() - $3::interval)))`
+// anyOpen hỏi còn kênh nào thông không: đang bật, và chưa hỏng hay chưa nợ tin nào già hơn $1. Chưa khai kênh nào thì không tính là kẹt: đó là lựa chọn của người vận hành, không phải chuyện vừa hỏng.
+const anyOpen = `SELECT NOT EXISTS (SELECT FROM siem.notify_channels WHERE enabled) OR EXISTS (
+    SELECT FROM siem.notify_channels AS c WHERE c.enabled AND (c.failures = 0 OR NOT EXISTS (
+        SELECT FROM siem.outbox AS o WHERE o.channel_id = c.id AND o.sent_at IS NULL AND o.dropped_at IS NULL AND o.created_at < now() - $1::interval)))`
 
 // Lý do ngừng nhịp. Người vận hành đọc chúng trong log, vì lúc đó không kênh nào mang chúng đi được.
 var (
@@ -122,15 +120,8 @@ func (h *Heartbeat) Run(ctx context.Context) error {
 func (h *Heartbeat) beat(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	var watching, open bool
-	if err := h.cfg.DB.QueryRow(ctx, canSpeak, h.cfg.Watch, beatWatch, beatStuck).Scan(&watching, &open); err != nil {
-		return fmt.Errorf("ask whether anyone can be told: %w", err)
-	}
-	switch {
-	case !watching:
-		return errWatchStopped
-	case !open:
-		return errAllStuck
+	if err := h.canSpeak(ctx); err != nil {
+		return err
 	}
 	// Thân rỗng, và không tiêu đề nào của riêng siem-go: bên ngoài chỉ biết địa chỉ IP này còn sống (T-11).
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.cfg.URL.Reveal(), http.NoBody)
@@ -147,6 +138,28 @@ func (h *Heartbeat) beat(ctx context.Context) error {
 		return &statusError{code: resp.StatusCode}
 	}
 	h.last.Store(time.Now().Unix())
+	return nil
+}
+
+// canSpeak trả nil khi siem-go còn báo được cho người: việc canh sự cố vừa chạy tốt, và có kênh còn thông. Việc canh ghi PostgreSQL ở mỗi lượt, nên nó cũng trả lời câu "PostgreSQL có ghi được không". Lượt tốt nằm ở tương lai, tức đồng hồ máy vừa bị
+// chỉnh lùi, thì chưa nói lên điều gì.
+func (h *Heartbeat) canSpeak(ctx context.Context) error {
+	watch, err := lease.ReadStatus(ctx, h.cfg.DB, h.cfg.Watch)
+	switch {
+	case errors.Is(err, lease.ErrUnknownJob):
+		return errWatchStopped
+	case err != nil:
+		return fmt.Errorf("ask whether the issue watch runs: %w", err)
+	case watch.LastOK.IsZero() || watch.Age < 0 || watch.Age > beatWatch:
+		return errWatchStopped
+	}
+	var open bool
+	if err := h.cfg.DB.QueryRow(ctx, anyOpen, beatStuck).Scan(&open); err != nil {
+		return fmt.Errorf("ask whether any channel works: %w", err)
+	}
+	if !open {
+		return errAllStuck
+	}
 	return nil
 }
 

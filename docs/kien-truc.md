@@ -153,12 +153,12 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
 | `detect`    | Luật theo lịch: đọc tệp luật, cửa sổ bị chạm, quyền chạy, mốc                      | có          |
-| `alert`     | Cảnh báo: khoá, upsert, trạng thái; outbox ở giai đoạn 2                                                  | có          |
+| `alert`     | Cảnh báo: khoá, upsert, trạng thái                                                                        | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka                                                                   | có          |
 | `archive`   | Xuất Parquet đã mã hoá, bản kê                                                                                 | có          |
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
-| `notify`    | Kênh gửi (email, Telegram, Slack, webhook) và hộp thư chờ (outbox)                                               | có          |
+| `notify`    | Kênh gửi (email, Telegram, Slack, webhook), hộp thư chờ (outbox) và nhịp chuông canh. `monitor` và `detect` báo tin qua hàm mà `app` nối vào | có          |
 | `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập; vòng việc nền và bảng `job_state` | có    |
 | `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im              | có          |
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
@@ -218,6 +218,13 @@ flowchart TB
     AR --> RE
     RV[recovery] --> AR
     RV --> LE
+    APP --> MO[monitor]
+    MO --> LE
+    MO --> ID
+    APP --> NT[notify]
+    NT --> LE
+    CTL --> MO
+    CTL --> NT
     CTL --> RV
     API --> AL
     API --> SE[search]
@@ -258,7 +265,7 @@ Bảy luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20):
 1. `ingest` không import `pgx`, `source`, `snapshot`, `storage`. Nó chỉ biết một interface "token hay chứng chỉ này là của nguồn nào"; `app` nối bản chụp và tệp chặn khẩn vào. `normalize` cũng vậy, và `snapshot` không import `pgx`. Đây là cách máy canh INV-15.
 2. Chỉ `storage/chquery` import thư viện ClickHouse; chỉ `platform/kafkax` import `franz-go`, gói khác dùng `kafkax.Record`. Ngoại lệ là `platform/errclass`, vì nó đọc mã lỗi của Kafka, và mã test. Chỉ `platform/s3x` import `minio-go`, kể cả trong test, và gói đó không có hàm xoá (T-34).
 3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại.
-4. `detect`, `api`, `reconcile`, `archive`, `sink` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào.
+4. `detect`, `api`, `reconcile`, `archive`, `sink`, `monitor` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào. `detect` và `monitor` cũng không import `notify`, cùng cách đó.
 5. `match` không import `ingest` hay `storage`.
 6. `enrich`, `sigma` và `parsergen` không gọi mạng; việc tải tệp nằm ở `lookup` và `jobs`, đi qua một bộ chặn địa chỉ nội bộ (T-37).
 7. Không gói nào import `hoc/` ([ADR-0031](adr/0031-kho-clickhouse-va-nhanh-hoc.md)).

@@ -372,7 +372,7 @@ func TestOldestUnread(t *testing.T) {
 	committed(t, insp, group, topic) // chờ Kafka cử broker giữ nhóm mới
 	want := func(what string, minute int) {
 		t.Helper()
-		at, ok, err := kafkax.OldestUnread(t.Context(), insp, cfg, group, topic)
+		at, ok, err := kafkax.OldestUnread(t.Context(), insp, cfg, group, topic, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
@@ -395,7 +395,12 @@ func TestOldestUnread(t *testing.T) {
 	trim(t, topic, 2)
 	want("Kafka đã xoá hai bản ghi đầu", 30)
 
-	if _, _, err := kafkax.OldestUnread(t.Context(), insp, cfg, group, topic+"-khong-co"); err == nil {
+	// Giờ do người gọi đọc trong bản ghi thắng giờ Kafka.
+	received := base.Add(-24 * time.Hour)
+	if at, ok, err := kafkax.OldestUnread(t.Context(), insp, cfg, group, topic, func(*kafkax.Record) time.Time { return received }); err != nil || !ok || !at.Equal(received) {
+		t.Errorf("giờ trong bản ghi: %v, %v, %v; muốn %v", at, ok, err, received)
+	}
+	if _, _, err := kafkax.OldestUnread(t.Context(), insp, cfg, group, topic+"-khong-co", nil); err == nil {
 		t.Error("topic không có: muốn lỗi")
 	}
 }

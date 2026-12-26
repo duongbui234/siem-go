@@ -25,6 +25,7 @@ const (
 	botToken   = logging.Secret("123456789:AAbot-gia_cho-bai-thu-0123456789abc")
 	slackHook  = logging.Secret("https://hooks.slack.com/services/T000/B000/gia-cho-bai-thu")
 	signingKey = logging.Secret("khoa-ky-cho-bai-thu")
+	hookSecret = logging.Secret("https://vi-du.test/hook/AAbot-gia?a=b khoa-ky-cho-bai-thu") // địa chỉ rồi khoá ký
 )
 
 // webServer là bên nhận giả của cả ba kênh HTTP. Nó cũng là cửa ra ngoài: mọi yêu cầu, dù tới máy nào, được lái về nó, và địa chỉ gốc được giữ lại để bài so.
@@ -133,18 +134,20 @@ func TestWeb_Bodies(t *testing.T) {
 		t.Errorf("slack: %s\n%s", got.address, slack["text"])
 	}
 
-	got = send(Channel{Kind: Webhook, Target: "https://vi-du.test/hook?a=b"}, signingKey)
+	got = send(Channel{Kind: Webhook, Target: "https://vi-du.test"}, hookSecret)
 	var hook map[string]any
 	if err := json.Unmarshal([]byte(got.body), &hook); err != nil {
 		t.Fatal(err)
 	}
-	if got.address != "https://vi-du.test/hook?a=b" || got.header.Get("Siem-Go-Delivery") != m.ID.String() || hook["version"] != 1.0 || hook["id"] != m.ID.String() || hook["kind"] != "issue" || hook["at"] != "2026-12-26T02:00:00Z" ||
+	if got.address != "https://vi-du.test/hook/AAbot-gia?a=b" || got.header.Get("Siem-Go-Delivery") != m.ID.String() || hook["version"] != 1.0 || hook["id"] != m.ID.String() || hook["kind"] != "issue" || hook["at"] != "2026-12-26T02:00:00Z" ||
 		hook["subject"] != m.Subject || hook["data"].(map[string]any)["key"] != "k" {
 		t.Errorf("webhook: %s %v\n%s", got.address, got.header, got.body)
 	}
 	at, _, _ := strings.Cut(strings.TrimPrefix(got.header.Get("Siem-Go-Signature"), "t="), ",")
-	if seconds, err := time.ParseDuration(at + "s"); err != nil || time.Since(time.Unix(0, 0).Add(seconds)) > time.Minute {
-		t.Errorf("chữ ký không mang giờ hiện tại: %q", got.header.Get("Siem-Go-Signature"))
+	seconds, err := time.ParseDuration(at + "s")
+	signed := time.Unix(0, 0).Add(seconds)
+	if err != nil || time.Since(signed) > time.Minute || got.header.Get("Siem-Go-Signature") != sign(signingKey, signed, []byte(got.body)) {
+		t.Errorf("chữ ký %q không phải của khoá ký, giờ hiện tại và đúng thân này", got.header.Get("Siem-Go-Signature"))
 	}
 }
 
@@ -157,7 +160,7 @@ func TestSign(t *testing.T) {
 	}
 }
 
-// TestWeb_Refusals: mã nào là "không" hẳn thì kênh đỏ ngay, mã nào là "chờ đã" thì chờ đúng số giây được bảo.
+// TestWeb_Refusals: mã nào là "không" hẳn thì kênh đỏ ngay, mã nào là "chờ đã" thì chờ đúng số giây được bảo, cả kênh lẫn tin, dù tin đó đã thử tới lần thứ năm. Không ai bảo gì thì tin lùi theo số lần của riêng nó.
 func TestWeb_Refusals(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -183,7 +186,7 @@ func TestWeb_Refusals(t *testing.T) {
 			s := newWebServer(t)
 			s.answer(tt.status, tt.reply, tt.header)
 			s.Client().CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse } // như egress.Client
-			c, secret := Channel{Kind: tt.kind, Target: "https://vi-du.test/"}, signingKey
+			c, secret := Channel{Kind: tt.kind, Target: "https://vi-du.test"}, hookSecret
 			if tt.kind == Telegram {
 				c.Target, secret = "42", botToken
 			}
@@ -191,15 +194,18 @@ func TestWeb_Refusals(t *testing.T) {
 			if err == nil {
 				t.Fatal("gửi được")
 			}
-			wait, final := verdict(err, 1)
-			if wait != tt.wait || final != tt.final || !strings.HasPrefix(errorKind(err), "http-") {
-				t.Errorf("chờ %s, từ chối hẳn %v, loại %s; muốn %s, %v", wait, final, errorKind(err), tt.wait, tt.final)
+			message := tt.wait
+			if message == firstRetry {
+				message = 160 * time.Second // 10 giây × 2⁴
+			}
+			if channel, own := waits(err, 1, 5); channel != tt.wait || own != message || final(err) != tt.final || !strings.HasPrefix(errorKind(err), "http-") {
+				t.Errorf("kênh chờ %s, tin chờ %s, từ chối hẳn %v, loại %s; muốn %s, %s, %v", channel, own, final(err), errorKind(err), tt.wait, message, tt.final)
 			}
 		})
 	}
 }
 
-// TestNotify_ErrorsHideURL_T11: net/http chép cả URL vào lỗi, mà URL của Telegram và Slack là bí mật. Không kiểu hỏng nào để nó lọt vào câu lỗi hay vào loại lỗi lưu trong PostgreSQL.
+// TestNotify_ErrorsHideURL_T11: net/http chép cả URL vào lỗi, mà URL của cả ba loại là bí mật. Không kiểu hỏng nào để nó lọt vào câu lỗi hay vào loại lỗi lưu trong PostgreSQL.
 func TestNotify_ErrorsHideURL_T11(t *testing.T) {
 	t.Parallel()
 	closed := httptest.NewServer(http.NotFoundHandler())
@@ -211,7 +217,7 @@ func TestNotify_ErrorsHideURL_T11(t *testing.T) {
 	t.Cleanup(hanging.Close)
 	echo := newWebServer(t)
 	echo.answer(403, "bot"+botToken.Reveal()+" is not allowed", nil)
-	telegram := Channel{Kind: Telegram, Target: "42"}
+	telegram, hook := Channel{Kind: Telegram, Target: "42"}, Channel{Kind: Webhook, Target: "https://khong-co.invalid"}
 	// Không hỏi DNS thật: nhiều bộ định tuyến trả lời thay cho mọi tên không có.
 	noDNS := &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("không có DNS") }}
 	for _, tt := range []struct {
@@ -224,6 +230,8 @@ func TestNotify_ErrorsHideURL_T11(t *testing.T) {
 		{"nhận rồi im", hanging.URL, "timeout", loopback(), telegram, botToken},
 		{"địa chỉ nội bộ", closed.URL, "blocked", egress.New(egress.Config{}), telegram, botToken},
 		{"tên máy không có", "https://khong-co.invalid", "dns", egress.New(egress.Config{Resolver: noDNS}), telegram, botToken},
+		{"webhook tới máy không có", "", "dns", egress.New(egress.Config{Resolver: noDNS}), hook, "https://khong-co.invalid/AAbot-gia khoa-ky-cho-bai-thu"},
+		{"webhook có địa chỉ ở máy khác", "", "bad-address", echo, hook, "https://ke-xau.test/AAbot-gia khoa-ky-cho-bai-thu"},
 		{"bên nhận chép lại yêu cầu", telegramAPI, "http-403", echo, telegram, botToken},
 		{"token sai dạng", telegramAPI, "bad-address", echo, telegram, "123456789:AAbot-gia\n_cho-bai-thu-0123456789abc"},
 		{"webhook Slack trỏ đi nơi khác", telegramAPI, "bad-address", echo, Channel{Kind: Slack, Target: SlackHost}, "https://ke-xau.test/services/AAbot-gia"},
@@ -255,8 +263,8 @@ func TestChannel_Values(t *testing.T) {
 	}{
 		"123456789": {Telegram, true}, "-1001234567890": {Telegram, true}, "@phong_truc": {Telegram, true}, "phòng trực": {Telegram, false}, "": {Telegram, false},
 		"hooks.slack.com": {Slack, true}, "https://hooks.slack.com/services/x": {Slack, false},
-		"https://vi-du.test/hook": {Webhook, true}, "http://192.168.1.20:8080/hook": {Webhook, true}, "http://vi-du.test/hook": {Webhook, false}, "http://8.8.8.8/": {Webhook, false},
-		"https://ban:mat-khau@vi-du.test/": {Webhook, false}, "vi-du.test/hook": {Webhook, false}, "ftp://vi-du.test/": {Webhook, false},
+		"https://vi-du.test": {Webhook, true}, "http://192.168.1.20:8080": {Webhook, true}, "http://vi-du.test": {Webhook, false}, "http://8.8.8.8": {Webhook, false},
+		"https://vi-du.test/hook": {Webhook, false}, "https://vi-du.test?token=x": {Webhook, false}, "https://ban:mat-khau@vi-du.test": {Webhook, false}, "vi-du.test": {Webhook, false}, "ftp://vi-du.test": {Webhook, false},
 		"fax": {Kind("fax"), false},
 	} {
 		if err := CheckTarget(want.kind, target); (err == nil) != want.ok {
@@ -268,14 +276,31 @@ func TestChannel_Values(t *testing.T) {
 		ok   bool
 	}{
 		botToken: {Telegram, true}, "bot" + botToken: {Telegram, false}, slackHook: {Slack, true}, "http://hooks.slack.com/services/x": {Slack, false}, "https://ke-xau.test/services/x": {Slack, false},
-		signingKey: {Webhook, true}, "ngan": {Webhook, false},
+		hookSecret: {Webhook, true}, signingKey: {Webhook, false}, "https://vi-du.test/hook ngan": {Webhook, false}, "https://ke-xau.test/hook khoa-ky-cho-bai-thu": {Webhook, false},
 	} {
-		err := checkSecret(want.kind, secret)
+		err := kinds[want.kind].checkSecret("https://vi-du.test", secret)
 		if (err == nil) != want.ok {
-			t.Errorf("checkSecret(%s) = %v, muốn nhận: %v", want.kind, err, want.ok)
+			t.Errorf("bí mật của %s: %v, muốn nhận: %v", want.kind, err, want.ok)
 		}
 		if err != nil && strings.Contains(err.Error(), secret.Reveal()) {
 			t.Errorf("lỗi chép lại bí mật: %v", err)
+		}
+	}
+}
+
+// TestWebhookSecret: từ địa chỉ và khoá người vận hành gõ, đích chỉ giữ lại tên máy, và ghép rồi tách ra đúng thứ đã gõ. Địa chỉ dùng không được thì câu lỗi không chép lại nó.
+func TestWebhookSecret(t *testing.T) {
+	t.Parallel()
+	target, secret, err := WebhookSecret("https://vi-du.test:8443/hook/AAbot-gia?a=b", "khoá ký có dấu cách")
+	if err != nil || target != "https://vi-du.test:8443" {
+		t.Fatalf("đích = %q, %v", target, err)
+	}
+	if address, key := splitWebhook(secret); address != "https://vi-du.test:8443/hook/AAbot-gia?a=b" || key != "khoá ký có dấu cách" {
+		t.Errorf("tách ra %q và %q", address, key.Reveal())
+	}
+	for _, address := range []logging.Secret{"http://vi-du.test/AAbot-gia", "vi-du.test/AAbot-gia", "https://vi-du.test/AAbot-gia co-dau-cach", "https://vi-du.test/%zzAAbot-gia"} {
+		if _, _, err := WebhookSecret(address, signingKey); !errors.Is(err, ErrBadChannel) || strings.Contains(err.Error(), "AAbot-gia") {
+			t.Errorf("%s: %v; muốn từ chối mà không chép lại địa chỉ", address.Reveal(), err)
 		}
 	}
 }

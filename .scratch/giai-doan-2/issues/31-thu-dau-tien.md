@@ -27,3 +27,5 @@ Tôi viết mã trước khi có thư thật, trái với thứ tự ghi ở ô 
 
 - Khai kênh cần thêm máy chủ thư: `siemctl notify add mail -kind email -target ban@gmail.com -server smtp.gmail.com:587`.
 - Kênh đỏ, kênh nhận thay và gom tin là ticket 32.
+
+**26/12/2026, Claude, sau rà soát mã:** mọi SQL lên `outbox` và `notify_channels` dồn về `notify`; Ctrl-C hay hết hạn thì tin thử thật sự bị bỏ; PostgreSQL chết thì log nói PostgreSQL, không đổ cho kênh. Thêm `00014_giu_tin.sql`: xoá kênh không cuốn theo tin. `outbox` chưa có trần, ghi thành TD-40.

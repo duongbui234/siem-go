@@ -7,18 +7,19 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 - **Gấp** là đang mất gì đó, hay sắp mất trong ngày. **Nhẹ** là cần xem trong tuần. Nhẹ thành gấp thì có thêm một tin; đã gấp thì giữ gấp tới khi hết.
 - Hết thì tự đóng, không có tin nào. Còn mở sau 24 giờ thì nhắc một lần.
 - "Bao lâu" chỉ tính lúc siem-go chạy. Tắt máy qua đêm không sinh báo động nào.
-- Khoá kết thúc bằng `:` hay `-` là có tên đi sau, ví dụ `source-silent:bastion`. Từ bốn cái cùng loại thì gom thành `…:many`.
+- Khoá kết thúc bằng `:` hay `-` là có tên đi sau, ví dụ `source-silent:bastion`. Riêng nguồn im (`source-silent:`) và luật (`rule-late:`, `rule-disabled:`, `rule-gap:`) thì từ bốn cái cùng loại gom thành một, `…:many`.
+- **Một nguyên nhân, một tin.** ClickHouse chết thì chỉ `store-late` thành tin. Luật trễ và việc nền trễ vì nó vẫn hiện ở `siemctl issues`, và chỉ thành tin khi còn mở 10 phút sau khi kho đã sống lại. Chúng luôn đợi 3 phút trước khi được nói, để nguyên nhân kịp lộ ra.
 
 ## Log có vào không
 
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
 |---|---|---|---|---|
-| `ingest-failing` | Gấp | Cửa nhận đang từ chối sự kiện thử, nên cũng đang từ chối nguồn thật | Log của `ingest`; Kafka có sống không | Dừng một nửa số broker Kafka, chờ hai phút |
+| `ingest-failing` | Gấp | Cửa nhận đang từ chối sự kiện thử, nên cũng đang từ chối nguồn thật | Log của `ingest`; Kafka có sống không | Dừng hai trong ba broker Kafka, chờ hai phút |
 | `search-late` | Gấp | Log nhận được mà 60 giây sau chưa tìm thấy | `store-late` có mở không; log của `event-sink` | Dừng `event-sink`, chờ vài phút |
 | `store-late` | Gấp | Log nhận từ hơn 5 phút trước vẫn nằm trong Kafka | ClickHouse có sống không; log của `normalizer`, `event-sink` | Dừng ClickHouse, chờ sáu phút |
 | `queue-filling:` | Nhẹ từ 50% hay đầy trong 6 giờ; gấp từ 80% hay đã phải ngừng | Kafka sắp hết chỗ cho phần chưa đọc; ở 90% siem-go ngừng nhận | Như `store-late`. Kho sống lại thì tự vơi | `retention.bytes` nhỏ, dừng ClickHouse, cho `loggen` chạy |
 | `queue-unmeasured` | Gấp | Năm phút không đo được hàng đợi | Kafka có trả lời không; tài khoản có quyền Describe không | Dừng cả ba broker, chờ sáu phút |
-| `source-silent:` | Nhẹ | Một nguồn ngừng gửi quá ngưỡng của nó | Máy đó có sống không; bộ chuyển log có chạy không. Nguồn vốn thưa log thì `siemctl source health` gợi ý ngưỡng | Dừng `loggen`, chờ chín phút |
+| `source-silent:` | Nhẹ | Một nguồn ngừng gửi quá ngưỡng của nó | Máy đó có sống không; bộ chuyển log có chạy không. Nguồn vốn thưa log thì `siemctl source health` gợi ý ngưỡng. Cửa nhận vừa hỏng thì siem-go đợi nó thông lại 5 phút rồi mới đổ cho nguồn | Dừng `loggen`, chờ chín phút |
 
 ## Kho có đủ không
 
@@ -59,12 +60,14 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
 |---|---|---|---|---|
-| `job-late:` | Nhẹ sau 3 chu kỳ, gấp sau gấp đôi thế và ít nhất 1 giờ | Một việc nền không chạy tốt, nên những gì nó canh là "không biết" | Tin nói loại lỗi gần nhất; log của `jobs` | Dừng ClickHouse 15 phút: `disk-check` hỏng |
+| `job-late:` | Nhẹ sau 3 chu kỳ, gấp sau gấp đôi thế và ít nhất 1 giờ | Một việc nền không chạy tốt, nên những gì nó canh là "không biết" | Tin nói loại lỗi gần nhất; log của `jobs`. `job-late:wal-check` là nặng nhất: việc đó canh WAL, cả sao lưu, khôi phục thử và phiếu khôi phục | Dừng ClickHouse 15 phút: `disk-check` hỏng. Nó hiện ở `siemctl issues`, còn tin thì `store-late` đã mang |
 | `channel-down:` | Gấp | Một kênh gửi không gửi được; các kênh khác đang nhận thay | `siemctl notify list` nói loại lỗi; `siemctl notify update`, rồi `notify test` | Đổi mật khẩu hộp thư |
 
 Hai chuyện không nằm trong bảng, vì siem-go không báo được chúng: PostgreSQL chết, và cả máy chết. Chuông canh ở ngoài lo hai chuyện đó.
 
 ## Đã kêu thật chưa
+
+`TestAlarms_EveryOneCanFire` chỉ biết có bài nêu khoá đó, không biết bài ấy có làm báo động kêu thật hay không. Vì vậy vẫn cần bảng này.
 
 Bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đòi mỗi dòng ở trên có một thư thật. Chưa có thư nào, vì chưa khai kênh nào. Những gì đã đo trên hệ thật, chưa qua thư:
 

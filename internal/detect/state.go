@@ -14,10 +14,11 @@ import (
 	"github.com/duongbui234/siem-go/internal/ids"
 )
 
-// RuleRef là một luật mà tiến trình này cầm: mã và số bản.
+// RuleRef là một luật mà tiến trình này cầm: mã, số bản, và chu kỳ của nó.
 type RuleRef struct {
 	ID      string
 	Version int32
+	Every   time.Duration // để biết một giờ hẹn là quá xa, xem due
 }
 
 // Lease là quyền chạy một luật. Epoch tăng mỗi lần quyền được cấp, nên một chủ cũ tỉnh dậy muộn
@@ -103,11 +104,15 @@ type DB interface {
 type PostgresState struct {
 	db      DB
 	install uuid.UUID // đi vào mã cảnh báo (ADR-0036)
+	tell    Tell
 }
 
-// NewPostgresState dùng db, đăng nhập bằng siem_app, cho bản cài mã install.
-func NewPostgresState(db DB, install uuid.UUID) *PostgresState {
-	return &PostgresState{db: db, install: install}
+// Tell đưa tin về các cảnh báo vừa tạo vào hộp thư chờ, trong giao dịch tx đã ghi chúng: cảnh báo và tin của nó cùng có hoặc cùng không (INV-05). Lỗi thì cả lần ghi bị huỷ. Gói này không biết có những kênh nào; app nối notify vào.
+type Tell func(ctx context.Context, tx pgx.Tx, created []alert.Alert) error
+
+// NewPostgresState dùng db, đăng nhập bằng siem_app, cho bản cài mã install. tell nil là không ai được báo; chỉ test làm vậy.
+func NewPostgresState(db DB, install uuid.UUID, tell Tell) *PostgresState {
+	return &PostgresState{db: db, install: install, tell: tell}
 }
 
 const (
@@ -122,24 +127,28 @@ WHERE siem.rule_state.rule_version < excluded.rule_version`
 	markAges    = `SELECT rule_id, extract(epoch FROM now() - covered_until)::float8, disabled_at IS NOT NULL
 FROM siem.rule_state WHERE rule_id = ANY($1)`
 
-	// due là phần chung của ba câu chọn luật tới hạn; $1 và $2 là hai mảng song song mã và bản.
-	due = `(rule_id, rule_version) IN (SELECT * FROM unnest($1::text[], $2::int[]))
-  AND disabled_at IS NULL AND next_run_at <= now() AND (lease_until IS NULL OR lease_until < now())`
+	// due là phần chung của ba câu chọn luật tới hạn; $1, $2 và $3 là ba mảng song song mã, bản và chu kỳ.
+	//
+	// Giờ hẹn xa hơn mức có thể là đồng hồ máy vừa bị chỉnh lùi, nên coi là tới hạn; chờ nó thì mọi luật đứng im bằng đúng quãng lùi. Luật lành hẹn xa nhất là chu kỳ hay một phút, luật từng sập là quãng lùi dài nhất
+	// của lease.Backoff, sáu giờ.
+	due = `EXISTS (SELECT FROM unnest($1::text[], $2::int[], $3::interval[]) AS r(id, version, every) WHERE r.id = rule_id AND r.version = rule_version
+      AND (next_run_at <= now() OR next_run_at > now() + r.every + CASE WHEN crashes = 0 THEN interval '2 minutes' ELSE interval '6 hours 1 minute' END))
+  AND disabled_at IS NULL AND (lease_until IS NULL OR lease_until < now())`
 	suspectDue = `SELECT EXISTS (SELECT 1 FROM siem.rule_state WHERE ` + due + ` AND (crashes > 0 OR started_at IS NOT NULL))`
 
 	// FOR UPDATE SKIP LOCKED: hai bản hỏi cùng lúc thì mỗi bản lấy những dòng bản kia không khoá,
 	// thay vì đứng chờ rồi giành nhau cùng một dòng.
 	acquireHealthy = `UPDATE siem.rule_state AS s
-SET lease_owner = $3, lease_until = now() + interval '30 seconds', lease_epoch = s.lease_epoch + 1
+SET lease_owner = $4, lease_until = now() + interval '30 seconds', lease_epoch = s.lease_epoch + 1
 FROM (SELECT rule_id FROM siem.rule_state
       WHERE ` + due + ` AND crashes = 0 AND started_at IS NULL
-      ORDER BY next_run_at LIMIT $4
+      ORDER BY next_run_at LIMIT $5
       FOR UPDATE SKIP LOCKED) AS d
 WHERE s.rule_id = d.rule_id
 RETURNING s.rule_id, s.lease_epoch, s.covered_until`
 	// old.started_at là giá trị trước câu UPDATE (PostgreSQL 18).
 	acquireSuspect = `UPDATE siem.rule_state AS s
-SET lease_owner = $3, lease_until = now() + interval '30 seconds', lease_epoch = s.lease_epoch + 1,
+SET lease_owner = $4, lease_until = now() + interval '30 seconds', lease_epoch = s.lease_epoch + 1,
     crashes = s.crashes + (s.started_at IS NOT NULL)::int, started_at = NULL
 FROM (SELECT rule_id FROM siem.rule_state
       WHERE ` + due + ` AND (crashes > 0 OR started_at IS NOT NULL)
@@ -161,16 +170,6 @@ WHERE rule_id = $1 AND lease_epoch = $2 AND covered_until = $3`
 	insertGap = `INSERT INTO siem.rule_gaps AS g (rule_id, kind, from_time, to_time, reason) VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (rule_id, kind, from_time, reason) DO UPDATE SET to_time = greatest(g.to_time, excluded.to_time)
 RETURNING old.rule_id IS NULL`
-	// tellAlerts đưa tin về các cảnh báo mới $1 vào hộp thư chờ của mọi kênh nhận mức đó (LLD 06 mục 3.7). Đọc từ chính dòng vừa ghi, nên tin chỉ có những giá trị mà bảng cảnh báo có: không có dòng log nào (G2-8).
-	// Khoá duy nhất của outbox chặn tin thứ hai về cùng một cảnh báo. Có kênh đang đỏ mà đáng lẽ nhận tin này thì mọi kênh khác nhận thay, dù mức thấp hơn mức chúng chọn.
-	tellAlerts = `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
-SELECT c.id, 'alert', a.alert_id, jsonb_build_object('alert_id', a.alert_id, 'rule_id', a.rule_id, 'rule', a.rule_name, 'severity', a.severity,
-    'fields', to_jsonb(a.entity_fields), 'values', to_jsonb(a.entity_values), 'events', a.event_count,
-    'first_at', a.first_event_time, 'last_at', a.last_event_time, 'sources', to_jsonb(a.source_ids))
-FROM siem.alerts AS a CROSS JOIN siem.notify_channels AS c
-WHERE a.alert_id = ANY ($1) AND c.enabled AND (a.severity >= c.min_severity
-    OR EXISTS (SELECT FROM siem.notify_channels AS red WHERE red.enabled AND red.failures >= 3 AND a.severity >= red.min_severity))
-ON CONFLICT DO NOTHING`
 	// Đọc lại sau một COMMIT không rõ kết quả: mốc đã là giá trị mới và quyền đã nhả ở đúng thế hệ
 	// này thì giao dịch đã vào.
 	committedMark = `SELECT covered_until = $2 AND lease_owner IS NULL FROM siem.rule_state
@@ -186,13 +185,13 @@ WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3
 RETURNING $7 AND disabled_at IS NOT NULL`
 )
 
-// split đổi danh sách luật thành hai mảng song song cho unnest.
-func split(rules []RuleRef) (ids []string, versions []int32) {
-	ids, versions = make([]string, len(rules)), make([]int32, len(rules))
+// split đổi danh sách luật thành ba mảng song song cho due.
+func split(rules []RuleRef) (ids []string, versions []int32, every []time.Duration) {
+	ids, versions, every = make([]string, len(rules)), make([]int32, len(rules)), make([]time.Duration, len(rules))
 	for i, r := range rules {
-		ids[i], versions[i] = r.ID, r.Version
+		ids[i], versions[i], every[i] = r.ID, r.Version, r.Every
 	}
-	return ids, versions
+	return ids, versions, every
 }
 
 // Register thực hiện đăng ký ở LLD 04 mục 3.7 rồi đọc lại số bản.
@@ -237,9 +236,9 @@ func (s *PostgresState) Marks(ctx context.Context, ids []string) (map[string]Rul
 
 // SuspectDue hỏi có luật nghi tới hạn không.
 func (s *PostgresState) SuspectDue(ctx context.Context, rules []RuleRef) (bool, error) {
-	ids, versions := split(rules)
+	ids, versions, every := split(rules)
 	var found bool
-	if err := s.db.QueryRow(ctx, suspectDue, ids, versions).Scan(&found); err != nil {
+	if err := s.db.QueryRow(ctx, suspectDue, ids, versions, every).Scan(&found); err != nil {
 		return false, fmt.Errorf("look for suspect rules: %w", err)
 	}
 	return found, nil
@@ -247,8 +246,8 @@ func (s *PostgresState) SuspectDue(ctx context.Context, rules []RuleRef) (bool, 
 
 // Acquire nhận luật lành.
 func (s *PostgresState) Acquire(ctx context.Context, owner string, rules []RuleRef, limit int) ([]Lease, error) {
-	ids, versions := split(rules)
-	rows, err := s.db.Query(ctx, acquireHealthy, ids, versions, owner, limit)
+	ids, versions, every := split(rules)
+	rows, err := s.db.Query(ctx, acquireHealthy, ids, versions, every, owner, limit)
 	if err != nil {
 		return nil, fmt.Errorf("acquire rules: %w", err)
 	}
@@ -264,9 +263,9 @@ func (s *PostgresState) Acquire(ctx context.Context, owner string, rules []RuleR
 
 // AcquireSuspect nhận một luật nghi.
 func (s *PostgresState) AcquireSuspect(ctx context.Context, owner string, rules []RuleRef) (Lease, bool, error) {
-	ids, versions := split(rules)
+	ids, versions, every := split(rules)
 	l := Lease{Owner: owner}
-	err := s.db.QueryRow(ctx, acquireSuspect, ids, versions, owner).Scan(&l.RuleID, &l.Epoch, &l.Mark, &l.Crashes, &l.Crashed)
+	err := s.db.QueryRow(ctx, acquireSuspect, ids, versions, every, owner).Scan(&l.RuleID, &l.Epoch, &l.Mark, &l.Crashes, &l.Crashed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Lease{}, false, nil
 	}
@@ -359,9 +358,14 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 			created = append(created, id.String())
 		}
 	}
-	if len(created) > 0 {
-		if _, err := tx.Exec(ctx, tellAlerts, created); err != nil {
-			return Written{}, fmt.Errorf("queue messages about new alerts: %w", err)
+	if len(created) > 0 && s.tell != nil {
+		// Đọc lại từ bảng thay vì dùng Firing: giá trị ở đó đã được làm sạch và cắt, nên một byte NUL trong tên đăng nhập không làm hộp thư chờ từ chối chính cảnh báo về nó.
+		fresh, err := alerts.ByID(ctx, created)
+		if err != nil {
+			return Written{}, err
+		}
+		if err := s.tell(ctx, tx, fresh); err != nil {
+			return Written{}, err
 		}
 	}
 	for _, g := range res.Gaps {

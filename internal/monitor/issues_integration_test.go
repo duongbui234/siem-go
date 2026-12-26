@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -27,6 +28,7 @@ import (
 type bench struct {
 	admin, app *pgxpool.Pool
 	jobs       []string
+	onStore    []string // phần của jobs cần ClickHouse
 	reg        *prometheus.Registry
 	log        strings.Builder // chỉ đọc khi không lượt nào đang chạy
 }
@@ -78,7 +80,7 @@ func (b *bench) pass(t *testing.T) error {
 	t.Helper()
 	b.exec(t, "UPDATE siem.job_state SET next_run_at = now(), started_at = NULL, crashes = 0 WHERE job = 'issues'")
 	b.reg = prometheus.NewRegistry()
-	m, err := monitor.New(monitor.Config{DB: b.app, Jobs: b.jobs, Log: slog.New(slog.NewTextHandler(&b.log, nil))}, b.reg)
+	m, err := monitor.New(monitor.Config{DB: b.app, Jobs: b.jobs, OnStore: b.onStore, Tell: app.TellIssues, Log: slog.New(slog.NewTextHandler(&b.log, nil))}, b.reg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,9 +201,14 @@ func TestIssues_Lifecycle(t *testing.T) {
 	if len(all) != 2 || !all[0].ClosedAt.IsZero() || all[1].ClosedAt.IsZero() || all[1].ID != first[0].ID {
 		t.Errorf("trong một giờ qua: %+v, muốn một đang mở rồi một đã đóng", all)
 	}
-	for _, line := range []string{"issue opened", "issue became urgent", "issue closed"} {
-		if n := strings.Count(b.log.String(), line); n < 1 || n > 2 {
-			t.Errorf("%q có %d dòng log:\n%s", line, n, b.log.String())
+	b.ran(t, "wal-check", nil, full)
+	want(t, "gấp ngay từ lúc mở", b.open(t), "archive-full/wal-check!", "archive-late/archive")
+	for line, times := range map[string]int{
+		`level=WARN msg="issue opened" issue=archive-late`: 2, `level=ERROR msg="issue became urgent" issue=archive-late`: 1,
+		`level=INFO msg="issue closed" issue=archive-late`: 1, `level=ERROR msg="issue opened" issue=archive-full`: 1,
+	} {
+		if n := strings.Count(b.log.String(), line); n != times {
+			t.Errorf("%q có %d dòng log, muốn %d:\n%s", line, n, times, b.log.String())
 		}
 	}
 }

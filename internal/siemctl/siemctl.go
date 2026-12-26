@@ -73,7 +73,8 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl restore verify [-config path] [-last]
        siemctl issues [-all]
        siemctl notify add <name> -kind email -target <address> -server <host:port> [-user <login>] [-from <address>] [-min-severity <n>] [-urgent-only]
-       siemctl notify add <name> -kind telegram|slack|webhook [-target <chat id, or https address>] [-min-severity <n>] [-urgent-only]
+       siemctl notify add <name> -kind telegram -target <chat id> [-min-severity <n>] [-urgent-only]
+       siemctl notify add <name> -kind slack|webhook [-min-severity <n>] [-urgent-only]
        siemctl notify update <name> [-secret] [-enabled=false] [the flags of add, except -kind]
        siemctl notify test|retry|drop <name>
        siemctl notify list

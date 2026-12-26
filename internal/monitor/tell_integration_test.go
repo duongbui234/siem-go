@@ -3,10 +3,13 @@
 package monitor_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/lease"
 )
 
 // told trả mọi tin đang chờ, dạng "kênh khoá:vì sao", thêm "!" khi gấp, xếp theo chữ.
@@ -46,7 +49,7 @@ func TestIssues_EscalationReachesUrgentOnly(t *testing.T) {
 	check("thành gấp", all...)
 	check("lượt sau", all...)
 
-	b.exec(t, "UPDATE siem.health_issues SET opened_at = opened_at - interval '25 hours'")
+	b.exec(t, "UPDATE siem.health_issues SET opened_at = opened_at - interval '25 hours', urgent_at = urgent_at - interval '24 hours'")
 	all = []string{"mail archive-late:open", "mail archive-late:remind!", "mail archive-late:urgent!", "phone archive-late:remind!", "phone archive-late:urgent!"}
 	check("sau 25 giờ", all...)
 	check("chỉ nhắc một lần", all...)
@@ -57,7 +60,7 @@ func TestIssues_EscalationReachesUrgentOnly(t *testing.T) {
 	check("một sự cố khác, gấp từ đầu", append([]string{"mail archive-full:open!"}, "mail archive-late:open", "mail archive-late:remind!", "mail archive-late:urgent!", "phone archive-full:open!", "phone archive-late:remind!", "phone archive-late:urgent!")...)
 }
 
-// TestIssues_SameTxAsMessage_INV05: sự cố và tin của nó cùng có hoặc cùng không. Ở đây hộp thư chờ từ chối ghi, nên sự cố cũng không được mở: mở mà không có tin thì từ đó không gì báo nó nữa, vì lượt sau nó không còn là mới.
+// TestIssues_SameTxAsMessage_INV05: sự cố và tin của nó cùng có hoặc cùng không. Ở đây hộp thư chờ từ chối ghi, nên sự cố cũng không được mở.
 func TestIssues_SameTxAsMessage_INV05(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
@@ -93,5 +96,79 @@ func TestIssues_RedChannelIsReplaced(t *testing.T) {
 	b.open(t)
 	if diff := cmp.Diff([]string{"mail archive-late:open", "phone archive-late:open"}, b.told(t)); diff != "" {
 		t.Errorf("mail đỏ mà chỉ nhận chuyện gấp (-muốn +được):\n%s", diff)
+	}
+}
+
+// TestIssues_OneCauseOneMessage: ClickHouse chết thì mười phút sau có năm sự cố, và người đang ngủ chỉ cần một tin. Hệ quả đợi ba phút xem nguyên nhân có lộ ra không, im suốt lúc nguyên nhân còn mở và mười phút sau đó; quá nữa mà vẫn hỏng thì là chuyện riêng của nó. Việc không đụng tới
+// ClickHouse mà trễ thì báo ngay, và lời nhắc 24 giờ không bị che.
+func TestIssues_OneCauseOneMessage(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.onStore = []string{"reconcile"}
+	b.exec(t, "INSERT INTO siem.notify_channels (name, kind, target) VALUES ('mail', 'email', 'x')")
+	ages := func(where, ago string) {
+		t.Helper()
+		b.exec(t, "UPDATE siem.health_issues SET opened_at = opened_at - $1::interval, urgent_at = urgent_at - $1::interval WHERE "+where, ago)
+	}
+	check := func(what string, list ...string) {
+		t.Helper()
+		b.open(t)
+		if diff := cmp.Diff(append([]string{}, list...), append([]string{}, b.told(t)...)); diff != "" {
+			t.Errorf("%s (-muốn +được):\n%s", what, diff)
+		}
+	}
+	slowRule := lease.Problem{Key: "rule-late:do-mat-khau", Text: "luật chậm"}
+
+	b.ran(t, "archive", nil, slowRule)
+	check("luật trễ, chưa biết vì sao")
+	b.ran(t, "wal-check", nil, lease.Problem{Key: "store-late", Urgent: true, Text: "log chưa vào kho"})
+	ages("issue_key = 'rule-late:do-mat-khau'", "4 minutes")
+	b.exec(t, "INSERT INTO siem.job_state (job, period, registered_at) VALUES ('reconcile', '1 minute', now() - interval '1 hour')")
+	b.exec(t, "INSERT INTO siem.run_spans VALUES (now() - interval '1 day', now())")
+	want(t, "ba sự cố đang mở", b.open(t), "store-late/wal-check!", "job-late:reconcile/issues!", "rule-late:do-mat-khau/archive")
+	ages("issue_key = 'job-late:reconcile'", "4 minutes")
+	one := []string{"mail store-late:open!"}
+	check("kho chết: chỉ nguyên nhân", one...)
+
+	b.ran(t, "wal-check", nil)
+	check("kho vừa sống lại, luật đang đuổi", one...)
+	b.exec(t, "UPDATE siem.health_issues SET closed_at = closed_at - interval '11 minutes' WHERE closed_at IS NOT NULL")
+	own := []string{"mail job-late:reconcile:open!", "mail rule-late:do-mat-khau:open", "mail store-late:open!"}
+	check("mười một phút sau mà vẫn hỏng: chuyện riêng", own...)
+
+	// Việc archive không khai là cần kho, nên nó trễ thì báo ngay, dù kho lại đang chết.
+	b.ran(t, "wal-check", nil, lease.Problem{Key: "store-late", Urgent: true, Text: "log chưa vào kho"})
+	b.exec(t, "UPDATE siem.job_state SET last_ok_at = now() - interval '1 hour' WHERE job = 'archive'")
+	b.exec(t, "TRUNCATE siem.outbox")
+	b.open(t)
+	if got := b.told(t); !slices.Contains(got, "mail job-late:archive:open!") {
+		t.Errorf("việc không cần kho mà trễ: %v", got)
+	}
+	ages("issue_key = 'job-late:reconcile'", "25 hours")
+	b.open(t)
+	if got := b.told(t); !slices.Contains(got, "mail job-late:reconcile:remind!") {
+		t.Errorf("hệ quả mở quá 24 giờ thì phải nhắc, dù nguyên nhân còn mở: %v", got)
+	}
+}
+
+// TestIssues_NewChannelHearsOnce: kênh khai lúc đang có sự cố thì nhận đúng một tin về mỗi cái, với lý do gần nhất. Việc hỏng, nên không ai biết gì mới về sự cố của nó, thì lời nhắc vẫn tới.
+func TestIssues_NewChannelHearsOnce(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.ran(t, "archive", nil, late)
+	b.open(t)
+	b.ran(t, "archive", nil, lateUp)
+	b.ran(t, "wal-check", nil, wal)
+	b.open(t)
+	b.exec(t, "INSERT INTO siem.notify_channels (name, kind, target) VALUES ('mail', 'email', 'x')")
+	b.open(t)
+	if diff := cmp.Diff([]string{"mail archive-late:urgent!", "mail wal-late:open"}, b.told(t)); diff != "" {
+		t.Errorf("kênh vừa khai (-muốn +được):\n%s", diff)
+	}
+	b.ran(t, "wal-check", errBroken)
+	b.exec(t, "UPDATE siem.health_issues SET opened_at = opened_at - interval '25 hours' WHERE issue_key = 'wal-late'")
+	b.open(t)
+	if diff := cmp.Diff([]string{"mail archive-late:urgent!", "mail wal-late:open", "mail wal-late:remind"}, b.told(t)); diff != "" {
+		t.Errorf("việc hỏng mà sự cố của nó đã mở 25 giờ (-muốn +được):\n%s", diff)
 	}
 }

@@ -12,8 +12,9 @@ Một địa chỉ thử sai mật khẩu 12 lần. Có hai kênh: `mail` nhận
 commitMark                       // dời mốc của luật; WHERE có thế hệ của quyền
 alerts.Record(ctx, install, f)   // → outcome = Created
 created = append(created, id)    // ["9f2c…"]
-tx.Exec(ctx, tellAlerts, created)
-//   alerts (9f2c…, mức 4) × channels (mail 1, phone 5)
+fresh := alerts.ByID(ctx, created)   // đọc lại từ bảng: giá trị đã làm sạch
+s.tell(ctx, tx, fresh)               // app nối vào notify.TellAlerts
+//   tin (9f2c…, mức 4) × channels (mail 1, phone 5)
 //   4 >= 1 → một dòng cho mail
 //   4 >= 5 → không có dòng nào cho phone
 tx.Commit(ctx)                   // bốn thứ trên cùng hiện ra, hoặc không thứ nào
@@ -26,15 +27,25 @@ Một phút sau, luật tính lại cùng cửa sổ và thấy 15 lần. `Recor
 **Truyền `tx`, không truyền `db`.** Trong pgx, `pgx.Tx` và `*pgxpool.Pool` có cùng ba phương thức `Exec`, `Query`, `QueryRow`. Câu lệnh nào chạy trên `tx` thì thuộc giao dịch, chạy trên `s.db` thì là một kết nối khác và một giao dịch khác. Trình biên dịch không phân biệt được hai chuyện đó:
 
 ```go
-tx.Exec(ctx, tellAlerts, created)    // đúng
-s.db.Exec(ctx, tellAlerts, created)  // cũng biên dịch, và sai
+tx.Exec(ctx, tellAll, …)    // đúng
+s.db.Exec(ctx, tellAll, …)  // cũng biên dịch, và sai
 ```
 
-Dòng dưới còn sai theo cách khó thấy: kết nối kia chưa nhìn thấy cảnh báo, vì giao dịch chưa COMMIT, nên `INSERT … SELECT` chọn được 0 dòng và không báo lỗi nào. TypeORM có đúng cái bẫy này, khi quên dùng `manager` của giao dịch. Cách giữ mình: hàm chạy trong giao dịch nhận `tx` làm tham số và không có đường nào tới `db`. `alert.NewStore(tx)` làm vậy.
+Dòng dưới ghi tin ở một giao dịch khác: giao dịch của cảnh báo hỏng thì tin vẫn đi, và có thư về một cảnh báo không tồn tại. TypeORM có đúng cái bẫy này, khi quên dùng `manager` của giao dịch. Cách giữ mình: hàm chạy trong giao dịch nhận `tx` làm tham số và không có đường nào tới `db`. `alert.NewStore(tx)` làm vậy.
 
 **`INSERT … SELECT … CROSS JOIN`.** Tin cho mỗi cặp (cảnh báo mới, kênh nhận mức đó) là một câu lệnh, không phải hai vòng `for` lồng nhau. Danh sách kênh được đọc trong chính câu ghi, nên kênh vừa tắt thì không nhận gì.
 
-**Hai gói thoả thuận qua JSON.** `detect` ghi `{"events": 12}`, `notify` đọc vào `Alert.Events`. Hai gói không import nhau, nên đổi tên trường ở một bên thì mọi thứ vẫn biên dịch, và thư ghi "Số sự kiện: 0". Thứ giữ chúng khớp là một bài test để bên ghi thật ghi, rồi đọc lá thư tới nơi (`TestLetters_FromRealWriters`).
+**Kiểu hàm làm mối nối.** `detect` không được import `notify` (luật `depguard`), mà vẫn phải báo tin trong giao dịch của mình. Nó khai đúng thứ nó cần:
+
+```go
+type Tell func(ctx context.Context, tx pgx.Tx, created []alert.Alert) error
+```
+
+và `app`, nơi duy nhất biết cả hai, đưa `app.TellAlerts` vào. Một phương thức thì một kiểu hàm gọn hơn một interface; NestJS làm việc này bằng một token và một provider.
+
+Bản đầu của mã để `detect` tự viết `INSERT INTO siem.outbox` và tự dựng JSON, còn `notify` đọc JSON đó. Mọi thứ biên dịch, kể cả khi hai bên lệch tên trường, và luật "kênh nào nhận tin nào" nằm ở ba gói. Giờ câu SQL và hai kiểu `Issue`, `Alert` chỉ còn ở `notify`.
+
+**Đổi kiểu giữa hai struct giống nhau.** `notify.Issue(n)`, với `n` là `monitor.Notice`, biên dịch được khi hai struct có cùng các trường, cùng thứ tự; thẻ `json` thì không tính. Thêm một trường ở một bên là chỗ đó thôi biên dịch.
 
 ## 4. Vì sao không làm cách khác
 
@@ -49,10 +60,10 @@ Dòng dưới còn sai theo cách khó thấy: kết nối kia chưa nhìn thấ
 
 | Đổi | Thấy gì |
 |---|---|
-| `tellAlerts` chạy trên `s.db` | `TestOutbox_SameTxAsAlert_INV05`: có cảnh báo, không có tin, không có lỗi |
+| Tin ghi trên `s.db` | `TestOutbox_SameTxAsAlert_INV05`: hộp thư chờ từ chối mà cảnh báo vẫn được ghi |
 | Báo cả khi số đếm tăng | Cùng bài: tin thứ hai về cùng một cảnh báo |
-| Bỏ điều kiện mức | Cùng bài: điện thoại kêu vì một cảnh báo mức 4 |
-| Bên ghi đổi `events` thành `count` | `TestLetters_FromRealWriters`: thư ghi "Số sự kiện: 0" |
+| Bỏ điều kiện mức | `TestTell_WhoGetsWhat`: điện thoại kêu vì một cảnh báo thấp |
+| Dựng tin từ `Firing` thay vì từ bảng | `TestLetters_FromRealWriters`: một byte NUL trong tên đăng nhập, `jsonb` từ chối, và chính cảnh báo về kẻ đó không ghi được |
 
 ## 6. Tự kiểm
 

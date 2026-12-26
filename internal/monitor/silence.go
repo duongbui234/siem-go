@@ -28,35 +28,37 @@ const (
 
 	silentKey  = "source-silent:"
 	silentMany = silentKey + "many"
+
+	// settleAfter là quãng cửa nhận phải thông liên tục trước khi một nguồn im bị coi là lỗi của nguồn. siem-go vừa từ chối log mười phút thì nguồn nào cũng im mười phút, và bộ chuyển log cần một lúc để gửi lại phần nó giữ.
+	settleAfter = 5 * time.Minute
+	// steadyGap là khoảng cách tối đa giữa hai lượt tốt mà đường nhận log còn được coi là thông suốt: một lượt cộng một lần jobs khởi động lại. Xa hơn thì Kafka, kho hay chính jobs đã chết ở giữa.
+	steadyGap = 3 * time.Minute
 )
 
 const (
-	// noteSeen ghi giờ nhận mới nhất. Nguồn không còn trong bảng thì bỏ qua; giờ không bao giờ lùi, vì log cũ có thể vào kho sau log mới.
-	noteSeen = `INSERT INTO siem.source_seen AS s (source_id, last_at)
-SELECT n.source_id, n.last_at FROM unnest($1::text[], $2::timestamptz[]) AS n(source_id, last_at) JOIN siem.sources USING (source_id)
+	// noteSeen ghi giờ nhận mới nhất; giờ không bao giờ lùi, vì log cũ có thể vào kho sau log mới.
+	noteSeen = `INSERT INTO siem.source_seen AS s (source_id, last_at) SELECT * FROM unnest($1::text[], $2::timestamptz[])
 ON CONFLICT (source_id) DO UPDATE SET last_at = excluded.last_at WHERE excluded.last_at > s.last_at`
 
-	// quietSources ghi quãng im dài nhất của hôm nay cho mọi nguồn, và trả những nguồn quá ngưỡng của mình. Quãng im đi từ log cuối tới $1, lúc mà kho đã đủ tới, và chỉ tính lúc siem-go chạy (như lease.Uptime,
-	// viết lại ở đây để cả nghìn nguồn là một câu hỏi). Không còn token hay chứng chỉ nào thì nguồn đã bị cho nghỉ, im là đúng.
-	quietSources = `WITH quiet AS MATERIALIZED (
-    SELECT s.source_id, s.silent_after, seen.last_at, up.awake
-    FROM siem.sources AS s JOIN siem.source_seen AS seen USING (source_id)
-    CROSS JOIN LATERAL (
-        SELECT coalesce(sum(upper(o) - lower(o)), interval '0') AS awake
-        FROM (SELECT tstzrange(started_at, last_tick_at) * tstzrange(seen.last_at, greatest($1, seen.last_at)) AS o
-              FROM siem.run_spans WHERE last_tick_at > seen.last_at) AS spans
-        WHERE NOT isempty(o)
-    ) AS up
-    WHERE EXISTS (SELECT FROM siem.source_identities AS i WHERE i.source_id = s.source_id AND i.revoked_at IS NULL)
-), noted AS (
-    INSERT INTO siem.source_gaps AS g (source_id, day, longest)
-    SELECT source_id, (now() AT TIME ZONE 'UTC')::date, awake FROM quiet WHERE awake >= interval '1 minute'
-    ON CONFLICT (source_id, day) DO UPDATE SET longest = excluded.longest WHERE excluded.longest > g.longest
-)
-SELECT source_id, last_at, silent_after FROM quiet WHERE awake > silent_after ORDER BY source_id`
+	readLast = `SELECT source_id, last_at FROM siem.source_seen WHERE source_id = ANY ($1) ORDER BY source_id`
+
+	// noteGaps ghi quãng im dài nhất của hôm nay cho mỗi nguồn. Độ mịn một phút, vì ghi ở mỗi lượt.
+	noteGaps = `INSERT INTO siem.source_gaps AS g (source_id, day, longest)
+SELECT source_id, (now() AT TIME ZONE 'UTC')::date, quiet FROM unnest($1::text[], $2::interval[]) AS n(source_id, quiet) WHERE quiet >= interval '1 minute'
+ON CONFLICT (source_id, day) DO UPDATE SET longest = excluded.longest WHERE excluded.longest > g.longest`
+
+	// refusing hỏi sự kiện thử có đang bị cửa nhận từ chối không: nguồn thật khi đó cũng vậy.
+	refusing = `SELECT EXISTS (SELECT FROM siem.health_issues WHERE issue_key = '` + ingestFailing + `' AND closed_at IS NULL)`
 
 	dropGaps = `DELETE FROM siem.source_gaps WHERE day <= (now() AT TIME ZONE 'UTC')::date - 7`
 )
+
+// Source là một nguồn, theo bảng nguồn. Gói source giữ bảng đó; người gọi đọc nó rồi đưa vào đây.
+type Source struct {
+	ID          string
+	SilentAfter *time.Duration // nil là không canh
+	Active      bool           // còn ít nhất một token hay chứng chỉ chưa thu hồi; hết thì nguồn đã được cho nghỉ, im là đúng
+}
 
 // LastReceived hỏi kho giờ nhận mới nhất của từng nguồn, trong phần vào kho từ since trở đi. until là giờ của kho lúc hỏi: since của lượt sau tính từ nó, nên hai đồng hồ lệch nhau cũng không hở quãng nào.
 type LastReceived func(ctx context.Context, since time.Time) (last map[string]time.Time, until time.Time, err error)
@@ -65,17 +67,32 @@ type LastReceived func(ctx context.Context, since time.Time) (last map[string]ti
 type SourceReport struct {
 	Until  time.Time `json:"until"` // LastReceived đã hỏi tới đây
 	Silent []string  `json:"silent"`
+	Steady time.Time `json:"steady"` // cửa nhận và đường vào kho thông liên tục từ lúc này
+}
+
+// SilenceConfig là những gì việc canh nguồn im cần; mọi trường bắt buộc.
+type SilenceConfig struct {
+	DB   lease.DB
+	Last LastReceived
+	// Sources trả mọi nguồn đã khai, xếp theo tên.
+	Sources func(ctx context.Context) ([]Source, error)
+	// Stopped báo ingest đang ngừng nhận vì hàng đợi đầy hay vì đĩa. Không hỏi gì bên ngoài.
+	Stopped func() bool
 }
 
 // SourceJob là việc nền báo nguồn ngừng gửi, mỗi phút một lần. Kafka hay kho không trả lời thì lượt hỏng: không nguồn nào bị báo thêm, và không sự cố nào bị đóng.
-func (p *Pipeline) SourceJob(db lease.DB, last LastReceived) lease.Job {
+func (p *Pipeline) SourceJob(cfg SilenceConfig) lease.Job {
 	return lease.Job{Name: SourceJobName, Period: checkEvery, Retry: checkEvery, Run: func(ctx context.Context, h *lease.Held) (lease.Outcome, error) {
-		old, grouped, err := lastSourceReport(ctx, db)
+		old, err := lastSourceReport(ctx, cfg.DB)
 		if err != nil {
 			return lease.Outcome{}, err
 		}
 		// Nhịp của run_spans có thể đã cũ 30 giây, và nửa phút đó ăn vào mười phút của NFR-27.
-		if err := lease.Tick(ctx, db); err != nil {
+		if err := lease.Tick(ctx, cfg.DB); err != nil {
+			return lease.Outcome{}, err
+		}
+		steady, err := cfg.steadySince(ctx, old)
+		if err != nil {
 			return lease.Outcome{}, err
 		}
 		// Hỏi mốc trước, hỏi kho sau: mọi log nhận trước mốc thì câu hỏi sau thấy được.
@@ -87,34 +104,63 @@ func (p *Pipeline) SourceJob(db lease.DB, last LastReceived) lease.Job {
 		if !old.Until.IsZero() {
 			since = old.Until.Add(-seenOverlap)
 		}
-		seen, until, err := last(ctx, since)
+		seen, until, err := cfg.Last(ctx, since)
 		if err != nil {
 			return lease.Outcome{}, fmt.Errorf("read when each source last sent: %w", err)
 		}
+		sources, err := cfg.Sources(ctx)
+		if err != nil {
+			return lease.Outcome{}, err
+		}
 		var silent []silentSource
 		if err := h.Tx(ctx, func(tx pgx.Tx) (err error) {
-			silent, err = quiet(ctx, tx, seen, through)
+			silent, err = quiet(ctx, tx, sources, seen, through)
 			return err
 		}); err != nil {
 			return lease.Outcome{}, err
 		}
-		report := SourceReport{Until: until.UTC(), Silent: []string{}}
+		if through.Sub(steady) < settleAfter {
+			// Chưa đủ lâu để đổ cho nguồn. Nguồn đã bị báo từ trước mà vẫn chưa gửi gì thì khác: đóng sự cố của nó lúc này là nói rằng nó đã gửi lại.
+			silent = slices.DeleteFunc(silent, func(s silentSource) bool { return !slices.Contains(old.Silent, s.ID) })
+		}
+		report := SourceReport{Until: until.UTC(), Silent: []string{}, Steady: steady.UTC()}
 		for _, s := range silent {
 			report.Silent = append(report.Silent, s.ID)
 		}
-		return lease.Outcome{Report: report, Problems: silenceProblems(silent, grouped)}, nil
+		return lease.Outcome{Report: report, Problems: silenceProblems(silent, old.grouped)}, nil
 	}}
 }
 
-// lastSourceReport đọc báo cáo của lượt tốt gần nhất, và lượt đó có đang gom hay không.
-func lastSourceReport(ctx context.Context, db lease.DB) (r SourceReport, grouped bool, err error) {
+// steadySince trả lúc mà từ đó tới giờ không có gì ở phía siem-go cản log vào. Tính lại từ đầu khi lượt tốt trước đã quá steadyGap, hay khi cửa nhận đang từ chối.
+func (cfg SilenceConfig) steadySince(ctx context.Context, old lastReport) (time.Time, error) {
+	now := time.Now()
+	var refused bool
+	if err := cfg.DB.QueryRow(ctx, refusing).Scan(&refused); err != nil {
+		return now, fmt.Errorf("ask whether the ingest door refuses events: %w", err)
+	}
+	if refused || cfg.Stopped() || old.age < 0 || old.age > steadyGap || old.Steady.IsZero() || old.Steady.After(now) {
+		return now, nil
+	}
+	return old.Steady, nil
+}
+
+// lastReport là những gì lượt tốt trước để lại.
+type lastReport struct {
+	SourceReport
+
+	age     time.Duration // lượt đó xong đã bao lâu
+	grouped bool          // nó đang gom nhiều nguồn thành một sự cố
+}
+
+// lastSourceReport đọc báo cáo của lượt tốt gần nhất; chưa có lượt nào thì mọi trường là zero.
+func lastSourceReport(ctx context.Context, db lease.DB) (r lastReport, err error) {
 	s, err := lease.ReadStatus(ctx, db, SourceJobName)
 	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
-		return r, false, err
+		return r, err
 	}
-	grouped = slices.ContainsFunc(s.Problems, func(p lease.Problem) bool { return p.Key == silentMany })
-	r, _ = lease.ReportOf[SourceReport](s) // chưa có, hay của một bản khác: nhìn lại từ đầu
-	return r, grouped, nil
+	r.age, r.grouped = s.Age, slices.ContainsFunc(s.Problems, func(p lease.Problem) bool { return p.Key == silentMany })
+	r.SourceReport, _ = lease.ReportOf[SourceReport](s) // chưa có, hay của một bản khác: nhìn lại từ đầu
+	return r, nil
 }
 
 // silentSource là một nguồn im quá ngưỡng của nó.
@@ -124,25 +170,57 @@ type silentSource struct {
 	After time.Duration
 }
 
-// quiet ghi giờ mới nhất của từng nguồn vào seen, rồi trả các nguồn im quá ngưỡng, xếp theo tên.
-func quiet(ctx context.Context, tx pgx.Tx, seen map[string]time.Time, through time.Time) ([]silentSource, error) {
-	names, times := make([]string, 0, len(seen)), make([]time.Time, 0, len(seen))
-	for name, at := range seen {
-		names, times = append(names, name), append(times, at)
+// quiet ghi giờ mới nhất của từng nguồn vào source_seen, rồi trả các nguồn im quá ngưỡng, xếp theo tên. Quãng im đi từ log cuối tới through, lúc mà kho đã đủ tới, và chỉ tính lúc siem-go chạy. Nguồn không còn khai thì bỏ qua dù kho có log của nó; nguồn không còn danh tính nào
+// thì không xét, vì nó đã được cho nghỉ.
+func quiet(ctx context.Context, tx pgx.Tx, sources []Source, seen map[string]time.Time, through time.Time) ([]silentSource, error) {
+	var names, active []string
+	var times []time.Time
+	limits := map[string]time.Duration{} // vắng là không canh
+	for _, s := range sources {
+		if at, ok := seen[s.ID]; ok {
+			names, times = append(names, s.ID), append(times, at)
+		}
+		if !s.Active {
+			continue
+		}
+		active = append(active, s.ID)
+		if s.SilentAfter != nil {
+			limits[s.ID] = *s.SilentAfter
+		}
 	}
 	if _, err := tx.Exec(ctx, noteSeen, names, times); err != nil {
 		return nil, fmt.Errorf("record when each source last sent: %w", err)
 	}
-	rows, err := tx.Query(ctx, quietSources, through)
+	rows, err := tx.Query(ctx, readLast, active)
 	if err != nil {
-		return nil, fmt.Errorf("find silent sources: %w", err)
+		return nil, fmt.Errorf("read when each source last sent: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[silentSource])
+	names, times = nil, nil
+	var (
+		id string
+		at time.Time
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&id, &at}, func() error {
+		names, times = append(names, id), append(times, at)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read when each source last sent: %w", err)
+	}
+	awake, err := lease.UptimeSince(ctx, tx, times, through)
 	if err != nil {
-		return nil, fmt.Errorf("find silent sources: %w", err)
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, noteGaps, names, awake); err != nil {
+		return nil, fmt.Errorf("record how long each source was silent: %w", err)
 	}
 	if _, err := tx.Exec(ctx, dropGaps); err != nil {
 		return nil, fmt.Errorf("drop old silence records: %w", err)
+	}
+	var out []silentSource
+	for i, name := range names {
+		if limit, watched := limits[name]; watched && awake[i] > limit {
+			out = append(out, silentSource{ID: name, Last: times[i], After: limit})
+		}
 	}
 	return out, nil
 }
@@ -181,29 +259,37 @@ func Span(d time.Duration) string {
 	return s
 }
 
-// readSources đọc mọi nguồn cùng thời gian im của chúng, cho siemctl.
-const readSources = `SELECT s.source_id, s.silent_after, seen.last_at,
-    coalesce((SELECT max(longest) FROM siem.source_gaps AS g WHERE g.source_id = s.source_id), interval '0'),
-    EXISTS (SELECT FROM siem.source_identities AS i WHERE i.source_id = s.source_id AND i.revoked_at IS NULL)
-FROM siem.sources AS s LEFT JOIN siem.source_seen AS seen USING (source_id) ORDER BY s.source_id`
+// readSeen đọc những gì source-check đã ghi về các nguồn $1, cho siemctl.
+const readSeen = `SELECT s.source_id, seen.last_at, coalesce((SELECT max(longest) FROM siem.source_gaps AS g WHERE g.source_id = s.source_id), interval '0')
+FROM unnest($1::text[]) AS s(source_id) LEFT JOIN siem.source_seen AS seen USING (source_id)`
 
 // SourceHealth là một nguồn, theo những gì source-check đã ghi.
 type SourceHealth struct {
-	ID      string
-	After   *time.Duration // ngưỡng im lặng; nil là không canh
-	Last    *time.Time     // giờ nhận của log mới nhất trong kho; nil là chưa gửi lần nào
-	Longest time.Duration  // quãng im dài nhất trong bảy ngày, chỉ tính lúc siem-go chạy
-	Active  bool           // còn ít nhất một token hay chứng chỉ chưa thu hồi
+	Source
+
+	Last    *time.Time    // giờ nhận của log mới nhất trong kho; nil là chưa gửi lần nào
+	Longest time.Duration // quãng im dài nhất trong bảy ngày, chỉ tính lúc siem-go chạy
 }
 
-// ReadSources trả mọi nguồn, xếp theo tên. Chỉ đọc.
-func ReadSources(ctx context.Context, db lease.DB) ([]SourceHealth, error) {
-	rows, err := db.Query(ctx, readSources)
+// ReadSources trả sources, giữ nguyên thứ tự, cùng những gì đã ghi về chúng. Chỉ đọc.
+func ReadSources(ctx context.Context, db lease.DB, sources []Source) ([]SourceHealth, error) {
+	out, at, names := make([]SourceHealth, len(sources)), map[string]int{}, make([]string, len(sources))
+	for i, s := range sources {
+		out[i].Source, at[s.ID], names[i] = s, i, s.ID
+	}
+	rows, err := db.Query(ctx, readSeen, names)
 	if err != nil {
 		return nil, fmt.Errorf("read source health: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[SourceHealth])
-	if err != nil {
+	var (
+		id      string
+		last    *time.Time
+		longest time.Duration
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&id, &last, &longest}, func() error {
+		out[at[id]].Last, out[at[id]].Longest = last, longest
+		return nil
+	}); err != nil {
 		return nil, fmt.Errorf("read source health: %w", err)
 	}
 	return out, nil
@@ -211,7 +297,7 @@ func ReadSources(ctx context.Context, db lease.DB) ([]SourceHealth, error) {
 
 // Suggest trả ngưỡng nên đặt, 0 khi ngưỡng đang có là vừa: gấp đôi quãng im dài nhất đã thấy, tròn lên. Chỉ gợi ý nới ra. Siết lại thì cần biết nguồn này quan trọng cỡ nào, và siem-go không biết.
 func (s SourceHealth) Suggest() time.Duration {
-	if s.After == nil || s.Longest <= *s.After {
+	if s.SilentAfter == nil || s.Longest <= *s.SilentAfter {
 		return 0
 	}
 	unit := time.Minute

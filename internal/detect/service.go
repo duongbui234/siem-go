@@ -24,6 +24,7 @@ type Config struct {
 	PostgresDSN logging.Secret   // DSN của role siem_app
 	Rules       []Rule           // từ LoadDir
 	Events      EventStore       // kho sự kiện; app đưa hiện thực đọc bằng tài khoản chỉ đọc
+	Tell        Tell             // báo về cảnh báo mới
 	// Instance là tên cố định của tiến trình (khoá instance). Đặt thì nó là tên giữ quyền, và quyền
 	// của lần chạy trước được nhận lại ngay lúc khởi động. Rỗng: tên ngẫu nhiên.
 	Instance string
@@ -45,6 +46,7 @@ func (c Config) validate() error {
 		{"postgres.dsn", c.PostgresDSN != ""},
 		{"a rule", len(c.Rules) > 0},
 		{"an event store", c.Events != nil},
+		{"a way to tell about alerts", c.Tell != nil},
 	} {
 		if !f.set {
 			errs = append(errs, fmt.Errorf("%s is required for jobs", f.name))
@@ -62,6 +64,7 @@ type Service struct {
 	install  install.Identity
 	rules    []Rule
 	events   EventStore
+	tell     Tell
 	metrics  *Metrics
 	wrap     func(Evaluator) Evaluator // Config.WrapEvaluator
 }
@@ -81,7 +84,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		return nil, err
 	}
 	return &Service{
-		log: log, pool: pool, install: cfg.Install, rules: cfg.Rules, events: cfg.Events, metrics: metrics,
+		log: log, pool: pool, install: cfg.Install, rules: cfg.Rules, events: cfg.Events, tell: cfg.Tell, metrics: metrics,
 		instance: cfg.Instance, wrap: cfg.WrapEvaluator,
 	}, nil
 }
@@ -91,7 +94,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 // của bản cài này hay chưa migrate.
 func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	p.SetReady(true)
-	store := NewPostgresState(s.pool, s.install.ID)
+	store := NewPostgresState(s.pool, s.install.ID, s.tell)
 	evaluator := NewEvaluator(s.events)
 	if s.wrap != nil {
 		evaluator = s.wrap(evaluator)

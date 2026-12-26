@@ -23,7 +23,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
-// inbox là bên nhận webhook giả, ở loopback; bản cài của bài cho phép tới đó bằng egress.allow.
+// inbox là bên nhận webhook giả, ở loopback; bản cài của bài cho phép tới đó bằng egress.allow. got là các tin đã nhận, trừ tin về sự cố.
 type inbox struct {
 	*httptest.Server
 
@@ -44,7 +44,10 @@ func newInbox(t *testing.T) *inbox {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		b.got = append(b.got, string(body))
+		// Sự cố của chính máy đang chạy bài (ổ đĩa còn dưới 15 GB là có thật) cũng tới đây, và không phải chuyện của bài.
+		if !strings.Contains(string(body), `"kind":"issue"`) {
+			b.got = append(b.got, string(body))
+		}
 	}))
 	t.Cleanup(b.Close)
 	return b
@@ -117,8 +120,8 @@ func TestSmoke_EachStageCanFail(t *testing.T) {
 	add := func(name, secret string, more ...string) {
 		t.Helper()
 		var out, errOut bytes.Buffer
-		args := append([]string{"notify", "add", name, "-kind", "webhook", "-target", box.URL + "/" + name}, more...)
-		if err := siemctl.Run(t.Context(), args, in.admin, siemctl.Stdin{Reader: strings.NewReader(secret + "\n")}, &out, &errOut); err != nil {
+		args := append([]string{"notify", "add", name, "-kind", "webhook"}, more...)
+		if err := siemctl.Run(t.Context(), args, in.admin, siemctl.Stdin{Reader: strings.NewReader(box.URL + "/" + name + " " + secret + "\n")}, &out, &errOut); err != nil {
 			t.Fatalf("notify add %s: %v\n%s", name, err, errOut.String())
 		}
 	}

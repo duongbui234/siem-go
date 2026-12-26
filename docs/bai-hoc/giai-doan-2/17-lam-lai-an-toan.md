@@ -17,7 +17,8 @@ Mười ba lần giết, mỗi lần một database và một bucket riêng, kho
 ```go
 parts, err := pending(ctx, a.cfg.DB) // archive_files trống → partition 2: From 50, To 1200
 var s *shelf
-if h.Epoch() != a.epoch+1 {          // Epoch() = 2, a.epoch = -1 → 2 != 0 → đúng
+trusted := h.Epoch() == a.epoch+1    // Epoch() = 2, a.epoch = -1 → 2 == 0 → sai
+if !trusted {
 	s = newShelf(a.cfg.Store)        // "có thể có tệp mà PostgreSQL không biết"
 }
 ```

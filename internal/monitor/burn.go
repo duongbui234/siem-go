@@ -64,8 +64,8 @@ func burnProblems(history []Bucket, now time.Time) []lease.Problem {
 		budget    float64
 		bad       func(Bucket) int
 	}{
-		{"ingest-failing", "nhận log hỏng: %d trên %d sự kiện thử trong %s qua không được nhận; nguồn thật cũng đang bị từ chối", refusedBudget, func(b Bucket) int { return b.Refused }},
-		{"search-late", "log vào kho trễ: %d trên %d sự kiện thử trong %s qua chưa tìm thấy sau 60 giây", lateBudget, func(b Bucket) int { return b.Late }},
+		{ingestFailing, "nhận log hỏng: %d trên %d sự kiện thử trong %s qua không được nhận; nguồn thật cũng đang bị từ chối", refusedBudget, func(b Bucket) int { return b.Refused }},
+		{searchLate, "log vào kho trễ: %d trên %d sự kiện thử trong %s qua chưa tìm thấy sau 60 giây", lateBudget, func(b Bucket) int { return b.Late }},
 	} {
 		for _, s := range speeds {
 			long, short := sum(history, now, s.long, goal.bad), sum(history, now, s.short, goal.bad)

@@ -243,6 +243,7 @@ func TestRule_Evaluate_CatchUp_INV06(t *testing.T) {
 		gaps    []detect.Gap
 	}{
 		{name: "trễ 30 phút: một khoảng tới giờ", behind: 30 * time.Minute, covered: now, sources: []string{"10.0.0.1"}},
+		{name: "mốc ở 7 giờ sau, vì đồng hồ vừa bị chỉnh lùi: vẫn xét phần gần nhất", behind: -7 * time.Hour, covered: now, sources: []string{"10.0.0.1"}},
 		{
 			name: "trễ 3 giờ: hiện tại và khúc 1 giờ đầu", behind: 3 * time.Hour,
 			covered: ago(2 * time.Hour), more: true, sources: []string{"10.0.0.2", "10.0.0.1"},

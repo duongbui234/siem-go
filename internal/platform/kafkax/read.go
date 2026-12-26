@@ -113,12 +113,17 @@ func ReadRange(ctx context.Context, cfg Config, s Slice) iter.Seq2[*Record, erro
 	}
 }
 
-// OldestUnread trả giờ Kafka của bản ghi cũ nhất trong topic mà group chưa chốt; ok là false khi nhóm đã đọc hết. Đó là câu trả lời cho "log
+// OldestUnread trả giờ của bản ghi cũ nhất trong topic mà group chưa chốt; ok là false khi nhóm đã đọc hết. Đó là câu trả lời cho "log
 // nhận lúc nào thì chưa đi qua chặng này", mà số bản ghi tồn đọng không nói được. Nhóm chưa chốt gì ở một partition thì coi như chưa đọc gì ở đó.
+//
+// when đọc giờ của một bản ghi; nil là giờ Kafka, tức lúc bản ghi vào chính topic này. Topic mà một chặng trước ghi ra thì hai giờ đó khác nhau: chặng trước vừa đọc bù một giờ tồn đọng thì mọi bản ghi của nó đều trông như mới tinh.
 //
 // Đọc đúng một bản ghi ở mỗi partition còn tồn đọng, không vào nhóm nào. Một partition không trả lời là cả câu hỏi hỏng: nó có thể chính là
 // partition đang kẹt. Chặn tới khi Kafka trả lời hoặc ctx hết hạn.
-func OldestUnread(ctx context.Context, insp *Inspector, cfg Config, group, topic string) (oldest time.Time, ok bool, err error) {
+func OldestUnread(ctx context.Context, insp *Inspector, cfg Config, group, topic string, when func(*Record) time.Time) (oldest time.Time, ok bool, err error) {
+	if when == nil {
+		when = func(r *Record) time.Time { return r.Timestamp }
+	}
 	// Hỏi "đã đọc tới đâu" trước: phần nhóm đọc thêm trong lúc hỏi chỉ làm câu trả lời già hơn thật một chút, không trẻ hơn.
 	read, err := insp.Committed(ctx, group, topic)
 	if err != nil {
@@ -141,8 +146,8 @@ func OldestUnread(ctx context.Context, insp *Inspector, cfg Config, group, topic
 			if err != nil {
 				return time.Time{}, false, err
 			}
-			if !ok || r.Timestamp.Before(oldest) {
-				oldest, ok = r.Timestamp, true
+			if at := when(r); !ok || at.Before(oldest) {
+				oldest, ok = at, true
 			}
 		}
 	}

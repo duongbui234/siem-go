@@ -362,9 +362,9 @@ func TestJobs_ClickHouseDependency_TD32(t *testing.T) {
 	t.Run("việc nền", func(t *testing.T) {
 		t.Parallel()
 		store := testkit.NewDialer(t)
-		// Luật tới hạn sau một ngày: chỉ còn việc nền đọc kho.
-		p := startJobs(t, `INSERT INTO siem.rule_state (rule_id, rule_version, covered_until, next_run_at)
-			VALUES ('do-mat-khau', 1, now(), now() + interval '1 day')`, app.WithClickHouseDial(store.Dial))
+		// Một bản khác đang giữ luật cả ngày: chỉ còn việc nền đọc kho.
+		p := startJobs(t, `INSERT INTO siem.rule_state (rule_id, rule_version, covered_until, lease_owner, lease_until)
+			VALUES ('do-mat-khau', 1, now(), 'ban-khac', now() + interval '1 day')`, app.WithClickHouseDial(store.Dial))
 		waitUntil(t, "kho sống", up(p, "1"))
 		p.check(t) // không chỉ mình retention-check đọc kho, nên "kho sống" chưa nói rằng nó đã chạy tốt lần nào
 		store.Cut()
@@ -384,9 +384,9 @@ func TestJobs_ClickHouseDependency_TD32(t *testing.T) {
 		t.Parallel()
 		store := testkit.NewDialer(t)
 		store.Cut()
-		// Ngược lại: mọi việc nền tới hạn sau một ngày.
-		p := startJobs(t, `INSERT INTO siem.job_state (job, period, next_run_at)
-			SELECT job, interval '1 day', now() + interval '1 day' FROM unnest(ARRAY['`+retention.CheckJob+`', '`+reconcile.JobName+`', '`+monitor.DiskJobName+`']) AS job`,
+		// Ngược lại: bản khác đang giữ mọi việc nền đọc kho.
+		p := startJobs(t, `INSERT INTO siem.job_state (job, period, lease_owner, lease_until)
+			SELECT job, interval '1 day', 'ban-khac', now() + interval '1 day' FROM unnest(ARRAY['`+retention.CheckJob+`', '`+reconcile.JobName+`', '`+monitor.DiskJobName+`', '`+monitor.SourceJobName+`']) AS job`,
 			app.WithClickHouseDial(store.Dial))
 		waitUntil(t, "thấy kho chết", up(p, "0"))
 	})

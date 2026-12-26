@@ -71,7 +71,7 @@ func stored(t *testing.T, admin *pgxpool.Pool) (alerts map[string]int64, gaps in
 func TestRule_FrozenWorker_INV14(t *testing.T) {
 	t.Parallel()
 	admin, cfg := database(t)
-	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil)
 	ctx := t.Context()
 	frozen := mustAcquire(t, store, "a")
 	if _, held, err := store.Start(ctx, frozen); err != nil || !held {
@@ -107,7 +107,7 @@ func TestRule_FrozenWorker_INV14(t *testing.T) {
 func TestStateStore_CommitIsAtomic(t *testing.T) {
 	t.Parallel()
 	admin, cfg := database(t)
-	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil)
 	lease := mustAcquire(t, store, "a")
 	res := outcome("45.9.1.2", 12, lease.Mark.Add(time.Minute))
 	broken := res.Firings[0]
@@ -167,7 +167,7 @@ func TestStateStore_UnclearCommit(t *testing.T) {
 			t.Parallel()
 			admin, cfg := database(t)
 			pool := connect(t, cfg.PostgresDSN)
-			store := detect.NewPostgresState(replyLost{Pool: pool, applied: tt.applied}, cfg.Install.ID)
+			store := detect.NewPostgresState(replyLost{Pool: pool, applied: tt.applied}, cfg.Install.ID, nil)
 			lease := mustAcquire(t, store, "a")
 
 			written, held, err := store.Commit(t.Context(), lease, outcome("45.9.1.2", 12, lease.Mark.Add(time.Minute)), time.Minute)
@@ -187,10 +187,19 @@ func TestStateStore_UnclearCommit(t *testing.T) {
 	}
 }
 
-// channels khai hai kênh: mail nhận mọi mức, phone chỉ nhận từ mức 5; và một kênh đã tắt.
-func channels(t *testing.T, admin *pgxpool.Pool) {
+// letterbox khai một kênh, và trả hàm báo tin ghi mỗi cảnh báo thành một dòng của hộp thư chờ. Ai nhận mức nào là chuyện của gói notify và được thử ở đó; ở đây chỉ cần một phép ghi thật trong giao dịch của lần chạy.
+func letterbox(t *testing.T, admin *pgxpool.Pool) detect.Tell {
 	t.Helper()
-	exec(t, admin, `INSERT INTO siem.notify_channels (name, kind, target, min_severity, enabled) VALUES ('mail', 'email', 'x', 1, true), ('phone', 'telegram', 'x', 5, true), ('off', 'email', 'x', 1, false)`)
+	exec(t, admin, `INSERT INTO siem.notify_channels (name, kind, target) VALUES ('mail', 'email', 'x')`)
+	return func(ctx context.Context, tx pgx.Tx, created []alert.Alert) error {
+		for _, a := range created {
+			if _, err := tx.Exec(ctx, `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload) SELECT id, 'alert', $1, jsonb_build_object('values', jsonb_build_array($2::text), 'events', $3::bigint) FROM siem.notify_channels`,
+				a.ID, a.Entity[0].Value, a.EventCount); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // queued trả các tin đang chờ, dạng "kênh địa-chỉ số-sự-kiện".
@@ -208,12 +217,11 @@ FROM siem.outbox AS o JOIN siem.notify_channels AS c ON c.id = o.channel_id JOIN
 	return out
 }
 
-// TestOutbox_SameTxAsAlert_INV05: cảnh báo và tin của nó cùng có hoặc cùng không. Chủ cũ của quyền ghi thì không có cả hai; hộp thư chờ từ chối thì cảnh báo cũng không ở lại, và mốc của luật đứng yên để lần sau tính lại. Cùng cửa sổ chạy lại, kể cả với số đếm lớn hơn, không sinh tin thứ hai.
+// TestOutbox_SameTxAsAlert_INV05: cảnh báo và tin của nó cùng có hoặc cùng không. Chủ cũ của quyền ghi thì không có cả hai; hộp thư chờ từ chối thì cảnh báo cũng không ở lại, và mốc của luật đứng yên để lần sau tính lại. Cùng cửa sổ chạy lại, kể cả với số đếm lớn hơn, không sinh tin thứ hai: một đợt dò mật khẩu kéo dài sẽ thành một tin mỗi phút.
 func TestOutbox_SameTxAsAlert_INV05(t *testing.T) {
 	t.Parallel()
 	admin, cfg := database(t)
-	channels(t, admin)
-	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, letterbox(t, admin))
 	now := time.Now().Truncate(time.Millisecond)
 	due := func() detect.Lease {
 		t.Helper()
@@ -263,17 +271,10 @@ func TestOutbox_SameTxAsAlert_INV05(t *testing.T) {
 	check("cùng cửa sổ, đếm được nhiều hơn", 1, "mail 10.0.0.1 5")
 
 	l = due()
-	critical := outcome("10.0.0.2", 7, now)
-	critical.Firings[0].Severity = alert.SeverityCritical
-	if held, err := commit(l, critical); !held || err != nil {
+	next := outcome("10.0.0.2", 7, now)
+	next.Firings[0].Entity[0].Value = "10.0.0.2\x00" // người gửi log đặt giá trị này; tin mang bản đã làm sạch
+	if held, err := commit(l, next); !held || err != nil {
 		t.Fatalf("Commit = %v, %v", held, err)
 	}
-	check("cảnh báo mức 5 tới cả hai kênh", 2, "mail 10.0.0.1 5", "mail 10.0.0.2 7", "phone 10.0.0.2 7")
-
-	exec(t, admin, "UPDATE siem.notify_channels SET failures = 3 WHERE name = 'mail'")
-	l = due()
-	if held, err := commit(l, outcome("10.0.0.3", 8, now)); !held || err != nil {
-		t.Fatalf("Commit = %v, %v", held, err)
-	}
-	check("mail đang đỏ thì phone nhận thay cả mức 4", 3, "mail 10.0.0.1 5", "mail 10.0.0.2 7", "mail 10.0.0.3 8", "phone 10.0.0.2 7", "phone 10.0.0.3 8")
+	check("cảnh báo thứ hai", 2, "mail 10.0.0.1 5", "mail 10.0.0.2\uFFFD 7")
 }

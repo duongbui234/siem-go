@@ -36,7 +36,7 @@ const (
 type Job struct {
 	Name   string        // khoá trong job_state: chữ thường và gạch nối, ví dụ "retention-check"
 	Period time.Duration // chạy lại sau bao lâu kể từ lần tốt; cũng là số để báo "quá hạn"
-	Retry  time.Duration // chờ bao lâu sau một lần lỗi
+	Retry  time.Duration // chờ bao lâu sau một lần lỗi; không dài hơn Period
 	// Run làm một lượt. ctx bị huỷ khi mất quyền hay khi tiến trình tắt, và Run phải về ngay lúc đó.
 	// Mọi lần ghi trạng thái đi qua h.Tx. Lỗi trả về được log và đổi thành loại lỗi, nên không được
 	// chứa nội dung log. Panic được bắt và tính như một lần sập.
@@ -86,6 +86,8 @@ func NewRunner(cfg RunnerConfig, reg prometheus.Registerer) (*Runner, error) {
 		switch {
 		case j.Name == "" || j.Period <= 0 || j.Retry <= 0 || j.Run == nil:
 			return nil, fmt.Errorf("background job %q needs a name, a period, a retry delay and a function", j.Name)
+		case j.Retry > j.Period:
+			return nil, fmt.Errorf("background job %q waits %s after a failure, longer than its period %s", j.Name, j.Retry, j.Period)
 		case seen[j.Name]:
 			return nil, fmt.Errorf("background job %q is registered twice", j.Name)
 		}

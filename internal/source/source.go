@@ -203,6 +203,28 @@ func (s *Store) Sources(ctx context.Context) ([]Source, error) {
 	return out, nil
 }
 
+// Watched là một nguồn như việc canh im lặng cần thấy (LLD 06 mục 3.6).
+type Watched struct {
+	ID          string
+	SilentAfter *time.Duration // nil là không canh
+	Active      bool           // còn ít nhất một token hay chứng chỉ chưa thu hồi; hết thì nguồn đã được cho nghỉ, im là đúng
+}
+
+// Watched trả mọi nguồn cùng ngưỡng im lặng, xếp theo tên.
+func (s *Store) Watched(ctx context.Context) ([]Watched, error) {
+	rows, err := s.db.Query(ctx, `SELECT source_id, silent_after,
+    EXISTS (SELECT FROM siem.source_identities AS i WHERE i.source_id = s.source_id AND i.revoked_at IS NULL)
+FROM siem.sources AS s ORDER BY source_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list watched sources: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Watched])
+	if err != nil {
+		return nil, fmt.Errorf("list watched sources: %w", err)
+	}
+	return out, nil
+}
+
 // check từ chối giá trị mà bảng không tự chặn được, trước khi mở giao dịch: parser không có trong
 // binary, múi giờ lạ, lớp ngoài 0 tới 7 (để giá trị quá lớn không thành lỗi mã hoá khó hiểu). Trường
 // nil là không sửa.

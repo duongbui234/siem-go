@@ -1,6 +1,6 @@
 //go:build integration
 
-package notify
+package notify_test
 
 import (
 	"context"
@@ -12,20 +12,24 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
+	"github.com/duongbui234/siem-go/internal/notify"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
-// TestLetters_FromRealWriters: hai bên ghi outbox không import gói này, nên không gì ở lúc biên dịch giữ cho tên trường của họ khớp với Issue và Alert. Bài này để monitor và detect thật ghi, rồi đọc lá thư tới nơi.
+// TestLetters_FromRealWriters: monitor và detect thật ghi, Service thật gửi, rồi bài đọc lá thư tới nơi. Tên đăng nhập do kẻ tấn công đặt có cả xuống dòng lẫn một byte NUL: jsonb từ chối NUL, và nếu nó tới đó thì chính cảnh báo về họ không ghi được.
+//
+// Nằm ở notify_test vì app, nơi nối ba gói lại, import notify; NewPost và các hàm đi cùng nó ở export_integration_test.go.
 func TestLetters_FromRealWriters(t *testing.T) {
 	t.Parallel()
-	p := newPost(t)
+	p := notify.NewPost(t)
 	first := time.Date(2026, 12, 26, 2, 0, 0, 0, time.UTC)
 
-	state := detect.NewPostgresState(p.app, testkit.InstallID)
+	state := detect.NewPostgresState(p.App(), testkit.InstallID, app.TellAlerts)
 	ref := detect.RuleRef{ID: "do-mat-khau", Version: 1}
 	if _, err := state.Register(t.Context(), ref); err != nil {
 		t.Fatal(err)
@@ -36,20 +40,20 @@ func TestLetters_FromRealWriters(t *testing.T) {
 	}
 	if _, ok, err := state.Commit(t.Context(), held[0], detect.Result{CoveredUntil: time.Now(), Firings: []alert.Firing{{
 		RuleID: ref.ID, RuleVersion: 1, RuleName: "Dò mật khẩu SSH", Severity: alert.SeverityHigh, RuleQuery: "q",
-		Entity:      []ids.EntityField{{Name: "src_endpoint.ip", Value: "203.0.113.9"}, {Name: "user.name", Value: "root\r\nBcc: ke-xau@vi-du.test"}},
+		Entity:      []ids.EntityField{{Name: "src_endpoint.ip", Value: "203.0.113.9"}, {Name: "user.name", Value: "root\r\nBcc: ke-xau@vi-du.test\x00"}},
 		WindowStart: first, WindowEnd: first.Add(5 * time.Minute), EventCount: 12, FirstEventTime: first, LastEventTime: first.Add(time.Minute), SourceIDs: []string{"bastion", "web-01"},
 	}}}, time.Minute); err != nil || !ok {
 		t.Fatalf("Commit = %v, %v", ok, err)
 	}
 
-	if err := lease.Record(t.Context(), p.app, "archive", time.Hour, lease.Outcome{Problems: []lease.Problem{{Key: "archive-full", Urgent: true, Text: "bản lưu đã chạm trần"}}}, nil); err != nil {
+	if err := lease.Record(t.Context(), p.App(), "archive", time.Hour, lease.Outcome{Problems: []lease.Problem{{Key: "archive-full", Urgent: true, Text: "bản lưu đã chạm trần"}}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	watch, err := monitor.New(monitor.Config{DB: p.app, Jobs: []string{"archive"}, Log: slog.New(slog.DiscardHandler)}, prometheus.NewRegistry())
+	watch, err := monitor.New(monitor.Config{DB: p.App(), Jobs: []string{"archive"}, Tell: app.TellIssues, Log: slog.New(slog.DiscardHandler)}, prometheus.NewRegistry())
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner, err := lease.NewRunner(lease.RunnerConfig{DB: p.app, Owner: "test", Jobs: []lease.Job{watch.Job()}, Log: slog.New(slog.DiscardHandler)}, prometheus.NewRegistry())
+	runner, err := lease.NewRunner(lease.RunnerConfig{DB: p.App(), Owner: "test", Jobs: []lease.Job{watch.Job()}, Log: slog.New(slog.DiscardHandler)}, prometheus.NewRegistry())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,19 +67,17 @@ func TestLetters_FromRealWriters(t *testing.T) {
 		}
 	})
 
-	p.start(t)
-	until(t, "hai lá thư", func() bool { return len(p.got()) == 2 })
+	p.Start(t)
 	letters := map[string]string{}
-	for _, l := range p.got() {
-		header, subject, body := open(t, l)
-		if header.Get("Bcc") != "" {
-			t.Errorf("tên đăng nhập trong log thêm được một tiêu đề: %v", header)
+	for _, l := range p.Letters(t, 2) {
+		if l.Header.Get("Bcc") != "" {
+			t.Errorf("tên đăng nhập trong log thêm được một tiêu đề: %v", l.Header)
 		}
-		letters[subject] = body
+		letters[l.Subject] = l.Body
 	}
 	for subject, parts := range map[string][]string{
-		"[siem-go] Cảnh báo CAO: Dò mật khẩu SSH (203.0.113.9, root Bcc: ke-xau@vi-du.test)": {
-			"src_endpoint.ip: 203.0.113.9\n", "user.name: root Bcc: ke-xau@vi-du.test\n", "Số sự kiện: 12, từ 2026-12-26T02:00:00Z tới 2026-12-26T02:01:00Z", "Nguồn: bastion, web-01", "Luật: do-mat-khau", "Mã cảnh báo: ",
+		"[siem-go] Cảnh báo CAO: Dò mật khẩu SSH (203.0.113.9, root Bcc: ke-xau@vi-du.test\uFFFD)": {
+			"src_endpoint.ip: 203.0.113.9\n", "user.name: root Bcc: ke-xau@vi-du.test\uFFFD\n", "Số sự kiện: 12, từ 2026-12-26T02:00:00Z tới 2026-12-26T02:01:00Z", "Nguồn: bastion, web-01", "Luật: do-mat-khau", "Mã cảnh báo: ",
 		},
 		"[siem-go] GẤP: bản lưu đã chạm trần": {"Sự cố archive-full, mới mở.\n", "Từ " + time.Now().UTC().Format("2006-01-")},
 	} {

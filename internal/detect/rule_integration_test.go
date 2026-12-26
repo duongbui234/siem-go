@@ -282,7 +282,7 @@ func TestRule_Down80h_INV06(t *testing.T) {
 	cfg.Events = reader(t, chtest.Config(db, "siem_reader"))
 
 	// Dòng trạng thái của một bản cài đã chạy rồi đứng 80 giờ.
-	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID)
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil)
 	if _, err := store.Register(t.Context(), detect.RuleRef{ID: "do-mat-khau", Version: cfg.Rules[0].Version}); err != nil {
 		t.Fatal(err)
 	}

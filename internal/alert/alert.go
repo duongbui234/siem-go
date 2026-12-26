@@ -314,6 +314,7 @@ func scanAlert(row pgx.CollectableRow) (Alert, error) {
 
 const (
 	getByID = `SELECT ` + columns + ` FROM siem.alerts WHERE alert_id = $1`
+	getMany = `SELECT ` + columns + ` FROM siem.alerts WHERE alert_id = ANY ($1) ORDER BY alert_id`
 	// Điều kiện trên trạng thái nằm trong chính câu UPDATE, nên hai người làm cùng lúc thì người sau
 	// chờ khoá dòng, xét lại điều kiện trên dòng mới và không chạm gì.
 	acknowledge = `UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now(), updated_at = now()
@@ -323,6 +324,19 @@ RETURNING ` + columns
 WHERE alert_id = $1 AND status <> 'closed'
 RETURNING ` + columns
 )
+
+// ByID trả các cảnh báo mang mã trong list, theo thứ tự mã; mã không có thì vắng trong kết quả.
+func (s *Store) ByID(ctx context.Context, list []string) ([]Alert, error) {
+	rows, err := s.db.Query(ctx, getMany, list)
+	if err != nil {
+		return nil, fmt.Errorf("read alerts: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, scanAlert)
+	if err != nil {
+		return nil, fmt.Errorf("read alerts: %w", err)
+	}
+	return out, nil
+}
 
 // Get trả cảnh báo mã id, hay ErrNotFound.
 func (s *Store) Get(ctx context.Context, id string) (Alert, error) {

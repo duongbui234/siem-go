@@ -68,6 +68,10 @@ func TestIssues_Command(t *testing.T) {
 	if out, err := run(); siemctl.ExitCode(err) != 1 || !strings.Contains(out, "archive-full") || !strings.Contains(out, "CHƯA BIẾT") {
 		t.Errorf("việc canh dừng 10 phút trước: %v\n%s", err, out)
 	}
+	exec("UPDATE siem.job_state SET last_ok_at = now() + interval '7 hours' WHERE job = 'issues'")
+	if out, err := run(); siemctl.ExitCode(err) != 1 || !strings.Contains(out, "ở tương lai") || !strings.Contains(out, "đồng hồ") {
+		t.Errorf("đồng hồ vừa bị chỉnh lùi: %v\n%s", err, out)
+	}
 	if _, err := run("thua"); siemctl.ExitCode(err) != 2 {
 		t.Errorf("tham số thừa: %v, muốn mã 2", err)
 	}

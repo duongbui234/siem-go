@@ -33,29 +33,6 @@ type Message struct {
 	Body    string
 }
 
-// Issue là phần payload của một tin về sự cố, do gói monitor ghi vào outbox.
-type Issue struct {
-	Key    string    `json:"key"`
-	Urgent bool      `json:"urgent"`
-	Text   string    `json:"text"`
-	Opened time.Time `json:"opened_at"`
-	Why    string    `json:"why"` // open, urgent hay remind
-}
-
-// Alert là phần payload của một tin về cảnh báo, do gói detect ghi vào outbox. Fields và Values đi thành cặp: trường thực thể của luật và giá trị của nó, thứ do người gửi log đặt.
-type Alert struct {
-	ID       string    `json:"alert_id"`
-	RuleID   string    `json:"rule_id"`
-	Rule     string    `json:"rule"`
-	Severity int       `json:"severity"`
-	Fields   []string  `json:"fields"`
-	Values   []string  `json:"values"`
-	Events   int64     `json:"events"` // lúc cảnh báo được tạo; về sau có thể tăng
-	First    time.Time `json:"first_at"`
-	Last     time.Time `json:"last_at"`
-	Sources  []string  `json:"sources"`
-}
-
 // severities là tên của các mức cảnh báo, theo số.
 var severities = [...]string{1: "thông tin", 2: "thấp", 3: "vừa", 4: "CAO", 5: "RẤT CAO"}
 
@@ -66,12 +43,12 @@ const maxEntity = 40
 func compose(id uuid.UUID, kind string, payload []byte, at time.Time) Message {
 	m := Message{ID: id, Kind: kind, At: at, Payload: payload}
 	switch kind {
-	case "issue":
+	case kindIssue:
 		var i Issue
 		if json.Unmarshal(payload, &i) == nil && i.Key != "" {
 			m.Subject, m.Body = issueText(i)
 		}
-	case "alert":
+	case kindAlert:
 		var a Alert
 		if json.Unmarshal(payload, &a) == nil && a.ID != "" && len(a.Fields) == len(a.Values) {
 			m.Subject, m.Body = alertText(a)
@@ -130,9 +107,9 @@ func issueText(i Issue) (subject, body string) {
 	}
 	state := "mới mở"
 	switch i.Why {
-	case "urgent":
+	case WhyUrgent:
 		state = "vừa thành gấp"
-	case "remind":
+	case WhyRemind:
 		state = "vẫn chưa hết sau 24 giờ"
 	}
 	return fmt.Sprintf("[siem-go] %s: %s", level, i.Text),

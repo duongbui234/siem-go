@@ -55,6 +55,8 @@ func TestHeartbeat_StopsWhenBlind(t *testing.T) {
 	check("mọi thứ tốt", nil)
 	p.exec(t, "UPDATE siem.job_state SET last_ok_at = now() - interval '3 minutes'")
 	check("việc canh dừng ba phút", errWatchStopped)
+	p.exec(t, "UPDATE siem.job_state SET last_ok_at = now() + interval '7 hours'")
+	check("đồng hồ vừa bị chỉnh lùi: lượt tốt ở tương lai không nói lên điều gì", errWatchStopped)
 	p.exec(t, "UPDATE siem.job_state SET last_ok_at = now()")
 
 	p.put(t, "a:open")
@@ -64,7 +66,7 @@ func TestHeartbeat_StopsWhenBlind(t *testing.T) {
 	p.exec(t, "UPDATE siem.outbox SET created_at = now() - interval '16 minutes'")
 	check("kênh duy nhất kẹt 16 phút", errAllStuck)
 
-	if err := Add(t.Context(), p.admin, p.key, Channel{Name: "phone", Kind: Telegram, Target: "42", MinSeverity: 4}, botToken); err != nil {
+	if err := Add(t.Context(), p.admin, p.key, Channel{Name: "phone", Kind: Telegram, Target: "42", MinSeverity: 4, Enabled: true}, botToken); err != nil {
 		t.Fatal(err)
 	}
 	check("còn một kênh thông", nil)

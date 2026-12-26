@@ -28,7 +28,7 @@ stages[0].run → 200                                  → "đạt"
 stages[1].run → đọc ingest.raw từ offset lúc chưa gửi → thấy mã 73ffee85 → "đạt"
 stages[2].run → events.norm cũng có                   → "đạt"
 stages[3].run → Arrived trả map rỗng → chưa ok, hỏi lại mỗi nửa giây
-              → hết 60 giây → lỗi "quá 1m0s: sự kiện chưa vào kho"
+              → hết 60 giây → "quá 1m0s: sự kiện chưa vào kho"
 ```
 
 ```text
@@ -50,7 +50,11 @@ Vòng lặp chạy chúng chỉ viết một lần: hỏi lại tới khi đạt
 
 **Giá trị phương thức.** `r.stored` không có dấu ngoặc là một hàm đã gắn sẵn `r`. Trong JavaScript, `obj.method` đánh rơi `this` và phải `.bind(obj)`; Go gắn ngay lúc viết.
 
-**Ba kết quả chứ không phải hai.** Hàm của mỗi chặng trả `(detail, ok, err)`: đạt; chưa tới, hỏi lại; và hỏng hẳn. Gộp hai cái sau thì sai mật khẩu ClickHouse cũng phải đợi đủ một phút mới được báo.
+**Ba kết quả chứ không phải hai.** Hàm của mỗi chặng trả `(answer, error)`, và `answer.state` là một trong ba: `passed`; `waiting`, hỏi lại; `broken`, hỏng hẳn. Gộp hai cái sau thì "chưa khai kênh nào" cũng phải đợi đủ một phút mới được báo.
+
+Bản đầu trả `(detail string, ok bool, err error)`, và chữ tiếng Việt cho người đọc nằm trong `err`. Lỗi là thứ mã khác hỏi bằng `errors.Is`, còn câu cho người đọc thì không: tách ra thì mỗi thứ nói một thứ tiếng, và chặng 7 in được lý do thật của kênh thay vì "quá một phút".
+
+**`testing/synctest` cho một vòng lặp có giờ.** `TestSmoke_StopsAtTheBrokenStage` phá đủ bảy chặng theo ba kiểu, 21 ca, mỗi ca chờ tới vài giây. Trong một bong bóng `synctest`, đồng hồ nhảy tới lúc có việc kế tiếp khi mọi goroutine đều đang chờ, nên cả 21 ca xong trong vài mili giây.
 
 **Mã tính trước.** Mã sự kiện và mã cảnh báo là hàm của nội dung, không phải số ngẫu nhiên do máy chủ cấp. Nên lệnh biết phải tìm gì trước khi gửi, và không bao giờ nhầm với dòng của lần thử trước.
 
@@ -70,6 +74,7 @@ Vòng lặp chạy chúng chỉ viết một lần: hỏi lại tới khi đạt
 |---|---|
 | Lệnh tính cửa sổ một phút, còn tệp luật khai năm | `TestSmoke_EachStageCanFail`: dừng ở chặng 6, vì tìm một mã cảnh báo không bao giờ có |
 | Bỏ qua kênh chỉ nhận mức cao | Cùng bài: chặng 7 "đạt" mà điện thoại chưa được thử |
+| Vòng lặp đi tiếp sau chặng hỏng | `TestSmoke_StopsAtTheBrokenStage`: chặng sau vẫn được hỏi |
 
 ## 6. Tự kiểm
 

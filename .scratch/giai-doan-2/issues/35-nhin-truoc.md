@@ -23,3 +23,5 @@
 
 - Tuổi của log chờ xét cả chặng `normalizer`, không chỉ `event-sink`: thiếu nó thì ticket 36 đổ oan cho nguồn khi `normalizer` chết.
 - `siemctl retention show` có thêm một dòng về đĩa. Cần một ngày số liệu mới có tốc độ.
+
+**26/12/2026, Claude, sau rà soát mã:** không đo được hàng đợi hay ổ của Kafka thì sự cố đang mở giữ nguyên; trước đó nó tự đóng đúng lúc Kafka chết. Tuổi của bản ghi ở `events.norm` tính từ lúc cửa nhận nhận nó. `rule-gap` bỏ qua luật đã gỡ hay tạm dừng.

@@ -2,7 +2,7 @@
 // SQL lên bảng đó nằm ở đây.
 //
 // Không việc nào tự mở hay đóng sự cố của mình. Mỗi việc chỉ trả danh sách những gì đang sai ở lượt đó (lease.Problem); so với lượt trước là việc của gói này. Nhờ vậy
-// "một sự cố, một tin" chỉ phải đúng ở một chỗ, và một việc đã chết vẫn có người nói hộ là nó chết.
+// "một sự cố, một tin" chỉ phải đúng ở một chỗ, và một việc đã chết vẫn có người nói hộ là nó chết. Ai được báo thì gói notify lo; ở đây chỉ quyết định chuyện nào đáng một tin (tell.go).
 package monitor
 
 import (
@@ -42,8 +42,6 @@ const (
 	//
 	// seen gộp khoá trùng: một câu INSERT chạm hai lần vào cùng một dòng là lỗi, và khi đó cả danh sách không tới nơi. Đã gấp thì giữ gấp tới khi đóng: tin gấp đã gửi đi
 	// rồi, hạ xuống chỉ làm người đọc phân vân. WHERE của DO UPDATE chặn một việc sửa sự cố của việc khác khi hai bên lỡ dùng chung một khoá.
-	//
-	// told ghi một tin cho mỗi kênh nhận loại này. Có kênh đang đỏ (hỏng từ ba lần liền) mà đáng lẽ nhận tin này thì mọi kênh khác nhận thay, dù chúng chọn chỉ nhận chuyện gấp.
 	syncIssues = `WITH seen AS (
     SELECT key, bool_or(urgent) AS urgent, string_agg(text, '; ' ORDER BY text) AS text
     FROM jsonb_to_recordset($2::text::jsonb) AS p(key text, urgent boolean, text text) GROUP BY key
@@ -57,26 +55,11 @@ const (
     ON CONFLICT (issue_key) WHERE closed_at IS NULL DO UPDATE
     SET seen_at = now(), summary = excluded.summary, urgent = i.urgent OR excluded.urgent, urgent_at = coalesce(i.urgent_at, excluded.urgent_at)
     WHERE i.origin = excluded.origin
-    RETURNING i.id, i.issue_key, i.urgent, i.summary, i.opened_at, CASE WHEN old.id IS NULL THEN 'opened' WHEN i.urgent AND NOT old.urgent THEN 'urgent' END AS change
-), told AS (
-    INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
-    SELECT c.id, 'issue', r.id || ':' || why, jsonb_build_object('key', r.issue_key, 'urgent', r.urgent, 'text', r.summary, 'opened_at', r.opened_at, 'why', why)
-    FROM raised AS r CROSS JOIN LATERAL (SELECT CASE r.change WHEN 'opened' THEN 'open' ELSE r.change END AS why) AS w CROSS JOIN siem.notify_channels AS c
-    WHERE r.change IS NOT NULL AND c.enabled AND (r.urgent OR NOT c.urgent_only
-        OR EXISTS (SELECT FROM siem.notify_channels AS red WHERE red.enabled AND red.failures >= 3 AND NOT red.urgent_only))
-    ON CONFLICT DO NOTHING
+    RETURNING i.issue_key, i.urgent, CASE WHEN old.id IS NULL THEN 'opened' WHEN i.urgent AND NOT old.urgent THEN 'urgent' END AS change
 )
 SELECT issue_key, urgent, change FROM closed
 UNION ALL SELECT issue_key, urgent, change FROM raised WHERE change IS NOT NULL
 ORDER BY issue_key`
-
-	// remind nhắc đúng một lần về mỗi sự cố còn mở sau 24 giờ. Khoá duy nhất của outbox giữ cho nó là một lần, nên câu này chạy lại mỗi lượt được.
-	remind = `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
-SELECT c.id, 'issue', i.id || ':remind', jsonb_build_object('key', i.issue_key, 'urgent', i.urgent, 'text', i.summary, 'opened_at', i.opened_at, 'why', 'remind')
-FROM siem.health_issues AS i CROSS JOIN siem.notify_channels AS c
-WHERE i.closed_at IS NULL AND i.opened_at < now() - interval '24 hours' AND c.enabled AND (i.urgent OR NOT c.urgent_only
-    OR EXISTS (SELECT FROM siem.notify_channels AS red WHERE red.enabled AND red.failures >= 3 AND NOT red.urgent_only))
-ON CONFLICT DO NOTHING`
 
 	// orphans là những việc còn sự cố mở mà bản cài không còn chạy.
 	orphans = `SELECT DISTINCT origin FROM siem.health_issues WHERE closed_at IS NULL AND origin <> ALL ($1)`
@@ -93,18 +76,25 @@ ORDER BY closed_at IS NOT NULL, CASE WHEN closed_at IS NULL THEN NOT urgent END,
 type Config struct {
 	DB   lease.DB // đăng nhập bằng siem_app
 	Jobs []string // mọi việc nền mà bản cài này chạy, trừ chính việc issues
-	Log  *slog.Logger
+	// OnStore và OnKafka là những việc trong Jobs không xong nổi một lượt khi ClickHouse, hay Kafka, không trả lời. Việc nào trễ vì thế thì là hệ quả, không phải chuyện riêng (tell.go). Bỏ sót một việc chỉ là thừa một tin.
+	OnStore, OnKafka []string
+	Tell             Tell
+	Log              *slog.Logger
 }
 
 // Monitor là việc gom sự cố.
 type Monitor struct {
-	cfg  Config
-	open *prometheus.GaugeVec
+	cfg   Config
+	links links
+	open  *prometheus.GaugeVec
 }
 
 // New đăng ký số đo và trả Monitor; chưa đụng tới PostgreSQL.
 func New(cfg Config, reg prometheus.Registerer) (*Monitor, error) {
-	m := &Monitor{cfg: cfg, open: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+	if cfg.Tell == nil { // quên nối thì mọi sự cố vẫn mở và đóng như thường, chỉ là không ai được báo
+		return nil, errors.New("the issue watch needs a way to tell about issues")
+	}
+	m := &Monitor{cfg: cfg, links: linksOf(cfg), open: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "siem_issues_open",
 		Help: "Open issues of siem-go itself, by whether they are urgent; NaN until counted once.",
 	}, []string{"urgent"})}
@@ -149,24 +139,24 @@ func (m *Monitor) run(ctx context.Context, h *lease.Held) (lease.Outcome, error)
 	if err != nil {
 		return lease.Outcome{}, err
 	}
-	errs := []error{m.sync(ctx, h, JobName, late)}
-	for _, name := range m.cfg.Jobs {
+	var errs []error
+	for _, name := range m.causesFirst(jobs) {
 		if s, ok := jobs[name]; ok && known(s) {
 			errs = append(errs, m.sync(ctx, h, name, s.Problems))
+			continue
+		}
+		// Không biết gì mới về việc này, nên không mở và không đóng gì của nó; sự cố cũ thì vẫn có thể tới lúc phải nhắc.
+		if err := h.Tx(ctx, func(tx pgx.Tx) error { return m.tell(ctx, tx, name) }); err != nil {
+			errs = append(errs, fmt.Errorf("tell about issues of job %s: %w", name, err))
 		}
 	}
+	errs = append(errs, m.sync(ctx, h, JobName, late)) // việc trễ là hệ quả của mọi thứ khác, nên đứng sau cùng
 	gone, err := m.gone(ctx)
 	if err != nil {
 		return lease.Outcome{}, errors.Join(append(errs, err)...)
 	}
 	for _, name := range gone {
 		errs = append(errs, m.sync(ctx, h, name, nil))
-	}
-	if err := h.Tx(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, remind)
-		return err
-	}); err != nil {
-		errs = append(errs, fmt.Errorf("remind of issues still open: %w", err))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return lease.Outcome{}, err
@@ -208,7 +198,7 @@ func (m *Monitor) late(ctx context.Context, jobs map[string]lease.Status) ([]lea
 		if s.LastError != "" {
 			text += "; lượt gần nhất lỗi: " + s.LastError
 		}
-		out = append(out, lease.Problem{Key: "job-late:" + name, Urgent: up >= max(2*limit, urgentFloor), Text: text + ". Xem log của target jobs"})
+		out = append(out, lease.Problem{Key: jobLate + name, Urgent: up >= max(2*limit, urgentFloor), Text: text + ". Xem log của target jobs"})
 	}
 	return out, nil
 }
@@ -226,7 +216,7 @@ func (m *Monitor) gone(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
-// sync đưa các sự cố của việc origin về đúng danh sách problems, trong một giao dịch, rồi log những gì đã đổi. Log sau khi giao dịch xong: dòng log về một sự cố chưa được ghi là dòng log sai.
+// sync đưa các sự cố của việc origin về đúng danh sách problems và ghi tin về chúng, trong một giao dịch, rồi log những gì đã đổi. Log sau khi giao dịch xong: dòng log về một sự cố chưa được ghi là dòng log sai.
 func (m *Monitor) sync(ctx context.Context, h *lease.Held, origin string, problems []lease.Problem) error {
 	if problems == nil {
 		problems = []lease.Problem{} // nil thành "null" trong JSON, và PostgreSQL từ chối
@@ -246,20 +236,24 @@ func (m *Monitor) sync(ctx context.Context, h *lease.Held, origin string, proble
 		if err != nil {
 			return err
 		}
-		done, err = pgx.CollectRows(rows, pgx.RowToStructByPos[change])
-		return err
+		if done, err = pgx.CollectRows(rows, pgx.RowToStructByPos[change]); err != nil {
+			return err
+		}
+		return m.tell(ctx, tx, origin)
 	}); err != nil {
 		return fmt.Errorf("record issues of job %s: %w", origin, err)
 	}
 	for _, c := range done {
 		log := m.cfg.Log.With(logging.KeyIssue, c.Key, logging.KeyUrgent, c.Urgent, logging.KeyJob, origin)
-		switch c.What {
-		case "opened":
-			log.WarnContext(ctx, "issue opened")
-		case "urgent":
-			log.ErrorContext(ctx, "issue became urgent")
-		case "closed":
+		switch {
+		case c.What == "closed":
 			log.InfoContext(ctx, "issue closed")
+		case c.What == "urgent":
+			log.ErrorContext(ctx, "issue became urgent")
+		case c.Urgent:
+			log.ErrorContext(ctx, "issue opened")
+		default:
+			log.WarnContext(ctx, "issue opened")
 		}
 	}
 	return nil

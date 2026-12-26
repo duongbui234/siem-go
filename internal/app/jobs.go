@@ -15,7 +15,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/proto"
 
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
@@ -109,6 +111,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		PostgresDial: d.PostgresDial,
 		Rules:        rules,
 		Events:       events,
+		Tell:         TellAlerts,
 		Instance:     d.Config.Instance,
 
 		WrapEvaluator: d.WrapEvaluator,
@@ -154,7 +157,12 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		}
 		background = append(background, job)
 	}
-	issues, err := monitor.New(monitor.Config{DB: pool, Jobs: jobNames(background), Log: d.Logger}, d.Metrics)
+	issues, err := monitor.New(monitor.Config{
+		DB: pool, Jobs: jobNames(background), Log: d.Logger,
+		OnStore: []string{retention.CheckJob, reconcile.JobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName},
+		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName},
+		Tell:    TellIssues,
+	}, d.Metrics)
 	if err != nil {
 		return fail(err)
 	}
@@ -180,9 +188,10 @@ func (s *jobsService) earlyWarnings(d Deps, events *storage.Events, pool *pgxpoo
 	names := kafkax.NewNames("")
 	raw, norm := ingestQueue(d), normalizerQueue(d)
 	for _, q := range []struct {
-		name string
-		cfg  kafkax.FillConfig
-	}{{names.IngestRaw, raw}, {names.EventsNorm, norm}} {
+		name     string
+		cfg      kafkax.FillConfig
+		received func(*kafkax.Record) time.Time // nil: giờ Kafka của ingest.raw chính là lúc cửa nhận ghi nó
+	}{{names.IngestRaw, raw, nil}, {names.EventsNorm, norm, receivedAt}} {
 		q.cfg.Kafka = d.Kafka("jobs")
 		if q.cfg.Dir != "" {
 			// Thư mục riêng: ingest và normalizer trên cùng máy giữ tệp cùng tên cho phép đo của chúng.
@@ -199,7 +208,7 @@ func (s *jobsService) earlyWarnings(d Deps, events *storage.Events, pool *pgxpoo
 		s.queues = append(s.queues, fill)
 		queues = append(queues, monitor.Queue{Name: q.name, Status: fill.Status})
 		stages = append(stages, monitor.Stage{Name: q.name, Oldest: func(ctx context.Context) (time.Time, bool, error) {
-			return kafka.OldestUnread(ctx, q.cfg.Readers[0], q.cfg.Topic)
+			return kafka.OldestUnread(ctx, q.cfg.Readers[0], q.cfg.Topic, q.received)
 		}})
 	}
 	pipeline, err := monitor.NewPipeline(stages, d.Metrics)
@@ -207,9 +216,21 @@ func (s *jobsService) earlyWarnings(d Deps, events *storage.Events, pool *pgxpoo
 		return nil, err
 	}
 	return []lease.Job{
-		monitor.QueueJob(queues), pipeline.StoreJob(pool), pipeline.SourceJob(pool, events.LastReceived),
+		monitor.QueueJob(pool, queues), pipeline.StoreJob(pool),
+		pipeline.SourceJob(monitor.SilenceConfig{
+			DB: pool, Last: events.LastReceived, Sources: WatchedSources(classes), Stopped: func() bool { return queues[0].Status().Stopped },
+		}),
 		monitor.DiskJob(monitor.DiskConfig{DB: pool, Store: events.Disk, Days: longestRetention(classes), KafkaFree: func() int64 { return queues[0].Status().Usable }}),
 	}, nil
+}
+
+// receivedAt đọc lúc cửa nhận nhận log, từ một bản ghi của events.norm. Bản ghi hỏng thì lấy giờ Kafka: nó không vào kho được, và event-sink sẽ đẩy nó ra topic lỗi.
+func receivedAt(r *kafkax.Record) time.Time {
+	var ev eventv1.NormalizedEvent
+	if err := proto.Unmarshal(r.Value, &ev); err != nil || !ev.GetReceivedAt().IsValid() {
+		return r.Timestamp
+	}
+	return ev.GetReceivedAt().AsTime()
 }
 
 // longestRetention trả hàm hỏi hạn giữ dài nhất trong các lớp mà nguồn đang dùng; chưa có nguồn nào thì của mọi lớp. Lấy số dài nhất cho cả kho là đoán về phía hết chỗ sớm hơn.
@@ -405,8 +426,8 @@ func (k reportingKafka) Committed(ctx context.Context, group, topic string) (map
 }
 
 // OldestUnread như kafkax.OldestUnread.
-func (k reportingKafka) OldestUnread(ctx context.Context, group, topic string) (time.Time, bool, error) {
-	at, ok, err := kafkax.OldestUnread(ctx, k.insp, k.cfg, group, topic)
+func (k reportingKafka) OldestUnread(ctx context.Context, group, topic string, when func(*kafkax.Record) time.Time) (time.Time, bool, error) {
+	at, ok, err := kafkax.OldestUnread(ctx, k.insp, k.cfg, group, topic, when)
 	k.asked(ctx, err)
 	return at, ok, err
 }

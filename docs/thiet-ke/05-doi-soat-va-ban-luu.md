@@ -816,8 +816,9 @@ SET lease_owner = $1, lease_until = now() + interval '30 seconds', lease_epoch =
     started_at = now(), crashes = j.crashes + (j.started_at IS NOT NULL)::int
 FROM (
     SELECT job FROM siem.job_state
-    WHERE job = ANY($2) AND next_run_at <= now() AND (lease_until IS NULL OR lease_until < now())
-      AND (started_at IS NULL OR started_at + CASE crashes WHEN 0 THEN interval '0' WHEN 1 THEN interval '5 minutes'
+    WHERE job = ANY($2) AND (next_run_at <= now() OR next_run_at > now() + period + interval '1 minute') -- xa hơn thế: đồng hồ vừa bị chỉnh lùi
+      AND (lease_until IS NULL OR lease_until < now())
+      AND (started_at IS NULL OR started_at > now() OR started_at + CASE crashes WHEN 0 THEN interval '0' WHEN 1 THEN interval '5 minutes'
                                               WHEN 2 THEN interval '30 minutes' ELSE interval '6 hours' END <= now())
     ORDER BY next_run_at LIMIT 1 FOR UPDATE SKIP LOCKED
 ) due

@@ -119,13 +119,38 @@ func TestNotify_Commands(t *testing.T) {
 		t.Errorf("sau khi tắt:\n%s", out)
 	}
 	run(siemctl.Stdin{}, 1, "notify", "test", "mail")
+	if _, said := run(hidden, 0, "notify", "update", "mail", "-min-severity", "2"); !strings.Contains(said, "updated and off") || strings.Contains(said, "tried again") {
+		t.Errorf("sửa một kênh đang tắt mà nói sẽ thử lại: %s", said)
+	}
 
 	// Ba kênh HTTP: bí mật sai dạng bị từ chối, và Telegram mặc định chỉ kêu cho chuyện đáng kêu.
 	typed := func(secret string) siemctl.Stdin { return siemctl.Stdin{Reader: strings.NewReader(secret + "\n")} }
 	run(typed("mat-khau-khong-phai-token"), 2, "notify", "add", "phone", "-kind", "telegram", "-target", "42")
 	run(typed("123456789:mat-khau_cho-bai-thu-0123456789abcdef"), 0, "notify", "add", "phone", "-kind", "telegram", "-target", "42")
 	run(typed("https://hooks.slack.com/services/mat-khau"), 0, "notify", "add", "phong-truc", "-kind", "slack")
-	run(typed("mat-khau-ky-du-dai"), 0, "notify", "add", "may-khac", "-kind", "webhook", "-target", "https://vi-du.test/hook", "-min-severity", "2")
+	// Webhook: cả địa chỉ là bí mật, nên nó không nằm trên dòng lệnh và chỉ tên máy hiện ra. Từ script là một dòng "địa chỉ khoá", ở terminal là hai câu hỏi.
+	run(typed("https://vi-du.test/mat-khau mat-khau-ky-du-dai"), 2, "notify", "add", "may-khac", "-kind", "webhook", "-target", "https://vi-du.test/hook")
+	run(typed("http://vi-du.test/mat-khau mat-khau-ky-du-dai"), 2, "notify", "add", "may-khac", "-kind", "webhook")
+	run(typed("https://vi-du.test/mat-khau mat-khau-ky-du-dai"), 0, "notify", "add", "may-khac", "-kind", "webhook", "-min-severity", "2")
+	answers := []logging.Secret{"https://noi-khac.test/mat-khau", "mat-khau-ky-du-dai"}
+	run(siemctl.Stdin{Terminal: true, Secret: func(context.Context) (logging.Secret, error) {
+		next := answers[0]
+		answers = answers[1:]
+		return next, nil
+	}}, 0, "notify", "update", "may-khac", "-secret")
+	run(typed("x"), 2, "notify", "update", "may-khac", "-target", "https://vi-du.test")
+
+	// Tắt phone lúc nó còn nợ một tin: tin sang hai kênh kia, và lệnh nói ra con số. Khai một kênh ở trạng thái tắt thì nó tắt thật.
+	if _, err := conn.Exec(t.Context(), "INSERT INTO siem.outbox (channel_id, kind, ref_id, payload) SELECT id, 'issue', 'no', '{}' FROM siem.notify_channels WHERE name = 'phone'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, said := run(siemctl.Stdin{}, 0, "notify", "update", "phone", "-enabled=false"); !strings.Contains(said, "1 waiting messages went to the other channels") {
+		t.Errorf("tắt phone: %s", said)
+	}
+	run(siemctl.Stdin{}, 0, "notify", "update", "phone", "-enabled")
+	if _, said := run(typed("https://hooks.slack.com/services/mat-khau"), 0, "notify", "add", "de-danh", "-kind", "slack", "-enabled=false"); !strings.Contains(said, "not used") {
+		t.Errorf("khai một kênh tắt sẵn: %s", said)
+	}
 	run(typed("x"), 2, "notify", "update", "phone", "-server", "y:1")
 	out, _ = run(siemctl.Stdin{}, 0, "notify", "list")
 	rows := map[string]string{}
@@ -135,11 +160,14 @@ func TestNotify_Commands(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{
-		"phone": "telegram 42 cảnh báo từ mức 4, sự cố gấp", "phong-truc": "slack hooks.slack.com cảnh báo từ mức 1, mọi sự cố", "may-khac": "webhook https://vi-du.test/hook cảnh báo từ mức 2, mọi sự cố",
+		"phone": "telegram 42 cảnh báo từ mức 4, sự cố gấp", "phong-truc": "slack hooks.slack.com cảnh báo từ mức 1, mọi sự cố", "may-khac": "webhook https://noi-khac.test cảnh báo từ mức 2, mọi sự cố",
 	} {
 		if !strings.HasPrefix(rows[name], want) {
 			t.Errorf("%s: %q, muốn mở đầu bằng %q", name, rows[name], want)
 		}
+	}
+	if !strings.HasSuffix(rows["de-danh"], "đã tắt") {
+		t.Errorf("kênh khai lúc tắt: %q", rows["de-danh"])
 	}
 	if _, err := conn.Exec(t.Context(), "UPDATE siem.notify_channels SET failures = 3, last_error = 'http-403' WHERE name = 'phone'"); err != nil {
 		t.Fatal(err)

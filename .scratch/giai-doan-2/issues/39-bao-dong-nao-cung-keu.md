@@ -22,3 +22,5 @@
 **26/12/2026, Claude:** mã xong. Còn đúng ô cuối: bài thoát 7, mỗi dòng của [bảng báo động](../../../docs/van-hanh/bao-dong.md) một thư thật. Nó chờ hộp thư của ticket 31.
 
 - Bảng Grafana: `docker compose -f deploy/lab/compose.yaml up -d prometheus grafana`, rồi mở http://127.0.0.1:3001 (tài khoản của lab nằm trong compose.yaml).
+
+**26/12/2026, Claude, sau rà soát mã:** giới hạn của `TestAlarms_EveryOneCanFire`: nó chỉ thấy khoá có mặt trong một tệp test, không chứng minh bài đó làm báo động kêu. Thứ chứng minh là bài thoát 7, mỗi dòng một thư thật.

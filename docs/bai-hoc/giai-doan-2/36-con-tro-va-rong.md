@@ -11,17 +11,21 @@ Tường lửa ngừng gửi log. Không luật nào chạy, vì không có gì 
 `bastion` gửi dòng cuối lúc 09:00:00 rồi chết. Ngưỡng 8 phút. Bây giờ 09:08:20.
 
 ```go
-through, _, err := p.through(ctx)    // Kafka không còn gì chờ → 09:08:20
-seen, until, err := last(ctx, since) // kho: phần vào từ 09:05:15 → map rỗng, bastion không có gì mới
-quiet(ctx, tx, seen, through)
+steady, err := cfg.steadySince(ctx, old) // không gì cản log vào từ hôm qua
+through, _, err := p.through(ctx)        // Kafka không còn gì chờ → 09:08:20
+seen, until, err := cfg.Last(ctx, since) // kho: phần vào từ 09:05:15 → map rỗng, bastion không có gì mới
+quiet(ctx, tx, sources, seen, through)
 //   noteSeen: không dòng nào; source_seen vẫn là (bastion, 09:00:00)
-//   quietSources: [09:00:00, 09:08:20] ∩ các khoảng siem-go chạy → 8 phút 20 giây
-//   8m20s > silent_after (8m) → trả dòng của bastion
-//   noted: source_gaps của hôm nay thành 8m20s
-silenceProblems(silent, false)       // một nguồn, chưa gom → "source-silent:bastion"
+//   lease.UptimeSince([09:00:00], 09:08:20) → 8 phút 20 giây siem-go có chạy
+//   noteGaps: source_gaps của hôm nay thành 8m20s
+//   8m20s > SilentAfter (8m) → trả bastion
+through.Sub(steady) < settleAfter        // một ngày < 5 phút → sai: không bỏ ai
+silenceProblems(silent, false)           // một nguồn, chưa gom → "source-silent:bastion"
 ```
 
 Cùng đầu vào, nhưng `event-sink` đang kẹt và bản ghi cũ nhất trong Kafka mang giờ 09:01:10: `through` là 09:01:10, `bastion` mới im 1 phút 10 giây, và không có sự cố nào. Log của nó có thể đang nằm trong Kafka. Kho trễ là chuyện của `store-late`, không phải lỗi của nguồn.
+
+Và cùng đầu vào, nhưng Kafka vừa chết từ 08:58 tới 09:08: suốt lúc đó `ingest` trả 503, và `bastion` im vì siem-go không cho nó nói. `steady` là 09:08, chưa đủ 5 phút, nên `bastion` bị bỏ khỏi danh sách. Tới 09:13 mà nó vẫn chưa gửi lại thì mới có sự cố.
 
 ## 3. Khái niệm mới
 
@@ -65,6 +69,8 @@ c.SilentAfter == nil    // không gõ cờ: giữ nguyên
 | Đổi | Thấy gì |
 |---|---|
 | So với bây giờ thay vì `through` | `TestSilence_StoreDownIsNotSilence`: nguồn khoẻ bị đổ oan khi kho trễ |
+| Không đợi cửa nhận thông lại 5 phút | `TestSilence_ClosedDoorIsNotSilence`: Kafka chết mười phút, và mọi nguồn khoẻ bị đổ oan |
+| Bỏ cả nguồn đã im từ trước | Cùng bài: sự cố của nguồn chết thật tự đóng khi cửa nhận hỏng |
 | Tính bằng giờ tường | `TestSilence_MachineOff`: bật máy ba phút đã báo im tám giờ |
 | Giờ cuối được phép lùi | `TestSilence_OneNotice_NFR27`: log cũ vào kho sau log mới là thành sự cố |
 | Vẫn canh nguồn đã thu hồi hết token | Cùng bài: nguồn cho nghỉ bị báo im mãi mãi |

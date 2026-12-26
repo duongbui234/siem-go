@@ -51,7 +51,8 @@ func TestRuleCheck(t *testing.T) {
 	exec(t, admin, "UPDATE siem.rule_state SET disabled_at = now(), last_error = 'timeout', covered_until = now() - interval '2 hours' WHERE rule_id = 'c'")
 	exec(t, admin, `INSERT INTO siem.rule_gaps (rule_id, kind, from_time, to_time, reason, created_at) VALUES
 		('d', 'event_window', '2026-12-26 01:00Z', '2026-12-26 01:05Z', 'limit', now()), ('d', 'event_window', '2026-12-26 03:00Z', '2026-12-26 03:05Z', 'too_old', now()),
-		('e', 'event_window', '2026-12-25 01:00Z', '2026-12-25 01:05Z', 'limit', now() - interval '25 hours')`)
+		('e', 'event_window', '2026-12-25 01:00Z', '2026-12-25 01:05Z', 'limit', now() - interval '25 hours'),
+		('da-go', 'event_window', '2026-12-26 01:00Z', '2026-12-26 01:05Z', 'limit', now()), ('tam-dung', 'event_window', '2026-12-26 01:00Z', '2026-12-26 01:05Z', 'limit', now())`)
 	text := problems("mỗi chuyện một luật", "rule-disabled:c!", "rule-late:a", "rule-late:b!", "rule-gap:d")
 	for _, part := range []string{"(timeout)", "chậm 7m", "bỏ 2 quãng trong khoảng 2026-12-26T01:00:00Z tới 2026-12-26T03:05:00Z (limit, too_old)"} {
 		if !strings.Contains(text, part) {

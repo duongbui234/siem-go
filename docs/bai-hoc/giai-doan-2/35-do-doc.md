@@ -14,7 +14,7 @@ Kafka giữ được bốn ngày log, nên kho chết không làm mất gì ngay
 Kho 9 GB, mỗi ngày thêm 0,45 GB, giữ log 90 ngày, ổ còn 30 GB. `DiskJob` vừa đọc được `size = 9.0e9`, `free = 30e9`.
 
 ```go
-r := old.next(now, size, free, days)
+r := old.next(now, size, free, kafkaFree, days)
 // old.Samples: 168 cặp [giây, byte] của bảy ngày qua, đọc lại từ job_state
 // mẫu cuối mới 40 phút tuổi → không thêm mẫu nào ở lượt này
 
@@ -52,11 +52,13 @@ PerDay *float64 `json:"per_day"` // nil → null
 
 Trong TypeScript, `JSON.stringify(NaN)` lặng lẽ ra `null`. Go bắt mình nói ra.
 
+**"Không biết" không phải là "không có".** Cùng một ý, ở chỗ khác. Kafka chết vì hết đĩa thì không ai đo được ổ của nó nữa. Bản đầu của `DiskJob` coi "không đo được" như "không có gì phải nói", nên sự cố "sắp hết đĩa" tự đóng đúng lúc đĩa vừa hết. Giờ `next` giữ con số đo được lần cuối, và `queueProblems` giữ sự cố của lượt trước.
+
 **Mảng làm một kiểu có phương thức.** `type DiskSample [2]int64` vẫn là một mảng khi ra JSON (`[1766739600, 9000000000]`), mà trong mã thì có `s.at()`. 168 mẫu không phải lặp lại 168 lần hai tên trường.
 
 ## 4. Vì sao không làm cách khác
 
-- **Hỏi kho "log mới nhất lúc nào".** Kho chết thì không trả lời, và đó là lúc cần câu trả lời nhất. `OldestUnread` hỏi Kafka: bản ghi kế tiếp mà nhóm chưa đọc mang giờ nào.
+- **Hỏi kho "log mới nhất lúc nào".** Kho chết thì không trả lời, và đó là lúc cần câu trả lời nhất. `OldestUnread` hỏi Kafka: bản ghi kế tiếp mà nhóm chưa đọc được cửa nhận nhận lúc nào.
 - **Số bản ghi tồn đọng.** 10.000 bản ghi là một giây ở bản cài này và một ngày ở bản cài khác.
 - **Một việc nền làm cả bốn.** Kafka chết thì `store-check` hỏng, và một việc hỏng thì không đóng sự cố nào của nó. Gộp chung thì sự cố đĩa cũng kẹt theo.
 - **Cho `ingest` mở sự cố hàng đợi.** Nó đã có sẵn số. Nhưng mở sự cố cần PostgreSQL, và PostgreSQL chết thì `ingest` vẫn phải nhận log (INV-15).
@@ -71,7 +73,9 @@ Trong TypeScript, `JSON.stringify(NaN)` lặng lẽ ra `null`. Go bắt mình n�
 | Độ dốc là hiệu hai đầu | `TestDiskSlope`: kho đứng yên mà "mỗi ngày thêm 62 MB". Lần đầu bài không bắt được, vì hai đầu rơi cùng một giờ trong ngày; phải dời mẫu đầu mới thấy |
 | Nhóm chưa chốt gì thì coi là đã đọc hết | `TestOldestUnread`: normalizer chưa bao giờ chạy mà mọi thứ trông như xong |
 | Luật tạm dừng cũng bị xét | `TestRuleCheck`: sự cố gấp cho một luật cố ý không chạy |
-| Bỏ khoảng đệm 1 GB | `TestDiskReport_Next`: chỗ trống đứng quanh 15 GB thì mở rồi đóng cả ngày |
+| Hàng đợi không đo được thì bỏ sự cố của nó | `TestQueueProblems_INV06`: "đầy 95%" biến mất khi Kafka chết |
+| Giờ Kafka của `events.norm` thay cho `received_at` | `TestReceivedAt`: `normalizer` vừa đọc bù một giờ, và mọi nguồn trông như im một giờ |
+| Bỏ khoảng đệm 1 GB | `TestDiskReport_Next_INV06`: chỗ trống đứng quanh 15 GB thì mở rồi đóng cả ngày |
 
 ## 6. Tự kiểm
 

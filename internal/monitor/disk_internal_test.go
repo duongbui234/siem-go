@@ -37,11 +37,11 @@ func TestDiskForecast(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			r := DiskReport{Samples: tt.samples}.next(now, int64(tt.size*gigabyte), int64(tt.free*gigabyte), 90)
+			r := DiskReport{Samples: tt.samples}.next(now, int64(tt.size*gigabyte), int64(tt.free*gigabyte), 100*gigabyte, 90)
 			if !strings.Contains(r.String(), tt.text) {
 				t.Errorf("câu %q, muốn có %q", r, tt.text)
 			}
-			if got := keys(r.problems(100*gigabyte, false)); got != tt.want {
+			if got := keys(r.problems(false)); got != tt.want {
 				t.Errorf("sự cố %q, muốn %q", got, tt.want)
 			}
 		})
@@ -72,16 +72,16 @@ func TestDiskSlope(t *testing.T) {
 	}
 }
 
-// TestDiskReport_Next: mỗi giờ nhiều nhất một mẫu, mẫu quá bảy ngày bị bỏ, và mẫu ở tương lai cũng vậy vì đồng hồ máy vừa lùi. Đã báo hết chỗ thì phải lên quá 16 GB mới thôi; ổ của Kafka thấp cũng là cùng sự cố đó.
-func TestDiskReport_Next(t *testing.T) {
+// TestDiskReport_Next: mỗi giờ nhiều nhất một mẫu, mẫu quá bảy ngày bị bỏ, và mẫu ở tương lai cũng vậy vì đồng hồ máy vừa lùi. Đã báo hết chỗ thì phải lên quá 16 GB mới thôi; ổ của Kafka thấp cũng là cùng sự cố đó, và Kafka thôi trả lời thì con số cuối vẫn còn hiệu lực (INV-06).
+func TestDiskReport_Next_INV06(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
 	r := DiskReport{Samples: []DiskSample{{now.Add(-8 * day).Unix(), 1}, {now.Add(-6 * day).Unix(), 2}, {now.Add(-30 * time.Minute).Unix(), 3}, {now.Add(time.Hour).Unix(), 4}}}
-	got := r.next(now, 5, 6, 7)
+	got := r.next(now, 5, 6, -1, 7)
 	if len(got.Samples) != 2 || got.Samples[0][1] != 2 || got.Samples[1][1] != 3 {
 		t.Errorf("mẫu còn lại: %v, muốn cái sáu ngày trước và cái nửa giờ trước", got.Samples)
 	}
-	if later := got.next(now.Add(31*time.Minute), 9, 6, 7); len(later.Samples) != 3 || later.Samples[2][1] != 9 {
+	if later := got.next(now.Add(31*time.Minute), 9, 6, -1, 7); len(later.Samples) != 3 || later.Samples[2][1] != 9 {
 		t.Errorf("hơn một giờ từ mẫu cuối: %v, muốn thêm một mẫu", later.Samples)
 	}
 	for _, tt := range []struct {
@@ -96,8 +96,17 @@ func TestDiskReport_Next(t *testing.T) {
 		{100e9, -1, false, ""},
 		{14e9, 14e9, false, "disk-low!"},
 	} {
-		if got := keys(DiskReport{Free: tt.free}.problems(tt.kafka, tt.was)); got != tt.want {
+		if got := keys(DiskReport{}.next(now, 0, tt.free, tt.kafka, 7).problems(tt.was)); got != tt.want {
 			t.Errorf("kho còn %d, Kafka còn %d, đã báo %v: %q, muốn %q", tt.free, tt.kafka, tt.was, got, tt.want)
 		}
+	}
+	full := DiskReport{}.next(now, 0, 100e9, 4e9, 7)
+	full.Low = true
+	blind := full.next(now.Add(diskEvery), 0, 100e9, -1, 7)
+	if got := keys(blind.problems(full.Low)); got != "disk-low!" {
+		t.Errorf("Kafka chết vì hết đĩa, không đo được nữa: %q, muốn disk-low! còn nguyên", got)
+	}
+	if got := keys(blind.next(now.Add(2*diskEvery), 0, 100e9, 50e9, 7).problems(true)); got != "" {
+		t.Errorf("đo lại được và đã đủ chỗ: %q", got)
 	}
 }

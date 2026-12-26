@@ -264,13 +264,13 @@ linters:
             - github.com/duongbui234/siem-go/internal/ids # tự tính event_id của sự kiện thử
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/platform
-        # notify chỉ biết hộp thư chờ và cách gửi; ai có chuyện để nói thì tự ghi vào outbox, không import nó.
+        # notify giữ hộp thư chờ và cách gửi. Ai có chuyện để nói thì nhận từ app một hàm báo tin, không import nó.
         notify:
           files: ["**/internal/notify/**", "!$test"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
-              desc: "notify chỉ biết platform; bên có tin ghi thẳng vào siem.outbox"
+              desc: "notify chỉ biết platform; app nối bên có tin vào nó"
           allow:
             - github.com/duongbui234/siem-go/internal/notify
             - github.com/duongbui234/siem-go/internal/lease # việc nền báo kênh đang hỏng

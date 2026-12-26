@@ -25,3 +25,5 @@
 
 - Bị từ chối thẳng một lần (sai token, bot bị chặn, sai mật khẩu thư) là đỏ ngay, không đợi đủ ba lần.
 - Khi có token: `siemctl notify add dien-thoai -kind telegram -target <mã cuộc trò chuyện>`, rồi `siemctl notify test dien-thoai`.
+
+**26/12/2026, Claude, sau rà soát mã:** cả địa chỉ của webhook giờ là bí mật: `siemctl notify add <tên> -kind webhook` hỏi địa chỉ rồi khoá ký, không nhận `-target`. Tắt một kênh thì tin nó còn nợ sang kênh khác. Bên nhận bảo chờ bao lâu thì cả tin lẫn kênh chờ đúng chừng ấy.

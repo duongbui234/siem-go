@@ -25,3 +25,5 @@
 - Thêm so với ticket: mỗi việc một giao dịch; việc đã gỡ khỏi cấu hình thì sự cố của nó đóng; `siemctl issues` thoát lỗi khi việc canh đã dừng.
 - `siem_app` chỉ sửa được năm cột, nên không giấu hẳn được một sự cố.
 - Việc nền không chạy thì chưa thành sự cố: ticket 28.
+
+**26/12/2026, Claude, sau rà soát mã:** một nguyên nhân một tin: ClickHouse chết thì chỉ `store-late` thành tin, luật và việc nền trễ vì nó vẫn hiện ở `siemctl issues` (LLD 06 mục 3.1). Đồng hồ máy bị chỉnh lùi thì việc nền chạy tiếp ngay thay vì đứng im bằng đúng quãng lùi. Sự cố mở ra đã gấp thì log là ERROR.

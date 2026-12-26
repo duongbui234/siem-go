@@ -37,13 +37,16 @@ WHERE lease_owner = $1 AND job = ANY($2) AND lease_until > now()`
 	// Nhận quyền chạy một việc tới hạn. started_at còn đó nghĩa là lần trước sập: phải chờ đủ
 	// $3[số lần sập đã đếm] mới được chạy lại, và lần nhận này đếm thêm một. SKIP LOCKED: dòng đang bị
 	// chủ của nó khoá trong Held.Tx thì coi như chưa nhận được, thay vì đứng chờ.
+	//
+	// Giờ hẹn không bao giờ xa hơn một chu kỳ (NewRunner giữ Retry <= Period). Xa hơn thế là đồng hồ máy vừa bị chỉnh lùi, và chờ nó thì cả jobs đứng im bằng đúng quãng lùi: máy cài song song Windows bật lên đi trước
+	// bảy giờ rồi mới được chỉnh, là bảy giờ không ai canh gì. Lần sập ở tương lai cũng vậy.
 	acquireJob = `UPDATE siem.job_state AS j
 SET lease_owner = $2, lease_until = now() + interval '30 seconds', lease_epoch = j.lease_epoch + 1, started_at = now(),
     crashes = j.crashes + (j.started_at IS NOT NULL)::int,
     last_error = CASE WHEN j.started_at IS NOT NULL THEN 'crash' ELSE j.last_error END
 FROM (SELECT job FROM siem.job_state
-      WHERE job = $1 AND next_run_at <= now() AND (lease_until IS NULL OR lease_until < now())
-        AND (started_at IS NULL OR started_at + ($3::interval[])[least(crashes + 1, cardinality($3::interval[]))] <= now())
+      WHERE job = $1 AND (next_run_at <= now() OR next_run_at > now() + period + interval '1 minute') AND (lease_until IS NULL OR lease_until < now())
+        AND (started_at IS NULL OR started_at > now() OR started_at + ($3::interval[])[least(crashes + 1, cardinality($3::interval[]))] <= now())
       FOR UPDATE SKIP LOCKED) AS due
 WHERE j.job = due.job
 RETURNING j.lease_epoch, j.crashes, old.started_at IS NOT NULL, j.request::text`

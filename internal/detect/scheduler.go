@@ -116,7 +116,7 @@ func NewScheduler(cfg SchedulerConfig) *Scheduler {
 			continue
 		}
 		s.rules[r.ID] = r
-		s.refs = append(s.refs, RuleRef{ID: r.ID, Version: r.Version})
+		s.refs = append(s.refs, RuleRef{ID: r.ID, Version: r.Version, Every: r.Every})
 	}
 	return s
 }

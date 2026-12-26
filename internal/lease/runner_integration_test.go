@@ -301,6 +301,31 @@ func TestRunner_ExecMode(t *testing.T) {
 	}
 }
 
+// TestRunner_ClockGoesBack: máy bật lên với đồng hồ đi trước bảy giờ, các việc chạy xong một lượt, rồi đồng hồ được chỉnh lại. Giờ hẹn và dấu sập khi đó nằm ở tương lai; chờ chúng thì bảy giờ liền không việc nào chạy, mà cũng không ai báo. Giờ hẹn còn trong một chu kỳ thì vẫn
+// phải được tôn trọng.
+func TestRunner_ClockGoesBack(t *testing.T) {
+	t.Parallel()
+	d := newDatabase(t)
+	d.exec(t, `INSERT INTO siem.job_state (job, period, next_run_at, last_ok_at, started_at) VALUES
+		('lui', '1 hour', now() + interval '7 hours', now() + interval '6 hours', NULL),
+		('sap', '1 hour', now() + interval '7 hours', NULL, now() + interval '6 hours'),
+		('dung-hen', '1 hour', now() + interval '59 minutes', now(), NULL)`)
+	var early atomic.Bool
+	ok := func(context.Context, *lease.Held) (lease.Outcome, error) { return lease.Outcome{}, nil }
+	r := d.start(t, "a", job("lui", ok), job("sap", ok), job("dung-hen", func(context.Context, *lease.Held) (lease.Outcome, error) {
+		early.Store(true)
+		return lease.Outcome{}, nil
+	}))
+	eventually(t, "hai việc hẹn ở tương lai xa chạy ngay", func() bool { return d.row(t, "lui").Epoch == 1 && d.row(t, "sap").Epoch == 1 })
+	r.stop()
+	if early.Load() {
+		t.Error("việc hẹn sau 59 phút, chu kỳ một giờ, mà đã chạy")
+	}
+	if s, err := lease.ReadStatus(t.Context(), d.app, "lui"); err != nil || s.Age < 0 {
+		t.Errorf("tuổi của lượt tốt = %s, %v; muốn không còn âm", s.Age, err)
+	}
+}
+
 // TestRunner_KilledMidRun_INV14: tiến trình đang làm dở bị kill -9. Bản khác không nhận được việc khi
 // quyền còn hạn; quyền hết hạn thì nhận với thế hệ mới, thấy đó là một lần sập, và chạy lại ngay.
 func TestRunner_KilledMidRun_INV14(t *testing.T) {

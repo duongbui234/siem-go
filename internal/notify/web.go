@@ -8,12 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
-	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +18,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// Ba kênh qua HTTP. Với hai trong ba, chính URL là bí mật: token của bot Telegram và địa chỉ webhook của Slack nằm trong đường dẫn. Nên không lỗi nào ở đây được mang URL (T-11), kể cả lỗi dựng yêu cầu.
+// Ba kênh qua HTTP. Với cả ba, chính URL là bí mật: token của bot Telegram và địa chỉ của webhook nằm trong đường dẫn. Nên không lỗi nào ở đây được mang URL (T-11), kể cả lỗi dựng yêu cầu.
 
 const (
 	telegramAPI = "https://api.telegram.org"
@@ -37,11 +33,6 @@ const (
 	maxWait = time.Hour
 	// minSigningKey là độ dài tối thiểu của khoá ký webhook.
 	minSigningKey = 16
-)
-
-var (
-	telegramToken = regexp.MustCompile(`^[0-9]{5,20}:[A-Za-z0-9_-]{30,100}$`)
-	telegramChat  = regexp.MustCompile(`^(-?[0-9]{1,20}|@[A-Za-z][A-Za-z0-9_]{3,31})$`)
 )
 
 // errBadURL thay cho lỗi của net/url, vốn chép lại cả địa chỉ.
@@ -67,73 +58,14 @@ type webSender struct {
 	telegram string // telegramAPI; test thay bằng máy chủ giả
 }
 
-// checkWeb kiểm đích của một kênh HTTP.
-func checkWeb(kind Kind, target string) error {
-	switch kind { //nolint:exhaustive // email có ParseEmailTarget
-	case Telegram:
-		if !telegramChat.MatchString(target) {
-			return errors.New("telegram target: want a chat id like 123456789 or -1001234567890, or a public @channel name")
-		}
-	case Slack:
-		if target != SlackHost {
-			return errors.New("slack target: want " + SlackHost + "; the webhook address itself is the secret")
-		}
-	case Webhook:
-		u, err := url.Parse(target)
-		if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
-			return errors.New("webhook target: want an https address without a user or password")
-		}
-		// http trần chỉ tới một địa chỉ IP nội bộ viết thẳng, mà địa chỉ đó còn phải có trong egress.allow. Chữ ký giữ cho tin không bị sửa, không giữ cho nó kín.
-		addr, err := netip.ParseAddr(u.Hostname())
-		inside := err == nil && (addr.IsPrivate() || addr.IsLoopback())
-		if u.Scheme != "https" && (u.Scheme != "http" || !inside) {
-			return errors.New("webhook target: want https; plain http is only for an internal IP address")
-		}
-	}
-	return nil
-}
-
-// checkSecret kiểm bí mật của một kênh HTTP. Câu lỗi không chép lại nó.
-func checkSecret(kind Kind, secret logging.Secret) error {
-	switch s := secret.Reveal(); kind { //nolint:exhaustive // mật khẩu hộp thư không có dạng nào để kiểm
-	case Telegram:
-		if !telegramToken.MatchString(s) {
-			return errors.New("telegram secret: want the bot token given by BotFather, like 123456789:AA…")
-		}
-	case Slack:
-		if u, err := url.Parse(s); err != nil || u.Scheme != "https" || u.Host != SlackHost || !strings.HasPrefix(u.Path, "/services/") {
-			return errors.New("slack secret: want the whole webhook address, starting with https://" + SlackHost + "/services/")
-		}
-	case Webhook:
-		if len(s) < minSigningKey {
-			return fmt.Errorf("webhook secret: want a signing key of at least %d characters", minSigningKey)
-		}
-	}
-	return nil
-}
-
 // send gửi m tới kênh c. Trả nil khi và chỉ khi bên nhận trả 2xx.
 func (w webSender) send(ctx context.Context, c *Channel, secret logging.Secret, m Message) error {
 	// Kiểm lại lúc gửi: dòng trong bảng có thể do một bản khác ghi, và bí mật mở được không có nghĩa là nó đúng dạng.
-	if checkWeb(c.Kind, c.Target) != nil || checkSecret(c.Kind, secret) != nil {
+	k := kinds[c.Kind]
+	if k.request == nil || k.checkTarget(c.Target) != nil || k.checkSecret(c.Target, secret) != nil {
 		return errBadURL
 	}
-	var (
-		address string
-		body    any
-	)
-	switch c.Kind { //nolint:exhaustive // default là webhook; email không tới đây
-	case Telegram:
-		address = w.telegram + "/bot" + secret.Reveal() + "/sendMessage"
-		// Không đặt parse_mode: chữ của tin là chữ thuần, và một dấu * hay _ trong tên máy không làm hỏng hay đổi nghĩa tin (T-04).
-		body = map[string]any{"chat_id": c.Target, "text": cutUTF16(m.Subject+"\n\n"+m.Body, maxTelegram), "link_preview_options": map[string]bool{"is_disabled": true}}
-	case Slack:
-		address = secret.Reveal()
-		body = map[string]string{"text": slackText(m.Subject + "\n\n" + m.Body)}
-	default:
-		address = c.Target
-		body = webhookBody{Version: 1, ID: m.ID.String(), Kind: m.Kind, At: m.At.UTC(), Subject: m.Subject, Text: m.Body, Data: m.Payload}
-	}
+	address, body := k.request(w.telegram, c.Target, secret, m)
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -143,9 +75,10 @@ func (w webSender) send(ctx context.Context, c *Channel, secret logging.Secret, 
 		return errBadURL
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.Kind == Webhook {
-		req.Header.Set("Siem-Go-Delivery", m.ID.String())
-		req.Header.Set("Siem-Go-Signature", sign(secret, time.Now(), raw))
+	if k.headers != nil {
+		for name, value := range k.headers(secret, m, time.Now(), raw) {
+			req.Header.Set(name, value)
+		}
 	}
 	resp, err := w.http.Do(req)
 	if err != nil {
@@ -154,7 +87,7 @@ func (w webSender) send(ctx context.Context, c *Channel, secret logging.Secret, 
 	defer func() { _ = resp.Body.Close() }()
 	reply, _ := io.ReadAll(io.LimitReader(resp.Body, maxReply)) // đọc hết rồi mới đóng thì kết nối được dùng lại
 	if resp.StatusCode/100 != 2 {
-		return &statusError{code: resp.StatusCode, wait: askedToWait(c.Kind, resp, reply)}
+		return &statusError{code: resp.StatusCode, wait: askedToWait(k, resp, reply)}
 	}
 	return nil
 }
@@ -178,17 +111,12 @@ func sign(key logging.Secret, now time.Time, body []byte) string {
 	return "t=" + at + ",v1=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-// askedToWait đọc quãng chờ mà bên nhận yêu cầu, không quá maxWait: Telegram để trong thân JSON, nơi khác để ở Retry-After tính bằng giây.
-func askedToWait(kind Kind, resp *http.Response, reply []byte) time.Duration {
+// askedToWait đọc quãng chờ mà bên nhận yêu cầu, không quá maxWait: ở Retry-After tính bằng giây, hay trong thân nếu loại kênh có cách đọc.
+func askedToWait(k kindSpec, resp *http.Response, reply []byte) time.Duration {
 	seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
-	if kind == Telegram {
-		var t struct {
-			Parameters struct {
-				RetryAfter int `json:"retry_after"`
-			} `json:"parameters"`
-		}
-		if json.Unmarshal(reply, &t) == nil && t.Parameters.RetryAfter > 0 {
-			seconds = t.Parameters.RetryAfter
+	if k.waitIn != nil {
+		if n := k.waitIn(reply); n > 0 {
+			seconds = n
 		}
 	}
 	return min(max(time.Duration(seconds), 0)*time.Second, maxWait)

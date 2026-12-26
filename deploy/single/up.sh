@@ -78,10 +78,16 @@ sources=$(count_sources)
 # Nguồn smoke và token của nó, cho sự kiện thử mỗi 10 giây (LLD 06 mục 3.3). Chưa có nguồn nào thì chưa tạo: bảng nguồn rỗng là dấu hiệu
 # nối nhầm database (T-33), và nguồn này sẽ che nó. Muốn tắt sự kiện thử thì để dòng SINGLE_SMOKE_TOKEN= trống trong tokens.env.
 if [ "$sources" -gt 0 ] && ! grep -qs '^SINGLE_SMOKE_TOKEN=' "$dir/tokens.env"; then
-  token=$(compose --progress quiet run --rm -T siemctl smoke setup 2>/dev/null)
-  [ -n "$token" ] || { echo "up: siemctl smoke setup không in ra token" >&2; exit 1; }
-  (umask 077 && printf 'SINGLE_SMOKE_TOKEN=%s\n' "$token" >>"$dir/tokens.env")
-  echo "up: đã bật sự kiện thử mỗi 10 giây; xem bằng: $dir/siemctl smoke status"
+  # Không bật được thì nói ra rồi đi tiếp: thiếu phép đo thì bản cài vẫn nhận log, còn dừng ở đây là siem-go đứng ở bản cũ, hay chưa chạy.
+  said=$(mktemp)
+  if token=$(compose --progress quiet run --rm -T siemctl smoke setup 2>"$said") && [ -n "$token" ]; then
+    (umask 077 && printf 'SINGLE_SMOKE_TOKEN=%s\n' "$token" >>"$dir/tokens.env")
+    echo "up: đã bật sự kiện thử mỗi 10 giây; xem bằng: $dir/siemctl smoke status"
+  else
+    echo "up: CHƯA bật được sự kiện thử, nên chưa ai đo cửa nhận; lần chạy up.sh sau sẽ thử lại. siemctl smoke setup nói:" >&2
+    cat "$said" >&2
+  fi
+  rm -f "$said"
 fi
 # --force-recreate: đổi siem.yaml hay secrets.env thì Compose không thấy gì khác, nên để yên container cũ
 # với cấu hình cũ.

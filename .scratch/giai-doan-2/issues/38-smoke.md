@@ -21,3 +21,5 @@
 
 - Chưa khai kênh nào thì chặng 7 hỏng, có chủ ý: bản cài hằng ngày sẽ dừng ở đó tới khi có kênh đầu tiên (ticket 31, 32).
 - Sáu chặng đầu đã chạy trên bản cài một máy dựng từ image (`make single-check`).
+
+**26/12/2026, Claude, sau rà soát mã:** ô đầu ở trên đúng với năm chặng: bài E2E tắt tiến trình thật nên chỉ hỏng được ở chặng 1, 3, 4, 6, 7. Chặng 2 và 5 giờ có `TestSmoke_StopsAtTheBrokenStage`, phá đủ bảy chặng theo ba kiểu bằng chặng giả.
