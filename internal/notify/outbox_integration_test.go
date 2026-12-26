@@ -421,6 +421,11 @@ func TestChannel_RedHandsOverBacklog(t *testing.T) {
 		if _, sent := web.last(); n < 3 && sent != 0 {
 			t.Fatalf("phone đã nhận %d tin khi mail mới hỏng %d lần", sent, n)
 		}
+		// Sau lần thứ ba thì không hẹn lại nữa. Hẹn lại là có lần thử thứ tư còn đang bay lúc bài chữa máy chủ rồi gọi Retry,
+		// và lần hỏng đó ghi quãng lùi mới đè lên chỗ Retry vừa xoá (TD-45).
+		if n == 3 {
+			break
+		}
 		p.exec(t, "UPDATE siem.notify_channels SET retry_at = now() WHERE name = 'mail'")
 		p.exec(t, "UPDATE siem.outbox SET next_attempt_at = now() WHERE sent_at IS NULL")
 	}
