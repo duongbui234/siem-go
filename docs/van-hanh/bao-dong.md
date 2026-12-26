@@ -15,10 +15,10 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
 |---|---|---|---|---|
 | `ingest-failing` | Gấp | Cửa nhận đang từ chối sự kiện thử, nên cũng đang từ chối nguồn thật | Log của `ingest`; Kafka có sống không | Dừng hai trong ba broker Kafka, chờ hai phút |
-| `search-late` | Gấp | Log nhận được mà 60 giây sau chưa tìm thấy | `store-late` có mở không; log của `event-sink` | Dừng `event-sink`, chờ vài phút |
+| `search-late` | Gấp | Log nhận được mà 60 giây sau chưa tìm thấy | `store-late` có mở không; log của `event-sink` | Trỏ riêng `event-sink` vào một database khác đã migrate (`SIEM_CLICKHOUSE_DATABASE`), chờ mười một phút: hàng đợi vẫn vơi mà tìm không thấy. Dừng `event-sink` thì tin là `store-late` |
 | `store-late` | Gấp | Log nhận từ hơn 5 phút trước vẫn nằm trong Kafka | ClickHouse có sống không; log của `normalizer`, `event-sink` | Dừng ClickHouse, chờ sáu phút |
-| `queue-filling:` | Nhẹ từ 50% hay đầy trong 6 giờ; gấp từ 80% hay đã phải ngừng | Kafka sắp hết chỗ cho phần chưa đọc; ở 90% siem-go ngừng nhận | Như `store-late`. Kho sống lại thì tự vơi | `retention.bytes` nhỏ, dừng ClickHouse, cho `loggen` chạy |
-| `queue-unmeasured` | Gấp | Năm phút không đo được hàng đợi | Kafka có trả lời không; tài khoản có quyền Describe không | Dừng cả ba broker, chờ sáu phút |
+| `queue-filling:` | Nhẹ từ 50% hay đầy trong 6 giờ; gấp từ 80% hay đã phải ngừng | Kafka sắp hết chỗ cho phần chưa đọc; ở 90% siem-go ngừng nhận | Như `store-late`. Kho sống lại thì tự vơi | Không chạy `normalizer`; khi siem-go đã chạy, hạ `retention.bytes` của `ingest.raw` (hạ trước thì siem-go không chịu khởi động), rồi gửi log |
+| `queue-unmeasured` | Gấp | Năm phút không đo được hàng đợi | Kafka có trả lời không; tài khoản có quyền Describe không | Mới chỉ bài diễn tập làm được: cắt đường riêng từ `jobs` tới Kafka. Dừng cả ba broker thì tin là `ingest-failing` |
 | `source-silent:` | Nhẹ | Một nguồn ngừng gửi quá ngưỡng của nó | Máy đó có sống không; bộ chuyển log có chạy không. Nguồn vốn thưa log thì `siemctl source health` gợi ý ngưỡng. Cửa nhận vừa hỏng thì siem-go đợi nó thông lại 5 phút rồi mới đổ cho nguồn | Dừng `loggen`, chờ chín phút |
 
 ## Kho có đủ không
@@ -26,7 +26,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
 |---|---|---|---|---|
 | `reconcile-stuck` | Gấp | Kho thiếu sự kiện đã nhận, và đọc bù từ Kafka không lấy lại được | `siemctl reconcile status`; log của `jobs` | Tạo row policy che bảng `events` khỏi tài khoản `siem_reader`: đọc bù ghi xong mà vẫn không thấy |
-| `reconcile-lost` | Gấp, đứng yên tới khi có người xác nhận | Sự kiện đã trả 200 mà không còn ở đâu nữa | Xem dải nào, lúc nào; ghi lại vì sao; rồi `siemctl reconcile ack` | `siemctl reconcile run -partition … -mark-lost` trên một dải thử |
+| `reconcile-lost` | Gấp, đứng yên tới khi có người xác nhận | Sự kiện đã trả 200 mà không còn ở đâu nữa | Xem dải nào, lúc nào; ghi lại vì sao; rồi `siemctl reconcile ack` | Trên lab: xoá sự kiện khỏi kho và bản ghi khỏi `events.norm`, rồi `siemctl reconcile run -partition … -mark-lost` trên dải đó |
 | `reconcile-excused-` | Gấp | Một partition có quá nhiều chỗ thiếu có lý do, nên chỉ phần mới được kiểm | Vì sao nhiều bản ghi vào topic lỗi đến vậy | Chỉ có trong bài thử |
 | `retention-ttl` | Gấp | Bảng sự kiện không còn xoá log theo hạn đã khai | Ai vừa sửa bảng? `siemctl retention show` | Đổi tay TTL của bảng `events` |
 | `retention-class-` | Gấp | Log mới nhất của một lớp mang hạn khác số đã khai | `siemctl retention show`; `normalizer` có đang chạy bằng bản chụp cũ không | Sửa tay hạn trong PostgreSQL, bỏ qua `siemctl` |
@@ -36,7 +36,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
 |---|---|---|---|---|
-| `rule-late:` | Nhẹ sau 5 phút, gấp sau 1 giờ | Luật chưa xét tới bây giờ, nên chuyện vừa xảy ra chưa thành cảnh báo | `siemctl rule status`; kho có chậm không | Dừng ClickHouse, chờ bảy phút |
+| `rule-late:` | Nhẹ sau 5 phút, gấp sau 1 giờ | Luật chưa xét tới bây giờ, nên chuyện vừa xảy ra chưa thành cảnh báo | `siemctl rule status`; kho có chậm không | Mới chỉ bài diễn tập làm được: cắt đường riêng từ `jobs` tới ClickHouse lúc không có log nào đang tới. Dừng cả ClickHouse thì tin là `store-late` |
 | `rule-disabled:` | Gấp | Luật bị ngắt vì ba lần hết giờ hay hết bộ nhớ, và không tự chạy lại | Viết câu truy vấn nhẹ hơn, tăng `version` | Một luật thử quét cả kho |
 | `rule-gap:` | Nhẹ, tự đóng sau 24 giờ | Có quãng mà luật không xét, và sẽ không xét nữa | `siemctl rule status` nói quãng nào và vì sao; cần thì tự truy vấn quãng đó | Tắt máy hơn 72 giờ, hay gửi log có giờ cũ hơn 96 giờ |
 
@@ -50,7 +50,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | `archive-unprotected` | Gấp | Bucket không giữ phiên bản hay không có khoá chống xoá, nên chưa gửi gì | `siemctl archive status` nói thiếu gì | Khai một bucket không có khoá chống xoá |
 | `archive-missing` | Gấp | Tệp đã gửi nay không còn trong kho đối tượng | Ai có quyền xoá? `siemctl archive verify -all` | Xoá đúng phiên bản một tệp, bằng khoá chủ |
 | `archive-tampered` | Gấp | Tệp đã gửi bị đè hay bị ẩn; bản gốc vẫn tải về được | Khoá nào đã làm việc đó? Đổi khoá | Ghi đè một tệp bằng khoá của `jobs` |
-| `wal-late` | Nhẹ sau 10 phút, gấp sau 1 giờ | WAL của PostgreSQL chưa ra khỏi máy, và đang dồn trên ổ | Mạng; `docker compose logs postgres` | Dừng SeaweedFS của lab |
+| `wal-late` | Nhẹ sau 10 phút, gấp sau 1 giờ | WAL của PostgreSQL chưa ra khỏi máy, và đang dồn trên ổ | Mạng; `docker compose logs postgres` | Trên một PostgreSQL tạm có `archive_command` luôn hỏng: `SELECT pg_switch_wal()`, chờ mười một phút |
 | `backup-late` | Gấp | 49 giờ chưa có bản sao lưu PostgreSQL nào đạt; mỗi ngày phải có một bản | `journalctl -u siem-go-backup` | Tắt hẹn giờ của sao lưu hai ngày |
 | `backup-nearly-full` | Nhẹ | Kho sao lưu PostgreSQL sắp quá `recovery.max_bytes` | siem-go không tự chặn phần này: giảm số bản giữ, hay tăng trần | Đặt trần sát phần đã dùng |
 | `restore-verify-late` | Gấp | Hơn tám ngày chưa lần khôi phục thử nào đạt, nên chưa biết bản sao lưu dùng được không | `journalctl -u siem-go-restore-verify`; `siemctl restore verify` | Tắt hẹn giờ của khôi phục thử tám ngày |
@@ -67,12 +67,18 @@ Hai chuyện không nằm trong bảng, vì siem-go không báo được chúng:
 
 ## Đã kêu thật chưa
 
-Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đã chạy: cả 28 khoá ở trên mỗi khoá có ít nhất một thư thật qua Gmail, từ các bản cài tạm trên lab (`make alarm-drill` kèm `SIEM_DRILL_MAIL`). Cả lượt 16 phút, 28 sự cố thành tin. 5 sự cố đi kèm một nguyên nhân (luật trễ, việc nền trễ) không thành tin trong lúc bài còn chạy.
+Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đã chạy: cả 28 khoá ở trên mỗi khoá có ít nhất một thư thật qua Gmail, từ các bản cài tạm trên lab (`make alarm-drill` kèm `SIEM_DRILL_MAIL`). Cả lượt 16 phút, 28 sự cố thành tin ([bản ghi của lượt đó](../nghien-cuu/2026-12-27-dien-tap-bao-dong.md)). Cùng đêm bài được sửa theo rà soát mã, chủ yếu bỏ chờ quãng cố định và kiểm chặt hơn, rồi chạy lại với máy nhận giả: 28/28 khoá, 28 sự cố thành tin. 5 sự cố đi kèm một nguyên nhân (luật trễ, việc nền trễ) không thành tin trong lúc bài còn chạy.
 
 Điều lượt đó **chưa** chứng minh:
 
 | Khoá | Vì sao yếu hơn một lần hỏng thật |
 |---|---|
+| `ingest-failing`, `store-late`, `queue-unmeasured`, `rule-late:`, `job-late:` | Chỉ đường nối của một tiến trình bị cắt, bằng bộ quay số của bài; không dịch vụ nào bị dừng. Dừng thật ClickHouse và Kafka đã thử riêng cho tin `store-late` và `ingest-failing` (đoạn cuối mục này) |
+| `search-late` | `event-sink` ghi sang một database khác, không phải một kho chậm thật |
+| `queue-filling:` | Trần của `ingest.raw` bị hạ còn 4 MB và `normalizer` không chạy |
+| `reconcile-stuck` | Kho bị che bằng một row policy |
+| `retention-class-` | Số ngày giữ và giờ đổi hạn (lùi hai tiếng) được ghi thẳng vào PostgreSQL |
+| `wal-late` | Lệnh lưu WAL luôn hỏng, không phải mất mạng tới kho sao lưu |
 | `rule-disabled:` | Lỗi hết giờ được tiêm vào bộ đánh giá luật, không phải một câu truy vấn nặng thật |
 | `rule-gap:`, `backup-late`, `backup-nearly-full`, `restore-verify-late` | Mốc thời gian và trạng thái việc được ghi thẳng vào PostgreSQL, vì chờ thật mất nhiều ngày |
 | `reconcile-excused-` | 10.001 dải được ghi thẳng vào bảng, không phải hơn mười nghìn bản ghi hỏng thật |

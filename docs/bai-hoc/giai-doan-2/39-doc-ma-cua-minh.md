@@ -4,15 +4,17 @@
 
 siem-go giờ có 28 báo động. Ba thứ phải khớp nhau: báo động trong mã, bài làm nó kêu, và bảng mà người vận hành đọc lúc ba giờ sáng. Người ta thêm báo động thứ 29 rồi quên bảng, đổi tên một số đo rồi quên ô Grafana, thêm một khoá cấu hình rồi quên nối. Không gì hỏng ngay cả. Ticket thêm ba bài test đọc mã nguồn để bắt những chỗ quên đó:
 
-- `TestAlarms_EveryOneCanFire`: mỗi khoá sự cố có ít nhất một bài nêu nó, một kịch bản diễn tập chờ tin của nó (mục 7), và một dòng trong [bao-dong.md](../../van-hanh/bao-dong.md).
+- `TestAlarms_EveryOneCanFire`: mỗi khoá sự cố có ít nhất một bài nêu nó, một kịch bản diễn tập chờ tin của nó, và một dòng trong [bao-dong.md](../../van-hanh/bao-dong.md).
 - `TestDashboards_MetricsExist`: mỗi số đo trong bảng Grafana có trong mã.
 - `TestConfig_EveryKeyIsRead`: mỗi khoá cấu hình có chỗ dùng.
+
+Đọc chữ thì không chứng minh được báo động kêu. Phần đó là bài diễn tập [`drill_test.go`](../../../internal/e2e/drill_test.go): mỗi kịch bản dựng một bản cài riêng, làm hỏng một thứ, rồi chờ tới khi tin được đánh dấu đã gửi. `make alarm-drill` chạy cả bộ với máy nhận giả (khoảng 20 phút); thêm `SIEM_DRILL_MAIL` thì ra thư thật.
 
 Lab có thêm một bảng Grafana, một tệp luật Prometheus mẫu, và bỏ Jaeger, thứ chưa ai gửi gì vào.
 
 ## 2. Đi theo một đầu vào
 
-Tệp `internal/detect/check.go` có dòng:
+Đầu vào là khoá `rule-late:`. Tệp `internal/detect/check.go` có dòng:
 
 ```go
 late = append(late, lease.Problem{Key: "rule-late:" + s.ID, Urgent: …})
@@ -33,6 +35,16 @@ Rồi bài tìm `rule-late:` ở ba chỗ: trong mọi hằng chuỗi của các
 
 Lần chạy đầu tiên bài bắt được hai khoá, `archive-nearly-full` và `restore-verify-late`: có bài làm chúng kêu, nhưng không bài nào so khoá. Đổi nhầm khoá của chúng thì trước đó không ai biết.
 
+Cùng khoá đó trong bài diễn tập, hàm `storeCutForJobs`:
+
+```go
+store, _ := d.runCuttable("jobs", app.WithClickHouseDial) // jobs trong một goroutine, nối ClickHouse qua một Dialer cắt được
+d.waitFor(5*time.Minute, "xét mỗi luật được một lần", …)  // hỏi siem.rule_state mỗi 5 giây; đủ 2 luật → đi tiếp
+d.noneYet("rule-late:", "job-late:")                      // 0 sự cố → đi tiếp; đã có thì Fatalf "kết quả giả"
+store.Cut()                                               // từ đây jobs không nối được ClickHouse, không có log nào đang tới
+d.waitSent(30*time.Minute, "rule-late:", "job-late:source-check") // hỏi siem.outbox; rule-late: đi sau khoảng 12 phút
+```
+
 ## 3. Khái niệm mới
 
 **`go/parser` và `go/ast` nằm trong thư viện chuẩn.** Trình biên dịch Go được viết bằng Go, và phần đọc mã của nó ai cũng dùng được. Tương đương trong TypeScript là `ts.createSourceFile`, nhưng phải kéo cả gói `typescript` về.
@@ -45,16 +57,33 @@ Lần chạy đầu tiên bài bắt được hai khoá, `archive-nearly-full` v
 
 **Bài đọc mã phải tự nghi ngờ mình.** Cả ba bài đếm xem mình thấy được bao nhiêu thứ, và đỏ khi quá ít. Không có dòng đó thì đổi tên thư mục là bài tìm thấy 0 báo động, và 0 báo động thì cái nào cũng đạt.
 
+**Method expression.** Bảng kịch bản của bài diễn tập là `map[string]func(*drill)` và giá trị viết `(*drill).storeLate`. Đó là phương thức được lấy ra như một hàm thường, đối tượng nhận thành tham số đầu: `play(newDrill(t))` chính là `newDrill(t).storeLate()`. Gần với `Drill.prototype.storeLate.call(d)` trong TypeScript, nhưng có kiểm kiểu.
+
+**Struct nhúng.** `type drill struct { *install; … }` cho `d.chDB`, `d.siemctl(…)`, `d.postIngest(…)` dùng thẳng như của `drill`. Đây là ghép, không phải kế thừa: phương thức của `install` không biết nó đang nằm trong `drill`.
+
+**`t.Cleanup` chạy ngược thứ tự đăng ký.** Trong `runCuttable`, `dialer.Restore` đăng ký sau `run` nên chạy trước: đường nối được trả lại rồi tiến trình mới tắt, để việc tắt không kẹt vào một ClickHouse đang bị cắt. Database dựng đầu tiên nên bị xoá sau cùng.
+
+**`sync.OnceFunc`.** Hàm tắt mà `run` trả về vừa được kịch bản gọi giữa chừng (đổi cấu hình rồi bật lại), vừa được `t.Cleanup` gọi lần nữa. `OnceFunc` làm lần thứ hai không làm gì.
+
+**Chờ điều kiện, không ngủ một quãng.** `waitFor` hỏi mỗi 5 giây một câu về trạng thái thật ("kho đã có 50 sự kiện chưa", "luật đã xét chưa"). Ngủ 30 giây thì máy chậm sẽ phá trước khi có gì để phá, còn máy nhanh thì đợi thừa.
+
+Hai bẫy gặp lúc viết bài, đều là chuyện của chính siem-go:
+
+- Kafka nén cả lô. Lượt nháp của `queue-filling:` gửi 30 MB toàn chữ `A` và hàng đợi đầy 0,3%. Muốn lấp thật thì phải gửi byte ngẫu nhiên.
+- Kho đối tượng không tới được thì tin là `job-late:archive`, không phải `archive-late`: độ trễ chỉ được tính ở một lượt xuất chạy xong.
+
 ## 4. Vì sao không làm cách khác
 
 - **Một danh sách khai tay trong mã.** Thêm một chỗ nữa để quên.
 - **`grep` trong một script shell.** Tìm được chữ, không phân biệt được chú thích với mã, và không ghép được `prefix + "many"`.
 - **Sinh bảng từ mã.** Bảng cần "làm gì tiếp" và "cho kêu thử thế nào", thứ không có trong mã. Bài chỉ giữ cho nó không thiếu dòng.
 - **Viết thành một linter riêng.** Ba bài test chạy trong một phần mười giây, và ai cũng biết cách đọc một bài test.
+- **Diễn tập bằng cách dừng dịch vụ thật của lab.** Các kịch bản không chạy song song được, vì dừng ClickHouse thì mọi kịch bản khác cũng mất kho. Cắt đường nối của một tiến trình thì được, đổi lại nó yếu hơn một lần hỏng thật. Chỗ nào yếu hơn được kê ở [bảng báo động](../../van-hanh/bao-dong.md#đã-kêu-thật-chưa).
+- **Bài chỉ chờ tin, không kiểm trước lúc phá.** Lượt nháp đầu, `ingest-failing` "đạt" sau 0 giây: URL của sự kiện thử thiếu đuôi `/ingest` nên nó đã kêu từ trước khi bài cắt Kafka. Vì vậy có `noneYet`.
 
 ## 5. Thử phá
 
-Đã tự thử ngày 26/12/2026.
+Đã tự thử ngày 26/12/2026, dòng cuối ngày 27/12/2026.
 
 | Đổi | Thấy gì |
 |---|---|
@@ -62,52 +91,15 @@ Lần chạy đầu tiên bài bắt được hai khoá, `archive-nearly-full` v
 | Thêm một dòng vào bảng cho báo động không có thật | Cùng bài |
 | Đổi tên số đo `siem_unstored_age_seconds` | `TestDashboards_MetricsExist`: nêu hai tệp đang dùng tên cũ |
 | Thêm khoá `notify.quiet_hours` mà không nối | `TestConfig_EveryKeyIsRead` |
-| Trong `drill_test.go`, đổi `waitSent(…, "reconcile-stuck")` thành khoá khác | `TestAlarms_EveryOneCanFire`: `reconcile-stuck` không có kịch bản nào chờ tin (thử ngày 27/12/2026) |
+| Trong `drill_test.go`, đổi `waitSent(…, "reconcile-stuck")` thành khoá khác | `TestAlarms_EveryOneCanFire`: `reconcile-stuck` không có kịch bản nào chờ tin |
 
 ## 6. Tự kiểm
 
 1. Một bài nêu đúng khoá trong một câu `t.Errorf` mà không làm nó kêu. `TestAlarms_EveryOneCanFire` có bị lừa không?
-   <details><summary>Đáp</summary>Có. Nó tìm chữ, không tìm hành vi. Nó bắt được "quên", không bắt được "cố tình viết cho có". Phần kêu thật nằm ở bài diễn tập (mục 7): chạy nó thì mỗi khoá phải thành một tin thật.</details>
+   <details><summary>Đáp</summary>Có. Nó tìm chữ, không tìm hành vi. Nó bắt được "quên", không bắt được "cố tình viết cho có". Phần kêu thật nằm ở bài diễn tập: chạy nó thì mỗi khoá phải thành một tin.</details>
 2. Vì sao `parseRepo` dùng `parser.SkipObjectResolution`?
    <details><summary>Đáp</summary>Mặc định bộ phân tích còn nối mỗi tên với chỗ khai của nó trong cùng tệp. Bài này không dùng, và bỏ đi thì nhanh hơn. Tài liệu của gói cũng khuyên bỏ.</details>
 3. `TestConfig_EveryKeyIsRead` so theo tên trường. Hai mục cùng có trường `Bucket`, và một cái không ai đọc. Bài có bắt được không?
    <details><summary>Đáp</summary>Không: cái được đọc che cho cái kia. Muốn chính xác thì phải có <code>go/types</code>. Đánh đổi này ghi ngay trên hàm.</details>
-
-## 7. Bài diễn tập: làm mọi báo động kêu thật
-
-Ba bài trên chỉ đọc chữ. [`drill_test.go`](../../../internal/e2e/drill_test.go) làm phần còn lại: mỗi kịch bản dựng một bản cài riêng, làm hỏng một thứ, rồi chờ tới khi tin được đánh dấu đã gửi. `make alarm-drill` chạy cả bộ với máy nhận giả; thêm `SIEM_DRILL_MAIL` thì ra thư thật.
-
-Đi theo kịch bản `chua-vao-kho`:
-
-```go
-store, restore := d.cut()                       // Dialer cắt được; chưa cắt gì
-logs, _ := d.run("all", nil, app.WithClickHouseDial(store.Dial)) // cả siem-go trong một goroutine, nối ClickHouse qua Dialer đó
-restore()                                       // t.Cleanup(store.Restore), đăng ký SAU run nên chạy TRƯỚC lúc tắt
-d.noneYet("store-late")                         // 0 sự cố mang khoá này → đi tiếp; đã có thì Fatalf "kết quả giả"
-store.Cut()                                     // từ đây ClickHouse không nối được
-d.send(listenAddr(d.t, logs.String(), "http ingest listening"), 20) // 20 dòng, cửa nhận trả 200: đã nằm trong Kafka
-d.waitSent(20*time.Minute, "store-late")        // hỏi siem.outbox mỗi 5 giây; tin đi sau khoảng 6 phút thì trả về
-```
-
-**Method expression.** Bảng kịch bản là `map[string]func(*drill)` và giá trị viết `(*drill).storeLate`. Đó là phương thức được lấy ra như một hàm thường, đối tượng nhận thành tham số đầu: `play(newDrill(t))` chính là `newDrill(t).storeLate()`. Gần với `Drill.prototype.storeLate.call(d)` trong TypeScript, nhưng có kiểm kiểu.
-
-**Struct nhúng.** `type drill struct { *install; … }` cho `d.chDB`, `d.siemctl(…)` dùng thẳng như của `drill`. Đây là ghép, không phải kế thừa: phương thức của `install` không biết nó đang nằm trong `drill`.
-
-**`t.Cleanup` chạy ngược thứ tự đăng ký.** Database được dựng trước nên bị xoá sau cùng; tiến trình siem-go bật sau nên tắt trước khi database mất; `restore` đăng ký sau nữa nên nối lại mạng trước khi tắt, để việc tắt không kẹt vào một ClickHouse đang bị cắt.
-
-**`sync.OnceFunc`.** Hàm tắt mà `run` trả về vừa được kịch bản gọi giữa chừng (đổi cấu hình rồi bật lại), vừa được `t.Cleanup` gọi lần nữa. `OnceFunc` làm lần thứ hai không làm gì.
-
-**Chốt `noneYet`.** Lượt nháp đầu, `ingest-failing` "đạt" sau 0 giây: URL của sự kiện thử thiếu đuôi `/ingest` nên nó đã kêu từ trước khi bài cắt Kafka. Một bài chỉ chờ tin thì không phân biệt được hai trường hợp đó.
-
-Không phải dòng nào cũng hỏng thật:
-
-| Cách dựng | Khoá |
-|---|---|
-| Hỏng thật (cắt kết nối, xoá dữ liệu, đổi TTL, phá tệp, ổ nhỏ, lệnh lưu WAL hỏng, kênh trỏ vào cổng chết) | phần lớn |
-| Tiêm ở mã: bộ đánh giá luật trả lỗi hết giờ | `rule-disabled:` |
-| Ghi thẳng mốc hay dòng cũ vào PostgreSQL, vì chờ thật mất nhiều ngày hay cần hàng vạn bản ghi hỏng | `rule-gap:`, `backup-late`, `backup-nearly-full`, `restore-verify-late`, `reconcile-excused-`; `archive-late` mất sự kiện thật nhưng giả mốc ba ngày |
-
-Hai thứ bài này dạy về chính siem-go:
-
-- Kafka nén cả lô. Lượt nháp của `queue-filling:` gửi 30 MB toàn chữ `A` và hàng đợi đầy 0,3%. Muốn lấp thật thì phải gửi byte ngẫu nhiên.
-- Kho đối tượng không tới được thì tin là `job-late:archive`, không phải `archive-late`: độ trễ chỉ được tính ở một lượt xuất chạy xong.
+4. `diskLow` đã chờ được tin `disk-low`. Sao còn phải đọc câu tóm tắt của sự cố?
+   <details><summary>Đáp</summary>Một khoá gộp ổ của ClickHouse và ổ của Kafka. Máy dev gần đầy thì ổ Kafka của lab làm nó kêu, và ổ 13 GB dựng cho bài chẳng thử được gì.</details>

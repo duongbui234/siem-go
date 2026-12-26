@@ -209,6 +209,11 @@ if pause "$nhip" SINGLE_HEARTBEAT_API_KEY=khoa-chuong-thu \
   ok "heartbeat-pause.sh gọi đúng lệnh tạm dừng, khoá không nằm trên dòng lệnh"
 else bad "heartbeat-pause.sh" "không gọi, gọi sai, hay để khoá trên dòng lệnh"; fi
 pause SINGLE_HEARTBEAT_API_KEY=khoa-chuong-thu && [ ! -e "$work/curl.args" ] && ok "chưa khai chuông thì không làm gì" || bad "heartbeat-pause.sh" "gọi khi chưa khai chuông"
+# Docker Compose nhận giá trị đặt trong dấu nháy và bỏ nháy đi, nên script đọc cùng tệp đó cũng phải vậy.
+if pause "SIEM_NOTIFY_HEARTBEAT_URL=\"https://hc-ping.com/$ma\"" "SINGLE_HEARTBEAT_API_KEY='khoa-chuong-thu'" \
+  && grep -qF "checks/$ma/pause\"" "$work/curl.stdin" && grep -qF 'X-Api-Key: khoa-chuong-thu"' "$work/curl.stdin"; then
+  ok "giá trị đặt trong dấu nháy vẫn đọc đúng"
+else bad "heartbeat-pause.sh" "giữ nguyên dấu nháy của secrets.env"; fi
 ! pause "$nhip" && [ ! -e "$work/curl.args" ] && ok "thiếu khoá API thì hỏng, và nói ra" || bad "heartbeat-pause.sh" "thiếu khoá mà vẫn thoát 0"
 ! pause SIEM_NOTIFY_HEARTBEAT_URL=https://vi-du.test/ping SINGLE_HEARTBEAT_API_KEY=k && [ ! -e "$work/curl.args" ] \
   && ok "chuông của dịch vụ khác thì không gửi khoá đi đâu" || bad "heartbeat-pause.sh" "gửi khoá tới một địa chỉ lạ"

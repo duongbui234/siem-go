@@ -79,19 +79,20 @@ type accepted struct {
 	Truncated int    `json:"truncated"`
 }
 
-// post gửi body tới POST /ingest bằng token của web-01 và mã lô batch, đòi 200 rồi trả thân. Cửa HTTP
-// của bản cài trong bài chạy TLS vì bài khai chứng chỉ; client chỉ tin CA của bài.
-func (r *running) post(t *testing.T, batch string, body []byte) accepted {
+// postIngest gửi body tới POST /ingest của cửa ở addr bằng token của bản cài, qua TLS tin đúng CA của bài, và trả mã HTTP cùng
+// thân đọc được. Không tự đòi 200: người gọi quyết câu trả lời nào là đúng (bài hàng đợi đầy chờ 503). Lỗi mạng thì hỏng bài
+// ngay; err trả về chỉ nói thân không đọc được thành accepted.
+func (in *install) postIngest(t *testing.T, addr, batch string, body []byte) (status int, got accepted, err error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+r.http+"/ingest", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+addr+"/ingest", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+r.in.token)
+	req.Header.Set("Authorization", "Bearer "+in.token)
 	req.Header.Set("Idempotency-Key", batch)
-	caPEM, err := os.ReadFile(r.in.pki.CAFile)
+	caPEM, err := os.ReadFile(in.pki.CAFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,9 +105,17 @@ func (r *running) post(t *testing.T, batch string, body []byte) accepted {
 		t.Fatalf("POST /ingest: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	var got accepted
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /ingest: %d %+v %v", resp.StatusCode, got, err)
+	err = json.NewDecoder(resp.Body).Decode(&got)
+	return resp.StatusCode, got, err
+}
+
+// post gửi body tới POST /ingest bằng token của web-01 và mã lô batch, đòi 200 rồi trả thân. Cửa HTTP
+// của bản cài trong bài chạy TLS vì bài khai chứng chỉ; client chỉ tin CA của bài.
+func (r *running) post(t *testing.T, batch string, body []byte) accepted {
+	t.Helper()
+	status, got, err := r.in.postIngest(t, r.http, batch, body)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("POST /ingest: %d %+v %v", status, got, err)
 	}
 	return got
 }
