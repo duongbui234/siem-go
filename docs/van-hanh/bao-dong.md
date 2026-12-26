@@ -69,13 +69,12 @@ Hai chuyện không nằm trong bảng, vì siem-go không báo được chúng:
 
 `TestAlarms_EveryOneCanFire` chỉ biết có bài nêu khoá đó, không biết bài ấy có làm báo động kêu thật hay không. Vì vậy vẫn cần bảng này.
 
-Bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đòi mỗi dòng ở trên có một thư thật. Chưa có thư nào, vì chưa khai kênh thật nào. Những gì đã đo trên hệ thật, chưa qua thư:
+Bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đòi mỗi dòng ở trên có một thư thật. Mới có một dòng có thư thật: `source-silent:`, ngày 26/12/2026, trên bản cài hằng ngày chứ không trên lab (dừng `loggen`: sự cố mở sau 8 phút 40 giây, đúng một thư, tự đóng sau 53 giây khi bật lại). Những gì đã đo trên hệ thật, chưa qua thư:
 
 | Khoá | Ngày | Thấy gì |
 |---|---|---|
 | `ingest-failing` | 26/12/2026 | Kafka treo, mở sau 77 giây |
 | `store-late` | 26/12/2026 | ClickHouse chết, mở sau 6 phút; sống lại thì đóng sau 1 phút |
-| `source-silent:` | 26/12/2026 | Nguồn ngừng gửi, mở sau 8 phút 41 giây; gửi lại thì đóng sau 1 phút |
 | `disk-low` | 26/12/2026 | Tự kêu trên máy dev khi còn 11,8 GB |
 
 Cắt thật ClickHouse, rồi Kafka, mỗi lần 14 phút, với một webhook thử nhận tin (26/12/2026): mỗi lần đúng một tin về nguyên nhân, dù `siemctl issues` có tới sáu sự cố. Một nguồn chết cùng lúc thì có tin của riêng nó, 5 phút sau khi mọi thứ thông lại.
