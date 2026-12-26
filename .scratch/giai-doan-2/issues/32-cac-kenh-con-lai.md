@@ -1,6 +1,6 @@
 # 32: Telegram, Slack, webhook, và kênh nhận thay
 
-**Status:** ready-for-human
+**Status:** done
 **Loại:** feat
 **Khu vực:** notify
 **Thiết kế:** mục 3.7 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
@@ -12,7 +12,7 @@
 
 **Kiểm nhanh:** `siemctl notify test dien-thoai`: một tin Telegram thật
 
-- [ ] **Cần ddevtk:** một bot Telegram, token nhập qua ô riêng. Thử một tin thật trước khi viết tiếp
+- [x] **Cần ddevtk:** một bot Telegram, token nhập qua ô riêng. Thử một tin thật trước khi viết tiếp
 - [x] `TestChannel_RedHandsOverBacklog`: hỏng ba lần liền thì kênh đỏ, kênh khác nhận cả tin cũ
 - [x] Quá 20 tin chờ thì gom thành một; 429 thì chờ đúng số giây được bảo
 - [x] Chữ ký HMAC của webhook; `<!channel>` của Slack và Markdown của Telegram không có tác dụng (T-04)
@@ -27,3 +27,5 @@
 - Khi có token: `siemctl notify add dien-thoai -kind telegram -target <mã cuộc trò chuyện>`, rồi `siemctl notify test dien-thoai`.
 
 **26/12/2026, Claude, sau rà soát mã:** cả địa chỉ của webhook giờ là bí mật: `siemctl notify add <tên> -kind webhook` hỏi địa chỉ rồi khoá ký, không nhận `-target`. Tắt một kênh thì tin nó còn nợ sang kênh khác. Bên nhận bảo chờ bao lâu thì cả tin lẫn kênh chờ đúng chừng ấy.
+
+**26/12/2026, Claude:** xong. Kênh `dien-thoai` đã khai trên bản cài hằng ngày; tin thử đi sau 4 giây và ddevtk thấy nó trên Telegram. `siemctl smoke` đạt đủ 7 chặng, báo qua cả hai kênh sau 30,7 giây.
