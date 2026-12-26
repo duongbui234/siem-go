@@ -27,3 +27,5 @@
 - `make check`, `make test-integration`, `make e2e`, `make recovery-test`, `make single-check` đều xanh; CI xanh.
 - Lượt soát mã cả nửa đầu tìm ra bảy chỗ sai về hành vi, đã sửa ở `8039d27`. Nặng nhất: bản lưu đứng mãi trước một dải mà cả kho lẫn Kafka không còn, và không báo gì.
 - LLD 06 là bản nháp, chờ ddevtk đọc mục 12 của nó.
+
+**27/12/2026, Claude:** bài 3 đã ghi lượt đầu vào spec (đạt, do timer chạy). Ô còn chờ ddevtk hẹn ngày cho bài thoát 9.
