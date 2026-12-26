@@ -34,11 +34,12 @@ Chín bài ở [mục 7 của kế hoạch](../../docs/ke-hoach/giai-doan-2.md#7
 | 2 | ClickHouse chết tới khi hàng đợi 90% | Lab, `TestQueue_StopsBothWriters_INV01` | Đạt: `events.norm` dừng ở 91% của trần, cửa nhận trả 503, `/readyz` vẫn 200 và nói vì sao, không đoạn chưa đọc nào bị xoá |
 | 3 | Khôi phục tự động bốn tuần liền | Bản cài hằng ngày | Đã bật ngày 26/12/2026, lượt tự động đầu tiên 27/12. Lượt gõ tay từ Backblaze đạt sau 1 phút 21 giây: 435.940 sự kiện, mất tối đa 25 giây cuối của PostgreSQL và 4 phút cuối của sự kiện. Diễn tập trên một bản cài riêng với SeaweedFS (`make single-check`) đạt sau 13 giây |
 | 4 | Tắt một nguồn rồi bật lại | Bản cài hằng ngày | Đạt ngày 26/12/2026: sự cố mở sau 8 phút 40 giây, đúng một thư, bật lại tự đóng sau 53 giây |
+| 5 | Tắt hẳn siem-go | Bản cài hằng ngày | Phần một đạt ngày 27/12/2026: `down` thì chuông ngoài báo sau 215 giây. Phần tắt laptop êm chưa làm |
 | 6 | Cắt điện | Máy ảo QEMU | Đạt 20/20 vòng với hạt giống 7 trên `5f3b701`: 111.049 dòng đã nhận 200, mất 0, đọc bù 0. Chạy lại trên mã cuối `8039d27`, hạt giống 11: 20/20 vòng, 109.264 dòng, mất 0, đọc bù 0; phép đối chứng mất 370 trên 3.371 dòng |
 | 8 | Phá bản lưu bằng khoá của `jobs` | Lab, `TestArchive_OriginalSurvives_T34` | Đạt trên SeaweedFS. Trên Backblaze: bản gốc còn sau mọi lệnh (`TestS3_OriginalSurvives_T34`); **chưa** thử phần mở sự cố, làm ở ticket 22 |
 | 9 | Dựng lại chỉ với phiếu | Máy ảo trống | Chưa hẹn ngày. Phần máy làm được đã có bài: `TestBackup_KitIsEnough` |
 
-Bài 5 và 7 thuộc nửa sau, chưa chạy.
+Bài 7 thuộc nửa sau, chưa chạy.
 
 ## Vấn đề
 
@@ -123,7 +124,7 @@ Báo cáo đo ngày 25/12/2026 viết trước lần chia này: "ticket 10" ở 
 - Ticket 12: gõ `sudo systemctl enable --now siem-go`.
 - Ticket 15: tài khoản Backblaze B2 có xác thực hai bước. Xong 26/12/2026.
 - Ticket 25: ảnh trang Caps & Alerts của Backblaze trước 7 giờ sáng 27/12/2026.
-- Ticket 30: in lại phiếu khôi phục (xong 26/12/2026). Ticket 31: mật khẩu ứng dụng của hộp thư (xong 26/12/2026). Ticket 32: bot Telegram (xong 26/12/2026). Ticket 37: tài khoản Healthchecks.io.
+- Ticket 30: in lại phiếu khôi phục (xong 26/12/2026). Ticket 31: mật khẩu ứng dụng của hộp thư (xong 26/12/2026). Ticket 32: bot Telegram (xong 26/12/2026). Ticket 37: tài khoản Healthchecks.io (xong 27/12/2026), còn bật hai unit tạm dừng bằng `sudo`.
 - Ticket 22: cài hai timer; in phiếu, cất ra ngoài máy, chạy `kit check`.
 - Sau 23: bài thoát 9, dựng lại trên một máy ảo trống chỉ với phiếu.
 

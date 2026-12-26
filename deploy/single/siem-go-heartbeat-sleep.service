@@ -1,0 +1,17 @@
+# Tạm dừng chuông canh ở ngoài khi máy NGỦ (LLD 06 mục 3.9). Chỉ cài khi đã khai chuông:
+#   sudo systemctl enable @DIR@/siem-go-heartbeat-sleep.service
+#
+# Thức dậy thì nhịp kế tiếp của siem-go bật chuông lại, không cần unit nào. CHƯA thử trên máy ngủ thật: trình quản lý
+# mạng có thể đã ngắt mạng trước khi unit này chạy, và khi đó nó hỏng và chuông kêu như không có nó.
+[Unit]
+Description=Tạm dừng chuông canh của siem-go ở @DIR@ khi máy ngủ
+Before=sleep.target
+
+[Service]
+Type=oneshot
+User=@USER@
+ExecStart=@DIR@/current/single/heartbeat-pause.sh @DIR@
+TimeoutStartSec=20
+
+[Install]
+WantedBy=sleep.target

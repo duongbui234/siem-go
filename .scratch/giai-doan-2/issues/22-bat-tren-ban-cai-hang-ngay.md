@@ -15,7 +15,7 @@
 - [x] **Cần ddevtk:** cài hai timer bằng `sudo`; in phiếu, cất ra ngoài máy, chạy `kit check`
 - [x] **Cần ddevtk:** đặt quy tắc tự xoá cho bucket sự kiện trên trang web Backblaze: ẩn sau 365 ngày, xoá 1 ngày sau khi ẩn
 - [ ] Hai timer `Persistent=true`: tắt máy qua giờ hẹn thì bật lên chạy bù
-- [ ] `siemctl archive verify -all` xanh cho mọi tệp của một ngày chạy thật
+- [x] `siemctl archive verify -all` xanh cho mọi tệp của một ngày chạy thật
 - [ ] Một lượt `restore verify` do timer chạy, ghi "đạt"; thời gian và phần mất ghi vào spec
 - [ ] Bài thoát 8 trên Backblaze: phá một tệp bằng khoá của `jobs`, có sự cố, bản gốc tải về được
 
@@ -42,3 +42,5 @@
 - Bật timer mà chưa `systemctl link` tệp `.service` thì timer không chạy.
 
 Việc phải làm trên máy này, sau khi có bucket và khoá: `make single-setup` (sinh bốn unit còn thiếu, không ghi đè gì), `make single-upgrade` (lấy `siemctl` mới), `deploy/single/storage.sh /etc/siem-go`, rồi đúng các bước nó in ra. Lệnh `sudo` duy nhất là hai lệnh `systemctl`.
+
+**26/12/2026, Claude:** `archive verify -all` trên bản cài hằng ngày sau một ngày chạy thật: 154 trên 154 tệp, 0 lệch. Hai timer khai `Persistent=true`; chạy bù thì chưa thấy, cần máy tắt qua giờ hẹn.

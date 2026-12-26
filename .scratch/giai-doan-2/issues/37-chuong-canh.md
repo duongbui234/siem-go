@@ -15,10 +15,12 @@
 - [ ] **Cần ddevtk:** tài khoản Healthchecks.io, một mục canh, khoá API của riêng dự án đó. Thử lệnh tạm dừng lúc tắt máy trước khi viết tiếp
 - [x] `TestHeartbeat_StopsWhenBlind`: mọi kênh kẹt 15 phút thì ngừng nhịp
 - [x] `TestHeartbeat_BodyIsEmpty_T11`: bên ngoài không biết gì ngoài "còn sống"
-- [ ] Unit tạm dừng gắn vào việc tắt **máy**, không gắn vào `siem-go.service`
+- [x] Unit tạm dừng gắn vào việc tắt **máy**, không gắn vào `siem-go.service`
 
 ## Comments
 
 **26/12/2026, Claude:** phần nhịp chuông xong, thử với bên nhận giả. Còn hai ô cần ddevtk: tài khoản Healthchecks.io, và unit tạm dừng lúc tắt máy (chưa viết, vì phải thử lệnh đó đúng lúc máy tắt).
 
 - Khi có địa chỉ: thêm dòng `SIEM_NOTIFY_HEARTBEAT_URL=…` vào `/etc/siem-go/secrets.env` rồi lên lại.
+
+**27/12/2026, Claude:** ddevtk đã tạo tài khoản và khoá; chuông đã khai trên bản cài hằng ngày, nhịp tới nơi, địa chỉ không có trong log. Phần tạm dừng đã viết: hai unit, tắt máy và ngủ. Lệnh tạm dừng thử thật: `down` → `paused`, nhịp kế tiếp đưa về `up`. Viết trước khi thử lúc tắt máy, trái thứ tự ở ô đầu: phép thử đó cần unit đã cài. Còn lại: ddevtk bật hai unit bằng `sudo`, tắt máy một lần và không có thư.

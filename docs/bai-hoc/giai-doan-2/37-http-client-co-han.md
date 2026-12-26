@@ -6,7 +6,7 @@ Mọi báo động của siem-go chạy trong siem-go. Máy mất điện thì k
 
 Phần khó không phải là gửi nhịp, mà là biết lúc nào phải ngừng. Tiến trình còn sống mà việc canh sự cố đã đứng, hay mọi kênh gửi cùng kẹt, thì siem-go đang im lặng một cách nguy hiểm, và nhịp phải tắt theo.
 
-Lệnh tạm dừng chuông lúc tắt máy êm chưa có trong phần này: nó cần thử trên máy thật với tài khoản thật.
+Phần thứ hai là tạm dừng chuông khi máy tắt theo ý bạn, để việc đó không thành báo động. Nó không có mã Go: một script shell và hai unit systemd.
 
 ## 2. Đi theo một đầu vào
 
@@ -33,6 +33,23 @@ h.canSpeak(ctx)
 
 **`atomic.Int64` cho một con số.** `Run` ghi, goroutine trả `/metrics` đọc. Một số nguyên thì không cần `Mutex`.
 
+**Thứ tự bật quyết định thứ tự tắt.** systemd tắt các unit theo thứ tự ngược với lúc bật. Muốn lệnh tạm dừng chạy **sau** khi nhịp cuối đã đi, unit của nó phải bật **trước** Docker:
+
+```ini
+[Unit]
+After=network-online.target                  # lúc tắt: unit này dừng trước mạng, nên còn gọi ra ngoài được
+Before=docker.service siem-go.service        # lúc tắt: unit này dừng sau Docker, nên không còn nhịp nào bật chuông lại
+[Service]
+Type=oneshot
+RemainAfterExit=yes                          # "đang chạy" suốt từ lúc bật, để có ExecStop mà gọi lúc tắt
+ExecStart=/bin/true
+ExecStop=.../heartbeat-pause.sh /etc/siem-go
+```
+
+Đảo thành `After=docker.service` thì lệnh tạm dừng đi trước, nhịp kế tiếp của siem-go còn sống bật chuông lại, và bạn nhận thư lúc máy đã tắt. Giống thứ tự `onModuleDestroy` của NestJS: thứ được dựng sau thì dọn trước.
+
+**Bí mật không đi trên dòng lệnh.** `curl -H "X-Api-Key: ..."` thì ai gõ `ps` cũng đọc được. Script in cấu hình vào stdin, `curl --config -` đọc từ đó.
+
 ## 4. Vì sao không làm cách khác
 
 - **Nhịp chỉ chứng minh tiến trình còn sống.** Đó là thứ dễ làm nhất và ít giá trị nhất. Người vận hành cần biết "tôi có được báo không".
@@ -49,6 +66,8 @@ h.canSpeak(ctx)
 | Tiến trình sống là có nhịp | `TestHeartbeat_StopsWhenBlind`: mọi kênh kẹt mà bên ngoài vẫn yên tâm |
 | Không xét việc canh sự cố | Cùng bài: `issues` đã dừng ba phút mà nhịp vẫn đều |
 | Chưa khai kênh nào cũng tính là kẹt | Cùng bài: chuông kêu từ ngày cài |
+| Unit tắt máy đứng `After=docker.service` (27/12/2026) | `make single-config-check`: "sai thứ tự, hay dính vào siem-go.service" |
+| Truyền khoá bằng `-H` trên dòng lệnh của `curl` (27/12/2026) | Cùng lệnh: "không gọi, gọi sai, hay để khoá trên dòng lệnh" |
 
 ## 6. Tự kiểm
 

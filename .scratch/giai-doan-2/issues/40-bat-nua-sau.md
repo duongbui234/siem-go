@@ -20,3 +20,5 @@
 ## Comments
 
 **26/12/2026, Claude:** kênh `mail` (mọi tin) và `dien-thoai` (Telegram, từ mức 4 và sự cố gấp) đã khai. Bài thoát 4 đạt: dừng `loggen` lúc 16:32:48Z, sự cố `source-silent:gia-lap` mở sau 522 giây, máy chủ thư nhận một tin sau đó 5 giây, không tin Telegram vì sự cố nhẹ; bật lại thì tự đóng sau 53 giây, không tin nào thêm. Còn chuông canh (ticket 37), bài thoát 5 và một tuần chạy thật. Ticket 39 (bài thoát 7) chưa xong mà bài 4 không phụ thuộc nó, nên làm trước.
+
+**27/12/2026, Claude:** bài thoát 5, phần một đạt: `docker compose down` lúc 16:58:45Z, Healthchecks.io báo `down` sau 215 giây, bật lại thì về `up`. Phần tắt laptop êm chờ bật unit tạm dừng (ticket 37).

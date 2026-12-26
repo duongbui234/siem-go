@@ -1,0 +1,23 @@
+# Tạm dừng chuông canh ở ngoài khi máy TẮT (LLD 06 mục 3.9). Chỉ cài khi đã khai chuông:
+#   sudo systemctl enable --now @DIR@/siem-go-heartbeat-pause.service
+#
+# Unit không làm gì lúc bật; việc của nó nằm ở ExecStop. Before= nghĩa là lúc bật nó đứng trước, nên lúc tắt nó chạy SAU khi
+# siem-go.service và cả Docker đã dừng: khi đó không còn nhịp nào bật chuông lại. After=network-online.target giữ mạng
+# còn sống tới khi nó xong. `docker compose down` hay dừng siem-go.service không đụng tới unit này, nên chuông vẫn kêu.
+[Unit]
+Description=Tạm dừng chuông canh của siem-go ở @DIR@ khi máy tắt
+Wants=network-online.target
+After=network-online.target
+Before=docker.service siem-go.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Chạy bằng chủ của thư mục cài, không bằng root: nó chỉ cần đọc secrets.env và gọi một địa chỉ.
+User=@USER@
+ExecStart=/bin/true
+ExecStop=@DIR@/current/single/heartbeat-pause.sh @DIR@
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

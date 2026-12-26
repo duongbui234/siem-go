@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 27/12/2026 (14), khi viết mã:** phần tạm dừng chuông đã viết: `deploy/single/heartbeat-pause.sh` và hai unit thay vì một, khoá API là `SINGLE_HEARTBEAT_API_KEY` trong `secrets.env`, unit chạy bằng chủ thư mục cài. Đã thử lệnh với Healthchecks.io thật; chưa thử lúc tắt hay ngủ máy thật (mục 3.9, T-48, TD-41).
+
 **Thay đổi 26/12/2026 (13), sau khi rà soát mã:**
 
 - Đo thật rồi sửa tiếp: ClickHouse chết ra hai tin, vì `search-late` mở sớm hơn `store-late` 4 phút và đóng muộn hơn nửa giờ (mục 3.1).
@@ -291,7 +293,7 @@ trên 20 tin chờ  →  gom thành một tin: tổng số và 20 mã đầu
 
 `notify` gửi `POST` rỗng mỗi 60 giây tới `notify.heartbeat_url` (`SIEM_NOTIFY_HEARTBEAT_URL`, chỉ nhận `https`), chỉ khi cả ba điều này đúng: PostgreSQL vừa ghi được, `issues` đã chạy xong một lượt trong 2 phút, và có ít nhất một kênh không kẹt quá 15 phút. Hai điều đầu là một: `issues` ghi PostgreSQL ở mỗi lượt. Kẹt là đang hỏng **và** còn nợ một tin già hơn 15 phút: máy vừa bật, tin của tối qua đang chờ mà kênh chưa hỏng lần nào, thì chưa phải kẹt. Chưa khai kênh nào thì nhịp vẫn đi. Thiếu một điều thì im, và bên ngoài sẽ báo.
 
-**Chưa có:** unit `siem-go-heartbeat-pause.service`, gọi lệnh tạm dừng của Healthchecks.io khi máy tắt hay ngủ. Tới khi có nó (ticket 40), khai chuông thì mỗi lần tắt máy êm quá thời gian ân hạn là một báo động từ bên ngoài. Nó sẽ gắn vào `shutdown.target` và `sleep.target`, không gắn vào `siem-go.service`: `docker compose down` vẫn phải làm chuông kêu.
+**Tạm dừng khi máy tắt hay ngủ.** `deploy/single/heartbeat-pause.sh <thư mục cài>` gọi lệnh tạm dừng của Healthchecks.io bằng khoá `SINGLE_HEARTBEAT_API_KEY`; mã mục canh lấy từ địa chỉ nhịp, nên chỉ làm được với `https://hc-ping.com/<mã>`. Khoá đi vào `curl` qua stdin. Không có lệnh bật lại: nhịp kế tiếp bật chuông, miễn mục canh để `manual_resume` tắt. Hai unit gọi script: `siem-go-heartbeat-pause.service` làm việc ở `ExecStop` và đứng `Before=docker.service siem-go.service`, nên lúc tắt máy nó chạy sau khi không còn nhịp nào; `siem-go-heartbeat-sleep.service` chạy trước `sleep.target`. Không unit nào gắn vào việc dừng `siem-go.service`: `docker compose down` vẫn làm chuông kêu. Người vận hành bật hai unit bằng `sudo systemctl enable`, chỉ khi đã khai chuông.
 
 ### 3.10 `siemctl smoke`
 
@@ -484,7 +486,7 @@ WHERE NOT isempty(o);
 | Một kênh hỏng | Tin tới bằng kênh kia, kèm sự cố `channel-down` | Kênh đỏ vẫn thử lại; được một lần là hết đỏ |
 | Mọi kênh hỏng quá 15 phút | Chuông canh báo | Nhịp ngừng dù siem-go còn sống |
 | Mất Internet | Chuông canh báo | Tin nằm trong outbox, có mạng lại thì gửi |
-| Máy tắt êm 8 giờ | Không tin nào từ siem-go. Đã khai chuông thì chuông canh báo, tới khi có unit tạm dừng (mục 3.9) | Tuổi trừ khoảng nghỉ |
+| Máy tắt êm 8 giờ | Không tin nào từ siem-go. Đã khai chuông và bật unit ở mục 3.9 thì chuông tạm dừng; chưa bật thì chuông canh báo | Tuổi trừ khoảng nghỉ |
 | Máy mất điện | Chuông canh báo | Không kịp tạm dừng |
 | Đồng hồ máy nhảy lùi | `siemctl issues` nói "chưa biết" vài giây rồi thôi | Giờ hẹn xa hơn một chu kỳ là giờ của đồng hồ cũ, nên việc nền và luật chạy ngay. Mốc của luật ở tương lai thì mỗi lần chạy xét một chu kỳ gần nhất, tới khi đồng hồ đuổi kịp mốc. `last_tick_at` không lùi. Việc đang hỏng suốt quãng đó thì `job-late` tới muộn bằng đúng quãng lùi |
 

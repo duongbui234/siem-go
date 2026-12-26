@@ -182,9 +182,36 @@ grep -q '^RemainAfterExit=yes$' "$work/ngay/siem-go.service" && ok "unit còn ac
 units=0
 for u in deploy/single/*.service deploy/single/*.timer; do
   made=$work/ngay/$(basename "$u")
-  if [ -e "$made" ] && ! grep -q '@DIR@' "$made"; then units=$((units + 1)); else bad "$(basename "$u")" "setup.sh không sinh ra, hay còn chỗ chưa điền"; fi
+  if [ -e "$made" ] && ! grep -qE '@DIR@|@USER@' "$made"; then units=$((units + 1)); else bad "$(basename "$u")" "setup.sh không sinh ra, hay còn chỗ chưa điền"; fi
 done
-[ "$units" -ge 5 ] && ok "$units unit systemd đã điền thư mục cài" || bad "unit systemd" "chỉ có $units"
+[ "$units" -ge 7 ] && ok "$units unit systemd đã điền thư mục cài" || bad "unit systemd" "chỉ có $units"
+
+# --- Chuông canh: tạm dừng khi máy tắt hay ngủ ---
+# Lệnh tạm dừng phải chạy sau khi siem-go và Docker đã dừng (nhịp đi sau nó bật chuông lại), và không được dính vào việc dừng siem-go.
+p=$work/ngay/siem-go-heartbeat-pause.service
+grep -q '^Before=docker.service siem-go.service$' "$p" && ! grep -qE '^(PartOf|BindsTo|Requires)=.*siem-go' "$p" \
+  && ok "tắt máy thì chuông tạm dừng sau Docker, còn dừng siem-go thì không" || bad "$(basename "$p")" "sai thứ tự, hay dính vào siem-go.service"
+# curl giả: ghi lại dòng lệnh và phần đọc từ stdin, không gọi ra ngoài.
+mkdir "$work/gia"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >"%s/curl.args"\ncat >"%s/curl.stdin"\n' "$work" "$work" >"$work/gia/curl"
+chmod 0755 "$work/gia/curl"
+# pause <dòng của secrets.env…>: chạy heartbeat-pause.sh trên một thư mục cài chỉ có các dòng đó, với curl giả.
+pause() {
+  rm -rf "$work/chuong" "$work/curl.args" "$work/curl.stdin"
+  mkdir "$work/chuong" && printf '%s\n' "$@" >"$work/chuong/secrets.env"
+  PATH=$work/gia:$PATH deploy/single/heartbeat-pause.sh "$work/chuong" >/dev/null 2>&1
+}
+ma=0f3a1c2e-5b7d-4e9a-8c1b-2d4f6a8b0c1e
+nhip=SIEM_NOTIFY_HEARTBEAT_URL=https://hc-ping.com/$ma
+if pause "$nhip" SINGLE_HEARTBEAT_API_KEY=khoa-chuong-thu \
+  && grep -qF "url = \"https://healthchecks.io/api/v3/checks/$ma/pause\"" "$work/curl.stdin" && grep -qF 'X-Api-Key: khoa-chuong-thu' "$work/curl.stdin" \
+  && ! grep -qE "khoa-chuong-thu|$ma" "$work/curl.args"; then
+  ok "heartbeat-pause.sh gọi đúng lệnh tạm dừng, khoá không nằm trên dòng lệnh"
+else bad "heartbeat-pause.sh" "không gọi, gọi sai, hay để khoá trên dòng lệnh"; fi
+pause SINGLE_HEARTBEAT_API_KEY=khoa-chuong-thu && [ ! -e "$work/curl.args" ] && ok "chưa khai chuông thì không làm gì" || bad "heartbeat-pause.sh" "gọi khi chưa khai chuông"
+! pause "$nhip" && [ ! -e "$work/curl.args" ] && ok "thiếu khoá API thì hỏng, và nói ra" || bad "heartbeat-pause.sh" "thiếu khoá mà vẫn thoát 0"
+! pause SIEM_NOTIFY_HEARTBEAT_URL=https://vi-du.test/ping SINGLE_HEARTBEAT_API_KEY=k && [ ! -e "$work/curl.args" ] \
+  && ok "chuông của dịch vụ khác thì không gửi khoá đi đâu" || bad "heartbeat-pause.sh" "gửi khoá tới một địa chỉ lạ"
 
 # --- Khôi phục thử ---
 # Chỗ tạm chạy cạnh bản thật: không được trùng cổng, không được đẩy WAL, và phải dùng đúng image của bản thật.
