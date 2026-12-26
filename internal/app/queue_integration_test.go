@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -289,9 +290,15 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 		sent    int                   // số lô đã được 200
 	)
 	restored := make(chan struct{})
+	// gentle: mỗi người gửi nhiều nhất một lô mỗi giây. Bật khi events.norm qua một nửa, tắt khi normalizer đã dừng.
+	//
+	// Phép đo tính trọn mẫu 10 giây chứa chỗ đang đọc. Gửi hết tốc lực thì một mẫu là 90% của partition 6 MB này; normalizer dừng gần cuối mẫu đó thì không ai đọc tiếp để con số giảm, nên cửa nhận đứng ở "90%" trong khi phần chưa đọc thật có lúc chỉ 3%. Với hàng đợi
+	// cỡ thật thì mười giây ghi không đáng kể. Bốn lô mỗi giây là khoảng 35% mỗi mẫu: normalizer dừng ở đâu thì vẫn còn chỗ để hàng đợi đầy thật. Bật từ một nửa, vì một ingest.raw đang đầy đẩy events.norm lên thêm khoảng 36% trong vài giây.
+	var gentle atomic.Bool
 	for w := range 4 {
 		wg.Go(func() {
 			for n := 0; ; n++ {
+				begun := time.Now()
 				batch, body := fmt.Sprintf("b-%d-%d", w, n), randomLines(linesPerBatch, 16<<10)
 				for stopped := false; ; {
 					code, full, err := send.post(ctx, batch, body)
@@ -322,10 +329,14 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 						return
 					}
 				}
+				var rest time.Duration
+				if gentle.Load() {
+					rest = time.Until(begun.Add(time.Second))
+				}
 				select {
 				case <-restored: // lô đang bị trả lại đã được nhận: xong
 					return
-				default:
+				case <-time.After(rest):
 				}
 			}
 		})
@@ -342,6 +353,8 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 	// Máy CI có thể chậm gấp nhiều lần máy dev, nên không đòi xong trong một khoảng cố định: chỉ đỏ khi mức đầy của cả hai hàng đợi đứng yên một phút.
 	levels := func() string {
 		_, metrics := adm.get("/metrics")
+		norm, _ := sampleOf(metrics, `siem_queue_fill_ratio{topic="`+names.EventsNorm+`"}`)
+		gentle.Store(norm >= 0.5 && !paused()["normalizer"])
 		return grep(metrics, "siem_queue_fill_ratio{")
 	}
 	for last, since := "", time.Now(); ; time.Sleep(200 * time.Millisecond) {
@@ -358,6 +371,7 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 			t.Fatalf("hai người ghi chưa cùng dừng: %v, mức đầy đứng yên %s:\n%s", paused(), time.Since(since).Round(time.Second), last)
 		}
 	}
+	gentle.Store(false)
 	code, body := adm.get("/readyz")
 	t.Logf("/readyz khi cả hai dừng: %d %s", code, body)
 	if code != http.StatusOK {
@@ -368,8 +382,7 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer insp.Close()
-	// Người gửi còn đập cửa qua ít nhất hai lần đo, và mẫu nào cũng phải an toàn. Mức đầy thì lấy đỉnh, không lấy một lúc: phép đo lúc đầu tính cả một mẫu rất to nên đóng sớm hơn 90% thật, lần đo sau mở lại, và normalizer có thể vừa đọc cạn ingest.raw đúng lúc
-	// bài nhìn vào.
+	// Người gửi còn đập cửa qua ít nhất hai lần đo, và mẫu nào cũng phải an toàn. Mức đầy thì lấy đỉnh, không lấy một lúc: cửa nhận có thể vừa đóng vì một mẫu tính trọn, rồi lần đo sau mở lại và hàng đợi đầy tiếp.
 	prefix := strings.TrimSuffix(names.IngestRaw, "ingest.raw")
 	readers, peak := map[string]string{names.IngestRaw: normalize.Group, names.EventsNorm: sink.Group}, map[string]int64{}
 	full := func() bool { return peak[names.IngestRaw] >= 25 && peak[names.EventsNorm] >= 25 }
