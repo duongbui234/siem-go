@@ -9,7 +9,8 @@
 #      Kafka không mở cổng nào.
 #   3. Ba kho chạy đúng image của lab: đổi một bên mà quên bên kia là lab thôi không thử thứ đang chạy thật.
 #   4. Kafka fsync từng lô ở mức broker; bốn container chạy lâu đều restart: always, container nào cũng có
-#      trần bộ nhớ; hạn dừng của siem-go dài hơn hạn tắt êm của nó.
+#      trần bộ nhớ; hạn dừng của siem-go dài hơn hạn tắt êm của nó. Broker Kafka của cả lab lẫn bản cài được kiểm khoẻ
+#      thưa, vì mỗi lượt là một JVM.
 #   5. Biến còn sót trong shell (của `make lab-env`, hay COMPOSE_PROJECT_NAME) không đổi được bản cài.
 #   6. Không bí mật nào hiện trong cấu hình đã ghép, kể cả của siemctl; tệp bí mật là 0400; siem-go chỉ
 #      cầm sáu bí mật của nó, không cái nào là của quản trị (T-05, T-12).
@@ -76,6 +77,13 @@ weak=$(q '.services | to_entries[] | select((.value.restart != "always" and .key
 grace=$(q '.services["siem-go"].stop_grace_period')
 [[ $grace =~ ^([0-9]+)s$ ]] && [ "${BASH_REMATCH[1]}" -gt 30 ] \
   && ok "Docker chờ siem-go $grace, dài hơn 30 giây tắt êm" || bad "stop_grace_period của siem-go" "'$grace', muốn trên 30 giây"
+# Mỗi lượt kiểm khoẻ của một broker khởi động một JVM, tốn vài giây CPU: 10 giây một lượt trên bốn broker là hơn một nhân
+# chạy suốt. Khoẻ rồi thì 60 giây một lượt; lúc khởi động thì 5 giây, để `up --wait` không phải chờ cả phút. Đếm đủ bốn
+# broker (ba của lab, một của bản cài) để phép kiểm không xanh vì chẳng tìm thấy broker nào.
+probes=$(jq -rs '[.[].services[].healthcheck // empty | select((.test | join(" ")) | contains("kafka-broker-api-versions"))
+  | "\(.interval)/\(.start_interval)"] | "\(length) \(unique | join(" "))"' <(printf '%s' "$lab") "$work/config.json")
+[ "$probes" = "4 1m0s/5s" ] && ok "bốn broker được kiểm khoẻ 60 giây một lượt, 5 giây lúc khởi động" \
+  || bad "nhịp kiểm khoẻ của Kafka" "thấy '$probes', muốn '4 1m0s/5s'"
 
 leaked=0
 while IFS='=' read -r name value; do

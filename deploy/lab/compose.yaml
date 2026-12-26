@@ -20,10 +20,14 @@ x-kafka: &kafka
   restart: "no"
   healthcheck:
     test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
-    interval: 10s
+    # Mỗi lượt kiểm khởi động một JVM. 10 giây một lượt trên bốn broker (lab ba, bản cài một) là hơn một nhân CPU
+    # chạy suốt (đo ngày 27/12/2026). Khoẻ rồi thì 60 giây một lượt, lúc khởi động thì 5 giây để `up --wait` không
+    # phải chờ. Cái mất: broker hỏng hiện ở `docker ps` sau 3 phút thay vì 2; không gì tự khởi động lại theo đó.
+    interval: 60s
     timeout: 10s
-    retries: 12
-    start_period: 20s
+    retries: 3
+    start_period: 120s
+    start_interval: 5s
 
 x-kafka-env: &kafka-env
   CLUSTER_ID: WygL1klnWGSTMc0qB6zfsg
