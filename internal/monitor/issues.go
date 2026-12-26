@@ -78,8 +78,11 @@ type Config struct {
 	Jobs []string // mọi việc nền mà bản cài này chạy, trừ chính việc issues
 	// OnStore và OnKafka là những việc trong Jobs không xong nổi một lượt khi ClickHouse, hay Kafka, không trả lời. Việc nào trễ vì thế thì là hệ quả, không phải chuyện riêng (tell.go). Bỏ sót một việc chỉ là thừa một tin.
 	OnStore, OnKafka []string
-	Tell             Tell
-	Log              *slog.Logger
+	// ArchiveEvery là khoảng cách giữa hai lượt xuất bản lưu: mốc đối soát chạy lại rồi thì bản lưu còn trễ tới lượt kế. 0 khi
+	// bản cài không xuất bản lưu.
+	ArchiveEvery time.Duration
+	Tell         Tell
+	Log          *slog.Logger
 }
 
 // Monitor là việc gom sự cố.

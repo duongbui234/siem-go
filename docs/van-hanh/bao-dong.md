@@ -8,7 +8,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 - Hết thì tự đóng, không có tin nào. Còn mở sau 24 giờ thì nhắc một lần.
 - "Bao lâu" chỉ tính lúc siem-go chạy. Tắt máy qua đêm không sinh báo động nào.
 - Khoá kết thúc bằng `:` hay `-` là có tên đi sau, ví dụ `source-silent:bastion`. Riêng nguồn im (`source-silent:`) và luật (`rule-late:`, `rule-disabled:`, `rule-gap:`) thì từ bốn cái cùng loại gom thành một, `…:many`.
-- **Một nguyên nhân, một tin.** ClickHouse chết thì chỉ `store-late` thành tin. Luật trễ và việc nền trễ vì nó vẫn hiện ở `siemctl issues`, và chỉ thành tin khi còn mở 10 phút sau khi kho đã sống lại (`search-late` là 45 phút, vì nó tính trên nửa giờ gần nhất). Chúng luôn đợi 6 phút trước khi được nói, để nguyên nhân kịp lộ ra. `search-late` và `queue-unmeasured` cũng là loại đi sau một nguyên nhân (`store-late`, `ingest-failing`), nên cũng đợi 6 phút: tin của chúng tới khoảng 11 phút sau khi hỏng.
+- **Một nguyên nhân, một tin.** ClickHouse chết thì chỉ `store-late` thành tin. Mốc đối soát đứng (`reconcile-late`) cũng không thành tin khi `reconcile-stuck` hay `job-late:reconcile` đã nói vì sao, và khi nó mở thì `archive-late` đi theo. Luật trễ và việc nền trễ vì nó vẫn hiện ở `siemctl issues`, và chỉ thành tin khi còn mở 10 phút sau khi kho đã sống lại (`search-late` là 45 phút, vì nó tính trên nửa giờ gần nhất). Chúng luôn đợi 6 phút trước khi được nói, để nguyên nhân kịp lộ ra. `search-late` và `queue-unmeasured` cũng là loại đi sau một nguyên nhân (`store-late`, `ingest-failing`), nên cũng đợi 6 phút: tin của chúng tới khoảng 11 phút sau khi hỏng. `reconcile-late` và `archive-late` cũng đợi 6 phút như vậy.
 
 ## Log có vào không
 
@@ -26,6 +26,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
 |---|---|---|---|---|
 | `reconcile-stuck` | Gấp | Kho thiếu sự kiện đã nhận, và đọc bù từ Kafka không lấy lại được | `siemctl reconcile status`; log của `jobs` | Tạo row policy che bảng `events` khỏi tài khoản `siem_reader`: đọc bù ghi xong mà vẫn không thấy |
+| `reconcile-late` | Nhẹ khi mốc đối soát đứng quá 1 giờ, gấp quá 24 giờ | Đối soát vẫn chạy mà một partition không được kiểm tới nơi, nên chưa chắc kho đủ, và bản lưu cũng dừng ở mốc đó | `siemctl reconcile status`; log của `jobs`. Kho thiếu hay đối soát không chạy thì tin là `reconcile-stuck` hay `job-late:reconcile` | Mới chỉ bài diễn tập làm được: ghi một mốc cũ vào PostgreSQL |
 | `reconcile-lost` | Gấp, đứng yên tới khi có người xác nhận | Sự kiện đã trả 200 mà không còn ở đâu nữa | Xem dải nào, lúc nào; ghi lại vì sao; rồi `siemctl reconcile ack` | Trên lab: xoá sự kiện khỏi kho và bản ghi khỏi `events.norm`, rồi `siemctl reconcile run -partition … -mark-lost` trên dải đó |
 | `reconcile-excused-` | Gấp | Một partition có quá nhiều chỗ thiếu có lý do, nên chỉ phần mới được kiểm | Vì sao nhiều bản ghi vào topic lỗi đến vậy | Chỉ có trong bài thử |
 | `retention-ttl` | Gấp | Bảng sự kiện không còn xoá log theo hạn đã khai | Ai vừa sửa bảng? `siemctl retention show` | Đổi tay TTL của bảng `events` |
@@ -67,9 +68,11 @@ Hai chuyện không nằm trong bảng, vì siem-go không báo được chúng:
 
 ## Đã kêu thật chưa
 
-Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đã chạy: cả 28 khoá ở trên mỗi khoá có ít nhất một thư thật qua Gmail, từ các bản cài tạm trên lab (`make alarm-drill` kèm `SIEM_DRILL_MAIL`). Cả lượt 16 phút, 28 sự cố thành tin ([bản ghi của lượt đó](../nghien-cuu/2026-12-27-dien-tap-bao-dong.md)). Cùng đêm bài được sửa theo rà soát mã, chủ yếu bỏ chờ quãng cố định và kiểm chặt hơn, rồi chạy lại với máy nhận giả: 28/28 khoá, 28 sự cố thành tin. 5 sự cố đi kèm một nguyên nhân (luật trễ, việc nền trễ) không thành tin trong lúc bài còn chạy.
+Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đã chạy: cả 28 khoá có lúc đó, mỗi khoá có ít nhất một thư thật qua Gmail, từ các bản cài tạm trên lab (`make alarm-drill` kèm `SIEM_DRILL_MAIL`). Cả lượt 16 phút, 28 sự cố thành tin ([bản ghi của lượt đó](../nghien-cuu/2026-12-27-dien-tap-bao-dong.md)). Cùng đêm bài được sửa theo rà soát mã, chủ yếu bỏ chờ quãng cố định và kiểm chặt hơn, rồi chạy lại với máy nhận giả: 28/28 khoá, 28 sự cố thành tin. 5 sự cố đi kèm một nguyên nhân (luật trễ, việc nền trễ) không thành tin trong lúc bài còn chạy.
 
-Điều lượt đó **chưa** chứng minh:
+`reconcile-late` thêm sau lượt đó và có thư thật riêng cùng đêm (7 phút 5 giây).
+
+Điều các lượt đó **chưa** chứng minh:
 
 | Khoá | Vì sao yếu hơn một lần hỏng thật |
 |---|---|
@@ -77,6 +80,7 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 | `search-late` | `event-sink` ghi sang một database khác, không phải một kho chậm thật |
 | `queue-filling:` | Trần của `ingest.raw` bị hạ còn 4 MB và `normalizer` không chạy |
 | `reconcile-stuck` | Kho bị che bằng một row policy |
+| `reconcile-late` | Mốc cũ được ghi thẳng cho một partition không có thật |
 | `retention-class-` | Số ngày giữ và giờ đổi hạn (lùi hai tiếng) được ghi thẳng vào PostgreSQL |
 | `wal-late` | Lệnh lưu WAL luôn hỏng, không phải mất mạng tới kho sao lưu |
 | `rule-disabled:` | Lỗi hết giờ được tiêm vào bộ đánh giá luật, không phải một câu truy vấn nặng thật |

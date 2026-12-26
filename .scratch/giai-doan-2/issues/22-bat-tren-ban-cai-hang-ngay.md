@@ -44,3 +44,5 @@
 Việc phải làm trên máy này, sau khi có bucket và khoá: `make single-setup` (sinh bốn unit còn thiếu, không ghi đè gì), `make single-upgrade` (lấy `siemctl` mới), `deploy/single/storage.sh /etc/siem-go`, rồi đúng các bước nó in ra. Lệnh `sudo` duy nhất là hai lệnh `systemctl`.
 
 **26/12/2026, Claude:** `archive verify -all` trên bản cài hằng ngày sau một ngày chạy thật: 154 trên 154 tệp, 0 lệch. Hai timer khai `Persistent=true`; chạy bù thì chưa thấy, cần máy tắt qua giờ hẹn.
+
+**27/12/2026, ddevtk chốt cách chạy bài thoát 8 trên Backblaze:** chỉ hai phép, bằng khoá của `jobs`: ẩn một tệp (chủ tài khoản bỏ ẩn lại trên web), và xoá đúng một phiên bản (phải bị từ chối). Bỏ phép ghi đè trên kho thật: `TestS3_OriginalSurvives_T34` đã cho thấy bản gốc còn, và một tệp bị đè thì sự cố đứng mở tới 12 tháng (TD-44). Cái mất: đường mở sự cố khi **bị đè** chỉ được thử trên SeaweedFS. Chạy sau lượt khôi phục thử của timer, lúc ddevtk ngồi máy.

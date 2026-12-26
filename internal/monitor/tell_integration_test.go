@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/reconcile"
 )
 
 // told trả mọi tin đang chờ, dạng "kênh khoá:vì sao", thêm "!" khi gấp, xếp theo chữ.
@@ -41,23 +42,23 @@ func TestIssues_EscalationReachesUrgentOnly(t *testing.T) {
 	}
 
 	b.ran(t, "archive", nil, late)
-	check("mở nhẹ", "mail archive-late:open")
+	check("mở nhẹ", "mail backup-late:open")
 	b.ran(t, "archive", nil, late)
-	check("thấy lại", "mail archive-late:open")
+	check("thấy lại", "mail backup-late:open")
 	b.ran(t, "archive", nil, lateUp)
-	all := []string{"mail archive-late:open", "mail archive-late:urgent!", "phone archive-late:urgent!"}
+	all := []string{"mail backup-late:open", "mail backup-late:urgent!", "phone backup-late:urgent!"}
 	check("thành gấp", all...)
 	check("lượt sau", all...)
 
 	b.exec(t, "UPDATE siem.health_issues SET opened_at = opened_at - interval '25 hours', urgent_at = urgent_at - interval '24 hours'")
-	all = []string{"mail archive-late:open", "mail archive-late:remind!", "mail archive-late:urgent!", "phone archive-late:remind!", "phone archive-late:urgent!"}
+	all = []string{"mail backup-late:open", "mail backup-late:remind!", "mail backup-late:urgent!", "phone backup-late:remind!", "phone backup-late:urgent!"}
 	check("sau 25 giờ", all...)
 	check("chỉ nhắc một lần", all...)
 
 	b.ran(t, "archive", nil)
 	check("hết", all...)
 	b.ran(t, "archive", nil, full)
-	check("một sự cố khác, gấp từ đầu", append([]string{"mail archive-full:open!"}, "mail archive-late:open", "mail archive-late:remind!", "mail archive-late:urgent!", "phone archive-full:open!", "phone archive-late:remind!", "phone archive-late:urgent!")...)
+	check("một sự cố khác, gấp từ đầu", append([]string{"mail archive-full:open!"}, "mail backup-late:open", "mail backup-late:remind!", "mail backup-late:urgent!", "phone archive-full:open!", "phone backup-late:remind!", "phone backup-late:urgent!")...)
 }
 
 // TestIssues_SameTxAsMessage_INV05: sự cố và tin của nó cùng có hoặc cùng không. Ở đây hộp thư chờ từ chối ghi, nên sự cố cũng không được mở.
@@ -76,7 +77,7 @@ func TestIssues_SameTxAsMessage_INV05(t *testing.T) {
 	}
 	b.exec(t, "GRANT INSERT ON siem.outbox TO siem_app")
 	b.open(t)
-	if diff := cmp.Diff([]string{"mail archive-late:open"}, b.told(t)); diff != "" {
+	if diff := cmp.Diff([]string{"mail backup-late:open"}, b.told(t)); diff != "" {
 		t.Errorf("ghi lại được (-muốn +được):\n%s", diff)
 	}
 }
@@ -88,13 +89,13 @@ func TestIssues_RedChannelIsReplaced(t *testing.T) {
 	b.exec(t, `INSERT INTO siem.notify_channels (name, kind, target, urgent_only, failures) VALUES ('mail', 'email', 'x', false, 3), ('phone', 'telegram', 'x', true, 0)`)
 	b.ran(t, "archive", nil, late)
 	b.open(t)
-	if diff := cmp.Diff([]string{"mail archive-late:open", "phone archive-late:open"}, b.told(t)); diff != "" {
+	if diff := cmp.Diff([]string{"mail backup-late:open", "phone backup-late:open"}, b.told(t)); diff != "" {
 		t.Errorf("mail đang đỏ (-muốn +được):\n%s", diff)
 	}
 	b.exec(t, "UPDATE siem.notify_channels SET urgent_only = true WHERE name = 'mail'")
 	b.ran(t, "wal-check", nil, wal)
 	b.open(t)
-	if diff := cmp.Diff([]string{"mail archive-late:open", "phone archive-late:open"}, b.told(t)); diff != "" {
+	if diff := cmp.Diff([]string{"mail backup-late:open", "phone backup-late:open"}, b.told(t)); diff != "" {
 		t.Errorf("mail đỏ mà chỉ nhận chuyện gấp (-muốn +được):\n%s", diff)
 	}
 }
@@ -151,6 +152,74 @@ func TestIssues_OneCauseOneMessage(t *testing.T) {
 	}
 }
 
+// TestIssues_StalledWatermarkIsOneMessage: mốc đối soát đứng vì kho thiếu, hay vì việc đối soát không chạy, thì nguyên nhân đã có
+// tin. Mốc đứng mà không gì khác giải thích thì chính nó là tin, và bản lưu trễ theo nó không thành tin thứ hai.
+func TestIssues_StalledWatermarkIsOneMessage(t *testing.T) {
+	t.Parallel()
+	stalled := lease.Problem{Key: "reconcile-late", Text: "mốc đứng"}
+	behind := lease.Problem{Key: "archive-late", Text: "bản lưu trễ"}
+	for _, tt := range []struct {
+		name  string
+		cause func(t *testing.T, b *bench)
+		want  []string
+	}{
+		{name: "không ai giải thích", cause: func(*testing.T, *bench) {}, want: []string{"mail reconcile-late:open"}},
+		{name: "kho thiếu không bù được", cause: func(t *testing.T, b *bench) {
+			t.Helper()
+			b.ran(t, reconcile.JobName, nil, lease.Problem{Key: "reconcile-stuck", Urgent: true, Text: "kho thiếu"})
+		}, want: []string{"mail reconcile-stuck:open!"}},
+		{name: "việc đối soát không chạy", cause: func(t *testing.T, b *bench) {
+			t.Helper()
+			b.exec(t, "INSERT INTO siem.job_state (job, period, registered_at) VALUES ($1, '1 minute', now() - interval '1 hour')", reconcile.JobName)
+			b.exec(t, "INSERT INTO siem.run_spans VALUES (now() - interval '1 day', now())")
+		}, want: []string{"mail job-late:reconcile:open!"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			b.jobs = append(b.jobs, reconcile.WatermarkJobName)
+			b.exec(t, "INSERT INTO siem.notify_channels (name, kind, target) VALUES ('mail', 'email', 'x')")
+			tt.cause(t, b)
+			b.ran(t, reconcile.WatermarkJobName, nil, stalled)
+			b.ran(t, "archive", nil, behind)
+			b.open(t)
+			b.exec(t, "UPDATE siem.health_issues SET opened_at = opened_at - interval '7 minutes', urgent_at = urgent_at - interval '7 minutes'")
+			b.open(t)
+			if diff := cmp.Diff(tt.want, b.told(t)); diff != "" {
+				t.Errorf("tin (-muốn +được):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestIssues_ArchiveCatchesUpAfterWatermark: mốc chạy lại rồi thì bản lưu còn trễ tới lượt xuất kế. Quãng đó, cộng mười phút,
+// không được thành một tin về chuyện đang tự khỏi; quá nữa mà còn trễ thì bản lưu hỏng vì chuyện riêng.
+func TestIssues_ArchiveCatchesUpAfterWatermark(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.jobs = append(b.jobs, reconcile.WatermarkJobName)
+	b.exec(t, "INSERT INTO siem.notify_channels (name, kind, target) VALUES ('mail', 'email', 'x')")
+	// check lùi giờ đóng của reconcile-late thêm age, chạy một lượt, rồi so tin.
+	check := func(what, age string, list ...string) {
+		t.Helper()
+		b.exec(t, "UPDATE siem.health_issues SET closed_at = closed_at - $1::interval", age)
+		b.open(t)
+		if diff := cmp.Diff(list, b.told(t)); diff != "" {
+			t.Errorf("%s (-muốn +được):\n%s", what, diff)
+		}
+	}
+	b.ran(t, reconcile.WatermarkJobName, nil, lease.Problem{Key: "reconcile-late", Text: "mốc đứng"})
+	b.ran(t, "archive", nil, lease.Problem{Key: "archive-late", Text: "bản lưu trễ"})
+	b.open(t)
+	b.exec(t, "UPDATE siem.health_issues SET opened_at = opened_at - interval '7 minutes'")
+	one := []string{"mail reconcile-late:open"}
+	check("mốc đứng", "0 minutes", one...)
+	b.ran(t, reconcile.WatermarkJobName, nil)
+	check("mốc vừa chạy lại", "0 minutes", one...)
+	check("ba mươi lăm phút sau, lượt xuất chưa tới", "35 minutes", one...)
+	check("gần một giờ sau mà bản lưu vẫn trễ", "15 minutes", "mail archive-late:open", "mail reconcile-late:open")
+}
+
 // TestIssues_SearchLateOutlivesItsCause: đo thật thì ClickHouse chết hai phút là search-late mở, sáu phút store-late mới mở; và kho sống lại rồi search-late còn mở nửa giờ, vì cửa sổ của nó vẫn chứa đoạn hỏng. Cả hai đầu đều không được thành tin thứ hai. Còn mở lâu hơn thế thì kho chậm thật.
 func TestIssues_SearchLateOutlivesItsCause(t *testing.T) {
 	t.Parallel()
@@ -188,13 +257,13 @@ func TestIssues_NewChannelHearsOnce(t *testing.T) {
 	b.open(t)
 	b.exec(t, "INSERT INTO siem.notify_channels (name, kind, target) VALUES ('mail', 'email', 'x')")
 	b.open(t)
-	if diff := cmp.Diff([]string{"mail archive-late:urgent!", "mail wal-late:open"}, b.told(t)); diff != "" {
+	if diff := cmp.Diff([]string{"mail backup-late:urgent!", "mail wal-late:open"}, b.told(t)); diff != "" {
 		t.Errorf("kênh vừa khai (-muốn +được):\n%s", diff)
 	}
 	b.ran(t, "wal-check", errBroken)
 	b.exec(t, "UPDATE siem.health_issues SET opened_at = opened_at - interval '25 hours' WHERE issue_key = 'wal-late'")
 	b.open(t)
-	if diff := cmp.Diff([]string{"mail archive-late:urgent!", "mail wal-late:open", "mail wal-late:remind"}, b.told(t)); diff != "" {
+	if diff := cmp.Diff([]string{"mail backup-late:urgent!", "mail wal-late:open", "mail wal-late:remind"}, b.told(t)); diff != "" {
 		t.Errorf("việc hỏng mà sự cố của nó đã mở 25 giờ (-muốn +được):\n%s", diff)
 	}
 }

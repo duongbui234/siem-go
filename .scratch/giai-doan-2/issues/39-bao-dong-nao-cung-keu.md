@@ -1,6 +1,6 @@
 # 39: Báo động nào cũng kêu được
 
-**Status:** ready-for-human
+**Status:** done
 **Loại:** test
 **Khu vực:** monitor, ops
 **Thiết kế:** mục 9 của [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md)
@@ -28,3 +28,5 @@
 **27/12/2026, Claude:** bài thoát 7 đạt. `make alarm-drill` với thư thật: 28/28 khoá có thư, 28 sự cố thành tin, 16 phút. Trước đó một lượt nháp với máy nhận giả để sửa bài. Dòng nào giả trạng thái thay vì hỏng thật thì ghi ở [bảng báo động](../../../docs/van-hanh/bao-dong.md#đã-kêu-thật-chưa). `TestAlarms_EveryOneCanFire` giờ đòi thêm mỗi khoá có một kịch bản diễn tập, và không còn tính tệp diễn tập là "có bài thử".
 
 **27/12/2026, Claude, sau rà soát mã:** còn một câu cần ddevtk chốt trước khi đóng. Bảng báo động của kế hoạch (và [ADR-0024](../../../docs/adr/0024-dinh-danh-on-dinh-va-doi-soat.md)) có "mốc đối soát chậm hơn 1 giờ"; mã không có báo động đó, lý do và cái mất ở [LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md) mục 3.13. Chọn một: ADR thay thế câu đó, hay làm báo động. Bài diễn tập cũng được sửa (bỏ ngủ chờ quãng cố định, `disk-low` phải do ổ của ClickHouse, ngắt script thì không còn tiến trình gửi thư) và chạy lại với máy nhận giả.
+
+**27/12/2026, ddevtk chốt:** làm báo động. Đã làm: khoá `reconcile-late`, việc nền `watermark-check` ([LLD 06](../../../docs/thiet-ke/06-bao-dong-va-thong-bao.md) mục 3.13). Thư thật cho khoá này đi ngày 27/12/2026, 372 giây sau khi sự cố mở (bản cài tạm, `doi-soat-dung-moc`). Mỗi dòng của bảng ở kế hoạch nay đã có thư thật.

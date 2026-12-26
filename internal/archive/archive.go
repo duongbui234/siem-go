@@ -34,8 +34,8 @@ import (
 const JobName = "archive"
 
 const (
-	// defaultEvery là khoảng cách giữa hai lượt khi cấu hình không nói.
-	defaultEvery = 30 * time.Minute
+	// DefaultEvery là khoảng cách giữa hai lượt khi cấu hình không nói; app cũng đưa nó cho việc gom sự cố.
+	DefaultEvery = 30 * time.Minute
 	retryAfter   = 5 * time.Minute
 	// maxRows là số offset của một tệp: khoảng 50 MB Parquet, hai giây của kho (báo cáo đo ngày 25/12/2026).
 	maxRows = 500_000
@@ -115,7 +115,7 @@ type Archiver struct {
 // New kiểm khoá công khai, đăng ký số đo và trả Archiver; chưa hỏi hệ nào và chưa tạo tệp nào. Lỗi là lỗi cấu hình, và
 // không chép lại khoá.
 func New(cfg Config, reg prometheus.Registerer) (*Archiver, error) {
-	cfg.Every = cmp.Or(cfg.Every, defaultEvery)
+	cfg.Every = cmp.Or(cfg.Every, DefaultEvery)
 	if cfg.StateDir == "" {
 		return nil, errors.New("state_dir (SIEM_STATE_DIR) is not set: the archive needs it for one temporary file")
 	}
@@ -383,7 +383,7 @@ func Problems(rep Report, now time.Time, awake time.Duration) []lease.Problem {
 func late(rep Report, now time.Time, awake time.Duration) []lease.Problem {
 	since := rep.BehindSince()
 	age := now.Sub(since)
-	if since.IsZero() || awake < cmp.Or(rep.Every, defaultEvery)+lateSlack {
+	if since.IsZero() || awake < cmp.Or(rep.Every, DefaultEvery)+lateSlack {
 		return nil
 	}
 	text := fmt.Sprintf("bản lưu trễ %s; hết hạn giữ log thì kho xoá cả phần chưa xuất", age.Truncate(time.Minute))

@@ -64,6 +64,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"khong-do-duoc":       (*drill).queueUnmeasured,
 			"nguon-im":            (*drill).sourceSilent,
 			"doc-bu-khong-duoc":   (*drill).reconcileStuck,
+			"doi-soat-dung-moc":   (*drill).reconcileLate,
 			"mat-han":             (*drill).reconcileLost,
 			"qua-nhieu-cho-thieu": (*drill).reconcileExcused,
 			"han-giu-log-lech":    (*drill).retentionDrift,
@@ -487,6 +488,25 @@ func (d *drill) reconcileStuck() {
 		return slices.Contains(d.sentKeys(), "reconcile-stuck")
 	})
 	d.waitSent(time.Minute, "reconcile-stuck")
+}
+
+// reconcileLate: một mốc đối soát đứng hai tiếng trong khi việc đối soát vẫn chạy tốt. Chưa có cách nào làm một partition thật
+// đứng mốc mà không kích luôn một báo động đứng che nó, nên bài ghi thẳng dòng mốc cũ của một partition không có thật: đây là
+// giả trạng thái.
+func (d *drill) reconcileLate() {
+	d.t.Helper()
+	addr := d.pipeline()
+	d.run("jobs", nil)
+	d.send(addr, 20)
+	d.waitFor(5*time.Minute, "đối soát ghi được mốc đầu", func() bool {
+		d.ask(reconcile.JobName)
+		return d.count("SELECT count(*) FROM siem.reconcile_state WHERE verified_time IS NOT NULL") > 0
+	})
+	d.noneYet("reconcile-late")
+	d.pastRun(3 * time.Hour)
+	d.exec(`INSERT INTO siem.reconcile_state (topic_id, partition, first_offset, verified_to, verified_time)
+		SELECT topic_id, 1000, 0, 0, now() - interval '2 hours' FROM siem.reconcile_state LIMIT 1`)
+	d.waitSent(15*time.Minute, "reconcile-late")
 }
 
 // reconcileLost: xoá sự kiện khỏi kho rồi xoá cả bản ghi trong Kafka, sau đó người vận hành chạy đúng lệnh mà bảng báo động

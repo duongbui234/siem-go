@@ -80,7 +80,7 @@ func (b *bench) pass(t *testing.T) error {
 	t.Helper()
 	b.exec(t, "UPDATE siem.job_state SET next_run_at = now(), started_at = NULL, crashes = 0 WHERE job = 'issues'")
 	b.reg = prometheus.NewRegistry()
-	m, err := monitor.New(monitor.Config{DB: b.app, Jobs: b.jobs, OnStore: b.onStore, Tell: app.TellIssues, Log: slog.New(slog.NewTextHandler(&b.log, nil))}, b.reg)
+	m, err := monitor.New(monitor.Config{DB: b.app, Jobs: b.jobs, OnStore: b.onStore, ArchiveEvery: 30 * time.Minute, Tell: app.TellIssues, Log: slog.New(slog.NewTextHandler(&b.log, nil))}, b.reg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,8 +153,8 @@ func want(t *testing.T, step string, got []string, list ...string) {
 
 // Các sự cố dùng trong bài.
 var (
-	late   = lease.Problem{Key: "archive-late", Text: "bản lưu trễ 3h"}
-	lateUp = lease.Problem{Key: "archive-late", Urgent: true, Text: "bản lưu trễ 25h"}
+	late   = lease.Problem{Key: "backup-late", Text: "sao lưu trễ 3h"}
+	lateUp = lease.Problem{Key: "backup-late", Urgent: true, Text: "sao lưu trễ 25h"}
 	full   = lease.Problem{Key: "archive-full", Urgent: true, Text: "bản lưu đã chạm trần"}
 	wal    = lease.Problem{Key: "wal-late", Text: "WAL chưa ra khỏi máy"}
 )
@@ -169,16 +169,16 @@ func TestIssues_Lifecycle(t *testing.T) {
 	want(t, "chưa việc nào chạy", b.open(t))
 
 	b.ran(t, "archive", nil, late)
-	want(t, "mở", b.open(t), "archive-late/archive")
+	want(t, "mở", b.open(t), "backup-late/archive")
 	first, err := monitor.Open(t.Context(), b.admin)
 	if err != nil || len(first) != 1 {
 		t.Fatalf("Open: %+v, %v", first, err)
 	}
 	b.ran(t, "archive", nil, late)
-	want(t, "thấy lại", b.open(t), "archive-late/archive")
+	want(t, "thấy lại", b.open(t), "backup-late/archive")
 
 	b.ran(t, "archive", nil, lateUp)
-	want(t, "thành gấp", b.open(t), "archive-late/archive!")
+	want(t, "thành gấp", b.open(t), "backup-late/archive!")
 	again, err := monitor.Open(t.Context(), b.admin)
 	if err != nil {
 		t.Fatal(err)
@@ -187,12 +187,12 @@ func TestIssues_Lifecycle(t *testing.T) {
 		t.Errorf("sau ba lượt: %+v, muốn vẫn là sự cố đầu tiên %+v với câu mới", again, first)
 	}
 	b.ran(t, "archive", nil, late)
-	want(t, "nhẹ lại: đã báo gấp thì giữ gấp tới khi đóng", b.open(t), "archive-late/archive!")
+	want(t, "nhẹ lại: đã báo gấp thì giữ gấp tới khi đóng", b.open(t), "backup-late/archive!")
 
 	b.ran(t, "archive", nil)
 	want(t, "hết", b.open(t))
 	b.ran(t, "archive", nil, late)
-	want(t, "xảy ra lại", b.open(t), "archive-late/archive")
+	want(t, "xảy ra lại", b.open(t), "backup-late/archive")
 
 	all, err := monitor.Recent(t.Context(), b.admin, time.Hour)
 	if err != nil {
@@ -202,10 +202,10 @@ func TestIssues_Lifecycle(t *testing.T) {
 		t.Errorf("trong một giờ qua: %+v, muốn một đang mở rồi một đã đóng", all)
 	}
 	b.ran(t, "wal-check", nil, full)
-	want(t, "gấp ngay từ lúc mở", b.open(t), "archive-full/wal-check!", "archive-late/archive")
+	want(t, "gấp ngay từ lúc mở", b.open(t), "archive-full/wal-check!", "backup-late/archive")
 	for line, times := range map[string]int{
-		`level=WARN msg="issue opened" issue=archive-late`: 2, `level=ERROR msg="issue became urgent" issue=archive-late`: 1,
-		`level=INFO msg="issue closed" issue=archive-late`: 1, `level=ERROR msg="issue opened" issue=archive-full`: 1,
+		`level=WARN msg="issue opened" issue=backup-late`: 2, `level=ERROR msg="issue became urgent" issue=backup-late`: 1,
+		`level=INFO msg="issue closed" issue=backup-late`: 1, `level=ERROR msg="issue opened" issue=archive-full`: 1,
 	} {
 		if n := strings.Count(b.log.String(), line); n != times {
 			t.Errorf("%q có %d dòng log, muốn %d:\n%s", line, n, times, b.log.String())
@@ -241,11 +241,11 @@ func TestIssues_OriginOwnsItsIssues(t *testing.T) {
 	b := newBench(t)
 	b.ran(t, "archive", nil, late)
 	b.ran(t, "reconcile", nil)
-	want(t, "đối soát xanh", b.open(t), "archive-late/archive")
+	want(t, "đối soát xanh", b.open(t), "backup-late/archive")
 	b.ran(t, "reconcile", nil, lateUp)
-	want(t, "đối soát dùng khoá của bản lưu", b.open(t), "archive-late/archive")
+	want(t, "đối soát dùng khoá của bản lưu", b.open(t), "backup-late/archive")
 	b.ran(t, "reconcile", nil)
-	want(t, "đối soát thôi dùng", b.open(t), "archive-late/archive")
+	want(t, "đối soát thôi dùng", b.open(t), "backup-late/archive")
 
 	b.jobs = []string{"reconcile", "wal-check"}
 	want(t, "tắt bản lưu trong cấu hình", b.open(t))
@@ -265,7 +265,7 @@ func TestIssues_BadListHurtsOnlyItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(issues) != 2 || issues[0].Key != "archive-late" || !issues[0].Urgent || issues[0].Summary != "bản lưu trễ 25h; bản lưu trễ 3h" || issues[1].Key != "wal-late" {
+	if len(issues) != 2 || issues[0].Key != "backup-late" || !issues[0].Urgent || issues[0].Summary != "sao lưu trễ 25h; sao lưu trễ 3h" || issues[1].Key != "wal-late" {
 		t.Errorf("đang mở %+v, muốn sự cố gộp của reconcile rồi của wal-check", issues)
 	}
 }

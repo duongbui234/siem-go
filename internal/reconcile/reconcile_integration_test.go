@@ -1306,3 +1306,93 @@ func TestReconcile_AppCannotRewriteReasons(t *testing.T) {
 		}
 	}
 }
+
+// TestWatermarkCheck_INV12: mốc đối soát đứng quá một giờ là nhẹ, quá một ngày là gấp, chỉ tính lúc siem-go chạy; partition chưa
+// đuổi kịp lần nào thì tính từ lúc việc canh thấy nó; mốc của topic đã xoá thì không xét.
+func TestWatermarkCheck_INV12(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, &world{})
+	live, gone := uuid.New(), uuid.New()
+	// check chạy một lượt canh, so khoá (thêm "!" khi gấp) và các mẩu chữ phải có trong câu báo, rồi trả báo cáo của lượt.
+	check := func(what, want string, say ...string) reconcile.WatermarkReport {
+		t.Helper()
+		out, err := reconcile.WatermarkJob(b.app).Run(t.Context(), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		got, text := "", ""
+		for _, p := range out.Problems {
+			got, text = got+p.Key, p.Text
+			if p.Urgent {
+				got += "!"
+			}
+		}
+		if got != want {
+			t.Errorf("%s: được %q, muốn %q (%s)", what, got, want, text)
+		}
+		for _, part := range say {
+			if !strings.Contains(text, part) {
+				t.Errorf("%s: câu báo thiếu %q: %s", what, part, text)
+			}
+		}
+		rep, _ := out.Report.(reconcile.WatermarkReport)
+		return rep
+	}
+	// mark đặt mốc của một partition: đã kiểm tới verified, lần đuổi kịp cuối cách đây ago.
+	mark := func(topic uuid.UUID, partition, verified int, ago string) {
+		t.Helper()
+		b.exec(t, `INSERT INTO siem.reconcile_state (topic_id, partition, first_offset, verified_to, verified_time)
+			VALUES ($1, $2, 0, $3, now() - $4::interval)
+			ON CONFLICT (topic_id, partition) DO UPDATE SET verified_time = excluded.verified_time`, topic, partition, verified, ago)
+	}
+	// upFor cho siem-go đã chạy liền suốt span, tính tới bây giờ.
+	upFor := func(span string) {
+		t.Helper()
+		b.exec(t, "TRUNCATE siem.run_spans")
+		// Đuôi ở tương lai: quãng từ mốc tới lúc việc canh hỏi nằm trọn trong khoảng chạy, không hụt mấy mili giây.
+		b.exec(t, "INSERT INTO siem.run_spans VALUES (now() - $1::interval, now() + interval '1 minute')", span)
+	}
+
+	upFor("30 hours")
+	mark(live, 0, 100, "2 hours")
+	check("việc đối soát chưa có lượt tốt nào: job-late lo", "")
+
+	if err := lease.Record(t.Context(), b.app, reconcile.JobName, 5*time.Minute, lease.Outcome{Report: reconcile.Report{TopicID: live}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	mark(live, 0, 100, "2 minutes")
+	mark(gone, 0, 5, "25 hours")
+	check("mọi mốc còn mới, mốc của topic cũ không xét", "")
+
+	mark(live, 1, 4321, "2 hours")
+	check("một partition đứng hai giờ", "reconcile-late", "1 partition", "partition 1", "offset 4321", "2h0m")
+
+	upFor("2 minutes")
+	check("cùng số đó, nhưng máy vừa bật hai phút", "")
+
+	upFor("30 hours")
+	mark(live, 2, 7, "25 hours")
+	check("đứng hơn một ngày", "reconcile-late!", "2 partition", "partition 2", "offset 7")
+
+	b.exec(t, "UPDATE siem.reconcile_state SET verified_time = now() WHERE topic_id = $1", live)
+	b.exec(t, "INSERT INTO siem.reconcile_state (topic_id, partition, first_offset, verified_to) VALUES ($1, 3, 0, 9)", live)
+	seen := check("chưa đuổi kịp lần nào, mới thấy", "")
+	if _, ok := seen.FirstSeen[3]; !ok || len(seen.FirstSeen) != 1 {
+		t.Fatalf("phải nhớ partition 3 và chỉ nó: %+v", seen.FirstSeen)
+	}
+	seen.FirstSeen[3] = seen.FirstSeen[3].Add(-2 * time.Hour)
+	if err := lease.Record(t.Context(), b.app, reconcile.WatermarkJobName, time.Minute, lease.Outcome{Report: seen}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if again := check("thấy đã hai giờ", "reconcile-late", "partition 3"); !again.FirstSeen[3].Equal(seen.FirstSeen[3]) {
+		t.Errorf("giờ thấy đầu tiên bị ghi đè: %v thành %v", seen.FirstSeen[3], again.FirstSeen[3])
+	}
+
+	// Topic bị xoá rồi tạo lại: partition 3 mới không được thừa hưởng giờ của partition 3 cũ.
+	reborn := uuid.New()
+	if err := lease.Record(t.Context(), b.app, reconcile.JobName, 5*time.Minute, lease.Outcome{Report: reconcile.Report{TopicID: reborn}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	b.exec(t, "INSERT INTO siem.reconcile_state (topic_id, partition, first_offset, verified_to) VALUES ($1, 3, 0, 0)", reborn)
+	check("topic mới, partition chưa đuổi kịp lần nào", "")
+}

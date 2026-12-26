@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -137,7 +138,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	classes := source.NewStore(pool, nil)
-	background := []lease.Job{retentionCheck(classes, events, d.Logger), rec.Job(), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, rules), notify.CheckJob(pool)}
+	background := []lease.Job{retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, rules), notify.CheckJob(pool)}
 	early, err := s.earlyWarnings(d, events, pool, classes, kafka)
 	if err != nil {
 		return fail(err)
@@ -162,6 +163,8 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		OnStore: []string{retention.CheckJob, reconcile.JobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName},
 		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName},
 		Tell:    TellIssues,
+		// Khai hay không khai bản lưu thì con số cũng vô hại: không có archive-late thì không có gì để che.
+		ArchiveEvery: cmp.Or(d.Config.Archive.Every, archive.DefaultEvery),
 	}, d.Metrics)
 	if err != nil {
 		return fail(err)

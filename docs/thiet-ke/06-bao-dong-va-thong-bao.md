@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa sau: khối 2.8, 2.6, 2.7, 2.9. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). Nửa đầu là [LLD 05](05-doi-soat-va-ban-luu.md). **Ticket:** 27 tới 40 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 27/12/2026 (16), ddevtk chốt:** làm báo động "mốc đối soát chậm" mà bản trước bỏ: khoá `reconcile-late`, việc nền `watermark-check` (mục 3.13).
+
 **Thay đổi 27/12/2026 (15), sau bài thoát 7:** thêm bài diễn tập làm mọi báo động kêu (`internal/e2e/drill_test.go`, `make alarm-drill`); `TestAlarms_EveryOneCanFire` đòi thêm mỗi khoá có một kịch bản ở đó, và không tính tệp đó là bài thử (mục 9). Thư không nói của bản cài nào: TD-42.
 
 **Thay đổi 27/12/2026 (14), khi viết mã:** phần tạm dừng chuông đã viết: `deploy/single/heartbeat-pause.sh` và hai unit thay vì một, khoá API là `SINGLE_HEARTBEAT_API_KEY` trong `secrets.env`, unit chạy bằng chủ thư mục cài. Đã thử lệnh với Healthchecks.io thật; chưa thử lúc tắt hay ngủ máy thật (mục 3.9, T-48, TD-41).
@@ -17,7 +19,7 @@
 - Mọi SQL lên `outbox` và `notify_channels` nằm ở `notify`; `app` nối `monitor` và `detect` vào (mục 3.7).
 - Webhook giấu cả địa chỉ; tắt kênh thì tin còn nợ sang kênh khác; xoá kênh không cuốn theo tin, `00014_giu_tin.sql` (mục 3.7, 4).
 - Đồng hồ máy bị chỉnh lùi thì việc nền và luật chạy tiếp ngay (mục 6).
-- Ghi ra hai chỗ kế hoạch có mà mã không làm: mốc đối soát chậm (mục 3.13), và outbox chưa có trần (mục 5, TD-40).
+- Ghi ra hai chỗ kế hoạch có mà mã không làm: mốc đối soát chậm (mục 3.13, đã làm ở thay đổi 16), và outbox chưa có trần (mục 5, TD-40).
 
 **Thay đổi 26/12/2026 (12), khi viết mã:** bảng báo động cho người vận hành ở [bao-dong.md](../van-hanh/bao-dong.md), giữ khớp với mã bằng một bài test; Prometheus và Grafana của lab chạy trong mạng của máy chủ để hỏi được cổng quản trị (ticket 39).
 
@@ -134,6 +136,8 @@ Cả thảy một tin. Cắt Kafka 14 phút cũng một tin, `ingest-failing`, s
 | `search-late` | `rule-late:` | 10 phút |
 | `ingest-failing` | `queue-unmeasured`, `job-late:` của việc cần Kafka | 10 phút |
 | `queue-unmeasured` | `job-late:` của việc cần Kafka | 10 phút |
+| `reconcile-stuck`, `job-late:reconcile` | `reconcile-late` | 10 phút |
+| `reconcile-late` | `archive-late` | 10 phút cộng một quãng xuất (`archive.every`): bản lưu chỉ hết trễ ở lượt xuất đầu sau khi mốc chạy lại |
 
 - Sự cố ở cột "thì im" luôn đợi 6 phút từ lúc mở rồi mới được nói, vì nguyên nhân có khi lộ ra sau nó. `siemctl issues` vẫn in đủ mọi sự cố ngay.
 - Trong một lượt, việc thấy nguyên nhân gốc được ghi trước. `search-late` vừa là nguyên nhân vừa là hệ quả nên đứng giữa.
@@ -337,9 +341,21 @@ Con số có thể lệch với `ingest` vài phần trăm, vì `jobs` không th
 
 Chưa đo được, hay số đã cũ quá 5 phút, là "không biết": `queue-filling` của hàng đợi đó giữ nguyên như lượt trước, kể cả khi `jobs` vừa khởi động lại.
 
-### 3.13 Chỗ kế hoạch có mà không làm
+### 3.13 Mốc đối soát đứng
 
-Kế hoạch có một báo động "mốc đối soát chậm hơn 1 giờ". Không làm riêng, vì mỗi lý do làm mốc đứng đã có báo động của nó: việc đối soát không chạy được (`job-late:reconcile`, gấp sau 1 giờ), kho thiếu mà không bù được (`reconcile-stuck`), log chưa tới kho (`store-late`), và bản lưu chỉ đi theo mốc nên cũng trễ (`archive-late`). **Cái mất:** mốc đứng vì một lý do chưa ai nghĩ tới, ở bản cài không khai bản lưu, thì chỉ thấy ở `siemctl reconcile status`.
+Kế hoạch và [ADR-0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md) có báo động "mốc đối soát chậm hơn 1 giờ". Việc nền `watermark-check` của gói `reconcile` làm nó: mỗi phút đọc `siem.reconcile_state` của topic mà lượt đối soát tốt gần nhất làm việc trên đó.
+
+| Khoá | Điều kiện | Loại |
+|---|---|---|
+| `reconcile-late` | Một partition không được kiểm tới offset đã chốt quá 1 giờ siem-go chạy, tính theo mục 3.2 | Nhẹ; từ 24 giờ là gấp |
+
+- Đây là lưới sau cùng của INV-12, cho trường hợp đối soát chạy tốt mà mốc không đi, vì một lý do chưa ai nghĩ tới. Nó đứng riêng và chỉ đọc PostgreSQL, để việc đối soát không tự chấm điểm cho mình.
+- Partition chưa đuổi kịp lần nào thì không có `verified_time`; giờ việc canh thấy nó lần đầu được giữ trong báo cáo của chính việc canh, nên không đổi lược đồ.
+- Một nguyên nhân, một tin: `reconcile-stuck` và `job-late:reconcile` che nó; nó che `archive-late`, vì bản lưu chỉ đi theo mốc. Cả `reconcile-late` lẫn `archive-late` vì thế đợi 6 phút trước khi được nói.
+- Chưa có lượt đối soát tốt nào thì việc canh im; `job-late:reconcile` nói thay.
+- **Cái mất của việc che:** che theo loại sự cố, không theo partition. Hai chuyện độc lập cùng lúc (một chỗ thiếu không bù được ở partition này, mốc đứng vì chuyện khác ở partition kia) thì chuyện sau đợi tới lời nhắc 24 giờ; `siemctl issues` vẫn in đủ ngay.
+- **Không thấy được:** partition mà nhóm đọc không còn offset đã chốt thì đối soát coi là đã kiểm tới nơi. Nguyên nhân thực tế của chuyện đó là `event-sink` không chạy lâu ngày, và khi đó `store-late` đã nói.
+- Mức gấp ở 24 giờ là chọn theo `archive-late`: kế hoạch chỉ nêu ngưỡng 1 giờ. ADR-0024 còn nêu hạn chót 72 giờ; hạn đó không còn đúng từ khi Kafka thôi xoá theo giờ (khối 2.2).
 
 ## 4. Dữ liệu
 
@@ -540,6 +556,7 @@ Theo từng khối ở [kế hoạch](../ke-hoach/giai-doan-2.md#28-gửi-thông
 | Nghỉ giữa quãng đang xét | `TestRunSpans_GapInTheMiddle` |
 | Kênh đỏ còn nợ tin | `TestChannel_RedHandsOverBacklog`, `TestIssues_RedChannelIsReplaced` |
 | Bí mật trong URL không vào lỗi | `TestNotify_ErrorsHideURL_T11` |
+| Mốc đối soát đứng là nhẹ, rồi gấp, chỉ tính lúc chạy, và không thành tin thứ hai khi đã có nguyên nhân | `TestWatermarkCheck_INV12`, `TestIssues_StalledWatermarkIsOneMessage` |
 | Kho trễ không phải nguồn im | `TestSilence_StoreDownIsNotSilence` |
 | Lịch sử sự kiện thử qua lần khởi động lại | `TestProbe_RefusedSurvivesRestart` |
 | Sự kiện thử đi hết đường thật | `TestE2E_ProbeFindsItsOwnEvent` |

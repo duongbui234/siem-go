@@ -2,7 +2,7 @@
 
 ## 1. Ticket này làm gì
 
-siem-go giờ có 28 báo động. Ba thứ phải khớp nhau: báo động trong mã, bài làm nó kêu, và bảng mà người vận hành đọc lúc ba giờ sáng. Người ta thêm báo động thứ 29 rồi quên bảng, đổi tên một số đo rồi quên ô Grafana, thêm một khoá cấu hình rồi quên nối. Không gì hỏng ngay cả. Ticket thêm ba bài test đọc mã nguồn để bắt những chỗ quên đó:
+siem-go giờ có 29 báo động. Ba thứ phải khớp nhau: báo động trong mã, bài làm nó kêu, và bảng mà người vận hành đọc lúc ba giờ sáng. Người ta thêm báo động thứ 30 rồi quên bảng, đổi tên một số đo rồi quên ô Grafana, thêm một khoá cấu hình rồi quên nối. Không gì hỏng ngay cả. Ticket thêm ba bài test đọc mã nguồn để bắt những chỗ quên đó:
 
 - `TestAlarms_EveryOneCanFire`: mỗi khoá sự cố có ít nhất một bài nêu nó, một kịch bản diễn tập chờ tin của nó, và một dòng trong [bao-dong.md](../../van-hanh/bao-dong.md).
 - `TestDashboards_MetricsExist`: mỗi số đo trong bảng Grafana có trong mã.
@@ -11,6 +11,8 @@ siem-go giờ có 28 báo động. Ba thứ phải khớp nhau: báo động tro
 Đọc chữ thì không chứng minh được báo động kêu. Phần đó là bài diễn tập [`drill_test.go`](../../../internal/e2e/drill_test.go): mỗi kịch bản dựng một bản cài riêng, làm hỏng một thứ, rồi chờ tới khi tin được đánh dấu đã gửi. `make alarm-drill` chạy cả bộ với máy nhận giả (khoảng 20 phút); thêm `SIEM_DRILL_MAIL` thì ra thư thật.
 
 Lab có thêm một bảng Grafana, một tệp luật Prometheus mẫu, và bỏ Jaeger, thứ chưa ai gửi gì vào.
+
+Báo động thứ 29, `reconcile-late`, thêm sau cùng: [`watermark.go`](../../../internal/reconcile/watermark.go) đọc mốc đối soát trong PostgreSQL mỗi phút và kêu khi một partition đứng quá một giờ siem-go chạy.
 
 ## 2. Đi theo một đầu vào
 
@@ -45,6 +47,20 @@ store.Cut()                                               // từ đây jobs kh�
 d.waitSent(30*time.Minute, "rule-late:", "job-late:source-check") // hỏi siem.outbox; rule-late: đi sau khoảng 12 phút
 ```
 
+Báo động thứ 29 đi một đường ngắn hơn. Hàm `watermarks`, lúc 10:00, với ba dòng trong `siem.reconcile_state`:
+
+```go
+from := now                       // partition 0: verified_time 09:58 → from = 09:58
+                                  // partition 1: verified_time 08:00 → from = 08:00
+                                  // partition 2: verified_time NULL, lần trước đã thấy lúc 09:30 → from = 09:30
+awake := lease.UptimeSince(…)     // siem-go chạy suốt từ 07:00 → 2 phút, 2 giờ, 30 phút
+if awake[i] <= lateAfter          // partition 0 và 2 chưa quá một giờ → bỏ qua; partition 1 thì không
+late++; worst = i                 // một partition trễ, lâu nhất là nó
+// kết quả: một sự cố reconcile-late, nhẹ (chưa tới 24 giờ), và FirstSeen còn {2: 09:30}
+```
+
+Nếu laptop mới bật lúc 09:59 thì `awake` của cả ba chỉ khoảng một phút, và không có sự cố nào.
+
 ## 3. Khái niệm mới
 
 **`go/parser` và `go/ast` nằm trong thư viện chuẩn.** Trình biên dịch Go được viết bằng Go, và phần đọc mã của nó ai cũng dùng được. Tương đương trong TypeScript là `ts.createSourceFile`, nhưng phải kéo cả gói `typescript` về.
@@ -56,6 +72,8 @@ d.waitSent(30*time.Minute, "rule-late:", "job-late:source-check") // hỏi siem.
 **`reflect` cho cái đang chạy, `go/ast` cho cái đã viết.** `TestConfig_EveryKeyIsRead` cần cả hai: `reflect` liệt kê trường của `Config`, `go/ast` tìm xem mã có viết `.TênTrường` ở đâu không.
 
 **Bài đọc mã phải tự nghi ngờ mình.** Cả ba bài đếm xem mình thấy được bao nhiêu thứ, và đỏ khi quá ít. Không có dòng đó thì đổi tên thư mục là bài tìm thấy 0 báo động, và 0 báo động thì cái nào cũng đạt.
+
+**Hàm generic đọc báo cáo** (generics đã dạy ở [bài 04 của giai đoạn 1](../giai-doan-1/04-con-tro-nguyen-tu-va-generics.md)). Mỗi việc nền cất một struct riêng trong `job_state`. `reportOf[R any]` trong `watermark.go` đọc hộ cả hai kiểu mà việc canh mốc cần: `reportOf[Report](…)` cho báo cáo của đối soát, `reportOf[WatermarkReport](…)` cho trí nhớ của chính nó. Giống `function reportOf<R>()` của TypeScript, khác ở chỗ `R` có thật lúc chạy: JSON được giải vào đúng kiểu đó, sai kiểu trường thì `ok = false`.
 
 **Method expression.** Bảng kịch bản của bài diễn tập là `map[string]func(*drill)` và giá trị viết `(*drill).storeLate`. Đó là phương thức được lấy ra như một hàm thường, đối tượng nhận thành tham số đầu: `play(newDrill(t))` chính là `newDrill(t).storeLate()`. Gần với `Drill.prototype.storeLate.call(d)` trong TypeScript, nhưng có kiểm kiểu.
 
@@ -83,7 +101,7 @@ Hai bẫy gặp lúc viết bài, đều là chuyện của chính siem-go:
 
 ## 5. Thử phá
 
-Đã tự thử ngày 26/12/2026, dòng cuối ngày 27/12/2026.
+Đã tự thử ngày 26/12/2026, hai dòng cuối ngày 27/12/2026.
 
 | Đổi | Thấy gì |
 |---|---|
@@ -92,6 +110,7 @@ Hai bẫy gặp lúc viết bài, đều là chuyện của chính siem-go:
 | Đổi tên số đo `siem_unstored_age_seconds` | `TestDashboards_MetricsExist`: nêu hai tệp đang dùng tên cũ |
 | Thêm khoá `notify.quiet_hours` mà không nối | `TestConfig_EveryKeyIsRead` |
 | Trong `drill_test.go`, đổi `waitSent(…, "reconcile-stuck")` thành khoá khác | `TestAlarms_EveryOneCanFire`: `reconcile-stuck` không có kịch bản nào chờ tin |
+| Viết `watermark.go` trước, chưa đụng bài diễn tập và bảng (xảy ra thật khi thêm `reconcile-late`) | `TestAlarms_EveryOneCanFire`: thiếu kịch bản và thiếu dòng trong bảng |
 
 ## 6. Tự kiểm
 
