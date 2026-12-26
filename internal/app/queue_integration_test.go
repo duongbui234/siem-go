@@ -207,6 +207,39 @@ func (s sender) post(ctx context.Context, batch, body string) (code int, full bo
 	return resp.StatusCode, resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") == "30", err
 }
 
+// fullestUnread trả số byte chưa đọc của partition đầy nhất, và đòi Kafka chưa được phép xoá gì trong phần đó: nó xoá từ đoạn cũ nhất và luôn để lại ít nhất limit byte, nên phần chưa đọc còn dưới limit là chưa bị đụng. Mọi bản ghi của bài cùng cỡ, nên chia cỡ theo số
+// bản ghi là đúng.
+func fullestUnread(t *testing.T, insp *kafkax.Inspector, group, topic string, limit int64) (fullest int64) {
+	t.Helper()
+	committed := func() map[int32]int64 {
+		read, err := insp.Committed(t.Context(), group, topic)
+		if err != nil {
+			t.Fatalf("Committed: %v", err)
+		}
+		return read
+	}
+	// Hỏi "đã đọc tới đâu" cả trước lẫn sau: nhóm đọc thêm rồi Kafka xoá đúng phần vừa đọc, giữa hai câu hỏi, không phải là mất gì.
+	before := committed()
+	sizes, err := insp.Sizes(t.Context(), topic)
+	if err != nil {
+		t.Fatalf("Sizes: %v", err)
+	}
+	bounds, err := insp.Bounds(t.Context(), topic, time.Time{})
+	if err != nil {
+		t.Fatalf("Bounds: %v", err)
+	}
+	after := committed()
+	for p, size := range sizes.Bytes {
+		unread := size * (bounds.End[p] - max(before[p], bounds.Start[p])) / max(1, bounds.End[p]-bounds.Start[p])
+		fullest = max(fullest, unread)
+		if unread >= limit || bounds.Start[p] > after[p] {
+			t.Errorf("%s partition %d còn %d byte chưa đọc trên trần %d; đã đọc tới %d, offset đầu %d: Kafka được phép xoá phần chưa đọc",
+				topic, p, unread, limit, after[p], bounds.Start[p])
+		}
+	}
+	return fullest
+}
+
 // TestQueue_StopsBothWriters_INV01 (bài thoát 2 của giai đoạn 2): ClickHouse chết và log vẫn tới. events.norm
 // gần đầy thì normalizer dừng, rồi ingest.raw gần đầy thì ingest dừng: người gửi nhận 503 kèm giờ gửi lại.
 // Không partition nào của hai topic chạm trần dung lượng, là lúc Kafka bắt đầu xoá, dù người gửi cứ thử
@@ -330,44 +363,24 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 	if code != http.StatusOK {
 		t.Errorf("/readyz = %d khi hàng đợi đầy, muốn 200", code)
 	}
-	// Để người gửi đập cửa thêm qua hai lần đo rồi mới xét.
-	time.Sleep(22 * time.Second)
 	insp, err := kafkax.NewInspector(kafkax.Config{Brokers: testkit.KafkaBrokers()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer insp.Close()
+	// Người gửi còn đập cửa qua ít nhất hai lần đo, và mẫu nào cũng phải an toàn. Mức đầy thì lấy đỉnh, không lấy một lúc: phép đo lúc đầu tính cả một mẫu rất to nên đóng sớm hơn 90% thật, lần đo sau mở lại, và normalizer có thể vừa đọc cạn ingest.raw đúng lúc
+	// bài nhìn vào.
 	prefix := strings.TrimSuffix(names.IngestRaw, "ingest.raw")
-	for topic, reader := range map[string]string{names.IngestRaw: normalize.Group, names.EventsNorm: sink.Group} {
-		limit := limits[topic]
-		read, err := insp.Committed(t.Context(), kafkax.Group(prefix, reader), topic)
-		if err != nil {
-			t.Fatalf("Committed: %v", err)
+	readers, peak := map[string]string{names.IngestRaw: normalize.Group, names.EventsNorm: sink.Group}, map[string]int64{}
+	full := func() bool { return peak[names.IngestRaw] >= 25 && peak[names.EventsNorm] >= 25 }
+	for begin := time.Now(); time.Since(begin) < 22*time.Second || !full() && time.Since(begin) < 2*time.Minute; time.Sleep(2 * time.Second) {
+		for topic, reader := range readers {
+			peak[topic] = max(peak[topic], 100*fullestUnread(t, insp, kafkax.Group(prefix, reader), topic, limits[topic])/limits[topic])
 		}
-		sizes, err := insp.Sizes(t.Context(), topic)
-		if err != nil {
-			t.Fatalf("Sizes: %v", err)
-		}
-		bounds, err := insp.Bounds(t.Context(), topic, time.Time{})
-		if err != nil {
-			t.Fatalf("Bounds: %v", err)
-		}
-		// Kafka xoá từ đoạn cũ nhất và luôn để lại ít nhất limit byte, nên phần chưa đọc còn dưới limit là chưa
-		// bị đụng. Mọi bản ghi của bài cùng cỡ, nên chia cỡ theo số bản ghi là đúng.
-		var fullest int64
-		for p, size := range sizes.Bytes {
-			unread := size * (bounds.End[p] - read[p]) / max(1, bounds.End[p]-bounds.Start[p])
-			fullest = max(fullest, unread)
-			if unread >= limit || bounds.Start[p] > read[p] {
-				t.Errorf("%s partition %d còn %d byte chưa đọc trên trần %d; đã đọc tới %d, offset đầu %d: Kafka được phép xoá phần chưa đọc",
-					topic, p, unread, limit, read[p], bounds.Start[p])
-			}
-		}
-		t.Logf("%s: partition đầy nhất còn chưa đọc %d%% của trần", topic, 100*fullest/limit)
-		// Lũ dồn trong vài giây thì một mẫu của phép đo rất to và được tính cả, nên cửa đóng sớm hơn 90% thật.
-		if fullest*4 < limit {
-			t.Errorf("%s mới đầy %d%%: bài chưa làm hàng đợi đầy thật", topic, 100*fullest/limit)
-		}
+	}
+	t.Logf("đỉnh của phần chưa đọc, %% của trần: %v", peak)
+	if !full() {
+		t.Errorf("đỉnh mới %v%%: bài chưa làm hàng đợi đầy thật", peak)
 	}
 
 	close(restored)
