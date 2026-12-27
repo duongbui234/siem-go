@@ -1,6 +1,6 @@
 # Giai đoạn 3A: Màn hình và con người
 
-**Trạng thái:** Grill xong hai vòng ngày 27/12/2026 (ddevtk). Đang viết LLD cho đợt 1. Trước khi grill đã soát lại theo mã giai đoạn 2 và [đo trước](../nghien-cuu/2026-12-27-do-truoc-giai-doan-3.md). Chưa có mã.
+**Trạng thái:** Grill xong hai vòng ngày 27/12/2026 (ddevtk). [LLD 07](../thiet-ke/07-nguoi-dung-va-web.md) và 11 ticket của đợt 1 là bản nháp, chờ duyệt. Trước khi grill đã soát lại theo mã giai đoạn 2 và [đo trước](../nghien-cuu/2026-12-27-do-truoc-giai-doan-3.md). Chưa có mã.
 
 **Cần xong trước:** mã của [giai đoạn 1](giai-doan-1.md) và [2](giai-doan-2.md), đã có. Khôi phục thử đã đạt một lượt, đủ theo G2-10. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0019](../adr/0019-web-html-template.md), [0020](../adr/0020-san-pham-ha-mot-to-chuc.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0041](../adr/0041-luat-lam-sap-jobs.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md); [0046](../adr/0046-tai-khoan-rieng-cho-api.md), [0047](../adr/0047-chuyen-moi-tren-canh-bao-da-xu-ly.md), [0048](../adr/0048-mot-mui-gio-cho-ban-cai.md). **Tag khi xong:** không có; `v0.3.0` đặt sau 3C.
 
@@ -22,7 +22,7 @@ Kết quả lệnh trong cả tệp này là **dự kiến**, chưa chạy.
 ```sh
 # hết đợt 1
 make lab-up && make migrate && make build && make run
-bin/siemctl user create -name admin-1 -role admin     # hỏi mật khẩu hai lần, không nhận qua tham số
+bin/siemctl user create admin-1 -role admin           # hỏi mật khẩu hai lần, không nhận qua tham số
 # đã tạo admin-1, vai trò admin, xem mọi nguồn
 xdg-open http://localhost:8086
 
@@ -44,7 +44,7 @@ Cột trái là mã đọc ngày 27/12/2026, sau 35 trên 40 ticket của giai �
 | `internal/api`: xem danh sách và chi tiết cảnh báo, nhận, đóng kèm kết luận; một token tĩnh; xác thực đứng trước định tuyến; chỉ nghe loopback | Người dùng, phiên, vai trò, quyền. Không biết ai làm gì (TD-04). `api` chưa nối ClickHouse, nên chưa tìm kiếm được |
 | Con trỏ phân trang ký HMAC; `HandlerConfig.CursorKey` nhận khoá từ ngoài | Chưa ai đưa khoá vào: khoá vẫn sinh theo tiến trình (TD-04) |
 | `internal/contract/problem.go`: lỗi theo RFC 9457 cho API và cửa nhận | Mã cho "thiếu quyền", "cần đăng nhập lại" |
-| Khoá bản cài `install.key` và gói `secretbox` để khoá bí mật trong PostgreSQL | Dùng nó cho bí mật mã hai lớp, refresh token, khoá ký con trỏ |
+| Khoá bản cài `SIEM_INSTALL_KEY` và gói `secretbox` để khoá bí mật trong PostgreSQL | Dùng nó cho bí mật mã hai lớp, refresh token, khoá ký con trỏ |
 | `internal/query`, `internal/storage`: phép so cơ bản, `stats count() by` tối đa bốn trường, `where`; hai đường tính có test so (INV-08) | 14 lệnh, ký tự đại diện, regex, tìm chữ trong log gốc, hàm; chạy nền |
 | `internal/detect`: luật đọc từ thư mục `jobs.rules_dir`, chế độ `alert` và `paused`; lùi dần khi luật làm sập `jobs` (ADR-0041); khoảng hở ghi trong bảng | Luật trong PostgreSQL, "nháp" và "chỉ ghi nhận", tín hiệu, ngoại lệ, nguội, cửa sổ gối nhau. Khoá `author`, `cooldown`, `technique`, `tests`, `dataset` đang bị từ chối "chưa hỗ trợ" |
 | `internal/monitor`, `internal/notify`, `internal/lease`: sự cố, việc nền, hộp thư chờ, email, webhook, Slack, Telegram | Trang web cho chúng; Teams; dọn hộp thư chờ (TD-40) |
@@ -234,9 +234,9 @@ Phiên: token 32 byte ngẫu nhiên, kho giữ SHA-256. Hết hạn sau 60 phút
 
 Mật khẩu: Argon2id 19 MiB, 2 vòng, theo [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), từ `golang.org/x/crypto` (đang là phụ thuộc gián tiếp; thư viện chuẩn không có, và ta không tự viết mật mã). Tối thiểu 15 ký tự. Tối đa 4 phép băm cùng lúc, không thì trang đăng nhập là chỗ làm cạn RAM. Tên không tồn tại vẫn băm một lần, để thời gian trả lời không lộ tên nào có thật. Sai nhiều thì chậm dần tới 60 giây, đếm theo địa chỉ gửi trước rồi mới theo tài khoản. **Cái mất:** kẻ biết tên đăng nhập và có nhiều địa chỉ vẫn làm chủ tài khoản phải chờ; mở bằng `siemctl user unlock`.
 
-Khoá API: tiền tố `sgk_`, hạn bắt buộc, tối đa một năm. Quyền lúc chạy là phần chung của quyền ghi trên khoá và quyền **hiện tại** của chủ; phạm vi nguồn là của chủ. Chủ vào bằng OIDC thì khoá chỉ chạy khi họ đã đăng nhập qua nhà cung cấp trong 30 ngày gần nhất; còn 7 ngày thì nhắc (G3A-17, có từ 3A.2a). Khoá ký con trỏ phân trang dẫn xuất từ **khoá bản cài** (`install.key`, có từ 2.8), đưa vào `HandlerConfig.CursorKey` đang có, nên bản `api` nào cũng đọc được con trỏ của bản kia.
+Khoá API: tiền tố `sgk_`, hạn bắt buộc, tối đa một năm. Quyền lúc chạy là phần chung của quyền ghi trên khoá và quyền **hiện tại** của chủ; phạm vi nguồn là của chủ. Chủ vào bằng OIDC thì khoá chỉ chạy khi họ đã đăng nhập qua nhà cung cấp trong 30 ngày gần nhất; còn 7 ngày thì nhắc (G3A-17, có từ 3A.2a). Khoá ký con trỏ phân trang dẫn xuất từ **khoá bản cài** (`SIEM_INSTALL_KEY`, có từ 2.8), đưa vào `HandlerConfig.CursorKey` đang có, nên bản `api` nào cũng đọc được con trỏ của bản kia.
 
-**Khi hỏng:** PostgreSQL chết: mọi yêu cầu có đăng nhập trả 503, không trả 401, để trình duyệt không vứt phiên. Mất khoá bản cài: `api` không khởi động và nói rõ thiếu tệp nào.
+**Khi hỏng:** PostgreSQL chết: mọi yêu cầu có đăng nhập trả 503, không trả 401, để trình duyệt không vứt phiên. Mất khoá bản cài: `api` không khởi động và nói rõ thiếu biến nào.
 
 **Test:**
 
@@ -560,7 +560,7 @@ ADR-0036 mục 5 đã theo thứ tự này. Còn một điều nó để lại c
 - `/health` ở kiểu `single` hiện "bản cài này không chịu được mất máy" (ADR-0030). Trang chỉ đọc PostgreSQL, nên độ đầy hàng đợi (2.2) và dự báo đĩa (2.6) phải có số mới nhất trong `job_state.detail`.
 - Hộp thư chờ có trần (TD-40): `siemctl migrate up` xoá tin cũ hơn 90 ngày mà sự cố hay cảnh báo của nó đã đóng. Dọn bằng tài khoản quản trị, vì `siem_app` cố ý không xoá được.
 - Luật sửa bằng ô YAML, cùng khuôn với tệp trong Git (3B.7), kiểm ngay và có nút "thử". Ngoại lệ có form riêng, điền sẵn từ cảnh báo. Cái mất: người chưa quen YAML thấy khó hơn một form từng ô.
-- **Chữ trên trang là tiếng Việt** (G3A-19), như thư và câu "vì sao". Tên trường, lệnh truy vấn, mã lỗi giữ tiếng Anh. Lỗi của API là tiếng Anh, nên web dịch theo **mã** lỗi, không chép câu.
+- **Chữ trên trang là tiếng Việt** (G3A-19), như thư và câu "vì sao". Tên trường, lệnh truy vấn, mã lỗi giữ tiếng Anh. Lỗi của API là tiếng Anh theo [quy tắc code](../quy-tac-code.md#7-tên-gói-và-comment), nên web dịch theo **mã** lỗi, không chép câu. Mã hôm nay còn trả tiếng Việt; ticket 04 của đợt 1 sửa.
 - Giờ trên trang theo múi giờ của bản cài, luôn kèm độ lệch (ADR-0048).
 - Mọi trang chạy được khi tắt JavaScript, trừ thanh tiến độ. Đổi trạng thái chỉ bằng form `POST`, xong thì chuyển hướng.
 
@@ -708,10 +708,9 @@ Bộ 20 câu nằm trong repo: 6 câu lọc rồi lấy 100 dòng, 3 câu tìm c
 | 5 | Dex và Keycloak có trả `amr` (cho biết đã dùng mã hai lớp chưa) và nhóm không? Khoá một người rồi thì refresh token của họ có bị từ chối không? [Chuẩn](https://openid.net/specs/openid-connect-core-1_0.html) ghi `amr` là tuỳ chọn | Đăng nhập, in token; khoá người đó, hỏi lại | Không có `amr`: quản trị luôn gõ hai mã (G3A-12). Refresh token vẫn chạy: lời hứa ở G3A-13 không đúng với bên đó |
 | 6 | Bốn collector phản ứng ra sao với 503, 413 và phản hồi HEC không có `ackId`? | Máy chủ giả trả từng mã | Bên nào bỏ lô khi gặp 503 thì mẫu cấu hình phải khác, hoặc không khuyên dùng |
 | 8 | UDP mất bao nhiêu gói ở 1.000 và 3.000 gói mỗi giây? | `loggen` gửi UDP, so số đếm, xem cột `drops` của nhân | Trên 0,1% ở 1.000: tăng bộ đệm của nhân, ghi vào `siemctl doctor` |
-| 9 | Kiểm toán nối đuôi được bao nhiêu dòng mỗi giây? | 50 giao dịch song song | Dưới 100 dòng mỗi giây: câu tìm kiếm phải ghi theo cụm |
 | 10 | RAM của ClickHouse khi 4 câu nặng chạy cùng lúc với nhận log | Bộ 20 câu, 4 luồng ở lab và 2 luồng với ClickHouse 3 GB, `docker stats` | Lab quá 10 GB, hay kiểu một máy làm luật trễ: hạ trần bộ nhớ mỗi câu |
 
-Năm câu đã có câu trả lời, nên không còn trong bảng:
+Sáu câu đã có câu trả lời, nên không còn trong bảng:
 
 | Câu hỏi cũ | Trả lời |
 |---|---|
@@ -719,12 +718,13 @@ Năm câu đã có câu trả lời, nên không còn trong bảng:
 | 2. 86 triệu sự kiện nặng bao nhiêu? | Khoảng 9 GB nếu giống log của bản cài hằng ngày, 102,6 byte mỗi dòng, đo 27/12/2026. Log ít lặp hơn thì nặng hơn; ADR-0030 đoán 12–36 GB |
 | 4. Cookie `__Host-` trên `http://localhost`? | Không cần biết nữa: chưa có TLS thì dùng tên cookie thường, có TLS mới dùng `__Host-` |
 | 7. `ingest` trong container có thấy đúng địa chỉ gửi không? | Có: kiểu một máy chạy `siem-go` thẳng ở mạng của máy, không qua NAT của Docker. Test ở 3A.7c vẫn phải gửi UDP từ một máy khác |
+| 9. Kiểm toán nối đuôi được bao nhiêu dòng mỗi giây? | 1.118, với 50 giao dịch song song, đo 27/12/2026 ([LLD 07 mục 3.0](../thiet-ke/07-nguoi-dung-va-web.md#30-đã-đo-ngày-27122026)). Không cần ghi theo cụm |
 | Trình duyệt có tuân giới hạn tên của một CA tự cài không? | Có, với Chrome 159 và Firefox 162; Go 1.27 cũng vậy |
 
 Rủi ro khác:
 
 - **Khối 3A.4 là chỗ dễ trễ nhất.** 16 lệnh và khoảng 45 hàm, mỗi thứ hai đường tính. Lối thoát: hàm nào chưa so được thì để Go tính, không chặn đợt 2.
-- **Bốn mối đe doạ chưa có mã** trong [mô hình đe doạ](../mo-hinh-de-doa.md): yêu cầu giả từ trang khác, đoán mật khẩu và làm cạn RAM ở trang đăng nhập, tự nâng quyền qua vai trò hay khoá API, cướp phiên. Phải thêm trước ticket đầu của 3A.1, từ mã T-49.
+- **Năm mối đe doạ mới,** T-49 tới T-53, đã vào [mô hình đe doạ](../mo-hinh-de-doa.md) cùng LLD 07; chưa cái nào có mã.
 - **Khoá bản cài giờ giữ thêm nhiều thứ:** bí mật mã hai lớp, refresh token, khoá ký con trỏ. Mất nó thì mọi người phải đăng ký lại mã hai lớp. Bản lưu của nó **không** được để cạnh bản lưu PostgreSQL.
 
 ## 9. Câu cần chốt khi grill

@@ -170,6 +170,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `search`    | Tìm kiếm chạy nền: tiến độ, huỷ, kết quả lưu                                                            | mới (03)    |
 | `auth`      | Người dùng, phiên, vai trò, OIDC, MFA                                                                         | mới (03)    |
 | `audit`     | Bản ghi kiểm toán chỉ thêm                                                                                    | mới (03)    |
+| `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST | mới (03)    |
 | `casework`  | Vụ việc                                                                                                          | mới (06)    |
 | `connector` | Kéo log từ dịch vụ đám mây, có mốc bền và quyền chạy | mới (06) |
 | `report` | Báo cáo PDF và CSV theo lịch | mới (06) |
@@ -229,6 +230,13 @@ flowchart TB
     API --> AL
     API --> SE[search]
     API --> AU[auth]
+    API --> AD[audit]
+    AU --> AD
+    APP --> WEB[web]
+    WEB --> API
+    WEB --> AU
+    CTL --> AU
+    CTL --> AD
     API --> DB[dashboard]
     DB --> SE
     DE --> LK

@@ -2,6 +2,8 @@
 
 **Trạng thái:** Hướng đi và phạm vi đã duyệt (ddevtk, 23/12/2026). Chi tiết từng giai đoạn ở [ke-hoach/](ke-hoach/README.md), chốt dần qua từng lần grill.
 
+**Thay đổi 27/12/2026 (3):** bản nháp [LLD 07](thiet-ke/07-nguoi-dung-va-web.md) và [11 ticket](../.scratch/giai-doan-3a/spec.md) cho đợt 1 của 3A, chờ ddevtk duyệt.
+
 **Thay đổi 27/12/2026 (2):** grill 3A xong hai vòng, [kết quả ở mục 9 của kế hoạch 3A](ke-hoach/giai-doan-3a.md#9-câu-cần-chốt-khi-grill); duyệt ADR-0046 đến 0048. Việc kế: LLD và ticket của đợt 1.
 
 **Thay đổi 27/12/2026:** soát lại kế hoạch 3A theo mã giai đoạn 2, thêm hai câu grill (G3A-14, G3A-15) và lát 3A.4e. Không cần dọn đĩa trước 3A nữa: 86 triệu sự kiện khoảng 9 GB.
