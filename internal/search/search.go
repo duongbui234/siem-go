@@ -48,11 +48,15 @@ const (
 	CodeLimitMemory      = "limit-memory"
 	CodeStoreUnavailable = "store-unavailable"
 	CodeAccessLost       = "access-lost"
+	CodeRunnerLost       = "runner-lost" // hai lần chạy đều mất quyền giữa chừng
 	CodeInternal         = "internal"
 )
 
-// Action là tên trong kiểm toán của việc đặt một câu tìm.
-const Action = "events.search"
+// Tên trong kiểm toán của việc đặt và việc huỷ một câu tìm.
+const (
+	Action       = "events.search"
+	CancelAction = "search.cancel"
+)
 
 var (
 	// ErrNotFound là câu tìm không có, của người khác, hay người xem không còn thấy được những nguồn nó đã đọc. Ba
@@ -93,6 +97,14 @@ type Limits struct {
 	ResultBytes int           // số byte kết quả giữ lại, đã mã hoá
 	PageRows    int           // số dòng một trang
 	Query       query.Limits  // trần của bộ tính
+
+	Lease      time.Duration // hạn của quyền chạy; không gia hạn được quá hạn này thì lần chạy tự bỏ
+	Renew      time.Duration // nhịp gia hạn, cũng là độ trễ tối đa để thấy một lời huỷ
+	SweepEvery time.Duration // nhịp dọn
+	Retain     time.Duration // giữ kết quả bao lâu sau khi câu xong
+	TotalBytes int64         // tổng byte kết quả của cả bản cài
+	RowsRetain time.Duration // giữ dòng câu tìm bao lâu
+	Saved      int           // số câu đã lưu của một người
 }
 
 // DefaultLimits là trần của một kiểu cài. Kiểu một máy chạy ít câu cùng lúc hơn, vì ClickHouse chung máy với mọi thứ
@@ -102,6 +114,8 @@ func DefaultLimits(p install.Profile) Limits {
 		Running: 4, PerUser: 3, Waiting: 20, UserWaiting: 10, Timeout: 30 * time.Second,
 		ResultRows: 10_000, ResultBytes: 16 << 20, PageRows: 500,
 		Query: query.Limits{ScanRows: 1_000_000, Groups: 100_000, ListRows: 10_000, ListBytes: 16 << 20},
+		Lease: 30 * time.Second, Renew: time.Second, SweepEvery: time.Minute,
+		Retain: 24 * time.Hour, TotalBytes: 2 << 30, RowsRetain: 7 * 24 * time.Hour, Saved: 100,
 	}
 	if p == install.Single {
 		l.Running, l.PerUser = 2, 2
@@ -142,7 +156,8 @@ func New(cfg Config) (*Service, error) {
 	case cfg.DB == nil || cfg.Store.Scanner == nil || cfg.Owners == nil || cfg.Log == nil || cfg.Metrics == nil:
 		return nil, errors.New("search: DB, Store, Owners, Log and Metrics are required")
 	case l.Running < 1 || l.PerUser < 1 || l.Waiting < 1 || l.UserWaiting < 1 || l.Timeout <= 0 ||
-		l.ResultRows < 1 || l.ResultBytes < 2 || l.PageRows < 1:
+		l.ResultRows < 1 || l.ResultBytes < 2 || l.PageRows < 1 || l.Renew <= 0 || l.Lease <= l.Renew || l.SweepEvery <= 0 ||
+		l.Retain <= 0 || l.TotalBytes < 1 || l.RowsRetain <= 0 || l.Saved < 1:
 		return nil, errors.New("search: limits are not set; start from DefaultLimits")
 	}
 	s := &Service{cfg: cfg, wake: make(chan struct{}, 1), now: time.Now}
@@ -369,4 +384,50 @@ func (s *Service) Page(ctx context.Context, by auth.Principal, id uuid.UUID, pag
 		out.Next = page + 1
 	}
 	return out, nil
+}
+
+// lockSearch đọc và khoá dòng của một câu trước khi huỷ, để lời huỷ không chen giữa lúc câu đang được nhận hay đang ghi
+// kết quả.
+const lockSearch = `SELECT user_id, state, cancel_requested FROM siem.searches WHERE search_id = $1 FOR UPDATE`
+
+// markCanceled huỷ ngay câu đang chờ; câu đang chạy thì chỉ để lại lời huỷ, tiến trình giữ quyền thấy ở lần gia hạn kế.
+const markCanceled = `UPDATE siem.searches SET cancel_requested = true,
+    state = CASE WHEN state = 'queued' THEN 'canceled' ELSE state END,
+    finished_at = CASE WHEN state = 'queued' THEN now() END
+WHERE search_id = $1`
+
+// Cancel huỷ câu id. Chủ huỷ được câu của mình; người có searches.cancel_any huỷ được câu của bất kỳ ai, nhưng quyền đó
+// không cho đọc câu (Nano17). Không có câu, hay câu của người khác mà by không có quyền đó: ErrNotFound, như nhau. Câu
+// đã kết thúc hay đã được huỷ rồi: không làm gì, không thêm dòng kiểm toán, trả nil.
+//
+// Trả nil với một câu đang chạy nghĩa là lời huỷ đã bền, chưa nghĩa là kho đã dừng: bản api đang chạy thấy nó trong
+// Limits.Renew rồi mới huỷ truy vấn.
+func (s *Service) Cancel(ctx context.Context, by auth.Principal, id uuid.UUID, from Origin) error {
+	wasQueued := false
+	err := audit.Do(ctx, s.cfg.DB, func(tx pgx.Tx) (audit.Entry, error) {
+		var owner uuid.UUID
+		var state State
+		var asked bool
+		err := tx.QueryRow(ctx, lockSearch, id).Scan(&owner, &state, &asked)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows), err == nil && owner != by.UserID && !by.Allows(auth.SearchesCancelAny):
+			return audit.Entry{}, ErrNotFound
+		case err != nil:
+			return audit.Entry{}, fmt.Errorf("read the search: %w", err)
+		case asked || state != Queued && state != Running:
+			return audit.Entry{}, audit.ErrNoChange
+		}
+		if _, err := tx.Exec(ctx, markCanceled, id); err != nil {
+			return audit.Entry{}, fmt.Errorf("cancel the search: %w", err)
+		}
+		wasQueued = state == Queued
+		return audit.Entry{
+			Actor: by.Actor, Action: CancelAction, Object: id.String(), Result: audit.OK,
+			ClientIP: from.ClientIP, RequestID: from.RequestID,
+		}, nil
+	})
+	if err == nil && wasQueued {
+		s.m.total.WithLabelValues(string(Canceled), "").Inc() // câu đang chạy thì bản chạy nó đếm
+	}
+	return err
 }

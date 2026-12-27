@@ -11,6 +11,7 @@ type metrics struct {
 	total    *prometheus.CounterVec // theo state và reason (mã lỗi)
 	seconds  prometheus.Histogram
 	running  prometheus.Gauge
+	waiting  prometheus.Gauge // của cả bản cài: mọi bản api báo cùng một số
 	rowsRead prometheus.Counter
 }
 
@@ -24,8 +25,9 @@ func (m *metrics) register(reg prometheus.Registerer) error {
 		Buckets: prometheus.ExponentialBuckets(0.05, 2, 11), // 50 ms tới 51 s, quá trần 30 s
 	})
 	m.running = prometheus.NewGauge(prometheus.GaugeOpts{Name: "siem_search_running", Help: "Searches this process is running."})
+	m.waiting = prometheus.NewGauge(prometheus.GaugeOpts{Name: "siem_search_waiting", Help: "Searches waiting to run, across all api processes."})
 	m.rowsRead = prometheus.NewCounter(prometheus.CounterOpts{Name: "siem_search_rows_read_total", Help: "Rows the event store read for searches."})
-	for _, c := range []prometheus.Collector{m.total, m.seconds, m.running, m.rowsRead} {
+	for _, c := range []prometheus.Collector{m.total, m.seconds, m.running, m.waiting, m.rowsRead} {
 		if err := reg.Register(c); err != nil {
 			return fmt.Errorf("register a search metric: %w", err)
 		}

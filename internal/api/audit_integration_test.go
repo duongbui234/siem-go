@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,15 +62,20 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close(context.Background()) })
 
-	// send gửi một POST tới đường pattern trên cảnh báo id, trả mã và mã yêu cầu.
-	send := func(pattern, body string) (int, string) {
+	// sendTo gửi một yêu cầu theo pattern trên đối tượng object, trả mã và mã yêu cầu.
+	sendTo := func(pattern, object, body string) (int, string) {
 		t.Helper()
 		method, path, _ := strings.Cut(pattern, " ")
-		r := newRequest(t, method, strings.ReplaceAll(path, "{id}", id), io.NopCloser(strings.NewReader(body)))
+		r := newRequest(t, method, strings.ReplaceAll(path, "{id}", object), io.NopCloser(strings.NewReader(body)))
 		r.Header.Set("Authorization", "Bearer "+serviceKey.Reveal())
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w.Code, w.Header().Get("X-Request-Id")
+	}
+	// send là sendTo trên cảnh báo của bài.
+	send := func(pattern, body string) (int, string) {
+		t.Helper()
+		return sendTo(pattern, id, body)
 	}
 	rows := func() []audit.Row {
 		t.Helper()
@@ -93,12 +99,18 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		{"POST /v1/alerts/{id}/ack", "", "{}"},
 		{"POST /v1/alerts/{id}/close", `{"verdict":"benign","note":"ghi chú không được vào kiểm toán"}`, `{"verdict":"benign"}`},
 	}
-	const searchPattern = "POST /v1/searches" // thử riêng ở cuối: mỗi lần gọi là một câu mới, không lặp lại được
+	// Các đường của câu tìm thử riêng ở cuối: đối tượng của chúng sinh ra trong lúc thử.
+	const (
+		searchPattern = "POST /v1/searches"
+		cancelPattern = "DELETE /v1/searches/{id}"
+		savePattern   = "POST /v1/saved-searches"
+		unsavePattern = "DELETE /v1/saved-searches/{id}"
+	)
 	for _, route := range h.Routes() {
-		if method, _, _ := strings.Cut(route.Pattern, " "); method != http.MethodGet && route.Pattern != searchPattern {
-			if !containsPattern(steps, route.Pattern) {
-				t.Errorf("đường %q đổi trạng thái mà bài này chưa thử", route.Pattern)
-			}
+		method, _, _ := strings.Cut(route.Pattern, " ")
+		separate := slices.Contains([]string{searchPattern, cancelPattern, savePattern, unsavePattern}, route.Pattern)
+		if method != http.MethodGet && !separate && !containsPattern(steps, route.Pattern) {
+			t.Errorf("đường %q đổi trạng thái mà bài này chưa thử", route.Pattern)
 		}
 	}
 
@@ -176,6 +188,69 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 	}
 	if code, _ := send(searchPattern, `{"query":"| | |"}`); code != http.StatusBadRequest || len(rows()) != before+1 || count() != 1 {
 		t.Errorf("câu sai = %d, %d câu", code, count())
+	}
+
+	// Huỷ, lưu, xoá câu đã lưu: mỗi đường một dòng khi đổi được, không đổi gì khi không ghi được kiểm toán, không thêm
+	// dòng khi làm lại.
+	one := func(sql string) (out string) {
+		t.Helper()
+		if err := conn.QueryRow(t.Context(), sql).Scan(&out); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return out
+	}
+	for _, step := range []struct {
+		pattern, body string
+		object        func() string // đối tượng của yêu cầu, hỏi ngay trước khi gửi
+		state         string        // câu SQL trả trạng thái mà đường này đổi
+		status, again int
+		detail        string
+	}{
+		{
+			pattern: cancelPattern, object: func() string { return searchID },
+			state: "SELECT state FROM siem.searches", status: http.StatusNoContent, again: http.StatusNoContent, detail: "{}",
+		},
+		{
+			pattern: savePattern, body: `{"name":"a","query":"*"}`,
+			state: "SELECT count(*)::text FROM siem.saved_searches", status: http.StatusCreated, again: http.StatusConflict,
+			detail: `{"name":"a","query":"*"}`,
+		},
+		{
+			pattern: unsavePattern, object: func() string { return one("SELECT saved_id::text FROM siem.saved_searches") },
+			state: "SELECT count(*)::text FROM siem.saved_searches", status: http.StatusNoContent, again: http.StatusNotFound,
+			detail: `{"name":"a"}`,
+		},
+	} {
+		object := ""
+		if step.object != nil {
+			object = step.object()
+		}
+		before, state := len(rows()), one(step.state)
+		exec(t, conn, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (false) NOT VALID")
+		if code, _ := sendTo(step.pattern, object, step.body); code < 500 {
+			t.Errorf("%s không ghi được kiểm toán mà trả %d", step.pattern, code)
+		}
+		if got := one(step.state); got != state || len(rows()) != before {
+			t.Errorf("%s: trạng thái %s → %s, thêm %d dòng; muốn không đổi gì", step.pattern, state, got, len(rows())-before)
+		}
+		exec(t, conn, "ALTER TABLE siem.audit_log DROP CONSTRAINT chan")
+
+		code, requestID := sendTo(step.pattern, object, step.body)
+		got := rows()
+		if code != step.status || len(got) != before+1 {
+			t.Fatalf("%s = %d, thêm %d dòng", step.pattern, code, len(got)-before)
+		}
+		if object == "" { // đường tạo: đối tượng là thứ vừa sinh ra
+			object = one("SELECT saved_id::text FROM siem.saved_searches")
+		}
+		last := got[len(got)-1]
+		if last.Actor != "key:truc-1/script-1" || last.Action != actionOf(t, h, step.pattern) || last.Object != object || last.Result != audit.OK ||
+			last.ClientIP != "192.0.2.1" || last.RequestID != requestID || last.Detail != step.detail {
+			t.Errorf("%s: dòng %+v", step.pattern, last)
+		}
+		if code, _ := sendTo(step.pattern, object, step.body); code != step.again || len(rows()) != before+1 {
+			t.Errorf("%s lần hai = %d, thêm %d dòng; muốn %d và không thêm", step.pattern, code, len(rows())-before-1, step.again)
+		}
 	}
 	if rep, err := audit.Verify(t.Context(), conn); err != nil || rep.Broken != 0 {
 		t.Errorf("chuỗi kiểm toán: %+v, %v", rep, err)

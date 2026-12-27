@@ -18,6 +18,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/search"
 )
@@ -34,6 +35,8 @@ type fakeSearches struct {
 
 	err    error
 	found  search.Search
+	states []search.Search // Get trả lần lượt những phần tử này; phần tử cuối lặp lại. Rỗng thì trả found
+	saved  []search.Saved
 	page   search.Page
 	asked  int // số trang của lần gọi Page gần nhất
 	wanted search.Request
@@ -56,7 +59,40 @@ func (f *fakeSearches) Create(_ context.Context, _ auth.Principal, req search.Re
 // Get cài api.Searches.
 func (f *fakeSearches) Get(context.Context, auth.Principal, uuid.UUID) (search.Search, error) {
 	f.record("get")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.states) > 0 {
+		s := f.states[0]
+		if len(f.states) > 1 {
+			f.states = f.states[1:]
+		}
+		return s, f.err
+	}
 	return f.found, f.err
+}
+
+// Cancel cài api.Searches.
+func (f *fakeSearches) Cancel(context.Context, auth.Principal, uuid.UUID, search.Origin) error {
+	f.record("cancel")
+	return f.err
+}
+
+// Save cài api.Searches.
+func (f *fakeSearches) Save(_ context.Context, _ auth.Principal, name, q string, _ search.Origin) (search.Saved, error) {
+	f.record("save " + name + " " + q)
+	return search.Saved{ID: searchID, Name: name, Query: q, CreatedAt: time.Date(2026, 12, 28, 3, 0, 0, 0, time.UTC)}, f.err
+}
+
+// SavedSearches cài api.Searches.
+func (f *fakeSearches) SavedSearches(context.Context, auth.Principal) ([]search.Saved, error) {
+	f.record("saved")
+	return f.saved, f.err
+}
+
+// Unsave cài api.Searches.
+func (f *fakeSearches) Unsave(context.Context, auth.Principal, uuid.UUID, search.Origin) error {
+	f.record("unsave")
+	return f.err
 }
 
 // Page cài api.Searches.
@@ -247,4 +283,88 @@ func TestSearchAPI_Results(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSearchAPI_Cancel: huỷ trả 204 không thân; không có hay không phải của mình là 404; mã sai dạng không tới kho.
+func TestSearchAPI_Cancel(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, id string
+		err      error
+		status   int
+		kind     string
+		called   bool
+	}{
+		{name: "huỷ được", status: http.StatusNoContent, called: true},
+		{name: "không có", err: search.ErrNotFound, status: http.StatusNotFound, kind: "not-found", called: true},
+		{name: "mã sai dạng", id: "abc", status: http.StatusNotFound, kind: "not-found"},
+		{name: "có tham số", id: searchID.String() + "?force=1", status: http.StatusBadRequest, kind: "invalid-parameter"},
+		{name: "không biết đã ghi chưa", err: pgdb.ErrCommitUnknown, status: http.StatusServiceUnavailable, kind: "unavailable", called: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeSearches{err: tt.err}
+			id := tt.id
+			if id == "" {
+				id = searchID.String()
+			}
+			w := send(t, searchHandler(t, f), http.MethodDelete, "/v1/searches/"+id, "")
+			if called := len(f.calls) > 0; called != tt.called {
+				t.Errorf("gọi search = %v, muốn %v", called, tt.called)
+			}
+			if tt.kind != "" {
+				wantProblem(t, w, tt.status, tt.kind)
+			} else if w.Code != tt.status || w.Body.Len() != 0 {
+				t.Errorf("= %d %q, muốn %d không thân", w.Code, w.Body, tt.status)
+			}
+		})
+	}
+}
+
+// TestSearchAPI_Saved: danh sách, lưu (201) và xoá (204) câu đã lưu; mỗi lời từ chối của gói search một mã.
+func TestSearchAPI_Saved(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.FixedZone("ICT", 7*3600))
+	f := &fakeSearches{saved: []search.Saved{{ID: searchID, Name: "hỏng", Query: "*", CreatedAt: at}}}
+	h := searchHandler(t, f)
+	one := `{"saved_id":"` + searchID.String() + `","name":"hỏng","query":"*","created_at":"2026-12-28T03:00:00Z"}`
+	if w := send(t, h, http.MethodGet, "/v1/saved-searches", ""); w.Code != http.StatusOK || w.Body.String() != `{"saved_searches":[`+one+`]}` {
+		t.Errorf("GET = %d %s", w.Code, w.Body)
+	}
+	if w := send(t, searchHandler(t, &fakeSearches{}), http.MethodGet, "/v1/saved-searches", ""); w.Body.String() != `{"saved_searches":[]}` {
+		t.Errorf("chưa lưu câu nào = %s, muốn mảng rỗng chứ không null", w.Body)
+	}
+	if w := send(t, h, http.MethodPost, "/v1/saved-searches", `{"name":"hỏng","query":"*"}`); w.Code != http.StatusCreated || w.Body.String() != one {
+		t.Errorf("POST = %d %s", w.Code, w.Body)
+	}
+	if w := send(t, h, http.MethodDelete, "/v1/saved-searches/"+searchID.String(), ""); w.Code != http.StatusNoContent {
+		t.Errorf("DELETE = %d %s", w.Code, w.Body)
+	}
+	if diff := cmp.Diff([]string{"saved", "save hỏng *", "unsave"}, f.calls); diff != "" {
+		t.Errorf("lời gọi (-muốn +nhận):\n%s", diff)
+	}
+	for _, tt := range []struct {
+		name   string
+		err    error
+		body   string
+		status int
+		kind   string
+	}{
+		{"trùng tên", search.ErrNameTaken, "", http.StatusConflict, "conflict"},
+		{"đủ số", search.ErrSavedFull, "", http.StatusConflict, "conflict"},
+		{"tên xấu", search.ErrSavedName, "", http.StatusBadRequest, "invalid-parameter"},
+		{"câu sai", &query.SyntaxError{Pos: 3, Msg: "bad"}, "", http.StatusBadRequest, "invalid-query"},
+		{"trường lạ", nil, `{"name":"a","query":"*","owner":"b"}`, http.StatusBadRequest, "invalid-parameter"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			body := tt.body
+			if body == "" {
+				body = `{"name":"a","query":"*"}`
+			}
+			wantProblem(t, send(t, searchHandler(t, &fakeSearches{err: tt.err}), http.MethodPost, "/v1/saved-searches", body), tt.status, tt.kind)
+		})
+	}
+	gone := searchHandler(t, &fakeSearches{err: search.ErrNotFound})
+	wantProblem(t, send(t, gone, http.MethodDelete, "/v1/saved-searches/"+searchID.String(), ""), http.StatusNotFound, "not-found")
 }

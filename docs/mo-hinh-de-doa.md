@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 28/12/2026 (giai đoạn 3A, ticket 15):** T-08: huỷ câu tìm thì ClickHouse dừng thật trong 3 giây (`TestSearch_CancelReachesClickHouse_T08`), lần chạy mất quyền tự huỷ, kết quả có hạn giữ và trần tổng, luồng tiến độ có trần số luồng, tuổi và hạn ghi (`TestSSE_SlowReader`). T-55: người khác huỷ câu của mình nhận 404; `searches.cancel_any` chỉ cho huỷ, không cho đọc (`TestSearch_CancelOwnerOnly_Nano17`). Trang sự kiện chưa có.
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 14):** tìm kiếm chạy nền có mã. T-55: phạm vi nguồn nằm trong câu SQL, lưu cùng kết quả và kiểm lại mỗi lần đọc (`TestSearch_ScopeInPlan_Nano16`), và người bị khoá trước khi câu chạy thì câu không chạm kho (`TestSearch_OwnerLosesAccess_INV09`); huỷ và trang sự kiện chưa có. T-08: tài khoản kho `siem_search` chỉ `SELECT` với trần riêng, hàng chờ có trần. T-25: `siemctl query` gửi khoá qua REST, từ chối `http` tới máy khác, không đi proxy, không theo chuyển hướng (`TestSiemctlQuery_KeyAndRefusals_T25`); nó không còn cầm mật khẩu kho.
 
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 13):** khoá API thay token tĩnh; T-25 viết lại, T-54 có mã (`TestAPIKey_FollowsOwner_INV09`, `TestRoles_APICannotIssueKey_T54`). `siem_app` hết ghi được kết luận cảnh báo (`TestRoles_AppCannotCloseAlert_T05`).

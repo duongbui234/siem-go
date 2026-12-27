@@ -5,8 +5,11 @@
 package chtest
 
 import (
+	"context"
 	"log/slog"
 	"testing"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -48,4 +51,14 @@ func Database(t testing.TB) string {
 // Config trả cấu hình nối tới db trên lab bằng tài khoản user.
 func Config(db, user string) chquery.Config {
 	return chquery.Config{Addr: testkit.ClickHouseAddr(), Database: db, Username: user, Password: Password}
+}
+
+// Throttle gắn vào ctx để mọi câu đọc chạy bằng ctx đó chỉ đọc rowsPerSecond dòng mỗi giây, cho bài cần một câu chạy
+// đủ lâu để huỷ hay để chết giữa chừng. Kho tự ngủ giữa các khối, nên thời gian chạy không phụ thuộc máy nhanh chậm.
+// Tài khoản đọc (readonly = 2) được tự đặt các setting này.
+func Throttle(ctx context.Context, rowsPerSecond int) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
+		"max_execution_speed": rowsPerSecond, "timeout_before_checking_execution_speed": 0,
+		"max_block_size": 1000, "max_threads": 1,
+	}))
 }

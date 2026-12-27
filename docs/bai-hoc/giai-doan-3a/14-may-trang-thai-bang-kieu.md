@@ -65,7 +65,7 @@ wg.Go(func() {
 })
 ```
 
-**Chạy** (`execute`):
+**Chạy** (`run.go`, `attempt`; `execute` ghi kết cục):
 
 ```go
 owner, err := s.cfg.Owners.Current(ctx, r.user, key) // quyền LÚC CHẠY: viewer, web-01
@@ -73,7 +73,7 @@ owner.Allows(auth.EventsSearch)                      // có → đi tiếp
 sources, ids, readsAudit := scopeOf(owner)           // OnlySources(["web-01"]), ["web-01"], false
 r.setScope(ctx, ids, readsAudit)                     // ghi source_ids = {web-01} TRƯỚC khi đọc kho
 table, err := s.query(qctx, plan, range, sources)    // câu SQL ngay dưới
-r.finish(ctx, table, read.Load(), total.Load())      // ghi các trang và state = 'done'
+r.finish(ctx, table, read.Load(), total.Load())      // trong execute: ghi các trang và state = 'done'
 ```
 
 Câu SQL ClickHouse nhận được, lấy từ `system.query_log` của lần chạy trên:

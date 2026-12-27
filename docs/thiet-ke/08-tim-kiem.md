@@ -185,7 +185,7 @@ RETURNING search_id, user_id, key_id, query, earliest, latest, attempts;
 
 Ngay sau đó tra lại quyền của chủ (và khoá, nếu câu tạo bằng khoá). Mất quyền: `failed`, mã `access-lost`. Còn thì ghi `source_ids` (NULL là mọi nguồn) và `reads_audit` đúng như **lúc chạy**.
 
-**Gia hạn** mỗi giây:
+**Gia hạn** mỗi giây, bắt đầu **ngay sau khi nhận**, trước cả việc tra quyền chủ: một PostgreSQL treo ở bước đó cũng không giữ chỗ chạy quá hạn quyền. Lần gia hạn có hạn chót là mốc quyền (lấy trước lần gửi thành công gần nhất, theo đồng hồ đơn điệu), nên PostgreSQL treo không giữ được nó:
 
 ```sql
 UPDATE siem.searches SET lease_until = now() + interval '30 seconds', rows_read = $3, rows_total = $4
@@ -198,7 +198,7 @@ Không trả dòng nào: quyền chạy đã mất, huỷ context. `cancel_reque
 
 **Mã lỗi** (`error_code`, `error_detail` tiếng Anh, không có nội dung log): `limit-rows`, `limit-time`, `limit-memory`, `limit-groups`, `store-unavailable`, `runner-lost`, `access-lost`, `internal`.
 
-**Dọn**, mỗi phút ở mọi bản `api` (lặp lại vô hại):
+**Dọn**, lúc khởi động rồi mỗi phút ở mọi bản `api` (lặp lại vô hại):
 
 ```sql
 -- quyền chạy hết hạn: api chạy nó đã chết
@@ -222,7 +222,7 @@ UPDATE siem.searches SET state = 'expired' WHERE search_id IN (SELECT search_id 
 DELETE FROM siem.searches WHERE created_at < now() - interval '7 days' AND state NOT IN ('queued', 'running');
 ```
 
-**Tắt êm:** huỷ các câu đang chạy rồi trả chúng về `queued`, `attempts` trừ một: tắt có chủ ý không được tính là một lần chết.
+**Tắt êm:** huỷ các câu đang chạy rồi trả chúng về `queued`, `attempts` trừ một: tắt có chủ ý không được tính là một lần chết. Câu đã có lời huỷ thì thành `canceled` chứ không chạy lại. Câu vừa đọc xong đúng lúc đang tắt vẫn được ghi kết quả.
 
 **REST.**
 
@@ -259,11 +259,11 @@ Chỉ chủ đọc được câu tìm và kết quả của mình. `searches.can
 
 ### 3.3 Tiến độ, huỷ, câu đã lưu
 
-`DELETE`: câu `queued` thành `canceled` ngay; câu `running` đặt `cancel_requested`, bản đang chạy thấy ở lần gia hạn kế (tối đa 1 giây), huỷ context, thư viện gửi lệnh huỷ tới ClickHouse. Đích: 3 giây sau, `system.processes` không còn câu đó.
+`DELETE`: câu `queued` thành `canceled` ngay; câu `running` đặt `cancel_requested`, bản đang chạy thấy ở lần gia hạn kế (tối đa 1 giây), huỷ context, thư viện gửi lệnh huỷ tới ClickHouse. Đích: 3 giây sau, `system.processes` không còn câu đó. Câu `UPDATE` ghi `done` có `AND NOT cancel_requested`, nên lời huỷ tới sát lúc xong vẫn thắng. Huỷ một câu đã xong hay đã huỷ: 204, không thêm dòng kiểm toán.
 
-**SSE.** `event: progress` mỗi giây với `{"state","rows_read","rows_total"}` đọc từ bảng; trạng thái cuối thì gửi `event: done` và đóng. Mỗi lần ghi đặt hạn ghi 5 giây bằng `http.ResponseController`: trình duyệt không đọc thì luồng bị cắt. Mỗi `api` tối đa 200 luồng (luồng thứ 201: 503); mỗi luồng tối đa 5 phút, trình duyệt tự nối lại, và lần nối đó kiểm lại phiên (INV-09).
+**SSE.** `event: progress` ngay khi mở rồi mỗi giây với `{"state","rows_read","rows_total"}` đọc từ bảng; trạng thái cuối thì gửi `event: done` và đóng. Đường này là `Passive`: trang tự nối lại nó nên nó không kéo dài phiên. Tắt `api` thì mọi luồng đóng ngay (`http.Server.RegisterOnShutdown`). Mỗi lần ghi đặt hạn ghi 5 giây bằng `http.ResponseController`: trình duyệt không đọc thì luồng bị cắt. Mỗi `api` tối đa 200 luồng (luồng thứ 201: 503); mỗi luồng tối đa 5 phút, trình duyệt tự nối lại, và lần nối đó kiểm lại phiên (INV-09).
 
-**Câu đã lưu:** chỉ lưu tên và câu. Tối đa 100 câu một người, tên không trùng trong một người (409). Của ai người nấy thấy.
+**Câu đã lưu:** chỉ lưu tên và câu. Tối đa 100 câu một người, tên không trùng trong một người (409). Của ai người nấy thấy. Tên bỏ khoảng trắng hai đầu, 1 tới 128 byte, không ký tự điều khiển; câu được biên dịch lúc lưu (câu sai: 400). `POST` trả 201, `DELETE` trả 204, kiểm toán `search.save` (có nguyên câu) và `search.unsave`.
 
 ### 3.4 Trang web
 

@@ -26,16 +26,19 @@ const claimLock int64 = 0x7369656d_73726368
 const (
 	// claimEvery là nhịp vòng nhận tự hỏi kho, cho câu đặt ở bản api khác.
 	claimEvery = time.Second
-	// leaseFor là hạn của quyền chạy một câu. Bằng trần thời gian mặc định của một câu.
-	leaseFor = 30 * time.Second
 	// writeTimeout là hạn ghi kết quả. Ghi dùng context không bị huỷ theo lúc tắt, để kết quả đã tính không bị bỏ.
 	writeTimeout = 10 * time.Second
 	// busyWait là khoảng chờ trước khi gửi lại khi kho đang chạy quá số câu.
 	busyWait = 500 * time.Millisecond
 )
 
-// errLeaseLost là quyền chạy không còn của lần chạy này: kết quả của nó bị bỏ.
-var errLeaseLost = errors.New("search: the lease is no longer ours")
+// Hai lý do làm một lần chạy bỏ dở câu của nó, đặt làm "cause" của context đang chạy.
+var (
+	// errLeaseLost là quyền chạy không còn chắc là của lần này: không ghi gì nữa.
+	errLeaseLost = errors.New("search: the lease is no longer ours")
+	// errCancelRequested là người dùng đã huỷ.
+	errCancelRequested = errors.New("search: canceled by a user")
+)
 
 // claimSQL nhận câu chờ lâu nhất của một người chưa chạy đủ số câu, và cấp quyền chạy. SKIP LOCKED để hai bản api
 // không chờ nhau trên cùng một dòng.
@@ -58,17 +61,17 @@ type running struct {
 	key              *uuid.UUID
 	query            string
 	earliest, latest time.Time
-	start            time.Time // lúc nhận, cho số đo thời gian chạy
+	start            time.Time // ngay trước khi nhận: cho số đo thời gian chạy, và là mốc đầu của quyền chạy
 }
 
 // claim nhận một câu; ok = false khi không có câu nào nhận được.
 func (s *Service) claim(ctx context.Context) (r running, ok bool, err error) {
-	r = running{s: s, lease: uuid.New(), start: s.now()}
+	r = running{s: s, lease: uuid.New(), start: time.Now()}
 	err = pgdb.Transact(ctx, s.cfg.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", claimLock); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, claimSQL, r.lease, s.cfg.Limits.PerUser, leaseFor).Scan(&r.id, &r.user, &r.key, &r.query, &r.earliest, &r.latest)
+		return tx.QueryRow(ctx, claimSQL, r.lease, s.cfg.Limits.PerUser, s.cfg.Limits.Lease).Scan(&r.id, &r.user, &r.key, &r.query, &r.earliest, &r.latest)
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -79,15 +82,19 @@ func (s *Service) claim(ctx context.Context) (r running, ok bool, err error) {
 	return r, true, nil
 }
 
-// Run nhận và chạy câu tìm tới khi ctx bị huỷ, không quá Limits.Running câu cùng lúc. Tắt: các câu đang chạy bị huỷ và
-// trả về hàng chờ, không tính là một lần chạy hỏng; Run chờ chúng xong rồi mới trả nil. Lỗi kho chỉ ghi log và thử lại
-// ở nhịp sau: câu tìm không được làm cả api ngừng.
+// Run nhận và chạy câu tìm tới khi ctx bị huỷ, không quá Limits.Running câu cùng lúc, và dọn theo nhịp
+// Limits.SweepEvery. Tắt: các câu đang chạy bị huỷ và trả về hàng chờ, không tính là một lần chạy hỏng; Run chờ chúng
+// xong rồi mới trả nil. Lỗi kho chỉ ghi log và thử lại ở nhịp sau: câu tìm không được làm cả api ngừng.
 func (s *Service) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	slots := make(chan struct{}, s.cfg.Limits.Running)
 	ticker := time.NewTicker(claimEvery)
 	defer ticker.Stop()
+	sweeper := time.NewTicker(s.cfg.Limits.SweepEvery)
+	defer sweeper.Stop()
+	// Dọn ngay khi vào: câu mà tiến trình trước để lại đang chiếm chỗ của người đặt nó.
+	s.tidy(ctx)
 	for {
 		s.fill(ctx, &wg, slots)
 		select {
@@ -95,7 +102,25 @@ func (s *Service) Run(ctx context.Context) error {
 			return nil
 		case <-s.wake:
 		case <-ticker.C:
+			s.countQueue(ctx)
+		case <-sweeper.C:
+			s.tidy(ctx)
 		}
+	}
+}
+
+// tidy chạy một lượt dọn và chỉ ghi log khi hỏng.
+func (s *Service) tidy(ctx context.Context) {
+	if err := s.sweep(ctx); err != nil && ctx.Err() == nil {
+		s.cfg.Log.WarnContext(ctx, "tidying up searches failed", logging.KeyError, err)
+	}
+}
+
+// countQueue đặt số đo độ dài hàng chờ của cả bản cài. Không đếm được thì giữ số cũ: kho chết đã lộ ở log của vòng nhận.
+func (s *Service) countQueue(ctx context.Context) {
+	var n int
+	if err := s.cfg.DB.QueryRow(ctx, "SELECT count(*) FROM siem.searches WHERE state = 'queued'").Scan(&n); err == nil {
+		s.m.waiting.Set(float64(n))
 	}
 }
 
@@ -128,8 +153,43 @@ func (s *Service) fill(ctx context.Context, wg *sync.WaitGroup, slots chan struc
 }
 
 // execute chạy một câu đã nhận và ghi kết cục của nó. Mọi đường ra đều ghi trạng thái hoặc trả câu về hàng chờ; ghi
-// không được thì quyền chạy tự hết hạn.
+// không được thì quyền chạy tự hết hạn và lượt dọn của một bản khác thu nó lại.
 func (s *Service) execute(ctx context.Context, r running) {
+	var read, total atomic.Uint64
+	// held sống chừng nào lần chạy này còn nên chạy: keepAlive huỷ nó, kèm lý do, khi có lời huỷ hay quyền đã mất. Gia
+	// hạn bắt đầu ngay, nên một PostgreSQL treo ở bước tra quyền cũng không giữ chỗ chạy quá hạn quyền.
+	held, abandon := context.WithCancelCause(ctx)
+	var beat sync.WaitGroup
+	beat.Go(func() { r.keepAlive(held, abandon, &read, &total) })
+	out := s.attempt(held, r, &read, &total)
+	// Ngừng gia hạn trước khi ghi kết cục, để một lần gia hạn muộn không đè lên nó. abandon(nil) không đổi lý do đã có.
+	abandon(nil)
+	beat.Wait()
+	cause := context.Cause(held)
+	switch {
+	case errors.Is(cause, errCancelRequested):
+		r.cancelled(ctx, read.Load(), total.Load())
+	case errors.Is(cause, errLeaseLost):
+		s.cfg.Log.WarnContext(ctx, "search abandoned: the lease was lost", logging.KeySearchID, r.id)
+	case out.retry, out.code != "" && ctx.Err() != nil: // chưa chạy được, hay bị cắt ngang vì tắt
+		r.release(ctx)
+	case out.code != "":
+		r.fail(ctx, out.code, out.detail, read.Load(), total.Load())
+	default:
+		r.finish(ctx, out.table, read.Load(), total.Load()) // kể cả khi đang tắt: kết quả đã tính không bị bỏ
+	}
+}
+
+// outcome là điều một lần chạy thu được, chưa ghi vào đâu. code rỗng và retry false là chạy xong, kết quả ở table.
+type outcome struct {
+	table        query.Table
+	code, detail string // khác rỗng: câu hỏng, với mã và câu nói cho người đặt
+	retry        bool   // chưa chạy được vì PostgreSQL chưa trả lời: trả câu về hàng chờ
+}
+
+// attempt tra quyền lúc này của người đặt, ghi phạm vi sẽ đọc, rồi chạy câu trên kho, cộng tiến độ vào read và total.
+// Không ghi kết cục nào: execute làm việc đó, vì chỉ nó biết ctx bị huỷ vì lẽ gì.
+func (s *Service) attempt(ctx context.Context, r running, read, total *atomic.Uint64) outcome {
 	key := uuid.Nil
 	if r.key != nil {
 		key = *r.key
@@ -139,46 +199,84 @@ func (s *Service) execute(ctx context.Context, r running) {
 		if ctx.Err() == nil {
 			s.cfg.Log.WarnContext(ctx, "reading the owner of a search failed", logging.KeySearchID, r.id, logging.KeyError, err)
 		}
-		r.release(ctx)
-		return
+		return outcome{retry: true}
 	}
 	if !owner.Allows(auth.EventsSearch) {
-		r.fail(ctx, CodeAccessLost, "The owner of this search may no longer search events", 0, 0)
-		return
+		return outcome{code: CodeAccessLost, detail: "The owner of this search may no longer search events"}
 	}
 	sources, ids, readsAudit := scopeOf(owner)
 	if err := r.setScope(ctx, ids, readsAudit); err != nil {
 		if ctx.Err() == nil {
 			s.cfg.Log.WarnContext(ctx, "recording the scope of a search failed", logging.KeySearchID, r.id, logging.KeyError, err)
 		}
-		r.release(ctx)
-		return
+		return outcome{retry: true}
 	}
 	plan, err := query.Compile(r.query)
 	if err != nil {
 		// Đã biên dịch được lúc đặt; chỉ xảy ra khi bản api này cũ hơn bản đã nhận câu.
-		r.fail(ctx, CodeInternal, "This version of siem-go cannot read the query", 0, 0)
-		return
+		return outcome{code: CodeInternal, detail: "This version of siem-go cannot read the query"}
 	}
-
-	var read, total atomic.Uint64
 	qctx, cancel := context.WithTimeout(ctx, s.cfg.Limits.Timeout)
 	defer cancel()
 	if s.cfg.Progress != nil {
 		qctx = s.cfg.Progress(qctx, func(rows, all uint64) { read.Add(rows); total.Add(all) })
 	}
 	table, err := s.query(qctx, plan, query.TimeRange{From: r.earliest, To: r.latest}, sources)
-	switch {
-	case err == nil:
-		r.finish(ctx, table, read.Load(), total.Load())
-	case ctx.Err() != nil:
-		r.release(ctx)
-	default:
-		code, detail := classify(qctx, err)
-		if code == CodeInternal {
-			s.cfg.Log.ErrorContext(ctx, "search failed", logging.KeySearchID, r.id, logging.KeyError, err)
+	if err == nil {
+		return outcome{table: table}
+	}
+	code, detail := classify(qctx, err)
+	if code == CodeInternal && ctx.Err() == nil {
+		s.cfg.Log.ErrorContext(ctx, "search failed", logging.KeySearchID, r.id, logging.KeyError, err)
+	}
+	return outcome{code: code, detail: detail}
+}
+
+// renewSQL kéo dài quyền chạy, ghi tiến độ, và mang lời huỷ về. Không trả dòng nào là quyền đã mất.
+const renewSQL = `UPDATE siem.searches SET lease_until = now() + $3::interval, rows_read = $4, rows_total = $5
+WHERE search_id = $1 AND lease = $2 AND state = 'running' RETURNING cancel_requested`
+
+// keepAlive gia hạn quyền chạy mỗi Limits.Renew cho tới khi ctx xong. Nó gọi abandon rồi về khi người dùng huỷ
+// (errCancelRequested), khi quyền đã sang tay khác, hay khi cả một hạn quyền trôi qua mà không gia hạn được
+// (errLeaseLost): lúc đó kho có thể đã cho bản khác nhận câu, nên chạy tiếp chỉ tốn tài nguyên.
+//
+// Mốc "còn quyền" lấy từ TRƯỚC lần gửi thành công gần nhất, theo đồng hồ đơn điệu của tiến trình: nó không bao giờ
+// muộn hơn lease_until mà PostgreSQL ghi, dù đồng hồ hai máy lệch nhau.
+func (r running) keepAlive(ctx context.Context, abandon context.CancelCauseFunc, read, total *atomic.Uint64) {
+	s := r.s
+	lease := s.cfg.Limits.Lease
+	ticker := time.NewTicker(s.cfg.Limits.Renew)
+	defer ticker.Stop()
+	held := r.start
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
-		r.fail(ctx, code, detail, read.Load(), total.Load())
+		asked := time.Now()
+		// Một PostgreSQL treo (không từ chối) không được giữ lần gia hạn quá hạn của quyền.
+		rctx, cancel := context.WithDeadline(ctx, held.Add(lease))
+		var requested bool
+		err := s.cfg.DB.QueryRow(rctx, renewSQL, r.id, r.lease, lease, int64(read.Load()), int64(total.Load())).Scan(&requested) //nolint:gosec // G115: số dòng không tới 2^63
+		cancel()
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			abandon(errLeaseLost)
+			return
+		case err != nil && ctx.Err() != nil:
+			return
+		case err != nil && time.Since(held) >= lease:
+			abandon(errLeaseLost)
+			return
+		case err != nil:
+			s.cfg.Log.WarnContext(ctx, "renewing the lease of a search failed", logging.KeySearchID, r.id, logging.KeyError, err)
+		case requested:
+			abandon(errCancelRequested)
+			return
+		default:
+			held = asked
+		}
 	}
 }
 
@@ -255,11 +353,12 @@ func (r running) setScope(ctx context.Context, ids []string, readsAudit bool) er
 }
 
 // release trả câu về hàng chờ và trả lại lần chạy vừa tính: tắt có chủ ý, hay PostgreSQL chưa trả lời, không phải là
-// một lần chạy hỏng.
+// một lần chạy hỏng. Câu đã có lời huỷ thì thành canceled chứ không chạy lại.
 func (r running) release(ctx context.Context) {
 	s := r.s
 	err := s.write(ctx, func(ctx context.Context) error {
-		_, err := s.cfg.DB.Exec(ctx, `UPDATE siem.searches SET state = 'queued', attempts = attempts - 1, lease = NULL, lease_until = NULL
+		_, err := s.cfg.DB.Exec(ctx, `UPDATE siem.searches SET state = CASE WHEN cancel_requested THEN 'canceled' ELSE 'queued' END,
+    finished_at = CASE WHEN cancel_requested THEN now() END, attempts = attempts - 1, lease = NULL, lease_until = NULL
 WHERE search_id = $1 AND lease = $2 AND state = 'running'`, r.id, r.lease)
 		return err
 	})
@@ -284,8 +383,30 @@ WHERE search_id = $1 AND lease = $2 AND state = 'running'`, r.id, r.lease, code,
 	s.done(ctx, r, Failed, code, 0, read)
 }
 
-// finish lưu kết quả của câu trong một giao dịch: chỉ khi quyền chạy còn là của lần này, nên một bản api đã mất quyền
-// không ghi đè được kết quả của bản khác.
+// cancelled ghi câu đã bị người dùng huỷ. Điều kiện cancel_requested làm nó không đụng tới một câu mà quyền chạy mất vì
+// lý do khác.
+func (r running) cancelled(ctx context.Context, read, total uint64) {
+	s := r.s
+	var changed bool
+	err := s.write(ctx, func(ctx context.Context) error {
+		tag, err := s.cfg.DB.Exec(ctx, `UPDATE siem.searches SET state = 'canceled', rows_read = $3, rows_total = $4, finished_at = now(),
+    lease = NULL, lease_until = NULL
+WHERE search_id = $1 AND lease = $2 AND state = 'running' AND cancel_requested`, r.id, r.lease, int64(read), int64(total)) //nolint:gosec // G115: số dòng không tới 2^63
+		changed = tag.RowsAffected() > 0
+		return err
+	})
+	switch {
+	case err != nil:
+		s.cfg.Log.WarnContext(ctx, "recording a canceled search failed", logging.KeySearchID, r.id, logging.KeyError, err)
+	case !changed:
+		s.cfg.Log.WarnContext(ctx, "search abandoned: the lease was lost", logging.KeySearchID, r.id)
+	default:
+		s.done(ctx, r, Canceled, "", 0, read)
+	}
+}
+
+// finish lưu kết quả của câu trong một giao dịch: chỉ khi quyền chạy còn là của lần này và không có lời huỷ, nên một bản
+// api đã mất quyền không ghi đè được kết quả của bản khác.
 func (r running) finish(ctx context.Context, t query.Table, read, total uint64) {
 	s := r.s
 	pages, rows, size, flags, err := s.pages(t)
@@ -294,7 +415,7 @@ func (r running) finish(ctx context.Context, t query.Table, read, total uint64) 
 			return pgdb.Transact(ctx, s.cfg.DB, func(tx pgx.Tx) error {
 				tag, err := tx.Exec(ctx, `UPDATE siem.searches SET state = 'done', columns = $3, path = $4, partial = $5, result_rows = $6,
     result_bytes = $7, rows_read = $8, rows_total = $9, finished_at = now(), lease = NULL, lease_until = NULL
-WHERE search_id = $1 AND lease = $2 AND state = 'running'`,
+WHERE search_id = $1 AND lease = $2 AND state = 'running' AND NOT cancel_requested`,
 					r.id, r.lease, t.Columns, t.Path, flags, rows, size, int64(read), int64(total)) //nolint:gosec // G115: số dòng không tới 2^63
 				if err != nil {
 					return err
@@ -310,13 +431,15 @@ WHERE search_id = $1 AND lease = $2 AND state = 'running'`,
 						return err
 					}
 				}
-				return nil
+				// Cùng giao dịch: tổng kết quả không bao giờ lộ ra ở mức quá trần.
+				return s.expire(ctx, tx)
 			})
 		})
 	}
 	switch {
 	case errors.Is(err, errLeaseLost):
-		s.cfg.Log.WarnContext(ctx, "search results dropped: the lease was lost", logging.KeySearchID, r.id)
+		// Không dòng nào khớp: lời huỷ tới đúng lúc câu vừa xong, hay quyền đã mất.
+		r.cancelled(ctx, read, total)
 	case err != nil && errclass.Of(err) == errclass.Transient:
 		// Chưa lưu được: trả câu về hàng chờ để chạy lại, thay vì báo hỏng một câu chạy đúng.
 		s.cfg.Log.WarnContext(ctx, "saving search results failed", logging.KeySearchID, r.id, logging.KeyError, err)
@@ -332,7 +455,7 @@ WHERE search_id = $1 AND lease = $2 AND state = 'running'`,
 // done ghi số đo và một dòng log của một câu đã kết thúc. Không ghi câu: câu có thể chứa dữ liệu, và nguyên câu đã nằm
 // ở kiểm toán.
 func (s *Service) done(ctx context.Context, r running, state State, reason string, rows int, read uint64) {
-	elapsed := s.now().Sub(r.start)
+	elapsed := time.Since(r.start)
 	s.m.total.WithLabelValues(string(state), reason).Inc()
 	s.m.seconds.Observe(elapsed.Seconds())
 	s.m.rowsRead.Add(float64(read))

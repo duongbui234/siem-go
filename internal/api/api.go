@@ -124,6 +124,8 @@ type HandlerConfig struct {
 	// StoreUp nhận kết quả của mỗi lần đọc kho: true khi đọc được, false khi kho không tới được.
 	// nil thì không báo. Gọi từ goroutine của yêu cầu.
 	StoreUp func(up bool)
+	// Streams đếm luồng tiến độ đang mở; nil thì không đo.
+	Streams prometheus.Gauge
 }
 
 // alertIDRe là dạng của mã cảnh báo: SHA-256 viết hex thường.
@@ -137,6 +139,7 @@ type Handler struct {
 	triage   Triage
 	denials  Denials
 	session  func(*http.Request) (auth.Principal, error) // không nil
+	passive  func(*http.Request) (auth.Principal, error) // như session nhưng không kéo dài phiên; không nil
 	web      Web                                         // nil: chỉ có REST
 	origins  *http.CrossOriginProtection
 	log      *slog.Logger
@@ -146,6 +149,11 @@ type Handler struct {
 	storeUp  func(bool)  // không nil
 	routes   []Route
 	mux      *http.ServeMux
+
+	streams     chan struct{}    // mỗi luồng tiến độ đang mở giữ một chỗ
+	streamGauge prometheus.Gauge // không nil
+	closing     context.Context  // xong khi StopStreams đã được gọi
+	stopStreams context.CancelFunc
 }
 
 // errNotReady là nguyên nhân của 503 khi kho chưa được kiểm; chỉ đi vào log.
@@ -199,12 +207,19 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if h.storeUp == nil {
 		h.storeUp = func(bool) {}
 	}
+	h.streams = make(chan struct{}, maxStreams)
+	if h.streamGauge = cfg.Streams; h.streamGauge == nil {
+		h.streamGauge = prometheus.NewGauge(prometheus.GaugeOpts{Name: "unregistered"})
+	}
+	h.closing, h.stopStreams = context.WithCancel(context.Background())
 	switch {
 	case h.session != nil:
+		h.passive = h.session
 	case h.web != nil:
-		h.session = h.web.Session
+		h.session, h.passive = h.web.Session, h.web.PassiveSession
 	default:
 		h.session = func(*http.Request) (auth.Principal, error) { return auth.Principal{}, nil }
+		h.passive = h.session
 	}
 	if len(h.cursors.key) == 0 {
 		h.cursors.key = make([]byte, sha256.Size)
@@ -214,7 +229,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	}
 	h.routes = h.table()
 	gate := Gate{
-		Identify: h.identify, Refuse: h.refuse, Denied: h.denied,
+		Identify: h.identify, IdentifyPassive: h.identifyPassive, Refuse: h.refuse, Denied: h.denied,
 		NotFound: func(w http.ResponseWriter, r *http.Request) {
 			if h.page(r) {
 				h.web.NotFound(w, r)
@@ -229,10 +244,6 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 			}
 			h.reply(w.(*response), r, nil, methodNotAllowed(allow))
 		},
-	}
-	if h.web != nil {
-		// Đường Passive chỉ có ở phần web, và chỉ người của phiên đi đường đó.
-		gate.IdentifyPassive = h.web.PassiveSession
 	}
 	mux, err := Mount(h.routes, gate)
 	if err != nil {
@@ -298,6 +309,13 @@ func (h *Handler) Routes() []Route { return slices.Clone(h.routes) }
 // endpoint là thân của một đường REST: trả JSON của phản hồi 200, hay lỗi. by đã qua kiểm quyền.
 type endpoint func(r *http.Request, by Caller) ([]byte, *apiError)
 
+// named đưa cho một handler tự viết phản hồi (mã khác 200, hay luồng) người gọi đã gói sẵn như adapt làm.
+func (h *Handler) named(serve func(http.ResponseWriter, *http.Request, Caller)) func(http.ResponseWriter, *http.Request, auth.Principal) {
+	return func(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+		serve(w, r, caller(r, who, w.Header().Get("X-Request-Id")))
+	}
+}
+
 // adapt biến một endpoint thành handler của Route. w luôn là *response do ServeHTTP đưa vào: ServeMux chuyển nguyên
 // w, không bọc.
 func (h *Handler) adapt(serve endpoint) func(http.ResponseWriter, *http.Request, auth.Principal) {
@@ -311,6 +329,16 @@ func (h *Handler) adapt(serve endpoint) func(http.ResponseWriter, *http.Request,
 // chưa đăng nhập, không thử cookie, để một khoá hỏng không âm thầm thành người của trình duyệt. Còn lại là người của
 // phiên. Lỗi là không hỏi được (PostgreSQL chết), trả 503 chứ không 401.
 func (h *Handler) identify(r *http.Request) (auth.Principal, error) {
+	return h.identifyWith(r, h.session)
+}
+
+// identifyPassive như identify nhưng không kéo dài phiên: cho đường Passive, tức việc trang tự hỏi lại.
+func (h *Handler) identifyPassive(r *http.Request) (auth.Principal, error) {
+	return h.identifyWith(r, h.passive)
+}
+
+// identifyWith là identify với cách đọc phiên do người gọi chọn.
+func (h *Handler) identifyWith(r *http.Request, session func(*http.Request) (auth.Principal, error)) (auth.Principal, error) {
 	if strings.HasPrefix(r.URL.Path, "/v1/") && len(r.Header.Values("Authorization")) > 0 {
 		token, ok := bearer(r)
 		if !ok || h.key == nil {
@@ -320,7 +348,7 @@ func (h *Handler) identify(r *http.Request) (auth.Principal, error) {
 		defer cancel()
 		return h.key(ctx, token)
 	}
-	return h.session(r)
+	return session(r)
 }
 
 // bearer lấy token của header Authorization dạng "Bearer <token>". Hai header bị từ chối: proxy phía trước và siem-go
@@ -431,7 +459,11 @@ type response struct {
 	actor  string // rỗng khi chưa biết là ai
 }
 
-// WriteHeader ghi nhớ mã rồi chuyển tiếp. Chỉ ServeMux (chuyển hướng đường chưa chuẩn) và reply gọi.
+// Unwrap cho http.ResponseController tới được ResponseWriter thật, để luồng tiến độ đẩy dữ liệu đi và đặt hạn ghi.
+func (w *response) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// WriteHeader ghi nhớ mã rồi chuyển tiếp. Gọi bởi ServeMux (chuyển hướng đường chưa chuẩn), reply, respond và luồng
+// tiến độ.
 func (w *response) WriteHeader(status int) {
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
@@ -511,8 +543,26 @@ func (h *Handler) reply(w *response, r *http.Request, body []byte, apiErr *apiEr
 	}
 }
 
-// logCause ghi nguyên nhân nội bộ của 5xx; client chỉ nhận request_id để đối chiếu.
+// respond như reply nhưng cho mã thành công khác 200; body rỗng thì không có thân.
+func (h *Handler) respond(w http.ResponseWriter, r *http.Request, status int, body []byte, apiErr *apiError) {
+	res := w.(*response)
+	if apiErr != nil {
+		h.reply(res, r, nil, apiErr)
+		return
+	}
+	if len(body) > 0 {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(body) //nolint:gosec // G705: encoding/json thoát ký tự HTML, kèm nosniff; lỗi ghi nghĩa là client đã đi
+}
+
+// logCause ghi nguyên nhân nội bộ của 5xx; client chỉ nhận request_id để đối chiếu. 503 không có nguyên nhân là một
+// lời từ chối vì chạm trần, không phải kho chết.
 func (h *Handler) logCause(ctx context.Context, log *slog.Logger, e *apiError) {
+	if e.cause == nil {
+		return
+	}
 	switch e.status {
 	case http.StatusServiceUnavailable:
 		log.WarnContext(ctx, "store unavailable", logging.KeyError, e.cause)

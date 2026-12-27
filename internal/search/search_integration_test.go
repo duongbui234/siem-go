@@ -10,9 +10,12 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -26,6 +29,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/query"
@@ -43,9 +47,10 @@ const waitLimit = 60 * time.Second
 
 // world là một bản cài thu nhỏ của một bài: hai kho thật, và một Service đọc chúng.
 type world struct {
-	admin  *pgx.Conn     // tài khoản quản trị PostgreSQL, để dựng người và làm hỏng dữ liệu
-	pool   *pgxpool.Pool // role siem_api
-	db     string        // database ClickHouse của bài
+	admin  *pgx.Conn      // tài khoản quản trị PostgreSQL, để dựng người và làm hỏng dữ liệu
+	dsn    logging.Secret // DSN quản trị của database PostgreSQL của bài
+	pool   *pgxpool.Pool  // role siem_api
+	db     string         // database ClickHouse của bài
 	owners *auth.Authenticator
 	cfg    search.Config
 	svc    *search.Service
@@ -66,7 +71,7 @@ func newWorld(t *testing.T, edit ...func(*search.Config)) *world {
 		t.Fatalf("pool siem_api: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	w := &world{admin: admin, pool: pool, db: chtest.Database(t)}
+	w := &world{admin: admin, dsn: dsn, pool: pool, db: chtest.Database(t)}
 	w.owners = auth.NewAuthenticator(pool, audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler)))
 	kept := openEvents(t, chtest.Config(w.db, "siem_search"))
 	w.cfg = search.Config{
@@ -100,15 +105,51 @@ func openEvents(t *testing.T, cfg chquery.Config) *storage.Events {
 // start chạy vòng nhận câu tới khi bài xong.
 func (w *world) start(t *testing.T) {
 	t.Helper()
+	run(t, w.svc)
+}
+
+// run chạy vòng nhận của svc. Hàm trả về dừng nó và chờ nó về; bài không gọi thì t.Cleanup gọi.
+func run(t *testing.T, svc *search.Service) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- w.svc.Run(ctx) }()
-	t.Cleanup(func() {
+	go func() { done <- svc.Run(ctx) }()
+	stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-done; err != nil {
 			t.Errorf("Run: %v", err)
 		}
 	})
+	t.Cleanup(stop)
+	return stop
+}
+
+// instance dựng thêm một bản api trên cùng hai kho. Pool PostgreSQL của nó đi qua một proxy riêng, để bài cắt đường của
+// đúng bản đó; chưa chạy, gọi run.
+func (w *world) instance(t *testing.T, edit ...func(*search.Config)) (*search.Service, *testkit.Proxy) {
+	t.Helper()
+	u, err := url.Parse(testkit.PostgresDSNAs(t, w.dsn, "siem_api", testkit.PostgresServicePassword).Reveal())
+	if err != nil {
+		t.Fatalf("DSN không phải URL: %v", err)
+	}
+	proxy := testkit.NewProxy(t, u.Host)
+	u.Host = proxy.Addr()
+	pool, err := pgdb.Open(t.Context(), logging.Secret(u.String()))
+	if err != nil {
+		t.Fatalf("pool qua proxy: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	cfg := w.cfg
+	cfg.DB = pool
+	for _, e := range edit {
+		e(&cfg)
+	}
+	cfg.Metrics = prometheus.NewRegistry()
+	svc, err := search.New(cfg)
+	if err != nil {
+		t.Fatalf("search.New: %v", err)
+	}
+	return svc, proxy
 }
 
 // exec chạy một câu SQL bằng tài khoản quản trị PostgreSQL.
@@ -577,5 +618,368 @@ func TestSearch_DoesNotStarveRules(t *testing.T) {
 		if got := w.wait(t, by, s.ID); got.State != search.Done {
 			t.Errorf("câu nặng %d = %s %s %q", i, got.State, got.ErrorCode, got.ErrorText)
 		}
+	}
+}
+
+// slow làm mọi lần đọc kho của Service chỉ đi perSecond dòng mỗi giây mà vẫn đếm tiến độ, cho bài cần một câu chạy đủ
+// lâu để huỷ.
+func slow(perSecond int) func(*search.Config) {
+	return func(cfg *search.Config) {
+		cfg.Progress = func(ctx context.Context, fn func(rows, total uint64)) context.Context {
+			return chtest.Throttle(chquery.WithProgress(ctx, fn), perSecond)
+		}
+	}
+}
+
+// blocked là một kho không bao giờ trả lời: câu đang chạy trên nó chỉ dừng khi context của nó bị huỷ.
+func blocked() query.Store {
+	return query.Store{Scanner: scanFunc(func(ctx context.Context, yield func(query.Row, error) bool) {
+		<-ctx.Done()
+		yield(query.Row{}, ctx.Err())
+	})}
+}
+
+// atStore đếm câu của tài khoản tìm kiếm đang chạy trong ClickHouse trên database của bài.
+func (w *world) atStore(t *testing.T) string {
+	t.Helper()
+	return strings.TrimSpace(testkit.ClickHouseExec(t, fmt.Sprintf(
+		"SELECT count() FROM system.processes WHERE user = 'siem_search' AND current_database = '%s'", w.db)))
+}
+
+// eventually hỏi ok mỗi 20 ms tới khi đúng; quá within thì dừng bài và nói đang chờ điều gì.
+func eventually(t *testing.T, within time.Duration, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(within); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("quá %s mà chưa: %s", within, what)
+		}
+	}
+}
+
+// state trả trạng thái của câu id như người đặt by thấy.
+func (w *world) state(t *testing.T, by auth.Principal, id uuid.UUID) search.State {
+	t.Helper()
+	s, err := w.svc.Get(t.Context(), by, id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	return s.State
+}
+
+// from là nơi yêu cầu huỷ đến, cho kiểm toán.
+var from = search.Origin{ClientIP: netip.MustParseAddr("192.0.2.7"), RequestID: "r-2"}
+
+// TestSearch_CancelReachesClickHouse_T08: huỷ một câu đang đọc kho thì trong 3 giây ClickHouse không còn câu đó, câu
+// thành canceled, có dòng kiểm toán, và huỷ lần nữa không làm gì. Trước khi huỷ, số dòng đã đọc hiện ra trên câu.
+func TestSearch_CancelReachesClickHouse_T08(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, slow(1000))
+	w.seed(t, 100_000)
+	w.start(t)
+	by := w.user(t, "truc-1", auth.RoleAnalyst, nil)
+	s := w.create(t, by, "*")
+	eventually(t, waitLimit, "câu tới kho và báo tiến độ", func() bool {
+		got, err := w.svc.Get(t.Context(), by, s.ID)
+		return err == nil && got.State == search.Running && got.RowsRead > 0 && got.RowsTotal >= got.RowsRead && w.atStore(t) == "1"
+	})
+
+	if err := w.svc.Cancel(t.Context(), by, s.ID, from); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	eventually(t, 3*time.Second, "ClickHouse bỏ câu đã huỷ (T-08)", func() bool { return w.atStore(t) == "0" })
+	got := w.wait(t, by, s.ID)
+	if got.State != search.Canceled || got.FinishedAt.IsZero() {
+		t.Errorf("câu %s, xong lúc %v; muốn canceled có giờ xong", got.State, got.FinishedAt)
+	}
+	var notDone *search.NotDoneError
+	if _, err := w.svc.Page(t.Context(), by, s.ID, 0); !errors.As(err, &notDone) || notDone.State != search.Canceled {
+		t.Errorf("Page = %v, muốn NotDoneError{canceled}", err)
+	}
+	if err := w.svc.Cancel(t.Context(), by, s.ID, from); err != nil {
+		t.Errorf("huỷ lần hai: %v", err)
+	}
+	if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE action = 'search.cancel' AND actor = 'truc-1' AND object = $1", s.ID.String()); n != 1 {
+		t.Errorf("%d dòng kiểm toán search.cancel, muốn 1", n)
+	}
+}
+
+// TestSearch_CancelOwnerOnly_Nano17: người khác huỷ thì nhận "không có" và câu vẫn chạy; người có searches.cancel_any
+// huỷ được nhưng vẫn không đọc được câu đó; câu đang chờ bị huỷ ngay mà không chạy.
+func TestSearch_CancelOwnerOnly_Nano17(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, func(cfg *search.Config) {
+		cfg.Store = blocked()
+		cfg.Limits.PerUser, cfg.Limits.Renew = 1, 100*time.Millisecond
+	})
+	w.start(t)
+	owner := w.user(t, "truc-1", auth.RoleAnalyst, nil)
+	other := w.user(t, "truc-2", auth.RoleAnalyst, nil)
+	boss := w.user(t, "sep-1", auth.RoleAdmin, nil)
+	running := w.create(t, owner, "*")
+	eventually(t, waitLimit, "câu đang chạy", func() bool { return w.state(t, owner, running.ID) == search.Running })
+	queued := w.create(t, owner, "*")
+
+	for name, by := range map[string]auth.Principal{"người khác": other, "người chỉ xem": w.user(t, "xem-1", auth.RoleViewer, nil)} {
+		for _, id := range []uuid.UUID{running.ID, queued.ID} {
+			if err := w.svc.Cancel(t.Context(), by, id, from); !errors.Is(err, search.ErrNotFound) {
+				t.Errorf("%s huỷ: %v, muốn ErrNotFound", name, err)
+			}
+		}
+	}
+	if err := w.svc.Cancel(t.Context(), owner, uuid.New(), from); !errors.Is(err, search.ErrNotFound) {
+		t.Errorf("huỷ câu không có: %v, muốn ErrNotFound", err)
+	}
+	time.Sleep(500 * time.Millisecond) // vài nhịp gia hạn: một lời huỷ lọt qua thì đã tới câu đang chạy
+	if a, b := w.state(t, owner, running.ID), w.state(t, owner, queued.ID); a != search.Running || b != search.Queued {
+		t.Fatalf("sau lời huỷ của người ngoài: %s và %s, muốn running và queued", a, b)
+	}
+
+	if err := w.svc.Cancel(t.Context(), owner, queued.ID, from); err != nil {
+		t.Fatalf("chủ huỷ câu chờ: %v", err)
+	}
+	if got := w.state(t, owner, queued.ID); got != search.Canceled {
+		t.Errorf("câu chờ sau khi huỷ: %s, muốn canceled ngay", got)
+	}
+	if err := w.svc.Cancel(t.Context(), boss, running.ID, from); err != nil {
+		t.Fatalf("admin huỷ: %v", err)
+	}
+	if got := w.wait(t, owner, running.ID); got.State != search.Canceled {
+		t.Errorf("câu đang chạy sau khi admin huỷ: %s %q", got.State, got.ErrorCode)
+	}
+	if _, err := w.svc.Get(t.Context(), boss, running.ID); !errors.Is(err, search.ErrNotFound) {
+		t.Errorf("searches.cancel_any đọc được câu của người khác: %v", err)
+	}
+	if n := w.count(t, "SELECT count(*) FROM siem.searches WHERE state = 'canceled' AND started_at IS NULL"); n != 1 {
+		t.Errorf("%d câu bị huỷ mà chưa từng chạy, muốn 1", n)
+	}
+}
+
+// shortLease đặt quyền chạy 3 giây, gia hạn và dọn mỗi 200 ms, để bài về quyền chạy không phải chờ 30 giây thật.
+func shortLease(cfg *search.Config) {
+	cfg.Limits.Lease, cfg.Limits.Renew, cfg.Limits.SweepEvery = 3*time.Second, 200*time.Millisecond, 200*time.Millisecond
+}
+
+// stuck thay kho bằng kho không bao giờ trả lời.
+func stuck(cfg *search.Config) { cfg.Store = blocked() }
+
+// TestSearch_APIKilled: bản api đang chạy câu biến mất (không ghi được gì nữa, như bị giết) thì quyền chạy hết hạn và
+// câu chạy xong ở bản khác; mất hai lần thì câu là failed "runner-lost", không xoay vòng mãi.
+func TestSearch_APIKilled(t *testing.T) {
+	t.Parallel()
+	// kill chạy một bản api giữ câu id cho tới khi nó nhận được, rồi cắt đường của nó và dừng nó.
+	kill := func(t *testing.T, w *world, id uuid.UUID, attempts int) {
+		t.Helper()
+		svc, proxy := w.instance(t, shortLease, stuck)
+		stop := run(t, svc)
+		eventually(t, waitLimit, "bản sắp chết nhận câu", func() bool {
+			return w.count(t, "SELECT count(*) FROM siem.searches WHERE search_id = $1 AND state = 'running' AND attempts = $2", id, attempts) == 1
+		})
+		proxy.Cut()
+		stop()
+		if n := w.count(t, "SELECT count(*) FROM siem.searches WHERE search_id = $1 AND state = 'running'", id); n != 1 {
+			t.Fatalf("bản đã chết vẫn ghi được trạng thái")
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		deaths int
+		state  search.State
+		code   string
+	}{
+		{"chết một lần thì chạy lại", 1, search.Done, ""},
+		{"chết hai lần thì failed", 2, search.Failed, search.CodeRunnerLost},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, shortLease)
+			w.seed(t, 6)
+			by := w.user(t, "truc-1", auth.RoleAnalyst, nil)
+			s := w.create(t, by, "*")
+			for n := 1; n <= c.deaths; n++ {
+				kill(t, w, s.ID, n)
+			}
+			w.start(t) // bản còn sống
+			got := w.wait(t, by, s.ID)
+			if got.State != c.state || got.ErrorCode != c.code {
+				t.Errorf("câu %s %q %q, muốn %s %q", got.State, got.ErrorCode, got.ErrorText, c.state, c.code)
+			}
+			if c.state == search.Done {
+				if n := len(w.column(t, by, s.ID, 0)); n != 4 { // 6 sự kiện, 2 của nguồn audit mà analyst không thấy
+					t.Errorf("%d dòng kết quả, muốn 4", n)
+				}
+			}
+		})
+	}
+}
+
+// TestSearch_PostgresLost_SelfCancel: không gia hạn được quyền chạy suốt một hạn thì lần chạy tự huỷ truy vấn, cả khi
+// PostgreSQL từ chối kết nối lẫn khi nó treo không trả lời. Huỷ sớm hơn hạn cũng là sai: một chớp mạng không được giết câu.
+func TestSearch_PostgresLost_SelfCancel(t *testing.T) {
+	t.Parallel()
+	for name, lose := range map[string]func(*testkit.Proxy){"từ chối": (*testkit.Proxy).Cut, "treo": (*testkit.Proxy).Stall} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reading, stopped := make(chan struct{}, 1), make(chan time.Time, 1)
+			w := newWorld(t)
+			svc, proxy := w.instance(t, shortLease, func(cfg *search.Config) {
+				cfg.Store = query.Store{Scanner: scanFunc(func(ctx context.Context, yield func(query.Row, error) bool) {
+					reading <- struct{}{}
+					<-ctx.Done()
+					stopped <- time.Now()
+					yield(query.Row{}, ctx.Err())
+				})}
+			})
+			run(t, svc)
+			by := w.user(t, "truc-1", auth.RoleAnalyst, nil)
+			w.create(t, by, "*")
+			select {
+			case <-reading: // cắt trước lúc này thì câu chưa đọc kho, chỉ bị trả về hàng chờ
+			case <-time.After(waitLimit):
+				t.Fatal("câu không tới kho")
+			}
+			lost := time.Now()
+			lose(proxy)
+			select {
+			case at := <-stopped:
+				// Quyền 3 giây tính từ lần gia hạn cuối, tối đa 200 ms trước lúc mất.
+				if after := at.Sub(lost); after < 2*time.Second || after > 6*time.Second {
+					t.Errorf("tự huỷ sau %s, muốn khoảng 3 giây", after)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("PostgreSQL mất 15 giây mà câu vẫn chạy")
+			}
+			proxy.Restore()
+		})
+	}
+}
+
+// TestSearch_ExpiryAndCap_INV10: tổng kết quả quá trần thì cái cũ nhất đi trước; quá hạn giữ thì đi nốt; câu đã hết hạn
+// nói "hết hạn" chứ không trả bảng rỗng; dòng câu tìm đi sau bảy ngày, câu đang chờ thì không.
+func TestSearch_ExpiryAndCap_INV10(t *testing.T) {
+	t.Parallel()
+	// Mỗi kết quả là ba dòng [nguồn, số], 47 byte: trần 100 byte giữ được hai.
+	w := newWorld(t, func(cfg *search.Config) { cfg.Limits.TotalBytes = 100 })
+	var ahead atomic.Int64
+	search.SetClock(w.svc, func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) })
+	w.seed(t, 30)
+	stop := run(t, w.svc)
+	by := w.user(t, "sep-1", auth.RoleAdmin, nil)
+	var done []search.Search
+	for range 3 {
+		done = append(done, w.done(t, by, "* | stats count() by source_id"))
+	}
+	// expect đòi câu thứ i còn đọc được hay đã hết hạn.
+	expect := func(when string, kept ...bool) {
+		t.Helper()
+		for i, want := range kept {
+			p, err := w.svc.Page(t.Context(), by, done[i].ID, 0)
+			switch {
+			case want && (err != nil || len(p.Rows) != 3):
+				t.Errorf("%s: câu %d = %d dòng, %v; muốn còn đủ 3", when, i+1, len(p.Rows), err)
+			case !want && !errors.Is(err, search.ErrExpired):
+				t.Errorf("%s: câu %d = %d dòng, %v; muốn ErrExpired", when, i+1, len(p.Rows), err)
+			}
+		}
+	}
+	// sweep chạy một lượt dọn.
+	sweep := func() {
+		t.Helper()
+		if err := search.Sweep(t.Context(), w.svc); err != nil {
+			t.Fatalf("Sweep: %v", err)
+		}
+	}
+	expect("quá trần", false, true, true)
+	ahead.Store(int64(23 * time.Hour))
+	sweep()
+	expect("sau 23 giờ", false, true, true)
+	ahead.Store(int64(25 * time.Hour))
+	sweep()
+	expect("sau 25 giờ", false, false, false)
+	if n := w.count(t, "SELECT count(*) FROM siem.search_results"); n != 0 {
+		t.Errorf("còn %d trang của những câu đã hết hạn", n)
+	}
+
+	stop()
+	waiting := w.create(t, by, "*")
+	ahead.Store(int64(8 * 24 * time.Hour))
+	sweep()
+	if _, err := w.svc.Get(t.Context(), by, done[0].ID); !errors.Is(err, search.ErrNotFound) {
+		t.Errorf("dòng câu tìm sau 8 ngày: %v, muốn ErrNotFound", err)
+	}
+	if got := w.state(t, by, waiting.ID); got != search.Queued {
+		t.Errorf("câu đang chờ sau lượt dọn: %s", got)
+	}
+	if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE action = 'events.search'"); n != 4 {
+		t.Errorf("%d dòng kiểm toán, muốn 4: dọn câu tìm không được dọn nhật ký", n)
+	}
+}
+
+// TestSearch_Saved: câu đã lưu chỉ có tên và câu, của ai người nấy thấy và xoá được; tên trùng, tên xấu, câu sai và quá
+// trần bị từ chối mà không để lại gì; lưu và xoá đều vào kiểm toán.
+func TestSearch_Saved(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, func(cfg *search.Config) { cfg.Limits.Saved = 2 })
+	mine := w.user(t, "truc-1", auth.RoleAnalyst, nil)
+	boss := w.user(t, "sep-1", auth.RoleAdmin, nil)
+	first, err := w.svc.Save(t.Context(), mine, "  đăng nhập hỏng  ", "user.name=root | stats count() by source_id", from)
+	if err != nil || first.Name != "đăng nhập hỏng" || first.CreatedAt.IsZero() {
+		t.Fatalf("Save = %+v, %v", first, err)
+	}
+	var syntax *query.SyntaxError
+	for _, c := range []struct {
+		name, saved, q string
+		ok             func(error) bool
+	}{
+		{"tên trùng", "đăng nhập hỏng", "*", func(err error) bool { return errors.Is(err, search.ErrNameTaken) }},
+		{"tên rỗng", "  ", "*", func(err error) bool { return errors.Is(err, search.ErrSavedName) }},
+		{"tên có ký tự điều khiển", "a\x1b[2J", "*", func(err error) bool { return errors.Is(err, search.ErrSavedName) }},
+		{"tên quá dài", strings.Repeat("x", 129), "*", func(err error) bool { return errors.Is(err, search.ErrSavedName) }},
+		{"câu sai", "hỏng", "| stats sum(x)", func(err error) bool { return errors.As(err, &syntax) }},
+	} {
+		if _, err := w.svc.Save(t.Context(), mine, c.saved, c.q, from); !c.ok(err) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	// Người khác được dùng cùng tên, và không thấy hay xoá được câu của mình.
+	if _, err := w.svc.Save(t.Context(), boss, "đăng nhập hỏng", "*", from); err != nil {
+		t.Errorf("tên của người khác: %v", err)
+	}
+	second, err := w.svc.Save(t.Context(), mine, "a trước đ", "*", from)
+	if err != nil {
+		t.Fatalf("câu thứ hai: %v", err)
+	}
+	if _, err := w.svc.Save(t.Context(), mine, "thứ ba", "*", from); !errors.Is(err, search.ErrSavedFull) {
+		t.Errorf("câu thứ ba: %v, muốn ErrSavedFull", err)
+	}
+	if err := w.svc.Unsave(t.Context(), boss, first.ID, from); !errors.Is(err, search.ErrNotFound) {
+		t.Errorf("admin xoá câu của người khác: %v", err)
+	}
+	// list trả tên các câu người này đã lưu.
+	list := func(by auth.Principal) []string {
+		t.Helper()
+		all, err := w.svc.SavedSearches(t.Context(), by)
+		if err != nil {
+			t.Fatalf("SavedSearches: %v", err)
+		}
+		var names []string
+		for _, s := range all {
+			names = append(names, s.Name)
+		}
+		return names
+	}
+	if diff := cmp.Diff([]string{second.Name, first.Name}, list(mine)); diff != "" {
+		t.Errorf("câu của mình (-muốn +nhận):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"đăng nhập hỏng"}, list(boss)); diff != "" {
+		t.Errorf("câu của admin (-muốn +nhận):\n%s", diff)
+	}
+	if err := w.svc.Unsave(t.Context(), mine, first.ID, from); err != nil {
+		t.Errorf("Unsave: %v", err)
+	}
+	if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE action = 'search.save'"); n != 3 {
+		t.Errorf("%d dòng search.save, muốn 3", n)
+	}
+	if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE action = 'search.unsave' AND actor = 'truc-1'"); n != 1 {
+		t.Errorf("%d dòng search.unsave, muốn 1", n)
 	}
 }

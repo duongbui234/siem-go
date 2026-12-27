@@ -158,7 +158,8 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		Help:    "Duration of REST requests by status code and route; 499 means the client left before the response.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"code", "route"})
-	for _, c := range []prometheus.Collector{seconds, audit.Collector()} {
+	streams := prometheus.NewGauge(prometheus.GaugeOpts{Name: "siem_sse_streams", Help: "Search progress streams this process holds open."})
+	for _, c := range []prometheus.Collector{seconds, streams, audit.Collector()} {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("register api metric: %w", err)
 		}
@@ -189,7 +190,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
 		Alerts: alert.NewStore(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
-		Ready: s.verified.Load, StoreUp: s.reportStore,
+		Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams,
 	})
 	if err != nil {
 		return nil, err
@@ -294,6 +295,7 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 		MaxHeaderBytes:    maxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 	}
+	srv.RegisterOnShutdown(s.handler.StopStreams) // luồng tiến độ không tự xong, mà Shutdown chờ mọi handler
 
 	// Bộ gộp dòng kiểm toán chạy bằng ctx riêng, chỉ bị huỷ khi Run sắp trả về, tức sau khi cổng đã xử lý xong yêu
 	// cầu cuối, nên lần bị từ chối cuối cùng vẫn được ghi.
