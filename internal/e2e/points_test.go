@@ -136,24 +136,30 @@ func startKillable(t *testing.T) *cluster {
 	return startCluster(t, killableInstall(t))
 }
 
-// killableInstall dựng một bản cài với cấu hình mà bộ giết cần.
+// killableInstall dựng một bản cài với cấu hình mà bộ giết cần. Hai DSN đều phải đổi: jobs và bạn bè đăng nhập
+// bằng SIEM_POSTGRES_DSN, còn api bằng SIEM_API_POSTGRES_DSN. Sót một cái thì tiến trình đó chỉ gửi chữ của câu
+// lúc chuẩn bị, và bộ giết nổ trước khi câu được chạy.
 func killableInstall(t *testing.T) *install {
 	t.Helper()
 	in := newInstall(t)
-	var dsn string
-	for _, kv := range in.env {
-		if v, ok := strings.CutPrefix(kv, "SIEM_POSTGRES_DSN="); ok {
-			dsn = v
+	var extra []string
+	for _, name := range []string{"SIEM_POSTGRES_DSN", "SIEM_API_POSTGRES_DSN"} {
+		var dsn string
+		for _, kv := range in.env { // biến đứng sau đè biến đứng trước
+			if v, ok := strings.CutPrefix(kv, name+"="); ok {
+				dsn = v
+			}
 		}
+		u, err := url.Parse(dsn)
+		if err != nil || dsn == "" {
+			t.Fatalf("bản cài không có %s dạng URL", name) // không in err: nó chép cả mật khẩu
+		}
+		q := u.Query()
+		q.Set("default_query_exec_mode", "exec")
+		u.RawQuery = q.Encode()
+		extra = append(extra, name+"="+u.String())
 	}
-	u, err := url.Parse(dsn)
-	if err != nil || dsn == "" {
-		t.Fatal("bản cài không có DSN PostgreSQL dạng URL") // không in err: nó chép cả mật khẩu
-	}
-	q := u.Query()
-	q.Set("default_query_exec_mode", "exec")
-	u.RawQuery = q.Encode()
-	in.env = append(in.env, killableEnv, "SIEM_POSTGRES_DSN="+u.String())
+	in.env = append(append(in.env, killableEnv), extra...)
 	return in
 }
 
