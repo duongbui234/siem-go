@@ -43,6 +43,8 @@ type fakeAuth struct {
 	err      error // lỗi của Login và Logout
 	logins   []string
 	logouts  []logging.Secret
+	// sessionsAsked và peeks đếm số lần hỏi phiên có và không kéo dài.
+	sessionsAsked, peeks int
 }
 
 // Login cài web.Auth.
@@ -60,6 +62,15 @@ func (f *fakeAuth) Login(_ context.Context, login string, password logging.Secre
 func (f *fakeAuth) Session(_ context.Context, token logging.Secret) (auth.Principal, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.sessionsAsked++
+	return f.sessions[token], nil
+}
+
+// Peek cài web.Auth.
+func (f *fakeAuth) Peek(_ context.Context, token logging.Secret) (auth.Principal, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.peeks++
 	return f.sessions[token], nil
 }
 
@@ -114,7 +125,7 @@ func newHandlerOn(t *testing.T, f *fakeAuth, reg prometheus.Registerer) *api.Han
 	if f.sessions == nil {
 		f.sessions = map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}
 	}
-	site, err := web.New(web.Config{Auth: f, InstallID: install, Metrics: reg, Log: slog.New(slog.DiscardHandler)})
+	site, err := web.New(web.Config{Auth: f, Alerts: &fakeAlerts{}, InstallID: install, Metrics: reg, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,8 +185,8 @@ func TestLogin_Answers(t *testing.T) {
 		t.Parallel()
 		f := &fakeAuth{}
 		w := serve(newHandler(t, f), request(t, http.MethodPost, "/login", credentials("")))
-		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/me" {
-			t.Fatalf("= %d %q, muốn 303 /me", w.Code, w.Header().Get("Location"))
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/alerts" {
+			t.Fatalf("= %d %q, muốn 303 /alerts", w.Code, w.Header().Get("Location"))
 		}
 		c := w.Result().Cookies()
 		if len(c) != 1 || c[0].Name != cookie || c[0].Value != "token-moi" || !c[0].HttpOnly || c[0].Path != "/" ||
@@ -271,17 +282,17 @@ func TestLogin_NextStaysInside_T49(t *testing.T) {
 	t.Parallel()
 	h := newHandler(t, &fakeAuth{})
 	for next, want := range map[string]string{
-		"":                        "/me",
+		"":                        "/alerts",
 		"/":                       "/",
 		"/alerts/5ce1?x=1&y=%2F":  "/alerts/5ce1?x=1&y=%2F",
-		"//evil.example":          "/me",
-		`/\evil.example`:          "/me",
-		"/\t/evil.example":        "/me",
-		"/\n/evil.example":        "/me",
-		"https://evil.example/":   "/me",
-		"javascript:alert(1)":     "/me",
-		"evil.example":            "/me",
-		`\\evil.example`:          "/me",
+		"//evil.example":          "/alerts",
+		`/\evil.example`:          "/alerts",
+		"/\t/evil.example":        "/alerts",
+		"/\n/evil.example":        "/alerts",
+		"https://evil.example/":   "/alerts",
+		"javascript:alert(1)":     "/alerts",
+		"evil.example":            "/alerts",
+		`\\evil.example`:          "/alerts",
 		"/%2F%2Fevil.example/mot": "/%2F%2Fevil.example/mot", // %2F vẫn là đường trong trang
 	} {
 		w := serve(h, request(t, http.MethodPost, "/login", credentials(next)))
@@ -291,7 +302,7 @@ func TestLogin_NextStaysInside_T49(t *testing.T) {
 	}
 	// Trang đăng nhập cũng chỉ mang theo next đã lọc.
 	w := serve(h, request(t, http.MethodGet, "/login?next=//evil.example", nil))
-	if !strings.Contains(w.Body.String(), `name="next" value="/me"`) {
+	if !strings.Contains(w.Body.String(), `name="next" value="/alerts"`) {
 		t.Errorf("form mang next chưa lọc: %s", w.Body)
 	}
 }
@@ -518,7 +529,7 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 		t.Errorf("cookie của bản cài khác được nhận: %d", w.Code)
 	}
 	site, err := web.New(web.Config{
-		Auth: f, InstallID: uuid.MustParse("0a1b2c3d-0000-4000-8000-000000000000"),
+		Auth: f, Alerts: &fakeAlerts{}, InstallID: uuid.MustParse("0a1b2c3d-0000-4000-8000-000000000000"),
 		Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -537,9 +548,13 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 // TestNew_RequiresDependencies: thiếu phụ thuộc thì không dựng được, thay vì hỏng ở yêu cầu đầu tiên.
 func TestNew_RequiresDependencies(t *testing.T) {
 	t.Parallel()
-	full := web.Config{Auth: &fakeAuth{}, InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler)}
+	full := web.Config{
+		Auth: &fakeAuth{}, Alerts: &fakeAlerts{}, InstallID: install, Metrics: prometheus.NewRegistry(),
+		Log: slog.New(slog.DiscardHandler),
+	}
 	for name, edit := range map[string]func(*web.Config){
 		"Auth":      func(c *web.Config) { c.Auth = nil },
+		"Alerts":    func(c *web.Config) { c.Alerts = nil },
 		"InstallID": func(c *web.Config) { c.InstallID = uuid.Nil },
 		"Log":       func(c *web.Config) { c.Log = nil },
 		"Metrics":   func(c *web.Config) { c.Metrics = nil },

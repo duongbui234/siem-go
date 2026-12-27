@@ -20,8 +20,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
@@ -35,7 +37,7 @@ const (
 	// retryAfter đi trong header Retry-After của mọi trang 503, cùng số với REST.
 	retryAfter = "5"
 	// homePath là trang đầu sau khi đăng nhập.
-	homePath = "/me"
+	homePath = "/alerts"
 )
 
 // Auth là phần đăng nhập mà trang cần. *auth.Authenticator cài nó; bài thử của trang dùng bản giả.
@@ -44,15 +46,27 @@ type Auth interface {
 	Login(ctx context.Context, login string, password logging.Secret, from auth.Origin) (auth.Session, error)
 	// Session trả người của token; Principal zero là không có phiên, lỗi là không hỏi được.
 	Session(ctx context.Context, token logging.Secret) (auth.Principal, error)
+	// Peek như Session nhưng không tính là người đang dùng: cho việc trang tự hỏi lại.
+	Peek(ctx context.Context, token logging.Secret) (auth.Principal, error)
 	// Logout xoá phiên của token, do by yêu cầu.
 	Logout(ctx context.Context, token logging.Secret, by auth.Principal, from auth.Origin) error
 	// Check đọc thử bảng phiên.
 	Check(ctx context.Context) error
 }
 
+// Alerts là phần đọc cảnh báo mà trang cần. *alert.Store cài nó; bài thử của trang dùng bản giả.
+type Alerts interface {
+	// List trả tối đa limit cảnh báo mà scope được xem, trạng thái status, đứng sau after, mới tạo trước.
+	List(ctx context.Context, scope contract.Scope, status alert.Status, after alert.Position, limit int) ([]alert.Alert, error)
+	// Counts trả số cảnh báo mỗi trạng thái mà scope được xem, mỗi số tối đa limit.
+	Counts(ctx context.Context, scope contract.Scope, limit int) (alert.Counts, error)
+}
+
 // Config là phụ thuộc của Site. Mọi trường bắt buộc.
 type Config struct {
 	Auth Auth
+	// Alerts là kho cảnh báo mà các trang đọc.
+	Alerts Alerts
 	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
 	InstallID uuid.UUID
 	// Metrics nhận siem_login_total.
@@ -63,6 +77,7 @@ type Config struct {
 // Site là phần trang của cổng api; nó cài api.Web. Dùng đồng thời được.
 type Site struct {
 	auth   Auth
+	alerts Alerts
 	log    *slog.Logger
 	cookie string // tên cookie phiên
 	logins *prometheus.CounterVec
@@ -75,8 +90,8 @@ var _ api.Web = (*Site)(nil)
 // New đọc các mẫu và tệp tĩnh nhúng trong binary. Lỗi khi thiếu phụ thuộc hay mẫu viết sai, tức lúc khởi động chứ
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
-	if cfg.Auth == nil || cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, InstallID, Metrics and Log are required")
+	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
+		return nil, errors.New("web: Auth, Alerts, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -93,7 +108,10 @@ func New(cfg Config) (*Site, error) {
 	if err := cfg.Metrics.Register(logins); err != nil {
 		return nil, fmt.Errorf("register login metric: %w", err)
 	}
-	return &Site{auth: cfg.Auth, log: cfg.Log, cookie: cookieName(cfg.InstallID), logins: logins, pages: p, assets: a}, nil
+	return &Site{
+		auth: cfg.Auth, alerts: cfg.Alerts, log: cfg.Log, cookie: cookieName(cfg.InstallID), logins: logins,
+		pages: p, assets: a,
+	}, nil
 }
 
 // cookieName trả tên cookie phiên của một bản cài. Trình duyệt không tách cookie theo cổng (RFC 6265 mục 8.5): lab ở
@@ -107,6 +125,8 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "GET /login", Perm: auth.Public, Handler: s.loginForm},
 		{Pattern: "POST /login", Perm: auth.Public, Action: "auth.login", Handler: s.login},
 		{Pattern: "POST /logout", Perm: auth.SignedIn, Action: "auth.logout", Handler: s.logout},
+		{Pattern: "GET /alerts", Perm: auth.AlertsRead, Handler: s.alertList},
+		{Pattern: "GET /alerts/rows", Perm: auth.AlertsRead, Passive: true, Handler: s.alertRows},
 		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},
 		{Pattern: "GET /static/{file}", Perm: auth.Public, Handler: s.static},
 	}
@@ -122,14 +142,23 @@ func (s *Site) token(r *http.Request) logging.Secret {
 }
 
 // Session cài api.Web. Không có cookie thì không hỏi PostgreSQL.
-func (s *Site) Session(r *http.Request) (auth.Principal, error) {
+func (s *Site) Session(r *http.Request) (auth.Principal, error) { return s.identify(r, s.auth.Session) }
+
+// PassiveSession cài api.Web: như Session nhưng phiên không được tính là vừa dùng, nên màn hình bỏ quên có tự hỏi lại
+// vẫn hết hạn sau đúng giờ.
+func (s *Site) PassiveSession(r *http.Request) (auth.Principal, error) {
+	return s.identify(r, s.auth.Peek)
+}
+
+// identify đưa token trong cookie của r cho lookup, với hạn queryTimeout.
+func (s *Site) identify(r *http.Request, lookup func(context.Context, logging.Secret) (auth.Principal, error)) (auth.Principal, error) {
 	token := s.token(r)
 	if token == "" {
 		return auth.Principal{}, nil
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	return s.auth.Session(ctx, token)
+	return lookup(ctx, token)
 }
 
 // Check cài api.Web.

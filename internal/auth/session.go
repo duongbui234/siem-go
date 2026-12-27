@@ -277,34 +277,49 @@ FROM siem.sessions s JOIN siem.users u USING (user_id) JOIN siem.roles r USING (
 WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - $2::interval AND u.disabled_at IS NULL`
 
 // Session trả người của token. Token không có, hết hạn hay của người bị khoá: Principal zero và lỗi nil. Lỗi khác nil
-// là không hỏi được, KHÔNG phải "chưa đăng nhập": người gọi không được bỏ cookie vì nó. Gọi ở mỗi yêu cầu.
+// là không hỏi được, KHÔNG phải "chưa đăng nhập": người gọi không được bỏ cookie vì nó. Gọi ở mỗi yêu cầu do người
+// làm; nó ghi lại giờ dùng gần nhất nên phiên sống tiếp.
 func (a *Authenticator) Session(ctx context.Context, token logging.Secret) (Principal, error) {
 	sum := sha256.Sum256([]byte(token))
-	rows, err := a.db.Query(ctx, selectSession, sum[:], SessionIdle, sessionTouch)
+	p, stale, err := a.lookup(ctx, sum[:])
+	if err != nil || !stale {
+		return p, err
+	}
+	if err := a.exec(ctx, "UPDATE siem.sessions SET last_seen_at = now() WHERE token_sha256 = $1", sum[:]); err != nil {
+		return Principal{}, fmt.Errorf("keep the session: %w", err)
+	}
+	return p, nil
+}
+
+// Peek như Session nhưng không ghi giờ dùng gần nhất: cho yêu cầu do trang tự gửi theo đồng hồ (LLD 07 mục 3.4).
+// Ghi lại ở đó thì một màn hình bỏ quên không bao giờ hết hạn vì không dùng.
+func (a *Authenticator) Peek(ctx context.Context, token logging.Secret) (Principal, error) {
+	sum := sha256.Sum256([]byte(token))
+	p, _, err := a.lookup(ctx, sum[:])
+	return p, err
+}
+
+// lookup chạy câu tra phiên cho băm sum của một token. stale báo giờ dùng gần nhất đã cũ hơn sessionTouch.
+func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, stale bool, err error) {
+	rows, err := a.db.Query(ctx, selectSession, sum, SessionIdle, sessionTouch)
 	if err != nil {
-		return Principal{}, fmt.Errorf("read the session: %w", err)
+		return Principal{}, false, fmt.Errorf("read the session: %w", err)
 	}
 	var (
 		user            User
 		roleID          string
 		stored, sources []string
-		builtin, stale  bool
-		found           bool
+		builtin, found  bool
 	)
 	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale},
 		func() error { found = true; return nil })
 	if err != nil {
-		return Principal{}, fmt.Errorf("read the session: %w", err)
+		return Principal{}, false, fmt.Errorf("read the session: %w", err)
 	}
 	if !found {
-		return Principal{}, nil
+		return Principal{}, false, nil
 	}
-	if stale {
-		if err := a.exec(ctx, "UPDATE siem.sessions SET last_seen_at = now() WHERE token_sha256 = $1", sum[:]); err != nil {
-			return Principal{}, fmt.Errorf("keep the session: %w", err)
-		}
-	}
-	return UserPrincipal(user, newRole(roleID, stored, sources, builtin)), nil
+	return UserPrincipal(user, newRole(roleID, stored, sources, builtin)), stale, nil
 }
 
 // Logout xoá phiên của token và ghi "auth.logout" trong cùng giao dịch. by là người của phiên đó. Phiên đã mất thì

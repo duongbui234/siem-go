@@ -421,6 +421,10 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 					}
 				}
 			}
+			counts, err := s.Counts(t.Context(), scope, 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
 			byID, err := s.ByID(t.Context(), scope, []string{both.String(), only.String()})
 			if err != nil {
 				t.Fatal(err)
@@ -456,6 +460,49 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 			if len(byID) != visible || len(open) != visible {
 				t.Errorf("ByID trả %d, OpenOf trả %d, muốn %d", len(byID), len(open), visible)
 			}
+			if counts != (alert.Counts{New: visible}) {
+				t.Errorf("số đếm = %+v, muốn %d cảnh báo mới và không gì khác", counts, visible)
+			}
 		})
+	}
+}
+
+// TestAlerts_Counts: mỗi trạng thái đếm riêng, và mỗi số dừng ở trần đã đưa vào, nên trang nói "999+" mà không
+// phải đếm hết cả bảng.
+func TestAlerts_Counts(t *testing.T) {
+	t.Parallel()
+	s, _, _ := openStore(t)
+	var recorded []string
+	for i := range 6 {
+		f := firing(12, "bastion")
+		f.WindowStart = window.Add(time.Duration(i) * time.Hour)
+		f.WindowEnd = f.WindowStart.Add(time.Minute)
+		id, _ := record(t, s, f)
+		recorded = append(recorded, id.String())
+	}
+	// Ba mới, hai đã nhận, một đã đóng.
+	for _, id := range recorded[3:5] {
+		if _, _, err := s.Acknowledge(t.Context(), all, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.CloseAlert(t.Context(), all, recorded[5], alert.Benign, ""); err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		limit int
+		want  alert.Counts
+	}{
+		"dưới trần": {1000, alert.Counts{New: 3, Acknowledged: 2, Closed: 1}},
+		"chạm trần": {2, alert.Counts{New: 2, Acknowledged: 2, Closed: 1}},
+		"trần là 1": {1, alert.Counts{New: 1, Acknowledged: 1, Closed: 1}},
+	} {
+		got, err := s.Counts(t.Context(), all, tt.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != tt.want {
+			t.Errorf("%s: %+v, muốn %+v", name, got, tt.want)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
@@ -66,7 +68,7 @@ func newStack(t *testing.T) stack {
 	t.Cleanup(pool.Close)
 	folder := audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler))
 	site, err := web.New(web.Config{
-		Auth: auth.NewAuthenticator(pool, folder), InstallID: install,
+		Auth: auth.NewAuthenticator(pool, folder), Alerts: alert.NewStore(pool), InstallID: install,
 		Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -203,7 +205,7 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 		ListenAddr:  "127.0.0.1:0",
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
-				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), InstallID: identity.ID,
+				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB), InstallID: identity.ID,
 				Metrics: deps.Metrics, Log: deps.Log,
 			})
 		},
@@ -298,5 +300,58 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 	shutdown()
 	if n := denied(`action = 'auth.login' AND actor = 'truc-1' AND detail LIKE '{"count":3,%'`); n != 1 {
 		t.Errorf("%d dòng tổng mang số 3, muốn 1", n)
+	}
+}
+
+// TestSession_PassiveDoesNotExtend: trang cảnh báo tự hỏi lại mãi vẫn hết hạn sau 60 phút không có người, và lần hỏi
+// đầu tiên sau đó bị chuyển về trang đăng nhập. Đi từ trình duyệt tới PostgreSQL, nên cũng chứng minh siem_api đọc
+// được danh sách và số đếm.
+func TestSession_PassiveDoesNotExtend(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := newStack(t)
+	cookie := s.login(t)
+	idle := func(minutes int) {
+		t.Helper()
+		if _, err := s.admin.Exec(ctx, "UPDATE siem.sessions SET last_seen_at = now() - make_interval(mins => $1)", minutes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(target string) *httptest.ResponseRecorder {
+		t.Helper()
+		return serve(s.handler, request(t, http.MethodGet, target, nil, cookie))
+	}
+
+	idle(59)
+	for range 4 {
+		if w := get("/alerts/rows?status=new"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Không có cảnh báo nào.") {
+			t.Fatalf("/alerts/rows = %d %s", w.Code, w.Body)
+		}
+	}
+	var stillStale bool
+	if err := s.admin.QueryRow(ctx, "SELECT last_seen_at < now() - interval '58 minutes' FROM siem.sessions").Scan(&stillStale); err != nil {
+		t.Fatal(err)
+	}
+	if !stillStale {
+		t.Error("tự hỏi lại đã kéo dài phiên")
+	}
+
+	idle(61)
+	if w := get("/alerts/rows?status=new"); w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/login?next=") {
+		t.Errorf("màn hình bỏ quên = %d %q, muốn về trang đăng nhập", w.Code, w.Header().Get("Location"))
+	}
+
+	// Người mở trang thì phiên được kéo dài: cùng 59 phút, /alerts ghi lại giờ.
+	cookie = s.login(t)
+	idle(59)
+	if w := get("/alerts"); w.Code != http.StatusOK {
+		t.Fatalf("/alerts = %d %s", w.Code, w.Body)
+	}
+	var fresh int
+	if err := s.admin.QueryRow(ctx, "SELECT count(*) FROM siem.sessions WHERE last_seen_at > now() - interval '1 minute'").Scan(&fresh); err != nil {
+		t.Fatal(err)
+	}
+	if fresh == 0 {
+		t.Error("mở /alerts không kéo dài phiên")
 	}
 }

@@ -1,0 +1,41 @@
+{{define "content" -}}
+{{- if .Refresh}}
+<p id="stale" class="notice" role="status" hidden>Không cập nhật được. Bảng có thể đã cũ; thử tải lại trang.</p>
+{{- end}}
+<div id="rows"{{with .Refresh}} data-refresh="{{.}}"{{end}}>
+{{template "rows" .}}
+</div>
+{{- if .Refresh}}
+<script src="/static/app.js" defer></script>
+{{- end}}
+{{- end}}
+{{define "rows" -}}
+<nav class="tabs" aria-label="Trạng thái">
+{{- range .Tabs}}
+<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}} <span class="count">{{.Count}}</span></a>
+{{- end}}
+</nav>
+<p class="asof">Tính đến {{.Now}}{{if .Refresh}}; bảng tự cập nhật mỗi 15 giây{{end}}.</p>
+{{- if .Rows}}
+<table class="alerts">
+<thead><tr><th>Mức</th><th>Lúc</th><th>Luật</th><th>Ai / cái gì</th><th>Số</th><th>Nguồn</th></tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr>
+<td data-label="Mức">{{.Severity}}</td>
+<td data-label="Lúc">{{.At}}</td>
+<td data-label="Luật">{{.Rule}}</td>
+<td data-label="Ai / cái gì">{{.Entity}}</td>
+<td data-label="Số">{{.Count}}</td>
+<td data-label="Nguồn">{{.Sources}}</td>
+</tr>
+{{- end}}
+</tbody>
+</table>
+{{- else}}
+<p>Không có cảnh báo nào.</p>
+{{- end}}
+{{- if or .Newest .Older}}
+<p class="pager">{{with .Newest}}<a href="{{.}}">← Mới nhất</a>{{end}}{{with .Older}} <a href="{{.}}">Cũ hơn →</a>{{end}}</p>
+{{- end}}
+{{- end}}

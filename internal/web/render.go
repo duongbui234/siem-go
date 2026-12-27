@@ -23,7 +23,7 @@ import (
 var files embed.FS
 
 // pages là các mẫu đã phân tích, mỗi trang một bộ riêng ghép với khung chung.
-type pages struct{ login, me, message *template.Template }
+type pages struct{ alerts, login, me, message *template.Template }
 
 // view là dữ liệu của khung chung.
 type view struct {
@@ -36,7 +36,9 @@ type view struct {
 // chỗ trống trong trang.
 func parsePages() (pages, error) {
 	var p pages
-	for name, out := range map[string]**template.Template{"login": &p.login, "me": &p.me, "message": &p.message} {
+	for name, out := range map[string]**template.Template{
+		"alerts": &p.alerts, "login": &p.login, "me": &p.me, "message": &p.message,
+	} {
 		t, err := template.New(name).Option("missingkey=error").ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return pages{}, fmt.Errorf("parse page %s: %w", name, err)
@@ -46,10 +48,22 @@ func parsePages() (pages, error) {
 	return p, nil
 }
 
-// render dựng trang vào bộ đệm rồi mới gửi: lỗi giữa mẫu thành một phản hồi 500, không phải nửa trang mang mã 200.
+// render trả cả trang: khung chung ghép với phần của t.
 func (s *Site) render(w http.ResponseWriter, r *http.Request, status int, t *template.Template, v view) {
+	s.execute(w, r, status, t, "layout", v)
+}
+
+// execute dựng mẫu tên name của t vào bộ đệm, qua bộ lọc ký tự giấu mặt, rồi mới gửi: lỗi giữa mẫu thành một phản hồi
+// 500, không phải nửa trang mang mã 200. Mọi HTML của gói đi qua đây, cả trang lẫn mảnh, nên không chuỗi nào ra ngoài
+// mà chưa lọc.
+func (s *Site) execute(w http.ResponseWriter, r *http.Request, status int, t *template.Template, name string, data any) {
 	var buf bytes.Buffer
-	if err := t.ExecuteTemplate(&buf, "layout", v); err != nil {
+	out := &visibleWriter{w: &buf}
+	err := t.ExecuteTemplate(out, name, data)
+	if err == nil {
+		err = out.Close()
+	}
+	if err != nil {
 		s.log.ErrorContext(r.Context(), "render page failed", logging.KeyRequestID, w.Header().Get("X-Request-Id"),
 			logging.KeyError, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)

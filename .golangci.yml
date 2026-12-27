@@ -300,7 +300,8 @@ linters:
             - github.com/duongbui234/siem-go/internal/audit
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
-        # web là trang trình duyệt: dùng api cho kiểu Route, auth cho đăng nhập. api không import web; app nối hai bên.
+        # web là trang trình duyệt: dùng api cho kiểu Route, auth cho đăng nhập, alert cho danh sách (kiểu trường thực
+        # thể của nó nằm ở ids). api không import web; app nối hai bên.
         web:
           files: ["**/internal/web/**"]
           list-mode: lax
@@ -314,6 +315,7 @@ linters:
             - github.com/duongbui234/siem-go/internal/alert
             - github.com/duongbui234/siem-go/internal/audit
             - github.com/duongbui234/siem-go/internal/contract
+            - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:

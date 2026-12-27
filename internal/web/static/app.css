@@ -20,3 +20,27 @@ input, button, select, textarea { font: inherit; padding: .35rem .6rem; }
 .notice { border: 1px solid var(--line); border-left: 4px solid #c60; padding: .6rem .8rem; max-width: 40rem; }
 dt { color: var(--muted); margin-top: .6rem; }
 dd { margin: 0; }
+
+/* Danh sách cảnh báo. */
+.tabs { gap: .5rem; flex-wrap: wrap; }
+.tabs a { padding: .3rem .8rem; border: 1px solid var(--line); border-radius: .4rem; text-decoration: none; color: inherit; }
+.tabs a[aria-current="page"] { border-color: CanvasText; font-weight: 700; }
+.count { color: var(--muted); }
+.asof { color: var(--muted); font-size: .85rem; }
+.alerts { width: 100%; border-collapse: collapse; }
+.alerts th, .alerts td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid var(--line); }
+/* Giá trị thực thể do người gửi log đặt, có thể dài cả nghìn ký tự không dấu cách: phải ngắt được. Chỉ hai cột chứa
+   chữ đó được co tới từng ký tự; cột khác mà cũng vậy thì một giá trị dài ép tên luật thành mỗi dòng một chữ. */
+.alerts td { overflow-wrap: break-word; }
+.alerts td:nth-child(4), .alerts td:nth-child(6) { overflow-wrap: anywhere; }
+.alerts td:first-child, .alerts td:nth-child(2) { white-space: nowrap; }
+.pager { display: flex; gap: 1rem; }
+/* Màn hình hẹp: mỗi cảnh báo thành một khối, tên cột đứng trước giá trị. */
+@media (max-width: 40rem) {
+  .top { flex-wrap: wrap; }
+  .alerts thead { position: absolute; left: -9999px; }
+  .alerts, .alerts tbody, .alerts tr, .alerts td { display: block; }
+  .alerts tr { border: 1px solid var(--line); border-radius: .4rem; margin-bottom: .6rem; padding: .3rem 0; }
+  .alerts td { display: grid; grid-template-columns: 7rem minmax(0, 1fr); border: 0; padding: .15rem .6rem; overflow-wrap: anywhere; }
+  .alerts td::before { content: attr(data-label); color: var(--muted); }
+}

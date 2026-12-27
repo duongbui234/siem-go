@@ -287,6 +287,32 @@ func (s *Store) List(ctx context.Context, scope contract.Scope, status Status, a
 	return alerts, nil
 }
 
+// Counts là số cảnh báo mỗi trạng thái mà một người được xem. Mỗi số dừng ở trần người gọi đưa vào: bằng trần nghĩa
+// là "ít nhất chừng đó".
+type Counts struct{ New, Acknowledged, Closed int }
+
+// countByStatus đếm ba trạng thái trong một lượt đi về. Mỗi câu con dừng ở $1 dòng khớp, nên tab "Đã đóng" không
+// bao giờ phải đếm cả bảng. Ba câu chứ không một GROUP BY, vì GROUP BY phải đọc hết mọi dòng mới dừng được. Trạng
+// thái viết thẳng trong câu để mỗi câu đi đúng chỉ mục (status, created_at).
+const countByStatus = `SELECT
+  (SELECT count(*) FROM (SELECT FROM siem.alerts WHERE status = 'new'
+      AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[])) LIMIT $1) AS n),
+  (SELECT count(*) FROM (SELECT FROM siem.alerts WHERE status = 'acknowledged'
+      AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[])) LIMIT $1) AS a),
+  (SELECT count(*) FROM (SELECT FROM siem.alerts WHERE status = 'closed'
+      AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[])) LIMIT $1) AS c)`
+
+// Counts trả số cảnh báo mỗi trạng thái mà scope được xem, mỗi số tối đa limit (LLD 07 mục 5). Cùng điều kiện phạm
+// vi với List, nên số trên thẻ không bao giờ lộ cảnh báo mà danh sách giấu (ca nano số 16).
+func (s *Store) Counts(ctx context.Context, scope contract.Scope, limit int) (Counts, error) {
+	var c Counts
+	err := s.db.QueryRow(ctx, countByStatus, limit, scope.All(), scope.Sources()).Scan(&c.New, &c.Acknowledged, &c.Closed)
+	if err != nil {
+		return Counts{}, fmt.Errorf("count alerts: %w", err)
+	}
+	return c, nil
+}
+
 // scanAlert đọc một dòng có đúng các cột của columns.
 func scanAlert(row pgx.CollectableRow) (Alert, error) {
 	var (

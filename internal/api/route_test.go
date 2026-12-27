@@ -84,6 +84,7 @@ func TestRoutes_OnlyMountTouchesMux(t *testing.T) {
 func gate() api.Gate {
 	return api.Gate{
 		Identify:         func(*http.Request) (auth.Principal, error) { return auth.Principal{}, nil },
+		IdentifyPassive:  func(*http.Request) (auth.Principal, error) { return auth.Principal{}, nil },
 		Refuse:           func(http.ResponseWriter, *http.Request, auth.Principal, error) {},
 		Denied:           func(http.ResponseWriter, *http.Request, auth.Principal, api.Route) {},
 		NotFound:         func(http.ResponseWriter, *http.Request) {},
@@ -109,6 +110,7 @@ func TestMount_Refuses(t *testing.T) {
 		{"phương thức chữ thường", []api.Route{{Pattern: "get /x", Perm: auth.SignedIn, Handler: handle}}, "METHOD /path"},
 		{"không có handler", []api.Route{{Pattern: "GET /x", Perm: auth.SignedIn}}, "handler"},
 		{"trùng mẫu", []api.Route{good, good}, "twice"},
+		{"POST khai Passive", []api.Route{{Pattern: "POST /x", Perm: auth.AlertsTriage, Action: "x.do", Passive: true, Handler: handle}}, "Passive"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -119,12 +121,51 @@ func TestMount_Refuses(t *testing.T) {
 			}
 		})
 	}
+	t.Run("Passive mà không có cách hỏi không kéo dài phiên", func(t *testing.T) {
+		t.Parallel()
+		g := gate()
+		g.IdentifyPassive = nil
+		passive := api.Route{Pattern: "GET /y", Perm: auth.AlertsRead, Passive: true, Handler: handle}
+		mux, err := api.Mount([]api.Route{passive}, g)
+		if err == nil || !strings.Contains(err.Error(), "Passive") || mux != nil {
+			t.Errorf("Mount = %v, %v; muốn lỗi nói Passive", mux, err)
+		}
+		// Bảng không có đường Passive nào thì Gate không cần nó.
+		if _, err := api.Mount([]api.Route{good}, g); err != nil {
+			t.Errorf("bảng không có đường Passive: %v", err)
+		}
+	})
 	t.Run("thiếu Gate", func(t *testing.T) {
 		t.Parallel()
 		if _, err := api.Mount([]api.Route{good}, api.Gate{}); err == nil {
 			t.Error("Mount không có Gate mà không lỗi")
 		}
 	})
+}
+
+// TestMount_PassiveIdentify: đường Passive hỏi ai đang gọi bằng IdentifyPassive, đường thường bằng Identify. Trang tự
+// hỏi lại mà đi bằng Identify thì một màn hình bỏ quên không bao giờ hết hạn vì không dùng.
+func TestMount_PassiveIdentify(t *testing.T) {
+	t.Parallel()
+	g := gate()
+	var asked []string
+	who := auth.UserPrincipal(auth.User{Login: "truc-1"}, auth.NewRole(auth.RoleViewer, nil, nil, true))
+	g.Identify = func(*http.Request) (auth.Principal, error) { asked = append(asked, "thường"); return who, nil }
+	g.IdentifyPassive = func(*http.Request) (auth.Principal, error) { asked = append(asked, "passive"); return who, nil }
+	handle := func(http.ResponseWriter, *http.Request, auth.Principal) {}
+	mux, err := api.Mount([]api.Route{
+		{Pattern: "GET /rows", Perm: auth.AlertsRead, Passive: true, Handler: handle},
+		{Pattern: "GET /page", Perm: auth.AlertsRead, Handler: handle},
+	}, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/rows", "/page"} {
+		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+	}
+	if want := []string{"passive", "thường"}; !slices.Equal(asked, want) {
+		t.Errorf("hỏi bằng %q, muốn %q", asked, want)
+	}
 }
 
 // requestFor dựng một yêu cầu khớp mẫu pattern, thay {id} bằng một mã cảnh báo đúng dạng.

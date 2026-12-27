@@ -2,7 +2,7 @@
 
 ## 1. Ticket này làm gì
 
-Mở `http://localhost:8086`, đăng nhập bằng người đã tạo ở ticket 03, thấy trang "Của tôi" (vai trò, được làm gì, xem được nguồn nào), rồi đăng xuất. Phiên nằm trong PostgreSQL, nên khoá người là trang đang mở hết dùng được. Mã mới: `internal/web` (trang) và `internal/auth/session.go` (đăng nhập, phiên).
+Mở `http://localhost:8086`, đăng nhập bằng người đã tạo ở ticket 03, thấy trang "Của tôi" (vai trò, được làm gì, xem được nguồn nào), rồi đăng xuất. Từ ticket 07, trang đầu sau đăng nhập là danh sách cảnh báo; trang "Của tôi" mở bằng cách bấm tên mình trên thanh đầu. Phiên nằm trong PostgreSQL, nên khoá người là trang đang mở hết dùng được. Mã mới: `internal/web` (trang) và `internal/auth/session.go` (đăng nhập, phiên).
 
 Kiểm nhanh, với `siem-go` đang chạy:
 
@@ -74,13 +74,13 @@ s.setCookie(w, session.Token.Reveal(), int(auth.SessionLife.Seconds()))
 http.Redirect(w, r, next, http.StatusSeeOther)   // 303 → GET /me
 ```
 
-`GET /me` cần phiên. `guard` gọi `Identify`, tức `Site.Session` đọc cookie rồi `Authenticator.Session` tra một câu SQL ra `truc-1`, vai trò `truc-may`. `Site.me` điền `meData`, rồi `render` (`internal/web/render.go`):
+`GET /me` cần phiên. `guard` gọi `Identify`, tức `Site.Session` đọc cookie rồi `Authenticator.Session` tra một câu SQL ra `truc-1`, vai trò `truc-may`. `Site.me` điền `meData`, rồi `render`, tức `execute` (`internal/web/render.go`):
 
 ```go
 var buf bytes.Buffer
-if err := t.ExecuteTemplate(&buf, "layout", v); err != nil { // dựng vào bộ nhớ trước
-	// … 500, chưa byte nào của trang được gửi
-}
+out := &visibleWriter{w: &buf}                 // bộ lọc ký tự giấu mặt, thêm ở ticket 07 (bài 3A-07)
+err := t.ExecuteTemplate(out, name, data)      // name = "layout"; dựng vào bộ nhớ trước
+// … đóng out; lỗi → 500, chưa byte nào của trang được gửi
 w.Header().Set("Content-Type", "text/html; charset=utf-8")
 w.WriteHeader(status)                                        // giờ mới chốt mã 200
 _, _ = w.Write(buf.Bytes())

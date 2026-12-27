@@ -248,6 +248,44 @@ func TestSession_Limits(t *testing.T) {
 	}
 }
 
+// TestSession_PassiveDoesNotExtend: Peek trả đúng người như Session nhưng không ghi giờ dùng gần nhất, nên một trang
+// tự hỏi lại mãi vẫn hết hạn sau 60 phút không có người.
+func TestSession_PassiveDoesNotExtend(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	w := newWorld(t)
+	s := w.login(t)
+	peek := func() auth.Principal {
+		t.Helper()
+		p, err := w.authn.Peek(ctx, s.Token)
+		if err != nil {
+			t.Fatalf("Peek: %v", err)
+		}
+		return p
+	}
+	const stale = "SELECT count(*) FROM siem.sessions WHERE last_seen_at < now() - interval '50 minutes'"
+	if _, err := w.admin.Exec(ctx, "UPDATE siem.sessions SET last_seen_at = now() - interval '59 minutes'"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if p := peek(); p.Actor != "truc-1" || !p.Allows(auth.AlertsRead) || !p.Scope.All() {
+			t.Fatalf("Peek = %+v, muốn truc-1", p)
+		}
+	}
+	if n := w.count(t, stale); n != 1 {
+		t.Error("Peek ghi lại last_seen_at: phiên bị kéo dài bởi một trang tự hỏi lại")
+	}
+	if _, err := w.admin.Exec(ctx, "UPDATE siem.sessions SET last_seen_at = now() - interval '61 minutes'"); err != nil {
+		t.Fatal(err)
+	}
+	if p := peek(); p.Known() {
+		t.Errorf("61 phút không có người mà Peek vẫn thấy %+v", p)
+	}
+	if p := w.who(t, s.Token); p.Known() {
+		t.Errorf("phiên đã hết mà Session còn thấy %+v", p)
+	}
+}
+
 // TestSession_AccountChanges_INV09: khoá, đổi mật khẩu, đổi vai trò và đổi phạm vi có hiệu lực ở yêu cầu kế tiếp. Khoá
 // và đổi mật khẩu còn xoá hẳn phiên, nên mở lại người bị khoá không làm phiên cũ sống lại.
 func TestSession_AccountChanges_INV09(t *testing.T) {

@@ -18,13 +18,20 @@ type Route struct {
 	Pattern string          // "POST /v1/alerts/{id}/close"; bắt buộc có phương thức
 	Perm    auth.Permission // một quyền, auth.SignedIn hay auth.Public
 	Action  string          // tên trong kiểm toán; đường khác GET mà để rỗng thì Mount từ chối
+	// Passive: trang tự hỏi lại theo đồng hồ, không phải người đang dùng. Phiên không được kéo dài vì nó, nên một màn
+	// hình bỏ quên vẫn hết hạn (LLD 07 mục 3.4). Chỉ cho đường GET.
+	Passive bool
 	Handler func(http.ResponseWriter, *http.Request, auth.Principal)
 }
 
-// Gate là cách Mount hỏi ai đang gọi và trả lời khi họ không được vào. Mọi trường bắt buộc.
+// Gate là cách Mount hỏi ai đang gọi và trả lời khi họ không được vào. Mọi trường bắt buộc, trừ IdentifyPassive khi
+// bảng không có đường Passive nào.
 type Gate struct {
 	// Identify trả người đứng sau r. Principal zero và lỗi nil là chưa đăng nhập; lỗi khác nil là không hỏi được.
 	Identify func(r *http.Request) (auth.Principal, error)
+	// IdentifyPassive như Identify nhưng không tính là người đang dùng. Một hàm riêng chứ không một tham số bool, để
+	// người viết Gate không thể lỡ quên nó mà vẫn chạy.
+	IdentifyPassive func(r *http.Request) (auth.Principal, error)
 	// Refuse trả lời thay cho handler: err khác nil là không hỏi được là ai, who chưa biết là chưa đăng nhập, còn lại
 	// là thiếu quyền.
 	Refuse func(w http.ResponseWriter, r *http.Request, who auth.Principal, err error)
@@ -64,6 +71,10 @@ func Mount(routes []Route, gate Gate) (*http.ServeMux, error) {
 			errs = append(errs, fmt.Errorf("route %q: a route that changes state needs an Action for the audit log", r.Pattern))
 		case r.Handler == nil:
 			errs = append(errs, fmt.Errorf("route %q: no handler", r.Pattern))
+		case r.Passive && method != http.MethodGet:
+			errs = append(errs, fmt.Errorf("route %q: only a GET route can be Passive", r.Pattern))
+		case r.Passive && gate.IdentifyPassive == nil:
+			errs = append(errs, fmt.Errorf("route %q: a Passive route needs Gate.IdentifyPassive", r.Pattern))
 		}
 		if slices.Contains(methods[path], method) {
 			errs = append(errs, fmt.Errorf("route %q: declared twice", r.Pattern))
@@ -80,7 +91,11 @@ func Mount(routes []Route, gate Gate) (*http.ServeMux, error) {
 
 	mux := http.NewServeMux()
 	for _, r := range routes {
-		mux.Handle(r.Pattern, guard(gate, r))
+		g := gate
+		if r.Passive {
+			g.Identify = gate.IdentifyPassive
+		}
+		mux.Handle(r.Pattern, guard(g, r))
 	}
 	for _, path := range paths {
 		if path == "/" {

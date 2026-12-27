@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/ingest"
@@ -98,8 +99,8 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		// Trang web và REST là một target: cùng cổng, cùng pool, cùng một bảng đường (LLD 07 mục 3.2).
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
-				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), InstallID: d.Config.Install.UUID(),
-				Metrics: deps.Metrics, Log: deps.Log,
+				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
+				InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
 			})
 		},
 	}, d.Logger, d.Metrics)

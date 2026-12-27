@@ -1,10 +1,12 @@
 # LLD 07. Người dùng, quyền, kiểm toán và những trang web đầu tiên
 
-**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 06.
+**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 07.
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 1: các lát 3A.1a, 3A.1b, 3A.3a, 3A.6a. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 01 tới 11 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
 **Thay đổi 28/12/2026 (ticket 06):** câu giữ chỗ lần thử ghi thêm một bản ghi WAL, vì đo thấy tên lạ trả lời sớm hơn tên thật đúng một lần fsync (mục 3.4); cặp gộp của dòng kiểm toán tính theo chữ đã gõ chứ không theo tên được ghi, và kèm việc (mục 3.6).
+
+**Thay đổi 28/12/2026 (ticket 07):** trang `/alerts`: ghi cách lật trang, phần tự hỏi lại gồm cả thẻ và số đếm, trang dữ liệu chờ kho được kiểm (mục 3.2, 3.7), số đo trên 200.000 cảnh báo (mục 3.0).
 
 **Thay đổi 28/12/2026 (ticket 05):** ghi ba chỗ mã làm rõ hơn bản đầu: `Host` nhận mọi địa chỉ loopback (mục 3.1); thêm mã lỗi `wrong-host`, và hai lời từ chối trước bảng đường trả `problem+json` ở mọi đường (mục 3.10); `GET /` chuyển tới trang đầu (mục 3.7).
 
@@ -78,6 +80,8 @@ Trên laptop này, PostgreSQL 18.7 trong container, ổ thật, `fsync` bật.
 | RAM khi băm cùng lúc 1, 2, 4 | 58, 113, 214 MiB | Kế hoạch đoán 4 × 19 = 76 MiB. Thực tế gần gấp ba, vì bộ dọn rác không kịp. **Hạ xuống 2 cùng lúc**: vẫn 85 lần mỗi giây |
 | Danh sách cảnh báo của người không xem được gì, trên 200.000 cảnh báo | 36 ms, đọc cả bảng | Chưa cần chỉ mục |
 | 100 lần đăng nhập sai cùng lúc vào một tài khoản | Đúng 5 lần được thử | Đếm **trước** khi băm (mục 3.4) |
+| Số đếm ba thẻ (`LIMIT` 1.000) trên 200.000 cảnh báo, đo ngày 28/12 | Xem mọi nguồn 3–24 ms; xem 10% 22–72 ms; không xem được gì 59–212 ms | Đủ nhanh cho vài chục người; TD-46 |
+| Cả trang `/alerts` qua HTTP trên dữ liệu đó | Xem mọi nguồn 4–15 ms; xem 10% 14–39 ms | |
 
 ### 3.1 Một yêu cầu đi qua đâu
 
@@ -132,6 +136,8 @@ type Principal struct {
 
 - `auth.SignedIn` là phần thêm so với kế hoạch: `/me` và `/logout` cần phiên nhưng không cần quyền nào.
 - Người đã đăng nhập mà thiếu quyền thì `guard` gọi `Gate.Denied` trước khi từ chối; đó là chỗ duy nhất biết ai bị từ chối việc gì. Đường chỉ đọc không có `Action` thì ghi `access.denied`.
+- Đường `Passive` hỏi là ai bằng `Gate.IdentifyPassive` (với web là `auth.Peek`: đúng người, không ghi `last_seen_at`). `Mount` chỉ nhận `Passive` trên đường `GET`.
+- Trang web nào đọc hay đổi dữ liệu (quyền khác `Public`, `SignedIn`) thì trả 503 tới khi `api` đã kiểm xong kho, như REST: chưa kiểm thì có thể đang nối nhầm database.
 - Đường lạ và phương thức sai không nằm trong bảng: `Mount` tự thêm cho mỗi đường một mẫu không kèm phương thức (405) và mẫu `/` (404), cùng đòi `SignedIn`, nên người chưa đăng nhập không dò được đường nào có thật. Người gọi `Mount` chỉ đưa cách viết hai câu trả lời đó (`Gate`).
 - **Từ chối trông thế nào** tuỳ đường: dưới `/v1/` là `problem+json`; còn lại là trang HTML. Chưa đăng nhập ở web thì 303 về `/login?next=…`. `next` chỉ nhận đường dẫn trong trang: bắt đầu bằng một dấu `/`, ký tự sau không phải `/` hay `\`.
 - Hết phiên đúng lúc bấm một nút `POST` thì trang đăng nhập nói thẳng: "Phiên đã hết. Thao tác vừa rồi **chưa** được ghi."
@@ -334,10 +340,12 @@ Lệnh nhờ `jobs` làm rồi chờ (`reconcile run`, `notify test`) `COMMIT` y
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
+- **Danh sách.** `status` chọn thẻ (mặc định `new`); 50 dòng một trang, đường "Cũ hơn" mang `after=<micro giây>.<mã cảnh báo>` của dòng cuối. Con trỏ không ký: nó chỉ là chỗ bắt đầu đọc, và câu đọc nào cũng lọc theo phạm vi của người xem. Tham số sai là trang 400. Chỉ trang đầu tự hỏi lại; trang sau mà tự đổi thì dòng đang đọc trượt đi.
+- **Phần tự hỏi lại gồm cả thẻ và số đếm,** không chỉ bảng: số đếm cũ cạnh bảng mới thì không tin được cái nào. Cả hai dùng một mẫu con tên `rows`.
 - **REST và web gọi chung một chỗ.** `api.Triage` mở giao dịch, đổi cảnh báo, ghi kiểm toán, commit; hai bên chỉ khác cách đọc yêu cầu và cách trả lời.
 - **Dựng trang vào bộ đệm trước,** nên lỗi giữa mẫu thành trang 500 chứ không phải nửa trang.
 - **Ký tự giấu mặt.** Trước khi gửi, cả trang đi qua một bộ lọc: ký tự điều khiển, ký tự đảo chiều như U+202E, ký tự độ rộng bằng không đổi thành dấu thấy được, ví dụ `⟨U+202E⟩`. `html/template` không làm việc này (đã thử: nó để nguyên U+202E và mã ESC). Lọc cả trang chứ không từng giá trị, nên không có giá trị nào bị quên; mẫu của ta không dùng ký tự nào trong số đó.
-- **JavaScript:** khoảng 30 dòng, mỗi 15 giây lấy `/alerts/rows` khi thẻ đang mở và thay phần bảng. Thấy bị chuyển về `/login` thì tải lại trang. Tắt JavaScript thì mọi thứ khác vẫn chạy.
+- **JavaScript:** khoảng 30 dòng, mỗi 15 giây lấy `/alerts/rows` khi thẻ đang mở và thay phần bảng. Thấy bị chuyển về `/login` (hay 403) thì tải lại trang; không lấy được thì giữ bảng cũ và nói rằng nó cũ. Tắt JavaScript thì mọi thứ khác vẫn chạy.
 - Đợt này chưa có `/search`, nên trang cảnh báo hiện câu truy vấn và khoảng giờ dạng chữ để chép. Không in sẵn một lệnh `siemctl query` hoàn chỉnh: giá trị trong đó do kẻ tấn công đặt, và người ta sẽ dán nó vào shell.
 
 ### 3.8 Giờ theo múi giờ của bản cài

@@ -82,6 +82,8 @@ type Web interface {
 	// Session trả người của phiên đăng nhập mà yêu cầu mang theo. Principal zero là không có phiên; lỗi là không hỏi
 	// được.
 	Session(r *http.Request) (auth.Principal, error)
+	// PassiveSession như Session nhưng không kéo dài phiên: cho đường Passive, tức việc trang tự hỏi lại.
+	PassiveSession(r *http.Request) (auth.Principal, error)
 	// Refuse, NotFound, MethodNotAllowed trả lời bằng trang, cùng nghĩa với các trường cùng tên của Gate.
 	Refuse(w http.ResponseWriter, r *http.Request, who auth.Principal, err error)
 	NotFound(w http.ResponseWriter, r *http.Request)
@@ -213,7 +215,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		}
 	}
 	h.routes = h.table()
-	mux, err := Mount(h.routes, Gate{
+	gate := Gate{
 		Identify: h.identify, Refuse: h.refuse, Denied: h.denied,
 		NotFound: func(w http.ResponseWriter, r *http.Request) {
 			if h.page(r) {
@@ -229,7 +231,12 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 			}
 			h.reply(w.(*response), r, nil, methodNotAllowed(allow))
 		},
-	})
+	}
+	if h.web != nil {
+		// Đường Passive chỉ có ở phần web, và chỉ người của phiên đi đường đó.
+		gate.IdentifyPassive = h.web.PassiveSession
+	}
+	mux, err := Mount(h.routes, gate)
 	if err != nil {
 		return nil, err
 	}
@@ -252,9 +259,36 @@ func (h *Handler) table() []Route {
 		{Pattern: "POST /v1/alerts/{id}/close", Perm: auth.AlertsTriage, Action: ActionAlertClose, Handler: h.adapt(h.closeAlert)},
 	}
 	if h.web != nil {
-		routes = append(routes, h.web.Routes()...)
+		for _, r := range h.web.Routes() {
+			// Public và SignedIn là trang của chính việc đăng nhập; còn lại đọc hay đổi dữ liệu của kho.
+			if r.Perm != auth.Public && r.Perm != auth.SignedIn {
+				r.Handler = h.dataPage(r.Handler)
+			}
+			routes = append(routes, r)
+		}
 	}
 	return routes
+}
+
+// dataPage bọc một trang đọc hay đổi dữ liệu, cho nó hai điều REST vốn có: không phục vụ khi kho chưa được kiểm (nhầm
+// database thì trang sẽ hiện cảnh báo của bản cài khác), và kết quả đi vào cùng chỉ số "kho có tới được không".
+func (h *Handler) dataPage(next func(http.ResponseWriter, *http.Request, auth.Principal)) func(http.ResponseWriter, *http.Request, auth.Principal) {
+	return func(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+		if apiErr := h.checkReady(); apiErr != nil {
+			h.logCause(r.Context(), h.log.With(logging.KeyRequestID, w.Header().Get("X-Request-Id")), apiErr)
+			h.web.Refuse(w, r, who, errNotReady)
+			return
+		}
+		next(w, r, who)
+		res, ok := w.(*response)
+		switch {
+		case !ok || r.Context().Err() != nil:
+		case res.status == http.StatusServiceUnavailable:
+			h.storeUp(false)
+		case res.status < http.StatusBadRequest:
+			h.storeUp(true)
+		}
+	}
 }
 
 // Routes trả bản sao bảng đường, cho bài thử đi qua từng dòng.

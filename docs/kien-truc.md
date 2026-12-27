@@ -235,6 +235,7 @@ flowchart TB
     APP --> WEB[web]
     WEB --> API
     WEB --> AU
+    WEB --> AL
     CTL --> AU
     CTL --> AD
     API --> DB[dashboard]
