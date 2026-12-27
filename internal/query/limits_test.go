@@ -1,10 +1,12 @@
 package query_test
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/duongbui234/siem-go/internal/query"
 )
@@ -60,6 +62,8 @@ func FuzzCompile(f *testing.F) {
 	for _, seed := range []string{
 		"*", "class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip | where lan >= 10",
 		"a=1 AND b=2 OR c=3", `user.name="\`, "((((", "NOT NOT", "|||", "user.name=\xff", `user.name="\xff\x00"`,
+		"earliest=-24h latest=now failed password src_endpoint.ip=45.0.0.0/8 | stats count() by src_endpoint.ip",
+		`user.name IN (a, "b") unmapped.x.y=~"^[^A]\d+$" ioc=evil.example "a b" f CONTAINS`, `raw_data !~ "(?i)x" host=web?*`,
 	} {
 		f.Add(seed)
 	}
@@ -81,6 +85,9 @@ func FuzzRoundTrip(f *testing.F) {
 		"(class_uid=1 status_id=2) OR severity_id=3", `user.name="a \"b\" \\c" user.name!="*"`,
 		"src_endpoint.ip=::ffff:45.9.1.2", "* | stats count() as lan by user.name | where lan>1 OR user.name=x",
 		"severity_id>-0.5 | stats count by class_uid, parser | where count>=2 | where class_uid=1",
+		"earliest=-7d latest=2026-12-28T00:00:00Z failed password", `user.name IN ("10.0.0.0/8", "a?b", "-1") process.name!=*`,
+		`src_endpoint.ip=10.1.2.3/8 unmapped.a=~"\\ \" x" unmapped.a STARTSWITH "a b" ioc=1.2.3.4 "or" ioc="a b"`,
+		"device.hostname=web-* device.hostname!=a?? parser=+1 | stats count by parser | where count IN (1, 2)",
 	} {
 		f.Add(seed)
 	}
@@ -94,7 +101,12 @@ func FuzzRoundTrip(f *testing.F) {
 		if err != nil {
 			t.Fatalf("Compile(%q) in ra %q, mà câu in ra bị từ chối: %v", src, printed, err)
 		}
-		if diff := cmp.Diff(p, again); diff != "" {
+		// Phần không xuất là bản đã dựng sẵn từ các trường xuất (biểu thức đã biên dịch, tập giá trị): so phần xuất là đủ.
+		ignore := cmp.Options{
+			cmpopts.IgnoreUnexported(query.In{}, query.Like{}, query.Regex{}, query.Substr{}, query.Text{}, query.IOC{}),
+			cmpopts.EquateComparable(netip.Prefix{}),
+		}
+		if diff := cmp.Diff(p, again, ignore); diff != "" {
 			t.Errorf("Compile(%q) in ra %q ra cây khác (-gốc +lại):\n%s", src, printed, diff)
 		}
 	})

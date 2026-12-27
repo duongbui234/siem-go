@@ -47,11 +47,24 @@ func DefaultLimits() Limits {
 
 // Row là một sự kiện kho đưa lên để Run tính. Values đánh chỉ số bằng Field, mọi giá trị là chuỗi:
 // trường thiếu là "" (cổng hay original_size bằng 0, địa chỉ "::"), số viết thập phân, địa chỉ viết
-// theo netip sau khi gỡ IPv4-mapped, event_id 32 hex chữ thường. Kho chỉ cần điền các trường trong
-// ScanPlan.Fields.
+// theo netip sau khi gỡ IPv4-mapped, event_id 32 hex chữ thường, FieldUnmapped là đối tượng JSON thô.
+// Kho chỉ cần điền các trường trong ScanPlan.Fields.
 type Row struct {
 	Time   time.Time
-	Values [FieldCount + 1]string // ô FieldCount chỉ Run dùng, cho where sau stats
+	Values [NumFields]string // ô FieldCount chỉ Run dùng, cho where sau stats
+	// extra[i] là các giá trị của trường động FieldExtra+i, Run điền từ Values[FieldUnmapped].
+	extra [][]string
+	// lower là raw_data đã hạ A–Z, tính một lần cho mọi phép tìm từ của câu.
+	lower   string
+	lowered bool
+}
+
+// rawLower trả raw_data đã hạ A–Z.
+func (r *Row) rawLower() string {
+	if !r.lowered {
+		r.lower, r.lowered = lowerASCII(r.Values[FieldRawData]), true
+	}
+	return r.lower
 }
 
 // ScanPlan là thứ Run cần đọc.
@@ -61,6 +74,8 @@ type ScanPlan struct {
 	// Sources là tập nguồn được đọc. Kho thêm nó thành điều kiện; Run lọc lại mỗi dòng.
 	Sources Sources
 	Fields  []Field // trường Run sẽ đọc, xếp theo số, không trùng; Time luôn phải có
+	// Extra là tên các trường động của câu, để Run tách từ FieldUnmapped. Kho không cần đọc nó.
+	Extra []string
 	// NewestFirst: cho câu danh sách. Dòng mới hơn đến trước, cùng giờ thì event_id lớn trước, mỗi
 	// event_id một dòng (bản mới nhất). false: cho phép gom, kho đưa MỌI dòng, kể cả bản trùng.
 	NewestFirst bool
@@ -216,7 +231,7 @@ var listFields = []Field{FieldEventID, FieldSourceID, FieldClassUID, FieldUserNa
 const timeLayout = "2006-01-02T15:04:05.000Z07:00"
 
 // ctxCheckEvery là số dòng giữa hai lần hỏi ctx trong vòng lọc.
-const ctxCheckEvery = 1024
+const ctxCheckEvery = 64 // một dòng 64 KiB qua một regex lớn có thể mất hàng chục ms
 
 // scan đọc kho theo plan, lọc lại khoảng thời gian và điều kiện bằng Go, đưa dòng khớp cho keep.
 // keep trả false thì dừng. cut = true khi kho còn dòng sau khi đã đọc maxRows.
@@ -231,6 +246,9 @@ func scan(ctx context.Context, s Scanner, plan ScanPlan, maxRows int, keep func(
 		}
 		if read++; read%ctxCheckEvery == 0 && ctx.Err() != nil {
 			return false, ctx.Err()
+		}
+		if len(plan.Extra) > 0 {
+			row.extra = unmappedValues(row.Values[FieldUnmapped], plan.Extra)
 		}
 		// Điều kiện nguồn xét riêng: mọi plan đều đọc trường source_id (listFields và aggregate).
 		if !plan.Range.Contains(row.Time) || !plan.Sources.Allows(row.Values[FieldSourceID]) || !match(plan.Filter, &row) {
@@ -250,7 +268,7 @@ func list(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, l L
 	for _, f := range listFields {
 		t.Columns = append(t.Columns, f.String())
 	}
-	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p.Filter, listFields), NewestFirst: true, Max: l.ListRows + 1}
+	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p.Filter, listFields), Extra: p.Extra, NewestFirst: true, Max: l.ListRows + 1}
 	seen := make(map[string]struct{})
 	size := 0
 	cut, err := scan(ctx, s, plan, l.ScanRows, func(row *Row) bool {
@@ -286,9 +304,16 @@ func list(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, l L
 	return t, nil
 }
 
-// fieldsOf gộp các trường mà điều kiện e đọc với extra, xếp theo số, không trùng.
+// fieldsOf gộp các cột mà điều kiện e đọc với extra, xếp theo số, không trùng. Cột không được liệt kê
+// thì kho không đọc và Go thấy rỗng, nên thiếu một nhánh ở đây là trả thiếu.
 func fieldsOf(e Expr, extra []Field) []Field {
-	var used [FieldCount + 1]bool
+	var used [NumFields]bool
+	mark := func(f Field) {
+		if f >= FieldExtra {
+			f = FieldUnmapped
+		}
+		used[f] = true
+	}
 	var walk func(Expr)
 	walk = func(e Expr) {
 		switch n := e.(type) {
@@ -303,17 +328,39 @@ func fieldsOf(e Expr, extra []Field) []Field {
 		case *Not:
 			walk(n.X)
 		case *Compare:
-			used[n.Field] = true
+			mark(n.Field)
+		case *Has:
+			mark(n.Field)
+		case *In:
+			mark(n.Field)
+		case *Like:
+			mark(n.Field)
+		case *CIDR:
+			mark(n.Field)
+		case *Regex:
+			mark(n.Field)
+		case *Substr:
+			mark(n.Field)
+		case *Text:
+			mark(FieldRawData)
+		case *IOC:
+			if n.addr {
+				mark(FieldSrcIP)
+				mark(FieldDstIP)
+			} else {
+				mark(FieldDNSQuery)
+				mark(FieldRawData)
+			}
 		}
 	}
 	walk(e)
 	for _, f := range extra {
-		used[f] = true
+		mark(f)
 	}
 	var out []Field
 	for f, ok := range used {
 		if ok {
-			out = append(out, Field(f)) //nolint:gosec // G115: chỉ số nằm trong mảng dài FieldCount+1
+			out = append(out, Field(f)) //nolint:gosec // G115: chỉ số nằm trong mảng dài NumFields
 		}
 	}
 	return out
@@ -355,7 +402,7 @@ func (g *group) count(row *Row) {
 func aggregate(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, l Limits) ([]group, error) {
 	by := p.Stats.By
 	plan := ScanPlan{
-		Filter: p.Filter, Range: r, Sources: src, Max: l.ScanRows + 1,
+		Filter: p.Filter, Range: r, Sources: src, Max: l.ScanRows + 1, Extra: p.Extra,
 		Fields: fieldsOf(p.Filter, append([]Field{FieldEventID, FieldSourceID}, by...)),
 	}
 	var groups []group

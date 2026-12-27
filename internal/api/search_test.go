@@ -204,12 +204,12 @@ func TestSearchAPI_Get(t *testing.T) {
 	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.FixedZone("ICT", 7*3600))
 	found := search.Search{
 		ID: searchID, State: search.Failed, Query: "*", Earliest: at.Add(-time.Hour), Latest: at, CreatedAt: at, FinishedAt: at.Add(time.Second),
-		RowsRead: 10, RowsTotal: 20, ErrorCode: search.CodeLimitTime, ErrorText: "too slow",
+		RowsRead: 10, RowsTotal: 20, ErrorCode: search.CodeLimitTime, ErrorText: "too slow", Warnings: []string{"nhớ bỏ ngoặc"},
 	}
 	f := &fakeSearches{found: found}
 	w := send(t, searchHandler(t, f), http.MethodGet, "/v1/searches/"+searchID.String(), "")
 	want := `{"search_id":"` + searchID.String() + `","state":"failed","query":"*","earliest":"2026-12-28T02:00:00Z","latest":"2026-12-28T03:00:00Z",` +
-		`"created_at":"2026-12-28T03:00:00Z","finished_at":"2026-12-28T03:00:01Z","rows_read":10,"rows_total":20,"partial":[],"warnings":[],` +
+		`"created_at":"2026-12-28T03:00:00Z","finished_at":"2026-12-28T03:00:01Z","rows_read":10,"rows_total":20,"partial":[],"warnings":["nhớ bỏ ngoặc"],` +
 		`"error":{"code":"limit-time","detail":"too slow"}}`
 	if diff := cmp.Diff(want, strings.TrimSpace(w.Body.String())); w.Code != http.StatusOK || diff != "" {
 		t.Errorf("= %d, thân (-muốn +nhận):\n%s", w.Code, diff)

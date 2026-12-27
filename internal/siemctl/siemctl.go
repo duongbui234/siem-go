@@ -102,7 +102,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl apikey revoke <name> -user <login>
        siemctl audit list [-last <n>]
        siemctl audit verify
-       siemctl query [-url address] [-config path] -from <time> [-to <time>] '<query>'
+       siemctl query [-url address] [-config path] [-from <time>] [-to <time>] '<query>'
        siemctl rule validate [dir]
        siemctl rule status`
 

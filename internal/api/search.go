@@ -209,7 +209,7 @@ func (h *Handler) getSearch(r *http.Request, by Caller) ([]byte, *apiError) {
 	h.storeUp(true)
 	out := searchJSON{
 		SearchID: s.ID, State: s.State, Query: s.Query, Earliest: s.Earliest.UTC(), Latest: s.Latest.UTC(), CreatedAt: s.CreatedAt.UTC(),
-		RowsRead: s.RowsRead, RowsTotal: s.RowsTotal, Path: s.Path, Partial: append([]string{}, s.Partial...), Warnings: []string{},
+		RowsRead: s.RowsRead, RowsTotal: s.RowsTotal, Path: s.Path, Partial: append([]string{}, s.Partial...), Warnings: append([]string{}, s.Warnings...),
 	}
 	if !s.FinishedAt.IsZero() {
 		at := s.FinishedAt.UTC()

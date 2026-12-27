@@ -182,6 +182,9 @@ func TestRuleFile_BadValue(t *testing.T) {
 		{"query thiếu", "query", "", "query: missing"},
 		{"query sai cú pháp", "query", "query: 'class_uid='", "x.yaml:9: query: at byte 10"},
 		{"query không có stats", "query", "query: 'class_uid=3002'", "query: must have a \"stats\""},
+		// Cửa sổ do luật khai; một mốc trong câu sẽ làm luật đọc một khoảng khác cửa sổ nó ghi trên cảnh báo.
+		{"query có earliest", "query", "query: 'earliest=-1h * | stats count() by src_endpoint.ip'", "earliest and latest are not allowed"},
+		{"query có latest", "query", "query: 'latest=now * | stats count() by src_endpoint.ip'", "earliest and latest are not allowed"},
 		{"stats không by", "query", "query: '* | stats count()'", "entity:"},
 		{"by ba trường", "query", "query: '* | stats count() by src_endpoint.ip, user.name, source_id'", "entity:"},
 	}

@@ -34,6 +34,7 @@ type fakeAPI struct {
 	states  []string
 	failure string // thân của trường error khi trạng thái là failed
 	results string
+	warns   string            // thân của trường warnings, rỗng khi không có
 	sent    map[string]string // thân POST gần nhất
 	asked   []string          // "METHOD đường" của mọi yêu cầu có đúng khoá
 }
@@ -66,6 +67,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body := `{"state":"` + state + `"`
 		if state == "failed" {
 			body += `,"error":` + f.failure
+		}
+		if f.warns != "" {
+			body += `,"warnings":` + f.warns
 		}
 		_, _ = io.WriteString(w, body+"}")
 	}
@@ -127,6 +131,16 @@ func TestSiemctlQuery_Table(t *testing.T) {
 	asked := []string{"POST /v1/searches", status, status, status, status + "/results"}
 	if diff := cmp.Diff(asked, f.asked); diff != "" {
 		t.Errorf("yêu cầu (-muốn +được):\n%s", diff)
+	}
+	// Câu nhắc của api ra stderr, đã thoát ký tự điều khiển vì nó trích chữ của máy khác.
+	_, stderr, err = queryAt(t, serve(t, &fakeAPI{results: f.results, warns: `["\"*\" is literal\u001b[2J"]`}), "-from", "-15m", "*")
+	if err != nil || !strings.Contains(stderr, `nhắc: "*" is literal`) || strings.Contains(stderr, "\x1b") {
+		t.Errorf("câu nhắc: stderr = %q, %v", stderr, err)
+	}
+	// Câu tự nêu earliest= thì không cần -from, và client để trống earliest cho api.
+	bare := &fakeAPI{results: f.results}
+	if _, stderr, err := queryAt(t, serve(t, bare), "earliest=-1h failed password"); err != nil || bare.sent["earliest"] != "" {
+		t.Errorf("earliest trong câu: %v, gửi earliest %q\n%s", err, bare.sent["earliest"], stderr)
 	}
 	// Không có -to thì latest để trống: api lấy "now" của nó.
 	if _, _, err := queryAt(t, serve(t, &fakeAPI{results: f.results}), "-from", "-15m", "*"); err != nil {

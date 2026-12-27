@@ -33,10 +33,11 @@ curl -s -H "Authorization: Bearer $SIEM_API_KEY" http://127.0.0.1:8086/v1/search
 **Đặt câu** (`search.go`, `Create`):
 
 ```go
-checkQuery(req.Query)                      // chữ cất được, đúng cú pháp → đi tiếp; sai thì *SyntaxError, chưa ghi gì
+plan, err := checkQuery(req.Query)         // chữ cất được, đúng cú pháp → cây câu; sai thì *SyntaxError, chưa ghi gì
 now := s.now().Truncate(time.Millisecond)  // 22:01:15.969
 parseTime("-15m", "-24h", now)             // earliest = 21:46:15.969
 parseTime("", "now", now)                  // latest = 22:01:15.969. Tính MỘT lần: mọi trang nói về đúng khoảng này
+plan.Range(…, now)                         // earliest= viết trong câu thì đè lên (ticket 18); câu này không có
 audit.Do(ctx, s.cfg.DB, func(tx pgx.Tx) (audit.Entry, error) {
 	tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", claimLock) // mọi bản api xếp hàng ở đây khi đếm
 	tx.QueryRow(ctx, countWaiting, …)      // all = 0, mine = 0 → dưới trần 20 và 10

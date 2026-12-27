@@ -7,6 +7,7 @@ package query
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Các trần của một câu (LLD 04 mục 5). Là hằng trong mã, chưa phải cấu hình: mỗi núm vặn là một tổ
@@ -17,6 +18,7 @@ const (
 	maxNodes    = 256     // số nút của cây: phép so, NOT, AND, OR
 	maxCommands = 25      // số lệnh đứng sau "|"
 	maxBy       = 4       // số trường sau "by"
+	maxExtra    = 100     // số trường động (unmapped.<khoá>) khác nhau
 )
 
 // Plan là một câu đã kiểm. Bên ngoài chỉ đọc nó, không sửa: cùng một Plan được dùng lại cho nhiều
@@ -28,6 +30,23 @@ type Plan struct {
 	Filter Expr   // nil: mọi sự kiện
 	Stats  *Stats // nil: câu trả danh sách sự kiện
 	Having Expr   // nil: không lọc sau stats. Chỉ có trường của Stats.By và cột đếm
+	// Extra là tên các trường động câu dùng; Field FieldExtra+i là Extra[i].
+	Extra []string
+	// Earliest, Latest là mốc viết trong câu; nil là câu không nêu, dùng khoảng của người gọi (Range).
+	Earliest, Latest *Bound
+	Warnings         []string // câu chạy được nhưng người viết nên biết, tiếng Anh
+}
+
+// Range trả khoảng câu phải chạy: mốc trong câu đè lên mốc của r, tính từ now. Người gọi Run phải đưa
+// khoảng này; Run không biết "now".
+func (p *Plan) Range(r TimeRange, now time.Time) TimeRange {
+	if p.Earliest != nil {
+		r.From = p.Earliest.Resolve(now)
+	}
+	if p.Latest != nil {
+		r.To = p.Latest.Resolve(now)
+	}
+	return r
 }
 
 // Stats là lệnh "stats count() as <As> by <By…>". Phase này chỉ có phép đếm sự kiện khác nhau.
@@ -90,11 +109,17 @@ func Compile(src string) (*Plan, error) {
 // trong AND, để người đọc không phải nhớ độ ưu tiên). Biên dịch lại chuỗi này ra đúng cây này.
 func (p *Plan) String() string {
 	var b strings.Builder
-	name := func(f Field) string {
-		if f == FieldCount {
-			return p.Stats.As
+	name := func(f Field) string { return fieldName(f, p.Stats, p.Extra) }
+	for _, kv := range []struct {
+		name  string
+		bound *Bound
+	}{{"earliest", p.Earliest}, {"latest", p.Latest}} {
+		if kv.bound != nil {
+			b.WriteString(kv.name)
+			b.WriteByte('=')
+			b.WriteString(kv.bound.Text) // mốc đã đọc được thì chỉ gồm byte của một chữ trần
+			b.WriteByte(' ')
 		}
-		return f.String()
 	}
 	if p.Filter == nil {
 		b.WriteByte('*')
@@ -118,4 +143,15 @@ func (p *Plan) String() string {
 		writeExpr(&b, p.Having, parentNone, name)
 	}
 	return b.String()
+}
+
+// fieldName là tên trường như viết trong câu: cột đếm mang tên câu đặt, trường động mang tên đã gặp.
+func fieldName(f Field, stats *Stats, extra []string) string {
+	switch {
+	case f == FieldCount && stats != nil:
+		return stats.As
+	case f >= FieldExtra && int(f-FieldExtra) < len(extra):
+		return extra[f-FieldExtra]
+	}
+	return f.String()
 }

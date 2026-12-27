@@ -195,6 +195,8 @@ func insertRows(t *testing.T, db string, rows []query.Row) {
 		{Name: "parser", Values: strs(query.FieldParser)},
 		{Name: "parse_error", Values: strs(query.FieldParseError)},
 		{Name: "raw_data", Values: strs(query.FieldRawData)},
+		{Name: "dns_query", Values: strs(query.FieldDNSQuery)},
+		{Name: "unmapped_json", Values: strs(query.FieldUnmapped)},
 	}
 	for f, v := range u8 {
 		columns = append(columns, chquery.Column{Name: columnNames[f], Values: v})

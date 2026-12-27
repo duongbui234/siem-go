@@ -425,6 +425,7 @@ func TestWeb_SearchDone(t *testing.T) {
 	t.Parallel()
 	j := job(search.Done, "user.name=an")
 	j.Path, j.Partial = query.PathGo, []string{query.FlagScannedRows}
+	j.Warnings = []string{`"*" trong ngoặc <b>kép</b>`}
 	f := withJob(j)
 	f.pages = map[int]search.Page{
 		0: {Columns: []string{"time", "user.name"}, Rows: [][]string{{"2026-12-28T01:02:03.456Z", "root"}, {"t2", "2026-12-28T01:02:03Z"}}, Next: 1, Path: j.Path, Partial: j.Partial},
@@ -448,7 +449,7 @@ func TestWeb_SearchDone(t *testing.T) {
 	if !slices.Equal(head, []string{"time", "user.name"}) {
 		t.Errorf("cột = %q", head)
 	}
-	for _, want := range []string{"Đường tính: Go", "Chưa đủ", "scanned-rows", "28/12 08:00 +07:00"} {
+	for _, want := range []string{"Đường tính: Go", "Chưa đủ", "scanned-rows", "28/12 08:00 +07:00", `Nhắc: "*" trong ngoặc <b>kép</b>`} {
 		if !strings.Contains(text(doc), want) {
 			t.Errorf("thiếu %q: %s", want, body)
 		}

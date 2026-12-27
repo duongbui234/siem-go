@@ -56,7 +56,7 @@ bin/siemctl query -from -15m '* | stats count() by source_id'
 bin/siemctl audit list -last 1          # events.search, người làm key:admin-1/script-1, nguyên câu
 xdg-open http://localhost:8086/search
 bin/siemctl apikey revoke script-1 -user admin-1
-bin/siemctl query '*'                   # 401
+bin/siemctl query -from -15m '*'         # 401
 ```
 
 ## 3. Thiết kế
@@ -228,7 +228,7 @@ DELETE FROM siem.searches WHERE created_at < now() - interval '7 days' AND state
 
 | Yêu cầu | Trả |
 |---|---|
-| `POST /v1/searches` `{"query","earliest","latest"}` | 202 `{"search_id","state"}` và `Location`. `earliest` mặc định `-24h`, `latest` mặc định `now` |
+| `POST /v1/searches` `{"query","earliest","latest"}` | 202 `{"search_id","state"}` và `Location`. `earliest` mặc định `-24h`, `latest` mặc định `now`; nhận đúng những dạng mốc giờ của mục 3.5. Mốc viết trong câu đè lên mốc của yêu cầu |
 | `GET /v1/searches/{id}` | `state`, `query`, `earliest`, `latest`, `created_at`, `finished_at`, `rows_read`, `rows_total`, `path`, `partial`, `warnings`, `error{code,detail}` |
 | `GET /v1/searches/{id}/results?cursor=` | `columns`, `rows` (mảng chuỗi), `next_cursor`, `partial`, `path`; 500 dòng một trang |
 | `DELETE /v1/searches/{id}` | 204. Câu đã xong thì không làm gì |
@@ -311,11 +311,19 @@ Trong lọc và `where`, **giá trị luôn là hằng**, như giai đoạn 1: `
 | `ioc=45.9.1.2` | IP nguồn hay IP đích. `ioc=ten.mien`: `dns_query` hay từ trong log gốc. Băm: từ trong log gốc. Trường DNS trả lời, băm tệp chưa có trong kho; có thì `ioc` tìm thêm ở đó |
 | `unmapped.<khoá>` | Khoá giữ nguyên dấu chấm. Giá trị theo kiểu JSON: chuỗi là chữ; số và `true`, `false` là chữ viết ra của nó; mảng là trường danh sách (`=` đúng khi một phần tử khớp, `!=` khi không phần tử nào); object hay không có là thiếu |
 
-`earliest=`, `latest=` chỉ đứng đầu câu, đè lên `earliest`, `latest` của yêu cầu. Giá trị: `-15s`, `-15m`, `-24h`, `-7d`, `-4w`, `now`, hay RFC 3339. Đơn vị khác là lỗi kèm vị trí. Khoảng là `[earliest, latest)`. Trong luật thì bị từ chối, vì cửa sổ do luật khai.
+`earliest=`, `latest=` chỉ đứng đầu câu, đè lên `earliest`, `latest` của yêu cầu. Giá trị: `-15s`, `-15m`, `-24h`, `-7d`, `-4w`, `now`, hay RFC 3339. Đơn vị khác là lỗi kèm vị trí; lùi quá 100 năm là lỗi, để phép nhân không tràn thành một giờ trong tương lai. Khoảng là `[earliest, latest)`. Trong luật thì bị từ chối, vì cửa sổ do luật khai. `siemctl query` không đòi `-from` khi câu đã có `earliest=`.
+
+Những chỗ bảng không nói hết (ticket 18 làm):
+
+- **Toán tử hay từ tìm.** Chữ đứng trước `=`, `!=`, `=~`, `!~`, `CONTAINS`, `STARTSWITH`, `ENDSWITH` là vế trái. `IN` là toán tử khi theo sau là `(` hay chữ đứng trước là tên trường, vì "in" hay đứng giữa câu tiếng Anh. Còn lại là từ tìm trong log gốc; từ tìm có `*` hay `?` mà không ngoặc là lỗi, và `user.name:root` (tên trường rồi `:`) là lỗi chỉ cách viết `=`.
+- **Ranh giới từ** là đầu, cuối dòng hay một byte ASCII không phải chữ, số. Byte ngoài ASCII là một phần của từ, đúng như bộ tách `splitByNonAlpha` của chỉ mục chữ (đã thử trên ClickHouse của lab ngày 28/12/2026), nên `ng` không khớp trong `đặng`.
+- **Regex** viết trong ngoặc kép, chỉ `\"` được gỡ, nên `"\d+"` viết như mọi công cụ. Mẫu đã đổi chữ (mục 3.8) giữ trong cây, để kho sau này đẩy đúng mẫu mà Go khớp.
+- **`IN`** không nhận đại diện hay dải IP: nối bằng `OR`. **CIDR** bị cắt bit máy; dải IPv6 không chứa địa chỉ IPv4.
+- Trường `unmapped.*` chưa đứng được sau `by` (lỗi "cannot be grouped yet"; ticket 21).
 
 Mỗi phép so mới là một nút mới của cây cú pháp; `writeExpr` in được mọi nút, và `FuzzCompile` kiểm in rồi biên dịch lại ra cùng cây. Câu của giai đoạn 1 ra đúng cây cũ.
 
-**Trường động** (`unmapped.*`, cột do `eval`, `rex`, `stats` tạo) là ô trong `Row.Extra`, gán lúc biên dịch; trường của kho vẫn là mảng `Row.Values` để vòng lọc không cấp phát.
+**Trường động** (`unmapped.*`, cột do `eval`, `rex`, `stats` tạo) được cấp số `Field` từ 64 lúc biên dịch (`Plan.Extra`); giá trị nằm ở ô riêng không xuất của `Row`, mỗi ô là một danh sách, còn trường của kho vẫn là mảng `Row.Values` để vòng lọc không cấp phát. Kho đọc `unmapped_json` thô và `dns_query` qua hai cột ẩn mà câu không gọi tên được; `query` là nơi duy nhất tách JSON.
 
 ### 3.6 Ngôn ngữ: `eval`, `where` và hàm
 
@@ -403,6 +411,8 @@ Mỗi phép so dịch ra một trong ba loại: **đúng hẳn**; **đúng trừ
 | từ một token | `hasToken(lower(raw_data), w)` | đúng hẳn |
 | từ có dấu câu | `hasToken` mỗi token `AND position(lower(raw_data), w) > 0` | rộng hơn |
 | `unmapped.*`, `CONTAINS` trên IP, `ioc` tên miền hay băm | không đẩy, hay vế rộng hơn | rộng hơn |
+
+Tới hết ticket 18, mới sáu phép so trên cột của kho được đẩy. Mọi phép so mới và trường `unmapped.*` để Go xét, nên câu chỉ có chúng quét cả khoảng và chạm trần 1.000.000 dòng sớm; ticket 22 đưa từng phép vào danh sách đẩy khi có ca so hai đường xanh.
 
 **Dịch mẫu regex.** Đọc mẫu bằng `regexp/syntax` (cờ `syntax.Perl`), hạ chữ ASCII trong hằng; lớp ký tự phủ định (có `unicode.MaxRune`: `[^…]`, `\W`, `\S`) giữ chữ thường chỉ khi chữ hoa của nó cũng trong lớp, lớp thường thì thêm chữ thường của mọi chữ hoa; in lại bằng `String()`. Go khớp mẫu đó trên chuỗi đã hạ A–Z, nên hai đường cùng một mẫu. Mẫu có `\B` không đẩy.
 
@@ -597,7 +607,8 @@ ClickHouse, `accounts.sql` thêm `siem_search` (mục 3.2); migration `0006_sear
 | Dòng Go đọc cho danh sách | 1.000.000 | Cờ `scanned-rows` |
 | Nhóm | 100.000 | Cờ `groups`; lệnh xếp hạng sau đó thì lỗi |
 | `sort`; `values`; đường `timechart`; ô thời gian | 10.000; 100; 12 + `khác`; 10.000 | Cờ; cờ; gộp; lỗi |
-| Chữ một hàm sinh ra; mẫu regex | 8 KiB; 1 KiB | Cờ `string-length`; lỗi biên dịch |
+| Chữ một hàm sinh ra; mẫu regex hay đại diện | 8 KiB; 1 KiB | Cờ `string-length`; lỗi biên dịch |
+| Cỡ chương trình regex (ước lượng trước khi biên dịch); khoá `unmapped` khác nhau | 2.000 lệnh; 100 | Lỗi biên dịch |
 | Kết quả: mỗi câu; giữ; tổng | 10.000 dòng hay 16 MiB; 24 giờ; 2 GB | Cờ; `expired`; đẩy cũ nhất |
 | Dòng câu tìm | 7 ngày | Xoá |
 | Câu đã lưu | 100 mỗi người | 409 |
@@ -657,7 +668,7 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Trang: chuỗi độc, không JavaScript, quyền | `TestWeb_EvilStrings_T04_Search`, `TestWeb_SearchWithoutScript`, `TestWeb_SearchNeedsPermission`, `TestWeb_SearchRefused` | 16 |
 | Trang sự kiện: chuỗi độc, phạm vi | tên viết cùng mã | 17 |
 | Trình duyệt thật đi hết đường | `TestE2E_BrowserPath` | 17 |
-| Mỗi phép so, mỗi hàm một bảng ca | bảng ca tên `_INV08`; `FuzzCompile`, `FuzzEval` | 18, 19 |
+| Mỗi phép so, mỗi hàm một bảng ca | `TestCompare_Semantics_INV08`, `TestCompile_Comparisons`, `TestScan_NewComparisons_INV08`; hàm: bảng ca tên `_INV08`; `FuzzCompile`, `FuzzRoundTrip`, `FuzzEval` | 18, 19 |
 | Lệnh dòng, lệnh gom | `TestSearch_SortHeadWholeRange_Nano10`, `TestSearch_StatsOverLimit_INV10`, benchmark `rex` 1 triệu dòng | 20, 21 |
 | Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08` | 22, 23 |
 | Đếm nhanh | `TestCount_FastEqualsExact_INV11`: trùng trong một giờ, vắt hai giờ, tới sau lúc xét, không ghi giờ | 24, 25 |

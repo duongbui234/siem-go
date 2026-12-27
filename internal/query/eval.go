@@ -3,6 +3,7 @@ package query
 import (
 	"cmp"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -31,16 +32,68 @@ func match(e Expr, r *Row) bool {
 	case *Not:
 		return !match(n.X, r)
 	case *Compare:
-		return holds(n, r.Values[n.Field])
+		// "!=" trên trường danh sách là "không phần tử nào bằng", nên phải phủ định ngoài cả vòng.
+		if n.Op == OpNe {
+			return !anyValue(n.Field, r, func(v string) bool { return equal(n.Value, v) })
+		}
+		return anyValue(n.Field, r, func(v string) bool { return holds(n, v) })
+	case *Has:
+		return anyValue(n.Field, r, func(v string) bool { return v != "" })
+	case *In:
+		return anyValue(n.Field, r, n.has)
+	case *Like:
+		return anyValue(n.Field, r, func(v string) bool { return v != "" && n.re.MatchString(lowerASCII(v)) })
+	case *CIDR:
+		return anyValue(n.Field, r, func(v string) bool {
+			a, err := netip.ParseAddr(v) // "" là thiếu: ParseAddr từ chối
+			return err == nil && n.Prefix.Contains(a)
+		})
+	case *Regex:
+		return anyValue(n.Field, r, func(v string) bool { return v != "" && n.re.MatchString(lowerASCII(v)) })
+	case *Substr:
+		return anyValue(n.Field, r, func(v string) bool { return v != "" && substrHolds(n, lowerASCII(v)) })
+	case *Text:
+		return containsWord(r.rawLower(), n.folded)
+	case *IOC:
+		if n.addr {
+			return r.Values[FieldSrcIP] == n.Value || r.Values[FieldDstIP] == n.Value
+		}
+		return equalFoldASCII(r.Values[FieldDNSQuery], n.Value) || containsWord(r.rawLower(), n.folded)
 	}
-	return false // không xảy ra: Expr chỉ có bốn loại ở trên
+	return false // không xảy ra: Expr chỉ có các loại ở trên
 }
 
-// holds báo phép so c đúng với giá trị v của sự kiện; v rỗng nghĩa là sự kiện không có trường đó.
-// "!=" là phủ định của "=", nên thiếu trường vẫn khớp "!=". So thứ tự cần cả hai vế là số.
+// anyValue báo pred đúng với một giá trị của trường f. Trường thiếu là đúng một giá trị ""; chỉ trường
+// động mới có nhiều giá trị (mảng JSON trong unmapped).
+func anyValue(f Field, r *Row, pred func(string) bool) bool {
+	if f < FieldExtra {
+		return pred(r.Values[f])
+	}
+	list := r.extra[f-FieldExtra]
+	if len(list) == 0 {
+		return pred("")
+	}
+	return slices.ContainsFunc(list, pred)
+}
+
+// substrHolds làm phép so một phần chữ trên giá trị đã hạ A–Z.
+func substrHolds(n *Substr, v string) bool {
+	switch n.Op {
+	case OpContains:
+		return strings.Contains(v, n.folded)
+	case OpStartsWith:
+		return strings.HasPrefix(v, n.folded)
+	case OpEndsWith:
+		return strings.HasSuffix(v, n.folded)
+	}
+	return false // không xảy ra: Compile chỉ tạo ba phép
+}
+
+// holds báo phép so c, trừ "!=" (match lo), đúng với một giá trị v; v rỗng nghĩa là sự kiện không có
+// trường đó. So thứ tự cần cả hai vế là số.
 func holds(c *Compare, v string) bool {
-	if c.Op == OpEq || c.Op == OpNe {
-		return equal(c.Value, v) == (c.Op == OpEq)
+	if c.Op == OpEq {
+		return equal(c.Value, v)
 	}
 	if !c.Value.IsNumber || !isNumber(v) {
 		return false

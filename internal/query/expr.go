@@ -1,13 +1,16 @@
 package query
 
 import (
+	"net/netip"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
-// Expr là một nút của bộ lọc: *And, *Or, *Not hay *Compare. Interface "đóng": phương thức expr không
-// xuất, nên gói ngoài không tạo được loại nút mới, và type switch trên bốn loại này là đủ.
+// Expr là một nút của bộ lọc: *And, *Or, *Not, *Compare, hay một phép so của compare.go (*Has, *In,
+// *Like, *CIDR, *Regex, *Substr, *Text, *IOC). Interface "đóng": phương thức expr không xuất, nên gói
+// ngoài không tạo được loại nút mới. Thêm loại nút thì sửa measure, writeExpr, match, fieldsOf; bộ dịch
+// sang kho coi nút lạ là "không đẩy được", nên quên nó thì chậm chứ không sai.
 type Expr interface{ expr() }
 
 // And đúng khi mọi toán hạng đúng. Luôn có ít nhất hai toán hạng, và không toán hạng nào là And.
@@ -126,16 +129,61 @@ func writeExpr(b *strings.Builder, e Expr, parent int, name func(Field) string) 
 		b.WriteString(name(n.Field))
 		b.WriteString(n.Op.String())
 		writeValue(b, n.Value.Text)
+	case *Has:
+		b.WriteString(name(n.Field))
+		b.WriteString("=*")
+	case *In:
+		b.WriteString(name(n.Field))
+		b.WriteString(" IN (")
+		for i, v := range n.Values {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			writeValue(b, v.Text)
+		}
+		b.WriteByte(')')
+	case *Like:
+		// Mẫu đại diện chỉ đến từ một chữ trần, nên in trần thì đọc lại đúng mẫu đó.
+		b.WriteString(name(n.Field))
+		b.WriteByte('=')
+		b.WriteString(n.Pattern)
+	case *CIDR:
+		b.WriteString(name(n.Field))
+		b.WriteByte('=')
+		b.WriteString(n.Prefix.String())
+	case *Regex:
+		b.WriteString(name(n.Field))
+		b.WriteString(`=~"`)
+		b.WriteString(strings.ReplaceAll(n.Pattern, `"`, `\"`)) // trong regex chỉ \" được gỡ (lexString)
+		b.WriteByte('"')
+	case *Substr:
+		b.WriteString(name(n.Field))
+		b.WriteByte(' ')
+		b.WriteString(n.Op.String())
+		b.WriteByte(' ')
+		writeValue(b, n.Text)
+	case *Text:
+		// Luôn trong ngoặc kép: một từ trần đứng cạnh chữ khác có thể đọc thành từ khoá hay thành vế trái.
+		writeQuoted(b, n.Phrase)
+	case *IOC:
+		b.WriteString("ioc=")
+		writeValue(b, n.Value)
 	}
 }
 
-// writeValue in một hằng: trần khi bộ tách từ đọc lại được đúng như vậy, còn lại trong ngoặc kép với
-// hai dãy thoát \" và \\. Mọi byte khác giữ nguyên, kể cả byte không phải UTF-8.
+// writeValue in một hằng: trần khi bộ tách từ đọc lại được đúng như vậy, còn lại trong ngoặc kép. Chữ
+// trông như dải IP cũng phải trong ngoặc: trần thì đọc lại thành CIDR, bị từ chối trên trường chữ.
 func writeValue(b *strings.Builder, s string) {
-	if isBareword(s) {
+	if _, err := netip.ParsePrefix(s); err != nil && isBareword(s) {
 		b.WriteString(s)
 		return
 	}
+	writeQuoted(b, s)
+}
+
+// writeQuoted in s trong ngoặc kép với hai dãy thoát \" và \\. Mọi byte khác giữ nguyên, kể cả byte
+// không phải UTF-8.
+func writeQuoted(b *strings.Builder, s string) {
 	b.WriteByte('"')
 	for i := range len(s) {
 		if s[i] == '"' || s[i] == '\\' {
@@ -146,8 +194,9 @@ func writeValue(b *strings.Builder, s string) {
 	b.WriteByte('"')
 }
 
-// isBareword báo s viết được không cần ngoặc: chữ và số Unicode cùng _ . : / @ -, mở đầu bằng chữ,
-// số hay ":" (địa chỉ IPv6 viết gọn như ::1), hoặc là một số (kể cả số âm).
+// isBareword báo s viết được không cần ngoặc: chữ và số Unicode cùng _ . : / @ - +, mở đầu bằng chữ,
+// số hay ":" (địa chỉ IPv6 viết gọn như ::1), hoặc là một số (kể cả số âm). "*" và "?" thì không: trần
+// là ký tự đại diện.
 func isBareword(s string) bool {
 	if isNumber(s) {
 		return true
@@ -157,7 +206,7 @@ func isBareword(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if !isWordRune(r) || r == '*' {
+		if !isWordRune(r) || r == '*' || r == '?' {
 			return false
 		}
 	}

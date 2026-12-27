@@ -32,7 +32,17 @@ const (
 	FieldEventID
 	// FieldCount là cột đếm của stats. Chỉ có trong where đứng sau stats, và tên nó do câu đặt.
 	FieldCount
+	// FieldDNSQuery và FieldUnmapped là cột của kho mà câu không gọi tên được: ioc đọc tên miền đã hỏi,
+	// trường unmapped.<khoá> đọc đối tượng JSON thô. Đứng sau FieldCount để Fields() không kể chúng.
+	FieldDNSQuery
+	FieldUnmapped
+	// NumFields là số ô của Row.Values.
+	NumFields
 )
+
+// FieldExtra mở đầu các trường động: FieldExtra+i là Plan.Extra[i], đến từ unmapped (sau này cả từ
+// eval, rex, stats). Kho không có cột cho chúng.
+const FieldExtra Field = 64
 
 // Kind là kiểu của một trường, quyết định hằng nào so được với nó.
 type Kind uint8
@@ -77,6 +87,8 @@ var fields = [...]fieldInfo{
 	FieldRawData:        {"raw_data", KindString, false},
 	FieldEventID:        {"event_id", KindEventID, false},
 	FieldCount:          {"count", KindNumber, false},
+	FieldDNSQuery:       {"dns_query", KindString, false},
+	FieldUnmapped:       {"unmapped_json", KindString, false},
 }
 
 // String trả tên trường như người viết câu gõ. FieldCount trả "count"; tên thật của cột đếm nằm ở
@@ -88,8 +100,11 @@ func (f Field) String() string {
 	return fields[f].name
 }
 
-// Kind trả kiểu của trường; 0 với giá trị không có trong bảng.
+// Kind trả kiểu của trường; 0 với giá trị không có trong bảng. Trường động là chữ.
 func (f Field) Kind() Kind {
+	if f >= FieldExtra {
+		return KindString
+	}
 	if int(f) >= len(fields) {
 		return 0
 	}

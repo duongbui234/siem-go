@@ -1058,3 +1058,41 @@ func TestSearch_Recent(t *testing.T) {
 		t.Errorf("Recent sau khi mất nguồn = %q", got)
 	}
 }
+
+// TestSearch_TimeInQuery: earliest=, latest= trong câu đè lên mốc của yêu cầu và tính từ cùng một "now"; mốc của yêu
+// cầu đọc theo cùng luật (có tuần, không tràn số); câu có "*" trong ngoặc kép mang một câu nhắc khi đọc lại.
+func TestSearch_TimeInQuery(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	me := w.user(t, "truc-1", auth.RoleAnalyst, nil)
+	for name, tc := range map[string]struct {
+		req  search.Request
+		span time.Duration
+	}{
+		"câu đè cả hai":     {search.Request{Query: "earliest=-15m latest=-5m *", Earliest: "-24h", Latest: "now"}, 10 * time.Minute},
+		"câu đè một":        {search.Request{Query: "earliest=-15m *", Earliest: "-24h"}, 15 * time.Minute},
+		"yêu cầu theo tuần": {search.Request{Query: "*", Earliest: "-2w"}, 14 * 24 * time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := w.svc.Create(t.Context(), me, tc.req, from)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Latest.Sub(s.Earliest); got != tc.span {
+				t.Errorf("khoảng = %s, muốn %s", got, tc.span)
+			}
+		})
+	}
+	var timeErr *search.TimeError
+	if _, err := w.svc.Create(t.Context(), me, search.Request{Query: "*", Earliest: "-999999d"}, from); !errors.As(err, &timeErr) {
+		t.Errorf("earliest=-999999d: %v, muốn *TimeError chứ không tràn thành một giờ trong tương lai", err)
+	}
+	if _, err := w.svc.Create(t.Context(), me, search.Request{Query: "latest=-2h *", Earliest: "-1h"}, from); !errors.Is(err, search.ErrBadRange) {
+		t.Errorf("khoảng ngược sau khi đè: %v, muốn ErrBadRange", err)
+	}
+	s := w.create(t, me, `user.name="web*"`)
+	got, err := w.svc.Get(t.Context(), me, s.ID)
+	if err != nil || len(got.Warnings) != 1 {
+		t.Errorf("Warnings = %q, %v; muốn một câu nhắc", got.Warnings, err)
+	}
+}

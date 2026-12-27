@@ -107,14 +107,9 @@ func TestCompile_Errors(t *testing.T) {
 		{"câu rỗng", "", 0, "empty query", "*"},
 		{"chỉ khoảng trắng", "  ", 2, "empty query", "*"},
 		{"dấu sao đứng cạnh phép so", "* class_uid=1", 2, "expected | or end of query", ""},
-		{"ký tự đại diện", "user.name=web*", 10, "wildcards are not supported yet", `"web*"`},
-		{"ký tự đại diện ở đầu chữ", "user.name=*web", 10, "wildcards are not supported yet", ""},
-		{"một chữ đứng một mình", "failed", 0, "full-text search is not supported yet", ""},
-		{"một chuỗi đứng một mình", `"failed password"`, 0, "full-text search is not supported yet", ""},
-		{"viết dấu hai chấm thay dấu bằng", "user.name:root", 0, "full-text search is not supported yet", "user.name=root"},
-		{"time không phải trường lọc", "time>0", 0, "time is not a filter field", "-from"},
+		{"viết dấu hai chấm thay dấu bằng", "user.name:root", 0, "looks like a field", "user.name=root"},
+		{"time không phải trường lọc", "time>0", 0, "time is not a filter field", "earliest="},
 		{"hai dấu bằng", "user.name==root", 10, "unexpected =", "use ="},
-		{"regex của Splunk", "user.name=~root", 10, "regular expressions are not supported yet", ""},
 		{"chấm than đứng một mình", "!user.name=1", 0, "unexpected !", "NOT"},
 		{"thiếu ngoặc đóng", "(class_uid=1", 12, "expected )", ""},
 		{"thừa ngoặc đóng", "class_uid=1)", 11, "expected | or end of query", ""},
@@ -127,7 +122,6 @@ func TestCompile_Errors(t *testing.T) {
 		{"chuỗi không đóng", `user.name="abc`, 10, "unterminated string", ""},
 		{"ký tự lạ", "user.name={x}", 10, "unexpected character", ""},
 		{"chữ trần mở đầu bằng gạch dưới", "user.name=_x", 10, "quote it", ""},
-		{"CIDR chưa hỗ trợ", "src_endpoint.ip=10.0.0.0/8", 16, "is not an IP address", "CIDR"},
 		{"IP chưa đặt phải viết bằng chuỗi rỗng", "src_endpoint.ip=::", 16, "never matches", `""`},
 		{"IP có zone", `src_endpoint.ip="fe80::1%eth0"`, 16, "is not an IP address", ""},
 		{"trường số 16 chữ số", "class_uid=1234567890123456", 10, "is a number field", ""},
@@ -213,7 +207,6 @@ func TestSemantics_INV08(t *testing.T) {
 		{"event_id=abc", "is not an event id", ""},
 		{"src_endpoint.pot=22", "unknown field", "src_endpoint.port"},
 		{"severity_id=1 AND status_id=2 OR class_uid=3", "add parentheses", "(severity_id=1 AND status_id=2) OR class_uid=3"},
-		{"unmapped.x=1", "unmapped fields are not supported yet", ""},
 	} {
 		t.Run(tc.src, func(t *testing.T) {
 			t.Parallel()

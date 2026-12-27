@@ -13,8 +13,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
-	"regexp"
-	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -198,6 +196,7 @@ type Search struct {
 	Partial              []string  // các cờ query.Flag…; rỗng là đủ
 	ErrorCode, ErrorText string    // chỉ khi failed
 	Canceling            bool      // đã có lời huỷ mà câu chưa dừng hẳn
+	Warnings             []string  // câu chạy được nhưng người viết nên biết (query.Plan.Warnings)
 
 	// Phần để kiểm quyền và chia trang, không ra ngoài gói.
 	sources    []string // nguồn được đọc lúc chạy; nil là mọi nguồn
@@ -215,47 +214,30 @@ type Origin struct {
 	RequestID string
 }
 
-// agoRe là dạng "lùi một khoảng": -15m, -2h, -7d.
-var agoRe = regexp.MustCompile(`^-([1-9][0-9]{0,5})([smhd])$`)
-
-// units là độ dài của mỗi đơn vị trong agoRe.
-var units = map[string]time.Duration{"s": time.Second, "m": time.Minute, "h": time.Hour, "d": 24 * time.Hour}
-
-// parseTime đọc một mốc: rỗng thì def, "now", một khoảng lùi từ now, hay RFC 3339.
+// parseTime đọc một mốc của yêu cầu: rỗng thì def, còn lại đúng những dạng earliest= trong câu nhận.
 func parseTime(s, def string, now time.Time) (time.Time, bool) {
 	if s == "" {
 		s = def
 	}
-	if s == "now" {
-		return now, true
-	}
-	if m := agoRe.FindStringSubmatch(s); m != nil {
-		n, err := strconv.Atoi(m[1])
-		if err != nil {
-			return time.Time{}, false
-		}
-		return now.Add(-time.Duration(n) * units[m[2]]), true
-	}
-	t, err := time.Parse(time.RFC3339Nano, s)
-	if err != nil || t.Year() < 1970 || t.Year() > 2100 {
+	b, err := query.ParseBound(s)
+	if err != nil {
 		return time.Time{}, false
 	}
-	return t, true
+	return b.Resolve(now), true
 }
 
 // checkQuery là phép kiểm một câu trước khi cất nó, dùng khi đặt và khi lưu: q phải là chữ mà PostgreSQL cất được
 // (UTF-8 đúng, không byte NUL), rồi phải biên dịch được. Ngôn ngữ truy vấn thì nhận mọi byte trong chuỗi, nên thiếu
 // vế đầu là câu đó đi tới tận PostgreSQL và người gọi nhận "lỗi trong máy chủ". Lỗi luôn là *query.SyntaxError.
-func checkQuery(q string) error {
+func checkQuery(q string) (*query.Plan, error) {
 	for i := 0; i < len(q); {
 		r, n := utf8.DecodeRuneInString(q[i:])
 		if r == 0 || r == utf8.RuneError && n == 1 { // n == 1 phân biệt byte hỏng với chữ U+FFFD viết thật
-			return &query.SyntaxError{Pos: i, Msg: "the query holds a byte that is not text", Hint: "remove the NUL or broken byte"}
+			return nil, &query.SyntaxError{Pos: i, Msg: "the query holds a byte that is not text", Hint: "remove the NUL or broken byte"}
 		}
 		i += n
 	}
-	_, err := query.Compile(q)
-	return err
+	return query.Compile(q)
 }
 
 // insertSearch thêm một câu ở trạng thái chờ.
@@ -271,7 +253,8 @@ const countWaiting = `SELECT count(*), count(*) FILTER (WHERE user_id = $1) FROM
 // Một giao dịch làm cả ba việc: kiểm trần hàng chờ (ErrQueueFull), thêm câu, ghi kiểm toán có nguyên câu. Không kiểm
 // toán được thì không có câu tìm. Lỗi khác là *TimeError, ErrBadRange, hay lỗi của PostgreSQL.
 func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, from Origin) (Search, error) {
-	if err := checkQuery(req.Query); err != nil {
+	plan, err := checkQuery(req.Query)
+	if err != nil {
 		return Search{}, err
 	}
 	now := s.now().Truncate(time.Millisecond)
@@ -283,6 +266,9 @@ func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, fr
 	if out.Latest, ok = parseTime(req.Latest, "now", now); !ok {
 		return Search{}, &TimeError{Param: "latest"}
 	}
+	// Mốc viết trong câu đè lên mốc của yêu cầu, tính từ cùng "now".
+	r := plan.Range(query.TimeRange{From: out.Earliest, To: out.Latest}, now)
+	out.Earliest, out.Latest = r.From, r.To
 	if !out.Earliest.Before(out.Latest) {
 		return Search{}, ErrBadRange
 	}
@@ -290,7 +276,7 @@ func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, fr
 	if by.KeyID != uuid.Nil {
 		key = &by.KeyID
 	}
-	err := audit.Do(ctx, s.cfg.DB, func(tx pgx.Tx) (audit.Entry, error) {
+	err = audit.Do(ctx, s.cfg.DB, func(tx pgx.Tx) (audit.Entry, error) {
 		var all, mine int
 		// Cùng khoá với vòng nhận, nên đếm câu chờ là đúng dù nhiều bản api đặt câu cùng lúc.
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", claimLock); err != nil {
@@ -343,6 +329,11 @@ func (s *Service) Get(ctx context.Context, by auth.Principal, id uuid.UUID) (Sea
 	}
 	if out.State == Done && !visible(by, out.sources, out.readsAudit) {
 		return Search{}, ErrNotFound
+	}
+	// Câu nhắc tính lại từ câu đã cất thay vì cất thêm một cột; câu dài tối đa 8 KiB. Bản api cũ không đọc được câu
+	// (lỗi biên dịch) thì không có câu nhắc, còn kết cục của câu đã do attempt ghi.
+	if plan, err := query.Compile(out.Query); err == nil {
+		out.Warnings = plan.Warnings
 	}
 	return out, nil
 }

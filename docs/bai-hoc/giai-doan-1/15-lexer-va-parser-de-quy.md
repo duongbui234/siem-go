@@ -1,5 +1,7 @@
 # Bài 15. Lexer, parser đệ quy, interface đóng và type switch
 
+**Cập nhật 28/12/2026:** giai đoạn 3A (ticket 18) thêm tám loại nút và nhiều phép so; `unary` nay đi qua `term` để chọn giữa phép so và từ tìm. Phần đệ quy xuống dưới đây vẫn đúng; phép so mới ở [bài 18](../giai-doan-3a/18-re2-va-netip.md).
+
 ## 1. Ticket này làm gì
 
 Gói mới `internal/query` nhận một câu như `class_uid=3002 status_id=2 | stats count() as n by user.name` và trả **cây câu đã kiểm**. Câu sai, hay câu dễ bị hiểu nhầm, bị từ chối ngay ở đây, kèm vị trí byte và cách viết đúng. Chưa có gì chạy câu đó: bộ tính là ticket 16, kho là ticket 17, lệnh `siemctl query` là ticket 19. Nên cách thử hôm nay là test:
@@ -198,7 +200,7 @@ Ba thay đổi dưới đã làm thử; chạy `go test ./internal/query` sau m�
 
 ## 6. Tự kiểm
 
-1. `user.name="web*"` chạy còn `user.name=web*` bị từ chối. Vì sao?
+1. `user.name="web*"` và `user.name=web*` khác nhau thế nào?
 2. `class_uid=1 status_id=2 OR severity_id=3` ra cây gì?
 3. Phương thức `expr()` không làm gì. Bỏ nó đi (interface rỗng) thì mất gì?
 4. Vì sao trần độ sâu được kiểm hai chỗ: lúc đọc và trên cây đã dựng?
@@ -206,7 +208,7 @@ Ba thay đổi dưới đã làm thử; chạy `go test ./internal/query` sau m�
 
 <details><summary>Đáp án</summary>
 
-1. Trong ngoặc là nguyên văn, mãi mãi. Chữ trần có `*` được để dành cho ký tự đại diện (giai đoạn 3); nếu hôm nay nó khớp nguyên văn thì ngày có đại diện, câu đã viết sẽ đổi nghĩa.
+1. Trong ngoặc là nguyên văn, mãi mãi: chỉ khớp đúng bốn ký tự `web*`. Chữ trần có `*` là ký tự đại diện (từ ticket 18 của giai đoạn 3A; trước đó bị từ chối, để ngày có đại diện không câu cũ nào đổi nghĩa).
 2. `And{class_uid=1, Or{status_id=2, severity_id=3}}`: OR buộc chặt hơn dấu cách.
 3. Kiểu gì cũng thoả interface rỗng: `Expr` thành `any`, người khác truyền được một chuỗi vào làm bộ lọc, và trình biên dịch không ngăn.
 4. Lúc đọc (`enter`) để chặn đệ quy trước khi nó sâu. Trên cây (`measure`) vì một mức ngoặc có thể đẻ hai mức cây (And rồi Or), và cây in ra rồi đọc lại phải qua đúng các trần đã qua.

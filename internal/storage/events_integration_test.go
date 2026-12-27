@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -34,6 +35,7 @@ type event struct {
 	class              uint32
 	status             uint8
 	raw                string
+	dns, unmapped      string // dns_query và unmapped_json, chỉ phép so của ticket 18 đọc
 }
 
 // base là giờ của sự kiện số 0, gần hiện tại để TTL không xoá dòng của test.
@@ -79,7 +81,7 @@ func insert(t *testing.T, db string, events []event) {
 	var (
 		ids, users, hosts, sources, raws = make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 		times, expires                   = make([]time.Time, n), make([]time.Time, n)
-		srcs                             = make([]string, n)
+		srcs, dns, unmapped              = make([]string, n), make([]string, n), make([]string, n)
 		ports                            = make([]uint16, n)
 		classes                          = make([]uint32, n)
 		statuses                         = make([]uint8, n)
@@ -97,6 +99,7 @@ func insert(t *testing.T, db string, events []event) {
 			srcs[i] = "::"
 		}
 		ports[i], classes[i], statuses[i] = e.port, e.class, e.status
+		dns[i], unmapped[i] = e.dns, e.unmapped
 	}
 	err = ins.Insert(t.Context(), "events", "seed-"+strconv.Itoa(n), []chquery.Column{
 		{Name: "event_id", Values: ids},
@@ -111,6 +114,8 @@ func insert(t *testing.T, db string, events []event) {
 		{Name: "src_port", Values: ports},
 		{Name: "class_uid", Values: classes},
 		{Name: "status_id", Values: statuses},
+		{Name: "dns_query", Values: dns},
+		{Name: "unmapped_json", Values: unmapped},
 	})
 	if err != nil {
 		t.Fatalf("Insert: %v", err)
@@ -213,7 +218,8 @@ func TestScan_RowValues(t *testing.T) {
 			query.FieldSrcIP: "45.9.1.2", query.FieldUserName: "root", query.FieldRawData: "a\x00b\tc",
 		}),
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
+	// Phần không xuất của Row (trường động, log đã hạ chữ) chỉ query điền; kho không đụng tới.
+	if diff := cmp.Diff(want, got, cmpopts.IgnoreUnexported(query.Row{})); diff != "" {
 		t.Errorf("Scan (-muốn +được):\n%s", diff)
 	}
 }

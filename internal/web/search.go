@@ -299,6 +299,7 @@ func (s *Site) refusedSearch(w http.ResponseWriter, r *http.Request, who auth.Pr
 type resultData struct {
 	ID, State, Window string
 	Notice            string // vì sao việc vừa làm không được
+	Warnings          []string
 	Saved             bool   // vừa lưu câu này
 	Name              string // tên vừa gõ cho câu lưu, là slot của typed
 
@@ -378,7 +379,7 @@ func (s *Site) showResult(w http.ResponseWriter, r *http.Request, who auth.Princ
 		return
 	}
 	zone := localtime.Zone(who.TimeZone)
-	data.ID, data.State = job.ID.String(), stateNames[job.State]
+	data.ID, data.State, data.Warnings = job.ID.String(), stateNames[job.State], job.Warnings
 	data.Window = localtime.Format(job.Earliest, zone) + " – " + localtime.Format(job.Latest, zone)
 	// Form chạy lại mang đúng khoảng của câu. Ô giờ chỉ tới giây, nên mốc cuối làm tròn lên để không mất dòng nào.
 	data.Form = newSearchForm(job.Query, "custom", job.Earliest.In(zone).Format(localInput),

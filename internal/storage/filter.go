@@ -12,8 +12,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
-// columns là cột của bảng events ứng với mỗi trường của câu truy vấn.
-var columns = [query.FieldCount + 1]string{
+// columns là cột của bảng events ứng với mỗi trường của câu truy vấn, kể cả hai cột ẩn.
+var columns = [query.NumFields]string{
 	query.FieldClassUID:       "class_uid",
 	query.FieldCategoryUID:    "category_uid",
 	query.FieldActivityID:     "activity_id",
@@ -36,6 +36,8 @@ var columns = [query.FieldCount + 1]string{
 	query.FieldParseError:     "parse_error",
 	query.FieldRawData:        "raw_data",
 	query.FieldEventID:        "event_id",
+	query.FieldDNSQuery:       "dns_query",
+	query.FieldUnmapped:       "unmapped_json",
 }
 
 // translator dựng điều kiện WHERE của một câu cùng tham số của nó. Dùng một lần cho một câu SQL:
@@ -81,6 +83,9 @@ func (t *translator) sources(s query.Sources) string {
 // condition dịch e thành điều kiện SQL. exact = true: SQL giữ đúng những dòng e giữ. exact = false:
 // SQL giữ nhiều hơn, Go phải lọc lại; sql rỗng nghĩa là không đẩy được gì (giữ mọi dòng).
 //
+// Chỉ *Compare trên cột của kho được dịch. Các phép so của query/compare.go và trường động chưa có
+// trong danh sách được đẩy: một phép chỉ vào danh sách khi có ca so hai đường xanh (ticket 22).
+//
 // AND đẩy những nhánh đẩy được: bỏ một nhánh của AND chỉ làm tập rộng ra. OR chỉ đẩy khi mọi nhánh
 // đẩy được: bỏ một nhánh của OR là mất dòng. NOT chỉ đẩy quanh một nhánh đúng hẳn: phủ định của
 // "thừa" là "thiếu".
@@ -123,13 +128,16 @@ func (t *translator) condition(e query.Expr) (sql string, exact bool) {
 	case *query.Compare:
 		return t.compare(n)
 	}
-	return "", false // không xảy ra; không đẩy gì là câu trả lời an toàn
+	return "", false // phép so chưa được đẩy; không đẩy gì là câu trả lời an toàn
 }
 
 // compare dịch một phép so. "!=" là NOT của "=", đúng như bộ tính Go định nghĩa. Trả ("", false) cho
 // những phép mà ClickHouse không tính giống Go được: so chữ với hằng là số ("007" phải khớp "7") và
 // so thứ tự trên trường chữ.
 func (t *translator) compare(c *query.Compare) (string, bool) {
+	if c.Field >= query.FieldExtra {
+		return "", false // trường động không có cột
+	}
 	col := columns[c.Field]
 	equality := c.Op == query.OpEq || c.Op == query.OpNe
 	var sql string

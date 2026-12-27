@@ -49,7 +49,7 @@ type queryCommand struct {
 	text     string
 	config   string // tệp cấu hình đã nêu, cho việc nhắc biến lạ
 	stats    bool   // câu có phép gom: chữ "nhóm" thay cho "sự kiện" trong lời nhắc
-	earliest string // RFC 3339
+	earliest string // RFC 3339; rỗng khi không có -from vì câu tự nêu earliest=
 	latest   string // RFC 3339; rỗng khi không có -to, để api lấy "now" của nó
 }
 
@@ -70,13 +70,23 @@ func parseQueryCommand(args, env []string, now time.Time) (queryCommand, error) 
 		return queryCommand{}, fmt.Errorf("flags go before the query; %s", usage)
 	case flags.NArg() != 1:
 		return queryCommand{}, fmt.Errorf("query needs exactly one query argument, quoted as one string; %s", usage)
-	case *from == "":
-		return queryCommand{}, fmt.Errorf("query needs -from, for example -from -15m; %s", usage)
 	}
 	cmd := queryCommand{text: flags.Arg(0), config: *path}
-	start, err := parseTime(*from, now)
+	// Biên dịch ở đây để câu sai báo ngay, không cần khoá hay mạng. api biên dịch lại: nó mới là bên quyết.
+	plan, err := query.Compile(cmd.text)
 	if err != nil {
-		return queryCommand{}, fmt.Errorf("invalid -from %q: %w", *from, err)
+		return queryCommand{}, pointAt(cmd.text, err)
+	}
+	cmd.stats = plan.Stats != nil
+	if *from == "" && plan.Earliest == nil {
+		return queryCommand{}, fmt.Errorf("query needs -from, for example -from -15m, or earliest= in the query; %s", usage)
+	}
+	var start time.Time
+	if *from != "" {
+		if start, err = parseTime(*from, now); err != nil {
+			return queryCommand{}, fmt.Errorf("invalid -from %q: %w", *from, err)
+		}
+		cmd.earliest = start.UTC().Format(time.RFC3339Nano)
 	}
 	end := now
 	if *to != "" {
@@ -85,16 +95,10 @@ func parseQueryCommand(args, env []string, now time.Time) (queryCommand, error) 
 		}
 		cmd.latest = end.UTC().Format(time.RFC3339Nano)
 	}
-	if !start.Before(end) {
+	// earliest=, latest= trong câu đè lên cờ, như api sẽ làm.
+	if r := plan.Range(query.TimeRange{From: start, To: end}, now); !r.From.Before(r.To) {
 		return queryCommand{}, errors.New("-from must be before -to")
 	}
-	cmd.earliest = start.UTC().Format(time.RFC3339Nano)
-	// Biên dịch ở đây để câu sai báo ngay, không cần khoá hay mạng. api biên dịch lại: nó mới là bên quyết.
-	plan, err := query.Compile(cmd.text)
-	if err != nil {
-		return queryCommand{}, pointAt(cmd.text, err)
-	}
-	cmd.stats = plan.Stats != nil
 
 	vars := envVars(env)
 	// Khoá chỉ đọc từ môi trường, không có cờ: đối số của lệnh hiện trong ps và lịch sử shell.
@@ -272,8 +276,9 @@ func (c apiClient) do(ctx context.Context, method, path string, query url.Values
 
 // searchStatus là phần của GET /v1/searches/{id} mà CLI dùng.
 type searchStatus struct {
-	State string `json:"state"`
-	Error *struct {
+	State    string   `json:"state"`
+	Warnings []string `json:"warnings"`
+	Error    *struct {
 		Code   string `json:"code"`
 		Detail string `json:"detail"`
 	} `json:"error"`
@@ -286,6 +291,8 @@ type resultPage struct {
 	Next    string     `json:"next_cursor"`
 	Partial []string   `json:"partial"`
 	Path    string     `json:"path"`
+	// warnings lấy từ trạng thái của câu, không nằm trong thân trang.
+	warnings []string
 }
 
 // search đặt câu, chờ nó rời queued và running rồi trả trang đầu. Câu không thành done là lỗi. ctx huỷ thì trả ngay.
@@ -312,6 +319,7 @@ func (c apiClient) search(ctx context.Context, cmd queryCommand) (resultPage, er
 		case "done":
 			var page resultPage
 			err := c.do(ctx, http.MethodGet, path+"/results", nil, nil, http.StatusOK, &page)
+			page.warnings = status.Warnings
 			return page, err
 		case "queued", "running":
 		default:
@@ -380,6 +388,9 @@ func printTable(out, errOut io.Writer, page resultPage, stats bool) error {
 		return fmt.Errorf("write results: %w", err)
 	}
 
+	for _, warning := range page.warnings {
+		_, _ = fmt.Fprintf(errOut, "nhắc: %s\n", visible(warning))
+	}
 	_, _ = fmt.Fprintf(errOut, "đường tính: %s\n", visible(page.Path))
 	for _, flag := range page.Partial {
 		note, ok := flagNotes[flag]

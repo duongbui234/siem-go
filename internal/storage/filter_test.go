@@ -64,6 +64,15 @@ func TestCondition_INV08(t *testing.T) {
 		{"status_id=1 (class_uid=1 OR user.name=7)", "(status_id = {p0:Float64})", false},
 		// Nhánh đẩy được một phần vẫn là tập thừa, nên OR của nó vẫn đẩy được.
 		{"(class_uid=1 user.name=7) OR status_id=2", "((class_uid = {p0:Float64}) OR status_id = {p1:Float64})", false},
+		// Phép so của ticket 18 và trường động chưa được đẩy: AND chỉ bỏ nhánh đó, OR và NOT bỏ cả.
+		{`root`, "", false},
+		{"src_endpoint.ip=10.0.0.0/8", "", false},
+		{"unmapped.a=1", "", false},
+		{"NOT unmapped.a=1", "", false},
+		{"user.name=*", "", false},
+		{"NOT user.name=web*", "", false},
+		{"class_uid=1 ioc=1.2.3.4", "(class_uid = {p0:Float64})", false},
+		{"class_uid=1 OR user.name CONTAINS x", "", false},
 	} {
 		var tr translator
 		sql, exact := tr.condition(mustCompile(t, tc.src).Filter)
@@ -77,7 +86,7 @@ func TestCondition_INV08(t *testing.T) {
 // hỏng, chỉ thấy lúc người dùng gõ.
 func TestColumns_EveryField(t *testing.T) {
 	t.Parallel()
-	for _, f := range query.Fields() {
+	for _, f := range append(query.Fields(), query.FieldDNSQuery, query.FieldUnmapped) {
 		if columns[f] == "" {
 			t.Errorf("trường %s không có cột", f)
 		}

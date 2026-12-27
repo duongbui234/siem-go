@@ -301,6 +301,9 @@ func (r *Rule) setQuery(s string) error {
 	if err != nil {
 		return err
 	}
+	if plan.Earliest != nil || plan.Latest != nil {
+		return errors.New("earliest and latest are not allowed in a rule: the window comes from the rule")
+	}
 	if plan.Stats == nil {
 		return errors.New(`must have a "stats" command, such as: stats count() as n by src_endpoint.ip`)
 	}

@@ -13,6 +13,9 @@
 {{- end}}
 <p><a href="/search">← Trang tìm kiếm</a></p>
 <p class="summary"><strong id="state">{{.State}}</strong> · {{.Window}}</p>
+{{- range .Warnings}}
+<p class="notice">Nhắc: {{.}}</p>
+{{- end}}
 {{- if .Pending}}
 <div id="progress" data-events="{{.Events}}"{{if .Canceling}} data-canceling="true"{{end}}>
 <p id="counts">{{if .Total}}đã đọc {{.Read}} / {{.Total}} dòng{{end}}</p>

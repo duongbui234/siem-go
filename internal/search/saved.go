@@ -57,7 +57,7 @@ func (s *Service) Save(ctx context.Context, by auth.Principal, name, q string, f
 	if name == "" || len(name) > maxSavedName || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
 		return Saved{}, ErrSavedName
 	}
-	if err := checkQuery(q); err != nil {
+	if _, err := checkQuery(q); err != nil {
 		return Saved{}, err
 	}
 	out := Saved{ID: uuid.Must(uuid.NewV7()), Name: name, Query: q}
