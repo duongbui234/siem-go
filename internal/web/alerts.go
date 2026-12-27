@@ -90,6 +90,7 @@ type tabLink struct {
 
 // listRow là một dòng cảnh báo, mọi ô đã thành chữ. Chữ do người gửi log đặt được: html/template thoát nó.
 type listRow struct {
+	ID                                         string // cho đường tới trang của cảnh báo
 	Severity, At, Rule, Entity, Count, Sources string
 }
 
@@ -137,22 +138,32 @@ func (s *Site) readList(ctx context.Context, who auth.Principal, q listQuery) (l
 
 // toRow đổi một cảnh báo thành chữ của một dòng bảng.
 func toRow(a alert.Alert) listRow {
-	entity := make([]string, len(a.Entity))
-	for i, e := range a.Entity {
-		entity[i] = e.Name + " = " + e.Value
-	}
-	text := strings.Join(entity, ", ")
+	text := strings.Join(entities(a), ", ")
 	if a.EntityTruncated {
 		text += " … (đã cắt)"
 	}
-	severity := strconv.Itoa(int(a.Severity))
-	if name := severityNames[a.Severity]; name != "" {
-		severity += " " + name
-	}
 	return listRow{
-		Severity: severity, At: a.CreatedAt.UTC().Format(shownTime), Rule: a.RuleName, Entity: text,
-		Count: strconv.FormatInt(a.EventCount, 10), Sources: strings.Join(a.SourceIDs, ", "),
+		ID: a.ID, Severity: severityLabel(a.Severity), At: a.CreatedAt.UTC().Format(shownTime), Rule: a.RuleName,
+		Entity: text, Count: strconv.FormatInt(a.EventCount, 10), Sources: strings.Join(a.SourceIDs, ", "),
 	}
+}
+
+// entities viết mỗi trường thực thể của a thành "tên = giá trị".
+func entities(a alert.Alert) []string {
+	out := make([]string, len(a.Entity))
+	for i, e := range a.Entity {
+		out[i] = e.Name + " = " + e.Value
+	}
+	return out
+}
+
+// severityLabel viết mức độ thành số kèm tên, ví dụ "4 cao".
+func severityLabel(s alert.Severity) string {
+	out := strconv.Itoa(int(s))
+	if name := severityNames[s]; name != "" {
+		out += " " + name
+	}
+	return out
 }
 
 // alertList là GET /alerts.

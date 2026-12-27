@@ -23,7 +23,7 @@ import (
 var files embed.FS
 
 // pages là các mẫu đã phân tích, mỗi trang một bộ riêng ghép với khung chung.
-type pages struct{ alerts, login, me, message *template.Template }
+type pages struct{ alert, alerts, login, me, message *template.Template }
 
 // view là dữ liệu của khung chung.
 type view struct {
@@ -37,7 +37,7 @@ type view struct {
 func parsePages() (pages, error) {
 	var p pages
 	for name, out := range map[string]**template.Template{
-		"alerts": &p.alerts, "login": &p.login, "me": &p.me, "message": &p.message,
+		"alert": &p.alert, "alerts": &p.alerts, "login": &p.login, "me": &p.me, "message": &p.message,
 	} {
 		t, err := template.New(name).Option("missingkey=error").ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {

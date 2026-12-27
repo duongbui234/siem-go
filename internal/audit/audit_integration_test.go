@@ -290,3 +290,37 @@ func TestAudit_FrozenHolder(t *testing.T) {
 		t.Errorf("List = %+v, %v; muốn đúng một dòng của bên còn sống", rows, err)
 	}
 }
+
+// TestAudit_ActorOf: trả người của dòng thành công mới nhất ghi đúng thao tác lên đúng đối tượng; dòng bị từ chối,
+// thao tác khác và đối tượng khác không tính; không có dòng nào thì rỗng mà không lỗi. Đọc bằng siem_api, role mà trang
+// web dùng.
+func TestAudit_ActorOf(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := openPool(t, roleDSN(t, testkit.MigratedPostgres(t), "siem_api"))
+	row := func(actor, action, object string, result audit.Result) {
+		t.Helper()
+		e := entry(object)
+		e.Actor, e.Action, e.Result = actor, action, result
+		if err := appendRow(ctx, db, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row("cu-1", "alert.close", "a1", audit.OK)
+	row("moi-2", "alert.close", "a1", audit.OK)
+	row("khong-duoc", "alert.close", "a1", audit.Denied)
+	row("nguoi-nhan", "alert.ack", "a1", audit.OK)
+	row("khac-doi-tuong", "alert.close", "a2", audit.OK)
+
+	reader := audit.NewReader(db)
+	for _, tt := range []struct{ action, object, want string }{
+		{"alert.close", "a1", "moi-2"},
+		{"alert.ack", "a1", "nguoi-nhan"},
+		{"alert.close", "khong-co", ""},
+	} {
+		got, err := reader.ActorOf(ctx, tt.action, tt.object)
+		if err != nil || got != tt.want {
+			t.Errorf("ActorOf(%s, %s) = %q, %v; muốn %q", tt.action, tt.object, got, err, tt.want)
+		}
+	}
+}

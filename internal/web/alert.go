@@ -1,0 +1,227 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/auth"
+)
+
+// Trang một cảnh báo (LLD 07 mục 3.7): vì sao nó kêu, nút nhận và form đóng. Gửi form đúng thì máy chủ chuyển hướng
+// về trang (POST rồi chuyển hướng), nên bấm tải lại không gửi lại. Đổi trạng thái đi qua api.Triage, cùng hàm với REST.
+
+// maxCloseForm là trần thân form đóng. Ghi chú tối đa api.MaxNote byte, mà trình duyệt mã hoá một byte ngoài ASCII
+// thành ba ký tự "%XX": trần 8 KiB của các form khác sẽ từ chối một ghi chú tiếng Việt đúng cỡ.
+const maxCloseForm = 3*api.MaxNote + 1<<10
+
+// alertIDRe là dạng của mã cảnh báo. Đường dẫn sai dạng không tới kho.
+var alertIDRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// verdictName là một kết luận cùng tên hiện cho người dùng.
+type verdictName struct {
+	Value alert.Verdict
+	Name  string
+}
+
+// verdictNames là ba kết luận theo thứ tự hiện.
+var verdictNames = []verdictName{
+	{alert.TruePositive, "Đúng là tấn công"},
+	{alert.FalsePositive, "Báo nhầm"},
+	{alert.Benign, "Việc thật nhưng vô hại"},
+}
+
+// closeProblems đổi lý do từ chối của api.CheckClose thành câu cho người dùng.
+var closeProblems = map[error]string{
+	api.ErrVerdict:     "Chọn một kết luận.",
+	api.ErrNoteTooLong: "Ghi chú dài quá: tối đa 4096 byte.",
+	api.ErrNoteNUL:     "Ghi chú có ký tự NUL, không lưu được.",
+}
+
+// detailData là dữ liệu của trang một cảnh báo. Mọi chữ đến từ cảnh báo đều có thể do người gửi log đặt.
+type detailData struct {
+	ID, List                 string // mã, và đường về danh sách cùng trạng thái
+	Notice                   string // form đóng sai ở đâu
+	Conflict                 bool   // thao tác vừa rồi thua vì cảnh báo đã đóng
+	LostNote                 string // ghi chú đã gõ cho thao tác đó
+	Status, Severity, Reason string
+	Rule, Sources, Count     string
+	Version                  int32
+	Entity                   []string
+	Truncated                bool
+	First, Last, Created     string
+	Acknowledged             string // rỗng khi chưa nhận
+	Closed, Verdict, Note    string // Closed rỗng khi chưa đóng
+	ClosedBy                 string // rỗng khi kiểm toán không biết
+	Query, From, To          string // để chép sang chỗ tra cứu; không dựng sẵn lệnh nào
+	CanAck, CanClose         bool
+	Verdicts                 []verdictName // cho form đóng
+	FormVerdict              alert.Verdict
+	FormNote                 string // chữ đã gõ, khi form bị từ chối
+}
+
+// attempt là một thao tác vừa gửi mà không được ghi: những gì trang cần để nói lại với người gõ.
+type attempt struct {
+	notice   string // form sai ở đâu
+	conflict bool   // người khác đã đóng trước
+	verdict  alert.Verdict
+	note     string // giữ lại trong form khi form còn đó
+	lostNote string // hiện thành chữ khi không còn form nào
+}
+
+// alertPage là GET /alerts/{id}.
+func (s *Site) alertPage(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+	s.showAlert(w, r, who, http.StatusOK, attempt{})
+}
+
+// showAlert đọc cảnh báo trong phạm vi của who và dựng trang của nó với mã status. tried khác zero khi trang trả lời
+// cho một thao tác không được ghi. Mã sai dạng, không có hay ngoài phạm vi là cùng một trang 404.
+func (s *Site) showAlert(w http.ResponseWriter, r *http.Request, who auth.Principal, status int, tried attempt) {
+	id := r.PathValue("id")
+	if !alertIDRe.MatchString(id) {
+		s.noAlert(w, r, who)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	a, err := s.alerts.Get(ctx, who.Scope, id)
+	switch {
+	case errors.Is(err, alert.ErrNotFound):
+		s.noAlert(w, r, who)
+		return
+	case err != nil:
+		s.failed(w, r, err)
+		return
+	}
+	// Chỉ hỏi kiểm toán khi đã đóng: câu đó đọc cả bảng.
+	closedBy := ""
+	if a.Status == alert.StatusClosed {
+		if closedBy, err = s.history.ActorOf(ctx, api.ActionAlertClose, a.ID); err != nil {
+			s.failed(w, r, err)
+			return
+		}
+	}
+	s.render(w, r, status, s.pages.alert, view{Title: a.RuleName, User: who.Actor, Data: detail(a, closedBy, who, tried)})
+}
+
+// detail đổi một cảnh báo thành dữ liệu của trang, với những nút mà vai trò của who và trạng thái cho phép.
+func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) detailData {
+	at := func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.UTC().Format(shownTime)
+	}
+	triage := who.Allows(auth.AlertsTriage) && a.Status != alert.StatusClosed
+	d := detailData{
+		ID: a.ID, List: "/alerts?status=" + string(a.Status),
+		Notice: tried.notice, Conflict: tried.conflict, LostNote: tried.lostNote, FormVerdict: tried.verdict, FormNote: tried.note,
+		Severity: severityLabel(a.Severity), Reason: a.Reason(),
+		Rule: a.RuleName, Version: a.RuleVersion, Sources: strings.Join(a.SourceIDs, ", "),
+		Count: strconv.FormatInt(a.EventCount, 10), Entity: entities(a), Truncated: a.EntityTruncated,
+		First: at(a.FirstEventTime), Last: at(a.LastEventTime), Created: at(a.CreatedAt),
+		Acknowledged: at(a.AcknowledgedAt), Closed: at(a.ClosedAt), Note: a.Note, ClosedBy: closedBy,
+		Query: a.RuleQuery,
+		From:  a.WindowStart.UTC().Format(time.RFC3339), To: a.WindowEnd.UTC().Format(time.RFC3339),
+		CanAck: triage && a.Status == alert.StatusNew, CanClose: triage, Verdicts: verdictNames,
+	}
+	for _, t := range tabNames {
+		if t.status == a.Status {
+			d.Status = t.name
+		}
+	}
+	for _, v := range verdictNames {
+		if v.Value == a.Verdict {
+			d.Verdict = v.Name
+		}
+	}
+	return d
+}
+
+// noAlert trả trang 404 của một cảnh báo.
+func (s *Site) noAlert(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+	s.render(w, r, http.StatusNotFound, s.pages.message,
+		view{Title: "Không có", User: who.Actor, Data: "Không có cảnh báo này."})
+}
+
+// actor gói người đang đổi dữ liệu cho kiểm toán, như REST làm.
+func actor(w http.ResponseWriter, r *http.Request, who auth.Principal) api.Caller {
+	from := origin(w, r)
+	return api.Caller{Principal: who, ClientIP: from.ClientIP, RequestID: from.RequestID}
+}
+
+// parseForm đọc thân form với trần limit, và tự trả lời khi không đọc được. PostForm chứ không Form: chỉ thân mới đổi
+// dữ liệu.
+func (s *Site) parseForm(w http.ResponseWriter, r *http.Request, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	err := r.ParseForm()
+	if err == nil {
+		return true
+	}
+	status, message := http.StatusBadRequest, "Không đọc được form."
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		status, message = http.StatusRequestEntityTooLarge, "Form quá lớn."
+	}
+	s.message(w, r, status, "Không làm được", message)
+	return false
+}
+
+// alertAck là POST /alerts/{id}/ack.
+func (s *Site) alertAck(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+	id := r.PathValue("id")
+	if !alertIDRe.MatchString(id) {
+		s.noAlert(w, r, who)
+		return
+	}
+	if !s.parseForm(w, r, maxForm) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	_, err := s.triage.Acknowledge(ctx, actor(w, r, who), id)
+	s.afterTriage(w, r, who, id, "", err)
+}
+
+// alertClose là POST /alerts/{id}/close.
+func (s *Site) alertClose(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+	id := r.PathValue("id")
+	if !alertIDRe.MatchString(id) {
+		s.noAlert(w, r, who)
+		return
+	}
+	if !s.parseForm(w, r, maxCloseForm) {
+		return
+	}
+	verdict := alert.Verdict(r.PostForm.Get("verdict"))
+	// Trình duyệt gửi mỗi chỗ xuống dòng của ô chữ thành CRLF; byte hỏng thành U+FFFD như JSON của REST vẫn làm.
+	note := strings.ToValidUTF8(strings.ReplaceAll(r.PostForm.Get("note"), "\r\n", "\n"), "\uFFFD")
+	if err := api.CheckClose(verdict, note); err != nil {
+		s.showAlert(w, r, who, http.StatusBadRequest, attempt{notice: closeProblems[err], verdict: verdict, note: note})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	_, err := s.triage.CloseAlert(ctx, actor(w, r, who), id, verdict, note)
+	s.afterTriage(w, r, who, id, note, err)
+}
+
+// afterTriage trả lời sau khi nhận hay đóng. Được thì chuyển hướng về trang cảnh báo. Người khác đã đóng trước thì
+// hiện trang đó kèm câu nói ai và là gì, giữ lại ghi chú note để người gõ chép được.
+func (s *Site) afterTriage(w http.ResponseWriter, r *http.Request, who auth.Principal, id, note string, err error) {
+	switch {
+	case err == nil:
+		http.Redirect(w, r, "/alerts/"+id, http.StatusSeeOther) //nolint:gosec // G710: id đã khớp alertIDRe
+	case errors.Is(err, alert.ErrNotFound):
+		s.noAlert(w, r, who)
+	case errors.Is(err, alert.ErrClosed):
+		s.showAlert(w, r, who, http.StatusConflict, attempt{conflict: true, lostNote: note})
+	default:
+		s.failed(w, r, err)
+	}
+}

@@ -4,22 +4,29 @@ package web_test
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/net/html"
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/contract"
+	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
@@ -68,8 +75,8 @@ func newStack(t *testing.T) stack {
 	t.Cleanup(pool.Close)
 	folder := audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler))
 	site, err := web.New(web.Config{
-		Auth: auth.NewAuthenticator(pool, folder), Alerts: alert.NewStore(pool), InstallID: install,
-		Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
+		Auth: auth.NewAuthenticator(pool, folder), Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool),
+		History: audit.NewReader(pool), InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +258,8 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 		ListenAddr:  "127.0.0.1:0",
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
-				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB), InstallID: identity.ID,
+				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
+				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), InstallID: identity.ID,
 				Metrics: deps.Metrics, Log: deps.Log,
 			})
 		},
@@ -322,6 +330,10 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 	if code, _ := post("/v1/alerts/"+alertID+"/ack", nil, cookies...); code != http.StatusForbidden {
 		t.Errorf("người xem nhận cảnh báo = %d, muốn 403", code)
 	}
+	pageID := strings.Repeat("b", 64)
+	if code, _ := post("/alerts/"+pageID+"/ack", url.Values{}, cookies...); code != http.StatusForbidden {
+		t.Errorf("người xem gửi thẳng form nhận = %d, muốn 403", code)
+	}
 	for range 8 {
 		if code, _ := post("/login", url.Values{"login": {"truc-1"}, "password": {"mot cau sai nhung du dai"}}); code != http.StatusUnauthorized {
 			t.Fatalf("sai mật khẩu = %d, muốn 401", code)
@@ -339,6 +351,9 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 	}
 	if n := denied("action = 'alert.ack' AND actor = 'xem-1' AND object = '" + alertID + "'"); n != 1 {
 		t.Errorf("%d dòng alert.ack bị từ chối, muốn 1", n)
+	}
+	if n := denied("action = 'alert.ack' AND actor = 'xem-1' AND object = '" + pageID + "'"); n != 1 {
+		t.Errorf("%d dòng cho form nhận bị từ chối, muốn 1", n)
 	}
 	if n := denied("action = 'auth.login' AND actor = 'truc-1'"); n != 5 {
 		t.Errorf("trước khi tắt %d dòng, muốn 5 dòng riêng", n)
@@ -399,5 +414,228 @@ func TestSession_PassiveDoesNotExtend(t *testing.T) {
 	}
 	if fresh == 0 {
 		t.Error("mở /alerts không kéo dài phiên")
+	}
+}
+
+// raise ghi một cảnh báo mới từ sources, thực thể là địa chỉ ip, và trả mã của nó.
+func (s stack) raise(t *testing.T, ip string, sources ...string) string {
+	t.Helper()
+	at := time.Now().UTC().Truncate(time.Minute)
+	id, _, err := alert.NewStore(s.admin).Record(t.Context(), testkit.InstallID, alert.Firing{
+		RuleID: "do-mat-khau", RuleVersion: 1, RuleName: "Dò mật khẩu SSH", Severity: alert.SeverityHigh,
+		RuleQuery:   "class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip | where lan >= 10",
+		Entity:      []ids.EntityField{{Name: "src_endpoint.ip", Value: ip}},
+		WindowStart: at, WindowEnd: at.Add(5 * time.Minute),
+		EventCount: 12, FirstEventTime: at, LastEventTime: at.Add(time.Minute), SourceIDs: sources,
+	})
+	if err != nil {
+		t.Fatalf("ghi cảnh báo: %v", err)
+	}
+	return id.String()
+}
+
+// addUser tạo người login mang vai trò role, cùng mật khẩu với truc-1, và trả cách gắn phiên của họ vào yêu cầu.
+func (s stack) addUser(t *testing.T, login, role string) func(*http.Request) {
+	t.Helper()
+	form := credentials("")
+	form.Set("login", login)
+	hash, err := auth.HashPassword(login, "mot cau khac cung dai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.CreateUser(t.Context(), login, role, hash); err != nil {
+		t.Fatal(err)
+	}
+	w := serve(s.handler, request(t, http.MethodPost, "/login", form))
+	cookies := w.Result().Cookies()
+	if w.Code != http.StatusSeeOther || len(cookies) != 1 {
+		t.Fatalf("đăng nhập %s = %d %s", login, w.Code, w.Body)
+	}
+	return func(r *http.Request) { r.AddCookie(cookies[0]) }
+}
+
+// alertActions trả các dòng kiểm toán đổi cảnh báo, dạng "thao-tác người đối-tượng địa-chỉ".
+func (s stack) alertActions(t *testing.T) []string {
+	t.Helper()
+	rows, err := audit.List(t.Context(), s.admin, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, r := range rows {
+		if strings.HasPrefix(r.Action, "alert.") {
+			out = append(out, strings.Join([]string{r.Action, r.Actor, r.Object, r.ClientIP}, " "))
+		}
+	}
+	return out
+}
+
+// TestWeb_WorksWithoutScript đi hết luồng qua HTTP thật bằng http.Client có kho cookie, tức một trình duyệt không chạy
+// JavaScript: đăng nhập, mở cảnh báo từ danh sách, nhận, đóng. Mọi địa chỉ lấy từ chính trang trước, như người bấm.
+func TestWeb_WorksWithoutScript(t *testing.T) {
+	t.Parallel()
+	s := newStack(t)
+	id := s.raise(t, "45.9.1.2", "bastion")
+	server := httptest.NewServer(s.handler)
+	t.Cleanup(server.Close)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := server.Client()
+	client.Jar = jar
+
+	// visit đi tới path (form khác nil là POST) và trả cây HTML của trang cuối sau chuyển hướng.
+	visit := func(path string, form url.Values) *html.Node {
+		t.Helper()
+		method, body := http.MethodGet, io.Reader(nil)
+		if form != nil {
+			method, body = http.MethodPost, strings.NewReader(form.Encode())
+		}
+		req, err := http.NewRequestWithContext(t.Context(), method, server.URL+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if form != nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		doc, err := html.Parse(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s = %d, %v", method, path, resp.StatusCode, err)
+		}
+		return doc
+	}
+
+	list := visit("/login", credentials(""))
+	var link string
+	for _, body := range elements(list, "tbody") {
+		for _, a := range elements(body, "a") {
+			link = attr(a, "href")
+		}
+	}
+	if link != "/alerts/"+id {
+		t.Fatalf("đăng nhập xong, đường trong danh sách = %q", link)
+	}
+	page := visit(link, nil)
+	if got := forms(page); !slices.Equal(got, []string{link + "/ack", link + "/close"}) {
+		t.Fatalf("form = %q", got)
+	}
+	page = visit(forms(page)[0], url.Values{})
+	if got := forms(page); !slices.Equal(got, []string{link + "/close"}) || !strings.Contains(mainText(page), "Đã nhận") {
+		t.Fatalf("sau khi nhận: form %q, %s", got, mainText(page))
+	}
+	page = visit(forms(page)[0], url.Values{"verdict": {"false_positive"}, "note": {"máy quét nội bộ\r\nđã hỏi đội hạ tầng"}})
+	shown := mainText(page)
+	for _, part := range []string{"Đã đóng", "bởi truc-1: Báo nhầm", "máy quét nội bộ đã hỏi đội hạ tầng"} {
+		if !strings.Contains(shown, part) {
+			t.Errorf("sau khi đóng thiếu %q: %s", part, shown)
+		}
+	}
+	if len(forms(page)) != 0 {
+		t.Errorf("cảnh báo đã đóng còn form %q", forms(page))
+	}
+
+	stored, err := alert.NewStore(s.admin).Get(t.Context(), contract.AllSources(), id)
+	if err != nil || stored.Note != "máy quét nội bộ\nđã hỏi đội hạ tầng" || stored.Verdict != alert.FalsePositive {
+		t.Errorf("kho giữ %q %q, %v", stored.Verdict, stored.Note, err)
+	}
+	want := []string{"alert.ack truc-1 " + id + " 127.0.0.1", "alert.close truc-1 " + id + " 127.0.0.1"}
+	if got := s.alertActions(t); !slices.Equal(got, want) {
+		t.Errorf("kiểm toán = %q, muốn %q", got, want)
+	}
+}
+
+// TestWeb_CloseConcurrently: hai người đóng cùng lúc với hai kết luận khác nhau. Đúng một người được; người kia nhận
+// 409 kèm trang nói ai đã đóng và là gì. Mỗi cảnh báo đúng một dòng kiểm toán. Lặp vài lần để hai yêu cầu có dịp chen
+// nhau thật.
+func TestWeb_CloseConcurrently(t *testing.T) {
+	t.Parallel()
+	s := newStack(t)
+	people := []struct {
+		login, verdict, name string
+		cookie               func(*http.Request)
+	}{
+		{"truc-1", "true_positive", "Đúng là tấn công", s.login(t)},
+		{"truc-2", "benign", "Việc thật nhưng vô hại", s.addUser(t, "truc-2", auth.RoleAnalyst)},
+	}
+	const rounds = 5
+	for round := range rounds {
+		id := s.raise(t, "45.9.1."+strconv.Itoa(round+1), "bastion")
+		var wg sync.WaitGroup
+		responses := make([]*httptest.ResponseRecorder, len(people))
+		requests := make([]*http.Request, len(people))
+		for i, p := range people {
+			requests[i] = request(t, http.MethodPost, "/alerts/"+id+"/close", url.Values{"verdict": {p.verdict}}, p.cookie)
+		}
+		for i := range people {
+			wg.Go(func() { responses[i] = serve(s.handler, requests[i]) })
+		}
+		wg.Wait()
+
+		winner := slices.IndexFunc(responses, func(w *httptest.ResponseRecorder) bool { return w.Code == http.StatusSeeOther })
+		if winner < 0 || responses[1-winner].Code != http.StatusConflict {
+			t.Fatalf("lượt %d: %d và %d, muốn một 303 và một 409", round, responses[0].Code, responses[1].Code)
+		}
+		doc, err := html.Parse(responses[1-winner].Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := people[winner].login + " đã đóng cảnh báo này"
+		if shown := mainText(doc); !strings.Contains(shown, want) || !strings.Contains(shown, "kết luận “"+people[winner].name+"”") {
+			t.Errorf("lượt %d: người thua thấy %s", round, shown)
+		}
+	}
+	if got := s.alertActions(t); len(got) != rounds {
+		t.Errorf("kiểm toán có %d dòng đổi cảnh báo, muốn %d: %q", len(got), rounds, got)
+	}
+}
+
+// TestAlerts_AllSourcesRequired_Nano16: trên web, người trực chỉ được nguồn bastion không thấy cảnh báo góp từ bastion
+// và web ở số đếm, danh sách, URL, nhận hay đóng; cảnh báo chỉ từ bastion thì dùng được như thường.
+func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := newStack(t)
+	if _, err := s.admin.Exec(ctx, "INSERT INTO siem.sources (source_id, parser) VALUES ('bastion', 'sshd'), ('web', 'sshd')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.CreateRole(ctx, "truc-bastion", auth.RoleAnalyst, []string{"bastion"}); err != nil {
+		t.Fatal(err)
+	}
+	cookie := s.addUser(t, "truc-3", "truc-bastion")
+	both, one := s.raise(t, "45.9.1.2", "bastion", "web"), s.raise(t, "45.9.1.3", "bastion")
+
+	list := serve(s.handler, request(t, http.MethodGet, "/alerts", nil, cookie))
+	if body := list.Body.String(); list.Code != http.StatusOK || strings.Contains(body, both) || !strings.Contains(body, one) ||
+		!strings.Contains(body, `Mới <span class="count">1</span>`) {
+		t.Errorf("danh sách = %d %s", list.Code, list.Body)
+	}
+	for _, tt := range []struct {
+		method, path string
+		form         url.Values
+	}{
+		{http.MethodGet, "/alerts/" + both, nil},
+		{http.MethodPost, "/alerts/" + both + "/ack", url.Values{}},
+		{http.MethodPost, "/alerts/" + both + "/close", url.Values{"verdict": {"benign"}}},
+	} {
+		w := serve(s.handler, request(t, tt.method, tt.path, tt.form, cookie))
+		if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "45.9.1.2") {
+			t.Errorf("%s %s = %d %s, muốn 404", tt.method, tt.path, w.Code, w.Body)
+		}
+	}
+	stored, err := alert.NewStore(s.admin).Get(ctx, contract.AllSources(), both)
+	if err != nil || stored.Status != alert.StatusNew {
+		t.Errorf("cảnh báo ngoài phạm vi đã đổi: %q, %v", stored.Status, err)
+	}
+	if w := serve(s.handler, request(t, http.MethodPost, "/alerts/"+one+"/ack", url.Values{}, cookie)); w.Code != http.StatusSeeOther {
+		t.Errorf("nhận cảnh báo trong phạm vi = %d %s", w.Code, w.Body)
+	}
+	if got, want := s.alertActions(t), []string{"alert.ack truc-3 " + one + " 192.0.2.1"}; !slices.Equal(got, want) {
+		t.Errorf("kiểm toán = %q, muốn %q", got, want)
 	}
 }

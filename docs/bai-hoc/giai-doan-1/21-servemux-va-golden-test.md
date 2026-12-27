@@ -72,7 +72,7 @@ body, apiErr := parseCloseBody(r.Body)
     // MaxBytesReader(…, 8 KiB)    thân 61 byte, không chạm trần
     // dec.Decode(&out)            out = {Verdict: "false_positive", Note: "máy quét nội bộ"}
     // dec.Token()                 io.EOF: không còn gì sau đối tượng
-    // Verdict.Valid(), len(Note), NUL: đều qua
+    // CheckClose(verdict, note): kết luận, cỡ ghi chú, NUL đều qua (từ ticket 3A-08, form web dùng cùng hàm)
 
 a, apiErr := h.action(r, func(ctx context.Context) (alert.Alert, error) {
     return h.triage.CloseAlert(ctx, by, id, body.Verdict, body.Note)
@@ -135,7 +135,7 @@ Gần giống `@Get(':id')` của NestJS. Khác ở mấy chỗ, đo bằng Go 1
 | `GET /v1//alerts/abc` | 307 sang đường đã dọn | 307 sang đường đã dọn |
 | `GET /v1/alerts/a%2Fb` | khớp, `PathValue` = `"a/b"` | như bên trái |
 
-- **Bẫy:** đã có mẫu `/` thì `ServeMux` không tự trả 405 nữa. Vì vậy `Mount` (`internal/api/route.go`) đăng ký thêm cho mỗi đường một mẫu **không kèm phương thức**, trả 405 dạng `problem+json`. Mẫu cụ thể hơn thắng, nên nó không che mẫu `GET`.
+- **Bẫy:** đã có mẫu `/` thì `ServeMux` không tự trả 405 nữa. Vì vậy `Mount` (`internal/api/route.go`) đăng ký thêm cho mỗi đường một mẫu **không kèm phương thức**, trả 405 dạng `problem+json`. Mẫu cụ thể hơn thắng, nên nó không che mẫu `GET`. Từ ticket 3A-08 hai loại mẫu nằm ở hai mux riêng, vì chung một mux thì `ServeMux` không xếp được thứ tự của chúng ([bài 3A-08](../giai-doan-3a/08-post-redirect-get.md)).
 - **Bẫy:** `PathValue` đã giải mã `%2F`, nên giá trị có thể chứa `/`. `alertIDRe` chặn mọi thứ không phải 64 ký tự hex trước khi hỏi kho.
 - NestJS trên Express trả 404 cho phương thức sai; Go trả 405.
 
@@ -185,7 +185,7 @@ Kết quả là một đối tượng phẳng, như `interface AlertDetail exten
 
 Đều đã thử, rồi trả mã về:
 
-1. Trong `Mount`, bỏ dòng `mux.Handle(path, …)` đăng ký mẫu không kèm phương thức. `TestAPI_AlertRoutes` đỏ: bốn ca muốn 405 nhận 404.
+1. Trong `Mount`, bỏ khối `fallback.Handle(path, …)` đăng ký mẫu không kèm phương thức. `TestAPI_AlertRoutes` đỏ: bốn ca muốn 405 nhận 404.
 2. Trong câu `closeAlert`, bỏ `AND status <> 'closed'`. `TestAPI_CloseTwice` đỏ (lần hai đổi `closed_at`, `verdict` khác được 200) và `TestAlert_CloseConcurrent` đỏ (người thua không nhận `ErrClosed`). Cần `-tags integration`.
 3. Trong `parseCloseBody`, bỏ `dec.DisallowUnknownFields()`. Ca "trường lạ" của `TestAPI_CloseBody` đỏ.
 4. Trong `literal`, đổi `ip.Zone() == ""` thành `ip.IsValid()`. `TestReason_T42` đỏ ở ca IPv6 có zone: `fe80::1%<mã điều khiển>` đi ra trần.

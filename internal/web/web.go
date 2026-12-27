@@ -60,12 +60,20 @@ type Auth interface {
 	Check(ctx context.Context) error
 }
 
+// History là chỗ trang hỏi ai đã làm một thao tác. audit.Reader cài nó; bài thử của trang dùng bản giả.
+type History interface {
+	// ActorOf trả người của dòng kiểm toán mới nhất ghi action thành công lên object, hay rỗng khi không có.
+	ActorOf(ctx context.Context, action, object string) (string, error)
+}
+
 // Alerts là phần đọc cảnh báo mà trang cần. *alert.Store cài nó; bài thử của trang dùng bản giả.
 type Alerts interface {
 	// List trả tối đa limit cảnh báo mà scope được xem, trạng thái status, đứng sau after, mới tạo trước.
 	List(ctx context.Context, scope contract.Scope, status alert.Status, after alert.Position, limit int) ([]alert.Alert, error)
 	// Counts trả số cảnh báo mỗi trạng thái mà scope được xem, mỗi số tối đa limit.
 	Counts(ctx context.Context, scope contract.Scope, limit int) (alert.Counts, error)
+	// Get trả cảnh báo mã id, hay alert.ErrNotFound khi không có hay scope không được xem.
+	Get(ctx context.Context, scope contract.Scope, id string) (alert.Alert, error)
 }
 
 // Config là phụ thuộc của Site. Mọi trường bắt buộc.
@@ -73,6 +81,10 @@ type Config struct {
 	Auth Auth
 	// Alerts là kho cảnh báo mà các trang đọc.
 	Alerts Alerts
+	// Triage nhận và đóng cảnh báo cùng dòng kiểm toán: cùng một hàm với REST.
+	Triage api.Triage
+	// History nói ai đã đóng một cảnh báo.
+	History History
 	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
 	InstallID uuid.UUID
 	// Metrics nhận siem_login_total.
@@ -82,13 +94,15 @@ type Config struct {
 
 // Site là phần trang của cổng api; nó cài api.Web. Dùng đồng thời được.
 type Site struct {
-	auth   Auth
-	alerts Alerts
-	log    *slog.Logger
-	cookie string // tên cookie phiên
-	logins *prometheus.CounterVec
-	pages  pages
-	assets map[string]asset // tên tệp dưới /static/
+	auth    Auth
+	alerts  Alerts
+	triage  api.Triage
+	history History
+	log     *slog.Logger
+	cookie  string // tên cookie phiên
+	logins  *prometheus.CounterVec
+	pages   pages
+	assets  map[string]asset // tên tệp dưới /static/
 }
 
 var _ api.Web = (*Site)(nil)
@@ -96,8 +110,9 @@ var _ api.Web = (*Site)(nil)
 // New đọc các mẫu và tệp tĩnh nhúng trong binary. Lỗi khi thiếu phụ thuộc hay mẫu viết sai, tức lúc khởi động chứ
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
-	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, Alerts, InstallID, Metrics and Log are required")
+	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Triage == nil || cfg.History == nil || cfg.Metrics == nil ||
+		cfg.Log == nil || cfg.InstallID == uuid.Nil {
+		return nil, errors.New("web: Auth, Alerts, Triage, History, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -115,8 +130,8 @@ func New(cfg Config) (*Site, error) {
 		return nil, fmt.Errorf("register login metric: %w", err)
 	}
 	return &Site{
-		auth: cfg.Auth, alerts: cfg.Alerts, log: cfg.Log, cookie: cookieName(cfg.InstallID), logins: logins,
-		pages: p, assets: a,
+		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, log: cfg.Log,
+		cookie: cookieName(cfg.InstallID), logins: logins, pages: p, assets: a,
 	}, nil
 }
 
@@ -133,6 +148,9 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /logout", Perm: auth.SignedIn, Action: "auth.logout", Handler: s.logout},
 		{Pattern: "GET /alerts", Perm: auth.AlertsRead, Handler: s.alertList},
 		{Pattern: "GET /alerts/rows", Perm: auth.AlertsRead, Passive: true, Handler: s.alertRows},
+		{Pattern: "GET /alerts/{id}", Perm: auth.AlertsRead, Handler: s.alertPage},
+		{Pattern: "POST /alerts/{id}/ack", Perm: auth.AlertsTriage, Action: api.ActionAlertAck, Handler: s.alertAck},
+		{Pattern: "POST /alerts/{id}/close", Perm: auth.AlertsTriage, Action: api.ActionAlertClose, Handler: s.alertClose},
 		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},
 		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, Handler: s.changePassword},
 		{Pattern: "POST /me/sessions/close", Perm: auth.SignedIn, Action: auth.ActionCloseSessions, Handler: s.closeSessions},

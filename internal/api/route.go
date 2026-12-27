@@ -45,8 +45,11 @@ type Gate struct {
 
 // Mount đăng ký routes lên một mux mới và trả nó. Mỗi đường được bọc: hỏi Identify, kiểm Perm, rồi mới gọi Handler.
 // Đây là chỗ duy nhất kiểm quyền, nên cũng là chỗ duy nhất biết ai bị từ chối việc gì.
-// Mỗi đường còn có một mẫu không kèm phương thức để phương thức lạ ra 405, và mẫu "/" bắt mọi đường còn lại; ServeMux
-// chọn mẫu cụ thể nhất, nên mẫu có phương thức thắng.
+// Mỗi đường còn có một mẫu không kèm phương thức để phương thức lạ ra 405, và mẫu "/" bắt mọi đường còn lại.
+//
+// Hai mẫu đó nằm ở một mux riêng (fallback), mux chính chỉ hỏi tới khi không mẫu có phương thức nào khớp. Chung một
+// mux thì "/alerts/rows" (mọi phương thức) và "GET /alerts/{id}" không xếp được cái nào cụ thể hơn, và ServeMux dừng
+// tiến trình.
 //
 // Lỗi khi bảng viết sai: mẫu không có phương thức, Perm trống hay lạ, đường đổi trạng thái không có Action, thiếu
 // Handler, hay hai đường trùng mẫu. Tiến trình không khởi động thay vì mở một đường không ai kiểm.
@@ -89,7 +92,7 @@ func Mount(routes []Route, gate Gate) (*http.ServeMux, error) {
 		return nil, err
 	}
 
-	mux := http.NewServeMux()
+	mux, fallback := http.NewServeMux(), http.NewServeMux()
 	for _, r := range routes {
 		g := gate
 		if r.Passive {
@@ -109,13 +112,14 @@ func Mount(routes []Route, gate Gate) (*http.ServeMux, error) {
 			}
 		}
 		text := strings.Join(allow, ", ")
-		mux.Handle(path, guard(gate, Route{Pattern: path, Perm: auth.SignedIn, Handler: func(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+		fallback.Handle(path, guard(gate, Route{Pattern: path, Perm: auth.SignedIn, Handler: func(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 			gate.MethodNotAllowed(w, r, text)
 		}}))
 	}
-	mux.Handle("/", guard(gate, Route{Pattern: "/", Perm: auth.SignedIn, Handler: func(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	fallback.Handle("/", guard(gate, Route{Pattern: "/", Perm: auth.SignedIn, Handler: func(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 		gate.NotFound(w, r)
 	}}))
+	mux.Handle("/", fallback)
 	return mux, nil
 }
 

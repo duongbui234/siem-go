@@ -42,9 +42,8 @@ import (
 const (
 	defaultLimit = 50
 	maxLimit     = 500
-	// maxCloseBody và maxNote là trần của POST close (LLD 04 mục 5).
+	// maxCloseBody là trần thân của POST close (LLD 04 mục 5); trần ghi chú là MaxNote.
 	maxCloseBody = 8 << 10
-	maxNote      = 4 << 10
 	// queryTimeout là hạn một lần đọc PostgreSQL, gồm cả chờ kết nối trong pool.
 	queryTimeout = 5 * time.Second
 	// retryAfter đi trong header Retry-After của mọi 503: đủ lâu để một client viết vội không dội
@@ -726,13 +725,8 @@ func parseCloseBody(body io.ReadCloser) (closeRequest, *apiError) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return out, badParameter("The body must hold exactly one JSON object, at most 8 KiB")
 	}
-	switch {
-	case !out.Verdict.Valid():
-		return out, badParameter("verdict must be true_positive, false_positive or benign")
-	case len(out.Note) > maxNote:
-		return out, badParameter("note is at most 4096 bytes")
-	case strings.ContainsRune(out.Note, 0):
-		return out, badParameter("note must not contain a NUL character")
+	if err := CheckClose(out.Verdict, out.Note); err != nil {
+		return out, badParameter(err.Error())
 	}
 	return out, nil
 }

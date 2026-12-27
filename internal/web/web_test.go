@@ -130,7 +130,10 @@ func newHandlerOn(t *testing.T, f *fakeAuth, reg prometheus.Registerer) *api.Han
 	if f.sessions == nil {
 		f.sessions = map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}
 	}
-	site, err := web.New(web.Config{Auth: f, Alerts: &fakeAlerts{}, InstallID: install, Metrics: reg, Log: slog.New(slog.DiscardHandler)})
+	site, err := web.New(web.Config{
+		Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, InstallID: install, Metrics: reg,
+		Log: slog.New(slog.DiscardHandler),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,8 +537,9 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 		t.Errorf("cookie của bản cài khác được nhận: %d", w.Code)
 	}
 	site, err := web.New(web.Config{
-		Auth: f, Alerts: &fakeAlerts{}, InstallID: uuid.MustParse("0a1b2c3d-0000-4000-8000-000000000000"),
-		Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
+		Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{},
+		InstallID: uuid.MustParse("0a1b2c3d-0000-4000-8000-000000000000"),
+		Metrics:   prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -554,12 +558,14 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 func TestNew_RequiresDependencies(t *testing.T) {
 	t.Parallel()
 	full := web.Config{
-		Auth: &fakeAuth{}, Alerts: &fakeAlerts{}, InstallID: install, Metrics: prometheus.NewRegistry(),
-		Log: slog.New(slog.DiscardHandler),
+		Auth: &fakeAuth{}, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, InstallID: install,
+		Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	}
 	for name, edit := range map[string]func(*web.Config){
 		"Auth":      func(c *web.Config) { c.Auth = nil },
 		"Alerts":    func(c *web.Config) { c.Alerts = nil },
+		"Triage":    func(c *web.Config) { c.Triage = nil },
+		"History":   func(c *web.Config) { c.History = nil },
 		"InstallID": func(c *web.Config) { c.InstallID = uuid.Nil },
 		"Log":       func(c *web.Config) { c.Log = nil },
 		"Metrics":   func(c *web.Config) { c.Metrics = nil },

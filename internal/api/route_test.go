@@ -168,6 +168,45 @@ func TestMount_PassiveIdentify(t *testing.T) {
 	}
 }
 
+// TestMount_LiteralBesideWildcard: một đường chữ ("/a/rows") nằm cạnh đường có tham số ("/a/{id}") phải dựng được, yêu
+// cầu tới đúng đường cụ thể hơn, và sai phương thức vẫn là 405 với đúng các phương thức của đường đó.
+func TestMount_LiteralBesideWildcard(t *testing.T) {
+	t.Parallel()
+	g := gate()
+	who := auth.UserPrincipal(auth.User{Login: "truc-1"}, auth.NewRole(auth.RoleAnalyst, nil, nil, true))
+	g.Identify = func(*http.Request) (auth.Principal, error) { return who, nil }
+	var got string
+	g.NotFound = func(http.ResponseWriter, *http.Request) { got = "404" }
+	g.MethodNotAllowed = func(_ http.ResponseWriter, _ *http.Request, allow string) { got = "405 " + allow }
+	handle := func(name string) func(http.ResponseWriter, *http.Request, auth.Principal) {
+		return func(_ http.ResponseWriter, r *http.Request, _ auth.Principal) { got = name + r.PathValue("id") }
+	}
+	mux, err := api.Mount([]api.Route{
+		{Pattern: "GET /a/rows", Perm: auth.AlertsRead, Handler: handle("rows")},
+		{Pattern: "GET /a/{id}", Perm: auth.AlertsRead, Handler: handle("xem ")},
+		{Pattern: "POST /a/{id}/ack", Perm: auth.AlertsTriage, Action: "a.ack", Handler: handle("nhận ")},
+	}, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ method, path, want string }{
+		{http.MethodGet, "/a/rows", "rows"},
+		{http.MethodGet, "/a/7", "xem 7"},
+		{http.MethodPost, "/a/7/ack", "nhận 7"},
+		{http.MethodPost, "/a/rows", "405 GET, HEAD"},
+		{http.MethodPut, "/a/7", "405 GET, HEAD"},
+		{http.MethodGet, "/a/7/ack", "405 POST"},
+		{http.MethodGet, "/b", "404"},
+		{http.MethodPost, "/a/7/khong-co", "404"},
+	} {
+		got = ""
+		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil))
+		if got != tt.want {
+			t.Errorf("%s %s → %q, muốn %q", tt.method, tt.path, got, tt.want)
+		}
+	}
+}
+
 // requestFor dựng một yêu cầu khớp mẫu pattern, thay {id} bằng một mã cảnh báo đúng dạng.
 func requestFor(t *testing.T, pattern string) *http.Request {
 	t.Helper()

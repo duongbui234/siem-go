@@ -1,14 +1,16 @@
 # LLD 07. Người dùng, quyền, kiểm toán và những trang web đầu tiên
 
-**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 07 và 09.
+**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 09.
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 1: các lát 3A.1a, 3A.1b, 3A.3a, 3A.6a. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 01 tới 11 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
-**Thay đổi 28/12/2026 (ticket 06):** câu giữ chỗ lần thử ghi thêm một bản ghi WAL, vì đo thấy tên lạ trả lời sớm hơn tên thật đúng một lần fsync (mục 3.4); cặp gộp của dòng kiểm toán tính theo chữ đã gõ chứ không theo tên được ghi, và kèm việc (mục 3.6).
-
 **Thay đổi 28/12/2026 (ticket 09):** ghi cách đổi mật khẩu và đóng phiên trên `/me` (mục 3.4).
 
+**Thay đổi 28/12/2026 (ticket 08):** trang một cảnh báo: ai đã đóng đọc từ kiểm toán, phản hồi của từng cách gửi form, ô ghi chú (mục 3.6, 3.7); `Mount` dùng hai mux (mục 3.2); trần thân riêng cho form đóng (mục 5); số đo trên 500.000 dòng kiểm toán (mục 3.0).
+
 **Thay đổi 28/12/2026 (ticket 07):** trang `/alerts`: ghi cách lật trang, phần tự hỏi lại gồm cả thẻ và số đếm, trang dữ liệu chờ kho được kiểm (mục 3.2, 3.7), số đo trên 200.000 cảnh báo (mục 3.0).
+
+**Thay đổi 28/12/2026 (ticket 06):** câu giữ chỗ lần thử ghi thêm một bản ghi WAL, vì đo thấy tên lạ trả lời sớm hơn tên thật đúng một lần fsync (mục 3.4); cặp gộp của dòng kiểm toán tính theo chữ đã gõ chứ không theo tên được ghi, và kèm việc (mục 3.6).
 
 **Thay đổi 28/12/2026 (ticket 05):** ghi ba chỗ mã làm rõ hơn bản đầu: `Host` nhận mọi địa chỉ loopback (mục 3.1); thêm mã lỗi `wrong-host`, và hai lời từ chối trước bảng đường trả `problem+json` ở mọi đường (mục 3.10); `GET /` chuyển tới trang đầu (mục 3.7).
 
@@ -84,6 +86,7 @@ Trên laptop này, PostgreSQL 18.7 trong container, ổ thật, `fsync` bật.
 | 100 lần đăng nhập sai cùng lúc vào một tài khoản | Đúng 5 lần được thử | Đếm **trước** khi băm (mục 3.4) |
 | Số đếm ba thẻ (`LIMIT` 1.000) trên 200.000 cảnh báo, đo ngày 28/12 | Xem mọi nguồn 3–24 ms; xem 10% 22–72 ms; không xem được gì 59–212 ms | Đủ nhanh cho vài chục người; TD-46 |
 | Cả trang `/alerts` qua HTTP trên dữ liệu đó | Xem mọi nguồn 4–15 ms; xem 10% 14–39 ms | |
+| Tìm ai đã đóng một cảnh báo trong 500.000 dòng kiểm toán, đo ngày 28/12 | 93 ms, đọc cả bảng | Chỉ hỏi khi mở một cảnh báo đã đóng. Chưa thêm chỉ mục; TD-47 |
 
 ### 3.1 Một yêu cầu đi qua đâu
 
@@ -140,7 +143,7 @@ type Principal struct {
 - Người đã đăng nhập mà thiếu quyền thì `guard` gọi `Gate.Denied` trước khi từ chối; đó là chỗ duy nhất biết ai bị từ chối việc gì. Đường chỉ đọc không có `Action` thì ghi `access.denied`.
 - Đường `Passive` hỏi là ai bằng `Gate.IdentifyPassive` (với web là `auth.Peek`: đúng người, không ghi `last_seen_at`). `Mount` chỉ nhận `Passive` trên đường `GET`.
 - Trang web nào đọc hay đổi dữ liệu (quyền khác `Public`, `SignedIn`) thì trả 503 tới khi `api` đã kiểm xong kho, như REST: chưa kiểm thì có thể đang nối nhầm database.
-- Đường lạ và phương thức sai không nằm trong bảng: `Mount` tự thêm cho mỗi đường một mẫu không kèm phương thức (405) và mẫu `/` (404), cùng đòi `SignedIn`, nên người chưa đăng nhập không dò được đường nào có thật. Người gọi `Mount` chỉ đưa cách viết hai câu trả lời đó (`Gate`).
+- Đường lạ và phương thức sai không nằm trong bảng: `Mount` tự thêm cho mỗi đường một mẫu không kèm phương thức (405) và mẫu `/` (404), cùng đòi `SignedIn`, nên người chưa đăng nhập không dò được đường nào có thật. Người gọi `Mount` chỉ đưa cách viết hai câu trả lời đó (`Gate`). Hai loại mẫu này nằm ở một mux riêng mà mux chính chỉ hỏi tới khi không mẫu có phương thức nào khớp: chung một mux thì `/alerts/rows` và `GET /alerts/{id}` không xếp được cái nào cụ thể hơn, và `ServeMux` dừng ngay lúc khởi động (`TestMount_LiteralBesideWildcard`).
 - **Từ chối trông thế nào** tuỳ đường: dưới `/v1/` là `problem+json`; còn lại là trang HTML. Chưa đăng nhập ở web thì 303 về `/login?next=…`. `next` chỉ nhận đường dẫn trong trang: bắt đầu bằng một dấu `/`, ký tự sau không phải `/` hay `\`.
 - Hết phiên đúng lúc bấm một nút `POST` thì trang đăng nhập nói thẳng: "Phiên đã hết. Thao tác vừa rồi **chưa** được ghi."
 
@@ -282,6 +285,8 @@ type Entry struct {
 }
 ```
 
+Đọc thì có `Reader.ActorOf(action, object)`: người của dòng `ok` mới nhất, rỗng khi không có. Trang một cảnh báo dùng nó để nói ai đã đóng, thay vì giữ thêm một cột `closed_by`.
+
 Hai lượt đi về với PostgreSQL, không kể `COMMIT`:
 
 ```sql
@@ -351,7 +356,17 @@ Lệnh nhờ `jobs` làm rồi chờ (`reconcile run`, `notify test`) `COMMIT` y
 
 - **Danh sách.** `status` chọn thẻ (mặc định `new`); 50 dòng một trang, đường "Cũ hơn" mang `after=<micro giây>.<mã cảnh báo>` của dòng cuối. Con trỏ không ký: nó chỉ là chỗ bắt đầu đọc, và câu đọc nào cũng lọc theo phạm vi của người xem. Tham số sai là trang 400. Chỉ trang đầu tự hỏi lại; trang sau mà tự đổi thì dòng đang đọc trượt đi.
 - **Phần tự hỏi lại gồm cả thẻ và số đếm,** không chỉ bảng: số đếm cũ cạnh bảng mới thì không tin được cái nào. Cả hai dùng một mẫu con tên `rows`.
-- **REST và web gọi chung một chỗ.** `api.Triage` mở giao dịch, đổi cảnh báo, ghi kiểm toán, commit; hai bên chỉ khác cách đọc yêu cầu và cách trả lời.
+- **REST và web gọi chung một chỗ.** `api.Triage` mở giao dịch, đổi cảnh báo, ghi kiểm toán, commit; `api.CheckClose` kiểm kết luận và ghi chú. Hai bên chỉ khác cách đọc yêu cầu và cách trả lời.
+- **Trang một cảnh báo** hiện câu "vì sao", số liệu, và chỉ những nút mà vai trò và trạng thái cho phép. Gửi form thì:
+
+  | Kết quả | Trả lời |
+  |---|---|
+  | Ghi được, hay làm lại đúng việc đã ghi | 303 về `/alerts/{id}` |
+  | Thiếu kết luận, ghi chú quá 4.096 byte hay có NUL | 400, dựng lại trang, giữ chữ đã gõ |
+  | Người khác đã đóng trước | 409, dựng trang ngay: ai đóng, lúc nào, kết luận gì, và ghi chú vừa gõ để chép. Không chuyển hướng vì chữ đó chỉ còn trong yêu cầu này |
+  | Không có, sai dạng, hay ngoài phạm vi | 404, cùng một trang |
+
+  Ô chữ của trình duyệt gửi chỗ xuống dòng thành CR LF; web đổi về LF để cùng một ghi chú qua hai cửa là cùng một chuỗi. Byte không phải UTF-8 thành `U+FFFD`, như đường JSON.
 - **Dựng trang vào bộ đệm trước,** nên lỗi giữa mẫu thành trang 500 chứ không phải nửa trang.
 - **Ký tự giấu mặt.** Trước khi gửi, cả trang đi qua một bộ lọc: ký tự điều khiển, ký tự đảo chiều như U+202E, ký tự độ rộng bằng không đổi thành dấu thấy được, ví dụ `⟨U+202E⟩`. `html/template` không làm việc này (đã thử: nó để nguyên U+202E và mã ESC). Lọc cả trang chứ không từng giá trị, nên không có giá trị nào bị quên; mẫu của ta không dùng ký tự nào trong số đó.
 - **JavaScript:** khoảng 30 dòng, mỗi 15 giây lấy `/alerts/rows` khi thẻ đang mở và thay phần bảng. Thấy bị chuyển về `/login` (hay 403) thì tải lại trang; không lấy được thì giữ bảng cũ và nói rằng nó cũ. Tắt JavaScript thì mọi thứ khác vẫn chạy.
@@ -466,7 +481,7 @@ Cột của OIDC, mã hai lớp và tài khoản khẩn cấp trong DDL của k�
 | Sai từ một địa chỉ | Từ lần 20 trong 10 phút, cùng cách lùi | 429 kèm `Retry-After` | Đoán: cả văn phòng chung một địa chỉ |
 | Địa chỉ được nhớ | 10.000 | Bỏ cái cũ nhất | Đoán |
 | Mật khẩu | 15 tới 128 ký tự | Từ chối | NIST khi chỉ có mật khẩu; 128 là người viết chọn |
-| Thân form | 8 KiB | 413 | Ghi chú tối đa 4 KiB, cộng mã hoá |
+| Thân form | 8 KiB; riêng form đóng 13 KiB | 413 | Ghi chú tối đa 4 KiB, và trình duyệt mã hoá một byte ngoài ASCII thành ba ký tự |
 | Dòng "bị từ chối" trong kiểm toán | 5 mỗi cặp, 200 cả `api`, mỗi 10 phút | Cộng vào dòng tổng | Kế hoạch; 200 là đoán |
 | `detail` của một dòng kiểm toán | 16 KiB | Lỗi, thao tác bị huỷ | Người viết chọn |
 | Giữ khoá kiểm toán mà không làm gì | 10 giây | PostgreSQL cắt kết nối | Đoán |
@@ -548,6 +563,8 @@ Giữa 05 và 06, trang đăng nhập đã có trần băm và đếm theo tài 
 | Một địa chỉ thử nhiều tên; 10.000 lần sai chỉ thành vài dòng kiểm toán, không có tên lạ | `TestLogin_Spray_T50`, `TestAudit_FailuresFolded` | 06 |
 | CSP ở mọi đường; chuỗi độc ở mọi trang, đọc lại bằng `x/net/html` | `TestWeb_CSPOnEveryRoute_T04`, `TestWeb_EvilStrings_T04` | 05, 07, 08 |
 | Tắt JavaScript vẫn đăng nhập, đóng được | `TestWeb_WorksWithoutScript` | 08 |
+| Hai người đóng cùng lúc: người thua thấy ai đã đóng và là gì | `TestWeb_CloseConcurrently`, `TestWeb_AlreadyClosed` | 08 |
+| Người chỉ được xem không có nút, gửi thẳng thì 403 | `TestWeb_ViewerCannotTriage` | 08 |
 | Giờ luôn có độ lệch; đổi múi giờ thì `alert_id` không đổi | `TestReason_ShowsOffset`, `TestRule_WindowIgnoresTimeZone_INV05` | 10 |
 | Nâng từ bản có dữ liệu cũ, rồi khôi phục thử trên lược đồ mới | `make single-check`, `make recovery-test` | 01, 11 |
 

@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/netip"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -13,6 +15,32 @@ import (
 )
 
 // Đổi trạng thái cảnh báo cùng dòng kiểm toán (LLD 07 mục 3.6). REST và trang web đi cùng một đường này.
+
+// MaxNote là trần ghi chú khi đóng, tính bằng byte (LLD 04 mục 5).
+const MaxNote = 4 << 10
+
+// Ba lý do một lần đóng bị từ chối trước khi tới kho. Chữ của chúng là chi tiết của lời từ chối trong REST; trang web
+// dịch chúng sang tiếng Việt.
+var (
+	ErrVerdict     = errors.New("verdict must be true_positive, false_positive or benign")
+	ErrNoteTooLong = errors.New("note is at most 4096 bytes")
+	ErrNoteNUL     = errors.New("note must not contain a NUL character")
+)
+
+// CheckClose kiểm kết luận và ghi chú của một lần đóng, cùng một phép cho REST và trang web. NUL bị từ chối vì
+// PostgreSQL không giữ được nó trong cột text. Lỗi trả về là một trong ba biến ở trên, trả thẳng không bọc, nên
+// trang web tra câu tiếng Việt bằng một map.
+func CheckClose(v alert.Verdict, note string) error {
+	switch {
+	case !v.Valid():
+		return ErrVerdict
+	case len(note) > MaxNote:
+		return ErrNoteTooLong
+	case strings.ContainsRune(note, 0):
+		return ErrNoteNUL
+	}
+	return nil
+}
 
 // Tên thao tác trong kiểm toán.
 const (

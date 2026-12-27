@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -61,6 +62,18 @@ func (f *fakeAlerts) Counts(_ context.Context, _ contract.Scope, _ int) (alert.C
 	return f.counts, f.err
 }
 
+// Get cài web.Alerts: cảnh báo trong rows mang mã id mà scope được xem, như kho thật.
+func (f *fakeAlerts) Get(_ context.Context, scope contract.Scope, id string) (alert.Alert, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.rows {
+		if a.ID == id && scope.Covers(a.SourceIDs) {
+			return a, f.err
+		}
+	}
+	return alert.Alert{}, cmp.Or(f.err, alert.ErrNotFound)
+}
+
 // lastList trả lần gọi List gần nhất, dừng bài khi chưa có lần nào.
 func (f *fakeAlerts) lastList(t *testing.T) listCall {
 	t.Helper()
@@ -88,9 +101,18 @@ func bruteForce() alert.Alert {
 // alertsHandler dựng cổng có trang, kho cảnh báo giả store, và phiên "token-cu" của who.
 func alertsHandler(t *testing.T, store *fakeAlerts, who auth.Principal, edit ...func(*api.HandlerConfig)) (*api.Handler, *fakeAuth) {
 	t.Helper()
+	return webHandler(t, store, &fakeTriage{}, &fakeHistory{}, who, edit...)
+}
+
+// webHandler dựng cổng có trang trên ba kho giả, với phiên "token-cu" của who.
+func webHandler(t *testing.T, store *fakeAlerts, triage *fakeTriage, history *fakeHistory, who auth.Principal,
+	edit ...func(*api.HandlerConfig),
+) (*api.Handler, *fakeAuth) {
+	t.Helper()
 	f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Auth: f, Alerts: store, InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
+		Auth: f, Alerts: store, Triage: triage, History: history, InstallID: install, Metrics: prometheus.NewRegistry(),
+		Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
