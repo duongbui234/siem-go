@@ -1,6 +1,6 @@
 # 09: Đổi mật khẩu, đóng phiên khác
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** web, auth
 **Thiết kế:** mục 3.5, 3.7 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)

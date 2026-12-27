@@ -1,6 +1,6 @@
 # 11: Bật trên bản cài hằng ngày
 
-**Status:** needs-triage
+**Status:** ready-for-human
 **Loại:** ops
 **Khu vực:** ops
 **Thiết kế:** mục 2, 6, 8 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)
@@ -18,4 +18,4 @@
 - [ ] Để trống `SIEM_API_TOKEN` nếu bạn không còn dùng `curl` với nó
 - [ ] Lượt khôi phục thử do timer chạy kế tiếp đạt trên lược đồ mới
 - [ ] Tài liệu khôi phục có câu: xem lại `siemctl user list`, vì người bị khoá sau lúc sao lưu sẽ vào lại được
-- [ ] **Cần ddevtk:** dùng một tuần, ghi lại chỗ vướng trước khi viết LLD của đợt 2
+- [ ] **Cần ddevtk:** dùng một tuần, ghi chỗ vướng vào `## Comments`. Không chặn đợt 2

@@ -1,6 +1,6 @@
 # 04: Một chỗ kiểm quyền cho REST
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** api, alert, contract, ingest
 **Thiết kế:** mục 3.1, 3.2, 3.3, 3.10 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)

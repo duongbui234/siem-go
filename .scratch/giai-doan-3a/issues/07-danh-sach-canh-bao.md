@@ -1,6 +1,6 @@
 # 07: Danh sách cảnh báo
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** web, alert, api
 **Thiết kế:** mục 3.7, 5 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)

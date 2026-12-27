@@ -1,6 +1,6 @@
 # 05: Đăng nhập trên trình duyệt
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** auth, api, web, app
 **Thiết kế:** mục 3.1, 3.4, 3.7, 4 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)

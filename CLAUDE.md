@@ -21,7 +21,9 @@ nano là AGPL-3.0, siem-go là MIT. Không đọc, không chép mã nguồn nano
 
 ## Thiết kế trước mã
 
-- Mỗi giai đoạn của kế hoạch bắt đầu bằng LLD và ticket, ddevtk duyệt rồi mới có mã. Mã làm khác thiết kế thì sửa LLD trong cùng commit.
+- ddevtk quyết lúc **grill**. Grill xong thì Claude viết spec và **mọi** ticket của giai đoạn đó trong một lượt, không chia theo đợt (ddevtk, 27/12/2026).
+- LLD vẫn có trước mã, viết ngay trước đợt dùng nó. LLD do Claude viết thì ddevtk đã đồng ý sẵn: đủ mười câu đầu của tiêu chí là làm, không chờ duyệt (ddevtk, 27/12/2026). Mã làm khác thiết kế thì sửa LLD trong cùng commit.
+- Vẫn dừng lại hỏi riêng khi cần ADR, hoặc khi LLD phải chọn cách yếu hơn điều đã chốt lúc grill.
 - Đổi hợp đồng (API, lược đồ, công thức định danh, cú pháp truy vấn, tệp luật), biên tin cậy hay chiều phụ thuộc giữa các gói thì cần ADR trước. ADR đã Chấp nhận không sửa nội dung; muốn đổi thì viết ADR mới "Thay thế ADR-xxxx".
 - Nguồn của sự kiện luôn lấy từ danh tính kết nối (token, sau này là chứng chỉ), không bao giờ từ nội dung log.
 - Trả 200 nghĩa là đã bền. Không có ngoại lệ.

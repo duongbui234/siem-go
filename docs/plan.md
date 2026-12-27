@@ -2,6 +2,8 @@
 
 **Trạng thái:** Hướng đi và phạm vi đã duyệt (ddevtk, 23/12/2026). Chi tiết từng giai đoạn ở [ke-hoach/](ke-hoach/README.md), chốt dần qua từng lần grill.
 
+**Thay đổi 27/12/2026 (4):** ddevtk đồng ý sẵn với LLD do Claude viết, và muốn spec cùng ticket viết một lượt cho cả giai đoạn (mục 2). LLD 07 đã duyệt; [spec và 62 ticket](../.scratch/giai-doan-3a/spec.md) phủ cả 3A. Việc kế: ticket 01.
+
 **Thay đổi 27/12/2026 (3):** bản nháp [LLD 07](thiet-ke/07-nguoi-dung-va-web.md) và [11 ticket](../.scratch/giai-doan-3a/spec.md) cho đợt 1 của 3A, chờ ddevtk duyệt.
 
 **Thay đổi 27/12/2026 (2):** grill 3A xong hai vòng, [kết quả ở mục 9 của kế hoạch 3A](ke-hoach/giai-doan-3a.md#9-câu-cần-chốt-khi-grill); duyệt ADR-0046 đến 0048. Việc kế: LLD và ticket của đợt 1.
@@ -14,7 +16,7 @@
 
 Đích là một SIEM cài xong là dùng được, thiết kế để chạy trên ba máy và mất một máy vẫn không mất log đã nhận ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Mọi thứ tới bản 1.0 làm và thử trên một máy của ddevtk. Claude viết mã, ddevtk đọc, chạy thử và duyệt. Mỗi ticket có mã kèm một bài học Go.
 
-**Đang ở:** [giai đoạn 1](ke-hoach/giai-doan-1.md) xong ngày 25/12/2026: đủ 31 ticket, chín bài thoát đạt ([kết quả](../.scratch/giai-doan-1/spec.md#kết-quả-thoát)); đã gắn tag `v0.1.0`. [Giai đoạn 2](ke-hoach/giai-doan-2.md) grill xong cùng ngày; [LLD 05](thiet-ke/05-doi-soat-va-ban-luu.md) cho nửa đầu và cách chia 23 ticket đã duyệt; mã của nửa đầu xong ngày 25/12/2026, [Backblaze thật đã thử](nghien-cuu/2026-12-26-thu-backblaze.md) ngày 26/12/2026 và đạt; bản cài hằng ngày đã gửi bản lưu và bản sao lưu ra đó, lượt khôi phục tự động đầu tiên đã đạt ngày 27/12/2026 ([kết quả tới giờ](../.scratch/giai-doan-2/spec.md#kết-quả-thoát)). [LLD 06](thiet-ke/06-bao-dong-va-thong-bao.md) cho nửa sau đã duyệt ngày 26/12/2026; đang viết mã theo 14 ticket, số 27 tới 40. [Giai đoạn 0](ke-hoach/giai-doan-0.md) xong ngày 24/12/2026: đủ 24 ticket, bảy bài thoát đạt ([kết quả](../.scratch/giai-doan-0/spec.md#kết-quả-thoát)). 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
+**Đang ở:** [giai đoạn 1](ke-hoach/giai-doan-1.md) xong ngày 25/12/2026: đủ 31 ticket, chín bài thoát đạt ([kết quả](../.scratch/giai-doan-1/spec.md#kết-quả-thoát)); đã gắn tag `v0.1.0`. [Giai đoạn 2](ke-hoach/giai-doan-2.md) grill xong cùng ngày; [LLD 05](thiet-ke/05-doi-soat-va-ban-luu.md) cho nửa đầu và cách chia 23 ticket đã duyệt; mã của nửa đầu xong ngày 25/12/2026, [Backblaze thật đã thử](nghien-cuu/2026-12-26-thu-backblaze.md) ngày 26/12/2026 và đạt; bản cài hằng ngày đã gửi bản lưu và bản sao lưu ra đó, lượt khôi phục tự động đầu tiên đã đạt ngày 27/12/2026 ([kết quả tới giờ](../.scratch/giai-doan-2/spec.md#kết-quả-thoát)). [LLD 06](thiet-ke/06-bao-dong-va-thong-bao.md) cho nửa sau đã duyệt ngày 26/12/2026; đang viết mã theo 14 ticket, số 27 tới 40. [Giai đoạn 3A](ke-hoach/giai-doan-3a.md) grill xong ngày 27/12/2026, đủ [62 ticket](../.scratch/giai-doan-3a/spec.md), chưa có mã. [Giai đoạn 0](ke-hoach/giai-doan-0.md) xong ngày 24/12/2026: đủ 24 ticket, bảy bài thoát đạt ([kết quả](../.scratch/giai-doan-0/spec.md#kết-quả-thoát)). 15 ticket của [lát cắt 1 cũ](../.scratch/lat-cat-1/spec.md) đã ngừng.
 
 ## 1. Đích
 
@@ -31,7 +33,7 @@ Và một điều cho riêng dự án này: ddevtk giải thích được từng
 ## 2. Nhịp làm việc
 
 1. **Grill.** ddevtk hỏi vặn kế hoạch của **một** giai đoạn, chốt từng câu ở mục 9 của tệp đó. Chưa chốt xong thì chưa viết gì khác.
-2. **Thiết kế.** Từ điều đã chốt, Claude viết LLD trong `docs/thiet-ke/` và các ticket trong `.scratch/`. ddevtk duyệt trước khi có mã.
+2. **Thiết kế.** Từ điều đã chốt, Claude viết spec và mọi ticket của giai đoạn trong `.scratch/`, một lượt. LLD trong `docs/thiet-ke/` viết ngay trước đợt dùng nó, và ddevtk đồng ý sẵn ([quy trình mục 2.4](quy-trinh-ky-thuat.md#24-lld)). Cần ADR hay phải chọn cách yếu hơn thì hỏi riêng.
 3. **Ticket.** Mỗi ticket là một lát nhỏ chạy được. Mã, test, sửa LLD (nếu khác) và bài học nằm trong cùng commit.
 4. **Đọc.** ddevtk đọc bài học, chạy phần "Thử phá", hỏi lại chỗ chưa rõ.
 5. **Thoát giai đoạn.** Chạy đủ bài thử để thoát, ghi kết quả vào spec, cập nhật "Đang ở" và câu "được phép nói" trong README. Rồi grill giai đoạn kế, sau khi sửa kế hoạch của nó theo điều vừa học.

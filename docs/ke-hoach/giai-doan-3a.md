@@ -1,6 +1,6 @@
 # Giai đoạn 3A: Màn hình và con người
 
-**Trạng thái:** Grill xong hai vòng ngày 27/12/2026 (ddevtk). [LLD 07](../thiet-ke/07-nguoi-dung-va-web.md) và 11 ticket của đợt 1 là bản nháp, chờ duyệt. Trước khi grill đã soát lại theo mã giai đoạn 2 và [đo trước](../nghien-cuu/2026-12-27-do-truoc-giai-doan-3.md). Chưa có mã.
+**Trạng thái:** Grill xong hai vòng ngày 27/12/2026 (ddevtk). [LLD 07](../thiet-ke/07-nguoi-dung-va-web.md) cho đợt 1 đã duyệt; [spec và 62 ticket](../../.scratch/giai-doan-3a/spec.md) phủ cả bốn đợt. LLD của đợt 2, 3, 4 là ticket đầu của mỗi đợt. Trước khi grill đã soát lại theo mã giai đoạn 2 và [đo trước](../nghien-cuu/2026-12-27-do-truoc-giai-doan-3.md). Chưa có mã.
 
 **Cần xong trước:** mã của [giai đoạn 1](giai-doan-1.md) và [2](giai-doan-2.md), đã có. Khôi phục thử đã đạt một lượt, đủ theo G2-10. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0019](../adr/0019-web-html-template.md), [0020](../adr/0020-san-pham-ha-mot-to-chuc.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0041](../adr/0041-luat-lam-sap-jobs.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md); [0046](../adr/0046-tai-khoan-rieng-cho-api.md), [0047](../adr/0047-chuyen-moi-tren-canh-bao-da-xu-ly.md), [0048](../adr/0048-mot-mui-gio-cho-ban-cai.md). **Tag khi xong:** không có; `v0.3.0` đặt sau 3C.
 
@@ -67,7 +67,8 @@ Chưa có dòng nào dùng `html/template`, SSE, `net.PacketConn`. Cửa HTTP tr
 - **TLS cho cổng 8086, và đổi chứng chỉ khi đang chạy cho cả hai cổng** (3A.6d). Cổng 8444 đã có TLS từ 1.3. Không có TLS thì web chỉ mở được trên chính máy đó (T-21).
 - **Đường đếm nhanh** cho câu gom cả ngày (3A.4e): đo rồi, đường hiện có mất khoảng 10 giây ở 86 triệu sự kiện, NFR-21 cần 3 giây.
 - Loại luật "ít hơn N", mà giai đoạn 1 từ chối để TD-16 không sinh ra.
-- Trả nợ: TD-04 (3A.1), TD-37 (3A.3b, vì từ đó `events.norm` có hai bên ghi), TD-15 và TD-30 (3A.5), TD-40 (3A.6c), TD-28 (3A.6d).
+- Luật không có `stats`, mỗi sự kiện khớp một tín hiệu, có trần (mục 6).
+- Trả nợ: TD-04 (3A.1), TD-37 (3A.5b, vì từ đó `events.norm` có hai bên ghi), TD-15 và TD-30 (3A.5), TD-40 (3A.6c), TD-28 (3A.6d).
 
 **Không làm:**
 
@@ -118,7 +119,7 @@ Kẻ ở `45.9.1.2` thử mật khẩu 12 lần, từ 09:03:50 tới 09:06:20, �
 
 ## 5. Các lát, theo thứ tự làm
 
-Mã khối giữ nguyên. Chữ cái sau mã là lát của khối đó, vì bốn khối phải làm xen kẽ nhau.
+Mã khối giữ nguyên. Chữ cái sau mã là lát của khối đó, vì bốn khối phải làm xen kẽ nhau. Cột cuối là số dự kiến lúc grill; danh sách thật, và những chỗ đổi thứ tự, ở [spec](../../.scratch/giai-doan-3a/spec.md#cách-chia-ticket).
 
 | Khối | Lát | Cần trước | Số ticket dự kiến |
 |---|---|---|---|
@@ -152,7 +153,7 @@ Mã khối giữ nguyên. Chữ cái sau mã là lát của khối đó, vì b�
 | 3A.3b | Đẩy bản sao ra ngoài, `siemctl audit verify` | 3A.3a, 2.3 | 1 |
 | Thoát | Chạy trọn mục 7, đo NFR-21 | tất cả | 1 |
 
-Tổng khoảng 49 ticket. Việc cần bạn ngồi máy (Keycloak, tự đi hết đường trên trình duyệt, bài 9 và 10 của mục 7) dồn vào ticket "Thoát", không chặn lát nào. Đợt 4 không được đảo lên trước: trước nó, web chỉ nghe loopback nên chưa có mã hai lớp vẫn chấp nhận được.
+Dự kiến 49 ticket, chia ra thành 62. Việc cần bạn ngồi máy nằm ở năm ticket: ba lần bật trên bản cài hằng ngày sau đợt 1, 2, 3, lần mở ra mạng nhà, và ticket "Thoát" (Keycloak, bài 1, 9, 10 của mục 7). Chúng không chặn ticket có mã của đợt sau. Đợt 4 không được đảo lên trước: trước nó, web chỉ nghe loopback nên chưa có mã hai lớp vẫn chấp nhận được.
 
 **Khái niệm Go của giai đoạn:** `html/template`, SSE, `go/ast` để viết test quét mã, `crypto/*`, `net.PacketConn`, máy trạng thái bằng kiểu.
 
@@ -332,7 +333,7 @@ func Append(ctx context.Context, tx pgx.Tx, e Entry) error
 
 **Ra ngoài** (G3A-11): một việc trong `jobs` đọc `seq` lớn hơn mốc, ghi vào `events.norm` với nguồn `audit`, chờ Kafka xác nhận rồi mới dời mốc. Từ đó nó đi như mọi log: ClickHouse, Parquet, kho đối tượng mà `jobs` chỉ có quyền thêm. Đăng nhập là lớp OCSF 3002, nên luật dò mật khẩu bắt được cả việc dò mật khẩu của chính siem-go. `siemctl audit verify` tính lại chuỗi và so băm với bản sao.
 
-Từ lát này `events.norm` có **hai** bên ghi, `normalizer` và `jobs`, mà mỗi bên chỉ đếm byte của mình khi mất số đo hàng đợi (TD-37). Trả ngay ở đây theo cách ADR-0042 đã chọn: mỗi bên nhân phần mình ghi với số bên đang ghi, hôm nay là 2. `jobs` cũng dừng ở 90% như `normalizer`. 3C.2 thay số 2 bằng số bản đang sống.
+`events.norm` có **hai** bên ghi, `normalizer` và `jobs`, từ lúc có tín hiệu (3A.5b), mà mỗi bên chỉ đếm byte của mình khi mất số đo hàng đợi (TD-37). Vì vậy TD-37 trả ở 3A.5b, trước lát này, theo cách ADR-0042 đã chọn: mỗi bên nhân phần mình ghi với số bên đang ghi, lúc đó là 2. `jobs` cũng dừng ở 90% như `normalizer`. 3C.2 thay số 2 bằng số bản đang sống.
 
 Nguồn `audit` và `findings` không có dòng trong bảng nguồn, nên không có lớp thời hạn. Cả hai dùng lớp 0 (90 ngày, đổi được bằng `siemctl retention set`) cho tới khi có người cần khác; bản lưu ngoài máy vẫn giữ 12 tháng.
 

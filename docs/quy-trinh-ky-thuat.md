@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 27/12/2026:** ddevtk đồng ý sẵn với LLD do Claude viết, và muốn spec cùng ticket viết một lượt cho cả giai đoạn đã grill. Sửa mục 2.1, 2.4, 2.5 và 3.4.
+
 Một người đọc và duyệt (ddevtk), một tác giả (Claude), hai mục đích: dựng một SIEM hoàn chỉnh chịu được mất một máy, và học Go qua từng phần của nó. Mục đích thứ hai không bao giờ là lý do làm mục đích thứ nhất yếu đi ([ADR-0020](adr/0020-san-pham-ha-mot-to-chuc.md)). Quy trình chỉ giữ phần tạo ra chất lượng hoặc dạy được điều gì đó.
 
 Lấy lại vì sản phẩm cần: mức phục vụ và ngân sách lỗi (giai đoạn 2), runbook và diễn tập (giai đoạn 4), bản phát hành có chữ ký (giai đoạn 6). Vẫn bỏ: RFC có thời hạn góp ý, lịch trực, nhánh phát hành, LTS, ánh xạ SSDF, ASVS, SLSA.
@@ -30,7 +32,7 @@ Số mục 2.3, 2.5, 3.1 và 3.4 giữ như bản cũ vì mã và tài liệu kh
 |---|---|---|
 | Sửa lỗi, refactor không đổi hành vi | Thân commit | Không |
 | Đổi hành vi bên trong một gói | Sửa LLD trong cùng commit với mã | Không, trừ khi khác điều đã duyệt |
-| Một giai đoạn mới của kế hoạch | Chốt các câu ở mục 9 của tệp trong `docs/ke-hoach/`, rồi LLD mới và các ticket | Có, hai lần: lúc grill và lúc duyệt LLD |
+| Một giai đoạn mới của kế hoạch | Chốt các câu ở mục 9 của tệp trong `docs/ke-hoach/`, rồi spec và mọi ticket của giai đoạn trong một lượt; LLD viết ngay trước đợt dùng nó | Có, một lần, lúc grill. LLD thì đã đồng ý sẵn (mục 2.4) |
 | Đổi hợp đồng (`quy-tac-code.md` mục 9), biên tin cậy, chiều phụ thuộc giữa các gói, thêm phần mềm hạ tầng | ADR, rồi sửa LLD | Có |
 
 ### 2.2 RFC
@@ -45,7 +47,12 @@ Không dùng nữa: với một người duyệt, ADR ở trạng thái Đề xu
 
 ### 2.4 LLD
 
-Một LLD cho mỗi giai đoạn (giai đoạn 3 có ba), ở `docs/thiet-ke/NN-ten.md`, theo [khuôn](mau/lld.md). Nó phải đủ để người khác viết mã mà không phải đoán: dạng của yêu cầu và phản hồi, lược đồ, interface, trần, thứ tự các bước, hành vi khi từng thứ hỏng. DDL và câu SQL trong LLD phải **đã chạy** trên phiên bản thật trước khi xin duyệt.
+Một LLD cho mỗi giai đoạn, hoặc cho mỗi đợt khi giai đoạn dài (3A có bốn), ở `docs/thiet-ke/NN-ten.md`, theo [khuôn](mau/lld.md). Nó phải đủ để người khác viết mã mà không phải đoán: dạng của yêu cầu và phản hồi, lược đồ, interface, trần, thứ tự các bước, hành vi khi từng thứ hỏng. DDL và câu SQL trong LLD phải **đã chạy** trên phiên bản thật trước khi có mã.
+
+ddevtk đồng ý sẵn với LLD do Claude viết (27/12/2026), nên trả lời đủ mười câu đầu ở mục 2.5 là bắt đầu viết mã. Hai trường hợp vẫn phải dừng và hỏi **riêng chỗ đó**, không hỏi lại cả tài liệu:
+
+- LLD cần một ADR mới, hoặc trái một ADR đã Chấp nhận.
+- LLD phải chọn cách yếu hơn điều đã chốt lúc grill (QT-6), hoặc một phép thử cho kết quả làm đổi điều đã chốt.
 
 ### 2.5 Tiêu chí đủ thiết kế
 
@@ -61,7 +68,7 @@ LLD đủ để bắt đầu viết mã khi trả lời được cả 11 câu. D
 8. Kế hoạch test, gồm ca hỏng.
 9. Chuyển từ mã hiện có sang thế nào mà cây mã luôn xanh.
 10. Việc còn mở không chặn mã; việc nào chặn thì đã thử trước.
-11. ddevtk đã duyệt.
+11. Không còn chỗ nào phải hỏi riêng ddevtk (mục 2.4); có thì đã hỏi và đã ghi câu trả lời.
 
 ## 3. Tổ chức codebase
 
@@ -123,7 +130,7 @@ Tệp markdown trong `.scratch/`, theo [agents/issue-tracker.md](agents/issue-tr
 
 - Commit thẳng lên `main`, không nhánh, không PR. `make check` xanh trước mỗi commit; push ngay sau đó để CI chạy. CI đỏ thì sửa trước mọi việc khác.
 - Conventional Commits. Thân commit nói **vì sao**; xong ticket thì có dòng `Issue: .scratch/…`, đổi `Status:` của ticket trong cùng commit. Không có dòng ghi công AI.
-- Claude viết, ddevtk duyệt. Chỉ ghi "Chấp nhận (ddevtk, ngày)" khi ddevtk đã nói vậy.
+- Claude viết, ddevtk duyệt. Chỉ ghi "Chấp nhận (ddevtk, ngày)" ở ADR khi ddevtk đã nói vậy. LLD thì ghi "Đã duyệt theo uỷ quyền 27/12/2026".
 - Có người thứ hai cùng viết mã thì quay lại nhánh ngắn và PR; sửa mục này trước.
 
 ## 4. Kiểm thử

@@ -1,6 +1,6 @@
 # 01: `api` có tài khoản PostgreSQL riêng
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** platform, api, ops
 **Thiết kế:** mục 3.9, 4 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)

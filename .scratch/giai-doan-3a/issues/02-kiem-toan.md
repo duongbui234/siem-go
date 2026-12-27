@@ -1,6 +1,6 @@
 # 02: Mỗi lệnh `siemctl` để lại một dòng không sửa lén được
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** audit, siemctl, platform
 **Thiết kế:** mục 3.6, 4 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)

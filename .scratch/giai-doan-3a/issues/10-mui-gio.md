@@ -1,6 +1,6 @@
 # 10: Giờ theo múi giờ của bản cài
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** platform, siemctl, web, alert, notify, ops
 **Thiết kế:** mục 3.8 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)

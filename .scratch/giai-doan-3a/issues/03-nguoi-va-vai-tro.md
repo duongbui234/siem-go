@@ -1,6 +1,6 @@
 # 03: Tạo người và vai trò bằng `siemctl`
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** auth, siemctl, contract
 **Thiết kế:** mục 3.3, 3.5, 4 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)

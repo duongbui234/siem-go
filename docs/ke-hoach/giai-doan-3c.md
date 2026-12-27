@@ -36,7 +36,7 @@ make drill-rolling FROM=v0.3.0-rc.1 TO=HEAD    # nâng từng tiến trình rồ
 | `internal/ingest`: syslog TLS và `POST /ingest`; Kafka đứng thì trả 503 mà `/readyz` vẫn 200 | HEC, OTLP, syslog UDP và TCP (3A.7) |
 | `internal/ingest/conn.go`: địa chỉ người gửi là `RemoteAddr()`; lúc tắt thì ngừng đọc ngay | Sau cân bằng tải, `RemoteAddr()` là địa chỉ cân bằng tải. Dữ liệu đã tới socket mà chưa đọc thì mất |
 | `ingest.queue_bytes` 8 MiB mỗi nguồn, `ingest.total_queue_bytes` 64 MiB cả tiến trình; mỗi cửa tối đa 1.024 kết nối | Hạn mức theo giây cho từng nguồn; trần kết nối theo nguồn (TD-33) |
-| `kafkax.Fill`: đo hàng đợi, dừng ở 90% | Mất số đo thì mỗi bản chỉ đếm byte của mình. 3A.3b đã nhân với số bên ghi cố định; ở đây phải là số bản đang sống (TD-37) |
+| `kafkax.Fill`: đo hàng đợi, dừng ở 90% | Mất số đo thì mỗi bản chỉ đếm byte của mình. 3A.5b đã nhân với số bên ghi cố định; ở đây phải là số bản đang sống (TD-37) |
 | `internal/lease`: quyền chạy, thế hệ, trả quyền khi tắt; dùng cho luật và mọi việc nền | Không thiếu |
 | `internal/platform/kafkax`: nhận ra lúc bị loại khỏi nhóm đọc (`ErrFenced`), không tự commit | Không thiếu; `matcher` (3B.4) dùng lại |
 | `internal/sink`: test hai bản chia lại, bị loại khi đang ghi, bị giết sau khi ghi | Test hai bản cho `matcher`, `jobs`, `normalizer`; test dừng hình tiến trình thật |

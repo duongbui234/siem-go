@@ -5,7 +5,7 @@ Khuôn LLD (quy-trinh-ky-thuat.md mục 2.4). Chép thành docs/thiet-ke/NN-ten.
 commit mã đầu tiên. Xoá các comment hướng dẫn khi viết xong. Mẫu đã điền: docs/thiet-ke/01-lat-cat-dau.md.
 -->
 
-**Trạng thái:** Bản nháp. <!-- Bản nháp; Đã duyệt (ddevtk, ngày); Thay thế bởi (tài liệu mới). -->
+**Trạng thái:** Bản nháp. <!-- Bản nháp; Đã duyệt theo uỷ quyền 27/12/2026; Thay thế bởi (tài liệu mới). -->
 
 **Thuộc giai đoạn:** <!-- docs/ke-hoach/giai-doan-N.md --> **Ticket:** <!-- .scratch/… -->
 
@@ -25,7 +25,7 @@ Tích từng ô khi tài liệu đã trả lời, kèm mục trả lời. Chưa 
 - [ ] 8. Kế hoạch test, gồm ca hỏng
 - [ ] 9. Chuyển đổi từ mã hiện có
 - [ ] 10. Việc còn mở không chặn mã
-- [ ] 11. ddevtk đã duyệt
+- [ ] 11. Không còn chỗ nào phải hỏi riêng ddevtk: cần ADR, hay yếu hơn điều đã chốt lúc grill
 
 ## 1. Phạm vi
 

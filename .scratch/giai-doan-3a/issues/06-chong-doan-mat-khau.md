@@ -1,6 +1,6 @@
 # 06: Đoán mật khẩu thì chậm dần
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** auth, audit
 **Thiết kế:** mục 3.4, 3.6, 5 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)

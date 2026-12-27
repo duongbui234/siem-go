@@ -1,8 +1,10 @@
 # LLD 07. Người dùng, quyền, kiểm toán và những trang web đầu tiên
 
-**Trạng thái:** Bản nháp, chờ ddevtk duyệt cùng 11 ticket và chín chỗ ở mục 12. Chưa có mã.
+**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Chưa có mã.
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 1: các lát 3A.1a, 3A.1b, 3A.3a, 3A.6a. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 01 tới 11 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
+
+**Thay đổi 27/12/2026 (2):** 3A.1c không thu hết quyền sửa trạng thái của `siem_app`, vì ADR-0047 cần một phần quyền đó (mục 11).
 
 **Thay đổi 27/12/2026:** bản đầu.
 
@@ -20,7 +22,7 @@
 - [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
 - [x] 9. Chuyển đổi từ mã hiện có (mục 8)
 - [x] 10. Việc còn mở không chặn mã (mục 11)
-- [ ] 11. ddevtk đã duyệt
+- [x] 11. ddevtk đã duyệt (27/12/2026)
 
 ## 1. Phạm vi
 
@@ -509,13 +511,13 @@ Giữa 05 và 06, trang đăng nhập đã có trần băm và đếm theo tài 
 ## 11. Nợ và việc còn mở
 
 - **TD-04** còn tới 3A.1c: token tĩnh, khoá ký con trỏ sinh theo tiến trình.
-- Thu quyền sửa trạng thái cảnh báo của `siem_app` ở 3A.1c (mục 3.9).
+- Thu quyền ghi `verdict`, `note`, `closed_at` của `siem_app` ở 3A.1c (mục 3.9). Nó **giữ** `status`, `acknowledged_at`, vì [ADR-0047](../adr/0047-chuyen-moi-tren-canh-bao-da-xu-ly.md) bắt `jobs` đưa cảnh báo đã nhận về "mới". Hai `CHECK` của bảng chặn phần còn lại; đã thử trên PostgreSQL 18.7 ngày 27/12/2026: về "mới" được, đóng, mở lại và sửa kết luận đều bị từ chối. Cái mất: chiếm được `jobs` thì vẫn đánh dấu "đã nhận" được một cảnh báo mới.
 - Khôi phục từ bản sao lưu làm chuỗi kiểm toán quay về dòng cũ rồi viết tiếp, trong khi bản sao ngoài đã có những `seq` đó. 3A.3b phải phân biệt chuyện này với bị sửa.
 - Có TLS (3A.6d) thì đổi tên cookie sang tiền tố `__Host-`: mọi người đăng nhập lại một lần.
 
-## 12. Cần ddevtk xem
+## 12. Chín chỗ kế hoạch không nói
 
-Chín chỗ kế hoạch không nói, hoặc tôi làm khác kế hoạch.
+Hoặc tôi làm khác kế hoạch. ddevtk đã đồng ý ngày 27/12/2026.
 
 | # | Chỗ | Được | Cái mất |
 |---|---|---|---|
@@ -526,5 +528,5 @@ Chín chỗ kế hoạch không nói, hoặc tôi làm khác kế hoạch.
 | E | Không có danh sách mật khẩu đã lộ (mục 3.5) | Không nhúng thêm tệp lớn | **Yếu hơn:** một câu 15 ký tự từng bị lộ vẫn được nhận. NIST đòi có danh sách này. Thêm sau được |
 | F | Tên không có thật ghi là `unknown` (mục 3.6) | Mật khẩu gõ nhầm ô không nằm mãi trong kiểm toán | Không biết kẻ tấn công đã thử những tên nào |
 | G | Vai trò tự tạo không tự nhận quyền mới (mục 3.3) | Không ai được thêm quyền mà không có người cho | Đợt 2 có tìm kiếm, bạn phải chạy lại `role update` cho từng vai trò tự tạo |
-| H | `siem_app` còn sửa được trạng thái cảnh báo thêm một đợt (mục 3.9) | Nâng cấp và quay lui không hỏng nút đóng | ADR-0046 chưa đúng trọn cho tới 3A.1c |
+| H | `siem_app` còn sửa được trạng thái cảnh báo thêm một đợt (mục 3.9) | Nâng cấp và quay lui không hỏng nút đóng | Tới 3A.1c, chiếm được `jobs` thì đóng được cảnh báo. Sau đó còn phần ghi ở mục 11 |
 | I | Đổi lỗi API sang tiếng Anh (mục 3.10) | Mã khớp quy tắc | Ai đang đọc `title` bằng mắt thì thấy chữ khác |

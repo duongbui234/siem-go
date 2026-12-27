@@ -1,6 +1,6 @@
 # 08: Xem và đóng một cảnh báo
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** web, api, alert
 **Thiết kế:** mục 3.7 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)

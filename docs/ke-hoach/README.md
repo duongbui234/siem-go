@@ -26,7 +26,7 @@ Mỗi giai đoạn một tệp. Tệp đó là nơi duy nhất ghi khối việc
 1. Đọc mục 1 và mục 4 của tệp: xong thì làm được gì, và một ví dụ đi hết đường.
 2. Mở mục 9, "Câu cần chốt". Mỗi câu có mã (`G1-3` là câu 3 của giai đoạn 1), các lựa chọn, đề nghị và cái mất. Trả lời "đồng ý" là nhận đề nghị.
 3. Câu chia theo vòng. Vòng 2 chỉ hỏi được khi vòng 1 đã chốt.
-4. Chốt xong một giai đoạn thì viết LLD và ticket của **riêng** giai đoạn đó, bạn duyệt, rồi mới có mã.
+4. Chốt xong một giai đoạn thì tôi viết spec và **mọi** ticket của riêng giai đoạn đó trong một lượt, rồi làm. LLD viết ngay trước đợt dùng nó và không chờ duyệt (ddevtk, 27/12/2026); chỗ nào cần ADR hay yếu hơn điều đã chốt thì tôi hỏi riêng.
 5. Điều chốt khi grill mà khác ADR đã duyệt thì viết ADR mới bổ sung hoặc thay thế.
 
 Đề nghị grill và làm xen kẽ: grill 0, làm 0, grill 1, làm 1. Các tệp sau sẽ sai ở vài chỗ khi tệp trước có mã thật, và sửa chúng lúc đó rẻ hơn grill hai lần.
