@@ -85,7 +85,7 @@ func newStack(t *testing.T) stack {
 	limits := search.DefaultLimits(installpkg.Lab)
 	limits.PageRows = 2 // ba sự kiện của kho giả thành hai trang
 	searches, err := search.New(search.Config{
-		DB: pool, Store: query.Store{Scanner: threeEvents{}}, Owners: keys, Limits: limits,
+		DB: pool, Store: query.Store{Scanner: threeEvents{}}, Lookup: emptyScanner{}, Owners: keys, Limits: limits,
 		Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
 	})
 	if err != nil {
@@ -554,22 +554,26 @@ func TestWeb_WorksWithoutScript(t *testing.T) {
 		t.Fatalf("đăng nhập xong, đường trong danh sách = %q", link)
 	}
 	page := visit(link, nil)
-	if got := forms(page); !slices.Equal(got, []string{link + "/ack", link + "/close"}) {
+	if got := forms(page); !slices.Equal(got, []string{"/search", link + "/ack", link + "/close"}) {
 		t.Fatalf("form = %q", got)
 	}
-	page = visit(forms(page)[0], url.Values{})
-	if got := forms(page); !slices.Equal(got, []string{link + "/close"}) || !strings.Contains(mainText(page), "Đã nhận") {
+	// Nút "Xem sự kiện" cũng là form thường: không JavaScript vẫn đặt được câu và tới trang của nó.
+	if shown := mainText(visit("/search", url.Values{"alert": {id}})); !strings.Contains(shown, "Trang tìm kiếm") {
+		t.Fatalf("bấm Xem sự kiện ra trang: %s", shown)
+	}
+	page = visit(link+"/ack", url.Values{})
+	if got := forms(page); !slices.Equal(got, []string{"/search", link + "/close"}) || !strings.Contains(mainText(page), "Đã nhận") {
 		t.Fatalf("sau khi nhận: form %q, %s", got, mainText(page))
 	}
-	page = visit(forms(page)[0], url.Values{"verdict": {"false_positive"}, "note": {"máy quét nội bộ\r\nđã hỏi đội hạ tầng"}})
+	page = visit(link+"/close", url.Values{"verdict": {"false_positive"}, "note": {"máy quét nội bộ\r\nđã hỏi đội hạ tầng"}})
 	shown := mainText(page)
 	for _, part := range []string{"Đã đóng", "bởi truc-1: Báo nhầm", "máy quét nội bộ đã hỏi đội hạ tầng"} {
 		if !strings.Contains(shown, part) {
 			t.Errorf("sau khi đóng thiếu %q: %s", part, shown)
 		}
 	}
-	if len(forms(page)) != 0 {
-		t.Errorf("cảnh báo đã đóng còn form %q", forms(page))
+	if got := forms(page); !slices.Equal(got, []string{"/search"}) {
+		t.Errorf("cảnh báo đã đóng còn form %q, muốn chỉ nút xem sự kiện", got)
 	}
 
 	stored, err := alert.NewStore(s.admin).Get(t.Context(), contract.AllSources(), id)
@@ -706,7 +710,7 @@ func TestWeb_TimeZoneFromInstall(t *testing.T) {
 
 // noEvents là kho sự kiện rỗng: api đòi một kho để khởi động, còn các bài dựng cả target không đặt câu tìm nào.
 func noEvents(func(bool)) (api.EventStore, error) {
-	return api.EventStore{Store: query.Store{Scanner: emptyScanner{}}, Close: func() error { return nil }}, nil
+	return api.EventStore{Store: query.Store{Scanner: emptyScanner{}}, Lookup: emptyScanner{}, Close: func() error { return nil }}, nil
 }
 
 // emptyScanner là kho không có sự kiện nào.
@@ -715,6 +719,11 @@ type emptyScanner struct{}
 // Scan cài query.Scanner.
 func (emptyScanner) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, error] {
 	return func(func(query.Row, error) bool) {}
+}
+
+// Event cài search.Lookup: kho trống không có sự kiện nào.
+func (emptyScanner) Event(context.Context, time.Time, string, query.Sources) (query.Record, bool, error) {
+	return query.Record{}, false, nil
 }
 
 // threeEvents là kho có ba sự kiện, đủ để kết quả phải lật trang.

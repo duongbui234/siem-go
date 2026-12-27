@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 2: các lát 3A.1c, 3A.4, 3A.6b. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 12 tới 26 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 28/12/2026 (ticket 17):** mục 3.10 viết lại theo mã: nút chỉ gửi mã cảnh báo, ba chỗ câu ra dư, điều kiện giờ tròn phải viết rõ, trang sự kiện hiện gì.
+
 **Thay đổi 28/12/2026:** bản đầu.
 
 Đọc [kế hoạch 3A](../ke-hoach/giai-doan-3a.md) và [ADR-0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md) trước. Kế hoạch nói **làm gì và vì sao**; tài liệu này nói **làm thế nào**, và ghi số đã đo.
@@ -485,9 +487,19 @@ gom trên hợp của hai phần (UNION ALL)
 
 ### 3.10 Từ cảnh báo tới log gốc
 
-Nút **Xem sự kiện** trên cảnh báo là form `POST /search`: biên dịch `rule_query` của cảnh báo, lấy bộ lọc (bỏ phần sau `stats`), thêm `trường = giá trị` cho từng thực thể, `earliest = window_start`, `latest = window_end`. Câu in ra bằng `writeExpr`, không nối chuỗi. Thực thể bị cắt (`entity_truncated`) thì dùng `STARTSWITH`; giá trị mang U+FFFD (byte hỏng đã thay) thì bỏ điều kiện đó và trang nói kết quả rộng hơn.
+Nút **Xem sự kiện** trên cảnh báo là form `POST /search` chỉ gửi **mã cảnh báo**; máy chủ đọc cảnh báo theo phạm vi của người bấm (cần `alerts.read`) rồi dựng câu. Chữ của kẻ tấn công không đi một vòng qua trình duyệt, vì ô form đi qua bộ lọc ký tự giấu mặt sẽ đổi nó thành chữ khác. Câu dựng bằng `query.Narrow`: biên dịch `rule_query`, lấy bộ lọc (bỏ phần sau `stats`), thêm `trường = giá trị` cho từng thực thể, `earliest = window_start`, `latest = window_end` viết theo múi giờ của bản cài, in bằng `writeExpr` rồi biên dịch lại chính chuỗi in ra; không nối chuỗi. Sau đó là một câu tìm thường: cùng quyền, cùng trần hàng chờ, cùng dòng kiểm toán `events.search`.
 
-`/events/{event_id}?time=2026-12-20T09:03:50.123Z` đọc `WHERE time = {t} AND event_id = {id} AND <nguồn> LIMIT 1`. Khoá sắp xếp bắt đầu bằng `toStartOfHour(time)`, nên kho chỉ đọc vài granule; không có `time` thì 400. Ngoài phạm vi là 404; hai bản trong kho hiện một lần. Trang có mọi trường đã chuẩn hoá, `raw_data`, `unmapped`, và mỗi giá trị là liên kết `/search?q=trường="giá trị"` (chỉ điền sẵn, người bấm tự chạy). Ký tự điều khiển, đảo chiều, byte hỏng hiện thành `⟨U+XXXX⟩`, `⟨\xNN⟩`.
+Ba chỗ câu có thể ra **nhiều** hơn số trên cảnh báo, không chỗ nào ra ít hơn, và trang cảnh báo nói rõ từng chỗ:
+
+- Thực thể có thể đã bị cắt (`entity_truncated` và giá trị dài sát trần, `alert.MayBeCut`): dùng `STARTSWITH`.
+- Giá trị mang U+FFFD (byte hỏng đã thay): bỏ điều kiện đó.
+- Thực thể là chữ có ký tự A–Z: `=` gập hoa thường (ADR-0017) còn `stats by` gom theo từng byte, nên "Root" và "root" là hai cảnh báo nhưng một câu (TD-50).
+
+Luật không còn biên dịch được thì không có nút, chỉ có câu nói chép truy vấn để tự tra.
+
+`/events/{event_id}?time=2026-12-20T09:03:50.123Z` đọc `WHERE toStartOfHour(time) = toStartOfHour({t}) AND time = {t} AND event_id = {id} AND <nguồn> ORDER BY ingest_time DESC LIMIT 1`. Khoá sắp xếp mở đầu bằng `toStartOfHour(time)`, nhưng ClickHouse 26.8 **không** tự suy điều kiện trên cột đó từ `time = {t}`: đo trên 200.000 dòng trải 100 giờ, thiếu dòng này kho đọc 56.192 dòng, có nó thì không quá 16.384 (`TestEvent_ReadsOnlyItsHour`). Không có `time` thì 400; mã sai dạng, không có hay ngoài phạm vi là cùng một 404; hai bản trong kho hiện một lần. Đọc một sự kiện không ghi dòng kiểm toán, như đọc trang kết quả.
+
+Trang có log gốc, mọi trường đã chuẩn hoá, `dns_query` (chỉ xem: không gọi tên được trong câu), `unmapped`, và các cột chỉ để xem (`received_at`, `ingest_time`, `source_auth`, `parser_version`, `ocsf_version`, `http_url`, `http_status`, `src_country`). Mỗi giá trị gọi tên được là liên kết `/search?q=trường=giá trị` (chỉ điền sẵn, người bấm tự chạy), trừ khi giá trị có ký tự giấu mặt hay byte hỏng, câu dài hơn 2 KiB, hay câu in ra không biên dịch lại đúng một phép bằng (`query.Equals`; tên khoá `unmapped` cũng do người gửi log đặt). Ký tự điều khiển, đảo chiều, byte hỏng hiện thành `⟨U+XXXX⟩`, `⟨\xNN⟩`; NUL đổi trước khi vào mẫu vì `html/template` tự đổi nó thành U+FFFD. Trong bảng kết quả, ô giờ là liên kết tới trang sự kiện khi bảng có cả cột `time` và `event_id`.
 
 ## 4. Dữ liệu
 
@@ -666,7 +678,9 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Huỷ tới ClickHouse; chủ và người khác | `TestSearch_CancelReachesClickHouse_T08`, `TestSearch_CancelOwnerOnly_Nano17` | 15 |
 | Giết `api`; PostgreSQL chết; SSE chậm; hạn và trần | `TestSearch_APIKilled`, `TestSSE_SlowReader`, `TestSearch_ExpiryAndCap_INV10` | 15 |
 | Trang: chuỗi độc, không JavaScript, quyền | `TestWeb_EvilStrings_T04_Search`, `TestWeb_SearchWithoutScript`, `TestWeb_SearchNeedsPermission`, `TestWeb_SearchRefused` | 16 |
-| Trang sự kiện: chuỗi độc, phạm vi | tên viết cùng mã | 17 |
+| Trang sự kiện: chuỗi độc, phạm vi | `TestWeb_EvilStrings_T04_Event`, `TestWeb_EventPage_Refused`, `TestSearch_Event`, `TestEvent_ReadOne_INV11` | 17 |
+| Trang sự kiện chỉ đọc giờ của nó | `TestEvent_ReadsOnlyItsHour` | 17 |
+| Câu từ cảnh báo | `TestNarrow`, `TestEquals`, `TestWeb_AlertEvents` | 17 |
 | Trình duyệt thật đi hết đường | `TestE2E_BrowserPath` | 17 |
 | Mỗi phép so, mỗi hàm một bảng ca | `TestCompare_Semantics_INV08`, `TestCompile_Comparisons`, `TestScan_NewComparisons_INV08`; hàm: bảng ca tên `_INV08`; `FuzzCompile`, `FuzzRoundTrip`, `FuzzEval` | 18, 19 |
 | Lệnh dòng, lệnh gom | `TestSearch_SortHeadWholeRange_Nano10`, `TestSearch_StatsOverLimit_INV10`, benchmark `rex` 1 triệu dòng | 20, 21 |

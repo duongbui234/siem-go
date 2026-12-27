@@ -391,6 +391,7 @@ type running struct {
 	in     *install
 	syslog string // địa chỉ cửa syslog TLS; rỗng khi target được chạy không có ingest
 	http   string // địa chỉ cửa HTTP; rỗng như syslog
+	api    string // địa chỉ cổng REST và trang web; rỗng khi target được chạy không có api
 	admin  string // địa chỉ cổng quản trị (/readyz, /metrics)
 	search *chquery.Client
 }
@@ -443,6 +444,9 @@ func (in *install) startTarget(t *testing.T, target string, opts ...app.Option) 
 	if target == "all" || target == "ingest" {
 		r.syslog = listenAddr(t, logs.String(), "syslog tls listening")
 		r.http = listenAddr(t, logs.String(), "http ingest listening")
+	}
+	if target == "all" || target == "api" {
+		r.api = listenAddr(t, logs.String(), "api listening")
 	}
 	return r
 }

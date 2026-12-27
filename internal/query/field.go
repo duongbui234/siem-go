@@ -124,6 +124,15 @@ func Fields() []Field {
 	return out
 }
 
+// KindOf trả kiểu của trường sự kiện tên name, hay 0 khi không có trường đó.
+func KindOf(name string) Kind {
+	f, ok := fieldByName(name)
+	if !ok {
+		return 0
+	}
+	return f.Kind()
+}
+
 // fieldByName tra một tên trường của sự kiện. Phân biệt hoa thường: tên trường luôn viết thường.
 func fieldByName(name string) (Field, bool) {
 	for f := FieldClassUID; f < FieldCount; f++ {

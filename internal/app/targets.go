@@ -105,7 +105,10 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 				return api.EventStore{}, err
 			}
 			kept := storage.NewEvents(client.Reporting(report))
-			return api.EventStore{Store: query.Store{Scanner: kept, Aggregator: kept}, Progress: chquery.WithProgress, Close: client.Close}, nil
+			return api.EventStore{
+				Store: query.Store{Scanner: kept, Aggregator: kept}, Lookup: kept,
+				Progress: chquery.WithProgress, Close: client.Close,
+			}, nil
 		}
 	}
 	return api.New(ctx, api.Config{

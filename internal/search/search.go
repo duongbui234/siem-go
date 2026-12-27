@@ -131,6 +131,7 @@ type Owners interface {
 type Config struct {
 	DB     *pgxpool.Pool // role siem_api
 	Store  query.Store   // kho sự kiện, tài khoản siem_search
+	Lookup Lookup        // đọc một sự kiện cho trang xem sự kiện, cùng tài khoản
 	Owners Owners
 	// Progress gắn vào context của một lần chạy một hàm nhận phần tăng thêm của số dòng đã đọc và sẽ đọc; nil thì
 	// không đếm.
@@ -152,8 +153,8 @@ type Service struct {
 func New(cfg Config) (*Service, error) {
 	l := cfg.Limits
 	switch {
-	case cfg.DB == nil || cfg.Store.Scanner == nil || cfg.Owners == nil || cfg.Log == nil || cfg.Metrics == nil:
-		return nil, errors.New("search: DB, Store, Owners, Log and Metrics are required")
+	case cfg.DB == nil || cfg.Store.Scanner == nil || cfg.Lookup == nil || cfg.Owners == nil || cfg.Log == nil || cfg.Metrics == nil:
+		return nil, errors.New("search: DB, Store, Lookup, Owners, Log and Metrics are required")
 	case l.Running < 1 || l.PerUser < 1 || l.Waiting < 1 || l.UserWaiting < 1 || l.Timeout <= 0 ||
 		l.ResultRows < 1 || l.ResultBytes < 2 || l.PageRows < 1 || l.Renew <= 0 || l.Lease <= l.Renew || l.SweepEvery <= 0 ||
 		l.Retain <= 0 || l.TotalBytes < 1 || l.RowsRetain <= 0 || l.Saved < 1:

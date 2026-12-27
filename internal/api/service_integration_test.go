@@ -66,7 +66,7 @@ func targetEnv(t *testing.T) (admin logging.Secret, cfg api.Config) {
 
 // noEvents là kho sự kiện rỗng cho những bài không xét kết quả tìm.
 func noEvents(func(bool)) (api.EventStore, error) {
-	return api.EventStore{Store: query.Store{Scanner: emptyScanner{}}, Close: func() error { return nil }}, nil
+	return api.EventStore{Store: query.Store{Scanner: emptyScanner{}}, Lookup: emptyScanner{}, Close: func() error { return nil }}, nil
 }
 
 // emptyScanner là kho không có sự kiện nào.
@@ -75,6 +75,11 @@ type emptyScanner struct{}
 // Scan cài query.Scanner.
 func (emptyScanner) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, error] {
 	return func(func(query.Row, error) bool) {}
+}
+
+// Event cài search.Lookup: kho trống không có sự kiện nào.
+func (emptyScanner) Event(context.Context, time.Time, string, query.Sources) (query.Record, bool, error) {
+	return query.Record{}, false, nil
 }
 
 // running là một target api đang chạy.

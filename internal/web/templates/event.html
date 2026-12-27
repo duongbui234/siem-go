@@ -1,0 +1,37 @@
+{{define "value" -}}
+{{- if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end -}}
+{{- end}}
+{{define "fields" -}}
+<dl>
+{{- range .}}
+<dt>{{.Name}}</dt>
+<dd>{{range .Values}}<div>{{template "value" .}}</div>{{end}}</dd>
+{{- end}}
+</dl>
+{{- end}}
+{{define "content" -}}
+<p><a href="/search">← Trang tìm kiếm</a></p>
+<p class="summary">{{.Time}}</p>
+{{- with .Raw}}
+<h2>Log gốc</h2>
+<pre class="copy">{{.Text}}</pre>
+{{- with .Href}}
+<p><a href="{{.}}">Tìm đúng dòng này</a></p>
+{{- end}}
+{{- end}}
+<h2>Trường đã chuẩn hoá</h2>
+<p class="asof">Bấm một giá trị để điền sẵn câu lọc theo nó.</p>
+{{template "fields" .Fields}}
+{{- with .Unmapped}}
+<h2>unmapped</h2>
+{{template "fields" .}}
+{{- end}}
+{{- with .BadJSON}}
+<h2>unmapped</h2>
+<pre class="copy">{{.}}</pre>
+{{- end}}
+{{- with .Others}}
+<h2>Khác</h2>
+{{template "fields" .}}
+{{- end}}
+{{- end}}

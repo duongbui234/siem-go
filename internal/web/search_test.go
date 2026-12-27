@@ -45,6 +45,24 @@ type fakeSearches struct {
 	calls      []string // "cancel <mã>", "save <tên>=<câu>", "unsave <mã>"
 	savedRows  []search.Saved
 	recentRows []search.Search
+	events     map[string]query.Record // sự kiện theo mã
+	eventErr   error                   // lỗi của Event
+	eventTimes []time.Time             // giờ của mỗi lần hỏi Event
+}
+
+// Event cài web.Searches.
+func (f *fakeSearches) Event(_ context.Context, _ auth.Principal, at time.Time, id string) (query.Record, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.eventTimes = append(f.eventTimes, at)
+	rec, ok := f.events[id]
+	switch {
+	case f.eventErr != nil:
+		return query.Record{}, f.eventErr
+	case !ok:
+		return query.Record{}, search.ErrNoEvent
+	}
+	return rec, nil
 }
 
 // Create cài api.Searches.

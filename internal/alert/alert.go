@@ -218,6 +218,11 @@ func (s *Store) Record(ctx context.Context, install uuid.UUID, f Firing) (ids.Al
 	}
 }
 
+// MayBeCut báo v, một giá trị thực thể đọc từ cảnh báo có EntityTruncated, có thể đã bị storable cắt đuôi: cắt ở
+// ranh giới ký tự nên giá trị bị cắt dài từ maxValueLen-3 tới maxValueLen byte. Người dựng câu tìm khi đó chỉ so phần
+// đầu; đoán nhầm một giá trị dài đúng cỡ đó chỉ làm câu rộng ra không đáng kể.
+func MayBeCut(v string) bool { return len(v) > maxValueLen-utf8.UTFMax }
+
 // storable đổi một giá trị thực thể thành thứ cột text của PostgreSQL nhận được: byte UTF-8 hỏng
 // và NUL thành U+FFFD (T-26), rồi cắt ở maxValueLen byte đúng ranh giới ký tự. truncated báo đã
 // cắt. Không làm thế thì kẻ tấn công đặt một NUL vào tên đăng nhập là cảnh báo về chính họ không

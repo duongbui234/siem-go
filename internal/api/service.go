@@ -73,6 +73,8 @@ type Config struct {
 // EventStore là kho sự kiện mà câu tìm đọc.
 type EventStore struct {
 	Store query.Store
+	// Lookup đọc một sự kiện cho trang xem sự kiện.
+	Lookup search.Lookup
 	// Progress gắn hàm nhận tiến độ đọc vào context của một câu; nil thì không đếm.
 	Progress func(ctx context.Context, fn func(rows, total uint64)) context.Context
 	Close    func() error // đóng kết nối tới kho
@@ -177,7 +179,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		}
 	}()
 	s.searches, err = search.New(search.Config{
-		DB: pool, Store: events.Store, Owners: s.keys, Progress: events.Progress,
+		DB: pool, Store: events.Store, Lookup: events.Lookup, Owners: s.keys, Progress: events.Progress,
 		Limits: search.DefaultLimits(cfg.Install.Profile), Log: log, Metrics: reg,
 	})
 	if err != nil {

@@ -32,7 +32,7 @@ to, okTo := parseLocal(in.to, zone)       // → 09:30:15 +07:00
 return search.Request{Query: in.query, Earliest: "2026-12-28T08:00:00+07:00", Latest: "2026-12-28T09:30:15+07:00"}, ""
 ```
 
-**Đặt câu rồi chuyển đi** (`searchCreate`):
+**Đặt câu rồi chuyển đi** (`searchCreate`; form có trường `alert` thì rẽ sang `searchAlert` trước đó, xem bài 17):
 
 ```go
 job, err := s.searches.Create(ctx, who, req, searchOrigin(w, r)) // cùng hàm với POST /v1/searches
@@ -84,7 +84,7 @@ source.addEventListener("done", () => {
 
 ```go
 // p.Columns = ["time", "event_id", "source_id", …]; p.Rows[0][0] = "2026-12-28T01:02:03.456Z"
-d.Rows = localTimes(p.Columns, p.Rows, zone)   // cột "time" → "28/12/2026 08:02:03.456 +07:00"
+d.Rows = resultRows(p.Columns, p.Rows, zone)   // ô "time" → "28/12/2026 08:02:03.456 +07:00", kèm liên kết (ticket 17)
 if p.Next > 0 {                                // còn trang: liên kết thường
 	d.Next = "/search/" + d.ID + "?cursor=" + strconv.Itoa(p.Next)
 }
@@ -98,7 +98,7 @@ Nếu tắt JavaScript, mọi bước trên vẫn chạy. Thứ duy nhất mất
 
 ```html
 <thead><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr></thead>
-<tbody>{{range .Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody>
+<tbody>{{range .Rows}}<tr>{{range .}}<td>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</td>{{end}}</tr>{{end}}</tbody>
 ```
 
 Trong `range`, dấu `.` là phần tử đang xét; `range` lồng `range` thì `.` đổi nghĩa ở mỗi tầng. Giống `columns.map(c => <th>{c}</th>)` trong JSX. Khác một điểm đáng kể: `html/template` biết mỗi `{{.}}` đang ở đâu (chữ, thuộc tính, `href`, `<textarea>`) và thoát theo chỗ đó; `href="javascript:…"` từ dữ liệu bị thay bằng `#ZgotmplZ`. JSX thoát chữ nhưng không chặn địa chỉ `javascript:`.
@@ -122,7 +122,7 @@ type Searches interface {
 
 `*search.Service` không khai nó cài interface nào; trình biên dịch tự kiểm ở dòng `_ Searches = (*search.Service)(nil)`.
 
-**`slices.Clone` trước khi sửa.** Slice trỏ vào mảng chung. `localTimes` đổi ô `time` trên bản chép (`out[i] = slices.Clone(row)`), như `[...row]` trong TS, để dữ liệu của người gọi không bị sửa sau lưng.
+**Dựng slice mới thay vì sửa slice của người gọi.** Slice trỏ vào mảng chung, nên đổi `rows[i][j]` là đổi cả dữ liệu của người gọi. `resultRows` tạo ô mới (`out[i] = make([]resultCell, len(row))`) rồi ghi chữ vào đó, như `row.map(...)` trong TS. Cần chép nguyên mà chỉ đổi một ô thì `slices.Clone(row)`, như `[...row]`.
 
 **Giờ không múi giờ.** `datetime-local` gửi `2026-12-28T08:00`, không nói múi giờ nào. `time.ParseInLocation(layout, s, zone)` gắn múi giờ cho nó; `t.In(zone)` thì đổi cách hiển thị của một thời điểm đã rõ. JavaScript `Date` không có múi giờ tuỳ chọn như vậy.
 
@@ -146,7 +146,7 @@ Mỗi dòng đã được sửa thử trong mã thật, chạy bài tương ứn
 | Phá gì | Bài đỏ |
 |---|---|
 | Bỏ thẻ `<noscript><meta refresh>` | `TestWeb_SearchPending` |
-| Đưa thẳng `p.Rows` ra bảng, không đổi giờ | `TestWeb_SearchDone` |
+| `resultRows` không đổi giờ theo múi của bản cài | `TestWeb_SearchDone` |
 | Không đổi CRLF của ô câu về LF | `TestWeb_SearchSubmit` |
 | Mở `/search?q=…` thì tự đặt câu | `TestWeb_SearchForm` |
 | Đường `GET /search` chỉ đòi đăng nhập | `TestWeb_SearchNeedsPermission` |

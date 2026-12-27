@@ -27,6 +27,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/search"
 )
 
@@ -83,6 +84,8 @@ type Searches interface {
 	api.Searches
 	// Recent trả tối đa n câu mới nhất của by, mới trước.
 	Recent(ctx context.Context, by auth.Principal, n int) ([]search.Search, error)
+	// Event trả một sự kiện theo mã và giờ trong những nguồn by được đọc, hay search.ErrNoEvent.
+	Event(ctx context.Context, by auth.Principal, at time.Time, id string) (query.Record, error)
 }
 
 // Config là phụ thuộc của Site. Mọi trường bắt buộc.
@@ -173,6 +176,7 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /search", Perm: auth.EventsSearch, Action: search.Action, Handler: s.searchCreate},
 		{Pattern: "GET /search/{id}", Perm: auth.EventsSearch, Handler: s.searchResult},
 		{Pattern: "POST /search/{id}/cancel", Perm: auth.EventsSearch, Action: search.CancelAction, Handler: s.searchCancel},
+		{Pattern: "GET /events/{id}", Perm: auth.EventsSearch, Handler: s.eventPage},
 		{Pattern: "POST /saved-searches", Perm: auth.EventsSearch, Action: search.SaveAction, Handler: s.searchSave},
 		{Pattern: "POST /saved-searches/{id}/delete", Perm: auth.EventsSearch, Action: search.UnsaveAction, Handler: s.searchUnsave},
 		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},

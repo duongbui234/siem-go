@@ -39,6 +39,15 @@
 {{- end}}
 {{- end}}
 </dl>
+{{- if .CanSearch}}
+<form method="post" action="/search">
+<input type="hidden" name="alert" value="{{.ID}}">
+<button type="submit">Xem sự kiện</button>
+</form>
+{{- end}}
+{{- range .EventNotes}}
+<p class="asof">{{.}}</p>
+{{- end}}
 {{- if .CanAck}}
 <form method="post" action="/alerts/{{.ID}}/ack"><button type="submit">Nhận cảnh báo</button></form>
 {{- end}}

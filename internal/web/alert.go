@@ -71,7 +71,9 @@ type detailData struct {
 	CanAck, CanClose         bool
 	Verdicts                 []verdictName // cho form đóng
 	FormVerdict              alert.Verdict
-	FormNote                 string // chữ đã gõ, khi form bị từ chối
+	FormNote                 string   // chữ đã gõ, khi form bị từ chối
+	CanSearch                bool     // hiện nút "Xem sự kiện"
+	EventNotes               []string // vì sao câu của nút đó ra nhiều hơn cảnh báo, hay vì sao không có nút
 }
 
 // attempt là một thao tác vừa gửi mà không được ghi: những gì trang cần để nói lại với người gõ.
@@ -142,6 +144,13 @@ func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) d
 		Query: a.RuleQuery,
 		From:  a.WindowStart.In(zone).Format(copyLayout), To: a.WindowEnd.In(zone).Format(copyLayout),
 		CanAck: triage && a.Status == alert.StatusNew, CanClose: triage, Verdicts: verdictNames,
+	}
+	if who.Allows(auth.EventsSearch) {
+		if _, notes, err := eventsQuery(a, zone); err != nil {
+			d.EventNotes = []string{noQuery}
+		} else {
+			d.CanSearch, d.EventNotes = true, notes
+		}
 	}
 	for _, t := range tabNames {
 		if t.status == a.Status {

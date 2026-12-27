@@ -131,14 +131,14 @@ func TestWeb_AlertPage(t *testing.T) {
 		forms []string
 		want  []string
 	}{
-		"mới": {a, []string{ackPath, closePath}, []string{
+		"mới": {a, []string{"/search", ackPath, closePath}, []string{
 			`Luật "Dò mật khẩu SSH" (bản 1) thấy 31 sự kiện có src_endpoint.ip = 45.9.1.2`,
 			"4 cao", "Mới", "31", "bastion, web-01", "28/12 09:02 +00:00",
 			"class_uid=3002 | stats count() by src_endpoint.ip",
 			"2026-12-28T09:00:00+00:00", "2026-12-28T09:05:00+00:00",
 		}},
-		"đã nhận": {acked, []string{closePath}, []string{"Đã nhận", "28/12 09:03 +00:00"}},
-		"đã đóng": {closedAs(a, alert.FalsePositive, "máy quét nội bộ"), nil, []string{
+		"đã nhận": {acked, []string{"/search", closePath}, []string{"Đã nhận", "28/12 09:03 +00:00"}},
+		"đã đóng": {closedAs(a, alert.FalsePositive, "máy quét nội bộ"), []string{"/search"}, []string{
 			"Đã đóng", "Báo nhầm", "truc-2", "máy quét nội bộ", "28/12 09:06 +00:00",
 		}},
 	} {
@@ -234,12 +234,13 @@ func TestWeb_AlertNotFound(t *testing.T) {
 	}
 }
 
-// TestWeb_ViewerCannotTriage: người chỉ được xem không thấy nút nào, và gửi thẳng thì 403 mà kho không bị chạm.
+// TestWeb_ViewerCannotTriage: người chỉ được xem không thấy nút nhận hay đóng (chỉ còn nút xem sự kiện), và gửi thẳng
+// thì 403 mà kho không bị chạm.
 func TestWeb_ViewerCannotTriage(t *testing.T) {
 	t.Parallel()
 	f := newDetail(t, bruteForce(), principal("xem-1", auth.RoleViewer))
 	_, doc, _ := page(t, f.h, "/alerts/"+f.id)
-	if got := forms(doc); len(got) != 0 {
+	if got := forms(doc); !slices.Equal(got, []string{"/search"}) {
 		t.Errorf("người xem thấy form %q", got)
 	}
 	for _, action := range []string{"ack", "close"} {
@@ -381,7 +382,9 @@ func TestWeb_AlreadyClosed(t *testing.T) {
 					t.Errorf("thiếu %q trong %s", part, shown)
 				}
 			}
-			if w.Code != http.StatusConflict || len(forms(doc)) != 0 || strings.Contains(shown, "của người sau") != (action == "close") {
+			// Đã đóng thì không còn nút nhận hay đóng; nút xem sự kiện vẫn còn.
+			if w.Code != http.StatusConflict || !slices.Equal(forms(doc), []string{"/search"}) ||
+				strings.Contains(shown, "của người sau") != (action == "close") {
 				t.Errorf("= %d, form %q: %s", w.Code, forms(doc), shown)
 			}
 		})
@@ -416,7 +419,9 @@ func TestWeb_AlertActionFailures(t *testing.T) {
 // evilAlert trả một cảnh báo đã đóng mà mọi chữ do người ngoài đặt được đều là value.
 func evilAlert(value string) alert.Alert {
 	a := closedAs(bruteForce(), alert.Benign, value)
-	a.RuleName, a.RuleQuery = value, value
+	// Câu của luật là một cụm từ trong ngoặc kép: vẫn là chữ độc trên trang, mà vẫn biên dịch được, nên nút "Xem sự kiện"
+	// có ở cả trang độc lẫn trang lành và hình hai trang so được với nhau.
+	a.RuleName, a.RuleQuery = value, `"`+strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value)+`"`
 	a.Entity[0].Name, a.Entity[0].Value = "user.name", value
 	a.SourceIDs = []string{value}
 	return a

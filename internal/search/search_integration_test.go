@@ -75,7 +75,7 @@ func newWorld(t *testing.T, edit ...func(*search.Config)) *world {
 	w.owners = auth.NewAuthenticator(pool, audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler)))
 	kept := openEvents(t, chtest.Config(w.db, "siem_search"))
 	w.cfg = search.Config{
-		DB: pool, Store: query.Store{Scanner: kept, Aggregator: kept}, Owners: w.owners, Progress: chquery.WithProgress,
+		DB: pool, Store: query.Store{Scanner: kept, Aggregator: kept}, Lookup: kept, Owners: w.owners, Progress: chquery.WithProgress,
 		Limits: search.DefaultLimits(install.Lab), Log: slog.New(slog.DiscardHandler),
 	}
 	for _, e := range edit {
@@ -326,6 +326,57 @@ func TestSearch_ScopeInPlan_Nano16(t *testing.T) {
 	hidden("admin bị hạ, câu đã đọc nguồn kiểm toán", w.who(t, boss.UserID), results[boss.Actor].ID)
 	if _, err := w.svc.Get(t.Context(), narrow, results[narrow.Actor].ID); err != nil {
 		t.Errorf("người không bị đổi quyền mất kết quả của mình: %v", err)
+	}
+}
+
+// TestSearch_Event: một sự kiện đọc được đúng theo nguồn mà câu tìm của người đó đọc được, kể cả nguồn kiểm toán; nguồn
+// khác trả như không có sự kiện đó.
+func TestSearch_Event(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.seed(t, 3) // sự kiện số 1 thuộc db-01, số 2 thuộc audit, số 0 thuộc web-01
+	boss := w.user(t, "sep-1", auth.RoleAdmin, nil)
+	viewer := w.user(t, "xem-1", auth.RoleViewer, nil)
+	narrow := w.user(t, "hep-1", "", []string{"web-01"})
+
+	// Lấy mã và giờ thật bằng câu tìm của admin.
+	w.start(t)
+	s := w.done(t, boss, "*")
+	page, err := w.svc.Page(t.Context(), boss, s.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySource := map[string][]string{} // nguồn → dòng (cột 0 giờ, 1 mã, 2 nguồn)
+	for _, row := range page.Rows {
+		bySource[row[2]] = row
+	}
+
+	for _, c := range []struct {
+		name   string
+		by     auth.Principal
+		source string
+		found  bool
+	}{
+		{"admin đọc nguồn kiểm toán", boss, "audit", true},
+		{"thiếu audit.read", viewer, "audit", false},
+		{"mọi nguồn khác", viewer, "db-01", true},
+		{"trong phạm vi", narrow, "web-01", true},
+		{"ngoài phạm vi", narrow, "db-01", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			row := bySource[c.source]
+			at, err := time.Parse(time.RFC3339Nano, row[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec, err := w.svc.Event(t.Context(), c.by, at, row[1])
+			switch {
+			case c.found && (err != nil || rec.Row.Values[query.FieldSourceID] != c.source):
+				t.Errorf("Event = %+v, %v", rec.Row.Values[query.FieldSourceID], err)
+			case !c.found && !errors.Is(err, search.ErrNoEvent):
+				t.Errorf("Event = %v, muốn ErrNoEvent", err)
+			}
+		})
 	}
 }
 

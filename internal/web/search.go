@@ -249,6 +249,10 @@ func (s *Site) searchCreate(w http.ResponseWriter, r *http.Request, who auth.Pri
 	if !s.readForm(w, r, maxSearchForm, "Không tìm được") {
 		return
 	}
+	if r.PostForm.Has("alert") {
+		s.searchAlert(w, r, who, r.PostForm.Get("alert"))
+		return
+	}
 	in := readSearchInput(r.PostForm)
 	req, problem := in.request(localtime.Zone(who.TimeZone))
 	if problem != "" {
@@ -314,11 +318,14 @@ type resultData struct {
 	Path              string
 	Partial           []flagRow
 	Columns           []string
-	Rows              [][]string
+	Rows              [][]resultCell
 	First, Prev, Next string
 
 	Form searchForm // để sửa rồi chạy lại
 }
+
+// resultCell là một ô của bảng kết quả; Href khác rỗng ở ô giờ của một sự kiện, dẫn tới trang của nó.
+type resultCell struct{ Text, Href string }
 
 // flagRow là một cờ "chưa đủ": tên trần và nghĩa của nó.
 type flagRow struct{ Name, Why string }
@@ -420,7 +427,7 @@ func (s *Site) showResult(w http.ResponseWriter, r *http.Request, who auth.Princ
 
 // fill đưa trang kết quả thứ page vào data, cùng các liên kết lật trang. Giờ sự kiện đổi sang múi giờ zone.
 func (d *resultData) fill(p search.Page, page int, zone *time.Location) {
-	d.Done, d.Columns, d.Rows = true, p.Columns, localTimes(p.Columns, p.Rows, zone)
+	d.Done, d.Columns, d.Rows = true, p.Columns, resultRows(p.Columns, p.Rows, zone)
 	d.Path = cmp.Or(pathNames[p.Path], p.Path)
 	for _, flag := range p.Partial {
 		d.Partial = append(d.Partial, flagRow{Name: flag, Why: flagTexts[flag]})
@@ -437,21 +444,26 @@ func (d *resultData) fill(p search.Page, page int, zone *time.Location) {
 	}
 }
 
-// localTimes trả bản chép của rows với cột "time" in theo múi giờ zone. Kết quả cất giờ ở UTC (REST và siemctl đọc
-// đúng chuỗi đó); chỉ trang đổi. Ô không đọc được thành giờ thì giữ nguyên, vì tên cột "time" cũng có thể do người
-// viết câu đặt.
-func localTimes(columns []string, rows [][]string, zone *time.Location) [][]string {
-	at := slices.Index(columns, "time")
-	if at < 0 {
-		return rows
-	}
-	out := make([][]string, len(rows))
+// resultRows đổi các dòng kết quả thành ô của bảng. Cột "time" in theo múi giờ zone: kết quả cất giờ ở UTC (REST và
+// siemctl đọc đúng chuỗi đó), chỉ trang đổi. Khi bảng có cả cột "event_id" thì ô giờ dẫn tới trang của sự kiện, địa chỉ
+// mang đúng chuỗi giờ đã cất. Ô không đọc được thành giờ thì giữ nguyên và không có liên kết, vì tên cột "time" cũng
+// có thể do người viết câu đặt.
+func resultRows(columns []string, rows [][]string, zone *time.Location) [][]resultCell {
+	at, id := slices.Index(columns, "time"), slices.Index(columns, "event_id")
+	out := make([][]resultCell, len(rows))
 	for i, row := range rows {
-		out[i] = slices.Clone(row)
-		if at < len(row) {
-			if t, err := time.Parse(time.RFC3339Nano, row[at]); err == nil {
-				out[i][at] = t.In(zone).Format(eventTime)
-			}
+		out[i] = make([]resultCell, len(row))
+		for j, v := range row {
+			out[i][j].Text = v
+		}
+		if at < 0 || at >= len(row) {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, row[at]); err == nil {
+			out[i][at].Text = t.In(zone).Format(eventTime)
+		}
+		if id >= 0 && id < len(row) {
+			out[i][at].Href = eventLink(row[id], row[at])
 		}
 	}
 	return out

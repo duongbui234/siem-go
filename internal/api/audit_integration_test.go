@@ -43,7 +43,7 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 	// Khoá thật, không phải testKeys: câu tìm mang mã của người đặt, và người đó phải có trong bảng.
 	keys := auth.NewAuthenticator(pool, denials)
 	searches, err := search.New(search.Config{
-		DB: pool, Store: query.Store{Scanner: emptyScanner{}}, Owners: keys, Limits: search.DefaultLimits(install.Lab),
+		DB: pool, Store: query.Store{Scanner: emptyScanner{}}, Lookup: emptyScanner{}, Owners: keys, Limits: search.DefaultLimits(install.Lab),
 		Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
 	})
 	if err != nil {

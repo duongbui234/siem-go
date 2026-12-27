@@ -24,7 +24,7 @@ import (
 var files embed.FS
 
 // pages là các mẫu đã phân tích, mỗi trang một bộ riêng ghép với khung chung.
-type pages struct{ alert, alerts, login, me, message, search, result *template.Template }
+type pages struct{ alert, alerts, event, login, me, message, search, result *template.Template }
 
 // view là dữ liệu của khung chung.
 type view struct {
@@ -45,8 +45,8 @@ func (v view) CanSearch() bool { return v.Who.Allows(auth.EventsSearch) }
 func parsePages() (pages, error) {
 	var p pages
 	for name, out := range map[string]**template.Template{
-		"alert": &p.alert, "alerts": &p.alerts, "login": &p.login, "me": &p.me, "message": &p.message,
-		"search": &p.search, "result": &p.result,
+		"alert": &p.alert, "alerts": &p.alerts, "event": &p.event, "login": &p.login, "me": &p.me,
+		"message": &p.message, "search": &p.search, "result": &p.result,
 	} {
 		parts := []string{"templates/layout.html", "templates/" + name + ".html"}
 		if name == "search" || name == "result" {
