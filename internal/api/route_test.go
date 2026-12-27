@@ -199,11 +199,13 @@ func TestMount_LiteralBesideWildcard(t *testing.T) {
 		{http.MethodGet, "/b", "404"},
 		{http.MethodPost, "/a/7/khong-co", "404"},
 	} {
-		got = ""
-		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil))
-		if got != tt.want {
-			t.Errorf("%s %s → %q, muốn %q", tt.method, tt.path, got, tt.want)
-		}
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			got = ""
+			mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil))
+			if got != tt.want {
+				t.Errorf("đi tới %q, muốn %q", got, tt.want)
+			}
+		})
 	}
 }
 

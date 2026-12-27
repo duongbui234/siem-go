@@ -38,8 +38,7 @@ default:
 Đường này là `auth.Public`, nên `guard` không tra phiên nào. `Site.login` (`internal/web/pages.go`):
 
 ```go
-r.Body = http.MaxBytesReader(w, r.Body, maxForm)            // thân dài hơn 8 KiB thì đọc bị lỗi → 413
-if err := r.ParseForm(); err != nil { /* … không vào */ }
+if !s.readForm(w, r, maxForm, "Không đăng nhập được") { return }   // đọc tối đa 8 KiB (dài hơn → 413); ở đây đọc được: không vào
 name, next := r.PostForm.Get("login"), safeNext(r.PostForm.Get("next")) // "truc-1", "/me"
 ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)           // tối đa 10 giây cho cả lần đăng nhập
 defer cancel()
@@ -142,7 +141,7 @@ Chỗ băm mật khẩu dùng kênh có đệm làm semaphore, đã gặp ở [b
 
 | Đổi | Thấy gì |
 |---|---|
-| Trong `safeNext`, bỏ điều kiện xét ký tự thứ hai | `TestLogin_NextStaysInside_T49` đỏ: `/\evil.example` được nhận (`//evil.example` vẫn bị `url.Parse` chặn) |
+| Trong `safeNext`, bỏ điều kiện cấm `\` trước dấu `?` | `TestLogin_NextStaysInside_T49` đỏ: `/\evil.example` được nhận, và cả `/./\evil.example`, thứ `http.Redirect` rút thành `/\evil.example` sau lúc kiểm (`//evil.example` vẫn bị chặn) |
 | Trong `ServeHTTP`, cho nhánh `h.origins.Check(r)` không bao giờ đúng | `TestWeb_CrossSitePost_T49` đỏ: trang khác nhận 303 thay vì 403, đăng nhập bị chạm |
 | Trong `ServeHTTP`, cho nhánh `!loopbackHost(r.Host)` không bao giờ đúng | `TestWeb_ForeignHost_T49` đỏ: `Host: evil.example` đăng nhập được |
 | Trong `reserveAttempt`, bỏ điều kiện `retry_at` | `TestLogin_ParallelGuesses_T50` đỏ: cả 100 lần được thử (cần lab) |

@@ -26,8 +26,11 @@ Tệp `/tmp/bastion.token` chỉ có đúng một token (`sgo_` và 43 ký tự)
 ```go
 token := source.NewToken()                  // "sgo_jpgL…" (47 ký tự)
 sum := source.Sum([]byte(token))            // [32]byte{0xe2, 0x15, 0x0c, 0xf0, 0xf0, 0x17, …}
-err := store.AddIdentity(ctx, source.KindToken, sum, sourceID)
-// AddIdentity: BEGIN; version 1 → 2; đếm danh tính (0 < 50000); INSERT; COMMIT → err = nil
+err := audited(ctx, db, env, "token.create", source.ShortID(sum), func(tx pgx.Tx, e *audit.Entry) error {
+	e.Detail = map[string]string{"source": sourceID}
+	return sourceStore(tx).AddIdentity(ctx, source.KindToken, sum, sourceID)
+})
+// một giao dịch: version 1 → 2; đếm danh tính (0 < 50000); INSERT; dòng kiểm toán "token.create" (từ ticket 3A-02); COMMIT → err = nil
 if err != nil && !errors.Is(err, source.ErrCommitUnknown) { // err nil → không vào
 	return err
 }
@@ -109,7 +112,7 @@ Trong Node là `console.log` và `console.error`.
 Đã chạy thử trên bản sao của mã (`go test -overlay`). Chạy `go test -race -tags integration ./internal/source/ ./internal/siemctl/`.
 
 1. Trong `createToken`, thay `source.Sum([]byte(token))` bằng chép 32 ký tự của token vào `sum`. `TestTokenCreate_OnlyHashStored_T05` đỏ.
-2. Trong `write`, coi mọi lỗi của `COMMIT` là "chưa ghi" (`if rolledBack(err) || true`). `TestTokenCreate_PostgresDies` đỏ ở cả hai ca `COMMIT`.
+2. Trong `pgdb.Transact` (`internal/platform/pgdb/tx.go`), coi mọi lỗi của `COMMIT` là "chưa ghi" (`|| rolledBack(err) || true`). `TestTokenCreate_PostgresDies` đỏ ở cả hai ca `COMMIT`.
 3. Trong `Revoke`, đổi `coalesce(revoked_at, now())` thành `now()`. `TestToken_ListAndRevoke` đỏ: thu hồi lần hai đổi thời điểm.
 
 ## 6. Tự kiểm

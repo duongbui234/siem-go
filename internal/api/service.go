@@ -123,8 +123,10 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		Help:    "Duration of REST requests by status code and route; 499 means the client left before the response.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"code", "route"})
-	if err := reg.Register(seconds); err != nil {
-		return nil, fmt.Errorf("register api metric: %w", err)
+	for _, c := range []prometheus.Collector{seconds, audit.Collector()} {
+		if err := reg.Register(c); err != nil {
+			return nil, fmt.Errorf("register api metric: %w", err)
+		}
 	}
 	var web Web
 	if cfg.Web != nil {

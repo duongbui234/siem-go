@@ -284,9 +284,11 @@ func TestRoles_CreateAndUpdate(t *testing.T) {
 		"nguồn không có":   {"sep", auth.RoleViewer, []string{"bastion", "bastoin"}, auth.ErrUnknownSource},
 		"quá nhiều nguồn":  {"sep", auth.RoleViewer, many(auth.MaxRoleSources + 1), auth.ErrTooManySources},
 	} {
-		if err := store.CreateRole(ctx, tt.id, tt.like, tt.sources); !errors.Is(err, tt.want) {
-			t.Errorf("%s: %v, muốn %v", name, err, tt.want)
-		}
+		t.Run(name, func(t *testing.T) {
+			if err := store.CreateRole(ctx, tt.id, tt.like, tt.sources); !errors.Is(err, tt.want) {
+				t.Errorf("CreateRole = %v, muốn %v", err, tt.want)
+			}
+		})
 	}
 
 	for _, step := range []struct {

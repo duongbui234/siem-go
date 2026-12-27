@@ -23,7 +23,7 @@ import (
 const (
 	MinPasswordLen = 15
 	MaxPasswordLen = 128
-	minDistinct    = 5 // số ký tự khác nhau tối thiểu: chặn "aaaaaaaaaaaaaaa"
+	MinDistinct    = 5 // số ký tự khác nhau tối thiểu: chặn "aaaaaaaaaaaaaaa"
 )
 
 // Tham số băm mới, và trần của tham số đọc từ bảng.
@@ -90,8 +90,8 @@ func CheckPassword(login string, password logging.Secret) error {
 	for _, r := range lower {
 		distinct[r] = true
 	}
-	if len(distinct) < minDistinct {
-		return fmt.Errorf("%w: want at least %d different characters", ErrBadPassword, minDistinct)
+	if len(distinct) < MinDistinct {
+		return fmt.Errorf("%w: want at least %d different characters", ErrBadPassword, MinDistinct)
 	}
 	return nil
 }

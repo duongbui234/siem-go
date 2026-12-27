@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -48,15 +49,34 @@ func parsePages() (pages, error) {
 	return p, nil
 }
 
-// render trả cả trang: khung chung ghép với phần của t.
-func (s *Site) render(w http.ResponseWriter, r *http.Request, status int, t *template.Template, v view) {
-	s.execute(w, r, status, t, "layout", v)
+// typed là chữ người dùng vừa gõ trong CHÍNH yêu cầu này, trả lại vào ô chữ để họ sửa rồi gửi lại. Nó không qua bộ
+// lọc ký tự giấu mặt: lọc thì "⚠️" thành "⚠⟨U+FE0F⟩", và gửi lại là lưu đúng chuỗi đó. Không lộ thêm gì, vì ô chữ
+// đã hiện y như vậy lúc họ gõ. Mẫu đặt slot vào chỗ của chữ; sau khi cả trang đã lọc, slot được thay bằng chữ đã
+// thoát HTML.
+//
+// Chỉ cho ô chữ. Chữ đọc từ kho, và chữ chỉ để xem, vẫn qua bộ lọc.
+type typed struct{ slot, text string }
+
+// newTyped trả typed cho text. slot là mã ngẫu nhiên mỗi lần, nên chữ trong log không giả được nó để hút chữ người
+// dùng vào chỗ khác. text rỗng cho giá trị rỗng, để {{with}} trong mẫu vẫn coi là không có gì.
+func newTyped(text string) typed {
+	if text == "" {
+		return typed{}
+	}
+	return typed{slot: "typed-" + rand.Text(), text: text}
+}
+
+// render trả cả trang: khung chung ghép với phần của t. echoes là chữ vừa gõ mà v chỉ mang slot của nó.
+func (s *Site) render(w http.ResponseWriter, r *http.Request, status int, t *template.Template, v view, echoes ...typed) {
+	s.execute(w, r, status, t, "layout", v, echoes...)
 }
 
 // execute dựng mẫu tên name của t vào bộ đệm, qua bộ lọc ký tự giấu mặt, rồi mới gửi: lỗi giữa mẫu thành một phản hồi
 // 500, không phải nửa trang mang mã 200. Mọi HTML của gói đi qua đây, cả trang lẫn mảnh, nên không chuỗi nào ra ngoài
-// mà chưa lọc.
-func (s *Site) execute(w http.ResponseWriter, r *http.Request, status int, t *template.Template, name string, data any) {
+// mà chưa lọc, trừ echoes (xem typed).
+func (s *Site) execute(w http.ResponseWriter, r *http.Request, status int, t *template.Template, name string, data any,
+	echoes ...typed,
+) {
 	var buf bytes.Buffer
 	out := &visibleWriter{w: &buf}
 	err := t.ExecuteTemplate(out, name, data)
@@ -69,9 +89,15 @@ func (s *Site) execute(w http.ResponseWriter, r *http.Request, status int, t *te
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	page := buf.Bytes()
+	for _, e := range echoes {
+		if e.slot != "" {
+			page = bytes.Replace(page, []byte(e.slot), []byte(template.HTMLEscapeString(e.text)), 1)
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_, _ = w.Write(buf.Bytes()) // lỗi ghi nghĩa là trình duyệt đã đi
+	_, _ = w.Write(page) // lỗi ghi nghĩa là trình duyệt đã đi
 }
 
 // asset là một tệp tĩnh đã đọc sẵn.

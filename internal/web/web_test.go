@@ -302,6 +302,12 @@ func TestLogin_NextStaysInside_T49(t *testing.T) {
 		"evil.example":            "/alerts",
 		`\\evil.example`:          "/alerts",
 		"/%2F%2Fevil.example/mot": "/%2F%2Fevil.example/mot", // %2F vẫn là đường trong trang
+		// http.Redirect bỏ các đoạn "." và ".." SAU khi next được kiểm, nên những chuỗi này từng ra "/\evil.example",
+		// thứ trình duyệt đọc là máy khác.
+		`/./\evil.example`:    "/alerts",
+		`/../\evil.example`:   "/alerts",
+		`/a/../\evil.example`: "/alerts",
+		`/alerts/x?q=a\b`:     `/alerts/x?q=a\b`, // "\" sau "?" không đổi được máy đích
 	} {
 		w := serve(h, request(t, http.MethodPost, "/login", credentials(next)))
 		if got := w.Header().Get("Location"); got != want {

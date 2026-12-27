@@ -327,6 +327,22 @@ func TestWeb_CloseRefused(t *testing.T) {
 			}
 		})
 	}
+	// Chữ vừa gõ quay lại y nguyên, không qua bộ lọc ký tự giấu mặt: "⚠️" là hai mã, và lọc thì ô chữ chứa
+	// "⚠⟨U+FE0F⟩", gửi lại là lưu đúng chuỗi đó.
+	t.Run("ô chữ giữ nguyên biểu tượng", func(t *testing.T) {
+		t.Parallel()
+		f := newDetail(t, bruteForce(), analyst())
+		note := "⚠️ 👨\u200d💻 </textarea><script>x</script> " + strings.Repeat("a", api.MaxNote)
+		w := serve(f.h, request(t, http.MethodPost, "/alerts/"+f.id+"/close", url.Values{"verdict": {"benign"}, "note": {note}}, signedIn))
+		doc, err := html.Parse(strings.NewReader(w.Body.String()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		areas := elements(doc, "textarea")
+		if len(areas) != 1 || areas[0].FirstChild == nil || areas[0].FirstChild.Data != note || len(elements(doc, "script")) != 0 {
+			t.Errorf("= %d, ô chữ không giữ đúng ghi chú: %.200s", w.Code, w.Body)
+		}
+	})
 	t.Run("thân quá lớn", func(t *testing.T) {
 		t.Parallel()
 		f := newDetail(t, bruteForce(), analyst())

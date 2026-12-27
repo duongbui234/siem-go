@@ -156,14 +156,20 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 		}
 		_, _ = fmt.Fprintf(errOut, "source %s created\n", cmd.id)
 	case "update":
+		done := "updated"
 		err := audited(ctx, conn, env, "source.update", cmd.id, func(tx pgx.Tx, e *audit.Entry) error {
 			e.Detail = changeDetail(cmd.change)
-			return sourceStore(tx).UpdateSource(ctx, cmd.id, cmd.change)
+			err := sourceStore(tx).UpdateSource(ctx, cmd.id, cmd.change)
+			if errors.Is(err, source.ErrUnchanged) {
+				done = "unchanged"
+				return audit.ErrNoChange // chạy lại cùng một lệnh không để lại dòng thứ hai
+			}
+			return err
 		})
 		if err != nil {
 			return asUsage(err)
 		}
-		_, _ = fmt.Fprintf(errOut, "source %s updated\n", cmd.id)
+		_, _ = fmt.Fprintf(errOut, "source %s %s\n", cmd.id, done)
 	case "confirm":
 		return confirmSources(ctx, conn, env, errOut)
 	default: // "list": parseSourceCommand không nhận từ nào khác

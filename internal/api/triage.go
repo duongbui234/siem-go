@@ -63,6 +63,8 @@ type Triage interface {
 	CloseAlert(ctx context.Context, by Caller, id string, v alert.Verdict, note string) (alert.Alert, error)
 }
 
+var _ Triage = auditedTriage{}
+
 // NewTriage trả Triage ghi qua db. Dùng đồng thời được khi db dùng đồng thời được.
 func NewTriage(db pgdb.Beginner) Triage { return auditedTriage{db: db} }
 

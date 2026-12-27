@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -61,6 +62,43 @@ func verify(t *testing.T, db audit.Querier) audit.Report {
 		t.Fatalf("Verify: %v", err)
 	}
 	return rep
+}
+
+// appends trả số lần đo mà siem_audit_append_seconds đang giữ.
+func appends(t *testing.T) uint64 {
+	t.Helper()
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(audit.Collector())
+	families, err := reg.Gather()
+	if err != nil || len(families) != 1 || families[0].GetName() != "siem_audit_append_seconds" {
+		t.Fatalf("gom metric kiểm toán = %v, %v", families, err)
+	}
+	return families[0].GetMetric()[0].GetHistogram().GetSampleCount()
+}
+
+// TestAudit_AppendTimed: mỗi lần ghi, được hay hỏng, đều vào siem_audit_append_seconds, để người vận hành thấy
+// khoá kiểm toán bị giữ lâu. Số đo dùng chung cả tiến trình, nên chỉ đòi nó tăng.
+func TestAudit_AppendTimed(t *testing.T) {
+	t.Parallel()
+	api := openPool(t, roleDSN(t, testkit.MigratedPostgres(t), "siem_api"))
+	for _, tt := range []struct {
+		name  string
+		entry audit.Entry
+		fails bool
+	}{
+		{name: "ghi được", entry: entry("5ce1")},
+		{name: "bảng từ chối", entry: audit.Entry{Action: "alert.close", Result: audit.OK}, fails: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before := appends(t)
+			if err := appendRow(t.Context(), api, tt.entry); (err != nil) != tt.fails {
+				t.Fatalf("Do = %v", err)
+			}
+			if after := appends(t); after <= before {
+				t.Errorf("số lần đo %d → %d, muốn tăng", before, after)
+			}
+		})
+	}
 }
 
 // TestAudit_AppendAndRead: ghi qua Do rồi đọc lại đúng từng trường, chuỗi liền; change trả lỗi hay
@@ -318,9 +356,11 @@ func TestAudit_ActorOf(t *testing.T) {
 		{"alert.ack", "a1", "nguoi-nhan"},
 		{"alert.close", "khong-co", ""},
 	} {
-		got, err := reader.ActorOf(ctx, tt.action, tt.object)
-		if err != nil || got != tt.want {
-			t.Errorf("ActorOf(%s, %s) = %q, %v; muốn %q", tt.action, tt.object, got, err, tt.want)
-		}
+		t.Run(tt.action+" "+tt.object, func(t *testing.T) {
+			got, err := reader.ActorOf(ctx, tt.action, tt.object)
+			if err != nil || got != tt.want {
+				t.Errorf("ActorOf = %q, %v; muốn %q", got, err, tt.want)
+			}
+		})
 	}
 }

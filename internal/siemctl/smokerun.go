@@ -197,7 +197,10 @@ func closeSmokeAlerts(ctx context.Context, conn *pgx.Conn, env []string) error {
 	for _, id := range open {
 		err := audited(ctx, conn, env, "alert.close", id, func(tx pgx.Tx, e *audit.Entry) error {
 			e.Detail = map[string]string{"verdict": string(alert.Benign), "by": "siemctl smoke"}
-			_, _, err := alert.NewStore(tx).CloseAlert(ctx, contract.AllSources(), id, alert.Benign, smokeNote)
+			_, changed, err := alert.NewStore(tx).CloseAlert(ctx, contract.AllSources(), id, alert.Benign, smokeNote)
+			if err == nil && !changed {
+				return audit.ErrNoChange // ai đó vừa đóng nó: không có gì để ghi
+			}
 			return err
 		})
 		if err != nil {

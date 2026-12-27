@@ -49,7 +49,7 @@ Người đọc thấy "item 5 of the kit does not work", không thấy khoá đ
 
 **Terminal có trạng thái.** "Hiện chữ khi gõ" (echo) là một bit trong cấu hình của terminal, nằm ở kernel, không thuộc chương trình nào. `term.ReadPassword` tắt bit đó, đọc một dòng, bật lại. Chương trình thoát mà quên bật thì shell của bạn không hiện chữ nữa, và phải gõ mò `stty echo`.
 
-Đó đúng là điều xảy ra khi Ctrl-C giữa lúc gõ. `main` bắt tín hiệu bằng `NotifyContext`, nên `ctx` huỷ, hàm về, tiến trình thoát, còn `ReadPassword` vẫn kẹt trong `Read` ở goroutine khác và chưa kịp bật lại. `readSecret` tự lo:
+Đó đúng là điều xảy ra khi Ctrl-C giữa lúc gõ. `main` bắt tín hiệu bằng `NotifyContext`, nên `ctx` huỷ, hàm về, tiến trình thoát, còn `ReadPassword` vẫn kẹt trong `Read` ở goroutine khác và chưa kịp bật lại. `readHidden` tự lo:
 
 ```go
 before, err := term.GetState(fd)    // chụp trước khi đụng vào

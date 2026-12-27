@@ -120,6 +120,7 @@ func TestStore_WritesBumpVersionInSameTransaction(t *testing.T) {
 		{name: "tạo", write: func() error { return store.CreateSource(t.Context(), bastion) }, version: 1},
 		{name: "tạo trùng tên", write: func() error { return store.CreateSource(t.Context(), bastion) }, wantErr: source.ErrExists, version: 1},
 		{name: "sửa", write: func() error { return store.UpdateSource(t.Context(), "bastion", source.Change{Timezone: &tz}) }, version: 2},
+		{name: "sửa mà không đổi gì", write: func() error { return store.UpdateSource(t.Context(), "bastion", source.Change{Timezone: &tz}) }, wantErr: source.ErrUnchanged, version: 2},
 		{name: "sửa nguồn không có", write: func() error { return store.UpdateSource(t.Context(), "mail", source.Change{Timezone: &tz}) }, wantErr: source.ErrUnknownSource, version: 2},
 	}
 	for _, s := range steps {
@@ -213,7 +214,8 @@ func TestStore_ConcurrentEditsBumpVersion(t *testing.T) {
 	conn := connect(t, dsn)
 	before := count(t, conn, versionQuery)
 
-	tz := "Asia/Tokyo"
+	// Mỗi đợt đổi sang một múi giờ khác: sửa thành đúng thứ đang có thì không ghi gì và không tăng số phiên bản.
+	zones := []string{"Asia/Tokyo", "Asia/Seoul", "Europe/Paris", "America/Lima"}
 	var writes []func() error
 	for i, b := range rounds {
 		writes = append(writes,
@@ -221,7 +223,7 @@ func TestStore_ConcurrentEditsBumpVersion(t *testing.T) {
 				return store.CreateSource(t.Context(), source.Source{ID: "new-" + strconv.Itoa(i), Parser: "sshd", Timezone: "UTC"})
 			},
 			func() error {
-				return store.UpdateSource(t.Context(), "bastion", source.Change{Timezone: &tz})
+				return store.UpdateSource(t.Context(), "bastion", source.Change{Timezone: &zones[i]})
 			},
 			func() error {
 				return store.AddIdentity(t.Context(), source.KindCert, [32]byte{0xff, b}, "bastion")

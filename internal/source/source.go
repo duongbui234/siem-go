@@ -32,6 +32,8 @@ var (
 	ErrExists = errors.New("already exists")
 	// ErrUnknownSource: không có nguồn mang tên này.
 	ErrUnknownSource = errors.New("unknown source")
+	// ErrUnchanged: nguồn đã mang đúng những giá trị được đưa; không gì được ghi, số phiên bản giữ nguyên.
+	ErrUnchanged = errors.New("source already has these values")
 	// ErrTooMany: đã đủ MaxSources nguồn, hay MaxIdentities danh tính.
 	ErrTooMany = errors.New("limit reached")
 	// ErrNotFound: không danh tính nào mở đầu bằng mã đã đưa.
@@ -153,8 +155,9 @@ func (s *Store) createSource(ctx context.Context, src Source) error {
 	return nil
 }
 
-// UpdateSource sửa các trường khác nil của c trên nguồn id. Lỗi: ErrUnknownSource, ErrUnknownParser,
-// ErrBadTimezone, ErrUnknownClass, ErrBadSilence; khi có lỗi thì không trường nào đổi.
+// UpdateSource sửa các trường khác nil của c trên nguồn id. Lỗi: ErrUnchanged (mọi trường đã đúng như vậy),
+// ErrUnknownSource, ErrUnknownParser, ErrBadTimezone, ErrUnknownClass, ErrBadSilence; khi có lỗi thì không trường nào
+// đổi.
 func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error {
 	if err := s.check(c.Parser, c.Timezone, c.StorageClass); err != nil {
 		return fmt.Errorf("update source %q: %w", id, err)
@@ -170,14 +173,26 @@ func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error {
 				timezone = coalesce($3, timezone),
 				storage_class = coalesce($4, storage_class),
 				silent_after = CASE WHEN $5::boolean THEN $6::interval ELSE silent_after END
-			WHERE source_id = $1`, id, c.Parser, c.Timezone, c.StorageClass, c.SilentAfter != nil, silent)
+			WHERE source_id = $1
+			  AND (parser, timezone, storage_class, silent_after) IS DISTINCT FROM (coalesce($2, parser),
+				coalesce($3, timezone), coalesce($4, storage_class),
+				CASE WHEN $5::boolean THEN $6::interval ELSE silent_after END)`,
+			id, c.Parser, c.Timezone, c.StorageClass, c.SilentAfter != nil, silent)
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return ErrUnknownSource
+		if tag.RowsAffected() > 0 {
+			return nil
 		}
-		return nil
+		// Không dòng nào đổi: tên không có, hay nguồn đã đúng như vậy. Trả lỗi ở cả hai ca, nên số phiên bản không tăng.
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM siem.sources WHERE source_id = $1)", id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return ErrUnchanged
+		}
+		return ErrUnknownSource
 	})
 	if err != nil {
 		return fmt.Errorf("update source %q: %w", id, constraintError(err))

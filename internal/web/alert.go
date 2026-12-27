@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -25,6 +26,9 @@ const copyLayout = "2006-01-02T15:04:05-07:00"
 // thành ba ký tự "%XX": trần 8 KiB của các form khác sẽ từ chối một ghi chú tiếng Việt đúng cỡ.
 const maxCloseForm = 3*api.MaxNote + 1<<10
 
+// triageFailed là tiêu đề trang lỗi khi một form nhận hay đóng không đọc được.
+const triageFailed = "Không làm được"
+
 // alertIDRe là dạng của mã cảnh báo. Đường dẫn sai dạng không tới kho.
 var alertIDRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -44,7 +48,7 @@ var verdictNames = []verdictName{
 // closeProblems đổi lý do từ chối của api.CheckClose thành câu cho người dùng.
 var closeProblems = map[error]string{
 	api.ErrVerdict:     "Chọn một kết luận.",
-	api.ErrNoteTooLong: "Ghi chú dài quá: tối đa 4096 byte.",
+	api.ErrNoteTooLong: fmt.Sprintf("Ghi chú dài quá: tối đa %d byte.", api.MaxNote),
 	api.ErrNoteNUL:     "Ghi chú có ký tự NUL, không lưu được.",
 }
 
@@ -111,7 +115,9 @@ func (s *Site) showAlert(w http.ResponseWriter, r *http.Request, who auth.Princi
 			return
 		}
 	}
-	s.render(w, r, status, s.pages.alert, view{Title: a.RuleName, User: who.Actor, Data: detail(a, closedBy, who, tried)})
+	note := newTyped(tried.note) // chỉ ô chữ để sửa rồi gửi lại; ghi chú chỉ để xem (lostNote) vẫn qua bộ lọc
+	tried.note = note.slot
+	s.render(w, r, status, s.pages.alert, view{Title: a.RuleName, User: who.Actor, Data: detail(a, closedBy, who, tried)}, note)
 }
 
 // detail đổi một cảnh báo thành dữ liệu của trang, với những nút mà vai trò của who và trạng thái cho phép. Mọi giờ
@@ -162,22 +168,6 @@ func actor(w http.ResponseWriter, r *http.Request, who auth.Principal) api.Calle
 	return api.Caller{Principal: who, ClientIP: from.ClientIP, RequestID: from.RequestID}
 }
 
-// parseForm đọc thân form với trần limit, và tự trả lời khi không đọc được. PostForm chứ không Form: chỉ thân mới đổi
-// dữ liệu.
-func (s *Site) parseForm(w http.ResponseWriter, r *http.Request, limit int64) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	err := r.ParseForm()
-	if err == nil {
-		return true
-	}
-	status, message := http.StatusBadRequest, "Không đọc được form."
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		status, message = http.StatusRequestEntityTooLarge, "Form quá lớn."
-	}
-	s.message(w, r, status, "Không làm được", message)
-	return false
-}
-
 // alertAck là POST /alerts/{id}/ack.
 func (s *Site) alertAck(w http.ResponseWriter, r *http.Request, who auth.Principal) {
 	id := r.PathValue("id")
@@ -185,7 +175,7 @@ func (s *Site) alertAck(w http.ResponseWriter, r *http.Request, who auth.Princip
 		s.noAlert(w, r, who)
 		return
 	}
-	if !s.parseForm(w, r, maxForm) {
+	if !s.readForm(w, r, maxForm, triageFailed) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
@@ -201,7 +191,7 @@ func (s *Site) alertClose(w http.ResponseWriter, r *http.Request, who auth.Princ
 		s.noAlert(w, r, who)
 		return
 	}
-	if !s.parseForm(w, r, maxCloseForm) {
+	if !s.readForm(w, r, maxCloseForm, triageFailed) {
 		return
 	}
 	verdict := alert.Verdict(r.PostForm.Get("verdict"))

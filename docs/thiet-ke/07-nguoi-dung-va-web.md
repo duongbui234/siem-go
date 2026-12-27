@@ -146,7 +146,7 @@ type Principal struct {
 - Đường `Passive` hỏi là ai bằng `Gate.IdentifyPassive` (với web là `auth.Peek`: đúng người, không ghi `last_seen_at`). `Mount` chỉ nhận `Passive` trên đường `GET`.
 - Trang web nào đọc hay đổi dữ liệu (quyền khác `Public`, `SignedIn`) thì trả 503 tới khi `api` đã kiểm xong kho, như REST: chưa kiểm thì có thể đang nối nhầm database.
 - Đường lạ và phương thức sai không nằm trong bảng: `Mount` tự thêm cho mỗi đường một mẫu không kèm phương thức (405) và mẫu `/` (404), cùng đòi `SignedIn`, nên người chưa đăng nhập không dò được đường nào có thật. Người gọi `Mount` chỉ đưa cách viết hai câu trả lời đó (`Gate`). Hai loại mẫu này nằm ở một mux riêng mà mux chính chỉ hỏi tới khi không mẫu có phương thức nào khớp: chung một mux thì `/alerts/rows` và `GET /alerts/{id}` không xếp được cái nào cụ thể hơn, và `ServeMux` dừng ngay lúc khởi động (`TestMount_LiteralBesideWildcard`).
-- **Từ chối trông thế nào** tuỳ đường: dưới `/v1/` là `problem+json`; còn lại là trang HTML. Chưa đăng nhập ở web thì 303 về `/login?next=…`. `next` chỉ nhận đường dẫn trong trang: bắt đầu bằng một dấu `/`, ký tự sau không phải `/` hay `\`.
+- **Từ chối trông thế nào** tuỳ đường: dưới `/v1/` là `problem+json`; còn lại là trang HTML. Chưa đăng nhập ở web thì 303 về `/login?next=…`. `next` chỉ nhận đường dẫn trong trang: bắt đầu bằng đúng một dấu `/`, không có ký tự điều khiển, và không có `\` ở đâu trước dấu `?` (`http.Redirect` bỏ các đoạn `.` và `..` sau lúc kiểm, nên `/a/../\evil` từng thành `/\evil`, tức máy khác).
 - Hết phiên đúng lúc bấm một nút `POST` thì trang đăng nhập nói thẳng: "Phiên đã hết. Thao tác vừa rồi **chưa** được ghi."
 
 **Danh tính lấy từ đâu:**
@@ -370,7 +370,7 @@ Lệnh nhờ `jobs` làm rồi chờ (`reconcile run`, `notify test`) `COMMIT` y
 
   Ô chữ của trình duyệt gửi chỗ xuống dòng thành CR LF; web đổi về LF để cùng một ghi chú qua hai cửa là cùng một chuỗi. Byte không phải UTF-8 thành `U+FFFD`, như đường JSON.
 - **Dựng trang vào bộ đệm trước,** nên lỗi giữa mẫu thành trang 500 chứ không phải nửa trang.
-- **Ký tự giấu mặt.** Trước khi gửi, cả trang đi qua một bộ lọc: ký tự điều khiển, ký tự đảo chiều như U+202E, ký tự độ rộng bằng không đổi thành dấu thấy được, ví dụ `⟨U+202E⟩`. `html/template` không làm việc này (đã thử: nó để nguyên U+202E và mã ESC). Lọc cả trang chứ không từng giá trị, nên không có giá trị nào bị quên; mẫu của ta không dùng ký tự nào trong số đó.
+- **Ký tự giấu mặt.** Trước khi gửi, cả trang đi qua một bộ lọc: ký tự điều khiển, ký tự đảo chiều như U+202E, ký tự độ rộng bằng không đổi thành dấu thấy được, ví dụ `⟨U+202E⟩`. `html/template` không làm việc này (đã thử: nó để nguyên U+202E và mã ESC). Lọc cả trang chứ không từng giá trị, nên không có giá trị nào bị quên; mẫu của ta không dùng ký tự nào trong số đó. Một ngoại lệ: ô chữ trả lại đúng cái người đó vừa gõ trong form bị từ chối, vì lọc thì gửi lại là lưu cả dấu `⟨U+FE0F⟩` thay cho ký tự (`⚠️` có một ký tự như vậy).
 - **JavaScript:** khoảng 30 dòng, mỗi 15 giây lấy `/alerts/rows` khi thẻ đang mở và thay phần bảng. Thấy bị chuyển về `/login` (hay 403) thì tải lại trang; không lấy được thì giữ bảng cũ và nói rằng nó cũ. Tắt JavaScript thì mọi thứ khác vẫn chạy.
 - Đợt này chưa có `/search`, nên trang cảnh báo hiện câu truy vấn và khoảng giờ dạng chữ để chép. Không in sẵn một lệnh `siemctl query` hoàn chỉnh: giá trị trong đó do kẻ tấn công đặt, và người ta sẽ dán nó vào shell.
 
@@ -516,7 +516,7 @@ Bảng `siem.audit_log` **không** có trần: khoảng 0,4 KB mỗi dòng, ngh�
 |---|---|---|
 | `siem_alert_api_request_seconds` | thêm `route` là mẫu đường | Số giá trị có hạn, vì lấy từ bảng `Route`. Giữ tên cũ dù nay gồm cả web |
 | `siem_login_total` | `result` = `ok`, `denied`, `throttled`, `busy`, `error` | |
-| `siem_audit_append_seconds` | | Từ lúc xin khoá tới lúc chèn xong |
+| `siem_audit_append_seconds` | | Từ lúc xin khoá tới lúc chèn xong hay hỏng. Chỉ `api` phơi; dòng do `siemctl` ghi không được đo |
 
 Log INFO một dòng mỗi yêu cầu như hôm nay, thêm `route` và người làm. Không bao giờ log cookie, token, mật khẩu, hay tên đăng nhập không có thật.
 

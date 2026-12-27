@@ -40,7 +40,7 @@ func (s *Site) loginForm(w http.ResponseWriter, r *http.Request, _ auth.Principa
 // login là POST /login: đúng thì ghi cookie phiên và chuyển tới next, sai thì hiện lại form. Mỗi lần kiểm đếm một
 // lần vào siem_login_total theo kết quả.
 func (s *Site) login(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
-	if !s.readForm(w, r, "Không đăng nhập được") {
+	if !s.readForm(w, r, maxForm, "Không đăng nhập được") {
 		return
 	}
 	// PostForm chứ không Form: mật khẩu không bao giờ được nhận từ địa chỉ, vốn nằm lại trong lịch sử trình duyệt.
@@ -74,10 +74,10 @@ func (s *Site) login(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	}
 }
 
-// readForm đọc thân form, tối đa maxForm byte, vào r.PostForm. Không đọc được thì đã trả trang lỗi mang title và trả
+// readForm đọc thân form, tối đa limit byte, vào r.PostForm. Không đọc được thì đã trả trang lỗi mang title và trả
 // false. Người gọi chỉ đọc r.PostForm, không đọc r.Form: giá trị nhạy cảm không được nhận từ địa chỉ.
-func (s *Site) readForm(w http.ResponseWriter, r *http.Request, title string) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+func (s *Site) readForm(w http.ResponseWriter, r *http.Request, limit int64, title string) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	err := r.ParseForm()
 	if err == nil {
 		return true

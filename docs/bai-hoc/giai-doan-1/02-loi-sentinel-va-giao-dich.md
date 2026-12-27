@@ -55,12 +55,12 @@ Sau đó `runSource` nối PostgreSQL, tạo `Store` với ba parser `[sshd sysl
 
 **Bước 2, giao dịch** (`CreateSource` và `write`, tệp `internal/source/source.go`):
 
-`check(&src.Parser, &src.Timezone, &src.StorageClass)` trả `nil`: cả ba hợp lệ. `CreateSource` gọi `write` với một hàm `fn`, và `write` mở giao dịch:
+`check(&src.Parser, &src.Timezone, &src.StorageClass)` trả `nil`: cả ba hợp lệ. `CreateSource` gọi `write` với một hàm `fn`; `write` mở giao dịch bằng `pgdb.Transact` (`internal/platform/pgdb/tx.go`) rồi chạy, theo thứ tự:
 
 ```go
-tx, err := s.db.Begin(ctx)                                                     // BEGIN
+tx, err := db.Begin(ctx)                                                       // BEGIN (trong Transact)
 // …
-defer func() { _ = tx.Rollback(ctx) }()                                        // chạy khi write trả về
+defer func() { _ = tx.Rollback(ctx) }()                                        // chạy khi Transact trả về
 tag, err := tx.Exec(ctx, "UPDATE siem.config_versions SET version = version + 1 WHERE kind = 'sources'")
 // version 1 → 2, chưa commit; dòng này bị khoá tới hết giao dịch
 // …
@@ -87,7 +87,7 @@ _, err := tx.Exec(ctx,
 return err
 ```
 
-`fn` trả lỗi nên `write` trả về trước `Commit`, và `defer` gọi `ROLLBACK`: số phiên bản trở về 1. Không có gì được ghi.
+`fn` trả lỗi nên `Transact` trả về trước `Commit`, và `defer` gọi `ROLLBACK`: số phiên bản trở về 1. Không có gì được ghi. Từ ticket 3A-02, `siemctl` gọi cả việc này bên trong một giao dịch có dòng kiểm toán; khi đó `BEGIN` ở đây là một savepoint, và lỗi thì cũng không có dòng kiểm toán nào.
 
 **Bước 3, đổi lỗi** (`constraintError`):
 

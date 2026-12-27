@@ -4,6 +4,8 @@
 
 **Thay đổi 27/12/2026 (4):** TD-37 trả ở 3A.5b thay vì 3A.3b: `jobs` bắt đầu ghi `events.norm` từ lúc có tín hiệu, sớm hơn bản sao kiểm toán một đợt.
 
+**Thay đổi 28/12/2026 (giai đoạn 3A, soát đợt 1):** thêm TD-48 (một bài hàng đợi chập chờn).
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 08):** thêm TD-47 (trang một cảnh báo đã đóng đọc cả bảng kiểm toán).
 
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 07):** thêm TD-46 (số đếm trên thẻ đọc nhiều với người xem ít nguồn).
@@ -119,3 +121,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-45 | `siemctl notify retry` gõ đúng lúc một lần gửi của kênh đó đang bay: nếu lần đó hỏng, kết quả của nó ghi quãng lùi mới đè lên lệnh, và tin chờ thêm tới 15 phút | Tin không mất và lần thử kế vẫn tới; người vận hành gõ lại được. Lộ ra ngày 27/12/2026 vì một bài test chập chờn đi đúng đường này. Đã sửa: lần hỏng chỉ ghi khi tin còn đúng mốc giữ của lượt đó và không có tin thử nào đang chờ. Lộ thêm và sửa luôn: `notify update` và câu ghi kết quả khoá kênh, tin ngược thứ tự nhau, nên có thể deadlock và gửi trùng | Trước 1.0 | Vàng | Đã trả 27/12/2026 |
 | TD-46 | Trang `/alerts` đọc nhiều dòng với người xem được ít: điều kiện phạm vi nguồn không có chỉ mục, nên khi một trạng thái có ít hơn 1.000 cảnh báo thấy được thì câu đếm đọc hết trạng thái đó, và danh sách cũng vậy khi có dưới 51 | Đo ngày 28/12/2026 trên 200.000 cảnh báo: người xem mọi nguồn 3–24 ms; người không xem được gì 59–212 ms cho câu đếm và tới 118 ms cho danh sách, mỗi 15 giây cho mỗi trang đang mở. Chấp nhận được với vài chục người. Trả bằng chỉ mục GIN trên `source_ids` (thêm chi phí ghi, phải đo) hay giữ số đếm vài giây | Khi bảng quá 500.000 cảnh báo, hay trang quá 1 giây | Vàng | Đang nợ |
 | TD-47 | Trang một cảnh báo **đã đóng** đọc cả `siem.audit_log` để biết ai đóng: cột `object` không có chỉ mục | Đo ngày 28/12/2026: 93 ms trên 500.000 dòng. Chỉ chạy khi mở một cảnh báo đã đóng, không tự lặp. Thêm chỉ mục là một migration, và bảng kiểm toán đang nhỏ. Trả bằng chỉ mục từng phần trên `(object) WHERE action = 'alert.close'` | Khi bảng kiểm toán quá 2 triệu dòng, hay trang quá 0,5 giây | Vàng | Đang nợ |
+| TD-48 | Bài `TestQueue_ResumeBelow80` chập chờn: đã nhận 41 lô 512 KB vào partition 8 MB mà cửa không đóng. Nghi trần 8 MB chưa lan tới hết broker lúc phép đo hỏi (bài chỉ chờ một câu trả lời), chưa kiểm | Thấy một lần ngày 28/12/2026 khi chạy cả bộ tích hợp; chạy riêng 5 lượt liền thì xanh. Chỉ là bài thử trên topic bị ép trần sau khi tạo; bản cài đặt trần lúc tạo topic. Trả bằng cách chờ mọi broker thấy trần mới | Khi nó đỏ lần nữa, ở máy hay CI | Vàng | Đang nợ |

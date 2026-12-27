@@ -22,6 +22,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -105,7 +106,12 @@ type Site struct {
 	assets  map[string]asset // tên tệp dưới /static/
 }
 
-var _ api.Web = (*Site)(nil)
+var (
+	_ api.Web = (*Site)(nil)
+	_ Auth    = (*auth.Authenticator)(nil)
+	_ Alerts  = (*alert.Store)(nil)
+	_ History = audit.Reader{}
+)
 
 // New đọc các mẫu và tệp tĩnh nhúng trong binary. Lỗi khi thiếu phụ thuộc hay mẫu viết sai, tức lúc khởi động chứ
 // không ở yêu cầu đầu tiên.
@@ -215,8 +221,13 @@ func origin(w http.ResponseWriter, r *http.Request) auth.Origin {
 // safeNext trả next nếu nó là một đường trong trang, không thì homePath. next đến từ địa chỉ người khác gửi được, nên
 // không được phép dẫn sang máy khác sau khi đăng nhập (T-49). Trình duyệt bỏ tab và xuống dòng trong địa chỉ, và đọc
 // "\" như "/", nên "/\evil" hay "/<tab>/evil" đều thành "//evil", tức máy khác.
+//
+// "\" bị từ chối ở MỌI chỗ trước dấu "?", không chỉ ở ký tự thứ hai: http.Redirect bỏ các đoạn "." và ".." sau khi
+// next đã qua hàm này, nên "/a/../\evil" tới trình duyệt thành "/\evil". Không có "\" thì việc bỏ đoạn không bao giờ
+// đẻ ra một địa chỉ mở đầu bằng hai dấu gạch.
 func safeNext(next string) string {
-	if !strings.HasPrefix(next, "/") || len(next) > 1 && (next[1] == '/' || next[1] == '\\') ||
+	path, _, _ := strings.Cut(next, "?")
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.ContainsRune(path, '\\') ||
 		strings.ContainsFunc(next, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return homePath
 	}

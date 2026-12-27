@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/duongbui234/siem-go/internal/auth"
@@ -20,6 +21,7 @@ type meData struct {
 	Sources     []string
 	Permissions []string
 	Sessions    []sessionRow
+	MinPassword int    // độ dài tối thiểu của mật khẩu mới, cho nhãn của ô nhập
 	Others      bool   // có phiên khác để đóng
 	Notice      string // kết quả việc vừa làm, hay vì sao không làm được
 }
@@ -61,7 +63,10 @@ func (s *Site) mePage(w http.ResponseWriter, r *http.Request, who auth.Principal
 		s.failed(w, r, err)
 		return
 	}
-	data := meData{Role: who.Role, AllSources: who.Scope.All(), Sources: who.Scope.Sources(), Notice: notice}
+	data := meData{
+		Role: who.Role, AllSources: who.Scope.All(), Sources: who.Scope.Sources(), Notice: notice,
+		MinPassword: auth.MinPasswordLen,
+	}
 	for _, p := range permissionNames {
 		if who.Allows(p.perm) {
 			data.Permissions = append(data.Permissions, p.name)
@@ -89,7 +94,7 @@ func (s *Site) mePage(w http.ResponseWriter, r *http.Request, who auth.Principal
 // không gửi lại mật khẩu. Ô mật khẩu không bao giờ được điền lại.
 func (s *Site) changePassword(w http.ResponseWriter, r *http.Request, who auth.Principal) {
 	const title = "Không đổi được mật khẩu"
-	if !s.readForm(w, r, title) {
+	if !s.readForm(w, r, maxForm, title) {
 		return
 	}
 	next := r.PostForm.Get("password")
@@ -107,7 +112,8 @@ func (s *Site) changePassword(w http.ResponseWriter, r *http.Request, who auth.P
 		http.Redirect(w, r, "/me?changed=1", http.StatusSeeOther)
 	case errors.Is(err, auth.ErrBadPassword):
 		s.mePage(w, r, who, http.StatusUnprocessableEntity,
-			"Mật khẩu mới phải dài từ 15 tới 128 ký tự, có ít nhất 5 ký tự khác nhau và không chứa tên đăng nhập.")
+			fmt.Sprintf("Mật khẩu mới phải dài từ %d tới %d ký tự, có ít nhất %d ký tự khác nhau và không chứa tên đăng nhập.",
+				auth.MinPasswordLen, auth.MaxPasswordLen, auth.MinDistinct))
 	case errors.Is(err, auth.ErrDenied):
 		s.mePage(w, r, who, http.StatusUnprocessableEntity,
 			"Mật khẩu đang dùng không đúng, hoặc tài khoản đang phải chờ. Đợi một phút rồi thử lại.")

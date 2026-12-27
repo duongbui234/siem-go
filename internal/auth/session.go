@@ -57,6 +57,8 @@ type Denials interface {
 	Denied(ctx context.Context, typed string, e audit.Entry)
 }
 
+var _ Denials = (*audit.Folder)(nil)
+
 // Origin là nơi một yêu cầu đến từ, cho kiểm toán và bảng phiên.
 type Origin struct {
 	ClientIP  netip.Addr // zero khi không đọc được

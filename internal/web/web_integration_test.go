@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"golang.org/x/net/html"
 
 	"github.com/duongbui234/siem-go/internal/alert"
@@ -252,6 +253,7 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 		}
 	}
 
+	metrics := prometheus.NewRegistry()
 	svc, err := api.New(ctx, api.Config{
 		Install:     identity,
 		PostgresDSN: testkit.PostgresDSNAs(t, dsn, "siem_api", testkit.PostgresServicePassword),
@@ -263,7 +265,7 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 				Metrics: deps.Metrics, Log: deps.Log,
 			})
 		},
-	}, slog.New(slog.DiscardHandler), prometheus.NewRegistry())
+	}, slog.New(slog.DiscardHandler), metrics)
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -357,6 +359,16 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 	}
 	if n := denied("action = 'auth.login' AND actor = 'truc-1'"); n != 5 {
 		t.Errorf("trước khi tắt %d dòng, muốn 5 dòng riêng", n)
+	}
+	// Người vận hành thấy được thời gian ghi kiểm toán ở /metrics của target.
+	families, err := metrics.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(families, func(f *dto.MetricFamily) bool {
+		return f.GetName() == "siem_audit_append_seconds" && f.GetMetric()[0].GetHistogram().GetSampleCount() > 0
+	}) {
+		t.Error("target không phơi siem_audit_append_seconds")
 	}
 	shutdown()
 	if n := denied(`action = 'auth.login' AND actor = 'truc-1' AND detail LIKE '{"count":3,%'`); n != 1 {

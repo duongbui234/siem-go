@@ -70,6 +70,11 @@ type Denials interface {
 	Denied(ctx context.Context, typed string, e audit.Entry)
 }
 
+var (
+	_ Alerts  = (*alert.Store)(nil)
+	_ Denials = (*audit.Folder)(nil)
+)
+
 // actionAccessDenied là tên trong kiểm toán cho lần bị từ chối ở một đường chỉ đọc, vốn không có Action.
 const actionAccessDenied = "access.denied"
 

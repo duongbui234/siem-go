@@ -29,7 +29,7 @@ Bảng đường (`Site.Routes`) khai đường này cần `alerts.triage`, nên
 
 ```go
 id := r.PathValue("id")                       // "<mã>", 64 ký tự hex → đi tiếp
-if !s.parseForm(w, r, maxCloseForm) {         // trần 13 KiB; thân 140 byte → đi tiếp
+if !s.readForm(w, r, maxCloseForm, triageFailed) {   // trần 13 KiB; thân 140 byte → đi tiếp
     return
 }
 verdict := alert.Verdict(r.PostForm.Get("verdict"))          // "false_positive"

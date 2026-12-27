@@ -94,7 +94,7 @@ func ShortID(sum [32]byte) string
 
 func NewStore(db DB, parsers []string) *Store                                          // DB: *pgx.Conn hoặc *pgxpool.Pool
 func (s *Store) CreateSource(ctx context.Context, src Source) error                     // ErrExists, ErrTooMany, và bốn lỗi giá trị ở dưới
-func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error            // ErrUnknownSource, ErrUnknownParser, ErrBadTimezone, ErrUnknownClass
+func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error            // ErrUnchanged, ErrUnknownSource, ErrUnknownParser, ErrBadTimezone, ErrUnknownClass
 func (s *Store) Sources(ctx context.Context) ([]Source, error)                          // xếp theo tên
 func (s *Store) AddIdentity(ctx context.Context, k Kind, sum [32]byte, id string) error // ErrUnknownSource, ErrExists, ErrTooMany
 func (s *Store) Identities(ctx context.Context, k Kind) ([]Identity, error)             // cả dòng đã thu hồi; xếp theo nguồn, lúc tạo

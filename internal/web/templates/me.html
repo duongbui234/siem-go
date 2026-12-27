@@ -28,7 +28,7 @@
 <form class="stack" method="post" action="/me/password">
 <label for="current">Mật khẩu đang dùng</label>
 <input id="current" name="current" type="password" autocomplete="current-password" required>
-<label for="password">Mật khẩu mới, ít nhất 15 ký tự</label>
+<label for="password">Mật khẩu mới, ít nhất {{.MinPassword}} ký tự</label>
 <input id="password" name="password" type="password" autocomplete="new-password" required>
 <label for="again">Gõ lại mật khẩu mới</label>
 <input id="again" name="again" type="password" autocomplete="new-password" required>

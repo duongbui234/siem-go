@@ -14,8 +14,10 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
@@ -78,6 +80,19 @@ const insertRow = `INSERT INTO siem.audit_log
     (seq, at, actor, action, object, result, client_ip, request_id, detail, prev_hash, hash)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
 
+// appendSeconds đo mỗi lần Append, kể cả lần hỏng. Một biến cấp gói chứ không phải trường của một đối tượng: Append
+// là hàm được api, auth và siemctl gọi thẳng, và luồn một bộ đo qua mọi đường đó chỉ để đo một khoá chung thì không
+// đáng. Chỉ tiến trình nào đăng ký Collector mới phơi nó ra.
+var appendSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+	Name:    "siem_audit_append_seconds",
+	Help:    "Time from asking for the audit lock to the row being inserted or the attempt failing.",
+	Buckets: prometheus.ExponentialBuckets(0.001, 2, 14), // 1 ms tới 8 s: quá hạn 5 giây của yêu cầu vẫn còn ô
+})
+
+// Collector trả số đo siem_audit_append_seconds để tiến trình chạy lâu đăng ký. Mọi lần gọi trả cùng một đối tượng,
+// nên mỗi registry chỉ đăng ký một lần.
+func Collector() prometheus.Collector { return appendSeconds }
+
 // Append ghi một dòng vào giao dịch đang mở. Gọi CUỐI CÙNG, ngay trước COMMIT: từ đây tới COMMIT, mọi giao
 // dịch kiểm toán khác trong cả cụm phải đứng chờ. tx phải ở READ COMMITTED (mặc định), để câu đọc dòng cuối
 // thấy dòng mà người giữ khoá trước vừa ghi.
@@ -103,6 +118,8 @@ func Append(ctx context.Context, tx pgx.Tx, e Entry) error {
 	}
 
 	var prev []byte
+	// Đo từ lúc xin khoá: thời gian chờ người khác nhả khoá là thứ người vận hành cần thấy.
+	defer func(start time.Time) { appendSeconds.Observe(time.Since(start).Seconds()) }(time.Now())
 	var batch pgx.Batch
 	batch.Queue("SET LOCAL idle_in_transaction_session_timeout = '10s'")
 	batch.Queue("SELECT pg_advisory_xact_lock($1)", int64(lockKey))

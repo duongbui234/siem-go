@@ -718,6 +718,7 @@ Cất xong thì chạy: siemctl backup kit check
 - Chưa đạt lần nào, hay quá 90 ngày, thì `backup status` nói ở dòng đầu, và có một sự cố nhẹ `kit-unchecked` mở cho tới lần kiểm đạt kế.
 - Mục 6, khoá bản cài, có từ ticket 30. Lần kiểm đạt ghi lại số mục, nên phiếu in từ trước đó bị nhắc là đã cũ.
 - **Mật khẩu PostgreSQL của các target (`siem_app`, `siem_api`) không lên phiếu**, dù ADR-0046 đoán là `siem_api` sẽ cần. Dựng lại trên máy mới thì `setup.sh` sinh mật khẩu mới và `siemctl migrate up` đặt lại cho từng role, nên mất mật khẩu cũ không mất gì. Phiếu chỉ giữ thứ không sinh lại được.
+- **Dựng lại xong thì xem lại người dùng:** `siemctl user list`. Bản sao lưu trả sổ người về đúng lúc nó được chụp, nên người bị khoá **sau** lúc đó sẽ vào lại được (khoá lại bằng `siemctl user disable`), và mật khẩu đổi sau lúc đó quay về mật khẩu cũ (LLD 07 mục 6).
 
 ### 3.16 Khôi phục thử hằng tuần
 

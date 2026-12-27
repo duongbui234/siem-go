@@ -48,11 +48,12 @@ if answer != strconv.Itoa(c.days) { // "30" == "30" → không vào, đã xác n
 ```
 
 ```go
-store.SetRetention(ctx, 0, 90, 30)
+store.SetRetention(ctx, 0, 90, 30)                              // siemctl gọi nó trong audited(…)
 // BEGIN
 //   UPDATE config_versions SET version = version + 1            phiên bản 0 → 1
 //   UPDATE storage_classes SET retention_days = 30
 //     WHERE class = 0 AND retention_days = 90                   1 dòng
+//   INSERT INTO audit_log … "retention.set" {"from":90,"to":30} (từ ticket 3A-02)
 // COMMIT
 ```
 

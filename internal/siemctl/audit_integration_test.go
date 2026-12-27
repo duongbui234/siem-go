@@ -207,6 +207,7 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	b.run(t, "source create", no, nil, 0, succeeds, cmd("source create bastion -parser sshd"), "source.create bastion")
 	b.run(t, "source create", no, nil, 0, fails, cmd("source create bastion -parser sshd"))
 	b.run(t, "source update", no, nil, 0, succeeds, cmd("source update bastion -tz Asia/Ho_Chi_Minh"), "source.update bastion")
+	b.run(t, "source update", no, nil, 0, succeeds, cmd("source update bastion -tz Asia/Ho_Chi_Minh")) // lần hai không đổi gì
 	b.run(t, "source update", no, nil, 0, fails, cmd("source update khong-co -tz UTC"))
 	b.run(t, "source confirm", no, nil, 0, succeeds, cmd("source confirm"), "source.confirm ")
 	token := strings.TrimSpace(b.run(t, "token create", no, nil, 0, succeeds, cmd("token create bastion"), "token.create *"))

@@ -53,9 +53,9 @@ Mọi mẫu trong mux đều được `guard` (`internal/api/route.go`) bọc:
 res.route = "POST /v1/alerts/{id}/close"   // nhãn của log và số đo
 who, err := gate.Identify(r)               // token đúng: who = người "token:static", err = nil
 if err != nil || !who.Allows(perm) {       // có quyền alerts.triage: không vào
-    …401, 403 hay 503
+    …401, 403 hay 503; biết là ai mà thiếu quyền thì gate.Denied ghi kiểm toán trước
 }
-handler(w, r, who)                         // tới closeAlert
+route.Handler(w, r, who)                   // tới closeAlert
 ```
 
 Hỏi "ai" trước khi chạy thân, kể cả ở mẫu bắt mọi đường còn lại, nên người không có token nhận 401 cho mọi đường và không dò được đường nào có thật.

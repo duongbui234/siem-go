@@ -29,10 +29,13 @@ Khi yêu cầu tới, `guard` (`internal/api/route.go`) chạy trước thân:
 ```go
 who, err := gate.Identify(r)          // Actor "truc-1", Scope = OnlySources(["bastion"])
 if err != nil || !who.Allows(perm) {  // có alerts.triage: không vào
+	if err == nil && who.Known() {    // biết là ai mà thiếu quyền: để lại dấu kiểm toán (từ ticket 3A-06)
+		gate.Denied(w, r, who, route)
+	}
 	gate.Refuse(w, r, who, err)
 	return
 }
-handler(w, r, who)                    // → closeAlert, với by.Scope là phạm vi của truc-1
+route.Handler(w, r, who)              // → closeAlert, với by.Scope là phạm vi của truc-1
 ```
 
 `closeAlert` gọi `api.Triage` (`internal/api/triage.go`), tức một giao dịch qua `audit.Do`:
