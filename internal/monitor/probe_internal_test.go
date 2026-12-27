@@ -40,8 +40,8 @@ func TestProbe_Look(t *testing.T) {
 			abandoned: now.Add(-5 * time.Minute).Add(2 * time.Second), slow: now.Add(-3 * time.Minute).Add(61 * time.Second), young: now,
 		}}, []ids.EventID{slow, tooLate}, nil},
 	} {
+		// Không t.Parallel: bài con sẽ xếp hàng sau các bài khác của gói, và chờ quá 30 giây thì young, tính từ now ở trên, cũng thành trễ.
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
 			p, err := NewProber(ProbeConfig{Finder: tt.finder, Log: slog.New(slog.DiscardHandler)}, prometheus.NewRegistry())
 			if err != nil {
 				t.Fatal(err)
