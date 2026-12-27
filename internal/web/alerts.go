@@ -11,6 +11,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/localtime"
 )
 
 // Trang danh sách cảnh báo (LLD 07 mục 3.7): /alerts là cả trang, /alerts/rows là riêng phần bảng cho việc tự hỏi lại.
@@ -19,8 +20,6 @@ const (
 	// pageSize là số cảnh báo mỗi trang; countCap là trần đếm của mỗi thẻ, chạm thì hiện "999+" (LLD 07 mục 5).
 	pageSize = 50
 	countCap = 1000
-	// shownTime là dạng giờ cho người đọc, luôn kèm độ lệch (ADR-0048).
-	shownTime = "02/01 15:04 -07:00"
 )
 
 // tabNames là ba thẻ theo thứ tự hiện.
@@ -109,7 +108,8 @@ func (s *Site) readList(ctx context.Context, who auth.Principal, q listQuery) (l
 	}
 
 	path := "/alerts?status=" + string(q.status)
-	data := listData{Now: time.Now().UTC().Format(shownTime)}
+	zone := localtime.Zone(who.TimeZone)
+	data := listData{Now: localtime.Format(time.Now(), zone)}
 	for i, n := range []int{counts.New, counts.Acknowledged, counts.Closed} {
 		t := tabLink{
 			Name: tabNames[i].name, Count: strconv.Itoa(n), Href: "/alerts?status=" + string(tabNames[i].status),
@@ -131,19 +131,19 @@ func (s *Site) readList(ctx context.Context, who auth.Principal, q listQuery) (l
 		data.Older = path + "&after=" + strconv.FormatInt(last.CreatedAt.UnixMicro(), 10) + "." + last.ID
 	}
 	for _, a := range alerts {
-		data.Rows = append(data.Rows, toRow(a))
+		data.Rows = append(data.Rows, toRow(a, zone))
 	}
 	return data, nil
 }
 
-// toRow đổi một cảnh báo thành chữ của một dòng bảng.
-func toRow(a alert.Alert) listRow {
+// toRow đổi một cảnh báo thành chữ của một dòng bảng, giờ theo múi zone.
+func toRow(a alert.Alert, zone *time.Location) listRow {
 	text := strings.Join(entities(a), ", ")
 	if a.EntityTruncated {
 		text += " … (đã cắt)"
 	}
 	return listRow{
-		ID: a.ID, Severity: severityLabel(a.Severity), At: a.CreatedAt.UTC().Format(shownTime), Rule: a.RuleName,
+		ID: a.ID, Severity: severityLabel(a.Severity), At: localtime.Format(a.CreatedAt, zone), Rule: a.RuleName,
 		Entity: text, Count: strconv.FormatInt(a.EventCount, 10), Sources: strings.Join(a.SourceIDs, ", "),
 	}
 }

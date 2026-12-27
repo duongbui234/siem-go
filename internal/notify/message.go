@@ -39,19 +39,19 @@ var severities = [...]string{1: "thông tin", 2: "thấp", 3: "vừa", 4: "CAO",
 // maxEntity là số ký tự tối đa của một giá trị thực thể trong tiêu đề: người gửi log đặt nó, và một tên đăng nhập dài nghìn ký tự không được đẩy hết phần còn lại ra ngoài.
 const maxEntity = 40
 
-// compose dựng tin từ một dòng của outbox. Payload hỏng, do một bản khác ghi, vẫn ra một tin nói rằng có chuyện: giữ nó lại thì không ai biết gì.
-func compose(id uuid.UUID, kind string, payload []byte, at time.Time) Message {
+// compose dựng tin từ một dòng của outbox, giờ viết theo clk. Payload hỏng, do một bản khác ghi, vẫn ra một tin nói rằng có chuyện: giữ nó lại thì không ai biết gì.
+func compose(id uuid.UUID, kind string, payload []byte, at time.Time, clk clock) Message {
 	m := Message{ID: id, Kind: kind, At: at, Payload: payload}
 	switch kind {
 	case kindIssue:
 		var i Issue
 		if json.Unmarshal(payload, &i) == nil && i.Key != "" {
-			m.Subject, m.Body = issueText(i)
+			m.Subject, m.Body = issueText(i, clk)
 		}
 	case kindAlert:
 		var a Alert
 		if json.Unmarshal(payload, &a) == nil && a.ID != "" && len(a.Fields) == len(a.Values) {
-			m.Subject, m.Body = alertText(a)
+			m.Subject, m.Body = alertText(a, clk)
 		}
 	case "test":
 		m.Subject = "[siem-go] Tin thử"
@@ -67,14 +67,14 @@ func compose(id uuid.UUID, kind string, payload []byte, at time.Time) Message {
 }
 
 // digest gom nhiều tin thành một: tổng số, và digestLines tin đầu, tin gấp đứng trước. Mã là mã của tin cũ nhất, nên gom lại sau khi gửi hỏng vẫn ra cùng một mã.
-func digest(all []Message) Message {
+func digest(all []Message, clk clock) Message {
 	oldest := slices.MinFunc(all, func(a, b Message) int { return a.At.Compare(b.At) })
 	lines := slices.Clone(all)
 	slices.SortStableFunc(lines, func(a, b Message) int { return cmp.Or(-cmp.Compare(rank(a), rank(b)), a.At.Compare(b.At)) })
 	var b strings.Builder
-	fmt.Fprintf(&b, "Kênh này còn nợ %d tin, từ %s. Chúng được gom vào đây thay vì gửi từng cái.\n", len(all), oldest.At.UTC().Format(time.RFC3339))
+	fmt.Fprintf(&b, "Kênh này còn nợ %d tin, từ %s. Chúng được gom vào đây thay vì gửi từng cái.\n", len(all), clk.full(oldest.At))
 	for _, m := range lines[:min(len(lines), digestLines)] {
-		fmt.Fprintf(&b, "\n%s  %s\n  %s", m.At.UTC().Format("02/01 15:04Z"), strings.TrimPrefix(m.Subject, "[siem-go] "), m.ID)
+		fmt.Fprintf(&b, "\n%s  %s\n  %s", clk.brief(m.At), strings.TrimPrefix(m.Subject, "[siem-go] "), m.ID)
 	}
 	if more := len(lines) - digestLines; more > 0 {
 		fmt.Fprintf(&b, "\n\n… và %d tin nữa.", more)
@@ -100,7 +100,7 @@ func rank(m Message) int {
 }
 
 // issueText viết một sự cố cho người đang không ngồi trước máy: tiêu đề nói mức và chuyện gì, thân nói từ bao giờ và xem tiếp ở đâu.
-func issueText(i Issue) (subject, body string) {
+func issueText(i Issue, clk clock) (subject, body string) {
 	level := "Nhẹ"
 	if i.Urgent {
 		level = "GẤP"
@@ -112,12 +112,13 @@ func issueText(i Issue) (subject, body string) {
 	case WhyRemind:
 		state = "vẫn chưa hết sau 24 giờ"
 	}
-	return fmt.Sprintf("[siem-go] %s: %s", level, i.Text),
-		fmt.Sprintf("%s\n\nSự cố %s, %s.\nTừ %s.\n\nXem mọi sự cố đang mở: siemctl issues", i.Text, i.Key, state, i.Opened.UTC().Format(time.RFC3339))
+	text := clk.prose(i.Text)
+	return fmt.Sprintf("[siem-go] %s: %s", level, text),
+		fmt.Sprintf("%s\n\nSự cố %s, %s.\nTừ %s.\n\nXem mọi sự cố đang mở: siemctl issues", text, i.Key, state, clk.full(i.Opened))
 }
 
 // alertText viết một cảnh báo: luật nào, mức nào, ai, bao nhiêu lần, lúc nào, từ nguồn nào. Không có dòng log: thư đi qua máy chủ của người khác và nằm lại ở đó (G2-8).
-func alertText(a Alert) (subject, body string) {
+func alertText(a Alert, clk clock) (subject, body string) {
 	level := "mức " + strconv.Itoa(a.Severity)
 	if a.Severity > 0 && a.Severity < len(severities) {
 		level = severities[a.Severity]
@@ -134,7 +135,7 @@ func alertText(a Alert) (subject, body string) {
 		who = append(who, string(v))
 	}
 	fmt.Fprintf(&b, "Số sự kiện: %d, từ %s tới %s\nNguồn: %s\n\nLuật: %s\nMã cảnh báo: %s",
-		a.Events, a.First.UTC().Format(time.RFC3339), a.Last.UTC().Format(time.RFC3339), strings.Join(a.Sources, ", "), a.RuleID, a.ID)
+		a.Events, clk.full(a.First), clk.full(a.Last), strings.Join(a.Sources, ", "), a.RuleID, a.ID)
 	return fmt.Sprintf("[siem-go] Cảnh báo %s: %s (%s)", level, a.Rule, strings.Join(who, ", ")), b.String()
 }
 

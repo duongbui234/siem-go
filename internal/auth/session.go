@@ -298,9 +298,10 @@ func clipUserAgent(agent string) string {
 }
 
 // selectSession trả người của một phiên còn dùng được, cùng vai trò đang có lúc này, nên đổi vai trò hay khoá người
-// có hiệu lực ngay (INV-09). Cột cuối báo đã tới lúc ghi lại last_seen_at.
+// có hiệu lực ngay (INV-09). Cột báo đã tới lúc ghi lại last_seen_at, rồi múi giờ của bản cài. Múi giờ lấy bằng câu con
+// chứ không JOIN: bảng siem.install trống thì người vẫn vào được, chỉ thấy giờ UTC.
 const selectSession = `SELECT u.user_id, u.login, r.role_id, r.permissions, r.source_ids, r.builtin,
-    s.last_seen_at <= now() - $3::interval
+    s.last_seen_at <= now() - $3::interval, coalesce((SELECT time_zone FROM siem.install), '')
 FROM siem.sessions s JOIN siem.users u USING (user_id) JOIN siem.roles r USING (role_id)
 WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - $2::interval AND u.disabled_at IS NULL`
 
@@ -335,11 +336,11 @@ func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, st
 	}
 	var (
 		user            User
-		roleID          string
+		roleID, zone    string
 		stored, sources []string
 		builtin, found  bool
 	)
-	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale},
+	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale, &zone},
 		func() error { found = true; return nil })
 	if err != nil {
 		return Principal{}, false, fmt.Errorf("read the session: %w", err)
@@ -347,7 +348,9 @@ func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, st
 	if !found {
 		return Principal{}, false, nil
 	}
-	return UserPrincipal(user, newRole(roleID, stored, sources, builtin)), stale, nil
+	p = UserPrincipal(user, newRole(roleID, stored, sources, builtin))
+	p.TimeZone = zone
+	return p, stale, nil
 }
 
 // Logout xoá phiên của token và ghi "auth.logout" trong cùng giao dịch. by là người của phiên đó. Phiên đã mất thì

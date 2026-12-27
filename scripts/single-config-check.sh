@@ -20,6 +20,7 @@
 #      bật máy, và bỏ qua log của Docker cùng siem-go; hạn dừng trong unit systemd dài hơn tổng hạn của Compose.
 #  10. setup.sh từ chối thư mục nằm trong cây mã, không ghi mật khẩu rỗng khi openssl hỏng, và sinh lại
 #      đúng thứ bị mất của chứng chỉ.
+#  11. Bản cài mới mang múi giờ của máy; chạy lại setup.sh không thêm nó vào một bản cài đang chạy (ADR-0048).
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -103,6 +104,15 @@ held=$(q '.services["siem-go"].secrets[].source' | sort | paste -sd' ')
   && ok "token mà siemctl in ra không vào log của Docker" || bad "log của siemctl" "phải là driver none"
 # Lúc khởi tạo, image của PostgreSQL bật một máy chủ tạm chỉ nghe trên socket, rồi tắt nó. Hỏi qua socket thì up.sh tưởng đã xong, và migrate nối vào đúng lúc máy chủ tạm đang tắt.
 q '.services.postgres.healthcheck.test[]' | grep -q 'pg_isready -h 127.0.0.1' && ok "PostgreSQL chỉ khoẻ khi nghe được TCP" || bad "healthcheck của PostgreSQL" "phải hỏi qua -h 127.0.0.1"
+
+zone=$(sed -n 's/^SINGLE_TIME_ZONE=//p' "$work/cai/compose.env")
+[ -n "$zone" ] && [ "$(readlink -f "/usr/share/zoneinfo/$zone")" = "$(readlink -f /etc/localtime)" ] \
+  && ok "bản cài mới mang múi giờ của máy: $zone" || bad "SINGLE_TIME_ZONE" "thấy '$zone', /etc/localtime là $(readlink -f /etc/localtime)"
+cp -r "$work/cai" "$work/chua-co-gio"
+sed -i '/^SINGLE_TIME_ZONE=/d' "$work/chua-co-gio/compose.env"
+deploy/single/setup.sh "$work/chua-co-gio" >/dev/null
+! grep -q '^SINGLE_TIME_ZONE=' "$work/chua-co-gio/compose.env" \
+  && ok "bản cài đang chạy không tự đổi múi giờ" || bad "compose.env" "setup.sh chạy lại đã thêm SINGLE_TIME_ZONE"
 
 # --- Sao lưu PostgreSQL ---
 # archiving <tệp json>: in archive_mode mà PostgreSQL sẽ chạy với.

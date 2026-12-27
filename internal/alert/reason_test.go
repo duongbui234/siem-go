@@ -1,6 +1,7 @@
 package alert_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -77,5 +78,31 @@ func TestReason_OneLine(t *testing.T) {
 		`Điều kiện của luật: class_uid=3002 | stats count() by user.name`
 	if got := a.Reason(); got != want {
 		t.Errorf("Reason:\n %s\nmuốn:\n %s", got, want)
+	}
+}
+
+// TestReason_ShowsOffset: câu trên web in cả bốn mốc theo múi giờ của bản cài, mốc nào cũng kèm độ lệch; câu của REST
+// (Reason) vẫn UTC.
+func TestReason_ShowsOffset(t *testing.T) {
+	t.Parallel()
+	at := func(m int) time.Time { return time.Date(2026, 12, 28, 2, m, 0, 0, time.UTC) }
+	a := alert.Alert{
+		RuleName: "r", RuleVersion: 1, RuleQuery: "q", EventCount: 2, SourceIDs: []string{"a"},
+		Entity:         []ids.EntityField{{Name: "user.name", Value: "u"}},
+		FirstEventTime: at(6), LastEventTime: at(7), WindowStart: at(5), WindowEnd: at(10),
+	}
+	for name, tt := range map[string]struct {
+		loc  *time.Location
+		want string
+	}{
+		"+07": {time.FixedZone("x", 7*3600), "từ 28/12 09:06 +07:00 tới 28/12 09:07 +07:00, trong cửa sổ 28/12 09:05 +07:00–28/12 09:10 +07:00,"},
+		"UTC": {time.UTC, "từ 28/12 02:06 +00:00 tới 28/12 02:07 +00:00, trong cửa sổ 28/12 02:05 +00:00–28/12 02:10 +00:00,"},
+	} {
+		if got := a.ReasonIn(tt.loc); !strings.Contains(got, tt.want) {
+			t.Errorf("%s: ReasonIn = %s\nmuốn có %s", name, got, tt.want)
+		}
+	}
+	if got := a.Reason(); !strings.Contains(got, "từ 2026-12-28T02:06:00Z tới 2026-12-28T02:07:00Z") {
+		t.Errorf("Reason = %s", got)
 	}
 }

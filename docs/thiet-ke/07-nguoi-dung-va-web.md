@@ -1,8 +1,10 @@
 # LLD 07. Người dùng, quyền, kiểm toán và những trang web đầu tiên
 
-**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 09.
+**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 10.
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 1: các lát 3A.1a, 3A.1b, 3A.3a, 3A.6a. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 01 tới 11 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
+
+**Thay đổi 28/12/2026 (ticket 10):** mục 3.8 ghi theo mã: webhook giữ từng byte cũ, mốc giờ nằm sẵn trong câu của sự cố được đổi lúc dựng thư, `siemctl install timezone` có `-if-unset`, bản cài mới khai qua `SINGLE_TIME_ZONE`.
 
 **Thay đổi 28/12/2026 (ticket 09):** ghi cách đổi mật khẩu và đóng phiên trên `/me` (mục 3.4).
 
@@ -374,11 +376,16 @@ Lệnh nhờ `jobs` làm rồi chờ (`reconcile run`, `notify test`) `COMMIT` y
 
 ### 3.8 Giờ theo múi giờ của bản cài
 
-Phần của [ADR-0048](../adr/0048-mot-mui-gio-cho-ban-cai.md) mà đợt 1 cần: cột `siem.install.time_zone`, lệnh `siemctl install timezone <tên>`, và mọi chỗ in giờ cho người (web, câu "vì sao", thư, tin) dạng `28/12 09:06 +07:00`. `NULL` là chưa khai, tức UTC. JSON vẫn UTC.
+Phần của [ADR-0048](../adr/0048-mot-mui-gio-cho-ban-cai.md) mà đợt 1 cần: cột `siem.install.time_zone`, lệnh `siemctl install timezone <tên> [-if-unset]`, và mọi chỗ in giờ cho người (web, câu "vì sao" trên web, thư, tin) dạng `28/12 09:06 +07:00`. `NULL` là chưa khai, tức UTC, in `+00:00`.
 
-Giá trị đi cùng câu tra phiên (mục 3.4), nên đổi là trang kế tiếp đã đúng, không có bản nhớ nào để cũ. `jobs` đọc nó ở mỗi lượt gửi tin.
+- **Gói `platform/localtime`** là chỗ duy nhất đọc tên múi giờ và viết dạng đó. Bảng IANA nhúng trong binary (`time/tzdata`), vì image không có `/usr/share/zoneinfo`. `Local` và `localtime` bị từ chối: đó là giờ của máy đang chạy. Tên hỏng chỉ vào được bảng bằng SQL tay; chỗ hiện giờ khi đó dùng UTC, vì giờ nào cũng kèm độ lệch nên không ai bị lừa.
+- **Web:** giá trị đi cùng câu tra phiên (mục 3.4), nên đổi là trang kế tiếp đã đúng, không có bản nhớ nào để cũ. Hai mốc để chép trên trang một cảnh báo là RFC 3339 theo múi đó, độ lệch bằng số.
+- **Thư, Telegram, Slack:** `jobs` đọc múi giờ ngay trong câu nhận tin. Câu chữ của sự cố do `monitor` và `detect` viết sẵn có mốc RFC 3339; các mốc đó được đổi lúc dựng tin.
+- **Không đổi một byte:** JSON của REST (kể cả `reason`), thân webhook (mang cả tiêu đề, thân tin và dữ liệu, và bên nhận là máy), kiểm toán, bản lưu, đầu ra của `siemctl`. Cửa sổ của luật chia theo UTC, nên `alert_id` không đổi.
+- **Đổi** bằng `siemctl`, có dòng kiểm toán `install.timezone` với `from` và `to`. Tên sai bị từ chối trước khi nối database.
+- **Bản cài mới:** `setup.sh` ghi múi giờ của máy vào `compose.env` (`SINGLE_TIME_ZONE`), `up.sh` khai nó bằng `-if-unset`, nên không đè giá trị người vận hành đã chọn; khai hỏng thì cảnh báo chứ không chặn việc lên. Bản cài đang chạy có `compose.env` không có dòng đó, nên không tự đổi.
 
-Bản cài mới: `setup.sh` ghi múi giờ của máy vào `compose.env`, `up.sh` khai nó một lần khi cột còn `NULL`. Phần "in ra luật có dùng hàm giờ" của ADR chưa có gì để in, vì các hàm đó là của đợt 2.
+Phần "in ra luật có dùng hàm giờ" của ADR chưa có gì để in, vì các hàm đó là của đợt 2.
 
 ### 3.9 Tài khoản `siem_api` và bản cài đang chạy
 
@@ -565,7 +572,10 @@ Giữa 05 và 06, trang đăng nhập đã có trần băm và đếm theo tài 
 | Tắt JavaScript vẫn đăng nhập, đóng được | `TestWeb_WorksWithoutScript` | 08 |
 | Hai người đóng cùng lúc: người thua thấy ai đã đóng và là gì | `TestWeb_CloseConcurrently`, `TestWeb_AlreadyClosed` | 08 |
 | Người chỉ được xem không có nút, gửi thẳng thì 403 | `TestWeb_ViewerCannotTriage` | 08 |
-| Giờ luôn có độ lệch; đổi múi giờ thì `alert_id` không đổi | `TestReason_ShowsOffset`, `TestRule_WindowIgnoresTimeZone_INV05` | 10 |
+| Giờ luôn có độ lệch; đổi múi giờ thì `alert_id` không đổi | `TestReason_ShowsOffset` (ở `alert`, `web`, `notify`), `TestRule_WindowIgnoresTimeZone_INV05` | 10 |
+| Đổi múi giờ thì trang và thư kế tiếp đúng ngay; tên sai bị từ chối; `-if-unset` không đè | `TestWeb_TimeZoneFromInstall`, `TestNotify_InstallTimeZone`, `TestSiemctl_InstallTimezone` | 10 |
+| Thân webhook không đổi một byte | `TestWebhook_BodyUnchanged` | 10 |
+| Bản cài mới mang múi giờ của máy, bản đang chạy không tự đổi | `scripts/single-config-check.sh` | 10 |
 | Nâng từ bản có dữ liệu cũ, rồi khôi phục thử trên lược đồ mới | `make single-check`, `make recovery-test` | 01, 11 |
 
 `TestE2E_BrowserPath` chờ đợt 2, khi có trang xem sự kiện. Trong đợt 1, mỗi ticket có trang thì tôi mở nó bằng trình duyệt thật trước khi báo xong.

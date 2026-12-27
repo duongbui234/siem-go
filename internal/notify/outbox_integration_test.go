@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -618,4 +619,29 @@ func TestChannel_DisabledHandsOverDebt(t *testing.T) {
 type both struct {
 	dialer
 	doer
+}
+
+// TestNotify_InstallTimeZone: thư in giờ theo múi giờ của bản cài, đọc ở mỗi lượt gửi: đổi múi giờ thì thư kế đã đúng,
+// không phải khởi động lại jobs.
+func TestNotify_InstallTimeZone(t *testing.T) {
+	t.Parallel()
+	p := newPost(t)
+	p.exec(t, "INSERT INTO siem.install (install_id, profile) VALUES (gen_random_uuid(), 'lab')")
+	s := p.service(t)
+	for i, tt := range []struct{ zone, want string }{
+		{"", "im từ 28/12 02:06 +00:00"},
+		{"Asia/Ho_Chi_Minh", "im từ 28/12 09:06 +07:00"},
+		{"Asia/Kolkata", "im từ 28/12 07:36 +05:30"},
+	} {
+		p.exec(t, "UPDATE siem.install SET time_zone = nullif($1, '')", tt.zone)
+		p.put(t, "im từ 2026-12-28T02:06:00Z, lần "+strconv.Itoa(i))
+		pass(t, s)
+		got := p.got()
+		if len(got) != i+1 {
+			t.Fatalf("múi %q: %d thư, muốn %d", tt.zone, len(got), i+1)
+		}
+		if _, body, _ := open(t, got[i]); !strings.Contains(body, tt.want) {
+			t.Errorf("múi %q: thư thiếu %q:\n%s", tt.zone, tt.want, body)
+		}
+	}
 }

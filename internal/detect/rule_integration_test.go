@@ -333,3 +333,36 @@ func TestRule_Down80h_INV06(t *testing.T) {
 		t.Errorf("khoảng hở rộng %s, muốn khoảng 8 giờ", width)
 	}
 }
+
+// TestRule_WindowIgnoresTimeZone_INV05: đổi múi giờ của bản cài rồi để luật tính lại một cửa sổ đã xong. Vẫn đúng một
+// cảnh báo với cùng alert_id: cửa sổ chia theo UTC (ADR-0048), múi giờ chỉ đổi cách in. Múi +05:30 chọn vì lệch nửa
+// giờ: cửa sổ mà lỡ theo giờ bản cài thì mép của nó đổi.
+func TestRule_WindowIgnoresTimeZone_INV05(t *testing.T) {
+	t.Parallel()
+	admin, cfg, db := ruleLab(t)
+	cfg.Events = reader(t, chtest.Config(db, "siem_reader"))
+	at := time.Now().Add(-time.Hour).Truncate(5 * time.Minute).Add(time.Minute)
+	insertLogins(t, db, login{at: at, src: "10.1.1.1"}, login{at: at.Add(time.Second), src: "10.1.1.1"})
+	start(t, cfg, prometheus.NewRegistry())
+	waitAlerts(t, admin, map[string]int64{"10.1.1.1": 2})
+	ids := func() []string {
+		t.Helper()
+		list, err := alert.NewStore(admin).List(t.Context(), contract.AllSources(), "", alert.Position{}, 100)
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		out := make([]string, len(list))
+		for i, a := range list {
+			out[i] = a.ID
+		}
+		return out
+	}
+	before := ids()
+
+	exec(t, admin, "UPDATE siem.install SET time_zone = 'Asia/Kolkata'")
+	insertLogins(t, db, login{at: at.Add(2 * time.Second), src: "10.1.1.1"}) // buộc tính lại đúng cửa sổ đó
+	waitAlerts(t, admin, map[string]int64{"10.1.1.1": 3})
+	if diff := cmp.Diff(before, ids()); diff != "" {
+		t.Errorf("alert_id đổi sau khi đổi múi giờ (-trước +sau):\n%s", diff)
+	}
+}

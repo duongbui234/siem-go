@@ -52,6 +52,14 @@ mv "$dir/siemctl.new" "$dir/siemctl"
 compose up -d --wait --wait-timeout 300 kafka clickhouse postgres
 compose run --rm -T siemctl migrate up -config /etc/siem-go/siem.yaml
 
+# Khai múi giờ của bản cài mới, một lần (ADR-0048): -if-unset không đè giá trị đã có. Bản cài sinh trước không có dòng này
+# trong compose.env, nên vẫn là UTC cho tới khi người vận hành tự khai. Hỏng thì đi tiếp: đó chỉ là cách in giờ.
+zone=$(sed -n 's/^SINGLE_TIME_ZONE=//p' "$dir/compose.env")
+if [ -n "$zone" ]; then
+  compose run --rm -T siemctl install timezone "$zone" -if-unset ||
+    echo "up: CHƯA khai được múi giờ $zone, giờ đang in theo UTC; khai tay: $dir/siemctl install timezone <tên>" >&2
+fi
+
 # daily_source <nguồn> <parser> <biến> [cờ của source create…]: tạo nguồn nếu chưa có, và một token cho nó nếu tokens.env chưa giữ cái
 # nào. Token chỉ hiện ra đúng một lần lúc tạo, nên ghi ngay vào tệp 0600. Chỉ cần PostgreSQL.
 daily_source() {

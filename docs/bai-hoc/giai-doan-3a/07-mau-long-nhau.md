@@ -45,7 +45,7 @@ if len(alerts) > pageSize {                                               // 3 >
 	// … cắt còn 50, đường "Cũ hơn" mang vị trí của dòng cuối
 }
 for _, a := range alerts {
-	data.Rows = append(data.Rows, toRow(a))   // "4 cao", "src_endpoint.ip = 118.69.153.157", "40", "bastion"
+	data.Rows = append(data.Rows, toRow(a, zone)) // "4 cao", "src_endpoint.ip = 118.69.153.157", "40", "bastion"; giờ theo múi của bản cài (bài 3A-10)
 }
 ```
 

@@ -77,9 +77,9 @@ func TestLetters_FromRealWriters(t *testing.T) {
 	}
 	for subject, parts := range map[string][]string{
 		"[siem-go] Cảnh báo CAO: Dò mật khẩu SSH (203.0.113.9, root Bcc: ke-xau@vi-du.test\uFFFD)": {
-			"src_endpoint.ip: 203.0.113.9\n", "user.name: root Bcc: ke-xau@vi-du.test\uFFFD\n", "Số sự kiện: 12, từ 2026-12-26T02:00:00Z tới 2026-12-26T02:01:00Z", "Nguồn: bastion, web-01", "Luật: do-mat-khau", "Mã cảnh báo: ",
+			"src_endpoint.ip: 203.0.113.9\n", "user.name: root Bcc: ke-xau@vi-du.test\uFFFD\n", "Số sự kiện: 12, từ 26/12 02:00 +00:00 tới 26/12 02:01 +00:00", "Nguồn: bastion, web-01", "Luật: do-mat-khau", "Mã cảnh báo: ",
 		},
-		"[siem-go] GẤP: bản lưu đã chạm trần": {"Sự cố archive-full, mới mở.\n", "Từ " + time.Now().UTC().Format("2006-01-")},
+		"[siem-go] GẤP: bản lưu đã chạm trần": {"Sự cố archive-full, mới mở.\n", "Từ ", time.Now().UTC().Format("/01 "), " +00:00.\n"},
 	} {
 		body, ok := letters[subject]
 		if !ok {

@@ -65,7 +65,7 @@ const (
 )
 UPDATE siem.outbox AS o SET attempts = o.attempts + 1, next_attempt_at = now() + $2::interval
 FROM (SELECT id FROM test UNION ALL SELECT id FROM due) AS picked WHERE o.id = picked.id
-RETURNING o.id, o.kind, o.payload, o.created_at, o.attempts, o.next_attempt_at`
+RETURNING o.id, o.kind, o.payload, o.created_at, o.attempts, o.next_attempt_at, coalesce((SELECT time_zone FROM siem.install), '')`
 
 	// Giao dịch nào đụng cả kênh lẫn tin của nó đều khoá dòng kênh trước (Update, Retry, Test, và hai hàm delivered, failed ở dưới). Hai bên khoá ngược nhau thì chờ nhau, PostgreSQL giết một bên, và bên bị giết có khi là câu ghi "đã gửi".
 	markOK      = `UPDATE siem.notify_channels SET failures = 0, retry_at = NULL, last_ok_at = now(), last_error = NULL WHERE id = $1`
@@ -232,7 +232,7 @@ func (s *Service) one(ctx context.Context, c *Channel) (more bool, refused, err 
 	}
 	m := b.messages[0]
 	if len(b.messages) > 1 {
-		m = digest(b.messages)
+		m = digest(b.messages, b.clock)
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 	refused = s.deliver(sendCtx, c, m)
@@ -254,13 +254,15 @@ func (s *Service) one(ctx context.Context, c *Channel) (more bool, refused, err 
 
 // batch là các tin nhận trong một lượt gửi; rỗng là không có tin nào tới hạn.
 type batch struct {
+	clock    clock // cách viết giờ của kênh, theo múi giờ đọc ở chính lượt này
 	messages []Message
 	ids      []uuid.UUID
 	attempts int       // của tin bị thử nhiều nhất, tính cả lần này
 	heldTo   time.Time // mốc giữ mà claim ghi lên mọi tin trong lượt; failed dùng nó để biết có ai đụng vào tin từ lúc đó
 }
 
-// pick nhận các tin sẽ gửi trong lượt này của kênh c, và giữ chúng trong holdFor.
+// pick nhận các tin sẽ gửi trong lượt này của kênh c, và giữ chúng trong holdFor. Múi giờ của bản cài đi cùng câu nhận,
+// nên đổi nó là tin kế đã đúng.
 func (s *Service) pick(ctx context.Context, c *Channel) (b batch, err error) {
 	rows, err := s.cfg.DB.Query(ctx, claim, c.ID, holdFor, digestFrom, maxDigest)
 	if err != nil {
@@ -272,9 +274,13 @@ func (s *Service) pick(ctx context.Context, c *Channel) (b batch, err error) {
 		payload []byte
 		at      time.Time
 		tried   int
+		zone    string
 	)
-	if _, err := pgx.ForEachRow(rows, []any{&id, &kind, &payload, &at, &tried, &b.heldTo}, func() error {
-		b.messages = append(b.messages, compose(id, kind, bytes.Clone(payload), at))
+	if _, err := pgx.ForEachRow(rows, []any{&id, &kind, &payload, &at, &tried, &b.heldTo, &zone}, func() error {
+		if len(b.messages) == 0 {
+			b.clock = clockFor(c.Kind, zone) // cùng một giá trị ở mọi dòng; đọc bảng múi giờ một lần
+		}
+		b.messages = append(b.messages, compose(id, kind, bytes.Clone(payload), at, b.clock))
 		b.ids = append(b.ids, id)
 		b.attempts = max(b.attempts, tried)
 		return nil

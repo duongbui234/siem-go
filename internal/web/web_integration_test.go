@@ -639,3 +639,35 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 		t.Errorf("kiểm toán = %q, muốn %q", got, want)
 	}
 }
+
+// TestWeb_TimeZoneFromInstall: múi giờ đi cùng câu tra phiên (chạy bằng siem_api), nên đổi nó là trang kế đã đúng, không
+// phải đăng nhập lại hay khởi động lại.
+func TestWeb_TimeZoneFromInstall(t *testing.T) {
+	t.Parallel()
+	s := newStack(t)
+	id := s.raise(t, "45.9.1.2", "bastion")
+	cookie := s.login(t)
+	shown := func() string {
+		t.Helper()
+		w := serve(s.handler, request(t, http.MethodGet, "/alerts/"+id, nil, cookie))
+		doc, err := html.Parse(w.Body) // html/template viết "+" thành "&#43;": đọc chữ, không đọc byte
+		if err != nil || w.Code != http.StatusOK {
+			t.Fatalf("= %d %v", w.Code, err)
+		}
+		return mainText(doc)
+	}
+	if body := shown(); !strings.Contains(body, " +00:00") {
+		t.Errorf("bảng siem.install trống: trang không ghi +00:00: %s", body)
+	}
+	if _, err := s.admin.Exec(t.Context(), "INSERT INTO siem.install (install_id, profile, time_zone) VALUES ($1, 'lab', 'Asia/Ho_Chi_Minh')", testkit.InstallID); err != nil {
+		t.Fatal(err)
+	}
+	for zone, offset := range map[string]string{"Asia/Ho_Chi_Minh": " +07:00", "Asia/Kolkata": " +05:30"} {
+		if _, err := s.admin.Exec(t.Context(), "UPDATE siem.install SET time_zone = $1", zone); err != nil {
+			t.Fatal(err)
+		}
+		if body := shown(); !strings.Contains(body, offset) || strings.Contains(body, " +00:00") {
+			t.Errorf("múi %s: trang không đổi sang%s: %s", zone, offset, body)
+		}
+	}
+}

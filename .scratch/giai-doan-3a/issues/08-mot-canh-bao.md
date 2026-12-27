@@ -14,7 +14,7 @@
 
 - [x] `TestWeb_WorksWithoutScript`: đăng nhập, nhận, đóng chỉ bằng `http.Client`
 - [x] Hai người đóng cùng lúc với hai kết luận khác nhau: người sau thấy câu nói ai đã đóng và là gì, không phải trang lỗi trần
-- [ ] Người có `viewer` không thấy nút, và gửi thẳng thì 403 kèm dòng `denied` (nút và 403: xong; dòng `denied` tới cùng ticket 06)
+- [x] Người có `viewer` không thấy nút, và gửi thẳng thì 403 kèm dòng `denied`
 - [x] `TestAlerts_AllSourcesRequired_Nano16` cho URL, nhận và đóng trên web
 - [x] `TestWeb_EvilStrings_T04` cho trang này, gồm ghi chú do người trực gõ
 - [x] Câu truy vấn và khoảng giờ hiện dạng chữ để chép; không in lệnh shell dựng sẵn
@@ -27,3 +27,5 @@
 - Khác LLD: thân form đóng có trần riêng 13 KiB (8 KiB từ chối một ghi chú tiếng Việt đúng cỡ); `Mount` phải tách hai mux; LLD đã sửa cùng commit.
 - Ai đã đóng đọc từ kiểm toán, đọc cả bảng: TD-47.
 - Kiểm nhanh đã làm: đóng trên trình duyệt, `siemctl audit list` có dòng `truc-1 alert.close … 127.0.0.1`.
+
+**28/12/2026, lúc ghép.** Phép khẳng định dòng `denied` cho form nhận trên web nằm ở `TestAudit_RefusalsReachTheLog`.

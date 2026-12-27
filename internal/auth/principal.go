@@ -34,7 +34,10 @@ type Principal struct {
 	UserID uuid.UUID      // zero với token tĩnh
 	Role   string         // tên vai trò, để trang web hiện; rỗng với token tĩnh. Kiểm quyền thì dùng Allows
 	Scope  contract.Scope // nguồn được xem
-	perms  []Permission   // riêng: chỉ gói này điền được
+	// TimeZone là múi giờ của bản cài để in giờ cho người này (ADR-0048); rỗng là chưa khai, tức UTC. Nó đi cùng câu
+	// tra phiên nên đổi là trang kế đã đúng. Token tĩnh để rỗng: nó chỉ đi REST, nơi giờ luôn là UTC.
+	TimeZone string
+	perms    []Permission // riêng: chỉ gói này điền được
 }
 
 // UserPrincipal là người u đang giữ vai trò r. Người gọi đã kiểm rằng u được vào (phiên còn hạn, chưa bị khoá).

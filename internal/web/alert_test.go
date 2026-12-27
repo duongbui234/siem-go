@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -134,7 +135,7 @@ func TestWeb_AlertPage(t *testing.T) {
 			`Luật "Dò mật khẩu SSH" (bản 1) thấy 31 sự kiện có src_endpoint.ip = 45.9.1.2`,
 			"4 cao", "Mới", "31", "bastion, web-01", "28/12 09:02 +00:00",
 			"class_uid=3002 | stats count() by src_endpoint.ip",
-			"2026-12-28T09:00:00Z", "2026-12-28T09:05:00Z",
+			"2026-12-28T09:00:00+00:00", "2026-12-28T09:05:00+00:00",
 		}},
 		"đã nhận": {acked, []string{closePath}, []string{"Đã nhận", "28/12 09:03 +00:00"}},
 		"đã đóng": {closedAs(a, alert.FalsePositive, "máy quét nội bộ"), nil, []string{
@@ -436,5 +437,47 @@ func TestWeb_EvilStrings_Detail_T04(t *testing.T) {
 		doc, body = post(dirty, value)
 		plain, _ = post(clean, "lanh")
 		wantInert(t, doc, plain, body)
+	}
+}
+
+// TestReason_ShowsOffset: danh sách, mảnh tự hỏi lại và trang một cảnh báo in mọi giờ theo múi giờ của bản cài, giờ
+// nào cũng kèm độ lệch, kể cả trong câu "vì sao" và hai mốc để chép.
+func TestReason_ShowsOffset(t *testing.T) {
+	t.Parallel()
+	a := closedAs(bruteForce(), alert.Benign, "")
+	a.AcknowledgedAt = a.CreatedAt.Add(time.Minute)
+	clock := regexp.MustCompile(`\d\d/\d\d \d\d:\d\d( [+-]\d\d:\d\d)?`)
+	stamp := regexp.MustCompile(`\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)?`)
+
+	for zone, offset := range map[string]string{"Asia/Ho_Chi_Minh": "+07:00", "": "+00:00"} {
+		who := analyst()
+		who.TimeZone = zone
+		f := newDetail(t, a, who)
+		for _, path := range []string{"/alerts?status=closed", "/alerts/rows?status=closed", "/alerts/" + a.ID} {
+			w := serve(f.h, request(t, http.MethodGet, path, nil, signedIn))
+			doc, err := html.Parse(strings.NewReader(w.Body.String()))
+			if err != nil || w.Code != http.StatusOK {
+				t.Fatalf("%s: %d %v", path, w.Code, err)
+			}
+			shown := text(doc)
+			times := clock.FindAllString(shown, -1)
+			if len(times) == 0 {
+				t.Fatalf("%s: không thấy giờ nào trong %s", path, shown)
+			}
+			for _, got := range append(times, stamp.FindAllString(shown, -1)...) {
+				if !strings.HasSuffix(got, offset) {
+					t.Errorf("%s, múi %q: giờ %q, muốn độ lệch %s", path, zone, got, offset)
+				}
+			}
+		}
+	}
+
+	who := analyst()
+	who.TimeZone = "Asia/Ho_Chi_Minh"
+	_, doc, _ := page(t, newDetail(t, a, who).h, "/alerts/"+a.ID)
+	for _, part := range []string{"từ 28/12 16:01 +07:00", "2026-12-28T16:00:00+07:00", "2026-12-28T16:05:00+07:00"} {
+		if !strings.Contains(mainText(doc), part) {
+			t.Errorf("trang thiếu %q: %s", part, mainText(doc))
+		}
 	}
 }

@@ -12,10 +12,14 @@ import (
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/localtime"
 )
 
 // Trang một cảnh báo (LLD 07 mục 3.7): vì sao nó kêu, nút nhận và form đóng. Gửi form đúng thì máy chủ chuyển hướng
 // về trang (POST rồi chuyển hướng), nên bấm tải lại không gửi lại. Đổi trạng thái đi qua api.Triage, cùng hàm với REST.
+
+// copyLayout là dạng RFC 3339 cho hai mốc để chép, với độ lệch luôn viết bằng số (UTC là "+00:00", không phải "Z").
+const copyLayout = "2006-01-02T15:04:05-07:00"
 
 // maxCloseForm là trần thân form đóng. Ghi chú tối đa api.MaxNote byte, mà trình duyệt mã hoá một byte ngoài ASCII
 // thành ba ký tự "%XX": trần 8 KiB của các form khác sẽ từ chối một ghi chú tiếng Việt đúng cỡ.
@@ -110,25 +114,27 @@ func (s *Site) showAlert(w http.ResponseWriter, r *http.Request, who auth.Princi
 	s.render(w, r, status, s.pages.alert, view{Title: a.RuleName, User: who.Actor, Data: detail(a, closedBy, who, tried)})
 }
 
-// detail đổi một cảnh báo thành dữ liệu của trang, với những nút mà vai trò của who và trạng thái cho phép.
+// detail đổi một cảnh báo thành dữ liệu của trang, với những nút mà vai trò của who và trạng thái cho phép. Mọi giờ
+// theo múi của bản cài (ADR-0048), kể cả hai mốc để chép: chúng vẫn là RFC 3339 nên `siemctl query -from` nhận được.
 func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) detailData {
+	zone := localtime.Zone(who.TimeZone)
 	at := func(t time.Time) string {
 		if t.IsZero() {
 			return ""
 		}
-		return t.UTC().Format(shownTime)
+		return localtime.Format(t, zone)
 	}
 	triage := who.Allows(auth.AlertsTriage) && a.Status != alert.StatusClosed
 	d := detailData{
 		ID: a.ID, List: "/alerts?status=" + string(a.Status),
 		Notice: tried.notice, Conflict: tried.conflict, LostNote: tried.lostNote, FormVerdict: tried.verdict, FormNote: tried.note,
-		Severity: severityLabel(a.Severity), Reason: a.Reason(),
+		Severity: severityLabel(a.Severity), Reason: a.ReasonIn(zone),
 		Rule: a.RuleName, Version: a.RuleVersion, Sources: strings.Join(a.SourceIDs, ", "),
 		Count: strconv.FormatInt(a.EventCount, 10), Entity: entities(a), Truncated: a.EntityTruncated,
 		First: at(a.FirstEventTime), Last: at(a.LastEventTime), Created: at(a.CreatedAt),
 		Acknowledged: at(a.AcknowledgedAt), Closed: at(a.ClosedAt), Note: a.Note, ClosedBy: closedBy,
 		Query: a.RuleQuery,
-		From:  a.WindowStart.UTC().Format(time.RFC3339), To: a.WindowEnd.UTC().Format(time.RFC3339),
+		From:  a.WindowStart.In(zone).Format(copyLayout), To: a.WindowEnd.In(zone).Format(copyLayout),
 		CanAck: triage && a.Status == alert.StatusNew, CanClose: triage, Verdicts: verdictNames,
 	}
 	for _, t := range tabNames {

@@ -132,6 +132,11 @@ SIEM_API_TOKEN=$token
 SIEM_INSTALL_KEY=$install_key
 ENV
 
+# Múi giờ của máy: siem-go in giờ cho người theo nó (ADR-0048). Chỉ vào compose.env của bản cài mới, vì tệp đó không
+# bao giờ bị ghi đè. Không đọc ra được thì để trống, tức UTC.
+zone=$(readlink -f /etc/localtime | sed -n 's|.*/zoneinfo/||p') || zone=
+[[ $zone =~ ^[A-Za-z0-9_+/-]+$ ]] || zone=
+
 write_new compose.env 0644 <<ENV
 # Phần của deploy/single/compose.yaml riêng cho bản cài này, do deploy/single/setup.sh sinh.
 SINGLE_PROJECT=$project
@@ -142,6 +147,8 @@ SINGLE_INGEST_PORT=$((8445 + offset))
 SINGLE_POSTGRES_PORT=$postgres
 SINGLE_CLICKHOUSE_HTTP_PORT=$clickhouse_http
 SINGLE_CLICKHOUSE_PORT=$clickhouse
+# Múi giờ để in giờ trên web, trong thư và tin. up.sh khai nó một lần; đổi về sau bằng: siemctl install timezone <tên>.
+SINGLE_TIME_ZONE=$zone
 # Bật sao lưu thì WAL ra khỏi máy chậm nhất sau ngần ấy giây, tối đa 300.
 #SINGLE_WAL_SECONDS=60
 # Bản hằng ngày khai thêm được hai dòng, bỏ dấu # là dùng: unit của journald không thu, cách nhau một dấu cách; số sự kiện giả mỗi giây.

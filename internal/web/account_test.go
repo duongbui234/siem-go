@@ -75,6 +75,14 @@ func TestWeb_MySessions(t *testing.T) {
 		t.Error("thiếu nút đóng phiên khác")
 	}
 
+	// Giờ của phiên theo múi giờ của bản cài, như mọi giờ in cho người (ADR-0048).
+	who := principal("truc-1", auth.RoleAnalyst)
+	who.TimeZone = "Asia/Ho_Chi_Minh"
+	f = &fakeAuth{list: twoSessions(), sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
+	if _, doc, _ := page(t, newHandler(t, f), "/me"); rows(doc)[0][2] != "28/12 09:06 +07:00" {
+		t.Errorf("giờ đăng nhập = %q", rows(doc)[0][2])
+	}
+
 	f = &fakeAuth{list: twoSessions()[:1]}
 	if _, _, body := page(t, newHandler(t, f), "/me"); strings.Contains(body, "/me/sessions/close") {
 		t.Error("chỉ có một phiên mà vẫn có nút đóng")

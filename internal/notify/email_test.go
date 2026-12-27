@@ -95,7 +95,7 @@ func TestNotify_EvilStrings_T04(t *testing.T) {
 	for _, evil := range []string{
 		"x\r\nBcc: ke-xau@vi-du.test", "x\nBcc: ke-xau@vi-du.test\n\nthân giả", "x\r\n.\r\nMAIL FROM:<gia@vi-du.test>", "x\u2028Bcc: ke-xau@vi-du.test", "an\u202etoàn", "\x1b[2Jxoá màn hình",
 	} {
-		m := compose(uuid.New(), "issue", mustJSON(t, Issue{Key: "wal-late", Text: evil, Opened: time.Now(), Why: "open"}), time.Now())
+		m := compose(uuid.New(), "issue", mustJSON(t, Issue{Key: "wal-late", Text: evil, Opened: time.Now(), Why: "open"}), time.Now(), wireClock)
 		if err := s.send(m, 10*time.Second); err != nil {
 			t.Fatalf("%q: %v", evil, err)
 		}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/localtime"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -66,10 +67,11 @@ func (s *Site) mePage(w http.ResponseWriter, r *http.Request, who auth.Principal
 			data.Permissions = append(data.Permissions, p.name)
 		}
 	}
+	zone := localtime.Zone(who.TimeZone)
 	for _, x := range sessions {
 		row := sessionRow{
 			Current: x.Current, From: "không rõ", Browser: x.UserAgent,
-			Created: x.Created.UTC().Format(shownTime), LastSeen: x.LastSeen.UTC().Format(shownTime),
+			Created: localtime.Format(x.Created, zone), LastSeen: localtime.Format(x.LastSeen, zone),
 		}
 		if x.ClientIP.IsValid() {
 			row.From = x.ClientIP.String()

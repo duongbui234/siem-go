@@ -1,6 +1,6 @@
 # 10: Giờ theo múi giờ của bản cài
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** platform, siemctl, web, alert, notify, ops
 **Thiết kế:** mục 3.8 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)
@@ -12,8 +12,15 @@
 
 **Kiểm nhanh:** đổi múi giờ, tải lại trang: giờ đổi ngay, không phải khởi động lại
 
-- [ ] `TestReason_ShowsOffset`: mọi giờ in cho người đều có độ lệch, ở web, thư, tin
-- [ ] `TestRule_WindowIgnoresTimeZone_INV05`: đổi múi giờ rồi chạy lại cửa sổ cũ, `alert_id` không đổi
-- [ ] Tên múi giờ sai bị từ chối; chưa khai thì UTC và ghi `+00:00`
-- [ ] Bản cài mới lấy múi giờ của máy; bản cài đang chạy không tự đổi
-- [ ] JSON của REST và webhook không đổi một byte
+- [x] `TestReason_ShowsOffset`: mọi giờ in cho người đều có độ lệch, ở web, thư, tin
+- [x] `TestRule_WindowIgnoresTimeZone_INV05`: đổi múi giờ rồi chạy lại cửa sổ cũ, `alert_id` không đổi
+- [x] Tên múi giờ sai bị từ chối; chưa khai thì UTC và ghi `+00:00`
+- [x] Bản cài mới lấy múi giờ của máy; bản cài đang chạy không tự đổi
+- [x] JSON của REST và webhook không đổi một byte
+
+## Comments
+
+- 28/12/2026: xong. `TestRule_WindowIgnoresTimeZone_INV05` xanh ngay lần đầu: `detect` không đọc múi giờ, nên bài chỉ là chốt giữ chỗ đó.
+- Webhook giữ từng byte cũ, kể cả tiêu đề và thân tin trong JSON của nó; chỉ thư, Telegram và Slack đổi sang múi giờ của bản cài.
+- Thư của bản cài đang chạy đổi cách viết giờ ngay khi nâng (`2026-12-28T02:06:00Z` thành `28/12 02:06 +00:00`); múi giờ thì chỉ đổi khi gõ `siemctl install timezone`.
+- Đã thử trên bản chạy thử: đổi múi giờ lúc `siem-go` đang chạy, tải lại trang thì giờ đổi ngay; `/v1/alerts/{id}` vẫn trả UTC.

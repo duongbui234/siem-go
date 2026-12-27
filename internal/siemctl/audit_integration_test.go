@@ -55,7 +55,8 @@ var commandKinds = map[string]string{
 	"user create": writes, "user password": writes, "user role": writes, "user disable": writes, "user enable": writes,
 	"user unlock": writes, "user list": reads,
 	"audit list": reads, "audit verify": reads,
-	"query": reads, "rule validate": reads, "rule status": reads,
+	"install timezone": writes,
+	"query":            reads, "rule validate": reads, "rule status": reads,
 }
 
 // usageCommands tách tên mọi lệnh từ dòng hướng dẫn mà siemctl in ra: các chữ thường đứng đầu mỗi dòng, sau khi
@@ -233,6 +234,11 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	b.exec(t, "INSERT INTO siem.archive_findings (file_key, kind, version_id, why) VALUES ('events/a', 'tampered', 'v', 'bị đè')")
 	b.run(t, "archive ack", typed("1\n"), nil, 3*time.Second, fails, cmd("archive ack"), "archive.ack ")
 	b.run(t, "archive ack", typed("1\n"), nil, 0, succeeds, cmd("archive ack"))
+
+	// Múi giờ của bản cài.
+	b.run(t, "install timezone", no, nil, 0, succeeds, cmd("install timezone Asia/Ho_Chi_Minh"), "install.timezone *")
+	b.run(t, "install timezone", no, nil, 0, succeeds, cmd("install timezone Asia/Ho_Chi_Minh")) // lần hai không đổi gì
+	b.run(t, "install timezone", no, nil, 0, fails, cmd("install timezone Asia/Sai_Gon_Moi"))
 
 	// Sự kiện thử.
 	b.run(t, "smoke setup", no, nil, 0, succeeds, cmd("smoke setup"), "smoke.setup *")

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/duongbui234/siem-go/internal/platform/localtime"
 )
 
 // digits là một số nguyên viết trần được: chỉ chữ số, không có gì để thoát.
@@ -15,13 +17,23 @@ var digits = regexp.MustCompile(`^[0-9]+$`)
 // Reason là câu nói vì sao cảnh báo kêu, dựng lúc đọc từ các cột của nó nên không bao giờ lệch dữ
 // liệu (LLD 04 mục 3.4). Câu luôn nằm trên một dòng. Giá trị thực thể do người ghi log đặt được, nên
 // chữ viết trong ngoặc kép bằng strconv.Quote (mã điều khiển thành \x1b…, T-42); địa chỉ IP và số
-// viết trần.
+// viết trần. Giờ là UTC, RFC 3339: câu này đi trong JSON của REST, thứ không đổi theo múi giờ của bản
+// cài (ADR-0048). Trang web dùng ReasonIn.
 func (a Alert) Reason() string {
+	return a.reason(func(t time.Time) string { return t.UTC().Format(time.RFC3339) })
+}
+
+// ReasonIn là cùng câu đó cho người đọc: mọi mốc theo giờ loc, kèm độ lệch, ví dụ "28/12 09:06 +07:00".
+func (a Alert) ReasonIn(loc *time.Location) string {
+	return a.reason(func(t time.Time) string { return localtime.Format(t, loc) })
+}
+
+// reason dựng câu, viết mỗi mốc thời gian bằng at.
+func (a Alert) reason(at func(time.Time) string) string {
 	entity := make([]string, len(a.Entity))
 	for i, e := range a.Entity {
 		entity[i] = e.Name + " = " + literal(e.Value)
 	}
-	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 	// Tệp luật được viết câu truy vấn trên nhiều dòng; ở đây xuống dòng thành một dấu cách.
 	query := strings.TrimSpace(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(a.RuleQuery))
 	return fmt.Sprintf("Luật %s (bản %d) thấy %d sự kiện có %s, từ %s tới %s, trong cửa sổ %s–%s, từ nguồn %s. Điều kiện của luật: %s",
