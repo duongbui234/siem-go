@@ -16,7 +16,7 @@ Chín bài ở [mục 7 của kế hoạch](../../docs/ke-hoach/giai-doan-2.md#7
 |---|---|
 | 1. Xoá tay một khối, tự có lại | 06; chạy lại ở 23 |
 | 2. ClickHouse chết tới khi hàng đợi 90% | 10; chạy lại ở 23 |
-| 3. Khôi phục tự động bốn tuần liền | 21; đồng hồ bắt đầu ở 22 |
+| 3. Khôi phục tự động, một lượt do timer chạy | 21; đồng hồ bắt đầu ở 22 |
 | 4. Tắt một nguồn rồi bật lại | 36; bản cài hằng ngày ở 40 |
 | 5. Tắt hẳn siem-go | 37; bản cài hằng ngày ở 40 |
 | 6. Cắt điện kiểu một máy | 13; chạy lại ở 23 |
@@ -32,7 +32,7 @@ Chín bài ở [mục 7 của kế hoạch](../../docs/ke-hoach/giai-doan-2.md#7
 |---|---|---|---|
 | 1 | Xoá tay một khối | Lab, `TestReconcile_DropPart_INV12`, trước và sau mốc đã kiểm; `TestReconcile_RefillTriggersRule_INV07` | Đạt: kho đủ lại trong lượt đối soát kế; luật thấy dòng bù, không có cảnh báo thứ hai. Chưa làm trên bản cài hằng ngày: xoá dữ liệu thật thì phải hỏi ddevtk trước |
 | 2 | ClickHouse chết tới khi hàng đợi 90% | Lab, `TestQueue_StopsBothWriters_INV01` | Đạt: `events.norm` dừng ở 91% của trần, cửa nhận trả 503, `/readyz` vẫn 200 và nói vì sao, không đoạn chưa đọc nào bị xoá |
-| 3 | Khôi phục tự động bốn tuần liền | Bản cài hằng ngày | **Mới đạt 1 trên 4.** Lượt 1 do timer chạy lúc 03:05 ngày 27/12/2026, từ Backblaze: đạt sau 4 phút 8 giây, 175 tệp, 721.507 sự kiện, 63,1 MB; mất tối đa 4 phút 4 giây cuối của PostgreSQL và 42 phút 40 giây cuối của sự kiện (bản lưu gửi 2 giờ một lần, ticket 25). Lượt gõ tay ngày 26/12 đạt sau 1 phút 21 giây: 435.940 sự kiện. Diễn tập trên một bản cài riêng với SeaweedFS (`make single-check`) đạt sau 13 giây |
+| 3 | Khôi phục tự động, một lượt do timer chạy | Bản cài hằng ngày | **Đạt.** Tiêu chí cũ là bốn tuần liền; ddevtk rút xuống một lượt ngày 27/12/2026. Lượt do timer chạy lúc 03:05 ngày 27/12/2026, từ Backblaze: đạt sau 4 phút 8 giây, 175 tệp, 721.507 sự kiện, 63,1 MB; mất tối đa 4 phút 4 giây cuối của PostgreSQL và 42 phút 40 giây cuối của sự kiện (bản lưu gửi 2 giờ một lần, ticket 25). Lượt gõ tay ngày 26/12 đạt sau 1 phút 21 giây: 435.940 sự kiện. Diễn tập trên một bản cài riêng với SeaweedFS (`make single-check`) đạt sau 13 giây |
 | 4 | Tắt một nguồn rồi bật lại | Bản cài hằng ngày | Đạt ngày 26/12/2026: sự cố mở sau 8 phút 40 giây, đúng một thư, bật lại tự đóng sau 53 giây |
 | 5 | Tắt hẳn siem-go | Bản cài hằng ngày | Phần một đạt ngày 27/12/2026: `down` thì chuông ngoài báo sau 215 giây. Phần tắt laptop êm chưa làm |
 | 6 | Cắt điện | Máy ảo QEMU | Đạt 20/20 vòng với hạt giống 7 trên `5f3b701`: 111.049 dòng đã nhận 200, mất 0, đọc bù 0. Chạy lại trên mã cuối `8039d27`, hạt giống 11: 20/20 vòng, 109.264 dòng, mất 0, đọc bù 0; phép đối chứng mất 370 trên 3.371 dòng |

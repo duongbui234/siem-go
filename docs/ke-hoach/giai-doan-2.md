@@ -430,7 +430,7 @@ may-in    2 giờ      19 giờ               8 phút    3/12 (25%, không đọ
 |---|---|---|---|---|
 | 1 | Xoá tay một khối trong kho | `DROP PART` trên bản cài đang nhận log, khối ghi trong vòng 1 giờ | 15 phút sau tự có lại, số thiếu về 0 | INV-12, F-13 |
 | 2 | ClickHouse chết tới khi hàng đợi 90% | `retention.bytes` nhỏ, `loggen` chạy liên tục | `normalizer` dừng, `ingest` trả 503; không đoạn chưa đọc nào bị xoá ở cả hai topic; bật lại thì về 0 | INV-01, INV-10 |
-| 3 | Khôi phục tự động | Timer hằng tuần trên bản cài hằng ngày, không ai đụng vào; máy tắt đúng giờ thì chạy bù lúc bật | Đạt bốn tuần liền, mỗi lần có thời gian và phần mất | F-18, NFR-23 |
+| 3 | Khôi phục tự động | Timer hằng tuần trên bản cài hằng ngày, không ai đụng vào; máy tắt đúng giờ thì chạy bù lúc bật | Đạt một lượt do timer chạy, có thời gian và phần mất. Trước là bốn tuần liền; rút xuống theo G2-10 (ddevtk, 27/12/2026) | F-18, NFR-23 |
 | 4 | Tắt một nguồn rồi bật lại | Dừng `loggen` của một nguồn | Đúng một thông báo trong 10 phút; bật lại tự đóng | NFR-27 |
 | 5 | Tắt hẳn siem-go | `docker compose down`; rồi riêng một lần tắt laptop êm | Lần đầu: chuông canh báo trong 5 phút. Lần sau: không có thư, bật lại thì chuông tự chạy tiếp | INV-06 |
 | 6 | Cắt điện kiểu một máy khi đang ghi | `make powercut ROUNDS=20` | 0 mất; phép đối chứng phải mất | INV-01 |
@@ -479,7 +479,7 @@ Câu nào ghi "khác ADR" mà được chọn thì gom vào một ADR mới trư
 | **G2-7.** Kênh thử thật | Email qua hộp thư sẵn có, và **Telegram**. Slack vẫn làm nhưng chỉ thử với máy chủ giả; Teams dời sang 3A.6 | Chỉ email: kênh hỏng thì không có kênh khác để báo | Tài liệu ghi Slack là "chưa thử với dịch vụ thật"; giai đoạn này không có Teams |
 | **G2-8.** Thông báo chứa gì | Tên luật, mức, thực thể, số sự kiện, giờ, nguồn, mã. Không bao giờ có dòng log gốc | Chỉ mức và mã: thư nào cũng giống nhau, không ai đọc | IP và tên tài khoản nằm trên máy chủ của bên thứ ba |
 | **G2-9.** Chuông canh | Healthchecks.io, nhịp 60 giây, trễ 3 phút; hệ điều hành tắt êm thì tự tạm dừng, nhịp đầu tiên sau khi bật tự mở lại | Không tạm dừng: đêm nào cũng có một thư, rồi thư thật cũng bị bỏ qua. Tự dựng trong nhà: mất điện là mất cả hai | Tắt êm rồi quên bật thì không ai nhắc; bên đó biết IP và giờ bật tắt |
-| **G2-10.** Bốn tuần khôi phục có chặn giai đoạn 3 | Không. Làm 3A ngay; tag `v0.2.0` và câu "khôi phục được" chờ đủ bốn tuần | Chặn: bốn tuần ngồi không. Bốn ngày liền: không thử được thứ hỏng theo thời gian | 3A đổi lược đồ có thể làm hỏng một lượt, và hỏng là đếm lại từ đầu |
+| **G2-10.** Bốn tuần khôi phục có chặn giai đoạn 3 | Không. Làm 3A ngay. **Đổi ngày 27/12/2026 (ddevtk): một lượt đạt là đủ**, tag `v0.2.0` không chờ bốn tuần nữa; timer vẫn chạy mỗi Chủ nhật | Chặn: bốn tuần ngồi không. Bốn ngày liền: không thử được thứ hỏng theo thời gian | Lúc gắn tag chưa biết khôi phục có còn đạt khi bản lưu lớn dần hay lược đồ đổi; các lượt Chủ nhật sau mới cho thấy, và quá tám ngày không lượt nào đạt thì mở sự cố `restore-verify-late` |
 | **G2-11.** Jaeger trong lab | Bỏ | Giữ và gửi trace: một khối việc riêng chưa ai cần | Lúc đo tải ở 5.3 chỉ có `pprof` và số đo |
 | **G2-15** (mới). Bản cài hằng ngày ở đâu | Chính laptop này, chấp nhận tắt đêm; nhận journald thật qua Vector, cộng `loggen` 1 EPS | Máy luôn bật: trái điều chốt ngày 23/12 là làm trên một máy. Chỉ lab: không có gì để khôi phục thật | Số liệu sẵn sàng chỉ tính lúc máy bật; log thật, kể cả lệnh `sudo`, ra ngoài khi chưa có phần che bí mật (T-39) |
 | **G2-16** (mới). Không đo được hàng đợi | Ghi tiếp theo ước tính xấu nhất, chạm 90% thì dừng: [ADR-0042](../adr/0042-kafka-khong-xoa-theo-gio.md) | Ghi tiếp không giới hạn: mất log đã nhận 200 mà không biết. Dừng ngay: hỏi lỗi một lần là 503 | Mất số đo rất lâu thì ngừng nhận dù hàng đợi có thể đang trống |
@@ -515,6 +515,6 @@ Sau giai đoạn này, thêm vào câu của giai đoạn 1:
 
 > Khôi phục được từ bản lưu ngoài cụm, thử lại hằng tuần: mất tối đa X phút, chạy lại trong Y giờ với Z GB.
 
-X, Y, Z điền từ bốn lượt thật của bài thử số 3. Chưa đủ bốn lượt thì chưa dùng câu này ([ADR-0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md)).
+X, Y, Z điền từ lượt thật của bài thử số 3 (27/12/2026), và nói rõ là đã thử mấy lượt ([ADR-0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md)).
 
 Chưa được nói: "HA", "không bao giờ mất log", "sẵn sàng 99,9%". Con số 99,9% của NFR-19 bắt đầu **đo** từ đây và công bố ở giai đoạn 7.

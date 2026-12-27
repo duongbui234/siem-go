@@ -29,3 +29,5 @@
 - LLD 06 là bản nháp, chờ ddevtk đọc mục 12 của nó.
 
 **27/12/2026, Claude:** bài 3 đã ghi lượt đầu vào spec (đạt, do timer chạy). Ô còn chờ ddevtk hẹn ngày cho bài thoát 9.
+
+**27/12/2026, ddevtk:** một lượt khôi phục thử đạt là đủ cho bài thoát 3, không chờ bốn tuần liền. Cái mất: lúc gắn tag chưa biết khôi phục có còn đạt theo thời gian. Timer Chủ nhật vẫn chạy.

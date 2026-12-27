@@ -2,7 +2,7 @@
 
 **Trạng thái:** Nháp để grill. Ngày 27/12/2026 đã soát lại theo mã giai đoạn 2 và [đo trước](../nghien-cuu/2026-12-27-do-truoc-giai-doan-3.md). Chưa có mã.
 
-**Cần xong trước:** mã của [giai đoạn 1](giai-doan-1.md) và [2](giai-doan-2.md), đã có. Không phải chờ bốn tuần khôi phục thử (G2-10). **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0019](../adr/0019-web-html-template.md), [0020](../adr/0020-san-pham-ha-mot-to-chuc.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0041](../adr/0041-luat-lam-sap-jobs.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md). **Tag khi xong:** không có; `v0.3.0` đặt sau 3C.
+**Cần xong trước:** mã của [giai đoạn 1](giai-doan-1.md) và [2](giai-doan-2.md), đã có. Khôi phục thử đã đạt một lượt, đủ theo G2-10. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0019](../adr/0019-web-html-template.md), [0020](../adr/0020-san-pham-ha-mot-to-chuc.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0041](../adr/0041-luat-lam-sap-jobs.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md). **Tag khi xong:** không có; `v0.3.0` đặt sau 3C.
 
 ## 1. Xong thì bạn làm được gì
 
@@ -827,6 +827,6 @@ Mười ba câu, câu nào cũng có đề nghị. Đợt 1 chỉ phụ thuộc 
 Vẫn dùng câu của giai đoạn trước:
 
 - "Log đã nhận không mất khi một tiến trình bị giết."
-- "Khôi phục được từ bản lưu ngoài cụm; thử lại hằng tuần." Chỉ dùng khi đã đủ bốn lượt khôi phục thử (G2-10), sớm nhất 17/01/2027.
+- "Khôi phục được từ bản lưu ngoài cụm; thử lại hằng tuần." Đã đạt một lượt ngày 27/12/2026, đủ để dùng theo G2-10; nói kèm số lượt đã đạt.
 
 Chưa được nói sau 3A: "HA", "sẵn sàng", "không mất log qua syslog UDP", "chống lừa đảo khi đăng nhập", hay con số tìm kiếm nào chưa có biên bản đo.

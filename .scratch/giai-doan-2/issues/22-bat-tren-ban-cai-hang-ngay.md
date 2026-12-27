@@ -6,7 +6,7 @@
 **Thiết kế:** mục 3.14, 3.15, 3.16 của [LLD 05](../../../docs/thiet-ke/05-doi-soat-va-ban-luu.md)
 **Bài học:** không, ticket này không có mã Go
 
-**What to build:** Bản cài hằng ngày tự gửi sự kiện và tự sao lưu vào Backblaze, tự khôi phục thử mỗi Chủ nhật, không ai gõ lệnh. Đồng hồ bốn tuần của bài thoát 3 bắt đầu chạy.
+**What to build:** Bản cài hằng ngày tự gửi sự kiện và tự sao lưu vào Backblaze, tự khôi phục thử mỗi Chủ nhật, không ai gõ lệnh. Lượt do timer chạy đầu tiên là bài thoát 3.
 
 **Blocked by:** 07 (Thiếu có lý do, và mất hẳn); 12 (Bản cài hằng ngày); 15 (Thử Backblaze thật); 17 (Xuất tiếp sau khi chết giữa chừng); 18 (Soát bản lưu mỗi ngày); 20 (Phiếu khôi phục); 21 (Khôi phục thử)
 
