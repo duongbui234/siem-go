@@ -46,7 +46,8 @@ const (
 	canaryWrongPG   = "moi-dsn-77e1c4a9"         // mật khẩu sai trong DSN
 	canaryWrongCH   = "moi-ch-c04d19f2"          // mật khẩu ClickHouse sai
 	canaryBadToken  = "sgo_moi-token-sai-5e1d8a" //nolint:gosec // G101: mồi giả
-	canaryBadAPI    = "moi-api-sai-000000"
+	// Đúng dạng khoá API để đi qua phần lọc dạng mà tới câu tra trong PostgreSQL.
+	canaryBadAPI = "sgk_moiApiSai0000000000000000000000000000000000"
 )
 
 // scanner tìm chuỗi mồi trong một đoạn chữ.
@@ -262,7 +263,7 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 	secrets := scanner{values: map[string]string{
 		"tên đăng nhập": canaryUser, "tên kho từ chối": canaryStoreUser,
 		"IP": canaryIP, "IP PostgreSQL từ chối": canaryPGIP, "IP của dòng kho từ chối": canaryStoreIP,
-		"mật khẩu trong log": canaryPassword, "token nguồn": in.token, "token API": apiToken,
+		"mật khẩu trong log": canaryPassword, "token nguồn": in.token, "token API": in.apiKey,
 		"mật khẩu PostgreSQL": testkit.PostgresServicePassword.Reveal(), "mật khẩu ClickHouse": chtest.Password.Reveal(),
 		"mật khẩu PostgreSQL sai": canaryWrongPG, "mật khẩu ClickHouse sai": canaryWrongCH,
 		"token nguồn sai": canaryBadToken, "token API sai": canaryBadAPI,
@@ -325,21 +326,21 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 	seen["ingest 401"] = request(t, c.client, http.MethodPost, ingest, canaryBadToken, "", line, http.StatusUnauthorized)
 	seen["ingest 400"] = request(t, c.client, http.MethodPost, ingest, in.token, "application/json", `["`+line+`",`, http.StatusBadRequest)
 	seen["api 401"] = request(t, http.DefaultClient, http.MethodGet, api, canaryBadAPI, "", "", http.StatusUnauthorized)
-	seen["api 400 tham số lạ"] = request(t, http.DefaultClient, http.MethodGet, api+"?"+canaryUser+"="+canaryPassword, apiToken, "", "", http.StatusBadRequest)
-	seen["api 400 giá trị sai"] = request(t, http.DefaultClient, http.MethodGet, api+"?limit="+canaryPassword, apiToken, "", "", http.StatusBadRequest)
+	seen["api 400 tham số lạ"] = request(t, http.DefaultClient, http.MethodGet, api+"?"+canaryUser+"="+canaryPassword, in.apiKey, "", "", http.StatusBadRequest)
+	seen["api 400 giá trị sai"] = request(t, http.DefaultClient, http.MethodGet, api+"?limit="+canaryPassword, in.apiKey, "", "", http.StatusBadRequest)
 	// Trường instance của problem+json chép đường dẫn mà chính người gọi vừa gửi. Đó không phải dữ liệu
 	// của siem-go, nên bỏ đúng bản chép đó; chuỗi truy vấn hay chữ khác lọt vào trường này vẫn bị bắt.
-	missing := request(t, http.DefaultClient, http.MethodGet, api+"/"+canaryUser, apiToken, "", "", http.StatusNotFound)
+	missing := request(t, http.DefaultClient, http.MethodGet, api+"/"+canaryUser, in.apiKey, "", "", http.StatusNotFound)
 	seen["api 404"] = strings.Replace(missing, `"instance":"/v1/alerts/`+canaryUser+`"`, `"instance":""`, 1)
-	seen["api 400 thân hỏng"] = request(t, http.DefaultClient, http.MethodPost, one+"/close", apiToken, "application/json",
+	seen["api 400 thân hỏng"] = request(t, http.DefaultClient, http.MethodPost, one+"/close", in.apiKey, "application/json",
 		`{"`+canaryUser+`":"`+canaryPassword+`"`, http.StatusBadRequest)
-	seen["api 400 kết luận lạ"] = request(t, http.DefaultClient, http.MethodPost, one+"/close", apiToken, "application/json",
+	seen["api 400 kết luận lạ"] = request(t, http.DefaultClient, http.MethodPost, one+"/close", in.apiKey, "application/json",
 		`{"verdict":"`+canaryPassword+`"}`, http.StatusBadRequest)
-	request(t, http.DefaultClient, http.MethodPost, one+"/close", apiToken, "application/json", `{"verdict":"true_positive"}`, http.StatusOK)
-	seen["api 409"] = request(t, http.DefaultClient, http.MethodPost, one+"/close", apiToken, "application/json",
+	request(t, http.DefaultClient, http.MethodPost, one+"/close", in.apiKey, "application/json", `{"verdict":"true_positive"}`, http.StatusOK)
+	seen["api 409"] = request(t, http.DefaultClient, http.MethodPost, one+"/close", in.apiKey, "application/json",
 		`{"verdict":"false_positive","note":"`+canaryPassword+`"}`, http.StatusConflict)
 	c.api.tell(t, "cut postgres")
-	seen["api 503"] = request(t, http.DefaultClient, http.MethodGet, api, apiToken, "", "", http.StatusServiceUnavailable)
+	seen["api 503"] = request(t, http.DefaultClient, http.MethodGet, api, in.apiKey, "", "", http.StatusServiceUnavailable)
 	c.api.tell(t, "restore postgres")
 
 	for target, p := range procs {

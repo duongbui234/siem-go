@@ -416,7 +416,7 @@ Gói mới `internal/api`, chuyển từ `internal/alertcase/api`. Target `api` 
  "acknowledged_at":null,"closed_at":null}
 ```
 
-- **Xác thực** giữ nguyên: một token tĩnh ≥ 32 ký tự, so băm trong thời gian không đổi, kiểm trước mọi thứ, chỉ nghe loopback (T-25, TD-04): cấu hình từ chối địa chỉ khác, vì chưa có TLS. Cấu hình: `api.listen_addr` (mặc định `127.0.0.1:8086`), `api.token`, `api.postgres_dsn`; biến `SIEM_API_*`.
+- **Xác thực** (đã thay ở giai đoạn 3A bằng khoá API, [LLD 08](08-tim-kiem.md) mục 3.1): một token tĩnh ≥ 32 ký tự, so băm trong thời gian không đổi, kiểm trước mọi thứ, chỉ nghe loopback (T-25, TD-04): cấu hình từ chối địa chỉ khác, vì chưa có TLS. Cấu hình: `api.listen_addr` (mặc định `127.0.0.1:8086`), `api.token`, `api.postgres_dsn`; biến `SIEM_API_*`.
 - **Con trỏ** giữ dạng cũ (hạn, vị trí, HMAC, sống 1 giờ), và HMAC thêm bộ lọc `status`, nên con trỏ của `status=new` không dùng được cho `status=closed`.
 - Tham số lạ hay lặp 400; thân `close` tối đa 8 KiB, `note` 4 KiB, trường lạ 400. Ba đường của một cảnh báo không nhận tham số nào.
 - `close` nhận đúng một đối tượng JSON: thiếu hay lạ `verdict`, chữ thừa sau đối tượng, `note` chứa NUL (PostgreSQL không giữ được) đều 400. `ack` không đọc thân.
@@ -905,7 +905,7 @@ Ba bài cần thời gian thật (đứng hình, khởi động Kafka muộn, gi
 - **TD-15** (đợt vắt qua ranh giới cửa sổ) sinh ở đây, trả ở giai đoạn 3 cùng thời gian nguội.
 - **TD-16** (luật "ít hơn N"): **đề xuất không sinh**, vì tệp luật từ chối chúng.
 - **TD-30** (dòng không giờ bị gửi lại đếm ở hai cửa sổ): **đề xuất dời sang 3A.5**, khi thời gian nguội chặn cảnh báo thứ hai.
-- **TD-04** không đổi: con trỏ phân trang của API chết theo tiến trình, và hai bản `api` sau cân bằng tải không đọc được con trỏ của nhau.
+- **TD-04** không đổi ở giai đoạn này: con trỏ phân trang của API chết theo tiến trình, và hai bản `api` sau cân bằng tải không đọc được con trỏ của nhau. Trả ở giai đoạn 3A ([LLD 08](08-tim-kiem.md) mục 3.1).
 - Đo khi có số thật: lần chạy bù nhiều cửa sổ; 4 luật cùng lúc trên một máy đang nhận log.
 
 ## 12. Cần ddevtk xem

@@ -87,7 +87,7 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	}, d.Logger, d.Metrics, opts...)
 }
 
-// newAPI tạo target api từ cấu hình chung. api không dùng Kafka, chỉ PostgreSQL.
+// newAPI tạo target api từ cấu hình chung. api không dùng Kafka, chỉ PostgreSQL và khoá bản cài.
 func newAPI(ctx context.Context, d Deps) (Service, error) {
 	c := d.Config.API
 	return api.New(ctx, api.Config{
@@ -96,7 +96,8 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		PostgresDSN:  c.PostgresDSN,
 		PostgresDial: d.PostgresDial,
 		ListenAddr:   c.ListenAddr,
-		Token:        c.Token,
+		InstallKey:   d.Config.Install.Key,
+		LegacyToken:  c.Token != "",
 		// Trang web và REST là một target: cùng cổng, cùng pool, cùng một bảng đường (LLD 07 mục 3.2).
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{

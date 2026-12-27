@@ -16,11 +16,13 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/audit"
+	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 )
 
 const (
@@ -38,6 +40,10 @@ const (
 	verifyMinBackoff = time.Second
 	verifyMaxBackoff = 30 * time.Second
 	verifyTimeout    = 10 * time.Second
+
+	// cursorPurpose tách khoá ký con trỏ khỏi mọi khoá khác dẫn xuất từ khoá bản cài. Đổi chuỗi này là mọi con trỏ
+	// đang giữ thành hỏng.
+	cursorPurpose = "siem-go cursor v1"
 )
 
 // Config là cấu hình của target api.
@@ -50,8 +56,11 @@ type Config struct {
 	PostgresDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// ListenAddr là host:port của REST, chỉ loopback (config kiểm).
 	ListenAddr string
-	// Token là token tĩnh của REST (TD-04). Để trống được: khi đó không token tĩnh nào được nhận.
-	Token logging.Secret
+	// InstallKey là khoá của bản cài (SIEM_INSTALL_KEY). Bắt buộc: khoá ký con trỏ phân trang dẫn xuất từ nó, nên bản
+	// api nào cũng đọc được con trỏ của bản kia.
+	InstallKey logging.Secret
+	// LegacyToken báo cấu hình còn khai token tĩnh đã bỏ, để in một dòng nhắc. Giá trị của nó không đi đâu cả.
+	LegacyToken bool
 	// Web dựng phần trang trình duyệt; nil thì cổng chỉ có REST. app đưa vào.
 	Web func(WebDeps) (Web, error)
 }
@@ -75,6 +84,7 @@ func (c Config) validate() error {
 		{"install.id", c.Install.ID != uuid.Nil},
 		{"install.profile", c.Install.Profile.Valid()},
 		{"api.postgres_dsn", c.PostgresDSN != ""},
+		{"install.key (SIEM_INSTALL_KEY)", c.InstallKey != ""},
 	} {
 		if !f.set {
 			errs = append(errs, fmt.Errorf("%s is required for api", f.name))
@@ -91,6 +101,7 @@ type Service struct {
 	pool    *pgxpool.Pool
 	denials *audit.Folder // chạy trong Run; ghi nốt khi tắt
 	install install.Identity
+	keys    *auth.Authenticator // tra khoá API
 	// verified bật khi verify đã thấy đúng bản cài và đủ bảng; REST trả 503 tới lúc đó.
 	verified atomic.Bool
 	// probe là nơi báo trạng thái PostgreSQL; đặt trong Run, trước khi cổng nhận yêu cầu nào.
@@ -103,6 +114,13 @@ type Service struct {
 func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Registerer) (_ *Service, err error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
+	}
+	cursorKey, err := secretbox.Derive(cfg.InstallKey, cursorPurpose)
+	if err != nil {
+		return nil, fmt.Errorf("install.key (SIEM_INSTALL_KEY): %w", err)
+	}
+	if cfg.LegacyToken {
+		log.WarnContext(ctx, "api.token is no longer used; create a key with siemctl apikey create and remove it")
 	}
 	pool, err := pgdb.NewPool(ctx, cfg.PostgresDSN, pgdb.Dialer(cfg.PostgresDial))
 	if err != nil {
@@ -117,6 +135,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		log: log, addr: cfg.ListenAddr, pool: pool, install: cfg.Install,
 		denials: audit.NewFolder(audit.Writer(pool), log),
 	}
+	s.keys = auth.NewAuthenticator(pool, s.denials)
 
 	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "siem_alert_api_request_seconds",
@@ -135,8 +154,8 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		}
 	}
 	s.handler, err = NewHandler(HandlerConfig{
-		Web:   web,
-		Token: cfg.Token, Alerts: alert.NewStore(pool), Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
+		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
+		Alerts: alert.NewStore(pool), Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
 		Ready: s.verified.Load, StoreUp: s.reportStore,
 	})
 	if err != nil {
@@ -154,13 +173,16 @@ func (s *Service) reportStore(up bool) {
 	}
 }
 
-// checkStore kiểm kho một lần: database đúng bản cài, đọc được bảng cảnh báo và bảng kiểm toán.
+// checkStore kiểm kho một lần: database đúng bản cài, đọc được bảng cảnh báo, khoá API và bảng kiểm toán.
 func (s *Service) checkStore(ctx context.Context) error {
 	if err := install.Check(ctx, s.pool, s.install); err != nil {
 		return err
 	}
 	if err := s.handler.Check(ctx); err != nil {
 		return fmt.Errorf("check alert schema: %w", err)
+	}
+	if err := s.keys.CheckKeys(ctx); err != nil {
+		return fmt.Errorf("check key schema: %w", err)
 	}
 	if _, err := audit.List(ctx, s.pool, 1); err != nil {
 		return fmt.Errorf("check audit schema: %w", err)

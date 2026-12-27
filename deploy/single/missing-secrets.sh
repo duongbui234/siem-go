@@ -47,6 +47,11 @@ if ! have SIEM_PASSWORD_SIEM_API || ! have SIEM_API_POSTGRES_DSN; then
   said+=("đã thêm tài khoản PostgreSQL riêng của api (role siem_api)")
 fi
 
+# Token tĩnh của REST đã bỏ. Dòng cũ không còn đi vào container nào; chỉ nhắc, vì tệp này không sửa dòng nào đang có.
+if have SIEM_API_TOKEN; then
+  echo "missing-secrets: SIEM_API_TOKEN trong $file không còn tác dụng; tạo khoá bằng $dir/siemctl apikey create rồi xoá dòng đó"
+fi
+
 [ "${#add[@]}" -gt 0 ] || exit 0
 umask 077
 # Ghi ra tệp mới rồi đổi tên: bị ngắt giữa chừng thì secrets.env cũ còn nguyên.

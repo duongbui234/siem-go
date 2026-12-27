@@ -34,7 +34,7 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	h, err := api.NewHandler(api.HandlerConfig{
-		Token: token, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), Log: slog.New(slog.DiscardHandler),
+		Key: testKeys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), Log: slog.New(slog.DiscardHandler),
 		Denials: audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler)),
 	})
 	if err != nil {
@@ -105,7 +105,7 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		if len(got) != i+1 {
 			t.Fatalf("%s: %d dòng, muốn %d", step.pattern, len(got), i+1)
 		}
-		want := audit.Row{Actor: "token:static", Object: id, ClientIP: "192.0.2.1", RequestID: requestID, Detail: step.detail}
+		want := audit.Row{Actor: "key:truc-1/script-1", Object: id, ClientIP: "192.0.2.1", RequestID: requestID, Detail: step.detail}
 		last := got[len(got)-1]
 		want.Action = actionOf(t, h, step.pattern)
 		if last.Actor != want.Actor || last.Action != want.Action || last.Object != want.Object || last.Result != audit.OK ||
@@ -153,9 +153,9 @@ func actionOf(t *testing.T, h *api.Handler, pattern string) string {
 }
 
 // exec chạy một câu SQL bằng tài khoản quản trị.
-func exec(t *testing.T, conn *pgx.Conn, sql string) {
+func exec(t *testing.T, conn *pgx.Conn, sql string, args ...any) {
 	t.Helper()
-	if _, err := conn.Exec(t.Context(), sql); err != nil {
+	if _, err := conn.Exec(t.Context(), sql, args...); err != nil {
 		t.Fatalf("%s: %v", sql, err)
 	}
 }

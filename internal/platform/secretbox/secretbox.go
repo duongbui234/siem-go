@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -47,9 +48,9 @@ func NewKey() logging.Secret {
 
 // ParseKey đọc khoá dạng 64 ký tự hex. Lỗi không chép lại giá trị.
 func ParseKey(s logging.Secret) (Key, error) {
-	raw, err := hex.DecodeString(s.Reveal())
-	if err != nil || len(raw) != keySize {
-		return Key{}, errors.New("want 64 hexadecimal digits")
+	raw, err := decode(s)
+	if err != nil {
+		return Key{}, err
 	}
 	block, err := aes.NewCipher(raw)
 	if err != nil {
@@ -63,6 +64,26 @@ func ParseKey(s logging.Secret) (Key, error) {
 	sum := sha256.Sum256(append([]byte("siem-go install key "), raw...))
 	copy(k.mark[:], sum[:])
 	return k, nil
+}
+
+// Derive sinh một khoá con 32 byte từ khoá bản cài s cho đúng một mục đích purpose, ví dụ ký con trỏ phân trang. Mọi
+// tiến trình cầm cùng khoá bản cài ra cùng khoá con, nên bản api nào cũng kiểm được chữ ký của bản kia; biết khoá con
+// không lần ra khoá bản cài hay khoá con của mục đích khác (HKDF, RFC 5869). Lỗi không chép lại giá trị.
+func Derive(s logging.Secret, purpose string) ([]byte, error) {
+	raw, err := decode(s)
+	if err != nil {
+		return nil, err
+	}
+	return hkdf.Key(sha256.New, raw, nil, purpose, keySize)
+}
+
+// decode đọc khoá bản cài viết 64 ký tự hex.
+func decode(s logging.Secret) ([]byte, error) {
+	raw, err := hex.DecodeString(s.Reveal())
+	if err != nil || len(raw) != keySize {
+		return nil, errors.New("want 64 hexadecimal digits")
+	}
+	return raw, nil
 }
 
 // String để fmt không in ruột của khoá.

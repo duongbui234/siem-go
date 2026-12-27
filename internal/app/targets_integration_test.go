@@ -50,7 +50,7 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 		"SIEM_POSTGRES_DSN=" + dsn.Reveal(),
 		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_JOBS_RULES_DIR=../../content/rules",
-		"SIEM_API_TOKEN=integration-only-token-0123456789ab",
+		"SIEM_INSTALL_KEY=" + strings.Repeat("1ab0", 16),
 		"SIEM_API_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, admin, "siem_api", testkit.PostgresServicePassword).Reveal(),
 	}
 	ctx, cancel := context.WithCancel(t.Context())

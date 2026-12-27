@@ -1,5 +1,7 @@
 # Bài 24. Một lần chạy luật, `context.WithCancelCause` và một giao dịch nhiều việc ghi
 
+> Token tĩnh trong bài này đã bỏ ở giai đoạn 3A: chỗ nào dùng `$SIEM_API_TOKEN` thì nay dùng khoá tạo bằng `siemctl apikey create` ([bài 13 giai đoạn 3A](../giai-doan-3a/13-khoa-api.md)).
+>
 > Mã đã đổi ở [ticket 02 của giai đoạn 2](../giai-doan-2/02-huy-kem-nguyen-nhan.md): `keepLease`, `backoff`, `ErrLeaseLost`, `ErrLeaseExpired` nay là `lease.Keep`, `lease.Backoff`, `lease.ErrLost`, `lease.ErrExpired`. Cách chạy không đổi.
 
 ## 1. Ticket này làm gì

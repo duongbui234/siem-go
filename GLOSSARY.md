@@ -15,8 +15,12 @@ Thứ chứng minh một kết nối thuộc về một nguồn: token, chứng 
 _Tránh_: credential
 
 **Token nguồn**:
-Chuỗi ngẫu nhiên gắn với đúng một nguồn, dùng để gửi log. Khác với **token API**, dùng để đọc cảnh báo.
+Chuỗi ngẫu nhiên gắn với đúng một nguồn, dùng để gửi log. Khác với **khoá API**, dùng để script gọi REST.
 _Tránh_: API key
+
+**Khoá API**:
+Chuỗi ngẫu nhiên để script gọi REST, có chủ là một người, có hạn và thu hồi được. Không có quyền riêng: được đúng phần giao của quyền ghi trên khoá và quyền chủ đang có, trong phạm vi nguồn của chủ.
+_Tránh_: token API, token tĩnh
 
 **Định dạng tự khai**:
 Thông tin về nguồn hay loại log nằm trong chính nội dung log (APP-NAME của syslog, khoá `source_id` trong JSON). Chỉ để đọc, không có hiệu lực.

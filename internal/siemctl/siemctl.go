@@ -1,5 +1,5 @@
 // Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Mọi lệnh đổi dữ liệu trong
-// PostgreSQL ghi một dòng kiểm toán trong cùng giao dịch (audited, LLD 07 mục 3.6). Mười bảy nhóm lệnh:
+// PostgreSQL ghi một dòng kiểm toán trong cùng giao dịch (audited, LLD 07 mục 3.6). Mười tám nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl install timezone` khai múi giờ để in giờ cho người (LLD 07
 // mục 3.8). `siemctl source ...` quản nguồn log và chứng chỉ của
@@ -16,7 +16,8 @@
 // `smoke status` nói bao nhiêu phần sự kiện thử được nhận và tìm thấy kịp (mục 3.3), còn `siemctl smoke` không thôi thì đi thử cả đường từ cửa nhận tới tin báo (mục 3.10).
 // `siemctl notify` khai kênh gửi tin ra ngoài và xem hộp thư chờ (mục 3.7).
 // `siemctl audit list` xem kiểm toán, `audit verify` kiểm chuỗi băm của nó (LLD 07 mục 3.6). `siemctl role` và
-// `siemctl user` tạo vai trò, người và đặt mật khẩu (mục 3.3, 3.5).
+// `siemctl user` tạo vai trò, người và đặt mật khẩu (mục 3.3, 3.5). `siemctl apikey` tạo và thu hồi khoá API của
+// script (LLD 08 mục 3.1).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl, hay tệp cùng tên trong SIEM_SECRETS_DIR (config.WithSecretFiles).
 package siemctl
@@ -96,6 +97,9 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl user role <name> <role>
        siemctl user disable|enable|unlock <name>
        siemctl user list
+       siemctl apikey create <name> -user <login> -perm <permission>... -expires-in <1h..365d>
+       siemctl apikey list [-user <login>]
+       siemctl apikey revoke <name> -user <login>
        siemctl audit list [-last <n>]
        siemctl audit verify
        siemctl query [-config path] -from <time> [-to <time>] '<query>'
@@ -181,6 +185,8 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runRole(ctx, args[1:], env, out, errOut)
 		case "user":
 			return runUser(ctx, args[1:], env, in, out, errOut)
+		case "apikey":
+			return runAPIKey(ctx, args[1:], env, out, errOut)
 		case "install":
 			return runInstall(ctx, args[1:], env, errOut)
 		}

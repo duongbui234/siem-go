@@ -136,8 +136,8 @@ func killDuringClose(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if !slices.Equal(actors, []string{"token:static"}) {
-			t.Errorf("sổ kiểm toán của lần đóng này: %v, muốn đúng một dòng token:static", actors)
+		if !slices.Equal(actors, []string{"key:truc-1/script-1"}) {
+			t.Errorf("sổ kiểm toán của lần đóng này: %v, muốn đúng một dòng key:truc-1/script-1", actors)
 		}
 		return nil
 	})
@@ -441,7 +441,7 @@ func (c *cluster) verify(t *testing.T, waves ...wave) {
 	}
 }
 
-// do gửi một yêu cầu REST tới api bằng token của bài; trả mã và thân, hay lỗi của đường truyền.
+// do gửi một yêu cầu REST tới api bằng khoá API của bài; trả mã và thân, hay lỗi của đường truyền.
 func (c *cluster) do(t *testing.T, method, path, body string) (status int, response string, err error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -450,7 +450,7 @@ func (c *cluster) do(t *testing.T, method, path, body string) (status int, respo
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+apiToken)
+	req.Header.Set("Authorization", "Bearer "+c.in.apiKey)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return 0, "", err

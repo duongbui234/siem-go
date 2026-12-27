@@ -55,7 +55,7 @@ Cuối cùng `siem-go` khởi động. `newAPI` đưa thẳng `api.postgres_dsn`
 
 **Một hàm trợ giúp cho cả hai chiều.** `expectPrivilege(t, conn, role, stmt, allowed)` đỏ khi lệnh cần chạy được mà hỏng, và khi lệnh cần bị từ chối mà lỗi **không phải** SQLSTATE `42501`. Chiều sau quan trọng: viết sai tên bảng cũng là một lỗi, và nếu chỉ kiểm `err != nil` thì câu viết sai "đạt" mãi. Đọc mã lỗi bằng `errors.As` như [bài 02 giai đoạn 1](../giai-doan-1/02-loi-sentinel-va-giao-dich.md).
 
-**Gom mọi trường thiếu vào một lỗi.** `Config.validate` dồn lỗi vào `[]error` rồi `errors.Join` ([bài 08 giai đoạn 0](../giai-doan-0/08-cau-hinh-va-ham-quyet-dinh.md)): người vận hành thấy một lượt mọi trường thiếu. (Lúc viết bài này `api.token` cũng bắt buộc; từ [bài 04](04-tham-so-bat-buoc.md) để trống được.)
+**Gom mọi trường thiếu vào một lỗi.** `Config.validate` dồn lỗi vào `[]error` rồi `errors.Join` ([bài 08 giai đoạn 0](../giai-doan-0/08-cau-hinh-va-ham-quyet-dinh.md)): người vận hành thấy một lượt mọi trường thiếu. (Lúc viết bài này `api.token` cũng bắt buộc; từ [bài 13](13-khoa-api.md) nó đã bỏ.)
 
 ## 4. Vì sao không làm cách khác
 

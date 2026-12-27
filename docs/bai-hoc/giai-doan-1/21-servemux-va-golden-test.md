@@ -1,5 +1,7 @@
 # Bài 21. `http.ServeMux` có mẫu đường dẫn, và golden test
 
+> Token tĩnh trong bài này đã bỏ ở giai đoạn 3A: chỗ nào dùng `$SIEM_API_TOKEN` thì nay dùng khoá tạo bằng `siemctl apikey create` ([bài 13 giai đoạn 3A](../giai-doan-3a/13-khoa-api.md)).
+
 ## 1. Ticket này làm gì
 
 `api` có thêm ba đường cho một cảnh báo: xem chi tiết (kèm `rule_query` và `reason`), nhận, đóng. Đóng lại y hệt vẫn 200, nên người gọi mất phản hồi cứ thử lại; đóng khác đi là 409.

@@ -12,8 +12,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// EnvSecretsDir trỏ tới thư mục chứa bí mật dạng tệp: tệp SIEM_API_TOKEN giữ giá trị của biến
-// SIEM_API_TOKEN. Trống thì mọi bí mật đi bằng biến môi trường như trước.
+// EnvSecretsDir trỏ tới thư mục chứa bí mật dạng tệp: tệp SIEM_API_POSTGRES_DSN giữ giá trị của biến
+// SIEM_API_POSTGRES_DSN. Trống thì mọi bí mật đi bằng biến môi trường như trước.
 const EnvSecretsDir = "SIEM_SECRETS_DIR" //nolint:gosec // G101: tên biến môi trường, không phải bí mật
 
 // maxSecretFile là trần một tệp bí mật, byte. Bí mật thật chỉ vài trăm byte; to hơn nghĩa là trỏ nhầm

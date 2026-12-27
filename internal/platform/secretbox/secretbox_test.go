@@ -100,3 +100,31 @@ func TestKey_NeverPrinted_T11(t *testing.T) {
 		}
 	}
 }
+
+// TestDerive: cùng khoá bản cài và cùng mục đích thì ra cùng 32 byte ở mọi tiến trình; khác mục đích hay khác khoá thì
+// khác; khoá sai dạng là lỗi không chép lại giá trị.
+func TestDerive(t *testing.T) {
+	t.Parallel()
+	a := logging.Secret(strings.Repeat("a", 64))
+	first, err := secretbox.Derive(a, "siem-go cursor v1")
+	if err != nil || len(first) != 32 {
+		t.Fatalf("Derive = %d byte, %v", len(first), err)
+	}
+	for name, tt := range map[string]struct {
+		key     logging.Secret
+		purpose string
+		same    bool
+	}{
+		"cùng khoá, cùng mục đích": {a, "siem-go cursor v1", true},
+		"mục đích khác":            {a, "siem-go cursor v2", false},
+		"khoá khác":                {logging.Secret(strings.Repeat("b", 64)), "siem-go cursor v1", false},
+	} {
+		got, err := secretbox.Derive(tt.key, tt.purpose)
+		if err != nil || bytes.Equal(got, first) != tt.same {
+			t.Errorf("%s: bằng nhau = %v, %v; muốn %v", name, bytes.Equal(got, first), err, tt.same)
+		}
+	}
+	if _, err := secretbox.Derive("khoa-ngan", "x"); err == nil || strings.Contains(err.Error(), "khoa-ngan") {
+		t.Errorf("khoá sai dạng = %v", err)
+	}
+}

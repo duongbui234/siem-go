@@ -234,14 +234,15 @@ type Ingest struct {
 	GatewayID string `koanf:"gateway_id"`
 }
 
-// API cấu hình target api. Token bắt buộc khi chạy target này: thiếu thì target báo lỗi ở New,
+// API cấu hình target api. PostgresDSN và install.key bắt buộc khi chạy target này: thiếu thì target báo lỗi ở New,
 // tiến trình không khởi động.
 type API struct {
 	// ListenAddr là host:port của REST, mặc định 127.0.0.1:8086 (plan.md mục 7). HTTP không TLS và
-	// token tĩnh đi ở dạng rõ, nên chỉ nhận localhost hay địa chỉ loopback (T-25, TD-04). Cổng bận
-	// thì target không khởi động.
+	// khoá API đi ở dạng rõ, nên chỉ nhận localhost hay địa chỉ loopback (T-25). Cổng bận thì target
+	// không khởi động.
 	ListenAddr string `koanf:"listen_addr"`
-	// Token là token tĩnh (TD-04), tối thiểu 32 ký tự: openssl rand -hex 32.
+	// Token là token tĩnh đã bỏ (khoá API thay nó, LLD 08 mục 3.1). Trường còn lại để bản cài cũ còn khai nó vẫn lên
+	// được bản mới, và api in một dòng nhắc gỡ.
 	Token logging.Secret `koanf:"token"`
 	// PostgresDSN là DSN của api, đăng nhập bằng role siem_api (ADR-0046). Bắt buộc khi chạy target
 	// api; không rơi về postgres.dsn, vì đó là role siem_app (ADR-0016).

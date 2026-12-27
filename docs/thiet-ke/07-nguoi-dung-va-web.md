@@ -48,7 +48,7 @@
 | INV-10 | Bảng trần ở mục 5 |
 | T-04 | Giá trị từ log chỉ hiện thành chữ, không chạy được |
 | T-07 | Bảng kiểm toán chỉ thêm, có chuỗi băm. Bản sao ngoài là 3A.3b |
-| T-25, TD-04 | Mới trả **một phần**: đã biết người nào làm gì trên web, nhưng token tĩnh còn sống tới 3A.1c |
+| T-25, TD-04 | Mới trả **một phần**: đã biết người nào làm gì trên web, nhưng token tĩnh còn sống tới 3A.1c. Trả nốt bằng khoá API, [LLD 08](08-tim-kiem.md) mục 3.1 |
 
 ## 2. Chạy thử khi xong
 
@@ -157,7 +157,7 @@ type Principal struct {
 | Cookie phiên | Người của phiên đó, dùng được cho cả web lẫn `/v1/` |
 | Không có gì | Chưa đăng nhập |
 
-**Token tĩnh trong đợt 1.** Nó được đúng những gì hôm nay nó làm được: `alerts.read`, `alerts.triage`, mọi nguồn. Kiểm toán ghi `token:static`, tức biết là đóng bằng token chứ **không** biết ai. `api.token` từ nay để trống được, và trống thì không có token nào. 3A.1c bỏ hẳn nó.
+**Token tĩnh trong đợt 1** (đợt 2 đã bỏ nó, [LLD 08](08-tim-kiem.md) mục 3.1). Nó được đúng những gì hôm nay nó làm được: `alerts.read`, `alerts.triage`, mọi nguồn. Kiểm toán ghi `token:static`, tức biết là đóng bằng token chứ **không** biết ai. `api.token` từ nay để trống được, và trống thì không có token nào. 3A.1c bỏ hẳn nó.
 
 ### 3.3 Quyền và phạm vi nguồn
 

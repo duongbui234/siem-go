@@ -16,9 +16,10 @@ import (
 // môi trường, và cũng không vào log.
 func TestRun_SecretsFromFiles_T11(t *testing.T) {
 	t.Parallel()
-	token := strings.Repeat("ab", 20) // giá trị giả, lặp để không giống token thật
+	password := strings.Repeat("ab", 20) // giá trị giả, lặp để không giống mật khẩu thật
+	dsn := "postgres://siem_api:" + password + "@127.0.0.1:1/siem"
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "SIEM_API_TOKEN"), []byte(token+"\n"), 0o400); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "SIEM_API_POSTGRES_DSN"), []byte(dsn+"\n"), 0o400); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -28,7 +29,7 @@ func TestRun_SecretsFromFiles_T11(t *testing.T) {
 	close(svc.release)
 	var got string
 	api := app.Target{Name: "api", New: func(_ context.Context, d app.Deps) (app.Service, error) {
-		got = d.Config.API.Token.Reveal()
+		got = d.Config.API.PostgresDSN.Reveal()
 		cancel() // đã đọc được thứ cần: tắt ngay
 		return svc, nil
 	}}
@@ -38,12 +39,12 @@ func TestRun_SecretsFromFiles_T11(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run = %v, muốn nil", err)
 	}
-	if got != token {
-		t.Errorf("api.token = %q, muốn giá trị trong tệp", got)
+	if got != dsn {
+		t.Errorf("api.postgres_dsn = %q, muốn giá trị trong tệp", got)
 	}
 	for _, line := range logs.lines() {
-		if strings.Contains(line, token) {
-			t.Errorf("token vào log: %s", line)
+		if strings.Contains(line, password) {
+			t.Errorf("mật khẩu vào log: %s", line)
 		}
 	}
 }

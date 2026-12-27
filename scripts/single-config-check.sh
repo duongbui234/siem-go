@@ -98,7 +98,7 @@ done <"$work/cai/secrets.env"
 loose=$(q '.services | to_entries[] | .key as $s | .value.secrets // [] | .[] | select(.mode != "0400") | "\($s):\(.source)"')
 [ -z "$loose" ] && ok "mọi tệp bí mật là 0400" || bad "quyền tệp bí mật" "$loose"
 held=$(q '.services["siem-go"].secrets[].source' | sort | paste -sd' ')
-[ "$held" = "ingest_key siem_api_postgres_dsn siem_api_token siem_archive_secret_key siem_heartbeat_url siem_install_key siem_jobs_password siem_postgres_dsn siem_sink_password smoke_token" ] \
+[ "$held" = "ingest_key siem_api_postgres_dsn siem_archive_secret_key siem_heartbeat_url siem_install_key siem_jobs_password siem_postgres_dsn siem_sink_password smoke_token" ] \
   && ok "siem-go không cầm mật khẩu quản trị" || bad "bí mật đưa cho siem-go" "$held"
 [ "$(q .services.siemctl.logging.driver)" = none ] \
   && ok "token mà siemctl in ra không vào log của Docker" || bad "log của siemctl" "phải là driver none"
@@ -167,6 +167,12 @@ deploy/single/missing-secrets.sh "$work/cu" >/dev/null || bad "missing-secrets.s
 added=$(cat "$work/cu/secrets.env")
 deploy/single/missing-secrets.sh "$work/cu" >/dev/null || bad "missing-secrets.sh" "hỏng ở lần hai"
 [ "$(cat "$work/cu/secrets.env")" = "$added" ] && ok "missing-secrets.sh chạy lần hai không đổi gì" || bad "missing-secrets.sh" "lần hai đổi secrets.env"
+# Bản cài còn khai token tĩnh đã bỏ: được nhắc gỡ, và không lời nào chép lại token.
+mkdir "$work/token-cu"
+printf '%s\nSIEM_API_TOKEN=token-tinh-cua-ban-cu\n' "$added" >"$work/token-cu/secrets.env"
+said=$(deploy/single/missing-secrets.sh "$work/token-cu") || bad "missing-secrets.sh" "hỏng trên bản cài còn token tĩnh"
+grep -q 'SIEM_API_TOKEN.*không còn tác dụng' <<<"$said" && ! grep -q 'token-tinh-cua-ban-cu' <<<"$said" \
+  && ok "bản cài còn token tĩnh được nhắc gỡ, không in token" || bad "nhắc token tĩnh" "$said"
 key=$(value "$work/cu" SIEM_INSTALL_KEY) api=$(value "$work/cu" SIEM_PASSWORD_SIEM_API)
 [[ $key =~ ^[0-9a-f]{64}$ ]] && [ "$key" != "$(value "$work/cai" SIEM_INSTALL_KEY)" ] && [[ $api =~ ^[0-9a-f]{48}$ ]] && [ "$api" != "$(value "$work/cu" SIEM_PASSWORD_SIEM_APP)" ] \
   && ok "missing-secrets.sh sinh khoá bản cài và mật khẩu siem_api mới" || bad "missing-secrets.sh" "khoá '$key', mật khẩu '$api'"

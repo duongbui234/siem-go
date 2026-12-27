@@ -539,7 +539,7 @@ func TestRun_JobsArchiveMisconfigured(t *testing.T) {
 }
 
 // api thiếu cấu hình thì không khởi động, và lỗi nêu trường thiếu. api không dùng Kafka nên không đòi
-// broker, và api.token để trống được (không có token tĩnh nào). postgres.dsn có đặt cũng không thay
+// broker, và không đòi api.token đã bỏ. postgres.dsn có đặt cũng không thay
 // được api.postgres_dsn: đó là tài khoản siem_app, mà api phải đăng nhập bằng siem_api (ADR-0046).
 func TestRun_APIWithoutConfigFails(t *testing.T) {
 	t.Parallel()

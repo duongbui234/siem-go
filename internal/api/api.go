@@ -1,6 +1,6 @@
 // Package api là target api: cổng HTTP của người dùng (LLD 04 mục 3.5, LLD 07 mục 3.2). Nó phục vụ REST dưới /v1/
 // (danh sách, chi tiết, nhận và đóng cảnh báo) và các trang mà phần Web đưa vào. Mọi đường nằm trong một bảng Route,
-// ghi rõ cần quyền gì, và Mount là chỗ duy nhất kiểm quyền. Người gọi là token tĩnh (TD-04, T-25) hay người của một
+// ghi rõ cần quyền gì, và Mount là chỗ duy nhất kiểm quyền. Người gọi là chủ của một khoá API (T-25) hay người của một
 // phiên đăng nhập; phạm vi nguồn của họ đi vào mọi câu đọc và đổi cảnh báo.
 //
 // Đây là biên tin cậy B2: chưa biết là ai thì không biết đường dẫn hay tham số có đúng không. Trước cả việc hỏi là
@@ -11,7 +11,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,9 +97,9 @@ type Web interface {
 
 // HandlerConfig là phụ thuộc của Handler.
 type HandlerConfig struct {
-	// Token là token tĩnh, tối thiểu 32 ký tự và chỉ gồm ký tự của token68 (RFC 9110 mục 11.2). Rỗng: không có token
-	// tĩnh nào, mọi yêu cầu mang Authorization nhận 401.
-	Token logging.Secret
+	// Key trả người đứng sau một khoá API (auth.Authenticator.Key); Principal zero là khoá không dùng được, lỗi là
+	// không hỏi được. nil: không khoá nào được nhận, mọi yêu cầu mang Authorization nhận 401. Gọi từ goroutine của yêu cầu.
+	Key func(ctx context.Context, token logging.Secret) (auth.Principal, error)
 	// Alerts là kho cảnh báo, phần đọc.
 	Alerts Alerts
 	// Triage nhận và đóng cảnh báo cùng dòng kiểm toán.
@@ -125,30 +124,25 @@ type HandlerConfig struct {
 	StoreUp func(up bool)
 }
 
-// token68 không gồm khoảng trắng hay xuống dòng: token dán kèm "\n" vào biến môi trường sẽ không
-// bao giờ khớp header, nên báo lúc khởi động thay vì để mọi yêu cầu 401 không rõ lý do.
-var token68 = regexp.MustCompile(`^[A-Za-z0-9._~+/-]{32,}=*$`)
-
 // alertIDRe là dạng của mã cảnh báo: SHA-256 viết hex thường.
 var alertIDRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Handler là http.Handler của cổng REST. An toàn khi dùng đồng thời.
 type Handler struct {
-	tokenSum [sha256.Size]byte // SHA-256 của token cấu hình; không giữ token dạng rõ
-	hasToken bool              // false: không có token tĩnh, và tokenSum không được so với gì
-	alerts   Alerts
-	triage   Triage
-	denials  Denials
-	session  func(*http.Request) (auth.Principal, error) // không nil
-	web      Web                                         // nil: chỉ có REST
-	origins  *http.CrossOriginProtection
-	log      *slog.Logger
-	seconds  prometheus.ObserverVec
-	cursors  cursorCodec
-	ready    func() bool // nil: luôn sẵn
-	storeUp  func(bool)  // không nil
-	routes   []Route
-	mux      *http.ServeMux
+	key     func(context.Context, logging.Secret) (auth.Principal, error) // nil: không nhận khoá nào
+	alerts  Alerts
+	triage  Triage
+	denials Denials
+	session func(*http.Request) (auth.Principal, error) // không nil
+	web     Web                                         // nil: chỉ có REST
+	origins *http.CrossOriginProtection
+	log     *slog.Logger
+	seconds prometheus.ObserverVec
+	cursors cursorCodec
+	ready   func() bool // nil: luôn sẵn
+	storeUp func(bool)  // không nil
+	routes  []Route
+	mux     *http.ServeMux
 }
 
 // errNotReady là nguyên nhân của 503 khi kho chưa được kiểm; chỉ đi vào log.
@@ -178,29 +172,25 @@ func internalError(cause error) *apiError {
 	}
 }
 
-// NewHandler kiểm cấu hình, dựng bảng đường và tạo handler của cổng REST. Token sai dạng hay bảng đường viết sai thì
-// lỗi ngay lúc khởi động thay vì để mọi yêu cầu 401.
+// NewHandler kiểm cấu hình, dựng bảng đường và tạo handler của cổng REST. Bảng đường viết sai thì lỗi ngay lúc khởi
+// động.
 func NewHandler(cfg HandlerConfig) (*Handler, error) {
-	if cfg.Token != "" && !token68.MatchString(cfg.Token.Reveal()) {
-		return nil, errors.New("api.token: want at least 32 characters of A-Z a-z 0-9 . _ ~ + / -, or nothing at all")
-	}
 	if cfg.Denials == nil {
 		return nil, errors.New("api: Denials is required")
 	}
 	h := &Handler{
-		tokenSum: sha256.Sum256([]byte(cfg.Token.Reveal())),
-		hasToken: cfg.Token != "",
-		alerts:   cfg.Alerts,
-		triage:   cfg.Triage,
-		denials:  cfg.Denials,
-		session:  cfg.Session,
-		web:      cfg.Web,
-		origins:  http.NewCrossOriginProtection(),
-		log:      cfg.Log,
-		seconds:  cfg.Seconds,
-		cursors:  cursorCodec{key: cfg.CursorKey},
-		ready:    cfg.Ready,
-		storeUp:  cfg.StoreUp,
+		key:     cfg.Key,
+		alerts:  cfg.Alerts,
+		triage:  cfg.Triage,
+		denials: cfg.Denials,
+		session: cfg.Session,
+		web:     cfg.Web,
+		origins: http.NewCrossOriginProtection(),
+		log:     cfg.Log,
+		seconds: cfg.Seconds,
+		cursors: cursorCodec{key: cfg.CursorKey},
+		ready:   cfg.Ready,
+		storeUp: cfg.StoreUp,
 	}
 	if h.storeUp == nil {
 		h.storeUp = func(bool) {}
@@ -310,30 +300,32 @@ func (h *Handler) adapt(serve endpoint) func(http.ResponseWriter, *http.Request,
 	}
 }
 
-// identify trả người đứng sau r (LLD 07 mục 3.2). Dưới /v1/, có header Authorization thì chỉ token tĩnh được xét:
-// sai là chưa đăng nhập, không thử cookie, để một token hỏng không âm thầm thành người của trình duyệt. Còn lại là
-// người của phiên.
+// identify trả người đứng sau r (LLD 08 mục 3.1). Dưới /v1/, có header Authorization thì chỉ khoá API được xét: sai là
+// chưa đăng nhập, không thử cookie, để một khoá hỏng không âm thầm thành người của trình duyệt. Còn lại là người của
+// phiên. Lỗi là không hỏi được (PostgreSQL chết), trả 503 chứ không 401.
 func (h *Handler) identify(r *http.Request) (auth.Principal, error) {
 	if strings.HasPrefix(r.URL.Path, "/v1/") && len(r.Header.Values("Authorization")) > 0 {
-		if h.bearer(r) {
-			return auth.StaticTokenPrincipal(), nil
+		token, ok := bearer(r)
+		if !ok || h.key == nil {
+			return auth.Principal{}, nil
 		}
-		return auth.Principal{}, nil
+		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+		defer cancel()
+		return h.key(ctx, token)
 	}
 	return h.session(r)
 }
 
-// bearer cho biết r mang đúng token tĩnh. Hai header Authorization bị từ chối: proxy phía trước và siem-go có thể chọn
-// hai header khác nhau. So băm của token trong thời gian không đổi, để thời gian trả lời không cho biết token đoán
-// đúng tới đâu (T-25). Không có token cấu hình thì không gì khớp, kể cả token rỗng.
-func (h *Handler) bearer(r *http.Request) bool {
+// bearer lấy token của header Authorization dạng "Bearer <token>". Hai header bị từ chối: proxy phía trước và siem-go
+// có thể chọn hai header khác nhau. Khoá được tra bằng băm trong PostgreSQL nên thời gian trả lời không cho biết
+// khoá đoán đúng tới đâu (T-25).
+func bearer(r *http.Request) (logging.Secret, bool) {
 	values := r.Header.Values("Authorization")
-	if !h.hasToken || len(values) != 1 {
-		return false
+	if len(values) != 1 {
+		return "", false
 	}
 	scheme, token, _ := strings.Cut(values[0], " ")
-	sum := sha256.Sum256([]byte(token))
-	return strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(sum[:], h.tokenSum[:]) == 1
+	return logging.Secret(token), strings.EqualFold(scheme, "Bearer")
 }
 
 // denied ghi kiểm toán cho người đã đăng nhập bị từ chối ở route: việc là Action của đường, vật là mã cảnh báo nếu

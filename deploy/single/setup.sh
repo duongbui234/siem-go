@@ -110,7 +110,6 @@ writer=$(secret)
 reader=$(secret)
 app=$(secret)
 api=$(secret)
-token=$(secret)
 install_key=$(openssl rand -hex 32)
 write_new secrets.env 0600 <<ENV
 # Bí mật của bản cài, do deploy/single/setup.sh sinh. Không chép đi đâu, không commit.
@@ -127,7 +126,6 @@ SIEM_JOBS_CLICKHOUSE_PASSWORD=$reader
 SIEM_POSTGRES_DSN=postgres://siem_app:$app@127.0.0.1:$postgres/siem?sslmode=disable
 # Target api đăng nhập bằng role riêng, chỉ đọc cảnh báo và đổi trạng thái của chúng (ADR-0046).
 SIEM_API_POSTGRES_DSN=postgres://siem_api:$api@127.0.0.1:$postgres/siem?sslmode=disable
-SIEM_API_TOKEN=$token
 # Khoá của bản cài: nó khoá mọi bí mật nằm trong PostgreSQL. KHÔNG đổi, và phải có trên phiếu khôi phục.
 SIEM_INSTALL_KEY=$install_key
 ENV

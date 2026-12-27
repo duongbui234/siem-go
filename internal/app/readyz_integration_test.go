@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -19,8 +21,33 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
-// apiToken là token tĩnh của REST cảnh báo trong các bài ở tệp này.
-const apiToken = "integration-only-token-0123456789ab"
+// apiKey là khoá API của REST trong các bài ở tệp này, đúng dạng khoá thật nhưng không ngẫu nhiên; seedKey ghi nó.
+var apiKey = "sgk_" + strings.Repeat("A", 43)
+
+// seedKey ghi người "truc-1" và khoá apiKey của họ bằng tài khoản quản trị, như `siemctl user create` rồi
+// `siemctl apikey create`, nhưng với khoá biết trước.
+func seedKey(t *testing.T, admin logging.Secret) {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), admin.Reveal())
+	if err != nil {
+		t.Fatalf("nối PostgreSQL: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	for _, statement := range []struct {
+		sql  string
+		args []any
+	}{
+		{sql: `INSERT INTO siem.users (user_id, login, role_id, password_hash)
+			VALUES (gen_random_uuid(), 'truc-1', 'analyst', '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5')`},
+		{sql: `INSERT INTO siem.api_keys (key_id, token_sha256, name, owner_id, permissions, expires_at)
+			SELECT gen_random_uuid(), sha256(convert_to($1, 'UTF8')), 'script-1', user_id, '{alerts.read}', now() + interval '1 day'
+			FROM siem.users WHERE login = 'truc-1'`, args: []any{apiKey}},
+	} {
+		if _, err := conn.Exec(t.Context(), statement.sql, statement.args...); err != nil {
+			t.Fatalf("ghi khoá: %v", err)
+		}
+	}
+}
 
 // allTargets là cấu hình một tiến trình -target=all: nguồn web-01 gửi qua syslog TLS, cổng nghe
 // đều do hệ điều hành chọn.
@@ -52,7 +79,7 @@ func newAllTargets(t *testing.T, extra ...string) allTargets {
 		"SIEM_STATE_DIR=" + t.TempDir(),
 		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_JOBS_RULES_DIR=../../content/rules",
-		"SIEM_API_TOKEN=" + apiToken,
+		"SIEM_INSTALL_KEY=" + strings.Repeat("1ab0", 16),
 	}, extra...)
 	return a
 }
@@ -117,7 +144,7 @@ func listAlerts(t *testing.T, addr string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+apiToken)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET /v1/alerts: %v", err)
@@ -136,6 +163,7 @@ func TestReadyz_PostgresDownAtStart(t *testing.T) {
 	db := testkit.MigratedPostgres(t)
 	identity := testkit.InstallPostgres(t, db)
 	seedSource(t, db, web01)
+	seedKey(t, db)
 	dsn, postgres := behind(t, testkit.PostgresDSNAs(t, db, "siem_app", testkit.PostgresServicePassword).Reveal())
 	postgres.Cut()
 	names := kafkax.NewNames(testkit.Name(t, "pgdown") + "-")

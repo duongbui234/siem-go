@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -33,17 +34,30 @@ import (
 // waitLimit là hạn của mọi việc chờ trong các bài ở tệp này.
 const waitLimit = 30 * time.Second
 
-// targetEnv dựng database đã migrate và ghi danh tính bản cài, trả DSN quản trị và cấu hình target
+// serviceKey là khoá API mà targetEnv ghi vào database của mỗi bài; đúng dạng khoá thật nhưng không ngẫu nhiên.
+var serviceKey = logging.Secret("sgk_" + strings.Repeat("A", 43))
+
+// targetEnv dựng database đã migrate, ghi danh tính bản cài và khoá serviceKey của "truc-1", trả DSN quản trị và cấu hình target
 // đăng nhập bằng siem_api, đúng role của bản cài thật: câu nào của REST thiếu quyền thì bài đỏ.
 func targetEnv(t *testing.T) (admin logging.Secret, cfg api.Config) {
 	t.Helper()
 	admin = testkit.MigratedPostgres(t)
 	identity := testkit.InstallPostgres(t, admin)
+	conn, err := pgx.Connect(t.Context(), admin.Reveal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	exec(t, conn, `INSERT INTO siem.users (user_id, login, role_id, password_hash)
+		VALUES (gen_random_uuid(), 'truc-1', 'analyst', '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5')`)
+	exec(t, conn, `INSERT INTO siem.api_keys (key_id, token_sha256, name, owner_id, permissions, expires_at)
+		SELECT gen_random_uuid(), sha256(convert_to($1, 'UTF8')), 'script-1', user_id, '{alerts.read,alerts.triage}', now() + interval '1 day' FROM siem.users`,
+		serviceKey.Reveal())
 	return admin, api.Config{
 		Install:     identity,
 		PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_api", testkit.PostgresServicePassword),
 		ListenAddr:  "127.0.0.1:0",
-		Token:       token,
+		InstallKey:  logging.Secret(strings.Repeat("1ab0", 16)),
 	}
 }
 
@@ -114,7 +128,7 @@ func (r *running) alerts(t *testing.T) (code int, retryAfter, body string) {
 	return code, header.Get("Retry-After"), body
 }
 
-// call gửi một yêu cầu có token đúng tới target qua mạng, trả mã, header và thân. body rỗng là không
+// call gửi một yêu cầu có khoá serviceKey tới target qua mạng, trả mã, header và thân. body rỗng là không
 // có thân.
 func (r *running) call(t *testing.T, method, path, body string) (int, http.Header, string) {
 	t.Helper()
@@ -122,7 +136,7 @@ func (r *running) call(t *testing.T, method, path, body string) (int, http.Heade
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+serviceKey.Reveal())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
@@ -162,12 +176,17 @@ func behindProxy(t *testing.T, cfg *api.Config) *testkit.Proxy {
 // trả mã của nó. siem_api không ghi được cảnh báo nên không dùng DSN của target.
 func recordAlert(t *testing.T, admin logging.Secret) string {
 	t.Helper()
+	return recordAlertAt(t, admin, time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC))
+}
+
+// recordAlertAt như recordAlert cho cửa sổ bắt đầu ở window; cửa sổ khác là cảnh báo khác.
+func recordAlertAt(t *testing.T, admin logging.Secret, window time.Time) string {
+	t.Helper()
 	pool, err := pgxpool.New(t.Context(), testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword).Reveal())
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
 	defer pool.Close()
-	window := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 	id, _, err := alert.NewStore(pool).Record(t.Context(), testkit.InstallID, alert.Firing{
 		RuleID: "do-mat-khau", RuleVersion: 1, RuleName: "Dò mật khẩu SSH", Severity: alert.SeverityHigh, RuleQuery: "*",
 		Entity:      []ids.EntityField{{Name: "src_endpoint.ip", Value: "45.9.1.2"}},
@@ -315,5 +334,47 @@ func TestStartup_RejectsDatabase(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCursor_AcrossInstances: hai tiến trình api cùng khoá bản cài đọc được con trỏ của nhau, nên bộ cân bằng tải chuyển
+// trang hai sang máy khác vẫn đúng. Khoá bản cài khác thì con trỏ bị từ chối.
+func TestCursor_AcrossInstances(t *testing.T) {
+	t.Parallel()
+	admin, cfg := targetEnv(t)
+	first := recordAlert(t, admin)
+	second := recordAlertAt(t, admin, time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC))
+	a, b := start(t, cfg), start(t, cfg)
+	other := cfg
+	other.InstallKey = logging.Secret(strings.Repeat("2cd0", 16))
+	c := start(t, other)
+	for _, r := range []*running{a, b, c} {
+		eventually(t, "kho được kiểm", func() bool { _, pg := r.readyz(t); return pg == "up" })
+	}
+
+	code, _, body := a.call(t, http.MethodGet, "/v1/alerts?limit=1", "")
+	var page struct {
+		NextCursor string `json:"next_cursor"`
+	}
+	if err := json.Unmarshal([]byte(body), &page); err != nil || code != http.StatusOK || page.NextCursor == "" || !strings.Contains(body, second) {
+		t.Fatalf("trang một = %d %s", code, body)
+	}
+	next := "/v1/alerts?limit=1&cursor=" + url.QueryEscape(page.NextCursor)
+	if code, _, body := b.call(t, http.MethodGet, next, ""); code != http.StatusOK || !strings.Contains(body, first) {
+		t.Errorf("trang hai ở tiến trình kia = %d %s; muốn cảnh báo %s", code, body, first)
+	}
+	if code, _, body := c.call(t, http.MethodGet, next, ""); code != http.StatusBadRequest {
+		t.Errorf("con trỏ ở bản cài khoá khác = %d %s; muốn 400", code, body)
+	}
+}
+
+// TestService_NeedsInstallKey: thiếu khoá bản cài thì api không khởi động, lỗi nêu tên biến.
+func TestService_NeedsInstallKey(t *testing.T) {
+	t.Parallel()
+	_, cfg := targetEnv(t)
+	cfg.InstallKey = ""
+	_, err := api.New(t.Context(), cfg, slog.New(slog.DiscardHandler), prometheus.NewRegistry())
+	if err == nil || !strings.Contains(err.Error(), "SIEM_INSTALL_KEY") {
+		t.Errorf("New = %v, muốn lỗi nêu SIEM_INSTALL_KEY", err)
 	}
 }

@@ -21,11 +21,13 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
+	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -35,7 +37,7 @@ import (
 // integration của gói alert và của target.
 
 const (
-	token   = "test-only-token-0123456789abcdef" // 32 ký tự
+	token   = "test-only-token-0123456789abcdef" // khoá mà testKeys nhận
 	alertID = "b2112e3434e29b0b33c4fd55bbdccb96a972e848b6f0e1d61592ef497eac352b"
 )
 
@@ -155,10 +157,19 @@ func (d *fakeDenials) Denied(_ context.Context, _ string, e audit.Entry) {
 	d.got = append(d.got, e)
 }
 
+// testKeys giả auth.Authenticator.Key: đúng chuỗi token là khoá "script-1" của một người trực, chuỗi khác không là ai.
+func testKeys(_ context.Context, got logging.Secret) (auth.Principal, error) {
+	if got.Reveal() != token {
+		return auth.Principal{}, nil
+	}
+	return auth.KeyPrincipal(auth.User{Login: "truc-1"}, auth.NewRole(auth.RoleAnalyst, nil, nil, true), uuid.Nil,
+		"script-1", []string{string(auth.AlertsRead), string(auth.AlertsTriage)}), nil
+}
+
 // newHandler dựng Handler trên kho giả f; edit đổi cấu hình trước khi dựng.
 func newHandler(t *testing.T, f *fakeStore, edit ...func(*api.HandlerConfig)) http.Handler {
 	t.Helper()
-	cfg := api.HandlerConfig{Token: token, Alerts: f, Triage: f, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler)}
+	cfg := api.HandlerConfig{Key: testKeys, Alerts: f, Triage: f, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler)}
 	for _, e := range edit {
 		e(&cfg)
 	}
@@ -836,7 +847,7 @@ func TestRequestLog_T17(t *testing.T) {
 	want := []map[string]any{
 		{
 			"level": "INFO", "msg": "api request", "request_id": ok.Header().Get("X-Request-Id"), "status": 200.0,
-			"addr": "10.0.0.9:5555", "route": "GET /v1/alerts", "actor": "token:static",
+			"addr": "10.0.0.9:5555", "route": "GET /v1/alerts", "actor": "key:truc-1/script-1",
 		},
 		{
 			"level": "INFO", "msg": "api request", "request_id": denied.Header().Get("X-Request-Id"), "status": 401.0,
@@ -851,28 +862,11 @@ func TestRequestLog_T17(t *testing.T) {
 	}
 }
 
-// Token sai dạng bị từ chối lúc dựng, lỗi nêu khoá cấu hình mà không lộ token.
+// TestNewHandler_RejectsConfig: thiếu chỗ ghi lần bị từ chối thì không dựng được.
 func TestNewHandler_RejectsConfig(t *testing.T) {
 	t.Parallel()
-	for name, tt := range map[string]struct {
-		edit func(*api.HandlerConfig)
-		want string
-	}{
-		"token 31 ký tự":        {func(c *api.HandlerConfig) { c.Token = logging.Secret(token[:31]) }, "api.token"},
-		"token có khoảng trắng": {func(c *api.HandlerConfig) { c.Token = token + "\n" }, "api.token"},
-		"thiếu Denials":         {func(c *api.HandlerConfig) { c.Denials = nil }, "Denials"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cfg := api.HandlerConfig{Token: token, Alerts: &fakeStore{}, Triage: &fakeStore{}, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler)}
-			tt.edit(&cfg)
-			_, err := api.NewHandler(cfg)
-			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("New = %v, muốn lỗi nêu %s", err, tt.want)
-			}
-			if err != nil && strings.Contains(err.Error(), token[:31]) {
-				t.Errorf("lỗi lộ token: %v", err)
-			}
-		})
+	_, err := api.NewHandler(api.HandlerConfig{Alerts: &fakeStore{}, Triage: &fakeStore{}, Log: slog.New(slog.DiscardHandler)})
+	if err == nil || !strings.Contains(err.Error(), "Denials") {
+		t.Errorf("New = %v, muốn lỗi nêu Denials", err)
 	}
 }

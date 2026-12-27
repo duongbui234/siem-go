@@ -115,7 +115,7 @@ func (c *cluster) alerts(t *testing.T) (int, []apiAlert) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+apiToken)
+	req.Header.Set("Authorization", "Bearer "+c.in.apiKey)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET /v1/alerts: %v", err)

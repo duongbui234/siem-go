@@ -261,10 +261,12 @@ type install struct {
 	pki    *testkit.PKI
 	client testkit.Pair // chứng chỉ của nguồn web-01
 	token  string       // token của nguồn web-01
+	apiKey string       // khoá API của người trực "truc-1", cho REST
 }
 
 // newInstall dựng mọi thứ một bản cài cần trước khi chạy, như người cài làm: chạy siemctl migrate
-// up (tạo cả topic), cấp chứng chỉ, và khai nguồn web-01 cùng chứng chỉ và token của nó bằng siemctl.
+// up (tạo cả topic), cấp chứng chỉ, khai nguồn web-01 cùng chứng chỉ và token của nó, rồi tạo người trực và khoá API
+// cho REST, tất cả bằng siemctl.
 func newInstall(t *testing.T) *install {
 	t.Helper()
 	in := &install{prefix: testkit.Name(t, "e2e") + "-", chDB: testkit.ClickHouseDatabase(t), pki: testkit.NewPKI(t)}
@@ -280,6 +282,13 @@ func newInstall(t *testing.T) *install {
 	in.siemctl(t, "source", "create", "web-01", "-parser", "sshd")
 	in.siemctl(t, "source", "cert", "add", "web-01", "-file", in.client.CertFile)
 	in.token, _ = in.siemctl(t, "token", "create", "web-01")
+	var out, errOut bytes.Buffer
+	if err := siemctl.Run(t.Context(), []string{"user", "create", "truc-1", "-role", "analyst", "-password-stdin"}, in.admin,
+		siemctl.Stdin{Reader: strings.NewReader("mat khau du dai cho bai\n")}, &out, &errOut); err != nil {
+		t.Fatalf("siemctl user create: %v\n%s", err, errOut.String())
+	}
+	in.apiKey, _ = in.siemctl(t, "apikey", "create", "script-1", "-user", "truc-1",
+		"-perm", "alerts.read", "-perm", "alerts.triage", "-expires-in", "1d")
 
 	server := in.pki.Server(t)
 	in.env = []string{
@@ -302,7 +311,8 @@ func newInstall(t *testing.T) *install {
 		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
 		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_JOBS_RULES_DIR=../../content/rules",
-		"SIEM_API_TOKEN=" + apiToken,
+		// api dẫn xuất khoá ký con trỏ từ đây. Bài nào cần khoá riêng thì thêm một dòng nữa, dòng sau thắng.
+		"SIEM_INSTALL_KEY=" + strings.Repeat("1ab0", 16),
 		"SIEM_API_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_api", testkit.PostgresServicePassword).Reveal(),
 		// Tiến trình con nhận cả môi trường của shell. Shell đã chạy `make lab-env` thì có khoá này, và jobs từ chối khởi
 		// động vì mục archive.* khai dở; bản cài của bài không có bản lưu.
@@ -330,9 +340,6 @@ func (in *install) siemctl(t *testing.T, args ...string) (stdout, stderr string)
 	}
 	return strings.TrimSpace(out.String()), strings.TrimSpace(errOut.String())
 }
-
-// apiToken là token REST của mọi bản cài trong bài: giá trị công khai, chỉ dùng cho lab.
-const apiToken = "integration-only-token-0123456789ab"
 
 // installID là mã bản cài của các bài e2e. Mỗi bài có database riêng nên dùng chung được.
 const installID = "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10"

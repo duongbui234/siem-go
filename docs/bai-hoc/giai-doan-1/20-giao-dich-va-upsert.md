@@ -1,5 +1,7 @@
 # Bài 20. Ghi lặp được bằng `ON CONFLICT`, giao dịch `pgx`, và xoá một gói bằng lỗi biên dịch
 
+> Token tĩnh trong bài này đã bỏ ở giai đoạn 3A: chỗ nào dùng `$SIEM_API_TOKEN` thì nay dùng khoá tạo bằng `siemctl apikey create` ([bài 13 giai đoạn 3A](../giai-doan-3a/13-khoa-api.md)).
+
 ## 1. Ticket này làm gì
 
 Bảng cảnh báo mới, gói `alert` ghi nó lặp được, và target `api` phục vụ `GET /v1/alerts` thay cho `alert-case`. Chưa có gì sinh cảnh báo: bộ chạy luật là ticket sau.
@@ -216,5 +218,5 @@ API chưa có TLS và dùng một token tĩnh; nghe mọi địa chỉ là token
 
 <details><summary>Trả lời</summary>
 
-Khoá lạ trong tệp làm chương trình không khởi động và nêu tên khoá. Biến môi trường lạ chỉ có một dòng WARN. Lúc viết bài này `api` còn báo thiếu `api.token`; từ giai đoạn 3A token được để trống, nên `api` khởi động và mọi Bearer đều bị 401.
+Khoá lạ trong tệp làm chương trình không khởi động và nêu tên khoá. Biến môi trường lạ chỉ có một dòng WARN. Lúc viết bài này `api` còn báo thiếu `api.token`; từ giai đoạn 3A token tĩnh đã bỏ: `api` khởi động không cần nó, và Bearer chỉ nhận khoá API.
 </details>

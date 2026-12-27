@@ -30,12 +30,13 @@ func NewRole(id string, stored, sources []string, builtin bool) Role {
 // Principal là người đứng sau một yêu cầu (LLD 07 mục 3.2). Giá trị zero là "chưa biết là ai": không có quyền nào và
 // không thấy nguồn nào. Không đổi sau khi tạo.
 type Principal struct {
-	Actor  string         // "truc-1", "token:static"; đi vào cột actor của kiểm toán
-	UserID uuid.UUID      // zero với token tĩnh
-	Role   string         // tên vai trò, để trang web hiện; rỗng với token tĩnh. Kiểm quyền thì dùng Allows
+	Actor  string         // "truc-1", "key:truc-1/script-1"; đi vào cột actor của kiểm toán
+	UserID uuid.UUID      // người; với khoá API là chủ của khoá
+	KeyID  uuid.UUID      // khoá API đang dùng; zero khi là phiên đăng nhập
+	Role   string         // tên vai trò, để trang web hiện. Kiểm quyền thì dùng Allows
 	Scope  contract.Scope // nguồn được xem
 	// TimeZone là múi giờ của bản cài để in giờ cho người này (ADR-0048); rỗng là chưa khai, tức UTC. Nó đi cùng câu
-	// tra phiên nên đổi là trang kế đã đúng. Token tĩnh để rỗng: nó chỉ đi REST, nơi giờ luôn là UTC.
+	// tra phiên nên đổi là trang kế đã đúng. Khoá API để rỗng: nó chỉ đi REST, nơi giờ luôn là UTC.
 	TimeZone string
 	perms    []Permission // riêng: chỉ gói này điền được
 }
@@ -43,13 +44,6 @@ type Principal struct {
 // UserPrincipal là người u đang giữ vai trò r. Người gọi đã kiểm rằng u được vào (phiên còn hạn, chưa bị khoá).
 func UserPrincipal(u User, r Role) Principal {
 	return Principal{Actor: u.Login, UserID: u.ID, Role: r.ID, Scope: r.Scope, perms: r.Permissions()}
-}
-
-// StaticTokenPrincipal là danh tính của token tĩnh api.token: đúng những gì token đó làm được trước khi có người
-// dùng, tức xem, nhận và đóng cảnh báo của mọi nguồn. Kiểm toán ghi "token:static": biết là đóng bằng token, không
-// biết ai cầm nó. Bỏ ở ticket thay nó bằng khoá API.
-func StaticTokenPrincipal() Principal {
-	return Principal{Actor: "token:static", Scope: contract.AllSources(), perms: []Permission{AlertsRead, AlertsTriage}}
 }
 
 // Known cho biết đã biết là ai chưa.

@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -23,6 +24,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // Seam: bảng đường và chỗ kiểm quyền duy nhất (LLD 07 mục 3.2, 3.3), qua api.Mount và api.Handler.
@@ -339,7 +341,6 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 			t.Parallel()
 			f := &fakeStore{alerts: alerts}
 			h := newHandler(t, f, func(c *api.HandlerConfig) {
-				c.Token = ""
 				c.Session = func(*http.Request) (auth.Principal, error) { return tt.who, nil }
 			})
 			for _, step := range []struct{ method, target, body string }{
@@ -365,44 +366,59 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 	}
 }
 
-// TestAPI_NoStaticToken: api.token để trống thì không Bearer nào được nhận, kể cả Bearer rỗng, và có header
-// Authorization thì không thử phiên.
-func TestAPI_NoStaticToken(t *testing.T) {
+// TestAPI_KeyHeaderNeverFallsBack: có header Authorization thì chỉ khoá được xét; khoá sai hay không nhận khoá nào là 401,
+// kể cả khi trình duyệt đang có phiên.
+func TestAPI_KeyHeaderNeverFallsBack(t *testing.T) {
 	t.Parallel()
 	signedIn := auth.UserPrincipal(auth.User{Login: "truc-1"}, auth.NewRole(auth.RoleViewer, nil, nil, true))
 	f := &fakeStore{}
-	h := newHandler(t, f, func(c *api.HandlerConfig) {
-		c.Token = ""
-		c.Session = func(*http.Request) (auth.Principal, error) { return signedIn, nil }
-	})
-	for _, header := range []string{"Bearer ", "Bearer", "Bearer " + token, "Basic x", ""} {
-		r := newRequest(t, http.MethodGet, "/v1/alerts", nil)
-		r.Header["Authorization"] = []string{header}
+	for name, keys := range map[string]func(context.Context, logging.Secret) (auth.Principal, error){
+		"nhận khoá": testKeys, "không nhận khoá nào": nil,
+	} {
+		h := newHandler(t, f, func(c *api.HandlerConfig) {
+			c.Key = keys
+			c.Session = func(*http.Request) (auth.Principal, error) { return signedIn, nil }
+		})
+		for _, header := range []string{"Bearer ", "Bearer", "Bearer x", "Basic " + token, ""} {
+			r := newRequest(t, http.MethodGet, "/v1/alerts", nil)
+			r.Header["Authorization"] = []string{header}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusUnauthorized {
+				t.Errorf("%s, header %q = %d, muốn 401", name, header, w.Code)
+			}
+		}
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		wantProblem(t, w, http.StatusUnauthorized, "unauthenticated")
-	}
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, newRequest(t, http.MethodGet, "/v1/alerts", nil))
-	if w.Code != http.StatusOK {
-		t.Errorf("không Authorization mà có phiên = %d, muốn 200", w.Code)
+		h.ServeHTTP(w, newRequest(t, http.MethodGet, "/v1/alerts", nil))
+		if w.Code != http.StatusOK {
+			t.Errorf("%s: không Authorization mà có phiên = %d, muốn 200", name, w.Code)
+		}
 	}
 }
 
-// TestAPI_CannotAskWhoIs: không hỏi được phiên (PostgreSQL chết) là 503, không bao giờ 401.
+// TestAPI_CannotAskWhoIs: không hỏi được phiên hay khoá (PostgreSQL chết) là 503, không bao giờ 401.
 func TestAPI_CannotAskWhoIs(t *testing.T) {
 	t.Parallel()
-	f := &fakeStore{}
-	h := newHandler(t, f, func(c *api.HandlerConfig) {
-		c.Session = func(*http.Request) (auth.Principal, error) {
-			return auth.Principal{}, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
-		}
-	})
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, newRequest(t, http.MethodGet, "/v1/alerts", nil))
-	wantProblem(t, w, http.StatusServiceUnavailable, "unavailable")
-	if w.Header().Get("WWW-Authenticate") != "" || len(f.calls) != 0 {
-		t.Errorf("không được đòi đăng nhập lại hay chạm kho: %v", w.Header())
+	down := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	for name, header := range map[string]string{"phiên": "", "khoá": "Bearer " + token} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeStore{}
+			h := newHandler(t, f, func(c *api.HandlerConfig) {
+				c.Session = func(*http.Request) (auth.Principal, error) { return auth.Principal{}, down }
+				c.Key = func(context.Context, logging.Secret) (auth.Principal, error) { return auth.Principal{}, down }
+			})
+			r := newRequest(t, http.MethodGet, "/v1/alerts", nil)
+			if header != "" {
+				r.Header.Set("Authorization", header)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			wantProblem(t, w, http.StatusServiceUnavailable, "unavailable")
+			if w.Header().Get("WWW-Authenticate") != "" || len(f.calls) != 0 {
+				t.Errorf("không được đòi đăng nhập lại hay chạm kho: %v", w.Header())
+			}
+		})
 	}
 }
 

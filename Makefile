@@ -235,7 +235,6 @@ LAB_RUN_ENV = \
 	SIEM_POSTGRES_DSN="$${SIEM_POSTGRES_DSN:-postgres://siem_app:lab-only-postgres@localhost:5433/siem?sslmode=disable}" \
 	SIEM_ARCHIVE_SECRET_KEY="$${SIEM_ARCHIVE_SECRET_KEY:-lab-only-s3-jobs}" \
 	SIEM_INSTALL_KEY="$${SIEM_INSTALL_KEY:-$(LAB_INSTALL_KEY)}" \
-	SIEM_API_TOKEN="$${SIEM_API_TOKEN:-lab-only-alert-api-token-0123456789}" \
 	SIEM_API_POSTGRES_DSN="$${SIEM_API_POSTGRES_DSN:-postgres://siem_api:lab-only-postgres@localhost:5433/siem?sslmode=disable}" \
 	SIEM_INGEST_TLS_CERT="$${SIEM_INGEST_TLS_CERT:-$(LAB_CERTS)/ingest.crt}" \
 	SIEM_INGEST_TLS_KEY="$${SIEM_INGEST_TLS_KEY:-$(LAB_CERTS)/ingest.key}" \

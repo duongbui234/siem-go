@@ -325,8 +325,7 @@ func TestLoad_UnknownKeyRejected(t *testing.T) {
 		{name: "khoá gõ sai", yaml: "ingest:\n  tls_crt: /c/ingest.crt\n", want: []string{`"ingest.tls_crt"`}},
 		// Khoá đã bỏ ở ticket 05: tệp cũ phải được báo, không được lặng lẽ bỏ qua.
 		{name: "khoá đã bỏ", yaml: "normalizer:\n  registry_file: /c/registry.yaml\n", want: []string{`"normalizer"`}},
-		{name: "mục alertcase đã đổi thành api", yaml: "alertcase:\n  api_token: x\n", want: []string{`"alertcase"`}},
-		{name: "api_token đã đổi thành token", yaml: "api:\n  api_token: x\n", want: []string{`"api.api_token"`}},
+		{name: "mục alertcase đã đổi thành api", yaml: "alertcase:\n  listen_addr: :1\n", want: []string{`"alertcase"`}},
 		{name: "tệp nguồn đã bỏ của ingest", yaml: "ingest:\n  registry_file: /c/registry.yaml\n", want: []string{`"ingest.registry_file"`}},
 		{
 			// Khoá có giá trị mặc định mà viết hoa khác đi: tên đúng đã nằm trong cấu hình nên giá

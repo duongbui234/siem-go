@@ -33,7 +33,7 @@ const (
 
 // Entry là điều người gọi muốn ghi. Số thứ tự, giờ và mã băm do Append điền.
 type Entry struct {
-	Actor  string // "truc-1", "cli:root", "token:static"; không được rỗng
+	Actor  string // "truc-1", "cli:root", "key:truc-1/script-1"; không được rỗng
 	Action string // "alert.close", "token.create": chữ thường, ngăn bằng dấu chấm
 	Object string // tên hay mã của thứ bị đụng; rỗng khi là cả bản cài
 	Result Result

@@ -54,6 +54,7 @@ var commandKinds = map[string]string{
 	"role create": writes, "role update": writes, "role list": reads,
 	"user create": writes, "user password": writes, "user role": writes, "user disable": writes, "user enable": writes,
 	"user unlock": writes, "user list": reads,
+	"apikey create": writes, "apikey revoke": writes, "apikey list": reads,
 	"audit list": reads, "audit verify": reads,
 	"install timezone": writes,
 	"query":            reads, "rule validate": reads, "rule status": reads,
@@ -285,6 +286,12 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	b.run(t, "user unlock", no, nil, 0, succeeds, cmd("user unlock truc-1"))
 	b.exec(t, "UPDATE siem.users SET failed_logins = 6, retry_at = now() + interval '1 minute' WHERE login = 'truc-1'")
 	b.run(t, "user unlock", no, nil, 0, succeeds, cmd("user unlock truc-1"), "user.unlock truc-1")
+
+	b.run(t, "apikey create", no, nil, 0, succeeds, cmd("apikey create script-1 -user sep -perm alerts.read -expires-in 1d"), "apikey.create sep/script-1")
+	b.run(t, "apikey create", no, nil, 0, fails, cmd("apikey create script-1 -user sep -perm alerts.read -expires-in 1d"))
+	b.run(t, "apikey list", no, nil, 0, succeeds, cmd("apikey list"))
+	b.run(t, "apikey revoke", no, nil, 0, succeeds, cmd("apikey revoke script-1 -user sep"), "apikey.revoke sep/script-1")
+	b.run(t, "apikey revoke", no, nil, 0, succeeds, cmd("apikey revoke script-1 -user sep"))
 
 	// Ghi kiểm toán hỏng thì thay đổi cũng không còn: hai thứ cùng một giao dịch.
 	b.exec(t, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (actor <> 'cli:test-op') NOT VALID")

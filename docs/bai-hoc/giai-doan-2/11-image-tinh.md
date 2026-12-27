@@ -17,10 +17,10 @@ up: siem-go đang chạy, nhưng chưa có nguồn log nào nên http://127.0.0.
 
 ## 2. Đi theo một đầu vào
 
-Đầu vào: token của API. `setup.sh` ghi nó vào `secrets.env` ở máy chủ, và nó phải tới được `api` mà `docker inspect` không thấy. Compose chép nó thành một tệp trong container:
+Đầu vào: DSN PostgreSQL của `api`, có mật khẩu ở trong. `setup.sh` ghi nó vào `secrets.env` ở máy chủ, và nó phải tới được `api` mà `docker inspect` không thấy. Compose chép nó thành một tệp trong container:
 
 ```text
--r-------- 65532/65532   48  secrets/SIEM_API_TOKEN
+-r-------- 65532/65532  107  secrets/SIEM_API_POSTGRES_DSN
 -r-------- 65532/65532  104  secrets/SIEM_POSTGRES_DSN
 -r-------- 65532/65532  226  secrets/ingest.key            … và hai mật khẩu ClickHouse
 ```
@@ -38,22 +38,22 @@ entries, err := os.ReadDir(dir)           // 5 tệp, xếp theo tên
 for _, e := range entries {
 	name := e.Name()
 	if !strings.HasPrefix(name, "SIEM_") { continue } // chỉ ingest.key vào đây: nó là khoá TLS, không phải biến
-	if inEnv[name] { … }                               // không: token không có trong môi trường
-	value, err := readSecretFile(…)                    // 48 byte
-	out = append(out, name+"="+value)                  // env dài thêm một dòng "SIEM_API_TOKEN=…"
+	if inEnv[name] { … }                               // không: DSN không có trong môi trường
+	value, err := readSecretFile(…)                    // 107 byte
+	out = append(out, name+"="+value)                  // env dài thêm một dòng "SIEM_API_POSTGRES_DSN=…"
 }
 ```
 
 Từ đây `config.Load` thấy một biến môi trường như mọi khi. Nó kiểm thêm một điều, vì kiểu cài là `single`:
 
 ```go
-if strings.Contains(s.value.Reveal(), public) // token ngẫu nhiên không chứa giá trị nào của repo → đi tiếp
+if strings.Contains(s.value.Reveal(), public) // mật khẩu ngẫu nhiên không chứa giá trị nào của repo → đi tiếp
 ```
 
 Nếu shell còn giữ `make lab-env` và lọt được vào đây thì nhánh đó chạy, và tiến trình dừng với mã 2:
 
 ```text
-siem-go: invalid config: api.token: holds a secret published in this repository, which only install.profile=lab may use
+siem-go: invalid config: api.postgres_dsn: holds a secret published in this repository, which only install.profile=lab may use
 ```
 
 ## 3. Khái niệm Go mới
@@ -139,5 +139,5 @@ Bài cũng từng chập chờn, vì chính nó: `curl … | grep -q` với `pip
    <details><summary>Đáp</summary>Build ngoài cây git và không truyền <code>-ldflags</code>, hay gõ sai tên biến sau <code>-X</code>: trình liên kết không báo lỗi. Lúc đó không biết đang chạy commit nào.</details>
 3. Vì sao một tên có ở cả môi trường lẫn thư mục bí mật là lỗi, thay vì cho một bên thắng?
    <details><summary>Đáp</summary>Hai giá trị khác nhau thì chắc chắn một cái là nhầm, và chương trình không biết cái nào. Chọn im lặng là chạy bằng mật khẩu mà người vận hành không ngờ tới.</details>
-4. Đổi `SIEM_API_TOKEN` trong `secrets.env` rồi `docker restart`. `siem-go` dùng token nào?
-   <details><summary>Đáp</summary>Token cũ. Compose chép tệp vào lúc <b>tạo</b> container; phải tạo lại nó, bằng <code>up.sh</code>.</details>
+4. Đổi `SIEM_SINK_CLICKHOUSE_PASSWORD` trong `secrets.env` rồi `docker restart`. `siem-go` dùng mật khẩu nào?
+   <details><summary>Đáp</summary>Mật khẩu cũ. Compose chép tệp vào lúc <b>tạo</b> container; phải tạo lại nó, bằng <code>up.sh</code>.</details>

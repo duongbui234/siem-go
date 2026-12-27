@@ -258,6 +258,7 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 		Install:     identity,
 		PostgresDSN: testkit.PostgresDSNAs(t, dsn, "siem_api", testkit.PostgresServicePassword),
 		ListenAddr:  "127.0.0.1:0",
+		InstallKey:  logging.Secret(strings.Repeat("1ab0", 16)), // api đòi nó để ký con trỏ; bài này không lật trang
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),

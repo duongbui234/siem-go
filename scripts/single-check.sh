@@ -106,7 +106,7 @@ done
 (umask 077 && echo SINGLE_SMOKE_TOKEN= >"$dir/tokens.env")
 # Shell đang giữ biến của `make lab-env` là ca hay gặp nhất khi dựng bản thật: chúng không được lọt vào.
 start=$SECONDS
-SIEM_PASSWORD_SIEM_APP=lab-only-postgres SIEM_API_TOKEN=lab-only-alert-api-token-0123456789 \
+SIEM_PASSWORD_SIEM_APP=lab-only-postgres SIEM_INSTALL_KEY=1ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab0 \
   "$root/deploy/single/up.sh" "$dir" >"$work/up.log" 2>&1 || { cat "$work/up.log" >&2; die "dựng lần đầu" "up.sh hỏng"; }
 ok "dựng xong sau $((SECONDS - start)) giây"
 # Ghi ra tệp rồi mới tìm: `grep -q` thoát ngay ở dòng khớp, curl đang ghi dở thì lỗi, và pipefail biến một
@@ -206,11 +206,19 @@ found() {
 send lo-mot || die "gửi lần đầu" "cửa nhận không trả 200"
 found lo-mot 3 && ok "gửi 3 dòng, tìm thấy 3" || die "tìm lần đầu" "không đủ sự kiện"
 
-token=$(sed -n 's/^SIEM_API_TOKEN=//p' "$dir/secrets.env")
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @<(bearer "$token") "http://$api/v1/alerts")
-[ "$code" = 200 ] && ok "api trả 200 với token của bản cài" || bad "api" "trả $code"
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @<(bearer lab-only-alert-api-token-0123456789) "http://$api/v1/alerts")
-[ "$code" = 401 ] && ok "token công khai của lab bị từ chối" || bad "token của lab" "api trả $code, muốn 401"
+# alerts_code <token>: mã HTTP của GET /v1/alerts khi mang token đó.
+alerts_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @<(bearer "$1") "http://$api/v1/alerts"; }
+printf 'mot mat khau du dai cho bai thu\n' | siemctl user create truc-1 -role analyst -password-stdin >/dev/null 2>"$work/user.log" \
+  || die "tạo người trực" "$(cat "$work/user.log")"
+siemctl apikey create script-1 -user truc-1 -perm alerts.read -expires-in 1h >"$work/apikey" 2>"$work/apikey.log" \
+  || die "tạo khoá API" "$(cat "$work/apikey.log")"
+code=$(alerts_code "$(cat "$work/apikey")")
+[ "$code" = 200 ] && ok "api trả 200 với khoá do siemctl tạo" || bad "api" "trả $code"
+code=$(alerts_code lab-only-alert-api-token-0123456789)
+[ "$code" = 401 ] && ok "token tĩnh cũ bị từ chối" || bad "token tĩnh cũ" "api trả $code, muốn 401"
+"$dir/siemctl" user disable truc-1 >/dev/null 2>&1 || bad "user disable" "không khoá được người trực"
+code=$(alerts_code "$(cat "$work/apikey")")
+[ "$code" = 401 ] && ok "khoá người chủ thì khoá API ngừng ngay" || bad "khoá của người bị khoá" "api trả $code, muốn 401"
 
 # --- Kafka fsync mọi topic -----------------------------------------------------------
 # Hỏi giá trị CÓ HIỆU LỰC (--all) sau khi đã có nhóm đọc, để __consumer_offsets có mặt.

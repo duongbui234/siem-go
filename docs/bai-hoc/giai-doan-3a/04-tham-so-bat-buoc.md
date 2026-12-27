@@ -1,5 +1,7 @@
 # Bài 3A-04. Quên kiểm quyền thì không biên dịch được, hoặc không khởi động được
 
+> Token tĩnh trong bài này đã bỏ ở giai đoạn 3A: chỗ nào dùng `$SIEM_API_TOKEN` thì nay dùng khoá tạo bằng `siemctl apikey create` ([bài 13 giai đoạn 3A](../giai-doan-3a/13-khoa-api.md)).
+
 ## 1. Ticket này làm gì
 
 Mọi đường REST giờ nằm trong một bảng ghi rõ quyền cần có, và mọi câu đọc cảnh báo đòi biết người xem được thấy nguồn nào. Đóng và nhận cảnh báo để lại một dòng kiểm toán. Chưa đăng nhập được ở đâu: người gọi duy nhất vẫn là token tĩnh.
@@ -97,7 +99,7 @@ Gần với một luật ESLint tự viết, nhưng là một bài test thườn
 |---|---|
 | Trong `Mount`, thay `case !auth.ValidPermission(r.Perm)` bằng một điều kiện luôn sai | `TestMount_Refuses` đỏ ở "thiếu quyền" và "quyền lạ" |
 | Trong `NewHandler`, thêm `mux.HandleFunc("GET /debug", …)` sau `Mount` | `TestRoutes_OnlyMountTouchesMux` đỏ: `api.go:…: HandleFunc ngoài api.Mount` |
-| Trong `identify`, bỏ dòng trả `auth.Principal{}` khi Bearer sai, để rơi xuống phiên | `TestAPI_NoStaticToken` đỏ: 200 thay vì 401 |
+| Trong `identify`, bỏ dòng trả `auth.Principal{}` khi Bearer sai, để rơi xuống phiên | `TestAPI_KeyHeaderNeverFallsBack` đỏ: 200 thay vì 401 |
 | Trong các câu SQL của `alert.go`, đổi `source_ids <@` thành `source_ids &&` (chỉ cần giao nhau) | `TestAlerts_AllSourcesRequired_Nano16` đỏ: người chỉ có `bastion` thấy, nhận và đóng được |
 
 ## 6. Tự kiểm

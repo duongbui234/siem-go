@@ -29,7 +29,8 @@ import (
 var window = time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 
 // openStore dựng database đã migrate và trả Store dùng pool của siem_app, cùng DSN quản trị cho
-// những bài phải dựng trạng thái mà Store không tạo được.
+// những bài phải dựng trạng thái mà Store không tạo được. Nhận và đóng cảnh báo không phải việc của siem_app: dùng
+// triageStore.
 func openStore(t *testing.T) (*alert.Store, *pgxpool.Pool, logging.Secret) {
 	t.Helper()
 	admin := testkit.MigratedPostgres(t)
@@ -39,6 +40,18 @@ func openStore(t *testing.T) (*alert.Store, *pgxpool.Pool, logging.Secret) {
 	}
 	t.Cleanup(pool.Close)
 	return alert.NewStore(pool), pool, admin
+}
+
+// triageStore trả Store trên pool của siem_api, role của target api: đó là bên duy nhất nhận và đóng cảnh báo trong bản
+// cài. admin là DSN quản trị từ openStore.
+func triageStore(t *testing.T, admin logging.Secret) *alert.Store {
+	t.Helper()
+	pool, err := pgdb.Open(t.Context(), testkit.PostgresDSNAs(t, admin, "siem_api", testkit.PostgresServicePassword))
+	if err != nil {
+		t.Fatalf("mở pool bằng siem_api: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return alert.NewStore(pool)
 }
 
 // firing trả một lần phát của luật dò mật khẩu trong cửa sổ window: n sự kiện của địa chỉ
@@ -291,24 +304,25 @@ func TestAppRole_CannotDeleteAlerts(t *testing.T) {
 // và không đổi gì.
 func TestAlert_AcknowledgeAndClose(t *testing.T) {
 	t.Parallel()
-	s, _, _ := openStore(t)
+	s, _, admin := openStore(t)
+	api := triageStore(t, admin)
 	id, _ := record(t, s, firing(12, "bastion"))
 
-	first, changed, err := s.Acknowledge(t.Context(), all, id.String())
+	first, changed, err := api.Acknowledge(t.Context(), all, id.String())
 	if err != nil || !changed || first.Status != alert.StatusAcknowledged || first.AcknowledgedAt.IsZero() || !first.ClosedAt.IsZero() {
 		t.Fatalf("Acknowledge = %+v, %v", first, err)
 	}
-	again, changed, err := s.Acknowledge(t.Context(), all, id.String())
+	again, changed, err := api.Acknowledge(t.Context(), all, id.String())
 	if err != nil || changed || !again.AcknowledgedAt.Equal(first.AcknowledgedAt) || !again.UpdatedAt.Equal(first.UpdatedAt) {
 		t.Errorf("nhận lần hai = %s %s, %v; muốn giữ nguyên %s", again.AcknowledgedAt, again.UpdatedAt, err, first.AcknowledgedAt)
 	}
 
-	closed, changed, err := s.CloseAlert(t.Context(), all, id.String(), alert.FalsePositive, "máy quét của mình")
+	closed, changed, err := api.CloseAlert(t.Context(), all, id.String(), alert.FalsePositive, "máy quét của mình")
 	if err != nil || !changed || closed.Status != alert.StatusClosed || closed.Verdict != alert.FalsePositive ||
 		closed.Note != "máy quét của mình" || closed.ClosedAt.IsZero() || !closed.AcknowledgedAt.Equal(first.AcknowledgedAt) {
 		t.Fatalf("CloseAlert = %+v, %v", closed, err)
 	}
-	same, changed, err := s.CloseAlert(t.Context(), all, id.String(), alert.FalsePositive, "máy quét của mình")
+	same, changed, err := api.CloseAlert(t.Context(), all, id.String(), alert.FalsePositive, "máy quét của mình")
 	if err != nil || changed || !same.ClosedAt.Equal(closed.ClosedAt) {
 		t.Errorf("đóng lại y hệt = %+v, %v; muốn cảnh báo cũ, không lỗi", same, err)
 	}
@@ -316,11 +330,11 @@ func TestAlert_AcknowledgeAndClose(t *testing.T) {
 		verdict alert.Verdict
 		note    string
 	}{{alert.TruePositive, "máy quét của mình"}, {alert.FalsePositive, "ghi chú khác"}} {
-		if _, _, err := s.CloseAlert(t.Context(), all, id.String(), tt.verdict, tt.note); !errors.Is(err, alert.ErrClosed) {
+		if _, _, err := api.CloseAlert(t.Context(), all, id.String(), tt.verdict, tt.note); !errors.Is(err, alert.ErrClosed) {
 			t.Errorf("đóng lại khác (%s, %q) = %v, muốn ErrClosed", tt.verdict, tt.note, err)
 		}
 	}
-	if _, _, err := s.Acknowledge(t.Context(), all, id.String()); !errors.Is(err, alert.ErrClosed) {
+	if _, _, err := api.Acknowledge(t.Context(), all, id.String()); !errors.Is(err, alert.ErrClosed) {
 		t.Errorf("nhận cảnh báo đã đóng = %v, muốn ErrClosed", err)
 	}
 
@@ -336,8 +350,8 @@ func TestAlert_AcknowledgeAndClose(t *testing.T) {
 	missing := strings.Repeat("0", 64)
 	for name, err := range map[string]error{
 		"Get":         second(s.Get(t.Context(), all, missing)),
-		"Acknowledge": third(s.Acknowledge(t.Context(), all, missing)),
-		"CloseAlert":  third(s.CloseAlert(t.Context(), all, missing, alert.Benign, "")),
+		"Acknowledge": third(api.Acknowledge(t.Context(), all, missing)),
+		"CloseAlert":  third(api.CloseAlert(t.Context(), all, missing, alert.Benign, "")),
 	} {
 		if !errors.Is(err, alert.ErrNotFound) {
 			t.Errorf("%s một mã không có = %v, muốn ErrNotFound", name, err)
@@ -358,7 +372,8 @@ var all = contract.AllSources()
 // thì đúng một người thắng, người kia nhận ErrClosed; kho giữ nguyên kết luận của người thắng.
 func TestAlert_CloseConcurrent(t *testing.T) {
 	t.Parallel()
-	s, _, _ := openStore(t)
+	s, _, admin := openStore(t)
+	api := triageStore(t, admin)
 	verdicts := []alert.Verdict{alert.TruePositive, alert.FalsePositive}
 	for round := range 20 {
 		f := firing(12, "bastion")
@@ -367,7 +382,7 @@ func TestAlert_CloseConcurrent(t *testing.T) {
 		errs := make([]error, len(verdicts))
 		var wg sync.WaitGroup
 		for i, v := range verdicts {
-			wg.Go(func() { _, _, errs[i] = s.CloseAlert(t.Context(), all, id.String(), v, "") })
+			wg.Go(func() { _, _, errs[i] = api.CloseAlert(t.Context(), all, id.String(), v, "") })
 		}
 		wg.Wait()
 		got, err := s.Get(t.Context(), all, id.String())
@@ -389,7 +404,8 @@ func TestAlert_CloseConcurrent(t *testing.T) {
 // danh sách, chi tiết, theo mã, cảnh báo còn mở, nhận, đóng. Câu SQL phải nói đúng điều contract.Scope.Covers nói.
 func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 	t.Parallel()
-	s, _, _ := openStore(t)
+	s, _, admin := openStore(t)
+	api := triageStore(t, admin)
 	both, _ := record(t, s, firing(12, "bastion", "web"))
 	one := firing(12, "bastion")
 	one.WindowStart, one.WindowEnd = window.Add(time.Hour), window.Add(time.Hour+time.Minute)
@@ -446,10 +462,10 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 				if !errors.Is(getErr, alert.ErrNotFound) {
 					t.Errorf("Get %s ngoài phạm vi = %v, muốn ErrNotFound", id[:8], getErr)
 				}
-				if _, _, err := s.Acknowledge(t.Context(), scope, id); !errors.Is(err, alert.ErrNotFound) {
+				if _, _, err := api.Acknowledge(t.Context(), scope, id); !errors.Is(err, alert.ErrNotFound) {
 					t.Errorf("Acknowledge %s ngoài phạm vi = %v, muốn ErrNotFound", id[:8], err)
 				}
-				if _, _, err := s.CloseAlert(t.Context(), scope, id, alert.Benign, ""); !errors.Is(err, alert.ErrNotFound) {
+				if _, _, err := api.CloseAlert(t.Context(), scope, id, alert.Benign, ""); !errors.Is(err, alert.ErrNotFound) {
 					t.Errorf("CloseAlert %s ngoài phạm vi = %v, muốn ErrNotFound", id[:8], err)
 				}
 				got, err := s.Get(t.Context(), all, id)
@@ -471,7 +487,8 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 // phải đếm hết cả bảng.
 func TestAlerts_Counts(t *testing.T) {
 	t.Parallel()
-	s, _, _ := openStore(t)
+	s, _, admin := openStore(t)
+	api := triageStore(t, admin)
 	var recorded []string
 	for i := range 6 {
 		f := firing(12, "bastion")
@@ -482,11 +499,11 @@ func TestAlerts_Counts(t *testing.T) {
 	}
 	// Ba mới, hai đã nhận, một đã đóng.
 	for _, id := range recorded[3:5] {
-		if _, _, err := s.Acknowledge(t.Context(), all, id); err != nil {
+		if _, _, err := api.Acknowledge(t.Context(), all, id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := s.CloseAlert(t.Context(), all, recorded[5], alert.Benign, ""); err != nil {
+	if _, _, err := api.CloseAlert(t.Context(), all, recorded[5], alert.Benign, ""); err != nil {
 		t.Fatal(err)
 	}
 	for name, tt := range map[string]struct {
@@ -504,5 +521,69 @@ func TestAlerts_Counts(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("%s: %+v, muốn %+v", name, got, tt.want)
 		}
+	}
+}
+
+// TestRoles_AppCannotCloseAlert_T05: tiến trình ghi cảnh báo (role siem_app) không đóng, không mở lại được cảnh báo và
+// không sửa được kết luận, dù bị chiếm: nó hết quyền ghi verdict, note, closed_at, còn hai CHECK của bảng chặn việc chỉ
+// đổi status. Đưa một cảnh báo "đã nhận" về "mới" thì được, vì việc nền cần thế (ADR-0047).
+func TestRoles_AppCannotCloseAlert_T05(t *testing.T) {
+	t.Parallel()
+	store, app, admin := openStore(t)
+	id, _ := record(t, store, firing(10, "may-1"))
+	super, err := pgdb.Open(t.Context(), admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(super.Close)
+
+	// run chạy một câu bằng pool rồi trả mã lỗi PostgreSQL, rỗng khi chạy được.
+	run := func(pool *pgxpool.Pool, sql string) string {
+		t.Helper()
+		_, err := pool.Exec(t.Context(), sql, id.String())
+		if err == nil {
+			return ""
+		}
+		pgErr, ok := errors.AsType[*pgconn.PgError](err)
+		if !ok {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return pgErr.Code
+	}
+	const denied, checkFailed = "42501", "23514"
+
+	if got := run(super, "UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now() WHERE alert_id = $1"); got != "" {
+		t.Fatalf("nhận cảnh báo bằng tài khoản quản trị: %s", got)
+	}
+	if got := run(app, "UPDATE siem.alerts SET status = 'new', acknowledged_at = NULL WHERE alert_id = $1"); got != "" {
+		t.Errorf("đưa 'đã nhận' về 'mới' = %s, muốn được", got)
+	}
+	for _, tt := range []struct{ sql, want string }{
+		{"UPDATE siem.alerts SET status = 'closed', verdict = 'benign', closed_at = now() WHERE alert_id = $1", denied},
+		{"UPDATE siem.alerts SET status = 'closed' WHERE alert_id = $1", checkFailed},
+		{"UPDATE siem.alerts SET verdict = 'benign' WHERE alert_id = $1", denied},
+		{"UPDATE siem.alerts SET note = 'x' WHERE alert_id = $1", denied},
+		{"UPDATE siem.alerts SET closed_at = now() WHERE alert_id = $1", denied},
+	} {
+		if got := run(app, tt.sql); got != tt.want {
+			t.Errorf("siem_app chạy %q = %q, muốn %q", tt.sql, got, tt.want)
+		}
+	}
+	// Đã đóng rồi thì cũng không mở lại và không sửa kết luận được.
+	if got := run(super, "UPDATE siem.alerts SET status = 'closed', verdict = 'true_positive', closed_at = now() WHERE alert_id = $1"); got != "" {
+		t.Fatalf("đóng bằng tài khoản quản trị: %s", got)
+	}
+	for _, tt := range []struct{ sql, want string }{
+		{"UPDATE siem.alerts SET status = 'new' WHERE alert_id = $1", checkFailed},
+		{"UPDATE siem.alerts SET status = 'new', verdict = NULL, closed_at = NULL WHERE alert_id = $1", denied},
+		{"UPDATE siem.alerts SET verdict = 'benign' WHERE alert_id = $1", denied},
+	} {
+		if got := run(app, tt.sql); got != tt.want {
+			t.Errorf("siem_app chạy %q trên cảnh báo đã đóng = %q, muốn %q", tt.sql, got, tt.want)
+		}
+	}
+	// Việc ghi thường ngày của jobs vẫn chạy.
+	if _, outcome := record(t, store, firing(12, "may-1")); outcome != alert.Updated {
+		t.Errorf("ghi lại cảnh báo = %v, muốn Updated", outcome)
 	}
 }
