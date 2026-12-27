@@ -259,8 +259,14 @@ func (b *bench) exec(t *testing.T, sql string, args ...any) {
 	}
 }
 
-// pass chạy đúng một lượt trong một vòng việc nền thật rồi tắt vòng đó, và trả thứ mà lượt trả về.
+// pass chạy đúng một lượt xuất, như runJob.
 func (b *bench) pass(t *testing.T) (lease.Outcome, error) {
+	t.Helper()
+	return b.runJob(t, b.arc.Job())
+}
+
+// runJob chạy đúng một lượt của job trong một vòng việc nền thật rồi tắt vòng đó, và trả thứ mà lượt trả về.
+func (b *bench) runJob(t *testing.T, job lease.Job) (lease.Outcome, error) {
 	t.Helper()
 	b.exec(t, "UPDATE siem.job_state SET next_run_at = now(), started_at = NULL, crashes = 0")
 	type ended struct {
@@ -268,7 +274,6 @@ func (b *bench) pass(t *testing.T) (lease.Outcome, error) {
 		err error
 	}
 	done, once := make(chan ended, 1), false
-	job := b.arc.Job()
 	run := job.Run
 	job.Run = func(ctx context.Context, h *lease.Held) (lease.Outcome, error) {
 		if once {
@@ -298,7 +303,7 @@ func (b *bench) pass(t *testing.T) (lease.Outcome, error) {
 	select {
 	case e = <-done:
 	case <-ctx.Done():
-		t.Fatal("lượt xuất không xong trong 50 giây")
+		t.Fatalf("lượt %s không xong trong 50 giây", job.Name)
 	}
 	cancel()
 	if err := <-stopped; err != nil {

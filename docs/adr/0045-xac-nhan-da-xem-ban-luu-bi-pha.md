@@ -1,6 +1,6 @@
 # ADR-0045. Chỗ bản lưu bị phá được xác nhận theo từng tệp và từng phiên bản, chỉ bằng tài khoản quản trị
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 27/12/2026), gồm ba chỗ yếu ở mục Hệ quả
 - **Ngày:** 27/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0044, phần "thấy tệp bị ẩn hay bị đè thì mở sự cố"

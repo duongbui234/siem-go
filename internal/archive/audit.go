@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -29,8 +31,8 @@ const (
 	auditFor = 364 * 24 * time.Hour
 	// auditTimeout là hạn liệt kê cả bản lưu: một năm là khoảng 420.000 tên, 420 lần hỏi.
 	auditTimeout = 30 * time.Minute
-	// shownFindings là số tệp lệch ghi tên trong báo cáo.
-	shownFindings = 20
+	// loggedFindings là số chỗ lệch mới được ghi tên vào log ở một lượt; danh sách đủ nằm trong siem.archive_findings.
+	loggedFindings = 20
 )
 
 // AuditJob trả việc soát để đưa cho vòng việc nền.
@@ -38,20 +40,14 @@ func (a *Archiver) AuditJob() lease.Job {
 	return lease.Job{Name: AuditJobName, Period: auditEvery, Retry: auditRetry, Run: a.audit}
 }
 
-// Audit là kết quả một lượt soát, lưu trong job_state để siemctl in.
+// Audit là kết quả một lượt soát. Các con số được lưu trong job_state để siemctl in, và đếm cả chỗ đã có người xác nhận.
 type Audit struct {
 	Files int `json:"files"` // số tệp đã ghi nhận được soát
 	// Orphans là số phiên bản không bản kê nào trỏ tới, do một lần xuất chết giữa chừng để lại. Không phải sự cố.
 	Orphans  int       `json:"orphans"`
-	Missing  int       `json:"missing"`            // tệp mà phiên bản đã ghi, hay bản kê, không còn
-	Tampered int       `json:"tampered"`           // tệp bị đè hay bị ẩn; bản gốc vẫn tải về được
-	Findings []Finding `json:"findings,omitempty"` // tối đa shownFindings tệp đầu trong hai loại trên
-}
-
-// Finding là một tệp lệch.
-type Finding struct {
-	Key string `json:"key"`
-	Why string `json:"why"`
+	Missing  int       `json:"missing"`  // tệp mà phiên bản đã ghi không còn, và bản kê không còn; mất cả hai thì đếm hai
+	Tampered int       `json:"tampered"` // tệp hay bản kê bị đè hay bị ẩn; bản gốc vẫn tải về được
+	Findings []Finding `json:"-"`        // mọi chỗ trong hai loại trên; lượt soát ghi chúng vào siem.archive_findings
 }
 
 // ReadAudit lấy kết quả soát tốt gần nhất ra khỏi trạng thái việc; ok = false khi chưa có lượt nào.
@@ -61,7 +57,9 @@ func ReadAudit(s lease.Status) (rep Audit, ok bool) {
 
 // audit là một lượt soát. Đọc PostgreSQL trước rồi mới liệt kê kho đối tượng, nên tệp nào trong đó cũng phải có mặt trong danh
 // sách; tệp đang được xuất đúng lúc này thì chưa có trong đó và không bị xét.
-func (a *Archiver) audit(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
+//
+// Chỗ lệch nào người quản trị đã xác nhận thì không mở sự cố nữa (ADR-0045). Chỉ chỗ mới thấy lần đầu mới vào log.
+func (a *Archiver) audit(ctx context.Context, held *lease.Held) (lease.Outcome, error) {
 	files, err := Recorded(ctx, a.cfg.DB, time.Now().Add(-auditFor))
 	if err != nil {
 		return lease.Outcome{}, err
@@ -70,10 +68,20 @@ func (a *Archiver) audit(ctx context.Context, _ *lease.Held) (lease.Outcome, err
 	if err != nil {
 		return lease.Outcome{}, err
 	}
-	for _, f := range rep.Findings {
+	var (
+		added []Finding
+		left  unseen
+	)
+	if err := held.Tx(ctx, func(tx pgx.Tx) (err error) {
+		added, left, err = saveFindings(ctx, tx, rep.Findings)
+		return err
+	}); err != nil {
+		return lease.Outcome{}, err
+	}
+	for _, f := range added[:min(len(added), loggedFindings)] {
 		a.cfg.Log.ErrorContext(ctx, "an archived file is not as it was written", logging.KeyFile, f.Key, logging.KeyReason, f.Why)
 	}
-	return lease.Outcome{Report: rep, Problems: rep.problems()}, nil
+	return lease.Outcome{Report: rep, Problems: left.problems()}, nil
 }
 
 // Compare liệt kê mọi phiên bản trên kho đối tượng và so với những tệp đã ghi nhận. Danh sách đứt giữa chừng là lỗi, không phải kết
@@ -93,10 +101,14 @@ func Compare(ctx context.Context, store Store, files []RecordedFile) (Audit, err
 		known[f.Key] = &state{version: f.VersionID}
 	}
 	rep := Audit{Files: len(files)}
-	found := func(key, why string) {
-		if len(rep.Findings) < shownFindings {
-			rep.Findings = append(rep.Findings, Finding{Key: key, Why: why})
+	// found ghi một chỗ lệch. Khoá của nó phải khác nhau giữa các chỗ khác nhau: xác nhận chỗ này không được giấu chỗ kia.
+	found := func(key string, kind Kind, version, why string) {
+		if kind == Missing {
+			rep.Missing++
+		} else {
+			rep.Tampered++
 		}
+		rep.Findings = append(rep.Findings, Finding{Key: key, Kind: kind, Version: version, Why: why})
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, auditTimeout)
@@ -119,8 +131,7 @@ func Compare(ctx context.Context, store Store, files []RecordedFile) (Audit, err
 			if same {
 				rep.Orphans += len(versions) - 1
 			} else {
-				rep.Tampered++
-				found(key, "bản kê bị đè hay bị ẩn; phiên bản đầu tiên của nó là bản đúng")
+				found(key, Tampered, versions[0].ID, "bản kê bị đè hay bị ẩn; phiên bản đầu tiên của nó là bản đúng")
 			}
 			continue
 		}
@@ -131,45 +142,43 @@ func Compare(ctx context.Context, store Store, files []RecordedFile) (Audit, err
 		f.file = true
 		at := indexOf(versions, f.version)
 		if at < 0 {
-			rep.Missing++
-			found(key, "phiên bản đã ghi không còn trên kho")
+			found(key, Missing, "", "phiên bản đã ghi không còn trên kho")
 			continue
 		}
 		rep.Orphans += len(versions) - 1 - at
 		if at > 0 {
-			rep.Tampered++
 			why := "bị đè bằng một phiên bản mới hơn"
 			if versions[0].Deleted {
 				why = "bị ẩn bằng một dấu xoá"
 			}
-			found(key, why+"; phiên bản đã ghi vẫn còn")
+			found(key, Tampered, versions[0].ID, why+"; phiên bản đã ghi vẫn còn")
 		}
 	}
 	for _, f := range files { // theo thứ tự ghi nhận, không theo thứ tự ngẫu nhiên của map
-		switch seen := known[f.Key]; {
-		case !seen.file:
-			rep.Missing++
-			found(f.Key, "không còn trên kho")
-		case !seen.manifest:
-			rep.Missing++
-			found(f.Key, "bản kê của nó không còn trên kho")
+		// Hai câu hỏi riêng, dưới hai tên: tệp mất đã có người xác nhận mà bản kê mất sau đó thì vẫn phải kêu, và ngược lại.
+		seen := known[f.Key]
+		if !seen.file {
+			found(f.Key, Missing, "", "không còn trên kho")
+		}
+		if !seen.manifest {
+			found(manifestKey(f.Key), Missing, "", "bản kê không còn trên kho")
 		}
 	}
 	return rep, nil
 }
 
-// problems đổi kết quả soát thành sự cố; cả hai loại đều gấp.
-func (rep Audit) problems() []lease.Problem {
+// problems đổi số chỗ chưa ai xác nhận thành sự cố; cả hai loại đều gấp.
+func (left unseen) problems() []lease.Problem {
 	var out []lease.Problem
 	for _, p := range []struct {
 		key, text string
 		n         int
 	}{
-		{"archive-missing", "%d tệp của bản lưu đã mất khỏi kho đối tượng", rep.Missing},
-		{"archive-tampered", "%d tệp của bản lưu đã bị đè hay bị ẩn; bản gốc vẫn tải về được theo phiên bản đã ghi", rep.Tampered},
+		{"archive-missing", "%d tệp của bản lưu đã mất khỏi kho đối tượng", left.missing},
+		{"archive-tampered", "%d tệp của bản lưu đã bị đè hay bị ẩn; bản gốc vẫn tải về được theo phiên bản đã ghi", left.tampered},
 	} {
 		if p.n > 0 {
-			out = append(out, lease.Problem{Key: p.key, Urgent: true, Text: fmt.Sprintf(p.text, p.n) + ". Xem siemctl archive status"})
+			out = append(out, lease.Problem{Key: p.key, Urgent: true, Text: fmt.Sprintf(p.text, p.n) + ". Xem siemctl archive status; xem rồi thì gõ siemctl archive ack"})
 		}
 	}
 	return out

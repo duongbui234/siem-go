@@ -108,6 +108,7 @@ Thêm trong lúc bật thật, ngày 26/12/2026: 24 (không vượt 10 GB), 25 (
 | 37 | 2.9 | Chuông canh |
 | 38–39 | 2.6 | `siemctl smoke`; báo động nào cũng kêu được |
 | 40 | | Bật trên bản cài hằng ngày, đóng nửa sau |
+| 41 | 2.3 | Xác nhận chỗ bản lưu bị phá (trả TD-44), thêm ngày 27/12/2026 |
 
 Làm được ngay: 27, 29, 30.
 

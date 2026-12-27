@@ -7,7 +7,7 @@
 // (mục 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
 // `siemctl reconcile status` cho biết kho có đủ mọi sự kiện đã nhận không, `reconcile run` làm ngay một
 // lượt, `reconcile ack` đóng sự cố mất hẳn (mục 3.3, 3.4). `siemctl archive status` cho biết bản lưu dùng
-// được không và đã tới đâu, `archive verify` tải tệp về băm lại (mục 3.10 tới 3.12). `siemctl backup run`
+// được không và đã tới đâu, `archive verify` tải tệp về băm lại, `archive ack` xác nhận đã xem chỗ bị phá (mục 3.10 tới 3.12). `siemctl backup run`
 // sao lưu PostgreSQL, `backup status` nói bản gần nhất và WAL có ra khỏi máy đều không, `backup kit` in
 // phiếu khôi phục và kiểm nó, `siemctl restore verify` dựng lại cả hai kho ở chỗ tạm rồi so (mục 3.14 tới 3.16).
 // `siemctl issues` nói siem-go đang hỏng gì, từ bao giờ (LLD 06 mục 3.1). `siemctl smoke setup` tạo nguồn và token cho sự kiện thử,
@@ -65,6 +65,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl reconcile ack
        siemctl archive status [-config path]
        siemctl archive verify [-config path] (<file> | -all)
+       siemctl archive ack
        siemctl backup run [-config path]
        siemctl backup status
        siemctl backup kit [-config path] [-force]
@@ -143,7 +144,7 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 		case "reconcile":
 			return runReconcile(ctx, args[1:], env, out, errOut)
 		case "archive":
-			return runArchive(ctx, args[1:], env, out, errOut)
+			return runArchive(ctx, args[1:], env, in, out, errOut)
 		case "backup":
 			return runBackup(ctx, args[1:], env, in, out, errOut)
 		case "restore":

@@ -49,8 +49,8 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | `archive-full` | Gấp | Đã chạm trần `archive.max_bytes`, nên ngừng gửi | Tăng trần, hay chờ tệp cũ hết hạn khoá | Đặt trần nhỏ hơn phần đã dùng |
 | `archive-nearly-full` | Nhẹ | Sắp chạm trần đó | Như trên, còn thời gian | Đặt trần sát phần đã dùng |
 | `archive-unprotected` | Gấp | Bucket không giữ phiên bản hay không có khoá chống xoá, nên chưa gửi gì | `siemctl archive status` nói thiếu gì | Khai một bucket không có khoá chống xoá |
-| `archive-missing` | Gấp | Tệp đã gửi nay không còn trong kho đối tượng | Ai có quyền xoá? `siemctl archive verify -all` | Xoá đúng phiên bản một tệp, bằng khoá chủ |
-| `archive-tampered` | Gấp | Tệp đã gửi bị đè hay bị ẩn; bản gốc vẫn tải về được | Khoá nào đã làm việc đó? Đổi khoá | Ghi đè một tệp bằng khoá của `jobs` |
+| `archive-missing` | Gấp | Tệp đã gửi nay không còn trong kho đối tượng | Ai có quyền xoá? `siemctl archive verify -all`. Xem xong thì `siemctl archive ack`, để lần phá sau có tin mới | Xoá đúng phiên bản một tệp, bằng khoá chủ |
+| `archive-tampered` | Gấp | Tệp đã gửi bị đè hay bị ẩn; bản gốc vẫn tải về được | Khoá nào đã làm việc đó? Đổi khoá, rồi `siemctl archive ack`, để lần phá sau có tin mới | Ghi đè một tệp bằng khoá của `jobs` |
 | `wal-late` | Nhẹ sau 10 phút, gấp sau 1 giờ | WAL của PostgreSQL chưa ra khỏi máy, và đang dồn trên ổ | Mạng; `docker compose logs postgres` | Trên một PostgreSQL tạm có `archive_command` luôn hỏng: `SELECT pg_switch_wal()`, chờ mười một phút |
 | `backup-late` | Gấp | 49 giờ chưa có bản sao lưu PostgreSQL nào đạt; mỗi ngày phải có một bản | `journalctl -u siem-go-backup` | Tắt hẹn giờ của sao lưu hai ngày |
 | `backup-nearly-full` | Nhẹ | Kho sao lưu PostgreSQL sắp quá `recovery.max_bytes` | siem-go không tự chặn phần này: giảm số bản giữ, hay tăng trần | Đặt trần sát phần đã dùng |

@@ -23,7 +23,7 @@ import (
 // audit chạy một lượt soát và đòi nó tốt.
 func (b *bench) audit(t *testing.T) (archive.Audit, []lease.Problem) {
 	t.Helper()
-	out, err := b.arc.AuditJob().Run(t.Context(), nil)
+	out, err := b.runJob(t, b.arc.AuditJob())
 	if err != nil {
 		t.Fatalf("lượt soát: %v", err)
 	}
@@ -267,7 +267,7 @@ func TestArchive_AuditOfPartialList(t *testing.T) {
 	t.Parallel()
 	b := exported(t, 3)
 	b.withStore(t, cutList{b.store})
-	if out, err := b.arc.AuditJob().Run(t.Context(), nil); !errors.Is(err, errDead) || len(out.Problems) != 0 {
+	if out, err := b.runJob(t, b.arc.AuditJob()); !errors.Is(err, errDead) || len(out.Problems) != 0 {
 		t.Errorf("soát với danh sách dở: %+v, %v", out, err)
 	}
 }

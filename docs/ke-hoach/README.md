@@ -93,6 +93,7 @@ Một schema `siem`, một role ứng dụng `siem_app` ([ADR-0016](../adr/0016-
 | `job_state` | Mốc, quyền chạy, lần chạy gần nhất của từng việc nền | 2.1 |
 | `reconcile_state` | Đã đối soát tới đâu, theo partition | 2.1 |
 | `archive_files` | Tệp đã xuất và băm | 2.3 |
+| `archive_findings` | Chỗ bản lưu bị phá, và chỗ nào người quản trị đã xem | 2.3 |
 | `health_issues` | Sự cố của chính siem-go (G2-13) | 2.6 |
 | `outbox`, `notify_channels` | Thông báo chờ gửi, nơi nhận | 2.8 |
 | `users`, `sessions`, `roles`, `api_keys` | Người và quyền | 3A.1 |

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -28,14 +29,16 @@ const (
 	storeTimeout = 30 * time.Second
 )
 
-// runArchive chạy `siemctl archive status|verify`; args là phần đứng sau "archive".
-func runArchive(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+// runArchive chạy `siemctl archive status|verify|ack`; args là phần đứng sau "archive".
+func runArchive(ctx context.Context, args, env []string, in Stdin, out, errOut io.Writer) error {
 	if len(args) > 0 {
 		switch args[0] {
 		case "status":
 			return runArchiveStatus(ctx, args[1:], env, out, errOut)
 		case "verify":
 			return runArchiveVerify(ctx, args[1:], env, out, errOut)
+		case "ack":
+			return runArchiveAck(ctx, args[1:], env, in, out, errOut)
 		}
 	}
 	return &UsageError{Err: errors.New(usage)}
@@ -127,6 +130,10 @@ func archiveProgress(ctx context.Context, env []string, out, errOut io.Writer) e
 	if err != nil && !errors.Is(err, lease.ErrUnknownJob) {
 		return err
 	}
+	findings, err := archive.ReadFindings(ctx, conn)
+	if err != nil {
+		return err
+	}
 	total, err := archive.ReadTotals(ctx, conn)
 	if err != nil {
 		return err
@@ -141,7 +148,7 @@ func archiveProgress(ctx context.Context, env []string, out, errOut io.Writer) e
 	if err != nil {
 		return err
 	}
-	return errors.Join(printArchive(out, s, total, behind, now, awake), printAudit(out, audited))
+	return errors.Join(printArchive(out, s, total, behind, now, awake), printAudit(out, audited, findings))
 }
 
 // printArchive in phần tiến độ của `siemctl archive status`: đã xuất tới giờ nào, cả bản lưu có gì, còn bao nhiêu chưa
@@ -174,21 +181,114 @@ func printArchive(out io.Writer, s lease.Status, total archive.Totals, behind in
 	return p.err
 }
 
-// printAudit in kết quả lượt soát gần nhất: bao nhiêu tệp, tệp nào lệch và lệch thế nào.
-func printAudit(out io.Writer, s lease.Status) error {
+// printAudit in kết quả lượt soát gần nhất: bao nhiêu tệp, rồi các chỗ lệch. Con số tới từ lượt soát, còn danh sách đọc thẳng từ bảng:
+// vừa ack xong thì status phải thấy ngay.
+func printAudit(out io.Writer, s lease.Status, findings []archive.Finding) error {
 	p := &printer{w: out}
 	p.printf("Soát: %s\n", describeJob(s))
-	rep, ok := archive.ReadAudit(s)
-	if !ok {
+	if rep, ok := archive.ReadAudit(s); ok {
+		p.printf("  %d tệp, %d đã mất, %d bị đè hay bị ẩn, %d phiên bản mồ côi (vô hại)\n", rep.Files, rep.Missing, rep.Tampered, rep.Orphans)
+	}
+	if len(findings) == 0 {
 		return p.err
 	}
-	p.printf("  %d tệp, %d đã mất, %d bị đè hay bị ẩn, %d phiên bản mồ côi (vô hại)\n", rep.Files, rep.Missing, rep.Tampered, rep.Orphans)
-	for _, f := range rep.Findings {
-		p.printf("  %s: %s\n", f.Key, f.Why)
+	if n := len(unacked(findings)); n > 0 {
+		p.printf("%d chỗ lệch, %d chưa ai xác nhận; xem rồi thì gõ: siemctl archive ack\n", len(findings), n)
+	} else {
+		p.printf("%d chỗ lệch, đều đã có người xác nhận\n", len(findings))
 	}
-	if more := rep.Missing + rep.Tampered - len(rep.Findings); more > 0 {
-		p.printf("  và %d tệp nữa\n", more)
+	p.findings(findings)
+	return p.err
+}
+
+// shownFindings là số chỗ lệch được in tên; nhiều hơn thì chỉ nói còn bao nhiêu.
+const shownFindings = 20
+
+// findings in các chỗ lệch, mỗi chỗ một dòng. Tên và lý do do jobs ghi, nên đi qua visible: chiếm được jobs không được điều khiển
+// terminal của người đang điều tra chính nó.
+func (p *printer) findings(fs []archive.Finding) {
+	for _, f := range fs[:min(len(fs), shownFindings)] {
+		seen := ""
+		if !f.AckedAt.IsZero() {
+			seen = " (đã xem)"
+		}
+		p.printf("  %s: %s%s\n", visible(f.Key), visible(f.Why), seen)
 	}
+	if more := len(fs) - shownFindings; more > 0 {
+		p.printf("  và %d chỗ nữa\n", more)
+	}
+}
+
+// unacked trả phần chưa ai xác nhận của fs, theo thứ tự cũ; không đụng fs.
+func unacked(fs []archive.Finding) []archive.Finding {
+	var out []archive.Finding
+	for _, f := range fs {
+		if f.AckedAt.IsZero() {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// runArchiveAck chạy `siemctl archive ack`: in những chỗ bản lưu bị phá mà chưa ai xác nhận, đòi gõ lại con số, ghi lại rằng đã xem, rồi
+// nhờ jobs soát lại ngay (ADR-0045). Chỉ đóng đúng những chỗ đã đọc lên lúc in danh sách. Chỉ cần PostgreSQL, bằng tài khoản quản trị.
+//
+// Soát lại ngay vì chờ lượt định kỳ thì sự cố cũ còn mở tới 24 giờ, và một chỗ phá mới trong lúc đó chỉ nối vào sự cố cũ, không có tin.
+// Không soát lại được thì trả lỗi, mã 1, nhưng lời xác nhận đã được ghi.
+//
+// Không có cờ để trả lời thay: xác nhận nghĩa là có một người đã đọc danh sách.
+func runArchiveAck(ctx context.Context, args, env []string, in Stdin, out, errOut io.Writer) error {
+	if err := parseFlags(newFlags("siemctl archive ack"), args, 0); err != nil {
+		return err
+	}
+	conn, closeConn, err := adminConn(ctx, env, errOut)
+	if err != nil {
+		return err
+	}
+	defer closeConn()
+	all, err := archive.ReadFindings(ctx, conn)
+	if err != nil {
+		return err
+	}
+	p, seen := &printer{w: out}, unacked(all)
+	if len(seen) == 0 {
+		p.printf("Không có chỗ lệch nào chưa xác nhận.\n")
+		return p.err
+	}
+	p.printf("%d chỗ lệch chưa ai xác nhận:\n", len(seen))
+	p.findings(seen)
+	if p.err != nil {
+		return p.err // danh sách không tới được người đọc thì không hỏi gì
+	}
+	if !in.Terminal {
+		return &UsageError{Err: fmt.Errorf("the number of findings must be typed at a terminal: %w", errNotConfirmed)}
+	}
+	_, _ = fmt.Fprint(errOut, "Gõ lại số chỗ lệch để xác nhận: ")
+	answer, err := in.line(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errNotConfirmed, err)
+	}
+	if answer != strconv.Itoa(len(seen)) {
+		return fmt.Errorf("answer %q is not %d: %w", visible(answer), len(seen), errNotConfirmed)
+	}
+	n, err := archive.Ack(ctx, conn, seen)
+	if err != nil {
+		return err
+	}
+	p.printf("Đã xác nhận %d chỗ.\n", n)
+	_, _ = fmt.Fprintln(errOut, "Đang nhờ jobs soát lại…")
+	if _, err := lease.Do(ctx, conn, archive.AuditJobName, struct{}{}); err != nil {
+		return errors.Join(p.err, fmt.Errorf("the findings are acknowledged, but the archive was not audited again, so new damage may be unseen until the next audit: %w", err))
+	}
+	if all, err = archive.ReadFindings(ctx, conn); err != nil {
+		return errors.Join(p.err, err)
+	}
+	if fresh := unacked(all); len(fresh) > 0 {
+		p.printf("Soát xong: %d chỗ lệch MỚI, chưa ai xác nhận:\n", len(fresh))
+		p.findings(fresh)
+		return p.err
+	}
+	p.printf("Soát xong: không có chỗ lệch nào mới.\n")
 	return p.err
 }
 

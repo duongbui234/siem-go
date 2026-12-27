@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 2](../ke-hoach/giai-doan-2.md), nửa đầu: khối 2.1, 2.2, 2.10, 2.3, 2.4, 2.5. **Spec:** [.scratch/giai-doan-2/spec.md](../../.scratch/giai-doan-2/spec.md). **Ticket:** 01 tới 23 trong [.scratch/giai-doan-2/issues/](../../.scratch/giai-doan-2/issues/).
 
+**Thay đổi 27/12/2026:** chỗ bản lưu bị phá được ghi vào bảng `archive_findings` và xác nhận bằng `siemctl archive ack`, trả TD-44 (ticket 41, mục 3.12, 4.1; [ADR-0045](../adr/0045-xac-nhan-da-xem-ban-luu-bi-pha.md)). Bản kê mất được nêu dưới tên của chính nó, và được xét cả khi tệp đã mất.
+
 **Thay đổi 26/12/2026 (4):** phép đo hàng đợi nhớ các mẫu qua lần khởi động lại, trả TD-38 (ticket 26, mục 3.6). ddevtk chọn làm ngay, cùng ngày.
 
 **Thay đổi 26/12/2026 (3):** nhịp xuất, nhịp đẩy WAL và cỡ của khôi phục thử thành cấu hình, vì tài khoản Backblaze không thẻ có giới hạn lượt gọi mỗi ngày (ticket 25, mục 3.11, 3.14, 3.16, 5; [số đếm](../nghien-cuu/2026-12-26-gioi-han-backblaze-khong-the.md)). ddevtk chọn cùng ngày: không thêm thẻ, chấp nhận mất tối đa khoảng 2 giờ log cuối và 5 phút PostgreSQL cuối khi hỏng máy.
@@ -623,7 +625,15 @@ Việc `archive-audit`, mỗi 24 giờ, lỗi thì thử lại sau 1 giờ: đ�
 | Bản kê chỉ còn dấu xoá | Đã mất: sự cố gấp `archive-missing` |
 | Phiên bản cũ hơn phiên bản đã ghi | Mồ côi của mục 3.11, chỉ đếm |
 
-Mỗi loại một sự cố, nêu số tệp; 20 tệp đầu có tên trong báo cáo, và `siemctl archive status` in chúng.
+Mỗi loại một sự cố, nêu số chỗ **chưa ai xác nhận**. Tệp và bản kê của nó là hai chỗ riêng, dưới hai tên: mất cả hai thì đếm hai.
+
+**Xác nhận đã xem** ([ADR-0045](../adr/0045-xac-nhan-da-xem-ban-luu-bi-pha.md)). Tệp mất thì không trở lại, phiên bản đè lên thì bị khoá 12 tháng, nên không có xác nhận thì sự cố đứng mở và lần phá sau không có tin.
+
+- Khoá của một chỗ là (tên, loại, phiên bản đang che). Đè lần nữa lên đúng tệp đó ra phiên bản mới, nên là một chỗ mới.
+- Lượt soát, trong một `Held.Tx`: xoá dòng không còn lệch, thêm dòng mới, đếm dòng chưa xác nhận. Chỉ dòng vừa thêm vào log ERROR, tối đa 20 dòng một lượt.
+- `siemctl archive ack` in 20 chỗ đầu và tổng số, đòi gõ lại tổng số, ghi `acked_at` cho **đúng danh sách đã đọc**, rồi nhờ `jobs` soát lại ngay (`lease.Do`) và nêu chỗ mới nếu có. Không có terminal thì mã 2, không có cờ trả lời thay. Không soát lại được thì mã 1, và câu lỗi nói lời xác nhận đã được ghi.
+- `siemctl archive status` đọc thẳng từ bảng: chưa xác nhận đứng trước, đã xác nhận ghi "(đã xem)". Tên và lý do do `jobs` ghi nên được thoát ký tự điều khiển.
+- Cột `why` không có trong bảng của ADR: "bị đè" và "bị ẩn" cùng là `tampered`, và người đọc cần biết là cái nào.
 
 `siemctl archive verify <tên>` tải đúng phiên bản, băm, so, rồi so bản kê đầu tiên với dòng trong PostgreSQL. Bản gốc còn nguyên mà bị một phiên bản mới hơn hay một dấu xoá che thì cũng là lệch, với câu nói riêng. `-all` làm hết, bốn tệp cùng lúc. Tệp lệch không làm dừng các tệp sau. Mã thoát 1 khi có tệp lệch hay có tệp chưa kiểm được. Lệnh này không giải mã nên không cần khoá đọc.
 
@@ -803,6 +813,17 @@ CREATE TABLE IF NOT EXISTS siem.archive_files (
     uploaded_at   timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (topic_id, partition, from_offset)
 );
+CREATE TABLE IF NOT EXISTS siem.archive_findings (  -- 00015, ADR-0045
+    file_key   text        NOT NULL,
+    kind       text        NOT NULL CHECK (kind IN ('missing', 'tampered')),
+    version_id text        NOT NULL,             -- rỗng khi missing
+    why        text        NOT NULL,
+    found_at   timestamptz NOT NULL DEFAULT now(),
+    acked_at   timestamptz,
+    PRIMARY KEY (file_key, kind, version_id)
+);
+REVOKE INSERT, UPDATE ON siem.archive_findings FROM siem_app;
+GRANT INSERT (file_key, kind, version_id, why) ON siem.archive_findings TO siem_app;
 REVOKE DELETE ON siem.job_state, siem.reconcile_state, siem.reconcile_dlq FROM siem_app;
 REVOKE UPDATE, DELETE ON siem.reconcile_excused, siem.archive_files FROM siem_app;
 ```
@@ -945,6 +966,7 @@ Cây xanh sau mỗi ticket. Thư viện mới: [`filippo.io/age`](https://pkg.go
 | Trần của bucket | `TestArchive_StopsAtLimit`; `TestArchive_LimitCountsLostUploads`; `TestArchive_LimitUnknownUsage`; `TestBudget_Take`, `TestBudget_Refresh`; `TestBackupProblems_RepoSize`, `TestRepoBytes` | 24 |
 | Xuất | `TestArchive_RoundTrip`; `TestArchive_KillEveryStep_INV12`; `TestArchive_QueryKilledMidway`; `TestArchive_ShortRangeNotExported`; `TestArchive_PostgresRestoredToYesterday`; `TestArchive_TopicRecreatedSameDay`; `TestArchive_CiphertextOnly_T34`; `TestArchive_StuckFromTheStart`; `TestArchive_OldTopicStuck`; `TestReconcile_MarkLost` | 16, 17 |
 | Soát | `TestArchive_FlipOneByte_T34`; `TestArchive_HiddenFileOpensIssue_T34`; `TestArchive_OriginalSurvives_T34`; `TestArchive_ManifestSentTwice` | 18 |
+| Xác nhận chỗ bị phá | `TestArchiveAck_NewDamageReopens_T34`; `TestArchiveAck_AppCannotAck_T46`; `TestArchiveAck_OnlyWhatWasShown`; `TestArchiveAck_SettledDamageCloses`; `TestArchiveAck_NeedsConfirm`; `TestArchiveAck_AuditsAgain` | 41 |
 | Hạn giữ | `TestRetention_ShortenNeedsConfirm_Nano6`; `TestRetention_DailyDrift_Nano6` | 03, 04 |
 | Sao lưu | `TestBackup_PointInTime`; `TestBackup_StoreDown` | 19 |
 | Phiếu | `TestKit_WrongKeyFails`, `TestKit_NeverLogged_T11`; `TestBackup_KitIsEnough` | 20 |

@@ -1,6 +1,6 @@
 # ADR: bản ghi quyết định kiến trúc
 
-**Thay đổi 27/12/2026:** thêm ADR-0045 (Đề xuất), để trả TD-44.
+**Thay đổi 27/12/2026:** thêm ADR-0045, để trả TD-44; Chấp nhận cùng ngày (ddevtk).
 
 **Thay đổi 25/12/2026 (4):** ADR-0044 chuyển sang Chấp nhận (ddevtk).
 
@@ -101,7 +101,7 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0042](0042-kafka-khong-xoa-theo-gio.md) | Kafka chỉ xoá log theo dung lượng; mất số đo hàng đợi thì tính theo mức xấu nhất | Chấp nhận (ddevtk, 25/12/2026) | INV-01, 10; bổ sung 0021 |
 | [0043](0043-doi-soat-dem-lai-phan-da-kiem.md) | Mỗi lượt đối soát đếm lại cả phần đã kiểm, tới 6 ngày gần nhất | Chấp nhận (ddevtk, 25/12/2026) | INV-12; bổ sung 0024, 0026 |
 | [0044](0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) | Bản lưu mã hoá trước khi rời máy; chống xoá bằng phiên bản và khoá governance | Chấp nhận (ddevtk, 25/12/2026) | T-34, NFR-23; bổ sung 0026 |
-| [0045](0045-xac-nhan-da-xem-ban-luu-bi-pha.md) | Chỗ bản lưu bị phá được xác nhận theo từng tệp và từng phiên bản, chỉ bằng tài khoản quản trị | Đề xuất | T-34, 46; TD-44; bổ sung 0044 |
+| [0045](0045-xac-nhan-da-xem-ban-luu-bi-pha.md) | Chỗ bản lưu bị phá được xác nhận theo từng tệp và từng phiên bản, chỉ bằng tài khoản quản trị | Chấp nhận | T-34, 46; TD-44; bổ sung 0044 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 

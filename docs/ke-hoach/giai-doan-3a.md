@@ -713,7 +713,7 @@ Mười ba câu, câu nào cũng có đề nghị. Đợt 1 chỉ phụ thuộc 
 
 ### Vòng 1
 
-**G3A-14. Web ghi vào PostgreSQL bằng tài khoản nào?** Ví dụ kẻ tấn công chiếm được `ingest`, tiến trình đứng ngoài cùng, nhận byte của người lạ. Hôm nay nó cầm mật khẩu của `siem_app`, và PostgreSQL từ chối khi nó thử tự thêm một token. Web của 3A.6 thì cần thêm được token.
+**G3A-14. Web ghi vào PostgreSQL bằng tài khoản nào?** **Chốt ngày 27/12/2026 (ddevtk): tài khoản riêng `siem_api`, chỉ tiến trình `api` dùng.** Ví dụ kẻ tấn công chiếm được `ingest`, tiến trình đứng ngoài cùng, nhận byte của người lạ. Hôm nay nó cầm mật khẩu của `siem_app`, và PostgreSQL từ chối khi nó thử tự thêm một token. Web của 3A.6 thì cần thêm được token.
 
 - **A.** Thêm role `siem_api` cho riêng `api`: chỉ nó ghi được bảng người, phiên, khoá API, nguồn, token, kênh gửi, luật. Được: khi các tiến trình chạy rời, chiếm `ingest` vẫn không tạo được quản trị hay token. Mất: thêm một mật khẩu; kiểu một máy chạy mọi target trong một tiến trình, nên ở đó chưa tách được gì; và ai chiếm được `api` thì cấp được token.
 - **B.** Web chỉ xem. Người, nguồn, token, kênh đều tạo bằng `siemctl`. Được: T-05 giữ nguyên. Mất: thêm một nguồn là phải vào dòng lệnh của máy chủ, kém nano ở việc dùng hằng ngày; phiên đăng nhập vẫn cần một bảng ghi được.
