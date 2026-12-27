@@ -15,6 +15,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -140,10 +142,23 @@ func (f *fakeStore) List(ctx context.Context, scope contract.Scope, status alert
 	return out, nil
 }
 
+// fakeDenials là api.Denials giả: giữ lại mọi dòng được đưa tới.
+type fakeDenials struct {
+	mu  sync.Mutex
+	got []audit.Entry
+}
+
+// Denied cài api.Denials.
+func (d *fakeDenials) Denied(_ context.Context, _ string, e audit.Entry) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.got = append(d.got, e)
+}
+
 // newHandler dựng Handler trên kho giả f; edit đổi cấu hình trước khi dựng.
 func newHandler(t *testing.T, f *fakeStore, edit ...func(*api.HandlerConfig)) http.Handler {
 	t.Helper()
-	cfg := api.HandlerConfig{Token: token, Alerts: f, Triage: f, Log: slog.New(slog.DiscardHandler)}
+	cfg := api.HandlerConfig{Token: token, Alerts: f, Triage: f, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler)}
 	for _, e := range edit {
 		e(&cfg)
 	}
@@ -845,10 +860,11 @@ func TestNewHandler_RejectsConfig(t *testing.T) {
 	}{
 		"token 31 ký tự":        {func(c *api.HandlerConfig) { c.Token = logging.Secret(token[:31]) }, "api.token"},
 		"token có khoảng trắng": {func(c *api.HandlerConfig) { c.Token = token + "\n" }, "api.token"},
+		"thiếu Denials":         {func(c *api.HandlerConfig) { c.Denials = nil }, "Denials"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cfg := api.HandlerConfig{Token: token, Alerts: &fakeStore{}, Triage: &fakeStore{}, Log: slog.New(slog.DiscardHandler)}
+			cfg := api.HandlerConfig{Token: token, Alerts: &fakeStore{}, Triage: &fakeStore{}, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler)}
 			tt.edit(&cfg)
 			_, err := api.NewHandler(cfg)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {

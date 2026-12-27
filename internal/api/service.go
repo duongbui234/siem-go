@@ -52,8 +52,16 @@ type Config struct {
 	ListenAddr string
 	// Token là token tĩnh của REST (TD-04). Để trống được: khi đó không token tĩnh nào được nhận.
 	Token logging.Secret
-	// Web dựng phần trang trình duyệt trên pool của target này; nil thì cổng chỉ có REST. app đưa vào.
-	Web func(db *pgxpool.Pool, log *slog.Logger) (Web, error)
+	// Web dựng phần trang trình duyệt; nil thì cổng chỉ có REST. app đưa vào.
+	Web func(WebDeps) (Web, error)
+}
+
+// WebDeps là những gì target api đưa cho phần trang để dựng nó.
+type WebDeps struct {
+	DB      *pgxpool.Pool         // pool siem_api của target
+	Denials *audit.Folder         // chung với phần kiểm quyền, để trần của dòng "bị từ chối" là của cả tiến trình
+	Metrics prometheus.Registerer // nơi phần trang đăng ký metric của nó
+	Log     *slog.Logger
 }
 
 // validate kiểm cấu hình trong New, trước khi mở cổng hay kết nối nào. Gom mọi trường thiếu vào một
@@ -81,6 +89,7 @@ type Service struct {
 	addr    string
 	handler *Handler
 	pool    *pgxpool.Pool
+	denials *audit.Folder // chạy trong Run; ghi nốt khi tắt
 	install install.Identity
 	// verified bật khi verify đã thấy đúng bản cài và đủ bảng; REST trả 503 tới lúc đó.
 	verified atomic.Bool
@@ -104,7 +113,10 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			pool.Close()
 		}
 	}()
-	s := &Service{log: log, addr: cfg.ListenAddr, pool: pool, install: cfg.Install}
+	s := &Service{
+		log: log, addr: cfg.ListenAddr, pool: pool, install: cfg.Install,
+		denials: audit.NewFolder(audit.Writer(pool), log),
+	}
 
 	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "siem_alert_api_request_seconds",
@@ -116,13 +128,13 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	var web Web
 	if cfg.Web != nil {
-		if web, err = cfg.Web(pool, log); err != nil {
+		if web, err = cfg.Web(WebDeps{DB: pool, Denials: s.denials, Metrics: reg, Log: log}); err != nil {
 			return nil, fmt.Errorf("build the web pages: %w", err)
 		}
 	}
 	s.handler, err = NewHandler(HandlerConfig{
 		Web:   web,
-		Token: cfg.Token, Alerts: alert.NewStore(pool), Triage: NewTriage(pool), Log: log, Seconds: seconds,
+		Token: cfg.Token, Alerts: alert.NewStore(pool), Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
 		Ready: s.verified.Load, StoreUp: s.reportStore,
 	})
 	if err != nil {
@@ -214,6 +226,19 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 		MaxHeaderBytes:    maxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 	}
+
+	// Bộ gộp dòng kiểm toán chạy bằng ctx riêng, chỉ bị huỷ khi Run sắp trả về, tức sau khi cổng đã xử lý xong yêu
+	// cầu cuối, nên lần bị từ chối cuối cùng vẫn được ghi.
+	foldCtx, stopFold := context.WithCancel(context.WithoutCancel(ctx))
+	folded := make(chan struct{})
+	go func() {
+		defer close(folded)
+		s.denials.Run(foldCtx)
+	}()
+	defer func() {
+		stopFold()
+		<-folded
+	}()
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

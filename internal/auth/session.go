@@ -43,6 +43,20 @@ var (
 	ErrBusy = errors.New("too many logins are being checked")
 )
 
+// ThrottledError là địa chỉ gửi đã đăng nhập hỏng quá nhiều lần; thử lại sau Wait. Lần này chưa được kiểm gì cả, nên
+// nó không nói gì về tên hay mật khẩu.
+type ThrottledError struct{ Wait time.Duration }
+
+// Error cài error.
+func (e *ThrottledError) Error() string {
+	return fmt.Sprintf("too many failed logins from this address, retry in %s", e.Wait)
+}
+
+// Denials nhận những lần đăng nhập bị từ chối để ghi kiểm toán có trần; *audit.Folder cài nó.
+type Denials interface {
+	Denied(ctx context.Context, typed string, e audit.Entry)
+}
+
 // Origin là nơi một yêu cầu đến từ, cho kiểm toán và bảng phiên.
 type Origin struct {
 	ClientIP  netip.Addr // zero khi không đọc được
@@ -57,43 +71,71 @@ type Session struct {
 }
 
 // Authenticator đăng nhập người dùng và trả lời "token này là ai". Nó chạy bằng role siem_api. Dùng đồng thời được:
-// mọi yêu cầu của api dùng chung một cái.
+// mọi yêu cầu của api dùng chung một cái, và số đếm theo địa chỉ nằm trong nó.
 type Authenticator struct {
-	db    DB
-	slots chan struct{} // mỗi phần tử là một phép băm đang chạy
-	wait  time.Duration
+	db        DB
+	denials   Denials
+	addresses *AddressLimiter
+	slots     chan struct{} // mỗi phần tử là một phép băm đang chạy
+	wait      time.Duration
 	// dummy là băm của một chuỗi không ai biết. Tên không có thật vẫn được so với nó, nên giờ trả lời không lộ tên
 	// nào có thật.
 	dummy       PasswordHash
 	afterVerify func() // chỉ bài thử đặt
 }
 
-// NewAuthenticator trả Authenticator trên db. Tốn một phép băm (khoảng 20 ms) để dựng băm giả.
-func NewAuthenticator(db DB) *Authenticator {
+// NewAuthenticator trả Authenticator trên db, ghi lần bị từ chối vào denials (bắt buộc). Tốn một phép băm (khoảng
+// 20 ms) để dựng băm giả.
+func NewAuthenticator(db DB, denials Denials) *Authenticator {
 	secret := make([]byte, tokenBytes)
 	_, _ = rand.Read(secret) // không bao giờ lỗi
-	return &Authenticator{db: db, slots: make(chan struct{}, hashSlots), wait: hashWait, dummy: newHash(secret)}
+	return &Authenticator{
+		db: db, denials: denials, addresses: NewAddressLimiter(),
+		slots: make(chan struct{}, hashSlots), wait: hashWait, dummy: newHash(secret),
+	}
 }
 
 // reserveAttempt đếm lần thử TRƯỚC khi băm và đặt giờ phải chờ từ lần thứ 5 trở đi (1, 2, 4… tối đa 60 giây). Đếm
 // trong một câu UPDATE nên PostgreSQL khoá dòng: 100 lần cùng lúc thì đúng 5 lần lọt. Băm rồi mới đếm thì cả 100 đều
-// thấy "chưa sai lần nào". Không dòng nào nghĩa là tên không có, người bị khoá hay đang phải chờ.
-const reserveAttempt = `UPDATE siem.users SET
-    failed_logins = failed_logins + 1,
-    retry_at = CASE WHEN failed_logins + 1 >= 5
-        THEN now() + least(interval '1 second' * 2 ^ least(failed_logins + 1 - 5, 6), interval '60 seconds') END
-WHERE login = $1 AND disabled_at IS NULL AND (retry_at IS NULL OR retry_at <= now())
-RETURNING user_id, password_hash`
+// thấy "chưa sai lần nào". user_id NULL nghĩa là không có tài khoản nào đang thử được mang tên đó.
+//
+// Cột cuối viết một bản ghi WAL rỗng, để COMMIT phải ghi xuống đĩa cả khi UPDATE không đụng dòng nào. Không có nó thì
+// tên lạ không tốn lần fsync mà tên thật tốn (đo ngày 28/12/2026: 0,3 ms so với 1 ms). Chỉ xin mã giao dịch
+// (pg_current_xact_id) không đủ: PostgreSQL không chờ đĩa cho một giao dịch chưa viết WAL nào.
+const reserveAttempt = `WITH attempt AS (
+    UPDATE siem.users SET
+        failed_logins = failed_logins + 1,
+        retry_at = CASE WHEN failed_logins + 1 >= 5
+            THEN now() + least(interval '1 second' * 2 ^ least(failed_logins + 1 - 5, 6), interval '60 seconds') END
+    WHERE login = $1 AND disabled_at IS NULL AND (retry_at IS NULL OR retry_at <= now())
+    RETURNING user_id, password_hash)
+SELECT EXISTS (SELECT 1 FROM siem.users WHERE login = $1), attempt.user_id, attempt.password_hash,
+    pg_logical_emit_message(true, 'siem.login', '')::text
+FROM (SELECT 1) AS one LEFT JOIN attempt ON true`
 
 // Login kiểm mật khẩu của login rồi tạo một phiên. Phiên cùng dòng kiểm toán "auth.login" được ghi trong một giao
-// dịch, nên không có phiên nào không để lại dấu.
+// dịch, nên không có phiên nào không để lại dấu. Lần bị từ chối đi vào Denials, có trần.
 //
-// Lỗi: ErrDenied, ErrBusy, pgdb.ErrCommitUnknown (không biết phiên đã được tạo chưa; người gọi đăng nhập lại), hay
-// lỗi của PostgreSQL. Chặn tới khi xong hay ctx huỷ.
-func (a *Authenticator) Login(ctx context.Context, login string, password logging.Secret, from Origin) (Session, error) {
+// Lỗi: ErrDenied, ErrBusy, *ThrottledError, pgdb.ErrCommitUnknown (không biết phiên đã được tạo chưa; người gọi đăng
+// nhập lại), hay lỗi của PostgreSQL. Chặn tới khi xong hay ctx huỷ.
+func (a *Authenticator) Login(ctx context.Context, login string, password logging.Secret, from Origin) (_ Session, err error) {
 	login = NormaliseLogin(login)
 
-	// Xin chỗ băm trước khi đếm: hàng đợi đầy thì người gọi không mất một lần thử.
+	// Địa chỉ đang phải chờ thì dừng ở đây: không chiếm chỗ băm, không đụng tài khoản nào.
+	giveBack, wait := a.addresses.Take(from.ClientIP)
+	if wait > 0 {
+		return Session{}, &ThrottledError{Wait: wait}
+	}
+	var account reserved
+	defer func() {
+		if errors.Is(err, ErrDenied) {
+			a.denied(ctx, login, account.exists, from)
+			return
+		}
+		giveBack() // đúng mật khẩu, hay không kiểm được: không tính cho địa chỉ
+	}()
+
+	// Xin chỗ băm trước khi đếm cho tài khoản: hàng đợi đầy thì người gọi không mất một lần thử.
 	timer := time.NewTimer(a.wait)
 	defer timer.Stop()
 	select {
@@ -105,46 +147,69 @@ func (a *Authenticator) Login(ctx context.Context, login string, password loggin
 		return Session{}, ctx.Err()
 	}
 
-	id, hash, found, err := a.reserve(ctx, login)
+	account, err = a.reserve(ctx, login)
 	if err != nil {
 		return Session{}, err
 	}
-	stored := hash
-	if !found {
+	stored := account.hash
+	if stored == "" {
 		stored = a.dummy
 	}
 	ok, err := VerifyPassword(stored, password)
 	if err != nil {
 		return Session{}, fmt.Errorf("check password of %q: %w", login, err) // chỉ khi dòng trong bảng bị sửa hỏng
 	}
-	if !found || !ok {
+	if account.hash == "" || !ok {
 		return Session{}, ErrDenied
 	}
 	if a.afterVerify != nil {
 		a.afterVerify()
 	}
-	return a.create(ctx, login, id, hash, from)
+	return a.create(ctx, login, account.id, account.hash, from)
 }
 
-// reserve chạy reserveAttempt. found false nghĩa là không có tài khoản nào đang thử được mang tên đó; tên không hợp lệ
-// không tới PostgreSQL.
-func (a *Authenticator) reserve(ctx context.Context, login string) (id string, hash PasswordHash, found bool, err error) {
+// reserved là kết quả của một lần giữ chỗ.
+type reserved struct {
+	exists bool         // có người mang tên này, dù đang được thử hay không
+	id     string       // rỗng cùng với hash
+	hash   PasswordHash // rỗng: không có tài khoản nào đang thử được
+}
+
+// reserve chạy reserveAttempt. Tên không hợp lệ không tới PostgreSQL: không ai mang nó được, và luật đặt tên không bí
+// mật.
+func (a *Authenticator) reserve(ctx context.Context, login string) (reserved, error) {
+	var out reserved
 	if !loginPattern.MatchString(login) {
-		return "", "", false, nil
+		return out, nil
 	}
 	rows, err := a.db.Query(ctx, reserveAttempt, login)
 	if err != nil {
-		return "", "", false, fmt.Errorf("count the login attempt: %w", err)
+		return reserved{}, fmt.Errorf("count the login attempt: %w", err)
 	}
-	var stored *string // NULL: người không có mật khẩu (chỉ vào bằng OIDC, đợt sau)
-	_, err = pgx.ForEachRow(rows, []any{&id, &stored}, func() error { found = true; return nil })
+	var (
+		id, stored *string // stored NULL: người không có mật khẩu (chỉ vào bằng OIDC, đợt sau)
+		lsn        string  // vị trí của bản ghi WAL; chỉ cần nó đã được viết
+	)
+	_, err = pgx.ForEachRow(rows, []any{&out.exists, &id, &stored, &lsn}, func() error { return nil })
 	if err != nil {
-		return "", "", false, fmt.Errorf("count the login attempt: %w", err)
+		return reserved{}, fmt.Errorf("count the login attempt: %w", err)
 	}
-	if stored == nil {
-		return "", "", false, nil
+	if id != nil && stored != nil {
+		out.id, out.hash = *id, PasswordHash(*stored)
 	}
-	return id, PasswordHash(*stored), found, nil
+	return out, nil
+}
+
+// denied ghi một lần đăng nhập bị từ chối. Tên không có thật chỉ thành "unknown": người ta hay gõ nhầm mật khẩu vào ô
+// tên, và bảng kiểm toán không ai xoá được.
+func (a *Authenticator) denied(ctx context.Context, login string, exists bool, from Origin) {
+	actor := "unknown"
+	if exists {
+		actor = login
+	}
+	a.denials.Denied(ctx, login, audit.Entry{
+		Actor: actor, Action: "auth.login", Object: actor, ClientIP: from.ClientIP, RequestID: from.RequestID,
+	})
 }
 
 // create tạo phiên cho người id, sau khi mật khẩu đã khớp với hash. Câu đầu của giao dịch xoá số lần sai CHỈ khi băm

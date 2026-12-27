@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"runtime"
 	"slices"
@@ -53,12 +54,20 @@ func newWorld(t *testing.T) world {
 		t.Fatalf("pool siem_api: %v", err)
 	}
 	t.Cleanup(api.Close)
-	return world{store: store, admin: admin, api: api, authn: auth.NewAuthenticator(api)}
+	folder := audit.NewFolder(audit.Writer(api), slog.New(slog.DiscardHandler))
+	return world{store: store, admin: admin, api: api, authn: auth.NewAuthenticator(api, folder)}
 }
 
 // origin là nơi đến của các yêu cầu trong bài.
 func origin() auth.Origin {
 	return auth.Origin{ClientIP: netip.MustParseAddr("203.0.113.9"), RequestID: "req-1", UserAgent: "bai-thu"}
+}
+
+// originFrom là origin() ở một địa chỉ riêng cho mỗi i, cho những bài không muốn đụng tới đếm theo địa chỉ.
+func originFrom(i int) auth.Origin {
+	from := origin()
+	from.ClientIP = netip.MustParseAddr(fmt.Sprintf("198.18.%d.%d", i/256, i%256))
+	return from
 }
 
 // login đăng nhập truc-1 và dừng bài nếu không được.
@@ -92,7 +101,8 @@ func (w world) count(t *testing.T, sql string, args ...any) int {
 }
 
 // TestSession_LoginAndLogout: đăng nhập đúng cho phiên mang đúng người, quyền và phạm vi; mọi kiểu sai cùng một lỗi và
-// không tạo phiên; đăng xuất thì phiên chết; đăng nhập và đăng xuất mỗi thứ một dòng kiểm toán.
+// không tạo phiên; đăng xuất thì phiên chết; đăng nhập và đăng xuất mỗi thứ một dòng kiểm toán, lần bị từ chối một
+// dòng "denied" mang tên thật hay "unknown".
 func TestSession_LoginAndLogout(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -151,15 +161,26 @@ func TestSession_LoginAndLogout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var actions []string
+	var actions, refused []string
 	for _, r := range rows {
+		if r.Object != r.Actor || r.ClientIP != "203.0.113.9" || r.RequestID != "req-1" {
+			t.Errorf("dòng kiểm toán: %+v", r)
+		}
+		if r.Result == audit.Denied {
+			refused = append(refused, r.Actor)
+			continue
+		}
 		actions = append(actions, r.Action)
-		if r.Actor != "truc-1" || r.Object != "truc-1" || r.ClientIP != "203.0.113.9" || r.RequestID != "req-1" {
+		if r.Actor != "truc-1" {
 			t.Errorf("dòng kiểm toán: %+v", r)
 		}
 	}
 	if want := []string{"auth.login", "auth.login", "auth.login", "auth.logout"}; !slices.Equal(actions, want) {
 		t.Errorf("kiểm toán = %q, muốn %q", actions, want)
+	}
+	slices.Sort(refused) // bảng ca ở trên duyệt theo thứ tự của map
+	if want := []string{"truc-1", "truc-1", "unknown", "unknown"}; !slices.Equal(refused, want) {
+		t.Errorf("lần bị từ chối = %q, muốn %q", refused, want)
 	}
 }
 
@@ -301,8 +322,11 @@ func TestLogin_HashChangedDuringLogin(t *testing.T) {
 			if _, err := w.authn.Login(ctx, "truc-1", password, origin()); !errors.Is(err, auth.ErrDenied) {
 				t.Errorf("Login = %v, muốn ErrDenied", err)
 			}
-			if n := w.count(t, "SELECT (SELECT count(*) FROM siem.sessions) + (SELECT count(*) FROM siem.audit_log)"); n != 0 {
-				t.Errorf("còn %d dòng phiên hay kiểm toán", n)
+			if n := w.count(t, "SELECT (SELECT count(*) FROM siem.sessions) + (SELECT count(*) FROM siem.audit_log WHERE result = 'ok')"); n != 0 {
+				t.Errorf("còn %d phiên hay dòng đăng nhập thành công", n)
+			}
+			if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE result = 'denied' AND actor = 'truc-1'"); n != 1 {
+				t.Errorf("%d dòng denied của truc-1, muốn 1", n)
 			}
 		})
 	}
@@ -333,7 +357,7 @@ func TestLogin_ParallelGuesses_T50(t *testing.T) {
 		wg.Go(func() {
 			<-start
 			guess := logging.Secret(fmt.Sprintf("doan sai lan thu %d", i))
-			if _, err := w.authn.Login(t.Context(), "truc-1", guess, origin()); !errors.Is(err, auth.ErrDenied) {
+			if _, err := w.authn.Login(t.Context(), "truc-1", guess, originFrom(i)); !errors.Is(err, auth.ErrDenied) {
 				t.Errorf("lần %d: %v", i, err)
 			}
 		})
@@ -398,7 +422,7 @@ func TestLogin_HashFlood_T50(t *testing.T) {
 	for i := range 200 {
 		wg.Go(func() {
 			<-start
-			_, err := w.authn.Login(t.Context(), fmt.Sprintf("ke-la-%d", i), password, origin())
+			_, err := w.authn.Login(t.Context(), fmt.Sprintf("ke-la-%d", i), password, originFrom(i))
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -420,5 +444,129 @@ func TestLogin_HashFlood_T50(t *testing.T) {
 	}
 	if grown > 200<<20 {
 		t.Errorf("heap tăng %d MiB, muốn dưới 200", grown>>20)
+	}
+}
+
+// TestLogin_Spray_T50: một địa chỉ thử 100 tên: 20 lần đầu được kiểm, từ đó phải chờ; không tài khoản nào bị đếm
+// thay; địa chỉ khác vẫn vào được; và không chữ nào kẻ đó gõ nằm lại trong kiểm toán.
+func TestLogin_Spray_T50(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	w := newWorld(t)
+	w.authn.SetDummy(cheapHash("khong ai co mat khau nay"))
+
+	var denied, throttled int
+	for i := range 100 {
+		_, err := w.authn.Login(ctx, fmt.Sprintf("go-nham-%d", i), password, origin())
+		wait, isThrottled := errors.AsType[*auth.ThrottledError](err)
+		switch {
+		case errors.Is(err, auth.ErrDenied):
+			denied++
+		case isThrottled && wait.Wait > 0:
+			throttled++
+		default:
+			t.Fatalf("lần %d: %v", i+1, err)
+		}
+		if i == 19 && denied != 20 {
+			t.Fatalf("20 lần đầu: %d lần được kiểm, muốn cả 20", denied)
+		}
+	}
+	// Vài lần được thử thêm vì quãng chờ 1, 2 giây có thể hết giữa chừng.
+	if denied < 20 || denied > 25 || throttled != 100-denied {
+		t.Errorf("được kiểm %d, phải chờ %d; muốn khoảng 20 và 80", denied, throttled)
+	}
+	// Đúng mật khẩu từ địa chỉ đang phải chờ cũng phải chờ; từ địa chỉ khác thì vào.
+	if _, err := w.authn.Login(ctx, "truc-1", password, origin()); err == nil {
+		t.Error("đăng nhập được từ địa chỉ đang phải chờ")
+	}
+	if _, err := w.authn.Login(ctx, "truc-1", password, originFrom(1)); err != nil {
+		t.Errorf("từ địa chỉ khác: %v", err)
+	}
+	if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE actor LIKE 'go-nham%' OR object LIKE 'go-nham%' OR detail LIKE '%go-nham%'"); n != 0 {
+		t.Errorf("%d dòng kiểm toán chép tên không có thật", n)
+	}
+	if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE action = 'auth.login' AND result = 'denied' AND actor = 'unknown'"); n != denied {
+		t.Errorf("%d dòng denied của unknown, muốn %d", n, denied)
+	}
+}
+
+// TestLogin_SameAnswer_T50: tên lạ, sai mật khẩu và đang phải chờ cho cùng một lỗi; tên lạ và tên thật tốn thời gian
+// như nhau (lệch dưới 20% ở trung vị), nên đồng hồ không cho biết tên nào có thật. Không t.Parallel: đo giờ.
+func TestLogin_SameAnswer_T50(t *testing.T) {
+	ctx := t.Context()
+	w := newWorld(t)
+
+	const samples = 30
+	timed := func(login string, from auth.Origin) time.Duration {
+		start := time.Now()
+		_, err := w.authn.Login(ctx, login, "mot cau sai nhung du dai", from)
+		took := time.Since(start)
+		if !errors.Is(err, auth.ErrDenied) {
+			t.Fatalf("%s: %v", login, err)
+		}
+		return took
+	}
+	var unknown, wrong []time.Duration
+	for i := range samples {
+		// Đặt lại số đếm để lần sai của truc-1 nào cũng đi nhánh "có tài khoản".
+		if _, err := w.admin.Exec(ctx, "UPDATE siem.users SET failed_logins = 0, retry_at = NULL"); err != nil {
+			t.Fatal(err)
+		}
+		// Xen kẽ, để máy chậm lên giữa chừng thì cả hai cùng chịu.
+		unknown = append(unknown, timed("khong-co-ai", originFrom(i)))
+		wrong = append(wrong, timed("truc-1", originFrom(1000+i)))
+	}
+	slices.Sort(unknown)
+	slices.Sort(wrong)
+	a, b := unknown[samples/2], wrong[samples/2]
+	t.Logf("trung vị: tên lạ %v, sai mật khẩu %v", a, b)
+	if (a - b).Abs() > max(a, b)/5 {
+		t.Errorf("tên lạ %v, tên thật %v: lệch hơn 20%%", a, b)
+	}
+
+	// Đang phải chờ: cùng lỗi.
+	for i := range 6 {
+		if _, err := w.authn.Login(ctx, "truc-1", "mot cau sai nhung du dai", originFrom(2000+i)); !errors.Is(err, auth.ErrDenied) {
+			t.Fatalf("lần %d: %v", i, err)
+		}
+	}
+	if _, err := w.authn.Login(ctx, "truc-1", password, originFrom(3000)); !errors.Is(err, auth.ErrDenied) {
+		t.Errorf("đang phải chờ: %v", err)
+	}
+	// Dòng kiểm toán của một tên có thật mang tên đó.
+	if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE actor = 'truc-1' AND action = 'auth.login' AND result = 'denied'"); n == 0 {
+		t.Error("không có dòng denied nào của truc-1")
+	}
+}
+
+// TestLogin_SameCommitCost_T50: câu giữ chỗ của tên lạ không được rẻ hơn hẳn của tên thật. Bài đo cả lần đăng nhập
+// không thấy được chênh lệch dưới một phần nghìn giây giữa hàng chục phần nghìn giây băm; bài này đo đúng câu đó. Nó
+// đỏ khi tên lạ thôi ghi WAL, vì lúc đó chỉ tên thật phải chờ đĩa. Không t.Parallel: đo giờ.
+func TestLogin_SameCommitCost_T50(t *testing.T) {
+	ctx := t.Context()
+	w := newWorld(t)
+
+	const samples = 100
+	timed := func(login string) time.Duration {
+		start := time.Now()
+		if err := w.authn.Reserve(ctx, login); err != nil {
+			t.Fatalf("Reserve %s: %v", login, err)
+		}
+		return time.Since(start)
+	}
+	var known, unknown []time.Duration
+	for range samples {
+		if _, err := w.admin.Exec(ctx, "UPDATE siem.users SET failed_logins = 0, retry_at = NULL"); err != nil {
+			t.Fatal(err)
+		}
+		known = append(known, timed("truc-1"))
+		unknown = append(unknown, timed("khong-co-ai"))
+	}
+	slices.Sort(known)
+	slices.Sort(unknown)
+	a, b := known[samples/2], unknown[samples/2]
+	t.Logf("trung vị: tên thật %v, tên lạ %v", a, b)
+	if b < a/2 {
+		t.Errorf("tên lạ %v, tên thật %v: đo giờ là biết tên nào có thật", b, a)
 	}
 }

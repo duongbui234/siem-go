@@ -31,6 +31,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
@@ -65,6 +66,14 @@ type Alerts interface {
 	Get(ctx context.Context, scope contract.Scope, id string) (alert.Alert, error)
 }
 
+// Denials nhận những lần bị từ chối để ghi kiểm toán có trần; *audit.Folder cài nó.
+type Denials interface {
+	Denied(ctx context.Context, typed string, e audit.Entry)
+}
+
+// actionAccessDenied là tên trong kiểm toán cho lần bị từ chối ở một đường chỉ đọc, vốn không có Action.
+const actionAccessDenied = "access.denied"
+
 // Web là phần trang trình duyệt của cổng: gói web cài nó, app đưa vào. api không import web. Đường dưới /v1/ không đi
 // qua các hàm trả lời ở đây: client của REST luôn nhận problem+json.
 type Web interface {
@@ -90,6 +99,8 @@ type HandlerConfig struct {
 	Alerts Alerts
 	// Triage nhận và đóng cảnh báo cùng dòng kiểm toán.
 	Triage Triage
+	// Denials ghi lần người đã đăng nhập bị từ chối vì thiếu quyền. Bắt buộc.
+	Denials Denials
 	// Session trả người của phiên đăng nhập mà yêu cầu mang theo; Principal zero là không có phiên, lỗi là không hỏi
 	// được. nil: dùng Web.Session, hay không có đăng nhập khi Web cũng nil. Gọi từ goroutine của yêu cầu.
 	Session func(r *http.Request) (auth.Principal, error)
@@ -121,6 +132,7 @@ type Handler struct {
 	hasToken bool              // false: không có token tĩnh, và tokenSum không được so với gì
 	alerts   Alerts
 	triage   Triage
+	denials  Denials
 	session  func(*http.Request) (auth.Principal, error) // không nil
 	web      Web                                         // nil: chỉ có REST
 	origins  *http.CrossOriginProtection
@@ -166,11 +178,15 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if cfg.Token != "" && !token68.MatchString(cfg.Token.Reveal()) {
 		return nil, errors.New("api.token: want at least 32 characters of A-Z a-z 0-9 . _ ~ + / -, or nothing at all")
 	}
+	if cfg.Denials == nil {
+		return nil, errors.New("api: Denials is required")
+	}
 	h := &Handler{
 		tokenSum: sha256.Sum256([]byte(cfg.Token.Reveal())),
 		hasToken: cfg.Token != "",
 		alerts:   cfg.Alerts,
 		triage:   cfg.Triage,
+		denials:  cfg.Denials,
 		session:  cfg.Session,
 		web:      cfg.Web,
 		origins:  http.NewCrossOriginProtection(),
@@ -198,7 +214,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	}
 	h.routes = h.table()
 	mux, err := Mount(h.routes, Gate{
-		Identify: h.identify, Refuse: h.refuse,
+		Identify: h.identify, Refuse: h.refuse, Denied: h.denied,
 		NotFound: func(w http.ResponseWriter, r *http.Request) {
 			if h.page(r) {
 				h.web.NotFound(w, r)
@@ -280,6 +296,23 @@ func (h *Handler) bearer(r *http.Request) bool {
 	scheme, token, _ := strings.Cut(values[0], " ")
 	sum := sha256.Sum256([]byte(token))
 	return strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(sum[:], h.tokenSum[:]) == 1
+}
+
+// denied ghi kiểm toán cho người đã đăng nhập bị từ chối ở route: việc là Action của đường, vật là mã cảnh báo nếu
+// đường có mã đúng dạng. Chữ tự do trong địa chỉ không vào bảng kiểm toán.
+func (h *Handler) denied(w http.ResponseWriter, r *http.Request, who auth.Principal, route Route) {
+	action := route.Action
+	if action == "" {
+		action = actionAccessDenied
+	}
+	object := ""
+	if id := r.PathValue("id"); alertIDRe.MatchString(id) {
+		object = id
+	}
+	by := caller(r, who, w.Header().Get("X-Request-Id"))
+	h.denials.Denied(r.Context(), who.Actor, audit.Entry{
+		Actor: who.Actor, Action: action, Object: object, ClientIP: by.ClientIP, RequestID: by.RequestID,
+	})
 }
 
 // refuse trả lời thay cho một đường mà người gọi không được vào: không hỏi được họ là ai thì 503 (không bao giờ 401:

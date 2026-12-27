@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	gotoken "go/token"
@@ -20,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 )
 
@@ -83,6 +85,7 @@ func gate() api.Gate {
 	return api.Gate{
 		Identify:         func(*http.Request) (auth.Principal, error) { return auth.Principal{}, nil },
 		Refuse:           func(http.ResponseWriter, *http.Request, auth.Principal, error) {},
+		Denied:           func(http.ResponseWriter, *http.Request, auth.Principal, api.Route) {},
 		NotFound:         func(http.ResponseWriter, *http.Request) {},
 		MethodNotAllowed: func(http.ResponseWriter, *http.Request, string) {},
 	}
@@ -149,7 +152,7 @@ func TestRoutes_EveryRouteDenied(t *testing.T) {
 	f := &fakeStore{alerts: goldenAlerts()}
 	var who auth.Principal
 	h, err := api.NewHandler(api.HandlerConfig{
-		Alerts: f, Triage: f, Log: slog.New(slog.DiscardHandler),
+		Alerts: f, Triage: f, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler),
 		Session: func(*http.Request) (auth.Principal, error) { return who, nil },
 	})
 	if err != nil {
@@ -182,6 +185,50 @@ func TestRoutes_EveryRouteDenied(t *testing.T) {
 			}
 			if len(f.calls)+len(f.actions) != 0 {
 				t.Errorf("kho bị chạm %d lần khi bị từ chối", len(f.calls)+len(f.actions))
+			}
+		})
+	}
+}
+
+// TestAudit_DeniedPermission: người đã đăng nhập mà thiếu quyền để lại dòng mang việc và mã cảnh báo; người chưa đăng
+// nhập, người đủ quyền và cảnh báo ngoài phạm vi (404) thì không.
+func TestAudit_DeniedPermission(t *testing.T) {
+	t.Parallel()
+	viewer := auth.UserPrincipal(auth.User{Login: "xem-1"}, auth.NewRole(auth.RoleViewer, nil, nil, true))
+	blind := auth.UserPrincipal(auth.User{Login: "trong-1"}, auth.Role{})
+	tests := []struct {
+		name, pattern string
+		who           auth.Principal
+		want          []audit.Entry
+	}{
+		{
+			"xem mà đòi đóng", "POST /v1/alerts/{id}/close", viewer,
+			[]audit.Entry{{Actor: "xem-1", Action: "alert.close", Object: alertID}},
+		},
+		{"đường đọc", "GET /v1/alerts", blind, []audit.Entry{{Actor: "trong-1", Action: "access.denied"}}},
+		{"đủ quyền", "GET /v1/alerts", viewer, nil},
+		{"chưa đăng nhập", "POST /v1/alerts/{id}/ack", auth.Principal{}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			denials := &fakeDenials{}
+			f := &fakeStore{alerts: goldenAlerts()}
+			h := newHandler(t, f, func(c *api.HandlerConfig) {
+				c.Denials = denials
+				c.Session = func(*http.Request) (auth.Principal, error) { return tt.who, nil }
+			})
+			r := requestFor(t, tt.pattern)
+			h.ServeHTTP(httptest.NewRecorder(), r)
+			var got []audit.Entry
+			for _, e := range denials.got {
+				if e.RequestID == "" || !e.ClientIP.IsValid() {
+					t.Errorf("thiếu mã yêu cầu hay địa chỉ: %+v", e)
+				}
+				got = append(got, audit.Entry{Actor: e.Actor, Action: e.Action, Object: e.Object})
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("dòng bị từ chối = %+v, muốn %+v", got, tt.want)
 			}
 		})
 	}

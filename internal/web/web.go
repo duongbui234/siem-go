@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
@@ -54,7 +55,9 @@ type Config struct {
 	Auth Auth
 	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
 	InstallID uuid.UUID
-	Log       *slog.Logger
+	// Metrics nhận siem_login_total.
+	Metrics prometheus.Registerer
+	Log     *slog.Logger
 }
 
 // Site là phần trang của cổng api; nó cài api.Web. Dùng đồng thời được.
@@ -62,6 +65,7 @@ type Site struct {
 	auth   Auth
 	log    *slog.Logger
 	cookie string // tên cookie phiên
+	logins *prometheus.CounterVec
 	pages  pages
 	assets map[string]asset // tên tệp dưới /static/
 }
@@ -71,8 +75,8 @@ var _ api.Web = (*Site)(nil)
 // New đọc các mẫu và tệp tĩnh nhúng trong binary. Lỗi khi thiếu phụ thuộc hay mẫu viết sai, tức lúc khởi động chứ
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
-	if cfg.Auth == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, InstallID and Log are required")
+	if cfg.Auth == nil || cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
+		return nil, errors.New("web: Auth, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -82,7 +86,14 @@ func New(cfg Config) (*Site, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Site{auth: cfg.Auth, log: cfg.Log, cookie: cookieName(cfg.InstallID), pages: p, assets: a}, nil
+	logins := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "siem_login_total",
+		Help: "Password logins on the web pages by result.",
+	}, []string{"result"})
+	if err := cfg.Metrics.Register(logins); err != nil {
+		return nil, fmt.Errorf("register login metric: %w", err)
+	}
+	return &Site{auth: cfg.Auth, log: cfg.Log, cookie: cookieName(cfg.InstallID), logins: logins, pages: p, assets: a}, nil
 }
 
 // cookieName trả tên cookie phiên của một bản cài. Trình duyệt không tách cookie theo cổng (RFC 6265 mục 8.5): lab ở

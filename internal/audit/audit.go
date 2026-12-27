@@ -1,6 +1,7 @@
 // Package audit là bản ghi kiểm toán chỉ thêm của siem-go, móc chuỗi băm (LLD 07 mục 3.6, ADR-0046). Đây là
 // nơi duy nhất viết SQL lên siem.audit_log. Mọi thao tác đổi dữ liệu ghi một dòng trong CÙNG giao dịch với
-// thay đổi đó (Do), nên không có chuyện đổi mà không có dấu, hay có dấu mà không đổi.
+// thay đổi đó (Do), nên không có chuyện đổi mà không có dấu, hay có dấu mà không đổi. Lần bị từ chối không đổi gì
+// và người lạ gây ra được tuỳ thích, nên đi qua Folder, có trần.
 //
 // Mỗi dòng mang mã băm của dòng trước, nên sửa, xoá hay đổi chỗ một dòng ở giữa thì Verify thấy. Nó KHÔNG thấy
 // được hai việc, vì phần còn lại vẫn liền: xoá vài dòng cuối cùng, và tính lại cả chuỗi. Cả hai cần tài khoản quản

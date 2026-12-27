@@ -3,17 +3,22 @@
 package web_test
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -59,11 +64,15 @@ func newStack(t *testing.T) stack {
 		t.Fatalf("pool siem_api: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	site, err := web.New(web.Config{Auth: auth.NewAuthenticator(pool), InstallID: install, Log: slog.New(slog.DiscardHandler)})
+	folder := audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler))
+	site, err := web.New(web.Config{
+		Auth: auth.NewAuthenticator(pool, folder), InstallID: install,
+		Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := api.NewHandler(api.HandlerConfig{Web: site, Alerts: emptyStore{}, Triage: emptyStore{}, Log: slog.New(slog.DiscardHandler)})
+	h, err := api.NewHandler(api.HandlerConfig{Web: site, Alerts: emptyStore{}, Triage: emptyStore{}, Denials: folder, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,9 +129,12 @@ func TestSession_DisabledNextRequest_INV09(t *testing.T) {
 	}
 	var actions []string
 	for _, r := range rows {
-		actions = append(actions, r.Action+" "+r.Actor+" "+r.ClientIP)
+		actions = append(actions, r.Action+" "+r.Actor+" "+r.ClientIP+" "+string(r.Result))
 	}
-	want := []string{"auth.login truc-1 192.0.2.1", "auth.logout truc-1 192.0.2.1", "auth.login truc-1 192.0.2.1"}
+	want := []string{
+		"auth.login truc-1 192.0.2.1 ok", "auth.logout truc-1 192.0.2.1 ok", "auth.login truc-1 192.0.2.1 ok",
+		"auth.login truc-1 192.0.2.1 denied", // lần đăng nhập của người đã bị khoá
+	}
 	if !slices.Equal(actions, want) {
 		t.Errorf("kiểm toán = %q, muốn %q", actions, want)
 	}
@@ -159,5 +171,132 @@ func TestAuth_PostgresDown(t *testing.T) {
 	s.proxy.Restore()
 	if w := serve(s.handler, request(t, http.MethodGet, "/me", nil, cookie)); w.Code != http.StatusOK {
 		t.Errorf("sau khi PostgreSQL trở lại = %d %s, muốn 200 với phiên cũ", w.Code, w.Body)
+	}
+}
+
+// TestAudit_RefusalsReachTheLog: qua đúng target api. Đăng nhập sai nhiều lần và người xem đòi nhận cảnh báo để lại
+// dòng "denied"; tắt êm thì dòng tổng của phần đang cộng dồn được ghi (T-50).
+func TestAudit_RefusalsReachTheLog(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dsn := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, dsn)
+	admin, err := pgdb.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	store := auth.NewStore(admin)
+	for name, role := range map[string]string{"truc-1": auth.RoleAnalyst, "xem-1": auth.RoleViewer} {
+		hash, err := auth.HashPassword(name, "mot cau khac cung dai")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.CreateUser(ctx, name, role, hash); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc, err := api.New(ctx, api.Config{
+		Install:     identity,
+		PostgresDSN: testkit.PostgresDSNAs(t, dsn, "siem_api", testkit.PostgresServicePassword),
+		ListenAddr:  "127.0.0.1:0",
+		Web: func(deps api.WebDeps) (api.Web, error) {
+			return web.New(web.Config{
+				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), InstallID: identity.ID,
+				Metrics: deps.Metrics, Log: deps.Log,
+			})
+		},
+	}, slog.New(slog.DiscardHandler), prometheus.NewRegistry())
+	if err != nil {
+		t.Fatalf("api.New: %v", err)
+	}
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- svc.Run(runCtx, health.NewChecker(nil).Probe("api"))
+		_ = svc.Close(context.WithoutCancel(runCtx))
+	}()
+	stopped := false
+	shutdown := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		stop()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Run = %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Error("target không dừng")
+		}
+	}
+	t.Cleanup(shutdown)
+
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// post gửi form tới target, trả mã và cookie. Chờ cổng mở và kho được kiểm ở lần đầu.
+	post := func(path string, form url.Values, cookies ...*http.Cookie) (int, []*http.Cookie) {
+		t.Helper()
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("POST %s: target không sẵn sàng", path)
+			}
+			if svc.Addr() == nil {
+				continue
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+svc.Addr().String()+path, strings.NewReader(form.Encode()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			for _, c := range cookies {
+				req.AddCookie(c)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("POST %s: %v", path, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusServiceUnavailable {
+				continue // kho chưa được kiểm
+			}
+			return resp.StatusCode, resp.Cookies()
+		}
+	}
+
+	code, cookies := post("/login", url.Values{"login": {"xem-1"}, "password": {"mot cau khac cung dai"}})
+	if code != http.StatusSeeOther || len(cookies) != 1 {
+		t.Fatalf("xem-1 đăng nhập = %d", code)
+	}
+	alertID := strings.Repeat("a", 64)
+	if code, _ := post("/v1/alerts/"+alertID+"/ack", nil, cookies...); code != http.StatusForbidden {
+		t.Errorf("người xem nhận cảnh báo = %d, muốn 403", code)
+	}
+	for range 8 {
+		if code, _ := post("/login", url.Values{"login": {"truc-1"}, "password": {"mot cau sai nhung du dai"}}); code != http.StatusUnauthorized {
+			t.Fatalf("sai mật khẩu = %d, muốn 401", code)
+		}
+	}
+
+	// denied đếm dòng denied khớp điều kiện.
+	denied := func(where string) int {
+		t.Helper()
+		var n int
+		if err := admin.QueryRow(ctx, "SELECT count(*) FROM siem.audit_log WHERE result = 'denied' AND "+where).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := denied("action = 'alert.ack' AND actor = 'xem-1' AND object = '" + alertID + "'"); n != 1 {
+		t.Errorf("%d dòng alert.ack bị từ chối, muốn 1", n)
+	}
+	if n := denied("action = 'auth.login' AND actor = 'truc-1'"); n != 5 {
+		t.Errorf("trước khi tắt %d dòng, muốn 5 dòng riêng", n)
+	}
+	shutdown()
+	if n := denied(`action = 'auth.login' AND actor = 'truc-1' AND detail LIKE '{"count":3,%'`); n != 1 {
+		t.Errorf("%d dòng tổng mang số 3, muốn 1", n)
 	}
 }

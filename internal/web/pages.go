@@ -3,8 +3,11 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
+	"time"
 
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -34,7 +37,8 @@ func (s *Site) loginForm(w http.ResponseWriter, r *http.Request, _ auth.Principa
 	s.render(w, r, http.StatusOK, s.pages.login, view{Title: "Đăng nhập", Data: data})
 }
 
-// login là POST /login: đúng thì ghi cookie phiên và chuyển tới next, sai thì hiện lại form.
+// login là POST /login: đúng thì ghi cookie phiên và chuyển tới next, sai thì hiện lại form. Mỗi lần kiểm đếm một
+// lần vào siem_login_total theo kết quả.
 func (s *Site) login(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
 	if err := r.ParseForm(); err != nil {
@@ -51,16 +55,29 @@ func (s *Site) login(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)
 	defer cancel()
 	session, err := s.auth.Login(ctx, name, logging.Secret(r.PostForm.Get("password")), origin(w, r))
+	form := loginData{Next: next, Login: name}
+	throttled, isThrottled := errors.AsType[*auth.ThrottledError](err)
 	switch {
 	case err == nil:
+		s.logins.WithLabelValues("ok").Inc()
 		s.setCookie(w, session.Token.Reveal(), int(auth.SessionLife.Seconds()))
 		http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // G710: next đã qua safeNext (TestLogin_NextStaysInside_T49)
 	case errors.Is(err, auth.ErrDenied):
-		s.render(w, r, http.StatusUnauthorized, s.pages.login, view{Title: "Đăng nhập", Data: loginData{
-			Next: next, Login: name,
-			Message: "Sai tên hoặc mật khẩu, hoặc tài khoản đang phải chờ. Đợi một phút rồi thử lại.",
-		}})
+		s.logins.WithLabelValues("denied").Inc()
+		form.Message = "Sai tên hoặc mật khẩu, hoặc tài khoản đang phải chờ. Đợi một phút rồi thử lại."
+		s.render(w, r, http.StatusUnauthorized, s.pages.login, view{Title: "Đăng nhập", Data: form})
+	case isThrottled:
+		s.logins.WithLabelValues("throttled").Inc()
+		wait := int((throttled.Wait + time.Second - 1) / time.Second) // làm tròn lên
+		w.Header().Set("Retry-After", strconv.Itoa(wait))
+		form.Message = fmt.Sprintf("Có quá nhiều lần đăng nhập hỏng từ máy này. Đợi %d giây rồi thử lại.", wait)
+		s.render(w, r, http.StatusTooManyRequests, s.pages.login, view{Title: "Đăng nhập", Data: form})
 	default:
+		result := "error"
+		if errors.Is(err, auth.ErrBusy) {
+			result = "busy"
+		}
+		s.logins.WithLabelValues(result).Inc()
 		s.failed(w, r, err)
 	}
 }

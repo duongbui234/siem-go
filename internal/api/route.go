@@ -28,6 +28,8 @@ type Gate struct {
 	// Refuse trả lời thay cho handler: err khác nil là không hỏi được là ai, who chưa biết là chưa đăng nhập, còn lại
 	// là thiếu quyền.
 	Refuse func(w http.ResponseWriter, r *http.Request, who auth.Principal, err error)
+	// Denied được gọi trước Refuse khi người đã đăng nhập thiếu quyền của route, để chuyện đó có dấu trong kiểm toán.
+	Denied func(w http.ResponseWriter, r *http.Request, who auth.Principal, route Route)
 	// NotFound trả lời đường không có; MethodNotAllowed trả lời đường có mà sai phương thức, allow là các phương thức
 	// đúng. Cả hai chỉ chạy cho người đã đăng nhập, nên người lạ không dò được đường nào có thật.
 	NotFound         func(w http.ResponseWriter, r *http.Request)
@@ -35,13 +37,14 @@ type Gate struct {
 }
 
 // Mount đăng ký routes lên một mux mới và trả nó. Mỗi đường được bọc: hỏi Identify, kiểm Perm, rồi mới gọi Handler.
+// Đây là chỗ duy nhất kiểm quyền, nên cũng là chỗ duy nhất biết ai bị từ chối việc gì.
 // Mỗi đường còn có một mẫu không kèm phương thức để phương thức lạ ra 405, và mẫu "/" bắt mọi đường còn lại; ServeMux
 // chọn mẫu cụ thể nhất, nên mẫu có phương thức thắng.
 //
 // Lỗi khi bảng viết sai: mẫu không có phương thức, Perm trống hay lạ, đường đổi trạng thái không có Action, thiếu
 // Handler, hay hai đường trùng mẫu. Tiến trình không khởi động thay vì mở một đường không ai kiểm.
 func Mount(routes []Route, gate Gate) (*http.ServeMux, error) {
-	if gate.Identify == nil || gate.Refuse == nil || gate.NotFound == nil || gate.MethodNotAllowed == nil {
+	if gate.Identify == nil || gate.Refuse == nil || gate.Denied == nil || gate.NotFound == nil || gate.MethodNotAllowed == nil {
 		return nil, errors.New("mount: every field of the gate is required")
 	}
 	var (
@@ -77,7 +80,7 @@ func Mount(routes []Route, gate Gate) (*http.ServeMux, error) {
 
 	mux := http.NewServeMux()
 	for _, r := range routes {
-		mux.Handle(r.Pattern, guard(gate, r.Pattern, r.Perm, r.Handler))
+		mux.Handle(r.Pattern, guard(gate, r))
 	}
 	for _, path := range paths {
 		if path == "/" {
@@ -91,24 +94,25 @@ func Mount(routes []Route, gate Gate) (*http.ServeMux, error) {
 			}
 		}
 		text := strings.Join(allow, ", ")
-		mux.Handle(path, guard(gate, path, auth.SignedIn, func(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+		mux.Handle(path, guard(gate, Route{Pattern: path, Perm: auth.SignedIn, Handler: func(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 			gate.MethodNotAllowed(w, r, text)
-		}))
+		}}))
 	}
-	mux.Handle("/", guard(gate, "/", auth.SignedIn, func(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	mux.Handle("/", guard(gate, Route{Pattern: "/", Perm: auth.SignedIn, Handler: func(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 		gate.NotFound(w, r)
-	}))
+	}}))
 	return mux, nil
 }
 
-// guard bọc handler bằng phần kiểm quyền. route là mẫu đã khớp, ghi lại cho log và số đo: giá trị của nhãn route chỉ
-// đến từ đây, không từ chữ của người gọi. Đường Public không hỏi là ai: trang đăng nhập và tệp tĩnh phải hiện được
-// cả khi PostgreSQL chết, và không tốn một câu truy vấn mỗi lần tải.
-func guard(gate Gate, route string, perm auth.Permission, handler func(http.ResponseWriter, *http.Request, auth.Principal)) http.Handler {
+// guard bọc handler của route bằng phần kiểm quyền. Mẫu đã khớp được ghi lại cho log và số đo: giá trị của nhãn
+// route chỉ đến từ đây, không từ chữ của người gọi. Đường Public không hỏi là ai: trang đăng nhập và tệp tĩnh phải
+// hiện được cả khi PostgreSQL chết, và không tốn một câu truy vấn mỗi lần tải.
+func guard(gate Gate, route Route) http.Handler {
+	perm := route.Perm
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		res, _ := w.(*response)
 		if res != nil {
-			res.route = route
+			res.route = route.Pattern
 		}
 		var (
 			who auth.Principal
@@ -121,9 +125,12 @@ func guard(gate Gate, route string, perm auth.Permission, handler func(http.Resp
 			res.actor = who.Actor
 		}
 		if err != nil || !who.Allows(perm) {
+			if err == nil && who.Known() {
+				gate.Denied(w, r, who, route)
+			}
 			gate.Refuse(w, r, who, err)
 			return
 		}
-		handler(w, r, who)
+		route.Handler(w, r, who)
 	})
 }

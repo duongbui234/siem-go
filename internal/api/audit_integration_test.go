@@ -35,6 +35,7 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 	t.Cleanup(pool.Close)
 	h, err := api.NewHandler(api.HandlerConfig{
 		Token: token, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), Log: slog.New(slog.DiscardHandler),
+		Denials: audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler)),
 	})
 	if err != nil {
 		t.Fatal(err)

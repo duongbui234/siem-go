@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,9 +15,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -102,19 +105,31 @@ func principal(login, role string, sources ...string) auth.Principal {
 // newHandler dựng cổng có phần trang trên f, với một phiên "token-cu" của truc-1.
 func newHandler(t *testing.T, f *fakeAuth) *api.Handler {
 	t.Helper()
+	return newHandlerOn(t, f, prometheus.NewRegistry())
+}
+
+// newHandlerOn là newHandler với metric ghi vào reg.
+func newHandlerOn(t *testing.T, f *fakeAuth, reg prometheus.Registerer) *api.Handler {
+	t.Helper()
 	if f.sessions == nil {
 		f.sessions = map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}
 	}
-	site, err := web.New(web.Config{Auth: f, InstallID: install, Log: slog.New(slog.DiscardHandler)})
+	site, err := web.New(web.Config{Auth: f, InstallID: install, Metrics: reg, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := api.NewHandler(api.HandlerConfig{Web: site, Alerts: emptyStore{}, Triage: emptyStore{}, Log: slog.New(slog.DiscardHandler)})
+	h, err := api.NewHandler(api.HandlerConfig{Web: site, Alerts: emptyStore{}, Triage: emptyStore{}, Denials: noDenials{}, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return h
 }
+
+// noDenials là api.Denials bỏ hết: bài của trang không xét kiểm toán.
+type noDenials struct{}
+
+// Denied cài api.Denials.
+func (noDenials) Denied(context.Context, string, audit.Entry) {}
 
 // request dựng một yêu cầu như từ trình duyệt ở http://localhost:8086. form khác nil thì là thân của một POST form.
 func request(t *testing.T, method, target string, form url.Values, edit ...func(*http.Request)) *http.Request {
@@ -181,6 +196,8 @@ func TestLogin_Answers(t *testing.T) {
 		"đang bận":        {auth.ErrBusy, http.StatusServiceUnavailable, "đang bận", "5"},
 		"không biết ghi":  {pgdb.ErrCommitUnknown, http.StatusServiceUnavailable, "Không biết", "5"},
 		"PostgreSQL chết": {context.DeadlineExceeded, http.StatusServiceUnavailable, "không tới được kho", "5"},
+		// Quãng chờ làm tròn lên: bảo người ta đợi 2 giây khi còn 2,5 là bắt họ thử hỏng thêm một lần.
+		"địa chỉ phải chờ": {&auth.ThrottledError{Wait: 2500 * time.Millisecond}, http.StatusTooManyRequests, "Đợi 3 giây", "3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -214,6 +231,38 @@ func TestLogin_Answers(t *testing.T) {
 			t.Errorf("= %d, %d lần đăng nhập; muốn 413 và không thử", w.Code, len(f.logins))
 		}
 	})
+}
+
+// TestLogin_Total: mỗi lần đăng nhập đếm đúng một lần theo kết quả, để thấy được một đợt đoán mật khẩu.
+func TestLogin_Total(t *testing.T) {
+	t.Parallel()
+	reg := prometheus.NewRegistry()
+	f := &fakeAuth{}
+	h := newHandlerOn(t, f, reg)
+	for _, err := range []error{
+		nil, auth.ErrDenied, auth.ErrDenied, auth.ErrBusy, context.DeadlineExceeded,
+		&auth.ThrottledError{Wait: time.Second},
+	} {
+		f.err = err
+		serve(h, request(t, http.MethodPost, "/login", credentials("")))
+	}
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != "siem_login_total" {
+			continue
+		}
+		for _, m := range family.GetMetric() {
+			got[m.GetLabel()[0].GetValue()] = m.GetCounter().GetValue()
+		}
+	}
+	want := map[string]float64{"ok": 1, "denied": 2, "busy": 1, "error": 1, "throttled": 1}
+	if !maps.Equal(got, want) {
+		t.Errorf("siem_login_total = %v, muốn %v", got, want)
+	}
 }
 
 // TestLogin_NextStaysInside_T49: sau đăng nhập chỉ đi tới đường trong trang, kể cả với những cách viết mà trình duyệt
@@ -468,11 +517,14 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 	if w := serve(newHandler(t, f), request(t, http.MethodGet, "/me", nil, other)); w.Code != http.StatusSeeOther {
 		t.Errorf("cookie của bản cài khác được nhận: %d", w.Code)
 	}
-	site, err := web.New(web.Config{Auth: f, InstallID: uuid.MustParse("0a1b2c3d-0000-4000-8000-000000000000"), Log: slog.New(slog.DiscardHandler)})
+	site, err := web.New(web.Config{
+		Auth: f, InstallID: uuid.MustParse("0a1b2c3d-0000-4000-8000-000000000000"),
+		Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := api.NewHandler(api.HandlerConfig{Web: site, Log: slog.New(slog.DiscardHandler)})
+	h, err := api.NewHandler(api.HandlerConfig{Web: site, Denials: noDenials{}, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,11 +537,12 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 // TestNew_RequiresDependencies: thiếu phụ thuộc thì không dựng được, thay vì hỏng ở yêu cầu đầu tiên.
 func TestNew_RequiresDependencies(t *testing.T) {
 	t.Parallel()
-	full := web.Config{Auth: &fakeAuth{}, InstallID: install, Log: slog.New(slog.DiscardHandler)}
+	full := web.Config{Auth: &fakeAuth{}, InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler)}
 	for name, edit := range map[string]func(*web.Config){
 		"Auth":      func(c *web.Config) { c.Auth = nil },
 		"InstallID": func(c *web.Config) { c.InstallID = uuid.Nil },
 		"Log":       func(c *web.Config) { c.Log = nil },
+		"Metrics":   func(c *web.Config) { c.Metrics = nil },
 	} {
 		c := full
 		edit(&c)

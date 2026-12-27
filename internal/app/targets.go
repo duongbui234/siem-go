@@ -3,9 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"log/slog"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
@@ -99,8 +96,11 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		ListenAddr:   c.ListenAddr,
 		Token:        c.Token,
 		// Trang web và REST là một target: cùng cổng, cùng pool, cùng một bảng đường (LLD 07 mục 3.2).
-		Web: func(db *pgxpool.Pool, log *slog.Logger) (api.Web, error) {
-			return web.New(web.Config{Auth: auth.NewAuthenticator(db), InstallID: d.Config.Install.UUID(), Log: log})
+		Web: func(deps api.WebDeps) (api.Web, error) {
+			return web.New(web.Config{
+				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), InstallID: d.Config.Install.UUID(),
+				Metrics: deps.Metrics, Log: deps.Log,
+			})
 		},
 	}, d.Logger, d.Metrics)
 }

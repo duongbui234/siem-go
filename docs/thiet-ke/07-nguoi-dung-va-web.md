@@ -1,8 +1,10 @@
 # LLD 07. Người dùng, quyền, kiểm toán và những trang web đầu tiên
 
-**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 05.
+**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 06.
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 1: các lát 3A.1a, 3A.1b, 3A.3a, 3A.6a. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 01 tới 11 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
+
+**Thay đổi 28/12/2026 (ticket 06):** câu giữ chỗ lần thử ghi thêm một bản ghi WAL, vì đo thấy tên lạ trả lời sớm hơn tên thật đúng một lần fsync (mục 3.4); cặp gộp của dòng kiểm toán tính theo chữ đã gõ chứ không theo tên được ghi, và kèm việc (mục 3.6).
 
 **Thay đổi 28/12/2026 (ticket 05):** ghi ba chỗ mã làm rõ hơn bản đầu: `Host` nhận mọi địa chỉ loopback (mục 3.1); thêm mã lỗi `wrong-host`, và hai lời từ chối trước bảng đường trả `problem+json` ở mọi đường (mục 3.10); `GET /` chuyển tới trang đầu (mục 3.7).
 
@@ -129,6 +131,7 @@ type Principal struct {
 ```
 
 - `auth.SignedIn` là phần thêm so với kế hoạch: `/me` và `/logout` cần phiên nhưng không cần quyền nào.
+- Người đã đăng nhập mà thiếu quyền thì `guard` gọi `Gate.Denied` trước khi từ chối; đó là chỗ duy nhất biết ai bị từ chối việc gì. Đường chỉ đọc không có `Action` thì ghi `access.denied`.
 - Đường lạ và phương thức sai không nằm trong bảng: `Mount` tự thêm cho mỗi đường một mẫu không kèm phương thức (405) và mẫu `/` (404), cùng đòi `SignedIn`, nên người chưa đăng nhập không dò được đường nào có thật. Người gọi `Mount` chỉ đưa cách viết hai câu trả lời đó (`Gate`).
 - **Từ chối trông thế nào** tuỳ đường: dưới `/v1/` là `problem+json`; còn lại là trang HTML. Chưa đăng nhập ở web thì 303 về `/login?next=…`. `next` chỉ nhận đường dẫn trong trang: bắt đầu bằng một dấu `/`, ký tự sau không phải `/` hay `\`.
 - Hết phiên đúng lúc bấm một nút `POST` thì trang đăng nhập nói thẳng: "Phiên đã hết. Thao tác vừa rồi **chưa** được ghi."
@@ -181,10 +184,11 @@ Khoá xong mới sửa, rồi đếm lại; còn 0 thì huỷ. Hai quản trị 
 ```text
 POST /login   login=truc-1  password=…  next=/alerts/5ce1…
 1. thân ≤ 8 KiB; login bỏ khoảng trắng, về chữ thường; mật khẩu về dạng Unicode NFC
-2. địa chỉ gửi đang phải chờ?     → 429 kèm Retry-After, không băm gì
+2. địa chỉ gửi đang phải chờ?     → 429 kèm Retry-After, không băm gì; chưa thì tính luôn lần này,
+                                    hoá ra không sai thì trả lại (đếm trước, như tài khoản)
 3. xin một trong 2 chỗ băm        → chờ tối đa 2 giây, hết thì 503 "đang bận"
-4. giữ chỗ lần thử (câu SQL dưới) → 1 dòng: có băm của truc-1
-                                    0 dòng: tên lạ, bị khoá, hay đang phải chờ → dùng băm giả
+4. giữ chỗ lần thử (câu SQL dưới) → có băm của truc-1
+                                    không có: tên lạ, bị khoá, hay đang phải chờ → dùng băm giả
 5. Argon2id rồi so                → 22 ms ở cả hai nhánh, nên giờ trả lời không lộ tên nào có thật
 6a. sai  → địa chỉ thêm một lần sai; kiểm toán (mục 3.6); 401
 6b. đúng → một giao dịch: đếm về 0 nếu băm vẫn y nguyên và người chưa bị khoá; xoá phiên hết hạn;
@@ -193,13 +197,20 @@ POST /login   login=truc-1  password=…  next=/alerts/5ce1…
 ```
 
 ```sql
-UPDATE siem.users SET
-    failed_logins = failed_logins + 1,
-    retry_at = CASE WHEN failed_logins + 1 >= 5
-        THEN now() + least(interval '1 second' * 2 ^ least(failed_logins + 1 - 5, 6), interval '60 seconds') END
-WHERE login = $1 AND disabled_at IS NULL AND (retry_at IS NULL OR retry_at <= now())
-RETURNING user_id, password_hash;
+WITH attempt AS (
+    UPDATE siem.users SET
+        failed_logins = failed_logins + 1,
+        retry_at = CASE WHEN failed_logins + 1 >= 5
+            THEN now() + least(interval '1 second' * 2 ^ least(failed_logins + 1 - 5, 6), interval '60 seconds') END
+    WHERE login = $1 AND disabled_at IS NULL AND (retry_at IS NULL OR retry_at <= now())
+    RETURNING user_id, password_hash)
+SELECT EXISTS (SELECT 1 FROM siem.users WHERE login = $1), attempt.user_id, attempt.password_hash,
+    pg_logical_emit_message(true, 'siem.login', '')::text
+FROM (SELECT 1) AS one LEFT JOIN attempt ON true;
 ```
+
+- **Vì sao có `pg_logical_emit_message`.** `UPDATE` trúng một dòng thì `COMMIT` chờ đĩa; không trúng dòng nào thì không chờ. Đo ngày 28/12/2026: tên lạ 0,3 ms, tên thật 1 ms, tức đo giờ là biết tên nào có thật. Ghi một bản ghi WAL rỗng làm cả hai cùng chờ đĩa (1,0 so với 1,2 ms). Chỉ xin mã giao dịch không đủ: PostgreSQL không chờ đĩa cho giao dịch chưa viết WAL.
+- Cột `EXISTS` để kiểm toán ghi tên thật của người đang phải chờ hay bị khoá, và `unknown` cho tên không có.
 
 - **Đếm trước, băm sau.** Nếu băm rồi mới đếm thì 100 yêu cầu cùng lúc đều thấy "chưa sai lần nào". Đếm trước thì PostgreSQL khoá dòng, và đúng 5 lần lọt (đã thử). Tiến trình chết giữa chừng thì mất một lần thử, vô hại.
 - **Một câu trả lời cho mọi lý do:** "Sai tên hoặc mật khẩu, hoặc tài khoản đang phải chờ. Đợi một phút rồi thử lại." Nói riêng "tài khoản đang bị chậm" là cho người lạ biết tên đó có thật.
@@ -275,7 +286,10 @@ FROM (SELECT 1) AS one LEFT JOIN LATERAL (SELECT seq, hash FROM siem.audit_log O
 - Thao tác lặp lại mà không đổi gì (bấm "Đóng" hai lần) thì không có dòng thứ hai.
 - `alert.close` ghi kết luận trong `detail`, **không** ghi ghi chú: ghi chú là chữ tự do, có thể mang thứ không được nằm trong một bảng không ai xoá được, và nó đã ở trên cảnh báo.
 
-**Đăng nhập sai và bị từ chối quyền** không có giao dịch nào để đi cùng, và người lạ gây ra được bao nhiêu tuỳ thích. Mỗi cặp (tên, địa chỉ) ghi 5 dòng mỗi 10 phút, sau đó cộng dồn thành một dòng tổng; cả `api` ghi tối đa 200 dòng loại này mỗi 10 phút, quá thì cộng vào một dòng chung. Phần cộng dồn nằm trong bộ nhớ, nên `api` bị giết thì mất con số đó, không mất dòng đã ghi.
+**Đăng nhập sai và bị từ chối quyền** không có giao dịch nào để đi cùng, và người lạ gây ra được bao nhiêu tuỳ thích. `audit.Folder` ghi chúng có trần: mỗi cặp (việc, tên, địa chỉ) ghi 5 dòng mỗi 10 phút, sau đó cộng dồn thành một dòng tổng, `detail` là `{"count":…,"since":…}`; cả `api` ghi tối đa 200 dòng loại này (kể cả dòng tổng) mỗi 10 phút, quá thì cộng vào một dòng chung `audit.overflow` của `api:overflow`. Địa chỉ IPv6 gộp theo /64. Phần cộng dồn nằm trong bộ nhớ, nên `api` bị giết thì mất con số đó, không mất dòng đã ghi; tắt êm thì ghi nốt, sau khi cổng đã xử lý xong yêu cầu cuối, trong một hạn 5 giây cho cả lượt.
+
+- **"Tên" trong cặp là chữ người gọi đã gõ,** chỉ giữ SHA-256 trong bộ nhớ. Nếu tính theo tên được ghi thì mọi tên lạ chung một cặp, sau 5 lần thôi ghi dòng và trả lời nhanh hơn tên thật.
+- **Dòng được ghi trên đường trả lời,** không xếp hàng, và không bị huỷ khi người gọi đóng kết nối.
 
 **Tên không có thật không được chép vào kiểm toán,** chỉ ghi `unknown`: người ta hay gõ nhầm mật khẩu vào ô tên, và bảng này không ai xoá được.
 
