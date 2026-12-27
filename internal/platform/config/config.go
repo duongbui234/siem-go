@@ -373,14 +373,17 @@ func (a Archive) validate() []error {
 	return errs
 }
 
-// Biến chỉ siemctl đọc: tài khoản quản trị các kho và mật khẩu cấp cho tài khoản dịch vụ. Tên
-// khai ở đây, không ở siemctl, để siem-go chạy chung shell không coi chúng là biến gõ sai.
+// Biến chỉ siemctl đọc: tài khoản quản trị các kho, mật khẩu cấp cho tài khoản dịch vụ, và tên người đang
+// gõ lệnh. Tên khai ở đây, không ở siemctl, để siem-go chạy chung shell không coi chúng là biến gõ sai.
 const (
 	EnvClickHouseAdminUser     = "SIEM_CLICKHOUSE_ADMIN_USER"
 	EnvClickHouseAdminPassword = "SIEM_CLICKHOUSE_ADMIN_PASSWORD" //nolint:gosec // G101: tên biến môi trường, không phải mật khẩu
 	EnvPostgresAdminDSN        = "SIEM_POSTGRES_ADMIN_DSN"
 	// EnvPasswordPrefix đứng trước tên tài khoản dịch vụ viết hoa: SIEM_PASSWORD_SIEM_WRITER.
 	EnvPasswordPrefix = "SIEM_PASSWORD_"
+	// EnvOperator là tên người đang gõ lệnh, để kiểm toán ghi đúng người khi siemctl chạy trong container, nơi
+	// người dùng của hệ điều hành chỉ là "nonroot". deploy/single/compose.sh đặt nó.
+	EnvOperator = "SIEM_OPERATOR"
 )
 
 // UnknownEnv trả tên các biến SIEM_* trong env (dạng "KEY=value") mà không chương trình nào của
@@ -388,8 +391,8 @@ const (
 // tên biến thì giá trị bị bỏ qua, mà không được thành lỗi vì Kubernetes tự đặt biến SIEM_* theo
 // tên service. Chỉ trả tên, không bao giờ giá trị: biến gõ sai có thể đang mang mật khẩu.
 func UnknownEnv(env []string) []string {
-	// Biến có người đọc mà không phải khoá cấu hình: ba biến của riêng siemctl, và thư mục tệp bí mật.
-	elsewhere := []string{EnvClickHouseAdminUser, EnvClickHouseAdminPassword, EnvPostgresAdminDSN, EnvSecretsDir}
+	// Biến có người đọc mà không phải khoá cấu hình: bốn biến của riêng siemctl, và thư mục tệp bí mật.
+	elsewhere := []string{EnvClickHouseAdminUser, EnvClickHouseAdminPassword, EnvPostgresAdminDSN, EnvOperator, EnvSecretsDir}
 	var unknown []string
 	for _, kv := range env {
 		name, _, ok := strings.Cut(kv, "=")

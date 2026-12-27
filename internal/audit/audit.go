@@ -1,0 +1,124 @@
+// Package audit là bản ghi kiểm toán chỉ thêm của siem-go, móc chuỗi băm (LLD 07 mục 3.6, ADR-0046). Đây là
+// nơi duy nhất viết SQL lên siem.audit_log. Mọi thao tác đổi dữ liệu ghi một dòng trong CÙNG giao dịch với
+// thay đổi đó (Do), nên không có chuyện đổi mà không có dấu, hay có dấu mà không đổi.
+//
+// Mỗi dòng mang mã băm của dòng trước, nên sửa, xoá hay đổi chỗ một dòng ở giữa thì Verify thấy. Nó KHÔNG thấy
+// được hai việc, vì phần còn lại vẫn liền: xoá vài dòng cuối cùng, và tính lại cả chuỗi. Cả hai cần tài khoản quản
+// trị PostgreSQL, và chỉ một bản sao ở ngoài (giai đoạn 3A.3b) mới bắt được.
+package audit
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+)
+
+// Result là thao tác được làm hay bị từ chối.
+type Result string
+
+// Hai kết quả mà bảng nhận. Giá trị rỗng bị bảng từ chối, để quên đặt là thấy ngay.
+const (
+	OK     Result = "ok"
+	Denied Result = "denied"
+)
+
+// Entry là điều người gọi muốn ghi. Số thứ tự, giờ và mã băm do Append điền.
+type Entry struct {
+	Actor  string // "truc-1", "cli:root", "token:static"; không được rỗng
+	Action string // "alert.close", "token.create": chữ thường, ngăn bằng dấu chấm
+	Object string // tên hay mã của thứ bị đụng; rỗng khi là cả bản cài
+	Result Result
+
+	ClientIP  netip.Addr // zero khi là siemctl
+	RequestID string
+
+	// Detail được đổi thành JSON dạng chữ, tối đa 16 KiB. KHÔNG BAO GIỜ mật khẩu, token, khoá hay địa chỉ
+	// webhook: bảng này không ai xoá được, và người đọc kiểm toán không phải người được cầm bí mật.
+	Detail any
+}
+
+// lockKey là khoá advisory theo giao dịch mà mọi bên ghi kiểm toán xếp hàng ở đó, trên mọi tiến trình.
+const lockKey = 7381239
+
+// ErrNoChange được change trả về khi thao tác không đổi gì (bấm "Đóng" hai lần, thu hồi một token đã thu hồi).
+// Do huỷ giao dịch, không ghi dòng nào, và trả nil.
+var ErrNoChange = errors.New("nothing changed")
+
+// Do mở một giao dịch trên db, chạy change trong đó, ghi dòng kiểm toán mà change trả về, rồi COMMIT. change
+// trả lỗi thì không có gì được ghi, cả thay đổi lẫn dòng kiểm toán. Lỗi pgdb.ErrCommitUnknown: không biết đã
+// ghi hay chưa. Đây là cửa mà mọi thao tác đổi dữ liệu đi qua, ở siemctl lẫn api.
+//
+// change chạy một lần, không được tự COMMIT, và không được giữ tx sau khi trả về. Chặn tới khi xong hay ctx huỷ.
+func Do(ctx context.Context, db pgdb.Beginner, change func(tx pgx.Tx) (Entry, error)) error {
+	err := pgdb.Transact(ctx, db, func(tx pgx.Tx) error {
+		entry, err := change(tx)
+		if err != nil {
+			return err
+		}
+		return Append(ctx, tx, entry)
+	})
+	if errors.Is(err, ErrNoChange) {
+		return nil
+	}
+	return err
+}
+
+// selectHead đọc giờ hiện tại của PostgreSQL và dòng cuối, nếu có. LEFT JOIN để bảng trống vẫn ra một dòng.
+const selectHead = `SELECT coalesce(l.seq, 0), l.hash, clock_timestamp()
+FROM (SELECT 1) AS one LEFT JOIN LATERAL (SELECT seq, hash FROM siem.audit_log ORDER BY seq DESC LIMIT 1) AS l ON true`
+
+const insertRow = `INSERT INTO siem.audit_log
+    (seq, at, actor, action, object, result, client_ip, request_id, detail, prev_hash, hash)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
+
+// Append ghi một dòng vào giao dịch đang mở. Gọi CUỐI CÙNG, ngay trước COMMIT: từ đây tới COMMIT, mọi giao
+// dịch kiểm toán khác trong cả cụm phải đứng chờ. tx phải ở READ COMMITTED (mặc định), để câu đọc dòng cuối
+// thấy dòng mà người giữ khoá trước vừa ghi.
+//
+// Ba câu đầu đi chung một lượt nhưng KHÔNG gộp thành một câu: ở READ COMMITTED mỗi câu thấy dữ liệu tại lúc
+// nó bắt đầu, nên gộp khoá với đọc thì phần đọc thấy ảnh chụp trước khi chờ, tức dòng cuối cũ. Hạn
+// idle_in_transaction để một tiến trình bị treo đúng lúc đang giữ khoá không chặn mọi lần đăng nhập và đóng
+// cảnh báo mãi: PostgreSQL cắt phiên của nó sau 10 giây và nhả khoá. Giờ lấy từ PostgreSQL sau khi có khoá, nên
+// không lùi theo số thứ tự dù các máy lệch giờ.
+func Append(ctx context.Context, tx pgx.Tx, e Entry) error {
+	row := Row{Actor: e.Actor, Action: e.Action, Object: e.Object, Result: e.Result, RequestID: e.RequestID, Detail: "{}"}
+	// Bỏ vỏ IPv4-trong-IPv6 và vùng của link-local: inet không giữ vùng, và băm phải đúng thứ đọc lại được.
+	var ip *netip.Addr
+	if a := e.ClientIP.Unmap().WithZone(""); a.IsValid() {
+		ip, row.ClientIP = &a, a.String()
+	}
+	if e.Detail != nil {
+		detail, err := json.Marshal(e.Detail)
+		if err != nil {
+			return fmt.Errorf("encode audit detail of %s: %w", e.Action, err)
+		}
+		row.Detail = string(detail)
+	}
+
+	var prev []byte
+	var batch pgx.Batch
+	batch.Queue("SET LOCAL idle_in_transaction_session_timeout = '10s'")
+	batch.Queue("SELECT pg_advisory_xact_lock($1)", int64(lockKey))
+	batch.Queue(selectHead).QueryRow(func(r pgx.Row) error { return r.Scan(&row.Seq, &prev, &row.At) })
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+		return fmt.Errorf("lock the audit log: %w", err)
+	}
+	row.Seq++
+	if prev == nil {
+		prev = make([]byte, hashSize) // dòng đầu của chuỗi
+	}
+
+	hash := rowHash(row, prev)
+	_, err := tx.Exec(ctx, insertRow, row.Seq, row.At, row.Actor, row.Action, row.Object, string(row.Result), ip,
+		row.RequestID, row.Detail, prev, hash[:])
+	if err != nil {
+		return fmt.Errorf("append %s to the audit log: %w", e.Action, err)
+	}
+	return nil
+}

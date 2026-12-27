@@ -227,7 +227,7 @@ func TestStore_ConcurrentEditsBumpVersion(t *testing.T) {
 				return store.AddIdentity(t.Context(), source.KindCert, [32]byte{0xff, b}, "bastion")
 			},
 			func() error {
-				_, err := store.Revoke(t.Context(), source.KindToken, source.ShortID([32]byte{b}))
+				_, _, err := store.Revoke(t.Context(), source.KindToken, source.ShortID([32]byte{b}))
 				return err
 			})
 	}

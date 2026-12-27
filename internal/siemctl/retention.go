@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"text/tabwriter"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/retention"
@@ -81,12 +84,12 @@ func runRetention(ctx context.Context, args, env []string, in Stdin, out, errOut
 // phải xác nhận; kéo dài và khai lớp mới thì ghi luôn. Số cũ mà người vận hành đã xem đi cùng lệnh ghi:
 // ai đó đổi nó trong lúc đang hỏi thì SetRetention từ chối.
 func (c retentionSet) run(ctx context.Context, env []string, in Stdin, errOut io.Writer) error {
-	store, closeStore, err := adminStore(ctx, env, errOut)
+	conn, closeConn, err := adminConn(ctx, env, errOut)
 	if err != nil {
 		return err
 	}
-	defer closeStore()
-	declared, err := store.Retention(ctx)
+	defer closeConn()
+	declared, err := sourceStore(conn).Retention(ctx)
 	if err != nil {
 		return err
 	}
@@ -105,7 +108,11 @@ func (c retentionSet) run(ctx context.Context, env []string, in Stdin, errOut io
 			return err
 		}
 	}
-	if err := store.SetRetention(ctx, c.class, old, c.days); err != nil {
+	err = audited(ctx, conn, env, "retention.set", "class "+strconv.Itoa(c.class), func(tx pgx.Tx, e *audit.Entry) error {
+		e.Detail = map[string]int{"from": old, "to": c.days}
+		return sourceStore(tx).SetRetention(ctx, c.class, old, c.days)
+	})
+	if err != nil {
 		if errors.Is(err, source.ErrCommitUnknown) {
 			_, _ = fmt.Fprintln(errOut, "warning: the connection was lost while saving: run `siemctl retention show` to see which value is stored")
 		}

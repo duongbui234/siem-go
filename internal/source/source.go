@@ -18,6 +18,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
 // MaxSources là trần số nguồn của một bản cài (LLD 03 mục 5): bản chụp đọc cả bảng, nên bảng phải
@@ -36,9 +38,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrAmbiguous: nhiều danh tính cùng mở đầu bằng mã đã đưa.
 	ErrAmbiguous = errors.New("ambiguous id")
-	// ErrCommitUnknown: mất liên lạc với PostgreSQL đúng lúc COMMIT, nên giao dịch có thể đã được ghi
-	// hoặc chưa. Người gọi phải nói điều đó ra thay vì báo hỏng như mọi lỗi khác.
-	ErrCommitUnknown = errors.New("commit outcome unknown")
+	// ErrCommitUnknown là pgdb.ErrCommitUnknown: không biết COMMIT đã xong chưa.
+	ErrCommitUnknown = pgdb.ErrCommitUnknown
 
 	// Năm lỗi dưới là giá trị người gọi đưa vào bị từ chối, và khi đó chưa có gì được ghi.
 
@@ -264,38 +265,10 @@ func (s *Store) write(ctx context.Context, fn func(pgx.Tx) error) error {
 	})
 }
 
-// transact chạy fn trong một giao dịch; fn lỗi thì huỷ. Viết tay thay cho pgx.BeginFunc để tách lỗi của
-// COMMIT: chỉ ở bước đó mới có chuyện "không biết đã ghi hay chưa", và nó được bọc bằng
-// ErrCommitUnknown.
+// transact chạy fn trong một giao dịch của db (pgdb.Transact). db là một giao dịch đang mở, như khi
+// siemctl ghi kiểm toán cùng thay đổi, thì đây là savepoint.
 func (s *Store) transact(ctx context.Context, fn func(pgx.Tx) error) error {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	// Sau COMMIT thì Rollback không làm gì. Lỗi của nó không thêm được gì cho lỗi đang trả.
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if err := fn(tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		if rolledBack(err) {
-			return err
-		}
-		return fmt.Errorf("%w: %w", ErrCommitUnknown, err)
-	}
-	return nil
-}
-
-// rolledBack báo lỗi của COMMIT có chắc nghĩa là chưa ghi gì không. Chắc khi PostgreSQL trả lời bằng
-// lỗi thường (mức ERROR), khi nó đổi COMMIT thành ROLLBACK, hay khi câu lệnh chưa rời máy này. Mọi
-// trường hợp khác (đứt kết nối, hết hạn, lỗi FATAL) coi là không biết: in một token không dùng được
-// vô hại hơn là giấu một token đã được ghi.
-func rolledBack(err error) bool {
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		return pgErr.SeverityUnlocalized == "ERROR"
-	}
-	return errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err)
+	return pgdb.Transact(ctx, s.db, fn)
 }
 
 // errReserved là ErrBadName kèm luật đặt tên, cho cả tên mà PostgreSQL từ chối lẫn tên Smoke.

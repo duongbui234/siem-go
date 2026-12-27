@@ -170,14 +170,37 @@ var ErrReplaced = errors.New("another request took the place of this one")
 // ErrNotPickedUp là lỗi khi không bản jobs nào nhận yêu cầu. Yêu cầu vẫn còn đó.
 var ErrNotPickedUp = errors.New("no jobs process picked up the request")
 
-// Do đặt một yêu cầu như Ask rồi chờ lượt chạy nhận nó xong, và trả trạng thái sau lượt đó. Cho lệnh quản
-// trị "làm ngay". Không có hạn cho chính lượt chạy, vì đọc bù nhiều thì mất nhiều phút: người gọi muốn thôi
-// chờ thì huỷ ctx, và lượt đó vẫn chạy tiếp trong jobs.
-func Do(ctx context.Context, db DB, job string, request any) (Status, error) {
+// Pending là một yêu cầu đã đặt bằng Submit, đủ để chờ lượt chạy nhận nó.
+type Pending struct {
+	job, asked string // asked là giờ đặt, nhận ra đúng yêu cầu này
+	epoch      int64  // thế hệ quyền lúc đặt, nên lượt nào mang số lớn hơn là lượt đã thấy yêu cầu
+}
+
+// Submit đặt một yêu cầu như Ask và trả thứ để chờ nó. Tách khỏi phần chờ để người gọi đặt yêu cầu trong một
+// giao dịch của mình (siemctl ghi kiểm toán cùng giao dịch đó), COMMIT, rồi mới Wait: bản jobs chỉ thấy yêu cầu
+// sau COMMIT, nên chờ trong giao dịch là chờ mãi.
+func Submit(ctx context.Context, db DB, job string, request any) (Pending, error) {
 	asked, epoch, err := ask(ctx, db, job, request)
+	if err != nil {
+		return Pending{}, err
+	}
+	return Pending{job: job, asked: asked, epoch: epoch}, nil
+}
+
+// Do đặt một yêu cầu rồi chờ lượt chạy nhận nó xong, và trả trạng thái sau lượt đó (Submit rồi Wait).
+func Do(ctx context.Context, db DB, job string, request any) (Status, error) {
+	p, err := Submit(ctx, db, job, request)
 	if err != nil {
 		return Status{}, err
 	}
+	return p.Wait(ctx, db)
+}
+
+// Wait chờ lượt chạy nhận yêu cầu p xong, và trả trạng thái sau lượt đó. Cho lệnh quản trị "làm ngay".
+// Không có hạn cho chính lượt chạy, vì đọc bù nhiều thì mất nhiều phút: người gọi muốn thôi chờ thì huỷ ctx,
+// và lượt đó vẫn chạy tiếp trong jobs.
+func (p Pending) Wait(ctx context.Context, db DB) (Status, error) {
+	job := p.job
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 	for idle := time.Duration(0); ; idle += pollEvery {
@@ -188,11 +211,11 @@ func Do(ctx context.Context, db DB, job string, request any) (Status, error) {
 		switch {
 		case s.asked == "": // chỉ một lượt tốt mới xoá yêu cầu
 			return s.Status, nil
-		case s.asked != asked: // người khác vừa đặt; báo cáo đang có không phải của yêu cầu này
+		case s.asked != p.asked: // người khác vừa đặt; báo cáo đang có không phải của yêu cầu này
 			return s.Status, fmt.Errorf("%w: job %s", ErrReplaced, job)
 		case s.Running:
 			idle = 0
-		case s.epoch > epoch && s.LastError != "": // lượt đang chạy dở lúc đặt mang epoch cũ, không tính
+		case s.epoch > p.epoch && s.LastError != "": // lượt đang chạy dở lúc đặt mang epoch cũ, không tính
 			return s.Status, fmt.Errorf("%w: job %s: %s", ErrRunFailed, job, s.LastError)
 		case idle >= pickupWithin:
 			return s.Status, fmt.Errorf("%w of job %s within %s", ErrNotPickedUp, job, pickupWithin)
@@ -213,8 +236,7 @@ func Ask(ctx context.Context, db DB, job string, request any) error {
 	return err
 }
 
-// ask là thân của Ask và Do. asked là giờ đặt, nhận ra đúng yêu cầu này; epoch là thế hệ quyền lúc đặt, nên
-// lượt nào mang số lớn hơn là lượt đã thấy yêu cầu.
+// ask là thân của Ask và Submit; asked và epoch như ở Pending.
 func ask(ctx context.Context, db DB, job string, request any) (asked string, epoch int64, err error) {
 	body, err := json.Marshal(request)
 	if err != nil {

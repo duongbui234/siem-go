@@ -11,9 +11,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/duongbui234/siem-go/internal/archive"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
@@ -271,7 +273,17 @@ func runArchiveAck(ctx context.Context, args, env []string, in Stdin, out, errOu
 	if answer != strconv.Itoa(len(seen)) {
 		return fmt.Errorf("answer %q is not %d: %w", visible(answer), len(seen), errNotConfirmed)
 	}
-	n, err := archive.Ack(ctx, conn, seen)
+	var n int64
+	err = audited(ctx, conn, env, "archive.ack", "", func(tx pgx.Tx, e *audit.Entry) (err error) {
+		if n, err = archive.Ack(ctx, tx, seen); err != nil {
+			return err
+		}
+		if n == 0 {
+			return audit.ErrNoChange // người khác vừa xác nhận đúng những chỗ này
+		}
+		e.Detail = map[string]int64{"findings": n}
+		return nil
+	})
 	if err != nil {
 		return err
 	}

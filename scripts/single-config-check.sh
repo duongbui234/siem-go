@@ -37,7 +37,7 @@ docker compose -f deploy/single/compose.yaml config --quiet && ok "deploy/single
   || bad "deploy/single/compose.yaml" "docker compose config báo lỗi"
 
 deploy/single/setup.sh "$work/cai" >/dev/null
-SIEM_PASSWORD_SIEM_APP=lab-only-postgres COMPOSE_PROJECT_NAME=khong-phai-toi SINGLE_POSTGRES_PORT=5433 \
+SIEM_PASSWORD_SIEM_APP=lab-only-postgres COMPOSE_PROJECT_NAME=khong-phai-toi SINGLE_POSTGRES_PORT=5433 SIEM_OPERATOR=nguoi-la \
   deploy/single/compose.sh "$work/cai" --profile '*' config --format json >"$work/config.json"
 SIEM_PASSWORD_SIEM_APP=lab-only-postgres \
   deploy/single/compose.sh "$work/cai" config --environment >"$work/env"
@@ -45,6 +45,9 @@ q() { jq -r "$1" "$work/config.json"; }
 
 [ "$(q .name)" = siem-go-single ] && ok "tên dự án siem-go-single" || bad "tên dự án" "thấy '$(q .name)'"
 if grep -q 'lab-only' "$work/env"; then bad "biến của shell" "lọt vào bản cài"; else ok "biến của shell không lọt vào bản cài"; fi
+# Trong container chỉ có người dùng của image, nên tên người gõ lệnh phải đi vào từ máy chủ, cho kiểm toán.
+who=$(q '.services.siemctl.environment.SIEM_OPERATOR')
+[ "$who" = "${SUDO_USER:-$(id -un)}" ] && ok "kiểm toán ghi tên người gõ lệnh trên máy chủ" || bad "SIEM_OPERATOR" "thấy '$who'"
 
 # Cổng: bốn cổng siem-go tự nghe (siem.yaml) cộng ba cổng Compose mở.
 want=$(sed -nE 's/^Kiểu một máy \(`deploy\/single`[^:]*: (.*)\. Kafka của nó không mở.*/\1/p' docs/plan.md | grep -oE '\b[0-9]{4,5}\b' | sort -n | paste -sd' ')

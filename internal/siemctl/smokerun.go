@@ -16,6 +16,7 @@ import (
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/notify"
@@ -117,6 +118,7 @@ func (s stage) run(ctx context.Context, limit time.Duration) (detail string, ok 
 // smokeRun là một lần thử: dòng log của nó và mọi kết nối mà các chặng cần.
 type smokeRun struct {
 	conn   *pgx.Conn
+	env    []string // cho tên người làm trong kiểm toán
 	insp   *kafkax.Inspector
 	kafka  kafkax.Config
 	events *storage.Events
@@ -164,7 +166,7 @@ func smokeThrough(ctx context.Context, args, env []string, out, errOut io.Writer
 		return errors.New("this database has no install id: run siemctl migrate up")
 	}
 
-	r := &smokeRun{conn: conn, kafka: kafkax.Config{Brokers: cfg.Kafka.Brokers, ClientID: "siemctl"}, ends: map[string]kafkax.Bounds{}, told: map[string]bool{}}
+	r := &smokeRun{conn: conn, env: env, kafka: kafkax.Config{Brokers: cfg.Kafka.Brokers, ClientID: "siemctl"}, ends: map[string]kafkax.Bounds{}, told: map[string]bool{}}
 	if r.door, err = monitor.NewHTTPDoor(cfg.Probe.URL, cfg.Probe.CAFile, cfg.Probe.Token); err != nil {
 		return &UsageError{Err: err}
 	}
@@ -182,17 +184,22 @@ func smokeThrough(ctx context.Context, args, env []string, out, errOut io.Writer
 	r.write(identity.ID)
 
 	err = runStages(ctx, out, r.stages(kafkax.NewNames(cfg.Kafka.TopicPrefix)), *wait)
-	return errors.Join(err, closeSmokeAlerts(context.WithoutCancel(ctx), alert.NewStore(conn)))
+	return errors.Join(err, closeSmokeAlerts(context.WithoutCancel(ctx), conn, env))
 }
 
-// closeSmokeAlerts đóng mọi cảnh báo còn mở của luật thử. Không chỉ của lần này: lần trước dừng ở chặng giữa thì dòng log của nó vẫn đi tiếp, và cảnh báo hiện ra sau khi lệnh đã thoát.
-func closeSmokeAlerts(ctx context.Context, alerts *alert.Store) error {
-	open, err := alerts.OpenOf(ctx, smokeRule)
+// closeSmokeAlerts đóng mọi cảnh báo còn mở của luật thử, mỗi cái một dòng kiểm toán "alert.close". Không chỉ của lần này: lần trước dừng ở chặng giữa thì dòng log của nó vẫn đi tiếp, và cảnh báo hiện ra sau khi lệnh đã thoát.
+func closeSmokeAlerts(ctx context.Context, conn *pgx.Conn, env []string) error {
+	open, err := alert.NewStore(conn).OpenOf(ctx, smokeRule)
 	if err != nil {
 		return err
 	}
 	for _, id := range open {
-		if _, err := alerts.CloseAlert(ctx, id, alert.Benign, smokeNote); err != nil {
+		err := audited(ctx, conn, env, "alert.close", id, func(tx pgx.Tx, e *audit.Entry) error {
+			e.Detail = map[string]string{"verdict": string(alert.Benign), "by": "siemctl smoke"}
+			_, err := alert.NewStore(tx).CloseAlert(ctx, id, alert.Benign, smokeNote)
+			return err
+		})
+		if err != nil {
 			return fmt.Errorf("close the test alert %s: %w", id, err)
 		}
 	}
@@ -356,7 +363,7 @@ func (r *smokeRun) testChannel(ctx context.Context, name string) (answer, error)
 	if r.told[name] {
 		return answer{state: passed}, nil
 	}
-	switch _, err := notify.Test(ctx, r.conn, name, smokeTell); {
+	switch _, err := sendTest(ctx, r.conn, r.env, name, smokeTell); {
 	case errors.Is(err, notify.ErrNotSent):
 		return answer{broken, "kênh " + name + ": " + err.Error()}, nil
 	case err != nil:

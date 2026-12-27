@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/reconcile"
 )
@@ -43,14 +45,34 @@ func runReconcile(ctx context.Context, args, env []string, out, errOut io.Writer
 	var s lease.Status
 	switch args[0] {
 	case "ack":
-		l, err := reconcile.Ack(ctx, conn)
+		var l reconcile.Losses
+		err := audited(ctx, conn, env, "reconcile.ack", "", func(tx pgx.Tx, e *audit.Entry) (err error) {
+			if l, err = reconcile.Ack(ctx, tx); err != nil {
+				return err
+			}
+			if l.Events == 0 {
+				return audit.ErrNoChange
+			}
+			e.Detail = map[string]int64{"ranges": l.Ranges, "events": l.Events}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
 		return printAck(out, l)
 	case "run":
+		// Đặt yêu cầu cùng dòng kiểm toán, COMMIT, rồi mới chờ: jobs chỉ thấy yêu cầu sau COMMIT.
+		var pending lease.Pending
+		err := audited(ctx, conn, env, "reconcile.run", "", func(tx pgx.Tx, e *audit.Entry) (err error) {
+			e.Detail = asked
+			pending, err = lease.Submit(ctx, tx, reconcile.JobName, asked)
+			return err
+		})
+		if err != nil {
+			return err
+		}
 		_, _ = fmt.Fprintln(errOut, "Đã nhờ jobs đối soát, đang chờ kết quả…")
-		if s, err = lease.Do(ctx, conn, reconcile.JobName, asked); err != nil {
+		if s, err = pending.Wait(ctx, conn); err != nil {
 			return err
 		}
 	default:

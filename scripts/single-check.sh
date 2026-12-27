@@ -159,6 +159,12 @@ siemctl token create may-thu 2>/dev/null >"$work/token" # token ra stdout, lời
 "$dir/siemctl" source list 2>/dev/null | grep -q may-thu && ok "siemctl của bản cài chạy được" || bad "siemctl" "source list không thấy nguồn vừa tạo"
 said=$("$dir/siemctl" backup status 2>&1) || true
 grep -q 'chưa bật sao lưu' <<<"$said" && ok "backup status nói chưa bật sao lưu" || bad "backup status" "$said"
+# Lệnh đổi trạng thái chạy trong container phải ghi vào sổ kiểm toán tên người gõ trên máy chủ, không phải tài khoản của
+# container (distroless chạy bằng uid 65532, nên rơi về đó là mất hẳn câu "ai làm").
+who=${SUDO_USER:-$(id -un)}
+said=$("$dir/siemctl" audit list 2>/dev/null) || true
+grep -F "cli:$who " <<<"$said" | grep -q 'source.create' && ok "sổ kiểm toán ghi đúng người gõ lệnh" || bad "người trong sổ kiểm toán" "không thấy dòng source.create của cli:$who: $said"
+"$dir/siemctl" audit verify >"$work/verify.log" 2>&1 && ok "chuỗi kiểm toán còn nguyên" || bad "audit verify" "$(cat "$work/verify.log")"
 said=$("$dir/siemctl" backup run 2>&1) && bad "backup run" "chạy khi chưa có chỗ sao lưu" || {
   grep -q 'archive_mode is off' <<<"$said" && ok "backup run từ chối khi chưa có chỗ sao lưu" || bad "backup run" "$said"; }
 for _ in $(seq 30); do

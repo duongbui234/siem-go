@@ -247,6 +247,8 @@ services:
     environment:
       SIEM_SECRETS_DIR: /run/secrets
       SIEM_CLICKHOUSE_ADMIN_USER: siem_admin
+      # Người đang gõ lệnh, cho kiểm toán (compose.sh đặt).
+      SIEM_OPERATOR: ${SINGLE_OPERATOR:-}
       # Cho `siemctl smoke`: gửi một dòng log vào chính cửa nhận này.
       SIEM_PROBE_URL: https://127.0.0.1:${SINGLE_INGEST_PORT:-8445}/ingest
       SIEM_PROBE_CA_FILE: /etc/siem-go/certs/ca.crt

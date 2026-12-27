@@ -128,6 +128,7 @@ Người đọc: biết TypeScript và NestJS, đang học Go. `docs/hoc/` là t
 | Bài | Khái niệm chính |
 |---|---|
 | 01 `quyen-o-database` | Quyền theo cột của PostgreSQL thay cho `if`, test đăng nhập bằng từng role, `errors.Join` khi thiếu nhiều cấu hình |
+| 02 `chuoi-bam` | `crypto/sha256`, ghép trường có độ dài, khoá advisory theo giao dịch, `Begin` trên `pgx.Tx` là savepoint |
 
 Bảng dưới là dự kiến của kế hoạch cũ ("lát cắt 1", đã ngừng 22/12/2026). Phần lớn khái niệm dùng lại ở giai đoạn 0 và 1, số bài sẽ khác.
 

@@ -138,7 +138,7 @@ func TestLoader_ReadsWholeTable(t *testing.T) {
 	if err := store.AddIdentity(t.Context(), source.KindCert, source.Hash{2}, "web-09"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Revoke(t.Context(), source.KindCert, source.ShortID(source.Hash{2})); err != nil {
+	if _, _, err := store.Revoke(t.Context(), source.KindCert, source.ShortID(source.Hash{2})); err != nil {
 		t.Fatal(err)
 	}
 
@@ -170,7 +170,7 @@ func TestSnapshot_RevokeLastToken_INV09(t *testing.T) {
 	t.Parallel()
 	admin, store := installed(t)
 	h, _ := runHolder(t, appPool(t, admin))
-	if _, err := store.Revoke(t.Context(), source.KindToken, source.ShortID(source.Hash{1})); err != nil {
+	if _, _, err := store.Revoke(t.Context(), source.KindToken, source.ShortID(source.Hash{1})); err != nil {
 		t.Fatal(err)
 	}
 	refresh(t, h)

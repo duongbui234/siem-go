@@ -8,7 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/duongbui234/siem-go/internal/archive"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/platform/buildinfo"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/install"
@@ -125,7 +128,11 @@ func checkKit(ctx context.Context, env []string, where recovery.Places, in Stdin
 	})
 	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer done()
-	if err := errors.Join(checkErr, recovery.RecordKit(rctx, conn, checkErr)); err != nil {
+	record := audited(rctx, conn, env, "backup.kit_check", "", func(tx pgx.Tx, e *audit.Entry) error {
+		e.Detail = map[string]any{"ok": checkErr == nil}
+		return recovery.RecordKit(rctx, tx, checkErr)
+	})
+	if err := errors.Join(checkErr, record); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(out, "Phiếu đúng: khoá bản cài khớp, đã giải mã được tệp sự kiện mới nhất và đọc được bản sao lưu PostgreSQL. Lần kiểm kế: trong 90 ngày.")

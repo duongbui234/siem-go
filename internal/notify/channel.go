@@ -350,30 +350,54 @@ const (
 // ErrNotSent là lỗi khi tin thử không tới nơi; câu lỗi mang loại lỗi của kênh.
 var ErrNotSent = errors.New("the test message was not sent")
 
-// Test đưa một tin thử vào hộp chờ và chờ target jobs gửi nó, tối đa within. Đi qua jobs chứ không gửi từ đây: thứ cần biết là khoá, mạng và mật khẩu ở chỗ jobs chạy có đúng không. Không gửi được thì tin thử bị bỏ, để nó không tới
-// nơi vào ba giờ sau. Trả mã gửi. Cần tài khoản quản trị.
-func Test(ctx context.Context, db DB, name string, within time.Duration) (uuid.UUID, error) {
+// TestMessage là một tin thử đã nằm trong hộp chờ, chưa biết có tới nơi không.
+type TestMessage struct {
+	ID       uuid.UUID
+	channel  string
+	failures int // số lần kênh đã hỏng liền trước khi có tin này
+}
+
+// QueueTest đưa một tin thử cho kênh name vào hộp chờ. Tách khỏi phần chờ (Await) để người gọi đưa nó vào trong
+// một giao dịch của mình (siemctl ghi kiểm toán cùng giao dịch đó): jobs chỉ thấy tin sau COMMIT. Cần tài
+// khoản quản trị. Lỗi: ErrNotFound, và ErrNotSent khi kênh đang tắt.
+func QueueTest(ctx context.Context, db DB, name string) (TestMessage, error) {
 	c, err := Find(ctx, db, name)
 	if err != nil {
-		return uuid.Nil, err
+		return TestMessage{}, err
 	}
 	if !c.Enabled {
-		return uuid.Nil, fmt.Errorf("%w: channel %q is disabled", ErrNotSent, name)
+		return TestMessage{}, fmt.Errorf("%w: channel %q is disabled", ErrNotSent, name)
 	}
-	id := uuid.New()
+	m := TestMessage{ID: uuid.New(), channel: name, failures: c.Failures}
 	if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, wakeChannel, c.ID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, insertTest, id, c.ID)
+		_, err := tx.Exec(ctx, insertTest, m.ID, c.ID)
 		return err
 	}); err != nil {
-		return uuid.Nil, fmt.Errorf("queue a test message: %w", err)
+		return TestMessage{}, fmt.Errorf("queue a test message for channel %q: %w", name, err)
 	}
-	if err := awaitTest(ctx, db, id, c.Failures, within); err != nil {
-		return id, errors.Join(err, dropOne(ctx, db, id))
+	return m, nil
+}
+
+// Await chờ target jobs gửi tin thử, tối đa within. Không gửi được thì tin thử bị bỏ, để nó không tới nơi vào ba
+// giờ sau.
+func (m TestMessage) Await(ctx context.Context, db DB, within time.Duration) error {
+	if err := awaitTest(ctx, db, m.ID, m.failures, within); err != nil {
+		return errors.Join(err, dropOne(ctx, db, m.ID))
 	}
-	return id, nil
+	return nil
+}
+
+// Test đưa một tin thử vào hộp chờ và chờ target jobs gửi nó, tối đa within (QueueTest rồi Await). Đi qua jobs
+// chứ không gửi từ đây: thứ cần biết là khoá, mạng và mật khẩu ở chỗ jobs chạy có đúng không. Trả mã gửi.
+func Test(ctx context.Context, db DB, name string, within time.Duration) (uuid.UUID, error) {
+	m, err := QueueTest(ctx, db, name)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return m.ID, m.Await(ctx, db, within)
 }
 
 // awaitTest chờ tin thử id tới nơi, tối đa within; before là số lần kênh đã hỏng liền trước khi có nó. Câu hỏi không bị huỷ theo ctx: huỷ giữa một câu thì pgx đóng luôn kết nối, và siemctl chỉ có một kết nối để bỏ tin thử.

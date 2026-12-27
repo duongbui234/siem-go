@@ -14,7 +14,11 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/source"
 )
 
@@ -186,21 +190,21 @@ func runIdentity(ctx context.Context, kind source.Kind, args, env []string, out,
 			return &UsageError{Err: err}
 		}
 	}
-	store, closeStore, err := adminStore(ctx, env, errOut)
+	conn, closeConn, err := adminConn(ctx, env, errOut)
 	if err != nil {
 		return err
 	}
-	defer closeStore()
+	defer closeConn()
 
 	switch cmd.verb {
 	case "create":
-		return createToken(ctx, store, cmd.sourceID, out, errOut)
+		return createToken(ctx, conn, env, "token.create", cmd.sourceID, nil, out, errOut)
 	case "add":
-		return addCertificate(ctx, store, source.Sum(der), cmd.sourceID, errOut)
+		return addCertificate(ctx, conn, env, source.Sum(der), cmd.sourceID, errOut)
 	case "revoke":
-		return revokeIdentity(ctx, store, kind, cmd.id, errOut)
+		return revokeIdentity(ctx, conn, env, kind, cmd.id, errOut)
 	default: // "list": parseIdentityCommand không nhận từ nào khác
-		ids, err := store.Identities(ctx, kind)
+		ids, err := sourceStore(conn).Identities(ctx, kind)
 		if err != nil {
 			return err
 		}
@@ -208,13 +212,25 @@ func runIdentity(ctx context.Context, kind source.Kind, args, env []string, out,
 	}
 }
 
-// createToken sinh token, ghi mã băm của nó, rồi mới in token ra out đúng một lần. Ghi trước in sau:
-// token chưa được ghi thì không được hiện. Ngoại lệ là khi không biết đã ghi hay chưa: khi đó in kèm
-// cảnh báo, vì nếu đã ghi mà không in thì không ai còn lấy lại được nó.
-func createToken(ctx context.Context, store *source.Store, sourceID string, out, errOut io.Writer) error {
+// createToken sinh token, ghi mã băm của nó cùng dòng kiểm toán action, rồi mới in token ra out đúng một lần.
+// Ghi trước in sau: token chưa được ghi thì không được hiện. Ngoại lệ là khi không biết đã ghi hay chưa: khi đó in
+// kèm cảnh báo, vì nếu đã ghi mà không in thì không ai còn lấy lại được nó. prepare, khi khác nil, chạy trước trong
+// cùng giao dịch, cho `smoke setup` tạo nguồn của nó. Token không vào dòng kiểm toán, chỉ mã ngắn của nó.
+func createToken(ctx context.Context, db pgdb.Beginner, env []string, action, sourceID string,
+	prepare func(*source.Store) error, out, errOut io.Writer,
+) error {
 	token := source.NewToken()
 	sum := source.Sum([]byte(token))
-	err := store.AddIdentity(ctx, source.KindToken, sum, sourceID)
+	err := audited(ctx, db, env, action, source.ShortID(sum), func(tx pgx.Tx, e *audit.Entry) error {
+		store := sourceStore(tx)
+		if prepare != nil {
+			if err := prepare(store); err != nil {
+				return err
+			}
+		}
+		e.Detail = map[string]string{"source": sourceID}
+		return store.AddIdentity(ctx, source.KindToken, sum, sourceID)
+	})
 	if err != nil && !errors.Is(err, source.ErrCommitUnknown) {
 		return err
 	}
@@ -231,8 +247,12 @@ func createToken(ctx context.Context, store *source.Store, sourceID string, out,
 }
 
 // addCertificate gắn chứng chỉ có mã băm sum cho nguồn.
-func addCertificate(ctx context.Context, store *source.Store, sum [32]byte, sourceID string, errOut io.Writer) error {
-	if err := store.AddIdentity(ctx, source.KindCert, sum, sourceID); err != nil {
+func addCertificate(ctx context.Context, db pgdb.Beginner, env []string, sum [32]byte, sourceID string, errOut io.Writer) error {
+	err := audited(ctx, db, env, "cert.add", source.ShortID(sum), func(tx pgx.Tx, e *audit.Entry) error {
+		e.Detail = map[string]string{"source": sourceID}
+		return sourceStore(tx).AddIdentity(ctx, source.KindCert, sum, sourceID)
+	})
+	if err != nil {
 		if errors.Is(err, source.ErrCommitUnknown) {
 			_, _ = fmt.Fprintf(errOut, "warning: the connection was lost while saving certificate %s: "+
 				"check with `siemctl source cert list`\n", source.ShortID(sum))
@@ -244,13 +264,26 @@ func addCertificate(ctx context.Context, store *source.Store, sum [32]byte, sour
 }
 
 // revokeIdentity thu hồi danh tính có mã mở đầu bằng id, và nói đúng danh tính nào đã bị thu hồi, từ
-// lúc nào: thu hồi lần hai in thời điểm của lần đầu.
-func revokeIdentity(ctx context.Context, store *source.Store, kind source.Kind, id string, errOut io.Writer) error {
-	noun, list := "token", "siemctl token list"
+// lúc nào: thu hồi lần hai in thời điểm của lần đầu, và không ghi dòng kiểm toán thứ hai.
+func revokeIdentity(ctx context.Context, db pgdb.Beginner, env []string, kind source.Kind, id string, errOut io.Writer) error {
+	noun, list, action := "token", "siemctl token list", "token.revoke"
 	if kind == source.KindCert {
-		noun, list = "certificate", "siemctl source cert list"
+		noun, list, action = "certificate", "siemctl source cert list", "cert.revoke"
 	}
-	found, err := store.Revoke(ctx, kind, id)
+	var found source.Identity
+	err := audited(ctx, db, env, action, "", func(tx pgx.Tx, e *audit.Entry) error {
+		var now bool
+		var err error
+		if found, now, err = sourceStore(tx).Revoke(ctx, kind, id); err != nil {
+			return err
+		}
+		if !now {
+			return audit.ErrNoChange
+		}
+		e.Object = source.ShortID(found.Sum)
+		e.Detail = map[string]string{"source": found.SourceID, "revoked_at": found.RevokedAt.UTC().Format(time.RFC3339)}
+		return nil
+	})
 	if err != nil {
 		if errors.Is(err, source.ErrCommitUnknown) {
 			_, _ = fmt.Fprintf(errOut, "warning: the connection was lost while revoking %s %s: "+

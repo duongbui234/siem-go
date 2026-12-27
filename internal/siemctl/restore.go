@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/archive"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -81,7 +82,11 @@ func runRestore(ctx context.Context, args, env []string, out, errOut io.Writer) 
 	v, runErr := recovery.Verify(vctx, cfg)
 	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer done()
-	if err := errors.Join(runErr, recovery.RecordVerify(rctx, conn, v, runErr)); err != nil {
+	record := audited(rctx, conn, env, "restore.verify", "", func(tx pgx.Tx, e *audit.Entry) error {
+		e.Detail = map[string]any{"ok": runErr == nil}
+		return recovery.RecordVerify(rctx, tx, v, runErr)
+	})
+	if err := errors.Join(runErr, record); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(out, v)

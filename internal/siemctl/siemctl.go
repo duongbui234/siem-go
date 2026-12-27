@@ -1,4 +1,5 @@
-// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Mười ba nhóm lệnh:
+// Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Mọi lệnh đổi dữ liệu trong
+// PostgreSQL ghi một dòng kiểm toán trong cùng giao dịch (audited, LLD 07 mục 3.6). Mười bốn nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl source health` nói nguồn nào im hay gửi log hỏng (LLD 06 mục 3.6), `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
@@ -13,6 +14,7 @@
 // `siemctl issues` nói siem-go đang hỏng gì, từ bao giờ (LLD 06 mục 3.1). `siemctl smoke setup` tạo nguồn và token cho sự kiện thử,
 // `smoke status` nói bao nhiêu phần sự kiện thử được nhận và tìm thấy kịp (mục 3.3), còn `siemctl smoke` không thôi thì đi thử cả đường từ cửa nhận tới tin báo (mục 3.10).
 // `siemctl notify` khai kênh gửi tin ra ngoài và xem hộp thư chờ (mục 3.7).
+// `siemctl audit list` xem kiểm toán, `audit verify` kiểm chuỗi băm của nó (LLD 07 mục 3.6).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl, hay tệp cùng tên trong SIEM_SECRETS_DIR (config.WithSecretFiles).
 package siemctl
@@ -31,6 +33,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -82,6 +85,8 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl smoke [-config path] [-wait <duration>]
        siemctl smoke setup
        siemctl smoke status
+       siemctl audit list [-last <n>]
+       siemctl audit verify
        siemctl query [-config path] -from <time> [-to <time>] '<query>'
        siemctl rule validate [dir]
        siemctl rule status`
@@ -159,6 +164,8 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runQuery(ctx, args[1:], env, out, errOut)
 		case "rule":
 			return runRule(ctx, args[1:], env, out, errOut)
+		case "audit":
+			return runAudit(ctx, args[1:], env, out, errOut)
 		}
 	}
 	return &UsageError{Err: errors.New(usage)}
@@ -212,6 +219,7 @@ func warnUnknownEnv(ctx context.Context, log *slog.Logger, env []string) {
 }
 
 type migrateConfig struct {
+	env               []string // cho tên người làm trong kiểm toán
 	install           config.Install
 	kafka             kafkax.Config
 	topics            kafkax.Names
@@ -245,6 +253,7 @@ func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, err
 		missing = append(missing, "SIEM_KAFKA_BROKERS")
 	}
 	cfg := migrateConfig{
+		env:     env,
 		install: shared.Install,
 		kafka:   kafkax.Config{Brokers: shared.Kafka.Brokers, ClientID: "siemctl"},
 		topics:  kafkax.NewNames(shared.Kafka.TopicPrefix),
@@ -359,6 +368,14 @@ func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, lo
 			return err
 		}
 	}
+	// Ghi sau cùng: tới đây mọi phần đã xong, kể cả phần ngoài PostgreSQL, vốn không chung giao dịch được.
+	err = audited(ctx, admin, cfg.env, "migrate.up", "", func(_ pgx.Tx, e *audit.Entry) error {
+		e.Detail = map[string]any{"clickhouse": latest(chv), "postgres": pgv}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("the migration is applied but was not recorded in the audit log: %w", err)
+	}
 	report(out, cfg.clickhouse.Database, chv, pgv)
 	reportTopics(out, cfg.install, changes)
 	if plan.printID {
@@ -418,18 +435,51 @@ func down(ctx context.Context, cfg migrateConfig, out io.Writer, log *slog.Logge
 	if err != nil {
 		return fmt.Errorf("postgres: %w", err)
 	}
+	if err := recordDown(ctx, cfg, latest(chv), pgv, log); err != nil {
+		return err
+	}
 	report(out, cfg.clickhouse.Database, chv, pgv)
+	return nil
+}
+
+// recordDown ghi dòng kiểm toán "migrate.down". Bước vừa gỡ có thể chính là bước tạo bảng kiểm toán: khi đó
+// không còn chỗ ghi, và cũng không còn dòng cũ nào, nên chỉ nói ra ở log.
+func recordDown(ctx context.Context, cfg migrateConfig, clickhouse int, postgres map[string]int64, log *slog.Logger) error {
+	admin, err := connectAdmin(ctx, cfg.postgresAdmin)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = admin.Close(context.WithoutCancel(ctx)) }()
+	var exists bool
+	if err := admin.QueryRow(ctx, "SELECT to_regclass('siem.audit_log') IS NOT NULL").Scan(&exists); err != nil {
+		return fmt.Errorf("look for the audit log: %w", err)
+	}
+	if !exists {
+		log.WarnContext(ctx, "this step removed the audit log, so it is not recorded")
+		return nil
+	}
+	err = audited(ctx, admin, cfg.env, "migrate.down", "", func(_ pgx.Tx, e *audit.Entry) error {
+		e.Detail = map[string]any{"clickhouse": clickhouse, "postgres": postgres}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("the migration is rolled back but was not recorded in the audit log: %w", err)
+	}
 	return nil
 }
 
 // report in phiên bản đang áp của mỗi kho, để người vận hành thấy migrate đã tới đâu.
 func report(out io.Writer, db string, ch []int, pg map[string]int64) {
-	last := 0
-	if len(ch) > 0 {
-		last = ch[len(ch)-1]
-	}
-	_, _ = fmt.Fprintf(out, "clickhouse %s: version %d\n", db, last)
+	_, _ = fmt.Fprintf(out, "clickhouse %s: version %d\n", db, latest(ch))
 	for _, s := range slices.Sorted(maps.Keys(pg)) {
 		_, _ = fmt.Fprintf(out, "postgres %s: version %d\n", s, pg[s])
 	}
+}
+
+// latest trả phiên bản ClickHouse cao nhất đang áp; 0 khi chưa áp gì.
+func latest(versions []int) int {
+	if len(versions) == 0 {
+		return 0
+	}
+	return versions[len(versions)-1]
 }

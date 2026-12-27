@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/duongbui234/siem-go/internal/monitor"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/source"
 )
 
@@ -27,7 +28,7 @@ func runSmoke(ctx context.Context, args, env []string, out, errOut io.Writer) er
 	}
 	defer closeConn()
 	if args[0] == "setup" {
-		return smokeSetup(ctx, source.NewStore(conn, []string{monitor.ProbeParser}), out, errOut)
+		return smokeSetup(ctx, conn, env, out, errOut)
 	}
 	a, err := monitor.ReadAvailability(ctx, conn)
 	if err != nil {
@@ -37,12 +38,12 @@ func runSmoke(ctx context.Context, args, env []string, out, errOut io.Writer) er
 	return err
 }
 
-// smokeSetup tạo nguồn smoke nếu chưa có, rồi một token mới cho nó, in ra out đúng một lần như `token create`. Chạy lại thì có thêm một token; cái cũ vẫn dùng được tới khi bị thu hồi, để đổi token mà không hở lúc nào.
-func smokeSetup(ctx context.Context, store *source.Store, out, errOut io.Writer) error {
-	if err := store.EnsureSmoke(ctx, monitor.ProbeParser); err != nil {
-		return err
-	}
-	if err := createToken(ctx, store, source.Smoke, out, errOut); err != nil {
+// smokeSetup tạo nguồn smoke nếu chưa có, cùng một token mới cho nó, trong một giao dịch và một dòng kiểm toán
+// "smoke.setup", rồi in token ra out đúng một lần như `token create`. Chạy lại thì có thêm một token; cái cũ vẫn
+// dùng được tới khi bị thu hồi, để đổi token mà không hở lúc nào.
+func smokeSetup(ctx context.Context, db pgdb.Beginner, env []string, out, errOut io.Writer) error {
+	ensure := func(store *source.Store) error { return store.EnsureSmoke(ctx, monitor.ProbeParser) }
+	if err := createToken(ctx, db, env, "smoke.setup", source.Smoke, ensure, out, errOut); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(errOut, "give it to the jobs target as SIEM_PROBE_TOKEN, with SIEM_PROBE_URL naming the ingest door; tokens made earlier still work, see `siemctl token list`")

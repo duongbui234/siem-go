@@ -275,6 +275,16 @@ linters:
             - github.com/duongbui234/siem-go/internal/notify
             - github.com/duongbui234/siem-go/internal/lease # việc nền báo kênh đang hỏng
             - github.com/duongbui234/siem-go/internal/platform
+        # audit là nền của mọi thao tác ghi: siemctl, api và auth đều gọi nó, nên nó không biết ai cả.
+        audit:
+          files: ["**/internal/audit/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "audit chỉ biết platform; bên gọi đưa giao dịch và nội dung dòng vào"
+          allow:
+            - github.com/duongbui234/siem-go/internal/audit
+            - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
           files: ["**/internal/detect/**", "!$test"]

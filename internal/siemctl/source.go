@@ -13,9 +13,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/source"
 )
 
@@ -103,16 +105,6 @@ func (c sourceCommand) newSource() source.Source {
 	return src
 }
 
-// adminStore trả Store trên một kết nối quản trị (adminConn) cùng hàm đóng nó. Dùng cho mọi lệnh
-// đọc hay ghi bảng nguồn.
-func adminStore(ctx context.Context, env []string, errOut io.Writer) (*source.Store, func(), error) {
-	conn, closeConn, err := adminConn(ctx, env, errOut)
-	if err != nil {
-		return nil, nil, err
-	}
-	return source.NewStore(conn, normalize.ParserNames()), closeConn, nil
-}
-
 // adminConn nối PostgreSQL bằng tài khoản quản trị (SIEM_POSTGRES_ADMIN_DSN) và trả kết nối cùng hàm
 // đóng nó. Thiếu biến là lỗi dùng sai, trả trước khi nối.
 func adminConn(ctx context.Context, env []string, errOut io.Writer) (*pgx.Conn, func(), error) {
@@ -143,27 +135,39 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 	if err != nil {
 		return &UsageError{Err: err}
 	}
-	store, closeStore, err := adminStore(ctx, env, errOut)
+	conn, closeConn, err := adminConn(ctx, env, errOut)
 	if err != nil {
 		return err
 	}
-	defer closeStore()
+	defer closeConn()
 
 	switch cmd.verb {
 	case "create":
-		if err := store.CreateSource(ctx, cmd.newSource()); err != nil {
+		src := cmd.newSource()
+		err := audited(ctx, conn, env, "source.create", src.ID, func(tx pgx.Tx, e *audit.Entry) error {
+			e.Detail = map[string]any{
+				"parser": src.Parser, "timezone": src.Timezone, "storage_class": src.StorageClass,
+				"silent_after": durationText(src.SilentAfter),
+			}
+			return sourceStore(tx).CreateSource(ctx, src)
+		})
+		if err != nil {
 			return asUsage(err)
 		}
 		_, _ = fmt.Fprintf(errOut, "source %s created\n", cmd.id)
 	case "update":
-		if err := store.UpdateSource(ctx, cmd.id, cmd.change); err != nil {
+		err := audited(ctx, conn, env, "source.update", cmd.id, func(tx pgx.Tx, e *audit.Entry) error {
+			e.Detail = changeDetail(cmd.change)
+			return sourceStore(tx).UpdateSource(ctx, cmd.id, cmd.change)
+		})
+		if err != nil {
 			return asUsage(err)
 		}
 		_, _ = fmt.Fprintf(errOut, "source %s updated\n", cmd.id)
 	case "confirm":
-		return confirmSources(ctx, store, errOut)
+		return confirmSources(ctx, conn, env, errOut)
 	default: // "list": parseSourceCommand không nhận từ nào khác
-		sources, err := store.Sources(ctx)
+		sources, err := sourceStore(conn).Sources(ctx)
 		if err != nil {
 			return err
 		}
@@ -172,10 +176,45 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 	return nil
 }
 
+// sourceStore trả Store trên db với mọi parser của binary. db là kết nối quản trị, hay giao dịch kiểm toán đang
+// mở trên nó.
+func sourceStore(db source.DB) *source.Store { return source.NewStore(db, normalize.ParserNames()) }
+
+// durationText viết một ngưỡng cho chi tiết kiểm toán; nil, tức không canh, thành nil (null trong JSON).
+func durationText(d *time.Duration) any {
+	if d == nil {
+		return nil
+	}
+	return d.String()
+}
+
+// changeDetail là chi tiết kiểm toán của `source update`: đúng các cờ người vận hành đã gõ và giá trị mới.
+func changeDetail(c source.Change) map[string]any {
+	detail := map[string]any{}
+	if c.Parser != nil {
+		detail["parser"] = *c.Parser
+	}
+	if c.Timezone != nil {
+		detail["timezone"] = *c.Timezone
+	}
+	if c.StorageClass != nil {
+		detail["storage_class"] = *c.StorageClass
+	}
+	if c.SilentAfter != nil {
+		detail["silent_after"] = durationText(*c.SilentAfter)
+	}
+	return detail
+}
+
 // confirmSources chạy `siemctl source confirm`: chấp nhận bảng hiện tại dù nó nhỏ hơn nhiều bản tiến
 // trình đang giữ, và nói rõ đang chấp nhận bao nhiêu dòng.
-func confirmSources(ctx context.Context, store *source.Store, errOut io.Writer) error {
-	c, err := store.Confirm(ctx)
+func confirmSources(ctx context.Context, db pgdb.Beginner, env []string, errOut io.Writer) error {
+	var c source.Counts
+	err := audited(ctx, db, env, "source.confirm", "", func(tx pgx.Tx, e *audit.Entry) (err error) {
+		c, err = sourceStore(tx).Confirm(ctx)
+		e.Detail = map[string]any{"version": c.Version, "sources": c.Sources, "identities": c.Identities}
+		return err
+	})
 	if err != nil {
 		if errors.Is(err, source.ErrCommitUnknown) {
 			_, _ = fmt.Fprintln(errOut, "warning: the connection was lost while confirming: run `siemctl source confirm` again")

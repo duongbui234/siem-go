@@ -7,8 +7,12 @@ import (
 	"io"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
 	"github.com/duongbui234/siem-go/internal/recovery"
 )
@@ -84,13 +88,21 @@ func runBackupRun(ctx context.Context, args, env []string, out, errOut io.Writer
 	// WithoutCancel: Ctrl-C hay hết hạn thì "lượt này hỏng" vẫn phải được ghi lại.
 	rctx, done := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer done()
-	if err := errors.Join(runErr, recovery.RecordBackup(rctx, conn, b, runErr)); err != nil {
+	if err := errors.Join(runErr, recordBackup(rctx, conn, env, b, runErr)); err != nil {
 		return err
 	}
 	p := &printer{w: out}
 	p.printf("Đã sao lưu: %s, %.1f MB trên kho, mất %s. Đang giữ %d bản.\n", b.Label, float64(b.Bytes)/1e6, b.Stop.Sub(b.Start), b.Count)
 	printRepo(p, b)
 	return p.err
+}
+
+// recordBackup ghi kết quả một lượt sao lưu, tốt hay hỏng, cùng dòng kiểm toán "backup.run".
+func recordBackup(ctx context.Context, db pgdb.Beginner, env []string, b recovery.Backup, runErr error) error {
+	return audited(ctx, db, env, "backup.run", "", func(tx pgx.Tx, e *audit.Entry) error {
+		e.Detail = map[string]any{"ok": runErr == nil, "label": b.Label}
+		return recovery.RecordBackup(ctx, tx, b, runErr)
+	})
 }
 
 // measureRepo cộng dung lượng thật của bucket pgBackRest bằng khoá chỉ đọc của phiếu khôi phục. Chưa khai khoá đó thì là lỗi: người gọi in ra chứ không coi

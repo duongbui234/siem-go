@@ -1,0 +1,366 @@
+//go:build integration
+
+package siemctl_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/archive"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/reconcile"
+	"github.com/duongbui234/siem-go/internal/siemctl"
+	"github.com/duongbui234/siem-go/internal/source"
+)
+
+// Seam: siemctl.Run trên PostgreSQL thật của lab, đọc lại siem.audit_log (LLD 07 mục 3.6).
+
+// Loại của một lệnh trong bảng của TestSiemctl_EveryMutationAudited.
+const (
+	writes    = "đổi dữ liệu"        // bài này chạy nó và đòi dòng kiểm toán
+	writesIn  = "đổi dữ liệu, riêng" // cần thứ lab không có; dòng kiểm toán được giữ ở audit_internal_integration_test.go
+	reads     = "chỉ đọc"
+	localOnly = "chỉ ghi tệp trên máy" // block --local, dùng khi PostgreSQL chết, nên không ghi được
+)
+
+// commandKinds xếp loại mọi lệnh của siemctl. Thêm lệnh mới mà không thêm vào đây thì bài thử đỏ.
+var commandKinds = map[string]string{
+	"migrate up": writes, "migrate down": writes,
+	"source create": writes, "source update": writes, "source confirm": writes, "source list": reads, "source health": reads,
+	"source cert add": writes, "source cert revoke": writes, "source cert list": reads,
+	"source cert block": localOnly, "source cert unblock": localOnly,
+	"token create": writes, "token revoke": writes, "token list": reads, "token block": localOnly, "token unblock": localOnly,
+	"retention set": writes, "retention show": reads,
+	"reconcile run": writes, "reconcile ack": writes, "reconcile status": reads,
+	"archive ack": writes, "archive status": reads, "archive verify": reads,
+	"backup run": writesIn, "backup kit check": writes, "backup status": reads, "backup kit": reads, "backup keygen": reads,
+	"restore verify": writes,
+	"issues":         reads,
+	"notify add":     writes, "notify update": writes, "notify test": writes, "notify retry": writes, "notify drop": writes, "notify list": reads,
+	"smoke": writesIn, "smoke setup": writes, "smoke status": reads,
+	"audit list": reads, "audit verify": reads,
+	"query": reads, "rule validate": reads, "rule status": reads,
+}
+
+// usageCommands tách tên mọi lệnh từ dòng hướng dẫn mà siemctl in ra: các chữ thường đứng đầu mỗi dòng, sau khi
+// bỏ phần trong ngoặc; "a|b" là hai lệnh.
+func usageCommands(t *testing.T) []string {
+	t.Helper()
+	err := siemctl.Run(t.Context(), nil, nil, siemctl.Stdin{}, &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("siemctl không đối số phải in hướng dẫn")
+	}
+	brackets, word := regexp.MustCompile(`\[[^\]]*\]|<[^>]*>`), regexp.MustCompile(`^[a-z]+(\|[a-z]+)*$`)
+	var out []string
+	for line := range strings.Lines(err.Error()) {
+		_, rest, ok := strings.Cut(line, "siemctl ")
+		if !ok {
+			continue
+		}
+		names := []string{""}
+		for field := range strings.FieldsSeq(brackets.ReplaceAllString(rest, " ")) {
+			if !word.MatchString(field) {
+				break
+			}
+			var next []string
+			for _, name := range names {
+				for alt := range strings.SplitSeq(field, "|") {
+					next = append(next, strings.TrimSpace(name+" "+alt))
+				}
+			}
+			names = next
+		}
+		out = append(out, names...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// auditRows đọc mọi dòng kiểm toán dạng "người thao-tác đối-tượng", theo thứ tự. Bảng chưa có thì không dòng nào.
+func auditRows(t *testing.T, conn *pgx.Conn) []string {
+	t.Helper()
+	rows, err := conn.Query(t.Context(), "SELECT actor || ' ' || action || ' ' || object FROM siem.audit_log ORDER BY seq")
+	if err != nil {
+		t.Fatalf("đọc kiểm toán: %v", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("đọc kiểm toán: %v", err)
+	}
+	return out
+}
+
+// auditBench là một PostgreSQL đã cài, đủ để chạy mọi lệnh ghi, cùng danh sách lệnh đã thấy để lại dòng.
+type auditBench struct {
+	conn    *pgx.Conn
+	env     []string
+	seen    int
+	covered map[string]bool
+}
+
+// run chạy một lệnh với đường vào in, môi trường chung cộng extra, và hạn within (0 là không hạn). want là các
+// dòng kiểm toán mới phải có, dạng "thao-tác đối-tượng" (đối tượng "*" là bất kỳ); không có want nghĩa là không
+// được có dòng nào. wantErr nói lệnh phải trả lỗi hay không.
+func (b *auditBench) run(t *testing.T, command string, in siemctl.Stdin, extra []string, within time.Duration,
+	wantErr bool, args []string, want ...string,
+) (stdout string) {
+	t.Helper()
+	ctx := t.Context()
+	if within > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, within)
+		defer cancel()
+	}
+	var out, errOut bytes.Buffer
+	// Biến đứng sau đè biến đứng trước, nên extra đi trước: môi trường chung giữ DSN và khoá của bản cài.
+	err := siemctl.Run(ctx, args, append(slices.Clone(extra), b.env...), in, &out, &errOut)
+	if (err != nil) != wantErr {
+		t.Errorf("siemctl %v: lỗi = %v, muốn lỗi = %t\n%s", args, err, wantErr, errOut.String())
+	}
+	rows := auditRows(t, b.conn)
+	got := rows[b.seen:]
+	b.seen = len(rows)
+	matched := len(got) == len(want)
+	for i := 0; matched && i < len(got); i++ {
+		full := "cli:test-op " + want[i]
+		if prefix, anyObject := strings.CutSuffix(full, "*"); anyObject {
+			matched = strings.HasPrefix(got[i], prefix)
+		} else {
+			matched = got[i] == full
+		}
+	}
+	if !matched {
+		t.Errorf("siemctl %v: dòng kiểm toán mới = %q, muốn %q\n%s", args, got, want, errOut.String())
+	}
+	if len(want) > 0 {
+		b.covered[command] = true
+	}
+	return out.String()
+}
+
+// exec chạy một câu SQL chuẩn bị bằng quyền quản trị.
+func (b *auditBench) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := b.conn.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// newAuditBench dựng database đã migrate, có danh tính bản cài và khoá bản cài.
+func newAuditBench(t *testing.T) *auditBench {
+	t.Helper()
+	pg := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, pg)
+	conn := connectPostgres(t, pg)
+	raw := secretbox.NewKey()
+	key, err := secretbox.ParseKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := install.BindKey(t.Context(), conn, identity.ID, key); err != nil {
+		t.Fatal(err)
+	}
+	env := append(sourceEnv(pg), "SIEM_INSTALL_KEY="+raw.Reveal(), "SIEM_OPERATOR=test-op")
+	return &auditBench{conn: conn, env: env, covered: map[string]bool{}}
+}
+
+// TestSiemctl_EveryMutationAudited: đi qua mọi lệnh đổi dữ liệu và đòi đúng dòng kiểm toán của nó; lệnh hỏng,
+// hay không đổi gì, thì không có dòng; bí mật không vào bảng. Lệnh có trong hướng dẫn mà chưa được xếp loại,
+// hay đã xếp là đổi dữ liệu mà chưa chạy, thì đỏ.
+func TestSiemctl_EveryMutationAudited(t *testing.T) {
+	t.Parallel()
+	commands := usageCommands(t)
+	for _, c := range commands {
+		if commandKinds[c] == "" {
+			t.Errorf("lệnh %q chưa được xếp loại: đổi dữ liệu thì phải đi qua audited", c)
+		}
+	}
+	for c := range commandKinds {
+		if !slices.Contains(commands, c) {
+			t.Errorf("bảng xếp loại có lệnh %q mà hướng dẫn không có", c)
+		}
+	}
+
+	b := newAuditBench(t)
+	no := siemctl.Stdin{}
+	const fails, succeeds = true, false
+	cmd := func(words string, extra ...string) []string { return append(strings.Fields(words), extra...) }
+
+	// Nguồn và danh tính.
+	b.run(t, "source create", no, nil, 0, succeeds, cmd("source create bastion -parser sshd"), "source.create bastion")
+	b.run(t, "source create", no, nil, 0, fails, cmd("source create bastion -parser sshd"))
+	b.run(t, "source update", no, nil, 0, succeeds, cmd("source update bastion -tz Asia/Ho_Chi_Minh"), "source.update bastion")
+	b.run(t, "source update", no, nil, 0, fails, cmd("source update khong-co -tz UTC"))
+	b.run(t, "source confirm", no, nil, 0, succeeds, cmd("source confirm"), "source.confirm ")
+	token := strings.TrimSpace(b.run(t, "token create", no, nil, 0, succeeds, cmd("token create bastion"), "token.create *"))
+	short := shortSum([]byte(token))
+	b.run(t, "token revoke", no, nil, 0, succeeds, cmd("token revoke", short), "token.revoke "+short)
+	b.run(t, "token revoke", no, nil, 0, succeeds, cmd("token revoke", short)) // lần hai không đổi gì
+	cert := testkit.NewPKI(t).Client(t, "bastion", time.Now().Add(time.Hour))
+	mark := cert.Fingerprint[:12]
+	b.run(t, "source cert add", no, nil, 0, succeeds, cmd("source cert add bastion -file", cert.CertFile), "cert.add "+mark)
+	b.run(t, "source cert revoke", no, nil, 0, succeeds, cmd("source cert revoke", mark), "cert.revoke "+mark)
+
+	// Hạn giữ.
+	b.run(t, "retention set", no, nil, 0, succeeds, cmd("retention set 0 30 -confirm 30"), "retention.set class 0")
+	b.run(t, "retention set", no, nil, 0, succeeds, cmd("retention set 0 30"))
+
+	// Đối soát và bản lưu. Không có jobs nào nên phần chờ hết hạn; yêu cầu và dòng của nó đã ghi trước đó.
+	for _, job := range []string{reconcile.JobName, archive.AuditJobName} {
+		b.exec(t, "INSERT INTO siem.job_state (job, period, next_run_at) VALUES ($1, '1 day', now() + interval '1 day')", job)
+	}
+	b.run(t, "reconcile run", no, nil, 3*time.Second, fails, cmd("reconcile run"), "reconcile.run ")
+	b.exec(t, `INSERT INTO siem.reconcile_excused (topic_id, partition, from_offset, to_offset, reason)
+		VALUES (gen_random_uuid(), 0, 1, 5, 'lost')`)
+	b.run(t, "reconcile ack", no, nil, 0, succeeds, cmd("reconcile ack"), "reconcile.ack ")
+	b.run(t, "reconcile ack", no, nil, 0, succeeds, cmd("reconcile ack"))
+	b.exec(t, "INSERT INTO siem.archive_findings (file_key, kind, version_id, why) VALUES ('events/a', 'tampered', 'v', 'bị đè')")
+	b.run(t, "archive ack", typed("1\n"), nil, 3*time.Second, fails, cmd("archive ack"), "archive.ack ")
+	b.run(t, "archive ack", typed("1\n"), nil, 0, succeeds, cmd("archive ack"))
+
+	// Sự kiện thử.
+	b.run(t, "smoke setup", no, nil, 0, succeeds, cmd("smoke setup"), "smoke.setup *")
+
+	// Kênh gửi. Địa chỉ webhook và mật khẩu là chuỗi mồi, đi tìm ở cuối.
+	hidden := siemctl.Stdin{Terminal: true, Secret: func(context.Context) (logging.Secret, error) { return "moi-mat-khau-thu", nil }}
+	mail := cmd("notify add mail -kind email -target nhan@vi-du.test -server smtp.vi-du.test:587")
+	b.run(t, "notify add", hidden, nil, 0, succeeds, mail, "notify.add mail")
+	b.run(t, "notify add", hidden, nil, 0, fails, mail)
+	b.run(t, "notify add", typed("https://vi-du.test/moi-duong-hook moi-khoa-ky-du-dai-cho-webhook"), nil, 0, succeeds,
+		cmd("notify add hook -kind webhook"), "notify.add hook")
+	b.run(t, "notify update", no, nil, 0, succeeds, cmd("notify update mail -min-severity 4"), "notify.update mail")
+	b.run(t, "notify test", no, nil, 3*time.Second, fails, cmd("notify test mail"), "notify.test mail")
+	b.run(t, "notify retry", no, nil, 0, succeeds, cmd("notify retry mail"), "notify.retry mail")
+	b.exec(t, "INSERT INTO siem.outbox (channel_id, kind, ref_id, payload) SELECT id, 'alert', 'x', '{}' FROM siem.notify_channels WHERE name = 'mail'")
+	b.run(t, "notify drop", no, nil, 0, succeeds, cmd("notify drop mail"), "notify.drop mail")
+	b.run(t, "notify drop", no, nil, 0, succeeds, cmd("notify drop mail"))
+
+	// Phiếu khôi phục và khôi phục thử: kho đối tượng trỏ vào cổng đóng nên không đạt, và lần không đạt cũng được ghi.
+	typedKeys := siemctl.Stdin{Terminal: true, Secret: func(context.Context) (logging.Secret, error) { return "moi-khoa-phieu", nil }}
+	b.run(t, "backup kit check", typedKeys, kitEnv(), 0, fails, cmd("backup kit check"), "backup.kit_check ")
+	b.run(t, "restore verify", no, kitEnv(), 2*time.Minute, fails, cmd("restore verify"), "restore.verify ")
+	// backup run từ chối trước khi ghi vì PostgreSQL của lab không đẩy WAL đi đâu.
+	b.run(t, "backup run", no, []string{"SIEM_RECOVERY_POSTGRES_CONTAINER=khong-co"}, 0, fails, cmd("backup run"))
+
+	// Ghi kiểm toán hỏng thì thay đổi cũng không còn: hai thứ cùng một giao dịch.
+	b.exec(t, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (actor <> 'cli:test-op') NOT VALID")
+	b.run(t, "source create", no, nil, 0, fails, cmd("source create khong-duoc -parser sshd"))
+	b.exec(t, "ALTER TABLE siem.audit_log DROP CONSTRAINT chan")
+	if out := b.run(t, "source list", no, nil, 0, succeeds, cmd("source list")); strings.Contains(out, "khong-duoc") {
+		t.Errorf("nguồn còn lại dù không ghi được kiểm toán:\n%s", out)
+	}
+
+	listed := b.run(t, "audit list", no, nil, 0, succeeds, cmd("audit list -last 1000"))
+	for _, secret := range []string{token, "moi-mat-khau", "moi-duong-hook", "moi-khoa", "nhan@vi-du.test"} {
+		if strings.Contains(listed, secret) {
+			t.Errorf("kiểm toán mang %q:\n%s", secret, listed)
+		}
+	}
+	if out := b.run(t, "audit verify", no, nil, 0, succeeds, cmd("audit verify")); !strings.Contains(out, fmt.Sprintf("intact: %d rows", b.seen)) || !strings.Contains(out, "removed from the end") {
+		t.Errorf("audit verify:\n%s", out)
+	}
+
+	b.checkMigrate(t)
+	for c, kind := range commandKinds {
+		if kind == writes && !b.covered[c] {
+			t.Errorf("lệnh %q được xếp là đổi dữ liệu mà bài này chưa thấy nó để lại dòng nào", c)
+		}
+	}
+}
+
+// checkMigrate chạy `migrate up` rồi `down` trên hai kho mới, và đòi mỗi bước để lại một dòng. Bước gỡ lấy mất
+// chính bảng kiểm toán thì chỉ được nói ra, không thành lỗi.
+func (b *auditBench) checkMigrate(t *testing.T) {
+	t.Helper()
+	pg, _ := testkit.PostgresDatabase(t)
+	env := migrateEnv(topicPrefix(t), testkit.ClickHouseDatabase(t), pg, "SIEM_OPERATOR=test-op", "SIEM_INSTALL_ID="+idA)
+	if out, err := migrate(t, env); err != nil {
+		t.Fatalf("migrate up: %v\n%s", err, out)
+	}
+	conn := connectPostgres(t, pg)
+	if diff := auditRows(t, conn); !slices.Equal(diff, []string{"cli:test-op migrate.up "}) {
+		t.Errorf("sau migrate up: %q", diff)
+	}
+	b.covered["migrate up"] = true
+
+	unlock := testkit.LockPostgresRoles(t)
+	defer unlock()
+	var out bytes.Buffer
+	if err := siemctl.Run(t.Context(), []string{"migrate", "down"}, env, siemctl.Stdin{}, &out, &out); err != nil {
+		t.Fatalf("migrate down: %v\n%s", err, out.String())
+	}
+	var exists bool
+	if err := conn.QueryRow(t.Context(), "SELECT to_regclass('siem.audit_log') IS NOT NULL").Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	switch {
+	case !exists && !strings.Contains(out.String(), "removed the audit log"):
+		t.Errorf("bảng kiểm toán đã bị gỡ mà lệnh không nói:\n%s", out.String())
+	case exists:
+		if rows := auditRows(t, conn); len(rows) != 2 || rows[1] != "cli:test-op migrate.down " {
+			t.Errorf("sau migrate down: %q", rows)
+		}
+	}
+	b.covered["migrate down"] = true
+}
+
+// TestTokenCreate_CommitUnknown: mạng đứt đúng lúc COMMIT thì token vẫn được in, kèm cảnh báo, vì nếu PostgreSQL
+// đã ghi mà không in thì không ai lấy lại được nó. Danh tính và dòng kiểm toán cùng có hay cùng không.
+func TestTokenCreate_CommitUnknown(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		deliver bool // PostgreSQL có nhận được COMMIT không
+		saved   int
+	}{
+		{name: "PostgreSQL đã ghi", deliver: true, saved: 1},
+		{name: "COMMIT không tới nơi", deliver: false, saved: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pg, _ := identityEnv(t)
+			dsn, err := url.Parse(pg.Reveal())
+			if err != nil {
+				t.Fatal(err)
+			}
+			proxy := testkit.NewProxy(t, dsn.Host)
+			dsn.Host = proxy.Addr()
+			proxy.CutAt("commit", tt.deliver)
+
+			stdout, stderr, err := ctl(t, sourceEnv(logging.Secret(dsn.String())), "token", "create", "bastion")
+			if !errors.Is(err, source.ErrCommitUnknown) || !strings.HasPrefix(stdout, "sgo_") || !strings.Contains(stderr, "may not work") {
+				t.Fatalf("token create = %q, %v; muốn in token, cảnh báo và trả ErrCommitUnknown\n%s", stdout, err, stderr)
+			}
+			conn := connectPostgres(t, pg)
+			var identities, logged int
+			// PostgreSQL làm nốt COMMIT sau khi đường đã đứt: chờ tới khi phiên đó xong.
+			for range 100 {
+				err := conn.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM siem.source_identities),
+					(SELECT count(*) FROM siem.audit_log WHERE action = 'token.create')`).Scan(&identities, &logged)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if identities == tt.saved {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			if identities != tt.saved || logged != tt.saved {
+				t.Errorf("danh tính %d, dòng kiểm toán %d; muốn cả hai là %d", identities, logged, tt.saved)
+			}
+		})
+	}
+}

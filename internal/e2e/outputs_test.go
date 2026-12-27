@@ -363,8 +363,9 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 	seen["đầu ra của api sai mật khẩu"] = in.attempt(t, "api", "password authentication failed",
 		"SIEM_API_POSTGRES_DSN="+testkit.PostgresDSNAs(t, in.pg, "siem_api", logging.Secret(canaryWrongPG)).Reveal())
 
-	// Hai cột trạng thái mà người vận hành đọc bằng siemctl.
-	var errorsKept, gaps []string
+	// Hai cột trạng thái mà người vận hành đọc bằng siemctl, và bảng kiểm toán: không ai xoá được dòng ở đó, nên
+	// bí mật lọt vào là ở lại mãi.
+	var errorsKept, gaps, audited []string
 	c.database(t, func(ctx context.Context, conn *pgx.Conn) error {
 		rows, err := conn.Query(ctx, `SELECT last_error FROM siem.rule_state WHERE last_error IS NOT NULL`)
 		if err != nil {
@@ -377,12 +378,20 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		gaps, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		if gaps, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return err
+		}
+		rows, err = conn.Query(ctx, `SELECT a::text FROM siem.audit_log AS a`)
+		if err != nil {
+			return err
+		}
+		audited, err = pgx.CollectRows(rows, pgx.RowTo[string])
 		return err
 	})
-	if len(errorsKept) == 0 || len(gaps) == 0 {
-		t.Fatalf("last_error %v, rule_gaps %v: muốn cả hai có ít nhất một dòng để quét", errorsKept, gaps)
+	if len(errorsKept) == 0 || len(gaps) == 0 || len(audited) == 0 {
+		t.Fatalf("last_error %v, rule_gaps %v, audit_log %d dòng: muốn cả ba có ít nhất một dòng để quét", errorsKept, gaps, len(audited))
 	}
+	seen["bảng kiểm toán"] = strings.Join(audited, "\n")
 	seen["rule_state.last_error"], seen["rule_gaps"] = strings.Join(errorsKept, "\n"), strings.Join(gaps, "\n")
 	names := kafkax.NewNames(in.prefix)
 	seen["câu lỗi trong "+names.IngestRawDLQ] = deadLetterErrors(t, names.IngestRawDLQ, 1)   // parser panic

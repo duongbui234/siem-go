@@ -128,17 +128,17 @@ func scanIdentity(k Kind) pgx.RowToFunc[Identity] {
 }
 
 // Revoke đặt thời điểm thu hồi cho danh tính loại k có mã băm mở đầu bằng shortID (12 tới 64 ký tự
-// hex, hoa thường như nhau). Dòng không bị xoá, và thu hồi lần nữa giữ nguyên thời điểm đầu.
+// hex, hoa thường như nhau). Dòng không bị xoá, và thu hồi lần nữa giữ nguyên thời điểm đầu. revokedNow báo
+// lần gọi này có đổi gì không: false là nó đã bị thu hồi từ trước, để người gọi không ghi kiểm toán hai lần.
 //
 // Lỗi: ErrBadID (mã sai dạng, chưa chạm kho), ErrNotFound, ErrAmbiguous (nhiều danh tính cùng mở đầu
 // như vậy, lỗi nêu mã đầy đủ của từng cái, không cái nào bị đụng tới), và ErrCommitUnknown, khi đó
 // Identity trả về vẫn nói danh tính nào đang được thu hồi.
-func (s *Store) Revoke(ctx context.Context, k Kind, shortID string) (Identity, error) {
+func (s *Store) Revoke(ctx context.Context, k Kind, shortID string) (found Identity, revokedNow bool, err error) {
 	prefix, err := parseID(shortID)
 	if err != nil {
-		return Identity{}, fmt.Errorf("revoke %s: %w", k, err)
+		return Identity{}, false, fmt.Errorf("revoke %s: %w", k, err)
 	}
-	var found Identity
 	err = s.write(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT sha256, source_id, created_at, revoked_at FROM siem.source_identities
 			WHERE kind = $1 AND starts_with(encode(sha256, 'hex'), $2) ORDER BY sha256`, k, prefix)
@@ -153,7 +153,8 @@ func (s *Store) Revoke(ctx context.Context, k Kind, shortID string) (Identity, e
 		case 0:
 			return ErrNotFound
 		case 1:
-			found = matches[0]
+			// write đã khoá dòng phiên bản, nên không lệnh ghi nào chen giữa lúc đọc và lúc sửa.
+			found, revokedNow = matches[0], matches[0].RevokedAt.IsZero()
 		default:
 			full := make([]string, len(matches))
 			for i, m := range matches {
@@ -167,9 +168,9 @@ func (s *Store) Revoke(ctx context.Context, k Kind, shortID string) (Identity, e
 	if err != nil {
 		err = fmt.Errorf("revoke %s %s: %w", k, shortID, err)
 		if errors.Is(err, ErrCommitUnknown) {
-			return found, err
+			return found, revokedNow, err
 		}
-		return Identity{}, err
+		return Identity{}, false, err
 	}
-	return found, nil
+	return found, revokedNow, nil
 }

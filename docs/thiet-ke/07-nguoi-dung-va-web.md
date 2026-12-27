@@ -234,6 +234,10 @@ siemctl user role <tên> <vai trò> | disable <tên> | enable <tên> | unlock <t
 ### 3.6 Kiểm toán
 
 ```go
+// Do là cửa thường dùng: mở giao dịch, chạy change, ghi dòng mà change trả về, COMMIT.
+// change trả ErrNoChange khi không đổi gì: giao dịch bị huỷ, không có dòng, Do trả nil.
+func Do(ctx context.Context, db pgdb.Beginner, change func(tx pgx.Tx) (Entry, error)) error
+
 // Append ghi một dòng vào giao dịch đang mở. Gọi CUỐI CÙNG, ngay trước Commit:
 // từ đây tới Commit, mọi giao dịch kiểm toán khác phải đứng chờ.
 func Append(ctx context.Context, tx pgx.Tx, e Entry) error
@@ -253,22 +257,36 @@ Hai lượt đi về với PostgreSQL, không kể `COMMIT`:
 -- lượt 1, ba câu gửi chung
 SET LOCAL idle_in_transaction_session_timeout = '10s';
 SELECT pg_advisory_xact_lock(7381239);
-SELECT coalesce(max(seq), 0), (SELECT hash FROM siem.audit_log ORDER BY seq DESC LIMIT 1), clock_timestamp()
-FROM siem.audit_log;
+SELECT coalesce(l.seq, 0), l.hash, clock_timestamp()
+FROM (SELECT 1) AS one LEFT JOIN LATERAL (SELECT seq, hash FROM siem.audit_log ORDER BY seq DESC LIMIT 1) AS l ON true;
 -- Go tính seq + 1 và băm, rồi lượt 2: INSERT
 ```
 
 - **Ba câu, không gộp làm một.** Ở `READ COMMITTED` mỗi câu thấy dữ liệu tại lúc nó **bắt đầu**. Gộp khoá và đọc vào một câu thì phần đọc thấy ảnh chụp trước khi chờ khoá, tức dòng cuối cũ.
 - **Giờ lấy từ PostgreSQL, sau khi có khoá,** nên `at` không lùi theo `seq` dù hai máy `api` lệch giờ. Nó đã là micro giây, nên không phải cắt trước khi băm như kế hoạch viết.
 - **Dòng `idle_in_transaction…`:** một `siemctl` bị treo đúng lúc giữ khoá thì chặn mọi lần đăng nhập và đóng cảnh báo. Sau 10 giây PostgreSQL cắt nó và nhả khoá.
-- **Băm:** SHA-256 của `siem-audit-v1`, `seq`, `at` tính bằng micro giây, rồi từng trường kèm độ dài 8 byte đứng trước, rồi `prev_hash`. Có độ dài nên `("ab","c")` khác `("a","bc")`. Dòng đầu có `prev_hash` là 32 byte 0. Một golden test giữ công thức này, vì đổi nó là mọi dòng cũ gãy.
+- **Băm:** SHA-256 của `siem-audit-v1`, `seq`, `at` tính bằng micro giây, rồi từng trường (`actor`, `action`, `object`, `result`, `client_ip`, `request_id`, `detail`) kèm độ dài 8 byte đứng trước, rồi `prev_hash`. Mọi số là 8 byte big-endian; `client_ip` trống là chuỗi rỗng. Có độ dài nên `("ab","c")` khác `("a","bc")`. Dòng đầu có `prev_hash` là 32 byte 0. Một golden test giữ công thức này, và bài sửa bảng tính lại mã bằng SQL, vì đổi công thức là mọi dòng cũ gãy.
+- **Không biết `COMMIT` đã xong chưa** thì lỗi là `pgdb.ErrCommitUnknown`. Gói có giao dịch riêng (như `source.Store`) chạy được bên trong `Do`: giao dịch của nó thành savepoint.
 - Thao tác lặp lại mà không đổi gì (bấm "Đóng" hai lần) thì không có dòng thứ hai.
 
 **Đăng nhập sai và bị từ chối quyền** không có giao dịch nào để đi cùng, và người lạ gây ra được bao nhiêu tuỳ thích. Mỗi cặp (tên, địa chỉ) ghi 5 dòng mỗi 10 phút, sau đó cộng dồn thành một dòng tổng; cả `api` ghi tối đa 200 dòng loại này mỗi 10 phút, quá thì cộng vào một dòng chung. Phần cộng dồn nằm trong bộ nhớ, nên `api` bị giết thì mất con số đó, không mất dòng đã ghi.
 
 **Tên không có thật không được chép vào kiểm toán,** chỉ ghi `unknown`: người ta hay gõ nhầm mật khẩu vào ô tên, và bảng này không ai xoá được.
 
-**`siemctl` cũng ghi.** Mọi lệnh đổi dữ liệu trong PostgreSQL chạy qua một hàm: mở giao dịch, làm, `Append`, `COMMIT`. Người làm là `cli:` cộng tên người dùng của hệ điều hành. Trong container thì không có tên đó, nên `compose.sh` đưa vào bằng biến `SIEM_OPERATOR`; người gõ sửa được biến này, và chấp nhận được, vì họ đang cầm mật khẩu quản trị. Hai loại lệnh không ghi được, phải nói trong tài liệu: `block --local` (dùng khi PostgreSQL chết), và lệnh có phần nằm ngoài PostgreSQL thì phần đó không chung giao dịch.
+**`siemctl` cũng ghi.** Mọi lệnh đổi dữ liệu trong PostgreSQL chạy qua một hàm (`audited`): mở giao dịch, làm, `Append`, `COMMIT`. Người làm là `cli:` cộng tên người dùng của hệ điều hành. Trong container thì không có tên đó, nên `compose.sh` đưa vào bằng `SIEM_OPERATOR` (người đã gõ `sudo`, không thì người đang gõ); người gõ sửa được biến này, và chấp nhận được, vì họ đang cầm mật khẩu quản trị.
+
+| Lệnh | Thao tác ghi lại | Đối tượng |
+|---|---|---|
+| `source create`, `update`, `confirm` | `source.create`, `source.update`, `source.confirm` | tên nguồn; `confirm` để trống |
+| `token create`, `revoke`; `source cert add`, `revoke` | `token.create`, `token.revoke`, `cert.add`, `cert.revoke` | mã ngắn của danh tính |
+| `retention set` | `retention.set` | `class N` |
+| `reconcile run`, `ack`; `archive ack` | `reconcile.run`, `reconcile.ack`, `archive.ack` | để trống |
+| `backup run`, `backup kit check`, `restore verify` | `backup.run`, `backup.kit_check`, `restore.verify`, ghi cả khi không đạt | để trống |
+| `notify add`, `update`, `test`, `retry`, `drop` | `notify.add` … `notify.drop` | tên kênh |
+| `smoke setup`; `smoke` | `smoke.setup`; `notify.test`, `alert.close` | mã ngắn; tên kênh, mã cảnh báo |
+| `migrate up`, `down` | `migrate.up` mỗi lượt chạy xong, `migrate.down` | để trống |
+
+Lệnh nhờ `jobs` làm rồi chờ (`reconcile run`, `notify test`) `COMMIT` yêu cầu cùng dòng kiểm toán **rồi mới chờ**, vì `jobs` chỉ thấy yêu cầu sau `COMMIT` (`lease.Submit` rồi `Pending.Wait`; `notify.QueueTest` rồi `Await`). Thu hồi lần hai, `ack` khi không còn gì, `drop` khi không có tin chờ: không có dòng. Chỗ không ghi được, phải nói: `block --local` (dùng khi PostgreSQL chết); phần nằm ngoài PostgreSQL của `migrate`, `backup run`, `restore verify` không chung giao dịch; bước `migrate down` gỡ chính bảng kiểm toán thì chỉ còn dòng cảnh báo ở log.
 
 `siemctl audit list [-last <n>]` và `siemctl audit verify` có luôn ở đợt này: chưa có trang `/admin` thì không có chỗ nào khác để xem. `verify` mới kiểm được chuỗi, và nói rõ là chưa so với bản sao ngoài. **Chỗ nó chưa thấy:** xoá vài dòng **cuối cùng**, hay tính lại cả chuỗi, bằng tài khoản quản trị PostgreSQL. Phần còn lại vẫn liền, nên chỉ bản sao ngoài (3A.3b) mới bắt được.
 

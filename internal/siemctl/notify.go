@@ -10,8 +10,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/notify"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -209,24 +211,40 @@ func runNotify(ctx context.Context, args, env []string, in Stdin, out, errOut io
 			return err
 		}
 		if cmd.verb == "add" {
-			return cmd.add(ctx, conn, key, in, errOut)
+			return cmd.add(ctx, conn, env, key, in, errOut)
 		}
-		return cmd.update(ctx, conn, key, in, errOut)
+		return cmd.update(ctx, conn, env, key, in, errOut)
 	case "test":
 		start := time.Now()
-		id, err := notify.Test(ctx, conn, cmd.name, testWithin)
+		id, err := sendTest(ctx, conn, env, cmd.name, testWithin)
 		if err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintf(errOut, "sent through %s in %s; the message carries the id %s\n", cmd.name, time.Since(start).Truncate(100*time.Millisecond), id)
 	case "retry":
-		n, err := notify.Retry(ctx, conn, cmd.name)
+		var n int64
+		// Kể cả khi không tin nào đang chờ, lệnh này vẫn bỏ quãng lùi của kênh, nên luôn ghi.
+		err := audited(ctx, conn, env, "notify.retry", cmd.name, func(tx pgx.Tx, e *audit.Entry) (err error) {
+			n, err = notify.Retry(ctx, tx, cmd.name)
+			e.Detail = map[string]int64{"messages": n}
+			return err
+		})
 		if err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintf(errOut, "%d waiting messages of %s will be tried again within seconds\n", n, cmd.name)
 	case "drop":
-		n, err := notify.Drop(ctx, conn, cmd.name)
+		var n int64
+		err := audited(ctx, conn, env, "notify.drop", cmd.name, func(tx pgx.Tx, e *audit.Entry) (err error) {
+			if n, err = notify.Drop(ctx, tx, cmd.name); err != nil {
+				return err
+			}
+			if n == 0 {
+				return audit.ErrNoChange
+			}
+			e.Detail = map[string]int64{"messages": n}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
@@ -235,6 +253,21 @@ func runNotify(ctx context.Context, args, env []string, in Stdin, out, errOut io
 		return listChannels(ctx, conn, out)
 	}
 	return nil
+}
+
+// sendTest đưa một tin thử cho kênh name vào hộp chờ cùng dòng kiểm toán, rồi chờ jobs gửi nó tối đa within. Cho
+// `notify test` và `smoke`. Kiểm toán ghi việc đã đưa tin vào, không phải tin có tới nơi không.
+func sendTest(ctx context.Context, conn *pgx.Conn, env []string, name string, within time.Duration) (uuid.UUID, error) {
+	var m notify.TestMessage
+	err := audited(ctx, conn, env, "notify.test", name, func(tx pgx.Tx, e *audit.Entry) (err error) {
+		m, err = notify.QueueTest(ctx, tx, name)
+		e.Detail = map[string]string{"message": m.ID.String()}
+		return err
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return m.ID, m.Await(ctx, conn, within)
 }
 
 // installKey đọc SIEM_INSTALL_KEY và đòi nó đúng là khoá của bản cài này. Khoá nhầm mà vẫn dùng thì bí mật vừa nhập không bao giờ mở ra được, và chỉ jobs biết điều đó, lúc có tin đầu tiên phải gửi.
@@ -262,7 +295,7 @@ func installKey(ctx context.Context, conn *pgx.Conn, env []string) (secretbox.Ke
 }
 
 // add khai kênh rồi nói việc nên làm tiếp.
-func (cmd notifyCommand) add(ctx context.Context, conn *pgx.Conn, key secretbox.Key, in Stdin, errOut io.Writer) error {
+func (cmd notifyCommand) add(ctx context.Context, conn *pgx.Conn, env []string, key secretbox.Key, in Stdin, errOut io.Writer) error {
 	c := notify.Channel{Name: cmd.name, Kind: cmd.kind, MinSeverity: 1, Enabled: true}
 	if cmd.change.MinSeverity != nil {
 		c.MinSeverity = *cmd.change.MinSeverity
@@ -278,7 +311,12 @@ func (cmd notifyCommand) add(ctx context.Context, conn *pgx.Conn, key secretbox.
 		return channelUsage(err)
 	}
 	c.Target = target
-	if err := notify.Add(ctx, conn, key, c, secret); err != nil {
+	// Chi tiết không mang đích: địa chỉ của webhook và Slack là bí mật, và kiểm toán không ai xoá được.
+	err = audited(ctx, conn, env, "notify.add", c.Name, func(tx pgx.Tx, e *audit.Entry) error {
+		e.Detail = map[string]any{"kind": c.Kind, "min_severity": c.MinSeverity, "urgent_only": c.UrgentOnly, "enabled": c.Enabled}
+		return notify.Add(ctx, tx, key, c, secret)
+	})
+	if err != nil {
 		return channelUsage(err)
 	}
 	if !c.Enabled {
@@ -290,7 +328,7 @@ func (cmd notifyCommand) add(ctx context.Context, conn *pgx.Conn, key secretbox.
 }
 
 // update ghép phần đã gõ vào đích đang có rồi ghi. Đích đổi thì hỏi lại bí mật.
-func (cmd notifyCommand) update(ctx context.Context, conn *pgx.Conn, key secretbox.Key, in Stdin, errOut io.Writer) error {
+func (cmd notifyCommand) update(ctx context.Context, conn *pgx.Conn, env []string, key secretbox.Key, in Stdin, errOut io.Writer) error {
 	old, err := notify.Find(ctx, conn, cmd.name)
 	if err != nil {
 		return err
@@ -308,7 +346,14 @@ func (cmd notifyCommand) update(ctx context.Context, conn *pgx.Conn, key secretb
 		}
 		change.Target, change.Secret = &at, &secret
 	}
-	debt, err := notify.Update(ctx, conn, key, cmd.name, change)
+	var debt notify.Debt
+	err = audited(ctx, conn, env, "notify.update", cmd.name, func(tx pgx.Tx, e *audit.Entry) (err error) {
+		if debt, err = notify.Update(ctx, tx, key, cmd.name, change); err != nil {
+			return err
+		}
+		e.Detail = channelChangeDetail(old, change, debt)
+		return nil
+	})
 	if err != nil {
 		return channelUsage(err)
 	}
@@ -426,4 +471,29 @@ func listChannels(ctx context.Context, conn *pgx.Conn, out io.Writer) error {
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c.Name, c.Kind, cell(c.Target), gets, debt, last, state)
 	}
 	return w.Flush()
+}
+
+// channelChangeDetail là chi tiết kiểm toán của `notify update`: tên những phần đã đổi, giá trị của các phần không
+// bí mật, và số tin đã chuyển đi hay còn lại. Đích và bí mật chỉ ghi là "đã đổi".
+func channelChangeDetail(old notify.Channel, c notify.Change, debt notify.Debt) map[string]any {
+	detail := map[string]any{}
+	if c.Target != nil && *c.Target != old.Target {
+		detail["target"] = "changed"
+	}
+	if c.Secret != nil {
+		detail["secret"] = "changed"
+	}
+	if c.MinSeverity != nil {
+		detail["min_severity"] = *c.MinSeverity
+	}
+	if c.UrgentOnly != nil {
+		detail["urgent_only"] = *c.UrgentOnly
+	}
+	if c.Enabled != nil {
+		detail["enabled"] = *c.Enabled
+	}
+	if debt.Moved != 0 || debt.Kept != 0 {
+		detail["messages_moved"], detail["messages_kept"] = debt.Moved, debt.Kept
+	}
+	return detail
 }

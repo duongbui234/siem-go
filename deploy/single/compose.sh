@@ -27,6 +27,9 @@ done
 
 while read -r name; do unset "$name"; done < <(compgen -e | grep -E '^(SIEM|SINGLE|COMPOSE)_' || true)
 export SINGLE_DIR=$dir
+# Kiểm toán ghi ai gõ lệnh. Trong container chỉ có người dùng "nonroot" của image, nên đưa tên từ máy chủ vào;
+# qua sudo thì là người đã gõ sudo, không phải root.
+export SINGLE_OPERATOR=${SUDO_USER:-$(id -un)}
 # Khoá nhiều dòng nên không nằm trong secrets.env, mà đọc từ chính tệp của nó: chỉ có một bản khoá trên đĩa.
 SINGLE_INGEST_KEY=$(cat "$dir/certs/ingest.key")
 export SINGLE_INGEST_KEY
