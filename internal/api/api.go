@@ -102,6 +102,8 @@ type HandlerConfig struct {
 	Key func(ctx context.Context, token logging.Secret) (auth.Principal, error)
 	// Alerts là kho cảnh báo, phần đọc.
 	Alerts Alerts
+	// Searches đặt và đọc câu tìm; nil thì cổng không có đường /v1/searches.
+	Searches Searches
 	// Triage nhận và đóng cảnh báo cùng dòng kiểm toán.
 	Triage Triage
 	// Denials ghi lần người đã đăng nhập bị từ chối vì thiếu quyền. Bắt buộc.
@@ -129,20 +131,21 @@ var alertIDRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Handler là http.Handler của cổng REST. An toàn khi dùng đồng thời.
 type Handler struct {
-	key     func(context.Context, logging.Secret) (auth.Principal, error) // nil: không nhận khoá nào
-	alerts  Alerts
-	triage  Triage
-	denials Denials
-	session func(*http.Request) (auth.Principal, error) // không nil
-	web     Web                                         // nil: chỉ có REST
-	origins *http.CrossOriginProtection
-	log     *slog.Logger
-	seconds prometheus.ObserverVec
-	cursors cursorCodec
-	ready   func() bool // nil: luôn sẵn
-	storeUp func(bool)  // không nil
-	routes  []Route
-	mux     *http.ServeMux
+	key      func(context.Context, logging.Secret) (auth.Principal, error) // nil: không nhận khoá nào
+	alerts   Alerts
+	searches Searches
+	triage   Triage
+	denials  Denials
+	session  func(*http.Request) (auth.Principal, error) // không nil
+	web      Web                                         // nil: chỉ có REST
+	origins  *http.CrossOriginProtection
+	log      *slog.Logger
+	seconds  prometheus.ObserverVec
+	cursors  cursorCodec
+	ready    func() bool // nil: luôn sẵn
+	storeUp  func(bool)  // không nil
+	routes   []Route
+	mux      *http.ServeMux
 }
 
 // errNotReady là nguyên nhân của 503 khi kho chưa được kiểm; chỉ đi vào log.
@@ -179,18 +182,19 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		return nil, errors.New("api: Denials is required")
 	}
 	h := &Handler{
-		key:     cfg.Key,
-		alerts:  cfg.Alerts,
-		triage:  cfg.Triage,
-		denials: cfg.Denials,
-		session: cfg.Session,
-		web:     cfg.Web,
-		origins: http.NewCrossOriginProtection(),
-		log:     cfg.Log,
-		seconds: cfg.Seconds,
-		cursors: cursorCodec{key: cfg.CursorKey},
-		ready:   cfg.Ready,
-		storeUp: cfg.StoreUp,
+		key:      cfg.Key,
+		alerts:   cfg.Alerts,
+		searches: cfg.Searches,
+		triage:   cfg.Triage,
+		denials:  cfg.Denials,
+		session:  cfg.Session,
+		web:      cfg.Web,
+		origins:  http.NewCrossOriginProtection(),
+		log:      cfg.Log,
+		seconds:  cfg.Seconds,
+		cursors:  cursorCodec{key: cfg.CursorKey},
+		ready:    cfg.Ready,
+		storeUp:  cfg.StoreUp,
 	}
 	if h.storeUp == nil {
 		h.storeUp = func(bool) {}
@@ -251,6 +255,9 @@ func (h *Handler) table() []Route {
 		{Pattern: "GET /v1/alerts/{id}", Perm: auth.AlertsRead, Handler: h.adapt(h.getAlert)},
 		{Pattern: "POST /v1/alerts/{id}/ack", Perm: auth.AlertsTriage, Action: ActionAlertAck, Handler: h.adapt(h.ackAlert)},
 		{Pattern: "POST /v1/alerts/{id}/close", Perm: auth.AlertsTriage, Action: ActionAlertClose, Handler: h.adapt(h.closeAlert)},
+	}
+	if h.searches != nil {
+		routes = append(routes, h.searchRoutes()...)
 	}
 	if h.web != nil {
 		for _, r := range h.web.Routes() {
@@ -336,7 +343,7 @@ func (h *Handler) denied(w http.ResponseWriter, r *http.Request, who auth.Princi
 		action = actionAccessDenied
 	}
 	object := ""
-	if id := r.PathValue("id"); alertIDRe.MatchString(id) {
+	if id := r.PathValue("id"); alertIDRe.MatchString(id) || uuid.Validate(id) == nil && len(id) == 36 {
 		object = id
 	}
 	by := caller(r, who, w.Header().Get("X-Request-Id"))
@@ -396,6 +403,11 @@ type apiError struct {
 	detail string
 	allow  string // phương thức đúng, cho header Allow của 405
 	cause  error
+	// Ba trường của câu tìm (LLD 08 mục 3.2), đi vào thân problem khi có.
+	position   *int   // vị trí byte của lỗi trong câu
+	hint       string // viết thế nào cho đúng
+	state      string // trạng thái của câu chưa có kết quả
+	retryAfter string // giá trị Retry-After của 429
 }
 
 // notFound là phản hồi cho một đường hay một cảnh báo không có, và cho cảnh báo ngoài phạm vi nguồn của người gọi.
@@ -749,6 +761,8 @@ func writeProblem(w http.ResponseWriter, r *http.Request, requestID string, e *a
 		w.Header().Set("Allow", e.allow)
 	case http.StatusServiceUnavailable:
 		w.Header().Set("Retry-After", retryAfter)
+	case http.StatusTooManyRequests:
+		w.Header().Set("Retry-After", e.retryAfter)
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(e.status)
@@ -759,7 +773,10 @@ func writeProblem(w http.ResponseWriter, r *http.Request, requestID string, e *a
 		Detail    string `json:"detail,omitempty"`
 		Instance  string `json:"instance"`
 		RequestID string `json:"request_id"`
-	}{e.kind, e.title, e.status, e.detail, r.URL.Path, requestID})
+		Position  *int   `json:"position,omitempty"`
+		Hint      string `json:"hint,omitempty"`
+		State     string `json:"state,omitempty"`
+	}{e.kind, e.title, e.status, e.detail, r.URL.Path, requestID, e.position, e.hint, e.state})
 }
 
 // alertsResponse, alertJSON và entityJSON là hợp đồng với client (testdata/alerts.golden.json):

@@ -28,7 +28,7 @@ func TestLoad(t *testing.T) {
 		Log:             config.Log{Level: "info"},
 		ShutdownTimeout: 30 * time.Second,
 		Ingest:          config.Ingest{HTTPAddr: "127.0.0.1:8444", SyslogTLSAddr: "127.0.0.1:6514", QueueBytes: 8 << 20, TotalQueueBytes: 64 << 20},
-		API:             config.API{ListenAddr: "127.0.0.1:8086"},
+		API:             config.API{ListenAddr: "127.0.0.1:8086", ClickHouseUser: "siem_search"},
 		Jobs:            config.Jobs{RulesDir: "content/rules", ClickHouseUser: "siem_reader"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
 		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
@@ -132,12 +132,13 @@ func TestLoad(t *testing.T) {
 			name: "env của target api",
 			env: []string{
 				"SIEM_API_LISTEN_ADDR=[::1]:9086", "SIEM_API_TOKEN=t0ken",
-				"SIEM_API_POSTGRES_DSN=postgres://siem_app:p@h/db",
+				"SIEM_API_POSTGRES_DSN=postgres://siem_app:p@h/db", "SIEM_API_CLICKHOUSE_USER=s", "SIEM_API_CLICKHOUSE_PASSWORD=k",
 			},
 			want: func(c *config.Config) {
 				c.API = config.API{
 					ListenAddr: "[::1]:9086", Token: logging.Secret("t0ken"),
-					PostgresDSN: logging.Secret("postgres://siem_app:p@h/db"),
+					PostgresDSN:    logging.Secret("postgres://siem_app:p@h/db"),
+					ClickHouseUser: "s", ClickHousePassword: logging.Secret("k"),
 				}
 			},
 		},

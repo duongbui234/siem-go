@@ -303,7 +303,8 @@ linters:
         # web là trang trình duyệt: dùng api cho kiểu Route, auth cho đăng nhập, alert cho danh sách (kiểu trường thực
         # thể của nó nằm ở ids). api không import web; app nối hai bên.
         web:
-          files: ["**/internal/web/**"]
+          # Bài test dựng cả api thật, nên được import thêm (query cho kho sự kiện giả).
+          files: ["**/internal/web/**", "!$test"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
@@ -371,23 +372,26 @@ linters:
             - github.com/duongbui234/siem-go/internal/alert
             - github.com/duongbui234/siem-go/internal/auth
             - github.com/duongbui234/siem-go/internal/audit
+            - github.com/duongbui234/siem-go/internal/search
+            - github.com/duongbui234/siem-go/internal/query
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
             - github.com/duongbui234/siem-go/gen
+        # search khai interface nhỏ cho kho và cho chủ câu; app đưa hiện thực của storage vào. Test của nó được import
+        # storage: bài chạy trên kho thật.
         search:
-          files: ["**/internal/search/**"]
+          files: ["**/internal/search/**", "!$test"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
-              desc: "Event Search không import mã của container khác; giao tiếp qua Kafka, gRPC (F-01, ADR-0005)"
+              desc: "search chỉ biết ngôn ngữ truy vấn, danh tính, kiểm toán và platform; app đưa kho vào (kien-truc 3.3)"
           allow:
             - github.com/duongbui234/siem-go/internal/search
-            - github.com/duongbui234/siem-go/internal/ids
-            - github.com/duongbui234/siem-go/internal/contract
+            - github.com/duongbui234/siem-go/internal/query
+            - github.com/duongbui234/siem-go/internal/auth
+            - github.com/duongbui234/siem-go/internal/audit
             - github.com/duongbui234/siem-go/internal/platform
-            - github.com/duongbui234/siem-go/internal/storage/chquery
-            - github.com/duongbui234/siem-go/gen
         content:
           files: ["**/internal/content/**"]
           list-mode: lax
@@ -424,7 +428,7 @@ linters:
         linters: [forbidigo]
         text: "kgo\\.NewClient"
       # Những chỗ nói HTTP với đích do cấu hình của máy khai, không phải Internet; và mã chỉ dành cho test.
-      - path: (^|/)internal/(platform/egress/|monitor/door\.go|storage/chquery/http\.go|loggen/|platform/testkit/|platform/s3x/s3test/)|_test\.go$
+      - path: (^|/)internal/(platform/egress/|monitor/door\.go|storage/chquery/http\.go|siemctl/query\.go|loggen/|platform/testkit/|platform/s3x/s3test/)|_test\.go$
         linters: [forbidigo]
         text: "platform/egress"
 

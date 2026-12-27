@@ -83,7 +83,7 @@ func run(t *testing.T, src string, store query.Store, edit ...func(*query.Limits
 	for _, e := range edit {
 		e(&l)
 	}
-	return query.Run(t.Context(), store, compile(t, src), hour, l)
+	return query.Run(t.Context(), store, compile(t, src), hour, query.AllSources(), l)
 }
 
 // table chạy src trên rows và đòi không lỗi.
@@ -238,8 +238,8 @@ func TestRun_ScanPlan(t *testing.T) {
 		if _, err := run(t, tc.src, query.Store{Scanner: store}); err != nil {
 			t.Fatal(err)
 		}
-		want := query.ScanPlan{Filter: compile(t, tc.src).Filter, Range: hour, Fields: tc.fields, NewestFirst: tc.newest, Max: tc.max}
-		if diff := cmp.Diff(want, store.got); diff != "" {
+		want := query.ScanPlan{Filter: compile(t, tc.src).Filter, Range: hour, Sources: query.AllSources(), Fields: tc.fields, NewestFirst: tc.newest, Max: tc.max}
+		if diff := cmp.Diff(want, store.got, cmp.AllowUnexported(query.Sources{})); diff != "" {
 			t.Errorf("ScanPlan của %q (-muốn +được):\n%s", tc.src, diff)
 		}
 	}
@@ -317,7 +317,7 @@ func TestRun_ScanError_INV08(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := query.Run(ctx, query.Store{Scanner: &memStore{rows: logins()}}, compile(t, "*"), hour, query.DefaultLimits())
+	_, err := query.Run(ctx, query.Store{Scanner: &memStore{rows: logins()}}, compile(t, "*"), hour, query.AllSources(), query.DefaultLimits())
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Run với ctx đã huỷ = %v, muốn context.Canceled", err)
 	}
@@ -331,11 +331,11 @@ func TestRun_BadArguments(t *testing.T) {
 	p := compile(t, "*")
 	for name, call := range map[string]func() error{
 		"khoảng rỗng": func() error {
-			_, err := query.Run(t.Context(), store, p, query.TimeRange{From: t0, To: t0}, query.DefaultLimits())
+			_, err := query.Run(t.Context(), store, p, query.TimeRange{From: t0, To: t0}, query.AllSources(), query.DefaultLimits())
 			return err
 		},
 		"trần bằng 0": func() error {
-			_, err := query.Run(t.Context(), store, p, hour, query.Limits{})
+			_, err := query.Run(t.Context(), store, p, hour, query.AllSources(), query.Limits{})
 			return err
 		},
 	} {
@@ -385,8 +385,8 @@ func TestRun_Aggregator_INV08(t *testing.T) {
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("Run (-muốn +được):\n%s", diff)
 		}
-		wantPlan := query.AggPlan{Filter: compile(t, src).Filter, Range: hour, By: []query.Field{query.FieldUserName}, MaxGroups: 100_000}
-		if diff := cmp.Diff(wantPlan, agg.got); diff != "" {
+		wantPlan := query.AggPlan{Filter: compile(t, src).Filter, Range: hour, Sources: query.AllSources(), By: []query.Field{query.FieldUserName}, MaxGroups: 100_000}
+		if diff := cmp.Diff(wantPlan, agg.got, cmp.AllowUnexported(query.Sources{})); diff != "" {
 			t.Errorf("AggPlan (-muốn +được):\n%s", diff)
 		}
 		if scanner.calls != 0 {
@@ -443,7 +443,7 @@ func TestRun_RangeInMilliseconds_INV08(t *testing.T) {
 	t.Parallel()
 	store := &memStore{rows: []query.Row{ev(1, 0, nil), ev(2, 1, nil)}}
 	r := query.TimeRange{From: t0.Add(time.Nanosecond), To: t0.Add(time.Second + time.Nanosecond)}
-	got, err := query.Run(t.Context(), query.Store{Scanner: store}, compile(t, "* | stats count"), r, query.DefaultLimits())
+	got, err := query.Run(t.Context(), query.Store{Scanner: store}, compile(t, "* | stats count"), r, query.AllSources(), query.DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,5 +465,75 @@ func TestRun_DuplicateTimes_INV08(t *testing.T) {
 	want := query.Evidence{Events: 1, Sources: []string{"bastion"}, First: t0.Add(10 * time.Second), Last: t0.Add(50 * time.Second)}
 	if diff := cmp.Diff([]query.Evidence{want}, got.Evidence); diff != "" {
 		t.Errorf("bằng chứng (-muốn +được):\n%s", diff)
+	}
+}
+
+// Run lọc theo tập nguồn được đọc dù kho trả thừa: nguồn ngoài tập không vào danh sách, không vào số đếm, và một bảng
+// gom hộ mang nguồn ngoài tập thì bị từ chối thay vì trả ra.
+func TestRun_Sources(t *testing.T) {
+	t.Parallel()
+	rows := []query.Row{
+		ev(1, 1, values{query.FieldSourceID: "bastion"}),
+		ev(2, 2, values{query.FieldSourceID: "audit"}),
+		ev(3, 3, values{query.FieldSourceID: "Bastion"}),
+	}
+	for name, tc := range map[string]struct {
+		src   query.Sources
+		count string
+	}{
+		"zero không đọc gì":    {query.Sources{}, "0"},
+		"mọi nguồn":            {query.AllSources(), "3"},
+		"trừ audit":            {query.AllSources("audit"), "2"},
+		"đúng byte, không gập": {query.OnlySources([]string{"bastion"}), "1"},
+		"danh sách rỗng":       {query.OnlySources(nil), "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := query.Run(t.Context(), query.Store{Scanner: &memStore{rows: rows}}, compile(t, "* | stats count"), hour, tc.src, query.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Rows) != 1 || got.Rows[0][0] != tc.count {
+				t.Errorf("đếm = %v, muốn %s", got.Rows, tc.count)
+			}
+		})
+	}
+	wrong := query.Table{Rows: [][]string{{}}, Evidence: []query.Evidence{{Events: 1, Sources: []string{"audit"}}}}
+	store := query.Store{Scanner: &memStore{}, Aggregator: &fakeAgg{table: wrong, ok: true}}
+	if _, err := query.Run(t.Context(), store, compile(t, "* | stats count"), hour, query.AllSources("audit"), query.DefaultLimits()); err == nil {
+		t.Error("kho trả nguồn ngoài tập mà không bị từ chối")
+	}
+}
+
+// Mỗi trần cắt kết quả có tên riêng, để người đọc biết phải thu hẹp cái gì (INV-10).
+func TestRun_Flags_INV10(t *testing.T) {
+	t.Parallel()
+	rows := []query.Row{
+		ev(1, 1, values{query.FieldUserName: "a"}),
+		ev(2, 2, values{query.FieldUserName: "b"}),
+		ev(3, 3, values{query.FieldUserName: "c"}),
+	}
+	for name, tc := range map[string]struct {
+		src  string
+		edit func(*query.Limits)
+		want []string
+		rows int
+	}{
+		"đủ":        {"*", func(*query.Limits) {}, nil, 3},
+		"trần dòng": {"*", func(l *query.Limits) { l.ListRows = 2 }, []string{query.FlagStoredRows}, 2},
+		"trần byte": {"*", func(l *query.Limits) { l.ListBytes = 100 }, []string{query.FlagStoredBytes}, 1},
+		"trần quét": {"*", func(l *query.Limits) { l.ScanRows = 2 }, []string{query.FlagScannedRows}, 2},
+		"trần nhóm": {"* | stats count by user.name", func(l *query.Limits) { l.Groups = 1 }, []string{query.FlagGroups}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := run(t, tc.src, query.Store{Scanner: &memStore{rows: rows}}, tc.edit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got.Flags, tc.want) || got.Partial != (len(tc.want) > 0) || len(got.Rows) != tc.rows {
+				t.Errorf("cờ %q, partial %v, %d dòng; muốn %q, %d dòng", got.Flags, got.Partial, len(got.Rows), tc.want, tc.rows)
+			}
+		})
 	}
 }

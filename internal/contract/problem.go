@@ -17,6 +17,10 @@ const (
 	ProblemForbidden        = "urn:siem:problem:forbidden"         // 403: đã đăng nhập nhưng vai trò không có quyền
 	ProblemTooManyRequests  = "urn:siem:problem:too-many-requests" // 429: thử lại sau Retry-After
 	ProblemWrongHost        = "urn:siem:problem:wrong-host"        // 421: header Host không phải tên loopback
+	ProblemInvalidQuery     = "urn:siem:problem:invalid-query"     // 400: câu tìm sai, kèm position và hint
+	ProblemSearchNotDone    = "urn:siem:problem:search-not-done"   // 409: câu tìm chưa có kết quả, kèm state
+	ProblemExpired          = "urn:siem:problem:expired"           // 410: kết quả đã quá hạn giữ
+	ProblemResultLost       = "urn:siem:problem:result-lost"       // 410: kết quả đã mất, chạy lại
 
 	// Của POST /ingest (LLD 03 mục 3.8).
 	ProblemEmptyBody           = "urn:siem:problem:empty-body"

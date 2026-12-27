@@ -124,7 +124,7 @@ func run(t *testing.T, events *storage.Events, src string) (query.Table, error) 
 	if err != nil {
 		t.Fatalf("Compile(%q): %v", src, err)
 	}
-	return query.Run(t.Context(), query.Store{Scanner: events}, p, window, query.DefaultLimits())
+	return query.Run(t.Context(), query.Store{Scanner: events}, p, window, query.AllSources(), query.DefaultLimits())
 }
 
 // Mỗi câu trên kho thật ra đúng tập sự kiện mà ngữ nghĩa nói, gồm trường thiếu, IPv4 bọc IPv6, gập
@@ -192,7 +192,7 @@ func TestScan_RowValues(t *testing.T) {
 	}
 	fields := []query.Field{query.FieldClassUID, query.FieldStatusID, query.FieldSrcPort, query.FieldSrcIP, query.FieldUserName, query.FieldRawData, query.FieldEventID}
 	var got []query.Row
-	for r, err := range events.Scan(t.Context(), query.ScanPlan{Filter: p.Filter, Range: window, Fields: fields, NewestFirst: true}) {
+	for r, err := range events.Scan(t.Context(), query.ScanPlan{Filter: p.Filter, Range: window, Sources: query.AllSources(), Fields: fields, NewestFirst: true}) {
 		if err != nil {
 			t.Fatalf("Scan: %v", err)
 		}
@@ -241,7 +241,7 @@ func TestFilter_ParamEscaping_INV08(t *testing.T) {
 			continue
 		}
 		var got []string
-		for r, err := range events.Scan(t.Context(), query.ScanPlan{Filter: p.Filter, Range: window, Fields: []query.Field{query.FieldUserName, query.FieldEventID}}) {
+		for r, err := range events.Scan(t.Context(), query.ScanPlan{Filter: p.Filter, Range: window, Sources: query.AllSources(), Fields: []query.Field{query.FieldUserName, query.FieldEventID}}) {
 			if err != nil {
 				t.Errorf("Scan(%q): %v", src, err)
 				break
@@ -344,6 +344,35 @@ func TestScan_ServerErrors(t *testing.T) {
 			t.Errorf("Inspect = %v (nhóm %v)", err, errclass.Of(err))
 		}
 	})
+}
+
+// TestScan_CutMidStream_Nano12_INV06: đường đứt giữa lúc đang đọc một câu trả lời dài thì Run trả lỗi tạm thời và không
+// trả bảng nào: số đếm dở sẽ bị đọc thành số thật. Driver báo chỗ đứt như lỗi giải mã khối, nên bài giữ cho chquery
+// không xếp nó thành lỗi lập trình.
+func TestScan_CutMidStream_Nano12_INV06(t *testing.T) {
+	t.Parallel()
+	db, _ := kho(t, nil)
+	// Đủ nhiều dòng để câu trả lời dài hơn ngưỡng cắt nhiều lần. "007" khớp 7 chỉ bằng Go, nên mọi dòng phải đi qua mạng.
+	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, time, received_at, expires_at, user_name)"+
+		" SELECT reinterpretAsFixedString(toUInt128(number + 1)), fromUnixTimestamp64Milli("+strconv.FormatInt(base.UnixMilli(), 10)+
+		"), now64(3), now() + INTERVAL 3 DAY, '007' FROM numbers(200000)")
+	proxy := testkit.NewProxy(t, testkit.ClickHouseAddr()[0])
+	cfg := chtest.Config(db, "siem_reader")
+	cfg.Addr = []string{proxy.Addr()}
+	events := reader(t, cfg)
+	const src = "user.name=7 | stats count"
+
+	if got, err := run(t, events, src); err != nil || len(got.Rows) != 1 || got.Rows[0][0] != "200000" {
+		t.Fatalf("khi đường còn sống: %v, %v", got.Rows, err)
+	}
+	proxy.CutReplyAfter(64 << 10)
+	got, err := run(t, events, src)
+	if err == nil || errclass.Of(err) != errclass.Transient {
+		t.Errorf("đứt giữa lúc đọc: %v, %v (nhóm %v); muốn lỗi tạm thời", got.Rows, err, errclass.Of(err))
+	}
+	if len(got.Columns) != 0 {
+		t.Errorf("Run trả bảng dở: %v", got)
+	}
 }
 
 // Kho chết hay không tới được thì Run trả lỗi tạm thời, không trả bảng rỗng (INV-06).

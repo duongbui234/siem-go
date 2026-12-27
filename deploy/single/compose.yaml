@@ -153,6 +153,7 @@ services:
       - {source: siem_sink_password, target: SIEM_SINK_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_jobs_password, target: SIEM_JOBS_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_api_postgres_dsn, target: SIEM_API_POSTGRES_DSN, uid: "65532", gid: "65532", mode: 0400}
+      - {source: siem_api_clickhouse_password, target: SIEM_API_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_archive_secret_key, target: SIEM_ARCHIVE_SECRET_KEY, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_install_key, target: SIEM_INSTALL_KEY, uid: "65532", gid: "65532", mode: 0400}
       - {source: smoke_token, target: SIEM_PROBE_TOKEN, uid: "65532", gid: "65532", mode: 0400}
@@ -258,6 +259,9 @@ services:
       - {source: password_siem_reader, target: SIEM_PASSWORD_SIEM_READER, uid: "65532", gid: "65532", mode: 0400}
       - {source: password_siem_app, target: SIEM_PASSWORD_SIEM_APP, uid: "65532", gid: "65532", mode: 0400}
       - {source: password_siem_api, target: SIEM_PASSWORD_SIEM_API, uid: "65532", gid: "65532", mode: 0400}
+      - {source: password_siem_search, target: SIEM_PASSWORD_SIEM_SEARCH, uid: "65532", gid: "65532", mode: 0400}
+      # Khoá của người gõ `siemctl query` (compose.sh đưa vào); trống thì không có tệp.
+      - {source: siem_api_key, target: SIEM_API_KEY, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_archive_secret_key, target: SIEM_ARCHIVE_SECRET_KEY, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_install_key, target: SIEM_INSTALL_KEY, uid: "65532", gid: "65532", mode: 0400}
       - {source: smoke_token, target: SIEM_PROBE_TOKEN, uid: "65532", gid: "65532", mode: 0400}
@@ -291,10 +295,14 @@ secrets:
   password_siem_reader: {environment: SIEM_PASSWORD_SIEM_READER}
   password_siem_app: {environment: SIEM_PASSWORD_SIEM_APP}
   password_siem_api: {environment: SIEM_PASSWORD_SIEM_API}
+  password_siem_search: {environment: SIEM_PASSWORD_SIEM_SEARCH}
   siem_postgres_dsn: {environment: SIEM_POSTGRES_DSN}
   siem_sink_password: {environment: SIEM_SINK_CLICKHOUSE_PASSWORD}
   siem_jobs_password: {environment: SIEM_JOBS_CLICKHOUSE_PASSWORD}
   siem_api_postgres_dsn: {environment: SIEM_API_POSTGRES_DSN}
+  siem_api_clickhouse_password: {environment: SIEM_API_CLICKHOUSE_PASSWORD}
+  # Trống khi người gõ lệnh không đặt SIEM_API_KEY.
+  siem_api_key: {environment: SINGLE_API_KEY}
   # Trống khi chưa bật bản lưu: khi đó Compose không tạo tệp, và siem-go thấy là chưa khai.
   siem_archive_secret_key: {environment: SIEM_ARCHIVE_SECRET_KEY}
   siem_install_key: {environment: SIEM_INSTALL_KEY}

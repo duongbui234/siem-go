@@ -35,10 +35,15 @@ type Limits struct {
 	ScanRows int // dòng Go đọc tối đa; quá thì stats lỗi, danh sách mang cờ "chưa đủ"
 	Groups   int // nhóm giữ lại tối đa, giữ nhóm lớn nhất
 	ListRows int // dòng tối đa của một câu danh sách
+	// ListBytes là tổng byte các ô mà một danh sách giữ: dòng gốc dài hàng chục KiB, nên trần dòng một mình không
+	// chặn được bộ nhớ.
+	ListBytes int
 }
 
 // DefaultLimits là trần của bản cài.
-func DefaultLimits() Limits { return Limits{ScanRows: 1_000_000, Groups: 100_000, ListRows: 100} }
+func DefaultLimits() Limits {
+	return Limits{ScanRows: 1_000_000, Groups: 100_000, ListRows: 100, ListBytes: 16 << 20}
+}
 
 // Row là một sự kiện kho đưa lên để Run tính. Values đánh chỉ số bằng Field, mọi giá trị là chuỗi:
 // trường thiếu là "" (cổng hay original_size bằng 0, địa chỉ "::"), số viết thập phân, địa chỉ viết
@@ -53,7 +58,9 @@ type Row struct {
 type ScanPlan struct {
 	Filter Expr // điều kiện của câu; kho được lọc rộng hơn, không bao giờ hẹp hơn
 	Range  TimeRange
-	Fields []Field // trường Run sẽ đọc, xếp theo số, không trùng; Time luôn phải có
+	// Sources là tập nguồn được đọc. Kho thêm nó thành điều kiện; Run lọc lại mỗi dòng.
+	Sources Sources
+	Fields  []Field // trường Run sẽ đọc, xếp theo số, không trùng; Time luôn phải có
 	// NewestFirst: cho câu danh sách. Dòng mới hơn đến trước, cùng giờ thì event_id lớn trước, mỗi
 	// event_id một dòng (bản mới nhất). false: cho phép gom, kho đưa MỌI dòng, kể cả bản trùng.
 	NewestFirst bool
@@ -66,6 +73,7 @@ type ScanPlan struct {
 type AggPlan struct {
 	Filter    Expr
 	Range     TimeRange
+	Sources   Sources // tập nguồn được đọc; kho phải lọc đúng hẳn theo nó
 	By        []Field
 	MaxGroups int // kho trả tối đa MaxGroups+1 nhóm, lớn nhất trước; thêm một để Run biết là còn nữa
 }
@@ -96,8 +104,26 @@ type Table struct {
 	Rows     [][]string
 	Evidence []Evidence // cùng thứ tự với Rows; rỗng khi không có stats
 	Partial  bool       // "chưa đủ": chạm một trần, còn sự kiện hay nhóm chưa hiện
+	Flags    []string   // trần nào đã chạm (các hằng Flag…); có phần tử khi và chỉ khi Partial
 	Path     string     // PathClickHouse hay PathGo: phép gom chạy ở đâu
 }
+
+// Các giá trị của Table.Flags.
+const (
+	FlagScannedRows = "scanned-rows" // Go đọc đủ ScanRows dòng mà kho còn
+	FlagStoredRows  = "stored-rows"  // đã giữ đủ số dòng của một danh sách, còn sự kiện khớp
+	FlagStoredBytes = "stored-bytes" // đã giữ đủ số byte của một danh sách
+	FlagGroups      = "groups"       // nhiều nhóm hơn trần, chỉ giữ các nhóm lớn nhất
+)
+
+// cut đánh dấu t "chưa đủ" vì trần flag.
+func (t *Table) cut(flag string) {
+	t.Partial = true
+	t.Flags = append(t.Flags, flag)
+}
+
+// ErrBusy là lỗi của kho khi đang chạy quá số câu cho phép: chạy lại sau chút là được.
+var ErrBusy = errors.New("the store is running too many queries")
 
 // Hai giá trị của Table.Path.
 const (
@@ -138,26 +164,26 @@ func (e *LimitError) Error() string {
 // Unwrap trả lỗi của kho.
 func (e *LimitError) Unwrap() error { return e.Err }
 
-// Run chạy câu p trên s trong khoảng r. Mọi dòng kho đưa lên đều được lọc lại bằng Go; kho chỉ được
-// gom hộ khi lọc đúng hẳn (INV-08). Phần sau stats (xếp thứ tự, trần nhóm, where) luôn chạy ở đây để
+// Run chạy câu p trên s trong khoảng r, chỉ đọc sự kiện của các nguồn src. Mọi dòng kho đưa lên đều được lọc lại
+// bằng Go, cả theo src; kho chỉ được gom hộ khi lọc đúng hẳn (INV-08). Phần sau stats (xếp thứ tự, trần nhóm, where) luôn chạy ở đây để
 // hai đường ra cùng một bảng.
 //
 // Trả *LimitError khi stats đọc quá ScanRows dòng: một con số đếm trên nửa dữ liệu là con số sai.
 // Lỗi của kho được trả nguyên, không bao giờ kèm bảng dở. Chặn cho tới khi xong hay ctx bị huỷ; gọi
 // đồng thời được nếu s cho phép.
-func Run(ctx context.Context, s Store, p *Plan, r TimeRange, l Limits) (Table, error) {
+func Run(ctx context.Context, s Store, p *Plan, r TimeRange, src Sources, l Limits) (Table, error) {
 	if !r.From.Before(r.To) {
 		return Table{}, errors.New("query: the time range is empty")
 	}
-	if l.ScanRows < 1 || l.Groups < 1 || l.ListRows < 1 {
+	if l.ScanRows < 1 || l.Groups < 1 || l.ListRows < 1 || l.ListBytes < 1 {
 		return Table{}, errors.New("query: limits are not set; start from DefaultLimits")
 	}
 	r = r.millis()
 	if p.Stats == nil {
-		return list(ctx, s.Scanner, p, r, l)
+		return list(ctx, s.Scanner, p, r, src, l)
 	}
 	if s.Aggregator != nil {
-		t, ok, err := s.Aggregator.Aggregate(ctx, AggPlan{Filter: p.Filter, Range: r, By: p.Stats.By, MaxGroups: l.Groups})
+		t, ok, err := s.Aggregator.Aggregate(ctx, AggPlan{Filter: p.Filter, Range: r, Sources: src, By: p.Stats.By, MaxGroups: l.Groups})
 		if err != nil {
 			return Table{}, err
 		}
@@ -167,12 +193,16 @@ func Run(ctx context.Context, s Store, p *Plan, r TimeRange, l Limits) (Table, e
 			}
 			groups := make([]group, len(t.Rows))
 			for i := range t.Rows {
+				// Kho đã lọc theo src; nguồn lạ trong bằng chứng nghĩa là nó lọc sai, và bảng đó không được trả.
+				if slices.ContainsFunc(t.Evidence[i].Sources, func(id string) bool { return !src.Allows(id) }) {
+					return Table{}, errors.New("query: the aggregator returned a source outside the allowed set")
+				}
 				groups[i] = group{by: t.Rows[i], evidence: t.Evidence[i]}
 			}
 			return finish(p, groups, l, PathClickHouse), nil
 		}
 	}
-	groups, err := aggregate(ctx, s.Scanner, p, r, l)
+	groups, err := aggregate(ctx, s.Scanner, p, r, src, l)
 	if err != nil {
 		return Table{}, err
 	}
@@ -202,7 +232,8 @@ func scan(ctx context.Context, s Scanner, plan ScanPlan, maxRows int, keep func(
 		if read++; read%ctxCheckEvery == 0 && ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		if !plan.Range.Contains(row.Time) || !match(plan.Filter, &row) {
+		// Điều kiện nguồn xét riêng: mọi plan đều đọc trường source_id (listFields và aggregate).
+		if !plan.Range.Contains(row.Time) || !plan.Sources.Allows(row.Values[FieldSourceID]) || !match(plan.Filter, &row) {
 			continue
 		}
 		if !keep(&row) {
@@ -214,20 +245,21 @@ func scan(ctx context.Context, s Scanner, plan ScanPlan, maxRows int, keep func(
 }
 
 // list chạy câu không có stats: sự kiện khớp, mới nhất trước, mỗi event_id một dòng.
-func list(ctx context.Context, s Scanner, p *Plan, r TimeRange, l Limits) (Table, error) {
+func list(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, l Limits) (Table, error) {
 	t := Table{Columns: []string{"time"}, Path: PathGo}
 	for _, f := range listFields {
 		t.Columns = append(t.Columns, f.String())
 	}
-	plan := ScanPlan{Filter: p.Filter, Range: r, Fields: fieldsOf(p.Filter, listFields), NewestFirst: true, Max: l.ListRows + 1}
+	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p.Filter, listFields), NewestFirst: true, Max: l.ListRows + 1}
 	seen := make(map[string]struct{})
+	size := 0
 	cut, err := scan(ctx, s, plan, l.ScanRows, func(row *Row) bool {
 		id := row.Values[FieldEventID]
 		if _, dup := seen[id]; dup {
 			return true
 		}
 		if len(t.Rows) == l.ListRows {
-			t.Partial = true // còn ít nhất một sự kiện nữa
+			t.cut(FlagStoredRows) // còn ít nhất một sự kiện nữa
 			return false
 		}
 		seen[id] = struct{}{}
@@ -235,13 +267,22 @@ func list(ctx context.Context, s Scanner, p *Plan, r TimeRange, l Limits) (Table
 		for _, f := range listFields {
 			out = append(out, row.Values[f])
 		}
+		for _, v := range out {
+			size += len(v)
+		}
+		if size > l.ListBytes {
+			t.cut(FlagStoredBytes)
+			return false
+		}
 		t.Rows = append(t.Rows, out)
 		return true
 	})
 	if err != nil {
 		return Table{}, err
 	}
-	t.Partial = t.Partial || cut
+	if cut {
+		t.cut(FlagScannedRows)
+	}
 	return t, nil
 }
 
@@ -311,10 +352,10 @@ func (g *group) count(row *Row) {
 // aggregate gom bằng Go: đếm event_id khác nhau theo giá trị nguyên văn của các trường by. Gom hết
 // mọi nhóm rồi mới cắt trần nhóm ở finish, nên số của nhóm được giữ luôn đúng; bộ nhớ bị chặn bởi
 // trần dòng quét.
-func aggregate(ctx context.Context, s Scanner, p *Plan, r TimeRange, l Limits) ([]group, error) {
+func aggregate(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, l Limits) ([]group, error) {
 	by := p.Stats.By
 	plan := ScanPlan{
-		Filter: p.Filter, Range: r, Max: l.ScanRows + 1,
+		Filter: p.Filter, Range: r, Sources: src, Max: l.ScanRows + 1,
 		Fields: fieldsOf(p.Filter, append([]Field{FieldEventID, FieldSourceID}, by...)),
 	}
 	var groups []group
@@ -378,7 +419,8 @@ func finish(p *Plan, groups []group, l Limits, path string) Table {
 	}
 	t.Columns = append(t.Columns, p.Stats.As)
 	if len(groups) > l.Groups {
-		groups, t.Partial = groups[:l.Groups], true
+		groups = groups[:l.Groups]
+		t.cut(FlagGroups)
 	}
 	for _, g := range groups {
 		count := strconv.FormatUint(g.evidence.Events, 10)

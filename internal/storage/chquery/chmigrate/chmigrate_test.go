@@ -3,12 +3,14 @@ package chmigrate
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/migrations"
 )
 
@@ -74,8 +76,9 @@ func TestRepoMigrationsWellFormed(t *testing.T) {
 	for _, v := range files.versions {
 		names = append(names, files.up[v], files.down[v])
 	}
-	vars := map[string]string{"db": "testdb"}
-	for _, a := range []string{"siem_writer", "siem_reader"} {
+	vars := maps.Clone(searchLimits[install.Single])
+	vars["db"] = "testdb"
+	for _, a := range Accounts {
 		vars[a+"_sha256"] = "00"
 	}
 	for _, name := range names {

@@ -12,11 +12,16 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
+	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/query"
+	"github.com/duongbui234/siem-go/internal/search"
 )
 
 // Seam: api.Handler trên PostgreSQL thật, đăng nhập bằng siem_api như bản cài (LLD 07 mục 3.6).
@@ -33,9 +38,19 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		t.Fatalf("pool siem_api: %v", err)
 	}
 	t.Cleanup(pool.Close)
+	denials := audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler))
+	// Khoá thật, không phải testKeys: câu tìm mang mã của người đặt, và người đó phải có trong bảng.
+	keys := auth.NewAuthenticator(pool, denials)
+	searches, err := search.New(search.Config{
+		DB: pool, Store: query.Store{Scanner: emptyScanner{}}, Owners: keys, Limits: search.DefaultLimits(install.Lab),
+		Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	h, err := api.NewHandler(api.HandlerConfig{
-		Key: testKeys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), Log: slog.New(slog.DiscardHandler),
-		Denials: audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler)),
+		Key: keys.Key, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), Searches: searches,
+		Log: slog.New(slog.DiscardHandler), Denials: denials,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +66,7 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		t.Helper()
 		method, path, _ := strings.Cut(pattern, " ")
 		r := newRequest(t, method, strings.ReplaceAll(path, "{id}", id), io.NopCloser(strings.NewReader(body)))
-		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Authorization", "Bearer "+serviceKey.Reveal())
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w.Code, w.Header().Get("X-Request-Id")
@@ -78,8 +93,9 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		{"POST /v1/alerts/{id}/ack", "", "{}"},
 		{"POST /v1/alerts/{id}/close", `{"verdict":"benign","note":"ghi chú không được vào kiểm toán"}`, `{"verdict":"benign"}`},
 	}
+	const searchPattern = "POST /v1/searches" // thử riêng ở cuối: mỗi lần gọi là một câu mới, không lặp lại được
 	for _, route := range h.Routes() {
-		if method, _, _ := strings.Cut(route.Pattern, " "); method != http.MethodGet {
+		if method, _, _ := strings.Cut(route.Pattern, " "); method != http.MethodGet && route.Pattern != searchPattern {
 			if !containsPattern(steps, route.Pattern) {
 				t.Errorf("đường %q đổi trạng thái mà bài này chưa thử", route.Pattern)
 			}
@@ -124,6 +140,42 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		if code, _ := send(refused.pattern, refused.body); code != http.StatusConflict || len(rows()) != len(steps) {
 			t.Errorf("%s trên cảnh báo đã đóng = %d, %d dòng", refused.pattern, code, len(rows()))
 		}
+	}
+
+	// Đặt câu tìm: ghi kiểm toán hỏng thì không có câu; mỗi lần đặt một dòng events.search mang nguyên câu; câu sai
+	// không để lại gì.
+	const body = `{"query":"*","earliest":"2026-01-01T00:00:00Z","latest":"2026-01-02T00:00:00Z"}`
+	before := len(rows())
+	count := func() (n int) {
+		t.Helper()
+		if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM siem.searches").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	exec(t, conn, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (false) NOT VALID")
+	if code, _ := send(searchPattern, body); code < 500 {
+		t.Errorf("không ghi được kiểm toán mà trả %d", code)
+	}
+	if count() != 0 || len(rows()) != before {
+		t.Errorf("%d câu, %d dòng; muốn không có gì", count(), len(rows())-before)
+	}
+	exec(t, conn, "ALTER TABLE siem.audit_log DROP CONSTRAINT chan")
+
+	code, requestID := send(searchPattern, body)
+	var searchID string
+	if err := conn.QueryRow(t.Context(), "SELECT search_id::text FROM siem.searches").Scan(&searchID); code != http.StatusAccepted || err != nil {
+		t.Fatalf("%s = %d, %v", searchPattern, code, err)
+	}
+	got := rows()
+	last := got[len(got)-1]
+	if len(got) != before+1 || last.Actor != "key:truc-1/script-1" || last.Action != actionOf(t, h, searchPattern) || last.Object != searchID ||
+		last.Result != audit.OK || last.ClientIP != "192.0.2.1" || last.RequestID != requestID ||
+		last.Detail != `{"earliest":"2026-01-01T00:00:00Z","latest":"2026-01-02T00:00:00Z","query":"*"}` {
+		t.Errorf("%s: %d dòng mới, dòng cuối %+v", searchPattern, len(got)-before, last)
+	}
+	if code, _ := send(searchPattern, `{"query":"| | |"}`); code != http.StatusBadRequest || len(rows()) != before+1 || count() != 1 {
+		t.Errorf("câu sai = %d, %d câu", code, count())
 	}
 	if rep, err := audit.Verify(t.Context(), conn); err != nil || rep.Broken != 0 {
 		t.Errorf("chuỗi kiểm toán: %+v, %v", rep, err)

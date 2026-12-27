@@ -26,8 +26,9 @@ func TestSchema_MatchesMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if latest != 5 || archive.Schema != 5 {
-		t.Errorf("migration mới nhất là %d, archive.Schema là %d; bài này biết tới 5", latest, archive.Schema)
+	// Migration 6 chỉ cấp quyền đọc cho siem_search, không đổi cột nào, nên archive.Schema vẫn là 5.
+	if latest != 6 || archive.Schema != 5 {
+		t.Errorf("migration mới nhất là %d, archive.Schema là %d; bài này biết tới 6 và 5", latest, archive.Schema)
 	}
 }
 

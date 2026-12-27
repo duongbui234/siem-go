@@ -10,6 +10,7 @@ package e2e_test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -108,6 +109,31 @@ func (c *cluster) send(t *testing.T, batch string, lines []string) {
 		a, err := postBatch(t.Context(), c.client, "https://"+c.ingest.http+"/ingest", c.in.token, batch, body)
 		return err == nil && a.status == http.StatusOK
 	})
+}
+
+// search đặt câu query qua api p, chờ tới khi nó ở trạng thái want, rồi trả thân của POST và của GET cuối, đã bỏ bản
+// chép của chính câu: trả lại câu cho người vừa đặt không phải là lộ, còn mọi chữ khác trong hai thân vẫn bị quét.
+func (c *cluster) search(t *testing.T, p *child, query, want string) string {
+	t.Helper()
+	encoded, err := json.Marshal(query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := "http://" + p.api + "/v1/searches"
+	posted := request(t, http.DefaultClient, http.MethodPost, url, c.in.apiKey, "application/json",
+		`{"query":`+string(encoded)+`,"earliest":"-24h","latest":"now"}`, http.StatusAccepted)
+	var created struct {
+		SearchID string `json:"search_id"`
+	}
+	if err := json.Unmarshal([]byte(posted), &created); err != nil {
+		t.Fatalf("POST /v1/searches trả %q: %v", posted, err)
+	}
+	var last string
+	eventually(t, "câu tìm thành "+want, time.Minute, func() bool {
+		last = request(t, http.DefaultClient, http.MethodGet, url+"/"+created.SearchID, c.in.apiKey, "", "", http.StatusOK)
+		return strings.Contains(last, `"state":"`+want+`"`)
+	})
+	return posted + strings.Replace(last, `"query":`+string(encoded), `"query":""`, 1)
 }
 
 // failedLogins sinh n dòng sshd đăng nhập hỏng của user từ ip, giờ nằm trong một cửa sổ 5 phút đã
@@ -342,6 +368,9 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 	c.api.tell(t, "cut postgres")
 	seen["api 503"] = request(t, http.DefaultClient, http.MethodGet, api, in.apiKey, "", "", http.StatusServiceUnavailable)
 	c.api.tell(t, "restore postgres")
+	// Câu tìm mang mồi (LLD 08 mục 3.2): người trực tìm đúng tên, IP hay mật khẩu lộ trong log là chuyện thường.
+	const search = `user.name="` + canaryUser + `" OR process.cmd_line="` + canaryPassword + `"`
+	seen["api câu tìm"] = c.search(t, c.api, search, "done")
 
 	for target, p := range procs {
 		_, seen["/metrics của "+target] = httpGet(t, "http://"+p.admin+"/metrics")
@@ -363,6 +392,13 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 		"SIEM_SINK_CLICKHOUSE_PASSWORD="+canaryWrongCH)
 	seen["đầu ra của api sai mật khẩu"] = in.attempt(t, "api", "password authentication failed",
 		"SIEM_API_POSTGRES_DSN="+testkit.PostgresDSNAs(t, in.pg, "siem_api", logging.Secret(canaryWrongPG)).Reveal())
+	// api sai mật khẩu kho vẫn chạy (cảnh báo không cần kho); câu tìm của nó thì failed. Bản đúng mật khẩu phải tắt
+	// trước, kẻo nó nhận mất câu.
+	c.api.kill(t)
+	denied := in.startChild(t, "api", instanceEnv, "SIEM_API_CLICKHOUSE_PASSWORD="+canaryWrongCH)
+	seen["api câu tìm sai mật khẩu kho"] = c.search(t, denied, search, "failed")
+	_, seen["/metrics của api sai mật khẩu kho"] = httpGet(t, "http://"+denied.admin+"/metrics")
+	seen["đầu ra của api sai mật khẩu kho"] = denied.out.String()
 
 	// Hai cột trạng thái mà người vận hành đọc bằng siemctl, và bảng kiểm toán: không ai xoá được dòng ở đó, nên
 	// bí mật lọt vào là ở lại mãi.
@@ -382,7 +418,10 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 		if gaps, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return err
 		}
-		rows, err = conn.Query(ctx, `SELECT a::text FROM siem.audit_log AS a`)
+		// Dòng events.search giữ nguyên câu tìm theo thiết kế, nên riêng trường đó được bỏ; mọi cột khác vẫn bị quét.
+		rows, err = conn.Query(ctx, `SELECT a::text FROM siem.audit_log AS a WHERE a.action <> 'events.search'
+UNION ALL
+SELECT concat_ws(' ', to_jsonb(a) - 'detail', a.detail::jsonb - 'query') FROM siem.audit_log AS a WHERE a.action = 'events.search'`)
 		if err != nil {
 			return err
 		}

@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/duongbui234/siem-go/internal/alert"
 )
 
@@ -76,4 +78,46 @@ func (c cursorCodec) decode(s string, status alert.Status, now time.Time) (alert
 		CreatedAt: time.UnixMicro(int64(binary.BigEndian.Uint64(payload[8:]))), //nolint:gosec // G115: như trên
 		AlertID:   hex.EncodeToString(payload[16:]),
 	}, nil
+}
+
+// Con trỏ trang kết quả: hạn (8 byte) | số trang (8 byte) | mã câu tìm (16 byte) | HMAC (32 byte). Nhãn "search" trong
+// chữ ký tách nó khỏi con trỏ cảnh báo, và độ dài cũng khác.
+const (
+	pagePayloadLen = 8 + 8 + 16
+	pageCursorLen  = pagePayloadLen + sha256.Size
+)
+
+// pageMAC ký payload của một con trỏ trang.
+func (c cursorCodec) pageMAC(payload []byte) []byte {
+	m := hmac.New(sha256.New, c.key)
+	_, _ = m.Write([]byte("search"))
+	_, _ = m.Write(payload)
+	return m.Sum(nil)
+}
+
+// encodePage trả con trỏ tới trang page của câu id, hạn cursorTTL tính từ now.
+func (c cursorCodec) encodePage(id uuid.UUID, page int, now time.Time) string {
+	b := make([]byte, 0, pageCursorLen)
+	b = binary.BigEndian.AppendUint64(b, uint64(now.Add(cursorTTL).Unix())) //nolint:gosec // G115: giữ nguyên bit, decodePage đổi ngược lại
+	b = binary.BigEndian.AppendUint64(b, uint64(page))                      //nolint:gosec // G115: số trang không âm
+	b = append(b, id[:]...)
+	return cursorEncoding.EncodeToString(append(b, c.pageMAC(b)...))
+}
+
+// decodePage trả số trang của con trỏ s nếu nó do mình ký, còn hạn và đúng câu id; còn lại là errCursor.
+func (c cursorCodec) decodePage(s string, id uuid.UUID, now time.Time) (int, error) {
+	b, err := cursorEncoding.DecodeString(s)
+	if err != nil || len(b) != pageCursorLen {
+		return 0, errCursor
+	}
+	payload, sum := b[:pagePayloadLen], b[pagePayloadLen:]
+	if !hmac.Equal(sum, c.pageMAC(payload)) || uuid.UUID(payload[16:]) != id {
+		return 0, errCursor
+	}
+	expires := int64(binary.BigEndian.Uint64(payload)) //nolint:gosec // G115: do encodePage ghi, đã kiểm chữ ký
+	page := binary.BigEndian.Uint64(payload[8:])
+	if now.Unix() >= expires || page > 1<<30 {
+		return 0, errCursor
+	}
+	return int(page), nil
 }

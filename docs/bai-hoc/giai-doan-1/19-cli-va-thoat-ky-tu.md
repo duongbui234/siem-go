@@ -2,10 +2,10 @@
 
 ## 1. Ticket này làm gì
 
-Người trực hỏi kho được bằng một lệnh. Chạy thử trên lab, sau khi `loggen` gửi một đợt dò mật khẩu:
+Người trực hỏi kho được bằng một lệnh. Từ giai đoạn 3A lệnh gọi REST bằng khoá API thay vì nói thẳng với kho ([bài 3A-14](../giai-doan-3a/14-may-trang-thai-bang-kieu.md)); phần `flag`, mã thoát và thoát ký tự của bài này không đổi. Chạy thử trên lab, sau khi `loggen` gửi một đợt dò mật khẩu:
 
 ```console
-$ eval "$(make -s lab-env)"
+$ export SIEM_API_KEY=sgk_…      # siemctl apikey create … -perm events.search
 $ bin/siemctl query -from -15m 'class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip'
 src_endpoint.ip	lan
 42.112.160.30	38
@@ -39,10 +39,11 @@ flags.NArg() != 1                  // không vào
 cmd.span.From, err = parseTime("-15m", now)
 //   bắt đầu bằng "-" → ParseDuration = -15m → now.Add(d) = 09:45:00
 cmd.span.To = now                  // -to trống
-query.Compile("user.name=root")    // được
+query.Compile("user.name=root")    // được; câu sai thì dừng ở đây, chưa cần khoá hay mạng
+vars["SIEM_API_KEY"]               // khoá chỉ đọc từ môi trường: đối số của lệnh hiện trong ps
 ```
 
-Mọi thứ trên xong trước khi mở kết nối: câu sai thì không tốn một lần đăng nhập vào kho. Rồi `runQuery` mở client bằng `siem_reader`, gọi `query.Run`, và `printTable` in.
+Mọi thứ trên xong trước khi mở kết nối. Rồi `runQuery` đặt câu qua REST, hỏi lại tới khi xong, lấy trang đầu, và `printTable` in.
 
 Giả sử một kẻ tấn công đặt tên đăng nhập là chuỗi này (bài test làm vậy):
 
@@ -84,12 +85,12 @@ Một dòng, một ô. Byte ESC thật hiện là `\x1b`, còn bốn ký tự ng
 column := utf8.RuneCountInString(visible(src[:pos]))   // 17
 ```
 
-**Đường lỗi.** Kho đứt giữa lúc đang đọc 200.000 dòng:
+**Đường lỗi.** Kho đứt giữa lúc `api` đang đọc 200.000 dòng (`storage.Events.Scan`):
 
 ```go
 for rows.Next() { … }            // trả false sớm, KHÔNG báo gì
 rows.Err()                       // lỗi nằm ở đây
-                                 // → yield(Row{}, err) → Run trả Table{} → không in gì, thoát 1
+                                 // → yield(Row{}, err) → Run trả Table{} → câu tìm "failed" → lệnh không in gì, thoát 1
 ```
 
 ## 3. Khái niệm Go mới
@@ -151,8 +152,8 @@ Bài test kho đứt giữa chừng tìm ra một lỗi thật. Đứt giữa m�
 
 Ba thay đổi dưới đã làm thử.
 
-1. Trong `printTable`, ghi `v` thay cho `cell(v)`. `TestSiemctlQuery_ControlChars_T42` đỏ: `4 dòng, muốn 2`, vì `\n` trong tên đăng nhập tạo dòng giả.
-2. Trong `Events.Scan`, bỏ việc kiểm `rows.Err()`. `TestQuery_StoreDown_Nano12_INV06` đỏ với `mã 0, stdout "count\n0\n"`: kho đứt giữa chừng mà lệnh báo "không có gì", đúng kiểu sai nguy hiểm nhất.
+1. Trong `printTable`, ghi `v` thay cho `cell(v)`. `TestSiemctlQuery_ControlChars_T42` đỏ: `stdout còn ký tự U+001B` (và ba ký tự điều khiển khác), và `\n` trong tên đăng nhập tạo dòng giả.
+2. Trong `Events.Scan`, bỏ việc kiểm `rows.Err()`. `TestScan_CutMidStream_Nano12_INV06` đỏ với `[[0]], <nil>`: kho đứt giữa chừng mà câu trả `count 0`, đúng kiểu sai nguy hiểm nhất.
 3. Trong `clientError`, tắt nhánh `brokenStream`. Cùng bài đó đỏ: `nhóm bug, muốn tạm thời`.
 
 ## 6. Tự kiểm

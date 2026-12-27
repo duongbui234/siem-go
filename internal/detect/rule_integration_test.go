@@ -174,7 +174,7 @@ func TestQuery_OneConnection_Nano24(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	span := query.TimeRange{From: now.Add(-time.Hour), To: now.Add(time.Hour)}
-	table, err := query.Run(ctx, query.Store{Scanner: events, Aggregator: events}, cfg.Rules[0].Plan, span, query.DefaultLimits())
+	table, err := query.Run(ctx, query.Store{Scanner: events, Aggregator: events}, cfg.Rules[0].Plan, span, query.AllSources(), query.DefaultLimits())
 	if err != nil || len(table.Rows) != 1 {
 		t.Errorf("query.Run = %+v, %v; muốn một dòng", table.Rows, err)
 	}

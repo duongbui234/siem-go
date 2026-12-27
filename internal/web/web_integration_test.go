@@ -5,6 +5,7 @@ package web_test
 import (
 	"context"
 	"io"
+	"iter"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -32,6 +33,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/web"
 )
 
@@ -259,6 +261,7 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 		PostgresDSN: testkit.PostgresDSNAs(t, dsn, "siem_api", testkit.PostgresServicePassword),
 		ListenAddr:  "127.0.0.1:0",
 		InstallKey:  logging.Secret(strings.Repeat("1ab0", 16)), // api đòi nó để ký con trỏ; bài này không lật trang
+		Events:      noEvents,
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
@@ -683,4 +686,17 @@ func TestWeb_TimeZoneFromInstall(t *testing.T) {
 			t.Errorf("múi %s: trang không đổi sang%s: %s", zone, offset, body)
 		}
 	}
+}
+
+// noEvents là kho sự kiện rỗng: api đòi một kho để khởi động, còn các bài của trang web không đặt câu tìm nào.
+func noEvents(func(bool)) (api.EventStore, error) {
+	return api.EventStore{Store: query.Store{Scanner: emptyScanner{}}, Close: func() error { return nil }}, nil
+}
+
+// emptyScanner là kho không có sự kiện nào.
+type emptyScanner struct{}
+
+// Scan cài query.Scanner.
+func (emptyScanner) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, error] {
+	return func(func(query.Row, error) bool) {}
 }

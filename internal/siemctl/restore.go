@@ -15,6 +15,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/offsets"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
@@ -158,9 +159,13 @@ func printLastVerify(ctx context.Context, conn *pgx.Conn, out io.Writer) error {
 func RebuildEvents(ctx context.Context, addr, url string, password logging.Secret) (recovery.EventStore, error) {
 	const user, db = "siem_admin", "siem"
 	cfg := chquery.Config{Addr: []string{addr}, Database: db, Username: user, Password: password}
-	// Hai tài khoản dịch vụ được tạo cùng lược đồ. Không ai dùng chúng ở đây, nên mỗi cái một mật khẩu vứt đi.
-	accounts := map[string]logging.Secret{"siem_writer": recovery.NewPassword(), "siem_reader": recovery.NewPassword()}
-	m, err := chmigrate.New(ctx, cfg, migrations.ClickHouse(), accounts, slog.New(slog.DiscardHandler))
+	// Tài khoản dịch vụ được tạo cùng lược đồ. Không ai dùng chúng ở đây, nên mỗi cái một mật khẩu vứt đi. Trần tìm của
+	// kiểu một máy: kho dựng thử này nhỏ và không ai tìm trên nó.
+	accounts := map[string]logging.Secret{}
+	for _, a := range chmigrate.Accounts {
+		accounts[a] = recovery.NewPassword()
+	}
+	m, err := chmigrate.New(ctx, cfg, migrations.ClickHouse(), accounts, install.Single, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return nil, err
 	}

@@ -123,7 +123,11 @@ grep -q '^SINGLE_SMOKE_TOKEN=sgo_' "$dir/tokens.env" && ok "sự kiện thử b�
 write 1 50
 got=$(arrived 50)
 [ "$got" = "50 50" ] && ok "50 dòng journald tới kho, không trùng dòng nào" || die "journald" "kho có '$got', muốn '50 50'"
-"$dir/siemctl" query -config /etc/siem-go/siem.yaml -from -1h '* | stats count by source_id' >"$work/q" 2>&1 || true
+printf 'mot mat khau du dai cho bai thu\n' | compose run --rm -T siemctl user create tim-1 -role analyst -password-stdin >/dev/null 2>"$work/user.log" \
+  || die "tạo người tìm" "$(cat "$work/user.log")"
+compose run --rm -T siemctl apikey create script-tim -user tim-1 -perm events.search -expires-in 1h >"$work/key" 2>"$work/apikey.log" \
+  || die "tạo khoá tìm" "$(cat "$work/apikey.log")"
+SIEM_API_KEY=$(cat "$work/key") "$dir/siemctl" query -from -1h '* | stats count by source_id' >"$work/q" 2>&1 || true
 grep -q gia-lap "$work/q" && grep -q laptop "$work/q" && ok "siemctl query thấy cả laptop lẫn gia-lap" || bad "siemctl query" "$(cat "$work/q")"
 
 # --- Dừng siem-go, Vector chờ ------------------------------------------------------

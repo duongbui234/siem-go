@@ -2,45 +2,63 @@ package siemctl
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/query"
-	"github.com/duongbui234/siem-go/internal/storage"
-	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
-// readerAccount là tài khoản ClickHouse chỉ đọc mà `siemctl query` dùng: câu của người dùng không bao
-// giờ chạy bằng tài khoản ghi hay quản trị.
-const readerAccount = "siem_reader"
+// `siemctl query` là client của REST (LLD 08 mục 3.2): nó đặt một câu tìm, hỏi lại tới khi xong rồi in trang đầu. Nó
+// không cầm mật khẩu kho nào, nên câu gõ ở đây đi qua đúng chỗ kiểm quyền và kiểm toán như câu gõ trên web.
 
-// maxPrinted là số dòng tối đa in ra một lần. Cắt lúc IN, không lúc tính: where sau stats phải được
-// thấy mọi nhóm, không chỉ 100 nhóm lớn nhất.
-const maxPrinted = 100
+const (
+	// maxPrinted là số dòng tối đa in ra một lần. Cắt lúc IN, không lúc tính: where sau stats phải được thấy mọi nhóm,
+	// không chỉ 100 nhóm lớn nhất.
+	maxPrinted = 100
+	// pollFirst và pollMax là nhịp hỏi lại trạng thái: gấp đôi dần, để câu nhanh trả lời ngay mà câu chậm không làm api bận.
+	pollFirst = 100 * time.Millisecond
+	pollMax   = time.Second
+	// requestTimeout là hạn của một yêu cầu REST; câu chạy lâu hơn thì chờ bằng nhiều lần hỏi, không bằng một yêu cầu.
+	requestTimeout = 30 * time.Second
+	// maxResponse là trần đọc một thân trả lời: một trang tối đa 16 MiB JSON, chừa rộng cho trường khác.
+	maxResponse = 32 << 20
+)
 
-// queryCommand là một lệnh `siemctl query` đã phân tích xong, chưa chạm kho.
+// queryCommand là một lệnh `siemctl query` đã phân tích xong, chưa gửi gì.
 type queryCommand struct {
-	config string
-	plan   *query.Plan
-	span   query.TimeRange
+	base     *url.URL
+	key      logging.Secret
+	text     string
+	config   string // tệp cấu hình đã nêu, cho việc nhắc biến lạ
+	stats    bool   // câu có phép gom: chữ "nhóm" thay cho "sự kiện" trong lời nhắc
+	earliest string // RFC 3339
+	latest   string // RFC 3339; rỗng khi không có -to, để api lấy "now" của nó
 }
 
-// parseQueryCommand đọc phần đứng sau `siemctl query`, biên dịch câu và tính khoảng thời gian theo
-// now. Mọi lỗi là dùng sai, được trả trước khi mở kết nối nào; câu sai thì lỗi in lại câu với dấu ^
-// dưới chỗ sai.
-func parseQueryCommand(args []string, now time.Time) (queryCommand, error) {
+// parseQueryCommand đọc phần đứng sau `siemctl query`, biên dịch câu, tính khoảng thời gian theo now và đọc khoá từ
+// env. Mọi lỗi là dùng sai, được trả trước khi mở kết nối nào; câu sai thì lỗi in lại câu với dấu ^ dưới chỗ sai.
+func parseQueryCommand(args, env []string, now time.Time) (queryCommand, error) {
 	flags := newFlags("siemctl query")
-	path := flags.String("config", "", "path to the YAML config file")
+	rawURL := flags.String("url", "", "address of the REST API, default SIEM_API_URL, then api.listen_addr of the config")
+	path := flags.String("config", "", "path to the YAML config file, for api.listen_addr")
 	from := flags.String("from", "", "start of the time range: RFC 3339, or relative like -15m")
 	to := flags.String("to", "", "end of the time range, default now")
 	if err := parseFlags(flags, args, len(args)); err != nil {
@@ -55,25 +73,63 @@ func parseQueryCommand(args []string, now time.Time) (queryCommand, error) {
 	case *from == "":
 		return queryCommand{}, fmt.Errorf("query needs -from, for example -from -15m; %s", usage)
 	}
-	cmd := queryCommand{config: *path}
-	var err error
-	if cmd.span.From, err = parseTime(*from, now); err != nil {
+	cmd := queryCommand{text: flags.Arg(0), config: *path}
+	start, err := parseTime(*from, now)
+	if err != nil {
 		return queryCommand{}, fmt.Errorf("invalid -from %q: %w", *from, err)
 	}
-	cmd.span.To = now
+	end := now
 	if *to != "" {
-		if cmd.span.To, err = parseTime(*to, now); err != nil {
+		if end, err = parseTime(*to, now); err != nil {
 			return queryCommand{}, fmt.Errorf("invalid -to %q: %w", *to, err)
 		}
+		cmd.latest = end.UTC().Format(time.RFC3339Nano)
 	}
-	if !cmd.span.From.Before(cmd.span.To) {
+	if !start.Before(end) {
 		return queryCommand{}, errors.New("-from must be before -to")
 	}
-	src := flags.Arg(0)
-	if cmd.plan, err = query.Compile(src); err != nil {
-		return queryCommand{}, pointAt(src, err)
+	cmd.earliest = start.UTC().Format(time.RFC3339Nano)
+	// Biên dịch ở đây để câu sai báo ngay, không cần khoá hay mạng. api biên dịch lại: nó mới là bên quyết.
+	plan, err := query.Compile(cmd.text)
+	if err != nil {
+		return queryCommand{}, pointAt(cmd.text, err)
+	}
+	cmd.stats = plan.Stats != nil
+
+	vars := envVars(env)
+	// Khoá chỉ đọc từ môi trường, không có cờ: đối số của lệnh hiện trong ps và lịch sử shell.
+	if cmd.key = logging.Secret(vars[config.EnvAPIKey]); cmd.key == "" {
+		return queryCommand{}, fmt.Errorf("missing environment variables: %s (create a key with siemctl apikey create)", config.EnvAPIKey)
+	}
+	address := *rawURL
+	if address == "" {
+		address = vars[config.EnvAPIURL]
+	}
+	if address == "" {
+		// Cùng tệp cấu hình mà api đọc, nên trên máy chạy api thì không phải nêu địa chỉ. Mặc định là 127.0.0.1:8086.
+		shared, err := config.Load(env, cmd.config)
+		if err != nil {
+			return queryCommand{}, fmt.Errorf("invalid config: %w", err)
+		}
+		address = "http://" + shared.API.ListenAddr
+	}
+	if cmd.base, err = parseAPIURL(address); err != nil {
+		return queryCommand{}, err
 	}
 	return cmd, nil
+}
+
+// parseAPIURL đọc địa chỉ REST. http chỉ được tới chính máy này: khoá đi ở dạng rõ, nên gửi nó qua mạng bằng http là
+// đưa khoá cho ai nghe được dây (T-25). Máy khác thì đi qua đường hầm SSH hay https.
+func parseAPIURL(s string) (*url.URL, error) {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("invalid API address: want http://host:port or https://host")
+	}
+	if host := u.Hostname(); u.Scheme == "http" && host != "localhost" && !net.ParseIP(host).IsLoopback() {
+		return nil, errors.New("refusing to send the API key over plain http to another machine: use https or an SSH tunnel to localhost")
+	}
+	return u, nil
 }
 
 // errTimeFormat nói hai dạng giờ mà -from và -to nhận.
@@ -134,60 +190,178 @@ func visible(s string) string {
 // của người trực, và không được tự tạo thêm cột hay dòng (T-42).
 func cell(s string) string { return visible(strings.ReplaceAll(s, `\`, `\\`)) }
 
-// runQuery chạy `siemctl query`: args là phần đứng sau "query". Bảng ra out, ngăn bằng tab, dòng đầu
-// là tên cột; đường tính và cờ "chưa đủ" ra errOut. Kho lỗi thì không in bảng nào.
-func runQuery(ctx context.Context, args, env []string, out, errOut io.Writer) error {
-	cmd, err := parseQueryCommand(args, time.Now())
-	if err != nil {
-		return &UsageError{Err: err}
+// apiClient gọi REST của api bằng một khoá.
+type apiClient struct {
+	http *http.Client
+	base *url.URL
+	key  logging.Secret
+}
+
+// newAPIClient dựng client không đi qua proxy và không theo chuyển hướng: khoá chỉ được tới đúng địa chỉ đã khai.
+func newAPIClient(base *url.URL, key logging.Secret) apiClient {
+	transport := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second}
+	return apiClient{base: base, key: key, http: &http.Client{
+		Transport: transport, Timeout: requestTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+// apiProblem là một thân lỗi application/problem+json của api.
+type apiProblem struct {
+	Status   int    `json:"-"`
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Detail   string `json:"detail"`
+	Position *int   `json:"position"`
+	Hint     string `json:"hint"`
+}
+
+// Error ghép mã HTTP, tiêu đề và chi tiết. Chữ của máy chủ được thoát trước khi in.
+func (p *apiProblem) Error() string {
+	var msg strings.Builder
+	msg.WriteString("the API answered " + strconv.Itoa(p.Status))
+	for _, s := range []string{p.Title, p.Detail} {
+		if s != "" {
+			msg.WriteString(": " + visible(s))
+		}
 	}
-	cfg, err := loadReaderConfig(env, cmd.config)
+	return msg.String()
+}
+
+// do gửi một yêu cầu tới path và giải mã thân trả lời vào out. body khác nil thì gửi dạng JSON. Mã khác want là
+// *apiProblem, kể cả khi thân không phải problem+json.
+func (c apiClient) do(ctx context.Context, method, path string, query url.Values, body any, want int, out any) error {
+	target := c.base.JoinPath(path) //nolint:gosec // G125: path là hằng, hay hằng cộng một UUID đã qua uuid.Parse
+	target.RawQuery = query.Encode()
+	var payload io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("encode the request: %w", err)
+		}
+		payload = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), payload)
+	if err != nil {
+		return fmt.Errorf("build the request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.key.Reveal())
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("reach the API at %s: %w", c.base.Host, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	if err != nil {
+		return fmt.Errorf("read the answer of the API: %w", err)
+	}
+	if resp.StatusCode != want {
+		p := &apiProblem{}
+		_ = json.Unmarshal(raw, p) // thân lạ thì chỉ còn mã HTTP
+		p.Status = resp.StatusCode
+		return p
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("read the answer of the API: %w", err)
+	}
+	return nil
+}
+
+// searchStatus là phần của GET /v1/searches/{id} mà CLI dùng.
+type searchStatus struct {
+	State string `json:"state"`
+	Error *struct {
+		Code   string `json:"code"`
+		Detail string `json:"detail"`
+	} `json:"error"`
+}
+
+// resultPage là phần của GET /v1/searches/{id}/results mà CLI dùng.
+type resultPage struct {
+	Columns []string   `json:"columns"`
+	Rows    [][]string `json:"rows"`
+	Next    string     `json:"next_cursor"`
+	Partial []string   `json:"partial"`
+	Path    string     `json:"path"`
+}
+
+// search đặt câu, chờ nó rời queued và running rồi trả trang đầu. Câu không thành done là lỗi. ctx huỷ thì trả ngay.
+func (c apiClient) search(ctx context.Context, cmd queryCommand) (resultPage, error) {
+	var created struct {
+		ID string `json:"search_id"`
+	}
+	request := map[string]string{"query": cmd.text, "earliest": cmd.earliest, "latest": cmd.latest}
+	if err := c.do(ctx, http.MethodPost, "v1/searches", nil, request, http.StatusAccepted, &created); err != nil {
+		return resultPage{}, err
+	}
+	// Mã đi vào đường dẫn của những yêu cầu sau, nên chỉ nhận đúng dạng UUID: máy chủ lạ không lái được client đi đường khác.
+	id, err := uuid.Parse(created.ID)
+	if err != nil {
+		return resultPage{}, errors.New("read the answer of the API: the search id is not a UUID")
+	}
+	path := "v1/searches/" + id.String()
+	for wait := pollFirst; ; wait = min(wait*2, pollMax) {
+		var status searchStatus
+		if err := c.do(ctx, http.MethodGet, path, nil, nil, http.StatusOK, &status); err != nil {
+			return resultPage{}, err
+		}
+		switch status.State {
+		case "done":
+			var page resultPage
+			err := c.do(ctx, http.MethodGet, path+"/results", nil, nil, http.StatusOK, &page)
+			return page, err
+		case "queued", "running":
+		default:
+			if status.Error != nil {
+				return resultPage{}, fmt.Errorf("search %s %s: %s: %s", id.String(), visible(status.State), visible(status.Error.Code), visible(status.Error.Detail))
+			}
+			return resultPage{}, fmt.Errorf("search %s %s", id.String(), visible(status.State))
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return resultPage{}, fmt.Errorf("stopped waiting for search %s: %w", id.String(), ctx.Err())
+		case <-t.C:
+		}
+	}
+}
+
+// runQuery chạy `siemctl query`: args là phần đứng sau "query". Bảng ra out, ngăn bằng tab, dòng đầu là tên cột; đường
+// tính và cờ "chưa đủ" ra errOut. Câu không chạy xong thì không in bảng nào.
+func runQuery(ctx context.Context, args, env []string, out, errOut io.Writer) error {
+	cmd, err := parseQueryCommand(args, env, time.Now())
 	if err != nil {
 		return &UsageError{Err: err}
 	}
 	warnUnknownEnv(ctx, slog.New(slog.NewTextHandler(errOut, nil)), env)
-	client, err := chquery.Open(ctx, cfg)
-	if err != nil {
+	page, err := newAPIClient(cmd.base, cmd.key).search(ctx, cmd)
+	var p *apiProblem
+	switch {
+	case errors.As(err, &p) && p.Type == contract.ProblemInvalidQuery && p.Position != nil:
+		return &UsageError{Err: pointAt(cmd.text, &query.SyntaxError{Pos: *p.Position, Msg: p.Detail, Hint: p.Hint})}
+	case errors.As(err, &p) && p.Status == http.StatusBadRequest:
+		return &UsageError{Err: err}
+	case err != nil:
 		return err
 	}
-	defer func() { _ = client.Close() }()
-	events := storage.NewEvents(client)
-	t, err := query.Run(ctx, query.Store{Scanner: events, Aggregator: events}, cmd.plan, cmd.span, query.DefaultLimits())
-	if err != nil {
-		return err
-	}
-	return printTable(out, errOut, t, cmd.plan.Stats != nil)
+	return printTable(out, errOut, page, cmd.stats)
 }
 
-// loadReaderConfig đọc địa chỉ ClickHouse từ cấu hình chung và mật khẩu của tài khoản đọc từ biến môi
-// trường. Thiếu gì thì liệt kê hết một lần.
-func loadReaderConfig(env []string, path string) (chquery.Config, error) {
-	shared, err := config.Load(env, path)
-	if err != nil {
-		return chquery.Config{}, fmt.Errorf("invalid config: %w", err)
-	}
-	password := envVars(env)[passwordVar(readerAccount)]
-	var missing []string
-	if len(shared.ClickHouse.Addr) == 0 {
-		missing = append(missing, "SIEM_CLICKHOUSE_ADDR")
-	}
-	if password == "" {
-		missing = append(missing, passwordVar(readerAccount))
-	}
-	if len(missing) > 0 {
-		return chquery.Config{}, fmt.Errorf("missing environment variables: %s", strings.Join(missing, ", "))
-	}
-	return chquery.Config{
-		Addr:     shared.ClickHouse.Addr,
-		Database: shared.ClickHouse.Database,
-		Username: readerAccount,
-		Password: logging.Secret(password),
-	}, nil
+// flagNotes nói mỗi cờ "chưa đủ" nghĩa là gì và làm gì tiếp.
+var flagNotes = map[string]string{
+	query.FlagScannedRows: "chạm trần số dòng được đọc, còn sự kiện chưa xét; thu khoảng thời gian hay thêm điều kiện",
+	query.FlagStoredRows:  "kết quả chạm trần số dòng được giữ; thu khoảng thời gian hay thêm điều kiện",
+	query.FlagStoredBytes: "kết quả chạm trần dung lượng được giữ; thu khoảng thời gian hay thêm điều kiện",
+	query.FlagGroups:      "quá nhiều nhóm, chỉ giữ một phần; thêm điều kiện để bớt",
 }
 
-// printTable in tối đa maxPrinted dòng của t ra out, mọi ô đã thoát, và nói với errOut phép tính chạy
-// ở đâu cùng những gì chưa hiện.
-func printTable(out, errOut io.Writer, t query.Table, stats bool) error {
+// printTable in tối đa maxPrinted dòng của trang đầu ra out, mọi ô đã thoát, và nói với errOut phép tính chạy ở đâu
+// cùng những gì chưa hiện.
+func printTable(out, errOut io.Writer, page resultPage, stats bool) error {
 	w := bufio.NewWriter(out)
 	printRow := func(row []string) {
 		for i, v := range row {
@@ -198,23 +372,31 @@ func printTable(out, errOut io.Writer, t query.Table, stats bool) error {
 		}
 		_ = w.WriteByte('\n')
 	}
-	printRow(t.Columns)
-	for _, row := range t.Rows[:min(len(t.Rows), maxPrinted)] {
+	printRow(page.Columns)
+	for _, row := range page.Rows[:min(len(page.Rows), maxPrinted)] {
 		printRow(row)
 	}
 	if err := w.Flush(); err != nil {
 		return fmt.Errorf("write results: %w", err)
 	}
 
-	_, _ = fmt.Fprintf(errOut, "đường tính: %s\n", t.Path)
-	switch {
-	case t.Partial && !stats:
-		_, _ = fmt.Fprintln(errOut, "chưa đủ: còn sự kiện khớp chưa hiện; thu khoảng thời gian hay thêm điều kiện")
-	case t.Partial:
-		_, _ = fmt.Fprintf(errOut, "chưa đủ: chỉ giữ %d nhóm lớn nhất\n", query.DefaultLimits().Groups)
+	_, _ = fmt.Fprintf(errOut, "đường tính: %s\n", visible(page.Path))
+	for _, flag := range page.Partial {
+		note, ok := flagNotes[flag]
+		if !ok {
+			note = visible(flag)
+		}
+		_, _ = fmt.Fprintf(errOut, "chưa đủ: %s\n", note)
 	}
-	if len(t.Rows) > maxPrinted {
-		_, _ = fmt.Fprintf(errOut, "chưa đủ: chỉ in %d trong %d nhóm; thêm where để bớt\n", maxPrinted, len(t.Rows))
+	what := "sự kiện"
+	if stats {
+		what = "nhóm"
+	}
+	switch {
+	case page.Next != "":
+		_, _ = fmt.Fprintf(errOut, "chưa đủ: chỉ in %d %s đầu; thêm where hay điều kiện để bớt\n", maxPrinted, what)
+	case len(page.Rows) > maxPrinted:
+		_, _ = fmt.Fprintf(errOut, "chưa đủ: chỉ in %d trong %d %s; thêm where hay điều kiện để bớt\n", maxPrinted, len(page.Rows), what)
 	}
 	return nil
 }

@@ -4,7 +4,7 @@
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl install timezone` khai múi giờ để in giờ cho người (LLD 07
 // mục 3.8). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl source health` nói nguồn nào im hay gửi log hỏng (LLD 06 mục 3.6), `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
-// chặn khẩn trên máy (mục 3.6). `siemctl query` hỏi kho bằng tài khoản chỉ đọc (LLD 04 mục 3.3).
+// chặn khẩn trên máy (mục 3.6). `siemctl query` gọi REST bằng khoá API (LLD 08 mục 3.2).
 // `siemctl rule validate` kiểm tệp luật, không nối tới đâu cả; `rule status` đọc trạng thái chạy
 // (mục 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
 // `siemctl reconcile status` cho biết kho có đủ mọi sự kiện đã nhận không, `reconcile run` làm ngay một
@@ -18,7 +18,7 @@
 // `siemctl audit list` xem kiểm toán, `audit verify` kiểm chuỗi băm của nó (LLD 07 mục 3.6). `siemctl role` và
 // `siemctl user` tạo vai trò, người và đặt mật khẩu (mục 3.3, 3.5). `siemctl apikey` tạo và thu hồi khoá API của
 // script (LLD 08 mục 3.1).
-// migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
+// migrate đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl, hay tệp cùng tên trong SIEM_SECRETS_DIR (config.WithSecretFiles).
 package siemctl
 
@@ -102,7 +102,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl apikey revoke <name> -user <login>
        siemctl audit list [-last <n>]
        siemctl audit verify
-       siemctl query [-config path] -from <time> [-to <time>] '<query>'
+       siemctl query [-url address] [-config path] -from <time> [-to <time>] '<query>'
        siemctl rule validate [dir]
        siemctl rule status`
 
@@ -113,9 +113,6 @@ const installLock = 0x7369656d_696e7374 // "siem" "inst"
 // topicTimeout là hạn của mỗi lượt đọc hay sửa topic. Kafka không trả lời thì migrate báo lỗi thay
 // vì treo.
 const topicTimeout = time.Minute
-
-// clickhouseAccounts là tài khoản trong migrations/clickhouse/accounts.sql (LLD 02 mục 4.1).
-var clickhouseAccounts = []string{"siem_writer", "siem_reader"}
 
 // UsageError là lỗi dùng sai lệnh hay thiếu cấu hình; main thoát mã 2.
 type UsageError struct{ Err error }
@@ -292,7 +289,7 @@ func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, err
 	}
 	var errs []error
 	if isUp {
-		for _, a := range clickhouseAccounts {
+		for _, a := range chmigrate.Accounts {
 			cfg.clickhousePasswds[a] = logging.Secret(get(passwordVar(a)))
 		}
 		for _, r := range pgmigrate.ServiceRoles {
@@ -316,7 +313,7 @@ func passwordVar(account string) string { return config.EnvPasswordPrefix + stri
 // định, và chỉ khi không có gì lệch mới sửa. Ghi vào kho trước PostgreSQL: dở giữa chừng thì lần
 // chạy sau thấy "trống PostgreSQL, kho có A" và ghi nốt, không cần -new-store.
 func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, log *slog.Logger) error {
-	m, err := chmigrate.New(ctx, cfg.clickhouse, migrations.ClickHouse(), cfg.clickhousePasswds, log)
+	m, err := chmigrate.New(ctx, cfg.clickhouse, migrations.ClickHouse(), cfg.clickhousePasswds, cfg.install.Profile, log)
 	if err != nil {
 		return err
 	}
@@ -442,7 +439,7 @@ func connectAdmin(ctx context.Context, dsn logging.Secret) (*pgx.Conn, error) {
 
 // down gỡ phiên bản mới nhất của mỗi kho. Không đụng mã bản cài: gỡ bảng nào thì bảng đó mất.
 func down(ctx context.Context, cfg migrateConfig, out io.Writer, log *slog.Logger) error {
-	m, err := chmigrate.New(ctx, cfg.clickhouse, migrations.ClickHouse(), nil, log)
+	m, err := chmigrate.New(ctx, cfg.clickhouse, migrations.ClickHouse(), nil, "", log)
 	if err != nil {
 		return err
 	}

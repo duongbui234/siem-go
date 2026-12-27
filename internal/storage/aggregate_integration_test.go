@@ -29,7 +29,7 @@ func compile(t *testing.T, src string) *query.Plan {
 // stats chạy một câu có stats với kho làm cả hai việc quét và gom, đúng như siemctl và jobs chạy.
 func stats(t *testing.T, events *storage.Events, src string) (query.Table, error) {
 	t.Helper()
-	return query.Run(t.Context(), query.Store{Scanner: events, Aggregator: events}, compile(t, src), window, query.DefaultLimits())
+	return query.Run(t.Context(), query.Store{Scanner: events, Aggregator: events}, compile(t, src), window, query.AllSources(), query.DefaultLimits())
 }
 
 // Điều kiện không dịch đúng hẳn thì kho từ chối gom: đếm trên một tập thừa là đếm sai (INV-08).
@@ -43,7 +43,7 @@ func TestAggregate_RefusesInexactFilter_INV08(t *testing.T) {
 		"class_uid=1 OR user.name=7 | stats count",
 	} {
 		p := compile(t, src)
-		_, ok, err := events.Aggregate(t.Context(), query.AggPlan{Filter: p.Filter, Range: window, By: p.Stats.By, MaxGroups: 10})
+		_, ok, err := events.Aggregate(t.Context(), query.AggPlan{Filter: p.Filter, Range: window, Sources: query.AllSources(), By: p.Stats.By, MaxGroups: 10})
 		if ok || err != nil {
 			t.Errorf("Aggregate(%q) = ok %v, %v; muốn từ chối êm để Go gom", src, ok, err)
 		}

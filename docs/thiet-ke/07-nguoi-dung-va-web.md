@@ -426,7 +426,7 @@ CREATE TABLE IF NOT EXISTS siem.audit_log (
     result     text        NOT NULL CHECK (result IN ('ok', 'denied')),
     client_ip  inet,
     request_id text        NOT NULL,
-    detail     text        NOT NULL CHECK (octet_length(detail) <= 16384), -- chữ, không jsonb: jsonb xếp lại khoá, băm lệch
+    detail     text        NOT NULL CHECK (octet_length(detail) <= 16384), -- chữ, không jsonb: jsonb xếp lại khoá, băm lệch. 00022 nâng trần lên 65536 (LLD 08)
     prev_hash  bytea       NOT NULL CHECK (octet_length(prev_hash) = 32),
     hash       bytea       NOT NULL CHECK (octet_length(hash) = 32)
 );
@@ -490,7 +490,7 @@ Cột của OIDC, mã hai lớp và tài khoản khẩn cấp trong DDL của k�
 | Mật khẩu | 15 tới 128 ký tự | Từ chối | NIST khi chỉ có mật khẩu; 128 là người viết chọn |
 | Thân form | 8 KiB; riêng form đóng 13 KiB | 413 | Ghi chú tối đa 4 KiB, và trình duyệt mã hoá một byte ngoài ASCII thành ba ký tự |
 | Dòng "bị từ chối" trong kiểm toán | 5 mỗi cặp, 200 cả `api`, mỗi 10 phút | Cộng vào dòng tổng | Kế hoạch; 200 là đoán |
-| `detail` của một dòng kiểm toán | 16 KiB | Lỗi, thao tác bị huỷ | Người viết chọn |
+| `detail` của một dòng kiểm toán | 64 KiB (16 KiB trước migration 00022, LLD 08) | Lỗi, thao tác bị huỷ | Người viết chọn |
 | Giữ khoá kiểm toán mà không làm gì | 10 giây | PostgreSQL cắt kết nối | Đoán |
 | Số đếm trên thẻ | 1.000 | Hiện "999+" | Đọc tối đa 1.000 dòng khớp |
 | Nguồn trong một vai trò | 500 | Từ chối lúc tạo | Đoán |

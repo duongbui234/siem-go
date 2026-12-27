@@ -68,6 +68,8 @@ const (
 	KeyJob         = "job"            // tên việc nền trong siem.job_state
 	KeyIssue       = "issue"          // khoá của một sự cố, ví dụ archive-late
 	KeyUrgent      = "urgent"
+	KeySearchID    = "search_id" // mã câu tìm; không bao giờ ghi câu tìm, nó có thể chứa dữ liệu
+	KeyState       = "state"     // trạng thái, ví dụ của một câu tìm
 )
 
 const redacted = "[redacted]"

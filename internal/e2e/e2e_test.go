@@ -288,7 +288,7 @@ func newInstall(t *testing.T) *install {
 		t.Fatalf("siemctl user create: %v\n%s", err, errOut.String())
 	}
 	in.apiKey, _ = in.siemctl(t, "apikey", "create", "script-1", "-user", "truc-1",
-		"-perm", "alerts.read", "-perm", "alerts.triage", "-expires-in", "1d")
+		"-perm", "alerts.read", "-perm", "alerts.triage", "-perm", "events.search", "-expires-in", "1d")
 
 	server := in.pki.Server(t)
 	in.env = []string{
@@ -302,6 +302,7 @@ func newInstall(t *testing.T) *install {
 		"SIEM_CLICKHOUSE_DATABASE=" + in.chDB,
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_API_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_INGEST_SYSLOG_TLS_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_HTTP_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_TLS_CERT=" + server.CertFile,
@@ -365,7 +366,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 		"SIEM_PASSWORD_SIEM_APP=" + testkit.PostgresServicePassword.Reveal(),
 		"SIEM_PASSWORD_SIEM_API=" + testkit.PostgresServicePassword.Reveal(),
 	}
-	for _, account := range []string{"WRITER", "READER"} {
+	for _, account := range []string{"WRITER", "READER", "SEARCH"} {
 		env = append(env, "SIEM_PASSWORD_SIEM_"+account+"="+chtest.Password.Reveal())
 	}
 	names := kafkax.NewNames(in.prefix)

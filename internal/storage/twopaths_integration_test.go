@@ -414,7 +414,7 @@ func TestTwoPaths_INV08(t *testing.T) {
 			t.Errorf("câu %d không biên dịch được, lỗi của bộ sinh: %q: %v", i, src, err)
 			return
 		}
-		want, err := query.Run(t.Context(), query.Store{Scanner: memory(rows)}, p, tr, limits)
+		want, err := query.Run(t.Context(), query.Store{Scanner: memory(rows)}, p, tr, query.AllSources(), limits)
 		if err != nil {
 			failed.Add(1)
 			t.Errorf("câu %d, đáp án chuẩn: %q: %v", i, src, err)
@@ -428,7 +428,7 @@ func TestTwoPaths_INV08(t *testing.T) {
 			stores["ClickHouse gom"] = query.Store{Scanner: events, Aggregator: events}
 		}
 		for name, s := range stores {
-			got, err := query.Run(t.Context(), s, p, tr, limits)
+			got, err := query.Run(t.Context(), s, p, tr, query.AllSources(), limits)
 			if err != nil {
 				failed.Add(1)
 				t.Errorf("câu %d, %s: %q: %v", i, name, src, err)

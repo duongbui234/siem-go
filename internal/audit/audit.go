@@ -41,8 +41,8 @@ type Entry struct {
 	ClientIP  netip.Addr // zero khi là siemctl
 	RequestID string
 
-	// Detail được đổi thành JSON dạng chữ, tối đa 16 KiB. KHÔNG BAO GIỜ mật khẩu, token, khoá hay địa chỉ
-	// webhook: bảng này không ai xoá được, và người đọc kiểm toán không phải người được cầm bí mật.
+	// Detail được đổi thành JSON dạng chữ, tối đa 64 KiB (một câu tìm dài nguyên văn phải lọt). KHÔNG BAO GIỜ mật khẩu,
+	// token, khoá hay địa chỉ webhook: bảng này không ai xoá được, và người đọc kiểm toán không phải người được cầm bí mật.
 	Detail any
 }
 

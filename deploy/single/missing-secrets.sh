@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Thêm vào secrets.env của một bản cài cũ mọi bí mật mà bản mới cần: khoá của bản cài (bản sinh trước ngày
-# 26/12/2026, LLD 06 mục 3.7) và tài khoản PostgreSQL riêng của api (bản sinh trước ngày 27/12/2026, LLD 07
-# mục 3.9). up.sh và scripts/single-upgrade.sh gọi nó trước `siemctl migrate up`; đủ rồi thì không làm gì.
+# 26/12/2026, LLD 06 mục 3.7), tài khoản PostgreSQL riêng của api (bản sinh trước ngày 27/12/2026, LLD 07
+# mục 3.9) và tài khoản ClickHouse siem_search của câu tìm (bản sinh trước ngày 28/12/2026, LLD 08 mục 3.2).
+# up.sh và scripts/single-upgrade.sh gọi nó trước `siemctl migrate up`; đủ rồi thì không làm gì.
 #
 #   deploy/single/missing-secrets.sh <thư mục cài>
 #
@@ -45,6 +46,17 @@ if ! have SIEM_PASSWORD_SIEM_API || ! have SIEM_API_POSTGRES_DSN; then
   [ -n "$dsn" ] || { echo "missing-secrets: không đọc được SIEM_POSTGRES_DSN dạng postgres://siem_app:…@… trong $file; tự thêm SIEM_API_POSTGRES_DSN cho role siem_api" >&2; exit 1; }
   add+=("SIEM_API_POSTGRES_DSN=$dsn")
   said+=("đã thêm tài khoản PostgreSQL riêng của api (role siem_api)")
+fi
+
+# Một mật khẩu, hai tên: migrate đặt nó cho tài khoản siem_search, api đăng nhập bằng nó. Dòng nào đã có thì giữ, dòng
+# còn thiếu lấy đúng giá trị của dòng kia.
+if ! have SIEM_PASSWORD_SIEM_SEARCH || ! have SIEM_API_CLICKHOUSE_PASSWORD; then
+  password=$(sed -n 's/^SIEM_PASSWORD_SIEM_SEARCH=//p' "$file")
+  [ -n "$password" ] || password=$(sed -n 's/^SIEM_API_CLICKHOUSE_PASSWORD=//p' "$file")
+  [ -n "$password" ] || password=$(hex 24)
+  have SIEM_PASSWORD_SIEM_SEARCH || add+=("SIEM_PASSWORD_SIEM_SEARCH=$password")
+  have SIEM_API_CLICKHOUSE_PASSWORD || add+=("SIEM_API_CLICKHOUSE_PASSWORD=$password")
+  said+=("đã thêm tài khoản ClickHouse siem_search cho câu tìm của api")
 fi
 
 # Token tĩnh của REST đã bỏ. Dòng cũ không còn đi vào container nào; chỉ nhắc, vì tệp này không sửa dòng nào đang có.

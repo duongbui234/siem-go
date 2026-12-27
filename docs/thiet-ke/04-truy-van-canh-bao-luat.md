@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 28/12/2026 (giai đoạn 3A, ticket 14):** `siemctl query` thành client của REST bằng khoá API và không còn đọc kho bằng `siem_reader`; mục 3.3 tả bản của giai đoạn 1, bản hiện hành ở [LLD 08](08-tim-kiem.md) mục 3.2.
+
 **Thay đổi 25/12/2026 (ticket 31):** quét đầu ra gồm cả câu lỗi trong hai topic lỗi và dạng base64 của mồi; trường `instance` của thân lỗi được bỏ đúng bản chép đường dẫn; hai đường lỗi tạo bằng tuỳ chọn chỉ dành cho test của `app` (mục 3.13).\n\n**Thay đổi 25/12/2026 (ticket 30):** cửa syslog có trần riêng, không dùng chung với cửa HTTP, và `siem_syslog_connections` thay tên `siem_ingest_connections` (mục 5 và 7); một nguồn chiếm hết trần là nợ TD-33.
 
 **Thay đổi 25/12/2026 (ticket 29):** điểm ngẫu nhiên sinh từ cặp (hạt giống, số điểm), hạn đồng hồ ngẫu nhiên dưới 10 giây thay vì đúng 10 giây, hai bản cài chạy song song cho hai kiểu; lượt đêm thêm e2e 10 phút (mục 3.12).
@@ -332,6 +334,8 @@ ALTER SETTINGS PROFILE siem_reader SETTINGS
 ```
 
 ### 3.3 `siemctl query`
+
+Từ giai đoạn 3A lệnh này gọi REST ([LLD 08](08-tim-kiem.md) mục 3.2): cú pháp có thêm `-url`, khoá ở `SIEM_API_KEY`, và nó không còn cần mật khẩu kho. Phần in bảng, thoát ký tự và mã thoát dưới đây vẫn đúng.
 
 ```text
 siemctl query [-config path] -from <t> [-to <t>] '<câu>'      t: RFC 3339, hay tương đối như -15m, -2h

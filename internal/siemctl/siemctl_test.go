@@ -46,7 +46,7 @@ func TestRunUsageErrors(t *testing.T) {
 			name: "thiếu mọi biến khi up", args: []string{"migrate", "up"},
 			want: "SIEM_CLICKHOUSE_ADDR, SIEM_KAFKA_BROKERS, SIEM_CLICKHOUSE_ADMIN_USER, SIEM_CLICKHOUSE_ADMIN_PASSWORD, " +
 				"SIEM_POSTGRES_ADMIN_DSN, " +
-				"SIEM_PASSWORD_SIEM_WRITER, SIEM_PASSWORD_SIEM_READER, SIEM_PASSWORD_SIEM_APP, SIEM_PASSWORD_SIEM_API",
+				"SIEM_PASSWORD_SIEM_WRITER, SIEM_PASSWORD_SIEM_READER, SIEM_PASSWORD_SIEM_SEARCH, SIEM_PASSWORD_SIEM_APP, SIEM_PASSWORD_SIEM_API",
 		},
 		{
 			name: "thiếu mục install thì báo cùng lượt, không đòi mã", args: []string{"migrate", "up"},
@@ -101,7 +101,7 @@ func TestRunUsageErrors(t *testing.T) {
 		{name: "khoảng rỗng", args: []string{"query", "-from", "-1m", "-to", "-2m", "*"}, want: "-from must be before -to"},
 		{
 			name: "query thiếu biến", args: []string{"query", "-from", "-15m", "*"},
-			want: "missing environment variables: SIEM_CLICKHOUSE_ADDR, SIEM_PASSWORD_SIEM_READER",
+			want: "missing environment variables: SIEM_API_KEY",
 		},
 		{name: "tệp chứng chỉ được đọc trước khi nối", args: []string{"source", "cert", "add", "web", "-file", "/khong/co.pem"}, want: "read certificate"},
 	}

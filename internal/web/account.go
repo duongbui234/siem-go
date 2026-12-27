@@ -39,6 +39,9 @@ var permissionNames = []struct {
 }{
 	{auth.AlertsRead, "xem cảnh báo"},
 	{auth.AlertsTriage, "nhận và đóng cảnh báo"},
+	{auth.EventsSearch, "tìm sự kiện"},
+	{auth.AuditRead, "đọc nhật ký kiểm toán"},
+	{auth.SearchesCancelAny, "huỷ câu tìm của người khác"},
 }
 
 // me là GET /me.

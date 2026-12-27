@@ -1,0 +1,372 @@
+// Package search giữ vòng đời của một câu tìm chạy nền (LLD 08 mục 3.2): tạo, nhận, chạy, lưu kết quả, đọc lại. Đây
+// là nơi duy nhất viết SQL lên siem.searches và siem.search_results. Nó không biết HTTP: api và web gọi nó.
+//
+// Một câu đi từ "queued" tới "running" tới "done" hay "failed". Câu chạy với quyền của người đặt tại LÚC CHẠY, không
+// phải lúc đặt, và người đọc kết quả phải còn thấy được mọi nguồn mà câu đã đọc (INV-09). Kết quả không bao giờ là
+// bảng rỗng khi thật ra là không đọc được (INV-06).
+package search
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/duongbui234/siem-go/internal/audit"
+	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/query"
+)
+
+// State là trạng thái của một câu tìm, đúng các giá trị mà cột state nhận.
+type State string
+
+// Các trạng thái (LLD 08 mục 3.2).
+const (
+	Queued   State = "queued"
+	Running  State = "running"
+	Done     State = "done"
+	Failed   State = "failed"
+	Canceled State = "canceled"
+	Expired  State = "expired"
+)
+
+// Mã lỗi của một câu failed. Chúng là một phần của REST: thêm được, đổi nghĩa thì không.
+const (
+	CodeLimitRows        = "limit-rows"
+	CodeLimitTime        = "limit-time"
+	CodeLimitMemory      = "limit-memory"
+	CodeStoreUnavailable = "store-unavailable"
+	CodeAccessLost       = "access-lost"
+	CodeInternal         = "internal"
+)
+
+// Action là tên trong kiểm toán của việc đặt một câu tìm.
+const Action = "events.search"
+
+var (
+	// ErrNotFound là câu tìm không có, của người khác, hay người xem không còn thấy được những nguồn nó đã đọc. Ba
+	// trường hợp trả như nhau, để không ai dò được câu của người khác.
+	ErrNotFound = errors.New("no such search")
+	// ErrQueueFull là đủ số câu chờ, của cả bản cài hay của người này: thử lại sau.
+	ErrQueueFull = errors.New("too many searches are waiting")
+	// ErrExpired là kết quả đã quá hạn giữ và đã bị xoá.
+	ErrExpired = errors.New("the results have expired")
+	// ErrResultLost là câu đã xong nhưng kết quả không còn (PostgreSQL sập làm rỗng bảng kết quả): phải chạy lại.
+	ErrResultLost = errors.New("the results are gone; run the search again")
+	// ErrBadRange là khoảng thời gian rỗng hay ngược.
+	ErrBadRange = errors.New("earliest must be before latest")
+)
+
+// NotDoneError là đọc kết quả của một câu chưa có kết quả.
+type NotDoneError struct{ State State }
+
+// Error nói câu đang ở trạng thái nào.
+func (e *NotDoneError) Error() string { return "the search is " + string(e.State) + ", not done" }
+
+// TimeError là một mốc thời gian viết sai.
+type TimeError struct{ Param string } // "earliest" hay "latest"
+
+// Error nói mốc nào sai và hai dạng được nhận.
+func (e *TimeError) Error() string {
+	return e.Param + ` must be RFC 3339, "now", or a time ago like -15m, -2h or -7d`
+}
+
+// Limits là trần của một bản api (LLD 08 mục 5).
+type Limits struct {
+	Running     int           // câu chạy cùng lúc của tiến trình này
+	PerUser     int           // câu chạy cùng lúc của một người, trên cả bản cài
+	Waiting     int           // câu đang chờ, cả bản cài
+	UserWaiting int           // câu đang chờ của một người
+	Timeout     time.Duration // thời gian chạy tối đa của một câu
+	ResultRows  int           // số dòng kết quả giữ lại
+	ResultBytes int           // số byte kết quả giữ lại, đã mã hoá
+	PageRows    int           // số dòng một trang
+	Query       query.Limits  // trần của bộ tính
+}
+
+// DefaultLimits là trần của một kiểu cài. Kiểu một máy chạy ít câu cùng lúc hơn, vì ClickHouse chung máy với mọi thứ
+// khác và đường ghi phải còn chỗ (NFR-17).
+func DefaultLimits(p install.Profile) Limits {
+	l := Limits{
+		Running: 4, PerUser: 3, Waiting: 20, UserWaiting: 10, Timeout: 30 * time.Second,
+		ResultRows: 10_000, ResultBytes: 16 << 20, PageRows: 500,
+		Query: query.Limits{ScanRows: 1_000_000, Groups: 100_000, ListRows: 10_000, ListBytes: 16 << 20},
+	}
+	if p == install.Single {
+		l.Running, l.PerUser = 2, 2
+	}
+	return l
+}
+
+// Owners trả quyền lúc này của người đặt câu, qua khoá nếu câu đặt bằng khoá. *auth.Authenticator cài nó.
+type Owners interface {
+	Current(ctx context.Context, userID, keyID uuid.UUID) (auth.Principal, error)
+}
+
+// Config là thứ Service cần. Mọi trường bắt buộc trừ Progress.
+type Config struct {
+	DB     *pgxpool.Pool // role siem_api
+	Store  query.Store   // kho sự kiện, tài khoản siem_search
+	Owners Owners
+	// Progress gắn vào context của một lần chạy một hàm nhận phần tăng thêm của số dòng đã đọc và sẽ đọc; nil thì
+	// không đếm.
+	Progress func(ctx context.Context, fn func(rows, total uint64)) context.Context
+	Limits   Limits
+	Log      *slog.Logger
+	Metrics  prometheus.Registerer
+}
+
+// Service là phần câu tìm của một bản api. An toàn khi dùng đồng thời; Run chạy đúng một lần.
+type Service struct {
+	cfg  Config
+	wake chan struct{} // đệm 1: có câu mới ở bản này, hay một chỗ chạy vừa trống
+	now  func() time.Time
+	m    metrics
+}
+
+// New kiểm cấu hình và đăng ký metric. Chưa hỏi kho nào.
+func New(cfg Config) (*Service, error) {
+	l := cfg.Limits
+	switch {
+	case cfg.DB == nil || cfg.Store.Scanner == nil || cfg.Owners == nil || cfg.Log == nil || cfg.Metrics == nil:
+		return nil, errors.New("search: DB, Store, Owners, Log and Metrics are required")
+	case l.Running < 1 || l.PerUser < 1 || l.Waiting < 1 || l.UserWaiting < 1 || l.Timeout <= 0 ||
+		l.ResultRows < 1 || l.ResultBytes < 2 || l.PageRows < 1:
+		return nil, errors.New("search: limits are not set; start from DefaultLimits")
+	}
+	s := &Service{cfg: cfg, wake: make(chan struct{}, 1), now: time.Now}
+	if err := s.m.register(cfg.Metrics); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// poke đánh thức vòng nhận mà không bao giờ chờ.
+func (s *Service) poke() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Check chạy thử một câu đọc trên hai bảng, để thiếu bảng hay thiếu quyền lộ ra lúc khởi động.
+func (s *Service) Check(ctx context.Context) error {
+	_, err := s.cfg.DB.Exec(ctx, "SELECT FROM siem.searches s JOIN siem.search_results r USING (search_id) LIMIT 0")
+	if err != nil {
+		return fmt.Errorf("read the search tables: %w", err)
+	}
+	return nil
+}
+
+// Search là một câu tìm như người đặt nó thấy.
+type Search struct {
+	ID                   uuid.UUID
+	State                State
+	Query                string
+	Earliest, Latest     time.Time
+	CreatedAt            time.Time
+	FinishedAt           time.Time // zero khi chưa xong
+	RowsRead, RowsTotal  int64     // dòng kho đã đọc và sẽ đọc
+	Path                 string    // query.PathClickHouse hay query.PathGo; rỗng khi chưa xong
+	Partial              []string  // các cờ query.Flag…; rỗng là đủ
+	ErrorCode, ErrorText string    // chỉ khi failed
+
+	// Phần để kiểm quyền và chia trang, không ra ngoài gói.
+	sources    []string // nguồn được đọc lúc chạy; nil là mọi nguồn
+	readsAudit bool
+	columns    []string
+	rows       int // số dòng kết quả đã lưu
+}
+
+// Request là một câu tìm người gọi muốn chạy. Earliest rỗng là "-24h", Latest rỗng là "now".
+type Request struct{ Query, Earliest, Latest string }
+
+// Origin là nơi yêu cầu đến, cho kiểm toán.
+type Origin struct {
+	ClientIP  netip.Addr
+	RequestID string
+}
+
+// agoRe là dạng "lùi một khoảng": -15m, -2h, -7d.
+var agoRe = regexp.MustCompile(`^-([1-9][0-9]{0,5})([smhd])$`)
+
+// units là độ dài của mỗi đơn vị trong agoRe.
+var units = map[string]time.Duration{"s": time.Second, "m": time.Minute, "h": time.Hour, "d": 24 * time.Hour}
+
+// parseTime đọc một mốc: rỗng thì def, "now", một khoảng lùi từ now, hay RFC 3339.
+func parseTime(s, def string, now time.Time) (time.Time, bool) {
+	if s == "" {
+		s = def
+	}
+	if s == "now" {
+		return now, true
+	}
+	if m := agoRe.FindStringSubmatch(s); m != nil {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			return time.Time{}, false
+		}
+		return now.Add(-time.Duration(n) * units[m[2]]), true
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil || t.Year() < 1970 || t.Year() > 2100 {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// insertSearch thêm một câu ở trạng thái chờ.
+const insertSearch = `INSERT INTO siem.searches (search_id, user_id, key_id, query, earliest, latest)
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at`
+
+// countWaiting đếm câu đang chờ của cả bản cài và của một người.
+const countWaiting = `SELECT count(*), count(*) FILTER (WHERE user_id = $1) FROM siem.searches WHERE state = 'queued'`
+
+// Create đặt một câu tìm cho by. Câu được biên dịch ngay, nên câu sai bị từ chối trước khi ghi gì (lỗi là
+// *query.SyntaxError). "now" và mốc tương đối được tính MỘT lần ở đây: mọi trang của kết quả nói về cùng một khoảng.
+//
+// Một giao dịch làm cả ba việc: kiểm trần hàng chờ (ErrQueueFull), thêm câu, ghi kiểm toán có nguyên câu. Không kiểm
+// toán được thì không có câu tìm. Lỗi khác là *TimeError, ErrBadRange, hay lỗi của PostgreSQL.
+func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, from Origin) (Search, error) {
+	if _, err := query.Compile(req.Query); err != nil {
+		return Search{}, err
+	}
+	now := s.now().Truncate(time.Millisecond)
+	out := Search{ID: uuid.Must(uuid.NewV7()), State: Queued, Query: req.Query}
+	var ok bool
+	if out.Earliest, ok = parseTime(req.Earliest, "-24h", now); !ok {
+		return Search{}, &TimeError{Param: "earliest"}
+	}
+	if out.Latest, ok = parseTime(req.Latest, "now", now); !ok {
+		return Search{}, &TimeError{Param: "latest"}
+	}
+	if !out.Earliest.Before(out.Latest) {
+		return Search{}, ErrBadRange
+	}
+	var key *uuid.UUID
+	if by.KeyID != uuid.Nil {
+		key = &by.KeyID
+	}
+	err := audit.Do(ctx, s.cfg.DB, func(tx pgx.Tx) (audit.Entry, error) {
+		var all, mine int
+		// Cùng khoá với vòng nhận, nên đếm câu chờ là đúng dù nhiều bản api đặt câu cùng lúc.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", claimLock); err != nil {
+			return audit.Entry{}, fmt.Errorf("lock the search queue: %w", err)
+		}
+		if err := tx.QueryRow(ctx, countWaiting, by.UserID).Scan(&all, &mine); err != nil {
+			return audit.Entry{}, fmt.Errorf("count waiting searches: %w", err)
+		}
+		if all >= s.cfg.Limits.Waiting || mine >= s.cfg.Limits.UserWaiting {
+			return audit.Entry{}, ErrQueueFull
+		}
+		if err := tx.QueryRow(ctx, insertSearch, out.ID, by.UserID, key, out.Query, out.Earliest, out.Latest).Scan(&out.CreatedAt); err != nil {
+			return audit.Entry{}, fmt.Errorf("add the search: %w", err)
+		}
+		return audit.Entry{
+			Actor: by.Actor, Action: Action, Object: out.ID.String(), Result: audit.OK,
+			ClientIP: from.ClientIP, RequestID: from.RequestID,
+			Detail: map[string]string{"query": out.Query, "earliest": out.Earliest.UTC().Format(time.RFC3339Nano), "latest": out.Latest.UTC().Format(time.RFC3339Nano)},
+		}, nil
+	})
+	if err != nil {
+		return Search{}, err
+	}
+	s.poke()
+	return out, nil
+}
+
+// selectSearch đọc một câu của đúng người hỏi.
+const selectSearch = `SELECT state, query, earliest, latest, created_at, finished_at, rows_read, rows_total, path, partial,
+    error_code, error_detail, source_ids, reads_audit, columns, coalesce(result_rows, 0)
+FROM siem.searches WHERE search_id = $1 AND user_id = $2`
+
+// Get trả câu id của by. Chỉ chủ đọc được câu của mình. Câu đã xong mà by không còn thấy được những nguồn nó đã đọc,
+// hay mất audit.read trong khi nó đọc nguồn kiểm toán, thì trả ErrNotFound như câu không có.
+func (s *Service) Get(ctx context.Context, by auth.Principal, id uuid.UUID) (Search, error) {
+	out := Search{ID: id}
+	var finished *time.Time
+	err := s.cfg.DB.QueryRow(ctx, selectSearch, id, by.UserID).Scan(&out.State, &out.Query, &out.Earliest, &out.Latest, &out.CreatedAt,
+		&finished, &out.RowsRead, &out.RowsTotal, &out.Path, &out.Partial, &out.ErrorCode, &out.ErrorText, &out.sources, &out.readsAudit,
+		&out.columns, &out.rows)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Search{}, ErrNotFound
+	case err != nil:
+		return Search{}, fmt.Errorf("read the search: %w", err)
+	}
+	if finished != nil {
+		out.FinishedAt = *finished
+	}
+	if out.State == Done && !visible(by, out.sources, out.readsAudit) {
+		return Search{}, ErrNotFound
+	}
+	return out, nil
+}
+
+// visible cho biết by có được xem kết quả đọc từ sources (nil là mọi nguồn) không. Một câu không đọc nguồn nào (tập
+// rỗng) thì không có dữ liệu nào để lộ.
+func visible(by auth.Principal, sources []string, readsAudit bool) bool {
+	switch {
+	case readsAudit && !by.Allows(auth.AuditRead):
+		return false
+	case sources == nil:
+		return by.Scope.All()
+	case len(sources) == 0:
+		return true
+	}
+	return by.Scope.Covers(sources)
+}
+
+// Page là một trang kết quả.
+type Page struct {
+	Columns []string
+	Rows    [][]string
+	Next    int // số trang kế; 0 khi hết
+	Partial []string
+	Path    string
+}
+
+// Page trả trang page (từ 0) của câu id. Lỗi: như Get; *NotDoneError khi chưa xong hay đã hỏng; ErrExpired;
+// ErrResultLost khi câu đã xong mà trang không còn, kể cả trang 0 của một kết quả 0 dòng.
+func (s *Service) Page(ctx context.Context, by auth.Principal, id uuid.UUID, page int) (Page, error) {
+	search, err := s.Get(ctx, by, id)
+	switch {
+	case err != nil:
+		return Page{}, err
+	case search.State == Expired:
+		return Page{}, ErrExpired
+	case search.State != Done:
+		return Page{}, &NotDoneError{State: search.State}
+	}
+	pages := max(1, (search.rows+s.cfg.Limits.PageRows-1)/s.cfg.Limits.PageRows)
+	if page < 0 || page >= pages {
+		return Page{}, ErrNotFound
+	}
+	var raw []byte
+	err = s.cfg.DB.QueryRow(ctx, "SELECT rows FROM siem.search_results WHERE search_id = $1 AND page = $2", id, page).Scan(&raw)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Page{}, ErrResultLost
+	case err != nil:
+		return Page{}, fmt.Errorf("read a result page: %w", err)
+	}
+	out := Page{Columns: search.columns, Partial: search.Partial, Path: search.Path}
+	if err := json.Unmarshal(raw, &out.Rows); err != nil {
+		return Page{}, fmt.Errorf("decode a result page: %w", err)
+	}
+	if page+1 < pages {
+		out.Next = page + 1
+	}
+	return out, nil
+}

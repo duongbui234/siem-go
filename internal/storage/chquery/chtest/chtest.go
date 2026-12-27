@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -25,11 +26,11 @@ func Database(t testing.TB) string {
 	db := testkit.ClickHouseDatabase(t)
 	user, pw := testkit.ClickHouseAdmin()
 	passwords := map[string]logging.Secret{}
-	for _, a := range []string{"siem_writer", "siem_reader"} {
+	for _, a := range chmigrate.Accounts {
 		passwords[a] = Password
 	}
 	m, err := chmigrate.New(t.Context(), chquery.Config{Addr: testkit.ClickHouseAddr(), Database: db, Username: user, Password: pw},
-		migrations.ClickHouse(), passwords, slog.New(slog.DiscardHandler))
+		migrations.ClickHouse(), passwords, install.Lab, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("chtest.Database: %v", err)
 	}

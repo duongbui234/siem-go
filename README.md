@@ -21,7 +21,7 @@ Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từ
 | Cửa HTTP | `POST /ingest` với token, lô theo dòng hay mảng JSON: trả 200 khi mọi bản ghi đã bền trong Kafka. Thử cho Kafka đứng 60 giây: không có 200 nào, yêu cầu nhận 503, gửi lại thì đủ sự kiện. Khai chứng chỉ thì chạy TLS; không khai thì chỉ nghe trên chính máy đó |
 | Nguồn và danh tính | `siemctl` tạo nguồn, cấp và thu hồi token, chứng chỉ khi đang chạy (ba tiến trình `ingest` từ chối token đã thu hồi trong 10 giây); chặn khẩn được cả khi PostgreSQL dừng |
 | Parser `sshd`, `syslog` | Dòng log thành sự kiện OCSF, kể cả dòng Vector hay Fluent Bit bọc trong JSON (thử bằng thân dựng theo dạng của chúng, chưa chạy với chính chúng). Giờ sai quá +15 phút hay −365 ngày thì dùng lúc nhận và gắn cờ |
-| Truy vấn | `siemctl query`: lọc theo trường, `stats count` theo nhóm, `where` sau `stats`; đọc bằng tài khoản chỉ đọc; log không điều khiển được terminal. Chưa có tìm toàn văn, ký tự đại diện, dải CIDR |
+| Truy vấn | `POST /v1/searches` và `siemctl query`, bằng khoá API: chạy nền, mỗi câu một dòng kiểm toán có nguyên câu, người chỉ xem vài nguồn thì câu chỉ đọc được nguồn đó; lọc theo trường, `stats count` theo nhóm, `where` sau `stats`; kết quả lưu theo trang, chạm trần thì có cờ; đọc bằng tài khoản kho riêng chỉ `SELECT`; log không điều khiển được terminal. Chưa có tìm toàn văn, ký tự đại diện, dải CIDR, huỷ câu đang chạy, hay trang tìm trên web |
 | Kho cảnh báo | PostgreSQL: ghi lại cùng cửa sổ không sinh cảnh báo thứ hai, số đếm chỉ tăng; `GET /v1/alerts` lọc theo trạng thái, phân trang bằng con trỏ; xem một cảnh báo thấy lý do nó kêu; nhận và đóng, đóng lại y hệt vẫn 200; mỗi script một khoá API mang tên chủ, có hạn, thu hồi được, khoá người chủ thì khoá ngừng ngay; chỉ nghe trên chính máy |
 | Hạn giữ log | `siemctl retention show` đặt số ngày đã khai cạnh hạn thật của log mới nhất trong kho; `retention set` đổi nó, rút ngắn thì phải gõ lại số ngày. `normalizer` đang chạy nhận hạn mới trong 10 giây, log cũ giữ hạn cũ. `jobs` tự so khai với thật mỗi ngày; `show` in từng dòng `LỆCH` |
 | Đối soát | Mỗi 5 phút `jobs` đếm lại mọi sự kiện đã nhận trong 6 ngày gần nhất và so với kho; thiếu thì đọc lại từ Kafka ngay trong lượt đó. `siemctl reconcile status` nói còn thiếu bao nhiêu, ở dải nào, và bao nhiêu vắng mặt có lý do: kho từ chối, đã quá hạn giữ, Kafka không có bản ghi. Phần chưa kiểm mà kho không có và Kafka cũng đã xoá thì được nói là mất hẳn, và là sự cố tới khi gõ `reconcile ack`; phần đã kiểm rồi mới mất ở cả hai nơi thì chưa thấy được. `reconcile run` làm ngay. Đã thử xoá tay một khối, giết `jobs` ở bốn bước của lượt bù (kho về đủ, cảnh báo không ra lần hai), và xoá cùng một đoạn ở cả kho lẫn Kafka |
@@ -94,8 +94,9 @@ go run ./cmd/loggen -rate 1000 -format rfc3164 -out /tmp/siem.log -truth /tmp/tr
 go run ./cmd/loggen -url https://127.0.0.1:8444/ingest -ca-file deploy/lab/certs/ca.crt \
   -token-file /tmp/bastion.token -scenario-once ssh-bruteforce
 
-# hỏi kho; -from nhận giờ RFC 3339 hay khoảng lùi như -15m, -2h
-eval "$(make -s lab-env)"
+# hỏi qua REST của siem-go đang chạy, bằng khoá API (`siemctl apikey create … -perm events.search`);
+# -from nhận giờ RFC 3339 hay khoảng lùi như -15m, -2h
+export SIEM_API_KEY=sgk_…
 go run ./cmd/siemctl query -from -15m 'class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip'
 ```
 
@@ -115,7 +116,10 @@ sudo install -d -o "$USER" -g "$USER" /etc/siem-go
 make single-setup                                        # cấu hình, mật khẩu, unit systemd
 make single-upgrade                                      # đưa lên lần đầu, và mỗi lần có bản mới
 sudo systemctl enable --now /etc/siem-go/siem-go.service
-/etc/siem-go/siemctl query -from -1h '* | stats count by source_id'
+# tìm kiếm đi qua REST bằng khoá API của một người dùng
+/etc/siem-go/siemctl user create <tên> -role analyst
+/etc/siem-go/siemctl apikey create script -user <tên> -perm events.search -expires-in 30d
+SIEM_API_KEY=sgk_… /etc/siem-go/siemctl query -from -1h '* | stats count by source_id'
 ```
 
 Để bản lưu và bản sao lưu rời khỏi máy, khai một kho S3 có khoá chống xoá. Đã thử trọn đường này với SeaweedFS, chưa với nhà cho thuê nào:

@@ -144,6 +144,7 @@ func TestLoad_PublicSecretsRefused_T11(t *testing.T) {
 		"SIEM_POSTGRES_DSN=postgres://siem_app:lab-only-postgres@localhost:5433/siem",
 		"SIEM_API_POSTGRES_DSN=postgres://siem_app:lab-only-postgres@localhost:5433/siem",
 		"SIEM_API_TOKEN=lab-only-alert-api-token-0123456789",
+		"SIEM_API_CLICKHOUSE_PASSWORD=lab-only-clickhouse",
 		"SIEM_PROBE_TOKEN=lab-only-alert-api-token-0123456789",
 		"SIEM_NOTIFY_HEARTBEAT_URL=https://vi-du.test/lab-only-alert-api-token-0123456789",
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=lab-only-clickhouse",

@@ -12,7 +12,9 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/sink"
+	"github.com/duongbui234/siem-go/internal/storage"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/web"
 )
@@ -87,10 +89,27 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	}, d.Logger, d.Metrics, opts...)
 }
 
-// newAPI tạo target api từ cấu hình chung. api không dùng Kafka, chỉ PostgreSQL và khoá bản cài.
+// newAPI tạo target api từ cấu hình chung. api không dùng Kafka: nó dùng PostgreSQL, khoá bản cài, và đọc ClickHouse
+// cho câu tìm.
 func newAPI(ctx context.Context, d Deps) (Service, error) {
 	c := d.Config.API
+	var events func(func(bool)) (api.EventStore, error)
+	if c.ClickHousePassword != "" {
+		events = func(report func(bool)) (api.EventStore, error) {
+			// Không ping: ClickHouse chết thì câu tìm failed kèm lý do, phần còn lại của api vẫn chạy.
+			client, err := chquery.OpenLazy(chquery.Config{
+				Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
+				Username: c.ClickHouseUser, Password: c.ClickHousePassword, Dial: d.ClickHouseDial,
+			})
+			if err != nil {
+				return api.EventStore{}, err
+			}
+			kept := storage.NewEvents(client.Reporting(report))
+			return api.EventStore{Store: query.Store{Scanner: kept, Aggregator: kept}, Progress: chquery.WithProgress, Close: client.Close}, nil
+		}
+	}
 	return api.New(ctx, api.Config{
+		Events:  events,
 		Install: install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
 		// Không rơi về postgres.dsn: đó là tài khoản siem_app, ghi được dữ liệu của mọi target (ADR-0046).
 		PostgresDSN:  c.PostgresDSN,

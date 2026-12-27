@@ -234,9 +234,10 @@ func requestFor(t *testing.T, pattern string) *http.Request {
 func TestRoutes_EveryRouteDenied(t *testing.T) {
 	t.Parallel()
 	f := &fakeStore{alerts: goldenAlerts()}
+	searches := &fakeSearches{}
 	var who auth.Principal
 	h, err := api.NewHandler(api.HandlerConfig{
-		Alerts: f, Triage: f, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler),
+		Alerts: f, Triage: f, Searches: searches, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler),
 		Session: func(*http.Request) (auth.Principal, error) { return who, nil },
 	})
 	if err != nil {
@@ -267,8 +268,8 @@ func TestRoutes_EveryRouteDenied(t *testing.T) {
 				t.Log(name)
 				wantProblem(t, w, status, kind)
 			}
-			if len(f.calls)+len(f.actions) != 0 {
-				t.Errorf("kho bị chạm %d lần khi bị từ chối", len(f.calls)+len(f.actions))
+			if n := len(f.calls) + len(f.actions) + len(searches.calls); n != 0 {
+				t.Errorf("kho bị chạm %d lần khi bị từ chối", n)
 			}
 		})
 	}

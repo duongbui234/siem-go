@@ -156,9 +156,9 @@ func TestUserCommands_RolesAndLastAdmin(t *testing.T) {
 
 	roles := strings.Join(strings.Fields(b.ok(t, no, "role list")), " ")
 	for _, want := range []string{
-		"admin yes alerts.read,alerts.triage all",
-		"viewer yes alerts.read all",
-		"truc-may no alerts.read,alerts.triage bastion",
+		"admin yes alerts.read,alerts.triage,events.search,audit.read,searches.cancel_any all",
+		"viewer yes alerts.read,events.search all",
+		"truc-may no alerts.read,alerts.triage,events.search bastion",
 	} {
 		if !strings.Contains(roles, want) {
 			t.Errorf("role list thiếu %q: %s", want, roles)
@@ -183,7 +183,7 @@ func TestUserCommands_RolesAndLastAdmin(t *testing.T) {
 		}
 	}
 	b.ok(t, no, "role update truc-may -all-sources")
-	if roles := strings.Join(strings.Fields(b.ok(t, no, "role list")), " "); !strings.Contains(roles, "truc-may no alerts.read,alerts.triage all") {
+	if roles := strings.Join(strings.Fields(b.ok(t, no, "role list")), " "); !strings.Contains(roles, "truc-may no alerts.read,alerts.triage,events.search all") {
 		t.Errorf("sau -all-sources: %s", roles)
 	}
 	if _, errOut, err := b.run(t, no, "role update truc-may -all-sources"); err != nil || !strings.Contains(errOut, "nothing changed") {

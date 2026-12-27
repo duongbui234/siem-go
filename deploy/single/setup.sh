@@ -110,6 +110,7 @@ writer=$(secret)
 reader=$(secret)
 app=$(secret)
 api=$(secret)
+search=$(secret)
 install_key=$(openssl rand -hex 32)
 write_new secrets.env 0600 <<ENV
 # Bí mật của bản cài, do deploy/single/setup.sh sinh. Không chép đi đâu, không commit.
@@ -121,6 +122,9 @@ SIEM_PASSWORD_SIEM_WRITER=$writer
 SIEM_PASSWORD_SIEM_READER=$reader
 SIEM_PASSWORD_SIEM_APP=$app
 SIEM_PASSWORD_SIEM_API=$api
+SIEM_PASSWORD_SIEM_SEARCH=$search
+# api đọc sự kiện cho câu tìm bằng tài khoản ClickHouse siem_search: chỉ đọc, có trần riêng (LLD 08 mục 3.2).
+SIEM_API_CLICKHOUSE_PASSWORD=$search
 SIEM_SINK_CLICKHOUSE_PASSWORD=$writer
 SIEM_JOBS_CLICKHOUSE_PASSWORD=$reader
 SIEM_POSTGRES_DSN=postgres://siem_app:$app@127.0.0.1:$postgres/siem?sslmode=disable

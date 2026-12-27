@@ -23,6 +23,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/secretbox"
+	"github.com/duongbui234/siem-go/internal/query"
+	"github.com/duongbui234/siem-go/internal/search"
 )
 
 const (
@@ -63,6 +65,17 @@ type Config struct {
 	LegacyToken bool
 	// Web dựng phần trang trình duyệt; nil thì cổng chỉ có REST. app đưa vào.
 	Web func(WebDeps) (Web, error)
+	// Events mở kho sự kiện cho câu tìm, bằng tài khoản ClickHouse siem_search; report nhận kết quả mỗi lần hỏi kho.
+	// Bắt buộc: thiếu mật khẩu thì app để trống và api không khởi động (LLD 08 mục 3.2). Không được chờ kho trả lời.
+	Events func(report func(up bool)) (EventStore, error)
+}
+
+// EventStore là kho sự kiện mà câu tìm đọc.
+type EventStore struct {
+	Store query.Store
+	// Progress gắn hàm nhận tiến độ đọc vào context của một câu; nil thì không đếm.
+	Progress func(ctx context.Context, fn func(rows, total uint64)) context.Context
+	Close    func() error // đóng kết nối tới kho
 }
 
 // WebDeps là những gì target api đưa cho phần trang để dựng nó.
@@ -85,6 +98,7 @@ func (c Config) validate() error {
 		{"install.profile", c.Install.Profile.Valid()},
 		{"api.postgres_dsn", c.PostgresDSN != ""},
 		{"install.key (SIEM_INSTALL_KEY)", c.InstallKey != ""},
+		{"api.clickhouse_password (SIEM_API_CLICKHOUSE_PASSWORD)", c.Events != nil},
 	} {
 		if !f.set {
 			errs = append(errs, fmt.Errorf("%s is required for api", f.name))
@@ -95,13 +109,15 @@ func (c Config) validate() error {
 
 // Service là target api.
 type Service struct {
-	log     *slog.Logger
-	addr    string
-	handler *Handler
-	pool    *pgxpool.Pool
-	denials *audit.Folder // chạy trong Run; ghi nốt khi tắt
-	install install.Identity
-	keys    *auth.Authenticator // tra khoá API
+	log      *slog.Logger
+	addr     string
+	handler  *Handler
+	pool     *pgxpool.Pool
+	denials  *audit.Folder // chạy trong Run; ghi nốt khi tắt
+	install  install.Identity
+	keys     *auth.Authenticator // tra khoá API
+	searches *search.Service     // chạy câu tìm nền trong Run
+	events   func() error        // đóng kho sự kiện
 	// verified bật khi verify đã thấy đúng bản cài và đủ bảng; REST trả 503 tới lúc đó.
 	verified atomic.Bool
 	// probe là nơi báo trạng thái PostgreSQL; đặt trong Run, trước khi cổng nhận yêu cầu nào.
@@ -147,6 +163,23 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			return nil, fmt.Errorf("register api metric: %w", err)
 		}
 	}
+	events, err := cfg.Events(s.reportEvents)
+	if err != nil {
+		return nil, fmt.Errorf("api event store: %w", err)
+	}
+	s.events = events.Close
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, s.events())
+		}
+	}()
+	s.searches, err = search.New(search.Config{
+		DB: pool, Store: events.Store, Owners: s.keys, Progress: events.Progress,
+		Limits: search.DefaultLimits(cfg.Install.Profile), Log: log, Metrics: reg,
+	})
+	if err != nil {
+		return nil, err
+	}
 	var web Web
 	if cfg.Web != nil {
 		if web, err = cfg.Web(WebDeps{DB: pool, Denials: s.denials, Metrics: reg, Log: log}); err != nil {
@@ -155,7 +188,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
-		Alerts: alert.NewStore(pool), Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
+		Alerts: alert.NewStore(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
 		Ready: s.verified.Load, StoreUp: s.reportStore,
 	})
 	if err != nil {
@@ -173,6 +206,14 @@ func (s *Service) reportStore(up bool) {
 	}
 }
 
+// reportEvents ghi vào /readyz và metric dependency kết quả lần hỏi ClickHouse gần nhất của câu tìm. ClickHouse chết
+// không làm api hết sẵn sàng: cảnh báo vẫn đọc được, còn câu tìm thì failed kèm lý do. Gọi đồng thời được.
+func (s *Service) reportEvents(up bool) {
+	if p := s.probe.Load(); p != nil {
+		p.SetDependency(health.ClickHouse, up)
+	}
+}
+
 // checkStore kiểm kho một lần: database đúng bản cài, đọc được bảng cảnh báo, khoá API và bảng kiểm toán.
 func (s *Service) checkStore(ctx context.Context) error {
 	if err := install.Check(ctx, s.pool, s.install); err != nil {
@@ -186,6 +227,9 @@ func (s *Service) checkStore(ctx context.Context) error {
 	}
 	if _, err := audit.List(ctx, s.pool, 1); err != nil {
 		return fmt.Errorf("check audit schema: %w", err)
+	}
+	if err := s.searches.Check(ctx); err != nil {
+		return fmt.Errorf("check search schema: %w", err)
 	}
 	return nil
 }
@@ -278,9 +322,14 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	s.log.InfoContext(ctx, "api listening", logging.KeyAddr, addr.String())
 	p.SetReady(true)
 
+	// Câu tìm chỉ được nhận sau khi kho đã kiểm đạt. searched đóng khi mọi câu đang chạy đã về hàng chờ.
+	searched := make(chan error, 1)
 	verifyErr := s.verify(runCtx)
-	if verifyErr == nil {
+	if verifyErr == nil && runCtx.Err() == nil {
+		go func() { searched <- s.searches.Run(runCtx) }()
 		<-runCtx.Done()
+	} else {
+		searched <- nil
 	}
 	cancel()
 	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), httpDrain)
@@ -289,14 +338,15 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 		_ = srv.Close() // quá hạn: cắt nốt kết nối còn treo để handler thoát
 		s.log.WarnContext(ctx, "api drain timed out", logging.KeyError, err)
 	}
+	searchErr := <-searched
 	if err := <-served; err != nil {
-		return errors.Join(fmt.Errorf("serve api: %w", err), verifyErr)
+		return errors.Join(fmt.Errorf("serve api: %w", err), verifyErr, searchErr)
 	}
-	return verifyErr
+	return errors.Join(verifyErr, searchErr)
 }
 
-// Close đóng pool PostgreSQL. Run đã trả về nên không còn yêu cầu nào dở.
+// Close đóng pool PostgreSQL và kho sự kiện. Run đã trả về nên không còn yêu cầu hay câu tìm nào dở.
 func (s *Service) Close(context.Context) error {
 	s.pool.Close()
-	return nil
+	return s.events()
 }

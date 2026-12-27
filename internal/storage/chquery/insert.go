@@ -132,6 +132,9 @@ const (
 	LimitMemory
 )
 
+// Busy cho biết máy chủ từ chối câu vì đang chạy quá số câu cho phép (tài khoản hay cả máy chủ): chờ rồi gửi lại.
+func (e *Error) Busy() bool { return proto.Error(e.Code) == proto.ErrTooManySimultaneousQueries }
+
 // Limit cho biết lỗi có phải do câu chạm một trần của hồ sơ tài khoản đọc hay không: chạy lại y câu
 // đó thì vẫn thế, người gọi phải thu hẹp câu.
 func (e *Error) Limit() Limit { return limits[proto.Error(e.Code)] }

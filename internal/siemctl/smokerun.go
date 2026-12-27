@@ -311,7 +311,7 @@ func (r *smokeRun) queried(ctx context.Context) (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
-	t, err := query.Run(ctx, query.Store{Scanner: r.events, Aggregator: r.events}, plan, query.TimeRange{From: time.Now().Add(-15 * time.Minute), To: time.Now().Add(time.Minute)}, query.DefaultLimits())
+	t, err := query.Run(ctx, query.Store{Scanner: r.events, Aggregator: r.events}, plan, query.TimeRange{From: time.Now().Add(-15 * time.Minute), To: time.Now().Add(time.Minute)}, query.AllSources(), query.DefaultLimits())
 	if err != nil {
 		return answer{}, err
 	}

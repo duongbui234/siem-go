@@ -90,7 +90,7 @@ func TestScanSQL_LimitOnlyWhenExact_INV08(t *testing.T) {
 	from := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
 	plan := func(src string, newest bool) query.ScanPlan {
 		return query.ScanPlan{
-			Filter: mustCompile(t, src).Filter, Range: query.TimeRange{From: from, To: from.Add(time.Hour)},
+			Filter: mustCompile(t, src).Filter, Range: query.TimeRange{From: from, To: from.Add(time.Hour)}, Sources: query.AllSources(),
 			Fields: []query.Field{query.FieldSrcPort, query.FieldSrcIP, query.FieldUserName, query.FieldEventID}, NewestFirst: newest, Max: 101,
 		}
 	}
@@ -110,5 +110,37 @@ func TestScanSQL_LimitOnlyWhenExact_INV08(t *testing.T) {
 	sql, _ = scanSQL(plan("user.name=7", false))
 	if strings.Contains(sql, "LIMIT") || strings.Contains(sql, "ORDER BY") {
 		t.Errorf("câu gom với lọc gần đúng: đọc mọi dòng, mọi bản: %s", sql)
+	}
+}
+
+// Điều kiện nguồn đứng trong SQL của cả câu quét lẫn câu gom; tên nguồn đi bằng tham số, không ghép vào câu. Giá trị
+// zero không đọc gì.
+func TestSourcesCondition(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		sources query.Sources
+		want    string
+	}{
+		"mọi nguồn":      {query.AllSources(), ""},
+		"trừ audit":      {query.AllSources("audit"), "source_id NOT IN {p0:Array(String)}"},
+		"chỉ bastion":    {query.OnlySources([]string{"bastion"}), "source_id IN {p0:Array(String)}"},
+		"zero, không gì": {query.Sources{}, "source_id IN {p0:Array(String)}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			scan, _ := scanSQL(query.ScanPlan{Sources: tc.sources, Fields: []query.Field{query.FieldSourceID}})
+			agg, _, ok := aggregateSQL(query.AggPlan{Sources: tc.sources, MaxGroups: 10})
+			if !ok {
+				t.Fatal("câu gom không lọc bị từ chối")
+			}
+			for _, sql := range []string{scan, agg} {
+				if got := strings.Contains(sql, "source_id NOT IN ") || strings.Contains(sql, "source_id IN "); got != (tc.want != "") {
+					t.Errorf("điều kiện nguồn trong SQL = %v: %s", got, sql)
+				}
+				if tc.want != "" && !strings.Contains(sql, tc.want) {
+					t.Errorf("SQL thiếu %q: %s", tc.want, sql)
+				}
+			}
+		})
 	}
 }

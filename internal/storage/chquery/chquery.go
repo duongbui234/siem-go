@@ -105,6 +105,12 @@ func OpenLazy(cfg Config) (*Client, error) {
 	return &Client{conn: conn}, nil
 }
 
+// WithProgress trả context mà mọi Query chạy bằng nó báo tiến độ: fn nhận phần TĂNG THÊM của số dòng đã đọc và số
+// dòng sẽ đọc mỗi lần máy chủ gửi. fn được gọi trên goroutine đang đọc kết quả và phải về ngay.
+func WithProgress(ctx context.Context, fn func(rows, total uint64)) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithProgress(func(p *clickhouse.Progress) { fn(p.Rows, p.TotalRows) }))
+}
+
 // Query chạy một câu SQL đọc. Mọi giá trị đi qua tham số {name:Type} trong p (nil: không có tham
 // số), do máy chủ gắn vào; ctx huỷ thì câu đang chạy bị huỷ. Người gọi đóng Rows. Lỗi, kể cả lỗi của
 // Rows, là *Error đã phân nhóm và không mang giá trị của dòng nào.

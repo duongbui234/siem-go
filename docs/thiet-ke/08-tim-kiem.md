@@ -253,7 +253,9 @@ Chỉ chủ đọc được câu tìm và kết quả của mình. `searches.can
 
 **Kết quả lưu:** mỗi trang là JSON `[["ô",…],…]` của 500 dòng, tối đa 10.000 dòng hay 16 MiB (chạm thì cờ `stored-rows`, `stored-bytes`). Byte không phải UTF-8 thành U+FFFD trong kết quả; trang một sự kiện đọc thẳng kho nên vẫn thấy byte thật.
 
-**`siemctl query`** thành client của REST: `-url` hay `SIEM_API_URL` (mặc định `http://localhost:8086`), khoá chỉ đọc từ `SIEM_API_KEY` (không là cờ, để không lộ qua `ps`), hỏi tới khi xong, in bảng, cờ và đường tính. Nó không còn cần mật khẩu kho nào. `up.sh`, `scripts/single-daily-check.sh`, README sửa theo.
+**`siemctl query`** thành client của REST: khoá chỉ đọc từ `SIEM_API_KEY` (không là cờ, để không lộ qua `ps`), hỏi tới khi xong, in bảng, cờ và đường tính. Nó không còn cần mật khẩu kho nào. `up.sh`, `scripts/single-daily-check.sh`, README sửa theo.
+
+Địa chỉ lấy theo thứ tự: `-url`, `SIEM_API_URL`, rồi `api.listen_addr` của tệp cấu hình (`-config`; mặc định của khoá này là `127.0.0.1:8086`, bản cài một máy đặt khác). Nhờ vậy trên máy chạy `api` không phải nêu địa chỉ. `http` chỉ được tới chính máy này (T-25), client không đi qua proxy và không theo chuyển hướng.
 
 ### 3.3 Tiến độ, huỷ, câu đã lưu
 

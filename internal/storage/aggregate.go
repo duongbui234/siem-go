@@ -39,6 +39,9 @@ func aggregateSQL(p query.AggPlan) (sql string, params *chquery.Params, ok bool)
 	b.WriteString(" WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')}")
 	t.params.Time("from", p.Range.From)
 	t.params.Time("to", p.Range.To)
+	if s := t.sources(p.Sources); s != "" {
+		b.WriteString(" AND " + s)
+	}
 	if cond != "" {
 		b.WriteString(" AND " + cond)
 	}

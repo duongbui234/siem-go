@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
 	"net/netip"
 	"strconv"
@@ -53,6 +54,11 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 	b.WriteString(" FROM events WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')}")
 	t.params.Time("from", p.Range.From)
 	t.params.Time("to", p.Range.To)
+	// Điều kiện nguồn đúng hẳn, nên không đổi việc có được LIMIT hay không.
+	if s := t.sources(p.Sources); s != "" {
+		b.WriteString(" AND ")
+		b.WriteString(s)
+	}
 	if cond != "" {
 		b.WriteString(" AND ")
 		b.WriteString(cond)
@@ -180,6 +186,9 @@ func readError(err error) error {
 	che, ok := errors.AsType[*chquery.Error](err)
 	if !ok {
 		return err
+	}
+	if che.Busy() {
+		return fmt.Errorf("%w: %w", query.ErrBusy, err)
 	}
 	switch che.Limit() {
 	case chquery.LimitRows:

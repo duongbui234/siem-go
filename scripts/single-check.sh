@@ -195,7 +195,7 @@ send() {
 found() {
   local got=
   for _ in $(seq 30); do
-    got=$("$dir/siemctl" query -from -1h "user.name=$1 | stats count() as n" 2>"$work/query.log" | tail -n1) || true
+    got=$(SIEM_API_KEY=$(cat "$work/search-key") "$dir/siemctl" query -from -1h "user.name=$1 | stats count() as n" 2>"$work/query.log" | tail -n1) || true
     [ "$got" = "$2" ] && return 0
     sleep 2
   done
@@ -203,6 +203,11 @@ found() {
   cat "$work/query.log" >&2
   return 1
 }
+# Người tìm của bài, riêng khỏi truc-1 vì truc-1 bị khoá giữa bài. Khoá đi bằng môi trường, không nằm trên dòng lệnh.
+printf 'mot mat khau du dai cho bai thu\n' | siemctl user create tim-1 -role analyst -password-stdin >/dev/null 2>"$work/user.log" \
+  || die "tạo người tìm" "$(cat "$work/user.log")"
+siemctl apikey create script-tim -user tim-1 -perm events.search -expires-in 1h >"$work/search-key" 2>"$work/apikey.log" \
+  || die "tạo khoá tìm" "$(cat "$work/apikey.log")"
 send lo-mot || die "gửi lần đầu" "cửa nhận không trả 200"
 found lo-mot 3 && ok "gửi 3 dòng, tìm thấy 3" || die "tìm lần đầu" "không đủ sự kiện"
 

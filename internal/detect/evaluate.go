@@ -157,7 +157,7 @@ func (w windowEvaluator) windows(ctx context.Context, r Rule, starts []time.Time
 		gap := func(reason string) {
 			res.Gaps = append(res.Gaps, Gap{RuleID: r.ID, Kind: gapEventWindow, Reason: reason, From: start, To: start.Add(r.Window)})
 		}
-		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)}, query.DefaultLimits())
+		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)}, query.AllSources(), query.DefaultLimits())
 		if limit, ok := errors.AsType[*query.LimitError](err); ok && limit.Limit == query.LimitRows {
 			gap(reasonLimit)
 			res.Limited = true

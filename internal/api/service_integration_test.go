@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"iter"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/query"
 )
 
 // Seam: target api trên PostgreSQL thật của lab: vào là dòng trong siem.alerts, ra là REST và
@@ -51,14 +53,28 @@ func targetEnv(t *testing.T) (admin logging.Secret, cfg api.Config) {
 	exec(t, conn, `INSERT INTO siem.users (user_id, login, role_id, password_hash)
 		VALUES (gen_random_uuid(), 'truc-1', 'analyst', '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5')`)
 	exec(t, conn, `INSERT INTO siem.api_keys (key_id, token_sha256, name, owner_id, permissions, expires_at)
-		SELECT gen_random_uuid(), sha256(convert_to($1, 'UTF8')), 'script-1', user_id, '{alerts.read,alerts.triage}', now() + interval '1 day' FROM siem.users`,
+		SELECT gen_random_uuid(), sha256(convert_to($1, 'UTF8')), 'script-1', user_id, '{alerts.read,alerts.triage,events.search}', now() + interval '1 day' FROM siem.users`,
 		serviceKey.Reveal())
 	return admin, api.Config{
 		Install:     identity,
 		PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_api", testkit.PostgresServicePassword),
 		ListenAddr:  "127.0.0.1:0",
 		InstallKey:  logging.Secret(strings.Repeat("1ab0", 16)),
+		Events:      noEvents,
 	}
+}
+
+// noEvents là kho sự kiện rỗng cho những bài không xét kết quả tìm.
+func noEvents(func(bool)) (api.EventStore, error) {
+	return api.EventStore{Store: query.Store{Scanner: emptyScanner{}}, Close: func() error { return nil }}, nil
+}
+
+// emptyScanner là kho không có sự kiện nào.
+type emptyScanner struct{}
+
+// Scan cài query.Scanner.
+func (emptyScanner) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, error] {
+	return func(func(query.Row, error) bool) {}
 }
 
 // running là một target api đang chạy.

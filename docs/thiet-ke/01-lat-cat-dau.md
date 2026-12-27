@@ -826,7 +826,7 @@ Cách nạp giữ nguyên: mặc định, tệp YAML, rồi biến `SIEM_*`.
 | `postgres.dsn` | `SIEM_POSTGRES_DSN` | không có | mọi target |
 | `clickhouse.addr`, `clickhouse.database` | `SIEM_CLICKHOUSE_ADDR`, `_DATABASE` | không có, `siem` | `ingest`, `jobs` |
 | `clickhouse.write_user`, `clickhouse.write_password` | `SIEM_CLICKHOUSE_WRITE_USER`, `_WRITE_PASSWORD` | `siem_writer`, không có | `ingest` |
-| `clickhouse.read_user`, `clickhouse.read_password` | `SIEM_CLICKHOUSE_READ_USER`, `_READ_PASSWORD` | `siem_reader`, không có | `jobs`, `siemctl query` |
+| `clickhouse.read_user`, `clickhouse.read_password` | `SIEM_CLICKHOUSE_READ_USER`, `_READ_PASSWORD` | `siem_reader`, không có | `jobs`; `siemctl health`, `retention`, `smoke` (`siemctl query` thôi đọc kho từ giai đoạn 3A, LLD 08) |
 | `ingest.listen_addr` | `SIEM_INGEST_LISTEN_ADDR` | `127.0.0.1:8444` | `ingest` |
 | `api.listen_addr` | `SIEM_API_LISTEN_ADDR` | `127.0.0.1:8086` | `api` |
 | `api.token` | `SIEM_API_TOKEN` | không có, ≥ 32 ký tự | `api` |

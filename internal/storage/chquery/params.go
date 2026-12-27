@@ -54,5 +54,24 @@ func (p *Params) Uints(name string, vs []uint64) {
 	p.set(name, string(append(b, ']')))
 }
 
+// arrayEscaper thoát một phần tử chuỗi trong dấu nháy của một mảng: như stringEscaper, thêm dấu nháy đơn.
+var arrayEscaper = strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\t", `\t`, "\n", `\n`, "\r", `\r`, "\x00", `\0`)
+
+// Strings đặt tham số kiểu Array(String). Mọi byte của từng phần tử đến máy chủ nguyên vẹn; mảng rỗng là "[]".
+func (p *Params) Strings(name string, vs []string) {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, v := range vs {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('\'')
+		b.WriteString(arrayEscaper.Replace(v))
+		b.WriteByte('\'')
+	}
+	b.WriteByte(']')
+	p.set(name, b.String())
+}
+
 // UUID đặt tham số kiểu UUID từ 16 byte theo thứ tự chuẩn.
 func (p *Params) UUID(name string, id [16]byte) { p.set(name, uuid.UUID(id).String()) }

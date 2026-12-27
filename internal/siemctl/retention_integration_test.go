@@ -5,12 +5,15 @@ package siemctl_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/siemctl"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
 // Seam: siemctl.Run(retention ...) trên PostgreSQL và ClickHouse thật của lab (LLD 05 mục 3.13).
@@ -134,5 +137,63 @@ func TestRetention_Show(t *testing.T) {
 	bare := readerEnv(testkit.ClickHouseDatabase(t), testkit.ClickHouseAddr()[0])
 	if stdout, _, err := ctl(t, append(bare, sourceEnv(testkit.MigratedPostgres(t))...), "retention", "show"); err == nil || stdout != "" {
 		t.Errorf("kho không có bảng events: lỗi = %v, stdout = %q; muốn lỗi và stdout trống", err, stdout)
+	}
+}
+
+// loginEvent là một dòng bảng events mà bài của lệnh đọc kho cần.
+type loginEvent struct {
+	user, src, raw string
+}
+
+// queryEnv dựng database riêng chứa events (xảy ra một phút trước) và trả database cùng môi trường
+// của một người chỉ có mật khẩu của tài khoản đọc.
+func queryEnv(t *testing.T, events []loginEvent) (string, []string) {
+	t.Helper()
+	db := chtest.Database(t)
+	if len(events) > 0 {
+		ins, err := chquery.OpenInserter(chtest.Config(db, "siem_writer"))
+		if err != nil {
+			t.Fatalf("OpenInserter: %v", err)
+		}
+		defer func() { _ = ins.Close() }()
+		at := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+		n := len(events)
+		ids, users, raws, sources := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+		srcs := make([]string, n)
+		times, expires := make([]time.Time, n), make([]time.Time, n)
+		classes := make([]uint32, n)
+		for i, e := range events {
+			b := make([]byte, 16)
+			b[14], b[15] = byte((i+1)>>8), byte(i+1) //nolint:gosec // G115: ít hơn 65.536 dòng
+			ids[i], users[i], raws[i], sources[i], classes[i] = string(b), e.user, e.raw, "bastion", 3002
+			times[i], expires[i] = at.Add(time.Duration(i)*time.Millisecond), at.Add(72*time.Hour)
+			if srcs[i] = e.src; srcs[i] == "" {
+				srcs[i] = "::"
+			}
+		}
+		err = ins.Insert(t.Context(), "events", "reader-test", []chquery.Column{
+			{Name: "event_id", Values: ids},
+			{Name: "time", Values: times},
+			{Name: "received_at", Values: times},
+			{Name: "expires_at", Values: expires},
+			{Name: "source_id", Values: sources},
+			{Name: "user_name", Values: users},
+			{Name: "raw_data", Values: raws},
+			{Name: "src_ip", Values: srcs},
+			{Name: "class_uid", Values: classes},
+		})
+		if err != nil {
+			t.Fatalf("Insert: %v", err)
+		}
+	}
+	return db, readerEnv(db, testkit.ClickHouseAddr()[0])
+}
+
+// readerEnv là môi trường của một lệnh chỉ đọc kho, trỏ vào database db qua địa chỉ addr.
+func readerEnv(db, addr string) []string {
+	return []string{
+		"SIEM_CLICKHOUSE_ADDR=" + addr,
+		"SIEM_CLICKHOUSE_DATABASE=" + db,
+		"SIEM_PASSWORD_SIEM_READER=" + chtest.Password.Reveal(),
 	}
 }

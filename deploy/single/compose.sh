@@ -25,7 +25,11 @@ for f in siem.yaml secrets.env compose.env certs/ingest.key; do
   fi
 done
 
+# Khoá API của người gõ `siemctl query` là biến SIEM_* duy nhất của shell được đi tiếp, và chỉ vào container siemctl,
+# dưới dạng tệp. Khoá không nằm trên dòng lệnh nào, và chỉ làm được đúng những gì nó được cấp.
+api_key=${SIEM_API_KEY:-}
 while read -r name; do unset "$name"; done < <(compgen -e | grep -E '^(SIEM|SINGLE|COMPOSE)_' || true)
+export SINGLE_API_KEY=$api_key
 export SINGLE_DIR=$dir
 # Kiểm toán ghi ai gõ lệnh. Trong container chỉ có người dùng "nonroot" của image, nên đưa tên từ máy chủ vào;
 # qua sudo thì là người đã gõ sudo, không phải root.
@@ -37,8 +41,8 @@ export SINGLE_INGEST_KEY
 # (mục 3.10). Chưa bật thì biến vẫn phải có mặt, để trống: Compose dừng khi thiếu biến, còn trống thì nó không tạo tệp bí mật
 # nào.
 if ! grep -q '^SIEM_ARCHIVE_SECRET_KEY=' "$dir/secrets.env"; then export SIEM_ARCHIVE_SECRET_KEY=; fi
-# Bản cài cũ chưa có khoá bản cài hay tài khoản siem_api; missing-secrets.sh thêm chúng lúc lên bản mới.
-for name in SIEM_INSTALL_KEY SIEM_PASSWORD_SIEM_API SIEM_API_POSTGRES_DSN; do
+# Bản cài cũ chưa có khoá bản cài, tài khoản siem_api hay siem_search; missing-secrets.sh thêm chúng lúc lên bản mới.
+for name in SIEM_INSTALL_KEY SIEM_PASSWORD_SIEM_API SIEM_API_POSTGRES_DSN SIEM_PASSWORD_SIEM_SEARCH SIEM_API_CLICKHOUSE_PASSWORD; do
   if ! grep -q "^$name=" "$dir/secrets.env"; then export "$name="; fi
 done
 # Chuông canh ở ngoài (LLD 06 mục 3.9): chỉ có khi người vận hành đã khai.

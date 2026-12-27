@@ -3,6 +3,7 @@
 package chmigrate_test
 
 import (
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -26,12 +28,12 @@ func newMigrator(t *testing.T, db string) *chmigrate.Migrator {
 	t.Helper()
 	user, pw := testkit.ClickHouseAdmin()
 	passwords := map[string]logging.Secret{}
-	for _, a := range []string{"siem_writer", "siem_reader"} {
+	for _, a := range chmigrate.Accounts {
 		passwords[a] = labPassword
 	}
 	m, err := chmigrate.New(t.Context(), chquery.Config{
 		Addr: testkit.ClickHouseAddr(), Database: db, Username: user, Password: pw,
-	}, migrations.ClickHouse(), passwords, slog.New(slog.DiscardHandler))
+	}, migrations.ClickHouse(), passwords, install.Lab, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("chmigrate.New: %v", err)
 	}
@@ -50,7 +52,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up lần 1: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3, 4, 5}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6}, got); diff != "" {
 		t.Errorf("Up lần 1 áp (-muốn +nhận):\n%s", diff)
 	}
 	tables := testkit.ClickHouseExec(t, "SELECT name FROM system.tables WHERE database = '"+db+"' ORDER BY name")
@@ -66,7 +68,7 @@ func TestUpRerunDownUp(t *testing.T) {
 		t.Errorf("Up lần 2 áp %v, muốn không áp gì", got)
 	}
 
-	for _, want := range []int{5, 4, 3, 2, 1, 0} {
+	for _, want := range []int{6, 5, 4, 3, 2, 1, 0} {
 		v, err := m.Down(ctx)
 		if err != nil {
 			t.Fatalf("Down (muốn gỡ %d): %v", want, err)
@@ -83,7 +85,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up sau Down: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3, 4, 5}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6}, got); diff != "" {
 		t.Errorf("Up sau Down áp (-muốn +nhận):\n%s", diff)
 	}
 }
@@ -100,9 +102,11 @@ func TestUp_EventSizeOnInstallWithData(t *testing.T) {
 	if _, err := m.Up(ctx); err != nil {
 		t.Fatalf("Up: %v", err)
 	}
-	// Lùi đúng một bước: lược đồ của bản cài trước 0005.
-	if v, err := m.Down(ctx); err != nil || v != 5 {
-		t.Fatalf("Down = %d, %v; muốn gỡ 5", v, err)
+	// Lùi về lược đồ của bản cài trước 0005.
+	for _, want := range []int{6, 5} {
+		if v, err := m.Down(ctx); err != nil || v != want {
+			t.Fatalf("Down = %d, %v; muốn gỡ %d", v, err, want)
+		}
 	}
 	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, source_id, time, received_at, expires_at) "+
 		"VALUES ('0123456789abcdef', 'web-01', now(), now(), now() + INTERVAL 30 DAY)")
@@ -127,7 +131,7 @@ func TestUp_EventSizeOnInstallWithData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up trên bảng có dữ liệu: %v", err)
 	}
-	if diff := cmp.Diff([]int{5}, got); diff != "" {
+	if diff := cmp.Diff([]int{5, 6}, got); diff != "" {
 		t.Errorf("Up áp (-muốn +nhận):\n%s", diff)
 	}
 	old := testkit.ClickHouseExec(t, "SELECT truncated, original_size FROM "+db+".events")
@@ -191,7 +195,7 @@ func TestMissingPasswordFailsBeforeDDL(t *testing.T) {
 	db := testkit.ClickHouseDatabase(t)
 	user, pw := testkit.ClickHouseAdmin()
 	m, err := chmigrate.New(t.Context(), chquery.Config{Addr: testkit.ClickHouseAddr(), Database: db, Username: user, Password: pw},
-		migrations.ClickHouse(), map[string]logging.Secret{"siem_writer": labPassword}, slog.New(slog.DiscardHandler))
+		migrations.ClickHouse(), map[string]logging.Secret{"siem_writer": labPassword}, install.Lab, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("chmigrate.New: %v", err)
 	}
@@ -207,8 +211,52 @@ func TestMissingPasswordFailsBeforeDDL(t *testing.T) {
 func TestRejectsBadDatabaseName(t *testing.T) {
 	t.Parallel()
 	_, err := chmigrate.New(t.Context(), chquery.Config{Addr: testkit.ClickHouseAddr(), Database: "siem; DROP TABLE x"},
-		migrations.ClickHouse(), nil, slog.New(slog.DiscardHandler))
+		migrations.ClickHouse(), nil, "", slog.New(slog.DiscardHandler))
 	if err == nil {
 		t.Fatalf("New với tên database có ';' = nil, muốn ErrBadDatabase")
+	}
+}
+
+// TestSearchAccount_ReadOnlyWithLimits: siem_search chỉ đọc bảng events, và không tự nới được trần của mình. Câu người
+// dùng tìm chạy bằng tài khoản này, nên nó là hàng rào cuối nếu bộ dịch câu sang SQL có lỗi.
+func TestSearchAccount_ReadOnlyWithLimits(t *testing.T) {
+	t.Parallel()
+	db := testkit.ClickHouseDatabase(t)
+	if _, err := newMigrator(t, db).Up(t.Context()); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	client, err := chquery.Open(t.Context(), chquery.Config{
+		Addr: testkit.ClickHouseAddr(), Database: db, Username: "siem_search", Password: labPassword,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	// run chạy một câu và trả lỗi của nó, đã đọc hết kết quả.
+	run := func(sql string) error {
+		rows, err := client.Query(t.Context(), sql, nil)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+		}
+		return errors.Join(rows.Err(), rows.Close())
+	}
+	if err := run("SELECT count() FROM events"); err != nil {
+		t.Errorf("đọc events: %v", err)
+	}
+	for _, sql := range []string{
+		"INSERT INTO events (event_id) VALUES ('0123456789abcdef')",
+		"SELECT * FROM install",
+		"DROP TABLE events",
+		"SELECT 1 SETTINGS max_memory_usage = 100000000000",
+		"SELECT 1 SETTINGS max_memory_usage_for_user = 100000000000",
+		"SELECT 1 SETTINGS max_concurrent_queries_for_user = 1000",
+		"SELECT 1 SETTINGS readonly = 0",
+		"SELECT 1 SETTINGS max_execution_time = 0",
+	} {
+		if err := run(sql); err == nil {
+			t.Errorf("siem_search chạy được %q, muốn bị từ chối", sql)
+		}
 	}
 }

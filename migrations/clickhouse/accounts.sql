@@ -5,8 +5,9 @@
 -- khoản đang trỏ tới profile cũ mất profile trong chốc lát.
 -- ${<tài khoản>_sha256} là SHA-256 hex của mật khẩu; mật khẩu rõ không bao giờ nằm trong SQL gửi đi.
 --
--- Hai tài khoản: một chỉ ghi, một chỉ đọc (ADR-0037). Lộ mật khẩu ghi thì không đọc được log, lộ
--- mật khẩu đọc thì không sửa được gì.
+-- Ba tài khoản: một chỉ ghi, hai chỉ đọc (ADR-0037, LLD 08 mục 3.2). Lộ mật khẩu ghi thì không đọc được
+-- log, lộ mật khẩu đọc thì không sửa được gì. Câu người dùng tìm có tài khoản và trần riêng, để nó không
+-- ăn mất chỗ của câu luật.
 
 -- Ghi: đặt tường minh mọi setting quyết định ngữ nghĩa ghi, để nâng ClickHouse không âm thầm đổi
 -- hành vi. async_insert = 0: trả lời nghĩa là khối đã nằm trên đĩa. deduplicate_insert: khối gửi lại
@@ -36,3 +37,23 @@ CREATE USER IF NOT EXISTS siem_writer IDENTIFIED WITH sha256_hash BY '${siem_wri
 ALTER USER siem_writer IDENTIFIED WITH sha256_hash BY '${siem_writer_sha256}' SETTINGS PROFILE siem_writer;
 CREATE USER IF NOT EXISTS siem_reader IDENTIFIED WITH sha256_hash BY '${siem_reader_sha256}' SETTINGS PROFILE siem_reader;
 ALTER USER siem_reader IDENTIFIED WITH sha256_hash BY '${siem_reader_sha256}' SETTINGS PROFILE siem_reader;
+
+-- Câu tìm của người dùng, chỉ api dùng. Trần theo kiểu cài (install.profile), chmigrate điền: kiểu một
+-- máy nhỏ hơn hẳn vì ClickHouse chung máy với mọi thứ khác. max_memory_usage_for_user và
+-- max_concurrent_queries_for_user là CONST: nhiều câu cùng lúc cũng không lấy hết bộ nhớ của đường ghi và
+-- của câu luật (NFR-17). Quá bộ nhớ thì phép gom và xếp tràn ra đĩa trước khi chết. max_result_rows = 0
+-- vì Go đếm dòng nó đọc và huỷ câu khi đủ.
+CREATE SETTINGS PROFILE IF NOT EXISTS siem_search;
+ALTER SETTINGS PROFILE siem_search SETTINGS
+    readonly = 2 CONST,
+    max_execution_time = 30 MIN 1 MAX 60,
+    max_memory_usage = ${search_memory} MAX ${search_memory},
+    max_memory_usage_for_user = ${search_memory_all} CONST,
+    max_bytes_before_external_group_by = ${search_spill},
+    max_bytes_before_external_sort = ${search_spill},
+    max_threads = ${search_threads},
+    max_concurrent_queries_for_user = ${search_queries} CONST,
+    max_result_rows = 0;
+
+CREATE USER IF NOT EXISTS siem_search IDENTIFIED WITH sha256_hash BY '${siem_search_sha256}' SETTINGS PROFILE siem_search;
+ALTER USER siem_search IDENTIFIED WITH sha256_hash BY '${siem_search_sha256}' SETTINGS PROFILE siem_search;

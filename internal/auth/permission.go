@@ -17,6 +17,10 @@ type Permission string
 const (
 	AlertsRead   Permission = "alerts.read"   // xem cảnh báo trong phạm vi nguồn của mình
 	AlertsTriage Permission = "alerts.triage" // nhận và đóng cảnh báo
+	EventsSearch Permission = "events.search" // tìm sự kiện trong phạm vi nguồn của mình
+	AuditRead    Permission = "audit.read"    // đọc nhật ký kiểm toán, gồm nguồn "audit" trong kho sự kiện
+	// SearchesCancelAny cho huỷ câu tìm của người khác, khi một câu đang làm nghẽn máy. Không cho đọc kết quả của nó.
+	SearchesCancelAny Permission = "searches.cancel_any"
 )
 
 // Ba vai trò dựng sẵn. Dòng của chúng trong siem.roles để permissions rỗng: quyền lấy từ builtinPermissions.
@@ -28,16 +32,18 @@ const (
 
 // permissions là mọi quyền bản này hiểu, theo thứ tự in ra. Quyền lạ đọc từ bảng (do bản mới hơn ghi, hay ai đó sửa
 // tay) bị bỏ qua.
-var permissions = []Permission{AlertsRead, AlertsTriage}
+var permissions = []Permission{AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny}
 
 // builtinPermissions trả quyền của vai trò dựng sẵn id, và false khi bản này không có vai trò dựng sẵn tên đó. Quyền
 // nằm trong mã chứ không trong bảng để bản sau thêm quyền thì admin có ngay, không cần migration.
 func builtinPermissions(id string) ([]Permission, bool) {
 	switch id {
-	case RoleAdmin, RoleAnalyst:
-		return []Permission{AlertsRead, AlertsTriage}, true
+	case RoleAdmin:
+		return permissions, true
+	case RoleAnalyst:
+		return []Permission{AlertsRead, AlertsTriage, EventsSearch}, true
 	case RoleViewer:
-		return []Permission{AlertsRead}, true
+		return []Permission{AlertsRead, EventsSearch}, true
 	}
 	return nil, false
 }

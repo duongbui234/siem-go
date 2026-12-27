@@ -208,6 +208,7 @@ LAB_MIGRATE_ENV = \
 	SIEM_CLICKHOUSE_ADMIN_USER=siem_lab SIEM_CLICKHOUSE_ADMIN_PASSWORD=lab-only-clickhouse \
 	SIEM_POSTGRES_ADMIN_DSN='postgres://siem_lab:lab-only-postgres@localhost:5433/siem?sslmode=disable' \
 	SIEM_PASSWORD_SIEM_WRITER=lab-only-clickhouse SIEM_PASSWORD_SIEM_READER=lab-only-clickhouse \
+	SIEM_PASSWORD_SIEM_SEARCH=lab-only-clickhouse \
 	SIEM_PASSWORD_SIEM_APP=lab-only-postgres SIEM_PASSWORD_SIEM_API=lab-only-postgres \
 	SIEM_ARCHIVE_SECRET_KEY=lab-only-s3-jobs \
 	SIEM_INSTALL_KEY=$(LAB_INSTALL_KEY)
@@ -232,6 +233,7 @@ LAB_CERTS = deploy/lab/certs
 LAB_RUN_ENV = \
 	SIEM_SINK_CLICKHOUSE_PASSWORD="$${SIEM_SINK_CLICKHOUSE_PASSWORD:-lab-only-clickhouse}" \
 	SIEM_JOBS_CLICKHOUSE_PASSWORD="$${SIEM_JOBS_CLICKHOUSE_PASSWORD:-lab-only-clickhouse}" \
+	SIEM_API_CLICKHOUSE_PASSWORD="$${SIEM_API_CLICKHOUSE_PASSWORD:-lab-only-clickhouse}" \
 	SIEM_POSTGRES_DSN="$${SIEM_POSTGRES_DSN:-postgres://siem_app:lab-only-postgres@localhost:5433/siem?sslmode=disable}" \
 	SIEM_ARCHIVE_SECRET_KEY="$${SIEM_ARCHIVE_SECRET_KEY:-lab-only-s3-jobs}" \
 	SIEM_INSTALL_KEY="$${SIEM_INSTALL_KEY:-$(LAB_INSTALL_KEY)}" \

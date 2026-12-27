@@ -247,6 +247,11 @@ type API struct {
 	// PostgresDSN là DSN của api, đăng nhập bằng role siem_api (ADR-0046). Bắt buộc khi chạy target
 	// api; không rơi về postgres.dsn, vì đó là role siem_app (ADR-0016).
 	PostgresDSN logging.Secret `koanf:"postgres_dsn"`
+	// ClickHouseUser là tài khoản api đọc sự kiện khi chạy câu tìm, mặc định siem_search: chỉ SELECT trên events, có trần
+	// thời gian, bộ nhớ và số câu đồng thời riêng (LLD 08 mục 3.2), để tìm kiếm nặng không làm luật đói (NFR-17).
+	ClickHouseUser string `koanf:"clickhouse_user"`
+	// ClickHousePassword không có mặc định. Trống thì target api không khởi động.
+	ClickHousePassword logging.Secret `koanf:"clickhouse_password"`
 }
 
 // Jobs cấu hình target jobs.
@@ -327,7 +332,7 @@ func (r Recovery) validate() []error {
 // Enabled trả true khi mục archive.* đã khai đủ, false khi chưa khai gì. Khai dở thì trả lỗi nêu mọi khoá còn
 // thiếu, và bên gọi phải dừng: coi khai dở là "chưa bật" thì người vận hành tưởng log đang được lưu ra ngoài.
 //
-// Load không gọi nó, vì khoá bí mật thường chỉ có mặt ở tiến trình cần tới: `siemctl query` đọc cùng tệp cấu
+// Load không gọi nó, vì khoá bí mật thường chỉ có mặt ở tiến trình cần tới: `siemctl health` đọc cùng tệp cấu
 // hình mà không được đòi khoá của bản lưu.
 func (a Archive) Enabled() (bool, error) {
 	if a == (Archive{}) {
@@ -385,6 +390,10 @@ const (
 	// EnvOperator là tên người đang gõ lệnh, để kiểm toán ghi đúng người khi siemctl chạy trong container, nơi
 	// người dùng của hệ điều hành chỉ là "nonroot". deploy/single/compose.sh đặt nó.
 	EnvOperator = "SIEM_OPERATOR"
+	// EnvAPIURL và EnvAPIKey là địa chỉ và khoá mà `siemctl query` gọi REST. Khoá chỉ đọc từ môi trường, để không hiện
+	// trong ps.
+	EnvAPIURL = "SIEM_API_URL"
+	EnvAPIKey = "SIEM_API_KEY" //nolint:gosec // G101: tên biến, không phải khoá
 )
 
 // UnknownEnv trả tên các biến SIEM_* trong env (dạng "KEY=value") mà không chương trình nào của
@@ -392,8 +401,8 @@ const (
 // tên biến thì giá trị bị bỏ qua, mà không được thành lỗi vì Kubernetes tự đặt biến SIEM_* theo
 // tên service. Chỉ trả tên, không bao giờ giá trị: biến gõ sai có thể đang mang mật khẩu.
 func UnknownEnv(env []string) []string {
-	// Biến có người đọc mà không phải khoá cấu hình: bốn biến của riêng siemctl, và thư mục tệp bí mật.
-	elsewhere := []string{EnvClickHouseAdminUser, EnvClickHouseAdminPassword, EnvPostgresAdminDSN, EnvOperator, EnvSecretsDir}
+	// Biến có người đọc mà không phải khoá cấu hình: các biến của riêng siemctl, và thư mục tệp bí mật.
+	elsewhere := []string{EnvClickHouseAdminUser, EnvClickHouseAdminPassword, EnvPostgresAdminDSN, EnvOperator, EnvSecretsDir, EnvAPIURL, EnvAPIKey}
 	var unknown []string
 	for _, kv := range env {
 		name, _, ok := strings.Cut(kv, "=")
@@ -445,6 +454,9 @@ var envKeys = map[string]string{
 	"SIEM_API_TOKEN":        "api.token",
 	"SIEM_API_POSTGRES_DSN": "api.postgres_dsn",
 
+	"SIEM_API_CLICKHOUSE_USER":     "api.clickhouse_user",
+	"SIEM_API_CLICKHOUSE_PASSWORD": "api.clickhouse_password",
+
 	"SIEM_JOBS_RULES_DIR":           "jobs.rules_dir",
 	"SIEM_JOBS_CLICKHOUSE_USER":     "jobs.clickhouse_user",
 	"SIEM_JOBS_CLICKHOUSE_PASSWORD": "jobs.clickhouse_password",
@@ -494,6 +506,7 @@ var defaults = map[string]any{
 	"ingest.total_queue_bytes": 64 << 20,
 
 	"api.listen_addr":      "127.0.0.1:8086",
+	"api.clickhouse_user":  "siem_search",
 	"jobs.rules_dir":       "content/rules",
 	"jobs.clickhouse_user": "siem_reader",
 
@@ -665,6 +678,10 @@ func (c Config) validate() error {
 	}
 	if c.ClickHouse.Database == "" {
 		errs = append(errs, errors.New("clickhouse.database: must not be empty"))
+	}
+	if c.API.ClickHouseUser == "" {
+		// Cùng lý do với jobs.clickhouse_user: câu tìm chạy bằng tài khoản default là chạy không trần nào.
+		errs = append(errs, errors.New("api.clickhouse_user: must not be empty"))
 	}
 	if c.Sink.ClickHouseUser == "" {
 		// Rỗng thì ClickHouse dùng tài khoản default: không có profile của siem_writer, và lộ ra

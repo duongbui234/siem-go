@@ -62,6 +62,22 @@ func (t *translator) num(v float64) string {
 	return "{" + name + ":Float64}"
 }
 
+// sources dịch tập nguồn được đọc thành điều kiện trên source_id, đúng hẳn; "" khi không giới hạn gì. IN và NOT IN so
+// từng byte, như query.Sources.Allows. Tập rỗng thành IN [] và không dòng nào khớp.
+func (t *translator) sources(s query.Sources) string {
+	ids, only := s.Only()
+	op := "source_id IN "
+	if !only {
+		if ids, op = s.Except(), "source_id NOT IN "; len(ids) == 0 {
+			return ""
+		}
+	}
+	name := "p" + strconv.Itoa(t.n)
+	t.n++
+	t.params.Strings(name, ids)
+	return op + "{" + name + ":Array(String)}"
+}
+
 // condition dịch e thành điều kiện SQL. exact = true: SQL giữ đúng những dòng e giữ. exact = false:
 // SQL giữ nhiều hơn, Go phải lọc lại; sql rỗng nghĩa là không đẩy được gì (giữ mọi dòng).
 //

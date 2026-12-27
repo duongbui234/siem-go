@@ -309,3 +309,50 @@ func TestRoles_APICannotIssueKey_T54(t *testing.T) {
 		}
 	}
 }
+
+// TestCurrent_Owner_INV09: quyền cho việc chạy sau, như câu tìm chạy nền. Người bị khoá, khoá thu hồi, hay khoá của
+// người khác thì không còn ai; qua khoá thì chỉ được phần giao.
+func TestCurrent_Owner_INV09(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newKeys(t)
+	create(t, f.store, "xem-1", auth.RoleViewer)
+	token := f.issue(t, "truc-1", "script-1", auth.AlertsRead)
+	key := f.lookup(t, token)
+	var other uuid.UUID
+	f.one(&other, "SELECT user_id FROM siem.users WHERE login = 'xem-1'")
+
+	// current hỏi quyền và dừng bài khi không hỏi được.
+	current := func(user, keyID uuid.UUID) auth.Principal {
+		t.Helper()
+		p, err := f.keys.Current(ctx, user, keyID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := current(key.UserID, uuid.Nil); p.Actor != "truc-1" || !p.Allows(auth.AlertsTriage) || !p.Allows(auth.EventsSearch) {
+		t.Errorf("qua phiên = %+v", p)
+	}
+	if p := current(key.UserID, key.KeyID); p.Actor != "key:truc-1/script-1" || !slices.Equal(allowed(p), []auth.Permission{auth.AlertsRead}) {
+		t.Errorf("qua khoá = %+v", p)
+	}
+	if p := current(other, key.KeyID); p.Known() {
+		t.Errorf("khoá của người khác vẫn ra %+v", p)
+	}
+	if p := current(uuid.New(), uuid.Nil); p.Known() {
+		t.Errorf("người không có vẫn ra %+v", p)
+	}
+	if _, err := f.store.RevokeKey(ctx, "truc-1", "script-1"); err != nil {
+		t.Fatal(err)
+	}
+	if p := current(key.UserID, key.KeyID); p.Known() {
+		t.Errorf("khoá đã thu hồi vẫn ra %+v", p)
+	}
+	if _, err := f.store.SetDisabled(ctx, "truc-1", true); err != nil {
+		t.Fatal(err)
+	}
+	if p := current(key.UserID, uuid.Nil); p.Known() {
+		t.Errorf("người bị khoá vẫn ra %+v", p)
+	}
+}

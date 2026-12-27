@@ -502,8 +502,8 @@ func TestWeb_MeAndLogout(t *testing.T) {
 		who  auth.Principal
 		want []string
 	}{
-		"mọi nguồn": {principal("truc-1", auth.RoleAnalyst), []string{"truc-1", "analyst", "xem cảnh báo, nhận và đóng cảnh báo", "mọi nguồn"}},
-		"giới hạn":  {principal("xem-1", auth.RoleViewer, "bastion", "web"), []string{"viewer", "<dd>xem cảnh báo</dd>", "bastion, web"}},
+		"mọi nguồn": {principal("truc-1", auth.RoleAnalyst), []string{"truc-1", "analyst", "xem cảnh báo, nhận và đóng cảnh báo, tìm sự kiện", "mọi nguồn"}},
+		"giới hạn":  {principal("xem-1", auth.RoleViewer, "bastion", "web"), []string{"viewer", "<dd>xem cảnh báo, tìm sự kiện</dd>", "bastion, web"}},
 		"rỗng":      {auth.UserPrincipal(auth.User{Login: "x"}, auth.NewRole("x", []string{}, []string{}, false)), []string{"không việc gì", "không nguồn nào"}},
 		"thoát chữ": {principal("truc-2", auth.RoleViewer, "<img src=x>"), []string{"&lt;img src=x&gt;"}},
 	} {

@@ -98,7 +98,7 @@ done <"$work/cai/secrets.env"
 loose=$(q '.services | to_entries[] | .key as $s | .value.secrets // [] | .[] | select(.mode != "0400") | "\($s):\(.source)"')
 [ -z "$loose" ] && ok "mọi tệp bí mật là 0400" || bad "quyền tệp bí mật" "$loose"
 held=$(q '.services["siem-go"].secrets[].source' | sort | paste -sd' ')
-[ "$held" = "ingest_key siem_api_postgres_dsn siem_archive_secret_key siem_heartbeat_url siem_install_key siem_jobs_password siem_postgres_dsn siem_sink_password smoke_token" ] \
+[ "$held" = "ingest_key siem_api_clickhouse_password siem_api_postgres_dsn siem_archive_secret_key siem_heartbeat_url siem_install_key siem_jobs_password siem_postgres_dsn siem_sink_password smoke_token" ] \
   && ok "siem-go không cầm mật khẩu quản trị" || bad "bí mật đưa cho siem-go" "$held"
 [ "$(q .services.siemctl.logging.driver)" = none ] \
   && ok "token mà siemctl in ra không vào log của Docker" || bad "log của siemctl" "phải là driver none"
@@ -156,10 +156,10 @@ again=$(deploy/single/storage.sh "$work/luu" <"$work/tra-loi" 2>&1) && bad "stor
   grep -q 'đã có' <<<"$again" && ok "khai lần hai thì từ chối" || bad "storage.sh lần hai" "$again"; }
 
 # --- Bí mật mà bản cài cũ chưa có ---
-# Một bản cài sinh từ trước khi có khoá bản cài và tài khoản siem_api: secrets.env không có dòng nào của hai thứ đó, và không
-# kết thúc bằng dấu xuống dòng (người sửa tay hay để vậy).
+# Một bản cài sinh từ trước khi có khoá bản cài, tài khoản siem_api và siem_search: secrets.env không có dòng nào của ba
+# thứ đó, và không kết thúc bằng dấu xuống dòng (người sửa tay hay để vậy).
 cp -r "$work/cai" "$work/cu"
-printf '%s' "$(grep -vE 'SIEM_INSTALL_KEY|Khoá của bản cài|SIEM_PASSWORD_SIEM_API|SIEM_API_POSTGRES_DSN' "$work/cai/secrets.env")" >"$work/cu/secrets.env"
+printf '%s' "$(grep -vE 'SIEM_INSTALL_KEY|Khoá của bản cài|SIEM_PASSWORD_SIEM_API|SIEM_API_POSTGRES_DSN|SIEM_PASSWORD_SIEM_SEARCH|SIEM_API_CLICKHOUSE_PASSWORD' "$work/cai/secrets.env")" >"$work/cu/secrets.env"
 before=$(cat "$work/cu/secrets.env")
 value() { sed -n "s/^$2=//p" "$1/secrets.env"; }
 deploy/single/compose.sh "$work/cu" config --quiet && ok "bản cài cũ thiếu bí mật mới vẫn ghép được cấu hình" || bad "compose.sh" "dừng khi thiếu bí mật mới"
@@ -178,6 +178,9 @@ key=$(value "$work/cu" SIEM_INSTALL_KEY) api=$(value "$work/cu" SIEM_PASSWORD_SI
   && ok "missing-secrets.sh sinh khoá bản cài và mật khẩu siem_api mới" || bad "missing-secrets.sh" "khoá '$key', mật khẩu '$api'"
 [ "$(value "$work/cu" SIEM_API_POSTGRES_DSN)" = "$(value "$work/cu" SIEM_POSTGRES_DSN | sed "s|//siem_app:[^@]*@|//siem_api:$api@|")" ] \
   && ok "DSN của api trỏ cùng máy và cổng, đăng nhập bằng siem_api" || bad "SIEM_API_POSTGRES_DSN" "$(value "$work/cu" SIEM_API_POSTGRES_DSN)"
+search=$(value "$work/cu" SIEM_PASSWORD_SIEM_SEARCH)
+[[ $search =~ ^[0-9a-f]{48}$ ]] && [ "$search" = "$(value "$work/cu" SIEM_API_CLICKHOUSE_PASSWORD)" ] && [ "$search" != "$(value "$work/cu" SIEM_PASSWORD_SIEM_READER)" ] \
+  && ok "missing-secrets.sh sinh một mật khẩu riêng cho siem_search, đúng cả hai tên" || bad "missing-secrets.sh" "mật khẩu siem_search sai hay lệch"
 [ "$(head -n "$(wc -l <<<"$before")" "$work/cu/secrets.env")" = "$before" ] && [ "$(stat -c %a "$work/cu/secrets.env")" = 600 ] \
   && ok "missing-secrets.sh giữ nguyên các dòng cũ, tệp vẫn 0600" || bad "missing-secrets.sh" "đổi nội dung cũ hay quyền của secrets.env"
 

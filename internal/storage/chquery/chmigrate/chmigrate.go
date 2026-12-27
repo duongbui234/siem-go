@@ -26,12 +26,34 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/internal/chconn"
 )
 
 const accountsFile = "accounts.sql"
+
+// Accounts là mọi tài khoản mà accounts.sql tạo; Up đòi mật khẩu của từng tài khoản. Người gọi duyệt danh sách này,
+// nên thêm tài khoản chỉ phải thêm ở đây và ở accounts.sql.
+var Accounts = []string{"siem_writer", "siem_reader", "siem_search"}
+
+// searchLimits là trần của tài khoản siem_search theo kiểu cài (LLD 08 mục 3.2): giá trị của các chỗ giữ
+// ${search_…} trong accounts.sql. max_threads = 0 nghĩa là để ClickHouse tự chọn.
+var searchLimits = map[install.Profile]map[string]string{
+	install.Single: {
+		"search_memory": "800000000", "search_memory_all": "1600000000", "search_spill": "400000000",
+		"search_threads": "4", "search_queries": "4",
+	},
+	install.Lab:     largeSearch,
+	install.Cluster: largeSearch,
+}
+
+// largeSearch là trần cho máy lab và cụm, nơi ClickHouse có nhiều bộ nhớ hơn.
+var largeSearch = map[string]string{
+	"search_memory": "4000000000", "search_memory_all": "10000000000", "search_spill": "2000000000",
+	"search_threads": "0", "search_queries": "16",
+}
 
 var (
 	// ErrBadDatabase là lỗi khi tên database không phải định danh đơn giản: tên được thay thẳng
@@ -54,12 +76,14 @@ type Migrator struct {
 	db        string
 	fsys      fs.FS
 	passwords map[string]logging.Secret
+	profile   install.Profile
 	log       *slog.Logger
 }
 
 // New kết nối bằng tài khoản quản trị trong cfg (TD-11) và chuẩn bị áp tệp trong fsys lên
-// database cfg.Database. passwords theo tên tài khoản (siem_writer, siem_reader); chỉ Up cần.
-func New(ctx context.Context, cfg chquery.Config, fsys fs.FS, passwords map[string]logging.Secret, log *slog.Logger) (*Migrator, error) {
+// database cfg.Database. passwords theo tên tài khoản (Accounts) và profile (kiểu cài, quyết trần của tài khoản tìm)
+// chỉ Up cần; Down và Version để trống được.
+func New(ctx context.Context, cfg chquery.Config, fsys fs.FS, passwords map[string]logging.Secret, profile install.Profile, log *slog.Logger) (*Migrator, error) {
 	if !identRe.MatchString(cfg.Database) {
 		return nil, ErrBadDatabase
 	}
@@ -68,7 +92,7 @@ func New(ctx context.Context, cfg chquery.Config, fsys fs.FS, passwords map[stri
 	if err != nil {
 		return nil, err
 	}
-	return &Migrator{conn: conn, db: cfg.Database, fsys: fsys, passwords: passwords, log: log}, nil
+	return &Migrator{conn: conn, db: cfg.Database, fsys: fsys, passwords: passwords, profile: profile, log: log}, nil
 }
 
 // Close đóng kết nối.
@@ -237,10 +261,14 @@ func (m *Migrator) scan() (fileSet, error) {
 	return fsSet, nil
 }
 
-// accountVars đổi mật khẩu thành SHA-256 hex cho chỗ giữ ${<tài khoản>_sha256}: mật khẩu rõ
-// không nằm trong SQL gửi đi (LLD 06-13 mục 1.3).
+// accountVars trả giá trị các chỗ giữ của accounts.sql: trần của tài khoản tìm theo kiểu cài, và mật khẩu đổi thành
+// SHA-256 hex cho ${<tài khoản>_sha256}, nên mật khẩu rõ không nằm trong SQL gửi đi (LLD 06-13 mục 1.3). Kiểu cài lạ
+// thì thiếu trần, và substitute từ chối cả tệp thay vì tạo tài khoản không trần.
 func (m *Migrator) accountVars() map[string]string {
-	vars := make(map[string]string, len(m.passwords))
+	vars := maps.Clone(searchLimits[m.profile])
+	if vars == nil {
+		vars = map[string]string{}
+	}
 	for account, pw := range m.passwords {
 		sum := sha256.Sum256([]byte(pw.Reveal()))
 		vars[account+"_sha256"] = hex.EncodeToString(sum[:])

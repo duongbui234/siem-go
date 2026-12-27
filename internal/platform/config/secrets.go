@@ -108,6 +108,7 @@ func (c Config) publicSecrets() []error {
 		{"postgres.dsn", c.Postgres.DSN},
 		{"api.postgres_dsn", c.API.PostgresDSN},
 		{"api.token", c.API.Token},
+		{"api.clickhouse_password", c.API.ClickHousePassword},
 		{"probe.token", c.Probe.Token},
 		{"notify.heartbeat_url", c.Notify.HeartbeatURL},
 		{"sink.clickhouse_password", c.Sink.ClickHousePassword},
