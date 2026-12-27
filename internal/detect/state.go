@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/ids"
 )
 
@@ -359,8 +360,8 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 		}
 	}
 	if len(created) > 0 && s.tell != nil {
-		// Đọc lại từ bảng thay vì dùng Firing: giá trị ở đó đã được làm sạch và cắt, nên một byte NUL trong tên đăng nhập không làm hộp thư chờ từ chối chính cảnh báo về nó.
-		fresh, err := alerts.ByID(ctx, created)
+		// Luật chạy trên mọi nguồn, nên đọc lại cũng vậy. Đọc lại từ bảng thay vì dùng Firing: giá trị ở đó đã được làm sạch và cắt, nên một byte NUL trong tên đăng nhập không làm hộp thư chờ từ chối chính cảnh báo về nó.
+		fresh, err := alerts.ByID(ctx, contract.AllSources(), created)
 		if err != nil {
 			return Written{}, err
 		}

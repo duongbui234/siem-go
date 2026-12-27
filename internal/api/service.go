@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
@@ -49,7 +50,7 @@ type Config struct {
 	PostgresDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// ListenAddr là host:port của REST, chỉ loopback (config kiểm).
 	ListenAddr string
-	// Token là token tĩnh của REST (TD-04). Bắt buộc.
+	// Token là token tĩnh của REST (TD-04). Để trống được: khi đó không token tĩnh nào được nhận.
 	Token logging.Secret
 }
 
@@ -64,7 +65,6 @@ func (c Config) validate() error {
 		{"install.id", c.Install.ID != uuid.Nil},
 		{"install.profile", c.Install.Profile.Valid()},
 		{"api.postgres_dsn", c.PostgresDSN != ""},
-		{"api.token", c.Token != ""},
 	} {
 		if !f.set {
 			errs = append(errs, fmt.Errorf("%s is required for api", f.name))
@@ -106,14 +106,14 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 
 	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "siem_alert_api_request_seconds",
-		Help:    "Duration of REST requests by status code; 499 means the client left before the response.",
+		Help:    "Duration of REST requests by status code and route; 499 means the client left before the response.",
 		Buckets: prometheus.DefBuckets,
-	}, []string{"code"})
+	}, []string{"code", "route"})
 	if err := reg.Register(seconds); err != nil {
 		return nil, fmt.Errorf("register api metric: %w", err)
 	}
 	s.handler, err = NewHandler(HandlerConfig{
-		Token: cfg.Token, Alerts: alert.NewStore(pool), Log: log, Seconds: seconds,
+		Token: cfg.Token, Alerts: alert.NewStore(pool), Triage: NewTriage(pool), Log: log, Seconds: seconds,
 		Ready: s.verified.Load, StoreUp: s.reportStore,
 	})
 	if err != nil {
@@ -131,13 +131,16 @@ func (s *Service) reportStore(up bool) {
 	}
 }
 
-// checkStore kiểm kho một lần: database đúng bản cài và đọc được bảng cảnh báo.
+// checkStore kiểm kho một lần: database đúng bản cài, đọc được bảng cảnh báo và bảng kiểm toán.
 func (s *Service) checkStore(ctx context.Context) error {
 	if err := install.Check(ctx, s.pool, s.install); err != nil {
 		return err
 	}
 	if err := s.handler.Check(ctx); err != nil {
 		return fmt.Errorf("check alert schema: %w", err)
+	}
+	if _, err := audit.List(ctx, s.pool, 1); err != nil {
+		return fmt.Errorf("check audit schema: %w", err)
 	}
 	return nil
 }

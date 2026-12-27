@@ -1,0 +1,317 @@
+package api_test
+
+import (
+	"errors"
+	"go/ast"
+	"go/parser"
+	gotoken "go/token"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/auth"
+)
+
+// Seam: bảng đường và chỗ kiểm quyền duy nhất (LLD 07 mục 3.2, 3.3), qua api.Mount và api.Handler.
+
+// TestRoutes_OnlyMountTouchesMux đọc mã của những gói phục vụ HTTP cho người dùng và đòi mọi lời gọi Handle,
+// HandleFunc nằm trong api.Mount: đường đăng ký chỗ khác là đường không ai kiểm quyền.
+func TestRoutes_OnlyMountTouchesMux(t *testing.T) {
+	t.Parallel()
+	found := 0
+	for _, dir := range []string{".", "../web"} {
+		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+			continue // gói web chưa có
+		}
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range files {
+			if strings.HasSuffix(file, "_test.go") {
+				continue
+			}
+			set := gotoken.NewFileSet()
+			f, err := parser.ParseFile(set, file, nil, 0)
+			if err != nil {
+				t.Fatalf("đọc %s: %v", file, err)
+			}
+			for _, decl := range f.Decls {
+				fn, _ := decl.(*ast.FuncDecl)
+				inMount := fn != nil && fn.Recv == nil && fn.Name.Name == "Mount" && dir == "."
+				ast.Inspect(decl, func(n ast.Node) bool {
+					sel, ok := n.(*ast.SelectorExpr)
+					if !ok {
+						return true
+					}
+					switch sel.Sel.Name {
+					case "Handle", "HandleFunc", "DefaultServeMux":
+					default:
+						return true
+					}
+					if x, ok := sel.X.(*ast.Ident); ok && x.Name == "slog" {
+						return true // slog.Handler.Handle không phải đăng ký đường
+					}
+					if inMount {
+						found++
+						return true
+					}
+					t.Errorf("%s: %s ngoài api.Mount", set.Position(sel.Pos()), sel.Sel.Name)
+					return true
+				})
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("không thấy lời gọi Handle nào trong Mount: bài thử đang nhìn sai chỗ")
+	}
+}
+
+// gate là Gate tối thiểu để thử Mount.
+func gate() api.Gate {
+	return api.Gate{
+		Identify:         func(*http.Request) (auth.Principal, error) { return auth.Principal{}, nil },
+		Refuse:           func(http.ResponseWriter, *http.Request, auth.Principal, error) {},
+		NotFound:         func(http.ResponseWriter, *http.Request) {},
+		MethodNotAllowed: func(http.ResponseWriter, *http.Request, string) {},
+	}
+}
+
+// TestMount_Refuses: bảng viết sai thì không dựng được mux, và lỗi nói đường nào.
+func TestMount_Refuses(t *testing.T) {
+	t.Parallel()
+	handle := func(http.ResponseWriter, *http.Request, auth.Principal) {}
+	good := api.Route{Pattern: "GET /x", Perm: auth.AlertsRead, Handler: handle}
+	tests := []struct {
+		name   string
+		routes []api.Route
+		want   string
+	}{
+		{"thiếu quyền", []api.Route{{Pattern: "GET /x", Handler: handle}}, "permission"},
+		{"quyền lạ", []api.Route{{Pattern: "GET /x", Perm: "alerts.delete", Handler: handle}}, "alerts.delete"},
+		{"POST không có Action", []api.Route{{Pattern: "POST /x", Perm: auth.AlertsTriage, Handler: handle}}, "Action"},
+		{"DELETE công khai không có Action", []api.Route{{Pattern: "DELETE /x", Perm: auth.Public, Handler: handle}}, "Action"},
+		{"mẫu không có phương thức", []api.Route{{Pattern: "/x", Perm: auth.SignedIn, Handler: handle}}, "METHOD /path"},
+		{"phương thức chữ thường", []api.Route{{Pattern: "get /x", Perm: auth.SignedIn, Handler: handle}}, "METHOD /path"},
+		{"không có handler", []api.Route{{Pattern: "GET /x", Perm: auth.SignedIn}}, "handler"},
+		{"trùng mẫu", []api.Route{good, good}, "twice"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			mux, err := api.Mount(tt.routes, gate())
+			if err == nil || !strings.Contains(err.Error(), tt.want) || mux != nil {
+				t.Errorf("Mount = %v, %v; muốn lỗi nói %q", mux, err, tt.want)
+			}
+		})
+	}
+	t.Run("thiếu Gate", func(t *testing.T) {
+		t.Parallel()
+		if _, err := api.Mount([]api.Route{good}, api.Gate{}); err == nil {
+			t.Error("Mount không có Gate mà không lỗi")
+		}
+	})
+}
+
+// requestFor dựng một yêu cầu khớp mẫu pattern, thay {id} bằng một mã cảnh báo đúng dạng.
+func requestFor(t *testing.T, pattern string) *http.Request {
+	t.Helper()
+	method, path, ok := strings.Cut(pattern, " ")
+	if !ok {
+		t.Fatalf("mẫu %q không có phương thức", pattern)
+	}
+	path = strings.ReplaceAll(path, "{id}", alertID)
+	if strings.Contains(path, "{") {
+		t.Fatalf("mẫu %q có tham số mà bài thử chưa biết điền", pattern)
+	}
+	var body io.Reader
+	if method != http.MethodGet {
+		body = strings.NewReader(`{"verdict":"benign"}`)
+	}
+	return httptest.NewRequestWithContext(t.Context(), method, path, body)
+}
+
+// TestRoutes_EveryRouteDenied đi qua TỪNG dòng của bảng: không danh tính thì 401, người có vai trò rỗng thì 403, và cả
+// hai không chạm kho. Đường thêm sau tự vào bài này.
+func TestRoutes_EveryRouteDenied(t *testing.T) {
+	t.Parallel()
+	f := &fakeStore{alerts: goldenAlerts()}
+	var who auth.Principal
+	h, err := api.NewHandler(api.HandlerConfig{
+		Alerts: f, Triage: f, Log: slog.New(slog.DiscardHandler),
+		Session: func(*http.Request) (auth.Principal, error) { return who, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := h.Routes()
+	if len(routes) < 4 {
+		t.Fatalf("bảng chỉ có %d đường", len(routes))
+	}
+	empty := auth.UserPrincipal(auth.User{Login: "trong-1"}, auth.Role{})
+	for _, route := range routes {
+		t.Run(route.Pattern, func(t *testing.T) {
+			for name, tt := range map[string]struct {
+				who    auth.Principal
+				status int
+				kind   string
+			}{
+				"không danh tính": {auth.Principal{}, http.StatusUnauthorized, "unauthenticated"},
+				"vai trò rỗng":    {empty, http.StatusForbidden, "forbidden"},
+			} {
+				who = tt.who
+				status, kind := tt.status, tt.kind
+				if route.Perm == auth.Public || route.Perm == auth.SignedIn && who.Known() {
+					continue // ai đã đăng nhập cũng vào được
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, requestFor(t, route.Pattern))
+				t.Log(name)
+				wantProblem(t, w, status, kind)
+			}
+			if len(f.calls)+len(f.actions) != 0 {
+				t.Errorf("kho bị chạm %d lần khi bị từ chối", len(f.calls)+len(f.actions))
+			}
+		})
+	}
+}
+
+// TestAlerts_AllSourcesRequired_Nano16: người xem chỉ bastion không thấy cảnh báo góp từ bastion và web ở danh sách,
+// chi tiết, nhận hay đóng; mọi chỗ đó là 404, không phải 403, để họ không biết là có cảnh báo.
+func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
+	t.Parallel()
+	alerts := goldenAlerts()[:1]
+	alerts[0].SourceIDs = []string{"bastion", "web"}
+	as := func(sources ...string) auth.Principal {
+		role := auth.NewRole("truc", []string{"alerts.read", "alerts.triage"}, sources, false)
+		return auth.UserPrincipal(auth.User{Login: "truc-1"}, role)
+	}
+	for name, tt := range map[string]struct {
+		who  auth.Principal
+		sees bool
+	}{
+		"chỉ bastion":    {as("bastion"), false},
+		"cả hai":         {as("bastion", "web"), true},
+		"không giới hạn": {as(), true}, // không đưa nguồn nào: sources nil, tức mọi nguồn
+		"rỗng":           {auth.UserPrincipal(auth.User{Login: "truc-2"}, auth.NewRole("x", []string{"alerts.read", "alerts.triage"}, []string{}, false)), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeStore{alerts: alerts}
+			h := newHandler(t, f, func(c *api.HandlerConfig) {
+				c.Token = ""
+				c.Session = func(*http.Request) (auth.Principal, error) { return tt.who, nil }
+			})
+			for _, step := range []struct{ method, target, body string }{
+				{http.MethodGet, "/v1/alerts/" + alertID, ""},
+				{http.MethodPost, "/v1/alerts/" + alertID + "/ack", ""},
+				{http.MethodPost, "/v1/alerts/" + alertID + "/close", `{"verdict":"benign"}`},
+			} {
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), step.method, step.target, strings.NewReader(step.body)))
+				if tt.sees && w.Code != http.StatusOK {
+					t.Errorf("%s %s = %d %s, muốn 200", step.method, step.target, w.Code, w.Body)
+				}
+				if !tt.sees {
+					wantProblem(t, w, http.StatusNotFound, "not-found")
+				}
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/alerts", nil))
+			if listed := strings.Contains(w.Body.String(), alertID); w.Code != http.StatusOK || listed != tt.sees {
+				t.Errorf("danh sách = %d %s; thấy = %v, muốn %v", w.Code, w.Body, listed, tt.sees)
+			}
+		})
+	}
+}
+
+// TestAPI_NoStaticToken: api.token để trống thì không Bearer nào được nhận, kể cả Bearer rỗng, và có header
+// Authorization thì không thử phiên.
+func TestAPI_NoStaticToken(t *testing.T) {
+	t.Parallel()
+	signedIn := auth.UserPrincipal(auth.User{Login: "truc-1"}, auth.NewRole(auth.RoleViewer, nil, nil, true))
+	f := &fakeStore{}
+	h := newHandler(t, f, func(c *api.HandlerConfig) {
+		c.Token = ""
+		c.Session = func(*http.Request) (auth.Principal, error) { return signedIn, nil }
+	})
+	for _, header := range []string{"Bearer ", "Bearer", "Bearer " + token, "Basic x", ""} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/alerts", nil)
+		r.Header["Authorization"] = []string{header}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		wantProblem(t, w, http.StatusUnauthorized, "unauthenticated")
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/alerts", nil))
+	if w.Code != http.StatusOK {
+		t.Errorf("không Authorization mà có phiên = %d, muốn 200", w.Code)
+	}
+}
+
+// TestAPI_CannotAskWhoIs: không hỏi được phiên (PostgreSQL chết) là 503, không bao giờ 401.
+func TestAPI_CannotAskWhoIs(t *testing.T) {
+	t.Parallel()
+	f := &fakeStore{}
+	h := newHandler(t, f, func(c *api.HandlerConfig) {
+		c.Session = func(*http.Request) (auth.Principal, error) {
+			return auth.Principal{}, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+		}
+	})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/alerts", nil))
+	wantProblem(t, w, http.StatusServiceUnavailable, "unavailable")
+	if w.Header().Get("WWW-Authenticate") != "" || len(f.calls) != 0 {
+		t.Errorf("không được đòi đăng nhập lại hay chạm kho: %v", w.Header())
+	}
+}
+
+// TestAPI_RouteLabel: nhãn route của số đo thời gian chỉ nhận mẫu trong bảng (hay "none" khi ServeMux tự trả lời), nên
+// người gọi không tạo được chuỗi số đo mới bằng cách bịa đường dẫn hay phương thức.
+func TestAPI_RouteLabel(t *testing.T) {
+	t.Parallel()
+	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "seconds"}, []string{"code", "route"})
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(seconds)
+	h := newHandler(t, &fakeStore{}, func(c *api.HandlerConfig) { c.Seconds = seconds })
+	for _, request := range []struct{ method, target string }{
+		{http.MethodGet, "/v1/alerts"},
+		{http.MethodGet, "/v1/khong-co/abc123"},
+		{"PROPFIND", "/v1/alerts"},
+		{http.MethodGet, "//v1/alerts"}, // đường chưa chuẩn: ServeMux chuyển hướng, chưa tới đường nào
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), request.method, "/", nil)
+		r.URL.Path = request.target
+		r.Header.Set("Authorization", "Bearer "+token)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, family := range families {
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "route" {
+					got = append(got, label.GetValue())
+				}
+			}
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"/", "/v1/alerts", "GET /v1/alerts", "none"}; !slices.Equal(got, want) {
+		t.Errorf("nhãn route = %q, muốn %q", got, want)
+	}
+}

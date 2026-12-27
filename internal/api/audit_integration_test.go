@@ -1,0 +1,160 @@
+//go:build integration
+
+package api_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/audit"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+)
+
+// Seam: api.Handler trên PostgreSQL thật, đăng nhập bằng siem_api như bản cài (LLD 07 mục 3.6).
+
+// TestAudit_EveryMutatingRoute đi qua mọi đường đổi trạng thái của bảng: đúng một dòng kiểm toán mỗi thay đổi, mang
+// đúng người, thao tác, đối tượng, địa chỉ và mã yêu cầu; làm lại không đổi gì hay bị từ chối thì không thêm dòng;
+// không ghi được kiểm toán thì trạng thái không đổi. Đường đổi trạng thái thêm sau mà chưa có ở đây thì bài đỏ.
+func TestAudit_EveryMutatingRoute(t *testing.T) {
+	t.Parallel()
+	admin, cfg := targetEnv(t)
+	id := recordAlert(t, admin)
+	pool, err := pgdb.Open(t.Context(), cfg.PostgresDSN)
+	if err != nil {
+		t.Fatalf("pool siem_api: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	h, err := api.NewHandler(api.HandlerConfig{
+		Token: token, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), Log: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(t.Context(), admin.Reveal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+	// send gửi một POST tới đường pattern trên cảnh báo id, trả mã và mã yêu cầu.
+	send := func(pattern, body string) (int, string) {
+		t.Helper()
+		method, path, _ := strings.Cut(pattern, " ")
+		r := httptest.NewRequestWithContext(t.Context(), method, strings.ReplaceAll(path, "{id}", id), io.NopCloser(strings.NewReader(body)))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code, w.Header().Get("X-Request-Id")
+	}
+	rows := func() []audit.Row {
+		t.Helper()
+		out, err := audit.List(t.Context(), conn, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	status := func() string {
+		t.Helper()
+		var s string
+		if err := conn.QueryRow(t.Context(), "SELECT status FROM siem.alerts WHERE alert_id = $1", id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	// Thân của từng đường đổi trạng thái, theo thứ tự chạy.
+	steps := []struct{ pattern, body, detail string }{
+		{"POST /v1/alerts/{id}/ack", "", "{}"},
+		{"POST /v1/alerts/{id}/close", `{"verdict":"benign","note":"ghi chú không được vào kiểm toán"}`, `{"verdict":"benign"}`},
+	}
+	for _, route := range h.Routes() {
+		if method, _, _ := strings.Cut(route.Pattern, " "); method != http.MethodGet {
+			if !containsPattern(steps, route.Pattern) {
+				t.Errorf("đường %q đổi trạng thái mà bài này chưa thử", route.Pattern)
+			}
+		}
+	}
+
+	// Ghi kiểm toán hỏng thì cảnh báo giữ nguyên.
+	exec(t, conn, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (false) NOT VALID")
+	if code, _ := send(steps[0].pattern, ""); code < 500 {
+		t.Errorf("không ghi được kiểm toán mà trả %d", code)
+	}
+	if status() != "new" || len(rows()) != 0 {
+		t.Errorf("cảnh báo %s, %d dòng; muốn không đổi gì", status(), len(rows()))
+	}
+	exec(t, conn, "ALTER TABLE siem.audit_log DROP CONSTRAINT chan")
+
+	for i, step := range steps {
+		code, requestID := send(step.pattern, step.body)
+		if code != http.StatusOK {
+			t.Fatalf("%s = %d", step.pattern, code)
+		}
+		got := rows()
+		if len(got) != i+1 {
+			t.Fatalf("%s: %d dòng, muốn %d", step.pattern, len(got), i+1)
+		}
+		want := audit.Row{Actor: "token:static", Object: id, ClientIP: "192.0.2.1", RequestID: requestID, Detail: step.detail}
+		last := got[len(got)-1]
+		want.Action = actionOf(t, h, step.pattern)
+		if last.Actor != want.Actor || last.Action != want.Action || last.Object != want.Object || last.Result != audit.OK ||
+			last.ClientIP != want.ClientIP || last.RequestID != want.RequestID || last.Detail != want.Detail {
+			t.Errorf("%s: dòng %+v, muốn %+v", step.pattern, last, want)
+		}
+		if code, _ := send(step.pattern, step.body); code != http.StatusOK || len(rows()) != i+1 {
+			t.Errorf("%s lần hai = %d, %d dòng; muốn 200 và không thêm", step.pattern, code, len(rows()))
+		}
+	}
+	// Thao tác bị từ chối vì cảnh báo đã đóng: không đổi, không thêm dòng.
+	for _, refused := range []struct{ pattern, body string }{
+		{steps[0].pattern, ""},
+		{steps[1].pattern, `{"verdict":"true_positive"}`},
+	} {
+		if code, _ := send(refused.pattern, refused.body); code != http.StatusConflict || len(rows()) != len(steps) {
+			t.Errorf("%s trên cảnh báo đã đóng = %d, %d dòng", refused.pattern, code, len(rows()))
+		}
+	}
+	if rep, err := audit.Verify(t.Context(), conn); err != nil || rep.Broken != 0 {
+		t.Errorf("chuỗi kiểm toán: %+v, %v", rep, err)
+	}
+}
+
+// containsPattern cho biết steps có thử đường pattern không.
+func containsPattern(steps []struct{ pattern, body, detail string }, pattern string) bool {
+	for _, s := range steps {
+		if s.pattern == pattern {
+			return true
+		}
+	}
+	return false
+}
+
+// actionOf trả Action mà bảng đường khai cho pattern.
+func actionOf(t *testing.T, h *api.Handler, pattern string) string {
+	t.Helper()
+	for _, r := range h.Routes() {
+		if r.Pattern == pattern {
+			return r.Action
+		}
+	}
+	t.Fatalf("bảng không có đường %q", pattern)
+	return ""
+}
+
+// exec chạy một câu SQL bằng tài khoản quản trị.
+func exec(t *testing.T, conn *pgx.Conn, sql string) {
+	t.Helper()
+	if _, err := conn.Exec(t.Context(), sql); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}

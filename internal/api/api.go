@@ -1,9 +1,9 @@
-// Package api là target api: phục vụ REST của siem-go (LLD 04 mục 3.5). Hiện có danh sách, chi tiết,
-// nhận và đóng cảnh báo dưới /v1/alerts, với một token tĩnh (TD-04, T-25); cả database là của một
-// bản cài (ADR-0036) nên token đúng thì đọc và đóng được mọi cảnh báo.
+// Package api là target api: phục vụ REST của siem-go (LLD 04 mục 3.5, LLD 07 mục 3.2). Hiện có danh sách, chi tiết,
+// nhận và đóng cảnh báo dưới /v1/alerts. Mọi đường nằm trong một bảng Route, ghi rõ cần quyền gì, và Mount là chỗ
+// duy nhất kiểm quyền. Người gọi là token tĩnh (TD-04, T-25) hay, khi có trang đăng nhập, người của một phiên; phạm
+// vi nguồn của họ đi vào mọi câu đọc và đổi cảnh báo.
 //
-// Đây là biên tin cậy B2: mọi yêu cầu qua xác thực trước khi biết đường dẫn hay tham số có đúng
-// không.
+// Đây là biên tin cậy B2: chưa biết là ai thì không biết đường dẫn hay tham số có đúng không.
 package api
 
 import (
@@ -17,8 +17,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,9 +29,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
 const (
@@ -49,27 +53,30 @@ const (
 	timeFormat         = "2006-01-02T15:04:05.000Z"
 )
 
-// Alerts là phần của kho mà API cần. Interface để test chứng minh yêu cầu bị từ chối không chạm kho.
+// Alerts là phần đọc của kho mà API cần. Interface để test chứng minh yêu cầu bị từ chối không chạm kho. Phần đổi
+// dữ liệu là Triage.
 type Alerts interface {
-	// List trả tối đa limit cảnh báo có trạng thái status (rỗng: mọi trạng thái) đứng sau after,
+	// List trả tối đa limit cảnh báo mà scope được xem, có trạng thái status (rỗng: mọi trạng thái), đứng sau after,
 	// mới tạo trước.
-	List(ctx context.Context, status alert.Status, after alert.Position, limit int) ([]alert.Alert, error)
-	// Get trả cảnh báo mã id, hay alert.ErrNotFound.
-	Get(ctx context.Context, id string) (alert.Alert, error)
-	// Acknowledge nhận cảnh báo và trả nó; đã đóng là alert.ErrClosed.
-	Acknowledge(ctx context.Context, id string) (alert.Alert, error)
-	// CloseAlert đóng cảnh báo và trả nó; đã đóng khác đi là alert.ErrClosed.
-	CloseAlert(ctx context.Context, id string, v alert.Verdict, note string) (alert.Alert, error)
+	List(ctx context.Context, scope contract.Scope, status alert.Status, after alert.Position, limit int) ([]alert.Alert, error)
+	// Get trả cảnh báo mã id, hay alert.ErrNotFound khi không có hay scope không được xem.
+	Get(ctx context.Context, scope contract.Scope, id string) (alert.Alert, error)
 }
 
 // HandlerConfig là phụ thuộc của Handler.
 type HandlerConfig struct {
-	// Token là token tĩnh, tối thiểu 32 ký tự và chỉ gồm ký tự của token68 (RFC 9110 mục 11.2).
+	// Token là token tĩnh, tối thiểu 32 ký tự và chỉ gồm ký tự của token68 (RFC 9110 mục 11.2). Rỗng: không có token
+	// tĩnh nào, mọi yêu cầu mang Authorization nhận 401.
 	Token logging.Secret
-	// Alerts là kho cảnh báo.
+	// Alerts là kho cảnh báo, phần đọc.
 	Alerts Alerts
-	Log    *slog.Logger
-	// Seconds nhận thời lượng mỗi yêu cầu theo nhãn code; nil thì không đo.
+	// Triage nhận và đóng cảnh báo cùng dòng kiểm toán.
+	Triage Triage
+	// Session trả người của phiên đăng nhập mà yêu cầu mang theo; Principal zero là không có phiên, lỗi là không hỏi
+	// được. nil: chưa có đăng nhập. Gọi từ goroutine của yêu cầu.
+	Session func(r *http.Request) (auth.Principal, error)
+	Log     *slog.Logger
+	// Seconds nhận thời lượng mỗi yêu cầu theo nhãn code và route; nil thì không đo.
 	Seconds prometheus.ObserverVec
 	// CursorKey ký con trỏ phân trang; rỗng thì sinh ngẫu nhiên, con trỏ chết cùng tiến trình.
 	CursorKey []byte
@@ -91,25 +98,27 @@ var alertIDRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // Handler là http.Handler của cổng REST. An toàn khi dùng đồng thời.
 type Handler struct {
 	tokenSum [sha256.Size]byte // SHA-256 của token cấu hình; không giữ token dạng rõ
+	hasToken bool              // false: không có token tĩnh, và tokenSum không được so với gì
 	alerts   Alerts
+	triage   Triage
+	session  func(*http.Request) (auth.Principal, error) // không nil
 	log      *slog.Logger
 	seconds  prometheus.ObserverVec
 	cursors  cursorCodec
 	ready    func() bool // nil: luôn sẵn
 	storeUp  func(bool)  // không nil
+	routes   []Route
 	mux      *http.ServeMux
 }
-
-var errUnauthenticated = errors.New("no valid bearer token")
 
 // errNotReady là nguyên nhân của 503 khi kho chưa được kiểm; chỉ đi vào log.
 var errNotReady = errors.New("the alert store has not been checked yet")
 
-// unavailable là phản hồi khi không đọc được kho: client thử lại sau.
+// unavailable là phản hồi khi không đọc hay ghi được kho: client thử lại sau.
 func unavailable(cause error) *apiError {
 	return &apiError{
 		status: http.StatusServiceUnavailable, kind: contract.ProblemUnavailable,
-		title: "Tạm thời không đọc được cảnh báo", detail: "Thử lại sau", cause: cause,
+		title: "Temporarily unable to reach the store", detail: "Try again later", cause: cause,
 	}
 }
 
@@ -117,7 +126,7 @@ func unavailable(cause error) *apiError {
 func badParameter(detail string) *apiError {
 	return &apiError{
 		status: http.StatusBadRequest, kind: contract.ProblemInvalidParameter,
-		title: "Tham số không hợp lệ", detail: detail,
+		title: "Invalid request", detail: detail,
 	}
 }
 
@@ -125,19 +134,22 @@ func badParameter(detail string) *apiError {
 func internalError(cause error) *apiError {
 	return &apiError{
 		status: http.StatusInternalServerError, kind: contract.ProblemInternal,
-		title: "Lỗi nội bộ", detail: "Báo người vận hành kèm request_id", cause: cause,
+		title: "Internal error", detail: "Report it to the operator with the request_id", cause: cause,
 	}
 }
 
-// NewHandler kiểm cấu hình và tạo handler của cổng REST. Token sai dạng thì lỗi ngay lúc khởi động
-// thay vì để mọi yêu cầu 401.
+// NewHandler kiểm cấu hình, dựng bảng đường và tạo handler của cổng REST. Token sai dạng hay bảng đường viết sai thì
+// lỗi ngay lúc khởi động thay vì để mọi yêu cầu 401.
 func NewHandler(cfg HandlerConfig) (*Handler, error) {
-	if !token68.MatchString(cfg.Token.Reveal()) {
-		return nil, errors.New("api.token: want at least 32 characters of A-Z a-z 0-9 . _ ~ + / -")
+	if cfg.Token != "" && !token68.MatchString(cfg.Token.Reveal()) {
+		return nil, errors.New("api.token: want at least 32 characters of A-Z a-z 0-9 . _ ~ + / -, or nothing at all")
 	}
 	h := &Handler{
 		tokenSum: sha256.Sum256([]byte(cfg.Token.Reveal())),
+		hasToken: cfg.Token != "",
 		alerts:   cfg.Alerts,
+		triage:   cfg.Triage,
+		session:  cfg.Session,
 		log:      cfg.Log,
 		seconds:  cfg.Seconds,
 		cursors:  cursorCodec{key: cfg.CursorKey},
@@ -147,51 +159,100 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if h.storeUp == nil {
 		h.storeUp = func(bool) {}
 	}
+	if h.session == nil {
+		h.session = func(*http.Request) (auth.Principal, error) { return auth.Principal{}, nil }
+	}
 	if len(h.cursors.key) == 0 {
 		h.cursors.key = make([]byte, sha256.Size)
 		if _, err := rand.Read(h.cursors.key); err != nil {
 			return nil, fmt.Errorf("generate cursor key: %w", err)
 		}
 	}
-	h.mux = h.routes()
+	h.routes = h.table()
+	mux, err := Mount(h.routes, Gate{
+		Identify: h.identify, Refuse: h.refuse,
+		NotFound: func(w http.ResponseWriter, r *http.Request) { h.reply(w.(*response), r, nil, notFound()) },
+		MethodNotAllowed: func(w http.ResponseWriter, r *http.Request, allow string) {
+			h.reply(w.(*response), r, nil, methodNotAllowed(allow))
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.mux = mux
 	return h, nil
 }
 
-// routes là bảng đường của REST. Mỗi đường có thêm một mẫu không kèm phương thức để phương thức lạ
-// ra 405 dạng problem+json thay vì chữ trần của ServeMux; mẫu "/" bắt mọi đường còn lại. ServeMux
-// chọn mẫu cụ thể nhất, nên mẫu có phương thức thắng mẫu không có.
-func (h *Handler) routes() *http.ServeMux {
-	mux := http.NewServeMux()
-	for _, r := range []struct {
-		method, path string
-		serve        endpoint
-	}{
-		{http.MethodGet, "/v1/alerts", h.listAlerts},
-		{http.MethodGet, "/v1/alerts/{id}", h.getAlert},
-		{http.MethodPost, "/v1/alerts/{id}/ack", h.ackAlert},
-		{http.MethodPost, "/v1/alerts/{id}/close", h.closeAlert},
-	} {
-		mux.Handle(r.method+" "+r.path, h.adapt(r.serve))
-		allow := r.method
-		if allow == http.MethodGet {
-			allow = "GET, HEAD" // ServeMux phục vụ HEAD bằng mẫu GET
-		}
-		mux.Handle(r.path, h.adapt(methodNotAllowed(allow)))
+// table là bảng đường của REST (LLD 07 mục 3.2): mẫu, quyền cần có, tên trong kiểm toán và thân.
+func (h *Handler) table() []Route {
+	return []Route{
+		{Pattern: "GET /v1/alerts", Perm: auth.AlertsRead, Handler: h.adapt(h.listAlerts)},
+		{Pattern: "GET /v1/alerts/{id}", Perm: auth.AlertsRead, Handler: h.adapt(h.getAlert)},
+		{Pattern: "POST /v1/alerts/{id}/ack", Perm: auth.AlertsTriage, Action: ActionAlertAck, Handler: h.adapt(h.ackAlert)},
+		{Pattern: "POST /v1/alerts/{id}/close", Perm: auth.AlertsTriage, Action: ActionAlertClose, Handler: h.adapt(h.closeAlert)},
 	}
-	mux.Handle("/", h.adapt(func(*http.Request) ([]byte, *apiError) { return nil, notFound() }))
-	return mux
 }
 
-// endpoint là thân của một đường: trả JSON của phản hồi 200, hay lỗi.
-type endpoint func(*http.Request) ([]byte, *apiError)
+// Routes trả bản sao bảng đường, cho bài thử đi qua từng dòng.
+func (h *Handler) Routes() []Route { return slices.Clone(h.routes) }
 
-// adapt biến một endpoint thành http.Handler cho ServeMux. w luôn là *response do ServeHTTP đưa
-// vào: ServeMux chuyển nguyên w, không bọc.
-func (h *Handler) adapt(serve endpoint) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, apiErr := serve(r)
+// endpoint là thân của một đường REST: trả JSON của phản hồi 200, hay lỗi. by đã qua kiểm quyền.
+type endpoint func(r *http.Request, by Caller) ([]byte, *apiError)
+
+// adapt biến một endpoint thành handler của Route. w luôn là *response do ServeHTTP đưa vào: ServeMux chuyển nguyên
+// w, không bọc.
+func (h *Handler) adapt(serve endpoint) func(http.ResponseWriter, *http.Request, auth.Principal) {
+	return func(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+		body, apiErr := serve(r, caller(r, who, w.Header().Get("X-Request-Id")))
 		h.reply(w.(*response), r, body, apiErr)
-	})
+	}
+}
+
+// identify trả người đứng sau r (LLD 07 mục 3.2). Dưới /v1/, có header Authorization thì chỉ token tĩnh được xét:
+// sai là chưa đăng nhập, không thử cookie, để một token hỏng không âm thầm thành người của trình duyệt. Còn lại là
+// người của phiên.
+func (h *Handler) identify(r *http.Request) (auth.Principal, error) {
+	if strings.HasPrefix(r.URL.Path, "/v1/") && len(r.Header.Values("Authorization")) > 0 {
+		if h.bearer(r) {
+			return auth.StaticTokenPrincipal(), nil
+		}
+		return auth.Principal{}, nil
+	}
+	return h.session(r)
+}
+
+// bearer cho biết r mang đúng token tĩnh. Hai header Authorization bị từ chối: proxy phía trước và siem-go có thể chọn
+// hai header khác nhau. So băm của token trong thời gian không đổi, để thời gian trả lời không cho biết token đoán
+// đúng tới đâu (T-25). Không có token cấu hình thì không gì khớp, kể cả token rỗng.
+func (h *Handler) bearer(r *http.Request) bool {
+	values := r.Header.Values("Authorization")
+	if !h.hasToken || len(values) != 1 {
+		return false
+	}
+	scheme, token, _ := strings.Cut(values[0], " ")
+	sum := sha256.Sum256([]byte(token))
+	return strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(sum[:], h.tokenSum[:]) == 1
+}
+
+// refuse trả lời thay cho một đường mà người gọi không được vào: không hỏi được họ là ai thì 503 (không bao giờ 401:
+// 401 làm trình duyệt bỏ phiên), chưa đăng nhập thì 401, thiếu quyền thì 403.
+func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, who auth.Principal, err error) {
+	var apiErr *apiError
+	switch {
+	case err != nil:
+		apiErr = h.storeError(r.Context(), err)
+	case !who.Known():
+		apiErr = &apiError{
+			status: http.StatusUnauthorized, kind: contract.ProblemUnauthenticated,
+			title: "Not signed in", detail: "Send Authorization: Bearer with a valid token",
+		}
+	default:
+		apiErr = &apiError{
+			status: http.StatusForbidden, kind: contract.ProblemForbidden,
+			title: "Not allowed", detail: "Your role does not include this action",
+		}
+	}
+	h.reply(w.(*response), r, nil, apiErr)
 }
 
 // Check đọc thử một cảnh báo, để thiếu bảng hay thiếu quyền lộ ra lúc khởi động chứ không ở yêu
@@ -199,7 +260,7 @@ func (h *Handler) adapt(serve endpoint) http.Handler {
 func (h *Handler) Check(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	_, err := h.alerts.List(ctx, "", alert.Position{}, 1)
+	_, err := h.alerts.List(ctx, contract.AllSources(), "", alert.Position{}, 1)
 	return err
 }
 
@@ -213,25 +274,25 @@ type apiError struct {
 	cause  error
 }
 
-// notFound là phản hồi cho một đường hay một cảnh báo không có.
+// notFound là phản hồi cho một đường hay một cảnh báo không có, và cho cảnh báo ngoài phạm vi nguồn của người gọi.
 func notFound() *apiError {
-	return &apiError{status: http.StatusNotFound, kind: contract.ProblemNotFound, title: "Không có đường dẫn hay cảnh báo này"}
+	return &apiError{status: http.StatusNotFound, kind: contract.ProblemNotFound, title: "No such path or alert"}
 }
 
-// methodNotAllowed là endpoint của một đường khi phương thức không phải allow.
-func methodNotAllowed(allow string) endpoint {
-	return func(*http.Request) ([]byte, *apiError) {
-		return nil, &apiError{
-			status: http.StatusMethodNotAllowed, kind: contract.ProblemMethodNotAllowed,
-			title: "Phương thức không được hỗ trợ", detail: "Đường dẫn này chỉ nhận " + allow, allow: allow,
-		}
+// methodNotAllowed là phản hồi khi phương thức không nằm trong allow.
+func methodNotAllowed(allow string) *apiError {
+	return &apiError{
+		status: http.StatusMethodNotAllowed, kind: contract.ProblemMethodNotAllowed,
+		title: "Method not allowed", detail: "This path only accepts " + allow, allow: allow,
 	}
 }
 
-// response ghi lại mã trạng thái đã trả, cho log và metric.
+// response ghi lại mã trạng thái đã trả, mẫu đường đã khớp và người gọi, cho log và metric.
 type response struct {
 	http.ResponseWriter
 	status int
+	route  string // mẫu trong bảng đường; "none" khi ServeMux tự trả lời, như chuyển hướng đường chưa chuẩn
+	actor  string // rỗng khi chưa biết là ai
 }
 
 // WriteHeader ghi nhớ mã rồi chuyển tiếp. Chỉ ServeMux (chuyển hướng đường chưa chuẩn) và reply gọi.
@@ -240,9 +301,8 @@ func (w *response) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
-// ServeHTTP xử lý một yêu cầu: gắn request_id của server, xác thực, giao cho bảng đường, rồi ghi
-// một dòng log và một quan sát thời lượng. Xác thực đứng trước bảng đường, nên người chưa có token
-// không biết đường nào có thật.
+// ServeHTTP xử lý một yêu cầu: gắn request_id của server, giao cho bảng đường (nơi xác thực và kiểm quyền), rồi ghi
+// một dòng log và một quan sát thời lượng.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	// Server tự sinh, bỏ giá trị client gửi: nếu không client chọn được mã trùng để làm rối vết.
@@ -252,21 +312,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Phản hồi mang chuỗi do kẻ tấn công đặt được (tên đăng nhập…): trình duyệt không được đoán kiểu.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-	res := &response{ResponseWriter: w, status: http.StatusOK}
-	if err := h.authenticate(r); err != nil {
-		h.reply(res, r, nil, &apiError{
-			status: http.StatusUnauthorized, kind: contract.ProblemUnauthenticated,
-			title: "Chưa xác thực", detail: "Cần header Authorization: Bearer với token hợp lệ",
-		})
-	} else {
-		h.mux.ServeHTTP(res, r)
-	}
+	res := &response{ResponseWriter: w, status: http.StatusOK, route: "none"}
+	h.mux.ServeHTTP(res, r)
 	elapsed := time.Since(start)
 	if h.seconds != nil {
-		h.seconds.With(prometheus.Labels{"code": strconv.Itoa(res.status)}).Observe(elapsed.Seconds())
+		h.seconds.With(prometheus.Labels{"code": strconv.Itoa(res.status), "route": res.route}).Observe(elapsed.Seconds())
 	}
 	h.log.InfoContext(r.Context(), "api request", logging.KeyRequestID, requestID,
-		logging.KeyStatus, res.status, logging.KeyDuration, elapsed, logging.KeyAddr, r.RemoteAddr)
+		logging.KeyStatus, res.status, logging.KeyDuration, elapsed, logging.KeyAddr, r.RemoteAddr,
+		logging.KeyRoute, res.route, logging.KeyActor, res.actor)
 }
 
 // reply ghi phản hồi: thân JSON của 200, hay problem+json. Client đã đi thì không ghi gì và tính
@@ -289,26 +343,10 @@ func (h *Handler) reply(w *response, r *http.Request, body []byte, apiErr *apiEr
 func (h *Handler) logCause(ctx context.Context, log *slog.Logger, e *apiError) {
 	switch e.status {
 	case http.StatusServiceUnavailable:
-		log.WarnContext(ctx, "alert store unavailable", logging.KeyError, e.cause)
+		log.WarnContext(ctx, "store unavailable", logging.KeyError, e.cause)
 	case http.StatusInternalServerError:
 		log.ErrorContext(ctx, "api request failed", logging.KeyError, e.cause)
 	}
-}
-
-// authenticate trả nil khi yêu cầu mang đúng token. Hai header Authorization bị từ chối: proxy phía
-// trước và siem-go có thể chọn hai header khác nhau. So băm của token trong thời gian không đổi, để
-// thời gian trả lời không cho biết token đoán đúng tới đâu (T-25).
-func (h *Handler) authenticate(r *http.Request) error {
-	values := r.Header.Values("Authorization")
-	if len(values) != 1 {
-		return errUnauthenticated
-	}
-	scheme, token, _ := strings.Cut(values[0], " ")
-	sum := sha256.Sum256([]byte(token))
-	if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(sum[:], h.tokenSum[:]) != 1 {
-		return errUnauthenticated
-	}
-	return nil
 }
 
 // listQuery là tham số đã kiểm của GET /v1/alerts.
@@ -326,32 +364,32 @@ func (h *Handler) parseListQuery(r *http.Request) (listQuery, *apiError) {
 	// thành "không có". Phân tích lại để báo lỗi.
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return out, badParameter("Chuỗi truy vấn không đúng dạng")
+		return out, badParameter("The query string is malformed")
 	}
 	for name, values := range q {
 		if name != "status" && name != "limit" && name != "cursor" {
-			return out, badParameter("Chỉ nhận status, limit, cursor")
+			return out, badParameter("Only status, limit and cursor are accepted")
 		}
 		if len(values) != 1 {
-			return out, badParameter("Mỗi tham số chỉ được cho một lần")
+			return out, badParameter("Give each parameter once")
 		}
 	}
 	if q.Has("status") {
 		out.status = alert.Status(q.Get("status"))
 		if !out.status.Valid() {
-			return out, badParameter("status phải là new, acknowledged hoặc closed")
+			return out, badParameter("status must be new, acknowledged or closed")
 		}
 	}
 	if q.Has("limit") {
 		if out.limit, err = strconv.Atoi(q.Get("limit")); err != nil || out.limit < 1 || out.limit > maxLimit {
-			return out, badParameter("limit phải là số nguyên từ 1 tới 500")
+			return out, badParameter("limit must be an integer from 1 to 500")
 		}
 	}
 	if c := q.Get("cursor"); c != "" {
 		if out.after, err = h.cursors.decode(c, out.status, time.Now()); err != nil {
 			return out, &apiError{
 				status: http.StatusBadRequest, kind: contract.ProblemInvalidCursor,
-				title: "Con trỏ không hợp lệ hoặc đã hết hạn", detail: "Đọc lại từ trang đầu, không kèm cursor",
+				title: "Invalid or expired cursor", detail: "Start again from the first page, without cursor",
 			}
 		}
 	}
@@ -366,8 +404,8 @@ func (h *Handler) checkReady() *apiError {
 	return nil
 }
 
-// listAlerts là GET /v1/alerts: lấy một trang cảnh báo và mã hoá JSON.
-func (h *Handler) listAlerts(r *http.Request) ([]byte, *apiError) {
+// listAlerts là GET /v1/alerts: lấy một trang cảnh báo mà người gọi được xem và mã hoá JSON.
+func (h *Handler) listAlerts(r *http.Request, by Caller) ([]byte, *apiError) {
 	if apiErr := h.checkReady(); apiErr != nil {
 		return nil, apiErr
 	}
@@ -378,7 +416,7 @@ func (h *Handler) listAlerts(r *http.Request) ([]byte, *apiError) {
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
 	// Hỏi dư một dòng: có nó thì còn trang sau, không cần câu đếm riêng.
-	alerts, err := h.alerts.List(ctx, q.status, q.after, q.limit+1)
+	alerts, err := h.alerts.List(ctx, by.Scope, q.status, q.after, q.limit+1)
 	if err != nil {
 		return nil, h.storeError(r.Context(), err)
 	}
@@ -419,7 +457,7 @@ func (h *Handler) alertID(r *http.Request) (string, *apiError) {
 		return "", notFound()
 	}
 	if r.URL.RawQuery != "" {
-		return "", badParameter("Đường dẫn này không nhận tham số")
+		return "", badParameter("This path takes no parameters")
 	}
 	return id, nil
 }
@@ -438,8 +476,11 @@ func (h *Handler) action(r *http.Request, run func(context.Context) (alert.Alert
 		h.storeUp(true)
 		return a, &apiError{
 			status: http.StatusConflict, kind: contract.ProblemConflict,
-			title: "Cảnh báo đã đóng", detail: "Đọc lại cảnh báo để xem nó đã được đóng với verdict và note nào",
+			title: "The alert is already closed", detail: "Read it again to see the verdict and note it was closed with",
 		}
+	case errors.Is(err, pgdb.ErrCommitUnknown):
+		// Có thể đã ghi. Gửi lại an toàn: cùng thao tác thì không đổi gì thêm và không có dòng kiểm toán thứ hai.
+		return a, unavailable(err)
 	case err != nil:
 		return a, h.storeError(r.Context(), err)
 	}
@@ -447,13 +488,22 @@ func (h *Handler) action(r *http.Request, run func(context.Context) (alert.Alert
 	return a, nil
 }
 
+// caller gói người gọi cùng địa chỉ và mã yêu cầu của server, cho kiểm toán.
+func caller(r *http.Request, who auth.Principal, requestID string) Caller {
+	c := Caller{Principal: who, RequestID: requestID}
+	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		c.ClientIP = ap.Addr()
+	}
+	return c
+}
+
 // getAlert là GET /v1/alerts/{id}: cảnh báo cùng câu luật và lý do nó kêu.
-func (h *Handler) getAlert(r *http.Request) ([]byte, *apiError) {
+func (h *Handler) getAlert(r *http.Request, by Caller) ([]byte, *apiError) {
 	id, apiErr := h.alertID(r)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	a, apiErr := h.action(r, func(ctx context.Context) (alert.Alert, error) { return h.alerts.Get(ctx, id) })
+	a, apiErr := h.action(r, func(ctx context.Context) (alert.Alert, error) { return h.alerts.Get(ctx, by.Scope, id) })
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -461,12 +511,14 @@ func (h *Handler) getAlert(r *http.Request) ([]byte, *apiError) {
 }
 
 // ackAlert là POST /v1/alerts/{id}/ack. Thân bị bỏ qua.
-func (h *Handler) ackAlert(r *http.Request) ([]byte, *apiError) {
+func (h *Handler) ackAlert(r *http.Request, by Caller) ([]byte, *apiError) {
 	id, apiErr := h.alertID(r)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	a, apiErr := h.action(r, func(ctx context.Context) (alert.Alert, error) { return h.alerts.Acknowledge(ctx, id) })
+	a, apiErr := h.action(r, func(ctx context.Context) (alert.Alert, error) {
+		return h.triage.Acknowledge(ctx, by, id)
+	})
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -474,7 +526,7 @@ func (h *Handler) ackAlert(r *http.Request) ([]byte, *apiError) {
 }
 
 // closeAlert là POST /v1/alerts/{id}/close với thân {"verdict":…,"note":…}.
-func (h *Handler) closeAlert(r *http.Request) ([]byte, *apiError) {
+func (h *Handler) closeAlert(r *http.Request, by Caller) ([]byte, *apiError) {
 	id, apiErr := h.alertID(r)
 	if apiErr != nil {
 		return nil, apiErr
@@ -484,7 +536,7 @@ func (h *Handler) closeAlert(r *http.Request) ([]byte, *apiError) {
 		return nil, apiErr
 	}
 	a, apiErr := h.action(r, func(ctx context.Context) (alert.Alert, error) {
-		return h.alerts.CloseAlert(ctx, id, body.Verdict, body.Note)
+		return h.triage.CloseAlert(ctx, by, id, body.Verdict, body.Note)
 	})
 	if apiErr != nil {
 		return nil, apiErr
@@ -505,18 +557,18 @@ func parseCloseBody(body io.ReadCloser) (closeRequest, *apiError) {
 	dec := json.NewDecoder(http.MaxBytesReader(nil, body, maxCloseBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&out); err != nil {
-		return out, badParameter(`Thân phải là JSON {"verdict":…,"note":…}, tối đa 8 KiB`)
+		return out, badParameter(`The body must be JSON {"verdict":…,"note":…}, at most 8 KiB`)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return out, badParameter("Thân chỉ được chứa một đối tượng JSON, tối đa 8 KiB")
+		return out, badParameter("The body must hold exactly one JSON object, at most 8 KiB")
 	}
 	switch {
 	case !out.Verdict.Valid():
-		return out, badParameter("verdict phải là true_positive, false_positive hoặc benign")
+		return out, badParameter("verdict must be true_positive, false_positive or benign")
 	case len(out.Note) > maxNote:
-		return out, badParameter("note tối đa 4096 byte")
+		return out, badParameter("note is at most 4096 bytes")
 	case strings.ContainsRune(out.Note, 0):
-		return out, badParameter("note không được chứa ký tự NUL")
+		return out, badParameter("note must not contain a NUL character")
 	}
 	return out, nil
 }

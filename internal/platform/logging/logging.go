@@ -54,6 +54,8 @@ const (
 	KeyLine        = "line"           // số dòng trong một tệp, đếm từ 1
 	KeyBatch       = "batch"          // mã lô của một yêu cầu POST /ingest, do nguồn đặt hoặc siem-go sinh
 	KeyTLS         = "tls"            // cổng đang nghe có chạy TLS không
+	KeyRoute       = "route"          // mẫu đường REST đã khớp, từ bảng đường
+	KeyActor       = "actor"          // người gọi đã nhận ra, như cột actor của kiểm toán; rỗng khi chưa đăng nhập
 	KeyRule        = "rule_id"        // mã luật, từ tệp luật
 	KeyVersion     = "version"        // số bản của luật trong tệp của tiến trình này
 	KeyEpoch       = "lease_epoch"    // thế hệ của quyền chạy luật

@@ -126,7 +126,7 @@ type Principal struct {
 ```
 
 - `auth.SignedIn` là phần thêm so với kế hoạch: `/me` và `/logout` cần phiên nhưng không cần quyền nào.
-- Đường lạ và phương thức sai cũng là `Route` với `SignedIn`, nên người chưa đăng nhập không dò được đường nào có thật.
+- Đường lạ và phương thức sai không nằm trong bảng: `Mount` tự thêm cho mỗi đường một mẫu không kèm phương thức (405) và mẫu `/` (404), cùng đòi `SignedIn`, nên người chưa đăng nhập không dò được đường nào có thật. Người gọi `Mount` chỉ đưa cách viết hai câu trả lời đó (`Gate`).
 - **Từ chối trông thế nào** tuỳ đường: dưới `/v1/` là `problem+json`; còn lại là trang HTML. Chưa đăng nhập ở web thì 303 về `/login?next=…`. `next` chỉ nhận đường dẫn trong trang: bắt đầu bằng một dấu `/`, ký tự sau không phải `/` hay `\`.
 - Hết phiên đúng lúc bấm một nút `POST` thì trang đăng nhập nói thẳng: "Phiên đã hết. Thao tác vừa rồi **chưa** được ghi."
 
@@ -270,6 +270,7 @@ FROM (SELECT 1) AS one LEFT JOIN LATERAL (SELECT seq, hash FROM siem.audit_log O
 - **Băm:** SHA-256 của `siem-audit-v1`, `seq`, `at` tính bằng micro giây, rồi từng trường (`actor`, `action`, `object`, `result`, `client_ip`, `request_id`, `detail`) kèm độ dài 8 byte đứng trước, rồi `prev_hash`. Mọi số là 8 byte big-endian; `client_ip` trống là chuỗi rỗng. Có độ dài nên `("ab","c")` khác `("a","bc")`. Dòng đầu có `prev_hash` là 32 byte 0. Một golden test giữ công thức này, và bài sửa bảng tính lại mã bằng SQL, vì đổi công thức là mọi dòng cũ gãy.
 - **Không biết `COMMIT` đã xong chưa** thì lỗi là `pgdb.ErrCommitUnknown`. Gói có giao dịch riêng (như `source.Store`) chạy được bên trong `Do`: giao dịch của nó thành savepoint.
 - Thao tác lặp lại mà không đổi gì (bấm "Đóng" hai lần) thì không có dòng thứ hai.
+- `alert.close` ghi kết luận trong `detail`, **không** ghi ghi chú: ghi chú là chữ tự do, có thể mang thứ không được nằm trong một bảng không ai xoá được, và nó đã ở trên cảnh báo.
 
 **Đăng nhập sai và bị từ chối quyền** không có giao dịch nào để đi cùng, và người lạ gây ra được bao nhiêu tuỳ thích. Mỗi cặp (tên, địa chỉ) ghi 5 dòng mỗi 10 phút, sau đó cộng dồn thành một dòng tổng; cả `api` ghi tối đa 200 dòng loại này mỗi 10 phút, quá thì cộng vào một dòng chung. Phần cộng dồn nằm trong bộ nhớ, nên `api` bị giết thì mất con số đó, không mất dòng đã ghi.
 
@@ -339,7 +340,7 @@ Bản cài mới: `setup.sh` ghi múi giờ của máy vào `compose.env`, `up.s
 
 ### 3.10 Lỗi của API bằng tiếng Anh
 
-[Quy tắc code mục 7](../quy-tac-code.md#7-tên-gói-và-comment) và G3A-19 nói thông báo lỗi của API là tiếng Anh. Mã hôm nay viết `title`, `detail` bằng **tiếng Việt**, ở cả `api` lẫn cửa nhận: mã sai so với quy tắc, và kế hoạch 3A đã tả nhầm là đang có. Ticket 04 đổi cả hai sang tiếng Anh. Client không vỡ: hợp đồng là trường `type`. Web dịch theo `type`.
+[Quy tắc code mục 7](../quy-tac-code.md#7-tên-gói-và-comment) và G3A-19 nói thông báo lỗi của API là tiếng Anh. Trước ticket 04, mã viết `title`, `detail` bằng **tiếng Việt** ở cả `api` lẫn cửa nhận: sai so với quy tắc, và kế hoạch 3A đã tả nhầm là đang có. Ticket 04 đổi cả hai sang tiếng Anh. Client không vỡ: hợp đồng là trường `type`. Web dịch theo `type`.
 
 Thêm hai mã: `urn:siem:problem:forbidden` (403) và `urn:siem:problem:too-many-requests` (429).
 

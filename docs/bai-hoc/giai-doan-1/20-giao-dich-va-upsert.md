@@ -86,14 +86,14 @@ RETURNING old.alert_id IS NULL AS created
 Ở phía REST (`internal/api/api.go`), `?status=new&limit=1`:
 
 ```go
-h.authenticate(r)        // so SHA-256 của token, trước khi xét đường dẫn hay tham số
+guard(…)                 // hỏi người gọi là ai (token) và có quyền alerts.read không, trước khi xét tham số
 h.parseListQuery(r)      // status = "new" (Valid), limit = 1, cursor rỗng → after = zero
-alerts, err := h.alerts.List(ctx, "new", after, 2)   // limit+1: dư một dòng là còn trang sau
+alerts, err := h.alerts.List(ctx, by.Scope, "new", after, 2)   // limit+1: dư một dòng là còn trang sau
 h.storeUp(true)          // /readyz ghi postgres "up" theo lần đọc này
 // len(alerts) = 1, không > 1 → next_cursor rỗng
 ```
 
-`?stauts=new` dừng ở `parseListQuery` với 400 `"Chỉ nhận status, limit, cursor"`. Lờ tham số lạ đi thì người viết sai một chữ tưởng mình đã lọc.
+`?stauts=new` dừng ở `parseListQuery` với 400 `"Only status, limit and cursor are accepted"`. Lờ tham số lạ đi thì người viết sai một chữ tưởng mình đã lọc.
 
 ## 3. Khái niệm Go mới
 
@@ -216,5 +216,5 @@ API chưa có TLS và dùng một token tĩnh; nghe mọi địa chỉ là token
 
 <details><summary>Trả lời</summary>
 
-Khoá lạ trong tệp làm chương trình không khởi động và nêu tên khoá. Biến môi trường lạ chỉ có một dòng WARN, rồi `api` báo thiếu `api.token`.
+Khoá lạ trong tệp làm chương trình không khởi động và nêu tên khoá. Biến môi trường lạ chỉ có một dòng WARN. Lúc viết bài này `api` còn báo thiếu `api.token`; từ giai đoạn 3A token được để trống, nên `api` khởi động và mọi Bearer đều bị 401.
 </details>

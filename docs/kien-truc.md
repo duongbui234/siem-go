@@ -264,8 +264,6 @@ flowchart TB
     CTL --> LE
     CTL --> RE
     CTL --> AR
-    CTL --> AU[audit]
-    CTL --> AT[auth]
 ```
 
 `platform` và `contract` dùng được ở mọi nơi nên không vẽ. `storage/chquery` vẽ riêng vì `sink` ghi thẳng qua lớp bọc client đó mà không qua gói `storage`. `siemctl` là gốc ghép thứ hai, như `app`: lệnh quản trị gọi thẳng các gói, không qua `api`.

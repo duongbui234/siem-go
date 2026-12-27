@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -124,6 +125,22 @@ func killDuringClose(t *testing.T) {
 	if code, body, err := c.closeAlert(t, id); err != nil || code != http.StatusOK {
 		t.Errorf("gửi lại yêu cầu đóng: %d %s %v, muốn 200", code, body, err)
 	}
+	// Cảnh báo và dòng kiểm toán cùng một giao dịch: chết giữa chừng không để lại cái này mà mất cái
+	// kia, và gửi lại không thêm dòng thứ hai.
+	c.database(t, func(ctx context.Context, conn *pgx.Conn) error {
+		rows, err := conn.Query(ctx, `SELECT actor FROM siem.audit_log WHERE action = 'alert.close' AND object = $1`, id)
+		if err != nil {
+			return err
+		}
+		actors, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(actors, []string{"token:static"}) {
+			t.Errorf("sổ kiểm toán của lần đóng này: %v, muốn đúng một dòng token:static", actors)
+		}
+		return nil
+	})
 	second := newWave(2)
 	c.mustPost(t, second)
 	c.verify(t, first, second)

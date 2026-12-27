@@ -88,7 +88,7 @@ func TestQueue_ResumeBelow80(t *testing.T) {
 		switch {
 		case code == http.StatusOK:
 			accepted++
-		case code == http.StatusServiceUnavailable && strings.Contains(body, "sắp đầy"):
+		case code == http.StatusServiceUnavailable && strings.Contains(body, "queue is nearly full"):
 			full = true
 		default:
 			t.Fatalf("lô %d: %d %s", accepted, code, body)

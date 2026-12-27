@@ -24,6 +24,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
@@ -46,7 +47,8 @@ type fakeStore struct {
 	// actionErr là lỗi mà Acknowledge và CloseAlert trả; kho giả không diễn lại máy trạng thái của
 	// kho thật, cái đó test ở gói alert.
 	actionErr error
-	actions   []action // mọi lời gọi Get, Acknowledge, CloseAlert
+	actions   []action     // mọi lời gọi Get, Acknowledge, CloseAlert
+	callers   []api.Caller // người đứng sau mỗi lời gọi đổi dữ liệu
 }
 
 // action là một lời gọi theo mã mà kho giả nhận.
@@ -69,28 +71,39 @@ func (f *fakeStore) find(id string) (alert.Alert, error) {
 	return alert.Alert{}, alert.ErrNotFound
 }
 
-// Get ghi lời gọi rồi tìm trong f.alerts.
-func (f *fakeStore) Get(_ context.Context, id string) (alert.Alert, error) {
+// Get ghi lời gọi rồi tìm trong f.alerts; ngoài phạm vi là ErrNotFound, như kho thật.
+func (f *fakeStore) Get(_ context.Context, scope contract.Scope, id string) (alert.Alert, error) {
 	f.actions = append(f.actions, action{Name: "get", ID: id})
-	return f.find(id)
+	return f.within(scope, id)
 }
 
-// Acknowledge ghi lời gọi rồi trả actionErr hay cảnh báo.
-func (f *fakeStore) Acknowledge(_ context.Context, id string) (alert.Alert, error) {
+// within là find rồi lọc theo scope.
+func (f *fakeStore) within(scope contract.Scope, id string) (alert.Alert, error) {
+	a, err := f.find(id)
+	if err == nil && !scope.Covers(a.SourceIDs) {
+		return alert.Alert{}, alert.ErrNotFound
+	}
+	return a, err
+}
+
+// Acknowledge ghi lời gọi rồi trả actionErr hay cảnh báo, như api.Triage.
+func (f *fakeStore) Acknowledge(_ context.Context, by api.Caller, id string) (alert.Alert, error) {
 	f.actions = append(f.actions, action{Name: "ack", ID: id})
+	f.callers = append(f.callers, by)
 	if f.actionErr != nil {
 		return alert.Alert{}, f.actionErr
 	}
-	return f.find(id)
+	return f.within(by.Scope, id)
 }
 
-// CloseAlert ghi lời gọi rồi trả actionErr hay cảnh báo.
-func (f *fakeStore) CloseAlert(_ context.Context, id string, v alert.Verdict, note string) (alert.Alert, error) {
+// CloseAlert ghi lời gọi rồi trả actionErr hay cảnh báo, như api.Triage.
+func (f *fakeStore) CloseAlert(_ context.Context, by api.Caller, id string, v alert.Verdict, note string) (alert.Alert, error) {
 	f.actions = append(f.actions, action{Name: "close", ID: id, Verdict: v, Note: note})
+	f.callers = append(f.callers, by)
 	if f.actionErr != nil {
 		return alert.Alert{}, f.actionErr
 	}
-	return f.find(id)
+	return f.within(by.Scope, id)
 }
 
 // call là một lời gọi List mà kho giả nhận.
@@ -101,7 +114,7 @@ type call struct {
 }
 
 // List trả một trang của f.alerts, hay err, hay chờ ctx khi block.
-func (f *fakeStore) List(ctx context.Context, status alert.Status, after alert.Position, limit int) ([]alert.Alert, error) {
+func (f *fakeStore) List(ctx context.Context, scope contract.Scope, status alert.Status, after alert.Position, limit int) ([]alert.Alert, error) {
 	f.calls = append(f.calls, call{status, after, limit})
 	if f.block {
 		<-ctx.Done()
@@ -120,7 +133,7 @@ func (f *fakeStore) List(ctx context.Context, status alert.Status, after alert.P
 	}
 	var out []alert.Alert
 	for _, a := range rest {
-		if len(out) < limit && (status == "" || a.Status == status) {
+		if len(out) < limit && (status == "" || a.Status == status) && scope.Covers(a.SourceIDs) {
 			out = append(out, a)
 		}
 	}
@@ -130,7 +143,7 @@ func (f *fakeStore) List(ctx context.Context, status alert.Status, after alert.P
 // newHandler dựng Handler trên kho giả f; edit đổi cấu hình trước khi dựng.
 func newHandler(t *testing.T, f *fakeStore, edit ...func(*api.HandlerConfig)) http.Handler {
 	t.Helper()
-	cfg := api.HandlerConfig{Token: token, Alerts: f, Log: slog.New(slog.DiscardHandler)}
+	cfg := api.HandlerConfig{Token: token, Alerts: f, Triage: f, Log: slog.New(slog.DiscardHandler)}
 	for _, e := range edit {
 		e(&cfg)
 	}
@@ -800,11 +813,11 @@ func TestRequestLog_T17(t *testing.T) {
 	want := []map[string]any{
 		{
 			"level": "INFO", "msg": "api request", "request_id": ok.Header().Get("X-Request-Id"), "status": 200.0,
-			"addr": "10.0.0.9:5555",
+			"addr": "10.0.0.9:5555", "route": "GET /v1/alerts", "actor": "token:static",
 		},
 		{
 			"level": "INFO", "msg": "api request", "request_id": denied.Header().Get("X-Request-Id"), "status": 401.0,
-			"addr": "10.0.0.9:5555",
+			"addr": "10.0.0.9:5555", "route": "GET /v1/alerts", "actor": "",
 		},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
@@ -822,13 +835,12 @@ func TestNewHandler_RejectsConfig(t *testing.T) {
 		edit func(*api.HandlerConfig)
 		want string
 	}{
-		"không có token":        {func(c *api.HandlerConfig) { c.Token = "" }, "api.token"},
 		"token 31 ký tự":        {func(c *api.HandlerConfig) { c.Token = logging.Secret(token[:31]) }, "api.token"},
 		"token có khoảng trắng": {func(c *api.HandlerConfig) { c.Token = token + "\n" }, "api.token"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cfg := api.HandlerConfig{Token: token, Alerts: &fakeStore{}, Log: slog.New(slog.DiscardHandler)}
+			cfg := api.HandlerConfig{Token: token, Alerts: &fakeStore{}, Triage: &fakeStore{}, Log: slog.New(slog.DiscardHandler)}
 			tt.edit(&cfg)
 			_, err := api.NewHandler(cfg)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {

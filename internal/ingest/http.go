@@ -97,7 +97,7 @@ func (rep reply) problem(status int, kind, title string) reply {
 // unavailable là 503: lỗi phía siem-go, nguồn gửi lại sau 1 tới 5 giây. Chờ ngẫu nhiên để mọi
 // nguồn không cùng quay lại một lúc.
 func (rep reply) unavailable(cause error) reply {
-	rep = rep.problem(http.StatusServiceUnavailable, contract.ProblemUnavailable, "Tạm thời không nhận được log")
+	rep = rep.problem(http.StatusServiceUnavailable, contract.ProblemUnavailable, "Cannot accept logs right now")
 	// Một byte là đủ cho 5 giá trị; lệch 1/256 không đáng kể với một độ trễ rải. Dùng crypto/rand
 	// vì mã sản phẩm không được import math/rand (depguard), như sink/writer.
 	var b [1]byte
@@ -110,7 +110,7 @@ func (rep reply) unavailable(cause error) reply {
 // lại cùng mã lô thì các dòng giữ nguyên event_id nên không bị đếm hai lần.
 func (rep reply) maybeWritten(cause error) reply {
 	rep = rep.unavailable(cause)
-	rep.detail = "Lô có thể đã hoặc chưa được ghi. Gửi lại với cùng Idempotency-Key."
+	rep.detail = "The batch may or may not have been written. Send it again with the same Idempotency-Key."
 	return rep
 }
 
@@ -125,7 +125,7 @@ func (rep reply) recorded() int {
 // refused đổi lỗi giữ chỗ của publish thành câu trả lời: phần của nguồn đầy là 429, còn lại là 503.
 func (rep reply) refused(err error) reply {
 	if errors.Is(err, publish.ErrSourceBusy) {
-		rep = rep.problem(http.StatusTooManyRequests, contract.ProblemSourceBusy, "Nguồn đang gửi quá nhanh")
+		rep = rep.problem(http.StatusTooManyRequests, contract.ProblemSourceBusy, "Source is sending too fast")
 		rep.retry = 1
 		return rep
 	}
@@ -155,20 +155,20 @@ func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request) reply {
 	}
 	rep.source = source
 	if r.URL.Path != ingestPath {
-		return rep.problem(http.StatusNotFound, contract.ProblemNotFound, "Không có đường dẫn này")
+		return rep.problem(http.StatusNotFound, contract.ProblemNotFound, "No such path")
 	}
 	if r.Method != http.MethodPost {
-		return rep.problem(http.StatusMethodNotAllowed, contract.ProblemMethodNotAllowed, "Đường dẫn này chỉ nhận POST")
+		return rep.problem(http.StatusMethodNotAllowed, contract.ProblemMethodNotAllowed, "This path accepts POST only")
 	}
 	for _, encoding := range r.Header.Values("Content-Encoding") {
 		if !strings.EqualFold(encoding, "identity") {
-			return rep.problem(http.StatusUnsupportedMediaType, contract.ProblemUnsupportedEncoding, "Không nhận thân nén")
+			return rep.problem(http.StatusUnsupportedMediaType, contract.ProblemUnsupportedEncoding, "Compressed bodies are not accepted")
 		}
 	}
 	batch, given, ok := batchID(r)
 	if !ok {
 		return rep.problem(http.StatusBadRequest, contract.ProblemBadIdempotencyKey,
-			"Idempotency-Key phải là một header, 1 tới 128 ký tự ASCII in được")
+			"Idempotency-Key must be a single header of 1 to 128 printable ASCII characters")
 	}
 	rep.batch, rep.keyless = batch, !given
 	if r.ContentLength > maxBodyBytes {
@@ -191,7 +191,7 @@ func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request) reply {
 	// đã được tính cho mọi người hỏi sau.
 	if ok, why := d.queue.Open(); !ok {
 		rep = rep.unavailable(errors.New(why))
-		rep.detail, rep.retry = "Hàng đợi sắp đầy nên siem-go tạm ngừng nhận. Lô này chưa được đọc; gửi lại sau.", retryWhenFull
+		rep.detail, rep.retry = "The queue is nearly full, so siem-go has stopped accepting for now. This batch was not read; send it again later.", retryWhenFull
 		return rep
 	}
 	body, rep, ok := d.readBody(w, r, rep)
@@ -206,14 +206,14 @@ func (d *httpDoor) publish(r *http.Request, rep reply, sum [32]byte, hold *publi
 	lines, err := splitBody(r.Header.Get("Content-Type"), body, maxRecordsPerBatch)
 	switch {
 	case errors.Is(err, errTooManyRecords):
-		return rep.problem(http.StatusRequestEntityTooLarge, contract.ProblemTooManyRecords, "Một lô tối đa 10.000 bản ghi")
+		return rep.problem(http.StatusRequestEntityTooLarge, contract.ProblemTooManyRecords, "A batch holds at most 10,000 records")
 	case err != nil:
-		rep = rep.problem(http.StatusBadRequest, contract.ProblemBadJSONArray, "Thân không phải một mảng JSON đúng")
-		rep.detail = "Mảng phải đóng đủ ngoặc, không lồng quá 10.000 mức và không còn gì sau dấu ]."
+		rep = rep.problem(http.StatusBadRequest, contract.ProblemBadJSONArray, "Body is not a valid JSON array")
+		rep.detail = "The array must be closed, nest no deeper than 10,000 levels and have nothing after the final ]."
 		rep.cause = err
 		return rep
 	case len(lines) == 0:
-		return rep.problem(http.StatusBadRequest, contract.ProblemEmptyBody, "Thân không có bản ghi nào")
+		return rep.problem(http.StatusBadRequest, contract.ProblemEmptyBody, "Body has no records")
 	}
 	rep.lines = len(lines)
 	if err := hold.Grow(int64(len(lines)) * publish.LineOverhead); err != nil {
@@ -302,14 +302,14 @@ func (d *httpDoor) identify(rep reply, sum [32]byte) (source string, out reply, 
 
 // unauthorized là 401. Cùng một câu cho thiếu token, token lạ, thu hồi và bị chặn.
 func (rep reply) unauthorized(cause error) reply {
-	rep = rep.problem(http.StatusUnauthorized, contract.ProblemUnauthenticated, "Cần header Authorization: Bearer với token còn hiệu lực")
+	rep = rep.problem(http.StatusUnauthorized, contract.ProblemUnauthenticated, "A valid Authorization: Bearer token is required")
 	rep.cause = cause
 	return rep
 }
 
 // bodyTooLarge là 413 cho thân quá 4 MiB.
 func (rep reply) bodyTooLarge() reply {
-	return rep.problem(http.StatusRequestEntityTooLarge, contract.ProblemBodyTooLarge, "Thân tối đa 4 MiB")
+	return rep.problem(http.StatusRequestEntityTooLarge, contract.ProblemBodyTooLarge, "Body is limited to 4 MiB")
 }
 
 // bearer lấy mã băm của token trong header Authorization. Đúng một header, dạng "Bearer sgo_…":
@@ -373,9 +373,9 @@ func (d *httpDoor) readBody(w http.ResponseWriter, r *http.Request, rep reply) (
 	case errors.As(err, &tooLarge):
 		return nil, rep.bodyTooLarge(), false
 	case errors.Is(err, os.ErrDeadlineExceeded):
-		return nil, rep.problem(http.StatusRequestTimeout, contract.ProblemRequestTimeout, "Thân gửi quá chậm"), false
+		return nil, rep.problem(http.StatusRequestTimeout, contract.ProblemRequestTimeout, "Body arrived too slowly"), false
 	default:
-		out = rep.problem(http.StatusBadRequest, contract.ProblemUnreadableBody, "Không đọc được hết thân")
+		out = rep.problem(http.StatusBadRequest, contract.ProblemUnreadableBody, "Could not read the whole body")
 		out.cause = err
 		return nil, out, false
 	}

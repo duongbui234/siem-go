@@ -198,6 +198,7 @@ func (k *killer) clickhouseWrite(b []byte) action {
 type openTx struct {
 	alerted bool // đã ghi cảnh báo
 	marked  bool // đã ghi mốc đối soát, ở một lượt có ghi bù
+	closing bool // đã gửi câu đóng cảnh báo của api
 }
 
 // postgresWrite xét một lần ghi ra PostgreSQL. tx là trạng thái của riêng kết nối đó.
@@ -217,6 +218,9 @@ func (k *killer) postgresWrite(b []byte, tx *openTx) action {
 			return dieNow
 		}
 	}
+	if bytes.Contains(b, pgCloseAlert) {
+		tx.closing = true
+	}
 	if bytes.Contains(b, pgCommit) {
 		done := *tx
 		*tx = openTx{}
@@ -225,13 +229,12 @@ func (k *killer) postgresWrite(b []byte, tx *openTx) action {
 			return dieNow
 		case k.armed == jobsAfterCommit && done.alerted, k.armed == jobsAfterMark && done.marked:
 			return dieOnAnswer
+		case k.armed == apiDuringClose && done.closing:
+			return dieOnAnswer // đã ghi cả cảnh báo lẫn dòng kiểm toán, mà người gọi chưa biết
 		}
 	}
 	if k.armed == jobsBeforeRefillNumber && bytes.Contains(b, pgRefill) {
 		return dieNow
-	}
-	if k.armed == apiDuringClose && bytes.Contains(b, pgCloseAlert) {
-		return dieOnAnswer // câu tự commit: có câu trả lời nghĩa là đã ghi, mà người gọi chưa biết
 	}
 	return pass
 }

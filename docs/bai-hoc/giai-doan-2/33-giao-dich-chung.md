@@ -12,7 +12,7 @@ Một địa chỉ thử sai mật khẩu 12 lần. Có hai kênh: `mail` nhận
 commitMark                       // dời mốc của luật; WHERE có thế hệ của quyền
 alerts.Record(ctx, install, f)   // → outcome = Created
 created = append(created, id)    // ["9f2c…"]
-fresh := alerts.ByID(ctx, created)   // đọc lại từ bảng: giá trị đã làm sạch
+fresh := alerts.ByID(ctx, contract.AllSources(), created)   // đọc lại từ bảng: giá trị đã làm sạch
 s.tell(ctx, tx, fresh)               // app nối vào notify.TellAlerts
 //   tin (9f2c…, mức 4) × channels (mail 1, phone 5)
 //   4 >= 1 → một dòng cho mail

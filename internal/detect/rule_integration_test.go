@@ -18,6 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -84,7 +85,7 @@ func ruleLab(t *testing.T) (admin *pgxpool.Pool, cfg detect.Config, db string) {
 // alerts trả số đếm của từng cảnh báo theo giá trị thực thể.
 func alerts(t *testing.T, admin *pgxpool.Pool) map[string]int64 {
 	t.Helper()
-	list, err := alert.NewStore(admin).List(t.Context(), "", alert.Position{}, 100)
+	list, err := alert.NewStore(admin).List(t.Context(), contract.AllSources(), "", alert.Position{}, 100)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -309,7 +310,7 @@ func TestRule_Down80h_INV06(t *testing.T) {
 	t.Logf("đuổi kịp sau %s", time.Since(begin).Round(time.Millisecond))
 
 	// Cảnh báo của hiện tại được tạo trước cảnh báo của 50 giờ trước.
-	list, err := alert.NewStore(admin).List(t.Context(), "", alert.Position{}, 10)
+	list, err := alert.NewStore(admin).List(t.Context(), contract.AllSources(), "", alert.Position{}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

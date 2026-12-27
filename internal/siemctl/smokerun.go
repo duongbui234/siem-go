@@ -17,6 +17,7 @@ import (
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/audit"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/notify"
@@ -189,14 +190,14 @@ func smokeThrough(ctx context.Context, args, env []string, out, errOut io.Writer
 
 // closeSmokeAlerts đóng mọi cảnh báo còn mở của luật thử, mỗi cái một dòng kiểm toán "alert.close". Không chỉ của lần này: lần trước dừng ở chặng giữa thì dòng log của nó vẫn đi tiếp, và cảnh báo hiện ra sau khi lệnh đã thoát.
 func closeSmokeAlerts(ctx context.Context, conn *pgx.Conn, env []string) error {
-	open, err := alert.NewStore(conn).OpenOf(ctx, smokeRule)
+	open, err := alert.NewStore(conn).OpenOf(ctx, contract.AllSources(), smokeRule)
 	if err != nil {
 		return err
 	}
 	for _, id := range open {
 		err := audited(ctx, conn, env, "alert.close", id, func(tx pgx.Tx, e *audit.Entry) error {
 			e.Detail = map[string]string{"verdict": string(alert.Benign), "by": "siemctl smoke"}
-			_, err := alert.NewStore(tx).CloseAlert(ctx, id, alert.Benign, smokeNote)
+			_, _, err := alert.NewStore(tx).CloseAlert(ctx, contract.AllSources(), id, alert.Benign, smokeNote)
 			return err
 		})
 		if err != nil {
@@ -319,7 +320,7 @@ func (r *smokeRun) queried(ctx context.Context) (answer, error) {
 
 // fired hỏi cảnh báo của luật thử.
 func (r *smokeRun) fired(ctx context.Context) (answer, error) {
-	_, err := alert.NewStore(r.conn).Get(ctx, r.alert)
+	_, err := alert.NewStore(r.conn).Get(ctx, contract.AllSources(), r.alert)
 	if errors.Is(err, alert.ErrNotFound) {
 		return answer{detail: "luật thử chưa kêu"}, nil
 	}

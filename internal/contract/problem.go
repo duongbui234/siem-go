@@ -14,6 +14,8 @@ const (
 	ProblemInternal         = "urn:siem:problem:internal"
 	ProblemUnavailable      = "urn:siem:problem:unavailable"
 	ProblemConflict         = "urn:siem:problem:conflict"
+	ProblemForbidden        = "urn:siem:problem:forbidden"         // 403: đã đăng nhập nhưng vai trò không có quyền
+	ProblemTooManyRequests  = "urn:siem:problem:too-many-requests" // 429: thử lại sau Retry-After
 
 	// Của POST /ingest (LLD 03 mục 3.8).
 	ProblemEmptyBody           = "urn:siem:problem:empty-body"

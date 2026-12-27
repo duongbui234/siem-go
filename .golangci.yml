@@ -307,6 +307,7 @@ linters:
             - github.com/duongbui234/siem-go/internal/detect
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/alert
+            - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/query
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/platform
@@ -321,6 +322,7 @@ linters:
             - github.com/duongbui234/siem-go/internal/detect
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/alert
+            - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/query
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/platform
@@ -335,6 +337,7 @@ linters:
           allow:
             - github.com/duongbui234/siem-go/internal/alert
             - github.com/duongbui234/siem-go/internal/ids
+            - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
         api:
           files: ["**/internal/api/**"]
@@ -345,6 +348,8 @@ linters:
           allow:
             - github.com/duongbui234/siem-go/internal/api
             - github.com/duongbui234/siem-go/internal/alert
+            - github.com/duongbui234/siem-go/internal/auth
+            - github.com/duongbui234/siem-go/internal/audit
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform

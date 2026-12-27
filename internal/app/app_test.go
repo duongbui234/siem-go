@@ -538,9 +538,9 @@ func TestRun_JobsArchiveMisconfigured(t *testing.T) {
 	}
 }
 
-// api thiếu cấu hình thì không khởi động, và lỗi nêu mọi trường thiếu một lượt. api không dùng
-// Kafka nên không đòi broker. postgres.dsn có đặt cũng không thay được api.postgres_dsn: đó là tài
-// khoản siem_app, mà api phải đăng nhập bằng siem_api (ADR-0046).
+// api thiếu cấu hình thì không khởi động, và lỗi nêu trường thiếu. api không dùng Kafka nên không đòi
+// broker, và api.token để trống được (không có token tĩnh nào). postgres.dsn có đặt cũng không thay
+// được api.postgres_dsn: đó là tài khoản siem_app, mà api phải đăng nhập bằng siem_api (ADR-0046).
 func TestRun_APIWithoutConfigFails(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -560,13 +560,13 @@ func TestRun_APIWithoutConfigFails(t *testing.T) {
 			if err == nil || app.ExitCode(err) != 1 {
 				t.Fatalf("Run(-target=api) = %v (mã %d), muốn lỗi mã 1", err, app.ExitCode(err))
 			}
-			for _, field := range []string{"api.postgres_dsn", "api.token"} {
-				if !strings.Contains(err.Error(), field) {
-					t.Errorf("lỗi %q không nêu %s", err, field)
-				}
+			if !strings.Contains(err.Error(), "api.postgres_dsn") {
+				t.Errorf("lỗi %q không nêu api.postgres_dsn", err)
 			}
-			if strings.Contains(err.Error(), "kafka") {
-				t.Errorf("lỗi %q đòi Kafka, mà api không dùng", err)
+			for _, extra := range []string{"api.token", "kafka"} {
+				if strings.Contains(err.Error(), extra) {
+					t.Errorf("lỗi %q đòi %s, mà api khởi động được không cần nó", err, extra)
+				}
 			}
 		})
 	}

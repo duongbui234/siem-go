@@ -43,17 +43,24 @@ Authorization: Bearer <token đúng>
 
 ```go
 requestID := uuid.Must(uuid.NewV7()).String()       // "01a2a94a-…": server sinh, bỏ mã client gửi
-res := &response{ResponseWriter: w, status: 200}    // bọc w để nhớ mã trạng thái cho log và metric
-if err := h.authenticate(r); err != nil {           // token đúng: nhánh này không chạy
-    …
-} else {
-    h.mux.ServeHTTP(res, r)                         // bảng đường chọn mẫu "POST /v1/alerts/{id}/close"
-}
+res := &response{ResponseWriter: w, status: 200, route: "none"} // bọc w để nhớ mã, mẫu đường, người gọi
+h.mux.ServeHTTP(res, r)                             // bảng đường chọn mẫu "POST /v1/alerts/{id}/close"
 ```
 
-Xác thực đứng **trước** bảng đường. Người không có token nhận 401 cho mọi đường, nên không dò được đường nào có thật.
+Mọi mẫu trong mux đều được `guard` (`internal/api/route.go`) bọc:
 
-Mẫu được chọn gọi `closeAlert`:
+```go
+res.route = "POST /v1/alerts/{id}/close"   // nhãn của log và số đo
+who, err := gate.Identify(r)               // token đúng: who = người "token:static", err = nil
+if err != nil || !who.Allows(perm) {       // có quyền alerts.triage: không vào
+    …401, 403 hay 503
+}
+handler(w, r, who)                         // tới closeAlert
+```
+
+Hỏi "ai" trước khi chạy thân, kể cả ở mẫu bắt mọi đường còn lại, nên người không có token nhận 401 cho mọi đường và không dò được đường nào có thật.
+
+`closeAlert`, được gọi với `by` là người gọi kèm địa chỉ và `request_id`:
 
 ```go
 id, apiErr := h.alertID(r)
@@ -68,31 +75,32 @@ body, apiErr := parseCloseBody(r.Body)
     // Verdict.Valid(), len(Note), NUL: đều qua
 
 a, apiErr := h.action(r, func(ctx context.Context) (alert.Alert, error) {
-    return h.alerts.CloseAlert(ctx, id, body.Verdict, body.Note)
+    return h.triage.CloseAlert(ctx, by, id, body.Verdict, body.Note)
+    // một giao dịch: đổi cảnh báo, rồi thêm một dòng kiểm toán "alert.close" (bài 02 giai đoạn 3A)
 })
 ```
 
-`Store.CloseAlert` trong `internal/alert/alert.go`:
+`Store.CloseAlert` trong `internal/alert/alert.go`, chạy trong giao dịch đó:
 
 ```go
-a, err := s.one(ctx, closeAlert, id, v, note)
-    // UPDATE … WHERE alert_id = $1 AND status <> 'closed' RETURNING …
+a, err = s.one(ctx, closeAlert, id, v, note, scope.All(), scope.Sources())
+    // UPDATE … WHERE alert_id = $1 AND status <> 'closed' AND <được xem mọi nguồn của nó> RETURNING …
     // status đang "new": một dòng đổi và được trả về
 if !errors.Is(err, pgx.ErrNoRows) {   // đúng: err = nil
-    return a, nil                     // a.Status = "closed", a.ClosedAt = bây giờ
+    return a, true, nil               // changed = true: có dòng kiểm toán
 }
 ```
 
-Về tới `adapt` → `reply`: `apiErr == nil`, ghi 200 và JSON. Cuối `ServeHTTP`, một dòng log `"msg":"api request","status":200,"request_id":"01a2a94a-…"`, không có giá trị thực thể nào.
+Về tới `adapt` → `reply`: `apiErr == nil`, ghi 200 và JSON. Cuối `ServeHTTP`, một dòng log `"msg":"api request","status":200,"request_id":"01a2a94a-…","route":"POST /v1/alerts/{id}/close","actor":"token:static"`, không có giá trị thực thể nào.
 
 **Gửi lại y hệt.** `UPDATE` không chạm dòng nào vì `status` đã là `closed`, nên `s.one` trả `pgx.ErrNoRows`:
 
 ```go
-a, err = s.Get(ctx, id)                  // đọc dòng đang có
+a, err = s.Get(ctx, scope, id)           // đọc dòng đang có
 if a.Verdict != v || a.Note != note {    // "false_positive" và cùng note: không vào
-    return Alert{}, ErrClosed
+    return Alert{}, false, ErrClosed
 }
-return a, nil                            // 200, cùng thân với lần đầu
+return a, false, nil                     // 200, cùng thân; changed = false nên không thêm dòng kiểm toán
 ```
 
 **Gửi `verdict` khác.** Cùng đường đó nhưng điều kiện đúng, `ErrClosed` lên tới `Handler.action`, thành 409.
@@ -127,7 +135,7 @@ Gần giống `@Get(':id')` của NestJS. Khác ở mấy chỗ, đo bằng Go 1
 | `GET /v1//alerts/abc` | 307 sang đường đã dọn | 307 sang đường đã dọn |
 | `GET /v1/alerts/a%2Fb` | khớp, `PathValue` = `"a/b"` | như bên trái |
 
-- **Bẫy:** đã có mẫu `/` thì `ServeMux` không tự trả 405 nữa. Vì vậy `Handler.routes` đăng ký thêm cho mỗi đường một mẫu **không kèm phương thức**, trả 405 dạng `problem+json`. Mẫu cụ thể hơn thắng, nên nó không che mẫu `GET`.
+- **Bẫy:** đã có mẫu `/` thì `ServeMux` không tự trả 405 nữa. Vì vậy `Mount` (`internal/api/route.go`) đăng ký thêm cho mỗi đường một mẫu **không kèm phương thức**, trả 405 dạng `problem+json`. Mẫu cụ thể hơn thắng, nên nó không che mẫu `GET`.
 - **Bẫy:** `PathValue` đã giải mã `%2F`, nên giá trị có thể chứa `/`. `alertIDRe` chặn mọi thứ không phải 64 ký tự hex trước khi hỏi kho.
 - NestJS trên Express trả 404 cho phương thức sai; Go trả 405.
 
@@ -177,7 +185,7 @@ Kết quả là một đối tượng phẳng, như `interface AlertDetail exten
 
 Đều đã thử, rồi trả mã về:
 
-1. Trong `Handler.routes`, bỏ dòng đăng ký mẫu không kèm phương thức. `TestAPI_AlertRoutes` đỏ: bốn ca muốn 405 nhận 404.
+1. Trong `Mount`, bỏ dòng `mux.Handle(path, …)` đăng ký mẫu không kèm phương thức. `TestAPI_AlertRoutes` đỏ: bốn ca muốn 405 nhận 404.
 2. Trong câu `closeAlert`, bỏ `AND status <> 'closed'`. `TestAPI_CloseTwice` đỏ (lần hai đổi `closed_at`, `verdict` khác được 200) và `TestAlert_CloseConcurrent` đỏ (người thua không nhận `ErrClosed`). Cần `-tags integration`.
 3. Trong `parseCloseBody`, bỏ `dec.DisallowUnknownFields()`. Ca "trường lạ" của `TestAPI_CloseBody` đỏ.
 4. Trong `literal`, đổi `ip.Zone() == ""` thành `ip.IsValid()`. `TestReason_T42` đỏ ở ca IPv6 có zone: `fe80::1%<mã điều khiển>` đi ra trần.
@@ -209,5 +217,5 @@ Kết quả là một đối tượng phẳng, như `interface AlertDetail exten
 
 <details><summary>Đáp án</summary>
 
-So chính kết quả: `verdict` và `note` đang có bằng cái được gửi thì trạng thái người gọi muốn đã đạt. Hai người khác nhau đóng giống hệt nhau cũng đều nhận 200; chưa phân biệt được vì chưa ghi ai đóng (TD-04).
+So chính kết quả: `verdict` và `note` đang có bằng cái được gửi thì trạng thái người gọi muốn đã đạt. Hai người khác nhau đóng giống hệt nhau cũng đều nhận 200; cảnh báo không phân biệt hai người đó, còn sổ kiểm toán thì có: chỉ lần làm đổi dữ liệu mới có dòng, mang tên người làm.
 </details>

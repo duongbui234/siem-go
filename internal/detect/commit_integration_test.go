@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/detect"
 )
 
@@ -51,7 +52,7 @@ func outcome(src string, count int64, until time.Time) detect.Result {
 // và mốc của luật.
 func stored(t *testing.T, admin *pgxpool.Pool) (alerts map[string]int64, gaps int, mark time.Time) {
 	t.Helper()
-	list, err := alert.NewStore(admin).List(t.Context(), "", alert.Position{}, 100)
+	list, err := alert.NewStore(admin).List(t.Context(), contract.AllSources(), "", alert.Position{}, 100)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
