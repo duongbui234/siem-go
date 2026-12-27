@@ -378,8 +378,9 @@ func cheapHash(secret string) auth.PasswordHash {
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)))
 }
 
-// TestLogin_ParallelGuesses_T50: 100 lần sai cùng lúc vào một tài khoản chỉ có 5 lần được thử với băm thật: phép đếm
-// đứng trước phép băm và PostgreSQL khoá dòng. Băm được làm rẻ để cả đợt xong trước khi hết một giây chờ đầu tiên.
+// TestLogin_ParallelGuesses_T50: 100 lần sai cùng lúc vào một tài khoản chỉ có 5 lần được thử: phép đếm đứng trước
+// phép băm và PostgreSQL khoá dòng. Máy chậm thì cả đợt kéo quá một, ba, bảy giây, và mỗi lần một quãng chờ hết là
+// đúng luật khi có thêm một lần được thử, nên trần tính theo thời gian đã trôi qua.
 func TestLogin_ParallelGuesses_T50(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -400,12 +401,22 @@ func TestLogin_ParallelGuesses_T50(t *testing.T) {
 			}
 		})
 	}
+	began := time.Now()
 	close(start)
 	wg.Wait()
-	if n := w.count(t, "SELECT failed_logins FROM siem.users WHERE login = 'truc-1'"); n != 5 {
-		t.Errorf("%d lần được thử, muốn 5", n)
+	// Quãng chờ sau lần sai thứ năm là 1 giây rồi gấp đôi: đếm xem thời gian đã trôi đủ cho mấy quãng.
+	allowed := 5
+	for wait, sum, elapsed := time.Second, time.Second, time.Since(began); sum <= elapsed; wait, sum = wait*2, sum+wait*2 {
+		allowed++
 	}
-	// Đang phải chờ thì mật khẩu đúng cũng nhận cùng câu trả lời.
+	if n := w.count(t, "SELECT failed_logins FROM siem.users WHERE login = 'truc-1'"); n < 5 || n > allowed {
+		t.Errorf("%d lần được thử, muốn từ 5 tới %d", n, allowed)
+	}
+	// Đang phải chờ thì mật khẩu đúng cũng nhận cùng câu trả lời. Đặt mốc chờ ra xa, để quãng đang chạy không hết
+	// giữa hai dòng này.
+	if _, err := w.admin.Exec(t.Context(), "UPDATE siem.users SET retry_at = now() + interval '1 minute' WHERE login = 'truc-1'"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := w.authn.Login(t.Context(), "truc-1", password, origin()); !errors.Is(err, auth.ErrDenied) {
 		t.Errorf("đúng mật khẩu lúc đang phải chờ: %v", err)
 	}

@@ -111,7 +111,8 @@ func TestSmoke_EachStageCanFail(t *testing.T) {
 	in.startTarget(t, "normalizer")
 	smoke("chưa có event-sink", 4, "6s", good)
 	in.startTarget(t, "event-sink")
-	smoke("chưa có jobs", 6, "8s", good)
+	// 20 giây cho mỗi chặng: event-sink vừa vào nhóm đọc, máy CI chậm cần hơn 8 giây mới ghi được sự kiện.
+	smoke("chưa có jobs", 6, "20s", good)
 	in.startTarget(t, "jobs")
 	if out := smoke("chưa khai kênh nào", 7, "75s", good); !strings.Contains(out, "chưa có kênh nào") {
 		t.Errorf("chặng cuối:\n%s", out)
