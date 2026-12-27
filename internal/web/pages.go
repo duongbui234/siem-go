@@ -133,7 +133,7 @@ func (s *Site) Refuse(w http.ResponseWriter, r *http.Request, who auth.Principal
 		s.toLogin(w, r)
 	default:
 		s.render(w, r, http.StatusForbidden, s.pages.message,
-			view{Title: "Không được phép", User: who.Actor, Data: "Vai trò của bạn không được làm việc này."})
+			view{Title: "Không được phép", Who: who, Data: "Vai trò của bạn không được làm việc này."})
 	}
 }
 

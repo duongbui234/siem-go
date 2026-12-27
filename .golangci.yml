@@ -301,14 +301,15 @@ linters:
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
         # web là trang trình duyệt: dùng api cho kiểu Route, auth cho đăng nhập, alert cho danh sách (kiểu trường thực
-        # thể của nó nằm ở ids). api không import web; app nối hai bên.
+        # thể của nó nằm ở ids), search cho trang tìm kiếm và query cho chỗ sai của một câu. api không import web; app
+        # nối hai bên.
         web:
           # Bài test dựng cả api thật, nên được import thêm (query cho kho sự kiện giả).
           files: ["**/internal/web/**", "!$test"]
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
-              desc: "web chỉ biết api, auth, alert, audit, contract và platform; api không import web (LLD 07 mục 3.2)"
+              desc: "web chỉ biết api, auth, alert, audit, search, query, contract và platform; api không import web (LLD 07 mục 3.2)"
           allow:
             - github.com/duongbui234/siem-go/internal/web
             - github.com/duongbui234/siem-go/internal/api
@@ -317,6 +318,8 @@ linters:
             - github.com/duongbui234/siem-go/internal/audit
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/ids
+            - github.com/duongbui234/siem-go/internal/search
+            - github.com/duongbui234/siem-go/internal/query
             - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:

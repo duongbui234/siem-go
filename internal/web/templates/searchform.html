@@ -1,0 +1,20 @@
+{{define "searchform" -}}
+<form class="search" method="post" action="/search">
+<label for="q">Câu tìm</label>
+<textarea id="q" name="q" rows="3" spellcheck="false" autocapitalize="off">
+{{.Query}}</textarea>
+<div class="when">
+<span><label for="range">Khoảng giờ</label>
+<select id="range" name="range">
+{{- range .Ranges}}
+<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
+{{- end}}
+</select></span>
+<span><label for="from">Từ</label>
+<input id="from" name="from" type="datetime-local" step="1" value="{{.From}}"></span>
+<span><label for="to">Tới</label>
+<input id="to" name="to" type="datetime-local" step="1" value="{{.To}}"></span>
+</div>
+<button type="submit">Tìm</button>
+</form>
+{{- end}}

@@ -1,0 +1,42 @@
+{{define "content" -}}
+{{- with .Notice}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{- with .Error}}
+<div class="notice" role="alert">
+<p>Câu sai ở ký tự thứ {{.At}}: {{.Message}}</p>
+<pre class="copy">{{.Before}}<mark>{{.Bad}}</mark>{{.After}}</pre>
+</div>
+{{- end}}
+{{template "searchform" .Form}}
+<h2>Câu đã lưu</h2>
+{{- if .Saved}}
+<table class="searches">
+<thead><tr><th>Tên</th><th>Câu</th><th>Xoá</th></tr></thead>
+<tbody>
+{{- range .Saved}}
+<tr>
+<td><a href="{{.Href}}">{{.Name}}</a></td>
+<td><code>{{.Query}}</code></td>
+<td><form method="post" action="/saved-searches/{{.ID}}/delete"><button type="submit">Xoá</button></form></td>
+</tr>
+{{- end}}
+</tbody>
+</table>
+{{- else}}
+<p>Chưa lưu câu nào.</p>
+{{- end}}
+<h2>Câu gần đây</h2>
+{{- if .Recent}}
+<table class="searches">
+<thead><tr><th>Lúc đặt</th><th>Câu</th><th>Trạng thái</th></tr></thead>
+<tbody>
+{{- range .Recent}}
+<tr><td>{{.At}}</td><td><a href="{{.Href}}"><code>{{.Query}}</code></a></td><td>{{.State}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- else}}
+<p>Chưa đặt câu nào.</p>
+{{- end}}
+{{- end}}

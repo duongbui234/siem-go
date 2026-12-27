@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 28/12/2026 (giai đoạn 3A, ticket 16):** có trang tìm kiếm. T-04: tên cột do người viết câu đặt, ô kết quả do người gửi log đặt, câu, chữ lỗi và tên câu lưu chỉ hiện thành chữ (`TestWeb_EvilStrings_T04_Search`). T-49: các form mới đi qua cùng phép chặn yêu cầu từ trang khác của cả cổng; địa chỉ `/search?q=` chỉ điền sẵn, không đặt câu dưới tên người mở nó (`TestWeb_SearchForm`). T-55: trang gọi cùng gói `search` với REST nên quyền và phạm vi như nhau; thiếu `events.search` thì 403 (`TestWeb_SearchNeedsPermission`), câu đã mất quyền xem không còn trong danh sách gần đây (`TestSearch_Recent`). Trang sự kiện chưa có.
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 15):** T-08: huỷ câu tìm thì ClickHouse dừng thật trong 3 giây (`TestSearch_CancelReachesClickHouse_T08`), lần chạy mất quyền tự huỷ, kết quả có hạn giữ và trần tổng, luồng tiến độ có trần số luồng, tuổi và hạn ghi (`TestSSE_SlowReader`). T-55: người khác huỷ câu của mình nhận 404; `searches.cancel_any` chỉ cho huỷ, không cho đọc (`TestSearch_CancelOwnerOnly_Nano17`). Trang sự kiện chưa có.
 
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 14):** tìm kiếm chạy nền có mã. T-55: phạm vi nguồn nằm trong câu SQL, lưu cùng kết quả và kiểm lại mỗi lần đọc (`TestSearch_ScopeInPlan_Nano16`), và người bị khoá trước khi câu chạy thì câu không chạm kho (`TestSearch_OwnerLosesAccess_INV09`); huỷ và trang sự kiện chưa có. T-08: tài khoản kho `siem_search` chỉ `SELECT` với trần riêng, hàng chờ có trần. T-25: `siemctl query` gửi khoá qua REST, từ chối `http` tới máy khác, không đi proxy, không theo chuyển hướng (`TestSiemctlQuery_KeyAndRefusals_T25`); nó không còn cầm mật khẩu kho.

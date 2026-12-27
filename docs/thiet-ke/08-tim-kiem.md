@@ -167,7 +167,7 @@ queued ──► running ──► done ──► expired (24 giờ, hay bị đ
    └──► failed    (lúc nhận, chủ đã mất quyền)
 ```
 
-**Tạo** (`POST`): biên dịch câu (sai thì 400, không ghi gì), tính `now` **một lần** rồi đổi `earliest`, `latest` thành giờ tuyệt đối, kiểm trần hàng chờ, rồi **một giao dịch**: chèn `searches` và dòng kiểm toán `events.search` (vật là mã câu tìm; `detail` có `query`, `earliest`, `latest`). Không kiểm toán được thì không có câu tìm.
+**Tạo** (`POST`): biên dịch câu (sai thì 400, không ghi gì; câu mang byte NUL hay UTF-8 hỏng cũng là câu sai, có `position`, vì PostgreSQL không cất được chúng), tính `now` **một lần** rồi đổi `earliest`, `latest` thành giờ tuyệt đối, kiểm trần hàng chờ, rồi **một giao dịch**: chèn `searches` và dòng kiểm toán `events.search` (vật là mã câu tìm; `detail` có `query`, `earliest`, `latest`). Không kiểm toán được thì không có câu tìm.
 
 **Nhận.** Mỗi `api` có semaphore (kênh dung lượng N) và một goroutine nhận; nó thức khi có câu mới ở chính bản đó và mỗi giây. Một giao dịch:
 
@@ -259,7 +259,7 @@ Chỉ chủ đọc được câu tìm và kết quả của mình. `searches.can
 
 ### 3.3 Tiến độ, huỷ, câu đã lưu
 
-`DELETE`: câu `queued` thành `canceled` ngay; câu `running` đặt `cancel_requested`, bản đang chạy thấy ở lần gia hạn kế (tối đa 1 giây), huỷ context, thư viện gửi lệnh huỷ tới ClickHouse. Đích: 3 giây sau, `system.processes` không còn câu đó. Câu `UPDATE` ghi `done` có `AND NOT cancel_requested`, nên lời huỷ tới sát lúc xong vẫn thắng. Huỷ một câu đã xong hay đã huỷ: 204, không thêm dòng kiểm toán.
+`DELETE`: câu `queued` thành `canceled` ngay; câu `running` đặt `cancel_requested`, bản đang chạy thấy ở lần gia hạn kế (tối đa 1 giây), huỷ context, thư viện gửi lệnh huỷ tới ClickHouse. Đích: 3 giây sau, `system.processes` không còn câu đó. Câu `UPDATE` ghi `done` có `AND NOT cancel_requested`, nên lời huỷ tới sát lúc xong vẫn thắng. Huỷ một câu đã xong hay đã huỷ: 204, không thêm dòng kiểm toán. ClickHouse treo (đã thử bằng `docker pause`) thì lần chạy chỉ thoát sau hạn đọc của thư viện, khoảng 5 giây; lời huỷ đã bền nên kết cục vẫn là `canceled`.
 
 **SSE.** `event: progress` ngay khi mở rồi mỗi giây với `{"state","rows_read","rows_total"}` đọc từ bảng; trạng thái cuối thì gửi `event: done` và đóng. Đường này là `Passive`: trang tự nối lại nó nên nó không kéo dài phiên. Tắt `api` thì mọi luồng đóng ngay (`http.Server.RegisterOnShutdown`). Mỗi lần ghi đặt hạn ghi 5 giây bằng `http.ResponseController`: trình duyệt không đọc thì luồng bị cắt. Mỗi `api` tối đa 200 luồng (luồng thứ 201: 503); mỗi luồng tối đa 5 phút, trình duyệt tự nối lại, và lần nối đó kiểm lại phiên (INV-09).
 
@@ -269,14 +269,20 @@ Chỉ chủ đọc được câu tìm và kết quả của mình. `searches.can
 
 | Đường | Quyền | Làm gì |
 |---|---|---|
-| `GET /search` | `events.search` | Ô câu, chọn khoảng giờ, câu đã lưu, 10 câu gần nhất của mình. `?q=&from=&to=` chỉ điền sẵn, không chạy |
-| `POST /search` | `events.search` | Tạo, 303 tới `/search/{id}`. Câu sai: trả lại trang, giữ nguyên chữ, chỉ đúng chỗ sai |
-| `GET /search/{id}` | `events.search` | Trạng thái, tiến độ, bảng, `?cursor=` lật trang, cờ kèm tên trần, "đường tính" |
+| `GET /search` | `events.search` | Ô câu, chọn khoảng giờ, câu đã lưu, 10 câu gần nhất của mình (bỏ câu đã xong mà nay không còn được xem). `?q=&from=&to=` chỉ điền sẵn, không chạy |
+| `POST /search` | `events.search` | Tạo, 303 tới `/search/{id}`. Câu sai: trả lại trang, giữ nguyên chữ, tô đúng chỗ sai ngay trong câu. Thân tối đa 32 KiB (câu 8 KiB mã hoá kiểu form dài gấp ba) |
+| `GET /search/{id}` | `events.search` | Trạng thái, tiến độ, bảng, `?cursor=` số trang (không ký: gói `search` kiểm quyền ở mọi lần đọc), cờ kèm tên trần, "đường tính", form sửa rồi chạy lại đúng khoảng đó |
 | `POST /search/{id}/cancel` | `events.search` | Huỷ |
-| `POST /saved-searches`, `POST /saved-searches/{id}/delete` | `events.search` | Lưu, xoá |
+| `POST /saved-searches`, `POST /saved-searches/{id}/delete` | `events.search` | Lưu, xoá. Form lưu gửi **mã câu** và tên, máy chủ đọc câu từ kho: chữ của câu không đi vòng qua trình duyệt |
 | `GET /events/{event_id}?time=` | `events.search` | Một sự kiện (mục 3.10) |
 
 Khoảng giờ: 15 phút, 1 giờ, 24 giờ (mặc định), 7 ngày, 30 ngày, hay tự chọn (`datetime-local` theo múi giờ của bản cài). Tắt JavaScript thì `<noscript><meta http-equiv="refresh" content="2"></noscript>` làm trang tự hỏi lại; bật JavaScript thì `/static/search.js` mở `EventSource`, cập nhật `<progress>`, xong thì tải lại. Kho chết: trang tìm kiếm nói "kho sự kiện đang không trả lời", `/alerts` vẫn dùng được. Mục "Tìm kiếm" chỉ hiện khi có quyền; gõ thẳng URL thì 403.
+
+Ba điều chốt lúc làm (ticket 16):
+
+- **Chữ đọc từ kho hay từ địa chỉ đều qua bộ lọc ký tự giấu mặt, kể cả khi điền vào ô câu.** Chỉ chữ vừa gõ trong chính yêu cầu đó (form bị từ chối) được trả lại nguyên văn. Cái mất: câu có emoji kèm bộ chọn biến thể, khi chạy lại từ ô điền sẵn, sẽ tìm chuỗi `⟨U+FE0F⟩`.
+- **Sau khi bấm Huỷ mà câu chưa dừng,** trang ghi "đang huỷ" và bỏ nút Huỷ (`search.Search.Canceling`).
+- **Cột `time` của bảng in theo múi giờ của bản cài, kèm độ lệch** (ADR-0048). REST và `siemctl` vẫn trả UTC.
 
 ### 3.5 Ngôn ngữ: phép so
 
@@ -648,7 +654,8 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Kho chết; kết quả mất | `TestSearch_StoreDown_INV06`, `TestSearch_ResultLost_INV06` | 14 |
 | Huỷ tới ClickHouse; chủ và người khác | `TestSearch_CancelReachesClickHouse_T08`, `TestSearch_CancelOwnerOnly_Nano17` | 15 |
 | Giết `api`; PostgreSQL chết; SSE chậm; hạn và trần | `TestSearch_APIKilled`, `TestSSE_SlowReader`, `TestSearch_ExpiryAndCap_INV10` | 15 |
-| Trang: chuỗi độc, không JavaScript, quyền | `TestWeb_EvilStrings_T04`, `TestWeb_WorksWithoutScript` | 16, 17 |
+| Trang: chuỗi độc, không JavaScript, quyền | `TestWeb_EvilStrings_T04_Search`, `TestWeb_SearchWithoutScript`, `TestWeb_SearchNeedsPermission`, `TestWeb_SearchRefused` | 16 |
+| Trang sự kiện: chuỗi độc, phạm vi | tên viết cùng mã | 17 |
 | Trình duyệt thật đi hết đường | `TestE2E_BrowserPath` | 17 |
 | Mỗi phép so, mỗi hàm một bảng ca | bảng ca tên `_INV08`; `FuzzCompile`, `FuzzEval` | 18, 19 |
 | Lệnh dòng, lệnh gom | `TestSearch_SortHeadWholeRange_Nano10`, `TestSearch_StatsOverLimit_INV10`, benchmark `rex` 1 triệu dòng | 20, 21 |

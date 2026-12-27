@@ -131,7 +131,7 @@ func newHandlerOn(t *testing.T, f *fakeAuth, reg prometheus.Registerer) *api.Han
 		f.sessions = map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}
 	}
 	site, err := web.New(web.Config{
-		Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, InstallID: install, Metrics: reg,
+		Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{}, InstallID: install, Metrics: reg,
 		Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -543,7 +543,7 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 		t.Errorf("cookie của bản cài khác được nhận: %d", w.Code)
 	}
 	site, err := web.New(web.Config{
-		Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{},
+		Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 		InstallID: uuid.MustParse("0a1b2c3d-0000-4000-8000-000000000000"),
 		Metrics:   prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})

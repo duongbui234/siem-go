@@ -1,0 +1,70 @@
+{{define "head" -}}
+{{- if .Pending}}
+<noscript><meta http-equiv="refresh" content="2"></noscript>
+<script src="/static/search.js" defer></script>
+{{- end}}
+{{- end}}
+{{define "content" -}}
+{{- with .Notice}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{- if .Saved}}
+<p class="notice" role="status">Đã lưu câu này.</p>
+{{- end}}
+<p><a href="/search">← Trang tìm kiếm</a></p>
+<p class="summary"><strong id="state">{{.State}}</strong> · {{.Window}}</p>
+{{- if .Pending}}
+<div id="progress" data-events="{{.Events}}"{{if .Canceling}} data-canceling="true"{{end}}>
+<p id="counts">{{if .Total}}đã đọc {{.Read}} / {{.Total}} dòng{{end}}</p>
+<progress{{if .Total}} max="{{.Total}}" value="{{.Read}}"{{end}}></progress>
+</div>
+{{- if not .Canceling}}
+<form method="post" action="/search/{{.ID}}/cancel"><p><button type="submit">Huỷ</button></p></form>
+{{- end}}
+{{- end}}
+{{- with .Gone}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{- with .Detail}}
+<pre class="copy">{{.}}</pre>
+{{- end}}
+{{- if .Done}}
+<p class="asof">Đường tính: {{.Path}} · {{len .Rows}} dòng ở trang này</p>
+{{- with .Partial}}
+<div class="notice" role="alert">
+<p>Chưa đủ:</p>
+<ul>
+{{- range .}}
+<li><code>{{.Name}}</code>: {{.Why}}</li>
+{{- end}}
+</ul>
+</div>
+{{- end}}
+{{- if .Rows}}
+<div class="scroll">
+<table class="results">
+<thead><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Không có dòng nào khớp.</p>
+{{- end}}
+{{- if or .Prev .Next}}
+<p class="pager">{{with .First}}<a href="{{.}}">← Trang đầu</a>{{end}}{{with .Prev}} <a href="{{.}}">← Trang trước</a>{{end}}{{with .Next}} <a href="{{.}}">Trang sau →</a>{{end}}</p>
+{{- end}}
+<h2>Lưu câu này</h2>
+<form class="stack" method="post" action="/saved-searches">
+<input type="hidden" name="search" value="{{.ID}}">
+<label for="name">Tên</label>
+<input id="name" name="name" value="{{.Name}}" required>
+<button type="submit">Lưu</button>
+</form>
+{{- end}}
+<h2>Sửa rồi chạy lại</h2>
+{{template "searchform" .Form}}
+{{- end}}

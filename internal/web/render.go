@@ -24,14 +24,21 @@ import (
 var files embed.FS
 
 // pages là các mẫu đã phân tích, mỗi trang một bộ riêng ghép với khung chung.
-type pages struct{ alert, alerts, login, me, message *template.Template }
+type pages struct{ alert, alerts, login, me, message, search, result *template.Template }
 
 // view là dữ liệu của khung chung.
 type view struct {
 	Title string
-	User  string // tên đăng nhập; rỗng thì thanh đầu không có phần của người dùng
-	Data  any    // dữ liệu của riêng trang
+	Who   auth.Principal // người đang xem; zero thì thanh đầu không có phần của người dùng
+	Data  any            // dữ liệu của riêng trang
 }
+
+// User trả tên đăng nhập hiện ở thanh đầu, hay rỗng khi chưa đăng nhập.
+func (v view) User() string { return v.Who.Actor }
+
+// CanSearch cho biết thanh đầu có mục tìm kiếm không. Ẩn mục là cho đỡ rối, không phải phép bảo vệ: đường /search tự
+// kiểm quyền.
+func (v view) CanSearch() bool { return v.Who.Allows(auth.EventsSearch) }
 
 // parsePages phân tích mọi mẫu lúc khởi động. missingkey=error để một tên viết sai thành lỗi thấy được thay vì một
 // chỗ trống trong trang.
@@ -39,8 +46,13 @@ func parsePages() (pages, error) {
 	var p pages
 	for name, out := range map[string]**template.Template{
 		"alert": &p.alert, "alerts": &p.alerts, "login": &p.login, "me": &p.me, "message": &p.message,
+		"search": &p.search, "result": &p.result,
 	} {
-		t, err := template.New(name).Option("missingkey=error").ParseFS(files, "templates/layout.html", "templates/"+name+".html")
+		parts := []string{"templates/layout.html", "templates/" + name + ".html"}
+		if name == "search" || name == "result" {
+			parts = append(parts, "templates/searchform.html") // hai trang dùng chung một form
+		}
+		t, err := template.New(name).Option("missingkey=error").ParseFS(files, parts...)
 		if err != nil {
 			return pages{}, fmt.Errorf("parse page %s: %w", name, err)
 		}

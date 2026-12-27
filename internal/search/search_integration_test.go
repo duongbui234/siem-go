@@ -686,6 +686,10 @@ func TestSearch_CancelReachesClickHouse_T08(t *testing.T) {
 	if err := w.svc.Cancel(t.Context(), by, s.ID, from); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
+	// Ngay sau lời huỷ, câu có thể còn đang chạy: người đọc phải thấy là đã huỷ rồi, đang chờ dừng.
+	if got, err := w.svc.Get(t.Context(), by, s.ID); err != nil || got.State == search.Running && !got.Canceling {
+		t.Errorf("Get sau khi huỷ = %s canceling %v, %v", got.State, got.Canceling, err)
+	}
 	eventually(t, 3*time.Second, "ClickHouse bỏ câu đã huỷ (T-08)", func() bool { return w.atStore(t) == "0" })
 	got := w.wait(t, by, s.ID)
 	if got.State != search.Canceled || got.FinishedAt.IsZero() {
@@ -981,5 +985,76 @@ func TestSearch_Saved(t *testing.T) {
 	}
 	if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE action = 'search.unsave' AND actor = 'truc-1'"); n != 1 {
 		t.Errorf("%d dòng search.unsave, muốn 1", n)
+	}
+}
+
+// TestSearch_QueryNotText: câu mang byte NUL hay UTF-8 hỏng bị từ chối như một câu sai, chỉ đúng byte đó, khi đặt
+// cũng như khi lưu. Không kiểm ở đây thì PostgreSQL là chỗ từ chối (cột text không cất được hai thứ đó), và người gọi
+// nhận "lỗi trong máy chủ" cho một câu do chính họ viết.
+func TestSearch_QueryNotText(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	me := w.user(t, "truc-1", auth.RoleAnalyst, nil)
+	for name, q := range map[string]string{
+		"byte NUL":   "user.name=\"a\x00b\"",
+		"UTF-8 hỏng": "user.name=\"a\xffb\"",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, created := w.svc.Create(t.Context(), me, search.Request{Query: q}, from)
+			_, saved := w.svc.Save(t.Context(), me, name, q, from)
+			for step, err := range map[string]error{"đặt": created, "lưu": saved} {
+				var syntax *query.SyntaxError
+				if !errors.As(err, &syntax) || syntax.Pos != 12 {
+					t.Errorf("%s = %v, muốn lỗi cú pháp ở byte 12", step, err)
+				}
+			}
+		})
+	}
+}
+
+// TestSearch_Recent: danh sách câu gần đây chỉ có câu của chính người hỏi, mới trước, không quá n; câu đã xong mà họ
+// không còn thấy được nguồn nó đã đọc thì không còn ở đó, như khi mở thẳng nó.
+func TestSearch_Recent(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.seed(t, 30)
+	me := w.user(t, "truc-2", auth.RoleAnalyst, []string{"web-01", "db-01"})
+	other := w.user(t, "truc-3", auth.RoleAnalyst, nil)
+	w.start(t)
+	first := w.done(t, me, "user.name=u1")
+	w.done(t, other, "user.name=u2")
+	second := w.create(t, me, "user.name=u3")
+	w.wait(t, me, second.ID)
+
+	// recent trả câu của các dòng trong danh sách.
+	recent := func(by auth.Principal, n int) []string {
+		t.Helper()
+		all, err := w.svc.Recent(t.Context(), by, n)
+		if err != nil {
+			t.Fatalf("Recent: %v", err)
+		}
+		var out []string
+		for _, s := range all {
+			if s.CreatedAt.IsZero() || !s.Earliest.Before(s.Latest) || s.State != search.Done {
+				t.Errorf("dòng thiếu thông tin: %+v", s)
+			}
+			out = append(out, s.Query)
+		}
+		return out
+	}
+	if got := recent(me, 10); !slices.Equal(got, []string{"user.name=u3", "user.name=u1"}) {
+		t.Errorf("Recent = %q", got)
+	}
+	if got := recent(me, 1); !slices.Equal(got, []string{"user.name=u3"}) {
+		t.Errorf("Recent(1) = %q", got)
+	}
+	// Mất một nguồn: cả hai câu đã đọc nguồn đó đều biến khỏi danh sách.
+	w.exec(t, "UPDATE siem.roles SET source_ids = '{db-01}' WHERE role_id = 'r-truc-2'")
+	narrowed := w.who(t, me.UserID)
+	if _, err := w.svc.Get(t.Context(), narrowed, first.ID); !errors.Is(err, search.ErrNotFound) {
+		t.Fatalf("Get sau khi mất nguồn = %v", err)
+	}
+	if got := recent(narrowed, 10); len(got) != 0 {
+		t.Errorf("Recent sau khi mất nguồn = %q", got)
 	}
 }

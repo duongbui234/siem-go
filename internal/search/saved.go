@@ -15,7 +15,6 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
-	"github.com/duongbui234/siem-go/internal/query"
 )
 
 // Câu đã lưu (LLD 08 mục 3.3): một người đặt tên cho một câu hay dùng. Chỉ lưu tên và câu, không lưu khoảng giờ hay kết
@@ -58,7 +57,7 @@ func (s *Service) Save(ctx context.Context, by auth.Principal, name, q string, f
 	if name == "" || len(name) > maxSavedName || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
 		return Saved{}, ErrSavedName
 	}
-	if _, err := query.Compile(q); err != nil {
+	if err := checkQuery(q); err != nil {
 		return Saved{}, err
 	}
 	out := Saved{ID: uuid.Must(uuid.NewV7()), Name: name, Query: q}

@@ -64,3 +64,21 @@ pre.copy { white-space: pre-wrap; overflow-wrap: anywhere; margin: .2rem 0; padd
 .close fieldset { display: grid; gap: .3rem; border: 1px solid var(--line); border-radius: .4rem; }
 .close button { justify-self: start; }
 .close textarea { width: 100%; }
+
+/* Trang tìm kiếm. */
+.search { display: grid; gap: .4rem; }
+.search textarea { width: 100%; font-family: ui-monospace, monospace; }
+.search .when { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.search .when span { white-space: nowrap; }
+.search button { justify-self: start; }
+progress { width: 100%; max-width: 34rem; }
+/* Câu và ô kết quả là chữ của người viết câu và người gửi log: dài không dấu cách cũng phải ngắt được. */
+.searches, .results { width: 100%; border-collapse: collapse; }
+.searches th, .searches td, .results th, .results td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid var(--line); }
+.searches td { overflow-wrap: anywhere; }
+.searches form { margin: 0; }
+/* Bảng kết quả có số cột không biết trước: rộng quá thì cuộn ngang trong khung của nó, không đẩy cả trang. */
+.scroll { overflow-x: auto; }
+.results td { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 6rem; max-width: 36rem; }
+.results th { white-space: nowrap; }
+mark { background: #c60; color: #fff; }

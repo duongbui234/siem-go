@@ -90,7 +90,7 @@ func (s *Site) mePage(w http.ResponseWriter, r *http.Request, who auth.Principal
 		data.Others = data.Others || !x.Current
 		data.Sessions = append(data.Sessions, row)
 	}
-	s.render(w, r, status, s.pages.me, view{Title: "Của tôi", User: who.Actor, Data: data})
+	s.render(w, r, status, s.pages.me, view{Title: "Của tôi", Who: who, Data: data})
 }
 
 // changePassword là POST /me/password. Đổi xong thì nhận cookie của phiên mới rồi chuyển về /me, nên tải lại trang

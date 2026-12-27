@@ -30,21 +30,25 @@ import (
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/health"
+	installpkg "github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/query"
+	"github.com/duongbui234/siem-go/internal/search"
 	"github.com/duongbui234/siem-go/internal/web"
 )
 
 // Seam: trình duyệt → api.Handler → web → auth → PostgreSQL thật, đăng nhập bằng siem_api, qua một proxy để cắt được.
 
-// stack là cổng có trang web trên một database đã migrate, có truc-1 (analyst).
+// stack là cổng có trang web trên một database đã migrate, có truc-1 (analyst). searches chỉ chạy câu khi bài gọi Run.
 type stack struct {
 	handler *api.Handler
 	admin   *pgxpool.Pool // tài khoản quản trị, không qua proxy
 	store   *auth.Store   // người và vai trò, bằng tài khoản quản trị
 	proxy   *testkit.Proxy
+
+	searches *search.Service
 }
 
 // newStack dựng stack.
@@ -77,18 +81,30 @@ func newStack(t *testing.T) stack {
 	}
 	t.Cleanup(pool.Close)
 	folder := audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler))
-	site, err := web.New(web.Config{
-		Auth: auth.NewAuthenticator(pool, folder), Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool),
-		History: audit.NewReader(pool), InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
+	keys := auth.NewAuthenticator(pool, folder)
+	limits := search.DefaultLimits(installpkg.Lab)
+	limits.PageRows = 2 // ba sự kiện của kho giả thành hai trang
+	searches, err := search.New(search.Config{
+		DB: pool, Store: query.Store{Scanner: threeEvents{}}, Owners: keys, Limits: limits,
+		Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := api.NewHandler(api.HandlerConfig{Web: site, Alerts: emptyStore{}, Triage: emptyStore{}, Denials: folder, Log: slog.New(slog.DiscardHandler)})
+	site, err := web.New(web.Config{
+		Auth: keys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), History: audit.NewReader(pool),
+		Searches: searches, InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return stack{handler: h, admin: admin, store: store, proxy: proxy}
+	h, err := api.NewHandler(api.HandlerConfig{
+		Web: site, Alerts: emptyStore{}, Triage: emptyStore{}, Searches: searches, Denials: folder, Log: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stack{handler: h, admin: admin, store: store, proxy: proxy, searches: searches}
 }
 
 // login đăng nhập truc-1 qua form và trả cách gắn cookie phiên vào yêu cầu sau.
@@ -266,7 +282,7 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 			return web.New(web.Config{
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), InstallID: identity.ID,
-				Metrics: deps.Metrics, Log: deps.Log,
+				Searches: deps.Searches, Metrics: deps.Metrics, Log: deps.Log,
 			})
 		},
 	}, slog.New(slog.DiscardHandler), metrics)
@@ -688,7 +704,7 @@ func TestWeb_TimeZoneFromInstall(t *testing.T) {
 	}
 }
 
-// noEvents là kho sự kiện rỗng: api đòi một kho để khởi động, còn các bài của trang web không đặt câu tìm nào.
+// noEvents là kho sự kiện rỗng: api đòi một kho để khởi động, còn các bài dựng cả target không đặt câu tìm nào.
 func noEvents(func(bool)) (api.EventStore, error) {
 	return api.EventStore{Store: query.Store{Scanner: emptyScanner{}}, Close: func() error { return nil }}, nil
 }
@@ -699,4 +715,114 @@ type emptyScanner struct{}
 // Scan cài query.Scanner.
 func (emptyScanner) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, error] {
 	return func(func(query.Row, error) bool) {}
+}
+
+// threeEvents là kho có ba sự kiện, đủ để kết quả phải lật trang.
+type threeEvents struct{}
+
+// Scan cài query.Scanner.
+func (threeEvents) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, error] {
+	return func(yield func(query.Row, error) bool) {
+		for i := range 3 {
+			row := query.Row{Time: time.Now().Add(-time.Duration(i+1) * time.Minute)}
+			row.Values[query.FieldEventID] = strconv.Itoa(i) // bộ tính khử trùng theo mã sự kiện
+			if !yield(row, nil) {
+				return
+			}
+		}
+	}
+}
+
+// TestWeb_SearchWithoutScript đi hết đường của một trình duyệt tắt JavaScript trên PostgreSQL thật, bằng siem_api: đặt
+// câu, huỷ câu đang chờ, đặt câu khác, hỏi lại trang như thẻ meta bảo tới khi có bảng, lật trang, lưu câu rồi thấy nó
+// cùng câu gần đây ở trang tìm, và xoá câu đã lưu.
+func TestWeb_SearchWithoutScript(t *testing.T) {
+	t.Parallel()
+	s := newStack(t)
+	cookie := s.login(t)
+	// get đọc một trang và đòi 200.
+	get := func(target string) (*html.Node, string) {
+		t.Helper()
+		code, doc, body := page(t, withCookie{s.handler, cookie}, target)
+		if code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", target, code, body)
+		}
+		return doc, body
+	}
+	// post gửi form và trả nơi được chuyển tới.
+	post := func(target string, form url.Values) string {
+		t.Helper()
+		w := serve(s.handler, request(t, http.MethodPost, target, form, cookie))
+		if w.Code != http.StatusSeeOther {
+			t.Fatalf("POST %s = %d %s", target, w.Code, w.Body)
+		}
+		return w.Header().Get("Location")
+	}
+
+	queued := post("/search", url.Values{"q": {"*"}, "range": {"1h"}})
+	doc, body := get(queued)
+	if !strings.Contains(body, `http-equiv="refresh"`) || !strings.Contains(mainText(doc), "đang chờ") {
+		t.Fatalf("câu chưa ai chạy: %s", body)
+	}
+	if to := post(queued+"/cancel", url.Values{}); to != queued {
+		t.Fatalf("huỷ chuyển tới %q", to)
+	}
+	if doc, body = get(queued); !strings.Contains(mainText(doc), "đã huỷ") || strings.Contains(body, "http-equiv") {
+		t.Errorf("sau khi huỷ: %s", body)
+	}
+
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- s.searches.Run(ctx) }()
+	t.Cleanup(func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Errorf("Run = %v", err)
+		}
+	})
+
+	result := post("/search", url.Values{"q": {"*"}, "range": {"1h"}})
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if doc, body = get(result); !strings.Contains(body, "http-equiv") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("câu không xong: %s", body)
+		}
+	}
+	if got := rows(doc); len(got) != 2 || !slices.Contains(hrefs(doc), result+"?cursor=1") {
+		t.Fatalf("trang đầu: %d dòng, %q: %s", len(got), hrefs(doc), body)
+	}
+	if doc, body = get(result + "?cursor=1"); len(rows(doc)) != 1 {
+		t.Errorf("trang hai: %s", body)
+	}
+
+	id := strings.TrimPrefix(result, "/search/")
+	if to := post("/saved-searches", url.Values{"search": {id}, "name": {"mọi sự kiện"}}); to != result+"?saved=1" {
+		t.Errorf("lưu chuyển tới %q", to)
+	}
+	doc, body = get("/search")
+	if !strings.Contains(mainText(doc), "mọi sự kiện") || !slices.Contains(hrefs(doc), result) || !slices.Contains(hrefs(doc), queued) {
+		t.Errorf("trang tìm thiếu câu lưu hay câu gần đây: %s", body)
+	}
+	remove := forms(doc)[1] // form đầu là form tìm
+	if to := post(remove, url.Values{}); to != "/search" {
+		t.Errorf("xoá %s chuyển tới %q", remove, to)
+	}
+	if doc, body = get("/search"); !strings.Contains(mainText(doc), "Chưa lưu câu nào") {
+		t.Errorf("sau khi xoá: %s", body)
+	}
+}
+
+// withCookie gắn phiên vào mọi yêu cầu trước khi đưa cho handler, để dùng được hàm page của bài giả.
+type withCookie struct {
+	next   http.Handler
+	cookie func(*http.Request)
+}
+
+// ServeHTTP cài http.Handler: bỏ cookie giả của hàm page và gắn cookie thật.
+func (h withCookie) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r.Header.Del("Cookie")
+	h.cookie(r)
+	h.next.ServeHTTP(w, r)
 }

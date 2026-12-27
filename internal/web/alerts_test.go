@@ -111,7 +111,7 @@ func webHandler(t *testing.T, store *fakeAlerts, triage *fakeTriage, history *fa
 	t.Helper()
 	f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Auth: f, Alerts: store, Triage: triage, History: history, InstallID: install, Metrics: prometheus.NewRegistry(),
+		Auth: f, Alerts: store, Triage: triage, History: history, Searches: &fakeSearches{}, InstallID: install, Metrics: prometheus.NewRegistry(),
 		Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {

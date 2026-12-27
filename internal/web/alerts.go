@@ -169,7 +169,7 @@ func severityLabel(s alert.Severity) string {
 // alertList là GET /alerts.
 func (s *Site) alertList(w http.ResponseWriter, r *http.Request, who auth.Principal) {
 	s.listPage(w, r, who, true, "layout", func(data listData) any {
-		return view{Title: "Cảnh báo", User: who.Actor, Data: data}
+		return view{Title: "Cảnh báo", Who: who, Data: data}
 	})
 }
 
@@ -186,7 +186,7 @@ func (s *Site) listPage(w http.ResponseWriter, r *http.Request, who auth.Princip
 	q, ok := parseListQuery(r.URL.RawQuery, paged)
 	if !ok {
 		s.render(w, r, http.StatusBadRequest, s.pages.message,
-			view{Title: "Địa chỉ không đúng", User: who.Actor, Data: "Không có danh sách nào ứng với địa chỉ này."})
+			view{Title: "Địa chỉ không đúng", Who: who, Data: "Không có danh sách nào ứng với địa chỉ này."})
 		return
 	}
 	data, err := s.readList(r.Context(), who, q)

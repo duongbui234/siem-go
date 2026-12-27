@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -196,6 +197,7 @@ type Search struct {
 	Path                 string    // query.PathClickHouse hay query.PathGo; rỗng khi chưa xong
 	Partial              []string  // các cờ query.Flag…; rỗng là đủ
 	ErrorCode, ErrorText string    // chỉ khi failed
+	Canceling            bool      // đã có lời huỷ mà câu chưa dừng hẳn
 
 	// Phần để kiểm quyền và chia trang, không ra ngoài gói.
 	sources    []string // nguồn được đọc lúc chạy; nil là mọi nguồn
@@ -241,6 +243,21 @@ func parseTime(s, def string, now time.Time) (time.Time, bool) {
 	return t, true
 }
 
+// checkQuery là phép kiểm một câu trước khi cất nó, dùng khi đặt và khi lưu: q phải là chữ mà PostgreSQL cất được
+// (UTF-8 đúng, không byte NUL), rồi phải biên dịch được. Ngôn ngữ truy vấn thì nhận mọi byte trong chuỗi, nên thiếu
+// vế đầu là câu đó đi tới tận PostgreSQL và người gọi nhận "lỗi trong máy chủ". Lỗi luôn là *query.SyntaxError.
+func checkQuery(q string) error {
+	for i := 0; i < len(q); {
+		r, n := utf8.DecodeRuneInString(q[i:])
+		if r == 0 || r == utf8.RuneError && n == 1 { // n == 1 phân biệt byte hỏng với chữ U+FFFD viết thật
+			return &query.SyntaxError{Pos: i, Msg: "the query holds a byte that is not text", Hint: "remove the NUL or broken byte"}
+		}
+		i += n
+	}
+	_, err := query.Compile(q)
+	return err
+}
+
 // insertSearch thêm một câu ở trạng thái chờ.
 const insertSearch = `INSERT INTO siem.searches (search_id, user_id, key_id, query, earliest, latest)
 VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at`
@@ -254,7 +271,7 @@ const countWaiting = `SELECT count(*), count(*) FILTER (WHERE user_id = $1) FROM
 // Một giao dịch làm cả ba việc: kiểm trần hàng chờ (ErrQueueFull), thêm câu, ghi kiểm toán có nguyên câu. Không kiểm
 // toán được thì không có câu tìm. Lỗi khác là *TimeError, ErrBadRange, hay lỗi của PostgreSQL.
 func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, from Origin) (Search, error) {
-	if _, err := query.Compile(req.Query); err != nil {
+	if err := checkQuery(req.Query); err != nil {
 		return Search{}, err
 	}
 	now := s.now().Truncate(time.Millisecond)
@@ -303,7 +320,8 @@ func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, fr
 
 // selectSearch đọc một câu của đúng người hỏi.
 const selectSearch = `SELECT state, query, earliest, latest, created_at, finished_at, rows_read, rows_total, path, partial,
-    error_code, error_detail, source_ids, reads_audit, columns, coalesce(result_rows, 0)
+    error_code, error_detail, source_ids, reads_audit, columns, coalesce(result_rows, 0),
+    cancel_requested AND state IN ('queued', 'running')
 FROM siem.searches WHERE search_id = $1 AND user_id = $2`
 
 // Get trả câu id của by. Chỉ chủ đọc được câu của mình. Câu đã xong mà by không còn thấy được những nguồn nó đã đọc,
@@ -313,7 +331,7 @@ func (s *Service) Get(ctx context.Context, by auth.Principal, id uuid.UUID) (Sea
 	var finished *time.Time
 	err := s.cfg.DB.QueryRow(ctx, selectSearch, id, by.UserID).Scan(&out.State, &out.Query, &out.Earliest, &out.Latest, &out.CreatedAt,
 		&finished, &out.RowsRead, &out.RowsTotal, &out.Path, &out.Partial, &out.ErrorCode, &out.ErrorText, &out.sources, &out.readsAudit,
-		&out.columns, &out.rows)
+		&out.columns, &out.rows, &out.Canceling)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Search{}, ErrNotFound
@@ -341,6 +359,35 @@ func visible(by auth.Principal, sources []string, readsAudit bool) bool {
 		return true
 	}
 	return by.Scope.Covers(sources)
+}
+
+// recentSearches đọc các câu mới nhất của một người; chỉ mục searches_user_idx phục vụ đúng thứ tự này.
+const recentSearches = `SELECT search_id, state, query, earliest, latest, created_at, source_ids, reads_audit
+FROM siem.searches WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`
+
+// Recent trả tối đa n câu mới nhất của by, mới trước, cho trang tìm kiếm. Mỗi câu chỉ có ID, State, Query, Earliest,
+// Latest và CreatedAt. Câu đã xong mà by không còn thấy được những nguồn nó đã đọc bị bỏ ra, như Get trả ErrNotFound
+// cho nó (INV-09), nên danh sách có thể ngắn hơn n dù còn câu cũ hơn. Lỗi là của PostgreSQL.
+func (s *Service) Recent(ctx context.Context, by auth.Principal, n int) ([]Search, error) {
+	rows, err := s.cfg.DB.Query(ctx, recentSearches, by.UserID, n)
+	if err != nil {
+		return nil, fmt.Errorf("list recent searches: %w", err)
+	}
+	defer rows.Close()
+	var out []Search
+	for rows.Next() {
+		var x Search
+		if err := rows.Scan(&x.ID, &x.State, &x.Query, &x.Earliest, &x.Latest, &x.CreatedAt, &x.sources, &x.readsAudit); err != nil {
+			return nil, fmt.Errorf("list recent searches: %w", err)
+		}
+		if x.State != Done || visible(by, x.sources, x.readsAudit) {
+			out = append(out, x)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list recent searches: %w", err)
+	}
+	return out, nil
 }
 
 // Page là một trang kết quả.

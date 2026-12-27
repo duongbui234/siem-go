@@ -84,6 +84,8 @@ type WebDeps struct {
 	Denials *audit.Folder         // chung với phần kiểm quyền, để trần của dòng "bị từ chối" là của cả tiến trình
 	Metrics prometheus.Registerer // nơi phần trang đăng ký metric của nó
 	Log     *slog.Logger
+	// Searches là dịch vụ câu tìm mà target đang chạy, cùng một cái với REST.
+	Searches *search.Service
 }
 
 // validate kiểm cấu hình trong New, trước khi mở cổng hay kết nối nào. Gom mọi trường thiếu vào một
@@ -183,7 +185,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	var web Web
 	if cfg.Web != nil {
-		if web, err = cfg.Web(WebDeps{DB: pool, Denials: s.denials, Metrics: reg, Log: log}); err != nil {
+		if web, err = cfg.Web(WebDeps{DB: pool, Denials: s.denials, Metrics: reg, Log: log, Searches: s.searches}); err != nil {
 			return nil, fmt.Errorf("build the web pages: %w", err)
 		}
 	}

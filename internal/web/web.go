@@ -27,6 +27,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/search"
 )
 
 const (
@@ -77,6 +78,13 @@ type Alerts interface {
 	Get(ctx context.Context, scope contract.Scope, id string) (alert.Alert, error)
 }
 
+// Searches là phần câu tìm mà trang cần: đúng các việc của REST, thêm danh sách câu gần đây. *search.Service cài nó.
+type Searches interface {
+	api.Searches
+	// Recent trả tối đa n câu mới nhất của by, mới trước.
+	Recent(ctx context.Context, by auth.Principal, n int) ([]search.Search, error)
+}
+
 // Config là phụ thuộc của Site. Mọi trường bắt buộc.
 type Config struct {
 	Auth Auth
@@ -86,6 +94,8 @@ type Config struct {
 	Triage api.Triage
 	// History nói ai đã đóng một cảnh báo.
 	History History
+	// Searches đặt và đọc câu tìm: cùng một dịch vụ với REST.
+	Searches Searches
 	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
 	InstallID uuid.UUID
 	// Metrics nhận siem_login_total.
@@ -95,30 +105,32 @@ type Config struct {
 
 // Site là phần trang của cổng api; nó cài api.Web. Dùng đồng thời được.
 type Site struct {
-	auth    Auth
-	alerts  Alerts
-	triage  api.Triage
-	history History
-	log     *slog.Logger
-	cookie  string // tên cookie phiên
-	logins  *prometheus.CounterVec
-	pages   pages
-	assets  map[string]asset // tên tệp dưới /static/
+	auth     Auth
+	alerts   Alerts
+	triage   api.Triage
+	history  History
+	searches Searches
+	log      *slog.Logger
+	cookie   string // tên cookie phiên
+	logins   *prometheus.CounterVec
+	pages    pages
+	assets   map[string]asset // tên tệp dưới /static/
 }
 
 var (
-	_ api.Web = (*Site)(nil)
-	_ Auth    = (*auth.Authenticator)(nil)
-	_ Alerts  = (*alert.Store)(nil)
-	_ History = audit.Reader{}
+	_ api.Web  = (*Site)(nil)
+	_ Auth     = (*auth.Authenticator)(nil)
+	_ Alerts   = (*alert.Store)(nil)
+	_ History  = audit.Reader{}
+	_ Searches = (*search.Service)(nil)
 )
 
 // New đọc các mẫu và tệp tĩnh nhúng trong binary. Lỗi khi thiếu phụ thuộc hay mẫu viết sai, tức lúc khởi động chứ
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
-	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Triage == nil || cfg.History == nil || cfg.Metrics == nil ||
-		cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, Alerts, Triage, History, InstallID, Metrics and Log are required")
+	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Triage == nil || cfg.History == nil || cfg.Searches == nil ||
+		cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
+		return nil, errors.New("web: Auth, Alerts, Triage, History, Searches, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -136,7 +148,7 @@ func New(cfg Config) (*Site, error) {
 		return nil, fmt.Errorf("register login metric: %w", err)
 	}
 	return &Site{
-		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, log: cfg.Log,
+		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, searches: cfg.Searches, log: cfg.Log,
 		cookie: cookieName(cfg.InstallID), logins: logins, pages: p, assets: a,
 	}, nil
 }
@@ -157,6 +169,12 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "GET /alerts/{id}", Perm: auth.AlertsRead, Handler: s.alertPage},
 		{Pattern: "POST /alerts/{id}/ack", Perm: auth.AlertsTriage, Action: api.ActionAlertAck, Handler: s.alertAck},
 		{Pattern: "POST /alerts/{id}/close", Perm: auth.AlertsTriage, Action: api.ActionAlertClose, Handler: s.alertClose},
+		{Pattern: "GET /search", Perm: auth.EventsSearch, Handler: s.searchPage},
+		{Pattern: "POST /search", Perm: auth.EventsSearch, Action: search.Action, Handler: s.searchCreate},
+		{Pattern: "GET /search/{id}", Perm: auth.EventsSearch, Handler: s.searchResult},
+		{Pattern: "POST /search/{id}/cancel", Perm: auth.EventsSearch, Action: search.CancelAction, Handler: s.searchCancel},
+		{Pattern: "POST /saved-searches", Perm: auth.EventsSearch, Action: search.SaveAction, Handler: s.searchSave},
+		{Pattern: "POST /saved-searches/{id}/delete", Perm: auth.EventsSearch, Action: search.UnsaveAction, Handler: s.searchUnsave},
 		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},
 		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, Handler: s.changePassword},
 		{Pattern: "POST /me/sessions/close", Perm: auth.SignedIn, Action: auth.ActionCloseSessions, Handler: s.closeSessions},

@@ -117,7 +117,7 @@ func (s *Site) showAlert(w http.ResponseWriter, r *http.Request, who auth.Princi
 	}
 	note := newTyped(tried.note) // chỉ ô chữ để sửa rồi gửi lại; ghi chú chỉ để xem (lostNote) vẫn qua bộ lọc
 	tried.note = note.slot
-	s.render(w, r, status, s.pages.alert, view{Title: a.RuleName, User: who.Actor, Data: detail(a, closedBy, who, tried)}, note)
+	s.render(w, r, status, s.pages.alert, view{Title: a.RuleName, Who: who, Data: detail(a, closedBy, who, tried)}, note)
 }
 
 // detail đổi một cảnh báo thành dữ liệu của trang, với những nút mà vai trò của who và trạng thái cho phép. Mọi giờ
@@ -159,7 +159,7 @@ func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) d
 // noAlert trả trang 404 của một cảnh báo.
 func (s *Site) noAlert(w http.ResponseWriter, r *http.Request, who auth.Principal) {
 	s.render(w, r, http.StatusNotFound, s.pages.message,
-		view{Title: "Không có", User: who.Actor, Data: "Không có cảnh báo này."})
+		view{Title: "Không có", Who: who, Data: "Không có cảnh báo này."})
 }
 
 // actor gói người đang đổi dữ liệu cho kiểm toán, như REST làm.
