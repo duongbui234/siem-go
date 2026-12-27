@@ -114,22 +114,39 @@ SELECT EXISTS (SELECT 1 FROM siem.users WHERE login = $1), attempt.user_id, atte
 FROM (SELECT 1) AS one LEFT JOIN attempt ON true`
 
 // Login kiểm mật khẩu của login rồi tạo một phiên. Phiên cùng dòng kiểm toán "auth.login" được ghi trong một giao
-// dịch, nên không có phiên nào không để lại dấu. Lần bị từ chối đi vào Denials, có trần.
+// dịch, nên không có phiên nào không để lại dấu.
 //
 // Lỗi: ErrDenied, ErrBusy, *ThrottledError, pgdb.ErrCommitUnknown (không biết phiên đã được tạo chưa; người gọi đăng
 // nhập lại), hay lỗi của PostgreSQL. Chặn tới khi xong hay ctx huỷ.
-func (a *Authenticator) Login(ctx context.Context, login string, password logging.Secret, from Origin) (_ Session, err error) {
+func (a *Authenticator) Login(ctx context.Context, login string, password logging.Secret, from Origin) (Session, error) {
 	login = NormaliseLogin(login)
+	var s Session
+	err := a.withPassword(ctx, "auth.login", login, password, from, func(account reserved) (err error) {
+		s, err = a.create(ctx, login, account.id, account.hash, from)
+		return err
+	})
+	if err != nil {
+		return Session{}, err
+	}
+	return s, nil
+}
 
+// withPassword là chỗ duy nhất một mật khẩu gõ vào được so với tài khoản: đăng nhập và đổi mật khẩu đi cùng đường,
+// cùng số đếm theo địa chỉ và theo tài khoản, cùng trần băm, nên không có lối nào đoán mật khẩu nhanh hơn lối kia.
+// Đúng thì gọi then, trong lúc vẫn giữ chỗ băm. Lần bị từ chối (kể cả ErrDenied do then trả) đi vào Denials dưới tên
+// action, có trần, và tính cho địa chỉ.
+func (a *Authenticator) withPassword(ctx context.Context, action, login string, password logging.Secret, from Origin,
+	then func(reserved) error,
+) (err error) {
 	// Địa chỉ đang phải chờ thì dừng ở đây: không chiếm chỗ băm, không đụng tài khoản nào.
 	giveBack, wait := a.addresses.Take(from.ClientIP)
 	if wait > 0 {
-		return Session{}, &ThrottledError{Wait: wait}
+		return &ThrottledError{Wait: wait}
 	}
 	var account reserved
 	defer func() {
 		if errors.Is(err, ErrDenied) {
-			a.denied(ctx, login, account.exists, from)
+			a.denied(ctx, action, login, account.exists, from)
 			return
 		}
 		giveBack() // đúng mật khẩu, hay không kiểm được: không tính cho địa chỉ
@@ -142,14 +159,14 @@ func (a *Authenticator) Login(ctx context.Context, login string, password loggin
 	case a.slots <- struct{}{}:
 		defer func() { <-a.slots }()
 	case <-timer.C:
-		return Session{}, ErrBusy
+		return ErrBusy
 	case <-ctx.Done():
-		return Session{}, ctx.Err()
+		return ctx.Err()
 	}
 
 	account, err = a.reserve(ctx, login)
 	if err != nil {
-		return Session{}, err
+		return err
 	}
 	stored := account.hash
 	if stored == "" {
@@ -157,15 +174,15 @@ func (a *Authenticator) Login(ctx context.Context, login string, password loggin
 	}
 	ok, err := VerifyPassword(stored, password)
 	if err != nil {
-		return Session{}, fmt.Errorf("check password of %q: %w", login, err) // chỉ khi dòng trong bảng bị sửa hỏng
+		return fmt.Errorf("check password of %q: %w", login, err) // chỉ khi dòng trong bảng bị sửa hỏng
 	}
 	if account.hash == "" || !ok {
-		return Session{}, ErrDenied
+		return ErrDenied
 	}
 	if a.afterVerify != nil {
 		a.afterVerify()
 	}
-	return a.create(ctx, login, account.id, account.hash, from)
+	return then(account)
 }
 
 // reserved là kết quả của một lần giữ chỗ.
@@ -200,15 +217,15 @@ func (a *Authenticator) reserve(ctx context.Context, login string) (reserved, er
 	return out, nil
 }
 
-// denied ghi một lần đăng nhập bị từ chối. Tên không có thật chỉ thành "unknown": người ta hay gõ nhầm mật khẩu vào ô
+// denied ghi một lần mật khẩu bị từ chối. Tên không có thật chỉ thành "unknown": người ta hay gõ nhầm mật khẩu vào ô
 // tên, và bảng kiểm toán không ai xoá được.
-func (a *Authenticator) denied(ctx context.Context, login string, exists bool, from Origin) {
+func (a *Authenticator) denied(ctx context.Context, action, login string, exists bool, from Origin) {
 	actor := "unknown"
 	if exists {
 		actor = login
 	}
 	a.denials.Denied(ctx, login, audit.Entry{
-		Actor: actor, Action: "auth.login", Object: actor, ClientIP: from.ClientIP, RequestID: from.RequestID,
+		Actor: actor, Action: action, Object: actor, ClientIP: from.ClientIP, RequestID: from.RequestID,
 	})
 }
 
@@ -216,15 +233,7 @@ func (a *Authenticator) denied(ctx context.Context, login string, exists bool, f
 // vẫn y nguyên và người chưa bị khoá; nó giữ khoá dòng tới COMMIT, nên đổi mật khẩu hay khoá chạy cùng lúc không chen
 // vào giữa.
 func (a *Authenticator) create(ctx context.Context, login, id string, hash PasswordHash, from Origin) (Session, error) {
-	raw := make([]byte, tokenBytes)
-	_, _ = rand.Read(raw) // không bao giờ lỗi
-	s := Session{Token: logging.Secret(base64.RawURLEncoding.EncodeToString(raw))}
-	sum := sha256.Sum256([]byte(s.Token))
-	var ip *netip.Addr
-	if addr := from.ClientIP.Unmap().WithZone(""); addr.IsValid() {
-		ip = &addr
-	}
-
+	var s Session
 	err := audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
 		tag, err := tx.Exec(ctx,
 			"UPDATE siem.users SET failed_logins = 0, retry_at = NULL WHERE user_id = $1 AND password_hash = $2 AND disabled_at IS NULL",
@@ -241,12 +250,9 @@ func (a *Authenticator) create(ctx context.Context, login, id string, hash Passw
 		batch.Queue(`DELETE FROM siem.sessions WHERE token_sha256 IN
 (SELECT token_sha256 FROM siem.sessions WHERE user_id = $1 ORDER BY created_at DESC, token_sha256 OFFSET $2)`,
 			id, MaxSessions-1)
-		batch.Queue(`INSERT INTO siem.sessions (token_sha256, user_id, expires_at, client_ip, user_agent)
-VALUES ($1, $2, now() + $3::interval, $4, $5) RETURNING expires_at`,
-			sum[:], id, SessionLife, ip, clipUserAgent(from.UserAgent)).
-			QueryRow(func(row pgx.Row) error { return row.Scan(&s.Expires) })
-		if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
-			return audit.Entry{}, fmt.Errorf("create the session: %w", err)
+		s, err = addSession(ctx, tx, &batch, id, from)
+		if err != nil {
+			return audit.Entry{}, err
 		}
 		return audit.Entry{
 			Actor: login, Action: "auth.login", Object: login, Result: audit.OK,
@@ -255,6 +261,28 @@ VALUES ($1, $2, now() + $3::interval, $4, $5) RETURNING expires_at`,
 	})
 	if err != nil {
 		return Session{}, err
+	}
+	return s, nil
+}
+
+// addSession thêm câu tạo một phiên mới cho người id vào cuối batch, gửi cả batch trong tx và trả phiên đó. Gộp vào
+// batch để việc dọn phiên cũ và phiên mới đi trong một vòng mạng. Token sinh ở đây, 256 bit ngẫu nhiên; bảng chỉ
+// nhận SHA-256 của nó.
+func addSession(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, id string, from Origin) (Session, error) {
+	raw := make([]byte, tokenBytes)
+	_, _ = rand.Read(raw) // không bao giờ lỗi
+	s := Session{Token: logging.Secret(base64.RawURLEncoding.EncodeToString(raw))}
+	sum := sha256.Sum256([]byte(s.Token))
+	var ip *netip.Addr
+	if addr := from.ClientIP.Unmap().WithZone(""); addr.IsValid() {
+		ip = &addr
+	}
+	batch.Queue(`INSERT INTO siem.sessions (token_sha256, user_id, expires_at, client_ip, user_agent)
+VALUES ($1, $2, now() + $3::interval, $4, $5) RETURNING expires_at`,
+		sum[:], id, SessionLife, ip, clipUserAgent(from.UserAgent)).
+		QueryRow(func(row pgx.Row) error { return row.Scan(&s.Expires) })
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		return Session{}, fmt.Errorf("create the session: %w", err)
 	}
 	return s, nil
 }

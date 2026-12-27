@@ -13,7 +13,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// Các trang của ticket đăng nhập: /login, /logout, /me, và những trang từ chối.
+// Trang đăng nhập, đăng xuất, và những trang từ chối.
 
 // loginData là dữ liệu của trang đăng nhập.
 type loginData struct {
@@ -40,13 +40,7 @@ func (s *Site) loginForm(w http.ResponseWriter, r *http.Request, _ auth.Principa
 // login là POST /login: đúng thì ghi cookie phiên và chuyển tới next, sai thì hiện lại form. Mỗi lần kiểm đếm một
 // lần vào siem_login_total theo kết quả.
 func (s *Site) login(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
-	if err := r.ParseForm(); err != nil {
-		status, message := http.StatusBadRequest, "Không đọc được form."
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			status, message = http.StatusRequestEntityTooLarge, "Form quá lớn."
-		}
-		s.message(w, r, status, "Không đăng nhập được", message)
+	if !s.readForm(w, r, "Không đăng nhập được") {
 		return
 	}
 	// PostForm chứ không Form: mật khẩu không bao giờ được nhận từ địa chỉ, vốn nằm lại trong lịch sử trình duyệt.
@@ -68,9 +62,7 @@ func (s *Site) login(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 		s.render(w, r, http.StatusUnauthorized, s.pages.login, view{Title: "Đăng nhập", Data: form})
 	case isThrottled:
 		s.logins.WithLabelValues("throttled").Inc()
-		wait := int((throttled.Wait + time.Second - 1) / time.Second) // làm tròn lên
-		w.Header().Set("Retry-After", strconv.Itoa(wait))
-		form.Message = fmt.Sprintf("Có quá nhiều lần đăng nhập hỏng từ máy này. Đợi %d giây rồi thử lại.", wait)
+		form.Message = throttledText(w, throttled.Wait)
 		s.render(w, r, http.StatusTooManyRequests, s.pages.login, view{Title: "Đăng nhập", Data: form})
 	default:
 		result := "error"
@@ -80,6 +72,30 @@ func (s *Site) login(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 		s.logins.WithLabelValues(result).Inc()
 		s.failed(w, r, err)
 	}
+}
+
+// readForm đọc thân form, tối đa maxForm byte, vào r.PostForm. Không đọc được thì đã trả trang lỗi mang title và trả
+// false. Người gọi chỉ đọc r.PostForm, không đọc r.Form: giá trị nhạy cảm không được nhận từ địa chỉ.
+func (s *Site) readForm(w http.ResponseWriter, r *http.Request, title string) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+	err := r.ParseForm()
+	if err == nil {
+		return true
+	}
+	status, message := http.StatusBadRequest, "Không đọc được form."
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		status, message = http.StatusRequestEntityTooLarge, "Form quá lớn."
+	}
+	s.message(w, r, status, title, message)
+	return false
+}
+
+// throttledText đặt Retry-After theo thời gian địa chỉ này phải chờ, làm tròn lên giây, và trả câu nói với người
+// dùng. Dùng cho mọi form nhận mật khẩu.
+func throttledText(w http.ResponseWriter, wait time.Duration) string {
+	seconds := int((wait + time.Second - 1) / time.Second)
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	return fmt.Sprintf("Có quá nhiều lần đăng nhập hỏng từ máy này. Đợi %d giây rồi thử lại.", seconds)
 }
 
 // logout là POST /logout: xoá phiên, bỏ cookie, về trang đăng nhập.
@@ -92,34 +108,6 @@ func (s *Site) logout(w http.ResponseWriter, r *http.Request, who auth.Principal
 	}
 	s.setCookie(w, "", -1)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
-}
-
-// meData là dữ liệu của trang "của tôi".
-type meData struct {
-	Role        string
-	AllSources  bool
-	Sources     []string
-	Permissions []string
-}
-
-// permissionNames là tên tiếng Việt của quyền, theo thứ tự in.
-var permissionNames = []struct {
-	perm auth.Permission
-	name string
-}{
-	{auth.AlertsRead, "xem cảnh báo"},
-	{auth.AlertsTriage, "nhận và đóng cảnh báo"},
-}
-
-// me là GET /me: người đang đăng nhập là ai, làm được gì, xem được nguồn nào.
-func (s *Site) me(w http.ResponseWriter, r *http.Request, who auth.Principal) {
-	data := meData{Role: who.Role, AllSources: who.Scope.All(), Sources: who.Scope.Sources()}
-	for _, p := range permissionNames {
-		if who.Allows(p.perm) {
-			data.Permissions = append(data.Permissions, p.name)
-		}
-	}
-	s.render(w, r, http.StatusOK, s.pages.me, view{Title: "Của tôi", User: who.Actor, Data: data})
 }
 
 // failed trả trang 503 cho một lỗi của auth, và ghi nguyên nhân. Người dùng đã bỏ đi thì không làm gì. Lỗi của auth

@@ -8,7 +8,7 @@ Kiểm nhanh: gõ sai 5 lần rồi gõ đúng, vẫn bị từ chối; `siemctl
 
 ## 2. Đi theo một đầu vào
 
-Một máy ở `203.0.113.9` thử tên `ke-la` (không có thật) với một mật khẩu bất kỳ. `Authenticator.Login` (`internal/auth/session.go`):
+Một máy ở `203.0.113.9` thử tên `ke-la` (không có thật) với một mật khẩu bất kỳ. `Authenticator.Login` đi qua `withPassword` (`internal/auth/session.go`):
 
 ```go
 giveBack, wait := a.addresses.Take(from.ClientIP) // lần đầu của địa chỉ này: wait = 0, và lần này ĐÃ được tính
@@ -16,7 +16,7 @@ if wait > 0 { /* không vào */ }
 var account reserved
 defer func() {                                    // chạy khi hàm thoát, đọc được err sắp trả
 	if errors.Is(err, ErrDenied) {                // đúng: lần này bị từ chối
-		a.denied(ctx, login, account.exists, from) // exists = false → actor "unknown"
+		a.denied(ctx, action, login, account.exists, from) // action = "auth.login"; exists = false → actor "unknown"
 		return
 	}
 	giveBack()                                    // không chạy
@@ -26,7 +26,7 @@ account, err = a.reserve(ctx, login)              // không ai tên ke-la: exist
 stored := account.hash
 if stored == "" { stored = a.dummy }              // vào đây: băm giả, tốn y như băm thật
 ok, err := VerifyPassword(stored, password)       // ok = false
-if account.hash == "" || !ok { return Session{}, ErrDenied }
+if account.hash == "" || !ok { return ErrDenied }
 ```
 
 `a.denied` đưa dòng cho `audit.Folder.Denied` (`internal/audit/fold.go`):
@@ -93,7 +93,7 @@ Dùng thì `MoveToFront`; đầy 10.000 thì `Remove(recent.Back())` rồi `dele
 | Trong `reserveAttempt`, thay `pg_logical_emit_message(…)` bằng `''` hay `pg_current_xact_id()` | `TestLogin_SameCommitCost_T50` đỏ: tên lạ khoảng 0,24 ms, tên thật 1,2 ms (cần lab). `TestLogin_SameAnswer_T50` vẫn xanh, vì 1 ms lẫn trong thời gian băm |
 | Trong `Folder.Denied`, thay `[]byte(typed)` bằng `[]byte(e.Actor)` | `TestFolder_KeySeparatesAndIsNeverWritten` đỏ: 5 dòng thay vì 10 |
 | Trong `Folder.Denied`, bỏ `context.WithoutCancel` | `TestFolder_CallerGone` đỏ: kẻ đóng kết nối ngay sau khi sai thì không để lại dấu |
-| Trong `Login`, bỏ lời gọi `giveBack()` | `TestSession_Limits` đỏ: 20 lần đăng nhập **đúng** cũng làm địa chỉ phải chờ (cần lab) |
+| Trong `withPassword`, bỏ lời gọi `giveBack()` | `TestSession_Limits` đỏ: 20 lần đăng nhập **đúng** cũng làm địa chỉ phải chờ (cần lab) |
 | Trong `guard`, bỏ lời gọi `gate.Denied` | `TestAudit_DeniedPermission` đỏ: người xem đòi đóng cảnh báo không để lại dấu |
 
 ## 6. Tự kiểm

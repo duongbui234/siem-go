@@ -1,4 +1,7 @@
 {{define "content" -}}
+{{- with .Notice}}
+<p class="notice" role="status">{{.}}</p>
+{{- end}}
 <dl>
 <dt>Vai trò</dt>
 <dd>{{.Role}}</dd>
@@ -7,4 +10,28 @@
 <dt>Nguồn được xem</dt>
 <dd>{{if .AllSources}}mọi nguồn{{else}}{{range $i, $s := .Sources}}{{if $i}}, {{end}}{{$s}}{{else}}không nguồn nào{{end}}{{end}}</dd>
 </dl>
+
+<h2>Phiên đang mở</h2>
+<table class="sessions">
+<thead><tr><th>Từ địa chỉ</th><th>Trình duyệt</th><th>Đăng nhập lúc</th><th>Dùng lần cuối</th></tr></thead>
+<tbody>
+{{- range .Sessions}}
+<tr><td data-label="Từ địa chỉ">{{.From}}{{if .Current}} <strong>(phiên này)</strong>{{end}}</td><td data-label="Trình duyệt">{{.Browser}}</td><td data-label="Đăng nhập lúc">{{.Created}}</td><td data-label="Dùng lần cuối">{{.LastSeen}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- if .Others}}
+<form method="post" action="/me/sessions/close"><p><button type="submit">Đóng mọi phiên khác</button></p></form>
+{{- end}}
+
+<h2>Đổi mật khẩu</h2>
+<form class="stack" method="post" action="/me/password">
+<label for="current">Mật khẩu đang dùng</label>
+<input id="current" name="current" type="password" autocomplete="current-password" required>
+<label for="password">Mật khẩu mới, ít nhất 15 ký tự</label>
+<input id="password" name="password" type="password" autocomplete="new-password" required>
+<label for="again">Gõ lại mật khẩu mới</label>
+<input id="again" name="again" type="password" autocomplete="new-password" required>
+<button type="submit">Đổi mật khẩu</button>
+</form>
 {{- end}}

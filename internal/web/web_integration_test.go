@@ -142,6 +142,52 @@ func TestSession_DisabledNextRequest_INV09(t *testing.T) {
 	}
 }
 
+// TestAccount_TwoBrowsers: hai trình duyệt của cùng một người. Đổi mật khẩu ở bên này thì bên kia bị về trang đăng
+// nhập, bên này dùng tiếp bằng cookie mới; đóng phiên khác cũng vậy. Đi từ form tới PostgreSQL bằng siem_api.
+func TestAccount_TwoBrowsers(t *testing.T) {
+	t.Parallel()
+	s := newStack(t)
+	me := func(cookie func(*http.Request)) (int, string) {
+		w := serve(s.handler, request(t, http.MethodGet, "/me", nil, cookie))
+		return w.Code, w.Body.String()
+	}
+	here, there := s.login(t), s.login(t)
+	if _, body := me(here); strings.Count(body, "192.0.2.1") != 2 {
+		t.Errorf("/me phải liệt kê hai phiên: %s", body)
+	}
+
+	form := url.Values{"current": {"mot cau khac cung dai"}, "password": {"con meo nho ngu tren mai nha"}, "again": {"con meo nho ngu tren mai nha"}}
+	w := serve(s.handler, request(t, http.MethodPost, "/me/password", form, here))
+	cookies := w.Result().Cookies()
+	if w.Code != http.StatusSeeOther || len(cookies) != 1 {
+		t.Fatalf("đổi mật khẩu = %d %s", w.Code, w.Body)
+	}
+	fresh := func(r *http.Request) { r.AddCookie(cookies[0]) }
+	for name, cookie := range map[string]func(*http.Request){"trình duyệt kia": there, "cookie cũ bên này": here} {
+		if code, _ := me(cookie); code != http.StatusSeeOther {
+			t.Errorf("%s = %d, muốn về trang đăng nhập", name, code)
+		}
+	}
+	if code, _ := me(fresh); code != http.StatusOK {
+		t.Errorf("cookie mới = %d", code)
+	}
+
+	w = serve(s.handler, request(t, http.MethodPost, "/login", url.Values{"login": {"truc-1"}, "password": {"con meo nho ngu tren mai nha"}}))
+	if len(w.Result().Cookies()) != 1 {
+		t.Fatalf("đăng nhập bằng mật khẩu mới = %d", w.Code)
+	}
+	other := w.Result().Cookies()[0]
+	if w := serve(s.handler, request(t, http.MethodPost, "/me/sessions/close", url.Values{}, fresh)); w.Code != http.StatusSeeOther {
+		t.Fatalf("đóng phiên khác = %d %s", w.Code, w.Body)
+	}
+	if code, _ := me(func(r *http.Request) { r.AddCookie(other) }); code != http.StatusSeeOther {
+		t.Errorf("phiên bị đóng = %d", code)
+	}
+	if code, _ := me(fresh); code != http.StatusOK {
+		t.Errorf("phiên đang dùng = %d", code)
+	}
+}
+
 // TestAuth_PostgresDown: PostgreSQL chết thì trang và REST trả 503, không bao giờ đưa về đăng nhập hay bỏ cookie;
 // trang đăng nhập vẫn hiện; sống lại thì phiên cũ dùng tiếp được.
 func TestAuth_PostgresDown(t *testing.T) {

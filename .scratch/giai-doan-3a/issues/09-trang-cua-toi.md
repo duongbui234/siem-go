@@ -1,6 +1,6 @@
 # 09: Đổi mật khẩu, đóng phiên khác
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** web, auth
 **Thiết kế:** mục 3.5, 3.7 của [LLD 07](../../../docs/thiet-ke/07-nguoi-dung-va-web.md)
@@ -12,7 +12,7 @@
 
 **Kiểm nhanh:** mở hai trình duyệt, đổi mật khẩu ở một bên, bên kia bị về trang đăng nhập
 
-- [ ] Đổi mật khẩu phải gõ lại mật khẩu cũ, và lần gõ sai đó tính vào số lần sai
-- [ ] Đổi xong thì mọi phiên khác đóng, phiên này nhận token mới
-- [ ] `User-Agent` do trình duyệt gửi: cắt ở 256 byte, đi qua bộ lọc ký tự giấu mặt
-- [ ] Mỗi việc một dòng kiểm toán, không có mật khẩu trong đó
+- [x] Đổi mật khẩu phải gõ lại mật khẩu cũ, và lần gõ sai đó tính vào số lần sai
+- [x] Đổi xong thì mọi phiên khác đóng, phiên này nhận token mới
+- [x] `User-Agent` do trình duyệt gửi: cắt ở 256 byte, đi qua bộ lọc ký tự giấu mặt
+- [x] Mỗi việc một dòng kiểm toán, không có mật khẩu trong đó

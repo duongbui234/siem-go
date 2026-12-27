@@ -50,6 +50,12 @@ type Auth interface {
 	Peek(ctx context.Context, token logging.Secret) (auth.Principal, error)
 	// Logout xoá phiên của token, do by yêu cầu.
 	Logout(ctx context.Context, token logging.Secret, by auth.Principal, from auth.Origin) error
+	// Sessions trả các phiên còn sống của by; token đánh dấu phiên đang dùng.
+	Sessions(ctx context.Context, token logging.Secret, by auth.Principal) ([]auth.SessionInfo, error)
+	// CloseOtherSessions đóng mọi phiên của by trừ phiên mang token.
+	CloseOtherSessions(ctx context.Context, token logging.Secret, by auth.Principal, from auth.Origin) error
+	// ChangePassword đổi mật khẩu của by và trả phiên mới; lỗi như auth.Authenticator.ChangePassword.
+	ChangePassword(ctx context.Context, by auth.Principal, current, next logging.Secret, from auth.Origin) (auth.Session, error)
 	// Check đọc thử bảng phiên.
 	Check(ctx context.Context) error
 }
@@ -128,6 +134,8 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "GET /alerts", Perm: auth.AlertsRead, Handler: s.alertList},
 		{Pattern: "GET /alerts/rows", Perm: auth.AlertsRead, Passive: true, Handler: s.alertRows},
 		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},
+		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, Handler: s.changePassword},
+		{Pattern: "POST /me/sessions/close", Perm: auth.SignedIn, Action: auth.ActionCloseSessions, Handler: s.closeSessions},
 		{Pattern: "GET /static/{file}", Perm: auth.Public, Handler: s.static},
 	}
 }

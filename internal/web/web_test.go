@@ -45,6 +45,11 @@ type fakeAuth struct {
 	logouts  []logging.Secret
 	// sessionsAsked và peeks đếm số lần hỏi phiên có và không kéo dài.
 	sessionsAsked, peeks int
+	// Của trang "của tôi": phiên trả về, lỗi khi đọc chúng, token được giữ khi đóng, các lần đổi mật khẩu.
+	list    []auth.SessionInfo
+	listErr error
+	kept    []logging.Secret
+	changes []string
 }
 
 // Login cài web.Auth.

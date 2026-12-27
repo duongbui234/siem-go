@@ -35,6 +35,10 @@ dd { margin: 0; }
 .alerts td:nth-child(4), .alerts td:nth-child(6) { overflow-wrap: anywhere; }
 .alerts td:first-child, .alerts td:nth-child(2) { white-space: nowrap; }
 .pager { display: flex; gap: 1rem; }
+/* Phiên đang mở. Tên trình duyệt do trình duyệt tự khai, dài và không có dấu cách cũng phải ngắt được. */
+.sessions { width: 100%; border-collapse: collapse; }
+.sessions th, .sessions td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
+.sessions td:nth-child(2) { overflow-wrap: anywhere; }
 /* Màn hình hẹp: mỗi cảnh báo thành một khối, tên cột đứng trước giá trị. */
 @media (max-width: 40rem) {
   .top { flex-wrap: wrap; }
@@ -43,4 +47,10 @@ dd { margin: 0; }
   .alerts tr { border: 1px solid var(--line); border-radius: .4rem; margin-bottom: .6rem; padding: .3rem 0; }
   .alerts td { display: grid; grid-template-columns: 7rem minmax(0, 1fr); border: 0; padding: .15rem .6rem; overflow-wrap: anywhere; }
   .alerts td::before { content: attr(data-label); color: var(--muted); }
+  .sessions thead { position: absolute; left: -9999px; }
+  .sessions, .sessions tbody, .sessions tr, .sessions td { display: block; }
+  .sessions tr { border: 1px solid var(--line); border-radius: .4rem; margin-bottom: .6rem; padding: .3rem 0; }
+  .sessions td { display: grid; grid-template-columns: 7rem minmax(0, 1fr); border: 0; padding: .15rem .6rem; overflow-wrap: anywhere; }
+  .sessions td strong { grid-column: 2; }
+  .sessions td::before { content: attr(data-label); color: var(--muted); }
 }

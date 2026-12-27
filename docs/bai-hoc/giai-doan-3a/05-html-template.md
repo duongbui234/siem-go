@@ -46,22 +46,22 @@ defer cancel()
 session, err := s.auth.Login(ctx, name, logging.Secret(r.PostForm.Get("password")), origin(w, r))
 ```
 
-`Authenticator.Login` (`internal/auth/session.go`; phần đếm theo địa chỉ ở đầu hàm là của [bài 3A-06](06-dem-truoc-khi-bam.md)):
+`Authenticator.Login` giao phần kiểm mật khẩu cho `withPassword`, dùng chung với việc đổi mật khẩu ([bài 3A-09](09-giao-dich-va-phien.md)). Trong `withPassword` (`internal/auth/session.go`; phần đếm theo địa chỉ ở đầu hàm là của [bài 3A-06](06-dem-truoc-khi-bam.md)):
 
 ```go
 select {
 case a.slots <- struct{}{}:          // còn một trong 2 chỗ băm → đi tiếp
 	defer func() { <-a.slots }()     // trả chỗ khi hàm thoát
 case <-timer.C:                      // chờ quá 2 giây → ErrBusy → 503 (lần này không vào)
-	return Session{}, ErrBusy
+	return ErrBusy
 case <-ctx.Done():                   // người dùng bỏ đi → thôi
-	return Session{}, ctx.Err()
+	return ctx.Err()
 }
 account, err = a.reserve(ctx, login)            // failed_logins: 0 → 1, TRƯỚC khi băm
 // …
 ok, err := VerifyPassword(stored, password)     // ~20 ms; đúng → ok = true
-if account.hash == "" || !ok { return Session{}, ErrDenied } // không vào
-return a.create(ctx, login, account.id, account.hash, from)
+if account.hash == "" || !ok { return ErrDenied } // không vào
+return then(account)                            // việc Login đưa vào: a.create(ctx, login, account.id, account.hash, from)
 ```
 
 `create` mở **một** giao dịch: đếm về 0 (chỉ khi băm vẫn y nguyên và người chưa bị khoá), xoá phiên hết hạn, giữ tối đa 20, chèn phiên mới, thêm dòng kiểm toán `truc-1 auth.login`, rồi `COMMIT`. Token là 32 byte ngẫu nhiên; bảng chỉ giữ SHA-256 của nó.
@@ -146,7 +146,7 @@ Chỗ băm mật khẩu dùng kênh có đệm làm semaphore, đã gặp ở [b
 | Trong `ServeHTTP`, cho nhánh `h.origins.Check(r)` không bao giờ đúng | `TestWeb_CrossSitePost_T49` đỏ: trang khác nhận 303 thay vì 403, đăng nhập bị chạm |
 | Trong `ServeHTTP`, cho nhánh `!loopbackHost(r.Host)` không bao giờ đúng | `TestWeb_ForeignHost_T49` đỏ: `Host: evil.example` đăng nhập được |
 | Trong `reserveAttempt`, bỏ điều kiện `retry_at` | `TestLogin_ParallelGuesses_T50` đỏ: cả 100 lần được thử (cần lab) |
-| Trong `Login`, bỏ việc xin chỗ băm | `TestLogin_HashFlood_T50` đỏ: đỉnh heap tăng khoảng 1,4 GiB thay vì dưới 200 MiB (cần lab) |
+| Trong `withPassword`, bỏ việc xin chỗ băm | `TestLogin_HashFlood_T50` đỏ: đỉnh heap tăng khoảng 1,4 GiB thay vì dưới 200 MiB (cần lab) |
 
 ## 6. Tự kiểm
 

@@ -1,10 +1,12 @@
 # LLD 07. Người dùng, quyền, kiểm toán và những trang web đầu tiên
 
-**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 07.
+**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 07 và 09.
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 1: các lát 3A.1a, 3A.1b, 3A.3a, 3A.6a. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 01 tới 11 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
 **Thay đổi 28/12/2026 (ticket 06):** câu giữ chỗ lần thử ghi thêm một bản ghi WAL, vì đo thấy tên lạ trả lời sớm hơn tên thật đúng một lần fsync (mục 3.4); cặp gộp của dòng kiểm toán tính theo chữ đã gõ chứ không theo tên được ghi, và kèm việc (mục 3.6).
+
+**Thay đổi 28/12/2026 (ticket 09):** ghi cách đổi mật khẩu và đóng phiên trên `/me` (mục 3.4).
 
 **Thay đổi 28/12/2026 (ticket 07):** trang `/alerts`: ghi cách lật trang, phần tự hỏi lại gồm cả thẻ và số đếm, trang dữ liệu chờ kho được kiểm (mục 3.2, 3.7), số đo trên 200.000 cảnh báo (mục 3.0).
 
@@ -234,6 +236,13 @@ WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - 
 ```
 
 `last_seen_at` chỉ ghi lại khi đã cũ hơn một phút, để không phải ghi ở mỗi yêu cầu. Trang cảnh báo tự hỏi lại mỗi 15 giây, nên đường của nó là `Passive`: nếu không, một màn hình bỏ quên sẽ không bao giờ hết hạn vì không dùng.
+
+**Đổi mật khẩu và đóng phiên, ở `/me`.** Cả hai làm trên người của phiên đang gọi; không form nào chở tên người hay mã phiên.
+
+- Đổi mật khẩu phải gõ mật khẩu cũ. Nó được kiểm y như đăng nhập (cùng số đếm theo địa chỉ và theo tài khoản, cùng chỗ băm), nên cầm một phiên không đoán được mật khẩu nhanh hơn người đứng ngoài. Mật khẩu mới được kiểm luật trước, để gõ quá ngắn không tốn một lần thử. Sai mật khẩu cũ là một dòng `user.password` `denied`.
+- Một giao dịch: đặt băm mới nếu băm cũ còn y nguyên và người chưa bị khoá; xoá **mọi** phiên, kể cả phiên đang dùng; tạo phiên mới cho trình duyệt đang đổi; dòng `user.password`.
+- "Đóng mọi phiên khác" xoá mọi phiên trừ phiên đang gọi, ghi `auth.close_sessions` kèm số phiên đã đóng. Không có phiên nào khác thì không ghi gì.
+- Danh sách phiên chỉ gồm phiên còn dùng được: địa chỉ, `User-Agent` (cắt 256 byte, qua bộ lọc ký tự giấu mặt), lúc đăng nhập, lần cuối (chính xác tới một phút).
 
 ### 3.5 Mật khẩu và người dùng, bằng `siemctl`
 
