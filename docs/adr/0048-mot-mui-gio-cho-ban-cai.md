@@ -1,6 +1,6 @@
 # ADR-0048. Giờ cho người đọc theo một múi giờ của cả bản cài; luật vẫn chia cửa sổ theo UTC
 
-- **Trạng thái:** Đề xuất. Phần chọn một múi giờ đã chốt (G3A-18, ddevtk, 27/12/2026); văn bản này chờ duyệt ở G3A-22
+- **Trạng thái:** Chấp nhận (ddevtk, 27/12/2026)
 - **Ngày:** 27/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0033, các hàm thời gian và `bin`, `timechart`

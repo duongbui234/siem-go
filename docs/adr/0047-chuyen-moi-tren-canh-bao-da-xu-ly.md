@@ -1,6 +1,6 @@
 # ADR-0047. Chuyện mới trên một cảnh báo đã có người xử lý thì phải có người thấy lại
 
-- **Trạng thái:** Đề xuất. Mục 1 và 2 đã chốt (G3A-7, G3A-16, ddevtk, 27/12/2026); mục 3 đang hỏi ở G3A-20; văn bản này chờ duyệt ở G3A-22
+- **Trạng thái:** Chấp nhận (ddevtk, 27/12/2026)
 - **Ngày:** 27/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0034, mục "Từ lần khớp tới cảnh báo"
@@ -49,7 +49,7 @@ Cửa sổ **bắt đầu từ lúc đóng trở đi** không nhập vào cảnh
 - Áp cho mọi cảnh báo đã nhận, không xét người nhận có xem được nguồn mới hay không: `jobs` không đọc được bảng vai trò (ADR-0046).
 - **Gửi một tin** ra các kênh, vì tin lúc tạo đã gửi từ lâu và người nhận cũ không còn thấy. Mỗi nguồn thêm vào tối đa một tin.
 
-### 3. Kết luận chỉ làm im những nguồn có lúc đóng (đang hỏi, G3A-20)
+### 3. Kết luận chỉ làm im những nguồn có lúc đóng (G3A-20)
 
 Đóng "báo nhầm" hay "vô hại" ghi lại danh sách nguồn lúc đó. Cửa sổ bắt đầu từ lúc đóng trở đi mà có nguồn **ngoài** danh sách thì ra cảnh báo mới. Nguồn cũ vẫn im.
 

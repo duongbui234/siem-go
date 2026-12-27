@@ -1,6 +1,6 @@
 # ADR-0046. `api` có tài khoản PostgreSQL riêng, tìm kiếm có tài khoản ClickHouse riêng
 
-- **Trạng thái:** Đề xuất. Phần chọn `siem_api` đã chốt (G3A-14, ddevtk, 27/12/2026); văn bản này chờ duyệt ở G3A-22
+- **Trạng thái:** Chấp nhận (ddevtk, 27/12/2026)
 - **Ngày:** 27/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0016: từ hai role thành ba, từ hai tài khoản ClickHouse thành ba

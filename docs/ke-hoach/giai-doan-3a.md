@@ -1,8 +1,8 @@
 # Giai đoạn 3A: Màn hình và con người
 
-**Trạng thái:** Đang grill. Vòng 1 chốt ngày 27/12/2026 (ddevtk), vòng 2 đang hỏi ở mục 9. Trước đó đã soát lại theo mã giai đoạn 2 và [đo trước](../nghien-cuu/2026-12-27-do-truoc-giai-doan-3.md). Chưa có mã.
+**Trạng thái:** Grill xong hai vòng ngày 27/12/2026 (ddevtk). Đang viết LLD cho đợt 1. Trước khi grill đã soát lại theo mã giai đoạn 2 và [đo trước](../nghien-cuu/2026-12-27-do-truoc-giai-doan-3.md). Chưa có mã.
 
-**Cần xong trước:** mã của [giai đoạn 1](giai-doan-1.md) và [2](giai-doan-2.md), đã có. Khôi phục thử đã đạt một lượt, đủ theo G2-10. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0019](../adr/0019-web-html-template.md), [0020](../adr/0020-san-pham-ha-mot-to-chuc.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0041](../adr/0041-luat-lam-sap-jobs.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md); còn Đề xuất: [0046](../adr/0046-tai-khoan-rieng-cho-api.md), [0047](../adr/0047-chuyen-moi-tren-canh-bao-da-xu-ly.md), [0048](../adr/0048-mot-mui-gio-cho-ban-cai.md). **Tag khi xong:** không có; `v0.3.0` đặt sau 3C.
+**Cần xong trước:** mã của [giai đoạn 1](giai-doan-1.md) và [2](giai-doan-2.md), đã có. Khôi phục thử đã đạt một lượt, đủ theo G2-10. **ADR:** [0016](../adr/0016-mot-schema-postgresql.md), [0019](../adr/0019-web-html-template.md), [0020](../adr/0020-san-pham-ha-mot-to-chuc.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0024](../adr/0024-dinh-danh-on-dinh-va-doi-soat.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0031](../adr/0031-kho-clickhouse-va-nhanh-hoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [0041](../adr/0041-luat-lam-sap-jobs.md), [0042](../adr/0042-kafka-khong-xoa-theo-gio.md); [0046](../adr/0046-tai-khoan-rieng-cho-api.md), [0047](../adr/0047-chuyen-moi-tren-canh-bao-da-xu-ly.md), [0048](../adr/0048-mot-mui-gio-cho-ban-cai.md). **Tag khi xong:** không có; `v0.3.0` đặt sau 3C.
 
 ## 1. Xong thì bạn làm được gì
 
@@ -234,7 +234,7 @@ Phiên: token 32 byte ngẫu nhiên, kho giữ SHA-256. Hết hạn sau 60 phút
 
 Mật khẩu: Argon2id 19 MiB, 2 vòng, theo [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), từ `golang.org/x/crypto` (đang là phụ thuộc gián tiếp; thư viện chuẩn không có, và ta không tự viết mật mã). Tối thiểu 15 ký tự. Tối đa 4 phép băm cùng lúc, không thì trang đăng nhập là chỗ làm cạn RAM. Tên không tồn tại vẫn băm một lần, để thời gian trả lời không lộ tên nào có thật. Sai nhiều thì chậm dần tới 60 giây, đếm theo địa chỉ gửi trước rồi mới theo tài khoản. **Cái mất:** kẻ biết tên đăng nhập và có nhiều địa chỉ vẫn làm chủ tài khoản phải chờ; mở bằng `siemctl user unlock`.
 
-Khoá API: tiền tố `sgk_`, hạn bắt buộc, tối đa một năm. Quyền lúc chạy là phần chung của quyền ghi trên khoá và quyền **hiện tại** của chủ; phạm vi nguồn là của chủ. Khoá ký con trỏ phân trang dẫn xuất từ **khoá bản cài** (`install.key`, có từ 2.8), đưa vào `HandlerConfig.CursorKey` đang có, nên bản `api` nào cũng đọc được con trỏ của bản kia.
+Khoá API: tiền tố `sgk_`, hạn bắt buộc, tối đa một năm. Quyền lúc chạy là phần chung của quyền ghi trên khoá và quyền **hiện tại** của chủ; phạm vi nguồn là của chủ. Chủ vào bằng OIDC thì khoá chỉ chạy khi họ đã đăng nhập qua nhà cung cấp trong 30 ngày gần nhất; còn 7 ngày thì nhắc (G3A-17, có từ 3A.2a). Khoá ký con trỏ phân trang dẫn xuất từ **khoá bản cài** (`install.key`, có từ 2.8), đưa vào `HandlerConfig.CursorKey` đang có, nên bản `api` nào cũng đọc được con trỏ của bản kia.
 
 **Khi hỏng:** PostgreSQL chết: mọi yêu cầu có đăng nhập trả 503, không trả 401, để trình duyệt không vứt phiên. Mất khoá bản cài: `api` không khởi động và nói rõ thiếu tệp nào.
 
@@ -275,7 +275,11 @@ oidc:                              # chỉ trong tệp cấu hình, không sửa
 - Người mới có nhóm khớp thì được tạo ở lần vào đầu. Không nhóm nào khớp thì từ chối, không có vai trò mặc định; trang chỉ nói "không có quyền vào", lý do nằm ở kiểm toán.
 - Cấu hình không qua web vì ai sửa được `issuer` thì tự phong mình làm quản trị được.
 - **Bật OIDC thì chỉ tài khoản khẩn cấp còn dùng mật khẩu** (G3A-3). Trang sức khoẻ nhắc khi 90 ngày chưa ai thử tài khoản đó.
-- Google [không gửi nhóm trong ID token](https://docs.upbound.io/hub/iam/identity/google-workspace/), nên với `role_map` ở trên thì không ai từ Google vào được. Cách xử lý nằm ở câu G3A-21.
+- Google [không gửi nhóm trong ID token](https://docs.upbound.io/hub/iam/identity/google-workspace/), nên với `role_map` ở trên thì không ai từ Google vào được. Tổ chức như vậy để `role_map` trống.
+- **`role_map` trống** thì vai trò đặt tay trong siem-go; **có khai** thì nhóm quyết ở mỗi lần đăng nhập, và token thiếu nhóm là từ chối (G3A-21). Entra bỏ hẳn danh sách nhóm khỏi token khi người đó ở quá nhiều nhóm, nên "thiếu" không được hiểu là "không thuộc nhóm nào".
+- **Người đã có tài khoản mật khẩu** thì quản trị nối tay: `siemctl user link truc-1 -subject <mã>`. Chưa nối mà trùng tên thì từ chối, và dòng kiểm toán của lần từ chối đó có sẵn mã để chép. Không bao giờ tự nối theo tên hay email.
+- **Lớp thứ hai** (G3A-12): token có `amr` nói đã dùng hai lớp thì tin; không có thì quản trị phải gõ mã sáu số của siem-go.
+- **Hỏi lại mỗi 15 phút** bằng refresh token, mã hoá bằng khoá bản cài (G3A-13). Bị từ chối thì đóng phiên; được thì cập nhật vai trò theo nhóm mới. Nhà cung cấp không cấp refresh token thì phiên chỉ dài 1 giờ.
 - TOTP theo RFC 6238 viết trên `crypto/hmac`, khoảng 30 dòng. Mỗi mã dùng một lần (`totp_last_step`). Mười mã khôi phục, chỉ giữ băm. Quản trị chưa đăng ký MFA thì chỉ mở được trang đăng ký.
 - `siemctl user create -emergency`: mật khẩu ngẫu nhiên in một lần, vẫn cần TOTP. Mỗi lần dùng gửi thông báo qua kênh của 2.8.
 
@@ -286,6 +290,9 @@ oidc:                              # chỉ trong tệp cấu hình, không sửa
 - `TestOIDC_RejectsBadToken`: nhà cung cấp giả bằng `httptest`; sai `aud`, sai `iss`, hết hạn, sai `nonce`, `alg: none`, ký bằng khoá khác.
 - `TestOIDC_SameEmailOtherSubject`: hai `sub`, một email, ra hai người.
 - `TestOIDC_ProviderDown_EmergencyWorks`: đăng nhập được, có thông báo, có dòng kiểm toán.
+- `TestOIDC_SameLoginNotLinked_T53`: tên trùng tài khoản có sẵn thì bị từ chối, kiểm toán có mã; nối tay xong thì vào đúng người cũ.
+- `TestOIDC_MissingGroupsRefused`: có `role_map` mà token thiếu nhóm; `role_map` trống thì giữ vai trò đặt tay.
+- `TestOIDC_RefreshRejectedClosesSession_INV09`; `TestAPIKey_OwnerNotSeen30Days_INV09` với đồng hồ giả.
 - `TestTOTP_RFC6238Vectors`, `TestTOTP_ReplayRejected`; `TestE2E_LoginThroughLabProvider` qua container thật.
 
 **Bài học Go:** `httptest.Server` làm nhà cung cấp giả, `crypto/hmac`, `crypto/subtle`, `crypto/rand`. So với Passport trong NestJS: ở đây thấy từng bước của luồng, thư viện chỉ lo chữ ký.
@@ -495,6 +502,7 @@ ADR-0036 mục 5 đã theo thứ tự này. Còn một điều nó để lại c
 
 - Đóng "đúng là tấn công" thì hết nguội: cửa sổ bắt đầu từ lúc đóng trở đi ra cảnh báo mới. Hai kết luận kia thì im tới hết nguội (G3A-7).
 - Đã nhận mà thêm nguồn thì quay về "mới" và gửi một tin, vì người nhận có thể không xem được nguồn đó (G3A-16).
+- Đóng "báo nhầm" hay "vô hại" chỉ làm im những nguồn cảnh báo có lúc đóng; thêm nguồn mới thì ra cảnh báo mới (G3A-20).
 
 - **Số sự kiện của cảnh báo đã nhập** không phải tổng số của các cửa sổ, vì cửa sổ gối nhau đếm trùng (INV-11). Mỗi lần chạy hỏi kho thêm một câu gom: số `event_id` khác nhau của các thực thể vừa nhập, từ đầu cảnh báo tới giờ.
 - Tra bằng `entity_hash`, SHA-256 của tên trường và giá trị ghép theo độ dài, nên giá trị 32 KB cũng được. Thực thể rỗng: vẫn ra cảnh báo, không áp nguội (ADR-0036 mục 2).
@@ -697,7 +705,7 @@ Bộ 20 câu nằm trong repo: 6 câu lọc rồi lấy 100 dòng, 3 câu tìm c
 | # | Câu hỏi | Cách thử | Kết quả nào đổi thiết kế |
 |---|---|---|---|
 | 3 | Hai đường RE2 và chữ có dấu lệch ở đâu? | 1.000 mẫu, 10.000 chuỗi có byte hỏng, trên ClickHouse 26.8 | Lệch nhiều: `=~` luôn tính ở Go |
-| 5 | Dex và Keycloak có trả `amr` (cho biết đã dùng mã hai lớp chưa) và nhóm không? Khoá một người rồi thì refresh token của họ có bị từ chối không? [Chuẩn](https://openid.net/specs/openid-connect-core-1_0.html) ghi `amr` là tuỳ chọn | Đăng nhập, in token; khoá người đó, hỏi lại | Không có `amr`: ở câu G3A-12, A cho kết quả như C. Refresh token vẫn chạy: lời hứa ở G3A-13 không đúng với bên đó |
+| 5 | Dex và Keycloak có trả `amr` (cho biết đã dùng mã hai lớp chưa) và nhóm không? Khoá một người rồi thì refresh token của họ có bị từ chối không? [Chuẩn](https://openid.net/specs/openid-connect-core-1_0.html) ghi `amr` là tuỳ chọn | Đăng nhập, in token; khoá người đó, hỏi lại | Không có `amr`: quản trị luôn gõ hai mã (G3A-12). Refresh token vẫn chạy: lời hứa ở G3A-13 không đúng với bên đó |
 | 6 | Bốn collector phản ứng ra sao với 503, 413 và phản hồi HEC không có `ackId`? | Máy chủ giả trả từng mã | Bên nào bỏ lô khi gặp 503 thì mẫu cấu hình phải khác, hoặc không khuyên dùng |
 | 8 | UDP mất bao nhiêu gói ở 1.000 và 3.000 gói mỗi giây? | `loggen` gửi UDP, so số đếm, xem cột `drops` của nhân | Trên 0,1% ở 1.000: tăng bộ đệm của nhân, ghi vào `siemctl doctor` |
 | 9 | Kiểm toán nối đuôi được bao nhiêu dòng mỗi giây? | 50 giao dịch song song | Dưới 100 dòng mỗi giây: câu tìm kiếm phải ghi theo cụm |
@@ -721,7 +729,7 @@ Rủi ro khác:
 
 ## 9. Câu cần chốt khi grill
 
-Đợt 1 chỉ phụ thuộc G3A-14, đã chốt, nên viết LLD của đợt 1 được ngay khi vòng 2 xong và ddevtk xác nhận hết câu hỏi.
+Hai vòng đã chốt hết. Câu nào khác ADR đã duyệt thì nằm ở ADR-0046, 0047, 0048.
 
 ### Vòng 1: đã chốt (ddevtk, 27/12/2026)
 
@@ -744,53 +752,18 @@ Rủi ro khác:
 
 Hai câu không phải hỏi: **G3A-8** đã chốt ở ADR-0041; **G3A-10** đã có số, 86 triệu sự kiện khoảng 9 GB. Dữ liệu đo sinh thẳng trong ClickHouse của lab, ở database riêng, đo xong xoá; nạp 5 triệu trước, quá 0,3 GB mỗi triệu thì dừng và hỏi lại.
 
-### Vòng 2: đang hỏi
+### Vòng 2: đã chốt (ddevtk, 27/12/2026)
 
-**G3A-12. Quản trị vào bằng OIDC thì ai lo lớp thứ hai?**
+| Câu | Chốt | Đã loại | Cái mất |
+|---|---|---|---|
+| **G3A-12.** Lớp thứ hai khi vào bằng OIDC | Token có `amr` nói đã dùng hai lớp ([`mfa`, hoặc `pwd` cùng `otp` hay `hwk`](https://www.rfc-editor.org/rfc/rfc8176.txt)) thì tin; không có thì hỏi TOTP của siem-go | Luôn tin: họ quên bật thì không có lớp nào. Luôn hỏi: thừa một mã khi đã có khoá bảo mật | Nhiều bên không gửi `amr`, ở đó phải gõ hai mã. Entra phải [khai thêm](https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference); Google chỉ gửi [khi được xin](https://developers.googleblog.com/enhance-security-and-trust-new-session-metadata-in-sign-in-with-google/) |
+| **G3A-13.** Bị khoá ở nhà cung cấp thì bao lâu mất quyền | Hỏi lại mỗi 15 phút bằng refresh token; bên nào không cấp thì phiên dài 1 giờ | Chờ hết phiên: 12 giờ. Chờ họ gọi vào: không phải bên nào cũng gọi | Giữ thêm một bí mật; nhà cung cấp chết thì phiên chạy tới 12 giờ. Entra tả khoá người và [thu hồi token](https://learn.microsoft.com/en-us/entra/identity/users/users-revoke-access) là hai bước riêng, nên phải thử mới biết 15 phút có đúng ở đó |
+| **G3A-17** (mới). Khoá API của người vào bằng OIDC | Chỉ chạy khi chủ đã đăng nhập trong 30 ngày gần nhất; còn 7 ngày thì nhắc | Hỏi lại mỗi ngày: cần quyền dài hạn. Không cho có khoá: thêm một loại tài khoản không ai chịu trách nhiệm | Tối đa 30 ngày, trừ khi khoá người đó trong siem-go; script dừng khi chủ nghỉ quá 30 ngày |
+| **G3A-20** (mới). "Báo nhầm" làm im tới đâu | Chỉ những nguồn cảnh báo có lúc đóng: [ADR-0047](../adr/0047-chuyen-moi-tren-canh-bao-da-xu-ly.md) mục 3 | Im hết: người không xem được `web` làm im cảnh báo của `web`. Chỉ người xem mọi nguồn được đóng: người trực không đóng nổi cảnh báo của mình | Một IP bị báo nhầm chạm nhiều nguồn thì thêm cảnh báo; muốn im hẳn thì tạo ngoại lệ |
+| **G3A-21** (mới). Nối người có mật khẩu với OIDC | Quản trị nối tay; `role_map` trống thì vai trò đặt tay | Tự nối theo tên hay email: đổi tên ở bên kia là chiếm được quản trị. Tạo người mới: một người nằm ở hai tên | Mỗi người một lệnh; `role_map` trống thì đổi nhóm ở bên kia không đổi quyền ở đây |
+| **G3A-22** (mới). Văn bản ADR-0046, 0047, 0048 | Duyệt cả ba | | |
 
-- **A.** Tin nhà cung cấp khi token có `amr` nói đã dùng hai lớp ([`mfa`, hoặc `pwd` cùng `otp` hay `hwk`](https://www.rfc-editor.org/rfc/rfc8176.txt)); không có thì siem-go hỏi TOTP của mình.
-- **B.** Luôn tin nhà cung cấp. Họ quên bật thì không có lớp nào, trái ADR-0020.
-- **C.** Luôn hỏi TOTP của siem-go.
-
-➡️ **Đề nghị: A.** **Cái mất:** nhiều bên không gửi `amr`, và ở đó quản trị phải gõ hai mã. Entra phải [khai thêm claim này](https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference); Google chỉ gửi [khi được xin, và không hứa](https://developers.googleblog.com/enhance-security-and-trust-new-session-metadata-in-sign-in-with-google/).
-
-**G3A-13. Người bị khoá ở nhà cung cấp thì bao lâu mất quyền ở đây?** Khoá ngay trong siem-go thì hết quyền ở yêu cầu kế tiếp; câu này hỏi khi chỉ khoá ở phía kia.
-
-- **A.** Tới khi phiên hết hạn, tối đa 12 giờ.
-- **B.** Mỗi 15 phút hỏi lại nhà cung cấp bằng refresh token; bị từ chối thì đóng phiên. Bên nào không cấp refresh token thì phiên chỉ dài 1 giờ rồi đi vòng qua họ.
-- **C.** Chờ nhà cung cấp gọi vào siem-go báo đăng xuất. Họ phải gọi vào được, và không phải bên nào cũng báo khi khoá người.
-
-➡️ **Đề nghị: B.** **Cái mất:** một ticket; phải giữ refresh token, mã hoá bằng khoá bản cài; nhà cung cấp chết thì phiên chạy tiếp tới 12 giờ. Tài liệu của Entra tả khoá người và [thu hồi refresh token](https://learn.microsoft.com/en-us/entra/identity/users/users-revoke-access) là hai bước riêng, nên con số 15 phút ở đó chưa chắc cho tới khi thử.
-
-**G3A-17 (mới). Khoá API của người vào bằng OIDC thì sao?** Phiên đóng rồi thì không còn gì để hỏi nhà cung cấp, mà khoá API sống tới một năm. `truc-1` nghỉ việc, bị khoá ở Keycloak: script cầm khoá của họ vẫn đọc log.
-
-- **A.** Khoá chỉ chạy khi chủ đã đăng nhập qua nhà cung cấp trong 30 ngày gần nhất. Còn 7 ngày thì nhắc; đăng nhập lại là khoá sống lại.
-- **B.** Giữ refresh token dài hạn riêng cho khoá, hỏi lại mỗi ngày. Nhanh hơn, nhưng cần quyền `offline_access` mà nhiều tổ chức không cấp, và thêm một bí mật sống lâu.
-- **C.** Người vào bằng OIDC không có khoá API; máy dùng tài khoản riêng do quản trị tạo. Sạch nhất, nhưng thêm một loại tài khoản, và không ai chịu trách nhiệm cho nó.
-
-➡️ **Đề nghị: A.** **Cái mất:** tối đa 30 ngày, trừ khi quản trị khoá người đó trong siem-go; và script dừng khi chủ nghỉ phép quá 30 ngày.
-
-**G3A-20 (mới). Người chỉ xem `bastion` đóng "báo nhầm", rồi IP đó đánh sang `web`?** Đóng "báo nhầm" làm im tới hết nguội, nên người không xem được `web` vừa làm im cảnh báo của `web`. G3A-5 đã chốt là không ai được tạo điểm mù như vậy.
-
-- **A.** Kết luận chỉ làm im những nguồn cảnh báo có lúc đóng. Thêm nguồn mới thì ra cảnh báo mới.
-- **B.** Im hết, như G3A-7 đang ghi.
-- **C.** Chỉ người xem được mọi nguồn mới đóng "báo nhầm" được. Người trực một nhóm máy sẽ không đóng nổi phần lớn cảnh báo của mình.
-
-➡️ **Đề nghị: A**, thành quy tắc 3 của ADR-0047. **Cái mất:** một IP bị báo nhầm mà chạm năm nguồn thì có thể ra thêm bốn cảnh báo; muốn im hẳn thì tạo ngoại lệ.
-
-**G3A-21 (mới). Bật OIDC khi đã có người dùng mật khẩu thì nối họ thế nào?** Đợt 1 tạo `admin-1`, `truc-1` bằng mật khẩu. Đợt 4 bật OIDC, và người vào từ đó được nhận ra bằng mã của nhà cung cấp, nên `truc-1` thành **người thứ hai** trùng tên, mất lịch sử và khoá API.
-
-- **A.** Quản trị nối tay: `siemctl user link truc-1 -subject <mã>`. Chưa nối mà trùng tên thì bị từ chối, và kiểm toán ghi sẵn mã để chép.
-- **B.** Tự nối theo tên hay email. Ai đổi được tên ở nhà cung cấp thành `admin-1` là thành quản trị ở đây.
-- **C.** Tạo người mới, khoá người cũ. Một người nằm ở hai tên trong kiểm toán.
-
-➡️ **Đề nghị: A**, và `role_map` để trống thì vai trò đặt tay trong siem-go; có khai thì nhóm quyết, token thiếu nhóm là từ chối. Nhờ vậy Google dùng được, dù họ không gửi nhóm. **Cái mất:** mỗi người một lệnh lúc bật OIDC; và `role_map` trống thì đổi nhóm ở phía kia không đổi quyền ở đây.
-
-**G3A-22 (mới). Duyệt văn bản ba ADR.** Mỗi ADR có vài điều lúc hỏi vòng 1 chưa nói:
-
-- [ADR-0046](../adr/0046-tai-khoan-rieng-cho-api.md): bỏ quyền mặc định của `siem_app` trên bảng mới; từ nay mỗi migration phải tự cấp quyền. Thử luật trên dữ liệu cũ dùng tài khoản tìm kiếm, nên không làm luật thật trễ.
-- [ADR-0047](../adr/0047-chuyen-moi-tren-canh-bao-da-xu-ly.md): cảnh báo quay về "mới" thì gửi thêm một tin.
-- [ADR-0048](../adr/0048-mot-mui-gio-cho-ban-cai.md): thư và câu "vì sao" cũng đổi từ UTC sang giờ của bản cài; REST và webhook vẫn UTC; `span` dưới một ngày vẫn canh theo UTC; múi giờ nằm trong PostgreSQL chứ không ở tệp cấu hình.
+Không còn câu nào mở.
 
 ## 10. Được phép nói
 
