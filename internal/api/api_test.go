@@ -154,10 +154,18 @@ func newHandler(t *testing.T, f *fakeStore, edit ...func(*api.HandlerConfig)) ht
 	return h
 }
 
+// newRequest dựng yêu cầu như từ trình duyệt hay curl trên chính máy đó: Host là localhost. httptest.NewRequest mặc
+// định đặt Host là example.com, mà cổng từ chối.
+func newRequest(t testing.TB, method, target string, body io.Reader) *http.Request {
+	r := httptest.NewRequestWithContext(t.Context(), method, target, body)
+	r.Host = "localhost"
+	return r
+}
+
 // get gọi GET target với token đúng; edit đổi yêu cầu trước khi gửi.
 func get(t *testing.T, h http.Handler, target string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
 	t.Helper()
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	r := newRequest(t, http.MethodGet, target, nil)
 	r.Header.Set("Authorization", "Bearer "+token)
 	for _, e := range edit {
 		e(r)
@@ -170,7 +178,7 @@ func get(t *testing.T, h http.Handler, target string, edit ...func(*http.Request
 // post gọi POST target với token đúng và thân body.
 func post(t *testing.T, h http.Handler, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader(body))
+	r := newRequest(t, http.MethodPost, target, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)

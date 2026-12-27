@@ -379,6 +379,8 @@ func TestRoles_AppCannotWriteUsers_T05(t *testing.T) {
 		"DELETE FROM siem.users",
 		"INSERT INTO siem.source_identities (sha256, kind, source_id) VALUES (decode(repeat('00', 32), 'hex'), 'token', 'x')",
 		"INSERT INTO siem.notify_channels (name) VALUES ('ke-la')",
+		"SELECT token_sha256 FROM siem.sessions",
+		"DELETE FROM siem.sessions",
 	} {
 		denied(app, "siem_app", sql)
 	}
@@ -386,6 +388,8 @@ func TestRoles_AppCannotWriteUsers_T05(t *testing.T) {
 	api := open("siem_api")
 	allowed(api, "siem_api", "SELECT user_id, password_hash FROM siem.users JOIN siem.roles USING (role_id)")
 	allowed(api, "siem_api", "UPDATE siem.users SET password_hash = 'x', failed_logins = 1, retry_at = now()")
+	allowed(api, "siem_api", "UPDATE siem.sessions SET last_seen_at = now()")
+	allowed(api, "siem_api", "DELETE FROM siem.sessions")
 	for _, sql := range []string{
 		newUser, newRole,
 		"UPDATE siem.users SET role_id = 'viewer'",
@@ -394,6 +398,7 @@ func TestRoles_AppCannotWriteUsers_T05(t *testing.T) {
 		"UPDATE siem.roles SET permissions = '{alerts.triage}'",
 		"DELETE FROM siem.users",
 		"DELETE FROM siem.roles",
+		"UPDATE siem.sessions SET expires_at = now() + interval '1 year'", // hạn tổng không nới được
 	} {
 		denied(api, "siem_api", sql)
 	}

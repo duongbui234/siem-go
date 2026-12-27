@@ -3,14 +3,19 @@ package app
 import (
 	"context"
 	"fmt"
+	"log/slog"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/web"
 )
 
 // ingestQueue nói ingest canh hàng đợi nào: phần của ingest.raw mà normalizer chưa đọc. Chỉ ingest canh chỗ
@@ -93,6 +98,10 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		PostgresDial: d.PostgresDial,
 		ListenAddr:   c.ListenAddr,
 		Token:        c.Token,
+		// Trang web và REST là một target: cùng cổng, cùng pool, cùng một bảng đường (LLD 07 mục 3.2).
+		Web: func(db *pgxpool.Pool, log *slog.Logger) (api.Web, error) {
+			return web.New(web.Config{Auth: auth.NewAuthenticator(db), InstallID: d.Config.Install.UUID(), Log: log})
+		},
 	}, d.Logger, d.Metrics)
 }
 

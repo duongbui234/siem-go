@@ -1,0 +1,105 @@
+package web
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"mime"
+	"net/http"
+	"path"
+	"time"
+
+	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+)
+
+// Mẫu trang và tệp tĩnh nhúng trong binary: bản cài không có tệp nào để quên chép hay để ai sửa.
+//
+//go:embed templates static
+var files embed.FS
+
+// pages là các mẫu đã phân tích, mỗi trang một bộ riêng ghép với khung chung.
+type pages struct{ login, me, message *template.Template }
+
+// view là dữ liệu của khung chung.
+type view struct {
+	Title string
+	User  string // tên đăng nhập; rỗng thì thanh đầu không có phần của người dùng
+	Data  any    // dữ liệu của riêng trang
+}
+
+// parsePages phân tích mọi mẫu lúc khởi động. missingkey=error để một tên viết sai thành lỗi thấy được thay vì một
+// chỗ trống trong trang.
+func parsePages() (pages, error) {
+	var p pages
+	for name, out := range map[string]**template.Template{"login": &p.login, "me": &p.me, "message": &p.message} {
+		t, err := template.New(name).Option("missingkey=error").ParseFS(files, "templates/layout.html", "templates/"+name+".html")
+		if err != nil {
+			return pages{}, fmt.Errorf("parse page %s: %w", name, err)
+		}
+		*out = t
+	}
+	return p, nil
+}
+
+// render dựng trang vào bộ đệm rồi mới gửi: lỗi giữa mẫu thành một phản hồi 500, không phải nửa trang mang mã 200.
+func (s *Site) render(w http.ResponseWriter, r *http.Request, status int, t *template.Template, v view) {
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, "layout", v); err != nil {
+		s.log.ErrorContext(r.Context(), "render page failed", logging.KeyRequestID, w.Header().Get("X-Request-Id"),
+			logging.KeyError, err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(buf.Bytes()) // lỗi ghi nghĩa là trình duyệt đã đi
+}
+
+// asset là một tệp tĩnh đã đọc sẵn.
+type asset struct {
+	body  []byte
+	etag  string // băm của nội dung, trong dấu nháy
+	ctype string
+}
+
+// loadAssets đọc mọi tệp dưới static/ và tính ETag của chúng.
+func loadAssets() (map[string]asset, error) {
+	out := map[string]asset{}
+	entries, err := fs.ReadDir(files, "static")
+	if err != nil {
+		return nil, fmt.Errorf("read static files: %w", err)
+	}
+	for _, e := range entries {
+		body, err := files.ReadFile("static/" + e.Name())
+		if err != nil {
+			return nil, fmt.Errorf("read static file %s: %w", e.Name(), err)
+		}
+		sum := sha256.Sum256(body)
+		ctype := mime.TypeByExtension(path.Ext(e.Name()))
+		if ctype == "" {
+			return nil, fmt.Errorf("static file %s has no known content type", e.Name())
+		}
+		out[e.Name()] = asset{body: body, etag: `"` + hex.EncodeToString(sum[:16]) + `"`, ctype: ctype}
+	}
+	return out, nil
+}
+
+// static là GET /static/{file}. Trình duyệt được giữ tệp nhưng phải hỏi lại (no-cache): tệp không đổi thì 304, và bản
+// mới của siem-go có hiệu lực ngay ở lần tải kế.
+func (s *Site) static(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	a, ok := s.assets[r.PathValue("file")]
+	if !ok {
+		s.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", a.ctype)
+	w.Header().Set("ETag", a.etag)
+	w.Header().Set("Cache-Control", "no-cache")
+	// ServeContent tự trả 304 khi If-None-Match khớp ETag đã đặt.
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(a.body))
+}

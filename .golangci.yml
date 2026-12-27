@@ -51,6 +51,9 @@ linters:
         - pattern: ^http\.(Client|Transport|DefaultClient|DefaultTransport|Get|Head|Post|PostForm)$
           pkg: ^net/http$
           msg: "gọi ra Internet qua platform/egress: client trần nối được tới mạng nội bộ, đi theo chuyển hướng và chép URL vào lỗi (T-37, T-11)"
+        - pattern: ^template\.(HTML|HTMLAttr|JS|JSStr|URL|CSS|Srcset)$
+          pkg: ^html/template$
+          msg: "chuỗi vào trang chỉ qua html/template; ép sang kiểu này là tắt việc thoát ký tự (ADR-0019, T-04)"
 
     depguard:
       rules:
@@ -291,9 +294,25 @@ linters:
           list-mode: lax
           deny:
             - pkg: github.com/duongbui234/siem-go/internal
-              desc: "auth chỉ biết contract và platform; api và web import auth, không ngược lại"
+              desc: "auth chỉ biết audit, contract và platform; api và web import auth, không ngược lại"
           allow:
             - github.com/duongbui234/siem-go/internal/auth
+            - github.com/duongbui234/siem-go/internal/audit
+            - github.com/duongbui234/siem-go/internal/contract
+            - github.com/duongbui234/siem-go/internal/platform
+        # web là trang trình duyệt: dùng api cho kiểu Route, auth cho đăng nhập. api không import web; app nối hai bên.
+        web:
+          files: ["**/internal/web/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "web chỉ biết api, auth, alert, audit, contract và platform; api không import web (LLD 07 mục 3.2)"
+          allow:
+            - github.com/duongbui234/siem-go/internal/web
+            - github.com/duongbui234/siem-go/internal/api
+            - github.com/duongbui234/siem-go/internal/auth
+            - github.com/duongbui234/siem-go/internal/alert
+            - github.com/duongbui234/siem-go/internal/audit
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).

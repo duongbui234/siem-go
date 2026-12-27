@@ -1,0 +1,172 @@
+// Package web là các trang trình duyệt của siem-go (LLD 07 mục 3.1, 3.4, 3.7, ADR-0019). Trang dựng ở máy chủ bằng
+// html/template, tệp tĩnh nhúng trong binary. Gói này khai các đường của nó bằng kiểu api.Route và api là chỗ duy
+// nhất kiểm quyền; web không đăng ký đường nào tự mình.
+//
+// Đây là biên tin cậy B2. Mọi chuỗi trong trang có thể do kẻ tấn công đặt, nên chỉ đi ra qua html/template, không
+// bao giờ qua template.HTML, template.JS hay template.URL (golangci-lint chặn).
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+)
+
+const (
+	// maxForm là trần thân của một form (LLD 07 mục 5).
+	maxForm = 8 << 10
+	// queryTimeout là hạn một lần hỏi PostgreSQL về phiên; loginTimeout gồm cả chờ tới lượt băm.
+	queryTimeout = 5 * time.Second
+	loginTimeout = 10 * time.Second
+	// retryAfter đi trong header Retry-After của mọi trang 503, cùng số với REST.
+	retryAfter = "5"
+	// homePath là trang đầu sau khi đăng nhập.
+	homePath = "/me"
+)
+
+// Auth là phần đăng nhập mà trang cần. *auth.Authenticator cài nó; bài thử của trang dùng bản giả.
+type Auth interface {
+	// Login kiểm mật khẩu và tạo phiên; lỗi như auth.Authenticator.Login.
+	Login(ctx context.Context, login string, password logging.Secret, from auth.Origin) (auth.Session, error)
+	// Session trả người của token; Principal zero là không có phiên, lỗi là không hỏi được.
+	Session(ctx context.Context, token logging.Secret) (auth.Principal, error)
+	// Logout xoá phiên của token, do by yêu cầu.
+	Logout(ctx context.Context, token logging.Secret, by auth.Principal, from auth.Origin) error
+	// Check đọc thử bảng phiên.
+	Check(ctx context.Context) error
+}
+
+// Config là phụ thuộc của Site. Mọi trường bắt buộc.
+type Config struct {
+	Auth Auth
+	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
+	InstallID uuid.UUID
+	Log       *slog.Logger
+}
+
+// Site là phần trang của cổng api; nó cài api.Web. Dùng đồng thời được.
+type Site struct {
+	auth   Auth
+	log    *slog.Logger
+	cookie string // tên cookie phiên
+	pages  pages
+	assets map[string]asset // tên tệp dưới /static/
+}
+
+var _ api.Web = (*Site)(nil)
+
+// New đọc các mẫu và tệp tĩnh nhúng trong binary. Lỗi khi thiếu phụ thuộc hay mẫu viết sai, tức lúc khởi động chứ
+// không ở yêu cầu đầu tiên.
+func New(cfg Config) (*Site, error) {
+	if cfg.Auth == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
+		return nil, errors.New("web: Auth, InstallID and Log are required")
+	}
+	p, err := parsePages()
+	if err != nil {
+		return nil, err
+	}
+	a, err := loadAssets()
+	if err != nil {
+		return nil, err
+	}
+	return &Site{auth: cfg.Auth, log: cfg.Log, cookie: cookieName(cfg.InstallID), pages: p, assets: a}, nil
+}
+
+// cookieName trả tên cookie phiên của một bản cài. Trình duyệt không tách cookie theo cổng (RFC 6265 mục 8.5): lab ở
+// 8086 và bản cài hằng ngày ở 8087 cùng là localhost, chung tên thì đăng nhập bên này là văng bên kia.
+func cookieName(install uuid.UUID) string { return "siem_session_" + install.String()[:8] }
+
+// Routes cài api.Web: bảng đường của các trang (LLD 07 mục 3.7).
+func (s *Site) Routes() []api.Route {
+	return []api.Route{
+		{Pattern: "GET /{$}", Perm: auth.SignedIn, Handler: s.home},
+		{Pattern: "GET /login", Perm: auth.Public, Handler: s.loginForm},
+		{Pattern: "POST /login", Perm: auth.Public, Action: "auth.login", Handler: s.login},
+		{Pattern: "POST /logout", Perm: auth.SignedIn, Action: "auth.logout", Handler: s.logout},
+		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},
+		{Pattern: "GET /static/{file}", Perm: auth.Public, Handler: s.static},
+	}
+}
+
+// token trả token phiên trong cookie của r, hay chuỗi rỗng.
+func (s *Site) token(r *http.Request) logging.Secret {
+	c, err := r.Cookie(s.cookie)
+	if err != nil {
+		return ""
+	}
+	return logging.Secret(c.Value)
+}
+
+// Session cài api.Web. Không có cookie thì không hỏi PostgreSQL.
+func (s *Site) Session(r *http.Request) (auth.Principal, error) {
+	token := s.token(r)
+	if token == "" {
+		return auth.Principal{}, nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	return s.auth.Session(ctx, token)
+}
+
+// Check cài api.Web.
+func (s *Site) Check(ctx context.Context) error {
+	if err := s.auth.Check(ctx); err != nil {
+		return fmt.Errorf("check session schema: %w", err)
+	}
+	return nil
+}
+
+// setCookie ghi cookie phiên. maxAge âm là bỏ cookie. Không đặt Secure vì api chưa có TLS và chỉ nghe loopback.
+// SameSite=Lax chặn cookie đi theo form của trang khác; phần "cùng trang mà khác cổng" do CrossOriginProtection chặn.
+func (s *Site) setCookie(w http.ResponseWriter, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: chưa có TLS; api chỉ nghe loopback (T-25)
+		Name: s.cookie, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// origin gói nơi đến của r cho kiểm toán; mã yêu cầu là của server, đã ghi vào header phản hồi.
+func origin(w http.ResponseWriter, r *http.Request) auth.Origin {
+	from := auth.Origin{RequestID: w.Header().Get("X-Request-Id"), UserAgent: r.UserAgent()}
+	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		from.ClientIP = ap.Addr()
+	}
+	return from
+}
+
+// safeNext trả next nếu nó là một đường trong trang, không thì homePath. next đến từ địa chỉ người khác gửi được, nên
+// không được phép dẫn sang máy khác sau khi đăng nhập (T-49). Trình duyệt bỏ tab và xuống dòng trong địa chỉ, và đọc
+// "\" như "/", nên "/\evil" hay "/<tab>/evil" đều thành "//evil", tức máy khác.
+func safeNext(next string) string {
+	if !strings.HasPrefix(next, "/") || len(next) > 1 && (next[1] == '/' || next[1] == '\\') ||
+		strings.ContainsFunc(next, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return homePath
+	}
+	if u, err := url.Parse(next); err != nil || u.Scheme != "" || u.Host != "" {
+		return homePath
+	}
+	return next
+}
+
+// unavailable cho biết lỗi của auth là tạm thời theo nghĩa người dùng nên thử lại, và câu nói với họ.
+func unavailable(err error) string {
+	switch {
+	case errors.Is(err, auth.ErrBusy):
+		return "Hệ thống đang bận kiểm mật khẩu. Thử lại sau vài giây."
+	case errors.Is(err, pgdb.ErrCommitUnknown):
+		return "Không biết thao tác đã xong chưa. Tải lại trang để xem."
+	}
+	return "Tạm thời không tới được kho dữ liệu. Phiên đăng nhập của bạn vẫn còn; thử lại sau."
+}

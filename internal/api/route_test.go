@@ -139,7 +139,7 @@ func requestFor(t *testing.T, pattern string) *http.Request {
 	if method != http.MethodGet {
 		body = strings.NewReader(`{"verdict":"benign"}`)
 	}
-	return httptest.NewRequestWithContext(t.Context(), method, path, body)
+	return newRequest(t, method, path, body)
 }
 
 // TestRoutes_EveryRouteDenied đi qua TỪNG dòng của bảng: không danh tính thì 401, người có vai trò rỗng thì 403, và cả
@@ -219,7 +219,7 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 				{http.MethodPost, "/v1/alerts/" + alertID + "/close", `{"verdict":"benign"}`},
 			} {
 				w := httptest.NewRecorder()
-				h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), step.method, step.target, strings.NewReader(step.body)))
+				h.ServeHTTP(w, newRequest(t, step.method, step.target, strings.NewReader(step.body)))
 				if tt.sees && w.Code != http.StatusOK {
 					t.Errorf("%s %s = %d %s, muốn 200", step.method, step.target, w.Code, w.Body)
 				}
@@ -228,7 +228,7 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 				}
 			}
 			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/alerts", nil))
+			h.ServeHTTP(w, newRequest(t, http.MethodGet, "/v1/alerts", nil))
 			if listed := strings.Contains(w.Body.String(), alertID); w.Code != http.StatusOK || listed != tt.sees {
 				t.Errorf("danh sách = %d %s; thấy = %v, muốn %v", w.Code, w.Body, listed, tt.sees)
 			}
@@ -247,14 +247,14 @@ func TestAPI_NoStaticToken(t *testing.T) {
 		c.Session = func(*http.Request) (auth.Principal, error) { return signedIn, nil }
 	})
 	for _, header := range []string{"Bearer ", "Bearer", "Bearer " + token, "Basic x", ""} {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/alerts", nil)
+		r := newRequest(t, http.MethodGet, "/v1/alerts", nil)
 		r.Header["Authorization"] = []string{header}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		wantProblem(t, w, http.StatusUnauthorized, "unauthenticated")
 	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/alerts", nil))
+	h.ServeHTTP(w, newRequest(t, http.MethodGet, "/v1/alerts", nil))
 	if w.Code != http.StatusOK {
 		t.Errorf("không Authorization mà có phiên = %d, muốn 200", w.Code)
 	}
@@ -270,7 +270,7 @@ func TestAPI_CannotAskWhoIs(t *testing.T) {
 		}
 	})
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/alerts", nil))
+	h.ServeHTTP(w, newRequest(t, http.MethodGet, "/v1/alerts", nil))
 	wantProblem(t, w, http.StatusServiceUnavailable, "unavailable")
 	if w.Header().Get("WWW-Authenticate") != "" || len(f.calls) != 0 {
 		t.Errorf("không được đòi đăng nhập lại hay chạm kho: %v", w.Header())
@@ -291,7 +291,7 @@ func TestAPI_RouteLabel(t *testing.T) {
 		{"PROPFIND", "/v1/alerts"},
 		{http.MethodGet, "//v1/alerts"}, // đường chưa chuẩn: ServeMux chuyển hướng, chưa tới đường nào
 	} {
-		r := httptest.NewRequestWithContext(t.Context(), request.method, "/", nil)
+		r := newRequest(t, request.method, "/", nil)
 		r.URL.Path = request.target
 		r.Header.Set("Authorization", "Bearer "+token)
 		h.ServeHTTP(httptest.NewRecorder(), r)

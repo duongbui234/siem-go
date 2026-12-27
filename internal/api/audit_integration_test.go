@@ -49,7 +49,7 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 	send := func(pattern, body string) (int, string) {
 		t.Helper()
 		method, path, _ := strings.Cut(pattern, " ")
-		r := httptest.NewRequestWithContext(t.Context(), method, strings.ReplaceAll(path, "{id}", id), io.NopCloser(strings.NewReader(body)))
+		r := newRequest(t, method, strings.ReplaceAll(path, "{id}", id), io.NopCloser(strings.NewReader(body)))
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

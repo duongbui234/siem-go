@@ -52,6 +52,8 @@ type Config struct {
 	ListenAddr string
 	// Token là token tĩnh của REST (TD-04). Để trống được: khi đó không token tĩnh nào được nhận.
 	Token logging.Secret
+	// Web dựng phần trang trình duyệt trên pool của target này; nil thì cổng chỉ có REST. app đưa vào.
+	Web func(db *pgxpool.Pool, log *slog.Logger) (Web, error)
 }
 
 // validate kiểm cấu hình trong New, trước khi mở cổng hay kết nối nào. Gom mọi trường thiếu vào một
@@ -112,7 +114,14 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err := reg.Register(seconds); err != nil {
 		return nil, fmt.Errorf("register api metric: %w", err)
 	}
+	var web Web
+	if cfg.Web != nil {
+		if web, err = cfg.Web(pool, log); err != nil {
+			return nil, fmt.Errorf("build the web pages: %w", err)
+		}
+	}
 	s.handler, err = NewHandler(HandlerConfig{
+		Web:   web,
 		Token: cfg.Token, Alerts: alert.NewStore(pool), Triage: NewTriage(pool), Log: log, Seconds: seconds,
 		Ready: s.verified.Load, StoreUp: s.reportStore,
 	})

@@ -1,6 +1,6 @@
 // Package auth quản người dùng và vai trò của siem-go (LLD 07 mục 3.3, 3.5): ai được làm gì, được xem nguồn nào,
-// và mật khẩu của họ. Đây là gói duy nhất viết SQL lên siem.users và siem.roles. Nó không đọc yêu cầu HTTP; phiên
-// đăng nhập dùng các kiểu ở đây.
+// mật khẩu và phiên đăng nhập của họ. Đây là gói duy nhất viết SQL lên siem.users, siem.roles và siem.sessions. Nó
+// không đọc yêu cầu HTTP: cookie và trang là việc của gói web.
 package auth
 
 import (

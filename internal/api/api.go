@@ -1,9 +1,10 @@
-// Package api là target api: phục vụ REST của siem-go (LLD 04 mục 3.5, LLD 07 mục 3.2). Hiện có danh sách, chi tiết,
-// nhận và đóng cảnh báo dưới /v1/alerts. Mọi đường nằm trong một bảng Route, ghi rõ cần quyền gì, và Mount là chỗ
-// duy nhất kiểm quyền. Người gọi là token tĩnh (TD-04, T-25) hay, khi có trang đăng nhập, người của một phiên; phạm
-// vi nguồn của họ đi vào mọi câu đọc và đổi cảnh báo.
+// Package api là target api: cổng HTTP của người dùng (LLD 04 mục 3.5, LLD 07 mục 3.2). Nó phục vụ REST dưới /v1/
+// (danh sách, chi tiết, nhận và đóng cảnh báo) và các trang mà phần Web đưa vào. Mọi đường nằm trong một bảng Route,
+// ghi rõ cần quyền gì, và Mount là chỗ duy nhất kiểm quyền. Người gọi là token tĩnh (TD-04, T-25) hay người của một
+// phiên đăng nhập; phạm vi nguồn của họ đi vào mọi câu đọc và đổi cảnh báo.
 //
-// Đây là biên tin cậy B2: chưa biết là ai thì không biết đường dẫn hay tham số có đúng không.
+// Đây là biên tin cậy B2: chưa biết là ai thì không biết đường dẫn hay tham số có đúng không. Trước cả việc hỏi là
+// ai, yêu cầu phải mang Host loopback và không được là yêu cầu do trang khác gửi (T-49).
 package api
 
 import (
@@ -16,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -63,6 +65,22 @@ type Alerts interface {
 	Get(ctx context.Context, scope contract.Scope, id string) (alert.Alert, error)
 }
 
+// Web là phần trang trình duyệt của cổng: gói web cài nó, app đưa vào. api không import web. Đường dưới /v1/ không đi
+// qua các hàm trả lời ở đây: client của REST luôn nhận problem+json.
+type Web interface {
+	// Routes là các đường của trang web, nhập vào cùng bảng với REST.
+	Routes() []Route
+	// Session trả người của phiên đăng nhập mà yêu cầu mang theo. Principal zero là không có phiên; lỗi là không hỏi
+	// được.
+	Session(r *http.Request) (auth.Principal, error)
+	// Refuse, NotFound, MethodNotAllowed trả lời bằng trang, cùng nghĩa với các trường cùng tên của Gate.
+	Refuse(w http.ResponseWriter, r *http.Request, who auth.Principal, err error)
+	NotFound(w http.ResponseWriter, r *http.Request)
+	MethodNotAllowed(w http.ResponseWriter, r *http.Request, allow string)
+	// Check đọc thử những bảng mà phần web cần, lúc khởi động.
+	Check(ctx context.Context) error
+}
+
 // HandlerConfig là phụ thuộc của Handler.
 type HandlerConfig struct {
 	// Token là token tĩnh, tối thiểu 32 ký tự và chỉ gồm ký tự của token68 (RFC 9110 mục 11.2). Rỗng: không có token
@@ -73,9 +91,11 @@ type HandlerConfig struct {
 	// Triage nhận và đóng cảnh báo cùng dòng kiểm toán.
 	Triage Triage
 	// Session trả người của phiên đăng nhập mà yêu cầu mang theo; Principal zero là không có phiên, lỗi là không hỏi
-	// được. nil: chưa có đăng nhập. Gọi từ goroutine của yêu cầu.
+	// được. nil: dùng Web.Session, hay không có đăng nhập khi Web cũng nil. Gọi từ goroutine của yêu cầu.
 	Session func(r *http.Request) (auth.Principal, error)
-	Log     *slog.Logger
+	// Web là phần trang trình duyệt; nil thì cổng chỉ có REST.
+	Web Web
+	Log *slog.Logger
 	// Seconds nhận thời lượng mỗi yêu cầu theo nhãn code và route; nil thì không đo.
 	Seconds prometheus.ObserverVec
 	// CursorKey ký con trỏ phân trang; rỗng thì sinh ngẫu nhiên, con trỏ chết cùng tiến trình.
@@ -102,6 +122,8 @@ type Handler struct {
 	alerts   Alerts
 	triage   Triage
 	session  func(*http.Request) (auth.Principal, error) // không nil
+	web      Web                                         // nil: chỉ có REST
+	origins  *http.CrossOriginProtection
 	log      *slog.Logger
 	seconds  prometheus.ObserverVec
 	cursors  cursorCodec
@@ -150,6 +172,8 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		alerts:   cfg.Alerts,
 		triage:   cfg.Triage,
 		session:  cfg.Session,
+		web:      cfg.Web,
+		origins:  http.NewCrossOriginProtection(),
 		log:      cfg.Log,
 		seconds:  cfg.Seconds,
 		cursors:  cursorCodec{key: cfg.CursorKey},
@@ -159,7 +183,11 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if h.storeUp == nil {
 		h.storeUp = func(bool) {}
 	}
-	if h.session == nil {
+	switch {
+	case h.session != nil:
+	case h.web != nil:
+		h.session = h.web.Session
+	default:
 		h.session = func(*http.Request) (auth.Principal, error) { return auth.Principal{}, nil }
 	}
 	if len(h.cursors.key) == 0 {
@@ -171,8 +199,18 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	h.routes = h.table()
 	mux, err := Mount(h.routes, Gate{
 		Identify: h.identify, Refuse: h.refuse,
-		NotFound: func(w http.ResponseWriter, r *http.Request) { h.reply(w.(*response), r, nil, notFound()) },
+		NotFound: func(w http.ResponseWriter, r *http.Request) {
+			if h.page(r) {
+				h.web.NotFound(w, r)
+				return
+			}
+			h.reply(w.(*response), r, nil, notFound())
+		},
 		MethodNotAllowed: func(w http.ResponseWriter, r *http.Request, allow string) {
+			if h.page(r) {
+				h.web.MethodNotAllowed(w, r, allow)
+				return
+			}
 			h.reply(w.(*response), r, nil, methodNotAllowed(allow))
 		},
 	})
@@ -183,14 +221,24 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	return h, nil
 }
 
-// table là bảng đường của REST (LLD 07 mục 3.2): mẫu, quyền cần có, tên trong kiểm toán và thân.
+// page cho biết r được trả lời bằng trang chứ không bằng problem+json: có phần web và đường không nằm dưới /v1/.
+func (h *Handler) page(r *http.Request) bool {
+	return h.web != nil && r.URL.Path != "/v1" && !strings.HasPrefix(r.URL.Path, "/v1/")
+}
+
+// table là bảng đường của cổng (LLD 07 mục 3.2): mẫu, quyền cần có, tên trong kiểm toán và thân. REST khai ở đây,
+// trang khai ở phần web.
 func (h *Handler) table() []Route {
-	return []Route{
+	routes := []Route{
 		{Pattern: "GET /v1/alerts", Perm: auth.AlertsRead, Handler: h.adapt(h.listAlerts)},
 		{Pattern: "GET /v1/alerts/{id}", Perm: auth.AlertsRead, Handler: h.adapt(h.getAlert)},
 		{Pattern: "POST /v1/alerts/{id}/ack", Perm: auth.AlertsTriage, Action: ActionAlertAck, Handler: h.adapt(h.ackAlert)},
 		{Pattern: "POST /v1/alerts/{id}/close", Perm: auth.AlertsTriage, Action: ActionAlertClose, Handler: h.adapt(h.closeAlert)},
 	}
+	if h.web != nil {
+		routes = append(routes, h.web.Routes()...)
+	}
+	return routes
 }
 
 // Routes trả bản sao bảng đường, cho bài thử đi qua từng dòng.
@@ -237,6 +285,14 @@ func (h *Handler) bearer(r *http.Request) bool {
 // refuse trả lời thay cho một đường mà người gọi không được vào: không hỏi được họ là ai thì 503 (không bao giờ 401:
 // 401 làm trình duyệt bỏ phiên), chưa đăng nhập thì 401, thiếu quyền thì 403.
 func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, who auth.Principal, err error) {
+	if h.page(r) {
+		if err != nil && r.Context().Err() == nil {
+			// storeError báo /readyz biết kho không tới được; trang 503 không nói nguyên nhân, nên ghi ở đây.
+			h.logCause(r.Context(), h.log.With(logging.KeyRequestID, w.Header().Get("X-Request-Id")), h.storeError(r.Context(), err))
+		}
+		h.web.Refuse(w, r, who, err)
+		return
+	}
 	var apiErr *apiError
 	switch {
 	case err != nil:
@@ -260,8 +316,13 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, who auth.Princi
 func (h *Handler) Check(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	_, err := h.alerts.List(ctx, contract.AllSources(), "", alert.Position{}, 1)
-	return err
+	if _, err := h.alerts.List(ctx, contract.AllSources(), "", alert.Position{}, 1); err != nil {
+		return err
+	}
+	if h.web != nil {
+		return h.web.Check(ctx)
+	}
+	return nil
 }
 
 // apiError là phản hồi lỗi: phần client thấy, và cause chỉ đi vào log.
@@ -311,9 +372,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// Phản hồi mang chuỗi do kẻ tấn công đặt được (tên đăng nhập…): trình duyệt không được đoán kiểu.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// Trang chỉ nạp được tệp của chính siem-go: chuỗi độc lọt vào trang cũng không chạy được (T-04). Không có script
+	// hay style viết trong trang, không nhúng được vào khung của trang khác.
+	w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 
 	res := &response{ResponseWriter: w, status: http.StatusOK, route: "none"}
-	h.mux.ServeHTTP(res, r)
+	switch {
+	case !loopbackHost(r.Host):
+		// Trang lạ trỏ DNS của nó về 127.0.0.1 thì Origin của nó khớp Host, nên phép kiểm dưới không thấy (T-49).
+		h.reply(res, r, nil, &apiError{
+			status: http.StatusMisdirectedRequest, kind: contract.ProblemWrongHost,
+			title: "Wrong host", detail: "Use localhost or a loopback address",
+		})
+	case h.origins.Check(r) != nil:
+		h.reply(res, r, nil, &apiError{
+			status: http.StatusForbidden, kind: contract.ProblemForbidden,
+			title: "Cross-site request refused", detail: "Send the request from a siem-go page or from a program",
+		})
+	default:
+		h.mux.ServeHTTP(res, r)
+	}
 	elapsed := time.Since(start)
 	if h.seconds != nil {
 		h.seconds.With(prometheus.Labels{"code": strconv.Itoa(res.status), "route": res.route}).Observe(elapsed.Seconds())
@@ -321,6 +399,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.log.InfoContext(r.Context(), "api request", logging.KeyRequestID, requestID,
 		logging.KeyStatus, res.status, logging.KeyDuration, elapsed, logging.KeyAddr, r.RemoteAddr,
 		logging.KeyRoute, res.route, logging.KeyActor, res.actor)
+}
+
+// contentSecurityPolicy đi trên mọi phản hồi.
+const contentSecurityPolicy = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; " +
+	"form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+// loopbackHost cho biết header Host chỉ tên máy này: localhost, *.localhost hay một địa chỉ loopback, có hay không có
+// cổng. api chưa có TLS và chỉ nghe loopback, nên tên nào khác đều là có ai đó trỏ tới đây.
+func loopbackHost(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]")
+	}
+	host = strings.ToLower(host)
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback() && ip.Zone() == ""
 }
 
 // reply ghi phản hồi: thân JSON của 200, hay problem+json. Client đã đi thì không ghi gì và tính

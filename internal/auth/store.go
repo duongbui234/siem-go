@@ -17,7 +17,7 @@ import (
 )
 
 // Người và vai trò trong PostgreSQL (LLD 07 mục 3.3, 3.5, 4). Hôm nay chỉ siemctl gọi các hàm đổi, bằng tài khoản
-// quản trị; siem_api không có quyền tạo người hay đổi vai trò.
+// quản trị; siem_api không có quyền tạo người hay đổi vai trò. Phiên đăng nhập ở session.go.
 
 // MaxRoleSources là số nguồn tối đa của một vai trò. Danh sách này đi vào mọi câu đọc cảnh báo của người mang nó.
 const MaxRoleSources = 500
@@ -305,8 +305,8 @@ func (s *Store) CreateUser(ctx context.Context, login, role string, hash Passwor
 	return id, nil
 }
 
-// SetPassword đặt băm mật khẩu mới cho login và xoá số lần sai, để người vừa được đặt lại mật khẩu không còn phải
-// chờ. Lỗi ErrNotFound.
+// SetPassword đặt băm mật khẩu mới cho login, xoá số lần sai để người vừa được đặt lại mật khẩu không còn phải chờ,
+// và xoá mọi phiên của họ: đổi mật khẩu thường là vì sợ ai đó đang dùng nó. Lỗi ErrNotFound.
 func (s *Store) SetPassword(ctx context.Context, login string, hash PasswordHash) error {
 	return s.transact(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, "UPDATE siem.users SET password_hash = $2, failed_logins = 0, retry_at = NULL WHERE login = $1",
@@ -317,7 +317,7 @@ func (s *Store) SetPassword(ctx context.Context, login string, hash PasswordHash
 		if tag.RowsAffected() == 0 {
 			return fmt.Errorf("user %q: %w", login, ErrNotFound)
 		}
-		return nil
+		return endSessions(ctx, tx, login)
 	})
 }
 
@@ -342,8 +342,9 @@ func (s *Store) SetRole(ctx context.Context, login, role string) (previous strin
 	return previous, err
 }
 
-// SetDisabled khoá (disabled true) hay mở lại người login và cho biết có đổi gì không. Không có lệnh xoá người: kiểm
-// toán trỏ tới tên đó. Lỗi: ErrNotFound, ErrLastAdmin.
+// SetDisabled khoá (disabled true) hay mở lại người login và cho biết có đổi gì không. Khoá thì xoá mọi phiên trong
+// cùng giao dịch, nên mở lại không làm phiên cũ sống lại. Không có lệnh xoá người: kiểm toán trỏ tới tên đó. Lỗi:
+// ErrNotFound, ErrLastAdmin.
 func (s *Store) SetDisabled(ctx context.Context, login string, disabled bool) (changed bool, err error) {
 	err = s.keepAnAdmin(ctx, func(tx pgx.Tx) error {
 		var was bool
@@ -360,6 +361,9 @@ func (s *Store) SetDisabled(ctx context.Context, login string, disabled bool) (c
 		_, err := tx.Exec(ctx, "UPDATE siem.users SET disabled_at = CASE WHEN $2 THEN now() END WHERE login = $1", login, disabled)
 		if err != nil {
 			return fmt.Errorf("set disabled: %w", err)
+		}
+		if disabled {
+			return endSessions(ctx, tx, login)
 		}
 		return nil
 	})
@@ -416,6 +420,16 @@ func (s *Store) keepAnAdmin(ctx context.Context, change func(tx pgx.Tx) error) e
 		}
 		return nil
 	})
+}
+
+// endSessions xoá mọi phiên của login trong tx. Gọi SAU câu sửa dòng người: câu đó giữ khoá dòng, nên một lần đăng
+// nhập chạy cùng lúc hoặc đã COMMIT (và phiên của nó bị xoá ở đây), hoặc đang chờ rồi thấy tài khoản đã đổi.
+func endSessions(ctx context.Context, tx pgx.Tx, login string) error {
+	_, err := tx.Exec(ctx, "DELETE FROM siem.sessions WHERE user_id = (SELECT user_id FROM siem.users WHERE login = $1)", login)
+	if err != nil {
+		return fmt.Errorf("end sessions: %w", err)
+	}
+	return nil
 }
 
 // transact chạy fn trong một giao dịch của db (pgdb.Transact).

@@ -1,0 +1,22 @@
+:root {
+  color-scheme: light dark;
+  --line: color-mix(in srgb, CanvasText 18%, Canvas);
+  --muted: color-mix(in srgb, CanvasText 62%, Canvas);
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, sans-serif; }
+.top {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding: .6rem 1rem; border-bottom: 1px solid var(--line);
+}
+.brand { font-weight: 700; text-decoration: none; color: inherit; }
+nav { display: flex; align-items: center; gap: 1rem; }
+nav form { margin: 0; }
+main { max-width: 70rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.3rem; }
+input, button, select, textarea { font: inherit; padding: .35rem .6rem; }
+.stack { display: grid; gap: .4rem; max-width: 22rem; }
+.stack button { justify-self: start; margin-top: .6rem; }
+.notice { border: 1px solid var(--line); border-left: 4px solid #c60; padding: .6rem .8rem; max-width: 40rem; }
+dt { color: var(--muted); margin-top: .6rem; }
+dd { margin: 0; }

@@ -26,3 +26,4 @@ must_fail() {
 must_fail scripts/testdata/nakedclient 'tạo client Kafka qua kafkax' "$@"
 must_fail scripts/testdata/rawrecord 'client Kafka chỉ qua internal/platform/kafkax' "$@"
 must_fail scripts/testdata/rawminio 'S3 chỉ qua internal/platform/s3x' "$@"
+must_fail scripts/testdata/rawhtml 'ép sang kiểu này là tắt việc thoát ký tự' "$@"

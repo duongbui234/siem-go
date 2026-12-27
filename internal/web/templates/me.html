@@ -1,0 +1,10 @@
+{{define "content" -}}
+<dl>
+<dt>Vai trò</dt>
+<dd>{{.Role}}</dd>
+<dt>Được làm</dt>
+<dd>{{range $i, $p := .Permissions}}{{if $i}}, {{end}}{{$p}}{{else}}không việc gì{{end}}</dd>
+<dt>Nguồn được xem</dt>
+<dd>{{if .AllSources}}mọi nguồn{{else}}{{range $i, $s := .Sources}}{{if $i}}, {{end}}{{$s}}{{else}}không nguồn nào{{end}}{{end}}</dd>
+</dl>
+{{- end}}

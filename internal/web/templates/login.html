@@ -1,0 +1,11 @@
+{{define "content" -}}
+{{with .Message}}<p class="notice" role="alert">{{.}}</p>{{end}}
+<form class="stack" method="post" action="/login">
+<input type="hidden" name="next" value="{{.Next}}">
+<label for="login">Tên đăng nhập</label>
+<input id="login" name="login" value="{{.Login}}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+<label for="password">Mật khẩu</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Đăng nhập</button>
+</form>
+{{- end}}

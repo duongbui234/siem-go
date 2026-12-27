@@ -1,8 +1,10 @@
 # LLD 07. Người dùng, quyền, kiểm toán và những trang web đầu tiên
 
-**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Chưa có mã.
+**Trạng thái:** Đã duyệt (ddevtk, 27/12/2026), gồm chín chỗ ở mục 12. Mã: ticket 01 tới 05.
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 1: các lát 3A.1a, 3A.1b, 3A.3a, 3A.6a. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 01 tới 11 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
+
+**Thay đổi 28/12/2026 (ticket 05):** ghi ba chỗ mã làm rõ hơn bản đầu: `Host` nhận mọi địa chỉ loopback (mục 3.1); thêm mã lỗi `wrong-host`, và hai lời từ chối trước bảng đường trả `problem+json` ở mọi đường (mục 3.10); `GET /` chuyển tới trang đầu (mục 3.7).
 
 **Thay đổi 27/12/2026 (2):** 3A.1c không thu hết quyền sửa trạng thái của `siem_app`, vì ADR-0047 cần một phần quyền đó (mục 11).
 
@@ -81,7 +83,7 @@ Ví dụ: `truc-1` bấm "Đóng" ở cảnh báo `5ce1…`.
 
 ```text
 POST /alerts/5ce1…/close   Host: localhost:8086
-1. Host là localhost, *.localhost, 127.0.0.1 hay [::1]?   → phải; khác thì 421
+1. Host là localhost, *.localhost hay địa chỉ loopback?   → phải; khác thì 421
 2. http.CrossOriginProtection                             → same-origin: qua; trang khác gửi thì 403
 3. X-Request-Id mới, no-store, nosniff, CSP
 4. bảng đường: "POST /alerts/{id}/close"                  → Perm alerts.triage, Action alert.close
@@ -120,6 +122,7 @@ type Route struct {
 type Principal struct {
     Actor  string         // "truc-1", "token:static"; đi vào cột actor của kiểm toán
     UserID uuid.UUID      // zero với token tĩnh
+    Role   string         // tên vai trò, để trang /me in; rỗng với token tĩnh
     Scope  contract.Scope
     perms  []Permission   // trường riêng: chỉ gói auth điền được
 }
@@ -299,6 +302,7 @@ Lệnh nhờ `jobs` làm rồi chờ (`reconcile run`, `notify test`) `COMMIT` y
 
 | Đường | Quyền | Có gì |
 |---|---|---|
+| `GET /` | SignedIn | 303 về trang đầu: `/alerts`, trước ticket 07 là `/me` |
 | `GET /login`, `POST /login` | Public | Form. `GET` không chạm PostgreSQL |
 | `POST /logout` | SignedIn | Xoá phiên |
 | `GET /alerts` | alerts.read | Ba thẻ Mới, Đã nhận, Đã đóng, kèm số đếm tối đa "999+"; 50 dòng mỗi trang |
@@ -342,7 +346,7 @@ Bản cài mới: `setup.sh` ghi múi giờ của máy vào `compose.env`, `up.s
 
 [Quy tắc code mục 7](../quy-tac-code.md#7-tên-gói-và-comment) và G3A-19 nói thông báo lỗi của API là tiếng Anh. Trước ticket 04, mã viết `title`, `detail` bằng **tiếng Việt** ở cả `api` lẫn cửa nhận: sai so với quy tắc, và kế hoạch 3A đã tả nhầm là đang có. Ticket 04 đổi cả hai sang tiếng Anh. Client không vỡ: hợp đồng là trường `type`. Web dịch theo `type`.
 
-Thêm hai mã: `urn:siem:problem:forbidden` (403) và `urn:siem:problem:too-many-requests` (429).
+Thêm ba mã: `urn:siem:problem:forbidden` (403), `urn:siem:problem:too-many-requests` (429) và `urn:siem:problem:wrong-host` (421, `Host` không phải tên loopback). Hai lời từ chối xảy ra **trước** bảng đường, là `Host` lạ và yêu cầu từ trang khác, trả `problem+json` cả ở đường của web: người bị chúng không phải người đang dùng trang của siem-go.
 
 ## 4. Dữ liệu
 

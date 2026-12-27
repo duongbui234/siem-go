@@ -32,13 +32,14 @@ func NewRole(id string, stored, sources []string, builtin bool) Role {
 type Principal struct {
 	Actor  string         // "truc-1", "token:static"; đi vào cột actor của kiểm toán
 	UserID uuid.UUID      // zero với token tĩnh
+	Role   string         // tên vai trò, để trang web hiện; rỗng với token tĩnh. Kiểm quyền thì dùng Allows
 	Scope  contract.Scope // nguồn được xem
 	perms  []Permission   // riêng: chỉ gói này điền được
 }
 
 // UserPrincipal là người u đang giữ vai trò r. Người gọi đã kiểm rằng u được vào (phiên còn hạn, chưa bị khoá).
 func UserPrincipal(u User, r Role) Principal {
-	return Principal{Actor: u.Login, UserID: u.ID, Scope: r.Scope, perms: r.Permissions()}
+	return Principal{Actor: u.Login, UserID: u.ID, Role: r.ID, Scope: r.Scope, perms: r.Permissions()}
 }
 
 // StaticTokenPrincipal là danh tính của token tĩnh api.token: đúng những gì token đó làm được trước khi có người

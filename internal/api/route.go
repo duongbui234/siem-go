@@ -102,14 +102,21 @@ func Mount(routes []Route, gate Gate) (*http.ServeMux, error) {
 }
 
 // guard bọc handler bằng phần kiểm quyền. route là mẫu đã khớp, ghi lại cho log và số đo: giá trị của nhãn route chỉ
-// đến từ đây, không từ chữ của người gọi.
+// đến từ đây, không từ chữ của người gọi. Đường Public không hỏi là ai: trang đăng nhập và tệp tĩnh phải hiện được
+// cả khi PostgreSQL chết, và không tốn một câu truy vấn mỗi lần tải.
 func guard(gate Gate, route string, perm auth.Permission, handler func(http.ResponseWriter, *http.Request, auth.Principal)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		res, _ := w.(*response)
 		if res != nil {
 			res.route = route
 		}
-		who, err := gate.Identify(r)
+		var (
+			who auth.Principal
+			err error
+		)
+		if perm != auth.Public {
+			who, err = gate.Identify(r)
+		}
 		if res != nil {
 			res.actor = who.Actor
 		}

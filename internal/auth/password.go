@@ -102,11 +102,17 @@ func HashPassword(login string, password logging.Secret) (PasswordHash, error) {
 	if err := CheckPassword(login, password); err != nil {
 		return "", err
 	}
+	return newHash(canonical(password)), nil
+}
+
+// newHash băm text với muối ngẫu nhiên mới và tham số của bản này. Người gọi đã kiểm luật mật khẩu, trừ băm giả của
+// Authenticator, vốn không phải mật khẩu của ai.
+func newHash(text []byte) PasswordHash {
 	salt := make([]byte, saltBytes)
 	_, _ = rand.Read(salt) // không bao giờ lỗi: rand.Read dừng tiến trình nếu hệ điều hành không cho số ngẫu nhiên
-	key := argon2.IDKey(canonical(password), salt, argonTime, argonMemory, argonThreads, keyBytes)
+	key := argon2.IDKey(text, salt, argonTime, argonMemory, argonThreads, keyBytes)
 	return PasswordHash(fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime,
-		argonThreads, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))), nil
+		argonThreads, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)))
 }
 
 // VerifyPassword cho biết password có khớp hash không. Lỗi ErrBadHash khi chuỗi băm không dùng được; lỗi đó không

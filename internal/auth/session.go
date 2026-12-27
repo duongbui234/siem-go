@@ -1,0 +1,278 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/audit"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+)
+
+// Đăng nhập và phiên (LLD 07 mục 3.4). Phiên nằm trong PostgreSQL chứ không trong một token tự ký: khoá người hay đổi
+// vai trò có hiệu lực ngay ở yêu cầu kế tiếp (INV-09), và không thêm máy api nào phải biết gì của máy kia.
+
+// Hạn và trần của phiên.
+const (
+	SessionIdle = 60 * time.Minute // không dùng quá chừng này thì hết
+	SessionLife = 12 * time.Hour   // dùng liên tục cũng hết sau chừng này
+	MaxSessions = 20               // phiên cùng lúc của một người; phiên mới đẩy phiên cũ nhất ra
+
+	sessionTouch = time.Minute // last_seen_at chỉ ghi lại khi đã cũ hơn, để không phải ghi ở mỗi yêu cầu
+	tokenBytes   = 32
+	maxUserAgent = 256 // byte
+
+	// hashSlots là số phép băm mật khẩu cùng lúc. Đo ngày 27/12/2026: 1, 2, 4 phép chạm 58, 113, 214 MiB.
+	hashSlots = 2
+	hashWait  = 2 * time.Second // chờ tới lượt lâu hơn thì ErrBusy
+)
+
+var (
+	// ErrDenied là đăng nhập không được. Cùng một lỗi cho sai mật khẩu, tên không có, người bị khoá và người đang phải
+	// chờ: phân biệt là cho người lạ biết tên nào có thật.
+	ErrDenied = errors.New("login refused")
+	// ErrBusy là đang có quá nhiều mật khẩu phải kiểm. Thử lại sau là được.
+	ErrBusy = errors.New("too many logins are being checked")
+)
+
+// Origin là nơi một yêu cầu đến từ, cho kiểm toán và bảng phiên.
+type Origin struct {
+	ClientIP  netip.Addr // zero khi không đọc được
+	RequestID string
+	UserAgent string
+}
+
+// Session là một phiên vừa tạo. Token chỉ có ở đây và ở cookie của trình duyệt; bảng giữ SHA-256 của nó.
+type Session struct {
+	Token   logging.Secret
+	Expires time.Time
+}
+
+// Authenticator đăng nhập người dùng và trả lời "token này là ai". Nó chạy bằng role siem_api. Dùng đồng thời được:
+// mọi yêu cầu của api dùng chung một cái.
+type Authenticator struct {
+	db    DB
+	slots chan struct{} // mỗi phần tử là một phép băm đang chạy
+	wait  time.Duration
+	// dummy là băm của một chuỗi không ai biết. Tên không có thật vẫn được so với nó, nên giờ trả lời không lộ tên
+	// nào có thật.
+	dummy       PasswordHash
+	afterVerify func() // chỉ bài thử đặt
+}
+
+// NewAuthenticator trả Authenticator trên db. Tốn một phép băm (khoảng 20 ms) để dựng băm giả.
+func NewAuthenticator(db DB) *Authenticator {
+	secret := make([]byte, tokenBytes)
+	_, _ = rand.Read(secret) // không bao giờ lỗi
+	return &Authenticator{db: db, slots: make(chan struct{}, hashSlots), wait: hashWait, dummy: newHash(secret)}
+}
+
+// reserveAttempt đếm lần thử TRƯỚC khi băm và đặt giờ phải chờ từ lần thứ 5 trở đi (1, 2, 4… tối đa 60 giây). Đếm
+// trong một câu UPDATE nên PostgreSQL khoá dòng: 100 lần cùng lúc thì đúng 5 lần lọt. Băm rồi mới đếm thì cả 100 đều
+// thấy "chưa sai lần nào". Không dòng nào nghĩa là tên không có, người bị khoá hay đang phải chờ.
+const reserveAttempt = `UPDATE siem.users SET
+    failed_logins = failed_logins + 1,
+    retry_at = CASE WHEN failed_logins + 1 >= 5
+        THEN now() + least(interval '1 second' * 2 ^ least(failed_logins + 1 - 5, 6), interval '60 seconds') END
+WHERE login = $1 AND disabled_at IS NULL AND (retry_at IS NULL OR retry_at <= now())
+RETURNING user_id, password_hash`
+
+// Login kiểm mật khẩu của login rồi tạo một phiên. Phiên cùng dòng kiểm toán "auth.login" được ghi trong một giao
+// dịch, nên không có phiên nào không để lại dấu.
+//
+// Lỗi: ErrDenied, ErrBusy, pgdb.ErrCommitUnknown (không biết phiên đã được tạo chưa; người gọi đăng nhập lại), hay
+// lỗi của PostgreSQL. Chặn tới khi xong hay ctx huỷ.
+func (a *Authenticator) Login(ctx context.Context, login string, password logging.Secret, from Origin) (Session, error) {
+	login = NormaliseLogin(login)
+
+	// Xin chỗ băm trước khi đếm: hàng đợi đầy thì người gọi không mất một lần thử.
+	timer := time.NewTimer(a.wait)
+	defer timer.Stop()
+	select {
+	case a.slots <- struct{}{}:
+		defer func() { <-a.slots }()
+	case <-timer.C:
+		return Session{}, ErrBusy
+	case <-ctx.Done():
+		return Session{}, ctx.Err()
+	}
+
+	id, hash, found, err := a.reserve(ctx, login)
+	if err != nil {
+		return Session{}, err
+	}
+	stored := hash
+	if !found {
+		stored = a.dummy
+	}
+	ok, err := VerifyPassword(stored, password)
+	if err != nil {
+		return Session{}, fmt.Errorf("check password of %q: %w", login, err) // chỉ khi dòng trong bảng bị sửa hỏng
+	}
+	if !found || !ok {
+		return Session{}, ErrDenied
+	}
+	if a.afterVerify != nil {
+		a.afterVerify()
+	}
+	return a.create(ctx, login, id, hash, from)
+}
+
+// reserve chạy reserveAttempt. found false nghĩa là không có tài khoản nào đang thử được mang tên đó; tên không hợp lệ
+// không tới PostgreSQL.
+func (a *Authenticator) reserve(ctx context.Context, login string) (id string, hash PasswordHash, found bool, err error) {
+	if !loginPattern.MatchString(login) {
+		return "", "", false, nil
+	}
+	rows, err := a.db.Query(ctx, reserveAttempt, login)
+	if err != nil {
+		return "", "", false, fmt.Errorf("count the login attempt: %w", err)
+	}
+	var stored *string // NULL: người không có mật khẩu (chỉ vào bằng OIDC, đợt sau)
+	_, err = pgx.ForEachRow(rows, []any{&id, &stored}, func() error { found = true; return nil })
+	if err != nil {
+		return "", "", false, fmt.Errorf("count the login attempt: %w", err)
+	}
+	if stored == nil {
+		return "", "", false, nil
+	}
+	return id, PasswordHash(*stored), found, nil
+}
+
+// create tạo phiên cho người id, sau khi mật khẩu đã khớp với hash. Câu đầu của giao dịch xoá số lần sai CHỈ khi băm
+// vẫn y nguyên và người chưa bị khoá; nó giữ khoá dòng tới COMMIT, nên đổi mật khẩu hay khoá chạy cùng lúc không chen
+// vào giữa.
+func (a *Authenticator) create(ctx context.Context, login, id string, hash PasswordHash, from Origin) (Session, error) {
+	raw := make([]byte, tokenBytes)
+	_, _ = rand.Read(raw) // không bao giờ lỗi
+	s := Session{Token: logging.Secret(base64.RawURLEncoding.EncodeToString(raw))}
+	sum := sha256.Sum256([]byte(s.Token))
+	var ip *netip.Addr
+	if addr := from.ClientIP.Unmap().WithZone(""); addr.IsValid() {
+		ip = &addr
+	}
+
+	err := audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
+		tag, err := tx.Exec(ctx,
+			"UPDATE siem.users SET failed_logins = 0, retry_at = NULL WHERE user_id = $1 AND password_hash = $2 AND disabled_at IS NULL",
+			id, string(hash))
+		if err != nil {
+			return audit.Entry{}, fmt.Errorf("reset the login count: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return audit.Entry{}, ErrDenied
+		}
+		var batch pgx.Batch
+		batch.Queue("DELETE FROM siem.sessions WHERE user_id = $1 AND (expires_at <= now() OR last_seen_at <= now() - $2::interval)",
+			id, SessionIdle)
+		batch.Queue(`DELETE FROM siem.sessions WHERE token_sha256 IN
+(SELECT token_sha256 FROM siem.sessions WHERE user_id = $1 ORDER BY created_at DESC, token_sha256 OFFSET $2)`,
+			id, MaxSessions-1)
+		batch.Queue(`INSERT INTO siem.sessions (token_sha256, user_id, expires_at, client_ip, user_agent)
+VALUES ($1, $2, now() + $3::interval, $4, $5) RETURNING expires_at`,
+			sum[:], id, SessionLife, ip, clipUserAgent(from.UserAgent)).
+			QueryRow(func(row pgx.Row) error { return row.Scan(&s.Expires) })
+		if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+			return audit.Entry{}, fmt.Errorf("create the session: %w", err)
+		}
+		return audit.Entry{
+			Actor: login, Action: "auth.login", Object: login, Result: audit.OK,
+			ClientIP: from.ClientIP, RequestID: from.RequestID,
+		}, nil
+	})
+	if err != nil {
+		return Session{}, err
+	}
+	return s, nil
+}
+
+// clipUserAgent cắt tên trình duyệt cho vừa cột: tối đa 256 byte, UTF-8 đúng, không NUL. Chữ này do người gọi đặt, và
+// PostgreSQL trả lỗi cho NUL, tức một header lạ sẽ làm hỏng cả lần đăng nhập.
+func clipUserAgent(agent string) string {
+	agent = strings.ReplaceAll(agent, "\x00", "")
+	if len(agent) > maxUserAgent {
+		agent = agent[:maxUserAgent]
+	}
+	return strings.ToValidUTF8(agent, "") // cắt theo byte có thể chẻ đôi một ký tự
+}
+
+// selectSession trả người của một phiên còn dùng được, cùng vai trò đang có lúc này, nên đổi vai trò hay khoá người
+// có hiệu lực ngay (INV-09). Cột cuối báo đã tới lúc ghi lại last_seen_at.
+const selectSession = `SELECT u.user_id, u.login, r.role_id, r.permissions, r.source_ids, r.builtin,
+    s.last_seen_at <= now() - $3::interval
+FROM siem.sessions s JOIN siem.users u USING (user_id) JOIN siem.roles r USING (role_id)
+WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - $2::interval AND u.disabled_at IS NULL`
+
+// Session trả người của token. Token không có, hết hạn hay của người bị khoá: Principal zero và lỗi nil. Lỗi khác nil
+// là không hỏi được, KHÔNG phải "chưa đăng nhập": người gọi không được bỏ cookie vì nó. Gọi ở mỗi yêu cầu.
+func (a *Authenticator) Session(ctx context.Context, token logging.Secret) (Principal, error) {
+	sum := sha256.Sum256([]byte(token))
+	rows, err := a.db.Query(ctx, selectSession, sum[:], SessionIdle, sessionTouch)
+	if err != nil {
+		return Principal{}, fmt.Errorf("read the session: %w", err)
+	}
+	var (
+		user            User
+		roleID          string
+		stored, sources []string
+		builtin, stale  bool
+		found           bool
+	)
+	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale},
+		func() error { found = true; return nil })
+	if err != nil {
+		return Principal{}, fmt.Errorf("read the session: %w", err)
+	}
+	if !found {
+		return Principal{}, nil
+	}
+	if stale {
+		if err := a.exec(ctx, "UPDATE siem.sessions SET last_seen_at = now() WHERE token_sha256 = $1", sum[:]); err != nil {
+			return Principal{}, fmt.Errorf("keep the session: %w", err)
+		}
+	}
+	return UserPrincipal(user, newRole(roleID, stored, sources, builtin)), nil
+}
+
+// Logout xoá phiên của token và ghi "auth.logout" trong cùng giao dịch. by là người của phiên đó. Phiên đã mất thì
+// không làm gì và không lỗi. Lỗi pgdb.ErrCommitUnknown: không biết phiên đã bị xoá chưa.
+func (a *Authenticator) Logout(ctx context.Context, token logging.Secret, by Principal, from Origin) error {
+	sum := sha256.Sum256([]byte(token))
+	return audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
+		tag, err := tx.Exec(ctx, "DELETE FROM siem.sessions WHERE token_sha256 = $1 AND user_id = $2", sum[:], by.UserID)
+		if err != nil {
+			return audit.Entry{}, fmt.Errorf("delete the session: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return audit.Entry{}, audit.ErrNoChange
+		}
+		return audit.Entry{
+			Actor: by.Actor, Action: "auth.logout", Object: by.Actor, Result: audit.OK,
+			ClientIP: from.ClientIP, RequestID: from.RequestID,
+		}, nil
+	})
+}
+
+// Check chạy thử câu tra phiên, để thiếu bảng hay thiếu quyền lộ ra lúc khởi động.
+func (a *Authenticator) Check(ctx context.Context) error {
+	_, err := a.Session(ctx, "")
+	return err
+}
+
+// exec chạy một câu không trả dòng. DB không có Exec vì Store không cần nó.
+func (a *Authenticator) exec(ctx context.Context, sql string, args ...any) error {
+	rows, err := a.db.Query(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	rows.Close()
+	return rows.Err()
+}
