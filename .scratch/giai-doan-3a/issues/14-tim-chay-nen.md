@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** search, api, storage, siemctl, app, ops
-**Thiết kế:** mục 3A.4 (chạy nền) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0046](../../../docs/adr/0046-tai-khoan-rieng-cho-api.md). Chi tiết nằm ở LLD 08, do ticket 12 viết
+**Thiết kế:** mục 3A.4 (chạy nền) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0046](../../../docs/adr/0046-tai-khoan-rieng-cho-api.md). [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 3.2, 4
 **Bài học:** `docs/bai-hoc/giai-doan-3a/14-may-trang-thai-bang-kieu.md`, máy trạng thái bằng kiểu: chỉ `Running` có hàm `Finish`; semaphore bằng channel; vì sao phạm vi nguồn phải nằm trong câu SQL
 
 **What to build:** `POST /v1/searches` trả một mã. Hỏi lại thì thấy trạng thái và số dòng đã đọc, rồi lấy kết quả từng trang. `siemctl query` đi qua đó bằng khoá API. Ngôn ngữ vẫn là của giai đoạn 1.

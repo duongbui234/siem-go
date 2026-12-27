@@ -1,0 +1,688 @@
+# LLD 08. Khoá API, tìm kiếm và ngôn ngữ truy vấn
+
+**Trạng thái:** Đã duyệt theo uỷ quyền ddevtk ngày 27/12/2026 ([quy trình](../quy-trinh-ky-thuat.md) mục 2.4). Mục 12 ghi những chỗ người viết tự chọn.
+
+**Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 2: các lát 3A.1c, 3A.4, 3A.6b. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 12 tới 26 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
+
+**Thay đổi 28/12/2026:** bản đầu.
+
+Đọc [kế hoạch 3A](../ke-hoach/giai-doan-3a.md) và [ADR-0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md) trước. Kế hoạch nói **làm gì và vì sao**; tài liệu này nói **làm thế nào**, và ghi số đã đo.
+
+## Tiêu chí đủ thiết kế
+
+- [x] 1. Mục tiêu, không phải mục tiêu, `INV-xx` và `NFR-xx` liên quan (mục 1)
+- [x] 2. Phương án đã loại, kèm lý do (mục 10)
+- [x] 3. Hợp đồng đã chạy thử: DDL ở mục 4 và SQL ở mục 3 đã chạy trên PostgreSQL 18.7 và ClickHouse 26.8 (mục 3.0)
+- [x] 4. Trình tự có nhánh lỗi; mỗi phụ thuộc chết hoặc chậm thì sao (mục 3.3, 6)
+- [x] 5. Danh tính lấy từ đâu (mục 3.1); T-54, T-55 đã vào [mô hình đe doạ](../mo-hinh-de-doa.md)
+- [x] 6. Mọi trần có số và có hành vi khi chạm (mục 5)
+- [x] 7. Metric và log (mục 7)
+- [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
+- [x] 9. Chuyển đổi từ mã hiện có (mục 8)
+- [x] 10. Việc còn mở không chặn mã (mục 11)
+- [x] 11. Không cần ADR mới, không chọn cách yếu hơn điều đã chốt lúc grill (mục 12)
+
+## 1. Phạm vi
+
+**Mục tiêu:** script có khoá API của riêng nó; người trực gõ câu ở `/search`, thấy tiến độ, huỷ được, đọc kết quả, và từ một cảnh báo bấm ra đúng log gốc; đủ 16 lệnh và mọi hàm của ADR-0033 dành cho 3A; câu gom cả ngày trên 86 triệu sự kiện dưới 3 giây mà đúng từng đơn vị.
+
+**Không làm ở đây:** bảng tra, truy vấn con, `join` (3B, giai đoạn 6); luật vào PostgreSQL (3A.5); trang quản lý khoá trên web (đợt 3); đếm nhanh ở kiểu `cluster` (giai đoạn 4).
+
+| Mã | Đợt này giữ nó thế nào |
+|---|---|
+| INV-06 | Câu hỏng, kho chết, kết quả mất đều có trạng thái và lý do; không bao giờ là bảng rỗng |
+| INV-08 | Bộ tính bằng Go là chuẩn; phần đẩy xuống kho có test so hai đường |
+| INV-09 | Khoá API tra chủ và vai trò ở mỗi yêu cầu; kết quả lưu kèm phạm vi và kiểm lại lúc đọc |
+| INV-10 | Bảng trần ở mục 5 |
+| INV-11 | Mọi phép đếm theo `event_id` khác nhau; đếm dòng chỉ ở giờ đã xét (mục 3.9) |
+| NFR-17 | Tìm kiếm có tài khoản ClickHouse và trần riêng (mục 3.2) |
+| NFR-21 | Đẩy gom và đếm nhanh; đo bằng `make bench-search` |
+| T-25, TD-04 | Token tĩnh bỏ hẳn |
+
+## 2. Chạy thử khi xong
+
+Kết quả là dự kiến, chưa chạy.
+
+```sh
+make lab-up && make migrate && make build && make run
+eval "$(make -s lab-env)"
+bin/siemctl apikey create script-1 -user admin-1 -perm events.search -expires-in 90d
+# Khoá (chỉ hiện một lần): sgk_…
+export SIEM_API_KEY=sgk_…
+bin/siemctl query -from -15m '* | stats count() by source_id'
+# source_id  count
+# bastion    1204
+# đường tính: clickhouse
+bin/siemctl audit list -last 1          # events.search, người làm key:admin-1/script-1, nguyên câu
+xdg-open http://localhost:8086/search
+bin/siemctl apikey revoke script-1 -user admin-1
+bin/siemctl query '*'                   # 401
+```
+
+## 3. Thiết kế
+
+### 3.0 Đã đo ngày 28/12/2026
+
+Trên laptop này (i7-12700H, 20 luồng, 38 GB RAM, NVMe), ClickHouse 26.8.62.8 và PostgreSQL 18.7 của lab. Dữ liệu 86,4 triệu sự kiện của một ngày, 5 nguồn, 50.000 IP, 2.000 tên người, 100.000 dòng cuối là bản trùng của 100.000 dòng đầu; dựng bằng `scripts/bench-search-data.sh load`, xoá bằng `scripts/bench-search-data.sh drop`; chiếm 9,98 GiB (124 byte một dòng). Bộ 20 câu của NFR-21 ở `test/benchsearch/queries.tsv`. "Kiểu một máy" là câu chạy với 800 MB, tràn ra đĩa từ 400 MB, 4 luồng.
+
+**Regex (phép thử 3).** 10.000 chuỗi có dấu, 1.298 chuỗi có byte hỏng, 5.000 mẫu ngẫu nhiên. Cách dịch ở mục 3.8.
+
+| Câu hỏi | Số | Đổi gì |
+|---|---|---|
+| Go và ClickHouse có cùng ý kiến chuỗi nào là UTF-8 hỏng không | Giống hệt | Lọc được dòng hỏng bằng `isValidUTF8` |
+| Viết nguyên mẫu, hay bọc `(?:…)` | ClickHouse trả **thiếu** 7.667 dòng với mẫu kiểu `😀*?`: lỗi ở bộ tối ưu của nó | Bọc `(?-s)(?:MẪU)\|[^\x00-\x{10FFFF}]`: 0 dòng thiếu trên chuỗi UTF-8 đúng |
+| `\B` | ClickHouse khớp giữa các byte của một chữ, Go không | Mẫu có `\B` không đẩy xuống |
+| Chuỗi có byte hỏng | ClickHouse thiếu 1.200 tới 2.100 lần khớp mỗi lượt | Đẩy `match(…) OR NOT isValidUTF8(x)`; Go xét lại |
+
+**Từ đứng một mình.** `hasToken(lower(raw_data), w)` so với bộ tách từ viết bằng Go (byte của từ là chữ, số ASCII và mọi byte từ `0x80`): 600 từ, 0 lệch, kể cả chuỗi byte hỏng. `EXPLAIN` cho thấy `hasToken` dùng chỉ mục chữ `idx_raw` (10.701 còn 8.637 granule), còn `position` và `match` thì không.
+
+**Câu danh sách, cả ngày.**
+
+| Dạng câu | Số | Đổi gì |
+|---|---|---|
+| Dạng đang có: `ORDER BY time DESC, event_id DESC LIMIT 1 BY event_id LIMIT 101` | `status_id=2`: lỗi hết bộ nhớ ở 3,73 GiB; từ `failed`: 3,60 GiB | Bỏ `LIMIT 1 BY`, Go bỏ trùng |
+| `ORDER BY time DESC, event_id DESC LIMIT 300` | Lọc cột 74 ms, từ 72 ms, regex 128 ms, không khớp dòng nào 3,2 s (13 GB đọc); kiểu một máy 220 ms, 230 ms, 1,2 s | Dùng dạng này |
+| Gom đúng `GROUP BY khoá, event_id` cả ngày | Theo IP: quá 30 s; kiểu một máy: hết bộ nhớ | Không dùng được ở cỡ này: phải đếm nhanh |
+| Đếm dòng `GROUP BY src_ip` | 740 ms, 234 MiB; kiểu một máy 547 ms, 54 MiB | |
+
+**Đếm nhanh** (mục 3.9).
+
+| Câu | Số (kiểu một máy) |
+|---|---|
+| Tìm bản trùng của dòng mới nhận (5 phút dữ liệu) trên cả ngày | 527 ms, 55 MiB |
+| Đếm theo nguồn: giờ sạch đếm dòng, giờ còn lại bỏ trùng | 774 ms, 340 MiB |
+| Đếm theo IP, cùng cách | 1,36 s, 382 MiB |
+| `timechart` theo giờ có lọc, cùng cách | 1,40 s, 332 MiB |
+
+**Ghép đường ghi (phép thử 10).** Lab, 4 câu gom nặng cùng lúc, nhận khoảng 1.000 sự kiện mỗi giây, câu luật mỗi 2 giây: đỉnh bộ nhớ ClickHouse 3.198 MiB (nghỉ 639), câu luật 95% dưới 214 ms (nghỉ 19 ms), câu tìm 50% 8,3 s, không lỗi nào. ClickHouse bị ép 3 GiB, 2 câu với trần kiểu một máy: đỉnh 882 MiB, câu luật 95% dưới 25 ms (nghỉ 18 ms), đường ghi không đổi. Trần của kế hoạch giữ nguyên.
+
+**Hợp đồng.** DDL ở mục 4 chạy hai lượt trên PostgreSQL 18.7 rồi thử quyền bằng đăng nhập thật của `siem_app`, `siem_api`. SQL nhận câu, hết quyền chạy, dọn kết quả đã chạy bằng `siem_api`. Giết PostgreSQL bằng `SIGKILL`: bảng kết quả `UNLOGGED` rỗng, bảng câu tìm còn nguyên. `jsonb` từ chối `\u0000`, nên trang kết quả lưu dạng `bytea`. Tài khoản ClickHouse thử với profile ở mục 3.2: ghi, đọc database khác, đổi `readonly`, nâng trần bộ nhớ đều bị từ chối; quá bộ nhớ ra `MEMORY_LIMIT_EXCEEDED`, quá số câu ra `TOO_MANY_SIMULTANEOUS_QUERIES`. Dòng kiểm toán mang một câu 8 KiB toàn ký tự điều khiển thành 49.230 byte JSON, vượt trần 16 KiB đang có.
+
+### 3.1 Khoá API
+
+**Dạng.** `sgk_` cộng 32 byte ngẫu nhiên viết base64url, 47 ký tự, như token nguồn. Kho giữ SHA-256 của cả chuỗi. Khoá hiện đúng một lần lúc tạo.
+
+**Lệnh** (tài khoản quản trị, mỗi lệnh đổi dữ liệu một dòng kiểm toán `apikey.create`, `apikey.revoke`, vật là `<login>/<tên>`):
+
+```text
+siemctl apikey create <tên> -user <login> -perm <quyền> [-perm …] -expires-in <1h … 365d>
+siemctl apikey list [-user <login>]
+siemctl apikey revoke <tên> -user <login>
+```
+
+Từ chối khi: tên sai dạng `^[a-z][a-z0-9._-]{1,63}$` hay trùng trong cùng chủ; quyền mà chủ không có lúc này; không khai `-perm` hay `-expires-in`; hạn quá 365 ngày. Đơn vị `-expires-in` là `h` và `d`.
+
+**Lúc chạy**, một câu SQL, đã chạy:
+
+```sql
+SELECT k.key_id, k.name, k.permissions, k.last_used_at, u.user_id, u.login,
+       r.role_id, r.permissions, r.source_ids, r.builtin
+FROM siem.api_keys k
+JOIN siem.users u ON u.user_id = k.owner_id
+JOIN siem.roles r ON r.role_id = u.role_id
+WHERE k.token_sha256 = $1 AND k.revoked_at IS NULL AND k.expires_at > now() AND u.disabled_at IS NULL
+```
+
+`Principal` của khoá: `Actor` là `key:<login>/<tên>`, `UserID` và `Scope` là của chủ, quyền là **phần giao** của quyền ghi trên khoá và quyền hiện tại của vai trò, `TimeZone` rỗng (REST in UTC). `last_used_at` chỉ ghi khi đã cũ quá một phút, để mỗi yêu cầu không thành một lần ghi.
+
+**HTTP.** Đường `/v1/…` có header `Authorization` thì chỉ xét khoá, sai là 401 chung một câu, không thử cookie; không có header thì xét phiên như web. PostgreSQL chết: 503, không phải 401.
+
+**Ví dụ:** `truc-1` (vai trò `analyst`) có khoá `script-1` quyền `{events.search, alerts.read}`. Quản trị đổi `truc-1` sang `viewer`, rồi bớt nguồn còn `bastion`: yêu cầu kế của `script-1` chạy với quyền `{events.search, alerts.read}` ∩ quyền `viewer`, chỉ nguồn `bastion`. `siemctl user disable truc-1`: 401.
+
+**Khoá ký con trỏ** dẫn xuất từ khoá bản cài: `hkdf.Key(sha256.New, installKey, nil, "siem-go cursor v1", 32)` của `crypto/hkdf`, đưa vào `HandlerConfig.CursorKey`. `api` không khởi động khi thiếu `SIEM_INSTALL_KEY`, và nói tên biến. Bản `api` nào cũng đọc được con trỏ của bản kia.
+
+**Bỏ token tĩnh.** `api.token` và `SIEM_API_TOKEN` không còn tác dụng. Còn khai thì `api` in một dòng cảnh báo lúc khởi động: "api.token is no longer used; create a key with siemctl apikey create and remove it". `deploy/single/compose.yaml` bỏ secret đó, `up.sh` không sinh nó nữa. `git grep api_token -- . ':!docs' ':!.scratch'` rỗng. `scripts/single-check.sh` tạo người và khoá bằng `siemctl` rồi gọi `/v1/alerts`.
+
+**Quyền theo cột trên cảnh báo** (mục 4): `siem_app` hết ghi được `verdict`, `note`, `closed_at`. Nó giữ `status`, `acknowledged_at` vì ADR-0047; hai `CHECK` đang có làm nó không đóng và không mở lại được (đã thử).
+
+### 3.2 Câu tìm chạy nền
+
+**Quyền mới:** `events.search` (`admin`, `analyst`, `viewer`), `audit.read` (`admin`), `searches.cancel_any` (`admin`).
+
+**Gói mới `internal/search`** giữ vòng đời: tạo, nhận, chạy, lưu kết quả, dọn, câu đã lưu. Nó là gói duy nhất viết SQL lên `siem.searches`, `siem.search_results`, `siem.saved_searches`. Nó nhận `query.Store` từ `internal/app` (cài bằng `internal/storage`). `api` và `web` import nó. Thêm vào bảng gói của [kien-truc.md](../kien-truc.md) trong ticket 14.
+
+**Tài khoản ClickHouse `siem_search`**, chỉ `SELECT` trên `events`. Profile do `siemctl migrate up` dựng theo `install.profile`:
+
+| Setting | `single` | `lab`, `cluster` |
+|---|---|---|
+| `readonly` | 2, `CONST` | như trái |
+| `max_execution_time` | 30, `MIN 1 MAX 60` (thư viện tự đặt theo hạn của context) | như trái |
+| `max_memory_usage` | 800 MB, `MAX` bằng giá trị | 4 GB |
+| `max_memory_usage_for_user` | 1,6 GB, `CONST` | 10 GB |
+| `max_bytes_before_external_group_by`, `…_sort` | 400 MB | 2 GB |
+| `max_threads` | 4 | mặc định |
+| `max_concurrent_queries_for_user` | 4, `CONST` | 16 |
+| `max_result_rows` | 0 (Go đếm dòng và huỷ) | như trái |
+
+Mật khẩu: `SIEM_PASSWORD_SIEM_SEARCH` cho `migrate`, `SIEM_API_CLICKHOUSE_PASSWORD` cho `api` (`api.clickhouse_user` mặc định `siem_search`). `api` thiếu mật khẩu thì không khởi động. Bản cài một máy đang chạy: `missing-secrets.sh` sinh cả hai.
+
+**Trạng thái.**
+
+```text
+queued ──► running ──► done ──► expired (24 giờ, hay bị đẩy khỏi trần 2 GB)
+   │          ├──► failed
+   │          ├──► canceled
+   │          └──► queued   (quyền chạy hết hạn, lần đầu; hay api tắt êm)
+   ├──► canceled  (huỷ trước khi chạy)
+   └──► failed    (lúc nhận, chủ đã mất quyền)
+```
+
+**Tạo** (`POST`): biên dịch câu (sai thì 400, không ghi gì), tính `now` **một lần** rồi đổi `earliest`, `latest` thành giờ tuyệt đối, kiểm trần hàng chờ, rồi **một giao dịch**: chèn `searches` và dòng kiểm toán `events.search` (vật là mã câu tìm; `detail` có `query`, `earliest`, `latest`). Không kiểm toán được thì không có câu tìm.
+
+**Nhận.** Mỗi `api` có semaphore (kênh dung lượng N) và một goroutine nhận; nó thức khi có câu mới ở chính bản đó và mỗi giây. Một giao dịch:
+
+```sql
+SELECT pg_advisory_xact_lock($1);  -- khoá "siem.search.claim": đếm câu đang chạy của một người mới đúng
+UPDATE siem.searches SET state = 'running', lease = $2, lease_until = now() + interval '30 seconds',
+       attempts = attempts + 1, started_at = coalesce(started_at, now())
+WHERE search_id = (
+    SELECT q.search_id FROM siem.searches q
+    WHERE q.state = 'queued'
+      AND (SELECT count(*) FROM siem.searches r WHERE r.state = 'running' AND r.user_id = q.user_id) < $3
+    ORDER BY q.created_at, q.search_id FOR UPDATE SKIP LOCKED LIMIT 1)
+RETURNING search_id, user_id, key_id, query, earliest, latest, attempts;
+```
+
+Ngay sau đó tra lại quyền của chủ (và khoá, nếu câu tạo bằng khoá). Mất quyền: `failed`, mã `access-lost`. Còn thì ghi `source_ids` (NULL là mọi nguồn) và `reads_audit` đúng như **lúc chạy**.
+
+**Gia hạn** mỗi giây:
+
+```sql
+UPDATE siem.searches SET lease_until = now() + interval '30 seconds', rows_read = $3, rows_total = $4
+WHERE search_id = $1 AND lease = $2 AND state = 'running' RETURNING cancel_requested
+```
+
+Không trả dòng nào: quyền chạy đã mất, huỷ context. `cancel_requested`: huỷ context với lý do "người dùng huỷ". Không gia hạn được liên tục 30 giây (PostgreSQL chết): huỷ. Số dòng lấy từ callback tiến độ của `clickhouse-go` (`WithProgress`), cộng dồn qua mọi câu của một lần tìm.
+
+**Kết thúc**, một giao dịch: xoá trang cũ của câu, chèn các trang mới (luôn có trang 0, kể cả khi 0 dòng), ép trần tổng (dưới khoá `siem.search.results`, đẩy câu `done` cũ nhất thành `expired`), rồi `UPDATE … SET state = 'done' … WHERE search_id = $1 AND lease = $2 AND state = 'running'`. 0 dòng thì `ROLLBACK`. Vì vậy một bản `api` đã mất quyền không ghi đè được kết quả của bản đang chạy.
+
+**Mã lỗi** (`error_code`, `error_detail` tiếng Anh, không có nội dung log): `limit-rows`, `limit-time`, `limit-memory`, `limit-groups`, `store-unavailable`, `runner-lost`, `access-lost`, `internal`.
+
+**Dọn**, mỗi phút ở mọi bản `api` (lặp lại vô hại):
+
+```sql
+-- quyền chạy hết hạn: api chạy nó đã chết
+UPDATE siem.searches SET
+    state = CASE WHEN cancel_requested THEN 'canceled' WHEN attempts >= 2 THEN 'failed' ELSE 'queued' END,
+    error_code = CASE WHEN NOT cancel_requested AND attempts >= 2 THEN 'runner-lost' ELSE '' END,
+    finished_at = CASE WHEN cancel_requested OR attempts >= 2 THEN now() END,
+    lease = NULL, lease_until = NULL
+WHERE state = 'running' AND lease_until < now();
+
+-- kết quả quá 24 giờ, hay đẩy tổng quá trần: cũ nhất trước
+WITH doomed AS (
+    SELECT search_id FROM (
+        SELECT search_id, finished_at, sum(result_bytes) OVER (ORDER BY finished_at DESC, search_id) AS total
+        FROM siem.searches WHERE state = 'done') s
+    WHERE finished_at < now() - interval '24 hours' OR total > $1
+), gone AS (DELETE FROM siem.search_results WHERE search_id IN (SELECT search_id FROM doomed))
+UPDATE siem.searches SET state = 'expired' WHERE search_id IN (SELECT search_id FROM doomed);
+
+-- dòng câu tìm giữ 7 ngày; câu nguyên văn vẫn còn ở kiểm toán
+DELETE FROM siem.searches WHERE created_at < now() - interval '7 days' AND state NOT IN ('queued', 'running');
+```
+
+**Tắt êm:** huỷ các câu đang chạy rồi trả chúng về `queued`, `attempts` trừ một: tắt có chủ ý không được tính là một lần chết.
+
+**REST.**
+
+| Yêu cầu | Trả |
+|---|---|
+| `POST /v1/searches` `{"query","earliest","latest"}` | 202 `{"search_id","state"}` và `Location`. `earliest` mặc định `-24h`, `latest` mặc định `now` |
+| `GET /v1/searches/{id}` | `state`, `query`, `earliest`, `latest`, `created_at`, `finished_at`, `rows_read`, `rows_total`, `path`, `partial`, `warnings`, `error{code,detail}` |
+| `GET /v1/searches/{id}/results?cursor=` | `columns`, `rows` (mảng chuỗi), `next_cursor`, `partial`, `path`; 500 dòng một trang |
+| `DELETE /v1/searches/{id}` | 204. Câu đã xong thì không làm gì |
+| `GET /v1/searches/{id}/events` | SSE (mục 3.3) |
+| `GET`, `POST /v1/saved-searches`; `DELETE /v1/saved-searches/{id}` | Câu đã lưu của mình |
+
+| Lỗi | HTTP |
+|---|---|
+| Câu sai | 400, `position` (byte), `hint` |
+| Đủ hàng chờ | 429, `Retry-After: 5` |
+| Không có, của người khác, hay phạm vi nguồn đã bị thu hẹp | 404 |
+| Lấy kết quả khi chưa `done` | 409, kèm `state` |
+| Đã hết hạn | 410 `expired` |
+| `done` mà không còn trang 0 (PostgreSQL sập) | 410 `result-lost`: "kết quả đã mất, chạy lại" |
+| PostgreSQL chết | 503 |
+
+Chỉ chủ đọc được câu tìm và kết quả của mình. `searches.cancel_any` chỉ cho **huỷ**.
+
+**Phạm vi khi đọc:** `source_ids` NULL thì người xem phải đang xem mọi nguồn; không NULL thì tập nguồn hiện tại phải chứa mọi nguồn đó; `reads_audit` thì phải còn `audit.read`. Không đạt: 404.
+
+**Điều kiện nguồn** đi riêng, không trộn vào câu của người dùng: xem mọi nguồn và có `audit.read` thì không thêm gì; xem mọi nguồn mà thiếu `audit.read` thì `source_id != 'audit'`; chỉ vài nguồn thì `source_id IN {ds:Array(String)}` sau khi bỏ `audit` nếu thiếu quyền; tập rỗng thì không dòng nào. So đúng từng byte, không gập hoa thường; Go kiểm lại đúng như vậy.
+
+**Kết quả lưu:** mỗi trang là JSON `[["ô",…],…]` của 500 dòng, tối đa 10.000 dòng hay 16 MiB (chạm thì cờ `stored-rows`, `stored-bytes`). Byte không phải UTF-8 thành U+FFFD trong kết quả; trang một sự kiện đọc thẳng kho nên vẫn thấy byte thật.
+
+**`siemctl query`** thành client của REST: `-url` hay `SIEM_API_URL` (mặc định `http://localhost:8086`), khoá chỉ đọc từ `SIEM_API_KEY` (không là cờ, để không lộ qua `ps`), hỏi tới khi xong, in bảng, cờ và đường tính. Nó không còn cần mật khẩu kho nào. `up.sh`, `scripts/single-daily-check.sh`, README sửa theo.
+
+### 3.3 Tiến độ, huỷ, câu đã lưu
+
+`DELETE`: câu `queued` thành `canceled` ngay; câu `running` đặt `cancel_requested`, bản đang chạy thấy ở lần gia hạn kế (tối đa 1 giây), huỷ context, thư viện gửi lệnh huỷ tới ClickHouse. Đích: 3 giây sau, `system.processes` không còn câu đó.
+
+**SSE.** `event: progress` mỗi giây với `{"state","rows_read","rows_total"}` đọc từ bảng; trạng thái cuối thì gửi `event: done` và đóng. Mỗi lần ghi đặt hạn ghi 5 giây bằng `http.ResponseController`: trình duyệt không đọc thì luồng bị cắt. Mỗi `api` tối đa 200 luồng (luồng thứ 201: 503); mỗi luồng tối đa 5 phút, trình duyệt tự nối lại, và lần nối đó kiểm lại phiên (INV-09).
+
+**Câu đã lưu:** chỉ lưu tên và câu. Tối đa 100 câu một người, tên không trùng trong một người (409). Của ai người nấy thấy.
+
+### 3.4 Trang web
+
+| Đường | Quyền | Làm gì |
+|---|---|---|
+| `GET /search` | `events.search` | Ô câu, chọn khoảng giờ, câu đã lưu, 10 câu gần nhất của mình. `?q=&from=&to=` chỉ điền sẵn, không chạy |
+| `POST /search` | `events.search` | Tạo, 303 tới `/search/{id}`. Câu sai: trả lại trang, giữ nguyên chữ, chỉ đúng chỗ sai |
+| `GET /search/{id}` | `events.search` | Trạng thái, tiến độ, bảng, `?cursor=` lật trang, cờ kèm tên trần, "đường tính" |
+| `POST /search/{id}/cancel` | `events.search` | Huỷ |
+| `POST /saved-searches`, `POST /saved-searches/{id}/delete` | `events.search` | Lưu, xoá |
+| `GET /events/{event_id}?time=` | `events.search` | Một sự kiện (mục 3.10) |
+
+Khoảng giờ: 15 phút, 1 giờ, 24 giờ (mặc định), 7 ngày, 30 ngày, hay tự chọn (`datetime-local` theo múi giờ của bản cài). Tắt JavaScript thì `<noscript><meta http-equiv="refresh" content="2"></noscript>` làm trang tự hỏi lại; bật JavaScript thì `/static/search.js` mở `EventSource`, cập nhật `<progress>`, xong thì tải lại. Kho chết: trang tìm kiếm nói "kho sự kiện đang không trả lời", `/alerts` vẫn dùng được. Mục "Tìm kiếm" chỉ hiện khi có quyền; gõ thẳng URL thì 403.
+
+### 3.5 Ngôn ngữ: phép so
+
+```text
+câu      = [ "earliest=" t ] [ "latest=" t ] lọc { "|" lệnh }
+lọc      = "*" | vế { [AND|OR] vế }                      (AND, OR cùng mức: lỗi, ADR-0039)
+vế       = NOT vế | "(" lọc ")" | trường phép giá_trị | trường IN "(" giá_trị {"," giá_trị} ")"
+         | trường ("=~"|"!~") chuỗi | trường (CONTAINS|STARTSWITH|ENDSWITH) giá_trị
+         | "ioc=" giá_trị | từ | chuỗi
+phép     = "=" | "!=" | ">" | ">=" | "<" | "<="
+```
+
+Trong lọc và `where`, **giá trị luôn là hằng**, như giai đoạn 1: `user.name=root` là chữ `root`.
+
+| Viết | Nghĩa. "Thiếu" là sự kiện không có trường đó |
+|---|---|
+| `=`, `!=`, so thứ tự | Như ADR-0017. `!=` khớp khi thiếu |
+| `f=*`, `f!=*` | Có giá trị, thiếu |
+| `f=web*`, `f=srv-?` (chỉ khi không ngoặc kép) | `*` là mọi chuỗi, `?` là một ký tự (code point, byte hỏng tính một). Gập A–Z. Thiếu thì không khớp |
+| `"*"` trong ngoặc kép | Chữ thường; câu trả về kèm `warnings` nhắc bỏ ngoặc |
+| `f IN (a, b)` | `f=a OR f=b` |
+| `ip=10.0.0.0/8` | Chỉ trường IP; dải hỏng hay trường khác là lỗi |
+| `=~`, `!~` | RE2, không neo, gập A–Z; mẫu tối đa 1 KiB; mẫu hỏng là lỗi kèm vị trí. Thiếu thì `=~` sai, `!~` đúng |
+| `CONTAINS`, `STARTSWITH`, `ENDSWITH` | So chuỗi con, gập A–Z. Thiếu thì sai |
+| từ hay chuỗi đứng một mình | Tìm trong log gốc, gập A–Z, **nguyên từ**: hai đầu phải là đầu, cuối dòng hay một byte không phải chữ số hay chữ. `fail` không khớp `failed`; muốn chuỗi con thì `raw_data CONTAINS fail` |
+| `ioc=45.9.1.2` | IP nguồn hay IP đích. `ioc=ten.mien`: `dns_query` hay từ trong log gốc. Băm: từ trong log gốc. Trường DNS trả lời, băm tệp chưa có trong kho; có thì `ioc` tìm thêm ở đó |
+| `unmapped.<khoá>` | Khoá giữ nguyên dấu chấm. Giá trị theo kiểu JSON: chuỗi là chữ; số và `true`, `false` là chữ viết ra của nó; mảng là trường danh sách (`=` đúng khi một phần tử khớp, `!=` khi không phần tử nào); object hay không có là thiếu |
+
+`earliest=`, `latest=` chỉ đứng đầu câu, đè lên `earliest`, `latest` của yêu cầu. Giá trị: `-15s`, `-15m`, `-24h`, `-7d`, `-4w`, `now`, hay RFC 3339. Đơn vị khác là lỗi kèm vị trí. Khoảng là `[earliest, latest)`. Trong luật thì bị từ chối, vì cửa sổ do luật khai.
+
+Mỗi phép so mới là một nút mới của cây cú pháp; `writeExpr` in được mọi nút, và `FuzzCompile` kiểm in rồi biên dịch lại ra cùng cây. Câu của giai đoạn 1 ra đúng cây cũ.
+
+**Trường động** (`unmapped.*`, cột do `eval`, `rex`, `stats` tạo) là ô trong `Row.Extra`, gán lúc biên dịch; trường của kho vẫn là mảng `Row.Values` để vòng lọc không cấp phát.
+
+### 3.6 Ngôn ngữ: `eval`, `where` và hàm
+
+`eval tên = biểu_thức [, tên = biểu_thức]…`. Trong biểu thức của `eval` và trong tham số hàm, chữ trần là **tên trường** (kể cả `time`), chuỗi phải để trong ngoặc kép, `+ - * / %` là phép tính; bộ tách từ đổi chế độ sau `| eval`. `where` giữ văn phạm của bộ lọc, thêm lời gọi hàm làm một vế (`where is_private_ip(src_endpoint.ip)`) hay làm vế trái (`where len(user.name) > 8`).
+
+Mọi giá trị là chuỗi, thiếu là `""`. Phép tính cần cả hai là số (ADR-0017), không thì ra thiếu; chia cho 0 ra thiếu. Điều kiện ra `"true"` hay `"false"`. So trong `eval` theo đúng quy tắc của bộ lọc. Số kết quả làm tròn 15 chữ số có nghĩa và không viết dạng mũ, nên `0.1+0.2` ra `0.3` và vẫn là số. Trộn `AND`, `OR` không ngoặc là lỗi.
+
+| Hàm | Ghi chú |
+|---|---|
+| `if(đk, a, b)`, `case(đk1, v1, …[, mặc_định])`, `coalesce(a, …)`, `isnull(x)` | `case` không khớp và không có mặc định: thiếu |
+| `tonumber(x)`, `tostring(x)` | Không đổi được thì thiếu, không ra 0 |
+| `lower`, `upper` | Chỉ A–Z |
+| `len(s)`, `substr(s, từ[, dài])` | Đếm code point, byte hỏng tính một; `từ` đếm từ 0, âm tính từ cuối |
+| `replace(s, cũ, mới)`, `concat(a, …)`, `trim(s)` | `concat` bỏ qua giá trị thiếu; mọi tham số thiếu thì thiếu |
+| `split(s, ngăn, i)` | Phần thứ `i` (từ 0, âm từ cuối); ngoài khoảng là thiếu |
+| `match(s, "re")`, `regex_extract(s, "re"[, nhóm])`, `regex_replace(s, "re", "thay")` | Gập A–Z như `=~`; `regex_extract` lấy nhóm 1 nếu có, không thì cả khớp |
+| `cidr_match("10.0.0.0/8", ip)`, `is_private_ip(ip)` | "Private" gồm RFC 1918, `fc00::/7`, loopback, link-local |
+| `entropy(s)` | Shannon trên byte, bit mỗi byte |
+| `base64_decode(s)`, `url_decode(s)` | Nhận cả hai bảng chữ base64, có hay không đệm; hỏng thì thiếu. `url_decode` không đổi `+` |
+| `root_domain(s)` | Theo Public Suffix List (`golang.org/x/net/publicsuffix`) |
+| `now()` | `now` của câu tìm |
+| `strftime(t, fmt)` | `%Y %m %d %H %M %S %j %a %%`; múi giờ bản cài |
+| `hour(t)`, `weekday(t)` | 0–23; 1 là thứ Hai, 7 là Chủ nhật; múi giờ bản cài |
+| `date_diff(đơn_vị, từ, đến)` | `second`, `minute`, `hour`, `day`; phần nguyên của `(đến − từ) / đơn_vị` |
+| `round(x[, n])`, `floor(x)`, `abs(x)` | |
+
+Thời gian trong biểu thức là chuỗi RFC 3339 (mili giây, `Z`) hay số giây Unix. Hàm sinh chữ dài (`replace`, `concat`, `regex_replace`, `base64_decode`) cắt ở 8 KiB đúng ranh giới ký tự và gắn cờ `string-length`. Sai số tham số, sai kiểu hằng là lỗi biên dịch kèm vị trí.
+
+`GET /help/query` là trang tra cứu lệnh và hàm, dựng từ **đúng bảng** bộ biên dịch dùng; `TestQueryDocs_MatchCode` so bảng đó với bảng ở tài liệu này.
+
+### 3.7 Ngôn ngữ: lệnh
+
+Tối đa 25 lệnh; nhiều nhất **một** lệnh gom (`stats`, `top`, `rare`, `chart`, `timechart`). Lệnh lạ là lỗi kèm cách viết thay (`regex` → `where f =~ "…"`, `eventstats` → "có từ giai đoạn 6").
+
+**Trên từng dòng** (tính bằng Go):
+
+| Lệnh | Ý |
+|---|---|
+| `table f, …` | Chỉ giữ các cột này, đúng thứ tự |
+| `fields f, …`, `fields - f, …` | Giữ, hay bỏ |
+| `rename a as b, …` | Tên cũ không còn |
+| `rex [field=raw_data] "mẫu (?P<tên>…)"` | Mỗi nhóm có tên thành một cột; không khớp thì thiếu. Tên nhóm trùng một trường hay cột đã có là lỗi |
+| `sort [N] [+\|-]f, …` | `N` mặc định 10.000; thứ tự dưới đây |
+| `head [N]`, `tail [N]` | `N` mặc định 10, trên thứ tự đang có |
+| `dedup f[, g]` | Giữ dòng đầu theo thứ tự đang có; thiếu là một giá trị như mọi giá trị |
+
+Nhắc tới trường đã bị `fields`, `table`, `rename`, `stats` bỏ là lỗi biên dịch. Thứ tự mặc định của sự kiện: `time` giảm, rồi `event_id` giảm. Cột mặc định: `time, event_id, source_id, class_uid, user.name, src_endpoint.ip, raw_data`; danh sách tối đa 10.000 dòng.
+
+**Thứ tự của `sort`:** giá trị thiếu luôn đứng cuối; số trước chữ, số so theo giá trị; chữ so theo bản đã hạ A–Z rồi theo byte; IP so theo 16 byte (IPv4 ở dạng bọc IPv6), đúng như cột của kho. Hết khoá mà còn bằng thì theo thứ tự mặc định, nên chạy lại ra cùng bảng.
+
+**Lệnh gom.** `stats phép [as tên] {, phép [as tên]} [by f, …]`, tối đa 4 trường `by`. Phép: `count`, `count(f)`, `count(eval(đk))`, `dc`, `sum`, `avg`, `min`, `max`, `first`, `last`, `values`, `p50`, `p95`, `p99`. Tên mặc định: `count`, `count_f`, `dc_user_name`, `p95_x` (dấu `.` thành `_`). Trùng tên là lỗi.
+
+| Phép | Ý |
+|---|---|
+| `count(f)`, `dc`, `min`, `max`, `values` | Bỏ giá trị thiếu; `dc` theo byte, đúng tuyệt đối |
+| `sum`, `avg` | Chỉ số; không có số nào thì thiếu |
+| `first`, `last` | Giá trị của sự kiện **sớm nhất**, **muộn nhất** theo `time` rồi `event_id`, bỏ thiếu |
+| `values` | 100 giá trị nhỏ nhất theo thứ tự khoá; hơn thì cờ `values` |
+| `p50`, `p95`, `p99` | Sắp tăng, lấy phần tử thứ `floor(p × n)` đếm từ 0 (đúng `quantileExact` của ClickHouse: p50 của 1,2,3,4 là 3) |
+
+`stats` xếp theo phép gộp **đầu tiên**, lớn trước, rồi theo các trường `by` (khác LLD 01; golden sửa trong cùng commit; luật không đổi kết quả).
+
+**Trần nhóm 100.000:** giữ các nhóm có **khoá nhỏ nhất** (số theo giá trị, IP theo byte, chữ theo byte, thiếu đứng đầu). Cách chọn này làm được khi đọc một lượt, ra cùng kết quả ở Go và ở kho, và số của mỗi nhóm giữ lại đúng tuyệt đối. Cờ `groups`, và trang nói "không phải các nhóm lớn nhất, dùng `top`". Sau một kết quả bị cắt (`groups`, `values`), lệnh xếp hạng hay gom (`sort`, `head`, `tail`) là **lỗi** `limit-groups`; `eval`, `where`, `table` đi tiếp và mang cờ.
+
+| Lệnh | Cột ra | Ý |
+|---|---|---|
+| `top [N] f [by g]`, `rare …` | `[g,] f, count, percent` | `N` mặc định 10. `count` giảm (tăng với `rare`), rồi `f`. `percent` theo tổng số sự kiện có `f` trong `g`, 2 chữ số. Quá trần nhóm: Go báo `limit-groups`, kho tính đúng |
+| `bin span=5m time`, `bin span=100 f` | thay giá trị của trường | Số: `floor(x/span)×span` |
+| `timechart [span=] phép [by f] [limit=12]` | `time`, mỗi đường một cột | `span` mặc định là bậc nhỏ nhất trong 1s, 10s, 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h, 1d, 7d cho tối đa 100 ô. Ô trống: `count` là 0, phép khác là thiếu. Quá 10.000 ô là lỗi |
+| `chart phép over f [by g]` | `f`, mỗi giá trị `g` một cột | |
+
+`span` dưới một ngày cắt theo mốc Unix; từ một ngày cắt theo nửa đêm của múi giờ bản cài (7d bắt đầu thứ Hai), nên ngày đổi giờ dài 23 hay 25 giờ. `by f` giữ 12 giá trị có nhiều **sự kiện** nhất trên cả khoảng (bằng nhau thì theo khoá), còn lại gộp vào cột `khác`, tính cùng phép trên đúng những sự kiện đó; vì vậy với `count`, tổng các cột bằng tổng không chia.
+
+### 3.8 Đẩy xuống ClickHouse
+
+Mỗi phép so dịch ra một trong ba loại: **đúng hẳn**; **đúng trừ byte hỏng** (kho trả thêm mọi dòng không phải UTF-8); **rộng hơn**. Phủ định của một vế không đúng hẳn thì thành `true`, trừ `!~` có dạng riêng. Go luôn lọc lại, nên rộng hơn chỉ tốn thời gian. Danh sách được đẩy nằm ở **một** bảng trong `internal/storage`; vào bảng chỉ khi có ca so hai đường xanh.
+
+| Vế | SQL | Loại |
+|---|---|---|
+| `=`, `!=`, so thứ tự trên cột của kho, `IN`, `f=*` | như giai đoạn 1 | đúng hẳn |
+| CIDR | `cột BETWEEN toIPv6(đầu) AND toIPv6(cuối) AND cột != toIPv6('::')` | đúng hẳn |
+| `CONTAINS`, `STARTSWITH`, `ENDSWITH` trên cột chữ | `position(lower(cột), v) > 0`, `startsWith`, `endsWith`, `AND cột != ''` | đúng hẳn (`lower` làm từng byte) |
+| `=~`, `!~` | `match(lower(cột), p)`; `p` = `(?-s)(?:MẪU)\|[^\x00-\x{10FFFF}]` | đúng trừ byte hỏng |
+| `*`, `?` | `lower(cột) LIKE p`, thoát `\ % _` | đúng trừ byte hỏng |
+| từ một token | `hasToken(lower(raw_data), w)` | đúng hẳn |
+| từ có dấu câu | `hasToken` mỗi token `AND position(lower(raw_data), w) > 0` | rộng hơn |
+| `unmapped.*`, `CONTAINS` trên IP, `ioc` tên miền hay băm | không đẩy, hay vế rộng hơn | rộng hơn |
+
+**Dịch mẫu regex.** Đọc mẫu bằng `regexp/syntax` (cờ `syntax.Perl`), hạ chữ ASCII trong hằng; lớp ký tự phủ định (có `unicode.MaxRune`: `[^…]`, `\W`, `\S`) giữ chữ thường chỉ khi chữ hoa của nó cũng trong lớp, lớp thường thì thêm chữ thường của mọi chữ hoa; in lại bằng `String()`. Go khớp mẫu đó trên chuỗi đã hạ A–Z, nên hai đường cùng một mẫu. Mẫu có `\B` không đẩy.
+
+**Câu danh sách:**
+
+```sql
+SELECT time, event_id, … FROM events
+WHERE time >= {from} AND time < {to} AND <nguồn> AND <lọc>
+ORDER BY time DESC, event_id DESC LIMIT {k}
+SETTINGS max_result_rows = 0
+```
+
+Go lọc lại và bỏ trùng theo `event_id`. Chưa đủ số dòng cần mà kho đã trả đủ `k` thì chạy lại với `k × 10`; `k` quá 1.000.000 thì dừng, trả phần đang có kèm cờ `scanned-rows`. `k` đầu là số cần cộng 10% và 100. `sort`, `head` trên cột của kho dùng cùng cách, đổi `ORDER BY` cho đúng thứ tự ở mục 3.7 (cột chữ: thiếu cuối, số trước, rồi `lower(cột), cột`).
+
+**Câu gom** chạy ở kho khi mọi vế lọc **đúng hẳn** hoặc đúng trừ byte hỏng, mọi trường `by` là cột của kho hay mốc thời gian, mọi phép gộp và `eval` đứng trước nằm trong danh sách được đẩy. Vế đúng trừ byte hỏng: câu đếm thêm `sum(NOT isValidUTF8(cột))`; khác 0 thì bỏ kết quả và tính bằng Go. Còn lại Go gom, chạm trần 1.000.000 dòng thì **lỗi** `limit-rows`.
+
+`eval` đẩy được: so, phép tính, `if`, `case`, `coalesce`, `isnull`, `round`, `floor`, khi toán hạng là cột số của kho hay hằng (cột 0 nghĩa là thiếu thì `nullIf`), hay `=`, `!=`, `isnull`, `coalesce` trên cột chữ. Kho trả số, Go viết thành chữ bằng cùng một hàm với đường Go. Mọi hàm khác và `rex` ở Go.
+
+Nguồn và `eval` đi bằng tham số `{tên:Kiểu}`; không giá trị người dùng nào nối vào chuỗi SQL.
+
+### 3.9 Đếm nhanh
+
+Đếm đúng phải bỏ trùng theo `event_id`, và ở 86 triệu sự kiện gom theo `event_id` không xong trong 30 giây. Nhưng gần như mọi giờ không có bản trùng nào. Nên: **đánh dấu giờ có trùng**, và đếm dòng ở các giờ còn lại.
+
+**Việc nền `duplicate-scan`** trong `jobs`, mỗi 5 phút, tài khoản `siem_reader` (mỗi câu 800 MB, 4 luồng):
+
+```text
+P = now64(3) của ClickHouse;  W = siem.duplicate_scan.scanned_until (chưa có: 1970)
+1. giờ của dòng mới:  SELECT toStartOfHour(time), count(), countIf(time < ingest_time - 25h)
+                      FROM events WHERE ingest_time >= W-60s AND ingest_time < P GROUP BY 1
+2. gộp các giờ thành cụm ≤ 4 triệu dòng; mỗi cụm:
+     SELECT DISTINCT arrayJoin(h) FROM (
+       SELECT groupUniqArray(toStartOfHour(time)) AS h FROM events
+       WHERE time >= đầu_cụm - 26h  [AND time < cuối_cụm + 27h]      -- bỏ cận trên khi cụm có dòng muộn
+         AND event_id IN (SELECT event_id FROM events
+                          WHERE ingest_time >= W-60s AND ingest_time < P AND toStartOfHour(time) IN cụm)
+       GROUP BY event_id HAVING count() > 1)
+   → INSERT INTO siem.duplicate_hours … ON CONFLICT DO NOTHING
+3. mọi cụm xong:  scanned_until = P
+```
+
+Lùi 60 giây vì `ingest_time` đóng dấu lúc INSERT bắt đầu còn dòng hiện ra lúc xong (tối đa 30 giây). Kho chết giữa chừng: `scanned_until` đứng yên, lần sau làm lại; đánh dấu thừa không sai gì. Quá hạn thì có sự cố như mọi việc nền khác. Lần đầu mọi dòng đều mới, nên nó xét cả kho một lượt theo cụm.
+
+**Bất biến:** sau một lượt, mọi cặp dòng cùng `event_id` mà cả hai nhận trước `P − 60s` đều có **giờ của cả hai** trong `duplicate_hours`.
+
+**Lúc tìm**, khi câu gom có phép đếm, `sum`, `avg` hay phân vị, khoảng có `scanned_until` trong vòng 1 giờ, và `install.profile` không phải `cluster`:
+
+```text
+sạch_tới = giờ tròn của (scanned_until - 60s)
+bẩn      = duplicate_hours trong khoảng
+          + giờ có trùng liên quan dòng nhận sau scanned_until - 60s
+            (cùng câu như bước 2, giới hạn trong [from, to); không có dòng nào mới thì bỏ qua)
+dòng đếm thẳng:  time < sạch_tới AND toStartOfHour(time) NOT IN bẩn AND time != received_at
+dòng còn lại:    bỏ trùng bằng LIMIT 1 BY event_id (ORDER BY time, event_id khi câu đọc giờ)
+gom trên hợp của hai phần (UNION ALL)
+```
+
+`dc`, `min`, `max`, `values` không đổi vì bản trùng, nên không bỏ trùng gì. Không đủ điều kiện thì bỏ trùng tất cả: vẫn đúng, chỉ chậm và có thể hết bộ nhớ (lỗi `limit-memory`).
+
+**Hai chỗ dễ sai kế hoạch nêu:**
+
+- *Dòng tới sau lúc xét.* Cặp có một dòng nhận sau `scanned_until − 60s` được câu lúc tìm thấy, và giờ của **cả hai** thành bẩn cho câu đó.
+- *Dòng không ghi giờ* (`time = received_at`, TD-30): hai bản của nó có thể cách nhau vài ngày, nên chúng **không bao giờ** được đếm thẳng; mọi bản nằm chung phần còn lại và bỏ trùng với nhau.
+
+**Ví dụ.** Lô `L` gửi lúc 09:59:59, gửi lại lúc 10:00:02 vì mất câu trả lời. Dòng có giờ trong log: hai bản cùng `time`, cùng giờ 09:00 → 09:00 bị đánh dấu, câu tìm bỏ trùng giờ đó. Dòng không ghi giờ: một bản 09:00, một bản 10:00 → cả hai ở phần bỏ trùng, đếm một.
+
+**Còn một chỗ không kín**, ghi ở mục 11: một dòng được hai phiên bản parser hiểu giờ khác nhau (bản này đọc được giờ, bản kia không) **và** bên gửi gửi lại sau hơn 26 giờ **và** bản mới hơn đã bị lùi về bản cũ. Khi đó con số có thể thừa một.
+
+**Cái mất:** dòng không ghi giờ (như nhật ký journald đã chuyển) luôn đi phần chậm, nên nguồn như vậy không được lợi.
+
+### 3.10 Từ cảnh báo tới log gốc
+
+Nút **Xem sự kiện** trên cảnh báo là form `POST /search`: biên dịch `rule_query` của cảnh báo, lấy bộ lọc (bỏ phần sau `stats`), thêm `trường = giá trị` cho từng thực thể, `earliest = window_start`, `latest = window_end`. Câu in ra bằng `writeExpr`, không nối chuỗi. Thực thể bị cắt (`entity_truncated`) thì dùng `STARTSWITH`; giá trị mang U+FFFD (byte hỏng đã thay) thì bỏ điều kiện đó và trang nói kết quả rộng hơn.
+
+`/events/{event_id}?time=2026-12-20T09:03:50.123Z` đọc `WHERE time = {t} AND event_id = {id} AND <nguồn> LIMIT 1`. Khoá sắp xếp bắt đầu bằng `toStartOfHour(time)`, nên kho chỉ đọc vài granule; không có `time` thì 400. Ngoài phạm vi là 404; hai bản trong kho hiện một lần. Trang có mọi trường đã chuẩn hoá, `raw_data`, `unmapped`, và mỗi giá trị là liên kết `/search?q=trường="giá trị"` (chỉ điền sẵn, người bấm tự chạy). Ký tự điều khiển, đảo chiều, byte hỏng hiện thành `⟨U+XXXX⟩`, `⟨\xNN⟩`.
+
+## 4. Dữ liệu
+
+Đã chạy hai lượt trên PostgreSQL 18.7, sau 20 migration đang có.
+
+```sql
+-- 00021_khoa_api.sql (ticket 13)
+CREATE TABLE IF NOT EXISTS siem.api_keys (
+    key_id       uuid        PRIMARY KEY,
+    token_sha256 bytea       NOT NULL UNIQUE CHECK (octet_length(token_sha256) = 32),
+    name         text        NOT NULL CHECK (name ~ '^[a-z][a-z0-9._-]{1,63}$'),
+    owner_id     uuid        NOT NULL REFERENCES siem.users,
+    permissions  text[]      NOT NULL CHECK (cardinality(permissions) > 0 AND array_position(permissions, NULL) IS NULL),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    expires_at   timestamptz NOT NULL CHECK (expires_at > created_at AND expires_at <= created_at + interval '366 days'),
+    last_used_at timestamptz,
+    revoked_at   timestamptz,
+    UNIQUE (owner_id, name)
+);
+GRANT SELECT ON siem.api_keys TO siem_api;
+GRANT UPDATE (last_used_at) ON siem.api_keys TO siem_api;
+
+REVOKE UPDATE ON siem.alerts FROM siem_app;
+GRANT UPDATE (status, acknowledged_at, event_count, first_event_time, last_event_time, source_ids, updated_at)
+    ON siem.alerts TO siem_app;
+
+-- 00022_tim_kiem.sql (ticket 14)
+CREATE TABLE IF NOT EXISTS siem.searches (
+    search_id        uuid        PRIMARY KEY,
+    user_id          uuid        NOT NULL REFERENCES siem.users,
+    key_id           uuid        REFERENCES siem.api_keys,
+    query            text        NOT NULL CHECK (octet_length(query) <= 8192),
+    earliest         timestamptz NOT NULL,
+    latest           timestamptz NOT NULL CHECK (latest > earliest),
+    state            text        NOT NULL DEFAULT 'queued'
+                     CHECK (state IN ('queued', 'running', 'done', 'failed', 'canceled', 'expired')),
+    cancel_requested boolean     NOT NULL DEFAULT false,
+    attempts         smallint    NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 2),
+    lease            uuid,
+    lease_until      timestamptz,
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    started_at       timestamptz,
+    finished_at      timestamptz,
+    source_ids       text[]      CHECK (source_ids IS NULL OR array_position(source_ids, NULL) IS NULL),
+    reads_audit      boolean     NOT NULL DEFAULT false,
+    rows_read        bigint      NOT NULL DEFAULT 0 CHECK (rows_read >= 0),
+    rows_total       bigint      NOT NULL DEFAULT 0 CHECK (rows_total >= 0),
+    path             text        NOT NULL DEFAULT '' CHECK (path IN ('', 'clickhouse', 'go')),
+    partial          text[]      NOT NULL DEFAULT '{}',
+    columns          text[],
+    result_rows      integer     CHECK (result_rows >= 0),
+    result_bytes     bigint      CHECK (result_bytes BETWEEN 0 AND 16777216),
+    error_code       text        NOT NULL DEFAULT '',
+    error_detail     text        NOT NULL DEFAULT '' CHECK (octet_length(error_detail) <= 2048),
+    CHECK ((state = 'running') = (lease IS NOT NULL AND lease_until IS NOT NULL)),
+    CHECK (state <> 'done' OR (result_rows IS NOT NULL AND result_bytes IS NOT NULL AND columns IS NOT NULL AND finished_at IS NOT NULL)),
+    CHECK (state <> 'failed' OR error_code <> '')
+);
+CREATE INDEX IF NOT EXISTS searches_waiting_idx ON siem.searches (created_at) WHERE state IN ('queued', 'running');
+CREATE INDEX IF NOT EXISTS searches_user_idx ON siem.searches (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS searches_created_idx ON siem.searches (created_at);
+
+-- UNLOGGED: kết quả dựng lại được bằng cách chạy lại, không đáng ghi WAL. PostgreSQL sập thì bảng rỗng.
+CREATE UNLOGGED TABLE IF NOT EXISTS siem.search_results (
+    search_id uuid    NOT NULL REFERENCES siem.searches ON DELETE CASCADE,
+    page      integer NOT NULL CHECK (page >= 0),
+    rows      bytea   NOT NULL,
+    PRIMARY KEY (search_id, page)
+);
+
+CREATE TABLE IF NOT EXISTS siem.saved_searches (
+    saved_id   uuid        PRIMARY KEY,
+    user_id    uuid        NOT NULL REFERENCES siem.users,
+    name       text        NOT NULL CHECK (name <> '' AND octet_length(name) <= 128),
+    query      text        NOT NULL CHECK (query <> '' AND octet_length(query) <= 8192),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (user_id, name)
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON siem.searches TO siem_api;
+GRANT SELECT, INSERT, DELETE ON siem.search_results TO siem_api;
+GRANT SELECT, INSERT, DELETE ON siem.saved_searches TO siem_api;
+
+-- Dòng kiểm toán của một lần tìm mang nguyên câu; 8 KiB ký tự điều khiển thành khoảng 48 KiB JSON.
+ALTER TABLE siem.audit_log DROP CONSTRAINT IF EXISTS audit_log_detail_check;
+ALTER TABLE siem.audit_log ADD CONSTRAINT audit_log_detail_check CHECK (octet_length(detail) <= 65536);
+
+-- 00023_gio_co_trung.sql (ticket 24)
+CREATE TABLE IF NOT EXISTS siem.duplicate_hours (
+    hour     timestamptz PRIMARY KEY CHECK (extract(epoch FROM hour) % 3600 = 0),
+    found_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS siem.duplicate_scan (
+    singleton     boolean     PRIMARY KEY DEFAULT true CHECK (singleton),
+    scanned_until timestamptz NOT NULL
+);
+-- jobs ghi; không ai xoá giờ đã đánh dấu. api chỉ đọc.
+GRANT SELECT, INSERT ON siem.duplicate_hours TO siem_app;
+GRANT SELECT, INSERT, UPDATE ON siem.duplicate_scan TO siem_app;
+GRANT SELECT ON siem.duplicate_hours, siem.duplicate_scan TO siem_api;
+```
+
+ClickHouse, `accounts.sql` thêm `siem_search` (mục 3.2); migration `0006_search_access.up.sql`: `GRANT SELECT ON ${db}.events TO siem_search`.
+
+## 5. Trần
+
+| Trần | Giá trị | Chạm thì |
+|---|---|---|
+| Khoá API: hạn | 1 giờ tới 365 ngày | Từ chối lúc tạo |
+| Câu; lệnh; lọc | 8 KiB; 25; như LLD 04 | Lỗi biên dịch |
+| Câu chạy cùng lúc mỗi `api`; mỗi người | 4; 3. Kiểu một máy: 2; 2 | Xếp hàng |
+| Câu chờ: cả bản cài; mỗi người | 20; 10 | 429 |
+| Một câu tìm: thời gian | 30 giây | `failed` `limit-time` |
+| Bộ nhớ ClickHouse | mục 3.2 | `failed` `limit-memory` |
+| Số lần chạy lại | 2 lần chạy | `failed` `runner-lost` |
+| Dòng Go gom | 1.000.000 | `failed` `limit-rows` |
+| Dòng Go đọc cho danh sách | 1.000.000 | Cờ `scanned-rows` |
+| Nhóm | 100.000 | Cờ `groups`; lệnh xếp hạng sau đó thì lỗi |
+| `sort`; `values`; đường `timechart`; ô thời gian | 10.000; 100; 12 + `khác`; 10.000 | Cờ; cờ; gộp; lỗi |
+| Chữ một hàm sinh ra; mẫu regex | 8 KiB; 1 KiB | Cờ `string-length`; lỗi biên dịch |
+| Kết quả: mỗi câu; giữ; tổng | 10.000 dòng hay 16 MiB; 24 giờ; 2 GB | Cờ; `expired`; đẩy cũ nhất |
+| Dòng câu tìm | 7 ngày | Xoá |
+| Câu đã lưu | 100 mỗi người | 409 |
+| SSE: mỗi `api`; mỗi luồng | 200; 5 phút | 503; nối lại |
+| `duplicate-scan`: mỗi cụm | 4 triệu dòng, 800 MB | Lỗi thì `scanned_until` đứng yên |
+
+## 6. Khi lỗi
+
+| Tình huống | Người gọi thấy | Bên trong |
+|---|---|---|
+| ClickHouse chết | Câu `failed` `store-unavailable`; trang cảnh báo vẫn dùng được | Không ra bảng rỗng |
+| ClickHouse quá số câu (`TOO_MANY_SIMULTANEOUS_QUERIES`) | Câu chạy chậm hơn | Thử lại trong hạn 30 giây |
+| `api` chết khi đang chạy | Câu chạy lại ở bản khác sau 30 giây; chết hai lần thì `failed` | Tìm kiếm chỉ đọc, lặp vô hại |
+| PostgreSQL chết | 503; câu đang chạy tự huỷ sau 30 giây không gia hạn được | |
+| PostgreSQL sập | Kết quả cũ: 410 `result-lost` | Bảng `UNLOGGED` rỗng |
+| Đĩa PostgreSQL đầy | Câu `failed` `internal` | Trần 2 GB chặn trước |
+| Trình duyệt không đọc SSE | Luồng bị cắt | Hạn ghi 5 giây |
+| `duplicate-scan` hỏng hơn 1 giờ | Câu gom lớn chậm hơn, có thể `limit-memory` | Bỏ trùng toàn bộ; có sự cố việc quá hạn |
+
+## 7. Quan sát
+
+- `siem_searches_total{state, reason}`, `siem_search_seconds` (histogram), `siem_search_waiting`, `siem_search_running`, `siem_search_rows_read_total`, `siem_sse_streams`.
+- `siem_duplicate_hours_total`; độ trễ của `duplicate-scan` nằm ở `job_state` như mọi việc nền.
+- Log: mã câu tìm, người, trạng thái, thời gian, số dòng, mã lỗi. **Không** ghi câu: câu có thể chứa dữ liệu; nguyên câu nằm ở kiểm toán.
+
+## 8. Chuyển đổi từ mã hiện có
+
+| Mã | Việc | Ticket |
+|---|---|---|
+| Migration 00021, `internal/auth`, `siemctl apikey`, `internal/api`, cấu hình, `deploy/single`, script | Khoá API, con trỏ, bỏ token tĩnh | 13 |
+| Migration 00022, `0006` và `accounts.sql`, `internal/search`, REST, `siemctl query` | Chạy nền; quyền mới | 14 |
+| `internal/search`, `internal/api` | Gia hạn, huỷ, SSE, dọn, câu đã lưu | 15 |
+| `internal/web` | `/search` | 16 |
+| `internal/query` | Phép so (18); `eval` và hàm (19); lệnh dòng (20); lệnh gom (21). Luật và câu cũ ra đúng kết quả cũ, golden của thứ tự `stats` sửa ở 21 | 18–21 |
+| `internal/web`, `internal/query` | Trang sự kiện, nút trên cảnh báo. Làm sau 18 vì cần `STARTSWITH` | 17 |
+| `internal/storage` | Câu danh sách dạng mới, đẩy lọc và `sort` | 22 |
+| `internal/storage`, CI | Đẩy gom | 23 |
+| Migration 00023, `internal/app` (việc nền), `internal/storage` | `duplicate-scan` | 24 |
+| `internal/storage`, `test/benchsearch`, `Makefile` | Đếm nhanh, `make bench-search` | 25 |
+
+Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi ticket một commit, cây mã luôn xanh.
+
+`make bench-search` chạy một `siem-go` riêng trỏ vào database `siem_bench` (PostgreSQL và ClickHouse), nhận 1.000 sự kiện mỗi giây bằng `loggen`, mỗi câu 20 lần, bỏ lần đầu.
+
+## 9. Test
+
+| Kiểm | Tên hoặc cách | Ticket |
+|---|---|---|
+| Khoá theo chủ | `TestAPIKey_FollowsOwner_INV09` | 13 |
+| Con trỏ qua hai tiến trình | `TestCursor_AcrossInstances` | 13 |
+| `siem_app` không đóng được cảnh báo; `api` không tạo được khoá | `TestRoles_AppCannotCloseAlert_T05`, `TestRoles_APICannotIssueKey_T54` | 13 |
+| Phạm vi trong câu SQL; kết quả cũ thành 404; nguồn `audit` | `TestSearch_ScopeInPlan_Nano16` | 14 |
+| Luật không trễ khi 4 câu nặng | `TestSearch_DoesNotStarveRules` | 14 |
+| Kho chết; kết quả mất | `TestSearch_StoreDown_INV06`, `TestSearch_ResultLost_INV06` | 14 |
+| Huỷ tới ClickHouse; chủ và người khác | `TestSearch_CancelReachesClickHouse_T08`, `TestSearch_CancelOwnerOnly_Nano17` | 15 |
+| Giết `api`; PostgreSQL chết; SSE chậm; hạn và trần | `TestSearch_APIKilled`, `TestSSE_SlowReader`, `TestSearch_ExpiryAndCap_INV10` | 15 |
+| Trang: chuỗi độc, không JavaScript, quyền | `TestWeb_EvilStrings_T04`, `TestWeb_WorksWithoutScript` | 16, 17 |
+| Trình duyệt thật đi hết đường | `TestE2E_BrowserPath` | 17 |
+| Mỗi phép so, mỗi hàm một bảng ca | bảng ca tên `_INV08`; `FuzzCompile`, `FuzzEval` | 18, 19 |
+| Lệnh dòng, lệnh gom | `TestSearch_SortHeadWholeRange_Nano10`, `TestSearch_StatsOverLimit_INV10`, benchmark `rex` 1 triệu dòng | 20, 21 |
+| Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08` | 22, 23 |
+| Đếm nhanh | `TestCount_FastEqualsExact_INV11`: trùng trong một giờ, vắt hai giờ, tới sau lúc xét, không ghi giờ | 24, 25 |
+| Đo NFR-21 | `make bench-search` | 25 |
+
+## 10. Phương án đã loại
+
+- **Đếm theo giờ bằng `count() = uniqExact(event_id)`** như kế hoạch phác: phải nhớ giờ nào đã cũ, và không thấy bản trùng vắt hai giờ. Tìm trùng theo `event_id` của dòng **mới** thấy cả hai, và đo 527 ms mỗi lượt.
+- **Đếm nhanh lọc `event_id NOT IN (dòng mới)`**: đúng nhưng phải đọc cột `event_id` của mọi dòng, 2,2 tới 2,5 s. Đánh dấu giờ thì 0,8 tới 1,4 s.
+- **Bảng `ReplacingMergeTree`, `FINAL`**: ADR-0024 đã loại.
+- **Kết quả lưu bằng `jsonb`**: từ chối `\u0000`, mà log có thể có.
+- **Chạy câu tìm ngay trong yêu cầu HTTP**: câu 30 giây giữ kết nối, không huỷ và không xem lại được.
+- **Đẩy mọi thứ xuống kho, không có bộ tính Go**: mỗi hàm phải viết hai lần và không có chuẩn để so.
+- **`search` dùng chung `siem_reader`**: một câu nặng làm luật trễ (kế hoạch 3A).
+- **Con trỏ kết quả không ký**: chỉ chủ đọc được nên vô hại, nhưng con trỏ cảnh báo đã ký sẵn; một cách cho cả hai.
+
+## 11. Nợ và việc còn mở
+
+| Việc | Ghi |
+|---|---|
+| Đếm nhanh tắt ở kiểu `cluster`: bản sao chết sống lại đưa dòng mang `ingest_time` cũ (ADR-0024) | TD mới ở ticket 24; thiết kế lại ở giai đoạn 4 |
+| Con số có thể thừa một khi lùi phiên bản parser và bên gửi gửi lại sau hơn 26 giờ (mục 3.9) | TD mới ở ticket 24 |
+| Khôi phục ClickHouse bằng bản sao lưu gốc của nó giữ `ingest_time` cũ: phải xoá `siem.duplicate_scan` để xét lại | Ghi vào runbook khôi phục ở ticket 24 |
+| `unmapped.*`, `rex`, hàm chữ ở Go: `stats` trên quá 1.000.000 dòng như vậy là lỗi | Đúng theo ADR-0036 |
+| Trường DNS trả lời, băm tệp chưa có | `ioc` mở rộng khi parser có |
+
+## 12. Cần ddevtk xem
+
+Không chỗ nào cần ADR mới hay yếu hơn điều đã chốt lúc grill. Những chỗ người viết tự chọn, đổi thì nói:
+
+1. Từ đứng một mình khớp **nguyên từ**: `fail` không ra `failed`.
+2. `first`, `last` theo **giờ sự kiện**, không theo thứ tự hiện như Splunk.
+3. `substr` đếm từ 0; `weekday` 1 là thứ Hai; `is_private_ip` gồm cả loopback và link-local.
+4. Quá 100.000 nhóm giữ các nhóm có khoá nhỏ nhất; muốn nhóm lớn nhất thì dùng `top`.
+5. Đếm nhanh làm khác kế hoạch: đánh dấu giờ có trùng theo dòng mới, không đếm lại từng giờ (mục 10).
+6. Trần chờ mỗi người 10 câu, để một người không lấp hết 20 chỗ.
+7. Trần `detail` của kiểm toán nâng từ 16 KiB lên 64 KiB.

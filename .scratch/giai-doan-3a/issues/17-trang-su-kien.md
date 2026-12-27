@@ -3,12 +3,12 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** web, api, search, alert
-**Thiết kế:** mục 3A.6 (lát b) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); F-07, T-04. Chi tiết nằm ở LLD 08, do ticket 12 viết
+**Thiết kế:** mục 3A.6 (lát b) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); F-07, T-04. [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 3.10
 **Bài học:** `docs/bai-hoc/giai-doan-3a/17-trinh-duyet-that.md`, điều khiển trình duyệt thật trong test Go; một liên kết mang đủ ngữ cảnh để kho không phải quét
 
 **What to build:** Bấm "xem sự kiện" trên một cảnh báo thì ra đúng những log đã làm nó kêu. Bấm một dòng thì thấy trường đã chuẩn hoá cạnh log gốc, và bấm một giá trị để lọc tiếp.
 
-**Blocked by:** 16 (trang tìm kiếm)
+**Blocked by:** 16 (trang tìm kiếm); 18 (`STARTSWITH`, cho thực thể bị cắt)
 
 **Kiểm nhanh:** mở một cảnh báo dò mật khẩu, bấm "xem sự kiện", đếm số dòng, so với số trên cảnh báo
 

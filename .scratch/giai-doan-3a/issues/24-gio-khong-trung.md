@@ -3,10 +3,10 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** reconcile, storage, app
-**Thiết kế:** mục 3A.4 (đếm nhanh) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); INV-11, TD-30, ca nano số 7. Chi tiết nằm ở LLD 08, do ticket 12 viết
+**Thiết kế:** mục 3A.4 (đếm nhanh) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); INV-11, TD-30, ca nano số 7. [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 3.9
 **Bài học:** `docs/bai-hoc/giai-doan-3a/24-chung-minh-truoc-khi-nhanh.md`, đánh dấu phiên bản cho một kết quả xét, và biết lúc nào nó đã cũ
 
-**What to build:** Mỗi giờ đã qua được xét một lần: số dòng có bằng số `event_id` khác nhau không. Kết quả lưu lại kèm lúc xét, để câu tìm biết giờ nào đếm dòng là đủ.
+**What to build:** Việc nền tìm bản trùng của những dòng mới nhận rồi đánh dấu giờ nào có trùng, và ghi đã xét tới lúc nào. Câu tìm nhờ đó đếm thẳng dòng ở những giờ còn lại. LLD 08 mục 3.9 thay cách đếm lại từng giờ của kế hoạch, kèm lý do.
 
 **Blocked by:** 12 (LLD 08)
 

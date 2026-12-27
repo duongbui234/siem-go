@@ -1,0 +1,25 @@
+# Bộ 20 câu của NFR-21 (LLD 08 mục đo, kế hoạch 3A mục 7). Chạy trên dữ liệu của scripts/bench-search-data.sh:
+# ngày 20/12/2026 (UTC), 86,4 triệu sự kiện. make bench-search (ticket 25) chạy mỗi câu 20 lần, bỏ lần đầu.
+# Cơ cấu: 6 câu lọc rồi lấy 100 dòng mới nhất, 3 câu tìm chữ trong log gốc, 6 câu stats hay top, 3 câu timechart,
+# 2 câu có rex trên khoảng đã lọc hẹp. Câu không lọc trên cả 24 giờ có mặt; bỏ nó ra là tự làm đẹp số.
+# Cột, ngăn bằng tab: số, loại, từ, đến, câu.
+1	loc	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	*
+2	loc	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	status_id=2
+3	loc	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	source_id=bastion status_id=2
+4	loc	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	src_endpoint.ip=11.5.0.6
+5	loc	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	src_endpoint.ip=12.0.0.0/8 status_id=2
+6	loc	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	class_uid=4001 dst_endpoint.port=3389
+7	chu	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	failed password
+8	chu	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	user1234
+9	chu	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	rundll32.exe
+10	stats	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	* | stats count() by source_id
+11	stats	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	status_id=2 | stats count() by src_endpoint.ip
+12	stats	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	* | top 10 user.name
+13	stats	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	source_id=bastion status_id=2 | stats count() as lan by user.name | where lan > 100
+14	stats	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	class_uid=4001 | stats count() by dst_endpoint.port
+15	stats	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	src_endpoint.ip=11.5.0.6 | stats count() by source_id, status_id
+16	timechart	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	status_id=2 | timechart span=1h count by source_id
+17	timechart	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	* | timechart span=1h count by class_uid
+18	timechart	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	src_endpoint.ip=12.0.0.0/8 | timechart span=15m count
+19	rex	2026-12-20T00:00:00Z	2026-12-21T00:00:00Z	source_id=fw-01 src_endpoint.ip=11.5.0.6 | rex field=raw_data "bytes=(?P<bytes>\d+)" | sort -bytes | head 10
+20	rex	2026-12-20T10:00:00Z	2026-12-20T11:00:00Z	source_id=web-01 status_id=2 | rex field=raw_data "items/(?P<item>\d+)" | stats count() by item

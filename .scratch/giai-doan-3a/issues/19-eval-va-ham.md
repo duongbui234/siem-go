@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** query
-**Thiết kế:** mục 3A.4 (ngôn ngữ) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0033](../../../docs/adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md) mục Hàm. Chi tiết nằm ở LLD 08, do ticket 12 viết
+**Thiết kế:** mục 3A.4 (ngôn ngữ) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0033](../../../docs/adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md) mục Hàm. [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 3.6
 **Bài học:** `docs/bai-hoc/giai-doan-3a/19-bang-ham.md`, bảng hàm có kiểu tham số, kiểm lúc biên dịch thay vì lúc chạy; giá trị thiếu khác giá trị rỗng; test đọc tài liệu để so với mã
 
 **What to build:** `eval cty=lower(…)`, `where is_private_ip(…)`, và mọi hàm điều kiện, chữ, bảo mật, thời gian, số của ADR-0033. Có một trang tra cứu lệnh và hàm.

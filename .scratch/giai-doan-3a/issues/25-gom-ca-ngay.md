@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** perf
 **Khu vực:** search, storage, ops
-**Thiết kế:** mục 3A.4 (đếm nhanh), 7 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); NFR-21, bài thoát 2. Chi tiết nằm ở LLD 08, do ticket 12 viết
+**Thiết kế:** mục 3A.4 (đếm nhanh), 7 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); NFR-21, bài thoát 2. [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 3.9, 8
 **Bài học:** `docs/bai-hoc/giai-doan-3a/25-do-va-bao-cao-p95.md`, đo phân vị cho đúng: bỏ lần đầu, chạy dưới tải, báo cả câu xấu nhất
 
 **What to build:** Câu `stats` không lọc trên 24 giờ ở 86 triệu sự kiện trả về dưới 3 giây thay vì khoảng 10 giây, và vẫn đúng từng đơn vị.

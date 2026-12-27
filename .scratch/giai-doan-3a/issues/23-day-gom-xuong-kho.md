@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** perf
 **Khu vực:** storage, query, search, ci
-**Thiết kế:** mục 3A.4 (đẩy xuống ClickHouse) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0036](../../../docs/adr/0036-nam-cho-vo-truoc-khi-co-ma.md) mục 3; bài thoát 3. Chi tiết nằm ở LLD 08, do ticket 12 viết
+**Thiết kế:** mục 3A.4 (đẩy xuống ClickHouse) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0036](../../../docs/adr/0036-nam-cho-vo-truoc-khi-co-ma.md) mục 3; bài thoát 3. [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 3.8
 **Bài học:** `docs/bai-hoc/giai-doan-3a/23-test-sinh-cau.md`, sinh câu ngẫu nhiên từ chính bảng lệnh; hạt giống để chạy lại ca đỏ; so số thực có sai số
 
 **What to build:** `stats`, `top`, `timechart` trên hàng triệu dòng chạy trong ClickHouse, và ra đúng con số mà Go sẽ ra.

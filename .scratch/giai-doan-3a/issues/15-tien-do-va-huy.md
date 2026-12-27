@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** search, api, storage
-**Thiết kế:** mục 3A.4 (chạy nền), 3A.6 (SSE), 6 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md). Chi tiết nằm ở LLD 08, do ticket 12 viết
+**Thiết kế:** mục 3A.4 (chạy nền), 3A.6 (SSE), 6 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md). [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 3.2, 3.3
 **Bài học:** `docs/bai-hoc/giai-doan-3a/15-sse-va-huy.md`, SSE và `http.ResponseController`; `context.WithCancelCause`; quyền chạy có hạn cho một câu tìm
 
 **What to build:** Trong lúc chờ thấy đã đọc bao nhiêu dòng. Huỷ thì ClickHouse dừng thật. `api` chết giữa chừng thì câu tìm chạy lại, không treo. Lưu được câu hay dùng.

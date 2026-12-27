@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** query, search
-**Thiết kế:** mục 3A.4 (ngôn ngữ), 6 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0036](../../../docs/adr/0036-nam-cho-vo-truoc-khi-co-ma.md) mục 3. Chi tiết nằm ở LLD 08, do ticket 12 viết
+**Thiết kế:** mục 3A.4 (ngôn ngữ), 6 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0036](../../../docs/adr/0036-nam-cho-vo-truoc-khi-co-ma.md) mục 3. [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 3.7
 **Bài học:** `docs/bai-hoc/giai-doan-3a/21-gom-dung-khi-cham-tran.md`, vì sao phân vị đúng phải giữ mọi giá trị; map có trần; phân biệt "số sai" với "danh sách thiếu"
 
 **What to build:** `stats` với đủ phép gộp (`dc`, `avg`, `p95`, `values`…), và `top`, `rare`, `bin`, `timechart`, `chart`. Tới đây đủ 16 lệnh.

@@ -3,7 +3,7 @@
 **Status:** ready-for-human
 **Loại:** ops
 **Khu vực:** ops
-**Thiết kế:** mục 1, 5 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md)
+**Thiết kế:** mục 1, 5 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 5, 8
 **Bài học:** không, ticket này không có mã Go
 
 **What to build:** Bạn tìm log thật của máy này trên `http://localhost:8087/search`, và từ một cảnh báo bấm ra đúng log gốc.

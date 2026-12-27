@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** perf
 **Khu vực:** storage, query, search
-**Thiết kế:** mục 3A.4 (bảng ClickHouse làm, bảng chỗ lệch) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md). Chi tiết nằm ở LLD 08, do ticket 12 viết
+**Thiết kế:** mục 3A.4 (bảng ClickHouse làm, bảng chỗ lệch) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md). [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 3.8
 **Bài học:** `docs/bai-hoc/giai-doan-3a/22-dich-cay-sang-sql.md`, dịch cây cú pháp sang SQL có tham số; đọc `EXPLAIN` để biết chỉ mục có được dùng
 
 **What to build:** Câu lọc và "100 dòng mới nhất" trên cả ngày trả về trong vài giây, vì ClickHouse chỉ đọc cột cần và tự sắp. Trang nói rõ đường tính nào đã chạy.
