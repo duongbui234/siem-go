@@ -267,6 +267,8 @@ Nằm trong `internal/storage` (import `query`). Mỗi nút của cây cho ra ha
 
 **Mọi hằng là tham số phía máy chủ, và tham số chuỗi phải thoát trước khi gửi:** `\` thành `\\`, tab thành `\t`, xuống dòng thành `\n`, CR thành `\r`, NUL thành `\0`. ClickHouse đọc `{p:String}` theo cú pháp `TabSeparated`; gửi thô thì `a\b` đổi nghĩa mà không lỗi ([báo cáo mục 3](../nghien-cuu/2026-12-24-do-khi-viet-lld-04.md#3-tham-số-chuỗi-của-clickhouse-phải-thoát)). Hàm thoát nằm ở `storage/chquery` và là đường duy nhất tạo tham số chuỗi: `chquery.Params` không còn là map, chỉ đặt được qua các phương thức của nó.
 
+**Giờ tròn viết rõ (sửa 28/12/2026).** Mọi câu đọc theo khoảng `time` mang thêm điều kiện trên `toStartOfHour(time)`, vì khoá sắp xếp mở đầu bằng biểu thức đó và ClickHouse 26.8 không tự suy nó từ điều kiện trên `time`. Đo trên 5 triệu dòng một ngày: câu hỏi 15 phút đọc 191 trong 611 granule khi thiếu, 28 khi có. Điều kiện thêm không bỏ dòng nào vì `toStartOfHour` không giảm theo `time` (`TestRange_ReadsOnlyItsHours`).
+
 **Gom** chỉ khi cả bộ lọc đúng hẳn. Hai tầng, đã chạy:
 
 ```sql
@@ -274,7 +276,8 @@ SELECT k0, count() AS n, groupUniqArray(s), min(t0), max(t1)
 FROM (
     SELECT src_ip AS k0, event_id, any(source_id) AS s, min(time) AS t0, max(time) AS t1
     FROM events
-    WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')}
+    WHERE time >= {from:DateTime64(3, 'UTC')} AND toStartOfHour(time) >= toStartOfHour({from:DateTime64(3, 'UTC')})
+      AND time < {to:DateTime64(3, 'UTC')} AND toStartOfHour(time) <= toStartOfHour({to:DateTime64(3, 'UTC')})
       AND class_uid = {p0:Float64} AND status_id = {p1:Float64}
     GROUP BY k0, event_id
 )
@@ -292,7 +295,8 @@ Không `by` thì tầng ngoài không có `GROUP BY`, và ra một dòng cả kh
 ```sql
 SELECT time, lower(hex(event_id)), source_id, toUInt64(class_uid), user_name, src_ip, raw_data  -- theo ScanPlan.Fields
 FROM events
-WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')} AND <phần đẩy được>
+WHERE time >= {from:DateTime64(3, 'UTC')} AND toStartOfHour(time) >= toStartOfHour({from:DateTime64(3, 'UTC')})
+  AND time < {to:DateTime64(3, 'UTC')} AND toStartOfHour(time) <= toStartOfHour({to:DateTime64(3, 'UTC')}) AND <phần đẩy được>
 ORDER BY time DESC, event_id DESC                           -- chỉ khi NewestFirst
 LIMIT 1 BY event_id                                         -- chỉ khi NewestFirst VÀ bộ lọc đúng hẳn
 LIMIT {max:UInt64}                                          -- chỉ khi bộ lọc ĐÚNG HẲN
@@ -556,11 +560,12 @@ SELECT DISTINCT intDiv(toUnixTimestamp64Milli(time), {size:Int64}) * {size:Int64
 FROM events
 WHERE ingest_time >= {from:DateTime64(3, 'UTC')} AND ingest_time < {to:DateTime64(3, 'UTC')}
   AND time >= {oldest:DateTime64(3, 'UTC')}                 -- C − 96 giờ
+  AND toStartOfHour(time) >= toStartOfHour({oldest:DateTime64(3, 'UTC')})
   AND <phần đẩy được>
 ORDER BY w;
 
 SELECT min(time), max(time), count() FROM events            -- dòng quá cũ → khoảng hở too_old
-WHERE ingest_time >= {from:…} AND ingest_time < {to:…} AND time < {oldest:…} AND <phần đẩy được>;
+WHERE ingest_time >= {from:…} AND ingest_time < {to:…} AND time < {oldest:…} AND toStartOfHour(time) <= toStartOfHour({oldest:…}) AND <phần đẩy được>;
 ```
 
 Cửa sổ canh theo epoch: cửa sổ 5 phút bắt đầu ở 09:00, 09:05…

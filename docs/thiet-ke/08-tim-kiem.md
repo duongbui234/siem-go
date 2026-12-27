@@ -427,7 +427,7 @@ ORDER BY time DESC, event_id DESC LIMIT {k}
 SETTINGS max_result_rows = 0
 ```
 
-Go lọc lại và bỏ trùng theo `event_id`. Chưa đủ số dòng cần mà kho đã trả đủ `k` thì chạy lại với `k × 10`; `k` quá 1.000.000 thì dừng, trả phần đang có kèm cờ `scanned-rows`. `k` đầu là số cần cộng 10% và 100. `sort`, `head` trên cột của kho dùng cùng cách, đổi `ORDER BY` cho đúng thứ tự ở mục 3.7 (cột chữ: thiếu cuối, số trước, rồi `lower(cột), cột`).
+`time >= {from} AND time < {to}` ở đây và ở các mục dưới viết tắt cho cặp điều kiện kèm giờ tròn của `storage` (`timeFrom`, `timeBefore`; LLD 04). Go lọc lại và bỏ trùng theo `event_id`. Chưa đủ số dòng cần mà kho đã trả đủ `k` thì chạy lại với `k × 10`; `k` quá 1.000.000 thì dừng, trả phần đang có kèm cờ `scanned-rows`. `k` đầu là số cần cộng 10% và 100. `sort`, `head` trên cột của kho dùng cùng cách, đổi `ORDER BY` cho đúng thứ tự ở mục 3.7 (cột chữ: thiếu cuối, số trước, rồi `lower(cột), cột`).
 
 **Câu gom** chạy ở kho khi mọi vế lọc **đúng hẳn** hoặc đúng trừ byte hỏng, mọi trường `by` là cột của kho hay mốc thời gian, mọi phép gộp và `eval` đứng trước nằm trong danh sách được đẩy. Vế đúng trừ byte hỏng: câu đếm thêm `sum(NOT isValidUTF8(cột))`; khác 0 thì bỏ kết quả và tính bằng Go. Còn lại Go gom, chạm trần 1.000.000 dòng thì **lỗi** `limit-rows`.
 

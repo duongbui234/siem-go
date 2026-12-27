@@ -3,6 +3,7 @@
 package storage_test
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/duongbui234/siem-go/internal/query"
+	"github.com/duongbui234/siem-go/internal/storage"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
@@ -84,14 +86,84 @@ func TestEvent_ReadOne_INV11(t *testing.T) {
 // bằng cả bảng, và bài này đỏ.
 func TestEvent_ReadsOnlyItsHour(t *testing.T) {
 	t.Parallel()
-	const hours, perHour = 100, 2000
+	events, ids, times := manyHours(t)
+	const which = 57*perHour + 1234 // một dòng ở giữa bảng
+	ctx, read := countRows(t)
+	_, found, err := events.Event(ctx, times[which], hexOf(ids[which]), query.AllSources())
+	if err != nil || !found {
+		t.Fatalf("Event: found=%v err=%v", found, err)
+	}
+	wantFewRows(t, read.Load())
+}
+
+// Câu tìm, câu gom và lượt chạy luật đọc theo một khoảng giờ: kho chỉ được đọc những giờ của khoảng đó, không phải mọi
+// dòng của những ngày còn giữ.
+func TestRange_ReadsOnlyItsHours(t *testing.T) {
+	t.Parallel()
+	events, _, _ := manyHours(t)
+	// Giờ thứ 57 lùi về trước có 2.000 sự kiện, mỗi giây một, từ phút 0; khoảng 10 tới 25 phút chứa 900.
+	from := base.Add(-57 * time.Hour).Add(10 * time.Minute)
+	window := query.TimeRange{From: from, To: from.Add(15 * time.Minute)}
+	arrivedNow := query.TimeRange{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}
+
+	t.Run("quét", func(t *testing.T) {
+		t.Parallel()
+		ctx, read := countRows(t)
+		n := 0
+		for _, err := range events.Scan(ctx, query.ScanPlan{Range: window, Sources: query.AllSources(), Fields: []query.Field{query.FieldEventID}}) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			n++
+		}
+		if n != 900 {
+			t.Errorf("quét ra %d sự kiện, muốn 900", n)
+		}
+		wantFewRows(t, read.Load())
+	})
+	t.Run("gom", func(t *testing.T) {
+		t.Parallel()
+		ctx, read := countRows(t)
+		table, ok, err := events.Aggregate(ctx, query.AggPlan{Range: window, Sources: query.AllSources(), MaxGroups: 10})
+		if err != nil || !ok || len(table.Rows) != 1 || table.Evidence[0].Events != 900 {
+			t.Fatalf("Aggregate: %+v, ok=%v, err=%v", table.Evidence, ok, err)
+		}
+		wantFewRows(t, read.Load())
+	})
+	t.Run("cửa sổ bị chạm", func(t *testing.T) {
+		t.Parallel()
+		ctx, read := countRows(t)
+		windows, err := events.TouchedWindows(ctx, nil, arrivedNow, base.Add(-time.Hour), time.Hour)
+		if err != nil || len(windows) != 2 {
+			t.Fatalf("TouchedWindows: %v, %v", windows, err)
+		}
+		wantFewRows(t, read.Load())
+	})
+	t.Run("sự kiện quá cũ", func(t *testing.T) {
+		t.Parallel()
+		ctx, read := countRows(t)
+		old, err := events.TooOld(ctx, nil, arrivedNow, base.Add(-97*time.Hour))
+		if err != nil || old.Events != 2*perHour {
+			t.Fatalf("TooOld: %+v, %v", old, err)
+		}
+		wantFewRows(t, read.Load())
+	})
+}
+
+// hourCount và perHour là cỡ của bảng mà hai bài đo số dòng đọc dùng.
+const hourCount, perHour = 100, 2000
+
+// manyHours dựng một bảng 200.000 sự kiện trải 100 giờ lùi từ base, mỗi giờ 2.000 sự kiện mỗi giây một, rồi trả cửa đọc,
+// mã thô và giờ của từng dòng. Đủ lớn để mỗi giờ chỉ chiếm một phần của một granule 8.192 dòng.
+func manyHours(t *testing.T) (*storage.Events, []string, []time.Time) {
+	t.Helper()
 	db := chtest.Database(t)
 	ins, err := chquery.OpenInserter(chtest.Config(db, "siem_writer"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ins.Close() })
-	n := hours * perHour
+	n := hourCount * perHour
 	ids, sources, times, expires := make([]string, n), make([]string, n), make([]time.Time, n), make([]time.Time, n)
 	for i := range ids {
 		b := make([]byte, 16)
@@ -110,19 +182,22 @@ func TestEvent_ReadsOnlyItsHour(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	events := reader(t, chtest.Config(db, "siem_reader"))
+	return reader(t, chtest.Config(db, "siem_reader")), ids, times
+}
 
-	var read atomic.Uint64
-	ctx := chquery.WithProgress(t.Context(), func(rows, _ uint64) { read.Add(rows) })
-	const which = 57*perHour + 1234 // một dòng ở giữa bảng
-	_, found, err := events.Event(ctx, times[which], hexOf(ids[which]), query.AllSources())
-	if err != nil || !found {
-		t.Fatalf("Event: found=%v err=%v", found, err)
-	}
-	// Một granule là 8192 dòng; sự kiện nằm gọn trong một, hai granule của giờ nó. Thiếu điều kiện toStartOfHour thì
-	// kho đọc hơn 50.000 dòng.
-	if got := read.Load(); got == 0 || got > 2*8192 {
-		t.Errorf("kho đọc %d trong %d dòng để lấy một sự kiện", got, n)
+// countRows trả context đếm số dòng ClickHouse đọc cho các câu chạy bằng nó.
+func countRows(t *testing.T) (context.Context, *atomic.Uint64) {
+	t.Helper()
+	read := new(atomic.Uint64)
+	return chquery.WithProgress(t.Context(), func(rows, _ uint64) { read.Add(rows) }), read
+}
+
+// wantFewRows đòi kho đã đọc không quá hai granule: những giờ cần đọc nằm gọn trong đó. Thiếu điều kiện toStartOfHour
+// thì kho đọc hơn 50.000 dòng.
+func wantFewRows(t *testing.T, read uint64) {
+	t.Helper()
+	if read == 0 || read > 2*8192 {
+		t.Errorf("kho đọc %d trong %d dòng", read, hourCount*perHour)
 	}
 }
 

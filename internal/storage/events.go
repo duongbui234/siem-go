@@ -31,6 +31,23 @@ func NewEvents(client *chquery.Client) *Events {
 
 var _ query.Scanner = (*Events)(nil)
 
+// timeFrom và timeBefore viết điều kiện "giờ sự kiện từ {param} trở đi" và "trước {param}"; người gọi đặt tham số đó.
+//
+// Mỗi hàm thêm một điều kiện trên toStartOfHour(time) để kho dùng được khoá sắp xếp: khoá mở đầu bằng biểu thức đó, và
+// ClickHouse 26.8 không tự suy nó từ điều kiện trên time, nên thiếu nó thì câu hỏi 15 phút đọc cả ngày (đã đo,
+// TestRange_ReadsOnlyItsHours). Điều kiện thêm không bỏ dòng nào: toStartOfHour không giảm khi time tăng, kể cả ngoài
+// 1970–2106 nơi nó chặn lại ở hai đầu, nên time >= a kéo theo toStartOfHour(time) >= toStartOfHour(a).
+func timeFrom(param string) string {
+	p := "{" + param + ":DateTime64(3, 'UTC')}"
+	return "time >= " + p + " AND toStartOfHour(time) >= toStartOfHour(" + p + ")"
+}
+
+// timeBefore: xem timeFrom. Dùng <= cho giờ tròn vì một mốc giữa giờ vẫn còn sự kiện trước nó trong chính giờ đó.
+func timeBefore(param string) string {
+	p := "{" + param + ":DateTime64(3, 'UTC')}"
+	return "time < " + p + " AND toStartOfHour(time) <= toStartOfHour(" + p + ")"
+}
+
 // scanSQL dựng câu quét của một ScanPlan cùng tham số của nó. Cột đầu là time, sau đó đúng các
 // trường của plan.Fields theo thứ tự.
 //
@@ -51,7 +68,7 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 		b.WriteString(", ")
 		b.WriteString(selectExpr(f))
 	}
-	b.WriteString(" FROM events WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')}")
+	b.WriteString(" FROM events WHERE " + timeFrom("from") + " AND " + timeBefore("to"))
 	t.params.Time("from", p.Range.From)
 	t.params.Time("to", p.Range.To)
 	// Điều kiện nguồn đúng hẳn, nên không đổi việc có được LIMIT hay không.

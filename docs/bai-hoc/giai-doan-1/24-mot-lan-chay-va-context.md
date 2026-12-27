@@ -74,7 +74,7 @@ Câu `TouchedWindows` trên ClickHouse (`internal/storage/windows.go`):
 SELECT DISTINCT intDiv(toUnixTimestamp64Milli(time), {size:Int64}) * {size:Int64} AS w
 FROM events
 WHERE ingest_time >= {from:DateTime64(3, 'UTC')} AND ingest_time < {to:DateTime64(3, 'UTC')}
-  AND (class_uid = {p0:Float64} AND status_id = {p1:Float64}) AND time >= {oldest:DateTime64(3, 'UTC')}
+  AND (class_uid = {p0:Float64} AND status_id = {p1:Float64}) AND time >= {oldest:DateTime64(3, 'UTC')} AND toStartOfHour(time) >= toStartOfHour({oldest:DateTime64(3, 'UTC')})
 ORDER BY w
 ```
 

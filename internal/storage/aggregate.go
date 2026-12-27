@@ -36,7 +36,7 @@ func aggregateSQL(p query.AggPlan) (sql string, params *chquery.Params, ok bool)
 	var b strings.Builder
 	b.WriteString("SELECT " + keys.String() + "count() AS n, groupUniqArray(s), min(t0), max(t1) FROM (")
 	b.WriteString("SELECT " + inner.String() + "event_id, any(source_id) AS s, min(time) AS t0, max(time) AS t1 FROM events")
-	b.WriteString(" WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')}")
+	b.WriteString(" WHERE " + timeFrom("from") + " AND " + timeBefore("to"))
 	t.params.Time("from", p.Range.From)
 	t.params.Time("to", p.Range.To)
 	if s := t.sources(p.Sources); s != "" {

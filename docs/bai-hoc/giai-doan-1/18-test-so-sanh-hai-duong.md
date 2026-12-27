@@ -43,7 +43,8 @@ SELECT k0, count() AS n, groupUniqArray(s), min(t0), max(t1)
 FROM (
     SELECT src_ip AS k0, event_id, any(source_id) AS s, min(time) AS t0, max(time) AS t1
     FROM events
-    WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')}
+    WHERE time >= {from:DateTime64(3, 'UTC')} AND toStartOfHour(time) >= toStartOfHour({from:DateTime64(3, 'UTC')})
+      AND time < {to:DateTime64(3, 'UTC')} AND toStartOfHour(time) <= toStartOfHour({to:DateTime64(3, 'UTC')})
       AND (class_uid = {p0:Float64} AND status_id = {p1:Float64})
     GROUP BY k0, event_id
 )

@@ -38,7 +38,7 @@ func (e *Events) TouchedWindows(ctx context.Context, filter query.Expr, ingest q
 		windows []time.Time
 	)
 	err := e.each(ctx, "SELECT DISTINCT intDiv(toUnixTimestamp64Milli(time), {size:Int64}) * {size:Int64} AS w"+
-		where+" AND time >= {oldest:DateTime64(3, 'UTC')} ORDER BY w", params, []any{&start},
+		where+" AND "+timeFrom("oldest")+" ORDER BY w", params, []any{&start},
 		func() { windows = append(windows, time.UnixMilli(start).UTC()) })
 	if err != nil {
 		return nil, err
@@ -56,7 +56,7 @@ func (e *Events) TooOld(ctx context.Context, filter query.Expr, ingest query.Tim
 		first, last time.Time
 		n           uint64
 	)
-	err := e.each(ctx, "SELECT min(time), max(time), count()"+where+" AND time < {oldest:DateTime64(3, 'UTC')}",
+	err := e.each(ctx, "SELECT min(time), max(time), count()"+where+" AND "+timeBefore("oldest"),
 		params, []any{&first, &last, &n}, func() {})
 	// count() = 0 thì min và max là 1970, không phải giờ của sự kiện nào.
 	if err != nil || n == 0 {

@@ -52,11 +52,14 @@ params: p0 = 2, p1 = 1024, p2 = a\\b
 
 ```sql
 SELECT time, toUInt64(status_id), toUInt64(src_port), src_ip, user_name, lower(hex(event_id)) FROM events
-WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')}
+WHERE time >= {from:DateTime64(3, 'UTC')} AND toStartOfHour(time) >= toStartOfHour({from:DateTime64(3, 'UTC')})
+  AND time < {to:DateTime64(3, 'UTC')} AND toStartOfHour(time) <= toStartOfHour({to:DateTime64(3, 'UTC')})
   AND (status_id = {p0:Float64} AND (src_port != 0 AND src_port < {p1:Float64}))
 ORDER BY time DESC, event_id DESC
 SETTINGS max_result_rows = 0
 ```
+
+Hai điều kiện trên `toStartOfHour(time)` chỉ để kho dùng được khoá sắp xếp của bảng: ClickHouse không tự suy chúng từ điều kiện trên `time`, thiếu thì câu hỏi 15 phút đọc cả ngày (thêm ở giai đoạn 3A, xem [bài 17 giai đoạn 3A](../giai-doan-3a/17-trinh-duyet-that.md)).
 
 Giá trị không bao giờ nằm trong chuỗi SQL. ClickHouse nhận câu và bảng tham số riêng nhau.
 

@@ -105,7 +105,9 @@ func TestScanSQL_LimitOnlyWhenExact_INV08(t *testing.T) {
 	}
 	sql, _ := scanSQL(plan("status_id=2", true))
 	want := "SELECT time, toUInt64(src_port), src_ip, user_name, lower(hex(event_id)) FROM events" +
-		" WHERE time >= {from:DateTime64(3, 'UTC')} AND time < {to:DateTime64(3, 'UTC')} AND status_id = {p0:Float64}" +
+		" WHERE time >= {from:DateTime64(3, 'UTC')} AND toStartOfHour(time) >= toStartOfHour({from:DateTime64(3, 'UTC')})" +
+		" AND time < {to:DateTime64(3, 'UTC')} AND toStartOfHour(time) <= toStartOfHour({to:DateTime64(3, 'UTC')})" +
+		" AND status_id = {p0:Float64}" +
 		" ORDER BY time DESC, event_id DESC LIMIT 1 BY event_id LIMIT {max:UInt64} SETTINGS max_result_rows = 0"
 	if diff := cmp.Diff(want, sql); diff != "" {
 		t.Errorf("SQL (-muốn +được):\n%s", diff)
