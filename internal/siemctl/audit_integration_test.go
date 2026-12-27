@@ -51,6 +51,9 @@ var commandKinds = map[string]string{
 	"issues":         reads,
 	"notify add":     writes, "notify update": writes, "notify test": writes, "notify retry": writes, "notify drop": writes, "notify list": reads,
 	"smoke": writesIn, "smoke setup": writes, "smoke status": reads,
+	"role create": writes, "role update": writes, "role list": reads,
+	"user create": writes, "user password": writes, "user role": writes, "user disable": writes, "user enable": writes,
+	"user unlock": writes, "user list": reads,
 	"audit list": reads, "audit verify": reads,
 	"query": reads, "rule validate": reads, "rule status": reads,
 }
@@ -255,6 +258,27 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	// backup run từ chối trước khi ghi vì PostgreSQL của lab không đẩy WAL đi đâu.
 	b.run(t, "backup run", no, []string{"SIEM_RECOVERY_POSTGRES_CONTAINER=khong-co"}, 0, fails, cmd("backup run"))
 
+	// Vai trò và người.
+	const firstPassword, secondPassword = "moi-mat-khau-dau-tien", "moi-mat-khau-thu-hai" //nolint:gosec // G101: chuỗi mồi của bài thử
+	piped := func(text string) siemctl.Stdin { return siemctl.Stdin{Reader: strings.NewReader(text + "\n")} }
+	b.run(t, "role create", no, nil, 0, succeeds, cmd("role create truc -like analyst -source bastion"), "role.create truc")
+	b.run(t, "role create", no, nil, 0, fails, cmd("role create truc -like analyst"))
+	b.run(t, "role update", no, nil, 0, succeeds, cmd("role update truc -like viewer"), "role.update truc")
+	b.run(t, "role update", no, nil, 0, succeeds, cmd("role update truc -like viewer"))
+	b.run(t, "user create", piped(firstPassword), nil, 0, succeeds, cmd("user create sep -role admin -password-stdin"), "user.create sep")
+	b.run(t, "user create", piped(firstPassword), nil, 0, fails, cmd("user create sep -role admin -password-stdin"))
+	b.run(t, "user create", piped(firstPassword), nil, 0, succeeds, cmd("user create truc-1 -role truc -password-stdin"), "user.create truc-1")
+	b.run(t, "user password", piped(secondPassword), nil, 0, succeeds, cmd("user password truc-1 -password-stdin"), "user.password truc-1")
+	b.run(t, "user role", no, nil, 0, succeeds, cmd("user role truc-1 viewer"), "user.role truc-1")
+	b.run(t, "user role", no, nil, 0, succeeds, cmd("user role truc-1 viewer"))
+	b.run(t, "user disable", no, nil, 0, succeeds, cmd("user disable truc-1"), "user.disable truc-1")
+	b.run(t, "user disable", no, nil, 0, succeeds, cmd("user disable truc-1"))
+	b.run(t, "user disable", no, nil, 0, fails, cmd("user disable sep")) // quản trị cuối
+	b.run(t, "user enable", no, nil, 0, succeeds, cmd("user enable truc-1"), "user.enable truc-1")
+	b.run(t, "user unlock", no, nil, 0, succeeds, cmd("user unlock truc-1"))
+	b.exec(t, "UPDATE siem.users SET failed_logins = 6, retry_at = now() + interval '1 minute' WHERE login = 'truc-1'")
+	b.run(t, "user unlock", no, nil, 0, succeeds, cmd("user unlock truc-1"), "user.unlock truc-1")
+
 	// Ghi kiểm toán hỏng thì thay đổi cũng không còn: hai thứ cùng một giao dịch.
 	b.exec(t, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (actor <> 'cli:test-op') NOT VALID")
 	b.run(t, "source create", no, nil, 0, fails, cmd("source create khong-duoc -parser sshd"))
@@ -264,7 +288,7 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	}
 
 	listed := b.run(t, "audit list", no, nil, 0, succeeds, cmd("audit list -last 1000"))
-	for _, secret := range []string{token, "moi-mat-khau", "moi-duong-hook", "moi-khoa", "nhan@vi-du.test"} {
+	for _, secret := range []string{token, "moi-mat-khau", "moi-duong-hook", "moi-khoa", "nhan@vi-du.test", "argon2"} {
 		if strings.Contains(listed, secret) {
 			t.Errorf("kiểm toán mang %q:\n%s", secret, listed)
 		}

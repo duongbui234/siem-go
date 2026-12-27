@@ -1,6 +1,6 @@
-// Package contract giữ mã ổn định của API công khai (quy-tac-code mục 3): client so sánh các giá
-// trị này, nên đổi hay xoá một mã là đổi hợp đồng và cần ADR. Thêm mã mới thì không. Một tình
-// huống có đúng một mã ở mọi API.
+// Package contract giữ những gì nhiều gói phải hiểu giống nhau: mã ổn định của API công khai (quy-tac-code mục 3)
+// và Scope, tập nguồn một người được xem, mà kho cảnh báo, api và web cùng dùng. Client so sánh các mã, nên đổi
+// hay xoá một mã là đổi hợp đồng và cần ADR; thêm mã mới thì không. Một tình huống có đúng một mã ở mọi API.
 package contract
 
 // Giá trị "type" của thân lỗi RFC 9457 (LLD 01 mục 3, LLD 03 mục 3.8). Client quyết định theo type

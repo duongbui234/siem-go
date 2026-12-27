@@ -285,6 +285,17 @@ linters:
           allow:
             - github.com/duongbui234/siem-go/internal/audit
             - github.com/duongbui234/siem-go/internal/platform
+        # auth là gói miền: chỉ nó viết SQL lên người và vai trò. Nó không biết HTTP, api hay web.
+        auth:
+          files: ["**/internal/auth/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "auth chỉ biết contract và platform; api và web import auth, không ngược lại"
+          allow:
+            - github.com/duongbui234/siem-go/internal/auth
+            - github.com/duongbui234/siem-go/internal/contract
+            - github.com/duongbui234/siem-go/internal/platform
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
           files: ["**/internal/detect/**", "!$test"]

@@ -168,7 +168,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `sigma` | Dịch luật Sigma sang truy vấn, kèm lý do khi không dịch được | mới (03) |
 | `dashboard` | Ô, trang, hình SVG, độ phủ ATT&CK. Mỗi ô là một truy vấn, không có đường đọc riêng | mới (03) |
 | `search`    | Tìm kiếm chạy nền: tiến độ, huỷ, kết quả lưu                                                            | mới (03)    |
-| `auth`      | Người dùng, phiên, vai trò, OIDC, MFA                                                                         | mới (03)    |
+| `auth`      | Người dùng, vai trò, mật khẩu; phiên, OIDC, MFA thêm ở các ticket sau                                 | có |
 | `audit`     | Bản ghi kiểm toán chỉ thêm, móc chuỗi băm; mọi thao tác đổi dữ liệu ghi một dòng cùng giao dịch | có |
 | `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST | mới (03)    |
 | `casework`  | Vụ việc                                                                                                          | mới (06)    |
@@ -265,6 +265,7 @@ flowchart TB
     CTL --> RE
     CTL --> AR
     CTL --> AU[audit]
+    CTL --> AT[auth]
 ```
 
 `platform` và `contract` dùng được ở mọi nơi nên không vẽ. `storage/chquery` vẽ riêng vì `sink` ghi thẳng qua lớp bọc client đó mà không qua gói `storage`. `siemctl` là gốc ghép thứ hai, như `app`: lệnh quản trị gọi thẳng các gói, không qua `api`.

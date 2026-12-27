@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 28/12/2026 (giai đoạn 3A, ticket 03):** có người và vai trò. Mật khẩu chỉ lưu băm Argon2id, tham số đọc từ bảng bị chặn trần; `siem_app` không đọc và không ghi được hai bảng đó, `siem_api` ghi được đúng ba cột (T-05, T-50, T-51; `TestRoles_AppCannotWriteUsers_T05`, `TestPassword_HugeParams_T50`, `TestUsers_LastAdmin_Nano17`). Chưa ai đăng nhập được.
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 02):** T-07 có mã cho `siemctl`: mọi lệnh đổi dữ liệu ghi một dòng móc chuỗi băm trong cùng giao dịch. Chưa có bản sao ngoài (3A.3b), nên xoá các dòng cuối vẫn không ai thấy.
 
 **Thay đổi 27/12/2026 (giai đoạn 3A, ticket 01):** `api`, chỗ duy nhất nhận yêu cầu của trình duyệt, đăng nhập PostgreSQL bằng role riêng `siem_api`: đọc cảnh báo và danh tính bản cài, đổi trạng thái cảnh báo, không hơn (T-05, T-12; `TestRoles_APIOnlyTriages_T05`). Bảng mới không tự cấp quyền cho role nào (`TestRoles_NewTableHasNoGrants_T05`).

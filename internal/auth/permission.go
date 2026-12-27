@@ -1,0 +1,78 @@
+// Package auth quản người dùng và vai trò của siem-go (LLD 07 mục 3.3, 3.5): ai được làm gì, được xem nguồn nào,
+// và mật khẩu của họ. Đây là gói duy nhất viết SQL lên siem.users và siem.roles. Nó không đọc yêu cầu HTTP; phiên
+// đăng nhập dùng các kiểu ở đây.
+package auth
+
+import (
+	"slices"
+
+	"github.com/duongbui234/siem-go/internal/contract"
+)
+
+// Permission là một việc mà vai trò có thể được làm. Chuỗi của nó nằm trong cột permissions của vai trò tự tạo, nên
+// đổi tên một quyền là làm vai trò cũ mất quyền đó.
+type Permission string
+
+// Các quyền của bản này. Thêm quyền thì thêm vào đây, vào permissions và vào vai trò dựng sẵn nào cần nó.
+const (
+	AlertsRead   Permission = "alerts.read"   // xem cảnh báo trong phạm vi nguồn của mình
+	AlertsTriage Permission = "alerts.triage" // nhận và đóng cảnh báo
+)
+
+// Ba vai trò dựng sẵn. Dòng của chúng trong siem.roles để permissions rỗng: quyền lấy từ builtinPermissions.
+const (
+	RoleAdmin   = "admin"
+	RoleAnalyst = "analyst"
+	RoleViewer  = "viewer"
+)
+
+// permissions là mọi quyền bản này hiểu, theo thứ tự in ra. Quyền lạ đọc từ bảng (do bản mới hơn ghi, hay ai đó sửa
+// tay) bị bỏ qua.
+var permissions = []Permission{AlertsRead, AlertsTriage}
+
+// builtinPermissions trả quyền của vai trò dựng sẵn id, và false khi bản này không có vai trò dựng sẵn tên đó. Quyền
+// nằm trong mã chứ không trong bảng để bản sau thêm quyền thì admin có ngay, không cần migration.
+func builtinPermissions(id string) ([]Permission, bool) {
+	switch id {
+	case RoleAdmin, RoleAnalyst:
+		return []Permission{AlertsRead, AlertsTriage}, true
+	case RoleViewer:
+		return []Permission{AlertsRead}, true
+	}
+	return nil, false
+}
+
+// Role là một vai trò đọc từ bảng: tập quyền cộng tập nguồn được xem. Giá trị zero không có quyền nào và không thấy
+// nguồn nào. Không đổi sau khi đọc, dùng chung giữa nhiều goroutine được.
+type Role struct {
+	ID      string
+	Builtin bool           // dựng sẵn: không sửa được
+	Scope   contract.Scope // nguồn được xem
+	perms   []Permission   // riêng: chỉ gói này điền được, nên không ai tự cho mình quyền bằng cách dựng struct
+}
+
+// newRole dựng Role từ một dòng của siem.roles. stored là cột permissions, sources là cột source_ids (nil là mọi
+// nguồn, như NULL trong bảng). Vai trò dựng sẵn lấy quyền từ mã và bỏ qua stored; dòng ghi builtin mà bản này không
+// biết tên thì không có quyền nào, tức hỏng theo hướng từ chối.
+func newRole(id string, stored, sources []string, builtin bool) Role {
+	r := Role{ID: id, Builtin: builtin, Scope: contract.OnlySources(sources)}
+	if sources == nil {
+		r.Scope = contract.AllSources()
+	}
+	if builtin {
+		r.perms, _ = builtinPermissions(id)
+		return r
+	}
+	for _, p := range permissions {
+		if slices.Contains(stored, string(p)) {
+			r.perms = append(r.perms, p)
+		}
+	}
+	return r
+}
+
+// Allows cho biết vai trò có quyền p không.
+func (r Role) Allows(p Permission) bool { return slices.Contains(r.perms, p) }
+
+// Permissions trả bản sao danh sách quyền, theo thứ tự cố định.
+func (r Role) Permissions() []Permission { return slices.Clone(r.perms) }

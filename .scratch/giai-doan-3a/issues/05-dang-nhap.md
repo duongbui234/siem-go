@@ -22,3 +22,7 @@
 - [ ] Lab và bản cài hằng ngày đăng nhập cùng lúc trong một trình duyệt, không văng nhau
 - [ ] Đăng nhập, đăng xuất có dòng kiểm toán, cùng giao dịch với phiên
 - [ ] `depguard` cho `auth`, `audit`, `web`; `forbidigo` cấm `template.HTML`, `template.JS`, `template.URL`; `kien-truc.md` khớp
+
+## Comments
+
+- 28/12/2026 (từ ticket 03): khi tạo bảng phiên, `auth.Store.SetDisabled` và `SetPassword` phải xoá mọi phiên của người đó trong cùng giao dịch, và `TestRoles_AppCannotWriteUsers_T05` thêm bảng phiên vào danh sách từ chối của `siem_app`.

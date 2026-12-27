@@ -56,7 +56,7 @@ func TestSecret_NoEcho_T11(t *testing.T) {
 	t.Parallel()
 	master, slave := openPTY(t)
 	in := siemctl.OpenStdin(slave)
-	if in.Secret == nil || !term.IsTerminal(int(slave.Fd())) || !echo(t, slave) {
+	if in.Secret == nil || in.Password == nil || !term.IsTerminal(int(slave.Fd())) || !echo(t, slave) {
 		t.Fatal("terminal giả không giống terminal")
 	}
 
@@ -108,6 +108,19 @@ func TestSecret_NoEcho_T11(t *testing.T) {
 	}
 	if !echo(t, slave) {
 		t.Error("đọc xong mà terminal chưa hiện chữ lại")
+	}
+
+	// Password giữ nguyên khoảng trắng, khác Secret: nó là một phần của mật khẩu.
+	go func() {
+		s, err := in.Password(t.Context())
+		got <- answer{s.Reveal(), err}
+	}()
+	hidden()
+	if _, err := master.WriteString("  khoa hai dau  \n"); err != nil {
+		t.Fatal(err)
+	}
+	if a := <-got; a.err != nil || a.text != "  khoa hai dau  " {
+		t.Errorf("Password đọc được %q, %v", a.text, a.err)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())

@@ -1,5 +1,5 @@
 // Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Mọi lệnh đổi dữ liệu trong
-// PostgreSQL ghi một dòng kiểm toán trong cùng giao dịch (audited, LLD 07 mục 3.6). Mười bốn nhóm lệnh:
+// PostgreSQL ghi một dòng kiểm toán trong cùng giao dịch (audited, LLD 07 mục 3.6). Mười sáu nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl source health` nói nguồn nào im hay gửi log hỏng (LLD 06 mục 3.6), `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
@@ -14,7 +14,8 @@
 // `siemctl issues` nói siem-go đang hỏng gì, từ bao giờ (LLD 06 mục 3.1). `siemctl smoke setup` tạo nguồn và token cho sự kiện thử,
 // `smoke status` nói bao nhiêu phần sự kiện thử được nhận và tìm thấy kịp (mục 3.3), còn `siemctl smoke` không thôi thì đi thử cả đường từ cửa nhận tới tin báo (mục 3.10).
 // `siemctl notify` khai kênh gửi tin ra ngoài và xem hộp thư chờ (mục 3.7).
-// `siemctl audit list` xem kiểm toán, `audit verify` kiểm chuỗi băm của nó (LLD 07 mục 3.6).
+// `siemctl audit list` xem kiểm toán, `audit verify` kiểm chuỗi băm của nó (LLD 07 mục 3.6). `siemctl role` và
+// `siemctl user` tạo vai trò, người và đặt mật khẩu (mục 3.3, 3.5).
 // migrate và query đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl, hay tệp cùng tên trong SIEM_SECRETS_DIR (config.WithSecretFiles).
 package siemctl
@@ -85,6 +86,14 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl smoke [-config path] [-wait <duration>]
        siemctl smoke setup
        siemctl smoke status
+       siemctl role create <name> -like viewer|analyst [-source <name>]...
+       siemctl role update <name> [-like viewer|analyst] [-source <name>]... [-all-sources]
+       siemctl role list
+       siemctl user create <name> -role <role> [-password-stdin]
+       siemctl user password <name> [-password-stdin]
+       siemctl user role <name> <role>
+       siemctl user disable|enable|unlock <name>
+       siemctl user list
        siemctl audit list [-last <n>]
        siemctl audit verify
        siemctl query [-config path] -from <time> [-to <time>] '<query>'
@@ -166,6 +175,10 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runRule(ctx, args[1:], env, out, errOut)
 		case "audit":
 			return runAudit(ctx, args[1:], env, out, errOut)
+		case "role":
+			return runRole(ctx, args[1:], env, out, errOut)
+		case "user":
+			return runUser(ctx, args[1:], env, in, out, errOut)
 		}
 	}
 	return &UsageError{Err: errors.New(usage)}

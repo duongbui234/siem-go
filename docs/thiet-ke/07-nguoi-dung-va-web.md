@@ -219,15 +219,17 @@ WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - 
 
 ```text
 siemctl role create <tên> -like viewer|analyst [-source <nguồn>]...   không có -source: mọi nguồn
-siemctl role update <tên> [-like …] [-source …]... | role list
+siemctl role update <tên> [-like …] [-source …]... [-all-sources] | role list
 siemctl user create <tên> -role <vai trò> [-password-stdin]
 siemctl user password <tên> [-password-stdin]
 siemctl user role <tên> <vai trò> | disable <tên> | enable <tên> | unlock <tên> | list
 ```
 
-- Mật khẩu 15 tới 128 ký tự. Bị từ chối khi chứa tên đăng nhập hay có dưới 5 ký tự khác nhau. Không bao giờ nhận qua tham số dòng lệnh, vì ai trên máy cũng đọc được nó bằng `ps`.
+- Mật khẩu 15 tới 128 ký tự, đếm sau khi chuẩn hoá NFC. Bị từ chối khi chứa tên đăng nhập hay có dưới 5 ký tự khác nhau. Không bao giờ nhận qua tham số dòng lệnh, vì ai trên máy cũng đọc được nó bằng `ps`. **Không** cắt khoảng trắng, ở cả `siemctl` lẫn trang đăng nhập. `-password-stdin` chỉ đọc từ ống: ở terminal nó bị từ chối, vì chữ gõ sẽ hiện ra.
+- Tên đăng nhập được bỏ khoảng trắng và đưa về chữ thường ở mọi chỗ nhận (`auth.NormaliseLogin`).
+- `role update` không đưa `-source` thì giữ danh sách nguồn; muốn bỏ giới hạn thì `-all-sources`. Vai trò tự tạo chỉ giống được `viewer` hay `analyst`.
 - Không có lệnh xoá người: kiểm toán trỏ tới tên đó. Nghỉ việc thì `disable`.
-- `disable`, `password` xoá mọi phiên của người đó trong cùng giao dịch. `disable` và `role` đi qua luật "quản trị viên cuối".
+- `disable`, `password` xoá mọi phiên của người đó trong cùng giao dịch (từ ticket 05, khi có bảng phiên). `disable` và `role` đi qua luật "quản trị viên cuối". `password` cũng xoá số lần sai.
 - `-source` phải là nguồn có thật.
 - Đợt 1 `siem_api` chỉ ghi được `password_hash`, `failed_logins`, `retry_at` của bảng người. Quyền tạo người và đổi vai trò cấp cùng trang `/admin` ở đợt 3.
 
@@ -285,6 +287,8 @@ FROM (SELECT 1) AS one LEFT JOIN LATERAL (SELECT seq, hash FROM siem.audit_log O
 | `notify add`, `update`, `test`, `retry`, `drop` | `notify.add` … `notify.drop` | tên kênh |
 | `smoke setup`; `smoke` | `smoke.setup`; `notify.test`, `alert.close` | mã ngắn; tên kênh, mã cảnh báo |
 | `migrate up`, `down` | `migrate.up` mỗi lượt chạy xong, `migrate.down` | để trống |
+| `role create`, `update` | `role.create`, `role.update` | tên vai trò |
+| `user create`, `password`, `role`, `disable`, `enable`, `unlock` | `user.create` … `user.unlock` | tên đăng nhập |
 
 Lệnh nhờ `jobs` làm rồi chờ (`reconcile run`, `notify test`) `COMMIT` yêu cầu cùng dòng kiểm toán **rồi mới chờ**, vì `jobs` chỉ thấy yêu cầu sau `COMMIT` (`lease.Submit` rồi `Pending.Wait`; `notify.QueueTest` rồi `Await`). Thu hồi lần hai, `ack` khi không còn gì, `drop` khi không có tin chờ: không có dòng. Chỗ không ghi được, phải nói: `block --local` (dùng khi PostgreSQL chết); phần nằm ngoài PostgreSQL của `migrate`, `backup run`, `restore verify` không chung giao dịch; bước `migrate down` gỡ chính bảng kiểm toán thì chỉ còn dòng cảnh báo ở log.
 
