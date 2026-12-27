@@ -34,14 +34,14 @@ import (
 const waitLimit = 30 * time.Second
 
 // targetEnv dựng database đã migrate và ghi danh tính bản cài, trả DSN quản trị và cấu hình target
-// đăng nhập bằng siem_app.
+// đăng nhập bằng siem_api, đúng role của bản cài thật: câu nào của REST thiếu quyền thì bài đỏ.
 func targetEnv(t *testing.T) (admin logging.Secret, cfg api.Config) {
 	t.Helper()
 	admin = testkit.MigratedPostgres(t)
 	identity := testkit.InstallPostgres(t, admin)
 	return admin, api.Config{
 		Install:     identity,
-		PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword),
+		PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_api", testkit.PostgresServicePassword),
 		ListenAddr:  "127.0.0.1:0",
 		Token:       token,
 	}
@@ -158,11 +158,11 @@ func behindProxy(t *testing.T, cfg *api.Config) *testkit.Proxy {
 	return proxy
 }
 
-// recordAlert ghi một cảnh báo vào kho của cfg bằng role siem_app, như target jobs sẽ làm, và trả
-// mã của nó.
-func recordAlert(t *testing.T, cfg api.Config) string {
+// recordAlert ghi một cảnh báo vào database của admin bằng role siem_app, như target jobs sẽ làm, và
+// trả mã của nó. siem_api không ghi được cảnh báo nên không dùng DSN của target.
+func recordAlert(t *testing.T, admin logging.Secret) string {
 	t.Helper()
-	pool, err := pgxpool.New(t.Context(), cfg.PostgresDSN.Reveal())
+	pool, err := pgxpool.New(t.Context(), testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword).Reveal())
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
@@ -183,8 +183,8 @@ func recordAlert(t *testing.T, cfg api.Config) string {
 // TestService_AlertToAPI: cảnh báo ghi vào kho đọc được qua REST.
 func TestService_AlertToAPI(t *testing.T) {
 	t.Parallel()
-	_, cfg := targetEnv(t)
-	id := recordAlert(t, cfg)
+	admin, cfg := targetEnv(t)
+	id := recordAlert(t, admin)
 	r := start(t, cfg)
 	eventually(t, "kho được kiểm", func() bool { _, pg := r.readyz(t); return pg == "up" })
 	code, _, body := r.alerts(t)
@@ -198,8 +198,8 @@ func TestService_AlertToAPI(t *testing.T) {
 // lần đóng đầu.
 func TestAPI_CloseTwice(t *testing.T) {
 	t.Parallel()
-	_, cfg := targetEnv(t)
-	id := recordAlert(t, cfg)
+	admin, cfg := targetEnv(t)
+	id := recordAlert(t, admin)
 	r := start(t, cfg)
 	eventually(t, "kho được kiểm", func() bool { _, pg := r.readyz(t); return pg == "up" })
 	path := "/v1/alerts/" + id
@@ -297,7 +297,7 @@ func TestStartup_RejectsDatabase(t *testing.T) {
 		{"mã khác", func(c *api.Config) { c.Install.ID = other }, []string{other.String(), base.Install.ID.String()}},
 		{"kiểu cài khác", func(c *api.Config) { c.Install.Profile = install.Cluster }, []string{`"cluster"`, `"lab"`}},
 		{"chưa cài", func(c *api.Config) {
-			c.PostgresDSN = testkit.PostgresDSNAs(t, blank, "siem_app", testkit.PostgresServicePassword)
+			c.PostgresDSN = testkit.PostgresDSNAs(t, blank, "siem_api", testkit.PostgresServicePassword)
 		}, []string{"siemctl migrate up"}},
 		{"chưa migrate", func(c *api.Config) { c.PostgresDSN = empty }, []string{"siemctl migrate up"}},
 	}

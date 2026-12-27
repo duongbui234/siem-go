@@ -717,6 +717,7 @@ Cất xong thì chạy: siemctl backup kit check
 - Sai thì nói mục nào sai và không chép lại thứ đã gõ. Khoá PostgreSQL sai không báo là "sai khoá": AES-CBC giải ra byte ngẫu nhiên và pgBackRest than tệp sai dạng, nên siem-go đổi loại lỗi đó thành "mục 5". Chưa có gì trên kho để thử cũng không phải là đạt.
 - Chưa đạt lần nào, hay quá 90 ngày, thì `backup status` nói ở dòng đầu, và có một sự cố nhẹ `kit-unchecked` mở cho tới lần kiểm đạt kế.
 - Mục 6, khoá bản cài, có từ ticket 30. Lần kiểm đạt ghi lại số mục, nên phiếu in từ trước đó bị nhắc là đã cũ.
+- **Mật khẩu PostgreSQL của các target (`siem_app`, `siem_api`) không lên phiếu**, dù ADR-0046 đoán là `siem_api` sẽ cần. Dựng lại trên máy mới thì `setup.sh` sinh mật khẩu mới và `siemctl migrate up` đặt lại cho từng role, nên mất mật khẩu cũ không mất gì. Phiếu chỉ giữ thứ không sinh lại được.
 
 ### 3.16 Khôi phục thử hằng tuần
 

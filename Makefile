@@ -208,7 +208,7 @@ LAB_MIGRATE_ENV = \
 	SIEM_CLICKHOUSE_ADMIN_USER=siem_lab SIEM_CLICKHOUSE_ADMIN_PASSWORD=lab-only-clickhouse \
 	SIEM_POSTGRES_ADMIN_DSN='postgres://siem_lab:lab-only-postgres@localhost:5433/siem?sslmode=disable' \
 	SIEM_PASSWORD_SIEM_WRITER=lab-only-clickhouse SIEM_PASSWORD_SIEM_READER=lab-only-clickhouse \
-	SIEM_PASSWORD_SIEM_APP=lab-only-postgres \
+	SIEM_PASSWORD_SIEM_APP=lab-only-postgres SIEM_PASSWORD_SIEM_API=lab-only-postgres \
 	SIEM_ARCHIVE_SECRET_KEY=lab-only-s3-jobs \
 	SIEM_INSTALL_KEY=$(LAB_INSTALL_KEY)
 
@@ -236,6 +236,7 @@ LAB_RUN_ENV = \
 	SIEM_ARCHIVE_SECRET_KEY="$${SIEM_ARCHIVE_SECRET_KEY:-lab-only-s3-jobs}" \
 	SIEM_INSTALL_KEY="$${SIEM_INSTALL_KEY:-$(LAB_INSTALL_KEY)}" \
 	SIEM_API_TOKEN="$${SIEM_API_TOKEN:-lab-only-alert-api-token-0123456789}" \
+	SIEM_API_POSTGRES_DSN="$${SIEM_API_POSTGRES_DSN:-postgres://siem_api:lab-only-postgres@localhost:5433/siem?sslmode=disable}" \
 	SIEM_INGEST_TLS_CERT="$${SIEM_INGEST_TLS_CERT:-$(LAB_CERTS)/ingest.crt}" \
 	SIEM_INGEST_TLS_KEY="$${SIEM_INGEST_TLS_KEY:-$(LAB_CERTS)/ingest.key}" \
 	SIEM_INGEST_CLIENT_CA="$${SIEM_INGEST_CLIENT_CA:-$(LAB_CERTS)/ca.crt}"

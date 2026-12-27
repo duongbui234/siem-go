@@ -243,8 +243,8 @@ type API struct {
 	ListenAddr string `koanf:"listen_addr"`
 	// Token là token tĩnh (TD-04), tối thiểu 32 ký tự: openssl rand -hex 32.
 	Token logging.Secret `koanf:"token"`
-	// PostgresDSN là DSN riêng cho api; trống thì dùng postgres.dsn. Cả hai đăng nhập bằng role
-	// siem_app (ADR-0016).
+	// PostgresDSN là DSN của api, đăng nhập bằng role siem_api (ADR-0046). Bắt buộc khi chạy target
+	// api; không rơi về postgres.dsn, vì đó là role siem_app (ADR-0016).
 	PostgresDSN logging.Secret `koanf:"postgres_dsn"`
 }
 

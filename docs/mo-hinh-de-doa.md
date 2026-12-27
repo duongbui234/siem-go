@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 27/12/2026 (giai đoạn 3A, ticket 01):** `api`, chỗ duy nhất nhận yêu cầu của trình duyệt, đăng nhập PostgreSQL bằng role riêng `siem_api`: đọc cảnh báo và danh tính bản cài, đổi trạng thái cảnh báo, không hơn (T-05, T-12; `TestRoles_APIOnlyTriages_T05`). Bảng mới không tự cấp quyền cho role nào (`TestRoles_NewTableHasNoGrants_T05`).
+
 **Thay đổi 27/12/2026 (LLD 07, bản nháp):** thêm T-49 tới T-53 cho người dùng và web. Cả năm **chưa có mã**; tên test là dự kiến.
 
 **Thay đổi 27/12/2026 (giai đoạn 2, ticket 41):** T-34, T-46: chỗ bản lưu bị phá được xác nhận bằng `siemctl archive ack`, chỉ bằng tài khoản quản trị, và lần phá sau mở sự cố mới. Chưa xác nhận thì lần phá mới vẫn chỉ làm con số của sự cố cũ tăng (ADR-0045).

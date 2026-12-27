@@ -86,13 +86,10 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 // newAPI tạo target api từ cấu hình chung. api không dùng Kafka, chỉ PostgreSQL.
 func newAPI(ctx context.Context, d Deps) (Service, error) {
 	c := d.Config.API
-	dsn := c.PostgresDSN
-	if dsn == "" {
-		dsn = d.Config.Postgres.DSN
-	}
 	return api.New(ctx, api.Config{
-		Install:      install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
-		PostgresDSN:  dsn,
+		Install: install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
+		// Không rơi về postgres.dsn: đó là tài khoản siem_app, ghi được dữ liệu của mọi target (ADR-0046).
+		PostgresDSN:  c.PostgresDSN,
 		PostgresDial: d.PostgresDial,
 		ListenAddr:   c.ListenAddr,
 		Token:        c.Token,

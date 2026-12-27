@@ -14,6 +14,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
@@ -102,6 +103,13 @@ func behind(t *testing.T, dsn string) (proxied string, proxy *testkit.Proxy) {
 	return u.String(), proxy
 }
 
+// apiDSN đổi dsn (tới PostgreSQL, có thể qua proxy) sang đăng nhập bằng siem_api, giữ nguyên máy và
+// database: target api có role riêng nên cần DSN riêng (ADR-0046).
+func apiDSN(t *testing.T, dsn string) string {
+	t.Helper()
+	return testkit.PostgresDSNAs(t, logging.Secret(dsn), "siem_api", testkit.PostgresServicePassword).Reveal()
+}
+
 // listAlerts gọi GET /v1/alerts và trả mã.
 func listAlerts(t *testing.T, addr string) int {
 	t.Helper()
@@ -139,7 +147,7 @@ func TestReadyz_PostgresDownAtStart(t *testing.T) {
 		"SIEM_KAFKA_TOPIC_PREFIX="+strings.TrimSuffix(names.IngestRaw, "ingest.raw"),
 		"SIEM_CLICKHOUSE_ADDR="+strings.Join(testkit.ClickHouseAddr(), ","),
 		"SIEM_POSTGRES_DSN="+dsn,
-		"SIEM_API_POSTGRES_DSN="+dsn)
+		"SIEM_API_POSTGRES_DSN="+apiDSN(t, dsn))
 	seedCert(t, db, "web-01", a.web)
 	adm, logs, stop := a.run(t)
 
@@ -196,7 +204,7 @@ func TestHealthz_NeverAsksDependencies(t *testing.T) {
 		"SIEM_KAFKA_TOPIC_PREFIX="+testkit.Name(t, "hung")+"-",
 		"SIEM_CLICKHOUSE_ADDR="+clickhouse.Addr(),
 		"SIEM_POSTGRES_DSN="+dsn,
-		"SIEM_API_POSTGRES_DSN="+dsn)
+		"SIEM_API_POSTGRES_DSN="+apiDSN(t, dsn))
 	adm, _, _ := a.run(t, app.WithKafkaDial(kafka.Dial))
 	// Chạy trước khi tắt tiến trình (Cleanup gọi ngược): cắt để lời gọi đang treo trả về ngay.
 	t.Cleanup(func() { kafka.Cut(); clickhouse.Cut(); postgres.Cut() })

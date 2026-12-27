@@ -1,7 +1,7 @@
 // Package pgmigrate áp lược đồ PostgreSQL (migrations/postgres) theo ADR-0016 và LLD 02 mục 4.2:
 // bootstrap.sql bằng tài khoản quản trị (role, schema), mật khẩu role ứng dụng, rồi goose cho từng
-// thư mục schema trên kết nối đã SET ROLE siem_migrate, để mọi bảng thuộc siem_migrate và default
-// privileges cấp quyền cho siem_app.
+// thư mục schema trên kết nối đã SET ROLE siem_migrate, để mọi bảng thuộc siem_migrate. Từ tệp 00016
+// không bảng mới nào tự cấp quyền cho role ứng dụng nữa: migration tạo bảng phải viết ra từng GRANT.
 package pgmigrate
 
 import (
@@ -28,7 +28,9 @@ const MigrateRole = "siem_migrate"
 const bootstrapFile = "bootstrap.sql"
 
 // ServiceRoles là các role đăng nhập mà bootstrap.sql tạo; mỗi role cần một mật khẩu khi Up.
-var ServiceRoles = []string{"siem_app"}
+// siem_app là role của các target nền (normalizer, sink, jobs, ingest), siem_api là role của target api
+// (ADR-0046). Thêm role ở đây thì phải thêm cả vào bootstrap.sql.
+var ServiceRoles = []string{"siem_app", "siem_api"}
 
 // ErrMissingPassword là lỗi khi thiếu mật khẩu của một role dịch vụ.
 var ErrMissingPassword = errors.New("missing password for postgres service role")

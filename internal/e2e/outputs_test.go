@@ -361,7 +361,7 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 	seen["đầu ra của event-sink sai mật khẩu"] = in.attempt(t, "event-sink", "AUTHENTICATION_FAILED",
 		"SIEM_SINK_CLICKHOUSE_PASSWORD="+canaryWrongCH)
 	seen["đầu ra của api sai mật khẩu"] = in.attempt(t, "api", "password authentication failed",
-		"SIEM_POSTGRES_DSN="+testkit.PostgresDSNAs(t, in.pg, "siem_app", logging.Secret(canaryWrongPG)).Reveal())
+		"SIEM_API_POSTGRES_DSN="+testkit.PostgresDSNAs(t, in.pg, "siem_api", logging.Secret(canaryWrongPG)).Reveal())
 
 	// Hai cột trạng thái mà người vận hành đọc bằng siemctl.
 	var errorsKept, gaps []string

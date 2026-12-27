@@ -33,7 +33,7 @@ var discard = slog.New(slog.DiscardHandler)
 
 // passwords trả mật khẩu lab cho mọi role ứng dụng mà Up đòi.
 func passwords() map[string]logging.Secret {
-	return map[string]logging.Secret{"siem_app": labPassword}
+	return map[string]logging.Secret{"siem_app": labPassword, "siem_api": labPassword}
 }
 
 // siemFiles trả các tệp của schema siem theo thứ tự phiên bản, đọc từ chính bộ nhúng: tệp mới tự có mặt
@@ -174,7 +174,6 @@ func TestAppRole_CannotChangeSchema_T12(t *testing.T) {
 	}
 	app := connect(t, testkit.PostgresDSNAs(t, dsn, "siem_app", labPassword))
 
-	const denied = "42501" // insufficient_privilege
 	tests := []struct {
 		stmt   string
 		denied bool
@@ -194,14 +193,94 @@ func TestAppRole_CannotChangeSchema_T12(t *testing.T) {
 		{stmt: "DELETE FROM siem.goose_db_version", denied: true},
 	}
 	for _, tt := range tests {
-		_, err := app.Exec(ctx, tt.stmt)
-		var pgErr *pgconn.PgError
-		switch {
-		case !tt.denied && err != nil:
-			t.Errorf("siem_app: %s: %v, muốn chạy được", tt.stmt, err)
-		case tt.denied && (!errors.As(err, &pgErr) || pgErr.Code != denied):
-			t.Errorf("siem_app: %s: lỗi %v, muốn SQLSTATE %s", tt.stmt, err, denied)
+		expectPrivilege(t, app, "siem_app", tt.stmt, !tt.denied)
+	}
+}
+
+// denied là SQLSTATE insufficient_privilege: PostgreSQL từ chối vì role không có quyền.
+const denied = "42501"
+
+// expectPrivilege chạy stmt bằng conn (đã đăng nhập bằng role) và so với quyền mong đợi: allowed thì
+// lệnh phải chạy được, không thì phải bị từ chối vì thiếu quyền. Lỗi khác (sai cú pháp, sai cột) cũng
+// làm bài đỏ, nên một câu viết sai không thể "đạt" nhầm ở nhánh bị từ chối.
+func expectPrivilege(t *testing.T, conn *pgx.Conn, role, stmt string, allowed bool) {
+	t.Helper()
+	_, err := conn.Exec(t.Context(), stmt)
+	var pgErr *pgconn.PgError
+	switch {
+	case allowed && err != nil:
+		t.Errorf("%s: %s: %v, muốn chạy được", role, stmt, err)
+	case !allowed && (!errors.As(err, &pgErr) || pgErr.Code != denied):
+		t.Errorf("%s: %s: lỗi %v, muốn SQLSTATE %s", role, stmt, err, denied)
+	}
+}
+
+// TestRoles_NewTableHasNoGrants_T05: bảng và sequence mà siem_migrate tạo thêm không tự cấp quyền cho
+// role dịch vụ nào (ADR-0046). Migration tạo bảng mới phải viết ra từng GRANT; quên thì target lỗi ngay
+// ở lab, thay vì một bảng người dùng hay nhật ký kiểm toán lặng lẽ ghi được từ tiến trình bị chiếm.
+func TestRoles_NewTableHasNoGrants_T05(t *testing.T) {
+	dsn, _ := testkit.PostgresDatabase(t)
+	testkit.LockPostgresRoles(t)
+	ctx := t.Context()
+	if _, err := pgmigrate.Up(ctx, dsn, migrations.Postgres(), passwords(), discard); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	admin := connect(t, dsn)
+	// Tạo đúng như một migration tạo: đã SET ROLE siem_migrate.
+	if _, err := admin.Exec(ctx, `SET ROLE siem_migrate;
+		CREATE TABLE siem.probe (x int);
+		CREATE SEQUENCE siem.probe_seq;
+		RESET ROLE`); err != nil {
+		t.Fatalf("tạo bảng thử: %v", err)
+	}
+	for _, role := range pgmigrate.ServiceRoles {
+		conn := connect(t, testkit.PostgresDSNAs(t, dsn, role, labPassword))
+		for _, stmt := range []string{
+			"SELECT * FROM siem.probe",
+			"INSERT INTO siem.probe VALUES (1)",
+			"UPDATE siem.probe SET x = 1",
+			"DELETE FROM siem.probe",
+			"SELECT nextval('siem.probe_seq')",
+		} {
+			expectPrivilege(t, conn, role, stmt, false)
 		}
+	}
+}
+
+// TestRoles_APIOnlyTriages_T05: siem_api, role của target api, đọc được cảnh báo và danh tính bản cài
+// và đổi được đúng các cột của việc nhận và đóng. Nó không sửa được nội dung cảnh báo, không tạo hay
+// xoá được cảnh báo, không đụng được bảng của việc khác (ADR-0046). Đóng cảnh báo thật bằng role này
+// được thử qua REST ở gói api.
+func TestRoles_APIOnlyTriages_T05(t *testing.T) {
+	dsn, _ := testkit.PostgresDatabase(t)
+	testkit.LockPostgresRoles(t)
+	ctx := t.Context()
+	if _, err := pgmigrate.Up(ctx, dsn, migrations.Postgres(), passwords(), discard); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	api := connect(t, testkit.PostgresDSNAs(t, dsn, "siem_api", labPassword))
+	tests := []struct {
+		stmt    string
+		allowed bool
+	}{
+		{stmt: "SELECT install_id, profile FROM siem.install", allowed: true},
+		{stmt: "SELECT * FROM siem.alerts", allowed: true},
+		{stmt: "UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now(), updated_at = now() WHERE false", allowed: true},
+		{stmt: "UPDATE siem.alerts SET status = 'closed', verdict = 'benign', note = 'x', closed_at = now(), updated_at = now() WHERE false", allowed: true},
+		{stmt: "UPDATE siem.alerts SET event_count = 1 WHERE false"},
+		{stmt: "UPDATE siem.alerts SET source_ids = '{x}' WHERE false"},
+		{stmt: "INSERT INTO siem.alerts SELECT * FROM siem.alerts WHERE false"},
+		{stmt: "DELETE FROM siem.alerts WHERE false"},
+		{stmt: "TRUNCATE siem.alerts"},
+		{stmt: "UPDATE siem.install SET profile = 'single'"},
+		{stmt: "SELECT * FROM siem.sources"},
+		{stmt: "SELECT * FROM siem.notify_channels"},
+		{stmt: "SELECT * FROM siem.job_state"},
+		{stmt: "CREATE TABLE siem.probe (x int)"},
+		{stmt: "DELETE FROM siem.goose_db_version"},
+	}
+	for _, tt := range tests {
+		expectPrivilege(t, api, "siem_api", tt.stmt, tt.allowed)
 	}
 }
 

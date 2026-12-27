@@ -68,5 +68,5 @@ out = append(out, s...)
    <details><summary>Đáp</summary>Tên kênh, loại, và đích. Không biết mật khẩu hay token nào: khoá không nằm trong đó.</details>
 2. Bốn byte dấu của khoá có giúp kẻ tấn công dò khoá không?
    <details><summary>Đáp</summary>Không. Khoá là 256 bit ngẫu nhiên; biết 32 bit của băm chỉ loại được các khoá sai mà hắn đã phải thử từng cái.</details>
-3. Vì sao <code>install-key.sh</code> không có cách nào để đổi khoá?
+3. Vì sao <code>missing-secrets.sh</code> (trước đây là <code>install-key.sh</code>) không có cách nào để đổi khoá?
    <details><summary>Đáp</summary>Đổi khoá là phải mở và khoá lại mọi bí mật đang có, bằng cả hai khoá. Chưa có lệnh đó, nên một script đổi được khoá chỉ có thể làm hỏng.</details>

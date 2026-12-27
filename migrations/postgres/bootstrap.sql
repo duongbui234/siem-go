@@ -12,6 +12,11 @@ BEGIN
     -- siem_app là role của siem-go: đọc ghi dữ liệu, không đổi được lược đồ (T-12).
     BEGIN CREATE ROLE siem_app LOGIN;
     EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END;
+    -- siem_api là role riêng của target api, chỗ duy nhất nhận yêu cầu của trình duyệt (ADR-0046).
+    -- Nó chỉ có đúng quyền mà migration cấp từng cột: bị chiếm thì không ghi được vào dữ liệu của
+    -- các target khác.
+    BEGIN CREATE ROLE siem_api LOGIN;
+    EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END;
 END
 $$;
 

@@ -539,24 +539,36 @@ func TestRun_JobsArchiveMisconfigured(t *testing.T) {
 }
 
 // api thiếu cấu hình thì không khởi động, và lỗi nêu mọi trường thiếu một lượt. api không dùng
-// Kafka nên không đòi broker.
+// Kafka nên không đòi broker. postgres.dsn có đặt cũng không thay được api.postgres_dsn: đó là tài
+// khoản siem_app, mà api phải đăng nhập bằng siem_api (ADR-0046).
 func TestRun_APIWithoutConfigFails(t *testing.T) {
 	t.Parallel()
-	err := app.Run(t.Context(), []string{"-target=api"}, withInstall(), io.Discard,
-		app.WithListen(func(string) (net.Listener, error) {
-			t.Errorf("cổng quản trị được mở dù target không tạo được")
-			return newPipeListener(), nil
-		}))
-	if err == nil || app.ExitCode(err) != 1 {
-		t.Fatalf("Run(-target=api, không cấu hình) = %v (mã %d), muốn lỗi mã 1", err, app.ExitCode(err))
-	}
-	for _, field := range []string{"api.postgres_dsn", "api.token"} {
-		if !strings.Contains(err.Error(), field) {
-			t.Errorf("lỗi %q không nêu %s", err, field)
-		}
-	}
-	if strings.Contains(err.Error(), "kafka") {
-		t.Errorf("lỗi %q đòi Kafka, mà api không dùng", err)
+	for _, tt := range []struct {
+		name string
+		env  []string
+	}{
+		{name: "không cấu hình gì"},
+		{name: "chỉ có postgres.dsn", env: []string{"SIEM_POSTGRES_DSN=postgres://siem_app:p@127.0.0.1:1/siem"}}, //nolint:gosec // G101: DSN giả trỏ vào cổng không ai nghe
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := app.Run(t.Context(), []string{"-target=api"}, withInstall(tt.env...), io.Discard,
+				app.WithListen(func(string) (net.Listener, error) {
+					t.Errorf("cổng quản trị được mở dù target không tạo được")
+					return newPipeListener(), nil
+				}))
+			if err == nil || app.ExitCode(err) != 1 {
+				t.Fatalf("Run(-target=api) = %v (mã %d), muốn lỗi mã 1", err, app.ExitCode(err))
+			}
+			for _, field := range []string{"api.postgres_dsn", "api.token"} {
+				if !strings.Contains(err.Error(), field) {
+					t.Errorf("lỗi %q không nêu %s", err, field)
+				}
+			}
+			if strings.Contains(err.Error(), "kafka") {
+				t.Errorf("lỗi %q đòi Kafka, mà api không dùng", err)
+			}
+		})
 	}
 }
 

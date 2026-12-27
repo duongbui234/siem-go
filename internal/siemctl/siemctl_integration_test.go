@@ -64,6 +64,7 @@ func migrateEnv(prefix, chDB string, pg logging.Secret, extra ...string) []strin
 		"SIEM_CLICKHOUSE_ADMIN_PASSWORD=" + password.Reveal(),
 		"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal(),
 		"SIEM_PASSWORD_SIEM_APP=" + testkit.PostgresServicePassword.Reveal(),
+		"SIEM_PASSWORD_SIEM_API=" + testkit.PostgresServicePassword.Reveal(),
 	}
 	for _, account := range []string{"WRITER", "READER"} {
 		env = append(env, "SIEM_PASSWORD_SIEM_"+account+"="+chtest.Password.Reveal())

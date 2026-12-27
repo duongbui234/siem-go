@@ -303,6 +303,7 @@ func newInstall(t *testing.T) *install {
 		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
 		"SIEM_JOBS_RULES_DIR=../../content/rules",
 		"SIEM_API_TOKEN=" + apiToken,
+		"SIEM_API_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_api", testkit.PostgresServicePassword).Reveal(),
 		// Tiến trình con nhận cả môi trường của shell. Shell đã chạy `make lab-env` thì có khoá này, và jobs từ chối khởi
 		// động vì mục archive.* khai dở; bản cài của bài không có bản lưu.
 		"SIEM_ARCHIVE_SECRET_KEY=",
@@ -355,6 +356,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 		"SIEM_CLICKHOUSE_ADMIN_PASSWORD=" + password.Reveal(),
 		"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal(),
 		"SIEM_PASSWORD_SIEM_APP=" + testkit.PostgresServicePassword.Reveal(),
+		"SIEM_PASSWORD_SIEM_API=" + testkit.PostgresServicePassword.Reveal(),
 	}
 	for _, account := range []string{"WRITER", "READER"} {
 		env = append(env, "SIEM_PASSWORD_SIEM_"+account+"="+chtest.Password.Reveal())

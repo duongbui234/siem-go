@@ -60,7 +60,7 @@ func TestFill_PostgresDown_INV15(t *testing.T) {
 		"SIEM_KAFKA_TOPIC_PREFIX="+strings.TrimSuffix(names.IngestRaw, "ingest.raw"),
 		"SIEM_CLICKHOUSE_ADDR="+strings.Join(testkit.ClickHouseAddr(), ","),
 		"SIEM_POSTGRES_DSN="+dsn,
-		"SIEM_API_POSTGRES_DSN="+dsn)
+		"SIEM_API_POSTGRES_DSN="+apiDSN(t, dsn))
 	seedCert(t, db, "web-01", a.web)
 	adm, logs, stop := a.run(t)
 	waitUntil(t, "/readyz 200", func() bool { code, _ := adm.get("/readyz"); return code == http.StatusOK })
@@ -273,7 +273,8 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=100",
 		"SIEM_KAFKA_TOPIC_PREFIX="+strings.TrimSuffix(names.IngestRaw, "ingest.raw"),
 		"SIEM_CLICKHOUSE_ADDR="+store.Addr(),
-		"SIEM_POSTGRES_DSN="+testkit.PostgresDSNAs(t, db, "siem_app", testkit.PostgresServicePassword).Reveal())
+		"SIEM_POSTGRES_DSN="+testkit.PostgresDSNAs(t, db, "siem_app", testkit.PostgresServicePassword).Reveal(),
+		"SIEM_API_POSTGRES_DSN="+testkit.PostgresDSNAs(t, db, "siem_api", testkit.PostgresServicePassword).Reveal())
 	seedCert(t, db, "web-01", a.web)
 	adm, logs, stop := a.run(t)
 	waitUntil(t, "/readyz 200", func() bool { code, _ := adm.get("/readyz"); return code == http.StatusOK })

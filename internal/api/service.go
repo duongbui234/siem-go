@@ -43,7 +43,7 @@ const (
 type Config struct {
 	// Install là mã và kiểu cài trong cấu hình; verify so nó với bảng siem.install. Bắt buộc.
 	Install install.Identity
-	// PostgresDSN là DSN của role siem_app. Bắt buộc.
+	// PostgresDSN là DSN của role siem_api, role riêng của target này (ADR-0046). Bắt buộc.
 	PostgresDSN logging.Secret
 	// PostgresDial thay cách nối tới PostgreSQL; nil là mặc định. Chỉ test đặt.
 	PostgresDial func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -63,7 +63,7 @@ func (c Config) validate() error {
 	}{
 		{"install.id", c.Install.ID != uuid.Nil},
 		{"install.profile", c.Install.Profile.Valid()},
-		{"api.postgres_dsn (or postgres.dsn)", c.PostgresDSN != ""},
+		{"api.postgres_dsn", c.PostgresDSN != ""},
 		{"api.token", c.Token != ""},
 	} {
 		if !f.set {
