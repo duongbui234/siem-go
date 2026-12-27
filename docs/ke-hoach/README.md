@@ -98,7 +98,7 @@ Một schema `siem`, một role ứng dụng `siem_app` ([ADR-0016](../adr/0016-
 | `outbox`, `notify_channels` | Thông báo chờ gửi, nơi nhận | 2.8 |
 | `users`, `sessions`, `roles`, `api_keys` | Người và quyền | 3A.1 |
 | `audit_log` | Kiểm toán, chỉ thêm | 3A.3 |
-| `searches`, `saved_searches` | Tìm kiếm chạy nền | 3A.4 |
+| `searches`, `search_results`, `saved_searches` | Tìm kiếm chạy nền; kết quả giữ 24 giờ, không vào bản sao lưu | 3A.4 |
 | `source_addresses` | Địa chỉ được gửi syslog UDP, TCP | 3A.7 |
 | `rules`, `rule_versions`, `exceptions` | Luật và ngoại lệ | 3A.5 |
 | `parsers`, `parser_versions`, `source_format_stats` | Parser khai báo, tỉ lệ đọc được theo nguồn | 3B.1 |

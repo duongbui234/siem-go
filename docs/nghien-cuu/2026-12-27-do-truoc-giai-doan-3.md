@@ -2,7 +2,7 @@
 
 - **Ngày:** 27/12/2026
 - **Người đo:** Claude, khi soát lại [kế hoạch 3A](../ke-hoach/giai-doan-3a.md)
-- **Máy:** laptop i7-12700H, 20 luồng, 38 GB RAM, NVMe. Đo trên bản cài hằng ngày đang chạy, chỉ đọc
+- **Máy:** laptop i7-12700H, 20 luồng, 38 GB RAM, NVMe. Đo trên bản cài hằng ngày đang chạy, chỉ đọc. Mục 5 thử riêng cùng ngày, khi grill vòng 1, không đụng bản cài
 
 ## 1. Tóm tắt
 
@@ -13,6 +13,7 @@
 | Đĩa còn đủ cho bài đo NFR-21 không? | Đủ: còn trống 59 GB |
 | Câu gom cả kho của bản cài hằng ngày mất bao lâu? | Khoảng 0,2 giây cho 726.578 sự kiện, đếm theo `event_id` khác nhau |
 | Trần bộ nhớ của tài khoản đọc có hợp kiểu một máy không? | Không: mỗi câu được tới 4 GB, mà container ClickHouse chỉ có 3 GB |
+| Trình duyệt có tuân giới hạn tên của một CA tự cài không? | Có: Chrome 159, Firefox 162 và Go 1.27 đều chặn |
 
 ## 2. Cỡ một sự kiện
 
@@ -46,3 +47,18 @@
 | PostgreSQL | 512 MiB | 62 MiB |
 
 Chưa đo: tìm kiếm và luật tranh nhau 3 GiB ra sao. Đó là câu 10 ở mục 8 của kế hoạch 3A.
+
+## 5. Giới hạn tên của CA
+
+Hai CA cùng được cài làm CA tin cậy: một CA thường, và một CA mang `nameConstraints` (critical) chỉ cho `siem.lan`, `localhost`, `127.0.0.1`. Máy chủ HTTPS thử chạy trên loopback. "Vào được" nghĩa là máy chủ nhận được yêu cầu HTTP.
+
+| Chứng chỉ | CA | Go 1.27.5 | Chrome 159 | Firefox 162 |
+|---|---|---|---|---|
+| `siem.lan`, `127.0.0.1` | Có giới hạn | Nhận | Vào được | Vào được |
+| `evil.example` | Có giới hạn | Từ chối | Chặn | Chặn |
+| `127.0.0.2` | Có giới hạn | Từ chối | Chặn | Chặn |
+| `evil.example` | Thường (đối chứng) | Nhận | Vào được | Vào được |
+| `127.0.0.2` | Thường (đối chứng) | Nhận | Vào được | Vào được |
+
+- Chỉ Go nói rõ lý do từ chối. Với hai trình duyệt, lý do suy ra từ hai dòng đối chứng: cùng tên, cùng cổng nghe, chỉ khác CA.
+- Chưa thử: Safari, Edge, trình duyệt trên điện thoại, và kho CA của Windows, macOS.

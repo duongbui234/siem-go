@@ -132,6 +132,10 @@ Loại thứ nhất chạy theo nhịp trên một cửa sổ trong kho. Loại 
 Khoảng thời gian sự kiện mà một lần tính của luật xét tới, ví dụ 09:00–09:05.
 _Tránh_: khoảng, kỳ
 
+**Bước**:
+Khoảng cách giữa hai đầu cửa sổ liền nhau của một luật. Bước ngắn hơn cửa sổ thì các cửa sổ **gối nhau**, và một sự kiện nằm trong nhiều cửa sổ.
+_Tránh_: nhịp (đó là lúc bộ lập lịch thức dậy), step, slide
+
 **Nhịp**:
 Một lần bộ lập lịch thức dậy và xét mọi luật.
 _Tránh_: tick (trong văn bản tiếng Việt), chu kỳ
@@ -168,7 +172,7 @@ Nháp, chỉ ghi nhận, cảnh báo, tạm dừng. "Chỉ ghi nhận" là luậ
 _Tránh_: staging, live, enabled
 
 **Thời gian nguội**:
-Khoảng thời gian sau một cảnh báo mà cùng luật, cùng thực thể không sinh cảnh báo mới. Tín hiệu vẫn được ghi.
+Khoảng thời gian sau một cảnh báo mà tín hiệu cùng luật, cùng thực thể nhập vào cảnh báo đó thay vì sinh cảnh báo mới. Đóng cảnh báo với kết luận "đúng là tấn công" thì thời gian nguội của nó hết ngay.
 _Tránh_: cooldown, throttle (trong văn bản tiếng Việt)
 
 **Ngoại lệ**:
@@ -205,6 +209,14 @@ _Tránh_: bundle, content pack
 Một người đăng nhập vào siem-go, và tập quyền có tên gán cho họ.
 _Tránh_: account, group
 
+**Phạm vi nguồn** (`contract.Scope`):
+Tập nguồn mà một người được xem, do vai trò của họ khai. Cảnh báo chỉ nằm trong phạm vi khi **mọi** nguồn của nó nằm trong đó.
+_Tránh_: scope (trong văn bản tiếng Việt), tenant, quyền (đó là được làm việc gì)
+
+**Tài khoản khẩn cấp**:
+Người dùng duy nhất còn vào được bằng mật khẩu khi bản cài đăng nhập qua nhà cung cấp danh tính. Dùng khi bên đó chết.
+_Tránh_: break-glass, tài khoản quản trị (đó là tài khoản của `siemctl` ở kho)
+
 **Nội dung đi kèm**:
 Luật, parser, dashboard và khai báo bảng tra nằm sẵn trong binary. Người dùng sửa thì thành bản sao mang tên mới.
 _Tránh_: gói nội dung (đó là tệp rời có chữ ký)
@@ -234,6 +246,9 @@ _Tránh_: gate (trong văn bản tiếng Việt), cửa nhận
 **Bản cài**:
 Một hệ siem-go đầy đủ, phục vụ đúng một tổ chức. **Mã bản cài** (`install_id`) của nó không đổi suốt đời.
 _Tránh_: tenant, instance
+
+**Múi giờ của bản cài**:
+Múi giờ duy nhất mà truy vấn và mọi giờ in ra cho người đọc dùng. Khác với **múi giờ của nguồn**, chỉ để đọc giờ trong log không ghi múi giờ.
 
 **Kiểu cài**:
 Hình dạng của một bản cài: một máy hoặc ba máy. Kiểu cài quyết định bản cài hứa chịu được gì.

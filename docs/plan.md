@@ -2,6 +2,8 @@
 
 **Trạng thái:** Hướng đi và phạm vi đã duyệt (ddevtk, 23/12/2026). Chi tiết từng giai đoạn ở [ke-hoach/](ke-hoach/README.md), chốt dần qua từng lần grill.
 
+**Thay đổi 27/12/2026 (2):** grill 3A, vòng 1 đã chốt; vòng 2 đang hỏi ở [mục 9 của kế hoạch 3A](ke-hoach/giai-doan-3a.md#9-câu-cần-chốt-khi-grill). Thêm ADR-0046 đến 0048, còn Đề xuất.
+
 **Thay đổi 27/12/2026:** soát lại kế hoạch 3A theo mã giai đoạn 2, thêm hai câu grill (G3A-14, G3A-15) và lát 3A.4e. Không cần dọn đĩa trước 3A nữa: 86 triệu sự kiện khoảng 9 GB.
 
 **Thay đổi 23/12/2026 (2):** ddevtk duyệt và xin kế hoạch chi tiết cho mọi giai đoạn trước khi grill. Khối việc, bài thử để thoát, khái niệm Go và câu được phép nói của mỗi giai đoạn chuyển sang tệp riêng trong [ke-hoach/](ke-hoach/README.md); mã khối (0.1, 3B.4…) giữ nguyên.

@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 27/12/2026 (2):** thêm ADR-0046, 0047, 0048 (Đề xuất) từ vòng 1 của lần grill giai đoạn 3A.
+
 **Thay đổi 27/12/2026:** thêm ADR-0045, để trả TD-44; Chấp nhận cùng ngày (ddevtk).
 
 **Thay đổi 25/12/2026 (4):** ADR-0044 chuyển sang Chấp nhận (ddevtk).
@@ -102,6 +104,9 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0043](0043-doi-soat-dem-lai-phan-da-kiem.md) | Mỗi lượt đối soát đếm lại cả phần đã kiểm, tới 6 ngày gần nhất | Chấp nhận (ddevtk, 25/12/2026) | INV-12; bổ sung 0024, 0026 |
 | [0044](0044-ban-luu-ma-hoa-truoc-khi-roi-may.md) | Bản lưu mã hoá trước khi rời máy; chống xoá bằng phiên bản và khoá governance | Chấp nhận (ddevtk, 25/12/2026) | T-34, NFR-23; bổ sung 0026 |
 | [0045](0045-xac-nhan-da-xem-ban-luu-bi-pha.md) | Chỗ bản lưu bị phá được xác nhận theo từng tệp và từng phiên bản, chỉ bằng tài khoản quản trị | Chấp nhận | T-34, 46; TD-44; bổ sung 0044 |
+| [0046](0046-tai-khoan-rieng-cho-api.md) | `api` có tài khoản PostgreSQL riêng, tìm kiếm có tài khoản ClickHouse riêng | Đề xuất | T-05, 07; NFR-17; bổ sung 0016 |
+| [0047](0047-chuyen-moi-tren-canh-bao-da-xu-ly.md) | Chuyện mới trên một cảnh báo đã có người xử lý thì phải có người thấy lại | Đề xuất | INV-05, 06; bổ sung 0034 |
+| [0048](0048-mot-mui-gio-cho-ban-cai.md) | Giờ cho người đọc theo một múi giờ của cả bản cài; luật vẫn chia cửa sổ theo UTC | Đề xuất | INV-05, 08; bổ sung 0033 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 
