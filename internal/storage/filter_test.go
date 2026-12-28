@@ -123,7 +123,7 @@ func TestOrderBy_INV08(t *testing.T) {
 		desc  bool
 		want  string
 	}{
-		{query.FieldTime, false, "time ASC"},
+		{query.FieldTime, false, "toStartOfHour(time) ASC, time ASC"},
 		{query.FieldSrcPort, true, "src_port = 0, src_port DESC"},
 		{query.FieldStatusID, false, "status_id ASC"},
 		{query.FieldSrcIP, true, "src_ip = toIPv6('::'), src_ip DESC"},
@@ -168,12 +168,12 @@ func TestScanSQL_OrderAndLimit_INV08(t *testing.T) {
 		" WHERE time >= {from:DateTime64(3, 'UTC')} AND toStartOfHour(time) >= toStartOfHour({from:DateTime64(3, 'UTC')})" +
 		" AND time < {to:DateTime64(3, 'UTC')} AND toStartOfHour(time) <= toStartOfHour({to:DateTime64(3, 'UTC')})" +
 		" AND status_id = {p0:Float64}" +
-		" ORDER BY time DESC, event_id DESC LIMIT {max:UInt64} SETTINGS max_result_rows = 0"
+		" ORDER BY toStartOfHour(time) DESC, time DESC, event_id DESC LIMIT {max:UInt64}" + listSettings
 	if diff := cmp.Diff(want, sql); diff != "" {
 		t.Errorf("SQL (-muốn +được):\n%s", diff)
 	}
 	sql, _ = scanSQL(plan("user.name=7", query.SortKey{Field: query.FieldSrcPort, Desc: true}))
-	if !strings.HasSuffix(sql, " ORDER BY src_port = 0, src_port DESC, time DESC, event_id DESC LIMIT {max:UInt64} SETTINGS max_result_rows = 0") {
+	if !strings.HasSuffix(sql, " ORDER BY src_port = 0, src_port DESC, time DESC, event_id DESC LIMIT {max:UInt64}"+listSettings) {
 		t.Errorf("danh sách xếp theo cổng, lọc gần đúng: %s", sql)
 	}
 }
@@ -196,7 +196,7 @@ func TestSourcesCondition(t *testing.T) {
 			scan, _ := scanSQL(query.ScanPlan{Sources: tc.sources, Fields: []query.Field{query.FieldSourceID}})
 			plan := aggPlan(t, "* | stats count")
 			plan.Sources = tc.sources
-			agg, ok := newAggQuery(plan)
+			agg, ok := newAggQuery(plan, nil, false)
 			if !ok {
 				t.Fatal("câu gom không lọc bị từ chối")
 			}
@@ -243,7 +243,7 @@ func TestAggregateSQL_Order(t *testing.T) {
 			t.Parallel()
 			plan := aggPlan(t, "* | stats count by user.name, src_endpoint.ip")
 			plan.Largest = tc.largest
-			q, ok := newAggQuery(plan)
+			q, ok := newAggQuery(plan, nil, false)
 			if !ok || !strings.Contains(q.sql, tc.order) {
 				t.Errorf("SQL thiếu %q: %+v", tc.order, q)
 			}
@@ -281,7 +281,7 @@ func TestAggregateSQL_Pushed_INV08(t *testing.T) {
 	} {
 		t.Run(src, func(t *testing.T) {
 			t.Parallel()
-			if _, ok := newAggQuery(aggPlan(t, src)); ok != pushed {
+			if _, ok := newAggQuery(aggPlan(t, src), nil, false); ok != pushed {
 				t.Errorf("đẩy xuống kho = %v, muốn %v", ok, pushed)
 			}
 		})

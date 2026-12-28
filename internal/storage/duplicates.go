@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
@@ -29,11 +30,17 @@ const (
 const duplicateSettings = " SETTINGS max_memory_usage = 800000000, max_bytes_before_external_group_by = 400000000," +
 	" max_threads = 4, max_execution_time = 60"
 
-// newRows đếm, theo giờ sự kiện, các dòng kho nhận trong [since, until), và trong đó có mấy dòng tới muộn: giờ sự kiện cũ
-// hơn lúc nhận quá 25 giờ, nghĩa là bản kia của nó có thể có giờ mới hơn nhiều.
-const newRows = `SELECT toStartOfHour(time) AS hour, count(), countIf(time < ingest_time - INTERVAL 25 HOUR)
-FROM events WHERE ingest_time >= {since:DateTime64(3, 'UTC')} AND ingest_time < {until:DateTime64(3, 'UTC')}
-GROUP BY hour ORDER BY hour` + duplicateSettings
+// newRowsSQL dựng câu đếm, theo giờ sự kiện, các dòng kho nhận trong [since, until), và trong đó có mấy dòng tới muộn:
+// giờ sự kiện cũ hơn lúc nhận quá 25 giờ, nghĩa là bản kia của nó có thể có giờ mới hơn nhiều. ranged thì chỉ đếm các giờ
+// trong [from, to].
+func newRowsSQL(ranged bool) string {
+	sql := "SELECT toStartOfHour(time) AS hour, count(), countIf(time < ingest_time - INTERVAL 25 HOUR) FROM events" +
+		" WHERE ingest_time >= {since:DateTime64(3, 'UTC')} AND ingest_time < {until:DateTime64(3, 'UTC')}"
+	if ranged {
+		sql += " AND toStartOfHour(time) >= toStartOfHour({lo:DateTime64(3, 'UTC')}) AND toStartOfHour(time) <= toStartOfHour({hi:DateTime64(3, 'UTC')})"
+	}
+	return sql + " GROUP BY hour ORDER BY hour"
+}
 
 // hourRows là số dòng mới của một giờ sự kiện.
 type hourRows struct {
@@ -81,34 +88,46 @@ func duplicatesSQL(c hourCluster) string {
 		" AND event_id IN (SELECT event_id FROM events WHERE ingest_time >= {since:DateTime64(3, 'UTC')}" +
 		" AND ingest_time < {until:DateTime64(3, 'UTC')} AND " + hour + " >= toStartOfHour({first" + param +
 		" AND " + hour + " <= toStartOfHour({last" + param + ")" +
-		" GROUP BY event_id HAVING count() > 1) ORDER BY found" + duplicateSettings
+		" GROUP BY event_id HAVING count() > 1) ORDER BY found"
 }
 
 // DuplicateHours trả, tăng dần, các giờ sự kiện của mọi bản của những sự kiện có hơn một dòng và có ít nhất một dòng kho
 // nhận từ since. until là giờ kho lúc bắt đầu xét: dòng nhận sau đó chưa được xét, và người gọi lấy nó làm mốc cho lượt
-// sau. Lỗi ở bất cứ câu nào thì không trả gì, để người gọi không tiến mốc.
+// sau. Lỗi ở bất cứ câu nào thì không trả gì, để người gọi không tiến mốc. Đây là lượt xét của việc nền, có trần riêng.
 //
 // Hai bản cách nhau quá duplicateReach chỉ được tìm thấy khi bản mới là dòng tới muộn. Dòng không ghi giờ gửi lại sau
 // nhiều ngày vì thế có thể lọt, và đường đếm nhanh không bao giờ đếm thẳng loại dòng đó (LLD 08 mục 3.9).
 //
 // Chặn tới khi các câu xong, hết hạn, hay ctx bị huỷ; gọi đồng thời được.
 func (e *Events) DuplicateHours(ctx context.Context, since time.Time) (hours []time.Time, until time.Time, err error) {
+	// Một bản sao với hạn dài hơn: câu trên cả tuần dòng mới chạy lâu hơn câu của người tìm.
+	slow := &Events{client: e.client, timeout: duplicateTimeout}
+	return slow.duplicateHours(ctx, since, nil, duplicateSettings)
+}
+
+// duplicateHours là DuplicateHours dưới trần settings, và khi in khác nil thì chỉ tính từ các dòng mới có giờ sự kiện
+// trong khoảng đó: bản kia nằm ngoài khoảng thì câu tìm trên khoảng đó không đếm nó, nên không có gì để bỏ.
+func (e *Events) duplicateHours(ctx context.Context, since time.Time, in *query.TimeRange, settings string) ([]time.Time, time.Time, error) {
 	now, err := e.Now(ctx)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("find duplicate events: %w", err)
 	}
-	// Một bản sao với hạn dài hơn: câu trên cả tuần dòng mới chạy lâu hơn câu của người tìm.
-	slow := &Events{client: e.client, timeout: duplicateTimeout}
 	params := new(chquery.Params)
 	params.Time("since", since)
 	params.Time("until", now)
+	if in != nil {
+		params.Time("lo", in.From)
+		params.Time("hi", in.To)
+	}
 	var (
 		counts []hourRows
 		row    hourRows
 	)
-	if err := slow.each(ctx, newRows, params, []any{&row.hour, &row.rows, &row.late}, func() { counts = append(counts, row) }); err != nil {
+	sql := newRowsSQL(in != nil) + settings
+	if err := e.each(ctx, sql, params, []any{&row.hour, &row.rows, &row.late}, func() { counts = append(counts, row) }); err != nil {
 		return nil, time.Time{}, fmt.Errorf("find duplicate events: count new rows: %w", err)
 	}
+	var hours []time.Time
 	for _, c := range clusters(counts, duplicateClusterRows) {
 		params := new(chquery.Params)
 		params.Time("since", since)
@@ -120,7 +139,7 @@ func (e *Events) DuplicateHours(ctx context.Context, since time.Time) (hours []t
 			params.Time("to", c.last.Add(duplicateReach))
 		}
 		var found time.Time
-		if err := slow.each(ctx, duplicatesSQL(c), params, []any{&found}, func() { hours = append(hours, found.UTC()) }); err != nil {
+		if err := e.each(ctx, duplicatesSQL(c)+settings, params, []any{&found}, func() { hours = append(hours, found.UTC()) }); err != nil {
 			return nil, time.Time{}, fmt.Errorf("find duplicate events: hours %s to %s: %w",
 				c.first.UTC().Format(time.RFC3339), c.last.UTC().Format(time.RFC3339), err)
 		}

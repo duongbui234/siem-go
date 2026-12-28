@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/reconcile"
 )
@@ -41,13 +43,14 @@ type duplicates struct {
 	job        lease.Job
 	reg        *prometheus.Registry
 	admin, app *pgxpool.Pool
+	dsn        logging.Secret // tài khoản quản trị, để test đăng nhập thêm vai khác
 }
 
 // newDuplicates dựng database riêng và việc nền đăng nhập bằng siem_app.
 func newDuplicates(t *testing.T) *duplicates {
 	t.Helper()
 	dsn := testkit.MigratedPostgres(t)
-	d := &duplicates{store: &copies{}, reg: prometheus.NewRegistry()}
+	d := &duplicates{store: &copies{}, reg: prometheus.NewRegistry(), dsn: dsn}
 	for pool, from := range map[**pgxpool.Pool]string{
 		&d.admin: dsn.Reveal(),
 		&d.app:   testkit.PostgresDSNAs(t, dsn, "siem_app", testkit.PostgresServicePassword).Reveal(),
@@ -204,4 +207,58 @@ func TestRoles_MarkedHoursStay_INV11(t *testing.T) {
 			t.Errorf("siem_app chạy được %q", sql)
 		}
 	}
+}
+
+// Đường tìm đọc mốc bằng siem_api: chưa lượt nào xong thì mốc zero; sau đó đúng các giờ trong khoảng, kể cả khi khoảng
+// bắt đầu giữa giờ hay nằm trước 1970 (kho chặn giờ đó về 1970).
+func TestMarks_INV11(t *testing.T) {
+	t.Parallel()
+	d := newDuplicates(t)
+	api, err := pgxpool.New(t.Context(), testkit.PostgresDSNAs(t, d.dsn, "siem_api", testkit.PostgresServicePassword).Reveal())
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	t.Cleanup(api.Close)
+	marks := reconcile.Marks{DB: api}
+	at := func(h int) time.Time { return time.Date(2026, 12, 28, h, 0, 0, 0, time.UTC) }
+	epoch := time.Unix(0, 0).UTC()
+
+	scanned, hours, err := marks.DuplicateMarks(t.Context(), at(0), at(23))
+	if err != nil || !scanned.IsZero() || hours != nil {
+		t.Fatalf("chưa lượt nào xong: mốc %v, giờ %v, lỗi %v", scanned, hours, err)
+	}
+	d.store.hours, d.store.until = []time.Time{epoch, at(1), at(2), at(3), at(4)}, at(11)
+	if err := d.pass(t); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		from, to time.Time
+		want     []time.Time
+	}{
+		"giữa giờ":      {from: at(2).Add(30 * time.Minute), to: at(3), want: []time.Time{at(2), at(3)}},
+		"không giờ nào": {from: at(5), to: at(9)},
+		"trước 1970":    {from: epoch.AddDate(-10, 0, 0), to: epoch.AddDate(-1, 0, 0), want: []time.Time{epoch}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scanned, hours, err := marks.DuplicateMarks(t.Context(), tc.from, tc.to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !scanned.Equal(at(11)) {
+				t.Errorf("mốc %v, muốn %v", scanned, at(11))
+			}
+			if diff := cmp.Diff(tc.want, utc(hours), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("giờ (-muốn +được):\n%s", diff)
+			}
+		})
+	}
+}
+
+// utc đổi các giờ đọc từ PostgreSQL về UTC để so được bằng cmp.
+func utc(times []time.Time) []time.Time {
+	out := make([]time.Time, len(times))
+	for i, at := range times {
+		out[i] = at.UTC()
+	}
+	return out
 }

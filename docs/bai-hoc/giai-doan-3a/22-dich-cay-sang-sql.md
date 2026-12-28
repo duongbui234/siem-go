@@ -1,6 +1,8 @@
 # Bài 22. Dịch cây cú pháp sang SQL
 
 > **Đã đổi ở ticket 23:** kho chỉ xếp hộ khi phía sau không còn `sort` nào nữa; `ScanPlan.NewestFirst` bỏ đi vì kho luôn xếp mới trước; kho gom cả `stats`, `top`, `timechart` ([bài 23](23-test-sinh-cau.md)).
+>
+> **Đã đổi ở ticket 25:** câu danh sách xếp theo `toStartOfHour(time)` trước `time` và thêm ba cài đặt, vì câu ở bài này hết bộ nhớ trên 86 triệu sự kiện ([bài 25](25-do-va-bao-cao-p95.md)).
 
 ## 1. Ticket này làm gì
 

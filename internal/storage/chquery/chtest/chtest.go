@@ -27,25 +27,34 @@ const Password = logging.Secret("lab-only-clickhouse")
 func Database(t testing.TB) string {
 	t.Helper()
 	db := testkit.ClickHouseDatabase(t)
+	Apply(t.Context(), t, db, install.Lab)
+	return db
+}
+
+// Apply áp accounts.sql, các migration còn thiếu và mã bản cài lên database db, với trần của tài khoản tìm theo kiểu cài
+// p. Tách khỏi Database cho bộ đo (test/benchsearch): nó giữ database của mình qua các lượt và cần trần của kiểu một máy.
+// Tài khoản thuộc cả máy chủ, nên ai đổi trần thì trả lại install.Lab khi xong. ctx đi riêng vì lúc trả lại là trong
+// Cleanup, khi context của test đã huỷ.
+func Apply(ctx context.Context, t testing.TB, db string, p install.Profile) {
+	t.Helper()
 	user, pw := testkit.ClickHouseAdmin()
 	passwords := map[string]logging.Secret{}
 	for _, a := range chmigrate.Accounts {
 		passwords[a] = Password
 	}
-	m, err := chmigrate.New(t.Context(), chquery.Config{Addr: testkit.ClickHouseAddr(), Database: db, Username: user, Password: pw},
-		migrations.ClickHouse(), passwords, install.Lab, slog.New(slog.DiscardHandler))
+	m, err := chmigrate.New(ctx, chquery.Config{Addr: testkit.ClickHouseAddr(), Database: db, Username: user, Password: pw},
+		migrations.ClickHouse(), passwords, p, slog.New(slog.DiscardHandler))
 	if err != nil {
-		t.Fatalf("chtest.Database: %v", err)
+		t.Fatalf("chtest.Apply: %v", err)
 	}
 	defer func() { _ = m.Close() }()
-	if _, err := m.Up(t.Context()); err != nil {
-		t.Fatalf("chtest.Database: migrate %s: %v", db, err)
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatalf("chtest.Apply: migrate %s: %v", db, err)
 	}
 	// Như siemctl ở lần cài đầu: event-sink từ chối kho chưa có mã bản cài.
-	if err := m.SetInstallID(t.Context(), testkit.InstallID); err != nil {
-		t.Fatalf("chtest.Database: %v", err)
+	if err := m.SetInstallID(ctx, testkit.InstallID); err != nil {
+		t.Fatalf("chtest.Apply: %v", err)
 	}
-	return db
 }
 
 // Config trả cấu hình nối tới db trên lab bằng tài khoản user.
@@ -61,4 +70,11 @@ func Throttle(ctx context.Context, rowsPerSecond int) context.Context {
 		"max_execution_speed": rowsPerSecond, "timeout_before_checking_execution_speed": 0,
 		"max_block_size": 1000, "max_threads": 1,
 	}))
+}
+
+// MemoryCap gắn vào ctx một trần bộ nhớ byte cho mọi câu đọc chạy bằng ctx đó, cho bài đòi một câu không được giữ cả
+// bảng trong bộ nhớ mà không phải dựng bảng hàng chục triệu dòng. Trần đi theo context nên câu tự đặt trong SETTINGS thì
+// thắng nó.
+func MemoryCap(ctx context.Context, byteLimit int) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"max_memory_usage": byteLimit, "max_threads": 4}))
 }

@@ -65,7 +65,7 @@ func targetEnv(t *testing.T) (admin logging.Secret, cfg api.Config) {
 }
 
 // noEvents là kho sự kiện rỗng cho những bài không xét kết quả tìm.
-func noEvents(func(bool)) (api.EventStore, error) {
+func noEvents(func(bool), *pgxpool.Pool) (api.EventStore, error) {
 	return api.EventStore{Store: query.Store{Scanner: emptyScanner{}}, Lookup: emptyScanner{}, Close: func() error { return nil }}, nil
 }
 

@@ -67,7 +67,8 @@ type Config struct {
 	Web func(WebDeps) (Web, error)
 	// Events mở kho sự kiện cho câu tìm, bằng tài khoản ClickHouse siem_search; report nhận kết quả mỗi lần hỏi kho.
 	// Bắt buộc: thiếu mật khẩu thì app để trống và api không khởi động (LLD 08 mục 3.2). Không được chờ kho trả lời.
-	Events func(report func(up bool)) (EventStore, error)
+	// db là pool siem_api của target, để kho đọc được các giờ có bản trùng cho đường đếm nhanh.
+	Events func(report func(up bool), db *pgxpool.Pool) (EventStore, error)
 }
 
 // EventStore là kho sự kiện mà câu tìm đọc.
@@ -168,7 +169,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			return nil, fmt.Errorf("register api metric: %w", err)
 		}
 	}
-	events, err := cfg.Events(s.reportEvents)
+	events, err := cfg.Events(s.reportEvents, pool)
 	if err != nil {
 		return nil, fmt.Errorf("api event store: %w", err)
 	}

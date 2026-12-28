@@ -1,5 +1,7 @@
 # Bài 23. Để máy đặt câu hỏi
 
+> **Đã đổi ở ticket 25:** `newAggQuery` nhận thêm phần đếm thẳng và công tắc bằng chứng; câu tìm không còn đọc `groupUniqArray(source_id)`, `min(t0)`, `max(t1)` ([bài 25](25-do-va-bao-cao-p95.md)).
+
 ## 1. Ticket này làm gì
 
 `stats`, `top`, `rare`, `timechart`, `chart` trên cột của kho giờ chạy trong ClickHouse ([LLD 08](../../thiet-ke/08-tim-kiem.md) mục 3.8). Trước đó chúng kéo từng dòng về Go và quá 1.000.000 dòng là lỗi. Mã mới: `internal/storage/aggregate.go` (dựng câu gom), `internal/query/aggregate.go` (dựng bảng từ nhóm kho trả), và một bài test tự sinh câu:

@@ -23,6 +23,9 @@ const clientTimeout = 40 * time.Second
 type Events struct {
 	client  *chquery.Client
 	timeout time.Duration
+	marks   Marks // nil: câu gom luôn bỏ trùng cả khoảng
+	// noEvidence: bằng chứng của mỗi nhóm chỉ còn số sự kiện. Xem ForSearch.
+	noEvidence bool
 }
 
 // NewEvents dùng client đã mở; người gọi giữ quyền đóng nó.
@@ -53,12 +56,11 @@ func timeBefore(param string) string {
 // trường của plan.Fields theo thứ tự.
 //
 // Câu xếp theo plan.Order rồi mới nhất trước (thứ tự query.ScanPlan hứa), và luôn LIMIT theo plan.Max, cả khi lọc gần
-// đúng: Run nhận đủ Max dòng mà còn thiếu thì hỏi lại với Max lớn hơn, câu gom thì báo lỗi. Nhờ LIMIT, ClickHouse chỉ
-// giữ Max dòng đầu thay vì xếp cả khoảng (đo ngày 28/12/2026: cả ngày 86 triệu sự kiện, 300 dòng mới nhất dưới 0,2
-// giây). Không bỏ trùng ở đây: "LIMIT 1 BY event_id" phải nhớ mọi event_id và hết bộ nhớ ở cỡ đó; Go bỏ trùng.
+// đúng: Run nhận đủ Max dòng mà còn thiếu thì hỏi lại với Max lớn hơn, câu gom thì báo lỗi. Không bỏ trùng ở đây:
+// "LIMIT 1 BY event_id" phải nhớ mọi event_id và hết bộ nhớ ở cỡ 86 triệu sự kiện; Go bỏ trùng.
 //
-// max_result_rows = 0 vì Go đếm dòng nó đọc và huỷ câu khi đủ (query.Limits.ScanRows); trần 200.000
-// của hồ sơ tài khoản sẽ chặn câu trước trần đó.
+// Khi thứ tự là giờ, khoá toStartOfHour(time) đứng trước time. Nó không đổi thứ tự (không giảm khi time tăng) nhưng trùng
+// đầu khoá sắp xếp của bảng, nên ClickHouse đọc theo khoá và dừng khi đủ LIMIT thay vì xếp cả khoảng. Xem listSettings.
 func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 	var t translator
 	cond, _ := t.condition(p.Filter)
@@ -80,6 +82,9 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 		b.WriteString(cond)
 	}
 	b.WriteString(" ORDER BY ")
+	if len(p.Order) == 0 {
+		b.WriteString("toStartOfHour(time) DESC, ")
+	}
 	for _, k := range p.Order {
 		if expr, ok := orderBy(k); ok {
 			b.WriteString(expr + ", ")
@@ -90,9 +95,21 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 		b.WriteString(" LIMIT {max:UInt64}")
 		t.params.Uint("max", uint64(p.Max)) //nolint:gosec // G115: Max dương vừa kiểm
 	}
-	b.WriteString(" SETTINGS max_result_rows = 0")
+	b.WriteString(listSettings)
 	return b.String(), &t.params
 }
+
+// listSettings là cài đặt của câu danh sách, đo ngày 28/12/2026 trên 86,4 triệu sự kiện ở trần kiểu một máy (800 MB).
+// Thiếu ba dòng cuối thì "*" trên cả ngày là lỗi hết bộ nhớ ở trần dòng mặc định (LIMIT 11.101):
+//
+//   - max_result_rows = 0: Go đếm dòng nó đọc và huỷ câu khi đủ (query.Limits.ScanRows); trần 200.000 của hồ sơ tài khoản
+//     sẽ chặn câu trước trần đó.
+//   - query_plan_max_limit_for_lazy_materialization = 0: kho đọc cột nặng (raw_data) chỉ cho dòng lọt LIMIT. Mặc định nó
+//     thôi làm vậy khi LIMIT quá 10.000.
+//   - max_block_size = 8192: đọc ngược theo khoá thì dừng được sau vài khối; khối mặc định 65.000 dòng làm kho đọc cả bảng.
+//   - max_bytes_before_remerge_sort: khi xếp theo cột khác giờ, cắt về LIMIT dòng mỗi 100 MB; mặc định 1 GB lớn hơn trần.
+const listSettings = " SETTINGS max_result_rows = 0, query_plan_max_limit_for_lazy_materialization = 0," +
+	" max_block_size = 8192, max_bytes_before_remerge_sort = 100000000"
 
 var _ query.Sorter = (*Events)(nil)
 
@@ -116,7 +133,8 @@ func orderBy(k query.SortKey) (string, bool) {
 	f := k.Field
 	switch {
 	case f == query.FieldTime:
-		return "time" + dir, true
+		// Giờ tròn đứng trước để kho đọc theo khoá sắp xếp (xem scanSQL).
+		return "toStartOfHour(time)" + dir + ", time" + dir, true
 	case f >= query.NumFields || f == query.FieldCount || f == query.FieldTypeUID || columns[f] == "":
 		return "", false
 	}

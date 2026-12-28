@@ -42,6 +42,14 @@ cover: ## Đo độ phủ test, mở báo cáo HTML
 bench: ## Chạy benchmark
 	$(GO) test -run '^$$' -bench . -benchmem ./...
 
+# NFR-21 (LLD 08 mục 8). Cần lab đang chạy và dữ liệu của scripts/bench-search-data.sh load (86,4 triệu dòng, khoảng
+# 10 GiB). Bài tự dựng siem-go và loggen trỏ vào siem_bench, đặt trần của tài khoản tìm như kiểu một máy, rồi trả lại.
+# Báo cáo ở tmp/bench-search.md (SIEM_BENCH_REPORT đổi chỗ); SIEM_BENCH_RUNS và SIEM_BENCH_EPS để thử nhanh. Không chạy
+# cùng lúc với test integration: trần tài khoản ClickHouse dùng chung cả lab.
+.PHONY: bench-search
+bench-search: build lab-certs ## Đo NFR-21 trên 86,4 triệu sự kiện của siem_bench (cần lab); khoảng 30 phút
+	$(GO) test -count=1 -tags benchsearch -timeout 90m -v -run '^TestBenchSearch$$' ./test/benchsearch/
+
 .PHONY: vet
 vet: ## Phân tích tĩnh bằng go vet
 	$(GO) vet ./...

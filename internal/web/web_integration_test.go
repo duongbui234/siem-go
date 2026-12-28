@@ -709,7 +709,7 @@ func TestWeb_TimeZoneFromInstall(t *testing.T) {
 }
 
 // noEvents là kho sự kiện rỗng: api đòi một kho để khởi động, còn các bài dựng cả target không đặt câu tìm nào.
-func noEvents(func(bool)) (api.EventStore, error) {
+func noEvents(func(bool), *pgxpool.Pool) (api.EventStore, error) {
 	return api.EventStore{Store: query.Store{Scanner: emptyScanner{}}, Lookup: emptyScanner{}, Close: func() error { return nil }}, nil
 }
 

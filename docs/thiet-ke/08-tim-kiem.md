@@ -479,9 +479,19 @@ Mỗi điều kiện dịch ra một trong ba mức: **đúng hẳn**; **đúng 
 ```sql
 SELECT time, <cột Go cần> FROM events
 WHERE time >= {from} AND time < {to} AND <nguồn> AND <lọc>
-ORDER BY [<khoá sort>,] time DESC, event_id DESC LIMIT {k}
-SETTINGS max_result_rows = 0
+ORDER BY toStartOfHour(time) DESC, time DESC, event_id DESC LIMIT {k}   -- có sort: <khoá sort>, time DESC, event_id DESC
+SETTINGS max_result_rows = 0, query_plan_max_limit_for_lazy_materialization = 0,
+         max_block_size = 8192, max_bytes_before_remerge_sort = 100000000
 ```
+
+Sửa ở ticket 25, khi `make bench-search` cho thấy `*` trên 86,4 triệu sự kiện là lỗi `limit-memory` ở kiểu một máy (ticket 22 đo với `LIMIT 300`, còn trần dòng mặc định cho `LIMIT 11.101`):
+
+- `toStartOfHour(time)` đứng trước `time` (cả với `sort time`) không đổi thứ tự, nhưng trùng đầu khoá sắp xếp của bảng nên kho đọc theo khoá và dừng sớm.
+- ClickHouse chỉ đọc cột nặng cho dòng lọt `LIMIT` khi `LIMIT` không quá 10.000 (mặc định); `0` là bỏ trần đó.
+- Khối mặc định 65.000 dòng làm kho đọc cả bảng dù đọc theo khoá; 8.192 thì dừng.
+- Xếp theo cột khác giờ, ClickHouse chỉ cắt về `LIMIT` dòng sau mỗi 1 GB, quá trần 800 MB; hạ còn 100 MB.
+
+Sau khi sửa, ở trần kiểu một máy: `*` 0,3 s, từ hiếm 2,6 s, `sort -src_endpoint.port | head 11101` khoảng 6 s (chậm, không lỗi).
 
 `time >= {from} AND time < {to}` ở đây và ở các mục dưới viết tắt cho cặp điều kiện kèm giờ tròn của `storage` (`timeFrom`, `timeBefore`; LLD 04).
 
@@ -578,13 +588,19 @@ Câu kiểu luật (gom một cửa sổ 5 phút của cùng bảng) chạy mộ
 sạch_tới = giờ tròn của (scanned_until - 60s)
 bẩn      = duplicate_hours trong khoảng
           + giờ có trùng liên quan dòng nhận sau scanned_until - 60s
-            (cùng câu như bước 2, giới hạn trong [from, to); không có dòng nào mới thì bỏ qua)
+            (cùng câu như bước 2, giới hạn trong các giờ của khoảng; không có dòng nào mới thì bỏ qua)
+mới      = P' - 60s, P' là giờ kho của câu xét ngay trên
 dòng đếm thẳng:  time < sạch_tới AND toStartOfHour(time) NOT IN bẩn AND time != received_at
-dòng còn lại:    bỏ trùng bằng LIMIT 1 BY event_id (ORDER BY time, event_id khi câu đọc giờ)
-gom trên hợp của hai phần (UNION ALL)
+                 AND toStartOfHour(time) NOT IN (SELECT toStartOfHour(time) FROM events WHERE ingest_time >= mới)
+dòng còn lại:    bỏ trùng bằng GROUP BY event_id, lấy bản mới nhất, như khi không đếm nhanh
+gom trên hợp của hai phần (UNION ALL), enable_shared_storage_snapshot_in_query = 1
 ```
 
-`dc`, `min`, `max`, `values` không đổi vì bản trùng, nên không bỏ trùng gì. Không đủ điều kiện thì bỏ trùng tất cả: vẫn đúng, chỉ chậm và có thể hết bộ nhớ (lỗi `limit-memory`).
+Vế cuối của dòng đếm thẳng đóng khe hở giữa câu xét và câu gom: một bản gửi lại lọt vào đúng lúc đó làm giờ của nó đi phần bỏ trùng. Nó đọc bảng trong cùng câu và cùng một ảnh dữ liệu với hai phần kia. Câu con này đọc mọi nguồn, nhưng chỉ đổi giờ nào đi phần nào, không đưa dòng nào ra.
+
+Không đủ điều kiện thì bỏ trùng tất cả: vẫn đúng, chỉ chậm và có thể hết bộ nhớ (lỗi `limit-memory`). Mốc đọc bằng **một** câu PostgreSQL (mốc và giờ từ cùng một ảnh).
+
+**Đường tìm không thu bằng chứng.** `Events.ForSearch` chỉ giữ số sự kiện của mỗi nhóm; tập nguồn, giờ đầu, giờ cuối chỉ cảnh báo đọc. Đo ở 86,4 triệu: gom theo địa chỉ từ khoảng 5 s xuống 2,1 s khi bỏ tập nguồn, `top` theo người bớt khoảng 1 s khi bỏ hai giờ. **Cái mất:** `query.Run` không còn kiểm lại được rằng kho gom đúng phạm vi nguồn của người hỏi (đường luật vẫn kiểm); điều kiện nguồn trong câu SQL là chốt duy nhất của câu gom, giữ bằng `TestCount_FastEqualsExact_INV11`.
 
 **Hai chỗ dễ sai kế hoạch nêu:**
 
@@ -593,7 +609,7 @@ gom trên hợp của hai phần (UNION ALL)
 
 **Ví dụ.** Lô `L` gửi lúc 09:59:59, gửi lại lúc 10:00:02 vì mất câu trả lời. Dòng có giờ trong log: hai bản cùng `time`, cùng giờ 09:00 → 09:00 bị đánh dấu, câu tìm bỏ trùng giờ đó. Dòng không ghi giờ: một bản 09:00, một bản 10:00 → cả hai ở phần bỏ trùng, đếm một.
 
-**Còn một chỗ không kín**, ghi ở mục 11: một dòng được hai phiên bản parser hiểu giờ khác nhau (bản này đọc được giờ, bản kia không) **và** bên gửi gửi lại sau hơn 26 giờ **và** bản mới hơn đã bị lùi về bản cũ. Khi đó con số có thể thừa một.
+**Còn hai chỗ không kín**, ghi ở mục 11. Một: bản gửi lại lọt vào giữa câu xét và câu gom mà mang giờ sự kiện **khác** bản cũ (parser mới đọc khác) thì câu đó đếm thừa một; lượt tìm sau đúng. Hai: một dòng được hai phiên bản parser hiểu giờ khác nhau (bản này đọc được giờ, bản kia không) **và** bên gửi gửi lại sau hơn 26 giờ **và** bản mới hơn đã bị lùi về bản cũ. Khi đó con số có thể thừa một.
 
 **Cái mất:** dòng không ghi giờ (như nhật ký journald đã chuyển) luôn đi phần chậm, nên nguồn như vậy không được lợi.
 
@@ -798,10 +814,10 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Mỗi phép so, mỗi hàm một bảng ca | `TestCompare_Semantics_INV08`, `TestCompile_Comparisons`, `TestScan_NewComparisons_INV08`; hàm: `TestEval_Functions`, `TestEval_Operators`, `TestCompile_EvalErrors`, `TestEval_ClockAndZone_ADR0048`, `TestEval_LongStrings_INV10`, `TestQueryDocs_MatchCode`; `FuzzCompile`, `FuzzRoundTrip`, `FuzzEval` | 18, 19 |
 | Lệnh dòng | `TestRun_Columns`, `TestRun_Sort`, `TestRun_HeadTailDedup`, `TestRun_CommandsThenStats_INV08`, `TestRun_SortCap_INV10`, `TestRun_BufferBytes_INV10`, `TestCompile_CommandErrors`, `TestSearch_SortHeadWholeRange_Nano10`, `BenchmarkPipeline_RexSortHead` | 20 |
 | Lệnh gom | `TestRun_StatsAggregations`, `TestRun_StatsPercentileIndex`, `TestRun_StatsByList`, `TestRun_TopRare`, `TestRun_Bin`, `TestRun_Timechart`, `TestRun_TimechartDays_ADR0048`, `TestRun_TimechartOthers`, `TestRun_Chart`, `TestCompile_GatherErrors`; trần: `TestRun_GroupCapKeepsSmallestKeys_INV10`, `TestRun_TruncatedThenRanked_INV10`, `TestRun_ValuesCap_INV10`, `TestRun_GatherLimits_INV10`, `TestSearch_StatsOverLimit_INV10`, `TestSearch_GatherLimitCodes_INV10`, `TestAggregate_ManyGroups_INV10` | 21 |
-| Đẩy xuống | `TestCondition_INV08`, `TestLikeEscape_INV08`, `TestOrderBy_INV08`, `TestScanSQL_OrderAndLimit_INV08`, `TestScan_TextUsesIndex` (đọc `EXPLAIN`), `TestRun_ListBatches_INV08`, `TestRun_SortPushdown_INV08`, `TestRun_SortPushdownBatches_INV08`, `TestRun_SortOneRowPerEvent_INV08` | 22 |
+| Đẩy xuống | `TestCondition_INV08`, `TestLikeEscape_INV08`, `TestOrderBy_INV08`, `TestScanSQL_OrderAndLimit_INV08`, `TestScan_ListFitsInMemory_NFR21`, `TestScan_OrderAtTimeEdges`, `TestScan_TextUsesIndex` (đọc `EXPLAIN`), `TestRun_ListBatches_INV08`, `TestRun_SortPushdown_INV08`, `TestRun_SortPushdownBatches_INV08`, `TestRun_SortOneRowPerEvent_INV08` | 22 |
 | Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_FilterEdges_INV08` (22); `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08`, `TestAggregate_GroupCapKeepsWholeGroups_INV10`, `TestAggregateSQL_Pushed_INV08`, `TestRun_StatsNewestCopy_INV08`, `TestRun_AggregatorPivot_INV08`, `TestRun_AggregatorStages` (23) | 22, 23 |
 | Đánh dấu giờ trùng | `TestDuplicateHours_INV11`, `TestClusters`, `TestDuplicateJob_INV11`, `TestRoles_MarkedHoursStay_INV11`, `TestJobs_MarksDuplicateHours_INV11` | 24 |
-| Đếm nhanh | `TestCount_FastEqualsExact_INV11`: trùng trong một giờ, vắt hai giờ, tới sau lúc xét, không ghi giờ | 25 |
+| Đếm nhanh | `TestCount_FastEqualsExact_INV11` (trùng trong một giờ, vắt hai giờ, parser đọc giờ khác, không ghi giờ, tới sau mốc, lọt giữa hai câu, mốc cũ, phạm vi nguồn), `TestTwoPaths_FastCount_INV11`, `TestMarks_INV11` | 25 |
 | Đo NFR-21 | `make bench-search` | 25 |
 
 ## 10. Phương án đã loại
@@ -820,6 +836,8 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Việc | Ghi |
 |---|---|
 | Đếm nhanh tắt ở kiểu `cluster`: bản sao chết sống lại đưa dòng mang `ingest_time` cũ (ADR-0024) | TD mới ở ticket 24; thiết kế lại ở giai đoạn 4 |
+| Con số có thể thừa một khi bản gửi lại mang giờ khác lọt đúng giữa câu xét và câu gom (mục 3.9) | TD-53 |
+| Câu gom của đường tìm không được kiểm lại phạm vi nguồn sau khi kho trả (mục 3.9) | TD-54 |
 | Con số có thể thừa một khi lùi phiên bản parser và bên gửi gửi lại sau hơn 26 giờ (mục 3.9) | TD mới ở ticket 24 |
 | Khôi phục ClickHouse bằng bản sao lưu gốc của nó giữ `ingest_time` cũ: phải xoá `siem.duplicate_scan` để xét lại | Ghi vào runbook khôi phục ở ticket 24 |
 | `unmapped.*`, `rex`, hàm chữ ở Go: `stats` trên quá 1.000.000 dòng như vậy là lỗi | Đúng theo ADR-0036 |
@@ -827,7 +845,7 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 
 ## 12. Cần ddevtk xem
 
-Không chỗ nào cần ADR mới hay yếu hơn điều đã chốt lúc grill. Những chỗ người viết tự chọn, đổi thì nói:
+Không chỗ nào cần ADR mới. Một chỗ yếu hơn trước, chọn ở ticket 25: câu gom của đường tìm không còn được kiểm lại phạm vi nguồn (TD-54, mục 3.9). Những chỗ người viết tự chọn, đổi thì nói:
 
 1. Từ đứng một mình khớp **nguyên từ**: `fail` không ra `failed`.
 2. `first`, `last` theo **giờ sự kiện**, không theo thứ tự hiện như Splunk.

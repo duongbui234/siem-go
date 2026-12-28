@@ -6,13 +6,16 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/storage"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -205,3 +208,82 @@ func wantFewRows(t *testing.T, read uint64) {
 
 // hexOf đổi event_id 16 byte thô thành dạng hex mà kho và địa chỉ trang dùng.
 func hexOf(raw string) string { return hex.EncodeToString([]byte(raw)) }
+
+// Câu danh sách ở trần dòng mặc định (LIMIT 11.101) không được giữ log gốc của cả khoảng trong bộ nhớ (NFR-21): ở 86
+// triệu sự kiện, giữ vậy là "*" hết 800 MB của kiểu một máy. Ở đây 400 MB log gốc và trần 200 MB, cả khi xếp mới nhất
+// trước lẫn khi người dùng xếp theo cột khác.
+func TestScan_ListFitsInMemory_NFR21(t *testing.T) {
+	t.Parallel()
+	db := chtest.Database(t)
+	at := base.Add(-200 * time.Hour)
+	const rows = 2_000_000
+	// Câu của test, mọi mảnh do test đặt: không có giá trị người dùng nào để tiêm.
+	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, time, received_at, expires_at, src_port, raw_data)"+
+		" SELECT reinterpretAsFixedString(toUInt128(number + 1)), toDateTime64('"+at.Format("2006-01-02 15:04:05")+"', 3, 'UTC')"+
+		" + toIntervalMillisecond(number * 360), now64(3), now() + INTERVAL 3 DAY, cityHash64(number) % 60000, repeat('x', 200)"+
+		" FROM numbers("+strconv.Itoa(rows)+")")
+	events := reader(t, chtest.Config(db, "siem_reader"))
+	all := query.TimeRange{From: at, To: base.Add(time.Hour)}
+	for name, order := range map[string][]query.SortKey{
+		"mới nhất trước":          nil,
+		"sort -src_endpoint.port": {{Field: query.FieldSrcPort, Desc: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := chtest.MemoryCap(t.Context(), 200_000_000)
+			n := 0
+			plan := query.ScanPlan{Range: all, Sources: query.AllSources(), Fields: []query.Field{query.FieldEventID, query.FieldRawData}, Order: order, Max: 11101}
+			for _, err := range events.Scan(ctx, plan) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				n++
+			}
+			if n != 11101 {
+				t.Errorf("%d dòng, muốn 11101", n)
+			}
+		})
+	}
+}
+
+// Thứ tự của câu danh sách đúng cả ở giờ trước 1970 và sau 2106, nơi toStartOfHour chặn lại: khoá giờ tròn đứng trước
+// time chỉ để kho đọc đúng chiều, không được đổi thứ tự.
+func TestScan_OrderAtTimeEdges(t *testing.T) {
+	t.Parallel()
+	db := chtest.Database(t)
+	want := []string{
+		"2110-05-01 00:00:00.000", "2105-05-01 00:00:00.000", "2026-12-28 10:00:00.000", "2026-12-28 09:59:59.999",
+		"1970-01-01 00:30:00.000", "1970-01-01 00:00:00.000", "1969-12-31 23:59:59.000", "1960-05-01 00:00:00.000",
+	}
+	values := make([]string, len(want))
+	for i, at := range want {
+		values[i] = "(reinterpretAsFixedString(toUInt128(" + strconv.Itoa(i+1) + ")), toDateTime64('" + at + "', 3, 'UTC'), now64(3), now() + INTERVAL 3 DAY)"
+	}
+	// Câu của test, mọi mảnh do test đặt: không có giá trị người dùng nào để tiêm.
+	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, time, received_at, expires_at) VALUES "+strings.Join(values, ", "))
+	events := reader(t, chtest.Config(db, "siem_reader"))
+	all := query.TimeRange{From: time.Date(1950, 1, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2150, 1, 1, 0, 0, 0, 0, time.UTC)}
+
+	backwards := slices.Clone(want)
+	slices.Reverse(backwards)
+	for name, tc := range map[string]struct {
+		order []query.SortKey
+		want  []string
+	}{
+		"mới nhất trước": {want: want},
+		"sort time":      {order: []query.SortKey{{Field: query.FieldTime}}, want: backwards},
+		"sort -time":     {order: []query.SortKey{{Field: query.FieldTime, Desc: true}}, want: want},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for row, err := range events.Scan(t.Context(), query.ScanPlan{Range: all, Sources: query.AllSources(), Order: tc.order, Max: 100}) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, row.Time.Format("2006-01-02 15:04:05.000"))
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("thứ tự (-muốn +được):\n%s", diff)
+			}
+		})
+	}
+}

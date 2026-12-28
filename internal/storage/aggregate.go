@@ -57,9 +57,10 @@ type measure struct {
 
 // aggBuilder dựng một câu gom. Dùng cho một lần gọi.
 type aggBuilder struct {
-	p    query.AggPlan
-	t    translator
-	cols []query.Field // cột của bảng mà tầng trong phải mang lên, theo thứ tự dùng
+	p      query.AggPlan
+	t      translator
+	cols   []query.Field // cột của bảng mà tầng trong phải mang lên, theo thứ tự dùng
+	direct *direct       // nil khi cả khoảng đi đường bỏ trùng
 }
 
 // aggQuery là câu đã dựng: SQL, tham số, chỗ Scan của từng cột theo thứ tự SELECT, và cách đổi một dòng thành nhóm.
@@ -328,13 +329,14 @@ type key struct {
 	col   output
 }
 
-// newAggQuery dựng câu gom của p; ok = false khi có phần kho không tính đúng được, và Go gom cả câu.
+// newAggQuery dựng câu gom của p; ok = false khi có phần kho không tính đúng được, và Go gom cả câu. d khác nil thì
+// phần khoảng đã biết là không trùng được đếm thẳng. noEvidence thì bằng chứng của mỗi nhóm chỉ còn số sự kiện (xem ForSearch).
 //
 // Đổi: lệnh có đường (timechart, chart) phải biết những đường nhiều sự kiện nhất trước khi gộp phần còn lại thành
 // "khác". Câu gom theo từng đường và giữ trạng thái của mỗi phép (-State), xếp hạng đường bằng hàm cửa sổ, rồi gộp
 // trạng thái (-Merge). Một lượt đọc bảng; cách đã loại là hỏi các đường đầu bằng câu con, đọc bảng hai lần.
-func newAggQuery(p query.AggPlan) (*aggQuery, bool) {
-	b := &aggBuilder{p: p}
+func newAggQuery(p query.AggPlan, d *direct, noEvidence bool) (*aggQuery, bool) {
+	b := &aggBuilder{p: p, direct: d}
 	filter, level := b.t.condition(p.Filter)
 	if level == wider {
 		return nil, false
@@ -395,12 +397,16 @@ func newAggQuery(p query.AggPlan) (*aggQuery, bool) {
 		other       uint8
 		total       uint64
 	)
-	evidence := []measure{
-		{name: "groupUniqArray", args: "source_id", dest: &sources},
-		{name: "min", args: "t0", dest: &first},
-		{name: "max", args: "t1", dest: &last},
+	// Bằng chứng của nhóm: chỉ cảnh báo đọc, nên câu tìm không thu. Tập nguồn là một tập băm cho mỗi nhóm, phần đắt nhất
+	// của câu gom nhiều nhóm.
+	var all []measure
+	if !noEvidence {
+		all = []measure{
+			{name: "groupUniqArray", args: "source_id", dest: &sources},
+			{name: "min", args: "t0", dest: &first},
+			{name: "max", args: "t1", dest: &last},
+		}
 	}
-	all := evidence
 	for _, m := range measures {
 		all = append(all, m...)
 	}
@@ -509,6 +515,9 @@ func newAggQuery(p query.AggPlan) (*aggQuery, bool) {
 		sql.WriteString(" ORDER BY " + order)
 	}
 	sql.WriteString(" LIMIT {max:UInt64} SETTINGS max_result_rows = 0")
+	if d != nil {
+		sql.WriteString(sharedSnapshot)
+	}
 	b.t.params.Uint("max", uint64(limit)) //nolint:gosec // G115: query kiểm trần nhóm và limit dương
 	q.sql = sql.String()
 
@@ -546,12 +555,17 @@ func newAggQuery(p query.AggPlan) (*aggQuery, bool) {
 	return q, true
 }
 
-// source viết hai tầng trong của câu: bảng đã lọc, mỗi event_id một dòng, trả về với tên cột của bảng events. checkUTF8
-// thêm cột bad = 1 khi một bản khớp mang chữ có byte hỏng trong các cột của bảng.
+// source viết hai tầng trong của câu: bảng đã lọc, mỗi sự kiện một dòng, trả về với tên cột của bảng events, cùng t0,
+// t1 là giờ đầu và giờ cuối trên mọi bản. checkUTF8 thêm cột bad = 1 khi một bản khớp mang chữ có byte hỏng trong các
+// cột của bảng.
+//
+// Có phần đếm thẳng thì nguồn là hợp của hai phần không giao nhau về sự kiện: phần phải bỏ trùng gom theo event_id, và
+// phần đã biết là không trùng đọc thẳng từng dòng.
 func (b *aggBuilder) source(filter string, checkUTF8 bool) string {
-	var picked, renamed strings.Builder
+	var picked, renamed, plain strings.Builder
 	picked.WriteString("source_id")
 	renamed.WriteString("event_id, t0, t1, t1 AS time, p.1 AS source_id")
+	plain.WriteString("event_id, time AS t0, time AS t1, time, source_id")
 	n := 2
 	for _, f := range b.cols {
 		if f == query.FieldSourceID {
@@ -559,36 +573,52 @@ func (b *aggBuilder) source(filter string, checkUTF8 bool) string {
 		}
 		picked.WriteString(", " + columns[f])
 		renamed.WriteString(", p." + strconv.Itoa(n) + " AS " + columns[f])
+		plain.WriteString(", " + columns[f])
 		n++
 	}
-	inner := "SELECT event_id, min(time) AS t0, max(time) AS t1, argMax(tuple(" + picked.String() + "), time) AS p"
+	group := "SELECT event_id, min(time) AS t0, max(time) AS t1, argMax(tuple(" + picked.String() + "), time) AS p"
 	if checkUTF8 {
-		var bad []string
+		var valid []string
 		for _, f := range b.t.utf8 {
-			bad = append(bad, "isValidUTF8("+columns[f]+")")
+			valid = append(valid, "isValidUTF8("+columns[f]+")")
 		}
-		inner += ", max(NOT (" + strings.Join(bad, " AND ") + ")) AS bad"
+		bad := "NOT (" + strings.Join(valid, " AND ") + ")"
+		group += ", max(" + bad + ") AS bad"
 		renamed.WriteString(", bad")
+		plain.WriteString(", " + bad + " AS bad")
 	}
-	inner += " FROM events WHERE " + timeFrom("from") + " AND " + timeBefore("to")
+	where := " FROM events WHERE " + timeFrom("from") + " AND " + timeBefore("to")
 	b.t.params.Time("from", b.p.Range.From)
 	b.t.params.Time("to", b.p.Range.To)
 	if s := b.t.sources(b.p.Sources); s != "" {
-		inner += " AND " + s
+		where += " AND " + s
 	}
 	if filter != "" {
-		inner += " AND " + filter
+		where += " AND " + filter
 	}
-	return "(SELECT " + renamed.String() + " FROM (" + inner + " GROUP BY event_id))"
+	if b.direct == nil {
+		return "(SELECT " + renamed.String() + " FROM (" + group + where + " GROUP BY event_id))"
+	}
+	direct := b.direct.condition(&b.t)
+	return "(SELECT " + renamed.String() + " FROM (" + group + where + " AND NOT " + direct + " GROUP BY event_id)" +
+		" UNION ALL SELECT " + plain.String() + where + " AND " + direct + ")"
 }
 
 // Aggregate cài query.Aggregator: ClickHouse gom ngay tại chỗ, chỉ các nhóm đi qua mạng. Trả tối đa MaxGroups+1 nhóm.
 // Lỗi phân loại như Scan; khoá và giá trị quá MaxBytes là *query.LimitError; không bao giờ trả bảng dở. Chặn tới khi
 // máy chủ trả lời, hết hạn, hay ctx bị huỷ; gọi đồng thời được.
 func (e *Events) Aggregate(ctx context.Context, p query.AggPlan) ([]query.StoreGroup, bool, error) {
-	q, ok := newAggQuery(p)
+	// Dựng thử trước: câu mà kho không nhận thì khỏi xét bản trùng.
+	q, ok := newAggQuery(p, nil, e.noEvidence)
 	if !ok {
 		return nil, false, nil
+	}
+	fast, err := e.directPart(ctx, p.Range)
+	if err != nil {
+		return nil, false, err
+	}
+	if fast != nil {
+		q, _ = newAggQuery(p, fast, e.noEvidence)
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	rows, err := e.client.Query(ctx, q.sql, q.params)

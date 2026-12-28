@@ -119,6 +119,14 @@ func genEvents(r *rand.Rand, n int) []query.Row {
 // số thiếu thành 0, địa chỉ thiếu thành "::".
 func insertRows(t *testing.T, db string, rows []query.Row) {
 	t.Helper()
+	insertReceived(t, db, rows, func(int) time.Duration { return 0 })
+}
+
+// insertReceived là insertRows với received_at cách time một quãng delay(i). Quãng 0 nghĩa là log không ghi giờ; đường
+// đếm nhanh phân biệt hai loại, còn đường tìm thì không, nên các bài khác để 0. received_at thuộc khoá sắp xếp nên phải
+// đặt lúc chèn, không sửa sau được.
+func insertReceived(t *testing.T, db string, rows []query.Row, delay func(i int) time.Duration) {
+	t.Helper()
 	ins, err := chquery.OpenInserter(chtest.Config(db, "siem_writer"))
 	if err != nil {
 		t.Fatalf("OpenInserter: %v", err)
@@ -145,6 +153,7 @@ func insertRows(t *testing.T, db string, rows []query.Row) {
 	var (
 		ids            = make([]string, len(rows))
 		times, expires = make([]time.Time, len(rows)), make([]time.Time, len(rows))
+		received       = make([]time.Time, len(rows))
 		u8             = map[query.Field][]uint8{}
 		u16            = map[query.Field][]uint16{}
 		u32            = map[query.Field][]uint32{}
@@ -162,6 +171,7 @@ func insertRows(t *testing.T, db string, rows []query.Row) {
 		}
 		ids[i] = string(b)
 		times[i], expires[i] = rows[i].Time, base.Add(72*time.Hour)
+		received[i] = times[i].Add(delay(i))
 		typeUID[i] = number(rows[i].Values[query.FieldTypeUID], 64)
 		for _, f := range u8Fields {
 			u8[f] = append(u8[f], uint8(number(rows[i].Values[f], 8))) //nolint:gosec // G115: ParseUint đã chặn
@@ -182,7 +192,7 @@ func insertRows(t *testing.T, db string, rows []query.Row) {
 	columns := []chquery.Column{
 		{Name: "event_id", Values: ids},
 		{Name: "time", Values: times},
-		{Name: "received_at", Values: times},
+		{Name: "received_at", Values: received},
 		{Name: "expires_at", Values: expires},
 		{Name: "type_uid", Values: typeUID},
 		{Name: "src_ip", Values: srcIP},

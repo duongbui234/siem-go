@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
@@ -13,6 +15,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/query"
+	"github.com/duongbui234/siem-go/internal/reconcile"
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/storage"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -93,9 +96,9 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 // cho câu tìm.
 func newAPI(ctx context.Context, d Deps) (Service, error) {
 	c := d.Config.API
-	var events func(func(bool)) (api.EventStore, error)
+	var events func(func(bool), *pgxpool.Pool) (api.EventStore, error)
 	if c.ClickHousePassword != "" {
-		events = func(report func(bool)) (api.EventStore, error) {
+		events = func(report func(bool), db *pgxpool.Pool) (api.EventStore, error) {
 			// Không ping: ClickHouse chết thì câu tìm failed kèm lý do, phần còn lại của api vẫn chạy.
 			client, err := chquery.OpenLazy(chquery.Config{
 				Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
@@ -105,8 +108,14 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 				return api.EventStore{}, err
 			}
 			kept := storage.NewEvents(client.Reporting(report))
+			// Câu gom đếm thẳng các giờ mà duplicate-scan của jobs thấy không trùng. Kiểu cụm có nhiều bản sao ClickHouse, ảnh
+			// của bản này không nói gì về bản kia, nên ở đó luôn bỏ trùng cả khoảng.
+			var marks storage.Marks
+			if d.Config.Install.Profile != install.Cluster {
+				marks = reconcile.Marks{DB: db}
+			}
 			return api.EventStore{
-				Store: query.Store{Scanner: kept, Aggregator: kept}, Lookup: kept,
+				Store: query.Store{Scanner: kept, Aggregator: kept.ForSearch(marks)}, Lookup: kept,
 				Progress: chquery.WithProgress, Close: client.Close,
 			}, nil
 		}
