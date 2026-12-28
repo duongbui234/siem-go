@@ -158,7 +158,7 @@ Một người có tối đa 3 bước chờ; bước mới đẩy bước cũ n
 - `last_login_at` được ghi ở **mọi** lần đăng nhập, không chỉ tài khoản khẩn cấp.
 - Khoá sự cố `emergency-untried:<tên>` có dòng trong `docs/van-hanh/bao-dong.md` và kịch bản diễn tập `khan-cap-chua-thu`; sự cố gấp của ticket 52 cũng cần hai thứ đó (`TestAlarms_EveryOneCanFire`).
 - `siemctl` nhận cả `user create -emergency <tên>` lẫn `user create <tên> -emergency`; cần `SIEM_INSTALL_KEY` đúng của bản cài.
-- **Để lại cho ticket 52:** chặn nối OIDC (thêm vào `00039` ràng buộc `NOT emergency OR oidc_subject IS NULL`), và sự cố gấp khi bật OIDC mà không có tài khoản khẩn cấp đang bật.
+- **Để lại cho ticket 52:** chặn nối OIDC (thêm vào `00040` ràng buộc `NOT emergency OR oidc_subject IS NULL`), và sự cố gấp khi bật OIDC mà không có tài khoản khẩn cấp đang bật.
 
 ### 3.3 TLS cho web và CA giới hạn tên (ticket 49)
 
@@ -477,15 +477,15 @@ Kẻ có quyền quản trị cũng khai được. Họ không sửa được **
 
 ## 4. Dữ liệu
 
-Mỗi ticket thêm migration của mình, số đã chia trước để làm song song không đụng nhau. Đã chạy thử (mục 3.0). Mọi lệnh chạy lại được.
+Mỗi ticket thêm migration của mình. Số phải **liên tục theo thứ tự lên `main`**: bộ test `pgmigrate` chặn chỗ trống, và goose từ chối tệp mang số nhỏ hơn bản đã áp. Ticket làm song song mà lên trước thì lấy số nhỏ nhất còn trống, ticket sau đổi số lúc ghép. Đã chạy thử (mục 3.0). Mọi lệnh chạy lại được.
 
 | Migration | Ticket | Nội dung |
 |---|---|---|
 | `00036_dang_nhap_hai_lop` | 47 | `users.totp_secret`, `users.totp_last_step`, `sessions.mfa_at`, bảng `recovery_codes`, `login_steps` |
 | `00037_tai_khoan_khan_cap` | 48 | `users.emergency`, `users.last_login_at`, ràng buộc khẩn cấp là `admin` và có khoá TOTP, khung nhìn `emergency_accounts` cho `siem_app` |
-| `00038_chung_chi` | 50 | bảng `cert_status` |
-| `00039_oidc` | 51–53 | `users.oidc_issuer`, `oidc_subject` (duy nhất theo cặp), `oidc_refresh_token`, `oidc_refresh_at`, `login_steps.refresh_token`, bảng `oidc_flows` |
-| `00040_dia_chi_syslog` | 57, 58 | bảng `source_addresses`, `undeclared_senders`, `udp_counts` |
+| `00038_dia_chi_syslog` | 57, 58 | bảng `source_addresses`, `undeclared_senders`, `udp_counts` |
+| `00039_chung_chi` | 50 | bảng `cert_status` |
+| `00040_oidc` | 51–53 | `users.oidc_issuer`, `oidc_subject` (duy nhất theo cặp), `oidc_refresh_token`, `oidc_refresh_at`, `login_steps.refresh_token`, bảng `oidc_flows` |
 | `00041_ban_sao_kiem_toan` | 60 | bảng `audit_export` |
 
 ```sql
@@ -527,42 +527,6 @@ CREATE OR REPLACE VIEW siem.emergency_accounts AS
 GRANT SELECT ON siem.emergency_accounts TO siem_app;
 
 -- 00038
-CREATE TABLE IF NOT EXISTS siem.cert_status (
-    instance      text        NOT NULL CHECK (instance <> ''),
-    port          text        NOT NULL CHECK (port IN ('web', 'ingest_http', 'syslog_tls')),
-    not_after     timestamptz NOT NULL,
-    problem       text        NOT NULL DEFAULT '' CHECK (octet_length(problem) <= 512),
-    problem_since timestamptz,
-    seen_at       timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (instance, port)
-);
-GRANT SELECT, INSERT, DELETE ON siem.cert_status TO siem_app, siem_api;
-GRANT UPDATE (not_after, problem, problem_since, seen_at) ON siem.cert_status TO siem_app, siem_api;
-
--- 00039
-ALTER TABLE siem.users
-    ADD COLUMN IF NOT EXISTS oidc_issuer  text,
-    ADD COLUMN IF NOT EXISTS oidc_subject text;
-ALTER TABLE siem.users DROP CONSTRAINT IF EXISTS users_oidc_pair;
-ALTER TABLE siem.users ADD CONSTRAINT users_oidc_pair CHECK ((oidc_issuer IS NULL) = (oidc_subject IS NULL));
-CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_idx ON siem.users (oidc_issuer, oidc_subject);
-ALTER TABLE siem.users
-    ADD COLUMN IF NOT EXISTS oidc_refresh_token bytea,       -- niêm bằng khoá bản cài
-    ADD COLUMN IF NOT EXISTS oidc_refresh_at    timestamptz; -- lúc phải hỏi lại; NULL là không hỏi
-GRANT UPDATE (oidc_refresh_token, oidc_refresh_at) ON siem.users TO siem_api;
-ALTER TABLE siem.login_steps ADD COLUMN IF NOT EXISTS refresh_token bytea; -- giữ tới khi qua mã hai lớp
-CREATE TABLE IF NOT EXISTS siem.oidc_flows (
-    state_sha256   bytea       PRIMARY KEY CHECK (octet_length(state_sha256) = 32),
-    browser_sha256 bytea       NOT NULL CHECK (octet_length(browser_sha256) = 32),
-    nonce          text        NOT NULL,
-    verifier       text        NOT NULL,
-    next_path      text        NOT NULL DEFAULT '' CHECK (octet_length(next_path) <= 2048),
-    expires_at     timestamptz NOT NULL
-);
-CREATE INDEX IF NOT EXISTS oidc_flows_expires_idx ON siem.oidc_flows (expires_at);
-GRANT SELECT, INSERT, DELETE ON siem.oidc_flows TO siem_api;
-
--- 00040
 CREATE TABLE IF NOT EXISTS siem.source_addresses (
     channel    text        NOT NULL CHECK (channel IN ('syslog_udp', 'syslog_tcp')),
     cidr       cidr        NOT NULL CHECK (masklen(cidr) >= CASE family(cidr) WHEN 4 THEN 8 ELSE 32 END),
@@ -593,6 +557,42 @@ CREATE TABLE IF NOT EXISTS siem.udp_counts (
 GRANT SELECT, INSERT, DELETE ON siem.udp_counts TO siem_app;
 GRANT UPDATE (received, queue_dropped, kernel_dropped) ON siem.udp_counts TO siem_app;
 GRANT SELECT ON siem.udp_counts TO siem_api;
+
+-- 00039
+CREATE TABLE IF NOT EXISTS siem.cert_status (
+    instance      text        NOT NULL CHECK (instance <> ''),
+    port          text        NOT NULL CHECK (port IN ('web', 'ingest_http', 'syslog_tls')),
+    not_after     timestamptz NOT NULL,
+    problem       text        NOT NULL DEFAULT '' CHECK (octet_length(problem) <= 512),
+    problem_since timestamptz,
+    seen_at       timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (instance, port)
+);
+GRANT SELECT, INSERT, DELETE ON siem.cert_status TO siem_app, siem_api;
+GRANT UPDATE (not_after, problem, problem_since, seen_at) ON siem.cert_status TO siem_app, siem_api;
+
+-- 00040
+ALTER TABLE siem.users
+    ADD COLUMN IF NOT EXISTS oidc_issuer  text,
+    ADD COLUMN IF NOT EXISTS oidc_subject text;
+ALTER TABLE siem.users DROP CONSTRAINT IF EXISTS users_oidc_pair;
+ALTER TABLE siem.users ADD CONSTRAINT users_oidc_pair CHECK ((oidc_issuer IS NULL) = (oidc_subject IS NULL));
+CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_idx ON siem.users (oidc_issuer, oidc_subject);
+ALTER TABLE siem.users
+    ADD COLUMN IF NOT EXISTS oidc_refresh_token bytea,       -- niêm bằng khoá bản cài
+    ADD COLUMN IF NOT EXISTS oidc_refresh_at    timestamptz; -- lúc phải hỏi lại; NULL là không hỏi
+GRANT UPDATE (oidc_refresh_token, oidc_refresh_at) ON siem.users TO siem_api;
+ALTER TABLE siem.login_steps ADD COLUMN IF NOT EXISTS refresh_token bytea; -- giữ tới khi qua mã hai lớp
+CREATE TABLE IF NOT EXISTS siem.oidc_flows (
+    state_sha256   bytea       PRIMARY KEY CHECK (octet_length(state_sha256) = 32),
+    browser_sha256 bytea       NOT NULL CHECK (octet_length(browser_sha256) = 32),
+    nonce          text        NOT NULL,
+    verifier       text        NOT NULL,
+    next_path      text        NOT NULL DEFAULT '' CHECK (octet_length(next_path) <= 2048),
+    expires_at     timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oidc_flows_expires_idx ON siem.oidc_flows (expires_at);
+GRANT SELECT, INSERT, DELETE ON siem.oidc_flows TO siem_api;
 
 -- 00041
 CREATE TABLE IF NOT EXISTS siem.audit_export (

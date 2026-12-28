@@ -15,7 +15,7 @@
 - [x] Tắt sẵn. Bật thì `api` và nhật ký nói rõ cổng này không mã hoá; T-21 ghi ngoại lệ
       (`GET /v1/sources` có `addresses[].encrypted: false`, trang nguồn ghi "không mã hoá", `ingest` log WARN)
 - [x] Địa chỉ chưa khai: bỏ, đếm, hiện ở trang nguồn "đang gửi mà chưa được khai" (T-35); số địa chỉ lạ được nhớ có trần
-- [x] Không khai được dải rộng hơn `/8` (IPv4), `/32` (IPv6); địa chỉ IPv4-mapped khớp dải IPv4 (migration `00040`, chung với ticket 58)
+- [x] Không khai được dải rộng hơn `/8` (IPv4), `/32` (IPv6); địa chỉ IPv4-mapped khớp dải IPv4 (migration `00038`, chung với ticket 58)
 - [x] Dải hẹp nhất thắng; đổi bảng địa chỉ có hiệu lực qua bản chụp, không khởi động lại; PostgreSQL chết vẫn nhận (INV-15)
       (INV-15 thử bằng bản chụp cũ một giờ và vòng ghi đọc tệp; chưa dừng PostgreSQL thật vì lab dùng chung)
 - [x] `TestSource_WeakIdentityShown`: nhãn "danh tính yếu" ở trang nguồn, trang sự kiện, trang cảnh báo

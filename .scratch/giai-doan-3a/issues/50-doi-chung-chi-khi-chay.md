@@ -14,5 +14,5 @@
 
 - [ ] `TestTLS_BadNewFileKeepsOld`: tệp hỏng, khoá và chứng chỉ không khớp, tệp mới ghi dở; bản cũ dùng tiếp
 - [ ] Không khớp quá 5 phút thì mở sự cố; còn dưới 21 ngày thì mở sự cố (dưới 3 ngày là gấp); hết hạn rồi thì nói rõ nguồn nào đang bị từ chối
-- [ ] Ô chứng chỉ ở trang sức khoẻ có số cho cả ba cổng, đọc từ `siem.cert_status` mà mỗi `ingest`, `api` ghi (migration `00038`)
+- [ ] Ô chứng chỉ ở trang sức khoẻ có số cho cả ba cổng, đọc từ `siem.cert_status` mà mỗi `ingest`, `api` ghi (migration `00039`)
 - [ ] Kết nối syslog TLS đang mở không bị cắt; TD-28 chuyển sang "Đã trả"
