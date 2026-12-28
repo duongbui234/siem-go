@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,12 +18,14 @@ import (
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/connlimit"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/secretbox"
+	"github.com/duongbui234/siem-go/internal/platform/tlsconf"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/search"
 )
@@ -37,6 +40,10 @@ const (
 	writeTimeout      = 30 * time.Second
 	idleTimeout       = 60 * time.Second
 	maxHeaderBytes    = 16 << 10
+	// maxConnections là trần số kết nối cùng lúc của cổng, kể cả kết nối đang bắt tay, bằng trần của mỗi cửa nhận
+	// (T-22). Cổng mở được ra mạng khi có TLS, nên hạn đọc một mình không đủ: kẻ mở thật nhiều kết nối vẫn giữ bấy
+	// nhiêu goroutine và bộ đệm.
+	maxConnections = 1024
 
 	// Nhịp và hạn của việc chờ PostgreSQL lúc khởi động, như của event-sink chờ kho.
 	verifyMinBackoff = time.Second
@@ -56,8 +63,11 @@ type Config struct {
 	PostgresDSN logging.Secret
 	// PostgresDial thay cách nối tới PostgreSQL; nil là mặc định. Chỉ test đặt.
 	PostgresDial func(ctx context.Context, network, addr string) (net.Conn, error)
-	// ListenAddr là host:port của REST, chỉ loopback (config kiểm).
+	// ListenAddr là host:port của REST và trang web. Không có TLSCert, TLSKey thì chỉ loopback (config kiểm).
 	ListenAddr string
+	// TLSCert, TLSKey là tệp PEM của chứng chỉ và khoá; cả hai trống thì cổng chạy HTTP. Đọc một lần trong New: hỏng là
+	// target không khởi động.
+	TLSCert, TLSKey string
 	// InstallKey là khoá của bản cài (SIEM_INSTALL_KEY). Bắt buộc: khoá ký con trỏ phân trang dẫn xuất từ nó, nên bản
 	// api nào cũng đọc được con trỏ của bản kia.
 	InstallKey logging.Secret
@@ -106,6 +116,8 @@ type WebDeps struct {
 	Sources *SourceDesk
 	// Health là bàn đọc sức khoẻ.
 	Health *HealthDesk
+	// TLS là true khi cổng chạy TLS, để phần trang đặt cookie Secure.
+	TLS bool
 }
 
 // validate kiểm cấu hình trong New, trước khi mở cổng hay kết nối nào. Gom mọi trường thiếu vào một
@@ -144,6 +156,10 @@ type Service struct {
 	keys     *auth.Authenticator // tra khoá API
 	searches *search.Service     // chạy câu tìm nền trong Run
 	events   func() error        // đóng kho sự kiện
+	// tls là cấu hình TLS của cổng; nil thì cổng chạy HTTP trên loopback.
+	tls *tls.Config
+	// maxConns là trần số kết nối cùng lúc của cổng; New đặt maxConnections, chỉ test hạ nó trước khi gọi Run.
+	maxConns int
 	// verified bật khi verify đã thấy đúng bản cài và đủ bảng; REST trả 503 tới lúc đó.
 	verified atomic.Bool
 	// probe là nơi báo trạng thái PostgreSQL; đặt trong Run, trước khi cổng nhận yêu cầu nào.
@@ -168,6 +184,11 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if cfg.LegacyToken {
 		log.WarnContext(ctx, "api.token is no longer used; create a key with siemctl apikey create and remove it")
 	}
+	// Đọc chứng chỉ trước khi mở gì: khoá sai quyền hay không khớp thì dừng ngay, không để lại kết nối dở.
+	tlsConfig, covers, err := portTLS(cfg.TLSCert, cfg.TLSKey)
+	if err != nil {
+		return nil, fmt.Errorf("api tls: %w", err)
+	}
 	pool, err := pgdb.NewPool(ctx, cfg.PostgresDSN, pgdb.Dialer(cfg.PostgresDial))
 	if err != nil {
 		return nil, err
@@ -178,7 +199,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		}
 	}()
 	s := &Service{
-		log: log, addr: cfg.ListenAddr, pool: pool, install: cfg.Install,
+		log: log, addr: cfg.ListenAddr, pool: pool, install: cfg.Install, tls: tlsConfig, maxConns: maxConnections,
 		denials: audit.NewFolder(audit.Writer(pool), log),
 	}
 	s.keys = auth.NewAuthenticator(pool, s.denials, installKey, nil) // REST không cho ai đăng nhập
@@ -223,6 +244,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			Exceptions: NewExceptionDesk(NewExceptions(pool), NewRules(pool), alert.NewStore(pool), s.denials),
 			Sources:    sources,
 			Health:     NewHealthDesk(cfg.Health(pool), cfg.Install.Profile),
+			TLS:        tlsConfig != nil,
 		}
 		if web, err = cfg.Web(deps); err != nil {
 			return nil, fmt.Errorf("build the web pages: %w", err)
@@ -231,12 +253,25 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
 		Alerts: alert.NewStore(pool), Rules: NewRules(pool), Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
-		Sources: sources, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams,
+		Sources: sources, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams, CertCovers: covers,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// portTLS đọc cặp chứng chỉ của cổng và trả cấu hình TLS cùng phép hỏi "chứng chỉ có mang tên này không" cho phép kiểm
+// header Host. Không khai gì thì cả hai là nil. Khai một nửa đã bị config từ chối; ở đây LoadKeyPair cũng hỏng.
+func portTLS(certFile, keyFile string) (*tls.Config, func(string) bool, error) {
+	if certFile == "" && keyFile == "" {
+		return nil, nil, nil
+	}
+	cert, err := tlsconf.LoadKeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	return tlsconf.HTTP(cert), func(host string) bool { return cert.Leaf.VerifyHostname(host) == nil }, nil
 }
 
 // reportStore ghi vào /readyz và metric dependency kết quả lần đọc PostgreSQL gần nhất. /readyz vẫn
@@ -327,6 +362,13 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	s.probe.Store(p)
 	addr := l.Addr()
 	s.bound.Store(&addr)
+	// Trần kết nối nằm dưới TLS, nên kết nối đang bắt tay cũng được tính.
+	l = connlimit.Listener(l, s.maxConns)
+	if s.tls != nil {
+		// Bọc listener chứ không ServeTLS: ServeTLS tự bật HTTP/2, mà cổng này chỉ chào HTTP/1.1 (tlsconf.HTTP). Bắt tay
+		// chạy trong goroutine của từng kết nối, dưới hạn đọc của server.
+		l = tls.NewListener(l, s.tls)
+	}
 	srv := &http.Server{
 		Handler:           s.handler,
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -362,7 +404,7 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 		}
 		served <- err
 	}()
-	s.log.InfoContext(ctx, "api listening", logging.KeyAddr, addr.String())
+	s.log.InfoContext(ctx, "api listening", logging.KeyAddr, addr.String(), logging.KeyTLS, s.tls != nil)
 	p.SetReady(true)
 
 	// Câu tìm chỉ được nhận sau khi kho đã kiểm đạt. searched đóng khi mọi câu đang chạy đã về hàng chờ.

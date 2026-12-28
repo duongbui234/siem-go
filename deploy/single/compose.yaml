@@ -5,9 +5,13 @@
 # chỉ, mật khẩu và khoá TLS của đúng bản cài đó. Dựng lần đầu: setup.sh rồi up.sh.
 #
 # Vì sao như vậy:
-# - siem-go chạy ở mạng của máy chủ. api không có TLS nên chỉ chịu nghe loopback (T-25), mà cổng Docker
+# - siem-go chạy ở mạng của máy chủ. api chưa khai chứng chỉ thì chỉ chịu nghe loopback (T-21), mà cổng Docker
 #   chuyển vào container không bao giờ tới loopback của container. Nhờ vậy siemctl trên máy chủ và siemctl
-#   trong container cũng dùng chung một siem.yaml.
+#   trong container cũng dùng chung một siem.yaml. Mở web ra mạng (setup.sh, renew-ca.sh với --name, --ip) thì cổng
+#   chạy TLS và nghe mọi địa chỉ của máy.
+# - Chứng chỉ vào container bằng cách gắn cả thư mục certs/public, không gắn từng tệp: đổi chứng chỉ bằng đổi tên thì
+#   container thấy tệp mới. Thư mục đó không có khoá nào. Thiếu thì Compose báo lỗi chứ không tự tạo thư mục rỗng của
+#   root (create_host_path: false).
 # - Kafka không mở cổng nào, chỉ có một địa chỉ cố định trong mạng Compose để siem-go tìm ra nó.
 # - Mật khẩu vào container bằng tệp 0400 dưới /run/secrets, không bằng biến môi trường: `docker inspect` in
 #   ra biến môi trường. Compose chép tệp vào lúc TẠO container, nên đổi mật khẩu thì phải
@@ -16,6 +20,13 @@
 # - mem_limit là trần chứ không phải phần giữ chỗ. log có trần cỡ: container chạy hàng tháng, mặc định của
 #   Docker thì không xoay vòng.
 name: ${SINGLE_PROJECT:-siem-go-single}
+
+x-certs: &certs
+  type: bind
+  source: ${SINGLE_DIR:-/etc/siem-go}/certs/public
+  target: /etc/siem-go/certs
+  read_only: true
+  bind: {create_host_path: false}
 
 x-service: &service
   restart: always
@@ -161,8 +172,7 @@ services:
       - {source: ingest_key, target: ingest.key, uid: "65532", gid: "65532", mode: 0400}
     volumes:
       - ${SINGLE_DIR:-/etc/siem-go}/siem.yaml:/etc/siem-go/siem.yaml:ro
-      - ${SINGLE_DIR:-/etc/siem-go}/certs/ca.crt:/etc/siem-go/certs/ca.crt:ro
-      - ${SINGLE_DIR:-/etc/siem-go}/certs/ingest.crt:/etc/siem-go/certs/ingest.crt:ro
+      - *certs
       - state:/var/lib/siem-go
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -195,7 +205,7 @@ services:
       - {source: laptop_ssh_token, target: laptop_ssh_token, mode: 0400}
     volumes:
       - ./vector.yaml:/etc/vector/vector.yaml:ro
-      - ${SINGLE_DIR:-/etc/siem-go}/certs/ca.crt:/etc/siem-go/certs/ca.crt:ro
+      - *certs
       - /var/log/journal:/var/log/journal:ro
       - /etc/machine-id:/etc/machine-id:ro
       - vector:/var/lib/vector # con trỏ đọc journald
@@ -225,7 +235,7 @@ services:
       - -scenario-every=6h
     secrets: [{source: loggen_token, target: token, uid: "65532", gid: "65532", mode: 0400}]
     volumes:
-      - ${SINGLE_DIR:-/etc/siem-go}/certs/ca.crt:/etc/siem-go/certs/ca.crt:ro
+      - *certs
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
@@ -252,6 +262,8 @@ services:
       # Cho `siemctl smoke`: gửi một dòng log vào chính cửa nhận này.
       SIEM_PROBE_URL: https://127.0.0.1:${SINGLE_INGEST_PORT:-8445}/ingest
       SIEM_PROBE_CA_FILE: /etc/siem-go/certs/ca.crt
+      # Cho `siemctl query` khi web chạy TLS: tin CA của bản cài.
+      SIEM_API_CA_FILE: /etc/siem-go/certs/ca.crt
     secrets:
       - {source: clickhouse_admin_password, target: SIEM_CLICKHOUSE_ADMIN_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
       - {source: postgres_admin_dsn, target: SIEM_POSTGRES_ADMIN_DSN, uid: "65532", gid: "65532", mode: 0400}
@@ -267,7 +279,7 @@ services:
       - {source: smoke_token, target: SIEM_PROBE_TOKEN, uid: "65532", gid: "65532", mode: 0400}
     volumes:
       - ${SINGLE_DIR:-/etc/siem-go}/siem.yaml:/etc/siem-go/siem.yaml:ro
-      - ${SINGLE_DIR:-/etc/siem-go}/certs/ca.crt:/etc/siem-go/certs/ca.crt:ro # cho archive.ca_file, như ở siem-go
+      - *certs # cho SIEM_API_CA_FILE, SIEM_PROBE_CA_FILE và archive.ca_file, như ở siem-go
       - state:/var/lib/siem-go # `token block --local` ghi tệp chặn ở đây
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

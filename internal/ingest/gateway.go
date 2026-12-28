@@ -28,9 +28,11 @@ import (
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
 	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/connlimit"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/tlsconf"
 )
 
 const (
@@ -165,11 +167,11 @@ func loadTLS(ic config.Ingest) (syslog, httpDoorTLS *tls.Config, err error) {
 	if ic.TLSCert == "" && ic.TLSKey == "" && ic.ClientCA == "" {
 		return nil, nil, nil
 	}
-	cert, err := tls.LoadX509KeyPair(ic.TLSCert, ic.TLSKey)
+	cert, err := tlsconf.LoadKeyPair(ic.TLSCert, ic.TLSKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load ingest tls key pair: %w", err)
 	}
-	httpDoorTLS = httpTLSConfig(cert)
+	httpDoorTLS = tlsconf.HTTP(cert) // cửa HTTP không đòi chứng chỉ client: danh tính là token
 	if ic.ClientCA == "" {
 		return nil, httpDoorTLS, nil
 	}
@@ -181,36 +183,10 @@ func loadTLS(ic config.Ingest) (syslog, httpDoorTLS *tls.Config, err error) {
 	if !pool.AppendCertsFromPEM(caPEM) {
 		return nil, nil, fmt.Errorf("ingest client ca %s: no PEM certificate", ic.ClientCA)
 	}
-	syslog = serverTLS(cert)
+	syslog = tlsconf.Server(cert)
 	syslog.ClientAuth = tls.RequireAndVerifyClientCert // chứng chỉ client do CA ingest ký và còn hạn
 	syslog.ClientCAs = pool
 	return syslog, httpDoorTLS, nil
-}
-
-// serverTLS là phần chung của hai cửa: TLS 1.2 trở lên, bộ mã "intermediate" của Mozilla.
-func serverTLS(cert tls.Certificate) *tls.Config {
-	return &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{cert},
-		// Chỉ áp cho TLS 1.2; bộ mã TLS 1.3 của Go đều thuộc danh sách intermediate.
-		CipherSuites: []uint16{
-			tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-			tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-			tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-			tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-			tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-			tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
-		},
-	}
-}
-
-// httpTLSConfig là TLS của cửa HTTP: không đòi chứng chỉ client vì danh tính là token. Chỉ chào
-// HTTP/1.1: hạn đọc theo từng yêu cầu và trần kết nối ở server.go được tính cho một yêu cầu trên một
-// kết nối.
-func httpTLSConfig(cert tls.Certificate) *tls.Config {
-	c := serverTLS(cert)
-	c.NextProtos = []string{"http/1.1"}
-	return c
 }
 
 // Counter trả bộ đếm đã nhận theo (nguồn, giờ), để test và đối soát đọc trực tiếp.
@@ -267,7 +243,7 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		addr := l.Addr()
 		g.boundTCP.Store(&addr)
 		// Trần riêng của cửa này, như cửa TLS và cửa HTTP: cửa nọ đầy không lấy chỗ của cửa kia.
-		plain = newLimitListener(l, g.syslogLimit)
+		plain = connlimit.Listener(l, g.syslogLimit)
 		defer func() { _ = l.Close() }()
 	}
 	hl, err := lc.Listen(ctx, "tcp", g.httpAddr)
@@ -277,7 +253,7 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	httpAddr := hl.Addr()
 	g.boundHTTP.Store(&httpAddr)
 	// Trần kết nối nằm dưới TLS, nên kết nối đang bắt tay cũng được tính.
-	web := net.Listener(newLimitListener(hl, maxHTTPConnections))
+	web := connlimit.Listener(hl, maxHTTPConnections)
 	if g.httpTLS != nil {
 		web = tls.NewListener(web, g.httpTLS)
 	}
@@ -355,7 +331,7 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 // tay cũng được tính. Accept của nó trả *tls.Conn như serve đòi; đóng nó thì đóng l và đánh thức
 // Accept đang chờ chỗ. Dùng trong Run và trong test của chính việc nối dây này.
 func (g *Gateway) syslogListener(l net.Listener) net.Listener {
-	return tls.NewListener(newLimitListener(l, g.syslogLimit), g.syslogTLS)
+	return tls.NewListener(connlimit.Listener(l, g.syslogLimit), g.syslogTLS)
 }
 
 // acceptSyslog nhận kết nối của một cửa syslog tới khi listener đóng, mỗi kết nối một goroutine chạy

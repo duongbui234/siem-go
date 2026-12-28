@@ -33,18 +33,20 @@ httpTLS := cert && key                            // true
 `loadTLS` (tệp `internal/ingest/gateway.go`):
 
 ```go
-cert, err := tls.LoadX509KeyPair(ic.TLSCert, ic.TLSKey) // đọc cả hai, lỗi nếu khoá không khớp chứng chỉ
-httpDoorTLS = httpTLSConfig(cert)                       // TLS 1.2 trở lên, chỉ chào "http/1.1"
+cert, err := tlsconf.LoadKeyPair(ic.TLSCert, ic.TLSKey) // lỗi nếu khoá không khớp chứng chỉ, hay tệp khoá cho tài khoản khác đọc
+httpDoorTLS = tlsconf.HTTP(cert)                        // TLS 1.2 trở lên, chỉ chào "http/1.1"
 // có client_ca:
-syslog = serverTLS(cert)
+syslog = tlsconf.Server(cert)
 syslog.ClientAuth = tls.RequireAndVerifyClientCert      // cửa syslog đòi chứng chỉ client
 syslog.ClientCAs = pool                                 // do CA này ký
 ```
 
+Hai gói `platform/tlsconf` và `platform/connlimit` dùng chung với cổng web (giai đoạn 3A, ticket 49).
+
 Trong `Gateway.Run`, TLS là một lớp bọc quanh listener:
 
 ```go
-web := net.Listener(newLimitListener(hl, maxHTTPConnections)) // TCP, có trần kết nối
+web := connlimit.Listener(hl, maxHTTPConnections)             // TCP, có trần kết nối
 if g.httpTLS != nil {
 	web = tls.NewListener(web, g.httpTLS)                     // mỗi Accept trả một *tls.Conn
 }
@@ -128,8 +130,8 @@ So chuỗi là cách yếu: một bản Go đổi câu là phép đếm mất. K
 Ba phép đã chạy.
 
 1. Trong `config.go`, thêm `&& false` vào nhánh `!loopback(host)`. Đỏ: `TestIngest_PlainNonLoopbackRefused_T21` với `Run = <nil> (mã 0)`.
-2. Trong `Gateway.Run`, đặt trần kết nối **ngoài** TLS: `newLimitListener(tls.NewListener(hl, g.httpTLS), …)`. Đỏ (`go test -tags integration`): `TestIngest_TLSNonLoopback_T21`, client gửi HTTP thường nhận `EOF` thay vì 400.
-3. Ngay sau dòng bọc TLS trong `Gateway.Run`, gán lại `web = newLimitListener(hl, maxHTTPConnections)`, tức là bỏ TLS. Đỏ: `TestIngest_HTTPReachesKafka_INV01` và `TestIngest_TLSNonLoopback_T21` với `server gave HTTP response to HTTPS client`.
+2. Trong `Gateway.Run`, đặt trần kết nối **ngoài** TLS: `connlimit.Listener(tls.NewListener(hl, g.httpTLS), …)`. Đỏ (`go test -tags integration`): `TestIngest_TLSNonLoopback_T21`, client gửi HTTP thường nhận `EOF` thay vì 400.
+3. Ngay sau dòng bọc TLS trong `Gateway.Run`, gán lại `web = connlimit.Listener(hl, maxHTTPConnections)`, tức là bỏ TLS. Đỏ: `TestIngest_HTTPReachesKafka_INV01` và `TestIngest_TLSNonLoopback_T21` với `server gave HTTP response to HTTPS client`.
 
 ## 6. Tự kiểm
 

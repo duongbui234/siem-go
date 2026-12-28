@@ -545,3 +545,41 @@ func TestLoad_HTTPWithTLSAnyAddress_T21(t *testing.T) {
 		})
 	}
 }
+
+// TestListen_NonLoopbackNeedsTLS_T21 giữ cửa của REST và trang web: chưa khai chứng chỉ thì api chỉ được nghe
+// loopback, nên mật khẩu, cookie phiên và khoá API không bao giờ đi trên mạng ở dạng rõ. Khai đủ cặp chứng chỉ thì
+// nghe địa chỉ nào cũng được. Seam là config.Load: cấu hình sai thì tiến trình thoát trước khi mở cổng nào.
+func TestListen_NonLoopbackNeedsTLS_T21(t *testing.T) {
+	t.Parallel()
+	pair := []string{"SIEM_API_TLS_CERT=/c/ingest.crt", "SIEM_API_TLS_KEY=/c/ingest.key"}
+	for _, tt := range []struct {
+		name    string
+		addr    string
+		env     []string
+		wantErr string // rỗng: cấu hình hợp lệ
+	}{
+		{name: "loopback không cần chứng chỉ", addr: "127.0.0.1:8086"},
+		{name: "IPv6 loopback không cần chứng chỉ", addr: "[::1]:8086"},
+		{name: "mọi địa chỉ, không chứng chỉ", addr: ":8086", wantErr: "api.listen_addr"},
+		{name: "mọi địa chỉ IPv4, không chứng chỉ", addr: "0.0.0.0:8086", wantErr: "api.listen_addr"},
+		{name: "địa chỉ trong nhà, không chứng chỉ", addr: "192.168.1.10:8086", wantErr: "api.listen_addr"},
+		{name: "tên máy, không chứng chỉ", addr: "may-siem:8086", wantErr: "api.listen_addr"},
+		{name: "mọi địa chỉ, có chứng chỉ", addr: ":8086", env: pair},
+		{name: "địa chỉ trong nhà, có chứng chỉ", addr: "192.168.1.10:8086", env: pair},
+		{name: "chỉ có chứng chỉ, thiếu khoá", addr: ":8086", env: pair[:1], wantErr: "api.tls_key"},
+		{name: "chỉ có khoá, thiếu chứng chỉ", addr: ":8086", env: pair[1:], wantErr: "api.tls_cert"},
+		// Khai dở là lỗi cả khi nghe loopback: người vận hành tưởng đã bật TLS mà cổng vẫn chạy HTTP.
+		{name: "loopback mà khai dở", addr: "127.0.0.1:8086", env: pair[:1], wantErr: "api.tls_key"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := config.Load(append([]string{"SIEM_API_LISTEN_ADDR=" + tt.addr}, tt.env...), "")
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Errorf("Load: %v", err)
+			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Errorf("Load = %v, muốn lỗi nêu %q", err, tt.wantErr)
+			}
+		})
+	}
+}

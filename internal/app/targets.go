@@ -158,6 +158,8 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		PostgresDSN:  c.PostgresDSN,
 		PostgresDial: d.PostgresDial,
 		ListenAddr:   c.ListenAddr,
+		TLSCert:      c.TLSCert,
+		TLSKey:       c.TLSKey,
 		InstallKey:   d.Config.Install.Key,
 		LegacyToken:  c.Token != "",
 		Sources:      func(db *pgxpool.Pool) api.SourceStore { return sourceAdmin{db} },
@@ -176,6 +178,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), Searches: deps.Searches,
 				Chain: audit.NewChecker(deps.DB, chainEvery), People: auth.NewDirectory(deps.DB, deps.Denials),
 				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health, InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
+				Secure: deps.TLS,
 			})
 		},
 	}, d.Logger, d.Metrics)

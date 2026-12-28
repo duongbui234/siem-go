@@ -18,6 +18,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/platform/tlsconf"
 )
 
 // pipeListener là listener trong bộ nhớ: synctest chỉ lái được đồng hồ khi không goroutine nào chờ
@@ -249,67 +250,6 @@ func TestIngest_HalfClosedClientNeverGets200_INV01(t *testing.T) {
 	}
 }
 
-// Quá trần kết nối thì kết nối kế tiếp chờ, không bị từ chối; đóng một kết nối thì nó vào; đóng
-// listener đánh thức Accept đang chờ chỗ (T-22).
-func TestLimitListener_T22(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		inner := newPipeListener()
-		l := newLimitListener(inner, 1)
-		accepted := make(chan net.Conn)
-		errs := make(chan error, 1)
-		accept := func() {
-			go func() {
-				c, err := l.Accept()
-				if err != nil {
-					errs <- err
-					return
-				}
-				accepted <- c
-			}()
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		dial := func() {
-			go func() {
-				c, err := inner.dial()
-				if err == nil {
-					<-ctx.Done()
-					_ = c.Close()
-				}
-			}()
-		}
-		accept()
-		dial()
-		first := <-accepted
-		accept()
-		dial()
-		synctest.Wait()
-		select {
-		case <-accepted:
-			t.Fatal("kết nối thứ hai được nhận khi trần là 1")
-		default:
-		}
-		_ = first.Close()
-		second := <-accepted
-		_ = first.Close() // đóng hai lần không trả hai chỗ
-		accept()
-		synctest.Wait()
-		select {
-		case <-accepted:
-			t.Fatal("kết nối thứ ba được nhận")
-		case err := <-errs:
-			t.Fatalf("Accept: %v", err)
-		default:
-		}
-		_ = l.Close()
-		if err := <-errs; !errors.Is(err, net.ErrClosed) {
-			t.Errorf("Accept sau Close = %v, muốn net.ErrClosed", err)
-		}
-		_ = second.Close()
-	})
-}
-
 // Sau lớp TLS thì các hạn vẫn như cũ: thân nhỏ giọt là 408, và lúc tắt thân đang đọc dở nhận 503
 // ngay. Đặt hạn đọc trên kết nối TLS không làm hỏng chiều ghi.
 func TestIngest_SlowBodyOverTLS_T22(t *testing.T) {
@@ -337,7 +277,7 @@ func TestIngest_SlowBodyOverTLS_T22(t *testing.T) {
 				l := newPipeListener()
 				served := make(chan error, 1)
 				go func() {
-					served <- serveHTTP(d.ctx, d.server(), tls.NewListener(l, httpTLSConfig(cert)), d.log)
+					served <- serveHTTP(d.ctx, d.server(), tls.NewListener(l, tlsconf.HTTP(cert)), d.log)
 				}()
 				raw, err := l.dial()
 				if err != nil {

@@ -201,7 +201,7 @@ if err := srv.Shutdown(stopCtx); err != nil {
 ## 4. Vì sao không làm cách khác
 
 - **`bytes.Split` cho gọn.** `Split` cấp một phần tử cho mỗi `\n`: một thân 4 MiB toàn xuống dòng thành hơn 4 triệu slice, mỗi slice 24 byte, tức khoảng 100 MiB, trước khi kịp xét trần 10.000 dòng. `splitLines` dùng `bytes.Cut` từng dòng và dừng ngay khi quá trần.
-- **`netutil.LimitListener` của `golang.org/x/net`.** Làm đúng việc của `limitListener`, nhưng cả thứ cần là vài chục dòng, và viết tay thì thấy được vì sao `Close` phải đánh thức `Accept` đang chờ chỗ: không có kênh `closed` thì lúc đủ 1.024 kết nối, `Shutdown` không dừng được vòng nhận.
+- **`netutil.LimitListener` của `golang.org/x/net`.** Làm đúng việc của `connlimit.Listener`, nhưng cả thứ cần là vài chục dòng, và viết tay thì thấy được vì sao `Close` phải đánh thức `Accept` đang chờ chỗ: không có kênh `closed` thì lúc đủ 1.024 kết nối, `Shutdown` không dừng được vòng nhận.
 - **`http.TimeoutHandler` cho hạn chờ Kafka.** Nó trả 503 thay handler khi quá hạn, nhưng handler vẫn chạy và câu trả lời của nó bị bỏ. Ta cần biết đã giao lô hay chưa để dặn client gửi lại cùng mã, nên hạn nằm trong `select` của `publish`.
 
 ## 5. Thử phá

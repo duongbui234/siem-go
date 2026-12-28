@@ -178,7 +178,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
 | `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô và địa chỉ lạ của `ingest` | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
-| `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, trợ giúp test | có          |
+| `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, TLS và trần số kết nối của các cổng, trợ giúp test | có          |
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |

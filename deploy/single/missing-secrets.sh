@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Thêm vào secrets.env của một bản cài cũ mọi bí mật mà bản mới cần: khoá của bản cài (bản sinh trước ngày
-# 26/12/2026, LLD 06 mục 3.7), tài khoản PostgreSQL riêng của api (bản sinh trước ngày 27/12/2026, LLD 07
-# mục 3.9) và tài khoản ClickHouse siem_search của câu tìm (bản sinh trước ngày 28/12/2026, LLD 08 mục 3.2).
+# Đưa một bản cài cũ tới chỗ bản mới cần, trước khi container nào của bản mới được tạo. Với secrets.env: thêm mọi bí mật
+# còn thiếu, tức khoá của bản cài (bản sinh trước ngày 26/12/2026, LLD 06 mục 3.7), tài khoản PostgreSQL riêng của api
+# (bản sinh trước ngày 27/12/2026, LLD 07 mục 3.9) và tài khoản ClickHouse siem_search của câu tìm (bản sinh trước ngày
+# 28/12/2026, LLD 08 mục 3.2). Với certs/: chuyển chứng chỉ vào certs/public, thư mục mà compose.yaml gắn (bản sinh
+# trước ngày 29/12/2026, LLD 10 mục 3.3); CA thì giữ nguyên, đổi CA là việc của renew-ca.sh.
 # up.sh và scripts/single-upgrade.sh gọi nó trước `siemctl migrate up`; đủ rồi thì không làm gì.
 #
 #   deploy/single/missing-secrets.sh <thư mục cài>
@@ -12,6 +14,15 @@ set -euo pipefail
 
 dir=${1:?dùng: deploy/single/missing-secrets.sh <thư mục cài>}
 file=$dir/secrets.env
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# Bản triển khai hằng ngày mang certs.sh theo (scripts/single-upgrade.sh); trong cây mã thì nó ở scripts/.
+certs_lib=$here/certs.sh
+[ -r "$certs_lib" ] || certs_lib=$here/../../scripts/certs.sh
+# shellcheck source=scripts/certs.sh
+. "$certs_lib"
+# Chạy lại được: đã ở certs/public rồi thì chỉ nối lại liên kết bị mất.
+if [ -e "$dir/certs/ca.crt" ] || [ -e "$dir/certs/public/ca.crt" ]; then certs_publish "$dir/certs" ca.crt ingest.crt; fi
 # have <tên>: secrets.env đã có dòng đặt giá trị không rỗng cho tên này.
 have() { grep -q "^$1=." "$file"; }
 # hex <số byte>: in một chuỗi ngẫu nhiên dạng hex; openssl hỏng thì dừng cả script, không ghi giá trị rỗng.

@@ -10,6 +10,8 @@
 
 **Thay đổi 29/12/2026:** bản đầu.
 
+**Thay đổi 29/12/2026 (ticket 49), khi viết mã:** mục 3.3 ghi thêm những gì mã làm mà bản đầu chưa nói: hai liên kết tương đối `certs/ca.crt`, `certs/ingest.crt`; `missing-secrets.sh` chuyển bản cài cũ sang `certs/public`; `renew-ca.sh` cần bản cài đang chạy và viết `client-ca.crt` ở bước 3; `api` nghe mọi địa chỉ khi mở. Cổng web có trần 1.024 kết nối như mỗi cửa nhận (mục 5), và cửa nhận cũng từ chối tệp khoá mà tài khoản khác đọc được.
+
 Đọc [kế hoạch 3A](../ke-hoach/giai-doan-3a.md) mục 3A.2, 3A.3, 3A.6, 3A.7, [ADR-0023](../adr/0023-ban-chup-nguon-va-token.md), [ADR-0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) và [ADR-0046](../adr/0046-tai-khoan-rieng-cho-api.md) trước. Kế hoạch nói **làm gì và vì sao**; tài liệu này nói **làm thế nào**, và ghi số đã đo.
 
 ## Tiêu chí đủ thiết kế
@@ -131,7 +133,7 @@ Một người có tối đa 3 bước chờ; bước mới đẩy bước cũ n
 
 **Khi viết mã (ticket 47)**, những chỗ tài liệu trên chưa nói:
 
-- **Đường:** `GET`, `POST /login/code` (công khai); `GET`, `POST /me/totp`; `POST /me/totp/remove`. Cookie bước chờ tên `siem_step_<8 hex của mã bản cài>`, cùng thuộc tính với cookie phiên (ticket 49 đổi cả hai ở `writeCookie`).
+- **Đường:** `GET`, `POST /login/code` (công khai); `GET`, `POST /me/totp`; `POST /me/totp/remove`. Cookie bước chờ tên `siem_step_<8 hex của mã bản cài>`, cùng thuộc tính với cookie phiên; cổng chạy TLS thì cũng mang tiền tố `__Host-` và cờ `Secure` (cùng `cookieName` và `writeCookie`).
 - **Kiểm toán:** `user.mfa_enrol`, `user.mfa_remove` (cả `siemctl user mfa-remove` cũng ghi tên này), `auth.login` mang `second_factor=totp|recovery`, lần mã sai là `auth.code` bị từ chối.
 - **Mật khẩu đúng cũng là một lần giữ chỗ** trong bộ đếm. Người đã sai từ năm lần trở lên thì giữa mật khẩu và mã còn một quãng chờ nữa (tối đa 60 giây, ngắn hơn hạn của bước chờ). Trang hỏi mã vì vậy nói "hoặc tài khoản đang phải chờ".
 - **Bước chờ không còn** (hết hạn, bị đẩy ra, tài khoản đổi): không tính lần sai cho ai, về ô mật khẩu với câu giải thích. Đổi hay đặt lại mật khẩu, khoá người và gỡ mã đều xoá bước chờ.
@@ -162,7 +164,7 @@ Một người có tối đa 3 bước chờ; bước mới đẩy bước cũ n
 
 ### 3.3 TLS cho web và CA giới hạn tên (ticket 49)
 
-**Cấu hình:** `api.tls_cert`, `api.tls_key`, cùng nghĩa với `ingest.*`. Trống cả hai thì `api` chỉ nghe loopback (T-21). Có thì TLS 1.2 trở lên, cùng bộ mật mã với `ingest`.
+**Cấu hình:** `api.tls_cert`, `api.tls_key`, cùng nghĩa với `ingest.*`. Trống cả hai thì `api` chỉ nghe loopback (T-21). Có thì TLS 1.2 trở lên, cùng bộ mật mã với `ingest`. Tệp khoá mà tài khoản khác trên máy đọc được (quyền có bit nào cho nhóm hay người khác) thì tiến trình không khởi động, lỗi nói `chmod 600`; cửa nhận từ nay cũng vậy, vì hai bên đọc cặp chứng chỉ bằng cùng một hàm. Cổng mở được ra mạng nên số kết nối có trần như mỗi cửa nhận (`platform/connlimit`, nằm dưới TLS).
 
 **`Host`:** có TLS thì hợp lệ là tên loopback **hoặc** một tên trong chứng chỉ (`leaf.VerifyHostname`, đúng cả IP). Không TLS thì như cũ.
 
@@ -170,9 +172,11 @@ Một người có tối đa 3 bước chờ; bước mới đẩy bước cũ n
 
 **CA:** `certs_ca <thư mục> <tổ chức> <tên…>` thêm `nameConstraints=critical` với **cả** DNS và IP (chỉ có DNS thì IP không bị giới hạn). CA cấp thêm chứng chỉ client cho syslog TLS; chúng chỉ có CN, mà Go không xét giới hạn tên trên CN.
 
-`setup.sh --name may-siem --ip 192.168.1.10` ghi các tên vào `certs/names` (luôn có `localhost`, `127.0.0.1`, `::1`, tên máy) và, khi có `--name` hoặc `--ip`, đặt `api.tls_cert`. Một chứng chỉ lá dùng cho cả ba cổng.
+`setup.sh --name may-siem --ip 192.168.1.10` ghi các tên vào `certs/names` (luôn có `localhost`, `127.0.0.1`, `::1`, tên máy) và, khi có `--name` hoặc `--ip`, đặt `api.tls_cert`, `api.tls_key` và `api.listen_addr: ":8087"` (mọi địa chỉ). Một chứng chỉ lá dùng cho cả ba cổng. Trên một bản cài đã có CA mà tên mới không nằm trong `certs/names`, `setup.sh` dừng và chỉ sang `renew-ca.sh`, vì tệp đã có không bao giờ bị ghi đè.
 
-**Thay CA ở bản cài cũ** (`renew-ca.sh`, một lệnh, không mất dòng):
+Cổng web chỉ chào HTTP/1.1, cùng lý do với cửa nhận: hạn ghi đặt theo từng luồng. `api` bọc listener bằng `tls.NewListener` thay vì gọi `ServeTLS`, vì `ServeTLS` tự bật HTTP/2.
+
+**Thay CA ở bản cài cũ** (`renew-ca.sh`, một lệnh, không mất dòng; `siem-go` và PostgreSQL phải đang chạy):
 
 ```text
 1. CA mới (khoá mới) và lá mới trong thư mục tạm; CA cũ để lại cạnh đó.
@@ -182,11 +186,11 @@ Một người có tối đa 3 bước chờ; bước mới đẩy bước cũ n
 4. ca.crt = chỉ CA mới; khởi động lại Vector. Xoá khoá CA cũ.
 ```
 
-Có chứng chỉ client do CA cũ cấp thì bước 4 giữ CA cũ trong `client_ca` riêng và in cảnh báo.
+CA mới và lá mới nằm ở `certs/renew/` tới khi xong, cùng bản chụp CA cũ: hỏng ở bước nào thì chạy lại đúng lệnh đó, và không có tên mới nào được thêm giữa chừng. Còn chứng chỉ client chưa thu hồi thì bước 3 viết `certs/public/client-ca.crt` gồm CA mới và CA cũ, trỏ `ingest.client_ca` vào đó trước khi tạo lại `siem-go`, và in cảnh báo.
 
-`compose.yaml` hôm nay gắn **từng tệp** `ca.crt`, `ingest.crt` vào container. Đổi tệp bằng đổi tên thì container vẫn thấy tệp cũ (inode cũ), nên mục 3.4 không chạy được. Đổi sang gắn một thư mục `certs/public/` chỉ có chứng chỉ, không có khoá nào.
+`compose.yaml` hôm nay gắn **từng tệp** `ca.crt`, `ingest.crt` vào container. Đổi tệp bằng đổi tên thì container vẫn thấy tệp cũ (inode cũ), nên mục 3.4 không chạy được. Đổi sang gắn một thư mục `certs/public/` chỉ có chứng chỉ, không có khoá nào (`create_host_path: false`, để thiếu thư mục là lỗi chứ Docker không tạo thư mục rỗng của root). `certs/ca.crt` và `certs/ingest.crt` còn lại dưới dạng liên kết tương đối trỏ vào `public/`, nên lệnh cũ và bản triển khai cũ vẫn đọc được. Bản cài có sẵn được `missing-secrets.sh` chuyển khi lên bản mới, CA giữ nguyên.
 
-`siemctl query` gọi REST: thêm `SIEM_API_CA_FILE` và `-ca`; tự dùng `https` khi cấu hình có `api.tls_cert`; `siemctl.sh` của bản cài đặt sẵn.
+`siemctl query` gọi REST: thêm `SIEM_API_CA_FILE` và `-ca`; tự dùng `https` khi cấu hình có `api.tls_cert`, và đổi "mọi địa chỉ" thành `localhost` hay `127.0.0.1`; `compose.yaml` đặt sẵn biến cho `siemctl` của bản cài. CA chỉ tin được khi nêu: không nêu thì dùng kho của hệ điều hành, và không có cách tắt kiểm.
 
 ### 3.4 Đổi chứng chỉ không khởi động lại (ticket 50, trả TD-28)
 
@@ -624,6 +628,7 @@ GRANT SELECT ON siem.audit_export TO siem_api;
 | Thuộc tính vỏ của một bản ghi | 256 cái, 64 KiB | cắt, `envelope_error` |
 | Thuộc tính vỏ của cả lô | 32 MiB (phần vỏ dùng chung nhân theo số bản ghi) | bản ghi sau không còn thuộc tính, `envelope_error` |
 | Giá trị lồng của một thân OTLP | 1.000.000 (message protobuf hay đối tượng JSON); `AnyValue` 100 tầng | 413; 400 |
+| Kết nối cùng lúc ở cổng web và API | 1.024, tính cả kết nối đang bắt tay | kết nối sau chờ ở hàng đợi của hệ điều hành (T-22) |
 | Dải địa chỉ khai | 1.024; không rộng hơn `/8`, `/32` | từ chối lúc khai |
 | Địa chỉ lạ được nhớ | 100 | bỏ địa chỉ cũ nhất |
 | Gói UDP | 65.527 byte | — |
@@ -684,6 +689,9 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 | Đoán mã không giới hạn bằng cách xen mật khẩu | `TestTOTP_PasswordDoesNotResetCount_T61` | 47 |
 | Không báo lệch giờ cho mã tương lai | `TestTOTP_FutureCodeNotRevealed` | 47 |
 | CA không ký được tên lạ | `TestCA_CannotSignOtherNames` chạy `certs.sh` thật rồi kiểm bằng `crypto/x509` | 49 |
+| Thay CA không lúc nào làm bên gửi mất tin | `TestRenewCA_SendersKeepTrust_T64` chạy `renew-ca.sh` thật với compose giả, hỏi `openssl verify` sau mỗi bước | 49 |
+| Gia hạn lá bằng cách xoá tệp vẫn chạy khi tệp là liên kết | `TestSetup_LeafRenewal` | 49 |
+| Cổng web không nhận quá trần kết nối | `TestAPI_ConnectionLimit_T22` | 49 |
 | Hai yêu cầu cùng làm mới | `TestOIDC_ConcurrentRefreshKeepsSession` với nhà cung cấp giả xoay token | 53 |
 | Địa chỉ IPv4-mapped khớp dải IPv4, dải hẹp nhất thắng | `TestUDP_NarrowestWins`, `TestAddressIndex_NarrowestWins` | 57 |
 | Địa chỉ lạ bị đóng, đếm, nhớ có trần | `TestSyslogTCP_UndeclaredAddress_T35`, `TestUndeclared_Bounded_T35`, `TestStore_Undeclared_T35` | 57 |

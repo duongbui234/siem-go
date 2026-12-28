@@ -4,7 +4,8 @@
 // phiên đăng nhập; phạm vi nguồn của họ đi vào mọi câu đọc và đổi cảnh báo.
 //
 // Đây là biên tin cậy B2: chưa biết là ai thì không biết đường dẫn hay tham số có đúng không. Trước cả việc hỏi là
-// ai, yêu cầu phải mang Host loopback và không được là yêu cầu do trang khác gửi (T-49).
+// ai, yêu cầu phải mang Host của bản cài (loopback, hay tên trong chứng chỉ khi có TLS) và không được là yêu cầu do
+// trang khác gửi (T-49).
 package api
 
 import (
@@ -121,7 +122,10 @@ type HandlerConfig struct {
 	Session func(r *http.Request) (auth.Principal, error)
 	// Web là phần trang trình duyệt; nil thì cổng chỉ có REST.
 	Web Web
-	Log *slog.Logger
+	// CertCovers báo chứng chỉ TLS đang dùng của cổng có mang tên máy hay địa chỉ IP này không (không cổng, không ngoặc).
+	// nil: cổng không có TLS, chỉ nhận Host loopback. Gọi từ goroutine của yêu cầu.
+	CertCovers func(host string) bool
+	Log        *slog.Logger
 	// Seconds nhận thời lượng mỗi yêu cầu theo nhãn code và route; nil thì không đo.
 	Seconds prometheus.ObserverVec
 	// CursorKey ký con trỏ phân trang; rỗng thì sinh ngẫu nhiên, con trỏ chết cùng tiến trình.
@@ -154,6 +158,7 @@ type Handler struct {
 	session       func(*http.Request) (auth.Principal, error) // không nil
 	passive       func(*http.Request) (auth.Principal, error) // như session nhưng không kéo dài phiên; không nil
 	web           Web                                         // nil: chỉ có REST
+	certCovers    func(string) bool                           // nil: cổng không có TLS
 	origins       *http.CrossOriginProtection
 	log           *slog.Logger
 	seconds       prometheus.ObserverVec
@@ -218,6 +223,8 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		cursors:  cursorCodec{key: cfg.CursorKey},
 		ready:    cfg.Ready,
 		storeUp:  cfg.StoreUp,
+
+		certCovers: cfg.CertCovers,
 	}
 	if h.storeUp == nil {
 		h.storeUp = func(bool) {}
@@ -531,11 +538,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	res := &response{ResponseWriter: w, status: http.StatusOK, route: "none"}
 	switch {
-	case !loopbackHost(r.Host):
-		// Trang lạ trỏ DNS của nó về 127.0.0.1 thì Origin của nó khớp Host, nên phép kiểm dưới không thấy (T-49).
+	case !h.ownHost(r.Host):
+		// Trang lạ trỏ DNS của nó về máy này thì Origin của nó khớp Host, nên phép kiểm dưới không thấy (T-49).
+		detail := "Use localhost or a loopback address"
+		if h.certCovers != nil {
+			detail = "Use localhost, a loopback address, or a name or address that the server certificate carries"
+		}
 		h.reply(res, r, nil, &apiError{
 			status: http.StatusMisdirectedRequest, kind: contract.ProblemWrongHost,
-			title: "Wrong host", detail: "Use localhost or a loopback address",
+			title: "Wrong host", detail: detail,
 		})
 	case h.origins.Check(r) != nil:
 		h.reply(res, r, nil, &apiError{
@@ -558,9 +569,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 const contentSecurityPolicy = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; " +
 	"form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
-// loopbackHost cho biết header Host chỉ tên máy này: localhost, *.localhost hay một địa chỉ loopback, có hay không có
-// cổng. api chưa có TLS và chỉ nghe loopback, nên tên nào khác đều là có ai đó trỏ tới đây.
-func loopbackHost(hostport string) bool {
+// ownHost cho biết header Host, có hay không có cổng, có gọi đúng bản cài này không: localhost, *.localhost, một địa
+// chỉ loopback, hay (khi cổng có TLS) một tên, địa chỉ mà chứng chỉ đang dùng mang. Danh sách lấy từ chứng chỉ chứ
+// không từ cấu hình riêng, để hai thứ không bao giờ lệch nhau: tên nào trình duyệt vào được mà không báo lỗi thì cổng
+// nhận (T-49).
+func (h *Handler) ownHost(hostport string) bool {
 	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
 		host = strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]")
@@ -569,8 +582,10 @@ func loopbackHost(hostport string) bool {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
-	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.IsLoopback() && ip.Zone() == ""
+	if ip, err := netip.ParseAddr(host); err == nil && ip.IsLoopback() && ip.Zone() == "" {
+		return true
+	}
+	return h.certCovers != nil && host != "" && h.certCovers(host)
 }
 
 // reply ghi phản hồi: thân JSON của 200, hay problem+json. Client đã đi thì không ghi gì và tính

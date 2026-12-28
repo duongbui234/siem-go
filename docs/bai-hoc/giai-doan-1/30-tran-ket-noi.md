@@ -2,7 +2,7 @@
 
 ## 1. Ticket này làm gì
 
-Trước ticket này cửa syslog nhận bao nhiêu kết nối cũng được. Mỗi kết nối, kể cả chưa bắt tay xong, giữ một goroutine, bộ đệm đọc 64 KiB và trạng thái TLS, nên ai nối được tới cổng 6514 và mở đủ nhiều là làm cạn bộ nhớ của `ingest` (TD-29). Ticket này cho cửa syslog trần 1.024 kết nối, dùng lại đúng đoạn mã đã chặn cửa HTTP, nay nằm ở `internal/ingest/limit.go`.
+Trước ticket này cửa syslog nhận bao nhiêu kết nối cũng được. Mỗi kết nối, kể cả chưa bắt tay xong, giữ một goroutine, bộ đệm đọc 64 KiB và trạng thái TLS, nên ai nối được tới cổng 6514 và mở đủ nhiều là làm cạn bộ nhớ của `ingest` (TD-29). Ticket này cho cửa syslog trần 1.024 kết nối, dùng lại đúng đoạn mã đã chặn cửa HTTP, nay nằm ở `internal/platform/connlimit` (ticket 49 của giai đoạn 3A dời nó ra đó, để cổng web và API dùng cùng).
 
 ```sh
 make lab-up
@@ -16,7 +16,7 @@ Kết nối quá trần **không bị từ chối**. TCP vẫn nối được, v
 Trần là 2. Ba nguồn A, B, C nối tới.
 
 ```go
-func (l *limitListener) Accept() (net.Conn, error) {
+func (l *listener) Accept() (net.Conn, error) {
 	select {
 	case l.slots <- struct{}{}:   // A: kênh 0/2 → 1/2, đi tiếp
 	                              // B: 1/2 → 2/2, đi tiếp
@@ -29,14 +29,14 @@ func (l *limitListener) Accept() (net.Conn, error) {
 		<-l.slots                 // không có kết nối thì trả chỗ ngay
 		return nil, err
 	}
-	return &limitConn{Conn: c, release: sync.OnceFunc(func() { <-l.slots })}, nil
+	return &conn{Conn: c, release: sync.OnceFunc(func() { <-l.slots })}, nil
 }
 ```
 
 A đóng:
 
 ```go
-func (c *limitConn) Close() error {
+func (c *conn) Close() error {
 	defer c.release()     // kênh 2/2 → 1/2; câu gửi đang chặn của C chạy được, kênh lại 2/2
 	return c.Conn.Close() // chạy trước release, vì release được defer
 }
@@ -48,24 +48,24 @@ Listener này được bọc **dưới** TLS:
 
 ```go
 func (g *Gateway) syslogListener(l net.Listener) net.Listener {
-	return tls.NewListener(newLimitListener(l, g.syslogLimit), g.syslogTLS)
+	return tls.NewListener(connlimit.Listener(l, g.syslogLimit), g.syslogTLS)
 }
-// l                       net.Listener, trả *net.TCPConn
-// newLimitListener(l, …)  trả *limitConn bọc *net.TCPConn
-// tls.NewListener(…)      trả *tls.Conn bọc *limitConn   ← serve đòi đúng kiểu này
+// l                          net.Listener, trả *net.TCPConn
+// connlimit.Listener(l, …)   trả *connlimit.conn bọc *net.TCPConn
+// tls.NewListener(…)         trả *tls.Conn bọc *connlimit.conn   ← serve đòi đúng kiểu này
 ```
 
-`serve` đóng `*tls.Conn`, `tls.Conn` đóng thứ nó bọc, là `limitConn`, và chỗ được trả. Trần nằm dưới nên kết nối đang bắt tay đã được tính. Bắt tay có hạn 10 giây, nên kết nối mở rồi im giữ chỗ nhiều nhất 10 giây. Lúc tắt, `ctx` huỷ làm bắt tay và vòng đọc dừng, còn `Close` của listener đánh thức `Accept` đang chờ chỗ.
+`serve` đóng `*tls.Conn`, `tls.Conn` đóng thứ nó bọc, là `conn` của `connlimit`, và chỗ được trả. Trần nằm dưới nên kết nối đang bắt tay đã được tính. Bắt tay có hạn 10 giây, nên kết nối mở rồi im giữ chỗ nhiều nhất 10 giây. Lúc tắt, `ctx` huỷ làm bắt tay và vòng đọc dừng, còn `Close` của listener đánh thức `Accept` đang chờ chỗ.
 
 ## 3. Khái niệm Go mới
 
 **Semaphore bằng kênh có đệm.** Kênh `chan struct{}` sức chứa n: gửi là lấy một chỗ, nhận là trả. Gửi vào kênh đầy thì chặn. `struct{}` không tốn byte nào vì ta chỉ cần đếm. Ở TypeScript bạn sẽ viết một `class Semaphore` với hàng đợi Promise, hay dùng `p-limit`; ở Go kênh đã là thứ đó. Vì đây là câu `select`, nó chờ được cùng lúc hai việc: có chỗ, hoặc đang tắt.
 
-**Bọc một interface bằng cách nhúng.** `limitListener` nhúng `net.Listener`:
+**Bọc một interface bằng cách nhúng.** `listener` của gói `connlimit` nhúng `net.Listener`:
 
 ```go
-type limitListener struct {
-	net.Listener // nhúng: mọi phương thức của listener gốc thành của limitListener
+type listener struct {
+	net.Listener // nhúng: mọi phương thức của listener gốc thành của listener
 	slots  chan struct{}
 	closed chan struct{}
 }
@@ -89,7 +89,7 @@ Cùng gốc đó ở ca tắt: client đang chờ có thể được nhận trư
 
 ## 4. Vì sao không làm cách khác
 
-**Một trần chung 1.024 cho cả hai cửa.** Đơn giản hơn để giải thích, nhưng kẻ mở 1.024 kết nối syslog không cần chứng chỉ nào sẽ làm cửa HTTP hết chỗ luôn. Nên mỗi cửa một `limitListener`.
+**Một trần chung 1.024 cho cả hai cửa.** Đơn giản hơn để giải thích, nhưng kẻ mở 1.024 kết nối syslog không cần chứng chỉ nào sẽ làm cửa HTTP hết chỗ luôn. Nên mỗi cửa một `connlimit.Listener` riêng, và cổng web cũng vậy.
 
 **Đóng ngay kết nối quá trần.** Nguồn syslog thấy lỗi và thử lại liên tục, tốn cả hai bên. Để nó chờ ở hàng đợi thì nó tự vào khi có chỗ.
 
@@ -99,7 +99,7 @@ Cùng gốc đó ở ca tắt: client đang chờ có thể được nhận trư
 
 ## 5. Thử làm hỏng
 
-Đảo thứ tự bọc trong `syslogListener` thành `newLimitListener(tls.NewListener(l, g.syslogTLS), g.syslogLimit)`:
+Đảo thứ tự bọc trong `syslogListener` thành `connlimit.Listener(tls.NewListener(l, g.syslogTLS), g.syslogLimit)`:
 
 ```text
 server_test.go:420: kết nối thứ hai được nhận khi trần là 1
@@ -107,7 +107,7 @@ level=ERROR msg="listener returned non-tls connection" addr=127.0.0.1:48724
 gateway_integration_test.go:678: kết nối 1: EOF
 ```
 
-`serve` nhận `*limitConn` thay vì `*tls.Conn`, ép kiểu hỏng, đóng luôn. Không kết nối syslog nào dùng được, mà mã vẫn biên dịch sạch.
+`serve` nhận kết nối của `connlimit` thay vì `*tls.Conn`, ép kiểu hỏng, đóng luôn. Không kết nối syslog nào dùng được, mà mã vẫn biên dịch sạch.
 
 Thay `sync.OnceFunc(func() { <-l.slots })` bằng `func() { <-l.slots }`, rồi chạy `go test ./internal/ingest/ -run HalfHandshake`:
 

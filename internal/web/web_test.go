@@ -599,3 +599,77 @@ func TestNew_RequiresDependencies(t *testing.T) {
 		}
 	}
 }
+
+// TestWeb_CookieOverTLS_T49: cổng chạy TLS thì cookie phiên tên __Host-…, có Secure, nên trình duyệt không bao giờ gửi
+// nó qua http và không trang nào ở tên con ghi đè được nó; cookie không có tiền tố thì không được đọc. Cả cookie bỏ
+// phiên lúc đăng xuất cũng phải đủ thuộc tính: trình duyệt bỏ qua một Set-Cookie __Host- thiếu Secure, tức đăng xuất
+// mà phiên vẫn nằm lại trong trình duyệt. Không có TLS thì tên như cũ và không Secure, để http://localhost dùng được.
+// Cookie của bước chờ mã hai lớp theo cùng luật: token trong đó kèm một mã đúng thì đổi ra phiên.
+func TestWeb_CookieOverTLS_T49(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name         string
+		secure       bool
+		want, refuse string
+	}{
+		{name: "TLS", secure: true, want: "__Host-" + cookie, refuse: cookie},
+		{name: "http trên loopback", want: cookie, refuse: "__Host-" + cookie},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}}
+			site, err := web.New(web.Config{
+				Sources: noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+				Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}), Exceptions: noExceptions(),
+				Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
+				InstallID: install, Secure: tt.secure, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, err := api.NewHandler(api.HandlerConfig{Web: site, Alerts: emptyStore{}, Triage: emptyStore{}, Denials: noDenials{}, Log: slog.New(slog.DiscardHandler)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// check xét mọi thuộc tính của cookie duy nhất trong một phản hồi.
+			check := func(t *testing.T, w *httptest.ResponseRecorder, deleting bool) {
+				t.Helper()
+				c := w.Result().Cookies()
+				if len(c) != 1 || c[0].Name != tt.want || c[0].Secure != tt.secure || !c[0].HttpOnly || c[0].Path != "/" ||
+					c[0].Domain != "" || c[0].SameSite != http.SameSiteLaxMode || (c[0].MaxAge < 0) != deleting {
+					t.Errorf("Set-Cookie = %q", w.Header().Values("Set-Cookie"))
+				}
+			}
+			check(t, serve(h, request(t, http.MethodPost, "/login", credentials(""))), false)
+
+			with := func(name string) func(*http.Request) {
+				return func(r *http.Request) {
+					r.AddCookie(&http.Cookie{Name: name, Value: "token-cu"}) //nolint:gosec // G124: cookie của yêu cầu
+				}
+			}
+			if w := serve(h, request(t, http.MethodGet, "/me", nil, with(tt.want))); w.Code != http.StatusOK {
+				t.Errorf("phiên trong cookie %s = %d, muốn 200", tt.want, w.Code)
+			}
+			if w := serve(h, request(t, http.MethodGet, "/me", nil, with(tt.refuse))); w.Code != http.StatusSeeOther {
+				t.Errorf("phiên trong cookie %s = %d, muốn chuyển tới đăng nhập", tt.refuse, w.Code)
+			}
+			check(t, serve(h, request(t, http.MethodPost, "/logout", url.Values{}, with(tt.want))), true)
+
+			// Tài khoản có mã hai lớp: đăng nhập chỉ đặt cookie bước chờ, chưa đặt cookie phiên.
+			prefix := strings.TrimSuffix(tt.want, cookie)
+			want, refuse := prefix+stepCookie, strings.TrimSuffix(tt.refuse, cookie)+stepCookie
+			f.pending = "buoc-1"
+			w := serve(h, request(t, http.MethodPost, "/login", credentials("")))
+			if c := w.Result().Cookies(); len(c) != 1 || c[0].Name != want || c[0].Secure != tt.secure || !c[0].HttpOnly ||
+				c[0].Path != "/" || c[0].Domain != "" {
+				t.Errorf("Set-Cookie của bước chờ = %q, muốn %s", w.Header().Values("Set-Cookie"), want)
+			}
+			if w := serve(h, request(t, http.MethodGet, "/login/code", nil, with(want))); w.Code != http.StatusOK {
+				t.Errorf("bước chờ trong cookie %s = %d, muốn 200", want, w.Code)
+			}
+			if w := serve(h, request(t, http.MethodGet, "/login/code", nil, with(refuse))); w.Code != http.StatusSeeOther {
+				t.Errorf("bước chờ trong cookie %s = %d, muốn chuyển tới đăng nhập", refuse, w.Code)
+			}
+		})
+	}
+}

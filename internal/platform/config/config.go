@@ -241,10 +241,14 @@ type Ingest struct {
 // API cấu hình target api. PostgresDSN và install.key bắt buộc khi chạy target này: thiếu thì target báo lỗi ở New,
 // tiến trình không khởi động.
 type API struct {
-	// ListenAddr là host:port của REST, mặc định 127.0.0.1:8086 (plan.md mục 7). HTTP không TLS và
-	// khoá API đi ở dạng rõ, nên chỉ nhận localhost hay địa chỉ loopback (T-25). Cổng bận thì target
-	// không khởi động.
+	// ListenAddr là host:port của REST và trang web, mặc định 127.0.0.1:8086 (plan.md mục 7). Có TLSCert và
+	// TLSKey thì cổng chạy TLS và nghe đâu cũng được; không có thì mật khẩu và khoá API đi ở dạng rõ, nên chỉ nhận
+	// localhost hay địa chỉ loopback (T-21, T-25). Cổng bận thì target không khởi động.
 	ListenAddr string `koanf:"listen_addr"`
+	// TLSCert, TLSKey là chứng chỉ và khoá PEM của cổng này, cùng nghĩa với ingest.tls_cert, ingest.tls_key (LLD 10
+	// mục 3.3); bản cài một máy dùng chung một cặp. Khai cả hai hoặc không khai gì. Khoá chỉ chủ sở hữu được đọc.
+	TLSCert string `koanf:"tls_cert"`
+	TLSKey  string `koanf:"tls_key"`
 	// Token là token tĩnh đã bỏ (khoá API thay nó, LLD 08 mục 3.1). Trường còn lại để bản cài cũ còn khai nó vẫn lên
 	// được bản mới, và api in một dòng nhắc gỡ.
 	Token logging.Secret `koanf:"token"`
@@ -398,6 +402,9 @@ const (
 	// trong ps.
 	EnvAPIURL = "SIEM_API_URL"
 	EnvAPIKey = "SIEM_API_KEY" //nolint:gosec // G101: tên biến, không phải khoá
+	// EnvAPICAFile là tệp PEM của CA mà `siemctl query` tin khi gọi REST qua https. Không phải khoá cấu hình: nó là
+	// đường dẫn ở máy chạy lệnh, không phải ở máy chạy api.
+	EnvAPICAFile = "SIEM_API_CA_FILE"
 )
 
 // UnknownEnv trả tên các biến SIEM_* trong env (dạng "KEY=value") mà không chương trình nào của
@@ -406,7 +413,7 @@ const (
 // tên service. Chỉ trả tên, không bao giờ giá trị: biến gõ sai có thể đang mang mật khẩu.
 func UnknownEnv(env []string) []string {
 	// Biến có người đọc mà không phải khoá cấu hình: các biến của riêng siemctl, và thư mục tệp bí mật.
-	elsewhere := []string{EnvClickHouseAdminUser, EnvClickHouseAdminPassword, EnvPostgresAdminDSN, EnvOperator, EnvSecretsDir, EnvAPIURL, EnvAPIKey}
+	elsewhere := []string{EnvClickHouseAdminUser, EnvClickHouseAdminPassword, EnvPostgresAdminDSN, EnvOperator, EnvSecretsDir, EnvAPIURL, EnvAPIKey, EnvAPICAFile}
 	var unknown []string
 	for _, kv := range env {
 		name, _, ok := strings.Cut(kv, "=")
@@ -456,6 +463,8 @@ var envKeys = map[string]string{
 	"SIEM_INGEST_SYSLOG_TCP_ADDR":   "ingest.syslog_tcp_addr",
 
 	"SIEM_API_LISTEN_ADDR":  "api.listen_addr",
+	"SIEM_API_TLS_CERT":     "api.tls_cert",
+	"SIEM_API_TLS_KEY":      "api.tls_key",
 	"SIEM_API_TOKEN":        "api.token",
 	"SIEM_API_POSTGRES_DSN": "api.postgres_dsn",
 
@@ -672,10 +681,19 @@ func (c Config) validate() error {
 	case q > 0 && total > 0 && total/2 < q: // chia thay vì nhân đôi để không tràn số
 		errs = append(errs, fmt.Errorf("ingest.total_queue_bytes %d: must be at least twice ingest.queue_bytes %d, or one source can fill it", total, q))
 	}
+	apiCert, apiKey := c.API.TLSCert != "", c.API.TLSKey != ""
+	switch {
+	case apiCert && !apiKey:
+		errs = append(errs, errors.New("api.tls_key: must be set together with api.tls_cert"))
+	case apiKey && !apiCert:
+		errs = append(errs, errors.New("api.tls_cert: must be set together with api.tls_key"))
+	}
 	if host, _, err := net.SplitHostPort(c.API.ListenAddr); err != nil {
 		errs = append(errs, fmt.Errorf("api.listen_addr %q: want host:port", c.API.ListenAddr))
-	} else if !loopback(host) {
-		errs = append(errs, fmt.Errorf("api.listen_addr %q: the API has no TLS yet and only listens on localhost or a loopback address", c.API.ListenAddr))
+	} else if (!apiCert || !apiKey) && !loopback(host) {
+		// Không có TLS thì mật khẩu, cookie phiên và khoá API đi trên dây ở dạng rõ, nên chỉ được nghe trên chính
+		// máy (T-21).
+		errs = append(errs, fmt.Errorf("api.listen_addr %q: without api.tls_cert and api.tls_key the API only listens on localhost or a loopback address", c.API.ListenAddr))
 	}
 	if !topicPrefixRe.MatchString(c.Kafka.TopicPrefix) {
 		errs = append(errs, fmt.Errorf("kafka.topic_prefix %q: want at most 64 characters of A-Z a-z 0-9 . _ -", c.Kafka.TopicPrefix))

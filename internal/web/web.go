@@ -171,6 +171,8 @@ type Config struct {
 	Health Health
 	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
 	InstallID uuid.UUID
+	// Secure là true khi cổng chạy TLS: cookie mang tiền tố __Host- và cờ Secure (LLD 10 mục 3.3).
+	Secure bool
 	// Metrics nhận siem_login_total.
 	Metrics prometheus.Registerer
 	Log     *slog.Logger
@@ -194,6 +196,7 @@ type Site struct {
 	log        *slog.Logger
 	cookie     string // tên cookie phiên
 	step       string // tên cookie của bước chờ mã hai lớp
+	secure     bool   // cổng chạy TLS
 	logins     *prometheus.CounterVec
 	pages      pages
 	assets     map[string]asset // tên tệp dưới /static/
@@ -239,17 +242,23 @@ func New(cfg Config) (*Site, error) {
 	return &Site{
 		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, audits: cfg.History, chain: cfg.Chain, people: cfg.People, channels: cfg.Channels,
 		searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, healthDesk: cfg.Health, log: cfg.Log,
-		cookie: cookieName(cfg.InstallID), step: stepCookieName(cfg.InstallID), logins: logins, pages: p, assets: a,
+		cookie: cookieName("siem_session", cfg.InstallID, cfg.Secure), step: cookieName("siem_step", cfg.InstallID, cfg.Secure),
+		secure: cfg.Secure, logins: logins, pages: p, assets: a,
 	}, nil
 }
 
-// cookieName trả tên cookie phiên của một bản cài. Trình duyệt không tách cookie theo cổng (RFC 6265 mục 8.5): lab ở
-// 8086 và bản cài hằng ngày ở 8087 cùng là localhost, chung tên thì đăng nhập bên này là văng bên kia.
-func cookieName(install uuid.UUID) string { return "siem_session_" + install.String()[:8] }
-
-// stepCookieName trả tên cookie của bước chờ mã, tách theo bản cài cùng lý do như cookieName. Tên riêng để một token
-// bước chờ không bao giờ bị đọc như token phiên.
-func stepCookieName(install uuid.UUID) string { return "siem_step_" + install.String()[:8] }
+// cookieName trả tên đầy đủ của một cookie của bản cài: <base>_<tám ký tự đầu mã bản cài>. Trình duyệt không tách
+// cookie theo cổng (RFC 6265 mục 8.5): lab ở 8086 và bản cài hằng ngày ở 8087 cùng là localhost, chung tên thì đăng nhập
+// bên này là văng bên kia. Cổng chạy TLS thì thêm tiền tố __Host-: trình duyệt chỉ nhận cookie tên đó khi nó có Secure,
+// Path=/ và không có Domain, nên một tên con hay một trang http không ghi đè được nó (T-49). Mọi cookie của phần trang
+// lấy tên ở đây và ghi bằng writeCookie.
+func cookieName(base string, install uuid.UUID, secure bool) string {
+	name := base + "_" + install.String()[:8]
+	if secure {
+		return "__Host-" + name
+	}
+	return name
+}
 
 // Routes cài api.Web: bảng đường của các trang (LLD 07 mục 3.7).
 func (s *Site) Routes() []api.Route {
@@ -359,22 +368,25 @@ func (s *Site) Check(ctx context.Context) error {
 	return nil
 }
 
-// setCookie ghi cookie phiên; maxAge âm là bỏ cookie.
+// setCookie ghi cookie phiên. maxAge âm là bỏ cookie.
 func (s *Site) setCookie(w http.ResponseWriter, value string, maxAge int) {
-	writeCookie(w, s.cookie, value, maxAge)
+	s.writeCookie(w, s.cookie, value, maxAge)
 }
 
-// setStep ghi cookie của bước chờ mã; maxAge âm là bỏ cookie.
+// setStep ghi cookie của bước chờ mã hai lớp, tên riêng để một token chờ mã không bao giờ được đọc như phiên;
+// maxAge âm là bỏ cookie.
 func (s *Site) setStep(w http.ResponseWriter, value string, maxAge int) {
-	writeCookie(w, s.step, value, maxAge)
+	s.writeCookie(w, s.step, value, maxAge)
 }
 
-// writeCookie là chỗ duy nhất ghi cookie, nên mọi cookie cùng một bộ thuộc tính. Không đặt Secure vì api chưa có TLS và
-// chỉ nghe loopback. SameSite=Lax chặn cookie đi theo form của trang khác; phần "cùng trang mà khác cổng" do
-// CrossOriginProtection chặn.
-func writeCookie(w http.ResponseWriter, name, value string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: chưa có TLS; api chỉ nghe loopback (T-25)
-		Name: name, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+// writeCookie ghi một cookie của phần trang, tên lấy từ cookieName; maxAge tính bằng giây, âm là bỏ cookie. Mọi cookie
+// đi qua đây để cùng một bộ thuộc tính: HttpOnly, Path=/, SameSite=Lax (chặn cookie đi theo form của trang khác; phần
+// "cùng trang mà khác cổng" do CrossOriginProtection chặn), và Secure khi cổng chạy TLS. Cổng không có TLS chỉ nghe
+// loopback (T-25), ở đó đặt Secure thì có trình duyệt không lưu cookie. Không đặt HSTS ở đâu cả: nó áp cho cả tên máy,
+// mọi cổng, nên ép https lên dịch vụ khác trên cùng máy.
+func (s *Site) writeCookie(w http.ResponseWriter, name, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure theo cổng; không TLS thì api chỉ nghe loopback (T-25)
+		Name: name, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode,
 	})
 }
 

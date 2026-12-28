@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Bài thử của kiểu một máy trên container thật (LLD 05 mục 3.8, 9): dựng, tạo nguồn, gửi, tìm thấy, tắt
 # êm, `down`, `up`, dữ liệu vẫn còn. Cùng lượt đó kiểm những thứ chỉ thấy được khi đang chạy: bí mật không
-# nằm trong `docker inspect`, tiến trình là uid 65532, Kafka fsync mọi topic, cổng chỉ mở ở loopback.
+# nằm trong `docker inspect`, tiến trình là uid 65532, Kafka fsync mọi topic, cổng chỉ mở ở loopback trừ web đã khai cho máy khác.
 #
 # Rồi đi trọn đường của người vận hành với chỗ lưu ngoài máy (mục 3.10 tới 3.16), trên một SeaweedFS riêng: storage.sh, lên lại, sao lưu,
 # xuất, in phiếu, khôi phục thử.
 #
 #   scripts/single-check.sh          # hoặc make single-check; 2 tới 4 phút, cần Docker, khoảng 3 GB RAM và 8 GB đĩa trống
+#
+# Web của bản thử mở qua TLS (setup.sh --ip), nên trong lúc chạy cổng 18087 nghe trên mọi địa chỉ của máy.
 #
 # Chạy được khi lab và bản cài thật đang chạy: dự án Compose, image, volume, dải mạng và cổng (cộng 10000)
 # đều riêng. Mọi thứ nó tạo mang tên siem-go-single-check, và nó chỉ xoá theo đúng tên đó, ở mọi đường thoát.
@@ -91,7 +93,10 @@ user=$(docker image inspect "$SINGLE_IMAGE" --format '{{.Config.User}}')
 [ "$user" = 65532:65532 ] && ok "image khai uid $user" || bad "uid của image" "thấy '$user', muốn 65532:65532"
 
 # --- Bước cài đặt chạy lại được --------------------------------------------------
-"$root/deploy/single/setup.sh" "$dir" >/dev/null
+# Địa chỉ của máy chủ nhìn từ container: chỗ lưu giả ở cuối bài nghe ở đó, và chứng chỉ của nó do CA của bản cài ký. CA
+# chỉ ký được cho địa chỉ đã khai (T-64), nên khai luôn lúc cài; web vì thế chạy TLS.
+gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+"$root/deploy/single/setup.sh" --ip "$gateway" "$dir" >/dev/null
 sums() { (cd "$dir" && find . -type f -exec sha256sum {} + | sort -k2); }
 before=$(sums)
 "$root/deploy/single/setup.sh" "$dir" >/dev/null
@@ -135,10 +140,11 @@ if grep -qF -- "$(sed -n 2p "$dir/certs/ingest.key")" "$work/inspect.json"; then
 [ "$leaked" -eq 0 ] && ok "không bí mật nào trong docker inspect của năm container"
 docker rm "$(compose --profile cong-cu ps --all --quiet siemctl)" >/dev/null
 
-# siem-go nghe thẳng ở mạng của máy chủ nên Docker không biết cổng của nó: hỏi nhân.
-heard=$(for port in "${ingest##*:}" 16515 "${api##*:}" "${admin##*:}"; do ss -ltnH "sport = :$port" | awk '{ print $4 }'; done | sort | paste -sd' ')
-[ "$heard" = "127.0.0.1:16515 127.0.0.1:18087 127.0.0.1:18445 127.0.0.1:19465" ] \
-  && ok "bốn cổng của siem-go nghe chỉ ở 127.0.0.1" || bad "cổng của siem-go" "thấy '$heard'"
+# siem-go nghe thẳng ở mạng của máy chủ nên Docker không biết cổng của nó: hỏi nhân. Lúc cài đã khai --ip, nên đúng
+# cổng web nghe mọi địa chỉ, ba cổng còn lại thì không. LC_ALL=C để thứ tự không đổi theo ngôn ngữ của máy.
+heard=$(for port in "${ingest##*:}" 16515 "${api##*:}" "${admin##*:}"; do ss -ltnH "sport = :$port" | awk '{ print $4 }'; done | LC_ALL=C sort | paste -sd' ')
+[ "$heard" = "*:18087 127.0.0.1:16515 127.0.0.1:18445 127.0.0.1:19465" ] \
+  && ok "web nghe mọi địa chỉ, ba cổng còn lại của siem-go chỉ ở 127.0.0.1" || bad "cổng của siem-go" "thấy '$heard'"
 ports=$(jq -r '.[].NetworkSettings.Ports // {} | to_entries[] | .value // [] | .[] | .HostIp' "$work/inspect.json" | sort -u)
 [ "$ports" = 127.0.0.1 ] && ok "cổng Docker mở chỉ ở 127.0.0.1" || bad "địa chỉ nghe" "thấy '$ports'"
 
@@ -212,7 +218,7 @@ send lo-mot || die "gửi lần đầu" "cửa nhận không trả 200"
 found lo-mot 3 && ok "gửi 3 dòng, tìm thấy 3" || die "tìm lần đầu" "không đủ sự kiện"
 
 # alerts_code <token>: mã HTTP của GET /v1/alerts khi mang token đó.
-alerts_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H @<(bearer "$1") "http://$api/v1/alerts"; }
+alerts_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$dir/certs/ca.crt" -H @<(bearer "$1") "https://$api/v1/alerts"; }
 printf 'mot mat khau du dai cho bai thu\n' | siemctl user create truc-1 -role analyst -password-stdin >/dev/null 2>"$work/user.log" \
   || die "tạo người trực" "$(cat "$work/user.log")"
 siemctl apikey create script-1 -user truc-1 -perm alerts.read -expires-in 1h >"$work/apikey" 2>"$work/apikey.log" \
@@ -266,7 +272,6 @@ found lo-hai 3 && ok "sau down và up: gửi tiếp bằng token cũ, tìm thấ
 # --- Chỗ lưu ngoài máy ------------------------------------------------------------
 # SeaweedFS đứng thay nhà cho thuê, ở địa chỉ mà cả máy chủ lẫn mọi container tới được, với khoá ngẫu nhiên: kiểu single từ chối các khoá
 # công khai của lab.
-gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
 s3=$gateway:18334
 mkdir -p "$work/s3"
 sed "s/lab-only-s3/$(openssl rand -hex 16)/" "$root/deploy/lab/seaweedfs/s3.json" >"$work/s3/s3.json"

@@ -16,7 +16,9 @@ dir="$root/deploy/lab/certs"
 umask 077 # khoá riêng chỉ chủ sở hữu đọc được
 mkdir -p "$dir/sources"
 
-certs_ca "$dir" "siem-go lab"
+# CA lab cũng bị giới hạn tên như CA của một bản cài, để thử đúng đường mà bản cài đi. CA lab sinh từ trước thì
+# giữ nguyên; xoá deploy/lab/certs rồi chạy lại nếu muốn CA mới.
+certs_ca "$dir" "siem-go lab" localhost ingest.lab seaweedfs 127.0.0.1
 certs_issue "$dir" "$dir/ingest" "/O=siem-go lab/CN=ingest.lab" serverAuth "DNS:localhost,DNS:ingest.lab,IP:127.0.0.1"
 certs_issue "$dir" "$dir/s3" "/O=siem-go lab/CN=s3.lab" serverAuth "DNS:localhost,DNS:seaweedfs,IP:127.0.0.1"
 # Nguồn KHÔNG đọc từ subject (ADR-0023): bảng nguồn tra theo vân tay. Subject chỉ giúp người đọc

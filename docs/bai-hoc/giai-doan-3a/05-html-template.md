@@ -26,7 +26,7 @@ login=truc-1&password=…&next=/me
 
 ```go
 switch {
-case !loopbackHost(r.Host):        // "localhost:8086" là loopback → không vào
+case !h.ownHost(r.Host):           // "localhost:8086" là loopback → không vào
 	// … 421
 case h.origins.Check(r) != nil:    // Origin khớp Host → nil → không vào
 	// … 403
@@ -122,9 +122,9 @@ Dòng `//go:embed` là chỉ thị cho trình biên dịch, phải đứng ngay 
 
 **Dựng vào bộ đệm trước.** `http.ResponseWriter` gửi mã 200 ở lần `Write` đầu tiên, và `ExecuteTemplate` viết từng đoạn một. Viết thẳng vào `w` mà lỗi ở giữa mẫu thì trình duyệt nhận nửa trang với mã 200. `bytes.Buffer` cũng là `io.Writer`, nên đổi đích là xong.
 
-**`http.CrossOriginProtection`** (thư viện chuẩn). Trình duyệt tự gắn `Sec-Fetch-Site` hoặc `Origin` vào yêu cầu; `Check` từ chối yêu cầu đổi dữ liệu đến từ trang khác. Không cần mã CSRF trong từng form như `csurf` của Express. Nó tin vào `Host`, nên mới có thêm phép kiểm `loopbackHost` đứng trước (LLD 07 mục 3.1).
+**`http.CrossOriginProtection`** (thư viện chuẩn). Trình duyệt tự gắn `Sec-Fetch-Site` hoặc `Origin` vào yêu cầu; `Check` từ chối yêu cầu đổi dữ liệu đến từ trang khác. Không cần mã CSRF trong từng form như `csurf` của Express. Nó tin vào `Host`, nên mới có thêm phép kiểm `ownHost` đứng trước (LLD 07 mục 3.1): chỉ nhận loopback, và khi cổng chạy TLS thì thêm tên có trong chứng chỉ ([bài 3A-49](49-x509-gioi-han-ten.md)).
 
-**Cookie.** `http.Cookie` là một struct, `http.SetCookie` ghi nó thành header. `HttpOnly`: JavaScript không đọc được. `SameSite=Lax`: form của trang khác không mang cookie theo. `MaxAge: -1` là bảo trình duyệt bỏ. Tên có tám ký tự đầu của mã bản cài, vì trình duyệt không tách cookie theo cổng: lab ở 8086 và bản cài hằng ngày ở 8087 chung một tên thì đăng nhập bên này là văng bên kia.
+**Cookie.** `http.Cookie` là một struct, `http.SetCookie` ghi nó thành header. `HttpOnly`: JavaScript không đọc được. `SameSite=Lax`: form của trang khác không mang cookie theo. `MaxAge: -1` là bảo trình duyệt bỏ. Tên có tám ký tự đầu của mã bản cài, vì trình duyệt không tách cookie theo cổng: lab ở 8086 và bản cài hằng ngày ở 8087 chung một tên thì đăng nhập bên này là văng bên kia. Khi cổng chạy TLS thì tên có thêm tiền tố `__Host-` và cookie mang `Secure` ([bài 3A-49](49-x509-gioi-han-ten.md)).
 
 Chỗ băm mật khẩu dùng kênh có đệm làm semaphore, đã gặp ở [bài 1-30](../giai-doan-1/30-tran-ket-noi.md). Ở đây thêm `time.NewTimer` trong cùng `select` để chờ có hạn.
 
@@ -143,7 +143,7 @@ Chỗ băm mật khẩu dùng kênh có đệm làm semaphore, đã gặp ở [b
 |---|---|
 | Trong `safeNext`, bỏ điều kiện cấm `\` trước dấu `?` | `TestLogin_NextStaysInside_T49` đỏ: `/\evil.example` được nhận, và cả `/./\evil.example`, thứ `http.Redirect` rút thành `/\evil.example` sau lúc kiểm (`//evil.example` vẫn bị chặn) |
 | Trong `ServeHTTP`, cho nhánh `h.origins.Check(r)` không bao giờ đúng | `TestWeb_CrossSitePost_T49` đỏ: trang khác nhận 303 thay vì 403, đăng nhập bị chạm |
-| Trong `ServeHTTP`, cho nhánh `!loopbackHost(r.Host)` không bao giờ đúng | `TestWeb_ForeignHost_T49` đỏ: `Host: evil.example` đăng nhập được |
+| Trong `ServeHTTP`, cho nhánh `!h.ownHost(r.Host)` không bao giờ đúng | `TestWeb_ForeignHost_T49` đỏ: `Host: evil.example` đăng nhập được |
 | Trong `reserveAttempt`, bỏ điều kiện `retry_at` | `TestLogin_ParallelGuesses_T50` đỏ: cả 100 lần được thử (cần lab) |
 | Trong `withPassword`, bỏ việc xin chỗ băm | `TestLogin_HashFlood_T50` đỏ: đỉnh heap tăng khoảng 1,4 GiB thay vì dưới 200 MiB (cần lab) |
 

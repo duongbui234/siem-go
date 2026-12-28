@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -44,10 +47,12 @@ const (
 
 // queryCommand là một lệnh `siemctl query` đã phân tích xong, chưa gửi gì.
 type queryCommand struct {
-	base     *url.URL
-	key      logging.Secret
-	text     string
-	config   string // tệp cấu hình đã nêu, cho việc nhắc biến lạ
+	base   *url.URL
+	key    logging.Secret
+	text   string
+	config string // tệp cấu hình đã nêu, cho việc nhắc biến lạ
+	// roots là CA tin được khi gọi https, từ -ca hay SIEM_API_CA_FILE; nil thì dùng CA của hệ điều hành.
+	roots    *x509.CertPool
 	stats    bool   // câu có phép gom: chữ "nhóm" thay cho "sự kiện" trong lời nhắc
 	earliest string // RFC 3339; rỗng khi không có -from vì câu tự nêu earliest=
 	latest   string // RFC 3339; rỗng khi không có -to, để api lấy "now" của nó
@@ -59,6 +64,7 @@ func parseQueryCommand(args, env []string, now time.Time) (queryCommand, error) 
 	flags := newFlags("siemctl query")
 	rawURL := flags.String("url", "", "address of the REST API, default SIEM_API_URL, then api.listen_addr of the config")
 	path := flags.String("config", "", "path to the YAML config file, for api.listen_addr")
+	caFile := flags.String("ca", "", "PEM file of the CA that signed the API certificate, default SIEM_API_CA_FILE")
 	from := flags.String("from", "", "start of the time range: RFC 3339, or relative like -15m")
 	to := flags.String("to", "", "end of the time range, default now")
 	if err := parseFlags(flags, args, len(args)); err != nil {
@@ -115,12 +121,55 @@ func parseQueryCommand(args, env []string, now time.Time) (queryCommand, error) 
 		if err != nil {
 			return queryCommand{}, fmt.Errorf("invalid config: %w", err)
 		}
-		address = "http://" + shared.API.ListenAddr
+		address = localAPI(shared.API)
 	}
 	if cmd.base, err = parseAPIURL(address); err != nil {
 		return queryCommand{}, err
 	}
+	if *caFile == "" {
+		*caFile = vars[config.EnvAPICAFile]
+	}
+	if *caFile != "" {
+		if cmd.roots, err = readCA(*caFile); err != nil {
+			return queryCommand{}, err
+		}
+	}
 	return cmd, nil
+}
+
+// localAPI trả địa chỉ để gọi REST của api chạy trên chính máy này, từ cấu hình của nó. Cổng có chứng chỉ thì https.
+// api nghe mọi địa chỉ (":8086", "0.0.0.0:8086") thì gọi qua localhost hay 127.0.0.1: "mọi địa chỉ" không phải địa
+// chỉ để nối tới, và chứng chỉ của bản cài có hai tên đó. Địa chỉ viết sai thì trả nguyên để parseAPIURL báo lỗi.
+func localAPI(c config.API) string {
+	scheme := "http://"
+	if c.TLSCert != "" {
+		scheme = "https://"
+	}
+	host, port, err := net.SplitHostPort(c.ListenAddr)
+	if err != nil {
+		return scheme + c.ListenAddr
+	}
+	switch ip := net.ParseIP(host); {
+	case host == "" || ip != nil && ip.IsUnspecified() && ip.To4() == nil:
+		host = "localhost"
+	case ip != nil && ip.IsUnspecified():
+		host = "127.0.0.1"
+	}
+	return scheme + net.JoinHostPort(host, port)
+}
+
+// readCA đọc tệp PEM thành tập CA riêng, bắt đầu từ rỗng chứ không từ CA của hệ điều hành: đã chỉ đích danh một CA thì
+// chứng chỉ do CA khác ký là sai (cùng nghĩa với archive.ca_file). Lỗi là dùng sai, báo trước khi gửi gì.
+func readCA(path string) (*x509.CertPool, error) {
+	pem, err := os.ReadFile(path) //nolint:gosec // G304: người gõ lệnh chọn tệp
+	if err != nil {
+		return nil, fmt.Errorf("read the CA file: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("CA file %s: no PEM certificate", path)
+	}
+	return pool, nil
 }
 
 // parseAPIURL đọc địa chỉ REST. http chỉ được tới chính máy này: khoá đi ở dạng rõ, nên gửi nó qua mạng bằng http là
@@ -201,9 +250,13 @@ type apiClient struct {
 	key  logging.Secret
 }
 
-// newAPIClient dựng client không đi qua proxy và không theo chuyển hướng: khoá chỉ được tới đúng địa chỉ đã khai.
-func newAPIClient(base *url.URL, key logging.Secret) apiClient {
-	transport := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second}
+// newAPIClient dựng client không đi qua proxy và không theo chuyển hướng: khoá chỉ được tới đúng địa chỉ đã khai. roots
+// là CA tin được khi đi https; nil là CA của hệ điều hành. Kiểm chứng chỉ không bao giờ tắt được.
+func newAPIClient(base *url.URL, key logging.Secret, roots *x509.CertPool) apiClient {
+	transport := &http.Transport{
+		Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second,
+		TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+	}
 	return apiClient{base: base, key: key, http: &http.Client{
 		Transport: transport, Timeout: requestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -346,7 +399,7 @@ func runQuery(ctx context.Context, args, env []string, out, errOut io.Writer) er
 		return &UsageError{Err: err}
 	}
 	warnUnknownEnv(ctx, slog.New(slog.NewTextHandler(errOut, nil)), env)
-	page, err := newAPIClient(cmd.base, cmd.key).search(ctx, cmd)
+	page, err := newAPIClient(cmd.base, cmd.key, cmd.roots).search(ctx, cmd)
 	var p *apiProblem
 	switch {
 	case errors.As(err, &p) && p.Type == contract.ProblemInvalidQuery && p.Position != nil:

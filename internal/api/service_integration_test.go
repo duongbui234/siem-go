@@ -98,6 +98,12 @@ func start(t *testing.T, cfg api.Config) *running {
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
+	return launch(t, svc)
+}
+
+// launch chạy svc đã dựng tới khi nó mở cổng, cho bài cần chỉnh target trước khi chạy; lúc bài xong thì tắt.
+func launch(t *testing.T, svc *api.Service) *running {
+	t.Helper()
 	checker := health.NewChecker(nil)
 	probe := checker.Probe("api")
 	ctx, cancel := context.WithCancel(t.Context())

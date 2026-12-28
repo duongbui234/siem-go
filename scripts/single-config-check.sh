@@ -21,6 +21,9 @@
 #  10. setup.sh từ chối thư mục nằm trong cây mã, không ghi mật khẩu rỗng khi openssl hỏng, và sinh lại
 #      đúng thứ bị mất của chứng chỉ.
 #  11. Bản cài mới mang múi giờ của máy; chạy lại setup.sh không thêm nó vào một bản cài đang chạy (ADR-0048).
+#  12. Container gắn thư mục certs/public, chỉ đọc, không tự tạo; trong đó không có khoá nào. Không có --name, --ip thì
+#      web chỉ nghe 127.0.0.1; có thì chạy TLS và CA ký được đúng các tên đó. Bản cài kiểu cũ được chuyển sang bố cục
+#      mới mà CA giữ nguyên (LLD 10 mục 3.3).
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -183,6 +186,36 @@ search=$(value "$work/cu" SIEM_PASSWORD_SIEM_SEARCH)
   && ok "missing-secrets.sh sinh một mật khẩu riêng cho siem_search, đúng cả hai tên" || bad "missing-secrets.sh" "mật khẩu siem_search sai hay lệch"
 [ "$(head -n "$(wc -l <<<"$before")" "$work/cu/secrets.env")" = "$before" ] && [ "$(stat -c %a "$work/cu/secrets.env")" = 600 ] \
   && ok "missing-secrets.sh giữ nguyên các dòng cũ, tệp vẫn 0600" || bad "missing-secrets.sh" "đổi nội dung cũ hay quyền của secrets.env"
+
+# --- Chứng chỉ và web qua TLS ---
+mounts=$(q '[.services[] | (.volumes // [])[] | select(.source | test("/certs"))
+  | [.type, (.source | sub(".*/certs"; "certs")), .target, (.read_only | tostring), (.bind.create_host_path | tostring)] | join(" ")] | unique | join(";")')
+[ "$mounts" = "bind certs/public /etc/siem-go/certs true false" ] && ok "container chỉ gắn thư mục certs/public, chỉ đọc, không tự tạo"   || bad "gắn chứng chỉ" "thấy '$mounts'"
+public=$(cd "$work/cai/certs/public" && printf '%s ' * )
+[ "$public" = "ca.crt ingest.crt " ] && ! grep -rq 'PRIVATE KEY' "$work/cai/certs/public" && ok "certs/public chỉ có chứng chỉ" || bad "certs/public" "$public"
+grep -qx '  listen_addr: 127.0.0.1:8087' "$work/cai/siem.yaml" && ! sed -n '/^api:/,/^[a-z]/p' "$work/cai/siem.yaml" | grep -q tls_ \
+  && ok "không nêu tên hay địa chỉ thì web chỉ nghe 127.0.0.1" || bad "api" "$(sed -n '/^api:/,/^[a-z]/p' "$work/cai/siem.yaml")"
+deploy/single/setup.sh --name may-siem --ip 192.168.1.10 "$work/mo" >/dev/null
+opened=$(sed -n '/^api:/,/^recovery:/p' "$work/mo/siem.yaml" | grep -v '^ *#' | paste -sd'|')
+[ "$opened" = 'api:|  listen_addr: ":8087"|  tls_cert: /etc/siem-go/certs/ingest.crt|  tls_key: /run/secrets/ingest.key|recovery:' ] \
+  && ok "có --name, --ip thì web nghe mọi địa chỉ, qua TLS" || bad "api khi mở" "$opened"
+if openssl verify -CAfile "$work/mo/certs/ca.crt" -verify_hostname may-siem "$work/mo/certs/ingest.crt" >/dev/null 2>&1 \
+  && openssl verify -CAfile "$work/mo/certs/ca.crt" -verify_ip 192.168.1.10 "$work/mo/certs/ingest.crt" >/dev/null 2>&1; then
+  ok "chứng chỉ mang tên và địa chỉ đã khai"
+else
+  bad "chứng chỉ khi mở" "không dùng được cho may-siem hay 192.168.1.10"
+fi
+said=$(deploy/single/setup.sh --name may-khac "$work/mo" 2>&1) && bad "tên ngoài giới hạn" "setup.sh vẫn thoát 0" || {
+  [[ $said == *renew-ca.sh* ]] && ok "thêm tên sau khi đã có CA thì chỉ sang renew-ca.sh" || bad "tên ngoài giới hạn" "$said"; }
+said=$(deploy/single/setup.sh --name 192.168.1.10 "$work/nham" 2>&1) && bad "--name nhận địa chỉ" "không từ chối" \
+  || { [ ! -e "$work/nham/siem.yaml" ] && ok "--name nhận địa chỉ thì từ chối trước khi ghi gì" || bad "--name nhận địa chỉ" "đã ghi siem.yaml"; }
+# Bản cài kiểu cũ: chứng chỉ nằm ngay trong certs/.
+cp -r "$work/cai" "$work/bo-cuc-cu"
+(cd "$work/bo-cuc-cu/certs" && rm ca.crt ingest.crt && mv public/ca.crt public/ingest.crt . && rmdir public)
+was=$(sha256sum <"$work/bo-cuc-cu/certs/ca.crt")
+deploy/single/missing-secrets.sh "$work/bo-cuc-cu" >/dev/null || bad "missing-secrets.sh" "hỏng trên bố cục cũ"
+[ -f "$work/bo-cuc-cu/certs/public/ingest.crt" ] && [ -L "$work/bo-cuc-cu/certs/ca.crt" ] && [ "$(sha256sum <"$work/bo-cuc-cu/certs/public/ca.crt")" = "$was" ] \
+  && ok "bản cài cũ được chuyển sang certs/public, CA giữ nguyên" || bad "bố cục cũ" "$(ls -l "$work/bo-cuc-cu/certs")"
 
 # --- Bản cài hằng ngày ---
 plain=$(deploy/single/compose.sh "$work/cai" config --services | sort | paste -sd' ')

@@ -2,9 +2,12 @@ package siemctl_test
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"io"
+	"log"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/siemctl"
 )
 
@@ -284,5 +288,71 @@ func TestSiemctlQuery_KeyAndRefusals_T25(t *testing.T) {
 	err = siemctl.Run(t.Context(), []string{"query", "-from", "-15m", "*"}, env, siemctl.Stdin{}, &out, io.Discard)
 	if err == nil || siemctl.ExitCode(err) != 1 || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "sgk_") || out.Len() != 0 {
 		t.Errorf("khoá sai: mã %d, %v", siemctl.ExitCode(err), err)
+	}
+}
+
+// serveTLS mở api giả sau chứng chỉ do pki cấp (tên localhost và 127.0.0.1) và đóng nó khi bài xong; trả địa chỉ
+// host:port. Lỗi bắt tay phía server không in ra: bài cố ý làm hỏng bắt tay.
+func serveTLS(t *testing.T, pki *testkit.PKI, h http.Handler) string {
+	t.Helper()
+	pair := pki.Server(t)
+	cert, err := tls.LoadX509KeyPair(pair.CertFile, pair.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewUnstartedServer(h)
+	s.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	s.Config.ErrorLog = log.New(io.Discard, "", 0)
+	s.StartTLS()
+	t.Cleanup(s.Close)
+	return strings.TrimPrefix(s.URL, "https://")
+}
+
+// TestSiemctlQuery_TLS_T25: api có chứng chỉ thì client đi https và chỉ tin CA được chỉ (SIEM_API_CA_FILE hay -ca).
+// Không nêu địa chỉ mà cấu hình có api.tls_cert thì tự dùng https tới chính máy này. Khoá không bao giờ được gửi tới
+// một chứng chỉ không kiểm được.
+func TestSiemctlQuery_TLS_T25(t *testing.T) {
+	t.Parallel()
+	f := &fakeAPI{results: page(t, []string{"user.name"}, [][]string{{"root"}}, nil)}
+	pki, other := testkit.NewPKI(t), testkit.NewPKI(t)
+	addr := serveTLS(t, pki, f)
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// fromConfig là môi trường của một máy chỉ có cấu hình api có TLS, nghe ở listen. Tệp chứng chỉ không cần có:
+	// client chỉ xét api.tls_cert được khai hay không.
+	fromConfig := func(listen string) []string {
+		return []string{"SIEM_API_LISTEN_ADDR=" + listen, "SIEM_API_TLS_CERT=/khong/co.crt", "SIEM_API_TLS_KEY=/khong/co.key", "SIEM_API_CA_FILE=" + pki.CAFile}
+	}
+	for _, tt := range []struct {
+		name    string
+		env     []string
+		args    []string
+		wantErr string // rỗng: câu chạy được
+		usage   bool   // lỗi dùng sai, tức chưa gửi gì
+	}{
+		{name: "SIEM_API_CA_FILE", env: []string{"SIEM_API_URL=https://" + addr, "SIEM_API_CA_FILE=" + pki.CAFile}},
+		{name: "-ca đè biến", env: []string{"SIEM_API_URL=https://" + addr, "SIEM_API_CA_FILE=" + other.CAFile}, args: []string{"-ca", pki.CAFile}},
+		{name: "mọi địa chỉ trong cấu hình", env: fromConfig(":" + port)},
+		{name: "mọi địa chỉ IPv4 trong cấu hình", env: fromConfig("0.0.0.0:" + port)},
+		{name: "CA khác", env: []string{"SIEM_API_URL=https://" + addr, "SIEM_API_CA_FILE=" + other.CAFile}, wantErr: "certificate"},
+		{name: "không nêu CA", env: []string{"SIEM_API_URL=https://" + addr}, wantErr: "certificate"},
+		{name: "không có tệp CA", env: []string{"SIEM_API_URL=https://" + addr, "SIEM_API_CA_FILE=/khong/co.pem"}, wantErr: "/khong/co.pem", usage: true},
+		{name: "tệp CA không có chứng chỉ", env: []string{"SIEM_API_URL=https://" + addr}, args: []string{"-ca", pki.Server(t).KeyFile}, wantErr: "no PEM certificate", usage: true},
+	} {
+		var out, errOut bytes.Buffer
+		args := append(append([]string{"query", "-from", "-15m"}, tt.args...), "*")
+		err := siemctl.Run(t.Context(), args, append(tt.env, "SIEM_API_KEY="+searchKey), siemctl.Stdin{}, &out, &errOut)
+		switch {
+		case tt.wantErr == "":
+			if err != nil || out.String() != "user.name\nroot\n" {
+				t.Errorf("%s: %v, stdout %q", tt.name, err, out.String())
+			}
+		case err == nil || !strings.Contains(err.Error(), tt.wantErr):
+			t.Errorf("%s: %v, muốn lỗi nêu %q", tt.name, err, tt.wantErr)
+		case tt.usage != (siemctl.ExitCode(err) == 2):
+			t.Errorf("%s: mã %d, %v", tt.name, siemctl.ExitCode(err), err)
+		}
 	}
 }

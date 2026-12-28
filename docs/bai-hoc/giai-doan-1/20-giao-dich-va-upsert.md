@@ -212,6 +212,8 @@ Kho vẫn là 31. `12 > 31` sai và không có nguồn mới nên `WHERE` sai: k
 <details><summary>Trả lời</summary>
 
 API chưa có TLS và dùng một token tĩnh; nghe mọi địa chỉ là token đi trên mạng ở dạng rõ (T-25). `:8086` nghĩa là mọi địa chỉ, nên chỉ `localhost` hay địa chỉ loopback được nhận.
+
+Đó là lúc viết bài này. Token tĩnh đã bỏ, và từ ticket 49 của giai đoạn 3A cổng nghe được ra mạng khi có `api.tls_cert` và `api.tls_key` ([bài 3A-49](../giai-doan-3a/49-x509-gioi-han-ten.md)); không có TLS thì vẫn chỉ loopback.
 </details>
 
 5. Một tệp cấu hình cũ còn mục `alertcase:`. Chuyện gì xảy ra? Còn biến `SIEM_ALERTCASE_API_TOKEN` thì sao?
