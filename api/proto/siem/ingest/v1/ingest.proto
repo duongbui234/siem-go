@@ -21,6 +21,7 @@ enum Channel {
   CHANNEL_EDGE = 6;
   CHANNEL_KAFKA_BRIDGE = 7;
   CHANNEL_OTLP_HTTP = 8;                  // OTLP/HTTP logs từ OTel Collector (ADR-0009)
+  CHANNEL_SPLUNK_HEC = 9;                 // HTTP Event Collector của Splunk (LLD 10)
 }
 
 // Cách cửa nhận biết nguồn của bản ghi (LLD 02 mục 3.4). Kho ghi thành chữ token, mtls, address.
@@ -55,6 +56,16 @@ message RawRecord {
   uint64 seq = 19;                        // edge collector
   bytes install_id = 20;                  // 16 byte: mã bản cài của cửa nhận
   SourceAuth source_auth = 21;            // từ danh tính kết nối, không từ payload
+  // Phần vỏ do bên gửi viết (host, sourcetype, index của HEC; thuộc tính của OTLP), LLD 10. Chỉ vào
+  // unmapped["envelope.<tên>"]: không bao giờ đổi source_id, source_auth hay định danh (INV-03, T-01).
+  // Giá trị không phải chuỗi được viết thành JSON. Tên đã bỏ tiền tố "envelope.".
+  map<string, string> attributes = 22;
+  // Giờ mà bên gửi ghi ở phần vỏ (HEC time, OTLP time_unix_nano). Chỉ dùng khi parser không tìm ra giờ
+  // trong log; vắng mặt là bên gửi không ghi.
+  google.protobuf.Timestamp envelope_time = 23;
+  // Vì sao phần vỏ của bản ghi này hỏng (đối tượng HEC không có "event", traceId của OTLP sai độ dài,
+  // thuộc tính vượt trần). Có giá trị thì normalizer giữ sự kiện và đặt parse_error (INV-04).
+  string envelope_error = 24;
 }
 
 message SourceHeartbeat {

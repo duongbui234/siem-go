@@ -39,6 +39,7 @@ const (
 	Channel_CHANNEL_EDGE         Channel = 6
 	Channel_CHANNEL_KAFKA_BRIDGE Channel = 7
 	Channel_CHANNEL_OTLP_HTTP    Channel = 8 // OTLP/HTTP logs từ OTel Collector (ADR-0009)
+	Channel_CHANNEL_SPLUNK_HEC   Channel = 9 // HTTP Event Collector của Splunk (LLD 10)
 )
 
 // Enum value maps for Channel.
@@ -53,6 +54,7 @@ var (
 		6: "CHANNEL_EDGE",
 		7: "CHANNEL_KAFKA_BRIDGE",
 		8: "CHANNEL_OTLP_HTTP",
+		9: "CHANNEL_SPLUNK_HEC",
 	}
 	Channel_value = map[string]int32{
 		"CHANNEL_UNSPECIFIED":  0,
@@ -64,6 +66,7 @@ var (
 		"CHANNEL_EDGE":         6,
 		"CHANNEL_KAFKA_BRIDGE": 7,
 		"CHANNEL_OTLP_HTTP":    8,
+		"CHANNEL_SPLUNK_HEC":   9,
 	}
 )
 
@@ -171,8 +174,18 @@ type RawRecord struct {
 	Seq             uint64                 `protobuf:"varint,19,opt,name=seq,proto3" json:"seq,omitempty"`                                                                // edge collector
 	InstallId       []byte                 `protobuf:"bytes,20,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`                                    // 16 byte: mã bản cài của cửa nhận
 	SourceAuth      SourceAuth             `protobuf:"varint,21,opt,name=source_auth,json=sourceAuth,proto3,enum=siem.ingest.v1.SourceAuth" json:"source_auth,omitempty"` // từ danh tính kết nối, không từ payload
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Phần vỏ do bên gửi viết (host, sourcetype, index của HEC; thuộc tính của OTLP), LLD 10. Chỉ vào
+	// unmapped["envelope.<tên>"]: không bao giờ đổi source_id, source_auth hay định danh (INV-03, T-01).
+	// Giá trị không phải chuỗi được viết thành JSON. Tên đã bỏ tiền tố "envelope.".
+	Attributes map[string]string `protobuf:"bytes,22,rep,name=attributes,proto3" json:"attributes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Giờ mà bên gửi ghi ở phần vỏ (HEC time, OTLP time_unix_nano). Chỉ dùng khi parser không tìm ra giờ
+	// trong log; vắng mặt là bên gửi không ghi.
+	EnvelopeTime *timestamppb.Timestamp `protobuf:"bytes,23,opt,name=envelope_time,json=envelopeTime,proto3" json:"envelope_time,omitempty"`
+	// Vì sao phần vỏ của bản ghi này hỏng (đối tượng HEC không có "event", traceId của OTLP sai độ dài,
+	// thuộc tính vượt trần). Có giá trị thì normalizer giữ sự kiện và đặt parse_error (INV-04).
+	EnvelopeError string `protobuf:"bytes,24,opt,name=envelope_error,json=envelopeError,proto3" json:"envelope_error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RawRecord) Reset() {
@@ -331,6 +344,27 @@ func (x *RawRecord) GetSourceAuth() SourceAuth {
 	return SourceAuth_SOURCE_AUTH_UNSPECIFIED
 }
 
+func (x *RawRecord) GetAttributes() map[string]string {
+	if x != nil {
+		return x.Attributes
+	}
+	return nil
+}
+
+func (x *RawRecord) GetEnvelopeTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EnvelopeTime
+	}
+	return nil
+}
+
+func (x *RawRecord) GetEnvelopeError() string {
+	if x != nil {
+		return x.EnvelopeError
+	}
+	return ""
+}
+
 type SourceHeartbeat struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SourceId      string                 `protobuf:"bytes,2,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
@@ -411,7 +445,7 @@ var File_siem_ingest_v1_ingest_proto protoreflect.FileDescriptor
 
 const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\n" +
-	"\x1bsiem/ingest/v1/ingest.proto\x12\x0esiem.ingest.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd6\x05\n" +
+	"\x1bsiem/ingest/v1/ingest.proto\x12\x0esiem.ingest.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc8\a\n" +
 	"\tRawRecord\x12)\n" +
 	"\x10envelope_version\x18\x01 \x01(\rR\x0fenvelopeVersion\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\fR\aeventId\x12\x1b\n" +
@@ -436,7 +470,15 @@ const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\n" +
 	"install_id\x18\x14 \x01(\fR\tinstallId\x12;\n" +
 	"\vsource_auth\x18\x15 \x01(\x0e2\x1a.siem.ingest.v1.SourceAuthR\n" +
-	"sourceAuthJ\x04\b\x03\x10\x04J\x04\b\a\x10\bJ\x04\b\x0f\x10\x10R\ttenant_idR\x11ingest_attempt_idR\vtenant_hint\"\xc9\x01\n" +
+	"sourceAuth\x12I\n" +
+	"\n" +
+	"attributes\x18\x16 \x03(\v2).siem.ingest.v1.RawRecord.AttributesEntryR\n" +
+	"attributes\x12?\n" +
+	"\renvelope_time\x18\x17 \x01(\v2\x1a.google.protobuf.TimestampR\fenvelopeTime\x12%\n" +
+	"\x0eenvelope_error\x18\x18 \x01(\tR\renvelopeError\x1a=\n" +
+	"\x0fAttributesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\x03\x10\x04J\x04\b\a\x10\bJ\x04\b\x0f\x10\x10R\ttenant_idR\x11ingest_attempt_idR\vtenant_hint\"\xc9\x01\n" +
 	"\x0fSourceHeartbeat\x12\x1b\n" +
 	"\tsource_id\x18\x02 \x01(\tR\bsourceId\x129\n" +
 	"\n" +
@@ -444,7 +486,7 @@ const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\arecords\x18\x04 \x01(\x04R\arecords\x12\x14\n" +
 	"\x05bytes\x18\x05 \x01(\x04R\x05bytes\x12\x1d\n" +
 	"\n" +
-	"gateway_id\x18\x06 \x01(\tR\tgatewayIdJ\x04\b\x01\x10\x02R\ttenant_id*\xd1\x01\n" +
+	"gateway_id\x18\x06 \x01(\tR\tgatewayIdJ\x04\b\x01\x10\x02R\ttenant_id*\xe9\x01\n" +
 	"\aChannel\x12\x17\n" +
 	"\x13CHANNEL_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12CHANNEL_SYSLOG_UDP\x10\x01\x12\x16\n" +
@@ -454,7 +496,8 @@ const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\fCHANNEL_HTTP\x10\x05\x12\x10\n" +
 	"\fCHANNEL_EDGE\x10\x06\x12\x18\n" +
 	"\x14CHANNEL_KAFKA_BRIDGE\x10\a\x12\x15\n" +
-	"\x11CHANNEL_OTLP_HTTP\x10\b*\x89\x01\n" +
+	"\x11CHANNEL_OTLP_HTTP\x10\b\x12\x16\n" +
+	"\x12CHANNEL_SPLUNK_HEC\x10\t*\x89\x01\n" +
 	"\n" +
 	"SourceAuth\x12\x1b\n" +
 	"\x17SOURCE_AUTH_UNSPECIFIED\x10\x00\x12\x15\n" +
@@ -476,24 +519,27 @@ func file_siem_ingest_v1_ingest_proto_rawDescGZIP() []byte {
 }
 
 var file_siem_ingest_v1_ingest_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_siem_ingest_v1_ingest_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_siem_ingest_v1_ingest_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_siem_ingest_v1_ingest_proto_goTypes = []any{
 	(Channel)(0),                  // 0: siem.ingest.v1.Channel
 	(SourceAuth)(0),               // 1: siem.ingest.v1.SourceAuth
 	(*RawRecord)(nil),             // 2: siem.ingest.v1.RawRecord
 	(*SourceHeartbeat)(nil),       // 3: siem.ingest.v1.SourceHeartbeat
-	(*timestamppb.Timestamp)(nil), // 4: google.protobuf.Timestamp
+	nil,                           // 4: siem.ingest.v1.RawRecord.AttributesEntry
+	(*timestamppb.Timestamp)(nil), // 5: google.protobuf.Timestamp
 }
 var file_siem_ingest_v1_ingest_proto_depIdxs = []int32{
 	0, // 0: siem.ingest.v1.RawRecord.channel:type_name -> siem.ingest.v1.Channel
-	4, // 1: siem.ingest.v1.RawRecord.received_at:type_name -> google.protobuf.Timestamp
+	5, // 1: siem.ingest.v1.RawRecord.received_at:type_name -> google.protobuf.Timestamp
 	1, // 2: siem.ingest.v1.RawRecord.source_auth:type_name -> siem.ingest.v1.SourceAuth
-	4, // 3: siem.ingest.v1.SourceHeartbeat.window_end:type_name -> google.protobuf.Timestamp
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	4, // 3: siem.ingest.v1.RawRecord.attributes:type_name -> siem.ingest.v1.RawRecord.AttributesEntry
+	5, // 4: siem.ingest.v1.RawRecord.envelope_time:type_name -> google.protobuf.Timestamp
+	5, // 5: siem.ingest.v1.SourceHeartbeat.window_end:type_name -> google.protobuf.Timestamp
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_siem_ingest_v1_ingest_proto_init() }
@@ -507,7 +553,7 @@ func file_siem_ingest_v1_ingest_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_siem_ingest_v1_ingest_proto_rawDesc), len(file_siem_ingest_v1_ingest_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
