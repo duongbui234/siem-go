@@ -579,6 +579,14 @@ func TestLogin_SameAnswer_T50(t *testing.T) {
 			t.Fatalf("lần %d: %v", i, err)
 		}
 	}
+	// Quãng chờ đầu chỉ 1 giây, mà lần bị từ chối nào cũng vẫn tốn một lần băm: máy CI chạy -race có lúc mất hơn 1 giây
+	// giữa lần sai thứ năm và câu đúng bên dưới, và lúc đó đúng mật khẩu thì vào được. Đẩy mốc chờ ra xa để bài đo
+	// câu trả lời, không đo tốc độ máy. Điều kiện retry_at IS NOT NULL giữ cho bài vẫn đỏ khi sai nhiều mà không phải chờ.
+	tag, err := w.admin.Exec(ctx,
+		"UPDATE siem.users SET retry_at = now() + interval '1 hour' WHERE login = 'truc-1' AND retry_at IS NOT NULL")
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("sau sáu lần sai phải có mốc chờ: %v, sửa %d dòng", err, tag.RowsAffected())
+	}
 	if _, err := w.authn.Login(ctx, "truc-1", password, originFrom(3000)); !errors.Is(err, auth.ErrDenied) {
 		t.Errorf("đang phải chờ: %v", err)
 	}
