@@ -166,7 +166,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		InstallKey:   d.Config.Install.Key,
 		LegacyToken:  c.Token != "",
 		Sources:      func(db *pgxpool.Pool) api.SourceStore { return sourceAdmin{db} },
-		Health:       func(db *pgxpool.Pool) api.HealthStore { return healthReader{db} },
+		Health:       func(db *pgxpool.Pool) api.HealthStore { return healthReader{db: db, oidc: d.Config.OIDC.Enabled()} },
 		Certs: func(ctx context.Context, db *pgxpool.Pool, status func() []tlsconf.PortStatus) {
 			reportCerts(ctx, db, instance, status, d.Logger)
 		},
@@ -184,6 +184,11 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 			}
 			if d.Config.OIDC.Enabled() {
 				warnNoEmergency(ctx, auth.NewStore(deps.DB), deps.Log)
+				report, err := refreshReport(deps.Metrics, deps.Log)
+				if err != nil {
+					return nil, err
+				}
+				signIn = append(signIn, auth.OnRefresh(report))
 			}
 			return web.New(web.Config{
 				Channels: channelAdmin{db: deps.DB, key: key},

@@ -146,6 +146,48 @@ func (s *Store) Keys(ctx context.Context, owner string) ([]APIKey, error) {
 	return keys, nil
 }
 
+// IdleKeyOwner là một người đã nối đang có khoá API còn sống mà lâu không thấy.
+type IdleKeyOwner struct {
+	Login    string
+	LastSeen time.Time // lần đăng nhập hay hỏi lại nhà cung cấp gần nhất; chưa lần nào thì là lúc tạo
+}
+
+// IdleKeyOwners trả những người đã nối có khoá còn sống mà từ mốc before chưa thấy, theo tên. Đọc khung nhìn
+// siem.oidc_key_owners, nên siem_app của jobs gọi được dù không đọc được bảng người và bảng khoá.
+func (s *Store) IdleKeyOwners(ctx context.Context, before time.Time) ([]IdleKeyOwner, error) {
+	rows, err := s.db.Query(ctx, "SELECT login, last_seen FROM siem.oidc_key_owners WHERE last_seen <= $1 ORDER BY login", before)
+	if err != nil {
+		return nil, fmt.Errorf("read the key owners: %w", err)
+	}
+	owners, err := pgx.CollectRows(rows, pgx.RowToStructByPos[IdleKeyOwner])
+	if err != nil {
+		return nil, fmt.Errorf("read the key owners: %w", err)
+	}
+	return owners, nil
+}
+
+// UnlinkedKeys trả các khoá còn sống của người CHƯA nối với nhà cung cấp (trừ tài khoản khẩn cấp, vốn không có khoá),
+// theo người rồi tên. Khi bản cài đăng nhập qua nhà cung cấp, đó là những khoá không chịu quy tắc vắng KeyIdleLimit:
+// chúng sống tới hạn dù người đó đã nghỉ (TD-63), nên trang sức khoẻ kể tên. Chỉ Owner, Name và ExpiresAt có giá trị.
+func (s *Store) UnlinkedKeys(ctx context.Context) ([]APIKey, error) {
+	rows, err := s.db.Query(ctx, `SELECT u.login, k.name, k.expires_at
+		FROM siem.api_keys k JOIN siem.users u ON u.user_id = k.owner_id
+		WHERE k.revoked_at IS NULL AND k.expires_at > now() AND u.disabled_at IS NULL AND u.oidc_subject IS NULL
+		ORDER BY u.login, k.name`)
+	if err != nil {
+		return nil, fmt.Errorf("list keys of unlinked users: %w", err)
+	}
+	keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (APIKey, error) {
+		var k APIKey
+		err := row.Scan(&k.Owner, &k.Name, &k.ExpiresAt)
+		return k, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list keys of unlinked users: %w", err)
+	}
+	return keys, nil
+}
+
 // scanKey đọc một dòng của câu trong Keys.
 func scanKey(row pgx.CollectableRow) (APIKey, error) {
 	var (
@@ -210,12 +252,13 @@ func KeyPrincipal(user User, role Role, keyID uuid.UUID, keyName string, granted
 // selectKey trả chủ của một khoá còn dùng được cùng vai trò đang có lúc này, nên đổi vai trò, khoá người, thu hồi hay
 // hết hạn có hiệu lực ở yêu cầu kế tiếp. Người còn phải đổi mật khẩu đầu tiên chưa nhận tài khoản, nên khoá của họ
 // chưa dùng được. Cột thứ tư báo đã tới lúc ghi lại last_used_at, cột cuối là chủ có lớp thứ hai chưa: mã đã đăng ký,
-// hay được nối với nhà cung cấp (LLD 10 mục 3.1).
+// hay được nối với nhà cung cấp (LLD 10 mục 3.1). $3 là mốc của quy tắc vắng: người đã nối mà từ mốc đó chưa thấy lại
+// thì khoá của họ ngừng (mục 3.7), vì khoá không đăng nhập nên không ai hỏi nhà cung cấp hộ nó.
 const selectKey = `SELECT k.key_id, k.name, k.permissions, k.last_used_at IS NULL OR k.last_used_at <= now() - $2::interval,
     u.user_id, u.login, r.role_id, r.permissions, r.source_ids, r.builtin, u.totp_secret IS NOT NULL OR u.oidc_subject IS NOT NULL
 FROM siem.api_keys k JOIN siem.users u ON u.user_id = k.owner_id JOIN siem.roles r ON r.role_id = u.role_id
 WHERE k.token_sha256 = $1 AND k.revoked_at IS NULL AND k.expires_at > now() AND u.disabled_at IS NULL
-    AND NOT u.must_change_password`
+    AND NOT u.must_change_password AND (u.oidc_subject IS NULL OR coalesce(u.last_login_at, u.created_at) > $3)`
 
 // Key trả người đứng sau khoá token. Khoá sai dạng, không có, hết hạn, đã thu hồi hay của người bị khoá: Principal
 // zero và lỗi nil. Lỗi khác nil là không hỏi được, KHÔNG phải khoá sai, để script không bỏ khoá vì PostgreSQL chết.
@@ -244,7 +287,7 @@ func (a *Authenticator) CheckKeys(ctx context.Context) error {
 
 // lookupKey chạy selectKey cho băm sum. stale báo giờ dùng gần nhất đã cũ hơn keyTouch.
 func (a *Authenticator) lookupKey(ctx context.Context, sum []byte) (p Principal, stale bool, err error) {
-	rows, err := a.db.Query(ctx, selectKey, sum, keyTouch)
+	rows, err := a.db.Query(ctx, selectKey, sum, keyTouch, a.now().Add(-KeyIdleLimit))
 	if err != nil {
 		return Principal{}, false, fmt.Errorf("read the key: %w", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
@@ -22,8 +23,12 @@ import (
 
 var _ api.HealthStore = healthReader{}
 
-// healthReader cài api.HealthStore trên pool siem_api. Dùng đồng thời được.
-type healthReader struct{ db *pgxpool.Pool }
+// healthReader cài api.HealthStore trên pool siem_api. oidc là bản cài đăng nhập qua nhà cung cấp: lúc đó trang kể thêm
+// khoá của người chưa nối. Dùng đồng thời được.
+type healthReader struct {
+	db   *pgxpool.Pool
+	oidc bool
+}
 
 // Health cài api.HealthStore. Vài câu đọc rời nhau, không chung giao dịch: trang chỉ hiển thị, lệch nhau một nhịp thì
 // lần tải sau đúng. Một câu hỏng thì cả trang hỏng, vì trang thiếu phần mà không nói sẽ trông như khoẻ.
@@ -59,6 +64,15 @@ func (h healthReader) Health(ctx context.Context) (api.HealthSnapshot, error) {
 		Sources: sources, Rules: rules,
 	}
 	out.Reconcile = healthJob(reconcile.JobName, jobs)
+	if h.oidc {
+		keys, err := auth.NewStore(h.db).UnlinkedKeys(ctx)
+		if err != nil {
+			return none, err
+		}
+		for _, k := range keys {
+			out.UnlinkedKeys = append(out.UnlinkedKeys, api.HealthKey{Owner: k.Owner, Name: k.Name, Expires: k.ExpiresAt})
+		}
+	}
 	for _, i := range issues {
 		out.Issues = append(out.Issues, api.HealthIssue{Key: i.Key, Summary: i.Summary, Urgent: i.Urgent, OpenedAt: i.OpenedAt})
 	}

@@ -113,6 +113,15 @@ type HealthSnapshot struct {
 	Rules                                  map[string]detect.Health
 	Certs                                  []HealthCert // cổng chưa tiến trình nào ghi thì vắng
 	Jobs                                   []HealthJob  // mọi việc nền từng đăng ký, theo tên
+	// UnlinkedKeys là khoá còn sống của người chưa nối với nhà cung cấp danh tính, khi bản cài đăng nhập qua nó: những
+	// khoá không tự chết khi người đó nghỉ (TD-63).
+	UnlinkedKeys []HealthKey
+}
+
+// HealthKey là một khoá API trên trang sức khoẻ: ai, tên gì, tới bao giờ. Không mang chuỗi khoá.
+type HealthKey struct {
+	Owner, Name string
+	Expires     time.Time
 }
 
 // HealthStore đọc HealthSnapshot từ PostgreSQL. Chỉ đọc. Dùng đồng thời được.
@@ -186,6 +195,9 @@ func (d *HealthDesk) Read(ctx context.Context, by Caller) (HealthView, error) {
 		}
 	}
 	view.Rules = nil
+	if !by.Allows(auth.UsersWrite) {
+		view.UnlinkedKeys = nil // tên người và khoá của họ chỉ người quản người mới cần
+	}
 	if by.Allows(auth.RulesRead) {
 		view.RuleHealth = make(map[string]*HealthInfo, len(snapshot.Rules))
 		for id, h := range snapshot.Rules {

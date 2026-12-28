@@ -318,7 +318,8 @@ Mọi lần tra phiên (cả đường thụ động, nếu không trang tự l�
 
 ```sql
 UPDATE siem.users SET oidc_refresh_at = now() + interval '15 minutes'
-WHERE user_id = $1 AND oidc_refresh_at <= now() RETURNING oidc_refresh_token   -- giành lượt: một người thắng, qua mọi phiên và mọi bản api
+WHERE user_id = $1 AND oidc_refresh_at <= now() AND oidc_refresh_token IS NOT NULL AND disabled_at IS NULL
+RETURNING login, oidc_issuer, oidc_subject, oidc_refresh_token   -- giành lượt: một người thắng, qua mọi phiên và mọi bản api
 ```
 
 Người thắng gọi nhà cung cấp (hạn 5 giây); người khác đi tiếp. Mọi câu ghi kết quả đều kèm `AND oidc_refresh_token = $token_da_dung`: nếu trong lúc đó người ấy đăng nhập lại, token mới thắng và kết quả cũ bị bỏ, kể cả khi nó là "từ chối".
@@ -332,6 +333,19 @@ Người thắng gọi nhà cung cấp (hạn 5 giây); người khác đi tiế
 **Chỗ lời hứa 15 phút không đúng (TD-64):** Dex trả 500 cho người đã bị gỡ, không phân biệt được với Dex đang hỏng, nên phiên chạy tới hạn 12 giờ. Kế hoạch đã chừa trường hợp này (mục 8, phép thử 5). Muốn đuổi ngay thì khoá người đó trong siem-go.
 
 **Khoá API** của người nối OIDC chỉ chạy khi `last_login_at` trong 30 ngày. Còn 7 ngày thì việc nền mở sự cố không gấp kể tên (đi ra kênh thông báo).
+
+**Khi viết mã (ticket 53):**
+
+- **Đã thử trên Dex v2.45.1** (`TestE2E_LoginThroughLabProvider`): lượt hỏi lại xoay token; đem lại token đã dùng thì Dex trả `400 invalid_request`, không phải `invalid_grant`, nên cả hai mã đều phải là "bị từ chối".
+- **Không có việc nền hỏi lại.** Yêu cầu giành được lượt tự gọi nhà cung cấp, bằng hạn riêng chứ không phải hạn của nó (đóng tab đúng lúc token vừa xoay thì token mới mất theo), rồi đọc lại phiên, cũng bằng hạn riêng. Cái giá: mỗi người đang dùng web có một yêu cầu trong 15 phút chậm thêm một vòng tới nhà cung cấp; nhà cung cấp treo thì một yêu cầu mỗi phút chờ 5 giây. Người không mở trang nào không bị hỏi, nên "15 phút" là: chậm nhất 15 phút sau lần hỏi trước, ở yêu cầu kế.
+- **ID token mới mang (`iss`, `sub`) khác thì đóng mọi phiên**, lý do `subject_changed`. ID token không kiểm được thì là "chưa biết", nhưng token đã xoay vẫn được cất. Câu trả lời không kèm ID token (chuẩn cho phép) là thành công, vai trò giữ nguyên.
+- **Không có claim nhóm thì giữ vai trò** (TD-68). Khác lúc đăng nhập, nơi thiếu claim là từ chối: nhiều nhà cung cấp không gửi lại claim ở lượt làm mới, và đóng ở đây thì đá mọi người ra mỗi 15 phút.
+- **`role_map` viết sai tên vai trò** là `unavailable`: giữ phiên, ghi log, hỏi lại sau một phút.
+- **Bước chờ mã hoàn tất muộn** ghi đè token bằng token của lượt đó, kể cả khi giữa chừng người ấy đã đăng nhập lại ở máy khác. Với nhà cung cấp huỷ token cũ (Dex) thì lần hỏi kế bị từ chối và đóng mọi phiên: hỏng theo hướng đóng, người đó đăng nhập lại. Cần hai lượt đăng nhập đan nhau trong năm phút.
+- **Quy tắc vắng áp cho hai cửa của khoá:** `Authenticator.Key` (yêu cầu bằng khoá) và `Authenticator.Current` (việc chạy nền thay khoá). Người chưa đăng nhập lần nào tính từ lúc được tạo. Phiên của chính người đó không bị.
+- **Việc nhắc** là `apikey-idle-check` của `jobs`, mỗi giờ, sự cố `apikey-idle:<tên>`; nó không cần mục `oidc`, vì người đã nối là đủ.
+- **Trang sức khoẻ kể khoá của người chưa nối** (TD-63) chỉ khi `api` bật OIDC, và chỉ với người có `users.write`.
+- Số đo `siem_oidc_refresh_total` và log do `app` làm qua `auth.OnRefresh`, vì `auth` không có logger: INFO khi bị từ chối, WARN khi không hỏi được.
 
 ### 3.8 Lõi chung của các cửa HTTP và gzip (ticket 54)
 
@@ -668,6 +682,8 @@ GRANT SELECT ON siem.audit_export TO siem_api;
 | Lượt OIDC đang dở | 10 phút; 10.000 dòng; 20 mỗi địa chỉ trong 10 phút | trang "thử lại sau" |
 | Phiên không refresh token | 1 giờ | đăng nhập lại |
 | Gọi nhà cung cấp | 5 giây | coi như không tới được |
+| Hỏi lại một người | 15 phút; không hỏi được thì 1 phút | hỏi ở yêu cầu kế |
+| Khoá API của người đã nối mà không đăng nhập | 30 ngày; nhắc từ còn 7 ngày | khoá bị từ chối tới khi họ đăng nhập lại |
 | Đọc lại chứng chỉ | 30 giây | — |
 | Thân HTTP, thân sau giải nén | 4 MiB mỗi cái, 10.000 bản ghi | 413 |
 | Giải nén cùng lúc | 16 (ngân sách 64 MiB) | 503 + `Retry-After` |

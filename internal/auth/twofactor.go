@@ -115,16 +115,17 @@ func keepNext(next string) string {
 }
 
 // queueStep thêm vào batch việc ghi một bước chờ mã của người userID và trả token của nó: dọn bước hết hạn và bước
-// cũ nhất nếu đã đủ maxSteps, rồi chèn bước mới. oidc là bước của một lượt đăng nhập qua nhà cung cấp. Người gọi phải
-// đang giữ khoá dòng người trong cùng giao dịch, để các lần cùng lúc không vượt trần.
-func queueStep(batch *pgx.Batch, userID, next string, oidc bool) logging.Secret {
+// cũ nhất nếu đã đủ maxSteps, rồi chèn bước mới. oidc là bước của một lượt đăng nhập qua nhà cung cấp, và refresh là
+// refresh token đã niêm của lượt đó (nil khi không có). Người gọi phải đang giữ khoá dòng người trong cùng giao dịch,
+// để các lần cùng lúc không vượt trần.
+func queueStep(batch *pgx.Batch, userID, next string, oidc bool, refresh []byte) logging.Secret {
 	token := newSecret()
 	sum := sha256.Sum256([]byte(token.Reveal()))
 	batch.Queue(`DELETE FROM siem.login_steps WHERE user_id = $1 AND (expires_at <= now() OR token_sha256 IN
 		(SELECT token_sha256 FROM siem.login_steps WHERE user_id = $1 AND expires_at > now()
 		 ORDER BY created_at DESC, token_sha256 OFFSET $2))`, userID, maxSteps-1)
-	batch.Queue(`INSERT INTO siem.login_steps (token_sha256, user_id, expires_at, next_path, oidc)
-		VALUES ($1, $2, now() + $3::interval, $4, $5)`, sum[:], userID, StepLifetime, keepNext(next), oidc)
+	batch.Queue(`INSERT INTO siem.login_steps (token_sha256, user_id, expires_at, next_path, oidc, refresh_token)
+		VALUES ($1, $2, now() + $3::interval, $4, $5, $6)`, sum[:], userID, StepLifetime, keepNext(next), oidc, refresh)
 	return token
 }
 
@@ -146,7 +147,7 @@ func (a *Authenticator) pend(ctx context.Context, account reserved, next string)
 			return ErrDenied
 		}
 		var batch pgx.Batch
-		token = queueStep(&batch, account.id, next, false)
+		token = queueStep(&batch, account.id, next, false, nil)
 		if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
 			return fmt.Errorf("record the login step: %w", err)
 		}
@@ -159,9 +160,10 @@ func (a *Authenticator) pend(ctx context.Context, account reserved, next string)
 }
 
 // selectStep trả người đang chờ mã của một bước còn hạn, cùng khoá TOTP đã niêm và bước đã dùng gần nhất. Người bị
-// khoá, mật khẩu đầu đã hết hạn hay không còn mã thì không có dòng nào. Hai cột cuối nói bước đó của đường nào.
+// khoá, mật khẩu đầu đã hết hạn hay không còn mã thì không có dòng nào. Ba cột cuối nói bước đó của đường nào, và
+// refresh token đã niêm mà nó mang theo.
 const selectStep = `SELECT u.user_id, u.login, s.next_path, u.totp_secret, coalesce(u.totp_last_step, -1),
-    coalesce((SELECT time_zone FROM siem.install), ''), s.oidc, u.emergency
+    coalesce((SELECT time_zone FROM siem.install), ''), s.oidc, u.emergency, s.refresh_token
 FROM siem.login_steps s JOIN siem.users u USING (user_id)
 WHERE s.token_sha256 = $1 AND s.expires_at > now() AND u.disabled_at IS NULL AND u.totp_secret IS NOT NULL
     AND (u.password_expires_at IS NULL OR u.password_expires_at > now())`
@@ -173,6 +175,7 @@ type pendingLogin struct {
 	sealed            []byte
 	lastStep          int64
 	oidc, emergency   bool
+	refresh           []byte // refresh token đã niêm của lượt OIDC; nil khi không có
 }
 
 // readStep đọc bước chờ mang băm sum; found false khi không còn bước đó.
@@ -181,7 +184,7 @@ func (a *Authenticator) readStep(ctx context.Context, sum []byte) (p pendingLogi
 	if err != nil {
 		return pendingLogin{}, false, fmt.Errorf("read the login step: %w", err)
 	}
-	_, err = pgx.ForEachRow(rows, []any{&p.userID, &p.login, &p.next, &p.sealed, &p.lastStep, &p.zone, &p.oidc, &p.emergency},
+	_, err = pgx.ForEachRow(rows, []any{&p.userID, &p.login, &p.next, &p.sealed, &p.lastStep, &p.zone, &p.oidc, &p.emergency, &p.refresh},
 		func() error { found = true; return nil })
 	if err != nil {
 		return pendingLogin{}, false, fmt.Errorf("read the login step: %w", err)
@@ -300,7 +303,14 @@ func (a *Authenticator) CompleteLogin(ctx context.Context, step, code logging.Se
 		}
 		var batch pgx.Batch
 		pruneSessions(&batch, account.id)
-		out.Session, err = addSession(ctx, tx, &batch, account.id, from, passedNow, lifetime{})
+		var until lifetime
+		switch {
+		case pending.oidc && pending.refresh == nil:
+			until.life = unrefreshedLife // không hỏi lại được thì phiên ngắn (refresh.go)
+		case pending.oidc:
+			queueRefresh(&batch, account.id, pending.refresh) // qua đủ hai lớp: đây là lần đăng nhập mới nhất
+		}
+		out.Session, err = addSession(ctx, tx, &batch, account.id, from, passedNow, until)
 		if err != nil {
 			return audit.Entry{}, err
 		}

@@ -54,6 +54,9 @@ var (
 	ErrNoAccess = errors.New("this identity has no access here")
 	// ErrNoFlow là không có lượt đăng nhập nào khớp: hết hạn, đã dùng, hay bắt đầu ở trình duyệt khác.
 	ErrNoFlow = errors.New("this sign-in is no longer valid")
+	// ErrRefreshRejected là nhà cung cấp nói refresh token không còn giá trị: người đó bị khoá, bị gỡ, hay đã đăng xuất
+	// ở đó. Khác với mọi lỗi không hỏi được: chỉ lỗi này đóng phiên.
+	ErrRefreshRejected = errors.New("the identity provider rejected the refresh token")
 )
 
 // ProviderClaims là những gì siem-go lấy từ một ID token ĐÃ KIỂM. Provider chịu trách nhiệm mọi phép kiểm chữ ký,
@@ -76,6 +79,10 @@ type Provider interface {
 	// Exchange đổi mã lấy ID token, kiểm nó (nonce phải đúng) và trả claim. Lỗi bọc ErrProviderUnreachable,
 	// ErrProviderRefused hay ErrTokenTime.
 	Exchange(ctx context.Context, code logging.Secret, nonce, verifier string) (ProviderClaims, error)
+	// Refresh đổi refresh token lấy claim mới. Subject rỗng là câu trả lời không kèm ID token. RefreshToken của kết quả
+	// là token phải cất từ nay (rỗng là giữ token cũ), và có giá trị kể cả khi hàm trả lỗi khác ErrRefreshRejected.
+	// Lỗi ErrRefreshRejected là nhà cung cấp từ chối; mọi lỗi khác là chưa biết.
+	Refresh(ctx context.Context, token logging.Secret) (ProviderClaims, error)
 }
 
 // RoleRule là một dòng của oidc.role_map: ai thuộc nhóm Group thì mang vai trò Role.
@@ -375,6 +382,12 @@ func (a *Authenticator) enter(ctx context.Context, c ProviderClaims, next string
 			}
 		}
 
+		// Refresh token cất niêm, gắn với người. Người phải gõ mã thì token đi theo bước chờ, chưa vào bảng người: chưa
+		// qua đủ hai lớp thì lượt này chưa phải là lần đăng nhập mới nhất của ai.
+		var refresh []byte
+		if c.RefreshToken != "" {
+			refresh = a.sealRefresh(person.id, c.RefreshToken)
+		}
 		trusted := mfaTrusted(c.AMR)
 		entry := audit.Entry{
 			Actor: person.login, Action: ActionOIDC, Object: person.login, Result: audit.OK,
@@ -383,7 +396,7 @@ func (a *Authenticator) enter(ctx context.Context, c ProviderClaims, next string
 		var batch pgx.Batch
 		if person.totp && !trusted {
 			// Chưa vào: giờ đăng nhập và phiên chỉ được ghi khi mã đúng (CompleteLogin).
-			in.Pending = queueStep(&batch, person.id.String(), next, true)
+			in.Pending = queueStep(&batch, person.id.String(), next, true, refresh)
 			if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
 				return audit.Entry{}, fmt.Errorf("record the login step: %w", err)
 			}
@@ -396,7 +409,14 @@ func (a *Authenticator) enter(ctx context.Context, c ProviderClaims, next string
 				second = passedNow
 				entry.Detail = map[string]string{"second_factor": "provider"}
 			}
-			in.Session, err = addSession(ctx, tx, &batch, person.id.String(), from, second, lifetime{})
+			// Không có refresh token thì không hỏi lại được: phiên ngắn, và token đang giữ của lần trước để nguyên.
+			var until lifetime
+			if refresh == nil {
+				until.life = unrefreshedLife
+			} else {
+				queueRefresh(&batch, person.id.String(), refresh)
+			}
+			in.Session, err = addSession(ctx, tx, &batch, person.id.String(), from, second, until)
 			if err != nil {
 				return audit.Entry{}, err
 			}

@@ -38,7 +38,7 @@ issues, err := monitor.Open(ctx, h.db)           // PostgreSQL
 Store: healthJob(monitor.DiskJobName, jobs),     // {LastOK: 12:00, LastError: "network", Period: 5m}
 ```
 
-Không dòng nào mở kết nối ClickHouse hay Kafka: `healthReader` chỉ có một trường là `*pgxpool.Pool`.
+Không dòng nào mở kết nối ClickHouse hay Kafka: `healthReader` chỉ cầm một `*pgxpool.Pool` và một cờ có bật OIDC hay không.
 
 ### Bước 3: rút kết luận (`internal/api/healthdesk.go`)
 

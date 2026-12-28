@@ -82,7 +82,29 @@ Người mất điện thoại: `bin/siemctl user mfa-remove <tên>`.
 
 Kiểu một máy (`deploy/single`): chưa có bước bật sẵn, vì Compose chưa gắn tệp secret và CA của nhà cung cấp vào container `api`.
 
-## 5. Khi không vào được
+## 5. Quyền được thu thế nào
+
+Phiên mở qua nhà cung cấp sống tối đa 12 giờ. Trong lúc đó, **15 phút một lần** (ở yêu cầu đầu tiên sau mốc đó) `api` dùng refresh token hỏi lại nhà cung cấp về người ấy:
+
+| Nhà cung cấp trả lời | siem-go làm gì |
+|---|---|
+| Từ chối (người bị khoá, token bị thu hồi) | đóng mọi phiên của người đó, ghi kiểm toán `refresh_rejected` |
+| Nhóm đã đổi | đổi vai trò ngay trên phiên đang mở; không nhóm nào khớp `role_map` thì đóng |
+| Không trả lời, lỗi 5xx, sai `client_secret` | giữ phiên, hỏi lại sau một phút |
+
+Không được cấp refresh token (không xin `offline_access`, hay nhà cung cấp không cho) thì phiên chỉ sống **1 giờ**.
+
+Chỗ quyền **không** được thu trong 15 phút, và cách làm ngay là `bin/siemctl user disable <tên>`:
+
+- nhà cung cấp đang chết;
+- **Dex** đã gỡ hay đổi email người đó: Dex trả 500, giống lúc nó hỏng, nên phiên chạy tới hết 12 giờ;
+- câu trả lời lúc hỏi lại không có claim nhóm: vai trò cũ được giữ.
+
+**Khoá API** không đăng nhập, nên có quy tắc riêng: khoá của người đã nối ngừng khi người đó **30 ngày** chưa đăng nhập hay được hỏi lại. Còn 7 ngày thì có sự cố `apikey-idle:<tên>` đi ra kênh thông báo. Họ đăng nhập web một lần là khoá chạy tiếp. Người **chưa nối** không theo quy tắc này: trang `/health` kể tên khoá của họ cho người quản người; nối họ hay thu hồi khoá.
+
+Đăng nhập lại ở nhà cung cấp không mở gì thêm cho phiên đã bị đóng; người đó đăng nhập lại ở siem-go như thường. Số đo `siem_oidc_refresh_total{result="unavailable"}` tăng liên tục nghĩa là `api` không hỏi được: xem log.
+
+## 6. Khi không vào được
 
 Trang chỉ nói chung chung. Lý do nằm ở kiểm toán, ở trang `/audit` hay:
 
@@ -102,7 +124,7 @@ bin/siemctl audit list -last 10     # các dòng auth.oidc có "reason" ở cộ
 | `token_time` | Giờ máy siem-go và nhà cung cấp lệch quá 30 giây | Chỉnh NTP |
 | `token_refused`, `provider_error: …`, `provider_unreachable` | Nhà cung cấp từ chối hay không tới được | Xem log của `api` |
 
-## 6. Thử bằng Dex của lab
+## 7. Thử bằng Dex của lab
 
 `make lab-up` dựng Dex ở `https://127.0.0.1:5558/dex` (cấu hình: `deploy/lab/dex/config.yaml`). Ba người, chung mật khẩu công khai `lab-only-oidc-user`:
 

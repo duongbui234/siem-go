@@ -36,6 +36,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/archive"
+	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
@@ -80,6 +81,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"kenh-hong":           (*drill).channelDown,
 			"khan-cap-chua-thu":   (*drill).emergencyUntried,
 			"khan-cap-thieu":      (*drill).emergencyMissing,
+			"khoa-vang":           (*drill).apiKeyIdle,
 			"chung-chi":           (*drill).certificates,
 			"mat-goi-udp":         (*drill).udpLost,
 		},
@@ -867,6 +869,20 @@ func (d *drill) emergencyMissing() {
 	d.flags = []string{"-config=" + file}
 	d.run("jobs", nil)
 	d.waitSent(15*time.Minute, "emergency-missing")
+}
+
+// apiKeyIdle: một người đã nối có khoá API mà 25 ngày chưa đăng nhập, tức còn năm ngày là khoá ngừng. Bài ghi thẳng
+// người đó với giờ vào lùi lại: đây là giả mốc thời gian, vì chờ thật mất gần một tháng. jobs không cần mục oidc: người
+// đã nối là đủ để nhắc.
+func (d *drill) apiKeyIdle() {
+	d.t.Helper()
+	d.exec(`INSERT INTO siem.users (user_id, login, role_id, oidc_issuer, oidc_subject, created_at, last_login_at)
+		VALUES (gen_random_uuid(), 'lan', 'analyst', 'https://sso.invalid', 'sub-lan', now() - interval '90 days', now() - interval '25 days')`)
+	if _, _, err := auth.NewStore(d.db).CreateKey(d.t.Context(), "lan", "bot", []auth.Permission{auth.AlertsRead}, 24*time.Hour); err != nil {
+		d.t.Fatalf("tạo khoá: %v", err)
+	}
+	d.run("jobs", nil)
+	d.waitSent(15*time.Minute, "apikey-idle:")
 }
 
 // udpLost: thiết bị gửi syslog UDP nhanh hơn mức hàng đợi của nguồn giữ được. Hàng đợi bị hạ xuống 4 KiB để gói mất thật

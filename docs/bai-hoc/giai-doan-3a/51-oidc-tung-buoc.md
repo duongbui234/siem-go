@@ -12,7 +12,7 @@ go test -count=1 -tags integration -run TestOIDC_ ./internal/auth/              
 go test -count=1 -tags integration -run TestE2E_LoginThroughLabProvider ./internal/e2e/   # Dex thật
 ```
 
-Chưa làm ở ticket này: nối người cũ, lớp hai theo `amr`, đóng đăng nhập mật khẩu (ticket 52), và hỏi lại nhà cung cấp (ticket 53). Cho tới lúc đó phiên OIDC sống tới 12 giờ dù người đó đã bị khoá ở nhà cung cấp.
+Không thuộc bài này: nối người cũ, lớp hai theo `amr` và đóng đăng nhập mật khẩu ([bài 52](52-nhan-ra-nguoi-cu.md)); hỏi lại nhà cung cấp để thu quyền ([bài 53](53-refresh-token.md)).
 
 ## 2. Đi theo một đầu vào
 
@@ -77,7 +77,7 @@ case len(a.sso.rules) > 0 && !c.HasGroups: …    // token có claim nhóm → k
 case len(a.sso.rules) > 0 && !mapped: …         // khớp soc → không
 }
 // found = false → createLinked: tên "lan", vai analyst, không mật khẩu, oidc_issuer, oidc_subject
-// rồi: last_login_at, phiên mới (như đăng nhập mật khẩu), dòng kiểm toán user.create (người làm "oidc")
+// rồi: last_login_at, phiên mới (như đăng nhập mật khẩu), cất refresh token (bài 53), dòng kiểm toán user.create (người làm "oidc")
 return audit.Entry{Actor: "lan", Action: ActionOIDC, …}, nil
 ```
 

@@ -7,6 +7,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/auth/oidcclient"
 	"github.com/duongbui234/siem-go/internal/platform/config"
@@ -62,4 +64,32 @@ func warnNoEmergency(ctx context.Context, users *auth.Store, log *slog.Logger) {
 	case !has:
 		log.WarnContext(ctx, noEmergencyWarning)
 	}
+}
+
+// refreshReport đếm mỗi lần hỏi lại nhà cung cấp vào siem_oidc_refresh_total{result}, và ghi log những lần không ra ok:
+// auth không có logger, mà sai client_secret chỉ lộ ra ở đây (phiên cũ vẫn chạy). Lỗi trả về là lỗi đăng ký số đo.
+func refreshReport(reg prometheus.Registerer, log *slog.Logger) (auth.RefreshReport, error) {
+	results := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "siem_oidc_refresh_total",
+		Help: "Checks of signed-in users with the identity provider by result.",
+	}, []string{"result"})
+	if err := reg.Register(results); err != nil {
+		return nil, fmt.Errorf("register refresh metric: %w", err)
+	}
+	// Ba nhãn có từ đầu, để luật cảnh báo trên Prometheus thấy số 0 chứ không thấy trống.
+	for _, r := range []auth.RefreshResult{auth.RefreshOK, auth.RefreshRejected, auth.RefreshUnavailable} {
+		results.WithLabelValues(string(r))
+	}
+	return func(ctx context.Context, result auth.RefreshResult, login string, err error) {
+		results.WithLabelValues(string(result)).Inc()
+		switch result {
+		case auth.RefreshRejected:
+			log.InfoContext(ctx, "the identity provider rejected a signed-in user; their sessions are closed",
+				logging.KeyActor, login, logging.KeyError, err)
+		case auth.RefreshUnavailable:
+			log.WarnContext(ctx, "could not check a signed-in user with the identity provider; their sessions stay open",
+				logging.KeyActor, login, logging.KeyError, err)
+		case auth.RefreshOK:
+		}
+	}, nil
 }

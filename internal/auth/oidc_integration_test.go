@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -26,7 +27,8 @@ import (
 // issuer là địa chỉ của nhà cung cấp giả.
 const issuer = "https://id.lab.example"
 
-// fakeProvider là auth.Provider giả: Exchange trả claim bài đặt cho mã đó.
+// fakeProvider là auth.Provider giả: Exchange trả claim bài đặt cho mã đó. Refresh token của nó xoay mỗi lần dùng,
+// như nhà cung cấp thật bật rotation: dùng lại token cũ là bị từ chối.
 type fakeProvider struct {
 	mu       sync.Mutex
 	people   map[string]auth.ProviderClaims // mã đăng nhập → claim
@@ -34,6 +36,15 @@ type fakeProvider struct {
 	codeErr  error
 	sent     map[string][2]string // state → nonce, verifier mà AuthURL nhận
 	calls    int                  // số lần Exchange
+
+	offline    bool                      // Exchange và Refresh có cấp refresh token
+	oneSession bool                      // lần đăng nhập mới huỷ token cũ của người đó, như Dex
+	tokens     map[logging.Secret]string // token còn sống → mã của người
+	issued     int
+	refreshErr error            // Refresh trả lỗi này, sau khi đã xoay token nếu rotate
+	rotate     bool             // khi có refreshErr: vẫn trả token mới, như lúc ID token không kiểm được
+	refreshed  []logging.Secret // các token Refresh nhận, theo thứ tự
+	during     func()           // chạy trong lúc Refresh, ngoài khoá
 }
 
 // AuthURL cài auth.Provider: chép state vào địa chỉ để bài đọc ra, và nhớ nonce, verifier của nó.
@@ -61,10 +72,69 @@ func (f *fakeProvider) Exchange(_ context.Context, code logging.Secret, nonce, v
 			if !ok {
 				return auth.ProviderClaims{}, auth.ErrProviderRefused
 			}
+			if f.offline {
+				if f.oneSession {
+					maps.DeleteFunc(f.tokens, func(_ logging.Secret, c string) bool { return c == code.Reveal() })
+				}
+				claims.RefreshToken = f.issue(code.Reveal())
+			}
 			return claims, nil
 		}
 	}
 	return auth.ProviderClaims{}, errors.New("nonce and verifier belong to no sign-in")
+}
+
+// issue cấp một refresh token mới cho người của mã code. Người gọi giữ f.mu.
+func (f *fakeProvider) issue(code string) logging.Secret {
+	f.issued++
+	token := logging.Secret(fmt.Sprintf("rt-%d", f.issued))
+	f.tokens[token] = code
+	return token
+}
+
+// Refresh cài auth.Provider: đổi một token còn sống lấy claim hiện tại của người đó cùng token mới.
+func (f *fakeProvider) Refresh(_ context.Context, token logging.Secret) (auth.ProviderClaims, error) {
+	f.mu.Lock()
+	during := f.during
+	f.refreshed = append(f.refreshed, token)
+	f.mu.Unlock()
+	if during != nil {
+		during()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	code, ok := f.tokens[token]
+	if f.refreshErr != nil {
+		var out auth.ProviderClaims
+		if f.rotate && ok {
+			delete(f.tokens, token)
+			out.RefreshToken = f.issue(code)
+		}
+		return out, f.refreshErr
+	}
+	if !ok {
+		return auth.ProviderClaims{}, auth.ErrRefreshRejected
+	}
+	delete(f.tokens, token)
+	claims := f.people[code]
+	if f.offline {
+		claims.RefreshToken = f.issue(code)
+	}
+	return claims, nil
+}
+
+// set chạy change khi giữ f.mu: đổi nhà cung cấp giữa chừng một bài.
+func (f *fakeProvider) set(change func(*fakeProvider)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
+}
+
+// refreshes trả số lần Refresh được gọi.
+func (f *fakeProvider) refreshes() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.refreshed)
 }
 
 // person đặt claim cho mã code: sub, tên, email theo tên, và các nhóm.
@@ -92,7 +162,9 @@ type sso struct {
 func newSSO(t *testing.T, rules []auth.RoleRule) sso {
 	t.Helper()
 	w := newWorld(t)
-	p := &fakeProvider{people: map[string]auth.ProviderClaims{}, sent: map[string][2]string{}}
+	p := &fakeProvider{
+		people: map[string]auth.ProviderClaims{}, sent: map[string][2]string{}, tokens: map[logging.Secret]string{}, offline: true,
+	}
 	folder := audit.NewFolder(audit.Writer(w.api), slog.New(slog.DiscardHandler))
 	w.authn = auth.NewAuthenticator(w.api, folder, installKey(t), nil, auth.WithOIDC(p, rules))
 	return sso{world: w, provider: p}

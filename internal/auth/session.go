@@ -92,9 +92,10 @@ type Authenticator struct {
 	dummy       PasswordHash
 	key         secretbox.Key    // khoá bản cài: niêm khoá TOTP trước khi cất
 	alarm       Alarm            // báo khi tài khoản khẩn cấp vào; nil ở bản không cho ai đăng nhập
-	now         func() time.Time // giờ của mã TOTP; bài thử thay. Hạn của phiên và bước chờ theo giờ PostgreSQL
+	now         func() time.Time // giờ của mã TOTP và quy tắc khoá vắng; bài thử thay. Hạn phiên, bước chờ theo giờ PostgreSQL
 	afterVerify func()           // chỉ bài thử đặt
 	sso         *singleSignOn    // nil: không đăng nhập qua nhà cung cấp OIDC (oidc.go)
+	report      RefreshReport    // nil được: nhận kết quả mỗi lần hỏi lại nhà cung cấp (refresh.go)
 }
 
 // NewAuthenticator trả Authenticator trên db, ghi lần bị từ chối vào denials (bắt buộc). key là khoá bản cài: khoá
@@ -365,10 +366,12 @@ func clipUserAgent(agent string) string {
 // selectSession trả người của một phiên còn dùng được, cùng vai trò đang có lúc này, nên đổi vai trò hay khoá người
 // có hiệu lực ngay (INV-09). Cột báo đã tới lúc ghi lại last_seen_at, rồi múi giờ của bản cài. Múi giờ lấy bằng câu con
 // chứ không JOIN: bảng siem.install trống thì người vẫn vào được, chỉ thấy giờ UTC. Phiên mở bằng mật khẩu đầu chết
-// cùng hạn của mật khẩu đó. Người có mã hai lớp chỉ dùng được phiên đã qua lớp đó (mfa_at).
+// cùng hạn của mật khẩu đó. Người có mã hai lớp chỉ dùng được phiên đã qua lớp đó (mfa_at). Cột cuối báo đã tới lúc
+// hỏi lại nhà cung cấp về người đó (refresh.go).
 const selectSession = `SELECT u.user_id, u.login, r.role_id, r.permissions, r.source_ids, r.builtin,
     s.last_seen_at <= now() - $3::interval, coalesce((SELECT time_zone FROM siem.install), ''), u.must_change_password,
-    u.totp_secret IS NOT NULL, s.mfa_at, u.emergency, s.expires_at, s.created_at > now() - $4::interval
+    u.totp_secret IS NOT NULL, s.mfa_at, u.emergency, s.expires_at, s.created_at > now() - $4::interval,
+    u.oidc_refresh_token IS NOT NULL AND coalesce(u.oidc_refresh_at <= now(), false)
 FROM siem.sessions s JOIN siem.users u USING (user_id) JOIN siem.roles r USING (role_id)
 WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - $2::interval AND u.disabled_at IS NULL
     AND (u.password_expires_at IS NULL OR u.password_expires_at > now())
@@ -379,10 +382,13 @@ WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - 
 // làm; nó ghi lại giờ dùng gần nhất nên phiên sống tiếp.
 func (a *Authenticator) Session(ctx context.Context, token logging.Secret) (Principal, error) {
 	sum := sha256.Sum256([]byte(token))
-	p, stale, err := a.lookup(ctx, sum[:])
+	p, stale, err := a.current(ctx, sum[:])
 	if err != nil || !stale {
 		return p, err
 	}
+	// Hỏi lại nhà cung cấp có thể đã dùng hết hạn của yêu cầu, nên câu ghi giờ dùng cũng có hạn riêng.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterRefresh)
+	defer cancel()
 	if err := a.exec(ctx, "UPDATE siem.sessions SET last_seen_at = now() WHERE token_sha256 = $1", sum[:]); err != nil {
 		return Principal{}, fmt.Errorf("keep the session: %w", err)
 	}
@@ -393,15 +399,35 @@ func (a *Authenticator) Session(ctx context.Context, token logging.Secret) (Prin
 // Ghi lại ở đó thì một màn hình bỏ quên không bao giờ hết hạn vì không dùng.
 func (a *Authenticator) Peek(ctx context.Context, token logging.Secret) (Principal, error) {
 	sum := sha256.Sum256([]byte(token))
-	p, _, err := a.lookup(ctx, sum[:])
+	p, _, err := a.current(ctx, sum[:])
 	return p, err
 }
 
-// lookup chạy câu tra phiên cho băm sum của một token. stale báo giờ dùng gần nhất đã cũ hơn sessionTouch.
-func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, stale bool, err error) {
+// current là lookup kèm việc hỏi lại nhà cung cấp khi tới lúc; hỏi xong thì đọc lại phiên, vì phiên vừa có thể bị đóng
+// hay người đó đổi vai trò. Đường thụ động (Peek) cũng đi qua đây: không thì một trang tự làm mới giữ được phiên của
+// người đã bị khoá ở nhà cung cấp.
+func (a *Authenticator) current(ctx context.Context, sum []byte) (Principal, bool, error) {
+	p, stale, due, err := a.lookup(ctx, sum)
+	if err != nil || !due || a.sso == nil {
+		return p, stale, err
+	}
+	if err := a.recheck(ctx, p.UserID); err != nil {
+		return Principal{}, false, fmt.Errorf("check with the identity provider: %w", err)
+	}
+	// Nhà cung cấp treo thì recheck đã đi hết hạn của yêu cầu. Đọc lại bằng ctx đó là hỏng, và đúng lúc nhà cung cấp
+	// chết thì yêu cầu đầu tiên sau mỗi lượt hỏi trả lỗi cho một người đáng lẽ vẫn dùng được.
+	again, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterRefresh)
+	defer cancel()
+	p, stale, _, err = a.lookup(again, sum)
+	return p, stale, err
+}
+
+// lookup chạy câu tra phiên cho băm sum của một token. stale báo giờ dùng gần nhất đã cũ hơn sessionTouch, due báo đã
+// tới lúc hỏi lại nhà cung cấp.
+func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, stale, due bool, err error) {
 	rows, err := a.db.Query(ctx, selectSession, sum, SessionIdle, sessionTouch, freshFor)
 	if err != nil {
-		return Principal{}, false, fmt.Errorf("read the session: %w", err)
+		return Principal{}, false, false, fmt.Errorf("read the session: %w", err)
 	}
 	var (
 		user            User
@@ -414,14 +440,14 @@ func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, st
 	)
 	_, err = pgx.ForEachRow(rows, []any{
 		&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale, &zone,
-		&user.MustChangePassword, &user.HasTOTP, &mfaAt, &user.Emergency, &expires, &fresh,
+		&user.MustChangePassword, &user.HasTOTP, &mfaAt, &user.Emergency, &expires, &fresh, &due,
 	},
 		func() error { found = true; return nil })
 	if err != nil {
-		return Principal{}, false, fmt.Errorf("read the session: %w", err)
+		return Principal{}, false, false, fmt.Errorf("read the session: %w", err)
 	}
 	if !found {
-		return Principal{}, false, nil
+		return Principal{}, false, false, nil
 	}
 	user.NoSecondFactor = !user.HasTOTP && mfaAt == nil
 	p = UserPrincipal(user, newRole(roleID, stored, sources, builtin))
@@ -431,7 +457,7 @@ func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, st
 	if mfaAt != nil {
 		p.mfaAt = *mfaAt
 	}
-	return p, stale, nil
+	return p, stale, due, nil
 }
 
 // Logout xoá phiên của token và ghi "auth.logout" trong cùng giao dịch. by là người của phiên đó. Phiên đã mất thì

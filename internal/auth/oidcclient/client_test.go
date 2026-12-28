@@ -1,6 +1,7 @@
 package oidcclient_test
 
 import (
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -19,10 +20,11 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/google/go-cmp/cmp"
+	gocmp "github.com/google/go-cmp/cmp"
 
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/auth/oidcclient"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // Seam: oidcclient.Client trên một nhà cung cấp giả chạy TLS trong tiến trình. Bản giả ký token thật bằng khoá của nó,
@@ -46,8 +48,11 @@ type provider struct {
 	challenge string                          // code_challenge của AuthURL gần nhất
 	tokenCode int                             // khác 0: /token trả mã này kèm lỗi OAuth
 	tokenErr  string
-	keysCode  int // khác 0: /keys trả mã này
-	discovery int // khác 0: discovery trả mã này
+	noIDToken bool   // /token không trả id_token, như lượt làm mới được phép
+	rotated   string // refresh token /token trả; rỗng là "lam-moi-1"
+	noRefresh bool   // /token không trả refresh token mới
+	keysCode  int    // khác 0: /keys trả mã này
+	discovery int    // khác 0: discovery trả mã này
 	metadata  map[string]any
 	forms     []url.Values // thân của các lần gọi /token
 	basics    []string     // tên:mật khẩu của Basic auth ở các lần đó
@@ -119,7 +124,14 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 		} else {
 			idToken = signES256(p.key, "k1", payload)
 		}
-		reply(http.StatusOK, map[string]any{"access_token": "a", "token_type": "Bearer", "id_token": idToken, "refresh_token": "lam-moi-1"})
+		body := map[string]any{"access_token": "a", "token_type": "Bearer", "id_token": idToken, "refresh_token": cmp.Or(p.rotated, "lam-moi-1")}
+		if p.noIDToken {
+			delete(body, "id_token")
+		}
+		if p.noRefresh {
+			delete(body, "refresh_token")
+		}
+		reply(http.StatusOK, body)
 	default:
 		http.NotFound(w, r)
 	}
@@ -183,7 +195,7 @@ func TestOIDC_CodeFlowWithPKCE(t *testing.T) {
 		"response_type": {"code"}, "scope": {"openid offline_access"}, "code_challenge_method": {"S256"},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])},
 	}
-	if diff := cmp.Diff(want, q); diff != "" || !strings.HasPrefix(got, p.srv.URL+"/auth?") {
+	if diff := gocmp.Diff(want, q); diff != "" || !strings.HasPrefix(got, p.srv.URL+"/auth?") {
 		t.Errorf("AuthURL = %s (-muốn +nhận):\n%s", got, diff)
 	}
 	p.set(func(p *provider) { p.challenge = q.Get("code_challenge") })
@@ -196,7 +208,7 @@ func TestOIDC_CodeFlowWithPKCE(t *testing.T) {
 		Issuer: p.srv.URL, Subject: "sub-truc-1", Username: "truc-1", Email: "truc-1@lab.example",
 		Groups: []string{"soc"}, HasGroups: true, AMR: []string{"pwd", "otp"}, RefreshToken: "lam-moi-1",
 	}
-	if diff := cmp.Diff(wantClaims, claims); diff != "" {
+	if diff := gocmp.Diff(wantClaims, claims); diff != "" {
 		t.Errorf("claim (-muốn +nhận):\n%s", diff)
 	}
 	if len(p.basics) != 1 || p.basics[0] != clientID+":"+clientSecret || p.forms[0].Get("client_secret") != "" {
@@ -271,7 +283,7 @@ func TestOIDC_RejectsBadToken(t *testing.T) {
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("err = %v, muốn %v", err, tt.want)
 			}
-			if diff := cmp.Diff(auth.ProviderClaims{}, claims); diff != "" {
+			if diff := gocmp.Diff(auth.ProviderClaims{}, claims); diff != "" {
 				t.Errorf("token bị từ chối mà vẫn trả claim:\n%s", diff)
 			}
 		})
@@ -304,7 +316,7 @@ func TestOIDC_AcceptsSmallSkewAndOddShapes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if diff := cmp.Diff(tt.groups, claims.Groups); diff != "" || claims.HasGroups != tt.hasGroups {
+			if diff := gocmp.Diff(tt.groups, claims.Groups); diff != "" || claims.HasGroups != tt.hasGroups {
 				t.Errorf("Groups = %q, HasGroups = %v; muốn %q, %v", claims.Groups, claims.HasGroups, tt.groups, tt.hasGroups)
 			}
 		})
@@ -377,6 +389,70 @@ func TestOIDC_ProviderFailures(t *testing.T) {
 			t.Errorf("err = %v, muốn ErrProviderUnreachable", err)
 		}
 	})
+}
+
+// TestOIDC_Refresh: lượt làm mới gửi đúng token bằng grant refresh_token, đọc claim mới không cần nonce, và chia lỗi
+// làm hai: chỉ 400 invalid_grant hay invalid_request là "bị từ chối", còn lại là chưa biết. Token đã xoay được trả cả
+// khi ID token không kiểm được.
+func TestOIDC_Refresh(t *testing.T) {
+	t.Parallel()
+	claims := func(issuer string) auth.ProviderClaims {
+		return auth.ProviderClaims{
+			Issuer: issuer, Subject: "sub-truc-1", Username: "truc-1", Email: "truc-1@lab.example",
+			Groups: []string{"soc"}, HasGroups: true, AMR: []string{"pwd", "otp"}, RefreshToken: "moi",
+		}
+	}
+	tokenError := func(status int, code string) func(*provider) {
+		return func(p *provider) { p.tokenCode, p.tokenErr = status, code }
+	}
+	for name, tt := range map[string]struct {
+		change func(*provider)
+		want   error
+		token  logging.Secret // RefreshToken của kết quả khi không đủ claim
+		full   bool           // đủ claim
+	}{
+		"xoay token, có ID token":     {change: func(*provider) {}, full: true},
+		"không có ID token":           {change: func(p *provider) { p.noIDToken = true }, token: "moi"},
+		"không xoay token":            {change: func(p *provider) { p.noRefresh, p.noIDToken = true, true }, token: "cu"},
+		"ID token sai, token vẫn mới": {change: func(p *provider) { p.claims["aud"] = "may-khac" }, want: auth.ErrProviderRefused, token: "moi"},
+		"người bị khoá":               {change: tokenError(http.StatusBadRequest, "invalid_grant"), want: auth.ErrRefreshRejected},
+		"Dex không còn người đó":      {change: tokenError(http.StatusBadRequest, "invalid_request"), want: auth.ErrRefreshRejected},
+		"sai client secret":           {change: tokenError(http.StatusUnauthorized, "invalid_client"), want: auth.ErrProviderRefused},
+		"lỗi lạ 400":                  {change: tokenError(http.StatusBadRequest, "temporarily_unavailable"), want: auth.ErrProviderRefused},
+		"invalid_grant kèm 500":       {change: tokenError(http.StatusInternalServerError, "invalid_grant"), want: auth.ErrProviderUnreachable},
+		"discovery hỏng":              {change: func(p *provider) { p.discovery = http.StatusBadGateway }, want: auth.ErrProviderUnreachable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newProvider(t)
+			p.set(func(p *provider) { p.rotated = "moi"; delete(p.claims, "nonce"); tt.change(p) })
+
+			got, err := p.client(t).Refresh(t.Context(), "cu")
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, muốn %v", err, tt.want)
+			}
+			if tt.want != nil && !errors.Is(tt.want, auth.ErrRefreshRejected) && errors.Is(err, auth.ErrRefreshRejected) {
+				t.Error("chưa biết mà thành bị từ chối")
+			}
+			want := auth.ProviderClaims{RefreshToken: tt.token}
+			if tt.full {
+				want = claims(p.srv.URL)
+			}
+			if diff := gocmp.Diff(want, got); diff != "" {
+				t.Errorf("kết quả (-muốn +nhận):\n%s", diff)
+			}
+			p.set(func(p *provider) {
+				for _, form := range p.forms {
+					if form.Get("grant_type") != "refresh_token" || form.Get("refresh_token") != "cu" {
+						t.Errorf("thân gửi đi = %v", form)
+					}
+				}
+				if p.discovery == 0 && len(p.forms) != 1 {
+					t.Errorf("gọi /token %d lần, muốn 1: gửi lại một token đã xoay là tự làm mình bị từ chối", len(p.forms))
+				}
+			})
+		})
+	}
 }
 
 // TestNew_RefusesBadConfig: thiếu trường hay tệp CA không có chứng chỉ là lỗi ngay lúc khởi động.

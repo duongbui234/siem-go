@@ -123,6 +123,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	background := []lease.Job{
 		retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, d.Logger), notify.CheckJob(pool),
 		emergencyCheck(auth.NewStore(pool), d.Config.OIDC.Enabled(), time.Now),
+		apiKeyIdleCheck(auth.NewStore(pool), time.Now),
 		monitor.CertsJob(monitor.CertsConfig{DB: pool, Senders: certSenders(classes)}),
 	}
 	early, err := s.earlyWarnings(d, events, pool, classes, kafka)
@@ -577,6 +578,41 @@ func emergencyCheck(users *auth.Store, oidc bool, now func() time.Time) lease.Jo
 							"là không ai vào được; tạo bằng siemctl user create -emergency <tên>",
 					})
 				}
+			}
+			return out, nil
+		},
+	}
+}
+
+// Việc nhắc khoá API sắp ngừng vì chủ lâu không đăng nhập (LLD 10 mục 3.7). Mỗi giờ: ngưỡng đo bằng ngày.
+const (
+	keyIdleName  = "apikey-idle-check"
+	keyIdleEvery = time.Hour
+	keyIdleRetry = 5 * time.Minute
+)
+
+// apiKeyIdleCheck là việc nền mở một sự cố không gấp cho mỗi người đã nối đang có khoá API mà còn không quá
+// auth.KeyIdleWarning là tới hạn vắng, và giữ nó khi khoá đã ngừng: script của họ đang hỏng và đây là chỗ nói vì sao.
+// Người đó đăng nhập lại, hay khoá bị thu hồi, hết hạn, thì sự cố tự đóng. now là đồng hồ, để bài thử đẩy nó đi.
+func apiKeyIdleCheck(users *auth.Store, now func() time.Time) lease.Job {
+	return lease.Job{
+		Name: keyIdleName, Period: keyIdleEvery, Retry: keyIdleRetry,
+		Run: func(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
+			at := now()
+			owners, err := users.IdleKeyOwners(ctx, at.Add(-(auth.KeyIdleLimit - auth.KeyIdleWarning)))
+			if err != nil {
+				return lease.Outcome{}, err
+			}
+			var out lease.Outcome
+			for _, o := range owners {
+				left := o.LastSeen.Add(auth.KeyIdleLimit).Sub(at)
+				text := fmt.Sprintf("khoá API của %s ngừng sau %d ngày nữa vì người đó lâu không đăng nhập; họ đăng nhập một lần ở "+
+					"web là khoá chạy tiếp", o.Login, max(1, int((left+24*time.Hour-1)/(24*time.Hour))))
+				if left <= 0 {
+					text = fmt.Sprintf("khoá API của %s đã ngừng vì người đó hơn %d ngày chưa đăng nhập; họ đăng nhập một lần ở web "+
+						"là khoá chạy lại, còn nếu họ đã nghỉ thì thu hồi khoá", o.Login, int(auth.KeyIdleLimit/(24*time.Hour)))
+				}
+				out.Problems = append(out.Problems, lease.Problem{Key: "apikey-idle:" + o.Login, Text: text})
 			}
 			return out, nil
 		},

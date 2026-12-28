@@ -56,7 +56,23 @@ func TestHealthReader_AsAPIRole(t *testing.T) {
 		}
 	}
 
-	got, err := healthReader(admin).Health(ctx)
+	// Một người chưa nối có khoá: chỉ bản cài bật OIDC mới kể khoá đó ra.
+	for _, stmt := range []string{
+		`INSERT INTO siem.users (user_id, login, role_id) VALUES ('5b3f4a2e-1111-4222-8333-944455556666', 'tu', 'analyst')`,
+		`INSERT INTO siem.api_keys (key_id, owner_id, name, token_sha256, permissions, expires_at) VALUES
+			('5b3f4a2e-2222-4222-8333-944455556666', '5b3f4a2e-1111-4222-8333-944455556666', 'bot', sha256('bot'), '{alerts.read}', now() + interval '30 days')`,
+	} {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	with, err := healthReader{db: admin.db, oidc: true}.Health(ctx)
+	wantKeys := []api.HealthKey{{Owner: "tu", Name: "bot"}} // hạn do PostgreSQL đặt
+	if diff := cmp.Diff(wantKeys, with.UnlinkedKeys, cmpopts.IgnoreFields(api.HealthKey{}, "Expires")); err != nil || diff != "" {
+		t.Errorf("khoá của người chưa nối khi bật OIDC (-muốn +có): %v\n%s", err, diff)
+	}
+
+	got, err := healthReader{db: admin.db}.Health(ctx)
 	if err != nil {
 		t.Fatalf("Health: %v", err)
 	}

@@ -93,7 +93,7 @@ func mfaTrusted(amr []string) bool {
 
 ```go
 if person.totp && !trusted {                              // true && !false → vào
-	in.Pending = queueStep(&batch, person.id.String(), next, true) // bước chờ, cột oidc = true
+	in.Pending = queueStep(&batch, person.id.String(), next, true, refresh) // bước chờ: oidc = true, kèm refresh token (bài 53)
 	entry.Detail = map[string]string{"second_factor": "code_needed"}
 	// không có phiên, không ghi last_login_at: chưa vào
 }

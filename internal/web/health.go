@@ -57,6 +57,13 @@ type healthData struct {
 	Jobs []healthJobRow
 
 	Certs []healthCertRow // rỗng là chưa tiến trình nào ghi
+
+	UnlinkedKeys []healthKeyRow // rỗng thì không có mục; api đã bỏ với người không được xem
+}
+
+// healthKeyRow là một khoá API của người chưa nối với nhà cung cấp.
+type healthKeyRow struct {
+	Owner, Name, Expires string
 }
 
 // healthCertRow là chứng chỉ của một cổng.
@@ -208,6 +215,9 @@ func healthPage(v api.HealthView, zone *time.Location) healthData {
 
 	data.rules(v, zone)
 	data.certificates(v.Certs, at)
+	for _, k := range v.UnlinkedKeys {
+		data.UnlinkedKeys = append(data.UnlinkedKeys, healthKeyRow{Owner: k.Owner, Name: k.Name, Expires: at(k.Expires)})
+	}
 
 	for _, j := range v.Jobs {
 		row := healthJobRow{Name: j.Name, LastOK: at(j.LastOK)}

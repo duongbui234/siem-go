@@ -151,6 +151,22 @@
 <p>chưa có dữ liệu</p>
 {{- end}}
 </section>
+{{- if .UnlinkedKeys}}
+<section id="unlinked-keys">
+<h2>Khoá API của người chưa nối với nhà cung cấp</h2>
+<p>Những khoá này không tự ngừng khi chủ nghỉ việc. Nối người đó bằng <code>siemctl user link</code>, hoặc thu hồi khoá.</p>
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Người</th><th>Khoá</th><th>Hết hạn</th></tr></thead>
+<tbody>
+{{- range .UnlinkedKeys}}
+<tr><td>{{.Owner}}</td><td>{{.Name}}</td><td>{{.Expires}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+</section>
+{{- end}}
 <section id="audit-copy">
 <h2>Bản sao kiểm toán</h2>
 <p>chưa có dữ liệu</p>

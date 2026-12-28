@@ -16,6 +16,7 @@ const selectCurrent = `SELECT u.user_id, u.login, r.role_id, r.permissions, r.so
 FROM siem.users u
 JOIN siem.roles r ON r.role_id = u.role_id
 LEFT JOIN siem.api_keys k ON k.key_id = $2 AND k.owner_id = u.user_id AND k.revoked_at IS NULL AND k.expires_at > now()
+    AND (u.oidc_subject IS NULL OR coalesce(u.last_login_at, u.created_at) > $3)
 WHERE u.user_id = $1 AND u.disabled_at IS NULL AND NOT u.must_change_password`
 
 // Current trả quyền lúc này của người userID, qua khoá keyID nếu khác zero. Dùng cho việc làm thay một người sau khi
@@ -23,7 +24,7 @@ WHERE u.user_id = $1 AND u.disabled_at IS NULL AND NOT u.must_change_password`
 // đặt câu là câu đó không chạy (INV-09). Principal zero và lỗi nil là người đó, hay khoá đó, không còn được vào; lỗi
 // khác nil là không hỏi được. Principal mang múi giờ của bản cài, kể cả khi đi bằng khoá. Dùng đồng thời được.
 func (a *Authenticator) Current(ctx context.Context, userID, keyID uuid.UUID) (Principal, error) {
-	rows, err := a.db.Query(ctx, selectCurrent, userID, keyID)
+	rows, err := a.db.Query(ctx, selectCurrent, userID, keyID, a.now().Add(-KeyIdleLimit))
 	if err != nil {
 		return Principal{}, fmt.Errorf("read the owner: %w", err)
 	}

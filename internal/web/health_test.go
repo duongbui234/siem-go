@@ -274,6 +274,7 @@ func TestWeb_EvilStrings_T04_Health(t *testing.T) {
 			snapshot.Issues = []api.HealthIssue{{Key: v, Summary: v, OpenedAt: snapshot.At}}
 			snapshot.Queues[0].Name, snapshot.Jobs[0].LastError, snapshot.Sources[0].ID = v, v, v
 			snapshot.Store.LastError = v
+			snapshot.UnlinkedKeys = []api.HealthKey{{Owner: v, Name: v}}
 			h, _ := newHealth(t, admin(), fakeHealth{snapshot: snapshot}, platforminstall.Single)
 			return h
 		}
@@ -287,6 +288,41 @@ func TestWeb_EvilStrings_T04_Health(t *testing.T) {
 		}
 		_, plain, _ := page(t, build(benign), "/health")
 		wantInert(t, doc, plain, body)
+	}
+}
+
+// TestWeb_Health_UnlinkedKeys_INV09: khoá của người chưa nối được kể tên cho người quản người, không cho ai khác, và
+// không có khoá nào thì không có mục.
+func TestWeb_Health_UnlinkedKeys_INV09(t *testing.T) {
+	t.Parallel()
+	keys := []api.HealthKey{{Owner: "tu-cu", Name: "bot-sao-luu", Expires: time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)}}
+	for _, tt := range []struct {
+		name  string
+		who   auth.Principal
+		keys  []api.HealthKey
+		shown bool
+	}{
+		{"quản trị, có khoá", admin(), keys, true},
+		{"quản trị, không khoá", admin(), nil, false},
+		{"người phân tích", principal("tu-van", auth.RoleAnalyst), keys, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			snapshot := fullSnapshot()
+			snapshot.UnlinkedKeys = tt.keys
+			h, _ := newHealth(t, tt.who, fakeHealth{snapshot: snapshot}, platforminstall.Single)
+			code, _, body := page(t, h, "/health")
+			if code != http.StatusOK {
+				t.Fatalf("/health = %d %s", code, body)
+			}
+			if !tt.shown {
+				if strings.Contains(body, "tu-cu") || strings.Contains(body, "unlinked-keys") {
+					t.Errorf("trang có mục khoá:\n%s", body)
+				}
+				return
+			}
+			wantAll(t, sectionText(t, h, "unlinked-keys"), "tu-cu", "bot-sao-luu", "01/03", "siemctl user link")
+		})
 	}
 }
 

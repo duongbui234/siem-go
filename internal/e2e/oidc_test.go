@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -218,6 +219,44 @@ func TestE2E_LoginThroughLabProvider(t *testing.T) {
 	}
 	if users != "lan" || role != "analyst" {
 		t.Errorf("người qua Dex = %q, vai của lan %q; muốn chỉ lan, analyst", users, role)
+	}
+
+	// Hỏi lại Dex thật (ticket 53). stored đọc ô niêm của lan; due kéo giờ hẹn về quá khứ, thay cho chờ 15 phút.
+	stored := func() (sealed []byte) {
+		t.Helper()
+		if err := db.QueryRow(t.Context(), "SELECT oidc_refresh_token FROM siem.users WHERE login = 'lan'").Scan(&sealed); err != nil {
+			t.Fatal(err)
+		}
+		return sealed
+	}
+	due := func() {
+		t.Helper()
+		if _, err := db.Exec(t.Context(), "UPDATE siem.users SET oidc_refresh_at = now() - interval '1 second' WHERE login = 'lan'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := stored()
+	due()
+	if status, _, page := lan.do("http://"+run.api+"/rules", nil); status != http.StatusOK {
+		t.Fatalf("/rules sau một lượt hỏi lại = %d, muốn 200: %s", status, page)
+	}
+	if len(first) == 0 || len(stored()) == 0 || bytes.Equal(first, stored()) {
+		t.Errorf("Dex không xoay refresh token, hay token mới không được cất (%d, %d byte)", len(first), len(stored()))
+	}
+
+	// Đem lại token Dex đã dùng: nhà cung cấp thật từ chối nó, và phiên phải đóng. Đây là chỗ chứng minh mã lỗi của Dex
+	// được đọc đúng là "bị từ chối" chứ không phải "không hỏi được".
+	if _, err := db.Exec(t.Context(), "UPDATE siem.users SET oidc_refresh_token = $1 WHERE login = 'lan'", first); err != nil {
+		t.Fatal(err)
+	}
+	due()
+	if status, location, _ := lan.do("http://"+run.api+"/rules", nil); status != http.StatusSeeOther || !strings.Contains(location, "/login") {
+		t.Errorf("/rules sau khi Dex từ chối = %d %q, muốn về /login; log: %s", status, location, run.logs.String())
+	}
+	var reason string
+	if err := db.QueryRow(t.Context(), `SELECT detail::jsonb->>'reason' FROM siem.audit_log
+		WHERE action = 'auth.oidc' AND result = 'denied' AND object = 'lan' ORDER BY seq DESC LIMIT 1`).Scan(&reason); err != nil || reason != "refresh_rejected" {
+		t.Errorf("kiểm toán = %q, %v; muốn refresh_rejected", reason, err)
 	}
 
 	// F-11: ở mức debug, log của api không chứa client secret, mật khẩu hay mã đăng nhập.

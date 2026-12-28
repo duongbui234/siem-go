@@ -216,6 +216,39 @@ func (c *Client) Exchange(ctx context.Context, code logging.Secret, nonce, verif
 	return claims, nil
 }
 
+// Refresh cài auth.Provider: đổi refresh token lấy token mới, rồi kiểm ID token nếu câu trả lời có (chuẩn không bắt
+// buộc). Claim rỗng Subject là câu trả lời không kèm ID token.
+//
+// RefreshToken của kết quả có giá trị mỗi khi endpoint token trả lời thành công, KỂ CẢ khi hàm trả lỗi: nhà cung cấp
+// xoay vòng token thì token cũ đã chết, bỏ token mới đi là lần hỏi sau bị từ chối và người đó bị đá ra oan.
+//
+// Lỗi: auth.ErrRefreshRejected khi nhà cung cấp trả HTTP 400 với invalid_grant hay invalid_request; mọi lỗi khác
+// (mạng, 5xx, invalid_client, ID token không kiểm được) là "chưa biết", người gọi giữ phiên và hỏi lại sau.
+func (c *Client) Refresh(ctx context.Context, token logging.Secret) (auth.ProviderClaims, error) {
+	var out auth.ProviderClaims
+	d, err := c.discover(ctx)
+	if err != nil {
+		return out, err
+	}
+	// Một token chỉ có refresh token là đã "hết hạn", nên Token() đi đúng một lượt refresh_token tới endpoint token.
+	source := c.oauth(d).TokenSource(context.WithValue(ctx, oauth2.HTTPClient, c.http), &oauth2.Token{RefreshToken: token.Reveal()})
+	fresh, err := source.Token()
+	if err != nil {
+		if refused, ok := errors.AsType[*oauth2.RetrieveError](err); ok && refused.Response != nil &&
+			refused.Response.StatusCode == http.StatusBadRequest &&
+			(refused.ErrorCode == "invalid_grant" || refused.ErrorCode == "invalid_request") {
+			return out, fmt.Errorf("%w: the token endpoint answered 400 %q", auth.ErrRefreshRejected, refused.ErrorCode)
+		}
+		return out, tokenError(err)
+	}
+	if raw, ok := fresh.Extra("id_token").(string); ok && raw != "" {
+		// Token của lượt làm mới không mang nonce: nonce gắn token với một lượt đăng nhập, mà đây không phải lượt nào.
+		out, err = c.verify(ctx, d, raw, "")
+	}
+	out.RefreshToken = logging.Secret(fresh.RefreshToken)
+	return out, err
+}
+
 // tokenError phân loại lỗi của endpoint token: mạng và 5xx là không tới được, còn lại là bị từ chối. Câu lỗi chỉ giữ
 // mã HTTP và mã lỗi OAuth: thân câu trả lời do nhà cung cấp đặt và có thể chép lại thứ đã gửi.
 func tokenError(err error) error {
