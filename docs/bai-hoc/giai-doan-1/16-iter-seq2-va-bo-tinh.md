@@ -1,5 +1,7 @@
 # Bài 16. `iter.Seq2`, interface ở phía dùng, đếm khác nhau bằng map
 
+> **Đã đổi ở ticket 21 của giai đoạn 3A:** `aggregate` và `finish` nằm ở `aggregate.go` và `pivot.go`, chữ ký khác đoạn dưới; xem [bài 3A-21](../giai-doan-3a/21-gom-dung-khi-cham-tran.md).
+
 ## 1. Ticket này làm gì
 
 `query.Run` chạy một câu đã biên dịch (bài 15) trên một kho bất kỳ và trả bảng: danh sách sự kiện, hoặc số đếm theo nhóm kèm bằng chứng. Đây là **định nghĩa** của ngữ nghĩa: đường ClickHouse ở ticket 17, 18 phải ra đúng như nó. Chưa có kho thật, nên cách thử là test với kho trong bộ nhớ, và một số đo:

@@ -59,6 +59,15 @@ func (p *Plan) At(now time.Time, zone *time.Location) *Plan {
 	return &out
 }
 
+// ListsEvents báo mỗi dòng của kết quả là một sự kiện và cột "time", nếu còn, là giờ thật của nó: câu không gom và
+// không bin giờ. Trang web chỉ gắn liên kết tới sự kiện khi vậy, vì liên kết đọc kho theo đúng giờ đó.
+func (p *Plan) ListsEvents() bool {
+	return p.Stats == nil && !slices.ContainsFunc(p.Pre, func(s Stage) bool {
+		b, ok := s.(*Bin)
+		return ok && b.Source == FieldTime
+	})
+}
+
 // Range trả khoảng câu phải chạy: mốc trong câu đè lên mốc của r, tính từ now. Người gọi Run phải đưa
 // khoảng này; Run không biết "now".
 func (p *Plan) Range(r TimeRange, now time.Time) TimeRange {
@@ -69,12 +78,6 @@ func (p *Plan) Range(r TimeRange, now time.Time) TimeRange {
 		r.To = p.Latest.Resolve(now)
 	}
 	return r
-}
-
-// Stats là lệnh "stats count() as <As> by <By…>". Phase này chỉ có phép đếm sự kiện khác nhau.
-type Stats struct {
-	As string  // tên cột đếm, "count" khi câu không đặt
-	By []Field // các trường gom nhóm, theo thứ tự viết; rỗng: một dòng duy nhất
 }
 
 // SyntaxError là lý do một câu bị từ chối. Mọi lỗi của Compile đều là kiểu này, vì người gọi (siemctl,
@@ -153,17 +156,8 @@ func (p *Plan) String() string {
 		writeExpr(&b, p.Filter, parentNone, name)
 	}
 	writeStages(&b, p.Pre, names)
-	if s := p.Stats; s != nil {
-		b.WriteString(" | stats count() as ")
-		b.WriteString(s.As)
-		for i, f := range s.By {
-			if i == 0 {
-				b.WriteString(" by ")
-			} else {
-				b.WriteString(", ")
-			}
-			b.WriteString(name(f))
-		}
+	if p.Stats != nil {
+		writeGather(&b, p.Stats, names)
 	}
 	if p.Having != nil {
 		b.WriteString(" | where ")
@@ -182,6 +176,13 @@ func (p *Plan) measure() (nodes, depth int) {
 	for _, e := range []Expr{p.Filter, p.Having} {
 		if e != nil {
 			add(measure(e))
+		}
+	}
+	if p.Stats != nil {
+		for _, a := range p.Stats.Aggs {
+			if a.Cond != nil {
+				add(measureNode(a.Cond))
+			}
 		}
 	}
 	for _, s := range slices.Concat(p.Pre, p.Post) {
@@ -203,7 +204,7 @@ func fieldName(f Field, stats *Stats, extra []string) string {
 	case f == FieldTime:
 		return "time"
 	case f == FieldCount && stats != nil:
-		return stats.As
+		return stats.countName()
 	case f >= FieldExtra && int(f-FieldExtra) < len(extra):
 		return extra[f-FieldExtra]
 	}

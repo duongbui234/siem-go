@@ -1180,3 +1180,61 @@ func TestSearch_SortHeadWholeRange_Nano10(t *testing.T) {
 		t.Errorf("đếm sau sort bị cắt = %s %s, muốn failed %s", failed.State, failed.ErrorCode, search.CodeLimitRows)
 	}
 }
+
+// TestSearch_StatsOverLimit_INV10: rex rồi stats trên 2 triệu sự kiện chạm trần 1.000.000 dòng Go đọc: câu hỏng với mã
+// limit-rows, không ra một con số nào (ADR-0036 mục 3). Hạn chạy nới rộng để -race không biến lỗi này thành lỗi hết giờ.
+func TestSearch_StatsOverLimit_INV10(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, func(c *search.Config) { c.Limits.Timeout = 2 * time.Minute })
+	w.seed(t, 2_000_000)
+	w.start(t)
+	boss := w.user(t, "sep-1", auth.RoleAdmin, nil)
+
+	failed := w.wait(t, boss, w.create(t, boss, `* | rex "line (?P<so>\d+)" | stats count, dc(so)`).ID)
+	if failed.State != search.Failed || failed.ErrorCode != search.CodeLimitRows {
+		t.Errorf("stats trên 2 triệu dòng = %s %s %q, muốn failed %s", failed.State, failed.ErrorCode, failed.ErrorText, search.CodeLimitRows)
+	}
+	var notDone *search.NotDoneError
+	if _, err := w.svc.Page(t.Context(), boss, failed.ID, 0); !errors.As(err, &notDone) {
+		t.Errorf("Page = %v, muốn NotDoneError: không có bảng nào", err)
+	}
+}
+
+// TestSearch_GatherLimitCodes_INV10: xếp hạng trên kết quả cắt ở trần nhóm và biểu đồ quá nhiều ô ra mã lỗi riêng.
+func TestSearch_GatherLimitCodes_INV10(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, func(c *search.Config) { c.Limits.Query.Groups = 2 })
+	w.seed(t, 100)
+	w.start(t)
+	boss := w.user(t, "sep-1", auth.RoleAdmin, nil)
+	for _, c := range []struct{ query, earliest, code string }{
+		{"* | stats count by user.name | sort count", "-1h", search.CodeLimitGroups},
+		{"* | top user.name", "-1h", search.CodeLimitGroups},
+		{"* | timechart span=1s count", "-4h", search.CodeLimitBuckets},
+	} {
+		s, err := w.svc.Create(t.Context(), boss, search.Request{Query: c.query, Earliest: c.earliest}, search.Origin{ClientIP: netip.MustParseAddr("192.0.2.7"), RequestID: "r-1"})
+		if err != nil {
+			t.Fatalf("Create(%q): %v", c.query, err)
+		}
+		if got := w.wait(t, boss, s.ID); got.State != search.Failed || got.ErrorCode != c.code {
+			t.Errorf("%q = %s %s %q, muốn failed %s", c.query, got.State, got.ErrorCode, got.ErrorText, c.code)
+		}
+	}
+	// Chưa chạm trần thì timechart ra bảng: một giờ chạm nhiều nhất hai ô, đúng trần hai nhóm.
+	s := w.done(t, boss, "* | timechart span=1h count")
+	page, err := w.svc.Page(t.Context(), boss, s.ID, 0)
+	if err != nil {
+		t.Fatalf("Page: %v", err)
+	}
+	total := 0
+	for _, row := range page.Rows {
+		n, err := strconv.Atoi(row[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += n
+	}
+	if !slices.Equal(page.Columns, []string{"time", "count"}) || total != 100 {
+		t.Errorf("cột %v, tổng %d; muốn time, count và 100", page.Columns, total)
+	}
+}

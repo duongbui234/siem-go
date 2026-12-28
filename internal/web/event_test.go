@@ -377,18 +377,24 @@ func TestWeb_EvilStrings_T04_Event(t *testing.T) {
 // Ô giờ của bảng kết quả dẫn tới trang sự kiện, mang đúng chuỗi giờ đã cất; bảng không có mã sự kiện thì không.
 func TestWeb_ResultRowsLinkToEvents(t *testing.T) {
 	t.Parallel()
+	link := []string{"/events/" + eventID + "?time=2026-12-28T02%3A00%3A00.123Z"}
+	columns, row := []string{"time", "event_id"}, []string{eventAt, eventID}
 	for name, tt := range map[string]struct {
+		query        string
 		columns, row []string
 		want         []string
 	}{
-		"danh sách": {[]string{"time", "event_id"}, []string{eventAt, eventID}, []string{"/events/" + eventID + "?time=2026-12-28T02%3A00%3A00.123Z"}},
-		"mã lạ":     {[]string{"time", "event_id"}, []string{eventAt, "../../alerts"}, nil},
-		"giờ lạ":    {[]string{"time", "event_id"}, []string{"hôm qua", eventID}, nil},
-		"không mã":  {[]string{"time", "count"}, []string{eventAt, "3"}, nil},
+		"danh sách": {"*", columns, row, link},
+		"mã lạ":     {"*", columns, []string{eventAt, "../../alerts"}, nil},
+		"giờ lạ":    {"*", columns, []string{"hôm qua", eventID}, nil},
+		"không mã":  {"*", []string{"time", "count"}, []string{eventAt, "3"}, nil},
+		// Giờ đã bin là đầu ô, không phải giờ của sự kiện: liên kết sẽ đọc nhầm giờ. Sau stats thì dòng không phải sự kiện.
+		"giờ đã bin":     {"* | bin span=1d time", columns, row, nil},
+		"bảng sau stats": {"* | bin span=1h time | stats count by time, event_id", columns, row, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := withJob(job(search.Done, "*"))
+			f := withJob(job(search.Done, tt.query))
 			f.pages = map[int]search.Page{0: {Columns: tt.columns, Rows: [][]string{tt.row}, Path: query.PathGo}}
 			code, doc, body := page(t, eventsHandler(t, &fakeAlerts{}, f, analyst()), "/search/"+jobID.String())
 			if code != http.StatusOK {

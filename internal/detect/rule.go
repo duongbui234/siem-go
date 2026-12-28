@@ -315,6 +315,13 @@ func (r *Rule) setQuery(s string) error {
 	if plan.Stats == nil {
 		return errors.New(`must have a "stats" command, such as: stats count() as n by src_endpoint.ip`)
 	}
+	// Cảnh báo dựng từ số đếm và các trường by; phép gộp khác và cột unmapped chưa có chỗ trong cảnh báo.
+	if !plan.Stats.PlainCount() {
+		return errors.New(`a rule supports only "stats count()": other aggregations, top and timechart are not available in rules yet`)
+	}
+	if slices.ContainsFunc(plan.Stats.By, func(f query.Field) bool { return f >= query.FieldExtra }) {
+		return errors.New("a rule cannot group by unmapped fields yet")
+	}
 	if plan.Having != nil && !onlyGrows(plan.Having) {
 		return errors.New(`after stats, "where" may only test the count column with > or >=, without NOT`)
 	}

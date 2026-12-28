@@ -45,6 +45,8 @@ const (
 	CodeLimitRows        = "limit-rows"
 	CodeLimitTime        = "limit-time"
 	CodeLimitMemory      = "limit-memory"
+	CodeLimitGroups      = "limit-groups"  // kết quả cắt ở trần nhóm hay values đi tiếp vào xếp hạng, gom, pivot
+	CodeLimitBuckets     = "limit-buckets" // timechart quá 10.000 ô thời gian
 	CodeStoreUnavailable = "store-unavailable"
 	CodeAccessLost       = "access-lost"
 	CodeRunnerLost       = "runner-lost" // hai lần chạy đều mất quyền giữa chừng

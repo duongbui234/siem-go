@@ -152,12 +152,16 @@ func (w windowEvaluator) touched(ctx context.Context, r Rule, ranges []query.Tim
 // tấn công công tắc tắt luật. Hết giờ hay hết bộ nhớ thì trả lỗi, vì lúc máy rảnh có thể được.
 func (w windowEvaluator) windows(ctx context.Context, r Rule, starts []time.Time, res *Result) error {
 	store := query.Store{Scanner: w.events, Aggregator: w.events}
+	// Quá trần nhóm thì luật giữ nhóm nhiều sự kiện nhất, khác câu tìm: kẻ tấn công đẻ nhiều tên giả không đẩy được
+	// nhóm đang dò mật khẩu ra khỏi kết quả (ADR-0036 mục 3).
+	limits := query.DefaultLimits()
+	limits.LargestGroups = true
 	dropped := map[time.Time]bool{} // đầu các cửa sổ mất cảnh báo vì trần một lần chạy
 	for _, start := range starts {
 		gap := func(reason string) {
 			res.Gaps = append(res.Gaps, Gap{RuleID: r.ID, Kind: gapEventWindow, Reason: reason, From: start, To: start.Add(r.Window)})
 		}
-		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)}, query.AllSources(), query.DefaultLimits())
+		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)}, query.AllSources(), limits)
 		if limit, ok := errors.AsType[*query.LimitError](err); ok && limit.Limit == query.LimitRows {
 			gap(reasonLimit)
 			res.Limited = true

@@ -18,8 +18,8 @@ var _ query.Aggregator = (*Events)(nil)
 // khi điều kiện không dịch đúng hẳn: đếm trên một tập thừa là đếm sai, nên để Go gom.
 //
 // Tầng trong gom theo (các cột by, event_id), nên bản trùng tính một lần; giờ đầu, giờ cuối lấy trên
-// mọi bản, đúng như đường Go. Tầng ngoài đếm và xếp nhóm lớn trước để LIMIT giữ đúng các nhóm lớn
-// nhất; thứ tự cuối cùng của bảng do query xếp. Không có by thì tầng ngoài không GROUP BY, nên luôn ra
+// mọi bản, đúng như đường Go. Tầng ngoài đếm và xếp theo p.Largest để LIMIT giữ đúng những nhóm query
+// sẽ giữ; thứ tự cuối cùng của bảng do query xếp. Không có by thì tầng ngoài không GROUP BY, nên luôn ra
 // một dòng, kể cả khi rỗng.
 func aggregateSQL(p query.AggPlan) (sql string, params *chquery.Params, ok bool) {
 	var t translator
@@ -48,7 +48,13 @@ func aggregateSQL(p query.AggPlan) (sql string, params *chquery.Params, ok bool)
 	b.WriteString(" GROUP BY " + keys.String() + "event_id)")
 	list := strings.TrimSuffix(keys.String(), ", ")
 	if list != "" {
-		b.WriteString(" GROUP BY " + list + " ORDER BY n DESC, " + list)
+		// Câu tìm giữ các nhóm có khoá nhỏ nhất, như đường Go gom một lượt (LLD 08 mục 3.7); luật giữ các nhóm lớn nhất
+		// (ADR-0036). Thứ tự của cột kho (số, 16 byte địa chỉ, byte của chữ) trùng với compareValues của query.
+		order := list
+		if p.Largest {
+			order = "n DESC, " + list
+		}
+		b.WriteString(" GROUP BY " + list + " ORDER BY " + order)
 	}
 	b.WriteString(" LIMIT {max:UInt64}")
 	t.params.Uint("max", uint64(p.MaxGroups)+1) //nolint:gosec // G115: query kiểm trần nhóm dương
@@ -56,7 +62,7 @@ func aggregateSQL(p query.AggPlan) (sql string, params *chquery.Params, ok bool)
 }
 
 // Aggregate cài query.Aggregator: ClickHouse gom ngay tại chỗ, chỉ các nhóm đi qua mạng. Trả tối đa
-// MaxGroups+1 nhóm. Lỗi phân loại như Scan; không bao giờ trả bảng dở. Chặn tới khi máy chủ trả lời,
+// MaxGroups+1 nhóm, theo thứ tự p.Largest chọn. Lỗi phân loại như Scan; không bao giờ trả bảng dở. Chặn tới khi máy chủ trả lời,
 // hết hạn, hay ctx bị huỷ; gọi đồng thời được.
 func (e *Events) Aggregate(ctx context.Context, p query.AggPlan) (query.Table, bool, error) {
 	sql, params, ok := aggregateSQL(p)

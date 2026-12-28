@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 2: các lát 3A.1c, 3A.4, 3A.6b. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 12 tới 26 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 28/12/2026 (ticket 21):** mục 3.7 thêm những chỗ chốt khi làm sáu lệnh gom (tên cột, chọn nhóm nào khi quá trần, trần bộ nhớ 256 MiB, đường của `timechart` và `chart`, `bin`, luật chỉ dùng `stats count()`); mục 3.2 thêm mã `limit-buckets`; mục 5 và 9 thêm trần và tên test.
+
 **Thay đổi 28/12/2026 (ticket 20):** mục 3.7 thêm những chỗ chốt khi làm tám lệnh trên từng dòng (giới hạn đối số, cờ `sort` chỉ bật khi bước sau dùng hết, trần byte của `sort` và `tail`, `stats` sau một lệnh đã bỏ bớt dòng là lỗi).
 
 **Thay đổi 28/12/2026 (ticket 19):** mục 3.6 thêm những chỗ bảng không nói hết: đặt tên cột, `where` với hàm, `Plan` mang lệnh trước và sau `stats`, luật chưa dùng được `eval` và hàm đọc giờ.
@@ -202,7 +204,7 @@ Không trả dòng nào: quyền chạy đã mất, huỷ context. `cancel_reque
 
 **Kết thúc**, một giao dịch: xoá trang cũ của câu, chèn các trang mới (luôn có trang 0, kể cả khi 0 dòng), ép trần tổng (dưới khoá `siem.search.results`, đẩy câu `done` cũ nhất thành `expired`), rồi `UPDATE … SET state = 'done' … WHERE search_id = $1 AND lease = $2 AND state = 'running'`. 0 dòng thì `ROLLBACK`. Vì vậy một bản `api` đã mất quyền không ghi đè được kết quả của bản đang chạy.
 
-**Mã lỗi** (`error_code`, `error_detail` tiếng Anh, không có nội dung log): `limit-rows`, `limit-time`, `limit-memory`, `limit-groups`, `store-unavailable`, `runner-lost`, `access-lost`, `internal`.
+**Mã lỗi** (`error_code`, `error_detail` tiếng Anh, không có nội dung log): `limit-rows`, `limit-time`, `limit-memory`, `limit-groups`, `limit-buckets`, `store-unavailable`, `runner-lost`, `access-lost`, `internal`.
 
 **Dọn**, lúc khởi động rồi mỗi phút ở mọi bản `api` (lặp lại vô hại):
 
@@ -425,6 +427,23 @@ Nhắc tới trường đã bị `fields`, `table`, `rename`, `stats` bỏ là l
 
 `span` dưới một ngày cắt theo mốc Unix; từ một ngày cắt theo nửa đêm của múi giờ bản cài (7d bắt đầu thứ Hai), nên ngày đổi giờ dài 23 hay 25 giờ. `by f` giữ 12 giá trị có nhiều **sự kiện** nhất trên cả khoảng (bằng nhau thì theo khoá), còn lại gộp vào cột `khác`, tính cùng phép trên đúng những sự kiện đó; vì vậy với `count`, tổng các cột bằng tổng không chia.
 
+**Chốt khi làm (ticket 21):**
+
+- Một câu có nhiều nhất một trong năm lệnh `stats`, `top`, `rare`, `timechart`, `chart`; `bin` là lệnh trên từng dòng nên đứng cùng được.
+- Tên mặc định: `count`, `count_<f>`, `<phép>_<f>`, trong đó `<f>` là chữ thường và mọi byte khác `a`–`z`, `0`–`9` thành `_` (`count_src_endpoint_port`). `count(eval(đk))` cũng tên `count`, nên đứng cạnh `count` thì phải `as`. `đk` là phép so, `AND`, `OR`, `NOT` hay hàm đúng sai.
+- Phép `count` đầu tiên mang ô `count` mà luật và `where` sau `stats` đọc; phép khác có cột riêng, tính vào trần 50 cột một câu. Cột `values` là một trường danh sách, như mảng trong `unmapped`.
+- Trường danh sách làm khoá `by` hay đường: sự kiện tính vào mỗi giá trị khác nhau một lần. Làm đối số phép gộp: **mọi phần tử** là một giá trị, kể cả phần tử trùng (`[5,5]` có `sum` 10).
+- `stats` không `by` luôn ra một dòng, kể cả khi không sự kiện nào khớp.
+- **Quá trần nhóm:** câu tìm giữ khoá nhỏ nhất như trên. Luật giữ nhóm **nhiều sự kiện nhất** (LLD 04, ADR-0036): `Limits.LargestGroups`, Go giữ mọi nhóm rồi cắt, kho xếp `n DESC`. Nhóm bị cắt mà lệnh là `top`, `rare`, `timechart`, `chart`, hay sau `stats` có `sort`, `head`, `tail`, thì lỗi `limit-groups`; `values` bị cắt chỉ chặn `sort`, `head`, `tail`.
+- **Trần bộ nhớ:** khoá nhóm, mã băm 32 byte của `dc`, số của phân vị và giá trị của `values`, `min`, `max`, `first`, `last` cộng lại không quá 16 lần trần byte của một kết quả (256 MiB). Quá thì lỗi `limit-memory`, không ra số thiếu.
+- **Đường của `timechart … by`, `chart … by`:** xếp theo số **sự kiện**; 12 đường (`chart` không có `limit=`; `timechart` nhận `limit` từ 1 tới 48), còn lại vào `khác`. `khác` tính phép gộp trên chính các sự kiện của nó, không cộng số của các đường; sự kiện mang hai giá trị cùng nằm ngoài chỉ tính một lần. Thiếu trường là đường `(trống)`. Tên cột lấy từ dữ liệu nên byte NUL hay không phải UTF-8 thành ký tự thay thế, cắt ở 200 byte, trùng tên thì thêm ` (2)`.
+- Sau lệnh đã chia đường, tên cột phụ thuộc dữ liệu nên chỉ `where`, `sort`, `head`, `tail`, `dedup` (trên cột biết trước) đứng được. `chart … over f by g` xếp dòng theo số sự kiện giảm rồi `f`.
+- Ô trống của `timechart`: `count`, `count(f)`, `count(eval)` là 0; phép khác, gồm `dc`, là thiếu.
+- **`span`:** `30s`, `5m`, `2h` và bội khác của giây, phút, giờ dưới một ngày; từ một ngày chỉ `1d` hay `7d` (`1w`). `bin` cần `span=`; trên `time` chỉ một lần; trên trường số `span` là số dương; giá trị không phải số thành thiếu.
+- `percent` của `top`, `rare` làm tròn 2 chữ số; một sự kiện có nhiều giá trị tính một lần vào tổng, nên tổng các `percent` có thể quá 100.
+- Trang web không gắn đường dẫn sự kiện cho kết quả của lệnh gom hay sau `bin … time`: dòng không còn là một sự kiện.
+- **Luật** chỉ nhận `stats count() [as tên] [by …]`, và không gom theo `unmapped.*`; dạng khác là lỗi lúc kiểm tệp luật.
+
 ### 3.8 Đẩy xuống ClickHouse
 
 Mỗi phép so dịch ra một trong ba loại: **đúng hẳn**; **đúng trừ byte hỏng** (kho trả thêm mọi dòng không phải UTF-8); **rộng hơn**. Phủ định của một vế không đúng hẳn thì thành `true`, trừ `!~` có dạng riêng. Go luôn lọc lại, nên rộng hơn chỉ tốn thời gian. Danh sách được đẩy nằm ở **một** bảng trong `internal/storage`; vào bảng chỉ khi có ca so hai đường xanh.
@@ -644,6 +663,7 @@ ClickHouse, `accounts.sql` thêm `siem_search` (mục 3.2); migration `0006_sear
 | Dòng Go gom | 1.000.000 | `failed` `limit-rows` |
 | Dòng Go đọc cho danh sách | 1.000.000 | Cờ `scanned-rows` |
 | Nhóm | 100.000 | Cờ `groups`; lệnh xếp hạng sau đó thì lỗi |
+| Trạng thái gom của một câu | 256 MiB | `failed` `limit-memory` |
 | `sort`; `values`; đường `timechart`; ô thời gian | 10.000; 100; 12 + `khác`; 10.000 | Cờ; cờ; gộp; lỗi |
 | Chữ một hàm sinh ra; mẫu regex hay đại diện | 8 KiB; 1 KiB | Cờ `string-length`; lỗi biên dịch |
 | Cỡ chương trình regex (ước lượng trước khi biên dịch); khoá `unmapped` khác nhau | 2.000 lệnh; 100 | Lỗi biên dịch |
@@ -710,7 +730,7 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Trình duyệt thật đi hết đường | `TestE2E_BrowserPath` | 17 |
 | Mỗi phép so, mỗi hàm một bảng ca | `TestCompare_Semantics_INV08`, `TestCompile_Comparisons`, `TestScan_NewComparisons_INV08`; hàm: `TestEval_Functions`, `TestEval_Operators`, `TestCompile_EvalErrors`, `TestEval_ClockAndZone_ADR0048`, `TestEval_LongStrings_INV10`, `TestQueryDocs_MatchCode`; `FuzzCompile`, `FuzzRoundTrip`, `FuzzEval` | 18, 19 |
 | Lệnh dòng | `TestRun_Columns`, `TestRun_Sort`, `TestRun_HeadTailDedup`, `TestRun_CommandsThenStats_INV08`, `TestRun_SortCap_INV10`, `TestRun_BufferBytes_INV10`, `TestCompile_CommandErrors`, `TestSearch_SortHeadWholeRange_Nano10`, `BenchmarkPipeline_RexSortHead` | 20 |
-| Lệnh gom | `TestSearch_StatsOverLimit_INV10` | 21 |
+| Lệnh gom | `TestRun_StatsAggregations`, `TestRun_StatsPercentileIndex`, `TestRun_StatsByList`, `TestRun_TopRare`, `TestRun_Bin`, `TestRun_Timechart`, `TestRun_TimechartDays_ADR0048`, `TestRun_TimechartOthers`, `TestRun_Chart`, `TestCompile_GatherErrors`; trần: `TestRun_GroupCapKeepsSmallestKeys_INV10`, `TestRun_TruncatedThenRanked_INV10`, `TestRun_ValuesCap_INV10`, `TestRun_GatherLimits_INV10`, `TestSearch_StatsOverLimit_INV10`, `TestSearch_GatherLimitCodes_INV10`, `TestAggregate_ManyGroups_INV10` | 21 |
 | Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08` | 22, 23 |
 | Đếm nhanh | `TestCount_FastEqualsExact_INV11`: trùng trong một giờ, vắt hai giờ, tới sau lúc xét, không ghi giờ | 24, 25 |
 | Đo NFR-21 | `make bench-search` | 25 |

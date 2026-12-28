@@ -31,7 +31,10 @@ type parser struct {
 	cols     []column
 	closedBy string
 	removed  map[string]string
-	inWhere  bool // đang đọc sau "where": lời gọi hàm được phép đứng làm vế
+	// open: bảng có thêm những cột đường của timechart hay chart, tên chỉ biết lúc chạy.
+	open     bool
+	binned   map[Field]bool // ô mang giờ đã bin, để không bin lần nữa
+	inWhere  bool           // đang đọc sau "where": lời gọi hàm được phép đứng làm vế
 	warnings []string
 }
 
@@ -140,16 +143,8 @@ func (p *parser) command(plan *Plan) error {
 			return err
 		}
 		p.where(plan, stages, cond)
-	case isWord(cmd, "stats"):
-		if p.stats != nil {
-			return errorf(cmd.pos, "only one stats per query")
-		}
-		p.next()
-		s, err := p.statsCommand()
-		if err != nil {
-			return err
-		}
-		p.stats, plan.Stats = s, s
+	case slices.ContainsFunc(gatherNames[:], func(name string) bool { return isWord(cmd, name) }):
+		return p.gatherCommand(plan, cmd)
 	case cmd.kind == tokWord:
 		s, err := p.rowCommand(cmd)
 		if err != nil {
@@ -165,6 +160,11 @@ func (p *parser) command(plan *Plan) error {
 // rowCommand đọc một lệnh trên từng dòng, mở đầu bằng chữ cmd chưa được đọc.
 func (p *parser) rowCommand(cmd token) (Stage, error) {
 	name := strings.ToLower(cmd.text)
+	// Cột đường của timechart, chart chỉ biết tên lúc chạy, nên lệnh đổi danh sách cột không biết phải làm gì với chúng.
+	if p.open && slices.Contains([]string{"eval", "table", "fields", "rename", "rex", "bin"}, name) {
+		return nil, errorf(cmd.pos, "%s cannot follow %s with series columns", name, p.closedBy).
+			withHint("use where, sort, head, tail or dedup, or chart without by")
+	}
 	switch name {
 	case "eval":
 		p.next()
@@ -195,6 +195,9 @@ func (p *parser) rowCommand(cmd token) (Stage, error) {
 	case "dedup":
 		p.next()
 		return p.dedupCommand()
+	case "bin":
+		p.next()
+		return p.binCommand()
 	}
 	hint := otherCommands[name]
 	if hint == "" {
@@ -388,60 +391,7 @@ func (p *parser) warnStar(t token) {
 // columnName là tên hợp lệ sau "as": chữ thường, không dấu chấm, để không trông như một trường.
 var columnName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
-// statsCommand đọc phần sau chữ "stats": "count [()] [as tên] [by trường, …]".
-func (p *parser) statsCommand() (*Stats, error) {
-	fn := p.next()
-	if !isWord(fn, "count") {
-		if fn.kind == tokWord {
-			return nil, errorf(fn.pos, "only count is supported yet").withHint("stats count() as n by user.name")
-		}
-		return nil, errorf(fn.pos, "expected count after stats")
-	}
-	if p.peek().kind == tokLParen {
-		p.next()
-		if t := p.next(); t.kind != tokRParen {
-			return nil, errorf(t.pos, "count takes no argument yet").withHint("write count()")
-		}
-	}
-	s := &Stats{As: "count"}
-	var asPos int
-	if isWord(p.peek(), "as") {
-		p.next()
-		name := p.next()
-		keyword := slices.ContainsFunc(keywords, func(k string) bool { return isWord(name, k) })
-		if name.kind != tokWord || keyword || !columnName.MatchString(name.text) {
-			return nil, errorf(name.pos, "not a valid column name").withHint("use lowercase letters, digits and _")
-		}
-		s.As, asPos = name.text, name.pos
-	}
-	by := []column{}
-	for more := isWord(p.peek(), "by"); more; more = p.peek().kind == tokComma {
-		p.next() // "by" hay ","
-		t := p.next()
-		if t.kind != tokWord {
-			return nil, errorf(t.pos, "expected a field after by")
-		}
-		f, err := p.groupField(t)
-		if err != nil {
-			return nil, err
-		}
-		if slices.Contains(s.By, f) {
-			return nil, errorf(t.pos, "%s is listed twice after by", t.text)
-		}
-		if t.text == s.As {
-			return nil, errorf(asPos, "column %s clashes with a by field", s.As)
-		}
-		if s.By = append(s.By, f); len(s.By) > maxBy {
-			return nil, errorf(t.pos, "more than %d by fields", maxBy)
-		}
-		by = append(by, column{name: t.text, f: f})
-	}
-	// Sau stats chỉ còn các cột của bảng.
-	p.keep("stats", append(by, column{name: s.As, f: FieldCount}))
-	return s, nil
-}
-
-// groupField tra một trường sau "by".
+// groupField tra một trường làm khoá gom: sau "by", sau "over", hay trường của top và rare.
 func (p *parser) groupField(t token) (Field, error) {
 	f, err := p.lookup(t)
 	switch {
@@ -449,8 +399,6 @@ func (p *parser) groupField(t token) (Field, error) {
 		return 0, err
 	case f == FieldTime:
 		return 0, errorf(t.pos, "group by time is done with bin or timechart")
-	case f >= FieldExtra && strings.HasPrefix(p.extra[f-FieldExtra], unmappedPrefix):
-		return 0, errorf(t.pos, "unmapped fields cannot be grouped yet")
 	}
 	return f, nil
 }
@@ -1013,6 +961,10 @@ func (p *parser) lookup(t token) (Field, error) {
 	names := make([]string, len(p.cols))
 	for i, c := range p.cols {
 		names[i] = c.name
+	}
+	if p.open {
+		return 0, errorf(t.pos, "%s is not a known column after %s", t.text, p.closedBy).
+			withHint("series columns cannot be named in later commands; available: " + strings.Join(names, ", "))
 	}
 	if isFieldName(t.text) || t.text == "time" {
 		return 0, errorf(t.pos, "%s is not available after %s", t.text, p.closedBy).withHint("available: " + strings.Join(names, ", "))

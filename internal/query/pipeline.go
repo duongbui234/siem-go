@@ -5,13 +5,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Tệp này là các lệnh trên từng dòng đứng sau bộ lọc (LLD 08 mục 3.7): nút của chúng, cách in lại, và những bộ duyệt
 // cây mà chỗ nào cần "câu này đọc gì" dùng chung. Cách chạy chúng ở operators.go, cách đọc ở commands.go.
 
-// Stage là một lệnh trên từng dòng: *Eval, *Where, *Project, *Rename, *Rex, *Sort, *Head, *Tail hay *Dedup. Interface
-// đóng như Expr.
+// Stage là một lệnh trên từng dòng: *Eval, *Where, *Project, *Rename, *Rex, *Sort, *Head, *Tail, *Dedup hay *Bin.
+// Interface đóng như Expr.
 type Stage interface{ stage() }
 
 // Eval đặt giá trị cho các cột do câu tạo, lần lượt từ trái sang phải, nên phép sau dùng được cột của phép trước.
@@ -83,6 +84,15 @@ type Tail struct{ N int }
 // Dedup giữ dòng đầu của mỗi bộ giá trị của By, theo thứ tự đang có; thiếu là một giá trị như mọi giá trị.
 type Dedup struct{ By []Field }
 
+// Bin ghi vào ô Field đầu ô chứa giá trị của Source: ô giờ rộng Span khi Source là FieldTime, ô số rộng Width khi không.
+type Bin struct {
+	Source Field
+	Field  Field
+	Span   time.Duration
+	Width  float64
+	Text   string // span như câu viết, để in lại
+}
+
 func (*Eval) stage()    {}
 func (*Where) stage()   {}
 func (*Project) stage() {}
@@ -92,6 +102,7 @@ func (*Sort) stage()    {}
 func (*Head) stage()    {}
 func (*Tail) stage()    {}
 func (*Dedup) stage()   {}
+func (*Bin) stage()     {}
 
 // column là một cột của bảng: tên câu gọi nó và ô giá trị của nó.
 type column struct {
@@ -112,6 +123,8 @@ func reads(s Stage, mark func(Field)) {
 		for _, f := range s.By {
 			mark(f)
 		}
+	case *Bin:
+		mark(s.Source)
 	}
 }
 
@@ -172,6 +185,13 @@ func (p *Plan) walk(expr func(Expr), node func(Node)) {
 	}
 	walkExpr(p.Filter, both)
 	walkExpr(p.Having, both)
+	if p.Stats != nil {
+		for _, a := range p.Stats.Aggs {
+			if a.Cond != nil {
+				walkNode(a.Cond, node)
+			}
+		}
+	}
 	for _, s := range slices.Concat(p.Pre, p.Post) {
 		switch s := s.(type) {
 		case *Eval:
@@ -282,6 +302,8 @@ func writeStages(b *strings.Builder, stages []Stage, n *namer) {
 				}
 				b.WriteString(n.name(f))
 			}
+		case *Bin:
+			b.WriteString("bin span=" + s.Text + " " + n.name(s.Source))
 		}
 	}
 }
@@ -402,7 +424,7 @@ type Command struct{ Name, Signature, Meaning string }
 var commandTable = []Command{
 	{"where", "where điều_kiện", "giữ những dòng thoả điều kiện; viết như bộ lọc, thêm lời gọi hàm"},
 	{"eval", "eval tên = biểu_thức, …", "tạo hay đặt lại cột; trong biểu thức chữ trần là tên trường, chuỗi để trong ngoặc kép"},
-	{"stats", "stats count() [as tên] [by trường, …]", "đếm sự kiện, gom theo tối đa 4 trường"},
+	{"stats", "stats phép [as tên], … [by trường, …]", "gộp, gom theo tối đa 4 trường: count, count(f), count(eval(đk)), dc, sum, avg, min, max, first, last, values, p50, p95, p99"},
 	{"table", "table trường, …", "chỉ giữ các cột này, đúng thứ tự viết"},
 	{"fields", "fields trường, …  |  fields - trường, …", "giữ, hay bỏ, các cột"},
 	{"rename", "rename cũ as mới, …", "đổi tên cột; tên cũ không còn"},
@@ -411,6 +433,11 @@ var commandTable = []Command{
 	{"head", "head [N]", "N dòng đầu theo thứ tự đang có (mặc định 10)"},
 	{"tail", "tail [N]", "N dòng cuối theo thứ tự đang có (mặc định 10)"},
 	{"dedup", "dedup trường, …", "giữ dòng đầu của mỗi giá trị theo thứ tự đang có"},
+	{"bin", "bin span=5m time  |  bin span=100 trường", "thay giá trị bằng đầu ô chứa nó; ngày và tuần theo múi giờ của bản cài"},
+	{"top", "top [N] trường [by trường]", "N giá trị nhiều sự kiện nhất (mặc định 10), kèm count và percent"},
+	{"rare", "rare [N] trường [by trường]", "N giá trị ít sự kiện nhất (mặc định 10)"},
+	{"timechart", "timechart [span=…] phép [by trường] [limit=12]", "gộp theo từng ô thời gian; mỗi giá trị của trường by một cột, ngoài 12 cột đầu gộp vào \"khác\""},
+	{"chart", "chart phép over trường [by trường]", "bảng chéo: mỗi giá trị của trường over một dòng, mỗi giá trị của trường by một cột"},
 }
 
 // Commands trả các lệnh đang chạy được, cho trang tra cứu.

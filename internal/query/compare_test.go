@@ -91,7 +91,6 @@ func TestCompile_ComparisonErrors(t *testing.T) {
 		{"unmapped không có khoá", "unmapped.=1", 0, "unknown field", ""},
 		{"ioc khác =", "ioc!=1.2.3.4", 3, "ioc only takes =", "NOT ioc="},
 		{"ioc là dải IP", "ioc=10.0.0.0/8", 4, "one IP address, domain or hash", "CIDR"},
-		{"gom theo unmapped", "* | stats count by unmapped.a", 19, "cannot be grouped yet", ""},
 		{"mốc giờ đơn vị lạ", "earliest=-3y *", 9, "unknown time unit", "s, m, h, d or w"},
 		{"mốc giờ quá xa", "earliest=-999999w *", 9, "too far back", ""},
 		{"mốc giờ không phải giờ", "latest=yesterday *", 7, "not a time", "-24h"},

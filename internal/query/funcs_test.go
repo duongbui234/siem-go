@@ -362,7 +362,6 @@ func TestCompile_EvalErrors(t *testing.T) {
 		{"cột đứng một mình", `* | eval ok=1=1 | where ok`, 24, "is a column, not a condition", `ok="true"`},
 		{"sau stats không còn time", "* | stats count() as n | eval x=time", 32, "time is not available after stats", "n"},
 		{"sau stats không còn trường", "* | stats count() as n | eval x=user.name", 32, "not available after stats", ""},
-		{"gom theo unmapped", "* | stats count() by unmapped.x", 21, "cannot be grouped yet", ""},
 		{"eval không có ống", "eval x=1", 0, "expected | before eval", ""},
 		{"lệnh lạ", "* | frob x", 4, `unknown command "frob"`, "where, eval, stats"},
 	} {

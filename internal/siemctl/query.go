@@ -364,7 +364,8 @@ var flagNotes = map[string]string{
 	query.FlagScannedRows: "chạm trần số dòng được đọc, còn sự kiện chưa xét; thu khoảng thời gian hay thêm điều kiện",
 	query.FlagStoredRows:  "kết quả chạm trần số dòng được giữ; thu khoảng thời gian hay thêm điều kiện",
 	query.FlagStoredBytes: "kết quả chạm trần dung lượng được giữ; thu khoảng thời gian hay thêm điều kiện",
-	query.FlagGroups:      "quá nhiều nhóm, chỉ giữ một phần; thêm điều kiện để bớt",
+	query.FlagGroups:      "quá nhiều nhóm, chỉ giữ các nhóm có khoá nhỏ nhất (không phải lớn nhất: dùng top); thêm điều kiện để bớt",
+	query.FlagValues:      "values chỉ giữ 100 giá trị nhỏ nhất của mỗi nhóm; dùng stats count by để xem đủ",
 	query.FlagSort:        "sort giữ 10.000 dòng đầu; nêu số dòng cần (sort 100 …) hay thêm điều kiện",
 
 	query.FlagStringLength: "một hàm sinh ra chữ dài quá 8 KiB nên đã cắt; rút ngắn chữ đầu vào bằng substr()",

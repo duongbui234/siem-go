@@ -1,5 +1,7 @@
 # Bài 18. So hai cài đặt bằng dữ liệu ngẫu nhiên có hạt giống
 
+> **Đã đổi ở ticket 21 của giai đoạn 3A:** câu tìm quá trần nhóm giờ giữ các nhóm có **khoá nhỏ nhất** (`ORDER BY k0, …`), chỉ luật còn xếp `n DESC`. Câu 4 ở mục 6 nói về cách cũ; lý do đổi ở [bài 3A-21](../giai-doan-3a/21-gom-dung-khi-cham-tran.md).
+
 ## 1. Ticket này làm gì
 
 `stats` giờ được gom ngay trong ClickHouse khi điều kiện dịch đúng hẳn: chỉ các nhóm đi qua mạng, không phải từng sự kiện. Vậy là cùng một câu có hai đường tính, và `TestTwoPaths_INV08` chạy 10.000 câu ngẫu nhiên để chứng minh hai đường ra cùng bảng. Đây là bài thoát số 5 của giai đoạn 1.

@@ -66,6 +66,8 @@ var failures = map[string]string{
 	search.CodeLimitRows:        "Câu đọc quá nhiều dòng. Thu hẹp khoảng giờ hoặc lọc chặt hơn.",
 	search.CodeLimitTime:        "Câu chạy quá thời gian cho phép. Thu hẹp khoảng giờ hoặc lọc chặt hơn.",
 	search.CodeLimitMemory:      "Câu cần quá nhiều bộ nhớ. Thu hẹp khoảng giờ hoặc gộp ít nhóm hơn.",
+	search.CodeLimitGroups:      "Kết quả bị cắt vì quá nhiều nhóm hay giá trị nên không xếp hạng hay xoay bảng được. Thêm điều kiện, gom ít trường hơn, hoặc dùng top.",
+	search.CodeLimitBuckets:     "Biểu đồ quá 10.000 ô thời gian. Dùng span lớn hơn hoặc thu hẹp khoảng giờ.",
 	search.CodeAccessLost:       "Quyền của bạn đã đổi sau khi đặt câu, nên câu không được chạy.",
 	search.CodeRunnerLost:       "Hai lần chạy câu này đều đứt giữa chừng. Chạy lại.",
 	search.CodeInternal:         "siem-go gặp lỗi khi chạy câu này.",
@@ -76,7 +78,8 @@ var flagTexts = map[string]string{
 	query.FlagScannedRows: "đã đọc tới trần số dòng, còn sự kiện chưa được đọc",
 	query.FlagStoredRows:  "đã giữ đủ số dòng cho phép, còn sự kiện khớp không hiện",
 	query.FlagStoredBytes: "đã giữ đủ số byte cho phép, còn sự kiện khớp không hiện",
-	query.FlagGroups:      "nhiều nhóm hơn trần, chỉ giữ các nhóm lớn nhất",
+	query.FlagGroups:      "nhiều nhóm hơn trần nên chỉ giữ một phần, không phải các nhóm lớn nhất; muốn nhóm lớn nhất thì dùng top",
+	query.FlagValues:      "values chỉ giữ 100 giá trị nhỏ nhất của mỗi nhóm",
 	query.FlagSort:        "sort giữ 10.000 dòng đầu; nêu số dòng cần (sort 100 …) hay thêm điều kiện",
 
 	query.FlagStringLength: "chữ một hàm sinh ra dài quá 8 KiB, đã bị cắt",
@@ -422,15 +425,15 @@ func (s *Site) showResult(w http.ResponseWriter, r *http.Request, who auth.Princ
 			s.failed(w, r, err)
 			return
 		default:
-			data.fill(p, page, zone)
+			data.fill(p, page, zone, linksEvents(job.Query))
 		}
 	}
 	s.render(w, r, status, s.pages.result, view{Title: "Kết quả tìm", Who: who, Data: data}, echoes...)
 }
 
 // fill đưa trang kết quả thứ page vào data, cùng các liên kết lật trang. Giờ sự kiện đổi sang múi giờ zone.
-func (d *resultData) fill(p search.Page, page int, zone *time.Location) {
-	d.Done, d.Columns, d.Rows = true, p.Columns, resultRows(p.Columns, p.Rows, zone)
+func (d *resultData) fill(p search.Page, page int, zone *time.Location, linkEvents bool) {
+	d.Done, d.Columns, d.Rows = true, p.Columns, resultRows(p.Columns, p.Rows, zone, linkEvents)
 	d.Path = cmp.Or(pathNames[p.Path], p.Path)
 	for _, flag := range p.Partial {
 		d.Partial = append(d.Partial, flagRow{Name: flag, Why: flagTexts[flag]})
@@ -447,12 +450,21 @@ func (d *resultData) fill(p search.Page, page int, zone *time.Location) {
 	}
 }
 
+// linksEvents báo bảng của câu q là danh sách sự kiện với giờ thật (query.Plan.ListsEvents). Câu không đọc được thì
+// không: thà thiếu liên kết hơn là dẫn tới trang "không có".
+func linksEvents(q string) bool {
+	plan, err := query.Compile(q)
+	return err == nil && plan.ListsEvents()
+}
+
 // resultRows đổi các dòng kết quả thành ô của bảng. Cột "time" in theo múi giờ zone: kết quả cất giờ ở UTC (REST và
-// siemctl đọc đúng chuỗi đó), chỉ trang đổi. Khi bảng có cả cột "event_id" thì ô giờ dẫn tới trang của sự kiện, địa chỉ
-// mang đúng chuỗi giờ đã cất. Ô không đọc được thành giờ thì giữ nguyên và không có liên kết, vì tên cột "time" cũng
-// có thể do người viết câu đặt.
-func resultRows(columns []string, rows [][]string, zone *time.Location) [][]resultCell {
+// siemctl đọc đúng chuỗi đó), chỉ trang đổi. Khi linkEvents và bảng có cả cột "event_id" thì ô giờ dẫn tới trang của sự
+// kiện, địa chỉ mang đúng chuỗi giờ đã cất. Ô không đọc được thành giờ thì giữ nguyên và không có liên kết.
+func resultRows(columns []string, rows [][]string, zone *time.Location, linkEvents bool) [][]resultCell {
 	at, id := slices.Index(columns, "time"), slices.Index(columns, "event_id")
+	if !linkEvents {
+		id = -1
+	}
 	out := make([][]resultCell, len(rows))
 	for i, row := range rows {
 		out[i] = make([]resultCell, len(row))

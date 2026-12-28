@@ -1,5 +1,7 @@
 # Bài 3A-14. Câu tìm chạy nền: trạng thái viết thành kiểu, semaphore bằng channel, phạm vi trong câu SQL
 
+> **Đã đổi ở ticket 21:** câu gom của một câu tìm giờ xếp `ORDER BY k0, …` thay cho `n DESC` ở đoạn SQL bên dưới; phạm vi nguồn vẫn nằm đúng chỗ đó.
+
 ## 1. Ticket này làm gì
 
 `POST /v1/searches` nhận một câu rồi trả mã ngay. Người gọi hỏi lại tới khi xong, rồi lấy kết quả từng trang ([LLD 08](../../thiet-ke/08-tim-kiem.md) mục 3.2). `siemctl query` thành một client của đường đó và không còn cầm mật khẩu kho. Mã mới: gói `internal/search`, `internal/api/search.go`, `internal/siemctl/query.go`, migration `00022`, tài khoản ClickHouse `siem_search`.

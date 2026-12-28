@@ -328,6 +328,10 @@ func classify(ctx context.Context, err error) (code, detail string) {
 			return CodeLimitRows, "Too many events to aggregate: narrow the time range or add filters"
 		case query.LimitMemory:
 			return CodeLimitMemory, "The search needs more memory than allowed: narrow the time range or add filters"
+		case query.LimitGroups:
+			return CodeLimitGroups, "The result was cut at the group or value limit, so it cannot be ranked or pivoted: add filters, group by fewer fields, or use top"
+		case query.LimitBuckets:
+			return CodeLimitBuckets, "The chart has more than 10000 time buckets: use a larger span or a shorter time range"
 		}
 		return CodeLimitTime, "The search took longer than allowed: narrow the time range or add filters"
 	}

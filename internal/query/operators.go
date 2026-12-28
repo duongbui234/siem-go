@@ -51,6 +51,11 @@ func chain(in iter.Seq[*Row], stages []Stage, b *buffer) iter.Seq[*Row] {
 			in = sorted(in, s, b)
 		case *Dedup:
 			in = dedup(in, s.By)
+		case *Bin:
+			in = each(in, func(r *Row) bool {
+				s.apply(r)
+				return true
+			})
 		case *Project, *Rename: // chỉ đổi cột của bảng, đã xong lúc biên dịch
 		}
 	}
@@ -113,6 +118,9 @@ func (r *Row) size() int {
 		for _, v := range list {
 			n += len(v)
 		}
+	}
+	for _, v := range r.pivot {
+		n += len(v)
 	}
 	return n
 }
@@ -178,6 +186,11 @@ func keyOf(f Field, r *Row) sortKey {
 
 // compareRows xếp hai dòng theo keys; bằng hết thì theo thứ tự mặc định (seq), nên chạy lại ra cùng bảng.
 func compareRows(keys []SortKey, x, y *Row) int {
+	return cmp.Or(compareKeys(keys, x, y), cmp.Compare(x.seq, y.seq))
+}
+
+// compareKeys so hai dòng chỉ theo keys, đã tính sẵn trong Row.keys; 0 khi bằng hết.
+func compareKeys(keys []SortKey, x, y *Row) int {
 	for i, k := range keys {
 		a, b := x.keys[i], y.keys[i]
 		if a.class != b.class {
@@ -191,7 +204,7 @@ func compareRows(keys []SortKey, x, y *Row) int {
 			return c
 		}
 	}
-	return cmp.Compare(x.seq, y.seq)
+	return 0
 }
 
 // worstFirst là heap giữ các dòng đầu bảng: gốc là dòng xếp cuối trong số đang giữ, để một dòng mới chỉ phải so với nó.

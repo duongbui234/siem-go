@@ -304,8 +304,12 @@ func TestRule_Evaluate_Limits_INV10(t *testing.T) {
 		if p.Range.From.Equal(at(8, 50, 0)) {
 			return query.Table{}, false, &query.LimitError{Limit: query.LimitRows}
 		}
+		if !p.Largest {
+			t.Error("luật phải hỏi kho các nhóm lớn nhất")
+		}
+		// Ba nhóm đáng cảnh báo mang khoá lớn nhất: giữ khoá nhỏ nhất như câu tìm thì mất chúng.
 		return groups(p, 100_001, func(i int) uint64 {
-			if i < 3 {
+			if i >= 100_001-3 {
 				return 5
 			}
 			return 1

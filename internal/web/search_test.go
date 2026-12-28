@@ -541,6 +541,8 @@ func TestWeb_SearchOutcomes(t *testing.T) {
 		"quá trần dòng":   {job: failed(search.CodeLimitRows), says: []string{"quá nhiều dòng", "limit-rows"}},
 		"quá trần giờ":    {job: failed(search.CodeLimitTime), says: []string{"quá thời gian", "limit-time"}},
 		"quá trần nhớ":    {job: failed(search.CodeLimitMemory), says: []string{"bộ nhớ", "limit-memory"}},
+		"quá trần nhóm":   {job: failed(search.CodeLimitGroups), says: []string{"nhiều nhóm hay giá trị", "dùng top", "limit-groups"}},
+		"quá trần ô giờ":  {job: failed(search.CodeLimitBuckets), says: []string{"10.000 ô thời gian", "limit-buckets"}},
 		"mất quyền":       {job: failed(search.CodeAccessLost), says: []string{"Quyền của bạn", "access-lost"}},
 		"mất người chạy":  {job: failed(search.CodeRunnerLost), says: []string{"Hai lần", "runner-lost"}},
 		"lỗi trong":       {job: failed(search.CodeInternal), says: []string{"gặp lỗi", "internal"}},

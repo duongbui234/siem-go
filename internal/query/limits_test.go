@@ -41,7 +41,7 @@ func TestLimits_INV10_T08(t *testing.T) {
 		{"26 lệnh", "* " + strings.Repeat("| where class_uid=1 ", 26), "more than 25 commands"},
 		{"4 trường by", "* | stats count by user.name, parser, source_id, class_uid", ""},
 		{"5 trường by", "* | stats count by user.name, parser, source_id, class_uid, status_id", "more than 4 by fields"},
-		{"hai stats", "* | stats count | stats count", "only one stats"},
+		{"hai lệnh gom", "* | stats count | top user.name", "only one of stats"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -67,6 +67,9 @@ func FuzzCompile(f *testing.F) {
 		`* | eval a=hour(time)+1, b=if(len(user.name)>3, "x", -a % 2) | where b="x" | stats count() by a | eval c=count*2`,
 		`* | where is_private_ip(src_endpoint.ip) len(concat(user.name, "x"))>=3`, `* | eval x=((1 OR 2)`, `* | eval x="`,
 		`* | rex "(?P<p>\d+)" | dedup p | sort 5 -p | head | tail 3 | table p | rename p as q | fields - q`, "* | sort - | head -", "* | rex field=",
+		`* | bin span=5m time | stats count(eval(status_id=2)) as f, p95(src_endpoint.port), values(user.name) by time, unmapped.a | sort -f`,
+		`* | timechart span=1d count by user.name limit=3`, `* | chart dc(unmapped.x) over user.name by source_id`, `* | top 3 a by b | rare`,
+		"* | timechart span= count(", "* | bin span=1.5 unmapped.a | stats count(", "* | top",
 	} {
 		f.Add(seed)
 	}
@@ -100,6 +103,14 @@ func FuzzRoundTrip(f *testing.F) {
 		`* | rex "port (?P<p>\d+)" | sort 3 -p, time | dedup p, source_id | tail | stats count() as n by p | sort n | rename n as m | table m`,
 		`* | eval x=1 | rename x as y | eval x=2 | stats count() by x, y | rename x as z | eval x=z+y | where x>0`,
 		`* | stats count() by user.name | rename count as n, user.name as u | where n>1 u=root`,
+		`* | stats count(eval(status_id=2 OR NOT len(user.name)>3)) as f, count, count(unmapped.a), dc(user.name), sum(severity_id) by unmapped.b | where f>1 | sort -sum_severity_id`,
+		`* | eval a=1 | stats first(a), last(a) as z, avg(a), min(a), max(a), p50(a), p99(a), values(a) as v by source_id | where v=1`,
+		`* | rename user.name as u | stats count() by u | rename u as w | eval k=w | table k, count`,
+		`* | top 3 src_endpoint.ip by user.name | where percent>1 | rename percent as pc | sort -pc`, `* | rare unmapped.x.y`,
+		`* | bin span=5m time | bin span=100 original_size | stats count() by time, original_size | where time!="" | eval t=time`,
+		`* | timechart span=1h count by user.name limit=3 | where time!="x" | sort -time | head 2 | dedup time`,
+		`* | timechart avg(src_endpoint.port) as p | where p>1`, `* | chart count over user.name by source_id | where user.name=root`,
+		`* | chart p95(original_size) over unmapped.a | sort -p95_original_size | rename unmapped.a as k`,
 	} {
 		f.Add(seed)
 	}

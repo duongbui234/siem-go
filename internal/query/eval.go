@@ -1,6 +1,7 @@
 package query
 
 import (
+	"bytes"
 	"cmp"
 	"net/netip"
 	"slices"
@@ -168,30 +169,30 @@ func lowerByte(c byte) byte {
 	return c
 }
 
-// compareValues xếp hai giá trị của cột by: số theo giá trị (cả cột do câu tạo khi hai giá trị đều là số), địa chỉ
-// theo địa chỉ, còn lại theo byte; giá trị thiếu ("") đứng đầu. Chỉ dùng để thứ tự kết quả ổn định và giống nhau ở cả hai
-// đường, không phải nghĩa của "<".
+// compareValues xếp hai giá trị của một khoá: thiếu ("") đứng đầu; số theo giá trị; địa chỉ theo 16 byte (IPv4 ở dạng
+// bọc IPv6, như cột của kho); chữ theo byte. Cột do câu tạo có cả số lẫn chữ thì số đứng trước. Đây là thứ tự toàn phần,
+// dùng cho thứ tự kết quả, cho nhóm nào được giữ khi quá trần, cho min, max, values; nó phải giống ORDER BY của kho với
+// cột của kho. Không phải nghĩa của "<".
 func compareValues(f Field, a, b string) int {
-	switch f.Kind() {
-	case KindNumber:
-		if isNumber(a) && isNumber(b) {
-			if c := cmp.Compare(number(a), number(b)); c != 0 {
-				return c
-			}
-		}
-	case KindIP:
+	if a == "" || b == "" {
+		return cmp.Compare(min(len(a), 1), min(len(b), 1))
+	}
+	switch {
+	case f.Kind() == KindIP:
 		x, errX := netip.ParseAddr(a)
 		y, errY := netip.ParseAddr(b)
 		if errX == nil && errY == nil {
-			if c := x.Compare(y); c != 0 {
-				return c
-			}
+			xb, yb := x.As16(), y.As16()
+			return cmp.Or(bytes.Compare(xb[:], yb[:]), strings.Compare(a, b))
 		}
-	case KindString, KindEventID:
-		if f >= FieldExtra && isNumber(a) && isNumber(b) {
-			if c := cmp.Compare(number(a), number(b)); c != 0 {
-				return c
-			}
+	case f.Kind() == KindNumber || f >= FieldExtra:
+		switch na, nb := isNumber(a), isNumber(b); {
+		case na && nb:
+			return cmp.Or(cmp.Compare(number(a), number(b)), strings.Compare(a, b))
+		case na:
+			return -1
+		case nb:
+			return 1
 		}
 	}
 	return strings.Compare(a, b)

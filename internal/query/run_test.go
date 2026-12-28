@@ -250,7 +250,7 @@ func TestRun_ScanPlan(t *testing.T) {
 }
 
 // Chạm trần: stats thiếu dữ liệu thì lỗi, danh sách thiếu thì trả phần đã có kèm cờ, quá nhiều nhóm
-// thì giữ nhóm lớn nhất kèm cờ (INV-10, ADR-0036).
+// thì giữ một phần kèm cờ, số của mỗi nhóm vẫn đúng (INV-10, ADR-0036).
 func TestRun_Limits_INV10(t *testing.T) {
 	t.Parallel()
 	scan := func(n int) func(*query.Limits) { return func(l *query.Limits) { l.ScanRows = n } }
@@ -297,13 +297,22 @@ func TestRun_Limits_INV10(t *testing.T) {
 			t.Errorf("Run = %d dòng, Partial=%v; muốn 5 dòng, đủ", len(got.Rows), got.Partial)
 		}
 	})
-	t.Run("quá trần số nhóm giữ nhóm lớn nhất", func(t *testing.T) {
-		t.Parallel()
-		got := table(t, "* | stats count() as n by user.name", logins(), func(l *query.Limits) { l.Groups = 2 })
-		if diff := cmp.Diff([][]string{{"root", "2"}, {"", "1"}}, got.Rows); diff != "" || !got.Partial || len(got.Evidence) != 2 {
-			t.Errorf("Run = %+v (-muốn +được):\n%s", got, diff)
-		}
-	})
+	for _, tc := range []struct {
+		name    string
+		largest bool
+		want    [][]string
+	}{
+		{"quá trần số nhóm giữ khoá nhỏ nhất", false, [][]string{{"", "1"}, {"Root", "1"}}},
+		{"quá trần số nhóm, luật giữ nhóm lớn nhất", true, [][]string{{"root", "2"}, {"", "1"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := table(t, "* | stats count() as n by user.name", logins(), func(l *query.Limits) { l.Groups, l.LargestGroups = 2, tc.largest })
+			if diff := cmp.Diff(tc.want, got.Rows); diff != "" || !got.Partial || len(got.Evidence) != 2 {
+				t.Errorf("Run = %+v (-muốn +được):\n%s", got, diff)
+			}
+		})
+	}
 }
 
 // Lỗi giữa lúc đọc thì trả lỗi, không trả bảng dở: một luật đếm trên nửa dữ liệu sẽ im lặng bỏ sót.
@@ -408,18 +417,30 @@ func TestRun_Aggregator_INV08(t *testing.T) {
 			t.Errorf("Run = %+v, muốn đếm 1 bằng Go", got)
 		}
 	})
-	t.Run("quá trần số nhóm", func(t *testing.T) {
-		t.Parallel()
-		got, err := run(t, "* | stats count() as n by user.name",
-			query.Store{Scanner: &memStore{}, Aggregator: &fakeAgg{table: groups, ok: true}},
-			func(l *query.Limits) { l.Groups = 2 })
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff([][]string{{"root", "3"}, {"admin", "2"}}, got.Rows); diff != "" || !got.Partial {
-			t.Errorf("Partial = %v (-muốn +được):\n%s", got.Partial, diff)
-		}
-	})
+	for _, tc := range []struct {
+		name    string
+		largest bool
+		want    [][]string
+	}{
+		{"quá trần số nhóm giữ khoá nhỏ", false, [][]string{{"admin", "2"}, {"guest", "1"}}},
+		{"quá trần số nhóm, luật giữ nhóm lớn", true, [][]string{{"root", "3"}, {"admin", "2"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			agg := &fakeAgg{table: groups, ok: true}
+			got, err := run(t, "* | stats count() as n by user.name", query.Store{Scanner: &memStore{}, Aggregator: agg},
+				func(l *query.Limits) { l.Groups, l.LargestGroups = 2, tc.largest })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tc.want, got.Rows); diff != "" || !got.Partial {
+				t.Errorf("Partial = %v (-muốn +được):\n%s", got.Partial, diff)
+			}
+			if agg.got.Largest != tc.largest {
+				t.Errorf("AggPlan.Largest = %v, muốn %v", agg.got.Largest, tc.largest)
+			}
+		})
+	}
 	t.Run("lỗi của kho", func(t *testing.T) {
 		t.Parallel()
 		boom := &query.LimitError{Limit: query.LimitMemory}

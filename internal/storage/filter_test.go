@@ -155,3 +155,23 @@ func TestSourcesCondition(t *testing.T) {
 		})
 	}
 }
+
+// Thứ tự trước LIMIT quyết định nhóm nào được giữ khi quá trần: theo khoá cho câu tìm, theo số đếm cho luật.
+func TestAggregateSQL_Order(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		largest bool
+		order   string
+	}{
+		"khoá nhỏ trước": {false, " ORDER BY k0, k1 LIMIT "},
+		"nhóm lớn trước": {true, " ORDER BY n DESC, k0, k1 LIMIT "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sql, _, ok := aggregateSQL(query.AggPlan{Sources: query.AllSources(), By: []query.Field{query.FieldUserName, query.FieldSrcIP}, MaxGroups: 10, Largest: tc.largest})
+			if !ok || !strings.Contains(sql, tc.order) {
+				t.Errorf("SQL thiếu %q: %s", tc.order, sql)
+			}
+		})
+	}
+}

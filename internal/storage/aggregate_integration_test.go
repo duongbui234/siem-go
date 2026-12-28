@@ -50,41 +50,55 @@ func TestAggregate_RefusesInexactFilter_INV08(t *testing.T) {
 	}
 }
 
-// Quá trần nhóm: giữ các nhóm lớn nhất với số đúng, bảng mang cờ "chưa đủ", và hai đường giữ cùng
-// nhóm (INV-10). 250.000 sự kiện cũng vượt trần 200.000 dòng kết quả của hồ sơ tài khoản đọc.
+// Quá trần nhóm: câu tìm giữ các nhóm có khoá nhỏ nhất, luật giữ các nhóm lớn nhất; số của mỗi nhóm đúng, bảng mang cờ
+// "chưa đủ", và hai đường giữ cùng nhóm (INV-10, INV-08). 250.000 sự kiện cũng vượt trần 200.000 dòng kết quả của hồ sơ
+// tài khoản đọc.
 func TestAggregate_ManyGroups_INV10(t *testing.T) {
 	t.Parallel()
 	const n = 250_000
 	db, events := kho(t, nil)
 	at := base.Add(time.Second).Format("2006-01-02 15:04:05")
-	// Câu của test, mọi mảnh do test đặt: không có giá trị người dùng nào để tiêm. Người dùng 100 tới
-	// 104 có ba sự kiện, mọi người khác một.
+	// Câu của test, mọi mảnh do test đặt: không có giá trị người dùng nào để tiêm. Người dùng zz0 tới zz4 có ba sự
+	// kiện và mang khoá lớn nhất, mọi người khác một.
 	insertUsers := func(numbers, userExpr string) {
 		testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, time, received_at, expires_at, user_name, source_id)"+
 			" SELECT reinterpretAsFixedString(toUInt128(number + 1)), toDateTime64('"+at+"', 3, 'UTC'), now64(3), now() + INTERVAL 3 DAY, "+userExpr+", 'bastion'"+
 			" FROM "+numbers)
 	}
 	insertUsers("numbers("+strconv.Itoa(n)+")", "toString(number)")
-	insertUsers("numbers("+strconv.Itoa(n)+", 10)", "toString(100 + number % 5)")
+	insertUsers("numbers("+strconv.Itoa(n)+", 15)", "concat('zz', toString(number % 5))")
 
-	got, err := stats(t, events, "* | stats count by user.name")
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if got.Path != query.PathClickHouse || !got.Partial || len(got.Rows) != 100_000 {
-		t.Fatalf("đường %s, Partial=%v, %d nhóm; muốn clickhouse, true, 100000", got.Path, got.Partial, len(got.Rows))
-	}
-	want := [][]string{{"100", "3"}, {"101", "3"}, {"102", "3"}, {"103", "3"}, {"104", "3"}, {"0", "1"}, {"1", "1"}}
-	if diff := cmp.Diff(want, got.Rows[:len(want)]); diff != "" {
-		t.Errorf("các nhóm đầu (-muốn +được):\n%s", diff)
-	}
-
-	viaGo, err := run(t, events, "* | stats count by user.name")
-	if err != nil {
-		t.Fatalf("Run đường Go: %v", err)
-	}
-	viaGo.Path = got.Path
-	if diff := cmp.Diff(viaGo, got); diff != "" {
-		t.Errorf("hai đường khác nhau (-go +clickhouse):\n%s", diff)
+	for _, tc := range []struct {
+		name    string
+		largest bool
+		first   [][]string
+	}{
+		{"câu tìm giữ khoá nhỏ nhất", false, [][]string{{"0", "1"}, {"1", "1"}, {"10", "1"}}},
+		{"luật giữ nhóm lớn nhất", true, [][]string{{"zz0", "3"}, {"zz1", "3"}, {"zz2", "3"}, {"zz3", "3"}, {"zz4", "3"}, {"0", "1"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := query.DefaultLimits()
+			l.LargestGroups = tc.largest
+			run := func(store query.Store) query.Table {
+				got, err := query.Run(t.Context(), store, compile(t, "* | stats count by user.name"), window, query.AllSources(), l)
+				if err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+				return got
+			}
+			got := run(query.Store{Scanner: events, Aggregator: events})
+			if got.Path != query.PathClickHouse || !got.Partial || len(got.Rows) != 100_000 {
+				t.Fatalf("đường %s, Partial=%v, %d nhóm; muốn clickhouse, true, 100000", got.Path, got.Partial, len(got.Rows))
+			}
+			if diff := cmp.Diff(tc.first, got.Rows[:len(tc.first)]); diff != "" {
+				t.Errorf("các nhóm đầu (-muốn +được):\n%s", diff)
+			}
+			viaGo := run(query.Store{Scanner: events})
+			viaGo.Path = got.Path
+			if diff := cmp.Diff(viaGo, got); diff != "" {
+				t.Errorf("hai đường khác nhau (-go +clickhouse):\n%s", diff)
+			}
+		})
 	}
 }
