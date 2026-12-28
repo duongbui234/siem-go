@@ -1,0 +1,543 @@
+# LLD 09. Vòng đời của luật và các trang của đợt 3
+
+**Trạng thái:** Đã duyệt theo uỷ quyền ddevtk ngày 27/12/2026 ([quy trình](../quy-trinh-ky-thuat.md) mục 2.4). Mục 12 ghi những chỗ người viết tự chọn.
+
+**Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 3: các lát 3A.5, 3A.6c. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 27 tới 45 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
+
+Đọc [kế hoạch 3A](../ke-hoach/giai-doan-3a.md) mục 3A.5 và 3A.6, [ADR-0034](../adr/0034-hanh-vi-va-tep-luat.md), [ADR-0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [ADR-0046](../adr/0046-tai-khoan-rieng-cho-api.md) và [ADR-0047](../adr/0047-chuyen-moi-tren-canh-bao-da-xu-ly.md) trước. Kế hoạch và ADR nói **làm gì và vì sao**; tài liệu này nói **làm thế nào**, và ghi số đã đo.
+
+## Tiêu chí đủ thiết kế
+
+- [x] 1. Mục tiêu, không phải mục tiêu, `INV-xx` và `NFR-xx` liên quan (mục 1)
+- [x] 2. Phương án đã loại, kèm lý do (mục 10)
+- [x] 3. Hợp đồng đã chạy thử trên PostgreSQL 18.7 và ClickHouse 26.8 (mục 3.0). Riêng Microsoft Teams chưa thử được với dịch vụ thật (mục 3.10)
+- [x] 4. Trình tự có nhánh lỗi; mỗi phụ thuộc chết hoặc chậm thì sao (mục 3.3, 6)
+- [x] 5. Danh tính lấy từ đâu; `T-xx` mới đã vào mô hình đe doạ (mục 3.4, 3.9; T-56 tới T-60)
+- [x] 6. Mọi trần có số và có hành vi khi chạm (mục 5)
+- [x] 7. Metric và log cho biết nó chạy đúng (mục 7)
+- [x] 8. Kế hoạch test, gồm ca hỏng (mục 9)
+- [x] 9. Chuyển từ mã hiện có sang thế nào mà cây mã luôn xanh, và quay lui thì sao (mục 8)
+- [x] 10. Việc còn mở không chặn mã (mục 11)
+- [x] 11. Không còn chỗ nào phải hỏi riêng ddevtk: không cần ADR mới, không chỗ nào yếu hơn điều đã chốt lúc grill (mục 12)
+
+## 1. Phạm vi
+
+**Mục tiêu:**
+
+- Luật sửa được trên web và REST, có phiên bản, bốn chế độ; không phải dựng lại hay khởi động lại gì.
+- Mỗi lần khớp để lại một tín hiệu tìm được; cảnh báo là tín hiệu đã qua ngoại lệ và thời gian nguội.
+- Đợt tấn công vắt ranh giới cửa sổ không lọt, và một đợt là một cảnh báo (NFR-13, trả TD-15, TD-30).
+- Thêm nguồn, người, kênh, ngoại lệ và xem sức khoẻ không cần dòng lệnh.
+
+**Không phải mục tiêu:** luật trong Git và `siemctl rule sync`/`diff`/`test` (3B.7); khoá tệp luật `dataset`, "bỏ qua khi", "đáng ngờ khi"; luật tức thời (3B.3); điểm rủi ro (giai đoạn 6); `eval`, `rex` và lệnh trên từng dòng trong luật; TLS cho web (ticket 49).
+
+**Bất biến và yêu cầu:** INV-03 (nguồn từ danh tính), INV-05 (chạy lại không thêm cảnh báo), INV-06 (mất độ phủ phải thấy), INV-07, INV-09, INV-10 (trần phải báo), INV-11 (mỗi sự kiện một lần), INV-14; NFR-13, NFR-17.
+
+## 2. Chạy thử khi xong
+
+```bash
+# Sửa ngưỡng: sửa version lên 2 và "lan >= 10" thành "lan >= 8" trong YAML rồi gửi.
+curl -X PUT -H "Authorization: Bearer $KEY" --data-binary @do-mat-khau.yaml http://localhost:8443/v1/rules/do-mat-khau
+siemctl query 'class_uid=2004 unmapped.rule_id=do-mat-khau'   # tín hiệu, kể cả cái bị ngoại lệ chặn
+curl -X POST -H "Authorization: Bearer $KEY" -d '{"days":7}' http://localhost:8443/v1/rules/do-mat-khau/test
+# Trình duyệt: /rules, /exceptions, /sources, /health, /admin
+```
+
+## 3. Thiết kế
+
+### 3.0 Đã đo ngày 28/12/2026
+
+Trên `siem_bench` (86,4 triệu sự kiện một ngày, khoảng 1.000 sự kiện mỗi giây), tài khoản `siem_reader`, 60 cửa sổ 5 phút bước 1 phút:
+
+| Câu | p50 | p95 | Ghi chú |
+|---|---|---|---|
+| `do-mat-khau` (`where lan >= 10`) | 110 ms | 168 ms | 100 nhóm |
+| Như trên, bỏ `where` | 130 ms | 176 ms | 38.893 nhóm |
+| `dc(user.name)` và `avg(src_endpoint.port)` theo IP | 318 ms | 392 ms | tối đa 400 ms |
+
+Mỗi lần chạy `do-mat-khau` (1 phút một lần) tính khoảng 7 cửa sổ, tức khoảng 1 giây. Thử trên dữ liệu cũ ở tải này chỉ kịp khoảng 2.700 cửa sổ, tức gần 2 ngày của `do-mat-khau`, trong 5 phút (TD-56).
+
+Đã chạy thật:
+
+- DDL ở mục 4 chạy hai lần liền trên bản sao database có người, cảnh báo và câu tìm cũ; không lỗi. Cột `origin_source_ids` thêm hai lần vào bảng ClickHouse có dữ liệu.
+- **Đóng và thêm nguồn cùng lúc.** `jobs` khoá hàng trước thì người đóng (kèm danh sách nguồn đã thấy) nhận 0 dòng; người đóng trước thì `jobs` chờ khoá rồi thấy hàng đã đóng. `siem_app` không đóng và không mở lại được: ràng buộc `status`/`verdict`/`closed_at` chặn.
+- Câu ghi `rule_signals`: chạy lại cùng phiên bản không trả dòng nào, nên số lần ngoại lệ chặn không đếm lại.
+- Chốt một chiều của `revoked_at`: khôi phục khoá đã thu hồi là lỗi.
+- **Bản cũ trên lược đồ mới** (đường quay lui): test tích hợp của `detect`, `alert`, `api`, `web`, `search`, `notify`, `source`, `siemctl` hiện tại chạy trên lược đồ đã thêm DDL đều qua. Ba test đỏ đều khẳng định quyền cũ của `siem_api` mà [ADR-0046](../adr/0046-tai-khoan-rieng-cho-api.md) cho mở (ticket 41, 43, 44 viết lại).
+- Điều kiện phạm vi nguồn của tín hiệu ở ClickHouse cho đúng tập dòng với người chỉ xem một nguồn và người bị trừ một nguồn.
+
+### 3.1 Luật trong PostgreSQL (ticket 28)
+
+**Sự thật là `siem.rules` cùng `siem.rule_versions`.** `rules.version` trỏ tới dòng đang chạy; `rule_versions.source` là YAML nguyên văn, cùng khuôn với tệp, chỉ thêm.
+
+- **Gieo hạt.** `siemctl migrate up` chèn mọi luật trong `jobs.rules_dir` mà bảng chưa có `id` đó: `version` và `mode` lấy từ tệp, `author` là `siemctl`, `mode_since` là `1970-01-01` (luật đang chạy thì mọi cửa sổ vẫn được cảnh báo). Luật đã có mà nội dung tệp khác bản đang chạy thì in `rules: <tệp> differs from version N in the database; the database is the truth`. Chạy lại không đổi gì. Tệp sai thì dừng cả lệnh, như `jobs` hôm nay.
+- **`jobs` đọc bảng mỗi nhịp** (5 giây): `(rule_id, version, mode, mode_since, resumed_at, source)`, biên dịch mỗi cặp `(id, version)` một lần. Một bản không biên dịch được (chỉ xảy ra khi đổi phiên bản phần mềm) thì riêng luật đó đỏ với loại lỗi `query-error`; luật khác chạy. Bảng rỗng là cảnh báo trong log, không phải lỗi.
+- **Số phiên bản trong `rule_state` tách làm hai.** `rule_version` giữ nguyên nghĩa cũ (bản của tệp), cột mới `config_version` là bản trong bảng; câu chọn luật tới hạn dùng `coalesce(config_version, rule_version)`. Nhờ vậy quay lui về bản đọc tệp thì luật đã sửa trên web vẫn chạy (theo tệp). Ghi đè `rule_version` thì bản cũ thấy "có bản mới hơn" và **bỏ qua luật đó**.
+- **Ghi (`POST`, `PUT`)** kiểm bằng đúng `detect.Parse` của `siemctl rule validate`; lỗi là 400 kèm `dòng` và `khoá`. Trong một giao dịch: thêm dòng `rule_versions`, rồi `UPDATE siem.rules SET version = $mới WHERE rule_id = $id AND version = $mới - 1`; 0 dòng là 409 kèm bản đang chạy. `version` trong YAML phải bằng bản đang chạy cộng một, `id` phải trùng đường dẫn, `mode` phải bằng chế độ hiện tại.
+- **Đổi chế độ cũng là một phiên bản mới.** Máy chủ sửa đúng hai giá trị `version` và `mode` trong YAML theo vị trí của `yaml.Node`, rồi đọc lại để chắc câu in ra hợp lệ. Nên `source` luôn nói đúng luật đang ra sao. Số phiên bản tăng làm `rule_state` xoá bộ đếm ngắt, tức là tạm dừng rồi bật lại cũng là "thử lại" một luật bị ngắt.
+- `api` và `web` import `detect` (mũi tên mới trong sơ đồ gói, không vòng). `detect` không import `api` hay `search`.
+- Trần: 200 luật, 64 KiB mỗi YAML.
+
+**Khoá của tệp luật.** Khoá cũ giữ nghĩa và vẫn bắt buộc. Khoá mới đều tuỳ chọn:
+
+| Khoá | Mặc định | Kiểm |
+|---|---|---|
+| `step` | `window / 2` | từ `window/10` tới `window`; `window` chia hết cho `step` |
+| `cooldown` | `60m` | `0` hay từ `1m` tới `24h` |
+| `wait` | `5m` | từ `0` tới `1h`; **chỉ** cho luật "ít hơn N" (mục 3.3), khai ở luật khác là lỗi kèm lý do |
+| `author` | rỗng | ≤ 200 ký tự; người thật của mỗi bản nằm ở `rule_versions.author` |
+| `technique` | rỗng | ≤ 10 mã `T1110` hay `T1110.001` |
+| `tests` | rỗng | ≤ 20 mục, mỗi mục đúng một `match` hay `no_match` |
+
+```yaml
+tests:
+  - match:    {class_uid: 3002, status_id: 2, src_endpoint.ip: 45.9.1.2}
+  - no_match: {class_uid: 3002, status_id: 1}
+```
+
+Mỗi mục là **một** sự kiện giả; trường không khai là rỗng; chạy bộ lọc của luật bằng đúng bộ so Go của `internal/query`. Chạy lúc lưu, lúc gieo và lúc `rule validate`; `jobs` không chạy, để một test sai không tắt luật đang canh. Ngưỡng sau `stats` không thử được.
+
+**Lệnh nào dùng được trong luật.** Một trong hai dạng:
+
+1. `bộ lọc | stats <phép gộp bất kỳ> by <1–2 trường cơ bản> [| where …]`; `entity` đúng bằng danh sách `by`.
+2. Chỉ bộ lọc (luật khớp từng sự kiện); `entity` là 1–2 trường cơ bản, hoặc `event_id`.
+
+Vẫn từ chối: `eval`, `rex` và mọi lệnh trên từng dòng, hàm đọc giờ, `earliest`/`latest`, trường `unmapped` làm thực thể. Cái mất: điều kiện cần tính toán (tỉ lệ, độ dài chuỗi) chưa viết thành luật được.
+
+### 3.2 Bốn chế độ (ticket 30)
+
+| Từ \ sang | `draft` | `record` | `alert` | `paused` |
+|---|---|---|---|---|
+| `draft` | — | được | 409 | 409 |
+| `record` | được | — | được | được |
+| `alert` | 409 | được | — | được |
+| `paused` | 409 | được | được | — |
+
+Đổi sang chính chế độ đang có: 200, không thêm phiên bản. Luật tạo mới chỉ vào `draft` hoặc `record`.
+
+- `draft`, `paused`: không chạy.
+- `record`: tính và ghi tín hiệu, không cảnh báo, không tin.
+- `alert`: thêm cảnh báo, nhưng chỉ cho cửa sổ **kết thúc sau** `mode_since`.
+- Từ `draft`/`paused` sang `record`/`alert` thì `rules.resumed_at = now()`. `jobs` thấy `resumed_at > covered_until` thì ghi khoảng hở `event_window` lý do `paused` từ mốc tới `resumed_at`, và đặt mốc bằng `resumed_at`: không chạy bù (INV-06). Dựa vào cột này chứ không vào việc `jobs` kịp thấy trạng thái tạm dừng, nên đúng cả khi `jobs` chết suốt lúc đó.
+- Luật mới chưa có dòng `rule_state`: mốc bắt đầu từ lúc chạy lần đầu (G1-9).
+
+### 3.3 Một lần chạy (ticket 29, 34, 35, 36)
+
+```mermaid
+sequenceDiagram
+    participant J as jobs
+    participant CH as ClickHouse
+    participant K as Kafka events.norm
+    participant PG as PostgreSQL
+    J->>CH: cửa sổ bị chạm, rồi tính trọn từng cửa sổ
+    J->>PG: ngoại lệ đang bật, rule_signals, cảnh báo ứng viên (không khoá)
+    J->>CH: đếm event_id khác nhau cho cảnh báo sẽ gộp
+    J->>K: tín hiệu mới hay đổi, chờ acks=all
+    Note over J,K: hỏng thì dừng ở đây, mốc đứng yên
+    J->>PG: BEGIN, dời mốc theo thế hệ quyền
+    J->>PG: rule_signals, khoá ứng viên, gộp hay tạo cảnh báo, outbox, số chặn, khoảng hở, sức khoẻ
+    J->>PG: COMMIT
+```
+
+Không câu ClickHouse nào chạy trong lúc đang giữ khoá PostgreSQL. Chết giữa Kafka và `COMMIT` thì lần sau ghi lại cùng `signal_id`, cùng phiên bản: kho có hai bản giống hệt, người đọc giữ một (INV-05).
+
+**Cửa sổ của luật `stats`.** Bộ lọc của luật được thêm `source_id != findings`: luật không đọc tín hiệu (nguồn `audit` thì vẫn đọc). Kho trả các **bước** bị chạm (cỡ `step`); mỗi bước `b` nằm trong các cửa sổ bắt đầu ở `b − k·step`, `0 ≤ k < window/step`.
+
+```text
+window 5m, step 1m, sự kiện ở 09:03:50          # bước 09:03
+→ cửa sổ 08:59, 09:00, 09:01, 09:02, 09:03      # mỗi cái tính trọn lại
+đợt 12 lần từ 09:03:50 tới 09:06:20 (≤ window − step = 4m)
+→ cửa sổ 09:03–09:08 chứa đủ 12 → kêu           # cửa sổ chia cứng 09:00/09:05 thì không
+```
+
+Trang luật ghi "chắc chắn bắt đợt dài tới `window − step`".
+
+**Luật "nhiều hơn N" và "ít hơn N".** Bộ biên dịch gọi một điều kiện là **chỉ lớn lên** khi nó gồm `AND`/`OR` của: `count`, `dc`, `max` với `>`, `>=`; `min` với `<`, `<=`; so sánh trên trường của `by`. Không có `where` cũng là chỉ lớn lên. Mọi thứ khác (`<`, `=`, `!=`, `NOT`, `sum`, `avg`, phân vị) là luật "ít hơn N":
+
+- Chỉ tính cửa sổ đã đóng: `đầu + window + wait ≤ giờ kho`.
+- Cửa sổ cần tính gồm cửa sổ vừa đóng trong lần chạy này (hỏi kho các bước có sự kiện trong `window + wait` gần nhất) và cửa sổ đã đóng nhưng vừa có log tới muộn.
+- Log tới muộn làm thực thể hết thoả mà cảnh báo của cửa sổ đó đã có: ghi `alerts.recount`, trang hiện "tính lại ra 12". Cảnh báo giữ nguyên.
+- Lưu loại luật này thì câu trả lời kèm lời nhắc: máy có 0 sự kiện không nhìn thấy được.
+
+**Luật khớp từng sự kiện.** Cửa sổ không gối nhau (bước = `window`). Quét đúng các cột `time`, `event_id`, `source_id`, trường thực thể và trường mà ngoại lệ nhắc, mới nhất trước, bỏ trùng theo `event_id`, và đếm theo thực thể. Mỗi sự kiện là một tín hiệu; cảnh báo gộp theo (luật, thực thể, cửa sổ) rồi theo thời gian nguội. Thực thể rỗng được thay bằng `event_id` (ADR-0036 mục 2).
+
+**Trần một lần chạy** (cả hai dạng): tối đa 2.000 lần khớp. Quá thì giữ trước mỗi thực thể một lần (lớn nhất với `stats`, mới nhất với từng sự kiện), rồi lấp chỗ còn lại theo cùng thứ tự; phần bỏ thành khoảng hở `too_many_results`. Số thực thể quá 2.000 thì mở thêm sự cố "luật không phủ hết". Luật có `stats` không bị cắt dữ liệu vào. Cách chọn tất định, nên chạy lại giữ đúng tập cũ.
+
+Sau khi cắt, các lần khớp được xử lý **theo đầu cửa sổ tăng dần**, để cửa sổ sau gộp vào cảnh báo do cửa sổ trước tạo ra.
+
+### 3.4 Tín hiệu (ticket 29)
+
+`event_id` của tín hiệu là `signal_id` (ADR-0036 mục 5): `ids.ScheduledSignalID` cho luật `stats`, `ids.InstantSignalID` (theo `event_id` của sự kiện) cho luật khớp từng sự kiện.
+
+| Cột / trường | Giá trị |
+|---|---|
+| `class_uid`, `category_uid` | 2004, 2 (OCSF Detection Finding) |
+| `activity_id`, `type_uid` | 1 và 200401 lần đầu; 2 và 200402 khi ghi lại |
+| `severity_id` | mức của luật |
+| `status_id` | 1 (mới), 3 (bị ngoại lệ chặn) |
+| `source_id`, `source_auth` | `findings`, `internal` (giá trị mới của `SourceAuth`) |
+| `time` | đầu cửa sổ (hay giờ sự kiện) cộng `revision − 1` mili giây |
+| `received_at`, `expires_at` | lúc ghi; lớp thời hạn 0, đổi cùng `siemctl retention` |
+| cột thực thể | giá trị thực thể vào đúng cột (`src_ip`, `user_name`…); giá trị không đổi được về kiểu cột thì bỏ cột đó |
+| `unmapped` | `rule_id`, `rule_version`, `signal_count`, `window_start`, `window_end`, `exception_id` |
+| `origin_source_ids` | các nguồn của lần khớp |
+
+`time` lùi 1 ms mỗi phiên bản vì người đọc giữ bản có `time` mới nhất, ở cả câu danh sách lẫn câu gom. Trong `NormalizedEvent` thêm trường `repeated string origin_source_ids = 32`.
+
+**Khi nào ghi lại.** `jobs` đọc dòng `rule_signals` của các `signal_id` trước. Ghi khi: chưa có; hoặc số đếm ≥ 2 lần số đã ghi; hoặc trạng thái bị chặn đổi. Trong giao dịch:
+
+```sql
+INSERT INTO siem.rule_signals AS s (signal_id, rule_id, window_end, written, revision, exception_id)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (signal_id) DO UPDATE
+SET written = EXCLUDED.written, revision = EXCLUDED.revision, exception_id = EXCLUDED.exception_id
+WHERE s.revision < EXCLUDED.revision
+RETURNING old.signal_id IS NULL, old.exception_id, new.exception_id;
+```
+
+Không trả dòng nào nghĩa là không có gì mới. `jobs` xoá dòng có `window_end` quá 8 ngày: cửa sổ cũ hơn 96 giờ không được tính lại.
+
+**Phạm vi nguồn.** `source_id` của tín hiệu luôn là `findings`, nên người bị giới hạn nguồn được xét theo `origin_source_ids`, trong SQL **và** lúc kiểm lại ở Go (`query.Sources.Allows` nhận thêm tập nguồn gốc):
+
+```text
+chỉ xem [web]:   source_id IN ('web') OR (source_id = 'findings' AND notEmpty(origin) AND hasAll(['web'], origin))
+mọi nguồn trừ X: source_id != 'X' AND (source_id != 'findings' OR (notEmpty(origin) AND NOT has(origin, 'X')))
+```
+
+Tín hiệu không có nguồn gốc bị ẩn: đóng khi nghi ngờ.
+
+**Phần khác phải biết có nguồn `findings`:** đường đếm nhanh và câu tìm bản trùng loại `findings` ra, để mỗi lần ghi lại không làm cả giờ đó thành "có trùng" (tín hiệu luôn đi đường bỏ trùng); câu **Xem sự kiện** thêm `source_id!=findings`; đối soát, bản lưu và khôi phục thử phủ tín hiệu như mọi dòng.
+
+**TD-37.** `kafkax.Fill` nhận số bên ghi là 2 (`normalizer` và `jobs`): mất số đo thì mỗi bên tính byte của mình nhân hai, nên tổng không vượt 90%. `jobs` cũng dừng ở 90%.
+
+### 3.5 Ngoại lệ (ticket 31)
+
+- Điều kiện là một bộ lọc của ngôn ngữ truy vấn (không `|`). Lúc lưu: luật `stats` chỉ được nhắc trường của `by` và tên cột gộp; luật từng sự kiện được mọi trường cơ bản; ngoại lệ cho mọi luật (`rule_id` rỗng) chỉ được trường cơ bản, và lúc chạy chỉ chặn lần khớp **có đủ** mọi trường nó nhắc trong thực thể.
+- Đang bật: `disabled_at IS NULL AND now() < expires_at`, theo giờ PostgreSQL lúc chạy, không theo giờ sự kiện.
+- Lần khớp được so bằng bộ so Go trên bản ghi chỉ gồm các cột của nó. Nhiều ngoại lệ cùng khớp thì lấy cái tạo sớm nhất.
+- Bị chặn: tín hiệu ghi `status_id=3` và `exception_id`; không cảnh báo, không gộp. `hits` cộng một khi câu ở mục 3.4 báo dòng mới bị chặn, hay dòng cũ chuyển từ không chặn sang chặn. Tính lại cửa sổ không đếm thêm.
+- Ngoại lệ không xoá cảnh báo đã có. Hết hạn hay bị tắt thì cửa sổ nào được tính lại (có log mới) kêu bình thường.
+- Tắt sớm đặt `disabled_at`, `disabled_by`; không có đường xoá.
+
+### 3.6 Thời gian nguội và cảnh báo (ticket 32, 33)
+
+`entity_hash` là SHA-256 của các cặp (tên, giá trị) xếp theo tên, ghép theo độ dài (hàm mới `ids.EntityHash`), nên giá trị 32 KB cũng tra được. `quiet_until = window_end + cooldown`, chốt lúc tạo, không dài thêm.
+
+**Ứng viên** của một lần khớp W (thực thể rỗng thì `cooldown` tính là 0: chỉ gộp cửa sổ giao nhau):
+
+```sql
+SELECT … FROM siem.alerts
+WHERE rule_id = $1
+  AND (alert_id = $mã_của_W OR entity_hash = $2 OR (entity_hash IS NULL AND entity_fields = $3 AND entity_values = $4))
+  AND (alert_id = $mã_của_W OR (window_start < $w_end + $cooldown AND coalesce(quiet_until, window_end) > $w_start))
+ORDER BY window_start, alert_id
+FOR UPDATE;
+```
+
+Nhánh `entity_hash IS NULL` là cảnh báo tạo trước đợt này: chúng vẫn nhận cửa sổ giao nhau, nên nâng cấp không sinh cảnh báo thứ hai.
+
+**Quyết định** là một hàm Go thuần, dùng chung cho `jobs` và thử trên dữ liệu cũ:
+
+1. Có ứng viên mang đúng mã của W: gộp vào nó.
+2. Không thì lấy ứng viên sớm nhất, **bỏ qua** cái đã đóng mà W bắt đầu từ lúc đóng trở đi và (kết luận là đúng là tấn công, hoặc W có nguồn ngoài `coalesce(closed_sources, source_ids)`).
+3. Không còn ai: tạo cảnh báo mới.
+
+`jobs` chạy hàm này hai lần: lần đầu trên ứng viên đọc không khoá, để biết cần đếm sự kiện cho khoảng nào; lần hai trong giao dịch trên hàng đã khoá.
+
+**Gộp** làm: `source_ids` hợp lại; `first_event_time`, `last_event_time` rộng ra; `event_count = greatest(cũ, số đếm lại)`; `merged_windows + 1` khi câu ở mục 3.4 báo tín hiệu **mới** và cửa sổ của nó khác cửa sổ tạo cảnh báo (trang hiện "N cửa sổ khác cũng khớp").
+
+**Số đếm lại** là số `event_id` khác nhau của thực thể đó khớp bộ lọc của luật trong `[min(window_start, đầu W), max(last_event_time, cuối W))`: chạy câu của luật bỏ `where` trên khoảng đó. Không cộng các cửa sổ, vì cửa sổ gối nhau đếm trùng (INV-11). Kho không đếm nổi (đường Go quá trần dòng) thì giữ số cũ và đánh dấu lần chạy là một phần.
+
+**Đã nhận mà thêm nguồn** (ADR-0047 quy tắc 2): `status = 'new'`, `acknowledged_at = NULL`, `returned_at = now()`, `returned_sources`; một tin với `ref_id = <mã>:src:<nguồn mới, xếp tên>` nên mỗi nguồn tối đa một tin. `api` ghi thêm `acknowledged_by` khi nhận; trang hiện "thêm nguồn web, trước đó truc-1 đã nhận".
+
+**Đóng** ghi `closed_sources = source_ids` ngay trong câu đóng của `alert.Store`, nên mọi đường đóng đều ghi. Trang web gửi kèm danh sách nguồn người đóng đã thấy, REST nhận trường `sources` tuỳ chọn; câu đóng thêm `AND source_ids <@ $đã_thấy`, không trúng là 409 "cảnh báo vừa thêm nguồn".
+
+**Nút Xem sự kiện** lấy khoảng từ `min(window_start, first_event_time)` tới `max(window_end, last_event_time)` làm tròn lên: cảnh báo đã gộp mà chỉ tra cửa sổ tạo ra nó thì ra ít hơn số trên trang.
+
+**`siemctl smoke`** thôi tính trước mã cảnh báo từ `at.Truncate(window)`: với cửa sổ gối nhau, cửa sổ sớm hơn tạo cảnh báo trước. Nó tìm theo luật và tên máy.
+
+### 3.7 Thử trên dữ liệu cũ (ticket 37)
+
+`POST /v1/rules/{id}/test` với `{"days": 1..30, "source": "<YAML tuỳ chọn, chưa lưu>"}` tạo một câu tìm loại `backtest` (`searches.kind`, `params`). Nó đi qua hàng chờ, tiến độ, huỷ, hạn giữ kết quả và trần của `internal/search`, đọc bằng `siem_search`, trong phạm vi nguồn của người bấm. `search` không import `detect`: nó khai một hàm, `app` nối hàm của `detect` vào.
+
+1. Hỏi một lần mọi bước có sự kiện khớp trong cả khoảng.
+2. Tính cửa sổ **từng ngày, ngày mới nhất trước**, bằng đúng hàm tính cửa sổ của `jobs`; giữ các lần khớp trong bộ nhớ (≤ 200.000).
+3. Hết 5 phút hay chạm trần thì dừng ở ranh giới ngày và ghi `partial`.
+4. Chạy ngoại lệ **đang bật lúc bấm** và hàm quyết định mục 3.6 theo thời gian tăng dần trên phần đã tính. Nhờ vậy phần đã phủ ra đúng như chạy thật bắt đầu từ ngày cũ nhất trong phần đó.
+
+Kết quả mỗi ngày một dòng: `day`, `signals`, `entities`, `suppressed`, `alerts`. Không ghi tín hiệu, cảnh báo, tin hay số lần chặn. Luật mới ở `record` dưới 7 ngày thì trang nhắc, không chặn.
+
+### 3.8 Sức khoẻ của luật (ticket 38)
+
+`jobs` ghi vào `rule_state` sau mỗi lần chạy: `last_run_at`, `last_ok_at`, `last_error` (chỉ **loại** lỗi: `limit-rows`, `limit-memory`, `timeout`, `store-unavailable`, `kafka-unavailable`, `kafka-full`, `clock-skew`, `query-error`, `panic`), `error_since`, `partial_at`, `last_match_at`, `matches`, `empty_entities` (đếm tín hiệu mới; về 0 khi đổi phiên bản).
+
+Trạng thái, xét theo thứ tự: `draft`, `paused`, `disabled` (bị ngắt), `broken` (lần gần nhất hỏng), `never_ran`, `partial` (trong 24 giờ), `silent_30d` (chạy mà 30 ngày không khớp, tính từ bản đầu tiên), `ok`. Kèm tỉ lệ thực thể rỗng và cỡ mẫu, cùng các khoảng hở `paused`, `broken`, `late`, `cut`.
+
+### 3.9 Quyền và đường REST
+
+Quyền mới, theo bảng ở kế hoạch 3A.1. Vai trò tự tạo giữ danh sách cũ; thêm bằng `siemctl role update`.
+
+| Quyền | `admin` | `analyst` | `viewer` |
+|---|---|---|---|
+| `health.read` | có | có | có |
+| `rules.read`, `rules.draft`, `exceptions.write`, `sources.read`, `apikeys.own` | có | có | |
+| `rules.publish`, `sources.write`, `notify.write`, `users.write` | có | | |
+
+| Đường | Quyền | Ghi chú |
+|---|---|---|
+| `GET /v1/rules`, `/v1/rules/{id}` | `rules.read` | kèm sức khoẻ và mọi phiên bản |
+| `POST /v1/rules` | `rules.draft`; `mode: record` cần `rules.publish` | |
+| `PUT /v1/rules/{id}` | luật `draft`: `rules.draft`; luật đang chạy hay tạm dừng: `rules.publish` | sửa là có hiệu lực ngay |
+| `POST /v1/rules/{id}/mode` | `rules.publish` | |
+| `POST /v1/rules/{id}/test` | `rules.draft` và `events.search` | |
+| `GET /v1/exceptions` | `rules.read`, **mọi nguồn** | điều kiện có thể chứa giá trị từ log |
+| `POST`, `DELETE /v1/exceptions` | `exceptions.write`, mọi nguồn | `DELETE` là tắt |
+| `GET`, `POST /v1/sources`, thu hồi token | `sources.read`, `sources.write` | |
+| người, vai trò, khoá của người khác | `users.write` | |
+| khoá của chính mình | `apikeys.own`, chỉ bằng phiên trình duyệt | khoá API không tạo được khoá |
+| kênh, tin đã gửi | `notify.write` | |
+
+`rules.publish` và `exceptions.write` chỉ có tác dụng khi vai trò xem được mọi nguồn (G3A-5). Người chỉ xem vài nguồn vẫn viết nháp và thử, trong phạm vi của họ. Thiếu quyền là 403 kèm dòng kiểm toán. Tên việc trong kiểm toán: `rule.create`, `rule.update`, `rule.mode`, `exception.create`, `exception.disable`, `source.create`, `source.update`, `token.create`, `token.revoke`, `user.create`, `user.update`, `role.create`, `role.update`, `apikey.create`, `apikey.revoke`, `channel.create`, `channel.update`, `channel.test`. Dòng của luật mang số phiên bản cũ và mới.
+
+### 3.10 Các trang (ticket 39 tới 44)
+
+Theo 3A.6: máy chủ dựng, chạy được khi tắt JavaScript, đổi trạng thái chỉ bằng form `POST`, chữ tiếng Việt, mọi giá trị từ log qua bộ lọc ký tự giấu mặt.
+
+- **`/rules`, `/rules/{id}`:** ô YAML điền sẵn bản đang chạy với `version` đã cộng một; lưu hỏng thì chữ còn nguyên và chỉ dòng sai; "thử" rồi mới tới nút "bật cảnh báo"; so hai phiên bản theo dòng. Người thiếu quyền không thấy nút.
+- **`/exceptions`:** từ cảnh báo, điều kiện dựng ở máy chủ bằng cùng cách của nút Xem sự kiện (biên dịch lại phải ra đúng nghĩa), người bấm chỉ gõ lý do và hạn. Trước khi lưu, trang chạy điều kiện trên **cảnh báo** 7 ngày qua để cho biết nó sẽ chặn cái nào. Còn dưới 14 ngày hạn thì đứng đầu.
+- **`/sources`:** tạo bằng đúng hàm của `siemctl`; token hiện một lần, `Cache-Control: no-store`, không vào log hay kiểm toán; mẫu cấu hình Vector, `curl`, syslog TLS. Lần gửi cuối đọc `source_seen`; tỉ lệ `parse_error` 24 giờ đọc kho bằng `siem_search` trong phạm vi của người xem. "Gửi không có mã lô": `ingest` đếm theo nguồn trong bộ nhớ, `app` cộng vào `siem.source_stats` mỗi 60 giây (`ingest` không import `pgx`); chết thì mất tối đa 60 giây số đếm hiển thị.
+- **`/health`:** chỉ đọc PostgreSQL: `health_issues`, `job_state.detail` (hàng đợi, đĩa, đối soát), `source_gaps`, `rule_state`, `rule_gaps`. Mục chưa có số ghi "chưa có dữ liệu". Kiểu một máy ghi "bản cài này không chịu được mất máy". Người bị giới hạn nguồn chỉ thấy dòng theo nguồn của mình.
+- **`/admin`, `/me`:** không cấp quyền hay phạm vi mình không có; chỉ `admin` gán `admin`; quản trị viên cuối không khoá, không hạ (409). **Mật khẩu đầu tiên:** máy chủ sinh 20 ký tự, hiện một lần, `must_change_password`, hết hạn sau 72 giờ; người còn cờ đó chỉ mở được trang đổi mật khẩu và đăng xuất. Đổi xong thì người tạo không còn biết mật khẩu. Người thường tạo khoá API cho mình ở `/me`, quyền không vượt quyền của mình. Trang kiểm toán cần `audit.read`, lọc theo người, việc, giờ; chuỗi gãy thì có dải đỏ.
+- **Kênh:** thêm loại `teams`, địa chỉ là webhook của Workflows; cả địa chỉ là bí mật (chỉ hiện tên máy). Đổi địa chỉ phải nhập lại bí mật. Bộ chặn địa chỉ nội bộ của 2.8 áp như cũ (T-37). Định dạng tin lấy theo tài liệu công khai của Microsoft lúc làm ticket 44, thử bằng máy chủ giả; tài liệu ghi rõ chưa thử với Teams thật.
+- **TD-40:** `siemctl migrate up` xoá theo lô 5.000 dòng các tin đã gửi hay đã bỏ, cũ hơn 90 ngày, mà sự cố đã đóng; tin cảnh báo cũ hơn 90 ngày thì xoá luôn (cửa sổ cũ hơn 96 giờ không được tính lại, nên không sinh lại được).
+
+## 4. Dữ liệu
+
+PostgreSQL, migration `00024` trở đi (mỗi ticket thêm phần của mình; dưới đây là bản gộp đã chạy thử, mỗi lệnh chạy lại được):
+
+```sql
+CREATE TABLE IF NOT EXISTS siem.rules (
+    rule_id    text        PRIMARY KEY CHECK (rule_id ~ '^[a-z0-9][a-z0-9-]{0,63}$'),
+    version    integer     NOT NULL CHECK (version > 0),
+    mode       text        NOT NULL CHECK (mode IN ('draft', 'record', 'alert', 'paused')),
+    mode_since timestamptz NOT NULL DEFAULT now(),
+    resumed_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS siem.rule_versions (          -- chỉ thêm
+    rule_id    text        NOT NULL REFERENCES siem.rules,
+    version    integer     NOT NULL CHECK (version > 0),
+    source     text        NOT NULL CHECK (octet_length(source) BETWEEN 1 AND 65536),
+    author     text        NOT NULL CHECK (author <> ''),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (rule_id, version)
+);
+GRANT SELECT ON siem.rules, siem.rule_versions TO siem_app, siem_api;
+GRANT INSERT ON siem.rules, siem.rule_versions TO siem_api;
+GRANT UPDATE (version, mode, mode_since, resumed_at, updated_at) ON siem.rules TO siem_api;
+
+ALTER TABLE siem.rule_state
+    ADD COLUMN IF NOT EXISTS config_version integer,
+    ADD COLUMN IF NOT EXISTS last_run_at    timestamptz,
+    ADD COLUMN IF NOT EXISTS last_match_at  timestamptz,
+    ADD COLUMN IF NOT EXISTS error_since    timestamptz,
+    ADD COLUMN IF NOT EXISTS partial_at     timestamptz,
+    ADD COLUMN IF NOT EXISTS matches        bigint NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS empty_entities bigint NOT NULL DEFAULT 0;
+GRANT SELECT ON siem.rule_state, siem.rule_gaps TO siem_api;
+
+CREATE TABLE IF NOT EXISTS siem.rule_signals (
+    signal_id    bytea       PRIMARY KEY CHECK (octet_length(signal_id) = 16),
+    rule_id      text        NOT NULL,
+    window_end   timestamptz NOT NULL,
+    written      bigint      NOT NULL CHECK (written > 0),
+    revision     integer     NOT NULL DEFAULT 1 CHECK (revision > 0),
+    exception_id uuid,
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS rule_signals_age_idx ON siem.rule_signals (window_end);
+GRANT SELECT, INSERT, DELETE ON siem.rule_signals TO siem_app;
+GRANT UPDATE (written, revision, exception_id) ON siem.rule_signals TO siem_app;
+
+CREATE TABLE IF NOT EXISTS siem.exceptions (
+    exception_id uuid        PRIMARY KEY,
+    rule_id      text        REFERENCES siem.rules,      -- NULL: mọi luật
+    condition    text        NOT NULL CHECK (octet_length(condition) BETWEEN 1 AND 4096),
+    reason       text        NOT NULL CHECK (char_length(reason) BETWEEN 3 AND 500),
+    author       text        NOT NULL CHECK (author <> ''),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    expires_at   timestamptz NOT NULL CHECK (expires_at > created_at AND expires_at <= created_at + interval '366 days'),
+    disabled_at  timestamptz,
+    disabled_by  text,
+    hits         bigint      NOT NULL DEFAULT 0 CHECK (hits >= 0),
+    last_hit_at  timestamptz
+);
+GRANT SELECT ON siem.exceptions TO siem_app, siem_api;
+GRANT INSERT ON siem.exceptions TO siem_api;
+GRANT UPDATE (disabled_at, disabled_by) ON siem.exceptions TO siem_api;
+GRANT UPDATE (hits, last_hit_at) ON siem.exceptions TO siem_app;   -- siem_app không tạo, không sửa điều kiện
+
+ALTER TABLE siem.alerts
+    ADD COLUMN IF NOT EXISTS entity_hash      bytea CHECK (octet_length(entity_hash) = 32),
+    ADD COLUMN IF NOT EXISTS quiet_until      timestamptz,
+    ADD COLUMN IF NOT EXISTS merged_windows   integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS recount          bigint,
+    ADD COLUMN IF NOT EXISTS closed_sources   text[],
+    ADD COLUMN IF NOT EXISTS acknowledged_by  text,
+    ADD COLUMN IF NOT EXISTS returned_at      timestamptz,
+    ADD COLUMN IF NOT EXISTS returned_sources text[];
+CREATE INDEX IF NOT EXISTS alerts_entity_idx ON siem.alerts (rule_id, entity_hash, window_start);
+CREATE INDEX IF NOT EXISTS alerts_legacy_entity_idx ON siem.alerts (rule_id, window_start) WHERE entity_hash IS NULL;
+GRANT UPDATE (merged_windows, recount, returned_at, returned_sources) ON siem.alerts TO siem_app;
+GRANT UPDATE (closed_sources, acknowledged_by) ON siem.alerts TO siem_api;
+
+ALTER TABLE siem.searches
+    ADD COLUMN IF NOT EXISTS kind   text NOT NULL DEFAULT 'query' CHECK (kind IN ('query', 'backtest')),
+    ADD COLUMN IF NOT EXISTS params jsonb;
+
+CREATE TABLE IF NOT EXISTS siem.source_stats (
+    source_id text   NOT NULL,
+    day       date   NOT NULL,
+    batches   bigint NOT NULL DEFAULT 0 CHECK (batches >= 0),
+    unnamed   bigint NOT NULL DEFAULT 0 CHECK (unnamed BETWEEN 0 AND batches),
+    PRIMARY KEY (source_id, day)
+);
+GRANT SELECT, INSERT, DELETE ON siem.source_stats TO siem_app;
+GRANT UPDATE (batches, unnamed) ON siem.source_stats TO siem_app;
+GRANT SELECT ON siem.source_stats TO siem_api;
+
+ALTER TABLE siem.users
+    ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS password_expires_at  timestamptz;
+GRANT INSERT ON siem.users, siem.roles TO siem_api;
+GRANT UPDATE (role_id, disabled_at, must_change_password, password_expires_at) ON siem.users TO siem_api;
+GRANT UPDATE (permissions, source_ids) ON siem.roles TO siem_api;
+GRANT INSERT ON siem.api_keys TO siem_api;
+GRANT UPDATE (revoked_at) ON siem.api_keys TO siem_api;
+
+GRANT SELECT, INSERT ON siem.sources, siem.source_identities TO siem_api;
+GRANT UPDATE (parser, timezone, storage_class) ON siem.sources TO siem_api;
+GRANT UPDATE (revoked_at) ON siem.source_identities TO siem_api;
+GRANT SELECT ON siem.storage_classes, siem.config_versions TO siem_api;
+GRANT UPDATE (version) ON siem.config_versions TO siem_api;
+
+-- Thu hồi là một chiều: api ghi được cột này, nên database chặn việc khôi phục thay cho quyền theo cột.
+CREATE OR REPLACE FUNCTION siem.refuse_unrevoke() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'revoked_at of % cannot change once set', TG_TABLE_NAME USING ERRCODE = 'check_violation';
+END $$;
+DROP TRIGGER IF EXISTS api_keys_revoke_once ON siem.api_keys;
+CREATE TRIGGER api_keys_revoke_once BEFORE UPDATE OF revoked_at ON siem.api_keys
+    FOR EACH ROW WHEN (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+    EXECUTE FUNCTION siem.refuse_unrevoke();
+DROP TRIGGER IF EXISTS source_identities_revoke_once ON siem.source_identities;
+CREATE TRIGGER source_identities_revoke_once BEFORE UPDATE OF revoked_at ON siem.source_identities
+    FOR EACH ROW WHEN (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+    EXECUTE FUNCTION siem.refuse_unrevoke();
+
+ALTER TABLE siem.notify_channels DROP CONSTRAINT IF EXISTS notify_channels_kind_check;
+ALTER TABLE siem.notify_channels ADD CONSTRAINT notify_channels_kind_check CHECK (kind IN ('email', 'webhook', 'slack', 'telegram', 'teams'));
+GRANT SELECT, INSERT, UPDATE ON siem.notify_channels TO siem_api;
+GRANT SELECT, INSERT ON siem.outbox TO siem_api;
+
+-- Trang sức khoẻ và trang nguồn chỉ đọc.
+GRANT SELECT ON siem.health_issues, siem.job_state, siem.source_seen, siem.source_gaps, siem.reconcile_state TO siem_api;
+```
+
+Hàm có khối `$$` nên trong tệp migration phải đứng giữa `-- +goose StatementBegin` và `StatementEnd`.
+
+ClickHouse, migration `0007`: `ALTER TABLE ${db}.events ADD COLUMN IF NOT EXISTS origin_source_ids Array(LowCardinality(String))`. Proto: `SOURCE_AUTH_INTERNAL = 4`, `NormalizedEvent.origin_source_ids = 32`.
+
+## 5. Trần
+
+| Thứ | Trần | Chạm thì |
+|---|---|---|
+| Luật | 200 | 409 khi tạo |
+| YAML một luật | 64 KiB | 400 |
+| Cửa sổ / bước | ≤ 10 | 400 |
+| Lần khớp một lần chạy | 2.000 | mục 3.3 |
+| Dòng quét một cửa sổ (đường Go) | 1 triệu | khoảng hở `limit`, như cũ |
+| Ngoại lệ đang bật | 1.000 | 409 khi tạo |
+| Điều kiện / lý do | 4 KiB / 3–500 ký tự | 400 |
+| Hạn ngoại lệ | 366 ngày | 400 |
+| Thử trên dữ liệu cũ | 30 ngày, 5 phút, 200.000 lần khớp | 400, `partial` |
+| `rule_signals` | 8 ngày | `jobs` xoá |
+
+Một lần chạy `do-mat-khau` ở 1.000 sự kiện mỗi giây khoảng 1 giây (mục 3.0). Tối đa 4 luật chạy cùng lúc, nên 200 luật cỡ đó chu kỳ 1 phút không kịp: ticket 34 đo lại với bộ luật đi kèm và ghi số; luật trễ đã hiện ở `rule status` và báo động.
+
+## 6. Khi lỗi
+
+| Chết hay chậm | Luật | Người dùng thấy |
+|---|---|---|
+| Kafka, hay `events.norm` đầy 90% | tín hiệu không ghi được, mốc đứng, không cảnh báo; sống lại thì chạy bù (INV-06) | sức khoẻ luật `kafka-unavailable` / `kafka-full` |
+| ClickHouse | như hôm nay: mốc đứng | `store-unavailable`; `/health`, `/rules` vẫn mở |
+| PostgreSQL | không chạy, không ghi gì | trang ra 503 tĩnh |
+| Chết giữa Kafka và `COMMIT` | chạy lại, tín hiệu cùng mã và phiên bản | một tín hiệu, một cảnh báo |
+| Luật panic hay quá nặng | ngắt như LLD 04 | `disabled`; luật khác đúng hạn (NFR-17) |
+| Bản trong bảng không biên dịch được | riêng luật đó không chạy | `broken`, `query-error` |
+| Đóng và thêm nguồn cùng lúc | khoá hàng xếp hai bên | 409 hay cảnh báo quay về "mới"; không im lặng |
+
+## 7. Quan sát
+
+Thêm vào số đo của `detect`: `siem_rule_signals_total{rule,suppressed}`, `siem_rule_matches_dropped_total{rule}`, `siem_alerts_returned_total`; `siem_search_backtests_total{state}`. Log như LLD 04: không giá trị thực thể, không điều kiện ngoại lệ, không token, không mật khẩu.
+
+## 8. Chuyển đổi và quay lui
+
+Thứ tự ticket giữ cây mã xanh: 28 (bảng, gieo, `jobs` đọc bảng) → 29 (tín hiệu) → 30 → 31 → 32 → 33, 34, 35, 36 → 37, 38 → 39, 40. Ticket 41, 43, 44 không đụng `detect`.
+
+Bản cài một máy nâng cả bốn tiến trình cùng lúc. Kiểu tách tiến trình phải nâng `event-sink` **trước** `jobs`, vì `event-sink` cũ từ chối `source_auth` mới.
+
+**Luật đi kèm đổi ở bản mới không tự vào bản cài cũ** (bảng là sự thật). `do-mat-khau` bản 2 (`step: 1m`) phải gửi một lần bằng `PUT` sau khi nâng; không gửi thì nó chạy với bước nửa cửa sổ, vẫn hơn hôm nay.
+
+**Quay lui** (`current` trỏ lại bản cũ, lược đồ giữ nguyên) chạy được, với những cái mất sau:
+
+- Luật chạy theo **tệp**: sửa, chế độ, ngoại lệ và nguội trên bản mới đều không còn tác dụng. Chép lại YAML từ `GET /v1/rules/{id}` trước khi quay lui nếu cần.
+- Tín hiệu còn nằm trong Kafka vào DLQ của `event-sink` cũ. Cảnh báo không mất.
+- Bản cũ không biết `findings`: luật có bộ lọc rất rộng đếm cả tín hiệu.
+- Mật khẩu tạm của người mới tạo thành mật khẩu thường; kênh `teams` không gửi được.
+
+## 9. Test
+
+Tên test theo ticket 28 tới 44 và ADR; thêm:
+
+- `TestRules_SeedThenEdit_INV05`: gieo, sửa, gieo lại không đè; mốc và `alert_id` cũ giữ nguyên.
+- `TestRules_OldVersionColumnUntouched`: sửa luật trên bản mới, `rule_state.rule_version` không đổi.
+- `TestRuleMode_ResumeAfterDowntime_INV06`: tạm dừng và bật lại khi `jobs` không chạy; vẫn có khoảng hở `paused`, không chạy bù.
+- `TestDecide_Table`: hàm quyết định với mọi trạng thái của ADR-0047, dùng chung cho chạy thật và thử.
+- `TestSignal_RewriteTakesNewest`: ghi lại khi gấp đôi; câu danh sách và câu gom cùng lấy bản mới.
+- `TestAlert_NarrowCoversMergedWindows`: cảnh báo đã gộp, câu Xem sự kiện ra đủ số.
+- `TestRoles_UnrevokeRefused_T54`: `siem_api` thu hồi được, không khôi phục được.
+- `TestSmoke_OverlappingWindows`: `smoke` qua với luật có bước nửa cửa sổ.
+
+## 10. Phương án đã loại
+
+| Phương án | Vì sao không |
+|---|---|
+| `jobs` tự gieo luật lúc khởi động | `siem_app` không ghi được bảng luật (ADR-0046) |
+| Chế độ là cột riêng, không nằm trong YAML | YAML đang hiện nói một đằng, luật chạy một nẻo |
+| `migrate up` đè luật chưa ai sửa trên web bằng tệp mới | Người sửa tệp rồi tưởng luật đã đổi theo tệp; hai nguồn sự thật |
+| Ghi đè `rule_state.rule_version` bằng bản trong bảng | Quay lui là bản cũ bỏ qua mọi luật đã sửa |
+| Cửa sổ trượt theo từng sự kiện | Chỉ làm được với luật đếm, và thêm một bộ tính thứ hai phải giữ khớp |
+| Đếm theo bước rồi cộng trượt trong Go | Nhanh hơn nhiều cho luật `count()`, nhưng là đường tính thứ hai cho một phần luật; làm khi số đo đòi (TD-56) |
+| Ghi tín hiệu mỗi lần số đếm đổi | Luật cửa sổ 24 giờ ra hàng nghìn dòng cho một tín hiệu |
+| Số sự kiện của cảnh báo = tổng các cửa sổ | Đếm trùng (INV-11) |
+| Mật khẩu đầu tiên bằng liên kết dùng một lần | Người tạo cũng thấy liên kết, không hơn gì mà thêm một loại token |
+| Trang sức khoẻ hỏi thẳng ClickHouse, Kafka | Kho chết là mất đúng trang cần lúc đó |
+
+## 11. Nợ và việc còn mở
+
+- **TD-56** (ticket 37 ghi vào sổ): thử trên dữ liệu cũ và mỗi lần chạy tính từng cửa sổ một câu; ở 1.000 sự kiện mỗi giây, 5 phút chỉ phủ gần 2 ngày của `do-mat-khau`.
+- TD-15, TD-30 trả bởi ticket 34, 32; TD-37 bởi 29; TD-40 bởi 44; TD-16 cập nhật ở 35.
+- Số trên tín hiệu có thể thấp tới một nửa số thật (ADR-0036 đã nhận); số đúng nằm trên cảnh báo.
+- Số khớp và tỉ lệ thực thể rỗng của một luật tính trên mọi nguồn, ai có `rules.read` cũng thấy.
+
+## 12. Cần ddevtk xem
+
+Người viết tự chọn các chỗ sau; không chỗ nào yếu hơn điều đã chốt lúc grill.
+
+1. Đổi chế độ cũng tăng số phiên bản (mục 3.1).
+2. Theo bảng quyền đã chốt, `analyst` chỉ viết nháp và thử; bật, tạm dừng và sửa luật đang chạy là việc của `admin`.
+3. Luật khớp từng sự kiện lấy mã tín hiệu theo `event_id`, công thức ADR-0036 ghi cho "luật tức thời"; công thức theo cửa sổ sẽ gộp mọi lần khớp của một thực thể thành một tín hiệu, trái "mỗi lần khớp là một tín hiệu".
+4. Thu hồi một chiều chặn bằng trigger; T-54 đổi vì người thường tự tạo khoá trên web.
+5. Sau khi nâng bản cài hằng ngày phải gửi `do-mat-khau` bản 2 một lần (ticket 45).
+6. Danh sách ngoại lệ chỉ người xem được mọi nguồn mới thấy.

@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** web, api, auth, audit
-**Thiết kế:** mục 3A.1, 3A.6 (lát c) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0046](../../../docs/adr/0046-tai-khoan-rieng-cho-api.md). Chi tiết nằm ở LLD 09, do ticket 27 viết
+**Thiết kế:** mục 3A.1, 3A.6 (lát c) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0046](../../../docs/adr/0046-tai-khoan-rieng-cho-api.md). Chi tiết: [LLD 09](../../../docs/thiet-ke/09-vong-doi-luat.md) mục 3.9, 3.10
 **Bài học:** `docs/bai-hoc/giai-doan-3a/43-chong-tu-nang-quyen.md`, kiểm quyền theo thứ mình định cho, không chỉ theo đường mình được vào
 
 **What to build:** Quản trị thêm người, đổi vai trò, khoá người, thu hồi khoá API và đọc kiểm toán trên `/admin`, không cần dòng lệnh.
@@ -19,3 +19,5 @@
 - [ ] Trang kiểm toán lọc theo người, việc, khoảng giờ; cần `audit.read`; chuỗi gãy thì có dải đỏ
 - [ ] Quyền mới của `siem_api` ở bảng người và vai trò; `siem_app` vẫn không đọc được (T-05)
 - [ ] `TestWeb_EvilStrings_T04`, chạy được khi tắt JavaScript
+- [ ] Mật khẩu đầu tiên: 20 ký tự, hiện một lần, buộc đổi, hết hạn 72 giờ
+- [ ] `TestRoles_UnrevokeRefused_T54`; viết lại `TestRoles_APICannotIssueKey_T54`, `TestRoles_AppCannotWriteUsers_T05`, `TestRoles_APIOnlyTriages_T05` theo quyền mới và sửa T-54
