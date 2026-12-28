@@ -127,10 +127,11 @@ func (s *PostgresState) PendingSignals(ctx context.Context, firings []alert.Firi
 	return out, nil
 }
 
-// saveSignals nhớ trong giao dịch tx những tín hiệu đã vào Kafka, cộng số lần chặn cho ngoại lệ, và trả số tín hiệu mới
-// cùng số tín hiệu mới mà bị chặn ngay. Số lần chặn chỉ cộng khi một tín hiệu vừa chuyển sang bị chặn, nên tính lại cùng
+// saveSignals nhớ trong giao dịch tx những tín hiệu đã vào Kafka, cộng số lần chặn cho ngoại lệ, và trả mã những tín
+// hiệu mới (ghi lần đầu) cùng số tín hiệu mới mà bị chặn ngay. Số lần chặn chỉ cộng khi một tín hiệu vừa chuyển sang bị chặn, nên tính lại cùng
 // cửa sổ không đếm thêm.
-func saveSignals(ctx context.Context, tx pgx.Tx, signals []Signal) (created, suppressed int, err error) {
+func saveSignals(ctx context.Context, tx pgx.Tx, signals []Signal) (created map[ids.SignalID]bool, suppressed int, err error) {
+	created = map[ids.SignalID]bool{}
 	hits := map[uuid.UUID]int64{}
 	for _, sig := range signals {
 		var exception *uuid.UUID
@@ -143,10 +144,10 @@ func saveSignals(ctx context.Context, tx pgx.Tx, signals []Signal) (created, sup
 		case errors.Is(err, pgx.ErrNoRows): // đã có bản mới hơn: không có gì để nhớ
 			continue
 		case err != nil:
-			return 0, 0, fmt.Errorf("record rule signal: %w", err)
+			return nil, 0, fmt.Errorf("record rule signal: %w", err)
 		}
 		if fresh {
-			created++
+			created[sig.ID] = true
 			if blocked {
 				suppressed++
 			}
@@ -158,7 +159,7 @@ func saveSignals(ctx context.Context, tx pgx.Tx, signals []Signal) (created, sup
 	// Theo thứ tự mã: hai luật cùng chạm hai ngoại lệ cho mọi luật thì khoá chúng theo cùng một thứ tự, không khoá chéo.
 	for _, id := range slices.SortedFunc(maps.Keys(hits), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) }) {
 		if _, err := tx.Exec(ctx, countHit, id, hits[id]); err != nil {
-			return 0, 0, fmt.Errorf("count exception hits: %w", err)
+			return nil, 0, fmt.Errorf("count exception hits: %w", err)
 		}
 	}
 	return created, suppressed, nil

@@ -78,6 +78,9 @@ type StateStore interface {
 	Exceptions(ctx context.Context, rule string, now time.Time) ([]Exception, error)
 	// PendingSignals trả những tín hiệu của firings cần ghi ra kho trước khi Commit.
 	PendingSignals(ctx context.Context, firings []alert.Firing) ([]Signal, error)
+	// Spans trả những quãng phải đếm lại trước khi Commit ghi firings, đã xếp bằng alert.SortByWindow: cảnh báo nào sẽ
+	// phủ hơn một cửa sổ. Chỉ đọc.
+	Spans(ctx context.Context, firings []alert.Firing) ([]alert.Span, error)
 	// Release nhả quyền và xoá dấu mà không dời mốc. disabled = true khi chính lần này làm luật bị
 	// ngắt. Quyền đã sang tay khác thì không làm gì.
 	Release(ctx context.Context, l Lease, f Failure) (disabled bool, err error)
@@ -354,14 +357,21 @@ func (s *PostgresState) Commit(ctx context.Context, l Lease, res Result, next ti
 	return written, true, nil
 }
 
-// write ghi cảnh báo, tin về những cảnh báo mới, dấu đã ghi của tín hiệu cùng số lần ngoại lệ chặn, và khoảng hở của res
-// trong giao dịch tx. Chỉ cảnh báo mới có tin: số đếm tăng thêm thì không, vì một đợt dò mật khẩu kéo dài sẽ thành một tin mỗi phút. Lỗi đầu tiên dừng ngay, vì PostgreSQL
+// write ghi dấu đã ghi của tín hiệu cùng số lần ngoại lệ chặn, rồi cảnh báo (thời gian nguội quyết lần khớp nào nhập
+// vào cảnh báo nào), tin về những cảnh báo mới, và khoảng hở của res trong giao dịch tx. Tín hiệu đi trước vì cảnh báo
+// cần biết tín hiệu nào mới để đếm số cửa sổ đã nhập. Chỉ cảnh báo mới có tin: số đếm tăng thêm thì không, vì một đợt dò mật khẩu kéo dài sẽ thành một tin mỗi phút. Lỗi đầu tiên dừng ngay, vì PostgreSQL
 // từ chối mọi câu sau một câu lỗi trong cùng giao dịch.
 func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res Result) (Written, error) {
 	var w Written
 	alerts := alert.NewStore(tx)
 	var created []string
+	fresh, suppressed, err := saveSignals(ctx, tx, res.Signals)
+	if err != nil {
+		return Written{}, err
+	}
+	w.Signals, w.Suppressed = len(fresh), suppressed
 	for _, f := range res.Firings {
+		f.Fresh = fresh[ids.ScheduledSignalID(s.install, f.RuleID, f.Entity, f.WindowStart)]
 		id, outcome, err := alerts.Record(ctx, s.install, f)
 		if err != nil {
 			return Written{}, err
@@ -383,11 +393,6 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 			return Written{}, err
 		}
 	}
-	signals, suppressed, err := saveSignals(ctx, tx, res.Signals)
-	if err != nil {
-		return Written{}, err
-	}
-	w.Signals, w.Suppressed = signals, suppressed
 	for _, g := range res.Gaps {
 		var created bool
 		if err := tx.QueryRow(ctx, insertGap, rule, g.Kind, g.From, g.To, g.Reason).Scan(&created); err != nil {
@@ -488,6 +493,16 @@ func Status(ctx context.Context, db DB, gaps int) ([]RuleStatus, []Gap, error) {
 		return nil, nil, fmt.Errorf("read rule gaps: %w", err)
 	}
 	return rules, found, nil
+}
+
+// Spans cài StateStore: đọc không khoá những cảnh báo có thể nhận firings rồi diễn lại quyết định. Commit quyết lại trên
+// dòng đã khoá; số đếm chỉ được dùng khi nó rốt cuộc ghi vào đúng cảnh báo đã đo.
+func (s *PostgresState) Spans(ctx context.Context, firings []alert.Firing) ([]alert.Span, error) {
+	open, err := alert.NewStore(s.db).Candidates(ctx, s.install, firings, false)
+	if err != nil {
+		return nil, err
+	}
+	return alert.Spans(s.install, firings, open), nil
 }
 
 // Exceptions cài StateStore.

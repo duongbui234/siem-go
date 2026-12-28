@@ -360,7 +360,7 @@ Gói mới `internal/alert`.
 
 **Giá trị thực thể.** Khoá tính trên giá trị gốc. Giá trị **lưu** thì NUL và byte UTF-8 hỏng thành U+FFFD (PostgreSQL từ chối chúng, T-26), rồi cắt ở 1.024 byte, đúng ranh giới ký tự, kèm `entity_truncated`.
 
-**Upsert** (đã chạy):
+**Upsert** (đã chạy; từ giai đoạn 3A, lần khớp còn có thể nhập vào cảnh báo của cửa sổ khác theo thời gian nguội, [LLD 09 mục 3.6](09-vong-doi-luat.md)):
 
 ```sql
 INSERT INTO siem.alerts AS a (alert_id, rule_id, rule_version, rule_name, severity, rule_query,

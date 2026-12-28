@@ -249,6 +249,9 @@ func (s *fakeState) Renew(_ context.Context, l detect.Lease) (bool, error) {
 	return true, nil
 }
 
+// Spans không bao giờ đòi đếm lại: kho giả không giữ cảnh báo để gộp vào.
+func (s *fakeState) Spans(context.Context, []alert.Firing) ([]alert.Span, error) { return nil, nil }
+
 // Exceptions trả ngoại lệ đang bật lúc now của luật, cái tạo sớm nhất trước như câu SQL.
 func (s *fakeState) Exceptions(_ context.Context, rule string, now time.Time) ([]detect.Exception, error) {
 	unlock, err := s.call()
@@ -328,6 +331,11 @@ func (f evalFunc) Evaluate(ctx context.Context, r detect.Rule, mark, now time.Ti
 	return f(ctx, r, mark, now)
 }
 
+// Recount không đếm được gì: kho giả không trả quãng nào để đếm.
+func (evalFunc) Recount(context.Context, detect.Rule, []alert.Span) ([]*alert.Recount, error) {
+	return nil, nil
+}
+
 // advance là lần tính không làm gì ngoài dời mốc tới giờ đánh dấu.
 var advance = evalFunc(func(_ context.Context, _ detect.Rule, _, now time.Time) (detect.Result, error) {
 	return detect.Result{CoveredUntil: now}, nil
@@ -357,6 +365,11 @@ func (b *block) Evaluate(ctx context.Context, r detect.Rule, _, _ time.Time) (de
 	b.causes[r.ID], b.after[r.ID] = context.Cause(ctx), time.Since(b.running[r.ID])
 	delete(b.running, r.ID)
 	return detect.Result{}, ctx.Err()
+}
+
+// Recount không bao giờ được gọi: lần tính treo không ra lần khớp nào.
+func (b *block) Recount(context.Context, detect.Rule, []alert.Span) ([]*alert.Recount, error) {
+	return nil, nil
 }
 
 // ids trả tên các luật đang chạy, xếp theo tên.

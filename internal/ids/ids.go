@@ -63,6 +63,14 @@ func (id AlertID) String() string { return hex.EncodeToString(id[:]) }
 // hoặc hai trường (ADR-0034). Value đến từ log nên chứa được mọi ký tự.
 type EntityField struct{ Name, Value string }
 
+// EntityHash là SHA-256 của thực thể, các cặp (tên, giá trị) xếp theo tên và ghép theo độ dài, nên {"ab",""} khác
+// {"a","b"}. Bảng cảnh báo lập chỉ mục trên nó thay vì trên giá trị: một dòng lệnh 32 KB vẫn tra được (ca nano số 15).
+// Thứ tự của entity không quan trọng, và slice của người gọi không bị đổi.
+func EntityHash(entity []EntityField) [32]byte {
+	var buf [idBufSize]byte
+	return sha256.Sum256(appendEntity(buf[:0], entity))
+}
+
 // HTTPEventID là mã của dòng thứ line (đếm từ 0) trong lô batchID mà nguồn sourceID gửi qua HTTP;
 // HEC và OTLP dùng cùng công thức, mỗi sự kiện của lô là một dòng. content được băm riêng trước khi
 // ghép: gửi lại cùng mã lô với nội dung khác ra mã khác, nên kẻ có token không đè được sự kiện cũ

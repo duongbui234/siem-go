@@ -66,6 +66,18 @@ func TestReason_T42(t *testing.T) {
 	}
 }
 
+// Cảnh báo đã nhập thêm cửa sổ thì câu nói bao nhiêu, ngay sau cửa sổ tạo ra nó.
+func TestReason_MergedWindows(t *testing.T) {
+	t.Parallel()
+	a := alert.Alert{
+		RuleName: "r", RuleVersion: 1, RuleQuery: "q", EventCount: 52, SourceIDs: []string{"a"}, MergedWindows: 3,
+	}
+	const want = "trong cửa sổ 0001-01-01T00:00:00Z–0001-01-01T00:00:00Z và 3 cửa sổ khác cũng khớp, từ nguồn a."
+	if got := a.Reason(); !strings.Contains(got, want) {
+		t.Errorf("Reason: %s", got)
+	}
+}
+
 // Nhiều nguồn được kể hết; câu truy vấn viết nhiều dòng trong tệp luật vẫn cho một câu một dòng.
 func TestReason_OneLine(t *testing.T) {
 	t.Parallel()

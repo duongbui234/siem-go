@@ -36,10 +36,14 @@ func (a Alert) reason(at func(time.Time) string) string {
 	}
 	// Tệp luật được viết câu truy vấn trên nhiều dòng; ở đây xuống dòng thành một dấu cách.
 	query := strings.TrimSpace(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(a.RuleQuery))
-	return fmt.Sprintf("Luật %s (bản %d) thấy %d sự kiện có %s, từ %s tới %s, trong cửa sổ %s–%s, từ nguồn %s. Điều kiện của luật: %s",
+	// Cảnh báo đã gộp đếm cả các cửa sổ sau; chỉ nêu cửa sổ tạo ra nó thì người đọc tưởng mọi sự kiện nằm trong đó.
+	window := "trong cửa sổ " + at(a.WindowStart) + "–" + at(a.WindowEnd)
+	if a.MergedWindows > 0 {
+		window += " và " + strconv.Itoa(a.MergedWindows) + " cửa sổ khác cũng khớp"
+	}
+	return fmt.Sprintf("Luật %s (bản %d) thấy %d sự kiện có %s, từ %s tới %s, %s, từ nguồn %s. Điều kiện của luật: %s",
 		strconv.Quote(a.RuleName), a.RuleVersion, a.EventCount, strings.Join(entity, " và "),
-		at(a.FirstEventTime), at(a.LastEventTime), at(a.WindowStart), at(a.WindowEnd),
-		strings.Join(a.SourceIDs, ", "), query)
+		at(a.FirstEventTime), at(a.LastEventTime), window, strings.Join(a.SourceIDs, ", "), query)
 }
 
 // literal viết một giá trị thực thể: địa chỉ IP và số nguyên viết trần, còn lại trong ngoặc kép.

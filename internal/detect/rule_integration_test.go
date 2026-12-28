@@ -36,6 +36,7 @@ type login struct {
 	at        time.Time
 	src, user string
 	arrived   time.Time // ingest_time; zero: bây giờ, do ClickHouse đóng dấu
+	id        uuid.UUID // event_id; zero: một mã mới. Đặt để dựng bản gửi lại của cùng một dòng
 }
 
 // insertLogins ghi các lần đăng nhập hỏng vào database db. ingest_time mặc định do ClickHouse đóng
@@ -45,7 +46,10 @@ func insertLogins(t *testing.T, db string, logins ...login) {
 	t.Helper()
 	rows := make([]string, len(logins))
 	for i, l := range logins {
-		id := uuid.New()
+		id := l.id
+		if id == uuid.Nil {
+			id = uuid.New()
+		}
 		at := l.at.UTC().Format("2006-01-02 15:04:05.000")
 		src := l.src
 		if src == "" {

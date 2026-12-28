@@ -112,7 +112,7 @@ Máy `bastion-01` bị dò mật khẩu từ `45.9.1.2`. Đây là đường đi
 10. jobs xét ngoại lệ, ghi tín hiệu vào events.norm (nguồn "findings"), rồi mở một giao dịch PostgreSQL:
     cảnh báo, dòng outbox, mốc mới
     khoá = băm(bản cài, luật, "src_endpoint.ip", "45.9.1.2", 09:00)
-                                                 → chưa có → tạo, event_count = 12
+                                                 → chưa có, và không cảnh báo nào của địa chỉ này đang nguội → tạo, event_count = 12
 
 11. jobs gửi email từ outbox                     → "bastion-01: 12 lần đăng nhập hỏng từ 45.9.1.2"
 
@@ -153,7 +153,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
 | `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật làm hạt giống, cửa sổ bị chạm, quyền chạy, mốc, tín hiệu | có          |
-| `alert`     | Cảnh báo: khoá, upsert, trạng thái                                                                        | có          |
+| `alert`     | Cảnh báo: khoá, thời gian nguội, upsert, trạng thái                                                       | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |
 | `archive`   | Xuất Parquet đã mã hoá, bản kê                                                                                 | có          |

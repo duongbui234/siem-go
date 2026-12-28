@@ -146,6 +146,23 @@ func TestWeb_AlertEvents(t *testing.T) {
 	}
 }
 
+// TestAlert_NarrowCoversMergedWindows: cảnh báo đã nhập thêm cửa sổ (cả sớm hơn lẫn muộn hơn) thì câu "Xem sự kiện" lấy
+// từ sự kiện đầu tới hết giây của sự kiện cuối, không chỉ cửa sổ tạo ra nó.
+func TestAlert_NarrowCoversMergedWindows(t *testing.T) {
+	t.Parallel()
+	a := bruteForce() // cửa sổ 09:00–09:05 UTC
+	a.MergedWindows = 2
+	a.FirstEventTime = time.Date(2026, 12, 28, 8, 58, 30, 500e6, time.UTC)
+	a.LastEventTime = time.Date(2026, 12, 28, 9, 41, 7, 200e6, time.UTC)
+	f := &fakeSearches{}
+	h := eventsHandler(t, &fakeAlerts{rows: []alert.Alert{a}}, f, vnAnalyst())
+	w := serve(h, request(t, http.MethodPost, "/search", url.Values{"alert": {a.ID}}, signedIn))
+	const want = "earliest=2026-12-28T15:58:30+07:00 latest=2026-12-28T16:41:08+07:00 class_uid=3002 src_endpoint.ip=45.9.1.2 source_id!=findings"
+	if w.Code != http.StatusSeeOther || len(f.created) != 1 || f.created[0] != (search.Request{Query: want}) {
+		t.Errorf("= %d, Create(%+v)\nmuốn %s", w.Code, f.created, want)
+	}
+}
+
 // Không dựng được câu, hay không được xem cảnh báo, thì không đặt câu nào.
 func TestWeb_AlertEvents_Refused(t *testing.T) {
 	t.Parallel()

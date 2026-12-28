@@ -32,7 +32,21 @@ const maxFilterLink = 2 << 10
 // noQuery là câu nói khi không dựng được câu tìm từ một cảnh báo.
 const noQuery = "Không dựng được câu tìm từ luật của cảnh báo này. Chép câu truy vấn ở mục Tự tra lại để tra."
 
-// eventsQuery dựng câu tìm lại đúng những sự kiện của cảnh báo a: bộ lọc của luật, từng thực thể, đúng cửa sổ, hai
+// covered trả quãng [from, to) mà số trên cảnh báo a được đếm: cửa sổ tạo ra nó, nới theo sự kiện đầu và cuối khi nó đã
+// nhập thêm cửa sổ (thời gian nguội). Chỉ tra cửa sổ đầu thì ra ít hơn số trên trang. to không tính đầu cuối, nên làm
+// tròn lên tới giây sau sự kiện cuối; from làm tròn xuống giây.
+func covered(a alert.Alert) (from, to time.Time) {
+	from, to = a.WindowStart, a.WindowEnd
+	if !a.FirstEventTime.IsZero() && a.FirstEventTime.Before(from) {
+		from = a.FirstEventTime.Truncate(time.Second)
+	}
+	if !a.LastEventTime.Before(to) {
+		to = a.LastEventTime.Truncate(time.Second).Add(time.Second)
+	}
+	return from, to
+}
+
+// eventsQuery dựng câu tìm lại đúng những sự kiện của cảnh báo a: bộ lọc của luật, từng thực thể, đúng quãng covered, hai
 // mốc viết theo múi zone. notes nói chỗ nào câu ra NHIỀU hơn số trên cảnh báo; không chỗ nào làm câu ra ít hơn.
 //
 // Giá trị thực thể trong cảnh báo đã được làm sạch và có thể đã cắt (alert.storable), nên không phải lúc nào cũng so
@@ -62,7 +76,8 @@ func eventsQuery(a alert.Alert, zone *time.Location) (q string, notes []string, 
 	if folded {
 		notes = append(notes, "Câu tìm không phân biệt hoa thường, nên tên chỉ khác hoa thường cũng hiện.")
 	}
-	q, err = query.Narrow(a.RuleQuery, conds, a.WindowStart.In(zone), a.WindowEnd.In(zone))
+	from, to := covered(a)
+	q, err = query.Narrow(a.RuleQuery, conds, from.In(zone), to.In(zone))
 	return q, notes, err
 }
 

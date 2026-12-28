@@ -246,30 +246,33 @@ lần khớp (45.9.1.2,  lan=12) → không qua     → tín hiệu status_id=1;
 
 `entity_hash` là SHA-256 của các cặp (tên, giá trị) xếp theo tên, ghép theo độ dài (hàm mới `ids.EntityHash`), nên giá trị 32 KB cũng tra được. `quiet_until = window_end + cooldown`, chốt lúc tạo, không dài thêm.
 
-**Ứng viên** của một lần khớp W (thực thể rỗng thì `cooldown` tính là 0: chỉ gộp cửa sổ giao nhau):
+**Ứng viên** của một lần khớp W (mọi giá trị thực thể rỗng thì `cooldown` tính là 0: chỉ gộp cửa sổ giao nhau):
 
 ```sql
 SELECT … FROM siem.alerts
 WHERE rule_id = $1
-  AND (alert_id = $mã_của_W OR entity_hash = $2 OR (entity_hash IS NULL AND entity_fields = $3 AND entity_values = $4))
-  AND (alert_id = $mã_của_W OR (window_start < $w_end + $cooldown AND coalesce(quiet_until, window_end) > $w_start))
+  AND (alert_id = ANY ($mã_của_các_cửa_sổ)
+       OR ((entity_hash = ANY ($2) OR entity_hash IS NULL)
+           AND window_start < $cuối_muộn_nhất + $cooldown AND coalesce(quiet_until, window_end) > $đầu_sớm_nhất))
 ORDER BY window_start, alert_id
-FOR UPDATE;
+FOR UPDATE;   -- chỉ trong giao dịch ghi
 ```
 
-Nhánh `entity_hash IS NULL` là cảnh báo tạo trước đợt này: chúng vẫn nhận cửa sổ giao nhau, nên nâng cấp không sinh cảnh báo thứ hai.
+Câu này rộng hơn cần thiết; `alert.Decide` (hàm thuần, `internal/alert/cooldown.go`) mới là chỗ quyết. Nhánh `entity_hash IS NULL` là cảnh báo tạo trước đợt này: chúng so theo `entity_fields`, `entity_values` và vẫn nhận cửa sổ giao nhau, nên nâng cấp không sinh cảnh báo thứ hai.
 
-**Quyết định** là một hàm Go thuần, dùng chung cho `jobs` và thử trên dữ liệu cũ:
+**Quyết định** (`Decide`), dùng chung cho `jobs` và thử trên dữ liệu cũ:
 
 1. Có ứng viên mang đúng mã của W: gộp vào nó.
-2. Không thì lấy ứng viên sớm nhất, **bỏ qua** cái đã đóng mà W bắt đầu từ lúc đóng trở đi và (kết luận là đúng là tấn công, hoặc W có nguồn ngoài `coalesce(closed_sources, source_ids)`).
-3. Không còn ai: tạo cảnh báo mới.
+2. Không thì lấy ứng viên sớm nhất cùng thực thể mà `[đầu, quiet_until)` giao `[W.start, W.end + cooldown)`. Từ ticket 33: **bỏ qua** cái đã đóng mà W bắt đầu từ lúc đóng trở đi và (kết luận là đúng là tấn công, hoặc W có nguồn ngoài `coalesce(closed_sources, source_ids)`).
+3. Không còn ai: tạo cảnh báo mới, `quiet_until = W.end + cooldown`.
 
-`jobs` chạy hàm này hai lần: lần đầu trên ứng viên đọc không khoá, để biết cần đếm sự kiện cho khoảng nào; lần hai trong giao dịch trên hàng đã khoá.
+`jobs` sắp lần khớp theo đầu cửa sổ rồi quyết **hai lần**. Lần đầu trước giao dịch (`alert.Spans`, đọc không khoá, diễn cả những cảnh báo mà chính lần chạy này sẽ tạo) để biết cảnh báo nào sẽ phủ hơn một cửa sổ và quãng phải đếm. Lần hai trong giao dịch, từng lần khớp một, trên hàng đã khoá (`Store.Record`).
 
-**Gộp** làm: `source_ids` hợp lại; `first_event_time`, `last_event_time` rộng ra; `event_count = greatest(cũ, số đếm lại)`; `merged_windows + 1` khi câu ở mục 3.4 báo tín hiệu **mới** và cửa sổ của nó khác cửa sổ tạo cảnh báo (trang hiện "N cửa sổ khác cũng khớp").
+**Gộp** làm: `source_ids` hợp lại; `first_event_time`, `last_event_time` rộng ra; `event_count = greatest(cũ, số của cửa sổ, số đếm lại)`; `merged_windows + 1` khi tín hiệu của lần khớp **mới** (mục 3.4) và cửa sổ của nó khác cửa sổ tạo cảnh báo. Câu `reason` nói "và N cửa sổ khác cũng khớp". JSON của REST không thêm trường.
 
-**Số đếm lại** là số `event_id` khác nhau của thực thể đó khớp bộ lọc của luật trong `[min(window_start, đầu W), max(last_event_time, cuối W))`: chạy câu của luật bỏ `where` trên khoảng đó. Không cộng các cửa sổ, vì cửa sổ gối nhau đếm trùng (INV-11). Kho không đếm nổi (đường Go quá trần dòng) thì giữ số cũ và đánh dấu lần chạy là một phần.
+**Số đếm lại** là số `event_id` khác nhau của thực thể đó khớp bộ lọc của luật trong `[đầu sớm nhất, max(last_event_time + 1ms, cuối muộn nhất))`: chạy câu của luật bỏ `where` trên quãng đó (`Evaluator.Recount`), mỗi quãng khác nhau một câu. Không cộng các cửa sổ, vì cửa sổ gối nhau đếm trùng (INV-11). Nguồn của những sự kiện đếm được cũng vào `source_ids`: số trên cảnh báo không được gồm sự kiện của một nguồn mà cảnh báo không khai. Số chỉ được dùng khi lần ghi rốt cuộc vào đúng cảnh báo đã đo. Kho không đếm nổi (đường Go quá trần dòng, hay thực thể bị trần nhóm bỏ) thì giữ số cũ và lần chạy mang `last_error = limit`.
+
+`quiet_until` chốt lúc tạo: đổi `cooldown` của luật không đổi cảnh báo đã có, và `siem_app` không sửa được cột đó.
 
 **Đã nhận mà thêm nguồn** (ADR-0047 quy tắc 2): `status = 'new'`, `acknowledged_at = NULL`, `returned_at = now()`, `returned_sources`; một tin với `ref_id = <mã>:src:<nguồn mới, xếp tên>` nên mỗi nguồn tối đa một tin. `api` ghi thêm `acknowledged_by` khi nhận; trang hiện "thêm nguồn web, trước đó truc-1 đã nhận".
 

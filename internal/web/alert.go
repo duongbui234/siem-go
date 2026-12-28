@@ -133,6 +133,7 @@ func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) d
 		return localtime.Format(t, zone)
 	}
 	triage := who.Allows(auth.AlertsTriage) && a.Status != alert.StatusClosed
+	from, to := covered(a)
 	d := detailData{
 		ID: a.ID, List: "/alerts?status=" + string(a.Status),
 		Notice: tried.notice, Conflict: tried.conflict, LostNote: tried.lostNote, FormVerdict: tried.verdict, FormNote: tried.note,
@@ -142,7 +143,7 @@ func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) d
 		First: at(a.FirstEventTime), Last: at(a.LastEventTime), Created: at(a.CreatedAt),
 		Acknowledged: at(a.AcknowledgedAt), Closed: at(a.ClosedAt), Note: a.Note, ClosedBy: closedBy,
 		Query: a.RuleQuery,
-		From:  a.WindowStart.In(zone).Format(copyLayout), To: a.WindowEnd.In(zone).Format(copyLayout),
+		From:  from.In(zone).Format(copyLayout), To: to.In(zone).Format(copyLayout),
 		CanAck: triage && a.Status == alert.StatusNew, CanClose: triage, Verdicts: verdictNames,
 	}
 	if who.Allows(auth.EventsSearch) {

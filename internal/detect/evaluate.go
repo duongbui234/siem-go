@@ -122,6 +122,61 @@ func (w windowEvaluator) Evaluate(ctx context.Context, r Rule, mark, now time.Ti
 	return res, nil
 }
 
+// Recount cài Evaluator: chạy câu của luật bỏ "where" trên từng quãng, rồi lấy dòng của đúng thực thể. Cùng bộ lọc,
+// cùng cách gom và cùng đường đọc với lần tính cửa sổ, nên số đếm là số event_id khác nhau (INV-11). Các quãng trùng nhau
+// (nhiều cảnh báo sinh cùng một cửa sổ) chỉ hỏi kho một lần.
+//
+// Quãng quá trần số dòng, hay thực thể bị trần nhóm bỏ ra, để nil. Lỗi khác của kho làm cả lần chạy hỏng như ở Evaluate.
+func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span) ([]*alert.Recount, error) {
+	plan := *r.Plan // bản chép nông: chỉ thay Having
+	plan.Having = nil
+	store := query.Store{Scanner: w.events, Aggregator: w.events}
+	limits := query.DefaultLimits()
+	limits.LargestGroups = true
+	type interval struct{ from, to int64 }
+	same := map[interval][]int{}
+	var order []interval
+	for i, s := range spans {
+		k := interval{s.From.UnixNano(), s.To.UnixNano()}
+		if _, ok := same[k]; !ok {
+			order = append(order, k)
+		}
+		same[k] = append(same[k], i)
+	}
+	out := make([]*alert.Recount, len(spans))
+	for _, k := range order {
+		first := spans[same[k][0]]
+		t, err := query.Run(ctx, store, &plan, query.TimeRange{From: first.From, To: first.To},
+			query.AllSources(query.FindingsSource), limits)
+		if limit, ok := errors.AsType[*query.LimitError](err); ok && limit.Limit == query.LimitRows {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("count events of merged alerts: %w", err)
+		}
+		rows := make(map[[2]string]int, len(t.Rows)) // một hay hai trường thực thể (ADR-0034)
+		for i, row := range t.Rows {
+			var key [2]string
+			copy(key[:], row[:len(plan.Stats.By)])
+			rows[key] = i
+		}
+		for _, i := range same[k] {
+			var key [2]string
+			for j, field := range spans[i].Entity {
+				key[j] = field.Value
+			}
+			if row, ok := rows[key]; ok {
+				e := t.Evidence[row]
+				out[i] = &alert.Recount{
+					AlertID: spans[i].AlertID, Sources: e.Sources,
+					Events: int64(e.Events), //nolint:gosec // G115: số sự kiện của một quãng
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
 // touched trả hợp của các cửa sổ mà sự kiện nhận trong ranges chạm tới, mỗi cửa sổ một lần, xếp tăng
 // dần, và thêm vào res khoảng hở cho sự kiện có giờ trước oldest.
 func (w windowEvaluator) touched(ctx context.Context, r Rule, ranges []query.TimeRange, oldest time.Time, res *Result) ([]time.Time, error) {
@@ -207,7 +262,7 @@ func firings(r Rule, start time.Time, t query.Table) []alert.Firing {
 		e := t.Evidence[i]
 		out[i] = alert.Firing{
 			RuleID: r.ID, RuleVersion: r.Version, RuleName: r.Name, Severity: r.Severity, RuleQuery: r.Query,
-			Entity:      entity,
+			Entity: entity, Cooldown: r.Cooldown,
 			WindowStart: start, WindowEnd: start.Add(r.Window),
 			EventCount:     int64(e.Events), //nolint:gosec // G115: số dòng của một cửa sổ
 			FirstEventTime: e.First, LastEventTime: e.Last, SourceIDs: e.Sources,

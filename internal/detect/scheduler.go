@@ -58,6 +58,9 @@ type Result struct {
 type Evaluator interface {
 	// Evaluate tính luật r từ mốc mark tới giờ now của PostgreSQL.
 	Evaluate(ctx context.Context, r Rule, mark, now time.Time) (Result, error)
+	// Recount đếm lại sự kiện cho từng quãng của luật r, trả theo đúng thứ tự spans; nil ở quãng không đếm được (quá
+	// trần dòng), khi đó cảnh báo giữ số cũ.
+	Recount(ctx context.Context, r Rule, spans []alert.Span) ([]*alert.Recount, error)
 }
 
 // SchedulerConfig là những gì một vòng lập lịch cần. Load, Store, Evaluator, Owner và Log bắt buộc.
@@ -539,6 +542,10 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 			res.Signals, err = s.emit(held, res.Firings)
 			res.Gaps = append(paused, res.Gaps...)
 			res.Firings = alerting(rule, res.Firings) // sau emit: mọi lần khớp đều có tín hiệu
+			alert.SortByWindow(res.Firings)           // cửa sổ sớm tạo cảnh báo, cửa sổ sau gộp vào
+			if err == nil {
+				err = s.recount(held, rule, &res)
+			}
 			if res.CoveredUntil.Before(from) {
 				res.CoveredUntil = from
 			}
@@ -620,6 +627,35 @@ func alerting(r Rule, firings []alert.Firing) []alert.Firing {
 		})
 	case ModeRecord, ModeDraft, ModePaused:
 		return nil
+	}
+	return nil
+}
+
+// recount đếm lại số sự kiện cho những cảnh báo mà res sẽ làm phủ hơn một cửa sổ, và gắn số đó vào các lần khớp tương
+// ứng. Chạy trước giao dịch ghi, để không câu nào tới kho sự kiện trong lúc đang giữ khoá PostgreSQL. Không đếm được
+// quãng nào thì lần chạy vẫn ghi, mang cờ "chưa đủ".
+func (s *Scheduler) recount(ctx context.Context, r Rule, res *Result) error {
+	if len(res.Firings) == 0 {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	spans, err := s.cfg.Store.Spans(rctx, res.Firings)
+	if err != nil || len(spans) == 0 {
+		return err
+	}
+	counts, err := s.cfg.Evaluator.Recount(ctx, r, spans)
+	if err != nil {
+		return err
+	}
+	for i, c := range counts {
+		if c == nil {
+			res.Limited = true
+			continue
+		}
+		for _, j := range spans[i].Firings {
+			res.Firings[j].Recount = c
+		}
 	}
 	return nil
 }
