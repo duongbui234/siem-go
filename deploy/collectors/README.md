@@ -62,7 +62,7 @@ Proxy phải cho thân yêu cầu ít nhất **4 MiB** (nginx: `client_max_body_
 | 401, 403 (token sai) | giữ, gửi lại | giữ, gửi lại | **bỏ lô**, giữ bản ở `rejected/` | **bỏ lô** |
 | 413 (lô quá lớn) | lô vào `errorfile` | **bỏ lô** | **bỏ lô**, giữ bản ở `rejected/` | **bỏ lô** |
 | Khởi động lại lúc đang bị 503 | **vài dòng sang `errorfile`**, không tự gửi lại | giữ | giữ | giữ |
-| `kill -9` khi đang bị 503 | giữ | giữ | giữ | giữ |
+| `kill -9` khi đang bị 503 | giữ (xem mục rsyslog dưới) | giữ | giữ | giữ |
 | Mất điện, treo cả máy | **mất được** phần hệ điều hành chưa ghi xuống đĩa | mất tới nửa giây dòng cuối | chưa thử | chưa thử |
 | Bộ đệm đĩa đầy | ngừng đọc tệp (2 GB) | ngừng đọc tệp (1 GiB) | **bỏ phần cũ nhất** (2 GB, theo tài liệu của Fluent Bit) | ngừng đọc tệp; không có trần theo byte |
 
@@ -74,12 +74,13 @@ Ba hàng đầu đo ngày 29/12/2026 (401, 403, 413 bằng máy chủ giả, [LL
 
 | `maxSubmitAtOnce` ở `input()` | `queue.syncQueueFiles` | Dòng mỗi giây | `kill -9` giữa lúc đang đọc | Mất điện (chưa thử) |
 |---|---|---|---|---|
-| **1** | **off** (mẫu) | khoảng 9.000 | mất 0 | mất được phần chưa ghi xuống đĩa |
+| **1** | **off** (mẫu) | khoảng 9.000 | mất 0 tới 3 | mất được phần chưa ghi xuống đĩa |
 | 1024 (mặc định) | off | khoảng 34.000 | mất khoảng 1.000 | như trên |
 | 1 | on | khoảng 280 | mất 0 tới 2 | giữ phần đã vào hàng |
 | 1024 (mặc định) | on | 140 tới 650 | mất khoảng 1.000 | giữ phần đã vào hàng |
 
 - Với mặc định, imfile gom tới 1.024 dòng trong RAM và ghi chỗ đang đọc trước khi đẩy chúng vào hàng trên đĩa. Giết đúng lúc thì mất lô đó, kể cả khi siem-go đang nhận bình thường, và không lỗi nào hiện ra.
+- Đặt 1 vẫn **không đưa được số mất về 0**: hàng đợi trên đĩa của rsyslog không chịu được bị giết giữa lúc ghi. Trên máy thử mọi lượt với mẫu mất 0, nhưng máy CI (GitHub) ngày 29/12/2026 mất 3 trên 100.500; rsyslog tự báo `lost 1 messages from diskqueue (invalid .qi file)`, còn siem-go không thấy gì. Cần không mất dòng nào khi bên gửi bị giết thì đừng dựa vào rsyslog (`TD-70`).
 - `fsync` từng dòng làm rsyslog chậm hơn mười lần trở lên. Nguồn ghi nhanh hơn thế sẽ tụt lại mãi, rồi mất dòng khi tệp log xoay. Máy ghi dưới vài trăm dòng mỗi giây và sợ mất điện hơn thì đổi `syncQueueFiles` thành `"on"`.
 
 ## Dòng dài và byte lạ

@@ -29,4 +29,6 @@
 
 Chạy collector thật lộ ba chỗ bản thiết kế không thấy, đã sửa ở mẫu (LLD 10 mục 3.12): rsyslog gửi header hỏng khi đọc token bằng `cat`; Fluent Bit mất cả lô vì byte không phải UTF-8; Fluent Bit không đọc lại tệp token. Lô của OTel cũng phải hạ còn 40 bản ghi. rsyslog theo bản nháp chỉ đẩy được vài trăm dòng mỗi giây và vẫn mất khoảng 1.000 dòng khi `kill -9`: mẫu đặt `maxSubmitAtOnce="1"` (mất 0, khoảng 9.000 dòng mỗi giây) và **tắt `fsync`, nên yếu hơn khi máy gửi mất điện**; người duyệt đổi lại được bằng một dòng.
 
-Còn lại: job CI `collectors` chưa chạy lần nào; chưa thử proxy, mạng thật, chạy lâu, mất điện, đĩa đệm đầy; cửa OTLP vẫn từ chối cả lô khi một chuỗi không phải UTF-8 (TD-69, T-67).
+Lượt CI đầu đỏ ba chỗ, đã sửa: image không build được vì `.dockerignore` thiếu `deploy/collectors`; rsyslog `kill -9` mất 3 trên 100.500 dòng, nên con số "mất 0" ở trên chỉ đúng cho máy thử (TD-70, bài giờ đòi không quá 50); `TestUDP_KafkaStuck_CountsDrops_INV10` gửi gói dò một lần rồi bị nhân bỏ, giờ gửi lại tới khi được đếm.
+
+Còn lại: chưa thử proxy, mạng thật, chạy lâu, mất điện, đĩa đệm đầy; cửa OTLP vẫn từ chối cả lô khi một chuỗi không phải UTF-8 (TD-69, T-67).

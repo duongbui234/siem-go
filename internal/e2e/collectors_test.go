@@ -637,10 +637,47 @@ func TestE2E_Collectors_INV01(t *testing.T) {
 
 // killLines là số dòng ghi ngay trước khi giết rsyslog: đủ nhiều để lúc bị giết nó chắc chắn còn đang đọc dở.
 // rsyslogBatch là batch.maxsize của mẫu rsyslog, dùng để đổi số lô đã nhận ra số dòng đã gửi (nhiều nhất).
+//
+// rsyslogKillMaxLost là số dòng nhiều nhất được mất khi rsyslog bị kill -9 giữa lúc đọc. Không phải 0: hàng đợi trên
+// đĩa của rsyslog không chịu được bị giết giữa lúc ghi, và chưa thấy khoá cấu hình nào chặn được (máy thử mất 0 tới 2
+// cả khi bật fsync; máy CI ngày 29/12/2026 mất 3 trên 100.500 với mẫu, rsyslog tự báo "lost 1 messages from
+// diskqueue"). Trần này vẫn đủ thấp để bắt lỗi mất cả lô khi maxSubmitAtOnce về mặc định (hai lượt đột biến ngày
+// 29/12/2026 mất 875 và 512 dòng).
 const (
-	killLines    = 100_000
-	rsyslogBatch = 500
+	killLines          = 100_000
+	rsyslogBatch       = 500
+	rsyslogKillMaxLost = 50
 )
+
+// waitSettled chờ tới khi kho có đủ mọi dấu c đã ghi, hay số dấu đứng yên suốt quiet, rồi trả số dấu còn thiếu. Dùng
+// cho bài kill -9: collector được phép mất vài dòng nên chờ "đủ" như waitArrived có thể không bao giờ xong. quiet phải
+// dài hơn khoảng lùi lớn nhất của mẫu (action.resumeIntervalMax 30 giây), không thì một lần chờ gửi lại bị coi là đã
+// hết dòng. Quá limit mà số dấu vẫn tăng, hay c chết giữa lúc chờ, thì bài hỏng. Chặn.
+func waitSettled(t *testing.T, r *running, c *collectorRun, quiet, limit time.Duration) int {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	var last uint64
+	since := time.Now()
+	for {
+		got := countMarks(t, r)[c.source].unique
+		missing := c.written - int(got) //nolint:gosec // G115: nhỏ
+		if missing <= 0 || (got == last && time.Since(since) >= quiet) {
+			return max(missing, 0)
+		}
+		if got != last {
+			last, since = got, time.Now()
+		}
+		c.alive(t)
+		if time.Now().After(deadline) {
+			t.Fatalf("sau %s số dòng của %s vẫn chưa đứng yên: đã ghi %d, kho có %d", limit, c.name, c.written, got)
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("test bị huỷ khi đang chờ %s", c.name)
+		case <-time.After(time.Second):
+		}
+	}
+}
 
 // kill giết container bằng SIGKILL, như `kill -9` hay máy hết RAM: collector không được ghi nốt gì. Trạng thái ở state
 // còn nguyên như lúc bị giết.
@@ -652,11 +689,13 @@ func (c *collectorRun) kill(t *testing.T) {
 	<-c.box.done
 }
 
-// TestE2E_Collectors_RsyslogKill_INV01: rsyslog bị kill -9 giữa lúc đang đọc tệp rồi chạy lại thì không dòng nào mất.
+// TestE2E_Collectors_RsyslogKill_INV01: rsyslog bị kill -9 giữa lúc đang đọc tệp rồi chạy lại thì không mất cả lô: số
+// dòng thiếu không quá rsyslogKillMaxLost.
 //
 // Vì sao có bài riêng: với maxSubmitAtOnce mặc định (1024), imfile ghi chỗ đang đọc trước khi lô dòng vào hàng trên
-// đĩa, nên giết đúng lúc là mất khoảng 1.000 dòng mà không lỗi nào hiện ra (đo ngày 29/12/2026). Mẫu đặt 1; bài này
-// là bằng chứng rằng con số đó còn tác dụng ở bản rsyslog đang ghim. Ba collector kia chưa được thử theo cách này.
+// đĩa, nên giết đúng lúc là mất vài trăm tới khoảng 1.000 dòng mà không lỗi nào hiện ra (đo ngày 29/12/2026). Mẫu đặt 1; bài này
+// là bằng chứng rằng con số đó còn tác dụng ở bản rsyslog đang ghim. Đây là phía gửi: lời hứa "200 là đã bền" của
+// siem-go không đụng tới. Ba collector kia chưa được thử theo cách này.
 func TestE2E_Collectors_RsyslogKill_INV01(t *testing.T) {
 	in := door(t)
 	requireDocker(t)
@@ -699,7 +738,10 @@ func TestE2E_Collectors_RsyslogKill_INV01(t *testing.T) {
 		t.Fatalf("rsyslog đã gửi xong %d dòng trước khi bị giết: bài không thử được gì", killLines)
 	}
 	c.start(t)
-	waitArrived(t, siem.reader, only, 2*time.Minute, "sau khi rsyslog bị kill -9 rồi chạy lại")
+	lost := waitSettled(t, siem.reader, c, 45*time.Second, 3*time.Minute)
 	n := countMarks(t, siem.reader)[c.source]
-	t.Logf("rsyslog bị kill -9 giữa lúc đọc: ghi %d, mất %d, trùng %d", c.written, c.written-int(n.unique), n.marked-n.unique) //nolint:gosec // G115: nhỏ
+	t.Logf("rsyslog bị kill -9 giữa lúc đọc: ghi %d, mất %d, trùng %d", c.written, lost, n.marked-n.unique)
+	if lost > rsyslogKillMaxLost {
+		t.Errorf("mất %d dòng sau kill -9, trần %d: xem maxSubmitAtOnce ở mẫu rsyslog", lost, rsyslogKillMaxLost)
+	}
 }

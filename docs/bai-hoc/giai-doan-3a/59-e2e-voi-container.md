@@ -126,7 +126,22 @@ Trình biên dịch chép bốn tệp vào binary. `collectors.Samples()` trả 
 
 **Chỉ kiểm cấu hình, không chạy collector.** `TestRsyslog_INV01` và các bài cùng tệp vẫn có, vì chúng chạy trong `make check`. Nhưng ba lỗi của ticket này đều chỉ lộ khi collector thật gửi vào siem-go thật: rsyslog giữ ký tự xuống dòng trong header (400, mất 500 trên 500 dòng), Fluent Bit gửi byte hỏng (400, mất 500 trên 500), và Fluent Bit không đọc lại tệp token dù cấu hình có `refresh_interval` (401 sau khi thu hồi). Đọc tài liệu không thấy cái nào.
 
-**Để `fsync` từng dòng ở rsyslog "cho chắc".** Bản đầu của mẫu làm vậy, và không ai đo tốc độ. Đo ra vài trăm dòng mỗi giây, trong khi `kill -9` giữa lúc đọc vẫn mất khoảng 1.000 dòng. Số mất tròn như một lô là dấu vết: imfile gom 1.024 dòng trong RAM (`maxSubmitAtOnce`) và ghi chỗ đang đọc trước khi đẩy chúng đi. Đặt 1 thì mất 0 và còn khoảng 9.000 dòng mỗi giây; bỏ `fsync` thì cái mất thật là mất điện ở máy gửi (LLD 10 mục 3.12). `TestE2E_Collectors_RsyslogKill_INV01` giữ phần này: giết rsyslog ngay sau lô đầu, chạy lại, đếm đủ.
+**Để `fsync` từng dòng ở rsyslog "cho chắc".** Bản đầu của mẫu làm vậy, và không ai đo tốc độ. Đo ra vài trăm dòng mỗi giây, trong khi `kill -9` giữa lúc đọc vẫn mất khoảng 1.000 dòng. Số mất tròn như một lô là dấu vết: imfile gom 1.024 dòng trong RAM (`maxSubmitAtOnce`) và ghi chỗ đang đọc trước khi đẩy chúng đi. Đặt 1 thì mất 0 và còn khoảng 9.000 dòng mỗi giây; bỏ `fsync` thì cái mất thật là mất điện ở máy gửi (LLD 10 mục 3.12). `TestE2E_Collectors_RsyslogKill_INV01` giữ phần này: giết rsyslog ngay sau lô đầu, chạy lại, đếm dòng thiếu.
+
+**Đòi đủ 100% ở bài `kill -9`.** Bản đầu làm vậy. Trên máy 20 nhân xanh mọi lượt, lên CI đỏ ngay lượt đầu: thiếu 3 trên 100.500, và rsyslog tự báo `lost 1 messages from diskqueue`. Đó là giới hạn của hàng đĩa rsyslog, không khoá cấu hình nào đã thử chặn được (TD-70). Nên bài đòi điều nó thật sự canh: không mất cả lô (thiếu không quá 50 dòng). Kéo theo một thay đổi nhỏ trong cách chờ. `waitArrived` chờ tới khi đủ, mà nay có thể không bao giờ đủ, nên `waitSettled` chờ tới khi đủ **hoặc** số dòng trong kho đứng yên 45 giây:
+
+```go
+got := countMarks(t, r)[c.source].unique
+missing := c.written - int(got)                     // 100500 - 100497 = 3
+if missing <= 0 || (got == last && time.Since(since) >= quiet) {
+    return max(missing, 0)                          // lượt đầu: got khác last, chưa vào; 45 giây sau mới trả 3
+}
+if got != last {
+    last, since = got, time.Now()                   // còn tăng thì đặt lại đồng hồ
+}
+```
+
+45 giây vì mẫu lùi tối đa 30 giây giữa hai lần gửi lại: ngắn hơn thì một lần chờ bị coi là đã hết dòng.
 
 **Dừng container Kafka của lab.** Đúng nghĩa đen hơn, nhưng mọi bài khác đang chạy trên lab đó sẽ đỏ. Cắt đường từ tiến trình siem-go (`testkit.Dialer`) cho collector thấy y hệt: 503.
 
@@ -136,7 +151,7 @@ Trình biên dịch chép bốn tệp vào binary. `collectors.Samples()` trả 
 
 1. Bỏ khối `filters:` trong `deploy/collectors/fluent-bit.yaml`. `TestFluentBit_INV01` đỏ; `E2E_COLLECTORS_DOWNTIME=15s make collectors-test` đỏ với `fluentbit: đã ghi 500, kho có 0 (thiếu 500)`.
 2. Trong `rsyslog.conf`, đổi `` `echo $SIEM_GO_AUTHORIZATION` `` thành `` `cat /etc/siem-go/rsyslog.env` ``. `TestRsyslog_INV01` đỏ. Bản đầu của mẫu đọc token bằng `cat`, và bài e2e đỏ với rsyslog 0 trên 500 dòng.
-3. Trong `rsyslog.conf`, bỏ `maxSubmitAtOnce="1"`. `TestRsyslog_INV01` đỏ; `make collectors-test` đỏ ở `TestE2E_Collectors_RsyslogKill_INV01` với `rsyslog: đã ghi 100500, kho có 99588 (thiếu 912)`.
+3. Trong `rsyslog.conf`, bỏ `maxSubmitAtOnce="1"`. `TestRsyslog_INV01` đỏ; `make collectors-test` đỏ ở `TestE2E_Collectors_RsyslogKill_INV01` với `mất 875 dòng sau kill -9, trần 50: xem maxSubmitAtOnce ở mẫu rsyslog` (lượt khác mất 512).
 4. Trong `otelcol.yaml`, đổi `max_size: 40` thành `100`. `TestOTel_INV01` đỏ: `lô xấu nhất 9830400 byte (100 bản ghi × 32 KiB × 3), không dưới trần 4194304`.
 
 ## 6. Tự kiểm

@@ -6,6 +6,7 @@
 !cmd
 !config
 !content/rules
+!deploy/collectors
 !gen
 !internal
 !migrations

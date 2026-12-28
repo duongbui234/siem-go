@@ -159,9 +159,19 @@ func TestUDP_KafkaStuck_CountsDrops_INV10(t *testing.T) {
 		}
 	}
 	waitFor(t, "hàng đợi đầy thì gói bị bỏ và đếm", func() bool { return gw.udpResult(t, "queue_full") > 0 })
-	// Người đọc không đứng: gói từ địa chỉ lạ gửi sau đó vẫn được đọc và đếm khi Kafka còn chết.
-	send(t, gw.dialUDP(t, "127.0.0.2"), []byte("<86>1 thu"))
-	waitFor(t, "vẫn đọc khi Kafka chết", func() bool { return gw.udpResult(t, "undeclared") == 1 })
+	// Người đọc không đứng: gói từ địa chỉ lạ gửi sau đó vẫn được đọc và đếm khi Kafka còn chết. Gửi lại tới khi được
+	// đếm: UDP không bảo đảm gói nào tới, và lúc người đọc còn đang chạy theo đợt trên thì bộ đệm của nhân có thể đầy,
+	// gói dò bị nhân bỏ (bộ đệm của máy CI nhỏ hơn máy thử). Người đọc đứng thật thì gửi bao nhiêu lần cũng không được đếm.
+	stranger := gw.dialUDP(t, "127.0.0.2")
+	probes := 0
+	waitFor(t, "vẫn đọc khi Kafka chết", func() bool {
+		if gw.udpResult(t, "undeclared") > 0 {
+			return true
+		}
+		send(t, stranger, []byte("<86>1 thu"))
+		probes++
+		return false
+	})
 	if q := gw.queued(t, "web-01"); q > 64<<10 {
 		t.Errorf("hàng đợi của web-01 = %v byte, muốn ≤ 64 KiB", q)
 	}
@@ -172,14 +182,16 @@ func TestUDP_KafkaStuck_CountsDrops_INV10(t *testing.T) {
 		t.Fatalf("Run khi tắt: %v", err)
 	}
 	sum := gw.udpTotals()
-	t.Logf("gửi %d, đọc %d, hàng đợi bỏ %d, nhân bỏ %d", n+2, sum.Received, sum.QueueDropped, sum.KernelDropped)
-	if sum.Received+sum.KernelDropped != n+2 {
-		t.Errorf("đọc %d + nhân bỏ %d, muốn %d gói đã gửi", sum.Received, sum.KernelDropped, n+2)
+	sent := int64(1 + n + probes)
+	t.Logf("gửi %d, đọc %d, hàng đợi bỏ %d, nhân bỏ %d", sent, sum.Received, sum.QueueDropped, sum.KernelDropped)
+	if sum.Received+sum.KernelDropped != sent {
+		t.Errorf("đọc %d + nhân bỏ %d, muốn %d gói đã gửi", sum.Received, sum.KernelDropped, sent)
 	}
 	if sum.QueueDropped == 0 {
 		t.Error("không gói nào bị bỏ vì hàng đợi dù Kafka đứng")
 	}
-	taken := uint64(sum.Received - sum.QueueDropped - 1) //nolint:gosec // G115: số dương của bài; trừ 1 gói địa chỉ lạ
+	strangers := int64(gw.udpResult(t, "undeclared"))            // gói dò đã được đọc, không vào hàng đợi
+	taken := uint64(sum.Received - sum.QueueDropped - strangers) //nolint:gosec // G115: số dương của bài
 	if got := gw.acked("web-01"); got != taken {
 		t.Errorf("Kafka xác nhận %d, muốn đúng %d gói đã vào hàng đợi", got, taken)
 	}

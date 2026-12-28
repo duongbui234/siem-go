@@ -501,14 +501,15 @@ Mẫu nào cũng gửi tối đa 1.000 bản ghi một lô và để token ở t
 
 **rsyslog: `kill -9` và `fsync`** (đo ngày 29/12/2026 khi viết mã; dòng 150 byte, máy chủ giả trên máy này).
 
-- **Gốc của số dòng mất ở phép thử 6** là imfile gom tới 1.024 dòng trong RAM và ghi chỗ đang đọc trước khi đẩy chúng vào hàng trên đĩa. Giết giữa lúc đọc thì mất khoảng 1.000 dòng, kể cả khi siem-go đang nhận bình thường. `maxSubmitAtOnce="1"` làm số mất thành 0 ở 10 lượt `kill -9`; giá là tốc độ đọc từ khoảng 34.000 xuống 9.000 dòng mỗi giây.
+- **Gốc của số dòng mất ở phép thử 6** là imfile gom tới 1.024 dòng trong RAM và ghi chỗ đang đọc trước khi đẩy chúng vào hàng trên đĩa. Giết giữa lúc đọc thì mất khoảng 1.000 dòng, kể cả khi siem-go đang nhận bình thường. `maxSubmitAtOnce="1"` làm số mất thành 0 ở 10 lượt `kill -9` trên máy thử; giá là tốc độ đọc từ khoảng 34.000 xuống 9.000 dòng mỗi giây.
+- **Vẫn mất được vài dòng.** Hàng đợi trên đĩa của rsyslog không chịu được bị giết giữa lúc ghi: máy CI ngày 29/12/2026 mất 3 trên 100.500 với mẫu, rsyslog tự báo `lost 1 messages from diskqueue (invalid .qi file)`. Mọi yêu cầu tới cửa nhận đều 200 và 24 giây sau khi chạy lại thì im, nên không phải tới chậm. Chưa thấy khoá cấu hình nào chặn được (TD-70).
 - **Mẫu không `fsync` từng dòng**, khác bản nháp của phép thử 6. Bật thì chỉ còn 140 tới 650 dòng mỗi giây (hai lượt, mặc định của `maxSubmitAtOnce`) hay khoảng 280 (với 1): nguồn ghi nhanh hơn sẽ tụt lại mãi rồi mất dòng khi tệp log xoay. **Cái mất, yếu hơn về độ bền:** mất điện hay treo cả máy gửi thì mất được những dòng chưa gửi mà hệ điều hành chưa ghi xuống đĩa. Chưa thử cắt điện, kể cả việc hàng đĩa có nạp lại được không. Ba mẫu kia không đổi.
 
 **Đổi token:** thêm token mới, đợi 10 giây (bản chụp nguồn đọc lại mỗi 5 giây), đổi tệp ở collector, cho collector dùng nó, thấy log vào rồi mới thu hồi token cũ. Đã thử: OTel Collector tự đọc lại tệp; Vector đọc lại khi nhận SIGHUP, không tự đọc; Fluent Bit 5.2.2 không đọc lại dù `env` có `refresh_interval`, phải khởi động lại; rsyslog phải khởi động lại.
 
 Tài liệu của mẫu cũng nói: proxy đứng trước siem-go phải cho thân ít nhất 4 MiB; rsyslog khởi động lại lúc siem-go đang từ chối thì xem `errorfile` (còn vài dòng sang đó), mất điện thì mất được phần chưa ghi xuống đĩa.
 
-**Bài e2e** (`TestE2E_Collectors_INV01`, `make collectors-test`, job CI riêng): bốn collector thật chạy bằng image ghim digest, ở mạng của máy. "Kafka dừng" là cắt đường từ tiến trình siem-go tới broker (`testkit.Dialer`), không dừng container Kafka của lab. Trong lúc cắt: Fluent Bit dồn 100.000 dòng, mỗi bên nhận một dòng 5 MB và 20 dòng mỗi giây, cứ 37 dòng có một dòng byte hỏng. Sau đó đổi token theo thứ tự trên. Đạt khi mọi mã dòng có trong kho, dòng tiếng Việt nguyên vẹn, dòng byte hỏng tới đúng dạng, và cửa nhận không trả 4xx nào ngoài 429. Bài thứ hai cùng target, `TestE2E_Collectors_RsyslogKill_INV01`, ghi 100.000 dòng, giết rsyslog bằng SIGKILL ngay sau lô đầu được nhận, chạy lại và đòi đủ; bỏ `maxSubmitAtOnce="1"` khỏi mẫu thì nó đỏ (thiếu 912 dòng).
+**Bài e2e** (`TestE2E_Collectors_INV01`, `make collectors-test`, job CI riêng): bốn collector thật chạy bằng image ghim digest, ở mạng của máy. "Kafka dừng" là cắt đường từ tiến trình siem-go tới broker (`testkit.Dialer`), không dừng container Kafka của lab. Trong lúc cắt: Fluent Bit dồn 100.000 dòng, mỗi bên nhận một dòng 5 MB và 20 dòng mỗi giây, cứ 37 dòng có một dòng byte hỏng. Sau đó đổi token theo thứ tự trên. Đạt khi mọi mã dòng có trong kho, dòng tiếng Việt nguyên vẹn, dòng byte hỏng tới đúng dạng, và cửa nhận không trả 4xx nào ngoài 429. Bài thứ hai cùng target, `TestE2E_Collectors_RsyslogKill_INV01`, ghi 100.000 dòng, giết rsyslog bằng SIGKILL ngay sau lô đầu được nhận, chạy lại và đòi mất không quá 50 dòng (TD-70); bỏ `maxSubmitAtOnce="1"` khỏi mẫu thì mất cả lô và nó đỏ.
 
 Lượt ngày 29/12/2026 trên máy này (20 nhân), mẫu như trong repo, `-race`, Kafka bị cắt 5 phút; mọi dòng tới kho sau 2 phút 7 giây kể từ lúc bật lại:
 
@@ -798,7 +799,7 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 | Mẫu collector có đệm đĩa, thử lại mãi, lô dưới trần, không mang token (không cần Docker) | `TestSamples`, `TestRsyslog_INV01`, `TestVector_INV01`, `TestFluentBit_INV01`, `TestOTel_INV01` | 59 |
 | Trang nguồn hiện đúng mẫu theo loại nguồn | `TestWeb_Source_Samples` | 59 |
 | Bốn collector thật, Kafka cắt 5 phút, đổi token, 0 dòng mất | `TestE2E_Collectors_INV01` (`make collectors-test`) | 59 |
-| rsyslog bị `kill -9` giữa lúc đọc rồi chạy lại, 0 dòng mất | `TestE2E_Collectors_RsyslogKill_INV01` (`make collectors-test`) | 59 |
+| rsyslog bị `kill -9` giữa lúc đọc rồi chạy lại, không mất cả lô (trần 50 dòng) | `TestE2E_Collectors_RsyslogKill_INV01` (`make collectors-test`) | 59 |
 
 ## 10. Phương án đã loại
 
