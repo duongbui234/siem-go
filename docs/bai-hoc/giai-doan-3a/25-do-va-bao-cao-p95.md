@@ -18,6 +18,8 @@ Cả 20 lần: p50 1.51 s, p95 3.86 s, 4 lần lỗi.
 
 Mọi test trước đó đều xanh: chúng chạy trên vài trăm nghìn dòng, nơi bộ nhớ không bao giờ đầy.
 
+Bản cuối (`68c88cb`, 20 lượt): p95 **3,30 s**, p99 4,24 s, không lần lỗi nào. p95 còn thiếu 0,3 giây, ghi đúng như vậy ([báo cáo](../../nghien-cuu/2026-12-28-do-tim-kiem.md)).
+
 ## 2. Đi theo một đầu vào
 
 `* | stats count by source_id` trên cả ngày 20/12. Việc nền đã xét tới `10:00` hôm nay và ghi một giờ có trùng: `00:00`.
@@ -43,6 +45,8 @@ UNION ALL rồi mới GROUP BY source_id
 Giờ `00:00` (3,6 triệu dòng, có 100.000 bản gửi lại) đi phần chậm; 23 giờ kia đếm thẳng. Gom theo `event_id` cả 86 triệu dòng thì không xong.
 
 Còn câu `*`: kho được xin 11.101 dòng mới nhất (10.000 dòng kết quả, thêm phần dư cho bản trùng). Câu cũ `ORDER BY time DESC` khiến ClickHouse xếp cả bảng, và vì `LIMIT` quá 10.000 nên nó đọc luôn cột `raw_data` của mọi dòng. Câu mới xếp theo `toStartOfHour(time)` trước, trùng đầu khoá sắp xếp của bảng, nên kho đọc ngược từ giờ cuối và dừng sớm: khoảng 0,25 s.
+
+Một lần sửa "nhỏ" cho thấy vì sao phải đo lại sau mỗi thay đổi ở đường nóng. Soát mã thấy hai bản cùng giờ của một sự kiện được chọn bất kỳ, nên khoá chọn bản đổi từ `time` sang `(time, ingest_time)`. Test xanh. Nhưng khoá đó tốn thêm khoảng 65 MiB, câu gom vượt ngưỡng 400 MB, ClickHouse ghi ra đĩa, và hai câu chậm thêm gần 2 giây. Khoá phụ bị bỏ ở câu gom, giữ ở câu danh sách (25 ms), phần còn lại ghi thành nợ TD-55.
 
 ## 3. Khái niệm Go mới, so với TypeScript/NestJS
 
