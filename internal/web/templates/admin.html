@@ -9,8 +9,10 @@
 <tbody>
 {{- $grant := .Grant}}
 {{- range .Users}}
-<tr><td>{{.Login}}</td><td>{{.Role}}</td><td>{{.Status}}</td><td>{{.Created}}</td>
-<td><form class="actions" method="post" action="/admin/users/{{.Login}}/role">
+<tr><td>{{.Login}}{{if .Emergency}} <strong>(khẩn cấp)</strong>{{end}}</td><td>{{.Role}}</td><td>{{.Status}}</td><td>{{.Created}}</td>
+<td>
+{{- if .Emergency}}luôn là quản trị
+{{- else}}<form class="actions" method="post" action="/admin/users/{{.Login}}/role">
 <select name="role" aria-label="Vai trò mới của {{.Login}}">
 {{- $current := .Role}}
 {{- range $grant}}
@@ -18,7 +20,8 @@
 {{- end}}
 </select>
 <button type="submit">Đổi</button>
-</form></td>
+</form>
+{{- end}}</td>
 <td>
 {{- if .Disabled}}
 <form method="post" action="/admin/users/{{.Login}}/enable"><button type="submit">Mở lại</button></form>

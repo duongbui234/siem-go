@@ -18,7 +18,7 @@ type Issue struct {
 	Urgent bool      `json:"urgent"`
 	Text   string    `json:"text"`
 	Opened time.Time `json:"opened_at"`
-	Why    string    `json:"why"` // WhyOpen, WhyUrgent hay WhyRemind
+	Why    string    `json:"why"` // WhyOpen, WhyUrgent, WhyRemind hay WhyEvent
 }
 
 // Vì sao có tin về một sự cố. Mỗi sự cố có tối đa một tin cho mỗi lý do ở mỗi kênh.
@@ -26,6 +26,9 @@ const (
 	WhyOpen   = "open"   // mới mở
 	WhyUrgent = "urgent" // mở từ trước, vừa thành gấp
 	WhyRemind = "remind" // vẫn mở sau 24 giờ
+	// WhyEvent là chuyện xảy ra một lần, không phải một sự cố đang mở trong siem.health_issues: mỗi lần xảy ra là một tin
+	// với ID mới. Đăng nhập bằng tài khoản khẩn cấp đi đường này.
+	WhyEvent = "event"
 )
 
 // Alert là một tin về cảnh báo của luật; cả kiểu là payload. Fields và Values đi thành cặp: trường thực thể của luật và giá trị của nó, thứ do người gửi log đặt.

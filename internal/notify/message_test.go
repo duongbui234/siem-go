@@ -39,6 +39,13 @@ func TestCompose(t *testing.T) {
 	if m := issue(Issue{Key: "k", Text: "x", Why: "remind"}); !strings.HasPrefix(m.Subject, "[siem-go] Nhẹ:") || !strings.Contains(m.Body, "24 giờ") {
 		t.Errorf("tin nhắc: %+v", m)
 	}
+	// Chuyện xảy ra một lần (đăng nhập khẩn cấp, T-62) không nằm trong danh sách sự cố, nên tin không được bảo người đọc
+	// tìm nó ở đó.
+	event := issue(Issue{Key: "emergency-login:khan-cap", Urgent: true, Text: "tài khoản khẩn cấp khan-cap vừa đăng nhập", Opened: opened, Why: WhyEvent})
+	if !strings.HasPrefix(event.Subject, "[siem-go] GẤP:") || !strings.Contains(event.Body, "siemctl audit list") ||
+		!strings.Contains(event.Body, "2026-12-26T02:10:05Z") || strings.Contains(event.Body, "siemctl issues") {
+		t.Errorf("tin một lần: %q\n%s", event.Subject, event.Body)
+	}
 	long := issue(Issue{Key: "k", Text: strings.Repeat("ở", 20_000), Why: "open"})
 	if len(long.Body) > maxBody || !strings.HasSuffix(long.Body, cutMark) || !utf8.ValidString(long.Body) || utf8.RuneCountInString(long.Subject) != maxSubject {
 		t.Errorf("tin dài: thân %d byte, tiêu đề %d ký tự", len(long.Body), utf8.RuneCountInString(long.Subject))

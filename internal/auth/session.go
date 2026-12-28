@@ -87,19 +87,21 @@ type Authenticator struct {
 	// nào có thật.
 	dummy       PasswordHash
 	key         secretbox.Key    // khoá bản cài: niêm khoá TOTP trước khi cất
+	alarm       Alarm            // báo khi tài khoản khẩn cấp vào; nil ở bản không cho ai đăng nhập
 	now         func() time.Time // giờ của mã TOTP; bài thử thay. Hạn của phiên và bước chờ theo giờ PostgreSQL
 	afterVerify func()           // chỉ bài thử đặt
 }
 
 // NewAuthenticator trả Authenticator trên db, ghi lần bị từ chối vào denials (bắt buộc). key là khoá bản cài: khoá
-// TOTP của mỗi người được niêm bằng nó, nên mọi bản api dùng chung một khoá mới đọc được của nhau. Tốn một phép băm
-// (khoảng 20 ms) để dựng băm giả.
-func NewAuthenticator(db DB, denials Denials, key secretbox.Key) *Authenticator {
+// TOTP của mỗi người được niêm bằng nó, nên mọi bản api dùng chung một khoá mới đọc được của nhau. alarm báo mỗi lần
+// tài khoản khẩn cấp vào; bản chỉ đọc khoá và phiên (REST) để nil, còn bản cho người đăng nhập thì phải có. Tốn một
+// phép băm (khoảng 20 ms) để dựng băm giả.
+func NewAuthenticator(db DB, denials Denials, key secretbox.Key, alarm Alarm) *Authenticator {
 	secret := make([]byte, tokenBytes)
 	_, _ = rand.Read(secret) // không bao giờ lỗi
 	return &Authenticator{
 		db: db, denials: denials, addresses: NewAddressLimiter(),
-		slots: make(chan struct{}, hashSlots), wait: hashWait, dummy: newHash(secret), key: key, now: time.Now,
+		slots: make(chan struct{}, hashSlots), wait: hashWait, dummy: newHash(secret), key: key, alarm: alarm, now: time.Now,
 	}
 }
 
@@ -245,14 +247,14 @@ func (a *Authenticator) denied(ctx context.Context, action, login string, exists
 	})
 }
 
-// create tạo phiên cho người id không có mã hai lớp, sau khi mật khẩu đã khớp với hash. Câu đầu của giao dịch xoá số
-// lần sai CHỈ khi băm vẫn y nguyên, người chưa bị khoá và vẫn chưa có mã; nó giữ khoá dòng tới COMMIT, nên đổi mật
+// create tạo phiên cho người id không có mã hai lớp, sau khi mật khẩu đã khớp với hash. Câu đầu của giao dịch ghi giờ
+// vào và xoá số lần sai CHỈ khi băm vẫn y nguyên, người chưa bị khoá và vẫn chưa có mã; nó giữ khoá dòng tới COMMIT, nên đổi mật
 // khẩu, khoá hay đăng ký mã chạy cùng lúc không chen vào giữa.
 func (a *Authenticator) create(ctx context.Context, login, id string, hash PasswordHash, from Origin) (Session, error) {
 	var s Session
 	err := audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
 		tag, err := tx.Exec(ctx,
-			`UPDATE siem.users SET failed_logins = 0, retry_at = NULL
+			`UPDATE siem.users SET failed_logins = 0, retry_at = NULL, last_login_at = now()
 			WHERE user_id = $1 AND password_hash = $2 AND disabled_at IS NULL AND totp_secret IS NULL`,
 			id, string(hash))
 		if err != nil {

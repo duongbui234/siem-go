@@ -138,6 +138,9 @@ func runAPIKey(ctx context.Context, args, env []string, out, errOut io.Writer) e
 			e.Detail = map[string]any{"permissions": key.Permissions, "expires_at": key.ExpiresAt.UTC().Format(time.RFC3339)}
 			return nil
 		})
+		if errors.Is(err, auth.ErrEmergency) {
+			return fmt.Errorf("%w: it cannot have API keys, which would let someone in without a message to the channels", err)
+		}
 		if err != nil {
 			return err
 		}

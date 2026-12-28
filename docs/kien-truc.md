@@ -168,7 +168,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `sigma` | Dịch luật Sigma sang truy vấn, kèm lý do khi không dịch được | mới (03) |
 | `dashboard` | Ô, trang, hình SVG, độ phủ ATT&CK. Mỗi ô là một truy vấn, không có đường đọc riêng | mới (03) |
 | `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |
-| `auth`      | Người dùng, vai trò, mật khẩu, phiên đăng nhập, khoá API; `Directory` là việc quản trị của trang web, giữ luật "không cấp thứ mình không có"; mã hai lớp TOTP, bước chờ mã và mã khôi phục; OIDC thêm ở đợt 4 | có |
+| `auth`      | Người dùng, vai trò, mật khẩu, phiên đăng nhập, khoá API; `Directory` là việc quản trị của trang web, giữ luật "không cấp thứ mình không có"; mã hai lớp TOTP, bước chờ mã và mã khôi phục; tài khoản khẩn cấp (báo ra ngoài qua hàm mà `app` nối vào); OIDC thêm ở đợt 4 | có |
 | `audit`     | Bản ghi kiểm toán chỉ thêm, móc chuỗi băm; mọi thao tác đổi dữ liệu ghi một dòng cùng giao dịch; lần bị từ chối được ghi có trần; đọc có lọc và kiểm chuỗi cho trang | có |
 | `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST: trang cảnh báo, sự kiện, tìm kiếm, luật, ngoại lệ, nguồn, sức khoẻ, kênh thông báo, quản trị người và kiểm toán. Kênh thì khai interface riêng, không import `notify` | có          |
 | `casework`  | Vụ việc                                                                                                          | mới (06)    |

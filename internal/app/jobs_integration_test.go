@@ -470,3 +470,22 @@ func TestJobs_WeakTopicExits(t *testing.T) {
 		t.Errorf("app.Run = %v, muốn lỗi nêu topic %s và số partition", err, topic)
 	}
 }
+
+// TestEmergencyAccount_ReminderFromRealJobs: target jobs thật có chạy việc nhắc thử tài khoản khẩn cấp, đọc được bằng
+// siem_app, và tài khoản tạo 100 ngày trước mà chưa ai vào hiện ở siemctl issues. Bài với đồng hồ giả thử ngưỡng; bài
+// này thử việc nối.
+func TestEmergencyAccount_ReminderFromRealJobs(t *testing.T) {
+	t.Parallel()
+	p := startJobs(t, `INSERT INTO siem.users (user_id, login, role_id, totp_secret, emergency, created_at)
+		VALUES (gen_random_uuid(), 'khan-cap', 'admin', '\x00', true, now() - interval '100 days')`)
+	waitUntil(t, "emergency-check xong một lượt", func() bool {
+		s, err := lease.ReadStatus(t.Context(), p.conn, "emergency-check")
+		return err == nil && !s.LastOK.IsZero()
+	})
+	if _, err := lease.Do(t.Context(), p.conn, monitor.JobName, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if out := p.ctl(t, "issues"); !strings.Contains(out, "emergency-untried:khan-cap") {
+		t.Errorf("siemctl issues thiếu lời nhắc:\n%s", out)
+	}
+}

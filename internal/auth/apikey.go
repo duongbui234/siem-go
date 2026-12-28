@@ -67,7 +67,8 @@ func newKeyToken() logging.Secret {
 //
 // Quyền được kiểm với vai trò của chủ lúc tạo, chỉ để người gõ lệnh không tưởng khoá có quyền mà chủ không có; lúc
 // dùng quyền còn được giao lại lần nữa. Lỗi: ErrBadName, ErrBadLifetime, ErrNotGranted, ErrNotFound (không có người),
-// ErrExists (chủ đã có khoá tên đó).
+// ErrExists (chủ đã có khoá tên đó), ErrEmergency (tài khoản khẩn cấp không có khoá: khoá là đường vào không ai được
+// báo).
 func (s *Store) CreateKey(ctx context.Context, owner, name string, perms []Permission, lifetime time.Duration) (logging.Secret, APIKey, error) {
 	if !loginPattern.MatchString(name) {
 		return "", APIKey{}, fmt.Errorf("%w: want 2 to 64 characters of a-z, 0-9, ., _ and -, starting with a letter", ErrBadName)
@@ -86,6 +87,9 @@ func (s *Store) CreateKey(ctx context.Context, owner, name string, perms []Permi
 		user, err := store.User(ctx, owner)
 		if err != nil {
 			return err
+		}
+		if user.Emergency {
+			return ErrEmergency
 		}
 		role, err := store.Role(ctx, user.Role)
 		if err != nil {

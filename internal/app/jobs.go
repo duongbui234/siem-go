@@ -20,6 +20,7 @@ import (
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/archive"
+	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
@@ -119,7 +120,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	classes := source.NewStore(pool, nil)
-	background := []lease.Job{retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, d.Logger), notify.CheckJob(pool)}
+	background := []lease.Job{retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, d.Logger), notify.CheckJob(pool), emergencyCheck(auth.NewStore(pool), time.Now)}
 	early, err := s.earlyWarnings(d, events, pool, classes, kafka)
 	if err != nil {
 		return fail(err)
@@ -507,6 +508,37 @@ func retentionCheck(classes *source.Store, events *storage.Events, log *slog.Log
 			for _, d := range retention.Check(declared, kept) {
 				log.ErrorContext(ctx, "stored logs do not follow the declared retention", logging.KeyReason, d.Key)
 				out.Problems = append(out.Problems, lease.Problem{Key: d.Key, Urgent: true, Text: d.Text})
+			}
+			return out, nil
+		},
+	}
+}
+
+// Việc nhắc thử tài khoản khẩn cấp (LLD 10 mục 3.2). Chạy mỗi giờ: ngưỡng đo bằng ngày, còn lúc người vận hành vừa đăng
+// nhập thử thì lời nhắc nên đóng trong ngày đó chứ không đợi tới hôm sau.
+const (
+	emergencyCheckName  = "emergency-check"
+	emergencyCheckEvery = time.Hour
+	emergencyCheckRetry = 5 * time.Minute
+)
+
+// emergencyCheck là việc nền mở một sự cố không gấp cho mỗi tài khoản khẩn cấp đang bật mà quá
+// auth.EmergencyUntriedAfter chưa ai đăng nhập: đường dự phòng không ai thử thì không biết còn mở được không. Đăng nhập
+// thử một lần là sự cố tự đóng ở lượt sau. now là đồng hồ, để bài thử đẩy nó đi 90 ngày; giờ vào so với nó do PostgreSQL
+// ghi, lệch vài giây không đáng kể trên thang ngày.
+func emergencyCheck(users *auth.Store, now func() time.Time) lease.Job {
+	return lease.Job{
+		Name: emergencyCheckName, Period: emergencyCheckEvery, Retry: emergencyCheckRetry,
+		Run: func(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
+			logins, err := users.UntriedEmergencies(ctx, now().Add(-auth.EmergencyUntriedAfter))
+			if err != nil {
+				return lease.Outcome{}, err
+			}
+			var out lease.Outcome
+			for _, login := range logins {
+				out.Problems = append(out.Problems, lease.Problem{Key: "emergency-untried:" + login, Text: fmt.Sprintf(
+					"tài khoản khẩn cấp %s đã hơn %d ngày chưa ai đăng nhập thử; thử một lần để biết nó còn vào được",
+					login, int(auth.EmergencyUntriedAfter/(24*time.Hour)))})
 			}
 			return out, nil
 		},

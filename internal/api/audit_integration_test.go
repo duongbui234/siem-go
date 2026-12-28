@@ -57,7 +57,7 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 	t.Cleanup(pool.Close)
 	denials := audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler))
 	// Khoá thật, không phải testKeys: câu tìm mang mã của người đặt, và người đó phải có trong bảng.
-	keys := auth.NewAuthenticator(pool, denials, testInstallKey(t))
+	keys := auth.NewAuthenticator(pool, denials, testInstallKey(t), nil)
 	searches, err := search.New(search.Config{
 		DB: pool, Store: query.Store{Scanner: emptyScanner{}}, Lookup: emptyScanner{}, Owners: keys, Limits: search.DefaultLimits(install.Lab),
 		// Bài chỉ đặt lần thử, không chạy vòng nhận, nên bộ thử không bao giờ được gọi.

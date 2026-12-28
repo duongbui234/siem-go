@@ -14,6 +14,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
 // Người và vai trò (LLD 07 mục 3.3, 3.5). Tới khi có trang quản trị (3A đợt 3), siemctl là chỗ duy nhất tạo người và
@@ -189,6 +190,7 @@ type userCommand struct {
 	login     string // đã chuẩn hoá; trống với list
 	role      string // của create và role
 	fromStdin bool   // -password-stdin
+	emergency bool   // -emergency của create: tài khoản khẩn cấp
 }
 
 // parseUser đọc phần đứng sau "user". Lỗi là *UsageError và chưa mở kết nối nào.
@@ -206,26 +208,36 @@ func parseUser(args []string) (userCommand, error) {
 		}
 		return cmd, nil
 	case "create", "password", "disable", "enable", "unlock", "mfa-remove", "role":
-		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
-			return cmd, usageErr
-		}
-		cmd.login = auth.NormaliseLogin(args[1])
 	default:
 		return cmd, usageErr
 	}
-	rest := args[2:]
+	rest := args[1:]
+	// `user create -emergency <tên>`: cờ đứng trước tên cũng nhận, vì đó là cách tài liệu viết.
+	if cmd.verb == "create" && len(rest) > 0 && rest[0] == "-emergency" {
+		cmd.emergency, rest = true, rest[1:]
+	}
+	if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+		return cmd, usageErr
+	}
+	cmd.login, rest = auth.NormaliseLogin(rest[0]), rest[1:]
 	switch cmd.verb {
 	case "create", "password":
 		flags := newFlags("siemctl user " + cmd.verb)
 		flags.BoolVar(&cmd.fromStdin, "password-stdin", false, "read the password from standard input, one line")
 		if cmd.verb == "create" {
 			flags.StringVar(&cmd.role, "role", "", "role of the new user")
+			flags.BoolVar(&cmd.emergency, "emergency", cmd.emergency, "create the emergency account: everything is generated and printed once")
 		}
 		if err := parseFlags(flags, rest, 0); err != nil {
 			return cmd, err
 		}
 		if cmd.verb == "create" {
-			if cmd.role == "" {
+			switch {
+			case cmd.emergency && cmd.role != "":
+				return cmd, &UsageError{Err: errors.New("user create -emergency takes no -role: the emergency account is always an admin")}
+			case cmd.emergency && cmd.fromStdin:
+				return cmd, &UsageError{Err: errors.New("user create -emergency takes no -password-stdin: the password is generated")}
+			case !cmd.emergency && cmd.role == "":
 				return cmd, &UsageError{Err: fmt.Errorf("user create needs -role; %s", usage)}
 			}
 			if err := auth.CheckLogin(cmd.login); err != nil {
@@ -264,6 +276,9 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 		return err
 	}
 	defer closeConn()
+	if cmd.emergency {
+		return createEmergency(ctx, conn, env, cmd.login, out, errOut)
+	}
 	store := auth.NewStore(conn)
 
 	switch cmd.verb {
@@ -330,8 +345,13 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 		}
 		return err
 	})
-	if errors.Is(err, auth.ErrLastAdmin) {
+	switch {
+	case errors.Is(err, auth.ErrLastAdmin):
 		return fmt.Errorf("user %q: %w; make someone else an admin first", cmd.login, err)
+	case errors.Is(err, auth.ErrEmergency) && cmd.verb == "mfa-remove":
+		return fmt.Errorf("user %q: %w: its second factor cannot be removed; create another emergency account, then disable this one", cmd.login, err)
+	case errors.Is(err, auth.ErrEmergency):
+		return fmt.Errorf("user %q: %w: it is always an admin", cmd.login, err)
 	}
 	if err != nil {
 		return err
@@ -345,6 +365,50 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 		"disable": "disabled", "enable": "enabled", "unlock": "unlocked", "mfa-remove": "removed the second factor of",
 	}
 	_, _ = fmt.Fprintf(errOut, "%s %s\n", done[cmd.verb], cmd.login)
+	return nil
+}
+
+// createEmergency chạy `siemctl user create -emergency <login>` (LLD 10 mục 3.2): sinh mật khẩu, khoá TOTP và mã khôi
+// phục, ghi tài khoản cùng dòng kiểm toán, rồi in cả bộ ra out đúng một lần. Cần SIEM_INSTALL_KEY đúng của bản cài vì
+// khoá TOTP được niêm bằng nó; khoá nhầm thì tài khoản khẩn cấp không bao giờ vào được, và chỉ lộ ra lúc cần nó nhất.
+func createEmergency(ctx context.Context, conn *pgx.Conn, env []string, login string, out, errOut io.Writer) error {
+	key, err := installKey(ctx, conn, env)
+	if err != nil {
+		return err
+	}
+	// Hỏi trước để tên trùng báo ngay, không tốn phép băm; ràng buộc ở database vẫn là chỗ chặn thật.
+	if _, err := auth.NewStore(conn).User(ctx, login); err == nil {
+		return fmt.Errorf("user %q: %w", login, auth.ErrExists)
+	} else if !errors.Is(err, auth.ErrNotFound) {
+		return err
+	}
+	kit, err := auth.NewEmergencyKit(login)
+	if err != nil {
+		return err
+	}
+	err = audited(ctx, conn, env, auth.ActionUserCreate, login, func(tx pgx.Tx, e *audit.Entry) error {
+		e.Detail = map[string]any{"role": auth.RoleAdmin, "emergency": true}
+		_, err := auth.NewStore(tx).CreateEmergency(ctx, login, kit, key)
+		return err
+	})
+	if err != nil && !errors.Is(err, pgdb.ErrCommitUnknown) {
+		return err
+	}
+	// Không biết đã ghi hay chưa thì vẫn in: nếu đã ghi mà không in thì không ai lấy lại được bộ này.
+	var b strings.Builder
+	fmt.Fprintf(&b, "login: %s\npassword: %s\ntotp key: %s\ntotp url: %s\nrecovery codes:\n",
+		login, kit.Password.Reveal(), kit.TOTPKey.Reveal(), kit.URL.Reveal())
+	for _, code := range kit.RecoveryCodes {
+		b.WriteString(code.Reveal() + "\n")
+	}
+	_, werr := io.WriteString(out, b.String())
+	switch {
+	case err != nil:
+		return fmt.Errorf("the emergency account may or may not exist, check `siemctl user list` before you keep or discard what was printed: %w", err)
+	case werr != nil:
+		return fmt.Errorf("the emergency account exists but printing it failed, so disable it and create another: %w", werr)
+	}
+	_, _ = fmt.Fprintf(errOut, "created the emergency account %s. What is above is shown only now: store it offline, then sign in once to check it. Every sign-in sends a message to every channel\n", login)
 	return nil
 }
 
@@ -402,6 +466,9 @@ func printUsers(out io.Writer, users []auth.User, now time.Time) error {
 		status, wait := "active", "-"
 		if u.Disabled {
 			status = "disabled"
+		}
+		if u.Emergency {
+			status += ", emergency"
 		}
 		if u.RetryAt.After(now) {
 			wait = u.RetryAt.UTC().Format(time.RFC3339)

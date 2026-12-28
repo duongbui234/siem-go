@@ -411,4 +411,10 @@ func TestWeb_RemoveTOTP(t *testing.T) {
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Giờ máy chủ") || len(w.Result().Cookies()) != 0 {
 		t.Errorf("sai mã = %d %s", w.Code, w.Body)
 	}
+	f = sessionOf(who)
+	f.err = auth.ErrEmergency
+	w = serve(newHandler(t, f), request(t, http.MethodPost, "/me/totp/remove", form, signedIn))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "tài khoản khẩn cấp") || len(w.Result().Cookies()) != 0 {
+		t.Errorf("tài khoản khẩn cấp gỡ mã = %d %s", w.Code, w.Body)
+	}
 }

@@ -2,12 +2,18 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/notify"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/source"
 )
 
@@ -20,6 +26,23 @@ func TellIssues(ctx context.Context, tx pgx.Tx, notices []monitor.Notice) error 
 		out[i] = notify.Issue(n) // hai kiểu có cùng các trường; đổi một bên thì chỗ này không biên dịch
 	}
 	return notify.TellIssues(ctx, tx, out)
+}
+
+// EmergencyAlarm là auth.Alarm trên hộp thư chờ của notify: mỗi lần tài khoản khẩn cấp vào là một tin gấp mới cho mọi
+// kênh đang bật, ghi trong giao dịch đang tạo phiên (T-62). Kênh không gửi được thì tin nằm ở hộp chờ và được thử lại
+// như mọi tin; còn xếp tin không được thì chỉ còn dòng log này và dòng kiểm toán, người vẫn vào.
+func EmergencyAlarm(log *slog.Logger) auth.Alarm {
+	return func(ctx context.Context, tx pgx.Tx, use auth.EmergencyUse) error {
+		err := notify.TellIssues(ctx, tx, []notify.Issue{{
+			ID: uuid.New(), Key: "emergency-login:" + use.Login, Urgent: true, Opened: time.Now(), Why: notify.WhyEvent,
+			Text: fmt.Sprintf("tài khoản khẩn cấp %s vừa đăng nhập từ %s", use.Login, use.ClientIP),
+		}})
+		if err != nil {
+			log.ErrorContext(ctx, "emergency account signed in but the message could not be queued",
+				logging.KeyActor, use.Login, logging.KeyError, err)
+		}
+		return err
+	}
 }
 
 // TellAlerts là detect.Tell trên hộp thư chờ của notify. Tin chỉ có những gì bảng cảnh báo có: không có dòng log nào

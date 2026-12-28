@@ -105,6 +105,7 @@ audit.Do(…, func(tx) {
     spend(tx, …, second)          // đánh dấu đã dùng; xoá số đếm
     DELETE FROM login_steps …     // bước chờ dùng một lần
     addSession(…, passedNow)      // phiên có mfa_at
+    UPDATE users SET last_login_at = now() … RETURNING emergency   // thêm ở ticket 48 (bài 3A-48)
 })
 ```
 

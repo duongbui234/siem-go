@@ -81,7 +81,7 @@ func newStack(t *testing.T) stack {
 	}
 	t.Cleanup(pool.Close)
 	folder := audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler))
-	keys := auth.NewAuthenticator(pool, folder, installKey(t))
+	keys := auth.NewAuthenticator(pool, folder, installKey(t), nil)
 	limits := search.DefaultLimits(installpkg.Lab)
 	limits.PageRows = 2 // ba sự kiện của kho giả thành hai trang
 	searches, err := search.New(search.Config{
@@ -286,7 +286,7 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 		Health:  func(*pgxpool.Pool) api.HealthStore { return fakeHealth{} },
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
-				Auth: auth.NewAuthenticator(deps.DB, deps.Denials, installKey(t)), Alerts: alert.NewStore(deps.DB),
+				Auth: auth.NewAuthenticator(deps.DB, deps.Denials, installKey(t), nil), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), InstallID: identity.ID,
 				Searches: deps.Searches, Metrics: deps.Metrics, Log: deps.Log, Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health,
 				Chain: audit.NewChecker(deps.DB, time.Minute), People: auth.NewDirectory(deps.DB, deps.Denials), Channels: noChannels(),

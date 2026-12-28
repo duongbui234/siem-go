@@ -113,6 +113,10 @@ func issueText(i Issue, clk clock) (subject, body string) {
 		state = "vẫn chưa hết sau 24 giờ"
 	}
 	text := clk.prose(i.Text)
+	if i.Why == WhyEvent { // không có sự cố nào đang mở để mà xem; chỗ tra lại là sổ kiểm toán
+		return fmt.Sprintf("[siem-go] %s: %s", level, text),
+			fmt.Sprintf("%s\n\nXảy ra lúc %s.\nNếu không ai trong nhóm vừa làm việc này, coi như tài khoản đã lộ: khoá nó bằng siemctl user disable.\nXem sổ kiểm toán: siemctl audit list", text, clk.full(i.Opened))
+	}
 	return fmt.Sprintf("[siem-go] %s: %s", level, text),
 		fmt.Sprintf("%s\n\nSự cố %s, %s.\nTừ %s.\n\nXem mọi sự cố đang mở: siemctl issues", text, i.Key, state, clk.full(i.Opened))
 }

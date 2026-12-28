@@ -230,7 +230,7 @@ Tập nguồn mà một người được xem, do vai trò của họ khai. Cả
 _Tránh_: scope (trong văn bản tiếng Việt), tenant, quyền (đó là được làm việc gì)
 
 **Tài khoản khẩn cấp**:
-Người dùng duy nhất còn vào được bằng mật khẩu khi bản cài đăng nhập qua nhà cung cấp danh tính. Dùng khi bên đó chết.
+Quản trị để dành, tạo bằng `siemctl user create -emergency`: loại người dùng duy nhất còn vào được bằng mật khẩu khi bản cài đăng nhập qua nhà cung cấp danh tính. Dùng khi bên đó chết; mỗi lần vào đều được báo ra các kênh.
 _Tránh_: break-glass, tài khoản quản trị (đó là tài khoản của `siemctl` ở kho)
 
 **Nội dung đi kèm**:

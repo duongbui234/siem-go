@@ -239,6 +239,22 @@ func TestWeb_Admin_Page(t *testing.T) {
 	}
 }
 
+// TestWeb_Admin_EmergencyAccount: tài khoản khẩn cấp được gọi tên trên trang, không có form đổi vai trò, nhưng vẫn khoá
+// được.
+func TestWeb_Admin_EmergencyAccount(t *testing.T) {
+	t.Parallel()
+	people := someone()
+	people.users = append(people.users, auth.User{ID: uuid.New(), Login: "khan-cap", Role: auth.RoleAdmin, Emergency: true, HasTOTP: true})
+	h, _ := newAdmin(t, adminPrincipal(), people, &fakeHistory{}, noChain{})
+	body := serve(h, request(t, http.MethodGet, "/admin", nil, signedIn)).Body.String()
+	if !strings.Contains(body, "khẩn cấp") || !strings.Contains(body, `action="/admin/users/khan-cap/disable"`) {
+		t.Errorf("trang thiếu nhãn khẩn cấp hay nút khoá")
+	}
+	if strings.Contains(body, `action="/admin/users/khan-cap/role"`) || !strings.Contains(body, `action="/admin/users/qt-1/role"`) {
+		t.Errorf("form đổi vai trò: tài khoản khẩn cấp không được có, người khác vẫn có")
+	}
+}
+
 // TestWeb_Admin_Forms: mỗi form gọi đúng việc với đúng giá trị rồi chuyển về /admin; form vai trò đòi chọn phạm vi
 // nguồn, không coi ô trống là "mọi nguồn".
 func TestWeb_Admin_Forms(t *testing.T) {
@@ -300,6 +316,7 @@ func TestWeb_Admin_Refusals(t *testing.T) {
 		auth.ErrBuiltinRole:   {http.StatusConflict, "dựng sẵn không sửa được"},
 		auth.ErrBadName:       {http.StatusUnprocessableEntity, "tên gồm a-z"},
 		auth.ErrUnknownSource: {http.StatusUnprocessableEntity, "nguồn không tồn tại"},
+		auth.ErrEmergency:     {http.StatusConflict, "tài khoản khẩn cấp"},
 		pgdb.ErrCommitUnknown: {http.StatusServiceUnavailable, "không biết đã ghi hay chưa"},
 		context.Canceled:      {http.StatusServiceUnavailable, "Tạm thời không tới được"},
 	} {

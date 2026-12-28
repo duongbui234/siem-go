@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 4: 3A.2, 3A.3 (phần ra ngoài), 3A.6 (TLS), 3A.7. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 46 tới 60 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 29/12/2026 (ticket 48):** mục 3.2 thêm đoạn "Khi viết mã".
+
 **Thay đổi 29/12/2026 (ticket 47):** mục 3.1 thêm đoạn "Khi viết mã".
 
 **Thay đổi 29/12/2026:** bản đầu.
@@ -145,6 +147,18 @@ Một người có tối đa 3 bước chờ; bước mới đẩy bước cũ n
 - Không tính vào "quản trị viên cuối": phải còn một quản trị thường đang bật.
 - **Mỗi lần vào** (sau mã hai lớp): trong cùng giao dịch tạo phiên, ghi dòng kiểm toán `auth.login` và xếp một tin vào `siem.outbox` cho mọi kênh, mức gấp. Xếp tin nằm trong một savepoint: nó hỏng thì ghi log lỗi, người vẫn vào được.
 - Một việc nền trong `jobs` mở sự cố (không gấp) khi tài khoản khẩn cấp đang bật mà 90 ngày chưa ai vào. Bật OIDC mà không có tài khoản khẩn cấp đang bật thì sự cố gấp.
+
+**Khi viết mã (ticket 48):**
+
+- **Hai ràng buộc, không phải một:** ngoài `role_id = 'admin'`, database còn đòi tài khoản khẩn cấp phải có khoá TOTP. Không có nó thì gỡ mã rồi đăng nhập là ai cầm mật khẩu gắn được mã của mình. Muốn đổi khoá thì tạo tài khoản khẩn cấp khác rồi khoá cái cũ.
+- **`jobs` đọc qua khung nhìn** `siem.emergency_accounts` (tên, đang khoá, lần vào gần nhất): `siem_app` không đọc được bảng người, và không được (T-05). Việc nền tên `emergency-check`, chạy mỗi giờ; chưa vào lần nào thì tính từ lúc tạo.
+- **Tin** dùng loại `issue` với `why = "event"` (mới): thân nói đó là chuyện một lần và chỉ sang `siemctl audit list`, không bảo mở danh sách sự cố. Khoá `emergency-login:<tên>`, mỗi lần vào một mã mới.
+- **Tin hỏng** thì dòng kiểm toán `auth.login` mang thêm `"alarm": "failed"` bên cạnh `"emergency": true`.
+- `auth` khai kiểu hàm `Alarm`, `app` nối vào trang đăng nhập; target `api` chỉ đọc khoá và phiên truyền `nil`.
+- `last_login_at` được ghi ở **mọi** lần đăng nhập, không chỉ tài khoản khẩn cấp.
+- Khoá sự cố `emergency-untried:<tên>` có dòng trong `docs/van-hanh/bao-dong.md` và kịch bản diễn tập `khan-cap-chua-thu`; sự cố gấp của ticket 52 cũng cần hai thứ đó (`TestAlarms_EveryOneCanFire`).
+- `siemctl` nhận cả `user create -emergency <tên>` lẫn `user create <tên> -emergency`; cần `SIEM_INSTALL_KEY` đúng của bản cài.
+- **Để lại cho ticket 52:** chặn nối OIDC (thêm vào `00039` ràng buộc `NOT emergency OR oidc_subject IS NULL`), và sự cố gấp khi bật OIDC mà không có tài khoản khẩn cấp đang bật.
 
 ### 3.3 TLS cho web và CA giới hạn tên (ticket 49)
 
@@ -437,7 +451,7 @@ Mỗi ticket thêm migration của mình, số đã chia trước để làm son
 | Migration | Ticket | Nội dung |
 |---|---|---|
 | `00036_dang_nhap_hai_lop` | 47 | `users.totp_secret`, `users.totp_last_step`, `sessions.mfa_at`, bảng `recovery_codes`, `login_steps` |
-| `00037_tai_khoan_khan_cap` | 48 | `users.emergency`, `users.last_login_at`, ràng buộc khẩn cấp là `admin` |
+| `00037_tai_khoan_khan_cap` | 48 | `users.emergency`, `users.last_login_at`, ràng buộc khẩn cấp là `admin` và có khoá TOTP, khung nhìn `emergency_accounts` cho `siem_app` |
 | `00038_chung_chi` | 50 | bảng `cert_status` |
 | `00039_oidc` | 51–53 | `users.oidc_issuer`, `oidc_subject` (duy nhất theo cặp), `oidc_refresh_token`, `oidc_refresh_at`, `login_steps.refresh_token`, bảng `oidc_flows` |
 | `00040_dia_chi_syslog` | 57, 58 | bảng `source_addresses`, `undeclared_senders`, `udp_counts` |
@@ -473,7 +487,13 @@ ALTER TABLE siem.users
     ADD COLUMN IF NOT EXISTS last_login_at timestamptz;
 ALTER TABLE siem.users DROP CONSTRAINT IF EXISTS users_emergency_is_admin;
 ALTER TABLE siem.users ADD CONSTRAINT users_emergency_is_admin CHECK (NOT emergency OR role_id = 'admin');
+ALTER TABLE siem.users DROP CONSTRAINT IF EXISTS users_emergency_has_totp;
+ALTER TABLE siem.users ADD CONSTRAINT users_emergency_has_totp CHECK (NOT emergency OR totp_secret IS NOT NULL);
 GRANT UPDATE (last_login_at) ON siem.users TO siem_api;
+CREATE OR REPLACE VIEW siem.emergency_accounts AS
+    SELECT login, disabled_at IS NOT NULL AS disabled, coalesce(last_login_at, created_at) AS last_tried
+    FROM siem.users WHERE emergency;
+GRANT SELECT ON siem.emergency_accounts TO siem_app;
 
 -- 00038
 CREATE TABLE IF NOT EXISTS siem.cert_status (

@@ -228,7 +228,9 @@ func spend(ctx context.Context, tx pgx.Tx, userID uuid.UUID, sealed []byte, c se
 }
 
 // CompleteLogin kiểm code cho bước chờ step (từ Login) và tạo phiên đã qua hai lớp. Mỗi lần gọi tính một lần thử cho
-// địa chỉ và cho tài khoản như một lần gõ mật khẩu, TRƯỚC khi kiểm; chỉ mã đúng mới xoá số đếm.
+// địa chỉ và cho tài khoản như một lần gõ mật khẩu, TRƯỚC khi kiểm; chỉ mã đúng mới xoá số đếm. Vào được thì ghi giờ
+// vào; là tài khoản khẩn cấp thì trong cùng giao dịch xếp thêm một tin gấp cho các kênh (emergency.go), và xếp không
+// được vẫn cho vào, kiểm toán ghi "alarm": "failed".
 //
 // Lỗi: ErrNoStep (làm lại từ mật khẩu), ErrDenied (mã sai, đã dùng, hay tài khoản đang phải chờ), ErrClockSkew (mã của
 // quá khứ; nó thoả ErrDenied), *ThrottledError, pgdb.ErrCommitUnknown (không biết đã vào chưa), hay lỗi của
@@ -284,9 +286,22 @@ func (a *Authenticator) CompleteLogin(ctx context.Context, step, code logging.Se
 		if err != nil {
 			return audit.Entry{}, err
 		}
+		var emergency bool
+		row := tx.QueryRow(ctx, "UPDATE siem.users SET last_login_at = now() WHERE user_id = $1 RETURNING emergency", account.id)
+		if err := row.Scan(&emergency); err != nil {
+			return audit.Entry{}, fmt.Errorf("record the login time: %w", err)
+		}
+		detail := map[string]any{"second_factor": second.kind()}
+		if emergency {
+			// Tin đi cùng giao dịch với phiên; không xếp được thì vẫn cho vào, và dòng kiểm toán nói điều đó (T-62).
+			detail["emergency"] = true
+			if err := a.raise(ctx, tx, EmergencyUse{Login: login, ClientIP: from.ClientIP}); err != nil {
+				detail["alarm"] = "failed"
+			}
+		}
 		return audit.Entry{
 			Actor: login, Action: "auth.login", Object: login, Result: audit.OK,
-			ClientIP: from.ClientIP, RequestID: from.RequestID, Detail: map[string]string{"second_factor": second.kind()},
+			ClientIP: from.ClientIP, RequestID: from.RequestID, Detail: detail,
 		}, nil
 	})
 	if err != nil {
@@ -394,12 +409,7 @@ func (a *Authenticator) Enrol(ctx context.Context, by Principal, sealed string, 
 				}
 				return audit.Entry{}, ErrDenied // vừa bị khoá, hay vừa đổi mật khẩu
 			}
-			hashes := make([][]byte, len(codes))
-			for i, c := range codes {
-				plain, _ := recoveryCode(c.Reveal())
-				sum := sha256.Sum256([]byte(plain))
-				hashes[i] = sum[:]
-			}
+			hashes := recoveryHashes(codes)
 			var batch pgx.Batch
 			batch.Queue("DELETE FROM siem.recovery_codes WHERE user_id = $1", account.id)
 			batch.Queue("INSERT INTO siem.recovery_codes (user_id, code_sha256) SELECT $1, unnest($2::bytea[])", account.id, hashes)
@@ -428,8 +438,8 @@ func (a *Authenticator) Enrol(ctx context.Context, by Principal, sealed string, 
 // Mọi phiên, bước chờ và mã khôi phục chết; by nhận một phiên mới CHƯA qua hai lớp, nên quản trị bị ép đăng ký lại ở
 // trang kế.
 //
-// Lỗi: ErrDenied, ErrClockSkew, ErrNotEnrolled, ErrCannotGrant, ErrBusy, *ThrottledError, pgdb.ErrCommitUnknown (không
-// biết đã gỡ chưa), hay lỗi của PostgreSQL.
+// Lỗi: ErrDenied, ErrClockSkew, ErrNotEnrolled, ErrCannotGrant, ErrEmergency, ErrBusy, *ThrottledError,
+// pgdb.ErrCommitUnknown (không biết đã gỡ chưa), hay lỗi của PostgreSQL.
 func (a *Authenticator) RemoveTOTP(ctx context.Context, by Principal, password, code logging.Secret, from Origin) (Session, error) {
 	switch {
 	case !by.Known() || by.KeyID != uuid.Nil || by.MustChangePassword:
@@ -484,14 +494,14 @@ func (a *Authenticator) RemoveTOTP(ctx context.Context, by Principal, password, 
 }
 
 // dropSecondFactor xoá khoá TOTP, mã khôi phục và bước chờ của người userID trong tx. Phiên do người gọi xử lý: gỡ ở
-// /me cấp phiên mới, gỡ bằng siemctl thì không.
+// /me cấp phiên mới, gỡ bằng siemctl thì không. Với tài khoản khẩn cấp database từ chối, và hàm trả ErrEmergency.
 func dropSecondFactor(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	var batch pgx.Batch
 	batch.Queue("UPDATE siem.users SET totp_secret = NULL, totp_last_step = NULL WHERE user_id = $1", userID)
 	batch.Queue("DELETE FROM siem.recovery_codes WHERE user_id = $1", userID)
 	batch.Queue("DELETE FROM siem.login_steps WHERE user_id = $1", userID)
 	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
-		return fmt.Errorf("remove the second factor: %w", err)
+		return fmt.Errorf("remove the second factor: %w", constraintError(err))
 	}
 	return nil
 }

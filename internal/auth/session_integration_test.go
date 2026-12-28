@@ -68,7 +68,7 @@ func newWorld(t *testing.T) world {
 	}
 	t.Cleanup(api.Close)
 	folder := audit.NewFolder(audit.Writer(api), slog.New(slog.DiscardHandler))
-	return world{store: store, admin: admin, api: api, authn: auth.NewAuthenticator(api, folder, installKey(t))}
+	return world{store: store, admin: admin, api: api, authn: auth.NewAuthenticator(api, folder, installKey(t), nil)}
 }
 
 // origin là nơi đến của các yêu cầu trong bài.

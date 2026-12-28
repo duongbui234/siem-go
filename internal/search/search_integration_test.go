@@ -74,7 +74,7 @@ func newWorld(t *testing.T, edit ...func(*search.Config)) *world {
 	t.Cleanup(pool.Close)
 	w := &world{admin: admin, dsn: dsn, pool: pool, db: chtest.Database(t)}
 	// Câu tìm chỉ hỏi Current, không đụng khoá TOTP, nên khoá bản cài để trống.
-	w.owners = auth.NewAuthenticator(pool, audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler)), secretbox.Key{})
+	w.owners = auth.NewAuthenticator(pool, audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler)), secretbox.Key{}, nil)
 	kept := openEvents(t, chtest.Config(w.db, "siem_search"))
 	w.cfg = search.Config{
 		DB: pool, Store: query.Store{Scanner: kept, Aggregator: kept}, Lookup: kept, Owners: w.owners, Progress: chquery.WithProgress,

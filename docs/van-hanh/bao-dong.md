@@ -58,6 +58,14 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | `restore-verify-late` | Gấp | Hơn tám ngày chưa lần khôi phục thử nào đạt, nên chưa biết bản sao lưu dùng được không | `journalctl -u siem-go-restore-verify`; `siemctl restore verify` | Tắt hẹn giờ của khôi phục thử tám ngày |
 | `kit-unchecked` | Nhẹ | Phiếu khôi phục chưa kiểm, đã quá 90 ngày, hay thiếu một mục mới | `siemctl backup kit`, rồi `siemctl backup kit check` | Bản cài mới, chưa gõ `kit check` |
 
+## Đăng nhập
+
+| Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
+|---|---|---|---|---|
+| `emergency-untried:` | Nhẹ | Một tài khoản khẩn cấp đang bật mà 90 ngày chưa ai đăng nhập, nên chưa biết lúc cần nó có vào được không | Lấy bộ đã cất và đăng nhập một lần ở web. Mất bộ đó thì tạo tài khoản khẩn cấp mới rồi `siemctl user disable` cái cũ | Trên lab: ghi lùi `created_at` của một tài khoản khẩn cấp chưa vào lần nào |
+
+Mỗi lần **đăng nhập** bằng tài khoản khẩn cấp còn gửi một tin gấp, "tài khoản khẩn cấp … vừa đăng nhập từ …". Đó không phải sự cố: không có gì mở hay đóng, nên không có dòng trong bảng. Không ai trong nhóm vừa làm việc đó thì coi như tài khoản đã lộ: `siemctl user disable`, rồi `siemctl audit list`.
+
 ## Chính việc canh
 
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
@@ -74,6 +82,8 @@ Hai chuyện không nằm trong bảng, vì siem-go không báo được chúng:
 Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-doan-2.md#7-bài-thử-để-thoát-giai-đoạn) đã chạy: cả 28 khoá có lúc đó, mỗi khoá có ít nhất một thư thật qua Gmail, từ các bản cài tạm trên lab (`make alarm-drill` kèm `SIEM_DRILL_MAIL`). Cả lượt 16 phút, 28 sự cố thành tin ([bản ghi của lượt đó](../nghien-cuu/2026-12-27-dien-tap-bao-dong.md)). Cùng đêm bài được sửa theo rà soát mã, chủ yếu bỏ chờ quãng cố định và kiểm chặt hơn, rồi chạy lại với máy nhận giả: 28/28 khoá, 28 sự cố thành tin. 5 sự cố đi kèm một nguyên nhân (luật trễ, việc nền trễ) không thành tin trong lúc bài còn chạy.
 
 `reconcile-late` thêm sau lượt đó và có thư thật riêng cùng đêm (7 phút 5 giây).
+
+`emergency-untried:` thêm ngày 29/12/2026: mới chạy kịch bản diễn tập với máy nhận giả, **chưa có thư thật**. Bài ghi thẳng một tài khoản tạo 100 ngày trước, vì chờ thật mất ba tháng.
 
 Điều các lượt đó **chưa** chứng minh:
 

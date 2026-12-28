@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // G505: RFC 6238 và mọi ứng dụng điện thoại dùng HMAC-SHA1; đụng độ của SHA-1 không đụng tới HMAC
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
@@ -129,4 +130,16 @@ func recoveryCode(typed string) (plain string, ok bool) {
 		return "", false
 	}
 	return plain, true
+}
+
+// recoveryHashes trả băm SHA-256 của các mã do newRecoveryCodes sinh, đúng thứ được cất ở bảng và đem tra lúc đăng
+// nhập. Mã là 50 bit ngẫu nhiên của máy, không phải thứ người chọn, nên không cần phép băm chậm.
+func recoveryHashes(codes []logging.Secret) [][]byte {
+	hashes := make([][]byte, len(codes))
+	for i, c := range codes {
+		plain, _ := recoveryCode(c.Reveal())
+		sum := sha256.Sum256([]byte(plain))
+		hashes[i] = sum[:]
+	}
+	return hashes
 }

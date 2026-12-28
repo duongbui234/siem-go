@@ -97,6 +97,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl role update <name> [-like viewer|analyst] [-source <name>]... [-all-sources]
        siemctl role list
        siemctl user create <name> -role <role> [-password-stdin]
+       siemctl user create -emergency <name>
        siemctl user password <name> [-password-stdin]
        siemctl user role <name> <role>
        siemctl user disable|enable|unlock|mfa-remove <name>

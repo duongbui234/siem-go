@@ -77,6 +77,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"ban-luu-tre":         (*drill).archiveLate,
 			"sao-luu-tre":         (*drill).backupsLate,
 			"kenh-hong":           (*drill).channelDown,
+			"khan-cap-chua-thu":   (*drill).emergencyUntried,
 		},
 		"disk": {"o-dia-sap-het": (*drill).diskLow},
 		"wal":  {"wal-va-phieu": (*drill).walLateAndKit},
@@ -832,6 +833,17 @@ func (d *drill) channelDown() {
 		d.t.Logf("notify test hong (phải hỏng): %v", err)
 	}
 	d.waitSent(15*time.Minute, "channel-down:hong")
+}
+
+// emergencyUntried: tài khoản khẩn cấp đã tạo mà quá 90 ngày chưa ai đăng nhập thử. Bài ghi thẳng một tài khoản tạo 100
+// ngày trước: đây là giả mốc thời gian, vì chờ thật mất ba tháng. Mật khẩu không cần thật, vì việc nhắc chỉ đọc tên, giờ
+// tạo và giờ vào gần nhất.
+func (d *drill) emergencyUntried() {
+	d.t.Helper()
+	d.exec(`INSERT INTO siem.users (user_id, login, role_id, totp_secret, emergency, created_at)
+		VALUES (gen_random_uuid(), 'khan-cap', 'admin', '\x00', true, now() - interval '100 days')`)
+	d.run("jobs", nil)
+	d.waitSent(15*time.Minute, "emergency-untried:")
 }
 
 // diskLow: ClickHouse của nhóm này có ổ nhỏ hơn 15 GB, nên lượt đo đầu tiên đã thấy.

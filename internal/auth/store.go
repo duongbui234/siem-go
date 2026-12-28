@@ -63,6 +63,7 @@ type User struct {
 	MustChangePassword bool
 	PasswordExpiresAt  time.Time
 	HasTOTP            bool // đã đăng ký mã hai lớp
+	Emergency          bool // tài khoản khẩn cấp (emergency.go)
 	// NoSecondFactor là người này, ở lượt này, chưa có lớp thứ hai nào: không có mã TOTP và phiên cũng không qua lớp
 	// hai ở nơi khác. Chỉ chỗ dựng Principal từ phiên hay khoá đặt; UserPrincipal dùng nó.
 	NoSecondFactor bool
@@ -280,7 +281,7 @@ func (s *Store) User(ctx context.Context, login string) (User, error) {
 
 // selectUsers là phần chung của Users và User; scanUser đọc đúng thứ tự cột này. Không có password_hash.
 const selectUsers = `SELECT user_id, login, role_id, disabled_at IS NOT NULL, failed_logins, retry_at, created_at,
-    must_change_password, password_expires_at, totp_secret IS NOT NULL FROM siem.users`
+    must_change_password, password_expires_at, totp_secret IS NOT NULL, emergency FROM siem.users`
 
 // scanUser đọc một dòng của selectUsers.
 func scanUser(row pgx.CollectableRow) (User, error) {
@@ -288,7 +289,7 @@ func scanUser(row pgx.CollectableRow) (User, error) {
 		u              User
 		retry, expires *time.Time
 	)
-	if err := row.Scan(&u.ID, &u.Login, &u.Role, &u.Disabled, &u.FailedLogins, &retry, &u.CreatedAt, &u.MustChangePassword, &expires, &u.HasTOTP); err != nil {
+	if err := row.Scan(&u.ID, &u.Login, &u.Role, &u.Disabled, &u.FailedLogins, &retry, &u.CreatedAt, &u.MustChangePassword, &expires, &u.HasTOTP, &u.Emergency); err != nil {
 		return User{}, err
 	}
 	if retry != nil {
@@ -336,7 +337,7 @@ func (s *Store) SetPassword(ctx context.Context, login string, hash PasswordHash
 }
 
 // SetRole đổi vai trò của login, trả vai trò cũ; previous bằng role nghĩa là không đổi gì. Lỗi: ErrNotFound,
-// ErrUnknownRole, ErrLastAdmin.
+// ErrUnknownRole, ErrLastAdmin, ErrEmergency (tài khoản khẩn cấp luôn là admin; database giữ điều đó).
 func (s *Store) SetRole(ctx context.Context, login, role string) (previous string, err error) {
 	err = s.keepAnAdmin(ctx, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx, "SELECT role_id FROM siem.users WHERE login = $1 FOR UPDATE", login)
@@ -386,7 +387,7 @@ func (s *Store) SetDisabled(ctx context.Context, login string, disabled bool) (c
 
 // RemoveTOTP gỡ mã hai lớp của login, cho người mất điện thoại (siemctl user mfa-remove): xoá khoá, mã khôi phục, bước
 // chờ và mọi phiên. changed false là người đó không có mã. Quản trị sẽ bị ép đăng ký lại ở lần đăng nhập tới. Lỗi
-// ErrNotFound.
+// ErrNotFound, ErrEmergency (tài khoản khẩn cấp không gỡ được mã: tạo tài khoản khác rồi khoá cái này).
 func (s *Store) RemoveTOTP(ctx context.Context, login string) (changed bool, err error) {
 	err = s.transact(ctx, func(tx pgx.Tx) error {
 		var (
@@ -434,14 +435,15 @@ func (s *Store) Unlock(ctx context.Context, login string) (changed bool, err err
 }
 
 // keepAnAdmin chạy change trong một giao dịch và từ chối (ErrLastAdmin, không ghi gì) nếu sau nó không còn quản trị
-// nào dùng được, trong khi trước đó có (ca nano số 17).
+// nào dùng được, trong khi trước đó có (ca nano số 17). Tài khoản khẩn cấp không được tính: nó là đường dự phòng, và một
+// bản cài chỉ còn nó là đã mất người quản trị.
 //
 // Câu đầu khoá mọi dòng quản trị đang dùng được, theo cùng một thứ tự nên không khoá chéo nhau. Hai quản trị khoá
 // nhau cùng lúc: người sau đứng chờ ở câu đó, rồi câu đếm lại (một câu mới, nên thấy điều người trước đã COMMIT) ra 0.
 // Chỉ đếm mà không khoá thì cả hai cùng thấy còn một người khác và cùng làm.
 func (s *Store) keepAnAdmin(ctx context.Context, change func(tx pgx.Tx) error) error {
 	return s.transact(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, "SELECT user_id FROM siem.users WHERE role_id = $1 AND disabled_at IS NULL ORDER BY user_id FOR UPDATE", RoleAdmin)
+		tag, err := tx.Exec(ctx, "SELECT user_id FROM siem.users WHERE role_id = $1 AND disabled_at IS NULL AND NOT emergency ORDER BY user_id FOR UPDATE", RoleAdmin)
 		if err != nil {
 			return fmt.Errorf("lock admins: %w", err)
 		}
@@ -452,7 +454,7 @@ func (s *Store) keepAnAdmin(ctx context.Context, change func(tx pgx.Tx) error) e
 			return nil // chưa từng có quản trị: không có gì để giữ
 		}
 		var left int
-		row := tx.QueryRow(ctx, "SELECT count(*) FROM siem.users WHERE role_id = $1 AND disabled_at IS NULL", RoleAdmin)
+		row := tx.QueryRow(ctx, "SELECT count(*) FROM siem.users WHERE role_id = $1 AND disabled_at IS NULL AND NOT emergency", RoleAdmin)
 		if err := row.Scan(&left); err != nil {
 			return fmt.Errorf("count admins: %w", err)
 		}
@@ -496,6 +498,8 @@ func constraintError(err error) error {
 		return ErrBadName
 	case "users_role_id_fkey":
 		return ErrUnknownRole
+	case "users_emergency_is_admin", "users_emergency_has_totp":
+		return ErrEmergency
 	}
 	return err
 }

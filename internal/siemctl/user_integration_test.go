@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/siemctl"
 )
@@ -223,5 +225,104 @@ func TestUserCommands_MFARemove(t *testing.T) {
 	}
 	if _, _, err := b.run(t, no, "user mfa-remove khong-co"); err == nil || !strings.Contains(err.Error(), "no such user") {
 		t.Errorf("tên lạ: %v", err)
+	}
+}
+
+// TestUserCommands_Emergency_T62: `user create -emergency` cần khoá bản cài, in mật khẩu, khoá TOTP, địa chỉ otpauth và
+// mười mã khôi phục đúng một lần ra stdout, và bộ đó dùng được; không nhận -role hay -password-stdin; các lệnh làm hỏng
+// hình dạng của tài khoản (đổi vai trò, gỡ mã, tạo khoá) bị từ chối với lời nói được.
+func TestUserCommands_Emergency_T62(t *testing.T) {
+	t.Parallel()
+	pg := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, pg)
+	b := userBench{env: sourceEnv(pg), conn: connectPostgres(t, pg)}
+	no := siemctl.Stdin{}
+
+	if _, _, err := b.run(t, no, "user create -emergency khan-cap"); err == nil || !strings.Contains(err.Error(), "SIEM_INSTALL_KEY") {
+		t.Fatalf("thiếu khoá bản cài: %v", err)
+	}
+	raw := secretbox.NewKey()
+	key, err := secretbox.ParseKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := install.BindKey(t.Context(), b.conn, identity.ID, key); err != nil {
+		t.Fatal(err)
+	}
+	b.env = append(b.env, "SIEM_INSTALL_KEY="+raw.Reveal())
+	for command, want := range map[string]string{
+		"user create -emergency khan-cap -role viewer":    "-role",
+		"user create -emergency khan-cap -password-stdin": "-password-stdin",
+		"user create -emergency":                          "usage",
+		"user create -emergency 9x":                       "name not accepted",
+		"user password khan-cap -emergency":               "not defined",
+	} {
+		_, _, err := b.run(t, no, command)
+		if _, usage := errors.AsType[*siemctl.UsageError](err); !usage || !strings.Contains(err.Error(), want) {
+			t.Errorf("siemctl %s: %v, muốn lỗi dùng sai chứa %q", command, err, want)
+		}
+	}
+	var people int
+	if err := b.conn.QueryRow(t.Context(), "SELECT count(*) FROM siem.users").Scan(&people); err != nil || people != 0 {
+		t.Fatalf("lệnh hỏng đã tạo %d người, %v", people, err)
+	}
+
+	out, errOut, err := b.run(t, no, "user create -emergency Khan-Cap")
+	if err != nil {
+		t.Fatalf("tạo: %v\n%s", err, errOut)
+	}
+	field := func(label string) string {
+		t.Helper()
+		for line := range strings.Lines(out) {
+			if rest, ok := strings.CutPrefix(line, label+":"); ok {
+				return strings.TrimSpace(rest)
+			}
+		}
+		t.Fatalf("đầu ra không có dòng %q:\n%s", label, out)
+		return ""
+	}
+	password, totp := field("password"), field("totp key")
+	if field("login") != "khan-cap" || len(password) != auth.EmergencyPasswordLen || !b.passwordMatches(t, "khan-cap", password) {
+		t.Errorf("đầu ra không đúng tên hay mật khẩu:\n%s", out)
+	}
+	if url := field("totp url"); !strings.HasPrefix(url, "otpauth://totp/") || !strings.Contains(url, "secret="+totp) {
+		t.Errorf("địa chỉ otpauth = %q", url)
+	}
+	_, codes, found := strings.Cut(out, "recovery codes:\n")
+	if !found || len(strings.Fields(codes)) != auth.RecoveryCodes {
+		t.Errorf("mã khôi phục trong đầu ra:\n%s", out)
+	}
+	for _, secret := range []string{password, totp} {
+		if strings.Contains(errOut, secret) {
+			t.Error("bí mật ra stderr")
+		}
+	}
+	var audited string
+	if err := b.conn.QueryRow(t.Context(), "SELECT detail FROM siem.audit_log WHERE action = 'user.create' AND object = 'khan-cap'").Scan(&audited); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(audited, `"emergency"`) || strings.Contains(audited, password) || strings.Contains(audited, totp) {
+		t.Errorf("chi tiết kiểm toán = %s", audited)
+	}
+	// Trùng tên: không in bộ mới.
+	if out, _, err := b.run(t, no, "user create -emergency khan-cap"); err == nil || !strings.Contains(err.Error(), "already exists") || out != "" {
+		t.Errorf("tạo lần hai: %q %v", out, err)
+	}
+
+	if list := strings.Join(strings.Fields(b.ok(t, no, "user list")), " "); !strings.Contains(list, "khan-cap admin active, emergency 0 ") {
+		t.Errorf("user list: %s", list)
+	}
+	for command, want := range map[string]string{
+		"user role khan-cap viewer": "always an admin",
+		"user mfa-remove khan-cap":  "create another emergency account",
+		"apikey create cua-sau -user khan-cap -perm alerts.read -expires-in 1d": "cannot have API keys",
+	} {
+		if _, _, err := b.run(t, no, command); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("siemctl %s: %v, muốn chứa %q", command, err, want)
+		}
+	}
+	b.ok(t, no, "user disable khan-cap")
+	if list := strings.Join(strings.Fields(b.ok(t, no, "user list")), " "); !strings.Contains(list, "khan-cap admin disabled, emergency 0 ") {
+		t.Errorf("user list sau khi khoá: %s", list)
 	}
 }

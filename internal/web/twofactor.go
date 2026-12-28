@@ -286,6 +286,8 @@ func (s *Site) removeTOTP(w http.ResponseWriter, r *http.Request, who auth.Princ
 		http.Redirect(w, r, "/me?mfa=removed", http.StatusSeeOther)
 	case errors.Is(err, auth.ErrNotEnrolled), errors.Is(err, auth.ErrCannotGrant):
 		http.Redirect(w, r, "/me", http.StatusSeeOther)
+	case errors.Is(err, auth.ErrEmergency):
+		refused(http.StatusConflict, "tài khoản khẩn cấp không gỡ được mã hai lớp. Muốn đổi khoá thì tạo tài khoản khẩn cấp khác bằng siemctl rồi khoá cái này.")
 	case errors.Is(err, auth.ErrClockSkew):
 		refused(http.StatusUnprocessableEntity, skewMessage)
 	case errors.Is(err, auth.ErrDenied):

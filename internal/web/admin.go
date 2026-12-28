@@ -57,6 +57,7 @@ type adminData struct {
 type userRow struct {
 	Login, Role, Status, Created string
 	Disabled                     bool
+	Emergency                    bool // tài khoản khẩn cấp: gắn nhãn, không có form đổi vai trò
 }
 
 // roleRow là một dòng vai trò.
@@ -115,7 +116,7 @@ func (s *Site) adminPage(w http.ResponseWriter, r *http.Request, who auth.Princi
 	data := adminData{Notice: notice, Keys: keyRows(keys, zone, now)}
 	for _, u := range users {
 		data.Users = append(data.Users, userRow{
-			Login: u.Login, Role: u.Role, Disabled: u.Disabled, Status: userStatus(u, zone, now),
+			Login: u.Login, Role: u.Role, Disabled: u.Disabled, Emergency: u.Emergency, Status: userStatus(u, zone, now),
 			Created: localtime.Format(u.CreatedAt, zone),
 		})
 	}
@@ -335,6 +336,7 @@ func peopleProblem(err error) (status int, notice string, ok bool) {
 		{auth.ErrNotFound, http.StatusNotFound, "không có người hay khoá đó."},
 		{auth.ErrUnknownRole, http.StatusUnprocessableEntity, "không có vai trò đó; vai trò mới giống viewer hoặc analyst."},
 		{auth.ErrBuiltinRole, http.StatusConflict, "vai trò dựng sẵn không sửa được."},
+		{auth.ErrEmergency, http.StatusConflict, "tài khoản khẩn cấp luôn là quản trị, luôn có mã hai lớp và không có khoá API."},
 		{auth.ErrBadName, http.StatusUnprocessableEntity, "tên gồm a-z, 0-9 và dấu . _ -, bắt đầu bằng chữ cái; tên người và khoá 2 tới 64 ký tự, tên vai trò 2 tới 32."},
 		{auth.ErrUnknownSource, http.StatusUnprocessableEntity, "có nguồn không tồn tại."},
 		{auth.ErrTooManySources, http.StatusUnprocessableEntity, "quá nhiều nguồn cho một vai trò."},

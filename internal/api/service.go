@@ -181,7 +181,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		log: log, addr: cfg.ListenAddr, pool: pool, install: cfg.Install,
 		denials: audit.NewFolder(audit.Writer(pool), log),
 	}
-	s.keys = auth.NewAuthenticator(pool, s.denials, installKey)
+	s.keys = auth.NewAuthenticator(pool, s.denials, installKey, nil) // REST không cho ai đăng nhập
 
 	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "siem_alert_api_request_seconds",

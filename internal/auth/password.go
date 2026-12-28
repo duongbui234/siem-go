@@ -70,9 +70,12 @@ func (PasswordHash) GoString() string { return "[password hash]" }
 // firstPassword sinh mật khẩu đầu tiên cho login: 20 ký tự A-Z và 2-7, không có ký tự dễ nhầm khi đọc cho nhau nghe.
 // Máy chủ sinh chứ người tạo không tự đặt, nên không ra mật khẩu yếu. Sinh lại khi trúng luật, ví dụ chứa tên đăng
 // nhập hai ký tự.
-func firstPassword(login string) logging.Secret {
+func firstPassword(login string) logging.Secret { return randomPassword(login, FirstPasswordLen) }
+
+// randomPassword sinh mật khẩu n ký tự (tối đa 26) cho login, cùng bảng chữ và cùng cách sinh lại như firstPassword.
+func randomPassword(login string, n int) logging.Secret {
 	for {
-		password := logging.Secret(rand.Text()[:FirstPasswordLen])
+		password := logging.Secret(rand.Text()[:n])
 		if CheckPassword(login, password) == nil {
 			return password
 		}
