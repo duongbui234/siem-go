@@ -192,11 +192,12 @@ func countRows(t *testing.T) (context.Context, *atomic.Uint64) {
 	return chquery.WithProgress(t.Context(), func(rows, _ uint64) { read.Add(rows) }), read
 }
 
-// wantFewRows đòi kho đã đọc không quá hai granule: những giờ cần đọc nằm gọn trong đó. Thiếu điều kiện toStartOfHour
-// thì kho đọc hơn 50.000 dòng.
+// wantFewRows đòi kho đã đọc không quá ba granule: những giờ cần đọc nằm gọn trong hai, và câu "ORDER BY … LIMIT 1"
+// còn đọc lại một granule khi lấy các cột còn lại (lazy materialization của ClickHouse). Giờ nào rơi vào mấy granule
+// tuỳ giờ trong ngày lúc chạy, nên trần hai từng đỏ theo giờ. Thiếu điều kiện toStartOfHour thì kho đọc hơn 50.000 dòng.
 func wantFewRows(t *testing.T, read uint64) {
 	t.Helper()
-	if read == 0 || read > 2*8192 {
+	if read == 0 || read > 3*8192 {
 		t.Errorf("kho đọc %d trong %d dòng", read, hourCount*perHour)
 	}
 }
