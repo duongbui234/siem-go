@@ -145,10 +145,11 @@ func TestRuleFile_Step_TD15(t *testing.T) {
 			t.Errorf("Step = %v, %v; muốn %v, từ tệp\n%s", r.Step, err, tc.want, tc.data)
 		}
 	}
-	for _, line := range []string{"step: 29s", "step: 5m1s", "step: 0", "step: -1m", "step: 30500ms", "step: 60", "step: x"} {
+	// 2m không chia hết 5m: cửa sổ canh theo epoch sẽ phủ lệch.
+	for _, line := range []string{"step: 29s", "step: 5m1s", "step: 2m", "step: 0", "step: -1m", "step: 30500ms", "step: 60", "step: x"} {
 		rejects(t, validRule+line+"\n", "x.yaml:13: step:")
 	}
-	rejects(t, "step: 10m\n"+validRule, "x.yaml:1: step:", "from a tenth of window (30s) to window (5m0s)")
+	rejects(t, "step: 10m\n"+validRule, "x.yaml:1: step:", "must divide window (5m0s) evenly and be at least a tenth of it (30s)")
 }
 
 // TestRuleFile_OptionalKeys_Bad: giá trị sai của khoá tuỳ chọn bị từ chối, nêu đúng dòng và khoá.

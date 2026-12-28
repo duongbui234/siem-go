@@ -63,7 +63,7 @@ type Rule struct {
 	Mode     Mode          // khoá mode, bắt buộc trong tệp; luật đọc từ bảng lấy cột siem.rules.mode
 	Every    time.Duration // cách bao lâu chạy một lần
 	Window   time.Duration // độ rộng cửa sổ đếm, số giây chẵn
-	// Step là khoảng giữa đầu hai cửa sổ liền nhau, từ Window/10 tới Window; mặc định Window/2. Nhỏ hơn Window thì các cửa
+	// Step là khoảng giữa đầu hai cửa sổ liền nhau, ước của Window và từ Window/10 tới Window; mặc định Window/2. Nhỏ hơn Window thì các cửa
 	// sổ gối nhau và mọi đợt dài không quá Window−Step nằm trọn trong một cửa sổ (TD-15), giá là mỗi sự kiện được tính
 	// Window/Step lần.
 	Step   time.Duration
@@ -296,8 +296,8 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 	case r.Window == 0: // cửa sổ sai hay thiếu đã được báo
 	case seen["step"] == 0:
 		r.Step = r.Window / 2
-	case r.Step != 0 && (r.Step < r.Window/10 || r.Step > r.Window):
-		fail(seen["step"], "step", fmt.Errorf("must be from a tenth of window (%s) to window (%s)", r.Window/10, r.Window))
+	case r.Step != 0 && (r.Step < r.Window/10 || r.Step > r.Window || r.Window%r.Step != 0):
+		fail(seen["step"], "step", fmt.Errorf("must divide window (%s) evenly and be at least a tenth of it (%s)", r.Window, r.Window/10))
 	}
 	if tests != nil && samples {
 		runSamples(tests, r.Plan, func(line int, err error) { fail(line, "tests", err) })
@@ -447,7 +447,7 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 	case "step":
 		d, err := time.ParseDuration(s)
 		if err != nil || d < time.Second || d%time.Second != 0 {
-			return errors.New(`must be a duration in whole seconds, from a tenth of window to window, such as "1m"`)
+			return errors.New(`must be a duration in whole seconds that divides window, at least a tenth of it, such as "1m"`)
 		}
 		r.Step = d
 	case "cooldown":
