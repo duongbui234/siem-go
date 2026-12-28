@@ -98,6 +98,9 @@ func (t *translator) sources(s query.Sources) string {
 	const finding = "source_id = '" + query.FindingsSource + "'"
 	const other = "source_id != '" + query.FindingsSource + "'"
 	if only {
+		if s.SkipsFindings() {
+			return "(source_id IN " + list + " AND " + other + ")"
+		}
 		return "((source_id IN " + list + " AND " + other + ") OR (" + finding +
 			" AND notEmpty(origin_source_ids) AND hasAll(" + list + ", origin_source_ids)))"
 	}

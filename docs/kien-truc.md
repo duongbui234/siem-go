@@ -167,7 +167,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `content` | Luật, parser, dashboard, bảng tra nhúng trong binary: đọc, kiểm, nhập, không đè bản sao của người dùng | mới (03) |
 | `sigma` | Dịch luật Sigma sang truy vấn, kèm lý do khi không dịch được | mới (03) |
 | `dashboard` | Ô, trang, hình SVG, độ phủ ATT&CK. Mỗi ô là một truy vấn, không có đường đọc riêng | mới (03) |
-| `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn. Chỉ nó viết SQL lên ba bảng `searches`   | có          |
+| `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |
 | `auth`      | Người dùng, vai trò, mật khẩu, phiên đăng nhập; OIDC, MFA thêm ở đợt 4                                  | có |
 | `audit`     | Bản ghi kiểm toán chỉ thêm, móc chuỗi băm; mọi thao tác đổi dữ liệu ghi một dòng cùng giao dịch; lần bị từ chối được ghi có trần | có |
 | `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST | có          |

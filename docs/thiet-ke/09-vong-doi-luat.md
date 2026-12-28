@@ -310,14 +310,22 @@ Câu này rộng hơn cần thiết; `alert.Decide` (hàm thuần, `internal/ale
 
 ### 3.7 Thử trên dữ liệu cũ (ticket 37)
 
-`POST /v1/rules/{id}/test` với `{"days": 1..30, "source": "<YAML tuỳ chọn, chưa lưu>"}` tạo một câu tìm loại `backtest` (`searches.kind`, `params`). Nó đi qua hàng chờ, tiến độ, huỷ, hạn giữ kết quả và trần của `internal/search`, đọc bằng `siem_search`, trong phạm vi nguồn của người bấm. `search` không import `detect`: nó khai một hàm, `app` nối hàm của `detect` vào.
+`POST /v1/rules/{id}/test` với `{"days": 1..30, "source": "<YAML tuỳ chọn, chưa lưu>"}` tạo một câu tìm loại `backtest` (`searches.kind`, `params`) và trả 202 cùng `search_id`, như `POST /v1/searches`. Nó đi qua hàng chờ, tiến độ, huỷ, hạn giữ kết quả và trần của `internal/search`, đọc bằng `siem_search`, trong phạm vi nguồn của người bấm, bỏ tín hiệu như `jobs`. `search` không import `detect`: nó khai `BacktestFunc`, `app` nối `detect.Backtester.Run` vào.
 
-1. Hỏi một lần mọi bước có sự kiện khớp trong cả khoảng.
-2. Tính cửa sổ **từng ngày, ngày mới nhất trước**, bằng đúng hàm tính cửa sổ của `jobs`; giữ các lần khớp trong bộ nhớ (≤ 200.000).
-3. Hết 5 phút hay chạm trần thì dừng ở ranh giới ngày và ghi `partial`.
-4. Chạy ngoại lệ **đang bật lúc bấm** và hàm quyết định mục 3.6 theo thời gian tăng dần trên phần đã tính. Nhờ vậy phần đã phủ ra đúng như chạy thật bắt đầu từ ngày cũ nhất trong phần đó.
+- **Tệp được thử.** Không gửi `source` thì thử bản đang lưu, đọc như `jobs` đọc. Gửi thì tệp được kiểm như lúc lưu (400 `invalid-rule` kèm dòng và khoá), id trong tệp phải đúng `{id}`; luật chưa lưu cũng thử được. Chế độ và phiên bản ghi trong tệp không có tác dụng.
+- **Câu nhắc** (đi cùng kết quả, không chặn): luật "ít hơn N" không thấy máy im hẳn; luật đang lưu ở `record` dưới 7 ngày.
+- **Khoảng thử** là từ 0 giờ của ngày cách đây `days - 1` ngày tới lúc bấm, chia ngày theo múi giờ của người bấm.
 
-Kết quả mỗi ngày một dòng: `day`, `signals`, `entities`, `suppressed`, `alerts`. Không ghi tín hiệu, cảnh báo, tin hay số lần chặn. Luật mới ở `record` dưới 7 ngày thì trang nhắc, không chặn.
+Cách tính:
+
+1. Hỏi một lần mọi bước có sự kiện khớp trong cả khoảng, rồi suy ra các cửa sổ (cùng hàm `covering` với `jobs`). Cửa sổ bắt đầu trước khoảng thử không tính; luật "ít hơn N" chỉ tính cửa sổ đã đóng và đã chờ đủ `wait` lúc bấm.
+2. Tính cửa sổ **từng ngày, ngày mới nhất trước**, mỗi lần một cửa sổ bằng đúng hàm tính cửa sổ của `jobs`, nên trần một lần chạy (2.000 lần khớp, 1 triệu dòng) áp cho từng cửa sổ. Giữ trong bộ nhớ một lần khớp cho mỗi thực thể của mỗi cửa sổ (≤ 200.000); tín hiệu của luật từng sự kiện chỉ được đếm, không giữ.
+3. Hết 5 phút (cờ `backtest-time`), giữ đủ số lần khớp hay một câu chạm trần của kho (cờ `backtest-cap`) thì bỏ cả ngày đang dở và trả những ngày đã xong, `partial`. Chưa xong ngày nào mà chạm trần của kho thì câu `failed`. Cửa sổ quá trần một lần chạy: ngày đó vẫn có, kèm cờ `backtest-limit`, số là số tối thiểu. Kho đang quá số câu thì chờ 500 ms rồi hỏi lại.
+4. Chạy ngoại lệ **đang bật lúc bấm** và hàm quyết định mục 3.6 theo thời gian tăng dần trên phần đã tính. Nhờ vậy phần đã phủ ra đúng như chạy thật bắt đầu từ ngày cũ nhất trong phần đó (`TestBacktest_SameAsLive`). Không ai đóng cảnh báo giả định, nên chúng chỉ gộp theo thời gian nguội; `mode_since` không áp.
+
+Kết quả mỗi ngày một dòng, cũ trước, cả ngày không khớp gì: `day`, `signals`, `entities`, `suppressed`, `alerts`. Cảnh báo đếm vào ngày của cửa sổ tạo ra nó. Không ghi tín hiệu, cảnh báo, tin hay số lần chặn. `GET /v1/searches/{id}` trả thêm `kind: "backtest"`; lần thử không nằm trong danh sách câu gần đây. Kiểm toán là một dòng `events.search` mang `kind`, `rule`, `days`, câu của luật và khoảng giờ.
+
+`internal/search` cho một lần thử chạy tối đa 6 phút (hơn 5 phút của bộ tính, để phần đã xong kịp trả về), và nó chiếm một chỗ chạy như mọi câu tìm.
 
 ### 3.8 Sức khoẻ của luật (ticket 38)
 
@@ -513,7 +521,7 @@ ClickHouse, migration `0007`: `ALTER TABLE ${db}.events ADD COLUMN IF NOT EXISTS
 | Ngoại lệ đang bật | 1.000 | 409 khi tạo |
 | Điều kiện / lý do | 4 KiB / 3–500 ký tự | 400 |
 | Hạn ngoại lệ | 366 ngày | 400 |
-| Thử trên dữ liệu cũ | 30 ngày, 5 phút, 200.000 lần khớp | 400, `partial` |
+| Thử trên dữ liệu cũ | 30 ngày, 5 phút, 200.000 lần khớp (thực thể × cửa sổ) | 400, `partial` |
 | `rule_signals` | 8 ngày | `jobs` xoá |
 
 Một lần chạy `do-mat-khau` ở 1.000 sự kiện mỗi giây khoảng 1 giây (mục 3.0). Tối đa 4 luật chạy cùng lúc, nên 200 luật cỡ đó chu kỳ 1 phút không kịp: ticket 34 đo lại với bộ luật đi kèm và ghi số; luật trễ đã hiện ở `rule status` và báo động.
@@ -582,7 +590,7 @@ Tên test theo ticket 28 tới 44 và ADR; thêm:
 
 ## 11. Nợ và việc còn mở
 
-- **TD-56** (ticket 37 ghi vào sổ): thử trên dữ liệu cũ và mỗi lần chạy tính từng cửa sổ một câu; ở 1.000 sự kiện mỗi giây, 5 phút chỉ phủ gần 2 ngày của `do-mat-khau`.
+- **TD-56** (đã ghi vào sổ): thử trên dữ liệu cũ và mỗi lần chạy tính từng cửa sổ một câu; ở 1.000 sự kiện mỗi giây, 5 phút chỉ phủ gần 2 ngày của `do-mat-khau`.
 - TD-15, TD-30 trả bởi ticket 34, 32; TD-37 bởi 29; TD-40 bởi 44; TD-16 cập nhật ở 35.
 - Số trên tín hiệu có thể thấp tới một nửa số thật (ADR-0036 đã nhận); số đúng nằm trên cảnh báo.
 - Số khớp và tỉ lệ thực thể rỗng của một luật tính trên mọi nguồn, ai có `rules.read` cũng thấy.

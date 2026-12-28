@@ -16,12 +16,14 @@ go test -count=1 -tags integration -run 'TD15|OverlapStillOne' -v ./internal/det
 
 `window: 5m`, `step: 1m`, ngưỡng 10. Đầu vào là 12 lần ở trên, rải đều (cách nhau 13,6 giây): 6 lần trước 09:05, 6 lần sau.
 
-`windowEvaluator.touched` (`internal/detect/evaluate.go`) hỏi kho xem sự kiện mới chạm những **bước** nào, rồi suy ngược ra cửa sổ:
+`windowEvaluator.touched` (`internal/detect/evaluate.go`) hỏi kho xem sự kiện mới chạm những **bước** nào, rồi `covering` suy ngược ra cửa sổ (tách thành hàm riêng ở ticket 37, để lần thử luật dùng chung):
 
 ```go
-step := r.step()                                  // 1m
-steps, err := w.events.TouchedWindows(ctx, r.Plan.Filter, ingest, oldest, step)
+steps, err := w.events.TouchedWindows(ctx, r.Plan.Filter, ingest, oldest, r.step())
 // → [09:03, 09:04, 09:05, 09:06]                  // các phút có sự kiện mới
+
+// covering(r, steps):
+step := r.step()                                   // 1m
 for _, b := range steps {
 	for back := time.Duration(0); back < r.Window; back += step {
 		windows = append(windows, b.Add(-back))    // b, b−1m, b−2m, b−3m, b−4m

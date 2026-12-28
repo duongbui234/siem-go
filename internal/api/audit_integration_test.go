@@ -49,6 +49,10 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 	keys := auth.NewAuthenticator(pool, denials)
 	searches, err := search.New(search.Config{
 		DB: pool, Store: query.Store{Scanner: emptyScanner{}}, Lookup: emptyScanner{}, Owners: keys, Limits: search.DefaultLimits(install.Lab),
+		// Bài chỉ đặt lần thử, không chạy vòng nhận, nên bộ thử không bao giờ được gọi.
+		Backtest: func(context.Context, []byte, query.TimeRange, query.Sources, *time.Location) (query.Table, error) {
+			return query.Table{}, nil
+		},
 		Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
 	})
 	if err != nil {
@@ -115,13 +119,14 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		rulePattern   = "PUT /v1/rules/{id}"
 		createPattern = "POST /v1/rules"
 		modePattern   = "POST /v1/rules/{id}/mode"
+		testPattern   = "POST /v1/rules/{id}/test"
 		// Hai đường của ngoại lệ cũng cần người đó.
 		exceptPattern   = "POST /v1/exceptions"
 		unexceptPattern = "DELETE /v1/exceptions/{id}"
 	)
 	for _, route := range h.Routes() {
 		method, _, _ := strings.Cut(route.Pattern, " ")
-		separate := slices.Contains([]string{searchPattern, cancelPattern, savePattern, unsavePattern, rulePattern, createPattern, modePattern, exceptPattern, unexceptPattern}, route.Pattern)
+		separate := slices.Contains([]string{searchPattern, cancelPattern, savePattern, unsavePattern, rulePattern, createPattern, modePattern, testPattern, exceptPattern, unexceptPattern}, route.Pattern)
 		if method != http.MethodGet && !separate && !containsPattern(steps, route.Pattern) {
 			t.Errorf("đường %q đổi trạng thái mà bài này chưa thử", route.Pattern)
 		}
@@ -291,7 +296,7 @@ func auditRuleEdit(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []a
 	exec(t, conn, `INSERT INTO siem.users (user_id, login, role_id, password_hash)
 		VALUES (gen_random_uuid(), 'quan-1', 'admin', '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5')`)
 	exec(t, conn, `INSERT INTO siem.api_keys (key_id, token_sha256, name, owner_id, permissions, expires_at)
-		SELECT gen_random_uuid(), sha256(convert_to($1, 'UTF8')), 'script-2', user_id, '{rules.read,rules.draft,rules.publish,exceptions.write}',
+		SELECT gen_random_uuid(), sha256(convert_to($1, 'UTF8')), 'script-2', user_id, '{rules.read,rules.draft,rules.publish,exceptions.write,events.search}',
 		now() + interval '1 day' FROM siem.users WHERE login = 'quan-1'`, key.Reveal())
 
 	file, err := os.ReadFile("../../content/rules/do-mat-khau.yaml")
@@ -344,6 +349,52 @@ func auditRuleEdit(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []a
 	}
 	auditRuleModes(t, h, conn, rows, key)
 	auditExceptions(t, h, conn, rows, key)
+	auditBacktest(t, h, conn, rows, key)
+}
+
+// auditBacktest thử đặt một lần thử luật bằng khoá key: không ghi được kiểm toán thì không có câu tìm; đặt được thì đúng
+// một dòng events.search nói đó là lần thử, của luật nào và bao nhiêu ngày.
+func auditBacktest(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []audit.Row, key logging.Secret) {
+	t.Helper()
+	// post đặt một lần thử 7 ngày.
+	post := func() *httptest.ResponseRecorder {
+		t.Helper()
+		r := newRequest(t, http.MethodPost, "/v1/rules/do-mat-khau/test", strings.NewReader(`{"days":7}`))
+		r.Header.Set("Authorization", "Bearer "+key.Reveal())
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	// asked đếm số lần thử đã vào hàng chờ.
+	asked := func() (n int) {
+		t.Helper()
+		if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM siem.searches WHERE kind = 'backtest'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := len(rows())
+	exec(t, conn, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (false) NOT VALID")
+	if w := post(); w.Code < 500 || asked() != 0 || len(rows()) != before {
+		t.Errorf("không ghi được kiểm toán: %d, %d lần thử, thêm %d dòng", w.Code, asked(), len(rows())-before)
+	}
+	exec(t, conn, "ALTER TABLE siem.audit_log DROP CONSTRAINT chan")
+
+	w := post()
+	got := rows()
+	if w.Code != http.StatusAccepted || asked() != 1 || len(got) != before+1 {
+		t.Fatalf("POST = %d %s, %d lần thử, thêm %d dòng", w.Code, w.Body, asked(), len(got)-before)
+	}
+	last := got[len(got)-1]
+	var detail map[string]string
+	if err := json.Unmarshal([]byte(last.Detail), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if last.Actor != "key:quan-1/script-2" || last.Action != search.Action || "/v1/searches/"+last.Object != w.Header().Get("Location") ||
+		last.Result != audit.OK || last.RequestID != w.Header().Get("X-Request-Id") ||
+		detail["kind"] != "backtest" || detail["rule"] != "do-mat-khau" || detail["days"] != "7" || detail["query"] == "" {
+		t.Errorf("dòng %+v", last)
+	}
 }
 
 // auditRuleModes thử tạo luật và đổi chế độ bằng khoá key của người có rules.publish: không ghi được kiểm toán thì

@@ -99,7 +99,7 @@ Nhánh `ctx.Done()` coi là chưa ghi, nhưng bản đó vẫn có thể tới K
 
 Đã chạy cả bốn, rồi trả mã về như cũ.
 
-1. `internal/detect/evaluate.go`: đổi `query.AllSources(query.FindingsSource)` thành `query.AllSources()`. Đỏ: `TestRule_IgnoresFindings_INV05`, `sau mười lượt, cảnh báo = map[10.7.7.7:3], muốn map[10.7.7.7:2]`.
+1. `internal/detect/evaluate.go`, trong `NewEvaluator`: đổi `query.AllSources(query.FindingsSource)` thành `query.AllSources()`. Đỏ: `TestRule_IgnoresFindings_INV05`, `sau mười lượt, cảnh báo = map[10.7.7.7:3], muốn map[10.7.7.7:2]`.
 2. `internal/detect/scheduler.go`: đổi `res.Signals, err = s.emit(…)` thành `res.Signals, _ = s.emit(…)`. Đỏ: `TestRule_SignalsBlocked_INV06`, vì mốc vẫn dời và lỗi không được ghi.
 3. `internal/storage/filter.go`: ở nhánh "trừ nguồn", bỏ `notEmpty(origin_source_ids) AND`. Đỏ: `TestSignal_ScopeByOrigin_Nano16`, người bị trừ `bastion` thấy tín hiệu không ghi nguồn gốc.
 4. `internal/platform/kafkax/fill.go`: bỏ `int64(max(f.cfg.Writers, 1)) *`. Đỏ: `TestFill_TwoWriters_TD37`, hàng đợi đầy thật 105% và mất phần chưa đọc.

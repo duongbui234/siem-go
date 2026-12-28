@@ -523,6 +523,8 @@ func TestRun_Sources(t *testing.T) {
 		"trừ audit":            {query.AllSources("audit"), "2"},
 		"đúng byte, không gập": {query.OnlySources([]string{"bastion"}), "1"},
 		"danh sách rỗng":       {query.OnlySources(nil), "0"},
+		"theo tên, bớt một":    {query.OnlySources([]string{"bastion", "audit"}).Without("audit"), "1"},
+		"mọi nguồn, bớt một":   {query.AllSources("Bastion").Without("audit"), "1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -597,6 +599,8 @@ func TestSources_Findings_Nano16(t *testing.T) {
 		"loại một nguồn, không đụng":      {query.AllSources("audit"), both, true},
 		"loại một nguồn gốc":              {query.AllSources("bastion"), both, false},
 		"loại chính findings":             {query.AllSources(findings), []string{"web"}, false},
+		"theo tên, bớt findings":          {query.OnlySources(both).Without(findings), both, false},
+		"theo tên, bớt nguồn gốc":         {query.OnlySources(both).Without("web"), both, false},
 	} {
 		if got := tc.src.Allows(findings, tc.origin); got != tc.want {
 			t.Errorf("%s: Allows = %v, muốn %v", name, got, tc.want)

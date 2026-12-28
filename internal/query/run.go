@@ -189,6 +189,11 @@ const (
 	FlagValues       = "values"        // values bỏ bớt giá trị sau giá trị thứ 100
 	FlagStringLength = "string-length" // một hàm đã cắt bớt chữ nó sinh ra ở 8 KiB
 	FlagSort         = "sort"          // sort không nêu N đã bỏ những dòng sau dòng thứ 10.000
+
+	// Ba cờ của câu thử luật trên log cũ (LLD 09 mục 3.7). Hai cờ đầu nghĩa là những ngày cũ nhất chưa được thử.
+	FlagBacktestTime  = "backtest-time"  // hết thời gian dành cho một lần thử
+	FlagBacktestCap   = "backtest-cap"   // đã giữ đủ số lần khớp, hay một câu chạm trần của kho
+	FlagBacktestLimit = "backtest-limit" // một cửa sổ quá trần, nên số của ngày đó là số tối thiểu
 )
 
 // flagBuffer đưa vào bảng các trần mà sort hay tail đã chạm.

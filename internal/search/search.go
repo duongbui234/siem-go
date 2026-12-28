@@ -95,10 +95,12 @@ type Limits struct {
 	Waiting     int           // câu đang chờ, cả bản cài
 	UserWaiting int           // câu đang chờ của một người
 	Timeout     time.Duration // thời gian chạy tối đa của một câu
-	ResultRows  int           // số dòng kết quả giữ lại
-	ResultBytes int           // số byte kết quả giữ lại, đã mã hoá
-	PageRows    int           // số dòng một trang
-	Query       query.Limits  // trần của bộ tính
+	// BacktestTimeout là trần của một lần thử luật, dài hơn trần riêng của bộ thử (5 phút) để bộ thử kịp trả phần đã xong.
+	BacktestTimeout time.Duration
+	ResultRows      int          // số dòng kết quả giữ lại
+	ResultBytes     int          // số byte kết quả giữ lại, đã mã hoá
+	PageRows        int          // số dòng một trang
+	Query           query.Limits // trần của bộ tính
 
 	Lease      time.Duration // hạn của quyền chạy; không gia hạn được quá hạn này thì lần chạy tự bỏ
 	Renew      time.Duration // nhịp gia hạn, cũng là độ trễ tối đa để thấy một lời huỷ
@@ -113,7 +115,7 @@ type Limits struct {
 // khác và đường ghi phải còn chỗ (NFR-17).
 func DefaultLimits(p install.Profile) Limits {
 	l := Limits{
-		Running: 4, PerUser: 3, Waiting: 20, UserWaiting: 10, Timeout: 30 * time.Second,
+		Running: 4, PerUser: 3, Waiting: 20, UserWaiting: 10, Timeout: 30 * time.Second, BacktestTimeout: 6 * time.Minute,
 		ResultRows: 10_000, ResultBytes: 16 << 20, PageRows: 500,
 		Query: query.Limits{ScanRows: 1_000_000, Groups: 100_000, ListRows: 10_000, ListBytes: 16 << 20},
 		Lease: 30 * time.Second, Renew: time.Second, SweepEvery: time.Minute,
@@ -139,6 +141,8 @@ type Config struct {
 	// Progress gắn vào context của một lần chạy một hàm nhận phần tăng thêm của số dòng đã đọc và sẽ đọc; nil thì
 	// không đếm.
 	Progress func(ctx context.Context, fn func(rows, total uint64)) context.Context
+	// Backtest chạy một lần thử luật; nil thì tiến trình này không nhận lần thử nào.
+	Backtest BacktestFunc
 	Limits   Limits
 	Log      *slog.Logger
 	Metrics  prometheus.Registerer
@@ -160,7 +164,7 @@ func New(cfg Config) (*Service, error) {
 	switch {
 	case cfg.DB == nil || cfg.Store.Scanner == nil || cfg.Lookup == nil || cfg.Owners == nil || cfg.Log == nil || cfg.Metrics == nil:
 		return nil, errors.New("search: DB, Store, Lookup, Owners, Log and Metrics are required")
-	case l.Running < 1 || l.PerUser < 1 || l.Waiting < 1 || l.UserWaiting < 1 || l.Timeout <= 0 ||
+	case l.Running < 1 || l.PerUser < 1 || l.Waiting < 1 || l.UserWaiting < 1 || l.Timeout <= 0 || l.BacktestTimeout <= 0 ||
 		l.ResultRows < 1 || l.ResultBytes < 2 || l.PageRows < 1 || l.Renew <= 0 || l.Lease <= l.Renew || l.SweepEvery <= 0 ||
 		l.Retain <= 0 || l.TotalBytes < 1 || l.RowsRetain <= 0 || l.Saved < 1:
 		return nil, errors.New("search: limits are not set; start from DefaultLimits")
@@ -182,7 +186,7 @@ func (s *Service) poke() {
 
 // Check chạy thử một câu đọc trên hai bảng, để thiếu bảng hay thiếu quyền lộ ra lúc khởi động.
 func (s *Service) Check(ctx context.Context) error {
-	_, err := s.cfg.DB.Exec(ctx, "SELECT FROM siem.searches s JOIN siem.search_results r USING (search_id) LIMIT 0")
+	_, err := s.cfg.DB.Exec(ctx, "SELECT s.kind, s.params FROM siem.searches s JOIN siem.search_results r USING (search_id) LIMIT 0")
 	if err != nil {
 		return fmt.Errorf("read the search tables: %w", err)
 	}
@@ -193,7 +197,8 @@ func (s *Service) Check(ctx context.Context) error {
 type Search struct {
 	ID                   uuid.UUID
 	State                State
-	Query                string
+	Kind                 string // KindQuery hay KindBacktest
+	Query                string // lần thử luật: câu của luật đang thử
 	Earliest, Latest     time.Time
 	CreatedAt            time.Time
 	FinishedAt           time.Time // zero khi chưa xong
@@ -247,8 +252,8 @@ func checkQuery(q string) (*query.Plan, error) {
 }
 
 // insertSearch thêm một câu ở trạng thái chờ.
-const insertSearch = `INSERT INTO siem.searches (search_id, user_id, key_id, query, earliest, latest)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at`
+const insertSearch = `INSERT INTO siem.searches (search_id, user_id, key_id, query, earliest, latest, kind, params)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING created_at`
 
 // countWaiting đếm câu đang chờ của cả bản cài và của một người.
 const countWaiting = `SELECT count(*), count(*) FILTER (WHERE user_id = $1) FROM siem.searches WHERE state = 'queued'`
@@ -256,15 +261,14 @@ const countWaiting = `SELECT count(*), count(*) FILTER (WHERE user_id = $1) FROM
 // Create đặt một câu tìm cho by. Câu được biên dịch ngay, nên câu sai bị từ chối trước khi ghi gì (lỗi là
 // *query.SyntaxError). "now" và mốc tương đối được tính MỘT lần ở đây: mọi trang của kết quả nói về cùng một khoảng.
 //
-// Một giao dịch làm cả ba việc: kiểm trần hàng chờ (ErrQueueFull), thêm câu, ghi kiểm toán có nguyên câu. Không kiểm
-// toán được thì không có câu tìm. Lỗi khác là *TimeError, ErrBadRange, hay lỗi của PostgreSQL.
+// Lỗi khác là *TimeError, ErrBadRange, ErrQueueFull, hay lỗi của PostgreSQL.
 func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, from Origin) (Search, error) {
 	plan, err := checkQuery(req.Query)
 	if err != nil {
 		return Search{}, err
 	}
 	now := s.now().Truncate(time.Millisecond)
-	out := Search{ID: uuid.Must(uuid.NewV7()), State: Queued, Query: req.Query}
+	out := Search{ID: uuid.Must(uuid.NewV7()), State: Queued, Kind: KindQuery, Query: req.Query}
 	var ok bool
 	if out.Earliest, ok = parseTime(req.Earliest, "-24h", now); !ok {
 		return Search{}, &TimeError{Param: "earliest"}
@@ -278,11 +282,24 @@ func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, fr
 	if !out.Earliest.Before(out.Latest) {
 		return Search{}, ErrBadRange
 	}
+	if err := s.enqueue(ctx, by, &out, nil, from, map[string]string{}); err != nil {
+		return Search{}, err
+	}
+	return out, nil
+}
+
+// enqueue đưa câu out vào hàng chờ bằng một giao dịch làm cả ba việc: kiểm trần hàng chờ (ErrQueueFull), thêm câu, ghi
+// kiểm toán. Không kiểm toán được thì không có câu tìm. detail nhận thêm câu và khoảng thời gian. params nil là câu
+// thường. Điền out.CreatedAt.
+func (s *Service) enqueue(ctx context.Context, by auth.Principal, out *Search, params []byte, from Origin, detail map[string]string) error {
 	var key *uuid.UUID
 	if by.KeyID != uuid.Nil {
 		key = &by.KeyID
 	}
-	err = audit.Do(ctx, s.cfg.DB, func(tx pgx.Tx) (audit.Entry, error) {
+	detail["query"] = out.Query
+	detail["earliest"] = out.Earliest.UTC().Format(time.RFC3339Nano)
+	detail["latest"] = out.Latest.UTC().Format(time.RFC3339Nano)
+	err := audit.Do(ctx, s.cfg.DB, func(tx pgx.Tx) (audit.Entry, error) {
 		var all, mine int
 		// Cùng khoá với vòng nhận, nên đếm câu chờ là đúng dù nhiều bản api đặt câu cùng lúc.
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", claimLock); err != nil {
@@ -294,26 +311,25 @@ func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, fr
 		if all >= s.cfg.Limits.Waiting || mine >= s.cfg.Limits.UserWaiting {
 			return audit.Entry{}, ErrQueueFull
 		}
-		if err := tx.QueryRow(ctx, insertSearch, out.ID, by.UserID, key, out.Query, out.Earliest, out.Latest).Scan(&out.CreatedAt); err != nil {
+		if err := tx.QueryRow(ctx, insertSearch, out.ID, by.UserID, key, out.Query, out.Earliest, out.Latest, out.Kind, params).Scan(&out.CreatedAt); err != nil {
 			return audit.Entry{}, fmt.Errorf("add the search: %w", err)
 		}
 		return audit.Entry{
 			Actor: by.Actor, Action: Action, Object: out.ID.String(), Result: audit.OK,
-			ClientIP: from.ClientIP, RequestID: from.RequestID,
-			Detail: map[string]string{"query": out.Query, "earliest": out.Earliest.UTC().Format(time.RFC3339Nano), "latest": out.Latest.UTC().Format(time.RFC3339Nano)},
+			ClientIP: from.ClientIP, RequestID: from.RequestID, Detail: detail,
 		}, nil
 	})
 	if err != nil {
-		return Search{}, err
+		return err
 	}
 	s.poke()
-	return out, nil
+	return nil
 }
 
 // selectSearch đọc một câu của đúng người hỏi.
 const selectSearch = `SELECT state, query, earliest, latest, created_at, finished_at, rows_read, rows_total, path, partial,
     error_code, error_detail, source_ids, reads_audit, columns, coalesce(result_rows, 0),
-    cancel_requested AND state IN ('queued', 'running')
+    cancel_requested AND state IN ('queued', 'running'), kind, params
 FROM siem.searches WHERE search_id = $1 AND user_id = $2`
 
 // Get trả câu id của by. Chỉ chủ đọc được câu của mình. Câu đã xong mà by không còn thấy được những nguồn nó đã đọc,
@@ -321,9 +337,10 @@ FROM siem.searches WHERE search_id = $1 AND user_id = $2`
 func (s *Service) Get(ctx context.Context, by auth.Principal, id uuid.UUID) (Search, error) {
 	out := Search{ID: id}
 	var finished *time.Time
+	var raw []byte
 	err := s.cfg.DB.QueryRow(ctx, selectSearch, id, by.UserID).Scan(&out.State, &out.Query, &out.Earliest, &out.Latest, &out.CreatedAt,
 		&finished, &out.RowsRead, &out.RowsTotal, &out.Path, &out.Partial, &out.ErrorCode, &out.ErrorText, &out.sources, &out.readsAudit,
-		&out.columns, &out.rows, &out.Canceling)
+		&out.columns, &out.rows, &out.Canceling, &out.Kind, &raw)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Search{}, ErrNotFound
@@ -337,8 +354,13 @@ func (s *Service) Get(ctx context.Context, by auth.Principal, id uuid.UUID) (Sea
 		return Search{}, ErrNotFound
 	}
 	// Câu nhắc tính lại từ câu đã cất thay vì cất thêm một cột; câu dài tối đa 8 KiB. Bản api cũ không đọc được câu
-	// (lỗi biên dịch) thì không có câu nhắc, còn kết cục của câu đã do attempt ghi.
-	if plan, err := query.Compile(out.Query); err == nil {
+	// (lỗi biên dịch) thì không có câu nhắc, còn kết cục của câu đã do attempt ghi. Lần thử luật cất câu nhắc trong params.
+	if out.Kind == KindBacktest {
+		var p params
+		if json.Unmarshal(raw, &p) == nil {
+			out.Warnings = p.Warnings
+		}
+	} else if plan, err := query.Compile(out.Query); err == nil {
 		out.Warnings = plan.Warnings
 	}
 	return out, nil
@@ -360,9 +382,9 @@ func visible(by auth.Principal, sources []string, readsAudit bool) bool {
 
 // recentSearches đọc các câu mới nhất của một người; chỉ mục searches_user_idx phục vụ đúng thứ tự này.
 const recentSearches = `SELECT search_id, state, query, earliest, latest, created_at, source_ids, reads_audit
-FROM siem.searches WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`
+FROM siem.searches WHERE user_id = $1 AND kind = 'query' ORDER BY created_at DESC LIMIT $2`
 
-// Recent trả tối đa n câu mới nhất của by, mới trước, cho trang tìm kiếm. Mỗi câu chỉ có ID, State, Query, Earliest,
+// Recent trả tối đa n câu tìm mới nhất của by, mới trước, cho trang tìm kiếm; lần thử luật không nằm ở đây. Mỗi câu chỉ có ID, State, Query, Earliest,
 // Latest và CreatedAt. Câu đã xong mà by không còn thấy được những nguồn nó đã đọc bị bỏ ra, như Get trả ErrNotFound
 // cho nó (INV-09), nên danh sách có thể ngắn hơn n dù còn câu cũ hơn. Lỗi là của PostgreSQL.
 func (s *Service) Recent(ctx context.Context, by auth.Principal, n int) ([]Search, error) {
@@ -432,7 +454,7 @@ func (s *Service) Page(ctx context.Context, by auth.Principal, id uuid.UUID, pag
 
 // lockSearch đọc và khoá dòng của một câu trước khi huỷ, để lời huỷ không chen giữa lúc câu đang được nhận hay đang ghi
 // kết quả.
-const lockSearch = `SELECT user_id, state, cancel_requested FROM siem.searches WHERE search_id = $1 FOR UPDATE`
+const lockSearch = `SELECT user_id, state, cancel_requested, kind FROM siem.searches WHERE search_id = $1 FOR UPDATE`
 
 // markCanceled huỷ ngay câu đang chờ; câu đang chạy thì chỉ để lại lời huỷ, tiến trình giữ quyền thấy ở lần gia hạn kế.
 const markCanceled = `UPDATE siem.searches SET cancel_requested = true,
@@ -448,11 +470,12 @@ WHERE search_id = $1`
 // Limits.Renew rồi mới huỷ truy vấn.
 func (s *Service) Cancel(ctx context.Context, by auth.Principal, id uuid.UUID, from Origin) error {
 	wasQueued := false
+	var kind string
 	err := audit.Do(ctx, s.cfg.DB, func(tx pgx.Tx) (audit.Entry, error) {
 		var owner uuid.UUID
 		var state State
 		var asked bool
-		err := tx.QueryRow(ctx, lockSearch, id).Scan(&owner, &state, &asked)
+		err := tx.QueryRow(ctx, lockSearch, id).Scan(&owner, &state, &asked, &kind)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows), err == nil && owner != by.UserID && !by.Allows(auth.SearchesCancelAny):
 			return audit.Entry{}, ErrNotFound
@@ -471,7 +494,7 @@ func (s *Service) Cancel(ctx context.Context, by auth.Principal, id uuid.UUID, f
 		}, nil
 	})
 	if err == nil && wasQueued {
-		s.m.total.WithLabelValues(string(Canceled), "").Inc() // câu đang chạy thì bản chạy nó đếm
+		s.m.ended(kind, Canceled, "") // câu đang chạy thì bản chạy nó đếm
 	}
 	return err
 }

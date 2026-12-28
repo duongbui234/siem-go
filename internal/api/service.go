@@ -78,6 +78,8 @@ type EventStore struct {
 	Lookup search.Lookup
 	// Progress gắn hàm nhận tiến độ đọc vào context của một câu; nil thì không đếm.
 	Progress func(ctx context.Context, fn func(rows, total uint64)) context.Context
+	// Backtest thử một luật trên dữ liệu cũ; nil thì POST /v1/rules/{id}/test trả 500.
+	Backtest search.BacktestFunc
 	Close    func() error // đóng kết nối tới kho
 }
 
@@ -180,7 +182,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		}
 	}()
 	s.searches, err = search.New(search.Config{
-		DB: pool, Store: events.Store, Lookup: events.Lookup, Owners: s.keys, Progress: events.Progress,
+		DB: pool, Store: events.Store, Lookup: events.Lookup, Owners: s.keys, Progress: events.Progress, Backtest: events.Backtest,
 		Limits: search.DefaultLimits(cfg.Install.Profile), Log: log, Metrics: reg,
 	})
 	if err != nil {

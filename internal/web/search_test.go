@@ -66,6 +66,11 @@ func (f *fakeSearches) Event(_ context.Context, _ auth.Principal, at time.Time, 
 	return rec, nil
 }
 
+// CreateBacktest cài web.Searches. Trang chưa đặt lần thử nào.
+func (f *fakeSearches) CreateBacktest(context.Context, auth.Principal, search.Backtest, search.Origin) (search.Search, error) {
+	return search.Search{}, errors.New("no page starts a backtest")
+}
+
 // Create cài api.Searches.
 func (f *fakeSearches) Create(_ context.Context, _ auth.Principal, req search.Request, _ search.Origin) (search.Search, error) {
 	f.mu.Lock()

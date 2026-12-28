@@ -35,6 +35,7 @@ func TestSignal_ScopeByOrigin_Nano16(t *testing.T) {
 		{"chỉ web", query.OnlySources([]string{"web"}), []byte{1, 3}},
 		{"web và bastion", query.OnlySources([]string{"web", "bastion"}), []byte{1, 2, 3, 4, 5}},
 		{"ghi findings vào quyền không mở được gì", query.OnlySources([]string{query.FindingsSource}), nil},
+		{"web và bastion, bỏ tín hiệu", query.OnlySources([]string{"web", "bastion"}).Without(query.FindingsSource), []byte{1, 2}},
 		{"mọi nguồn trừ bastion", query.AllSources("bastion"), []byte{1, 3}},
 		{"trừ findings", query.AllSources(query.FindingsSource), []byte{1, 2}},
 		{"không nguồn nào", query.OnlySources(nil), nil},

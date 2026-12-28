@@ -1,6 +1,8 @@
 # Bài 3A-14. Câu tìm chạy nền: trạng thái viết thành kiểu, semaphore bằng channel, phạm vi trong câu SQL
 
 > **Đã đổi ở ticket 21:** câu gom của một câu tìm giờ xếp `ORDER BY k0, …` thay cho `n DESC` ở đoạn SQL bên dưới; phạm vi nguồn vẫn nằm đúng chỗ đó.
+>
+> **Đã đổi ở ticket 37:** câu tìm có thêm loại (`kind`) và `params` cho lần thử luật. Phần giao dịch đặt câu trong `Create` giờ nằm ở hàm `enqueue`, dùng chung với `CreateBacktest`; `claim` trả thêm hai cột đó và `attempt` rẽ nhánh theo loại.
 
 ## 1. Ticket này làm gì
 

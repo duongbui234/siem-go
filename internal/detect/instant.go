@@ -83,7 +83,7 @@ func (w windowEvaluator) window(ctx context.Context, r Rule, start time.Time, wa
 	index := map[[32]byte]int{} // hash thực thể → chỗ trong firings
 	var sources []map[string]bool
 	extra := 0 // số tín hiệu không phải cái đầu của thực thể nó
-	over.rows, err = query.Matches(ctx, w.events, r.Plan, query.TimeRange{From: start, To: end}, query.AllSources(query.FindingsSource),
+	over.rows, err = query.Matches(ctx, w.events, r.Plan, query.TimeRange{From: start, To: end}, w.sources,
 		want, query.DefaultLimits().ScanRows, func(row *query.Row) {
 			entity := eventEntity(r.entity, row)
 			hash := ids.EntityHash(entity)
@@ -164,14 +164,10 @@ func (r Rule) blockedBy(row *query.Row) uuid.UUID {
 func (w windowEvaluator) recountMatched(ctx context.Context, r Rule, spans []alert.Span) ([]*alert.Recount, error) {
 	out := make([]*alert.Recount, len(spans))
 	for i, s := range spans {
-		sources := query.AllSources(query.FindingsSource)
-		if s.Only != nil {
-			sources = query.OnlySources(s.Only)
-		}
 		wanted := ids.EntityHash(s.Entity)
 		seen := map[string]bool{}
 		var events int64
-		cut, err := query.Matches(ctx, w.events, r.Plan, query.TimeRange{From: s.From, To: s.To}, sources, r.entity,
+		cut, err := query.Matches(ctx, w.events, r.Plan, query.TimeRange{From: s.From, To: s.To}, countedSources(s.Only), r.entity,
 			query.DefaultLimits().ScanRows, func(row *query.Row) {
 				if ids.EntityHash(eventEntity(r.entity, row)) != wanted {
 					return

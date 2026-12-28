@@ -11,7 +11,7 @@ import "slices"
 type Sources struct {
 	all    bool
 	only   []string // chỉ dùng khi !all
-	except []string // chỉ dùng khi all
+	except []string // nguồn bị loại khỏi "mọi nguồn"; với tập theo tên chỉ Without ghi vào, để nhớ đã bỏ tín hiệu
 }
 
 // AllSources là mọi nguồn, kể cả nguồn tạo sau này, trừ các nguồn except.
@@ -19,6 +19,20 @@ func AllSources(except ...string) Sources { return Sources{all: true, except: sl
 
 // OnlySources là đúng các nguồn ids. ids rỗng hay nil thì không nguồn nào.
 func OnlySources(ids []string) Sources { return Sources{only: slices.Clone(ids)} }
+
+// Without trả tập s bớt đi các nguồn ids, cho người đọc phải bỏ thêm nguồn trên phạm vi đã có. Bớt FindingsSource là
+// không đọc tín hiệu nào, kể cả tín hiệu làm từ nguồn còn trong tập: luật đếm sự kiện, không đếm lần khớp. Không đổi s.
+func (s Sources) Without(ids ...string) Sources {
+	out := Sources{all: s.all, except: append(slices.Clone(s.except), ids...)}
+	if !s.all {
+		out.only = slices.DeleteFunc(slices.Clone(s.only), func(id string) bool { return slices.Contains(ids, id) })
+	}
+	return out
+}
+
+// SkipsFindings cho biết tập không đọc tín hiệu nào cả. Kho phải theo nó, vì với tập theo tên thì tín hiệu được xét theo
+// nguồn gốc chứ không theo tên "findings" trong danh sách.
+func (s Sources) SkipsFindings() bool { return slices.Contains(s.except, FindingsSource) }
 
 // FindingsSource là nguồn của tín hiệu mà luật sinh ra (ADR-0036 mục 5). Tên này bị giữ chỗ: không nguồn log nào
 // đăng ký được nó. Nó đứng ở đây vì mọi chỗ phải đối xử riêng với tín hiệu (quyền xem, đếm nhanh, bộ lọc của luật)
@@ -34,13 +48,11 @@ func (s Sources) Allows(id string, origin []string) bool {
 	if id != FindingsSource {
 		return s.reads(id)
 	}
-	if s.all {
-		if len(s.except) == 0 {
-			return true
-		}
-		if !s.reads(id) {
-			return false
-		}
+	switch {
+	case s.SkipsFindings():
+		return false
+	case s.all && len(s.except) == 0:
+		return true
 	}
 	return len(origin) > 0 && !slices.ContainsFunc(origin, func(o string) bool { return !s.reads(o) })
 }
@@ -65,5 +77,5 @@ func (s Sources) Only() (ids []string, ok bool) {
 	return append([]string{}, s.only...), true
 }
 
-// Except trả các nguồn bị loại khỏi "mọi nguồn"; rỗng khi không loại nguồn nào hay khi tập giới hạn theo tên.
+// Except trả các nguồn bị loại khỏi "mọi nguồn"; rỗng khi không loại nguồn nào. Chỉ có nghĩa khi Only trả ok = false.
 func (s Sources) Except() []string { return slices.Clone(s.except) }

@@ -29,6 +29,7 @@ const queueRetryAfter = "5"
 // Searches đặt, đọc, huỷ và lưu câu tìm thay cho một người đã qua kiểm quyền. *search.Service cài nó.
 type Searches interface {
 	Create(ctx context.Context, by auth.Principal, req search.Request, from search.Origin) (search.Search, error)
+	CreateBacktest(ctx context.Context, by auth.Principal, req search.Backtest, from search.Origin) (search.Search, error)
 	Get(ctx context.Context, by auth.Principal, id uuid.UUID) (search.Search, error)
 	Page(ctx context.Context, by auth.Principal, id uuid.UUID, page int) (search.Page, error)
 	Cancel(ctx context.Context, by auth.Principal, id uuid.UUID, from search.Origin) error
@@ -100,10 +101,15 @@ func (h *Handler) newSearch(r *http.Request, by Caller) (search.Search, *apiErro
 	return s, nil
 }
 
-// decodeObject đọc thân vào v: đúng một đối tượng JSON, không trường lạ, không quá maxSearchBody byte. Sai thì trả 400
-// với want. Lỗi giải mã không đi vào phản hồi hay log: nó trích lại chữ của người gửi.
+// decodeObject là decodeWithin với trần của câu tìm.
 func decodeObject(body io.ReadCloser, v any, want string) *apiError {
-	dec := json.NewDecoder(http.MaxBytesReader(nil, body, maxSearchBody))
+	return decodeWithin(body, maxSearchBody, v, want)
+}
+
+// decodeWithin đọc thân vào v: đúng một đối tượng JSON, không trường lạ, không quá limit byte. Sai thì trả 400
+// với want. Lỗi giải mã không đi vào phản hồi hay log: nó trích lại chữ của người gửi.
+func decodeWithin(body io.ReadCloser, limit int64, v any, want string) *apiError {
+	dec := json.NewDecoder(http.MaxBytesReader(nil, body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return badParameter(want)
@@ -128,7 +134,7 @@ func (h *Handler) searchError(requestCtx context.Context, err error) *apiError {
 			status: http.StatusBadRequest, kind: contract.ProblemInvalidQuery, title: "Invalid query",
 			detail: syntax.Msg, position: &pos, hint: syntax.Hint,
 		}
-	case errors.As(err, &badTime) || errors.Is(err, search.ErrBadRange) || errors.Is(err, search.ErrSavedName):
+	case errors.As(err, &badTime) || errors.Is(err, search.ErrBadRange) || errors.Is(err, search.ErrSavedName) || errors.Is(err, search.ErrBadDays):
 		return badParameter(err.Error())
 	case errors.Is(err, search.ErrNameTaken) || errors.Is(err, search.ErrSavedFull):
 		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The search was not saved", detail: err.Error()}
@@ -159,6 +165,7 @@ func (h *Handler) searchError(requestCtx context.Context, err error) *apiError {
 type searchJSON struct {
 	SearchID   uuid.UUID        `json:"search_id"`
 	State      search.State     `json:"state"`
+	Kind       string           `json:"kind,omitempty"` // "backtest" với lần thử luật, vắng với câu tìm thường
 	Query      string           `json:"query"`
 	Earliest   time.Time        `json:"earliest"`
 	Latest     time.Time        `json:"latest"`
@@ -210,6 +217,9 @@ func (h *Handler) getSearch(r *http.Request, by Caller) ([]byte, *apiError) {
 	out := searchJSON{
 		SearchID: s.ID, State: s.State, Query: s.Query, Earliest: s.Earliest.UTC(), Latest: s.Latest.UTC(), CreatedAt: s.CreatedAt.UTC(),
 		RowsRead: s.RowsRead, RowsTotal: s.RowsTotal, Path: s.Path, Partial: append([]string{}, s.Partial...), Warnings: append([]string{}, s.Warnings...),
+	}
+	if s.Kind == search.KindBacktest {
+		out.Kind = s.Kind
 	}
 	if !s.FinishedAt.IsZero() {
 		at := s.FinishedAt.UTC()

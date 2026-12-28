@@ -53,7 +53,7 @@ WHERE search_id = (
     WHERE q.state = 'queued'
       AND (SELECT count(*) FROM siem.searches r WHERE r.state = 'running' AND r.user_id = q.user_id) < $2
     ORDER BY q.created_at, q.search_id FOR UPDATE SKIP LOCKED LIMIT 1)
-RETURNING search_id, user_id, key_id, query, earliest, latest, created_at`
+RETURNING search_id, user_id, key_id, query, earliest, latest, created_at, kind, params`
 
 // running là một câu đang chạy mà tiến trình này giữ quyền. Đây là trạng thái "running" viết thành kiểu: chỉ claim
 // dựng ra nó, và chỉ nó có finish, fail, release, nên câu đang chờ hay đã xong không có đường nào để ghi kết cục. Kiểu
@@ -66,6 +66,8 @@ type running struct {
 	query            string
 	earliest, latest time.Time
 	created          time.Time // lúc đặt: now() của câu, giống nhau ở mọi lần chạy lại
+	kind             string
+	params           []byte    // phần việc của lần thử luật; nil với câu thường
 	start            time.Time // ngay trước khi nhận: cho số đo thời gian chạy, và là mốc đầu của quyền chạy
 }
 
@@ -76,7 +78,7 @@ func (s *Service) claim(ctx context.Context) (r running, ok bool, err error) {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", claimLock); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, claimSQL, r.lease, s.cfg.Limits.PerUser, s.cfg.Limits.Lease).Scan(&r.id, &r.user, &r.key, &r.query, &r.earliest, &r.latest, &r.created)
+		return tx.QueryRow(ctx, claimSQL, r.lease, s.cfg.Limits.PerUser, s.cfg.Limits.Lease).Scan(&r.id, &r.user, &r.key, &r.query, &r.earliest, &r.latest, &r.created, &r.kind, &r.params)
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -245,6 +247,9 @@ func (s *Service) attempt(ctx context.Context, r running, read, total *atomic.Ui
 		}
 		return outcome{retry: true}
 	}
+	if r.kind == KindBacktest {
+		return s.backtest(ctx, r, owner, sources, read, total)
+	}
 	plan, err := query.Compile(r.query)
 	if err != nil {
 		// Đã biên dịch được lúc đặt; chỉ xảy ra khi bản api này cũ hơn bản đã nhận câu.
@@ -257,6 +262,12 @@ func (s *Service) attempt(ctx context.Context, r running, read, total *atomic.Ui
 		qctx = s.cfg.Progress(qctx, func(rows, all uint64) { read.Add(rows); total.Add(all) })
 	}
 	table, err := s.query(qctx, plan, query.TimeRange{From: r.earliest, To: r.latest}, sources)
+	return s.outcomeOf(ctx, qctx, r, table, err)
+}
+
+// outcomeOf đổi kết quả của một lần chạy trên kho thành outcome. qctx là context có hạn của lần chạy đó, để hết hạn
+// được phân loại đúng.
+func (s *Service) outcomeOf(ctx, qctx context.Context, r running, table query.Table, err error) outcome {
 	if err == nil {
 		return outcome{table: table}
 	}
@@ -495,7 +506,7 @@ WHERE search_id = $1 AND lease = $2 AND state = 'running' AND NOT cancel_request
 // ở kiểm toán.
 func (s *Service) done(ctx context.Context, r running, state State, reason string, rows int, read uint64) {
 	elapsed := time.Since(r.start)
-	s.m.total.WithLabelValues(string(state), reason).Inc()
+	s.m.ended(r.kind, state, reason)
 	s.m.seconds.Observe(elapsed.Seconds())
 	s.m.rowsRead.Add(float64(read))
 	s.cfg.Log.InfoContext(ctx, "search finished", logging.KeySearchID, r.id, logging.KeyState, string(state),

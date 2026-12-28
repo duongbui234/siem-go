@@ -486,3 +486,25 @@ func TestRule_TooManyResults_T43(t *testing.T) {
 		t.Errorf("khoảng hở (-muốn +nhận):\n%s", diff)
 	}
 }
+
+// TestRule_Recount_ClosedSkipsSignals: đếm lại cảnh báo đã đóng chỉ đọc các nguồn của nó, và vẫn không đọc tín hiệu làm từ
+// những nguồn đó: đọc chúng thì một luật lọc rộng đếm chính những lần khớp của nó vào số sự kiện.
+func TestRule_Recount_ClosedSkipsSignals(t *testing.T) {
+	t.Parallel()
+	var asked []query.Sources
+	events := &fakeEvents{aggregate: func(p query.AggPlan) ([]query.StoreGroup, bool, error) {
+		asked = append(asked, p.Sources)
+		return nil, true, nil
+	}}
+	span := alert.Span{
+		AlertID: "a", Entity: []ids.EntityField{{Name: "src_endpoint.ip", Value: "10.0.0.1"}},
+		From: at(9, 0, 0), To: at(9, 5, 0), Only: []string{"bastion"},
+	}
+	if _, err := detect.NewEvaluator(events).Recount(t.Context(), bruteForce(t), []alert.Span{span}); err != nil {
+		t.Fatalf("Recount: %v", err)
+	}
+	if len(asked) != 1 || !asked[0].Allows("bastion", nil) || asked[0].Allows("vpn", nil) ||
+		asked[0].Allows(query.FindingsSource, []string{"bastion"}) {
+		t.Errorf("tập nguồn đã hỏi: %+v", asked)
+	}
+}

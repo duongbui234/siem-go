@@ -1,6 +1,6 @@
 # 37: Thử luật trên log của những ngày trước
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** detect, search, api
 **Thiết kế:** mục 3A.5 (thử trên dữ liệu cũ) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md). Chi tiết: [LLD 09](../../../docs/thiet-ke/09-vong-doi-luat.md) mục 3.7
@@ -12,10 +12,10 @@
 
 **Kiểm nhanh:** `POST /v1/rules/do-mat-khau/test` với 7 ngày, so với số cảnh báo thật của 7 ngày đó
 
-- [ ] `TestBacktest_SameAsLive`: thử trên dữ liệu cũ ra cùng tập cảnh báo với chạy thật
-- [ ] Chạy qua `internal/search` bằng `siem_search`, trong phạm vi nguồn của người bấm; huỷ được
-- [ ] Không ghi tín hiệu, cảnh báo, tin hay số lần chặn nào
-- [ ] Quá 30 ngày thì từ chối; quá 5 phút thì trả phần đã chạy và nói tới đâu
-- [ ] Kết quả: mỗi ngày bao nhiêu tín hiệu, bao nhiêu thực thể, bao nhiêu cảnh báo; luật mới ghi nhận dưới 7 ngày thì nhắc, không chặn
-- [ ] Là câu tìm loại `backtest`; `search` không import `detect`, `app` nối hàm vào; nhận thêm `source` là YAML chưa lưu
-- [ ] Tính ngày mới nhất trước, quyết định theo thời gian tăng dần; TD-56 vào sổ
+- [x] `TestBacktest_SameAsLive`: thử trên dữ liệu cũ ra cùng tập cảnh báo với chạy thật
+- [x] Chạy qua `internal/search` bằng `siem_search`, trong phạm vi nguồn của người bấm; huỷ được
+- [x] Không ghi tín hiệu, cảnh báo, tin hay số lần chặn nào
+- [x] Quá 30 ngày thì từ chối; quá 5 phút thì trả phần đã chạy và nói tới đâu
+- [x] Kết quả: mỗi ngày bao nhiêu tín hiệu, bao nhiêu thực thể, bao nhiêu cảnh báo; luật mới ghi nhận dưới 7 ngày thì nhắc, không chặn
+- [x] Là câu tìm loại `backtest`; `search` không import `detect`, `app` nối hàm vào; nhận thêm `source` là YAML chưa lưu
+- [x] Tính ngày mới nhất trước, quyết định theo thời gian tăng dần; TD-56 vào sổ

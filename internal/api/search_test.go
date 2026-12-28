@@ -40,6 +40,17 @@ type fakeSearches struct {
 	page   search.Page
 	asked  int // số trang của lần gọi Page gần nhất
 	wanted search.Request
+	tried  search.Backtest // lần thử luật được đặt gần nhất
+}
+
+// CreateBacktest cài api.Searches.
+func (f *fakeSearches) CreateBacktest(_ context.Context, _ auth.Principal, req search.Backtest, _ search.Origin) (search.Search, error) {
+	f.record("backtest")
+	f.tried = req
+	if req.Days < 1 || req.Days > search.MaxBacktestDays {
+		return search.Search{}, search.ErrBadDays
+	}
+	return search.Search{ID: searchID, State: search.Queued}, f.err
 }
 
 // record ghi một lời gọi.

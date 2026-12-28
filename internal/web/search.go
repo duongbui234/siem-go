@@ -83,6 +83,10 @@ var flagTexts = map[string]string{
 	query.FlagSort:        "sort giữ 10.000 dòng đầu; nêu số dòng cần (sort 100 …) hay thêm điều kiện",
 
 	query.FlagStringLength: "chữ một hàm sinh ra dài quá 8 KiB, đã bị cắt",
+
+	query.FlagBacktestTime:  "hết thời gian thử: những ngày cũ hơn ngày đầu bảng chưa được thử",
+	query.FlagBacktestCap:   "luật khớp quá nhiều hay một câu chạm trần kho: những ngày cũ hơn ngày đầu bảng chưa được thử",
+	query.FlagBacktestLimit: "có cửa sổ quá trần, số của ngày đó là số tối thiểu",
 }
 
 // pathNames là tên in ra của "đường tính".

@@ -14,6 +14,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/search"
 )
 
 // Đọc và sửa bộ luật qua REST (LLD 09 mục 3.1 và 3.9). Phép kiểm tệp và việc ghi bảng là của gói detect; ở đây chỉ có
@@ -125,7 +126,7 @@ func (a auditedRules) SetMode(ctx context.Context, by Caller, id string, to dete
 
 // ruleRoutes là các đường của bộ luật.
 func (h *Handler) ruleRoutes() []Route {
-	return []Route{
+	routes := []Route{
 		{Pattern: "GET /v1/rules", Perm: auth.RulesRead, Handler: h.adapt(h.listRules)},
 		{Pattern: "GET /v1/rules/{id}", Perm: auth.RulesRead, Handler: h.adapt(h.getRule)},
 		// Sửa một luật đang canh còn đòi rules.publish; chế độ của luật chỉ biết được sau khi đọc nó (putRule).
@@ -134,6 +135,11 @@ func (h *Handler) ruleRoutes() []Route {
 		{Pattern: "POST /v1/rules", Perm: auth.RulesDraft, Action: ActionRuleCreate, Handler: h.named(h.postRule)},
 		{Pattern: "POST /v1/rules/{id}/mode", Perm: auth.RulesPublish, Action: ActionRuleMode, Handler: h.adapt(h.setRuleMode)},
 	}
+	if h.searches != nil {
+		// Thử luật đặt một câu tìm, nên còn đòi events.search (testRule).
+		routes = append(routes, Route{Pattern: "POST /v1/rules/{id}/test", Perm: auth.RulesDraft, Action: search.Action, Handler: h.named(h.testRule)})
+	}
+	return routes
 }
 
 // ruleJSON là một luật trong phản hồi. Thêm trường được, đổi hay bỏ trường thì sang /v2.

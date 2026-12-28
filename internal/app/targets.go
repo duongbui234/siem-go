@@ -10,6 +10,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/install"
@@ -120,6 +121,8 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 			return api.EventStore{
 				Store: query.Store{Scanner: kept, Aggregator: kept.ForSearch(marks)}, Lookup: kept,
 				Progress: chquery.WithProgress, Close: client.Close,
+				// Thử luật đọc như jobs đọc (cùng bằng chứng của nhóm), bằng tài khoản của câu tìm.
+				Backtest: detect.NewBacktester(kept, db).Run,
 			}, nil
 		}
 	}

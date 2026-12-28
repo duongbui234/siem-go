@@ -185,11 +185,17 @@ func TestSourcesCondition(t *testing.T) {
 	for name, tc := range map[string]struct {
 		sources query.Sources
 		want    string
+		never   string // chữ không được có trong câu; rỗng là không xét
 	}{
-		"mọi nguồn":      {query.AllSources(), ""},
-		"trừ audit":      {query.AllSources("audit"), "source_id NOT IN {p0:Array(String)}"},
-		"chỉ bastion":    {query.OnlySources([]string{"bastion"}), "source_id IN {p0:Array(String)}"},
-		"zero, không gì": {query.Sources{}, "source_id IN {p0:Array(String)}"},
+		"mọi nguồn":      {sources: query.AllSources()},
+		"trừ audit":      {sources: query.AllSources("audit"), want: "source_id NOT IN {p0:Array(String)}"},
+		"chỉ bastion":    {sources: query.OnlySources([]string{"bastion"}), want: "source_id IN {p0:Array(String)}"},
+		"zero, không gì": {sources: query.Sources{}, want: "source_id IN {p0:Array(String)}"},
+		"chỉ bastion, bỏ tín hiệu": {
+			sources: query.OnlySources([]string{"bastion"}).Without(query.FindingsSource),
+			want:    "(source_id IN {p0:Array(String)} AND source_id != 'findings')",
+			never:   "hasAll(",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -203,6 +209,9 @@ func TestSourcesCondition(t *testing.T) {
 			for _, sql := range []string{scan, agg.sql} {
 				if got := strings.Contains(sql, "source_id NOT IN ") || strings.Contains(sql, "source_id IN "); got != (tc.want != "") {
 					t.Errorf("điều kiện nguồn trong SQL = %v: %s", got, sql)
+				}
+				if tc.never != "" && strings.Contains(sql, tc.never) {
+					t.Errorf("SQL còn %q: %s", tc.never, sql)
 				}
 				if tc.want != "" && !strings.Contains(sql, tc.want) {
 					t.Errorf("SQL thiếu %q: %s", tc.want, sql)

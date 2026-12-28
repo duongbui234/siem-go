@@ -77,10 +77,17 @@ const (
 var ErrClockSkew = errors.New("event store clock is more than 5s away from the PostgreSQL clock")
 
 // windowEvaluator tính luật trên một kho sự kiện. Không giữ trạng thái nên dùng đồng thời được.
-type windowEvaluator struct{ events EventStore }
+type windowEvaluator struct {
+	events EventStore
+	// sources là các nguồn mà câu của luật đọc. jobs đọc mọi nguồn trừ tín hiệu: đọc chúng thì một luật lọc rộng đếm
+	// chính những lần khớp của nó. Thử luật bớt thêm những nguồn người bấm không được xem.
+	sources query.Sources
+}
 
 // NewEvaluator trả bộ tính cửa sổ đọc từ events.
-func NewEvaluator(events EventStore) Evaluator { return windowEvaluator{events: events} }
+func NewEvaluator(events EventStore) Evaluator {
+	return windowEvaluator{events: events, sources: query.AllSources(query.FindingsSource)}
+}
 
 // Evaluate xét các sự kiện kho nhận trong [mark − 2 phút, giờ kho), tìm những cửa sổ theo giờ sự
 // kiện mà chúng chạm, rồi tính lại trọn từng cửa sổ. Tính lại cả cửa sổ chứ không cộng phần mới: số
@@ -168,10 +175,7 @@ func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span
 	out := make([]*alert.Recount, len(spans))
 	for _, k := range order {
 		first := spans[same[k][0]]
-		sources := query.AllSources(query.FindingsSource)
-		if first.Only != nil {
-			sources = query.OnlySources(first.Only)
-		}
+		sources := countedSources(first.Only)
 		t, err := query.Run(ctx, store, &plan, query.TimeRange{From: first.From, To: first.To}, sources, limits)
 		if limit, ok := errors.AsType[*query.LimitError](err); ok && limit.Limit == query.LimitRows {
 			continue
@@ -202,22 +206,39 @@ func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span
 	return out, nil
 }
 
-// touched trả hợp của các cửa sổ mà sự kiện nhận trong ranges chạm tới, mỗi cửa sổ một lần, xếp tăng
-// dần, và thêm vào res khoảng hở cho sự kiện có giờ trước oldest. Kho trả các bước bị chạm; sự kiện của bước b nằm trong
-// mọi cửa sổ bắt đầu ở b − k×step còn trùm tới b, tức k×step < window.
-func (w windowEvaluator) touched(ctx context.Context, r Rule, ranges []query.TimeRange, oldest time.Time, res *Result) ([]time.Time, error) {
+// countedSources là các nguồn mà một lần đếm lại được đọc: mọi nguồn, hay chỉ only khi cảnh báo đã đóng; cả hai đều bỏ
+// tín hiệu, như lần tính cửa sổ.
+func countedSources(only []string) query.Sources {
+	if only == nil {
+		return query.AllSources(query.FindingsSource)
+	}
+	return query.OnlySources(only).Without(query.FindingsSource)
+}
+
+// covering trả mọi cửa sổ của r chứa sự kiện của các bước steps, mỗi cửa sổ một lần, xếp tăng dần: sự kiện của bước b
+// nằm trong mọi cửa sổ bắt đầu ở b − k×step còn trùm tới b, tức k×step < window.
+func covering(r Rule, steps []time.Time) []time.Time {
 	var windows []time.Time
 	step := r.step()
+	for _, b := range steps {
+		for back := time.Duration(0); back < r.Window; back += step {
+			windows = append(windows, b.Add(-back))
+		}
+	}
+	slices.SortFunc(windows, time.Time.Compare)
+	return slices.CompactFunc(windows, time.Time.Equal)
+}
+
+// touched trả hợp của các cửa sổ mà sự kiện nhận trong ranges chạm tới, mỗi cửa sổ một lần, xếp tăng
+// dần, và thêm vào res khoảng hở cho sự kiện có giờ trước oldest. Kho trả các bước bị chạm, covering đổi thành cửa sổ.
+func (w windowEvaluator) touched(ctx context.Context, r Rule, ranges []query.TimeRange, oldest time.Time, res *Result) ([]time.Time, error) {
+	var steps []time.Time
 	for _, ingest := range ranges {
-		steps, err := w.events.TouchedWindows(ctx, r.Plan.Filter, ingest, oldest, step)
+		found, err := w.events.TouchedWindows(ctx, r.Plan.Filter, ingest, oldest, r.step())
 		if err != nil {
 			return nil, fmt.Errorf("find touched windows: %w", err)
 		}
-		for _, b := range steps {
-			for back := time.Duration(0); back < r.Window; back += step {
-				windows = append(windows, b.Add(-back))
-			}
-		}
+		steps = append(steps, found...)
 		tooOld, err := w.events.TooOld(ctx, r.Plan.Filter, ingest, oldest)
 		if err != nil {
 			return nil, fmt.Errorf("find events too old to evaluate: %w", err)
@@ -230,8 +251,7 @@ func (w windowEvaluator) touched(ctx context.Context, r Rule, ranges []query.Tim
 			})
 		}
 	}
-	slices.SortFunc(windows, time.Time.Compare)
-	return slices.CompactFunc(windows, time.Time.Equal), nil
+	return covering(r, steps), nil
 }
 
 // closedOnly đổi các cửa sổ bị chạm thành các cửa sổ một luật "ít hơn N" được tính lúc clock: cửa sổ bị chạm mà đã đóng
@@ -277,9 +297,7 @@ func (w windowEvaluator) windows(ctx context.Context, r Rule, starts []time.Time
 		gap := func(reason string) {
 			res.Gaps = append(res.Gaps, Gap{RuleID: r.ID, Kind: gapEventWindow, Reason: reason, From: start, To: start.Add(r.Window)})
 		}
-		// Luật đọc mọi nguồn trừ tín hiệu: đọc chúng thì một luật lọc rộng đếm chính những lần khớp của nó.
-		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)},
-			query.AllSources(query.FindingsSource), limits)
+		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)}, w.sources, limits)
 		if limit, ok := errors.AsType[*query.LimitError](err); ok && limit.Limit == query.LimitRows {
 			gap(reasonLimit)
 			res.Limited = true

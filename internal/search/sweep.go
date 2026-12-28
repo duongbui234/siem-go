@@ -27,7 +27,7 @@ const reclaimSQL = `UPDATE siem.searches SET
     finished_at = CASE WHEN cancel_requested OR attempts >= 2 THEN now() END,
     lease = NULL, lease_until = NULL
 WHERE state = 'running' AND lease_until < now()
-RETURNING search_id, state`
+RETURNING search_id, state, kind`
 
 // expireSQL xoá kết quả xong trước $1, và khi tổng vượt $2 byte thì xoá tiếp từ cái cũ nhất. Tổng cộng dồn từ mới tới
 // cũ, nên câu vừa xong chỉ bị đẩy khi một mình nó đã quá trần.
@@ -64,15 +64,15 @@ func (s *Service) reclaim(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reclaim searches: %w", err)
 	}
-	var id string
+	var id, kind string
 	var state State
-	_, err = pgx.ForEachRow(rows, []any{&id, &state}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&id, &state, &kind}, func() error {
 		reason := ""
 		if state == Failed {
 			reason = CodeRunnerLost
 		}
 		if state != Queued {
-			s.m.total.WithLabelValues(string(state), reason).Inc()
+			s.m.ended(kind, state, reason)
 		}
 		s.cfg.Log.WarnContext(ctx, "search lease expired", logging.KeySearchID, id, logging.KeyState, string(state))
 		return nil
