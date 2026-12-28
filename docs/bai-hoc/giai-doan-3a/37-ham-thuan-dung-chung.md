@@ -33,14 +33,14 @@ go test -count=1 -tags integration -run Search_Backtest -v ./internal/search/   
 25/12 10:00  10.0.0.2  2 lần
 ```
 
-### Bước 1: api đặt câu (`internal/api/backtest.go` → `internal/search/backtest.go`)
+### Bước 1: api đặt câu (`internal/api/ruledesk.go` → `internal/search/backtest.go`)
 
 ```go
 job, _ := json.Marshal(detect.BacktestJob{RuleID: id, Source: source})  // source = tệp YAML được thử
-searches.CreateBacktest(ctx, who, search.Backtest{Days: 3, Job: job, …}, from)
+searches.CreateBacktest(ctx, who, search.Backtest{Rule: id, Days: 3, Job: job, …}, from)
 // Earliest = time.Date(2026, 12, 25-(3-1), 0,0,0,0, Hà Nội)  → 23/12 00:00
 // Latest   = lúc bấm                                        → 25/12 12:00
-// ghi một dòng searches: kind='backtest', state='queued', params={job, warnings}
+// ghi một dòng searches: kind='backtest', state='queued', params={rule, job, warnings}
 ```
 
 Gói `search` không biết luật là gì. Với nó `Job` chỉ là một khúc JSON (`json.RawMessage`) để đưa cho một hàm mà `internal/app` đã nối vào:

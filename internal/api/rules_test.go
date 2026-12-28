@@ -67,7 +67,7 @@ func (f *fakeRules) Create(_ context.Context, by api.Caller, data []byte) (strin
 }
 
 // SetMode cài api.Rules.
-func (f *fakeRules) SetMode(_ context.Context, by api.Caller, id string, to detect.Mode) (detect.Switch, error) {
+func (f *fakeRules) SetMode(_ context.Context, by api.Caller, id string, to detect.Mode, _ int32) (detect.Switch, error) {
 	f.calls = append(f.calls, fmt.Sprintf("mode %s to %s by %s", id, to, by.Actor))
 	if f.err != nil {
 		return detect.Switch{}, f.err

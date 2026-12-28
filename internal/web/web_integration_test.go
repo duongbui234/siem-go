@@ -93,7 +93,8 @@ func newStack(t *testing.T) stack {
 	}
 	site, err := web.New(web.Config{
 		Auth: keys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), History: audit.NewReader(pool),
-		Searches: searches, InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
+		Searches: searches, Rules: api.NewRuleDesk(api.NewRules(pool), searches, noDenials{}),
+		InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +283,7 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 			return web.New(web.Config{
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), InstallID: identity.ID,
-				Searches: deps.Searches, Metrics: deps.Metrics, Log: deps.Log,
+				Searches: deps.Searches, Metrics: deps.Metrics, Log: deps.Log, Rules: deps.Rules,
 			})
 		},
 	}, slog.New(slog.DiscardHandler), metrics)

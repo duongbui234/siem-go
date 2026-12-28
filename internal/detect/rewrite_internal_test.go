@@ -65,3 +65,18 @@ func TestRewrite_Refused(t *testing.T) {
 		})
 	}
 }
+
+// TestNextVersion: ô sửa của trang điền sẵn tệp với version cộng một, mode và mọi byte khác giữ nguyên; tệp không sửa
+// tại chỗ được thì trả như cũ thay vì một tệp rỗng.
+func TestNextVersion(t *testing.T) {
+	t.Parallel()
+	const in = "# ghi chú\nversion: 3\nmode: paused\nname: x\n"
+	if got, want := NextVersion(in, 4), "# ghi chú\nversion: 4\nmode: paused\nname: x\n"; got != want {
+		t.Errorf("NextVersion = %q, muốn %q", got, want)
+	}
+	for _, broken := range []string{"version: [\n", "name: x\n", "version: !!int 1\nmode: record\n"} {
+		if got := NextVersion(broken, 2); got != broken {
+			t.Errorf("NextVersion(%q) = %q, muốn giữ nguyên", broken, got)
+		}
+	}
+}

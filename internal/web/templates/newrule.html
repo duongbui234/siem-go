@@ -1,0 +1,8 @@
+{{define "content" -}}
+{{- with .Notice}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{template "problems" .Problems}}
+<p><a href="/rules">← Danh sách luật</a></p>
+{{template "editor" .Editor}}
+{{- end}}

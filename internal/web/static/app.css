@@ -82,3 +82,18 @@ progress { width: 100%; max-width: 34rem; }
 .results td { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 6rem; max-width: 36rem; }
 .results th { white-space: nowrap; }
 mark { background: #c60; color: #fff; }
+
+/* Trang luật. */
+.rules { width: 100%; border-collapse: collapse; }
+.rules th, .rules td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
+.editor { display: grid; gap: .4rem; }
+.editor textarea { width: 100%; font-family: ui-monospace, monospace; white-space: pre; overflow-wrap: normal; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0; }
+.actions form { margin: 0; }
+.actions input[type="number"] { width: 4.5rem; }
+.problems li { overflow-wrap: anywhere; }
+/* So hai phiên bản: dấu + và − đứng đầu dòng, màu chỉ để thêm, không phải cách duy nhất để phân biệt. */
+.diff { overflow-x: auto; padding: .5rem .7rem; border: 1px solid var(--line); border-radius: .4rem; }
+.diff .add { background: color-mix(in srgb, #2a2 18%, Canvas); }
+.diff .del { background: color-mix(in srgb, #d33 18%, Canvas); }
+.versions { overflow-wrap: anywhere; }

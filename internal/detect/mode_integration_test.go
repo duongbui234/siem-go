@@ -40,7 +40,7 @@ func create(t *testing.T, pool *pgxpool.Pool, data string) (id string, mode dete
 func setMode(t *testing.T, pool *pgxpool.Pool, id string, to detect.Mode) (sw detect.Switch, err error) {
 	t.Helper()
 	err = inTx(t, pool, func(tx pgx.Tx) (err error) {
-		sw, err = detect.SetMode(t.Context(), tx, id, to, "qt-1")
+		sw, err = detect.SetMode(t.Context(), tx, id, to, 0, "qt-1")
 		return err
 	})
 	return sw, err
@@ -96,6 +96,34 @@ func TestRules_Create(t *testing.T) {
 	}
 	if _, err := detect.Get(t.Context(), api, "thu-201"); !errors.Is(err, detect.ErrNoRule) {
 		t.Errorf("luật thứ 201 còn trong bảng: %v", err)
+	}
+}
+
+// TestRules_SetMode_Stale: nút trên một trang cũ không đổi được chế độ của bản người bấm chưa thấy.
+func TestRules_SetMode_Stale(t *testing.T) {
+	t.Parallel()
+	_, api := catalog(t)
+	if _, _, err := create(t, api, draftYAML("cu")); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	expect := func(version int32) error {
+		return inTx(t, api, func(tx pgx.Tx) error {
+			_, err := detect.SetMode(t.Context(), tx, "cu", detect.ModeRecord, version, "qt-1")
+			return err
+		})
+	}
+	var stale *detect.VersionError
+	if err := expect(7); !errors.As(err, &stale) || stale.Current != 1 {
+		t.Fatalf("SetMode thấy bản 7 = %v, muốn VersionError ở bản 1", err)
+	}
+	if got := ruleRow(t, api, "cu"); got.Version != 1 || got.Mode != "draft" {
+		t.Errorf("sau lần bị từ chối = bản %d %s, muốn bản 1 draft", got.Version, got.Mode)
+	}
+	if err := expect(1); err != nil {
+		t.Fatalf("SetMode thấy đúng bản = %v", err)
+	}
+	if got := ruleRow(t, api, "cu"); got.Version != 2 || got.Mode != "record" {
+		t.Errorf("sau lần đổi = bản %d %s, muốn bản 2 record", got.Version, got.Mode)
 	}
 }
 

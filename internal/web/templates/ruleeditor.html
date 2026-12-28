@@ -1,0 +1,32 @@
+{{define "problems" -}}
+{{- if .}}
+<ul class="problems">
+{{- range .}}
+<li>{{if .Line}}Dòng {{.Line}}{{else}}Cả tệp{{end}}{{with .Key}}, khoá <code>{{.}}</code>{{end}}: {{.Message}}
+{{- if .Text}}
+<pre class="copy">{{.Line}} | {{.Text}}</pre>
+{{- end}}</li>
+{{- end}}
+</ul>
+{{- end}}
+{{- end}}
+{{define "editor" -}}
+<form class="editor" method="post" action="{{if .CanSave}}{{.Action}}{{else}}{{.TestAction}}{{end}}">
+<label for="source">Tệp luật (YAML, cùng khuôn với tệp trong kho)</label>
+<textarea id="source" name="source" rows="18" spellcheck="false" required>
+{{.Source}}</textarea>
+<p class="actions">
+{{- if .CanSave}}
+<button type="submit">Lưu</button>
+{{- end}}
+{{- if .CanTest}}
+<label>Thử trên log của <input type="number" name="days" value="7" min="1" max="30"> ngày</label>
+<button type="submit" formaction="{{.TestAction}}">Thử chữ trong ô, không lưu</button>
+{{- end}}
+</p>
+</form>
+{{- end}}
+{{define "diff" -}}
+<pre class="diff">{{range .}}<span class="{{.Class}}">{{.Mark}} {{.Text}}</span>
+{{end}}</pre>
+{{- end}}

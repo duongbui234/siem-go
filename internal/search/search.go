@@ -199,6 +199,7 @@ type Search struct {
 	State                State
 	Kind                 string // KindQuery hay KindBacktest
 	Query                string // lần thử luật: câu của luật đang thử
+	Rule                 string // lần thử luật: mã luật; rỗng ở câu thường
 	Earliest, Latest     time.Time
 	CreatedAt            time.Time
 	FinishedAt           time.Time // zero khi chưa xong
@@ -358,7 +359,7 @@ func (s *Service) Get(ctx context.Context, by auth.Principal, id uuid.UUID) (Sea
 	if out.Kind == KindBacktest {
 		var p params
 		if json.Unmarshal(raw, &p) == nil {
-			out.Warnings = p.Warnings
+			out.Rule, out.Warnings = p.Rule, p.Warnings
 		}
 	} else if plan, err := query.Compile(out.Query); err == nil {
 		out.Warnings = plan.Warnings

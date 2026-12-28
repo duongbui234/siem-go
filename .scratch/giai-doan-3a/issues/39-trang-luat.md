@@ -1,6 +1,6 @@
 # 39: Trang luật
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** web, api, detect
 **Thiết kế:** mục 3A.6 (lát c) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md). Chi tiết: [LLD 09](../../../docs/thiet-ke/09-vong-doi-luat.md) mục 3.9, 3.10
@@ -12,10 +12,10 @@
 
 **Kiểm nhanh:** viết một luật mới từ đầu tới lúc bật, chỉ trên trình duyệt
 
-- [ ] Ô YAML cùng khuôn với tệp luật; lưu hỏng thì chữ còn nguyên và chỉ đúng dòng sai
-- [ ] Nút "bật cảnh báo" mở bảng số của ticket 37 trước khi đổi chế độ; dưới 7 ngày ghi nhận thì nhắc
-- [ ] Trang nói "chắc chắn bắt đợt dài tới w trừ h", và cảnh báo về máy có 0 sự kiện ở luật "ít hơn N"
-- [ ] Xem mọi phiên bản, ai sửa, khác gì bản trước; hai người cùng sửa thì người sau thấy bản mới
-- [ ] Người thiếu `rules.publish` không thấy nút bật; gửi thẳng thì 403 kèm dòng kiểm toán
-- [ ] `TestWeb_EvilStrings_T04`, chạy được khi tắt JavaScript, mở bằng trình duyệt thật
-- [ ] Ô YAML điền sẵn `version` đã cộng một
+- [x] Ô YAML cùng khuôn với tệp luật; lưu hỏng thì chữ còn nguyên và chỉ đúng dòng sai
+- [x] Nút "bật cảnh báo" mở bảng số của ticket 37 trước khi đổi chế độ; dưới 7 ngày ghi nhận thì nhắc
+- [x] Trang nói "chắc chắn bắt đợt dài tới w trừ h", và cảnh báo về máy có 0 sự kiện ở luật "ít hơn N"
+- [x] Xem mọi phiên bản, ai sửa, khác gì bản trước; hai người cùng sửa thì người sau thấy bản mới
+- [x] Người thiếu `rules.publish` không thấy nút bật; gửi thẳng thì 403 kèm dòng kiểm toán
+- [x] `TestWeb_EvilStrings_T04`, chạy được khi tắt JavaScript, mở bằng trình duyệt thật
+- [x] Ô YAML điền sẵn `version` đã cộng một

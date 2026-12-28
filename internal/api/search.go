@@ -122,6 +122,16 @@ func decodeWithin(body io.ReadCloser, limit int64, v any, want string) *apiError
 
 // searchError đổi lỗi của gói search thành phản hồi (bảng ở LLD 08 mục 3.2).
 func (h *Handler) searchError(requestCtx context.Context, err error) *apiError {
+	e := searchProblem(err)
+	if e.status == http.StatusServiceUnavailable && e.cause != nil && !errors.Is(err, pgdb.ErrCommitUnknown) &&
+		requestCtx.Err() == nil {
+		h.storeUp(false)
+	}
+	return e
+}
+
+// searchProblem là searchError không ghi nhận gì về kho: cho cả RuleDesk, nơi không có Handler.
+func searchProblem(err error) *apiError {
 	var (
 		syntax  *query.SyntaxError
 		notDone *search.NotDoneError
@@ -158,7 +168,7 @@ func (h *Handler) searchError(requestCtx context.Context, err error) *apiError {
 	case errors.Is(err, search.ErrResultLost):
 		return &apiError{status: http.StatusGone, kind: contract.ProblemResultLost, title: "The results are gone", detail: "Run the search again"}
 	}
-	return h.storeError(requestCtx, err)
+	return storeFailure(err)
 }
 
 // searchJSON là thân của GET /v1/searches/{id}.

@@ -1,0 +1,89 @@
+{{define "content" -}}
+{{- with .Done}}
+<p class="notice" role="status">{{.}}</p>
+{{- end}}
+{{- with .Notice}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{template "problems" .Problems}}
+{{- with .CompareTitle}}
+<h2>{{.}}</h2>
+{{template "diff" $.Compare}}
+{{- end}}
+<p><a href="/rules">← Danh sách luật</a></p>
+<p class="summary"><code>{{.ID}}</code> · bản {{.Version}} · <strong>{{.Mode}}</strong>{{with .Severity}} · mức {{.}}{{end}} · sửa {{.Updated}}</p>
+{{- with .Broken}}
+<p class="notice" role="alert">Bản đang lưu không còn đọc được, nên luật không chạy: {{.}}</p>
+{{- end}}
+{{- with .Schedule}}
+<p>{{.}}.{{with $.Entity}} Một cảnh báo cho mỗi: <code>{{.}}</code>.{{end}}</p>
+{{- end}}
+{{- with .Promise}}
+<p>{{.}}</p>
+{{- end}}
+{{- with .Absence}}
+<p class="notice">{{.}}</p>
+{{- end}}
+<h2>Tệp luật</h2>
+{{- if .Hidden}}
+<p class="notice">Tệp đang lưu có ký tự giấu mặt. Ở đây chúng hiện thành ⟨U+…⟩, và bấm Lưu là ghi đúng mấy chữ đó thay cho ký tự. Muốn giữ ký tự gốc thì sửa qua API.</p>
+{{- end}}
+{{- with .Editor}}
+{{template "editor" .}}
+{{- else}}
+<pre class="copy">{{.Source}}</pre>
+{{- end}}
+{{- if .Buttons}}
+<h2>Đổi chế độ</h2>
+<div class="actions">
+{{- range .Buttons}}
+{{- if .Enable}}
+<form method="post" action="/rules/{{$.ID}}/test">
+<input type="hidden" name="then" value="enable">
+<input type="hidden" name="version" value="{{$.Version}}">
+<input type="hidden" name="days" value="{{$.EnableDays}}">
+<button type="submit">{{.Label}}</button>
+</form>
+{{- else}}
+<form method="post" action="/rules/{{$.ID}}/mode">
+<input type="hidden" name="to" value="{{.To}}">
+<input type="hidden" name="version" value="{{$.Version}}">
+<button type="submit">{{.Label}}</button>
+</form>
+{{- end}}
+{{- end}}
+</div>
+{{- end}}
+{{- if .Health}}
+<h2>Sức khoẻ</h2>
+<dl>
+{{- range .Health}}
+<dt>{{.Name}}</dt>
+<dd>{{.Value}}</dd>
+{{- end}}
+</dl>
+{{- end}}
+{{- if .Gaps}}
+<h2>Những quãng luật không xét (30 ngày qua)</h2>
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Vì sao</th><th>Từ</th><th>Tới</th></tr></thead>
+<tbody>
+{{- range .Gaps}}
+<tr><td>{{.Why}}</td><td>{{.From}}</td><td>{{.To}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- end}}
+<h2>{{.DiffTitle}}</h2>
+{{- with .Diff}}
+{{template "diff" .}}
+{{- end}}
+<h2>Mọi phiên bản</h2>
+<ul class="versions">
+{{- range .Versions}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>Bản {{.Version}}</a> · {{.Author}} · {{.At}}</li>
+{{- end}}
+</ul>
+{{- end}}

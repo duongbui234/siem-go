@@ -88,6 +88,19 @@ type Searches interface {
 	Event(ctx context.Context, by auth.Principal, at time.Time, id string) (query.Record, error)
 }
 
+// Rules là việc trên luật mà trang cần. *api.RuleDesk cài nó, cùng một bàn làm việc với REST: quyền, kiểm toán và lời
+// từ chối không thể khác nhau giữa hai cửa. Mọi lỗi trả về là *api.Refused.
+type Rules interface {
+	List(ctx context.Context) ([]api.RuleInfo, error)
+	Get(ctx context.Context, id string) (api.RuleDetail, error)
+	Create(ctx context.Context, by api.Caller, source []byte) (api.RuleChange, error)
+	Update(ctx context.Context, by api.Caller, id string, source []byte) (api.RuleChange, error)
+	// SetMode đổi chế độ; expect là phiên bản người bấm đang nhìn.
+	SetMode(ctx context.Context, by api.Caller, id, to string, expect int32) (api.RuleModeChange, error)
+	// Test đặt một lần thử trên log cũ; source rỗng là bản đang lưu.
+	Test(ctx context.Context, by api.Caller, id string, days int, source string) (search.Search, error)
+}
+
 // Config là phụ thuộc của Site. Mọi trường bắt buộc.
 type Config struct {
 	Auth Auth
@@ -99,6 +112,8 @@ type Config struct {
 	History History
 	// Searches đặt và đọc câu tìm: cùng một dịch vụ với REST.
 	Searches Searches
+	// Rules là bộ luật của các trang /rules.
+	Rules Rules
 	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
 	InstallID uuid.UUID
 	// Metrics nhận siem_login_total.
@@ -113,6 +128,7 @@ type Site struct {
 	triage   api.Triage
 	history  History
 	searches Searches
+	rules    Rules
 	log      *slog.Logger
 	cookie   string // tên cookie phiên
 	logins   *prometheus.CounterVec
@@ -126,14 +142,15 @@ var (
 	_ Alerts   = (*alert.Store)(nil)
 	_ History  = audit.Reader{}
 	_ Searches = (*search.Service)(nil)
+	_ Rules    = (*api.RuleDesk)(nil)
 )
 
 // New đọc các mẫu và tệp tĩnh nhúng trong binary. Lỗi khi thiếu phụ thuộc hay mẫu viết sai, tức lúc khởi động chứ
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
 	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Triage == nil || cfg.History == nil || cfg.Searches == nil ||
-		cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, Alerts, Triage, History, Searches, InstallID, Metrics and Log are required")
+		cfg.Rules == nil || cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
+		return nil, errors.New("web: Auth, Alerts, Triage, History, Searches, Rules, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -151,7 +168,7 @@ func New(cfg Config) (*Site, error) {
 		return nil, fmt.Errorf("register login metric: %w", err)
 	}
 	return &Site{
-		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, searches: cfg.Searches, log: cfg.Log,
+		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, searches: cfg.Searches, rules: cfg.Rules, log: cfg.Log,
 		cookie: cookieName(cfg.InstallID), logins: logins, pages: p, assets: a,
 	}, nil
 }
@@ -180,6 +197,15 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "GET /help/query", Perm: auth.EventsSearch, Handler: s.queryHelp},
 		{Pattern: "POST /saved-searches", Perm: auth.EventsSearch, Action: search.SaveAction, Handler: s.searchSave},
 		{Pattern: "POST /saved-searches/{id}/delete", Perm: auth.EventsSearch, Action: search.UnsaveAction, Handler: s.searchUnsave},
+		{Pattern: "GET /rules", Perm: auth.RulesRead, Handler: s.ruleList},
+		// Không phải /rules/new: "new" là một mã luật hợp lệ, và trang của luật đó phải mở được.
+		{Pattern: "GET /new-rule", Perm: auth.RulesDraft, Handler: s.ruleNew},
+		{Pattern: "POST /rules", Perm: auth.RulesDraft, Action: api.ActionRuleCreate, Handler: s.ruleCreate},
+		{Pattern: "GET /rules/{id}", Perm: auth.RulesRead, Handler: s.rulePage},
+		{Pattern: "POST /rules/{id}", Perm: auth.RulesDraft, Action: api.ActionRuleUpdate, Handler: s.ruleSave},
+		{Pattern: "POST /rules/{id}/mode", Perm: auth.RulesPublish, Action: api.ActionRuleMode, Handler: s.ruleMode},
+		{Pattern: "POST /rules/{id}/test", Perm: auth.RulesDraft, Action: search.Action, Handler: s.ruleTest},
+		{Pattern: "GET /rules/{id}/test/{search}", Perm: auth.RulesDraft, Handler: s.ruleTestPage},
 		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},
 		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, Handler: s.changePassword},
 		{Pattern: "POST /me/sessions/close", Perm: auth.SignedIn, Action: auth.ActionCloseSessions, Handler: s.closeSessions},

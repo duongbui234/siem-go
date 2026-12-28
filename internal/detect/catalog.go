@@ -302,8 +302,11 @@ func Create(ctx context.Context, tx pgx.Tx, data []byte, author string) (string,
 // giá trị version và mode (xem rewrite). Bật lại từ nháp hay tạm dừng thì ghi resumed_at, để jobs không chạy bù.
 // Người gọi đã kiểm quyền và ghi kiểm toán trong cùng tx.
 //
-// Lỗi: ErrNoRule, *ModeError, *InvalidError (tệp không sửa tại chỗ được), hay lỗi của PostgreSQL.
-func SetMode(ctx context.Context, tx pgx.Tx, id string, to Mode, author string) (Switch, error) {
+// expect khác 0 là phiên bản người bấm đang nhìn: hàng đã khoá mà ở bản khác thì trả *VersionError, để nút "bật cảnh
+// báo" trên một trang cũ không bật một câu truy vấn mà người bấm chưa đọc. 0 là không hỏi (REST).
+//
+// Lỗi: ErrNoRule, *VersionError, *ModeError, *InvalidError (tệp không sửa tại chỗ được), hay lỗi của PostgreSQL.
+func SetMode(ctx context.Context, tx pgx.Tx, id string, to Mode, expect int32, author string) (Switch, error) {
 	var (
 		current int32
 		from    Mode
@@ -314,6 +317,9 @@ func SetMode(ctx context.Context, tx pgx.Tx, id string, to Mode, author string) 
 		return Switch{}, ErrNoRule
 	case err != nil:
 		return Switch{}, fmt.Errorf("read rule: %w", err)
+	}
+	if expect != 0 && expect != current {
+		return Switch{}, &VersionError{Current: current}
 	}
 	if from == to {
 		return Switch{Change: Change{From: current, To: current}, From: from}, nil

@@ -14,16 +14,19 @@ go test -count=1 -tags integration -run 'TestRules_SeedThenEdit_INV05|TestRuleSa
 
 Đầu vào: `do-mat-khau` đang ở bản 1. Một `admin` gửi cùng tệp đó, đã đổi `version: 1` thành `version: 2` và `lan >= 10` thành `lan >= 20`, tới `PUT /v1/rules/do-mat-khau`.
 
-**Ở cổng**, `updateRule` trong `internal/api/rules.go`:
+**Ở cổng**, `updateRule` trong `internal/api/rules.go` đọc đường dẫn và thân, rồi giao cho `RuleDesk.Update` (`internal/api/ruledesk.go`, chung với trang luật):
 
 ```go
 id, apiErr := h.ruleID(r)                            // id = "do-mat-khau", đúng dạng → đi tiếp
-current, _, err := h.rules.Get(ctx, id)              // current.Version = 1, current.Mode = "alert"
-if current.Mode != "draft" && !by.Allows(auth.RulesPublish) { // luật đang canh; admin có rules.publish → không vào
+data, apiErr := ruleBody(w, r)                       // ≤ 64 KiB
+change, err := h.desk.Update(r.Context(), by, id, data)
+
+// trong RuleDesk.Update
+current, _, err := d.rules.Get(ctx, id)              // current.Version = 1, current.Mode = "alert"
+if !CanEdit(current.Mode, by.Principal) {            // luật đang canh cần rules.publish; admin có → không vào
 	// … 403 và một dòng "bị từ chối" trong kiểm toán (analyst rơi vào đây)
 }
-data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, detect.MaxFileBytes)) // ≤ 64 KiB
-change, err := h.rules.Update(ctx, by, id, data)
+change, err := d.rules.Update(ctx, by, id, source)
 ```
 
 `Update` mở một giao dịch bằng `audit.Do`: thay đổi và dòng kiểm toán cùng sống hay cùng chết. Bên trong là `detect.Save` (`internal/detect/catalog.go`):

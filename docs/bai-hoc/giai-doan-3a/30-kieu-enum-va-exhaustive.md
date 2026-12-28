@@ -18,6 +18,7 @@ go test -count=1 -tags integration -run TestRuleMode_ResumeAfterDowntime_INV06 -
 
 ```go
 tx.QueryRow(ctx, lockRule, id).Scan(&current, &from) // current = 2, from = "alert"; hàng bị khoá
+if expect != 0 && expect != current { /* … */ }      // REST gửi 0 → không hỏi; nút trên trang gửi bản đang nhìn
 from.CanBecome(to)                                   // alert → paused: true
 source, err := rewrite(source, next, to)             // chỉ đổi "version: 2" → 3 và "mode: alert" → paused
 resumed := !from.Runs() && to.Runs()                 // false: đang dừng lại, không phải bật lên
@@ -107,7 +108,7 @@ Trình biên dịch Go không đòi đủ nhánh. Linter `exhaustive` đòi, và
 2. `mode.go`: cho `ModeDraft` đi thẳng sang `ModeAlert`. Đỏ: `TestRuleMode_Transitions/draft_sang_alert`.
 3. `scheduler.go`, `alerting`: bỏ điều kiện `mode_since`. Đỏ: `TestRuleMode_Alerting/alert`.
 4. `catalog.go`: đặt `resumed := false`. Đỏ: `TestRules_SetMode_INV05` và `TestRuleMode_ResumeAfterDowntime_INV06`.
-5. `api/rules.go`, `createRule`: bỏ đòi `rules.publish`. Đỏ: `TestRules_Create_T56/analyst_không_ghi_nhận_được`.
+5. `api/ruledesk.go`, `RuleDesk.Create`: bỏ đòi `rules.publish`. Đỏ: `TestRules_Create_T56/analyst_không_ghi_nhận_được`.
 
 ## 6. Tự kiểm
 

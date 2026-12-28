@@ -1,0 +1,58 @@
+{{define "head" -}}
+{{- if .Pending}}
+<noscript><meta http-equiv="refresh" content="2"></noscript>
+<script src="/static/search.js" defer></script>
+{{- end}}
+{{- end}}
+{{define "content" -}}
+<p><a href="/rules/{{.ID}}">← Trang của luật</a></p>
+<p class="summary"><strong id="state">{{.State}}</strong> · {{.Window}}</p>
+{{- range .Warnings}}
+<p class="notice">Nhắc: {{.}}</p>
+{{- end}}
+{{- if .Pending}}
+<div id="progress" data-events="{{.Events}}">
+<p id="counts">{{if .Total}}đã đọc {{.Read}} / {{.Total}} dòng{{end}}</p>
+<progress{{if .Total}} max="{{.Total}}" value="{{.Read}}"{{end}}></progress>
+</div>
+{{- end}}
+{{- with .Gone}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{- with .Detail}}
+<pre class="copy">{{.}}</pre>
+{{- end}}
+{{- if .Done}}
+<p>{{.Summary}} Không tín hiệu, cảnh báo hay tin nào được tạo.</p>
+{{- with .Partial}}
+<div class="notice" role="alert">
+<p>Chưa đủ:</p>
+<ul>
+{{- range .}}
+<li><code>{{.Name}}</code>: {{.Why}}</li>
+{{- end}}
+</ul>
+</div>
+{{- end}}
+<div class="scroll">
+<table class="rules">
+<thead><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- end}}
+{{- with .EnableNote}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{- if .Enable}}
+<form method="post" action="/rules/{{.ID}}/mode">
+<input type="hidden" name="to" value="alert">
+<input type="hidden" name="version" value="{{.Version}}">
+<button type="submit">Bật cảnh báo</button>
+</form>
+{{- end}}
+{{- end}}

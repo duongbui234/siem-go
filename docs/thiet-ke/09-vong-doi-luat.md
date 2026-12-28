@@ -310,7 +310,7 @@ Câu này rộng hơn cần thiết; `alert.Decide` (hàm thuần, `internal/ale
 
 ### 3.7 Thử trên dữ liệu cũ (ticket 37)
 
-`POST /v1/rules/{id}/test` với `{"days": 1..30, "source": "<YAML tuỳ chọn, chưa lưu>"}` tạo một câu tìm loại `backtest` (`searches.kind`, `params`) và trả 202 cùng `search_id`, như `POST /v1/searches`. Nó đi qua hàng chờ, tiến độ, huỷ, hạn giữ kết quả và trần của `internal/search`, đọc bằng `siem_search`, trong phạm vi nguồn của người bấm, bỏ tín hiệu như `jobs`. `search` không import `detect`: nó khai `BacktestFunc`, `app` nối `detect.Backtester.Run` vào.
+`POST /v1/rules/{id}/test` với `{"days": 1..30, "source": "<YAML tuỳ chọn, chưa lưu>"}` tạo một câu tìm loại `backtest` (`searches.kind`; `params` = `{rule, job, warnings}`, `rule` để trang chỉ mở lần thử dưới đúng luật của nó) và trả 202 cùng `search_id`, như `POST /v1/searches`. Nó đi qua hàng chờ, tiến độ, huỷ, hạn giữ kết quả và trần của `internal/search`, đọc bằng `siem_search`, trong phạm vi nguồn của người bấm, bỏ tín hiệu như `jobs`. `search` không import `detect`: nó khai `BacktestFunc`, `app` nối `detect.Backtester.Run` vào.
 
 - **Tệp được thử.** Không gửi `source` thì thử bản đang lưu, đọc như `jobs` đọc. Gửi thì tệp được kiểm như lúc lưu (400 `invalid-rule` kèm dòng và khoá), id trong tệp phải đúng `{id}`; luật chưa lưu cũng thử được. Chế độ và phiên bản ghi trong tệp không có tác dụng.
 - **Câu nhắc** (đi cùng kết quả, không chặn): luật "ít hơn N" không thấy máy im hẳn; luật đang lưu ở `record` dưới 7 ngày.
@@ -371,13 +371,36 @@ Quyền mới, theo bảng ở kế hoạch 3A.1. Vai trò tự tạo giữ danh
 | khoá của chính mình | `apikeys.own`, chỉ bằng phiên trình duyệt | khoá API không tạo được khoá |
 | kênh, tin đã gửi | `notify.write` | |
 
+**Một bàn làm việc cho hai cửa.** REST và trang luật đều gọi `api.RuleDesk` (`internal/api/ruledesk.go`). Ở đó có phần quyền phụ thuộc nội dung (chế độ trong tệp mới, chế độ của luật đang sửa, `events.search` khi thử), dòng kiểm toán khi từ chối, trần 64 KiB và byte NUL, hai lời nhắc, và việc đổi lỗi của kho thành mã HTTP, nên hai cửa không lệch nhau được. Gói `web` không import `detect`, nên kiểu trả về là kiểu của `api`.
+
 `rules.publish` và `exceptions.write` chỉ có tác dụng khi vai trò xem được mọi nguồn (G3A-5). Người chỉ xem vài nguồn vẫn viết nháp và thử, trong phạm vi của họ. Thiếu quyền là 403 kèm dòng kiểm toán. Tên việc trong kiểm toán: `rule.create`, `rule.update`, `rule.mode`, `exception.create`, `exception.disable`, `source.create`, `source.update`, `token.create`, `token.revoke`, `user.create`, `user.update`, `role.create`, `role.update`, `apikey.create`, `apikey.revoke`, `channel.create`, `channel.update`, `channel.test`. Dòng của luật mang số phiên bản cũ và mới.
 
 ### 3.10 Các trang (ticket 39 tới 44)
 
 Theo 3A.6: máy chủ dựng, chạy được khi tắt JavaScript, đổi trạng thái chỉ bằng form `POST`, chữ tiếng Việt, mọi giá trị từ log qua bộ lọc ký tự giấu mặt.
 
-- **`/rules`, `/rules/{id}`:** ô YAML điền sẵn bản đang chạy với `version` đã cộng một; lưu hỏng thì chữ còn nguyên và chỉ dòng sai; "thử" rồi mới tới nút "bật cảnh báo"; so hai phiên bản theo dòng. Người thiếu quyền không thấy nút.
+**Trang luật (ticket 39).** Người thiếu quyền không thấy nút; gửi thẳng thì 403 kèm dòng kiểm toán như REST.
+
+| Đường | Quyền của đường | Ghi chú |
+|---|---|---|
+| `GET /rules`, `/rules/{id}` | `rules.read` | `?diff=N` so phiên bản N với bản trước |
+| `GET /new-rule` | `rules.draft` | không phải `/rules/new`, vì `new` là một mã luật hợp lệ |
+| `POST /rules` | `rules.draft` | `mode: record` trong tệp đòi thêm `rules.publish` |
+| `POST /rules/{id}` | `rules.draft` | luật không còn nháp đòi thêm `rules.publish` |
+| `POST /rules/{id}/mode` | `rules.publish` | form mang `version` người bấm đang xem; luật đã sang bản khác thì 409, không đổi |
+| `POST /rules/{id}/test` | `rules.draft`, thêm `events.search` | `then=enable` thử bản đang lưu; không thì thử chữ trong ô, không lưu |
+| `GET /rules/{id}/test/{search}` | `rules.draft` | chỉ lần thử của chính luật này và của chính người xem |
+
+- Ô sửa điền sẵn bản đang lưu, riêng dòng `version:` ngoài cùng đã cộng một (`detect.NextVersion`, sửa đúng dòng đó, giữ nguyên chú thích và cách trình bày).
+- Lưu hỏng: cùng mã HTTP như REST (400, 409, 503), chữ trong ô còn nguyên, mỗi chỗ sai kèm số dòng, khoá và chính dòng đó; lỗi cú pháp YAML không gắn với khoá nào nên số dòng lấy từ câu lỗi. Xuống dòng CRLF của trình duyệt đổi về LF trước khi lưu. Thân form trần 1 MiB, rộng hơn trần tệp, để tệp quá cỡ vẫn được trả lại nguyên.
+- 409 khi lưu: trang nói ai lưu bản nào lúc nào và so bản đó với chữ vừa gõ.
+- "Bật cảnh báo" đi hai bước: nút ở trang luật (cần `rules.publish` và `events.search`) đặt một lần thử 7 ngày của bản đang lưu; trang bảng số mới có nút bật, và chỉ khi bảng đã hiện (lần thử hỏng, huỷ, hết hạn hay mất kết quả thì không), luật còn đúng phiên bản đã thử, và chế độ còn đổi sang `alert` được.
+- So phiên bản theo dòng, tự viết (dãy con chung dài nhất sau khi cắt phần đầu và cuối giống nhau); quá 4 triệu ô thì hiện phần khác là bỏ cả rồi thêm cả.
+- Ký tự giấu mặt trong tệp hiện thành `⟨U+…⟩` cả trong ô sửa (T-04), kèm lời báo rằng bấm Lưu sẽ ghi mấy chữ đó thay cho ký tự; muốn giữ ký tự gốc thì sửa qua API.
+- Trang bảng số tự cập nhật bằng `search.js`; tắt JavaScript thì `meta refresh` 2 giây.
+
+**Các trang còn lại.**
+
 - **`/exceptions`:** từ cảnh báo, điều kiện dựng ở máy chủ bằng cùng cách của nút Xem sự kiện (biên dịch lại phải ra đúng nghĩa), người bấm chỉ gõ lý do và hạn. Trước khi lưu, trang chạy điều kiện trên **cảnh báo** 7 ngày qua để cho biết nó sẽ chặn cái nào. Còn dưới 14 ngày hạn thì đứng đầu.
 - **`/sources`:** tạo bằng đúng hàm của `siemctl`; token hiện một lần, `Cache-Control: no-store`, không vào log hay kiểm toán; mẫu cấu hình Vector, `curl`, syslog TLS. Lần gửi cuối đọc `source_seen`; tỉ lệ `parse_error` 24 giờ đọc kho bằng `siem_search` trong phạm vi của người xem. "Gửi không có mã lô": `ingest` đếm theo nguồn trong bộ nhớ, `app` cộng vào `siem.source_stats` mỗi 60 giây (`ingest` không import `pgx`); chết thì mất tối đa 60 giây số đếm hiển thị.
 - **`/health`:** chỉ đọc PostgreSQL: `health_issues`, `job_state.detail` (hàng đợi, đĩa, đối soát), `source_gaps`, `rule_state`, `rule_gaps`. Mục chưa có số ghi "chưa có dữ liệu". Kiểu một máy ghi "bản cài này không chịu được mất máy". Người bị giới hạn nguồn chỉ thấy dòng theo nguồn của mình.

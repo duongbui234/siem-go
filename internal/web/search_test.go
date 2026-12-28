@@ -49,6 +49,7 @@ type fakeSearches struct {
 	events     map[string]query.Record // sự kiện theo mã
 	eventErr   error                   // lỗi của Event
 	eventTimes []time.Time             // giờ của mỗi lần hỏi Event
+	backtests  []search.Backtest       // các lần thử luật đã đặt
 }
 
 // Event cài web.Searches.
@@ -66,9 +67,15 @@ func (f *fakeSearches) Event(_ context.Context, _ auth.Principal, at time.Time, 
 	return rec, nil
 }
 
-// CreateBacktest cài web.Searches. Trang chưa đặt lần thử nào.
-func (f *fakeSearches) CreateBacktest(context.Context, auth.Principal, search.Backtest, search.Origin) (search.Search, error) {
-	return search.Search{}, errors.New("no page starts a backtest")
+// CreateBacktest cài web.Searches: ghi lại lần thử và trả câu jobID, hay lỗi err đã đặt.
+func (f *fakeSearches) CreateBacktest(_ context.Context, _ auth.Principal, req search.Backtest, _ search.Origin) (search.Search, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return search.Search{}, f.err
+	}
+	f.backtests = append(f.backtests, req)
+	return search.Search{ID: jobID, State: search.Queued, Kind: search.KindBacktest, Rule: req.Rule}, nil
 }
 
 // Create cài api.Searches.
@@ -170,7 +177,8 @@ func searchHandler(t *testing.T, f *fakeSearches, who auth.Principal) *api.Handl
 	t.Helper()
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: f,
+		Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
+		Auth:  sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: f,
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {

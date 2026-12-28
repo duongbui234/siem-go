@@ -1,0 +1,26 @@
+{{define "content" -}}
+{{- if .CanWrite}}
+<p><a href="/new-rule">Viết luật mới</a></p>
+{{- end}}
+{{- if .Rows}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Luật</th><th>Chế độ</th><th>Mức</th><th>Sức khoẻ</th><th>Khớp lần cuối</th><th>Người sửa</th></tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr>
+<td><a href="/rules/{{.ID}}">{{.Name}}</a> <code>{{.ID}}</code></td>
+<td>{{.Mode}}</td>
+<td>{{.Severity}}</td>
+<td>{{if .Bad}}<strong>{{.Health}}</strong>{{else}}{{.Health}}{{end}}</td>
+<td>{{.LastMatch}}</td>
+<td>{{.Author}}</td>
+</tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Chưa có luật nào.</p>
+{{- end}}
+{{- end}}

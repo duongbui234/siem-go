@@ -143,6 +143,7 @@ type Handler struct {
 	alerts   Alerts
 	searches Searches
 	rules    Rules
+	desk     *RuleDesk // việc trên rules, chung với trang luật
 	// exceptions nil thì không có đường /v1/exceptions.
 	exceptions Exceptions
 	triage     Triage
@@ -203,6 +204,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		alerts:     cfg.Alerts,
 		searches:   cfg.Searches,
 		rules:      cfg.Rules,
+		desk:       NewRuleDesk(cfg.Rules, cfg.Searches, cfg.Denials),
 		exceptions: cfg.Exceptions,
 		triage:     cfg.Triage,
 		denials:    cfg.Denials,
@@ -457,7 +459,7 @@ type apiError struct {
 	cause  error
 	// Ba trường của câu tìm (LLD 08 mục 3.2), đi vào thân problem khi có.
 	position   *int           // vị trí byte của lỗi trong câu
-	fields     []fieldProblem // chỗ sai của tệp luật
+	fields     []FieldProblem // chỗ sai của tệp luật
 	hint       string         // viết thế nào cho đúng
 	state      string         // trạng thái của câu chưa có kết quả
 	retryAfter string         // giá trị Retry-After của 429
@@ -860,7 +862,7 @@ func writeProblem(w http.ResponseWriter, r *http.Request, requestID string, e *a
 		Hint      string `json:"hint,omitempty"`
 		State     string `json:"state,omitempty"`
 		// Errors là từng chỗ sai của tệp luật.
-		Errors []fieldProblem `json:"errors,omitempty"`
+		Errors []FieldProblem `json:"errors,omitempty"`
 	}{e.kind, e.title, e.status, e.detail, r.URL.Path, requestID, e.position, e.hint, e.state, e.fields})
 }
 

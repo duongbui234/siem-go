@@ -131,7 +131,8 @@ func newHandlerOn(t *testing.T, f *fakeAuth, reg prometheus.Registerer) *api.Han
 		f.sessions = map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}
 	}
 	site, err := web.New(web.Config{
-		Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{}, InstallID: install, Metrics: reg,
+		Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
+		Auth:  f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{}, InstallID: install, Metrics: reg,
 		Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -462,7 +463,7 @@ func TestWeb_EveryRouteSignedOut(t *testing.T) {
 		}
 		private++
 		method, path, _ := strings.Cut(route.Pattern, " ")
-		target := strings.NewReplacer("{$}", "", "{id}", "1").Replace(path)
+		target := strings.NewReplacer("{$}", "", "{id}", "1", "{search}", "2").Replace(path)
 		var form url.Values
 		if method == http.MethodPost {
 			form = url.Values{}
@@ -543,7 +544,8 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 		t.Errorf("cookie của bản cài khác được nhận: %d", w.Code)
 	}
 	site, err := web.New(web.Config{
-		Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
+		Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
+		Auth:  f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 		InstallID: uuid.MustParse("0a1b2c3d-0000-4000-8000-000000000000"),
 		Metrics:   prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
@@ -564,7 +566,8 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 func TestNew_RequiresDependencies(t *testing.T) {
 	t.Parallel()
 	full := web.Config{
-		Auth: &fakeAuth{}, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, InstallID: install,
+		Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
+		Auth:  &fakeAuth{}, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, InstallID: install,
 		Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	}
 	for name, edit := range map[string]func(*web.Config){
@@ -572,6 +575,7 @@ func TestNew_RequiresDependencies(t *testing.T) {
 		"Alerts":    func(c *web.Config) { c.Alerts = nil },
 		"Triage":    func(c *web.Config) { c.Triage = nil },
 		"History":   func(c *web.Config) { c.History = nil },
+		"Rules":     func(c *web.Config) { c.Rules = nil },
 		"InstallID": func(c *web.Config) { c.InstallID = uuid.Nil },
 		"Log":       func(c *web.Config) { c.Log = nil },
 		"Metrics":   func(c *web.Config) { c.Metrics = nil },

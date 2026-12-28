@@ -46,6 +46,8 @@ type Backtest struct {
 
 // params là cột params của một lần thử.
 type params struct {
+	// Rule là mã luật được thử, để trang của luật không hiện bảng của luật khác cạnh nút bật.
+	Rule     string          `json:"rule,omitempty"`
 	Job      json.RawMessage `json:"job"`
 	Warnings []string        `json:"warnings,omitempty"`
 }
@@ -65,10 +67,10 @@ func (s *Service) CreateBacktest(ctx context.Context, by auth.Principal, req Bac
 	loc := localtime.Zone(by.TimeZone)
 	y, m, d := now.In(loc).Date()
 	out := Search{
-		ID: uuid.Must(uuid.NewV7()), State: Queued, Kind: KindBacktest, Query: req.Query, Warnings: req.Warnings,
+		ID: uuid.Must(uuid.NewV7()), State: Queued, Kind: KindBacktest, Query: req.Query, Rule: req.Rule, Warnings: req.Warnings,
 		Earliest: time.Date(y, m, d-(req.Days-1), 0, 0, 0, 0, loc), Latest: now,
 	}
-	raw, err := json.Marshal(params{Job: req.Job, Warnings: req.Warnings})
+	raw, err := json.Marshal(params{Rule: req.Rule, Job: req.Job, Warnings: req.Warnings})
 	if err != nil {
 		return Search{}, fmt.Errorf("encode the backtest: %w", err)
 	}

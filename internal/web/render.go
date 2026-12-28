@@ -24,7 +24,10 @@ import (
 var files embed.FS
 
 // pages là các mẫu đã phân tích, mỗi trang một bộ riêng ghép với khung chung.
-type pages struct{ alert, alerts, event, help, login, me, message, search, result *template.Template }
+type pages struct {
+	alert, alerts, event, help, login, me, message, search, result *template.Template
+	rules, rule, newRule, ruleTest                                 *template.Template
+}
 
 // view là dữ liệu của khung chung.
 type view struct {
@@ -40,6 +43,9 @@ func (v view) User() string { return v.Who.Actor }
 // kiểm quyền.
 func (v view) CanSearch() bool { return v.Who.Allows(auth.EventsSearch) }
 
+// CanRules cho biết thanh đầu có mục luật không, cùng lý do như CanSearch.
+func (v view) CanRules() bool { return v.Who.Allows(auth.RulesRead) }
+
 // parsePages phân tích mọi mẫu lúc khởi động. missingkey=error để một tên viết sai thành lỗi thấy được thay vì một
 // chỗ trống trong trang.
 func parsePages() (pages, error) {
@@ -47,10 +53,14 @@ func parsePages() (pages, error) {
 	for name, out := range map[string]**template.Template{
 		"alert": &p.alert, "alerts": &p.alerts, "event": &p.event, "login": &p.login, "me": &p.me,
 		"message": &p.message, "search": &p.search, "result": &p.result, "help": &p.help,
+		"rules": &p.rules, "rule": &p.rule, "newrule": &p.newRule, "ruletest": &p.ruleTest,
 	} {
 		parts := []string{"templates/layout.html", "templates/" + name + ".html"}
 		if name == "search" || name == "result" {
 			parts = append(parts, "templates/searchform.html") // hai trang dùng chung một form
+		}
+		if name == "rule" || name == "newrule" {
+			parts = append(parts, "templates/ruleeditor.html") // ô sửa YAML và danh sách chỗ sai
 		}
 		t, err := template.New(name).Option("missingkey=error").ParseFS(files, parts...)
 		if err != nil {

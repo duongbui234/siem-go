@@ -17,6 +17,9 @@
 {{- if $.CanSearch}}
 <a href="/search">Tìm kiếm</a>
 {{- end}}
+{{- if $.CanRules}}
+<a href="/rules">Luật</a>
+{{- end}}
 <a href="/me">{{.}}</a>
 <form method="post" action="/logout"><button type="submit">Đăng xuất</button></form>
 </nav>

@@ -52,6 +52,20 @@ func rewrite(source string, version int32, mode Mode) (string, error) {
 	return out, nil
 }
 
+// NextVersion trả source với version là version, mode giữ nguyên, cho ô sửa của trang luật điền sẵn. Không sửa tại chỗ
+// được thì trả source như cũ: người sửa tự tăng số, và phép kiểm lúc lưu nhắc nếu họ quên.
+func NextVersion(source string, version int32) string {
+	nodes, err := modeNodes(source)
+	if err != nil {
+		return source
+	}
+	out, err := rewrite(source, version, Mode(nodes[1].Value))
+	if err != nil {
+		return source
+	}
+	return out
+}
+
 // modeNodes trả node giá trị của khoá version và khoá mode trong source, theo thứ tự đó.
 func modeNodes(source string) ([2]*yaml.Node, error) {
 	var out [2]*yaml.Node
