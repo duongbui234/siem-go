@@ -15,9 +15,9 @@ func TestRole_Permissions(t *testing.T) {
 		builtin bool
 		want    []Permission
 	}{
-		{"admin lấy từ mã", RoleAdmin, nil, true, []Permission{AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny, RulesRead, RulesDraft, RulesPublish, ExceptionsWrite, SourcesRead, SourcesWrite}},
-		{"analyst không đọc kiểm toán, không bật luật", RoleAnalyst, nil, true, []Permission{AlertsRead, AlertsTriage, EventsSearch, RulesRead, RulesDraft, ExceptionsWrite, SourcesRead}},
-		{"viewer lấy từ mã, bỏ qua bảng", RoleViewer, []string{"alerts.triage"}, true, []Permission{AlertsRead, EventsSearch}},
+		{"admin lấy từ mã", RoleAdmin, nil, true, []Permission{AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny, RulesRead, RulesDraft, RulesPublish, ExceptionsWrite, SourcesRead, SourcesWrite, HealthRead}},
+		{"analyst không đọc kiểm toán, không bật luật", RoleAnalyst, nil, true, []Permission{AlertsRead, AlertsTriage, EventsSearch, RulesRead, RulesDraft, ExceptionsWrite, SourcesRead, HealthRead}},
+		{"viewer lấy từ mã, bỏ qua bảng", RoleViewer, []string{"alerts.triage"}, true, []Permission{AlertsRead, EventsSearch, HealthRead}},
 		{"tự tạo lấy từ bảng", "truc", []string{"alerts.read"}, false, []Permission{AlertsRead}},
 		{"quyền lạ bị bỏ qua", "truc", []string{"users.write", "alerts.triage", "*"}, false, []Permission{AlertsTriage}},
 		{"dựng sẵn mà bản này không biết", "auditor", []string{"alerts.read"}, true, nil},

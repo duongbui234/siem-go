@@ -1,0 +1,92 @@
+//go:build integration
+
+package app
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/normalize"
+)
+
+// Seam: healthReader (api.HealthStore thật) trên PostgreSQL của lab bằng role siem_api, với những dòng đúng dạng mà jobs
+// ghi. Lọc theo phạm vi và chữ trên trang có bài ở gói web trên kho giả.
+
+// TestHealthReader_AsAPIRole: siem_api đọc được mọi bảng mà trang cần, và từng cột JSON của job_state về đúng trường.
+func TestHealthReader_AsAPIRole(t *testing.T) {
+	t.Parallel()
+	_, admin, conn := sourceWorld(t)
+	ctx, by := t.Context(), api.Caller{Actor: "qt-1"}
+	parser := normalize.ParserNames()[0]
+	for _, id := range []string{"cu-1", "web-1"} {
+		if err := admin.Create(ctx, by, api.SourceSettings{ID: id, Parser: parser, Timezone: "UTC", SilentAfter: time.Hour}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// web-1 còn token; cu-1 không còn danh tính nào, tức đã cho nghỉ.
+	if _, _, err := admin.CreateToken(ctx, by, "web-1", 0); err != nil {
+		t.Fatal(err)
+	}
+	const topic, old = "0b3f4a2e-1111-4222-8333-944455556666", "0b3f4a2e-9999-4222-8333-944455556666"
+	for _, stmt := range []string{
+		`INSERT INTO siem.source_seen (source_id, last_at) VALUES ('web-1', '2026-12-28 09:00:00+00')`,
+		`INSERT INTO siem.source_gaps (source_id, day, longest) VALUES ('web-1', '2026-12-27', '3 minutes'), ('web-1', '2026-12-28', '2 hours')`,
+		`INSERT INTO siem.health_issues (issue_key, origin, urgent, summary) VALUES ('disk-low', 'disk-check', true, 'còn 3 GB')`,
+		`INSERT INTO siem.health_issues (issue_key, origin, urgent, summary, closed_at) VALUES ('job-late:x', 'issues', false, 'đã qua', now())`,
+		`INSERT INTO siem.job_state (job, period, last_ok_at, detail) VALUES
+			('issues', '30 seconds', now(), '{}'),
+			('store-check', '1 minute', now(), '{"report": {"through": "2026-12-28T08:00:00Z"}}'),
+			('queue-check', '1 minute', now(), '{"report": {"events.raw": {"measured": true, "ratio": 0.5, "stopped": true}, "events.norm": {"measured": false}}}'),
+			('disk-check', '5 minutes', now(), '{"report": {"size": 100, "free": 200, "days": 90, "per_day": 5, "kafka_free": 300}}'),
+			('reconcile', '5 minutes', now(), '{"report": {"topic_id": "` + topic + `", "excused": 4, "missing": 1, "checked_to": "2026-12-28T07:00:00Z"}}')`,
+		`INSERT INTO siem.reconcile_state (topic_id, partition, first_offset, verified_to, verified_time) VALUES
+			('` + topic + `', 0, 0, 10, '2026-12-28 07:00:00+00'), ('` + topic + `', 1, 0, 10, '2026-12-28 06:00:00+00'),
+			('` + old + `', 0, 0, 10, '2026-12-01 00:00:00+00')`,
+	} {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+
+	got, err := healthReader(admin).Health(ctx)
+	if err != nil {
+		t.Fatalf("Health: %v", err)
+	}
+	seen := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	perDay, kafkaFree := 5.0, int64(300)
+	want := api.HealthSnapshot{
+		Issues:  []api.HealthIssue{{Key: "disk-low", Summary: "còn 3 GB", Urgent: true}},
+		Queues:  []api.HealthQueue{{Name: "events.norm"}, {Name: "events.raw", Measured: true, Ratio: 0.5, Stopped: true}},
+		Through: time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC),
+		Disk:    &api.HealthDisk{Size: 100, Free: 200, Days: 90, PerDay: &perDay, KafkaFree: &kafkaFree},
+		Reconciled: &api.HealthReconcile{
+			Missing: 1, Excused: 4,
+			CheckedTo: time.Date(2026, 12, 28, 7, 0, 0, 0, time.UTC), Verified: time.Date(2026, 12, 28, 6, 0, 0, 0, time.UTC),
+		},
+		Sources: []api.HealthSource{
+			{ID: "cu-1"},
+			{ID: "web-1", LastSeen: &seen, Longest: 2 * time.Hour, SilentAfter: time.Hour},
+		},
+	}
+	// Giờ do PostgreSQL đặt và các việc có bài riêng bên dưới.
+	ignore := []cmp.Option{
+		cmpopts.IgnoreFields(api.HealthSnapshot{}, "At", "Watch", "Store", "Broker", "Queue", "Reconcile", "Jobs", "Rules"),
+		cmpopts.IgnoreFields(api.HealthIssue{}, "OpenedAt"),
+		cmpopts.EquateEmpty(),
+	}
+	if diff := cmp.Diff(want, got, ignore...); diff != "" {
+		t.Errorf("Health (-muốn +có):\n%s", diff)
+	}
+	for name, j := range map[string]api.HealthJob{"issues": got.Watch, "disk-check": got.Store, "store-check": got.Broker, "queue-check": got.Queue, "reconcile": got.Reconcile} {
+		if j.Name != name || j.Stale() {
+			t.Errorf("việc %s = %+v, muốn vừa chạy tốt", name, j)
+		}
+	}
+	if len(got.Jobs) != 5 || got.Jobs[0].Name != "disk-check" || got.Jobs[4].Name != "store-check" {
+		t.Errorf("Jobs = %+v", got.Jobs)
+	}
+}

@@ -31,6 +31,7 @@ const (
 	// SourcesWrite tạo, sửa nguồn, cấp và thu hồi token. Chỉ có tác dụng khi vai trò xem được mọi nguồn: token của một
 	// nguồn là quyền viết log dưới tên nguồn đó.
 	SourcesWrite Permission = "sources.write"
+	HealthRead   Permission = "health.read" // xem siem-go đang hỏng hay mù chỗ nào; số theo nguồn vẫn theo phạm vi
 )
 
 // Ba vai trò dựng sẵn. Dòng của chúng trong siem.roles để permissions rỗng: quyền lấy từ builtinPermissions.
@@ -44,7 +45,7 @@ const (
 // tay) bị bỏ qua.
 var permissions = []Permission{
 	AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny, RulesRead, RulesDraft, RulesPublish, ExceptionsWrite,
-	SourcesRead, SourcesWrite,
+	SourcesRead, SourcesWrite, HealthRead,
 }
 
 // needAllSources là quyền đổi thứ tác động lên mọi nguồn: người chỉ xem vài nguồn mà có chúng thì tắt được việc phát
@@ -58,9 +59,9 @@ func builtinPermissions(id string) ([]Permission, bool) {
 	case RoleAdmin:
 		return permissions, true
 	case RoleAnalyst:
-		return []Permission{AlertsRead, AlertsTriage, EventsSearch, RulesRead, RulesDraft, ExceptionsWrite, SourcesRead}, true
+		return []Permission{AlertsRead, AlertsTriage, EventsSearch, RulesRead, RulesDraft, ExceptionsWrite, SourcesRead, HealthRead}, true
 	case RoleViewer:
-		return []Permission{AlertsRead, EventsSearch}, true
+		return []Permission{AlertsRead, EventsSearch, HealthRead}, true
 	}
 	return nil, false
 }

@@ -131,7 +131,7 @@ func newHandlerOn(t *testing.T, f *fakeAuth, reg prometheus.Registerer) *api.Han
 		f.sessions = map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}
 	}
 	site, err := web.New(web.Config{
-		Sources:    noSources(),
+		Sources: noSources(), Health: noHealth(),
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{}, InstallID: install, Metrics: reg,
@@ -546,7 +546,7 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 		t.Errorf("cookie của bản cài khác được nhận: %d", w.Code)
 	}
 	site, err := web.New(web.Config{
-		Sources:    noSources(),
+		Sources: noSources(), Health: noHealth(),
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
@@ -570,7 +570,7 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 func TestNew_RequiresDependencies(t *testing.T) {
 	t.Parallel()
 	full := web.Config{
-		Sources:    noSources(),
+		Sources: noSources(), Health: noHealth(),
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       &fakeAuth{}, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, InstallID: install,

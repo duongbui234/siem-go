@@ -143,6 +143,8 @@ type Config struct {
 	Exceptions Exceptions
 	// Sources là nguồn và token của các trang /sources.
 	Sources Sources
+	// Health là số của trang /health.
+	Health Health
 	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
 	InstallID uuid.UUID
 	// Metrics nhận siem_login_total.
@@ -160,6 +162,7 @@ type Site struct {
 	rules      Rules
 	exceptions Exceptions
 	sources    Sources
+	healthDesk Health
 	log        *slog.Logger
 	cookie     string // tên cookie phiên
 	logins     *prometheus.CounterVec
@@ -176,14 +179,15 @@ var (
 	_ Rules      = (*api.RuleDesk)(nil)
 	_ Exceptions = (*api.ExceptionDesk)(nil)
 	_ Sources    = (*api.SourceDesk)(nil)
+	_ Health     = (*api.HealthDesk)(nil)
 )
 
 // New đọc các mẫu và tệp tĩnh nhúng trong binary. Lỗi khi thiếu phụ thuộc hay mẫu viết sai, tức lúc khởi động chứ
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
 	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Triage == nil || cfg.History == nil || cfg.Searches == nil ||
-		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Sources == nil || cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, Alerts, Triage, History, Searches, Rules, Exceptions, Sources, InstallID, Metrics and Log are required")
+		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Sources == nil || cfg.Health == nil || cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
+		return nil, errors.New("web: Auth, Alerts, Triage, History, Searches, Rules, Exceptions, Sources, Health, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -201,7 +205,7 @@ func New(cfg Config) (*Site, error) {
 		return nil, fmt.Errorf("register login metric: %w", err)
 	}
 	return &Site{
-		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, log: cfg.Log,
+		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, healthDesk: cfg.Health, log: cfg.Log,
 		cookie: cookieName(cfg.InstallID), logins: logins, pages: p, assets: a,
 	}, nil
 }
@@ -249,6 +253,7 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /sources/{id}", Perm: auth.SourcesWrite, Action: api.ActionSourceUpdate, Handler: s.sourceUpdate},
 		{Pattern: "POST /sources/{id}/tokens", Perm: auth.SourcesWrite, Action: api.ActionTokenCreate, Handler: s.sourceToken},
 		{Pattern: "POST /sources/{id}/tokens/{token}/revoke", Perm: auth.SourcesWrite, Action: api.ActionTokenRevoke, Handler: s.sourceRevoke},
+		{Pattern: "GET /health", Perm: auth.HealthRead, Handler: s.health},
 		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},
 		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, Handler: s.changePassword},
 		{Pattern: "POST /me/sessions/close", Perm: auth.SignedIn, Action: auth.ActionCloseSessions, Handler: s.closeSessions},

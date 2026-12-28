@@ -157,12 +157,13 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		InstallKey:   d.Config.Install.Key,
 		LegacyToken:  c.Token != "",
 		Sources:      func(db *pgxpool.Pool) api.SourceStore { return sourceAdmin{db} },
+		Health:       func(db *pgxpool.Pool) api.HealthStore { return healthReader{db} },
 		// Trang web và REST là một target: cùng cổng, cùng pool, cùng một bảng đường (LLD 07 mục 3.2).
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), Searches: deps.Searches,
-				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
+				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health, InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
 			})
 		},
 	}, d.Logger, d.Metrics)

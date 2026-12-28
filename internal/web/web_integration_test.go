@@ -95,8 +95,8 @@ func newStack(t *testing.T) stack {
 		Auth: keys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), History: audit.NewReader(pool),
 		Searches: searches, Rules: api.NewRuleDesk(api.NewRules(pool), searches, noDenials{}),
 		Exceptions: api.NewExceptionDesk(api.NewExceptions(pool), api.NewRules(pool), alert.NewStore(pool), noDenials{}),
-		Sources:    noSources(),
-		InstallID:  install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
+		Sources:    noSources(), Health: noHealth(),
+		InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -281,11 +281,14 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 		ListenAddr:  "127.0.0.1:0",
 		InstallKey:  logging.Secret(strings.Repeat("1ab0", 16)), // api đòi nó để ký con trỏ; bài này không lật trang
 		Events:      noEvents,
+		// Bài này không mở trang nguồn hay sức khoẻ; hai kho giả chỉ để api dựng được phần trang.
+		Sources: func(*pgxpool.Pool) api.SourceStore { return &fakeSources{} },
+		Health:  func(*pgxpool.Pool) api.HealthStore { return fakeHealth{} },
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), InstallID: identity.ID,
-				Searches: deps.Searches, Metrics: deps.Metrics, Log: deps.Log, Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources,
+				Searches: deps.Searches, Metrics: deps.Metrics, Log: deps.Log, Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health,
 			})
 		},
 	}, slog.New(slog.DiscardHandler), metrics)

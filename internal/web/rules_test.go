@@ -206,8 +206,8 @@ func newRules(t *testing.T, rules api.Rules, who auth.Principal) rulesFixture {
 	f.rules, _ = rules.(*fakeRules)
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Sources: noSources(),
-		Auth:    sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: f.searches,
+		Sources: noSources(), Health: noHealth(),
+		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: f.searches,
 		Rules:      api.NewRuleDesk(rules, f.searches, f.denials),
 		Exceptions: noExceptions(),
 		InstallID:  install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),

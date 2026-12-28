@@ -1,6 +1,6 @@
 # 42: Trang sức khoẻ
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** web, monitor, api, app
 **Thiết kế:** mục 3A.6 (lát c) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0030](../../../docs/adr/0030-ba-mien-loi-hai-kieu-cai.md). Chi tiết: [LLD 09](../../../docs/thiet-ke/09-vong-doi-luat.md) mục 3.10
@@ -12,9 +12,9 @@
 
 **Kiểm nhanh:** dừng ClickHouse ở lab, mở `/health`: trang vẫn lên và nói kho đang chết
 
-- [ ] Trang chỉ đọc PostgreSQL; ClickHouse và Kafka chết thì trang vẫn lên và nói số liệu cũ từ lúc nào
-- [ ] Kiểu một máy hiện "bản cài này không chịu được mất máy" (ADR-0030)
-- [ ] Mục chưa có số thì ghi "chưa có dữ liệu", không ghi "khoẻ" (INV-06)
-- [ ] Người xem vài nguồn chỉ thấy số của nguồn mình; số chung thì không lộ tên nguồn khác
-- [ ] Ô cho bản sao kiểm toán và cho chứng chỉ của web có sẵn, điền ở ticket 50 và 60
-- [ ] Quyền `SELECT` của `siem_api` ở `health_issues`, `job_state`, `source_seen`, `source_gaps`, `reconcile_state`
+- [x] Trang chỉ đọc PostgreSQL; ClickHouse và Kafka chết thì trang vẫn lên và nói số liệu cũ từ lúc nào
+- [x] Kiểu một máy hiện "bản cài này không chịu được mất máy" (ADR-0030)
+- [x] Mục chưa có số thì ghi "chưa có dữ liệu", không ghi "khoẻ" (INV-06)
+- [x] Người xem vài nguồn chỉ thấy số của nguồn mình; số chung thì không lộ tên nguồn khác
+- [x] Ô cho bản sao kiểm toán và cho chứng chỉ của web có sẵn, điền ở ticket 50 và 60
+- [x] Quyền `SELECT` của `siem_api` ở `health_issues`, `job_state`, `source_seen`, `source_gaps`, `reconcile_state`

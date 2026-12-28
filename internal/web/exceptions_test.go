@@ -112,8 +112,8 @@ func newExceptionSite(t *testing.T, who auth.Principal, alerts ...alert.Alert) e
 	rules := newFakeRules(t, ruleFile("do-mat-khau", 1, "alert", 10), userRule())
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Sources: noSources(),
-		Auth:    sessions, Alerts: &fakeAlerts{rows: alerts}, Triage: &fakeTriage{}, History: &fakeHistory{},
+		Sources: noSources(), Health: noHealth(),
+		Auth: sessions, Alerts: &fakeAlerts{rows: alerts}, Triage: &fakeTriage{}, History: &fakeHistory{},
 		Searches: &fakeSearches{}, Rules: api.NewRuleDesk(rules, nil, f.denials),
 		Exceptions: api.NewExceptionDesk(f.store, rules, fakeRuleAlerts(alerts), f.denials),
 		InstallID:  install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),

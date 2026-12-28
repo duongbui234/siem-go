@@ -69,8 +69,11 @@ type Config struct {
 	// Bắt buộc: thiếu mật khẩu thì app để trống và api không khởi động (LLD 08 mục 3.2). Không được chờ kho trả lời.
 	// db là pool siem_api của target, để kho đọc được các giờ có bản trùng cho đường đếm nhanh.
 	Events func(report func(up bool), db *pgxpool.Pool) (EventStore, error)
-	// Sources dựng kho nguồn trên pool siem_api; nil thì không có đường /v1/sources và trang nguồn.
+	// Sources dựng kho nguồn trên pool siem_api; nil thì không có đường /v1/sources. Bắt buộc khi có Web: phần trang
+	// luôn có trang nguồn.
 	Sources func(db *pgxpool.Pool) SourceStore
+	// Health dựng chỗ đọc số của trang sức khoẻ trên pool siem_api. Bắt buộc khi có Web.
+	Health func(db *pgxpool.Pool) HealthStore
 }
 
 // EventStore là kho sự kiện mà câu tìm đọc.
@@ -99,8 +102,10 @@ type WebDeps struct {
 	Exceptions *ExceptionDesk
 	// Searches là dịch vụ câu tìm mà target đang chạy, cùng một cái với REST.
 	Searches *search.Service
-	// Sources là bàn làm việc với nguồn, cùng một cái với REST; nil khi target không có kho nguồn.
+	// Sources là bàn làm việc với nguồn, cùng một cái với REST.
 	Sources *SourceDesk
+	// Health là bàn đọc sức khoẻ.
+	Health *HealthDesk
 }
 
 // validate kiểm cấu hình trong New, trước khi mở cổng hay kết nối nào. Gom mọi trường thiếu vào một
@@ -116,6 +121,10 @@ func (c Config) validate() error {
 		{"api.postgres_dsn", c.PostgresDSN != ""},
 		{"install.key (SIEM_INSTALL_KEY)", c.InstallKey != ""},
 		{"api.clickhouse_password (SIEM_API_CLICKHOUSE_PASSWORD)", c.Events != nil},
+		// Kiểm ở đây chứ không để phần trang kiểm: một con trỏ nil bọc trong interface không bằng nil, nên thiếu kho thì
+		// trang vẫn dựng được rồi hỏng ở lần mở đầu tiên.
+		{"a source store when there are web pages", c.Web == nil || c.Sources != nil},
+		{"a health store when there are web pages", c.Web == nil || c.Health != nil},
 	} {
 		if !f.set {
 			errs = append(errs, fmt.Errorf("%s is required for api", f.name))
@@ -209,6 +218,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			Rules:      NewRuleDesk(NewRules(pool), s.searches, s.denials),
 			Exceptions: NewExceptionDesk(NewExceptions(pool), NewRules(pool), alert.NewStore(pool), s.denials),
 			Sources:    sources,
+			Health:     NewHealthDesk(cfg.Health(pool), cfg.Install.Profile),
 		}
 		if web, err = cfg.Web(deps); err != nil {
 			return nil, fmt.Errorf("build the web pages: %w", err)

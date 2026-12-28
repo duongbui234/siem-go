@@ -1,0 +1,145 @@
+{{define "content" -}}
+<p>Đọc từ PostgreSQL lúc {{.At}}.</p>
+<section id="install">
+<h2>Bản cài</h2>
+<p>Kiểu cài: {{.Install}}.{{if .Fragile}} <strong>Bản cài này không chịu được mất máy.</strong>{{end}}</p>
+</section>
+<section id="issues">
+<h2>Sự cố đang mở</h2>
+{{- with .Watch}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{- with .IssueCount}}
+<p>{{.}}</p>
+{{- end}}
+{{- if .Issues}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Mức</th><th>Loại</th><th>Từ lúc</th><th>Chuyện gì</th></tr></thead>
+<tbody>
+{{- range .Issues}}
+<tr><td>{{if .Urgent}}<strong>{{.Level}}</strong>{{else}}{{.Level}}{{end}}</td><td>{{.Key}}</td><td>{{.Since}}</td><td>{{.Summary}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- end}}
+</section>
+<section id="depends">
+<h2>Kho sự kiện và Kafka</h2>
+<dl class="facts">
+{{- range .Depends}}
+<dt>{{.Name}}</dt><dd>{{if .Bad}}<strong>{{.State}}</strong>{{else}}{{.State}}{{end}}</dd>
+{{- end}}
+<dt>Log đã vào kho</dt><dd>{{.Through}}</dd>
+</dl>
+</section>
+<section id="queues">
+<h2>Hàng đợi</h2>
+{{- with .QueuesAt}}
+<p>{{.}}</p>
+{{- end}}
+{{- if .Queues}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Hàng đợi</th><th>Đã đầy</th><th>Ghi chú</th></tr></thead>
+<tbody>
+{{- range .Queues}}
+<tr><td>{{.Name}}</td><td>{{.Fill}}</td><td>{{if .Bad}}<strong>{{.Note}}</strong>{{else}}{{.Note}}{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>chưa có dữ liệu</p>
+{{- end}}
+</section>
+<section id="reconcile">
+<h2>Đối soát: log đã nhận có đủ trong kho không</h2>
+{{- with .ReconcileAt}}
+<p>{{.}}</p>
+{{- end}}
+{{- if .Reconcile}}
+<dl class="facts">
+{{- range .Reconcile}}
+<dt>{{.Name}}</dt><dd>{{.Value}}</dd>
+{{- end}}
+</dl>
+{{- else}}
+<p>chưa có dữ liệu</p>
+{{- end}}
+</section>
+<section id="disk">
+<h2>Đĩa</h2>
+{{- with .DiskAt}}
+<p>{{.}}</p>
+{{- end}}
+{{- if .Disk}}
+<dl class="facts">
+{{- range .Disk}}
+<dt>{{.Name}}</dt><dd>{{.Value}}</dd>
+{{- end}}
+</dl>
+{{- else}}
+<p>chưa có dữ liệu</p>
+{{- end}}
+</section>
+<section id="sources">
+<h2>Nguồn</h2>
+{{- if .Sources}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Nguồn</th><th>Log cuối</th><th>Quãng im dài nhất (7 ngày)</th><th>Ngưỡng im</th><th>Ghi chú</th></tr></thead>
+<tbody>
+{{- range .Sources}}
+<tr><td>{{.ID}}</td><td>{{.LastSeen}}</td><td>{{.Longest}}</td><td>{{.Threshold}}</td><td>{{with .Note}}<strong>{{.}}</strong>{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>chưa có dữ liệu</p>
+{{- end}}
+</section>
+<section id="rules">
+<h2>Luật đang mù và quãng không xét</h2>
+<p>{{.RuleSummary}}</p>
+{{- if .RuleRows}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Luật</th><th>Trạng thái</th><th>Lỗi</th><th>Quãng không xét (30 ngày)</th></tr></thead>
+<tbody>
+{{- range .RuleRows}}
+<tr><td><a href="/rules/{{.ID}}">{{.ID}}</a></td><td>{{.State}}</td><td>{{.Error}}</td><td>{{range .Gaps}}<div>{{.}}</div>{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- end}}
+</section>
+<section id="jobs">
+<h2>Việc nền</h2>
+{{- if .Jobs}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Việc</th><th>Lượt tốt cuối</th><th>Ghi chú</th></tr></thead>
+<tbody>
+{{- range .Jobs}}
+<tr><td>{{.Name}}</td><td>{{.LastOK}}</td><td>{{if .Bad}}<strong>{{.Note}}</strong>{{else}}{{.Note}}{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>chưa có dữ liệu</p>
+{{- end}}
+</section>
+<section id="certificates">
+<h2>Hạn chứng chỉ</h2>
+<p>chưa có dữ liệu</p>
+</section>
+<section id="audit-copy">
+<h2>Bản sao kiểm toán</h2>
+<p>chưa có dữ liệu</p>
+</section>
+{{- end}}

@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"iter"
 	"log/slog"
@@ -397,5 +398,21 @@ func TestService_NeedsInstallKey(t *testing.T) {
 	_, err := api.New(t.Context(), cfg, slog.New(slog.DiscardHandler), prometheus.NewRegistry())
 	if err == nil || !strings.Contains(err.Error(), "SIEM_INSTALL_KEY") {
 		t.Errorf("New = %v, muốn lỗi nêu SIEM_INSTALL_KEY", err)
+	}
+}
+
+// TestService_WebNeedsStores: có phần trang mà thiếu kho nguồn hay kho sức khoẻ thì api không khởi động. Con trỏ nil
+// bọc trong interface qua được phép kiểm của gói web, nên phải chặn ở đây.
+func TestService_WebNeedsStores(t *testing.T) {
+	t.Parallel()
+	_, cfg := targetEnv(t)
+	cfg.Sources, cfg.Health = nil, nil
+	cfg.Web = func(api.WebDeps) (api.Web, error) {
+		t.Error("phần trang được dựng dù thiếu kho")
+		return nil, errors.New("không tới đây")
+	}
+	_, err := api.New(t.Context(), cfg, slog.New(slog.DiscardHandler), prometheus.NewRegistry())
+	if err == nil || !strings.Contains(err.Error(), "source store") || !strings.Contains(err.Error(), "health store") {
+		t.Errorf("New = %v, muốn lỗi nêu cả hai kho", err)
 	}
 }

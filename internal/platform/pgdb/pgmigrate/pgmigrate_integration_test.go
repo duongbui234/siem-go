@@ -286,7 +286,13 @@ func TestRoles_APIOnlyTriages_T05(t *testing.T) {
 		{stmt: "SELECT * FROM siem.source_stats", allowed: true},
 		{stmt: "DELETE FROM siem.source_stats WHERE false"},
 		{stmt: "SELECT * FROM siem.notify_channels"},
-		{stmt: "SELECT * FROM siem.job_state"},
+		// Trang sức khoẻ: đọc được những gì jobs ghi, không sửa được (00033).
+		{stmt: "SELECT * FROM siem.job_state", allowed: true},
+		{stmt: "SELECT * FROM siem.health_issues", allowed: true},
+		{stmt: "SELECT * FROM siem.reconcile_state", allowed: true},
+		{stmt: "UPDATE siem.job_state SET last_error = NULL WHERE false"},
+		{stmt: "UPDATE siem.health_issues SET closed_at = now() WHERE false"},
+		{stmt: "UPDATE siem.reconcile_state SET verified_to = 0 WHERE false"},
 		{stmt: "CREATE TABLE siem.probe (x int)"},
 		{stmt: "DELETE FROM siem.goose_db_version"},
 	}

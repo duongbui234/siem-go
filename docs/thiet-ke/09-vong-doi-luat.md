@@ -451,7 +451,13 @@ tải lại trang (trình duyệt gửi lại have=0)
 
 **Các trang còn lại.**
 
-- **`/health`:** chỉ đọc PostgreSQL: `health_issues`, `job_state.detail` (hàng đợi, đĩa, đối soát), `source_gaps`, `rule_state`, `rule_gaps`. Mục chưa có số ghi "chưa có dữ liệu". Kiểu một máy ghi "bản cài này không chịu được mất máy". Người bị giới hạn nguồn chỉ thấy dòng theo nguồn của mình.
+- **`/health`** (quyền `health.read`, ticket 42): chỉ đọc PostgreSQL: `health_issues`, `job_state` (hàng đợi, đĩa, đối soát, việc nền), `reconcile_state`, `sources`, `source_seen`, `source_gaps`, `rule_state`, `rule_gaps`. Mục chưa có số ghi "chưa có dữ liệu". Kiểu một máy và kiểu `lab` ghi "bản cài này không chịu được mất máy". `api` khai `HealthStore` bằng kiểu của mình, `app` cài bằng các hàm đọc của `lease`, `monitor`, `reconcile`, `detect` (không thêm mũi tên phụ thuộc). Không có đường REST.
+  - Mỗi số kèm giờ của việc đã đo nó; việc lỡ quá ba nhịp (sàn 2 phút) hay lượt cuối hỏng thì ghi "số cũ".
+  - **Kho sự kiện** là "không trả lời" khi lượt đo đĩa gần nhất hỏng, hay một luật báo `store-unavailable` sau lượt đo tốt cuối (đo đĩa 5 phút một lần, luật chạy dày hơn). **Kafka** xét theo `store-check`. Không ai hỏi gần đây thì "chưa rõ".
+  - Việc canh sự cố không chạy thì danh sách sự cố ghi "CHƯA BIẾT", không ghi "không có sự cố".
+  - Người bị giới hạn nguồn: bảng nguồn chỉ có nguồn của mình; sự cố im lặng của riêng một nguồn khác thì bỏ; sự cố nào có khoá hay tóm tắt nhắc tên một nguồn khác thì chỉ còn loại, giờ mở và mức. So theo nội dung, không theo danh sách loại sự cố, nên loại mới cũng được che.
+  - Người không có `rules.read` chỉ thấy số luật đang mù, không thấy tên luật trong bảng luật (tên vẫn có thể nằm trong sự cố `rule-*`).
+  - Hạn chứng chỉ và bản sao kiểm toán ghi "chưa có dữ liệu" tới ticket 60 và 50.
 - **`/admin`, `/me`:** không cấp quyền hay phạm vi mình không có; chỉ `admin` gán `admin`; quản trị viên cuối không khoá, không hạ (409). **Mật khẩu đầu tiên:** máy chủ sinh 20 ký tự, hiện một lần, `must_change_password`, hết hạn sau 72 giờ; người còn cờ đó chỉ mở được trang đổi mật khẩu và đăng xuất. Đổi xong thì người tạo không còn biết mật khẩu. Người thường tạo khoá API cho mình ở `/me`, quyền không vượt quyền của mình. Trang kiểm toán cần `audit.read`, lọc theo người, việc, giờ; chuỗi gãy thì có dải đỏ.
 - **Kênh:** thêm loại `teams`, địa chỉ là webhook của Workflows; cả địa chỉ là bí mật (chỉ hiện tên máy). Đổi địa chỉ phải nhập lại bí mật. Bộ chặn địa chỉ nội bộ của 2.8 áp như cũ (T-37). Định dạng tin lấy theo tài liệu công khai của Microsoft lúc làm ticket 44, thử bằng máy chủ giả; tài liệu ghi rõ chưa thử với Teams thật.
 - **TD-40:** `siemctl migrate up` xoá theo lô 5.000 dòng các tin đã gửi hay đã bỏ, cũ hơn 90 ngày, mà sự cố đã đóng; tin cảnh báo cũ hơn 90 ngày thì xoá luôn (cửa sổ cũ hơn 96 giờ không được tính lại, nên không sinh lại được).
@@ -695,3 +701,4 @@ Người viết tự chọn các chỗ sau; không chỗ nào yếu hơn điều
 8. `sources.write` đòi xem mọi nguồn, như `rules.publish`: người chỉ xem vài nguồn mà cấp được token thì gửi được log giả vào nguồn họ không thấy.
 9. Nhãn "danh tính yếu" ở trang nguồn (kế hoạch 3A.6c) làm cùng nguồn nhận theo địa chỉ của 3B: bản này chưa có loại nguồn nào như vậy.
 10. Cấp token không có đường REST: token chỉ hiện cho người, một lần. Kịch bản thì dùng `siemctl token create`.
+11. Trang sức khoẻ che theo nội dung: tên nguồn trùng một chữ thường trong câu sự cố (ví dụ nguồn tên `events`) thì người bị giới hạn thấy ít hơn cần, không bao giờ nhiều hơn. Không có `GET /v1/health`; máy giám sát ngoài đã có `/metrics` và kênh gửi sự cố.

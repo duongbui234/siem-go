@@ -26,6 +26,9 @@
 {{- if $.CanSources}}
 <a href="/sources">Nguồn</a>
 {{- end}}
+{{- if $.CanHealth}}
+<a href="/health">Sức khoẻ</a>
+{{- end}}
 <a href="/me">{{.}}</a>
 <form method="post" action="/logout"><button type="submit">Đăng xuất</button></form>
 </nav>
