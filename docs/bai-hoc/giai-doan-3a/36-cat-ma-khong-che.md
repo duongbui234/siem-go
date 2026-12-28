@@ -44,7 +44,7 @@ Hàm không trả `[]Row` mà **gọi lại từng dòng**: một triệu dòng 
 ### Bước 2: gom trong một cửa sổ (`internal/detect/instant.go`, `window`)
 
 ```go
-entity := eventEntity(r.entity, row)   // [{src_endpoint.ip, "a"}]
+entity, empty := eventEntity(r.entity, row)   // [{src_endpoint.ip, "a"}], false (empty: ticket 38 dùng)
 hash := ids.EntityHash(entity)         // [32]byte, làm khoá map
 i, known := index[hash]
 // dòng 1 (a): known=false → mở lần khớp mới cho a, và luôn làm một tín hiệu

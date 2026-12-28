@@ -79,8 +79,13 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 			return nil, err
 		}
 		if behind := awake - r.Every; behind > lateAfter {
+			why := "" // loại lỗi, chữ trong danh sách đóng; rỗng khi luật chỉ chậm
+			if s.LastError != "" {
+				why = "; lỗi gần nhất: " + s.LastError
+			}
 			late = append(late, lease.Problem{Key: "rule-late:" + s.ID, Urgent: behind >= lateUrgent, Text: fmt.Sprintf(
-				"luật %s mới xét tới %s, chậm %s; chuyện xảy ra từ đó chưa thành cảnh báo", s.ID, s.Mark.UTC().Format(time.RFC3339), s.Age.Truncate(time.Minute))})
+				"luật %s mới xét tới %s, chậm %s; chuyện xảy ra từ đó chưa thành cảnh báo%s",
+				s.ID, s.Mark.UTC().Format(time.RFC3339), s.Age.Truncate(time.Minute), why)})
 		}
 	}
 	rows, err := db.Query(ctx, recentGaps)

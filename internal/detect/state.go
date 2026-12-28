@@ -140,7 +140,12 @@ ON CONFLICT (rule_id) DO UPDATE
 SET config_version = excluded.config_version, next_run_at = now(),
     disabled_at = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.disabled_at END,
     crashes = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.crashes ELSE 0 END,
-    timeouts = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.timeouts ELSE 0 END
+    timeouts = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.timeouts ELSE 0 END,
+    last_error = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.last_error END,
+    error_since = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.error_since END,
+    partial_at = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.partial_at END,
+    matches = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.matches ELSE 0 END,
+    empty_entities = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.empty_entities ELSE 0 END
 WHERE s.config_version IS NULL OR s.config_version < excluded.config_version`
 	storedVersion = `SELECT coalesce(config_version, rule_version) FROM siem.rule_state WHERE rule_id = $1`
 	// Chỉ bỏ hạn, giữ lease_owner và started_at: lần nhận sau thấy dấu "đang chạy" và đếm một lần
@@ -185,8 +190,12 @@ WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3`
 	commitMark = `UPDATE siem.rule_state
 SET covered_until = $4, next_run_at = now() + $5::interval, lease_owner = NULL, lease_until = NULL, started_at = NULL,
     crashes = 0, timeouts = 0,
-    last_error = CASE WHEN $6 THEN 'limit' END, last_ok_at = CASE WHEN $6 THEN last_ok_at ELSE now() END
+    last_error = CASE WHEN $6 THEN $7::text END, last_ok_at = CASE WHEN $6 THEN last_ok_at ELSE now() END,
+    last_run_at = now(), error_since = NULL, partial_at = CASE WHEN $8 THEN now() ELSE partial_at END
 WHERE rule_id = $1 AND lease_epoch = $2 AND covered_until = $3`
+	// countMatches đi sau việc ghi dấu tín hiệu, khi đã biết cái nào mới. Dòng đã bị commitMark khoá.
+	countMatches = `UPDATE siem.rule_state SET matches = matches + $2, empty_entities = empty_entities + $3, last_match_at = now()
+WHERE rule_id = $1`
 	// Cùng một khoảng được thấy ở nhiều lần chạy liên tiếp (phần lùi 2 phút), nên ghi lại chỉ nới
 	// đầu cuối. old.* (PostgreSQL 18) phân biệt khoảng mới với khoảng đã có.
 	insertGap = `INSERT INTO siem.rule_gaps AS g (rule_id, kind, from_time, to_time, reason) VALUES ($1, $2, $3, $4, $5)
@@ -201,6 +210,8 @@ WHERE rule_id = $1 AND lease_epoch = $3`
 	releaseLease = `UPDATE siem.rule_state
 SET lease_owner = NULL, lease_until = NULL, started_at = NULL, next_run_at = now() + $4::interval,
     last_error = coalesce(nullif($5, ''), last_error),
+    last_run_at = CASE WHEN $5 <> '' THEN now() ELSE last_run_at END,
+    error_since = CASE WHEN $5 <> '' THEN coalesce(error_since, now()) ELSE error_since END,
     crashes = crashes + $6::boolean::int, timeouts = timeouts + $7::boolean::int,
     disabled_at = CASE WHEN $7 AND timeouts >= 2 THEN now() ELSE disabled_at END
 WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3
@@ -342,7 +353,8 @@ func (s *PostgresState) Commit(ctx context.Context, l Lease, res Result, next ti
 		_ = tx.Rollback(rctx)
 	}()
 
-	tag, err := tx.Exec(ctx, commitMark, l.RuleID, l.Epoch, l.Mark, res.CoveredUntil, next, res.Limited)
+	tag, err := tx.Exec(ctx, commitMark, l.RuleID, l.Epoch, l.Mark, res.CoveredUntil, next, res.Limited, kindRows,
+		res.Limited || cuts(res.Gaps))
 	if err != nil {
 		return Written{}, false, fmt.Errorf("move rule mark: %w", err)
 	}
@@ -377,9 +389,18 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 	}
 	w.Signals, w.Suppressed = len(fresh), suppressed
 	opened := map[slot]bool{} // cửa sổ của thực thể vừa có tín hiệu đầu tiên
+	var empty int             // tín hiệu mới không nói được "ai"
 	for _, sig := range res.Signals {
 		if sig.First && fresh[sig.ID] {
 			opened[slotOf(sig.Entity, sig.WindowStart)] = true
+		}
+		if sig.EmptyEntity && fresh[sig.ID] {
+			empty++
+		}
+	}
+	if w.Signals > 0 {
+		if _, err := tx.Exec(ctx, countMatches, rule, w.Signals, empty); err != nil {
+			return Written{}, fmt.Errorf("count rule matches: %w", err)
 		}
 	}
 	for _, f := range res.Firings {

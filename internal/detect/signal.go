@@ -42,6 +42,9 @@ type Signal struct {
 	// sổ, mang giờ đầu cửa sổ.
 	Event ids.EventID
 	At    time.Time
+	// EmptyEntity: sự kiện không có giá trị nào ở các trường thực thể. Sức khoẻ của luật đếm chúng: một luật mà phần lớn
+	// tín hiệu không nói được "ai" thì trường thực thể của nó sai.
+	EmptyEntity bool
 	// First: cửa sổ này của thực thể này chưa từng có tín hiệu nào. PendingSignals đặt; Commit dùng nó để đếm số cửa sổ
 	// một cảnh báo đã nhập, vì luật khớp từng sự kiện thêm tín hiệu vào cùng cửa sổ qua nhiều lần chạy.
 	First bool
@@ -51,6 +54,11 @@ type Signal struct {
 type slot struct {
 	entity [32]byte
 	start  int64
+}
+
+// unnamed cho biết thực thể không có giá trị nào: lần khớp không nói được "ai".
+func unnamed(entity []ids.EntityField) bool {
+	return !slices.ContainsFunc(entity, func(e ids.EntityField) bool { return e.Value != "" })
 }
 
 // slotOf trả slot của entity và cửa sổ bắt đầu lúc start.
@@ -109,7 +117,7 @@ func (s *PostgresState) PendingSignals(ctx context.Context, firings []alert.Firi
 		all = append(all, Signal{
 			ID: ids.ScheduledSignalID(s.install, f.RuleID, f.Entity, f.WindowStart), RuleID: f.RuleID, RuleVersion: f.RuleVersion,
 			RuleName: f.RuleName, Severity: f.Severity, Entity: f.Entity, WindowStart: f.WindowStart, WindowEnd: f.WindowEnd,
-			Count: f.EventCount, Origin: f.SourceIDs, Exception: f.Exception,
+			Count: f.EventCount, Origin: f.SourceIDs, Exception: f.Exception, EmptyEntity: unnamed(f.Entity),
 		})
 	}
 	for _, m := range matches {

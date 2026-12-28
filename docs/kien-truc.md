@@ -152,7 +152,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
-| `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật làm hạt giống, cửa sổ bị chạm, quyền chạy, mốc, tín hiệu | có          |
+| `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật làm hạt giống, cửa sổ bị chạm, quyền chạy, mốc, tín hiệu, sức khoẻ của luật | có          |
 | `alert`     | Cảnh báo: khoá, thời gian nguội, upsert, trạng thái (đã nhận mà thêm nguồn thì về "mới")                  | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |

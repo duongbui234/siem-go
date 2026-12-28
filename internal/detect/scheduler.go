@@ -29,16 +29,19 @@ const (
 	maxRuns        = 4                // số luật chạy cùng lúc trong một tiến trình
 )
 
-// Loại lỗi ghi vào rule_state.last_error. Chỉ loại, không bao giờ thông điệp: lỗi của kho có thể
-// trích lại nội dung log (T-17).
+// Loại lỗi ghi vào rule_state.last_error, danh sách đóng của LLD 09 mục 3.8; hai loại của Kafka ở SinkError.Kind.
+// Chỉ loại, không bao giờ thông điệp: lỗi của kho có thể trích lại nội dung log (T-17).
 const (
-	kindUnavailable = "unavailable"
-	kindError       = "error"
-	kindCrash       = "crash"  // tiến trình chết giữa lần chạy
-	kindPanic       = "panic"  // lần chạy panic và đã bắt được
-	kindMemory      = "memory" // hết bộ nhớ của câu; hết giờ dùng resultTimeout
+	kindRows        = "limit-rows"   // lần chạy đã ghi nhưng có cửa sổ quá trần số dòng
+	kindMemory      = "limit-memory" // hết bộ nhớ của câu
+	kindTimeout     = "timeout"
+	kindUnavailable = "store-unavailable" // ClickHouse hay PostgreSQL không tới được
+	kindClockSkew   = "clock-skew"
 	// kindQuery: phiên bản trong bảng không biên dịch được bằng phần mềm này.
 	kindQuery = "query-error"
+	kindPanic = "panic" // lần chạy panic và đã bắt được
+	kindCrash = "crash" // tiến trình chết giữa lần chạy
+	kindError = "error" // lỗi không xếp được; chi tiết ở log của jobs
 )
 
 // Result là thứ một lần tính muốn ghi, cùng một giao dịch với việc dời mốc.
@@ -490,7 +493,7 @@ func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.T
 		// Tắt êm: chạy được ngay ở bản khác, không ghi lỗi nào và không đếm là một lần hỏng.
 		result = ""
 	case errors.Is(err, ErrClockSkew):
-		f.Next, f.LastError, result = min(rule.Every, time.Minute), resultClockSkew, resultClockSkew
+		f.Next, f.LastError, result = min(rule.Every, time.Minute), kindClockSkew, resultClockSkew
 		log.ErrorContext(ctx, "rule run skipped: fix the clock", logging.KeyError, err, logging.KeyRetryIn, f.Next)
 	case errors.As(err, &sink):
 		f.Next, f.LastError = min(rule.Every, time.Minute), sink.Kind()
@@ -500,7 +503,7 @@ func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.T
 		log.WarnContext(ctx, "rule run failed, retrying", logging.KeyError, err, logging.KeyRetryIn, f.Next)
 	// Đứng trước nhánh tạm thời: lỗi chạm trần bọc lỗi của kho, vốn tự xếp mình là tạm thời.
 	case limited && limit.Limit != query.LimitRows:
-		f.Next, f.LastError, f.Timeout, result = max(rule.Every, time.Minute), resultTimeout, true, resultTimeout
+		f.Next, f.LastError, f.Timeout, result = max(rule.Every, time.Minute), kindTimeout, true, resultTimeout
 		if limit.Limit == query.LimitMemory {
 			f.LastError = kindMemory
 		}

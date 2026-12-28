@@ -219,7 +219,7 @@ func TestStateStore_Epoch_INV14(t *testing.T) {
 		t.Fatalf("Acquire bản mới = %v, muốn một quyền", fresh)
 	}
 	// Trả quyền giữ mốc, ghi loại lỗi; lỗi rỗng không xoá lỗi đang ghi.
-	_, err = store.Release(ctx, fresh[0], detect.Failure{LastError: "unavailable"})
+	_, err = store.Release(ctx, fresh[0], detect.Failure{LastError: "store-unavailable"})
 	must(err)
 	again, err := store.Acquire(ctx, "a", v2, 4)
 	must(err)
@@ -231,8 +231,8 @@ func TestStateStore_Epoch_INV14(t *testing.T) {
 	var lastError string
 	var nextIn float64
 	must(admin.QueryRow(ctx, `SELECT last_error, extract(epoch FROM next_run_at - now())::float8 FROM siem.rule_state`).Scan(&lastError, &nextIn))
-	if lastError != "unavailable" || nextIn < 3500 || nextIn > 3600 {
-		t.Errorf("sau Release: lỗi %q, chạy lại sau %.0f giây; muốn unavailable, ~3600", lastError, nextIn)
+	if lastError != "store-unavailable" || nextIn < 3500 || nextIn > 3600 {
+		t.Errorf("sau Release: lỗi %q, chạy lại sau %.0f giây; muốn store-unavailable, ~3600", lastError, nextIn)
 	}
 }
 
@@ -265,7 +265,7 @@ func TestStateStore_Failures_T16(t *testing.T) {
 		}
 	}
 	timeout := detect.Failure{LastError: "timeout", Timeout: true}
-	infrastructure := detect.Failure{LastError: "unavailable"}
+	infrastructure := detect.Failure{LastError: "store-unavailable"}
 
 	release(take(ref), timeout, false)
 	release(take(ref), infrastructure, false) // không xoá số đếm
@@ -300,8 +300,8 @@ func TestStateStore_Failures_T16(t *testing.T) {
 		}
 	}
 	row()
-	if lastError != "limit" || ok {
-		t.Errorf("sau lần bỏ cửa sổ: lỗi %q, có last_ok_at %v; muốn limit, chưa có", lastError, ok)
+	if lastError != "limit-rows" || ok {
+		t.Errorf("sau lần bỏ cửa sổ: lỗi %q, có last_ok_at %v; muốn limit-rows, chưa có", lastError, ok)
 	}
 	l = take(ref)
 	if _, held, err := store.Commit(ctx, l, detect.Result{CoveredUntil: l.Mark.Add(time.Second)}, 0); err != nil || !held {

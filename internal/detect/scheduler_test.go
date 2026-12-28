@@ -293,7 +293,7 @@ func (s *fakeState) Commit(_ context.Context, l detect.Lease, res detect.Result,
 	r.covered, r.nextRun = res.CoveredUntil, time.Now().Add(next)
 	r.owner, r.until, r.started, r.crashes, r.timeouts, r.lastError = "", time.Time{}, time.Time{}, 0, 0, ""
 	if res.Limited {
-		r.lastError = "limit"
+		r.lastError = "limit-rows"
 	}
 	var w detect.Written
 	for range res.Firings {
@@ -548,8 +548,8 @@ func TestLease_Synctest(t *testing.T) {
 			next  time.Duration
 			kind  string
 		}{
-			{"tạm thời, luật thưa", downError{}, time.Hour, time.Minute, "unavailable"},
-			{"tạm thời, luật dày", downError{}, 10 * time.Second, 10 * time.Second, "unavailable"},
+			{"tạm thời, luật thưa", downError{}, time.Hour, time.Minute, "store-unavailable"},
+			{"tạm thời, luật dày", downError{}, 10 * time.Second, 10 * time.Second, "store-unavailable"},
 			{"lỗi lập trình, luật dày", errors.New("boom"), 10 * time.Second, time.Minute, "error"},
 			{"lỗi lập trình, luật thưa", errors.New("boom"), time.Hour, time.Hour, "error"},
 		}
@@ -1083,7 +1083,7 @@ func TestRule_LimitedRunIsRecorded(t *testing.T) {
 		})
 		startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: run, Metrics: metrics})
 		synctest.Wait()
-		if r := store.row(t, "a"); r.lastError != "limit" || r.nextRun.Sub(begin) != time.Minute {
+		if r := store.row(t, "a"); r.lastError != "limit-rows" || r.nextRun.Sub(begin) != time.Minute {
 			t.Errorf("dòng = %+v; muốn lỗi limit và lịch như thường", r)
 		}
 		if got := metricValues(t, reg, "siem_detect_runs_total")["limit,a"]; got != 1 {

@@ -326,8 +326,8 @@ func TestRule_ClockSkew10s(t *testing.T) {
 		})
 		sleep(3 * time.Minute)
 		got := store.row(t, "do-mat-khau")
-		if !got.covered.Equal(begin) || got.lastError != "clock_skew" || got.epoch < 3 {
-			t.Errorf("mốc tiến %v, lỗi %q, thế hệ %d; muốn mốc đứng, clock_skew, chạy lại mỗi phút",
+		if !got.covered.Equal(begin) || got.lastError != "clock-skew" || got.epoch < 3 {
+			t.Errorf("mốc tiến %v, lỗi %q, thế hệ %d; muốn mốc đứng, clock-skew, chạy lại mỗi phút",
 				got.covered.Sub(begin), got.lastError, got.epoch)
 		}
 	})

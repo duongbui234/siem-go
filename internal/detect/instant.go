@@ -85,7 +85,7 @@ func (w windowEvaluator) window(ctx context.Context, r Rule, start time.Time, wa
 	extra := 0 // số tín hiệu không phải cái đầu của thực thể nó
 	over.rows, err = query.Matches(ctx, w.events, r.Plan, query.TimeRange{From: start, To: end}, w.sources,
 		want, query.DefaultLimits().ScanRows, func(row *query.Row) {
-			entity := eventEntity(r.entity, row)
+			entity, empty := eventEntity(r.entity, row)
 			hash := ids.EntityHash(entity)
 			source, at := row.Values[query.FieldSourceID], row.Time
 			blocked := r.blockedBy(row)
@@ -119,6 +119,7 @@ func (w windowEvaluator) window(ctx context.Context, r Rule, start time.Time, wa
 			m := Signal{
 				RuleID: r.ID, RuleVersion: r.Version, RuleName: r.Name, Severity: r.Severity, Entity: entity,
 				WindowStart: start, WindowEnd: end, At: at, Count: 1, Origin: []string{source}, Exception: blocked,
+				EmptyEntity: empty,
 			}
 			// Kho viết event_id đúng 32 ký tự hex.
 			if _, err := hex.Decode(m.Event[:], []byte(row.Values[query.FieldEventID])); err == nil {
@@ -135,18 +136,19 @@ func (w windowEvaluator) window(ctx context.Context, r Rule, start time.Time, wa
 }
 
 // eventEntity trả thực thể của một sự kiện theo các trường fields. Mọi giá trị đều rỗng thì thực thể là chính event_id:
-// mười máy cùng thiếu một trường không phải một thực thể, không được dồn vào một cảnh báo (ADR-0036 mục 2).
-func eventEntity(fields []query.Field, row *query.Row) []ids.EntityField {
+// mười máy cùng thiếu một trường không phải một thực thể, không được dồn vào một cảnh báo (ADR-0036 mục 2). empty nói
+// đúng chuyện đó đã xảy ra, vì nhìn thực thể trả về thì không phân biệt được với luật lấy event_id làm thực thể.
+func eventEntity(fields []query.Field, row *query.Row) (entity []ids.EntityField, empty bool) {
 	out := make([]ids.EntityField, len(fields))
-	empty := true
+	empty = true
 	for i, f := range fields {
 		out[i] = ids.EntityField{Name: f.String(), Value: row.Values[f]}
 		empty = empty && row.Values[f] == ""
 	}
 	if empty {
-		return []ids.EntityField{{Name: query.FieldEventID.String(), Value: row.Values[query.FieldEventID]}}
+		return []ids.EntityField{{Name: query.FieldEventID.String(), Value: row.Values[query.FieldEventID]}}, true
 	}
-	return out
+	return out, false
 }
 
 // blockedBy trả ngoại lệ đầu tiên của luật chặn sự kiện row, uuid.Nil khi không cái nào.
@@ -169,7 +171,7 @@ func (w windowEvaluator) recountMatched(ctx context.Context, r Rule, spans []ale
 		var events int64
 		cut, err := query.Matches(ctx, w.events, r.Plan, query.TimeRange{From: s.From, To: s.To}, countedSources(s.Only), r.entity,
 			query.DefaultLimits().ScanRows, func(row *query.Row) {
-				if ids.EntityHash(eventEntity(r.entity, row)) != wanted {
+				if entity, _ := eventEntity(r.entity, row); ids.EntityHash(entity) != wanted {
 					return
 				}
 				events++

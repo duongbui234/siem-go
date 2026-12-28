@@ -329,9 +329,23 @@ Kết quả mỗi ngày một dòng, cũ trước, cả ngày không khớp gì:
 
 ### 3.8 Sức khoẻ của luật (ticket 38)
 
-`jobs` ghi vào `rule_state` sau mỗi lần chạy: `last_run_at`, `last_ok_at`, `last_error` (chỉ **loại** lỗi: `limit-rows`, `limit-memory`, `timeout`, `store-unavailable`, `kafka-unavailable`, `kafka-full`, `clock-skew`, `query-error`, `panic`), `error_since`, `partial_at`, `last_match_at`, `matches`, `empty_entities` (đếm tín hiệu mới; về 0 khi đổi phiên bản).
+`jobs` ghi vào `rule_state` cùng câu dời mốc hay trả quyền, nên số liệu không lệch khỏi mốc:
 
-Trạng thái, xét theo thứ tự: `draft`, `paused`, `disabled` (bị ngắt), `broken` (lần gần nhất hỏng), `never_ran`, `partial` (trong 24 giờ), `silent_30d` (chạy mà 30 ngày không khớp, tính từ bản đầu tiên), `ok`. Kèm tỉ lệ thực thể rỗng và cỡ mẫu, cùng các khoảng hở `paused`, `broken`, `late`, `cut`.
+| Cột | Ghi khi | Nghĩa |
+|---|---|---|
+| `last_run_at` | ghi mốc; trả quyền kèm lỗi | lần chạy gần nhất. Tắt êm và mất quyền không tính |
+| `last_ok_at` | ghi mốc mà không bỏ gì | lần chạy trọn gần nhất |
+| `last_error` | như `last_run_at` | **loại** lỗi, danh sách đóng: `limit-rows`, `limit-memory`, `timeout`, `store-unavailable`, `kafka-unavailable`, `kafka-full`, `clock-skew`, `query-error`, `panic`, `crash` (tiến trình chết giữa lần chạy), `error` (không xếp được, xem log của `jobs`). Không bao giờ thông điệp (T-17) |
+| `error_since` | trả quyền kèm lỗi (giữ giờ đầu tiên); ghi mốc thì xoá | khác NULL nghĩa là đang hỏng |
+| `partial_at` | ghi mốc mà có cửa sổ bị bỏ hay khoảng hở do chạm trần | lần chạy "một phần" gần nhất |
+| `last_match_at` | có tín hiệu mới | không xoá khi đổi phiên bản |
+| `matches`, `empty_entities` | có tín hiệu mới | số tín hiệu mới, và số trong đó mọi giá trị thực thể đều rỗng |
+
+Đăng ký phiên bản mới xoá `last_error`, `error_since`, `partial_at` và hai số đếm, cùng các bộ đếm ngắt: chúng nói về câu cũ. Migration `00031` đổi tên loại lỗi của dòng cũ và điền `last_match_at` từ cảnh báo và tín hiệu đã có, để nâng xong không luật nào đang kêu bị gọi là im.
+
+Trạng thái, xét theo thứ tự: `draft`, `paused`, `disabled` (bị ngắt), `broken` (lần gần nhất hỏng), `never_ran`, `partial` (trong 24 giờ), `silent_30d` (30 ngày không khớp, và bản đầu tiên đã lưu quá 30 ngày), `ok`. Luật panic không bị ngắt hẳn: nó lùi dần theo ADR-0041, ở trạng thái `broken`, và báo bằng `rule-late:` (câu báo kèm loại lỗi).
+
+Phản hồi `GET /v1/rules` và `/v1/rules/{id}` thêm ô `health`: `state`, `last_run_at`, `last_ok_at`, `last_match_at`, `error`, `error_since`, `disabled_at`, `partial_at`, `matches`, `empty_entity` `{ratio, sample}` (vắng khi chưa có tín hiệu), và `gaps` `{kind, reason, from, to}`: 20 khoảng mới nhất trong 30 ngày. `kind` là `paused`, `late` (`catch_up_limit`, `too_old`) hay `cut` (mọi trần), cộng một quãng `broken` còn mở (từ mốc tới giờ) khi luật hỏng hay bị ngắt.
 
 ### 3.9 Quyền và đường REST
 

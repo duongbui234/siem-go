@@ -158,3 +158,22 @@ func TestRule_Recount_Instant_INV11(t *testing.T) {
 		t.Errorf("số đếm lại (-muốn +nhận):\n%s", diff)
 	}
 }
+
+// TestRule_Evaluate_Instant_MarksEmptyEntity: tín hiệu của sự kiện không có giá trị thực thể mang dấu, để sức khoẻ của
+// luật đếm được. Nhìn thực thể thì không biết, vì nó đã được thay bằng event_id.
+func TestRule_Evaluate_Instant_MarksEmptyEntity(t *testing.T) {
+	t.Parallel()
+	now := at(9, 11, 0)
+	events := &fakeEvents{clock: func() time.Time { return now }, events: []fakeEvent{
+		{at: at(9, 1, 0), ingest: at(9, 10, 0), src: ""}, {at: at(9, 1, 1), ingest: at(9, 10, 0), src: "10.0.0.1"},
+	}}
+	res, err := detect.NewEvaluator(events).Evaluate(t.Context(), instantRule(t, "src_endpoint.ip"), at(9, 10, 30), now)
+	if err != nil || len(res.Matches) != 2 {
+		t.Fatalf("Evaluate = %d tín hiệu, %v", len(res.Matches), err)
+	}
+	for _, m := range res.Matches {
+		if empty := m.Entity[0].Name == "event_id"; m.EmptyEntity != empty {
+			t.Errorf("tín hiệu %v: EmptyEntity = %v, muốn %v", m.Entity, m.EmptyEntity, empty)
+		}
+	}
+}

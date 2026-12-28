@@ -228,7 +228,7 @@ func TestRule_ClickHouseDown(t *testing.T) {
 		}
 		return lastError, mark, epoch
 	}
-	eventually(t, "lần chạy hỏng được ghi", func() bool { e, _, _ := state(); return e == "unavailable" })
+	eventually(t, "lần chạy hỏng được ghi", func() bool { e, _, _ := state(); return e == "store-unavailable" })
 	_, mark, epoch := state()
 	// Đếm lần hỏng chứ không đếm lần nhận quyền: lần thử lại vừa bắt đầu mà mở kho ngay thì nó thành công.
 	eventually(t, "luật thử lại và lại hỏng", func() bool {
@@ -289,8 +289,8 @@ func TestRule_WrongPassword(t *testing.T) {
 		err := admin.QueryRow(t.Context(), `SELECT coalesce(last_error, '') FROM siem.rule_state`).Scan(&lastError)
 		return err == nil && lastError != ""
 	})
-	if lastError != "unavailable" {
-		t.Errorf("last_error = %q, muốn unavailable", lastError)
+	if lastError != "store-unavailable" {
+		t.Errorf("last_error = %q, muốn store-unavailable", lastError)
 	}
 }
 

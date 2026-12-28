@@ -22,10 +22,14 @@ import (
 
 // fakeRules là api.Rules giả.
 type fakeRules struct {
-	rules []detect.Stored
-	err   error // lỗi Update trả về
-	calls []string
+	rules  []detect.Stored
+	health map[string]detect.Health
+	err    error // lỗi Update trả về
+	calls  []string
 }
+
+// Health cài api.Rules.
+func (f *fakeRules) Health(context.Context) (map[string]detect.Health, error) { return f.health, nil }
 
 // List cài api.Rules.
 func (f *fakeRules) List(context.Context) ([]detect.Stored, error) {
@@ -109,7 +113,14 @@ func TestRules_Read(t *testing.T) {
 	t.Parallel()
 	broken := storedRule("hong")
 	broken.Source = strings.Replace(broken.Source, "stats count()", "stats nope()", 1)
-	f := &fakeRules{rules: []detect.Stored{storedRule("do-mat-khau"), broken}}
+	at := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	f := &fakeRules{rules: []detect.Stored{storedRule("do-mat-khau"), broken}, health: map[string]detect.Health{
+		"do-mat-khau": {
+			State: detect.HealthPartial, LastRun: at, LastOK: at, LastMatch: at, PartialAt: at, Matches: 8, EmptyEntities: 2,
+			Gaps: []detect.HealthGap{{Cause: "cut", Reason: "too_many_results", From: at, To: at.Add(5 * time.Minute)}},
+		},
+		"hong": {State: detect.HealthBroken, LastRun: at, Error: "query-error", ErrorSince: at},
+	}}
 	h := rulesHandler(t, f, builtin("truc-1", auth.RoleAnalyst), &fakeDenials{})
 
 	w := ruleRequest(t, h, http.MethodGet, "/v1/rules", "")
@@ -121,9 +132,23 @@ func TestRules_Read(t *testing.T) {
 		"rule_id": "do-mat-khau", "version": 1.0, "name": "Dò mật khẩu", "severity": "high", "mode": "alert", "every": "1m0s",
 		"window": "5m0s", "entity": []any{"src_endpoint.ip"}, "mode_since": "1970-01-01T00:00:00Z",
 		"updated_at": "2026-12-28T09:00:00Z", "updated_by": "siemctl",
+		"health": map[string]any{
+			"state": "partial", "last_run_at": "2026-12-28T09:00:00Z", "last_ok_at": "2026-12-28T09:00:00Z",
+			"last_match_at": "2026-12-28T09:00:00Z", "partial_at": "2026-12-28T09:00:00Z", "matches": 8.0,
+			"empty_entity": map[string]any{"ratio": 0.25, "sample": 8.0},
+			"gaps":         []any{map[string]any{"kind": "cut", "reason": "too_many_results", "from": "2026-12-28T09:00:00Z", "to": "2026-12-28T09:05:00Z"}},
+		},
 	}
 	if diff := cmp.Diff(want, list.Rules[0]); diff != "" {
 		t.Errorf("luật (-muốn +nhận):\n%s", diff)
+	}
+	// Luật chưa khớp gì thì không có tỉ lệ nào để nói: không cỡ mẫu thì không có ô đó.
+	bad := map[string]any{
+		"state": "broken", "last_run_at": "2026-12-28T09:00:00Z", "error": "query-error", "error_since": "2026-12-28T09:00:00Z",
+		"matches": 0.0, "gaps": []any{},
+	}
+	if diff := cmp.Diff(bad, list.Rules[1]["health"]); diff != "" {
+		t.Errorf("sức khoẻ luật hỏng (-muốn +nhận):\n%s", diff)
 	}
 	if got, _ := list.Rules[1]["broken"].(string); !strings.Contains(got, "nope") {
 		t.Errorf("luật hỏng = %v, muốn nói vì sao", list.Rules[1])

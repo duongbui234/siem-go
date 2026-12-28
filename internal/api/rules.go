@@ -38,6 +38,8 @@ type Rules interface {
 	// Create lưu data làm luật mới và trả mã của nó.
 	Create(ctx context.Context, by Caller, data []byte) (string, error)
 	SetMode(ctx context.Context, by Caller, id string, to detect.Mode) (detect.Switch, error)
+	// Health trả sức khoẻ của mọi luật theo mã (LLD 09 mục 3.8).
+	Health(ctx context.Context) (map[string]detect.Health, error)
 }
 
 // RulesDB là phần của pool siem_api mà kho luật dùng.
@@ -67,6 +69,11 @@ func (a auditedRules) Get(ctx context.Context, id string) (detect.Stored, []dete
 	}
 	versions, err := detect.Revisions(ctx, a.db, id)
 	return rule, versions, err
+}
+
+// Health cài Rules.
+func (a auditedRules) Health(ctx context.Context) (map[string]detect.Health, error) {
+	return detect.ReadHealth(ctx, a.db)
 }
 
 // Update cài Rules. Dòng kiểm toán mang số phiên bản cũ và mới, không mang nội dung luật.
@@ -157,6 +164,55 @@ type ruleJSON struct {
 	UpdatedBy string    `json:"updated_by"`
 	// Broken nói vì sao bản đang chạy không biên dịch được; vắng khi luật chạy được.
 	Broken string `json:"broken,omitempty"`
+	// Health nói luật có đang canh được không; vắng khi luật vừa được thêm giữa hai lần đọc.
+	Health *healthJSON `json:"health,omitempty"`
+}
+
+// healthJSON là sức khoẻ của một luật (LLD 09 mục 3.8).
+type healthJSON struct {
+	State     detect.HealthState `json:"state"`
+	LastRun   time.Time          `json:"last_run_at,omitzero"`
+	LastOK    time.Time          `json:"last_ok_at,omitzero"`
+	LastMatch time.Time          `json:"last_match_at,omitzero"`
+	// Error là loại lỗi trong danh sách đóng của detect, không bao giờ thông điệp.
+	Error      string    `json:"error,omitempty"`
+	ErrorSince time.Time `json:"error_since,omitzero"`
+	DisabledAt time.Time `json:"disabled_at,omitzero"`
+	PartialAt  time.Time `json:"partial_at,omitzero"`
+	Matches    int64     `json:"matches"`
+	// EmptyEntity vắng khi chưa có tín hiệu nào: tỉ lệ luôn đi cùng cỡ mẫu của nó.
+	EmptyEntity *ratioJSON `json:"empty_entity,omitempty"`
+	Gaps        []gapJSON  `json:"gaps"`
+}
+
+// ratioJSON là một tỉ lệ cùng số mẫu nó được tính trên.
+type ratioJSON struct {
+	Ratio  float64 `json:"ratio"`
+	Sample int64   `json:"sample"`
+}
+
+// gapJSON là một quãng luật đã không xét. From, To là giờ sự kiện, trừ khi lý do là catch_up_limit (giờ kho nhận).
+type gapJSON struct {
+	Kind   string    `json:"kind"` // paused, broken, late hay cut
+	Reason string    `json:"reason,omitempty"`
+	From   time.Time `json:"from"`
+	To     time.Time `json:"to"`
+}
+
+// describeHealth đổi sức khoẻ thành JSON.
+func describeHealth(h detect.Health) *healthJSON {
+	out := &healthJSON{
+		State: h.State, LastRun: h.LastRun.UTC(), LastOK: h.LastOK.UTC(), LastMatch: h.LastMatch.UTC(), Error: h.Error,
+		ErrorSince: h.ErrorSince.UTC(), DisabledAt: h.DisabledAt.UTC(), PartialAt: h.PartialAt.UTC(), Matches: h.Matches,
+		Gaps: make([]gapJSON, len(h.Gaps)),
+	}
+	if h.Matches > 0 {
+		out.EmptyEntity = &ratioJSON{Ratio: float64(h.EmptyEntities) / float64(h.Matches), Sample: h.Matches}
+	}
+	for i, g := range h.Gaps {
+		out.Gaps[i] = gapJSON{Kind: g.Cause, Reason: g.Reason, From: g.From.UTC(), To: g.To.UTC()}
+	}
+	return out
 }
 
 // ruleDetailJSON là thân của GET /v1/rules/{id}.
@@ -203,12 +259,15 @@ type fieldProblem struct {
 	Message string `json:"message"`
 }
 
-// describe đổi một dòng của bảng luật thành JSON.
-func describe(s detect.Stored) ruleJSON {
+// describe đổi một dòng của bảng luật thành JSON, kèm sức khoẻ của nó nếu health có.
+func describe(s detect.Stored, health map[string]detect.Health) ruleJSON {
 	r := s.Rule()
 	out := ruleJSON{
 		RuleID: s.ID, Version: s.Version, Mode: s.Mode, Name: r.Name, Entity: []string{},
 		ModeSince: s.ModeSince.UTC(), UpdatedAt: s.UpdatedAt.UTC(), UpdatedBy: s.Author,
+	}
+	if h, ok := health[s.ID]; ok {
+		out.Health = describeHealth(h)
 	}
 	if r.Broken != nil {
 		out.Broken = r.Broken.Error()
@@ -246,12 +305,16 @@ func (h *Handler) listRules(r *http.Request, _ Caller) ([]byte, *apiError) {
 	if err != nil {
 		return nil, h.storeError(r.Context(), err)
 	}
+	health, err := h.rules.Health(ctx)
+	if err != nil {
+		return nil, h.storeError(r.Context(), err)
+	}
 	h.storeUp(true)
 	out := struct {
 		Rules []ruleJSON `json:"rules"`
 	}{Rules: make([]ruleJSON, len(rules))}
 	for i, s := range rules {
-		out.Rules[i] = describe(s)
+		out.Rules[i] = describe(s, health)
 	}
 	return encode(out)
 }
@@ -268,8 +331,12 @@ func (h *Handler) getRule(r *http.Request, _ Caller) ([]byte, *apiError) {
 	if err != nil {
 		return nil, h.ruleError(r.Context(), err)
 	}
+	health, err := h.rules.Health(ctx)
+	if err != nil {
+		return nil, h.storeError(r.Context(), err)
+	}
 	h.storeUp(true)
-	out := ruleDetailJSON{ruleJSON: describe(rule), Source: rule.Source, Versions: make([]versionJSON, len(versions))}
+	out := ruleDetailJSON{ruleJSON: describe(rule, health), Source: rule.Source, Versions: make([]versionJSON, len(versions))}
 	for i, v := range versions {
 		out.Versions[i] = versionJSON{Version: v.Version, Author: v.Author, CreatedAt: v.CreatedAt.UTC(), Source: v.Source}
 	}
