@@ -69,11 +69,11 @@ RETURNING o.id, o.kind, o.payload, o.created_at, o.attempts, o.next_attempt_at, 
 
 	// Giao dịch nào đụng cả kênh lẫn tin của nó đều khoá dòng kênh trước (Update, Retry, Test, và hai hàm delivered, failed ở dưới). Hai bên khoá ngược nhau thì chờ nhau, PostgreSQL giết một bên, và bên bị giết có khi là câu ghi "đã gửi".
 	markOK      = `UPDATE siem.notify_channels SET failures = 0, retry_at = NULL, last_ok_at = now(), last_error = NULL WHERE id = $1`
-	markSent    = `UPDATE siem.outbox SET sent_at = now() WHERE id = ANY ($1)`
+	markSent    = `UPDATE siem.outbox SET sent_at = now(), last_error = NULL WHERE id = ANY ($1)`
 	lockChannel = `SELECT FROM siem.notify_channels WHERE id = $1 FOR NO KEY UPDATE`
 
 	// putBack chỉ sửa tin còn đúng mốc giữ $3 mà claim đã ghi. Mốc khác đi là đã có người gọi kênh dậy trong lúc tin đang bay.
-	putBack = `UPDATE siem.outbox SET next_attempt_at = now() + $2::interval WHERE id = ANY ($1) AND next_attempt_at = $3`
+	putBack = `UPDATE siem.outbox SET next_attempt_at = now() + $2::interval, last_error = $4 WHERE id = ANY ($1) AND next_attempt_at = $3`
 	// markBad: $4 là bên nhận đã nói rõ là không (sai mật khẩu, kênh bị xoá). Khi đó thử thêm hai lần nữa không cho biết gì hơn, nên kênh đỏ ngay. Có tin thử chưa ai đụng tới thì không ghi gì: Test gọi kênh dậy mà không sửa tin nào khác, và người gõ nó đang chờ.
 	markBad = `UPDATE siem.notify_channels SET failures = CASE WHEN $4 THEN greatest(failures + 1, $5) ELSE failures + 1 END, retry_at = now() + $2::interval, last_error = $3
 WHERE id = $1 AND NOT EXISTS (SELECT FROM siem.outbox WHERE channel_id = $1 AND kind = 'test' AND attempts = 0 AND sent_at IS NULL AND dropped_at IS NULL)`
@@ -180,7 +180,7 @@ func (s *Service) store(ctx context.Context, err error) {
 
 // look bật một goroutine cho mỗi kênh có tin tới hạn mà chưa có ai gửi, rồi đọc lại số đo.
 func (s *Service) look(ctx context.Context) error {
-	due, err := channels(ctx, s.cfg.DB, dueChannels)
+	due, err := channels(ctx, s.cfg.DB, true, dueChannels)
 	if err != nil {
 		return err
 	}
@@ -308,7 +308,7 @@ func failed(ctx context.Context, tx pgx.Tx, c *Channel, b batch, refused error) 
 		return err
 	}
 	channel, message := waits(refused, c.Failures+1, b.attempts)
-	tag, err := tx.Exec(ctx, putBack, b.ids, message, b.heldTo)
+	tag, err := tx.Exec(ctx, putBack, b.ids, message, b.heldTo, errorKind(refused))
 	if err != nil {
 		return err
 	}

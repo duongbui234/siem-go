@@ -38,6 +38,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/notify"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -83,7 +84,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl issues [-all]
        siemctl notify add <name> -kind email -target <address> -server <host:port> [-user <login>] [-from <address>] [-min-severity <n>] [-urgent-only]
        siemctl notify add <name> -kind telegram -target <chat id> [-min-severity <n>] [-urgent-only]
-       siemctl notify add <name> -kind slack|webhook [-min-severity <n>] [-urgent-only]
+       siemctl notify add <name> -kind slack|webhook|teams [-min-severity <n>] [-urgent-only]
        siemctl notify update <name> [-secret] [-enabled=false] [the flags of add, except -kind]
        siemctl notify test|retry|drop <name>
        siemctl notify list
@@ -416,6 +417,9 @@ func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, lo
 	if err != nil {
 		return fmt.Errorf("the migration is applied but was not recorded in the audit log: %w", err)
 	}
+	if err := cleanOutbox(ctx, admin, cfg.env, out); err != nil {
+		return err
+	}
 	report(out, cfg.clickhouse.Database, chv, pgv)
 	reportTopics(out, cfg.install, changes)
 	reportRules(out, seeded)
@@ -424,6 +428,23 @@ func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, lo
 			"either install.id in the YAML file or\nSIEM_INSTALL_ID=%s\n", plan.id, plan.id)
 	}
 	return nil
+}
+
+// cleanOutbox dọn tin cũ của hộp thư (TD-40) ở mỗi lần nâng cấp, và ghi vào kiểm toán số dòng đã xoá: đó là lịch sử
+// bị bỏ đi. Dọn dở vẫn ghi phần đã xoá.
+func cleanOutbox(ctx context.Context, admin *pgx.Conn, env []string, out io.Writer) error {
+	deleted, cleanErr := notify.Cleanup(ctx, admin)
+	if deleted > 0 {
+		err := audited(ctx, admin, env, notify.ActionCleanup, "", func(_ pgx.Tx, e *audit.Entry) error {
+			e.Detail = map[string]int64{"messages": deleted}
+			return nil
+		})
+		if err != nil {
+			return errors.Join(cleanErr, fmt.Errorf("record the cleanup of the outbox: %w", err))
+		}
+		_, _ = fmt.Fprintf(out, "outbox: deleted %d messages older than 90 days\n", deleted)
+	}
+	return cleanErr
 }
 
 // reportRules in luật vừa gieo, và tệp nào khác bản trong bảng: người sửa tệp phải biết nó không còn tác dụng.

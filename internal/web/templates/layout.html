@@ -34,6 +34,9 @@
 {{- if $.CanAdmin}}
 <a href="/admin">Quản trị</a>
 {{- end}}
+{{- if $.CanNotify}}
+<a href="/admin/channels">Kênh báo</a>
+{{- end}}
 {{- if $.CanAudit}}
 <a href="/audit">Kiểm toán</a>
 {{- end}}

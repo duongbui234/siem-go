@@ -1,0 +1,122 @@
+{{define "content" -}}
+{{- with .Notice}}
+<p class="notice" role="status">{{.}}</p>
+{{- end}}
+{{- if .Channels}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Tên</th><th>Loại</th><th>Tới đâu</th><th>Nhận</th><th>Còn nợ</th><th>Tình trạng</th><th></th></tr></thead>
+<tbody>
+{{- range .Channels}}
+<tr><td>{{.Name}}</td><td>{{.Kind}}</td><td>{{.Target}}</td><td>{{.Gets}}</td><td>{{.Owes}}</td><td>{{.State}}</td>
+<td>
+<div class="actions">
+<form method="post" action="/admin/channels/{{.Name}}/test"><button type="submit">Gửi thử</button></form>
+{{- if .Enabled}}
+<form method="post" action="/admin/channels/{{.Name}}/disable"><button type="submit">Tắt</button></form>
+{{- else}}
+<form method="post" action="/admin/channels/{{.Name}}/enable"><button type="submit">Bật</button></form>
+{{- end}}
+</div>
+<details>
+<summary>Sửa {{.Name}}</summary>
+<form class="stack" method="post" action="/admin/channels/{{.Name}}">
+{{- if eq .Kind "email"}}
+<label>Người nhận <input name="target" type="text" value="{{.Target}}" autocomplete="off"></label>
+<label>Máy chủ thư (máy:cổng) <input name="server" type="text" value="{{.Server}}" autocomplete="off"></label>
+<label>Tên đăng nhập <input name="user" type="text" value="{{.User}}" autocomplete="off"></label>
+<label>Người gửi <input name="from" type="text" value="{{.From}}" autocomplete="off"></label>
+<label>Mật khẩu mới (bắt buộc khi đổi dòng nào ở trên) <input name="secret" type="password" autocomplete="new-password"></label>
+{{- else if eq .Kind "telegram"}}
+<label>Mã cuộc trò chuyện <input name="target" type="text" value="{{.Target}}" autocomplete="off"></label>
+<label>Token mới của bot (bắt buộc khi đổi mã) <input name="secret" type="password" autocomplete="new-password"></label>
+{{- else if eq .Kind "webhook"}}
+<label>Địa chỉ mới (để trống là giữ nguyên) <input name="secret" type="password" autocomplete="new-password"></label>
+<label>Khoá ký mới (đi cùng địa chỉ) <input name="signing_key" type="password" autocomplete="new-password"></label>
+{{- else}}
+<label>Địa chỉ mới (để trống là giữ nguyên) <input name="secret" type="password" autocomplete="new-password"></label>
+{{- end}}
+{{- $severity := .MinSeverity}}
+<label>Mức cảnh báo thấp nhất
+<select name="min_severity">
+<option value="1"{{if eq $severity 1}} selected{{end}}>1 thông tin</option>
+<option value="2"{{if eq $severity 2}} selected{{end}}>2 thấp</option>
+<option value="3"{{if eq $severity 3}} selected{{end}}>3 vừa</option>
+<option value="4"{{if eq $severity 4}} selected{{end}}>4 cao</option>
+<option value="5"{{if eq $severity 5}} selected{{end}}>5 rất cao</option>
+</select></label>
+<label>Sự cố của siem-go
+<select name="urgent_only">
+<option value="no"{{if not .UrgentOnly}} selected{{end}}>mọi sự cố</option>
+<option value="yes"{{if .UrgentOnly}} selected{{end}}>chỉ sự cố gấp</option>
+</select></label>
+<button type="submit">Lưu kênh</button>
+</form>
+</details>
+</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Chưa có kênh nào: siem-go hỏng hay có cảnh báo thì không ai được báo.</p>
+{{- end}}
+
+<h2>Thêm kênh</h2>
+<form class="stack" method="post" action="/admin/channels">
+<label for="name">Tên kênh (a-z, 0-9 và dấu -)</label>
+<input id="name" name="name" type="text" autocomplete="off" required>
+<label for="kind">Loại</label>
+<select id="kind" name="kind" required>
+<option value="email">email</option>
+<option value="telegram">telegram</option>
+<option value="slack">slack</option>
+<option value="teams">teams</option>
+<option value="webhook">webhook</option>
+</select>
+<label for="target">Email: người nhận. Telegram: mã cuộc trò chuyện. Loại khác để trống.</label>
+<input id="target" name="target" type="text" autocomplete="off">
+<fieldset>
+<legend>Chỉ cho email</legend>
+<label>Máy chủ thư (máy:cổng) <input name="server" type="text" autocomplete="off"></label>
+<label>Tên đăng nhập (trống là người nhận) <input name="user" type="text" autocomplete="off"></label>
+<label>Người gửi (trống là tên đăng nhập) <input name="from" type="text" autocomplete="off"></label>
+</fieldset>
+<label for="secret">Bí mật. Email: mật khẩu hộp thư. Telegram: token của bot. Slack, Teams, webhook: cả địa chỉ.</label>
+<input id="secret" name="secret" type="password" autocomplete="new-password" required>
+<label for="signing_key">Khoá ký, chỉ webhook (tối thiểu 16 ký tự)</label>
+<input id="signing_key" name="signing_key" type="password" autocomplete="new-password">
+<label for="min_severity">Mức cảnh báo thấp nhất</label>
+<select id="min_severity" name="min_severity">
+<option value="">mặc định (telegram: 4 cao; loại khác: 1)</option>
+<option value="1">1 thông tin</option>
+<option value="2">2 thấp</option>
+<option value="3">3 vừa</option>
+<option value="4">4 cao</option>
+<option value="5">5 rất cao</option>
+</select>
+<label for="urgent_only">Sự cố của siem-go</label>
+<select id="urgent_only" name="urgent_only">
+<option value="">mặc định (telegram: chỉ gấp; loại khác: mọi sự cố)</option>
+<option value="no">mọi sự cố</option>
+<option value="yes">chỉ sự cố gấp</option>
+</select>
+<button type="submit">Thêm kênh</button>
+</form>
+
+<h2>Tin mới nhất</h2>
+{{- if .Messages}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Lúc</th><th>Kênh</th><th>Tiêu đề</th><th>Tình trạng</th></tr></thead>
+<tbody>
+{{- range .Messages}}
+<tr><td>{{.At}}</td><td>{{.Channel}}</td><td>{{.Subject}}</td><td>{{.State}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Chưa có tin nào.</p>
+{{- end}}
+{{- end}}

@@ -18,7 +18,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// Ba kênh qua HTTP. Với cả ba, chính URL là bí mật: token của bot Telegram và địa chỉ của webhook nằm trong đường dẫn. Nên không lỗi nào ở đây được mang URL (T-11), kể cả lỗi dựng yêu cầu.
+// Các kênh qua HTTP. Với mọi kênh này, chính URL là bí mật: token của bot Telegram và địa chỉ của webhook nằm trong đường dẫn. Nên không lỗi nào ở đây được mang URL (T-11), kể cả lỗi dựng yêu cầu.
 
 const (
 	telegramAPI = "https://api.telegram.org"

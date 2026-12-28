@@ -158,7 +158,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |
 | `archive`   | Xuất Parquet đã mã hoá, bản kê                                                                                 | có          |
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
-| `notify`    | Kênh gửi (email, Telegram, Slack, webhook), hộp thư chờ (outbox) và nhịp chuông canh. `monitor` và `detect` báo tin qua hàm mà `app` nối vào | có          |
+| `notify`    | Kênh gửi (email, Telegram, Slack, Teams, webhook), hộp thư chờ (outbox), dọn tin cũ và nhịp chuông canh. `monitor` và `detect` báo tin qua hàm mà `app` nối vào | có          |
 | `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập; vòng việc nền và bảng `job_state` | có    |
 | `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im              | có          |
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
@@ -170,13 +170,13 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |
 | `auth`      | Người dùng, vai trò, mật khẩu, phiên đăng nhập, khoá API; `Directory` là việc quản trị của trang web, giữ luật "không cấp thứ mình không có"; OIDC, MFA thêm ở đợt 4 | có |
 | `audit`     | Bản ghi kiểm toán chỉ thêm, móc chuỗi băm; mọi thao tác đổi dữ liệu ghi một dòng cùng giao dịch; lần bị từ chối được ghi có trần; đọc có lọc và kiểm chuỗi cho trang | có |
-| `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST: trang cảnh báo, sự kiện, tìm kiếm, luật, ngoại lệ, nguồn, sức khoẻ, quản trị người và kiểm toán | có          |
+| `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST: trang cảnh báo, sự kiện, tìm kiếm, luật, ngoại lệ, nguồn, sức khoẻ, kênh thông báo, quản trị người và kiểm toán. Kênh thì khai interface riêng, không import `notify` | có          |
 | `casework`  | Vụ việc                                                                                                          | mới (06)    |
 | `connector` | Kéo log từ dịch vụ đám mây, có mốc bền và quyền chạy | mới (06) |
 | `report` | Báo cáo PDF và CSV theo lịch | mới (06) |
 | `parsergen` | Sinh nháp parser YAML từ dòng chưa hiểu, không cần AI | mới (06) |
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
-| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô của `ingest` | có          |
+| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô của `ingest` | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
 | `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, trợ giúp test | có          |
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |

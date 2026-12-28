@@ -160,7 +160,7 @@ func newAdmin(t *testing.T, who auth.Principal, people *fakePeople, history *fak
 	log := slog.New(slog.DiscardHandler)
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Sources: noSources(), Health: noHealth(), People: people, Chain: chain, History: history,
+		Sources: noSources(), Health: noHealth(), People: people, Channels: noChannels(), Chain: chain, History: history,
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}), Exceptions: noExceptions(),
 		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, Searches: &fakeSearches{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,
@@ -354,6 +354,17 @@ func TestWeb_Admin_FirstPasswordOnce(t *testing.T) {
 // không gọi được.
 func TestWeb_Me_Keys(t *testing.T) {
 	t.Parallel()
+	// Quản trị có mọi quyền, nên đây là chỗ thấy được ba quyền chỉ dùng trên trang không được mời chọn cho khoá.
+	admin, _ := newAdmin(t, adminPrincipal(), someone(), &fakeHistory{}, noChain{})
+	offered := serve(admin, request(t, http.MethodGet, "/me", nil, signedIn)).Body.String()
+	for _, webOnly := range []string{"apikeys.own", "users.write", "notify.write"} {
+		if strings.Contains(offered, `value="`+webOnly+`"`) {
+			t.Errorf("/me mời quản trị chọn %s cho khoá", webOnly)
+		}
+	}
+	if !strings.Contains(offered, `value="sources.write"`) {
+		t.Error("/me không mời quản trị chọn sources.write")
+	}
 	people := someone()
 	h, _ := newAdmin(t, principal("moi-1", auth.RoleAnalyst), people, &fakeHistory{}, noChain{})
 	w := serve(h, request(t, http.MethodGet, "/me", nil, signedIn))
@@ -363,8 +374,8 @@ func TestWeb_Me_Keys(t *testing.T) {
 			t.Errorf("/me thiếu %q", want)
 		}
 	}
-	// Khoá của người khác không hiện, và hai quyền chỉ dùng trên trang không được mời chọn.
-	for _, hidden := range []string{"script-1", `value="apikeys.own"`, `value="users.write"`} {
+	// Khoá của người khác không hiện, và ba quyền chỉ dùng trên trang không được mời chọn.
+	for _, hidden := range []string{"script-1", `value="apikeys.own"`, `value="users.write"`, `value="notify.write"`} {
 		if strings.Contains(body, hidden) {
 			t.Errorf("/me có %q", hidden)
 		}

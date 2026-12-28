@@ -36,6 +36,9 @@ const (
 	APIKeysOwn Permission = "apikeys.own"
 	// UsersWrite quản người, vai trò và khoá của người khác. Người có nó vẫn chỉ cho được thứ mình đang có (T-51).
 	UsersWrite Permission = "users.write"
+	// NotifyWrite khai kênh thông báo, gửi thử và xem tin đã gửi. Kênh nhận cảnh báo của MỌI nguồn, nên quyền này chỉ
+	// có tác dụng khi vai trò xem được mọi nguồn (xem newRole).
+	NotifyWrite Permission = "notify.write"
 )
 
 // Ba vai trò dựng sẵn. Dòng của chúng trong siem.roles để permissions rỗng: quyền lấy từ builtinPermissions.
@@ -49,12 +52,12 @@ const (
 // tay) bị bỏ qua.
 var permissions = []Permission{
 	AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny, RulesRead, RulesDraft, RulesPublish, ExceptionsWrite,
-	SourcesRead, SourcesWrite, HealthRead, APIKeysOwn, UsersWrite,
+	SourcesRead, SourcesWrite, HealthRead, APIKeysOwn, UsersWrite, NotifyWrite,
 }
 
 // needAllSources là quyền đổi thứ tác động lên mọi nguồn: người chỉ xem vài nguồn mà có chúng thì tắt được việc phát
 // hiện trên nguồn họ không được thấy (T-56).
-var needAllSources = []Permission{RulesPublish, ExceptionsWrite, SourcesWrite}
+var needAllSources = []Permission{RulesPublish, ExceptionsWrite, SourcesWrite, NotifyWrite}
 
 // builtinPermissions trả quyền của vai trò dựng sẵn id, và false khi bản này không có vai trò dựng sẵn tên đó. Quyền
 // nằm trong mã chứ không trong bảng để bản sau thêm quyền thì admin có ngay, không cần migration.

@@ -37,6 +37,7 @@ var kinds = map[Kind]kindSpec{
 	Telegram: {checkTarget: checkChat, checkSecret: checkBotToken, request: telegramRequest, waitIn: telegramWait},
 	Slack:    {checkTarget: checkSlackHost, checkSecret: checkSlackHook, request: slackRequest},
 	Webhook:  {checkTarget: checkOrigin, checkSecret: checkWebhookSecret, request: webhookRequest, headers: webhookHeaders},
+	Teams:    {checkTarget: checkTeamsTarget, checkSecret: checkTeamsSecret, request: teamsRequest},
 }
 
 var (

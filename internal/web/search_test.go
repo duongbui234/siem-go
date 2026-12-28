@@ -177,7 +177,7 @@ func searchHandler(t *testing.T, f *fakeSearches, who auth.Principal) *api.Handl
 	t.Helper()
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Sources: noSources(), Health: noHealth(), People: noPeople(), Chain: noChain{},
+		Sources: noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: f,

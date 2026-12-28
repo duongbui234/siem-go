@@ -27,6 +27,7 @@ const (
 	Telegram Kind = "telegram"
 	Slack    Kind = "slack"
 	Webhook  Kind = "webhook"
+	Teams    Kind = "teams"
 )
 
 // Lỗi canh gác của gói.
@@ -46,7 +47,7 @@ type Channel struct {
 	ID   uuid.UUID
 	Name string
 	Kind Kind
-	// Target là đích, không bao giờ có bí mật. Email: smtp://người-dùng@máy:cổng/người-nhận (ParseEmailTarget). Telegram: mã cuộc trò chuyện. Slack: tên máy hooks.slack.com. Webhook: https://máy, không có đường dẫn (WebhookSecret).
+	// Target là đích, không bao giờ có bí mật. Email: smtp://người-dùng@máy:cổng/người-nhận (ParseEmailTarget). Telegram: mã cuộc trò chuyện. Slack: tên máy hooks.slack.com. Webhook: https://máy, không có đường dẫn (WebhookSecret). Teams: tên máy của địa chỉ Workflows (TeamsSecret).
 	Target string
 	// MinSeverity là mức cảnh báo thấp nhất kênh nhận, 1 tới 5. UrgentOnly là chỉ nhận sự cố gấp.
 	MinSeverity int
@@ -69,7 +70,7 @@ func (c Channel) bind() []string { return []string{"channel", c.ID.String(), c.T
 func CheckTarget(kind Kind, target string) error {
 	k, ok := kinds[kind]
 	if !ok {
-		return fmt.Errorf("%w: kind %q: want email, telegram, slack or webhook", ErrBadChannel, kind)
+		return fmt.Errorf("%w: kind %q: want email, telegram, slack, webhook or teams", ErrBadChannel, kind)
 	}
 	if err := k.checkTarget(target); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadChannel, err)
@@ -102,10 +103,13 @@ type DB interface {
 const (
 	insertChannel = `INSERT INTO siem.notify_channels (id, name, kind, target, secret_sealed, min_severity, urgent_only, enabled)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
-	selectChannels = `SELECT id, name, kind, target, min_severity, urgent_only, enabled, failures, last_ok_at, last_error, secret_sealed
-FROM siem.notify_channels `
-	updateChannel = `UPDATE siem.notify_channels SET target = $2, secret_sealed = $3, min_severity = $4, urgent_only = $5, enabled = $6,
+	// channelColumns không có secret_sealed: siem_api không đọc được cột đó (migration 00035), và chỉ bên gửi cần nó.
+	channelColumns = `id, name, kind, target, min_severity, urgent_only, enabled, failures, last_ok_at, last_error`
+	selectChannels = `SELECT ` + channelColumns + ` FROM siem.notify_channels `
+	selectSealed   = `SELECT ` + channelColumns + `, secret_sealed FROM siem.notify_channels `
+	updateChannel  = `UPDATE siem.notify_channels SET target = $2, min_severity = $3, urgent_only = $4, enabled = $5,
     failures = 0, retry_at = NULL WHERE id = $1`
+	updateSecret = `UPDATE siem.notify_channels SET secret_sealed = $2 WHERE id = $1`
 	// passOn chép các tin kênh $1 còn nợ sang mọi kênh khác đang bật; khoá duy nhất của outbox bỏ bản đã có.
 	//nolint:gosec // G101: câu SQL, không phải mật khẩu
 	passOn = `INSERT INTO siem.outbox (channel_id, kind, ref_id, payload)
@@ -145,7 +149,7 @@ type Debt struct {
 }
 
 // Update sửa kênh name, và cho nó thử lại ngay: người vừa sửa mật khẩu không phải đợi hết quãng lùi. Tắt kênh thì tin nó còn nợ được giao cho mọi kênh khác, vì từ đó không ai gửi chúng nữa. Đổi Target mà không đưa Secret là ErrSecretNeeded.
-// Cần tài khoản quản trị.
+// Không đưa Secret thì bí mật đang cất không bị đọc hay ghi lại. Chạy được bằng tài khoản quản trị hay siem_api.
 func Update(ctx context.Context, db DB, key secretbox.Key, name string, ch Change) (debt Debt, err error) {
 	c, err := Find(ctx, db, name)
 	if err != nil {
@@ -170,12 +174,14 @@ func Update(ctx context.Context, db DB, key secretbox.Key, name string, ch Chang
 	if err := c.checkBoth(ch.Secret); err != nil {
 		return debt, err
 	}
-	if ch.Secret != nil {
-		c.sealed = key.Seal([]byte(ch.Secret.Reveal()), c.bind()...)
-	}
 	if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, updateChannel, c.ID, c.Target, c.sealed, c.MinSeverity, c.UrgentOnly, c.Enabled); err != nil {
+		if _, err := tx.Exec(ctx, updateChannel, c.ID, c.Target, c.MinSeverity, c.UrgentOnly, c.Enabled); err != nil {
 			return err
+		}
+		if ch.Secret != nil {
+			if _, err := tx.Exec(ctx, updateSecret, c.ID, key.Seal([]byte(ch.Secret.Reveal()), c.bind()...)); err != nil {
+				return err
+			}
 		}
 		if c.Enabled {
 			_, err := tx.Exec(ctx, retryWaiting, c.ID)
@@ -205,9 +211,9 @@ func settleDebt(ctx context.Context, tx pgx.Tx, id uuid.UUID) (d Debt, err error
 	return Debt{Moved: tag.RowsAffected()}, err
 }
 
-// Find trả kênh mang tên name, hay ErrUnknown.
+// Find trả kênh mang tên name, hay ErrUnknown. Không kèm bí mật.
 func Find(ctx context.Context, db DB, name string) (Channel, error) {
-	found, err := channels(ctx, db, "WHERE name = $1", name)
+	found, err := channels(ctx, db, false, "WHERE name = $1", name)
 	if err != nil {
 		return Channel{}, err
 	}
@@ -217,20 +223,27 @@ func Find(ctx context.Context, db DB, name string) (Channel, error) {
 	return found[0], nil
 }
 
-// Channels trả mọi kênh, xếp theo tên.
+// Channels trả mọi kênh, xếp theo tên. Không kèm bí mật.
 func Channels(ctx context.Context, db DB) ([]Channel, error) {
-	return channels(ctx, db, "ORDER BY name")
+	return channels(ctx, db, false, "ORDER BY name")
 }
 
-// channels đọc các kênh theo phần đuôi where của câu hỏi.
-func channels(ctx context.Context, db DB, where string, args ...any) ([]Channel, error) {
-	rows, err := db.Query(ctx, selectChannels+where, args...)
+// channels đọc các kênh theo phần đuôi where của câu hỏi; sealed thì kèm bí mật đã khoá, chỉ bên gửi dùng.
+func channels(ctx context.Context, db DB, sealed bool, where string, args ...any) ([]Channel, error) {
+	query := selectChannels
+	if sealed {
+		query = selectSealed
+	}
+	rows, err := db.Query(ctx, query+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read channels: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (c Channel, err error) {
-		err = row.Scan(&c.ID, &c.Name, &c.Kind, &c.Target, &c.MinSeverity, &c.UrgentOnly, &c.Enabled, &c.Failures, &c.LastOK, &c.LastError, &c.sealed)
-		return c, err
+		dest := []any{&c.ID, &c.Name, &c.Kind, &c.Target, &c.MinSeverity, &c.UrgentOnly, &c.Enabled, &c.Failures, &c.LastOK, &c.LastError}
+		if sealed {
+			dest = append(dest, &c.sealed)
+		}
+		return c, row.Scan(dest...)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read channels: %w", err)
@@ -347,8 +360,26 @@ const (
 	dropWithin = 5 * time.Second
 )
 
-// ErrNotSent là lỗi khi tin thử không tới nơi; câu lỗi mang loại lỗi của kênh.
-var ErrNotSent = errors.New("the test message was not sent")
+// Vì sao một tin thử không tới nơi. Mọi lỗi này bọc ErrNotSent.
+var (
+	// ErrNotSent là lỗi khi tin thử không tới nơi; câu lỗi mang loại lỗi của kênh.
+	ErrNotSent = errors.New("the test message was not sent")
+	// ErrChannelOff: kênh đang tắt nên không thử được.
+	ErrChannelOff = fmt.Errorf("%w: the channel is disabled", ErrNotSent)
+	// ErrNotPickedUp: hết hạn chờ mà jobs chưa đụng tới tin.
+	ErrNotPickedUp = fmt.Errorf("%w: the jobs target did not pick it up; is it running with SIEM_INSTALL_KEY?", ErrNotSent)
+	// ErrNoAnswer: jobs đã gửi nhưng bên nhận chưa trả lời trong hạn.
+	ErrNoAnswer = fmt.Errorf("%w: the other side has not answered yet", ErrNotSent)
+)
+
+// SendError là bên gửi đã thử và hỏng. Kind là loại lỗi như cột last_error: "timeout", "http-403", "blocked"…
+type SendError struct{ Kind string }
+
+// Error cài error.
+func (e *SendError) Error() string { return ErrNotSent.Error() + ": " + e.Kind }
+
+// Unwrap để errors.Is(err, ErrNotSent) đúng.
+func (e *SendError) Unwrap() error { return ErrNotSent }
 
 // TestMessage là một tin thử đã nằm trong hộp chờ, chưa biết có tới nơi không.
 type TestMessage struct {
@@ -366,7 +397,7 @@ func QueueTest(ctx context.Context, db DB, name string) (TestMessage, error) {
 		return TestMessage{}, err
 	}
 	if !c.Enabled {
-		return TestMessage{}, fmt.Errorf("%w: channel %q is disabled", ErrNotSent, name)
+		return TestMessage{}, fmt.Errorf("%w: %q", ErrChannelOff, name)
 	}
 	m := TestMessage{ID: uuid.New(), channel: name, failures: c.Failures}
 	if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -422,16 +453,16 @@ func awaitTest(ctx context.Context, db DB, id uuid.UUID, before int, within time
 		case sent:
 			return nil
 		case attempts > 0 && failures > before: // lỗi của lần này, không phải lỗi cũ còn ghi ở kênh
-			return fmt.Errorf("%w: %s", ErrNotSent, failure)
+			return &SendError{Kind: failure}
 		}
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("%w: %w", ErrNotSent, ctx.Err())
 		case <-limit.C:
 			if attempts > 0 {
-				return fmt.Errorf("%w: the other side has not answered yet", ErrNotSent)
+				return ErrNoAnswer
 			}
-			return fmt.Errorf("%w: the jobs target did not pick it up; is it running with SIEM_INSTALL_KEY?", ErrNotSent)
+			return ErrNotPickedUp
 		case <-t.C:
 		}
 	}

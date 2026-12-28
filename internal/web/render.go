@@ -29,7 +29,7 @@ type pages struct {
 	rules, rule, newRule, ruleTest                                 *template.Template
 	exceptions, newException                                       *template.Template
 	sources, source, token, health                                 *template.Template
-	admin, audit, secret                                           *template.Template
+	admin, audit, secret, channels                                 *template.Template
 }
 
 // view là dữ liệu của khung chung.
@@ -48,6 +48,9 @@ func (v view) CanAlerts() bool { return v.Who.Allows(auth.AlertsRead) }
 
 // CanAdmin cho biết thanh đầu có mục quản trị không.
 func (v view) CanAdmin() bool { return v.Who.Allows(auth.UsersWrite) }
+
+// CanNotify cho biết thanh đầu có mục kênh thông báo không.
+func (v view) CanNotify() bool { return v.Who.Allows(auth.NotifyWrite) }
 
 // CanAudit cho biết thanh đầu có mục kiểm toán không.
 func (v view) CanAudit() bool { return v.Who.Allows(auth.AuditRead) }
@@ -79,7 +82,7 @@ func parsePages() (pages, error) {
 		"rules": &p.rules, "rule": &p.rule, "newrule": &p.newRule, "ruletest": &p.ruleTest,
 		"exceptions": &p.exceptions, "newexception": &p.newException,
 		"sources": &p.sources, "source": &p.source, "token": &p.token, "health": &p.health,
-		"admin": &p.admin, "audit": &p.audit, "secret": &p.secret,
+		"admin": &p.admin, "audit": &p.audit, "secret": &p.secret, "channels": &p.channels,
 	} {
 		parts := []string{"templates/layout.html", "templates/" + name + ".html"}
 		if name == "search" || name == "result" {

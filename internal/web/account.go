@@ -66,6 +66,7 @@ var permissionNames = []struct {
 	{auth.HealthRead, "xem sức khoẻ"},
 	{auth.APIKeysOwn, "tạo khoá API của mình"},
 	{auth.UsersWrite, "quản người, vai trò và khoá"},
+	{auth.NotifyWrite, "khai kênh thông báo và xem tin đã gửi"},
 }
 
 // me là GET /me.
@@ -127,9 +128,9 @@ func (s *Site) mePage(w http.ResponseWriter, r *http.Request, who auth.Principal
 			return
 		}
 		data.CanKeys, data.KeyDays, data.Keys = true, defaultKeyDays, keyRows(keys, zone, time.Now())
-		// Khoá chỉ vào REST, nên hai quyền chỉ dùng được trên trang thì không mời chọn.
+		// Khoá chỉ vào REST, nên ba quyền chỉ dùng được trên trang thì không mời chọn.
 		for _, p := range permissionNames {
-			if who.Allows(p.perm) && p.perm != auth.APIKeysOwn && p.perm != auth.UsersWrite {
+			if who.Allows(p.perm) && p.perm != auth.APIKeysOwn && p.perm != auth.UsersWrite && p.perm != auth.NotifyWrite {
 				data.KeyPerms = append(data.KeyPerms, permChoice{Value: p.perm, Name: p.name})
 			}
 		}

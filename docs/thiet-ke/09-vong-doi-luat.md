@@ -375,7 +375,7 @@ Quyền mới, theo bảng ở kế hoạch 3A.1. Vai trò tự tạo giữ danh
 
 **Một bàn làm việc cho hai cửa.** REST và trang đều gọi `api.RuleDesk` (`internal/api/ruledesk.go`), `api.ExceptionDesk` (`internal/api/exceptiondesk.go`) và `api.SourceDesk` (`internal/api/sourcedesk.go`). Ở đó có phần quyền phụ thuộc nội dung (chế độ trong tệp mới, chế độ của luật đang sửa, `events.search` khi thử), dòng kiểm toán khi từ chối, trần 64 KiB và byte NUL, hai lời nhắc, và việc đổi lỗi của kho thành mã HTTP, nên hai cửa không lệch nhau được. Gói `web` không import `detect` hay `source`, nên kiểu trả về là kiểu của `api`. `api` cũng không import `source`: nó khai `SourceStore`, `app` cài trên `source.Store` (cùng hàm mà `siemctl` gọi, cùng tên việc và chi tiết kiểm toán).
 
-`rules.publish`, `exceptions.write` và `sources.write` chỉ có tác dụng khi vai trò xem được mọi nguồn (G3A-5). Người chỉ xem vài nguồn vẫn viết nháp và thử, trong phạm vi của họ. Thiếu quyền là 403 kèm dòng kiểm toán. Tên việc trong kiểm toán: `rule.create`, `rule.update`, `rule.mode`, `exception.create`, `exception.disable`, `source.create`, `source.update`, `token.create`, `token.revoke`, `user.create`, `user.role`, `user.disable`, `user.enable`, `role.create`, `role.update`, `apikey.create`, `apikey.revoke`, `channel.create`, `channel.update`, `channel.test`. Việc trên người dùng đúng tên mà `siemctl` đã ghi từ đợt 1, nên lọc theo việc ra cả hai cửa. Dòng của luật mang số phiên bản cũ và mới.
+`rules.publish`, `exceptions.write` và `sources.write` chỉ có tác dụng khi vai trò xem được mọi nguồn (G3A-5). Người chỉ xem vài nguồn vẫn viết nháp và thử, trong phạm vi của họ. Thiếu quyền là 403 kèm dòng kiểm toán. Tên việc trong kiểm toán: `rule.create`, `rule.update`, `rule.mode`, `exception.create`, `exception.disable`, `source.create`, `source.update`, `token.create`, `token.revoke`, `user.create`, `user.role`, `user.disable`, `user.enable`, `role.create`, `role.update`, `apikey.create`, `apikey.revoke`, `notify.add`, `notify.update`, `notify.test`, `notify.cleanup`. Việc trên người dùng và trên kênh đúng tên mà `siemctl` đã ghi từ trước, nên lọc theo việc ra cả hai cửa. Dòng của luật mang số phiên bản cũ và mới.
 
 ### 3.10 Các trang (ticket 39 tới 44)
 
@@ -475,8 +475,22 @@ tải lại trang (trình duyệt gửi lại have=0)
   - **Mật khẩu đầu tiên:** máy chủ sinh 20 ký tự A–Z, 2–7 (100 bit), hiện một lần, `must_change_password`, hết hạn sau 72 giờ. Người còn cờ đó không có quyền nào (`UserPrincipal` bỏ hết), bảng đường chỉ cho mở đường khai `FirstPassword` (trang đổi mật khẩu, đăng xuất): trang khác chuyển về `/me`, REST trả 403. Khoá API của họ chưa dùng được. Đổi sang chính mật khẩu đầu thì bị từ chối. Đổi xong thì người tạo không còn biết mật khẩu. Quá hạn mà chưa đổi thì đăng nhập bị từ chối như sai mật khẩu, phiên đã mở cũng chết; cứu bằng `siemctl user password`.
   - **Khoá API của mình:** quyền chọn trong quyền đang có, trừ `apikeys.own` và `users.write` (chỉ dùng trên trang); hạn 1 tới 365 ngày. Khoá không tạo được khoá.
   - **Kiểm toán:** chuỗi được kiểm khi mở trang và giữ kết quả 1 phút (đọc cả bảng; đo 62 ms cho 50.000 dòng, TD-59). Gãy thì dải đỏ nói dòng đầu tiên gãy. Trang nói rõ điều nó không thấy được: dòng bị xoá ở cuối, cả chuỗi bị viết lại.
-- **Kênh:** thêm loại `teams`, địa chỉ là webhook của Workflows; cả địa chỉ là bí mật (chỉ hiện tên máy). Đổi địa chỉ phải nhập lại bí mật. Bộ chặn địa chỉ nội bộ của 2.8 áp như cũ (T-37). Định dạng tin lấy theo tài liệu công khai của Microsoft lúc làm ticket 44, thử bằng máy chủ giả; tài liệu ghi rõ chưa thử với Teams thật.
-- **TD-40:** `siemctl migrate up` xoá theo lô 5.000 dòng các tin đã gửi hay đã bỏ, cũ hơn 90 ngày, mà sự cố đã đóng; tin cảnh báo cũ hơn 90 ngày thì xoá luôn (cửa sổ cũ hơn 96 giờ không được tính lại, nên không sinh lại được).
+- **`/admin/channels`** (quyền `notify.write`, ticket 44): kênh, gửi thử, 100 tin mới nhất. `web` không import `notify`: nó khai interface `Channels`, `app` cài bằng các hàm của `notify` (không thêm mũi tên phụ thuộc). Không có đường REST.
+
+  | Đường | Ghi chú |
+  |---|---|
+  | `GET /admin/channels` | kênh kèm tình trạng và số tin còn nợ; tin mới nhất kèm tiêu đề đúng như kênh nhận |
+  | `POST /admin/channels` | thêm; mức và "chỉ việc gấp" để trống thì theo loại kênh, như `siemctl` |
+  | `POST /admin/channels/{name}` | sửa; ô trống là giữ nguyên; đổi đích mà không nhập lại bí mật thì 422; không đổi gì thì không ghi gì |
+  | `POST /admin/channels/{name}/enable`, `/disable` | tắt thì tin còn nợ giao cho kênh đang bật, như `siemctl` |
+  | `POST /admin/channels/{name}/test` | xếp tin thử cùng dòng kiểm toán, **chờ tối đa 20 giây** `jobs` gửi; tới thì 303, không tới thì 422 kèm vì sao và tin thử bị bỏ |
+
+  - **Quyền:** chỉ `admin` có `notify.write`, và nó chỉ có tác dụng khi vai trò xem được mọi nguồn (kênh nhận cảnh báo của mọi nguồn). Khoá API không xin được quyền này: không có đường REST để dùng.
+  - **Bí mật đi một chiều.** `siem_api` cầm khoá bản cài và ghi được `secret_sealed`, nhưng **không được cấp quyền đọc cột đó** (mục 4): lỗi ở trang không làm lộ mật khẩu hộp thư hay token đang cất. Ô bí mật không bao giờ được điền lại, kể cả khi form bị từ chối.
+  - **Gửi thử đi qua `jobs`**, không gửi từ `api`: thứ cần biết là khoá, mạng và `egress.allow` ở chỗ tin thật đi.
+  - Lỗi hiện theo loại (`timeout`, `blocked`, `http-403`…), đổi thành câu tiếng Việt; không chữ nào của bên nhận được cất hay hiện (T-17). Cột mới `outbox.last_error` ghi loại lỗi của chính tin đó.
+- **Kênh `teams`:** địa chỉ là webhook của Workflows; cả địa chỉ là bí mật (chỉ hiện tên máy), chỉ nhận https. Bộ chặn địa chỉ nội bộ áp như cũ (T-37). Tin là thẻ Adaptive Card 1.2 dùng `RichTextBlock`, vì khối đó không đọc Markdown: chữ từ log không thành liên kết (T-04). Thân quá 27 KiB thì cắt bớt (giới hạn của Teams là 28 KiB). Định dạng lấy theo tài liệu công khai của Microsoft, thử bằng máy chủ giả; **chưa thử với Teams thật**. Teams trả 2xx trước khi đăng tin, nên luồng Workflows hỏng sau đó thì siem-go không biết (TD-60).
+- **TD-40:** `siemctl migrate up` xoá theo lô 5.000 dòng (mỗi lô một giao dịch) các tin đã gửi hay đã bỏ, cũ hơn 90 ngày. Giữ lại tin của sự cố **còn mở** (mất dòng là `jobs` gửi lại) và tin mà một kênh khác còn đang nợ. Tin cảnh báo cũ hơn 90 ngày xoá được: cửa sổ cũ hơn 96 giờ không được tính lại, nên không sinh lại được. Tin chưa gửi không bao giờ bị xoá. `jobs` vẫn không có quyền xoá.
 
 ## 4. Dữ liệu
 
@@ -605,8 +619,16 @@ CREATE TRIGGER source_identities_revoke_once BEFORE UPDATE OF revoked_at ON siem
 
 ALTER TABLE siem.notify_channels DROP CONSTRAINT IF EXISTS notify_channels_kind_check;
 ALTER TABLE siem.notify_channels ADD CONSTRAINT notify_channels_kind_check CHECK (kind IN ('email', 'webhook', 'slack', 'telegram', 'teams'));
-GRANT SELECT, INSERT, UPDATE ON siem.notify_channels TO siem_api;
-GRANT SELECT, INSERT ON siem.outbox TO siem_api;
+ALTER TABLE siem.outbox ADD COLUMN IF NOT EXISTS last_error text;
+CREATE INDEX IF NOT EXISTS outbox_created_idx ON siem.outbox (created_at DESC);
+GRANT UPDATE (last_error) ON siem.outbox TO siem_app;
+-- Không có secret_sealed trong danh sách đọc: api ghi được bí mật, không đọc lại được.
+GRANT SELECT (id, name, kind, target, min_severity, urgent_only, enabled, failures, retry_at, last_ok_at, last_error, created_at)
+    ON siem.notify_channels TO siem_api;
+GRANT INSERT ON siem.notify_channels, siem.outbox TO siem_api;
+GRANT UPDATE (target, secret_sealed, min_severity, urgent_only, enabled, failures, retry_at) ON siem.notify_channels TO siem_api;
+GRANT SELECT ON siem.outbox TO siem_api;
+GRANT UPDATE (dropped_at, next_attempt_at) ON siem.outbox TO siem_api;
 
 -- Trang sức khoẻ và trang nguồn chỉ đọc.
 GRANT SELECT ON siem.health_issues, siem.job_state, siem.source_seen, siem.source_gaps, siem.reconcile_state TO siem_api;
@@ -720,3 +742,4 @@ Người viết tự chọn các chỗ sau; không chỗ nào yếu hơn điều
 11. Trang sức khoẻ che theo nội dung: tên nguồn trùng một chữ thường trong câu sự cố (ví dụ nguồn tên `events`) thì người bị giới hạn thấy ít hơn cần, không bao giờ nhiều hơn. Không có `GET /v1/health`; máy giám sát ngoài đã có `/metrics` và kênh gửi sự cố.
 12. Người, vai trò, khoá không có đường REST: ticket 43 chỉ đòi "không cần dòng lệnh". Ai cần tự động hoá thì dùng `siemctl`.
 13. Trang quản trị không đặt lại mật khẩu của ai và không mở khoá chờ đăng nhập (`siemctl user password`, `user unlock`): ngoài phạm vi ticket, và đặt lại mật khẩu từ web là một cách chiếm tài khoản người khác. Cái mất: người mới để quá 72 giờ thì quản trị phải vào máy chủ.
+14. Kênh Teams yếu hơn các kênh khác một chỗ: "đã gửi" chỉ nghĩa là Microsoft đã nhận, không phải tin đã hiện trong Teams (TD-60). Trang kênh cũng không bỏ hay gửi lại hàng đợi (`siemctl notify drop`, `retry`), và không xoá kênh: ngoài phạm vi ticket.

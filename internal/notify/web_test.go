@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +27,8 @@ const (
 	slackHook  = logging.Secret("https://hooks.slack.com/services/T000/B000/gia-cho-bai-thu")
 	signingKey = logging.Secret("khoa-ky-cho-bai-thu")
 	hookSecret = logging.Secret("https://vi-du.test/hook/AAbot-gia?a=b khoa-ky-cho-bai-thu") // địa chỉ rồi khoá ký
+	// teamsHook có dạng địa chỉ của Workflows, giá trị bịa: cổng viết rõ, và chữ ký nằm trong phần sau dấu hỏi.
+	teamsHook = logging.Secret("https://vi-du.test:443/workflows/AAbot-gia/triggers/manual/paths/invoke?api-version=2016-06-01&sig=gia")
 )
 
 // webServer là bên nhận giả của cả ba kênh HTTP. Nó cũng là cửa ra ngoài: mọi yêu cầu, dù tới máy nào, được lái về nó, và địa chỉ gốc được giữ lại để bài so.
@@ -37,6 +40,7 @@ type webServer struct {
 	status int
 	header map[string]string
 	reply  string
+	hang   bool // nhận yêu cầu rồi im tới khi bên gửi bỏ đi
 }
 
 // webRequest là một yêu cầu đã nhận.
@@ -53,6 +57,11 @@ func newWebServer(t *testing.T) *webServer {
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		s.mu.Lock()
+		if s.hang {
+			s.mu.Unlock()
+			<-r.Context().Done()
+			return
+		}
 		defer s.mu.Unlock()
 		s.got = append(s.got, webRequest{r.Header.Get("X-Address"), r.Header, string(body)})
 		for k, v := range s.header {
@@ -151,6 +160,109 @@ func TestWeb_Bodies(t *testing.T) {
 	}
 }
 
+// teamsSent là phần của một tin Teams mà bài thử đọc lại.
+type teamsSent struct {
+	Type        string `json:"type"`
+	Attachments []struct {
+		ContentType string  `json:"contentType"`
+		ContentURL  *string `json:"contentUrl"`
+		Content     struct {
+			Type    string `json:"type"`
+			Version string `json:"version"`
+			Body    []struct {
+				Type    string `json:"type"`
+				Spacing string `json:"spacing"`
+				Inlines []struct {
+					Type   string `json:"type"`
+					Text   string `json:"text"`
+					Weight string `json:"weight"`
+				} `json:"inlines"`
+			} `json:"body"`
+		} `json:"content"`
+	} `json:"attachments"`
+}
+
+// sendTeams gửi m tới một kênh Teams giả và trả địa chỉ đã gọi, thân đã gửi và các dòng chữ của thẻ. Bài dừng nếu thẻ
+// không đúng khuôn mà Workflows nhận, hay có khối nào diễn giải được Markdown.
+func sendTeams(t *testing.T, m Message) (address, body string, lines []string) {
+	t.Helper()
+	s := newWebServer(t)
+	c := Channel{Kind: Teams, Target: "vi-du.test:443"}
+	if err := (webSender{s, telegramAPI}).send(t.Context(), &c, teamsHook, m); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.last()
+	var sent teamsSent
+	if err := json.Unmarshal([]byte(got.body), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Type != "message" || len(sent.Attachments) != 1 {
+		t.Fatalf("thẻ: %s", got.body)
+	}
+	a := sent.Attachments[0]
+	if a.ContentType != "application/vnd.microsoft.card.adaptive" || a.ContentURL != nil || a.Content.Type != "AdaptiveCard" || a.Content.Version != "1.2" {
+		t.Fatalf("khuôn thẻ: %s", got.body)
+	}
+	for _, block := range a.Content.Body {
+		// TextBlock diễn giải Markdown; RichTextBlock thì không (tài liệu của Adaptive Cards).
+		if block.Type != "RichTextBlock" || len(block.Inlines) != 1 || block.Inlines[0].Type != "TextRun" {
+			t.Fatalf("khối %q: %s", block.Type, got.body)
+		}
+		lines = append(lines, block.Inlines[0].Text)
+	}
+	return got.address, got.body, lines
+}
+
+// TestWeb_Teams_T04: tiêu đề và từng dòng của thân thành từng khối chữ thuần, chữ do người gửi log đặt đi nguyên vẹn và
+// không thành liên kết, chữ đậm hay lời gọi người.
+func TestWeb_Teams_T04(t *testing.T) {
+	t.Parallel()
+	m := Message{ID: uuid.New(), Subject: "[siem-go] [bấm vào đây](https://ke-xau.test) **đậm**", Body: "user.name: <at>mọi người</at>\n\nNguồn: web\nLuật: do-mat-khau"}
+	address, _, lines := sendTeams(t, m)
+	want := []string{m.Subject, "user.name: <at>mọi người</at>", "Nguồn: web", "Luật: do-mat-khau"}
+	if address != teamsHook.Reveal() || !slices.Equal(lines, want) {
+		t.Errorf("địa chỉ %s, dòng %q, muốn %q", address, lines, want)
+	}
+}
+
+// TestWeb_Teams_TooLarge: Teams từ chối tin quá 28 KB. Một thân 20 KB toàn ký tự "<" phình thành 120 KB khi viết thành
+// JSON: phải cắt và nói rằng đã cắt. Một thân mười nghìn dòng ngắn thì khung của các khối mới là thứ làm nó quá cỡ: phần
+// sau dồn vào một khối, không mất chữ nào.
+func TestWeb_Teams_TooLarge(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		body string
+		cut  bool
+		kept int // số chữ "a" còn lại trong thẻ
+	}{
+		"ký tự phình":    {body: strings.Repeat("<", maxBody), cut: true},
+		"rất nhiều dòng": {body: strings.Repeat("a\n", maxBody/2), kept: maxBody / 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, raw, lines := sendTeams(t, Message{ID: uuid.New(), Subject: "[siem-go] dài", Body: tt.body})
+			text := strings.Join(lines[1:], " ")
+			if cut := strings.Contains(text, "[đã cắt]"); len(raw) > 28<<10 || cut != tt.cut || strings.Count(text, "a") < tt.kept {
+				t.Errorf("thân %d byte, %d khối, đã cắt = %v, còn %d chữ a", len(raw), len(lines), cut, strings.Count(text, "a"))
+			}
+		})
+	}
+}
+
+// TestWeb_Teams_Slow: bên nhận im thì lần gửi thôi đúng hạn, và lỗi không mang địa chỉ.
+func TestWeb_Teams_Slow(t *testing.T) {
+	t.Parallel()
+	s := newWebServer(t)
+	s.hang = true
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	c := Channel{Kind: Teams, Target: "vi-du.test:443"}
+	err := webSender{s, telegramAPI}.send(ctx, &c, teamsHook, Message{ID: uuid.New()})
+	if err == nil || errorKind(err) != "timeout" {
+		t.Errorf("lỗi = %v, loại %q; muốn timeout", err, errorKind(err))
+	}
+}
+
 // TestSign: so với một chữ ký tính bằng công cụ khác: printf '1766714400.{"a":1}' | openssl dgst -sha256 -hmac khoa-ky-cho-bai-thu.
 func TestSign(t *testing.T) {
 	t.Parallel()
@@ -180,6 +292,9 @@ func TestWeb_Refusals(t *testing.T) {
 		{name: "bot bị chặn", kind: Telegram, status: 403, reply: `{"ok":false,"description":"Forbidden: bot was blocked by the user"}`, wait: firstRetry, final: true},
 		{name: "chuyển hướng", kind: Webhook, status: 302, header: map[string]string{"Location": "http://169.254.169.254/"}, wait: firstRetry},
 		{name: "máy chủ hỏng", kind: Webhook, status: 500, wait: firstRetry},
+		{name: "Teams quá bốn tin một giây", kind: Teams, status: 429, header: map[string]string{"Retry-After": "12"}, wait: 12 * time.Second},
+		{name: "Teams không nhận thẻ", kind: Teams, status: 400, wait: firstRetry, final: true},
+		{name: "Teams nói tin quá lớn", kind: Teams, status: 413, wait: firstRetry, final: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -187,8 +302,11 @@ func TestWeb_Refusals(t *testing.T) {
 			s.answer(tt.status, tt.reply, tt.header)
 			s.Client().CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse } // như egress.Client
 			c, secret := Channel{Kind: tt.kind, Target: "https://vi-du.test"}, hookSecret
-			if tt.kind == Telegram {
+			switch tt.kind { //nolint:exhaustive // chỉ hai loại này có đích hay bí mật khác mặc định
+			case Telegram:
 				c.Target, secret = "42", botToken
+			case Teams:
+				c.Target, secret = "vi-du.test:443", teamsHook //nolint:gosec // G101: địa chỉ giả của bài
 			}
 			err := webSender{s, telegramAPI}.send(t.Context(), &c, secret, Message{ID: uuid.New()})
 			if err == nil {
@@ -236,6 +354,8 @@ func TestNotify_ErrorsHideURL_T11(t *testing.T) {
 		{"bên nhận chép lại yêu cầu", telegramAPI, "http-403", echo, telegram, botToken},
 		{"token sai dạng", telegramAPI, "bad-address", echo, telegram, "123456789:AAbot-gia\n_cho-bai-thu-0123456789abc"},
 		{"webhook Slack trỏ đi nơi khác", telegramAPI, "bad-address", echo, Channel{Kind: Slack, Target: SlackHost}, "https://ke-xau.test/services/AAbot-gia"},
+		{"Teams tới máy không có", "", "dns", egress.New(egress.Config{Resolver: noDNS}), Channel{Kind: Teams, Target: "khong-co.invalid"}, "https://khong-co.invalid/AAbot-gia?sig=gia"},
+		{"Teams có địa chỉ ở máy khác", "", "bad-address", echo, Channel{Kind: Teams, Target: "vi-du.test"}, "https://ke-xau.test/AAbot-gia?sig=gia"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -302,6 +422,32 @@ func TestWebhookSecret(t *testing.T) {
 	for _, address := range []logging.Secret{"http://vi-du.test/AAbot-gia", "vi-du.test/AAbot-gia", "https://vi-du.test/AAbot-gia co-dau-cach", "https://vi-du.test/%zzAAbot-gia"} {
 		if _, _, err := WebhookSecret(address, signingKey); !errors.Is(err, ErrBadChannel) || strings.Contains(err.Error(), "AAbot-gia") {
 			t.Errorf("%s: %v; muốn từ chối mà không chép lại địa chỉ", address.Reveal(), err)
+		}
+	}
+}
+
+// TestTeamsSecret: từ địa chỉ Workflows người vận hành dán vào, đích chỉ giữ tên máy và cổng; địa chỉ không dùng được thì
+// bị từ chối mà câu lỗi không chép lại nó. Đích gõ tay chỉ là tên máy.
+func TestTeamsSecret(t *testing.T) {
+	t.Parallel()
+	target, secret, err := TeamsSecret(teamsHook)
+	if err != nil || target != "vi-du.test:443" || secret != teamsHook {
+		t.Fatalf("đích = %q, %v", target, err)
+	}
+	for _, address := range []logging.Secret{
+		"http://vi-du.test/AAbot-gia", "vi-du.test/AAbot-gia", "https://vi-du.test", "https://vi-du.test/", "https://ban:mat-khau@vi-du.test/AAbot-gia",
+		"https://vi-du.test/AAbot-gia co-dau-cach", "https://vi-du.test/AAbot-gia#manh", "https://vi-du.test/%zzAAbot-gia",
+	} {
+		if _, _, err := TeamsSecret(address); !errors.Is(err, ErrBadChannel) || strings.Contains(err.Error(), "AAbot-gia") {
+			t.Errorf("%s: %v; muốn từ chối mà không chép lại địa chỉ", address.Reveal(), err)
+		}
+	}
+	for target, ok := range map[string]bool{
+		"prod-1.westus.logic.azure.com:443": true, "vi-du.test": true,
+		"https://vi-du.test": false, "vi-du.test/duong": false, "ban@vi-du.test": false, ":443": false, "": false,
+	} {
+		if err := CheckTarget(Teams, target); (err == nil) != ok {
+			t.Errorf("CheckTarget(teams, %q) = %v, muốn nhận: %v", target, err, ok)
 		}
 	}
 }

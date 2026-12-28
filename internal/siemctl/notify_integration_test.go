@@ -84,6 +84,21 @@ func TestNotify_Commands(t *testing.T) {
 		t.Errorf("notify list:\n%s", out)
 	}
 
+	// Teams: cả địa chỉ là bí mật nên được hỏi, không gõ trên dòng lệnh; danh sách chỉ hiện tên máy.
+	run(hidden, 2, "notify", "add", "phong-truc", "-kind", "teams", "-target", "vi-du.test")
+	address := siemctl.Stdin{Reader: strings.NewReader("https://vi-du.test/workflows/mat-khau-cua-luong?sig=1\n")}
+	run(address, 0, "notify", "add", "phong-truc", "-kind", "teams")
+	if out, _ := run(siemctl.Stdin{}, 0, "notify", "list"); !strings.Contains(out, "vi-du.test") || strings.Contains(out, "workflows") {
+		t.Errorf("notify list với kênh teams:\n%s", out)
+	}
+	if _, said := run(hidden, 2, "notify", "update", "phong-truc", "-target", "khac.test"); !strings.Contains(said, "use -secret") {
+		t.Errorf("đổi địa chỉ teams bằng -target: %s", said)
+	}
+	run(siemctl.Stdin{}, 0, "notify", "update", "phong-truc", "-enabled=false")
+	if _, err := conn.Exec(t.Context(), "DELETE FROM siem.notify_channels WHERE name = 'phong-truc'"); err != nil {
+		t.Fatal(err)
+	}
+
 	// Chỉ đổi mức thì không hỏi gì; đổi đích thì hỏi lại, lần này qua stdin.
 	before := asked
 	run(hidden, 0, "notify", "update", "mail", "-min-severity", "4", "-urgent-only")

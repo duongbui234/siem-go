@@ -202,6 +202,35 @@ func TestMigrate_GeneratesInstallID(t *testing.T) {
 	}
 }
 
+// TestMigrate_CleansOutbox_TD40: mỗi lần nâng cấp dọn tin đã xong quá 90 ngày, nói đã xoá bao nhiêu và để lại một dòng
+// kiểm toán; không có gì để xoá thì im.
+func TestMigrate_CleansOutbox_TD40(t *testing.T) {
+	t.Parallel()
+	pg, _ := testkit.PostgresDatabase(t)
+	env := migrateEnv(topicPrefix(t), testkit.ClickHouseDatabase(t), pg, "SIEM_INSTALL_ID="+idA)
+	if out, err := migrate(t, env); err != nil || strings.Contains(out, "outbox:") {
+		t.Fatalf("lần đầu: %v\n%s", err, out)
+	}
+	conn := connectPostgres(t, pg)
+	for _, sql := range []string{
+		"INSERT INTO siem.notify_channels (name, kind, target) VALUES ('mail', 'email', 'x')",
+		`INSERT INTO siem.outbox (channel_id, kind, ref_id, payload, created_at, sent_at)
+			SELECT id, 'alert', 'cu', '{}', now() - interval '91 days', now() FROM siem.notify_channels`,
+	} {
+		if _, err := conn.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := migrate(t, env); err != nil || !strings.Contains(out, "outbox: deleted 1 messages older than 90 days") {
+		t.Fatalf("lần hai: %v\n%s", err, out)
+	}
+	var lines int
+	if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM siem.audit_log
+		WHERE action = 'notify.cleanup' AND detail::jsonb ->> 'messages' = '1'`).Scan(&lines); err != nil || lines != 1 {
+		t.Errorf("%d dòng kiểm toán notify.cleanup, %v", lines, err)
+	}
+}
+
 // TestMigrate_SeedsRules: migrate up gieo luật của jobs.rules_dir mà bảng chưa có, chạy lại không đổi gì, báo tệp khác
 // bản trong bảng mà không đè, và một tệp luật sai thì dừng trước khi đổi gì.
 func TestMigrate_SeedsRules(t *testing.T) {

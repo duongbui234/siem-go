@@ -95,7 +95,7 @@ func newStack(t *testing.T) stack {
 		Auth: keys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), History: audit.NewReader(pool),
 		Searches: searches, Rules: api.NewRuleDesk(api.NewRules(pool), searches, noDenials{}),
 		Exceptions: api.NewExceptionDesk(api.NewExceptions(pool), api.NewRules(pool), alert.NewStore(pool), noDenials{}),
-		Sources:    noSources(), Health: noHealth(), People: auth.NewDirectory(pool, folder), Chain: audit.NewChecker(pool, 0),
+		Sources:    noSources(), Health: noHealth(), People: auth.NewDirectory(pool, folder), Chain: audit.NewChecker(pool, 0), Channels: noChannels(),
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -289,7 +289,7 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), InstallID: identity.ID,
 				Searches: deps.Searches, Metrics: deps.Metrics, Log: deps.Log, Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health,
-				Chain: audit.NewChecker(deps.DB, time.Minute), People: auth.NewDirectory(deps.DB, deps.Denials),
+				Chain: audit.NewChecker(deps.DB, time.Minute), People: auth.NewDirectory(deps.DB, deps.Denials), Channels: noChannels(),
 			})
 		},
 	}, slog.New(slog.DiscardHandler), metrics)
