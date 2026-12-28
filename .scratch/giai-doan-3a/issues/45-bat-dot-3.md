@@ -12,9 +12,29 @@
 
 **Kiểm nhanh:** mở `/rules` trên bản cài hằng ngày, thấy đúng những luật đang chạy trước khi nâng
 
-- [ ] `make single-check` và `make recovery-test` xanh, gồm nâng từ bản đợt 2 có luật, cảnh báo và tin cũ
+- [x] `make single-check` và `make recovery-test` xanh, gồm nâng từ bản đợt 2 có luật, cảnh báo và tin cũ
 - [ ] `make single-upgrade`: luật vào bảng, mốc không lùi, không cảnh báo cũ nào kêu lại
 - [ ] Theo dõi một ngày: thêm tín hiệu thì kho và hàng đợi tăng bao nhiêu, luật có trễ không
 - [ ] Lượt khôi phục thử do timer chạy kế tiếp đạt
 - [ ] **Cần ddevtk:** viết một luật của mình, để "chỉ ghi nhận" vài ngày rồi quyết có bật không. Không chặn đợt 4
 - [ ] Sau khi nâng: gửi `do-mat-khau` bản 2 bằng `PUT` một lần; `siemctl smoke` xanh
+
+## Comments
+
+**29/12/2026, phần máy làm được (Claude).** `make single-check` và `make recovery-test` đạt ở máy này. Thêm một bài chạy tay trong dự án Compose riêng, hai lượt: từ bản đang chạy hằng ngày (`e945c07`) và từ bản cuối đợt 2 (`ada586c`), lên `4dfba1d`. Mỗi lượt cài bản cũ kiểu hằng ngày, tạo nguồn `sshd` và ba kênh email, gây cảnh báo cho hai địa chỉ, để tin ở nhiều trạng thái (đã gửi 100 ngày trước, đã gửi hôm nay, đã bỏ, đang chờ) rồi `single-upgrade`. Cả hai lượt:
+
+- hai luật đi kèm vào bảng ở chế độ `alert`, `do-mat-khau` ở **bản 2**, mốc không lùi;
+- hai cảnh báo cũ không đổi số đếm hay trạng thái, không cảnh báo hay tin mới từ chuyện cũ; chỉ tin gửi 100 ngày trước mà không còn kênh nào nợ bị dọn;
+- đợt đăng nhập hỏng mới thành cảnh báo; `readyz` 200;
+- `siemctl smoke` đạt chặng 1 tới 6. Chặng 7 (báo tin) hỏng **vì bài thử**: kênh giả trỏ vào `127.0.0.1`, cửa ra chặn địa chỉ đó.
+
+Không phải gửi `do-mat-khau` bản 2 bằng `PUT` như mục cuối ghi: bản đang chạy chưa có bảng luật, nên nâng là gieo thẳng bản 2.
+
+Còn lại cần ddevtk. Một lần `make single-upgrade` đưa bản cài hằng ngày qua cả ba đợt, nên các bước của [ticket 11](11-bat-ban-hang-ngay.md) (múi giờ, người dùng đầu tiên, `SIEM_API_TOKEN`) và [ticket 26](26-bat-dot-2.md) (khoá API) làm cùng lượt:
+
+```sh
+make single-upgrade                 # đưa /etc/siem-go lên origin/main
+/etc/siem-go/siemctl smoke          # phải đạt cả 7 chặng với kênh thật
+```
+
+Rồi mở `http://localhost:8087/rules` xem đúng luật đang chạy, theo dõi một ngày, và xem lượt khôi phục thử kế tiếp của timer.
