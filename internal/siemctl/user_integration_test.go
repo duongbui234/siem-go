@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -324,5 +327,77 @@ func TestUserCommands_Emergency_T62(t *testing.T) {
 	b.ok(t, no, "user disable khan-cap")
 	if list := strings.Join(strings.Fields(b.ok(t, no, "user list")), " "); !strings.Contains(list, "khan-cap admin disabled, emergency 0 ") {
 		t.Errorf("user list sau khi khoá: %s", list)
+	}
+}
+
+// TestUserCommands_Link_T53: nối người đang có với danh tính bằng subject chép từ kiểm toán. Nhà cung cấp lấy từ tệp cấu
+// hình của api chứ không gõ tay; thiếu nó thì lệnh không làm gì. Tài khoản khẩn cấp không nối được, mỗi lần đổi là một
+// dòng kiểm toán, và danh sách người nói ai đã nối.
+func TestUserCommands_Link_T53(t *testing.T) {
+	t.Parallel()
+	b := newUserBench(t)
+	file := filepath.Join(t.TempDir(), "siem.yaml")
+	const section = `oidc:
+  issuer: https://id.lab.example
+  client_id: siem-go
+  client_secret_file: /khong-doc
+  redirect_url: https://may-siem.lab.example/login/oidc/callback
+`
+	if err := os.WriteFile(file, []byte(section), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.ok(t, piped("mot cau khac cung dai\n"), "user create binh -role viewer -password-stdin")
+
+	for command, want := range map[string]string{
+		"user link binh -config " + file:                 "-subject",
+		"user link binh -subject sub-binh":               "oidc.issuer is not set",
+		"user link ai-do -subject sub-x -config " + file: "no such",
+	} {
+		_, _, err := b.run(t, siemctl.Stdin{}, command)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("siemctl %s: %v, muốn lỗi nói %q", command, err, want)
+		}
+	}
+
+	if _, errOut, err := b.run(t, siemctl.Stdin{}, "user link binh -subject sub-binh -config "+file); err != nil || !strings.Contains(errOut, "linked binh") {
+		t.Fatalf("link: %v, %q", err, errOut)
+	}
+	var issuer, subject string
+	if err := b.conn.QueryRow(t.Context(), "SELECT oidc_issuer, oidc_subject FROM siem.users WHERE login = 'binh'").Scan(&issuer, &subject); err != nil {
+		t.Fatal(err)
+	}
+	if issuer != "https://id.lab.example" || subject != "sub-binh" {
+		t.Errorf("đã nối với %q, %q", issuer, subject)
+	}
+	if out := b.ok(t, siemctl.Stdin{}, "user list"); !strings.Contains(out, "linked") {
+		t.Errorf("danh sách người không nói ai đã nối:\n%s", out)
+	}
+	b.ok(t, siemctl.Stdin{}, "user unlink binh")
+	b.ok(t, siemctl.Stdin{}, "user unlink binh")
+
+	// Ghi thẳng một tài khoản khẩn cấp: lệnh tạo nó đòi khoá bản cài, mà ở đây chỉ cần dòng.
+	if _, err := b.conn.Exec(t.Context(), `INSERT INTO siem.users (user_id, login, role_id, totp_secret, emergency)
+		VALUES (gen_random_uuid(), 'khan-cap', 'admin', '\x00', true)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.run(t, siemctl.Stdin{}, "user link khan-cap -subject sub-y -config "+file); !errors.Is(err, auth.ErrEmergency) {
+		t.Errorf("nối tài khoản khẩn cấp: %v, muốn ErrEmergency", err)
+	}
+
+	rows, err := b.conn.Query(t.Context(), `SELECT concat_ws(' ', action, object, result, detail) FROM siem.audit_log
+		WHERE action IN ('user.link', 'user.unlink') AND result = 'ok' ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`user.link binh ok {"issuer":"https://id.lab.example","subject":"sub-binh"}`,
+		`user.unlink binh ok {}`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("kiểm toán:\n%s\nmuốn:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

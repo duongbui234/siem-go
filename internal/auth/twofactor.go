@@ -56,6 +56,9 @@ var (
 	ErrNotEnrolled = errors.New("no second factor is set up")
 	// ErrEnrolExpired là ô niêm của trang đăng ký không mở được: quá 10 phút, bị sửa, hay của người khác.
 	ErrEnrolExpired = errors.New("this second factor setup page has expired")
+	// ErrStaleSession là người không có mật khẩu xin đăng ký mã bằng một phiên đã mở quá lâu: phải đăng nhập lại, để
+	// ai lấy được phiên cũ không gắn được điện thoại của mình vào tài khoản.
+	ErrStaleSession = errors.New("sign in again to set up a second factor")
 )
 
 // SignIn là kết quả của một lần gõ đúng mật khẩu: đúng một trong hai trường có giá trị. Đăng nhập qua nhà cung cấp
@@ -111,14 +114,27 @@ func keepNext(next string) string {
 	return next
 }
 
+// queueStep thêm vào batch việc ghi một bước chờ mã của người userID và trả token của nó: dọn bước hết hạn và bước
+// cũ nhất nếu đã đủ maxSteps, rồi chèn bước mới. oidc là bước của một lượt đăng nhập qua nhà cung cấp. Người gọi phải
+// đang giữ khoá dòng người trong cùng giao dịch, để các lần cùng lúc không vượt trần.
+func queueStep(batch *pgx.Batch, userID, next string, oidc bool) logging.Secret {
+	token := newSecret()
+	sum := sha256.Sum256([]byte(token.Reveal()))
+	batch.Queue(`DELETE FROM siem.login_steps WHERE user_id = $1 AND (expires_at <= now() OR token_sha256 IN
+		(SELECT token_sha256 FROM siem.login_steps WHERE user_id = $1 AND expires_at > now()
+		 ORDER BY created_at DESC, token_sha256 OFFSET $2))`, userID, maxSteps-1)
+	batch.Queue(`INSERT INTO siem.login_steps (token_sha256, user_id, expires_at, next_path, oidc)
+		VALUES ($1, $2, now() + $3::interval, $4, $5)`, sum[:], userID, StepLifetime, keepNext(next), oidc)
+	return token
+}
+
 // pend ghi một bước chờ mã cho người vừa gõ đúng mật khẩu và trả token của nó. Số lần sai của họ KHÔNG được xoá: nếu
 // xoá, kẻ biết mật khẩu cứ xen một lần mật khẩu giữa hai lần đoán mã là đoán không giới hạn (T-61).
 //
 // Câu đầu khoá dòng người và chỉ khoá được khi mật khẩu chưa đổi, người chưa bị khoá và vẫn còn mã: ba lần đăng nhập
 // cùng lúc không vượt trần ba bước, và đổi mật khẩu chạy cùng lúc không để lại bước chờ của mật khẩu cũ.
 func (a *Authenticator) pend(ctx context.Context, account reserved, next string) (logging.Secret, error) {
-	token := newSecret()
-	sum := sha256.Sum256([]byte(token.Reveal()))
+	var token logging.Secret
 	err := pgdb.Transact(ctx, a.db, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `SELECT 1 FROM siem.users
 			WHERE user_id = $1 AND password_hash = $2 AND disabled_at IS NULL AND totp_secret IS NOT NULL FOR UPDATE`,
@@ -130,11 +146,7 @@ func (a *Authenticator) pend(ctx context.Context, account reserved, next string)
 			return ErrDenied
 		}
 		var batch pgx.Batch
-		batch.Queue(`DELETE FROM siem.login_steps WHERE user_id = $1 AND (expires_at <= now() OR token_sha256 IN
-			(SELECT token_sha256 FROM siem.login_steps WHERE user_id = $1 AND expires_at > now()
-			 ORDER BY created_at DESC, token_sha256 OFFSET $2))`, account.id, maxSteps-1)
-		batch.Queue(`INSERT INTO siem.login_steps (token_sha256, user_id, expires_at, next_path)
-			VALUES ($1, $2, now() + $3::interval, $4)`, sum[:], account.id, StepLifetime, keepNext(next))
+		token = queueStep(&batch, account.id, next, false)
 		if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
 			return fmt.Errorf("record the login step: %w", err)
 		}
@@ -147,9 +159,9 @@ func (a *Authenticator) pend(ctx context.Context, account reserved, next string)
 }
 
 // selectStep trả người đang chờ mã của một bước còn hạn, cùng khoá TOTP đã niêm và bước đã dùng gần nhất. Người bị
-// khoá, mật khẩu đầu đã hết hạn hay không còn mã thì không có dòng nào.
+// khoá, mật khẩu đầu đã hết hạn hay không còn mã thì không có dòng nào. Hai cột cuối nói bước đó của đường nào.
 const selectStep = `SELECT u.user_id, u.login, s.next_path, u.totp_secret, coalesce(u.totp_last_step, -1),
-    coalesce((SELECT time_zone FROM siem.install), '')
+    coalesce((SELECT time_zone FROM siem.install), ''), s.oidc, u.emergency
 FROM siem.login_steps s JOIN siem.users u USING (user_id)
 WHERE s.token_sha256 = $1 AND s.expires_at > now() AND u.disabled_at IS NULL AND u.totp_secret IS NOT NULL
     AND (u.password_expires_at IS NULL OR u.password_expires_at > now())`
@@ -160,6 +172,7 @@ type pendingLogin struct {
 	login, next, zone string
 	sealed            []byte
 	lastStep          int64
+	oidc, emergency   bool
 }
 
 // readStep đọc bước chờ mang băm sum; found false khi không còn bước đó.
@@ -168,7 +181,7 @@ func (a *Authenticator) readStep(ctx context.Context, sum []byte) (p pendingLogi
 	if err != nil {
 		return pendingLogin{}, false, fmt.Errorf("read the login step: %w", err)
 	}
-	_, err = pgx.ForEachRow(rows, []any{&p.userID, &p.login, &p.next, &p.sealed, &p.lastStep, &p.zone},
+	_, err = pgx.ForEachRow(rows, []any{&p.userID, &p.login, &p.next, &p.sealed, &p.lastStep, &p.zone, &p.oidc, &p.emergency},
 		func() error { found = true; return nil })
 	if err != nil {
 		return pendingLogin{}, false, fmt.Errorf("read the login step: %w", err)
@@ -257,8 +270,13 @@ func (a *Authenticator) CompleteLogin(ctx context.Context, step, code logging.Se
 	if !found {
 		return CodeLogin{}, ErrNoStep // token lạ không tính lần sai cho ai, nên không ai bị khoá nhờ nó
 	}
+	// Bước của một đường đã đóng thì coi như không còn: bước mật khẩu ghi trước khi bật OIDC (trừ tài khoản khẩn cấp),
+	// và bước OIDC ghi trước khi tắt nó.
+	if pending.oidc && a.sso == nil || !pending.oidc && a.sso != nil && !pending.emergency {
+		return CodeLogin{}, ErrNoStep
+	}
 	login, out.TimeZone = pending.login, pending.zone
-	account, err := a.reserve(ctx, login)
+	account, err := a.reserve(ctx, login, false)
 	if err != nil {
 		return out, err
 	}
@@ -282,7 +300,7 @@ func (a *Authenticator) CompleteLogin(ctx context.Context, step, code logging.Se
 		}
 		var batch pgx.Batch
 		pruneSessions(&batch, account.id)
-		out.Session, err = addSession(ctx, tx, &batch, account.id, from, passedNow)
+		out.Session, err = addSession(ctx, tx, &batch, account.id, from, passedNow, lifetime{})
 		if err != nil {
 			return audit.Entry{}, err
 		}
@@ -292,6 +310,9 @@ func (a *Authenticator) CompleteLogin(ctx context.Context, step, code logging.Se
 			return audit.Entry{}, fmt.Errorf("record the login time: %w", err)
 		}
 		detail := map[string]any{"second_factor": second.kind()}
+		if pending.oidc {
+			detail["via"] = "oidc"
+		}
 		if emergency {
 			// Tin đi cùng giao dịch với phiên; không xếp được thì vẫn cho vào, và dòng kiểm toán nói điều đó (T-62).
 			detail["emergency"] = true
@@ -313,13 +334,16 @@ func (a *Authenticator) CompleteLogin(ctx context.Context, step, code logging.Se
 }
 
 // mayEnrol cho biết by có được đăng ký mã không. Chỉ phiên trình duyệt của chính người đó, sau khi họ đã đổi mật khẩu
-// đầu: người đặt mật khẩu đầu cho họ không được gắn điện thoại của mình vào tài khoản.
+// đầu: người đặt mật khẩu đầu cho họ không được gắn điện thoại của mình vào tài khoản. Người không có mật khẩu thì
+// thay việc gõ lại mật khẩu bằng một phiên vừa đăng nhập.
 func mayEnrol(by Principal) error {
 	switch {
 	case !by.Known() || by.KeyID != uuid.Nil || by.MustChangePassword:
 		return ErrCannotGrant
 	case by.HasTOTP:
 		return ErrEnrolled
+	case by.NoPassword && !by.fresh:
+		return ErrStaleSession
 	}
 	return nil
 }
@@ -373,12 +397,13 @@ func (a *Authenticator) openEnrolment(userID uuid.UUID, sealed string) ([]byte, 
 }
 
 // Enrol gắn khoá trong ô niêm sealed vào tài khoản của by, sau khi by gõ lại mật khẩu hiện tại và một mã của khoá đó:
-// phiên bị lấy cắp không cài được mã của kẻ cắp. Xong thì mọi phiên chết, by nhận một phiên mới đã qua hai lớp, và
-// mười mã khôi phục, chỉ lần này (bảng giữ băm).
+// phiên bị lấy cắp không cài được mã của kẻ cắp. Người không có mật khẩu (by.NoPassword) không gõ gì ngoài mã, nhưng
+// phiên phải vừa đăng nhập, và phiên mới không sống lâu hơn phiên cũ. Xong thì mọi phiên chết, by nhận một phiên mới
+// đã qua hai lớp, và mười mã khôi phục, chỉ lần này (bảng giữ băm).
 //
-// Lỗi: ErrDenied (mật khẩu hay mã sai, hay đang phải chờ), ErrClockSkew, ErrEnrolled, ErrEnrolExpired, ErrCannotGrant,
-// ErrBusy, *ThrottledError, hay lỗi của PostgreSQL. Lỗi pgdb.ErrCommitUnknown đi KÈM các mã: không biết đã gắn chưa,
-// và nếu đã gắn mà không hiện mã thì không ai lấy lại được chúng.
+// Lỗi: ErrDenied (mật khẩu hay mã sai, hay đang phải chờ), ErrClockSkew, ErrEnrolled, ErrEnrolExpired,
+// ErrStaleSession, ErrCannotGrant, ErrBusy, *ThrottledError, hay lỗi của PostgreSQL. Lỗi pgdb.ErrCommitUnknown đi KÈM
+// các mã: không biết đã gắn chưa, và nếu đã gắn mà không hiện mã thì không ai lấy lại được chúng.
 func (a *Authenticator) Enrol(ctx context.Context, by Principal, sealed string, password, code logging.Secret, from Origin,
 ) (Session, []logging.Secret, error) {
 	if err := mayEnrol(by); err != nil {
@@ -390,7 +415,8 @@ func (a *Authenticator) Enrol(ctx context.Context, by Principal, sealed string, 
 	}
 	var fresh Session
 	codes := newRecoveryCodes()
-	err = a.withPassword(ctx, ActionEnrolTOTP, by.Actor, password, from, func(account reserved) error {
+	// bind gắn khoá vào người id. hash khác nil thì mật khẩu vừa kiểm phải vẫn là mật khẩu đó lúc ghi.
+	bind := func(id string, hash *string, totp bool, until lifetime) error {
 		step, err := matchTOTP(secret, strings.ReplaceAll(code.Reveal(), " ", ""), a.now(), -1)
 		if err != nil {
 			return err
@@ -398,24 +424,24 @@ func (a *Authenticator) Enrol(ctx context.Context, by Principal, sealed string, 
 		stored := a.key.Seal(secret, bindTOTP, by.UserID.String())
 		return audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
 			tag, err := tx.Exec(ctx, `UPDATE siem.users SET totp_secret = $3, totp_last_step = $4, failed_logins = 0, retry_at = NULL
-				WHERE user_id = $1 AND password_hash = $2 AND disabled_at IS NULL AND totp_secret IS NULL`,
-				account.id, string(account.hash), stored, step)
+				WHERE user_id = $1 AND ($2::text IS NULL AND NOT emergency OR password_hash = $2) AND disabled_at IS NULL
+					AND totp_secret IS NULL`, id, hash, stored, step)
 			if err != nil {
 				return audit.Entry{}, fmt.Errorf("store the second factor: %w", err)
 			}
 			if tag.RowsAffected() == 0 {
-				if account.totp {
+				if totp {
 					return audit.Entry{}, ErrEnrolled
 				}
 				return audit.Entry{}, ErrDenied // vừa bị khoá, hay vừa đổi mật khẩu
 			}
 			hashes := recoveryHashes(codes)
 			var batch pgx.Batch
-			batch.Queue("DELETE FROM siem.recovery_codes WHERE user_id = $1", account.id)
-			batch.Queue("INSERT INTO siem.recovery_codes (user_id, code_sha256) SELECT $1, unnest($2::bytea[])", account.id, hashes)
-			batch.Queue("DELETE FROM siem.login_steps WHERE user_id = $1", account.id)
-			batch.Queue("DELETE FROM siem.sessions WHERE user_id = $1", account.id)
-			fresh, err = addSession(ctx, tx, &batch, account.id, from, passedNow)
+			batch.Queue("DELETE FROM siem.recovery_codes WHERE user_id = $1", id)
+			batch.Queue("INSERT INTO siem.recovery_codes (user_id, code_sha256) SELECT $1, unnest($2::bytea[])", id, hashes)
+			batch.Queue("DELETE FROM siem.login_steps WHERE user_id = $1", id)
+			batch.Queue("DELETE FROM siem.sessions WHERE user_id = $1", id)
+			fresh, err = addSession(ctx, tx, &batch, id, from, passedNow, until)
 			if err != nil {
 				return audit.Entry{}, err
 			}
@@ -424,7 +450,16 @@ func (a *Authenticator) Enrol(ctx context.Context, by Principal, sealed string, 
 				ClientIP: from.ClientIP, RequestID: from.RequestID,
 			}, nil
 		})
-	})
+	}
+	if by.NoPassword {
+		// Không đếm lần sai: mã đang kiểm là mã của khoá vừa hiện cho chính người này, đoán nó không được gì.
+		err = bind(by.UserID.String(), nil, false, lifetime{notAfter: by.expires})
+	} else {
+		err = a.withPassword(ctx, ActionEnrolTOTP, by.Actor, password, from, func(account reserved) error {
+			hash := string(account.hash)
+			return bind(account.id, &hash, account.totp, lifetime{})
+		})
+	}
 	switch {
 	case errors.Is(err, pgdb.ErrCommitUnknown):
 		return Session{}, codes, fmt.Errorf("set up the second factor: %w", err)
@@ -434,9 +469,9 @@ func (a *Authenticator) Enrol(ctx context.Context, by Principal, sealed string, 
 	return fresh, codes, nil
 }
 
-// RemoveTOTP gỡ mã hai lớp của by (cách đổi điện thoại), sau khi by gõ lại mật khẩu và một mã (TOTP hay khôi phục).
-// Mọi phiên, bước chờ và mã khôi phục chết; by nhận một phiên mới CHƯA qua hai lớp, nên quản trị bị ép đăng ký lại ở
-// trang kế.
+// RemoveTOTP gỡ mã hai lớp của by (cách đổi điện thoại), sau khi by gõ lại mật khẩu và một mã (TOTP hay khôi phục);
+// người không có mật khẩu chỉ gõ mã, qua đúng các bộ đếm của đăng nhập. Mọi phiên, bước chờ và mã khôi phục chết; by
+// nhận một phiên mới CHƯA qua hai lớp, nên quản trị bị ép đăng ký lại ở trang kế.
 //
 // Lỗi: ErrDenied, ErrClockSkew, ErrNotEnrolled, ErrCannotGrant, ErrEmergency, ErrBusy, *ThrottledError,
 // pgdb.ErrCommitUnknown (không biết đã gỡ chưa), hay lỗi của PostgreSQL.
@@ -448,7 +483,7 @@ func (a *Authenticator) RemoveTOTP(ctx context.Context, by Principal, password, 
 		return Session{}, ErrNotEnrolled
 	}
 	var fresh Session
-	err := a.withPassword(ctx, ActionRemoveTOTP, by.Actor, password, from, func(account reserved) error {
+	remove := func(account reserved) error {
 		var (
 			sealed []byte
 			last   int64
@@ -468,6 +503,10 @@ func (a *Authenticator) RemoveTOTP(ctx context.Context, by Principal, password, 
 		if err != nil {
 			return err
 		}
+		until := lifetime{}
+		if by.NoPassword {
+			until.notAfter = by.expires
+		}
 		return audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
 			if err := spend(ctx, tx, by.UserID, sealed, second); err != nil {
 				return audit.Entry{}, err
@@ -477,7 +516,7 @@ func (a *Authenticator) RemoveTOTP(ctx context.Context, by Principal, password, 
 			}
 			var batch pgx.Batch
 			batch.Queue("DELETE FROM siem.sessions WHERE user_id = $1", account.id)
-			fresh, err = addSession(ctx, tx, &batch, account.id, from, noFactor)
+			fresh, err = addSession(ctx, tx, &batch, account.id, from, noFactor, until)
 			if err != nil {
 				return audit.Entry{}, err
 			}
@@ -486,11 +525,43 @@ func (a *Authenticator) RemoveTOTP(ctx context.Context, by Principal, password, 
 				ClientIP: from.ClientIP, RequestID: from.RequestID, Detail: map[string]string{"second_factor": second.kind()},
 			}, nil
 		})
-	})
+	}
+	var err error
+	if by.NoPassword {
+		err = a.withAttempt(ctx, ActionRemoveTOTP, by.Actor, from, remove)
+	} else {
+		err = a.withPassword(ctx, ActionRemoveTOTP, by.Actor, password, from, remove)
+	}
 	if err != nil {
 		return Session{}, fmt.Errorf("remove the second factor: %w", err)
 	}
 	return fresh, nil
+}
+
+// withAttempt là đường đoán mã của người không có mật khẩu: cùng hai bộ đếm với đăng nhập (theo địa chỉ và theo tài
+// khoản), tính TRƯỚC khi then kiểm mã; then trả ErrDenied thì lần đó nằm lại trong số đếm và vào kiểm toán dưới action.
+// Số đếm của tài khoản chỉ được xoá bởi then khi mã đúng (spend).
+func (a *Authenticator) withAttempt(ctx context.Context, action, login string, from Origin, then func(reserved) error) (err error) {
+	giveBack, wait := a.addresses.Take(from.ClientIP)
+	if wait > 0 {
+		return &ThrottledError{Wait: wait}
+	}
+	var account reserved
+	defer func() {
+		if errors.Is(err, ErrDenied) {
+			a.denied(ctx, action, login, account.exists, from)
+			return
+		}
+		giveBack()
+	}()
+	account, err = a.reserve(ctx, login, false)
+	if err != nil {
+		return err
+	}
+	if account.id == "" { // đang phải chờ
+		return ErrDenied
+	}
+	return then(account)
 }
 
 // dropSecondFactor xoá khoá TOTP, mã khôi phục và bước chờ của người userID trong tx. Phiên do người gọi xử lý: gỡ ở

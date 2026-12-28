@@ -64,6 +64,7 @@ type User struct {
 	PasswordExpiresAt  time.Time
 	HasTOTP            bool // đã đăng ký mã hai lớp
 	Emergency          bool // tài khoản khẩn cấp (emergency.go)
+	Linked             bool // đã nối với một danh tính của nhà cung cấp (link.go)
 	// NoSecondFactor là người này, ở lượt này, chưa có lớp thứ hai nào: không có mã TOTP và phiên cũng không qua lớp
 	// hai ở nơi khác. Chỉ chỗ dựng Principal từ phiên hay khoá đặt; UserPrincipal dùng nó.
 	NoSecondFactor bool
@@ -281,7 +282,7 @@ func (s *Store) User(ctx context.Context, login string) (User, error) {
 
 // selectUsers là phần chung của Users và User; scanUser đọc đúng thứ tự cột này. Không có password_hash.
 const selectUsers = `SELECT user_id, login, role_id, disabled_at IS NOT NULL, failed_logins, retry_at, created_at,
-    must_change_password, password_expires_at, totp_secret IS NOT NULL, emergency FROM siem.users`
+    must_change_password, password_expires_at, totp_secret IS NOT NULL, emergency, oidc_subject IS NOT NULL FROM siem.users`
 
 // scanUser đọc một dòng của selectUsers.
 func scanUser(row pgx.CollectableRow) (User, error) {
@@ -289,7 +290,7 @@ func scanUser(row pgx.CollectableRow) (User, error) {
 		u              User
 		retry, expires *time.Time
 	)
-	if err := row.Scan(&u.ID, &u.Login, &u.Role, &u.Disabled, &u.FailedLogins, &retry, &u.CreatedAt, &u.MustChangePassword, &expires, &u.HasTOTP, &u.Emergency); err != nil {
+	if err := row.Scan(&u.ID, &u.Login, &u.Role, &u.Disabled, &u.FailedLogins, &retry, &u.CreatedAt, &u.MustChangePassword, &expires, &u.HasTOTP, &u.Emergency, &u.Linked); err != nil {
 		return User{}, err
 	}
 	if retry != nil {
@@ -498,8 +499,10 @@ func constraintError(err error) error {
 		return ErrBadName
 	case "users_role_id_fkey":
 		return ErrUnknownRole
-	case "users_emergency_is_admin", "users_emergency_has_totp":
+	case "users_emergency_is_admin", "users_emergency_has_totp", "users_emergency_no_oidc":
 		return ErrEmergency
+	case "users_oidc_idx":
+		return ErrLinked
 	}
 	return err
 }

@@ -48,7 +48,16 @@ type Principal struct {
 	MustEnroll bool
 	// HasTOTP là người đã đăng ký mã hai lớp, để trang "của tôi" hiện nút gỡ thay vì nút đăng ký.
 	HasTOTP bool
-	mfaAt   time.Time    // lúc phiên này qua lớp hai; zero là chưa. Đổi mật khẩu giữ nó cho phiên mới
+	// NoPassword là người không dùng mật khẩu được nữa vì bản cài đăng nhập qua nhà cung cấp và họ không phải tài khoản
+	// khẩn cấp (LLD 10 mục 3.6). Trang "của tôi" ẩn form đổi mật khẩu; đăng ký và gỡ mã hai lớp không hỏi mật khẩu.
+	// Chỉ phiên đăng nhập mang nó.
+	NoPassword bool
+
+	mfaAt time.Time // lúc phiên này qua lớp hai; zero là chưa. Đổi mật khẩu giữ nó cho phiên mới
+	// fresh và expires là của phiên: vừa đăng nhập trong freshFor, và hạn của phiên. Đăng ký mã không mật khẩu đòi
+	// phiên còn mới và không cho phiên mới sống lâu hơn phiên đang dùng.
+	fresh   bool
+	expires time.Time
 	perms   []Permission // riêng: chỉ gói này điền được
 }
 

@@ -64,6 +64,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
 |---|---|---|---|---|
 | `emergency-untried:` | Nhẹ | Một tài khoản khẩn cấp đang bật mà 90 ngày chưa ai đăng nhập, nên chưa biết lúc cần nó có vào được không | Lấy bộ đã cất và đăng nhập một lần ở web. Mất bộ đó thì tạo tài khoản khẩn cấp mới rồi `siemctl user disable` cái cũ | Trên lab: ghi lùi `created_at` của một tài khoản khẩn cấp chưa vào lần nào |
+| `emergency-missing` | Gấp | Đăng nhập qua nhà cung cấp danh tính đang bật mà không có tài khoản khẩn cấp nào đang bật. Lúc này chỉ tài khoản khẩn cấp còn dùng được mật khẩu, nên nhà cung cấp chết là không ai vào được web | `siemctl user create -emergency <tên>` rồi cất bộ được in ra; hay `siemctl user enable` tài khoản khẩn cấp đang khoá. Sự cố tự đóng ở lượt canh sau, trong một giờ | Trên lab: khai mục `oidc` trong cấu hình rồi chạy `jobs` khi chưa có tài khoản khẩn cấp |
 
 Mỗi lần **đăng nhập** bằng tài khoản khẩn cấp còn gửi một tin gấp, "tài khoản khẩn cấp … vừa đăng nhập từ …". Đó không phải sự cố: không có gì mở hay đóng, nên không có dòng trong bảng. Không ai trong nhóm vừa làm việc đó thì coi như tài khoản đã lộ: `siemctl user disable`, rồi `siemctl audit list`.
 
@@ -94,6 +95,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 `reconcile-late` thêm sau lượt đó và có thư thật riêng cùng đêm (7 phút 5 giây).
 
 `emergency-untried:` thêm ngày 29/12/2026: mới chạy kịch bản diễn tập với máy nhận giả, **chưa có thư thật**. Bài ghi thẳng một tài khoản tạo 100 ngày trước, vì chờ thật mất ba tháng.
+
+`emergency-missing` thêm ngày 29/12/2026 (ticket 52) và **chưa có thư thật**: chỉ kịch bản `khan-cap-thieu` chạy với máy nhận giả, sự cố thành tin sau 40 giây.
 
 `cert-expiry:` và `cert-file:` thêm ngày 29/12/2026 (ticket 50) và **chưa có thư thật**: mới chạy với máy nhận giả (`TestDrill_EveryAlarmSendsAMessage_INV06/chung-chi`), `cert-expiry:` đi sau 35 giây, `cert-file:` sau 5 phút 30 giây. Chứng chỉ trong bài là loại còn hạn 48 giờ, và tệp hỏng được ghi thẳng vào chỗ của chứng chỉ.
 

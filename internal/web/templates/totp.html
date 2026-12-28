@@ -16,8 +16,10 @@
 <p>Không quét được thì gõ tay khoá này: <code>{{.Key}}</code> (theo thời gian, SHA-1, 6 số, mỗi 30 giây).</p>
 <form class="stack" method="post" action="/me/totp">
 <input type="hidden" name="sealed" value="{{.Sealed}}">
+{{- if not .NoPassword}}
 <label for="current">Mật khẩu đang dùng</label>
 <input id="current" name="current" type="password" autocomplete="current-password" required>
+{{- end}}
 <label for="code">Mã sáu số ứng dụng đang hiện</label>
 <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required>
 <button type="submit">Bật mã hai lớp</button>

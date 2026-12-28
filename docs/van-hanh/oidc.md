@@ -41,11 +41,48 @@ Nhóm quyết vai trò ra sao:
 | khai | không nhóm nào khớp, hay token không có claim nhóm | từ chối |
 | trống | người chưa nối | từ chối |
 
-Người đã có tài khoản siem-go mà trùng tên với tài khoản ở nhà cung cấp **không** được nhận tự động.
+Người đã có tài khoản siem-go mà trùng tên với tài khoản ở nhà cung cấp **không** được nhận tự động: xem mục 3.
+
+## 3. Trước khi bật, và chuyển người đang có sang
+
+**Tạo tài khoản khẩn cấp trước**, rồi cất bộ được in ra vào một chỗ an toàn: nó chỉ hiện một lần.
+
+```bash
+bin/siemctl user create -emergency khan-cap
+```
+
+Bật OIDC rồi thì **chỉ tài khoản khẩn cấp còn đăng nhập bằng mật khẩu**. Người khác gõ đúng mật khẩu cũ cũng chỉ nhận câu "sai tên hoặc mật khẩu". Không có tài khoản khẩn cấp thì ngày nhà cung cấp chết không ai vào được web: `api` ghi cảnh báo lúc khởi động và `jobs` mở sự cố gấp `emergency-missing`. `jobs` đọc mục `oidc` trong cấu hình của nó, nên chạy tách máy thì cả hai phải cùng có mục này.
+
+Phiên mật khẩu đang mở lúc bật vẫn sống tới hết hạn, tối đa 12 giờ. Muốn cắt ngay thì khoá rồi mở lại người đó (`siemctl user disable`, `enable`).
+
+**Nối người đang có** để họ giữ tên, vai trò và lịch sử:
+
+1. Người đó bấm "Đăng nhập bằng tài khoản công ty" một lần và bị từ chối.
+2. Lấy `subject` ở dòng kiểm toán `auth.oidc` vừa ghi (`name_taken` hay `unknown_identity`): trang `/audit`, hay `bin/siemctl audit list -last 10`.
+3. **Kiểm đúng là người đó** (tên, giờ, địa chỉ IP trên dòng), rồi:
+
+```bash
+bin/siemctl user link truc-1 -subject <mã> -config <tệp cấu hình của api>
+```
+
+Lệnh lấy `issuer` từ tệp cấu hình, đóng mọi phiên của người đó, và bỏ mật khẩu đầu nếu họ chưa đổi. `bin/siemctl user unlink truc-1` gỡ ra. `bin/siemctl user list` ghi `linked` cạnh người đã nối. Tài khoản khẩn cấp không nối được.
+
+Nếu `role_map` khai thì vai trò của người vừa nối đổi theo nhóm ở lần đăng nhập đầu. `role_map` trống thì giữ vai trò đang có.
+
+## 4. Mã hai lớp
+
+siem-go tin nhà cung cấp đã hỏi hai lớp khi ID token có `amr` chứa `mfa`, hay `pwd` cùng một trong `otp`, `hwk`, `swk`, `sms`, `fpt`, `face`, `iris`, `sc`. Dex **không** gửi `amr`; nhà cung cấp khác chưa thử.
+
+Không tin được thì:
+
+- người đã đăng ký mã ở siem-go gõ mã đó sau khi qua nhà cung cấp;
+- quản trị chưa đăng ký bị giữ ở trang đăng ký cho tới khi đăng ký. Họ không có mật khẩu siem-go nên trang chỉ hỏi mã, nhưng đòi phiên vừa đăng nhập: quá 10 phút thì đăng nhập lại.
+
+Người mất điện thoại: `bin/siemctl user mfa-remove <tên>`.
 
 Kiểu một máy (`deploy/single`): chưa có bước bật sẵn, vì Compose chưa gắn tệp secret và CA của nhà cung cấp vào container `api`.
 
-## 3. Khi không vào được
+## 5. Khi không vào được
 
 Trang chỉ nói chung chung. Lý do nằm ở kiểm toán, ở trang `/audit` hay:
 
@@ -65,7 +102,7 @@ bin/siemctl audit list -last 10     # các dòng auth.oidc có "reason" ở cộ
 | `token_time` | Giờ máy siem-go và nhà cung cấp lệch quá 30 giây | Chỉnh NTP |
 | `token_refused`, `provider_error: …`, `provider_unreachable` | Nhà cung cấp từ chối hay không tới được | Xem log của `api` |
 
-## 4. Thử bằng Dex của lab
+## 6. Thử bằng Dex của lab
 
 `make lab-up` dựng Dex ở `https://127.0.0.1:5558/dex` (cấu hình: `deploy/lab/dex/config.yaml`). Ba người, chung mật khẩu công khai `lab-only-oidc-user`:
 

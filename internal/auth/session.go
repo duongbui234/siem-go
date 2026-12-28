@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -27,6 +28,9 @@ const (
 	MaxSessions = 20               // phiên cùng lúc của một người; phiên mới đẩy phiên cũ nhất ra
 
 	sessionTouch = time.Minute // last_seen_at chỉ ghi lại khi đã cũ hơn, để không phải ghi ở mỗi yêu cầu
+	// freshFor là quãng sau khi đăng nhập mà phiên còn được coi là "vừa đăng nhập": người không có mật khẩu chỉ đăng ký
+	// được mã hai lớp trong quãng đó, vì không có mật khẩu nào để hỏi lại.
+	freshFor     = 10 * time.Minute
 	tokenBytes   = 32
 	maxUserAgent = 256 // byte
 
@@ -115,6 +119,10 @@ func NewAuthenticator(db DB, denials Denials, key secretbox.Key, alarm Alarm, op
 // thấy "chưa sai lần nào". user_id NULL nghĩa là không có tài khoản nào đang thử được mang tên đó; mật khẩu đầu đã quá
 // hạn cũng vậy, nên nó ra cùng một câu từ chối như sai mật khẩu.
 //
+// $2 là "chỉ tài khoản khẩn cấp": bản cài đăng nhập qua nhà cung cấp không nhận mật khẩu của người khác nữa (LLD 10
+// mục 3.6). Họ đi đúng đường của một tên đang phải chờ, nên câu trả lời và giờ trả lời không lộ lý do, và không ai
+// làm họ phải chờ ở bước mã được bằng cách đoán mật khẩu.
+//
 // Cột cuối viết một bản ghi WAL rỗng, để COMMIT phải ghi xuống đĩa cả khi UPDATE không đụng dòng nào. Không có nó thì
 // tên lạ không tốn lần fsync mà tên thật tốn (đo ngày 28/12/2026: 0,3 ms so với 1 ms). Chỉ xin mã giao dịch
 // (pg_current_xact_id) không đủ: PostgreSQL không chờ đĩa cho một giao dịch chưa viết WAL nào.
@@ -124,7 +132,7 @@ const reserveAttempt = `WITH attempt AS (
         retry_at = CASE WHEN failed_logins + 1 >= 5
             THEN now() + least(interval '1 second' * 2 ^ least(failed_logins + 1 - 5, 6), interval '60 seconds') END
     WHERE login = $1 AND disabled_at IS NULL AND (retry_at IS NULL OR retry_at <= now())
-        AND (password_expires_at IS NULL OR password_expires_at > now())
+        AND (password_expires_at IS NULL OR password_expires_at > now()) AND (NOT $2::boolean OR emergency)
     RETURNING user_id, password_hash, totp_secret IS NOT NULL AS has_totp)
 SELECT EXISTS (SELECT 1 FROM siem.users WHERE login = $1), attempt.user_id, attempt.password_hash,
     coalesce(attempt.has_totp, false), pg_logical_emit_message(true, 'siem.login', '')::text
@@ -186,7 +194,7 @@ func (a *Authenticator) withPassword(ctx context.Context, action, login string, 
 		return ctx.Err()
 	}
 
-	account, err = a.reserve(ctx, login)
+	account, err = a.reserve(ctx, login, a.sso != nil)
 	if err != nil {
 		return err
 	}
@@ -210,32 +218,35 @@ func (a *Authenticator) withPassword(ctx context.Context, action, login string, 
 // reserved là kết quả của một lần giữ chỗ.
 type reserved struct {
 	exists bool         // có người mang tên này, dù đang được thử hay không
-	id     string       // rỗng cùng với hash
-	hash   PasswordHash // rỗng: không có tài khoản nào đang thử được
+	id     string       // rỗng: không có tài khoản nào đang thử được
+	hash   PasswordHash // rỗng cùng với id, và ở người không có mật khẩu (chỉ vào qua nhà cung cấp)
 	totp   bool         // đã đăng ký mã hai lớp
 }
 
-// reserve chạy reserveAttempt. Tên không hợp lệ không tới PostgreSQL: không ai mang nó được, và luật đặt tên không bí
-// mật.
-func (a *Authenticator) reserve(ctx context.Context, login string) (reserved, error) {
+// reserve chạy reserveAttempt; emergencyOnly thì chỉ giữ chỗ cho tài khoản khẩn cấp. Tên không hợp lệ không tới
+// PostgreSQL: không ai mang nó được, và luật đặt tên không bí mật.
+func (a *Authenticator) reserve(ctx context.Context, login string, emergencyOnly bool) (reserved, error) {
 	var out reserved
 	if !loginPattern.MatchString(login) {
 		return out, nil
 	}
-	rows, err := a.db.Query(ctx, reserveAttempt, login)
+	rows, err := a.db.Query(ctx, reserveAttempt, login, emergencyOnly)
 	if err != nil {
 		return reserved{}, fmt.Errorf("count the login attempt: %w", err)
 	}
 	var (
-		id, stored *string // stored NULL: người không có mật khẩu (chỉ vào bằng OIDC, đợt sau)
+		id, stored *string // stored NULL: người không có mật khẩu (chỉ vào qua nhà cung cấp)
 		lsn        string  // vị trí của bản ghi WAL; chỉ cần nó đã được viết
 	)
 	_, err = pgx.ForEachRow(rows, []any{&out.exists, &id, &stored, &out.totp, &lsn}, func() error { return nil })
 	if err != nil {
 		return reserved{}, fmt.Errorf("count the login attempt: %w", err)
 	}
-	if id != nil && stored != nil {
-		out.id, out.hash = *id, PasswordHash(*stored)
+	if id != nil {
+		out.id = *id
+		if stored != nil {
+			out.hash = PasswordHash(*stored)
+		}
 	}
 	return out, nil
 }
@@ -270,7 +281,7 @@ func (a *Authenticator) create(ctx context.Context, login, id string, hash Passw
 		}
 		var batch pgx.Batch
 		pruneSessions(&batch, id)
-		s, err = addSession(ctx, tx, &batch, id, from, noFactor)
+		s, err = addSession(ctx, tx, &batch, id, from, noFactor, lifetime{})
 		if err != nil {
 			return audit.Entry{}, err
 		}
@@ -306,10 +317,16 @@ var (
 	passedNow = factor{passed: true}
 )
 
+// lifetime là hạn của một phiên mới. Zero là SessionLife và không có mốc chặn.
+type lifetime struct {
+	life     time.Duration // zero là SessionLife
+	notAfter time.Time     // phiên không sống quá mốc này; zero là không chặn
+}
+
 // addSession thêm câu tạo một phiên mới cho người id vào cuối batch, gửi cả batch trong tx và trả phiên đó. Gộp vào
 // batch để việc dọn phiên cũ và phiên mới đi trong một vòng mạng. Token sinh ở đây, 256 bit ngẫu nhiên; bảng chỉ
 // nhận SHA-256 của nó.
-func addSession(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, id string, from Origin, second factor) (Session, error) {
+func addSession(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, id string, from Origin, second factor, until lifetime) (Session, error) {
 	s := Session{Token: newSecret()}
 	sum := sha256.Sum256([]byte(s.Token))
 	var at *time.Time
@@ -320,10 +337,14 @@ func addSession(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, id string, fro
 	if addr := from.ClientIP.Unmap().WithZone(""); addr.IsValid() {
 		ip = &addr
 	}
+	var notAfter *time.Time
+	if !until.notAfter.IsZero() {
+		notAfter = &until.notAfter
+	}
 	batch.Queue(`INSERT INTO siem.sessions (token_sha256, user_id, expires_at, client_ip, user_agent, mfa_at)
-VALUES ($1, $2, now() + $3::interval, $4, $5, CASE WHEN $6::boolean THEN coalesce($7::timestamptz, now()) END)
+VALUES ($1, $2, least(now() + $3::interval, $8::timestamptz), $4, $5, CASE WHEN $6::boolean THEN coalesce($7::timestamptz, now()) END)
 RETURNING expires_at`,
-		sum[:], id, SessionLife, ip, clipUserAgent(from.UserAgent), second.passed, at).
+		sum[:], id, cmp.Or(until.life, SessionLife), ip, clipUserAgent(from.UserAgent), second.passed, at, notAfter).
 		QueryRow(func(row pgx.Row) error { return row.Scan(&s.Expires) })
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 		return Session{}, fmt.Errorf("create the session: %w", err)
@@ -347,7 +368,7 @@ func clipUserAgent(agent string) string {
 // cùng hạn của mật khẩu đó. Người có mã hai lớp chỉ dùng được phiên đã qua lớp đó (mfa_at).
 const selectSession = `SELECT u.user_id, u.login, r.role_id, r.permissions, r.source_ids, r.builtin,
     s.last_seen_at <= now() - $3::interval, coalesce((SELECT time_zone FROM siem.install), ''), u.must_change_password,
-    u.totp_secret IS NOT NULL, s.mfa_at
+    u.totp_secret IS NOT NULL, s.mfa_at, u.emergency, s.expires_at, s.created_at > now() - $4::interval
 FROM siem.sessions s JOIN siem.users u USING (user_id) JOIN siem.roles r USING (role_id)
 WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - $2::interval AND u.disabled_at IS NULL
     AND (u.password_expires_at IS NULL OR u.password_expires_at > now())
@@ -378,7 +399,7 @@ func (a *Authenticator) Peek(ctx context.Context, token logging.Secret) (Princip
 
 // lookup chạy câu tra phiên cho băm sum của một token. stale báo giờ dùng gần nhất đã cũ hơn sessionTouch.
 func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, stale bool, err error) {
-	rows, err := a.db.Query(ctx, selectSession, sum, SessionIdle, sessionTouch)
+	rows, err := a.db.Query(ctx, selectSession, sum, SessionIdle, sessionTouch, freshFor)
 	if err != nil {
 		return Principal{}, false, fmt.Errorf("read the session: %w", err)
 	}
@@ -388,8 +409,13 @@ func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, st
 		stored, sources []string
 		builtin, found  bool
 		mfaAt           *time.Time
+		expires         time.Time
+		fresh           bool
 	)
-	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale, &zone, &user.MustChangePassword, &user.HasTOTP, &mfaAt},
+	_, err = pgx.ForEachRow(rows, []any{
+		&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale, &zone,
+		&user.MustChangePassword, &user.HasTOTP, &mfaAt, &user.Emergency, &expires, &fresh,
+	},
 		func() error { found = true; return nil })
 	if err != nil {
 		return Principal{}, false, fmt.Errorf("read the session: %w", err)
@@ -400,6 +426,8 @@ func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, st
 	user.NoSecondFactor = !user.HasTOTP && mfaAt == nil
 	p = UserPrincipal(user, newRole(roleID, stored, sources, builtin))
 	p.TimeZone = zone
+	p.NoPassword = a.sso != nil && !user.Emergency
+	p.fresh, p.expires = fresh, expires
 	if mfaAt != nil {
 		p.mfaAt = *mfaAt
 	}

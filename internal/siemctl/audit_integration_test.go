@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -55,6 +57,7 @@ var commandKinds = map[string]string{
 	"role create": writes, "role update": writes, "role list": reads,
 	"user create": writes, "user password": writes, "user role": writes, "user disable": writes, "user enable": writes,
 	"user unlock": writes, "user mfa-remove": writes, "user list": reads,
+	"user link": writes, "user unlink": writes,
 	"apikey create": writes, "apikey revoke": writes, "apikey list": reads,
 	"audit list": reads, "audit verify": reads,
 	"install timezone": writes,
@@ -296,6 +299,17 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	b.run(t, "user mfa-remove", no, nil, 0, succeeds, cmd("user mfa-remove truc-1")) // chưa đăng ký: không có gì để ghi
 	b.exec(t, "UPDATE siem.users SET totp_secret = '\\x00' WHERE login = 'truc-1'")
 	b.run(t, "user mfa-remove", no, nil, 0, succeeds, cmd("user mfa-remove truc-1"), "user.mfa_remove truc-1")
+	oidc := filepath.Join(t.TempDir(), "siem.yaml")
+	if err := os.WriteFile(oidc, []byte("oidc:\n  issuer: https://id.lab.example\n  client_id: siem-go\n"+
+		"  client_secret_file: /khong-doc\n  redirect_url: https://may-siem.lab.example/login/oidc/callback\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := cmd("user link truc-1 -subject sub-truc", "-config", oidc)
+	b.run(t, "user link", no, nil, 0, succeeds, link, "user.link truc-1")
+	b.run(t, "user link", no, nil, 0, succeeds, link) // đã nối đúng danh tính đó: không có gì để ghi
+	b.run(t, "user link", no, nil, 0, fails, cmd("user link sep -subject sub-truc", "-config", oidc))
+	b.run(t, "user unlink", no, nil, 0, succeeds, cmd("user unlink truc-1"), "user.unlink truc-1")
+	b.run(t, "user unlink", no, nil, 0, succeeds, cmd("user unlink truc-1"))
 
 	b.run(t, "apikey create", no, nil, 0, succeeds, cmd("apikey create script-1 -user sep -perm alerts.read -expires-in 1d"), "apikey.create sep/script-1")
 	b.run(t, "apikey create", no, nil, 0, fails, cmd("apikey create script-1 -user sep -perm alerts.read -expires-in 1d"))

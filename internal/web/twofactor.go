@@ -41,6 +41,7 @@ type codeData struct {
 type totpData struct {
 	Message, Clock string
 	Required       bool    // vai trò bắt buộc mã, nên chưa làm được việc khác
+	NoPassword     bool    // vào qua nhà cung cấp: form không hỏi mật khẩu
 	Key            string  // khoá chia nhóm bốn ký tự cho người gõ tay
 	Sealed         string  // ô niêm, gửi lại cùng mã
 	QR             qrImage // địa chỉ otpauth vẽ thành ô vuông
@@ -165,6 +166,8 @@ func (s *Site) totpPage(w http.ResponseWriter, r *http.Request, who auth.Princip
 	case errors.Is(err, auth.ErrEnrolled), errors.Is(err, auth.ErrCannotGrant):
 		// Đã có mã, hay còn mật khẩu đầu tiên: trang của tôi nói việc cần làm.
 		http.Redirect(w, r, "/me", http.StatusSeeOther)
+	case errors.Is(err, auth.ErrStaleSession):
+		s.staleSession(w, r, who)
 	case err != nil:
 		s.failed(w, r, err)
 	default:
@@ -183,6 +186,7 @@ func (s *Site) totpForm(w http.ResponseWriter, r *http.Request, who auth.Princip
 	}
 	data := totpData{
 		Message: message, Required: who.MustEnroll, Key: inGroups(enrolment.Key), Sealed: enrolment.Sealed, QR: image,
+		NoPassword: who.NoPassword,
 	}
 	if message != "" {
 		data.Clock = serverClock(who.TimeZone)
@@ -216,13 +220,16 @@ func (s *Site) enrolTOTP(w http.ResponseWriter, r *http.Request, who auth.Princi
 	case errors.Is(err, auth.ErrEnrolled), errors.Is(err, auth.ErrCannotGrant):
 		http.Redirect(w, r, "/me", http.StatusSeeOther)
 		return
+	case errors.Is(err, auth.ErrStaleSession):
+		s.staleSession(w, r, who)
+		return
 	case errors.Is(err, auth.ErrEnrolExpired):
 		message = "Trang đã quá 10 phút. Xoá mục vừa thêm trong ứng dụng, rồi quét lại mã mới bên dưới."
 		again = func(by auth.Principal, _ string) (auth.Enrolment, error) { return s.auth.BeginEnrolment(by) }
 	case errors.Is(err, auth.ErrClockSkew):
 		message = skewMessage
 	case errors.Is(err, auth.ErrDenied):
-		message = "Mật khẩu hoặc mã không đúng, hoặc tài khoản đang phải chờ. Đợi một phút rồi thử lại."
+		message = secretWrong(who) + " không đúng, hoặc tài khoản đang phải chờ. Đợi một phút rồi thử lại."
 	case isThrottled:
 		status, message = http.StatusTooManyRequests, throttledText(w, throttled.Wait)
 	default:
@@ -238,6 +245,22 @@ func (s *Site) enrolTOTP(w http.ResponseWriter, r *http.Request, who auth.Princi
 		}
 	}
 	s.totpForm(w, r, who, status, enrolment, message)
+}
+
+// secretWrong là phần đầu của câu báo gõ sai, đúng với những ô mà người who được hỏi.
+func secretWrong(who auth.Principal) string {
+	if who.NoPassword {
+		return "Mã"
+	}
+	return "Mật khẩu hoặc mã"
+}
+
+// staleSession trả trang nói người không có mật khẩu phải đăng nhập lại trước khi bật mã hai lớp.
+func (s *Site) staleSession(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+	s.render(w, r, http.StatusForbidden, s.pages.message, view{
+		Title: "Đăng nhập lại để bật mã hai lớp", Who: who,
+		Data: "Bạn không có mật khẩu ở đây, nên chỉ bật được mã hai lớp trong 10 phút sau khi đăng nhập. Đăng xuất rồi đăng nhập lại.",
+	})
 }
 
 // recoveryPage hiện mã khôi phục đúng một lần. err khác nil là không biết đã ghi chưa (auth.Enrol): vẫn hiện mã, vì
@@ -292,7 +315,7 @@ func (s *Site) removeTOTP(w http.ResponseWriter, r *http.Request, who auth.Princ
 		refused(http.StatusUnprocessableEntity, skewMessage)
 	case errors.Is(err, auth.ErrDenied):
 		refused(http.StatusUnprocessableEntity,
-			"mật khẩu hoặc mã không đúng, hoặc tài khoản đang phải chờ. Đợi một phút rồi thử lại.")
+			strings.ToLower(secretWrong(who))+" không đúng, hoặc tài khoản đang phải chờ. Đợi một phút rồi thử lại.")
 	case isThrottled:
 		refused(http.StatusTooManyRequests, throttledText(w, throttled.Wait))
 	default:

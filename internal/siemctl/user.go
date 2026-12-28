@@ -13,6 +13,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
@@ -191,6 +192,8 @@ type userCommand struct {
 	role      string // của create và role
 	fromStdin bool   // -password-stdin
 	emergency bool   // -emergency của create: tài khoản khẩn cấp
+	subject   string // -subject của link: mã người ở nhà cung cấp
+	config    string // -config của link: tệp cấu hình của api, để biết nhà cung cấp nào
 }
 
 // parseUser đọc phần đứng sau "user". Lỗi là *UsageError và chưa mở kết nối nào.
@@ -207,7 +210,7 @@ func parseUser(args []string) (userCommand, error) {
 			return cmd, usageErr
 		}
 		return cmd, nil
-	case "create", "password", "disable", "enable", "unlock", "mfa-remove", "role":
+	case "create", "password", "disable", "enable", "unlock", "mfa-remove", "role", "link", "unlink":
 	default:
 		return cmd, usageErr
 	}
@@ -249,6 +252,16 @@ func parseUser(args []string) (userCommand, error) {
 			return cmd, usageErr
 		}
 		cmd.role = rest[0]
+	case "link":
+		flags := newFlags("siemctl user link")
+		flags.StringVar(&cmd.subject, "subject", "", "the sub of this person at the identity provider, from the audit row of a refused sign-in")
+		flags.StringVar(&cmd.config, "config", "", "configuration file of api, which names the identity provider")
+		if err := parseFlags(flags, rest, 0); err != nil {
+			return cmd, err
+		}
+		if cmd.subject == "" {
+			return cmd, &UsageError{Err: fmt.Errorf("user link needs -subject; %s", usage)}
+		}
 	default:
 		if len(rest) != 0 {
 			return cmd, usageErr
@@ -270,6 +283,17 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 	cmd, err := parseUser(args)
 	if err != nil {
 		return err
+	}
+	var issuer string
+	if cmd.verb == "link" {
+		// Nhà cung cấp lấy từ cấu hình chứ không gõ tay: gõ sai một ký tự là nối vào một danh tính không ai có.
+		cfg, err := config.Load(env, cmd.config)
+		if err != nil {
+			return &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
+		}
+		if issuer = cfg.OIDC.Issuer; issuer == "" {
+			return &UsageError{Err: errors.New("oidc.issuer is not set: give -config, naming the configuration file of api")}
+		}
 	}
 	conn, closeConn, err := adminConn(ctx, env, errOut)
 	if err != nil {
@@ -315,7 +339,7 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 	}
 
 	changed := true
-	action := "user." + cmd.verb
+	action := "user." + cmd.verb // link và unlink ra đúng auth.ActionUserLink, auth.ActionUserUnlink
 	if cmd.verb == "mfa-remove" {
 		action = auth.ActionRemoveTOTP // cùng tên với gỡ ở /me, để tìm trong kiểm toán một lần là thấy cả hai
 	}
@@ -339,6 +363,11 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 			changed, err = store.Unlock(ctx, cmd.login)
 		case "mfa-remove":
 			changed, err = store.RemoveTOTP(ctx, cmd.login)
+		case "link":
+			e.Detail = map[string]string{"issuer": issuer, "subject": cmd.subject}
+			changed, err = store.LinkOIDC(ctx, cmd.login, issuer, cmd.subject)
+		case "unlink":
+			changed, err = store.UnlinkOIDC(ctx, cmd.login)
 		}
 		if err == nil && !changed {
 			return audit.ErrNoChange
@@ -350,6 +379,8 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 		return fmt.Errorf("user %q: %w; make someone else an admin first", cmd.login, err)
 	case errors.Is(err, auth.ErrEmergency) && cmd.verb == "mfa-remove":
 		return fmt.Errorf("user %q: %w: its second factor cannot be removed; create another emergency account, then disable this one", cmd.login, err)
+	case errors.Is(err, auth.ErrEmergency) && cmd.verb == "link":
+		return fmt.Errorf("user %q: %w: it cannot be linked, because it has to work when the identity provider is down", cmd.login, err)
 	case errors.Is(err, auth.ErrEmergency):
 		return fmt.Errorf("user %q: %w: it is always an admin", cmd.login, err)
 	}
@@ -363,8 +394,13 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 	done := map[string]string{
 		"create": "created", "password": "set the password of", "role": "changed the role of",
 		"disable": "disabled", "enable": "enabled", "unlock": "unlocked", "mfa-remove": "removed the second factor of",
+		"link": "linked", "unlink": "unlinked",
 	}
 	_, _ = fmt.Fprintf(errOut, "%s %s\n", done[cmd.verb], cmd.login)
+	if cmd.verb == "unlink" {
+		_, _ = fmt.Fprintln(errOut, "note: with oidc on, they cannot sign in until linked again; with oidc off, set a password "+
+			"with siemctl user password")
+	}
 	return nil
 }
 
@@ -469,6 +505,9 @@ func printUsers(out io.Writer, users []auth.User, now time.Time) error {
 		}
 		if u.Emergency {
 			status += ", emergency"
+		}
+		if u.Linked {
+			status += ", linked"
 		}
 		if u.RetryAt.After(now) {
 			wait = u.RetryAt.UTC().Format(time.RFC3339)

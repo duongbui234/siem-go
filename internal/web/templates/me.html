@@ -33,8 +33,10 @@
 {{- if .HasTOTP}}
 <p>Đang bật. Đổi điện thoại thì gỡ rồi bật lại.</p>
 <form class="stack" method="post" action="/me/totp/remove">
+{{- if not .NoPassword}}
 <label for="mfa-current">Mật khẩu đang dùng</label>
 <input id="mfa-current" name="current" type="password" autocomplete="current-password" required>
+{{- end}}
 <label for="mfa-code">Mã sáu số hoặc một mã khôi phục</label>
 <input id="mfa-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required>
 <button type="submit">Gỡ mã hai lớp</button>
@@ -76,6 +78,9 @@
 {{- end}}
 {{- end}}
 
+{{- if .NoPassword}}
+<p>Bạn đăng nhập bằng tài khoản công ty; mật khẩu của siem-go không dùng được nữa.</p>
+{{- else}}
 <h2>Đổi mật khẩu</h2>
 <form class="stack" method="post" action="/me/password">
 <label for="current">{{if .MustChange}}Mật khẩu bạn được đưa{{else}}Mật khẩu đang dùng{{end}}</label>
@@ -86,4 +91,5 @@
 <input id="again" name="again" type="password" autocomplete="new-password" required>
 <button type="submit">Đổi mật khẩu</button>
 </form>
+{{- end}}
 {{- end}}

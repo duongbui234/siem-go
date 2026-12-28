@@ -298,6 +298,16 @@ Trang chỉ nói "Bạn không có quyền vào"; lý do và `subject` nằm ở
 
 **Bật OIDC** (`oidc.issuer` có giá trị): đăng nhập mật khẩu chỉ nhận tài khoản khẩn cấp. Người khác gõ đúng mật khẩu vẫn nhận đúng câu "sai tên hoặc mật khẩu", và vẫn tốn một phép băm. Đổi mật khẩu vẫn mở cho tài khoản khẩn cấp. `api` ghi log cảnh báo lúc khởi động và trang sức khoẻ nhắc khi không có tài khoản khẩn cấp đang bật.
 
+**Khi viết mã (ticket 52):**
+
+- **Đăng ký mã không mật khẩu đòi phiên tạo trong 10 phút** (`auth.freshFor`), quá thì trang trả 403 "đăng nhập lại". Thiết kế chỉ nói không hỏi mật khẩu; mà bỏ hẳn phép hỏi thì một phiên bị lấy cắp gắn được điện thoại của kẻ cắp và giữ được tài khoản. Phiên mới sau khi đăng ký hay gỡ mã giữ hạn của phiên cũ, không kéo dài.
+- **Gỡ mã không mật khẩu** vẫn đi qua hai bộ đếm lần sai (địa chỉ và tài khoản), vì mã sáu số đoán được nếu không đếm.
+- **Đóng đăng nhập mật khẩu** làm ở câu giữ chỗ lần thử (`AND (NOT $2 OR emergency)`): người thường không được đếm lần sai, được so với băm giả nên vẫn tốn một phép băm, và nhận đúng câu của người gõ sai. `ChangePassword` của họ trả `ErrCannotGrant`. Phiên mật khẩu có **từ trước** khi bật OIDC sống tới hết hạn (tối đa 12 giờ); bước chờ mã ghi trước đó thì `CompleteLogin` không nhận (`ErrNoStep`), và chiều ngược lại cũng vậy khi tắt OIDC.
+- **Mật khẩu đầu chưa đổi bị bỏ** khi nối, hay khi người đó vào qua nhà cung cấp: nó do người khác đặt, mà cờ phải đổi thì giữ họ ở trang đổi mật khẩu mãi. Mật khẩu họ tự đặt thì giữ, cho lúc tắt OIDC.
+- **`siem_api` đọc được `siem.emergency_accounts`** (thêm vào `00040`) để `api` hỏi lúc khởi động. `jobs` mở sự cố gấp `emergency-missing` trong việc `emergency-check`; nó biết OIDC bật từ mục `oidc` trong cấu hình **của chính nó**, nên hai target chạy tách máy phải cùng có mục này. Trang sức khoẻ hiện sự cố đó.
+- **Người đã nối được coi là có lớp hai** cho khoá API và việc chạy nền (mục 3.1), kể cả khi bản cài sau đó tắt OIDC mà chưa gỡ nối.
+- `siemctl user list` ghi `linked` ở cột trạng thái; `siemctl user unlink` xoá cả refresh token đang giữ.
+
 ### 3.7 Hỏi lại nhà cung cấp và khoá API (ticket 53)
 
 Được cấp refresh token thì phiên sống tối đa 12 giờ; không thì **1 giờ**, và không đụng tới token đang giữ.
@@ -610,6 +620,7 @@ ALTER TABLE siem.users ADD CONSTRAINT users_oidc_pair CHECK ((oidc_issuer IS NUL
 CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_idx ON siem.users (oidc_issuer, oidc_subject);
 ALTER TABLE siem.users DROP CONSTRAINT IF EXISTS users_emergency_no_oidc; -- tài khoản khẩn cấp không nối được
 ALTER TABLE siem.users ADD CONSTRAINT users_emergency_no_oidc CHECK (NOT emergency OR oidc_subject IS NULL);
+GRANT SELECT ON siem.emergency_accounts TO siem_api;       -- api nhắc lúc khởi động (ticket 52)
 ALTER TABLE siem.users
     ADD COLUMN IF NOT EXISTS oidc_refresh_token bytea,       -- niêm bằng khoá bản cài
     ADD COLUMN IF NOT EXISTS oidc_refresh_at    timestamptz; -- lúc phải hỏi lại; NULL là không hỏi

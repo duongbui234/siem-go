@@ -45,8 +45,10 @@ CREATE OR REPLACE VIEW siem.oidc_key_owners AS
     WHERE u.oidc_subject IS NOT NULL AND u.disabled_at IS NULL AND EXISTS (
         SELECT 1 FROM siem.api_keys k WHERE k.owner_id = u.user_id AND k.revoked_at IS NULL AND k.expires_at > now());
 GRANT SELECT ON siem.oidc_key_owners TO siem_app;
+GRANT SELECT ON siem.emergency_accounts TO siem_api; -- api nhắc lúc khởi động khi bật OIDC mà chưa có tài khoản khẩn cấp
 
 -- +goose Down
+REVOKE SELECT ON siem.emergency_accounts FROM siem_api;
 DROP VIEW IF EXISTS siem.oidc_key_owners;
 DROP TABLE IF EXISTS siem.oidc_flows;
 ALTER TABLE siem.login_steps

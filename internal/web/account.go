@@ -31,6 +31,7 @@ type meData struct {
 	MustChange  bool   // còn mật khẩu đầu tiên: chỉ hiện form đổi
 	MustEnroll  bool   // vai trò đòi mã hai lớp mà chưa có: chỉ hiện lối đăng ký và form đổi
 	HasTOTP     bool   // đã bật mã hai lớp: hiện form gỡ thay vì lối đăng ký
+	NoPassword  bool   // vào qua nhà cung cấp: không có form đổi mật khẩu, gỡ mã không hỏi mật khẩu
 	// Khoá API của chính mình; CanKeys false thì không có phần này.
 	CanKeys  bool
 	Keys     []keyRow
@@ -94,6 +95,7 @@ func (s *Site) mePage(w http.ResponseWriter, r *http.Request, who auth.Principal
 	data := meData{
 		Role: who.Role, AllSources: who.Scope.All(), Sources: who.Scope.Sources(), Notice: notice,
 		MinPassword: auth.MinPasswordLen, MustChange: who.MustChangePassword, MustEnroll: who.MustEnroll, HasTOTP: who.HasTOTP,
+		NoPassword: who.NoPassword,
 	}
 	switch {
 	case who.MustChangePassword:
@@ -167,6 +169,9 @@ func (s *Site) changePassword(w http.ResponseWriter, r *http.Request, who auth.P
 	case err == nil:
 		s.setCookie(w, session.Token.Reveal(), int(auth.SessionLife.Seconds()))
 		http.Redirect(w, r, "/me?changed=1", http.StatusSeeOther)
+	case errors.Is(err, auth.ErrCannotGrant):
+		// Không có mật khẩu để đổi (vào qua nhà cung cấp): trang của tôi nói điều đó.
+		http.Redirect(w, r, "/me", http.StatusSeeOther)
 	case errors.Is(err, auth.ErrSamePassword):
 		s.mePage(w, r, who, http.StatusUnprocessableEntity, "Mật khẩu mới phải khác mật khẩu đang dùng.")
 	case errors.Is(err, auth.ErrBadPassword):

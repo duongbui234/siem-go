@@ -96,9 +96,12 @@ func (a *Authenticator) CloseOtherSessions(ctx context.Context, token logging.Se
 //
 // Đổi xong thì mật khẩu là của riêng người đó: cờ phải đổi và hạn của mật khẩu đầu bỏ đi.
 //
-// Lỗi: ErrBadPassword (next không đạt; ErrSamePassword là một trường hợp), ErrDenied (current sai hay tài khoản đang
-// phải chờ), ErrBusy, *ThrottledError, pgdb.ErrCommitUnknown (không biết đã đổi chưa), hay lỗi của PostgreSQL.
+// Lỗi: ErrCannotGrant (by vào qua nhà cung cấp nên không dùng mật khẩu), ErrBadPassword (next không đạt;
+// ErrSamePassword là một trường hợp), ErrDenied (current sai hay tài khoản đang phải chờ), ErrBusy, *ThrottledError, pgdb.ErrCommitUnknown (không biết đã đổi chưa), hay lỗi của PostgreSQL.
 func (a *Authenticator) ChangePassword(ctx context.Context, by Principal, current, next logging.Secret, from Origin) (Session, error) {
+	if by.NoPassword {
+		return Session{}, ErrCannotGrant // người vào qua nhà cung cấp không có mật khẩu để đổi (LLD 10 mục 3.6)
+	}
 	if err := CheckPassword(by.Actor, next); err != nil {
 		return Session{}, err
 	}
@@ -125,7 +128,7 @@ WHERE user_id = $1 AND password_hash = $2 AND disabled_at IS NULL`, account.id, 
 			batch.Queue("DELETE FROM siem.login_steps WHERE user_id = $1", account.id) // bước chờ của mật khẩu cũ
 			batch.Queue("DELETE FROM siem.sessions WHERE user_id = $1", account.id)
 			// Phiên mới giữ lớp thứ hai của phiên đang dùng: người đã có mã không bị đá ra vì đổi mật khẩu.
-			fresh, err = addSession(ctx, tx, &batch, account.id, from, factor{passed: !by.mfaAt.IsZero(), at: by.mfaAt})
+			fresh, err = addSession(ctx, tx, &batch, account.id, from, factor{passed: !by.mfaAt.IsZero(), at: by.mfaAt}, lifetime{})
 			if err != nil {
 				return audit.Entry{}, err
 			}

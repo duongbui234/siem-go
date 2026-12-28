@@ -19,6 +19,6 @@ func (a *Authenticator) SetNow(now func() time.Time) { a.now = now }
 
 // Reserve chạy riêng câu giữ chỗ lần thử, cho bài đo giờ của nó.
 func (a *Authenticator) Reserve(ctx context.Context, login string) error {
-	_, err := a.reserve(ctx, login)
+	_, err := a.reserve(ctx, login, false)
 	return err
 }

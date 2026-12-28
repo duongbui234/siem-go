@@ -20,7 +20,7 @@ import (
 
 // Đăng nhập qua một nhà cung cấp OIDC (LLD 10 mục 3.5, 3.6). Một lượt đi qua hai yêu cầu: StartOIDC ghi một dòng vào
 // siem.oidc_flows rồi đưa trình duyệt sang nhà cung cấp; FinishOIDC nhận trình duyệt quay về, dùng dòng đó đúng một
-// lần, đổi mã lấy ID token và nhận ra người. Phần nói chuyện với nhà cung cấp nằm sau interface Provider
+// lần, đổi mã lấy ID token, nhận ra người và đòi lớp thứ hai nếu cần. Phần nói chuyện với nhà cung cấp nằm sau interface Provider
 // (oidcclient), nên ở đây không có HTTP và không có chữ ký.
 //
 // Người được nhận theo cặp (iss, sub) của ID token, không bao giờ theo tên hay email: hai người khác nhau có thể mang
@@ -171,7 +171,8 @@ type flow struct {
 }
 
 // FinishOIDC nhận một lượt quay về: dùng lượt đúng một lần, đòi đúng trình duyệt đã bắt đầu nó, đổi mã, rồi nhận ra
-// người và tạo phiên. Mọi lần bị từ chối để lại dòng kiểm toán "auth.oidc" có trần.
+// người. Kết quả là một phiên, hay một bước chờ mã (OIDCLogin.Pending) khi người đó có mã hai lớp mà nhà cung cấp
+// không chứng họ đã qua hai lớp. Mọi lần bị từ chối để lại dòng kiểm toán "auth.oidc" có trần.
 //
 // Lỗi: ErrNoProvider, ErrNoFlow, ErrProviderUnreachable, ErrProviderRefused, ErrTokenTime, ErrNoAccess,
 // pgdb.ErrCommitUnknown, hay lỗi của PostgreSQL. Chặn tới khi xong hay ctx huỷ.
@@ -205,14 +206,14 @@ func (a *Authenticator) FinishOIDC(ctx context.Context, back OIDCCallback, from 
 		a.deniedOIDC(ctx, reason, ProviderClaims{}, reason, from)
 		return OIDCLogin{}, err
 	}
-	session, err := a.enter(ctx, claims, from)
+	in, err := a.enter(ctx, claims, f.next, from)
 	if err != nil {
 		if why, ok := errors.AsType[refusal](err); ok {
 			a.deniedOIDC(ctx, claims.Issuer+"\x00"+claims.Subject, claims, why.reason, from)
 		}
 		return OIDCLogin{}, err
 	}
-	return OIDCLogin{Session: session, Next: f.next}, nil
+	return OIDCLogin{SignIn: in, Next: f.next}, nil
 }
 
 // takeFlow xoá và trả lượt mang state; found false khi không có lượt còn hạn nào. Xoá và đọc trong một câu, nên hai
@@ -293,23 +294,43 @@ type linked struct {
 	login    string
 	role     string
 	disabled bool
+	totp     bool // đã đăng ký mã hai lớp của siem-go
 }
 
-// enter nhận ra người mang claims và tạo phiên cho họ, trong một giao dịch cùng mọi dòng kiểm toán. Quy tắc:
+// secondKinds là các giá trị amr (RFC 8176) chỉ một yếu tố khác mật khẩu: mã một lần, khoá phần cứng hay phần mềm,
+// tin nhắn, vân tay, khuôn mặt, mống mắt, thẻ thông minh.
+var secondKinds = []string{"otp", "hwk", "swk", "sms", "fpt", "face", "iris", "sc"}
+
+// mfaTrusted cho biết amr của một ID token đã kiểm chứng người đó qua hai lớp ở nhà cung cấp: có "mfa", hay có "pwd"
+// cùng một yếu tố khác loại. Một yếu tố khác đứng một mình không đủ: nó có thể là toàn bộ cách người đó đăng nhập.
+// Không biết thì không tin (LLD 10 mục 3.6; Dex không gửi amr).
+func mfaTrusted(amr []string) bool {
+	if slices.Contains(amr, "mfa") {
+		return true
+	}
+	return slices.Contains(amr, "pwd") && slices.ContainsFunc(amr, func(m string) bool { return slices.Contains(secondKinds, m) })
+}
+
+// enter nhận ra người mang claims rồi tạo phiên, hay bước chờ mã, cho họ; mọi thứ trong một giao dịch cùng các dòng
+// kiểm toán. Quy tắc nhận người:
 //
 //	có (iss, sub), đang khoá              → từ chối
 //	role_map khai                         → claim nhóm thiếu hay không nhóm nào khớp: từ chối; khớp: mang vai trò đó
 //	chưa có (iss, sub), role_map khai     → tạo người, tên từ loginFrom; trùng tên đã có: từ chối
 //	chưa có (iss, sub), role_map trống    → từ chối: quản trị tạo người rồi nối
 //
+// Lớp thứ hai: amr được tin thì phiên đã qua hai lớp; không thì người có mã của siem-go nhận bước chờ mã, người chưa
+// có nhận phiên chưa qua hai lớp (vai trò đòi mã thì họ bị giữ ở trang đăng ký).
+//
 // Nhà cung cấp đổi được vai trò của người đã nối, kể cả hạ quản trị cuối cùng: nó là nguồn sự thật về nhóm, còn đường
 // vào khi nó sai là tài khoản khẩn cấp (không nối được) và siemctl. Lỗi: refusal, hay lỗi của PostgreSQL.
-func (a *Authenticator) enter(ctx context.Context, c ProviderClaims, from Origin) (Session, error) {
-	var s Session
-	if c.Issuer == "" || c.Subject == "" || len(c.Subject) > maxProviderText || !utf8.ValidString(c.Subject) {
-		return s, ErrProviderRefused
+func (a *Authenticator) enter(ctx context.Context, c ProviderClaims, next string, from Origin) (SignIn, error) {
+	var in SignIn
+	if c.Issuer == "" || !validSubject(c.Subject) {
+		return in, ErrProviderRefused
 	}
 	err := audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
+		in = SignIn{}
 		person, found, err := findLinked(ctx, tx, c.Issuer, c.Subject)
 		if err != nil {
 			return audit.Entry{}, err
@@ -347,13 +368,38 @@ func (a *Authenticator) enter(ctx context.Context, c ProviderClaims, from Origin
 			}
 			change(ActionUserRole, person.login, map[string]string{"from": person.role, "to": role})
 		}
+		if found {
+			// Mật khẩu đầu không dùng được nữa ở đây, mà cờ của nó thì giữ người ta ở trang đổi mật khẩu mãi.
+			if err := dropFirstPassword(ctx, tx, person.id); err != nil {
+				return audit.Entry{}, err
+			}
+		}
 
+		trusted := mfaTrusted(c.AMR)
+		entry := audit.Entry{
+			Actor: person.login, Action: ActionOIDC, Object: person.login, Result: audit.OK,
+			ClientIP: from.ClientIP, RequestID: from.RequestID,
+		}
 		var batch pgx.Batch
-		batch.Queue("UPDATE siem.users SET last_login_at = now() WHERE user_id = $1", person.id)
-		pruneSessions(&batch, person.id.String())
-		s, err = addSession(ctx, tx, &batch, person.id.String(), from, noFactor)
-		if err != nil {
-			return audit.Entry{}, err
+		if person.totp && !trusted {
+			// Chưa vào: giờ đăng nhập và phiên chỉ được ghi khi mã đúng (CompleteLogin).
+			in.Pending = queueStep(&batch, person.id.String(), next, true)
+			if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+				return audit.Entry{}, fmt.Errorf("record the login step: %w", err)
+			}
+			entry.Detail = map[string]string{"second_factor": "code_needed"}
+		} else {
+			batch.Queue("UPDATE siem.users SET last_login_at = now() WHERE user_id = $1", person.id)
+			pruneSessions(&batch, person.id.String())
+			second := noFactor
+			if trusted {
+				second = passedNow
+				entry.Detail = map[string]string{"second_factor": "provider"}
+			}
+			in.Session, err = addSession(ctx, tx, &batch, person.id.String(), from, second, lifetime{})
+			if err != nil {
+				return audit.Entry{}, err
+			}
 		}
 		// Dòng kiểm toán đi sau cùng: từ lúc ghi nó, mọi giao dịch kiểm toán khác phải chờ.
 		for _, e := range changes {
@@ -361,23 +407,37 @@ func (a *Authenticator) enter(ctx context.Context, c ProviderClaims, from Origin
 				return audit.Entry{}, err
 			}
 		}
-		return audit.Entry{
-			Actor: person.login, Action: ActionOIDC, Object: person.login, Result: audit.OK,
-			ClientIP: from.ClientIP, RequestID: from.RequestID,
-		}, nil
+		return entry, nil
 	})
 	if err != nil {
-		return Session{}, err
+		return SignIn{}, err
 	}
-	return s, nil
+	return in, nil
+}
+
+// validSubject cho biết sub có cất và so được không: không rỗng, tối đa maxProviderText byte, UTF-8 đúng, không NUL.
+func validSubject(sub string) bool {
+	return sub != "" && len(sub) <= maxProviderText && utf8.ValidString(sub) && !strings.ContainsRune(sub, 0)
+}
+
+// dropFirstPassword bỏ mật khẩu đầu mà người id chưa bao giờ đổi, cùng cờ phải đổi và hạn của nó. Nó do người khác đặt
+// nên không được sống tiếp, và người vào qua nhà cung cấp không đổi được nó. Mật khẩu họ đã tự đặt thì giữ, cho lúc
+// bản cài tắt OIDC.
+func dropFirstPassword(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	_, err := tx.Exec(ctx, `UPDATE siem.users SET password_hash = NULL, must_change_password = false, password_expires_at = NULL
+		WHERE user_id = $1 AND must_change_password`, id)
+	if err != nil {
+		return fmt.Errorf("drop the first password: %w", err)
+	}
+	return nil
 }
 
 // findLinked đọc và khoá dòng người mang (issuer, subject). Khoá tới COMMIT, nên khoá người hay đổi vai trò chạy cùng
 // lúc không chen vào giữa lúc kiểm và lúc tạo phiên.
 func findLinked(ctx context.Context, tx pgx.Tx, issuer, subject string) (p linked, found bool, err error) {
-	row := tx.QueryRow(ctx, `SELECT user_id, login, role_id, disabled_at IS NOT NULL FROM siem.users
+	row := tx.QueryRow(ctx, `SELECT user_id, login, role_id, disabled_at IS NOT NULL, totp_secret IS NOT NULL FROM siem.users
 		WHERE oidc_issuer = $1 AND oidc_subject = $2 FOR UPDATE`, issuer, subject)
-	switch err := row.Scan(&p.id, &p.login, &p.role, &p.disabled); {
+	switch err := row.Scan(&p.id, &p.login, &p.role, &p.disabled, &p.totp); {
 	case errors.Is(err, pgx.ErrNoRows):
 		return linked{}, false, nil
 	case err != nil:

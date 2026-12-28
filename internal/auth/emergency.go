@@ -104,6 +104,21 @@ func (s *Store) UntriedEmergencies(ctx context.Context, before time.Time) ([]str
 	return logins, nil
 }
 
+// HasEmergency cho biết có tài khoản khẩn cấp đang bật không. Bản cài đăng nhập qua nhà cung cấp mà không có thì ngày
+// nhà cung cấp chết không ai vào được. Đọc khung nhìn siem.emergency_accounts, nên cả jobs (siem_app) lẫn api đều hỏi
+// được.
+func (s *Store) HasEmergency(ctx context.Context) (bool, error) {
+	rows, err := s.db.Query(ctx, "SELECT EXISTS (SELECT 1 FROM siem.emergency_accounts WHERE NOT disabled)")
+	if err != nil {
+		return false, fmt.Errorf("read the emergency accounts: %w", err)
+	}
+	has, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
+	if err != nil {
+		return false, fmt.Errorf("read the emergency accounts: %w", err)
+	}
+	return has, nil
+}
+
 // EmergencyUse là một lần tài khoản khẩn cấp vào được.
 type EmergencyUse struct {
 	Login    string

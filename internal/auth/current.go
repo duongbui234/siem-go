@@ -12,7 +12,7 @@ import (
 // biệt "người không còn được vào" (không dòng) với "khoá không còn dùng được" (dòng có khoá NULL). Cột cuối là múi giờ
 // của bản cài, lấy bằng câu con như selectSession: câu tìm cần nó cho hour(), weekday(), strftime() (ADR-0048).
 const selectCurrent = `SELECT u.user_id, u.login, r.role_id, r.permissions, r.source_ids, r.builtin, k.name, k.permissions,
-    coalesce((SELECT time_zone FROM siem.install), ''), u.totp_secret IS NOT NULL
+    coalesce((SELECT time_zone FROM siem.install), ''), u.totp_secret IS NOT NULL, u.oidc_subject IS NOT NULL
 FROM siem.users u
 JOIN siem.roles r ON r.role_id = u.role_id
 LEFT JOIN siem.api_keys k ON k.key_id = $2 AND k.owner_id = u.user_id AND k.revoked_at IS NULL AND k.expires_at > now()
@@ -35,23 +35,24 @@ func (a *Authenticator) Current(ctx context.Context, userID, keyID uuid.UUID) (P
 		keyName         *string
 		granted         []string
 		zone            string
+		linked          bool
 	)
-	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &keyName, &granted, &zone, &user.HasTOTP},
+	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &keyName, &granted, &zone, &user.HasTOTP, &linked},
 		func() error { found = true; return nil })
 	if err != nil {
 		return Principal{}, fmt.Errorf("read the owner: %w", err)
 	}
 	role := newRole(roleID, stored, sources, builtin)
-	// Việc chạy nền không có phiên, nên chỉ mã đã đăng ký mới tính là lớp thứ hai (phiên qua nhà cung cấp là việc của
-	// ticket 52).
-	user.NoSecondFactor = !user.HasTOTP
+	// Việc chạy nền không có phiên, nên lớp thứ hai là mã đã đăng ký, hay việc người đó được nối với nhà cung cấp: lớp hai
+	// của họ nằm ở đó và đã được kiểm lúc đăng nhập (LLD 10 mục 3.1).
+	user.NoSecondFactor = !user.HasTOTP && !linked
 	var p Principal
 	switch {
 	case !found:
 		return Principal{}, nil
 	case keyID == uuid.Nil:
 		p = UserPrincipal(user, role)
-	case keyName == nil, !user.HasTOTP && requiresSecondFactor(role):
+	case keyName == nil, user.NoSecondFactor && requiresSecondFactor(role):
 		return Principal{}, nil
 	default:
 		p = KeyPrincipal(user, role, keyID, *keyName, granted)

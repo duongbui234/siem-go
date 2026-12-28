@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -78,6 +79,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"sao-luu-tre":         (*drill).backupsLate,
 			"kenh-hong":           (*drill).channelDown,
 			"khan-cap-chua-thu":   (*drill).emergencyUntried,
+			"khan-cap-thieu":      (*drill).emergencyMissing,
 			"chung-chi":           (*drill).certificates,
 			"mat-goi-udp":         (*drill).udpLost,
 		},
@@ -178,7 +180,7 @@ func (d *drill) run(target string, extra []string, opts ...app.Option) (*syncBuf
 	var runErr error
 	go func() {
 		defer close(done)
-		runErr = app.Run(ctx, []string{"-target=" + target}, env, logs, opts...)
+		runErr = app.Run(ctx, append([]string{"-target=" + target}, d.flags...), env, logs, opts...)
 		_ = admin.Close()
 	}()
 	stop := sync.OnceFunc(func() {
@@ -846,6 +848,25 @@ func (d *drill) emergencyUntried() {
 		VALUES (gen_random_uuid(), 'khan-cap', 'admin', '\x00', true, now() - interval '100 days')`)
 	d.run("jobs", nil)
 	d.waitSent(15*time.Minute, "emergency-untried:")
+}
+
+// emergencyMissing: bản cài đã bật đăng nhập qua nhà cung cấp mà không có tài khoản khẩn cấp nào đang bật. jobs chỉ đọc
+// mục oidc để biết nó có bật hay không và không gọi nhà cung cấp, nên địa chỉ trong bài không cần sống.
+func (d *drill) emergencyMissing() {
+	d.t.Helper()
+	file := filepath.Join(d.t.TempDir(), "oidc.yaml")
+	const section = `oidc:
+  issuer: https://sso.invalid
+  client_id: siem-go
+  client_secret_file: /khong-doc
+  redirect_url: https://may-siem.invalid/login/oidc/callback
+`
+	if err := os.WriteFile(file, []byte(section), 0o600); err != nil {
+		d.t.Fatal(err)
+	}
+	d.flags = []string{"-config=" + file}
+	d.run("jobs", nil)
+	d.waitSent(15*time.Minute, "emergency-missing")
 }
 
 // udpLost: thiết bị gửi syslog UDP nhanh hơn mức hàng đợi của nguồn giữ được. Hàng đợi bị hạ xuống 4 KiB để gói mất thật

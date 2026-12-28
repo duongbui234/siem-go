@@ -182,6 +182,9 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 			if err != nil {
 				return nil, err
 			}
+			if d.Config.OIDC.Enabled() {
+				warnNoEmergency(ctx, auth.NewStore(deps.DB), deps.Log)
+			}
 			return web.New(web.Config{
 				Channels: channelAdmin{db: deps.DB, key: key},
 				Auth:     auth.NewAuthenticator(deps.DB, deps.Denials, key, EmergencyAlarm(deps.Log), signIn...), Alerts: alert.NewStore(deps.DB),

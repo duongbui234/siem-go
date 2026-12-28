@@ -122,7 +122,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	classes := source.NewStore(pool, nil)
 	background := []lease.Job{
 		retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, d.Logger), notify.CheckJob(pool),
-		emergencyCheck(auth.NewStore(pool), time.Now),
+		emergencyCheck(auth.NewStore(pool), d.Config.OIDC.Enabled(), time.Now),
 		monitor.CertsJob(monitor.CertsConfig{DB: pool, Senders: certSenders(classes)}),
 	}
 	early, err := s.earlyWarnings(d, events, pool, classes, kafka)
@@ -534,7 +534,7 @@ func retentionCheck(classes *source.Store, events *storage.Events, log *slog.Log
 	}
 }
 
-// Việc nhắc thử tài khoản khẩn cấp (LLD 10 mục 3.2). Chạy mỗi giờ: ngưỡng đo bằng ngày, còn lúc người vận hành vừa đăng
+// Việc canh tài khoản khẩn cấp (LLD 10 mục 3.2). Chạy mỗi giờ: ngưỡng đo bằng ngày, còn lúc người vận hành vừa đăng
 // nhập thử thì lời nhắc nên đóng trong ngày đó chứ không đợi tới hôm sau.
 const (
 	emergencyCheckName  = "emergency-check"
@@ -542,11 +542,16 @@ const (
 	emergencyCheckRetry = 5 * time.Minute
 )
 
-// emergencyCheck là việc nền mở một sự cố không gấp cho mỗi tài khoản khẩn cấp đang bật mà quá
-// auth.EmergencyUntriedAfter chưa ai đăng nhập: đường dự phòng không ai thử thì không biết còn mở được không. Đăng nhập
-// thử một lần là sự cố tự đóng ở lượt sau. now là đồng hồ, để bài thử đẩy nó đi 90 ngày; giờ vào so với nó do PostgreSQL
-// ghi, lệch vài giây không đáng kể trên thang ngày.
-func emergencyCheck(users *auth.Store, now func() time.Time) lease.Job {
+// emergencyCheck là việc nền canh hai chuyện của đường dự phòng:
+//
+//   - mỗi tài khoản khẩn cấp đang bật mà quá auth.EmergencyUntriedAfter chưa ai đăng nhập: sự cố không gấp, vì đường
+//     không ai thử thì không biết còn mở được không; đăng nhập thử một lần là sự cố tự đóng ở lượt sau;
+//   - oidc (bản cài đăng nhập qua nhà cung cấp) mà không có tài khoản khẩn cấp nào đang bật: sự cố gấp, vì lúc đó chỉ
+//     tài khoản khẩn cấp còn dùng được mật khẩu, nên nhà cung cấp chết là không ai vào được.
+//
+// jobs biết oidc từ mục oidc trong tệp cấu hình của chính nó; nó không gọi nhà cung cấp. now là đồng hồ, để bài thử đẩy
+// nó đi 90 ngày; giờ vào so với nó do PostgreSQL ghi, lệch vài giây không đáng kể trên thang ngày.
+func emergencyCheck(users *auth.Store, oidc bool, now func() time.Time) lease.Job {
 	return lease.Job{
 		Name: emergencyCheckName, Period: emergencyCheckEvery, Retry: emergencyCheckRetry,
 		Run: func(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
@@ -559,6 +564,19 @@ func emergencyCheck(users *auth.Store, now func() time.Time) lease.Job {
 				out.Problems = append(out.Problems, lease.Problem{Key: "emergency-untried:" + login, Text: fmt.Sprintf(
 					"tài khoản khẩn cấp %s đã hơn %d ngày chưa ai đăng nhập thử; thử một lần để biết nó còn vào được",
 					login, int(auth.EmergencyUntriedAfter/(24*time.Hour)))})
+			}
+			if oidc {
+				has, err := users.HasEmergency(ctx)
+				if err != nil {
+					return lease.Outcome{}, err
+				}
+				if !has {
+					out.Problems = append(out.Problems, lease.Problem{
+						Key: "emergency-missing", Urgent: true,
+						Text: "đăng nhập qua nhà cung cấp đang bật mà không có tài khoản khẩn cấp nào đang bật, nên nhà cung cấp chết " +
+							"là không ai vào được; tạo bằng siemctl user create -emergency <tên>",
+					})
+				}
 			}
 			return out, nil
 		},
