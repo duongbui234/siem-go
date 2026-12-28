@@ -725,6 +725,16 @@ func TestIngest_GeneratesBatchID(t *testing.T) {
 	}
 	// Lô bị từ chối không vào Kafka, nên không thể bị nhân đôi: không đếm.
 	d.do(t.Context(), call{body: "\n \n"})
+	// Số cho trang nguồn: mọi lô đã giao, và trong đó bao nhiêu lô không có mã; lấy rồi thì đếm lại từ đầu.
+	d.do(t.Context(), call{header: keyed("lo-1"), body: "b"})
+	d.do(t.Context(), call{auth: []string{"Bearer " + webToken}, header: keyed("lo-2"), body: "c"})
+	want := map[string]BatchCount{"bastion": {Batches: 2, Unnamed: 1}, "web-01": {Batches: 1}}
+	if got := d.m.batches.take(); !maps.Equal(got, want) {
+		t.Errorf("số lô = %v, muốn %v", got, want)
+	}
+	if got := d.m.batches.take(); len(got) != 0 {
+		t.Errorf("lấy lần hai = %v, muốn rỗng", got)
+	}
 	if n := counter(t, d.reg, "siem_ingest_batches_without_key_total", "bastion"); n != 1 {
 		t.Errorf("batches_without_key_total = %v, muốn 1", n)
 	}

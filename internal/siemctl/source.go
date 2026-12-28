@@ -144,11 +144,8 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 	switch cmd.verb {
 	case "create":
 		src := cmd.newSource()
-		err := audited(ctx, conn, env, "source.create", src.ID, func(tx pgx.Tx, e *audit.Entry) error {
-			e.Detail = map[string]any{
-				"parser": src.Parser, "timezone": src.Timezone, "storage_class": src.StorageClass,
-				"silent_after": durationText(src.SilentAfter),
-			}
+		err := audited(ctx, conn, env, source.ActionCreate, src.ID, func(tx pgx.Tx, e *audit.Entry) error {
+			e.Detail = source.CreateDetail(src)
 			return sourceStore(tx).CreateSource(ctx, src)
 		})
 		if err != nil {
@@ -157,8 +154,8 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 		_, _ = fmt.Fprintf(errOut, "source %s created\n", cmd.id)
 	case "update":
 		done := "updated"
-		err := audited(ctx, conn, env, "source.update", cmd.id, func(tx pgx.Tx, e *audit.Entry) error {
-			e.Detail = changeDetail(cmd.change)
+		err := audited(ctx, conn, env, source.ActionUpdate, cmd.id, func(tx pgx.Tx, e *audit.Entry) error {
+			e.Detail = source.ChangeDetail(cmd.change)
 			err := sourceStore(tx).UpdateSource(ctx, cmd.id, cmd.change)
 			if errors.Is(err, source.ErrUnchanged) {
 				done = "unchanged"
@@ -185,32 +182,6 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 // sourceStore trả Store trên db với mọi parser của binary. db là kết nối quản trị, hay giao dịch kiểm toán đang
 // mở trên nó.
 func sourceStore(db source.DB) *source.Store { return source.NewStore(db, normalize.ParserNames()) }
-
-// durationText viết một ngưỡng cho chi tiết kiểm toán; nil, tức không canh, thành nil (null trong JSON).
-func durationText(d *time.Duration) any {
-	if d == nil {
-		return nil
-	}
-	return d.String()
-}
-
-// changeDetail là chi tiết kiểm toán của `source update`: đúng các cờ người vận hành đã gõ và giá trị mới.
-func changeDetail(c source.Change) map[string]any {
-	detail := map[string]any{}
-	if c.Parser != nil {
-		detail["parser"] = *c.Parser
-	}
-	if c.Timezone != nil {
-		detail["timezone"] = *c.Timezone
-	}
-	if c.StorageClass != nil {
-		detail["storage_class"] = *c.StorageClass
-	}
-	if c.SilentAfter != nil {
-		detail["silent_after"] = durationText(*c.SilentAfter)
-	}
-	return detail
-}
 
 // confirmSources chạy `siemctl source confirm`: chấp nhận bảng hiện tại dù nó nhỏ hơn nhiều bản tiến
 // trình đang giữ, và nói rõ đang chấp nhận bao nhiêu dòng.

@@ -23,6 +23,9 @@
 {{- if $.CanExceptions}}
 <a href="/exceptions">Ngoại lệ</a>
 {{- end}}
+{{- if $.CanSources}}
+<a href="/sources">Nguồn</a>
+{{- end}}
 <a href="/me">{{.}}</a>
 <form method="post" action="/logout"><button type="submit">Đăng xuất</button></form>
 </nav>

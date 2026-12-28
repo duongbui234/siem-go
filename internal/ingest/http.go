@@ -252,9 +252,12 @@ func (d *httpDoor) publish(r *http.Request, rep reply, sum [32]byte, hold *publi
 
 	result := hold.Send(recs)
 	// Đếm sau khi đã giao: chỉ lô đã tới Kafka mới bị nhân đôi khi gửi lại.
+	count := BatchCount{Batches: 1}
 	if rep.keyless {
 		d.m.withoutKey.WithLabelValues(source).Inc()
+		count.Unnamed = 1
 	}
+	d.m.batches.add(source, count)
 	timeout := time.NewTimer(ackTimeout)
 	defer timeout.Stop()
 	// Không chọn theo d.stop: khi tắt, lô đã giao được chờ nốt trong hạn của nó.

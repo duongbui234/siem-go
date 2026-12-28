@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/reconcile"
 	"github.com/duongbui234/siem-go/internal/sink"
@@ -49,7 +52,16 @@ func newIngest(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ingest: %w", err)
 	}
-	return ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest"), d.Topics.IngestRaw, fill, dir, d.Logger, d.Metrics)
+	gateway, err := ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest"), d.Topics.IngestRaw, fill, dir, d.Logger, d.Metrics)
+	if err != nil {
+		return nil, err
+	}
+	// Một kết nối là đủ: chỉ vòng ghi số lô dùng. pgx nối lúc cần, nên PostgreSQL chết không chặn cổng nhận khởi động.
+	db, err := pgdb.NewPool(ctx, d.Config.Postgres.DSN, pgdb.MaxConns(1), pgdb.Dialer(d.PostgresDial))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("ingest: %w", err), gateway.Close(ctx))
+	}
+	return countedIngest{Gateway: gateway, db: db, log: d.Logger}, nil
 }
 
 // defaultTargets là bảng target mặc định. Bảng khai báo tường minh thay vì init() tự đăng ký
@@ -121,6 +133,15 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 			return api.EventStore{
 				Store: query.Store{Scanner: kept, Aggregator: kept.ForSearch(marks)}, Lookup: kept,
 				Progress: chquery.WithProgress, Close: client.Close,
+				// Trang nguồn đếm sự kiện hỏng bằng tài khoản của câu tìm, rồi api lọc theo phạm vi người xem.
+				SourceErrors: func(ctx context.Context, within time.Duration) (map[string]api.SourceErrorCount, error) {
+					counted, err := kept.SourceErrors(ctx, within)
+					out := make(map[string]api.SourceErrorCount, len(counted))
+					for id, c := range counted {
+						out[id] = api.SourceErrorCount(c)
+					}
+					return out, err
+				},
 				// Thử luật đọc như jobs đọc (cùng bằng chứng của nhóm), bằng tài khoản của câu tìm.
 				Backtest: detect.NewBacktester(kept, db).Run,
 			}, nil
@@ -135,12 +156,13 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		ListenAddr:   c.ListenAddr,
 		InstallKey:   d.Config.Install.Key,
 		LegacyToken:  c.Token != "",
+		Sources:      func(db *pgxpool.Pool) api.SourceStore { return sourceAdmin{db} },
 		// Trang web và REST là một target: cùng cổng, cùng pool, cùng một bảng đường (LLD 07 mục 3.2).
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), Searches: deps.Searches,
-				Rules: deps.Rules, Exceptions: deps.Exceptions, InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
+				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
 			})
 		},
 	}, d.Logger, d.Metrics)

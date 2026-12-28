@@ -31,6 +31,7 @@ func eventsHandler(t *testing.T, store *fakeAlerts, f *fakeSearches, who auth.Pr
 	t.Helper()
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
+		Sources:    noSources(),
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       sessions, Alerts: store, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: f,

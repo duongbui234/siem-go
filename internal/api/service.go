@@ -69,6 +69,8 @@ type Config struct {
 	// Bắt buộc: thiếu mật khẩu thì app để trống và api không khởi động (LLD 08 mục 3.2). Không được chờ kho trả lời.
 	// db là pool siem_api của target, để kho đọc được các giờ có bản trùng cho đường đếm nhanh.
 	Events func(report func(up bool), db *pgxpool.Pool) (EventStore, error)
+	// Sources dựng kho nguồn trên pool siem_api; nil thì không có đường /v1/sources và trang nguồn.
+	Sources func(db *pgxpool.Pool) SourceStore
 }
 
 // EventStore là kho sự kiện mà câu tìm đọc.
@@ -80,7 +82,9 @@ type EventStore struct {
 	Progress func(ctx context.Context, fn func(rows, total uint64)) context.Context
 	// Backtest thử một luật trên dữ liệu cũ; nil thì POST /v1/rules/{id}/test trả 500.
 	Backtest search.BacktestFunc
-	Close    func() error // đóng kết nối tới kho
+	// SourceErrors đếm sự kiện hỏng của từng nguồn cho trang nguồn; nil thì không hiện số đó.
+	SourceErrors SourceErrorsFunc
+	Close        func() error // đóng kết nối tới kho
 }
 
 // WebDeps là những gì target api đưa cho phần trang để dựng nó.
@@ -95,6 +99,8 @@ type WebDeps struct {
 	Exceptions *ExceptionDesk
 	// Searches là dịch vụ câu tìm mà target đang chạy, cùng một cái với REST.
 	Searches *search.Service
+	// Sources là bàn làm việc với nguồn, cùng một cái với REST; nil khi target không có kho nguồn.
+	Sources *SourceDesk
 }
 
 // validate kiểm cấu hình trong New, trước khi mở cổng hay kết nối nào. Gom mọi trường thiếu vào một
@@ -192,12 +198,17 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err != nil {
 		return nil, err
 	}
+	var sources *SourceDesk
+	if cfg.Sources != nil {
+		sources = NewSourceDesk(cfg.Sources(pool), events.SourceErrors, s.denials)
+	}
 	var web Web
 	if cfg.Web != nil {
 		deps := WebDeps{
 			DB: pool, Denials: s.denials, Metrics: reg, Log: log, Searches: s.searches,
 			Rules:      NewRuleDesk(NewRules(pool), s.searches, s.denials),
 			Exceptions: NewExceptionDesk(NewExceptions(pool), NewRules(pool), alert.NewStore(pool), s.denials),
+			Sources:    sources,
 		}
 		if web, err = cfg.Web(deps); err != nil {
 			return nil, fmt.Errorf("build the web pages: %w", err)
@@ -206,7 +217,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
 		Alerts: alert.NewStore(pool), Rules: NewRules(pool), Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
-		Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams,
+		Sources: sources, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams,
 	})
 	if err != nil {
 		return nil, err

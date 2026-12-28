@@ -1,0 +1,54 @@
+{{define "content" -}}
+{{- with .Done}}
+<p class="notice" role="status">{{.}}</p>
+{{- end}}
+{{- with .Notice}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+<p><a href="/sources">← Mọi nguồn</a></p>
+{{- if .Smoke}}
+<p class="notice">Đây là nguồn thử của chính siem-go; nó chỉ sửa được bằng siemctl.</p>
+{{- end}}
+<dl class="facts">
+{{- range .Facts}}
+<dt>{{.Label}}</dt>
+<dd>{{if .Bad}}<strong>{{.Value}}</strong>{{else}}{{.Value}}{{end}}{{with .Note}}<div class="asof">{{.}}</div>{{end}}</dd>
+{{- end}}
+</dl>
+<h2>Token và chứng chỉ</h2>
+{{- if .Identities}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Loại</th><th>Mã</th><th>Tạo lúc</th><th>Trạng thái</th>{{if .CanWrite}}<th></th>{{end}}</tr></thead>
+<tbody>
+{{- range .Identities}}
+<tr>
+<td>{{.Kind}}</td>
+<td><code>{{.ID}}</code></td>
+<td>{{.Created}}</td>
+<td>{{.Status}}</td>
+{{- if $.CanWrite}}
+<td>{{if .Revocable}}<form method="post" action="/sources/{{$.ID}}/tokens/{{.ID}}/revoke"><button type="submit">Thu hồi vĩnh viễn</button></form>{{end}}</td>
+{{- end}}
+</tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Chưa có.</p>
+{{- end}}
+{{- if and .CanWrite (not .Smoke)}}
+<form method="post" action="/sources/{{.ID}}/tokens">
+<input type="hidden" name="have" value="{{.Have}}">
+<p class="actions"><button type="submit">Cấp token mới</button> Token hiện một lần, ngay ở trang kế.</p>
+</form>
+{{- end}}
+{{- with .Form}}
+<h2>Cài đặt</h2>
+{{template "sourceform" .}}
+{{- end}}
+{{- if not .Smoke}}
+{{template "samples" .ID}}
+{{- end}}
+{{- end}}

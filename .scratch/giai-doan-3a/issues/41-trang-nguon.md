@@ -1,6 +1,6 @@
 # 41: Trang nguồn
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** web, api, source
 **Thiết kế:** mục 3A.6 (lát c) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0046](../../../docs/adr/0046-tai-khoan-rieng-cho-api.md). Chi tiết: [LLD 09](../../../docs/thiet-ke/09-vong-doi-luat.md) mục 3.10, 4
@@ -12,10 +12,10 @@
 
 **Kiểm nhanh:** tạo một nguồn ở `/sources`, gửi một dòng bằng token đó, thấy nó đổi sang "đang gửi"
 
-- [ ] Token hiện đúng một lần; tải lại trang thì không còn; phản hồi có `Cache-Control: no-store`; F-11 không thấy nó ở log hay kiểm toán
-- [ ] Lần gửi cuối, tỉ lệ `parse_error`, và "gửi không có mã lô" cho từng nguồn; nguồn ngoài phạm vi thì không thấy
-- [ ] Tạo, sửa nguồn, thu hồi token dùng chung hàm với `siemctl`, nên quy tắc và dòng kiểm toán giống nhau
-- [ ] Quyền mới của `siem_api` ở bảng nguồn và token đúng ADR-0046; `siem_app` vẫn chỉ đọc (T-05)
-- [ ] `TestWeb_EvilStrings_T04`, chạy được khi tắt JavaScript
-- [ ] "Gửi không có mã lô" đi qua `siem.source_stats` do `app` ghi (`ingest` không import `pgx`); giờ gửi cuối đọc `source_seen`
-- [ ] Thu hồi token là một chiều (trigger); T-05 trong mô hình đe doạ sửa theo
+- [x] Token hiện đúng một lần; tải lại trang thì không còn; phản hồi có `Cache-Control: no-store`; F-11 không thấy nó ở log hay kiểm toán
+- [x] Lần gửi cuối, tỉ lệ `parse_error`, và "gửi không có mã lô" cho từng nguồn; nguồn ngoài phạm vi thì không thấy
+- [x] Tạo, sửa nguồn, thu hồi token dùng chung hàm với `siemctl`, nên quy tắc và dòng kiểm toán giống nhau
+- [x] Quyền mới của `siem_api` ở bảng nguồn và token đúng ADR-0046; `siem_app` vẫn chỉ đọc (T-05)
+- [x] `TestWeb_EvilStrings_T04`, chạy được khi tắt JavaScript
+- [x] "Gửi không có mã lô" đi qua `siem.source_stats` do `app` ghi (`ingest` không import `pgx`); giờ gửi cuối đọc `source_seen`
+- [x] Thu hồi token là một chiều (trigger); T-05 trong mô hình đe doạ sửa theo

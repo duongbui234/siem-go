@@ -1,0 +1,280 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/duongbui234/siem-go/internal/contract"
+	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+)
+
+// Bàn làm việc với nguồn (LLD 09 mục 3.10). REST (sources.go) và trang của gói web cùng đi qua đây. Quyền theo đường
+// (sources.read, sources.write) do bảng Route kiểm; ở đây là phạm vi nguồn: đọc chỉ thấy nguồn của mình, ghi đòi mọi
+// nguồn.
+//
+// Gói này không import gói source: nó khai SourceStore, app cài trên source.Store, cùng hàm mà siemctl gọi.
+
+// SourceErrorsWithin là quãng mà số sự kiện hỏng của một nguồn nhìn lại.
+const SourceErrorsWithin = 24 * time.Hour
+
+// Tên các việc trên nguồn trong kiểm toán. app ghi dòng bằng tên của gói source; bài ở app so hai bên.
+const (
+	ActionSourceCreate = "source.create"
+	ActionSourceUpdate = "source.update"
+	ActionTokenCreate  = "token.create"
+	ActionTokenRevoke  = "token.revoke"
+)
+
+// Lỗi mà SourceStore trả cho những tình huống người dùng gây ra được.
+var (
+	ErrNoSource     = errors.New("no such source")
+	ErrNoIdentity   = errors.New("no such token of this source")
+	ErrSourceExists = errors.New("a source with this name already exists")
+	// ErrSourceStale: số danh tính không còn như lúc form được mở, tức form đã được gửi rồi hay người khác vừa cấp.
+	ErrSourceStale = errors.New("a token was created meanwhile")
+	ErrSourceLimit = errors.New("the limit of sources or tokens is reached")
+)
+
+// SourceError là một giá trị bị kho từ chối; Msg là câu tiếng Anh cho người dùng.
+type SourceError struct{ Field, Msg string }
+
+// Error cài error.
+func (e *SourceError) Error() string { return e.Field + ": " + e.Msg }
+
+// SourceSettings là phần người dùng đặt được của một nguồn.
+type SourceSettings struct {
+	ID           string
+	Parser       string
+	Timezone     string
+	StorageClass int
+	SilentAfter  time.Duration // 0 là không canh im lặng
+}
+
+// SourceIdentity là một token hay chứng chỉ của nguồn, gọi bằng mã ngắn. Kho không giữ token nên không có gì để lộ.
+type SourceIdentity struct {
+	Kind      string     `json:"kind"` // "token" hay "cert"
+	ID        string     `json:"id"`
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+}
+
+// SourceRecord là một nguồn như kho giữ, kèm những gì đã đếm được về nó.
+type SourceRecord struct {
+	SourceSettings
+	CreatedAt  time.Time
+	Identities []SourceIdentity
+	LastSeen   *time.Time // giờ nhận của log mới nhất đã vào kho, chậm tối đa một nhịp của jobs; nil là chưa gửi
+	// Batches và Unnamed là số lô HTTP bảy ngày gần nhất, và trong đó bao nhiêu lô không có Idempotency-Key.
+	Batches, Unnamed int64
+}
+
+// SourceOptions là những giá trị một form tạo nguồn được chọn.
+type SourceOptions struct {
+	Parsers            []string
+	Classes            map[int]int // lớp thời hạn → số ngày giữ
+	DefaultSilentAfter time.Duration
+}
+
+// SourceStore là kho nguồn mà bàn làm việc quản. Mọi việc ghi để lại dòng kiểm toán mang tên by trong cùng giao dịch,
+// giống siemctl. Dùng đồng thời được.
+type SourceStore interface {
+	Options(ctx context.Context) (SourceOptions, error)
+	Sources(ctx context.Context) ([]SourceRecord, error) // mọi nguồn, theo tên
+	Create(ctx context.Context, by Caller, in SourceSettings) error
+	// Update ghi những trường của in khác was; trường người dùng không đụng tới giữ giá trị đang có trong kho.
+	Update(ctx context.Context, by Caller, was, in SourceSettings) error
+	// CreateToken cấp một token cho nguồn khi nguồn đang có đúng have danh tính. Lỗi pgdb.ErrCommitUnknown đi kèm
+	// token: không biết đã ghi hay chưa, và nếu đã ghi mà không hiện thì không ai lấy lại được nó.
+	CreateToken(ctx context.Context, by Caller, sourceID string, have int) (token, id string, err error)
+	RevokeToken(ctx context.Context, by Caller, sourceID, id string) error
+}
+
+// SourceErrorCount là số sự kiện và số sự kiện hỏng của một nguồn trong SourceErrorsWithin.
+type SourceErrorCount struct {
+	Events, Broken uint64
+	Kind           string // loại hỏng hay gặp nhất; rỗng khi không có cái nào hỏng
+}
+
+// SourceErrorsFunc đếm sự kiện hỏng của mọi nguồn trong quãng within; nguồn không có sự kiện nào thì vắng mặt.
+type SourceErrorsFunc func(ctx context.Context, within time.Duration) (map[string]SourceErrorCount, error)
+
+// SourceInfo là một nguồn trong phản hồi và trên trang. Thêm trường JSON được, đổi hay bỏ trường thì sang /v2.
+type SourceInfo struct {
+	ID           string           `json:"id"`
+	Parser       string           `json:"parser"`
+	Timezone     string           `json:"timezone"`
+	StorageClass int              `json:"storage_class"`
+	SilentAfter  string           `json:"silent_after,omitempty"` // vắng là không canh
+	CreatedAt    time.Time        `json:"created_at"`
+	Identities   []SourceIdentity `json:"identities"`
+	LastSeen     *time.Time       `json:"last_seen,omitempty"`
+	Batches      int64            `json:"batches_7d"`
+	Unnamed      int64            `json:"unnamed_batches_7d"`
+	// Errors vắng khi không hỏi được kho sự kiện.
+	Errors *SourceErrorInfo `json:"errors_24h,omitempty"`
+
+	Silent time.Duration `json:"-"` // SilentAfter dạng số, cho trang
+}
+
+// SourceErrorInfo là số sự kiện hỏng trong phản hồi.
+type SourceErrorInfo struct {
+	Events uint64 `json:"events"`
+	Broken uint64 `json:"broken"`
+	Kind   string `json:"kind,omitempty"`
+}
+
+// SourceDesk làm các việc trên nguồn. Không giữ trạng thái nên dùng đồng thời được khi các phụ thuộc dùng đồng thời
+// được. Mọi lỗi trả về là *Refused.
+type SourceDesk struct {
+	store   SourceStore
+	errors  SourceErrorsFunc // nil: không đếm sự kiện hỏng
+	denials Denials
+}
+
+// NewSourceDesk trả bàn làm việc trên store. errs nil thì không hiện số sự kiện hỏng.
+func NewSourceDesk(store SourceStore, errs SourceErrorsFunc, denials Denials) *SourceDesk {
+	return &SourceDesk{store: store, errors: errs, denials: denials}
+}
+
+// Options trả những giá trị form tạo nguồn được chọn.
+func (d *SourceDesk) Options(ctx context.Context) (SourceOptions, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	out, err := d.store.Options(ctx)
+	if err != nil {
+		return SourceOptions{}, refused(storeFailure(err))
+	}
+	return out, nil
+}
+
+// List trả các nguồn trong phạm vi của by, theo tên. Kho sự kiện không trả lời thì danh sách vẫn ra, chỉ thiếu số hỏng:
+// lúc kho hỏng chính là lúc người ta cần mở trang này.
+func (d *SourceDesk) List(ctx context.Context, by Caller) ([]SourceInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	records, err := d.store.Sources(ctx)
+	if err != nil {
+		return nil, refused(storeFailure(err))
+	}
+	records = slices.DeleteFunc(slices.Clone(records), func(r SourceRecord) bool { return !by.Scope.Covers([]string{r.ID}) })
+	var broken map[string]SourceErrorCount
+	if d.errors != nil && len(records) > 0 {
+		// Lỗi ở đây đã được kho sự kiện đếm và báo lên /readyz; trang nói "không đếm được".
+		if broken, err = d.errors(ctx, SourceErrorsWithin); err != nil {
+			broken = nil
+		} else if broken == nil {
+			broken = map[string]SourceErrorCount{}
+		}
+	}
+	out := make([]SourceInfo, len(records))
+	for i, r := range records {
+		out[i] = SourceInfo{
+			ID: r.ID, Parser: r.Parser, Timezone: r.Timezone, StorageClass: r.StorageClass, CreatedAt: r.CreatedAt.UTC(),
+			Identities: append([]SourceIdentity{}, r.Identities...), LastSeen: r.LastSeen, Batches: r.Batches, Unnamed: r.Unnamed,
+			Silent: r.SilentAfter,
+		}
+		if r.SilentAfter > 0 {
+			out[i].SilentAfter = r.SilentAfter.String()
+		}
+		if broken != nil {
+			b := broken[r.ID]
+			out[i].Errors = &SourceErrorInfo{Events: b.Events, Broken: b.Broken, Kind: b.Kind}
+		}
+	}
+	return out, nil
+}
+
+// Get trả nguồn id. Không có, hay ngoài phạm vi của by, đều là 404: không lộ là có nguồn đó.
+func (d *SourceDesk) Get(ctx context.Context, by Caller, id string) (SourceInfo, error) {
+	list, err := d.List(ctx, by)
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	i := slices.IndexFunc(list, func(s SourceInfo) bool { return s.ID == id })
+	if i < 0 {
+		return SourceInfo{}, refused(sourceProblem(ErrNoSource))
+	}
+	return list[i], nil
+}
+
+// Create tạo một nguồn. in.Timezone rỗng là UTC.
+func (d *SourceDesk) Create(ctx context.Context, by Caller, in SourceSettings) error {
+	if in.Timezone == "" {
+		in.Timezone = "UTC"
+	}
+	return d.write(ctx, by, ActionSourceCreate, in.ID, func(ctx context.Context) error { return d.store.Create(ctx, by, in) })
+}
+
+// Update sửa nguồn in.ID: was là giá trị form đã hiện cho người dùng, in là giá trị họ gửi.
+func (d *SourceDesk) Update(ctx context.Context, by Caller, was, in SourceSettings) error {
+	return d.write(ctx, by, ActionSourceUpdate, in.ID, func(ctx context.Context) error {
+		return d.store.Update(ctx, by, was, in)
+	})
+}
+
+// CreateToken cấp một token cho nguồn id đang có đúng have danh tính, và trả nó đúng một lần. token khác rỗng kèm lỗi
+// nghĩa là không biết đã ghi hay chưa.
+func (d *SourceDesk) CreateToken(ctx context.Context, by Caller, id string, have int) (token, short string, err error) {
+	err = d.write(ctx, by, ActionTokenCreate, id, func(ctx context.Context) error {
+		token, short, err = d.store.CreateToken(ctx, by, id, have)
+		return err
+	})
+	if err != nil {
+		if refusal, ok := errors.AsType[*Refused](err); !ok || !errors.Is(refusal.problem.cause, pgdb.ErrCommitUnknown) {
+			token, short = "", ""
+		}
+	}
+	return token, short, err
+}
+
+// RevokeToken thu hồi token có mã ngắn short của nguồn id; thu hồi lần nữa không đổi gì.
+func (d *SourceDesk) RevokeToken(ctx context.Context, by Caller, id, short string) error {
+	return d.write(ctx, by, ActionTokenRevoke, id, func(ctx context.Context) error {
+		return d.store.RevokeToken(ctx, by, id, short)
+	})
+}
+
+// write chạy một việc ghi: đòi by xem được mọi nguồn, đặt hạn, và đổi lỗi của kho thành lời từ chối.
+func (d *SourceDesk) write(ctx context.Context, by Caller, action, id string, fn func(context.Context) error) error {
+	if !by.Scope.All() {
+		return (&RuleDesk{denials: d.denials}).forbid(ctx, by, action, id,
+			"Changing sources and tokens needs access to every source")
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	if err := fn(ctx); err != nil {
+		return refused(sourceProblem(err))
+	}
+	return nil
+}
+
+// sourceProblem đổi lỗi của kho nguồn thành phản hồi.
+func sourceProblem(err error) *apiError {
+	var bad *SourceError
+	// missing và conflict dựng 404 và 409 của nguồn.
+	missing := func(title string) *apiError {
+		return &apiError{status: http.StatusNotFound, kind: contract.ProblemNotFound, title: title}
+	}
+	// cause đi kèm để trang hỏi được errors.Is, ví dụ form cấp token đã gửi rồi; chỉ 5xx mới ghi nó vào log.
+	conflict := func() *apiError {
+		return &apiError{
+			status: http.StatusConflict, kind: contract.ProblemConflict, title: "Nothing was changed", detail: err.Error(), cause: err,
+		}
+	}
+	switch {
+	case errors.As(err, &bad):
+		return badParameter(bad.Error())
+	case errors.Is(err, ErrNoSource):
+		return missing("No such source")
+	case errors.Is(err, ErrNoIdentity):
+		return missing("No such token")
+	case errors.Is(err, ErrSourceExists), errors.Is(err, ErrSourceStale), errors.Is(err, ErrSourceLimit):
+		return conflict()
+	case errors.Is(err, pgdb.ErrCommitUnknown):
+		return unavailable(err)
+	}
+	return storeFailure(err)
+}

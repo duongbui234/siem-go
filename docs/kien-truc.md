@@ -144,8 +144,8 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | Gói          | Việc                                                                                                              | Trạng thái |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ | ------------ |
 | `ids`       | Định danh tất định: `event_id`, khoá cảnh báo, token khối ghi                                           | có          |
-| `ingest`    | Cửa nhận HTTP và syslog, hạn mức, ghi Kafka                                                                   | có          |
-| `source`    | Nguồn, token, chứng chỉ trong PostgreSQL; đọc cả bảng cho bản chụp                                  | có          |
+| `ingest`    | Cửa nhận HTTP và syslog, hạn mức, ghi Kafka; đếm lô theo nguồn trong bộ nhớ                                   | có          |
+| `source`    | Nguồn, token, chứng chỉ trong PostgreSQL; đọc cả bảng cho bản chụp; số lô theo ngày; tên việc và chi tiết kiểm toán của nguồn | có          |
 | `snapshot`  | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | có          |
 | `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O; dựng cả tín hiệu (Detection Finding)         | có          |
 | `retention` | Quy tắc hạn giữ log: sự kiện hết hạn lúc nào, kho có giữ đúng số ngày đã khai không. Không I/O | có          |
@@ -154,7 +154,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
 | `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật làm hạt giống, cửa sổ bị chạm, quyền chạy, mốc, tín hiệu, sức khoẻ của luật | có          |
 | `alert`     | Cảnh báo: khoá, thời gian nguội, upsert, trạng thái (đã nhận mà thêm nguồn thì về "mới")                  | có          |
-| `api`       | REST: xác thực, định tuyến, con trỏ phân trang, và `RuleDesk`, `ExceptionDesk`: mọi việc trên luật và ngoại lệ mà REST và trang cùng dùng                                                              | có          |
+| `api`       | REST: xác thực, định tuyến, con trỏ phân trang, và `RuleDesk`, `ExceptionDesk`, `SourceDesk`: mọi việc trên luật, ngoại lệ và nguồn mà REST và trang cùng dùng; khai `SourceStore` để không import `source` | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |
 | `archive`   | Xuất Parquet đã mã hoá, bản kê                                                                                 | có          |
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
@@ -170,13 +170,13 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |
 | `auth`      | Người dùng, vai trò, mật khẩu, phiên đăng nhập; OIDC, MFA thêm ở đợt 4                                  | có |
 | `audit`     | Bản ghi kiểm toán chỉ thêm, móc chuỗi băm; mọi thao tác đổi dữ liệu ghi một dòng cùng giao dịch; lần bị từ chối được ghi có trần | có |
-| `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST: trang cảnh báo, sự kiện, tìm kiếm, luật và ngoại lệ | có          |
+| `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST: trang cảnh báo, sự kiện, tìm kiếm, luật, ngoại lệ và nguồn | có          |
 | `casework`  | Vụ việc                                                                                                          | mới (06)    |
 | `connector` | Kéo log từ dịch vụ đám mây, có mốc bền và quyền chạy | mới (06) |
 | `report` | Báo cáo PDF và CSV theo lịch | mới (06) |
 | `parsergen` | Sinh nháp parser YAML từ dòng chưa hiểu, không cần AI | mới (06) |
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
-| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị                                                           | có          |
+| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, ghi số lô của `ingest` | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
 | `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, trợ giúp test | có          |
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |

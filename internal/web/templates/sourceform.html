@@ -1,0 +1,30 @@
+{{define "sourceform" -}}
+<form class="editor" method="post" action="{{.Action}}">
+{{- if .Create}}
+<label for="id">Tên nguồn (2 tới 32 ký tự a-z, 0-9 và dấu -)</label>
+<input id="id" type="text" name="id" value="{{.ID}}" autocomplete="off" required>
+{{- else}}
+<input type="hidden" name="was_parser" value="{{.WasParser}}">
+<input type="hidden" name="was_timezone" value="{{.WasTimezone}}">
+<input type="hidden" name="was_class" value="{{.WasClass}}">
+<input type="hidden" name="was_silent_after" value="{{.WasSilent}}">
+{{- end}}
+<label for="parser">Parser</label>
+<select id="parser" name="parser" required>
+{{- range .Parsers}}
+<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
+{{- end}}
+</select>
+<label for="timezone">Múi giờ của dòng log không ghi múi</label>
+<input id="timezone" type="text" name="timezone" value="{{.Timezone}}">
+<label for="class">Lớp thời hạn</label>
+<select id="class" name="class">
+{{- range .Classes}}
+<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
+{{- end}}
+</select>
+<label for="silent_after">Báo khi im quá (như 8m hay 38h; để trống là không canh)</label>
+<input id="silent_after" type="text" name="silent_after" value="{{.SilentAfter}}">
+<p class="actions"><button type="submit">{{if .Create}}Tạo nguồn{{else}}Lưu{{end}}</button></p>
+</form>
+{{- end}}

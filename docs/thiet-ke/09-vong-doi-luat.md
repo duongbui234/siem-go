@@ -366,14 +366,16 @@ Quyền mới, theo bảng ở kế hoạch 3A.1. Vai trò tự tạo giữ danh
 | `POST /v1/rules/{id}/test` | `rules.draft` và `events.search` | |
 | `GET /v1/exceptions` | `rules.read`, **mọi nguồn** | điều kiện có thể chứa giá trị từ log |
 | `POST`, `DELETE /v1/exceptions` | `exceptions.write`, mọi nguồn | `DELETE` là tắt |
-| `GET`, `POST /v1/sources`, thu hồi token | `sources.read`, `sources.write` | |
+| `GET /v1/sources` | `sources.read` | chỉ nguồn trong phạm vi người gọi |
+| `POST /v1/sources` | `sources.write`, mọi nguồn | `silent_after` vắng là ngưỡng mặc định, `""` là không canh |
+| `DELETE /v1/sources/{id}/tokens/{token}` | `sources.write`, mọi nguồn | thu hồi; **không có đường REST cấp token** |
 | người, vai trò, khoá của người khác | `users.write` | |
 | khoá của chính mình | `apikeys.own`, chỉ bằng phiên trình duyệt | khoá API không tạo được khoá |
 | kênh, tin đã gửi | `notify.write` | |
 
-**Một bàn làm việc cho hai cửa.** REST và trang đều gọi `api.RuleDesk` (`internal/api/ruledesk.go`) và `api.ExceptionDesk` (`internal/api/exceptiondesk.go`). Ở đó có phần quyền phụ thuộc nội dung (chế độ trong tệp mới, chế độ của luật đang sửa, `events.search` khi thử), dòng kiểm toán khi từ chối, trần 64 KiB và byte NUL, hai lời nhắc, và việc đổi lỗi của kho thành mã HTTP, nên hai cửa không lệch nhau được. Gói `web` không import `detect`, nên kiểu trả về là kiểu của `api`.
+**Một bàn làm việc cho hai cửa.** REST và trang đều gọi `api.RuleDesk` (`internal/api/ruledesk.go`), `api.ExceptionDesk` (`internal/api/exceptiondesk.go`) và `api.SourceDesk` (`internal/api/sourcedesk.go`). Ở đó có phần quyền phụ thuộc nội dung (chế độ trong tệp mới, chế độ của luật đang sửa, `events.search` khi thử), dòng kiểm toán khi từ chối, trần 64 KiB và byte NUL, hai lời nhắc, và việc đổi lỗi của kho thành mã HTTP, nên hai cửa không lệch nhau được. Gói `web` không import `detect` hay `source`, nên kiểu trả về là kiểu của `api`. `api` cũng không import `source`: nó khai `SourceStore`, `app` cài trên `source.Store` (cùng hàm mà `siemctl` gọi, cùng tên việc và chi tiết kiểm toán).
 
-`rules.publish` và `exceptions.write` chỉ có tác dụng khi vai trò xem được mọi nguồn (G3A-5). Người chỉ xem vài nguồn vẫn viết nháp và thử, trong phạm vi của họ. Thiếu quyền là 403 kèm dòng kiểm toán. Tên việc trong kiểm toán: `rule.create`, `rule.update`, `rule.mode`, `exception.create`, `exception.disable`, `source.create`, `source.update`, `token.create`, `token.revoke`, `user.create`, `user.update`, `role.create`, `role.update`, `apikey.create`, `apikey.revoke`, `channel.create`, `channel.update`, `channel.test`. Dòng của luật mang số phiên bản cũ và mới.
+`rules.publish`, `exceptions.write` và `sources.write` chỉ có tác dụng khi vai trò xem được mọi nguồn (G3A-5). Người chỉ xem vài nguồn vẫn viết nháp và thử, trong phạm vi của họ. Thiếu quyền là 403 kèm dòng kiểm toán. Tên việc trong kiểm toán: `rule.create`, `rule.update`, `rule.mode`, `exception.create`, `exception.disable`, `source.create`, `source.update`, `token.create`, `token.revoke`, `user.create`, `user.update`, `role.create`, `role.update`, `apikey.create`, `apikey.revoke`, `channel.create`, `channel.update`, `channel.test`. Dòng của luật mang số phiên bản cũ và mới.
 
 ### 3.10 Các trang (ticket 39 tới 44)
 
@@ -422,9 +424,33 @@ cảnh báo do-mat-khau, thực thể src_endpoint.ip=45.9.1.2
 - Xem trước chạy trên **cảnh báo** 7 ngày qua (tối đa 1.000, chạm trần thì nói "ít nhất"), không trên sự kiện. Điều kiện nhắc trường cảnh báo không giữ (luật khớp từng sự kiện) thì trang nói không xem trước được.
 - Hạn gõ bằng số ngày, 1–365, điền sẵn 30.
 
+**Trang nguồn (ticket 41).**
+
+| Đường | Quyền của đường | Ghi chú |
+|---|---|---|
+| `GET /sources`, `/sources/{id}` | `sources.read` | nguồn ngoài phạm vi là 404; form chỉ hiện cho người được ghi |
+| `POST /sources` | `sources.write`, mọi nguồn | tạo rồi 303 tới trang của nguồn |
+| `POST /sources/{id}` | `sources.write`, mọi nguồn | chỉ ghi trường khác giá trị lúc mở trang (`was_*`) |
+| `POST /sources/{id}/tokens` | `sources.write`, mọi nguồn | trả **200 kèm token**, không chuyển hướng |
+| `POST /sources/{id}/tokens/{token}/revoke` | `sources.write`, mọi nguồn | một chiều |
+
+```text
+POST /sources/web-1/tokens  have=0
+  → app: trong một giao dịch: thêm danh tính, đếm lại = 1 = have+1, ghi kiểm toán → 200, token trong <pre>, no-store
+tải lại trang (trình duyệt gửi lại have=0)
+  → đếm lại = 2 ≠ 1 → lui cả giao dịch → 409 "form này đã gửi rồi", không token nào được cấp
+```
+
+- **Token chỉ ở trong một phản hồi.** Chuyển hướng thì token phải nằm trong địa chỉ, cookie hay bộ nhớ của một bản; cả ba đều tệ hơn. `have` giữ cho tải lại trang không cấp thêm, không cần nhớ gì ở máy chủ, nên chạy được sau bộ cân bằng tải.
+- **Không biết đã ghi hay chưa** (`ErrCommitUnknown`): vẫn hiện token, mã 503, kèm mã ngắn để người dùng tự kiểm; giấu đi mà đã ghi thì token không bao giờ lấy lại được.
+- Trạng thái: còn danh tính dùng được và log cuối trong 8 phút là "đang gửi"; quá ngưỡng im của nguồn là "im, quá ngưỡng"; còn lại "không im quá ngưỡng". Giờ log cuối đọc `source_seen`, `jobs` ghi mỗi phút.
+- Sự kiện đọc không ra 24 giờ: đọc kho bằng `siem_search` trong phạm vi người xem; kho không trả lời thì trang vẫn mở, ô ghi "không đếm được".
+- "Gửi không có mã lô": `ingest` đếm theo nguồn trong bộ nhớ, `app` cộng vào `siem.source_stats` mỗi 60 giây (`ingest` không import `pgx`); chết thì mất tối đa 60 giây số đếm hiển thị.
+- Chứng chỉ chỉ xem; thêm và thu hồi bằng `siemctl source cert`. Nguồn `smoke` chỉ xem.
+- Trang kèm mẫu `curl`, Vector và syslog TLS; máy chủ không biết địa chỉ công khai của cửa nhận nên mẫu để chỗ trống `MAY-SIEM-GO`.
+
 **Các trang còn lại.**
 
-- **`/sources`:** tạo bằng đúng hàm của `siemctl`; token hiện một lần, `Cache-Control: no-store`, không vào log hay kiểm toán; mẫu cấu hình Vector, `curl`, syslog TLS. Lần gửi cuối đọc `source_seen`; tỉ lệ `parse_error` 24 giờ đọc kho bằng `siem_search` trong phạm vi của người xem. "Gửi không có mã lô": `ingest` đếm theo nguồn trong bộ nhớ, `app` cộng vào `siem.source_stats` mỗi 60 giây (`ingest` không import `pgx`); chết thì mất tối đa 60 giây số đếm hiển thị.
 - **`/health`:** chỉ đọc PostgreSQL: `health_issues`, `job_state.detail` (hàng đợi, đĩa, đối soát), `source_gaps`, `rule_state`, `rule_gaps`. Mục chưa có số ghi "chưa có dữ liệu". Kiểu một máy ghi "bản cài này không chịu được mất máy". Người bị giới hạn nguồn chỉ thấy dòng theo nguồn của mình.
 - **`/admin`, `/me`:** không cấp quyền hay phạm vi mình không có; chỉ `admin` gán `admin`; quản trị viên cuối không khoá, không hạ (409). **Mật khẩu đầu tiên:** máy chủ sinh 20 ký tự, hiện một lần, `must_change_password`, hết hạn sau 72 giờ; người còn cờ đó chỉ mở được trang đổi mật khẩu và đăng xuất. Đổi xong thì người tạo không còn biết mật khẩu. Người thường tạo khoá API cho mình ở `/me`, quyền không vượt quyền của mình. Trang kiểm toán cần `audit.read`, lọc theo người, việc, giờ; chuỗi gãy thì có dải đỏ.
 - **Kênh:** thêm loại `teams`, địa chỉ là webhook của Workflows; cả địa chỉ là bí mật (chỉ hiện tên máy). Đổi địa chỉ phải nhập lại bí mật. Bộ chặn địa chỉ nội bộ của 2.8 áp như cũ (T-37). Định dạng tin lấy theo tài liệu công khai của Microsoft lúc làm ticket 44, thử bằng máy chủ giả; tài liệu ghi rõ chưa thử với Teams thật.
@@ -536,7 +562,7 @@ GRANT INSERT ON siem.api_keys TO siem_api;
 GRANT UPDATE (revoked_at) ON siem.api_keys TO siem_api;
 
 GRANT SELECT, INSERT ON siem.sources, siem.source_identities TO siem_api;
-GRANT UPDATE (parser, timezone, storage_class) ON siem.sources TO siem_api;
+GRANT UPDATE (parser, timezone, storage_class, silent_after) ON siem.sources TO siem_api;
 GRANT UPDATE (revoked_at) ON siem.source_identities TO siem_api;
 GRANT SELECT ON siem.storage_classes, siem.config_versions TO siem_api;
 GRANT UPDATE (version) ON siem.config_versions TO siem_api;
@@ -666,3 +692,6 @@ Người viết tự chọn các chỗ sau; không chỗ nào yếu hơn điều
 5. Sau khi nâng bản cài hằng ngày phải gửi `do-mat-khau` bản 2 một lần (ticket 45).
 6. Danh sách ngoại lệ chỉ người xem được mọi nguồn mới thấy.
 7. Giá trị đã bị cắt trên cảnh báo thì điều kiện điền sẵn so phần đầu, rộng hơn đúng thực thể đó; trang nói trước khi lưu. Chọn khác là không điền sẵn.
+8. `sources.write` đòi xem mọi nguồn, như `rules.publish`: người chỉ xem vài nguồn mà cấp được token thì gửi được log giả vào nguồn họ không thấy.
+9. Nhãn "danh tính yếu" ở trang nguồn (kế hoạch 3A.6c) làm cùng nguồn nhận theo địa chỉ của 3B: bản này chưa có loại nguồn nào như vậy.
+10. Cấp token không có đường REST: token chỉ hiện cho người, một lần. Kịch bản thì dùng `siemctl token create`.

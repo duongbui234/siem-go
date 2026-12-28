@@ -111,6 +111,7 @@ func webHandler(t *testing.T, store *fakeAlerts, triage *fakeTriage, history *fa
 	t.Helper()
 	f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
+		Sources:    noSources(),
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: store, Triage: triage, History: history, Searches: &fakeSearches{}, InstallID: install, Metrics: prometheus.NewRegistry(),
@@ -415,7 +416,9 @@ func wantInert(t *testing.T, doc, plain *html.Node, body string) {
 	}
 	for n := range doc.Descendants() {
 		for _, a := range n.Attr {
-			if strings.HasPrefix(a.Key, "on") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(a.Val)), "javascript:") {
+			// javascript: chỉ chạy được ở thuộc tính trình duyệt đi theo như địa chỉ; ở value của ô nhập nó là chữ.
+			address := slices.Contains([]string{"href", "src", "action", "formaction", "data", "poster", "background"}, a.Key)
+			if strings.HasPrefix(a.Key, "on") || address && strings.HasPrefix(strings.ToLower(strings.TrimSpace(a.Val)), "javascript:") {
 				t.Errorf("<%s %s=%q>", n.Data, a.Key, a.Val)
 			}
 		}

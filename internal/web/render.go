@@ -28,6 +28,7 @@ type pages struct {
 	alert, alerts, event, help, login, me, message, search, result *template.Template
 	rules, rule, newRule, ruleTest                                 *template.Template
 	exceptions, newException                                       *template.Template
+	sources, source, token                                         *template.Template
 }
 
 // view là dữ liệu của khung chung.
@@ -51,6 +52,9 @@ func (v view) CanRules() bool { return v.Who.Allows(auth.RulesRead) }
 // trị từ log.
 func (v view) CanExceptions() bool { return v.Who.Allows(auth.RulesRead) && v.Who.Scope.All() }
 
+// CanSources cho biết thanh đầu có mục nguồn không, cùng lý do như CanSearch.
+func (v view) CanSources() bool { return v.Who.Allows(auth.SourcesRead) }
+
 // parsePages phân tích mọi mẫu lúc khởi động. missingkey=error để một tên viết sai thành lỗi thấy được thay vì một
 // chỗ trống trong trang.
 func parsePages() (pages, error) {
@@ -60,6 +64,7 @@ func parsePages() (pages, error) {
 		"message": &p.message, "search": &p.search, "result": &p.result, "help": &p.help,
 		"rules": &p.rules, "rule": &p.rule, "newrule": &p.newRule, "ruletest": &p.ruleTest,
 		"exceptions": &p.exceptions, "newexception": &p.newException,
+		"sources": &p.sources, "source": &p.source, "token": &p.token,
 	} {
 		parts := []string{"templates/layout.html", "templates/" + name + ".html"}
 		if name == "search" || name == "result" {
@@ -67,6 +72,12 @@ func parsePages() (pages, error) {
 		}
 		if name == "rule" || name == "newrule" {
 			parts = append(parts, "templates/ruleeditor.html") // ô sửa YAML và danh sách chỗ sai
+		}
+		if name == "sources" || name == "source" {
+			parts = append(parts, "templates/sourceform.html") // tạo và sửa dùng chung một form
+		}
+		if name == "source" || name == "token" {
+			parts = append(parts, "templates/sourcesamples.html") // mẫu gửi log
 		}
 		t, err := template.New(name).Option("missingkey=error").ParseFS(files, parts...)
 		if err != nil {

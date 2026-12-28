@@ -1,0 +1,30 @@
+{{define "content" -}}
+{{- with .Notice}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{- if .Rows}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Nguồn</th><th>Parser</th><th>Trạng thái</th><th>Log cuối</th><th>Đọc không ra (24 giờ)</th><th>Không có mã lô (7 ngày)</th></tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr>
+<td><a href="/sources/{{.ID}}">{{.ID}}</a></td>
+<td>{{.Parser}}</td>
+<td>{{if .Bad}}<strong>{{.Status}}</strong>{{else}}{{.Status}}{{end}}</td>
+<td>{{.LastSeen}}</td>
+<td>{{.Errors}}</td>
+<td>{{.Unnamed}}</td>
+</tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Chưa có nguồn nào bạn xem được.</p>
+{{- end}}
+{{- with .Form}}
+<h2>Thêm nguồn</h2>
+{{template "sourceform" .}}
+{{- end}}
+{{- end}}

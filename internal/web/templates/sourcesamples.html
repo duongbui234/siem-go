@@ -1,0 +1,26 @@
+{{define "samples" -}}
+<h2>Gửi log vào</h2>
+<p>Thay <code>MAY-SIEM-GO</code> bằng tên hay địa chỉ máy chạy siem-go; <code>ca.crt</code> là chứng chỉ CA đã ký cho cửa nhận. Cổng dưới đây là cổng mặc định.</p>
+<h3>curl</h3>
+<pre class="copy">read -rs SIEM_TOKEN   # dán token rồi bấm Enter, để nó không vào lịch sử shell
+printf '%s\n' 'một dòng log thử' | curl --cacert ca.crt \
+  -H "Authorization: Bearer $SIEM_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
+  --data-binary @- https://MAY-SIEM-GO:8444/ingest</pre>
+<p>Gửi lại một lô bị lỗi thì giữ nguyên Idempotency-Key và nội dung.</p>
+<h3>Vector</h3>
+<pre class="copy">sinks:
+  siem:
+    type: http
+    inputs: [TEN-NGUON-DOC]
+    uri: https://MAY-SIEM-GO:8444/ingest
+    method: post
+    auth: {strategy: bearer, token: "${SIEM_TOKEN}"}
+    tls: {ca_file: /etc/vector/ca.crt}
+    encoding: {codec: json}
+    acknowledgements: {enabled: true}
+    batch: {max_bytes: 1000000, max_events: 1000}</pre>
+<p>Vector không đặt được Idempotency-Key riêng cho từng lô, nên lô của nó tính là "không có mã lô". Đừng đặt một header cố định: mọi lô sẽ mang chung một mã.</p>
+<h3>syslog TLS</h3>
+<p>Cổng 6514 nhận ra nguồn bằng chứng chỉ của máy gửi, không bằng token. Thêm chứng chỉ bằng:</p>
+<pre class="copy">siemctl source cert add {{.}} -file may-gui.crt</pre>
+{{- end}}

@@ -198,7 +198,7 @@ func runIdentity(ctx context.Context, kind source.Kind, args, env []string, out,
 
 	switch cmd.verb {
 	case "create":
-		return createToken(ctx, conn, env, "token.create", cmd.sourceID, nil, out, errOut)
+		return createToken(ctx, conn, env, source.ActionTokenCreate, cmd.sourceID, nil, out, errOut)
 	case "add":
 		return addCertificate(ctx, conn, env, source.Sum(der), cmd.sourceID, errOut)
 	case "revoke":
@@ -228,7 +228,7 @@ func createToken(ctx context.Context, db pgdb.Beginner, env []string, action, so
 				return err
 			}
 		}
-		e.Detail = map[string]string{"source": sourceID}
+		e.Detail = source.TokenDetail(sourceID)
 		return store.AddIdentity(ctx, source.KindToken, sum, sourceID)
 	})
 	if err != nil && !errors.Is(err, source.ErrCommitUnknown) {
@@ -266,7 +266,7 @@ func addCertificate(ctx context.Context, db pgdb.Beginner, env []string, sum [32
 // revokeIdentity thu hồi danh tính có mã mở đầu bằng id, và nói đúng danh tính nào đã bị thu hồi, từ
 // lúc nào: thu hồi lần hai in thời điểm của lần đầu, và không ghi dòng kiểm toán thứ hai.
 func revokeIdentity(ctx context.Context, db pgdb.Beginner, env []string, kind source.Kind, id string, errOut io.Writer) error {
-	noun, list, action := "token", "siemctl token list", "token.revoke"
+	noun, list, action := "token", "siemctl token list", source.ActionTokenRevoke
 	if kind == source.KindCert {
 		noun, list, action = "certificate", "siemctl source cert list", "cert.revoke"
 	}
@@ -281,7 +281,7 @@ func revokeIdentity(ctx context.Context, db pgdb.Beginner, env []string, kind so
 			return audit.ErrNoChange
 		}
 		e.Object = source.ShortID(found.Sum)
-		e.Detail = map[string]string{"source": found.SourceID, "revoked_at": found.RevokedAt.UTC().Format(time.RFC3339)}
+		e.Detail = source.RevokeDetail(found)
 		return nil
 	})
 	if err != nil {

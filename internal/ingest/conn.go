@@ -187,11 +187,14 @@ type metrics struct {
 	seconds       prometheus.Histogram
 	withoutKey    *prometheus.CounterVec
 	clientGone    prometheus.Counter
+	// batches đếm lô HTTP theo nguồn cho trang nguồn; không phải metric: app lấy ra và ghi vào PostgreSQL.
+	batches *batchCounter
 }
 
 // newMetrics tạo các số đo, chưa đăng ký.
 func newMetrics() metrics {
 	return metrics{
+		batches: &batchCounter{},
 		connections: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "siem_syslog_connections",
 			Help: "Open syslog TLS connections, handshaking ones included.",

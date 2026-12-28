@@ -211,14 +211,14 @@ func TestMount_LiteralBesideWildcard(t *testing.T) {
 	}
 }
 
-// requestFor dựng một yêu cầu khớp mẫu pattern, thay {id} bằng một mã cảnh báo đúng dạng.
+// requestFor dựng một yêu cầu khớp mẫu pattern, thay {id} bằng một mã cảnh báo đúng dạng và {token} bằng một mã token.
 func requestFor(t *testing.T, pattern string) *http.Request {
 	t.Helper()
 	method, path, ok := strings.Cut(pattern, " ")
 	if !ok {
 		t.Fatalf("mẫu %q không có phương thức", pattern)
 	}
-	path = strings.ReplaceAll(path, "{id}", alertID)
+	path = strings.ReplaceAll(strings.ReplaceAll(path, "{id}", alertID), "{token}", "abcdef012345")
 	if strings.Contains(path, "{") {
 		t.Fatalf("mẫu %q có tham số mà bài thử chưa biết điền", pattern)
 	}
@@ -234,10 +234,11 @@ func requestFor(t *testing.T, pattern string) *http.Request {
 func TestRoutes_EveryRouteDenied(t *testing.T) {
 	t.Parallel()
 	f := &fakeStore{alerts: goldenAlerts()}
-	searches, rules, exceptions := &fakeSearches{}, &fakeRules{}, &fakeExceptions{}
+	searches, rules, exceptions, sources := &fakeSearches{}, &fakeRules{}, &fakeExceptions{}, &fakeSourceStore{}
 	var who auth.Principal
 	h, err := api.NewHandler(api.HandlerConfig{
 		Alerts: f, Triage: f, Searches: searches, Rules: rules, Exceptions: exceptions, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler),
+		Sources: api.NewSourceDesk(sources, nil, &fakeDenials{}),
 		Session: func(*http.Request) (auth.Principal, error) { return who, nil },
 	})
 	if err != nil {
@@ -268,7 +269,7 @@ func TestRoutes_EveryRouteDenied(t *testing.T) {
 				t.Log(name)
 				wantProblem(t, w, status, kind)
 			}
-			if n := len(f.calls) + len(f.actions) + len(searches.calls) + len(rules.calls) + len(exceptions.calls); n != 0 {
+			if n := len(f.calls) + len(f.actions) + len(searches.calls) + len(rules.calls) + len(exceptions.calls) + len(sources.calls); n != 0 {
 				t.Errorf("kho bị chạm %d lần khi bị từ chối", n)
 			}
 		})
