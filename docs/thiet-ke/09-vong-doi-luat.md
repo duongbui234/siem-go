@@ -72,8 +72,8 @@ Mỗi lần chạy `do-mat-khau` (1 phút một lần) tính khoảng 7 cửa s�
 
 - **Gieo hạt.** `siemctl migrate up` chèn mọi luật trong `jobs.rules_dir` mà bảng chưa có `id` đó: `version` và `mode` lấy từ tệp, `author` là `siemctl`, `mode_since` là `1970-01-01` (luật đang chạy thì mọi cửa sổ vẫn được cảnh báo). Luật đã có mà nội dung tệp khác bản đang chạy thì in `rules: <tệp> differs from version N in the database; the database is the truth`. Chạy lại không đổi gì. Tệp sai thì dừng cả lệnh, như `jobs` hôm nay.
 - **`jobs` đọc bảng mỗi nhịp** (5 giây): `(rule_id, version, mode, mode_since, resumed_at, source)`, biên dịch mỗi cặp `(id, version)` một lần. Một bản không biên dịch được (chỉ xảy ra khi đổi phiên bản phần mềm) thì riêng luật đó đỏ với loại lỗi `query-error`; luật khác chạy. Bảng rỗng là cảnh báo trong log, không phải lỗi.
-- **Số phiên bản trong `rule_state` tách làm hai.** `rule_version` giữ nguyên nghĩa cũ (bản của tệp), cột mới `config_version` là bản trong bảng; câu chọn luật tới hạn dùng `coalesce(config_version, rule_version)`. Nhờ vậy quay lui về bản đọc tệp thì luật đã sửa trên web vẫn chạy (theo tệp). Ghi đè `rule_version` thì bản cũ thấy "có bản mới hơn" và **bỏ qua luật đó**.
-- **Ghi (`POST`, `PUT`)** kiểm bằng đúng `detect.Parse` của `siemctl rule validate`; lỗi là 400 kèm `dòng` và `khoá`. Trong một giao dịch: thêm dòng `rule_versions`, rồi `UPDATE siem.rules SET version = $mới WHERE rule_id = $id AND version = $mới - 1`; 0 dòng là 409 kèm bản đang chạy. `version` trong YAML phải bằng bản đang chạy cộng một, `id` phải trùng đường dẫn, `mode` phải bằng chế độ hiện tại.
+- **Số phiên bản trong `rule_state` tách làm hai.** `rule_version` giữ nguyên nghĩa cũ (bản của tệp), cột mới `config_version` là bản trong bảng; câu chọn luật tới hạn dùng `coalesce(config_version, rule_version)`. Nhờ vậy quay lui về bản đọc tệp thì luật đã sửa trên web vẫn chạy (theo tệp). Ghi đè `rule_version` thì bản cũ thấy "có bản mới hơn" và **bỏ qua luật đó**. Luật chưa từng có dòng trạng thái thì `rule_version` ghi 1 (cột `NOT NULL`, bản mới không đọc); `config_version` còn `NULL` là dòng do bản cũ ghi, và lần đăng ký đầu điền nó mà giữ nguyên mốc.
+- **Ghi (`POST`, `PUT`)** kiểm bằng đúng `detect.Parse` của `siemctl rule validate`; lỗi là 400 kèm `dòng` và `khoá`. Trong một giao dịch: `UPDATE siem.rules SET version = $mới WHERE rule_id = $id AND version = $mới - 1` trước (0 dòng là 409 kèm bản đang chạy; dòng bị khoá nên người thứ hai chờ người thứ nhất rồi mới biết mình thua), sau đó mới thêm dòng `rule_versions`. Thiếu khoá bắt buộc thì số dòng báo lỗi là dòng đầu của tài liệu YAML. `version` trong YAML phải bằng bản đang chạy cộng một, `id` phải trùng đường dẫn, `mode` phải bằng chế độ hiện tại.
 - **Đổi chế độ cũng là một phiên bản mới.** Máy chủ sửa đúng hai giá trị `version` và `mode` trong YAML theo vị trí của `yaml.Node`, rồi đọc lại để chắc câu in ra hợp lệ. Nên `source` luôn nói đúng luật đang ra sao. Số phiên bản tăng làm `rule_state` xoá bộ đếm ngắt, tức là tạm dừng rồi bật lại cũng là "thử lại" một luật bị ngắt.
 - `api` và `web` import `detect` (mũi tên mới trong sơ đồ gói, không vòng). `detect` không import `api` hay `search`.
 - Trần: 200 luật, 64 KiB mỗi YAML.
@@ -485,7 +485,7 @@ Thêm vào số đo của `detect`: `siem_rule_signals_total{rule,suppressed}`, 
 
 Thứ tự ticket giữ cây mã xanh: 28 (bảng, gieo, `jobs` đọc bảng) → 29 (tín hiệu) → 30 → 31 → 32 → 33, 34, 35, 36 → 37, 38 → 39, 40. Ticket 41, 43, 44 không đụng `detect`.
 
-Bản cài một máy nâng cả bốn tiến trình cùng lúc. Kiểu tách tiến trình phải nâng `event-sink` **trước** `jobs`, vì `event-sink` cũ từ chối `source_auth` mới.
+Bản cài một máy nâng cả bốn tiến trình cùng lúc. Ai đặt `jobs.rules_dir` khác mặc định thì phải đặt ở chỗ `siemctl migrate up` đọc được (tệp cấu hình chung, hay env của chính lệnh đó), không chỉ ở env của `jobs`: không thì luật tự viết không được gieo và **ngừng chạy sau khi nâng**. Kiểu tách tiến trình phải nâng `event-sink` **trước** `jobs`, vì `event-sink` cũ từ chối `source_auth` mới.
 
 **Luật đi kèm đổi ở bản mới không tự vào bản cài cũ** (bảng là sự thật). `do-mat-khau` bản 2 (`step: 1m`) phải gửi một lần bằng `PUT` sau khi nâng; không gửi thì nó chạy với bước nửa cửa sổ, vẫn hơn hôm nay.
 
@@ -500,8 +500,8 @@ Bản cài một máy nâng cả bốn tiến trình cùng lúc. Kiểu tách ti
 
 Tên test theo ticket 28 tới 44 và ADR; thêm:
 
-- `TestRules_SeedThenEdit_INV05`: gieo, sửa, gieo lại không đè; mốc và `alert_id` cũ giữ nguyên.
-- `TestRules_OldVersionColumnUntouched`: sửa luật trên bản mới, `rule_state.rule_version` không đổi.
+- `TestRules_SeedThenEdit_INV05`: gieo, sửa, gieo lại không đè.
+- `TestRules_OldVersionColumnUntouched`: nâng từ dòng trạng thái của bản cũ thì mốc giữ nguyên; sửa luật trên bản mới không đổi `rule_state.rule_version`. `alert_id` không mang số bản (`TestAlert_CountOnlyGrows_INV05`), nên tính lại cửa sổ cũ ra đúng mã cũ.
 - `TestRuleMode_ResumeAfterDowntime_INV06`: tạm dừng và bật lại khi `jobs` không chạy; vẫn có khoảng hở `paused`, không chạy bù.
 - `TestDecide_Table`: hàm quyết định với mọi trạng thái của ADR-0047, dùng chung cho chạy thật và thử.
 - `TestSignal_RewriteTakesNewest`: ghi lại khi gấp đôi; câu danh sách và câu gom cùng lấy bản mới.

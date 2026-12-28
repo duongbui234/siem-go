@@ -446,6 +446,8 @@ Không mất gì: chưa bên nào ghi topic `alert`, và trước 1.8 chưa có 
 
 ### 3.7 Tệp luật
 
+> Từ [LLD 09 mục 3.1](09-vong-doi-luat.md), luật nằm trong PostgreSQL: tệp chỉ là hạt giống mà `siemctl migrate up` chèn vào bảng, và `jobs` đọc bảng mỗi nhịp. Khuôn tệp dưới đây vẫn đúng.
+
 `jobs` đọc mọi `*.yaml` trong `jobs.rules_dir` (mặc định `content/rules`), theo tên tệp, lúc khởi động.
 
 ```yaml

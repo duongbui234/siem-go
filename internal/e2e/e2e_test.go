@@ -266,15 +266,19 @@ type install struct {
 
 // newInstall dựng mọi thứ một bản cài cần trước khi chạy, như người cài làm: chạy siemctl migrate
 // up (tạo cả topic), cấp chứng chỉ, khai nguồn web-01 cùng chứng chỉ và token của nó, rồi tạo người trực và khoá API
-// cho REST, tất cả bằng siemctl.
-func newInstall(t *testing.T) *install {
+// cho REST, tất cả bằng siemctl. rules là thư mục luật mà migrate up gieo vào bảng; bỏ trống là luật đi kèm repo.
+func newInstall(t *testing.T, rules ...string) *install {
 	t.Helper()
 	in := &install{prefix: testkit.Name(t, "e2e") + "-", chDB: testkit.ClickHouseDatabase(t), pki: testkit.NewPKI(t)}
 	in.client = in.pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
 
 	pg, _ := testkit.PostgresDatabase(t)
 	in.pg = pg
-	in.migrate(t, pg)
+	dir := "../../content/rules"
+	if len(rules) == 1 {
+		dir = rules[0]
+	}
+	in.migrate(t, pg, dir)
 
 	// Cửa nhận và normalizer tra nguồn trong PostgreSQL; chứng chỉ và token là danh tính của web-01
 	// ở đó.
@@ -311,7 +315,6 @@ func newInstall(t *testing.T) *install {
 		"SIEM_STATE_DIR=" + t.TempDir(),
 		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
 		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
-		"SIEM_JOBS_RULES_DIR=../../content/rules",
 		// api dẫn xuất khoá ký con trỏ từ đây. Bài nào cần khoá riêng thì thêm một dòng nữa, dòng sau thắng.
 		"SIEM_INSTALL_KEY=" + strings.Repeat("1ab0", 16),
 		"SIEM_API_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_api", testkit.PostgresServicePassword).Reveal(),
@@ -348,7 +351,7 @@ const installID = "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10"
 // migrate chạy `siemctl migrate up` lên Kafka, ClickHouse và PostgreSQL của bản cài, rồi chờ mọi
 // broker biết năm topic nó tạo. Đăng ký xoá topic khi bài xong. Mật khẩu là giá trị công khai của
 // lab: tài khoản thuộc cả máy chủ, mọi bài phải đặt cùng một giá trị.
-func (in *install) migrate(t *testing.T, pg logging.Secret) {
+func (in *install) migrate(t *testing.T, pg logging.Secret, rules string) {
 	t.Helper()
 	user, password := testkit.ClickHouseAdmin()
 	env := []string{
@@ -363,6 +366,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret) {
 		"SIEM_CLICKHOUSE_ADMIN_USER=" + user,
 		"SIEM_CLICKHOUSE_ADMIN_PASSWORD=" + password.Reveal(),
 		"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal(),
+		"SIEM_JOBS_RULES_DIR=" + rules,
 		"SIEM_PASSWORD_SIEM_APP=" + testkit.PostgresServicePassword.Reveal(),
 		"SIEM_PASSWORD_SIEM_API=" + testkit.PostgresServicePassword.Reveal(),
 	}

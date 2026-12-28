@@ -5,7 +5,6 @@ package detect_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -16,14 +15,11 @@ import (
 func TestRuleCheck(t *testing.T) {
 	t.Parallel()
 	admin, cfg := database(t, "a", "b", "c", "d", "e", "tam-dung")
-	for i := range cfg.Rules {
-		cfg.Rules[i].Every = time.Minute
-		cfg.Rules[i].Paused = cfg.Rules[i].ID == "tam-dung"
-	}
+	exec(t, admin, "UPDATE siem.rules SET mode = 'paused' WHERE rule_id = 'tam-dung'")
 	app := connect(t, cfg.PostgresDSN)
 	problems := func(what string, want ...string) string {
 		t.Helper()
-		out, err := detect.CheckJob(app, cfg.Rules).Run(t.Context(), nil)
+		out, err := detect.CheckJob(app).Run(t.Context(), nil)
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}

@@ -240,7 +240,7 @@ func (r *smokeRun) stages(topics kafkax.Names) []stage {
 		}},
 		{"ghi kho", time.Minute, "log của target event-sink; ClickHouse có sống không", r.stored},
 		{"tìm thấy", 10 * time.Second, "siemctl query -from -15m 'source_id=smoke'", r.queried},
-		{"luật", 3 * time.Minute, "siemctl rule status; luật " + smokeRule + " có trong jobs.rules_dir không", r.fired},
+		{"luật", 3 * time.Minute, "siemctl rule status; bảng luật có " + smokeRule + " chưa (siemctl migrate up gieo)", r.fired},
 		{"báo tin", time.Minute, "siemctl notify list", r.delivered},
 	}
 }

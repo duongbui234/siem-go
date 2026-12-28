@@ -21,6 +21,7 @@ const (
 	ProblemSearchNotDone    = "urn:siem:problem:search-not-done"   // 409: câu tìm chưa có kết quả, kèm state
 	ProblemExpired          = "urn:siem:problem:expired"           // 410: kết quả đã quá hạn giữ
 	ProblemResultLost       = "urn:siem:problem:result-lost"       // 410: kết quả đã mất, chạy lại
+	ProblemInvalidRule      = "urn:siem:problem:invalid-rule"      // 400: tệp luật sai, kèm errors
 
 	// Của POST /ingest (LLD 03 mục 3.8).
 	ProblemEmptyBody           = "urn:siem:problem:empty-body"

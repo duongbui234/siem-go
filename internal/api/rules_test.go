@@ -1,0 +1,215 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/detect"
+)
+
+// Seam: ba đường /v1/rules qua api.Handler, với kho luật giả. Phần ghi PostgreSQL và kiểm toán thật ở
+// rules_integration_test.go.
+
+// fakeRules là api.Rules giả.
+type fakeRules struct {
+	rules []detect.Stored
+	err   error // lỗi Update trả về
+	calls []string
+}
+
+// List cài api.Rules.
+func (f *fakeRules) List(context.Context) ([]detect.Stored, error) {
+	f.calls = append(f.calls, "list")
+	return f.rules, nil
+}
+
+// Get cài api.Rules.
+func (f *fakeRules) Get(_ context.Context, id string) (detect.Stored, []detect.Revision, error) {
+	f.calls = append(f.calls, "get "+id)
+	for _, r := range f.rules {
+		if r.ID == id {
+			return r, []detect.Revision{{Version: r.Version, Author: r.Author, Source: r.Source, CreatedAt: r.UpdatedAt}}, nil
+		}
+	}
+	return detect.Stored{}, nil, detect.ErrNoRule
+}
+
+// Update cài api.Rules.
+func (f *fakeRules) Update(_ context.Context, by api.Caller, id string, data []byte) (detect.Change, error) {
+	f.calls = append(f.calls, fmt.Sprintf("update %s by %s: %d byte", id, by.Actor, len(data)))
+	if f.err != nil {
+		return detect.Change{}, f.err
+	}
+	return detect.Change{From: 1, To: 2}, nil
+}
+
+// storedRule là một luật như bảng giữ nó.
+func storedRule(id string) detect.Stored {
+	at := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	return detect.Stored{
+		ID: id, Version: 1, Mode: "alert", ModeSince: time.Unix(0, 0), UpdatedAt: at, Author: "siemctl",
+		Source: "id: " + id + "\nversion: 1\nname: Dò mật khẩu\nseverity: high\nmode: alert\nevery: 1m\nwindow: 5m\n" +
+			"entity: [src_endpoint.ip]\nquery: '* | stats count() as n by src_endpoint.ip | where n > 3'\n",
+	}
+}
+
+// rulesHandler dựng cổng có kho luật f, người gọi là who.
+func rulesHandler(t *testing.T, f *fakeRules, who auth.Principal, denials *fakeDenials) http.Handler {
+	t.Helper()
+	return newHandler(t, &fakeStore{}, func(c *api.HandlerConfig) {
+		c.Rules = f
+		c.Denials = denials
+		c.Session = func(*http.Request) (auth.Principal, error) { return who, nil }
+	})
+}
+
+// builtin trả người mang vai trò dựng sẵn role.
+func builtin(login, role string) auth.Principal {
+	return auth.UserPrincipal(auth.User{Login: login}, auth.NewRole(role, nil, nil, true))
+}
+
+// ruleRequest gọi method target với thân body bằng phiên của người đã đặt ở handler.
+func ruleRequest(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, newRequest(t, method, target, strings.NewReader(body)))
+	return w
+}
+
+// TestRules_Read: danh sách và chi tiết cho đủ thứ người viết luật cần, gồm nguyên văn và mọi phiên bản.
+func TestRules_Read(t *testing.T) {
+	t.Parallel()
+	broken := storedRule("hong")
+	broken.Source = strings.Replace(broken.Source, "stats count()", "stats nope()", 1)
+	f := &fakeRules{rules: []detect.Stored{storedRule("do-mat-khau"), broken}}
+	h := rulesHandler(t, f, builtin("truc-1", auth.RoleAnalyst), &fakeDenials{})
+
+	w := ruleRequest(t, h, http.MethodGet, "/v1/rules", "")
+	var list struct{ Rules []map[string]any }
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != http.StatusOK || len(list.Rules) != 2 {
+		t.Fatalf("GET /v1/rules = %d %s", w.Code, w.Body)
+	}
+	want := map[string]any{
+		"rule_id": "do-mat-khau", "version": 1.0, "name": "Dò mật khẩu", "severity": "high", "mode": "alert", "every": "1m0s",
+		"window": "5m0s", "entity": []any{"src_endpoint.ip"}, "mode_since": "1970-01-01T00:00:00Z",
+		"updated_at": "2026-12-28T09:00:00Z", "updated_by": "siemctl",
+	}
+	if diff := cmp.Diff(want, list.Rules[0]); diff != "" {
+		t.Errorf("luật (-muốn +nhận):\n%s", diff)
+	}
+	if got, _ := list.Rules[1]["broken"].(string); !strings.Contains(got, "nope") {
+		t.Errorf("luật hỏng = %v, muốn nói vì sao", list.Rules[1])
+	}
+
+	w = ruleRequest(t, h, http.MethodGet, "/v1/rules/do-mat-khau", "")
+	var one struct {
+		RuleID   string `json:"rule_id"`
+		Source   string `json:"source"`
+		Versions []struct {
+			Version int32  `json:"version"`
+			Author  string `json:"author"`
+			Source  string `json:"source"`
+		} `json:"versions"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &one); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("GET một luật = %d %s", w.Code, w.Body)
+	}
+	if one.RuleID != "do-mat-khau" || one.Source != f.rules[0].Source || len(one.Versions) != 1 || one.Versions[0].Author != "siemctl" {
+		t.Errorf("chi tiết = %+v", one)
+	}
+	for _, id := range []string{"khong-co", "KHONG-DUNG-DANG"} {
+		wantProblem(t, ruleRequest(t, h, http.MethodGet, "/v1/rules/"+id, ""), http.StatusNotFound, "not-found")
+	}
+}
+
+// TestRules_Update: admin sửa được; lỗi của tệp là 400 kèm dòng và khoá, bản lệch là 409, luật không có là 404.
+func TestRules_Update(t *testing.T) {
+	t.Parallel()
+	admin := builtin("qt-1", auth.RoleAdmin)
+	f := &fakeRules{rules: []detect.Stored{storedRule("a")}}
+	h := rulesHandler(t, f, admin, &fakeDenials{})
+
+	w := ruleRequest(t, h, http.MethodPut, "/v1/rules/a", "id: a\n")
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"rule_id":"a","version":2,"previous_version":1}` {
+		t.Errorf("PUT = %d %s", w.Code, w.Body)
+	}
+	if diff := cmp.Diff([]string{"get a", "update a by qt-1: 6 byte"}, f.calls); diff != "" {
+		t.Errorf("lời gọi (-muốn +nhận):\n%s", diff)
+	}
+
+	_, parseErr := detect.Parse("a.yaml", []byte("id: a\nversion: 2\nname: A\nseverity: low\nmode: alert\nevery: 1m\nwindow: 5m\nentity: [user.name]\nquery: '*'\nthreshold: 1\n"))
+	f.err = &detect.InvalidError{Err: parseErr}
+	w = ruleRequest(t, h, http.MethodPut, "/v1/rules/a", "x")
+	wantProblem(t, w, http.StatusBadRequest, "invalid-rule")
+	var p struct {
+		Errors []struct {
+			Line         int
+			Key, Message string
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range p.Errors {
+		got = append(got, fmt.Sprintf("%d %s", e.Line, e.Key))
+	}
+	if diff := cmp.Diff([]string{"9 query", "10 threshold"}, got); diff != "" {
+		t.Errorf("chỗ sai (-muốn +nhận):\n%s", diff)
+	}
+
+	for _, tc := range []struct {
+		err    error
+		status int
+		kind   string
+	}{
+		{&detect.VersionError{Current: 3}, http.StatusConflict, "conflict"},
+		{detect.ErrNoRule, http.StatusNotFound, "not-found"},
+		{&detect.InvalidError{Err: fmt.Errorf("a.yaml: file is empty")}, http.StatusBadRequest, "invalid-rule"},
+	} {
+		f.err = tc.err
+		wantProblem(t, ruleRequest(t, h, http.MethodPut, "/v1/rules/a", "x"), tc.status, tc.kind)
+	}
+	f.err, f.calls = nil, nil
+	wantProblem(t, ruleRequest(t, h, http.MethodPut, "/v1/rules/a", strings.Repeat("x", detect.MaxFileBytes+1)), http.StatusBadRequest, "invalid-rule")
+	wantProblem(t, ruleRequest(t, h, http.MethodPut, "/v1/rules/khong-co", "x"), http.StatusNotFound, "not-found")
+}
+
+// TestRules_PublishRequired_T56: sửa một luật đang canh đòi rules.publish. analyst bị từ chối bằng 403 và để lại dấu
+// trong kiểm toán; vai trò chỉ xem vài nguồn không bao giờ có rules.publish.
+func TestRules_PublishRequired_T56(t *testing.T) {
+	t.Parallel()
+	for name, who := range map[string]auth.Principal{
+		"analyst": builtin("truc-1", auth.RoleAnalyst),
+		"admin bị giới hạn nguồn": auth.UserPrincipal(auth.User{Login: "truc-1"},
+			auth.NewRole(auth.RoleAdmin, nil, []string{"bastion"}, true)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeRules{rules: []detect.Stored{storedRule("a")}}
+			denials := &fakeDenials{}
+			h := rulesHandler(t, f, who, denials)
+			wantProblem(t, ruleRequest(t, h, http.MethodPut, "/v1/rules/a", "x"), http.StatusForbidden, "forbidden")
+			if diff := cmp.Diff([]string{"get a"}, f.calls); diff != "" {
+				t.Errorf("kho bị ghi khi từ chối (-muốn +nhận):\n%s", diff)
+			}
+			var got []string
+			for _, e := range denials.got {
+				got = append(got, e.Actor+" "+e.Action+" "+e.Object)
+			}
+			if diff := cmp.Diff([]string{"truc-1 rule.update a"}, got); diff != "" {
+				t.Errorf("dòng bị từ chối (-muốn +nhận):\n%s", diff)
+			}
+		})
+	}
+}

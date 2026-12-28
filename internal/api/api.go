@@ -34,6 +34,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/contract"
+	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
@@ -105,6 +106,8 @@ type HandlerConfig struct {
 	Alerts Alerts
 	// Searches đặt và đọc câu tìm; nil thì cổng không có đường /v1/searches.
 	Searches Searches
+	// Rules đọc và sửa bộ luật; nil thì cổng không có đường /v1/rules.
+	Rules Rules
 	// Triage nhận và đóng cảnh báo cùng dòng kiểm toán.
 	Triage Triage
 	// Denials ghi lần người đã đăng nhập bị từ chối vì thiếu quyền. Bắt buộc.
@@ -137,6 +140,7 @@ type Handler struct {
 	key      func(context.Context, logging.Secret) (auth.Principal, error) // nil: không nhận khoá nào
 	alerts   Alerts
 	searches Searches
+	rules    Rules
 	triage   Triage
 	denials  Denials
 	session  func(*http.Request) (auth.Principal, error) // không nil
@@ -194,6 +198,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		key:      cfg.Key,
 		alerts:   cfg.Alerts,
 		searches: cfg.Searches,
+		rules:    cfg.Rules,
 		triage:   cfg.Triage,
 		denials:  cfg.Denials,
 		session:  cfg.Session,
@@ -271,6 +276,9 @@ func (h *Handler) table() []Route {
 	}
 	if h.searches != nil {
 		routes = append(routes, h.searchRoutes()...)
+	}
+	if h.rules != nil {
+		routes = append(routes, h.ruleRoutes()...)
 	}
 	if h.web != nil {
 		for _, r := range h.web.Routes() {
@@ -373,7 +381,8 @@ func (h *Handler) denied(w http.ResponseWriter, r *http.Request, who auth.Princi
 		action = actionAccessDenied
 	}
 	object := ""
-	if id := r.PathValue("id"); alertIDRe.MatchString(id) || uuid.Validate(id) == nil && len(id) == 36 {
+	if id := r.PathValue("id"); alertIDRe.MatchString(id) || uuid.Validate(id) == nil && len(id) == 36 ||
+		detect.ValidID(id) && strings.Contains(route.Pattern, " /v1/rules/") {
 		object = id
 	}
 	by := caller(r, who, w.Header().Get("X-Request-Id"))
@@ -419,6 +428,11 @@ func (h *Handler) Check(ctx context.Context) error {
 	if _, err := h.alerts.List(ctx, contract.AllSources(), "", alert.Position{}, 1); err != nil {
 		return err
 	}
+	if h.rules != nil {
+		if _, err := h.rules.List(ctx); err != nil {
+			return err
+		}
+	}
 	if h.web != nil {
 		return h.web.Check(ctx)
 	}
@@ -434,10 +448,11 @@ type apiError struct {
 	allow  string // phương thức đúng, cho header Allow của 405
 	cause  error
 	// Ba trường của câu tìm (LLD 08 mục 3.2), đi vào thân problem khi có.
-	position   *int   // vị trí byte của lỗi trong câu
-	hint       string // viết thế nào cho đúng
-	state      string // trạng thái của câu chưa có kết quả
-	retryAfter string // giá trị Retry-After của 429
+	position   *int           // vị trí byte của lỗi trong câu
+	fields     []fieldProblem // chỗ sai của tệp luật
+	hint       string         // viết thế nào cho đúng
+	state      string         // trạng thái của câu chưa có kết quả
+	retryAfter string         // giá trị Retry-After của 429
 }
 
 // notFound là phản hồi cho một đường hay một cảnh báo không có, và cho cảnh báo ngoài phạm vi nguồn của người gọi.
@@ -828,7 +843,9 @@ func writeProblem(w http.ResponseWriter, r *http.Request, requestID string, e *a
 		Position  *int   `json:"position,omitempty"`
 		Hint      string `json:"hint,omitempty"`
 		State     string `json:"state,omitempty"`
-	}{e.kind, e.title, e.status, e.detail, r.URL.Path, requestID, e.position, e.hint, e.state})
+		// Errors là từng chỗ sai của tệp luật.
+		Errors []fieldProblem `json:"errors,omitempty"`
+	}{e.kind, e.title, e.status, e.detail, r.URL.Path, requestID, e.position, e.hint, e.state, e.fields})
 }
 
 // alertsResponse, alertJSON và entityJSON là hợp đồng với client (testdata/alerts.golden.json):

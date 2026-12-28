@@ -256,8 +256,8 @@ type API struct {
 
 // Jobs cấu hình target jobs.
 type Jobs struct {
-	// RulesDir là thư mục tệp luật, đọc một lần lúc khởi động; mặc định content/rules, tính từ thư
-	// mục làm việc. Mọi bản jobs của một bản cài phải cầm cùng bộ tệp.
+	// RulesDir là thư mục tệp luật làm hạt giống: siemctl migrate up chèn luật bảng chưa có (LLD 09 mục 3.1). jobs đọc
+	// luật từ PostgreSQL, không đọc thư mục này. Mặc định content/rules, tính từ thư mục làm việc.
 	RulesDir string `koanf:"rules_dir"`
 	// ClickHouseUser là tài khoản luật đọc sự kiện, mặc định siem_reader: chỉ SELECT, có trần thời
 	// gian và bộ nhớ cho mỗi câu.

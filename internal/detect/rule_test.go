@@ -2,6 +2,7 @@ package detect_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -95,14 +96,97 @@ func rejects(t *testing.T, data string, want ...string) {
 func TestRuleFile_UnknownKey(t *testing.T) {
 	t.Parallel()
 	rejects(t, validRule+"threshold: 10\n", "x.yaml:13: threshold: unknown key")
-	rejects(t, with(t, "mode", "Mode: alert"), "x.yaml:5: Mode: unknown key", "x.yaml: mode: missing")
+	rejects(t, with(t, "mode", "Mode: alert"), "x.yaml:5: Mode: unknown key", "x.yaml:1: mode: missing")
+}
+
+// TestRuleFile_OptionalKeys: author, cooldown, technique là tuỳ chọn; không khai cooldown thì là 60 phút, và 0 là tắt.
+func TestRuleFile_OptionalKeys(t *testing.T) {
+	t.Parallel()
+	r, err := detect.Parse("x.yaml", []byte(validRule))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if r.Cooldown != time.Hour || r.Author != "" || r.Technique != nil || r.Source != validRule {
+		t.Errorf("mặc định = %v, %q, %q; muốn 1h, rỗng, nil, và giữ nguyên văn tệp", r.Cooldown, r.Author, r.Technique)
+	}
+	r, err = detect.Parse("x.yaml", []byte(validRule+"author: nhóm SOC\ncooldown: 10m\ntechnique: [T1110, T1110.001]\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if r.Cooldown != 10*time.Minute || r.Author != "nhóm SOC" || !slices.Equal(r.Technique, []string{"T1110", "T1110.001"}) {
+		t.Errorf("Rule = %v, %q, %q", r.Cooldown, r.Author, r.Technique)
+	}
+	for _, off := range []string{"0", "0s", "'0'"} {
+		r, err = detect.Parse("x.yaml", []byte(validRule+"cooldown: "+off+"\n"))
+		if err != nil || r.Cooldown != 0 {
+			t.Errorf("cooldown: %s = %v, %v; muốn 0", off, r.Cooldown, err)
+		}
+	}
+}
+
+// TestRuleFile_OptionalKeys_Bad: giá trị sai của khoá tuỳ chọn bị từ chối, nêu đúng dòng và khoá.
+func TestRuleFile_OptionalKeys_Bad(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ line, want string }{
+		"cooldown dưới 1m":        {"cooldown: 30s", "x.yaml:13: cooldown:"},
+		"cooldown trên 24h":       {"cooldown: 24h1m", "cooldown:"},
+		"cooldown âm":             {"cooldown: -1m", "cooldown:"},
+		"cooldown là số":          {"cooldown: 60", "cooldown:"},
+		"author quá dài":          {"author: " + strings.Repeat("a", 201), "x.yaml:13: author:"},
+		"author có điều khiển":    {`author: "a\x1b"`, "author:"},
+		"technique không list":    {"technique: T1110", "x.yaml:13: technique:"},
+		"technique chữ thường":    {"technique: [t1110]", "technique:"},
+		"technique thiếu số":      {"technique: [T111]", "technique:"},
+		"technique con 2 số":      {"technique: [T1110.01]", "technique:"},
+		"technique 11 mã":         {"technique: [" + strings.Repeat("T1110, ", 11) + "]", "technique:"},
+		"tests không list":        {"tests: {match: {}}", "x.yaml:13: tests:"},
+		"tests rỗng cả hai":       {"tests: [{}]", "tests:"},
+		"tests cả match no_match": {"tests: [{match: {status_id: 2}, no_match: {status_id: 1}}]", "tests:"},
+		"tests khoá lạ":           {"tests: [{maybe: {status_id: 2}}]", "tests:"},
+		"tests trường lạ":         {"tests: [{match: {user: a}}]", `unknown field "user"`},
+		"tests số sai":            {"tests: [{match: {status_id: hai}}]", "status_id"},
+		"tests IP sai":            {"tests: [{match: {src_endpoint.ip: a.b}}]", "src_endpoint.ip"},
+		"tests giá trị lồng":      {"tests: [{match: {user.name: [a]}}]", "user.name"},
+		"tests lặp trường":        {"tests: [{match: {user.name: a, user.name: b}}]", "user.name"},
+		"tests 21 mục":            {"tests: [" + strings.Repeat("{no_match: {status_id: 1}}, ", 21) + "]", "tests:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rejects(t, validRule+tc.line+"\n", tc.want)
+		})
+	}
+}
+
+// TestRuleFile_SampleEvents: khoá tests chạy bộ lọc của luật trên sự kiện giả, bằng đúng bộ so của câu tìm. Sự kiện
+// khai "match" mà không khớp, hay "no_match" mà khớp, là lỗi ở dòng của mục đó; thứ tự khoá trong tệp không quan trọng.
+func TestRuleFile_SampleEvents(t *testing.T) {
+	t.Parallel()
+	good := validRule + `tests:
+  - match:    {class_uid: 3002, status_id: 2, src_endpoint.ip: "::ffff:45.9.1.2"}
+  - no_match: {class_uid: 3002, status_id: 1}
+  - no_match: {}
+`
+	if _, err := detect.Parse("x.yaml", []byte(good)); err != nil {
+		t.Errorf("tests đúng bị từ chối: %v", err)
+	}
+	rejects(t, validRule+"tests:\n  - match: {class_uid: 3002, status_id: 2}\n  - match: {class_uid: 3002, status_id: 1}\n",
+		"x.yaml:15: tests: item 2: the filter does not match this event, but the item says match")
+	rejects(t, validRule+"tests:\n  - no_match: {class_uid: 3002, status_id: 2}\n",
+		"x.yaml:14: tests: item 1: the filter matches this event, but the item says no_match")
+	// tests đứng trước query: vẫn chạy trên bộ lọc của luật.
+	rejects(t, "tests:\n  - match: {status_id: 9}\n"+validRule, "x.yaml:2: tests: item 1:")
+	// Trường động unmapped.* có trong bộ lọc thì sự kiện giả khai được.
+	unmapped := with(t, "query", "query: 'unmapped.tag=prod | stats count() as lan by src_endpoint.ip'")
+	if _, err := detect.Parse("x.yaml", []byte(unmapped+"tests:\n  - match: {unmapped.tag: Prod}\n  - no_match: {unmapped.other: prod}\n")); err != nil {
+		t.Errorf("tests với unmapped: %v", err)
+	}
 }
 
 // TestRuleFile_Unsupported: thứ ADR-0034 có nói mà chưa chạy thì báo "chưa hỗ trợ", để người viết
 // không tưởng nó đang có tác dụng.
 func TestRuleFile_Unsupported(t *testing.T) {
 	t.Parallel()
-	for _, key := range []string{"author", "cooldown", "technique", "tests", "dataset"} {
+	for _, key := range []string{"dataset", "step", "wait"} {
 		t.Run(key, func(t *testing.T) {
 			t.Parallel()
 			rejects(t, validRule+key+": x\n", "x.yaml:13: "+key+": not supported yet")
@@ -234,13 +318,13 @@ func TestRuleFile_Shape(t *testing.T) {
 // không phải sửa rồi chạy lại từng lỗi.
 func TestRuleFile_AllProblems(t *testing.T) {
 	t.Parallel()
-	data := "id: X\nversion: 0\nseverity: urgent\ncooldown: 1h\n"
+	data := "id: X\nversion: 0\nseverity: urgent\nstep: 1m\n"
 	_, err := detect.Parse("x.yaml", []byte(data))
 	if err == nil {
 		t.Fatal("Parse = nil")
 	}
 	for _, want := range []string{
-		"x.yaml:1: id:", "x.yaml:2: version:", "x.yaml:3: severity:", "x.yaml:4: cooldown: not supported yet",
+		"x.yaml:1: id:", "x.yaml:2: version:", "x.yaml:3: severity:", "x.yaml:4: step: not supported yet",
 		"name: missing", "mode: missing", "every: missing", "window: missing", "entity: missing", "query: missing",
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -320,6 +404,7 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("id: [\n"))
 	f.Add([]byte("a: &a [*a]\n"))
 	f.Add([]byte("query: '* | stats count() by user.name'\nentity: [user.name]\n"))
+	f.Add([]byte(validRule + "tests:\n  - match: {status_id: 2, src_endpoint.ip: 1.2.3.4}\ntechnique: [T1110]\ncooldown: 0\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := detect.Parse("x.yaml", data)
 		if err != nil {

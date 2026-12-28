@@ -117,11 +117,17 @@ func NewPostgresState(db DB, install uuid.UUID, tell Tell) *PostgresState {
 }
 
 const (
-	registerRule = `INSERT INTO siem.rule_state (rule_id, rule_version, covered_until) VALUES ($1, $2, now())
+	// config_version là bản của bảng luật; rule_version giữ nghĩa cũ (bản của tệp) cho đường quay lui, nên luật mới ghi 1
+	// và không bao giờ sửa. Dòng chưa có config_version là dòng của bản đọc tệp: nhận số của bảng, và chỉ xoá bộ đếm ngắt
+	// khi số đó khác bản đã chạy, để nâng cấp không bật lại một luật đang bị ngắt.
+	registerRule = `INSERT INTO siem.rule_state AS s (rule_id, rule_version, config_version, covered_until) VALUES ($1, 1, $2, now())
 ON CONFLICT (rule_id) DO UPDATE
-SET rule_version = excluded.rule_version, disabled_at = NULL, crashes = 0, timeouts = 0, next_run_at = now()
-WHERE siem.rule_state.rule_version < excluded.rule_version`
-	storedVersion = `SELECT rule_version FROM siem.rule_state WHERE rule_id = $1`
+SET config_version = excluded.config_version, next_run_at = now(),
+    disabled_at = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.disabled_at END,
+    crashes = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.crashes ELSE 0 END,
+    timeouts = CASE WHEN coalesce(s.config_version, s.rule_version) = excluded.config_version THEN s.timeouts ELSE 0 END
+WHERE s.config_version IS NULL OR s.config_version < excluded.config_version`
+	storedVersion = `SELECT coalesce(config_version, rule_version) FROM siem.rule_state WHERE rule_id = $1`
 	// Chỉ bỏ hạn, giữ lease_owner và started_at: lần nhận sau thấy dấu "đang chạy" và đếm một lần
 	// dừng giữa chừng, đúng như khi quyền tự hết hạn.
 	expireOwned = `UPDATE siem.rule_state SET lease_until = now() WHERE lease_owner = $1 AND lease_until > now()`
@@ -132,7 +138,7 @@ FROM siem.rule_state WHERE rule_id = ANY($1)`
 	//
 	// Giờ hẹn xa hơn mức có thể là đồng hồ máy vừa bị chỉnh lùi, nên coi là tới hạn; chờ nó thì mọi luật đứng im bằng đúng quãng lùi. Luật lành hẹn xa nhất là chu kỳ hay một phút, luật từng sập là quãng lùi dài nhất
 	// của lease.Backoff, sáu giờ.
-	due = `EXISTS (SELECT FROM unnest($1::text[], $2::int[], $3::interval[]) AS r(id, version, every) WHERE r.id = rule_id AND r.version = rule_version
+	due = `EXISTS (SELECT FROM unnest($1::text[], $2::int[], $3::interval[]) AS r(id, version, every) WHERE r.id = rule_id AND r.version = coalesce(config_version, rule_version)
       AND (next_run_at <= now() OR next_run_at > now() + r.every + CASE WHEN crashes = 0 THEN interval '2 minutes' ELSE interval '6 hours 1 minute' END))
   AND disabled_at IS NULL AND (lease_until IS NULL OR lease_until < now())`
 	suspectDue = `SELECT EXISTS (SELECT 1 FROM siem.rule_state WHERE ` + due + ` AND (crashes > 0 OR started_at IS NOT NULL))`
@@ -423,7 +429,7 @@ type Gap struct {
 }
 
 const (
-	allStatus = `SELECT rule_id, rule_version, covered_until, extract(epoch FROM now() - covered_until)::float8,
+	allStatus = `SELECT rule_id, coalesce(config_version, rule_version), covered_until, extract(epoch FROM now() - covered_until)::float8,
     last_ok_at, coalesce(last_error, ''), disabled_at, coalesce(lease_owner, '')
 FROM siem.rule_state ORDER BY rule_id`
 	newestGaps = `SELECT rule_id, kind, reason, from_time, to_time FROM siem.rule_gaps ORDER BY created_at DESC, rule_id, from_time LIMIT $1`

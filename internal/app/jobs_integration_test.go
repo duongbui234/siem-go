@@ -48,6 +48,21 @@ type jobsProcess struct {
 // installKey là khoá bản cài của mọi bài ở tệp này: giá trị công khai của lab.
 var installKey = strings.Repeat("1ab0", 16)
 
+// seedRules gieo bộ luật đi kèm repo vào bảng luật, như siemctl migrate up.
+func seedRules(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
+	rules, err := detect.LoadDir("../../content/rules")
+	if err != nil {
+		t.Fatalf("luật đi kèm: %v", err)
+	}
+	if err := pgx.BeginFunc(t.Context(), conn, func(tx pgx.Tx) error {
+		_, err := detect.Seed(t.Context(), tx, rules)
+		return err
+	}); err != nil {
+		t.Fatalf("gieo luật: %v", err)
+	}
+}
+
 // startJobs dựng hai kho và ba topic riêng, ingest.raw, events.norm và topic lỗi của nó, rồi chạy -target=jobs trên chúng. before (nếu có) sửa PostgreSQL trước khi
 // tiến trình khởi động. Tắt êm ở Cleanup, và đòi Run không lỗi.
 func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
@@ -69,6 +84,7 @@ func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
 	if err := install.BindKey(t.Context(), p.conn, identity.ID, key); err != nil {
 		t.Fatal(err)
 	}
+	seedRules(t, p.conn)
 	p.exec(t, before)
 	env := []string{
 		"SIEM_INSTALL_KEY=" + installKey,
@@ -80,7 +96,6 @@ func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
 		"SIEM_CLICKHOUSE_ADDR=" + testkit.ClickHouseAddr()[0],
 		"SIEM_CLICKHOUSE_DATABASE=" + p.store,
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
-		"SIEM_JOBS_RULES_DIR=../../content/rules",
 		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
 	}
@@ -448,7 +463,6 @@ func TestJobs_WeakTopicExits(t *testing.T) {
 		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
 		"SIEM_CLICKHOUSE_ADDR=" + testkit.ClickHouseAddr()[0],
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
-		"SIEM_JOBS_RULES_DIR=../../content/rules",
 		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
 	}, &logBuffer{}, app.WithListen(func(string) (net.Listener, error) { return l, nil }))

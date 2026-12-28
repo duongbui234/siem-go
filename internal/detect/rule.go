@@ -27,18 +27,32 @@ import (
 
 // Các trần của tệp luật (LLD 04 mục 3.7 và 5).
 const (
-	maxRules     = 200
-	maxFileBytes = 64 << 10
+	maxRules = 200
+	// MaxFileBytes là cỡ lớn nhất của một tệp luật, cả trên đĩa lẫn gửi qua REST.
+	MaxFileBytes = 64 << 10
 	maxNameRunes = 200
 	maxEntity    = 2
-	minEvery     = 10 * time.Second
-	maxEvery     = 24 * time.Hour
-	minWindow    = time.Minute
-	maxWindow    = 24 * time.Hour
+	maxTechnique = 10
+	maxSamples   = 20
+	minCooldown  = time.Minute
+	maxCooldown  = 24 * time.Hour
+	// defaultCooldown là thời gian nguội khi tệp không khai cooldown (ADR-0034).
+	defaultCooldown = time.Hour
+	minEvery        = 10 * time.Second
+	maxEvery        = 24 * time.Hour
+	minWindow       = time.Minute
+	maxWindow       = 24 * time.Hour
 )
 
 // idRe là dạng của id luật. id đi vào khoá cảnh báo và nhãn metric, nên chỉ có ký tự an toàn.
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+// techniqueRe là dạng của mã kỹ thuật hay kỹ thuật con của MITRE ATT&CK. Chỉ kiểm dạng: siem-go không mang theo danh
+// sách kỹ thuật, nên một mã đúng dạng mà không tồn tại vẫn qua.
+var techniqueRe = regexp.MustCompile(`^T[0-9]{4}(\.[0-9]{3})?$`)
+
+// ValidID báo id đúng dạng mã luật. Cổng REST dùng nó trước khi chép mã từ đường dẫn vào câu hỏi hay kiểm toán.
+func ValidID(id string) bool { return idRe.MatchString(id) }
 
 // Rule là một luật đã đọc và kiểm. Chỉ đọc sau khi tạo, nên nhiều goroutine dùng chung được.
 type Rule struct {
@@ -51,15 +65,61 @@ type Rule struct {
 	Window   time.Duration // độ rộng cửa sổ đếm, số giây chẵn
 	Query    string        // nguyên văn trong tệp; đi vào cảnh báo
 	Plan     *query.Plan   // Query đã biên dịch; luôn có Stats với một hay hai trường By, chính là thực thể
+	Author   string        // khoá author; rỗng khi không khai. Người thật của mỗi phiên bản nằm trong bảng
+	// Cooldown là thời gian nguội sau một cảnh báo của cùng thực thể; 0 là tắt, mặc định 60 phút.
+	Cooldown  time.Duration
+	Technique []string // mã ATT&CK; nil khi không khai
+	Source    string   // nguyên văn YAML, thứ bảng luật giữ
+	File      string   // tên tệp đã đọc; rỗng với luật đọc từ bảng
+	// Broken khác nil là bản trong bảng không còn biên dịch được bằng phần mềm này: chỉ ID, Version, Paused và Every
+	// dùng được, lần chạy của nó báo lỗi thay vì tính.
+	Broken error
+	lines  map[string]int // khoá → dòng trong Source, cho chỗ sai phát hiện sau khi đọc
 }
+
+// EntityNames trả tên các trường làm thực thể của cảnh báo, theo thứ tự khai; nil với luật hỏng.
+func (r Rule) EntityNames() []string {
+	if r.Plan == nil || r.Plan.Stats == nil {
+		return nil
+	}
+	names := make([]string, len(r.Plan.Stats.By))
+	for i, f := range r.Plan.Stats.By {
+		names[i] = f.String()
+	}
+	return names
+}
+
+// fieldError chỉ chỗ sai ở khoá key của tệp đã đọc thành r.
+func (r Rule) fieldError(file, key string, err error) *FieldError {
+	return &FieldError{File: file, Line: r.lines[key], Key: key, Err: err}
+}
+
+// FieldError là một chỗ sai của tệp luật: khoá nào, ở dòng nào. REST và trang luật dùng nó để chỉ đúng dòng.
+type FieldError struct {
+	File string
+	Line int // đếm từ 1; khoá thiếu lấy dòng đầu của đối tượng
+	Key  string
+	Err  error
+}
+
+// Error viết một dòng "tệp:dòng: khoá: sai gì".
+func (e *FieldError) Error() string {
+	return fmt.Sprintf("%s:%d: %s: %v", e.File, e.Line, e.Key, e.Err)
+}
+
+// Unwrap trả lỗi của giá trị, chẳng hạn *query.SyntaxError của khoá query.
+func (e *FieldError) Unwrap() error { return e.Err }
 
 // ruleKeys là các khoá của tệp luật, theo thứ tự báo thiếu. Mỗi khoá đều bắt buộc: không có giá trị
 // ngầm nào để người đọc tệp phải đoán.
 var ruleKeys = []string{"id", "version", "name", "severity", "mode", "every", "window", "entity", "query"}
 
+// optionalKeys là các khoá được bỏ.
+var optionalKeys = []string{"author", "cooldown", "technique", "tests"}
+
 // laterKeys là khoá mà ADR-0034 có nói nhưng chưa chạy. Báo riêng để người viết biết nó chưa có tác
 // dụng, chứ không phải gõ sai tên.
-var laterKeys = map[string]bool{"author": true, "cooldown": true, "technique": true, "tests": true, "dataset": true}
+var laterKeys = map[string]bool{"step": true, "wait": true, "dataset": true}
 
 // LoadDir đọc mọi luật trong thư mục dir trên đĩa. Đây là hàm mà siemctl rule validate và target
 // jobs cùng dùng, nên tệp qua được lệnh kiểm thì jobs đọc được.
@@ -113,6 +173,7 @@ func Load(fsys fs.FS) ([]Rule, error) {
 			continue
 		}
 		r, err := Parse(name, data)
+		r.File = name
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -133,7 +194,7 @@ func Load(fsys fs.FS) ([]Rule, error) {
 	return rules, nil
 }
 
-// readFile đọc tệp name, không quá maxFileBytes byte: một tệp lạ cỡ lớn trong thư mục không được
+// readFile đọc tệp name, không quá MaxFileBytes byte: một tệp lạ cỡ lớn trong thư mục không được
 // làm tiến trình hết bộ nhớ lúc khởi động.
 func readFile(fsys fs.FS, name string) ([]byte, error) {
 	f, err := fsys.Open(name)
@@ -141,32 +202,39 @@ func readFile(fsys fs.FS, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }() // chỉ đọc: lỗi đóng không làm sai dữ liệu đã đọc
-	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxFileBytes {
-		return nil, fmt.Errorf("larger than %d bytes", maxFileBytes)
+	if len(data) > MaxFileBytes {
+		return nil, fmt.Errorf("larger than %d bytes", MaxFileBytes)
 	}
 	return data, nil
 }
 
 // Parse đọc một tệp luật; file là tên dùng trong lỗi. Mọi chỗ sai được gom lại, mỗi chỗ một dòng
-// dạng "tệp:dòng: khoá: sai gì", để người viết sửa một lượt. Không I/O, gọi được đồng thời.
-func Parse(file string, data []byte) (Rule, error) {
+// dạng "tệp:dòng: khoá: sai gì" (*FieldError), để người viết sửa một lượt. Các sự kiện giả của khoá
+// tests được chạy thử: đây là cách đọc của lúc lưu, lúc gieo và của "siemctl rule validate". Không I/O,
+// gọi được đồng thời.
+func Parse(file string, data []byte) (Rule, error) { return parse(file, data, true) }
+
+// parse là Parse với việc chạy tests chọn được. jobs đọc luật từ bảng mà không chạy tests (LLD 09 mục 3.1): một sự
+// kiện giả hết đúng sau khi đổi phiên bản phần mềm không được làm tắt một luật đang canh.
+func parse(file string, data []byte, samples bool) (Rule, error) {
 	root, err := document(data)
 	if err != nil {
 		return Rule{}, fmt.Errorf("%s: %w", file, err)
 	}
 	var (
-		r      Rule
+		r      = Rule{Cooldown: defaultCooldown, Source: string(data)}
 		entity []string
+		tests  *yaml.Node // chạy sau cùng, khi đã có bộ lọc
 		errs   []error
 		seen   = map[string]int{} // khoá → dòng
 	)
 	// fail ghi một chỗ sai ở dòng line của khoá key.
 	fail := func(line int, key string, err error) {
-		errs = append(errs, fmt.Errorf("%s:%d: %s: %w", file, line, key, err))
+		errs = append(errs, &FieldError{File: file, Line: line, Key: key, Err: err})
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		k, v := root.Content[i], root.Content[i+1]
@@ -179,8 +247,10 @@ func Parse(file string, data []byte) (Rule, error) {
 		switch {
 		case laterKeys[key]:
 			fail(k.Line, key, errors.New("not supported yet"))
-		case !slices.Contains(ruleKeys, key):
+		case !slices.Contains(ruleKeys, key) && !slices.Contains(optionalKeys, key):
 			fail(k.Line, key, errors.New("unknown key"))
+		case key == "tests":
+			tests = v
 		case key == "entity":
 			if entity, err = entityNames(v); err != nil {
 				fail(k.Line, key, err)
@@ -193,23 +263,78 @@ func Parse(file string, data []byte) (Rule, error) {
 	}
 	for _, key := range ruleKeys {
 		if _, ok := seen[key]; !ok {
-			errs = append(errs, fmt.Errorf("%s: %s: missing", file, key))
+			fail(root.Line, key, errors.New("missing"))
 		}
 	}
 	// Thực thể phải đúng danh sách "by": mỗi nhóm đếm được là một thực thể của cảnh báo.
 	if r.Plan != nil && entity != nil {
-		by := make([]string, len(r.Plan.Stats.By))
-		for i, f := range r.Plan.Stats.By {
-			by[i] = f.String()
-		}
-		if !slices.Equal(entity, by) {
+		if by := r.EntityNames(); !slices.Equal(entity, by) {
 			fail(seen["entity"], "entity", fmt.Errorf(`must be the same list as "by" of stats, which is [%s]`, strings.Join(by, ", ")))
 		}
+	}
+	if tests != nil && samples {
+		runSamples(tests, r.Plan, func(line int, err error) { fail(line, "tests", err) })
 	}
 	if len(errs) > 0 {
 		return Rule{}, errors.Join(errs...)
 	}
+	r.lines = seen
 	return r, nil
+}
+
+// runSamples kiểm dạng của khoá tests và chạy từng sự kiện giả qua bộ lọc của plan; fail nhận từng chỗ sai cùng dòng
+// của mục đó. plan nil (câu sai) thì chỉ kiểm dạng.
+func runSamples(node *yaml.Node, plan *query.Plan, fail func(line int, err error)) {
+	if node.Kind != yaml.SequenceNode || len(node.Content) > maxSamples {
+		fail(node.Line, fmt.Errorf("must be a list of at most %d sample events, each {match: {…}} or {no_match: {…}}", maxSamples))
+		return
+	}
+	for i, item := range node.Content {
+		want, event, err := sample(item)
+		if err == nil && plan != nil {
+			var got bool
+			got, err = plan.MatchEvent(event)
+			switch {
+			case err != nil:
+			case got && !want:
+				err = errors.New("the filter matches this event, but the item says no_match")
+			case !got && want:
+				err = errors.New("the filter does not match this event, but the item says match")
+			}
+		}
+		if err != nil {
+			fail(item.Line, fmt.Errorf("item %d: %w", i+1, err))
+		}
+	}
+}
+
+// sample đọc một mục của tests: want là true với "match". event là tên trường và chữ của nó; giá trị null là trường
+// không có.
+func sample(item *yaml.Node) (want bool, event map[string]string, err error) {
+	shape := errors.New("must be {match: {field: value}} or {no_match: {field: value}}")
+	if item.Kind != yaml.MappingNode || len(item.Content) != 2 {
+		return false, nil, shape
+	}
+	verdict, fields := item.Content[0].Value, item.Content[1]
+	if verdict != "match" && verdict != "no_match" || fields.Kind != yaml.MappingNode {
+		return false, nil, shape
+	}
+	event = map[string]string{}
+	for i := 0; i+1 < len(fields.Content); i += 2 {
+		name, v := fields.Content[i].Value, fields.Content[i+1]
+		if _, dup := event[name]; dup {
+			return false, nil, fmt.Errorf("%s: given twice", name)
+		}
+		if v.Kind != yaml.ScalarNode {
+			return false, nil, fmt.Errorf("%s: must be a single value", name)
+		}
+		if v.ShortTag() != "!!null" {
+			event[name] = v.Value
+		} else {
+			event[name] = ""
+		}
+	}
+	return verdict == "match", event, nil
 }
 
 // document trả đối tượng YAML duy nhất của tệp. Tài liệu thứ hai sau "---" là lỗi chứ không bị bỏ
@@ -241,6 +366,14 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 			return errors.New("must be a whole number from 1 to 2147483647")
 		}
 		r.Version = int32(n)
+		return nil
+	}
+	if key == "technique" {
+		return r.setTechnique(v)
+	}
+	// "cooldown: 0" là số trong YAML; các giá trị khác của nó là chữ như "10m".
+	if key == "cooldown" && v.Kind == yaml.ScalarNode && v.ShortTag() == "!!int" && v.Value == "0" {
+		r.Cooldown = 0
 		return nil
 	}
 	s, err := str(v)
@@ -288,8 +421,35 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 			return errors.New(`must be a duration from 1m to 24h with an even number of seconds, such as "5m"`)
 		}
 		r.Window = d
+	case "cooldown":
+		d, err := time.ParseDuration(s)
+		if err != nil || d != 0 && (d < minCooldown || d > maxCooldown) {
+			return errors.New(`must be 0 or a duration from 1m to 24h, such as "60m"`)
+		}
+		r.Cooldown = d
+	case "author":
+		if utf8.RuneCountInString(s) > maxNameRunes || strings.ContainsFunc(s, unicode.IsControl) {
+			return fmt.Errorf("must be at most %d characters without control characters", maxNameRunes)
+		}
+		r.Author = s
 	case "query":
 		return r.setQuery(s)
+	}
+	return nil
+}
+
+// setTechnique đặt danh sách mã ATT&CK của khoá technique.
+func (r *Rule) setTechnique(v *yaml.Node) error {
+	bad := fmt.Errorf(`must be a list of at most %d ATT&CK technique ids, such as [T1110, T1110.001]`, maxTechnique)
+	if v.Kind != yaml.SequenceNode || len(v.Content) > maxTechnique {
+		return bad
+	}
+	for _, item := range v.Content {
+		s, err := str(item)
+		if err != nil || !techniqueRe.MatchString(s) {
+			return bad
+		}
+		r.Technique = append(r.Technique, s)
 	}
 	return nil
 }

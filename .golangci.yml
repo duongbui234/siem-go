@@ -375,6 +375,9 @@ linters:
             - github.com/duongbui234/siem-go/internal/alert
             - github.com/duongbui234/siem-go/internal/auth
             - github.com/duongbui234/siem-go/internal/audit
+            # detect là gói miền của luật như alert là của cảnh báo, không phải target: jobs chạy luật, api sửa luật bằng
+            # đúng phép kiểm đó (LLD 09 mục 3.1, ADR-0046).
+            - github.com/duongbui234/siem-go/internal/detect
             - github.com/duongbui234/siem-go/internal/search
             - github.com/duongbui234/siem-go/internal/query
             - github.com/duongbui234/siem-go/internal/ids

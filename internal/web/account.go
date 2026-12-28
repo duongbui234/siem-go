@@ -42,6 +42,9 @@ var permissionNames = []struct {
 	{auth.EventsSearch, "tìm sự kiện"},
 	{auth.AuditRead, "đọc nhật ký kiểm toán"},
 	{auth.SearchesCancelAny, "huỷ câu tìm của người khác"},
+	{auth.RulesRead, "xem luật"},
+	{auth.RulesDraft, "viết nháp và thử luật"},
+	{auth.RulesPublish, "bật, tạm dừng và sửa luật đang chạy"},
 }
 
 // me là GET /me.

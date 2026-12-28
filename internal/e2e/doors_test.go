@@ -36,13 +36,13 @@ const downtimeEnv = "E2E_DOWNTIME"
 // door mở đầu một bài cửa: chạy song song, và đòi lab đang chạy. Lab chưa dựng thì bài nói thẳng là nó
 // KHÔNG CHẠY rồi hỏng: để từng bài hỏng sau 30 giây chờ thì người đọc tưởng sản phẩm hỏng, còn bỏ qua
 // (t.Skip) thì một lượt không thử gì lại hiện màu xanh. Trả một bản cài mới.
-func door(t *testing.T) *install {
+func door(t *testing.T, rules ...string) *install {
 	t.Helper()
 	t.Parallel()
 	if err := labReachable(); err != nil {
 		t.Fatalf("e2e: KHÔNG CHẠY: lab chưa dựng (make lab-up): %v", err)
 	}
-	return newInstall(t)
+	return newInstall(t, rules...)
 }
 
 // downtime trả thời gian dừng của lượt này. Giá trị hỏng làm bài hỏng thay vì lặng lẽ dùng mặc định:

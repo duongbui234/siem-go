@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,8 +29,8 @@ import (
 // waitLimit là hạn chờ của mỗi điều kiện; lần chạy đầu ở ngay nhịp đầu, nên dư nhiều.
 const waitLimit = 30 * time.Second
 
-// database dựng database đã migrate và ghi danh tính, trả pool quản trị và cấu hình jobs đăng nhập
-// bằng siem_app.
+// database dựng database đã migrate và ghi danh tính, gieo các luật rules (mã) vào bảng, trả pool quản trị và cấu hình
+// jobs đăng nhập bằng siem_app.
 func database(t *testing.T, rules ...string) (*pgxpool.Pool, detect.Config) {
 	t.Helper()
 	admin := testkit.MigratedPostgres(t)
@@ -42,10 +43,12 @@ func database(t *testing.T, rules ...string) (*pgxpool.Pool, detect.Config) {
 		Events: &fakeEvents{clock: time.Now},
 		Tell:   func(context.Context, pgx.Tx, []alert.Alert) error { return nil },
 	}
-	for _, id := range rules {
-		rule := bruteForce(t)
-		rule.ID = id
-		cfg.Rules = append(cfg.Rules, rule)
+	if len(rules) > 0 {
+		files := make([]string, len(rules))
+		for i, id := range rules {
+			files[i] = ruleYAML(id, 1)
+		}
+		seed(t, pool, files...)
 	}
 	return pool, cfg
 }
@@ -66,6 +69,52 @@ func exec(t *testing.T, pool *pgxpool.Pool, sql string) {
 	t.Helper()
 	if _, err := pool.Exec(t.Context(), sql); err != nil {
 		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// TestRules_OldVersionColumnUntouched: nâng từ bản đọc luật từ tệp. Dòng trạng thái cũ chỉ có rule_version; đăng ký
+// bằng bản của bảng giữ nguyên mốc (nên không cửa sổ nào bị bỏ hay đánh số lại, INV-05) và trạng thái ngắt, ghi số
+// bản vào config_version, không đụng rule_version mà jobs bản cũ còn đọc. Sửa luật thì trạng thái ngắt mới được xoá.
+func TestRules_OldVersionColumnUntouched(t *testing.T) {
+	t.Parallel()
+	admin, cfg := database(t)
+	seed(t, admin, ruleYAML("r", 3))
+	mark := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	if _, err := admin.Exec(t.Context(), `INSERT INTO siem.rule_state (rule_id, rule_version, covered_until, crashes, disabled_at)
+		VALUES ('r', 3, $1, 2, now())`, mark); err != nil {
+		t.Fatal(err)
+	}
+	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil)
+
+	// row là phần của dòng trạng thái mà bài xét.
+	type row struct {
+		RuleVersion, ConfigVersion, Crashes int
+		Disabled, SameMark                  bool
+	}
+	read := func() (r row) {
+		t.Helper()
+		var covered time.Time
+		if err := admin.QueryRow(t.Context(), `SELECT rule_version, coalesce(config_version, 0), crashes, disabled_at IS NOT NULL,
+			covered_until FROM siem.rule_state WHERE rule_id = 'r'`).Scan(&r.RuleVersion, &r.ConfigVersion, &r.Crashes, &r.Disabled, &covered); err != nil {
+			t.Fatal(err)
+		}
+		r.SameMark = covered.Equal(mark)
+		return r
+	}
+	register := func(version, want int32) {
+		t.Helper()
+		if got, err := store.Register(t.Context(), detect.RuleRef{ID: "r", Version: version}); err != nil || got != want {
+			t.Fatalf("Register bản %d = %d, %v; muốn %d", version, got, err, want)
+		}
+	}
+
+	register(3, 3)
+	if diff := cmp.Diff(row{RuleVersion: 3, ConfigVersion: 3, Crashes: 2, Disabled: true, SameMark: true}, read()); diff != "" {
+		t.Errorf("sau nâng cấp (-muốn +nhận):\n%s", diff)
+	}
+	register(4, 4)
+	if diff := cmp.Diff(row{RuleVersion: 3, ConfigVersion: 4, SameMark: true}, read()); diff != "" {
+		t.Errorf("sau khi sửa luật (-muốn +nhận):\n%s", diff)
 	}
 }
 
@@ -431,7 +480,7 @@ func TestLease_TwoInstances(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, name := range []string{"a", "b"} {
 		scheduler := detect.NewScheduler(detect.SchedulerConfig{
-			Rules: cfg.Rules, Store: detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil), Evaluator: seen.on(name),
+			Load: detect.NewLoader(connect(t, cfg.PostgresDSN)).Load, Store: detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil), Evaluator: seen.on(name),
 			Owner: name, Log: slog.New(slog.DiscardHandler),
 		})
 		wg.Go(func() {

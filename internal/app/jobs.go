@@ -81,14 +81,10 @@ func quiet(undo func()) func() error {
 	}
 }
 
-// newJobs tạo target jobs: đọc bộ luật rồi dựng bộ chạy luật và vòng việc nền. Bộ luật sai, hay mục archive.*
-// khai dở, là lỗi cấu hình (mã thoát 2), và với -target=all thì cả tiến trình không khởi động: chạy mà thiếu một
-// luật, hay thiếu bản lưu mà người vận hành tưởng là có, là một điểm mù không ai thấy.
+// newJobs tạo target jobs: dựng bộ chạy luật và vòng việc nền. Bộ luật nằm trong PostgreSQL (siemctl migrate up gieo
+// từ tệp), nên jobs không đọc tệp nào. Mục archive.* khai dở là lỗi cấu hình (mã thoát 2), và với -target=all thì cả
+// tiến trình không khởi động: chạy mà thiếu bản lưu người vận hành tưởng là có là một điểm mù không ai thấy.
 func newJobs(ctx context.Context, d Deps) (Service, error) {
-	rules, err := detect.LoadDir(d.Config.Jobs.RulesDir)
-	if err != nil {
-		return nil, &UsageError{Err: err}
-	}
 	archiving, err := d.Config.Archive.Enabled()
 	if err != nil {
 		return nil, &UsageError{Err: err}
@@ -110,7 +106,6 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		Install:      identity,
 		PostgresDSN:  d.Config.Postgres.DSN,
 		PostgresDial: d.PostgresDial,
-		Rules:        rules,
 		Events:       events,
 		Tell:         TellAlerts,
 		Instance:     d.Config.Instance,
@@ -138,7 +133,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	classes := source.NewStore(pool, nil)
-	background := []lease.Job{retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, rules), notify.CheckJob(pool)}
+	background := []lease.Job{retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool), notify.CheckJob(pool)}
 	early, err := s.earlyWarnings(d, events, pool, classes, kafka)
 	if err != nil {
 		return fail(err)

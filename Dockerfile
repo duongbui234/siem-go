@@ -44,7 +44,7 @@ LABEL org.opencontainers.image.title="siem-go" org.opencontainers.image.version=
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/siem-go /out/siemctl /
 COPY --from=build --chown=65532:65532 /out/state /var/lib/siem-go
-# jobs.rules_dir mặc định là content/rules, tính từ thư mục làm việc.
+# Hạt giống của bảng luật: siemctl migrate up đọc jobs.rules_dir, mặc định content/rules tính từ thư mục làm việc.
 COPY content/rules /content/rules
 
 # Số chứ không phải tên: scratch không có /etc/passwd.

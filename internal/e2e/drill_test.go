@@ -401,7 +401,7 @@ func (d *drill) searchLate() {
 	other := *d.install
 	other.chDB = testkit.ClickHouseDatabase(d.t)
 	pg, _ := testkit.PostgresDatabase(d.t)
-	other.migrate(d.t, pg)
+	other.migrate(d.t, pg, "../../content/rules")
 
 	addr := d.pipeline("SIEM_CLICKHOUSE_DATABASE=" + other.chDB)
 	d.run("jobs", d.probeEnv(addr))

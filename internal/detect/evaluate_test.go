@@ -209,7 +209,7 @@ func TestRule_ClockSkew10s(t *testing.T) {
 		events := &fakeEvents{clock: func() time.Time { return time.Now().Add(10 * time.Second) }}
 		begin := time.Now()
 		startScheduler(t, detect.SchedulerConfig{
-			Rules: []detect.Rule{bruteForce(t)}, Store: store, Evaluator: detect.NewEvaluator(events),
+			Load: detect.Fixed([]detect.Rule{bruteForce(t)}), Store: store, Evaluator: detect.NewEvaluator(events),
 		})
 		sleep(3 * time.Minute)
 		got := store.row(t, "do-mat-khau")

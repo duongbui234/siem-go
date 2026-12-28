@@ -32,6 +32,8 @@ const (
 	kindCrash       = "crash"  // tiến trình chết giữa lần chạy
 	kindPanic       = "panic"  // lần chạy panic và đã bắt được
 	kindMemory      = "memory" // hết bộ nhớ của câu; hết giờ dùng resultTimeout
+	// kindQuery: phiên bản trong bảng không biên dịch được bằng phần mềm này.
+	kindQuery = "query-error"
 )
 
 // Result là thứ một lần tính muốn ghi, cùng một giao dịch với việc dời mốc.
@@ -51,9 +53,11 @@ type Evaluator interface {
 	Evaluate(ctx context.Context, r Rule, mark, now time.Time) (Result, error)
 }
 
-// SchedulerConfig là những gì một vòng lập lịch cần. Rules, Store, Evaluator, Owner và Log bắt buộc.
+// SchedulerConfig là những gì một vòng lập lịch cần. Load, Store, Evaluator, Owner và Log bắt buộc.
 type SchedulerConfig struct {
-	Rules     []Rule // cả luật paused; chúng không được đăng ký hay chạy
+	// Load trả bộ luật đang chạy, cả luật paused (chúng không được đăng ký hay chạy). Nó được gọi mỗi nhịp, trên
+	// goroutine của Run, nên sửa luật có hiệu lực mà không khởi động lại. jobs đưa Loader.Load.
+	Load      func(context.Context) ([]Rule, error)
 	Store     StateStore
 	Evaluator Evaluator
 	Owner     string // tên của tiến trình này trong lease_owner
@@ -74,12 +78,13 @@ type SchedulerConfig struct {
 // Run đụng tới; goroutine chạy luật báo về qua kênh, nên không cần khoá.
 type Scheduler struct {
 	cfg   SchedulerConfig
-	rules map[string]Rule // luật đang chạy (không paused), theo mã
-	refs  []RuleRef       // cùng các luật đó, theo thứ tự tệp, cho câu nhận quyền
+	rules map[string]Rule // luật đang chạy (không paused) của lần nạp gần nhất, theo mã
+	refs  []RuleRef       // cùng các luật đó, theo thứ tự mã, cho câu nhận quyền
 
 	verified    bool
-	reclaimed   bool // đã bỏ hạn quyền của tiến trình trước cùng tên
-	registered  map[string]bool
+	reclaimed   bool             // đã bỏ hạn quyền của tiến trình trước cùng tên
+	empty       bool             // đã báo là không có luật nào
+	registered  map[string]int32 // mã → số bản đã đăng ký
 	running     int
 	suspectBusy bool      // đang chạy một luật nghi: không nhận thêm gì (ADR-0041)
 	pending     []release // quyền chưa trả được, thử lại ở nhịp sau
@@ -110,15 +115,45 @@ func NewScheduler(cfg SchedulerConfig) *Scheduler {
 	if cfg.Metrics == nil {
 		cfg.Metrics, _ = NewMetrics(nil) // không đăng ký nên không lỗi được
 	}
-	s := &Scheduler{cfg: cfg, rules: map[string]Rule{}, registered: map[string]bool{}}
-	for _, r := range cfg.Rules {
+	return &Scheduler{cfg: cfg, rules: map[string]Rule{}, registered: map[string]int32{}}
+}
+
+// Fixed trả một Load luôn đưa đúng rules, cho chỗ không đọc bảng luật.
+func Fixed(rules []Rule) func(context.Context) ([]Rule, error) {
+	return func(context.Context) ([]Rule, error) { return rules, nil }
+}
+
+// load đọc lại bộ luật và thay tập đang lập lịch. Luật không còn chạy thì bỏ số đo tuổi mốc của nó, để một luật tạm
+// dừng không để lại một số đứng yên mà người trực tưởng là trễ. Đọc hỏng nghĩa là PostgreSQL hỏng: trả lỗi để nhịp này
+// không nhận việc (quyền cũng nằm ở PostgreSQL), nhịp sau đọc lại. Gọi từ một goroutine là vòng lập lịch.
+func (s *Scheduler) load(ctx context.Context) error {
+	lctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	rules, err := s.cfg.Load(lctx)
+	if err != nil {
+		return err
+	}
+	active := make(map[string]Rule, len(rules))
+	refs := make([]RuleRef, 0, len(rules))
+	for _, r := range rules {
 		if r.Paused {
 			continue
 		}
-		s.rules[r.ID] = r
-		s.refs = append(s.refs, RuleRef{ID: r.ID, Version: r.Version, Every: r.Every})
+		active[r.ID] = r
+		refs = append(refs, RuleRef{ID: r.ID, Version: r.Version, Every: r.Every})
 	}
-	return s
+	for id := range s.rules {
+		if _, ok := active[id]; !ok {
+			s.cfg.Metrics.markAge.DeleteLabelValues(id)
+			s.cfg.Metrics.disabled.DeleteLabelValues(id)
+		}
+	}
+	if len(rules) == 0 && !s.empty {
+		s.cfg.Log.WarnContext(ctx, "there are no rules: nothing is being watched; siemctl migrate up seeds them")
+	}
+	s.empty = len(rules) == 0
+	s.rules, s.refs = active, refs
+	return nil
 }
 
 // Run lập lịch tới khi ctx huỷ: mỗi 5 giây một nhịp, nhịp đầu ngay lập tức, và thêm một nhịp ngay
@@ -170,7 +205,7 @@ func (s *Scheduler) settle(f finished) {
 	}
 }
 
-// tick làm một nhịp: kiểm database, trả nốt quyền còn nợ, đăng ký luật mới, đo tuổi mốc, rồi nhận
+// tick làm một nhịp: kiểm database, trả nốt quyền còn nợ, đọc lại bộ luật, đăng ký bản mới, đo tuổi mốc, rồi nhận
 // thêm việc. Lỗi kho chỉ được log và báo, nhịp sau làm lại; chỉ lỗi của Verify mới trả ra.
 func (s *Scheduler) tick(ctx context.Context, done chan<- finished) error {
 	if !s.verified {
@@ -188,7 +223,7 @@ func (s *Scheduler) tick(ctx context.Context, done chan<- finished) error {
 		}
 		s.verified = true
 	}
-	for _, step := range []func(context.Context) error{s.reclaim, s.releasePending, s.register, s.observe} {
+	for _, step := range []func(context.Context) error{s.reclaim, s.releasePending, s.load, s.register, s.observe} {
 		if err := step(ctx); err != nil {
 			s.failed(ctx, err)
 			return nil
@@ -269,10 +304,10 @@ func (s *Scheduler) reclaim(ctx context.Context) error {
 	return nil
 }
 
-// register ghi vào rule_state những luật chưa ghi, mỗi luật một lần trong đời tiến trình.
+// register ghi vào rule_state những phiên bản chưa ghi, mỗi phiên bản một lần trong đời tiến trình.
 func (s *Scheduler) register(ctx context.Context) error {
 	for _, ref := range s.refs {
-		if s.registered[ref.ID] {
+		if s.registered[ref.ID] == ref.Version {
 			continue
 		}
 		rctx, cancel := context.WithTimeout(ctx, storeTimeout)
@@ -281,9 +316,9 @@ func (s *Scheduler) register(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		s.registered[ref.ID] = true
+		s.registered[ref.ID] = ref.Version
 		if stored > ref.Version {
-			// Bản này cầm tệp cũ: nó không chạy luật đó, và người vận hành cần biết.
+			// Một bản jobs khác đã thấy phiên bản mới hơn: tiến trình này không chạy luật đó cho tới lần đọc lại sau.
 			s.cfg.Log.WarnContext(ctx, "rule skipped: a newer version is registered", logging.KeyRule, ref.ID,
 				logging.KeyVersion, ref.Version, logging.KeyStored, stored)
 		}
@@ -369,6 +404,7 @@ func (s *Scheduler) acquire(ctx context.Context, done chan<- finished) error {
 // trình, và dấu "đang chạy" còn lại đưa luật vào đường lùi.
 func (s *Scheduler) start(ctx context.Context, l Lease, acquired time.Time, suspect bool, done chan<- finished) {
 	s.running++
+	// Chép ra trước khi mở goroutine: tập luật chỉ goroutine của Run được đụng.
 	rule := s.rules[l.RuleID]
 	go func() {
 		f := finished{suspect: suspect}
@@ -421,6 +457,10 @@ func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.T
 	f, result := Failure{}, resultError
 	limit, limited := errors.AsType[*query.LimitError](err)
 	switch {
+	case rule.Broken != nil && ctx.Err() == nil && !errors.Is(err, lease.ErrLost):
+		// Lỗi là của câu đã lưu, không phải của sự kiện, nên ghi ra log được. Sửa luật là hết.
+		f.Next, f.LastError = time.Minute, kindQuery
+		log.ErrorContext(ctx, "rule does not compile: save a new version of it", logging.KeyError, rule.Broken, logging.KeyRetryIn, f.Next)
 	case errors.Is(err, lease.ErrLost):
 		s.cfg.Metrics.runs.WithLabelValues(l.RuleID, resultLostLease).Inc()
 		log.WarnContext(ctx, "rule run stopped", logging.KeyError, err)
@@ -471,6 +511,8 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 	case err != nil:
 	case !ours:
 		return Result{}, lease.ErrLost
+	case rule.Broken != nil:
+		err = rule.Broken
 	default:
 		res, err = s.cfg.Evaluator.Evaluate(held, rule, l.Mark, now)
 	}

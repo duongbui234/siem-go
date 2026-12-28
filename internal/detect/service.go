@@ -18,11 +18,10 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
-// Config là cấu hình của target jobs. Mọi trường bắt buộc, trừ Instance, PostgresDial và WrapEvaluator.
+// Config là cấu hình của target jobs. Mọi trường bắt buộc, trừ Instance, PostgresDial, WrapEvaluator và WrapLoad.
 type Config struct {
 	Install     install.Identity // so với bảng siem.install trước khi ghi gì
 	PostgresDSN logging.Secret   // DSN của role siem_app
-	Rules       []Rule           // từ LoadDir
 	Events      EventStore       // kho sự kiện; app đưa hiện thực đọc bằng tài khoản chỉ đọc
 	Tell        Tell             // báo về cảnh báo mới
 	// Instance là tên cố định của tiến trình (khoá instance). Đặt thì nó là tên giữ quyền, và quyền
@@ -32,6 +31,8 @@ type Config struct {
 	PostgresDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// WrapEvaluator bọc bộ tính cửa sổ; nil là dùng nguyên. Chỉ test đặt, để làm một luật panic.
 	WrapEvaluator func(Evaluator) Evaluator
+	// WrapLoad bọc việc đọc bộ luật từ bảng; nil là dùng nguyên. Chỉ test đặt, để chạy một luật dày hơn trần 10 giây.
+	WrapLoad func(func(context.Context) ([]Rule, error)) func(context.Context) ([]Rule, error)
 }
 
 // validate kiểm cấu hình trong New, gom mọi trường thiếu vào một lỗi.
@@ -44,7 +45,6 @@ func (c Config) validate() error {
 		{"install.id", c.Install.ID != uuid.Nil},
 		{"install.profile", c.Install.Profile.Valid()},
 		{"postgres.dsn", c.PostgresDSN != ""},
-		{"a rule", len(c.Rules) > 0},
 		{"an event store", c.Events != nil},
 		{"a way to tell about alerts", c.Tell != nil},
 	} {
@@ -62,11 +62,11 @@ type Service struct {
 	log      *slog.Logger
 	pool     *pgxpool.Pool
 	install  install.Identity
-	rules    []Rule
 	events   EventStore
 	tell     Tell
 	metrics  *Metrics
-	wrap     func(Evaluator) Evaluator // Config.WrapEvaluator
+	wrap     func(Evaluator) Evaluator                                                         // Config.WrapEvaluator
+	wrapLoad func(func(context.Context) ([]Rule, error)) func(context.Context) ([]Rule, error) // Config.WrapLoad
 }
 
 // New tạo pool PostgreSQL mà chưa kết nối và đăng ký metric. PostgreSQL được hỏi trong Run, để nó
@@ -84,8 +84,8 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		return nil, err
 	}
 	return &Service{
-		log: log, pool: pool, install: cfg.Install, rules: cfg.Rules, events: cfg.Events, tell: cfg.Tell, metrics: metrics,
-		instance: cfg.Instance, wrap: cfg.WrapEvaluator,
+		log: log, pool: pool, install: cfg.Install, events: cfg.Events, tell: cfg.Tell, metrics: metrics,
+		instance: cfg.Instance, wrap: cfg.WrapEvaluator, wrapLoad: cfg.WrapLoad,
 	}, nil
 }
 
@@ -99,14 +99,21 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	if s.wrap != nil {
 		evaluator = s.wrap(evaluator)
 	}
+	load := NewLoader(s.pool).Load
+	if s.wrapLoad != nil {
+		load = s.wrapLoad(load)
+	}
 	return NewScheduler(SchedulerConfig{
-		Rules: s.rules, Store: store, Evaluator: evaluator, Owner: lease.Owner(s.instance), Reclaim: s.instance != "",
+		Load: load, Store: store, Evaluator: evaluator, Owner: lease.Owner(s.instance), Reclaim: s.instance != "",
 		Log: s.log, Metrics: s.metrics,
 		Verify: func(ctx context.Context) error {
 			if err := install.Check(ctx, s.pool, s.install); err != nil {
 				return err
 			}
 			if _, err := store.Marks(ctx, nil); err != nil {
+				return fmt.Errorf("check rule schema: %w", err)
+			}
+			if _, err := List(ctx, s.pool); err != nil {
 				return fmt.Errorf("check rule schema: %w", err)
 			}
 			return nil

@@ -23,8 +23,6 @@ import (
 func TestE2E_BrowserPath(t *testing.T) {
 	t.Parallel()
 	chrome := startChrome(t) // trước bản cài: máy không có Chrome thì bỏ bài ngay, không dựng gì
-	in := newInstall(t)
-
 	// Luật của bài chạy mỗi 10 giây (bản thật mỗi phút), để không chờ lâu.
 	rules := t.TempDir()
 	rule := "id: do-mat-khau\nversion: 1\nname: Dò mật khẩu SSH\nseverity: high\nmode: alert\nevery: 10s\nwindow: 5m\n" +
@@ -32,7 +30,7 @@ func TestE2E_BrowserPath(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rules, "do-mat-khau.yaml"), []byte(rule), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	in.env = append(in.env, "SIEM_JOBS_RULES_DIR="+rules)
+	in := newInstall(t, rules)
 	run := in.start(t)
 
 	// Mọi sự kiện mang một giờ chung, cách ranh cửa sổ 5 phút ít nhất 30 giây, để không đợt nào bị cắt đôi.

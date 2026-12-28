@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +20,9 @@ import (
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/search"
@@ -50,7 +53,7 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, err := api.NewHandler(api.HandlerConfig{
-		Key: keys.Key, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), Searches: searches,
+		Key: keys.Key, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), Searches: searches, Rules: api.NewRules(pool),
 		Log: slog.New(slog.DiscardHandler), Denials: denials,
 	})
 	if err != nil {
@@ -105,10 +108,12 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		cancelPattern = "DELETE /v1/searches/{id}"
 		savePattern   = "POST /v1/saved-searches"
 		unsavePattern = "DELETE /v1/saved-searches/{id}"
+		// Sửa luật cũng thử riêng: nó cần một người mang vai trò admin.
+		rulePattern = "PUT /v1/rules/{id}"
 	)
 	for _, route := range h.Routes() {
 		method, _, _ := strings.Cut(route.Pattern, " ")
-		separate := slices.Contains([]string{searchPattern, cancelPattern, savePattern, unsavePattern}, route.Pattern)
+		separate := slices.Contains([]string{searchPattern, cancelPattern, savePattern, unsavePattern, rulePattern}, route.Pattern)
 		if method != http.MethodGet && !separate && !containsPattern(steps, route.Pattern) {
 			t.Errorf("đường %q đổi trạng thái mà bài này chưa thử", route.Pattern)
 		}
@@ -252,8 +257,79 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 			t.Errorf("%s lần hai = %d, thêm %d dòng; muốn %d và không thêm", step.pattern, code, len(rows())-before-1, step.again)
 		}
 	}
+	auditRuleEdit(t, h, conn, rows)
+
 	if rep, err := audit.Verify(t.Context(), conn); err != nil || rep.Broken != 0 {
 		t.Errorf("chuỗi kiểm toán: %+v, %v", rep, err)
+	}
+}
+
+// auditRuleEdit là phần sửa luật của TestAudit_EveryMutatingRoute: không ghi được kiểm toán thì luật giữ bản cũ; sửa
+// được thì đúng một dòng mang số phiên bản cũ và mới, không mang nội dung luật; gửi lại cùng thân (người thứ hai sửa
+// đè lên bản đã cũ) là 409 và không thêm dòng.
+func auditRuleEdit(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []audit.Row) {
+	t.Helper()
+	bundled, err := detect.LoadDir("../../content/rules")
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	if err := pgx.BeginFunc(t.Context(), conn, func(tx pgx.Tx) error {
+		_, err := detect.Seed(t.Context(), tx, bundled)
+		return err
+	}); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+	key := logging.Secret("sgk_" + strings.Repeat("B", 43))
+	exec(t, conn, `INSERT INTO siem.users (user_id, login, role_id, password_hash)
+		VALUES (gen_random_uuid(), 'quan-1', 'admin', '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5')`)
+	exec(t, conn, `INSERT INTO siem.api_keys (key_id, token_sha256, name, owner_id, permissions, expires_at)
+		SELECT gen_random_uuid(), sha256(convert_to($1, 'UTF8')), 'script-2', user_id, '{rules.read,rules.draft,rules.publish}',
+		now() + interval '1 day' FROM siem.users WHERE login = 'quan-1'`, key.Reveal())
+
+	file, err := os.ReadFile("../../content/rules/do-mat-khau.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(file), "version: 1", "version: 2", 1)
+	// put gửi bản sửa bằng khoá của quan-1, trả mã và mã yêu cầu.
+	put := func() (int, string) {
+		t.Helper()
+		r := newRequest(t, http.MethodPut, "/v1/rules/do-mat-khau", strings.NewReader(edited))
+		r.Header.Set("Authorization", "Bearer "+key.Reveal())
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code, w.Header().Get("X-Request-Id")
+	}
+	version := func() (n int) {
+		t.Helper()
+		if err := conn.QueryRow(t.Context(), "SELECT version FROM siem.rules WHERE rule_id = 'do-mat-khau'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	before := len(rows())
+	exec(t, conn, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (false) NOT VALID")
+	if code, _ := put(); code < 500 {
+		t.Errorf("không ghi được kiểm toán mà trả %d", code)
+	}
+	if version() != 1 || len(rows()) != before {
+		t.Errorf("bản %d, thêm %d dòng; muốn không đổi gì", version(), len(rows())-before)
+	}
+	exec(t, conn, "ALTER TABLE siem.audit_log DROP CONSTRAINT chan")
+
+	code, requestID := put()
+	got := rows()
+	if code != http.StatusOK || version() != 2 || len(got) != before+1 {
+		t.Fatalf("PUT = %d, bản %d, thêm %d dòng", code, version(), len(got)-before)
+	}
+	last := got[len(got)-1]
+	if last.Actor != "key:quan-1/script-2" || last.Action != api.ActionRuleUpdate || last.Object != "do-mat-khau" || last.Result != audit.OK ||
+		last.ClientIP != "192.0.2.1" || last.RequestID != requestID || last.Detail != `{"from":1,"to":2}` {
+		t.Errorf("dòng %+v", last)
+	}
+	if code, _ := put(); code != http.StatusConflict || version() != 2 || len(rows()) != before+1 {
+		t.Errorf("sửa đè bản cũ = %d, bản %d, thêm %d dòng; muốn 409 và không thêm", code, version(), len(rows())-before-1)
 	}
 }
 

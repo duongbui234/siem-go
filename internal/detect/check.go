@@ -29,15 +29,20 @@ const (
 const recentGaps = `SELECT rule_id, count(*), min(from_time), max(to_time), string_agg(DISTINCT reason, ', ' ORDER BY reason)
 FROM siem.rule_gaps WHERE created_at > now() - interval '24 hours' GROUP BY rule_id ORDER BY rule_id`
 
-// CheckJob là việc nền canh các luật của rules, mỗi phút một lần. db đăng nhập bằng siem_app.
-func CheckJob(db lease.DB, rules []Rule) lease.Job {
-	active := map[string]Rule{}
-	for _, r := range rules {
-		if !r.Paused {
-			active[r.ID] = r
-		}
-	}
+// CheckJob là việc nền canh các luật đang chạy trong bảng luật, mỗi phút một lần. db đăng nhập bằng siem_app.
+func CheckJob(db DB) lease.Job {
+	loader := NewLoader(db) // chỉ việc này dùng, và lease không chạy chồng hai lượt của một việc
 	return lease.Job{Name: CheckJobName, Period: checkEvery, Retry: checkEvery, Run: func(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
+		rules, err := loader.Load(ctx)
+		if err != nil {
+			return lease.Outcome{}, err
+		}
+		active := map[string]Rule{}
+		for _, r := range rules {
+			if !r.Paused {
+				active[r.ID] = r
+			}
+		}
 		problems, err := check(ctx, db, active)
 		return lease.Outcome{Problems: problems}, err
 	}}

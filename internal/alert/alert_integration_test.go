@@ -135,6 +135,29 @@ func TestAlert_CountOnlyGrows_INV05(t *testing.T) {
 	}
 }
 
+// TestReason_NamesTheRuleVersion: sửa ngưỡng sau khi cảnh báo đã có, rồi jobs chạy lại đúng cửa sổ đó bằng bản mới:
+// câu "vì sao" vẫn nói bản và ngưỡng đã làm nó kêu, không phải ngưỡng đang chạy.
+func TestReason_NamesTheRuleVersion(t *testing.T) {
+	t.Parallel()
+	s, _, _ := openStore(t)
+	record(t, s, firing(12, "bastion"))
+	edited := firing(31, "bastion")
+	edited.RuleVersion, edited.RuleQuery = 2, strings.Replace(edited.RuleQuery, "lan >= 10", "lan >= 30", 1)
+	if _, outcome := record(t, s, edited); outcome != alert.Updated {
+		t.Fatalf("lần chạy bằng bản mới = %v, muốn cập nhật số đếm", outcome)
+	}
+	got := only(t, s)
+	reason := got.Reason()
+	for _, want := range []string{"(bản 1)", "thấy 31 sự kiện", "lan >= 10"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("câu vì sao thiếu %q: %s", want, reason)
+		}
+	}
+	if got.RuleVersion != 1 || strings.Contains(reason, "lan >= 30") {
+		t.Errorf("cảnh báo mang bản %d, câu: %s; muốn giữ bản lúc nó kêu", got.RuleVersion, reason)
+	}
+}
+
 // TestAlert_SourcesUnion: nguồn của các lần chạy được hợp lại, không lặp, xếp thứ tự; khoảng thời
 // gian của sự kiện chỉ rộng ra.
 func TestAlert_SourcesUnion(t *testing.T) {

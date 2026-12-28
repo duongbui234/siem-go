@@ -78,8 +78,19 @@ func reader(t *testing.T, cfg chquery.Config) *storage.Events {
 func ruleLab(t *testing.T) (admin *pgxpool.Pool, cfg detect.Config, db string) {
 	t.Helper()
 	admin, cfg = database(t, "do-mat-khau")
-	cfg.Rules[0].Every = time.Second
+	cfg.WrapLoad = everySecond
 	return admin, cfg, chtest.Database(t)
+}
+
+// everySecond làm mọi luật đọc từ bảng chạy lại ở mỗi nhịp, để bài không chờ chu kỳ thật.
+func everySecond(load func(context.Context) ([]detect.Rule, error)) func(context.Context) ([]detect.Rule, error) {
+	return func(ctx context.Context) ([]detect.Rule, error) {
+		rules, err := load(ctx)
+		for i := range rules {
+			rules[i].Every = time.Second
+		}
+		return rules, err
+	}
 }
 
 // alerts trả số đếm của từng cảnh báo theo giá trị thực thể.
@@ -174,7 +185,7 @@ func TestQuery_OneConnection_Nano24(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	span := query.TimeRange{From: now.Add(-time.Hour), To: now.Add(time.Hour)}
-	table, err := query.Run(ctx, query.Store{Scanner: events, Aggregator: events}, cfg.Rules[0].Plan, span, query.AllSources(), query.DefaultLimits())
+	table, err := query.Run(ctx, query.Store{Scanner: events, Aggregator: events}, bruteForce(t).Plan, span, query.AllSources(), query.DefaultLimits())
 	if err != nil || len(table.Rows) != 1 {
 		t.Errorf("query.Run = %+v, %v; muốn một dòng", table.Rows, err)
 	}
@@ -284,7 +295,7 @@ func TestRule_Down80h_INV06(t *testing.T) {
 
 	// Dòng trạng thái của một bản cài đã chạy rồi đứng 80 giờ.
 	store := detect.NewPostgresState(connect(t, cfg.PostgresDSN), cfg.Install.ID, nil)
-	if _, err := store.Register(t.Context(), detect.RuleRef{ID: "do-mat-khau", Version: cfg.Rules[0].Version}); err != nil {
+	if _, err := store.Register(t.Context(), detect.RuleRef{ID: "do-mat-khau", Version: 1}); err != nil {
 		t.Fatal(err)
 	}
 	exec(t, admin, `UPDATE siem.rule_state SET covered_until = now() - interval '80 hours'`)

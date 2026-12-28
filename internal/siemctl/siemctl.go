@@ -37,6 +37,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/audit"
+	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -247,11 +248,13 @@ type migrateConfig struct {
 	postgresAdmin     logging.Secret
 	clickhousePasswds map[string]logging.Secret
 	postgresPasswds   map[string]logging.Secret
+	rules             []detect.Rule // hạt giống của bảng luật, đọc từ jobs.rules_dir; chỉ up
 }
 
 // loadMigrateConfig đọc cấu hình chung (config.Load) và các biến bí mật riêng của siemctl. Thiếu gì
 // thì liệt kê hết một lần. up đòi thêm mục install.* (trừ install.id, lần đầu được sinh), địa chỉ
-// Kafka và mật khẩu của mọi tài khoản sẽ tạo.
+// Kafka, mật khẩu của mọi tài khoản sẽ tạo, và bộ luật của jobs.rules_dir đọc được: một tệp sai dừng
+// lệnh trước khi đổi gì.
 func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, error) {
 	shared, err := config.Load(env, path)
 	if err != nil {
@@ -296,6 +299,9 @@ func loadMigrateConfig(env []string, path string, isUp bool) (migrateConfig, err
 			cfg.postgresPasswds[r] = logging.Secret(get(passwordVar(r)))
 		}
 		errs = append(errs, shared.MissingInstall(false))
+		if cfg.rules, err = detect.LoadDir(shared.Jobs.RulesDir); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if len(missing) > 0 {
 		errs = append(errs, fmt.Errorf("missing environment variables: %s", strings.Join(missing, ", ")))
@@ -388,9 +394,23 @@ func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, lo
 			return err
 		}
 	}
-	// Ghi sau cùng: tới đây mọi phần đã xong, kể cả phần ngoài PostgreSQL, vốn không chung giao dịch được.
-	err = audited(ctx, admin, cfg.env, "migrate.up", "", func(_ pgx.Tx, e *audit.Entry) error {
-		e.Detail = map[string]any{"clickhouse": latest(chv), "postgres": pgv}
+	// Ghi sau cùng: tới đây mọi phần đã xong, kể cả phần ngoài PostgreSQL, vốn không chung giao dịch được. Luật được gieo
+	// trong chính giao dịch của dòng kiểm toán, nên không có luật nào xuất hiện mà không có dấu vết.
+	var seeded detect.Seeded
+	err = audited(ctx, admin, cfg.env, "migrate.up", "", func(tx pgx.Tx, e *audit.Entry) error {
+		var err error
+		if seeded, err = detect.Seed(ctx, tx, cfg.rules); err != nil {
+			return err
+		}
+		detail := map[string]any{"clickhouse": latest(chv), "postgres": pgv}
+		if len(seeded.Added) > 0 {
+			ids := make([]string, len(seeded.Added))
+			for i, r := range seeded.Added {
+				ids[i] = r.ID
+			}
+			detail["rules_seeded"] = ids
+		}
+		e.Detail = detail
 		return nil
 	})
 	if err != nil {
@@ -398,11 +418,22 @@ func up(ctx context.Context, cfg migrateConfig, newStore bool, out io.Writer, lo
 	}
 	report(out, cfg.clickhouse.Database, chv, pgv)
 	reportTopics(out, cfg.install, changes)
+	reportRules(out, seeded)
 	if plan.printID {
 		_, _ = fmt.Fprintf(out, "\ninstall id is %s: put it in the configuration of every siem-go process, "+
 			"either install.id in the YAML file or\nSIEM_INSTALL_ID=%s\n", plan.id, plan.id)
 	}
 	return nil
+}
+
+// reportRules in luật vừa gieo, và tệp nào khác bản trong bảng: người sửa tệp phải biết nó không còn tác dụng.
+func reportRules(out io.Writer, seeded detect.Seeded) {
+	for _, r := range seeded.Added {
+		_, _ = fmt.Fprintf(out, "rules: seeded %s version %d from %s\n", r.ID, r.Version, cell(r.File))
+	}
+	for _, d := range seeded.Differing {
+		_, _ = fmt.Fprintf(out, "rules: %s differs from version %d in the database; the database is the truth\n", cell(d.File), d.Version)
+	}
 }
 
 // planTopics đọc năm topic của bản cài trên Kafka và trả việc phải làm; không sửa gì.

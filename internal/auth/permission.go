@@ -21,6 +21,10 @@ const (
 	AuditRead    Permission = "audit.read"    // đọc nhật ký kiểm toán, gồm nguồn "audit" trong kho sự kiện
 	// SearchesCancelAny cho huỷ câu tìm của người khác, khi một câu đang làm nghẽn máy. Không cho đọc kết quả của nó.
 	SearchesCancelAny Permission = "searches.cancel_any"
+	RulesRead         Permission = "rules.read"  // xem luật, mọi phiên bản và sức khoẻ của chúng
+	RulesDraft        Permission = "rules.draft" // viết nháp và thử trên dữ liệu cũ
+	// RulesPublish bật, tạm dừng và sửa luật đang canh. Chỉ có tác dụng khi vai trò xem được mọi nguồn (xem newRole).
+	RulesPublish Permission = "rules.publish"
 )
 
 // Ba vai trò dựng sẵn. Dòng của chúng trong siem.roles để permissions rỗng: quyền lấy từ builtinPermissions.
@@ -32,7 +36,11 @@ const (
 
 // permissions là mọi quyền bản này hiểu, theo thứ tự in ra. Quyền lạ đọc từ bảng (do bản mới hơn ghi, hay ai đó sửa
 // tay) bị bỏ qua.
-var permissions = []Permission{AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny}
+var permissions = []Permission{AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny, RulesRead, RulesDraft, RulesPublish}
+
+// needAllSources là quyền đổi thứ tác động lên mọi nguồn: người chỉ xem vài nguồn mà có chúng thì tắt được việc phát
+// hiện trên nguồn họ không được thấy (T-56).
+var needAllSources = []Permission{RulesPublish}
 
 // builtinPermissions trả quyền của vai trò dựng sẵn id, và false khi bản này không có vai trò dựng sẵn tên đó. Quyền
 // nằm trong mã chứ không trong bảng để bản sau thêm quyền thì admin có ngay, không cần migration.
@@ -41,7 +49,7 @@ func builtinPermissions(id string) ([]Permission, bool) {
 	case RoleAdmin:
 		return permissions, true
 	case RoleAnalyst:
-		return []Permission{AlertsRead, AlertsTriage, EventsSearch}, true
+		return []Permission{AlertsRead, AlertsTriage, EventsSearch, RulesRead, RulesDraft}, true
 	case RoleViewer:
 		return []Permission{AlertsRead, EventsSearch}, true
 	}
@@ -65,12 +73,17 @@ func newRole(id string, stored, sources []string, builtin bool) Role {
 	if sources == nil {
 		r.Scope = contract.AllSources()
 	}
-	if builtin {
-		r.perms, _ = builtinPermissions(id)
-		return r
+	granted, _ := builtinPermissions(id)
+	if !builtin {
+		granted = nil
+		for _, p := range permissions {
+			if slices.Contains(stored, string(p)) {
+				granted = append(granted, p)
+			}
+		}
 	}
-	for _, p := range permissions {
-		if slices.Contains(stored, string(p)) {
+	for _, p := range granted {
+		if r.Scope.All() || !slices.Contains(needAllSources, p) {
 			r.perms = append(r.perms, p)
 		}
 	}

@@ -60,6 +60,7 @@ func migrateEnv(prefix, chDB string, pg logging.Secret, extra ...string) []strin
 		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
 		"SIEM_CLICKHOUSE_ADDR=" + strings.Join(testkit.ClickHouseAddr(), ","),
 		"SIEM_CLICKHOUSE_DATABASE=" + chDB,
+		"SIEM_JOBS_RULES_DIR=../../content/rules", // mặc định tính từ thư mục của gói đang test nên không có
 		"SIEM_CLICKHOUSE_ADMIN_USER=" + user,
 		"SIEM_CLICKHOUSE_ADMIN_PASSWORD=" + password.Reveal(),
 		"SIEM_POSTGRES_ADMIN_DSN=" + pg.Reveal(),
@@ -198,6 +199,60 @@ func TestMigrate_GeneratesInstallID(t *testing.T) {
 	}
 	if out, err = migrate(t, append(env, "SIEM_INSTALL_ID="+m[1]), "-config", path); err != nil {
 		t.Fatalf("chạy lại với mã đã chép: %v\n%s", err, out)
+	}
+}
+
+// TestMigrate_SeedsRules: migrate up gieo luật của jobs.rules_dir mà bảng chưa có, chạy lại không đổi gì, báo tệp khác
+// bản trong bảng mà không đè, và một tệp luật sai thì dừng trước khi đổi gì.
+func TestMigrate_SeedsRules(t *testing.T) {
+	t.Parallel()
+	pg, _ := testkit.PostgresDatabase(t)
+	prefix, ch := topicPrefix(t), testkit.ClickHouseDatabase(t)
+	dir := t.TempDir()
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "a.yaml"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const rule = "id: a\nversion: 1\nname: A\nseverity: low\nmode: alert\nevery: 1m\nwindow: 5m\n" +
+		"entity: [user.name]\nquery: \"* | stats count() as n by user.name | where n > 3\"\n"
+	env := migrateEnv(prefix, ch, pg, "SIEM_INSTALL_ID="+idA, "SIEM_JOBS_RULES_DIR="+dir)
+
+	write(rule + "threshold: 1\n")
+	out, err := migrate(t, env)
+	if err == nil || siemctl.ExitCode(err) != 2 || !strings.Contains(err.Error(), "a.yaml:10: threshold: unknown key") {
+		t.Fatalf("tệp sai: lỗi = %v (mã %d)\n%s", err, siemctl.ExitCode(err), out)
+	}
+	if got := storeID(t, ch); got != "" {
+		t.Errorf("tệp sai mà kho đã bị ghi mã %s", got)
+	}
+
+	write(rule)
+	if out, err = migrate(t, env); err != nil || !strings.Contains(out, "rules: seeded a version 1 from a.yaml") {
+		t.Fatalf("gieo: %v\n%s", err, out)
+	}
+	if out, err = migrate(t, env); err != nil || strings.Contains(out, "rules:") {
+		t.Errorf("chạy lại: %v\n%s\nmuốn không nói gì về luật", err, out)
+	}
+	write(strings.Replace(rule, "n > 3", "n > 4", 1))
+	const drift = "rules: a.yaml differs from version 1 in the database; the database is the truth"
+	if out, err = migrate(t, env); err != nil || !strings.Contains(out, drift) {
+		t.Errorf("tệp đã đổi: %v\n%s\nmuốn %q", err, out, drift)
+	}
+
+	conn, err := pgx.Connect(t.Context(), pg.Reveal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	var source, detail string
+	if err := conn.QueryRow(t.Context(), "SELECT source FROM siem.rule_versions").Scan(&source); err != nil || source != rule {
+		t.Errorf("bản trong bảng = %q, %v; muốn nguyên văn tệp lần đầu", source, err)
+	}
+	const seeded = `SELECT count(*)::text FROM siem.audit_log WHERE action = 'migrate.up' AND detail::jsonb->'rules_seeded' = '["a"]'`
+	if err := conn.QueryRow(t.Context(), seeded).Scan(&detail); err != nil || detail != "1" {
+		t.Errorf("dòng kiểm toán nêu luật gieo = %s, %v; muốn đúng 1", detail, err)
 	}
 }
 

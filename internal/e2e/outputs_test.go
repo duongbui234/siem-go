@@ -285,7 +285,7 @@ func faultRules(t *testing.T) string {
 // chết, và khi mật khẩu sai. Mỗi đường lỗi phải để lại bằng chứng là đã chạy, không thì bài xanh mà
 // chẳng thử gì. Cuối cùng bài cố ý ghi mồi ra, và bộ quét phải bắt được.
 func TestOutputs_NoCanary_F11_T17(t *testing.T) {
-	in := door(t)
+	in := door(t, faultRules(t))
 	secrets := scanner{values: map[string]string{
 		"tên đăng nhập": canaryUser, "tên kho từ chối": canaryStoreUser,
 		"IP": canaryIP, "IP PostgreSQL từ chối": canaryPGIP, "IP của dòng kho từ chối": canaryStoreIP,
@@ -294,7 +294,7 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 		"mật khẩu PostgreSQL sai": canaryWrongPG, "mật khẩu ClickHouse sai": canaryWrongCH,
 		"token nguồn sai": canaryBadToken, "token API sai": canaryBadAPI,
 	}}
-	in.env = append(in.env, "SIEM_LOG_LEVEL=debug", "SIEM_JOBS_RULES_DIR="+faultRules(t), faultEnv+"="+faultParser+","+faultRule,
+	in.env = append(in.env, "SIEM_LOG_LEVEL=debug", faultEnv+"="+faultParser+","+faultRule,
 		canaryEnv+"="+strings.Join(slices.Sorted(maps.Values(secrets.values)), " "))
 	c := startCluster(t, in)
 	procs := map[string]*child{"ingest": c.ingest, "normalizer": c.normalizer, "event-sink": c.sink, "jobs": c.jobs, "api": c.api}

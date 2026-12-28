@@ -404,7 +404,7 @@ func TestLease_Synctest(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			store := newFakeState()
 			begin := time.Now()
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: advance})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: advance})
 			synctest.Wait()
 			got := store.row(t, "a")
 			want := fakeRow{version: 1, covered: begin, nextRun: begin.Add(time.Minute), epoch: 1}
@@ -435,7 +435,7 @@ func TestLease_Synctest(t *testing.T) {
 					return detect.Result{CoveredUntil: now}, nil
 				}
 			})
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: slow})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: slow})
 			sleep(69 * time.Second)
 			if r := store.row(t, "a"); r.owner != "test-owner" || r.epoch != 1 || r.until.Before(time.Now()) {
 				t.Errorf("sau 69 giây: %+v; muốn còn giữ quyền thế hệ 1", r)
@@ -451,7 +451,7 @@ func TestLease_Synctest(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			store, run := newFakeState(), newBlock()
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: run})
 			synctest.Wait()
 			begin := store.row(t, "a").covered
 			store.with(func(rows map[string]*fakeRow) { rows["a"].epoch, rows["a"].owner = 2, "other" })
@@ -470,7 +470,7 @@ func TestLease_Synctest(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			store, run := newFakeState(), newBlock()
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: run})
 			synctest.Wait()
 			store.setDown(true)
 			sleep(40 * time.Second)
@@ -485,7 +485,7 @@ func TestLease_Synctest(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			store, run := newFakeState(), newBlock()
-			stop := startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run})
+			stop := startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: run})
 			synctest.Wait()
 			if err := stop(); err != nil {
 				t.Fatalf("Run = %v, muốn nil", err)
@@ -522,7 +522,7 @@ func TestLease_Synctest(t *testing.T) {
 					fail := evalFunc(func(context.Context, detect.Rule, time.Time, time.Time) (detect.Result, error) {
 						return detect.Result{}, tt.err
 					})
-					startScheduler(t, detect.SchedulerConfig{Rules: rule, Store: store, Evaluator: fail})
+					startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rule), Store: store, Evaluator: fail})
 					synctest.Wait()
 					r := store.row(t, "a")
 					if !r.covered.Equal(begin) || r.owner != "" || !r.started.IsZero() || r.lastError != tt.kind {
@@ -550,7 +550,7 @@ func TestLease_Synctest(t *testing.T) {
 					reports = append(reports, up)
 				}
 			}
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: advance, Report: report})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: advance, Report: report})
 			sleep(12 * time.Second)
 			store.setDown(false)
 			sleep(5 * time.Second)
@@ -577,7 +577,7 @@ func TestLease_Synctest(t *testing.T) {
 				}
 				return wrong
 			}
-			stop := startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: advance, Verify: verify})
+			stop := startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: advance, Verify: verify})
 			sleep(20 * time.Second)
 			if err := stop(); !errors.Is(err, wrong) {
 				t.Errorf("Run = %v, muốn %v", err, wrong)
@@ -594,7 +594,7 @@ func TestLease_Synctest(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			store, run := newFakeState(), newBlock()
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a", "b", "c", "d", "e", "f"), Store: store, Evaluator: run})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a", "b", "c", "d", "e", "f")), Store: store, Evaluator: run})
 			sleep(12 * time.Second)
 			if diff := cmp.Diff([]string{"a", "b", "c", "d"}, run.ids()); diff != "" {
 				t.Errorf("đang chạy (-muốn +nhận):\n%s", diff)
@@ -610,7 +610,7 @@ func TestLease_Synctest(t *testing.T) {
 			store.with(func(rows map[string]*fakeRow) {
 				rows["b"] = &fakeRow{version: 1, covered: time.Now(), nextRun: time.Now().Add(-time.Second), started: time.Now()}
 			})
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a", "b", "c"), Store: store, Evaluator: run})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a", "b", "c")), Store: store, Evaluator: run})
 			sleep(12 * time.Second)
 			if diff := cmp.Diff([]string{"b"}, run.ids()); diff != "" {
 				t.Errorf("đang chạy (-muốn +nhận):\n%s", diff)
@@ -641,7 +641,7 @@ func TestLease_Synctest(t *testing.T) {
 				}
 				return detect.Result{CoveredUntil: now}, nil
 			})
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a", "b", "c"), Store: store, Evaluator: run})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a", "b", "c")), Store: store, Evaluator: run})
 			synctest.Wait() // a đang chạy, b và c đã xong
 			// Sau một phút b thành luật nghi; c tới hạn như thường.
 			store.with(func(rows map[string]*fakeRow) { rows["b"].crashes = 1 })
@@ -673,7 +673,7 @@ func TestLease_Synctest(t *testing.T) {
 				store.setDown(true) // PostgreSQL chết giữa lần chạy
 				return detect.Result{}, downError{}
 			})
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: cut})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: cut})
 			synctest.Wait()
 			if r := store.row(t, "a"); r.started.IsZero() {
 				t.Fatalf("bài sai: dòng = %+v, muốn còn dấu vì chưa trả được", r)
@@ -692,7 +692,7 @@ func TestLease_Synctest(t *testing.T) {
 			store := newFakeState()
 			r := rules("a", "b")
 			r[0].Paused = true
-			startScheduler(t, detect.SchedulerConfig{Rules: r, Store: store, Evaluator: advance})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(r), Store: store, Evaluator: advance})
 			synctest.Wait()
 			store.with(func(rows map[string]*fakeRow) {
 				if _, ok := rows["a"]; ok || len(rows) != 1 {
@@ -779,7 +779,7 @@ func TestRule_CrashBackoff_Nano14_T16(t *testing.T) {
 				}
 				return detect.Result{CoveredUntil: now}, nil
 			})
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run, Metrics: metrics})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: run, Metrics: metrics})
 			sleep(6*time.Hour + 35*time.Minute + 10*time.Second)
 			want := []time.Duration{0, 5 * time.Second, 5*time.Minute + 5*time.Second, 35*time.Minute + 5*time.Second, 6*time.Hour + 35*time.Minute + 5*time.Second}
 			if diff := cmp.Diff(want, seen.of("a")); diff != "" {
@@ -808,7 +808,7 @@ func TestRule_CrashBackoff_Nano14_T16(t *testing.T) {
 				seen.add(r.ID)
 				return detect.Result{CoveredUntil: now}, nil
 			})
-			startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run})
+			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: run})
 			sleep(4 * time.Minute)
 			if got := seen.of("a"); len(got) != 0 {
 				t.Errorf("đã chạy ở %v trong lúc phải lùi", got)
@@ -845,7 +845,7 @@ func TestRule_InnocentNotDelayed(t *testing.T) {
 			}
 			return detect.Result{CoveredUntil: now}, nil
 		})
-		startScheduler(t, detect.SchedulerConfig{Rules: rules("xau", "tot"), Store: store, Evaluator: run})
+		startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("xau", "tot")), Store: store, Evaluator: run})
 		sleep(4 * time.Minute)
 		if got := seen.of("tot"); len(got) == 0 || got[0] > 10*time.Second {
 			t.Errorf("luật vô can chạy ở %v, muốn trong 10 giây đầu", got)
@@ -912,7 +912,7 @@ func TestRule_BrokenRuleBesideGood_T16(t *testing.T) {
 					return detect.Result{CoveredUntil: now}, nil
 				})
 				startScheduler(t, detect.SchedulerConfig{
-					Rules: rules("hong", "lanh"), Store: store, Evaluator: run, Log: slog.New(slog.NewJSONHandler(logs, nil)),
+					Load: detect.Fixed(rules("hong", "lanh")), Store: store, Evaluator: run, Log: slog.New(slog.NewJSONHandler(logs, nil)),
 				})
 				sleep(10*time.Minute + time.Second)
 				var want []time.Duration
@@ -968,7 +968,7 @@ func TestRule_RepeatedFailureIsVisible_Nano9(t *testing.T) {
 					return detect.Result{CoveredUntil: now}, nil
 				})
 				stop := startScheduler(t, detect.SchedulerConfig{
-					Rules: rules("a"), Store: store, Evaluator: run, Metrics: metrics, Log: slog.New(slog.NewJSONHandler(logs, nil)),
+					Load: detect.Fixed(rules("a")), Store: store, Evaluator: run, Metrics: metrics, Log: slog.New(slog.NewJSONHandler(logs, nil)),
 				})
 				sleep(time.Hour)
 				r := store.row(t, "a")
@@ -998,7 +998,7 @@ func TestRule_RepeatedFailureIsVisible_Nano9(t *testing.T) {
 				}
 				fixed := rules("a")
 				fixed[0].Version = 2
-				startScheduler(t, detect.SchedulerConfig{Rules: fixed, Store: store, Evaluator: run, Metrics: metrics})
+				startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(fixed), Store: store, Evaluator: run, Metrics: metrics})
 				sleep(time.Second)
 				if r := store.row(t, "a"); r.disabled || len(seen.of("a")) != tt.calls+1 {
 					t.Errorf("sau khi nâng bản: %+v, %d lần tính; muốn đã chạy lại", r, len(seen.of("a")))
@@ -1020,7 +1020,7 @@ func TestRule_CatchUpRunsBackToBack_INV06(t *testing.T) {
 		run := evalFunc(func(_ context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
 			return detect.Result{CoveredUntil: now, More: seen.add(r.ID) <= 3}, nil
 		})
-		startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run})
+		startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: run})
 		sleep(time.Minute + time.Second)
 		if diff := cmp.Diff([]time.Duration{0, 0, 0, 0, time.Minute}, seen.of("a")); diff != "" {
 			t.Errorf("các lần chạy (-muốn +nhận):\n%s", diff)
@@ -1039,7 +1039,7 @@ func TestRule_LimitedRunIsRecorded(t *testing.T) {
 		run := evalFunc(func(_ context.Context, _ detect.Rule, _, now time.Time) (detect.Result, error) {
 			return detect.Result{CoveredUntil: now, Limited: true}, nil
 		})
-		startScheduler(t, detect.SchedulerConfig{Rules: rules("a"), Store: store, Evaluator: run, Metrics: metrics})
+		startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(rules("a")), Store: store, Evaluator: run, Metrics: metrics})
 		synctest.Wait()
 		if r := store.row(t, "a"); r.lastError != "limit" || r.nextRun.Sub(begin) != time.Minute {
 			t.Errorf("dòng = %+v; muốn lỗi limit và lịch như thường", r)
@@ -1083,7 +1083,7 @@ func TestInstance_ReclaimsOwnLeases(t *testing.T) {
 					return detect.Result{CoveredUntil: now}, nil
 				})
 				startScheduler(t, detect.SchedulerConfig{
-					Rules: rules("a", "b", "c"), Store: store, Evaluator: run, Owner: "may-1", Reclaim: tt.reclaim,
+					Load: detect.Fixed(rules("a", "b", "c")), Store: store, Evaluator: run, Owner: "may-1", Reclaim: tt.reclaim,
 				})
 				sleep(10 * time.Second)
 				var early []string
@@ -1107,4 +1107,127 @@ func TestInstance_ReclaimsOwnLeases(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestScheduler_ReloadsRules: bộ luật được đọc lại mỗi nhịp, nên sửa, tạm dừng hay một phiên bản hỏng có hiệu lực mà
+// không khởi động lại jobs.
+func TestScheduler_ReloadsRules(t *testing.T) {
+	t.Parallel()
+
+	// table là bảng luật giả: bài đổi nó giữa chừng.
+	type table struct {
+		mu    sync.Mutex
+		rules []detect.Rule
+	}
+	set := func(tb *table, edit func([]detect.Rule)) {
+		tb.mu.Lock()
+		defer tb.mu.Unlock()
+		edit(tb.rules)
+	}
+	load := func(tb *table) func(context.Context) ([]detect.Rule, error) {
+		return func(context.Context) ([]detect.Rule, error) {
+			tb.mu.Lock()
+			defer tb.mu.Unlock()
+			return slices.Clone(tb.rules), nil
+		}
+	}
+
+	t.Run("phiên bản mới chạy ở nhịp kế", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			store, tb := newFakeState(), &table{rules: rules("a")}
+			var mu sync.Mutex
+			var seen []int32
+			run := evalFunc(func(_ context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				seen = append(seen, r.Version)
+				return detect.Result{CoveredUntil: now}, nil
+			})
+			startScheduler(t, detect.SchedulerConfig{Load: load(tb), Store: store, Evaluator: run})
+			synctest.Wait()
+			set(tb, func(r []detect.Rule) { r[0].Version = 2 })
+			sleep(10 * time.Second)
+			mu.Lock()
+			defer mu.Unlock()
+			if diff := cmp.Diff([]int32{1, 2}, seen); diff != "" {
+				t.Errorf("phiên bản đã tính (-muốn +nhận):\n%s", diff)
+			}
+			if r := store.row(t, "a"); r.version != 2 {
+				t.Errorf("số bản đã đăng ký = %d, muốn 2", r.version)
+			}
+		})
+	})
+
+	t.Run("tạm dừng thì thôi chạy và bỏ số đo", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			store, tb := newFakeState(), &table{rules: rules("a")}
+			reg := prometheus.NewRegistry()
+			metrics, err := detect.NewMetrics(reg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			startScheduler(t, detect.SchedulerConfig{Load: load(tb), Store: store, Evaluator: advance, Metrics: metrics})
+			sleep(10 * time.Second)
+			if _, ok := metricValues(t, reg, "siem_detect_mark_age_seconds")["a"]; !ok {
+				t.Fatal("bài sai: chưa có số đo của luật đang chạy")
+			}
+			set(tb, func(r []detect.Rule) { r[0].Paused = true })
+			sleep(10 * time.Second)
+			before := store.row(t, "a").covered
+			sleep(5 * time.Minute)
+			if got := store.row(t, "a").covered; !got.Equal(before) {
+				t.Errorf("luật tạm dừng vẫn chạy: mốc đi từ %v tới %v", before, got)
+			}
+			if _, ok := metricValues(t, reg, "siem_detect_mark_age_seconds")["a"]; ok {
+				t.Error("luật tạm dừng còn số đo tuổi mốc")
+			}
+		})
+	})
+
+	t.Run("phiên bản không biên dịch được thì riêng luật đó đỏ", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			store := newFakeState()
+			both := rules("hong", "lanh")
+			both[0].Broken = errors.New("x.yaml:8: query: unknown command")
+			logs := &logBuffer{}
+			startScheduler(t, detect.SchedulerConfig{
+				Load: detect.Fixed(both), Store: store, Log: slog.New(slog.NewJSONHandler(logs, nil)),
+				Evaluator: evalFunc(func(_ context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+					if r.ID == "hong" {
+						t.Error("luật hỏng được đưa đi tính")
+					}
+					return detect.Result{CoveredUntil: now}, nil
+				}),
+			})
+			synctest.Wait()
+			start := store.row(t, "hong").covered
+			sleep(3 * time.Minute)
+			if r := store.row(t, "hong"); r.lastError != "query-error" || !r.covered.Equal(start) || r.disabled {
+				t.Errorf("luật hỏng = %+v; muốn query-error, mốc đứng yên, không bị ngắt", r)
+			}
+			if r := store.row(t, "lanh"); !r.covered.After(start) || r.lastError != "" {
+				t.Errorf("luật lành = %+v; muốn vẫn chạy", r)
+			}
+			if !strings.Contains(logs.String(), "unknown command") {
+				t.Errorf("log không nói vì sao luật hỏng:\n%s", logs)
+			}
+		})
+	})
+
+	t.Run("bảng rỗng được cảnh báo đúng một lần", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			logs := &logBuffer{}
+			startScheduler(t, detect.SchedulerConfig{
+				Load: detect.Fixed(nil), Store: newFakeState(), Evaluator: advance, Log: slog.New(slog.NewJSONHandler(logs, nil)),
+			})
+			sleep(time.Minute)
+			if n := strings.Count(logs.String(), "there are no rules"); n != 1 {
+				t.Errorf("số lần cảnh báo = %d, muốn 1", n)
+			}
+		})
+	})
 }
