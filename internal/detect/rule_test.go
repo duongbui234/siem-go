@@ -126,6 +126,31 @@ func TestRuleFile_OptionalKeys(t *testing.T) {
 	}
 }
 
+// TestRuleFile_Step_TD15: cửa sổ mặc định gối nhau nửa cửa sổ; step khai được từ một phần mười cửa sổ tới đúng cửa sổ (tắt
+// gối), và khoảng ấy được kiểm dù step đứng trước hay sau window trong tệp.
+func TestRuleFile_Step_TD15(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		data string
+		want time.Duration
+	}{
+		{validRule, 2*time.Minute + 30*time.Second},
+		{validRule + "step: 1m\n", time.Minute},
+		{validRule + "step: 30s\n", 30 * time.Second},
+		{validRule + "step: 5m\n", 5 * time.Minute},
+		{"step: 1m\n" + validRule, time.Minute},
+	} {
+		r, err := detect.Parse("x.yaml", []byte(tc.data))
+		if err != nil || r.Step != tc.want {
+			t.Errorf("Step = %v, %v; muốn %v, từ tệp\n%s", r.Step, err, tc.want, tc.data)
+		}
+	}
+	for _, line := range []string{"step: 29s", "step: 5m1s", "step: 0", "step: -1m", "step: 30500ms", "step: 60", "step: x"} {
+		rejects(t, validRule+line+"\n", "x.yaml:13: step:")
+	}
+	rejects(t, "step: 10m\n"+validRule, "x.yaml:1: step:", "from a tenth of window (30s) to window (5m0s)")
+}
+
 // TestRuleFile_OptionalKeys_Bad: giá trị sai của khoá tuỳ chọn bị từ chối, nêu đúng dòng và khoá.
 func TestRuleFile_OptionalKeys_Bad(t *testing.T) {
 	t.Parallel()
@@ -188,7 +213,7 @@ func TestRuleFile_SampleEvents(t *testing.T) {
 // không tưởng nó đang có tác dụng.
 func TestRuleFile_Unsupported(t *testing.T) {
 	t.Parallel()
-	for _, key := range []string{"dataset", "step", "wait"} {
+	for _, key := range []string{"dataset", "wait"} {
 		t.Run(key, func(t *testing.T) {
 			t.Parallel()
 			rejects(t, validRule+key+": x\n", "x.yaml:13: "+key+": not supported yet")
@@ -318,13 +343,13 @@ func TestRuleFile_Shape(t *testing.T) {
 // không phải sửa rồi chạy lại từng lỗi.
 func TestRuleFile_AllProblems(t *testing.T) {
 	t.Parallel()
-	data := "id: X\nversion: 0\nseverity: urgent\nstep: 1m\n"
+	data := "id: X\nversion: 0\nseverity: urgent\nwait: 1m\n"
 	_, err := detect.Parse("x.yaml", []byte(data))
 	if err == nil {
 		t.Fatal("Parse = nil")
 	}
 	for _, want := range []string{
-		"x.yaml:1: id:", "x.yaml:2: version:", "x.yaml:3: severity:", "x.yaml:4: step: not supported yet",
+		"x.yaml:1: id:", "x.yaml:2: version:", "x.yaml:3: severity:", "x.yaml:4: wait: not supported yet",
 		"name: missing", "mode: missing", "every: missing", "window: missing", "entity: missing", "query: missing",
 	} {
 		if !strings.Contains(err.Error(), want) {

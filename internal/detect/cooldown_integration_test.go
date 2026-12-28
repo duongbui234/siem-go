@@ -61,13 +61,15 @@ func TestRule_Cooldown_INV11(t *testing.T) {
 	insertLogins(t, db, all...)
 	start(t, cfg, prometheus.NewRegistry())
 	waitAlerts(t, admin, map[string]int64{"10.0.0.9": 6})
-	if n := merged(t, admin, "10.0.0.9"); n != 1 {
-		t.Errorf("merged_windows = %d, muốn 1", n)
+	// Cửa sổ gối nhau (mặc định nửa cửa sổ): mỗi đợt đủ ngưỡng khớp ở hai cửa sổ. Hai đợt đủ ngưỡng là bốn cửa sổ,
+	// một tạo cảnh báo và ba nhập vào; số sự kiện vẫn là 6, không cộng đôi.
+	if n := merged(t, admin, "10.0.0.9"); n != 3 {
+		t.Errorf("merged_windows = %d, muốn 3", n)
 	}
 	insertLogins(t, db, logins(25*time.Minute, 2)...)
 	waitAlerts(t, admin, map[string]int64{"10.0.0.9": 8})
-	if n := merged(t, admin, "10.0.0.9"); n != 2 {
-		t.Errorf("merged_windows = %d, muốn 2", n)
+	if n := merged(t, admin, "10.0.0.9"); n != 5 {
+		t.Errorf("merged_windows = %d, muốn 5", n)
 	}
 }
 

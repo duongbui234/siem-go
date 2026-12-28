@@ -12,7 +12,7 @@ go test -count=1 -tags integration -run TestRule_Cooldown_INV11 -v ./internal/de
 
 ## 2. Đi theo một đầu vào
 
-Địa chỉ `10.0.0.9`: 2 lần hỏng lúc 09:01, 1 lần lúc 09:08, 3 lần lúc 09:16. Ngưỡng là 2, nên có hai cửa sổ khớp: `09:00–09:05` (2) và `09:15–09:20` (3). Lần lẻ lúc 09:08 không đủ ngưỡng.
+Địa chỉ `10.0.0.9`: 2 lần hỏng lúc 09:01, 1 lần lúc 09:08, 3 lần lúc 09:16. Ngưỡng là 2, nên có hai cửa sổ khớp: `09:00–09:05` (2) và `09:15–09:20` (3). Lần lẻ lúc 09:08 không đủ ngưỡng. (Ví dụ dùng cửa sổ sát nhau cho dễ theo. Từ [bài 34](34-chia-khoang-va-buoc.md) cửa sổ mặc định gối nhau, nên mỗi đợt khớp ở hai cửa sổ và `TestRule_Cooldown_INV11` thấy `merged_windows` là 3.)
 
 ```go
 res, err = s.cfg.Evaluator.Evaluate(…)   // hai lần khớp

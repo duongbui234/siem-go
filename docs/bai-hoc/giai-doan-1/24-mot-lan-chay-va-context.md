@@ -39,7 +39,7 @@ go test -race -tags integration ./internal/detect/...
 | 1.2.3.4 (2 lần) | 08:54 | 09:00:00 | tới muộn 6 phút |
 | 9.9.9.9 | 100 giờ trước | 09:01:40 | quá cũ |
 
-Luật: `class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip | where lan >= 2`, cửa sổ 5 phút.
+Luật: `class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip | where lan >= 2`, cửa sổ 5 phút, `step: 5m` (các cửa sổ sát nhau; cửa sổ gối nhau xem [bài 34](../giai-doan-3a/34-chia-khoang-va-buoc.md)).
 
 Phần đọc, `windowEvaluator.Evaluate` (`internal/detect/evaluate.go`):
 
@@ -50,7 +50,7 @@ if skew := clock.Sub(now); skew.Abs() > maxClockSkew { // 0s, không quá 5s: đ
 }
 ingest := query.TimeRange{From: mark.Add(-lookback), To: clock} // [08:59:05, 09:02:05)
 oldest := clock.Add(-maxEventAge)                               // 96 giờ trước
-windows, err := w.events.TouchedWindows(ctx, r.Plan.Filter, ingest, oldest, r.Window)
+windows, err := w.touched(ctx, r, ranges, oldest, &res) // hỏi kho TouchedWindows; step = cửa sổ nên mỗi bước là một cửa sổ
 // 7.7.7.7 tới lúc 08:41, ngoài khoảng: không chạm cửa sổ nào
 // 1.2.3.4 tới lúc 09:00 dù xảy ra 08:54: chạm cửa sổ 08:50
 // → [08:50, 09:00]

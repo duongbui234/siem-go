@@ -23,6 +23,8 @@ type Candidate struct {
 	WindowStart    time.Time
 	WindowEnd      time.Time
 	QuietUntil     time.Time // chốt lúc tạo, không bao giờ dài thêm
+	// FirstEventTime sớm hơn WindowStart khi một cửa sổ sớm hơn đã nhập vào: quãng đếm lại phải bắt đầu từ đó.
+	FirstEventTime time.Time
 	LastEventTime  time.Time
 	Sources        []string
 	// ClosedAt zero là chưa đóng; khi đã đóng, Verdict là kết luận và ClosedSources là các nguồn cảnh báo có lúc đóng.
@@ -81,7 +83,7 @@ func NewCandidate(id string, f Firing) Candidate {
 	return Candidate{
 		ID: id, Hash: ids.EntityHash(f.Entity), Fields: fields, Values: values,
 		WindowStart: f.WindowStart, WindowEnd: f.WindowEnd, QuietUntil: f.WindowEnd.Add(f.cooldown()),
-		LastEventTime: f.LastEventTime, Sources: f.SourceIDs,
+		FirstEventTime: f.FirstEventTime, LastEventTime: f.LastEventTime, Sources: f.SourceIDs,
 	}
 }
 
@@ -130,8 +132,13 @@ func Spans(install uuid.UUID, firings []Firing, candidates []Candidate) []Span {
 			if last := c.LastEventTime.Add(time.Millisecond); last.After(to) {
 				to = last
 			}
+			// Sự kiện đầu đã biết có thể thuộc một cửa sổ sớm hơn đã nhập; đếm từ cửa sổ tạo cảnh báo là bỏ sót nó.
+			from := c.WindowStart
+			if !c.FirstEventTime.IsZero() && c.FirstEventTime.Before(from) {
+				from = c.FirstEventTime
+			}
 			k = len(spans)
-			at[c.ID], spans = k, append(spans, Span{AlertID: c.ID, Entity: f.Entity, From: c.WindowStart, To: to})
+			at[c.ID], spans = k, append(spans, Span{AlertID: c.ID, Entity: f.Entity, From: from, To: to})
 		}
 		s := &spans[k]
 		s.Firings = append(s.Firings, i)

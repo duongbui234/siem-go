@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 28/12/2026 (giai đoạn 3A, ticket 34):** trả TD-15 bằng cửa sổ gối nhau.
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 32):** trả TD-30 bằng thời gian nguội.
 
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 29):** TD-37 trả phần số bên ghi cố định (2 bên ghi `events.norm`); còn phần số bản đang sống ở 3C.2.
@@ -92,7 +94,7 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-12 | Phân loại lỗi PostgreSQL riêng của Alert & Case | Hai ticket làm song song | | | Đã trả 22/12/2026 |
 | TD-13 | Gặp `TOO_MANY_PARTS` chỉ thử lại, không tự gom lô to hơn | 12 partition, xả mỗi 2–5 giây còn xa ngưỡng | Giai đoạn 4 | Vàng | Đang nợ |
 | TD-14 | Gửi lại sau 503 hoặc mất kết nối có thể nhân đôi sự kiện, vì chưa có mã lô của người gửi | Không sinh ra: cửa HTTP nhận `Idempotency-Key` từ ngày đầu, gửi lại đúng thân ra cùng `event_id` (ADR-0024). Nguồn không gửi mã lô thì mỗi lần gửi vẫn là sự kiện mới, đếm ở `siem_ingest_batches_without_key_total` | Giai đoạn 1 | Đỏ | Đã đóng 24/12/2026, không sinh |
-| TD-15 | Đợt tấn công vắt qua ranh giới cửa sổ có thể thành hai cảnh báo, hoặc không có cảnh báo nào | Cần cửa sổ gối nhau và thời gian nguội | Giai đoạn 3 | Đỏ | Đang nợ |
+| TD-15 | Đợt tấn công vắt qua ranh giới cửa sổ có thể thành hai cảnh báo, hoặc không có cảnh báo nào | Cần cửa sổ gối nhau và thời gian nguội. Đã sửa: luật có khoá `step` (mặc định nửa `window`), đợt dài tới `window − step` chắc chắn nằm trọn trong một cửa sổ, thời gian nguội gộp các cửa sổ thành một cảnh báo (`TestRule_BurstAcrossBoundary_TD15`). Đợt dài hơn thế mà chậm vẫn có thể không đủ ngưỡng trong cửa sổ nào: đó là giới hạn của luật đếm theo cửa sổ | Giai đoạn 3 | Đỏ | Đã trả 28/12/2026 |
 | TD-16 | Luật dạng "ít hơn N" báo sai trên cửa sổ đang mở | Không sinh: tệp luật của giai đoạn 1 từ chối loại luật này (LLD 04 mục 3.7) | Giai đoạn 3, khi mở loại luật đó | Vàng | Không sinh (25/12/2026) |
 | TD-17 | Token khử trùng của khối ghi dùng tên topic, không có mã topic: tạo lại topic thì dữ liệu mới bị ClickHouse bỏ im lặng | Chưa từng tạo lại topic trên dữ liệu muốn giữ. Đã sửa: token theo công thức `block-v2` của ADR-0024; `TestSink_TopicRecreated_INV11` đỏ trên mã cũ (100 trong 200 dòng) | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |
 | TD-18 | 48 partition cho topic chính: khối quá nhỏ, cửa sổ khử trùng chỉ khoảng 7 phút | Tính cho 50.000 EPS của kiến trúc cũ. Đã sửa: hai topic chính 12 partition, danh sách nằm trong `kafkax.Topics` | Giai đoạn 0 | Đỏ | Đã trả 24/12/2026 |

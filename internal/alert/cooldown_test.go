@@ -111,6 +111,18 @@ func TestDecide_Table(t *testing.T) {
 	}
 }
 
+// TestSpans_EarlierWindowMerged: cảnh báo đã nhập một cửa sổ sớm hơn cửa sổ tạo ra nó (chuyện thường khi cửa sổ gối
+// nhau). Đếm lại phải bắt đầu từ sự kiện đầu đã biết, không từ đầu cửa sổ tạo cảnh báo, không thì số bị hụt.
+func TestSpans_EarlierWindowMerged(t *testing.T) {
+	t.Parallel()
+	old := candidate(hit("1.1.1.1", "09:05"))
+	old.FirstEventTime = at("09:03")
+	got := alert.Spans(testkit.InstallID, []alert.Firing{hit("1.1.1.1", "09:30")}, []alert.Candidate{old})
+	if len(got) != 1 || !got[0].From.Equal(at("09:03")) {
+		t.Errorf("Spans = %+v, muốn một quãng bắt đầu 09:03", got)
+	}
+}
+
 // TestSpans_Closed: cảnh báo đã đóng chỉ được đếm lại trên nguồn của nó và của những lần khớp nhập vào nó, để sự kiện
 // thuộc cảnh báo đã thay nó không chảy ngược vào.
 func TestSpans_Closed(t *testing.T) {

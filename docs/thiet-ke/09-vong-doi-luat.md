@@ -158,7 +158,20 @@ window 5m, step 1m, sự kiện ở 09:03:50          # bước 09:03
 → cửa sổ 09:03–09:08 chứa đủ 12 → kêu           # cửa sổ chia cứng 09:00/09:05 thì không
 ```
 
-Trang luật ghi "chắc chắn bắt đợt dài tới `window − step`".
+Trang luật ghi "chắc chắn bắt đợt dài tới `window − step`". `step` từ `window/10` tới `window` (bằng `window` là tắt gối), mặc định `window/2`. `detect.Rule.Step` bằng 0, tức luật dựng bằng tay không qua đọc tệp, được hiểu là không gối: vòng đi lùi nhảy theo bước, và bước 0 đã từng làm test chạy tới hết RAM.
+
+**Giá của gối nhau.** Mỗi cửa sổ khớp là một tín hiệu, và nếu bị ngoại lệ chặn thì là một lần chặn: một đợt gọn để lại tới `window/step` tín hiệu (`do-mat-khau`: 5). Cảnh báo vẫn một, vì `Decide` nhập các cửa sổ giao nhau kể cả khi `cooldown: 0`.
+
+Đo 28/12/2026 trên ClickHouse của lab, 3,6 triệu sự kiện trong 1 giờ (1.000/giây), luật `do-mat-khau` với 20 địa chỉ dò liên tục, mỗi ô 7 lần, lấy trung vị. Số là thời gian `Evaluate`, chưa gồm đếm lại và ghi PostgreSQL:
+
+| `step` | trễ 1 phút (bình thường) | bù 59 phút |
+|---|---|---|
+| 5m (không gối) | 41 ms | 234 ms |
+| 2m30s (mặc định) | 66 ms | 431 ms |
+| 1m (`do-mat-khau`) | 241 ms | 1,2 s |
+| 30s | 304 ms | 2,2 s, chạm trần 2.000 lần khớp một lần chạy |
+
+`every` của luật là 1 phút, nên luật vẫn đúng hạn (NFR-17). Bù một quãng trễ dài với bước nhỏ và rất nhiều thực thể thì chạm trần một lần chạy, phần bỏ thành khoảng hở.
 
 **Luật "nhiều hơn N" và "ít hơn N".** Bộ biên dịch gọi một điều kiện là **chỉ lớn lên** khi nó gồm `AND`/`OR` của: `count`, `dc`, `max` với `>`, `>=`; `min` với `<`, `<=`; so sánh trên trường của `by`. Không có `where` cũng là chỉ lớn lên. Mọi thứ khác (`<`, `=`, `!=`, `NOT`, `sum`, `avg`, phân vị) là luật "ít hơn N":
 
@@ -270,7 +283,7 @@ Câu này rộng hơn cần thiết; `alert.Decide` (hàm thuần, `internal/ale
 
 **Gộp** làm: `source_ids` hợp lại; `first_event_time`, `last_event_time` rộng ra; `event_count = greatest(cũ, số của cửa sổ, số đếm lại)`; `merged_windows + 1` khi tín hiệu của lần khớp **mới** (mục 3.4) và cửa sổ của nó khác cửa sổ tạo cảnh báo. Câu `reason` nói "và N cửa sổ khác cũng khớp". JSON của REST không thêm trường.
 
-**Số đếm lại** là số `event_id` khác nhau của thực thể đó khớp bộ lọc của luật trong `[đầu sớm nhất, max(last_event_time + 1ms, cuối muộn nhất))`: chạy câu của luật bỏ `where` trên quãng đó (`Evaluator.Recount`), mỗi quãng khác nhau một câu. Không cộng các cửa sổ, vì cửa sổ gối nhau đếm trùng (INV-11). Nguồn của những sự kiện đếm được cũng vào `source_ids`: số trên cảnh báo không được gồm sự kiện của một nguồn mà cảnh báo không khai. Số chỉ được dùng khi lần ghi rốt cuộc vào đúng cảnh báo đã đo. Kho không đếm nổi (đường Go quá trần dòng, hay thực thể bị trần nhóm bỏ) thì giữ số cũ và lần chạy mang `last_error = limit`.
+**Số đếm lại** là số `event_id` khác nhau của thực thể đó khớp bộ lọc của luật trong `[đầu sớm nhất, max(last_event_time + 1ms, cuối muộn nhất))`, trong đó đầu sớm nhất tính cả `first_event_time` của cảnh báo đã có (cửa sổ sớm hơn nhập vào sau thì cửa sổ tạo cảnh báo không còn là mốc đầu): chạy câu của luật bỏ `where` trên quãng đó (`Evaluator.Recount`), mỗi quãng khác nhau một câu. Không cộng các cửa sổ, vì cửa sổ gối nhau đếm trùng (INV-11). Nguồn của những sự kiện đếm được cũng vào `source_ids`: số trên cảnh báo không được gồm sự kiện của một nguồn mà cảnh báo không khai. Số chỉ được dùng khi lần ghi rốt cuộc vào đúng cảnh báo đã đo. Kho không đếm nổi (đường Go quá trần dòng, hay thực thể bị trần nhóm bỏ) thì giữ số cũ và lần chạy mang `last_error = limit`.
 
 **Cảnh báo đã đóng chỉ được đếm lại trên nguồn của nó** và của những lần khớp nhập vào nó (`Span.Only`). Quãng của cảnh báo cũ trùm cả quãng của cảnh báo mới đã thay nó: đếm mọi nguồn thì sự kiện web chảy ngược vào cảnh báo "báo nhầm" của bastion, nó biến khỏi màn hình người chỉ xem bastion, và một lần đóng đã làm im thứ người đóng chưa thấy. `Recount.Closed` ghi số đó đo theo kiểu nào; cảnh báo đổi giữa hai lượt đọc thì số bị bỏ.
 
@@ -536,7 +549,9 @@ Tên test theo ticket 28 tới 44 và ADR; thêm:
 - `TestSignal_RewriteTakesNewest`: ghi lại khi gấp đôi; câu danh sách và câu gom cùng lấy bản mới.
 - `TestAlert_NarrowCoversMergedWindows`: cảnh báo đã gộp, câu Xem sự kiện ra đủ số.
 - `TestRoles_UnrevokeRefused_T54`: `siem_api` thu hồi được, không khôi phục được.
-- `TestSmoke_OverlappingWindows`: `smoke` qua với luật có bước nửa cửa sổ.
+- `TestSmoke_OverlappingWindows`: chặng "luật" tìm được cảnh báo ở cửa sổ lệch nửa bước.
+- `TestRule_UpgradeNoSecondAlert_INV05`: cửa sổ đã tính theo kiểu không gối, nâng lên rồi có log muộn: không ra cảnh báo lần hai.
+- `TestRule_OverlapKillJobs_INV05_F07` (E2E): đợt 20 phút, giết `jobs` giữa đợt: một cảnh báo đủ số (bài thoát 7).
 
 ## 10. Phương án đã loại
 

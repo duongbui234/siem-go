@@ -77,6 +77,39 @@ func TestRule_KillEveryStep_INV05(t *testing.T) {
 	}
 }
 
+// TestRule_OverlapKillJobs_INV05_F07 là bài thoát 7 của kế hoạch 3A: đợt 20 phút, mỗi 30 giây một dòng, vắt qua nhiều
+// ranh giới cửa sổ, và jobs bị giết giữa đợt, lúc cảnh báo đã gửi câu ghi mà chưa commit. Bật lại, nửa sau tới: vẫn đúng
+// một cảnh báo, đếm đủ 40 (TD-15, F-07).
+func TestRule_OverlapKillJobs_INV05_F07(t *testing.T) {
+	t.Parallel()
+	c := startKillable(t)
+	c.waitRuleRan(t)
+	first := newWave(1)
+	start := time.Now().UTC().Truncate(5 * time.Minute).Add(-30 * time.Minute)
+	lines := make([]string, 40)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("<86>1 %s web01 sshd 1 - - Failed password for root from %s port %d ssh2",
+			start.Add(time.Duration(i)*30*time.Second).Format(time.RFC3339), first.ip, 40000+i)
+	}
+	second := wave{ip: first.ip, batch: first.batch + "b", lines: lines[20:]}
+	first.lines = lines[:20]
+
+	c.jobs.arm(t, jobsBeforeCommit)
+	c.mustPost(t, first)
+	c.waitDrained(t)
+	c.runDue(t)
+	c.jobs.diedAt(t, jobsBeforeCommit)
+	c.restart(t, jobsBeforeCommit)
+	c.mustPost(t, second)
+
+	// Số đếm của cảnh báo là số cuối khi mốc của luật đã vượt giờ nhận mới nhất, nên chờ đứng yên rồi mới đọc.
+	c.settle(t)
+	byIP := c.alertsByIP(t)
+	if len(byIP) != 1 || len(byIP[first.ip]) != 1 || byIP[first.ip][0].EventCount != len(lines) {
+		t.Fatalf("cảnh báo = %+v, muốn đúng một của %s đếm %d", byIP, first.ip, len(lines))
+	}
+}
+
 // killInPipeline đặt point ở tiến trình của nó, gửi một đợt, chờ tiến trình chết đúng đó, bật lại, gửi
 // lại đợt nếu chưa được 200, gửi thêm đợt thứ hai (tiến trình mới phải làm tiếp được), rồi kiểm.
 func killInPipeline(t *testing.T, point string) {
@@ -261,6 +294,10 @@ type wave struct {
 // waveLines là số dòng của một đợt, trên ngưỡng 10 của luật do-mat-khau.
 const waveLines = 20
 
+// waveSignals là số tín hiệu một đợt của newWave để lại: luật do-mat-khau đi kèm có cửa sổ 5 phút, bước 1 phút, và cả
+// đợt nằm gọn trong một phút nên nằm trong năm cửa sổ.
+const waveSignals = "5"
+
 // newWave sinh đợt thứ n. Mỗi dòng mang một số cổng riêng, nên không hai dòng nào giống nhau và kho
 // đối chiếu được từng dòng.
 func newWave(n int) wave {
@@ -438,14 +475,11 @@ func (c *cluster) verify(t *testing.T, waves ...wave) {
 		if got := byIP[w.ip][0].EventCount; got != len(w.lines) || unique[0] != strconv.Itoa(len(w.lines)) {
 			t.Errorf("đợt %s: cảnh báo đếm %d, kho có %s sự kiện khác nhau, đã gửi %d", w.ip, got, unique[0], len(w.lines))
 		}
-		// Mỗi cảnh báo để lại đúng một tín hiệu trong kho, kể cả khi jobs chết giữa lúc Kafka nhận tín hiệu và lúc cảnh
+		// Mỗi cửa sổ khớp để lại đúng một tín hiệu trong kho, kể cả khi jobs chết giữa lúc Kafka nhận tín hiệu và lúc cảnh
 		// báo được ghi (INV-05). Nó đi qua events.norm, nên có toạ độ Kafka và đối soát, bản lưu phủ nó như mọi dòng.
 		signals := fmt.Sprintf("SELECT toString(uniqExact(event_id)) FROM events WHERE source_id = 'findings' AND class_uid = 2004"+
 			" AND src_ip = toIPv6('%s')", w.ip)
-		eventually(t, "đợt "+w.ip+" có tín hiệu trong kho", time.Minute, func() bool { return c.reader.rows(t, signals)[0] != "0" })
-		if got := c.reader.rows(t, signals)[0]; got != "1" {
-			t.Errorf("đợt %s: kho có %s tín hiệu khác nhau, muốn 1", w.ip, got)
-		}
+		eventually(t, "đợt "+w.ip+" có đủ tín hiệu trong kho", time.Minute, func() bool { return c.reader.rows(t, signals)[0] == waveSignals })
 	}
 }
 

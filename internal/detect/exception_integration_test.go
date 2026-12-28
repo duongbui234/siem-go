@@ -202,7 +202,8 @@ func TestException_HitsOncePerSignal_INV05(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	// Mọi lần đăng nhập nằm trong một cửa sổ, để lần ghi sau tính lại đúng cửa sổ đó.
+	// Mọi lần đăng nhập cách nhau vài giây, tức nằm trong cùng hai cửa sổ gối, để lần ghi sau tính lại đúng hai cửa sổ đó.
+	// Số lần chặn đếm theo tín hiệu, nên địa chỉ bị chặn cho 2 lần: mỗi cửa sổ một tín hiệu.
 	at := time.Now().Add(-10 * time.Minute).Truncate(5 * time.Minute).Add(time.Minute)
 	logins := func(src string, n int) []login {
 		var out []login
@@ -244,7 +245,7 @@ func TestException_HitsOncePerSignal_INV05(t *testing.T) {
 	insertLogins(t, db, logins("10.0.0.7", 3)[2:]...)
 	insertLogins(t, db, logins("45.9.1.2", 3)[2:]...)
 	waitAlerts(t, admin, map[string]int64{"45.9.1.2": 3})
-	if diff := cmp.Diff([]string{"10.0.0.7 1 chặn", "45.9.1.2 1 qua"}, states()); diff != "" || hits() != 1 {
+	if diff := cmp.Diff([]string{"10.0.0.7 1 chặn", "45.9.1.2 1 qua"}, states()); diff != "" || hits() != 2 {
 		t.Errorf("hits = %d; tín hiệu (-muốn +nhận):\n%s", hits(), diff)
 	}
 
@@ -252,7 +253,7 @@ func TestException_HitsOncePerSignal_INV05(t *testing.T) {
 	insertLogins(t, db, logins("10.0.0.7", 4)[3:]...)
 	insertLogins(t, db, logins("45.9.1.2", 4)[3:]...)
 	waitAlerts(t, admin, map[string]int64{"45.9.1.2": 4})
-	if diff := cmp.Diff([]string{"10.0.0.7 1 chặn", "10.0.0.7 2 chặn", "45.9.1.2 1 qua", "45.9.1.2 2 qua"}, states()); diff != "" || hits() != 1 {
+	if diff := cmp.Diff([]string{"10.0.0.7 1 chặn", "10.0.0.7 2 chặn", "45.9.1.2 1 qua", "45.9.1.2 2 qua"}, states()); diff != "" || hits() != 2 {
 		t.Errorf("sau khi gấp đôi: hits = %d; tín hiệu (-muốn +nhận):\n%s", hits(), diff)
 	}
 
@@ -263,7 +264,7 @@ func TestException_HitsOncePerSignal_INV05(t *testing.T) {
 	insertLogins(t, db, logins("10.0.0.7", 5)[4:]...)
 	waitAlerts(t, admin, map[string]int64{"10.0.0.7": 5, "45.9.1.2": 4})
 	want := []string{"10.0.0.7 1 chặn", "10.0.0.7 2 chặn", "10.0.0.7 3 qua", "45.9.1.2 1 qua", "45.9.1.2 2 qua"}
-	if diff := cmp.Diff(want, states()); diff != "" || hits() != 1 {
+	if diff := cmp.Diff(want, states()); diff != "" || hits() != 2 {
 		t.Errorf("sau khi tắt: hits = %d; tín hiệu (-muốn +nhận):\n%s", hits(), diff)
 	}
 	var blocked int

@@ -17,7 +17,7 @@ func TestRuleValidate(t *testing.T) {
 		t.Fatalf("rule validate: %v", err)
 	}
 	// Mỗi luật một dòng "id, bản, chế độ" cách nhau bằng tab, dòng cuối là số luật.
-	if got, want := out.String(), "do-mat-khau\tv1\talert\nthu-duong-di\tv1\talert\nvalid rules: 2\n"; got != want {
+	if got, want := out.String(), "do-mat-khau\tv2\talert\nthu-duong-di\tv1\talert\nvalid rules: 2\n"; got != want {
 		t.Errorf("out = %q, muốn %q", got, want)
 	}
 }
@@ -27,7 +27,7 @@ func TestRuleValidate(t *testing.T) {
 func TestRuleValidate_Rejects(t *testing.T) {
 	t.Parallel()
 	bad := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bad, "x.yaml"), []byte("step: 1m\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(bad, "x.yaml"), []byte("wait: 1m\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -35,7 +35,7 @@ func TestRuleValidate_Rejects(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"tệp sai", []string{"rule", "validate", bad}, []string{bad, "x.yaml:1: step: not supported yet", "x.yaml:1: id: missing"}},
+		{"tệp sai", []string{"rule", "validate", bad}, []string{bad, "x.yaml:1: wait: not supported yet", "x.yaml:1: id: missing"}},
 		{"thư mục không có", []string{"rule", "validate", "/khong/co"}, []string{"/khong/co"}},
 		{"thư mục rỗng", []string{"rule", "validate", t.TempDir()}, []string{"no rule files"}},
 		{"hai thư mục", []string{"rule", "validate", "a", "b"}, []string{`"b"`}},

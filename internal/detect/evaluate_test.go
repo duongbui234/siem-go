@@ -200,6 +200,32 @@ func TestRule_Evaluate_Errors(t *testing.T) {
 	}
 }
 
+// TestRule_Evaluate_BurstWithinWindow_TD15: đợt dài đúng window − step, bắt đầu ở bất cứ đâu, nằm trọn trong ít nhất
+// một cửa sổ được tính, kể cả khi lần chạy này chỉ nhận sự kiện cuối (sự kiện đầu đã tới từ lâu). Muốn vậy, bước có sự
+// kiện mới phải kéo theo mọi cửa sổ bắt đầu trước nó mà còn trùm tới nó.
+func TestRule_Evaluate_BurstWithinWindow_TD15(t *testing.T) {
+	t.Parallel()
+	clock := at(10, 0, 0)
+	for _, step := range []time.Duration{30 * time.Second, time.Minute, 150 * time.Second, 5 * time.Minute} {
+		r := bruteForce(t)
+		r.Step = step
+		for offset := time.Duration(0); offset < 10*time.Minute; offset += 7 * time.Second {
+			first := at(9, 0, 0).Add(offset)
+			events := &fakeEvents{clock: func() time.Time { return clock }, events: []fakeEvent{
+				{at: first, ingest: at(8, 0, 0), src: "45.9.1.2"},
+				{at: first.Add(r.Window - step), ingest: clock.Add(-time.Minute), src: "45.9.1.2"},
+			}}
+			res, err := detect.NewEvaluator(events).Evaluate(t.Context(), r, clock, clock)
+			if err != nil {
+				t.Fatalf("Evaluate: %v", err)
+			}
+			if !slices.ContainsFunc(res.Firings, func(f alert.Firing) bool { return f.EventCount == 2 }) {
+				t.Fatalf("step %s, đợt từ %s: không cửa sổ nào đủ hai sự kiện: %+v", step, first.Format(time.TimeOnly), res.Firings)
+			}
+		}
+	}
+}
+
 // TestRule_ClockSkew10s: đồng hồ kho lệch 10 giây thì luật vẫn được chạy lại mỗi phút nhưng mốc
 // không tăng, nên chỉnh giờ xong là không mất đoạn nào.
 func TestRule_ClockSkew10s(t *testing.T) {

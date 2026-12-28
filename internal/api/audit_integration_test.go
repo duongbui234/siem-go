@@ -298,7 +298,10 @@ func auditRuleEdit(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []a
 	if err != nil {
 		t.Fatal(err)
 	}
-	edited := strings.Replace(string(file), "version: 1", "version: 2", 1)
+	edited := strings.Replace(string(file), "version: 2", "version: 3", 1)
+	if edited == string(file) {
+		t.Fatal("do-mat-khau đi kèm không còn là bản 2: sửa các số bản trong bài này")
+	}
 	// put gửi bản sửa bằng khoá của quan-1, trả mã và mã yêu cầu.
 	put := func() (int, string) {
 		t.Helper()
@@ -321,22 +324,22 @@ func auditRuleEdit(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []a
 	if code, _ := put(); code < 500 {
 		t.Errorf("không ghi được kiểm toán mà trả %d", code)
 	}
-	if version() != 1 || len(rows()) != before {
+	if version() != 2 || len(rows()) != before {
 		t.Errorf("bản %d, thêm %d dòng; muốn không đổi gì", version(), len(rows())-before)
 	}
 	exec(t, conn, "ALTER TABLE siem.audit_log DROP CONSTRAINT chan")
 
 	code, requestID := put()
 	got := rows()
-	if code != http.StatusOK || version() != 2 || len(got) != before+1 {
+	if code != http.StatusOK || version() != 3 || len(got) != before+1 {
 		t.Fatalf("PUT = %d, bản %d, thêm %d dòng", code, version(), len(got)-before)
 	}
 	last := got[len(got)-1]
 	if last.Actor != "key:quan-1/script-2" || last.Action != api.ActionRuleUpdate || last.Object != "do-mat-khau" || last.Result != audit.OK ||
-		last.ClientIP != "192.0.2.1" || last.RequestID != requestID || last.Detail != `{"from":1,"to":2}` {
+		last.ClientIP != "192.0.2.1" || last.RequestID != requestID || last.Detail != `{"from":2,"to":3}` {
 		t.Errorf("dòng %+v", last)
 	}
-	if code, _ := put(); code != http.StatusConflict || version() != 2 || len(rows()) != before+1 {
+	if code, _ := put(); code != http.StatusConflict || version() != 3 || len(rows()) != before+1 {
 		t.Errorf("sửa đè bản cũ = %d, bản %d, thêm %d dòng; muốn 409 và không thêm", code, version(), len(rows())-before-1)
 	}
 	auditRuleModes(t, h, conn, rows, key)
@@ -378,7 +381,7 @@ func auditRuleModes(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []
 		},
 		{
 			path: "/v1/rules/do-mat-khau/mode", body: `{"mode":"record"}`, action: api.ActionRuleMode, object: "do-mat-khau",
-			detail: `{"from":2,"mode_from":"alert","mode_to":"record","to":3}`,
+			detail: `{"from":3,"mode_from":"alert","mode_to":"record","to":4}`,
 		},
 		{
 			path: "/v1/rules/moi/mode", body: `{"mode":"record"}`, action: api.ActionRuleMode, object: "moi",

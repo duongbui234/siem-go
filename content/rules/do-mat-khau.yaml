@@ -1,12 +1,14 @@
 # Dò mật khẩu SSH: một địa chỉ đăng nhập hỏng từ 10 lần trong một cửa sổ 5 phút.
 # class_uid=3002 là lớp Authentication của OCSF, status_id=2 là thất bại.
+# Cửa sổ trượt mỗi phút, nên mọi đợt đạt ngưỡng kéo dài tới 4 phút đều bị bắt, kể cả khi vắt qua mốc 5 phút.
 id: do-mat-khau
-version: 1
+version: 2
 name: Dò mật khẩu SSH
 severity: high
 mode: alert
 every: 1m
 window: 5m
+step: 1m
 entity: [src_endpoint.ip]
 query: |
   class_uid=3002 status_id=2

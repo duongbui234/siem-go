@@ -26,8 +26,9 @@ type EventStore interface {
 	query.Aggregator
 	// Now trả giờ của máy đóng dấu ingest_time.
 	Now(ctx context.Context) (time.Time, error)
-	// TouchedWindows trả đầu các cửa sổ rộng size, canh theo epoch, có sự kiện nhận trong khoảng
-	// ingest, khớp filter và có giờ từ oldest trở đi; xếp tăng dần. Được trả thừa cửa sổ.
+	// TouchedWindows trả đầu các khoảng rộng size, canh theo epoch, có sự kiện nhận trong khoảng
+	// ingest, khớp filter và có giờ từ oldest trở đi; xếp tăng dần. Được trả thừa. Luật hỏi nó theo bước rồi suy ra các
+	// cửa sổ bị chạm.
 	TouchedWindows(ctx context.Context, filter query.Expr, ingest query.TimeRange, oldest time.Time, size time.Duration) ([]time.Time, error)
 	// TooOld trả bằng chứng của các sự kiện cùng điều kiện nhưng có giờ trước oldest; zero khi
 	// không có.
@@ -185,15 +186,21 @@ func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span
 }
 
 // touched trả hợp của các cửa sổ mà sự kiện nhận trong ranges chạm tới, mỗi cửa sổ một lần, xếp tăng
-// dần, và thêm vào res khoảng hở cho sự kiện có giờ trước oldest.
+// dần, và thêm vào res khoảng hở cho sự kiện có giờ trước oldest. Kho trả các bước bị chạm; sự kiện của bước b nằm trong
+// mọi cửa sổ bắt đầu ở b − k×step còn trùm tới b, tức k×step < window.
 func (w windowEvaluator) touched(ctx context.Context, r Rule, ranges []query.TimeRange, oldest time.Time, res *Result) ([]time.Time, error) {
 	var windows []time.Time
+	step := r.step()
 	for _, ingest := range ranges {
-		found, err := w.events.TouchedWindows(ctx, r.Plan.Filter, ingest, oldest, r.Window)
+		steps, err := w.events.TouchedWindows(ctx, r.Plan.Filter, ingest, oldest, step)
 		if err != nil {
 			return nil, fmt.Errorf("find touched windows: %w", err)
 		}
-		windows = append(windows, found...)
+		for _, b := range steps {
+			for back := time.Duration(0); back < r.Window; back += step {
+				windows = append(windows, b.Add(-back))
+			}
+		}
 		tooOld, err := w.events.TooOld(ctx, r.Plan.Filter, ingest, oldest)
 		if err != nil {
 			return nil, fmt.Errorf("find events too old to evaluate: %w", err)

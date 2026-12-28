@@ -63,9 +63,13 @@ type Rule struct {
 	Mode     Mode          // khoá mode, bắt buộc trong tệp; luật đọc từ bảng lấy cột siem.rules.mode
 	Every    time.Duration // cách bao lâu chạy một lần
 	Window   time.Duration // độ rộng cửa sổ đếm, số giây chẵn
-	Query    string        // nguyên văn trong tệp; đi vào cảnh báo
-	Plan     *query.Plan   // Query đã biên dịch; luôn có Stats với một hay hai trường By, chính là thực thể
-	Author   string        // khoá author; rỗng khi không khai. Người thật của mỗi phiên bản nằm trong bảng
+	// Step là khoảng giữa đầu hai cửa sổ liền nhau, từ Window/10 tới Window; mặc định Window/2. Nhỏ hơn Window thì các cửa
+	// sổ gối nhau và mọi đợt dài không quá Window−Step nằm trọn trong một cửa sổ (TD-15), giá là mỗi sự kiện được tính
+	// Window/Step lần.
+	Step   time.Duration
+	Query  string      // nguyên văn trong tệp; đi vào cảnh báo
+	Plan   *query.Plan // Query đã biên dịch; luôn có Stats với một hay hai trường By, chính là thực thể
+	Author string      // khoá author; rỗng khi không khai. Người thật của mỗi phiên bản nằm trong bảng
 	// Cooldown là thời gian nguội sau một cảnh báo của cùng thực thể; 0 là tắt, mặc định 60 phút.
 	Cooldown  time.Duration
 	Technique []string // mã ATT&CK; nil khi không khai
@@ -99,6 +103,16 @@ func (r Rule) fieldError(file, key string, err error) *FieldError {
 	return &FieldError{File: file, Line: r.lines[key], Key: key, Err: err}
 }
 
+// step là bước thật giữa đầu hai cửa sổ liền nhau. Step bằng 0 (luật dựng bằng tay, không qua đọc tệp) hay ngoài (0, Window]
+// nghĩa là các cửa sổ nằm sát nhau, không gối. Chặn ở đây chứ không tin người dựng Rule, vì vòng đi lùi trong touched nhảy
+// theo bước: bước 0 là thêm cửa sổ mãi cho tới khi máy hết bộ nhớ.
+func (r Rule) step() time.Duration {
+	if r.Step <= 0 || r.Step > r.Window {
+		return r.Window
+	}
+	return r.Step
+}
+
 // FieldError là một chỗ sai của tệp luật: khoá nào, ở dòng nào. REST và trang luật dùng nó để chỉ đúng dòng.
 type FieldError struct {
 	File string
@@ -120,11 +134,11 @@ func (e *FieldError) Unwrap() error { return e.Err }
 var ruleKeys = []string{"id", "version", "name", "severity", "mode", "every", "window", "entity", "query"}
 
 // optionalKeys là các khoá được bỏ.
-var optionalKeys = []string{"author", "cooldown", "technique", "tests"}
+var optionalKeys = []string{"author", "cooldown", "step", "technique", "tests"}
 
 // laterKeys là khoá mà ADR-0034 có nói nhưng chưa chạy. Báo riêng để người viết biết nó chưa có tác
 // dụng, chứ không phải gõ sai tên.
-var laterKeys = map[string]bool{"step": true, "wait": true, "dataset": true}
+var laterKeys = map[string]bool{"wait": true, "dataset": true}
 
 // LoadDir đọc mọi luật trong thư mục dir trên đĩa. Đây là hàm mà siemctl rule validate và target
 // jobs cùng dùng, nên tệp qua được lệnh kiểm thì jobs đọc được.
@@ -277,6 +291,14 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 			fail(seen["entity"], "entity", fmt.Errorf(`must be the same list as "by" of stats, which is [%s]`, strings.Join(by, ", ")))
 		}
 	}
+	// Bước so với cửa sổ nên chỉ kiểm được sau khi đọc cả hai, bất kể khoá nào đứng trước.
+	switch {
+	case r.Window == 0: // cửa sổ sai hay thiếu đã được báo
+	case seen["step"] == 0:
+		r.Step = r.Window / 2
+	case r.Step != 0 && (r.Step < r.Window/10 || r.Step > r.Window):
+		fail(seen["step"], "step", fmt.Errorf("must be from a tenth of window (%s) to window (%s)", r.Window/10, r.Window))
+	}
 	if tests != nil && samples {
 		runSamples(tests, r.Plan, func(line int, err error) { fail(line, "tests", err) })
 	}
@@ -422,6 +444,12 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 			return errors.New(`must be a duration from 1m to 24h with an even number of seconds, such as "5m"`)
 		}
 		r.Window = d
+	case "step":
+		d, err := time.ParseDuration(s)
+		if err != nil || d < time.Second || d%time.Second != 0 {
+			return errors.New(`must be a duration in whole seconds, from a tenth of window to window, such as "1m"`)
+		}
+		r.Step = d
 	case "cooldown":
 		d, err := time.ParseDuration(s)
 		if err != nil || d != 0 && (d < minCooldown || d > maxCooldown) {

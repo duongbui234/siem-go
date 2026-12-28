@@ -78,7 +78,7 @@ func (d *dieOnce) Commit(ctx context.Context, l detect.Lease, res detect.Result,
 }
 
 // Tín hiệu đã vào Kafka mà mốc chưa dời: lần sau tính lại, ghi đúng mã và phiên bản đó, và vẫn chỉ một cảnh báo
-// (INV-05).
+// (INV-05). Cửa sổ mặc định gối nhau nên hai sự kiện cùng giờ nằm trong hai cửa sổ: mỗi lần chạy ghi hai tín hiệu.
 func TestRule_KillBetweenSignalAndCommit_INV05(t *testing.T) {
 	t.Parallel()
 	admin, cfg, db := ruleLab(t)
@@ -103,15 +103,17 @@ func TestRule_KillBetweenSignalAndCommit_INV05(t *testing.T) {
 
 	waitAlerts(t, admin, map[string]int64{"10.6.6.6": 2})
 	got := sink.signals()
-	if !store.died.Load() || len(got) != 2 {
-		t.Fatalf("đã chết = %v, %d lần ghi tín hiệu; muốn một lần trước khi chết và một lần chạy lại", store.died.Load(), len(got))
+	if !store.died.Load() || len(got) != 4 {
+		t.Fatalf("đã chết = %v, %d lần ghi tín hiệu; muốn hai lần trước khi chết và hai lần chạy lại", store.died.Load(), len(got))
 	}
-	if got[0].ID != got[1].ID || got[0].Revision != 1 || got[1].Revision != 1 {
-		t.Errorf("tín hiệu = %+v rồi %+v, muốn cùng mã, cùng phiên bản 1", got[0], got[1])
+	for i := range 2 {
+		if got[i].ID != got[i+2].ID || got[i].Revision != 1 || got[i+2].Revision != 1 {
+			t.Errorf("tín hiệu = %+v rồi %+v, muốn cùng mã, cùng phiên bản 1", got[i], got[i+2])
+		}
 	}
 	var rows int
-	if err := admin.QueryRow(t.Context(), `SELECT count(*) FROM siem.rule_signals WHERE revision = 1 AND written = 2`).Scan(&rows); err != nil || rows != 1 {
-		t.Errorf("rule_signals có %d dòng khớp (%v), muốn 1", rows, err)
+	if err := admin.QueryRow(t.Context(), `SELECT count(*) FROM siem.rule_signals WHERE revision = 1 AND written = 2`).Scan(&rows); err != nil || rows != 2 {
+		t.Errorf("rule_signals có %d dòng khớp (%v), muốn 2", rows, err)
 	}
 }
 
@@ -154,8 +156,15 @@ query: "* | stats count() as n by src_endpoint.ip | where n >= 1"
 	}
 	insertLogins(t, db, login{at: at.Add(2 * time.Millisecond), src: "10.7.7.7"}) // buộc tính lại đúng cửa sổ đó
 	waitAlerts(t, admin, map[string]int64{"10.7.7.7": 3})
-	if got := sink.signals(); len(got) != 1 || !slices.Equal(got[0].Origin, []string{"bastion"}) {
-		t.Errorf("tín hiệu = %+v, muốn đúng một, mang nguồn gốc bastion (số đếm chưa gấp đôi)", got)
+	// Mỗi cửa sổ gối một tín hiệu.
+	got := sink.signals()
+	if len(got) != 2 || got[0].ID == got[1].ID {
+		t.Fatalf("tín hiệu = %+v, muốn đúng hai, của hai cửa sổ (số đếm chưa gấp đôi)", got)
+	}
+	for _, s := range got {
+		if !slices.Equal(s.Origin, []string{"bastion"}) {
+			t.Errorf("tín hiệu = %+v, muốn nguồn gốc bastion", s)
+		}
 	}
 }
 
@@ -189,8 +198,8 @@ func TestRule_SignalsBlocked_INV06(t *testing.T) {
 
 	sink.down.Store(false)
 	waitAlerts(t, admin, map[string]int64{"10.8.8.8": 2})
-	if got := sink.signals(); len(got) != 1 || got[0].Count != 2 {
-		t.Errorf("tín hiệu = %+v, muốn đúng một của 2 sự kiện", got)
+	if got := sink.signals(); len(got) != 2 || got[0].Count != 2 || got[1].Count != 2 {
+		t.Errorf("tín hiệu = %+v, muốn đúng hai cửa sổ gối, mỗi cái 2 sự kiện", got)
 	}
 }
 

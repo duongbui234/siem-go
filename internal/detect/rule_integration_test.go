@@ -150,7 +150,8 @@ func TestRule_LateEvents_INV07(t *testing.T) {
 	if err := <-r.done; err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	want := map[string]float64{"created,do-mat-khau": 2, "updated,do-mat-khau": 1}
+	// Mỗi địa chỉ có hai cửa sổ gối: cửa sổ đầu tạo, cửa sổ sau nhập (2 lần "updated"); sự kiện tới muộn làm thêm một.
+	want := map[string]float64{"created,do-mat-khau": 2, "updated,do-mat-khau": 3}
 	if diff := cmp.Diff(want, metricValues(t, reg, "siem_alerts_total")); diff != "" {
 		t.Errorf("siem_alerts_total (-muốn +nhận):\n%s", diff)
 	}

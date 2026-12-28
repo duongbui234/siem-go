@@ -234,7 +234,7 @@ RETURNING old.alert_id IS NULL AS created, coalesce(old.status = 'acknowledged' 
 // trong quãng thời gian của chúng. Dòng tạo trước khi có entity_hash không có quiet_until, nên chỉ cửa sổ giao nhau.
 const candidates = `
 SELECT alert_id, coalesce(entity_hash, ''), entity_fields, entity_values, window_start, window_end,
-    coalesce(quiet_until, window_end), last_event_time, closed_at, coalesce(verdict, ''),
+    coalesce(quiet_until, window_end), first_event_time, last_event_time, closed_at, coalesce(verdict, ''),
     coalesce(closed_sources, source_ids), source_ids
 FROM siem.alerts
 WHERE rule_id = $1 AND (alert_id = ANY ($2)
@@ -275,8 +275,8 @@ func (s *Store) Candidates(ctx context.Context, install uuid.UUID, firings []Fir
 			hash   []byte
 			closed *time.Time
 		)
-		err := row.Scan(&c.ID, &hash, &c.Fields, &c.Values, &c.WindowStart, &c.WindowEnd, &c.QuietUntil, &c.LastEventTime,
-			&closed, &c.Verdict, &c.ClosedSources, &c.Sources)
+		err := row.Scan(&c.ID, &hash, &c.Fields, &c.Values, &c.WindowStart, &c.WindowEnd, &c.QuietUntil, &c.FirstEventTime,
+			&c.LastEventTime, &closed, &c.Verdict, &c.ClosedSources, &c.Sources)
 		copy(c.Hash[:], hash)
 		if closed != nil {
 			c.ClosedAt = *closed
@@ -353,6 +353,22 @@ func storedEntity(entity []ids.EntityField) (fields, values []string, truncated 
 		truncated = truncated || cut
 	}
 	return fields, values, truncated
+}
+
+// ByEntity trả mã cảnh báo cũ nhất của luật ruleID cho đúng thực thể entity, hay ErrNotFound. Dành cho người gọi đã
+// biết thực thể mà không biết cửa sổ nào sẽ tạo cảnh báo: với cửa sổ gối nhau, mã không tính trước được.
+func (s *Store) ByEntity(ctx context.Context, ruleID string, entity []ids.EntityField) (string, error) {
+	hash := ids.EntityHash(entity)
+	var id string
+	err := s.db.QueryRow(ctx, `SELECT alert_id FROM siem.alerts WHERE rule_id = $1 AND entity_hash = $2
+ORDER BY window_start, alert_id LIMIT 1`, ruleID, hash[:]).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("find the alert of an entity: %w", err)
+	}
+	return id, nil
 }
 
 // MayBeCut báo v, một giá trị thực thể đọc từ cảnh báo có EntityTruncated, có thể đã bị storable cắt đuôi: cắt ở

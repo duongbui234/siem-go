@@ -34,10 +34,8 @@ import (
 // không nói thêm được gì.
 
 const (
-	smokeRule = "thu-duong-di" // content/rules/thu-duong-di.yaml
-	// smokeWindow phải bằng window của luật đó: nó nằm trong mã cảnh báo.
-	smokeWindow = 5 * time.Minute
-	smokeEvery  = 500 * time.Millisecond
+	smokeRule  = "thu-duong-di" // content/rules/thu-duong-di.yaml
+	smokeEvery = 500 * time.Millisecond
 	// smokeTell là hạn chờ tin thử của một kênh. Ngắn hơn hạn của chặng, để người chạy thấy lý do thật chứ không phải "quá một phút".
 	smokeTell = 40 * time.Second
 	smokeNote = "đóng bởi siemctl smoke"
@@ -127,7 +125,7 @@ type smokeRun struct {
 
 	batch, host, line string
 	event             ids.EventID
-	alert             string
+	alert             string // rỗng tới khi chặng "luật" thấy cảnh báo
 	// ends là offset cuối của hai topic lúc chưa gửi: dòng log chỉ có thể nằm sau đó.
 	ends map[string]kafkax.Bounds
 	// told là tin thử đã đưa vào hộp chờ của từng kênh không nhận cảnh báo mức thấp nhất.
@@ -210,14 +208,13 @@ func closeSmokeAlerts(ctx context.Context, conn *pgx.Conn, env []string) error {
 	return nil
 }
 
-// write soạn dòng log, và tính trước mã của sự kiện và của cảnh báo mà nó sẽ thành: cả hai là hàm của nội dung, nên biết được từ trước khi gửi. Mỗi lần chạy một tên máy riêng, nên một cảnh báo riêng.
+// write soạn dòng log và tính trước mã của sự kiện mà nó sẽ thành: mã là hàm của nội dung, nên biết được từ trước khi gửi. Mỗi lần chạy một tên máy riêng, nên một cảnh báo riêng, tìm được theo tên máy đó.
 func (r *smokeRun) write(installID uuid.UUID) {
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	id := uuid.New()
 	r.batch, r.host = id.String(), "thu-"+id.String()[:8]
 	r.line = "<14>1 " + at.Format("2006-01-02T15:04:05.000Z") + " " + r.host + " siemctl - - - siem-go smoke run " + r.batch
 	r.event = ids.HTTPEventID(installID, source.Smoke, r.batch, 0, []byte(r.line))
-	r.alert = ids.NewAlertID(installID, smokeRule, []ids.EntityField{{Name: "device.hostname", Value: r.host}}, at.Truncate(smokeWindow)).String()
 }
 
 // stages là bảy chặng, theo thứ tự.
@@ -321,16 +318,18 @@ func (r *smokeRun) queried(ctx context.Context) (answer, error) {
 	return answer{passed, "truy vấn ra " + r.host + ","}, nil
 }
 
-// fired hỏi cảnh báo của luật thử.
+// fired hỏi cảnh báo của luật thử về tên máy của lần này. Tìm theo luật và thực thể chứ không tính trước mã: cửa sổ
+// của luật gối nhau, nên cửa sổ nào tạo cảnh báo là tuỳ lúc jobs chạy.
 func (r *smokeRun) fired(ctx context.Context) (answer, error) {
-	_, err := alert.NewStore(r.conn).Get(ctx, contract.AllSources(), r.alert)
+	id, err := alert.NewStore(r.conn).ByEntity(ctx, smokeRule, []ids.EntityField{{Name: "device.hostname", Value: r.host}})
 	if errors.Is(err, alert.ErrNotFound) {
 		return answer{detail: "luật thử chưa kêu"}, nil
 	}
 	if err != nil {
 		return answer{}, err
 	}
-	return answer{passed, "có cảnh báo " + r.alert[:12] + ","}, nil
+	r.alert = id
+	return answer{passed, "có cảnh báo " + id[:12] + ","}, nil
 }
 
 // delivered đòi mọi kênh đang bật gửi được một tin. Kênh nhận cảnh báo mức thấp nhất thì phải gửi được tin về chính cảnh báo thử; kênh chỉ nhận mức cao hơn thì nhận một tin thử, để lệnh này không bỏ sót điện thoại. Chưa có kênh nào là hỏng: cả đường đi thông mà
