@@ -71,7 +71,7 @@ func (s *findingSink) WriteSignals(ctx context.Context, signals []detect.Signal)
 			InstallID: s.install, SourceID: query.FindingsSource, UID: sig.ID, RuleID: sig.RuleID, RuleVersion: sig.RuleVersion,
 			Title: sig.RuleName, SeverityID: uint32(sig.Severity), //nolint:gosec // G115: mức 1 tới 5
 			Revision: sig.Revision, Count: sig.Count, WindowStart: sig.WindowStart, WindowEnd: sig.WindowEnd,
-			Entity: sig.Entity, Origin: sig.Origin, ReceivedAt: now,
+			Entity: sig.Entity, Origin: sig.Origin, Exception: sig.Exception, ReceivedAt: now,
 			Policy: retention.Policy{StorageClass: 0, RetentionDays: class.Days},
 		}))
 		if err != nil {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/testing/protocmp"
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
@@ -103,6 +104,31 @@ func TestBuildFinding_Rewrite(t *testing.T) {
 	}
 	if d := got.GetTime().AsTime().Sub(f.WindowStart); d != 2*time.Millisecond {
 		t.Errorf("time lệch đầu cửa sổ %s, muốn 2ms", d)
+	}
+}
+
+// Tín hiệu bị ngoại lệ chặn vẫn thành sự kiện, mang status_id 3 và mã ngoại lệ, để tìm được "đã chặn những gì" bằng
+// đúng ngôn ngữ truy vấn (LLD 09 mục 3.4). Tín hiệu không bị chặn không có khoá đó.
+func TestBuildFinding_Suppressed(t *testing.T) {
+	t.Parallel()
+	f := finding()
+	f.Exception = uuid.MustParse("01990000-0000-7000-8000-000000000001")
+	got := normalize.BuildFinding(f)
+	if got.GetStatusId() != 3 {
+		t.Errorf("status_id = %d, muốn 3 (Suppressed)", got.GetStatusId())
+	}
+	var unmapped map[string]string
+	if err := json.Unmarshal([]byte(got.GetUnmappedJson()), &unmapped); err != nil {
+		t.Fatalf("unmapped_json: %v", err)
+	}
+	if unmapped["exception_id"] != "01990000-0000-7000-8000-000000000001" {
+		t.Errorf("unmapped = %v", unmapped)
+	}
+	var ocsf struct {
+		StatusID int `json:"status_id"`
+	}
+	if err := json.Unmarshal(got.GetOcsfJson(), &ocsf); err != nil || ocsf.StatusID != 3 {
+		t.Errorf("ocsf_json = %s, %v", got.GetOcsfJson(), err)
 	}
 }
 

@@ -44,6 +44,7 @@ const (
 	KeyFirstOffset = "first_offset"
 	KeyLastOffset  = "last_offset"
 	KeyInstallID   = "install_id"
+	KeyExceptionID = "exception_id"    // mã ngoại lệ của luật, không phải điều kiện của nó
 	KeyProfile     = "install_profile" // single, lab hay cluster
 	KeyDesignEPS   = "design_eps"      // tải thiết kế, sự kiện mỗi giây
 	KeyLogBytes    = "design_log_bytes"

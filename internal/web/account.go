@@ -45,6 +45,7 @@ var permissionNames = []struct {
 	{auth.RulesRead, "xem luật"},
 	{auth.RulesDraft, "viết nháp và thử luật"},
 	{auth.RulesPublish, "bật, tạm dừng và sửa luật đang chạy"},
+	{auth.ExceptionsWrite, "tạo và tắt ngoại lệ của luật"},
 }
 
 // me là GET /me.

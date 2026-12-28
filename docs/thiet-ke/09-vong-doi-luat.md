@@ -127,7 +127,7 @@ Vẫn từ chối: `eval`, `rex` và mọi lệnh trên từng dòng, hàm đọ
 
 **Sửa YAML khi đổi chế độ** (`internal/detect/rewrite.go`): chỉ hai giá trị `version` và `mode` bị thay, tại dòng và cột của `yaml.Node`; chú thích, thứ tự khoá và kiểu dấu nháy còn nguyên. Câu in ra được đọc lại để chắc hai giá trị đúng như đòi (không biên dịch lại câu tìm, nên luật đang hỏng vẫn tạm dừng được). Cách viết không sửa tại chỗ được (bí danh, thẻ kiểu, khối `>` hay `|`) là 400 `invalid-rule`, chế độ không đổi; người viết gửi lại tệp viết thẳng bằng `PUT` rồi đổi.
 
-**Phản hồi.** `POST /v1/rules` trả `{"rule_id", "version": 1}`. `POST /v1/rules/{id}/mode` nhận `{"mode": …}` và trả `{"rule_id", "version", "previous_version", "mode", "previous_mode"}`; đổi sang chế độ đang có thì hai số phiên bản bằng nhau.
+**Phản hồi.** `POST /v1/rules` trả 201 `{"rule_id", "version": 1}` (201 từ ticket 31, cho giống các đường tạo khác; trước đó là 200). `POST /v1/rules/{id}/mode` nhận `{"mode": …}` và trả `{"rule_id", "version", "previous_version", "mode", "previous_mode"}`; đổi sang chế độ đang có thì hai số phiên bản bằng nhau.
 
 ### 3.3 Một lần chạy (ticket 29, 34, 35, 36)
 
@@ -201,10 +201,10 @@ VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (signal_id) DO UPDATE
 SET written = EXCLUDED.written, revision = EXCLUDED.revision, exception_id = EXCLUDED.exception_id
 WHERE s.revision < EXCLUDED.revision
-RETURNING old.signal_id IS NULL, old.exception_id, new.exception_id;
+RETURNING old.signal_id IS NULL, old.exception_id IS NULL AND new.exception_id IS NOT NULL;
 ```
 
-Hai cột `exception_id` của `RETURNING` chỉ cần từ ticket 31; trước đó mã lấy `old.signal_id IS NULL`, tức "tín hiệu mới".
+Cột thứ nhất là "tín hiệu mới", cột thứ hai là "vừa chuyển sang bị chặn" (mục 3.5).
 
 Một lượt ghi tín hiệu có hạn 20 giây, chạy khi quyền chạy vẫn đang được gia hạn, và chỉ bắt đầu sau khi hàng đợi `events.norm` đã đo được lần đầu. Hỏng thì mốc đứng yên, `rule_state.last_error` là `kafka-full` (hàng đợi đóng ở 90%) hay `kafka-unavailable`, và lượt kế chạy sau `min(every, 1 phút)`.
 
@@ -226,12 +226,21 @@ Tín hiệu không có nguồn gốc bị ẩn: đóng khi nghi ngờ. Ghi `find
 
 ### 3.5 Ngoại lệ (ticket 31)
 
-- Điều kiện là một bộ lọc của ngôn ngữ truy vấn (không `|`). Lúc lưu: luật `stats` chỉ được nhắc trường của `by` và tên cột gộp; luật từng sự kiện được mọi trường cơ bản; ngoại lệ cho mọi luật (`rule_id` rỗng) chỉ được trường cơ bản, và lúc chạy chỉ chặn lần khớp **có đủ** mọi trường nó nhắc trong thực thể.
-- Đang bật: `disabled_at IS NULL AND now() < expires_at`, theo giờ PostgreSQL lúc chạy, không theo giờ sự kiện.
-- Lần khớp được so bằng bộ so Go trên bản ghi chỉ gồm các cột của nó. Nhiều ngoại lệ cùng khớp thì lấy cái tạo sớm nhất.
-- Bị chặn: tín hiệu ghi `status_id=3` và `exception_id`; không cảnh báo, không gộp. `hits` cộng một khi câu ở mục 3.4 báo dòng mới bị chặn, hay dòng cũ chuyển từ không chặn sang chặn. Tính lại cửa sổ không đếm thêm.
+```text
+ngoại lệ: rule_id=do-mat-khau, điều kiện "src_endpoint.ip=10.0.0.7"
+lần khớp (10.0.0.7, lan=12) → qua điều kiện → tín hiệu status_id=3, exception_id; KHÔNG cảnh báo
+lần khớp (45.9.1.2,  lan=12) → không qua     → tín hiệu status_id=1; cảnh báo
+```
+
+- **Điều kiện** là một bộ lọc của ngôn ngữ truy vấn, không có `|` (`query.CompileRowFilter`, `internal/query/rowfilter.go`): cùng bộ phân tích và cùng hàm so với câu tìm. Lúc lưu: luật `stats` chỉ được nhắc trường sau `by` và tên cột đếm; luật từng sự kiện được mọi trường cơ bản; ngoại lệ cho mọi luật (`rule_id` rỗng) được trường cơ bản, không được cột đếm. Tìm chữ, `ioc`, `unmapped.*` ngoài `by`, và `*` đứng một mình bị từ chối.
+- **Thiếu cột thì không khớp**, kể cả với `NOT`: ngoại lệ cho mọi luật chỉ chặn lần khớp có đủ mọi trường nó nhắc trong thực thể.
+- **Đang bật:** `disabled_at IS NULL AND expires_at > lúc lần chạy bắt đầu`, theo giờ PostgreSQL, không theo giờ sự kiện. `jobs` đọc ngoại lệ một lần mỗi lần chạy có lần khớp, biên dịch mỗi điều kiện một lần. Đọc hỏng thì lần chạy hỏng: chạy tiếp như không có ngoại lệ là bắn đúng thứ người vận hành đã bảo im.
+- Nhiều ngoại lệ cùng khớp thì lấy cái tạo sớm nhất (`created_at`, rồi mã).
+- **Bị chặn:** tín hiệu ghi `status_id=3` và `unmapped.exception_id`; không cảnh báo, không gộp. `hits` cộng một khi câu ở mục 3.4 báo dòng mới bị chặn, hay dòng cũ chuyển từ không chặn sang chặn, trong cùng giao dịch dời mốc. Tính lại cửa sổ không đếm thêm.
+- **Điều kiện không còn hợp với luật** (sửa `by`, đổi tên cột đếm): nó không chặn gì, tức hỏng theo hướng kêu; `jobs` log `WARN` một lần cho mỗi (ngoại lệ, bản luật), không chép điều kiện. Chưa hiện ở REST; trang `/exceptions` (ticket 40) phải nói.
 - Ngoại lệ không xoá cảnh báo đã có. Hết hạn hay bị tắt thì cửa sổ nào được tính lại (có log mới) kêu bình thường.
-- Tắt sớm đặt `disabled_at`, `disabled_by`; không có đường xoá.
+- **Trần lúc lưu:** lý do 3–500 ký tự, điều kiện ≤ 4 KiB, hạn ở tương lai và ≤ 366 ngày, ≤ 1.000 đang bật.
+- **REST:** `POST /v1/exceptions` trả 201 `{"exception_id"}`; `DELETE /v1/exceptions/{id}` trả 204, gửi lại cũng 204 và không thêm dòng kiểm toán; `GET` trả cái đang bật trước, tối đa 2.000 dòng. Tắt đặt `disabled_at`, `disabled_by`; không có đường xoá. Dòng kiểm toán `exception.create` mang `rule_id`, điều kiện và hạn, không mang lý do; `exception.disable` không có chi tiết.
 
 ### 3.6 Thời gian nguội và cảnh báo (ticket 32, 33)
 

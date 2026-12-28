@@ -26,6 +26,7 @@ const (
 	ActivityCreate        = 1
 	ActivityUpdate        = 2
 	StatusNew             = 1
+	StatusSuppressed      = 3 // tín hiệu bị ngoại lệ chặn
 )
 
 // TypeUID tính type_uid = class_uid × 100 + activity_id (06-1 mục 5.1).

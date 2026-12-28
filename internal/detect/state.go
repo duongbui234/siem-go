@@ -74,6 +74,8 @@ type StateStore interface {
 	// false khi quyền đã sang tay khác hay mốc đã đổi, và khi đó không gì được ghi. written nói lần
 	// ghi này đã thêm hay đổi gì, cho log và metric.
 	Commit(ctx context.Context, l Lease, res Result, next time.Duration) (written Written, held bool, err error)
+	// Exceptions trả ngoại lệ đang bật lúc now của luật rule (cả loại cho mọi luật), cái tạo sớm nhất đứng trước.
+	Exceptions(ctx context.Context, rule string, now time.Time) ([]Exception, error)
 	// PendingSignals trả những tín hiệu của firings cần ghi ra kho trước khi Commit.
 	PendingSignals(ctx context.Context, firings []alert.Firing) ([]Signal, error)
 	// Release nhả quyền và xoá dấu mà không dời mốc. disabled = true khi chính lần này làm luật bị
@@ -86,6 +88,8 @@ type Written struct {
 	Alerts  []Recorded // cảnh báo mới hay được cập nhật; lần chạy lại không đổi gì thì không có mặt
 	Gaps    []Gap      // khoảng hở chưa từng được ghi
 	Signals int        // tín hiệu mới; lần ghi lại của một tín hiệu cũ không tính
+	// Suppressed là số tín hiệu mới bị ngoại lệ chặn ngay, nằm trong Signals.
+	Suppressed int
 }
 
 // Recorded là một cảnh báo mà lần ghi đã tạo hay cập nhật.
@@ -350,7 +354,8 @@ func (s *PostgresState) Commit(ctx context.Context, l Lease, res Result, next ti
 	return written, true, nil
 }
 
-// write ghi cảnh báo, tin về những cảnh báo mới, dấu đã ghi của tín hiệu, và khoảng hở của res trong giao dịch tx. Chỉ cảnh báo mới có tin: số đếm tăng thêm thì không, vì một đợt dò mật khẩu kéo dài sẽ thành một tin mỗi phút. Lỗi đầu tiên dừng ngay, vì PostgreSQL
+// write ghi cảnh báo, tin về những cảnh báo mới, dấu đã ghi của tín hiệu cùng số lần ngoại lệ chặn, và khoảng hở của res
+// trong giao dịch tx. Chỉ cảnh báo mới có tin: số đếm tăng thêm thì không, vì một đợt dò mật khẩu kéo dài sẽ thành một tin mỗi phút. Lỗi đầu tiên dừng ngay, vì PostgreSQL
 // từ chối mọi câu sau một câu lỗi trong cùng giao dịch.
 func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res Result) (Written, error) {
 	var w Written
@@ -378,11 +383,11 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 			return Written{}, err
 		}
 	}
-	signals, err := saveSignals(ctx, tx, res.Signals)
+	signals, suppressed, err := saveSignals(ctx, tx, res.Signals)
 	if err != nil {
 		return Written{}, err
 	}
-	w.Signals = signals
+	w.Signals, w.Suppressed = signals, suppressed
 	for _, g := range res.Gaps {
 		var created bool
 		if err := tx.QueryRow(ctx, insertGap, rule, g.Kind, g.From, g.To, g.Reason).Scan(&created); err != nil {
@@ -483,4 +488,9 @@ func Status(ctx context.Context, db DB, gaps int) ([]RuleStatus, []Gap, error) {
 		return nil, nil, fmt.Errorf("read rule gaps: %w", err)
 	}
 	return rules, found, nil
+}
+
+// Exceptions cài StateStore.
+func (s *PostgresState) Exceptions(ctx context.Context, rule string, now time.Time) ([]Exception, error) {
+	return readExceptions(ctx, s.db, activeExceptions, rule, now)
 }

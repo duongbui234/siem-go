@@ -60,6 +60,8 @@ type fakeState struct {
 	rows    map[string]*fakeRow
 	down    bool
 	expired int // số lần Expire được gọi
+	// exceptions là siem.exceptions; phải đặt trước khi vòng lập lịch chạy.
+	exceptions []detect.Exception
 }
 
 // newFakeState tạo kho rỗng.
@@ -245,6 +247,23 @@ func (s *fakeState) Renew(_ context.Context, l detect.Lease) (bool, error) {
 	}
 	r.until = time.Now().Add(30 * time.Second)
 	return true, nil
+}
+
+// Exceptions trả ngoại lệ đang bật lúc now của luật, cái tạo sớm nhất trước như câu SQL.
+func (s *fakeState) Exceptions(_ context.Context, rule string, now time.Time) ([]detect.Exception, error) {
+	unlock, err := s.call()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	var out []detect.Exception
+	for _, e := range s.exceptions {
+		if e.Active(now) && (e.RuleID == "" || e.RuleID == rule) {
+			out = append(out, e)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b detect.Exception) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return out, nil
 }
 
 // PendingSignals: bài của vòng lập lịch không đưa nơi ghi tín hiệu nên không bao giờ được hỏi.
@@ -1244,9 +1263,13 @@ type recorder struct {
 	committed []detect.Result
 }
 
-// PendingSignals trả một tín hiệu cho mỗi lần khớp.
+// PendingSignals trả một tín hiệu cho mỗi lần khớp, mang cờ bị chặn của nó.
 func (r *recorder) PendingSignals(_ context.Context, firings []alert.Firing) ([]detect.Signal, error) {
-	return make([]detect.Signal, len(firings)), nil
+	out := make([]detect.Signal, len(firings))
+	for i, f := range firings {
+		out[i] = detect.Signal{Entity: f.Entity, Exception: f.Exception}
+	}
+	return out, nil
 }
 
 // Commit nhớ res rồi ghi như fakeState.

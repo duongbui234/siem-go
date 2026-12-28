@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
@@ -54,7 +56,8 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 	}
 	h, err := api.NewHandler(api.HandlerConfig{
 		Key: keys.Key, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), Searches: searches, Rules: api.NewRules(pool),
-		Log: slog.New(slog.DiscardHandler), Denials: denials,
+		Exceptions: api.NewExceptions(pool),
+		Log:        slog.New(slog.DiscardHandler), Denials: denials,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -112,10 +115,13 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		rulePattern   = "PUT /v1/rules/{id}"
 		createPattern = "POST /v1/rules"
 		modePattern   = "POST /v1/rules/{id}/mode"
+		// Hai đường của ngoại lệ cũng cần người đó.
+		exceptPattern   = "POST /v1/exceptions"
+		unexceptPattern = "DELETE /v1/exceptions/{id}"
 	)
 	for _, route := range h.Routes() {
 		method, _, _ := strings.Cut(route.Pattern, " ")
-		separate := slices.Contains([]string{searchPattern, cancelPattern, savePattern, unsavePattern, rulePattern, createPattern, modePattern}, route.Pattern)
+		separate := slices.Contains([]string{searchPattern, cancelPattern, savePattern, unsavePattern, rulePattern, createPattern, modePattern, exceptPattern, unexceptPattern}, route.Pattern)
 		if method != http.MethodGet && !separate && !containsPattern(steps, route.Pattern) {
 			t.Errorf("đường %q đổi trạng thái mà bài này chưa thử", route.Pattern)
 		}
@@ -285,7 +291,7 @@ func auditRuleEdit(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []a
 	exec(t, conn, `INSERT INTO siem.users (user_id, login, role_id, password_hash)
 		VALUES (gen_random_uuid(), 'quan-1', 'admin', '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5')`)
 	exec(t, conn, `INSERT INTO siem.api_keys (key_id, token_sha256, name, owner_id, permissions, expires_at)
-		SELECT gen_random_uuid(), sha256(convert_to($1, 'UTF8')), 'script-2', user_id, '{rules.read,rules.draft,rules.publish}',
+		SELECT gen_random_uuid(), sha256(convert_to($1, 'UTF8')), 'script-2', user_id, '{rules.read,rules.draft,rules.publish,exceptions.write}',
 		now() + interval '1 day' FROM siem.users WHERE login = 'quan-1'`, key.Reveal())
 
 	file, err := os.ReadFile("../../content/rules/do-mat-khau.yaml")
@@ -334,6 +340,7 @@ func auditRuleEdit(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []a
 		t.Errorf("sửa đè bản cũ = %d, bản %d, thêm %d dòng; muốn 409 và không thêm", code, version(), len(rows())-before-1)
 	}
 	auditRuleModes(t, h, conn, rows, key)
+	auditExceptions(t, h, conn, rows, key)
 }
 
 // auditRuleModes thử tạo luật và đổi chế độ bằng khoá key của người có rules.publish: không ghi được kiểm toán thì
@@ -388,9 +395,13 @@ func auditRuleModes(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []
 		}
 		exec(t, conn, "ALTER TABLE siem.audit_log DROP CONSTRAINT chan")
 
+		ok := http.StatusOK
+		if step.action == api.ActionRuleCreate {
+			ok = http.StatusCreated
+		}
 		code, requestID := post(step.path, step.body)
 		got := rows()
-		if code != http.StatusOK || len(got) != before+1 {
+		if code != ok || len(got) != before+1 {
 			t.Fatalf("%s = %d, thêm %d dòng", step.path, code, len(got)-before)
 		}
 		last := got[len(got)-1]
@@ -419,6 +430,87 @@ func auditRuleModes(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []
 	before, state := len(rows()), table()
 	if code, _ := post("/v1/rules/moi/mode", `{"mode":"alert"}`); code != http.StatusConflict || table() != state || len(rows()) != before {
 		t.Errorf("draft sang alert = %d, bảng %s", code, table())
+	}
+}
+
+// auditExceptions thử tạo và tắt ngoại lệ bằng khoá key: không ghi được kiểm toán thì không tạo, không tắt; làm được
+// thì đúng một dòng, dòng tạo mang luật, điều kiện và hạn mà không mang lý do; điều kiện sai hay tắt lần hai không thêm
+// dòng.
+func auditExceptions(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []audit.Row, key logging.Secret) {
+	t.Helper()
+	// send gửi một yêu cầu bằng key, trả phản hồi.
+	send := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := newRequest(t, method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+key.Reveal())
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	// table đọc "số ngoại lệ, số đang bật".
+	table := func() (out string) {
+		t.Helper()
+		err := conn.QueryRow(t.Context(),
+			`SELECT count(*) || ' ' || count(*) FILTER (WHERE disabled_at IS NULL) FROM siem.exceptions`).Scan(&out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// failing gửi yêu cầu lúc bảng kiểm toán không nhận dòng nào: phải lỗi và không đổi gì.
+	failing := func(method, path, body string) {
+		t.Helper()
+		before, state := len(rows()), table()
+		exec(t, conn, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (false) NOT VALID")
+		if w := send(method, path, body); w.Code < 500 {
+			t.Errorf("%s %s không ghi được kiểm toán mà trả %d", method, path, w.Code)
+		}
+		if got := table(); got != state || len(rows()) != before {
+			t.Errorf("%s %s: ngoại lệ %s → %s, thêm %d dòng; muốn không đổi gì", method, path, state, got, len(rows())-before)
+		}
+		exec(t, conn, "ALTER TABLE siem.audit_log DROP CONSTRAINT chan")
+	}
+	// last kiểm rằng từ lúc có before dòng đã thêm đúng một dòng như want.
+	last := func(before int, w *httptest.ResponseRecorder, action, object, detail string) {
+		t.Helper()
+		got := rows()
+		if len(got) != before+1 {
+			t.Fatalf("%s: thêm %d dòng", action, len(got)-before)
+		}
+		row := got[len(got)-1]
+		if row.Actor != "key:quan-1/script-2" || row.Action != action || row.Object != object || row.Result != audit.OK ||
+			row.ClientIP != "192.0.2.1" || row.RequestID != w.Header().Get("X-Request-Id") || row.Detail != detail {
+			t.Errorf("%s: dòng %+v", action, row)
+		}
+	}
+
+	expires := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+	body := `{"rule_id":"do-mat-khau","condition":"src_endpoint.ip=10.0.0.7","reason":"lý do không được vào kiểm toán","expires_at":"` + expires + `"}`
+	failing(http.MethodPost, "/v1/exceptions", body)
+	before := len(rows())
+	created := send(http.MethodPost, "/v1/exceptions", body)
+	var answer struct {
+		ExceptionID string `json:"exception_id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &answer); created.Code != http.StatusCreated || err != nil {
+		t.Fatalf("POST = %d %s, %v", created.Code, created.Body, err)
+	}
+	last(before, created, api.ActionExceptionCreate, answer.ExceptionID,
+		`{"condition":"src_endpoint.ip=10.0.0.7","expires_at":"`+expires+`","rule_id":"do-mat-khau"}`)
+	if w := send(http.MethodPost, "/v1/exceptions", strings.Replace(body, "src_endpoint.ip", "cot_la", 1)); w.Code != http.StatusBadRequest || len(rows()) != before+1 {
+		t.Errorf("điều kiện sai = %d, thêm %d dòng", w.Code, len(rows())-before-1)
+	}
+
+	path := "/v1/exceptions/" + answer.ExceptionID
+	failing(http.MethodDelete, path, "")
+	before = len(rows())
+	disabled := send(http.MethodDelete, path, "")
+	if disabled.Code != http.StatusNoContent || table() != "1 0" {
+		t.Fatalf("DELETE = %d, ngoại lệ %s", disabled.Code, table())
+	}
+	last(before, disabled, api.ActionExceptionDisable, answer.ExceptionID, "{}")
+	if w := send(http.MethodDelete, path, ""); w.Code != http.StatusNoContent || len(rows()) != before+1 {
+		t.Errorf("tắt lần hai = %d, thêm %d dòng", w.Code, len(rows())-before-1)
 	}
 }
 

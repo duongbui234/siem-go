@@ -15,8 +15,8 @@ func TestRole_Permissions(t *testing.T) {
 		builtin bool
 		want    []Permission
 	}{
-		{"admin lấy từ mã", RoleAdmin, nil, true, []Permission{AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny, RulesRead, RulesDraft, RulesPublish}},
-		{"analyst không đọc kiểm toán, không bật luật", RoleAnalyst, nil, true, []Permission{AlertsRead, AlertsTriage, EventsSearch, RulesRead, RulesDraft}},
+		{"admin lấy từ mã", RoleAdmin, nil, true, []Permission{AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny, RulesRead, RulesDraft, RulesPublish, ExceptionsWrite}},
+		{"analyst không đọc kiểm toán, không bật luật", RoleAnalyst, nil, true, []Permission{AlertsRead, AlertsTriage, EventsSearch, RulesRead, RulesDraft, ExceptionsWrite}},
 		{"viewer lấy từ mã, bỏ qua bảng", RoleViewer, []string{"alerts.triage"}, true, []Permission{AlertsRead, EventsSearch}},
 		{"tự tạo lấy từ bảng", "truc", []string{"alerts.read"}, false, []Permission{AlertsRead}},
 		{"quyền lạ bị bỏ qua", "truc", []string{"users.write", "alerts.triage", "*"}, false, []Permission{AlertsTriage}},
@@ -37,12 +37,13 @@ func TestRole_Permissions(t *testing.T) {
 // nguồn, dù là vai trò dựng sẵn hay tự tạo; các quyền khác giữ nguyên.
 func TestRole_PublishNeedsAllSources_T56(t *testing.T) {
 	for name, r := range map[string]Role{
-		"admin bị giới hạn": newRole(RoleAdmin, nil, []string{"bastion"}, true),
-		"tự tạo":            newRole("truc", []string{"rules.publish", "rules.draft"}, []string{"bastion"}, false),
-		"không nguồn nào":   newRole("truc", []string{"rules.publish", "rules.draft"}, []string{}, false),
+		"admin bị giới hạn":   newRole(RoleAdmin, nil, []string{"bastion"}, true),
+		"analyst bị giới hạn": newRole(RoleAnalyst, nil, []string{"bastion"}, true),
+		"tự tạo":              newRole("truc", []string{"rules.publish", "rules.draft", "exceptions.write"}, []string{"bastion"}, false),
+		"không nguồn nào":     newRole("truc", []string{"rules.publish", "rules.draft", "exceptions.write"}, []string{}, false),
 	} {
-		if r.Allows(RulesPublish) || !r.Allows(RulesDraft) {
-			t.Errorf("%s: quyền = %q, muốn có rules.draft mà không có rules.publish", name, r.Permissions())
+		if r.Allows(RulesPublish) || r.Allows(ExceptionsWrite) || !r.Allows(RulesDraft) {
+			t.Errorf("%s: quyền = %q, muốn có rules.draft mà không có quyền tác động mọi nguồn", name, r.Permissions())
 		}
 	}
 	if r := newRole("truc", []string{"rules.publish"}, nil, false); !r.Allows(RulesPublish) {

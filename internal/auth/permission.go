@@ -25,6 +25,8 @@ const (
 	RulesDraft        Permission = "rules.draft" // viết nháp và thử trên dữ liệu cũ
 	// RulesPublish bật, tạm dừng và sửa luật đang canh. Chỉ có tác dụng khi vai trò xem được mọi nguồn (xem newRole).
 	RulesPublish Permission = "rules.publish"
+	// ExceptionsWrite tạo và tắt ngoại lệ. Như RulesPublish, chỉ có tác dụng khi vai trò xem được mọi nguồn.
+	ExceptionsWrite Permission = "exceptions.write"
 )
 
 // Ba vai trò dựng sẵn. Dòng của chúng trong siem.roles để permissions rỗng: quyền lấy từ builtinPermissions.
@@ -36,11 +38,11 @@ const (
 
 // permissions là mọi quyền bản này hiểu, theo thứ tự in ra. Quyền lạ đọc từ bảng (do bản mới hơn ghi, hay ai đó sửa
 // tay) bị bỏ qua.
-var permissions = []Permission{AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny, RulesRead, RulesDraft, RulesPublish}
+var permissions = []Permission{AlertsRead, AlertsTriage, EventsSearch, AuditRead, SearchesCancelAny, RulesRead, RulesDraft, RulesPublish, ExceptionsWrite}
 
 // needAllSources là quyền đổi thứ tác động lên mọi nguồn: người chỉ xem vài nguồn mà có chúng thì tắt được việc phát
 // hiện trên nguồn họ không được thấy (T-56).
-var needAllSources = []Permission{RulesPublish}
+var needAllSources = []Permission{RulesPublish, ExceptionsWrite}
 
 // builtinPermissions trả quyền của vai trò dựng sẵn id, và false khi bản này không có vai trò dựng sẵn tên đó. Quyền
 // nằm trong mã chứ không trong bảng để bản sau thêm quyền thì admin có ngay, không cần migration.
@@ -49,7 +51,7 @@ func builtinPermissions(id string) ([]Permission, bool) {
 	case RoleAdmin:
 		return permissions, true
 	case RoleAnalyst:
-		return []Permission{AlertsRead, AlertsTriage, EventsSearch, RulesRead, RulesDraft}, true
+		return []Permission{AlertsRead, AlertsTriage, EventsSearch, RulesRead, RulesDraft, ExceptionsWrite}, true
 	case RoleViewer:
 		return []Permission{AlertsRead, EventsSearch}, true
 	}

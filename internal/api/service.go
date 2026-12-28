@@ -194,7 +194,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
-		Alerts: alert.NewStore(pool), Rules: NewRules(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
+		Alerts: alert.NewStore(pool), Rules: NewRules(pool), Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
 		Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams,
 	})
 	if err != nil {

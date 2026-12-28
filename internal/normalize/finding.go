@@ -41,7 +41,8 @@ type Finding struct {
 	WindowStart time.Time
 	WindowEnd   time.Time
 	Entity      []ids.EntityField
-	Origin      []string // các nguồn đã làm nên lần khớp
+	Origin      []string  // các nguồn đã làm nên lần khớp
+	Exception   uuid.UUID // ngoại lệ chặn lần khớp; uuid.Nil là không bị chặn
 	ReceivedAt  time.Time
 	Policy      retention.Policy
 }
@@ -58,9 +59,18 @@ func BuildFinding(f Finding) *eventv1.NormalizedEvent {
 	}
 	uid := hex.EncodeToString(f.UID[:])
 	title := validUTF8(f.Title)
+	status := uint32(ocsf.StatusNew)
+	extra := map[string]string{
+		"rule_id": f.RuleID, "rule_version": strconv.FormatInt(int64(f.RuleVersion), 10),
+		"signal_count": strconv.FormatInt(f.Count, 10),
+		"window_start": f.WindowStart.UTC().Format(time.RFC3339Nano), "window_end": f.WindowEnd.UTC().Format(time.RFC3339Nano),
+	}
+	if f.Exception != uuid.Nil {
+		status, extra["exception_id"] = ocsf.StatusSuppressed, f.Exception.String()
+	}
 	ev := ocsf.Event{
 		ClassUID: ocsf.ClassDetectionFinding, CategoryUID: ocsf.CategoryFindings, ActivityID: activity,
-		TypeUID: ocsf.TypeUID(ocsf.ClassDetectionFinding, activity), SeverityID: f.SeverityID, StatusID: ocsf.StatusNew,
+		TypeUID: ocsf.TypeUID(ocsf.ClassDetectionFinding, activity), SeverityID: f.SeverityID, StatusID: status,
 		Time:        at.UnixMilli(),
 		FindingInfo: &ocsf.FindingInfo{UID: uid, Title: title},
 		Count:       f.Count, StartTime: f.WindowStart.UnixMilli(), EndTime: f.WindowEnd.UnixMilli(),
@@ -84,11 +94,7 @@ func BuildFinding(f Finding) *eventv1.NormalizedEvent {
 		SeverityId: ev.SeverityID, StatusId: ev.StatusID, OcsfVersion: ocsf.Version,
 		StorageClass: f.Policy.StorageClass, ExpiresAt: timestamppb.New(f.Policy.ExpiresAt(f.ReceivedAt)),
 		Columns: cols, OcsfJson: marshal(ev), RawData: []byte(text.String()),
-		UnmappedJson: unmappedJSON(map[string]string{
-			"rule_id": f.RuleID, "rule_version": strconv.FormatInt(int64(f.RuleVersion), 10),
-			"signal_count": strconv.FormatInt(f.Count, 10),
-			"window_start": f.WindowStart.UTC().Format(time.RFC3339Nano), "window_end": f.WindowEnd.UTC().Format(time.RFC3339Nano),
-		}),
+		UnmappedJson: unmappedJSON(extra),
 	}
 }
 

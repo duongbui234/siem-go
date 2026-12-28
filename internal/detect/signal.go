@@ -1,11 +1,15 @@
 package detect
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/alert"
@@ -32,6 +36,8 @@ type Signal struct {
 	Revision int32
 	// Origin là các nguồn đã làm nên lần khớp; quyền xem tín hiệu xét theo chúng (query.Sources.Allows).
 	Origin []string
+	// Exception là ngoại lệ đang chặn tín hiệu; uuid.Nil là không bị chặn.
+	Exception uuid.UUID
 }
 
 // SignalSink ghi tín hiệu ra kho sự kiện. detect khai nó ở đây; app nối Kafka vào.
@@ -62,21 +68,23 @@ func (e *SinkError) Kind() string {
 }
 
 const (
-	knownSignals = `SELECT signal_id, written, revision FROM siem.rule_signals WHERE signal_id = ANY($1)`
-	// old.signal_id IS NULL (PostgreSQL 18) phân biệt tín hiệu mới với lần ghi lại. Điều kiện revision để một lần chạy
-	// cũ không kéo lùi dòng.
-	saveSignal = `INSERT INTO siem.rule_signals AS s (signal_id, rule_id, window_end, written, revision)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (signal_id) DO UPDATE SET written = EXCLUDED.written, revision = EXCLUDED.revision
+	knownSignals = `SELECT signal_id, written, revision, exception_id IS NOT NULL FROM siem.rule_signals WHERE signal_id = ANY($1)`
+	// old.signal_id IS NULL (PostgreSQL 18) phân biệt tín hiệu mới với lần ghi lại; old.exception_id cho biết nó vừa mới bị
+	// chặn. Điều kiện revision để một lần chạy cũ không kéo lùi dòng.
+	saveSignal = `INSERT INTO siem.rule_signals AS s (signal_id, rule_id, window_end, written, revision, exception_id)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (signal_id) DO UPDATE SET written = EXCLUDED.written, revision = EXCLUDED.revision, exception_id = EXCLUDED.exception_id
 WHERE s.revision < EXCLUDED.revision
-RETURNING old.signal_id IS NULL`
+RETURNING old.signal_id IS NULL, old.exception_id IS NULL AND new.exception_id IS NOT NULL`
+	countHit = `UPDATE siem.exceptions SET hits = hits + $2, last_hit_at = now() WHERE exception_id = $1`
 	// Cửa sổ cũ hơn maxEventAge (96 giờ) không được tính lại, nên dòng của nó không còn ai hỏi.
 	oldSignals = `DELETE FROM siem.rule_signals WHERE window_end < now() - interval '8 days'`
 )
 
-// PendingSignals trả những tín hiệu của firings cần ghi: chưa ghi lần nào, hay số đếm đã gấp đôi số ghi lần trước. Cửa sổ
-// đang mở được tính mỗi chu kỳ; ghi lại mỗi lần số đếm đổi thì một cửa sổ 24 giờ ra hàng nghìn dòng cho một tín hiệu.
-// Chỉ đọc: việc nhớ đã ghi nằm ở Commit, sau khi Kafka đã nhận.
+// PendingSignals trả những tín hiệu của firings cần ghi: chưa ghi lần nào, số đếm đã gấp đôi số ghi lần trước, hay
+// trạng thái bị chặn đã đổi (ngoại lệ mới tạo, hết hạn hay bị tắt). Cửa sổ đang mở được tính mỗi chu kỳ; ghi lại mỗi
+// lần số đếm đổi thì một cửa sổ 24 giờ ra hàng nghìn dòng cho một tín hiệu. Chỉ đọc: việc nhớ đã ghi nằm ở Commit, sau
+// khi Kafka đã nhận.
 func (s *PostgresState) PendingSignals(ctx context.Context, firings []alert.Firing) ([]Signal, error) {
 	all := make([]ids.SignalID, len(firings))
 	keys := make([][]byte, len(firings))
@@ -91,13 +99,14 @@ func (s *PostgresState) PendingSignals(ctx context.Context, firings []alert.Firi
 	type seen struct {
 		written  int64
 		revision int32
+		blocked  bool
 	}
 	known := map[ids.SignalID]seen{}
 	var (
 		key []byte
 		row seen
 	)
-	if _, err := pgx.ForEachRow(rows, []any{&key, &row.written, &row.revision}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&key, &row.written, &row.revision, &row.blocked}, func() error {
 		known[ids.SignalID(key)] = row
 		return nil
 	}); err != nil {
@@ -106,31 +115,51 @@ func (s *PostgresState) PendingSignals(ctx context.Context, firings []alert.Firi
 	var out []Signal
 	for i, f := range firings {
 		prev, ok := known[all[i]]
-		if ok && f.EventCount < 2*prev.written {
+		if ok && f.EventCount < 2*prev.written && prev.blocked == (f.Exception != uuid.Nil) {
 			continue
 		}
 		out = append(out, Signal{
 			ID: all[i], RuleID: f.RuleID, RuleVersion: f.RuleVersion, RuleName: f.RuleName, Severity: f.Severity,
 			Entity: f.Entity, WindowStart: f.WindowStart, WindowEnd: f.WindowEnd, Count: f.EventCount,
-			Revision: prev.revision + 1, Origin: f.SourceIDs,
+			Revision: prev.revision + 1, Origin: f.SourceIDs, Exception: f.Exception,
 		})
 	}
 	return out, nil
 }
 
-// saveSignals nhớ trong giao dịch tx những tín hiệu đã vào Kafka, và trả số tín hiệu mới.
-func saveSignals(ctx context.Context, tx pgx.Tx, signals []Signal) (int, error) {
-	created := 0
+// saveSignals nhớ trong giao dịch tx những tín hiệu đã vào Kafka, cộng số lần chặn cho ngoại lệ, và trả số tín hiệu mới
+// cùng số tín hiệu mới mà bị chặn ngay. Số lần chặn chỉ cộng khi một tín hiệu vừa chuyển sang bị chặn, nên tính lại cùng
+// cửa sổ không đếm thêm.
+func saveSignals(ctx context.Context, tx pgx.Tx, signals []Signal) (created, suppressed int, err error) {
+	hits := map[uuid.UUID]int64{}
 	for _, sig := range signals {
-		var fresh bool
-		err := tx.QueryRow(ctx, saveSignal, sig.ID[:], sig.RuleID, sig.WindowEnd, sig.Count, sig.Revision).Scan(&fresh)
+		var exception *uuid.UUID
+		if sig.Exception != uuid.Nil {
+			exception = &sig.Exception
+		}
+		var fresh, blocked bool
+		err := tx.QueryRow(ctx, saveSignal, sig.ID[:], sig.RuleID, sig.WindowEnd, sig.Count, sig.Revision, exception).Scan(&fresh, &blocked)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows): // đã có bản mới hơn: không có gì để nhớ
+			continue
 		case err != nil:
-			return 0, fmt.Errorf("record rule signal: %w", err)
-		case fresh:
+			return 0, 0, fmt.Errorf("record rule signal: %w", err)
+		}
+		if fresh {
 			created++
+			if blocked {
+				suppressed++
+			}
+		}
+		if blocked {
+			hits[sig.Exception]++
 		}
 	}
-	return created, nil
+	// Theo thứ tự mã: hai luật cùng chạm hai ngoại lệ cho mọi luật thì khoá chúng theo cùng một thứ tự, không khoá chéo.
+	for _, id := range slices.SortedFunc(maps.Keys(hits), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) }) {
+		if _, err := tx.Exec(ctx, countHit, id, hits[id]); err != nil {
+			return 0, 0, fmt.Errorf("count exception hits: %w", err)
+		}
+	}
+	return created, suppressed, nil
 }

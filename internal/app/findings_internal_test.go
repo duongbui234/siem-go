@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
@@ -99,6 +101,24 @@ func TestFindingSink_Writes(t *testing.T) {
 		c.GetUserName() != "root" || len(c.GetSrcIp()) != 16 || len(c.GetDstIp()) != 16 || c.GetSrcPort() != 22 || c.GetDstPort() != 443 ||
 		c.GetDeviceHostname() != "web01" || c.GetProcessName() != "sshd" || c.GetProcessCmdLine() != "sshd -D" {
 		t.Errorf("sự kiện = %v", &ev)
+	}
+}
+
+// Mã ngoại lệ của tín hiệu đi tới sự kiện: thiếu bước này thì tín hiệu bị chặn trông như tín hiệu thường.
+func TestFindingSink_Suppressed(t *testing.T) {
+	t.Parallel()
+	p := &fakeProducer{}
+	blocked := signal()
+	blocked.Exception = uuid.MustParse("01990000-0000-7000-8000-000000000001")
+	if err := newSink(fakeQueue{measured: measured()}, p).WriteSignals(t.Context(), []detect.Signal{blocked}); err != nil {
+		t.Fatalf("WriteSignals: %v", err)
+	}
+	var ev eventv1.NormalizedEvent
+	if err := proto.Unmarshal(p.sent[0].Value, &ev); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if ev.GetStatusId() != 3 || !strings.Contains(ev.GetUnmappedJson(), `"exception_id":"01990000-0000-7000-8000-000000000001"`) {
+		t.Errorf("status_id = %d, unmapped = %s", ev.GetStatusId(), ev.GetUnmappedJson())
 	}
 }
 

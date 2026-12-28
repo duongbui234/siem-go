@@ -109,6 +109,9 @@ type Firing struct {
 	FirstEventTime time.Time
 	LastEventTime  time.Time
 	SourceIDs      []string
+	// Exception là ngoại lệ chặn lần khớp này; uuid.Nil là không bị chặn. Bị chặn thì vẫn thành tín hiệu nhưng không
+	// được đưa tới Record.
+	Exception uuid.UUID
 }
 
 // Outcome là kết quả của một lần Record.

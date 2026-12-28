@@ -251,7 +251,11 @@ func TestRules_DraftWithoutPublish_T56(t *testing.T) {
 		{http.MethodPost, "/v1/rules", newRule("draft")},
 		{http.MethodPut, "/v1/rules/a", "x"},
 	} {
-		if w := ruleRequest(t, h, tc.method, tc.path, tc.body); w.Code != http.StatusOK {
+		want := http.StatusOK
+		if tc.method == http.MethodPost {
+			want = http.StatusCreated
+		}
+		if w := ruleRequest(t, h, tc.method, tc.path, tc.body); w.Code != want {
 			t.Errorf("%s %s = %d %s", tc.method, tc.path, w.Code, w.Body)
 		}
 	}
@@ -297,7 +301,7 @@ func TestRules_Create_T56(t *testing.T) {
 				}
 				return
 			}
-			if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"rule_id":"moi","version":1}` {
+			if w.Code != http.StatusCreated || strings.TrimSpace(w.Body.String()) != `{"rule_id":"moi","version":1}` {
 				t.Errorf("POST = %d %s", w.Code, w.Body)
 			}
 			if len(f.calls) != 1 || !strings.HasPrefix(f.calls[0], "create by u-1: ") {

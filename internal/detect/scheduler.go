@@ -7,7 +7,10 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"slices"
+	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/lease"
@@ -86,6 +89,8 @@ type Scheduler struct {
 	cfg   SchedulerConfig
 	rules map[string]Rule // luật đang chạy (không paused) của lần nạp gần nhất, theo mã
 	refs  []RuleRef       // cùng các luật đó, theo thứ tự mã, cho câu nhận quyền
+	// stale nhớ những (ngoại lệ, bản luật) đã log là không còn hợp; các goroutine chạy luật dùng chung.
+	stale sync.Map
 
 	verified    bool
 	reclaimed   bool             // đã bỏ hạn quyền của tiến trình trước cùng tên
@@ -526,6 +531,9 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 	default:
 		from, paused := resume(rule, l.Mark)
 		res, err = s.cfg.Evaluator.Evaluate(held, rule, from, now)
+		if err == nil {
+			err = s.suppress(held, rule, res.Firings, now) // trước emit: tín hiệu mang cờ bị chặn
+		}
 		// Trong lúc quyền còn được gia hạn: chờ Kafka có thể lâu hơn một quyền.
 		if err == nil {
 			res.Signals, err = s.emit(held, res.Firings)
@@ -573,13 +581,43 @@ func resume(r Rule, mark time.Time) (time.Time, []Gap) {
 	return r.ResumedAt, []Gap{{RuleID: r.ID, Kind: gapEventWindow, Reason: reasonPaused, From: mark, To: r.ResumedAt}}
 }
 
-// alerting giữ những lần khớp được thành cảnh báo: chỉ luật ở chế độ cảnh báo, và chỉ cửa sổ kết thúc sau lúc luật vào
-// chế độ đó (LLD 09 mục 3.2). Nhờ mốc này, bật một luật đang "chỉ ghi nhận" không bắn một loạt cảnh báo về quá khứ.
-// Sắp lại firings tại chỗ.
+// suppress đọc ngoại lệ đang bật lúc now và đánh dấu những lần khớp bị chặn. Đọc lỗi thì lần chạy dừng: coi như không có
+// ngoại lệ là bắn đúng thứ người vận hành đã bảo im. Điều kiện không còn hợp với bản luật đang chạy thì log một lần cho
+// mỗi (ngoại lệ, bản), không bao giờ chép điều kiện vào log.
+func (s *Scheduler) suppress(ctx context.Context, r Rule, firings []alert.Firing, now time.Time) error {
+	if len(firings) == 0 {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	exceptions, err := s.cfg.Store.Exceptions(rctx, r.ID, now)
+	if err != nil {
+		return err
+	}
+	for _, id := range suppress(r, exceptions, firings) {
+		if _, told := s.stale.LoadOrStore(staleException{id, r.Version}, true); !told {
+			s.cfg.Log.WarnContext(ctx, "an exception no longer fits the rule and suppresses nothing",
+				logging.KeyRule, r.ID, logging.KeyExceptionID, id.String())
+		}
+	}
+	return nil
+}
+
+// staleException là khoá để log một ngoại lệ lỗi thời một lần cho mỗi bản luật.
+type staleException struct {
+	id      uuid.UUID
+	version int32
+}
+
+// alerting giữ những lần khớp được thành cảnh báo: chỉ luật ở chế độ cảnh báo, chỉ lần không bị ngoại lệ chặn, và chỉ
+// cửa sổ kết thúc sau lúc luật vào chế độ đó (LLD 09 mục 3.2). Nhờ mốc này, bật một luật đang "chỉ ghi nhận" không bắn
+// một loạt cảnh báo về quá khứ. Sắp lại firings tại chỗ.
 func alerting(r Rule, firings []alert.Firing) []alert.Firing {
 	switch r.Mode {
 	case ModeAlert:
-		return slices.DeleteFunc(firings, func(f alert.Firing) bool { return !f.WindowEnd.After(r.ModeSince) })
+		return slices.DeleteFunc(firings, func(f alert.Firing) bool {
+			return f.Exception != uuid.Nil || !f.WindowEnd.After(r.ModeSince)
+		})
 	case ModeRecord, ModeDraft, ModePaused:
 		return nil
 	}
@@ -609,9 +647,11 @@ func (s *Scheduler) emit(ctx context.Context, firings []alert.Firing) ([]Signal,
 // announce đếm và log những gì một lần ghi đã đổi: cảnh báo mới ở INFO, khoảng hở mới ở WARN, tín hiệu chỉ đếm. Chỉ
 // log mã, loại và giờ, không bao giờ giá trị thực thể: nó lấy từ nội dung log (T-17).
 func (s *Scheduler) announce(ctx context.Context, log *slog.Logger, rule string, w Written) {
-	if w.Signals > 0 {
-		// Nhãn suppressed sẽ là "true" cho tín hiệu bị ngoại lệ chặn (ticket 31).
-		s.cfg.Metrics.signals.WithLabelValues(rule, "false").Add(float64(w.Signals))
+	if n := w.Signals - w.Suppressed; n > 0 {
+		s.cfg.Metrics.signals.WithLabelValues(rule, "false").Add(float64(n))
+	}
+	if w.Suppressed > 0 {
+		s.cfg.Metrics.signals.WithLabelValues(rule, "true").Add(float64(w.Suppressed))
 	}
 	for _, a := range w.Alerts {
 		if a.Outcome == alert.Updated {

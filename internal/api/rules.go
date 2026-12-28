@@ -277,7 +277,7 @@ func (h *Handler) updateRule(w http.ResponseWriter, r *http.Request, by Caller) 
 		return nil, h.ruleError(r.Context(), err)
 	}
 	if current.Mode != string(detect.ModeDraft) && !by.Allows(auth.RulesPublish) {
-		return nil, h.needsPublish(r.Context(), by, ActionRuleUpdate, id, "Editing a rule that is not a draft needs rules.publish")
+		return nil, h.forbid(r.Context(), by, ActionRuleUpdate, id, "Editing a rule that is not a draft needs rules.publish")
 	}
 	data, apiErr := ruleBody(w, r)
 	if apiErr != nil {
@@ -291,9 +291,9 @@ func (h *Handler) updateRule(w http.ResponseWriter, r *http.Request, by Caller) 
 	return encode(ruleChangeJSON{RuleID: id, Version: change.To, PreviousVersion: change.From})
 }
 
-// needsPublish ghi một dòng "bị từ chối" và trả 403: người gọi qua được quyền của đường nhưng việc này đòi thêm
-// rules.publish, điều chỉ biết sau khi đọc luật hay đọc thân.
-func (h *Handler) needsPublish(ctx context.Context, by Caller, action, id, detail string) *apiError {
+// forbid ghi một dòng "bị từ chối" và trả 403: người gọi qua được quyền của đường nhưng việc này đòi thêm điều kiện,
+// như rules.publish (chỉ biết sau khi đọc luật hay đọc thân) hay xem được mọi nguồn.
+func (h *Handler) forbid(ctx context.Context, by Caller, action, id, detail string) *apiError {
 	h.denials.Denied(ctx, by.Actor, audit.Entry{
 		Actor: by.Actor, Action: action, Object: id, ClientIP: by.ClientIP, RequestID: by.RequestID,
 	})
@@ -315,7 +315,7 @@ func ruleBody(w http.ResponseWriter, r *http.Request) ([]byte, *apiError) {
 // postRule là POST /v1/rules: thân là YAML của luật mới, version 1, mode draft hay record.
 func (h *Handler) postRule(w http.ResponseWriter, r *http.Request, by Caller) {
 	body, apiErr := h.createRule(w, r, by)
-	h.reply(w.(*response), r, body, apiErr)
+	h.respond(w, r, http.StatusCreated, body, apiErr)
 }
 
 // createRule là thân của postRule. Đọc luật một lần ở đây để biết chế độ trước khi ghi: detect.Create đọc lại và kiểm
@@ -329,7 +329,7 @@ func (h *Handler) createRule(w http.ResponseWriter, r *http.Request, by Caller) 
 		return nil, apiErr
 	}
 	if rule, err := detect.Parse("rule.yaml", data); err == nil && rule.Mode != detect.ModeDraft && !by.Allows(auth.RulesPublish) {
-		return nil, h.needsPublish(r.Context(), by, ActionRuleCreate, rule.ID, "A rule that starts by recording needs rules.publish")
+		return nil, h.forbid(r.Context(), by, ActionRuleCreate, rule.ID, "A rule that starts by recording needs rules.publish")
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
