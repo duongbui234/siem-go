@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 28/12/2026 (giai đoạn 3A, ticket 36):** thêm TD-58.
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 35):** trả TD-16 bằng cách chờ cửa sổ đóng; thêm TD-57.
 
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 34):** trả TD-15 bằng cửa sổ gối nhau.
@@ -138,3 +140,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-54 | Câu gom của đường tìm không thu tập nguồn của nhóm, nên `query.Run` không kiểm lại được rằng kho gom đúng phạm vi nguồn của người hỏi; điều kiện nguồn trong SQL là chốt duy nhất (đường danh sách và đường luật vẫn kiểm) | Thu tập nguồn làm gom theo địa chỉ ở 86 triệu sự kiện chậm hơn hai lần (khoảng 5 s so với 2,1 s) | Khi có cách kiểm rẻ hơn, hoặc nới được NFR-21 | Vàng | Đang nợ |
 | TD-55 | Hai bản cùng `event_id`, cùng giờ mà khác nội dung (gửi lại đúng lúc nâng parser): câu gom ở ClickHouse chọn bản bất kỳ, nên có thể khác danh sách và trang sự kiện, hai thứ lấy bản kho nhận sau | Thêm `ingest_time` vào khoá của `argMax` tốn khoảng 65 MiB cho mỗi giờ phải bỏ trùng, đẩy câu gom cả ngày qua ngưỡng tràn đĩa: `top` và `timechart` chậm thêm tới 1,9 s (đo ở 86,4 triệu, 28/12/2026). Cần hai điều hiếm cùng lúc, và cả hai bản đều là bản đúng của một parser | Khi có lệnh phát lại log, hay khi NFR-21 còn dư bộ nhớ | Vàng | Đang nợ |
 | TD-57 | Luật "ít hơn N" báo sai khi đường ống chậm hơn `wait`: sự kiện đã xảy ra nhưng chưa vào kho lúc cửa sổ được tính. Cảnh báo chỉ được ghi thêm "tính lại ra N", không tự đóng | Muốn chặn phải biết đường ống đã đọc tới giờ nào (độ trễ Kafka của `sink` và các bên ghi) và hoãn luật khi còn tụt; `jobs` chưa đo số đó. Đường vòng: đặt `wait` lớn hơn độ trễ xấu nhất đã thấy | Sau 1.0, hoặc khi có cảnh báo sai thật vì nghẽn | Vàng | Đang nợ |
+| TD-58 | Luật khớp từng sự kiện: một cửa sổ có hơn 1 triệu sự kiện khớp thì chỉ 1 triệu cái mới nhất được đọc. Máy im chỉ có sự kiện ở phần cũ không có tín hiệu lẫn cảnh báo, và số đếm của máy khác bị thiếu. Có khoảng hở `too_many_events` và sự cố gấp "luật không phủ hết", không biết máy nào bị sót | Cần hơn 3.300 sự kiện khớp mỗi giây, gấp hơn ba lần mức thiết kế cho MỌI sự kiện. Tìm đủ thực thể sau trần đòi một câu gom riêng ở ClickHouse, mà ngoại lệ lại xét trên từng sự kiện | Khi sự cố đó bật ở bản cài thật, hay khi thêm đường gom cho luật | Vàng | Đang nợ |

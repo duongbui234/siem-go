@@ -635,7 +635,8 @@ func (s slowRule) Evaluate(ctx context.Context, r detect.Rule, mark, now time.Ti
 	return s.Evaluator.Evaluate(ctx, r, mark, now)
 }
 
-// ruleDisabledAndGap: một luật hết giờ ba lần nên bị ngắt; luật kia bị lùi mốc 80 giờ, như sau khi máy tắt quá lâu.
+// ruleDisabledAndGap: một luật hết giờ ba lần nên bị ngắt; luật kia bị lùi mốc 80 giờ, như sau khi máy tắt quá lâu, và
+// được ghi thêm một khoảng hở "quá nhiều thực thể", như khi trần một lần chạy cắt mất vài máy.
 func (d *drill) ruleDisabledAndGap() {
 	d.t.Helper()
 	d.run("jobs", nil, app.WithRuleEvaluator(func(e detect.Evaluator) detect.Evaluator { return slowRule{e, "do-mat-khau"} }))
@@ -643,7 +644,9 @@ func (d *drill) ruleDisabledAndGap() {
 		return d.count("SELECT count(*) FROM siem.rule_state WHERE rule_id = 'thu-duong-di' AND last_ok_at IS NOT NULL") == 1
 	})
 	d.exec("UPDATE siem.rule_state SET covered_until = now() - interval '80 hours' WHERE rule_id = 'thu-duong-di'")
-	d.waitSent(20*time.Minute, "rule-disabled:", "rule-gap:")
+	d.exec("INSERT INTO siem.rule_gaps (rule_id, kind, from_time, to_time, reason) " +
+		"VALUES ('thu-duong-di', 'event_window', now() - interval '5 minutes', now(), 'too_many_entities')")
+	d.waitSent(20*time.Minute, "rule-disabled:", "rule-gap:", "rule-uncovered:")
 }
 
 // archiveEnv là mục archive.* trỏ vào bucket, kèm một người nhận age mới sinh.

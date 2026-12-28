@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 28/12/2026 (giai đoạn 3A, ticket 36):** luật khớp từng sự kiện. Người gửi được log làm luật khớp thật nhiều để che một máy khác: trần một lần chạy giữ trước mỗi thực thể một lần (`TestRule_NoisyHostKeepsQuietOne_INV10`); quá 2.000 thực thể hay quá 1 triệu sự kiện một cửa sổ thì thành sự cố gấp "luật không phủ hết" (`TestRule_TooManyEntities_INV10`). Cái còn lại: kẻ tấn công giả được hơn 2.000 địa chỉ (hay 1 triệu sự kiện trong 5 phút) vẫn giấu được một máy giữa đám đó, chỉ không giấu được việc có chuyện (TD-58). Tên trường thực thể và điều kiện ngoại lệ đi qua cột cố định của mã (T-44).
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 35):** luật "ít hơn N". `siem_app` được sửa thêm cột `alerts.recount`, một con số chỉ để đọc: nó không đổi trạng thái, số đếm lúc kêu hay sự im lặng nào, nên `jobs` bị chiếm chỉ viết được một câu "tính lại ra N" sai lên cảnh báo (T-56).
 
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 33):** chuyện mới trên cảnh báo đã có người xử lý (ADR-0047). T-56: đóng chỉ làm im những nguồn người đóng đã thấy (`TestAlert_CloseRacesNewSource_INV05`, `TestCooldown_ClosedFalsePositive_NewSourceAlerts`), số đếm lại của cảnh báo đã đóng không kéo nguồn khác vào (`TestRule_Cooldown_ClosedKeepsSources`), đã nhận mà lan sang nguồn khác thì quay về hàng chờ kèm một tin (`TestAlert_NewSourceReturnsToNew_Nano16`); `siem_app` không ghi được `closed_sources`, `acknowledged_by` (`TestRoles_AppCannotCloseAlert_T05`). Tin đó mang tên đăng nhập của người đã nhận ra kênh ngoài. Cái còn lại: script đóng qua REST không gửi `sources` thì không được so; người đóng được vẫn làm im tới hết nguội mọi đợt cùng nguồn.

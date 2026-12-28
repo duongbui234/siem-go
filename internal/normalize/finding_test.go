@@ -107,6 +107,17 @@ func TestBuildFinding_Rewrite(t *testing.T) {
 	}
 }
 
+// Tín hiệu của luật khớp từng sự kiện mang giờ của chính sự kiện đã khớp, không phải đầu cửa sổ; lần ghi lại vẫn cộng 1 ms
+// mỗi phiên bản.
+func TestBuildFinding_EventTime(t *testing.T) {
+	t.Parallel()
+	f := finding()
+	f.At, f.Revision = f.WindowStart.Add(83*time.Second), 2
+	if d := normalize.BuildFinding(f).GetTime().AsTime().Sub(f.At); d != time.Millisecond {
+		t.Errorf("time lệch giờ sự kiện %s, muốn 1ms", d)
+	}
+}
+
 // Tín hiệu bị ngoại lệ chặn vẫn thành sự kiện, mang status_id 3 và mã ngoại lệ, để tìm được "đã chặn những gì" bằng
 // đúng ngôn ngữ truy vấn (LLD 09 mục 3.4). Tín hiệu không bị chặn không có khoá đó.
 func TestBuildFinding_Suppressed(t *testing.T) {

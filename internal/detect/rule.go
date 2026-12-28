@@ -69,10 +69,13 @@ type Rule struct {
 	// Step là khoảng giữa đầu hai cửa sổ liền nhau, ước của Window và từ Window/10 tới Window; mặc định Window/2. Nhỏ hơn Window thì các cửa
 	// sổ gối nhau và mọi đợt dài không quá Window−Step nằm trọn trong một cửa sổ (TD-15), giá là mỗi sự kiện được tính
 	// Window/Step lần.
-	Step   time.Duration
-	Query  string      // nguyên văn trong tệp; đi vào cảnh báo
-	Plan   *query.Plan // Query đã biên dịch; luôn có Stats với một hay hai trường By, chính là thực thể
-	Author string      // khoá author; rỗng khi không khai. Người thật của mỗi phiên bản nằm trong bảng
+	Step  time.Duration
+	Query string // nguyên văn trong tệp; đi vào cảnh báo
+	// Plan là Query đã biên dịch. Có Stats thì một hay hai trường By là thực thể; không có Stats thì luật khớp từng sự
+	// kiện (Instant) và thực thể nằm ở entity.
+	Plan   *query.Plan
+	entity []query.Field // thực thể của luật khớp từng sự kiện, theo khoá entity
+	Author string        // khoá author; rỗng khi không khai. Người thật của mỗi phiên bản nằm trong bảng
 	// Cooldown là thời gian nguội sau một cảnh báo của cùng thực thể; 0 là tắt, mặc định 60 phút.
 	Cooldown time.Duration
 	// Wait chỉ có nghĩa khi WaitsForClose: cửa sổ đóng xong còn chờ chừng này rồi mới tính, để log tới muộn kịp vào kho.
@@ -88,16 +91,26 @@ type Rule struct {
 	// có ở luật đọc từ bảng; luật đọc từ tệp để zero.
 	ModeSince, ResumedAt time.Time
 
+	// except là ngoại lệ đang bật, vòng lập lịch đặt trên bản chép của luật khớp từng sự kiện trước mỗi lần chạy.
+	except []compiledException
+
 	lines map[string]int // khoá → dòng trong Source, cho chỗ sai phát hiện sau khi đọc
 }
 
+// Instant báo luật khớp từng sự kiện: câu chỉ có bộ lọc, mỗi sự kiện khớp là một tín hiệu.
+func (r Rule) Instant() bool { return r.Plan != nil && r.Plan.Stats == nil }
+
 // EntityNames trả tên các trường làm thực thể của cảnh báo, theo thứ tự khai; nil với luật hỏng.
 func (r Rule) EntityNames() []string {
-	if r.Plan == nil || r.Plan.Stats == nil {
+	if r.Plan == nil {
 		return nil
 	}
-	names := make([]string, len(r.Plan.Stats.By))
-	for i, f := range r.Plan.Stats.By {
+	by := r.entity
+	if r.Plan.Stats != nil {
+		by = r.Plan.Stats.By
+	}
+	names := make([]string, len(by))
+	for i, f := range by {
 		names[i] = f.String()
 	}
 	return names
@@ -294,8 +307,15 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 			fail(root.Line, key, errors.New("missing"))
 		}
 	}
-	// Thực thể phải đúng danh sách "by": mỗi nhóm đếm được là một thực thể của cảnh báo.
-	if r.Plan != nil && entity != nil {
+	// Luật có stats: thực thể phải đúng danh sách "by", mỗi nhóm đếm được là một thực thể của cảnh báo. Luật chỉ có bộ
+	// lọc: thực thể là chính các trường khai ở đây.
+	switch {
+	case r.Plan == nil || entity == nil: // đã báo ở khoá query hay entity
+	case r.Instant():
+		if r.entity, err = eventFields(entity); err != nil {
+			fail(seen["entity"], "entity", err)
+		}
+	default:
 		if by := r.EntityNames(); !slices.Equal(entity, by) {
 			fail(seen["entity"], "entity", fmt.Errorf(`must be the same list as "by" of stats, which is [%s]`, strings.Join(by, ", ")))
 		}
@@ -303,6 +323,11 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 	// Bước so với cửa sổ nên chỉ kiểm được sau khi đọc cả hai, bất kể khoá nào đứng trước.
 	switch {
 	case r.Window == 0: // cửa sổ sai hay thiếu đã được báo
+	case r.Instant():
+		// Không đếm ngưỡng thì không có đợt nào vắt ranh giới: cửa sổ nằm sát nhau.
+		if seen["step"] != 0 {
+			fail(seen["step"], "step", errors.New(`only for a rule with "stats": a rule that matches each event has no windows to overlap`))
+		}
 	case seen["step"] == 0:
 		r.Step = r.Window / 2
 	case r.Step != 0 && (r.Step < r.Window/10 || r.Step > r.Window || r.Window%r.Step != 0):
@@ -512,8 +537,8 @@ func (r *Rule) setTechnique(v *yaml.Node) error {
 	return nil
 }
 
-// setQuery biên dịch câu truy vấn và kiểm hai điều mà bộ chạy luật dựa vào: câu phải đếm theo nhóm,
-// và where sau stats chỉ đòi số đếm đủ lớn.
+// setQuery biên dịch câu truy vấn. Câu hoặc chỉ có bộ lọc (khớp từng sự kiện), hoặc bộ lọc rồi stats theo nhóm, kèm
+// where nếu muốn.
 func (r *Rule) setQuery(s string) error {
 	plan, err := query.Compile(s)
 	if err != nil {
@@ -530,8 +555,9 @@ func (r *Rule) setQuery(s string) error {
 	if plan.UsesClock() {
 		return errors.New("now, hour, weekday and strftime are not available in a rule yet")
 	}
-	if plan.Stats == nil {
-		return errors.New(`must have a "stats" command, such as: stats count() as n by src_endpoint.ip`)
+	if plan.Stats == nil { // luật khớp từng sự kiện: thực thể lấy từ khoá entity
+		r.Query, r.Plan = s, plan
+		return nil
 	}
 	// Cảnh báo dựng từ số sự kiện của nhóm và các trường by, nên phép gộp nào cũng được; top, rare, timechart và chart
 	// ra bảng khác hình. Cột unmapped chưa có chỗ trong cảnh báo.
@@ -551,6 +577,25 @@ func str(v *yaml.Node) (string, error) {
 		return "", errors.New("must be a string")
 	}
 	return v.Value, nil
+}
+
+// eventFields đổi các tên ở khoá entity của luật khớp từng sự kiện thành trường: một hay hai trường của sự kiện, không
+// lặp. event_id (mỗi sự kiện một cảnh báo) đứng một mình, vì ghép thêm gì cũng không đổi kết quả.
+func eventFields(names []string) ([]query.Field, error) {
+	out := make([]query.Field, len(names))
+	for i, name := range names {
+		f, ok := query.FieldByName(name)
+		switch {
+		case !ok:
+			return nil, errors.New("must name fields of an event, such as [src_endpoint.ip]; unmapped fields cannot be an entity yet")
+		case slices.Contains(out[:i], f):
+			return nil, errors.New("must not name a field twice")
+		case f == query.FieldEventID && len(names) > 1:
+			return nil, errors.New("event_id must be the only field: it already makes one alert per event")
+		}
+		out[i] = f
+	}
+	return out, nil
 }
 
 // entityNames trả danh sách một hay hai tên trường của khoá entity.

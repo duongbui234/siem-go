@@ -305,7 +305,7 @@ func TestRuleFile_BadValue(t *testing.T) {
 		{"entity thừa trường", "entity", "entity: [src_endpoint.ip, user.name]", "entity:"},
 		{"query thiếu", "query", "", "query: missing"},
 		{"query sai cú pháp", "query", "query: 'class_uid='", "x.yaml:9: query: at byte 10"},
-		{"query không có stats", "query", "query: 'class_uid=3002'", "query: must have a \"stats\""},
+		{"query không có stats mà có lệnh", "query", "query: 'class_uid=3002 | head 5'", "other commands are not available in rules yet"},
 		// Cửa sổ do luật khai; một mốc trong câu sẽ làm luật đọc một khoảng khác cửa sổ nó ghi trên cảnh báo.
 		{"query có earliest", "query", "query: 'earliest=-1h * | stats count() by src_endpoint.ip'", "earliest and latest are not allowed"},
 		{"query có latest", "query", "query: 'latest=now * | stats count() by src_endpoint.ip'", "earliest and latest are not allowed"},
@@ -467,5 +467,38 @@ func TestShippedRules(t *testing.T) {
 	}
 	if len(rules) == 0 || rules[0].ID != "do-mat-khau" {
 		t.Errorf("content/rules = %v, muốn có do-mat-khau", rules)
+	}
+}
+
+// Luật khớp từng sự kiện: câu chỉ có bộ lọc, thực thể là một hay hai trường của sự kiện hay event_id; không có step.
+func TestRuleFile_Instant(t *testing.T) {
+	t.Parallel()
+	// file là tệp luật chỉ lọc, entity và các khoá thêm do bài đưa.
+	file := func(entity, extra string) []byte {
+		return []byte("id: them-sudo\nversion: 1\nname: Thêm vào nhóm sudo\nseverity: high\nmode: alert\nevery: 1m\nwindow: 5m\n" +
+			"entity: " + entity + "\nquery: 'class_uid=3001 status_id=1'\n" + extra)
+	}
+	for _, entity := range []string{"[user.name]", "[device.hostname, user.name]", "[event_id]", "[src_endpoint.ip]"} {
+		r, err := detect.Parse("them-sudo.yaml", file(entity, ""))
+		if err != nil {
+			t.Errorf("%s: %v", entity, err)
+			continue
+		}
+		if got := "[" + strings.Join(r.EntityNames(), ", ") + "]"; got != entity || !r.Instant() || r.WaitsForClose() {
+			t.Errorf("%s: thực thể %s, Instant %v, WaitsForClose %v", entity, got, r.Instant(), r.WaitsForClose())
+		}
+	}
+	for _, tt := range []struct{ entity, extra, want string }{
+		{"[unmapped.group]", "", "entity: must name fields of an event"},
+		{"[khong_co]", "", "entity: must name fields of an event"},
+		{"[user.name, user.name]", "", "entity: must not name a field twice"},
+		{"[event_id, user.name]", "", "entity: event_id must be the only field"},
+		{"[user.name]", "step: 1m\n", "step: only for a rule with \"stats\""},
+		{"[user.name]", "wait: 1m\n", "wait: only for a rule whose condition"},
+	} {
+		_, err := detect.Parse("them-sudo.yaml", file(tt.entity, tt.extra))
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s %q: %v, muốn có %q", tt.entity, tt.extra, err, tt.want)
+		}
 	}
 }

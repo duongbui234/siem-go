@@ -40,19 +40,25 @@ type Finding struct {
 	Count       int64  // số sự kiện khớp của cửa sổ
 	WindowStart time.Time
 	WindowEnd   time.Time
-	Entity      []ids.EntityField
-	Origin      []string  // các nguồn đã làm nên lần khớp
-	Exception   uuid.UUID // ngoại lệ chặn lần khớp; uuid.Nil là không bị chặn
-	ReceivedAt  time.Time
-	Policy      retention.Policy
+	// At là giờ của sự kiện đã khớp, với tín hiệu của luật khớp từng sự kiện; zero là tín hiệu của cả cửa sổ.
+	At         time.Time
+	Entity     []ids.EntityField
+	Origin     []string  // các nguồn đã làm nên lần khớp
+	Exception  uuid.UUID // ngoại lệ chặn lần khớp; uuid.Nil là không bị chặn
+	ReceivedAt time.Time
+	Policy     retention.Policy
 }
 
 // BuildFinding dựng sự kiện của f. Hàm thuần: cùng đầu vào ra cùng byte, nên chạy lại sau sập ghi đúng bản cũ.
 //
-// time là đầu cửa sổ cộng (Revision − 1) mili giây: người đọc giữ bản có time mới nhất của một event_id, nên lần ghi
-// lại thắng mà không cần cột phiên bản trong kho.
+// time là đầu cửa sổ (hay giờ sự kiện, f.At) cộng (Revision − 1) mili giây: người đọc giữ bản có time mới nhất của một
+// event_id, nên lần ghi lại thắng mà không cần cột phiên bản trong kho.
 func BuildFinding(f Finding) *eventv1.NormalizedEvent {
-	at := f.WindowStart.Add(time.Duration(f.Revision-1) * time.Millisecond).UTC()
+	at := f.At
+	if at.IsZero() {
+		at = f.WindowStart
+	}
+	at = at.Add(time.Duration(f.Revision-1) * time.Millisecond).UTC()
 	activity := uint32(ocsf.ActivityCreate)
 	if f.Revision > 1 {
 		activity = ocsf.ActivityUpdate

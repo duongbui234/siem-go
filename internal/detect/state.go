@@ -76,8 +76,9 @@ type StateStore interface {
 	Commit(ctx context.Context, l Lease, res Result, next time.Duration) (written Written, held bool, err error)
 	// Exceptions trả ngoại lệ đang bật lúc now của luật rule (cả loại cho mọi luật), cái tạo sớm nhất đứng trước.
 	Exceptions(ctx context.Context, rule string, now time.Time) ([]Exception, error)
-	// PendingSignals trả những tín hiệu của firings cần ghi ra kho trước khi Commit.
-	PendingSignals(ctx context.Context, firings []alert.Firing) ([]Signal, error)
+	// PendingSignals trả những tín hiệu cần ghi ra kho trước khi Commit: của firings (luật có stats), và matches (luật
+	// khớp từng sự kiện).
+	PendingSignals(ctx context.Context, firings []alert.Firing, matches []Signal) ([]Signal, error)
 	// Spans trả những quãng phải đếm lại trước khi Commit ghi firings, đã xếp bằng alert.SortByWindow: cảnh báo nào sẽ
 	// phủ hơn một cửa sổ. Chỉ đọc.
 	Spans(ctx context.Context, firings []alert.Firing) ([]alert.Span, error)
@@ -375,8 +376,14 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 		return Written{}, err
 	}
 	w.Signals, w.Suppressed = len(fresh), suppressed
+	opened := map[slot]bool{} // cửa sổ của thực thể vừa có tín hiệu đầu tiên
+	for _, sig := range res.Signals {
+		if sig.First && fresh[sig.ID] {
+			opened[slotOf(sig.Entity, sig.WindowStart)] = true
+		}
+	}
 	for _, f := range res.Firings {
-		f.Fresh = fresh[ids.ScheduledSignalID(s.install, f.RuleID, f.Entity, f.WindowStart)]
+		f.Fresh = opened[slotOf(f.Entity, f.WindowStart)]
 		id, outcome, err := alerts.Record(ctx, s.install, f)
 		if err != nil {
 			return Written{}, err

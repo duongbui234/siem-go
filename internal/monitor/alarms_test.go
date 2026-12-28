@@ -126,8 +126,8 @@ var indirect = map[string][]string{
 	"internal/reconcile/check.go": {"reconcile-excused-"}, // Sprintf, vì có số partition
 	"internal/monitor/burn.go":    {"ingest-failing", "search-late"},
 	"internal/archive/audit.go":   {"archive-missing", "archive-tampered"},
-	"internal/app/jobs.go":        {"retention-ttl", "retention-class-"},         // khoá do internal/retention đặt
-	"internal/detect/check.go":    {"rule-late:", "rule-disabled:", "rule-gap:"}, // group ghép thêm "many"
+	"internal/app/jobs.go":        {"retention-ttl", "retention-class-"},                            // khoá do internal/retention đặt
+	"internal/detect/check.go":    {"rule-late:", "rule-disabled:", "rule-uncovered:", "rule-gap:"}, // group ghép thêm "many"
 }
 
 // alarmKeys trả khoá của mọi lease.Problem mà mã có thể tạo, cùng tệp tạo nó. Khoá có phần thay đổi thì dừng ở dấu hai chấm hay gạch nối đứng trước phần đó.

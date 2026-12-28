@@ -49,6 +49,8 @@ type Result struct {
 	Gaps         []Gap          // những đoạn lần chạy này không xét được
 	// Signals là các tín hiệu đã vào Kafka trong lần chạy này; vòng lập lịch điền sau Evaluate, Commit nhớ chúng.
 	Signals []Signal
+	// Matches là mỗi sự kiện khớp của luật khớp từng sự kiện, chờ thành tín hiệu; luật có stats để rỗng.
+	Matches []Signal
 	// Closed là đầu các cửa sổ mà luật "ít hơn N" đã xét đủ trong lần chạy này; luật khác để rỗng.
 	Closed []time.Time
 	// Rechecks là số tính lại cần ghi vào cảnh báo cũ; vòng lập lịch điền từ Closed, Commit ghi.
@@ -537,13 +539,19 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 		err = rule.Broken
 	default:
 		from, paused := resume(rule, l.Mark)
-		res, err = s.cfg.Evaluator.Evaluate(held, rule, from, now)
+		// Luật khớp từng sự kiện xét ngoại lệ trên từng sự kiện, nên cần chúng trước khi đọc kho: để biết đọc cột nào.
+		if rule.Instant() {
+			rule.except, err = s.exceptions(held, rule, now)
+		}
 		if err == nil {
+			res, err = s.cfg.Evaluator.Evaluate(held, rule, from, now)
+		}
+		if err == nil && !rule.Instant() {
 			err = s.suppress(held, rule, res.Firings, now) // trước emit: tín hiệu mang cờ bị chặn
 		}
 		// Trong lúc quyền còn được gia hạn: chờ Kafka có thể lâu hơn một quyền.
 		if err == nil {
-			res.Signals, err = s.emit(held, res.Firings)
+			res.Signals, err = s.emit(held, rule, res)
 			res.Gaps = append(paused, res.Gaps...)
 			if err == nil {
 				err = s.recheck(held, rule, &res) // trước alerting: cần cả lần khớp bị chặn
@@ -634,19 +642,31 @@ func (s *Scheduler) suppress(ctx context.Context, r Rule, firings []alert.Firing
 	if len(firings) == 0 {
 		return nil
 	}
+	filters, err := s.exceptions(ctx, r, now)
+	if err != nil {
+		return err
+	}
+	suppress(r, filters, firings)
+	return nil
+}
+
+// exceptions đọc và biên dịch ngoại lệ đang bật lúc now cho luật r. Cái không còn hợp với bản luật đang chạy thì log một
+// lần và bỏ.
+func (s *Scheduler) exceptions(ctx context.Context, r Rule, now time.Time) ([]compiledException, error) {
 	rctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
 	exceptions, err := s.cfg.Store.Exceptions(rctx, r.ID, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, id := range suppress(r, exceptions, firings) {
+	filters, stale := compileExceptions(r, exceptions)
+	for _, id := range stale {
 		if _, told := s.stale.LoadOrStore(staleException{id, r.Version}, true); !told {
 			s.cfg.Log.WarnContext(ctx, "an exception no longer fits the rule and suppresses nothing",
 				logging.KeyRule, r.ID, logging.KeyExceptionID, id.String())
 		}
 	}
-	return nil
+	return filters, nil
 }
 
 // staleException là khoá để log một ngoại lệ lỗi thời một lần cho mỗi bản luật.
@@ -699,15 +719,20 @@ func (s *Scheduler) recount(ctx context.Context, r Rule, res *Result) error {
 	return nil
 }
 
-// emit ghi ra Kafka những tín hiệu mới hay đã đổi của firings và trả chúng. Lỗi thì lần chạy dừng ở đây và mốc đứng
-// yên: không có cảnh báo nào được ghi khi tín hiệu của nó chưa bền (INV-06). Chặn tối đa signalTimeout cho phần ghi.
-func (s *Scheduler) emit(ctx context.Context, firings []alert.Firing) ([]Signal, error) {
-	if s.cfg.Signals == nil || len(firings) == 0 {
+// emit ghi ra Kafka những tín hiệu mới hay đã đổi của res và trả chúng: của res.Matches với luật khớp từng sự kiện, của
+// res.Firings với luật có stats. Lỗi thì lần chạy dừng ở đây và mốc đứng yên: không có cảnh báo nào được ghi khi tín hiệu
+// của nó chưa bền (INV-06). Chặn tối đa signalTimeout cho phần ghi.
+func (s *Scheduler) emit(ctx context.Context, r Rule, res Result) ([]Signal, error) {
+	firings := res.Firings
+	if r.Instant() {
+		firings = nil // mỗi sự kiện đã là một tín hiệu
+	}
+	if s.cfg.Signals == nil || len(firings)+len(res.Matches) == 0 {
 		return nil, nil
 	}
 	rctx, stopRead := context.WithTimeout(ctx, storeTimeout)
 	defer stopRead()
-	pending, err := s.cfg.Store.PendingSignals(rctx, firings)
+	pending, err := s.cfg.Store.PendingSignals(rctx, firings, res.Matches)
 	if err != nil || len(pending) == 0 {
 		return nil, err
 	}

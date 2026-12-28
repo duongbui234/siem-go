@@ -90,6 +90,17 @@ func CompileRowFilter(p *Plan, cond string) (*RowFilter, error) {
 // Fields trả tên các trường điều kiện nhắc.
 func (f *RowFilter) Fields() []string { return slices.Clone(f.names) }
 
+// Columns trả các trường điều kiện nhắc, để luật khớp từng sự kiện đọc đúng chúng từ kho.
+func (f *RowFilter) Columns() []Field { return slices.Clone(f.fields) }
+
+// MatchEvent báo sự kiện có giá trị values (đánh chỉ số bằng Field) qua điều kiện không. Chỉ dùng cho điều kiện biên
+// dịch không kèm stats: khi đó mọi trường nó nhắc là trường của sự kiện, và trường sự kiện không có giá trị là chuỗi
+// rỗng, không phải cột thiếu. Người gọi phải đã đọc mọi trường trong Columns.
+func (f *RowFilter) MatchEvent(values *[NumFields]string) bool {
+	row := Row{Values: *values, env: &env{}}
+	return match(f.cond, &row)
+}
+
 // String in điều kiện ở dạng chuẩn.
 func (f *RowFilter) String() string {
 	var b strings.Builder

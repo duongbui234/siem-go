@@ -181,9 +181,19 @@ Trang luật ghi "chắc chắn bắt đợt dài tới `window − step`". `ste
 - Log đến chậm hơn `wait` cả loạt (đường ống nghẽn) thì luật báo sai; cảnh báo được ghi thêm số tính lại khi log tới (TD-57).
 - Lưu loại luật này thì câu trả lời kèm lời nhắc: máy có 0 sự kiện không nhìn thấy được.
 
-**Luật khớp từng sự kiện.** Cửa sổ không gối nhau (bước = `window`). Quét đúng các cột `time`, `event_id`, `source_id`, trường thực thể và trường mà ngoại lệ nhắc, mới nhất trước, bỏ trùng theo `event_id`, và đếm theo thực thể. Mỗi sự kiện là một tín hiệu; cảnh báo gộp theo (luật, thực thể, cửa sổ) rồi theo thời gian nguội. Thực thể rỗng được thay bằng `event_id` (ADR-0036 mục 2).
+**Luật khớp từng sự kiện** (ticket 36, `internal/detect/instant.go`). Cửa sổ không gối nhau (bước = `window`); luật khai `step` bị từ chối. Quét đúng các cột `time`, `event_id`, `source_id`, trường thực thể và trường mà ngoại lệ nhắc (`query.Matches`), mới nhất trước, bỏ trùng theo `event_id`, và đếm theo thực thể. Mỗi sự kiện là một tín hiệu mang giờ của sự kiện; cảnh báo gộp theo (luật, thực thể, cửa sổ) rồi theo thời gian nguội. Thực thể rỗng được thay bằng `event_id` (ADR-0036 mục 2).
 
-**Trần một lần chạy** (cả hai dạng): tối đa 2.000 lần khớp. Quá thì giữ trước mỗi thực thể một lần (lớn nhất với `stats`, mới nhất với từng sự kiện), rồi lấp chỗ còn lại theo cùng thứ tự; phần bỏ thành khoảng hở `too_many_results`. Số thực thể quá 2.000 thì mở thêm sự cố "luật không phủ hết". Luật có `stats` không bị cắt dữ liệu vào. Cách chọn tất định, nên chạy lại giữ đúng tập cũ.
+- Ngoại lệ xét trên **từng sự kiện** lúc đọc kho, nên `jobs` đọc ngoại lệ **trước** khi tính. Tín hiệu bị chặn vẫn ghi. Cảnh báo đếm mọi sự kiện của thực thể, kể cả cái bị chặn (đếm lại khi gộp cũng vậy); lần khớp chỉ bị chặn khi mọi sự kiện của nó bị chặn.
+- Đếm lại của cảnh báo đã gộp đi cùng đường đọc và cùng cách lập thực thể (`recountMatched`); quãng quá trần số dòng thì giữ số cũ và lần chạy mang `last_error = limit`.
+
+**Trần một lần chạy** (cả hai dạng): tối đa 2.000 lần khớp. Quá thì giữ trước mỗi thực thể một lần (lớn nhất với `stats`, mới nhất với từng sự kiện), rồi lấp chỗ còn lại theo cùng thứ tự (`internal/detect/cap.go`); phần bỏ thành khoảng hở `too_many_results`. Cách chọn tất định, nên chạy lại giữ đúng tập cũ. Luật có `stats` không bị cắt dữ liệu vào.
+
+Với luật từng sự kiện, trần áp cho cả lần khớp lẫn tín hiệu chờ ghi (mỗi thứ 2.000 một lần chạy), còn số đếm trên cảnh báo vẫn đủ. Bộ nhớ: mỗi cửa sổ giữ tối đa 2.000 thực thể cộng 2.000 tín hiệu thêm, và cắt lại sau từng cửa sổ.
+
+Hai trường hợp mở thêm sự cố gấp `rule-uncovered:<luật>` ("luật không phủ hết", việc `rule-check`, giữ 24 giờ như khoảng hở):
+
+- `too_many_entities`: có thực thể không còn lần khớp nào (hơn 2.000 thực thể).
+- `too_many_events`: một cửa sổ có hơn 1 triệu sự kiện khớp, phần cũ nhất không được đọc; thực thể chỉ có ở đó bị sót mà không biết là ai (TD-58).
 
 Sau khi cắt, các lần khớp được xử lý **theo đầu cửa sổ tăng dần**, để cửa sổ sau gộp vào cảnh báo do cửa sổ trước tạo ra.
 
@@ -499,7 +509,7 @@ ClickHouse, migration `0007`: `ALTER TABLE ${db}.events ADD COLUMN IF NOT EXISTS
 | YAML một luật | 64 KiB | 400 |
 | Cửa sổ / bước | ≤ 10 | 400 |
 | Lần khớp một lần chạy | 2.000 | mục 3.3 |
-| Dòng quét một cửa sổ (đường Go) | 1 triệu | khoảng hở `limit`, như cũ |
+| Dòng quét một cửa sổ (đường Go) | 1 triệu | khoảng hở `limit` (luật `stats`), `too_many_events` và sự cố "không phủ hết" (luật từng sự kiện) |
 | Ngoại lệ đang bật | 1.000 | 409 khi tạo |
 | Điều kiện / lý do | 4 KiB / 3–500 ký tự | 400 |
 | Hạn ngoại lệ | 366 ngày | 400 |

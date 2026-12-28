@@ -1,8 +1,10 @@
 package detect_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"iter"
 	"net/netip"
 	"slices"
@@ -11,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/google/go-cmp/cmp"
+	gocmp "github.com/google/go-cmp/cmp"
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/detect"
@@ -76,10 +78,17 @@ func (f *fakeEvents) TooOld(_ context.Context, _ query.Expr, ingest query.TimeRa
 
 // Scan đưa mọi sự kiện lên; query tự lọc khoảng thời gian và điều kiện.
 func (f *fakeEvents) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, error] {
+	// Kho thật đưa mới trước, cùng giờ thì event_id lớn trước; bộ đọc dựa vào đó để bỏ bản trùng và để cắt theo trần.
+	order := make([]int, len(f.events))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(a, b int) int { return cmp.Or(f.events[b].at.Compare(f.events[a].at), b-a) })
 	return func(yield func(query.Row, error) bool) {
-		for i, e := range f.events {
+		for _, i := range order {
+			e := f.events[i]
 			row := query.Row{Time: e.at}
-			row.Values[query.FieldEventID] = string(rune('a' + i))
+			row.Values[query.FieldEventID] = fmt.Sprintf("%032x", i+1) // đúng dạng kho viết
 			row.Values[query.FieldSourceID] = "bastion"
 			row.Values[query.FieldClassUID] = "3002"
 			row.Values[query.FieldStatusID] = "2"
@@ -166,7 +175,7 @@ func TestRule_Evaluate_INV07(t *testing.T) {
 			RuleID: rule.ID, Kind: "event_window", Reason: "too_old", From: old, To: old.Add(time.Millisecond),
 		}},
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
+	if diff := gocmp.Diff(want, got); diff != "" {
 		t.Errorf("kết quả (-muốn +nhận):\n%s", diff)
 	}
 }
@@ -194,7 +203,7 @@ func TestRule_Evaluate_Errors(t *testing.T) {
 			if !errors.Is(err, tt.wants) {
 				t.Errorf("Evaluate = %v, muốn %v", err, tt.wants)
 			}
-			if diff := cmp.Diff(detect.Result{}, res); diff != "" {
+			if diff := gocmp.Diff(detect.Result{}, res); diff != "" {
 				t.Errorf("lỗi thì không kết quả (-muốn +nhận):\n%s", diff)
 			}
 		})
@@ -262,11 +271,11 @@ func TestRule_Evaluate_LessThan_ClosedOnly(t *testing.T) {
 	}
 	// 10:00: cửa sổ 09:50 đóng 09:55, chờ tới 09:56: vừa tới lượt. Cửa sổ 09:55 đóng 10:00, còn chờ tới 10:01.
 	fired, closed := run(at(9, 58, 0), at(10, 0, 0))
-	if diff := cmp.Diff([][]string{{"10.0.0.1 1"}, {"09:50"}}, [][]string{fired, closed}); diff != "" {
+	if diff := gocmp.Diff([][]string{{"10.0.0.1 1"}, {"09:50"}}, [][]string{fired, closed}); diff != "" {
 		t.Errorf("lượt 10:00 (-muốn +nhận):\n%s", diff)
 	}
 	fired, closed = run(at(10, 0, 0), at(10, 2, 0))
-	if diff := cmp.Diff([][]string{{"10.0.0.2 1"}, {"09:55"}}, [][]string{fired, closed}); diff != "" {
+	if diff := gocmp.Diff([][]string{{"10.0.0.2 1"}, {"09:55"}}, [][]string{fired, closed}); diff != "" {
 		t.Errorf("lượt 10:02 (-muốn +nhận):\n%s", diff)
 	}
 	for range 3 {
@@ -275,7 +284,7 @@ func TestRule_Evaluate_LessThan_ClosedOnly(t *testing.T) {
 	// 10:05: log muộn làm 10.0.0.1 thành 4 lần, nên cửa sổ 09:50 được xét lại và địa chỉ đó không còn khớp. Cửa sổ 09:55
 	// tính lại do phần lùi 2 phút, ra đúng kết quả cũ (INV-05).
 	fired, closed = run(at(10, 3, 0), at(10, 5, 0))
-	if diff := cmp.Diff([][]string{{"10.0.0.2 1"}, {"09:50", "09:55"}}, [][]string{fired, closed}); diff != "" {
+	if diff := gocmp.Diff([][]string{{"10.0.0.2 1"}, {"09:50", "09:55"}}, [][]string{fired, closed}); diff != "" {
 		t.Errorf("lượt 10:05 (-muốn +nhận):\n%s", diff)
 	}
 }
@@ -376,10 +385,10 @@ func TestRule_Evaluate_CatchUp_INV06(t *testing.T) {
 				t.Errorf("mốc mới trễ %v, còn nữa %v; muốn trễ %v, %v",
 					now.Sub(got.CoveredUntil), got.More, now.Sub(tt.covered), tt.more)
 			}
-			if diff := cmp.Diff(tt.sources, sources); diff != "" {
+			if diff := gocmp.Diff(tt.sources, sources); diff != "" {
 				t.Errorf("địa chỉ có cảnh báo (-muốn +nhận):\n%s", diff)
 			}
-			if diff := cmp.Diff(tt.gaps, got.Gaps); diff != "" {
+			if diff := gocmp.Diff(tt.gaps, got.Gaps); diff != "" {
 				t.Errorf("khoảng hở (-muốn +nhận):\n%s", diff)
 			}
 		})
@@ -430,7 +439,7 @@ func TestRule_Evaluate_Limits_INV10(t *testing.T) {
 		return detect.Gap{RuleID: "do-mat-khau", Kind: "event_window", Reason: reason, From: window, To: window.Add(5 * time.Minute)}
 	}
 	want := []detect.Gap{gap(at(8, 50, 0), "limit"), gap(at(9, 0, 0), "too_many_groups")}
-	if diff := cmp.Diff(want, got.Gaps); diff != "" {
+	if diff := gocmp.Diff(want, got.Gaps); diff != "" {
 		t.Errorf("khoảng hở (-muốn +nhận):\n%s", diff)
 	}
 	if len(got.Firings) != 3 || !got.Limited || !got.CoveredUntil.Equal(now) {
@@ -467,13 +476,13 @@ func TestRule_TooManyResults_T43(t *testing.T) {
 	for _, f := range got.Firings {
 		counts[f.EventCount]++
 	}
-	if diff := cmp.Diff(map[int64]int{50: 10, 3: 1500, 2: 490}, counts); diff != "" {
+	if diff := gocmp.Diff(map[int64]int{50: 10, 3: 1500, 2: 490}, counts); diff != "" {
 		t.Errorf("số cảnh báo theo số đếm (-muốn +nhận):\n%s", diff)
 	}
 	want := []detect.Gap{{
 		RuleID: "do-mat-khau", Kind: "event_window", Reason: "too_many_results", From: at(9, 0, 0), To: at(9, 5, 0),
 	}}
-	if diff := cmp.Diff(want, got.Gaps); diff != "" {
+	if diff := gocmp.Diff(want, got.Gaps); diff != "" {
 		t.Errorf("khoảng hở (-muốn +nhận):\n%s", diff)
 	}
 }

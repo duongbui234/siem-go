@@ -181,19 +181,18 @@ func readExceptions(ctx context.Context, db DB, sql string, args ...any) ([]Exce
 	return out, nil
 }
 
-// suppress đánh dấu trên firings những lần khớp của luật r bị một ngoại lệ chặn: Firing.Exception là mã của cái đầu tiên
-// khớp trong exceptions, mà người gọi đã xếp theo lúc tạo. Trả mã của những ngoại lệ không còn biên dịch được với bản
-// luật đang chạy (đổi "by" hay tên cột đếm): chúng không chặn gì, tức hỏng theo hướng kêu.
-//
-// Mỗi điều kiện biên dịch một lần cho cả lần chạy, rồi so với mọi lần khớp.
-func suppress(r Rule, exceptions []Exception, firings []alert.Firing) (stale []uuid.UUID) {
-	type compiled struct {
-		id     uuid.UUID
-		filter *query.RowFilter
-	}
-	filters := make([]compiled, 0, len(exceptions))
+// compiledException là một ngoại lệ đang bật đã biên dịch cho một bản luật.
+type compiledException struct {
+	id     uuid.UUID
+	filter *query.RowFilter
+}
+
+// compileExceptions biên dịch exceptions cho luật r, giữ thứ tự. Ngoại lệ của riêng luật được nhắc cột mà luật trả ra;
+// ngoại lệ cho mọi luật nhắc trường sự kiện. stale là mã của những cái không còn biên dịch được với bản luật đang chạy
+// (đổi "by" hay tên cột đếm): chúng không chặn gì, tức hỏng theo hướng kêu.
+func compileExceptions(r Rule, exceptions []Exception) (filters []compiledException, stale []uuid.UUID) {
 	for _, e := range exceptions {
-		var plan *query.Plan // ngoại lệ cho mọi luật nhắc trường sự kiện
+		var plan *query.Plan
 		if e.RuleID != "" {
 			plan = r.Plan
 		}
@@ -202,10 +201,17 @@ func suppress(r Rule, exceptions []Exception, firings []alert.Firing) (stale []u
 			stale = append(stale, e.ID)
 			continue
 		}
-		filters = append(filters, compiled{e.ID, f})
+		filters = append(filters, compiledException{e.ID, f})
 	}
+	return filters, stale
+}
+
+// suppress đánh dấu trên firings của luật có stats những lần khớp bị chặn: Firing.Exception là mã của cái đầu tiên khớp
+// trong filters, mà người gọi đã xếp theo lúc tạo. Điều kiện xét trên cột mà câu trả ra: trường sau "by" và cột đếm. Luật
+// khớp từng sự kiện xét trên từng sự kiện, lúc đọc kho.
+func suppress(r Rule, filters []compiledException, firings []alert.Firing) {
 	if len(filters) == 0 {
-		return stale
+		return
 	}
 	countName := r.Plan.CountName()
 	for i := range firings {
@@ -221,9 +227,8 @@ func suppress(r Rule, exceptions []Exception, firings []alert.Firing) (stale []u
 			}
 			return f.Entity[j].Value, true
 		}
-		if j := slices.IndexFunc(filters, func(c compiled) bool { return c.filter.Match(column) }); j >= 0 {
+		if j := slices.IndexFunc(filters, func(c compiledException) bool { return c.filter.Match(column) }); j >= 0 {
 			f.Exception = filters[j].id
 		}
 	}
-	return stale
 }

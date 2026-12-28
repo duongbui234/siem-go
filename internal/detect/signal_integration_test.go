@@ -217,7 +217,7 @@ func TestSignals_RewriteWhenDoubled(t *testing.T) {
 		t.Helper()
 		res := outcome("45.9.1.2", count, until)
 		res.Gaps = nil
-		pending, err := store.PendingSignals(t.Context(), res.Firings)
+		pending, err := store.PendingSignals(t.Context(), res.Firings, nil)
 		if err != nil {
 			t.Fatalf("PendingSignals: %v", err)
 		}

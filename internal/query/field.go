@@ -140,6 +140,9 @@ func KindOf(name string) Kind {
 	return f.Kind()
 }
 
+// FieldByName tra một tên trường của sự kiện, cho nơi ngoài gói đọc tên người viết gõ (khoá entity của luật).
+func FieldByName(name string) (Field, bool) { return fieldByName(name) }
+
 // fieldByName tra một tên trường của sự kiện. Phân biệt hoa thường: tên trường luôn viết thường.
 func fieldByName(name string) (Field, bool) {
 	for f := FieldClassUID; f < FieldCount; f++ {

@@ -3,6 +3,7 @@ package detect
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,7 +59,7 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 	if err != nil {
 		return nil, err
 	}
-	var late, disabled, gaps []lease.Problem
+	var late, disabled, gaps, uncovered []lease.Problem
 	for _, s := range status {
 		r, ok := active[s.ID]
 		if !ok {
@@ -97,6 +98,12 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 		}
 		gaps = append(gaps, lease.Problem{Key: "rule-gap:" + id, Text: fmt.Sprintf(
 			"luật %s bỏ %d quãng trong khoảng %s tới %s (%s); xem siemctl rule status", id, n, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339), reasons)})
+		// Trần cắt mất hẳn một số thực thể, hay có thể đã cắt: chúng không có cảnh báo lẫn tín hiệu (ADR-0034).
+		list := strings.Split(reasons, ", ")
+		if slices.Contains(list, reasonTooManyEntities) || slices.Contains(list, reasonTooManyEvents) {
+			uncovered = append(uncovered, lease.Problem{Key: "rule-uncovered:" + id, Urgent: true, Text: fmt.Sprintf(
+				"luật %s không phủ hết: khớp nhiều hơn một lượt chạy đọc được (quá %d thực thể, hay quá nhiều sự kiện trong một cửa sổ), phần dư không có cảnh báo; thu hẹp bộ lọc của luật", id, maxAlertsPerRun)})
+		}
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("read recent rule gaps: %w", err)
@@ -104,6 +111,7 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 	var out []lease.Problem
 	out = append(out, group("rule-disabled:", "đã bị ngắt và không tự chạy lại", disabled)...)
 	out = append(out, group("rule-late:", "chạy trễ quá 5 phút so với chu kỳ", late)...)
+	out = append(out, group("rule-uncovered:", "không phủ hết thực thể khớp", uncovered)...)
 	return append(out, group("rule-gap:", "có quãng không xét trong 24 giờ qua", gaps)...), nil
 }
 

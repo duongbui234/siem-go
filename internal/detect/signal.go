@@ -38,6 +38,24 @@ type Signal struct {
 	Origin []string
 	// Exception là ngoại lệ đang chặn tín hiệu; uuid.Nil là không bị chặn.
 	Exception uuid.UUID
+	// Event và At chỉ có ở tín hiệu của luật khớp từng sự kiện: mã và giờ của sự kiện. At zero là tín hiệu của một cửa
+	// sổ, mang giờ đầu cửa sổ.
+	Event ids.EventID
+	At    time.Time
+	// First: cửa sổ này của thực thể này chưa từng có tín hiệu nào. PendingSignals đặt; Commit dùng nó để đếm số cửa sổ
+	// một cảnh báo đã nhập, vì luật khớp từng sự kiện thêm tín hiệu vào cùng cửa sổ qua nhiều lần chạy.
+	First bool
+}
+
+// slot là một cửa sổ của một thực thể.
+type slot struct {
+	entity [32]byte
+	start  int64
+}
+
+// slotOf trả slot của entity và cửa sổ bắt đầu lúc start.
+func slotOf(entity []ids.EntityField, start time.Time) slot {
+	return slot{ids.EntityHash(entity), start.UnixNano()}
 }
 
 // SignalSink ghi tín hiệu ra kho sự kiện. detect khai nó ở đây; app nối Kafka vào.
@@ -81,16 +99,26 @@ RETURNING old.signal_id IS NULL, old.exception_id IS NULL AND new.exception_id I
 	oldSignals = `DELETE FROM siem.rule_signals WHERE window_end < now() - interval '8 days'`
 )
 
-// PendingSignals trả những tín hiệu của firings cần ghi: chưa ghi lần nào, số đếm đã gấp đôi số ghi lần trước, hay
-// trạng thái bị chặn đã đổi (ngoại lệ mới tạo, hết hạn hay bị tắt). Cửa sổ đang mở được tính mỗi chu kỳ; ghi lại mỗi
-// lần số đếm đổi thì một cửa sổ 24 giờ ra hàng nghìn dòng cho một tín hiệu. Chỉ đọc: việc nhớ đã ghi nằm ở Commit, sau
-// khi Kafka đã nhận.
-func (s *PostgresState) PendingSignals(ctx context.Context, firings []alert.Firing) ([]Signal, error) {
-	all := make([]ids.SignalID, len(firings))
-	keys := make([][]byte, len(firings))
-	for i, f := range firings {
-		all[i] = ids.ScheduledSignalID(s.install, f.RuleID, f.Entity, f.WindowStart)
-		keys[i] = all[i][:]
+// PendingSignals trả những tín hiệu cần ghi trong số: một tín hiệu cho mỗi lần khớp ở firings (luật có stats), và
+// matches (luật khớp từng sự kiện). Cần ghi là chưa ghi lần nào, số đếm đã gấp đôi số ghi lần trước, hay trạng thái bị
+// chặn đã đổi (ngoại lệ mới tạo, hết hạn hay bị tắt). Cửa sổ đang mở được tính mỗi chu kỳ; ghi lại mỗi lần số đếm đổi thì
+// một cửa sổ 24 giờ ra hàng nghìn dòng cho một tín hiệu. Chỉ đọc: việc nhớ đã ghi nằm ở Commit, sau khi Kafka đã nhận.
+func (s *PostgresState) PendingSignals(ctx context.Context, firings []alert.Firing, matches []Signal) ([]Signal, error) {
+	all := make([]Signal, 0, len(firings)+len(matches))
+	for _, f := range firings {
+		all = append(all, Signal{
+			ID: ids.ScheduledSignalID(s.install, f.RuleID, f.Entity, f.WindowStart), RuleID: f.RuleID, RuleVersion: f.RuleVersion,
+			RuleName: f.RuleName, Severity: f.Severity, Entity: f.Entity, WindowStart: f.WindowStart, WindowEnd: f.WindowEnd,
+			Count: f.EventCount, Origin: f.SourceIDs, Exception: f.Exception,
+		})
+	}
+	for _, m := range matches {
+		m.ID = ids.InstantSignalID(s.install, m.RuleID, m.Event)
+		all = append(all, m)
+	}
+	keys := make([][]byte, len(all))
+	for i := range all {
+		keys[i] = all[i].ID[:]
 	}
 	rows, err := s.db.Query(ctx, knownSignals, keys)
 	if err != nil {
@@ -112,17 +140,20 @@ func (s *PostgresState) PendingSignals(ctx context.Context, firings []alert.Firi
 	}); err != nil {
 		return nil, fmt.Errorf("read rule signals: %w", err)
 	}
+	before := map[slot]bool{}
+	for _, sig := range all {
+		if _, ok := known[sig.ID]; ok {
+			before[slotOf(sig.Entity, sig.WindowStart)] = true
+		}
+	}
 	var out []Signal
-	for i, f := range firings {
-		prev, ok := known[all[i]]
-		if ok && f.EventCount < 2*prev.written && prev.blocked == (f.Exception != uuid.Nil) {
+	for _, sig := range all {
+		prev, ok := known[sig.ID]
+		if ok && sig.Count < 2*prev.written && prev.blocked == (sig.Exception != uuid.Nil) {
 			continue
 		}
-		out = append(out, Signal{
-			ID: all[i], RuleID: f.RuleID, RuleVersion: f.RuleVersion, RuleName: f.RuleName, Severity: f.Severity,
-			Entity: f.Entity, WindowStart: f.WindowStart, WindowEnd: f.WindowEnd, Count: f.EventCount,
-			Revision: prev.revision + 1, Origin: f.SourceIDs, Exception: f.Exception,
-		})
+		sig.Revision, sig.First = prev.revision+1, !before[slotOf(sig.Entity, sig.WindowStart)]
+		out = append(out, sig)
 	}
 	return out, nil
 }

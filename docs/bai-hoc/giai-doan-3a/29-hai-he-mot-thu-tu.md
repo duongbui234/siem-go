@@ -20,14 +20,14 @@ go test -count=1 -tags integration -run 'TestRule_KillBetweenSignalAndCommit_INV
 res, err = s.cfg.Evaluator.Evaluate(held, rule, l.Mark, now)
 // res.Firings = [{45.9.1.2, EventCount 12, cửa sổ 09:00–09:05, SourceIDs [bastion]}]
 if err == nil {
-	res.Signals, err = s.emit(held, res.Firings) // Kafka trước; hỏng thì không có Commit
+	res.Signals, err = s.emit(held, rule, res) // Kafka trước; hỏng thì không có Commit
 }
 ```
 
 `emit` làm hai việc:
 
 ```go
-pending, err := s.cfg.Store.PendingSignals(rctx, firings)
+pending, err := s.cfg.Store.PendingSignals(rctx, firings, matches) // matches: chỉ luật khớp từng sự kiện (bài 36)
 // mã = ScheduledSignalID(bản cài, luật, 45.9.1.2, 09:00); bảng rule_signals chưa có mã này
 // → 1 tín hiệu, Count 12, Revision 1
 err := s.cfg.Signals.WriteSignals(wctx, pending) // chờ Kafka xác nhận, hạn 20 giây

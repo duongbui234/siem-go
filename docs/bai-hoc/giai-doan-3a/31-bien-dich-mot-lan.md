@@ -33,11 +33,11 @@ query.CompileRowFilter(plan, "*") // lỗi: chặn mọi thứ là tạm dừng 
 **Lúc chạy**, `jobs` thấy hai lần khớp: `(10.0.0.7, lan=12)` và `(45.9.1.2, lan=12)`.
 
 ```go
-if err == nil {
+if err == nil && !rule.Instant() { // luật khớp từng sự kiện xét trên từng sự kiện (bài 36)
 	err = s.suppress(held, rule, res.Firings, now) // firings[0].Exception = mã ngoại lệ; firings[1] để trống
 }
 if err == nil {
-	res.Signals, err = s.emit(held, res.Firings) // CẢ HAI thành tín hiệu; cái đầu status_id=3
+	res.Signals, err = s.emit(held, rule, res) // CẢ HAI thành tín hiệu; cái đầu status_id=3
 }
 res.Firings = alerting(rule, res.Firings) // cái đầu bị bỏ; chỉ 45.9.1.2 thành cảnh báo
 ```

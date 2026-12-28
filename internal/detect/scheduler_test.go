@@ -275,7 +275,7 @@ func (s *fakeState) Exceptions(_ context.Context, rule string, now time.Time) ([
 }
 
 // PendingSignals: bài của vòng lập lịch không đưa nơi ghi tín hiệu nên không bao giờ được hỏi.
-func (s *fakeState) PendingSignals(context.Context, []alert.Firing) ([]detect.Signal, error) {
+func (s *fakeState) PendingSignals(context.Context, []alert.Firing, []detect.Signal) ([]detect.Signal, error) {
 	return nil, nil
 }
 
@@ -1282,7 +1282,7 @@ type recorder struct {
 }
 
 // PendingSignals trả một tín hiệu cho mỗi lần khớp, mang cờ bị chặn của nó.
-func (r *recorder) PendingSignals(_ context.Context, firings []alert.Firing) ([]detect.Signal, error) {
+func (r *recorder) PendingSignals(_ context.Context, firings []alert.Firing, _ []detect.Signal) ([]detect.Signal, error) {
 	out := make([]detect.Signal, len(firings))
 	for i, f := range firings {
 		out[i] = detect.Signal{Entity: f.Entity, Exception: f.Exception}

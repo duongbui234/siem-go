@@ -165,7 +165,7 @@ func TestRules_Update(t *testing.T) {
 		t.Errorf("lời gọi (-muốn +nhận):\n%s", diff)
 	}
 
-	_, parseErr := detect.Parse("a.yaml", []byte("id: a\nversion: 2\nname: A\nseverity: low\nmode: alert\nevery: 1m\nwindow: 5m\nentity: [user.name]\nquery: '*'\nthreshold: 1\n"))
+	_, parseErr := detect.Parse("a.yaml", []byte("id: a\nversion: 2\nname: A\nseverity: low\nmode: alert\nevery: 1m\nwindow: 5m\nentity: [user.name]\nquery: '* | head 1'\nthreshold: 1\n"))
 	f.err = &detect.InvalidError{Err: parseErr}
 	w = ruleRequest(t, h, http.MethodPut, "/v1/rules/a", "x")
 	wantProblem(t, w, http.StatusBadRequest, "invalid-rule")

@@ -1,11 +1,9 @@
 package detect
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -65,8 +63,13 @@ const (
 	reasonTooOld         = "too_old"          // giờ sự kiện cũ hơn 96 giờ
 	reasonLimit          = "limit"            // cửa sổ quá trần số dòng
 	reasonTooManyGroups  = "too_many_groups"  // cửa sổ quá 100.000 nhóm
-	reasonTooManyResults = "too_many_results" // lần chạy quá 2.000 cảnh báo
-	reasonPaused         = "paused"           // luật tạm dừng hay về nháp; bật lại không chạy bù
+	reasonTooManyResults = "too_many_results" // lần chạy quá 2.000 lần khớp
+	// reasonTooManyEntities: trần cắt mất cả những thực thể không còn lần khớp nào, nên luật không phủ hết.
+	reasonTooManyEntities = "too_many_entities"
+	// reasonTooManyEvents: cửa sổ của luật khớp từng sự kiện quá trần số dòng được đọc. Phần cũ nhất không ai nhìn, kể cả
+	// thực thể chỉ có ở đó, nên cũng là "không phủ hết".
+	reasonTooManyEvents = "too_many_events"
+	reasonPaused        = "paused" // luật tạm dừng hay về nháp; bật lại không chạy bù
 )
 
 // ErrClockSkew là lỗi khi đồng hồ kho sự kiện lệch quá xa đồng hồ PostgreSQL. Người vận hành phải
@@ -125,7 +128,11 @@ func (w windowEvaluator) Evaluate(ctx context.Context, r Rule, mark, now time.Ti
 	if r.WaitsForClose() {
 		windows = closedOnly(r, windows, ranges, clock, oldest)
 	}
-	if err := w.windows(ctx, r, windows, &res); err != nil {
+	compute := w.windows
+	if r.Instant() {
+		compute = w.matched
+	}
+	if err := compute(ctx, r, windows, &res); err != nil {
 		return Result{}, err
 	}
 	return res, nil
@@ -137,6 +144,9 @@ func (w windowEvaluator) Evaluate(ctx context.Context, r Rule, mark, now time.Ti
 //
 // Quãng quá trần số dòng, hay thực thể bị trần nhóm bỏ ra, để nil. Lỗi khác của kho làm cả lần chạy hỏng như ở Evaluate.
 func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span) ([]*alert.Recount, error) {
+	if r.Instant() {
+		return w.recountMatched(ctx, r, spans)
+	}
 	plan := *r.Plan // bản chép nông: chỉ thay Having
 	plan.Having = nil
 	store := query.Store{Scanner: w.events, Aggregator: w.events}
@@ -262,7 +272,7 @@ func (w windowEvaluator) windows(ctx context.Context, r Rule, starts []time.Time
 	// nhóm đang dò mật khẩu ra khỏi kết quả (ADR-0036 mục 3).
 	limits := query.DefaultLimits()
 	limits.LargestGroups = true
-	dropped := map[time.Time]bool{} // đầu các cửa sổ mất cảnh báo vì trần một lần chạy
+	cut := newTrimmed()
 	for _, start := range starts {
 		gap := func(reason string) {
 			res.Gaps = append(res.Gaps, Gap{RuleID: r.ID, Kind: gapEventWindow, Reason: reason, From: start, To: start.Add(r.Window)})
@@ -286,20 +296,17 @@ func (w windowEvaluator) windows(ctx context.Context, r Rule, starts []time.Time
 		// Cắt sau từng cửa sổ, nên bộ nhớ giữ không quá trần cộng một cửa sổ.
 		res.Firings = append(res.Firings, firings(r, start, t)...)
 		if len(res.Firings) > maxAlertsPerRun {
-			slices.SortStableFunc(res.Firings, func(a, b alert.Firing) int { return cmp.Compare(b.EventCount, a.EventCount) })
-			for _, f := range res.Firings[maxAlertsPerRun:] {
-				dropped[f.WindowStart] = true
+			slices.SortFunc(res.Firings, largestFirst)
+			var dropped []alert.Firing
+			res.Firings, dropped = keep(res.Firings, maxAlertsPerRun, func(f alert.Firing) [32]byte { return ids.EntityHash(f.Entity) })
+			for _, f := range dropped {
+				cut.drop(ids.EntityHash(f.Entity), f.WindowStart)
 			}
-			res.Firings = res.Firings[:maxAlertsPerRun]
 		}
 	}
 	// Cửa sổ mất lần khớp vì trần thì chưa xét đủ: không biết thực thể nào còn khớp.
-	res.Closed = slices.DeleteFunc(res.Closed, func(s time.Time) bool { return dropped[s] })
-	for _, start := range slices.SortedFunc(maps.Keys(dropped), time.Time.Compare) {
-		res.Gaps = append(res.Gaps, Gap{
-			RuleID: r.ID, Kind: gapEventWindow, Reason: reasonTooManyResults, From: start, To: start.Add(r.Window),
-		})
-	}
+	res.Closed = slices.DeleteFunc(res.Closed, func(s time.Time) bool { return cut.windows[s] })
+	cut.record(r, res)
 	return nil
 }
 
