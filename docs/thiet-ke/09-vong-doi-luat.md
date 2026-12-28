@@ -120,7 +120,7 @@ Vẫn từ chối: `eval`, `rex` và mọi lệnh trên từng dòng, hàm đọ
 - `draft`, `paused`: không chạy.
 - `record`: tính và ghi tín hiệu, không cảnh báo, không tin.
 - `alert`: thêm cảnh báo, nhưng chỉ cho cửa sổ **kết thúc sau** `mode_since`. Lọc **sau** khi ghi tín hiệu: mọi lần khớp đều có tín hiệu, chế độ nào cũng vậy.
-- Từ `draft`/`paused` sang `record`/`alert` thì `rules.resumed_at = now()`. `jobs` thấy `resumed_at > covered_until` thì ghi khoảng hở `event_window` lý do `paused` từ mốc tới `resumed_at`, và đặt mốc bằng `resumed_at`: không chạy bù (INV-06). Dựa vào cột này chứ không vào việc `jobs` kịp thấy trạng thái tạm dừng, nên đúng cả khi `jobs` chết suốt lúc đó.
+- Từ `draft`/`paused` sang `record`/`alert` thì `rules.resumed_at = now()`. `jobs` thấy `resumed_at > covered_until` thì ghi khoảng hở `event_window` lý do `paused` từ mốc tới `resumed_at`, và đặt mốc bằng `resumed_at`: không chạy bù (INV-06). `rule-check` cũng tính trễ từ `resumed_at`, không từ mốc cũ, nên vừa bật lại không kêu `rule-late:`. Dựa vào cột này chứ không vào việc `jobs` kịp thấy trạng thái tạm dừng, nên đúng cả khi `jobs` chết suốt lúc đó.
 - Luật mới chưa có dòng `rule_state`: mốc bắt đầu từ lúc chạy lần đầu (G1-9).
 - Khoảng hở `paused` ghi trong cùng giao dịch dời mốc. Lần chạy hỏng thì không có gì được ghi và lần sau tính lại đúng khoảng đó.
 - Tạm dừng rất ngắn cũng mất đoạn từ mốc tới lúc bật lại (thường khoảng một chu kỳ `every`), và đoạn đó hiện thành khoảng hở chứ không im lặng.
@@ -256,8 +256,8 @@ lần khớp (10.0.0.7, lan=12) → qua điều kiện → tín hiệu status_id
 lần khớp (45.9.1.2,  lan=12) → không qua     → tín hiệu status_id=1; cảnh báo
 ```
 
-- **Điều kiện** là một bộ lọc của ngôn ngữ truy vấn, không có `|` (`query.CompileRowFilter`, `internal/query/rowfilter.go`): cùng bộ phân tích và cùng hàm so với câu tìm. Lúc lưu: luật `stats` chỉ được nhắc trường sau `by` và tên cột đếm; luật từng sự kiện được mọi trường cơ bản; ngoại lệ cho mọi luật (`rule_id` rỗng) được trường cơ bản, không được cột đếm. Tìm chữ, `ioc`, `unmapped.*` ngoài `by`, và `*` đứng một mình bị từ chối.
-- **Thiếu cột thì không khớp**, kể cả với `NOT`: ngoại lệ cho mọi luật chỉ chặn lần khớp có đủ mọi trường nó nhắc trong thực thể.
+- **Điều kiện** là một bộ lọc của ngôn ngữ truy vấn, không có `|` (`query.CompileRowFilter`, `internal/query/rowfilter.go`): cùng bộ phân tích và cùng hàm so với câu tìm. Lúc lưu: luật `stats` chỉ được nhắc trường sau `by` và tên cột đếm (cột `dc`, `avg` hay `count` thứ hai bị từ chối, vì lần khớp không mang chúng); luật từng sự kiện được mọi trường cơ bản; ngoại lệ cho mọi luật (`rule_id` rỗng) được trường cơ bản, không được cột đếm. Tìm chữ, `ioc`, `unmapped.*` ngoài `by`, và `*` đứng một mình bị từ chối.
+- **Thiếu cột thì không khớp**, kể cả với `NOT`: ngoại lệ cho mọi luật chỉ chặn lần khớp có đủ mọi trường nó nhắc trong thực thể. Luật khớp từng sự kiện cũng vậy: ở đó ngoại lệ của riêng luật thấy cả sự kiện, còn ngoại lệ cho mọi luật chỉ thấy thực thể.
 - **Đang bật:** `disabled_at IS NULL AND expires_at > lúc lần chạy bắt đầu`, theo giờ PostgreSQL, không theo giờ sự kiện. `jobs` đọc ngoại lệ một lần mỗi lần chạy có lần khớp, biên dịch mỗi điều kiện một lần. Đọc hỏng thì lần chạy hỏng: chạy tiếp như không có ngoại lệ là bắn đúng thứ người vận hành đã bảo im.
 - Nhiều ngoại lệ cùng khớp thì lấy cái tạo sớm nhất (`created_at`, rồi mã).
 - **Bị chặn:** tín hiệu ghi `status_id=3` và `unmapped.exception_id`; không cảnh báo, không gộp. `hits` cộng một khi câu ở mục 3.4 báo dòng mới bị chặn, hay dòng cũ chuyển từ không chặn sang chặn, trong cùng giao dịch dời mốc. Tính lại cửa sổ không đếm thêm.
@@ -468,7 +468,7 @@ tải lại trang (trình duyệt gửi lại have=0)
   | `POST /admin/roles`, `/admin/roles/{id}` | `users.write` | tạo, sửa vai trò tự tạo; phạm vi nguồn phải chọn rõ "mọi nguồn" hay "chỉ các nguồn đánh dấu" |
   | `POST /admin/keys/{owner}/{name}/revoke` | `users.write` | |
   | `POST /me/keys`, `/me/keys/{name}/revoke` | `apikeys.own` | khoá của chính mình; khoá trả **200**, hiện một lần |
-  | `GET /audit` | `audit.read` | lọc `actor`, `action`, `from`, `to`; 100 dòng một trang, `before=` đi về dòng cũ |
+  | `GET /audit` | `audit.read` | lọc `actor`, `action`, `from`, `to`; 100 dòng một trang, `before=` đi về dòng cũ. Quyền này chỉ có hiệu lực khi vai trò còn xem được nguồn `audit` (T-56) |
 
   - **Không cấp được thứ mình không có** (T-51): `Principal.CanGrant(vai trò)` đòi mọi quyền và mọi nguồn của vai trò đó nằm trong người làm, và vai trò `admin` chỉ `admin` đụng được. Kiểm cả vai trò **đang có** lẫn vai trò **sẽ có** (đổi vai trò, khoá, sửa vai trò), trong cùng giao dịch với thay đổi; vượt thì lùi cả giao dịch và ghi một dòng `denied`. Hôm nay chỉ `admin` có `users.write` nên luật này chưa chặn ai; nó có mặt để vai trò mới sau này không thành lối nâng quyền.
   - Quản trị viên cuối không khoá, không hạ (409), cùng câu lệnh mà `siemctl` dùng.
@@ -677,7 +677,7 @@ Thứ tự ticket giữ cây mã xanh: 28 (bảng, gieo, `jobs` đọc bảng) �
 
 Bản cài một máy nâng cả bốn tiến trình cùng lúc. Ai đặt `jobs.rules_dir` khác mặc định thì phải đặt ở chỗ `siemctl migrate up` đọc được (tệp cấu hình chung, hay env của chính lệnh đó), không chỉ ở env của `jobs`: không thì luật tự viết không được gieo và **ngừng chạy sau khi nâng**. Kiểu tách tiến trình phải nâng `event-sink` **trước** `jobs`, vì `event-sink` cũ từ chối `source_auth` mới.
 
-**Luật đi kèm đổi ở bản mới không tự vào bản cài cũ** (bảng là sự thật). `do-mat-khau` bản 2 (`step: 1m`) phải gửi một lần bằng `PUT` sau khi nâng; không gửi thì nó chạy với bước nửa cửa sổ, vẫn hơn hôm nay.
+**Luật đi kèm đổi ở bản mới không tự vào bản cài cũ** (bảng là sự thật). Bản cài đã có bảng luật với `do-mat-khau` bản 1 thì phải gửi bản 2 (`step: 1m`) một lần bằng `PUT` sau khi nâng; không gửi thì nó chạy với bước nửa cửa sổ, vẫn hơn hôm nay. Bản nâng thẳng từ giai đoạn 2 hay từ đợt 2 chưa có bảng luật, nên `migrate up` gieo luôn bản 2 (đã thử cả hai ở ticket 45).
 
 **Quay lui** (`current` trỏ lại bản cũ, lược đồ giữ nguyên) chạy được, với những cái mất sau:
 
@@ -733,7 +733,7 @@ Người viết tự chọn các chỗ sau; không chỗ nào yếu hơn điều
 2. Theo bảng quyền đã chốt, `analyst` chỉ viết nháp và thử; bật, tạm dừng và sửa luật đang chạy là việc của `admin`.
 3. Luật khớp từng sự kiện lấy mã tín hiệu theo `event_id`, công thức ADR-0036 ghi cho "luật tức thời"; công thức theo cửa sổ sẽ gộp mọi lần khớp của một thực thể thành một tín hiệu, trái "mỗi lần khớp là một tín hiệu".
 4. Thu hồi một chiều chặn bằng trigger; T-54 đổi vì người thường tự tạo khoá trên web.
-5. Sau khi nâng bản cài hằng ngày phải gửi `do-mat-khau` bản 2 một lần (ticket 45).
+5. Bản cài hằng ngày đang chạy giai đoạn 2 chưa có bảng luật, nên nâng là gieo thẳng `do-mat-khau` bản 2, không phải gửi `PUT` (ticket 45 đã thử).
 6. Danh sách ngoại lệ chỉ người xem được mọi nguồn mới thấy.
 7. Giá trị đã bị cắt trên cảnh báo thì điều kiện điền sẵn so phần đầu, rộng hơn đúng thực thể đó; trang nói trước khi lưu. Chọn khác là không điền sẵn.
 8. `sources.write` đòi xem mọi nguồn, như `rules.publish`: người chỉ xem vài nguồn mà cấp được token thì gửi được log giả vào nguồn họ không thấy.

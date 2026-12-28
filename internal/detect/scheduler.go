@@ -29,13 +29,17 @@ const (
 	maxRuns        = 4                // số luật chạy cùng lúc trong một tiến trình
 )
 
+// KindStoreUnavailable là loại lỗi "ClickHouse hay PostgreSQL không tới được" ghi trong rule_state.last_error. Xuất ra
+// để trang sức khoẻ nhận đúng nó mà không chép lại chữ.
+const KindStoreUnavailable = "store-unavailable"
+
 // Loại lỗi ghi vào rule_state.last_error, danh sách đóng của LLD 09 mục 3.8; hai loại của Kafka ở SinkError.Kind.
 // Chỉ loại, không bao giờ thông điệp: lỗi của kho có thể trích lại nội dung log (T-17).
 const (
 	kindRows        = "limit-rows"   // lần chạy đã ghi nhưng có cửa sổ quá trần số dòng
 	kindMemory      = "limit-memory" // hết bộ nhớ của câu
 	kindTimeout     = "timeout"
-	kindUnavailable = "store-unavailable" // ClickHouse hay PostgreSQL không tới được
+	kindUnavailable = KindStoreUnavailable
 	kindClockSkew   = "clock-skew"
 	// kindQuery: phiên bản trong bảng không biên dịch được bằng phần mềm này.
 	kindQuery = "query-error"

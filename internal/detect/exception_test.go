@@ -3,6 +3,7 @@ package detect_test
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -176,6 +177,9 @@ func TestException_Blocked(t *testing.T) {
 		"entity: [src_endpoint.ip]\nquery: |\n  class_uid=3002 | stats count() as lan by src_endpoint.ip | where lan>=10\n")
 	instant := parse("id: moi\nversion: 1\nname: Mỗi lần\nseverity: low\nmode: alert\nevery: 1m\nwindow: 5m\n" +
 		"entity: [src_endpoint.ip]\nquery: class_uid=3002\n")
+	// Lần khớp chỉ mang các trường "by" và số của count(): cột của phép gộp khác không có chỗ để xét.
+	distinct := parse("id: nhieu\nversion: 1\nname: Nhiều người\nseverity: low\nmode: alert\nevery: 1m\nwindow: 5m\n" +
+		"entity: [src_endpoint.ip]\nquery: |\n  class_uid=3002 | stats count() as lan, dc(user.name) as nguoi by src_endpoint.ip | where nguoi>=10\n")
 	at := func(ip string, count int64) alert.Alert {
 		return alert.Alert{ID: ip, Entity: []ids.EntityField{{Name: "src_endpoint.ip", Value: ip}}, EventCount: count}
 	}
@@ -196,6 +200,8 @@ func TestException_Blocked(t *testing.T) {
 		"luật từng sự kiện, trường là thực thể": {rule: instant, cond: "src_endpoint.ip=10.0.0.0/8", blocked: []string{"10.0.0.7"}},
 		"trường cảnh báo không giữ":             {rule: instant, cond: "src_endpoint.ip=10.0.0.7 user.name=root", unseen: []string{"user.name"}},
 		"điều kiện sai":                         {rule: counting, cond: "count>1", fails: true},
+		"cột đếm đứng cạnh phép gộp khác":       {rule: distinct, cond: "lan>100", blocked: []string{"45.9.1.2"}},
+		"cột của phép gộp khác":                 {rule: distinct, cond: "nguoi<20", fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -222,7 +228,56 @@ func TestException_Blocked(t *testing.T) {
 			t.Errorf("Usable(%q) = %t", cond, got)
 		}
 	}
+	// Ngoại lệ đã lưu từ trước mà nhắc cột đó thì không chặn gì, nên trang phải nói vậy.
+	if detect.Usable(distinct, detect.Exception{RuleID: "nhieu", Condition: "nguoi<20"}) {
+		t.Error("Usable(nguoi<20) = true, mà lần khớp không mang cột nguoi")
+	}
 	if !detect.Usable(counting, detect.Exception{Condition: "user.name=root"}) {
 		t.Error("ngoại lệ cho mọi luật được nhắc mọi trường cơ bản")
+	}
+}
+
+// TestException_AllRules_EntityOnly_ADR0034: ngoại lệ cho mọi luật chỉ chặn lần khớp có đủ mọi trường nó nhắc trong thực
+// thể (LLD 09 mục 3.5). Luật khớp từng sự kiện đọc được mọi cột của sự kiện, nên bài này canh nó giữ đúng giới hạn đó:
+// không thì một ngoại lệ viết để quét một luật lặng lẽ làm câm luật khác. Ngoại lệ của riêng luật vẫn xét trên sự kiện.
+func TestException_AllRules_EntityOnly_ADR0034(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, rule, cond string
+		alerted          []string
+		blocked          map[string]byte
+	}{
+		{"mọi luật, trường ngoài thực thể", "", "status_id=2", []string{"10.0.0.7", "45.9.1.2"}, map[string]byte{}},
+		{"mọi luật, trường là thực thể", "", "src_endpoint.ip=10.0.0.7", []string{"45.9.1.2"}, map[string]byte{"10.0.0.7": 1}},
+		{"mọi luật, thực thể kèm trường ngoài", "", "src_endpoint.ip=10.0.0.7 status_id=2", []string{"10.0.0.7", "45.9.1.2"}, map[string]byte{}},
+		{"riêng luật, trường ngoài thực thể", "moi-lan", "status_id=2", nil, map[string]byte{"10.0.0.7": 1, "45.9.1.2": 1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rule := instantRule(t, "src_endpoint.ip")
+			synctest.Test(t, func(t *testing.T) {
+				begin := time.Now()
+				rule.ModeSince = begin.Add(-time.Hour)
+				store := &recorder{fakeState: newFakeState()}
+				store.exceptions = []detect.Exception{excepted(1, tt.rule, tt.cond, begin, begin.Add(time.Hour))}
+				events := &fakeEvents{clock: time.Now, events: []fakeEvent{
+					{at: begin.Add(-time.Minute), ingest: begin.Add(-time.Second), src: "10.0.0.7"},
+					{at: begin.Add(-time.Minute), ingest: begin.Add(-time.Second), src: "45.9.1.2"},
+				}}
+				startScheduler(t, detect.SchedulerConfig{
+					Load: detect.Fixed([]detect.Rule{rule}), Store: store, Evaluator: detect.NewEvaluator(events),
+					Signals: sinkFunc(func(context.Context, []detect.Signal) error { return nil }),
+				})
+				synctest.Wait()
+				alerted, blocked := alertedAndBlocked(store.first(t))
+				slices.Sort(alerted)
+				if diff := cmp.Diff(tt.alerted, alerted); diff != "" {
+					t.Errorf("cảnh báo (-muốn +nhận):\n%s", diff)
+				}
+				if diff := cmp.Diff(tt.blocked, blocked); diff != "" {
+					t.Errorf("tín hiệu bị chặn (-muốn +nhận):\n%s", diff)
+				}
+			})
+		})
 	}
 }

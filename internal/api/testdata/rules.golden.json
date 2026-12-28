@@ -1,0 +1,62 @@
+{
+  "rules": [
+    {
+      "rule_id": "do-mat-khau",
+      "version": 1,
+      "name": "Dò mật khẩu",
+      "severity": "high",
+      "mode": "alert",
+      "every": "1m0s",
+      "window": "5m0s",
+      "entity": [
+        "src_endpoint.ip"
+      ],
+      "mode_since": "1970-01-01T00:00:00Z",
+      "updated_at": "2026-12-28T09:00:00Z",
+      "updated_by": "siemctl",
+      "health": {
+        "state": "partial",
+        "last_run_at": "2026-12-28T09:00:00Z",
+        "last_ok_at": "2026-12-28T09:00:00Z",
+        "last_match_at": "2026-12-28T09:00:00Z",
+        "partial_at": "2026-12-28T09:00:00Z",
+        "matches": 8,
+        "empty_entity": {
+          "ratio": 0.25,
+          "sample": 8
+        },
+        "gaps": [
+          {
+            "kind": "cut",
+            "reason": "too_many_results",
+            "from": "2026-12-28T09:00:00Z",
+            "to": "2026-12-28T09:05:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "hong",
+      "version": 1,
+      "name": "hong",
+      "severity": "",
+      "mode": "alert",
+      "every": "",
+      "window": "",
+      "entity": [],
+      "mode_since": "1970-01-01T00:00:00Z",
+      "updated_at": "2026-12-28T09:00:00Z",
+      "updated_by": "siemctl",
+      "broken": "hong.yaml:1: version: missing\nhong.yaml:1: name: missing\nhong.yaml:1: severity: missing\nhong.yaml:1: mode: missing\nhong.yaml:1: every: missing\nhong.yaml:1: window: missing\nhong.yaml:1: entity: missing\nhong.yaml:1: query: missing",
+      "health": {
+        "state": "broken",
+        "last_run_at": "2026-12-28T09:00:00Z",
+        "error": "query-error",
+        "error_since": "2026-12-28T09:00:00Z",
+        "disabled_at": "2026-12-28T09:05:00Z",
+        "matches": 0,
+        "gaps": []
+      }
+    }
+  ]
+}

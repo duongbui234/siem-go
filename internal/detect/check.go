@@ -3,6 +3,7 @@ package detect
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // Luật chạy trễ, bị ngắt, hay bỏ sót một quãng (LLD 06 mục 3.11). Bộ chạy luật đã ghi cả ba vào PostgreSQL và ra số đo; tệp này đổi chúng thành sự cố để có người biết.
@@ -31,7 +33,7 @@ const recentGaps = `SELECT rule_id, count(*), min(from_time), max(to_time), stri
 FROM siem.rule_gaps WHERE created_at > now() - interval '24 hours' GROUP BY rule_id ORDER BY rule_id`
 
 // CheckJob là việc nền canh các luật đang chạy trong bảng luật, mỗi phút một lần. db đăng nhập bằng siem_app.
-func CheckJob(db DB) lease.Job {
+func CheckJob(db DB, log *slog.Logger) lease.Job {
 	loader := NewLoader(db) // chỉ việc này dùng, và lease không chạy chồng hai lượt của một việc
 	return lease.Job{Name: CheckJobName, Period: checkEvery, Retry: checkEvery, Run: func(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
 		rules, err := loader.Load(ctx)
@@ -44,12 +46,17 @@ func CheckJob(db DB) lease.Job {
 				active[r.ID] = r
 			}
 		}
-		// Dọn ở đây vì đây là việc duy nhất của gói chạy đều mỗi phút dưới tài khoản được xoá.
-		if _, err := db.Exec(ctx, oldSignals); err != nil {
-			return lease.Outcome{}, fmt.Errorf("delete old rule signals: %w", err)
-		}
 		problems, err := check(ctx, db, active)
-		return lease.Outcome{Problems: problems}, err
+		if err != nil {
+			return lease.Outcome{}, err
+		}
+		// Dọn ở đây vì đây là việc duy nhất của gói chạy đều mỗi phút dưới tài khoản được xoá. Dọn sau khi canh, và dọn
+		// hỏng chỉ ghi log chứ không là lỗi của việc: việc lỗi thì không sự cố nào được ghi, tức một câu DELETE hỏng sẽ
+		// làm câm mọi chuông của luật (INV-06). Không dọn được thì bảng chỉ phình dần, và đĩa đầy đã có chuông riêng.
+		if _, err := db.Exec(ctx, oldSignals); err != nil && ctx.Err() == nil {
+			log.WarnContext(ctx, "could not delete old rule signals", logging.KeyError, err)
+		}
+		return lease.Outcome{Problems: problems}, nil
 	}}
 }
 
@@ -70,11 +77,17 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 				"luật %s đã bị ngắt từ %s (%s) và không tự chạy lại; sửa nó rồi tăng version", s.ID, s.Disabled.UTC().Format(time.RFC3339), s.LastError)})
 			continue
 		}
-		if s.Age <= r.Every+lateAfter {
+		// Quãng tạm dừng được bỏ qua có chủ ý (INV-06), mà mốc chỉ dời khi lần chạy đầu sau đó ghi xong. Trước lúc đó,
+		// trễ đếm từ lúc bật lại chứ không từ mốc cũ.
+		mark, age := s.Mark, s.Age
+		if r.ResumedAt.After(mark) {
+			mark, age = r.ResumedAt, age-r.ResumedAt.Sub(mark)
+		}
+		if age <= r.Every+lateAfter {
 			continue
 		}
 		// Chỉ tính lúc siem-go chạy: bật máy buổi sáng thì mốc cũ tám giờ, và luật đang chạy bù.
-		awake, err := lease.Uptime(ctx, db, s.Age)
+		awake, err := lease.Uptime(ctx, db, age)
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +98,7 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 			}
 			late = append(late, lease.Problem{Key: "rule-late:" + s.ID, Urgent: behind >= lateUrgent, Text: fmt.Sprintf(
 				"luật %s mới xét tới %s, chậm %s; chuyện xảy ra từ đó chưa thành cảnh báo%s",
-				s.ID, s.Mark.UTC().Format(time.RFC3339), s.Age.Truncate(time.Minute), why)})
+				s.ID, mark.UTC().Format(time.RFC3339), age.Truncate(time.Minute), why)})
 		}
 	}
 	rows, err := db.Query(ctx, recentGaps)

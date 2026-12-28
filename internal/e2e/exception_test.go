@@ -98,8 +98,9 @@ func TestE2E_ExceptionFromAlert(t *testing.T) {
 	burst(500 * time.Millisecond)
 	run.waitStored(t, 4*half)
 	waitCount("tín hiệu mang cờ bị chặn", "SELECT least(count(*), 1) FROM siem.rule_signals WHERE exception_id IS NOT NULL", 1)
-	// Cho jobs thêm một nhịp: cảnh báo sai hay số đếm thừa sẽ xuất hiện ở đây.
-	time.Sleep(12 * time.Second)
+	// Chờ jobs chạy trọn thêm một lần bắt đầu sau lúc này: cảnh báo sai hay số đếm thừa sẽ xuất hiện ở lần đó.
+	since := count("SELECT extract(epoch FROM now())::int")
+	waitCount("thêm một lần chạy", fmt.Sprintf("SELECT count(*) FROM siem.rule_state WHERE last_run_at > to_timestamp(%d)", since+1), 1)
 	if n := count("SELECT count(*) FROM siem.alerts"); n != 1 {
 		t.Errorf("có %d cảnh báo, muốn 1", n)
 	}

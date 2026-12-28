@@ -27,6 +27,10 @@ const (
 	HealthOK       HealthState = "ok"
 )
 
+// NeedsAttention báo trạng thái này có gì để người vận hành xem không: luật đang canh tốt hay còn là nháp thì không.
+// Trang sức khoẻ dùng nó để lọc luật cần kể, nên không phải so chữ với tên trạng thái.
+func (s HealthState) NeedsAttention() bool { return s != HealthOK && s != HealthDraft }
+
 // Các nhóm khoảng hở, theo điều người đọc phải làm.
 const (
 	causePaused = "paused" // luật tạm dừng hay về nháp

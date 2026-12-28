@@ -3,6 +3,7 @@
 package detect_test
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ func TestRuleCheck(t *testing.T) {
 	app := connect(t, cfg.PostgresDSN)
 	problems := func(what string, want ...string) string {
 		t.Helper()
-		out, err := detect.CheckJob(app).Run(t.Context(), nil)
+		out, err := detect.CheckJob(app, slog.New(slog.DiscardHandler)).Run(t.Context(), nil)
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
@@ -63,5 +64,63 @@ func TestRuleCheck(t *testing.T) {
 	exec(t, admin, "UPDATE siem.rule_state SET covered_until = now() - interval '10 minutes' WHERE rule_id IN ('d', 'e')")
 	if text := problems("bốn luật cùng trễ", "rule-disabled:c!", "rule-late:many!", "rule-gap:d"); !strings.Contains(text, "4 luật") {
 		t.Errorf("câu gom:\n%s", text)
+	}
+}
+
+// TestRuleCheck_Resumed_INV06: quãng tạm dừng được bỏ qua có chủ ý, nên luật vừa bật lại mà chưa ghi mốc mới (kho đang
+// hỏng, hay lần chạy đầu chưa xong) không phải luật chạy trễ cả quãng đó. Trễ đếm từ lúc bật lại, và câu báo nói đúng
+// mốc đó.
+func TestRuleCheck_Resumed_INV06(t *testing.T) {
+	t.Parallel()
+	admin, cfg := database(t, "a")
+	app := connect(t, cfg.PostgresDSN)
+	exec(t, admin, "INSERT INTO siem.run_spans VALUES (now() - interval '5 days', now())")
+	exec(t, admin, "INSERT INTO siem.rule_state (rule_id, rule_version, covered_until) VALUES ('a', 1, now() - interval '3 days')")
+	for _, tt := range []struct {
+		since string
+		want  string // chuỗi phải có trong câu báo; rỗng là không báo gì
+	}{
+		{"1 minute", ""},
+		{"20 minutes", "chậm 20m"},
+	} {
+		exec(t, admin, "UPDATE siem.rules SET resumed_at = now() - interval '"+tt.since+"'")
+		out, err := detect.CheckJob(app, slog.New(slog.DiscardHandler)).Run(t.Context(), nil)
+		if err != nil {
+			t.Fatalf("CheckJob: %v", err)
+		}
+		text := ""
+		for _, p := range out.Problems {
+			text += p.Key + ": " + p.Text + "\n"
+		}
+		if tt.want == "" && text != "" || !strings.Contains(text, tt.want) {
+			t.Errorf("bật lại %s trước: sự cố = %q, muốn %q", tt.since, text, tt.want)
+		}
+	}
+}
+
+// TestRuleCheck_CleanupFails_INV06: dọn dòng tín hiệu cũ hỏng thì chuông của luật vẫn phải kêu. Việc trả lỗi là không
+// sự cố nào được ghi, nên một câu DELETE hỏng mà thành lỗi của việc sẽ làm câm mọi chuông "luật trễ", "luật bị ngắt".
+// Hỏng được ghi log để người vận hành thấy vì sao bảng phình.
+func TestRuleCheck_CleanupFails_INV06(t *testing.T) {
+	t.Parallel()
+	admin, cfg := database(t, "a")
+	app := connect(t, cfg.PostgresDSN)
+	exec(t, admin, "INSERT INTO siem.run_spans VALUES (now() - interval '3 hours', now())")
+	exec(t, admin, "INSERT INTO siem.rule_state (rule_id, rule_version, covered_until) VALUES ('a', 1, now() - interval '20 minutes')")
+	exec(t, admin, "REVOKE DELETE ON siem.rule_signals FROM siem_app")
+	var logs strings.Builder
+	out, err := detect.CheckJob(app, slog.New(slog.NewTextHandler(&logs, nil))).Run(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("CheckJob = %v, muốn việc vẫn xong", err)
+	}
+	got := []string{}
+	for _, p := range out.Problems {
+		got = append(got, p.Key)
+	}
+	if diff := cmp.Diff([]string{"rule-late:a"}, got); diff != "" {
+		t.Errorf("sự cố (-muốn +được):\n%s", diff)
+	}
+	if !strings.Contains(logs.String(), "could not delete old rule signals") {
+		t.Errorf("không có dòng log nào nói dọn hỏng:\n%s", logs.String())
 	}
 }

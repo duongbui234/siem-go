@@ -28,8 +28,6 @@ const (
 	smokeSourceID = "smoke"
 	// silentIssue là đầu khoá sự cố của một nguồn im, phần sau là mã nguồn (gói monitor).
 	silentIssue = "source-silent:"
-	// errStoreUnavailable là loại lỗi mà bộ chạy luật ghi khi không tới được kho (LLD 09 mục 3.8).
-	errStoreUnavailable = "store-unavailable"
 )
 
 // HealthJob là trạng thái một việc nền như PostgreSQL ghi.
@@ -201,9 +199,9 @@ func (d *HealthDesk) Read(ctx context.Context, by Caller) (HealthView, error) {
 func warehouse(s HealthSnapshot) HealthDependency {
 	out := dependency(s.Store)
 	for _, h := range s.Rules {
-		if h.State != detect.HealthPaused && h.State != detect.HealthDraft && h.Error == errStoreUnavailable &&
+		if h.State != detect.HealthPaused && h.State != detect.HealthDraft && h.Error == detect.KindStoreUnavailable &&
 			h.ErrorSince.After(s.Store.LastOK) {
-			return HealthDependency{State: DependencyDown, LastOK: s.Store.LastOK, Error: errStoreUnavailable}
+			return HealthDependency{State: DependencyDown, LastOK: s.Store.LastOK, Error: detect.KindStoreUnavailable}
 		}
 	}
 	return out

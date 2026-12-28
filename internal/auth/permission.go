@@ -55,6 +55,11 @@ var permissions = []Permission{
 	SourcesRead, SourcesWrite, HealthRead, APIKeysOwn, UsersWrite, NotifyWrite,
 }
 
+// auditSource là mã nguồn của bản sao nhật ký kiểm toán trong kho sự kiện. audit.read chỉ có tác dụng khi vai trò xem
+// được nguồn này: trang kiểm toán hiện mọi dòng, nên mở nó cho người không được xem nguồn "audit" là đưa họ tên mọi
+// nguồn, câu tìm của người khác và điều kiện ngoại lệ (T-56).
+const auditSource = "audit"
+
 // needAllSources là quyền đổi thứ tác động lên mọi nguồn: người chỉ xem vài nguồn mà có chúng thì tắt được việc phát
 // hiện trên nguồn họ không được thấy (T-56).
 var needAllSources = []Permission{RulesPublish, ExceptionsWrite, SourcesWrite, NotifyWrite}
@@ -100,7 +105,10 @@ func newRole(id string, stored, sources []string, builtin bool) Role {
 		}
 	}
 	for _, p := range granted {
-		if r.Scope.All() || !slices.Contains(needAllSources, p) {
+		switch {
+		case !r.Scope.All() && slices.Contains(needAllSources, p):
+		case p == AuditRead && !r.Scope.Covers([]string{auditSource}):
+		default:
 			r.perms = append(r.perms, p)
 		}
 	}

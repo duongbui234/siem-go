@@ -104,19 +104,17 @@ func CreateException(ctx context.Context, tx pgx.Tx, in NewException, author str
 	if !in.ExpiresAt.After(now) || in.ExpiresAt.After(now.Add(maxExceptionLife)) {
 		return uuid.Nil, &ExceptionError{"expires_at", "must be in the future, at most 366 days from now"}
 	}
-	var plan *query.Plan
+	var rule Rule // zero: ngoại lệ cho mọi luật
 	if in.RuleID != "" {
 		stored, err := Get(ctx, tx, in.RuleID)
 		if err != nil {
 			return uuid.Nil, err
 		}
-		rule := compile(stored)
-		if rule.Broken != nil {
+		if rule = compile(stored); rule.Broken != nil {
 			return uuid.Nil, &ExceptionError{"rule_id", "the rule does not compile, fix it first"}
 		}
-		plan = rule.Plan
 	}
-	if _, err := query.CompileRowFilter(plan, in.Condition); err != nil {
+	if _, err := ruleFilter(rule, in.Condition); err != nil {
 		return uuid.Nil, &ExceptionError{"condition", err.Error()}
 	}
 	id, err := uuid.NewV7()
@@ -181,10 +179,30 @@ func readExceptions(ctx context.Context, db DB, sql string, args ...any) ([]Exce
 	return out, nil
 }
 
-// compiledException là một ngoại lệ đang bật đã biên dịch cho một bản luật.
+// compiledException là một ngoại lệ đang bật đã biên dịch cho một bản luật. anyRule là ngoại lệ cho mọi luật: nó chỉ
+// xét trên thực thể của lần khớp, kể cả ở luật khớp từng sự kiện (blockedBy).
 type compiledException struct {
-	id     uuid.UUID
-	filter *query.RowFilter
+	id      uuid.UUID
+	anyRule bool
+	filter  *query.RowFilter
+}
+
+// ruleFilter biên dịch condition của một ngoại lệ đặt cho luật r; r zero là ngoại lệ cho mọi luật. Lần khớp của luật có
+// stats chỉ mang các trường sau "by" và số của count(), nên điều kiện nhắc cột khác (dc, avg, count thứ hai) bị từ chối:
+// nhận thì ngoại lệ nằm đó, trông như đang chặn mà không chặn gì. Dùng chung cho lúc lưu, lúc chạy và lúc xem trước, để
+// ba chỗ không nói khác nhau.
+func ruleFilter(r Rule, condition string) (*query.RowFilter, error) {
+	filter, err := query.CompileRowFilter(r.Plan, condition)
+	if err != nil || r.Plan == nil || r.Plan.Stats == nil {
+		return filter, err
+	}
+	countName, kept := r.Plan.CountName(), r.EntityNames()
+	for _, name := range filter.Fields() {
+		if name != countName && !slices.Contains(kept, name) {
+			return nil, errors.New(`an exception of this rule can name only its "by" fields and its count() column`)
+		}
+	}
+	return filter, nil
 }
 
 // compileExceptions biên dịch exceptions cho luật r, giữ thứ tự. Ngoại lệ của riêng luật được nhắc cột mà luật trả ra;
@@ -192,16 +210,16 @@ type compiledException struct {
 // (đổi "by" hay tên cột đếm): chúng không chặn gì, tức hỏng theo hướng kêu.
 func compileExceptions(r Rule, exceptions []Exception) (filters []compiledException, stale []uuid.UUID) {
 	for _, e := range exceptions {
-		var plan *query.Plan
+		var of Rule // zero: ngoại lệ cho mọi luật
 		if e.RuleID != "" {
-			plan = r.Plan
+			of = r
 		}
-		f, err := query.CompileRowFilter(plan, e.Condition)
+		f, err := ruleFilter(of, e.Condition)
 		if err != nil {
 			stale = append(stale, e.ID)
 			continue
 		}
-		filters = append(filters, compiledException{e.ID, f})
+		filters = append(filters, compiledException{id: e.ID, anyRule: e.RuleID == "", filter: f})
 	}
 	return filters, stale
 }
@@ -224,7 +242,7 @@ func Blocked(r Rule, condition string, alerts []alert.Alert) (blocked []alert.Al
 	if r.Broken != nil {
 		return nil, nil, &ExceptionError{"rule_id", "the rule does not compile, fix it first"}
 	}
-	filter, err := query.CompileRowFilter(r.Plan, condition)
+	filter, err := ruleFilter(r, condition)
 	if err != nil {
 		return nil, nil, &ExceptionError{"condition", err.Error()}
 	}
@@ -262,7 +280,7 @@ func columns(countName string, entity []ids.EntityField, count int64) func(name 
 
 // suppress đánh dấu trên firings của luật có stats những lần khớp bị chặn: Firing.Exception là mã của cái đầu tiên khớp
 // trong filters, mà người gọi đã xếp theo lúc tạo. Điều kiện xét trên cột mà câu trả ra: trường sau "by" và cột đếm. Luật
-// khớp từng sự kiện xét trên từng sự kiện, lúc đọc kho.
+// khớp từng sự kiện xét trên từng sự kiện, lúc đọc kho (blockedBy).
 func suppress(r Rule, filters []compiledException, firings []alert.Firing) {
 	if len(filters) == 0 {
 		return

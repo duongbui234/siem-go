@@ -1,0 +1,44 @@
+{
+  "rule_id": "do-mat-khau",
+  "version": 1,
+  "name": "Dò mật khẩu",
+  "severity": "high",
+  "mode": "alert",
+  "every": "1m0s",
+  "window": "5m0s",
+  "entity": [
+    "src_endpoint.ip"
+  ],
+  "mode_since": "1970-01-01T00:00:00Z",
+  "updated_at": "2026-12-28T09:00:00Z",
+  "updated_by": "siemctl",
+  "health": {
+    "state": "partial",
+    "last_run_at": "2026-12-28T09:00:00Z",
+    "last_ok_at": "2026-12-28T09:00:00Z",
+    "last_match_at": "2026-12-28T09:00:00Z",
+    "partial_at": "2026-12-28T09:00:00Z",
+    "matches": 8,
+    "empty_entity": {
+      "ratio": 0.25,
+      "sample": 8
+    },
+    "gaps": [
+      {
+        "kind": "cut",
+        "reason": "too_many_results",
+        "from": "2026-12-28T09:00:00Z",
+        "to": "2026-12-28T09:05:00Z"
+      }
+    ]
+  },
+  "source": "id: do-mat-khau\nversion: 1\nname: Dò mật khẩu\nseverity: high\nmode: alert\nevery: 1m\nwindow: 5m\nentity: [src_endpoint.ip]\nquery: '* | stats count() as n by src_endpoint.ip | where n \u003e 3'\n",
+  "versions": [
+    {
+      "version": 1,
+      "author": "siemctl",
+      "created_at": "2026-12-28T09:00:00Z",
+      "source": "id: do-mat-khau\nversion: 1\nname: Dò mật khẩu\nseverity: high\nmode: alert\nevery: 1m\nwindow: 5m\nentity: [src_endpoint.ip]\nquery: '* | stats count() as n by src_endpoint.ip | where n \u003e 3'\n"
+    }
+  ]
+}

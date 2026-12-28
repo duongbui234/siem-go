@@ -1281,13 +1281,14 @@ type recorder struct {
 	committed []detect.Result
 }
 
-// PendingSignals trả một tín hiệu cho mỗi lần khớp, mang cờ bị chặn của nó.
-func (r *recorder) PendingSignals(_ context.Context, firings []alert.Firing, _ []detect.Signal) ([]detect.Signal, error) {
-	out := make([]detect.Signal, len(firings))
+// PendingSignals trả một tín hiệu cho mỗi lần khớp, mang cờ bị chặn của nó. Luật khớp từng sự kiện đưa tín hiệu sẵn
+// trong matches, mỗi sự kiện một cái, nên chúng được trả nguyên.
+func (r *recorder) PendingSignals(_ context.Context, firings []alert.Firing, matches []detect.Signal) ([]detect.Signal, error) {
+	out := make([]detect.Signal, len(firings), len(firings)+len(matches))
 	for i, f := range firings {
 		out[i] = detect.Signal{Entity: f.Entity, Exception: f.Exception}
 	}
-	return out, nil
+	return append(out, matches...), nil
 }
 
 // Commit nhớ res rồi ghi như fakeState.

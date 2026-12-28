@@ -151,7 +151,7 @@ WHERE k.token_sha256 = $1 AND k.revoked_at IS NULL AND k.expires_at > now() AND 
 
 ### 3.2 Câu tìm chạy nền
 
-**Quyền mới:** `events.search` (`admin`, `analyst`, `viewer`), `audit.read` (`admin`), `searches.cancel_any` (`admin`).
+**Quyền mới:** `events.search` (`admin`, `analyst`, `viewer`), `audit.read` (`admin`), `searches.cancel_any` (`admin`). Vai trò không xem được nguồn `audit` thì `audit.read` không có hiệu lực, kể cả khi được tick.
 
 **Gói mới `internal/search`** giữ vòng đời: tạo, nhận, chạy, lưu kết quả, dọn, câu đã lưu. Nó là gói duy nhất viết SQL lên `siem.searches`, `siem.search_results`, `siem.saved_searches`. Nó nhận `query.Store` từ `internal/app` (cài bằng `internal/storage`). `api` và `web` import nó. Thêm vào bảng gói của [kien-truc.md](../kien-truc.md) trong ticket 14.
 

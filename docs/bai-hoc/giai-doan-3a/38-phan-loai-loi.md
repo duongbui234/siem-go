@@ -12,7 +12,7 @@ curl -sk -H "Authorization: Bearer $KEY" https://127.0.0.1:8443/v1/rules/do-mat-
 {
   "state": "partial",
   "last_run_at": "2026-12-28T09:00:00Z",
-  "last_ok_at": "2026-12-28T09:00:00Z",
+  "last_ok_at": "2026-12-28T08:55:00Z",
   "last_match_at": "2026-12-28T09:00:00Z",
   "partial_at": "2026-12-28T09:00:00Z",
   "matches": 8,
@@ -37,6 +37,7 @@ go test -count=1 -tags integration -run 'Rules_OnePoisonedRule|Rules_HealthCount
 ```go
 // lanh: tính được → Commit
 //   covered_until dời, last_run_at = last_ok_at = now(), error_since = NULL
+//   lần chạy có bỏ nhóm ("một phần") thì last_ok_at đứng yên: nó là lần chạy TRỌN gần nhất
 
 // qua-nang: *query.LimitError{Limit: LimitTime, Err: errors.New("GIA-TRI-…")}
 f.LastError = kindTimeout          // "timeout": CHỮ CỦA MÃ, không phải err.Error()

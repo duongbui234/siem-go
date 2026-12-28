@@ -30,6 +30,14 @@ query.CompileRowFilter(plan, "user.name=root")
 query.CompileRowFilter(plan, "*") // lỗi: chặn mọi thứ là tạm dừng luật, không phải ngoại lệ
 ```
 
+Mã thật gọi qua `detect.ruleFilter`. Hàm này bọc `CompileRowFilter` và từ chối thêm một thứ: cột mà lần khớp **không mang theo**. Với câu `... | stats count() as lan, dc(user.name) as tk by src_endpoint.ip`, bảng có cột `tk` nhưng lần khớp chỉ giữ `src_endpoint.ip` và `lan`:
+
+```go
+ruleFilter(rule, "tk>3") // lỗi: an exception of this rule can name only its "by" fields and its count() column → 400
+```
+
+Nhận điều kiện đó thì ngoại lệ nằm trong danh sách, trông như đang chặn mà không chặn gì. Lúc lưu, lúc chạy và lúc xem trước đều đi qua hàm này, nên ba chỗ không nói khác nhau.
+
 **Lúc chạy**, `jobs` thấy hai lần khớp: `(10.0.0.7, lan=12)` và `(45.9.1.2, lan=12)`.
 
 ```go
@@ -64,6 +72,17 @@ INSERT INTO siem.rule_signals … ON CONFLICT (signal_id) DO UPDATE …
 RETURNING old.signal_id IS NULL,                                    -- tín hiệu mới?
           old.exception_id IS NULL AND new.exception_id IS NOT NULL -- vừa chuyển sang bị chặn?
 ```
+
+Luật khớp từng sự kiện thì xét ngoại lệ ngay lúc đọc kho (`blockedBy`), và hai loại ngoại lệ nhìn thấy hai thứ khác nhau:
+
+```go
+if e.anyRule && e.filter.Match(column) ||             // ngoại lệ mọi luật: chỉ thấy THỰC THỂ của lần khớp
+	!e.anyRule && e.filter.MatchEvent(&row.Values) {  // ngoại lệ của riêng luật: thấy cả sự kiện
+	return e.id
+}
+```
+
+Ví dụ: thực thể của luật là `src_endpoint.ip`, có ngoại lệ mọi luật `user.name=sv-quet`. Sự kiện mang `user.name=sv-quet` **vẫn** thành cảnh báo, vì thực thể không có `user.name`. Nếu xét trên cả sự kiện thì một ngoại lệ viết để quét một luật lặng lẽ làm câm mọi luật khớp từng sự kiện có cùng trường.
 
 `hits` chỉ cộng khi cột thứ hai là `true`. Cửa sổ được tính lại mười lần thì vẫn đếm một.
 

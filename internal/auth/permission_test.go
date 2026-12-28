@@ -51,6 +51,28 @@ func TestRole_PublishNeedsAllSources_T56(t *testing.T) {
 	}
 }
 
+// TestRole_AuditReadNeedsAuditSource_T56: nhật ký kiểm toán nêu tên mọi nguồn, câu tìm của người khác và điều kiện
+// ngoại lệ. Nên audit.read chỉ có tác dụng khi vai trò xem được nguồn "audit", đúng điều kiện ô tìm đang đặt cho nguồn
+// đó: không thì người chỉ xem vài nguồn đọc ở trang /audit đúng thứ họ không tìm được.
+func TestRole_AuditReadNeedsAuditSource_T56(t *testing.T) {
+	for name, tt := range map[string]struct {
+		sources []string
+		want    bool
+	}{
+		"mọi nguồn":              {nil, true},
+		"vài nguồn, có audit":    {[]string{"bastion", "audit"}, true},
+		"vài nguồn, không audit": {[]string{"bastion"}, false},
+		"không nguồn nào":        {[]string{}, false},
+	} {
+		custom := newRole("kiem", []string{"audit.read", "alerts.read"}, tt.sources, false)
+		for who, r := range map[string]Role{"tự tạo": custom, "admin": newRole(RoleAdmin, nil, tt.sources, true)} {
+			if r.Allows(AuditRead) != tt.want || !r.Allows(AlertsRead) {
+				t.Errorf("%s, %s: quyền = %q, muốn audit.read = %t", name, who, r.Permissions(), tt.want)
+			}
+		}
+	}
+}
+
 // TestRole_ScopeAndZero kiểm cách đọc cột source_ids (NULL là mọi nguồn, mảng rỗng là không nguồn nào) và giá trị
 // zero của Role.
 func TestRole_ScopeAndZero(t *testing.T) {

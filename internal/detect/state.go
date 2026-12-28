@@ -190,7 +190,7 @@ WHERE rule_id = $1 AND lease_epoch = $2 AND lease_owner = $3`
 	commitMark = `UPDATE siem.rule_state
 SET covered_until = $4, next_run_at = now() + $5::interval, lease_owner = NULL, lease_until = NULL, started_at = NULL,
     crashes = 0, timeouts = 0,
-    last_error = CASE WHEN $6 THEN $7::text END, last_ok_at = CASE WHEN $6 THEN last_ok_at ELSE now() END,
+    last_error = CASE WHEN $6 THEN $7::text END, last_ok_at = CASE WHEN $8 THEN last_ok_at ELSE now() END,
     last_run_at = now(), error_since = NULL, partial_at = CASE WHEN $8 THEN now() ELSE partial_at END
 WHERE rule_id = $1 AND lease_epoch = $2 AND covered_until = $3`
 	// countMatches đi sau việc ghi dấu tín hiệu, khi đã biết cái nào mới. Dòng đã bị commitMark khoá.

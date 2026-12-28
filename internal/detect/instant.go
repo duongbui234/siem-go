@@ -88,7 +88,7 @@ func (w windowEvaluator) window(ctx context.Context, r Rule, start time.Time, wa
 			entity, empty := eventEntity(r.entity, row)
 			hash := ids.EntityHash(entity)
 			source, at := row.Values[query.FieldSourceID], row.Time
-			blocked := r.blockedBy(row)
+			blocked := r.blockedBy(row, entity)
 			i, known := index[hash]
 			if !known {
 				if len(firings) == maxAlertsPerRun {
@@ -151,10 +151,14 @@ func eventEntity(fields []query.Field, row *query.Row) (entity []ids.EntityField
 	return out, false
 }
 
-// blockedBy trả ngoại lệ đầu tiên của luật chặn sự kiện row, uuid.Nil khi không cái nào.
-func (r Rule) blockedBy(row *query.Row) uuid.UUID {
+// blockedBy trả ngoại lệ đầu tiên của luật chặn sự kiện row, có thực thể là entity; uuid.Nil khi không cái nào. Ngoại lệ
+// của riêng luật xét trên mọi trường của sự kiện. Ngoại lệ cho mọi luật chỉ xét trên entity, như ở luật có stats: trường
+// nó nhắc mà thực thể không có thì nó không chặn (LLD 09 mục 3.5). Xét trên cả sự kiện thì một ngoại lệ viết để quét một
+// luật lặng lẽ làm câm mọi luật khớp từng sự kiện có cùng trường.
+func (r Rule) blockedBy(row *query.Row, entity []ids.EntityField) uuid.UUID {
+	column := columns("", entity, 0)
 	for _, e := range r.except {
-		if e.filter.MatchEvent(&row.Values) {
+		if e.anyRule && e.filter.Match(column) || !e.anyRule && e.filter.MatchEvent(&row.Values) {
 			return e.id
 		}
 	}

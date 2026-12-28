@@ -119,7 +119,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	classes := source.NewStore(pool, nil)
-	background := []lease.Job{retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool), notify.CheckJob(pool)}
+	background := []lease.Job{retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, d.Logger), notify.CheckJob(pool)}
 	early, err := s.earlyWarnings(d, events, pool, classes, kafka)
 	if err != nil {
 		return fail(err)

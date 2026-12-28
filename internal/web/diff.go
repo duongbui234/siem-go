@@ -19,10 +19,14 @@ type diffLine struct {
 	Text  string
 }
 
-// kept, removed, added dựng một dòng của ba loại.
-func kept(text string) diffLine    { return diffLine{Mark: " ", Class: "same", Text: text} }
+// kept dựng dòng giữ nguyên ở cả hai bản.
+func kept(text string) diffLine { return diffLine{Mark: " ", Class: "same", Text: text} }
+
+// removed dựng dòng chỉ có ở bản cũ.
 func removed(text string) diffLine { return diffLine{Mark: "-", Class: "del", Text: text} }
-func added(text string) diffLine   { return diffLine{Mark: "+", Class: "add", Text: text} }
+
+// added dựng dòng chỉ có ở bản mới.
+func added(text string) diffLine { return diffLine{Mark: "+", Class: "add", Text: text} }
 
 // splitLines cắt một tệp thành dòng. Xuống dòng kiểu Windows và dòng trống cuối tệp không tính là khác nhau.
 func splitLines(s string) []string {

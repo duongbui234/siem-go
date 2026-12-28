@@ -37,6 +37,8 @@ res.Gaps = append(paused, res.Gaps...)                      // khoảng hở ghi
 res.Firings = alerting(rule, res.Firings)                   // chỉ cửa sổ kết thúc sau mode_since = 11:00
 ```
 
+Việc canh `rule-check` cũng tính trễ từ 11:00, không từ mốc 09:00: không thì vừa bật lại đã kêu `rule-late:` cho đúng quãng người vận hành cố ý tạm dừng.
+
 Nếu chế độ là `record`: `alerting` trả `nil`, còn `emit` vẫn chạy. Nếu là `draft` hay `paused`: `load` đã bỏ luật từ trước, `attempt` không được gọi.
 
 Một lần đăng nhập hỏng lúc 10:00 vẫn nằm trong kho và tìm được, nhưng không bao giờ thành cảnh báo của luật này: đoạn đó nằm trong khoảng hở, `siemctl rule status` in ra nó.

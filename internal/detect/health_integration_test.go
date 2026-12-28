@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -102,7 +103,7 @@ func TestRules_OnePoisonedRule_T16(t *testing.T) {
 	// Sự cố: luật bị ngắt báo ngay; luật bị lùi báo khi mốc của nó đã đứng quá lâu, ở đây dựng bằng cách lùi mốc.
 	exec(t, admin, "INSERT INTO siem.run_spans VALUES (now() - interval '3 hours', now())")
 	exec(t, admin, "UPDATE siem.rule_state SET covered_until = now() - interval '20 minutes' WHERE rule_id = 'nem-panic'")
-	out, err := detect.CheckJob(connect(t, cfg.PostgresDSN)).Run(t.Context(), nil)
+	out, err := detect.CheckJob(connect(t, cfg.PostgresDSN), slog.New(slog.DiscardHandler)).Run(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("CheckJob: %v", err)
 	}
@@ -168,6 +169,8 @@ func TestRules_HealthCounts(t *testing.T) {
 		t.Errorf("sau bốn tín hiệu = %+v", got)
 	}
 
+	whole := got.LastOK
+
 	// Ghi lại đúng tín hiệu đó không đếm thêm.
 	again := signalOf(2, "", true)
 	again.Revision = 2
@@ -179,6 +182,10 @@ func TestRules_HealthCounts(t *testing.T) {
 	got = readHealth(t, api)["r1"]
 	if got.State != detect.HealthPartial || got.Matches != 5 || got.EmptyEntities != 2 || got.PartialAt.IsZero() {
 		t.Errorf("sau lần chạy bỏ bớt = %+v, muốn một phần, 5 tín hiệu và 2 rỗng", got)
+	}
+	// Lần chạy chạm trần không phải lần chạy trọn: giờ "trọn gần nhất" đứng yên.
+	if !got.LastOK.Equal(whole) {
+		t.Errorf("LastOK sau lần chạy bỏ bớt = %v, muốn giữ %v", got.LastOK, whole)
 	}
 	want := detect.HealthGap{Cause: "cut", Reason: "too_many_results", From: from, To: from.Add(5 * time.Minute)}
 	if len(got.Gaps) != 1 || !got.Gaps[0].From.Equal(want.From) || got.Gaps[0].Cause != want.Cause || got.Gaps[0].Reason != want.Reason {

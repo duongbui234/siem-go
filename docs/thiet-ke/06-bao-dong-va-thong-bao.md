@@ -325,7 +325,7 @@ Mỗi phút, việc `rule-check` của gói `detect` đọc `siem.rule_state` v�
 
 | Khoá | Điều kiện | Loại |
 |---|---|---|
-| `rule-late:<luật>` | Mốc cũ hơn chu kỳ của luật 5 phút, tính theo mục 3.2 | Nhẹ; từ 1 giờ là gấp |
+| `rule-late:<luật>` | Mốc cũ hơn chu kỳ của luật 5 phút, tính theo mục 3.2; luật vừa bật lại thì tính từ lúc bật (LLD 09 mục 3.1) | Nhẹ; từ 1 giờ là gấp |
 | `rule-disabled:<luật>` | Luật đã bị ngắt vì sập hay hết giờ nhiều lần | Gấp: từ đó không gì tự bật lại nó |
 | `rule-gap:<luật>` | Có khoảng hở mới trong 24 giờ qua | Nhẹ; tự đóng sau 24 giờ |
 

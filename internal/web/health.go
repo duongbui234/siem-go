@@ -270,7 +270,7 @@ func (d *healthData) rules(v api.HealthView, zone *time.Location) {
 	}
 	for _, id := range slices.Sorted(maps.Keys(v.RuleHealth)) {
 		h := v.RuleHealth[id]
-		if (string(h.State) == "ok" || string(h.State) == "draft") && len(h.Gaps) == 0 {
+		if !h.State.NeedsAttention() && len(h.Gaps) == 0 {
 			continue
 		}
 		row := healthRuleRow{ID: id, State: named(healthNames, string(h.State))}

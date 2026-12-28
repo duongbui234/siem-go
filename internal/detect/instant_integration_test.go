@@ -4,6 +4,7 @@ package detect_test
 
 import (
 	"fmt"
+	"log/slog"
 	"slices"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ FROM siem.rule_gaps WHERE rule_id = 'moi-lan'`).Scan(&reasons); err != nil {
 // uncovered chạy việc canh một lượt và nói có sự cố "luật không phủ hết" cho moi-lan không.
 func uncovered(t *testing.T, cfg detect.Config) bool {
 	t.Helper()
-	out, err := detect.CheckJob(connect(t, cfg.PostgresDSN)).Run(t.Context(), nil)
+	out, err := detect.CheckJob(connect(t, cfg.PostgresDSN), slog.New(slog.DiscardHandler)).Run(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("CheckJob: %v", err)
 	}

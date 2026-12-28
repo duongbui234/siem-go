@@ -191,7 +191,18 @@ func TestRule_SignalsBlocked_INV06(t *testing.T) {
 	}
 	eventually(t, "lý do được ghi", func() bool { e, _ := state(); return e == "kafka-unavailable" })
 	_, mark := state()
-	time.Sleep(2500 * time.Millisecond) // hai lần thử nữa
+	// lastRun đọc lúc lần chạy gần nhất kết thúc, hỏng hay được.
+	lastRun := func() (at time.Time) {
+		if err := admin.QueryRow(t.Context(), `SELECT last_run_at FROM siem.rule_state`).Scan(&at); err != nil {
+			return time.Time{}
+		}
+		return at
+	}
+	// Chờ hai lần thử nữa thật sự xảy ra, thay vì ngủ một quãng rồi đoán là chúng đã chạy.
+	for range 2 {
+		before := lastRun()
+		eventually(t, "thêm một lần thử", func() bool { return lastRun().After(before) })
+	}
 	if _, again := state(); !again.Equal(mark) || len(alerts(t, admin)) != 0 {
 		t.Fatalf("Kafka chết mà mốc đi từ %v tới %v, cảnh báo %v", mark, again, alerts(t, admin))
 	}
@@ -244,7 +255,7 @@ func TestSignals_RewriteWhenDoubled(t *testing.T) {
 	}
 
 	exec(t, admin, `UPDATE siem.rule_signals SET window_end = now() - interval '9 days'`)
-	if _, err := detect.CheckJob(connect(t, cfg.PostgresDSN)).Run(t.Context(), nil); err != nil {
+	if _, err := detect.CheckJob(connect(t, cfg.PostgresDSN), slog.New(slog.DiscardHandler)).Run(t.Context(), nil); err != nil {
 		t.Fatalf("CheckJob: %v", err)
 	}
 	var rows int

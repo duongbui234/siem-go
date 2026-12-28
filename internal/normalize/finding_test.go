@@ -1,6 +1,7 @@
 package normalize_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
@@ -164,4 +166,40 @@ func TestBuildFinding_HostileEntity(t *testing.T) {
 	if !strings.Contains(string(got.GetRawData()), "src_endpoint.ip=not-an-ip") {
 		t.Errorf("giá trị không vào cột vẫn phải tìm được trong raw_data: %q", got.GetRawData()[:80])
 	}
+}
+
+// FuzzBuildFinding_AlwaysEncodes_T40: giá trị thực thể lấy từ nội dung log, tức byte do người lạ chọn. Dù là byte gì thì
+// sự kiện vẫn phải mã hoá được thành bản ghi Kafka, ocsf_json và unmapped_json vẫn là JSON, raw_data không phình theo
+// giá trị, và dựng lại ra đúng bản cũ. Không mã hoá được thì jobs không ghi được tín hiệu, mà tín hiệu phải bền trước
+// khi mốc dời: một dòng log làm một luật đứng hẳn.
+func FuzzBuildFinding_AlwaysEncodes_T40(f *testing.F) {
+	names := []string{
+		"src_endpoint.ip", "dst_endpoint.ip", "src_endpoint.port", "dst_endpoint.port", "user.name",
+		"actor.user.name", "device.hostname", "process.name", "event_id",
+	}
+	for i, value := range []string{"203.0.113.9", "fe80::1%eth0", "65536", "-1", "root\xff\x00", "\u202e\"}", strings.Repeat("é", 2000)} {
+		f.Add(uint8(i), value, uint8(i))
+	}
+	f.Fuzz(func(t *testing.T, first uint8, value string, second uint8) {
+		in := finding()
+		in.Entity = []ids.EntityField{
+			{Name: names[int(first)%len(names)], Value: value}, {Name: names[int(second)%len(names)], Value: value},
+		}
+		got := normalize.BuildFinding(in)
+		wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(got)
+		if err != nil {
+			t.Fatalf("Marshal(%q) = %v", value, err)
+		}
+		if !json.Valid(got.GetOcsfJson()) || !json.Valid([]byte(got.GetUnmappedJson())) {
+			t.Fatalf("JSON hỏng với %q", value)
+		}
+		// Mỗi giá trị được chép tối đa 1 KiB; phần còn lại là tên luật, tên trường và số đếm.
+		if n := len(got.GetRawData()); n > 3<<10 {
+			t.Fatalf("raw_data dài %d byte", n)
+		}
+		again, err := proto.MarshalOptions{Deterministic: true}.Marshal(normalize.BuildFinding(in))
+		if err != nil || !bytes.Equal(wire, again) {
+			t.Fatalf("dựng lại %q ra bản khác (%v)", value, err)
+		}
+	})
 }
