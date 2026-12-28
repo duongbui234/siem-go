@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 4: 3A.2, 3A.3 (phần ra ngoài), 3A.6 (TLS), 3A.7. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 46 tới 60 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 29/12/2026 (ticket 47):** mục 3.1 thêm đoạn "Khi viết mã".
+
 **Thay đổi 29/12/2026:** bản đầu.
 
 Đọc [kế hoạch 3A](../ke-hoach/giai-doan-3a.md) mục 3A.2, 3A.3, 3A.6, 3A.7, [ADR-0023](../adr/0023-ban-chup-nguon-va-token.md), [ADR-0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) và [ADR-0046](../adr/0046-tai-khoan-rieng-cho-api.md) trước. Kế hoạch nói **làm gì và vì sao**; tài liệu này nói **làm thế nào**, và ghi số đã đo.
@@ -123,7 +125,17 @@ Một người có tối đa 3 bước chờ; bước mới đẩy bước cũ n
 
 **Gỡ:** `/me` cho gỡ bằng mật khẩu và một mã (cách đổi điện thoại; quản trị sẽ phải đăng ký lại ngay). Mất điện thoại: `siemctl user mfa-remove <tên>`, xoá bí mật, mã khôi phục, phiên, bước chờ; một dòng kiểm toán.
 
-**Chỗ yếu đã chốt (G3A-2):** trang đăng nhập giả chuyển tiếp được cả mật khẩu lẫn mã trong 30 giây. Chống hẳn cần WebAuthn (mục 11).
+**Chỗ yếu đã chốt (G3A-2):** trang đăng nhập giả chuyển tiếp được cả mật khẩu lẫn mã trong 30 giây. Chống hẳn cần WebAuthn (mục 11). Trang đăng ký mã nói điều này với người dùng.
+
+**Khi viết mã (ticket 47)**, những chỗ tài liệu trên chưa nói:
+
+- **Đường:** `GET`, `POST /login/code` (công khai); `GET`, `POST /me/totp`; `POST /me/totp/remove`. Cookie bước chờ tên `siem_step_<8 hex của mã bản cài>`, cùng thuộc tính với cookie phiên (ticket 49 đổi cả hai ở `writeCookie`).
+- **Kiểm toán:** `user.mfa_enrol`, `user.mfa_remove` (cả `siemctl user mfa-remove` cũng ghi tên này), `auth.login` mang `second_factor=totp|recovery`, lần mã sai là `auth.code` bị từ chối.
+- **Mật khẩu đúng cũng là một lần giữ chỗ** trong bộ đếm. Người đã sai từ năm lần trở lên thì giữa mật khẩu và mã còn một quãng chờ nữa (tối đa 60 giây, ngắn hơn hạn của bước chờ). Trang hỏi mã vì vậy nói "hoặc tài khoản đang phải chờ".
+- **Bước chờ không còn** (hết hạn, bị đẩy ra, tài khoản đổi): không tính lần sai cho ai, về ô mật khẩu với câu giải thích. Đổi hay đặt lại mật khẩu, khoá người và gỡ mã đều xoá bước chờ.
+- **Việc chạy nền** (`Current`, tìm kiếm) không có phiên, nên chỉ mã đã đăng ký mới tính là lớp thứ hai. Ticket 52 phải tính thêm người qua hai lớp ở nhà cung cấp.
+- **Đường quay lại** dài quá 2.048 byte, không phải UTF-8 hay có byte NUL thì không được giữ; người vẫn vào, tới trang mặc định. Đường lấy ra khỏi bảng qua `safeNext` lần nữa.
+- **Mã khôi phục** viết `ABCDE-FGHIJ`; gõ chữ thường, bỏ gạch hay thêm khoảng trắng đều được.
 
 ### 3.2 Tài khoản khẩn cấp (ticket 48)
 

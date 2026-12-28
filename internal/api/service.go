@@ -161,6 +161,10 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err != nil {
 		return nil, fmt.Errorf("install.key (SIEM_INSTALL_KEY): %w", err)
 	}
+	installKey, err := secretbox.ParseKey(cfg.InstallKey)
+	if err != nil {
+		return nil, fmt.Errorf("install.key (SIEM_INSTALL_KEY): %w", err)
+	}
 	if cfg.LegacyToken {
 		log.WarnContext(ctx, "api.token is no longer used; create a key with siemctl apikey create and remove it")
 	}
@@ -177,7 +181,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		log: log, addr: cfg.ListenAddr, pool: pool, install: cfg.Install,
 		denials: audit.NewFolder(audit.Writer(pool), log),
 	}
-	s.keys = auth.NewAuthenticator(pool, s.denials)
+	s.keys = auth.NewAuthenticator(pool, s.denials, installKey)
 
 	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "siem_alert_api_request_seconds",

@@ -53,7 +53,7 @@ func newKeys(t *testing.T) keyFixture {
 	}
 	t.Cleanup(api.Close)
 	return keyFixture{
-		store: store, keys: auth.NewAuthenticator(api, discardDenials{}), admin: dsn,
+		store: store, keys: auth.NewAuthenticator(api, discardDenials{}, installKey(t)), admin: dsn,
 		sql: func(sql string, args ...any) { t.Helper(); exec(t, pool, sql, args...) },
 		one: func(dst any, sql string, args ...any) {
 			t.Helper()

@@ -14,8 +14,9 @@ import (
 )
 
 // Trang "của tôi" (LLD 07 mục 3.5, 3.7; LLD 09 mục 3.10): người đang đăng nhập là ai, các phiên đang mở, đổi mật khẩu,
-// đóng phiên khác, khoá API của mình. Mọi việc đều trên tài khoản của phiên đang gọi; không form nào chở tên người hay
-// mã phiên. Người còn mật khẩu đầu tiên chỉ thấy form đổi mật khẩu.
+// đóng phiên khác, mã hai lớp (LLD 10 mục 3.1), khoá API của mình. Mọi việc đều trên tài khoản của phiên đang gọi;
+// không form nào chở tên người hay mã phiên. Người còn mật khẩu đầu tiên chỉ thấy form đổi mật khẩu; người còn phải
+// đăng ký mã thì thấy thêm lối tới trang đăng ký.
 
 // meData là dữ liệu của trang "của tôi".
 type meData struct {
@@ -28,6 +29,8 @@ type meData struct {
 	Others      bool   // có phiên khác để đóng
 	Notice      string // kết quả việc vừa làm, hay vì sao không làm được
 	MustChange  bool   // còn mật khẩu đầu tiên: chỉ hiện form đổi
+	MustEnroll  bool   // vai trò đòi mã hai lớp mà chưa có: chỉ hiện lối đăng ký và form đổi
+	HasTOTP     bool   // đã bật mã hai lớp: hiện form gỡ thay vì lối đăng ký
 	// Khoá API của chính mình; CanKeys false thì không có phần này.
 	CanKeys  bool
 	Keys     []keyRow
@@ -79,6 +82,8 @@ func (s *Site) me(w http.ResponseWriter, r *http.Request, who auth.Principal) {
 		notice = "Đã đóng các phiên khác."
 	case q.Has("revoked"):
 		notice = "Đã thu hồi khoá. Script dùng khoá đó bị từ chối từ giờ."
+	case q.Has("mfa"):
+		notice = "Đã gỡ mã hai lớp. Mọi phiên khác đã đóng, mã khôi phục cũ không còn dùng được."
 	}
 	s.mePage(w, r, who, http.StatusOK, notice)
 }
@@ -88,10 +93,14 @@ func (s *Site) me(w http.ResponseWriter, r *http.Request, who auth.Principal) {
 func (s *Site) mePage(w http.ResponseWriter, r *http.Request, who auth.Principal, status int, notice string) {
 	data := meData{
 		Role: who.Role, AllSources: who.Scope.All(), Sources: who.Scope.Sources(), Notice: notice,
-		MinPassword: auth.MinPasswordLen, MustChange: who.MustChangePassword,
+		MinPassword: auth.MinPasswordLen, MustChange: who.MustChangePassword, MustEnroll: who.MustEnroll, HasTOTP: who.HasTOTP,
 	}
-	if who.MustChangePassword {
+	switch {
+	case who.MustChangePassword:
 		s.render(w, r, status, s.pages.me, view{Title: "Đổi mật khẩu đầu tiên", Who: who, Data: data})
+		return
+	case who.MustEnroll:
+		s.render(w, r, status, s.pages.me, view{Title: "Thiết lập tài khoản", Who: who, Data: data})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)

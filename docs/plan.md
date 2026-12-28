@@ -170,6 +170,7 @@ Mặc định dùng thư viện chuẩn. Thêm thư viện mới thì ghi lý do
 | Kho đối tượng S3 (giai đoạn 2) | `minio-go/v7`, chỉ trong `platform/s3x` |
 | Gõ khoá không hiện chữ (giai đoạn 2) | `golang.org/x/term` |
 | OIDC (giai đoạn 3) | `go-oidc`, `golang.org/x/oauth2` |
+| Mã QR cho trang đăng ký mã hai lớp (giai đoạn 3) | `rsc.io/qr`, chỉ trong `web` |
 
 Tự viết, không dùng thư viện: parser ngôn ngữ truy vấn, bộ khớp luật, bộ lập lịch và quyền chạy, bản chụp, đối soát, bộ gom lô, PROXY protocol, bộ đọc MMDB, bộ dịch Sigma, bộ chạy parser khai báo, hình SVG, bộ phá và bộ kiểm lịch sử.
 

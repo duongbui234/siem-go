@@ -99,7 +99,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl user create <name> -role <role> [-password-stdin]
        siemctl user password <name> [-password-stdin]
        siemctl user role <name> <role>
-       siemctl user disable|enable|unlock <name>
+       siemctl user disable|enable|unlock|mfa-remove <name>
        siemctl user list
        siemctl apikey create <name> -user <login> -perm <permission>... -expires-in <1h..365d>
        siemctl apikey list [-user <login>]

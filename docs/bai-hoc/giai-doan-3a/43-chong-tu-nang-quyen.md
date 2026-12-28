@@ -11,7 +11,7 @@
 - Vai trò `siem_api` giờ ghi được bảng `users`: database còn chặn được gì nếu mã sai?
 
 ```bash
-go test -count=1 -run 'CanGrant|FirstPassword|TestWeb_Admin|TestWeb_Audit' ./internal/auth/ ./internal/api/ ./internal/web/
+go test -count=1 -run 'CanGrant|FirstPassword|TestRoutes_Setup|TestWeb_Admin|TestWeb_Audit' ./internal/auth/ ./internal/api/ ./internal/web/
 # Trên PostgreSQL thật (cần make lab-up):
 go test -count=1 -tags integration -run 'TestDirectory|TestUsers_LastAdmin' ./internal/auth/ ./internal/web/
 ```
@@ -91,13 +91,13 @@ if !u.MustChangePassword {
 
 ```go
 // internal/api/route.go, chỗ kiểm quyền duy nhất
-first := err == nil && perm != auth.Public && who.MustChangePassword && !route.FirstPassword
-//       true          SignedIn              true                      true → first
-if err != nil || first || !who.Allows(perm) {
+unfinished := err == nil && perm != auth.Public && (who.MustChangePassword || who.MustEnroll) && !route.Setup
+//            true          SignedIn               true                                               true → unfinished
+if err != nil || unfinished || !who.Allows(perm) {
     gate.Refuse(w, r, who, err)          // trang: 303 về /me ; REST: 403
 ```
 
-Ba đường khai `FirstPassword`: xem `/me`, đổi mật khẩu, đăng xuất. Họ đổi mật khẩu, cờ tắt, yêu cầu kế tiếp đã đủ quyền. Từ đó quản trị không còn biết mật khẩu.
+Đường khai `Setup` (lúc ticket này viết tên là `FirstPassword`): xem `/me`, đổi mật khẩu, đăng xuất; [bài 3A-47](47-totp.md) thêm trang đăng ký mã hai lớp. Họ đổi mật khẩu, cờ tắt, yêu cầu kế tiếp đã đủ quyền. Từ đó quản trị không còn biết mật khẩu.
 
 Hai lớp vì hai kiểu quên khác nhau. Quên chặn một đường mới: đường đó vẫn từ chối, vì người này không có quyền nào. Đường chỉ đòi "đã đăng nhập" thì quyền không chặn được, nên cần cờ ở bảng đường.
 
@@ -183,7 +183,7 @@ Sau khi sửa:
 | Phiên không xét hạn | `TestDirectory_FirstPasswordExpires` |
 | Khoá của người chưa đổi mật khẩu vẫn chạy | `TestDirectory_FirstPasswordExpires` |
 | Cho đổi sang chính mật khẩu đang dùng | `TestDirectory_FirstPassword` |
-| Bảng đường không chặn người chưa đổi | `TestRoutes_FirstPassword`, `TestWeb_FirstPassword_OnlyChangeAndLogout` |
+| Bảng đường không chặn người chưa đổi | `TestRoutes_Setup`, `TestWeb_FirstPassword_OnlyChangeAndLogout` |
 | Database cho khôi phục khoá đã thu hồi | `TestRoles_UnrevokeRefused_T54` |
 | Kiểm chuỗi mỗi lần mở trang | `TestAudit_SearchAndCheck` |
 | Vai trò mới không chọn phạm vi thành mọi nguồn | `TestWeb_Admin_Forms` |
@@ -193,7 +193,7 @@ Sau khi sửa:
 
 1. `giup-1` có `users.write`. Vì sao từng đó chưa đủ để tạo một `analyst`?
 2. Vì sao `SetDisabled` hỏi `touchable` hai lần? Bỏ lần nào thì mất gì?
-3. Người còn mật khẩu đầu đã không có quyền nào. Sao bảng đường vẫn cần cờ `FirstPassword`?
+3. Người còn mật khẩu đầu đã không có quyền nào. Sao bảng đường vẫn cần cờ `Setup`?
 4. Trang `/audit` báo "chuỗi liền". Điều gì nó **không** chứng minh?
 
 <details>

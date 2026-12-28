@@ -42,7 +42,7 @@ if !s.readForm(w, r, maxForm, "Không đăng nhập được") { return }   // �
 name, next := r.PostForm.Get("login"), safeNext(r.PostForm.Get("next")) // "truc-1", "/me"
 ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)           // tối đa 10 giây cho cả lần đăng nhập
 defer cancel()
-session, err := s.auth.Login(ctx, name, logging.Secret(r.PostForm.Get("password")), origin(w, r))
+in, err := s.auth.Login(ctx, name, logging.Secret(r.PostForm.Get("password")), next, origin(w, r))
 ```
 
 `Authenticator.Login` giao phần kiểm mật khẩu cho `withPassword`, dùng chung với việc đổi mật khẩu ([bài 3A-09](09-giao-dich-va-phien.md)). Trong `withPassword` (`internal/auth/session.go`; phần đếm theo địa chỉ ở đầu hàm là của [bài 3A-06](06-dem-truoc-khi-bam.md)):
@@ -60,15 +60,15 @@ account, err = a.reserve(ctx, login)            // failed_logins: 0 → 1, TRƯ�
 // …
 ok, err := VerifyPassword(stored, password)     // ~20 ms; đúng → ok = true
 if account.hash == "" || !ok { return ErrDenied } // không vào
-return then(account)                            // việc Login đưa vào: a.create(ctx, login, account.id, account.hash, from)
+return then(account)                            // việc Login đưa vào; truc-1 không có mã hai lớp: a.create(ctx, login, account.id, account.hash, from)
 ```
 
-`create` mở **một** giao dịch: đếm về 0 (chỉ khi băm vẫn y nguyên và người chưa bị khoá), xoá phiên hết hạn, giữ tối đa 20, chèn phiên mới, thêm dòng kiểm toán `truc-1 auth.login`, rồi `COMMIT`. Token là 32 byte ngẫu nhiên; bảng chỉ giữ SHA-256 của nó.
+`create` mở **một** giao dịch: đếm về 0 (chỉ khi băm vẫn y nguyên, người chưa bị khoá và chưa bật mã hai lớp; người đã bật mã đi đường khác, [bài 3A-47](47-totp.md)), xoá phiên hết hạn, giữ tối đa 20, chèn phiên mới, thêm dòng kiểm toán `truc-1 auth.login`, rồi `COMMIT`. Token là 32 byte ngẫu nhiên; bảng chỉ giữ SHA-256 của nó.
 
 Về lại `Site.login`, `err == nil`:
 
 ```go
-s.setCookie(w, session.Token.Reveal(), int(auth.SessionLife.Seconds()))
+s.setCookie(w, in.Session.Token.Reveal(), int(auth.SessionLife.Seconds()))
 // Set-Cookie: siem_session_7a1e4c52=…; Path=/; Max-Age=43200; HttpOnly; SameSite=Lax
 http.Redirect(w, r, next, http.StatusSeeOther)   // 303 → GET /me
 ```

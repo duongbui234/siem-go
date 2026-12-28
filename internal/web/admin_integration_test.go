@@ -39,7 +39,9 @@ func newAdminStack(t *testing.T) (stack, func(*http.Request)) {
 	if _, err := s.store.CreateUser(t.Context(), "qt-1", auth.RoleAdmin, hash); err != nil {
 		t.Fatal(err)
 	}
-	return s, s.signIn(t, "qt-1", password)
+	// Quản trị phải đăng ký mã hai lớp trước khi làm việc khác (LLD 10 mục 3.1).
+	admin, _ := s.enrol(t, s.signIn(t, "qt-1", password), password)
+	return s, admin
 }
 
 // shown đọc bí mật trong ô chép của trang.

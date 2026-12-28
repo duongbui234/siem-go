@@ -2,6 +2,7 @@ package auth
 
 import (
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -42,18 +43,31 @@ type Principal struct {
 	// MustChangePassword là người còn giữ mật khẩu đầu tiên do người khác đặt (LLD 09 mục 3.10). Họ không có quyền nào,
 	// và bảng đường chỉ cho mở trang đổi mật khẩu và đăng xuất.
 	MustChangePassword bool
-	perms              []Permission // riêng: chỉ gói này điền được
+	// MustEnroll là người mà vai trò đòi mã hai lớp (có users.write) mà chưa có (LLD 10 mục 3.1). Như
+	// MustChangePassword: không quyền nào, và bảng đường chỉ cho mở các đường khai Setup.
+	MustEnroll bool
+	// HasTOTP là người đã đăng ký mã hai lớp, để trang "của tôi" hiện nút gỡ thay vì nút đăng ký.
+	HasTOTP bool
+	mfaAt   time.Time    // lúc phiên này qua lớp hai; zero là chưa. Đổi mật khẩu giữ nó cho phiên mới
+	perms   []Permission // riêng: chỉ gói này điền được
 }
 
 // UserPrincipal là người u đang giữ vai trò r. Người gọi đã kiểm rằng u được vào (phiên còn hạn, chưa bị khoá). Người
-// còn phải đổi mật khẩu đầu tiên thì không mang quyền nào: quên chặn ở đâu đó thì chỗ đó vẫn từ chối.
+// còn phải đổi mật khẩu đầu tiên, hay vai trò đòi mã hai lớp mà u.NoSecondFactor, thì không mang quyền nào: quên chặn
+// ở đâu đó thì chỗ đó vẫn từ chối.
 func UserPrincipal(u User, r Role) Principal {
-	p := Principal{Actor: u.Login, UserID: u.ID, Role: r.ID, Scope: r.Scope, MustChangePassword: u.MustChangePassword}
-	if !u.MustChangePassword {
+	p := Principal{
+		Actor: u.Login, UserID: u.ID, Role: r.ID, Scope: r.Scope, MustChangePassword: u.MustChangePassword,
+		HasTOTP: u.HasTOTP, MustEnroll: u.NoSecondFactor && requiresSecondFactor(r),
+	}
+	if !p.MustChangePassword && !p.MustEnroll {
 		p.perms = r.Permissions()
 	}
 	return p
 }
+
+// requiresSecondFactor cho biết vai trò r có bắt buộc mã hai lớp không: mọi vai trò quản được người khác.
+func requiresSecondFactor(r Role) bool { return r.Allows(UsersWrite) }
 
 // CanGrant cho biết p có được đặt ai vào, hay lấy ai ra khỏi, vai trò r không (T-51): mọi quyền và mọi nguồn của r
 // phải là thứ p đang có, và vai trò admin chỉ admin đụng được. Kiểm theo thứ sắp cho đi, không chỉ theo quyền của

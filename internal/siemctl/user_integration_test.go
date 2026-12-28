@@ -190,3 +190,38 @@ func TestUserCommands_RolesAndLastAdmin(t *testing.T) {
 		t.Errorf("làm lại: %v %s", err, errOut)
 	}
 }
+
+// TestUserCommands_MFARemove là đường của người mất điện thoại: lệnh xoá khoá TOTP, mã khôi phục, phiên và bước chờ mã,
+// để người đó đăng nhập bằng mật khẩu rồi đăng ký lại; chạy lại thì không đổi gì, tên lạ thì báo.
+func TestUserCommands_MFARemove(t *testing.T) {
+	t.Parallel()
+	b := newUserBench(t)
+	no := siemctl.Stdin{}
+	b.ok(t, piped("mot mat khau rat dai\n"), "user create truc-1 -role viewer -password-stdin")
+	for _, sql := range []string{
+		"UPDATE siem.users SET totp_secret = '\\x00', totp_last_step = 1",
+		"INSERT INTO siem.recovery_codes (user_id, code_sha256) SELECT user_id, sha256('a') FROM siem.users",
+		`INSERT INTO siem.sessions (token_sha256, user_id, expires_at, user_agent) SELECT sha256('b'), user_id, now() + interval '1 hour', '' FROM siem.users`,
+		"INSERT INTO siem.login_steps (token_sha256, user_id, expires_at) SELECT sha256('c'), user_id, now() + interval '1 minute' FROM siem.users",
+	} {
+		if _, err := b.conn.Exec(t.Context(), sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+
+	if _, errOut, err := b.run(t, no, "user mfa-remove Truc-1"); err != nil || !strings.Contains(errOut, "removed the second factor of truc-1") {
+		t.Fatalf("mfa-remove: %v %s", err, errOut)
+	}
+	var left int
+	err := b.conn.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM siem.users WHERE totp_secret IS NOT NULL OR totp_last_step IS NOT NULL)
+		+ (SELECT count(*) FROM siem.recovery_codes) + (SELECT count(*) FROM siem.sessions) + (SELECT count(*) FROM siem.login_steps)`).Scan(&left)
+	if err != nil || left != 0 {
+		t.Errorf("còn %d thứ của lớp thứ hai, %v", left, err)
+	}
+	if _, errOut, err := b.run(t, no, "user mfa-remove truc-1"); err != nil || !strings.Contains(errOut, "nothing changed") {
+		t.Errorf("làm lại: %v %s", err, errOut)
+	}
+	if _, _, err := b.run(t, no, "user mfa-remove khong-co"); err == nil || !strings.Contains(err.Error(), "no such user") {
+		t.Errorf("tên lạ: %v", err)
+	}
+}

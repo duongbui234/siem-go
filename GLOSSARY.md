@@ -213,6 +213,18 @@ _Tránh_: bundle, content pack
 Một người đăng nhập vào siem-go, và tập quyền có tên gán cho họ.
 _Tránh_: account, group
 
+**Mã hai lớp**:
+Mã sáu số đổi mỗi 30 giây do ứng dụng trên điện thoại sinh (TOTP), gõ sau mật khẩu. Bắt buộc với vai trò quản được người khác.
+_Tránh_: OTP, 2FA, xác thực hai bước
+
+**Bước chờ mã**:
+Trạng thái sau khi gõ đúng mật khẩu và trước khi gõ đúng mã. Sống 5 phút, không phải một phiên: không mở được gì.
+_Tránh_: phiên tạm, phiên chờ
+
+**Mã khôi phục**:
+Một trong mười mã cấp lúc đăng ký mã hai lớp, mỗi mã dùng một lần, thay cho mã sáu số khi mất điện thoại.
+_Tránh_: backup code, mã dự phòng
+
 **Phạm vi nguồn** (`contract.Scope`):
 Tập nguồn mà một người được xem, do vai trò của họ khai. Cảnh báo chỉ nằm trong phạm vi khi **mọi** nguồn của nó nằm trong đó.
 _Tránh_: scope (trong văn bản tiếng Việt), tenant, quyền (đó là được làm việc gì)

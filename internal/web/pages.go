@@ -31,14 +31,18 @@ func (s *Site) home(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 func (s *Site) loginForm(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	q := r.URL.Query()
 	data := loginData{Next: safeNext(q.Get("next"))}
-	if q.Has("expired") {
+	switch {
+	case q.Has("expired"):
 		data.Message = "Phiên đã hết. Thao tác vừa rồi chưa được ghi."
+	case q.Has("again"):
+		data.Message = "Bước nhập mã đã hết hạn (5 phút) hoặc bị lần đăng nhập khác thay. Gõ lại mật khẩu."
 	}
 	s.render(w, r, http.StatusOK, s.pages.login, view{Title: "Đăng nhập", Data: data})
 }
 
-// login là POST /login: đúng thì ghi cookie phiên và chuyển tới next, sai thì hiện lại form. Mỗi lần kiểm đếm một
-// lần vào siem_login_total theo kết quả.
+// login là POST /login: đúng thì ghi cookie phiên và chuyển tới next, sai thì hiện lại form. Người có mã hai lớp chỉ
+// nhận cookie của bước chờ và được chuyển tới trang hỏi mã; next đi cùng bước chờ. Mỗi lần kiểm đếm vào
+// siem_login_total theo kết quả; lần mật khẩu đúng còn chờ mã thì đếm ở bước mã.
 func (s *Site) login(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	if !s.readForm(w, r, maxForm, "Không đăng nhập được") {
 		return
@@ -48,13 +52,16 @@ func (s *Site) login(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)
 	defer cancel()
-	session, err := s.auth.Login(ctx, name, logging.Secret(r.PostForm.Get("password")), origin(w, r))
+	in, err := s.auth.Login(ctx, name, logging.Secret(r.PostForm.Get("password")), next, origin(w, r))
 	form := loginData{Next: next, Login: name}
 	throttled, isThrottled := errors.AsType[*auth.ThrottledError](err)
 	switch {
+	case err == nil && in.Pending != "":
+		s.setStep(w, in.Pending.Reveal(), int(auth.StepLifetime.Seconds()))
+		http.Redirect(w, r, "/login/code", http.StatusSeeOther)
 	case err == nil:
 		s.logins.WithLabelValues("ok").Inc()
-		s.setCookie(w, session.Token.Reveal(), int(auth.SessionLife.Seconds()))
+		s.setCookie(w, in.Session.Token.Reveal(), int(auth.SessionLife.Seconds()))
 		http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // G710: next đã qua safeNext (TestLogin_NextStaysInside_T49)
 	case errors.Is(err, auth.ErrDenied):
 		s.logins.WithLabelValues("denied").Inc()
@@ -134,6 +141,8 @@ func (s *Site) Refuse(w http.ResponseWriter, r *http.Request, who auth.Principal
 	case who.MustChangePassword:
 		// Đăng nhập lần đầu đi qua đây: tới thẳng chỗ làm được việc duy nhất họ làm được, thay vì một trang 403.
 		http.Redirect(w, r, "/me", http.StatusSeeOther)
+	case who.MustEnroll:
+		http.Redirect(w, r, "/me/totp", http.StatusSeeOther)
 	default:
 		s.render(w, r, http.StatusForbidden, s.pages.message,
 			view{Title: "Không được phép", Who: who, Data: "Vai trò của bạn không được làm việc này."})

@@ -205,9 +205,9 @@ func KeyPrincipal(user User, role Role, keyID uuid.UUID, keyName string, granted
 
 // selectKey trả chủ của một khoá còn dùng được cùng vai trò đang có lúc này, nên đổi vai trò, khoá người, thu hồi hay
 // hết hạn có hiệu lực ở yêu cầu kế tiếp. Người còn phải đổi mật khẩu đầu tiên chưa nhận tài khoản, nên khoá của họ
-// chưa dùng được. Cột thứ tư báo đã tới lúc ghi lại last_used_at.
+// chưa dùng được. Cột thứ tư báo đã tới lúc ghi lại last_used_at, cột cuối là chủ đã có mã hai lớp chưa.
 const selectKey = `SELECT k.key_id, k.name, k.permissions, k.last_used_at IS NULL OR k.last_used_at <= now() - $2::interval,
-    u.user_id, u.login, r.role_id, r.permissions, r.source_ids, r.builtin
+    u.user_id, u.login, r.role_id, r.permissions, r.source_ids, r.builtin, u.totp_secret IS NOT NULL
 FROM siem.api_keys k JOIN siem.users u ON u.user_id = k.owner_id JOIN siem.roles r ON r.role_id = u.role_id
 WHERE k.token_sha256 = $1 AND k.revoked_at IS NULL AND k.expires_at > now() AND u.disabled_at IS NULL
     AND NOT u.must_change_password`
@@ -251,13 +251,15 @@ func (a *Authenticator) lookupKey(ctx context.Context, sum []byte) (p Principal,
 		sources         []string
 		builtin, found  bool
 	)
-	_, err = pgx.ForEachRow(rows, []any{&keyID, &name, &granted, &stale, &user.ID, &user.Login, &roleID, &stored, &sources, &builtin},
+	_, err = pgx.ForEachRow(rows, []any{&keyID, &name, &granted, &stale, &user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &user.HasTOTP},
 		func() error { found = true; return nil })
 	if err != nil {
 		return Principal{}, false, fmt.Errorf("read the key: %w", err)
 	}
-	if !found {
+	role := newRole(roleID, stored, sources, builtin)
+	// Khoá của quản trị chưa có mã hai lớp bị từ chối như khoá lạ: không thì khoá là đường vòng qua lớp thứ hai.
+	if !found || (!user.HasTOTP && requiresSecondFactor(role)) {
 		return Principal{}, false, nil
 	}
-	return KeyPrincipal(user, newRole(roleID, stored, sources, builtin), keyID, name, granted), stale, nil
+	return KeyPrincipal(user, role, keyID, name, granted), stale, nil
 }

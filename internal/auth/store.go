@@ -62,6 +62,10 @@ type User struct {
 	// lúc mật khẩu đó thôi dùng được (zero khi không có hạn).
 	MustChangePassword bool
 	PasswordExpiresAt  time.Time
+	HasTOTP            bool // đã đăng ký mã hai lớp
+	// NoSecondFactor là người này, ở lượt này, chưa có lớp thứ hai nào: không có mã TOTP và phiên cũng không qua lớp
+	// hai ở nơi khác. Chỉ chỗ dựng Principal từ phiên hay khoá đặt; UserPrincipal dùng nó.
+	NoSecondFactor bool
 }
 
 // loginPattern chép đúng ràng buộc users_login_check, để tên sai bị từ chối trước khi bắt người ta gõ mật khẩu.
@@ -276,7 +280,7 @@ func (s *Store) User(ctx context.Context, login string) (User, error) {
 
 // selectUsers là phần chung của Users và User; scanUser đọc đúng thứ tự cột này. Không có password_hash.
 const selectUsers = `SELECT user_id, login, role_id, disabled_at IS NOT NULL, failed_logins, retry_at, created_at,
-    must_change_password, password_expires_at FROM siem.users`
+    must_change_password, password_expires_at, totp_secret IS NOT NULL FROM siem.users`
 
 // scanUser đọc một dòng của selectUsers.
 func scanUser(row pgx.CollectableRow) (User, error) {
@@ -284,7 +288,7 @@ func scanUser(row pgx.CollectableRow) (User, error) {
 		u              User
 		retry, expires *time.Time
 	)
-	if err := row.Scan(&u.ID, &u.Login, &u.Role, &u.Disabled, &u.FailedLogins, &retry, &u.CreatedAt, &u.MustChangePassword, &expires); err != nil {
+	if err := row.Scan(&u.ID, &u.Login, &u.Role, &u.Disabled, &u.FailedLogins, &retry, &u.CreatedAt, &u.MustChangePassword, &expires, &u.HasTOTP); err != nil {
 		return User{}, err
 	}
 	if retry != nil {
@@ -380,6 +384,33 @@ func (s *Store) SetDisabled(ctx context.Context, login string, disabled bool) (c
 	return changed && err == nil, err
 }
 
+// RemoveTOTP gỡ mã hai lớp của login, cho người mất điện thoại (siemctl user mfa-remove): xoá khoá, mã khôi phục, bước
+// chờ và mọi phiên. changed false là người đó không có mã. Quản trị sẽ bị ép đăng ký lại ở lần đăng nhập tới. Lỗi
+// ErrNotFound.
+func (s *Store) RemoveTOTP(ctx context.Context, login string) (changed bool, err error) {
+	err = s.transact(ctx, func(tx pgx.Tx) error {
+		var (
+			id       uuid.UUID
+			enrolled bool
+		)
+		row := tx.QueryRow(ctx, "SELECT user_id, totp_secret IS NOT NULL FROM siem.users WHERE login = $1 FOR UPDATE", login)
+		if err := row.Scan(&id, &enrolled); errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("user %q: %w", login, ErrNotFound)
+		} else if err != nil {
+			return fmt.Errorf("read user: %w", err)
+		}
+		if !enrolled {
+			return nil
+		}
+		changed = true
+		if err := dropSecondFactor(ctx, tx, id); err != nil {
+			return err
+		}
+		return endSessions(ctx, tx, login)
+	})
+	return changed && err == nil, err
+}
+
 // Unlock xoá số lần sai và thời gian chờ của login, cho biết có gì để xoá không. Lỗi ErrNotFound.
 func (s *Store) Unlock(ctx context.Context, login string) (changed bool, err error) {
 	err = s.transact(ctx, func(tx pgx.Tx) error {
@@ -432,11 +463,14 @@ func (s *Store) keepAnAdmin(ctx context.Context, change func(tx pgx.Tx) error) e
 	})
 }
 
-// endSessions xoá mọi phiên của login trong tx. Gọi SAU câu sửa dòng người: câu đó giữ khoá dòng, nên một lần đăng
-// nhập chạy cùng lúc hoặc đã COMMIT (và phiên của nó bị xoá ở đây), hoặc đang chờ rồi thấy tài khoản đã đổi.
+// endSessions xoá mọi phiên và bước chờ mã của login trong tx. Gọi SAU câu sửa dòng người: câu đó giữ khoá dòng, nên
+// một lần đăng nhập chạy cùng lúc hoặc đã COMMIT (và phiên của nó bị xoá ở đây), hoặc đang chờ rồi thấy tài khoản đã
+// đổi.
 func endSessions(ctx context.Context, tx pgx.Tx, login string) error {
-	_, err := tx.Exec(ctx, "DELETE FROM siem.sessions WHERE user_id = (SELECT user_id FROM siem.users WHERE login = $1)", login)
-	if err != nil {
+	var batch pgx.Batch
+	batch.Queue("DELETE FROM siem.sessions WHERE user_id = (SELECT user_id FROM siem.users WHERE login = $1)", login)
+	batch.Queue("DELETE FROM siem.login_steps WHERE user_id = (SELECT user_id FROM siem.users WHERE login = $1)", login)
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
 		return fmt.Errorf("end sessions: %w", err)
 	}
 	return nil

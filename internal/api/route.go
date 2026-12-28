@@ -21,10 +21,11 @@ type Route struct {
 	// Passive: trang tự hỏi lại theo đồng hồ, không phải người đang dùng. Phiên không được kéo dài vì nó, nên một màn
 	// hình bỏ quên vẫn hết hạn (LLD 07 mục 3.4). Chỉ cho đường GET.
 	Passive bool
-	// FirstPassword: người còn giữ mật khẩu đầu tiên do người khác đặt cũng mở được. Mặc định là không, nên đường thêm
-	// sau bị chặn mà không ai phải nhớ; chỉ trang đổi mật khẩu và đăng xuất bật nó (LLD 09 mục 3.10).
-	FirstPassword bool
-	Handler       func(http.ResponseWriter, *http.Request, auth.Principal)
+	// Setup: đường người chưa dựng xong tài khoản cũng mở được: còn giữ mật khẩu đầu tiên do người khác đặt, hay vai trò
+	// đòi mã hai lớp mà chưa đăng ký. Mặc định là không, nên đường thêm sau bị chặn mà không ai phải nhớ; chỉ "/me",
+	// đổi mật khẩu, đăng ký mã và đăng xuất bật nó (LLD 09 mục 3.10, LLD 10 mục 3.1).
+	Setup   bool
+	Handler func(http.ResponseWriter, *http.Request, auth.Principal)
 }
 
 // Gate là cách Mount hỏi ai đang gọi và trả lời khi họ không được vào. Mọi trường bắt buộc, trừ IdentifyPassive khi
@@ -48,7 +49,7 @@ type Gate struct {
 
 // Mount đăng ký routes lên một mux mới và trả nó. Mỗi đường được bọc: hỏi Identify, kiểm Perm, rồi mới gọi Handler.
 // Đây là chỗ duy nhất kiểm quyền, nên cũng là chỗ duy nhất biết ai bị từ chối việc gì. Người còn phải đổi mật khẩu đầu
-// tiên bị chặn ở mọi đường không khai FirstPassword, kể cả đường chỉ cần đăng nhập.
+// tiên hay đăng ký mã hai lớp bị chặn ở mọi đường không khai Setup, kể cả đường chỉ cần đăng nhập.
 // Mỗi đường còn có một mẫu không kèm phương thức để phương thức lạ ra 405, và mẫu "/" bắt mọi đường còn lại.
 //
 // Hai mẫu đó nằm ở một mux riêng (fallback), mux chính chỉ hỏi tới khi không mẫu có phương thức nào khớp. Chung một
@@ -147,11 +148,11 @@ func guard(gate Gate, route Route) http.Handler {
 		if res != nil {
 			res.actor = who.Actor
 		}
-		// Người còn mật khẩu đầu không có quyền nào, nhưng đường SignedIn thì quyền không chặn được họ. Không ghi kiểm toán:
-		// đó là bước bình thường của người mới, và họ chưa làm được gì.
-		first := err == nil && perm != auth.Public && who.MustChangePassword && !route.FirstPassword
-		if err != nil || first || !who.Allows(perm) {
-			if err == nil && !first && who.Known() {
+		// Người chưa dựng xong tài khoản không có quyền nào, nhưng đường SignedIn thì quyền không chặn được họ. Không ghi
+		// kiểm toán: đó là bước bình thường của người mới, và họ chưa làm được gì.
+		unfinished := err == nil && perm != auth.Public && (who.MustChangePassword || who.MustEnroll) && !route.Setup
+		if err != nil || unfinished || !who.Allows(perm) {
+			if err == nil && !unfinished && who.Known() {
 				gate.Denied(w, r, who, route)
 			}
 			gate.Refuse(w, r, who, err)

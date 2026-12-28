@@ -50,17 +50,22 @@ type fakeAuth struct {
 	listErr error
 	kept    []logging.Secret
 	changes []string
+	mfaFake
 }
 
-// Login cài web.Auth.
-func (f *fakeAuth) Login(_ context.Context, login string, password logging.Secret, _ auth.Origin) (auth.Session, error) {
+// Login cài web.Auth: phiên "token-moi", hay một bước chờ mã khi bài đặt pending.
+func (f *fakeAuth) Login(_ context.Context, login string, password logging.Secret, next string, _ auth.Origin) (auth.SignIn, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.logins = append(f.logins, login+"/"+password.Reveal())
+	f.nexts = append(f.nexts, next)
 	if f.err != nil {
-		return auth.Session{}, f.err
+		return auth.SignIn{}, f.err
 	}
-	return auth.Session{Token: "token-moi", Expires: time.Now().Add(auth.SessionLife)}, nil
+	if f.pending != "" {
+		return auth.SignIn{Pending: f.pending}, nil
+	}
+	return auth.SignIn{Session: auth.Session{Token: "token-moi", Expires: time.Now().Add(auth.SessionLife)}}, nil
 }
 
 // Session cài web.Auth.

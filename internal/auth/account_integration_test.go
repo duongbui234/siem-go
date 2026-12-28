@@ -50,10 +50,10 @@ func TestAccount_ChangePassword(t *testing.T) {
 	if got := w.who(t, fresh.Token); got.Actor != "truc-1" {
 		t.Errorf("token mới là %q", got.Actor)
 	}
-	if _, err := w.authn.Login(ctx, "truc-1", password, originFrom(1)); !errors.Is(err, auth.ErrDenied) {
+	if _, err := w.authn.Login(ctx, "truc-1", password, "", originFrom(1)); !errors.Is(err, auth.ErrDenied) {
 		t.Errorf("mật khẩu cũ: %v", err)
 	}
-	if _, err := w.authn.Login(ctx, "truc-1", newPassword, originFrom(2)); err != nil {
+	if _, err := w.authn.Login(ctx, "truc-1", newPassword, "", originFrom(2)); err != nil {
 		t.Errorf("mật khẩu mới: %v", err)
 	}
 	if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE action = 'user.password' AND result = 'ok' AND actor = 'truc-1' AND object = 'truc-1'"); n != 1 {
@@ -150,10 +150,11 @@ func TestAccount_UserAgentClipped(t *testing.T) {
 	w := newWorld(t)
 	from := origin()
 	from.UserAgent = "a\x00" + strings.Repeat("ộ", 100) // "ộ" 3 byte: byte thứ 256 nằm giữa một chữ
-	s, err := w.authn.Login(t.Context(), "truc-1", password, from)
+	in, err := w.authn.Login(t.Context(), "truc-1", password, "", from)
 	if err != nil {
 		t.Fatalf("Login: %v", err)
 	}
+	s := in.Session
 	list, err := w.authn.Sessions(t.Context(), s.Token, w.who(t, s.Token))
 	if err != nil || len(list) != 1 {
 		t.Fatalf("Sessions = %v, %v", list, err)

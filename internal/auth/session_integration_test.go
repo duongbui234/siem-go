@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
@@ -30,6 +32,16 @@ import (
 
 // password là mật khẩu của người trong các bài này.
 const password logging.Secret = "mot cau khac cung dai" //nolint:gosec // G101: mật khẩu bịa của bài thử
+
+// installKey là khoá bản cài của các bài này: 32 byte 0xab.
+func installKey(t *testing.T) secretbox.Key {
+	t.Helper()
+	key, err := secretbox.ParseKey(logging.Secret(strings.Repeat("ab", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
 
 // world là một database đã migrate, có người truc-1 (analyst) và một Authenticator chạy bằng siem_api.
 type world struct {
@@ -56,7 +68,7 @@ func newWorld(t *testing.T) world {
 	}
 	t.Cleanup(api.Close)
 	folder := audit.NewFolder(audit.Writer(api), slog.New(slog.DiscardHandler))
-	return world{store: store, admin: admin, api: api, authn: auth.NewAuthenticator(api, folder)}
+	return world{store: store, admin: admin, api: api, authn: auth.NewAuthenticator(api, folder, installKey(t))}
 }
 
 // origin là nơi đến của các yêu cầu trong bài.
@@ -74,11 +86,11 @@ func originFrom(i int) auth.Origin {
 // login đăng nhập truc-1 và dừng bài nếu không được.
 func (w world) login(t *testing.T) auth.Session {
 	t.Helper()
-	s, err := w.authn.Login(t.Context(), "truc-1", password, origin())
+	in, err := w.authn.Login(t.Context(), "truc-1", password, "", origin())
 	if err != nil {
 		t.Fatalf("đăng nhập: %v", err)
 	}
-	return s
+	return in.Session
 }
 
 // who trả người của token, dừng bài khi không hỏi được.
@@ -136,12 +148,12 @@ func TestSession_LoginAndLogout(t *testing.T) {
 		"tên không hợp lệ": {"truc 1'; --", password},
 		"mật khẩu rỗng":    {"truc-1", ""},
 	} {
-		if _, err := w.authn.Login(ctx, tt.login, tt.password, origin()); !errors.Is(err, auth.ErrDenied) {
+		if _, err := w.authn.Login(ctx, tt.login, tt.password, "", origin()); !errors.Is(err, auth.ErrDenied) {
 			t.Errorf("%s: %v, muốn ErrDenied", name, err)
 		}
 		w.unlock(t)
 	}
-	if _, err := w.authn.Login(ctx, "  Truc-1 ", password, origin()); err != nil {
+	if _, err := w.authn.Login(ctx, "  Truc-1 ", password, "", origin()); err != nil {
 		t.Errorf("tên viết hoa và có khoảng trắng: %v", err)
 	}
 
@@ -341,14 +353,17 @@ func TestSession_AccountChanges_INV09(t *testing.T) {
 	}
 }
 
-// TestLogin_HashChangedDuringLogin: mật khẩu bị đổi, hay người bị khoá, đúng giữa lúc đang đăng nhập thì không vào
-// được: bước tạo phiên kiểm lại trong cùng giao dịch.
+// TestLogin_HashChangedDuringLogin: mật khẩu bị đổi, người bị khoá, hay mã hai lớp vừa được bật ở cửa sổ khác, đúng
+// giữa lúc đang đăng nhập thì không vào được: bước tạo phiên kiểm lại trong cùng giao dịch.
 func TestLogin_HashChangedDuringLogin(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	for name, change := range map[string]func(world) error{
 		"đổi mật khẩu": func(w world) error { return w.store.SetPassword(ctx, "truc-1", fakeHash) },
 		"khoá":         func(w world) error { return second(w.store.SetDisabled(ctx, "truc-1", true)) },
+		"bật mã hai lớp": func(w world) error {
+			return second(w.admin.Exec(ctx, "UPDATE siem.users SET totp_secret = '\\x00' WHERE login = 'truc-1'"))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -358,7 +373,7 @@ func TestLogin_HashChangedDuringLogin(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			if _, err := w.authn.Login(ctx, "truc-1", password, origin()); !errors.Is(err, auth.ErrDenied) {
+			if _, err := w.authn.Login(ctx, "truc-1", password, "", origin()); !errors.Is(err, auth.ErrDenied) {
 				t.Errorf("Login = %v, muốn ErrDenied", err)
 			}
 			if n := w.count(t, "SELECT (SELECT count(*) FROM siem.sessions) + (SELECT count(*) FROM siem.audit_log WHERE result = 'ok')"); n != 0 {
@@ -397,7 +412,7 @@ func TestLogin_ParallelGuesses_T50(t *testing.T) {
 		wg.Go(func() {
 			<-start
 			guess := logging.Secret(fmt.Sprintf("doan sai lan thu %d", i))
-			if _, err := w.authn.Login(t.Context(), "truc-1", guess, originFrom(i)); !errors.Is(err, auth.ErrDenied) {
+			if _, err := w.authn.Login(t.Context(), "truc-1", guess, "", originFrom(i)); !errors.Is(err, auth.ErrDenied) {
 				t.Errorf("lần %d: %v", i, err)
 			}
 		})
@@ -418,7 +433,7 @@ func TestLogin_ParallelGuesses_T50(t *testing.T) {
 	if _, err := w.admin.Exec(t.Context(), "UPDATE siem.users SET retry_at = now() + interval '1 minute' WHERE login = 'truc-1'"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.authn.Login(t.Context(), "truc-1", password, origin()); !errors.Is(err, auth.ErrDenied) {
+	if _, err := w.authn.Login(t.Context(), "truc-1", password, "", origin()); !errors.Is(err, auth.ErrDenied) {
 		t.Errorf("đúng mật khẩu lúc đang phải chờ: %v", err)
 	}
 }
@@ -472,7 +487,7 @@ func TestLogin_HashFlood_T50(t *testing.T) {
 	for i := range 200 {
 		wg.Go(func() {
 			<-start
-			_, err := w.authn.Login(t.Context(), fmt.Sprintf("ke-la-%d", i), password, originFrom(i))
+			_, err := w.authn.Login(t.Context(), fmt.Sprintf("ke-la-%d", i), password, "", originFrom(i))
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -507,7 +522,7 @@ func TestLogin_Spray_T50(t *testing.T) {
 
 	var denied, throttled int
 	for i := range 100 {
-		_, err := w.authn.Login(ctx, fmt.Sprintf("go-nham-%d", i), password, origin())
+		_, err := w.authn.Login(ctx, fmt.Sprintf("go-nham-%d", i), password, "", origin())
 		wait, isThrottled := errors.AsType[*auth.ThrottledError](err)
 		switch {
 		case errors.Is(err, auth.ErrDenied):
@@ -526,10 +541,10 @@ func TestLogin_Spray_T50(t *testing.T) {
 		t.Errorf("được kiểm %d, phải chờ %d; muốn khoảng 20 và 80", denied, throttled)
 	}
 	// Đúng mật khẩu từ địa chỉ đang phải chờ cũng phải chờ; từ địa chỉ khác thì vào.
-	if _, err := w.authn.Login(ctx, "truc-1", password, origin()); err == nil {
+	if _, err := w.authn.Login(ctx, "truc-1", password, "", origin()); err == nil {
 		t.Error("đăng nhập được từ địa chỉ đang phải chờ")
 	}
-	if _, err := w.authn.Login(ctx, "truc-1", password, originFrom(1)); err != nil {
+	if _, err := w.authn.Login(ctx, "truc-1", password, "", originFrom(1)); err != nil {
 		t.Errorf("từ địa chỉ khác: %v", err)
 	}
 	if n := w.count(t, "SELECT count(*) FROM siem.audit_log WHERE actor LIKE 'go-nham%' OR object LIKE 'go-nham%' OR detail LIKE '%go-nham%'"); n != 0 {
@@ -552,7 +567,7 @@ func TestLogin_SameAnswer_T50(t *testing.T) {
 	timed := func(login string, from auth.Origin) time.Duration {
 		runtime.GC() // lần nào cũng bắt đầu từ cùng một heap
 		start := time.Now()
-		_, err := w.authn.Login(ctx, login, "mot cau sai nhung du dai", from)
+		_, err := w.authn.Login(ctx, login, "mot cau sai nhung du dai", "", from)
 		took := time.Since(start)
 		if !errors.Is(err, auth.ErrDenied) {
 			t.Fatalf("%s: %v", login, err)
@@ -590,7 +605,7 @@ func TestLogin_SameAnswer_T50(t *testing.T) {
 
 	// Đang phải chờ: cùng lỗi.
 	for i := range 6 {
-		if _, err := w.authn.Login(ctx, "truc-1", "mot cau sai nhung du dai", originFrom(2000+i)); !errors.Is(err, auth.ErrDenied) {
+		if _, err := w.authn.Login(ctx, "truc-1", "mot cau sai nhung du dai", "", originFrom(2000+i)); !errors.Is(err, auth.ErrDenied) {
 			t.Fatalf("lần %d: %v", i, err)
 		}
 	}
@@ -602,7 +617,7 @@ func TestLogin_SameAnswer_T50(t *testing.T) {
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("sau sáu lần sai phải có mốc chờ: %v, sửa %d dòng", err, tag.RowsAffected())
 	}
-	if _, err := w.authn.Login(ctx, "truc-1", password, originFrom(3000)); !errors.Is(err, auth.ErrDenied) {
+	if _, err := w.authn.Login(ctx, "truc-1", password, "", originFrom(3000)); !errors.Is(err, auth.ErrDenied) {
 		t.Errorf("đang phải chờ: %v", err)
 	}
 	// Dòng kiểm toán của một tên có thật mang tên đó.

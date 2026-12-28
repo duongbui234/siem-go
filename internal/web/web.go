@@ -45,8 +45,18 @@ const (
 
 // Auth là phần đăng nhập mà trang cần. *auth.Authenticator cài nó; bài thử của trang dùng bản giả.
 type Auth interface {
-	// Login kiểm mật khẩu và tạo phiên; lỗi như auth.Authenticator.Login.
-	Login(ctx context.Context, login string, password logging.Secret, from auth.Origin) (auth.Session, error)
+	// Login kiểm mật khẩu, rồi tạo phiên hay một bước chờ mã; lỗi như auth.Authenticator.Login.
+	Login(ctx context.Context, login string, password logging.Secret, next string, from auth.Origin) (auth.SignIn, error)
+	// CompleteLogin kiểm mã cho bước chờ step và tạo phiên; lỗi như auth.Authenticator.CompleteLogin.
+	CompleteLogin(ctx context.Context, step, code logging.Secret, from auth.Origin) (auth.CodeLogin, error)
+	// BeginEnrolment sinh khoá mã hai lớp cho by; ResumeEnrolment mở lại đúng khoá đó từ ô niêm. Không chạm database.
+	BeginEnrolment(by auth.Principal) (auth.Enrolment, error)
+	ResumeEnrolment(by auth.Principal, sealed string) (auth.Enrolment, error)
+	// Enrol gắn khoá vào tài khoản của by, trả phiên mới và mã khôi phục; lỗi như auth.Authenticator.Enrol, và lỗi không
+	// biết đã ghi chưa đi kèm mã.
+	Enrol(ctx context.Context, by auth.Principal, sealed string, password, code logging.Secret, from auth.Origin) (auth.Session, []logging.Secret, error)
+	// RemoveTOTP gỡ mã hai lớp của by và trả phiên mới; lỗi như auth.Authenticator.RemoveTOTP.
+	RemoveTOTP(ctx context.Context, by auth.Principal, password, code logging.Secret, from auth.Origin) (auth.Session, error)
 	// Session trả người của token; Principal zero là không có phiên, lỗi là không hỏi được.
 	Session(ctx context.Context, token logging.Secret) (auth.Principal, error)
 	// Peek như Session nhưng không tính là người đang dùng: cho việc trang tự hỏi lại.
@@ -183,6 +193,7 @@ type Site struct {
 	healthDesk Health
 	log        *slog.Logger
 	cookie     string // tên cookie phiên
+	step       string // tên cookie của bước chờ mã hai lớp
 	logins     *prometheus.CounterVec
 	pages      pages
 	assets     map[string]asset // tên tệp dưới /static/
@@ -228,7 +239,7 @@ func New(cfg Config) (*Site, error) {
 	return &Site{
 		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, audits: cfg.History, chain: cfg.Chain, people: cfg.People, channels: cfg.Channels,
 		searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, healthDesk: cfg.Health, log: cfg.Log,
-		cookie: cookieName(cfg.InstallID), logins: logins, pages: p, assets: a,
+		cookie: cookieName(cfg.InstallID), step: stepCookieName(cfg.InstallID), logins: logins, pages: p, assets: a,
 	}, nil
 }
 
@@ -236,13 +247,19 @@ func New(cfg Config) (*Site, error) {
 // 8086 và bản cài hằng ngày ở 8087 cùng là localhost, chung tên thì đăng nhập bên này là văng bên kia.
 func cookieName(install uuid.UUID) string { return "siem_session_" + install.String()[:8] }
 
+// stepCookieName trả tên cookie của bước chờ mã, tách theo bản cài cùng lý do như cookieName. Tên riêng để một token
+// bước chờ không bao giờ bị đọc như token phiên.
+func stepCookieName(install uuid.UUID) string { return "siem_step_" + install.String()[:8] }
+
 // Routes cài api.Web: bảng đường của các trang (LLD 07 mục 3.7).
 func (s *Site) Routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /{$}", Perm: auth.SignedIn, Handler: s.home},
 		{Pattern: "GET /login", Perm: auth.Public, Handler: s.loginForm},
 		{Pattern: "POST /login", Perm: auth.Public, Action: "auth.login", Handler: s.login},
-		{Pattern: "POST /logout", Perm: auth.SignedIn, Action: "auth.logout", FirstPassword: true, Handler: s.logout},
+		{Pattern: "GET /login/code", Perm: auth.Public, Handler: s.codeForm},
+		{Pattern: "POST /login/code", Perm: auth.Public, Action: auth.ActionCode, Handler: s.loginCode},
+		{Pattern: "POST /logout", Perm: auth.SignedIn, Action: "auth.logout", Setup: true, Handler: s.logout},
 		{Pattern: "GET /alerts", Perm: auth.AlertsRead, Handler: s.alertList},
 		{Pattern: "GET /alerts/rows", Perm: auth.AlertsRead, Passive: true, Handler: s.alertRows},
 		{Pattern: "GET /alerts/{id}", Perm: auth.AlertsRead, Handler: s.alertPage},
@@ -293,8 +310,11 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /admin/channels/{name}/disable", Perm: auth.NotifyWrite, Action: ActionChannelUpdate, Handler: s.disableChannel},
 		{Pattern: "POST /admin/channels/{name}/test", Perm: auth.NotifyWrite, Action: ActionChannelTest, Handler: s.testChannel},
 		{Pattern: "GET /audit", Perm: auth.AuditRead, Handler: s.auditPage},
-		{Pattern: "GET /me", Perm: auth.SignedIn, FirstPassword: true, Handler: s.me},
-		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, FirstPassword: true, Handler: s.changePassword},
+		{Pattern: "GET /me", Perm: auth.SignedIn, Setup: true, Handler: s.me},
+		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, Setup: true, Handler: s.changePassword},
+		{Pattern: "GET /me/totp", Perm: auth.SignedIn, Setup: true, Handler: s.totpPage},
+		{Pattern: "POST /me/totp", Perm: auth.SignedIn, Action: auth.ActionEnrolTOTP, Setup: true, Handler: s.enrolTOTP},
+		{Pattern: "POST /me/totp/remove", Perm: auth.SignedIn, Action: auth.ActionRemoveTOTP, Handler: s.removeTOTP},
 		{Pattern: "POST /me/sessions/close", Perm: auth.SignedIn, Action: auth.ActionCloseSessions, Handler: s.closeSessions},
 		{Pattern: "POST /me/keys", Perm: auth.APIKeysOwn, Action: auth.ActionKeyCreate, Handler: s.createKey},
 		{Pattern: "POST /me/keys/{name}/revoke", Perm: auth.APIKeysOwn, Action: auth.ActionKeyRevoke, Handler: s.revokeOwnKey},
@@ -339,11 +359,22 @@ func (s *Site) Check(ctx context.Context) error {
 	return nil
 }
 
-// setCookie ghi cookie phiên. maxAge âm là bỏ cookie. Không đặt Secure vì api chưa có TLS và chỉ nghe loopback.
-// SameSite=Lax chặn cookie đi theo form của trang khác; phần "cùng trang mà khác cổng" do CrossOriginProtection chặn.
+// setCookie ghi cookie phiên; maxAge âm là bỏ cookie.
 func (s *Site) setCookie(w http.ResponseWriter, value string, maxAge int) {
+	writeCookie(w, s.cookie, value, maxAge)
+}
+
+// setStep ghi cookie của bước chờ mã; maxAge âm là bỏ cookie.
+func (s *Site) setStep(w http.ResponseWriter, value string, maxAge int) {
+	writeCookie(w, s.step, value, maxAge)
+}
+
+// writeCookie là chỗ duy nhất ghi cookie, nên mọi cookie cùng một bộ thuộc tính. Không đặt Secure vì api chưa có TLS và
+// chỉ nghe loopback. SameSite=Lax chặn cookie đi theo form của trang khác; phần "cùng trang mà khác cổng" do
+// CrossOriginProtection chặn.
+func writeCookie(w http.ResponseWriter, name, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: chưa có TLS; api chỉ nghe loopback (T-25)
-		Name: s.cookie, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Name: name, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
 }
 

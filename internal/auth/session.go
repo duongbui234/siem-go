@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 )
 
 // Đăng nhập và phiên (LLD 07 mục 3.4). Phiên nằm trong PostgreSQL chứ không trong một token tự ký: khoá người hay đổi
@@ -41,6 +41,9 @@ var (
 	ErrDenied = errors.New("login refused")
 	// ErrBusy là đang có quá nhiều mật khẩu phải kiểm. Thử lại sau là được.
 	ErrBusy = errors.New("too many logins are being checked")
+	// ErrClockSkew là mã hai lớp của một bước đã qua: giờ của điện thoại và máy chủ lệch nhau. Nó bọc ErrDenied, nên
+	// vẫn được tính là một lần đoán sai.
+	ErrClockSkew = fmt.Errorf("%w: the code is from an earlier time", ErrDenied)
 )
 
 // ThrottledError là địa chỉ gửi đã đăng nhập hỏng quá nhiều lần; thử lại sau Wait. Lần này chưa được kiểm gì cả, nên
@@ -83,17 +86,20 @@ type Authenticator struct {
 	// dummy là băm của một chuỗi không ai biết. Tên không có thật vẫn được so với nó, nên giờ trả lời không lộ tên
 	// nào có thật.
 	dummy       PasswordHash
-	afterVerify func() // chỉ bài thử đặt
+	key         secretbox.Key    // khoá bản cài: niêm khoá TOTP trước khi cất
+	now         func() time.Time // giờ của mã TOTP; bài thử thay. Hạn của phiên và bước chờ theo giờ PostgreSQL
+	afterVerify func()           // chỉ bài thử đặt
 }
 
-// NewAuthenticator trả Authenticator trên db, ghi lần bị từ chối vào denials (bắt buộc). Tốn một phép băm (khoảng
-// 20 ms) để dựng băm giả.
-func NewAuthenticator(db DB, denials Denials) *Authenticator {
+// NewAuthenticator trả Authenticator trên db, ghi lần bị từ chối vào denials (bắt buộc). key là khoá bản cài: khoá
+// TOTP của mỗi người được niêm bằng nó, nên mọi bản api dùng chung một khoá mới đọc được của nhau. Tốn một phép băm
+// (khoảng 20 ms) để dựng băm giả.
+func NewAuthenticator(db DB, denials Denials, key secretbox.Key) *Authenticator {
 	secret := make([]byte, tokenBytes)
 	_, _ = rand.Read(secret) // không bao giờ lỗi
 	return &Authenticator{
 		db: db, denials: denials, addresses: NewAddressLimiter(),
-		slots: make(chan struct{}, hashSlots), wait: hashWait, dummy: newHash(secret),
+		slots: make(chan struct{}, hashSlots), wait: hashWait, dummy: newHash(secret), key: key, now: time.Now,
 	}
 }
 
@@ -112,27 +118,32 @@ const reserveAttempt = `WITH attempt AS (
             THEN now() + least(interval '1 second' * 2 ^ least(failed_logins + 1 - 5, 6), interval '60 seconds') END
     WHERE login = $1 AND disabled_at IS NULL AND (retry_at IS NULL OR retry_at <= now())
         AND (password_expires_at IS NULL OR password_expires_at > now())
-    RETURNING user_id, password_hash)
+    RETURNING user_id, password_hash, totp_secret IS NOT NULL AS has_totp)
 SELECT EXISTS (SELECT 1 FROM siem.users WHERE login = $1), attempt.user_id, attempt.password_hash,
-    pg_logical_emit_message(true, 'siem.login', '')::text
+    coalesce(attempt.has_totp, false), pg_logical_emit_message(true, 'siem.login', '')::text
 FROM (SELECT 1) AS one LEFT JOIN attempt ON true`
 
-// Login kiểm mật khẩu của login rồi tạo một phiên. Phiên cùng dòng kiểm toán "auth.login" được ghi trong một giao
-// dịch, nên không có phiên nào không để lại dấu.
+// Login kiểm mật khẩu của login. Người không có mã hai lớp được một phiên ngay; phiên cùng dòng kiểm toán "auth.login"
+// được ghi trong một giao dịch, nên không có phiên nào không để lại dấu. Người có mã chỉ được một bước chờ
+// (SignIn.Pending), để gửi mã cho CompleteLogin; next là đường sẽ quay lại sau đó, giữ cùng bước chờ.
 //
 // Lỗi: ErrDenied, ErrBusy, *ThrottledError, pgdb.ErrCommitUnknown (không biết phiên đã được tạo chưa; người gọi đăng
 // nhập lại), hay lỗi của PostgreSQL. Chặn tới khi xong hay ctx huỷ.
-func (a *Authenticator) Login(ctx context.Context, login string, password logging.Secret, from Origin) (Session, error) {
+func (a *Authenticator) Login(ctx context.Context, login string, password logging.Secret, next string, from Origin) (SignIn, error) {
 	login = NormaliseLogin(login)
-	var s Session
+	var in SignIn
 	err := a.withPassword(ctx, "auth.login", login, password, from, func(account reserved) (err error) {
-		s, err = a.create(ctx, login, account.id, account.hash, from)
+		if account.totp {
+			in.Pending, err = a.pend(ctx, account, next)
+			return err
+		}
+		in.Session, err = a.create(ctx, login, account.id, account.hash, from)
 		return err
 	})
 	if err != nil {
-		return Session{}, err
+		return SignIn{}, err
 	}
-	return s, nil
+	return in, nil
 }
 
 // withPassword là chỗ duy nhất một mật khẩu gõ vào được so với tài khoản: đăng nhập và đổi mật khẩu đi cùng đường,
@@ -194,6 +205,7 @@ type reserved struct {
 	exists bool         // có người mang tên này, dù đang được thử hay không
 	id     string       // rỗng cùng với hash
 	hash   PasswordHash // rỗng: không có tài khoản nào đang thử được
+	totp   bool         // đã đăng ký mã hai lớp
 }
 
 // reserve chạy reserveAttempt. Tên không hợp lệ không tới PostgreSQL: không ai mang nó được, và luật đặt tên không bí
@@ -211,7 +223,7 @@ func (a *Authenticator) reserve(ctx context.Context, login string) (reserved, er
 		id, stored *string // stored NULL: người không có mật khẩu (chỉ vào bằng OIDC, đợt sau)
 		lsn        string  // vị trí của bản ghi WAL; chỉ cần nó đã được viết
 	)
-	_, err = pgx.ForEachRow(rows, []any{&out.exists, &id, &stored, &lsn}, func() error { return nil })
+	_, err = pgx.ForEachRow(rows, []any{&out.exists, &id, &stored, &out.totp, &lsn}, func() error { return nil })
 	if err != nil {
 		return reserved{}, fmt.Errorf("count the login attempt: %w", err)
 	}
@@ -233,14 +245,15 @@ func (a *Authenticator) denied(ctx context.Context, action, login string, exists
 	})
 }
 
-// create tạo phiên cho người id, sau khi mật khẩu đã khớp với hash. Câu đầu của giao dịch xoá số lần sai CHỈ khi băm
-// vẫn y nguyên và người chưa bị khoá; nó giữ khoá dòng tới COMMIT, nên đổi mật khẩu hay khoá chạy cùng lúc không chen
-// vào giữa.
+// create tạo phiên cho người id không có mã hai lớp, sau khi mật khẩu đã khớp với hash. Câu đầu của giao dịch xoá số
+// lần sai CHỈ khi băm vẫn y nguyên, người chưa bị khoá và vẫn chưa có mã; nó giữ khoá dòng tới COMMIT, nên đổi mật
+// khẩu, khoá hay đăng ký mã chạy cùng lúc không chen vào giữa.
 func (a *Authenticator) create(ctx context.Context, login, id string, hash PasswordHash, from Origin) (Session, error) {
 	var s Session
 	err := audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
 		tag, err := tx.Exec(ctx,
-			"UPDATE siem.users SET failed_logins = 0, retry_at = NULL WHERE user_id = $1 AND password_hash = $2 AND disabled_at IS NULL",
+			`UPDATE siem.users SET failed_logins = 0, retry_at = NULL
+			WHERE user_id = $1 AND password_hash = $2 AND disabled_at IS NULL AND totp_secret IS NULL`,
 			id, string(hash))
 		if err != nil {
 			return audit.Entry{}, fmt.Errorf("reset the login count: %w", err)
@@ -249,12 +262,8 @@ func (a *Authenticator) create(ctx context.Context, login, id string, hash Passw
 			return audit.Entry{}, ErrDenied
 		}
 		var batch pgx.Batch
-		batch.Queue("DELETE FROM siem.sessions WHERE user_id = $1 AND (expires_at <= now() OR last_seen_at <= now() - $2::interval)",
-			id, SessionIdle)
-		batch.Queue(`DELETE FROM siem.sessions WHERE token_sha256 IN
-(SELECT token_sha256 FROM siem.sessions WHERE user_id = $1 ORDER BY created_at DESC, token_sha256 OFFSET $2)`,
-			id, MaxSessions-1)
-		s, err = addSession(ctx, tx, &batch, id, from)
+		pruneSessions(&batch, id)
+		s, err = addSession(ctx, tx, &batch, id, from, noFactor)
 		if err != nil {
 			return audit.Entry{}, err
 		}
@@ -269,21 +278,45 @@ func (a *Authenticator) create(ctx context.Context, login, id string, hash Passw
 	return s, nil
 }
 
+// pruneSessions thêm vào batch các câu dọn phiên của người id trước khi tạo phiên mới: phiên hết hạn, rồi phiên cũ
+// nhất nếu đã đủ MaxSessions.
+func pruneSessions(batch *pgx.Batch, id string) {
+	batch.Queue("DELETE FROM siem.sessions WHERE user_id = $1 AND (expires_at <= now() OR last_seen_at <= now() - $2::interval)",
+		id, SessionIdle)
+	batch.Queue(`DELETE FROM siem.sessions WHERE token_sha256 IN
+(SELECT token_sha256 FROM siem.sessions WHERE user_id = $1 ORDER BY created_at DESC, token_sha256 OFFSET $2)`,
+		id, MaxSessions-1)
+}
+
+// factor nói phiên mới đã qua lớp thứ hai chưa, để ghi cột mfa_at.
+type factor struct {
+	passed bool
+	at     time.Time // lúc đã qua; zero với passed là ngay bây giờ, theo giờ PostgreSQL
+}
+
+var (
+	noFactor  = factor{}
+	passedNow = factor{passed: true}
+)
+
 // addSession thêm câu tạo một phiên mới cho người id vào cuối batch, gửi cả batch trong tx và trả phiên đó. Gộp vào
 // batch để việc dọn phiên cũ và phiên mới đi trong một vòng mạng. Token sinh ở đây, 256 bit ngẫu nhiên; bảng chỉ
 // nhận SHA-256 của nó.
-func addSession(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, id string, from Origin) (Session, error) {
-	raw := make([]byte, tokenBytes)
-	_, _ = rand.Read(raw) // không bao giờ lỗi
-	s := Session{Token: logging.Secret(base64.RawURLEncoding.EncodeToString(raw))}
+func addSession(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, id string, from Origin, second factor) (Session, error) {
+	s := Session{Token: newSecret()}
 	sum := sha256.Sum256([]byte(s.Token))
+	var at *time.Time
+	if !second.at.IsZero() {
+		at = &second.at
+	}
 	var ip *netip.Addr
 	if addr := from.ClientIP.Unmap().WithZone(""); addr.IsValid() {
 		ip = &addr
 	}
-	batch.Queue(`INSERT INTO siem.sessions (token_sha256, user_id, expires_at, client_ip, user_agent)
-VALUES ($1, $2, now() + $3::interval, $4, $5) RETURNING expires_at`,
-		sum[:], id, SessionLife, ip, clipUserAgent(from.UserAgent)).
+	batch.Queue(`INSERT INTO siem.sessions (token_sha256, user_id, expires_at, client_ip, user_agent, mfa_at)
+VALUES ($1, $2, now() + $3::interval, $4, $5, CASE WHEN $6::boolean THEN coalesce($7::timestamptz, now()) END)
+RETURNING expires_at`,
+		sum[:], id, SessionLife, ip, clipUserAgent(from.UserAgent), second.passed, at).
 		QueryRow(func(row pgx.Row) error { return row.Scan(&s.Expires) })
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 		return Session{}, fmt.Errorf("create the session: %w", err)
@@ -304,12 +337,14 @@ func clipUserAgent(agent string) string {
 // selectSession trả người của một phiên còn dùng được, cùng vai trò đang có lúc này, nên đổi vai trò hay khoá người
 // có hiệu lực ngay (INV-09). Cột báo đã tới lúc ghi lại last_seen_at, rồi múi giờ của bản cài. Múi giờ lấy bằng câu con
 // chứ không JOIN: bảng siem.install trống thì người vẫn vào được, chỉ thấy giờ UTC. Phiên mở bằng mật khẩu đầu chết
-// cùng hạn của mật khẩu đó.
+// cùng hạn của mật khẩu đó. Người có mã hai lớp chỉ dùng được phiên đã qua lớp đó (mfa_at).
 const selectSession = `SELECT u.user_id, u.login, r.role_id, r.permissions, r.source_ids, r.builtin,
-    s.last_seen_at <= now() - $3::interval, coalesce((SELECT time_zone FROM siem.install), ''), u.must_change_password
+    s.last_seen_at <= now() - $3::interval, coalesce((SELECT time_zone FROM siem.install), ''), u.must_change_password,
+    u.totp_secret IS NOT NULL, s.mfa_at
 FROM siem.sessions s JOIN siem.users u USING (user_id) JOIN siem.roles r USING (role_id)
 WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - $2::interval AND u.disabled_at IS NULL
-    AND (u.password_expires_at IS NULL OR u.password_expires_at > now())`
+    AND (u.password_expires_at IS NULL OR u.password_expires_at > now())
+    AND (u.totp_secret IS NULL OR s.mfa_at IS NOT NULL)`
 
 // Session trả người của token. Token không có, hết hạn hay của người bị khoá: Principal zero và lỗi nil. Lỗi khác nil
 // là không hỏi được, KHÔNG phải "chưa đăng nhập": người gọi không được bỏ cookie vì nó. Gọi ở mỗi yêu cầu do người
@@ -345,8 +380,9 @@ func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, st
 		roleID, zone    string
 		stored, sources []string
 		builtin, found  bool
+		mfaAt           *time.Time
 	)
-	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale, &zone, &user.MustChangePassword},
+	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale, &zone, &user.MustChangePassword, &user.HasTOTP, &mfaAt},
 		func() error { found = true; return nil })
 	if err != nil {
 		return Principal{}, false, fmt.Errorf("read the session: %w", err)
@@ -354,8 +390,12 @@ func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, st
 	if !found {
 		return Principal{}, false, nil
 	}
+	user.NoSecondFactor = !user.HasTOTP && mfaAt == nil
 	p = UserPrincipal(user, newRole(roleID, stored, sources, builtin))
 	p.TimeZone = zone
+	if mfaAt != nil {
+		p.mfaAt = *mfaAt
+	}
 	return p, stale, nil
 }
 

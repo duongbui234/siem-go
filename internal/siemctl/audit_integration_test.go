@@ -54,7 +54,7 @@ var commandKinds = map[string]string{
 	"smoke": writesIn, "smoke setup": writes, "smoke status": reads,
 	"role create": writes, "role update": writes, "role list": reads,
 	"user create": writes, "user password": writes, "user role": writes, "user disable": writes, "user enable": writes,
-	"user unlock": writes, "user list": reads,
+	"user unlock": writes, "user mfa-remove": writes, "user list": reads,
 	"apikey create": writes, "apikey revoke": writes, "apikey list": reads,
 	"audit list": reads, "audit verify": reads,
 	"install timezone": writes,
@@ -69,7 +69,7 @@ func usageCommands(t *testing.T) []string {
 	if err == nil {
 		t.Fatal("siemctl không đối số phải in hướng dẫn")
 	}
-	brackets, word := regexp.MustCompile(`\[[^\]]*\]|<[^>]*>`), regexp.MustCompile(`^[a-z]+(\|[a-z]+)*$`)
+	brackets, word := regexp.MustCompile(`\[[^\]]*\]|<[^>]*>`), regexp.MustCompile(`^[a-z]+(-[a-z]+)*(\|[a-z]+(-[a-z]+)*)*$`)
 	var out []string
 	for line := range strings.Lines(err.Error()) {
 		_, rest, ok := strings.Cut(line, "siemctl ")
@@ -293,6 +293,9 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	b.run(t, "user unlock", no, nil, 0, succeeds, cmd("user unlock truc-1"))
 	b.exec(t, "UPDATE siem.users SET failed_logins = 6, retry_at = now() + interval '1 minute' WHERE login = 'truc-1'")
 	b.run(t, "user unlock", no, nil, 0, succeeds, cmd("user unlock truc-1"), "user.unlock truc-1")
+	b.run(t, "user mfa-remove", no, nil, 0, succeeds, cmd("user mfa-remove truc-1")) // chưa đăng ký: không có gì để ghi
+	b.exec(t, "UPDATE siem.users SET totp_secret = '\\x00' WHERE login = 'truc-1'")
+	b.run(t, "user mfa-remove", no, nil, 0, succeeds, cmd("user mfa-remove truc-1"), "user.mfa_remove truc-1")
 
 	b.run(t, "apikey create", no, nil, 0, succeeds, cmd("apikey create script-1 -user sep -perm alerts.read -expires-in 1d"), "apikey.create sep/script-1")
 	b.run(t, "apikey create", no, nil, 0, fails, cmd("apikey create script-1 -user sep -perm alerts.read -expires-in 1d"))

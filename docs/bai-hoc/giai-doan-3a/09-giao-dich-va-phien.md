@@ -36,7 +36,7 @@ err := a.withPassword(ctx, "user.password", by.Actor, current, from, func(accoun
 		// 1 dòng: đi tiếp. 0 dòng (vừa bị khoá hay siemctl đặt lại mật khẩu): ErrDenied, ROLLBACK
 		var batch pgx.Batch
 		batch.Queue("DELETE FROM siem.sessions WHERE user_id = $1", id) // xoá cả A lẫn B
-		fresh, err = addSession(ctx, tx, &batch, id, from)              // phiên C, token mới
+		fresh, err = addSession(ctx, tx, &batch, id, from, factor{…})   // phiên C, token mới; giữ lớp hai của phiên cũ (bài 3A-47)
 		return audit.Entry{Actor: "truc-1", Action: "user.password", Result: audit.OK}, nil
 	})                                                // COMMIT: băm mới, hai phiên mất, phiên C, dòng kiểm toán
 })
@@ -53,9 +53,9 @@ Gõ **sai** mật khẩu cũ thì `withPassword` trả `ErrDenied`, hàm bên tr
 
 Vì sao không tách thành `checkPassword(...) (account, error)` rồi gọi việc sau? Vì chỗ băm và `defer` ghi lần bị từ chối phải còn hiệu lực **trong lúc** việc sau chạy. `defer` chạy khi hàm chứa nó thoát; hàm kiểm mà thoát trước thì chỗ băm đã trả rồi, và `ErrDenied` từ câu `UPDATE` bên trong không còn ai ghi.
 
-**Hàm con gán ra ngoài.** `Login` khai `var s Session` rồi trong hàm con viết `s, err = a.create(…)`. Hàm con thấy và gán được biến của hàm bao ngoài (closure), như trong TypeScript. Khác một chỗ: `:=` trong hàm con sẽ tạo biến **mới** che biến ngoài, và biến ngoài giữ giá trị rỗng. Vì vậy ở đây là `=`.
+**Hàm con gán ra ngoài.** `Login` khai `var in SignIn` rồi trong hàm con viết `in.Session, err = a.create(…)`. Hàm con thấy và gán được biến của hàm bao ngoài (closure), như trong TypeScript. Khác một chỗ: `:=` trong hàm con sẽ tạo biến **mới** che biến ngoài, và biến ngoài giữ giá trị rỗng. Vì vậy ở đây là `=`.
 
-**`pgx.Batch`.** Gom nhiều câu gửi một lượt: xoá phiên cũ và chèn phiên mới chỉ tốn một vòng mạng. `addSession` nhận batch đang dở, thêm câu chèn vào cuối rồi gửi, nên đăng nhập và đổi mật khẩu dùng chung một chỗ sinh token.
+**`pgx.Batch`.** Gom nhiều câu gửi một lượt: xoá phiên cũ và chèn phiên mới chỉ tốn một vòng mạng. `addSession` nhận batch đang dở, thêm câu chèn vào cuối rồi gửi, nên mọi việc cấp phiên (đăng nhập, đổi mật khẩu, mã hai lớp) dùng chung một chỗ sinh token.
 
 ## 4. Vì sao không làm cách khác
 

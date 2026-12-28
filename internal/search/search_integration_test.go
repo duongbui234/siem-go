@@ -31,6 +31,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/search"
@@ -72,7 +73,8 @@ func newWorld(t *testing.T, edit ...func(*search.Config)) *world {
 	}
 	t.Cleanup(pool.Close)
 	w := &world{admin: admin, dsn: dsn, pool: pool, db: chtest.Database(t)}
-	w.owners = auth.NewAuthenticator(pool, audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler)))
+	// Câu tìm chỉ hỏi Current, không đụng khoá TOTP, nên khoá bản cài để trống.
+	w.owners = auth.NewAuthenticator(pool, audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler)), secretbox.Key{})
 	kept := openEvents(t, chtest.Config(w.db, "siem_search"))
 	w.cfg = search.Config{
 		DB: pool, Store: query.Store{Scanner: kept, Aggregator: kept}, Lookup: kept, Owners: w.owners, Progress: chquery.WithProgress,
@@ -179,7 +181,9 @@ func (w *world) user(t *testing.T, login, role string, sources []string) auth.Pr
 		w.exec(t, "INSERT INTO siem.roles (role_id, permissions, source_ids) VALUES ($1, '{events.search}', $2)", role, sources)
 	}
 	id := uuid.New()
-	w.exec(t, "INSERT INTO siem.users (user_id, login, role_id) VALUES ($1, $2, $3)", id, login, role)
+	// Ai cũng được cho sẵn ô mã hai lớp: quản trị chưa có nó thì không còn quyền nào (LLD 10 mục 3.1), và câu tìm chỉ
+	// xét ô đó khác NULL.
+	w.exec(t, "INSERT INTO siem.users (user_id, login, role_id, totp_secret) VALUES ($1, $2, $3, '\\x00')", id, login, role)
 	return w.who(t, id)
 }
 

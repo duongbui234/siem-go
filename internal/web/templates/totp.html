@@ -1,0 +1,26 @@
+{{define "content" -}}
+{{- with .Message}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{- with .Clock}}
+<p>Giờ máy chủ lúc này: {{.}}.</p>
+{{- end}}
+{{- if .Required}}
+<p class="notice">Vai trò của bạn bắt buộc mã hai lớp. Bật nó trước khi làm việc khác.</p>
+{{- end}}
+<p>Mở ứng dụng sinh mã trên điện thoại và quét mã này.</p>
+<svg class="qr" viewBox="0 0 {{.QR.Side}} {{.QR.Side}}" width="240" height="240" shape-rendering="crispEdges" role="img" aria-label="Mã QR chứa khoá mã hai lớp">
+<rect width="{{.QR.Side}}" height="{{.QR.Side}}" fill="#fff"/>
+<path fill="#000" d="{{.QR.Path}}"/>
+</svg>
+<p>Không quét được thì gõ tay khoá này: <code>{{.Key}}</code> (theo thời gian, SHA-1, 6 số, mỗi 30 giây).</p>
+<form class="stack" method="post" action="/me/totp">
+<input type="hidden" name="sealed" value="{{.Sealed}}">
+<label for="current">Mật khẩu đang dùng</label>
+<input id="current" name="current" type="password" autocomplete="current-password" required>
+<label for="code">Mã sáu số ứng dụng đang hiện</label>
+<input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required>
+<button type="submit">Bật mã hai lớp</button>
+</form>
+<p>Mã hai lớp chặn người chỉ có mật khẩu. Nó <strong>không</strong> chặn được trang đăng nhập giả chuyển mã bạn gõ đi ngay: xem địa chỉ trước khi gõ.</p>
+{{- end}}

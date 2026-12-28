@@ -276,38 +276,51 @@ func TestRoutes_EveryRouteDenied(t *testing.T) {
 	}
 }
 
-// TestRoutes_FirstPassword: người còn giữ mật khẩu đầu tiên bị 403 ở TỪNG đường không khai FirstPassword, kể cả đường
-// chỉ cần đăng nhập, không chạm kho và không để dòng kiểm toán: đó là bước bình thường của người mới.
-func TestRoutes_FirstPassword(t *testing.T) {
+// TestRoutes_Setup: người chưa dựng xong tài khoản (còn mật khẩu đầu, hay quản trị chưa có mã hai lớp) bị 403 ở TỪNG
+// đường không khai Setup, kể cả đường chỉ cần đăng nhập, không chạm kho và không để dòng kiểm toán: đó là bước bình
+// thường của người mới.
+func TestRoutes_Setup(t *testing.T) {
 	t.Parallel()
-	f := &fakeStore{alerts: goldenAlerts()}
-	denials := &fakeDenials{}
-	who := auth.UserPrincipal(auth.User{Login: "moi-1", MustChangePassword: true}, auth.NewRole(auth.RoleAdmin, nil, nil, true))
-	h, err := api.NewHandler(api.HandlerConfig{
-		Alerts: f, Triage: f, Searches: &fakeSearches{}, Rules: &fakeRules{}, Denials: denials, Log: slog.New(slog.DiscardHandler),
-		Session: func(*http.Request) (auth.Principal, error) { return who, nil },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, route := range h.Routes() {
-		if route.Perm == auth.Public || route.FirstPassword {
-			continue
-		}
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, requestFor(t, route.Pattern))
-		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "first password") {
-			t.Errorf("%s: %d %s, muốn 403 nói về mật khẩu đầu", route.Pattern, w.Code, w.Body)
-		}
-	}
-	// Đường không có cũng vậy: không lộ gì về bảng đường.
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, requestFor(t, "GET /v1/khong-co"))
-	if w.Code != http.StatusForbidden {
-		t.Errorf("đường không có: %d, muốn 403", w.Code)
-	}
-	if len(f.calls)+len(f.actions) != 0 || len(denials.got) != 0 {
-		t.Errorf("kho bị chạm %d lần, %d dòng từ chối; muốn 0", len(f.calls)+len(f.actions), len(denials.got))
+	admin := auth.NewRole(auth.RoleAdmin, nil, nil, true)
+	for name, tt := range map[string]struct {
+		user auth.User
+		says string
+	}{
+		"mật khẩu đầu":       {auth.User{Login: "moi-1", MustChangePassword: true}, "first password"},
+		"chưa có mã hai lớp": {auth.User{Login: "sep", NoSecondFactor: true}, "second factor"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeStore{alerts: goldenAlerts()}
+			denials := &fakeDenials{}
+			who := auth.UserPrincipal(tt.user, admin)
+			h, err := api.NewHandler(api.HandlerConfig{
+				Alerts: f, Triage: f, Searches: &fakeSearches{}, Rules: &fakeRules{}, Denials: denials, Log: slog.New(slog.DiscardHandler),
+				Session: func(*http.Request) (auth.Principal, error) { return who, nil },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, route := range h.Routes() {
+				if route.Perm == auth.Public || route.Setup {
+					continue
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, requestFor(t, route.Pattern))
+				if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), tt.says) {
+					t.Errorf("%s: %d %s, muốn 403 nói về %s", route.Pattern, w.Code, w.Body, tt.says)
+				}
+			}
+			// Đường không có cũng vậy: không lộ gì về bảng đường.
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, requestFor(t, "GET /v1/khong-co"))
+			if w.Code != http.StatusForbidden {
+				t.Errorf("đường không có: %d, muốn 403", w.Code)
+			}
+			if len(f.calls)+len(f.actions) != 0 || len(denials.got) != 0 {
+				t.Errorf("kho bị chạm %d lần, %d dòng từ chối; muốn 0", len(f.calls)+len(f.actions), len(denials.got))
+			}
+		})
 	}
 }
 

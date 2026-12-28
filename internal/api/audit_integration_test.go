@@ -26,11 +26,22 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/search"
 )
 
 // Seam: api.Handler trên PostgreSQL thật, đăng nhập bằng siem_api như bản cài (LLD 07 mục 3.6).
+
+// testInstallKey là khoá bản cài của các bài, để dựng auth.Authenticator.
+func testInstallKey(t *testing.T) secretbox.Key {
+	t.Helper()
+	key, err := secretbox.ParseKey(logging.Secret(strings.Repeat("1ab0", 16)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
 
 // TestAudit_EveryMutatingRoute đi qua mọi đường đổi trạng thái của bảng: đúng một dòng kiểm toán mỗi thay đổi, mang
 // đúng người, thao tác, đối tượng, địa chỉ và mã yêu cầu; làm lại không đổi gì hay bị từ chối thì không thêm dòng;
@@ -46,7 +57,7 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 	t.Cleanup(pool.Close)
 	denials := audit.NewFolder(audit.Writer(pool), slog.New(slog.DiscardHandler))
 	// Khoá thật, không phải testKeys: câu tìm mang mã của người đặt, và người đó phải có trong bảng.
-	keys := auth.NewAuthenticator(pool, denials)
+	keys := auth.NewAuthenticator(pool, denials, testInstallKey(t))
 	searches, err := search.New(search.Config{
 		DB: pool, Store: query.Store{Scanner: emptyScanner{}}, Lookup: emptyScanner{}, Owners: keys, Limits: search.DefaultLimits(install.Lab),
 		// Bài chỉ đặt lần thử, không chạy vòng nhận, nên bộ thử không bao giờ được gọi.
@@ -293,8 +304,9 @@ func auditRuleEdit(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []a
 		t.Fatalf("Seed: %v", err)
 	}
 	key := logging.Secret("sgk_" + strings.Repeat("B", 43))
-	exec(t, conn, `INSERT INTO siem.users (user_id, login, role_id, password_hash)
-		VALUES (gen_random_uuid(), 'quan-1', 'admin', '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5')`)
+	// Khoá của quản trị chỉ chạy khi họ đã có mã hai lớp (LLD 10 mục 3.1); ô này chỉ cần khác NULL.
+	exec(t, conn, `INSERT INTO siem.users (user_id, login, role_id, password_hash, totp_secret)
+		VALUES (gen_random_uuid(), 'quan-1', 'admin', '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5', '\x00')`)
 	exec(t, conn, `INSERT INTO siem.api_keys (key_id, token_sha256, name, owner_id, permissions, expires_at)
 		SELECT gen_random_uuid(), sha256(convert_to($1, 'UTF8')), 'script-2', user_id, '{rules.read,rules.draft,rules.publish,exceptions.write,events.search}',
 		now() + interval '1 day' FROM siem.users WHERE login = 'quan-1'`, key.Reveal())

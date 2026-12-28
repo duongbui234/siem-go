@@ -38,6 +38,7 @@ func newDirectory(t *testing.T) directoryWorld {
 }
 
 // signIn tạo người login vai trò role bằng tài khoản quản trị (như siemctl) và trả Principal của một phiên của họ.
+// Người mà vai trò đòi mã hai lớp đăng ký mã trước, như ở /me, để Principal mang đủ quyền.
 func (d directoryWorld) signIn(t *testing.T, login, role string) auth.Principal {
 	t.Helper()
 	hash, err := auth.HashPassword(login, password)
@@ -47,11 +48,16 @@ func (d directoryWorld) signIn(t *testing.T, login, role string) auth.Principal 
 	if _, err := d.store.CreateUser(t.Context(), login, role, hash); err != nil {
 		t.Fatal(err)
 	}
-	s, err := d.authn.Login(t.Context(), login, password, origin())
+	in, err := d.authn.Login(t.Context(), login, password, "", origin())
 	if err != nil {
 		t.Fatalf("đăng nhập %s: %v", login, err)
 	}
-	return d.who(t, s.Token)
+	p := d.who(t, in.Session.Token)
+	if p.MustEnroll {
+		_, session := d.enrol(t, &clock{now: time.Now()}, in.Session.Token)
+		p = d.who(t, session.Token)
+	}
+	return p
 }
 
 // lines trả các dòng kiểm toán có việc action, mỗi dòng viết thành "người vật kết-quả chi-tiết".
@@ -92,11 +98,11 @@ func TestDirectory_FirstPassword(t *testing.T) {
 		t.Errorf("kiểm toán = %q", got)
 	}
 
-	s, err := d.authn.Login(ctx, "moi-1", first, origin())
+	in, err := d.authn.Login(ctx, "moi-1", first, "", origin())
 	if err != nil {
 		t.Fatalf("đăng nhập bằng mật khẩu đầu: %v", err)
 	}
-	p := d.who(t, s.Token)
+	p := d.who(t, in.Session.Token)
 	if !p.MustChangePassword || p.Allows(auth.AlertsRead) || p.Allows(auth.APIKeysOwn) || !p.Allows(auth.SignedIn) {
 		t.Errorf("người còn mật khẩu đầu = %+v", p)
 	}
@@ -112,7 +118,7 @@ func TestDirectory_FirstPassword(t *testing.T) {
 	if p := d.who(t, fresh.Token); p.MustChangePassword || !p.Allows(auth.AlertsTriage) {
 		t.Errorf("sau khi đổi = %+v", p)
 	}
-	if _, err := d.authn.Login(ctx, "moi-1", first, origin()); !errors.Is(err, auth.ErrDenied) {
+	if _, err := d.authn.Login(ctx, "moi-1", first, "", origin()); !errors.Is(err, auth.ErrDenied) {
 		t.Errorf("mật khẩu đầu sau khi đổi = %v, muốn ErrDenied", err)
 	}
 	if n := d.count(t, "SELECT count(*) FROM siem.users WHERE login = 'moi-1' AND password_expires_at IS NULL"); n != 1 {
@@ -130,10 +136,11 @@ func TestDirectory_FirstPasswordExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := d.authn.Login(ctx, "moi-1", first, origin())
+	in, err := d.authn.Login(ctx, "moi-1", first, "", origin())
 	if err != nil {
 		t.Fatal(err)
 	}
+	s := in.Session
 	// Khoá do quản trị tạo bằng siemctl cho người chưa nhận tài khoản.
 	token, _, err := d.store.CreateKey(ctx, "moi-1", "script-1", []auth.Permission{auth.AlertsRead}, time.Hour)
 	if err != nil {
@@ -147,7 +154,7 @@ func TestDirectory_FirstPasswordExpires(t *testing.T) {
 	if p := d.who(t, s.Token); p.Known() {
 		t.Errorf("phiên của mật khẩu đầu đã hết hạn = %+v", p)
 	}
-	if _, err := d.authn.Login(ctx, "moi-1", first, origin()); !errors.Is(err, auth.ErrDenied) {
+	if _, err := d.authn.Login(ctx, "moi-1", first, "", origin()); !errors.Is(err, auth.ErrDenied) {
 		t.Errorf("mật khẩu đầu đã hết hạn = %v, muốn ErrDenied", err)
 	}
 
@@ -158,11 +165,11 @@ func TestDirectory_FirstPasswordExpires(t *testing.T) {
 	if err := d.store.SetPassword(ctx, "moi-1", hash); err != nil {
 		t.Fatal(err)
 	}
-	s2, err := d.authn.Login(ctx, "moi-1", password, origin())
+	in2, err := d.authn.Login(ctx, "moi-1", password, "", origin())
 	if err != nil {
 		t.Fatalf("sau khi quản trị đặt lại: %v", err)
 	}
-	if p := d.who(t, s2.Token); p.MustChangePassword || !p.Allows(auth.AlertsRead) {
+	if p := d.who(t, in2.Session.Token); p.MustChangePassword || !p.Allows(auth.AlertsRead) {
 		t.Errorf("sau khi quản trị đặt lại = %+v", p)
 	}
 }
@@ -218,7 +225,7 @@ func TestDirectory_CannotGrant_T51(t *testing.T) {
 	if n := d.count(t, "SELECT count(*) FROM siem.audit_log WHERE actor = 'giup-1' AND result = 'denied'"); n == 0 {
 		t.Error("không dòng kiểm toán nào cho việc bị từ chối")
 	}
-	if n := d.count(t, "SELECT count(*) FROM siem.audit_log WHERE actor = 'giup-1' AND result = 'ok' AND action <> 'auth.login'"); n != 0 {
+	if n := d.count(t, "SELECT count(*) FROM siem.audit_log WHERE actor = 'giup-1' AND result = 'ok' AND action NOT IN ('auth.login', 'user.mfa_enrol')"); n != 0 {
 		t.Errorf("%d dòng ok cho việc bị từ chối", n)
 	}
 

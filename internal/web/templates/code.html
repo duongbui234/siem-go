@@ -1,0 +1,12 @@
+{{define "content" -}}
+{{with .Message}}<p class="notice" role="alert">{{.}}</p>{{end}}
+{{- with .Clock}}
+<p>Giờ máy chủ lúc này: {{.}}.</p>
+{{- end}}
+<form class="stack" method="post" action="/login/code">
+<label for="code">Mã sáu số trong ứng dụng, hoặc một mã khôi phục</label>
+<input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required autofocus>
+<button type="submit">Vào</button>
+</form>
+<p><a href="/login">Đăng nhập lại từ đầu</a></p>
+{{- end}}

@@ -164,14 +164,15 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		Health:       func(db *pgxpool.Pool) api.HealthStore { return healthReader{db} },
 		// Trang web và REST là một target: cùng cổng, cùng pool, cùng một bảng đường (LLD 07 mục 3.2).
 		Web: func(deps api.WebDeps) (api.Web, error) {
-			// Khoá bản cài khoá bí mật của kênh trước khi cất; api không đọc lại được bí mật (migration 00035).
+			// Khoá bản cài khoá bí mật của kênh và khoá TOTP của người trước khi cất; api không đọc lại được bí mật của kênh
+			// (migration 00035).
 			key, err := secretbox.ParseKey(d.Config.Install.Key)
 			if err != nil {
 				return nil, fmt.Errorf("install key: %w", err)
 			}
 			return web.New(web.Config{
 				Channels: channelAdmin{db: deps.DB, key: key},
-				Auth:     auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
+				Auth:     auth.NewAuthenticator(deps.DB, deps.Denials, key), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), Searches: deps.Searches,
 				Chain: audit.NewChecker(deps.DB, chainEvery), People: auth.NewDirectory(deps.DB, deps.Denials),
 				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health, InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,

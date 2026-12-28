@@ -435,6 +435,11 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, who auth.Princi
 			status: http.StatusForbidden, kind: contract.ProblemForbidden,
 			title: "Not allowed", detail: "Change your first password on the web pages before anything else",
 		}
+	case who.MustEnroll:
+		apiErr = &apiError{
+			status: http.StatusForbidden, kind: contract.ProblemForbidden,
+			title: "Not allowed", detail: "Set up a second factor on the web pages before anything else",
+		}
 	default:
 		apiErr = &apiError{
 			status: http.StatusForbidden, kind: contract.ProblemForbidden,

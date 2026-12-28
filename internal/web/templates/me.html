@@ -4,6 +4,8 @@
 {{- end}}
 {{- if .MustChange}}
 <p class="notice" role="alert">Mật khẩu này do người khác đặt cho bạn. Đổi nó trước khi làm việc khác.</p>
+{{- else if .MustEnroll}}
+<p class="notice" role="alert">Vai trò của bạn bắt buộc mã hai lớp. <a href="/me/totp">Bật mã hai lớp</a> trước khi làm việc khác.</p>
 {{- else}}
 <dl>
 <dt>Vai trò</dt>
@@ -25,6 +27,20 @@
 </table>
 {{- if .Others}}
 <form method="post" action="/me/sessions/close"><p><button type="submit">Đóng mọi phiên khác</button></p></form>
+{{- end}}
+
+<h2>Mã hai lớp</h2>
+{{- if .HasTOTP}}
+<p>Đang bật. Đổi điện thoại thì gỡ rồi bật lại.</p>
+<form class="stack" method="post" action="/me/totp/remove">
+<label for="mfa-current">Mật khẩu đang dùng</label>
+<input id="mfa-current" name="current" type="password" autocomplete="current-password" required>
+<label for="mfa-code">Mã sáu số hoặc một mã khôi phục</label>
+<input id="mfa-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required>
+<button type="submit">Gỡ mã hai lớp</button>
+</form>
+{{- else}}
+<p>Chưa bật. <a href="/me/totp">Bật mã hai lớp</a> để lộ mật khẩu chưa đủ để vào.</p>
 {{- end}}
 {{- if .CanKeys}}
 

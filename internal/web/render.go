@@ -30,6 +30,7 @@ type pages struct {
 	exceptions, newException                                       *template.Template
 	sources, source, token, health                                 *template.Template
 	admin, audit, secret, channels                                 *template.Template
+	code, totp                                                     *template.Template
 }
 
 // view là dữ liệu của khung chung.
@@ -83,6 +84,7 @@ func parsePages() (pages, error) {
 		"exceptions": &p.exceptions, "newexception": &p.newException,
 		"sources": &p.sources, "source": &p.source, "token": &p.token, "health": &p.health,
 		"admin": &p.admin, "audit": &p.audit, "secret": &p.secret, "channels": &p.channels,
+		"code": &p.code, "totp": &p.totp,
 	} {
 		parts := []string{"templates/layout.html", "templates/" + name + ".html"}
 		if name == "search" || name == "result" {

@@ -205,7 +205,7 @@ func parseUser(args []string) (userCommand, error) {
 			return cmd, usageErr
 		}
 		return cmd, nil
-	case "create", "password", "disable", "enable", "unlock", "role":
+	case "create", "password", "disable", "enable", "unlock", "mfa-remove", "role":
 		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
 			return cmd, usageErr
 		}
@@ -247,6 +247,10 @@ func parseUser(args []string) (userCommand, error) {
 
 // runUser chạy `siemctl user ...`; args là phần đứng sau "user". Mỗi thay đổi ghi một dòng kiểm toán cùng giao dịch,
 // làm lại không đổi gì thì không có dòng.
+//
+// mfa-remove là đường của người mất điện thoại (LLD 10 mục 3.1): nó gỡ mã hai lớp mà không cần mã nào, nên chỉ có ở
+// đây, nơi người chạy đã cầm tài khoản quản trị PostgreSQL. Gỡ xong người đó đăng nhập bằng mật khẩu; quản trị bị ép
+// đăng ký lại ngay.
 //
 // Với create và password: kiểm những gì đọc được trước (người, vai trò), rồi mới hỏi mật khẩu, rồi băm, rồi mới mở
 // giao dịch. Không hỏi ai trong lúc giao dịch đang mở, và không bắt gõ hai lần một mật khẩu cho lệnh chắc chắn hỏng.
@@ -296,7 +300,11 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 	}
 
 	changed := true
-	err = audited(ctx, conn, env, "user."+cmd.verb, cmd.login, func(tx pgx.Tx, e *audit.Entry) error {
+	action := "user." + cmd.verb
+	if cmd.verb == "mfa-remove" {
+		action = auth.ActionRemoveTOTP // cùng tên với gỡ ở /me, để tìm trong kiểm toán một lần là thấy cả hai
+	}
+	err = audited(ctx, conn, env, action, cmd.login, func(tx pgx.Tx, e *audit.Entry) error {
 		store := auth.NewStore(tx)
 		var err error
 		switch cmd.verb {
@@ -314,6 +322,8 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 			changed, err = store.SetDisabled(ctx, cmd.login, cmd.verb == "disable")
 		case "unlock":
 			changed, err = store.Unlock(ctx, cmd.login)
+		case "mfa-remove":
+			changed, err = store.RemoveTOTP(ctx, cmd.login)
 		}
 		if err == nil && !changed {
 			return audit.ErrNoChange
@@ -332,7 +342,7 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 	}
 	done := map[string]string{
 		"create": "created", "password": "set the password of", "role": "changed the role of",
-		"disable": "disabled", "enable": "enabled", "unlock": "unlocked",
+		"disable": "disabled", "enable": "enabled", "unlock": "unlocked", "mfa-remove": "removed the second factor of",
 	}
 	_, _ = fmt.Fprintf(errOut, "%s %s\n", done[cmd.verb], cmd.login)
 	return nil

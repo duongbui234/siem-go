@@ -122,8 +122,10 @@ WHERE user_id = $1 AND password_hash = $2 AND disabled_at IS NULL`, account.id, 
 				return audit.Entry{}, ErrDenied // bị khoá hay được đặt lại mật khẩu trong lúc đang băm
 			}
 			var batch pgx.Batch
+			batch.Queue("DELETE FROM siem.login_steps WHERE user_id = $1", account.id) // bước chờ của mật khẩu cũ
 			batch.Queue("DELETE FROM siem.sessions WHERE user_id = $1", account.id)
-			fresh, err = addSession(ctx, tx, &batch, account.id, from)
+			// Phiên mới giữ lớp thứ hai của phiên đang dùng: người đã có mã không bị đá ra vì đổi mật khẩu.
+			fresh, err = addSession(ctx, tx, &batch, account.id, from, factor{passed: !by.mfaAt.IsZero(), at: by.mfaAt})
 			if err != nil {
 				return audit.Entry{}, err
 			}
