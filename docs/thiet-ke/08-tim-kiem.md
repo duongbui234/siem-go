@@ -512,7 +512,7 @@ Sau khi sửa, ở trần kiểu một máy: `*` 0,3 s, từ hiếm 2,6 s, `sort
 | `* \| sort user.name \| head 10` | 95.757 → 111 | 135 → 19 ms |
 | `class_uid>0 \| sort -src_endpoint.ip \| head 10` | 63.498 → 111 | 101 → 10 ms |
 
-**Mỗi sự kiện tính một lần, theo bản mới nhất.** Mọi lệnh gom, ở cả hai đường, lấy giá trị (khoá nhóm, đối số phép gộp, nguồn) ở **bản mới nhất khớp bộ lọc** của mỗi `event_id`, đúng bản mà danh sách hiện; giờ đầu, giờ cuối của bằng chứng vẫn tính trên mọi bản. "Mới nhất" là giờ sự kiện mới nhất, cùng giờ thì bản kho nhận sau (`ingest_time`), như trang một sự kiện. Go bỏ bản cũ **trước cả chuỗi lệnh**, kể cả `where`: bản mới bị `where` bỏ thì sự kiện không được đếm, không lấy bản cũ thế vào (lỗi này tìm ra khi soát mã ngày 28/12/2026). Trước ticket 23 một sự kiện được gửi lại dưới parser khác có thể vào hai nhóm. Vì vậy Go luôn đọc mới trước, và `query.ScanPlan` bỏ trường chọn thứ tự: kho luôn xếp mới trước và luôn `LIMIT`.
+**Mỗi sự kiện tính một lần, theo bản mới nhất.** Mọi lệnh gom, ở cả hai đường, lấy giá trị (khoá nhóm, đối số phép gộp, nguồn) ở **bản mới nhất khớp bộ lọc** của mỗi `event_id`, đúng bản mà danh sách hiện; giờ đầu, giờ cuối của bằng chứng vẫn tính trên mọi bản. "Mới nhất" là giờ sự kiện mới nhất; cùng giờ thì câu danh sách và câu gom ở Go lấy bản kho nhận sau (`ingest_time`), như trang một sự kiện, còn câu gom ở kho lấy bản bất kỳ: thêm khoá phụ làm câu gom cả ngày tràn đĩa (TD-55). Go bỏ bản cũ **trước cả chuỗi lệnh**, kể cả `where`: bản mới bị `where` bỏ thì sự kiện không được đếm, không lấy bản cũ thế vào (lỗi này tìm ra khi soát mã ngày 28/12/2026). Trước ticket 23 một sự kiện được gửi lại dưới parser khác có thể vào hai nhóm. Vì vậy Go luôn đọc mới trước, và `query.ScanPlan` bỏ trường chọn thứ tự: kho luôn xếp mới trước và luôn `LIMIT`.
 
 **Câu gom** chạy ở kho khi cả bốn điều đúng; thiếu một thì Go gom, và quá 1.000.000 dòng đọc là lỗi `limit-rows`:
 
@@ -529,7 +529,7 @@ FROM (
   SELECT event_id, t0, t1, t1 AS time, p.1 AS source_id, p.2 AS user_name        -- trả lại tên cột
   FROM (
     SELECT event_id, min(time) AS t0, max(time) AS t1,
-           argMax(tuple(source_id, user_name), (time, ingest_time)) AS p         -- bản mới nhất
+           argMax(tuple(source_id, user_name), time) AS p                        -- bản mới nhất
     FROM events WHERE <khoảng> AND <nguồn> AND <lọc> GROUP BY event_id))
 GROUP BY <khoá> ORDER BY <khoá> LIMIT {max}                                      -- max = trần nhóm + 1
 ```

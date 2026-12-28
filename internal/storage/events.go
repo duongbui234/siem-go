@@ -101,9 +101,9 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 }
 
 // newestFirst là phần cuối của mọi ORDER BY trong câu danh sách. ingest_time phân thắng giữa hai bản cùng event_id và
-// cùng giờ: người đọc giữ bản đến trước, và bản đó phải là bản kho nhận sau, như trang một sự kiện và argMax của câu
-// gom. Không có nó, hai bản khác nội dung (gửi lại đúng lúc nâng parser) được chọn bất kỳ (INV-08). Giá ở 86,4 triệu
-// sự kiện: câu danh sách thêm khoảng 25 ms và 45 MiB (đo ngày 28/12/2026).
+// cùng giờ: người đọc giữ bản đến trước, và bản đó phải là bản kho nhận sau, như trang một sự kiện. Không có nó, hai
+// bản khác nội dung (gửi lại đúng lúc nâng parser) được chọn bất kỳ. Giá ở 86,4 triệu sự kiện: câu danh sách thêm
+// khoảng 25 ms và 45 MiB (đo ngày 28/12/2026). Câu gom của kho chưa làm vậy (TD-55).
 const newestFirst = "time DESC, event_id DESC, ingest_time DESC"
 
 // listSettings là cài đặt của câu danh sách, đo ngày 28/12/2026 trên 86,4 triệu sự kiện ở trần kiểu một máy (800 MB).

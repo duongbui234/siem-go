@@ -576,8 +576,11 @@ func (b *aggBuilder) source(filter string, checkUTF8 bool) string {
 		plain.WriteString(", " + columns[f])
 		n++
 	}
-	// Bản được chọn là bản có giờ mới nhất, cùng giờ thì bản kho nhận sau: đúng bản câu danh sách giữ (newestFirst).
-	group := "SELECT event_id, min(time) AS t0, max(time) AS t1, argMax(tuple(" + picked.String() + "), (time, ingest_time)) AS p"
+	// Bản được chọn là bản có giờ mới nhất. Hai bản cùng giờ thì ClickHouse chọn bản bất kỳ, khác câu danh sách (xem
+	// newestFirst): thêm ingest_time vào khoá của argMax tốn thêm khoảng 65 MiB cho mỗi 3,6 triệu dòng, đẩy câu gom cả
+	// ngày qua ngưỡng tràn đĩa và chậm thêm 1,7 s (đo ngày 28/12/2026, TD-55). Hai bản chỉ khác nội dung khi log được
+	// gửi lại đúng lúc nâng parser.
+	group := "SELECT event_id, min(time) AS t0, max(time) AS t1, argMax(tuple(" + picked.String() + "), time) AS p"
 	if checkUTF8 {
 		var valid []string
 		for _, f := range b.t.utf8 {

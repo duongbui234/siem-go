@@ -1,6 +1,6 @@
 # Bài 23. Để máy đặt câu hỏi
 
-> **Đã đổi ở ticket 25:** `newAggQuery` nhận thêm phần đếm thẳng và công tắc bằng chứng; câu tìm không còn đọc `groupUniqArray(source_id)`, `min(t0)`, `max(t1)` ([bài 25](25-do-va-bao-cao-p95.md)). Khi soát đợt 2: "bản mới nhất" phân thắng thêm bằng `ingest_time`, và đường Go bỏ bản cũ trước cả `where`.
+> **Đã đổi ở ticket 25:** `newAggQuery` nhận thêm phần đếm thẳng và công tắc bằng chứng; câu tìm không còn đọc `groupUniqArray(source_id)`, `min(t0)`, `max(t1)` ([bài 25](25-do-va-bao-cao-p95.md)). Khi soát đợt 2: đường Go bỏ bản cũ trước cả `where`, và câu danh sách phân thắng hai bản cùng giờ bằng `ingest_time`.
 
 ## 1. Ticket này làm gì
 
