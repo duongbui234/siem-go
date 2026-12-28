@@ -247,6 +247,11 @@ func (s *fakeState) Renew(_ context.Context, l detect.Lease) (bool, error) {
 	return true, nil
 }
 
+// PendingSignals: bài của vòng lập lịch không đưa nơi ghi tín hiệu nên không bao giờ được hỏi.
+func (s *fakeState) PendingSignals(context.Context, []alert.Firing) ([]detect.Signal, error) {
+	return nil, nil
+}
+
 // Commit dời mốc và nhả quyền khi còn đúng thế hệ và mốc cũ.
 func (s *fakeState) Commit(_ context.Context, l detect.Lease, res detect.Result, next time.Duration) (detect.Written, bool, error) {
 	unlock, err := s.call()

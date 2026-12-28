@@ -35,7 +35,7 @@ const duplicateSettings = " SETTINGS max_memory_usage = 800000000, max_bytes_bef
 // trong [from, to].
 func newRowsSQL(ranged bool) string {
 	sql := "SELECT toStartOfHour(time) AS hour, count(), countIf(time < ingest_time - INTERVAL 25 HOUR) FROM events" +
-		" WHERE ingest_time >= {since:DateTime64(3, 'UTC')} AND ingest_time < {until:DateTime64(3, 'UTC')}"
+		" WHERE ingest_time >= {since:DateTime64(3, 'UTC')} AND ingest_time < {until:DateTime64(3, 'UTC')} AND " + notSignal
 	if ranged {
 		sql += " AND toStartOfHour(time) >= toStartOfHour({lo:DateTime64(3, 'UTC')}) AND toStartOfHour(time) <= toStartOfHour({hi:DateTime64(3, 'UTC')})"
 	}
@@ -86,7 +86,7 @@ func duplicatesSQL(c hourCluster) string {
 	}
 	return "SELECT DISTINCT arrayJoin(hours) AS found FROM (SELECT groupUniqArray(" + hour + ") AS hours FROM events WHERE " + window +
 		" AND event_id IN (SELECT event_id FROM events WHERE ingest_time >= {since:DateTime64(3, 'UTC')}" +
-		" AND ingest_time < {until:DateTime64(3, 'UTC')} AND " + hour + " >= toStartOfHour({first" + param +
+		" AND ingest_time < {until:DateTime64(3, 'UTC')} AND " + notSignal + " AND " + hour + " >= toStartOfHour({first" + param +
 		" AND " + hour + " <= toStartOfHour({last" + param + ")" +
 		" GROUP BY event_id HAVING count() > 1) ORDER BY found"
 }

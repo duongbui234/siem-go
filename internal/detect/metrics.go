@@ -27,6 +27,7 @@ type Metrics struct {
 	gaps     *prometheus.CounterVec
 	stores   *prometheus.CounterVec
 	disabled *prometheus.GaugeVec
+	signals  *prometheus.CounterVec
 }
 
 // NewMetrics tạo các số đo và đăng ký vào reg; reg nil thì không đăng ký, cho người không cần đọc
@@ -64,12 +65,16 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "siem_detect_rule_disabled",
 			Help: "1 when a rule was disabled after repeated timeouts and needs a new version.",
 		}, []string{"rule"}),
+		signals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "siem_rule_signals_total",
+			Help: "New rule matches written to the event store as findings.",
+		}, []string{"rule", "suppressed"}),
 	}
 	if reg == nil {
 		return m, nil
 	}
 	var errs []error
-	for _, c := range []prometheus.Collector{m.markAge, m.runs, m.duration, m.alerts, m.gaps, m.stores, m.disabled} {
+	for _, c := range []prometheus.Collector{m.markAge, m.runs, m.duration, m.alerts, m.gaps, m.stores, m.disabled, m.signals} {
 		errs = append(errs, reg.Register(c))
 	}
 	if err := errors.Join(errs...); err != nil {

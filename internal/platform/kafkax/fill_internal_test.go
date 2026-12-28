@@ -1225,3 +1225,48 @@ func BenchmarkFill_Open(b *testing.B) {
 		})
 	})
 }
+
+// Hai tiến trình cùng ghi events.norm (normalizer và jobs) mà mất số đo: mỗi bên chỉ đếm được byte của mình, nên mỗi
+// byte đó phải tính thành hai, không thì cả hai cùng ghi tới ngưỡng và Kafka xoá phần chưa đọc (TD-37). Ca đối chứng
+// khai một người ghi cho thấy đúng điều đó xảy ra.
+func TestFill_TwoWriters_TD37(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		writers int
+		lost    bool
+	}{
+		"khai đủ hai người ghi":    {writers: 2},
+		"đối chứng: chỉ tính mình": {writers: 1, lost: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				share := func(c *FillConfig) { c.Writers = tc.writers }
+				normalizer, jobs := newRig(t, 2, 100*mb, share), newRig(t, 2, 100*mb, share)
+				jobs.parts = normalizer.parts // cùng một topic
+				normalizer.measure()
+				jobs.measure()
+				// Từ đây không lần đo nào nữa: mỗi bên chỉ còn phần tự đếm.
+				open := 2
+				for i := 0; open > 0 && i < 1000; i++ {
+					open = 0
+					for _, w := range []*rig{normalizer, jobs} {
+						if w.put(i%2, 100, 5000) {
+							open++
+						}
+					}
+				}
+				lost := false
+				for _, p := range normalizer.parts {
+					lost = lost || p.lost()
+				}
+				if lost != tc.lost {
+					t.Errorf("mất phần chưa đọc = %v, muốn %v (đầy thật %.0f%%)", lost, tc.lost, normalizer.truth()*100)
+				}
+				if !tc.lost && (normalizer.truth() > 0.92 || normalizer.truth() < 0.85) {
+					t.Errorf("hai bên dừng ở %.0f%% tổng cộng, muốn quanh 90%%", normalizer.truth()*100)
+				}
+			})
+		})
+	}
+}

@@ -44,6 +44,9 @@ message NormalizedEvent {
   siem.ingest.v1.SourceAuth source_auth = 29;  // chép từ bản ghi thô
   bool truncated = 30;                    // raw_data là phần đầu của một dòng dài quá trần
   uint32 original_size = 31;              // byte của dòng trước khi cắt; 0: ghi trước khi có trường này
+  // Nguồn của những sự kiện làm nên sự kiện này; chỉ tín hiệu (source_id "findings") có. Người bị giới hạn nguồn được
+  // xét theo nó, nên tín hiệu thiếu nó thì ẩn (LLD 09 mục 3.4).
+  repeated string origin_source_ids = 32;
 }
 
 // Cột trích sẵn để lọc nhanh trong ClickHouse. Rỗng nghĩa là không có.

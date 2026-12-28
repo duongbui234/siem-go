@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 3: các lát 3A.5, 3A.6c. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 27 tới 45 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 28/12/2026 (ticket 29, khi viết mã):** mục 3.3 và 3.4 ghi theo mã: cách luật bỏ qua tín hiệu, câu SQL phạm vi nguồn và nghĩa của `findings` trong danh sách quyền, cột thực thể và `raw_data`, hạn và loại lỗi khi ghi tín hiệu.
+
 Đọc [kế hoạch 3A](../ke-hoach/giai-doan-3a.md) mục 3A.5 và 3A.6, [ADR-0034](../adr/0034-hanh-vi-va-tep-luat.md), [ADR-0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md), [ADR-0046](../adr/0046-tai-khoan-rieng-cho-api.md) và [ADR-0047](../adr/0047-chuyen-moi-tren-canh-bao-da-xu-ly.md) trước. Kế hoạch và ADR nói **làm gì và vì sao**; tài liệu này nói **làm thế nào**, và ghi số đã đo.
 
 ## Tiêu chí đủ thiết kế
@@ -141,7 +143,7 @@ sequenceDiagram
 
 Không câu ClickHouse nào chạy trong lúc đang giữ khoá PostgreSQL. Chết giữa Kafka và `COMMIT` thì lần sau ghi lại cùng `signal_id`, cùng phiên bản: kho có hai bản giống hệt, người đọc giữ một (INV-05).
 
-**Cửa sổ của luật `stats`.** Bộ lọc của luật được thêm `source_id != findings`: luật không đọc tín hiệu (nguồn `audit` thì vẫn đọc). Kho trả các **bước** bị chạm (cỡ `step`); mỗi bước `b` nằm trong các cửa sổ bắt đầu ở `b − k·step`, `0 ≤ k < window/step`.
+**Cửa sổ của luật `stats`.** Luật không đọc tín hiệu: câu của luật chạy với phạm vi "mọi nguồn trừ `findings`", và câu tìm cửa sổ bị chạm cũng loại nguồn đó (nguồn `audit` thì vẫn đọc). Kho trả các **bước** bị chạm (cỡ `step`); mỗi bước `b` nằm trong các cửa sổ bắt đầu ở `b − k·step`, `0 ≤ k < window/step`.
 
 ```text
 window 5m, step 1m, sự kiện ở 09:03:50          # bước 09:03
@@ -174,15 +176,16 @@ Sau khi cắt, các lần khớp được xử lý **theo đầu cửa sổ tăn
 | `class_uid`, `category_uid` | 2004, 2 (OCSF Detection Finding) |
 | `activity_id`, `type_uid` | 1 và 200401 lần đầu; 2 và 200402 khi ghi lại |
 | `severity_id` | mức của luật |
-| `status_id` | 1 (mới), 3 (bị ngoại lệ chặn) |
+| `status_id` | 1 (mới); 3 (bị ngoại lệ chặn, từ ticket 31) |
 | `source_id`, `source_auth` | `findings`, `internal` (giá trị mới của `SourceAuth`) |
-| `time` | đầu cửa sổ (hay giờ sự kiện) cộng `revision − 1` mili giây |
+| `time` | đầu cửa sổ (hay giờ sự kiện) cộng `revision − 1` mili giây, tức bản sau muộn hơn bản trước 1 ms |
 | `received_at`, `expires_at` | lúc ghi; lớp thời hạn 0, đổi cùng `siemctl retention` |
-| cột thực thể | giá trị thực thể vào đúng cột (`src_ip`, `user_name`…); giá trị không đổi được về kiểu cột thì bỏ cột đó |
+| cột thực thể | giá trị thực thể vào đúng cột: `user_name`, `src_ip`, `src_port`, `dst_ip`, `dst_port`, `device_hostname`, `process_name`, `process_cmd_line`. Trường không có cột, hay giá trị không đổi được về kiểu cột, thì chỉ còn trong `raw_data` |
+| `raw_data` | `<tên luật> <trường>=<giá trị> … count=N`; mỗi giá trị cắt ở 1 KiB, không cắt giữa một rune |
 | `unmapped` | `rule_id`, `rule_version`, `signal_count`, `window_start`, `window_end`, `exception_id` |
 | `origin_source_ids` | các nguồn của lần khớp |
 
-`time` lùi 1 ms mỗi phiên bản vì người đọc giữ bản có `time` mới nhất, ở cả câu danh sách lẫn câu gom. Trong `NormalizedEvent` thêm trường `repeated string origin_source_ids = 32`.
+Mỗi phiên bản có `time` muộn hơn 1 ms vì người đọc giữ bản có `time` mới nhất, ở cả câu danh sách lẫn câu gom (`TestSignal_RewriteTakesNewest`). Trong `NormalizedEvent` thêm trường `repeated string origin_source_ids = 32`.
 
 **Khi nào ghi lại.** `jobs` đọc dòng `rule_signals` của các `signal_id` trước. Ghi khi: chưa có; hoặc số đếm ≥ 2 lần số đã ghi; hoặc trạng thái bị chặn đổi. Trong giao dịch:
 
@@ -195,16 +198,21 @@ WHERE s.revision < EXCLUDED.revision
 RETURNING old.signal_id IS NULL, old.exception_id, new.exception_id;
 ```
 
+Hai cột `exception_id` của `RETURNING` chỉ cần từ ticket 31; trước đó mã lấy `old.signal_id IS NULL`, tức "tín hiệu mới".
+
+Một lượt ghi tín hiệu có hạn 20 giây, chạy khi quyền chạy vẫn đang được gia hạn, và chỉ bắt đầu sau khi hàng đợi `events.norm` đã đo được lần đầu. Hỏng thì mốc đứng yên, `rule_state.last_error` là `kafka-full` (hàng đợi đóng ở 90%) hay `kafka-unavailable`, và lượt kế chạy sau `min(every, 1 phút)`.
+
 Không trả dòng nào nghĩa là không có gì mới. `jobs` xoá dòng có `window_end` quá 8 ngày: cửa sổ cũ hơn 96 giờ không được tính lại.
 
 **Phạm vi nguồn.** `source_id` của tín hiệu luôn là `findings`, nên người bị giới hạn nguồn được xét theo `origin_source_ids`, trong SQL **và** lúc kiểm lại ở Go (`query.Sources.Allows` nhận thêm tập nguồn gốc):
 
 ```text
-chỉ xem [web]:   source_id IN ('web') OR (source_id = 'findings' AND notEmpty(origin) AND hasAll(['web'], origin))
-mọi nguồn trừ X: source_id != 'X' AND (source_id != 'findings' OR (notEmpty(origin) AND NOT has(origin, 'X')))
+chỉ xem [web]:   (source_id IN ('web') AND source_id != 'findings')
+                 OR (source_id = 'findings' AND notEmpty(origin) AND hasAll(['web'], origin))
+mọi nguồn trừ X: source_id NOT IN ('X') AND (source_id != 'findings' OR (notEmpty(origin) AND NOT hasAny(origin, ['X'])))
 ```
 
-Tín hiệu không có nguồn gốc bị ẩn: đóng khi nghi ngờ.
+Tín hiệu không có nguồn gốc bị ẩn: đóng khi nghi ngờ. Ghi `findings` vào danh sách "chỉ xem" không mở được tín hiệu nào; ghi nó vào danh sách "trừ" thì ẩn hết tín hiệu. Câu danh sách chỉ đọc cột `origin_source_ids` khi người hỏi bị giới hạn nguồn, để câu thường không trả thêm một cột mảng.
 
 **Phần khác phải biết có nguồn `findings`:** đường đếm nhanh và câu tìm bản trùng loại `findings` ra, để mỗi lần ghi lại không làm cả giờ đó thành "có trùng" (tín hiệu luôn đi đường bỏ trùng); câu **Xem sự kiện** thêm `source_id!=findings`; đối soát, bản lưu và khôi phục thử phủ tín hiệu như mọi dòng.
 

@@ -4,6 +4,8 @@ package e2e_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +28,28 @@ import (
 
 // Đối soát trên cả chương trình: log vào bằng cửa thật, qua Kafka và ClickHouse thật, người vận hành dùng
 // siemctl (LLD 05 mục 3.3, 3.4).
+
+// quietRules trả một thư mục luật có đúng một luật không khớp gì, cho bài không nói về phát hiện mà vẫn chạy jobs. Bản
+// cài không có tệp luật nào thì migrate từ chối, còn luật đi kèm repo sẽ ghi tín hiệu vào events.norm lúc nào tuỳ nhịp
+// chạy của jobs và làm lệch số bản ghi mà bài đang đếm.
+func quietRules(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	rule := `id: im-lang
+version: 1
+name: Không khớp gì
+severity: low
+mode: alert
+every: 1m
+window: 5m
+entity: [src_endpoint.ip]
+query: "user.name=khong-co-ai | stats count() as n by src_endpoint.ip | where n >= 1"
+`
+	if err := os.WriteFile(filepath.Join(dir, "im-lang.yaml"), []byte(rule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
 
 // reconcileNow chạy `siemctl reconcile run`, chờ như người vận hành chờ, và trả thứ nó in ra.
 func (in *install) reconcileNow(t *testing.T, args ...string) string {
@@ -68,7 +92,7 @@ func (in *install) dropPart(t *testing.T, rows func(*testing.T, string) []string
 func TestReconcile_DropPart_INV12(t *testing.T) {
 	t.Parallel()
 	const n = 200
-	in := newInstall(t)
+	in := newInstall(t, quietRules(t))
 	run := in.start(t)
 	run.send(t, 0, n)
 	run.waitStored(t, n)
@@ -294,12 +318,13 @@ func TestReconcile_RefillTriggersRule_INV07(t *testing.T) {
 	c.verify(t, first)
 }
 
-// refilled giục đối soát tới khi kho có đủ n sự kiện khác nhau. Giục lại được vì jobs có thể vừa bị giết.
+// refilled giục đối soát tới khi kho có đủ n sự kiện log khác nhau, không tính tín hiệu của luật. Giục lại được vì jobs
+// có thể vừa bị giết.
 func (c *cluster) refilled(t *testing.T, n int) {
 	t.Helper()
 	eventually(t, fmt.Sprintf("kho đủ %d sự kiện sau khi đọc bù", n), 2*time.Minute, func() bool {
 		c.reconcileDue(t)
-		return c.reader.rows(t, "SELECT toString(uniqExact(event_id)) FROM events")[0] == strconv.Itoa(n)
+		return c.reader.rows(t, "SELECT toString(uniqExact(event_id)) FROM events WHERE source_id != 'findings'")[0] == strconv.Itoa(n)
 	})
 }
 

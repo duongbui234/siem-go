@@ -35,6 +35,12 @@ func TestProcess_InstallID(t *testing.T) {
 			edit: func(e *ingestv1.RawRecord) { e.SourceAuth = ingestv1.SourceAuth_SOURCE_AUTH_UNSPECIFIED },
 		},
 		{name: "source_auth lạ", edit: func(e *ingestv1.RawRecord) { e.SourceAuth = 99 }, wantDLQ: "invalid source auth"},
+		{
+			// "internal" dành cho thứ siem-go tự sinh, ghi thẳng vào events.norm. Một bản ghi thô mang nó
+			// không đi qua cửa nhận nào, nên không được thành sự kiện.
+			name: "bản ghi thô tự xưng internal", wantDLQ: "invalid source auth",
+			edit: func(e *ingestv1.RawRecord) { e.SourceAuth = ingestv1.SourceAuth_SOURCE_AUTH_INTERNAL },
+		},
 		{name: "mã lạ", edit: func(e *ingestv1.RawRecord) { e.InstallId = other[:] }, foreign: true},
 		{
 			// Mã lạ thắng mọi lỗi phụ: không được lọt vào topic lỗi vì nguồn không có trong tệp nguồn.

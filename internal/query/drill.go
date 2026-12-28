@@ -22,7 +22,7 @@ type Condition struct {
 // ngoặc kép không đổi điều đó.
 func ComparesAsNumber(value string) bool { return isNumber(value) }
 
-// Narrow dựng câu tìm lại sự kiện của một lần luật kêu: bộ lọc của rule (bỏ stats và mọi thứ sau nó), thêm conds, và
+// Narrow dựng câu tìm lại sự kiện của một lần luật kêu: bộ lọc của rule (bỏ stats và mọi thứ sau nó), thêm conds, bỏ tín hiệu, và
 // hai mốc from, to viết ngay trong câu theo múi giờ mà hai giá trị đó mang, để câu chép đi đâu cũng tự đủ.
 //
 // Lỗi khi rule không còn biên dịch được (luật viết ở bản cũ), khi một trường không có, hay khi câu kết quả vượt trần
@@ -44,6 +44,9 @@ func Narrow(rule string, conds []Condition, from, to time.Time) (string, error) 
 		}
 		filter = and(filter, x)
 	}
+	// Luật không đọc tín hiệu, nên câu của cảnh báo cũng không: thiếu điều kiện này thì một luật lọc rộng dẫn người xem
+	// tới cả tín hiệu của chính nó, và câu đếm nhiều hơn số trên cảnh báo.
+	filter = and(filter, &Compare{Field: FieldSourceID, Op: OpNe, Value: Value{Text: FindingsSource}})
 	out := Plan{
 		Filter: filter, Extra: plan.Extra,
 		Earliest: &Bound{Text: from.Format(time.RFC3339Nano)}, Latest: &Bound{Text: to.Format(time.RFC3339Nano)},

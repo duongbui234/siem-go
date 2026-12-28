@@ -575,3 +575,31 @@ func TestRun_Flags_INV10(t *testing.T) {
 		})
 	}
 }
+
+// Tín hiệu xét theo nguồn gốc của nó, không chỉ theo nguồn "findings" (ca nano số 16): phải được đọc mọi nguồn gốc, và
+// không ghi nguồn gốc thì chỉ người không bị giới hạn xem được.
+func TestSources_Findings_Nano16(t *testing.T) {
+	t.Parallel()
+	const findings = query.FindingsSource
+	both := []string{"web", "bastion"}
+	for name, tc := range map[string]struct {
+		src    query.Sources
+		origin []string
+		want   bool
+	}{
+		"mọi nguồn, không nguồn gốc":      {query.AllSources(), nil, true},
+		"đủ mọi nguồn gốc":                {query.OnlySources(both), both, true},
+		"thiếu một nguồn gốc":             {query.OnlySources([]string{"web"}), both, false},
+		"quyền ghi findings":              {query.OnlySources([]string{findings}), []string{"web"}, false},
+		"quyền rỗng, không nguồn gốc":     {query.OnlySources(nil), nil, false},
+		"giới hạn, không nguồn gốc":       {query.OnlySources(both), nil, false},
+		"loại một nguồn, không nguồn gốc": {query.AllSources("audit"), nil, false},
+		"loại một nguồn, không đụng":      {query.AllSources("audit"), both, true},
+		"loại một nguồn gốc":              {query.AllSources("bastion"), both, false},
+		"loại chính findings":             {query.AllSources(findings), []string{"web"}, false},
+	} {
+		if got := tc.src.Allows(findings, tc.origin); got != tc.want {
+			t.Errorf("%s: Allows = %v, muốn %v", name, got, tc.want)
+		}
+	}
+}

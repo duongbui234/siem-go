@@ -77,20 +77,32 @@ func (t *translator) ints(v []int64) string {
 	return "{" + name + ":Array(Int64)}"
 }
 
-// sources dịch tập nguồn được đọc thành điều kiện trên source_id, đúng hẳn; "" khi không giới hạn gì. IN và NOT IN so
-// từng byte, như query.Sources.Allows. Tập rỗng thành IN [] và không dòng nào khớp.
+// sources dịch tập nguồn được đọc thành điều kiện SQL, đúng hẳn; "" khi không giới hạn gì. IN, NOT IN, hasAll và hasAny
+// so từng byte, như query.Sources.Allows mà câu này phải nói y hệt. Tập rỗng thành IN [] và không dòng nào khớp.
+//
+// Tín hiệu (nguồn "findings") xét theo origin_source_ids: được xem mọi nguồn gốc mới thấy, và không ghi nguồn gốc thì
+// ẩn. notEmpty đứng trước vì hasAll và NOT hasAny đều đúng trên mảng rỗng. Câu được đóng ngoặc: người gọi nối nó bằng
+// AND.
 func (t *translator) sources(s query.Sources) string {
+	if !s.Restricted() {
+		return ""
+	}
 	ids, only := s.Only()
-	op := "source_id IN "
 	if !only {
-		if ids, op = s.Except(), "source_id NOT IN "; len(ids) == 0 {
-			return ""
-		}
+		ids = s.Except()
 	}
 	name := "p" + strconv.Itoa(t.n)
 	t.n++
 	t.params.Strings(name, ids)
-	return op + "{" + name + ":Array(String)}"
+	list := "{" + name + ":Array(String)}"
+	const finding = "source_id = '" + query.FindingsSource + "'"
+	const other = "source_id != '" + query.FindingsSource + "'"
+	if only {
+		return "((source_id IN " + list + " AND " + other + ") OR (" + finding +
+			" AND notEmpty(origin_source_ids) AND hasAll(" + list + ", origin_source_ids)))"
+	}
+	return "(source_id NOT IN " + list + " AND (" + other +
+		" OR (notEmpty(origin_source_ids) AND NOT hasAny(origin_source_ids, " + list + "))))"
 }
 
 // precision là mức đúng của một điều kiện SQL so với bộ tính Go. Giá trị nhỏ hơn yếu hơn, nên nối nhiều điều kiện thì

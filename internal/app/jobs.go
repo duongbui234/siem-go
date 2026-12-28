@@ -50,7 +50,8 @@ import (
 type jobsService struct {
 	rules  *detect.Service
 	runner *lease.Runner
-	queues []*kafkax.Fill               // phép đo chỉ xem của hai hàng đợi; Run chạy chúng
+	queues []*kafkax.Fill               // phép đo của hai hàng đợi; Run chạy chúng
+	norm   *kafkax.Fill                 // phép đo của events.norm, nơi jobs ghi tín hiệu
 	bell   *notify.Heartbeat            // nil khi chưa khai chuông canh
 	sender *notify.Service              // gửi sự cố và cảnh báo ra ngoài
 	probe  atomic.Pointer[health.Probe] // đặt ở đầu Run; clickhouse đọc từ goroutine bất kỳ
@@ -101,21 +102,6 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	s.closer.add(client.Close)
 	fail := func(err error) (Service, error) { return nil, errors.Join(err, s.closer.Close()) }
 	events := storage.NewEvents(client.Reporting(s.clickhouse))
-	identity := install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile}
-	s.rules, err = detect.New(ctx, detect.Config{
-		Install:      identity,
-		PostgresDSN:  d.Config.Postgres.DSN,
-		PostgresDial: d.PostgresDial,
-		Events:       events,
-		Tell:         TellAlerts,
-		Instance:     d.Config.Instance,
-
-		WrapEvaluator: d.WrapEvaluator,
-	}, d.Logger, d.Metrics)
-	if err != nil {
-		return fail(err)
-	}
-	s.closer.add(func() error { return s.rules.Close(context.WithoutCancel(ctx)) })
 	// Pool riêng, để một lượt ghi hàng nghìn cảnh báo không làm việc nền hụt nhịp gia hạn.
 	pool, err := pgdb.NewPool(ctx, d.Config.Postgres.DSN, pgdb.Dialer(d.PostgresDial))
 	if err != nil {
@@ -139,6 +125,31 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	background = append(background, early...)
+	// Tín hiệu của luật đi vào events.norm như log. Phép đo hàng đợi của topic đó, vốn chỉ để xem, giờ còn đếm byte jobs
+	// tự ghi và chặn khi đầy.
+	producer, err := kafkax.NewProducer(d.Kafka("jobs"), s.norm.Hook())
+	if err != nil {
+		return fail(fmt.Errorf("jobs: %w", err))
+	}
+	s.closer.add(quiet(producer.Close))
+	identity := install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile}
+	s.rules, err = detect.New(ctx, detect.Config{
+		Install:      identity,
+		PostgresDSN:  d.Config.Postgres.DSN,
+		PostgresDial: d.PostgresDial,
+		Events:       events,
+		Tell:         TellAlerts,
+		Signals: &findingSink{
+			install: identity.ID, topic: d.Topics.EventsNorm, queue: s.norm, producer: producer, retention: classes.Retention,
+		},
+		Instance: d.Config.Instance,
+
+		WrapEvaluator: d.WrapEvaluator,
+	}, d.Logger, d.Metrics)
+	if err != nil {
+		return fail(err)
+	}
+	s.closer.add(func() error { return s.rules.Close(context.WithoutCancel(ctx)) })
 	duplicates, err := reconcile.DuplicateJob(events, pool, d.Metrics)
 	if err != nil {
 		return fail(err)
@@ -209,6 +220,9 @@ func (s *jobsService) earlyWarnings(d Deps, events *storage.Events, pool *pgxpoo
 			return nil, err
 		}
 		s.queues = append(s.queues, fill)
+		if q.name == names.EventsNorm {
+			s.norm = fill
+		}
 		queues = append(queues, monitor.Queue{Name: q.name, Status: fill.Status})
 		stages = append(stages, monitor.Stage{Name: q.name, Oldest: func(ctx context.Context) (time.Time, bool, error) {
 			return kafka.OldestUnread(ctx, q.cfg.Readers[0], q.cfg.Topic, q.received)

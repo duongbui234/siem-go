@@ -136,7 +136,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `normalizer`          | `ingest.raw` → parser → `events.norm`                                                                                         | Bản khác nhận partition              | có          |
 | `event-sink`          | `events.norm` → ClickHouse                                                                                                       | Như trên                              | có          |
 | `matcher`             | Luật tức thời: `events.norm` → topic `alert`                                                                                | Như trên                              | mới (03)    |
-| `jobs`                | Việc nền có quyền chạy có hạn: luật theo lịch, ghi cảnh báo từ topic `alert`, đối soát, xuất Parquet, gửi outbox | Bản khác nhận quyền trong 35 giây  | có          |
+| `jobs`                | Việc nền có quyền chạy có hạn: luật theo lịch (ghi tín hiệu vào `events.norm`), ghi cảnh báo từ topic `alert`, đối soát, xuất Parquet, gửi outbox | Bản khác nhận quyền trong 35 giây  | có          |
 | `api`                 | REST và web cho người dùng                                                                                                      | Cân bằng tải chuyển sang bản khác | có          |
 
 ### 3.2 Gói trong `internal/`
@@ -147,12 +147,12 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `ingest`    | Cửa nhận HTTP và syslog, hạn mức, ghi Kafka                                                                   | có          |
 | `source`    | Nguồn, token, chứng chỉ trong PostgreSQL; đọc cả bảng cho bản chụp                                  | có          |
 | `snapshot`  | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | có          |
-| `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O                                               | có          |
+| `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O; dựng cả tín hiệu (Detection Finding)         | có          |
 | `retention` | Quy tắc hạn giữ log: sự kiện hết hạn lúc nào, kho có giữ đúng số ngày đã khai không. Không I/O | có          |
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
-| `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật làm hạt giống, cửa sổ bị chạm, quyền chạy, mốc | có          |
+| `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật làm hạt giống, cửa sổ bị chạm, quyền chạy, mốc, tín hiệu | có          |
 | `alert`     | Cảnh báo: khoá, upsert, trạng thái                                                                        | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |
@@ -329,7 +329,7 @@ Hành vi mong đợi của kiểu **ba máy**. Trừ dòng ghi "đã đo", đây
 | 1 `jobs`                                    | Luật nó giữ trễ khoảng 35 giây                                                                                          | Không                                                  | Hết hạn quyền, bản kia nhận                                                                                                |
 | 1 `jobs` đứng hình rồi tỉnh            | Không thấy gì                                                                                                              | Không                                                  | Lần ghi muộn bị từ chối (INV-14)                                                                                           |
 | Kho đối tượng                             | Không thấy gì; tìm quá 30 ngày lỗi                                                                                     | Không, trong 72 giờ                                   | Xuất bù theo dải offset                                                                                                      |
-| Hàng đợi đầy 90%                         | `events.norm` đầy: `normalizer` dừng. `ingest.raw` đầy: 503                                                        | Không: phần chưa vào kho không bị xoá            | Xuống dưới 80% thì chạy lại                                                                                               |
+| Hàng đợi đầy 90%                         | `events.norm` đầy: `normalizer` dừng, `jobs` thôi ghi tín hiệu và giữ mốc của luật. `ingest.raw` đầy: 503                                                        | Không: phần chưa vào kho không bị xoá            | Xuống dưới 80% thì chạy lại                                                                                               |
 | Tệp GeoIP hỏng, nguồn danh sách xấu trả lỗi hoặc rỗng | Sự kiện mới thiếu vị trí, hoặc luật dùng danh sách cũ; trang sức khoẻ báo đỏ | Không | Giữ bản tốt cuối cùng, tải lại ở nhịp sau (T-36) |
 | Bản chụp cấu hình rỗng hoặc hỏng       | Không thấy gì; có báo động                                                                                             | Không                                                  | Giữ bản cũ (T-33)                                                                                                            |
 | Parser panic                                  | 200; dòng đó thành Base Event                                                                                             | Không                                                  |                                                                                                                                 |

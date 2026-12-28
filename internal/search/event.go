@@ -33,7 +33,7 @@ func (s *Service) Event(ctx context.Context, by auth.Principal, at time.Time, id
 	if err != nil {
 		return query.Record{}, fmt.Errorf("read the event: %w", err)
 	}
-	if !found || !sources.Allows(rec.Row.Values[query.FieldSourceID]) {
+	if !found || !sources.Allows(rec.Row.Values[query.FieldSourceID], rec.Row.Origin) {
 		return query.Record{}, ErrNoEvent
 	}
 	return rec, nil

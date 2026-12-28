@@ -39,6 +39,7 @@ type countedEvent struct {
 	event      int
 	at, ingest time.Duration
 	noTime     bool
+	signal     bool // dòng tín hiệu: nguồn là "findings"
 	user       string
 	port       int
 }
@@ -54,9 +55,13 @@ func insertCounted(t *testing.T, db string, rows []countedEvent) {
 		if r.noTime {
 			received = at
 		}
+		source := "web-0" + strconv.Itoa(r.event%2)
+		if r.signal {
+			source = query.FindingsSource
+		}
 		values[i] = "(reinterpretAsFixedString(toUInt128(" + strconv.Itoa(r.event) + ")), '" + at.Format(layout) + "', '" +
-			received.Format(layout) + "', '" + ingest.Format(layout) + "', now() + INTERVAL 3 DAY, 'web-0" +
-			strconv.Itoa(r.event%2) + "', '" + r.user + "', " + strconv.Itoa(r.port) + ")"
+			received.Format(layout) + "', '" + ingest.Format(layout) + "', now() + INTERVAL 3 DAY, '" +
+			source + "', '" + r.user + "', " + strconv.Itoa(r.port) + ")"
 	}
 	// Câu của test, mọi mảnh do test đặt: không có giá trị người dùng nào để tiêm.
 	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, time, received_at, ingest_time, expires_at, source_id, user_name, src_port) VALUES "+
@@ -163,7 +168,7 @@ func TestCount_FastEqualsExact_INV11(t *testing.T) {
 			if err != nil || len(got.Rows) != 1 {
 				t.Fatalf("gom theo nguồn: %v, %v; muốn đúng một nguồn", got.Rows, err)
 			}
-			if !src.Allows(got.Rows[0][0]) {
+			if !src.Allows(got.Rows[0][0], nil) {
 				t.Errorf("câu gom tính cả nguồn %q ngoài phạm vi", got.Rows[0][0])
 			}
 		})

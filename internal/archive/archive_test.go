@@ -26,9 +26,9 @@ func TestSchema_MatchesMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Migration 6 chỉ cấp quyền đọc cho siem_search, không đổi cột nào, nên archive.Schema vẫn là 5.
-	if latest != 6 || archive.Schema != 5 {
-		t.Errorf("migration mới nhất là %d, archive.Schema là %d; bài này biết tới 6 và 5", latest, archive.Schema)
+	// Migration 7 thêm cột origin_source_ids vào events, nên tệp lưu từ đây có thêm cột đó và archive.Schema là 7.
+	if latest != 7 || archive.Schema != 7 {
+		t.Errorf("migration mới nhất là %d, archive.Schema là %d; bài này biết tới 7 và 7", latest, archive.Schema)
 	}
 }
 

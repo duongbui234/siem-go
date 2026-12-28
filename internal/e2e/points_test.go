@@ -438,6 +438,14 @@ func (c *cluster) verify(t *testing.T, waves ...wave) {
 		if got := byIP[w.ip][0].EventCount; got != len(w.lines) || unique[0] != strconv.Itoa(len(w.lines)) {
 			t.Errorf("đợt %s: cảnh báo đếm %d, kho có %s sự kiện khác nhau, đã gửi %d", w.ip, got, unique[0], len(w.lines))
 		}
+		// Mỗi cảnh báo để lại đúng một tín hiệu trong kho, kể cả khi jobs chết giữa lúc Kafka nhận tín hiệu và lúc cảnh
+		// báo được ghi (INV-05). Nó đi qua events.norm, nên có toạ độ Kafka và đối soát, bản lưu phủ nó như mọi dòng.
+		signals := fmt.Sprintf("SELECT toString(uniqExact(event_id)) FROM events WHERE source_id = 'findings' AND class_uid = 2004"+
+			" AND src_ip = toIPv6('%s')", w.ip)
+		eventually(t, "đợt "+w.ip+" có tín hiệu trong kho", time.Minute, func() bool { return c.reader.rows(t, signals)[0] != "0" })
+		if got := c.reader.rows(t, signals)[0]; got != "1" {
+			t.Errorf("đợt %s: kho có %s tín hiệu khác nhau, muốn 1", w.ip, got)
+		}
 	}
 }
 

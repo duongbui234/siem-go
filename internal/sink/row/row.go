@@ -34,6 +34,9 @@ var authNames = map[ingestv1.SourceAuth]string{
 	ingestv1.SourceAuth_SOURCE_AUTH_TOKEN:   "token",
 	ingestv1.SourceAuth_SOURCE_AUTH_MTLS:    "mtls",
 	ingestv1.SourceAuth_SOURCE_AUTH_ADDRESS: "address",
+	// Tín hiệu do jobs ghi. Chỉ jobs đặt được giá trị này: cửa nhận không bao giờ đặt, còn
+	// normalizer đẩy bản ghi thô mang nó vào DLQ.
+	ingestv1.SourceAuth_SOURCE_AUTH_INTERNAL: "internal",
 }
 
 // Reject là lý do một bản ghi không vào kho được. Reason là chuỗi cố định, đi thẳng vào
@@ -177,6 +180,7 @@ func Columns(rows []Row) []chquery.Column {
 		srcPort, dstPort, httpStatus                = make([]uint16, n), make([]uint16, n), make([]uint16, n)
 		severityID, statusID, storageClass, suspect = make([]uint8, n), make([]uint8, n), make([]uint8, n), make([]uint8, n)
 		truncated                                   = make([]uint8, n)
+		originSources                               = make([][]string, n)
 		originalSize                                = make([]uint32, n)
 		srcIP, dstIP                                = make([][16]byte, n), make([][16]byte, n)
 		topicID                                     = make([]uuid.UUID, n)
@@ -186,6 +190,7 @@ func Columns(rows []Row) []chquery.Column {
 	for i := range rows {
 		r := &rows[i]
 		eventID[i], sourceID[i], sourceAuth[i] = r.ev.GetEventId(), r.ev.GetSourceId(), r.auth
+		originSources[i] = r.ev.GetOriginSourceIds()
 		at[i], receivedAt[i], expiresAt[i] = r.time, r.receivedAt, r.expiresAt
 		classUID[i], categoryUID[i], activityID[i], typeUID[i] = r.ev.GetClassUid(), r.categoryUID, r.activityID, r.ev.GetTypeUid()
 		severityID[i], statusID[i], storageClass[i] = r.severityID, r.statusID, r.storageCls
@@ -211,6 +216,7 @@ func Columns(rows []Row) []chquery.Column {
 		{Name: "event_id", Values: eventID},
 		{Name: "source_id", Values: sourceID},
 		{Name: "source_auth", Values: sourceAuth},
+		{Name: "origin_source_ids", Values: originSources},
 		{Name: "time", Values: at},
 		{Name: "received_at", Values: receivedAt},
 		{Name: "class_uid", Values: classUID},

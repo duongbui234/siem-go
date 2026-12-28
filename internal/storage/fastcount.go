@@ -39,8 +39,12 @@ func (e *Events) ForSearch(marks Marks) *Events {
 	return &Events{client: e.client, timeout: e.timeout, marks: marks, noEvidence: true}
 }
 
+// notSignal bỏ dòng tín hiệu. Tín hiệu được ghi lại nhiều lần với cùng event_id (số đếm lớn dần), nên nó luôn đi đường
+// bỏ trùng, và những lần ghi lại không làm giờ của nó bị coi là "có trùng" cho mọi dòng khác (LLD 09 mục 3.4).
+const notSignal = "source_id != '" + query.FindingsSource + "'"
+
 // direct là phần của khoảng mà câu gom đếm thẳng dòng được: dòng có giờ sự kiện trước before, giờ đó không nằm trong
-// dirty, giờ đó không nhận dòng nào từ fresh, và dòng log có ghi giờ.
+// dirty, giờ đó không nhận dòng log nào từ fresh, dòng log có ghi giờ, và dòng không phải tín hiệu.
 type direct struct {
 	before time.Time
 	dirty  []time.Time
@@ -98,8 +102,8 @@ func (d *direct) condition(t *translator) string {
 	t.params.Time("fresh", d.fresh)
 	return "(" + hour + " < toStartOfHour({before:DateTime64(3, 'UTC')})" +
 		" AND toUnixTimestamp(" + hour + ") NOT IN " + t.ints(at) +
-		" AND " + hour + " NOT IN (SELECT " + hour + " FROM events WHERE ingest_time >= {fresh:DateTime64(3, 'UTC')})" +
-		" AND time != received_at)"
+		" AND " + hour + " NOT IN (SELECT " + hour + " FROM events WHERE ingest_time >= {fresh:DateTime64(3, 'UTC')} AND " +
+		notSignal + ") AND time != received_at AND " + notSignal + ")"
 }
 
 // sharedSnapshot buộc mọi chỗ đọc bảng trong một câu thấy cùng một tập mảnh. ClickHouse 26.8 bật sẵn; đặt tường minh vì

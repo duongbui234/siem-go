@@ -53,8 +53,8 @@ func timeBefore(param string) string {
 	return "time < " + p + " AND toStartOfHour(time) <= toStartOfHour(" + p + ")"
 }
 
-// scanSQL dựng câu quét của một ScanPlan cùng tham số của nó. Cột đầu là time, sau đó đúng các
-// trường của plan.Fields theo thứ tự.
+// scanSQL dựng câu quét của một ScanPlan cùng tham số của nó. Cột đầu là time, rồi origin_source_ids khi tập nguồn có
+// giới hạn (Run lọc lại cần nó), sau đó đúng các trường của plan.Fields theo thứ tự.
 //
 // Câu xếp theo plan.Order rồi mới nhất trước (thứ tự query.ScanPlan hứa), và luôn LIMIT theo plan.Max, cả khi lọc gần
 // đúng: Run nhận đủ Max dòng mà còn thiếu thì hỏi lại với Max lớn hơn, câu gom thì báo lỗi. Không bỏ trùng ở đây:
@@ -67,6 +67,9 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 	cond, _ := t.condition(p.Filter)
 	var b strings.Builder
 	b.WriteString("SELECT time")
+	if p.Sources.Restricted() {
+		b.WriteString(", origin_source_ids")
+	}
 	for _, f := range p.Fields {
 		b.WriteString(", ")
 		b.WriteString(selectExpr(f))
@@ -251,16 +254,23 @@ func (e *Events) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.Row
 			cancel()
 			_ = rows.Close()
 		}()
-		var at time.Time
+		var (
+			at     time.Time
+			origin []string
+		)
 		reader := newRowReader(p.Fields)
-		dest := append([]any{&at}, reader.cells...)
+		dest := []any{&at}
+		if p.Sources.Restricted() {
+			dest = append(dest, &origin)
+		}
+		dest = append(dest, reader.cells...)
 		for rows.Next() {
 			if err := rows.Scan(dest...); err != nil {
 				yield(query.Row{}, readError(err))
 				return
 			}
 			row := reader.row()
-			row.Time = at.UTC()
+			row.Time, row.Origin = at.UTC(), origin
 			if !yield(row, nil) {
 				return
 			}

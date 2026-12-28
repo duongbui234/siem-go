@@ -19,6 +19,13 @@ const (
 
 	SeverityInformational = 1
 	SeverityLow           = 2
+
+	// Detection Finding: lớp của tín hiệu do luật sinh ra.
+	ClassDetectionFinding = 2004
+	CategoryFindings      = 2
+	ActivityCreate        = 1
+	ActivityUpdate        = 2
+	StatusNew             = 1
 )
 
 // TypeUID tính type_uid = class_uid × 100 + activity_id (06-1 mục 5.1).
@@ -34,22 +41,33 @@ func TypeUID(classUID, activityID uint32) uint64 {
 // hai phần đó đi và nằm ở trường riêng (NormalizedEvent.raw_data, unmapped_json), Normalizer bỏ
 // Unmapped trước khi ghi ocsf_json, và chquery.JoinOCSF ghép lại lúc đọc (LLD 02 mục 3.10).
 type Event struct {
-	ClassUID     uint32            `json:"class_uid"`
-	CategoryUID  uint32            `json:"category_uid"`
-	ActivityID   uint32            `json:"activity_id"`
-	TypeUID      uint64            `json:"type_uid"`
-	SeverityID   uint32            `json:"severity_id"`
-	StatusID     uint32            `json:"status_id,omitempty"`
-	Time         int64             `json:"time"` // mili giây epoch
-	AuthProtocol string            `json:"auth_protocol,omitempty"`
-	User         *User             `json:"user,omitempty"`
-	SrcEndpoint  *Endpoint         `json:"src_endpoint,omitempty"`
-	DstEndpoint  *Endpoint         `json:"dst_endpoint,omitempty"`
-	Device       *Device           `json:"device,omitempty"`
-	Service      *Service          `json:"service,omitempty"`
-	Metadata     Metadata          `json:"metadata"`
-	Unmapped     map[string]string `json:"unmapped,omitempty"` // encoding/json sắp khoá map, nên vẫn tất định
-	Siem         *Siem             `json:"siem,omitempty"`
+	ClassUID     uint32    `json:"class_uid"`
+	CategoryUID  uint32    `json:"category_uid"`
+	ActivityID   uint32    `json:"activity_id"`
+	TypeUID      uint64    `json:"type_uid"`
+	SeverityID   uint32    `json:"severity_id"`
+	StatusID     uint32    `json:"status_id,omitempty"`
+	Time         int64     `json:"time"` // mili giây epoch
+	AuthProtocol string    `json:"auth_protocol,omitempty"`
+	User         *User     `json:"user,omitempty"`
+	SrcEndpoint  *Endpoint `json:"src_endpoint,omitempty"`
+	DstEndpoint  *Endpoint `json:"dst_endpoint,omitempty"`
+	Device       *Device   `json:"device,omitempty"`
+	Service      *Service  `json:"service,omitempty"`
+	// Bốn trường dưới chỉ Detection Finding điền.
+	FindingInfo *FindingInfo      `json:"finding_info,omitempty"`
+	Count       int64             `json:"count,omitempty"`
+	StartTime   int64             `json:"start_time,omitempty"` // mili giây epoch
+	EndTime     int64             `json:"end_time,omitempty"`   // mili giây epoch
+	Metadata    Metadata          `json:"metadata"`
+	Unmapped    map[string]string `json:"unmapped,omitempty"` // encoding/json sắp khoá map, nên vẫn tất định
+	Siem        *Siem             `json:"siem,omitempty"`
+}
+
+// FindingInfo là đối tượng finding_info: mã và tên của phát hiện.
+type FindingInfo struct {
+	UID   string `json:"uid"`
+	Title string `json:"title"`
 }
 
 // User là đối tượng user của OCSF.

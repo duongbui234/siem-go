@@ -161,7 +161,9 @@ func (w windowEvaluator) windows(ctx context.Context, r Rule, starts []time.Time
 		gap := func(reason string) {
 			res.Gaps = append(res.Gaps, Gap{RuleID: r.ID, Kind: gapEventWindow, Reason: reason, From: start, To: start.Add(r.Window)})
 		}
-		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)}, query.AllSources(), limits)
+		// Luật đọc mọi nguồn trừ tín hiệu: đọc chúng thì một luật lọc rộng đếm chính những lần khớp của nó.
+		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)},
+			query.AllSources(query.FindingsSource), limits)
 		if limit, ok := errors.AsType[*query.LimitError](err); ok && limit.Limit == query.LimitRows {
 			gap(reasonLimit)
 			res.Limited = true

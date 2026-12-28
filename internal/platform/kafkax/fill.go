@@ -82,6 +82,10 @@ type FillConfig struct {
 	// Readers là các nhóm phải đọc xong; nhóm chậm nhất quyết định. Nhóm chưa chốt gì thì coi như chưa
 	// đọc gì. Nhóm nào chậm mà không được phép làm ngừng nhận log thì đừng đưa vào đây.
 	Readers []string
+	// Writers là số tiến trình cùng ghi topic này; 0 nghĩa là một. Fill chỉ đếm được byte của chính nó, nên mỗi byte
+	// đó được tính Writers lần: mất số đo thì các bên cộng lại vẫn không vượt ngưỡng (TD-37). Số cố định, đủ cho một
+	// bản cài một máy; đếm bên ghi đang sống là việc của giai đoạn 3C.2.
+	Writers int
 	// Disk bật việc đóng khi ổ của Kafka gần hết chỗ. Chỉ ingest bật: những target phía sau dừng theo thì
 	// phần đã nhận không bao giờ vào kho để Kafka dọn được.
 	Disk bool
@@ -390,7 +394,8 @@ func (f *Fill) standing() standing {
 				queued = p.unread.atLeast(perRecord(p.written, p.records))
 			}
 		}
-		ratio := float64(queued+p.written-p.base+buffered) / float64(f.limit)
+		own := int64(max(f.cfg.Writers, 1)) * (p.written - p.base + buffered)
+		ratio := float64(queued+own) / float64(f.limit)
 		s.ratio = max(s.ratio, ratio)
 		if room := stop - ratio; room < s.room {
 			s.room, s.stop = room, stop

@@ -29,6 +29,7 @@ enum SourceAuth {
   SOURCE_AUTH_TOKEN = 1;
   SOURCE_AUTH_MTLS = 2;
   SOURCE_AUTH_ADDRESS = 3;
+  SOURCE_AUTH_INTERNAL = 4;               // do chính siem-go sinh ra: tín hiệu của luật, không qua cửa nhận
 }
 
 // Một bản ghi gốc, đúng như nguồn gửi. Không có khoá Kafka, để một nguồn lớn trải ra mọi partition.

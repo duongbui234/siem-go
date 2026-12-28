@@ -1,0 +1,130 @@
+package normalize_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"google.golang.org/protobuf/testing/protocmp"
+
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/retention"
+)
+
+// finding là một lần khớp mẫu của luật dò mật khẩu.
+func finding() normalize.Finding {
+	start := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	return normalize.Finding{
+		InstallID: testkit.InstallID, SourceID: "findings", UID: ids.SignalID{0xab, 0xcd}, RuleID: "do-mat-khau", RuleVersion: 2,
+		Title: "Dò mật khẩu SSH", SeverityID: 4, Revision: 1, Count: 12,
+		WindowStart: start, WindowEnd: start.Add(5 * time.Minute),
+		Entity: []ids.EntityField{{Name: "src_endpoint.ip", Value: "203.0.113.9"}, {Name: "user.name", Value: "root"}},
+		Origin: []string{"bastion"}, ReceivedAt: start.Add(6 * time.Minute),
+		Policy: retention.Policy{StorageClass: 0, RetentionDays: 90},
+	}
+}
+
+// Một lần khớp thành một sự kiện Detection Finding tìm được như log: lớp 2004, mã sự kiện là mã tín hiệu, nguồn
+// "findings", thực thể nằm đúng cột (LLD 09 mục 3.4).
+func TestBuildFinding(t *testing.T) {
+	t.Parallel()
+	got := normalize.BuildFinding(finding())
+
+	want := &eventv1.NormalizedEvent{
+		SchemaVersion: 1, InstallId: testkit.InstallID[:], EventId: append([]byte{0xab, 0xcd}, make([]byte, 14)...),
+		SourceId: "findings", SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_INTERNAL, OriginSourceIds: []string{"bastion"},
+		ClassUid: 2004, CategoryUid: 2, ActivityId: 1, TypeUid: 200401, SeverityId: 4, StatusId: 1, OcsfVersion: "1.10.0",
+		StorageClass: 0,
+	}
+	ignore := protocmp.IgnoreFields(want, "time", "received_at", "expires_at", "columns", "ocsf_json", "raw_data", "unmapped_json")
+	if diff := cmp.Diff(want, got, protocmp.Transform(), ignore); diff != "" {
+		t.Errorf("sự kiện (-muốn +được):\n%s", diff)
+	}
+	if at := got.GetTime().AsTime(); !at.Equal(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("time = %s, muốn đầu cửa sổ", at)
+	}
+	if at := got.GetExpiresAt().AsTime(); !at.Equal(time.Date(2027, 3, 29, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("expires_at = %s, muốn 90 ngày của lớp 0 sau ngày nhận", at)
+	}
+	cols := got.GetColumns()
+	if cols.GetUserName() != "root" || string(cols.GetSrcIp()[10:]) != "\xff\xff\xcb\x00\x71\x09" {
+		t.Errorf("cột thực thể = %v", cols)
+	}
+	var unmapped map[string]string
+	if err := json.Unmarshal([]byte(got.GetUnmappedJson()), &unmapped); err != nil {
+		t.Fatalf("unmapped_json: %v", err)
+	}
+	if diff := cmp.Diff(map[string]string{
+		"rule_id": "do-mat-khau", "rule_version": "2", "signal_count": "12",
+		"window_start": "2026-12-28T09:00:00Z", "window_end": "2026-12-28T09:05:00Z",
+	}, unmapped); diff != "" {
+		t.Errorf("unmapped (-muốn +được):\n%s", diff)
+	}
+	var ocsf struct {
+		ClassUID    uint32 `json:"class_uid"`
+		Count       int64  `json:"count"`
+		FindingInfo struct {
+			UID   string `json:"uid"`
+			Title string `json:"title"`
+		} `json:"finding_info"`
+		SrcEndpoint struct {
+			IP string `json:"ip"`
+		} `json:"src_endpoint"`
+	}
+	if err := json.Unmarshal(got.GetOcsfJson(), &ocsf); err != nil {
+		t.Fatalf("ocsf_json: %v", err)
+	}
+	if ocsf.ClassUID != 2004 || ocsf.Count != 12 || ocsf.FindingInfo.Title != "Dò mật khẩu SSH" ||
+		ocsf.FindingInfo.UID != "abcd"+strings.Repeat("0", 28) || ocsf.SrcEndpoint.IP != "203.0.113.9" {
+		t.Errorf("ocsf_json = %s", got.GetOcsfJson())
+	}
+	// Tìm chữ tự do phải ra được tín hiệu theo tên luật và giá trị thực thể.
+	for _, part := range []string{"Dò mật khẩu SSH", "src_endpoint.ip=203.0.113.9", "user.name=root"} {
+		if !strings.Contains(string(got.GetRawData()), part) {
+			t.Errorf("raw_data %q thiếu %q", got.GetRawData(), part)
+		}
+	}
+}
+
+// Ghi lại một tín hiệu: cùng mã, activity "cập nhật", giờ muộn hơn đúng 1 ms mỗi phiên bản để người đọc giữ bản mới.
+func TestBuildFinding_Rewrite(t *testing.T) {
+	t.Parallel()
+	f := finding()
+	f.Revision = 3
+	got := normalize.BuildFinding(f)
+	if got.GetActivityId() != 2 || got.GetTypeUid() != 200402 {
+		t.Errorf("activity = %d, type = %d, muốn 2 và 200402", got.GetActivityId(), got.GetTypeUid())
+	}
+	if d := got.GetTime().AsTime().Sub(f.WindowStart); d != 2*time.Millisecond {
+		t.Errorf("time lệch đầu cửa sổ %s, muốn 2ms", d)
+	}
+}
+
+// Giá trị thực thể đến từ nội dung log: thiếu, không đổi được về kiểu cột, không phải UTF-8 hay dài bất thường đều
+// không được làm hỏng sự kiện (cột đó bỏ trống, chữ được làm sạch và cắt).
+func TestBuildFinding_HostileEntity(t *testing.T) {
+	t.Parallel()
+	f := finding()
+	f.Entity = []ids.EntityField{
+		{Name: "src_endpoint.ip", Value: "not-an-ip"},
+		{Name: "dst_endpoint.port", Value: "99999999"},
+		{Name: "user.name", Value: "a\xff" + strings.Repeat("x", 100_000)},
+	}
+	got := normalize.BuildFinding(f)
+	cols := got.GetColumns()
+	if len(cols.GetSrcIp()) != 0 || cols.GetDstPort() != 0 {
+		t.Errorf("cột không đổi được phải bỏ trống: %v", cols)
+	}
+	if n := len(got.GetRawData()); n > 8<<10 {
+		t.Errorf("raw_data dài %d byte, muốn bị cắt", n)
+	}
+	if !strings.Contains(string(got.GetRawData()), "src_endpoint.ip=not-an-ip") {
+		t.Errorf("giá trị không vào cột vẫn phải tìm được trong raw_data: %q", got.GetRawData()[:80])
+	}
+}

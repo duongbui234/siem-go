@@ -40,8 +40,9 @@ func database(t *testing.T, rules ...string) (*pgxpool.Pool, detect.Config) {
 		Install:     identity,
 		PostgresDSN: testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword),
 		// Kho sự kiện rỗng: các bài ở tệp này xét quyền và mốc. Bài có kho thật ở rule_integration_test.
-		Events: &fakeEvents{clock: time.Now},
-		Tell:   func(context.Context, pgx.Tx, []alert.Alert) error { return nil },
+		Events:  &fakeEvents{clock: time.Now},
+		Tell:    func(context.Context, pgx.Tx, []alert.Alert) error { return nil },
+		Signals: &lake{t: t},
 	}
 	if len(rules) > 0 {
 		files := make([]string, len(rules))

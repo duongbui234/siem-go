@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
+	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/sink/row"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -42,6 +43,9 @@ func TestColumns_RoundTrip(t *testing.T) {
 	bare := event() // Base Event: không cột trích
 	bare.EventId = []byte("fedcba9876543210")
 	bare.Columns, bare.TimeSuspect = nil, false
+	// Dòng thứ hai là tín hiệu do jobs ghi: nguồn "findings", kèm nguồn của những sự kiện làm nên nó.
+	bare.SourceId, bare.SourceAuth = "findings", ingestv1.SourceAuth_SOURCE_AUTH_INTERNAL
+	bare.OriginSourceIds = []string{"web01", "bastion"}
 	bare.ReceivedAt = timestamppb.New(received.Add(1e6))
 
 	var rows []row.Row
@@ -57,12 +61,13 @@ func TestColumns_RoundTrip(t *testing.T) {
 	}
 
 	want := map[string][2]string{
-		"event_id":    {"0123456789abcdef", "fedcba9876543210"},
-		"source_id":   {"web01", "web01"},
-		"source_auth": {"mtls", "mtls"},
-		"time":        {"2026-12-22 08:00:00.250", "2026-12-22 08:00:00.250"},
-		"received_at": {"2026-12-22 08:00:01.250", "2026-12-22 08:00:01.251"},
-		"class_uid":   {"3002", "3002"}, "category_uid": {"3", "3"}, "activity_id": {"1", "1"}, "type_uid": {"300201", "300201"},
+		"event_id":          {"0123456789abcdef", "fedcba9876543210"},
+		"source_id":         {"web01", "findings"},
+		"source_auth":       {"mtls", "internal"},
+		"origin_source_ids": {"[]", "['web01','bastion']"},
+		"time":              {"2026-12-22 08:00:00.250", "2026-12-22 08:00:00.250"},
+		"received_at":       {"2026-12-22 08:00:01.250", "2026-12-22 08:00:01.251"},
+		"class_uid":         {"3002", "3002"}, "category_uid": {"3", "3"}, "activity_id": {"1", "1"}, "type_uid": {"300201", "300201"},
 		"severity_id": {"1", "1"}, "status_id": {"99", "99"},
 		"ocsf_version": {"1.8.0", ""}, "parser": {"sshd", ""}, "parser_version": {"2", ""},
 		"storage_class": {"2", "2"},

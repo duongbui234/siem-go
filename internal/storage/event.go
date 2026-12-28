@@ -33,9 +33,10 @@ func (e *Events) Event(ctx context.Context, at time.Time, id string, sources que
 		url     string
 		status  uint64
 		country string
+		origin  []string
 	)
 	b.WriteString("SELECT time, received_at, ingest_time, source_auth, parser_version, ocsf_version, http_url, " +
-		"toUInt64(http_status), src_country")
+		"toUInt64(http_status), src_country, origin_source_ids")
 	for _, f := range fields {
 		b.WriteString(", ")
 		b.WriteString(selectExpr(f))
@@ -56,7 +57,7 @@ func (e *Events) Event(ctx context.Context, at time.Time, id string, sources que
 	}
 	defer func() { _ = rows.Close() }()
 	reader := newRowReader(fields)
-	dest := append([]any{&when, &out.ReceivedAt, &out.IngestedAt, &auth, &parser, &ocsf, &url, &status, &country}, reader.cells...)
+	dest := append([]any{&when, &out.ReceivedAt, &out.IngestedAt, &auth, &parser, &ocsf, &url, &status, &country, &origin}, reader.cells...)
 	if rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			return query.Record{}, false, readError(err)
@@ -70,6 +71,7 @@ func (e *Events) Event(ctx context.Context, at time.Time, id string, sources que
 		return query.Record{}, false, nil
 	}
 	out.Row = reader.row()
+	out.Row.Origin = origin
 	out.Row.Time, out.ReceivedAt, out.IngestedAt = when.UTC(), out.ReceivedAt.UTC(), out.IngestedAt.UTC()
 	code := ""
 	if status != 0 {

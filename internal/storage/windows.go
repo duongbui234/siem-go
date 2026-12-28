@@ -67,10 +67,14 @@ func (e *Events) TooOld(ctx context.Context, filter query.Expr, ingest query.Tim
 
 // arrived dựng phần FROM và WHERE chung của TouchedWindows và TooOld, cùng các tham số của nó kể cả
 // {oldest}. Hai câu cắt giờ của oldest như nhau, nên mỗi sự kiện rơi đúng vào một trong hai.
+//
+// Chỉ luật hỏi hai câu này, và luật không đọc tín hiệu: không có điều kiện đó thì một luật lọc rộng tự đánh thức mình
+// mỗi lần ghi tín hiệu (LLD 09 mục 3.3).
 func arrived(filter query.Expr, ingest query.TimeRange, oldest time.Time) (string, *chquery.Params) {
 	var t translator
 	cond, _ := t.condition(filter)
-	where := " FROM events WHERE ingest_time >= {from:DateTime64(3, 'UTC')} AND ingest_time < {to:DateTime64(3, 'UTC')}"
+	where := " FROM events WHERE ingest_time >= {from:DateTime64(3, 'UTC')} AND ingest_time < {to:DateTime64(3, 'UTC')}" +
+		" AND " + notSignal
 	t.params.Time("from", ingest.From)
 	t.params.Time("to", ingest.To)
 	t.params.Time("oldest", oldest)

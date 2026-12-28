@@ -20,13 +20,41 @@ func AllSources(except ...string) Sources { return Sources{all: true, except: sl
 // OnlySources là đúng các nguồn ids. ids rỗng hay nil thì không nguồn nào.
 func OnlySources(ids []string) Sources { return Sources{only: slices.Clone(ids)} }
 
-// Allows cho biết sự kiện của nguồn id có được đọc không.
-func (s Sources) Allows(id string) bool {
+// FindingsSource là nguồn của tín hiệu mà luật sinh ra (ADR-0036 mục 5). Tên này bị giữ chỗ: không nguồn log nào
+// đăng ký được nó. Nó đứng ở đây vì mọi chỗ phải đối xử riêng với tín hiệu (quyền xem, đếm nhanh, bộ lọc của luật)
+// đều đã dùng query.
+const FindingsSource = "findings"
+
+// Allows cho biết sự kiện của nguồn id, làm nên từ các nguồn origin, có được đọc không. origin chỉ dùng cho tín hiệu.
+//
+// Tín hiệu kể lại chuyện của những nguồn đã làm nên nó, nên ngoài việc không bị loại đích danh, người bị giới hạn phải
+// được đọc MỌI nguồn gốc (ca nano số 16); ghi "findings" vào danh sách quyền không mở được gì. Tín hiệu không ghi nguồn
+// gốc thì chỉ người không bị giới hạn gì xem được: đóng khi nghi ngờ.
+func (s Sources) Allows(id string, origin []string) bool {
+	if id != FindingsSource {
+		return s.reads(id)
+	}
+	if s.all {
+		if len(s.except) == 0 {
+			return true
+		}
+		if !s.reads(id) {
+			return false
+		}
+	}
+	return len(origin) > 0 && !slices.ContainsFunc(origin, func(o string) bool { return !s.reads(o) })
+}
+
+// reads cho biết tên nguồn id có nằm trong tập không, chưa xét gì tới nguồn gốc của tín hiệu.
+func (s Sources) reads(id string) bool {
 	if s.all {
 		return !slices.Contains(s.except, id)
 	}
 	return slices.Contains(s.only, id)
 }
+
+// Restricted cho biết tập có chừa lại nguồn nào không. Kho dùng nó để quyết có cần đọc nguồn gốc của tín hiệu.
+func (s Sources) Restricted() bool { return !s.all || len(s.except) > 0 }
 
 // Only trả danh sách nguồn được đọc khi tập bị giới hạn theo tên; ok = false khi tập là "mọi nguồn" (xem Except).
 // Danh sách không bao giờ nil, để vào SQL thành mảng rỗng chứ không thành NULL.

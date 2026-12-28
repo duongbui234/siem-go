@@ -32,9 +32,12 @@ func ingestQueue(d Deps) kafkax.FillConfig {
 
 // normalizerQueue nói normalizer canh hàng đợi nào: phần của events.norm mà event-sink chưa ghi vào kho. Nó
 // không dừng vì ổ đĩa: phần đã nhận mà không vào kho thì Kafka không bao giờ được dọn (LLD 05 mục 3.6).
+//
+// Topic này có hai bên ghi: normalizer, và jobs với tín hiệu của luật.
 func normalizerQueue(d Deps) kafkax.FillConfig {
 	return kafkax.FillConfig{
 		Kafka: d.Kafka("normalizer"), Topic: d.Topics.EventsNorm, Readers: []string{d.Group(sink.Group)}, Dir: d.Config.StateDir,
+		Writers: 2,
 	}
 }
 

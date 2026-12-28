@@ -56,6 +56,9 @@ func DefaultLimits() Limits {
 type Row struct {
 	Time   time.Time
 	Values [NumFields]string // ô FieldCount chỉ Run dùng, cho where sau stats
+	// Origin là các nguồn đã làm nên một tín hiệu; rỗng ở mọi sự kiện khác. Không phải một trường hỏi được: nó chỉ để
+	// xét quyền, và kho chỉ cần điền khi ScanPlan.Sources có giới hạn.
+	Origin []string
 	// extra[i] là các giá trị của trường động FieldExtra+i: Run điền "unmapped.*" từ Values[FieldUnmapped], eval điền
 	// cột của nó.
 	extra [][]string
@@ -397,7 +400,9 @@ func fromStore(s *Stats, in []StoreGroup, src Sources) (*gathered, error) {
 			return nil, errors.New("query: the aggregator returned a malformed group")
 		}
 		// Kho đã lọc theo src; nguồn lạ trong bằng chứng nghĩa là nó lọc sai.
-		if slices.ContainsFunc(x.Evidence.Sources, func(id string) bool { return !src.Allows(id) }) {
+		// Bằng chứng không kèm nguồn gốc, nên nhóm có tín hiệu bị từ chối khi tập có giới hạn. Đường có bằng chứng là
+		// đường của luật, và luật không đọc tín hiệu.
+		if slices.ContainsFunc(x.Evidence.Sources, func(id string) bool { return !src.Allows(id, nil) }) {
 			return nil, errors.New("query: the aggregator returned a source outside the allowed set")
 		}
 		g := &group{by: x.By, evidence: x.Evidence, other: x.Other, cells: make([]cell, len(s.Aggs))}
@@ -466,7 +471,7 @@ func scan(ctx context.Context, s Scanner, plan ScanPlan, e *env, maxRows int, ke
 			row.extra = unmappedValues(row.Values[FieldUnmapped], plan.Extra)
 		}
 		// Điều kiện nguồn xét riêng: mọi plan đều đọc trường source_id (listFields và aggregate).
-		if !plan.Range.Contains(row.Time) || !plan.Sources.Allows(row.Values[FieldSourceID]) || !match(plan.Filter, &row) {
+		if !plan.Range.Contains(row.Time) || !plan.Sources.Allows(row.Values[FieldSourceID], row.Origin) || !match(plan.Filter, &row) {
 			continue
 		}
 		if !keep(&row) {

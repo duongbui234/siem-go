@@ -102,6 +102,7 @@ const (
 	SourceAuth_SOURCE_AUTH_TOKEN       SourceAuth = 1
 	SourceAuth_SOURCE_AUTH_MTLS        SourceAuth = 2
 	SourceAuth_SOURCE_AUTH_ADDRESS     SourceAuth = 3
+	SourceAuth_SOURCE_AUTH_INTERNAL    SourceAuth = 4 // do chính siem-go sinh ra: tín hiệu của luật, không qua cửa nhận
 )
 
 // Enum value maps for SourceAuth.
@@ -111,12 +112,14 @@ var (
 		1: "SOURCE_AUTH_TOKEN",
 		2: "SOURCE_AUTH_MTLS",
 		3: "SOURCE_AUTH_ADDRESS",
+		4: "SOURCE_AUTH_INTERNAL",
 	}
 	SourceAuth_value = map[string]int32{
 		"SOURCE_AUTH_UNSPECIFIED": 0,
 		"SOURCE_AUTH_TOKEN":       1,
 		"SOURCE_AUTH_MTLS":        2,
 		"SOURCE_AUTH_ADDRESS":     3,
+		"SOURCE_AUTH_INTERNAL":    4,
 	}
 )
 
@@ -451,13 +454,14 @@ const file_siem_ingest_v1_ingest_proto_rawDesc = "" +
 	"\fCHANNEL_HTTP\x10\x05\x12\x10\n" +
 	"\fCHANNEL_EDGE\x10\x06\x12\x18\n" +
 	"\x14CHANNEL_KAFKA_BRIDGE\x10\a\x12\x15\n" +
-	"\x11CHANNEL_OTLP_HTTP\x10\b*o\n" +
+	"\x11CHANNEL_OTLP_HTTP\x10\b*\x89\x01\n" +
 	"\n" +
 	"SourceAuth\x12\x1b\n" +
 	"\x17SOURCE_AUTH_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11SOURCE_AUTH_TOKEN\x10\x01\x12\x14\n" +
 	"\x10SOURCE_AUTH_MTLS\x10\x02\x12\x17\n" +
-	"\x13SOURCE_AUTH_ADDRESS\x10\x03B<Z:github.com/duongbui234/siem-go/gen/siem/ingest/v1;ingestv1b\x06proto3"
+	"\x13SOURCE_AUTH_ADDRESS\x10\x03\x12\x18\n" +
+	"\x14SOURCE_AUTH_INTERNAL\x10\x04B<Z:github.com/duongbui234/siem-go/gen/siem/ingest/v1;ingestv1b\x06proto3"
 
 var (
 	file_siem_ingest_v1_ingest_proto_rawDescOnce sync.Once

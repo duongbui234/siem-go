@@ -138,7 +138,8 @@ func TestWeb_AlertEvents(t *testing.T) {
 			if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/search/"+jobID.String() {
 				t.Fatalf("= %d %q %s", w.Code, w.Header().Get("Location"), w.Body)
 			}
-			if want := (search.Request{Query: tt.query}); len(f.created) != 1 || f.created[0] != want {
+			// Câu nào cũng loại tín hiệu ra: luật không đọc chúng (query.Narrow).
+			if want := (search.Request{Query: tt.query + " source_id!=findings"}); len(f.created) != 1 || f.created[0] != want {
 				t.Errorf("Create(%+v)\nmuốn %+v", f.created, want)
 			}
 		})

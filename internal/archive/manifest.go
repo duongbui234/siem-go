@@ -22,7 +22,7 @@ const manifestVersion = 1
 
 // Schema là số migration ClickHouse mới nhất đổi cột của bảng events: người nạp lại tệp dựng bảng tới đúng số đó.
 // TestSchema_MatchesMigrations đỏ khi có migration mới mà chưa ai xem lại số này.
-const Schema = 5
+const Schema = 7
 
 // Prefix đứng đầu tên mọi tệp của bản lưu sự kiện.
 const Prefix = "events/"

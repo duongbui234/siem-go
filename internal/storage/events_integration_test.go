@@ -35,7 +35,8 @@ type event struct {
 	class              uint32
 	status             uint8
 	raw                string
-	dns, unmapped      string // dns_query và unmapped_json, chỉ phép so của ticket 18 đọc
+	dns, unmapped      string   // dns_query và unmapped_json, chỉ phép so của ticket 18 đọc
+	origin             []string // origin_source_ids; chỉ dòng tín hiệu (nguồn findings) có
 }
 
 // base là giờ của sự kiện số 0, gần hiện tại để TTL không xoá dòng của test.
@@ -85,8 +86,10 @@ func insert(t *testing.T, db string, events []event) {
 		ports                            = make([]uint16, n)
 		classes                          = make([]uint32, n)
 		statuses                         = make([]uint8, n)
+		origins                          = make([][]string, n)
 	)
 	for i, e := range events {
+		origins[i] = e.origin
 		b := make([]byte, 16)
 		b[0] = e.n
 		ids[i], users[i], hosts[i], raws[i] = string(b), e.user, e.host, e.raw
@@ -116,6 +119,7 @@ func insert(t *testing.T, db string, events []event) {
 		{Name: "status_id", Values: statuses},
 		{Name: "dns_query", Values: dns},
 		{Name: "unmapped_json", Values: unmapped},
+		{Name: "origin_source_ids", Values: origins},
 	})
 	if err != nil {
 		t.Fatalf("Insert: %v", err)

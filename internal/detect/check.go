@@ -43,6 +43,10 @@ func CheckJob(db DB) lease.Job {
 				active[r.ID] = r
 			}
 		}
+		// Dọn ở đây vì đây là việc duy nhất của gói chạy đều mỗi phút dưới tài khoản được xoá.
+		if _, err := db.Exec(ctx, oldSignals); err != nil {
+			return lease.Outcome{}, fmt.Errorf("delete old rule signals: %w", err)
+		}
 		problems, err := check(ctx, db, active)
 		return lease.Outcome{Problems: problems}, err
 	}}

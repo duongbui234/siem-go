@@ -26,13 +26,16 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
+	"google.golang.org/protobuf/proto"
 
+	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	pinstall "github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/siemctl"
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -562,11 +565,11 @@ func (r *running) rows(t *testing.T, sql string) []string {
 	return out
 }
 
-// stored đếm dòng và số event_id khác nhau trong kho của bản cài, đọc bằng đường tìm kiếm của sản
-// phẩm (tài khoản siem_reader).
+// stored đếm dòng log và số event_id khác nhau của chúng trong kho của bản cài, đọc bằng đường tìm kiếm của sản phẩm
+// (tài khoản siem_reader). Không tính tín hiệu của luật: jobs ghi chúng lúc nào tuỳ nhịp chạy, còn bài đếm thứ đã gửi.
 func (r *running) stored(t *testing.T) (rows, unique uint64) {
 	t.Helper()
-	res, err := r.search.Query(t.Context(), "SELECT count(), uniqExact(event_id) FROM events", nil)
+	res, err := r.search.Query(t.Context(), "SELECT count(), uniqExact(event_id) FROM events WHERE source_id != 'findings'", nil)
 	if err != nil {
 		t.Fatalf("đếm trong kho: %v", err)
 	}
@@ -612,6 +615,9 @@ func (r *running) waitStored(t *testing.T, want int) {
 		for _, p := range ends[topic] {
 			n += p.Offset
 		}
+		if topic == names.EventsNorm {
+			n -= findingRecords(t, topic, ends[topic]) // jobs ghi tín hiệu vào cùng topic với log
+		}
 		if n != int64(want) {
 			t.Errorf("topic %s có %d bản ghi, muốn %d", topic, n, want)
 		}
@@ -619,6 +625,39 @@ func (r *running) waitStored(t *testing.T, want int) {
 	if rows, unique := r.stored(t); rows != w || unique != w {
 		t.Errorf("kho có %d dòng, %d event_id khác nhau; muốn cả hai là %d", rows, unique, want)
 	}
+}
+
+// findingRecords đếm tín hiệu trong topic sự kiện, tính tới offset cuối end của từng partition. Offset của topic mới
+// tạo bắt đầu từ 0 và không có giao dịch Kafka, nên tổng các offset cuối là đúng số bản ghi phải đọc.
+func findingRecords(t *testing.T, topic string, end map[int32]kadm.ListedOffset) int64 {
+	t.Helper()
+	cl := testkit.Consumer(t, topic)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var left, found int64
+	for _, p := range end {
+		left += p.Offset
+	}
+	for left > 0 {
+		fetches := cl.PollFetches(ctx)
+		if err := fetches.Err(); err != nil {
+			t.Fatalf("đọc %s: %v (còn %d bản ghi)", topic, err, left)
+		}
+		for _, r := range fetches.Records() {
+			if r.Offset >= end[r.Partition].Offset {
+				continue // bản ghi tới sau lúc chụp offset cuối
+			}
+			left--
+			var event eventv1.NormalizedEvent
+			if err := proto.Unmarshal(r.Value, &event); err != nil {
+				t.Fatalf("giải bản ghi của %s: %v", topic, err)
+			}
+			if event.GetSourceId() == query.FindingsSource {
+				found++
+			}
+		}
+	}
+	return found
 }
 
 // drained báo nhóm đọc group đã commit tới cuối mọi partition của topic. Đòi nhóm thật sự đang đọc

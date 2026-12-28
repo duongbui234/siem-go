@@ -197,7 +197,10 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 	case err != nil:
 		return Result{}, fmt.Errorf("%w (topic %s, partition %d, offset %d)", err, r.Topic, r.Partition, r.Offset)
 	}
-	if env.GetSourceAuth() == ingestv1.SourceAuth_SOURCE_AUTH_UNSPECIFIED || ingestv1.SourceAuth_name[int32(env.GetSourceAuth())] == "" {
+	// "internal" cũng bị từ chối ở đây: nó dành cho tín hiệu của luật, do jobs ghi thẳng vào
+	// events.norm. Bản ghi thô mang nó không đi qua cửa nhận nào.
+	if a := env.GetSourceAuth(); a == ingestv1.SourceAuth_SOURCE_AUTH_UNSPECIFIED ||
+		a == ingestv1.SourceAuth_SOURCE_AUTH_INTERNAL || ingestv1.SourceAuth_name[int32(a)] == "" {
 		return n.dead(r, sourceUnknown, StageNormalize, reasonAuth), nil
 	}
 	if len(env.GetEventId()) != 16 {

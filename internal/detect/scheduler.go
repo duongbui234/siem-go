@@ -21,7 +21,8 @@ const (
 	storeTimeout   = 5 * time.Second
 	commitTimeout  = 30 * time.Second // lần ghi có thể mang hàng nghìn cảnh báo; dòng luật đã khoá
 	releaseTimeout = 5 * time.Second
-	maxRuns        = 4 // số luật chạy cùng lúc trong một tiến trình
+	signalTimeout  = 20 * time.Second // chờ Kafka nhận tín hiệu; quá thì mốc đứng và lần sau ghi lại
+	maxRuns        = 4                // số luật chạy cùng lúc trong một tiến trình
 )
 
 // Loại lỗi ghi vào rule_state.last_error. Chỉ loại, không bao giờ thông điệp: lỗi của kho có thể
@@ -42,8 +43,10 @@ type Result struct {
 	CoveredUntil time.Time
 	Firings      []alert.Firing // cảnh báo của mọi cửa sổ đã tính
 	Gaps         []Gap          // những đoạn lần chạy này không xét được
-	More         bool           // còn phần trễ chưa bù: chạy tiếp ngay
-	Limited      bool           // có cửa sổ bị bỏ vì quá trần số dòng; ghi vào last_error
+	// Signals là các tín hiệu đã vào Kafka trong lần chạy này; vòng lập lịch điền sau Evaluate, Commit nhớ chúng.
+	Signals []Signal
+	More    bool // còn phần trễ chưa bù: chạy tiếp ngay
+	Limited bool // có cửa sổ bị bỏ vì quá trần số dòng; ghi vào last_error
 }
 
 // Evaluator làm phần việc của một lần chạy, giữa lúc đánh dấu và lúc ghi. Nó được gọi đồng thời cho
@@ -61,6 +64,8 @@ type SchedulerConfig struct {
 	Store     StateStore
 	Evaluator Evaluator
 	Owner     string // tên của tiến trình này trong lease_owner
+	// Signals ghi tín hiệu ra kho sự kiện, trước khi mốc được dời. nil: không ghi tín hiệu; chỉ test làm vậy.
+	Signals SignalSink
 	// Reclaim: Owner là tên cố định (khoá instance), nên quyền còn hạn mang tên đó là của tiến trình
 	// trước đã chết; bỏ hạn chúng một lần trước khi nhận việc.
 	Reclaim bool
@@ -456,6 +461,7 @@ func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.T
 	}
 	f, result := Failure{}, resultError
 	limit, limited := errors.AsType[*query.LimitError](err)
+	var sink *SinkError
 	switch {
 	case rule.Broken != nil && ctx.Err() == nil && !errors.Is(err, lease.ErrLost):
 		// Lỗi là của câu đã lưu, không phải của sự kiện, nên ghi ra log được. Sửa luật là hết.
@@ -471,6 +477,9 @@ func (s *Scheduler) run(ctx context.Context, rule Rule, l Lease, acquired time.T
 	case errors.Is(err, ErrClockSkew):
 		f.Next, f.LastError, result = min(rule.Every, time.Minute), resultClockSkew, resultClockSkew
 		log.ErrorContext(ctx, "rule run skipped: fix the clock", logging.KeyError, err, logging.KeyRetryIn, f.Next)
+	case errors.As(err, &sink):
+		f.Next, f.LastError = min(rule.Every, time.Minute), sink.Kind()
+		log.WarnContext(ctx, "rule run failed: its signals could not be written", logging.KeyError, err, logging.KeyRetryIn, f.Next)
 	case errors.Is(err, lease.ErrExpired):
 		f.Next, f.LastError, result = min(rule.Every, time.Minute), kindUnavailable, resultLostLease
 		log.WarnContext(ctx, "rule run failed, retrying", logging.KeyError, err, logging.KeyRetryIn, f.Next)
@@ -515,6 +524,10 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 		err = rule.Broken
 	default:
 		res, err = s.cfg.Evaluator.Evaluate(held, rule, l.Mark, now)
+		// Trong lúc quyền còn được gia hạn: chờ Kafka có thể lâu hơn một quyền.
+		if err == nil {
+			res.Signals, err = s.emit(held, res.Firings)
+		}
 	}
 	stop() // trước câu ghi, vì câu đó tự nhả quyền; từ đây thế hệ trong WHERE là thứ canh
 	if lost := lease.Lost(held); lost != nil {
@@ -543,9 +556,33 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 	return res, nil
 }
 
-// announce đếm và log những gì một lần ghi đã đổi: cảnh báo mới ở INFO, khoảng hở mới ở WARN. Chỉ
+// emit ghi ra Kafka những tín hiệu mới hay đã đổi của firings và trả chúng. Lỗi thì lần chạy dừng ở đây và mốc đứng
+// yên: không có cảnh báo nào được ghi khi tín hiệu của nó chưa bền (INV-06). Chặn tối đa signalTimeout cho phần ghi.
+func (s *Scheduler) emit(ctx context.Context, firings []alert.Firing) ([]Signal, error) {
+	if s.cfg.Signals == nil || len(firings) == 0 {
+		return nil, nil
+	}
+	rctx, stopRead := context.WithTimeout(ctx, storeTimeout)
+	defer stopRead()
+	pending, err := s.cfg.Store.PendingSignals(rctx, firings)
+	if err != nil || len(pending) == 0 {
+		return nil, err
+	}
+	wctx, stopWrite := context.WithTimeout(ctx, signalTimeout)
+	defer stopWrite()
+	if err := s.cfg.Signals.WriteSignals(wctx, pending); err != nil {
+		return nil, err
+	}
+	return pending, nil
+}
+
+// announce đếm và log những gì một lần ghi đã đổi: cảnh báo mới ở INFO, khoảng hở mới ở WARN, tín hiệu chỉ đếm. Chỉ
 // log mã, loại và giờ, không bao giờ giá trị thực thể: nó lấy từ nội dung log (T-17).
 func (s *Scheduler) announce(ctx context.Context, log *slog.Logger, rule string, w Written) {
+	if w.Signals > 0 {
+		// Nhãn suppressed sẽ là "true" cho tín hiệu bị ngoại lệ chặn (ticket 31).
+		s.cfg.Metrics.signals.WithLabelValues(rule, "false").Add(float64(w.Signals))
+	}
 	for _, a := range w.Alerts {
 		if a.Outcome == alert.Updated {
 			s.cfg.Metrics.alerts.WithLabelValues(rule, "updated").Inc()

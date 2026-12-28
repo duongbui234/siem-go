@@ -19,11 +19,13 @@ import (
 )
 
 // Config là cấu hình của target jobs. Mọi trường bắt buộc, trừ Instance, PostgresDial, WrapEvaluator và WrapLoad.
+// Signals cũng bắt buộc: thiếu nó thì mỗi lần khớp mất dấu mà không ai hay.
 type Config struct {
 	Install     install.Identity // so với bảng siem.install trước khi ghi gì
 	PostgresDSN logging.Secret   // DSN của role siem_app
 	Events      EventStore       // kho sự kiện; app đưa hiện thực đọc bằng tài khoản chỉ đọc
 	Tell        Tell             // báo về cảnh báo mới
+	Signals     SignalSink       // ghi tín hiệu của luật ra kho sự kiện
 	// Instance là tên cố định của tiến trình (khoá instance). Đặt thì nó là tên giữ quyền, và quyền
 	// của lần chạy trước được nhận lại ngay lúc khởi động. Rỗng: tên ngẫu nhiên.
 	Instance string
@@ -47,6 +49,7 @@ func (c Config) validate() error {
 		{"postgres.dsn", c.PostgresDSN != ""},
 		{"an event store", c.Events != nil},
 		{"a way to tell about alerts", c.Tell != nil},
+		{"a way to write signals", c.Signals != nil},
 	} {
 		if !f.set {
 			errs = append(errs, fmt.Errorf("%s is required for jobs", f.name))
@@ -64,6 +67,7 @@ type Service struct {
 	install  install.Identity
 	events   EventStore
 	tell     Tell
+	signals  SignalSink
 	metrics  *Metrics
 	wrap     func(Evaluator) Evaluator                                                         // Config.WrapEvaluator
 	wrapLoad func(func(context.Context) ([]Rule, error)) func(context.Context) ([]Rule, error) // Config.WrapLoad
@@ -84,7 +88,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		return nil, err
 	}
 	return &Service{
-		log: log, pool: pool, install: cfg.Install, events: cfg.Events, tell: cfg.Tell, metrics: metrics,
+		log: log, pool: pool, install: cfg.Install, events: cfg.Events, tell: cfg.Tell, signals: cfg.Signals, metrics: metrics,
 		instance: cfg.Instance, wrap: cfg.WrapEvaluator, wrapLoad: cfg.WrapLoad,
 	}, nil
 }
@@ -105,7 +109,7 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	}
 	return NewScheduler(SchedulerConfig{
 		Load: load, Store: store, Evaluator: evaluator, Owner: lease.Owner(s.instance), Reclaim: s.instance != "",
-		Log: s.log, Metrics: s.metrics,
+		Log: s.log, Metrics: s.metrics, Signals: s.signals,
 		Verify: func(ctx context.Context) error {
 			if err := install.Check(ctx, s.pool, s.install); err != nil {
 				return err
