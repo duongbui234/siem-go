@@ -1,5 +1,7 @@
 # Bài 14. Benchmark, đo bộ nhớ của một tiến trình, và test chạy bằng thời gian thật
 
+> Ticket 54 của giai đoạn 3A tách `httpDoor.handle` thành lõi và giao thức; đường đi của một lô và cách đo ở dưới giữ nguyên. Đường nén có mốc riêng ở `BenchmarkIngestGzip`.
+
 ## 1. Ticket này làm gì
 
 Không thêm tính năng. Nó đưa ra bằng chứng cho nửa đầu: Kafka đứng 60 giây thì không ai nhận 200 oan, ba tiến trình `ingest` từ chối token đã thu hồi trong 10 giây, và cửa HTTP có con số tốc độ đầu tiên.

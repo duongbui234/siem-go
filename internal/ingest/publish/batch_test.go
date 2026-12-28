@@ -218,6 +218,49 @@ func TestBatch_SendEndsAtOnce(t *testing.T) {
 	}
 }
 
+// Shrink trả phần thừa cho cả hai trần ngay, không trả quá số đang giữ, và không còn tác dụng sau Send hay Close:
+// từ đó chỗ được trả theo câu trả lời của Kafka (INV-10). Mỗi ca hỏi lại bằng cách xin đúng phần còn trống.
+func TestBatch_Shrink_INV10(t *testing.T) {
+	t.Parallel()
+	const limit = 10_000
+	tests := []struct {
+		name string
+		// shrink là việc làm với lô đang giữ 8.000 byte.
+		shrink func(*publish.Batch)
+		// free là chỗ còn trống của mỗi trần sau đó, khi nguồn khác còn giữ 1.000 byte của trần chung.
+		free int64
+	}{
+		{name: "không trả gì", shrink: func(*publish.Batch) {}, free: 1_000},
+		{name: "trả một phần", shrink: func(b *publish.Batch) { b.Shrink(5_000) }, free: 6_000},
+		{name: "trả quá số đang giữ", shrink: func(b *publish.Batch) { b.Shrink(50_000) }, free: 9_000},
+		{name: "số âm không xin thêm được", shrink: func(b *publish.Batch) { b.Shrink(-5_000) }, free: 1_000},
+		{name: "sau Send", shrink: func(b *publish.Batch) {
+			b.Send([]*ingestv1.RawRecord{{SourceId: "web-01"}})
+			b.Shrink(5_000)
+		}, free: 1_000},
+		{name: "trả rồi Close: không trả hai lần", shrink: func(b *publish.Batch) {
+			b.Shrink(5_000)
+			b.Close()
+			b.Shrink(3_000)
+		}, free: 9_000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := newPublisher(t, &fakeKafka{}, publish.Limits{PerSource: limit, Total: limit})
+			other := admit(t, p, "db-01", 1_000)
+			defer other.Close()
+			b := admit(t, p, "web-01", 8_000)
+			tt.shrink(b)
+			if got := p.Held(); got != limit-tt.free {
+				t.Errorf("đang giữ %d byte, muốn %d", got, limit-tt.free)
+			}
+			admit(t, p, "app-01", tt.free).Close()
+			refused(t, p, "app-01", tt.free+1, publish.ErrProcessFull)
+		})
+	}
+}
+
 // Cửa syslog cũng tính thêm LineOverhead cho mỗi dòng: nhiều dòng ngắn tốn bộ nhớ hơn số byte
 // của chúng nhiều.
 func TestPublish_CountsLineOverhead_INV10(t *testing.T) {

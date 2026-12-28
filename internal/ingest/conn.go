@@ -254,8 +254,8 @@ func newMetrics() metrics {
 		}),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_ingest_http_requests_total",
-			Help: "HTTP ingest requests by status code; 499 means the client left before the answer.",
-		}, []string{"code"}),
+			Help: "HTTP ingest requests by status code and protocol; 499 means the client left before the answer.",
+		}, []string{"code", "protocol"}),
 		seconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "siem_ingest_http_request_seconds",
 			Help:    "Time from reading the headers of an HTTP ingest request to answering it.",

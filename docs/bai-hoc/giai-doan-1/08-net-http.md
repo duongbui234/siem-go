@@ -1,5 +1,7 @@
 # Bài 08. `net/http`: handler, middleware, giới hạn thân, tắt êm
 
+> Mã đã đổi ở ticket 54 của giai đoạn 3A: `http.go` tách thành lõi và giao thức (`protocol.go`, `linesproto.go`), `envelope.BuildLine` thành `envelope.BuildItem`, và thân gzip được nhận. Thứ tự các bước và luật "200 chỉ sau khi Kafka xác nhận" giữ nguyên; xem [bài 54](../giai-doan-3a/54-tran-cong-mot.md).
+
 ## 1. Ticket này làm gì
 
 Mở cửa HTTP: `POST /ingest` với token, 200 chỉ khi mọi dòng đã bền trong Kafka. Mã mới nằm ở ba tệp của `internal/ingest`: `http.go` (xử lý một yêu cầu), `server.go` (máy chủ, hạn, trần kết nối, tắt), `lines.go` (tách dòng). Có thêm `make run`.

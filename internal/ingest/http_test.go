@@ -85,6 +85,17 @@ func (k *heldKafka) answer(t *testing.T, n int, err error) {
 	}
 }
 
+// drain xác nhận mọi bản ghi còn chờ, để bài đỏ giữa chừng không bỏ lại handler đang đợi Kafka.
+func (k *heldKafka) drain() {
+	k.mu.Lock()
+	take := k.pending
+	k.pending = nil
+	k.mu.Unlock()
+	for _, done := range take {
+		done(nil)
+	}
+}
+
 // sent trả mọi bản ghi đã giao, đã giải mã.
 func (k *heldKafka) sent(t *testing.T) []*ingestv1.RawRecord {
 	t.Helper()
@@ -547,7 +558,8 @@ func TestIngest_Limits_T23(t *testing.T) {
 		{name: "mã lô rỗng", call: call{body: "a", header: keyed("")}, code: 400, kind: "bad-idempotency-key"},
 		{name: "mã lô ngoài ASCII", call: call{body: "a", header: keyed("lô-1")}, code: 400, kind: "bad-idempotency-key"},
 		{name: "hai mã lô", call: call{body: "a", header: http.Header{"Idempotency-Key": {"1", "2"}}}, code: 400, kind: "bad-idempotency-key"},
-		{name: "thân nén", call: call{body: "a", header: http.Header{"Content-Encoding": {"gzip"}}}, code: 415, kind: "unsupported-encoding"},
+		// gzip được nhận từ ticket 54 (gzip_test.go); kiểu nén khác vẫn bị từ chối.
+		{name: "thân nén kiểu khác", call: call{body: "a", header: http.Header{"Content-Encoding": {"br"}}}, code: 415, kind: "unsupported-encoding"},
 		{name: "identity được nhận", call: call{body: "a", header: http.Header{"Content-Encoding": {"identity"}}}, code: http.StatusOK},
 		{name: "đường khác", call: call{body: "a", path: "/ingest/"}, code: 404, kind: "not-found"},
 		{name: "không phải POST", call: call{method: http.MethodGet}, code: 405, kind: "method-not-allowed"},

@@ -59,10 +59,10 @@ func TestBuild_SourceFromConnection_T01(t *testing.T) {
 	}
 }
 
-// TestBuildLine_INV11: bản ghi của một dòng HTTP mang mã lô và số dòng, không có kết nối; dòng quá
+// TestBuildItem_INV11: bản ghi của một dòng HTTP mang mã lô và số dòng, không có kết nối; dòng quá
 // trần bị cắt và gắn cờ nhưng event_id băm trên CẢ dòng, nên hai dòng chỉ khác ở đuôi bị cắt vẫn
 // là hai sự kiện.
-func TestBuildLine_INV11(t *testing.T) {
+func TestBuildItem_INV11(t *testing.T) {
 	t.Parallel()
 	install := uuid.MustParse("6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10")
 	c := envelope.Conn{
@@ -103,12 +103,49 @@ func TestBuildLine_INV11(t *testing.T) {
 			InstallId:       install[:],
 			SourceAuth:      ingestv1.SourceAuth_SOURCE_AUTH_TOKEN,
 		}
-		if diff := cmp.Diff(want, envelope.BuildLine(c, "b-7", 3, tt.line, at), protocmp.Transform()); diff != "" {
-			t.Errorf("%s: BuildLine (-muốn +nhận):\n%s", tt.name, diff)
+		got := envelope.BuildItem(c, "b-7", envelope.Item{Line: 3, Payload: tt.line, ID: tt.line}, at)
+		if diff := cmp.Diff(want, got, protocmp.Transform()); diff != "" {
+			t.Errorf("%s: BuildItem (-muốn +nhận):\n%s", tt.name, diff)
 		}
 		if other, ok := seen[eid.String()]; ok {
 			t.Errorf("%s trùng event_id với %s", tt.name, other)
 		}
 		seen[eid.String()] = tt.name
+	}
+}
+
+// Phần vỏ đi vào ba trường riêng của bản ghi và không đụng tới danh tính: một thuộc tính tên "source_id" hay
+// "source_auth" vẫn chỉ là thuộc tính (INV-03, T-01). event_id băm trên ID, không trên payload, nên hai bản ghi
+// cùng nội dung mà khác phần vỏ là hai sự kiện (ADR-0036).
+func TestBuildItem_Envelope_INV03_T01(t *testing.T) {
+	t.Parallel()
+	c := envelope.Conn{
+		Install: uuid.MustParse("6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10"), Auth: ingestv1.SourceAuth_SOURCE_AUTH_TOKEN,
+		SourceID: "bastion", Channel: ingestv1.Channel_CHANNEL_SPLUNK_HEC,
+	}
+	claimed := map[string]string{"source_id": "web-01", "source_auth": "mtls", "host": "web-01"}
+	when := time.Date(2026, 12, 24, 9, 1, 12, 500_000_000, time.FixedZone("ICT", 7*3600))
+	item := envelope.Item{
+		Line: 1, Payload: []byte("x"), ID: []byte(`{"event":"x","host":"web-01"}`),
+		Attributes: claimed, Time: when, Problem: "no event field",
+	}
+	rec := envelope.BuildItem(c, "b", item, when)
+	if rec.GetSourceId() != "bastion" || rec.GetSourceAuth() != ingestv1.SourceAuth_SOURCE_AUTH_TOKEN {
+		t.Errorf("phần vỏ đổi được danh tính: nguồn %q, auth %v", rec.GetSourceId(), rec.GetSourceAuth())
+	}
+	if diff := cmp.Diff(claimed, rec.GetAttributes()); diff != "" {
+		t.Errorf("attributes (-muốn +nhận):\n%s", diff)
+	}
+	if !rec.GetEnvelopeTime().AsTime().Equal(when) || rec.GetEnvelopeError() != "no event field" {
+		t.Errorf("envelope_time %v, envelope_error %q", rec.GetEnvelopeTime().AsTime(), rec.GetEnvelopeError())
+	}
+	want := ids.HTTPEventID(c.Install, "bastion", "b", 1, item.ID)
+	if !bytes.Equal(rec.GetEventId(), want[:]) {
+		t.Errorf("event_id %x, muốn băm trên cả phần vỏ %x", rec.GetEventId(), want)
+	}
+	// Không ghi giờ ở vỏ thì trường vắng mặt, không phải giờ 1970.
+	item.Time = time.Time{}
+	if got := envelope.BuildItem(c, "b", item, when).GetEnvelopeTime(); got != nil {
+		t.Errorf("envelope_time = %v, muốn vắng mặt", got.AsTime())
 	}
 }

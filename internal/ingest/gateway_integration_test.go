@@ -4,6 +4,7 @@ package ingest_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -1057,8 +1058,8 @@ func (g *gateway) httpURL(t *testing.T, scheme string) string {
 	return scheme + "://127.0.0.1:" + port + "/ingest"
 }
 
-// postIngest gửi body tới cửa HTTP của g bằng token, mã lô batch, qua HTTPS.
-func (g *gateway) postIngest(t *testing.T, token, batch string, body []byte) (int, string) {
+// postIngest gửi body tới cửa HTTP của g bằng token, mã lô batch, qua HTTPS. header là các cặp tên, giá trị thêm vào.
+func (g *gateway) postIngest(t *testing.T, token, batch string, body []byte, header ...string) (int, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -1068,6 +1069,9 @@ func (g *gateway) postIngest(t *testing.T, token, batch string, body []byte) (in
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Idempotency-Key", batch)
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
 	resp, err := g.httpsClient(t).Do(req)
 	if err != nil {
 		t.Fatalf("POST /ingest: %v", err)
@@ -1122,6 +1126,48 @@ func TestIngest_HTTPReachesKafka_INV01(t *testing.T) {
 	}
 	if got := gw.acked("bastion"); got != 10_002 {
 		t.Errorf("bộ đếm đã nhận = %d, muốn 10002", got)
+	}
+}
+
+// Cùng một lô gửi qua cổng thật không nén rồi nén gzip, cùng mã lô: ingest.raw có hai bản của mỗi dòng mang cùng
+// event_id và cùng payload, nên kho chỉ đếm một (INV-11). Bài đi qua client và máy chủ HTTP thật, không qua recorder,
+// để giữ cả đường đọc thân, giải nén và trả lời.
+func TestIngest_GzipSameEventsAsPlain_INV11(t *testing.T) {
+	t.Parallel()
+	const token = "sgo_token-cua-bai-gzip" //nolint:gosec // G101: token bịa của bài thử
+	topic := testkit.Topic(t, 3)
+	gw := startGateway(t, testkit.NewPKI(t), options{topic: topic})
+	gw.dir.addToken(token, "bastion")
+
+	body := []byte("một\nhai\n")
+	var zipped bytes.Buffer
+	zw := gzip.NewWriter(&zipped)
+	if _, err := zw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"batch":"b-1","accepted":2}`
+	if code, got := gw.postIngest(t, token, "b-1", body); code != http.StatusOK || got != want {
+		t.Fatalf("không nén: %d %s", code, got)
+	}
+	if code, got := gw.postIngest(t, token, "b-1", zipped.Bytes(), "Content-Encoding", "gzip"); code != http.StatusOK || got != want {
+		t.Fatalf("nén gzip: %d %s", code, got)
+	}
+
+	payloads := map[string]string{} // event_id → payload
+	recs := consume(t, topic, 4)
+	for _, r := range recs {
+		rec := decode(t, r)
+		id := string(rec.GetEventId())
+		if old, ok := payloads[id]; ok && old != string(rec.GetPayload()) {
+			t.Errorf("cùng event_id mà payload %q và %q", old, rec.GetPayload())
+		}
+		payloads[id] = string(rec.GetPayload())
+	}
+	if len(payloads) != 2 {
+		t.Errorf("4 bản ghi có %d event_id khác nhau, muốn 2", len(payloads))
 	}
 }
 

@@ -302,19 +302,27 @@ Người thắng gọi nhà cung cấp (hạn 5 giây); người khác đi tiế
 `httpDoor` tách thành một lõi và ba "giao thức". Lõi giữ đúng thứ tự cũ; giao thức chỉ quyết: lấy token ở đâu, đọc thân thành bản ghi thế nào, trả lời bằng gì.
 
 ```go
-type item struct {          // một bản ghi trong lô
-    data       []byte             // phần thành payload
-    id         []byte             // phần đem băm ra event_id
-    attrs      map[string]string  // vỏ, chỉ vào unmapped["envelope.*"]
-    at         time.Time          // giờ ghi ở vỏ, zero là không có
-    problem    string             // vỏ hỏng → parse_error (INV-04)
+// envelope.Item: một bản ghi trong lô
+type Item struct {
+    Line       uint64             // vị trí trong lô, một phần của event_id
+    Payload    []byte             // phần thành payload
+    ID         []byte             // phần đem băm ra event_id
+    Attributes map[string]string  // vỏ, chỉ vào unmapped["envelope.*"]
+    Time       time.Time          // giờ ghi ở vỏ, zero là không có
+    Problem    string             // vỏ hỏng → parse_error (INV-04)
 }
 type protocol interface {
-    token(r *http.Request) ([32]byte, error)
-    split(r *http.Request, body []byte) ([]item, *refusal)
-    reply(w http.ResponseWriter, r *http.Request, out outcome)   // 200 chỉ sau khi Kafka xác nhận
+    name() string                 // nhãn protocol của metric và log
+    channel() ingestv1.Channel
+    token(r *http.Request) ([32]byte, *refusal)
+    check(r *http.Request) *refusal                       // đường, phương thức, kiểu nội dung; sau khi xác thực
+    split(r *http.Request, body []byte, hold *publish.Batch) (records, *refusal)
+    answer(r *http.Request, out outcome) answer           // hàm thuần; lõi ghi ra
 }
+type records struct { n int; at func(i int) envelope.Item }  // không cấp thêm slice mỗi dòng
 ```
+
+Lõi quyết `outcome` (được nhận, hay loại từ chối), giao thức đổi nó ra mã HTTP và thân. `answer` không ghi gì, nên `recoverPanic` cũng trả đúng hình dạng của giao thức.
 
 ```text
 danh tính → đường, phương thức → Content-Encoding → Admit(cỡ thân) → hàng đợi mở? → đọc thân
@@ -322,7 +330,7 @@ danh tính → đường, phương thức → Content-Encoding → Admit(cỡ th
 → tra lại danh tính → dựng RawRecord → Send → chờ Kafka tối đa 10 giây
 ```
 
-**gzip:** nhận `gzip` và `x-gzip`; kiểu khác, hay hai tầng, là 415. Giữ 4 MiB trong ngân sách **trước khi** giải nén; quá 4 MiB là 413; hỏng, cụt, sai CRC là 400 và không bản ghi nào vào Kafka. Thân nén cũng không quá 4 MiB. Trần 64 MiB của tiến trình cho tối đa 16 lô cùng giải nén; lô thứ 17 nhận 503 `Retry-After`; một nguồn còn bị trần 8 MiB của riêng nó (429), như lô không nén. `gzip.Reader` dùng lại qua `sync.Pool`. `publish.Batch` thêm `Shrink(n)` để trả phần thừa ngay.
+**gzip:** nhận `gzip` và `x-gzip`; kiểu khác, hay hai tầng, là 415. Giữ 4 MiB trong ngân sách **trước khi** giải nén; quá 4 MiB là 413; hỏng, cụt, sai CRC là 400 (`unreadable-body` ở `/ingest`) và không bản ghi nào vào Kafka. Thân nén cũng không quá 4 MiB. Thân nén đã đọc vẫn nằm trong bộ nhớ lúc giải nên vẫn được tính: trần 64 MiB của tiến trình cho tối đa **15** lô cùng giải nén, không phải 16; lô thứ 16 trở đi nhận 503 `Retry-After`. Một nguồn còn bị trần 8 MiB của riêng nó (429), như lô không nén. `gzip.Reader` dùng lại qua `sync.Pool`. `publish.Batch` thêm `Shrink(n)` để trả phần thừa ngay.
 
 Bom gzip: DEFLATE nén tối đa khoảng 1.032 lần, nên 4 GB cần vài MB đầu vào, không phải vài KB. Bài thử dùng một thân nén bung ra 4 GB.
 
@@ -635,7 +643,7 @@ Log: token, mật khẩu, mã TOTP, refresh token và `client_secret` không bao
 | `auth`: đăng nhập, phiên, khoá API | thêm bước mã, `MustEnroll`, khẩn cấp, OIDC, hỏi lại | 47, 48, 51–53 |
 | `api.Route.FirstPassword` | đổi tên `Setup` | 47 |
 | `ingest/gateway.go` `loadTLS` | chuyển sang `platform/tlsconf`, dùng chung với `api` | 49, 50 |
-| `ingest/http.go` | tách lõi và giao thức; hành vi `/ingest` giữ nguyên, bài cũ không sửa | 54 |
+| `ingest/http.go` | tách lõi và giao thức (`protocol.go`, `linesproto.go`, `gzip.go`); hành vi `/ingest` giữ nguyên trừ việc nhận gzip; bài 08, 11, 14 của giai đoạn 1 thêm một dòng nói mã đã đổi | 54 |
 | `scripts/certs.sh`, `deploy/single` | CA giới hạn tên; gắn thư mục `certs/public` | 49 |
 | `source.Table` | thêm `Addresses`; bản chụp cũ không có thì rỗng | 57 |
 | `contract.Scope` | cờ bỏ nguồn `audit` | 60 |

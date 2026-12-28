@@ -1,5 +1,7 @@
 # Bài 11. Thêm trường mà dữ liệu cũ vẫn đọc được; lát con giữ cả mảng gốc
 
+> Ticket 54 của giai đoạn 3A đổi `envelope.BuildLine` thành `envelope.BuildItem`, nhận một `Item` thay cho số dòng và byte. Mọi điều dưới đây về cắt, băm trên cả dòng và không chép vẫn đúng.
+
 ## 1. Ticket này làm gì
 
 Cả hai cửa giờ cắt dòng ở cùng một trần 256 KiB, và kho ghi lại dòng nào bị cắt, dài bao nhiêu trước khi cắt. Một dòng làm sự kiện phình quá to cũng vào kho với đủ dòng gốc, thay vì chỉ còn một thư lỗi không nội dung.

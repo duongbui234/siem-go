@@ -60,6 +60,7 @@ func BenchmarkIngest(b *testing.B) {
 				gatewayID: "gw-1",
 				dir:       dir,
 				pub:       pub,
+				queue:     &fakeQueue{},
 				m:         newMetrics(),
 				stop:      context.Background(),
 				fail:      func(error) {},
@@ -72,6 +73,50 @@ func BenchmarkIngest(b *testing.B) {
 			req.Body, req.ContentLength = io.NopCloser(reader), int64(len(body))
 
 			b.SetBytes(int64(len(body)))
+			b.ReportAllocs()
+			for b.Loop() {
+				reader.Reset(body)
+				w := httptest.NewRecorder()
+				door.ServeHTTP(w, req)
+				if w.Code != http.StatusOK {
+					b.Fatalf("status = %d %s", w.Code, w.Body.String())
+				}
+			}
+			b.ReportMetric(float64(lines)*float64(b.N)/b.Elapsed().Seconds(), "events/s")
+		})
+	}
+}
+
+// BenchmarkIngestGzip là BenchmarkIngest với thân nén: thêm việc giữ chỗ cho thân giải nén, giải nén bằng reader dùng
+// lại và trả phần thừa. Số byte mỗi giây tính trên thân ĐÃ giải, để so thẳng được với đường không nén. Log lặp nhiều
+// nên nén gọn hơn log thật; số này là mốc hồi quy, không phải thông lượng dự kiến.
+func BenchmarkIngestGzip(b *testing.B) {
+	line := "<86>1 2026-12-24T09:00:00.000000Z bastion sshd 2211 - - Failed password for root from 45.9.1.2 port 4022 ssh2 "
+	line += strings.Repeat("x", 310-len(line)-1) + "\n"
+
+	for _, lines := range []int{100, 1000} {
+		b.Run("lines="+strconv.Itoa(lines), func(b *testing.B) {
+			pub, err := publish.New(ackingKafka{}, "ingest.raw", publish.Limits{}, prometheus.NewRegistry())
+			if err != nil {
+				b.Fatal(err)
+			}
+			dir := &tokenDirectory{}
+			dir.set(bastionToken, "bastion", identity.Known)
+			door := &httpDoor{
+				log: slog.New(slog.NewJSONHandler(droppedLog{}, nil)), install: testInstall, gatewayID: "gw-1",
+				dir: dir, pub: pub, queue: &fakeQueue{}, m: newMetrics(),
+				stop: context.Background(), fail: func(error) {},
+			}
+			plain := strings.Repeat(line, lines)
+			body := gzipped(b, []byte(plain))
+			req := httptest.NewRequestWithContext(b.Context(), http.MethodPost, ingestPath, http.NoBody)
+			req.Header.Set("Authorization", "Bearer "+bastionToken)
+			req.Header.Set("Idempotency-Key", "bench")
+			req.Header.Set("Content-Encoding", "gzip")
+			reader := bytes.NewReader(body)
+			req.Body, req.ContentLength = io.NopCloser(reader), int64(len(body))
+
+			b.SetBytes(int64(len(plain)))
 			b.ReportAllocs()
 			for b.Loop() {
 				reader.Reset(body)

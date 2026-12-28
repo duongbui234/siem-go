@@ -2,8 +2,6 @@ package ingest
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -16,7 +14,6 @@ import (
 	"github.com/google/uuid"
 
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
-	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/ingest/envelope"
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
@@ -51,9 +48,9 @@ type queue interface {
 	Wait(ctx context.Context) error
 }
 
-// httpDoor là POST /ingest (LLD 03 mục 3.8): xác thực, đọc, tách, giữ chỗ, giao cho Kafka, chờ xác
-// nhận rồi mới trả 200. Đây là biên tin cậy B1: mọi byte vào đều do người lạ gửi. An toàn khi dùng
-// đồng thời.
+// httpDoor là cổng HTTP của ingest (LLD 03 mục 3.8, LLD 10 mục 3.8): lõi chung của mọi giao thức (protocol). Nó xác
+// thực, giữ chỗ, đọc, giải nén, tách, giao cho Kafka, chờ xác nhận rồi mới trả 200. Đây là biên tin cậy B1: mọi byte
+// vào đều do người lạ gửi. An toàn khi dùng đồng thời.
 type httpDoor struct {
 	log       *slog.Logger
 	install   uuid.UUID
@@ -67,122 +64,58 @@ type httpDoor struct {
 	stop context.Context //nolint:containedctx // xem trên
 	// fail dừng cả cổng khi ingest.raw bị tạo lại, như cửa syslog.
 	fail context.CancelCauseFunc
-}
-
-// reply là câu trả lời của một yêu cầu cùng những gì log và metric cần.
-type reply struct {
-	status int
-	kind   string // contract.Problem…; rỗng khi 200
-	title  string
-	detail string
-	retry  int   // giây của Retry-After; 0 là không gửi
-	cause  error // chỉ đi vào log
-	// gone là client đã đi trước khi Kafka trả lời; chỉ đổi mã ghi vào log và metric.
-	gone bool
-	// keyless là nguồn không gửi Idempotency-Key, nên mã lô do siem-go sinh.
-	keyless bool
-
-	source    string
-	batch     string
-	lines     int // số bản ghi của lô, khi đã tách được
-	truncated int
-}
-
-// problem đặt câu trả lời lỗi lên rep, giữ lại phần đã biết về lô.
-func (rep reply) problem(status int, kind, title string) reply {
-	rep.status, rep.kind, rep.title = status, kind, title
-	return rep
-}
-
-// unavailable là 503: lỗi phía siem-go, nguồn gửi lại sau 1 tới 5 giây. Chờ ngẫu nhiên để mọi
-// nguồn không cùng quay lại một lúc.
-func (rep reply) unavailable(cause error) reply {
-	rep = rep.problem(http.StatusServiceUnavailable, contract.ProblemUnavailable, "Cannot accept logs right now")
-	// Một byte là đủ cho 5 giá trị; lệch 1/256 không đáng kể với một độ trễ rải. Dùng crypto/rand
-	// vì mã sản phẩm không được import math/rand (depguard), như sink/writer.
-	var b [1]byte
-	_, _ = rand.Read(b[:]) // crypto/rand.Read không bao giờ trả lỗi (Go 1.24)
-	rep.retry, rep.cause = int(b[0])%5+1, cause
-	return rep
-}
-
-// maybeWritten là 503 của một lô đã giao cho Kafka: một phần, hay cả lô, có thể đã bền. Nguồn gửi
-// lại cùng mã lô thì các dòng giữ nguyên event_id nên không bị đếm hai lần.
-func (rep reply) maybeWritten(cause error) reply {
-	rep = rep.unavailable(cause)
-	rep.detail = "The batch may or may not have been written. Send it again with the same Idempotency-Key."
-	return rep
-}
-
-// recorded là mã ghi vào log và metric: 499 khi client đã đi, dù câu trả lời trên dây là 503.
-func (rep reply) recorded() int {
-	if rep.gone {
-		return statusClientClosed
-	}
-	return rep.status
-}
-
-// refused đổi lỗi giữ chỗ của publish thành câu trả lời: phần của nguồn đầy là 429, còn lại là 503.
-func (rep reply) refused(err error) reply {
-	if errors.Is(err, publish.ErrSourceBusy) {
-		rep = rep.problem(http.StatusTooManyRequests, contract.ProblemSourceBusy, "Source is sending too fast")
-		rep.retry = 1
-		return rep
-	}
-	return rep.unavailable(err)
+	// inflating được gọi sau khi đã giữ chỗ cho một thân nén và trước khi giải nó. Chỉ bài thử đặt, để giữ nhiều lô
+	// cùng đứng ở bước đó; mã sản phẩm để nil.
+	inflating func()
 }
 
 // ServeHTTP xử lý một yêu cầu rồi ghi câu trả lời, một dòng log và số đo.
 func (d *httpDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	rep := d.handle(w, r)
-	d.respond(w, r, rep, time.Since(start))
+	p := protocolFor(r.URL.Path)
+	out := d.handle(w, r, p)
+	d.respond(w, r, p, out, time.Since(start))
 }
 
-// handle đi qua các bước của LLD 03 mục 3.8 theo đúng thứ tự: cái rẻ và cái chặn kẻ lạ làm trước.
-// Xác thực đứng đầu, nên người không có token không làm máy chủ cấp bộ nhớ cho thân, cũng không
-// biết được đường dẫn nào tồn tại.
-func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request) reply {
-	var rep reply
-	sum, ok := bearer(r)
-	if !ok {
+// handle đi qua các bước của LLD 10 mục 3.8 theo đúng thứ tự: cái rẻ và cái chặn kẻ lạ làm trước. Xác thực đứng đầu,
+// nên người không có token không làm máy chủ cấp bộ nhớ cho thân, cũng không biết được đường dẫn nào tồn tại.
+func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request, p protocol) outcome {
+	var out outcome
+	sum, ref := p.token(r)
+	if ref != nil {
 		d.m.authRejected.WithLabelValues(doorHTTP, reasonMalformed).Inc()
-		return rep.unauthorized(errors.New(reasonMalformed))
+		ref.cause = errors.New(reasonMalformed)
+		return out.refused(ref)
 	}
-	source, rep, ok := d.identify(rep, sum)
+	source, out, ok := d.identify(out, sum)
 	if !ok {
-		return rep
+		return out
 	}
-	rep.source = source
-	if r.URL.Path != ingestPath {
-		return rep.problem(http.StatusNotFound, contract.ProblemNotFound, "No such path")
+	out.source = source
+	if ref := p.check(r); ref != nil {
+		return out.refused(ref)
 	}
-	if r.Method != http.MethodPost {
-		return rep.problem(http.StatusMethodNotAllowed, contract.ProblemMethodNotAllowed, "This path accepts POST only")
-	}
-	for _, encoding := range r.Header.Values("Content-Encoding") {
-		if !strings.EqualFold(encoding, "identity") {
-			return rep.problem(http.StatusUnsupportedMediaType, contract.ProblemUnsupportedEncoding, "Compressed bodies are not accepted")
-		}
+	compressed, ref := gzipEncoded(r.Header)
+	if ref != nil {
+		return out.refused(ref)
 	}
 	batch, given, ok := batchID(r)
 	if !ok {
-		return rep.problem(http.StatusBadRequest, contract.ProblemBadIdempotencyKey,
-			"Idempotency-Key must be a single header of 1 to 128 printable ASCII characters")
+		return out.refused(refuse(kindBadBatchID))
 	}
-	rep.batch, rep.keyless = batch, !given
+	out.batch, out.keyless = batch, !given
 	if r.ContentLength > maxBodyBytes {
-		return rep.bodyTooLarge()
+		return out.refused(refuse(kindBodyTooLarge))
 	}
 
 	// Giữ chỗ TRƯỚC khi đọc. Không khai độ dài thì giữ cho trường hợp xấu nhất.
-	reserve := r.ContentLength
-	if reserve < 0 {
-		reserve = maxBodyBytes
+	reserved := r.ContentLength
+	if reserved < 0 {
+		reserved = maxBodyBytes
 	}
-	hold, err := d.pub.Admit(source, reserve)
+	hold, err := d.pub.Admit(source, reserved)
 	if err != nil {
-		return rep.refused(err)
+		return out.refused(holdRefusal(err))
 	}
 	defer hold.Close()
 	// Hỏi hàng đợi SAU khi giữ chỗ và TRƯỚC khi đọc thân. Chỗ vừa giữ đã nằm trong con số mà Open xét, nên
@@ -190,43 +123,62 @@ func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request) reply {
 	// nào. Đã qua đây thì lô được đi tới cùng, dù hàng đợi đầy lên trong lúc thân còn đang tới: phần của nó
 	// đã được tính cho mọi người hỏi sau.
 	if ok, why := d.queue.Open(); !ok {
-		rep = rep.unavailable(errors.New(why))
-		rep.detail, rep.retry = "The queue is nearly full, so siem-go has stopped accepting for now. This batch was not read; send it again later.", retryWhenFull
-		return rep
+		out = out.unavailable(errors.New(why))
+		out.detail, out.retry = "The queue is nearly full, so siem-go has stopped accepting for now. This batch was not read; send it again later.", retryWhenFull
+		return out
 	}
-	body, rep, ok := d.readBody(w, r, rep)
-	if !ok {
-		return rep
+	body, ref := d.readBody(w, r)
+	if ref != nil {
+		return out.refused(ref)
 	}
-	return d.publish(r, rep, sum, hold, body)
+	// Thân nén không byte nào không phải một luồng gzip hỏng: nó là lô rỗng, để giao thức trả lời như lô rỗng.
+	if compressed && len(body) > 0 {
+		if body, ref = d.decompress(hold, reserved, body); ref != nil {
+			return out.refused(ref)
+		}
+	}
+	return d.publish(r, p, out, sum, hold, body)
+}
+
+// decompress giải nén body trong chỗ đã giữ (ADR-0029, T-23): giữ đủ cho thân lớn nhất TRƯỚC khi cấp byte nào, giải,
+// rồi trả ngay phần thừa. reserved là chỗ đã giữ cho thân nén; thân nén thành rác khi hàm trả, nên chỗ của nó cũng
+// được trả. Còn giữ đúng dung lượng thật của thân đã giải.
+func (d *httpDoor) decompress(hold *publish.Batch, reserved int64, body []byte) ([]byte, *refusal) {
+	if err := hold.Grow(maxBodyBytes); err != nil {
+		return nil, holdRefusal(err)
+	}
+	if d.inflating != nil {
+		d.inflating()
+	}
+	out, err := inflate(body)
+	switch {
+	case errors.Is(err, errDecompressedTooLarge):
+		return nil, refuse(kindBodyTooLarge)
+	case err != nil:
+		return nil, &refusal{kind: kindCorruptGzip, cause: err}
+	}
+	hold.Shrink(reserved + maxBodyBytes - int64(cap(out)))
+	return out, nil
 }
 
 // publish tách thân đã đọc thành bản ghi, giao cả lô cho Kafka và chờ kết quả.
-func (d *httpDoor) publish(r *http.Request, rep reply, sum [32]byte, hold *publish.Batch, body []byte) reply {
-	lines, err := splitBody(r.Header.Get("Content-Type"), body, maxRecordsPerBatch)
-	switch {
-	case errors.Is(err, errTooManyRecords):
-		return rep.problem(http.StatusRequestEntityTooLarge, contract.ProblemTooManyRecords, "A batch holds at most 10,000 records")
-	case err != nil:
-		rep = rep.problem(http.StatusBadRequest, contract.ProblemBadJSONArray, "Body is not a valid JSON array")
-		rep.detail = "The array must be closed, nest no deeper than 10,000 levels and have nothing after the final ]."
-		rep.cause = err
-		return rep
-	case len(lines) == 0:
-		return rep.problem(http.StatusBadRequest, contract.ProblemEmptyBody, "Body has no records")
+func (d *httpDoor) publish(r *http.Request, p protocol, out outcome, sum [32]byte, hold *publish.Batch, body []byte) outcome {
+	items, ref := p.split(r, body, hold)
+	if ref != nil {
+		return out.refused(ref)
 	}
-	rep.lines = len(lines)
-	if err := hold.Grow(int64(len(lines)) * publish.LineOverhead); err != nil {
-		return rep.refused(err)
+	out.lines = items.n
+	if err := hold.Grow(int64(items.n) * publish.LineOverhead); err != nil {
+		return out.refused(holdRefusal(err))
 	}
 	// Hỏi lại sau khi đã đọc xong thân: client gửi chậm thì lần hỏi đầu đã cũ cả nửa phút, và token
 	// có thể vừa bị thu hồi (INV-09). Cửa syslog cũng tra lại ở mỗi bản ghi.
-	source, rep, ok := d.identify(rep, sum)
+	source, out, ok := d.identify(out, sum)
 	if !ok {
-		return rep
+		return out
 	}
-	if source != rep.source {
-		return rep.unauthorized(errors.New("token moved to another source")) // không xảy ra với bảng hiện tại
+	if source != out.source {
+		return out.refused(&refusal{kind: kindRejectedToken, cause: errors.New("token moved to another source")}) // không xảy ra với bảng hiện tại
 	}
 
 	// Nguồn của bản ghi chỉ đến từ token, không từ thân hay header nào khác (INV-03, T-01).
@@ -234,26 +186,26 @@ func (d *httpDoor) publish(r *http.Request, rep reply, sum [32]byte, hold *publi
 		Install:   d.install,
 		Auth:      ingestv1.SourceAuth_SOURCE_AUTH_TOKEN,
 		SourceID:  source,
-		Channel:   ingestv1.Channel_CHANNEL_HTTP,
+		Channel:   p.channel(),
 		PeerAddr:  r.RemoteAddr,
 		GatewayID: d.gatewayID,
 	}
 	receivedAt := time.Now()
-	recs := make([]*ingestv1.RawRecord, len(lines))
-	for i, l := range lines {
-		recs[i] = envelope.BuildLine(conn, rep.batch, l.no, l.data, receivedAt)
+	recs := make([]*ingestv1.RawRecord, items.n)
+	for i := range recs {
+		recs[i] = envelope.BuildItem(conn, out.batch, items.at(i), receivedAt)
 		if recs[i].Truncated {
-			rep.truncated++
+			out.truncated++
 		}
 	}
-	if rep.truncated > 0 {
-		d.m.truncated.WithLabelValues(source, doorHTTP).Add(float64(rep.truncated))
+	if out.truncated > 0 {
+		d.m.truncated.WithLabelValues(source, doorHTTP).Add(float64(out.truncated))
 	}
 
 	result := hold.Send(recs)
 	// Đếm sau khi đã giao: chỉ lô đã tới Kafka mới bị nhân đôi khi gửi lại.
 	count := BatchCount{Batches: 1}
-	if rep.keyless {
+	if out.keyless {
 		d.m.withoutKey.WithLabelValues(source).Inc()
 		count.Unnamed = 1
 	}
@@ -267,66 +219,39 @@ func (d *httpDoor) publish(r *http.Request, rep reply, sum [32]byte, hold *publi
 			if errors.Is(err, kafkax.ErrTopicRecreated) {
 				d.fail(err)
 			}
-			return rep.maybeWritten(err)
+			return out.maybeWritten(err)
 		}
-		rep.status = http.StatusOK
-		return rep
+		out.kind = kindAccepted
+		return out
 	case <-timeout.C:
-		return rep.maybeWritten(errors.New("kafka did not acknowledge in time"))
+		return out.maybeWritten(errors.New("kafka did not acknowledge in time"))
 	case <-r.Context().Done():
 		// Bản ghi vẫn đi tiếp tới Kafka. net/http huỷ context cả khi client chỉ đóng chiều gửi mà
 		// còn đọc, nên VẪN phải ghi 503: trả về mà không ghi gì thì net/http tự gửi 200 rỗng cho
 		// một lô chưa bền (INV-01).
 		d.m.clientGone.Inc()
-		rep = rep.maybeWritten(errors.New("client gone before kafka answered"))
-		rep.gone = true
-		return rep
+		out = out.maybeWritten(errors.New("client gone before kafka answered"))
+		out.gone = true
+		return out
 	}
 }
 
-// identify tra token trong bảng nguồn. ok = false thì out là câu trả lời: chưa đủ dữ liệu để nói
+// identify tra token trong bảng nguồn. ok = false thì next là câu trả lời: chưa đủ dữ liệu để nói
 // (Unsure) là 503, không bao giờ 401, vì bảng chưa có hay quá cũ là lỗi phía siem-go; còn lại là
-// 401 với cùng một câu cho mọi lý do, để không lộ token nào từng tồn tại.
-func (d *httpDoor) identify(rep reply, sum [32]byte) (source string, out reply, ok bool) {
+// từ chối với cùng một câu cho mọi lý do, để không lộ token nào từng tồn tại.
+func (d *httpDoor) identify(out outcome, sum [32]byte) (source string, next outcome, ok bool) {
 	source, verdict := d.dir.Lookup(identity.KindToken, sum)
 	switch verdict {
 	case identity.Known:
-		return source, rep, true
+		return source, out, true
 	case identity.Unsure:
 		d.m.authRejected.WithLabelValues(doorHTTP, verdict.String()).Inc()
-		return "", rep.unavailable(errors.New(verdict.String())), false
+		return "", out.unavailable(errors.New(verdict.String())), false
 	case identity.Unknown, identity.Revoked, identity.Blocked:
 	}
 	d.m.authRejected.WithLabelValues(doorHTTP, verdict.String()).Inc()
-	out = rep.unauthorized(errors.New(verdict.String()))
-	out.detail = "" // lý do chỉ đi vào log và metric
-	return "", out, false
-}
-
-// unauthorized là 401. Cùng một câu cho thiếu token, token lạ, thu hồi và bị chặn.
-func (rep reply) unauthorized(cause error) reply {
-	rep = rep.problem(http.StatusUnauthorized, contract.ProblemUnauthenticated, "A valid Authorization: Bearer token is required")
-	rep.cause = cause
-	return rep
-}
-
-// bodyTooLarge là 413 cho thân quá 4 MiB.
-func (rep reply) bodyTooLarge() reply {
-	return rep.problem(http.StatusRequestEntityTooLarge, contract.ProblemBodyTooLarge, "Body is limited to 4 MiB")
-}
-
-// bearer lấy mã băm của token trong header Authorization. Đúng một header, dạng "Bearer sgo_…":
-// hai header thì proxy phía trước và siem-go có thể chọn hai cái khác nhau.
-func bearer(r *http.Request) ([32]byte, bool) {
-	values := r.Header.Values("Authorization")
-	if len(values) != 1 {
-		return [32]byte{}, false
-	}
-	scheme, token, found := strings.Cut(values[0], " ")
-	if !found || !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(token, identity.TokenPrefix) {
-		return [32]byte{}, false
-	}
-	return identity.TokenSum(token), true
+	// Lý do chỉ đi vào log và metric.
+	return "", out.refused(&refusal{kind: kindRejectedToken, cause: errors.New(verdict.String())}), false
 }
 
 // batchID trả mã lô: header Idempotency-Key, hoặc một UUIDv7 mới khi nguồn không gửi (given =
@@ -349,15 +274,16 @@ func batchID(r *http.Request) (id string, given, ok bool) {
 	}
 }
 
-// readBody đọc cả thân, tối đa maxBodyBytes. ok = false thì out là câu trả lời.
+// readBody đọc cả thân như nó đi trên dây, tối đa maxBodyBytes: thân nén cũng bị trần này.
 //
 // Khi cổng bắt đầu tắt, hạn đọc của kết nối bị đặt về quá khứ để lời đọc đang chặn trả về ngay
 // (LLD 03 mục 3.8). Hàm đó phải được gỡ trước khi chờ Kafka: đặt hạn đọc sau khi thân đã hết sẽ
 // làm net/http tưởng client đã bỏ đi.
-func (d *httpDoor) readBody(w http.ResponseWriter, r *http.Request, rep reply) (body []byte, out reply, ok bool) {
+func (d *httpDoor) readBody(w http.ResponseWriter, r *http.Request) ([]byte, *refusal) {
 	rc := http.NewResponseController(w)
 	// Lỗi của SetReadDeadline chỉ xảy ra khi w không hỗ trợ, như recorder của test.
 	stopWatch := context.AfterFunc(d.stop, func() { _ = rc.SetReadDeadline(time.Now()) })
+	var body []byte
 	var err error
 	if r.ContentLength >= 0 {
 		// Biết trước độ dài thì cấp đúng một lần; io.ReadAll lớn dần và có lúc giữ gấp đôi.
@@ -367,92 +293,73 @@ func (d *httpDoor) readBody(w http.ResponseWriter, r *http.Request, rep reply) (
 		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	}
 	if !stopWatch() {
-		return nil, rep.unavailable(errors.New("shutting down")), false
+		return nil, &refusal{kind: kindUnavailable, cause: errors.New("shutting down")}
 	}
 	var tooLarge *http.MaxBytesError
 	switch {
 	case err == nil:
-		return body, rep, true
+		return body, nil
 	case errors.As(err, &tooLarge):
-		return nil, rep.bodyTooLarge(), false
+		return nil, refuse(kindBodyTooLarge)
 	case errors.Is(err, os.ErrDeadlineExceeded):
-		return nil, rep.problem(http.StatusRequestTimeout, contract.ProblemRequestTimeout, "Body arrived too slowly"), false
+		return nil, refuse(kindTimeout)
 	default:
-		out = rep.problem(http.StatusBadRequest, contract.ProblemUnreadableBody, "Could not read the whole body")
-		out.cause = err
-		return nil, out, false
+		return nil, &refusal{kind: kindUnreadable, cause: err}
 	}
-}
-
-// accepted là thân của 200.
-type accepted struct {
-	Batch    string `json:"batch"`
-	Accepted int    `json:"accepted"`
-	// Truncated là số dòng bị cắt ở envelope.MaxRecordBytes.
-	Truncated int `json:"truncated,omitempty"`
 }
 
 // respond ghi câu trả lời, đếm và ghi một dòng log. Log có mã lô, nguồn và số dòng, đủ để tính lại
 // event_id (T-24); không bao giờ có token, thân hay header Authorization. Lỗi ghi nghĩa là client
 // đã đi, không còn gì để làm.
-func (d *httpDoor) respond(w http.ResponseWriter, r *http.Request, rep reply, elapsed time.Duration) {
-	d.m.requests.WithLabelValues(strconv.Itoa(rep.recorded())).Inc()
+func (d *httpDoor) respond(w http.ResponseWriter, r *http.Request, p protocol, out outcome, elapsed time.Duration) {
+	a := p.answer(r, out)
+	d.m.requests.WithLabelValues(strconv.Itoa(out.recorded(a.status)), p.name()).Inc()
 	d.m.seconds.Observe(elapsed.Seconds())
-	d.logReply(r, rep, elapsed)
-	writeReply(w, rep)
+	d.logReply(r, p, out, a.status, elapsed)
+	writeAnswer(w, out, a)
 }
 
-// writeReply ghi rep lên w: 200 là JSON, lỗi là problem+json (RFC 9457).
-func writeReply(w http.ResponseWriter, rep reply) {
+// writeAnswer ghi a lên w cùng các header mà mọi giao thức đều cần.
+func writeAnswer(w http.ResponseWriter, out outcome, a answer) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	// Thân trả lời chép mã lô do client đặt: trình duyệt không được đoán kiểu.
 	h.Set("X-Content-Type-Options", "nosniff")
-	if rep.retry > 0 {
-		h.Set("Retry-After", strconv.Itoa(rep.retry))
+	if out.retry > 0 {
+		h.Set("Retry-After", strconv.Itoa(out.retry))
 	}
-	switch rep.status {
-	case http.StatusUnauthorized:
-		h.Set("WWW-Authenticate", "Bearer")
+	if out.authFailed() {
 		h.Set("Connection", "close") // kẻ dò token phải mở kết nối mới cho mỗi lần thử
-	case http.StatusMethodNotAllowed:
-		h.Set("Allow", http.MethodPost)
 	}
-	if rep.status == http.StatusOK {
-		h.Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(accepted{Batch: rep.batch, Accepted: rep.lines, Truncated: rep.truncated}) //nolint:errchkjson // chỉ lỗi khi client đã đi
-		return
+	for name, value := range a.header {
+		h.Set(name, value)
 	}
-	h.Set("Content-Type", "application/problem+json")
-	w.WriteHeader(rep.status)
-	_ = json.NewEncoder(w).Encode(struct { //nolint:errchkjson // chỉ lỗi khi client đã đi
-		Type   string `json:"type"`
-		Title  string `json:"title"`
-		Status int    `json:"status"`
-		Detail string `json:"detail,omitempty"`
-	}{rep.kind, rep.title, rep.status, rep.detail})
+	h.Set("Content-Type", a.contentType)
+	w.WriteHeader(a.status)
+	_, _ = w.Write(a.body) // chỉ lỗi khi client đã đi
 }
 
-// logReply ghi dòng log của một yêu cầu. 401 và Unsure ở DEBUG: kẻ dò token, hay mọi nguồn khi
+// logReply ghi dòng log của một yêu cầu. Từ chối danh tính và Unsure ở DEBUG: kẻ dò token, hay mọi nguồn khi
 // chưa có bảng, không được làm đầy đĩa; metric đủ để thấy.
-func (d *httpDoor) logReply(r *http.Request, rep reply, elapsed time.Duration) {
+func (d *httpDoor) logReply(r *http.Request, p protocol, out outcome, status int, elapsed time.Duration) {
 	level := slog.LevelInfo
-	if rep.status == http.StatusUnauthorized || (rep.source == "" && rep.status == http.StatusServiceUnavailable) {
+	if out.authFailed() || (out.source == "" && status == http.StatusServiceUnavailable) {
 		level = slog.LevelDebug
 	}
 	attrs := []slog.Attr{
-		slog.Int(logging.KeyStatus, rep.recorded()),
+		slog.Int(logging.KeyStatus, out.recorded(status)),
 		slog.Duration(logging.KeyDuration, elapsed),
 		slog.String(logging.KeyAddr, r.RemoteAddr),
+		slog.String(logging.KeyProtocol, p.name()),
 	}
-	if rep.source != "" {
-		attrs = append(attrs, slog.String(logging.KeySourceID, rep.source))
+	if out.source != "" {
+		attrs = append(attrs, slog.String(logging.KeySourceID, out.source))
 	}
-	if rep.batch != "" {
-		attrs = append(attrs, slog.String(logging.KeyBatch, rep.batch), slog.Int(logging.KeyCount, rep.lines))
+	if out.batch != "" {
+		attrs = append(attrs, slog.String(logging.KeyBatch, out.batch), slog.Int(logging.KeyCount, out.lines))
 	}
-	if rep.cause != nil {
-		attrs = append(attrs, slog.Any(logging.KeyError, rep.cause))
+	if out.cause != nil {
+		attrs = append(attrs, slog.Any(logging.KeyError, out.cause))
 	}
 	d.log.LogAttrs(r.Context(), level, "http ingest request", attrs...)
 }

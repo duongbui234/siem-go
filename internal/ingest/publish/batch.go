@@ -22,7 +22,8 @@ var (
 )
 
 // Batch là chỗ đã giữ cho một yêu cầu gửi nhiều bản ghi một lần (LLD 03 mục 3.7): xin bằng Admit
-// trước khi đọc thân, xin thêm bằng Grow khi đã biết số dòng, giao bằng Send, và trả bằng Close.
+// trước khi đọc thân, xin thêm bằng Grow khi đã biết số dòng hay sắp giải nén, trả phần thừa bằng Shrink,
+// giao bằng Send, và trả bằng Close.
 //
 // Chỗ được đếm hai lần, trả ở hai lúc. Phần của nguồn trả khi Close, tức khi handler thoát: Kafka
 // đứng không phải lỗi của nguồn, nên nó không được thành 429. Phần của tiến trình trả khi Kafka đã
@@ -92,6 +93,22 @@ func (b *Batch) grow(n int64) error {
 	}
 	p.m.throttled.WithLabelValues(b.source).Inc()
 	return err
+}
+
+// Shrink trả lại n byte của lô trước khi giao: cửa HTTP giữ chỗ cho trường hợp xấu nhất (thân giải nén lớn nhất),
+// rồi trả phần thừa ngay khi biết cỡ thật, để lô khác dùng được trong lúc lô này còn chờ Kafka (ADR-0029). Không
+// trả quá số đang giữ. Sau Send hay Close thì không làm gì: từ đó chỗ được trả theo câu trả lời của Kafka.
+func (b *Batch) Shrink(n int64) {
+	p := b.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if b.sent || b.closed || n <= 0 {
+		return
+	}
+	n = min(n, b.held)
+	b.held -= n
+	p.giveSource(b.source, n)
+	p.giveTotal(n)
 }
 
 // Send mã hoá recs rồi giao cả cho Kafka, không chờ. Kênh trả về nhận ĐÚNG MỘT giá trị, sau khi

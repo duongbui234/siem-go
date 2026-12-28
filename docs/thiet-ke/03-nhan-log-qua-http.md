@@ -325,7 +325,7 @@ Ví dụ: lô `b-7` của `bastion`, 12 dòng, 1.638 byte.
 ```text
 1. đúng một header Authorization, dạng "Bearer sgo_…"?   → có; băm → 9f2c31ab04de…
 2. Lookup(token, băm)                                    → Known, "bastion"
-3. có Content-Encoding khác "identity"?                  → không
+3. Content-Encoding là gì?                               → không có (gzip thì giải ở sau bước 7)
 4. Idempotency-Key                                       → "b-7" (không có thì sinh UUIDv7 và đếm)
 5. Content-Length quá 4 MiB?                             → không
 6. Admit("bastion", 1638)                                → được     (không khai độ dài thì xin 4 MiB)
@@ -338,6 +338,8 @@ Ví dụ: lô `b-7` của `bastion`, 12 dòng, 1.638 byte.
 13. chờ cái nào tới trước: kết quả | 10 giây | client bỏ đi     → kết quả: nil
 14. 200 {"batch":"b-7","accepted":12}
 ```
+
+Từ ticket 54 của giai đoạn 3A, thân gzip được nhận và cửa tách thành lõi và giao thức ([LLD 10 mục 3.8](10-dang-nhap-va-cua-nhan.md)); thân gzip hỏng là 400 `unreadable-body`.
 
 Xác thực đứng đầu: người không có token không làm máy chủ cấp bộ nhớ cho thân. Trả lời sớm mà không đọc thân thì client vẫn thấy mã (đã thử tới 50 MiB).
 
@@ -360,7 +362,7 @@ Trần 10.000 chỉ đếm dòng có nội dung; dòng trống không tính, dù
 | 404, 405 | `not-found`, `method-not-allowed` | Đường dẫn khác; không phải `POST` |
 | 408 | `request-timeout` | Thân gửi quá chậm |
 | 413 | `body-too-large`, `too-many-records` | Trên 4 MiB; trên 10.000 dòng |
-| 415 | `unsupported-encoding` | Bước 3 |
+| 415 | `unsupported-encoding` | Bước 3: kiểu nén khác gzip, hay hai tầng nén |
 | 429 | `source-busy` | `ErrSourceBusy`. `Retry-After: 1` |
 | 503 | `unavailable` | `Unsure`; `ErrProcessFull`; quá 10 giây; bản ghi bị producer từ chối; đang tắt. `Retry-After` ngẫu nhiên 1 tới 5 giây. Hàng đợi gần đầy, hay chưa đo được lần nào: `Retry-After: 30` ([LLD 05 mục 3.7](05-doi-soat-va-ban-luu.md)) |
 
@@ -581,7 +583,7 @@ Số đo ngày 24/12/2026 trên máy của ddevtk (i7-12700H), mọi thứ chạ
 
 | Metric | Nhãn | Ý nghĩa |
 |---|---|---|
-| `siem_ingest_http_requests_total` | `code` | Mọi câu trả lời; client đã đi ghi 499 |
+| `siem_ingest_http_requests_total` | `code`, `protocol` | Mọi câu trả lời; client đã đi ghi 499 |
 | `siem_ingest_http_request_seconds` | | Từ header tới câu trả lời |
 | `siem_ingest_auth_rejected_total` | `door`, `reason` | `unknown`, `revoked`, `blocked`, `malformed`, `unsure`. Không có nhãn nguồn cho mã lạ |
 | `siem_ingest_batches_without_key_total` | `source` | Bên gửi không có mã lô: gửi lại là nhân đôi |
@@ -681,7 +683,7 @@ Hai bài thoát ở `internal/e2e` chạy `ingest` thành tiến trình con: bà
 | Trần của nguồn giữ tới khi Kafka trả lời | Kafka đứng thì nguồn nhận 429, tức bị đổ lỗi oan. Đổi lại: khi Kafka **chậm** hơn 10 giây mà chưa chết, một nguồn ồn chiếm được hết 64 MiB |
 | Trả kết quả riêng cho từng dòng | Bên gửi phải biết gửi lại từng dòng; không bộ chuyển log nào làm vậy. ADR-0029: nhận hết hoặc không nhận gì |
 | HTTP/2 | Bộ chuyển log dùng HTTP/1.1. HTTP/2 mở thêm một loạt kiểu tấn công làm cạn tài nguyên |
-| Nhận gzip | Cần trần theo cỡ sau giải nén; để khi có người cần (T-23) |
+| Nhận gzip | Đã làm ở ticket 54 của giai đoạn 3A, trần theo cỡ sau giải nén (LLD 10 mục 3.8, T-23) |
 | Bỏ khoảng gom 20 ms của producer | Một client gửi nối đuôi nhanh gấp ba, nhưng từ 32 client thì như nhau, và chưa đo cửa syslog. Xem lại ở 5.3 |
 | Thêm cột cho giờ gốc | Hiếm dùng; OCSF có sẵn trường |
 

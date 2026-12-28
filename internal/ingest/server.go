@@ -111,8 +111,10 @@ func recoverPanic(h http.Handler, log *slog.Logger) http.Handler {
 				panic(v)
 			}
 			log.ErrorContext(r.Context(), "panic in http ingest handler", logging.KeyStack, string(debug.Stack()))
-			// Handler chỉ ghi câu trả lời ở bước cuối, nên tới đây chưa gì được gửi đi.
-			writeReply(w, reply{}.unavailable(errors.New("panic")))
+			// Handler chỉ ghi câu trả lời ở bước cuối, nên tới đây chưa gì được gửi đi. Câu trả lời mang hình dạng của
+			// giao thức theo đường dẫn, để bên gửi HEC hay OTLP hiểu là "gửi lại".
+			out := outcome{}.unavailable(errors.New("panic"))
+			writeAnswer(w, out, protocolFor(r.URL.Path).answer(r, out))
 		}()
 		h.ServeHTTP(w, r)
 	})
