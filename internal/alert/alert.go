@@ -92,6 +92,10 @@ var ErrNotFound = errors.New("alert not found")
 // chú khác, hay nhận nó. Đóng rồi không mở lại.
 var ErrClosed = errors.New("alert is already closed")
 
+// ErrNewSources là lỗi khi đóng một cảnh báo đã có thêm nguồn mà người đóng chưa thấy (ADR-0047). Họ phải đọc lại rồi
+// đóng: kết luận chỉ được làm im những nguồn người kết luận đã xem.
+var ErrNewSources = errors.New("alert gained sources since it was read")
+
 // Firing là kết quả của một cửa sổ cho một thực thể: đầu vào của Record. Mọi giá trị là giá trị
 // gốc; Record tự làm sạch bản lưu.
 type Firing struct {
@@ -127,6 +131,9 @@ type Recount struct {
 	AlertID string // cảnh báo lúc đo; Record bỏ số này nếu lần khớp rốt cuộc vào cảnh báo khác
 	Events  int64  // số event_id khác nhau
 	Sources []string
+	// Closed: cảnh báo đã đóng lúc đo nên chỉ đếm trên nguồn của nó (Span.Only). Nó bị đóng hay không còn đúng thế lúc
+	// ghi thì Record bỏ số này.
+	Closed bool
 }
 
 // Outcome là kết quả của một lần Record.
@@ -139,6 +146,8 @@ const (
 	Updated
 	// Unchanged là không có gì mới: cùng cửa sổ chạy lại.
 	Unchanged
+	// Returned là cảnh báo đã nhận vừa thêm nguồn nên quay về "mới" (ADR-0047 quy tắc 2); người gọi báo tin về nó.
+	Returned
 )
 
 // Alert là một dòng siem.alerts.
@@ -161,8 +170,12 @@ type Alert struct {
 	Status          Status
 	Verdict         Verdict // rỗng khi chưa đóng
 	Note            string
-	AcknowledgedAt  time.Time // zero khi chưa nhận
+	AcknowledgedAt  time.Time // zero khi chưa nhận, hay đã bị đưa về "mới"
 	ClosedAt        time.Time // zero khi chưa đóng
+	// AcknowledgedBy là người nhận gần nhất, còn lại cả khi cảnh báo quay về "mới"; rỗng khi chưa ai nhận.
+	AcknowledgedBy string
+	// ReturnedSources là các nguồn làm cảnh báo đã nhận quay về "mới" lần gần nhất; rỗng khi chưa từng (ADR-0047).
+	ReturnedSources []string
 	// MergedWindows là số cửa sổ khác, ngoài cửa sổ tạo cảnh báo, đã khớp và nhập vào nó.
 	MergedWindows int
 	CreatedAt     time.Time
@@ -188,6 +201,10 @@ func NewStore(db DB) *Store { return &Store{db: db} }
 // bị bỏ qua thì câu không trả dòng nào. RETURNING old.* (PostgreSQL 18) phân biệt chèn mới với
 // cập nhật mà không cần câu đọc trước. Gộp một cửa sổ khác cũng đi qua đây, với mã của cảnh báo
 // đích: cửa sổ, hash và quiet_until của nó chỉ được đặt lúc chèn.
+//
+// Cảnh báo "đã nhận" mà danh sách nguồn thật sự dài ra thì quay về "mới" trong chính câu này (ADR-0047 quy tắc 2): người
+// nhận có thể không còn thấy nó, nên nó phải lại nằm trong hàng chờ của người khác. Vế bên phải của SET đọc dòng cũ, nên
+// bốn cột cùng xét một điều kiện; chạy lại cửa sổ đó thì nguồn đã nằm trong danh sách và không gì đổi (INV-05).
 const upsert = `
 INSERT INTO siem.alerts AS a (alert_id, rule_id, rule_version, rule_name, severity, rule_query,
     entity_fields, entity_values, entity_truncated, window_start, window_end,
@@ -199,16 +216,26 @@ ON CONFLICT (alert_id) DO UPDATE SET
     last_event_time  = greatest(a.last_event_time, excluded.last_event_time),
     source_ids       = (SELECT array_agg(DISTINCT s ORDER BY s) FROM unnest(a.source_ids || excluded.source_ids) AS s),
     merged_windows   = a.merged_windows + $18,
+    status           = CASE WHEN a.status = 'acknowledged' AND NOT excluded.source_ids <@ a.source_ids
+                            THEN 'new' ELSE a.status END,
+    acknowledged_at  = CASE WHEN a.status = 'acknowledged' AND NOT excluded.source_ids <@ a.source_ids
+                            THEN NULL ELSE a.acknowledged_at END,
+    returned_at      = CASE WHEN a.status = 'acknowledged' AND NOT excluded.source_ids <@ a.source_ids
+                            THEN now() ELSE a.returned_at END,
+    returned_sources = CASE WHEN a.status = 'acknowledged' AND NOT excluded.source_ids <@ a.source_ids
+                            THEN ARRAY(SELECT s FROM unnest(excluded.source_ids) AS s WHERE s <> ALL (a.source_ids) ORDER BY s)
+                            ELSE a.returned_sources END,
     updated_at       = now()
 WHERE excluded.event_count > a.event_count OR NOT excluded.source_ids <@ a.source_ids
     OR excluded.first_event_time < a.first_event_time OR excluded.last_event_time > a.last_event_time OR $18 > 0
-RETURNING old.alert_id IS NULL AS created`
+RETURNING old.alert_id IS NULL AS created, coalesce(old.status = 'acknowledged' AND new.status = 'new', false) AS returned`
 
 // Cảnh báo của một luật mà vài lần khớp có thể nhập vào: cái mang đúng mã của một cửa sổ, hay cùng thực thể và còn
 // trong quãng thời gian của chúng. Dòng tạo trước khi có entity_hash không có quiet_until, nên chỉ cửa sổ giao nhau.
 const candidates = `
 SELECT alert_id, coalesce(entity_hash, ''), entity_fields, entity_values, window_start, window_end,
-    coalesce(quiet_until, window_end), last_event_time
+    coalesce(quiet_until, window_end), last_event_time, closed_at, coalesce(verdict, ''),
+    coalesce(closed_sources, source_ids), source_ids
 FROM siem.alerts
 WHERE rule_id = $1 AND (alert_id = ANY ($2)
     OR ((entity_hash = ANY ($3) OR entity_hash IS NULL) AND window_start < $4 AND coalesce(quiet_until, window_end) > $5))
@@ -244,11 +271,16 @@ func (s *Store) Candidates(ctx context.Context, install uuid.UUID, firings []Fir
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Candidate, error) {
 		var (
-			c    Candidate
-			hash []byte
+			c      Candidate
+			hash   []byte
+			closed *time.Time
 		)
-		err := row.Scan(&c.ID, &hash, &c.Fields, &c.Values, &c.WindowStart, &c.WindowEnd, &c.QuietUntil, &c.LastEventTime)
+		err := row.Scan(&c.ID, &hash, &c.Fields, &c.Values, &c.WindowStart, &c.WindowEnd, &c.QuietUntil, &c.LastEventTime,
+			&closed, &c.Verdict, &c.ClosedSources, &c.Sources)
 		copy(c.Hash[:], hash)
+		if closed != nil {
+			c.ClosedAt = *closed
+		}
 		return c, err
 	})
 	if err != nil {
@@ -273,9 +305,9 @@ func (s *Store) Record(ctx context.Context, install uuid.UUID, f Firing) (ids.Al
 	if err != nil {
 		return id, 0, err
 	}
-	target, merged := id.String(), 0
+	target, merged, closed := id.String(), 0, false
 	if i := Decide(f, target, open); i >= 0 {
-		target = open[i].ID
+		target, closed = open[i].ID, !open[i].ClosedAt.IsZero()
 		if f.Fresh && !open[i].WindowStart.Equal(f.WindowStart) {
 			merged = 1
 		}
@@ -284,19 +316,19 @@ func (s *Store) Record(ctx context.Context, install uuid.UUID, f Firing) (ids.Al
 		}
 	}
 	count, sources := f.EventCount, f.SourceIDs
-	if r := f.Recount; r != nil && r.AlertID == target {
+	if r := f.Recount; r != nil && r.AlertID == target && r.Closed == closed {
 		count, sources = max(count, r.Events), slices.Concat(sources, r.Sources)
 	}
 	fields, values, truncated := storedEntity(f.Entity)
 	hash := ids.EntityHash(f.Entity)
 
-	var created bool
+	var created, returned bool
 	err = s.db.QueryRow(ctx, upsert,
 		target, f.RuleID, f.RuleVersion, f.RuleName, f.Severity, f.RuleQuery,
 		fields, values, truncated, f.WindowStart, f.WindowEnd,
 		count, f.FirstEventTime, f.LastEventTime, slices.Compact(slices.Sorted(slices.Values(sources))),
 		hash[:], f.WindowEnd.Add(f.cooldown()), merged,
-	).Scan(&created)
+	).Scan(&created, &returned)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return id, Unchanged, nil
@@ -304,6 +336,8 @@ func (s *Store) Record(ctx context.Context, install uuid.UUID, f Firing) (ids.Al
 		return id, 0, fmt.Errorf("upsert alert: %w", err)
 	case created:
 		return id, Created, nil
+	case returned:
+		return id, Returned, nil
 	default:
 		return id, Updated, nil
 	}
@@ -352,7 +386,8 @@ type Position struct {
 const columns = `alert_id, rule_id, rule_version, rule_name, severity, rule_query,
     entity_fields, entity_values, entity_truncated, window_start, window_end,
     event_count, first_event_time, last_event_time, source_ids,
-    status, verdict, note, acknowledged_at, closed_at, merged_windows, created_at, updated_at`
+    status, verdict, note, acknowledged_at, closed_at, merged_windows, created_at, updated_at,
+    coalesce(acknowledged_by, ''), returned_sources`
 
 // Điều kiện phạm vi nguồn (LLD 07 mục 3.3) đi cùng mọi câu đọc và đổi, với hai tham số "mọi nguồn" và "danh sách
 // nguồn". Phải được xem TẤT CẢ nguồn góp vào cảnh báo (ca nano số 16). `source_ids <> '{}'` là bắt buộc: tập rỗng
@@ -432,7 +467,8 @@ func scanAlert(row pgx.CollectableRow) (Alert, error) {
 	err := row.Scan(&a.ID, &a.RuleID, &a.RuleVersion, &a.RuleName, &a.Severity, &a.RuleQuery,
 		&fields, &values, &a.EntityTruncated, &a.WindowStart, &a.WindowEnd,
 		&a.EventCount, &a.FirstEventTime, &a.LastEventTime, &a.SourceIDs,
-		&a.Status, &verdict, &a.Note, &acknowledged, &closedAt, &a.MergedWindows, &a.CreatedAt, &a.UpdatedAt)
+		&a.Status, &verdict, &a.Note, &acknowledged, &closedAt, &a.MergedWindows, &a.CreatedAt, &a.UpdatedAt,
+		&a.AcknowledgedBy, &a.ReturnedSources)
 	if err != nil {
 		return Alert{}, err
 	}
@@ -461,11 +497,16 @@ WHERE alert_id = ANY ($1) AND ($2::boolean OR (source_ids <> '{}' AND source_ids
 ORDER BY alert_id`
 	// Điều kiện trên trạng thái nằm trong chính câu UPDATE, nên hai người làm cùng lúc thì người sau
 	// chờ khoá dòng, xét lại điều kiện trên dòng mới và không chạm gì.
-	acknowledge = `UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now(), updated_at = now()
+	acknowledge = `UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $4, updated_at = now()
 WHERE alert_id = $1 AND status = 'new' AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[]))
 RETURNING ` + columns
-	closeAlert = `UPDATE siem.alerts SET status = 'closed', verdict = $2, note = $3, closed_at = now(), updated_at = now()
+	// closed_sources ghi ngay trong câu đóng, nên mọi đường đóng đều ghi. $6 NULL là người đóng không nói đã thấy gì; có
+	// thì cảnh báo không được mang nguồn nào ngoài đó. Vì điều kiện nằm trong câu, jobs thêm nguồn đúng lúc đó thì câu
+	// chờ khoá dòng rồi xét lại trên danh sách mới, chứ không đóng đè lên thứ chưa ai thấy.
+	closeAlert = `UPDATE siem.alerts SET status = 'closed', verdict = $2, note = $3, closed_at = now(), closed_sources = source_ids,
+    updated_at = now()
 WHERE alert_id = $1 AND status <> 'closed' AND ($4::boolean OR (source_ids <> '{}' AND source_ids <@ $5::text[]))
+  AND ($6::text[] IS NULL OR source_ids <@ $6::text[])
 RETURNING ` + columns
 )
 
@@ -512,32 +553,42 @@ ORDER BY created_at, alert_id`, ruleID, scope.All(), scope.Sources())
 	return ids, nil
 }
 
-// Acknowledge đánh dấu đã có người nhận cảnh báo mã id và trả nó. changed false nghĩa là nó đã được nhận rồi và không
+// Acknowledge đánh dấu by đã nhận cảnh báo mã id và trả nó. changed false nghĩa là nó đã được nhận rồi và không
 // gì đổi. Đã đóng là ErrClosed; không có hay ngoài scope là ErrNotFound.
-func (s *Store) Acknowledge(ctx context.Context, scope contract.Scope, id string) (a Alert, changed bool, err error) {
-	a, err = s.one(ctx, acknowledge, id, scope.All(), scope.Sources())
-	if !errors.Is(err, pgx.ErrNoRows) {
-		if err != nil {
-			return Alert{}, false, fmt.Errorf("acknowledge alert: %w", err)
+func (s *Store) Acknowledge(ctx context.Context, scope contract.Scope, id, by string) (a Alert, changed bool, err error) {
+	// jobs có thể đưa cảnh báo về "mới" đúng giữa câu UPDATE không trúng và câu đọc lại; khi đó nhận lại, chứ trả "không gì
+	// đổi" thì người bấm tưởng mình đã nhận một cảnh báo đang chờ. Mỗi lần quay về cần một nguồn chưa từng có, nên vài
+	// vòng là dư.
+	for range 3 {
+		a, err = s.one(ctx, acknowledge, id, scope.All(), scope.Sources(), by)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			if err != nil {
+				return Alert{}, false, fmt.Errorf("acknowledge alert: %w", err)
+			}
+			return a, true, nil
 		}
-		return a, true, nil
+		// Không dòng nào đổi và cảnh báo không bị xoá, nên đọc sau nói được vì sao.
+		a, err = s.Get(ctx, scope, id)
+		if err != nil {
+			return Alert{}, false, err
+		}
+		switch a.Status {
+		case StatusClosed:
+			return Alert{}, false, ErrClosed
+		case StatusAcknowledged:
+			return a, false, nil
+		case StatusNew: // vừa quay về: vòng sau nhận lại
+		}
 	}
-	// Không dòng nào đổi. Trạng thái chỉ đi tới và cảnh báo không bị xoá, nên đọc sau vẫn đúng.
-	a, err = s.Get(ctx, scope, id)
-	if err != nil {
-		return Alert{}, false, err
-	}
-	if a.Status == StatusClosed {
-		return Alert{}, false, ErrClosed
-	}
-	return a, false, nil
+	return Alert{}, false, errors.New("acknowledge alert: status keeps changing")
 }
 
-// CloseAlert đóng cảnh báo mã id với kết luận v (phải Valid) và ghi chú note (UTF-8, không NUL), rồi trả nó. Đã đóng
-// đúng kết luận và ghi chú đó thì trả nó nguyên như cũ với changed false, nên gửi lại sau lỗi mạng an toàn; đã đóng
-// khác đi là ErrClosed; không có hay ngoài scope là ErrNotFound.
-func (s *Store) CloseAlert(ctx context.Context, scope contract.Scope, id string, v Verdict, note string) (a Alert, changed bool, err error) {
-	a, err = s.one(ctx, closeAlert, id, v, note, scope.All(), scope.Sources())
+// CloseAlert đóng cảnh báo mã id với kết luận v (phải Valid) và ghi chú note (UTF-8, không NUL), rồi trả nó. seen là các
+// nguồn người đóng đã thấy trên cảnh báo, nil khi họ không nói: cảnh báo đang mang nguồn ngoài seen là ErrNewSources và
+// không gì đổi. Đã đóng đúng kết luận và ghi chú đó thì trả nó nguyên như cũ với changed false, nên gửi lại sau lỗi mạng
+// an toàn; đã đóng khác đi là ErrClosed; không có hay ngoài scope là ErrNotFound.
+func (s *Store) CloseAlert(ctx context.Context, scope contract.Scope, id string, v Verdict, note string, seen []string) (a Alert, changed bool, err error) {
+	a, err = s.one(ctx, closeAlert, id, v, note, scope.All(), scope.Sources(), seen)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		if err != nil {
 			return Alert{}, false, fmt.Errorf("close alert: %w", err)
@@ -547,6 +598,10 @@ func (s *Store) CloseAlert(ctx context.Context, scope contract.Scope, id string,
 	a, err = s.Get(ctx, scope, id)
 	if err != nil {
 		return Alert{}, false, err
+	}
+	// Còn mở mà câu đóng không trúng thì chỉ còn điều kiện nguồn.
+	if a.Status != StatusClosed {
+		return Alert{}, false, ErrNewSources
 	}
 	if a.Verdict != v || a.Note != note {
 		return Alert{}, false, ErrClosed

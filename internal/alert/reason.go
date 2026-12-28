@@ -41,9 +41,14 @@ func (a Alert) reason(at func(time.Time) string) string {
 	if a.MergedWindows > 0 {
 		window += " và " + strconv.Itoa(a.MergedWindows) + " cửa sổ khác cũng khớp"
 	}
+	sources := strings.Join(a.SourceIDs, ", ")
+	// Người đọc một cảnh báo "mới" từng được nhận cần biết vì sao nó quay lại (ADR-0047). Nhận lại rồi thì thôi nói.
+	if a.Status == StatusNew && len(a.ReturnedSources) > 0 {
+		sources += ". Thêm nguồn " + strings.Join(a.ReturnedSources, ", ") + ", trước đó " + a.AcknowledgedBy + " đã nhận"
+	}
 	return fmt.Sprintf("Luật %s (bản %d) thấy %d sự kiện có %s, từ %s tới %s, %s, từ nguồn %s. Điều kiện của luật: %s",
 		strconv.Quote(a.RuleName), a.RuleVersion, a.EventCount, strings.Join(entity, " và "),
-		at(a.FirstEventTime), at(a.LastEventTime), window, strings.Join(a.SourceIDs, ", "), query)
+		at(a.FirstEventTime), at(a.LastEventTime), window, sources, query)
 }
 
 // literal viết một giá trị thực thể: địa chỉ IP và số nguyên viết trần, còn lại trong ngoặc kép.

@@ -725,6 +725,12 @@ func (h *Handler) action(r *http.Request, run func(context.Context) (alert.Alert
 			status: http.StatusConflict, kind: contract.ProblemConflict,
 			title: "The alert is already closed", detail: "Read it again to see the verdict and note it was closed with",
 		}
+	case errors.Is(err, alert.ErrNewSources):
+		h.storeUp(true)
+		return a, &apiError{
+			status: http.StatusConflict, kind: contract.ProblemConflict,
+			title: "The alert gained a source", detail: "Read it again, then close it with the sources you have seen",
+		}
 	case errors.Is(err, pgdb.ErrCommitUnknown):
 		// Có thể đã ghi. Gửi lại an toàn: cùng thao tác thì không đổi gì thêm và không có dòng kiểm toán thứ hai.
 		return a, unavailable(err)
@@ -772,7 +778,8 @@ func (h *Handler) ackAlert(r *http.Request, by Caller) ([]byte, *apiError) {
 	return encode(toJSON(a))
 }
 
-// closeAlert là POST /v1/alerts/{id}/close với thân {"verdict":…,"note":…}.
+// closeAlert là POST /v1/alerts/{id}/close với thân {"verdict":…,"note":…,"sources":[…]}. sources tuỳ chọn: các nguồn
+// người gọi đã thấy; cảnh báo đã thêm nguồn ngoài đó thì 409 (ADR-0047).
 func (h *Handler) closeAlert(r *http.Request, by Caller) ([]byte, *apiError) {
 	id, apiErr := h.alertID(r)
 	if apiErr != nil {
@@ -783,7 +790,7 @@ func (h *Handler) closeAlert(r *http.Request, by Caller) ([]byte, *apiError) {
 		return nil, apiErr
 	}
 	a, apiErr := h.action(r, func(ctx context.Context) (alert.Alert, error) {
-		return h.triage.CloseAlert(ctx, by, id, body.Verdict, body.Note)
+		return h.triage.CloseAlert(ctx, by, id, body.Verdict, body.Note, body.Sources)
 	})
 	if apiErr != nil {
 		return nil, apiErr
@@ -795,6 +802,7 @@ func (h *Handler) closeAlert(r *http.Request, by Caller) ([]byte, *apiError) {
 type closeRequest struct {
 	Verdict alert.Verdict `json:"verdict"`
 	Note    string        `json:"note"`
+	Sources []string      `json:"sources"` // nil khi không gửi: không so nguồn
 }
 
 // parseCloseBody đọc đúng một đối tượng JSON, không trường lạ, không quá maxCloseBody byte. Lỗi giải
@@ -804,7 +812,7 @@ func parseCloseBody(body io.ReadCloser) (closeRequest, *apiError) {
 	dec := json.NewDecoder(http.MaxBytesReader(nil, body, maxCloseBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&out); err != nil {
-		return out, badParameter(`The body must be JSON {"verdict":…,"note":…}, at most 8 KiB`)
+		return out, badParameter(`The body must be JSON {"verdict":…,"note":…,"sources":[…]}, at most 8 KiB`)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return out, badParameter("The body must hold exactly one JSON object, at most 8 KiB")

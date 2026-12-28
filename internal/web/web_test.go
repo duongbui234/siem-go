@@ -109,7 +109,7 @@ func (emptyStore) Acknowledge(context.Context, api.Caller, string) (alert.Alert,
 }
 
 // CloseAlert cài api.Triage.
-func (emptyStore) CloseAlert(context.Context, api.Caller, string, alert.Verdict, string) (alert.Alert, error) {
+func (emptyStore) CloseAlert(context.Context, api.Caller, string, alert.Verdict, string, []string) (alert.Alert, error) {
 	return alert.Alert{}, alert.ErrNotFound
 }
 

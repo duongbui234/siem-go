@@ -56,11 +56,12 @@ type Caller struct {
 }
 
 // Triage nhận và đóng cảnh báo thay cho by, trong phạm vi nguồn của họ. Người gọi đã kiểm quyền. Mỗi thay đổi thật
-// ghi đúng một dòng kiểm toán trong cùng giao dịch; làm lại không đổi gì thì không có dòng. Lỗi: alert.ErrNotFound
-// (cả khi ngoài phạm vi), alert.ErrClosed, pgdb.ErrCommitUnknown, hay lỗi của PostgreSQL.
+// ghi đúng một dòng kiểm toán trong cùng giao dịch; làm lại không đổi gì thì không có dòng. seen của CloseAlert là các
+// nguồn người đóng đã thấy, nil khi họ không nói (ADR-0047). Lỗi: alert.ErrNotFound (cả khi ngoài phạm vi),
+// alert.ErrClosed, alert.ErrNewSources, pgdb.ErrCommitUnknown, hay lỗi của PostgreSQL.
 type Triage interface {
 	Acknowledge(ctx context.Context, by Caller, id string) (alert.Alert, error)
-	CloseAlert(ctx context.Context, by Caller, id string, v alert.Verdict, note string) (alert.Alert, error)
+	CloseAlert(ctx context.Context, by Caller, id string, v alert.Verdict, note string, seen []string) (alert.Alert, error)
 }
 
 var _ Triage = auditedTriage{}
@@ -74,7 +75,7 @@ type auditedTriage struct{ db pgdb.Beginner }
 // Acknowledge cài Triage.
 func (t auditedTriage) Acknowledge(ctx context.Context, by Caller, id string) (a alert.Alert, err error) {
 	err = t.change(ctx, by, ActionAlertAck, id, nil, func(s *alert.Store) (changed bool, err error) {
-		a, changed, err = s.Acknowledge(ctx, by.Scope, id)
+		a, changed, err = s.Acknowledge(ctx, by.Scope, id, by.Actor)
 		return changed, err
 	})
 	return a, err
@@ -82,10 +83,10 @@ func (t auditedTriage) Acknowledge(ctx context.Context, by Caller, id string) (a
 
 // CloseAlert cài Triage. Kiểm toán ghi kết luận, không ghi ghi chú: ghi chú là chữ tự do, có thể mang thứ không
 // được nằm trong một bảng không ai xoá được, và nó đã ở trên cảnh báo.
-func (t auditedTriage) CloseAlert(ctx context.Context, by Caller, id string, v alert.Verdict, note string) (a alert.Alert, err error) {
+func (t auditedTriage) CloseAlert(ctx context.Context, by Caller, id string, v alert.Verdict, note string, seen []string) (a alert.Alert, err error) {
 	detail := map[string]alert.Verdict{"verdict": v}
 	err = t.change(ctx, by, ActionAlertClose, id, detail, func(s *alert.Store) (changed bool, err error) {
-		a, changed, err = s.CloseAlert(ctx, by.Scope, id, v, note)
+		a, changed, err = s.CloseAlert(ctx, by.Scope, id, v, note, seen)
 		return changed, err
 	})
 	return a, err

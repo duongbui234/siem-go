@@ -69,6 +69,7 @@ type detailData struct {
 	ClosedBy                 string // rỗng khi kiểm toán không biết
 	Query, From, To          string // để chép sang chỗ tra cứu; không dựng sẵn lệnh nào
 	CanAck, CanClose         bool
+	SeenSources              []string      // đi theo form đóng: cảnh báo thêm nguồn sau lúc này thì không đóng (ADR-0047)
 	Verdicts                 []verdictName // cho form đóng
 	FormVerdict              alert.Verdict
 	FormNote                 string   // chữ đã gõ, khi form bị từ chối
@@ -144,7 +145,7 @@ func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) d
 		Acknowledged: at(a.AcknowledgedAt), Closed: at(a.ClosedAt), Note: a.Note, ClosedBy: closedBy,
 		Query: a.RuleQuery,
 		From:  from.In(zone).Format(copyLayout), To: to.In(zone).Format(copyLayout),
-		CanAck: triage && a.Status == alert.StatusNew, CanClose: triage, Verdicts: verdictNames,
+		CanAck: triage && a.Status == alert.StatusNew, CanClose: triage, Verdicts: verdictNames, SeenSources: a.SourceIDs,
 	}
 	if who.Allows(auth.EventsSearch) {
 		if _, notes, err := eventsQuery(a, zone); err != nil {
@@ -191,7 +192,7 @@ func (s *Site) alertAck(w http.ResponseWriter, r *http.Request, who auth.Princip
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
 	_, err := s.triage.Acknowledge(ctx, actor(w, r, who), id)
-	s.afterTriage(w, r, who, id, "", err)
+	s.afterTriage(w, r, who, id, attempt{}, err)
 }
 
 // alertClose là POST /alerts/{id}/close.
@@ -213,20 +214,24 @@ func (s *Site) alertClose(w http.ResponseWriter, r *http.Request, who auth.Princ
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	_, err := s.triage.CloseAlert(ctx, actor(w, r, who), id, verdict, note)
-	s.afterTriage(w, r, who, id, note, err)
+	_, err := s.triage.CloseAlert(ctx, actor(w, r, who), id, verdict, note, r.PostForm["sources"])
+	s.afterTriage(w, r, who, id, attempt{verdict: verdict, note: note}, err)
 }
 
-// afterTriage trả lời sau khi nhận hay đóng. Được thì chuyển hướng về trang cảnh báo. Người khác đã đóng trước thì
-// hiện trang đó kèm câu nói ai và là gì, giữ lại ghi chú note để người gõ chép được.
-func (s *Site) afterTriage(w http.ResponseWriter, r *http.Request, who auth.Principal, id, note string, err error) {
+// afterTriage trả lời sau khi nhận hay đóng; sent là những gì form đóng vừa gửi. Được thì chuyển hướng về trang cảnh
+// báo. Người khác đã đóng trước thì hiện trang đó kèm câu nói ai và là gì, giữ lại ghi chú để người gõ chép được. Cảnh
+// báo vừa thêm nguồn thì hiện bản mới, giữ form đã điền: đọc xong bấm lại là đóng đúng thứ vừa đọc.
+func (s *Site) afterTriage(w http.ResponseWriter, r *http.Request, who auth.Principal, id string, sent attempt, err error) {
 	switch {
 	case err == nil:
 		http.Redirect(w, r, "/alerts/"+id, http.StatusSeeOther) //nolint:gosec // G710: id đã khớp alertIDRe
 	case errors.Is(err, alert.ErrNotFound):
 		s.noAlert(w, r, who)
 	case errors.Is(err, alert.ErrClosed):
-		s.showAlert(w, r, who, http.StatusConflict, attempt{conflict: true, lostNote: note})
+		s.showAlert(w, r, who, http.StatusConflict, attempt{conflict: true, lostNote: sent.note})
+	case errors.Is(err, alert.ErrNewSources):
+		sent.notice = "Cảnh báo vừa thêm nguồn, xem lại rồi đóng."
+		s.showAlert(w, r, who, http.StatusConflict, sent)
 	default:
 		s.failed(w, r, err)
 	}

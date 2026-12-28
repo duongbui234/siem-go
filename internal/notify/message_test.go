@@ -65,6 +65,21 @@ func TestCompose_LongEntity(t *testing.T) {
 	}
 }
 
+// TestCompose_Returned: tin "quay về mới" nói ngay ở tiêu đề và đầu thân nguồn nào vừa thêm, ai đã nhận (ADR-0047).
+func TestCompose_Returned(t *testing.T) {
+	t.Parallel()
+	m := compose(uuid.New(), "alert", mustJSON(t, Alert{
+		ID: "ab", Rule: "Dò mật khẩu SSH", Severity: 4, Fields: []string{"src_endpoint.ip"}, Values: []string{"45.9.1.2"},
+		Sources: []string{"bastion", "web"}, Added: []string{"web"}, AcknowledgedBy: "truc-1",
+	}), time.Now(), wireClock)
+	if m.Subject != "[siem-go] Cảnh báo CAO quay về mới: Dò mật khẩu SSH (45.9.1.2)" {
+		t.Errorf("tiêu đề %q", m.Subject)
+	}
+	if want := "Dò mật khẩu SSH\n\nThêm nguồn web, trước đó truc-1 đã nhận.\nMức: CAO\n"; !strings.HasPrefix(m.Body, want) {
+		t.Errorf("thân %q", m.Body)
+	}
+}
+
 // webhookBodies dựng thân webhook của một sự cố, một cảnh báo và một tin gom, đúng như pick làm cho kênh webhook.
 // Mọi giá trị cố định, nên byte ra cũng cố định.
 func webhookBodies(t *testing.T) []string {

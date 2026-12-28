@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,6 +40,10 @@ type Alert struct {
 	First    time.Time `json:"first_at"`
 	Last     time.Time `json:"last_at"`
 	Sources  []string  `json:"sources"`
+	// Added khác rỗng là tin "quay về mới": cảnh báo đã có người nhận vừa thêm các nguồn này (ADR-0047), và
+	// AcknowledgedBy là người đã nhận nó.
+	Added          []string `json:"added_sources,omitempty"`
+	AcknowledgedBy string   `json:"acknowledged_by,omitempty"`
 }
 
 // Hai loại tin, cùng chữ với cột kind của siem.outbox.
@@ -81,11 +86,16 @@ func TellIssues(ctx context.Context, tx pgx.Tx, issues []Issue) error {
 	return tell(ctx, tx, kindIssue, notes)
 }
 
-// TellAlerts như TellIssues, cho cảnh báo của luật.
+// TellAlerts như TellIssues, cho cảnh báo của luật. Mỗi cảnh báo có một tin lúc tạo, và thêm nhiều nhất một tin cho mỗi
+// nguồn làm nó quay về "mới": khoá của tin sau mang tên các nguồn đó, nên báo lại cùng chuyện thì không thêm gì.
 func TellAlerts(ctx context.Context, tx pgx.Tx, alerts []Alert) error {
 	notes := make([]note, len(alerts))
 	for i, a := range alerts {
-		notes[i] = note{Ref: a.ID, Severity: &a.Severity, Payload: a}
+		ref := a.ID
+		if len(a.Added) > 0 {
+			ref += ":src:" + strings.Join(a.Added, ",")
+		}
+		notes[i] = note{Ref: ref, Severity: &a.Severity, Payload: a}
 	}
 	return tell(ctx, tx, kindAlert, notes)
 }

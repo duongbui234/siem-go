@@ -118,8 +118,8 @@ type PostgresState struct {
 	tell    Tell
 }
 
-// Tell đưa tin về các cảnh báo vừa tạo vào hộp thư chờ, trong giao dịch tx đã ghi chúng: cảnh báo và tin của nó cùng có hoặc cùng không (INV-05). Lỗi thì cả lần ghi bị huỷ. Gói này không biết có những kênh nào; app nối notify vào.
-type Tell func(ctx context.Context, tx pgx.Tx, created []alert.Alert) error
+// Tell đưa tin về các cảnh báo vừa tạo hay vừa quay về "mới" vào hộp thư chờ, trong giao dịch tx đã ghi chúng: cảnh báo và tin của nó cùng có hoặc cùng không (INV-05). Cảnh báo quay về nhận ra bằng ReturnedSources. Lỗi thì cả lần ghi bị huỷ. Gói này không biết có những kênh nào; app nối notify vào.
+type Tell func(ctx context.Context, tx pgx.Tx, changed []alert.Alert) error
 
 // NewPostgresState dùng db, đăng nhập bằng siem_app, cho bản cài mã install. tell nil là không ai được báo; chỉ test làm vậy.
 func NewPostgresState(db DB, install uuid.UUID, tell Tell) *PostgresState {
@@ -358,13 +358,14 @@ func (s *PostgresState) Commit(ctx context.Context, l Lease, res Result, next ti
 }
 
 // write ghi dấu đã ghi của tín hiệu cùng số lần ngoại lệ chặn, rồi cảnh báo (thời gian nguội quyết lần khớp nào nhập
-// vào cảnh báo nào), tin về những cảnh báo mới, và khoảng hở của res trong giao dịch tx. Tín hiệu đi trước vì cảnh báo
-// cần biết tín hiệu nào mới để đếm số cửa sổ đã nhập. Chỉ cảnh báo mới có tin: số đếm tăng thêm thì không, vì một đợt dò mật khẩu kéo dài sẽ thành một tin mỗi phút. Lỗi đầu tiên dừng ngay, vì PostgreSQL
-// từ chối mọi câu sau một câu lỗi trong cùng giao dịch.
+// vào cảnh báo nào), tin về những cảnh báo mới hay vừa quay về "mới", và khoảng hở của res trong giao dịch tx. Tín hiệu
+// đi trước vì cảnh báo cần biết tín hiệu nào mới để đếm số cửa sổ đã nhập. Số đếm tăng thêm không có tin, vì một đợt dò
+// mật khẩu kéo dài sẽ thành một tin mỗi phút. Lỗi đầu tiên dừng ngay, vì PostgreSQL từ chối mọi câu sau một câu lỗi
+// trong cùng giao dịch.
 func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res Result) (Written, error) {
 	var w Written
 	alerts := alert.NewStore(tx)
-	var created []string
+	var told []string // cảnh báo cần báo tin
 	fresh, suppressed, err := saveSignals(ctx, tx, res.Signals)
 	if err != nil {
 		return Written{}, err
@@ -379,13 +380,13 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 		if outcome != alert.Unchanged {
 			w.Alerts = append(w.Alerts, Recorded{ID: id, Outcome: outcome})
 		}
-		if outcome == alert.Created {
-			created = append(created, id.String())
+		if outcome == alert.Created || outcome == alert.Returned {
+			told = append(told, id.String())
 		}
 	}
-	if len(created) > 0 && s.tell != nil {
+	if len(told) > 0 && s.tell != nil {
 		// Luật chạy trên mọi nguồn, nên đọc lại cũng vậy. Đọc lại từ bảng thay vì dùng Firing: giá trị ở đó đã được làm sạch và cắt, nên một byte NUL trong tên đăng nhập không làm hộp thư chờ từ chối chính cảnh báo về nó.
-		fresh, err := alerts.ByID(ctx, contract.AllSources(), created)
+		fresh, err := alerts.ByID(ctx, contract.AllSources(), told)
 		if err != nil {
 			return Written{}, err
 		}

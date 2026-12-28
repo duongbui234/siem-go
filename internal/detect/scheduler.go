@@ -690,12 +690,17 @@ func (s *Scheduler) announce(ctx context.Context, log *slog.Logger, rule string,
 		s.cfg.Metrics.signals.WithLabelValues(rule, "true").Add(float64(w.Suppressed))
 	}
 	for _, a := range w.Alerts {
-		if a.Outcome == alert.Updated {
+		switch a.Outcome {
+		case alert.Updated:
 			s.cfg.Metrics.alerts.WithLabelValues(rule, "updated").Inc()
-			continue
+		case alert.Returned:
+			s.cfg.Metrics.alerts.WithLabelValues(rule, "returned").Inc()
+			log.InfoContext(ctx, "alert returned to new", logging.KeyAlertID, a.ID.String())
+		case alert.Created:
+			s.cfg.Metrics.alerts.WithLabelValues(rule, "created").Inc()
+			log.InfoContext(ctx, "alert created", logging.KeyAlertID, a.ID.String())
+		case alert.Unchanged: // Written không mang lần không đổi gì
 		}
-		s.cfg.Metrics.alerts.WithLabelValues(rule, "created").Inc()
-		log.InfoContext(ctx, "alert created", logging.KeyAlertID, a.ID.String())
 	}
 	for _, g := range w.Gaps {
 		s.cfg.Metrics.gaps.WithLabelValues(rule, g.Reason).Inc()

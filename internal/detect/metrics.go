@@ -50,7 +50,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		}, []string{"rule"}),
 		alerts: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_alerts_total",
-			Help: "Alerts created or updated by rule runs.",
+			Help: "Alerts created, updated or returned to new by rule runs.",
 		}, []string{"rule", "outcome"}),
 		gaps: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_detect_gaps_total",

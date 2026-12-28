@@ -30,6 +30,7 @@ type triageCall struct {
 	id      string
 	verdict alert.Verdict
 	note    string
+	seen    []string
 }
 
 // fakeTriage là api.Triage giả: ghi lại mọi lời gọi và trả err đã đặt.
@@ -48,10 +49,10 @@ func (f *fakeTriage) Acknowledge(_ context.Context, by api.Caller, id string) (a
 }
 
 // CloseAlert cài api.Triage.
-func (f *fakeTriage) CloseAlert(_ context.Context, by api.Caller, id string, v alert.Verdict, note string) (alert.Alert, error) {
+func (f *fakeTriage) CloseAlert(_ context.Context, by api.Caller, id string, v alert.Verdict, note string, seen []string) (alert.Alert, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, triageCall{action: "close", by: by, id: id, verdict: v, note: note})
+	f.calls = append(f.calls, triageCall{action: "close", by: by, id: id, verdict: v, note: note, seen: seen})
 	return alert.Alert{}, f.err
 }
 
@@ -388,6 +389,45 @@ func TestWeb_AlreadyClosed(t *testing.T) {
 				t.Errorf("= %d, form %q: %s", w.Code, forms(doc), shown)
 			}
 		})
+	}
+}
+
+// TestWeb_CloseSendsSeenSources: form đóng gửi kèm đúng các nguồn trang vừa hiện. Cảnh báo thêm nguồn giữa lúc đó thì trả
+// 409, nói vì sao, giữ form đã điền, và lần gửi sau mang danh sách mới (ADR-0047).
+func TestWeb_CloseSendsSeenSources(t *testing.T) {
+	t.Parallel()
+	a := bruteForce()
+	a.SourceIDs = []string{"bastion", "web"}
+	f := newDetail(t, a, analyst())
+	sent := func(doc *html.Node) (out []string) {
+		for _, input := range elements(doc, "input") {
+			if attr(input, "name") == "sources" {
+				out = append(out, attr(input, "value"))
+			}
+		}
+		return out
+	}
+	_, doc, _ := page(t, f.h, "/alerts/"+f.id)
+	if got := sent(doc); !slices.Equal(got, a.SourceIDs) {
+		t.Errorf("form mang %q, muốn %q", got, a.SourceIDs)
+	}
+	f.triage.err = alert.ErrNewSources
+	w := serve(f.h, request(t, http.MethodPost, "/alerts/"+f.id+"/close",
+		url.Values{"verdict": {"benign"}, "note": {"chữ đã gõ"}, "sources": {"bastion"}}, signedIn))
+	doc, err := html.Parse(strings.NewReader(w.Body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.triage.calls) != 1 || !slices.Equal(f.triage.calls[0].seen, []string{"bastion"}) {
+		t.Errorf("Triage nhận %+v", f.triage.calls)
+	}
+	areas := elements(doc, "textarea")
+	if w.Code != http.StatusConflict || !strings.Contains(mainText(doc), "Cảnh báo vừa thêm nguồn") ||
+		len(areas) != 1 || areas[0].FirstChild == nil || areas[0].FirstChild.Data != "chữ đã gõ" {
+		t.Errorf("= %d: %s", w.Code, mainText(doc))
+	}
+	if got := sent(doc); !slices.Equal(got, a.SourceIDs) {
+		t.Errorf("trang sau 409 mang %q, muốn %q", got, a.SourceIDs)
 	}
 }
 

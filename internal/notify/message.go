@@ -117,7 +117,8 @@ func issueText(i Issue, clk clock) (subject, body string) {
 		fmt.Sprintf("%s\n\nSự cố %s, %s.\nTừ %s.\n\nXem mọi sự cố đang mở: siemctl issues", text, i.Key, state, clk.full(i.Opened))
 }
 
-// alertText viết một cảnh báo: luật nào, mức nào, ai, bao nhiêu lần, lúc nào, từ nguồn nào. Không có dòng log: thư đi qua máy chủ của người khác và nằm lại ở đó (G2-8).
+// alertText viết một cảnh báo: luật nào, mức nào, ai, bao nhiêu lần, lúc nào, từ nguồn nào. Tin "quay về mới" nói ngay ở
+// đầu nguồn nào vừa thêm và ai đã nhận. Không có dòng log: thư đi qua máy chủ của người khác và nằm lại ở đó (G2-8).
 func alertText(a Alert, clk clock) (subject, body string) {
 	level := "mức " + strconv.Itoa(a.Severity)
 	if a.Severity > 0 && a.Severity < len(severities) {
@@ -125,7 +126,13 @@ func alertText(a Alert, clk clock) (subject, body string) {
 	}
 	var who []string
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n\nMức: %s\n", a.Rule, level)
+	head := "Cảnh báo " + level
+	fmt.Fprintf(&b, "%s\n\n", a.Rule)
+	if len(a.Added) > 0 {
+		head += " quay về mới"
+		fmt.Fprintf(&b, "Thêm nguồn %s, trước đó %s đã nhận.\n", strings.Join(a.Added, ", "), a.AcknowledgedBy)
+	}
+	fmt.Fprintf(&b, "Mức: %s\n", level)
 	for i, f := range a.Fields {
 		v := []rune(oneLine(a.Values[i]))
 		fmt.Fprintf(&b, "%s: %s\n", f, string(v))
@@ -136,7 +143,7 @@ func alertText(a Alert, clk clock) (subject, body string) {
 	}
 	fmt.Fprintf(&b, "Số sự kiện: %d, từ %s tới %s\nNguồn: %s\n\nLuật: %s\nMã cảnh báo: %s",
 		a.Events, clk.full(a.First), clk.full(a.Last), strings.Join(a.Sources, ", "), a.RuleID, a.ID)
-	return fmt.Sprintf("[siem-go] Cảnh báo %s: %s (%s)", level, a.Rule, strings.Join(who, ", ")), b.String()
+	return fmt.Sprintf("[siem-go] %s: %s (%s)", head, a.Rule, strings.Join(who, ", ")), b.String()
 }
 
 // unsafe báo một ký tự điều khiển: xuống dòng, thoát terminal, hay ký tự vô hình đổi chiều chữ (T-04).

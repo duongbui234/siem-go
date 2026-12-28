@@ -22,13 +22,17 @@ func TellIssues(ctx context.Context, tx pgx.Tx, notices []monitor.Notice) error 
 	return notify.TellIssues(ctx, tx, out)
 }
 
-// TellAlerts là detect.Tell trên hộp thư chờ của notify. Tin chỉ có những gì bảng cảnh báo có: không có dòng log nào (G2-8).
-func TellAlerts(ctx context.Context, tx pgx.Tx, created []alert.Alert) error {
-	out := make([]notify.Alert, len(created))
-	for i, a := range created {
+// TellAlerts là detect.Tell trên hộp thư chờ của notify. Tin chỉ có những gì bảng cảnh báo có: không có dòng log nào
+// (G2-8). Cảnh báo mang ReturnedSources là cảnh báo vừa quay về "mới", nên tin của nó khác tin lúc tạo.
+func TellAlerts(ctx context.Context, tx pgx.Tx, changed []alert.Alert) error {
+	out := make([]notify.Alert, len(changed))
+	for i, a := range changed {
 		out[i] = notify.Alert{
 			ID: a.ID, RuleID: a.RuleID, Rule: a.RuleName, Severity: int(a.Severity),
 			Events: a.EventCount, First: a.FirstEventTime, Last: a.LastEventTime, Sources: a.SourceIDs,
+		}
+		if len(a.ReturnedSources) > 0 {
+			out[i].Added, out[i].AcknowledgedBy = a.ReturnedSources, a.AcknowledgedBy
 		}
 		for _, e := range a.Entity {
 			out[i].Fields, out[i].Values = append(out[i].Fields, e.Name), append(out[i].Values, e.Value)

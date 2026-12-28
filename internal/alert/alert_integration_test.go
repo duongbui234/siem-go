@@ -331,21 +331,21 @@ func TestAlert_AcknowledgeAndClose(t *testing.T) {
 	api := triageStore(t, admin)
 	id, _ := record(t, s, firing(12, "bastion"))
 
-	first, changed, err := api.Acknowledge(t.Context(), all, id.String())
+	first, changed, err := api.Acknowledge(t.Context(), all, id.String(), "truc-1")
 	if err != nil || !changed || first.Status != alert.StatusAcknowledged || first.AcknowledgedAt.IsZero() || !first.ClosedAt.IsZero() {
 		t.Fatalf("Acknowledge = %+v, %v", first, err)
 	}
-	again, changed, err := api.Acknowledge(t.Context(), all, id.String())
+	again, changed, err := api.Acknowledge(t.Context(), all, id.String(), "truc-1")
 	if err != nil || changed || !again.AcknowledgedAt.Equal(first.AcknowledgedAt) || !again.UpdatedAt.Equal(first.UpdatedAt) {
 		t.Errorf("nhận lần hai = %s %s, %v; muốn giữ nguyên %s", again.AcknowledgedAt, again.UpdatedAt, err, first.AcknowledgedAt)
 	}
 
-	closed, changed, err := api.CloseAlert(t.Context(), all, id.String(), alert.FalsePositive, "máy quét của mình")
+	closed, changed, err := api.CloseAlert(t.Context(), all, id.String(), alert.FalsePositive, "máy quét của mình", nil)
 	if err != nil || !changed || closed.Status != alert.StatusClosed || closed.Verdict != alert.FalsePositive ||
 		closed.Note != "máy quét của mình" || closed.ClosedAt.IsZero() || !closed.AcknowledgedAt.Equal(first.AcknowledgedAt) {
 		t.Fatalf("CloseAlert = %+v, %v", closed, err)
 	}
-	same, changed, err := api.CloseAlert(t.Context(), all, id.String(), alert.FalsePositive, "máy quét của mình")
+	same, changed, err := api.CloseAlert(t.Context(), all, id.String(), alert.FalsePositive, "máy quét của mình", nil)
 	if err != nil || changed || !same.ClosedAt.Equal(closed.ClosedAt) {
 		t.Errorf("đóng lại y hệt = %+v, %v; muốn cảnh báo cũ, không lỗi", same, err)
 	}
@@ -353,11 +353,11 @@ func TestAlert_AcknowledgeAndClose(t *testing.T) {
 		verdict alert.Verdict
 		note    string
 	}{{alert.TruePositive, "máy quét của mình"}, {alert.FalsePositive, "ghi chú khác"}} {
-		if _, _, err := api.CloseAlert(t.Context(), all, id.String(), tt.verdict, tt.note); !errors.Is(err, alert.ErrClosed) {
+		if _, _, err := api.CloseAlert(t.Context(), all, id.String(), tt.verdict, tt.note, nil); !errors.Is(err, alert.ErrClosed) {
 			t.Errorf("đóng lại khác (%s, %q) = %v, muốn ErrClosed", tt.verdict, tt.note, err)
 		}
 	}
-	if _, _, err := api.Acknowledge(t.Context(), all, id.String()); !errors.Is(err, alert.ErrClosed) {
+	if _, _, err := api.Acknowledge(t.Context(), all, id.String(), "truc-1"); !errors.Is(err, alert.ErrClosed) {
 		t.Errorf("nhận cảnh báo đã đóng = %v, muốn ErrClosed", err)
 	}
 
@@ -373,8 +373,8 @@ func TestAlert_AcknowledgeAndClose(t *testing.T) {
 	missing := strings.Repeat("0", 64)
 	for name, err := range map[string]error{
 		"Get":         second(s.Get(t.Context(), all, missing)),
-		"Acknowledge": third(api.Acknowledge(t.Context(), all, missing)),
-		"CloseAlert":  third(api.CloseAlert(t.Context(), all, missing, alert.Benign, "")),
+		"Acknowledge": third(api.Acknowledge(t.Context(), all, missing, "truc-1")),
+		"CloseAlert":  third(api.CloseAlert(t.Context(), all, missing, alert.Benign, "", nil)),
 	} {
 		if !errors.Is(err, alert.ErrNotFound) {
 			t.Errorf("%s một mã không có = %v, muốn ErrNotFound", name, err)
@@ -405,7 +405,7 @@ func TestAlert_CloseConcurrent(t *testing.T) {
 		errs := make([]error, len(verdicts))
 		var wg sync.WaitGroup
 		for i, v := range verdicts {
-			wg.Go(func() { _, _, errs[i] = api.CloseAlert(t.Context(), all, id.String(), v, "") })
+			wg.Go(func() { _, _, errs[i] = api.CloseAlert(t.Context(), all, id.String(), v, "", nil) })
 		}
 		wg.Wait()
 		got, err := s.Get(t.Context(), all, id.String())
@@ -485,10 +485,10 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 				if !errors.Is(getErr, alert.ErrNotFound) {
 					t.Errorf("Get %s ngoài phạm vi = %v, muốn ErrNotFound", id[:8], getErr)
 				}
-				if _, _, err := api.Acknowledge(t.Context(), scope, id); !errors.Is(err, alert.ErrNotFound) {
+				if _, _, err := api.Acknowledge(t.Context(), scope, id, "truc-1"); !errors.Is(err, alert.ErrNotFound) {
 					t.Errorf("Acknowledge %s ngoài phạm vi = %v, muốn ErrNotFound", id[:8], err)
 				}
-				if _, _, err := api.CloseAlert(t.Context(), scope, id, alert.Benign, ""); !errors.Is(err, alert.ErrNotFound) {
+				if _, _, err := api.CloseAlert(t.Context(), scope, id, alert.Benign, "", nil); !errors.Is(err, alert.ErrNotFound) {
 					t.Errorf("CloseAlert %s ngoài phạm vi = %v, muốn ErrNotFound", id[:8], err)
 				}
 				got, err := s.Get(t.Context(), all, id)
@@ -522,11 +522,11 @@ func TestAlerts_Counts(t *testing.T) {
 	}
 	// Ba mới, hai đã nhận, một đã đóng.
 	for _, id := range recorded[3:5] {
-		if _, _, err := api.Acknowledge(t.Context(), all, id); err != nil {
+		if _, _, err := api.Acknowledge(t.Context(), all, id, "truc-1"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := api.CloseAlert(t.Context(), all, recorded[5], alert.Benign, ""); err != nil {
+	if _, _, err := api.CloseAlert(t.Context(), all, recorded[5], alert.Benign, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	for name, tt := range map[string]struct {
@@ -587,6 +587,10 @@ func TestRoles_AppCannotCloseAlert_T05(t *testing.T) {
 		{"UPDATE siem.alerts SET verdict = 'benign' WHERE alert_id = $1", denied},
 		{"UPDATE siem.alerts SET note = 'x' WHERE alert_id = $1", denied},
 		{"UPDATE siem.alerts SET closed_at = now() WHERE alert_id = $1", denied},
+		// jobs ghi được dấu "quay về mới", không giả được việc ai đã nhận hay người đóng đã thấy gì (ADR-0047).
+		{"UPDATE siem.alerts SET returned_at = now(), returned_sources = '{web}' WHERE alert_id = $1", ""},
+		{"UPDATE siem.alerts SET closed_sources = '{web}' WHERE alert_id = $1", denied},
+		{"UPDATE siem.alerts SET acknowledged_by = 'truc-1' WHERE alert_id = $1", denied},
 	} {
 		if got := run(app, tt.sql); got != tt.want {
 			t.Errorf("siem_app chạy %q = %q, muốn %q", tt.sql, got, tt.want)

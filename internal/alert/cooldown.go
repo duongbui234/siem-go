@@ -24,6 +24,22 @@ type Candidate struct {
 	WindowEnd      time.Time
 	QuietUntil     time.Time // chốt lúc tạo, không bao giờ dài thêm
 	LastEventTime  time.Time
+	Sources        []string
+	// ClosedAt zero là chưa đóng; khi đã đóng, Verdict là kết luận và ClosedSources là các nguồn cảnh báo có lúc đóng.
+	ClosedAt      time.Time
+	Verdict       Verdict
+	ClosedSources []string
+}
+
+// releases báo c, đã đóng, không còn được nhận f mà f phải thành cảnh báo mới (ADR-0047 quy tắc 1 và 3). Chỉ cửa sổ
+// bắt đầu từ lúc đóng trở đi mới bị xét: cửa sổ bắt đầu trước đó phần lớn là chuyện người đóng đã xem, nên luôn nhập.
+// Đóng "đúng là tấn công" thì hết nguội; đóng "báo nhầm" hay "vô hại" thì chỉ im với những nguồn đã có lúc đóng.
+func (c Candidate) releases(f Firing) bool {
+	if c.ClosedAt.IsZero() || f.WindowStart.Before(c.ClosedAt) {
+		return false
+	}
+	return c.Verdict == TruePositive ||
+		slices.ContainsFunc(f.SourceIDs, func(s string) bool { return !slices.Contains(c.ClosedSources, s) })
 }
 
 // Span là quãng phải đếm lại của một cảnh báo phủ hơn một cửa sổ: cộng số của các cửa sổ thì đếm trùng khi chúng gối
@@ -33,6 +49,10 @@ type Span struct {
 	Entity   []ids.EntityField
 	From, To time.Time // [From, To)
 	Firings  []int     // chỉ số của những lần khớp cùng vào cảnh báo này
+	// Only khác nil là chỉ đếm sự kiện của các nguồn này. Đặt cho cảnh báo đã đóng: sự kiện của nguồn khác trong quãng
+	// đó thuộc về cảnh báo mới đã thay nó (ADR-0047 quy tắc 3), đếm vào đây là giấu cảnh báo cũ khỏi người chỉ xem nguồn
+	// cũ và đếm hai lần.
+	Only []string
 }
 
 // SortByWindow sắp firings theo đầu cửa sổ tăng dần, cùng đầu thì theo giá trị thực thể. Record và Spans phải thấy cùng
@@ -61,7 +81,7 @@ func NewCandidate(id string, f Firing) Candidate {
 	return Candidate{
 		ID: id, Hash: ids.EntityHash(f.Entity), Fields: fields, Values: values,
 		WindowStart: f.WindowStart, WindowEnd: f.WindowEnd, QuietUntil: f.WindowEnd.Add(f.cooldown()),
-		LastEventTime: f.LastEventTime,
+		LastEventTime: f.LastEventTime, Sources: f.SourceIDs,
 	}
 }
 
@@ -69,8 +89,9 @@ func NewCandidate(id string, f Firing) Candidate {
 // riêng cửa sổ của f sẽ mang; candidates là cảnh báo của cùng luật, xếp theo (đầu cửa sổ, mã).
 //
 // Mã của chính cửa sổ thắng trước, để chạy lại một cửa sổ luôn về đúng cảnh báo cũ (INV-05). Sau đó là cảnh báo sớm nhất
-// cùng thực thể mà [đầu cảnh báo, hết nguội) giao với [đầu f, cuối f + nguội). Phải nhìn cả hai phía: log tới muộn mở ra
-// một cửa sổ sớm hơn cảnh báo đã có, và một đợt tấn công không được thành hai.
+// cùng thực thể mà [đầu cảnh báo, hết nguội) giao với [đầu f, cuối f + nguội) và chưa bị người đóng nó nhả ra
+// (releases). Phải nhìn cả hai phía: log tới muộn mở ra một cửa sổ sớm hơn cảnh báo đã có, và một đợt tấn công không
+// được thành hai.
 func Decide(f Firing, own string, candidates []Candidate) int {
 	if i := slices.IndexFunc(candidates, func(c Candidate) bool { return c.ID == own }); i >= 0 {
 		return i
@@ -83,7 +104,7 @@ func Decide(f Firing, own string, candidates []Candidate) int {
 		if c.Hash == [32]byte{} {
 			same = slices.Equal(c.Fields, fields) && slices.Equal(c.Values, values)
 		}
-		return same && c.WindowStart.Before(until) && c.QuietUntil.After(f.WindowStart)
+		return same && c.WindowStart.Before(until) && c.QuietUntil.After(f.WindowStart) && !c.releases(f)
 	})
 }
 
@@ -119,6 +140,16 @@ func Spans(install uuid.UUID, firings []Firing, candidates []Candidate) []Span {
 		}
 		if f.WindowEnd.After(s.To) {
 			s.To = f.WindowEnd
+		}
+	}
+	for _, c := range all {
+		if i, ok := at[c.ID]; ok && !c.ClosedAt.IsZero() {
+			only := slices.Clone(c.Sources)
+			for _, j := range spans[i].Firings {
+				only = append(only, firings[j].SourceIDs...)
+			}
+			slices.Sort(only)
+			spans[i].Only = slices.Compact(only)
 		}
 	}
 	return slices.DeleteFunc(spans, func(s Span) bool {

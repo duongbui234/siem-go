@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/alert"
@@ -123,8 +124,8 @@ func (w windowEvaluator) Evaluate(ctx context.Context, r Rule, mark, now time.Ti
 }
 
 // Recount cài Evaluator: chạy câu của luật bỏ "where" trên từng quãng, rồi lấy dòng của đúng thực thể. Cùng bộ lọc,
-// cùng cách gom và cùng đường đọc với lần tính cửa sổ, nên số đếm là số event_id khác nhau (INV-11). Các quãng trùng nhau
-// (nhiều cảnh báo sinh cùng một cửa sổ) chỉ hỏi kho một lần.
+// cùng cách gom và cùng đường đọc với lần tính cửa sổ, nên số đếm là số event_id khác nhau (INV-11). Span.Only giới hạn
+// nguồn được đếm. Các quãng trùng nhau cả khoảng lẫn nguồn (nhiều cảnh báo sinh cùng một cửa sổ) chỉ hỏi kho một lần.
 //
 // Quãng quá trần số dòng, hay thực thể bị trần nhóm bỏ ra, để nil. Lỗi khác của kho làm cả lần chạy hỏng như ở Evaluate.
 func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span) ([]*alert.Recount, error) {
@@ -133,11 +134,14 @@ func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span
 	store := query.Store{Scanner: w.events, Aggregator: w.events}
 	limits := query.DefaultLimits()
 	limits.LargestGroups = true
-	type interval struct{ from, to int64 }
+	type interval struct {
+		from, to int64
+		only     string // các nguồn của Span.Only nối bằng dấu phẩy, thứ không có trong mã nguồn; rỗng là mọi nguồn
+	}
 	same := map[interval][]int{}
 	var order []interval
 	for i, s := range spans {
-		k := interval{s.From.UnixNano(), s.To.UnixNano()}
+		k := interval{s.From.UnixNano(), s.To.UnixNano(), strings.Join(s.Only, ",")}
 		if _, ok := same[k]; !ok {
 			order = append(order, k)
 		}
@@ -146,8 +150,11 @@ func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span
 	out := make([]*alert.Recount, len(spans))
 	for _, k := range order {
 		first := spans[same[k][0]]
-		t, err := query.Run(ctx, store, &plan, query.TimeRange{From: first.From, To: first.To},
-			query.AllSources(query.FindingsSource), limits)
+		sources := query.AllSources(query.FindingsSource)
+		if first.Only != nil {
+			sources = query.OnlySources(first.Only)
+		}
+		t, err := query.Run(ctx, store, &plan, query.TimeRange{From: first.From, To: first.To}, sources, limits)
 		if limit, ok := errors.AsType[*query.LimitError](err); ok && limit.Limit == query.LimitRows {
 			continue
 		}
@@ -168,7 +175,7 @@ func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span
 			if row, ok := rows[key]; ok {
 				e := t.Evidence[row]
 				out[i] = &alert.Recount{
-					AlertID: spans[i].AlertID, Sources: e.Sources,
+					AlertID: spans[i].AlertID, Sources: e.Sources, Closed: spans[i].Only != nil,
 					Events: int64(e.Events), //nolint:gosec // G115: số sự kiện của một quãng
 				}
 			}

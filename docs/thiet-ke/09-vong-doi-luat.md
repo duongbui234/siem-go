@@ -263,7 +263,7 @@ Câu này rộng hơn cần thiết; `alert.Decide` (hàm thuần, `internal/ale
 **Quyết định** (`Decide`), dùng chung cho `jobs` và thử trên dữ liệu cũ:
 
 1. Có ứng viên mang đúng mã của W: gộp vào nó.
-2. Không thì lấy ứng viên sớm nhất cùng thực thể mà `[đầu, quiet_until)` giao `[W.start, W.end + cooldown)`. Từ ticket 33: **bỏ qua** cái đã đóng mà W bắt đầu từ lúc đóng trở đi và (kết luận là đúng là tấn công, hoặc W có nguồn ngoài `coalesce(closed_sources, source_ids)`).
+2. Không thì lấy ứng viên sớm nhất cùng thực thể mà `[đầu, quiet_until)` giao `[W.start, W.end + cooldown)`. **Bỏ qua** cái đã đóng mà W bắt đầu từ lúc đóng trở đi và (kết luận là đúng là tấn công, hoặc W có nguồn ngoài `coalesce(closed_sources, source_ids)`). Dòng đóng trước đợt này không có `closed_sources`, nên danh sách đang có được hiểu là danh sách lúc đóng.
 3. Không còn ai: tạo cảnh báo mới, `quiet_until = W.end + cooldown`.
 
 `jobs` sắp lần khớp theo đầu cửa sổ rồi quyết **hai lần**. Lần đầu trước giao dịch (`alert.Spans`, đọc không khoá, diễn cả những cảnh báo mà chính lần chạy này sẽ tạo) để biết cảnh báo nào sẽ phủ hơn một cửa sổ và quãng phải đếm. Lần hai trong giao dịch, từng lần khớp một, trên hàng đã khoá (`Store.Record`).
@@ -272,11 +272,13 @@ Câu này rộng hơn cần thiết; `alert.Decide` (hàm thuần, `internal/ale
 
 **Số đếm lại** là số `event_id` khác nhau của thực thể đó khớp bộ lọc của luật trong `[đầu sớm nhất, max(last_event_time + 1ms, cuối muộn nhất))`: chạy câu của luật bỏ `where` trên quãng đó (`Evaluator.Recount`), mỗi quãng khác nhau một câu. Không cộng các cửa sổ, vì cửa sổ gối nhau đếm trùng (INV-11). Nguồn của những sự kiện đếm được cũng vào `source_ids`: số trên cảnh báo không được gồm sự kiện của một nguồn mà cảnh báo không khai. Số chỉ được dùng khi lần ghi rốt cuộc vào đúng cảnh báo đã đo. Kho không đếm nổi (đường Go quá trần dòng, hay thực thể bị trần nhóm bỏ) thì giữ số cũ và lần chạy mang `last_error = limit`.
 
+**Cảnh báo đã đóng chỉ được đếm lại trên nguồn của nó** và của những lần khớp nhập vào nó (`Span.Only`). Quãng của cảnh báo cũ trùm cả quãng của cảnh báo mới đã thay nó: đếm mọi nguồn thì sự kiện web chảy ngược vào cảnh báo "báo nhầm" của bastion, nó biến khỏi màn hình người chỉ xem bastion, và một lần đóng đã làm im thứ người đóng chưa thấy. `Recount.Closed` ghi số đó đo theo kiểu nào; cảnh báo đổi giữa hai lượt đọc thì số bị bỏ.
+
 `quiet_until` chốt lúc tạo: đổi `cooldown` của luật không đổi cảnh báo đã có, và `siem_app` không sửa được cột đó.
 
-**Đã nhận mà thêm nguồn** (ADR-0047 quy tắc 2): `status = 'new'`, `acknowledged_at = NULL`, `returned_at = now()`, `returned_sources`; một tin với `ref_id = <mã>:src:<nguồn mới, xếp tên>` nên mỗi nguồn tối đa một tin. `api` ghi thêm `acknowledged_by` khi nhận; trang hiện "thêm nguồn web, trước đó truc-1 đã nhận".
+**Đã nhận mà thêm nguồn** (ADR-0047 quy tắc 2), trong chính câu upsert thêm nguồn: `status = 'new'`, `acknowledged_at = NULL`, `returned_at = now()`, `returned_sources`; `Record` trả `Returned`. Một tin với `ref_id = <mã>:src:<nguồn mới, xếp tên>` nên mỗi nguồn tối đa một tin; payload thêm `added_sources`, `acknowledged_by` (chỉ tin này có). `api` ghi `acknowledged_by` khi nhận. Câu `reason`, khi trạng thái còn "mới", nói "Thêm nguồn web, trước đó truc-1 đã nhận": trang và REST cùng hiện mà JSON không thêm trường. Câu nhận thua vì người khác đã nhận, rồi đọc lại thấy `new` (vừa bị đưa về), thì nhận lại chứ không trả "không gì đổi".
 
-**Đóng** ghi `closed_sources = source_ids` ngay trong câu đóng của `alert.Store`, nên mọi đường đóng đều ghi. Trang web gửi kèm danh sách nguồn người đóng đã thấy, REST nhận trường `sources` tuỳ chọn; câu đóng thêm `AND source_ids <@ $đã_thấy`, không trúng là 409 "cảnh báo vừa thêm nguồn".
+**Đóng** ghi `closed_sources = source_ids` ngay trong câu đóng của `alert.Store`, nên mọi đường đóng đều ghi. Trang web gửi kèm danh sách nguồn người đóng đã thấy, REST nhận trường `sources` tuỳ chọn; câu đóng thêm `AND source_ids <@ $đã_thấy`, không trúng là 409 "cảnh báo vừa thêm nguồn". `jobs` khoá dòng ứng viên `FOR UPDATE`, nên đóng và thêm nguồn cùng lúc thì một bên chờ rồi xét lại trên dòng mới. REST không gửi `sources` thì không có phép so đó: người viết script tự chịu.
 
 **Nút Xem sự kiện** lấy khoảng từ `min(window_start, first_event_time)` tới `max(window_end, last_event_time)` làm tròn lên: cảnh báo đã gộp mà chỉ tra cửa sổ tạo ra nó thì ra ít hơn số trên trang.
 
@@ -505,7 +507,7 @@ Một lần chạy `do-mat-khau` ở 1.000 sự kiện mỗi giây khoảng 1 gi
 
 ## 7. Quan sát
 
-Thêm vào số đo của `detect`: `siem_rule_signals_total{rule,suppressed}`, `siem_rule_matches_dropped_total{rule}`, `siem_alerts_returned_total`; `siem_search_backtests_total{state}`. Log như LLD 04: không giá trị thực thể, không điều kiện ngoại lệ, không token, không mật khẩu.
+Thêm vào số đo của `detect`: `siem_rule_signals_total{rule,suppressed}`, `siem_rule_matches_dropped_total{rule}`, `siem_alerts_total{rule,outcome="returned"}` cho cảnh báo quay về "mới"; `siem_search_backtests_total{state}`. Log như LLD 04: không giá trị thực thể, không điều kiện ngoại lệ, không token, không mật khẩu.
 
 ## 8. Chuyển đổi và quay lui
 
@@ -530,6 +532,7 @@ Tên test theo ticket 28 tới 44 và ADR; thêm:
 - `TestRules_OldVersionColumnUntouched`: nâng từ dòng trạng thái của bản cũ thì mốc giữ nguyên; sửa luật trên bản mới không đổi `rule_state.rule_version`. `alert_id` không mang số bản (`TestAlert_CountOnlyGrows_INV05`), nên tính lại cửa sổ cũ ra đúng mã cũ.
 - `TestRuleMode_ResumeAfterDowntime_INV06`: tạm dừng và bật lại khi `jobs` không chạy; vẫn có khoảng hở `paused`, không chạy bù.
 - `TestDecide_Table`: hàm quyết định với mọi trạng thái của ADR-0047, dùng chung cho chạy thật và thử.
+- `TestRule_Cooldown_ClosedKeepsSources`: số đếm lại của cảnh báo đã đóng không kéo sự kiện của nguồn khác vào.
 - `TestSignal_RewriteTakesNewest`: ghi lại khi gấp đôi; câu danh sách và câu gom cùng lấy bản mới.
 - `TestAlert_NarrowCoversMergedWindows`: cảnh báo đã gộp, câu Xem sự kiện ra đủ số.
 - `TestRoles_UnrevokeRefused_T54`: `siem_api` thu hồi được, không khôi phục được.

@@ -37,6 +37,7 @@ type login struct {
 	src, user string
 	arrived   time.Time // ingest_time; zero: bây giờ, do ClickHouse đóng dấu
 	id        uuid.UUID // event_id; zero: một mã mới. Đặt để dựng bản gửi lại của cùng một dòng
+	source    string    // source_id; rỗng là bastion
 }
 
 // insertLogins ghi các lần đăng nhập hỏng vào database db. ingest_time mặc định do ClickHouse đóng
@@ -59,8 +60,12 @@ func insertLogins(t *testing.T, db string, logins ...login) {
 		if !l.arrived.IsZero() {
 			arrived = "'" + l.arrived.UTC().Format("2006-01-02 15:04:05.000") + "'"
 		}
-		rows[i] = fmt.Sprintf("(unhex('%x'), 'bastion', '%s', '%s', %s, now() + INTERVAL 3 DAY, 3002, 2, toIPv6('%s'), '%s')",
-			id[:], at, at, arrived, src, l.user)
+		source := l.source
+		if source == "" {
+			source = "bastion"
+		}
+		rows[i] = fmt.Sprintf("(unhex('%x'), '%s', '%s', '%s', %s, now() + INTERVAL 3 DAY, 3002, 2, toIPv6('%s'), '%s')",
+			id[:], source, at, at, arrived, src, l.user)
 	}
 	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, source_id, time, received_at, ingest_time, expires_at, "+
 		"class_uid, status_id, src_ip, user_name) VALUES "+strings.Join(rows, ", "))

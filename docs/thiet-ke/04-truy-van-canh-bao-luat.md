@@ -383,14 +383,14 @@ kết quả:     tạo            cập nhật        không chạm     thêm ng
 số đếm:      12             31              31             31
 ```
 
-**Trạng thái.** `new` → `acknowledged` → `closed`, hay `new` → `closed`. Đóng rồi không mở lại; số đếm vẫn tăng nếu dữ liệu tới muộn.
+**Trạng thái.** `new` → `acknowledged` → `closed`, hay `new` → `closed`. Đóng rồi không mở lại; số đếm vẫn tăng nếu dữ liệu tới muộn. Từ 3A có một chiều lùi: cảnh báo đã nhận mà thêm nguồn quay về `new` (ADR-0047, [LLD 09](09-vong-doi-luat.md) mục 3.6), nên không chỗ nào được coi trạng thái chỉ đi tới.
 
 ```sql
-UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now(), updated_at = now()
+UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $2, updated_at = now()
 WHERE alert_id = $1 AND status = 'new';
-UPDATE siem.alerts SET status = 'closed', verdict = $2, note = $3, closed_at = now(), updated_at = now()
-WHERE alert_id = $1 AND status <> 'closed';
--- 0 dòng: đọc lại để biết không có, đã đóng y hệt (200), hay đóng khác (409)
+UPDATE siem.alerts SET status = 'closed', verdict = $2, note = $3, closed_at = now(), closed_sources = source_ids, updated_at = now()
+WHERE alert_id = $1 AND status <> 'closed' AND ($4::text[] IS NULL OR source_ids <@ $4);   -- $4: nguồn người đóng đã thấy
+-- 0 dòng: đọc lại để biết không có, đã đóng y hệt (200), đóng khác (409), hay vừa thêm nguồn (409)
 ```
 
 **`reason`** dựng lúc đọc, không lưu:
@@ -412,7 +412,7 @@ Gói mới `internal/api`, chuyển từ `internal/alertcase/api`. Target `api` 
 | `GET /v1/alerts?status=&limit=&cursor=` | `{"alerts":[…],"next_cursor":"…"}`, mới tạo trước; `limit` 1–500, mặc định 50 |
 | `GET /v1/alerts/{id}` | Cảnh báo, thêm `rule_query` và `reason` |
 | `POST /v1/alerts/{id}/ack` | 200 kèm cảnh báo; đã nhận rồi vẫn 200; đã đóng 409 |
-| `POST /v1/alerts/{id}/close` `{"verdict","note"}` | 200; đóng lại y hệt vẫn 200; khác 409 |
+| `POST /v1/alerts/{id}/close` `{"verdict","note","sources"}` | 200; đóng lại y hệt vẫn 200; khác 409. `sources` tuỳ chọn (3A): các nguồn đã thấy; cảnh báo thêm nguồn ngoài đó thì 409 |
 
 ```json
 {"alert_id":"5f0c…","rule_id":"do-mat-khau","rule_version":1,"rule_name":"Dò mật khẩu SSH",
@@ -839,7 +839,7 @@ Trần là hằng trong mã, chưa phải cấu hình.
 | `siem_detect_mark_age_seconds` | `rule` | `now() − covered_until`, mọi bản đều xuất, đọc ở mỗi nhịp |
 | `siem_detect_gaps_total` | `rule`, `reason` | |
 | `siem_detect_rule_disabled` | `rule` | 0 hay 1 |
-| `siem_alerts_total` | `rule`, `outcome` = `created`, `updated` | |
+| `siem_alerts_total` | `rule`, `outcome` = `created`, `updated`, `returned` | `returned`: đã nhận mà thêm nguồn, về "mới" (ADR-0047) |
 | `siem_detect_store_errors_total` | `kind` | Lần chạy hỏng vì kho sự kiện, theo loại lỗi của `chquery` (`authentication_failed`, `access_denied`, `network`…). Chỗ đặt báo động khi sai mật khẩu |
 | `siem_syslog_connections` | | gauge, tính cả kết nối đang bắt tay; thay `siem_ingest_connections` của giai đoạn 0 |
 

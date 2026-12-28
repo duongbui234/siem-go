@@ -3,9 +3,13 @@
 package detect_test
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -86,4 +90,48 @@ func TestRule_ResentUntimedLine_TD30(t *testing.T) {
 	if got := alerts(t, admin); got["10.0.0.8"] != 2 {
 		t.Errorf("số đếm = %v, muốn 2", got)
 	}
+}
+
+// TestRule_Cooldown_ClosedKeepsSources: cảnh báo "báo nhầm" của bastion, rồi địa chỉ đó đánh sang web thành cảnh báo
+// mới. Đợt bastion sau đó vẫn im trên cảnh báo cũ, và số đếm lại của nó không kéo sự kiện hay nguồn web vào: cảnh báo cũ
+// không biến khỏi màn hình người chỉ xem bastion (ADR-0047 quy tắc 3). Giờ đóng đặt tay, ngay sau cửa sổ đầu.
+func TestRule_Cooldown_ClosedKeepsSources(t *testing.T) {
+	t.Parallel()
+	admin, cfg, db := ruleLab(t)
+	cfg.Events = reader(t, chtest.Config(db, "siem_reader"))
+	base := time.Now().Add(-45 * time.Minute).Truncate(5 * time.Minute)
+	logins := func(after time.Duration, source string) []login {
+		at := base.Add(after + time.Minute)
+		return []login{{at: at, src: "10.0.0.7", source: source}, {at: at.Add(time.Second), src: "10.0.0.7", source: source}}
+	}
+	insertLogins(t, db, logins(0, "")...)
+	start(t, cfg, prometheus.NewRegistry())
+	waitAlerts(t, admin, map[string]int64{"10.0.0.7": 2})
+	store := alert.NewStore(admin)
+	list, err := store.List(t.Context(), contract.AllSources(), "", alert.Position{}, 10)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %v, %v", list, err)
+	}
+	old := list[0].ID
+	if _, _, err := store.CloseAlert(t.Context(), contract.AllSources(), old, alert.FalsePositive, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(t.Context(), "UPDATE siem.alerts SET closed_at = $2 WHERE alert_id = $1", old, base.Add(6*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// counts trả "số đếm nguồn" của mọi cảnh báo, cũ trước.
+	counts := func() (out []string) {
+		list, err := store.List(t.Context(), contract.AllSources(), "", alert.Position{}, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range slices.Backward(list) {
+			out = append(out, fmt.Sprintf("%d %s", a.EventCount, strings.Join(a.SourceIDs, ",")))
+		}
+		return out
+	}
+	insertLogins(t, db, logins(10*time.Minute, "web")...)
+	eventually(t, "cảnh báo mới cho web", func() bool { return cmp.Equal(counts(), []string{"2 bastion", "2 web"}) })
+	insertLogins(t, db, logins(20*time.Minute, "")...)
+	eventually(t, "bastion nhập vào cảnh báo cũ", func() bool { return cmp.Equal(counts(), []string{"4 bastion", "2 web"}) })
 }

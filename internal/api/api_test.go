@@ -60,6 +60,7 @@ type action struct {
 	Name, ID string
 	Verdict  alert.Verdict
 	Note     string
+	Seen     []string
 }
 
 // find trả cảnh báo mã id trong f.alerts, hay ErrNotFound.
@@ -101,8 +102,8 @@ func (f *fakeStore) Acknowledge(_ context.Context, by api.Caller, id string) (al
 }
 
 // CloseAlert ghi lời gọi rồi trả actionErr hay cảnh báo, như api.Triage.
-func (f *fakeStore) CloseAlert(_ context.Context, by api.Caller, id string, v alert.Verdict, note string) (alert.Alert, error) {
-	f.actions = append(f.actions, action{Name: "close", ID: id, Verdict: v, Note: note})
+func (f *fakeStore) CloseAlert(_ context.Context, by api.Caller, id string, v alert.Verdict, note string, seen []string) (alert.Alert, error) {
+	f.actions = append(f.actions, action{Name: "close", ID: id, Verdict: v, Note: note, Seen: seen})
 	f.callers = append(f.callers, by)
 	if f.actionErr != nil {
 		return alert.Alert{}, f.actionErr
@@ -538,6 +539,7 @@ func TestAPI_AlertRoutes(t *testing.T) {
 	missing := "/v1/alerts/" + strings.Repeat("a", 64)
 	tests := []struct {
 		name, method, target string
+		body                 string
 		actionErr            error
 		status               int
 		kind, allow          string
@@ -556,6 +558,10 @@ func TestAPI_AlertRoutes(t *testing.T) {
 			name: "nhận cảnh báo đã đóng", method: "POST", target: one + "/ack", actionErr: alert.ErrClosed,
 			status: 409, kind: "conflict", calls: []string{"ack"},
 		},
+		{
+			name: "đóng cảnh báo vừa thêm nguồn", method: "POST", target: one + "/close", actionErr: alert.ErrNewSources,
+			body: `{"verdict":"benign","sources":["bastion"]}`, status: 409, kind: "conflict", calls: []string{"close"},
+		},
 		{name: "đường lạ dưới một cảnh báo", method: "POST", target: one + "/reopen", status: 404, kind: "not-found"},
 		{name: "gạch chéo thừa", method: "GET", target: one + "/", status: 404, kind: "not-found"},
 		{name: "xem bằng POST", method: "POST", target: one, status: 405, kind: "method-not-allowed", allow: "GET, HEAD"},
@@ -567,7 +573,12 @@ func TestAPI_AlertRoutes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := &fakeStore{alerts: goldenAlerts(), actionErr: tt.actionErr}
-			w := get(t, newHandler(t, f), tt.target, func(r *http.Request) { r.Method = tt.method })
+			w := get(t, newHandler(t, f), tt.target, func(r *http.Request) {
+				r.Method = tt.method
+				if tt.body != "" {
+					r.Body, r.ContentLength = io.NopCloser(strings.NewReader(tt.body)), int64(len(tt.body))
+				}
+			})
 			if tt.kind == "" {
 				if w.Code != tt.status {
 					t.Errorf("%s %s = %d %s, muốn %d", tt.method, tt.target, w.Code, w.Body, tt.status)
@@ -616,6 +627,11 @@ func TestAPI_CloseBody(t *testing.T) {
 		{name: "không phải JSON", body: "verdict=benign", status: 400, kind: "invalid-parameter"},
 		{name: "thiếu verdict", body: `{"note":"x"}`, status: 400, kind: "invalid-parameter"},
 		{name: "verdict lạ", body: `{"verdict":"maybe"}`, status: 400, kind: "invalid-parameter"},
+		{
+			name: "kèm nguồn đã thấy", body: `{"verdict":"benign","sources":["bastion","web"]}`, status: 200,
+			want: []action{{Name: "close", ID: alertID, Verdict: alert.Benign, Seen: []string{"bastion", "web"}}},
+		},
+		{name: "nguồn không phải mảng chữ", body: `{"verdict":"benign","sources":"bastion"}`, status: 400, kind: "invalid-parameter"},
 		{name: "trường lạ", body: `{"verdict":"benign","status":"closed"}`, status: 400, kind: "invalid-parameter"},
 		{name: "hai giá trị JSON", body: `{"verdict":"benign"}{"verdict":"benign"}`, status: 400, kind: "invalid-parameter"},
 		{name: "rác sau JSON", body: `{"verdict":"benign"} x`, status: 400, kind: "invalid-parameter"},

@@ -54,6 +54,9 @@
 {{- if .CanClose}}
 <h2>Đóng cảnh báo</h2>
 <form class="close" method="post" action="/alerts/{{.ID}}/close">
+{{- range .SeenSources}}
+<input type="hidden" name="sources" value="{{.}}">
+{{- end}}
 <fieldset>
 <legend>Kết luận</legend>
 {{- range .Verdicts}}
