@@ -541,7 +541,9 @@ func TestLogin_Spray_T50(t *testing.T) {
 }
 
 // TestLogin_SameAnswer_T50: tên lạ, sai mật khẩu và đang phải chờ cho cùng một lỗi; tên lạ và tên thật tốn thời gian
-// như nhau (lệch dưới 20% ở trung vị), nên đồng hồ không cho biết tên nào có thật. Không t.Parallel: đo giờ.
+// như nhau, nên đồng hồ không cho biết tên nào có thật. Đo theo cặp và lấy trung vị của **hiệu** trong từng cặp, ngưỡng
+// 20% thời gian của một lần: so hai trung vị riêng thì trên máy bận, nơi một lần băm mất 120 hay 200 ms tuỳ lúc, hai
+// trung vị rơi vào hai mức khác nhau dù hai nhánh làm việc như nhau. Không t.Parallel: đo giờ.
 func TestLogin_SameAnswer_T50(t *testing.T) {
 	ctx := t.Context()
 	w := newWorld(t)
@@ -573,12 +575,17 @@ func TestLogin_SameAnswer_T50(t *testing.T) {
 		a()
 		b()
 	}
-	slices.Sort(unknown)
+	// Hiệu tính trước khi xếp, lúc chỉ số còn là số thứ tự của cặp.
+	apart := make([]time.Duration, samples)
+	for i := range apart {
+		apart[i] = unknown[i] - wrong[i]
+	}
+	slices.Sort(apart)
 	slices.Sort(wrong)
-	a, b := unknown[samples/2], wrong[samples/2]
-	t.Logf("trung vị: tên lạ %v, sai mật khẩu %v", a, b)
-	if (a - b).Abs() > max(a, b)/5 {
-		t.Errorf("tên lạ %v, tên thật %v: lệch hơn 20%%", a, b)
+	gap, typical := apart[samples/2], wrong[samples/2]
+	t.Logf("trung vị: sai mật khẩu %v, tên lạ hơn sai mật khẩu %v", typical, gap)
+	if gap.Abs() > typical/5 {
+		t.Errorf("tên lạ lệch tên thật %v trên %v: hơn 20%%", gap, typical)
 	}
 
 	// Đang phải chờ: cùng lỗi.

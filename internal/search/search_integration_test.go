@@ -894,13 +894,19 @@ func TestSearch_PostgresLost_SelfCancel(t *testing.T) {
 			case <-time.After(waitLimit):
 				t.Fatal("câu không tới kho")
 			}
+			// Hạn đang ghi trong PostgreSQL, đọc ngay trước lúc mất. Quyền tính từ lần gia hạn cuối, mà lần đó có thể cách
+			// lúc mất hơn một giây trên máy bận, nên so với hạn chứ không so với lúc mất.
+			var until time.Time
+			if err := w.admin.QueryRow(t.Context(), "SELECT lease_until FROM siem.searches WHERE state = 'running'").Scan(&until); err != nil {
+				t.Fatalf("đọc hạn của quyền: %v", err)
+			}
 			lost := time.Now()
 			lose(proxy)
 			select {
 			case at := <-stopped:
-				// Quyền 3 giây tính từ lần gia hạn cuối, tối đa 200 ms trước lúc mất.
-				if after := at.Sub(lost); after < 2*time.Second || after > 6*time.Second {
-					t.Errorf("tự huỷ sau %s, muốn khoảng 3 giây", after)
+				// Bên chạy tính hạn từ lúc gửi lần gia hạn, sớm hơn hạn PostgreSQL ghi đúng bằng độ trễ của lần đó.
+				if at.Before(until.Add(-1500*time.Millisecond)) || at.Sub(lost) > 6*time.Second {
+					t.Errorf("tự huỷ sau %s, sớm hơn hạn %s; muốn đúng lúc quyền 3 giây hết", at.Sub(lost), until.Sub(at))
 				}
 			case <-time.After(15 * time.Second):
 				t.Fatal("PostgreSQL mất 15 giây mà câu vẫn chạy")
