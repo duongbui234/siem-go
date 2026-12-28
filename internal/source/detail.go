@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,7 +16,15 @@ const (
 	ActionUpdate      = "source.update"
 	ActionTokenCreate = "token.create"
 	ActionTokenRevoke = "token.revoke"
+	// ActionAddressAdd, ActionAddressRemove là khai và bỏ khai một dải địa chỉ syslog không mã hoá.
+	ActionAddressAdd    = "address.add"
+	ActionAddressRemove = "address.remove"
 )
+
+// AddressDetail là chi tiết kiểm toán của việc khai hay bỏ khai dải cidr trên cổng ch cho nguồn sourceID.
+func AddressDetail(sourceID string, ch Channel, cidr netip.Prefix) map[string]string {
+	return map[string]string{"source": sourceID, "channel": string(ch), "cidr": cidr.String()}
+}
 
 // CreateDetail là chi tiết kiểm toán của việc tạo nguồn src.
 func CreateDetail(src Source) map[string]any {

@@ -144,8 +144,8 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | Gói          | Việc                                                                                                              | Trạng thái |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ | ------------ |
 | `ids`       | Định danh tất định: `event_id`, khoá cảnh báo, token khối ghi                                           | có          |
-| `ingest`    | Cửa nhận HTTP và syslog, hạn mức, ghi Kafka; đếm lô theo nguồn trong bộ nhớ                                   | có          |
-| `source`    | Nguồn, token, chứng chỉ trong PostgreSQL; đọc cả bảng cho bản chụp; số lô theo ngày; tên việc và chi tiết kiểm toán của nguồn | có          |
+| `ingest`    | Cửa nhận HTTP và syslog (TLS, và TCP thường theo địa chỉ đã khai), hạn mức, ghi Kafka; đếm lô theo nguồn và địa chỉ lạ trong bộ nhớ                                   | có          |
+| `source`    | Nguồn, token, chứng chỉ, địa chỉ syslog đã khai và địa chỉ lạ trong PostgreSQL; đọc cả bảng cho bản chụp; số lô theo ngày; tên việc và chi tiết kiểm toán của nguồn | có          |
 | `snapshot`  | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | có          |
 | `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O; dựng cả tín hiệu (Detection Finding)         | có          |
 | `retention` | Quy tắc hạn giữ log: sự kiện hết hạn lúc nào, kho có giữ đúng số ngày đã khai không. Không I/O | có          |
@@ -176,7 +176,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `report` | Báo cáo PDF và CSV theo lịch | mới (06) |
 | `parsergen` | Sinh nháp parser YAML từ dòng chưa hiểu, không cần AI | mới (06) |
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
-| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô của `ingest` | có          |
+| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô và địa chỉ lạ của `ingest` | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
 | `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, trợ giúp test | có          |
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |

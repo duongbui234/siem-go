@@ -39,10 +39,14 @@ type Table struct {
 	StorageClasses map[int]int       `json:"storage_classes"` // lớp thời hạn → số ngày giữ
 	Sources        map[string]Source `json:"sources"`
 	Identities     map[Hash]Identity `json:"identities"` // cả dòng đã thu hồi
+	// Addresses là dải địa chỉ đã khai cho syslog không mã hoá (LLD 10 mục 3.11); tệp bản chụp của bản cũ không có
+	// phần này thì nil.
+	Addresses []Address `json:"addresses,omitempty"`
 }
 
 // Sizes trả cỡ hai phần mà bản chụp canh (rỗng, vượt trần, mất quá nửa). Lớp thời hạn không canh:
-// thiếu lớp 0 thì dùng 90 ngày.
+// thiếu lớp 0 thì dùng 90 ngày. Bảng địa chỉ cũng không canh: phần lớn bản cài không có dải nào, nên rỗng
+// là bình thường, và người vận hành bỏ nhiều dải một lúc là việc thường.
 func (t Table) Sizes() []snapshot.Size {
 	return []snapshot.Size{
 		{Name: "sources", N: len(t.Sources), Max: MaxSources},
@@ -59,9 +63,10 @@ type LoaderDB interface {
 // Loader đọc bảng nguồn cho snapshot.Holder, bằng role của tiến trình (chỉ đọc). Một Holder gọi nó từ
 // một goroutine; không dùng chung giữa nhiều goroutine.
 type Loader struct {
-	db     LoaderDB
-	log    *slog.Logger
-	warned time.Time // lần gần nhất báo múi giờ lạ
+	db  LoaderDB
+	log *slog.Logger
+	// warned, warnedAddresses là lần gần nhất báo múi giờ lạ và báo bảng địa chỉ quá trần.
+	warned, warnedAddresses time.Time
 }
 
 // NewLoader trả Loader trên db. log nhận báo động về dòng sai do sửa tay.
@@ -119,7 +124,11 @@ func (l *Loader) Load(ctx context.Context) (Table, snapshot.Meta, error) {
 			if err := l.readSources(ctx, tx, t.Sources); err != nil {
 				return err
 			}
-			return readIdentities(ctx, tx, t.Identities)
+			if err := readIdentities(ctx, tx, t.Identities); err != nil {
+				return err
+			}
+			t.Addresses, err = l.readAddresses(ctx, tx)
+			return err
 		})
 	if err != nil {
 		return Table{}, snapshot.Meta{}, fmt.Errorf("load sources: %w", err)
@@ -189,6 +198,34 @@ func readIdentities(ctx context.Context, tx pgx.Tx, into map[Hash]Identity) erro
 		return nil
 	})
 	return err
+}
+
+// readAddresses đọc bảng địa chỉ. Bảng này không nằm trong Sizes (rỗng là bình thường), nên trần được giữ ở đây: Store
+// không cho khai quá MaxAddresses, và nếu ai đó chèn tay quá số ấy thì phần dư bị bỏ, có một dòng ERROR mỗi phút,
+// thay vì từ chối cả bản chụp và làm token mới đứng lại. Thứ tự cố định nên mọi tiến trình bỏ cùng một phần.
+func (l *Loader) readAddresses(ctx context.Context, tx pgx.Tx) ([]Address, error) {
+	rows, err := tx.Query(ctx,
+		"SELECT channel, cidr, source_id, created_at FROM siem.source_addresses ORDER BY channel, cidr LIMIT $1",
+		MaxAddresses+1)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, scanAddress)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > MaxAddresses {
+		if time.Since(l.warnedAddresses) >= time.Minute {
+			l.warnedAddresses = time.Now()
+			l.log.ErrorContext(ctx, "siem.source_addresses holds more ranges than the limit, the rest is ignored",
+				logging.KeyCount, MaxAddresses)
+		}
+		out = out[:MaxAddresses]
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // Counts là số dòng của bảng tại lúc xác nhận.

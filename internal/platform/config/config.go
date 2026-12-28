@@ -232,6 +232,10 @@ type Ingest struct {
 	TotalQueueBytes int64 `koanf:"total_queue_bytes"`
 	// GatewayID ghi vào gateway_id của mỗi bản ghi; trống thì dùng tên máy.
 	GatewayID string `koanf:"gateway_id"`
+	// SyslogTCPAddr là host:port của cửa syslog TCP thường, theo địa chỉ đã khai (LLD 10 mục 3.11); trống là tắt, mặc
+	// định. Cửa này không mã hoá và danh tính là địa chỉ gửi, nên bật nó là ngoại lệ có khai của T-21. plan.md mục 7
+	// dùng cổng 5514.
+	SyslogTCPAddr string `koanf:"syslog_tcp_addr"`
 }
 
 // API cấu hình target api. PostgresDSN và install.key bắt buộc khi chạy target này: thiếu thì target báo lỗi ở New,
@@ -449,6 +453,7 @@ var envKeys = map[string]string{
 	"SIEM_INGEST_QUEUE_BYTES":       "ingest.queue_bytes",
 	"SIEM_INGEST_TOTAL_QUEUE_BYTES": "ingest.total_queue_bytes",
 	"SIEM_INGEST_GATEWAY_ID":        "ingest.gateway_id",
+	"SIEM_INGEST_SYSLOG_TCP_ADDR":   "ingest.syslog_tcp_addr",
 
 	"SIEM_API_LISTEN_ADDR":  "api.listen_addr",
 	"SIEM_API_TOKEN":        "api.token",
@@ -635,6 +640,11 @@ func (c Config) validate() error {
 	}
 	if _, _, err := net.SplitHostPort(c.Ingest.SyslogTLSAddr); err != nil {
 		errs = append(errs, fmt.Errorf("ingest.syslog_tls_addr %q: want host:port", c.Ingest.SyslogTLSAddr))
+	}
+	if a := c.Ingest.SyslogTCPAddr; a != "" {
+		if _, _, err := net.SplitHostPort(a); err != nil {
+			errs = append(errs, fmt.Errorf("ingest.syslog_tcp_addr %q: want host:port, or empty to keep the door closed", a))
+		}
 	}
 	// Chứng chỉ và khoá đi cùng nhau, cho cả hai cửa. Khai thiếu một nửa mà bỏ qua im lặng thì người
 	// vận hành tưởng đang có TLS.

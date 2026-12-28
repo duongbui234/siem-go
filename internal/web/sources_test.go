@@ -3,6 +3,7 @@ package web_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -35,6 +36,8 @@ type fakeSources struct {
 	tokens  []string // token đã cấp, theo thứ tự
 	writes  []string // việc ghi đã tới kho
 	unknown bool     // CreateToken đã ghi nhưng báo không rõ
+	senders []api.UndeclaredSender
+	weakErr error // lỗi của WeakSources
 }
 
 // Options cài api.SourceStore.
@@ -138,6 +141,62 @@ func (f *fakeSources) RevokeToken(_ context.Context, _ api.Caller, id, short str
 		}
 	}
 	return api.ErrNoIdentity
+}
+
+// errStore là lỗi của một kho đang hỏng.
+var errStore = errors.New("kho hỏng")
+
+// AddAddress cài api.SourceStore. Chữ "router-7" đóng vai chữ kho không đọc được.
+func (f *fakeSources) AddAddress(_ context.Context, _ api.Caller, id, channel, cidr string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := f.find(id)
+	switch {
+	case i < 0:
+		return api.ErrNoSource
+	case cidr == "router-7":
+		return &api.SourceError{Field: "cidr", Msg: "bad address"}
+	}
+	f.writes = append(f.writes, "address add "+id+" "+channel+" "+cidr)
+	f.records[i].Addresses = append(f.records[i].Addresses, api.SourceAddress{Channel: channel, CIDR: cidr, CreatedAt: time.Now()})
+	return nil
+}
+
+// RemoveAddress cài api.SourceStore.
+func (f *fakeSources) RemoveAddress(_ context.Context, _ api.Caller, id, channel, cidr string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := f.find(id)
+	if i < 0 {
+		return api.ErrNoSource
+	}
+	k := slices.IndexFunc(f.records[i].Addresses, func(a api.SourceAddress) bool { return a.Channel == channel && a.CIDR == cidr })
+	if k < 0 {
+		return api.ErrNoAddress
+	}
+	f.writes = append(f.writes, "address remove "+id+" "+channel+" "+cidr)
+	f.records[i].Addresses = slices.Delete(slices.Clone(f.records[i].Addresses), k, k+1)
+	return nil
+}
+
+// Undeclared cài api.SourceStore.
+func (f *fakeSources) Undeclared(context.Context) ([]api.UndeclaredSender, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.senders), nil
+}
+
+// WeakSources cài api.SourceStore.
+func (f *fakeSources) WeakSources(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, r := range f.records {
+		if len(r.Addresses) > 0 {
+			out = append(out, r.ID)
+		}
+	}
+	return out, f.weakErr
 }
 
 // noSources là bàn làm việc nguồn cho những bài không nói về nguồn.
@@ -329,6 +388,8 @@ func TestWeb_Sources_Permissions(t *testing.T) {
 		"/sources/web-1":        {"parser": {"rfc5424"}, "class": {"0"}},
 		"/sources/web-1/tokens": {"have": {"1"}},
 		"/sources/web-1/tokens/abcdef012345/revoke": {},
+		"/source-addresses":                         {"source": {"web-1"}, "channel": {"syslog_tcp"}, "cidr": {"10.0.0.1"}},
+		"/source-addresses/remove":                  {"source": {"web-1"}, "channel": {"syslog_tcp"}, "cidr": {"10.0.0.1/32"}},
 	}
 	for name, who := range map[string]auth.Principal{
 		"analyst":                     analyst(),
@@ -374,7 +435,8 @@ func TestWeb_Sources_Permissions(t *testing.T) {
 				actions = append(actions, action)
 			}
 			slices.Sort(actions)
-			if diff := cmp.Diff([]string{"source.create", "source.update", "token.create", "token.revoke"}, actions); diff != "" {
+			want := []string{"address.add", "address.remove", "source.create", "source.update", "token.create", "token.revoke"}
+			if diff := cmp.Diff(want, actions); diff != "" {
 				t.Errorf("dòng kiểm toán bị từ chối (-muốn +có):\n%s", diff)
 			}
 		})
@@ -497,7 +559,9 @@ func TestWeb_EvilStrings_T04_Sources(t *testing.T) {
 		build := func(v string) sourceFixture {
 			r := sourceRecord("web-1", 0, time.Minute)
 			r.Parser, r.Timezone, r.Identities[0].ID = v, v, v
-			return newSources(t, admin(), &fakeSources{records: []api.SourceRecord{r}},
+			r.Addresses = []api.SourceAddress{{Channel: v, CIDR: v, CreatedAt: r.CreatedAt}}
+			senders := []api.UndeclaredSender{{Channel: v, Address: v, LastSeen: *r.LastSeen, Dropped: 1}}
+			return newSources(t, admin(), &fakeSources{records: []api.SourceRecord{r}, senders: senders},
 				func(context.Context, time.Duration) (map[string]api.SourceErrorCount, error) {
 					return map[string]api.SourceErrorCount{"web-1": {Events: 2, Broken: 1, Kind: v}}, nil
 				})

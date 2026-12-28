@@ -29,6 +29,9 @@ var eventIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // địa chỉ vài chục KiB thì không ai dùng, và một dòng log 64 KiB sẽ làm trang phình gấp ba.
 const maxFilterLink = 2 << 10
 
+// sourceAuthAddress là giá trị cột source_auth của sự kiện nhận qua syslog không mã hoá (gói sink/row).
+const sourceAuthAddress = "address"
+
 // noQuery là câu nói khi không dựng được câu tìm từ một cảnh báo.
 const noQuery = "Không dựng được câu tìm từ luật của cảnh báo này. Chép câu truy vấn ở mục Tự tra lại để tra."
 
@@ -132,6 +135,7 @@ type eventData struct {
 	Raw      *eventValue  // log gốc; nil khi rỗng
 	Unmapped []eventField
 	BadJSON  string // unmapped_json khi không đọc được thành đối tượng
+	Weak     bool   // nguồn được gán theo địa chỉ gửi (source_auth = address): danh tính yếu
 }
 
 // eventField là một trường cùng các giá trị của nó (trường danh sách có nhiều).
@@ -201,6 +205,7 @@ func eventDetail(rec query.Record, zone *time.Location) eventData {
 		}
 	}
 	for _, c := range rec.Others {
+		d.Weak = d.Weak || c.Name == "source_auth" && c.Value == sourceAuthAddress
 		if c.Value != "" {
 			d.Others = append(d.Others, oneValue(c.Name, eventValue{Text: printable(c.Value)}))
 		}

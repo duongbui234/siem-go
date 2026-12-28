@@ -311,6 +311,10 @@ func constraintError(err error) error {
 		return ErrExists
 	case "source_identities_source_id_fkey":
 		return ErrUnknownSource
+	case "source_addresses_pkey":
+		return ErrExists
+	case "source_addresses_source_id_fkey":
+		return ErrUnknownSource
 	}
 	return err
 }

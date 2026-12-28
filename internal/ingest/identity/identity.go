@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"errors"
+	"net/netip"
 )
 
 // Kind là loại danh tính được hỏi. Zero value không phải loại nào, nên quên gán thì không khớp danh
@@ -21,6 +22,30 @@ const (
 	// KindCert là chứng chỉ client của cửa syslog TLS.
 	KindCert
 )
+
+// Channel là cổng syslog không mã hoá mà một địa chỉ được khai cho: ở đó không có token hay chứng chỉ, danh tính là
+// cặp (cổng, địa chỉ gửi), một danh tính YẾU (ADR-0023). Giá trị zero không phải cổng nào, nên quên gán thì không khớp
+// dải nào.
+type Channel uint8
+
+const (
+	// ChannelSyslogTCP là cổng syslog TCP thường.
+	ChannelSyslogTCP Channel = iota + 1
+	// ChannelSyslogUDP là cổng syslog UDP.
+	ChannelSyslogUDP
+)
+
+// String trả tên cổng như trong bảng địa chỉ và nhãn door của số đo. Giá trị lạ là "unknown".
+func (c Channel) String() string {
+	switch c {
+	case ChannelSyslogTCP:
+		return "syslog_tcp"
+	case ChannelSyslogUDP:
+		return "syslog_udp"
+	default:
+		return "unknown"
+	}
+}
 
 // Verdict là câu trả lời về một danh tính. Người gọi chỉ nhận khi là Known; Unsure nghĩa là "chưa
 // biết, thử lại" (HTTP 503), còn lại là từ chối (HTTP 401). Giá trị zero là Unsure: quên gán thì thành
@@ -59,11 +84,13 @@ func (v Verdict) String() string {
 	}
 }
 
-// Directory là thứ duy nhất cửa nhận biết về nguồn. Lookup trả lời danh tính loại k có mã băm sum:
-// sourceID chỉ có nghĩa khi v là Known. Lookup không được chặn và phải dùng được từ nhiều goroutine:
-// cửa syslog gọi nó ở mỗi bản ghi.
+// Directory là thứ duy nhất cửa nhận biết về nguồn. Lookup trả lời danh tính loại k có mã băm sum;
+// LookupAddr trả lời địa chỉ gửi addr trên cổng c, lấy dải hẹp nhất đã khai chứa nó (bỏ dạng
+// IPv4-mapped), và chỉ trả Known, Unknown hay Unsure. sourceID chỉ có nghĩa khi v là Known. Cả hai
+// không được chặn và phải dùng được từ nhiều goroutine: cửa syslog gọi chúng ở mỗi bản ghi.
 type Directory interface {
 	Lookup(k Kind, sum [32]byte) (sourceID string, v Verdict)
+	LookupAddr(c Channel, addr netip.Addr) (sourceID string, v Verdict)
 }
 
 // TokenPrefix mở đầu mọi token siemctl sinh ra. Cửa HTTP từ chối header không có nó trước khi tra.

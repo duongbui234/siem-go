@@ -3,7 +3,7 @@
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
 // (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl install timezone` khai múi giờ để in giờ cho người (LLD 07
 // mục 3.8). `siemctl source ...` quản nguồn log và chứng chỉ của
-// chúng, `siemctl source health` nói nguồn nào im hay gửi log hỏng (LLD 06 mục 3.6), `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
+// chúng, `siemctl source address` khai địa chỉ của thiết bị chỉ biết syslog không mã hoá (LLD 10 mục 3.11), `siemctl source health` nói nguồn nào im hay gửi log hỏng (LLD 06 mục 3.6), `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
 // chặn khẩn trên máy (mục 3.6). `siemctl query` gọi REST bằng khoá API (LLD 08 mục 3.2).
 // `siemctl rule validate` kiểm tệp luật, không nối tới đâu cả; `rule status` đọc trạng thái chạy
 // (mục 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
@@ -59,6 +59,8 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl source list
        siemctl source health [-config path]
        siemctl source confirm
+       siemctl source address add|remove <name> -channel udp|tcp -cidr <address-or-range>
+       siemctl source address list
        siemctl source cert add <name> -file <pem>
        siemctl source cert list
        siemctl source cert revoke <id>

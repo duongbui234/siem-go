@@ -12,6 +12,9 @@
 {{define "content" -}}
 <p><a href="/search">← Trang tìm kiếm</a></p>
 <p class="summary">{{.Time}}</p>
+{{- if .Weak}}
+<p class="notice"><strong>Danh tính yếu:</strong> nguồn của sự kiện này được nhận ra bằng địa chỉ gửi (syslog không mã hoá), không bằng token hay chứng chỉ. Địa chỉ gửi giả được.</p>
+{{- end}}
 {{- with .Raw}}
 <h2>Log gốc</h2>
 <pre class="copy">{{.Text}}</pre>

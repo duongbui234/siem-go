@@ -42,6 +42,7 @@ var commandKinds = map[string]string{
 	"source create": writes, "source update": writes, "source confirm": writes, "source list": reads, "source health": reads,
 	"source cert add": writes, "source cert revoke": writes, "source cert list": reads,
 	"source cert block": localOnly, "source cert unblock": localOnly,
+	"source address add": writes, "source address remove": writes, "source address list": reads,
 	"token create": writes, "token revoke": writes, "token list": reads, "token block": localOnly, "token unblock": localOnly,
 	"retention set": writes, "retention show": reads,
 	"reconcile run": writes, "reconcile ack": writes, "reconcile status": reads,
@@ -211,6 +212,12 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	b.run(t, "source update", no, nil, 0, succeeds, cmd("source update bastion -tz Asia/Ho_Chi_Minh")) // lần hai không đổi gì
 	b.run(t, "source update", no, nil, 0, fails, cmd("source update khong-co -tz UTC"))
 	b.run(t, "source confirm", no, nil, 0, succeeds, cmd("source confirm"), "source.confirm ")
+	address := cmd("source address add bastion -channel udp -cidr 192.168.1.1")
+	b.run(t, "source address add", no, nil, 0, succeeds, address, "address.add bastion")
+	b.run(t, "source address add", no, nil, 0, fails, address) // đã khai
+	b.run(t, "source address list", no, nil, 0, succeeds, cmd("source address list"))
+	b.run(t, "source address remove", no, nil, 0, succeeds, cmd("source address remove bastion -channel udp -cidr 192.168.1.1"), "address.remove bastion")
+	b.run(t, "source address remove", no, nil, 0, fails, cmd("source address remove bastion -channel udp -cidr 192.168.1.1"))
 	token := strings.TrimSpace(b.run(t, "token create", no, nil, 0, succeeds, cmd("token create bastion"), "token.create *"))
 	short := shortSum([]byte(token))
 	b.run(t, "token revoke", no, nil, 0, succeeds, cmd("token revoke", short), "token.revoke "+short)

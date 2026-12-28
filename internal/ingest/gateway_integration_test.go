@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -54,12 +55,34 @@ type answer struct {
 	verdict identity.Verdict
 }
 
-// directory là identity.Directory của bài, thay cho bản chụp: chứng chỉ và token nào thuộc nguồn
-// nào, và bài đổi được câu trả lời khi kết nối đang mở. Danh tính không khai là Unknown.
+// directory là identity.Directory của bài, thay cho bản chụp: chứng chỉ, token và địa chỉ nào thuộc
+// nguồn nào, và bài đổi được câu trả lời khi kết nối đang mở. Danh tính không khai là Unknown.
 type directory struct {
 	mu      sync.Mutex
 	answers map[[32]byte]answer
 	tokens  map[[32]byte]answer
+	addrs   map[netip.Addr]answer // cổng syslog TCP thường
+}
+
+// setAddr đổi câu trả lời về địa chỉ addr trên cổng syslog TCP thường.
+func (d *directory) setAddr(addr string, a answer) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.addrs == nil {
+		d.addrs = map[netip.Addr]answer{}
+	}
+	d.addrs[netip.MustParseAddr(addr)] = a
+}
+
+// LookupAddr thực hiện identity.Directory: chỉ cổng TCP có địa chỉ khai.
+func (d *directory) LookupAddr(c identity.Channel, addr netip.Addr) (string, identity.Verdict) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	a, ok := d.addrs[addr.Unmap()]
+	if !ok || c != identity.ChannelSyslogTCP {
+		return "", identity.Unknown
+	}
+	return a.source, a.verdict
 }
 
 // addToken cho token thuộc nguồn source.
@@ -110,6 +133,9 @@ type gateway struct {
 	reg  *prometheus.Registry
 	addr string
 	ca   string // CA của chứng chỉ máy chủ, cho client
+	// tcpAddr là địa chỉ cửa syslog TCP thường; rỗng khi không mở. stop yêu cầu gateway tắt.
+	tcpAddr string
+	stop    context.CancelFunc
 	// finished đóng khi Run trả về; runErr đọc được sau đó.
 	finished chan struct{}
 	runErr   error
@@ -143,6 +169,7 @@ type options struct {
 	noClientCA bool   // không khai client_ca: cửa syslog không mở
 	noTLS      bool   // không khai chứng chỉ nào
 	logs       io.Writer
+	syslogTCP  bool // mở cửa syslog TCP thường ở 127.0.0.1:0
 	// syslogLimit hạ trần kết nối của cửa syslog; 0: giữ mặc định.
 	syslogLimit int
 	// reader là nhóm phải đọc xong ingest.raw; rỗng: "normalizer", chưa chốt gì ở topic của bài.
@@ -170,6 +197,9 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	cfg := config.Ingest{
 		HTTPAddr: httpAddr, SyslogTLSAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
 		QueueBytes: o.queueBytes, TotalQueueBytes: o.totalBytes, GatewayID: "gw-test",
+	}
+	if o.syslogTCP {
+		cfg.SyslogTCPAddr = "127.0.0.1:0"
 	}
 	if o.noClientCA || o.noTLS {
 		cfg.ClientCA = ""
@@ -204,7 +234,7 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	ready := make(chan struct{})
 	probe := health.NewChecker(func() { close(ready) }).Probe("ingest")
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &gateway{Gateway: gw, dir: dir, reg: reg, ca: pki.CAFile, finished: make(chan struct{})}
+	g := &gateway{Gateway: gw, dir: dir, reg: reg, ca: pki.CAFile, stop: cancel, finished: make(chan struct{})}
 	go func() {
 		defer close(g.finished)
 		g.runErr = gw.Run(ctx, probe)
@@ -227,6 +257,9 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	}
 	if a := gw.Addr(); a != nil {
 		g.addr = a.String()
+	}
+	if a := gw.TCPAddr(); a != nil {
+		g.tcpAddr = a.String()
 	}
 	return g
 }
@@ -803,6 +836,38 @@ func TestGateway_RejectsCertificates(t *testing.T) {
 // 4.4 vẫn nhận produce acks=all, không giả được Kafka dừng.)
 func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	t.Parallel()
+	// Hai cửa syslog chung một vòng đọc, và cả hai phải ngừng đọc thay vì bỏ.
+	for _, tt := range []struct {
+		name string
+		open func(t *testing.T, gw *gateway, client *testkit.Pair) halfCloser
+	}{
+		{name: "TLS", open: func(t *testing.T, gw *gateway, client *testkit.Pair) halfCloser {
+			conn, err := gw.dial(t, client)
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
+			return conn
+		}},
+		{name: "TCP thường", open: func(t *testing.T, gw *gateway, _ *testkit.Pair) halfCloser {
+			return gw.dialTCP(t, "127.0.0.1")
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			kafkaDownStopsReading(t, tt.open)
+		})
+	}
+}
+
+// halfCloser là phía gửi của một kết nối syslog: ghi, rồi đóng chiều ghi.
+type halfCloser interface {
+	io.Writer
+	CloseWrite() error
+}
+
+// kafkaDownStopsReading là thân của bài trên, với open mở kết nối của một cửa.
+func kafkaDownStopsReading(t *testing.T, open func(*testing.T, *gateway, *testkit.Pair) halfCloser) {
+	t.Helper()
 	const n = 10000
 	const recSize = 4 << 10
 	const queueBytes = 64 << 10
@@ -810,13 +875,11 @@ func TestGateway_KafkaDownStopsReading(t *testing.T) {
 	kafka := testkit.NewDialer(t)
 	pki := testkit.NewPKI(t)
 	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
-	gw := startGateway(t, pki, options{topic: topic, queueBytes: queueBytes, kafka: kafka}, source{"web-01", web})
+	gw := startGateway(t, pki, options{topic: topic, queueBytes: queueBytes, kafka: kafka, syslogTCP: true}, source{"web-01", web})
+	gw.dir.setAddr("127.0.0.1", answer{source: "web-01", verdict: identity.Known})
 	kafka.Cut()
 
-	conn, err := gw.dial(t, &web)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
+	conn := open(t, gw, &web)
 	var written atomic.Int64
 	writeErr := make(chan error, 1)
 	go func() {

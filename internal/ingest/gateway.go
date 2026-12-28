@@ -5,6 +5,8 @@
 //     TLS khi khai chứng chỉ, HTTP thường trên loopback khi không.
 //   - syslog qua TLS có chứng chỉ client (conn.go), chỉ mở khi khai client_ca: không có Ack, sức ép
 //     ngược là ngừng đọc socket.
+//   - syslog TCP thường (plain.go), chỉ mở khi khai syslog_tcp_addr: danh tính là địa chỉ đã khai,
+//     một danh tính yếu; cùng vòng đọc với cửa TLS.
 package ingest
 
 import (
@@ -46,7 +48,8 @@ const (
 	// produceLinger là thời gian producer chờ gom lô. Dài hơn mặc định vì một kết nối gửi liên tục
 	// thì lô to đỡ tốn yêu cầu, còn syslog không có Ack nên nguồn không thấy độ trễ này.
 	produceLinger = 20 * time.Millisecond
-	// maxSyslogConnections là trần số kết nối cùng lúc của cửa syslog, kể cả kết nối đang bắt tay
+	// maxSyslogConnections là trần số kết nối cùng lúc của một cửa syslog (TLS và TCP thường đếm riêng), kể cả kết nối
+	// đang bắt tay
 	// (T-22). Cùng số với cửa HTTP. Nguồn syslog giữ kết nối lâu, nên đây cũng là trần số nguồn gửi
 	// cùng lúc vào một bản ingest; con số chưa đo.
 	maxSyslogConnections = 1024
@@ -63,6 +66,7 @@ type Gateway struct {
 	log       *slog.Logger
 	install   uuid.UUID
 	addr      string // của syslog TLS
+	tcpAddr   string // của syslog TCP thường; rỗng nghĩa là không mở
 	httpAddr  string // của POST /ingest
 	gatewayID string
 	// syslogTLS nil nghĩa là không mở cửa syslog; httpTLS nil nghĩa là cửa HTTP không có TLS.
@@ -78,8 +82,8 @@ type Gateway struct {
 	ready <-chan struct{}
 	pub   *publish.Publisher
 	m     metrics
-	// địa chỉ đang nghe của hai cửa, đặt trong Run
-	bound, boundHTTP atomic.Pointer[net.Addr]
+	// địa chỉ đang nghe của các cửa, đặt trong Run
+	bound, boundTCP, boundHTTP atomic.Pointer[net.Addr]
 }
 
 // ErrNoFill là lỗi tạo target khi thiếu phép đo hàng đợi: lỗi ghép target, không phải cấu hình. Chạy
@@ -138,6 +142,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		log:       log,
 		install:   install,
 		addr:      ic.SyslogTLSAddr,
+		tcpAddr:   ic.SyslogTCPAddr,
 		httpAddr:  ic.HTTPAddr,
 		gatewayID: gatewayID,
 		syslogTLS: syslogTLS,
@@ -219,6 +224,14 @@ func (g *Gateway) Addr() net.Addr {
 	return nil
 }
 
+// TCPAddr trả địa chỉ cửa syslog TCP thường đang nghe; nil khi không mở hay trước khi Run báo sẵn sàng.
+func (g *Gateway) TCPAddr() net.Addr {
+	if a := g.boundTCP.Load(); a != nil {
+		return *a
+	}
+	return nil
+}
+
 // HTTPAddr trả địa chỉ cửa HTTP đang nghe; nil trước khi Run báo sẵn sàng.
 func (g *Gateway) HTTPAddr() net.Addr {
 	if a := g.boundHTTP.Load(); a != nil {
@@ -227,7 +240,7 @@ func (g *Gateway) HTTPAddr() net.Addr {
 	return nil
 }
 
-// Run mở các cửa và phục vụ tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới; cửa syslog ngừng
+// Run mở các cửa và phục vụ tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới; các cửa syslog ngừng
 // đọc mọi kết nối; cửa HTTP trả 503 cho thân đang đọc dở và chờ nốt lô đang chờ Kafka; cuối cùng
 // producer xả hàng đợi, cả thảy trong drainTimeout. Phần nguồn syslog đã gửi mà gateway chưa đọc
 // khỏi socket thì mất (syslog không có Ack) và không được đếm. Phép đo hàng đợi chạy cạnh hai cửa;
@@ -244,6 +257,18 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		g.bound.Store(&addr)
 		syslog = g.syslogListener(l)
 		defer func() { _ = l.Close() }() // đã đóng khi tắt bình thường; đường lỗi bên dưới cần nó
+	}
+	var plain net.Listener // nil: cửa syslog TCP thường không mở
+	if g.tcpAddr != "" {
+		l, err := lc.Listen(ctx, "tcp", g.tcpAddr)
+		if err != nil {
+			return fmt.Errorf("listen syslog tcp %s: %w", g.tcpAddr, err)
+		}
+		addr := l.Addr()
+		g.boundTCP.Store(&addr)
+		// Trần riêng của cửa này, như cửa TLS và cửa HTTP: cửa nọ đầy không lấy chỗ của cửa kia.
+		plain = newLimitListener(l, g.syslogLimit)
+		defer func() { _ = l.Close() }()
 	}
 	hl, err := lc.Listen(ctx, "tcp", g.httpAddr)
 	if err != nil {
@@ -286,10 +311,18 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	if syslog != nil {
 		stopAccept := context.AfterFunc(ctx, func() { _ = syslog.Close() }) // Accept trả lỗi ngay khi tắt
 		defer stopAccept()
-		wg.Go(func() { g.acceptSyslog(ctx, syslog, &wg, fail) })
+		wg.Go(func() { g.acceptSyslog(ctx, syslog, &wg, fail, g.serve) })
 		g.log.InfoContext(ctx, "syslog tls listening", logging.KeyAddr, g.Addr().String())
 	} else {
 		g.log.InfoContext(ctx, "syslog tls not opened: ingest.client_ca is not set")
+	}
+	if plain != nil {
+		stopAccept := context.AfterFunc(ctx, func() { _ = plain.Close() })
+		defer stopAccept()
+		wg.Go(func() { g.acceptSyslog(ctx, plain, &wg, fail, g.servePlain) })
+		// WARN, không phải INFO: bật cửa này là bỏ mã hoá và nhận danh tính yếu, và người vận hành phải thấy (T-21).
+		g.log.WarnContext(ctx, "syslog tcp listening: not encrypted, and the sender is identified only by its declared address "+
+			"(weak identity)", logging.KeyAddr, g.TCPAddr().String())
 	}
 	g.log.InfoContext(ctx, "http ingest listening", logging.KeyAddr, httpAddr.String(), logging.KeyTLS, g.httpTLS != nil)
 
@@ -325,10 +358,12 @@ func (g *Gateway) syslogListener(l net.Listener) net.Listener {
 	return tls.NewListener(newLimitListener(l, g.syslogLimit), g.syslogTLS)
 }
 
-// acceptSyslog nhận kết nối syslog tới khi listener đóng, mỗi kết nối một goroutine trong wg. Người
-// gọi phải đang giữ một chỗ trong wg cho chính vòng này. Vòng nhận dừng vì lý do nào thì cả cổng
-// dừng theo, để tiến trình không chạy tiếp với một cửa đã chết.
-func (g *Gateway) acceptSyslog(ctx context.Context, l net.Listener, wg *sync.WaitGroup, fail context.CancelCauseFunc) {
+// acceptSyslog nhận kết nối của một cửa syslog tới khi listener đóng, mỗi kết nối một goroutine chạy
+// serve trong wg. Người gọi phải đang giữ một chỗ trong wg cho chính vòng này. Vòng nhận dừng vì lý do
+// nào thì cả cổng dừng theo, để tiến trình không chạy tiếp với một cửa đã chết.
+func (g *Gateway) acceptSyslog(ctx context.Context, l net.Listener, wg *sync.WaitGroup, fail context.CancelCauseFunc,
+	serve func(context.Context, net.Conn, context.CancelCauseFunc),
+) {
 	defer fail(nil)
 	for {
 		conn, err := l.Accept()
@@ -336,14 +371,14 @@ func (g *Gateway) acceptSyslog(ctx context.Context, l net.Listener, wg *sync.Wai
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
 			}
-			g.log.WarnContext(ctx, "accept syslog tls connection", logging.KeyError, err)
+			g.log.WarnContext(ctx, "accept syslog connection", logging.KeyAddr, l.Addr().String(), logging.KeyError, err)
 			select {
 			case <-ctx.Done():
 			case <-time.After(acceptBackoff):
 			}
 			continue
 		}
-		wg.Go(func() { g.serve(ctx, conn, fail) })
+		wg.Go(func() { serve(ctx, conn, fail) })
 	}
 }
 

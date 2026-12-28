@@ -109,9 +109,17 @@ func webHandler(t *testing.T, store *fakeAlerts, triage *fakeTriage, history *fa
 	edit ...func(*api.HandlerConfig),
 ) (*api.Handler, *fakeAuth) {
 	t.Helper()
+	return webHandlerSources(t, store, triage, history, who, noSources(), edit...)
+}
+
+// webHandlerSources như webHandler, với bàn làm việc nguồn sources: cho bài mà trang cảnh báo hỏi về nguồn.
+func webHandlerSources(t *testing.T, store *fakeAlerts, triage *fakeTriage, history *fakeHistory, who auth.Principal,
+	sources web.Sources, edit ...func(*api.HandlerConfig),
+) (*api.Handler, *fakeAuth) {
+	t.Helper()
 	f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Sources: noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+		Sources: sources, Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: store, Triage: triage, History: history, Searches: &fakeSearches{}, InstallID: install, Metrics: prometheus.NewRegistry(),

@@ -1,5 +1,7 @@
 # Bài 06. Zero value nghĩa là "không biết", map với khoá là mảng, ghi tệp bằng đổi tên
 
+> **Đã đổi ở ticket 57 (giai đoạn 3A):** vòng đọc tách ra thành `readStream` (`conn.go`); câu `if` hỏi lại chứng chỉ ở mỗi bản ghi nay là closure `recheck` mà `serve` đưa cho nó, nội dung không đổi. `sourceDirectory` có thêm `LookupAddr` cho địa chỉ đã khai ([bài 57](../giai-doan-3a/57-netip-dai-hep-nhat.md)).
+
 ## 1. Ticket này làm gì
 
 Cửa syslog thôi đọc `registry.yaml`: nó tra chứng chỉ trong bản chụp của [bài 04](04-con-tro-nguyen-tu-va-generics.md), ở lúc bắt tay **và ở mỗi bản ghi**. Thu hồi một chứng chỉ thì kết nối đang mở cũng không gửi thêm được. PostgreSQL chết, `revoke` không ghi được, thì `siemctl source cert block <mã> --local` chặn ngay trên máy đó. Hai bộ đọc YAML bị xoá, nợ TD-01 đã trả.

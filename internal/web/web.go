@@ -125,6 +125,13 @@ type Sources interface {
 	// CreateToken cấp token khi nguồn đang có đúng have danh tính; token khác rỗng kèm lỗi là không biết đã ghi chưa.
 	CreateToken(ctx context.Context, by api.Caller, id string, have int) (token, short string, err error)
 	RevokeToken(ctx context.Context, by api.Caller, id, short string) error
+	// AddAddress, RemoveAddress khai và bỏ khai một địa chỉ syslog không mã hoá của nguồn id.
+	AddAddress(ctx context.Context, by api.Caller, id, channel, cidr string) error
+	RemoveAddress(ctx context.Context, by api.Caller, id, channel, cidr string) error
+	// Undeclared trả địa chỉ đang gửi mà chưa được khai; nil khi by không xem mọi nguồn.
+	Undeclared(ctx context.Context, by api.Caller) ([]api.UndeclaredSender, error)
+	// Weak trả những nguồn trong ids mà by xem được và có khai địa chỉ (danh tính yếu).
+	Weak(ctx context.Context, by api.Caller, ids []string) ([]string, error)
 }
 
 // Config là phụ thuộc của Site. Mọi trường bắt buộc.
@@ -268,6 +275,8 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /sources/{id}", Perm: auth.SourcesWrite, Action: api.ActionSourceUpdate, Handler: s.sourceUpdate},
 		{Pattern: "POST /sources/{id}/tokens", Perm: auth.SourcesWrite, Action: api.ActionTokenCreate, Handler: s.sourceToken},
 		{Pattern: "POST /sources/{id}/tokens/{token}/revoke", Perm: auth.SourcesWrite, Action: api.ActionTokenRevoke, Handler: s.sourceRevoke},
+		{Pattern: "POST /source-addresses", Perm: auth.SourcesWrite, Action: api.ActionAddressAdd, Handler: s.sourceAddressAdd},
+		{Pattern: "POST /source-addresses/remove", Perm: auth.SourcesWrite, Action: api.ActionAddressRemove, Handler: s.sourceAddressRemove},
 		{Pattern: "GET /health", Perm: auth.HealthRead, Handler: s.health},
 		{Pattern: "GET /admin", Perm: auth.UsersWrite, Handler: s.admin},
 		{Pattern: "POST /admin/users", Perm: auth.UsersWrite, Action: auth.ActionUserCreate, Handler: s.createUser},

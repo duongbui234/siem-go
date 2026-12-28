@@ -1,5 +1,7 @@
 # Bài 21. Đóng kênh là phát tin: một cổng cho mọi người chờ
 
+> **Đã đổi ở ticket 57 (giai đoạn 3A):** đoạn chờ `g.ready` và vòng đọc của `serve` nay nằm trong `readStream` (`ingest/conn.go`), dùng chung cho hai cửa syslog; `raw` thay cho `tc` ([bài 57](../giai-doan-3a/57-netip-dai-hep-nhat.md)).
+
 ## 1. Ticket này làm gì
 
 Trước đây tiến trình bắt đầu đọc và ghi ngay, không hỏi topic ra sao. Giờ nó kiểm cấu hình mọi topic nó dùng trước. Topic yếu hơn mức cần thì thoát; Kafka chết thì chờ; chưa kiểm xong thì chưa bản ghi nào được đọc hay ghi.

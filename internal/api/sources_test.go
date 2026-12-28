@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -25,6 +26,7 @@ type fakeSourceStore struct {
 	records []api.SourceRecord
 	calls   []string
 	err     error // lỗi của mọi việc ghi
+	unknown []api.UndeclaredSender
 }
 
 // Options cài api.SourceStore.
@@ -59,6 +61,34 @@ func (f *fakeSourceStore) CreateToken(context.Context, api.Caller, string, int) 
 func (f *fakeSourceStore) RevokeToken(_ context.Context, by api.Caller, id, short string) error {
 	f.calls = append(f.calls, "revoke by "+by.Actor+": "+id+" "+short)
 	return f.err
+}
+
+// AddAddress cài api.SourceStore.
+func (f *fakeSourceStore) AddAddress(_ context.Context, by api.Caller, id, channel, cidr string) error {
+	f.calls = append(f.calls, "address add by "+by.Actor+": "+id+" "+channel+" "+cidr)
+	return f.err
+}
+
+// RemoveAddress cài api.SourceStore.
+func (f *fakeSourceStore) RemoveAddress(_ context.Context, by api.Caller, id, channel, cidr string) error {
+	f.calls = append(f.calls, "address remove by "+by.Actor+": "+id+" "+channel+" "+cidr)
+	return f.err
+}
+
+// Undeclared cài api.SourceStore.
+func (f *fakeSourceStore) Undeclared(context.Context) ([]api.UndeclaredSender, error) {
+	return slices.Clone(f.unknown), f.err
+}
+
+// WeakSources cài api.SourceStore: nguồn có ít nhất một địa chỉ trong records.
+func (f *fakeSourceStore) WeakSources(context.Context) ([]string, error) {
+	var out []string
+	for _, r := range f.records {
+		if len(r.Addresses) > 0 {
+			out = append(out, r.ID)
+		}
+	}
+	return out, f.err
 }
 
 // sourcesHandler dựng cổng có kho nguồn f, người gọi là who.
@@ -184,5 +214,95 @@ func TestSources_Revoke(t *testing.T) {
 	}
 	if len(f.calls) != 0 {
 		t.Errorf("kho bị gọi: %v", f.calls)
+	}
+}
+
+// TestSources_WeakIdentity_T35: REST nói nguồn nào có địa chỉ syslog không mã hoá, rằng đó là danh tính yếu và cổng đó
+// không mã hoá. Chỉ người xem mọi nguồn khai, bỏ khai và thấy địa chỉ lạ (chúng chưa thuộc nguồn nào); Weak chỉ trả
+// nguồn trong phạm vi người hỏi.
+func TestSources_WeakIdentity_T35(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	declared := []api.SourceAddress{{Channel: api.ChannelSyslogTCP, CIDR: "10.0.0.1/32", CreatedAt: at}}
+	f := &fakeSourceStore{
+		records: []api.SourceRecord{
+			{ID: "bastion", Addresses: declared},
+			{ID: "web-1", Addresses: declared},
+			{ID: "web-2"},
+		},
+		unknown: []api.UndeclaredSender{{Channel: api.ChannelSyslogUDP, Address: "192.0.2.1", LastSeen: at, Dropped: 3}},
+	}
+	w := ruleRequest(t, sourcesHandler(t, f, builtin("truc-1", auth.RoleAnalyst), &fakeDenials{}), http.MethodGet, "/v1/sources", "")
+	var out struct{ Sources []map[string]any }
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK || len(out.Sources) != 3 {
+		t.Fatalf("GET = %d %s", w.Code, w.Body)
+	}
+	wantAddress := []any{map[string]any{
+		"channel": "syslog_tcp", "cidr": "10.0.0.1/32", "created_at": "2026-12-29T09:00:00Z", "encrypted": false,
+	}}
+	if diff := cmp.Diff(wantAddress, out.Sources[0]["addresses"]); diff != "" || out.Sources[0]["weak_identity"] != true {
+		t.Errorf("nguồn có địa chỉ = %v\n%s", out.Sources[0], diff)
+	}
+	for _, key := range []string{"addresses", "weak_identity"} {
+		if _, has := out.Sources[2][key]; has {
+			t.Errorf("nguồn không khai địa chỉ mà có %q: %v", key, out.Sources[2])
+		}
+	}
+
+	denials := &fakeDenials{}
+	desk := api.NewSourceDesk(f, nil, denials)
+	all := api.Caller{Principal: builtin("qt-1", auth.RoleAdmin)}
+	some := api.Caller{Principal: limited("truc-2", auth.RoleAdmin)}
+	ctx := t.Context()
+	weak, err := desk.Weak(ctx, some, []string{"bastion", "web-1", "web-2"})
+	if err != nil || !slices.Equal(weak, []string{"bastion"}) {
+		t.Errorf("Weak của người chỉ xem bastion = %v, %v", weak, err)
+	}
+	if weak, err = desk.Weak(ctx, all, []string{"web-2", "web-1"}); err != nil || !slices.Equal(weak, []string{"web-1"}) {
+		t.Errorf("Weak = %v, %v", weak, err)
+	}
+	if got, err := desk.Undeclared(ctx, some); err != nil || got != nil {
+		t.Errorf("người bị giới hạn thấy địa chỉ lạ: %v %v", got, err)
+	}
+	if got, err := desk.Undeclared(ctx, all); err != nil || len(got) != 1 || got[0].Address != "192.0.2.1" {
+		t.Errorf("Undeclared = %v, %v", got, err)
+	}
+
+	status := func(err error) int {
+		if refused, ok := errors.AsType[*api.Refused](err); ok {
+			return refused.Status()
+		}
+		return 0
+	}
+	f.calls = nil
+	if err := desk.AddAddress(ctx, some, "bastion", api.ChannelSyslogTCP, "10.0.0.2"); status(err) != http.StatusForbidden {
+		t.Errorf("người bị giới hạn khai được địa chỉ: %v", err)
+	}
+	if err := desk.RemoveAddress(ctx, some, "bastion", api.ChannelSyslogTCP, "10.0.0.1/32"); status(err) != http.StatusForbidden {
+		t.Errorf("người bị giới hạn bỏ khai được địa chỉ: %v", err)
+	}
+	if len(f.calls) != 0 || len(denials.got) != 2 {
+		t.Errorf("lời gọi tới kho = %v, dòng từ chối = %d", f.calls, len(denials.got))
+	}
+	if err := desk.AddAddress(ctx, all, "bastion", api.ChannelSyslogTCP, "10.0.0.2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := desk.RemoveAddress(ctx, all, "bastion", api.ChannelSyslogTCP, "10.0.0.1/32"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"address add by qt-1: bastion syslog_tcp 10.0.0.2",
+		"address remove by qt-1: bastion syslog_tcp 10.0.0.1/32",
+	}
+	if diff := cmp.Diff(want, f.calls); diff != "" {
+		t.Errorf("lời gọi (-muốn +nhận):\n%s", diff)
+	}
+	for stored, wantStatus := range map[error]int{
+		api.ErrAddressExists: http.StatusConflict, api.ErrNoAddress: http.StatusNotFound,
+	} {
+		f.err = stored
+		if err := desk.AddAddress(ctx, all, "bastion", api.ChannelSyslogTCP, "10.0.0.2"); status(err) != wantStatus {
+			t.Errorf("%v: %v, muốn %d", stored, err, wantStatus)
+		}
 	}
 }

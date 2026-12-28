@@ -7,17 +7,21 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/ingest"
+	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -281,5 +285,112 @@ func TestSourceAdmin_Sources(t *testing.T) {
 	flushBatches(ctx, from, source.NewStore(store.db, nil), log)
 	if from.counts["web-1"].Batches != 7 {
 		t.Errorf("ghi hỏng mà số mất: %v", from.counts)
+	}
+}
+
+// fakeSenders là senderSource giả.
+type fakeSenders struct{ senders []ingest.UndeclaredSender }
+
+// TakeUndeclared cài senderSource.
+func (f *fakeSenders) TakeUndeclared() []ingest.UndeclaredSender {
+	out := f.senders
+	f.senders = nil
+	return out
+}
+
+// ReturnUndeclared cài senderSource.
+func (f *fakeSenders) ReturnUndeclared(senders []ingest.UndeclaredSender) { f.senders = senders }
+
+// TestSourceAdmin_Addresses_T35: api khai và bỏ khai địa chỉ bằng siem_api, cùng hàm và dòng kiểm toán như siemctl;
+// app ghi địa chỉ lạ bằng siem_app, ghi hỏng thì trả lại; trang đọc được cả hai.
+func TestSourceAdmin_Addresses_T35(t *testing.T) {
+	t.Parallel()
+	admin, store, conn := sourceWorld(t)
+	ctx, by := t.Context(), api.Caller{Actor: "qt-1"}
+	parser := normalize.ParserNames()[0]
+	for _, id := range []string{"web-1", "web-2"} {
+		if err := store.Create(ctx, by, api.SourceSettings{ID: id, Parser: parser, Timezone: "UTC"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.AddAddress(ctx, by, "web-1", api.ChannelSyslogTCP, "10.1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	var bad *api.SourceError
+	for name, tc := range map[string]struct {
+		id, channel, cidr string
+		want              error
+		field             string // khác rỗng: lỗi là *api.SourceError ở ô này
+	}{
+		"đã khai":      {"web-2", api.ChannelSyslogTCP, "10.1.2.3/32", api.ErrAddressExists, ""},
+		"nguồn lạ":     {"nobody", api.ChannelSyslogTCP, "10.9.9.9", api.ErrNoSource, ""},
+		"địa chỉ hỏng": {"web-1", api.ChannelSyslogTCP, "router", nil, "cidr"},
+		"quá rộng":     {"web-1", api.ChannelSyslogTCP, "0.0.0.0/0", nil, "cidr"},
+		"cổng lạ":      {"web-1", "syslog_tls", "10.9.9.9", nil, "channel"},
+		"nguồn thử":    {source.Smoke, api.ChannelSyslogTCP, "10.9.9.9", nil, "id"},
+	} {
+		err := store.AddAddress(ctx, by, tc.id, tc.channel, tc.cidr)
+		if tc.field != "" {
+			if !errors.As(err, &bad) || bad.Field != tc.field {
+				t.Errorf("%s: %v, muốn lỗi ở ô %s", name, err, tc.field)
+			}
+		} else if !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, muốn %v", name, err, tc.want)
+		}
+	}
+
+	got, err := store.Sources(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || len(got[0].Addresses) != 1 || got[0].Addresses[0].CIDR != "10.1.2.3/32" ||
+		got[0].Addresses[0].Channel != api.ChannelSyslogTCP || got[0].Addresses[0].CreatedAt.IsZero() || got[1].Addresses != nil {
+		t.Errorf("Sources = %+v", got)
+	}
+	if weak, err := store.WeakSources(ctx); err != nil || !slices.Equal(weak, []string{"web-1"}) {
+		t.Errorf("WeakSources = %v, %v", weak, err)
+	}
+
+	seen := time.Now().UTC().Truncate(time.Microsecond)
+	from := &fakeSenders{senders: []ingest.UndeclaredSender{
+		{Channel: identity.ChannelSyslogTCP, Address: netip.MustParseAddr("192.0.2.1"), LastSeen: seen, Dropped: 2},
+	}}
+	log := slog.New(slog.DiscardHandler)
+	flushUndeclared(ctx, from, source.NewStore(store.db, nil), log) // siem_api không ghi được
+	if len(from.senders) != 1 {
+		t.Fatalf("ghi hỏng mà địa chỉ mất: %v", from.senders)
+	}
+	flushUndeclared(ctx, from, source.NewStore(sourcePool(t, admin, "siem_app"), nil), log)
+	if from.senders != nil {
+		t.Errorf("ghi được mà địa chỉ vẫn bị trả lại: %v", from.senders)
+	}
+	unknown, err := store.Undeclared(ctx)
+	want := []api.UndeclaredSender{{Channel: api.ChannelSyslogTCP, Address: "192.0.2.1", LastSeen: seen, Dropped: 2}}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(want, unknown, cmpopts.EquateApproxTime(0)); diff != "" {
+		t.Errorf("Undeclared (-muốn +nhận):\n%s", diff)
+	}
+
+	if err := store.RemoveAddress(ctx, by, "web-2", api.ChannelSyslogTCP, "10.1.2.3/32"); !errors.Is(err, api.ErrNoAddress) {
+		t.Errorf("bỏ khai của nguồn khác: %v", err)
+	}
+	if err := store.RemoveAddress(ctx, by, "web-1", api.ChannelSyslogTCP, "10.1.2.3/32"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := conn.Query(ctx, `SELECT actor || ' ' || action || ' ' || object FROM siem.audit_log
+		WHERE action LIKE 'address.%' ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if diff := cmp.Diff([]string{"qt-1 address.add web-1", "qt-1 address.remove web-1"}, logged); err != nil || diff != "" {
+		t.Errorf("kiểm toán: %v\n%s", err, diff)
+	}
+	// Tên việc và cổng của api khớp của kho.
+	if api.ActionAddressAdd != source.ActionAddressAdd || api.ActionAddressRemove != source.ActionAddressRemove ||
+		api.ChannelSyslogTCP != string(source.ChannelSyslogTCP) || api.ChannelSyslogUDP != string(source.ChannelSyslogUDP) {
+		t.Error("tên việc hay cổng của api lệch với source")
 	}
 }

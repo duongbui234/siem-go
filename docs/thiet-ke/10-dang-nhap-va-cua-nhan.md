@@ -341,11 +341,13 @@ Phía ta lỗi thì luôn là 503: bên gửi giữ lại thay vì bỏ (ca nano
 
 **Danh tính** là (cổng nghe, dải địa chỉ đã khai), `source_auth = address` (ADR-0023). `siem.source_addresses` đi vào cùng bản chụp nguồn (`Table.Addresses`), nên đổi có hiệu lực không cần khởi động lại và PostgreSQL chết vẫn nhận (INV-15). Đổi bảng này tăng phiên bản `sources`. Bảng địa chỉ **không** vào `Sizes`: bản chụp rỗng phần đó là bình thường. `identity.Directory` thêm `LookupAddr(channel, netip.Addr)`: bỏ dạng IPv4-mapped rồi lấy dải **hẹp nhất** chứa địa chỉ. Địa chỉ đã khai thì nhận kể cả khi bản chụp cũ.
 
-Dải rộng nhất cho khai: `/8` (IPv4), `/32` (IPv6). Khai rộng hơn là mở cửa cho cả mạng.
+Dải rộng nhất cho khai: `/8` (IPv4), `/32` (IPv6). Khai rộng hơn là mở cửa cho cả mạng. Địa chỉ còn bit ngoài mặt nạ (`10.1.2.3/8`) bị từ chối kèm gợi ý, không tự cắt. Bảng quá 1.024 dải (ghi thẳng bằng SQL) thì bộ nạp lấy 1.024 dòng đầu và ghi ERROR.
 
-**Địa chỉ lạ:** bỏ, đếm, nhớ tối đa 100 (cũ nhất ra), ghi `siem.undeclared_senders` mỗi phút; trang nguồn hiện "… đang gửi mà chưa được khai" kèm nút khai (T-35).
+**Quản lý:** `siemctl source address add|remove <nguồn> -channel udp|tcp -cidr <địa-chỉ|dải>` và `siemctl source address list`; trên web là phần "Địa chỉ syslog không mã hoá" của trang nguồn (`POST /source-addresses`, `POST /source-addresses/remove`, quyền `sources.write` và phạm vi mọi nguồn). Kiểm toán ghi `address.add`, `address.remove`. `GET /v1/sources` thêm trường `addresses[]` (`channel`, `cidr`, `created_at`, `encrypted: false`) và `weak_identity`; thêm trường JSON nên không phá hợp đồng. Khai cổng `udp` trước ticket 58 được nhận nhưng chưa có tác dụng.
 
-**TCP:** dùng lại bộ tách khung của syslog TLS (đếm byte hoặc LF) và vòng đọc của nó: `PublishWait` chặn khi Kafka nghẽn, tức ngừng đọc, TCP tự bóp bên gửi. Tra lại địa chỉ ở mỗi bản ghi. SIGTERM đóng êm.
+**Địa chỉ lạ:** bỏ, đếm, nhớ tối đa 100 (cũ nhất ra), ghi `siem.undeclared_senders` mỗi phút; bảng cũng giữ 100 địa chỉ gửi gần nhất. Trang nguồn hiện "Đang gửi mà chưa được khai" kèm form khai (T-35): địa chỉ gửi trong **7 ngày** gần nhất và đến giờ vẫn chưa khai (lọc lúc đọc), chỉ cho người có phạm vi mọi nguồn vì địa chỉ lạ không thuộc nguồn nào. Bản chụp cũ quá 60 giây thì địa chỉ không khớp là `Unsure`: đóng kết nối nhưng không nhớ.
+
+**TCP:** dùng lại bộ tách khung của syslog TLS (đếm byte hoặc LF) và vòng đọc của nó (`readStream`): `PublishWait` chặn khi Kafka nghẽn, tức ngừng đọc, TCP tự bóp bên gửi. Tra lại địa chỉ ở mỗi bản ghi; địa chỉ bị bỏ khai hay sang nguồn khác thì đóng kết nối. SIGTERM đóng êm. Trần kết nối 1.024 của cổng này đếm riêng với cổng TLS. Địa chỉ chưa khai bị đóng mà không đọc byte nào; syslog không có Ack, nên phần bên gửi đã ghi trước khi thấy lỗi thì mất (đã thử: `logger` thoát mã 0).
 
 **UDP:** một gói là một bản ghi (RFC 5426); bỏ `\n` cuối; gói rỗng đếm là hỏng. Cổng mở bằng `"udp"` nên IPv4 tới dưới dạng `::ffff:a.b.c.d`: tra địa chỉ bằng `src.Addr().Unmap().WithZone("")`.
 
@@ -360,7 +362,9 @@ Dải rộng nhất cho khai: `/8` (IPv4), `/32` (IPv6). Khai rộng hơn là m�
 - **Chỉ đúng ở mạng của máy** (`network_mode: host`, như `deploy/single` đang chạy). Qua cổng ánh xạ của Docker thì địa chỉ, tức danh tính, có thể sai, và mất gói trong `docker-proxy` không đếm được. Tài liệu phải nói rõ.
 - **Con số được phép nói:** tỉ lệ mất trong số gói đã tới socket, không tính lúc khởi động lại. Mất trên đường truyền, ở card mạng hay do vỡ mảnh IP thì bên nhận không biết. Trước khi nói phải đo trên mã thật ít nhất 10 phút.
 
-**Nhãn "danh tính yếu":** trang nguồn (nguồn có địa chỉ), trang sự kiện (`source_auth = address`), trang cảnh báo (nguồn của cảnh báo có địa chỉ).
+**Nhãn "danh tính yếu":** trang nguồn (nguồn có địa chỉ), trang sự kiện (`source_auth = address`), trang cảnh báo (nguồn của cảnh báo có địa chỉ **lúc xem**, không phải lúc sự kiện tới).
+
+**Không có chặn khẩn cho địa chỉ:** token và chứng chỉ có `block --local`; địa chỉ thì không. PostgreSQL chết mà cần ngừng nhận một địa chỉ thì phải bỏ `ingest.syslog_tcp_addr` (hay `udp`) rồi khởi động lại `ingest` (TD-65).
 
 ### 3.12 Mẫu cấu hình bốn collector (ticket 59)
 
@@ -587,6 +591,7 @@ GRANT SELECT ON siem.audit_export TO siem_api;
 | `siem_tls_cert_not_after_seconds{port}` | hạn của lá đang dùng |
 | `siem_ingest_http_requests_total{code,protocol}` | thêm nhãn `protocol`: `lines`, `hec`, `otlp` |
 | `siem_ingest_udp_packets_total{result}` | `taken`, `queue_full`, `kernel`, `undeclared`, `empty` |
+| `siem_syslog_tcp_connections` | kết nối đang mở của cổng syslog TCP thường; `door="syslog_tcp"` ở các số bị từ chối và bị cắt |
 | `siem_audit_export_lag_rows` | dòng chưa chép |
 
 Log: token, mật khẩu, mã TOTP, refresh token và `client_secret` không bao giờ vào log; nội dung bản ghi cũng không.
@@ -615,7 +620,10 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 | Không báo lệch giờ cho mã tương lai | `TestTOTP_FutureCodeNotRevealed` | 47 |
 | CA không ký được tên lạ | `TestCA_CannotSignOtherNames` chạy `certs.sh` thật rồi kiểm bằng `crypto/x509` | 49 |
 | Hai yêu cầu cùng làm mới | `TestOIDC_ConcurrentRefreshKeepsSession` với nhà cung cấp giả xoay token | 53 |
-| Địa chỉ IPv4-mapped khớp dải IPv4 | `TestUDP_NarrowestWins` | 57 |
+| Địa chỉ IPv4-mapped khớp dải IPv4, dải hẹp nhất thắng | `TestUDP_NarrowestWins`, `TestAddressIndex_NarrowestWins` | 57 |
+| Địa chỉ lạ bị đóng, đếm, nhớ có trần | `TestSyslogTCP_UndeclaredAddress_T35`, `TestUndeclared_Bounded_T35`, `TestStore_Undeclared_T35` | 57 |
+| Không khai được dải quá rộng | `TestParseCIDR_T35`, `TestStore_Addresses_T35`, `FuzzParseCIDR` | 57 |
+| Nhãn danh tính yếu ở ba trang | `TestSource_WeakIdentityShown` | 57 |
 | Bản sao lệch sau khi khai khôi phục | `TestAudit_VerifyAfterRestore` | 60 |
 
 ## 10. Phương án đã loại

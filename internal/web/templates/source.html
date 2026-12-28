@@ -44,6 +44,50 @@
 <p class="actions"><button type="submit">Cấp token mới</button> Token hiện một lần, ngay ở trang kế.</p>
 </form>
 {{- end}}
+{{- if not .Smoke}}
+<h2>Địa chỉ syslog không mã hoá</h2>
+<p>Thiết bị không biết TLS gửi tới cổng syslog thường (tắt sẵn) và được nhận ra bằng địa chỉ gửi. Đó là <strong>danh tính yếu</strong>: log đi không mã hoá, và địa chỉ giả được, nhất là qua UDP.</p>
+{{- if .Addresses}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Cổng</th><th>Dải địa chỉ</th><th>Khai lúc</th>{{if .CanWrite}}<th></th>{{end}}</tr></thead>
+<tbody>
+{{- range .Addresses}}
+<tr>
+<td>{{.ChannelName}}</td>
+<td><code>{{.CIDR}}</code></td>
+<td>{{.Created}}</td>
+{{- if $.CanWrite}}
+<td><form method="post" action="/source-addresses/remove">
+<input type="hidden" name="source" value="{{$.ID}}">
+<input type="hidden" name="channel" value="{{.Channel}}">
+<input type="hidden" name="cidr" value="{{.CIDR}}">
+<button type="submit">Bỏ khai</button>
+</form></td>
+{{- end}}
+</tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Chưa khai địa chỉ nào.</p>
+{{- end}}
+{{- with .AddressForm}}
+<form class="editor" method="post" action="/source-addresses">
+<input type="hidden" name="source" value="{{$.ID}}">
+<label for="channel">Cổng</label>
+<select id="channel" name="channel">
+{{- range .Channels}}
+<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
+{{- end}}
+</select>
+<label for="cidr">Địa chỉ hay dải địa chỉ (như 192.168.1.1 hoặc 10.1.0.0/24; rộng nhất /8, IPv6 /32)</label>
+<input id="cidr" type="text" name="cidr" value="{{.CIDR}}" autocomplete="off" required>
+<p class="actions"><button type="submit">Khai địa chỉ</button></p>
+</form>
+{{- end}}
+{{- end}}
 {{- with .Form}}
 <h2>Cài đặt</h2>
 {{template "sourceform" .}}

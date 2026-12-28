@@ -390,7 +390,7 @@ func TestSyslog_HalfHandshakeAndStop_T22(t *testing.T) {
 				l := g.syslogListener(inner)
 				ctx, cancel := context.WithCancelCause(t.Context())
 				var wg sync.WaitGroup
-				wg.Go(func() { g.acceptSyslog(ctx, l, &wg, cancel) })
+				wg.Go(func() { g.acceptSyslog(ctx, l, &wg, cancel, g.serve) })
 				stop := func() {
 					cancel(nil)
 					_ = l.Close() // Run đóng listener khi ctx huỷ

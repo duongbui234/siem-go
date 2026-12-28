@@ -31,17 +31,16 @@ const (
 	reasonMalformed  = "malformed"     // thiếu Authorization, hai header, hay không phải Bearer sgo_
 )
 
-// doorSyslog là nhãn door của siem_ingest_auth_rejected_total cho cửa syslog TLS.
-const doorSyslog = "syslog"
+// Nhãn door của siem_ingest_auth_rejected_total và siem_ingest_truncated_records_total: cửa syslog TLS và cửa syslog
+// TCP thường.
+const (
+	doorSyslog    = "syslog"
+	doorSyslogTCP = "syslog_tcp"
+)
 
-// serve xử lý một kết nối: bắt tay, tra chứng chỉ, rồi đọc từng khung, tra lại và đưa vào hàng đợi.
-// Tra ở mỗi bản ghi nên thu hồi có hiệu lực cả trên kết nối đang mở (INV-09).
-// Đọc khung kế tiếp chỉ sau khi khung trước đã vào hàng đợi: hàng đợi của nguồn (hay của cả tiến
-// trình) đầy thì vòng này dừng ở PublishWait, socket không được đọc, nguồn tự chậm lại.
-// Topic chưa được kiểm, hay hàng đợi ingest.raw gần đầy, thì kết nối được nhận và xác thực, nhưng chưa
-// byte log nào được đọc; kết nối đang mở thì đứng yên chứ không bị đóng.
-// Chặn tới khi kết nối đóng hoặc ctx bị huỷ; mỗi kết nối chạy trong goroutine riêng. fail dừng cả
-// cổng (onPublished dùng).
+// serve xử lý một kết nối của cửa syslog TLS: bắt tay, tra chứng chỉ, rồi đọc bằng readStream, tra lại
+// chứng chỉ ở mỗi bản ghi. Chặn tới khi kết nối đóng hoặc ctx bị huỷ; mỗi kết nối chạy trong goroutine
+// riêng. fail dừng cả cổng (onPublished dùng).
 func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCauseFunc) {
 	defer func() { _ = raw.Close() }() // đóng lỗi chỉ xảy ra khi kết nối đã hỏng, không còn gì để làm
 	g.m.connections.Inc()
@@ -91,6 +90,39 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 	log := g.log.With(logging.KeySourceID, sourceID, logging.KeyConnection, ec.ConnectionID, logging.KeyAddr, peer)
 	log.DebugContext(ctx, "connection accepted")
 
+	g.readStream(ctx, tc, stream{
+		conn: ec, door: doorSyslog, log: log,
+		recheck: func() bool {
+			now, v := g.dir.Lookup(identity.KindCert, sum)
+			if v == identity.Known && now == sourceID {
+				return true
+			}
+			if v == identity.Known {
+				v = identity.Revoked // chứng chỉ đã sang nguồn khác: danh tính của kết nối này không còn
+			}
+			g.rejectIdentity(ctx, log, sum, v)
+			return false
+		},
+	}, fail)
+}
+
+// stream là một kết nối syslog đã có danh tính, chờ được đọc.
+type stream struct {
+	conn envelope.Conn // phần chung của mọi bản ghi, với nguồn của danh tính
+	door string        // nhãn door của số đo
+	log  *slog.Logger  // đã mang source_id, connection_id và địa chỉ
+	// recheck hỏi lại danh tính sau mỗi khung. false nghĩa là recheck đã đếm và ghi log, kết nối phải đóng.
+	recheck func() bool
+}
+
+// readStream là vòng đọc chung của hai cửa syslog: tách khung, hỏi lại danh tính, rồi đưa vào hàng đợi.
+// Tra ở mỗi bản ghi nên thu hồi có hiệu lực cả trên kết nối đang mở (INV-09).
+// Đọc khung kế tiếp chỉ sau khi khung trước đã vào hàng đợi: hàng đợi của nguồn (hay của cả tiến
+// trình) đầy thì vòng này dừng ở PublishWait, socket không được đọc, nguồn tự chậm lại.
+// Topic chưa được kiểm, hay hàng đợi ingest.raw gần đầy, thì kết nối được nhận và xác thực, nhưng chưa
+// byte log nào được đọc; kết nối đang mở thì đứng yên chứ không bị đóng.
+// Chặn tới khi kết nối đóng hoặc ctx bị huỷ; raw phải là kết nối mà s.conn mô tả. fail dừng cả cổng.
+func (g *Gateway) readStream(ctx context.Context, raw net.Conn, s stream, fail context.CancelCauseFunc) {
 	// Chờ bước kiểm topic (LLD 02 mục 3.5). Không đọc thì log nằm ở phía người gửi và trong bộ đệm
 	// TCP, không nằm trong bộ nhớ của ta; đọc trước rồi giữ thì tiến trình thoát là mất.
 	if kafkax.Await(ctx, g.ready) != nil {
@@ -101,8 +133,8 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 	stop := context.AfterFunc(ctx, func() { _ = raw.SetReadDeadline(time.Now()) })
 	defer stop()
 
-	truncated := g.m.truncated.WithLabelValues(sourceID, doorSyslog)
-	r := framing.NewReader(tc, framing.MaxRecordBytes)
+	truncated := g.m.truncated.WithLabelValues(s.conn.SourceID, s.door)
+	r := framing.NewReader(raw, framing.MaxRecordBytes)
 	for index := uint64(0); ; index++ {
 		// Hàng đợi gần đầy thì thôi đọc socket: bộ đệm TCP đầy lên và người gửi tự chậm lại (LLD 05 mục 3.7).
 		// Kết nối đang nằm chờ ở Next từ trước thì vẫn nhận nốt một khung: giữ nó lại thì lúc tắt sẽ mất, còn
@@ -112,22 +144,18 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 		}
 		f, err := r.Next()
 		if err != nil {
-			g.endOfStream(ctx, log, err)
+			g.endOfStream(ctx, s.log, err)
 			return
 		}
 		// Hỏi lại sau khi đã đọc xong khung: khung có thể tới sau lần hỏi trước rất lâu.
-		if now, v := g.dir.Lookup(identity.KindCert, sum); v != identity.Known || now != sourceID {
-			if v == identity.Known {
-				v = identity.Revoked // chứng chỉ đã sang nguồn khác: danh tính của kết nối này không còn
-			}
-			g.rejectIdentity(ctx, log, sum, v)
+		if !s.recheck() {
 			return
 		}
-		rec := envelope.Build(ec, index, f, time.Now())
+		rec := envelope.Build(s.conn, index, f, time.Now())
 		if f.Truncated {
 			truncated.Inc()
 		}
-		if err := g.pub.PublishWait(ctx, rec, onPublished(ctx, log, index, fail)); err != nil {
+		if err := g.pub.PublishWait(ctx, rec, onPublished(ctx, s.log, index, fail)); err != nil {
 			return // ctx huỷ khi đang chờ chỗ: đang tắt, bản ghi này chưa vào hàng đợi
 		}
 	}
@@ -187,14 +215,23 @@ type metrics struct {
 	seconds       prometheus.Histogram
 	withoutKey    *prometheus.CounterVec
 	clientGone    prometheus.Counter
+	// plainConnections là số kết nối đang mở của cửa syslog TCP thường, đếm riêng với cửa TLS.
+	plainConnections prometheus.Gauge
 	// batches đếm lô HTTP theo nguồn cho trang nguồn; không phải metric: app lấy ra và ghi vào PostgreSQL.
 	batches *batchCounter
+	// undeclared nhớ địa chỉ lạ của syslog không mã hoá; cũng không phải metric, app lấy ra theo nhịp.
+	undeclared *senderMemory
 }
 
 // newMetrics tạo các số đo, chưa đăng ký.
 func newMetrics() metrics {
 	return metrics{
-		batches: &batchCounter{},
+		batches:    &batchCounter{},
+		undeclared: &senderMemory{},
+		plainConnections: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "siem_syslog_tcp_connections",
+			Help: "Open plain syslog TCP connections; undeclared addresses are closed at once.",
+		}),
 		connections: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "siem_syslog_connections",
 			Help: "Open syslog TLS connections, handshaking ones included.",
@@ -237,7 +274,7 @@ func newMetrics() metrics {
 
 // register đăng ký mọi số đo vào reg; trùng tên là lỗi.
 func (m metrics) register(reg prometheus.Registerer) error {
-	for _, c := range []prometheus.Collector{m.connections, m.rejected, m.authRejected, m.truncated, m.framingErrors, m.requests, m.seconds, m.withoutKey, m.clientGone} {
+	for _, c := range []prometheus.Collector{m.connections, m.plainConnections, m.rejected, m.authRejected, m.truncated, m.framingErrors, m.requests, m.seconds, m.withoutKey, m.clientGone} {
 		if err := reg.Register(c); err != nil {
 			return fmt.Errorf("register ingest metric: %w", err)
 		}

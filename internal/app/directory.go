@@ -1,6 +1,8 @@
 package app
 
 import (
+	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
@@ -18,10 +20,18 @@ type sourceReader interface {
 
 // sourceDirectory nối bản chụp nguồn và tệp chặn khẩn vào identity.Directory của cửa nhận. Khác
 // sourceTable, nó không chỉ đổi kiểu: đây là nơi quyết định một danh tính được nhận hay không, theo
-// bảng ở LLD 03 mục 3.4. Dùng được từ nhiều goroutine, không chặn và không cấp phát.
+// bảng ở LLD 03 mục 3.4. Dùng được từ nhiều goroutine, không chặn, và chỉ cấp phát khi bản chụp đổi.
 type sourceDirectory struct {
 	sources sourceReader
 	blocked *source.Blocklist
+	// addresses nhớ chỉ mục địa chỉ của bản chụp đang dùng: dựng nó ở mỗi bản ghi thì quá đắt.
+	addresses atomic.Pointer[addressCache]
+}
+
+// addressCache là chỉ mục địa chỉ cùng bản chụp nó được dựng từ đó.
+type addressCache struct {
+	table *source.Table
+	index *source.AddressIndex
 }
 
 // Lookup thực hiện identity.Directory. Thứ tự các câu hỏi là bảng của LLD: chặn khẩn trước hết, vì nó
@@ -46,6 +56,46 @@ func (d *sourceDirectory) Lookup(k identity.Kind, sum [32]byte) (string, identit
 		return "", identity.Unknown
 	default:
 		return "", identity.Unsure
+	}
+}
+
+// LookupAddr thực hiện identity.Directory cho syslog không mã hoá (LLD 10 mục 3.11). Địa chỉ đã khai được nhận kể cả
+// khi bản chụp rất cũ: PostgreSQL chết thì thiết bị đã khai vẫn gửi được (INV-15). Không dải nào chứa nó thì chỉ coi là
+// lạ khi bản chụp còn mới, cùng quy tắc với token: quá 60 giây có thể dải vừa được khai mà ta chưa đọc được.
+func (d *sourceDirectory) LookupAddr(c identity.Channel, addr netip.Addr) (string, identity.Verdict) {
+	table, age, ok := d.sources.Get()
+	if !ok {
+		return "", identity.Unsure
+	}
+	if a, found := d.index(table).Find(sourceChannel(c), addr); found {
+		return a.SourceID, identity.Known
+	}
+	if age <= staleForUnknown {
+		return "", identity.Unknown
+	}
+	return "", identity.Unsure
+}
+
+// index trả chỉ mục địa chỉ của table, dựng lại khi bản chụp đã đổi. Hai goroutine cùng dựng một lúc thì chỉ tốn công
+// dựng hai lần: hai chỉ mục giống nhau.
+func (d *sourceDirectory) index(table *source.Table) *source.AddressIndex {
+	if c := d.addresses.Load(); c != nil && c.table == table {
+		return c.index
+	}
+	c := &addressCache{table: table, index: source.IndexAddresses(table.Addresses)}
+	d.addresses.Store(c)
+	return c.index
+}
+
+// sourceChannel đổi cổng của cửa nhận sang cổng trong kho. Cổng không biết thành chuỗi rỗng, nên không khớp dải nào.
+func sourceChannel(c identity.Channel) source.Channel {
+	switch c {
+	case identity.ChannelSyslogTCP:
+		return source.ChannelSyslogTCP
+	case identity.ChannelSyslogUDP:
+		return source.ChannelSyslogUDP
+	default:
+		return ""
 	}
 }
 

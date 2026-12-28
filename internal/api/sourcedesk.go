@@ -20,12 +20,22 @@ import (
 // SourceErrorsWithin là quãng mà số sự kiện hỏng của một nguồn nhìn lại.
 const SourceErrorsWithin = 24 * time.Hour
 
+// Hai cổng syslog không mã hoá mà một địa chỉ được khai cho (LLD 10 mục 3.11), đúng chữ của gói source; bài ở app so hai
+// bên.
+const (
+	ChannelSyslogTCP = "syslog_tcp"
+	ChannelSyslogUDP = "syslog_udp"
+)
+
 // Tên các việc trên nguồn trong kiểm toán. app ghi dòng bằng tên của gói source; bài ở app so hai bên.
 const (
 	ActionSourceCreate = "source.create"
 	ActionSourceUpdate = "source.update"
 	ActionTokenCreate  = "token.create"
 	ActionTokenRevoke  = "token.revoke"
+	// ActionAddressAdd, ActionAddressRemove là khai và bỏ khai địa chỉ syslog không mã hoá.
+	ActionAddressAdd    = "address.add"
+	ActionAddressRemove = "address.remove"
 )
 
 // Lỗi mà SourceStore trả cho những tình huống người dùng gây ra được.
@@ -35,7 +45,11 @@ var (
 	ErrSourceExists = errors.New("a source with this name already exists")
 	// ErrSourceStale: số danh tính không còn như lúc form được mở, tức form đã được gửi rồi hay người khác vừa cấp.
 	ErrSourceStale = errors.New("a token was created meanwhile")
-	ErrSourceLimit = errors.New("the limit of sources or tokens is reached")
+	ErrSourceLimit = errors.New("the limit of sources, tokens or addresses is reached")
+	// ErrNoAddress: nguồn này không có dải đó trên cổng đó.
+	ErrNoAddress = errors.New("no such address of this source")
+	// ErrAddressExists: dải đó đã được khai trên cổng đó, cho nguồn này hay nguồn khác.
+	ErrAddressExists = errors.New("this range is already declared on this port")
 )
 
 // SourceError là một giá trị bị kho từ chối; Msg là câu tiếng Anh cho người dùng.
@@ -61,6 +75,24 @@ type SourceIdentity struct {
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 }
 
+// SourceAddress là một dải địa chỉ đã khai cho syslog không mã hoá của nguồn: một danh tính YẾU (ADR-0023).
+type SourceAddress struct {
+	Channel   string    `json:"channel"` // ChannelSyslogTCP hay ChannelSyslogUDP
+	CIDR      string    `json:"cidr"`
+	CreatedAt time.Time `json:"created_at"`
+	// Encrypted luôn false: cổng syslog thường không mã hoá được. Nói ra trong phản hồi để công cụ đọc API không phải
+	// biết điều đó từ tên cổng.
+	Encrypted bool `json:"encrypted"`
+}
+
+// UndeclaredSender là một địa chỉ đang gửi tới cổng Channel mà chưa được khai; bản ghi của nó bị bỏ (T-35).
+type UndeclaredSender struct {
+	Channel  string
+	Address  string
+	LastSeen time.Time
+	Dropped  int64 // số kết nối TCP bị đóng, hay số gói UDP bị bỏ
+}
+
 // SourceRecord là một nguồn như kho giữ, kèm những gì đã đếm được về nó.
 type SourceRecord struct {
 	SourceSettings
@@ -69,6 +101,8 @@ type SourceRecord struct {
 	LastSeen   *time.Time // giờ nhận của log mới nhất đã vào kho, chậm tối đa một nhịp của jobs; nil là chưa gửi
 	// Batches và Unnamed là số lô HTTP bảy ngày gần nhất, và trong đó bao nhiêu lô không có Idempotency-Key.
 	Batches, Unnamed int64
+	// Addresses là dải địa chỉ đã khai cho syslog không mã hoá; rỗng là nguồn chỉ có danh tính mạnh.
+	Addresses []SourceAddress
 }
 
 // SourceOptions là những giá trị một form tạo nguồn được chọn.
@@ -90,6 +124,14 @@ type SourceStore interface {
 	// token: không biết đã ghi hay chưa, và nếu đã ghi mà không hiện thì không ai lấy lại được nó.
 	CreateToken(ctx context.Context, by Caller, sourceID string, have int) (token, id string, err error)
 	RevokeToken(ctx context.Context, by Caller, sourceID, id string) error
+	// AddAddress khai cidr (một địa chỉ hay một dải, chữ người gõ) trên cổng channel cho nguồn. Chữ không đọc được,
+	// dải quá rộng hay cổng lạ là *SourceError.
+	AddAddress(ctx context.Context, by Caller, sourceID, channel, cidr string) error
+	RemoveAddress(ctx context.Context, by Caller, sourceID, channel, cidr string) error
+	// Undeclared trả địa chỉ đang gửi mà chưa được khai, mới nhất trước.
+	Undeclared(ctx context.Context) ([]UndeclaredSender, error)
+	// WeakSources trả mã mọi nguồn có ít nhất một địa chỉ đã khai, tức nhận cả danh tính yếu.
+	WeakSources(ctx context.Context) ([]string, error)
 }
 
 // SourceErrorCount là số sự kiện và số sự kiện hỏng của một nguồn trong SourceErrorsWithin.
@@ -115,6 +157,10 @@ type SourceInfo struct {
 	Unnamed      int64            `json:"unnamed_batches_7d"`
 	// Errors vắng khi không hỏi được kho sự kiện.
 	Errors *SourceErrorInfo `json:"errors_24h,omitempty"`
+	// Addresses và WeakIdentity chỉ có khi nguồn khai địa chỉ syslog không mã hoá: khi đó sự kiện của nó có thể mang
+	// danh tính yếu (source_auth = address).
+	Addresses    []SourceAddress `json:"addresses,omitempty"`
+	WeakIdentity bool            `json:"weak_identity,omitempty"`
 
 	Silent time.Duration `json:"-"` // SilentAfter dạng số, cho trang
 }
@@ -174,7 +220,7 @@ func (d *SourceDesk) List(ctx context.Context, by Caller) ([]SourceInfo, error) 
 		out[i] = SourceInfo{
 			ID: r.ID, Parser: r.Parser, Timezone: r.Timezone, StorageClass: r.StorageClass, CreatedAt: r.CreatedAt.UTC(),
 			Identities: append([]SourceIdentity{}, r.Identities...), LastSeen: r.LastSeen, Batches: r.Batches, Unnamed: r.Unnamed,
-			Silent: r.SilentAfter,
+			Silent: r.SilentAfter, Addresses: r.Addresses, WeakIdentity: len(r.Addresses) > 0,
 		}
 		if r.SilentAfter > 0 {
 			out[i].SilentAfter = r.SilentAfter.String()
@@ -237,11 +283,58 @@ func (d *SourceDesk) RevokeToken(ctx context.Context, by Caller, id, short strin
 	})
 }
 
+// AddAddress khai địa chỉ cidr trên cổng channel cho nguồn id.
+func (d *SourceDesk) AddAddress(ctx context.Context, by Caller, id, channel, cidr string) error {
+	return d.write(ctx, by, ActionAddressAdd, id, func(ctx context.Context) error {
+		return d.store.AddAddress(ctx, by, id, channel, cidr)
+	})
+}
+
+// RemoveAddress bỏ khai dải cidr trên cổng channel của nguồn id.
+func (d *SourceDesk) RemoveAddress(ctx context.Context, by Caller, id, channel, cidr string) error {
+	return d.write(ctx, by, ActionAddressRemove, id, func(ctx context.Context) error {
+		return d.store.RemoveAddress(ctx, by, id, channel, cidr)
+	})
+}
+
+// Undeclared trả địa chỉ đang gửi mà chưa được khai. Chúng chưa thuộc nguồn nào, nên chỉ người xem mọi nguồn thấy;
+// người khác nhận nil, không lỗi.
+func (d *SourceDesk) Undeclared(ctx context.Context, by Caller) ([]UndeclaredSender, error) {
+	if !by.Scope.All() {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	out, err := d.store.Undeclared(ctx)
+	if err != nil {
+		return nil, refused(storeFailure(err))
+	}
+	return out, nil
+}
+
+// Weak trả những nguồn trong ids (và trong phạm vi của by) có khai địa chỉ, theo thứ tự của ids: trang cảnh báo dùng
+// nó để gắn nhãn danh tính yếu. Một câu nhẹ thay vì List, vì trang cảnh báo không cần số lô hay số sự kiện hỏng.
+func (d *SourceDesk) Weak(ctx context.Context, by Caller, ids []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	weak, err := d.store.WeakSources(ctx)
+	if err != nil {
+		return nil, refused(storeFailure(err))
+	}
+	var out []string
+	for _, id := range ids {
+		if slices.Contains(weak, id) && by.Scope.Covers([]string{id}) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
 // write chạy một việc ghi: đòi by xem được mọi nguồn, đặt hạn, và đổi lỗi của kho thành lời từ chối.
 func (d *SourceDesk) write(ctx context.Context, by Caller, action, id string, fn func(context.Context) error) error {
 	if !by.Scope.All() {
 		return (&RuleDesk{denials: d.denials}).forbid(ctx, by, action, id,
-			"Changing sources and tokens needs access to every source")
+			"Changing sources, tokens and addresses needs access to every source")
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
@@ -271,7 +364,10 @@ func sourceProblem(err error) *apiError {
 		return missing("No such source")
 	case errors.Is(err, ErrNoIdentity):
 		return missing("No such token")
-	case errors.Is(err, ErrSourceExists), errors.Is(err, ErrSourceStale), errors.Is(err, ErrSourceLimit):
+	case errors.Is(err, ErrNoAddress):
+		return missing("No such address")
+	case errors.Is(err, ErrSourceExists), errors.Is(err, ErrSourceStale), errors.Is(err, ErrSourceLimit),
+		errors.Is(err, ErrAddressExists):
 		return conflict()
 	case errors.Is(err, pgdb.ErrCommitUnknown):
 		return unavailable(err)

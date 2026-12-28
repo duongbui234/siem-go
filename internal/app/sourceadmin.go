@@ -21,6 +21,10 @@ import (
 // statsDays là số ngày mà số lô trên trang nguồn cộng lại.
 const statsDays = 7
 
+// undeclaredWithin là quãng một địa chỉ lạ còn được coi là "đang gửi". Thiết bị gửi log thì gửi liên tục; bảy ngày đủ để
+// người vận hành thấy cả thiết bị chỉ lên tiếng trong tuần.
+const undeclaredWithin = 7 * 24 * time.Hour
+
 var _ api.SourceStore = sourceAdmin{}
 
 // sourceAdmin cài api.SourceStore trên pool siem_api. Dùng đồng thời được.
@@ -79,11 +83,20 @@ func (a sourceAdmin) Sources(ctx context.Context) ([]api.SourceRecord, error) {
 	if err != nil {
 		return nil, err
 	}
+	declaredRanges, err := store.Addresses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	addresses := map[string][]api.SourceAddress{}
+	for _, d := range declaredRanges {
+		addresses[d.SourceID] = append(addresses[d.SourceID],
+			api.SourceAddress{Channel: string(d.Channel), CIDR: d.CIDR.String(), CreatedAt: d.CreatedAt.UTC()})
+	}
 	out := make([]api.SourceRecord, len(sources))
 	for i, s := range sources {
 		out[i] = api.SourceRecord{
 			SourceSettings: settingsOf(s), CreatedAt: s.CreatedAt, Identities: identities[s.ID], LastSeen: seen[i].Last,
-			Batches: batches[s.ID].Batches, Unnamed: batches[s.ID].Unnamed,
+			Batches: batches[s.ID].Batches, Unnamed: batches[s.ID].Unnamed, Addresses: addresses[s.ID],
 		}
 	}
 	return out, nil
@@ -204,6 +217,75 @@ func (a sourceAdmin) RevokeToken(ctx context.Context, by api.Caller, sourceID, s
 	})
 }
 
+// AddAddress cài api.SourceStore: cùng phép đọc địa chỉ (source.ParseCIDR), cùng hàm ghi và cùng dòng kiểm toán như
+// `siemctl source address add`.
+func (a sourceAdmin) AddAddress(ctx context.Context, by api.Caller, sourceID, channel, cidr string) error {
+	if sourceID == source.Smoke {
+		return reservedSource()
+	}
+	prefix, err := source.ParseCIDR(cidr)
+	if err != nil {
+		// Câu của ParseCIDR nói được cho người gõ, kể cả gợi ý dải đúng.
+		return &api.SourceError{Field: "cidr", Msg: err.Error()}
+	}
+	ch := source.Channel(channel)
+	return a.record(ctx, by, source.ActionAddressAdd, sourceID, func(store *source.Store, e *audit.Entry) error {
+		e.Detail = source.AddressDetail(sourceID, ch, prefix)
+		err := store.AddAddress(ctx, ch, prefix, sourceID)
+		if errors.Is(err, source.ErrExists) {
+			return api.ErrAddressExists
+		}
+		return err
+	})
+}
+
+// RemoveAddress cài api.SourceStore. Dải của nguồn khác là "không có": đường dẫn nói nguồn nào thì chỉ đụng nguồn đó.
+func (a sourceAdmin) RemoveAddress(ctx context.Context, by api.Caller, sourceID, channel, cidr string) error {
+	prefix, err := source.ParseCIDR(cidr)
+	if err != nil {
+		return api.ErrNoAddress
+	}
+	ch := source.Channel(channel)
+	return a.record(ctx, by, source.ActionAddressRemove, sourceID, func(store *source.Store, e *audit.Entry) error {
+		e.Detail = source.AddressDetail(sourceID, ch, prefix)
+		err := store.RemoveAddress(ctx, ch, prefix, sourceID)
+		if errors.Is(err, source.ErrNotFound) {
+			return api.ErrNoAddress
+		}
+		return err
+	})
+}
+
+// Undeclared cài api.SourceStore.
+func (a sourceAdmin) Undeclared(ctx context.Context) ([]api.UndeclaredSender, error) {
+	senders, err := a.store(a.db).Undeclared(ctx, undeclaredWithin)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.UndeclaredSender, len(senders))
+	for i, s := range senders {
+		out[i] = api.UndeclaredSender{
+			Channel: string(s.Channel), Address: s.Address.String(), LastSeen: s.LastSeen.UTC(), Dropped: s.Dropped,
+		}
+	}
+	return out, nil
+}
+
+// WeakSources cài api.SourceStore.
+func (a sourceAdmin) WeakSources(ctx context.Context) ([]string, error) {
+	addresses, err := a.store(a.db).Addresses(ctx) // xếp theo nguồn, nên nguồn trùng đứng cạnh nhau
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, d := range addresses {
+		if len(out) == 0 || out[len(out)-1] != d.SourceID {
+			out = append(out, d.SourceID)
+		}
+	}
+	return out, nil
+}
+
 // reservedSource là lời từ chối sửa nguồn thử của chính siem-go.
 func reservedSource() error {
 	return &api.SourceError{Field: "id", Msg: "this source belongs to siem-go's own test events and is managed by siemctl"}
@@ -224,6 +306,7 @@ func sourceFault(err error) error {
 		{source.ErrBadTimezone, &api.SourceError{Field: "timezone", Msg: "want an IANA name such as Asia/Ho_Chi_Minh"}},
 		{source.ErrUnknownClass, &api.SourceError{Field: "storage_class", Msg: "this storage class is not declared"}},
 		{source.ErrBadSilence, &api.SourceError{Field: "silent_after", Msg: "want at least 2m, or none to stop watching"}},
+		{source.ErrBadChannel, &api.SourceError{Field: "channel", Msg: "want syslog_tcp or syslog_udp"}},
 		{source.ErrAmbiguous, &api.SourceError{Field: "token", Msg: "several tokens start with this id; use siemctl token revoke"}},
 	} {
 		if errors.Is(err, f.from) {

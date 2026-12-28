@@ -25,7 +25,9 @@
 <dt>Cảnh báo tạo lúc</dt>
 <dd>{{.Created}}</dd>
 <dt>Nguồn</dt>
-<dd>{{.Sources}}</dd>
+<dd>{{.Sources}}
+{{- with .Weak}}<div><strong>Danh tính yếu:</strong> {{.}} nhận cả syslog không mã hoá theo địa chỉ gửi, mà địa chỉ gửi giả được.</div>{{end}}
+{{- with .WeakUnknown}}<div class="asof">{{.}}</div>{{end}}</dd>
 {{- with .Acknowledged}}
 <dt>Nhận lúc</dt>
 <dd>{{.}}</dd>

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,6 +131,11 @@ func (d *tokenDirectory) Lookup(k identity.Kind, sum [32]byte) (string, identity
 		return "", identity.Unknown
 	}
 	return a.source, a.verdict
+}
+
+// LookupAddr thoả identity.Directory: các bài HTTP không mở cửa syslog không mã hoá.
+func (d *tokenDirectory) LookupAddr(identity.Channel, netip.Addr) (string, identity.Verdict) {
+	return "", identity.Unknown
 }
 
 // Token mẫu của các bài: đúng dạng, không phải token thật.
@@ -511,6 +517,11 @@ type panicDirectory struct{}
 // Lookup thoả identity.Directory.
 func (panicDirectory) Lookup(identity.Kind, [32]byte) (string, identity.Verdict) {
 	panic("giá trị panic bí mật")
+}
+
+// LookupAddr thoả identity.Directory: cửa HTTP không tra địa chỉ.
+func (panicDirectory) LookupAddr(identity.Channel, netip.Addr) (string, identity.Verdict) {
+	return "", identity.Unknown
 }
 
 // Mỗi trần một ca, ở đúng trần và quá trần (T-23). Lô bị từ chối thì không dòng nào vào Kafka, và

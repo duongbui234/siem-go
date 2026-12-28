@@ -1,5 +1,7 @@
 # Bài 14. Sức ép ngược: `sync.Mutex`, `sync.Cond` và giữ chỗ theo byte
 
+> **Đã đổi ở ticket 57 (giai đoạn 3A):** vòng đọc của `serve` nay là `readStream` (`conn.go`), dùng chung cho cửa TLS và cửa syslog TCP thường. Đoạn gọi `PublishWait` dưới đây nằm trong đó, với `s.conn` và `s.log` thay cho `ec` và `log` ([bài 57](../giai-doan-3a/57-netip-dai-hep-nhat.md)).
+
 ## 1. Ticket này làm gì
 
 Cửa nhận giữ hàng đợi riêng cho từng nguồn (8 MiB) và một trần chung (64 MiB), nên một nguồn ồn chỉ làm nghẽn chính nó. `ingest.raw` không còn khoá, nên một kết nối lớn trải ra mọi partition thay vì dồn vào một. Tệp nguồn bỏ tầng tenant, và mỗi nguồn tự khai số ngày giữ.

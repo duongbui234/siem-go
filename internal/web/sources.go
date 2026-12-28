@@ -18,7 +18,8 @@ import (
 )
 
 // Trang nguồn (LLD 09 mục 3.10): /sources liệt kê và tạo nguồn, /sources/{id} sửa nguồn, cấp và thu hồi token. Quyền,
-// phạm vi nguồn, kiểm toán và lời từ chối là của api.SourceDesk, chung với REST.
+// phạm vi nguồn, kiểm toán và lời từ chối là của api.SourceDesk, chung với REST. Phần địa chỉ syslog không mã hoá ở
+// addresses.go.
 //
 // Token hiện đúng một lần, ngay trong phản hồi của POST cấp nó: không chuyển hướng, vì chuyển hướng thì token phải nằm
 // trong địa chỉ, cookie hay bộ nhớ máy chủ. Tải lại trang đó là gửi lại form, và form mang số danh tính lúc nó được mở,
@@ -39,12 +40,18 @@ type sourceListData struct {
 	Notice string
 	Rows   []sourceRow
 	Form   *sourceForm // nil khi người xem không được tạo nguồn
+	// Undeclared là địa chỉ đang gửi mà chưa được khai; UndeclaredNotice nói khi không hỏi được.
+	Undeclared       []senderRow
+	UndeclaredNotice string
+	CanWrite         bool
+	Choices          []string // nguồn chọn được trong form khai địa chỉ lạ
 }
 
 // sourceRow là một nguồn trong danh sách.
 type sourceRow struct {
 	ID, Parser, Status, LastSeen, Errors, Unnamed string
 	Bad                                           bool // trạng thái cần người xem
+	Weak                                          bool // có khai địa chỉ syslog không mã hoá: danh tính yếu
 }
 
 // sourceForm là form tạo hay sửa một nguồn. Sau một lần gửi hỏng, ô chữ mang slot của typed chứ không mang chữ.
@@ -74,6 +81,8 @@ type sourcePageData struct {
 	Have         int // số danh tính lúc trang dựng, gửi cùng form cấp token
 	CanWrite     bool
 	Smoke        bool
+	Addresses    []addressRow
+	AddressForm  *addressForm // nil khi người xem không khai được
 }
 
 // sourceFact là một dòng "nhãn: giá trị" ở đầu trang nguồn.
@@ -100,8 +109,9 @@ type sourceValues struct {
 
 // sourceAttempt là một lần gửi form nguồn không thành: chữ để điền lại và lời báo.
 type sourceAttempt struct {
-	values, was sourceValues
-	notice      string
+	values, was   sourceValues
+	notice        string
+	channel, cidr string // của form khai địa chỉ
 }
 
 // durationInput viết một ngưỡng như người dùng gõ nó: "8m", "38h", "1h30m", hay rỗng khi không canh.
@@ -263,7 +273,7 @@ func (f *sourceForm) echoed() []typed {
 func (s *Site) sourceFailed(w http.ResponseWriter, r *http.Request, who auth.Principal, err error) {
 	if refused := refusal(err); refused != nil && refused.Status() == http.StatusNotFound {
 		s.render(w, r, http.StatusNotFound, s.pages.message,
-			view{Title: "Không có", Who: who, Data: "Không có nguồn hay token này."})
+			view{Title: "Không có", Who: who, Data: "Không có nguồn, token hay địa chỉ này."})
 		return
 	}
 	s.ruleFailed(w, r, who, err)
@@ -276,15 +286,25 @@ func (s *Site) sourceList(w http.ResponseWriter, r *http.Request, who auth.Princ
 
 // showSources trả trang danh sách với mã status. at khác nil là một lần tạo không thành.
 func (s *Site) showSources(w http.ResponseWriter, r *http.Request, who auth.Principal, status int, at *sourceAttempt) {
-	list, err := s.sources.List(r.Context(), actor(w, r, who))
+	by := actor(w, r, who)
+	list, err := s.sources.List(r.Context(), by)
 	if err != nil {
 		s.sourceFailed(w, r, who, err)
 		return
 	}
-	data := sourceListData{}
+	data := sourceListData{CanWrite: who.Allows(auth.SourcesWrite) && who.Scope.All()}
 	now := time.Now()
+	// Không hỏi được thì trang vẫn ra, chỉ nói là không biết: danh sách nguồn quan trọng hơn.
+	if senders, err := s.sources.Undeclared(r.Context(), by); err != nil {
+		data.UndeclaredNotice = "Không hỏi được địa chỉ nào đang gửi mà chưa được khai."
+	} else {
+		data.Undeclared = senderRows(senders, now)
+	}
 	for _, info := range list {
-		row := sourceRow{ID: info.ID, Parser: info.Parser, Unnamed: unnamedText(info), LastSeen: "—"}
+		row := sourceRow{ID: info.ID, Parser: info.Parser, Unnamed: unnamedText(info), LastSeen: "—", Weak: info.WeakIdentity}
+		if info.ID != smokeSource {
+			data.Choices = append(data.Choices, info.ID)
+		}
 		var broken bool
 		row.Status, row.Bad = sourceStatus(info, now)
 		row.Errors, broken = errorText(info)
@@ -296,7 +316,7 @@ func (s *Site) showSources(w http.ResponseWriter, r *http.Request, who auth.Prin
 	}
 	var echoes []typed
 	// Ghi nguồn đòi xem được mọi nguồn: người bị giới hạn thì không thấy form, thay vì thấy rồi bị từ chối.
-	if who.Allows(auth.SourcesWrite) && who.Scope.All() {
+	if data.CanWrite {
 		opts, err := s.sources.Options(r.Context())
 		if err != nil {
 			s.sourceFailed(w, r, who, err)
@@ -385,6 +405,10 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 		data.Done = "Đã lưu. siem-go dùng giá trị mới sau vài giây."
 	case query.Has("revoked"):
 		data.Done = "Đã thu hồi. Token đó không gửi được nữa."
+	case query.Get("address") == "added":
+		data.Done = "Đã khai. siem-go dùng địa chỉ này sau vài giây. Đây là danh tính yếu."
+	case query.Get("address") == "removed":
+		data.Done = "Đã bỏ khai. Kết nối đang mở từ địa chỉ đó bị đóng ở bản ghi kế tiếp."
 	}
 	statusText, silentBad := sourceStatus(info, now)
 	errorsText, errorsBad := errorText(info)
@@ -408,6 +432,13 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 		data.Facts[4].Note = "Lô HTTP không có header Idempotency-Key: nếu siem-go đã nhận mà bên gửi không thấy câu trả lời " +
 			"và gửi lại, log vào kho hai lần."
 	}
+	if info.WeakIdentity {
+		data.Facts = append(data.Facts, sourceFact{
+			Label: "Danh tính", Value: "có nhận danh tính yếu (theo địa chỉ gửi)", Bad: true,
+			Note: "Log syslog không mã hoá từ địa chỉ đã khai cũng vào nguồn này. Địa chỉ giả được, nên đừng coi nó là bằng chứng ai gửi.",
+		})
+	}
+	data.Addresses = addressRows(info.Addresses, zone)
 	for _, identity := range info.Identities {
 		row := identityRow{
 			Kind: identity.Kind, ID: identity.ID, Created: localtime.Format(identity.CreatedAt, zone), Status: "dùng được",
@@ -421,6 +452,18 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 	var echoes []typed
 	values := valuesOf(info)
 	was := values
+	if canWrite && !data.Smoke {
+		var channel, cidr string
+		if at != nil {
+			channel, cidr = at.channel, at.cidr
+		}
+		data.AddressForm = newAddressForm(channel, cidr)
+		if cidr != "" {
+			kept := newTyped(cidr)
+			data.AddressForm.CIDR = kept.slot
+			echoes = append(echoes, kept)
+		}
+	}
 	if at != nil {
 		data.Notice = at.notice
 		if at.was.id != "" { // lần gửi hỏng của form sửa: giữ chữ đã gõ
@@ -435,7 +478,7 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 		}
 		data.Form = sourceForms(opts, values, was, false)
 		if at != nil && at.was.id != "" {
-			echoes = data.Form.echoed()
+			echoes = append(echoes, data.Form.echoed()...)
 		}
 	}
 	s.render(w, r, status, s.pages.source, view{Title: "Nguồn " + info.ID, Who: who, Data: data}, echoes...)

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// statsEvery là nhịp ghi số lô của ingest vào PostgreSQL; tiến trình chết thì mất nhiều nhất chừng ấy số đếm.
+	// statsEvery là nhịp ghi số lô và địa chỉ lạ của ingest vào PostgreSQL; tiến trình chết thì mất nhiều nhất chừng ấy số đếm.
 	statsEvery = time.Minute
 	// statsDrain là hạn ghi nốt lúc tắt. Ngắn: số để hiển thị không đáng giữ tiến trình lại.
 	statsDrain = 2 * time.Second
@@ -26,15 +26,21 @@ type batchSource interface {
 	ReturnBatches(map[string]ingest.BatchCount)
 }
 
-// countedIngest là target ingest kèm vòng ghi số lô (ingest không nói chuyện với PostgreSQL, F-20). PostgreSQL chết thì
-// cổng nhận vẫn chạy, số đếm nằm chờ trong bộ nhớ.
+// senderSource là phần của ingest mà vòng ghi địa chỉ lạ dùng.
+type senderSource interface {
+	TakeUndeclared() []ingest.UndeclaredSender
+	ReturnUndeclared([]ingest.UndeclaredSender)
+}
+
+// countedIngest là target ingest kèm vòng ghi số lô và địa chỉ lạ (ingest không nói chuyện với PostgreSQL, F-20).
+// PostgreSQL chết thì cổng nhận vẫn chạy, số đếm nằm chờ trong bộ nhớ.
 type countedIngest struct {
 	*ingest.Gateway
 	db  *pgxpool.Pool // pool siem_app riêng, một kết nối
 	log *slog.Logger
 }
 
-// Run cài Service: chạy cổng nhận, ghi số lô theo nhịp, và ghi nốt khi cổng đã tắt hẳn.
+// Run cài Service: chạy cổng nhận, ghi số lô và địa chỉ lạ theo nhịp, và ghi nốt khi cổng đã tắt hẳn.
 func (c countedIngest) Run(ctx context.Context, p *health.Probe) error {
 	// Vòng ghi có vòng đời riêng: nó chỉ dừng sau khi cổng đã trả về, để lô cuối cùng cũng được đếm.
 	loop, stop := context.WithCancel(context.WithoutCancel(ctx))
@@ -48,7 +54,7 @@ func (c countedIngest) Run(ctx context.Context, p *health.Probe) error {
 			case <-loop.Done():
 				return
 			case <-ticker.C:
-				flushBatches(loop, c.Gateway, source.NewStore(c.db, nil), c.log)
+				c.flush(loop)
 			}
 		}
 	}()
@@ -57,8 +63,15 @@ func (c countedIngest) Run(ctx context.Context, p *health.Probe) error {
 	<-done
 	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), statsDrain)
 	defer cancel()
-	flushBatches(last, c.Gateway, source.NewStore(c.db, nil), c.log)
+	c.flush(last)
 	return err
+}
+
+// flush ghi mọi thứ cổng nhận đang đếm trong bộ nhớ. Hai việc ghi độc lập: cái này hỏng không giữ cái kia lại.
+func (c countedIngest) flush(ctx context.Context) {
+	store := source.NewStore(c.db, nil)
+	flushBatches(ctx, c.Gateway, store, c.log)
+	flushUndeclared(ctx, c.Gateway, store, c.log)
 }
 
 // Close cài Service: đóng cổng nhận rồi đóng pool.
@@ -86,5 +99,21 @@ func flushBatches(ctx context.Context, from batchSource, store *source.Store, lo
 	if err := store.AddBatches(ctx, counts); err != nil {
 		from.ReturnBatches(taken)
 		log.WarnContext(ctx, "batch counts per source were not saved; they are kept for the next round", logging.KeyError, err)
+	}
+}
+
+// flushUndeclared lấy các địa chỉ lạ đã thấy và ghi vào kho cho trang nguồn (T-35). Không có địa chỉ nào thì không chạm
+// kho. Ghi hỏng thì trả lại cho from, để nhịp sau ghi.
+func flushUndeclared(ctx context.Context, from senderSource, store *source.Store, log *slog.Logger) {
+	taken := from.TakeUndeclared()
+	senders := make([]source.Undeclared, len(taken))
+	for i, s := range taken {
+		senders[i] = source.Undeclared{
+			Channel: sourceChannel(s.Channel), Address: s.Address, LastSeen: s.LastSeen, Dropped: s.Dropped,
+		}
+	}
+	if err := store.AddUndeclared(ctx, senders); err != nil {
+		from.ReturnUndeclared(taken)
+		log.WarnContext(ctx, "undeclared sender addresses were not saved; they are kept for the next round", logging.KeyError, err)
 	}
 }

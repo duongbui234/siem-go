@@ -2,6 +2,7 @@ package app
 
 import (
 	"log/slog"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,75 @@ func TestDirectory_Verdict_INV09(t *testing.T) {
 		})
 	}
 }
+
+// TestUDP_NarrowestWins (tên theo LLD 10 mục 9) kiểm phần tra địa chỉ của directory cho cả hai cổng syslog không mã
+// hoá: dải hẹp nhất thắng, địa chỉ IPv4-mapped khớp dải IPv4, địa chỉ đã khai được nhận kể cả khi bản chụp rất cũ
+// (INV-15: PostgreSQL chết vẫn nhận), địa chỉ lạ chỉ bị coi là lạ khi bản chụp còn mới, và bản chụp mới thay bản cũ
+// có hiệu lực ngay, không khởi động lại.
+func TestUDP_NarrowestWins(t *testing.T) {
+	t.Parallel()
+	declared := func(ch source.Channel, cidr, id string) source.Address {
+		return source.Address{Channel: ch, CIDR: netip.MustParsePrefix(cidr), SourceID: id}
+	}
+	table := &source.Table{Addresses: []source.Address{
+		declared(source.ChannelSyslogTCP, "10.0.0.0/8", "lon"),
+		declared(source.ChannelSyslogTCP, "10.1.2.3/32", "mot-may"),
+		declared(source.ChannelSyslogUDP, "10.1.0.0/16", "udp"),
+	}}
+	blocklist := source.OpenBlocklist(source.BlocklistPath(t.TempDir()), slog.New(slog.DiscardHandler))
+	const old = time.Hour
+	tests := []struct {
+		name    string
+		held    heldTable
+		channel identity.Channel
+		addr    string
+		source  string
+		verdict identity.Verdict
+	}{
+		{name: "hẹp nhất", held: heldTable{table, 0}, channel: identity.ChannelSyslogTCP, addr: "10.1.2.3", source: "mot-may", verdict: identity.Known},
+		{name: "dải rộng hơn", held: heldTable{table, 0}, channel: identity.ChannelSyslogTCP, addr: "10.9.9.9", source: "lon", verdict: identity.Known},
+		{name: "IPv4-mapped", held: heldTable{table, 0}, channel: identity.ChannelSyslogTCP, addr: "::ffff:10.1.2.3", source: "mot-may", verdict: identity.Known},
+		{name: "cổng UDP có dải riêng", held: heldTable{table, 0}, channel: identity.ChannelSyslogUDP, addr: "10.1.2.3", source: "udp", verdict: identity.Known},
+		{name: "đã khai, bản chụp rất cũ", held: heldTable{table, old}, channel: identity.ChannelSyslogTCP, addr: "10.1.2.3", source: "mot-may", verdict: identity.Known},
+		{name: "chưa khai, bản chụp mới", held: heldTable{table, time.Minute}, channel: identity.ChannelSyslogTCP, addr: "192.0.2.1", verdict: identity.Unknown},
+		{name: "chưa khai, bản chụp cũ", held: heldTable{table, time.Minute + 1}, channel: identity.ChannelSyslogTCP, addr: "192.0.2.1", verdict: identity.Unsure},
+		{name: "chưa có bản chụp", held: heldTable{}, channel: identity.ChannelSyslogTCP, addr: "10.1.2.3", verdict: identity.Unsure},
+		{name: "quên khai cổng", held: heldTable{table, 0}, addr: "10.1.2.3", verdict: identity.Unknown},
+		{name: "địa chỉ zero", held: heldTable{table, 0}, channel: identity.ChannelSyslogTCP, verdict: identity.Unknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := &sourceDirectory{sources: tt.held, blocked: blocklist}
+			var addr netip.Addr
+			if tt.addr != "" {
+				addr = netip.MustParseAddr(tt.addr)
+			}
+			got, v := d.LookupAddr(tt.channel, addr)
+			if got != tt.source || v != tt.verdict {
+				t.Errorf("LookupAddr(%v, %s) = %q, %v; muốn %q, %v", tt.channel, tt.addr, got, v, tt.source, tt.verdict)
+			}
+		})
+	}
+
+	// Cùng một directory, bản chụp đổi: chỉ mục cũ không được dùng tiếp.
+	held := &swappableTable{heldTable: heldTable{table, 0}}
+	d := &sourceDirectory{sources: held, blocked: blocklist}
+	addr := netip.MustParseAddr("10.1.2.3")
+	if got, _ := d.LookupAddr(identity.ChannelSyslogTCP, addr); got != "mot-may" {
+		t.Fatalf("trước khi đổi = %q", got)
+	}
+	held.heldTable = heldTable{&source.Table{Addresses: []source.Address{declared(source.ChannelSyslogTCP, "10.1.2.3/32", "moi")}}, 0}
+	if got, _ := d.LookupAddr(identity.ChannelSyslogTCP, addr); got != "moi" {
+		t.Errorf("sau khi đổi bản chụp = %q, muốn moi", got)
+	}
+}
+
+// swappableTable là bản chụp giả mà bài đổi được giữa hai lần tra.
+type swappableTable struct{ heldTable }
+
+// Get thực hiện sourceReader.
+func (s *swappableTable) Get() (*source.Table, time.Duration, bool) { return s.heldTable.Get() }
 
 // Cửa HTTP không import source (F-20) nên băm token bằng hàm riêng: nó phải ra đúng mã siemctl lưu,
 // và token siemctl sinh phải qua được phép kiểm tiền tố.

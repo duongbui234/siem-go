@@ -60,6 +60,7 @@ type detailData struct {
 	LostNote                 string // ghi chú đã gõ cho thao tác đó
 	Status, Severity, Reason string
 	Rule, Sources, Count     string
+	Weak, WeakUnknown        string // nguồn nhận danh tính yếu; WeakUnknown khác rỗng là không hỏi được
 	Version                  int32
 	Entity                   []string
 	Truncated                bool
@@ -121,7 +122,14 @@ func (s *Site) showAlert(w http.ResponseWriter, r *http.Request, who auth.Princi
 	}
 	note := newTyped(tried.note) // chỉ ô chữ để sửa rồi gửi lại; ghi chú chỉ để xem (lostNote) vẫn qua bộ lọc
 	tried.note = note.slot
-	s.render(w, r, status, s.pages.alert, view{Title: a.RuleName, Who: who, Data: detail(a, closedBy, who, tried)}, note)
+	data := detail(a, closedBy, who, tried)
+	// Hỏi nguồn nào nhận danh tính yếu theo cấu hình hiện tại. Không hỏi được thì trang vẫn mở, và nói ra.
+	if weak, err := s.sources.Weak(ctx, actor(w, r, who), a.SourceIDs); err != nil {
+		data.WeakUnknown = weakNotKnown
+	} else {
+		data.Weak = strings.Join(weak, ", ")
+	}
+	s.render(w, r, status, s.pages.alert, view{Title: a.RuleName, Who: who, Data: data}, note)
 }
 
 // detail đổi một cảnh báo thành dữ liệu của trang, với những nút mà vai trò của who và trạng thái cho phép. Mọi giờ
