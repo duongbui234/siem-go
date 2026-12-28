@@ -5,6 +5,9 @@
 package storage
 
 import (
+	"net/netip"
+	"regexp/syntax"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -80,63 +83,256 @@ func (t *translator) sources(s query.Sources) string {
 	return op + "{" + name + ":Array(String)}"
 }
 
-// condition dịch e thành điều kiện SQL. exact = true: SQL giữ đúng những dòng e giữ. exact = false:
-// SQL giữ nhiều hơn, Go phải lọc lại; sql rỗng nghĩa là không đẩy được gì (giữ mọi dòng).
+// precision là mức đúng của một điều kiện SQL so với bộ tính Go. Giá trị nhỏ hơn yếu hơn, nên nối nhiều điều kiện thì
+// lấy mức nhỏ nhất.
+type precision uint8
+
+const (
+	// wider: SQL giữ nhiều dòng hơn, Go phải lọc lại.
+	wider precision = iota
+	// exactUTF8: đúng hẳn trên dòng mà cột chữ được so là UTF-8 đúng; dòng có byte hỏng thì SQL luôn giữ, vì ClickHouse
+	// không hứa gì về chúng (LLD 08 mục 3.0).
+	exactUTF8
+	// exact: SQL giữ đúng những dòng Go giữ.
+	exact
+)
+
+// condition dịch e thành điều kiện SQL và mức đúng của nó; sql rỗng nghĩa là không đẩy được gì (giữ mọi dòng). Đây là
+// bảng duy nhất của những gì kho được lọc hộ (LLD 08 mục 3.8): một phép chỉ vào bảng khi có ca so hai đường xanh, còn
+// lại rơi xuống "không đẩy". Trường động (unmapped.*) và lời gọi hàm trong where chưa được đẩy.
 //
-// Chỉ *Compare trên cột của kho được dịch. Các phép so của query/compare.go và trường động chưa có
-// trong danh sách được đẩy: một phép chỉ vào danh sách khi có ca so hai đường xanh (ticket 22).
-//
-// AND đẩy những nhánh đẩy được: bỏ một nhánh của AND chỉ làm tập rộng ra. OR chỉ đẩy khi mọi nhánh
-// đẩy được: bỏ một nhánh của OR là mất dòng. NOT chỉ đẩy quanh một nhánh đúng hẳn: phủ định của
-// "thừa" là "thiếu".
-func (t *translator) condition(e query.Expr) (sql string, exact bool) {
+// AND đẩy những nhánh đẩy được: bỏ một nhánh của AND chỉ làm tập rộng ra. OR chỉ đẩy khi mọi nhánh đẩy được: bỏ một
+// nhánh của OR là mất dòng. NOT chỉ đẩy quanh một nhánh đúng hẳn: phủ định của "thừa" là "thiếu". Riêng "!~" có dạng
+// của nó, giữ mọi dòng có byte hỏng.
+func (t *translator) condition(e query.Expr) (string, precision) {
 	switch n := e.(type) {
 	case nil:
-		return "", true
+		return "", exact
 	case *query.And:
-		exact = true
+		level := exact
 		var parts []string
 		for _, a := range n.Args {
 			s, x := t.condition(a)
-			exact = exact && x
+			level = min(level, x)
 			if s != "" {
 				parts = append(parts, s)
 			}
 		}
 		if len(parts) == 0 {
-			return "", false
+			return "", wider
 		}
-		return "(" + strings.Join(parts, " AND ") + ")", exact
+		return "(" + strings.Join(parts, " AND ") + ")", level
 	case *query.Or:
-		exact = true
+		level := exact
 		parts := make([]string, 0, len(n.Args))
 		for _, a := range n.Args {
 			s, x := t.condition(a)
 			if s == "" {
-				return "", false
+				return "", wider
 			}
-			exact = exact && x
+			level = min(level, x)
 			parts = append(parts, s)
 		}
-		return "(" + strings.Join(parts, " OR ") + ")", exact
+		return "(" + strings.Join(parts, " OR ") + ")", level
 	case *query.Not:
-		s, x := t.condition(n.X)
-		if !x || s == "" {
-			return "", false
+		if re, ok := n.X.(*query.Regex); ok {
+			return t.regex(re, true)
 		}
-		return "NOT (" + s + ")", true
+		s, x := t.condition(n.X)
+		if x != exact || s == "" {
+			return "", wider
+		}
+		return "NOT (" + s + ")", exact
 	case *query.Compare:
 		return t.compare(n)
+	case *query.Has:
+		return t.has(n)
+	case *query.In:
+		return t.in(n)
+	case *query.CIDR:
+		return t.cidr(n)
+	case *query.Substr:
+		return t.substr(n)
+	case *query.Like:
+		return t.like(n)
+	case *query.Regex:
+		return t.regex(n, false)
+	case *query.Text:
+		return t.text(n.Phrase)
+	case *query.IOC:
+		return t.ioc(n)
 	}
-	return "", false // phép so chưa được đẩy; không đẩy gì là câu trả lời an toàn
+	return "", wider // phép so chưa được đẩy; không đẩy gì là câu trả lời an toàn
 }
 
-// compare dịch một phép so. "!=" là NOT của "=", đúng như bộ tính Go định nghĩa. Trả ("", false) cho
+// column trả cột của trường f khi nó thuộc loại kind; trường động và loại khác thì ok = false.
+func column(f query.Field, kind query.Kind) (string, bool) {
+	if f >= query.FieldExtra || f.Kind() != kind {
+		return "", false
+	}
+	return columns[f], true
+}
+
+// has dịch "f=*". Số mà 0 không phải "thiếu" thì sự kiện nào cũng có.
+func (t *translator) has(n *query.Has) (string, precision) {
+	if n.Field >= query.FieldExtra {
+		return "", wider
+	}
+	col := columns[n.Field]
+	switch n.Field.Kind() {
+	case query.KindString:
+		return col + " != ''", exact
+	case query.KindIP:
+		return col + " != toIPv6('::')", exact
+	case query.KindNumber:
+		if n.Field.ZeroIsMissing() {
+			return col + " != 0", exact
+		}
+	case query.KindEventID:
+	}
+	return "1", exact
+}
+
+// in dịch "f IN (…)" đúng như nhiều phép "=" nối bằng OR, là nghĩa của nó.
+func (t *translator) in(n *query.In) (string, precision) {
+	level := exact
+	parts := make([]string, 0, len(n.Values))
+	for _, v := range n.Values {
+		s, x := t.compare(&query.Compare{Field: n.Field, Op: query.OpEq, Value: v})
+		if s == "" {
+			return "", wider
+		}
+		level = min(level, x)
+		parts = append(parts, s)
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", level
+}
+
+// cidr dịch dải địa chỉ thành khoảng trên 16 byte của cột. Kho ghi IPv4 ở dạng bọc ::ffff:a.b.c.d, nên một dải IPv6
+// rộng (như ::/0) phải trừ vùng bọc đó ra: với query địa chỉ IPv4 không nằm trong dải IPv6 nào. "::" là thiếu.
+func (t *translator) cidr(n *query.CIDR) (string, precision) {
+	col, ok := column(n.Field, query.KindIP)
+	if !ok {
+		return "", wider
+	}
+	low := n.Prefix.Masked().Addr()
+	bytes := low.As16()
+	bits := n.Prefix.Bits()
+	if low.Is4() {
+		bits += 96
+	}
+	for i := bits; i < 128; i++ {
+		bytes[i/8] |= 0x80 >> (i % 8)
+	}
+	from, to := netip.AddrFrom16(low.As16()), netip.AddrFrom16(bytes)
+	sql := col + " BETWEEN toIPv6(" + t.str(from.String()) + ") AND toIPv6(" + t.str(to.String()) + ")" +
+		" AND " + col + " != toIPv6('::')"
+	if !low.Is4() {
+		sql += " AND NOT (" + col + " BETWEEN toIPv6('::ffff:0.0.0.0') AND toIPv6('::ffff:255.255.255.255'))"
+	}
+	return "(" + sql + ")", exact
+}
+
+// substr dịch CONTAINS, STARTSWITH, ENDSWITH trên cột chữ. lower() của ClickHouse chỉ gập A–Z, từng byte, nên đúng hẳn
+// cả với byte hỏng.
+func (t *translator) substr(n *query.Substr) (string, precision) {
+	col, ok := column(n.Field, query.KindString)
+	if !ok {
+		return "", wider
+	}
+	want := "lower(" + t.str(n.Text) + ")"
+	var sql string
+	switch n.Op {
+	case query.OpContains:
+		sql = "position(lower(" + col + "), " + want + ") > 0"
+	case query.OpStartsWith:
+		sql = "startsWith(lower(" + col + "), " + want + ")"
+	case query.OpEndsWith:
+		sql = "endsWith(lower(" + col + "), " + want + ")"
+	default:
+		return "", wider
+	}
+	return "(" + col + " != '' AND " + sql + ")", exact
+}
+
+// likeEscape đổi mẫu đại diện của câu thành mẫu LIKE: "*" là "%", "?" là "_", còn "%", "_" và "\" của người viết là chữ
+// thường.
+var likeEscape = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`, "*", "%", "?", "_")
+
+// like dịch ký tự đại diện trên cột chữ. "_" của ClickHouse khớp một code point, nhưng không khớp byte hỏng như bộ tính
+// Go, nên dòng có byte hỏng được giữ lại cho Go xét.
+func (t *translator) like(n *query.Like) (string, precision) {
+	col, ok := column(n.Field, query.KindString)
+	if !ok {
+		return "", wider
+	}
+	sql := "lower(" + col + ") LIKE lower(" + t.str(likeEscape.Replace(n.Pattern)) + ")"
+	return "(" + col + " != '' AND (" + sql + " OR NOT isValidUTF8(" + col + ")))", exactUTF8
+}
+
+// regex dịch "=~" (negated: "!~") trên cột chữ, dùng đúng mẫu Folded mà bộ tính Go khớp trên chuỗi đã hạ A–Z.
+// ClickHouse mặc định cho "." khớp cả xuống dòng, Go thì không: Folded đã tự viết "(?-s:.)" (Regexp.String của Go), tiền
+// tố "(?-s)" giữ điều đó kể cả khi sau này mẫu được dựng cách khác. Nhánh "[^\x00-\x{10FFFF}]" không khớp gì mà tắt bộ
+// tối ưu của ClickHouse, thứ trả thiếu với vài mẫu (LLD 08 mục 3.0). "\B" hai bên hiểu khác nhau nên không đẩy.
+func (t *translator) regex(n *query.Regex, negated bool) (string, precision) {
+	col, ok := column(n.Field, query.KindString)
+	if !ok || noWordBoundary(n.Folded) {
+		return "", wider
+	}
+	match := "match(lower(" + col + "), " + t.str(`(?-s)(?:`+n.Folded+`)|[^\x00-\x{10FFFF}]`) + ")"
+	if negated {
+		return "(" + col + " = '' OR NOT " + match + " OR NOT isValidUTF8(" + col + "))", exactUTF8
+	}
+	return "(" + col + " != '' AND (" + match + " OR NOT isValidUTF8(" + col + ")))", exactUTF8
+}
+
+// noWordBoundary báo mẫu có "\B". Mẫu đến từ query đã biên dịch được, nên phân tích lại không lỗi; lỗi thì cũng coi như
+// có, để không đẩy.
+func noWordBoundary(pattern string) bool {
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return true
+	}
+	var has func(*syntax.Regexp) bool
+	has = func(r *syntax.Regexp) bool {
+		return r.Op == syntax.OpNoWordBoundary || slices.ContainsFunc(r.Sub, has)
+	}
+	return has(re)
+}
+
+// text dịch phép tìm trong log gốc. Một từ là hasToken, đúng hẳn và dùng được chỉ mục chữ idx_raw. Cụm có dấu tách thì
+// đòi từng từ (để chỉ mục loại bớt) và cả cụm là chuỗi con; ranh giới từ ở hai đầu do Go xét, nên rộng hơn.
+func (t *translator) text(phrase string) (string, precision) {
+	col := columns[query.FieldRawData]
+	token := func(w string) string { return "hasToken(lower(" + col + "), lower(" + t.str(w) + "))" }
+	words := query.Words(phrase)
+	if len(words) == 1 && words[0] == phrase {
+		return token(phrase), exact
+	}
+	parts := make([]string, 0, len(words)+1)
+	for _, w := range words {
+		parts = append(parts, token(w))
+	}
+	parts = append(parts, "position(lower("+col+"), lower("+t.str(phrase)+")) > 0")
+	return "(" + strings.Join(parts, " AND ") + ")", wider
+}
+
+// ioc dịch "ioc=v": địa chỉ thì hai cột IP; còn lại là tên miền của câu DNS hay một từ trong log gốc.
+func (t *translator) ioc(n *query.IOC) (string, precision) {
+	if n.IsIP() {
+		return "(src_ip = toIPv6(" + t.str(n.Value) + ") OR dst_ip = toIPv6(" + t.str(n.Value) + "))", exact
+	}
+	dns := "lower(" + columns[query.FieldDNSQuery] + ") = lower(" + t.str(n.Value) + ")"
+	raw, level := t.text(n.Value)
+	return "(" + dns + " OR " + raw + ")", level
+}
+
+// compare dịch một phép so. "!=" là NOT của "=", đúng như bộ tính Go định nghĩa. Trả ("", wider) cho
 // những phép mà ClickHouse không tính giống Go được: so chữ với hằng là số ("007" phải khớp "7") và
 // so thứ tự trên trường chữ.
-func (t *translator) compare(c *query.Compare) (string, bool) {
+func (t *translator) compare(c *query.Compare) (string, precision) {
 	if c.Field >= query.FieldExtra {
-		return "", false // trường động không có cột
+		return "", wider // trường động không có cột
 	}
 	col := columns[c.Field]
 	equality := c.Op == query.OpEq || c.Op == query.OpNe
@@ -144,7 +340,7 @@ func (t *translator) compare(c *query.Compare) (string, bool) {
 	switch c.Field.Kind() {
 	case query.KindString:
 		if !equality || c.Value.IsNumber {
-			return "", false
+			return "", wider
 		}
 		// lower() của ClickHouse chỉ gập A–Z, đúng như equalFoldASCII của query.
 		sql = "lower(" + col + ") = lower(" + t.str(c.Value.Text) + ")"
@@ -175,10 +371,10 @@ func (t *translator) compare(c *query.Compare) (string, bool) {
 	case query.KindEventID:
 		sql = col + " = unhex(" + t.str(c.Value.Text) + ")"
 	default:
-		return "", false
+		return "", wider
 	}
 	if c.Op == query.OpNe {
 		sql = "NOT (" + sql + ")"
 	}
-	return sql, true
+	return sql, exact
 }

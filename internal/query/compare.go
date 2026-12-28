@@ -337,6 +337,25 @@ func isSeparator(c byte) bool {
 	return !alnum
 }
 
+// Words tách s thành các từ đúng theo ranh giới mà phép tìm trong log gốc dùng. Kho dùng nó để đòi chỉ mục chữ từng từ
+// của một cụm.
+func Words(s string) []string {
+	var out []string
+	start := -1
+	for i := 0; i <= len(s); i++ {
+		switch {
+		case i < len(s) && !isSeparator(s[i]):
+			if start < 0 {
+				start = i
+			}
+		case start >= 0:
+			out = append(out, s[start:i])
+			start = -1
+		}
+	}
+	return out
+}
+
 // containsWord báo phrase đứng trong s thành nguyên từ: ngay trước và ngay sau nó là đầu, cuối chuỗi
 // hay một byte tách từ. Hai chuỗi đã hạ A–Z. Khi một chỗ khớp không đúng ranh giới, chỗ khớp đúng kế
 // tiếp chỉ có thể bắt đầu ngay sau một byte tách từ, nên nhảy tới đó thay vì lùi từng byte; chuỗi lặp

@@ -20,6 +20,16 @@ type buffer struct {
 	budget   int  // byte mà một bước giữ dòng được dùng
 	sortCut  bool // một sort không nêu N đã bỏ bớt dòng ở trần
 	bytesCut bool // một bước đã bỏ bớt dòng vì quá budget
+	// perEvent: dãy vào của sort còn nhiều bản của một sự kiện; sort giữ bản đứng đầu bảng.
+	perEvent bool
+	// sort ghi lại sort đầu tiên đã giữ bao nhiêu dòng, để câu danh sách biết đã đọc đủ chưa; nil khi không có sort.
+	sort *sortState
+}
+
+// sortState là kết quả của sort đầu tiên trong một lần chạy.
+type sortState struct {
+	held   int
+	shrunk bool // sức chứa bị co vì trần byte
 }
 
 // bufferFactor là số lần ListBytes mà sort hay tail được giữ: dòng đang giữ mang cả những trường không in ra.
@@ -211,6 +221,8 @@ func compareKeys(keys []SortKey, x, y *Row) int {
 type worstFirst struct {
 	rows []*Row
 	keys []SortKey
+	// at là chỗ trong rows của mỗi event_id đang giữ; nil khi dãy vào đã không còn bản trùng.
+	at map[string]int
 }
 
 // Len, Less, Swap, Push và Pop làm worstFirst thành heap.Interface.
@@ -220,17 +232,46 @@ func (h *worstFirst) Len() int { return len(h.rows) }
 func (h *worstFirst) Less(i, j int) bool { return compareRows(h.keys, h.rows[i], h.rows[j]) > 0 }
 
 // Swap đổi chỗ hai dòng.
-func (h *worstFirst) Swap(i, j int) { h.rows[i], h.rows[j] = h.rows[j], h.rows[i] }
+func (h *worstFirst) Swap(i, j int) {
+	h.rows[i], h.rows[j] = h.rows[j], h.rows[i]
+	h.moved(i)
+	h.moved(j)
+}
+
+// moved ghi lại chỗ mới của dòng ở i.
+func (h *worstFirst) moved(i int) {
+	if h.at != nil {
+		h.at[h.rows[i].Values[FieldEventID]] = i
+	}
+}
 
 // Push thêm một *Row; chỉ heap.Push gọi.
-func (h *worstFirst) Push(x any) { h.rows = append(h.rows, x.(*Row)) } //nolint:forcetypeassert // chỉ sorted đẩy vào, và chỉ đẩy *Row
+func (h *worstFirst) Push(x any) {
+	h.rows = append(h.rows, x.(*Row)) //nolint:forcetypeassert // chỉ sorted đẩy vào, và chỉ đẩy *Row
+	h.moved(len(h.rows) - 1)
+}
 
 // Pop lấy dòng cuối mảng; chỉ heap.Pop gọi.
 func (h *worstFirst) Pop() any {
 	last := h.rows[len(h.rows)-1]
 	h.rows[len(h.rows)-1] = nil
 	h.rows = h.rows[:len(h.rows)-1]
+	if h.at != nil {
+		delete(h.at, last.Values[FieldEventID])
+	}
 	return last
+}
+
+// replace thay dòng ở i bằng r rồi sắp lại heap, trả số byte tăng thêm.
+func (h *worstFirst) replace(i int, r *Row) int {
+	old := h.rows[i]
+	if h.at != nil {
+		delete(h.at, old.Values[FieldEventID])
+	}
+	h.rows[i] = r
+	h.moved(i)
+	heap.Fix(h, i)
+	return r.size() - old.size()
 }
 
 // sorted đọc hết dãy, giữ s.N dòng đầu bảng bằng heap rồi đưa ra theo thứ tự. Bộ nhớ theo s.N chứ không theo số dòng
@@ -241,26 +282,38 @@ func (h *worstFirst) Pop() any {
 func sorted(in iter.Seq[*Row], s *Sort, b *buffer) iter.Seq[*Row] {
 	return func(yield func(*Row) bool) {
 		h := &worstFirst{keys: s.Keys}
+		if b.perEvent {
+			h.at = make(map[string]int)
+		}
 		capacity, size, seen, shrunk := s.N, 0, 0, false
 		for r := range in {
-			seen++
 			r.keys = make([]sortKey, len(s.Keys))
 			for i, k := range s.Keys {
 				r.keys[i] = keyOf(k.Field, r)
 			}
-			switch {
-			case h.Len() < capacity:
-				heap.Push(h, r)
-				size += r.size()
-			case compareRows(s.Keys, r, h.rows[0]) < 0:
-				size += r.size() - h.rows[0].size()
-				h.rows[0] = r
-				heap.Fix(h, 0)
+			// Bản khác của một sự kiện đang giữ: chỉ thay khi bản này đứng trước. Bản của một sự kiện đã bị loại thì so với
+			// gốc như dòng mới, và gốc chỉ có tốt lên, nên heap vẫn giữ đúng các sự kiện đầu bảng.
+			if i, held := h.at[r.Values[FieldEventID]]; held {
+				if compareRows(s.Keys, r, h.rows[i]) < 0 {
+					size += h.replace(i, r)
+				}
+			} else {
+				seen++
+				switch {
+				case h.Len() < capacity:
+					heap.Push(h, r)
+					size += r.size()
+				case compareRows(s.Keys, r, h.rows[0]) < 0:
+					size += h.replace(0, r)
+				}
 			}
 			for size > b.budget && h.Len() > 1 {
 				size -= heap.Pop(h).(*Row).size() //nolint:forcetypeassert // Pop trả đúng loại đã Push
 				capacity, shrunk = h.Len(), true
 			}
+		}
+		if b.sort == nil {
+			b.sort = &sortState{held: h.Len(), shrunk: shrunk}
 		}
 		slices.SortFunc(h.rows, func(x, y *Row) int { return compareRows(s.Keys, x, y) })
 		for _, r := range h.rows {

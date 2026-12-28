@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 2: các lát 3A.1c, 3A.4, 3A.6b. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 12 tới 26 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 28/12/2026 (ticket 22):** mục 3.8 viết lại theo mã: ba mức đúng, từng phép so được đẩy, câu danh sách đọc từng đợt, `sort` nào kho xếp hộ, `tail` vì sao không đẩy; mục 9 thêm tên test.
+
 **Thay đổi 28/12/2026 (ticket 21):** mục 3.7 thêm những chỗ chốt khi làm sáu lệnh gom (tên cột, chọn nhóm nào khi quá trần, trần bộ nhớ 256 MiB, đường của `timechart` và `chart`, `bin`, luật chỉ dùng `stats count()`); mục 3.2 thêm mã `limit-buckets`; mục 5 và 9 thêm trần và tên test.
 
 **Thay đổi 28/12/2026 (ticket 20):** mục 3.7 thêm những chỗ chốt khi làm tám lệnh trên từng dòng (giới hạn đối số, cờ `sort` chỉ bật khi bước sau dùng hết, trần byte của `sort` và `tail`, `stats` sau một lệnh đã bỏ bớt dòng là lỗi).
@@ -446,33 +448,54 @@ Nhắc tới trường đã bị `fields`, `table`, `rename`, `stats` bỏ là l
 
 ### 3.8 Đẩy xuống ClickHouse
 
-Mỗi phép so dịch ra một trong ba loại: **đúng hẳn**; **đúng trừ byte hỏng** (kho trả thêm mọi dòng không phải UTF-8); **rộng hơn**. Phủ định của một vế không đúng hẳn thì thành `true`, trừ `!~` có dạng riêng. Go luôn lọc lại, nên rộng hơn chỉ tốn thời gian. Danh sách được đẩy nằm ở **một** bảng trong `internal/storage`; vào bảng chỉ khi có ca so hai đường xanh.
+Mỗi điều kiện dịch ra một trong ba mức: **đúng hẳn**; **đúng trừ byte hỏng** (đúng trên dòng mà cột được so là UTF-8, còn dòng có byte hỏng thì kho giữ lại); **rộng hơn**. Go luôn lọc lại, nên rộng hơn chỉ tốn thời gian, còn hẹp hơn là mất dòng. `AND` đẩy những nhánh đẩy được và lấy mức yếu nhất; `OR` chỉ đẩy khi mọi nhánh đẩy được; `NOT` chỉ đẩy quanh một nhánh đúng hẳn; `!~` có dạng riêng. Danh sách được đẩy nằm ở **một** hàm, `translator.condition` trong `internal/storage/filter.go`; một phép chỉ vào đó khi có ca so hai đường xanh.
 
-| Vế | SQL | Loại |
+| Vế | SQL | Mức |
 |---|---|---|
-| `=`, `!=`, so thứ tự trên cột của kho, `IN`, `f=*` | như giai đoạn 1 | đúng hẳn |
-| CIDR | `cột BETWEEN toIPv6(đầu) AND toIPv6(cuối) AND cột != toIPv6('::')` | đúng hẳn |
-| `CONTAINS`, `STARTSWITH`, `ENDSWITH` trên cột chữ | `position(lower(cột), v) > 0`, `startsWith`, `endsWith`, `AND cột != ''` | đúng hẳn (`lower` làm từng byte) |
-| `=~`, `!~` | `match(lower(cột), p)`; `p` = `(?-s)(?:MẪU)\|[^\x00-\x{10FFFF}]` | đúng trừ byte hỏng |
-| `*`, `?` | `lower(cột) LIKE p`, thoát `\ % _` | đúng trừ byte hỏng |
-| từ một token | `hasToken(lower(raw_data), w)` | đúng hẳn |
-| từ có dấu câu | `hasToken` mỗi token `AND position(lower(raw_data), w) > 0` | rộng hơn |
-| `unmapped.*`, `CONTAINS` trên IP, `ioc` tên miền hay băm | không đẩy, hay vế rộng hơn | rộng hơn |
+| `=`, `!=` trên cột chữ, hằng không phải số | `lower(cột) = lower(v)`, `NOT (…)` | đúng hẳn |
+| `=`, `!=`, so thứ tự trên cột số; `=`, `!=` trên IP và `event_id` | như giai đoạn 1 | đúng hẳn |
+| Cột chữ so với hằng số (`user.name=7`), so thứ tự trên cột chữ | không đẩy ("007" bằng "7" với bộ tính Go) | |
+| `f=*` | `cột != ''`, `!= toIPv6('::')`, `!= 0` (cổng, `original_size`), `1` | đúng hẳn |
+| `f IN (…)` | `OR` của các `=` | như `=` |
+| CIDR | `cột BETWEEN toIPv6(đầu) AND toIPv6(cuối) AND cột != toIPv6('::')`; dải IPv6 trừ thêm vùng `::ffff:0.0.0.0/96` mà kho ghi IPv4 vào | đúng hẳn |
+| `CONTAINS`, `STARTSWITH`, `ENDSWITH` trên cột chữ | `position(lower(cột), lower(v)) > 0`, `startsWith`, `endsWith`, `AND cột != ''` | đúng hẳn (`lower` làm từng byte) |
+| `*`, `?` | `cột != '' AND (lower(cột) LIKE lower(p) OR NOT isValidUTF8(cột))`, `p` đã thoát `\ % _` | đúng trừ byte hỏng |
+| `=~` | `cột != '' AND (match(lower(cột), p) OR NOT isValidUTF8(cột))` | đúng trừ byte hỏng |
+| `!~` | `cột = '' OR NOT match(lower(cột), p) OR NOT isValidUTF8(cột)` | đúng trừ byte hỏng |
+| Từ một token | `hasToken(lower(raw_data), lower(w))`, dùng được chỉ mục `idx_raw` | đúng hẳn |
+| Cụm có dấu tách | `hasToken` từng token `AND position(lower(raw_data), lower(w)) > 0` | rộng hơn |
+| `ioc=` địa chỉ | `src_ip = v OR dst_ip = v` | đúng hẳn |
+| `ioc=` tên miền, mã băm | `lower(dns_query) = lower(v) OR` vế từ ở trên | đúng hẳn khi `v` là một token, không thì rộng hơn |
+| `unmapped.*`, hàm trong `where`, `CONTAINS` trên IP, mẫu có `\B` | không đẩy | |
 
-Tới hết ticket 18, mới sáu phép so trên cột của kho được đẩy. Mọi phép so mới và trường `unmapped.*` để Go xét, nên câu chỉ có chúng quét cả khoảng và chạm trần 1.000.000 dòng sớm; ticket 22 đưa từng phép vào danh sách đẩy khi có ca so hai đường xanh.
-
-**Dịch mẫu regex.** Đọc mẫu bằng `regexp/syntax` (cờ `syntax.Perl`), hạ chữ ASCII trong hằng; lớp ký tự phủ định (có `unicode.MaxRune`: `[^…]`, `\W`, `\S`) giữ chữ thường chỉ khi chữ hoa của nó cũng trong lớp, lớp thường thì thêm chữ thường của mọi chữ hoa; in lại bằng `String()`. Go khớp mẫu đó trên chuỗi đã hạ A–Z, nên hai đường cùng một mẫu. Mẫu có `\B` không đẩy.
+**Dịch mẫu regex.** Đọc mẫu bằng `regexp/syntax` (cờ `syntax.Perl`), hạ chữ ASCII trong hằng; lớp ký tự phủ định (có `unicode.MaxRune`: `[^…]`, `\W`, `\S`) giữ chữ thường chỉ khi chữ hoa của nó cũng trong lớp, lớp thường thì thêm chữ thường của mọi chữ hoa; in lại bằng `String()`. Go khớp mẫu đó trên chuỗi đã hạ A–Z, nên hai đường cùng một mẫu. SQL là `p` = `(?-s)(?:MẪU)|[^\x00-\x{10FFFF}]`: ClickHouse mặc định cho `.` khớp xuống dòng, Go thì không (`String()` vốn đã viết `.` thành `(?-s:.)`, tiền tố chỉ giữ cho chắc); nhánh sau không khớp gì mà tắt bộ tối ưu trả thiếu (mục 3.0).
 
 **Câu danh sách:**
 
 ```sql
-SELECT time, event_id, … FROM events
+SELECT time, <cột Go cần> FROM events
 WHERE time >= {from} AND time < {to} AND <nguồn> AND <lọc>
-ORDER BY time DESC, event_id DESC LIMIT {k}
+ORDER BY [<khoá sort>,] time DESC, event_id DESC LIMIT {k}
 SETTINGS max_result_rows = 0
 ```
 
-`time >= {from} AND time < {to}` ở đây và ở các mục dưới viết tắt cho cặp điều kiện kèm giờ tròn của `storage` (`timeFrom`, `timeBefore`; LLD 04). Go lọc lại và bỏ trùng theo `event_id`. Chưa đủ số dòng cần mà kho đã trả đủ `k` thì chạy lại với `k × 10`; `k` quá 1.000.000 thì dừng, trả phần đang có kèm cờ `scanned-rows`. `k` đầu là số cần cộng 10% và 100. `sort`, `head` trên cột của kho dùng cùng cách, đổi `ORDER BY` cho đúng thứ tự ở mục 3.7 (cột chữ: thiếu cuối, số trước, rồi `lower(cột), cột`).
+`time >= {from} AND time < {to}` ở đây và ở các mục dưới viết tắt cho cặp điều kiện kèm giờ tròn của `storage` (`timeFrom`, `timeBefore`; LLD 04).
+
+- Kho không bỏ trùng (`LIMIT 1 BY event_id` hết bộ nhớ, mục 3.0); Go lọc lại và bỏ trùng theo `event_id`. Vì thiếu thì hỏi lại được, `LIMIT` áp cả khi lọc gần đúng.
+- `k` đầu là số cần cộng 10% và 100. Số cần: 1.001 (trần dòng của kết quả cộng một), hay `N` của `head`, hay `N` của `sort` (của `head` đứng ngay sau nếu nhỏ hơn).
+- Kho trả đúng `k` dòng, Go lấy hết mà chưa đủ thì chạy lại với `k × 10`, chặn ở 1.000.001; tổng số dòng đọc thừa không quá một phần chín đợt cuối. Với `sort` kho xếp hộ, heap đã đủ số sự kiện khác nhau thì thôi. Tới trần mà còn thì cờ `scanned-rows`.
+- **`sort` kho xếp hộ** khi mọi khoá là `time`, `event_id`, cột số (trừ `type_uid`: số quá 15 chữ số được `query` coi là chữ), cột IP hay cột chữ của kho, và không có `dedup` đứng trước. Biểu thức cho đúng thứ tự ở mục 3.7: thiếu cuối ở cả hai chiều; cột chữ thì số trước chữ, số theo giá trị (`toDecimal128`, tối đa 15 chữ số), chữ theo `lower(cột)` rồi `cột`; IP theo 16 byte. Cột do `eval`, `rex`, `bin` tạo luôn nằm ở ô mới, không phải cột của kho, nên không bao giờ bị đẩy nhầm.
+- `sort` giữ mỗi `event_id` một dòng là **bản đứng đầu bảng theo khoá sort**, không phải bản mới nhất, ở cả hai đường: nhờ vậy không cần tìm bản mới nhất trước khi xếp. Hai bản chỉ khác nhau khi một sự kiện gửi lại mang giờ hay parser khác. `sort` đứng trước `stats` thì khác: như mọi lệnh trước `stats`, bản trùng bị bỏ trước và giữ bản mới nhất.
+- **`tail`**, `sort` kho không xếp được, và `sort` sau `dedup` đọc cả khoảng một lần. Kế hoạch 3A.4 ghi `tail` cũng là `ORDER BY … LIMIT`; làm vậy không rẻ mà đúng được, vì đọc xuôi thì gặp bản cũ trước và không biết còn bản mới hơn. Muốn sự kiện cũ nhất trên khoảng lớn thì `sort time | head N`, kho xếp hộ (TD-51).
+- Đường tính của kết quả là `clickhouse` khi kho xếp hộ `sort`; câu danh sách khác là `go`, kể cả khi kho đã lọc bớt.
+
+Đo ở lab ngày 28/12/2026, 80.000 sự kiện (95.757 dòng kể cả bản trùng), lấy lượt nhanh nhất trong ba, "trước" là cùng mã nhưng kho giấu `CanSort`:
+
+| Câu | Dòng lên Go | Thời gian |
+|---|---|---|
+| `* \| sort 5 -src_endpoint.port` | 95.757 → 105 | 87 → 9 ms |
+| `* \| sort user.name \| head 10` | 95.757 → 111 | 135 → 19 ms |
+| `class_uid>0 \| sort -src_endpoint.ip \| head 10` | 63.498 → 111 | 101 → 10 ms |
 
 **Câu gom** chạy ở kho khi mọi vế lọc **đúng hẳn** hoặc đúng trừ byte hỏng, mọi trường `by` là cột của kho hay mốc thời gian, mọi phép gộp và `eval` đứng trước nằm trong danh sách được đẩy. Vế đúng trừ byte hỏng: câu đếm thêm `sum(NOT isValidUTF8(cột))`; khác 0 thì bỏ kết quả và tính bằng Go. Còn lại Go gom, chạm trần 1.000.000 dòng thì **lỗi** `limit-rows`.
 
@@ -731,7 +754,8 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Mỗi phép so, mỗi hàm một bảng ca | `TestCompare_Semantics_INV08`, `TestCompile_Comparisons`, `TestScan_NewComparisons_INV08`; hàm: `TestEval_Functions`, `TestEval_Operators`, `TestCompile_EvalErrors`, `TestEval_ClockAndZone_ADR0048`, `TestEval_LongStrings_INV10`, `TestQueryDocs_MatchCode`; `FuzzCompile`, `FuzzRoundTrip`, `FuzzEval` | 18, 19 |
 | Lệnh dòng | `TestRun_Columns`, `TestRun_Sort`, `TestRun_HeadTailDedup`, `TestRun_CommandsThenStats_INV08`, `TestRun_SortCap_INV10`, `TestRun_BufferBytes_INV10`, `TestCompile_CommandErrors`, `TestSearch_SortHeadWholeRange_Nano10`, `BenchmarkPipeline_RexSortHead` | 20 |
 | Lệnh gom | `TestRun_StatsAggregations`, `TestRun_StatsPercentileIndex`, `TestRun_StatsByList`, `TestRun_TopRare`, `TestRun_Bin`, `TestRun_Timechart`, `TestRun_TimechartDays_ADR0048`, `TestRun_TimechartOthers`, `TestRun_Chart`, `TestCompile_GatherErrors`; trần: `TestRun_GroupCapKeepsSmallestKeys_INV10`, `TestRun_TruncatedThenRanked_INV10`, `TestRun_ValuesCap_INV10`, `TestRun_GatherLimits_INV10`, `TestSearch_StatsOverLimit_INV10`, `TestSearch_GatherLimitCodes_INV10`, `TestAggregate_ManyGroups_INV10` | 21 |
-| Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08` | 22, 23 |
+| Đẩy xuống | `TestCondition_INV08`, `TestLikeEscape_INV08`, `TestOrderBy_INV08`, `TestScanSQL_OrderAndLimit_INV08`, `TestScan_TextUsesIndex` (đọc `EXPLAIN`), `TestRun_ListBatches_INV08`, `TestRun_SortPushdown_INV08`, `TestRun_SortPushdownBatches_INV08`, `TestRun_SortOneRowPerEvent_INV08` | 22 |
+| Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_FilterEdges_INV08` (22); `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08` (23) | 22, 23 |
 | Đếm nhanh | `TestCount_FastEqualsExact_INV11`: trùng trong một giờ, vắt hai giờ, tới sau lúc xét, không ghi giờ | 24, 25 |
 | Đo NFR-21 | `make bench-search` | 25 |
 

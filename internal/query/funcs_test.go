@@ -393,7 +393,7 @@ func TestCompile_WordsStillSearch(t *testing.T) {
 }
 
 // Câu có eval chạy từng dòng: where sau eval bỏ dòng, cột do câu tạo đứng cuối bảng, phép sau dùng được cột của phép
-// trước, và kho không được cắt danh sách ở số dòng của nó.
+// trước, và kho được hỏi theo đợt rộng hơn số dòng của danh sách.
 func TestRun_EvalList(t *testing.T) {
 	t.Parallel()
 	store := &memStore{rows: logins()}
@@ -409,8 +409,8 @@ func TestRun_EvalList(t *testing.T) {
 	if len(got.Rows) != 1 || got.Rows[0][7] != "11" || got.Rows[0][8] != "true" {
 		t.Errorf("Rows = %q, muốn đúng sự kiện cổng 10", got.Rows)
 	}
-	if store.got.Max != query.DefaultLimits().ScanRows+1 {
-		t.Errorf("Max = %d, muốn %d: where sau eval còn bỏ dòng", store.got.Max, query.DefaultLimits().ScanRows+1)
+	if store.got.Max != 211 {
+		t.Errorf("Max = %d, muốn đợt đầu 211", store.got.Max)
 	}
 	if !slices.Contains(store.got.Fields, query.FieldSrcPort) {
 		t.Errorf("Fields = %v, muốn có src_endpoint.port mà eval đọc", store.got.Fields)

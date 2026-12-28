@@ -20,64 +20,123 @@ func mustCompile(t *testing.T, src string) *query.Plan {
 	return p
 }
 
-// Bảng ở LLD 04 mục 3.2: mỗi nút cho SQL gì, đúng hẳn hay gần đúng. Sai ở đây là trả thiếu (một
-// NOT quanh nút gần đúng) hay LIMIT cắt trước khi Go lọc (INV-08).
+// Bảng ở LLD 08 mục 3.8: mỗi nút cho SQL gì và đúng tới đâu. Sai ở đây là trả thiếu (một NOT quanh nút không đúng
+// hẳn) hay LIMIT của câu gom cắt trước khi Go lọc (INV-08).
 func TestCondition_INV08(t *testing.T) {
 	t.Parallel()
+	const token = "hasToken(lower(raw_data), lower({p0:String}))"
 	for _, tc := range []struct {
 		src, sql string
-		exact    bool
+		level    precision
 	}{
-		{"*", "", true},
-		{"user.name=Root", "lower(user_name) = lower({p0:String})", true},
-		{`user.name=""`, "lower(user_name) = lower({p0:String})", true},
-		{"user.name!=root", "NOT (lower(user_name) = lower({p0:String}))", true},
+		{"*", "", exact},
+		{"user.name=Root", "lower(user_name) = lower({p0:String})", exact},
+		{`user.name=""`, "lower(user_name) = lower({p0:String})", exact},
+		{"user.name!=root", "NOT (lower(user_name) = lower({p0:String}))", exact},
 		// Hằng là số: "007" phải khớp "7", mà so chữ thì không.
-		{"user.name=7", "", false},
-		{"user.name!=7", "", false},
-		{"user.name>7", "", false},
-		{"class_uid=3002", "class_uid = {p0:Float64}", true},
-		{"class_uid!=3002", "NOT (class_uid = {p0:Float64})", true},
-		{"severity_id>=4", "severity_id >= {p0:Float64}", true},
+		{"user.name=7", "", wider},
+		{"user.name!=7", "", wider},
+		{"user.name>7", "", wider},
+		{"class_uid=3002", "class_uid = {p0:Float64}", exact},
+		{"class_uid!=3002", "NOT (class_uid = {p0:Float64})", exact},
+		{"severity_id>=4", "severity_id >= {p0:Float64}", exact},
 		// type_uid là UInt64: số quá 15 chữ số không phải "số" với query, nên không được hơn hằng nào.
-		{"type_uid>300200", "(type_uid < 1000000000000000 AND type_uid > {p0:Float64})", true},
-		{"type_uid<=300200", "type_uid <= {p0:Float64}", true},
+		{"type_uid>300200", "(type_uid < 1000000000000000 AND type_uid > {p0:Float64})", exact},
+		{"type_uid<=300200", "type_uid <= {p0:Float64}", exact},
 		// Cổng và original_size: 0 là thiếu, không được khớp phép so số nào.
-		{"src_endpoint.port<1024", "(src_port != 0 AND src_port < {p0:Float64})", true},
-		{"dst_endpoint.port=22", "(dst_port != 0 AND dst_port = {p0:Float64})", true},
-		{"original_size>100", "(original_size != 0 AND original_size > {p0:Float64})", true},
-		{`src_endpoint.port=""`, "src_port = 0", true},
-		{`original_size!=""`, "NOT (original_size = 0)", true},
-		{"src_endpoint.ip=45.9.1.2", "src_ip = toIPv6({p0:String})", true},
-		{`dst_endpoint.ip=""`, "dst_ip = toIPv6('::')", true},
-		{"event_id=000000000000000000000000000000ab", "event_id = unhex({p0:String})", true},
-		{"NOT status_id=2", "NOT (status_id = {p0:Float64})", true},
+		{"src_endpoint.port<1024", "(src_port != 0 AND src_port < {p0:Float64})", exact},
+		{"dst_endpoint.port=22", "(dst_port != 0 AND dst_port = {p0:Float64})", exact},
+		{"original_size>100", "(original_size != 0 AND original_size > {p0:Float64})", exact},
+		{`src_endpoint.port=""`, "src_port = 0", exact},
+		{`original_size!=""`, "NOT (original_size = 0)", exact},
+		{"src_endpoint.ip=45.9.1.2", "src_ip = toIPv6({p0:String})", exact},
+		{`dst_endpoint.ip=""`, "dst_ip = toIPv6('::')", exact},
+		{"event_id=000000000000000000000000000000ab", "event_id = unhex({p0:String})", exact},
+		{"NOT status_id=2", "NOT (status_id = {p0:Float64})", exact},
 		// Phủ định của "thừa" là "thiếu": NOT quanh nút gần đúng không đẩy gì.
-		{"NOT user.name=7", "", false},
-		{"NOT (status_id=2 user.name=7)", "", false},
-		{"class_uid=1 status_id=2", "(class_uid = {p0:Float64} AND status_id = {p1:Float64})", true},
-		{"class_uid=1 user.name=7", "(class_uid = {p0:Float64})", false},
-		{"user.name=7 user.name=8", "", false},
-		{"class_uid=1 OR status_id=2", "(class_uid = {p0:Float64} OR status_id = {p1:Float64})", true},
+		{"NOT user.name=7", "", wider},
+		{"NOT (status_id=2 user.name=7)", "", wider},
+		{"class_uid=1 status_id=2", "(class_uid = {p0:Float64} AND status_id = {p1:Float64})", exact},
+		{"class_uid=1 user.name=7", "(class_uid = {p0:Float64})", wider},
+		{"user.name=7 user.name=8", "", wider},
+		{"class_uid=1 OR status_id=2", "(class_uid = {p0:Float64} OR status_id = {p1:Float64})", exact},
 		// OR chỉ đẩy khi mọi nhánh đẩy được: bỏ một nhánh là trả thiếu.
-		{"class_uid=1 OR user.name=7", "", false},
-		{"status_id=1 (class_uid=1 OR user.name=7)", "(status_id = {p0:Float64})", false},
+		{"class_uid=1 OR user.name=7", "", wider},
+		{"status_id=1 (class_uid=1 OR user.name=7)", "(status_id = {p0:Float64})", wider},
 		// Nhánh đẩy được một phần vẫn là tập thừa, nên OR của nó vẫn đẩy được.
-		{"(class_uid=1 user.name=7) OR status_id=2", "((class_uid = {p0:Float64}) OR status_id = {p1:Float64})", false},
-		// Phép so của ticket 18 và trường động chưa được đẩy: AND chỉ bỏ nhánh đó, OR và NOT bỏ cả.
-		{`root`, "", false},
-		{"src_endpoint.ip=10.0.0.0/8", "", false},
-		{"unmapped.a=1", "", false},
-		{"NOT unmapped.a=1", "", false},
-		{"user.name=*", "", false},
-		{"NOT user.name=web*", "", false},
-		{"class_uid=1 ioc=1.2.3.4", "(class_uid = {p0:Float64})", false},
-		{"class_uid=1 OR user.name CONTAINS x", "", false},
+		{"(class_uid=1 user.name=7) OR status_id=2", "((class_uid = {p0:Float64}) OR status_id = {p1:Float64})", wider},
+		// Trường động và hàm trong where chưa được đẩy: AND chỉ bỏ nhánh đó, OR và NOT bỏ cả.
+		{"unmapped.a=1", "", wider},
+		{"NOT unmapped.a=1", "", wider},
+		{"class_uid=1 | where len(user.name)>3", "(class_uid = {p0:Float64})", wider},
+		// Phép so của LLD 08 mục 3.5.
+		{"user.name=*", "user_name != ''", exact},
+		{"src_endpoint.port=*", "src_port != 0", exact},
+		{"status_id=*", "1", exact},
+		{"NOT src_endpoint.ip=*", "NOT (src_ip != toIPv6('::'))", exact},
+		{"user.name IN (a, b)", "(lower(user_name) = lower({p0:String}) OR lower(user_name) = lower({p1:String}))", exact},
+		{"user.name IN (a, 7)", "", wider},
+		{"src_endpoint.ip=10.0.0.0/8", "(src_ip BETWEEN toIPv6({p0:String}) AND toIPv6({p1:String}) AND src_ip != toIPv6('::'))", exact},
+		{"dst_endpoint.ip=2001:db8::/32", "(dst_ip BETWEEN toIPv6({p0:String}) AND toIPv6({p1:String}) AND dst_ip != toIPv6('::')" +
+			" AND NOT (dst_ip BETWEEN toIPv6('::ffff:0.0.0.0') AND toIPv6('::ffff:255.255.255.255')))", exact},
+		{"user.name CONTAINS ad", "(user_name != '' AND position(lower(user_name), lower({p0:String})) > 0)", exact},
+		{"user.name STARTSWITH ad", "(user_name != '' AND startsWith(lower(user_name), lower({p0:String})))", exact},
+		{"user.name ENDSWITH ad", "(user_name != '' AND endsWith(lower(user_name), lower({p0:String})))", exact},
+		{"src_endpoint.ip CONTAINS 10", "", wider},
+		{"user.name=web*", "(user_name != '' AND (lower(user_name) LIKE lower({p0:String}) OR NOT isValidUTF8(user_name)))", exactUTF8},
+		{"NOT user.name=web*", "", wider},
+		{`user.name=~"^ad"`, "(user_name != '' AND (match(lower(user_name), {p0:String}) OR NOT isValidUTF8(user_name)))", exactUTF8},
+		{`user.name!~"^ad"`, "(user_name = '' OR NOT match(lower(user_name), {p0:String}) OR NOT isValidUTF8(user_name))", exactUTF8},
+		{`NOT user.name!~"ad"`, "", wider},
+		{`user.name=~"a\Bb"`, "", wider},
+		{"root", token, exact},
+		{"NOT root", "NOT (" + token + ")", exact},
+		{`"failed password"`, "(" + token + " AND hasToken(lower(raw_data), lower({p1:String})) AND position(lower(raw_data), lower({p2:String})) > 0)", wider},
+		{`NOT "failed password"`, "", wider},
+		{"class_uid=1 ioc=1.2.3.4", "(class_uid = {p0:Float64} AND (src_ip = toIPv6({p1:String}) OR dst_ip = toIPv6({p2:String})))", exact},
+		{"ioc=evilexample", "(lower(dns_query) = lower({p0:String}) OR hasToken(lower(raw_data), lower({p1:String})))", exact},
+		{"class_uid=1 OR user.name CONTAINS x", "(class_uid = {p0:Float64} OR (user_name != '' AND position(lower(user_name), lower({p1:String})) > 0))", exact},
 	} {
 		var tr translator
-		sql, exact := tr.condition(mustCompile(t, tc.src).Filter)
-		if sql != tc.sql || exact != tc.exact {
-			t.Errorf("condition(%q) = %q, %v; muốn %q, %v", tc.src, sql, exact, tc.sql, tc.exact)
+		sql, level := tr.condition(mustCompile(t, tc.src).Filter)
+		if sql != tc.sql || level != tc.level {
+			t.Errorf("condition(%q) = %q, %v; muốn %q, %v", tc.src, sql, level, tc.sql, tc.level)
+		}
+	}
+}
+
+// Ký tự đại diện của câu thành của LIKE, còn "%", "_", "\" người viết gõ vẫn là chữ thường. Thoát thiếu "\" là SQL lọc
+// hẹp hơn câu; thiếu "%" hay "_" chỉ làm nó rộng hơn nên bài so hai đường không thấy, phải đóng đinh ở đây.
+func TestLikeEscape_INV08(t *testing.T) {
+	t.Parallel()
+	if got, want := likeEscape.Replace(`a_b%c\d*e?`), `a\_b\%c\\d%e_`; got != want {
+		t.Errorf("likeEscape = %q, muốn %q", got, want)
+	}
+}
+
+// Mỗi khoá kho nhận xếp cho đúng biểu thức ORDER BY; khoá không nhận thì query phải tự xếp.
+func TestOrderBy_INV08(t *testing.T) {
+	t.Parallel()
+	number := "(match(user_name, '^-?[0-9]+([.][0-9]+)?$') AND length(replaceRegexpAll(user_name, '[^0-9]', '')) <= 15)"
+	for _, tc := range []struct {
+		field query.Field
+		desc  bool
+		want  string
+	}{
+		{query.FieldTime, false, "time ASC"},
+		{query.FieldSrcPort, true, "src_port = 0, src_port DESC"},
+		{query.FieldStatusID, false, "status_id ASC"},
+		{query.FieldSrcIP, true, "src_ip = toIPv6('::'), src_ip DESC"},
+		{query.FieldEventID, false, "event_id ASC"},
+		{query.FieldUserName, true, "user_name = '', NOT " + number + ", toDecimal128OrZero(if(" + number + ", user_name, ''), 15) DESC" +
+			", if(" + number + ", '', lower(user_name)) DESC, if(" + number + ", '', user_name) DESC"},
+		{query.FieldTypeUID, false, ""},
+		{query.FieldCount, false, ""},
+		{query.FieldExtra, false, ""},
+	} {
+		got, ok := orderBy(query.SortKey{Field: tc.field, Desc: tc.desc})
+		if got != tc.want || ok != (tc.want != "") {
+			t.Errorf("orderBy(%v, %v) = %q, %v; muốn %q", tc.field, tc.desc, got, ok, tc.want)
 		}
 	}
 }
@@ -93,14 +152,15 @@ func TestColumns_EveryField(t *testing.T) {
 	}
 }
 
-// LIMIT chỉ khi bộ lọc đúng hẳn; không thì cắt trước khi Go lọc là trả thiếu (INV-08).
-func TestScanSQL_LimitOnlyWhenExact_INV08(t *testing.T) {
+// Câu có thứ tự luôn LIMIT và không bỏ trùng trong kho: Run hỏi lại khi thiếu. Câu gom đọc mọi dòng, chỉ LIMIT khi lọc
+// đúng hẳn (INV-08).
+func TestScanSQL_OrderAndLimit_INV08(t *testing.T) {
 	t.Parallel()
 	from := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
-	plan := func(src string, newest bool) query.ScanPlan {
+	plan := func(src string, newest bool, order ...query.SortKey) query.ScanPlan {
 		return query.ScanPlan{
 			Filter: mustCompile(t, src).Filter, Range: query.TimeRange{From: from, To: from.Add(time.Hour)}, Sources: query.AllSources(),
-			Fields: []query.Field{query.FieldSrcPort, query.FieldSrcIP, query.FieldUserName, query.FieldEventID}, NewestFirst: newest, Max: 101,
+			Fields: []query.Field{query.FieldSrcPort, query.FieldSrcIP, query.FieldUserName, query.FieldEventID}, NewestFirst: newest, Order: order, Max: 101,
 		}
 	}
 	sql, _ := scanSQL(plan("status_id=2", true))
@@ -108,19 +168,21 @@ func TestScanSQL_LimitOnlyWhenExact_INV08(t *testing.T) {
 		" WHERE time >= {from:DateTime64(3, 'UTC')} AND toStartOfHour(time) >= toStartOfHour({from:DateTime64(3, 'UTC')})" +
 		" AND time < {to:DateTime64(3, 'UTC')} AND toStartOfHour(time) <= toStartOfHour({to:DateTime64(3, 'UTC')})" +
 		" AND status_id = {p0:Float64}" +
-		" ORDER BY time DESC, event_id DESC LIMIT 1 BY event_id LIMIT {max:UInt64} SETTINGS max_result_rows = 0"
+		" ORDER BY time DESC, event_id DESC LIMIT {max:UInt64} SETTINGS max_result_rows = 0"
 	if diff := cmp.Diff(want, sql); diff != "" {
 		t.Errorf("SQL (-muốn +được):\n%s", diff)
 	}
-	// Danh sách với lọc gần đúng: bỏ trùng trong kho sẽ giữ một bản TRƯỚC khi Go lọc, và bản bị bỏ
-	// có thể là bản duy nhất khớp (hai lần nhận có thể phân tích khác nhau). Go tự bỏ trùng.
-	sql, _ = scanSQL(plan("user.name=7", true))
-	if strings.Contains(sql, "LIMIT") || !strings.HasSuffix(sql, " ORDER BY time DESC, event_id DESC SETTINGS max_result_rows = 0") {
-		t.Errorf("danh sách với lọc gần đúng: xếp thứ tự, không bỏ trùng, không cắt: %s", sql)
+	sql, _ = scanSQL(plan("user.name=7", true, query.SortKey{Field: query.FieldSrcPort, Desc: true}))
+	if !strings.HasSuffix(sql, " ORDER BY src_port = 0, src_port DESC, time DESC, event_id DESC LIMIT {max:UInt64} SETTINGS max_result_rows = 0") {
+		t.Errorf("danh sách xếp theo cổng, lọc gần đúng: %s", sql)
 	}
 	sql, _ = scanSQL(plan("user.name=7", false))
 	if strings.Contains(sql, "LIMIT") || strings.Contains(sql, "ORDER BY") {
 		t.Errorf("câu gom với lọc gần đúng: đọc mọi dòng, mọi bản: %s", sql)
+	}
+	sql, _ = scanSQL(plan("status_id=2", false))
+	if !strings.HasSuffix(sql, " LIMIT {max:UInt64} SETTINGS max_result_rows = 0") {
+		t.Errorf("câu gom với lọc đúng hẳn: %s", sql)
 	}
 }
 

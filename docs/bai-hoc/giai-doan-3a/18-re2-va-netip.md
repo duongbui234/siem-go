@@ -1,5 +1,7 @@
 # Bài 18. Thêm phép so vào ngôn ngữ: RE2, netip và type switch không ai canh
 
+> **Đã đổi ở ticket 22:** các phép so của bài này nay được đẩy xuống ClickHouse (trừ `unmapped.*` và mẫu có `\B`). Câu danh sách vẫn ghi `đường tính: go`, vì kho chỉ lọc hộ còn Go xét lại ([bài 22](22-dich-cay-sang-sql.md)).
+
 ## 1. Ticket này làm gì
 
 Câu tìm giờ nói được những thứ người trực hay cần: `web*`, `IN (…)`, dải `10.0.0.0/8`, `=~` / `!~`, `CONTAINS`, `STARTSWITH`, `ENDSWITH`, `f=*`, `ioc=`, từ đứng một mình trong log gốc, `unmapped.<khoá>`, và `earliest=-1h` ngay trong câu ([LLD 08](../../thiet-ke/08-tim-kiem.md) mục 3.5). Mã mới: `internal/query/{compare,bound,unmapped}.go`.

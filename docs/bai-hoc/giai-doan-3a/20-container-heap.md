@@ -1,5 +1,7 @@
 # Bài 20. `container/heap` giữ K dòng đầu, và chuỗi lệnh bằng `iter.Seq`
 
+> **Đã đổi ở ticket 22:** `sort` trên cột của kho nay được ClickHouse xếp hộ rồi heap ở đây đọc từng đợt; heap có thêm bảng `at` theo `event_id` để giữ mỗi sự kiện một dòng ([bài 22](22-dich-cay-sang-sql.md)).
+
 ## 1. Ticket này làm gì
 
 Câu tìm có thêm tám lệnh trên từng dòng: `table`, `fields`, `rename`, `rex`, `sort`, `head`, `tail`, `dedup` ([LLD 08](../../thiet-ke/08-tim-kiem.md) mục 3.7). Mã mới: `internal/query/commands.go` (đọc câu) và `operators.go` (chạy).

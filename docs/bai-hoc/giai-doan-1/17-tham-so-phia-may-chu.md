@@ -1,5 +1,7 @@
 # Bài 17. Tham số phía máy chủ, thoát chuỗi, `errors.As`
 
+> **Đã đổi ở giai đoạn 3A, ticket 22:** câu danh sách nay `LIMIT` cả khi lọc gần đúng, và `query.Run` hỏi lại với `LIMIT` gấp mười khi thiếu; câu gom vẫn chỉ `LIMIT` khi lọc đúng hẳn. Danh sách phép được đẩy cũng dài hơn nhiều ([bài 22](../giai-doan-3a/22-dich-cay-sang-sql.md)).
+
 ## 1. Ticket này làm gì
 
 Câu truy vấn giờ chạy được trên ClickHouse thật. `internal/storage` dịch phần điều kiện đẩy được thành `WHERE`, đọc dòng theo luồng, còn `query.Run` lọc lại bằng Go. Kèm theo: sai mật khẩu kho không còn làm `event-sink` dừng, và mỗi trần của máy chủ thành một `*query.LimitError`.

@@ -23,8 +23,8 @@ var _ query.Aggregator = (*Events)(nil)
 // một dòng, kể cả khi rỗng.
 func aggregateSQL(p query.AggPlan) (sql string, params *chquery.Params, ok bool) {
 	var t translator
-	cond, exact := t.condition(p.Filter)
-	if !exact {
+	cond, level := t.condition(p.Filter)
+	if level != exact {
 		return "", nil, false
 	}
 	var inner, keys strings.Builder // "expr AS k0, …" và "k0, …, ", đều kết bằng dấu phẩy

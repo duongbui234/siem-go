@@ -44,7 +44,9 @@ type memStore struct {
 	fail      error // trả sau failAfter dòng
 	failAfter int
 
-	got     query.ScanPlan
+	got query.ScanPlan
+	// limit: kho dừng ở plan.Max dòng, như kho thật.
+	limit   bool
 	calls   int
 	yielded int
 	closed  bool
@@ -58,6 +60,9 @@ func (m *memStore) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.R
 		slices.SortStableFunc(rows, func(a, b query.Row) int {
 			return cmp2.Or(b.Time.Compare(a.Time), strings.Compare(b.Values[query.FieldEventID], a.Values[query.FieldEventID]))
 		})
+	}
+	if m.limit && p.Max > 0 && len(rows) > p.Max {
+		rows = rows[:p.Max]
 	}
 	return func(yield func(query.Row, error) bool) {
 		defer func() { m.closed = true }()
@@ -230,7 +235,7 @@ func TestRun_ScanPlan(t *testing.T) {
 				query.FieldClassUID, query.FieldStatusID, query.FieldSrcIP, query.FieldUserName,
 				query.FieldDeviceHostname, query.FieldSourceID, query.FieldRawData, query.FieldEventID,
 			},
-			newest: true, max: 101,
+			newest: true, max: 211,
 		},
 		{
 			src:    "status_id=2 OR status_id=1 | stats count by user.name",

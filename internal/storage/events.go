@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iter"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,17 +52,19 @@ func timeBefore(param string) string {
 // scanSQL dựng câu quét của một ScanPlan cùng tham số của nó. Cột đầu là time, sau đó đúng các
 // trường của plan.Fields theo thứ tự.
 //
-// Khi điều kiện đúng hẳn, câu có LIMIT theo plan.Max; câu danh sách (NewestFirst) khi đó thêm LIMIT 1
-// BY event_id đứng trước, giữ bản mới nhất, để Max đếm sự kiện khác nhau. Lọc gần đúng thì không LIMIT
-// cái nào: cắt trước khi Go lọc là trả thiếu, và bỏ trùng trước khi Go lọc có thể giữ đúng bản không
-// khớp (Go tự bỏ trùng). Câu gom đọc mọi bản, vì giờ đầu, giờ cuối tính trên cả bản trùng (như min,
-// max của Aggregate).
+// Câu có thứ tự (NewestFirst) xếp theo plan.Order rồi mới nhất trước, và luôn LIMIT theo plan.Max, cả khi lọc gần đúng:
+// Run nhận đủ Max dòng mà còn thiếu thì hỏi lại với Max lớn hơn. Nhờ LIMIT, ClickHouse chỉ giữ Max dòng đầu thay vì
+// xếp cả khoảng (đo ngày 28/12/2026: cả ngày 86 triệu sự kiện, 300 dòng mới nhất dưới 0,2 giây). Không bỏ trùng ở đây:
+// "LIMIT 1 BY event_id" phải nhớ mọi event_id và hết bộ nhớ ở cỡ đó; Go bỏ trùng.
+//
+// Câu gom không xếp, và chỉ LIMIT khi lọc đúng hẳn; nó đọc mọi bản, vì giờ đầu, giờ cuối tính trên cả bản trùng (như
+// min, max của Aggregate).
 //
 // max_result_rows = 0 vì Go đếm dòng nó đọc và huỷ câu khi đủ (query.Limits.ScanRows); trần 200.000
 // của hồ sơ tài khoản sẽ chặn câu trước trần đó.
 func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 	var t translator
-	cond, exact := t.condition(p.Filter)
+	cond, level := t.condition(p.Filter)
 	var b strings.Builder
 	b.WriteString("SELECT time")
 	for _, f := range p.Fields {
@@ -81,17 +84,69 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 		b.WriteString(cond)
 	}
 	if p.NewestFirst {
-		b.WriteString(" ORDER BY time DESC, event_id DESC")
-	}
-	if exact && p.Max > 0 {
-		if p.NewestFirst {
-			b.WriteString(" LIMIT 1 BY event_id")
+		b.WriteString(" ORDER BY ")
+		for _, k := range p.Order {
+			if expr, ok := orderBy(k); ok {
+				b.WriteString(expr + ", ")
+			}
 		}
+		b.WriteString("time DESC, event_id DESC")
+	}
+	if p.Max > 0 && (p.NewestFirst || level == exact) {
 		b.WriteString(" LIMIT {max:UInt64}")
 		t.params.Uint("max", uint64(p.Max)) //nolint:gosec // G115: Max dương vừa kiểm
 	}
 	b.WriteString(" SETTINGS max_result_rows = 0")
 	return b.String(), &t.params
+}
+
+var _ query.Sorter = (*Events)(nil)
+
+// CanSort cài query.Sorter: true khi mọi khoá có biểu thức ORDER BY cho đúng thứ tự của query.
+func (e *Events) CanSort(keys []query.SortKey) bool {
+	return !slices.ContainsFunc(keys, func(k query.SortKey) bool {
+		_, ok := orderBy(k)
+		return !ok
+	})
+}
+
+// orderBy dịch một khoá của sort thành các mục ORDER BY xếp đúng như query: thiếu cuối ở cả hai chiều, rồi số trước chữ,
+// số theo giá trị, chữ theo bản hạ A–Z rồi theo byte, địa chỉ theo 16 byte; chiều giảm chỉ đảo trong từng loại. Đây là
+// danh sách duy nhất các khoá kho được xếp, mỗi loại có ca so hai đường. type_uid không có trong đó: số quá 15 chữ số
+// được query coi là chữ.
+func orderBy(k query.SortKey) (string, bool) {
+	dir := " ASC"
+	if k.Desc {
+		dir = " DESC"
+	}
+	f := k.Field
+	switch {
+	case f == query.FieldTime:
+		return "time" + dir, true
+	case f >= query.NumFields || f == query.FieldCount || f == query.FieldTypeUID || columns[f] == "":
+		return "", false
+	}
+	col := columns[f]
+	switch f.Kind() {
+	case query.KindNumber:
+		if f.ZeroIsMissing() {
+			return col + " = 0, " + col + dir, true
+		}
+		return col + dir, true
+	case query.KindIP:
+		return col + " = toIPv6('::'), " + col + dir, true
+	case query.KindEventID:
+		return col + dir, true
+	case query.KindString:
+		// Cùng định nghĩa "số" với query: dấu trừ tuỳ chọn, chữ số, phần lẻ tuỳ chọn, tổng không quá 15 chữ số.
+		// toDecimal128 giữ đúng từng giá trị; số bằng nhau ("007", "7") thì không so tiếp bằng chữ.
+		number := "(match(" + col + ", '^-?[0-9]+([.][0-9]+)?$') AND length(replaceRegexpAll(" + col + ", '[^0-9]', '')) <= 15)"
+		return col + " = '', NOT " + number +
+			", toDecimal128OrZero(if(" + number + ", " + col + ", ''), 15)" + dir +
+			", if(" + number + ", '', lower(" + col + "))" + dir +
+			", if(" + number + ", '', " + col + ")" + dir, true
+	}
+	return "", false
 }
 
 // selectExpr là biểu thức đọc một trường: mọi số về UInt64, event_id về hex chữ thường; chữ và địa

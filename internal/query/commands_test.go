@@ -412,12 +412,14 @@ func TestRun_ScanMax_INV08(t *testing.T) {
 		src  string
 		want int
 	}{
-		{"*", l.ListRows + 1},
-		{`* | eval a=1 | rex "(?P<b>x)" | rename a as c | head 5 | table c, b`, l.ListRows + 1},
+		// Đợt đầu là số cần cộng 10% và 100. Lệnh bỏ dòng cũng đọc từng đợt, thiếu thì hỏi thêm.
+		{"*", 211},
+		{`* | eval a=1 | rex "(?P<b>x)" | rename a as c | head 5 | table c, b`, 105},
+		{"* | dedup user.name", 211},
+		{"* | eval a=1 | where a=1", 211},
+		// tail, và sort mà kho không xếp hộ, phải thấy cả khoảng.
 		{"* | sort time", l.ScanRows + 1},
 		{"* | tail", l.ScanRows + 1},
-		{"* | dedup user.name", l.ScanRows + 1},
-		{"* | eval a=1 | where a=1", l.ScanRows + 1},
 	} {
 		store := &memStore{}
 		if _, err := run(t, tc.src, query.Store{Scanner: store}); err != nil {

@@ -89,11 +89,15 @@ type ScanPlan struct {
 	Fields  []Field // trường Run sẽ đọc, xếp theo số, không trùng; Time luôn phải có
 	// Extra là tên các trường động của câu, để Run tách từ FieldUnmapped. Kho không cần đọc nó.
 	Extra []string
-	// NewestFirst: cho câu danh sách. Dòng mới hơn đến trước, cùng giờ thì event_id lớn trước, mỗi
-	// event_id một dòng (bản mới nhất). false: cho phép gom, kho đưa MỌI dòng, kể cả bản trùng.
+	// NewestFirst: cho câu danh sách và câu có lệnh phụ thuộc thứ tự. Dòng mới hơn đến trước, cùng giờ thì event_id lớn
+	// trước. Kho được đưa cả bản trùng của một sự kiện; Run bỏ. false: cho phép gom, kho đưa MỌI dòng.
 	NewestFirst bool
-	// Max: kho lọc được ĐÚNG HẲN Filter thì chỉ cần đưa Max dòng; lọc gần đúng thì không được cắt,
-	// vì cắt trước khi Go lọc là trả thiếu.
+	// Order: xếp theo các khoá này trước, đúng như "sort" của Run, rồi mới theo thứ tự NewestFirst. Chỉ đặt khi kho cài
+	// Sorter và nhận các khoá.
+	Order []SortKey
+	// Max: kho đưa nhiều nhất Max dòng. NewestFirst thì được cắt cả khi lọc gần đúng: đưa đúng Max dòng nghĩa là có thể
+	// còn, và Run hỏi lại với Max lớn hơn. Còn lại chỉ được cắt khi lọc ĐÚNG HẲN Filter, vì cắt trước khi Go lọc là trả
+	// thiếu.
 	Max int
 }
 
@@ -113,6 +117,12 @@ type AggPlan struct {
 // tài nguyên trước khi trả về.
 type Scanner interface {
 	Scan(ctx context.Context, p ScanPlan) iter.Seq2[Row, error]
+}
+
+// Sorter là Scanner xếp được theo một số khoá đúng như Run xếp. Kho không cài, hay không nhận khoá, thì Run đọc cả
+// khoảng rồi tự xếp.
+type Sorter interface {
+	CanSort(keys []SortKey) bool
 }
 
 // Aggregator gom ngay trong kho. ok = false khi không lọc được ĐÚNG HẲN Filter; khi đó Run tự gom.
@@ -261,6 +271,9 @@ type feed struct {
 	unique bool
 	cut    bool
 	err    error
+	// read là số dòng kho đã đưa; drained: người nhận lấy hết dãy mà không tự dừng.
+	read    int
+	drained bool
 }
 
 // rows là iter.Seq của các dòng khớp bộ lọc, đánh số theo thứ tự đến. Người nhận dừng thì việc đọc kho dừng theo.
@@ -269,8 +282,8 @@ func (f *feed) rows(yield func(*Row) bool) {
 	if f.unique {
 		seen = make(map[string]struct{})
 	}
-	seq := 0
-	f.cut, f.err = scan(f.ctx, f.s, f.plan, f.e, f.max, func(row *Row) bool {
+	seq, stopped := 0, false
+	f.read, f.cut, f.err = scan(f.ctx, f.s, f.plan, f.e, f.max, func(row *Row) bool {
 		if f.unique {
 			id := row.Values[FieldEventID]
 			if _, dup := seen[id]; dup {
@@ -281,8 +294,11 @@ func (f *feed) rows(yield func(*Row) bool) {
 		}
 		row.seq = seq
 		seq++
-		return yield(row)
+		ok := yield(row)
+		stopped = !ok
+		return ok
 	})
+	f.drained = !stopped && !f.cut && f.err == nil
 }
 
 // stats chạy câu có lệnh gom: ở kho khi được, không thì ở Go.
@@ -348,18 +364,17 @@ const timeLayout = "2006-01-02T15:04:05.000Z07:00"
 const ctxCheckEvery = 64 // một dòng 64 KiB qua một regex lớn có thể mất hàng chục ms
 
 // scan đọc kho theo plan, lọc lại khoảng thời gian và điều kiện bằng Go, đưa dòng khớp cho keep.
-// keep trả false thì dừng. cut = true khi kho còn dòng sau khi đã đọc maxRows.
-func scan(ctx context.Context, s Scanner, plan ScanPlan, e *env, maxRows int, keep func(*Row) bool) (cut bool, err error) {
-	read := 0
+// keep trả false thì dừng. read là số dòng đã đọc; cut = true khi kho còn dòng sau khi đã đọc maxRows.
+func scan(ctx context.Context, s Scanner, plan ScanPlan, e *env, maxRows int, keep func(*Row) bool) (read int, cut bool, err error) {
 	for row, err := range s.Scan(ctx, plan) {
 		if err != nil {
-			return false, err
+			return read, false, err
 		}
 		if read == maxRows {
-			return true, nil
+			return read, true, nil
 		}
 		if read++; read%ctxCheckEvery == 0 && ctx.Err() != nil {
-			return false, ctx.Err()
+			return read, false, ctx.Err()
 		}
 		row.env = e
 		if len(plan.Extra) > 0 {
@@ -370,37 +385,100 @@ func scan(ctx context.Context, s Scanner, plan ScanPlan, e *env, maxRows int, ke
 			continue
 		}
 		if !keep(&row) {
-			return false, nil
+			return read, false, nil
 		}
 	}
 	// Kho phải đưa ra lỗi khi bị huỷ; hỏi thêm một lần để một kho dừng êm không thành kết quả "đủ".
-	return false, ctx.Err()
+	return read, false, ctx.Err()
+}
+
+// listRead là cách đọc kho cho một câu danh sách.
+type listRead struct {
+	// need > 0: đọc từng đợt, bắt đầu từ chừng need dòng và hỏi thêm khi thiếu; 0: đọc cả khoảng một lần.
+	need int
+	// order là khoá sort đẩy xuống kho; nil là thứ tự mặc định.
+	order []SortKey
+	// perEvent: sort là lệnh đầu tiên phụ thuộc thứ tự, nên chính nó bỏ bản trùng, giữ bản đứng đầu bảng. Nhờ vậy kho xếp
+	// hay Go xếp đều ra cùng bảng mà không phải tìm bản mới nhất trước.
+	perEvent bool
+}
+
+// planRead chọn cách đọc. Lệnh chỉ cần phần đầu (không lệnh nào, head, sort mà kho xếp được) thì đọc từng đợt; tail, hay
+// sort kho không xếp được, phải thấy cả khoảng. dedup đứng trước sort thì không đẩy sort: "dòng đầu" của dedup là theo
+// thứ tự mặc định.
+func planRead(p *Plan, s Scanner, listRows int) listRead {
+	deduped := false
+	for i, stage := range p.Pre {
+		switch stage := stage.(type) {
+		case *Head:
+			return listRead{need: min(stage.N, listRows+1)}
+		case *Tail:
+			return listRead{}
+		case *Dedup:
+			deduped = true
+		case *Sort:
+			sorter, ok := s.(Sorter)
+			if deduped || !ok || !sorter.CanSort(stage.Keys) {
+				return listRead{perEvent: !deduped}
+			}
+			return listRead{need: min(stage.N, headAfter(p.Pre[i+1:], stage.N)), order: stage.Keys, perEvent: true}
+		case *Eval, *Where, *Rex, *Bin, *Project, *Rename:
+		}
+	}
+	return listRead{need: listRows + 1}
+}
+
+// headAfter trả N của head đứng ngay sau, bỏ qua các lệnh chỉ đổi cột; không có thì def.
+func headAfter(stages []Stage, def int) int {
+	for _, s := range stages {
+		switch s := s.(type) {
+		case *Project, *Rename:
+		case *Head:
+			return s.N
+		default:
+			return def
+		}
+	}
+	return def
 }
 
 // list chạy câu không có stats: sự kiện khớp, mới nhất trước, mỗi event_id một dòng, qua chuỗi lệnh.
 func list(ctx context.Context, s Scanner, p *Plan, e *env, r TimeRange, src Sources, l Limits) (Table, error) {
-	t := Table{Path: PathGo}
 	base := []Field{FieldEventID, FieldSourceID} // bỏ trùng và lọc nguồn đọc chúng dù bảng không in
 	for _, c := range p.cols {
-		t.Columns = append(t.Columns, c.name)
 		if c.f < FieldExtra {
 			base = append(base, c.f)
 		}
 	}
-	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, NewestFirst: true, Max: l.ListRows + 1}
-	// Một lệnh bỏ dòng hay phải xem cả tập thì kho không được cắt ở số dòng của danh sách. head chỉ lấy phần đầu, nên
-	// đi cùng được.
-	if slices.ContainsFunc(p.Pre, func(s Stage) bool {
-		switch s.(type) {
-		case *Where, *Sort, *Tail, *Dedup:
-			return true
-		}
-		return false
-	}) {
-		plan.Max = l.ScanRows + 1
+	how := planRead(p, s, l.ListRows)
+	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, NewestFirst: true, Order: how.order}
+	all := l.ScanRows + 1 // thêm một để biết còn nữa
+	k := all
+	if how.need > 0 {
+		k = how.need + how.need/10 + 100
 	}
-	source := &feed{ctx: ctx, s: s, plan: plan, e: e, max: l.ScanRows, unique: true}
-	held := &buffer{budget: bufferFactor * l.ListBytes}
+	// Mỗi đợt đọc lại từ đầu với k gấp mười, nên tổng số dòng đọc thừa không quá một phần chín của đợt cuối.
+	for ; ; k *= 10 {
+		plan.Max = min(k, all)
+		t, short, err := readList(ctx, s, p, e, plan, how, l)
+		if err != nil || !short || plan.Max == all {
+			return t, err
+		}
+	}
+}
+
+// readList đọc một đợt và dựng bảng. short báo đợt này có thể thiếu: kho đưa đúng plan.Max dòng, Go lấy hết mà vẫn chưa
+// đủ, nên phải hỏi lại với Max lớn hơn.
+func readList(ctx context.Context, s Scanner, p *Plan, e *env, plan ScanPlan, how listRead, l Limits) (t Table, short bool, err error) {
+	t = Table{Path: PathGo}
+	if how.order != nil {
+		t.Path = PathClickHouse // việc xếp chạy ở kho
+	}
+	for _, c := range p.cols {
+		t.Columns = append(t.Columns, c.name)
+	}
+	source := &feed{ctx: ctx, s: s, plan: plan, e: e, max: l.ScanRows, unique: !how.perEvent}
+	held := &buffer{budget: bufferFactor * l.ListBytes, perEvent: how.perEvent}
 	size := 0
 	for row := range chain(source.rows, p.Pre, held) {
 		if len(t.Rows) == l.ListRows {
@@ -419,13 +497,19 @@ func list(ctx context.Context, s Scanner, p *Plan, e *env, r TimeRange, src Sour
 		t.Rows = append(t.Rows, out)
 	}
 	if source.err != nil {
-		return Table{}, source.err
+		return Table{}, false, source.err
 	}
 	if source.cut {
 		t.cut(FlagScannedRows)
 	}
 	t.flagBuffer(held)
-	return t, nil
+	short = source.drained && source.read == plan.Max
+	// Kho đã xếp: đủ need sự kiện khác nhau trong heap thì dòng chưa đọc không chen vào được nữa. Heap bị co vì trần byte
+	// thì đọc thêm cũng không giữ được hơn.
+	if short && how.order != nil && held.sort != nil {
+		short = held.sort.held < how.need && !held.sort.shrunk
+	}
+	return t, short, nil
 }
 
 // fieldsOf gộp các cột của kho mà bộ lọc và các lệnh đọc với base, xếp theo số, không trùng. Cột không được liệt kê thì
