@@ -131,6 +131,9 @@ func (s *Site) Refuse(w http.ResponseWriter, r *http.Request, who auth.Principal
 		s.message(w, r, http.StatusServiceUnavailable, "Chưa làm được", unavailable(err))
 	case !who.Known():
 		s.toLogin(w, r)
+	case who.MustChangePassword:
+		// Đăng nhập lần đầu đi qua đây: tới thẳng chỗ làm được việc duy nhất họ làm được, thay vì một trang 403.
+		http.Redirect(w, r, "/me", http.StatusSeeOther)
 	default:
 		s.render(w, r, http.StatusForbidden, s.pages.message,
 			view{Title: "Không được phép", Who: who, Data: "Vai trò của bạn không được làm việc này."})

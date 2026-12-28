@@ -3,9 +3,11 @@
 package audit_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -362,5 +364,80 @@ func TestAudit_ActorOf(t *testing.T) {
 				t.Errorf("ActorOf = %q, %v; muốn %q", got, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestAudit_SearchAndCheck: trang kiểm toán lọc theo người, việc và khoảng giờ, mới nhất trước, đi tiếp bằng Before;
+// kết quả kiểm chuỗi được giữ một lúc rồi mới đọc lại bảng, và chuỗi bị sửa thì báo đúng chỗ.
+func TestAudit_SearchAndCheck(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dsn := testkit.MigratedPostgres(t)
+	api, admin := openPool(t, roleDSN(t, dsn, "siem_api")), openPool(t, dsn)
+	for _, e := range []audit.Entry{
+		{Actor: "truc-1", Action: "alert.close", Object: "a", Result: audit.OK},
+		{Actor: "qt-1", Action: "user.create", Object: "b", Result: audit.OK},
+		{Actor: "truc-1", Action: "alert.ack", Object: "c", Result: audit.OK},
+		{Actor: "truc-1", Action: "alert.close", Object: "d", Result: audit.OK},
+	} {
+		if err := appendRow(ctx, api, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := audit.List(ctx, api, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := func(f audit.Filter) string {
+		t.Helper()
+		f.Limit = cmp.Or(f.Limit, 10)
+		rows, err := audit.NewReader(api).Search(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		for _, r := range rows {
+			out.WriteString(r.Object)
+		}
+		return out.String()
+	}
+	for name, tt := range map[string]struct {
+		filter audit.Filter
+		want   string
+	}{
+		"không lọc":       {audit.Filter{}, "dcba"},
+		"theo người":      {audit.Filter{Actor: "truc-1"}, "dca"},
+		"theo việc":       {audit.Filter{Action: "alert.close"}, "da"},
+		"cả hai":          {audit.Filter{Actor: "qt-1", Action: "alert.close"}, ""},
+		"từ giờ dòng hai": {audit.Filter{From: all[1].At}, "dcb"},
+		"trước dòng ba":   {audit.Filter{To: all[2].At}, "ba"},
+		"trang kế":        {audit.Filter{Before: all[2].Seq}, "ba"},
+		"trần":            {audit.Filter{Limit: 2}, "dc"},
+	} {
+		if got := objects(tt.filter); got != tt.want {
+			t.Errorf("%s = %q, muốn %q", name, got, tt.want)
+		}
+	}
+
+	held, fresh := audit.NewChecker(api, time.Hour), audit.NewChecker(api, 0)
+	check := func(c *audit.Checker) audit.Report {
+		t.Helper()
+		rep, at, err := c.Check(ctx)
+		if err != nil || at.IsZero() {
+			t.Fatalf("Check = %v, %v", at, err)
+		}
+		return rep
+	}
+	if rep := check(held); rep.Broken != 0 || rep.Rows != 4 {
+		t.Fatalf("chuỗi mới: %+v", rep)
+	}
+	if _, err := admin.Exec(ctx, "UPDATE siem.audit_log SET actor = 'ke-khac' WHERE seq = 2"); err != nil {
+		t.Fatal(err)
+	}
+	if rep := check(held); rep.Broken != 0 {
+		t.Errorf("kết quả còn hạn mà đã đọc lại: %+v", rep)
+	}
+	if rep := check(fresh); rep.Broken != 2 || rep.Rows != 1 {
+		t.Errorf("chuỗi bị sửa: %+v, muốn gãy ở dòng 2", rep)
 	}
 }

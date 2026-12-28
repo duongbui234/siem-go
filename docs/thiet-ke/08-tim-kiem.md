@@ -802,7 +802,7 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 |---|---|---|
 | Khoá theo chủ | `TestAPIKey_FollowsOwner_INV09` | 13 |
 | Con trỏ qua hai tiến trình | `TestCursor_AcrossInstances` | 13 |
-| `siem_app` không đóng được cảnh báo; `api` không tạo được khoá | `TestRoles_AppCannotCloseAlert_T05`, `TestRoles_APICannotIssueKey_T54` | 13 |
+| `siem_app` không đóng được cảnh báo; `api` cấp và thu khoá nhưng không sửa được khoá đã cấp (cấp từ trang web: ticket 43) | `TestRoles_AppCannotCloseAlert_T05`, `TestRoles_APIKeyRights_T54` | 13, 43 |
 | Phạm vi trong câu SQL; kết quả cũ thành 404; nguồn `audit` | `TestSearch_ScopeInPlan_Nano16` | 14 |
 | Luật không trễ khi 4 câu nặng | `TestSearch_DoesNotStarveRules` | 14 |
 | Kho chết; kết quả mất | `TestSearch_StoreDown_INV06`, `TestSearch_ResultLost_INV06` | 14 |

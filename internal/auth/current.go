@@ -16,7 +16,7 @@ const selectCurrent = `SELECT u.user_id, u.login, r.role_id, r.permissions, r.so
 FROM siem.users u
 JOIN siem.roles r ON r.role_id = u.role_id
 LEFT JOIN siem.api_keys k ON k.key_id = $2 AND k.owner_id = u.user_id AND k.revoked_at IS NULL AND k.expires_at > now()
-WHERE u.user_id = $1 AND u.disabled_at IS NULL`
+WHERE u.user_id = $1 AND u.disabled_at IS NULL AND NOT u.must_change_password`
 
 // Current trả quyền lúc này của người userID, qua khoá keyID nếu khác zero. Dùng cho việc làm thay một người sau khi
 // họ đã đi: câu tìm chạy nền kiểm lại quyền ngay trước khi đọc kho, nên bị khoá, hạ quyền hay thu hồi khoá sau lúc

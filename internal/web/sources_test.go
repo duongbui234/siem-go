@@ -160,7 +160,7 @@ func newSources(t *testing.T, who auth.Principal, store *fakeSources, errs api.S
 	site, err := web.New(web.Config{
 		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, f.denials), Exceptions: noExceptions(),
-		Sources: api.NewSourceDesk(store, errs, f.denials), Health: noHealth(),
+		Sources: api.NewSourceDesk(store, errs, f.denials), Health: noHealth(), People: noPeople(), Chain: noChain{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,
 	})
 	if err != nil {

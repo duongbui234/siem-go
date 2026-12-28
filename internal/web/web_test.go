@@ -131,7 +131,7 @@ func newHandlerOn(t *testing.T, f *fakeAuth, reg prometheus.Registerer) *api.Han
 		f.sessions = map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}
 	}
 	site, err := web.New(web.Config{
-		Sources: noSources(), Health: noHealth(),
+		Sources: noSources(), Health: noHealth(), People: noPeople(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{}, InstallID: install, Metrics: reg,
@@ -506,7 +506,7 @@ func TestWeb_MeAndLogout(t *testing.T) {
 		want []string
 	}{
 		"mọi nguồn": {principal("truc-1", auth.RoleAnalyst), []string{"truc-1", "analyst", "xem cảnh báo, nhận và đóng cảnh báo, tìm sự kiện", "mọi nguồn"}},
-		"giới hạn":  {principal("xem-1", auth.RoleViewer, "bastion", "web"), []string{"viewer", "<dd>xem cảnh báo, tìm sự kiện</dd>", "bastion, web"}},
+		"giới hạn":  {principal("xem-1", auth.RoleViewer, "bastion", "web"), []string{"viewer", "<dd>xem cảnh báo, tìm sự kiện, xem sức khoẻ</dd>", "bastion, web"}},
 		"rỗng":      {auth.UserPrincipal(auth.User{Login: "x"}, auth.NewRole("x", []string{}, []string{}, false)), []string{"không việc gì", "không nguồn nào"}},
 		"thoát chữ": {principal("truc-2", auth.RoleViewer, "<img src=x>"), []string{"&lt;img src=x&gt;"}},
 	} {
@@ -546,7 +546,7 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 		t.Errorf("cookie của bản cài khác được nhận: %d", w.Code)
 	}
 	site, err := web.New(web.Config{
-		Sources: noSources(), Health: noHealth(),
+		Sources: noSources(), Health: noHealth(), People: noPeople(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
@@ -570,7 +570,7 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 func TestNew_RequiresDependencies(t *testing.T) {
 	t.Parallel()
 	full := web.Config{
-		Sources: noSources(), Health: noHealth(),
+		Sources: noSources(), Health: noHealth(), People: noPeople(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       &fakeAuth{}, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, InstallID: install,

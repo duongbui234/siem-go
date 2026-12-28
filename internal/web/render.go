@@ -29,6 +29,7 @@ type pages struct {
 	rules, rule, newRule, ruleTest                                 *template.Template
 	exceptions, newException                                       *template.Template
 	sources, source, token, health                                 *template.Template
+	admin, audit, secret                                           *template.Template
 }
 
 // view là dữ liệu của khung chung.
@@ -40,6 +41,16 @@ type view struct {
 
 // User trả tên đăng nhập hiện ở thanh đầu, hay rỗng khi chưa đăng nhập.
 func (v view) User() string { return v.Who.Actor }
+
+// CanAlerts cho biết thanh đầu có mục cảnh báo không, cùng lý do như CanSearch. Người còn mật khẩu đầu tiên không có
+// quyền nào nên không thấy mục nào.
+func (v view) CanAlerts() bool { return v.Who.Allows(auth.AlertsRead) }
+
+// CanAdmin cho biết thanh đầu có mục quản trị không.
+func (v view) CanAdmin() bool { return v.Who.Allows(auth.UsersWrite) }
+
+// CanAudit cho biết thanh đầu có mục kiểm toán không.
+func (v view) CanAudit() bool { return v.Who.Allows(auth.AuditRead) }
 
 // CanSearch cho biết thanh đầu có mục tìm kiếm không. Ẩn mục là cho đỡ rối, không phải phép bảo vệ: đường /search tự
 // kiểm quyền.
@@ -68,6 +79,7 @@ func parsePages() (pages, error) {
 		"rules": &p.rules, "rule": &p.rule, "newrule": &p.newRule, "ruletest": &p.ruleTest,
 		"exceptions": &p.exceptions, "newexception": &p.newException,
 		"sources": &p.sources, "source": &p.source, "token": &p.token, "health": &p.health,
+		"admin": &p.admin, "audit": &p.audit, "secret": &p.secret,
 	} {
 		parts := []string{"templates/layout.html", "templates/" + name + ".html"}
 		if name == "search" || name == "result" {

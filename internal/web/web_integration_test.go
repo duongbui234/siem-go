@@ -95,14 +95,14 @@ func newStack(t *testing.T) stack {
 		Auth: keys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), History: audit.NewReader(pool),
 		Searches: searches, Rules: api.NewRuleDesk(api.NewRules(pool), searches, noDenials{}),
 		Exceptions: api.NewExceptionDesk(api.NewExceptions(pool), api.NewRules(pool), alert.NewStore(pool), noDenials{}),
-		Sources:    noSources(), Health: noHealth(),
+		Sources:    noSources(), Health: noHealth(), People: auth.NewDirectory(pool, folder), Chain: audit.NewChecker(pool, 0),
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h, err := api.NewHandler(api.HandlerConfig{
-		Web: site, Alerts: emptyStore{}, Triage: emptyStore{}, Searches: searches, Denials: folder, Log: slog.New(slog.DiscardHandler),
+		Web: site, Alerts: emptyStore{}, Triage: emptyStore{}, Searches: searches, Denials: folder, Key: keys.Key, Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -289,6 +289,7 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), InstallID: identity.ID,
 				Searches: deps.Searches, Metrics: deps.Metrics, Log: deps.Log, Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health,
+				Chain: audit.NewChecker(deps.DB, time.Minute), People: auth.NewDirectory(deps.DB, deps.Denials),
 			})
 		},
 	}, slog.New(slog.DiscardHandler), metrics)

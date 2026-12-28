@@ -1,0 +1,117 @@
+{{define "content" -}}
+{{- with .Notice}}
+<p class="notice" role="status">{{.}}</p>
+{{- end}}
+<h2>Người</h2>
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Tên</th><th>Vai trò</th><th>Trạng thái</th><th>Tạo lúc</th><th>Đổi vai trò</th><th></th></tr></thead>
+<tbody>
+{{- $grant := .Grant}}
+{{- range .Users}}
+<tr><td>{{.Login}}</td><td>{{.Role}}</td><td>{{.Status}}</td><td>{{.Created}}</td>
+<td><form class="actions" method="post" action="/admin/users/{{.Login}}/role">
+<select name="role" aria-label="Vai trò mới của {{.Login}}">
+{{- $current := .Role}}
+{{- range $grant}}
+<option value="{{.}}"{{if eq . $current}} selected{{end}}>{{.}}</option>
+{{- end}}
+</select>
+<button type="submit">Đổi</button>
+</form></td>
+<td>
+{{- if .Disabled}}
+<form method="post" action="/admin/users/{{.Login}}/enable"><button type="submit">Mở lại</button></form>
+{{- else}}
+<form method="post" action="/admin/users/{{.Login}}/disable"><button type="submit">Khoá</button></form>
+{{- end}}
+</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+<h3>Thêm người</h3>
+<form class="stack" method="post" action="/admin/users">
+<label for="login">Tên đăng nhập</label>
+<input id="login" name="login" type="text" autocomplete="off" required>
+<label for="role">Vai trò</label>
+<select id="role" name="role" required>
+{{- range .Grant}}
+<option value="{{.}}"{{if eq . "viewer"}} selected{{end}}>{{.}}</option>
+{{- end}}
+</select>
+<button type="submit">Thêm người</button>
+</form>
+
+<h2>Vai trò</h2>
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Tên</th><th>Được làm</th><th>Nguồn được xem</th><th>Sửa</th></tr></thead>
+<tbody>
+{{- $sources := .Sources}}
+{{- range .Roles}}
+<tr><td>{{.ID}}</td><td>{{.Permissions}}</td><td>{{.Sources}}</td>
+<td>
+{{- if .Builtin}}dựng sẵn
+{{- else}}
+<details>
+<summary>Sửa {{.ID}}</summary>
+<form class="stack" method="post" action="/admin/roles/{{.ID}}">
+<label>Lấy quyền giống
+<select name="like">
+<option value="">giữ nguyên</option>
+<option value="viewer">viewer</option>
+<option value="analyst">analyst</option>
+</select></label>
+<label><input type="radio" name="scope" value="" checked> giữ nguồn như đang có</label>
+<label><input type="radio" name="scope" value="all"> mọi nguồn</label>
+<label><input type="radio" name="scope" value="some"> chỉ các nguồn đánh dấu</label>
+{{- range $sources}}
+<label><input type="checkbox" name="source" value="{{.}}"> {{.}}</label>
+{{- end}}
+<button type="submit">Lưu vai trò</button>
+</form>
+</details>
+{{- end}}
+</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+<h3>Thêm vai trò</h3>
+<form class="stack" method="post" action="/admin/roles">
+<label for="id">Tên vai trò (2 tới 32 ký tự a-z, 0-9 và dấu -)</label>
+<input id="id" name="id" type="text" autocomplete="off" required>
+<label for="like">Quyền giống</label>
+<select id="like" name="like">
+<option value="viewer">viewer</option>
+<option value="analyst">analyst</option>
+</select>
+<fieldset>
+<legend>Nguồn được xem</legend>
+<label><input type="radio" name="scope" value="some" required> chỉ các nguồn đánh dấu</label>
+<label><input type="radio" name="scope" value="all"> mọi nguồn, kể cả nguồn thêm sau</label>
+{{- range .Sources}}
+<label><input type="checkbox" name="source" value="{{.}}"> {{.}}</label>
+{{- end}}
+</fieldset>
+<button type="submit">Thêm vai trò</button>
+</form>
+
+<h2>Khoá API</h2>
+{{- if .Keys}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Của</th><th>Tên</th><th>Quyền</th><th>Trạng thái</th><th>Hết hạn</th><th>Dùng lần cuối</th><th></th></tr></thead>
+<tbody>
+{{- range .Keys}}
+<tr><td>{{.Owner}}</td><td>{{.Name}}</td><td>{{.Permissions}}</td><td>{{.Status}}</td><td>{{.Expires}}</td><td>{{.LastUsed}}</td>
+<td>{{if .Active}}<form method="post" action="/admin/keys/{{.Owner}}/{{.Name}}/revoke"><button type="submit">Thu hồi</button></form>{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Chưa ai có khoá.</p>
+{{- end}}
+{{- end}}

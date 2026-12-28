@@ -13,7 +13,9 @@
 <a class="brand" href="/">siem-go</a>
 {{- with .User}}
 <nav>
+{{- if $.CanAlerts}}
 <a href="/alerts">Cảnh báo</a>
+{{- end}}
 {{- if $.CanSearch}}
 <a href="/search">Tìm kiếm</a>
 {{- end}}
@@ -28,6 +30,12 @@
 {{- end}}
 {{- if $.CanHealth}}
 <a href="/health">Sức khoẻ</a>
+{{- end}}
+{{- if $.CanAdmin}}
+<a href="/admin">Quản trị</a>
+{{- end}}
+{{- if $.CanAudit}}
+<a href="/audit">Kiểm toán</a>
 {{- end}}
 <a href="/me">{{.}}</a>
 <form method="post" action="/logout"><button type="submit">Đăng xuất</button></form>

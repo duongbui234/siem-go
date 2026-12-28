@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -63,6 +64,80 @@ func (r Reader) ActorOf(ctx context.Context, action, object string) (string, err
 		return "", fmt.Errorf("read the audit log: %w", err)
 	}
 	return actor, nil
+}
+
+// Filter chọn dòng cho trang kiểm toán; trường để trống thì không lọc theo nó.
+type Filter struct {
+	Actor, Action string
+	From, To      time.Time // [From, To)
+	Before        int64     // chỉ dòng có số nhỏ hơn, để đi tiếp về dòng cũ; 0 là từ dòng mới nhất
+	Limit         int
+}
+
+// searchRows lọc theo Filter. Bảng chỉ có khoá chính theo seq, nên lọc theo người, việc hay giờ là đi ngược bảng tới
+// khi đủ dòng; chấp nhận được cho trang chỉ quản trị mở.
+const searchRows = selectRows + `
+WHERE ($1 = '' OR actor = $1) AND ($2 = '' OR action = $2)
+    AND ($3::timestamptz IS NULL OR at >= $3) AND ($4::timestamptz IS NULL OR at < $4)
+    AND ($5::bigint = 0 OR seq < $5)
+ORDER BY seq DESC LIMIT $6`
+
+// Search trả tối đa f.Limit dòng khớp f, mới nhất trước. Cho trang kiểm toán.
+func (r Reader) Search(ctx context.Context, f Filter) ([]Row, error) {
+	var from, to *time.Time
+	if !f.From.IsZero() {
+		from = &f.From
+	}
+	if !f.To.IsZero() {
+		to = &f.To
+	}
+	rows, err := r.db.Query(ctx, searchRows, f.Actor, f.Action, from, to, f.Before, f.Limit)
+	if err != nil {
+		return nil, fmt.Errorf("read the audit log: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Row, error) {
+		row, _, _, err := scanRow(r)
+		return row, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the audit log: %w", err)
+	}
+	return out, nil
+}
+
+// Checker kiểm chuỗi cho trang kiểm toán và giữ kết quả một lúc: mỗi lần kiểm đọc cả bảng, mà bảng chỉ lớn lên, nên
+// mở trang hay bấm lọc liên tiếp không được đọc lại cả bảng mỗi lần. Đổi lại, chỗ gãy mới có thể hiện chậm tối đa một
+// quãng đó. Dùng đồng thời được; người đến sau chờ lần kiểm đang chạy hay bỏ đi theo ctx.
+type Checker struct {
+	db    Querier
+	every time.Duration
+	turn  chan struct{} // giữ quyền đọc và ghi hai trường dưới
+	at    time.Time     // lúc kiểm xong; zero là chưa kiểm
+	last  Report
+}
+
+// NewChecker trả Checker đọc qua db, kiểm lại khi kết quả đã cũ hơn every.
+func NewChecker(db Querier, every time.Duration) *Checker {
+	return &Checker{db: db, every: every, turn: make(chan struct{}, 1)}
+}
+
+// Check trả kết quả kiểm chuỗi và lúc nó được kiểm. Lỗi là không đọc được bảng, và không được giữ lại.
+func (c *Checker) Check(ctx context.Context) (Report, time.Time, error) {
+	select {
+	case c.turn <- struct{}{}:
+		defer func() { <-c.turn }()
+	case <-ctx.Done():
+		return Report{}, time.Time{}, ctx.Err()
+	}
+	if !c.at.IsZero() && time.Since(c.at) < c.every {
+		return c.last, c.at, nil
+	}
+	rep, err := Verify(ctx, c.db)
+	if err != nil {
+		return Report{}, time.Time{}, err
+	}
+	c.at, c.last = time.Now(), rep
+	return c.last, c.at, nil
 }
 
 // Report là kết quả của một lần kiểm chuỗi.

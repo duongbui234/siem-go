@@ -5,14 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/localtime"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// Trang "của tôi" (LLD 07 mục 3.5, 3.7): người đang đăng nhập là ai, các phiên đang mở, đổi mật khẩu, đóng phiên
-// khác. Mọi việc đều trên tài khoản của phiên đang gọi; không form nào chở tên người hay mã phiên.
+// Trang "của tôi" (LLD 07 mục 3.5, 3.7; LLD 09 mục 3.10): người đang đăng nhập là ai, các phiên đang mở, đổi mật khẩu,
+// đóng phiên khác, khoá API của mình. Mọi việc đều trên tài khoản của phiên đang gọi; không form nào chở tên người hay
+// mã phiên. Người còn mật khẩu đầu tiên chỉ thấy form đổi mật khẩu.
 
 // meData là dữ liệu của trang "của tôi".
 type meData struct {
@@ -24,6 +27,18 @@ type meData struct {
 	MinPassword int    // độ dài tối thiểu của mật khẩu mới, cho nhãn của ô nhập
 	Others      bool   // có phiên khác để đóng
 	Notice      string // kết quả việc vừa làm, hay vì sao không làm được
+	MustChange  bool   // còn mật khẩu đầu tiên: chỉ hiện form đổi
+	// Khoá API của chính mình; CanKeys false thì không có phần này.
+	CanKeys  bool
+	Keys     []keyRow
+	KeyPerms []permChoice
+	KeyDays  int
+}
+
+// permChoice là một ô đánh dấu quyền của form tạo khoá.
+type permChoice struct {
+	Value auth.Permission
+	Name  string
 }
 
 // sessionRow là một dòng của bảng phiên, mọi ô đã là chữ.
@@ -46,6 +61,11 @@ var permissionNames = []struct {
 	{auth.RulesDraft, "viết nháp và thử luật"},
 	{auth.RulesPublish, "bật, tạm dừng và sửa luật đang chạy"},
 	{auth.ExceptionsWrite, "tạo và tắt ngoại lệ của luật"},
+	{auth.SourcesRead, "xem nguồn"},
+	{auth.SourcesWrite, "thêm nguồn và cấp token"},
+	{auth.HealthRead, "xem sức khoẻ"},
+	{auth.APIKeysOwn, "tạo khoá API của mình"},
+	{auth.UsersWrite, "quản người, vai trò và khoá"},
 }
 
 // me là GET /me.
@@ -56,6 +76,8 @@ func (s *Site) me(w http.ResponseWriter, r *http.Request, who auth.Principal) {
 		notice = "Đã đổi mật khẩu. Mọi phiên khác đã đóng."
 	case q.Has("closed"):
 		notice = "Đã đóng các phiên khác."
+	case q.Has("revoked"):
+		notice = "Đã thu hồi khoá. Script dùng khoá đó bị từ chối từ giờ."
 	}
 	s.mePage(w, r, who, http.StatusOK, notice)
 }
@@ -63,16 +85,20 @@ func (s *Site) me(w http.ResponseWriter, r *http.Request, who auth.Principal) {
 // mePage đọc phiên của who rồi trả trang "của tôi" với mã status và câu notice. Dùng cả khi một form bị từ chối, để
 // người dùng ở nguyên chỗ và thấy vì sao. Không đọc được phiên thì trang 503.
 func (s *Site) mePage(w http.ResponseWriter, r *http.Request, who auth.Principal, status int, notice string) {
+	data := meData{
+		Role: who.Role, AllSources: who.Scope.All(), Sources: who.Scope.Sources(), Notice: notice,
+		MinPassword: auth.MinPasswordLen, MustChange: who.MustChangePassword,
+	}
+	if who.MustChangePassword {
+		s.render(w, r, status, s.pages.me, view{Title: "Đổi mật khẩu đầu tiên", Who: who, Data: data})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
 	sessions, err := s.auth.Sessions(ctx, s.token(r), who)
 	if err != nil {
 		s.failed(w, r, err)
 		return
-	}
-	data := meData{
-		Role: who.Role, AllSources: who.Scope.All(), Sources: who.Scope.Sources(), Notice: notice,
-		MinPassword: auth.MinPasswordLen,
 	}
 	for _, p := range permissionNames {
 		if who.Allows(p.perm) {
@@ -93,6 +119,20 @@ func (s *Site) mePage(w http.ResponseWriter, r *http.Request, who auth.Principal
 		}
 		data.Others = data.Others || !x.Current
 		data.Sessions = append(data.Sessions, row)
+	}
+	if who.Allows(auth.APIKeysOwn) {
+		keys, err := s.people.Keys(ctx, who.Actor)
+		if err != nil {
+			s.failed(w, r, err)
+			return
+		}
+		data.CanKeys, data.KeyDays, data.Keys = true, defaultKeyDays, keyRows(keys, zone, time.Now())
+		// Khoá chỉ vào REST, nên hai quyền chỉ dùng được trên trang thì không mời chọn.
+		for _, p := range permissionNames {
+			if who.Allows(p.perm) && p.perm != auth.APIKeysOwn && p.perm != auth.UsersWrite {
+				data.KeyPerms = append(data.KeyPerms, permChoice{Value: p.perm, Name: p.name})
+			}
+		}
 	}
 	s.render(w, r, status, s.pages.me, view{Title: "Của tôi", Who: who, Data: data})
 }
@@ -117,6 +157,8 @@ func (s *Site) changePassword(w http.ResponseWriter, r *http.Request, who auth.P
 	case err == nil:
 		s.setCookie(w, session.Token.Reveal(), int(auth.SessionLife.Seconds()))
 		http.Redirect(w, r, "/me?changed=1", http.StatusSeeOther)
+	case errors.Is(err, auth.ErrSamePassword):
+		s.mePage(w, r, who, http.StatusUnprocessableEntity, "Mật khẩu mới phải khác mật khẩu đang dùng.")
 	case errors.Is(err, auth.ErrBadPassword):
 		s.mePage(w, r, who, http.StatusUnprocessableEntity,
 			fmt.Sprintf("Mật khẩu mới phải dài từ %d tới %d ký tự, có ít nhất %d ký tự khác nhau và không chứa tên đăng nhập.",
@@ -140,4 +182,59 @@ func (s *Site) closeSessions(w http.ResponseWriter, r *http.Request, who auth.Pr
 		return
 	}
 	http.Redirect(w, r, "/me?closed=1", http.StatusSeeOther)
+}
+
+// createKey là POST /me/keys. Thành công trả 200 kèm khoá, không chuyển hướng: khoá chỉ nằm trong một phản hồi. Gửi lại
+// form thì tên khoá đã có, ra 409, không tạo khoá nào.
+func (s *Site) createKey(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+	if !s.readForm(w, r, maxForm, "Không tạo được khoá") {
+		return
+	}
+	lifetime, ok := keyDays(r.PostForm.Get("days"))
+	if !ok {
+		s.mePage(w, r, who, http.StatusUnprocessableEntity, "Chưa tạo khoá: khoá sống từ 1 tới 365 ngày.")
+		return
+	}
+	var perms []auth.Permission
+	for _, p := range r.PostForm["perm"] {
+		perms = append(perms, auth.Permission(p))
+	}
+	name := strings.TrimSpace(r.PostForm.Get("name"))
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	token, _, err := s.people.CreateKey(ctx, who, origin(w, r), name, perms, lifetime)
+	if token == "" {
+		if status, notice, ok := peopleProblem(err); ok {
+			s.mePage(w, r, who, status, "Chưa tạo khoá: "+notice)
+			return
+		}
+		s.failed(w, r, err)
+		return
+	}
+	data := secretData{
+		Intro: "Gửi nó trong header Authorization: Bearer … khi gọi REST. Khoá có đúng những quyền bạn vừa chọn, và không hơn quyền của bạn lúc nó được dùng.",
+		Kind:  "khoá", Secret: token.Reveal(), Back: "/me", BackText: "Về trang của tôi",
+	}
+	status := http.StatusOK
+	if err != nil {
+		status = http.StatusServiceUnavailable
+		data.Warning = "Không chắc khoá đã được tạo. Chép nó, rồi mở trang của tôi: thấy khoá " + name +
+			" trong danh sách thì dùng được, không thấy thì tạo lại."
+	}
+	s.secretPage(w, r, who, status, "Khoá API mới: "+name, data)
+}
+
+// revokeOwnKey là POST /me/keys/{name}/revoke: thu hồi khoá của chính mình.
+func (s *Site) revokeOwnKey(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	if err := s.people.RevokeKey(ctx, who, origin(w, r), who.Actor, r.PathValue("name")); err != nil {
+		if status, notice, ok := peopleProblem(err); ok {
+			s.mePage(w, r, who, status, "Chưa thu hồi: "+notice)
+			return
+		}
+		s.failed(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/me?revoked=1", http.StatusSeeOther)
 }

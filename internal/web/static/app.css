@@ -103,3 +103,6 @@ dl.facts dd { margin: 0; }
 /* Trang ngoại lệ: dòng sắp hết hạn có vạch ở mép, điều kiện hết hợp nói bằng chữ. */
 .rules tr.soon td:first-child { border-left: 4px solid #c60; }
 .bad { font-weight: 700; }
+
+/* Dải đỏ: chuỗi kiểm toán gãy. */
+.alarm { border: 2px solid #c22; background: color-mix(in srgb, #d33 18%, Canvas); padding: .6rem .8rem; font-weight: 700; }

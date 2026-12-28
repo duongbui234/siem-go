@@ -39,12 +39,40 @@ type Principal struct {
 	// kế đã đúng. Khoá API lúc vào REST để rỗng, vì REST luôn viết giờ UTC; Current điền cả cho khoá, vì câu tìm chạy
 	// nền tính hour(), weekday() theo múi giờ này.
 	TimeZone string
-	perms    []Permission // riêng: chỉ gói này điền được
+	// MustChangePassword là người còn giữ mật khẩu đầu tiên do người khác đặt (LLD 09 mục 3.10). Họ không có quyền nào,
+	// và bảng đường chỉ cho mở trang đổi mật khẩu và đăng xuất.
+	MustChangePassword bool
+	perms              []Permission // riêng: chỉ gói này điền được
 }
 
-// UserPrincipal là người u đang giữ vai trò r. Người gọi đã kiểm rằng u được vào (phiên còn hạn, chưa bị khoá).
+// UserPrincipal là người u đang giữ vai trò r. Người gọi đã kiểm rằng u được vào (phiên còn hạn, chưa bị khoá). Người
+// còn phải đổi mật khẩu đầu tiên thì không mang quyền nào: quên chặn ở đâu đó thì chỗ đó vẫn từ chối.
 func UserPrincipal(u User, r Role) Principal {
-	return Principal{Actor: u.Login, UserID: u.ID, Role: r.ID, Scope: r.Scope, perms: r.Permissions()}
+	p := Principal{Actor: u.Login, UserID: u.ID, Role: r.ID, Scope: r.Scope, MustChangePassword: u.MustChangePassword}
+	if !u.MustChangePassword {
+		p.perms = r.Permissions()
+	}
+	return p
+}
+
+// CanGrant cho biết p có được đặt ai vào, hay lấy ai ra khỏi, vai trò r không (T-51): mọi quyền và mọi nguồn của r
+// phải là thứ p đang có, và vai trò admin chỉ admin đụng được. Kiểm theo thứ sắp cho đi, không chỉ theo quyền của
+// đường đã vào: đường đòi users.write, mà users.write không nói gì về việc cho được gì.
+func (p Principal) CanGrant(r Role) bool {
+	if r.ID == RoleAdmin && p.Role != RoleAdmin {
+		return false
+	}
+	for _, perm := range r.perms {
+		if !p.Allows(perm) {
+			return false
+		}
+	}
+	if p.Scope.All() {
+		return true
+	}
+	// Vai trò không thấy nguồn nào thì ai cũng cho được; Covers coi tập rỗng là "không xem được" nên hỏi riêng.
+	sources := r.Scope.Sources()
+	return !r.Scope.All() && (len(sources) == 0 || p.Scope.Covers(sources))
 }
 
 // Known cho biết đã biết là ai chưa.

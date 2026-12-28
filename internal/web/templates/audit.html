@@ -1,0 +1,37 @@
+{{define "content" -}}
+{{- with .Broken}}
+<p class="alarm" role="alert">{{.}} Không tin các dòng từ đó trở đi; đối chiếu với bản sao ở ngoài.</p>
+{{- end}}
+{{- with .Chain}}
+<p class="asof">{{.}} Chỉ so các dòng với nhau: dòng bị xoá ở cuối, hay cả chuỗi bị viết lại, thì không thấy được.</p>
+{{- end}}
+{{- with .Notice}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+<form class="search" method="get" action="/audit">
+<p class="when">
+<span><label for="actor">Người</label> <input id="actor" name="actor" type="text" value="{{.Actor}}" autocomplete="off"></span>
+<span><label for="action">Việc</label> <input id="action" name="action" type="text" value="{{.Action}}" autocomplete="off" placeholder="user.create"></span>
+<span><label for="from">Từ</label> <input id="from" name="from" type="datetime-local" step="1" value="{{.From}}"></span>
+<span><label for="to">Đến trước</label> <input id="to" name="to" type="datetime-local" step="1" value="{{.To}}"></span>
+</p>
+<button type="submit">Lọc</button>
+</form>
+{{- if .Rows}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Dòng</th><th>Lúc</th><th>Người</th><th>Việc</th><th>Trên</th><th>Kết quả</th><th>Từ địa chỉ</th><th>Chi tiết</th></tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr><td>{{.Seq}}</td><td>{{.At}}</td><td>{{.Actor}}</td><td>{{.Action}}</td><td>{{.Object}}</td><td>{{if .Denied}}<strong>{{.Result}}</strong>{{else}}{{.Result}}{{end}}</td><td>{{.From}}</td><td><code>{{.Detail}}</code></td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Không có dòng nào khớp.</p>
+{{- end}}
+{{- with .Older}}
+<p class="pager"><a href="{{.}}">Dòng cũ hơn →</a></p>
+{{- end}}
+{{- end}}

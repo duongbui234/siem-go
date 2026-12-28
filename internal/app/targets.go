@@ -108,6 +108,9 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	}, d.Logger, d.Metrics, opts...)
 }
 
+// chainEvery là quãng trang kiểm toán giữ kết quả kiểm chuỗi trước khi đọc lại cả bảng (LLD 09 mục 3.10).
+const chainEvery = time.Minute
+
 // newAPI tạo target api từ cấu hình chung. api không dùng Kafka: nó dùng PostgreSQL, khoá bản cài, và đọc ClickHouse
 // cho câu tìm.
 func newAPI(ctx context.Context, d Deps) (Service, error) {
@@ -163,6 +166,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 			return web.New(web.Config{
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), Searches: deps.Searches,
+				Chain: audit.NewChecker(deps.DB, chainEvery), People: auth.NewDirectory(deps.DB, deps.Denials),
 				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health, InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
 			})
 		},

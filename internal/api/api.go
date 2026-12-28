@@ -430,6 +430,11 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, who auth.Princi
 			status: http.StatusUnauthorized, kind: contract.ProblemUnauthenticated,
 			title: "Not signed in", detail: "Send Authorization: Bearer with a valid token",
 		}
+	case who.MustChangePassword:
+		apiErr = &apiError{
+			status: http.StatusForbidden, kind: contract.ProblemForbidden,
+			title: "Not allowed", detail: "Change your first password on the web pages before anything else",
+		}
 	default:
 		apiErr = &apiError{
 			status: http.StatusForbidden, kind: contract.ProblemForbidden,

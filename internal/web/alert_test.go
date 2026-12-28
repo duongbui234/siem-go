@@ -16,6 +16,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
@@ -61,6 +62,23 @@ type fakeHistory struct {
 	mu    sync.Mutex
 	actor string
 	asked []string
+	rows  []audit.Row  // dòng trả cho trang kiểm toán
+	seen  audit.Filter // bộ lọc của lần hỏi cuối
+}
+
+// Search cài web.History: trả mọi dòng đã đặt, ghi lại bộ lọc.
+func (f *fakeHistory) Search(_ context.Context, filter audit.Filter) ([]audit.Row, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seen = filter
+	return f.rows, nil
+}
+
+// filter trả bộ lọc của lần hỏi cuối.
+func (f *fakeHistory) filter() audit.Filter {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.seen
 }
 
 // ActorOf cài web.History.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -41,6 +42,14 @@ const (
 	maxHashPart     = 64
 )
 
+// Mật khẩu đầu tiên của người mới do máy chủ sinh (LLD 09 mục 3.10).
+const (
+	// FirstPasswordLen là số ký tự. 20 ký tự trong 32 là 100 bit.
+	FirstPasswordLen = 20
+	// FirstPasswordLifetime là hạn của nó: chưa đổi trong chừng này thì không đăng nhập được nữa.
+	FirstPasswordLifetime = 72 * time.Hour
+)
+
 var (
 	// ErrBadPassword là mật khẩu mới không đạt luật. Lỗi bọc nó nói thiếu điều gì, không bao giờ chép mật khẩu.
 	ErrBadPassword = errors.New("password not accepted")
@@ -57,6 +66,18 @@ func (PasswordHash) String() string { return "[password hash]" }
 
 // GoString che băm khi in bằng %#v.
 func (PasswordHash) GoString() string { return "[password hash]" }
+
+// firstPassword sinh mật khẩu đầu tiên cho login: 20 ký tự A-Z và 2-7, không có ký tự dễ nhầm khi đọc cho nhau nghe.
+// Máy chủ sinh chứ người tạo không tự đặt, nên không ra mật khẩu yếu. Sinh lại khi trúng luật, ví dụ chứa tên đăng
+// nhập hai ký tự.
+func firstPassword(login string) logging.Secret {
+	for {
+		password := logging.Secret(rand.Text()[:FirstPasswordLen])
+		if CheckPassword(login, password) == nil {
+			return password
+		}
+	}
+}
 
 // canonical đưa mật khẩu về dạng Unicode NFC. Chữ "ậ" gõ ở máy này là một mã, ở máy khác là ba mã ghép lại: không
 // chuẩn hoá thì mật khẩu tiếng Việt đúng ở laptop mà sai ở điện thoại. Mọi chỗ nhận mật khẩu đều đi qua đây. Không

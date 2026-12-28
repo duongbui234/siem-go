@@ -99,7 +99,8 @@ func NewAuthenticator(db DB, denials Denials) *Authenticator {
 
 // reserveAttempt đếm lần thử TRƯỚC khi băm và đặt giờ phải chờ từ lần thứ 5 trở đi (1, 2, 4… tối đa 60 giây). Đếm
 // trong một câu UPDATE nên PostgreSQL khoá dòng: 100 lần cùng lúc thì đúng 5 lần lọt. Băm rồi mới đếm thì cả 100 đều
-// thấy "chưa sai lần nào". user_id NULL nghĩa là không có tài khoản nào đang thử được mang tên đó.
+// thấy "chưa sai lần nào". user_id NULL nghĩa là không có tài khoản nào đang thử được mang tên đó; mật khẩu đầu đã quá
+// hạn cũng vậy, nên nó ra cùng một câu từ chối như sai mật khẩu.
 //
 // Cột cuối viết một bản ghi WAL rỗng, để COMMIT phải ghi xuống đĩa cả khi UPDATE không đụng dòng nào. Không có nó thì
 // tên lạ không tốn lần fsync mà tên thật tốn (đo ngày 28/12/2026: 0,3 ms so với 1 ms). Chỉ xin mã giao dịch
@@ -110,6 +111,7 @@ const reserveAttempt = `WITH attempt AS (
         retry_at = CASE WHEN failed_logins + 1 >= 5
             THEN now() + least(interval '1 second' * 2 ^ least(failed_logins + 1 - 5, 6), interval '60 seconds') END
     WHERE login = $1 AND disabled_at IS NULL AND (retry_at IS NULL OR retry_at <= now())
+        AND (password_expires_at IS NULL OR password_expires_at > now())
     RETURNING user_id, password_hash)
 SELECT EXISTS (SELECT 1 FROM siem.users WHERE login = $1), attempt.user_id, attempt.password_hash,
     pg_logical_emit_message(true, 'siem.login', '')::text
@@ -301,11 +303,13 @@ func clipUserAgent(agent string) string {
 
 // selectSession trả người của một phiên còn dùng được, cùng vai trò đang có lúc này, nên đổi vai trò hay khoá người
 // có hiệu lực ngay (INV-09). Cột báo đã tới lúc ghi lại last_seen_at, rồi múi giờ của bản cài. Múi giờ lấy bằng câu con
-// chứ không JOIN: bảng siem.install trống thì người vẫn vào được, chỉ thấy giờ UTC.
+// chứ không JOIN: bảng siem.install trống thì người vẫn vào được, chỉ thấy giờ UTC. Phiên mở bằng mật khẩu đầu chết
+// cùng hạn của mật khẩu đó.
 const selectSession = `SELECT u.user_id, u.login, r.role_id, r.permissions, r.source_ids, r.builtin,
-    s.last_seen_at <= now() - $3::interval, coalesce((SELECT time_zone FROM siem.install), '')
+    s.last_seen_at <= now() - $3::interval, coalesce((SELECT time_zone FROM siem.install), ''), u.must_change_password
 FROM siem.sessions s JOIN siem.users u USING (user_id) JOIN siem.roles r USING (role_id)
-WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - $2::interval AND u.disabled_at IS NULL`
+WHERE s.token_sha256 = $1 AND s.expires_at > now() AND s.last_seen_at > now() - $2::interval AND u.disabled_at IS NULL
+    AND (u.password_expires_at IS NULL OR u.password_expires_at > now())`
 
 // Session trả người của token. Token không có, hết hạn hay của người bị khoá: Principal zero và lỗi nil. Lỗi khác nil
 // là không hỏi được, KHÔNG phải "chưa đăng nhập": người gọi không được bỏ cookie vì nó. Gọi ở mỗi yêu cầu do người
@@ -342,7 +346,7 @@ func (a *Authenticator) lookup(ctx context.Context, sum []byte) (p Principal, st
 		stored, sources []string
 		builtin, found  bool
 	)
-	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale, &zone},
+	_, err = pgx.ForEachRow(rows, []any{&user.ID, &user.Login, &roleID, &stored, &sources, &builtin, &stale, &zone, &user.MustChangePassword},
 		func() error { found = true; return nil })
 	if err != nil {
 		return Principal{}, false, fmt.Errorf("read the session: %w", err)

@@ -67,6 +67,7 @@ type Auth interface {
 type History interface {
 	// ActorOf trả người của dòng kiểm toán mới nhất ghi action thành công lên object, hay rỗng khi không có.
 	ActorOf(ctx context.Context, action, object string) (string, error)
+	AuditLog
 }
 
 // Alerts là phần đọc cảnh báo mà trang cần. *alert.Store cài nó; bài thử của trang dùng bản giả.
@@ -133,8 +134,12 @@ type Config struct {
 	Alerts Alerts
 	// Triage nhận và đóng cảnh báo cùng dòng kiểm toán: cùng một hàm với REST.
 	Triage api.Triage
-	// History nói ai đã đóng một cảnh báo.
+	// History nói ai đã đóng một cảnh báo, và đọc dòng cho trang /audit.
 	History History
+	// Chain kiểm chuỗi băm của kiểm toán cho trang /audit.
+	Chain Chain
+	// People là người, vai trò và khoá API của trang /admin và /me.
+	People People
 	// Searches đặt và đọc câu tìm: cùng một dịch vụ với REST.
 	Searches Searches
 	// Rules là bộ luật của các trang /rules.
@@ -158,6 +163,9 @@ type Site struct {
 	alerts     Alerts
 	triage     api.Triage
 	history    History
+	audits     AuditLog
+	chain      Chain
+	people     People
 	searches   Searches
 	rules      Rules
 	exceptions Exceptions
@@ -175,6 +183,8 @@ var (
 	_ Auth       = (*auth.Authenticator)(nil)
 	_ Alerts     = (*alert.Store)(nil)
 	_ History    = audit.Reader{}
+	_ Chain      = (*audit.Checker)(nil)
+	_ People     = (*auth.Directory)(nil)
 	_ Searches   = (*search.Service)(nil)
 	_ Rules      = (*api.RuleDesk)(nil)
 	_ Exceptions = (*api.ExceptionDesk)(nil)
@@ -186,8 +196,9 @@ var (
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
 	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Triage == nil || cfg.History == nil || cfg.Searches == nil ||
-		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Sources == nil || cfg.Health == nil || cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, Alerts, Triage, History, Searches, Rules, Exceptions, Sources, Health, InstallID, Metrics and Log are required")
+		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Sources == nil || cfg.Health == nil || cfg.Chain == nil || cfg.People == nil ||
+		cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
+		return nil, errors.New("web: Auth, Alerts, Triage, History, Chain, People, Searches, Rules, Exceptions, Sources, Health, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -205,7 +216,8 @@ func New(cfg Config) (*Site, error) {
 		return nil, fmt.Errorf("register login metric: %w", err)
 	}
 	return &Site{
-		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, healthDesk: cfg.Health, log: cfg.Log,
+		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, audits: cfg.History, chain: cfg.Chain, people: cfg.People,
+		searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, healthDesk: cfg.Health, log: cfg.Log,
 		cookie: cookieName(cfg.InstallID), logins: logins, pages: p, assets: a,
 	}, nil
 }
@@ -220,7 +232,7 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "GET /{$}", Perm: auth.SignedIn, Handler: s.home},
 		{Pattern: "GET /login", Perm: auth.Public, Handler: s.loginForm},
 		{Pattern: "POST /login", Perm: auth.Public, Action: "auth.login", Handler: s.login},
-		{Pattern: "POST /logout", Perm: auth.SignedIn, Action: "auth.logout", Handler: s.logout},
+		{Pattern: "POST /logout", Perm: auth.SignedIn, Action: "auth.logout", FirstPassword: true, Handler: s.logout},
 		{Pattern: "GET /alerts", Perm: auth.AlertsRead, Handler: s.alertList},
 		{Pattern: "GET /alerts/rows", Perm: auth.AlertsRead, Passive: true, Handler: s.alertRows},
 		{Pattern: "GET /alerts/{id}", Perm: auth.AlertsRead, Handler: s.alertPage},
@@ -254,9 +266,20 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /sources/{id}/tokens", Perm: auth.SourcesWrite, Action: api.ActionTokenCreate, Handler: s.sourceToken},
 		{Pattern: "POST /sources/{id}/tokens/{token}/revoke", Perm: auth.SourcesWrite, Action: api.ActionTokenRevoke, Handler: s.sourceRevoke},
 		{Pattern: "GET /health", Perm: auth.HealthRead, Handler: s.health},
-		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},
-		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, Handler: s.changePassword},
+		{Pattern: "GET /admin", Perm: auth.UsersWrite, Handler: s.admin},
+		{Pattern: "POST /admin/users", Perm: auth.UsersWrite, Action: auth.ActionUserCreate, Handler: s.createUser},
+		{Pattern: "POST /admin/users/{login}/role", Perm: auth.UsersWrite, Action: auth.ActionUserRole, Handler: s.setRole},
+		{Pattern: "POST /admin/users/{login}/disable", Perm: auth.UsersWrite, Action: auth.ActionUserDisable, Handler: s.disableUser},
+		{Pattern: "POST /admin/users/{login}/enable", Perm: auth.UsersWrite, Action: auth.ActionUserEnable, Handler: s.enableUser},
+		{Pattern: "POST /admin/roles", Perm: auth.UsersWrite, Action: auth.ActionRoleCreate, Handler: s.createRole},
+		{Pattern: "POST /admin/roles/{id}", Perm: auth.UsersWrite, Action: auth.ActionRoleUpdate, Handler: s.updateRole},
+		{Pattern: "POST /admin/keys/{owner}/{name}/revoke", Perm: auth.UsersWrite, Action: auth.ActionKeyRevoke, Handler: s.revokeKey},
+		{Pattern: "GET /audit", Perm: auth.AuditRead, Handler: s.auditPage},
+		{Pattern: "GET /me", Perm: auth.SignedIn, FirstPassword: true, Handler: s.me},
+		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, FirstPassword: true, Handler: s.changePassword},
 		{Pattern: "POST /me/sessions/close", Perm: auth.SignedIn, Action: auth.ActionCloseSessions, Handler: s.closeSessions},
+		{Pattern: "POST /me/keys", Perm: auth.APIKeysOwn, Action: auth.ActionKeyCreate, Handler: s.createKey},
+		{Pattern: "POST /me/keys/{name}/revoke", Perm: auth.APIKeysOwn, Action: auth.ActionKeyRevoke, Handler: s.revokeOwnKey},
 		{Pattern: "GET /static/{file}", Perm: auth.Public, Handler: s.static},
 	}
 }

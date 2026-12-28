@@ -2,6 +2,9 @@
 {{- with .Notice}}
 <p class="notice" role="status">{{.}}</p>
 {{- end}}
+{{- if .MustChange}}
+<p class="notice" role="alert">Mật khẩu này do người khác đặt cho bạn. Đổi nó trước khi làm việc khác.</p>
+{{- else}}
 <dl>
 <dt>Vai trò</dt>
 <dd>{{.Role}}</dd>
@@ -23,10 +26,43 @@
 {{- if .Others}}
 <form method="post" action="/me/sessions/close"><p><button type="submit">Đóng mọi phiên khác</button></p></form>
 {{- end}}
+{{- if .CanKeys}}
+
+<h2>Khoá API của tôi</h2>
+{{- if .Keys}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Tên</th><th>Quyền</th><th>Trạng thái</th><th>Hết hạn</th><th>Dùng lần cuối</th><th></th></tr></thead>
+<tbody>
+{{- range .Keys}}
+<tr><td>{{.Name}}</td><td>{{.Permissions}}</td><td>{{.Status}}</td><td>{{.Expires}}</td><td>{{.LastUsed}}</td>
+<td>{{if .Active}}<form method="post" action="/me/keys/{{.Name}}/revoke"><button type="submit">Thu hồi</button></form>{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Chưa có khoá nào.</p>
+{{- end}}
+<form class="stack" method="post" action="/me/keys">
+<label for="name">Tên khoá mới (a-z, 0-9 và dấu . _ -)</label>
+<input id="name" name="name" type="text" autocomplete="off" required>
+<fieldset>
+<legend>Quyền của khoá</legend>
+{{- range .KeyPerms}}
+<label><input type="checkbox" name="perm" value="{{.Value}}"> {{.Name}}</label>
+{{- end}}
+</fieldset>
+<label for="days">Sống bao nhiêu ngày (1 tới 365)</label>
+<input id="days" name="days" type="number" min="1" max="365" value="{{.KeyDays}}" required>
+<button type="submit">Tạo khoá</button>
+</form>
+{{- end}}
+{{- end}}
 
 <h2>Đổi mật khẩu</h2>
 <form class="stack" method="post" action="/me/password">
-<label for="current">Mật khẩu đang dùng</label>
+<label for="current">{{if .MustChange}}Mật khẩu bạn được đưa{{else}}Mật khẩu đang dùng{{end}}</label>
 <input id="current" name="current" type="password" autocomplete="current-password" required>
 <label for="password">Mật khẩu mới, ít nhất {{.MinPassword}} ký tự</label>
 <input id="password" name="password" type="password" autocomplete="new-password" required>

@@ -16,8 +16,9 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
-// Người và vai trò trong PostgreSQL (LLD 07 mục 3.3, 3.5, 4). Hôm nay chỉ siemctl gọi các hàm đổi, bằng tài khoản
-// quản trị; siem_api không có quyền tạo người hay đổi vai trò. Phiên đăng nhập ở session.go.
+// Người và vai trò trong PostgreSQL (LLD 07 mục 3.3, 3.5, 4). siemctl gọi các hàm đổi bằng tài khoản quản trị; trang
+// quản trị gọi qua Directory (directory.go) bằng siem_api, kèm luật "không cấp thứ mình không có". Phiên đăng nhập ở
+// session.go.
 
 // MaxRoleSources là số nguồn tối đa của một vai trò. Danh sách này đi vào mọi câu đọc cảnh báo của người mang nó.
 const MaxRoleSources = 500
@@ -57,6 +58,10 @@ type User struct {
 	FailedLogins int       // số lần đăng nhập sai liên tiếp
 	RetryAt      time.Time // zero khi không phải chờ
 	CreatedAt    time.Time
+	// MustChangePassword là mật khẩu đang dùng do người khác đặt và phải đổi ở lần đăng nhập tới; PasswordExpiresAt là
+	// lúc mật khẩu đó thôi dùng được (zero khi không có hạn).
+	MustChangePassword bool
+	PasswordExpiresAt  time.Time
 }
 
 // loginPattern chép đúng ràng buộc users_login_check, để tên sai bị từ chối trước khi bắt người ta gõ mật khẩu.
@@ -270,19 +275,23 @@ func (s *Store) User(ctx context.Context, login string) (User, error) {
 }
 
 // selectUsers là phần chung của Users và User; scanUser đọc đúng thứ tự cột này. Không có password_hash.
-const selectUsers = `SELECT user_id, login, role_id, disabled_at IS NOT NULL, failed_logins, retry_at, created_at FROM siem.users`
+const selectUsers = `SELECT user_id, login, role_id, disabled_at IS NOT NULL, failed_logins, retry_at, created_at,
+    must_change_password, password_expires_at FROM siem.users`
 
 // scanUser đọc một dòng của selectUsers.
 func scanUser(row pgx.CollectableRow) (User, error) {
 	var (
-		u     User
-		retry *time.Time
+		u              User
+		retry, expires *time.Time
 	)
-	if err := row.Scan(&u.ID, &u.Login, &u.Role, &u.Disabled, &u.FailedLogins, &retry, &u.CreatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Login, &u.Role, &u.Disabled, &u.FailedLogins, &retry, &u.CreatedAt, &u.MustChangePassword, &expires); err != nil {
 		return User{}, err
 	}
 	if retry != nil {
 		u.RetryAt = *retry
+	}
+	if expires != nil {
+		u.PasswordExpiresAt = *expires
 	}
 	return u, nil
 }
@@ -306,11 +315,12 @@ func (s *Store) CreateUser(ctx context.Context, login, role string, hash Passwor
 }
 
 // SetPassword đặt băm mật khẩu mới cho login, xoá số lần sai để người vừa được đặt lại mật khẩu không còn phải chờ,
-// và xoá mọi phiên của họ: đổi mật khẩu thường là vì sợ ai đó đang dùng nó. Lỗi ErrNotFound.
+// và xoá mọi phiên của họ: đổi mật khẩu thường là vì sợ ai đó đang dùng nó. Cờ phải đổi và hạn của mật khẩu đầu cũng
+// bỏ: người vận hành đặt tay thì đó không còn là mật khẩu đầu, và đây là cách cứu người đã quá hạn. Lỗi ErrNotFound.
 func (s *Store) SetPassword(ctx context.Context, login string, hash PasswordHash) error {
 	return s.transact(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, "UPDATE siem.users SET password_hash = $2, failed_logins = 0, retry_at = NULL WHERE login = $1",
-			login, string(hash))
+		tag, err := tx.Exec(ctx, `UPDATE siem.users SET password_hash = $2, failed_logins = 0, retry_at = NULL,
+			must_change_password = false, password_expires_at = NULL WHERE login = $1`, login, string(hash))
 		if err != nil {
 			return fmt.Errorf("set password: %w", err)
 		}

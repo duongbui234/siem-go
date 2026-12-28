@@ -375,7 +375,7 @@ Quyền mới, theo bảng ở kế hoạch 3A.1. Vai trò tự tạo giữ danh
 
 **Một bàn làm việc cho hai cửa.** REST và trang đều gọi `api.RuleDesk` (`internal/api/ruledesk.go`), `api.ExceptionDesk` (`internal/api/exceptiondesk.go`) và `api.SourceDesk` (`internal/api/sourcedesk.go`). Ở đó có phần quyền phụ thuộc nội dung (chế độ trong tệp mới, chế độ của luật đang sửa, `events.search` khi thử), dòng kiểm toán khi từ chối, trần 64 KiB và byte NUL, hai lời nhắc, và việc đổi lỗi của kho thành mã HTTP, nên hai cửa không lệch nhau được. Gói `web` không import `detect` hay `source`, nên kiểu trả về là kiểu của `api`. `api` cũng không import `source`: nó khai `SourceStore`, `app` cài trên `source.Store` (cùng hàm mà `siemctl` gọi, cùng tên việc và chi tiết kiểm toán).
 
-`rules.publish`, `exceptions.write` và `sources.write` chỉ có tác dụng khi vai trò xem được mọi nguồn (G3A-5). Người chỉ xem vài nguồn vẫn viết nháp và thử, trong phạm vi của họ. Thiếu quyền là 403 kèm dòng kiểm toán. Tên việc trong kiểm toán: `rule.create`, `rule.update`, `rule.mode`, `exception.create`, `exception.disable`, `source.create`, `source.update`, `token.create`, `token.revoke`, `user.create`, `user.update`, `role.create`, `role.update`, `apikey.create`, `apikey.revoke`, `channel.create`, `channel.update`, `channel.test`. Dòng của luật mang số phiên bản cũ và mới.
+`rules.publish`, `exceptions.write` và `sources.write` chỉ có tác dụng khi vai trò xem được mọi nguồn (G3A-5). Người chỉ xem vài nguồn vẫn viết nháp và thử, trong phạm vi của họ. Thiếu quyền là 403 kèm dòng kiểm toán. Tên việc trong kiểm toán: `rule.create`, `rule.update`, `rule.mode`, `exception.create`, `exception.disable`, `source.create`, `source.update`, `token.create`, `token.revoke`, `user.create`, `user.role`, `user.disable`, `user.enable`, `role.create`, `role.update`, `apikey.create`, `apikey.revoke`, `channel.create`, `channel.update`, `channel.test`. Việc trên người dùng đúng tên mà `siemctl` đã ghi từ đợt 1, nên lọc theo việc ra cả hai cửa. Dòng của luật mang số phiên bản cũ và mới.
 
 ### 3.10 Các trang (ticket 39 tới 44)
 
@@ -458,7 +458,23 @@ tải lại trang (trình duyệt gửi lại have=0)
   - Người bị giới hạn nguồn: bảng nguồn chỉ có nguồn của mình; sự cố im lặng của riêng một nguồn khác thì bỏ; sự cố nào có khoá hay tóm tắt nhắc tên một nguồn khác thì chỉ còn loại, giờ mở và mức. So theo nội dung, không theo danh sách loại sự cố, nên loại mới cũng được che.
   - Người không có `rules.read` chỉ thấy số luật đang mù, không thấy tên luật trong bảng luật (tên vẫn có thể nằm trong sự cố `rule-*`).
   - Hạn chứng chỉ và bản sao kiểm toán ghi "chưa có dữ liệu" tới ticket 60 và 50.
-- **`/admin`, `/me`:** không cấp quyền hay phạm vi mình không có; chỉ `admin` gán `admin`; quản trị viên cuối không khoá, không hạ (409). **Mật khẩu đầu tiên:** máy chủ sinh 20 ký tự, hiện một lần, `must_change_password`, hết hạn sau 72 giờ; người còn cờ đó chỉ mở được trang đổi mật khẩu và đăng xuất. Đổi xong thì người tạo không còn biết mật khẩu. Người thường tạo khoá API cho mình ở `/me`, quyền không vượt quyền của mình. Trang kiểm toán cần `audit.read`, lọc theo người, việc, giờ; chuỗi gãy thì có dải đỏ.
+- **`/admin`, `/me`, `/audit`** (ticket 43). Trang gọi `auth.Directory`, nơi giữ mọi luật; không có đường REST cho người, vai trò hay khoá.
+
+  | Đường | Quyền của đường | Ghi chú |
+  |---|---|---|
+  | `GET /admin` | `users.write` | người, vai trò, khoá của mọi người (không bao giờ có chính khoá) |
+  | `POST /admin/users` | `users.write` | trả **200 kèm mật khẩu đầu**, không chuyển hướng; gửi lại thì 409 vì tên đã có |
+  | `POST /admin/users/{login}/role`, `/disable`, `/enable` | `users.write` | |
+  | `POST /admin/roles`, `/admin/roles/{id}` | `users.write` | tạo, sửa vai trò tự tạo; phạm vi nguồn phải chọn rõ "mọi nguồn" hay "chỉ các nguồn đánh dấu" |
+  | `POST /admin/keys/{owner}/{name}/revoke` | `users.write` | |
+  | `POST /me/keys`, `/me/keys/{name}/revoke` | `apikeys.own` | khoá của chính mình; khoá trả **200**, hiện một lần |
+  | `GET /audit` | `audit.read` | lọc `actor`, `action`, `from`, `to`; 100 dòng một trang, `before=` đi về dòng cũ |
+
+  - **Không cấp được thứ mình không có** (T-51): `Principal.CanGrant(vai trò)` đòi mọi quyền và mọi nguồn của vai trò đó nằm trong người làm, và vai trò `admin` chỉ `admin` đụng được. Kiểm cả vai trò **đang có** lẫn vai trò **sẽ có** (đổi vai trò, khoá, sửa vai trò), trong cùng giao dịch với thay đổi; vượt thì lùi cả giao dịch và ghi một dòng `denied`. Hôm nay chỉ `admin` có `users.write` nên luật này chưa chặn ai; nó có mặt để vai trò mới sau này không thành lối nâng quyền.
+  - Quản trị viên cuối không khoá, không hạ (409), cùng câu lệnh mà `siemctl` dùng.
+  - **Mật khẩu đầu tiên:** máy chủ sinh 20 ký tự A–Z, 2–7 (100 bit), hiện một lần, `must_change_password`, hết hạn sau 72 giờ. Người còn cờ đó không có quyền nào (`UserPrincipal` bỏ hết), bảng đường chỉ cho mở đường khai `FirstPassword` (trang đổi mật khẩu, đăng xuất): trang khác chuyển về `/me`, REST trả 403. Khoá API của họ chưa dùng được. Đổi sang chính mật khẩu đầu thì bị từ chối. Đổi xong thì người tạo không còn biết mật khẩu. Quá hạn mà chưa đổi thì đăng nhập bị từ chối như sai mật khẩu, phiên đã mở cũng chết; cứu bằng `siemctl user password`.
+  - **Khoá API của mình:** quyền chọn trong quyền đang có, trừ `apikeys.own` và `users.write` (chỉ dùng trên trang); hạn 1 tới 365 ngày. Khoá không tạo được khoá.
+  - **Kiểm toán:** chuỗi được kiểm khi mở trang và giữ kết quả 1 phút (đọc cả bảng; đo 62 ms cho 50.000 dòng, TD-59). Gãy thì dải đỏ nói dòng đầu tiên gãy. Trang nói rõ điều nó không thấy được: dòng bị xoá ở cuối, cả chuỗi bị viết lại.
 - **Kênh:** thêm loại `teams`, địa chỉ là webhook của Workflows; cả địa chỉ là bí mật (chỉ hiện tên máy). Đổi địa chỉ phải nhập lại bí mật. Bộ chặn địa chỉ nội bộ của 2.8 áp như cũ (T-37). Định dạng tin lấy theo tài liệu công khai của Microsoft lúc làm ticket 44, thử bằng máy chủ giả; tài liệu ghi rõ chưa thử với Teams thật.
 - **TD-40:** `siemctl migrate up` xoá theo lô 5.000 dòng các tin đã gửi hay đã bỏ, cũ hơn 90 ngày, mà sự cố đã đóng; tin cảnh báo cũ hơn 90 ngày thì xoá luôn (cửa sổ cũ hơn 96 giờ không được tính lại, nên không sinh lại được).
 
@@ -702,3 +718,5 @@ Người viết tự chọn các chỗ sau; không chỗ nào yếu hơn điều
 9. Nhãn "danh tính yếu" ở trang nguồn (kế hoạch 3A.6c) làm cùng nguồn nhận theo địa chỉ của 3B: bản này chưa có loại nguồn nào như vậy.
 10. Cấp token không có đường REST: token chỉ hiện cho người, một lần. Kịch bản thì dùng `siemctl token create`.
 11. Trang sức khoẻ che theo nội dung: tên nguồn trùng một chữ thường trong câu sự cố (ví dụ nguồn tên `events`) thì người bị giới hạn thấy ít hơn cần, không bao giờ nhiều hơn. Không có `GET /v1/health`; máy giám sát ngoài đã có `/metrics` và kênh gửi sự cố.
+12. Người, vai trò, khoá không có đường REST: ticket 43 chỉ đòi "không cần dòng lệnh". Ai cần tự động hoá thì dùng `siemctl`.
+13. Trang quản trị không đặt lại mật khẩu của ai và không mở khoá chờ đăng nhập (`siemctl user password`, `user unlock`): ngoài phạm vi ticket, và đặt lại mật khẩu từ web là một cách chiếm tài khoản người khác. Cái mất: người mới để quá 72 giờ thì quản trị phải vào máy chủ.

@@ -279,32 +279,77 @@ func TestAPIKey_LastUsed(t *testing.T) {
 	}
 }
 
-// TestRoles_APICannotIssueKey_T54: role của api chỉ đọc khoá và ghi giờ dùng: chiếm được target api cũng không tạo
-// khoá mới, không sống lại khoá đã thu hồi, không nới hạn. siem_app không thấy bảng khoá.
-func TestRoles_APICannotIssueKey_T54(t *testing.T) {
+// TestRoles_APIKeyRights_T54: role của api tạo được khoá và thu hồi được, không đổi được thứ gì khác của một khoá đã có
+// (quyền, hạn, chủ, tên, băm) và không xoá được. siem_app không thấy bảng khoá.
+func TestRoles_APIKeyRights_T54(t *testing.T) {
 	t.Parallel()
 	f := newKeys(t)
 	f.issue(t, "truc-1", "script-1", auth.AlertsRead)
-	for role, statements := range map[string][]string{
+	newKey := `INSERT INTO siem.api_keys (key_id, token_sha256, name, owner_id, permissions, expires_at)
+		SELECT gen_random_uuid(), sha256('x'), 'gia', user_id, '{alerts.read}', now() + interval '1 day' FROM siem.users LIMIT 1`
+	// Câu chạy theo thứ tự: tạo một khoá trước rồi mới thu hồi chính nó. code rỗng là được phép.
+	type attempt struct{ statement, code string }
+	for role, attempts := range map[string][]attempt{
 		"siem_api": {
-			`INSERT INTO siem.api_keys (key_id, token_sha256, name, owner_id, permissions, expires_at)
-				SELECT gen_random_uuid(), sha256('x'), 'gia', user_id, '{alerts.read}', now() + interval '1 day' FROM siem.users LIMIT 1`,
-			`UPDATE siem.api_keys SET revoked_at = NULL`,
-			`UPDATE siem.api_keys SET expires_at = now() + interval '300 days'`,
-			`UPDATE siem.api_keys SET permissions = '{alerts.triage}'`,
-			`DELETE FROM siem.api_keys`,
+			{newKey, ""},
+			{`UPDATE siem.api_keys SET revoked_at = now() WHERE name = 'gia'`, ""},
+			{`UPDATE siem.api_keys SET expires_at = now() + interval '300 days'`, "42501"},
+			{`UPDATE siem.api_keys SET permissions = '{alerts.triage}'`, "42501"},
+			{`UPDATE siem.api_keys SET owner_id = gen_random_uuid()`, "42501"},
+			{`UPDATE siem.api_keys SET name = 'khac'`, "42501"},
+			{`UPDATE siem.api_keys SET token_sha256 = sha256('y')`, "42501"},
+			{`DELETE FROM siem.api_keys`, "42501"},
 		},
-		"siem_app": {`SELECT 1 FROM siem.api_keys`, `UPDATE siem.api_keys SET last_used_at = now()`},
+		"siem_app": {
+			{`SELECT 1 FROM siem.api_keys`, "42501"},
+			{newKey, "42501"},
+			{`UPDATE siem.api_keys SET last_used_at = now()`, "42501"},
+		},
 	} {
 		pool, err := pgdb.Open(t.Context(), testkit.PostgresDSNAs(t, f.admin, role, testkit.PostgresServicePassword))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(pool.Close)
-		for _, statement := range statements {
+		for _, a := range attempts {
+			_, err := pool.Exec(t.Context(), a.statement)
+			code := ""
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+				code = pgErr.Code
+			} else if err != nil {
+				code = err.Error()
+			}
+			if code != a.code {
+				t.Errorf("%s chạy %q: %v, muốn mã lỗi %q", role, a.statement, err, a.code)
+			}
+		}
+	}
+}
+
+// TestRoles_UnrevokeRefused_T54: khoá đã thu hồi thì không ai đặt lại được revoked_at, kể cả siem_api là role ghi được
+// cột đó và cả tài khoản quản trị: trigger chặn, không chỉ quyền theo cột.
+func TestRoles_UnrevokeRefused_T54(t *testing.T) {
+	t.Parallel()
+	f := newKeys(t)
+	f.issue(t, "truc-1", "script-1", auth.AlertsRead)
+	f.sql(`UPDATE siem.api_keys SET revoked_at = now()`)
+	for _, role := range []string{"siem_api", ""} {
+		dsn := f.admin
+		if role != "" {
+			dsn = testkit.PostgresDSNAs(t, f.admin, role, testkit.PostgresServicePassword)
+		}
+		pool, err := pgdb.Open(t.Context(), dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		for _, statement := range []string{
+			`UPDATE siem.api_keys SET revoked_at = NULL`,
+			`UPDATE siem.api_keys SET revoked_at = revoked_at + interval '1 year'`,
+		} {
 			_, err := pool.Exec(t.Context(), statement)
-			if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "42501" {
-				t.Errorf("%s chạy %q: %v, muốn bị từ chối vì quyền (42501)", role, statement, err)
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "23514" {
+				t.Errorf("%q chạy %q: %v, muốn bị trigger từ chối", role, statement, err)
 			}
 		}
 	}

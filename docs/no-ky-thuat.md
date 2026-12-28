@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 28/12/2026 (giai đoạn 3A, ticket 43):** thêm TD-59.
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 37):** thêm TD-56.
 
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 36):** thêm TD-58.
@@ -144,3 +146,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-56 | Thử luật trên dữ liệu cũ tính từng cửa sổ bằng một câu. Ở 1.000 sự kiện mỗi giây, 5 phút chỉ phủ gần 2 ngày của `do-mat-khau` (LLD 09 mục 3.0), và lần thử giữ một chỗ chạy câu tìm suốt thời gian đó (kiểu một máy có 2 chỗ) | Tính cả nhiều cửa sổ trong một câu là đường tính thứ hai phải giữ khớp với `jobs`; bảng kết quả đã nói rõ phủ tới ngày nào | Khi người dùng thật không xem đủ 7 ngày, hay khi đường tính cửa sổ của `jobs` được gom theo bước | Vàng | Đang nợ |
 | TD-57 | Luật "ít hơn N" báo sai khi đường ống chậm hơn `wait`: sự kiện đã xảy ra nhưng chưa vào kho lúc cửa sổ được tính. Cảnh báo chỉ được ghi thêm "tính lại ra N", không tự đóng | Muốn chặn phải biết đường ống đã đọc tới giờ nào (độ trễ Kafka của `sink` và các bên ghi) và hoãn luật khi còn tụt; `jobs` chưa đo số đó. Đường vòng: đặt `wait` lớn hơn độ trễ xấu nhất đã thấy | Sau 1.0, hoặc khi có cảnh báo sai thật vì nghẽn | Vàng | Đang nợ |
 | TD-58 | Luật khớp từng sự kiện: một cửa sổ có hơn 1 triệu sự kiện khớp thì chỉ 1 triệu cái mới nhất được đọc. Máy im chỉ có sự kiện ở phần cũ không có tín hiệu lẫn cảnh báo, và số đếm của máy khác bị thiếu. Có khoảng hở `too_many_events` và sự cố gấp "luật không phủ hết", không biết máy nào bị sót | Cần hơn 3.300 sự kiện khớp mỗi giây, gấp hơn ba lần mức thiết kế cho MỌI sự kiện. Tìm đủ thực thể sau trần đòi một câu gom riêng ở ClickHouse, mà ngoại lệ lại xét trên từng sự kiện | Khi sự cố đó bật ở bản cài thật, hay khi thêm đường gom cho luật | Vàng | Đang nợ |
+| TD-59 | Trang kiểm toán kiểm chuỗi bằng cách đọc cả bảng khi kết quả cũ hơn 1 phút. Bảng không ai xoá được nên chỉ lớn lên: đo 62 ms cho 50.000 dòng, ngoại suy 1,2 giây cho 1 triệu, 12 giây cho 10 triệu; quá 30 giây thì trang nói chưa kiểm được | Kiểm cả bảng là cách duy nhất thấy dòng cũ bị sửa; kiểm dần phần mới thì không thấy. Bản cài một máy còn xa mức vài triệu dòng | Khi bảng quá 2 triệu dòng, hay khi có bản sao ngoài (3A.3b) để đối chiếu thay | Xanh | Đang nợ |

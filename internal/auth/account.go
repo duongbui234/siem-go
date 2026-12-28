@@ -17,6 +17,10 @@ import (
 // khẩu. Mọi hàm nhận người từ phiên đã qua kiểm quyền, không bao giờ từ một trường của form, nên không ai đụng được
 // tài khoản khác.
 
+// ErrSamePassword là mật khẩu mới trùng mật khẩu đang dùng. Với mật khẩu đầu do người khác đặt, để trùng là người
+// đó vẫn đăng nhập thay được.
+var ErrSamePassword = fmt.Errorf("%w: it is the current one", ErrBadPassword)
+
 // Tên trong kiểm toán của hai việc đổi.
 const (
 	ActionChangePassword = "user.password"
@@ -90,11 +94,16 @@ func (a *Authenticator) CloseOtherSessions(ctx context.Context, token logging.Se
 // ngoài: cùng số đếm theo tài khoản và địa chỉ, cùng trần băm. next được kiểm luật trước, để gõ mật khẩu mới quá
 // ngắn không tốn một lần thử.
 //
-// Lỗi: ErrBadPassword (next không đạt), ErrDenied (current sai hay tài khoản đang phải chờ), ErrBusy,
-// *ThrottledError, pgdb.ErrCommitUnknown (không biết đã đổi chưa), hay lỗi của PostgreSQL.
+// Đổi xong thì mật khẩu là của riêng người đó: cờ phải đổi và hạn của mật khẩu đầu bỏ đi.
+//
+// Lỗi: ErrBadPassword (next không đạt; ErrSamePassword là một trường hợp), ErrDenied (current sai hay tài khoản đang
+// phải chờ), ErrBusy, *ThrottledError, pgdb.ErrCommitUnknown (không biết đã đổi chưa), hay lỗi của PostgreSQL.
 func (a *Authenticator) ChangePassword(ctx context.Context, by Principal, current, next logging.Secret, from Origin) (Session, error) {
 	if err := CheckPassword(by.Actor, next); err != nil {
 		return Session{}, err
+	}
+	if SamePassword(current, next) {
+		return Session{}, ErrSamePassword
 	}
 	var fresh Session
 	err := a.withPassword(ctx, ActionChangePassword, by.Actor, current, from, func(account reserved) error {
@@ -103,7 +112,8 @@ func (a *Authenticator) ChangePassword(ctx context.Context, by Principal, curren
 			return err
 		}
 		return audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
-			tag, err := tx.Exec(ctx, `UPDATE siem.users SET password_hash = $3, failed_logins = 0, retry_at = NULL
+			tag, err := tx.Exec(ctx, `UPDATE siem.users SET password_hash = $3, failed_logins = 0, retry_at = NULL,
+must_change_password = false, password_expires_at = NULL
 WHERE user_id = $1 AND password_hash = $2 AND disabled_at IS NULL`, account.id, string(account.hash), string(hash))
 			if err != nil {
 				return audit.Entry{}, fmt.Errorf("set the password: %w", err)

@@ -338,8 +338,9 @@ func many(n int) []string {
 }
 
 // TestRoles_AppCannotWriteUsers_T05 nối bằng đúng hai role dịch vụ: siem_app (ingest, normalizer, event-sink, jobs)
-// không đọc và không ghi được người hay vai trò; siem_api đọc được, ghi được đúng ba cột của lần đăng nhập, và không tạo
-// được người, đổi vai trò hay mở lại người bị khoá. Bảng phiên, token và kênh nằm cùng danh sách từ chối của siem_app.
+// không đọc và không ghi được người hay vai trò; siem_api, role của trang quản trị, tạo được người và vai trò, ghi được
+// đúng các cột của đăng nhập và quản trị, không đổi được tên hay mã của ai và không xoá được gì. Bảng phiên, token và
+// kênh nằm cùng danh sách từ chối của siem_app.
 func TestRoles_AppCannotWriteUsers_T05(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -388,16 +389,23 @@ func TestRoles_AppCannotWriteUsers_T05(t *testing.T) {
 	}
 
 	api := open("siem_api")
-	allowed(api, "siem_api", "SELECT user_id, password_hash FROM siem.users JOIN siem.roles USING (role_id)")
-	allowed(api, "siem_api", "UPDATE siem.users SET password_hash = 'x', failed_logins = 1, retry_at = now()")
-	allowed(api, "siem_api", "UPDATE siem.sessions SET last_seen_at = now()")
-	allowed(api, "siem_api", "DELETE FROM siem.sessions")
 	for _, sql := range []string{
+		"SELECT user_id, password_hash FROM siem.users JOIN siem.roles USING (role_id)",
+		"UPDATE siem.users SET password_hash = 'x', failed_logins = 1, retry_at = now()",
+		"UPDATE siem.sessions SET last_seen_at = now()",
+		"DELETE FROM siem.sessions",
 		newUser, newRole,
-		"UPDATE siem.users SET role_id = 'viewer'",
-		"UPDATE siem.users SET disabled_at = NULL",
-		"UPDATE siem.users SET login = 'ke-la'",
-		"UPDATE siem.roles SET permissions = '{alerts.triage}'",
+		"UPDATE siem.users SET role_id = 'viewer', disabled_at = NULL, must_change_password = true, password_expires_at = now()",
+		"UPDATE siem.roles SET permissions = '{alerts.triage}', source_ids = '{}' WHERE role_id = 'ke-la'",
+	} {
+		allowed(api, "siem_api", sql)
+	}
+	for _, sql := range []string{
+		"UPDATE siem.users SET login = 'ke-la-2'",
+		"UPDATE siem.users SET user_id = gen_random_uuid()",
+		"UPDATE siem.users SET created_at = now()",
+		"UPDATE siem.roles SET role_id = 'x'",
+		"UPDATE siem.roles SET builtin = true",
 		"DELETE FROM siem.users",
 		"DELETE FROM siem.roles",
 		"UPDATE siem.sessions SET expires_at = now() + interval '1 year'", // hạn tổng không nới được
