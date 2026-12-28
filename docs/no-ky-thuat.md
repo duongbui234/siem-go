@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 29/12/2026 (giai đoạn 3A, ticket 51):** thêm TD-67 (kiểu một máy chưa bật được OIDC).
+
 **Thay đổi 29/12/2026 (giai đoạn 3A, ticket 58):** xét lại TD-65 khi làm cổng UDP: chưa trả.
 
 **Thay đổi 29/12/2026 (giai đoạn 3A, ticket 50):** trả TD-28.
@@ -168,3 +170,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-64 | Với Dex, người bị gỡ hay đổi email ở nhà cung cấp trả 500 lúc hỏi lại, giống lúc Dex hỏng, nên phiên của họ sống tới hạn 12 giờ thay vì đóng trong 15 phút (G3A-13). Đo ngày 29/12/2026 trên Dex v2.45.1. Chưa có mã, ticket 53 | Đóng phiên khi nhận 500 thì database của Dex chết là đá mọi người ra. Khoá người trong siem-go đóng ngay được | Khi dùng Dex làm nhà cung cấp thật, hay khi Dex trả lỗi phân biệt được | Vàng | Đang nợ |
 | TD-65 | Địa chỉ syslog không mã hoá không có chặn khẩn trên máy (`block --local`) như token và chứng chỉ: PostgreSQL chết thì `address remove` không ghi được, và địa chỉ đã khai vẫn được nhận từ bản chụp trên đĩa | Cần thêm một loại dòng vào tệp chặn và lệnh tương ứng. Đường vòng: bỏ `ingest.syslog_tcp_addr` hay `ingest.syslog_udp_addr` rồi khởi động lại `ingest`, mất cả cổng. Xét lại ở ticket 58: không nằm trong phạm vi, giữ nguyên | Khi cổng không mã hoá được dùng cho nguồn mà người trực cần cắt ngay | Vàng | Đang nợ |
 | TD-66 | Bộ đếm lần sai tính theo tài khoản, kể cả tài khoản khẩn cấp: người biết tên nó gõ sai liên tục thì nó luôn đang phải chờ (tới 60 giây mỗi lần), và người chủ thật phải tranh đúng khe giữa hai lần chờ. Đúng lúc nhà cung cấp danh tính chết thì đường dự phòng có thể không dùng được. Giảm bằng cách đặt tên khó đoán; `siemctl user unlock` xoá được số đếm trên máy chủ | Bỏ việc chờ cho một tài khoản quản trị là mở đường đoán mật khẩu của nó. Đếm theo địa chỉ đã có, nhưng nguồn tấn công đổi địa chỉ được | Khi mở web ra ngoài mạng nhà, cùng TD-61 | Vàng | Đang nợ |
+| TD-67 | Kiểu một máy (`deploy/single`) chưa bật được OIDC bằng cách sửa mỗi `siem.yaml`: Compose không gắn tệp client secret và CA của nhà cung cấp vào container `api` | Ticket 51 chỉ làm phần mã và lab. Gắn thêm tệp vào Compose của bản cài cần bước của `setup.sh`, bài `make single-check` và đường nâng bản, ngoài phạm vi ticket. Đường vòng: tự viết tệp Compose ghi đè | Khi nối bản cài hằng ngày vào một nhà cung cấp thật | Vàng | Đang nợ |

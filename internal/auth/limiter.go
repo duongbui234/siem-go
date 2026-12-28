@@ -31,6 +31,8 @@ type AddressLimiter struct {
 	mu     sync.Mutex
 	byAddr map[netip.Prefix]*list.Element // giá trị của phần tử là *addressState
 	recent *list.List                     // địa chỉ vừa thử ở đầu
+	// strict: đủ addressLimit lần trong cửa sổ thì chờ tới khi lần cũ nhất ra khỏi cửa sổ, thay vì chờ lâu dần.
+	strict bool
 }
 
 // addressState là các lần hỏng gần đây của một địa chỉ.
@@ -42,6 +44,14 @@ type addressState struct {
 // NewAddressLimiter trả bộ đếm rỗng.
 func NewAddressLimiter() *AddressLimiter {
 	return &AddressLimiter{byAddr: map[netip.Prefix]*list.Element{}, recent: list.New()}
+}
+
+// newStartLimiter trả bộ đếm lượt bắt đầu đăng nhập OIDC: đúng tối đa addressLimit lượt trong addressWindow cho một
+// địa chỉ (LLD 10 mục 3.5). Không dùng kiểu chờ lâu dần của mật khẩu, vì kiểu đó vẫn cho thêm mỗi phút một lượt.
+func newStartLimiter() *AddressLimiter {
+	l := NewAddressLimiter()
+	l.strict = true
+	return l
 }
 
 // Take xin một lần thử cho addr. wait lớn hơn 0 là phải chờ chừng đó, và lần này không được tính. wait bằng 0 là được
@@ -58,7 +68,11 @@ func (l *AddressLimiter) Take(addr netip.Addr) (giveBack func(), wait time.Durat
 	s.tries = slices.DeleteFunc(s.tries, func(t time.Time) bool { return now.Sub(t) > addressWindow })
 	if n := len(s.tries); n >= addressLimit {
 		delay := min(time.Second<<min(n-addressLimit, addressMaxStep), addressMaxWait)
-		if wait := s.tries[n-1].Add(delay).Sub(now); wait > 0 {
+		wait := s.tries[n-1].Add(delay).Sub(now)
+		if l.strict {
+			wait = s.tries[0].Add(addressWindow).Sub(now) + time.Nanosecond // đúng mốc thì lần cũ nhất còn trong cửa sổ
+		}
+		if wait > 0 {
 			return nil, wait
 		}
 	}

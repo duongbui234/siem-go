@@ -434,7 +434,7 @@ linters:
         linters: [forbidigo]
         text: "kgo\\.NewClient"
       # Những chỗ nói HTTP với đích do cấu hình của máy khai, không phải Internet; và mã chỉ dành cho test.
-      - path: (^|/)internal/(platform/egress/|monitor/door\.go|storage/chquery/http\.go|siemctl/query\.go|loggen/|platform/testkit/|platform/s3x/s3test/)|_test\.go$
+      - path: (^|/)internal/(platform/egress/|auth/oidcclient/client\.go|monitor/door\.go|storage/chquery/http\.go|siemctl/query\.go|loggen/|platform/testkit/|platform/s3x/s3test/)|_test\.go$
         linters: [forbidigo]
         text: "platform/egress"
 

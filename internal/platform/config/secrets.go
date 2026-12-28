@@ -90,11 +90,38 @@ func readSecretFile(path string) (string, error) {
 	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
 }
 
+// OIDCSecret đọc client secret từ tệp oidc.client_secret_file, bỏ một dấu xuống dòng ở cuối. Chỉ target api gọi nó:
+// siemctl đọc cùng tệp cấu hình mà không được đòi bí mật này. Lỗi khi không đọc được, tệp rỗng, hay tệp giữ một giá trị
+// công khai trong repo mà kiểu cài không phải lab. Lỗi không bao giờ nêu giá trị.
+func (c Config) OIDCSecret() (logging.Secret, error) {
+	value, err := readSecretFile(c.OIDC.ClientSecretFile)
+	if err != nil {
+		return "", fmt.Errorf("oidc.client_secret_file: %w", err)
+	}
+	if value == "" {
+		return "", fmt.Errorf("oidc.client_secret_file %s: empty", c.OIDC.ClientSecretFile)
+	}
+	if c.Install.Profile != install.Lab && isPublicSecret(value) {
+		return "", errors.New("oidc.client_secret_file: holds a secret published in this repository, which only install.profile=lab may use")
+	}
+	return logging.Secret(value), nil
+}
+
+// isPublicSecret cho biết value có chứa một giá trị đã công khai trong repo không. So bằng Contains chứ không bằng dấu
+// bằng vì mật khẩu PostgreSQL nằm giữa một DSN.
+func isPublicSecret(value string) bool {
+	for _, public := range repoconfig.PublicSecrets() {
+		if strings.Contains(value, public) {
+			return true
+		}
+	}
+	return false
+}
+
 // publicSecrets trả một lỗi cho mỗi bí mật của c chứa một giá trị đã công khai trong repo, khi kiểu cài
 // không phải lab. Kiểu cài để trống thì chưa biết là bản nào, nên cho qua; MissingInstall chặn ca đó.
 //
-// Hay gặp nhất: shell còn giữ biến của `make lab-env` rồi dựng bản cài thật trong cùng shell. So bằng
-// Contains chứ không bằng dấu bằng vì mật khẩu PostgreSQL nằm giữa một DSN.
+// Hay gặp nhất: shell còn giữ biến của `make lab-env` rồi dựng bản cài thật trong cùng shell.
 func (c Config) publicSecrets() []error {
 	if c.Install.Profile == "" || c.Install.Profile == install.Lab {
 		return nil
@@ -119,11 +146,8 @@ func (c Config) publicSecrets() []error {
 		{"recovery.secret_key", c.Recovery.SecretKey},
 		{"recovery.identity", c.Recovery.Identity},
 	} {
-		for _, public := range repoconfig.PublicSecrets() {
-			if strings.Contains(s.value.Reveal(), public) {
-				errs = append(errs, fmt.Errorf("%s: holds a secret published in this repository, which only install.profile=lab may use", s.key))
-				break
-			}
+		if isPublicSecret(s.value.Reveal()) {
+			errs = append(errs, fmt.Errorf("%s: holds a secret published in this repository, which only install.profile=lab may use", s.key))
 		}
 	}
 	return errs

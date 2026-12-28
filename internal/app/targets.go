@@ -178,9 +178,13 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 			if err != nil {
 				return nil, fmt.Errorf("install key: %w", err)
 			}
+			signIn, err := signInOptions(d.Config)
+			if err != nil {
+				return nil, err
+			}
 			return web.New(web.Config{
 				Channels: channelAdmin{db: deps.DB, key: key},
-				Auth:     auth.NewAuthenticator(deps.DB, deps.Denials, key, EmergencyAlarm(deps.Log)), Alerts: alert.NewStore(deps.DB),
+				Auth:     auth.NewAuthenticator(deps.DB, deps.Denials, key, EmergencyAlarm(deps.Log), signIn...), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), Searches: deps.Searches,
 				Chain: audit.NewChecker(deps.DB, chainEvery), People: auth.NewDirectory(deps.DB, deps.Denials),
 				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health, InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,

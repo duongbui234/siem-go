@@ -260,6 +260,7 @@ type install struct {
 	env    []string       // biến môi trường của siem-go
 	admin  []string       // biến môi trường của siemctl: quyền quản trị PostgreSQL
 	pg     logging.Secret // DSN quản trị của database của bản cài, cho bài đọc thẳng trạng thái luật
+	flags  []string       // cờ thêm cho siem-go, ví dụ -config=…
 	quiet  bool           // bài dựng hàng trăm tiến trình: đừng đổ log của từng cái vào kết quả
 	pki    *testkit.PKI
 	client testkit.Pair // chứng chỉ của nguồn web-01
@@ -401,6 +402,7 @@ type running struct {
 	api    string // địa chỉ cổng REST và trang web; rỗng khi target được chạy không có api
 	admin  string // địa chỉ cổng quản trị (/readyz, /metrics)
 	search *chquery.Client
+	logs   *syncBuffer // mọi dòng log của tiến trình, để bài quét bí mật
 }
 
 // start chạy mọi target của bản cài trong một app.Run, như bản cài một tiến trình.
@@ -427,7 +429,7 @@ func (in *install) startTarget(t *testing.T, target string, opts ...app.Option) 
 	var runErr error
 	go func() {
 		defer close(done)
-		runErr = app.Run(ctx, []string{"-target=" + target}, in.env, logs, opts...)
+		runErr = app.Run(ctx, append([]string{"-target=" + target}, in.flags...), in.env, logs, opts...)
 		_ = admin.Close() // để yêu cầu /readyz đang chờ không treo khi Run hỏng lúc khởi động
 	}()
 	t.Cleanup(func() {
@@ -447,7 +449,7 @@ func (in *install) startTarget(t *testing.T, target string, opts ...app.Option) 
 		t.Fatalf("chquery.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = search.Close() })
-	r := &running{in: in, admin: admin.Addr().String(), search: search}
+	r := &running{in: in, admin: admin.Addr().String(), search: search, logs: logs}
 	if target == "all" || target == "ingest" {
 		r.syslog = listenAddr(t, logs.String(), "syslog tls listening")
 		r.http = listenAddr(t, logs.String(), "http ingest listening")

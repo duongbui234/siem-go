@@ -20,6 +20,14 @@ type loginData struct {
 	Next    string // đường sẽ tới sau khi đăng nhập, đã qua safeNext
 	Login   string // tên vừa gõ, để không phải gõ lại
 	Message string // vì sao đang ở trang này; rỗng khi mới mở
+	SSO     bool   // có nút đăng nhập qua nhà cung cấp; loginPage đặt
+}
+
+// loginPage trả trang đăng nhập với mã status. Mọi lần dựng trang này đi qua đây, để nút đăng nhập qua nhà cung cấp
+// không mất ở trang báo lỗi.
+func (s *Site) loginPage(w http.ResponseWriter, r *http.Request, status int, data loginData) {
+	data.SSO = s.auth.OIDCEnabled()
+	s.render(w, r, status, s.pages.login, view{Title: "Đăng nhập", Data: data})
 }
 
 // home là GET /: chuyển tới trang đầu.
@@ -37,7 +45,7 @@ func (s *Site) loginForm(w http.ResponseWriter, r *http.Request, _ auth.Principa
 	case q.Has("again"):
 		data.Message = "Bước nhập mã đã hết hạn (5 phút) hoặc bị lần đăng nhập khác thay. Gõ lại mật khẩu."
 	}
-	s.render(w, r, http.StatusOK, s.pages.login, view{Title: "Đăng nhập", Data: data})
+	s.loginPage(w, r, http.StatusOK, data)
 }
 
 // login là POST /login: đúng thì ghi cookie phiên và chuyển tới next, sai thì hiện lại form. Người có mã hai lớp chỉ
@@ -66,11 +74,11 @@ func (s *Site) login(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	case errors.Is(err, auth.ErrDenied):
 		s.logins.WithLabelValues("denied").Inc()
 		form.Message = "Sai tên hoặc mật khẩu, hoặc tài khoản đang phải chờ. Đợi một phút rồi thử lại."
-		s.render(w, r, http.StatusUnauthorized, s.pages.login, view{Title: "Đăng nhập", Data: form})
+		s.loginPage(w, r, http.StatusUnauthorized, form)
 	case isThrottled:
 		s.logins.WithLabelValues("throttled").Inc()
 		form.Message = throttledText(w, throttled.Wait)
-		s.render(w, r, http.StatusTooManyRequests, s.pages.login, view{Title: "Đăng nhập", Data: form})
+		s.loginPage(w, r, http.StatusTooManyRequests, form)
 	default:
 		result := "error"
 		if errors.Is(err, auth.ErrBusy) {

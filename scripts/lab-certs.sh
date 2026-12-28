@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sinh CA lab và chứng chỉ mẫu cho mTLS: chứng chỉ server cho cửa nhận và cho kho đối tượng (SeaweedFS),
+# Sinh CA lab và chứng chỉ mẫu cho mTLS: chứng chỉ server cho cửa nhận, cho kho đối tượng (SeaweedFS) và cho nhà cung
+# cấp danh tính (Dex),
 # chứng chỉ client cho hai nguồn mẫu web-01, db-01 (một chứng chỉ mỗi nguồn). Cuối cùng in các lệnh khai
 # hai nguồn đó vào PostgreSQL của lab, vì cửa nhận tra chứng chỉ ở bảng nguồn; --no-hint thì không in, cho
 # `make lab-up`, vốn chỉ cần chứng chỉ của kho đối tượng.
@@ -21,6 +22,10 @@ mkdir -p "$dir/sources"
 certs_ca "$dir" "siem-go lab" localhost ingest.lab seaweedfs 127.0.0.1
 certs_issue "$dir" "$dir/ingest" "/O=siem-go lab/CN=ingest.lab" serverAuth "DNS:localhost,DNS:ingest.lab,IP:127.0.0.1"
 certs_issue "$dir" "$dir/s3" "/O=siem-go lab/CN=s3.lab" serverAuth "DNS:localhost,DNS:seaweedfs,IP:127.0.0.1"
+certs_issue "$dir" "$dir/dex" "/O=siem-go lab/CN=dex.lab" serverAuth "DNS:localhost,IP:127.0.0.1"
+# Container Dex chạy bằng tài khoản riêng nên phải đọc được khoá của nó. Thư mục certs vẫn 0700, và đây là khoá của một
+# Dex mà mật khẩu đã công khai.
+chmod 0644 "$dir/dex.crt" "$dir/dex.key"
 # Nguồn KHÔNG đọc từ subject (ADR-0023): bảng nguồn tra theo vân tay. Subject chỉ giúp người đọc
 # nhận ra chứng chỉ.
 certs_issue "$dir" "$dir/sources/web-01" "/O=siem-go lab/CN=web-01" clientAuth

@@ -178,6 +178,25 @@ services:
       - {type: bind, source: ./certs/s3.crt, target: /certs/s3.crt, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: ./certs/s3.key, target: /certs/s3.key, read_only: true, bind: {create_host_path: false}}
 
+  # Nhà cung cấp danh tính để thử đăng nhập OIDC (LLD 10 mục 3.5). Người và mật khẩu viết sẵn trong dex/config.yaml.
+  # Ghim 2.45.1: bản 2.46.1 treo ở lượt làm mới token (LLD 10 mục 3.0).
+  dex:
+    image: ghcr.io/dexidp/dex:v2.45.1@sha256:8499afd690c437f52301efd2b05b2455da5bd2dfc20332cd697dc9937f808462
+    restart: "no"
+    ports: ["127.0.0.1:5558:5558"]
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --no-check-certificate https://127.0.0.1:5558/dex/.well-known/openid-configuration >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    volumes:
+      - ./dex/config.yaml:/etc/dex/config.yaml:ro
+      # Khoá để 0644 trong thư mục certs 0700 (scripts/lab-certs.sh): Dex chạy bằng tài khoản khác, còn người khác trên
+      # máy không vào được thư mục.
+      - {type: bind, source: ./certs/dex.crt, target: /certs/dex.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./certs/dex.key, target: /certs/dex.key, read_only: true, bind: {create_host_path: false}}
+
   prometheus:
     image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     restart: "no"

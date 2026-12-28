@@ -8,4 +8,7 @@
 <input id="password" name="password" type="password" autocomplete="current-password" required>
 <button type="submit">Đăng nhập</button>
 </form>
+{{- if .SSO}}
+<p><a href="/login/oidc?next={{.Next}}">Đăng nhập qua nhà cung cấp danh tính</a></p>
+{{- end}}
 {{- end}}

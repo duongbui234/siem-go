@@ -34,7 +34,7 @@ ports=(
   "kafka-1:19092:kafka-1" "kafka-2:29092:kafka-2" "kafka-3:39092:kafka-3"
   "clickhouse-http:8124:clickhouse" "clickhouse-native:19001:clickhouse"
   "postgres:5433:postgres" "s3:8334:seaweedfs"
-  "prometheus:9091:prometheus" "grafana:3001:grafana"
+  "prometheus:9091:prometheus" "grafana:3001:grafana" "dex:5558:dex"
 )
 
 if [ -n "${LAB_SERVICES:-}" ]; then

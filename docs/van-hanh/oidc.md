@@ -1,0 +1,93 @@
+# Đăng nhập qua nhà cung cấp danh tính (OIDC)
+
+Web của siem-go nhận đăng nhập từ một nhà cung cấp OIDC theo luồng authorization code có PKCE. **Mới thử với Dex v2.45.1** (của lab, và một nhà cung cấp giả trong bài test). Keycloak, Authentik, Entra, Google **chưa thử**.
+
+## 1. Khai với nhà cung cấp
+
+Tạo một client kiểu *confidential* (có client secret), với địa chỉ quay về đúng từng ký tự:
+
+```text
+https://<tên máy siem-go>:8086/login/oidc/callback
+```
+
+Xin được claim nhóm trong **ID token** (tên claim mặc định `groups`), và cho phép `offline_access` nếu nhà cung cấp có.
+
+## 2. Khai với siem-go
+
+Chỉ khai được bằng tệp cấu hình, không sửa được qua web, không có biến môi trường:
+
+```yaml
+oidc:
+  issuer: https://id.example.org        # đúng như nhà cung cấp tự xưng; https (http chỉ cho loopback)
+  client_id: siem-go
+  client_secret_file: /run/secrets/oidc.secret
+  redirect_url: https://may-siem:8086/login/oidc/callback
+  scopes: [openid, profile, email, offline_access]   # Dex: thêm groups
+  groups_claim: groups
+  ca_file: ""                           # CA riêng của nhà cung cấp; rỗng là CA của hệ điều hành
+  role_map:                             # dòng đầu khớp thắng
+    - {group: siem-admins, role: admin}
+    - {group: soc, role: analyst}
+```
+
+Đặt `client_secret` vào tệp chỉ tài khoản chạy `api` đọc được. Khởi động lại `api`. Trang `/login` có thêm liên kết "Đăng nhập bằng tài khoản công ty". Nhà cung cấp đang chết thì `api` vẫn khởi động; chỉ lượt đăng nhập báo lỗi.
+
+Nhóm quyết vai trò ra sao:
+
+| `role_map` | Người đăng nhập | Kết quả |
+|---|---|---|
+| khai | có nhóm khớp, chưa từng vào | tạo người mới với vai trò đó, không mật khẩu |
+| khai | có nhóm khớp, đã vào | vai trò đổi theo nhóm ở mỗi lần đăng nhập |
+| khai | không nhóm nào khớp, hay token không có claim nhóm | từ chối |
+| trống | người chưa nối | từ chối |
+
+Người đã có tài khoản siem-go mà trùng tên với tài khoản ở nhà cung cấp **không** được nhận tự động.
+
+Kiểu một máy (`deploy/single`): chưa có bước bật sẵn, vì Compose chưa gắn tệp secret và CA của nhà cung cấp vào container `api`.
+
+## 3. Khi không vào được
+
+Trang chỉ nói chung chung. Lý do nằm ở kiểm toán, ở trang `/audit` hay:
+
+```bash
+bin/siemctl audit list -last 10     # các dòng auth.oidc có "reason" ở cột DETAIL
+```
+
+| `reason` | Nghĩa | Làm gì |
+|---|---|---|
+| `no_role_for_groups` | Không nhóm nào của người đó có trong `role_map` | Thêm vào nhóm, hay thêm dòng `role_map` |
+| `groups_claim_missing` | Token không mang claim nhóm | Kiểm `scopes`, `groups_claim` và cấu hình claim ở nhà cung cấp |
+| `name_taken` | Tên đề nghị đã có người khác dùng | Đổi tên ở nhà cung cấp, hay nối tay |
+| `name_not_usable` | `preferred_username` (hay email) không hợp mẫu tên đăng nhập | Đổi tên ở nhà cung cấp |
+| `unknown_identity` | `role_map` trống và người này chưa nối | Nối tay |
+| `disabled` | Người bị khoá trong siem-go | `siemctl user enable` nếu đúng là muốn mở |
+| `unknown_role_in_role_map` | `role_map` viết sai tên vai trò | Sửa tệp cấu hình |
+| `token_time` | Giờ máy siem-go và nhà cung cấp lệch quá 30 giây | Chỉnh NTP |
+| `token_refused`, `provider_error: …`, `provider_unreachable` | Nhà cung cấp từ chối hay không tới được | Xem log của `api` |
+
+## 4. Thử bằng Dex của lab
+
+`make lab-up` dựng Dex ở `https://127.0.0.1:5558/dex` (cấu hình: `deploy/lab/dex/config.yaml`). Ba người, chung mật khẩu công khai `lab-only-oidc-user`:
+
+| Email | Tên | Nhóm |
+|---|---|---|
+| `admin@lab.example` | `quan-dex` | `siem-admins` |
+| `lan@lab.example` | `lan` | `soc` |
+| `khach@lab.example` | `khach` | `ke-toan` |
+
+Chép mục dưới đây vào cuối một bản sao của `deploy/lab/siem.yaml` rồi chạy `api` với `-config=<bản sao>`:
+
+```yaml
+oidc:
+  issuer: https://127.0.0.1:5558/dex
+  client_id: siem-go
+  client_secret_file: deploy/lab/dex/client-secret
+  redirect_url: http://127.0.0.1:8086/login/oidc/callback
+  scopes: [openid, profile, email, offline_access, groups]
+  ca_file: deploy/lab/certs/ca.crt
+  role_map:
+    - {group: siem-admins, role: admin}
+    - {group: soc, role: analyst}
+```
+
+Mở `http://127.0.0.1:8086/login` (đúng `127.0.0.1`, không phải `localhost`, vì địa chỉ quay về đã khai như thế). Trình duyệt sẽ cảnh báo chứng chỉ của Dex vì CA lab chưa được cài.

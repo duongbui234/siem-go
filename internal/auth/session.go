@@ -90,19 +90,24 @@ type Authenticator struct {
 	alarm       Alarm            // báo khi tài khoản khẩn cấp vào; nil ở bản không cho ai đăng nhập
 	now         func() time.Time // giờ của mã TOTP; bài thử thay. Hạn của phiên và bước chờ theo giờ PostgreSQL
 	afterVerify func()           // chỉ bài thử đặt
+	sso         *singleSignOn    // nil: không đăng nhập qua nhà cung cấp OIDC (oidc.go)
 }
 
 // NewAuthenticator trả Authenticator trên db, ghi lần bị từ chối vào denials (bắt buộc). key là khoá bản cài: khoá
 // TOTP của mỗi người được niêm bằng nó, nên mọi bản api dùng chung một khoá mới đọc được của nhau. alarm báo mỗi lần
 // tài khoản khẩn cấp vào; bản chỉ đọc khoá và phiên (REST) để nil, còn bản cho người đăng nhập thì phải có. Tốn một
 // phép băm (khoảng 20 ms) để dựng băm giả.
-func NewAuthenticator(db DB, denials Denials, key secretbox.Key, alarm Alarm) *Authenticator {
+func NewAuthenticator(db DB, denials Denials, key secretbox.Key, alarm Alarm, opts ...Option) *Authenticator {
 	secret := make([]byte, tokenBytes)
 	_, _ = rand.Read(secret) // không bao giờ lỗi
-	return &Authenticator{
+	a := &Authenticator{
 		db: db, denials: denials, addresses: NewAddressLimiter(),
 		slots: make(chan struct{}, hashSlots), wait: hashWait, dummy: newHash(secret), key: key, alarm: alarm, now: time.Now,
 	}
+	for _, opt := range opts {
+		opt(a)
+	}
+	return a
 }
 
 // reserveAttempt đếm lần thử TRƯỚC khi băm và đặt giờ phải chờ từ lần thứ 5 trở đi (1, 2, 4… tối đa 60 giây). Đếm

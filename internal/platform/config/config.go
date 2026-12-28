@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -61,6 +62,8 @@ type Config struct {
 	Ingest Ingest `koanf:"ingest"`
 	// API là phần của target api.
 	API API `koanf:"api"`
+	// OIDC là đăng nhập qua một nhà cung cấp danh tính; để trống issuer là không dùng (OIDC.Enabled).
+	OIDC OIDC `koanf:"oidc"`
 	// Jobs là phần của target jobs.
 	Jobs Jobs `koanf:"jobs"`
 	// Sink là phần của target event-sink.
@@ -264,6 +267,92 @@ type API struct {
 	ClickHouseUser string `koanf:"clickhouse_user"`
 	// ClickHousePassword không có mặc định. Trống thì target api không khởi động.
 	ClickHousePassword logging.Secret `koanf:"clickhouse_password"`
+}
+
+// OIDC cấu hình đăng nhập qua một nhà cung cấp danh tính (LLD 10 mục 3.5). Chỉ khai được bằng tệp: ai đổi được mục này
+// thì tự cho mình làm quản trị (role_map), nên nó đi cùng quyền sửa tệp của máy, không đi qua web hay biến môi trường.
+// siem-go và siemctl đọc cùng mục này.
+type OIDC struct {
+	// Issuer là địa chỉ của nhà cung cấp, đúng từng ký tự như nó tự xưng (kể cả dấu "/" cuối). Phải là https; http chỉ
+	// nhận localhost hay địa chỉ loopback. Trống là tắt OIDC.
+	Issuer string `koanf:"issuer"`
+	// ClientID là mã của siem-go ở nhà cung cấp.
+	ClientID string `koanf:"client_id"`
+	// ClientSecretFile là tệp giữ client secret. Là tệp chứ không phải giá trị: tệp cấu hình hay được chép đi khắp nơi.
+	ClientSecretFile string `koanf:"client_secret_file"`
+	// RedirectURL là địa chỉ của /login/oidc/callback mà trình duyệt tới được, ví dụ https://may-siem:8086/login/oidc/callback.
+	// Khai tay: suy từ header Host là để người gửi yêu cầu chọn chỗ mã đăng nhập được trả về.
+	RedirectURL string `koanf:"redirect_url"`
+	// Scopes là những gì xin ở nhà cung cấp; mặc định openid, profile, email, offline_access. Phải có openid. Nhà cung
+	// cấp nào đòi scope riêng cho claim nhóm (Dex: groups) thì thêm ở đây.
+	Scopes []string `koanf:"scopes"`
+	// GroupsClaim là tên claim mang danh sách nhóm, mặc định groups.
+	GroupsClaim string `koanf:"groups_claim"`
+	// CAFile là tệp PEM của CA ký chứng chỉ nhà cung cấp, không bắt buộc. Đặt thì chỉ tin CA đó.
+	CAFile string `koanf:"ca_file"`
+	// RoleMap đổi nhóm ở nhà cung cấp thành vai trò. Dòng đầu tiên khớp thắng. Để trống thì nhà cung cấp không quyết
+	// vai trò: chỉ người đã được nối sẵn mới vào được, với vai trò đang có.
+	RoleMap []RoleRule `koanf:"role_map"`
+}
+
+// RoleRule là một dòng của oidc.role_map: ai thuộc nhóm Group thì mang vai trò Role.
+type RoleRule struct {
+	Group string `koanf:"group"`
+	Role  string `koanf:"role"`
+}
+
+// Enabled cho biết bản cài này có đăng nhập qua OIDC không.
+func (o OIDC) Enabled() bool { return o.Issuer != "" }
+
+// CallbackPath là đường của trang web mà nhà cung cấp trả người dùng về; oidc.redirect_url phải kết thúc ở đúng đường
+// này. Khai ở đây vì validate và web cùng dùng.
+const CallbackPath = "/login/oidc/callback"
+
+// validate kiểm dạng mục oidc. Khai dở (có client_id mà không có issuer) là lỗi: coi nó là "chưa bật" thì người vận
+// hành tưởng đã có OIDC. Không câu lỗi nào chép lại cả URL: chỗ này hay bị dán nhầm URL có mật khẩu.
+func (o OIDC) validate() []error {
+	if !o.Enabled() {
+		if o.ClientID != "" || o.ClientSecretFile != "" || o.RedirectURL != "" || o.CAFile != "" || len(o.RoleMap) > 0 {
+			return []error{errors.New("oidc.issuer: not set, but other oidc.* keys are")}
+		}
+		return nil
+	}
+	var errs []error
+	secureURL := func(key, value string) *url.URL {
+		u, err := url.Parse(value)
+		switch {
+		case err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "":
+			errs = append(errs, fmt.Errorf("%s: want a URL like https://host/path, without user, query or fragment", key))
+		case u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())):
+			// http qua mạng thì client secret, mã đăng nhập và token đi trên dây ở dạng rõ.
+			errs = append(errs, fmt.Errorf("%s: want https; http is only accepted for localhost or a loopback address", key))
+		default:
+			return u
+		}
+		return nil
+	}
+	secureURL("oidc.issuer", o.Issuer)
+	if u := secureURL("oidc.redirect_url", o.RedirectURL); u != nil && u.Path != CallbackPath {
+		errs = append(errs, fmt.Errorf("oidc.redirect_url: the path must be %s", CallbackPath))
+	}
+	if o.ClientID == "" {
+		errs = append(errs, errors.New("oidc.client_id: must be set together with oidc.issuer"))
+	}
+	if o.ClientSecretFile == "" {
+		errs = append(errs, errors.New("oidc.client_secret_file: must be set together with oidc.issuer"))
+	}
+	if !slices.Contains(o.Scopes, "openid") {
+		errs = append(errs, errors.New(`oidc.scopes: must contain "openid"`))
+	}
+	if o.GroupsClaim == "" {
+		errs = append(errs, errors.New("oidc.groups_claim: must not be empty"))
+	}
+	for i, r := range o.RoleMap {
+		if r.Group == "" || r.Role == "" {
+			errs = append(errs, fmt.Errorf("oidc.role_map[%d]: want both group and role", i))
+		}
+	}
+	return errs
 }
 
 // Jobs cấu hình target jobs.
@@ -524,6 +613,9 @@ var defaults = map[string]any{
 	"ingest.queue_bytes":       8 << 20,
 	"ingest.total_queue_bytes": 64 << 20,
 
+	"oidc.scopes":       []string{"openid", "profile", "email", "offline_access"},
+	"oidc.groups_claim": "groups",
+
 	"api.listen_addr":      "127.0.0.1:8086",
 	"api.clickhouse_user":  "siem_search",
 	"jobs.rules_dir":       "content/rules",
@@ -632,7 +724,7 @@ func loopback(host string) bool {
 // validate kiểm các trường đã nạp; Load gọi nó trước khi cổng nào được mở. Gom mọi lỗi bằng
 // errors.Join để người vận hành sửa một lượt. Trường chỉ một target cần thì target tự kiểm ở New.
 func (c Config) validate() error {
-	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.Recovery.validate(), c.publicSecrets())
+	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.Recovery.validate(), c.OIDC.validate(), c.publicSecrets())
 	if _, err := egress.ParseAllow(c.Egress.Allow); err != nil {
 		errs = append(errs, fmt.Errorf("egress.allow: %w", err))
 	}

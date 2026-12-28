@@ -243,13 +243,18 @@ oidc:
     - {group: soc, role: analyst}
 ```
 
-`redirect_url` khai tay: suy từ header `Host` là để người gọi chọn chỗ mã trả về.
+`redirect_url` khai tay: suy từ header `Host` là để người gọi chọn chỗ mã trả về. Đường của nó phải đúng `/login/oidc/callback`. `scopes` mặc định là bốn chữ ở trên; riêng Dex chỉ gửi claim nhóm khi được xin thêm `groups`.
 
 Gói mới `internal/auth/oidcclient` bọc `github.com/coreos/go-oidc/v3` (Apache-2.0) và `golang.org/x/oauth2` (BSD): discovery, địa chỉ đăng nhập, đổi mã, kiểm ID token, làm mới; trả một struct claim thuần. `auth` chỉ thấy interface, nên bài thử dùng nhà cung cấp giả. Discovery làm lười và nhớ lại: nhà cung cấp chết lúc khởi động thì `api` vẫn chạy.
 
+`oidcclient` **tự dựng `http.Client`, không đi qua `platform/egress`**: đích do người có quyền sửa tệp cấu hình khai, và thường là địa chỉ nội bộ (cùng lý do với ClickHouse). Bù lại: không theo chuyển hướng, không đọc `HTTP_PROXY`, hạn 5 giây, trần thân 1 MiB đặt ở tầng transport (go-oidc đọc bộ khoá không có trần), endpoint trong discovery phải là `https` (hay `http` loopback khi `issuer` là thế).
+
+go-oidc kiểm chữ ký (chỉ thuật toán bất đối xứng), `iss` và `aud`. Phần nó không làm thì `oidcclient` làm: `nonce`, `azp`, bắt buộc có `sub`, `exp`, `iat`, và hạn có dung sai 30 giây (tắt phép kiểm hạn của nó).
+
 ```text
 GET /login/oidc?next=…
-  sinh state, nonce, verifier PKCE (S256), bí mật trình duyệt; ghi siem.oidc_flows (sống 10 phút);
+  sinh state, nonce, verifier PKCE (S256), bí mật trình duyệt; hỏi địa chỉ nhà cung cấp TRƯỚC, rồi ghi
+  siem.oidc_flows (sống 10 phút);
   cookie trình duyệt giữ bí mật (SameSite=Lax: lượt quay về là GET cấp cao nhất nên được gửi)
 GET /login/oidc/callback?code&state
   DELETE … RETURNING theo băm state      → dùng một lần
@@ -258,7 +263,15 @@ GET /login/oidc/callback?code&state
   → mục 3.6
 ```
 
-`next` đi qua `safeNext` như đăng nhập mật khẩu. Giờ lệch quá 30 giây làm `exp`/`iat` hỏng thì trang lỗi nói là lệch giờ. Mỗi địa chỉ tối đa 20 lượt bắt đầu trong 10 phút; bảng tối đa 10.000 dòng sống.
+`next` đi qua `safeNext` như đăng nhập mật khẩu. Giờ lệch quá 30 giây làm `exp`/`iat` hỏng thì trang lỗi nói là lệch giờ. Mỗi địa chỉ tối đa 20 lượt bắt đầu trong 10 phút, tính mọi lượt, không trả lại; bảng tối đa 10.000 dòng sống (đếm trong cùng câu ghi, nên vài yêu cầu cùng lúc có thể vượt vài dòng). Hai đường `/login/oidc` luôn được đăng ký, trả 404 khi OIDC tắt.
+
+| Kết quả của lượt quay về | Trang | Dòng kiểm toán `auth.oidc` (bị từ chối, có trần) |
+|---|---|---|
+| Lượt không còn, đã dùng, hay sai trình duyệt | 400 | `no_such_sign_in` |
+| Nhà cung cấp trả `error` | 502 | `provider_error: …` |
+| Không tới được | 503 + `Retry-After` | `provider_unreachable` |
+| Mã hay token bị từ chối, lệch giờ | 502 | `token_refused`, `token_time` |
+| Không được vào | 403, chỉ nói "Bạn không có quyền vào" | `disabled`, `unknown_identity`, `groups_claim_missing`, `no_role_for_groups`, `name_taken`, `name_not_usable`, `unknown_role_in_role_map` |
 
 `client_secret` đọc từ tệp, kiểu `logging.Secret`.
 
@@ -276,6 +289,8 @@ tìm theo (iss, sub)
                                            chuẩn hoá theo mẫu tên; trùng tên đã có → từ chối, kiểm toán có sub
   chưa có, role_map trống                → từ chối, kiểm toán có sub (quản trị tạo người rồi nối)
 ```
+
+Người mới không có mật khẩu. Tên đề nghị không đúng mẫu thì từ chối, không tự sửa ký tự. Vai trò do nhà cung cấp đổi **không** bị chặn bởi quy tắc "còn một quản trị": nó là nguồn sự thật về nhóm, đường vào khi nó sai là tài khoản khẩn cấp và `siemctl`.
 
 Trang chỉ nói "Bạn không có quyền vào"; lý do và `subject` nằm ở dòng kiểm toán `auth.oidc` bị từ chối, để chép vào `siemctl user link <tên> -subject <mã>` (nhà cung cấp lấy từ cấu hình). Nối thì xoá phiên của người đó; có lệnh `user unlink`.
 
@@ -499,7 +514,7 @@ Mỗi ticket thêm migration của mình. Số phải **liên tục theo thứ t
 | `00037_tai_khoan_khan_cap` | 48 | `users.emergency`, `users.last_login_at`, ràng buộc khẩn cấp là `admin` và có khoá TOTP, khung nhìn `emergency_accounts` cho `siem_app` |
 | `00038_dia_chi_syslog` | 57, 58 | bảng `source_addresses`, `undeclared_senders`, `udp_counts` |
 | `00039_chung_chi` | 50 | bảng `cert_status` |
-| `00040_oidc` | 51–53 | `users.oidc_issuer`, `oidc_subject` (duy nhất theo cặp), `oidc_refresh_token`, `oidc_refresh_at`, `login_steps.refresh_token`, bảng `oidc_flows` |
+| `00040_oidc` | 51–53 | `users.oidc_issuer`, `oidc_subject` (duy nhất theo cặp; tài khoản khẩn cấp không có), `oidc_refresh_token`, `oidc_refresh_at`, `login_steps.oidc`, `login_steps.refresh_token`, bảng `oidc_flows`, khung nhìn `oidc_key_owners` |
 | `00041_ban_sao_kiem_toan` | 60 | bảng `audit_export` |
 
 ```sql
@@ -593,11 +608,15 @@ ALTER TABLE siem.users
 ALTER TABLE siem.users DROP CONSTRAINT IF EXISTS users_oidc_pair;
 ALTER TABLE siem.users ADD CONSTRAINT users_oidc_pair CHECK ((oidc_issuer IS NULL) = (oidc_subject IS NULL));
 CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_idx ON siem.users (oidc_issuer, oidc_subject);
+ALTER TABLE siem.users DROP CONSTRAINT IF EXISTS users_emergency_no_oidc; -- tài khoản khẩn cấp không nối được
+ALTER TABLE siem.users ADD CONSTRAINT users_emergency_no_oidc CHECK (NOT emergency OR oidc_subject IS NULL);
 ALTER TABLE siem.users
     ADD COLUMN IF NOT EXISTS oidc_refresh_token bytea,       -- niêm bằng khoá bản cài
     ADD COLUMN IF NOT EXISTS oidc_refresh_at    timestamptz; -- lúc phải hỏi lại; NULL là không hỏi
 GRANT UPDATE (oidc_refresh_token, oidc_refresh_at) ON siem.users TO siem_api;
-ALTER TABLE siem.login_steps ADD COLUMN IF NOT EXISTS refresh_token bytea; -- giữ tới khi qua mã hai lớp
+ALTER TABLE siem.login_steps
+    ADD COLUMN IF NOT EXISTS oidc          boolean NOT NULL DEFAULT false, -- bước mã của một lượt OIDC
+    ADD COLUMN IF NOT EXISTS refresh_token bytea;                          -- giữ tới khi qua mã hai lớp
 CREATE TABLE IF NOT EXISTS siem.oidc_flows (
     state_sha256   bytea       PRIMARY KEY CHECK (octet_length(state_sha256) = 32),
     browser_sha256 bytea       NOT NULL CHECK (octet_length(browser_sha256) = 32),
@@ -608,6 +627,11 @@ CREATE TABLE IF NOT EXISTS siem.oidc_flows (
 );
 CREATE INDEX IF NOT EXISTS oidc_flows_expires_idx ON siem.oidc_flows (expires_at);
 GRANT SELECT, INSERT, DELETE ON siem.oidc_flows TO siem_api;
+CREATE OR REPLACE VIEW siem.oidc_key_owners AS -- jobs nhắc khoá API sắp ngừng (mục 3.7)
+    SELECT u.login, coalesce(u.last_login_at, u.created_at) AS last_seen FROM siem.users u
+    WHERE u.oidc_subject IS NOT NULL AND u.disabled_at IS NULL
+      AND EXISTS (SELECT 1 FROM siem.api_keys k WHERE k.owner_id = u.user_id AND k.revoked_at IS NULL AND k.expires_at > now());
+GRANT SELECT ON siem.oidc_key_owners TO siem_app;
 
 -- 00041
 CREATE TABLE IF NOT EXISTS siem.audit_export (

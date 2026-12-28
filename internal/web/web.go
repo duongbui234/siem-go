@@ -25,6 +25,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/contract"
+	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/query"
@@ -71,6 +72,12 @@ type Auth interface {
 	ChangePassword(ctx context.Context, by auth.Principal, current, next logging.Secret, from auth.Origin) (auth.Session, error)
 	// Check đọc thử bảng phiên.
 	Check(ctx context.Context) error
+	// OIDCEnabled cho biết bản cài có đăng nhập qua nhà cung cấp, tức trang đăng nhập có nút đó không.
+	OIDCEnabled() bool
+	// StartOIDC bắt đầu một lượt đăng nhập qua nhà cung cấp; lỗi như auth.Authenticator.StartOIDC.
+	StartOIDC(ctx context.Context, next string, from auth.Origin) (auth.OIDCStart, error)
+	// FinishOIDC nhận lượt quay về và tạo phiên; lỗi như auth.Authenticator.FinishOIDC.
+	FinishOIDC(ctx context.Context, back auth.OIDCCallback, from auth.Origin) (auth.OIDCLogin, error)
 }
 
 // History là chỗ trang hỏi ai đã làm một thao tác. audit.Reader cài nó; bài thử của trang dùng bản giả.
@@ -196,6 +203,7 @@ type Site struct {
 	log        *slog.Logger
 	cookie     string // tên cookie phiên
 	step       string // tên cookie của bước chờ mã hai lớp
+	flow       string // tên cookie của một lượt đăng nhập qua nhà cung cấp
 	secure     bool   // cổng chạy TLS
 	logins     *prometheus.CounterVec
 	pages      pages
@@ -243,6 +251,7 @@ func New(cfg Config) (*Site, error) {
 		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, audits: cfg.History, chain: cfg.Chain, people: cfg.People, channels: cfg.Channels,
 		searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, healthDesk: cfg.Health, log: cfg.Log,
 		cookie: cookieName("siem_session", cfg.InstallID, cfg.Secure), step: cookieName("siem_step", cfg.InstallID, cfg.Secure),
+		flow:   cookieName("siem_oidc", cfg.InstallID, cfg.Secure),
 		secure: cfg.Secure, logins: logins, pages: p, assets: a,
 	}, nil
 }
@@ -268,6 +277,9 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /login", Perm: auth.Public, Action: "auth.login", Handler: s.login},
 		{Pattern: "GET /login/code", Perm: auth.Public, Handler: s.codeForm},
 		{Pattern: "POST /login/code", Perm: auth.Public, Action: auth.ActionCode, Handler: s.loginCode},
+		// Hai đường GET: trình duyệt đi bằng link và chuyển hướng, không bằng form (CSP form-action chỉ cho 'self').
+		{Pattern: "GET /login/oidc", Perm: auth.Public, Handler: s.oidcStart},
+		{Pattern: "GET " + config.CallbackPath, Perm: auth.Public, Handler: s.oidcCallback},
 		{Pattern: "POST /logout", Perm: auth.SignedIn, Action: "auth.logout", Setup: true, Handler: s.logout},
 		{Pattern: "GET /alerts", Perm: auth.AlertsRead, Handler: s.alertList},
 		{Pattern: "GET /alerts/rows", Perm: auth.AlertsRead, Passive: true, Handler: s.alertRows},

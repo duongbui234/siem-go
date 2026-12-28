@@ -51,6 +51,7 @@ type fakeAuth struct {
 	kept    []logging.Secret
 	changes []string
 	mfaFake
+	oidcFake
 }
 
 // Login cài web.Auth: phiên "token-moi", hay một bước chờ mã khi bài đặt pending.

@@ -32,6 +32,8 @@ func TestLoad(t *testing.T) {
 		Jobs:            config.Jobs{RulesDir: "content/rules", ClickHouseUser: "siem_reader"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
 		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
+		// OIDC tắt (không có issuer), nhưng hai trường có mặc định vẫn mang giá trị.
+		OIDC: config.OIDC{Scopes: []string{"openid", "profile", "email", "offline_access"}, GroupsClaim: "groups"},
 	}
 	tests := []struct {
 		name string

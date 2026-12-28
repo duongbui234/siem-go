@@ -1,0 +1,42 @@
+# Dex của lab: nhà cung cấp OIDC để thử đăng nhập (LLD 10 mục 3.5, ticket 51). CHỈ cho lab: người, mật khẩu và client
+# secret viết sẵn ở đây và công khai trong repo; bộ nhớ trong nên tạo lại container là mất mọi phiên của Dex.
+issuer: https://127.0.0.1:5558/dex
+storage:
+  type: memory
+web:
+  https: 0.0.0.0:5558
+  tlsCert: /certs/dex.crt
+  tlsKey: /certs/dex.key
+logger:
+  level: warn
+oauth2:
+  skipApprovalScreen: true
+staticClients:
+  - id: siem-go
+    name: siem-go
+    # Cùng giá trị với deploy/lab/dex/client-secret; bản cài không phải lab từ chối nó (config/known-public-secrets.txt).
+    secret: lab-only-oidc-client
+    redirectURIs:
+      - http://127.0.0.1:8086/login/oidc/callback
+      - http://localhost:8086/login/oidc/callback
+enablePasswordDB: true
+# Mật khẩu của cả ba người là lab-only-oidc-user (băm bcrypt).
+staticPasswords:
+  - email: admin@lab.example
+    hash: "$2a$10$8/2iadbPK/fC/hv9h6dQ3ukq6zaIyaiVz4fmSiHbW7MXq70KTYedG"
+    username: quan-dex
+    preferredUsername: quan-dex
+    userID: 0a0a0a0a-0000-4000-8000-000000000001
+    groups: [siem-admins]
+  - email: lan@lab.example
+    hash: "$2a$10$8/2iadbPK/fC/hv9h6dQ3ukq6zaIyaiVz4fmSiHbW7MXq70KTYedG"
+    username: lan
+    preferredUsername: lan
+    userID: 0a0a0a0a-0000-4000-8000-000000000002
+    groups: [soc]
+  - email: khach@lab.example
+    hash: "$2a$10$8/2iadbPK/fC/hv9h6dQ3ukq6zaIyaiVz4fmSiHbW7MXq70KTYedG"
+    username: khach
+    preferredUsername: khach
+    userID: 0a0a0a0a-0000-4000-8000-000000000003
+    groups: [ke-toan]
