@@ -81,6 +81,9 @@ func (d *httpDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // nên người không có token không làm máy chủ cấp bộ nhớ cho thân, cũng không biết được đường dẫn nào tồn tại.
 func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request, p protocol) outcome {
 	var out outcome
+	if h, ok := p.(healthProtocol); ok && h.isHealthCheck(r) {
+		return d.health(out)
+	}
 	sum, ref := p.token(r)
 	if ref != nil {
 		d.m.authRejected.WithLabelValues(doorHTTP, reasonMalformed).Inc()
@@ -138,6 +141,19 @@ func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request, p protocol) ou
 		}
 	}
 	return d.publish(r, p, out, sum, hold, body)
+}
+
+// health trả lời một lần hỏi sức khoẻ của bộ cân bằng tải (LLD 10 mục 3.9): khoẻ khi cửa đang nhận được, tức có bảng
+// nguồn (dù cũ, INV-15), hàng đợi còn mở và cửa không đang tắt. Không giữ chỗ và không đọc thân.
+func (d *httpDoor) health(out outcome) outcome {
+	out.kind = kindHealthy
+	if ok, why := d.queue.Open(); !ok {
+		out.kind, out.cause = kindUnhealthy, errors.New(why)
+	}
+	if !d.dir.Loaded() || d.stop.Err() != nil {
+		out.kind = kindUnhealthy
+	}
+	return out
 }
 
 // decompress giải nén body trong chỗ đã giữ (ADR-0029, T-23): giữ đủ cho thân lớn nhất TRƯỚC khi cấp byte nào, giải,
@@ -343,7 +359,8 @@ func writeAnswer(w http.ResponseWriter, out outcome, a answer) {
 // chưa có bảng, không được làm đầy đĩa; metric đủ để thấy.
 func (d *httpDoor) logReply(r *http.Request, p protocol, out outcome, status int, elapsed time.Duration) {
 	level := slog.LevelInfo
-	if out.authFailed() || (out.source == "" && status == http.StatusServiceUnavailable) {
+	// Hỏi sức khoẻ lặp mỗi vài giây, nên cũng ở DEBUG.
+	if out.authFailed() || out.kind == kindHealthy || (out.source == "" && status == http.StatusServiceUnavailable) {
 		level = slog.LevelDebug
 	}
 	attrs := []slog.Attr{

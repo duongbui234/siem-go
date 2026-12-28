@@ -128,6 +128,9 @@ func (d *directory) Lookup(k identity.Kind, sum [32]byte) (string, identity.Verd
 	return a.source, a.verdict
 }
 
+// Loaded thực hiện identity.Directory: bảng của bài luôn đã có.
+func (d *directory) Loaded() bool { return true }
+
 type gateway struct {
 	*ingest.Gateway
 	dir  *directory

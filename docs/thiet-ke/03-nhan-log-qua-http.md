@@ -402,7 +402,7 @@ Hằng nằm ở `framing.MaxRecordBytes`, gói thấp nhất hai cửa cùng th
 
 ### 3.10 Vỏ JSON
 
-`parsers.Parser` thêm một hàm `Format() Format`, trả `Text` hoặc `JSON`. Ba parser hiện có đều là `Text`. Chỉ xét vỏ khi bản ghi tới qua HTTP, parser là `Text`, và dòng là một đối tượng JSON.
+`parsers.Parser` thêm một hàm `Format() Format`, trả `Text` hoặc `JSON`. Ba parser hiện có đều là `Text`. Chỉ xét vỏ khi bản ghi tới qua HTTP (`POST /ingest`, HEC và OTLP, LLD 10 mục 3.9), parser là `Text`, và dòng là một đối tượng JSON.
 
 ```text
 raw_data:  {"message":"Failed password for root from 45.9.1.2 port 4022 ssh2\n","host":"bastion","k8s":{"pod":"a"}}

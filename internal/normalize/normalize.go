@@ -57,6 +57,8 @@ const (
 	ParseErrorUnknownSource = "unknown_source"
 	// ParseErrorTooBig: phân tích được nhưng sự kiện vượt maxEventBytes, nên chỉ còn dòng gốc.
 	ParseErrorTooBig = "too_big"
+	// ParseErrorEnvelope: parser đọc được nhưng phần vỏ của bản ghi hỏng (RawRecord.envelope_error).
+	ParseErrorEnvelope = "envelope"
 )
 
 // Lý do trong DeadLetter.error: chuỗi cố định, không bao giờ chứa nội dung bản ghi (T-17).
@@ -178,9 +180,11 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 //   - sự kiện mã hoá ra quá maxEventBytes: Base Event parse_error "too_big", chỉ còn dòng gốc;
 //   - còn lại: sự kiện OCSF của parser.
 //
-// Bản ghi HTTP của nguồn dùng parser đọc chữ mà là vỏ JSON của bộ chuyển log thì parser nhận dòng
-// bên trong, các khoá ngoài vào unmapped dưới "envelope." (unwrap). Giờ trong log ngoài khoảng tin được
-// thì time là lúc nhận (pickTime). raw_data luôn là cả bản ghi đã nhận.
+// Bản ghi đi qua HTTP (POST /ingest, HEC, OTLP) của nguồn dùng parser đọc chữ mà là vỏ JSON của bộ chuyển
+// log thì parser nhận dòng bên trong, các khoá ngoài vào unmapped dưới "envelope." (unwrap). Phần vỏ mà cửa
+// nhận đã tách (attributes, envelope_time, envelope_error) được gộp vào sự kiện ở mọi nhánh trên
+// (withShell, build). Giờ trong log ngoài khoảng tin được thì time là lúc nhận (pickTime). raw_data luôn là
+// cả bản ghi đã nhận.
 //
 // Nguồn lấy từ envelope, do cửa nhận đặt từ danh tính kết nối (INV-03): ingest.raw không có khoá,
 // và chỉ cửa nhận được ghi topic này.
@@ -226,9 +230,9 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 		var err error
 		input := env.GetPayload()
 		var wrapper map[string]string
-		// Chỉ bóc cho bản ghi HTTP và parser đọc chữ (ADR-0040): syslog là giao thức của chính dòng
-		// log, còn parser đọc JSON cần cả đối tượng. raw_data vẫn là cả dòng đã nhận.
-		if env.GetChannel() == ingestv1.Channel_CHANNEL_HTTP && p.Format() == parsers.Text {
+		// Chỉ bóc cho bản ghi đi qua HTTP và parser đọc chữ (ADR-0040): syslog là giao thức của chính
+		// dòng log, còn parser đọc JSON cần cả đối tượng. raw_data vẫn là cả dòng đã nhận.
+		if overHTTP(env.GetChannel()) && p.Format() == parsers.Text {
 			if msg, extra, ok := unwrap(input); ok {
 				input, wrapper = msg, extra
 			}
@@ -246,18 +250,23 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 			maps.Copy(ev.Unmapped, wrapper)
 		}
 	}
-	if parseErr != "" {
+	switch {
+	case parseErr != "":
 		// Base Event giữ phần parser đã đọc được trước chỗ hỏng: thời gian, máy, header.
 		ev = ocsf.Event{Time: ev.Time, Device: ev.Device, Unmapped: ev.Unmapped}
+	case env.GetEnvelopeError() != "":
+		// Phần vỏ hỏng không làm mất phần parser đã đọc được.
+		parseErr = ParseErrorEnvelope
 	}
-	event := n.build(&env, ev, src.Policy, parserName, parserVersion, parseErr)
+	event := n.build(&env, withShell(ev, &env), src.Policy, parserName, parserVersion, parseErr)
 	// Chữ parser chép từ dòng nằm trong ocsf_json, unmapped_json và cột, và một byte điều khiển thành
 	// sáu ký tự \u00XX, nên dòng 256 KiB có thể ra sự kiện 2 MB. Dựng lại không mang gì đã phân tích:
 	// còn dòng gốc, không quá trần một bản ghi, nên vừa. Để nguyên thì Kafka từ chối và dòng chỉ còn
 	// là một thư lỗi không nội dung (TooLarge, giờ chỉ là lưới cuối).
 	if proto.Size(event) > maxEventBytes {
 		parseErr = ParseErrorTooBig
-		event = n.build(&env, ocsf.Event{}, src.Policy, parserName, parserVersion, parseErr)
+		// Phần vỏ vẫn đi theo: nó có trần (256 thuộc tính, 64 KiB) và không nằm trong dòng gốc.
+		event = n.build(&env, withShell(ocsf.Event{}, &env), src.Policy, parserName, parserVersion, parseErr)
 	}
 	// Đếm sau khi đã biết kết cục, để một bản ghi vào chỉ được đếm một lần.
 	result, label := "event", env.GetSourceId()
@@ -270,6 +279,30 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 	}
 	n.m.records.WithLabelValues(label, result).Inc()
 	return Result{Event: event}, nil
+}
+
+// overHTTP báo kênh là một cửa đi qua HTTP, nơi bộ chuyển log có thể bọc dòng gốc trong JSON.
+func overHTTP(c ingestv1.Channel) bool {
+	return c == ingestv1.Channel_CHANNEL_HTTP || c == ingestv1.Channel_CHANNEL_SPLUNK_HEC || c == ingestv1.Channel_CHANNEL_OTLP_HTTP
+}
+
+// withShell gộp phần vỏ mà cửa nhận đã tách khỏi bản ghi (HEC, OTLP) vào ev, trước khi dựng sự kiện. Thuộc
+// tính chỉ vào unmapped dưới "envelope.", nên tên nào cũng không chạm được nguồn, máy hay khoá hệ thống
+// (INV-03, T-01); khoá trùng với vỏ JSON của payload thì thuộc tính thắng, vì khoá kia còn trong raw_data.
+// Giờ của vỏ chỉ lấp chỗ trống: log có giờ thì dùng giờ của log. Sửa map của ev, không dùng chung được.
+func withShell(ev ocsf.Event, env *ingestv1.RawRecord) ocsf.Event {
+	if attrs := env.GetAttributes(); len(attrs) > 0 {
+		if ev.Unmapped == nil {
+			ev.Unmapped = make(map[string]string, len(attrs))
+		}
+		for name, value := range attrs {
+			ev.Unmapped[wrapperPrefix+name] = value
+		}
+	}
+	if ts := env.GetEnvelopeTime(); ev.Time == 0 && ts.IsValid() {
+		ev.Time = ts.AsTime().UnixMilli()
+	}
+	return ev
 }
 
 // safeParse gọi parser và chặn panic của riêng bản ghi này (quy-tac-code mục 3, ngoại lệ của
@@ -317,6 +350,13 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 			delete(ev.Unmapped, k)
 			n.m.reservedStripped.WithLabelValues(parserName).Inc()
 		}
+	}
+	// Lý do phần vỏ hỏng là phần Normalizer tự ghi, nên đặt sau bước xoá, log không giả được.
+	if reason := env.GetEnvelopeError(); reason != "" {
+		if ev.Unmapped == nil {
+			ev.Unmapped = map[string]string{}
+		}
+		ev.Unmapped["siem.envelope_error"] = reason
 	}
 	// Phần chưa hiểu và dòng gốc đi bằng trường riêng, không nằm thêm lần nữa trong ocsf_json: cả
 	// hai nặng và nén kém, mà lúc đọc chquery.JoinOCSF ghép lại được.

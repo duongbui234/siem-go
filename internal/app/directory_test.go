@@ -165,3 +165,27 @@ func TestDirectory_TokenSumMatchesSiemctl_T05(t *testing.T) {
 		t.Error("TokenSum khác source.Sum")
 	}
 }
+
+// Loaded chỉ hỏi đã có bản chụp chưa, không hỏi nó cũ tới đâu: /health của cửa HTTP không được báo ốm chỉ vì
+// PostgreSQL chết (INV-15).
+func TestSourceDirectory_Loaded_INV15(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		held heldTable
+		want bool
+	}{
+		{name: "chưa có bản chụp", held: heldTable{}, want: false},
+		{name: "bản chụp mới", held: heldTable{table: &source.Table{}}, want: true},
+		{name: "bản chụp cũ một ngày", held: heldTable{table: &source.Table{}, age: 24 * time.Hour}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := &sourceDirectory{sources: tt.held}
+			if got := d.Loaded(); got != tt.want {
+				t.Errorf("Loaded = %v, muốn %v", got, tt.want)
+			}
+		})
+	}
+}

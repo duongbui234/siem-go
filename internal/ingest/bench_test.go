@@ -48,43 +48,52 @@ func BenchmarkIngest(b *testing.B) {
 
 	for _, lines := range []int{1, 100, 1000} {
 		b.Run("lines="+strconv.Itoa(lines), func(b *testing.B) {
-			pub, err := publish.New(ackingKafka{}, "ingest.raw", publish.Limits{}, prometheus.NewRegistry())
-			if err != nil {
-				b.Fatal(err)
-			}
-			dir := &tokenDirectory{}
-			dir.set(bastionToken, "bastion", identity.Known)
-			door := &httpDoor{
-				log:       slog.New(slog.NewJSONHandler(droppedLog{}, nil)),
-				install:   testInstall,
-				gatewayID: "gw-1",
-				dir:       dir,
-				pub:       pub,
-				queue:     &fakeQueue{},
-				m:         newMetrics(),
-				stop:      context.Background(),
-				fail:      func(error) {},
-			}
-			body := []byte(strings.Repeat(line, lines))
-			req := httptest.NewRequestWithContext(b.Context(), http.MethodPost, ingestPath, http.NoBody)
-			req.Header.Set("Authorization", "Bearer "+bastionToken)
-			req.Header.Set("Idempotency-Key", "bench")
-			reader := bytes.NewReader(body)
-			req.Body, req.ContentLength = io.NopCloser(reader), int64(len(body))
-
-			b.SetBytes(int64(len(body)))
-			b.ReportAllocs()
-			for b.Loop() {
-				reader.Reset(body)
-				w := httptest.NewRecorder()
-				door.ServeHTTP(w, req)
-				if w.Code != http.StatusOK {
-					b.Fatalf("status = %d %s", w.Code, w.Body.String())
-				}
-			}
-			b.ReportMetric(float64(lines)*float64(b.N)/b.Elapsed().Seconds(), "events/s")
+			door := benchDoor(b)
+			serveBench(b, door, ingestPath, "Bearer "+bastionToken, []byte(strings.Repeat(line, lines)), lines)
 		})
 	}
+}
+
+// benchDoor dựng cửa HTTP cho benchmark: Kafka xác nhận ngay, log JSON đổ đi.
+func benchDoor(b *testing.B) *httpDoor {
+	b.Helper()
+	pub, err := publish.New(ackingKafka{}, "ingest.raw", publish.Limits{}, prometheus.NewRegistry())
+	if err != nil {
+		b.Fatal(err)
+	}
+	dir := &tokenDirectory{}
+	dir.set(bastionToken, "bastion", identity.Known)
+	return &httpDoor{
+		log: slog.New(slog.NewJSONHandler(droppedLog{}, nil)), install: testInstall, gatewayID: "gw-1",
+		dir: dir, pub: pub, queue: &fakeQueue{}, m: newMetrics(),
+		stop: context.Background(), fail: func(error) {},
+	}
+}
+
+// serveBench đo door trả lời lặp lại một lô events bản ghi: POST path, header Authorization auth, thân body, các header
+// thêm là cặp tên, giá trị. Byte mỗi giây tính trên body; mã lô cố định để lần nào cũng như lần nào.
+func serveBench(b *testing.B, door *httpDoor, path, auth string, body []byte, events int, header ...string) {
+	b.Helper()
+	req := httptest.NewRequestWithContext(b.Context(), http.MethodPost, path, http.NoBody)
+	req.Header.Set("Authorization", auth)
+	req.Header.Set("Idempotency-Key", "bench")
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	reader := bytes.NewReader(body)
+	req.Body, req.ContentLength = io.NopCloser(reader), int64(len(body))
+
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	for b.Loop() {
+		reader.Reset(body)
+		w := httptest.NewRecorder()
+		door.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			b.Fatalf("status = %d %s", w.Code, w.Body.String())
+		}
+	}
+	b.ReportMetric(float64(events)*float64(b.N)/b.Elapsed().Seconds(), "events/s")
 }
 
 // BenchmarkIngestGzip là BenchmarkIngest với thân nén: thêm việc giữ chỗ cho thân giải nén, giải nén bằng reader dùng
@@ -96,37 +105,10 @@ func BenchmarkIngestGzip(b *testing.B) {
 
 	for _, lines := range []int{100, 1000} {
 		b.Run("lines="+strconv.Itoa(lines), func(b *testing.B) {
-			pub, err := publish.New(ackingKafka{}, "ingest.raw", publish.Limits{}, prometheus.NewRegistry())
-			if err != nil {
-				b.Fatal(err)
-			}
-			dir := &tokenDirectory{}
-			dir.set(bastionToken, "bastion", identity.Known)
-			door := &httpDoor{
-				log: slog.New(slog.NewJSONHandler(droppedLog{}, nil)), install: testInstall, gatewayID: "gw-1",
-				dir: dir, pub: pub, queue: &fakeQueue{}, m: newMetrics(),
-				stop: context.Background(), fail: func(error) {},
-			}
+			door := benchDoor(b)
 			plain := strings.Repeat(line, lines)
-			body := gzipped(b, []byte(plain))
-			req := httptest.NewRequestWithContext(b.Context(), http.MethodPost, ingestPath, http.NoBody)
-			req.Header.Set("Authorization", "Bearer "+bastionToken)
-			req.Header.Set("Idempotency-Key", "bench")
-			req.Header.Set("Content-Encoding", "gzip")
-			reader := bytes.NewReader(body)
-			req.Body, req.ContentLength = io.NopCloser(reader), int64(len(body))
-
-			b.SetBytes(int64(len(plain)))
-			b.ReportAllocs()
-			for b.Loop() {
-				reader.Reset(body)
-				w := httptest.NewRecorder()
-				door.ServeHTTP(w, req)
-				if w.Code != http.StatusOK {
-					b.Fatalf("status = %d %s", w.Code, w.Body.String())
-				}
-			}
-			b.ReportMetric(float64(lines)*float64(b.N)/b.Elapsed().Seconds(), "events/s")
+			serveBench(b, door, ingestPath, "Bearer "+bastionToken, gzipped(b, []byte(plain)), lines, "Content-Encoding", "gzip")
+			b.SetBytes(int64(len(plain))) // byte đã giải, không phải byte trên dây
 		})
 	}
 }

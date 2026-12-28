@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net/http"
+	"strings"
 
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/ingest/envelope"
@@ -33,6 +34,13 @@ type protocol interface {
 	answer(r *http.Request, out outcome) answer
 }
 
+// healthProtocol là giao thức có đường hỏi sức khoẻ không cần token. Lõi trả lời đường đó trước khi xác thực.
+type healthProtocol interface {
+	protocol
+	// isHealthCheck báo yêu cầu là một lần hỏi sức khoẻ.
+	isHealthCheck(r *http.Request) bool
+}
+
 // records là các bản ghi của một lô đã tách: số lượng và cách lấy bản thứ i (0 tới n-1). Là hàm chứ không phải slice
 // để POST /ingest dựng thẳng từ các dòng đã tách, không cấp thêm một slice 104 byte mỗi dòng (đo bằng
 // BenchmarkIngest: B/op tăng 6,7% ở lô 1.000 dòng).
@@ -43,7 +51,10 @@ type records struct {
 
 // protocolFor chọn giao thức theo đường dẫn. Mọi đường không thuộc giao thức khác rơi vào POST /ingest, nơi đường lạ
 // được trả 404 sau khi xác thực.
-func protocolFor(string) protocol {
+func protocolFor(path string) protocol {
+	if path == hecRoot || strings.HasPrefix(path, hecRoot+"/") {
+		return hecProtocol{}
+	}
 	return linesProtocol{}
 }
 
@@ -79,6 +90,13 @@ const (
 	kindTimeout
 	// kindUnreadable: không đọc được hết thân.
 	kindUnreadable
+	// kindBadFormat: một sự kiện của thân không đúng dạng của giao thức.
+	kindBadFormat
+	// kindNoAck: hỏi ack của HEC, thứ siem-go không làm vì 200 đã là bền.
+	kindNoAck
+	// kindHealthy, kindUnhealthy: câu trả lời của một lần hỏi sức khoẻ.
+	kindHealthy
+	kindUnhealthy
 )
 
 // refusal là lý do cửa không nhận một yêu cầu.
@@ -88,6 +106,8 @@ type refusal struct {
 	detail string
 	// cause chỉ đi vào log.
 	cause error
+	// record là số (đếm từ 0) của bản ghi làm hỏng cả lô, khi giao thức nói được cho người gửi; nil là không.
+	record *int
 }
 
 // refuse dựng refusal loại kind, không kèm câu thêm.
@@ -118,11 +138,12 @@ type outcome struct {
 	batch     string
 	lines     int // số bản ghi của lô, khi đã tách được
 	truncated int
+	record    *int // bản ghi làm hỏng cả lô
 }
 
 // refused đặt câu trả lời từ chối lên out, giữ phần đã biết về lô, và chọn Retry-After cho loại cần nó.
 func (out outcome) refused(ref *refusal) outcome {
-	out.kind, out.detail, out.cause = ref.kind, ref.detail, ref.cause
+	out.kind, out.detail, out.cause, out.record = ref.kind, ref.detail, ref.cause, ref.record
 	switch ref.kind {
 	case kindSourceBusy:
 		out.retry = 1
@@ -134,7 +155,7 @@ func (out outcome) refused(ref *refusal) outcome {
 		out.retry = int(b[0])%5 + 1
 	case kindAccepted, kindNoToken, kindBadAuth, kindRejectedToken, kindNotFound, kindMethodNotAllowed,
 		kindUnsupportedEncoding, kindBadBatchID, kindBodyTooLarge, kindTooManyRecords, kindEmptyBody, kindBadArray,
-		kindCorruptGzip, kindTimeout, kindUnreadable:
+		kindCorruptGzip, kindTimeout, kindUnreadable, kindBadFormat, kindNoAck, kindHealthy, kindUnhealthy:
 	}
 	return out
 }

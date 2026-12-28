@@ -86,13 +86,16 @@ func (k *heldKafka) answer(t *testing.T, n int, err error) {
 }
 
 // drain xác nhận mọi bản ghi còn chờ, để bài đỏ giữa chừng không bỏ lại handler đang đợi Kafka.
-func (k *heldKafka) drain() {
+func (k *heldKafka) drain() { k.drainWith(nil) }
+
+// drainWith trả err cho mọi bản ghi còn chờ.
+func (k *heldKafka) drainWith(err error) {
 	k.mu.Lock()
 	take := k.pending
 	k.pending = nil
 	k.mu.Unlock()
 	for _, done := range take {
-		done(nil)
+		done(err)
 	}
 }
 
@@ -115,6 +118,22 @@ func (k *heldKafka) sent(t *testing.T) []*ingestv1.RawRecord {
 type tokenDirectory struct {
 	mu      sync.Mutex
 	answers map[[32]byte]tokenAnswer
+	// unloaded: chưa có bảng nguồn nào, như lúc mới bật khi PostgreSQL không tới được.
+	unloaded bool
+}
+
+// unload làm như chưa từng đọc được bảng nguồn.
+func (d *tokenDirectory) unload() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.unloaded = true
+}
+
+// Loaded thoả identity.Directory.
+func (d *tokenDirectory) Loaded() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.unloaded
 }
 
 // tokenAnswer là câu trả lời cho một token.
@@ -534,6 +553,9 @@ func (panicDirectory) Lookup(identity.Kind, [32]byte) (string, identity.Verdict)
 func (panicDirectory) LookupAddr(identity.Channel, netip.Addr) (string, identity.Verdict) {
 	return "", identity.Unknown
 }
+
+// Loaded thoả identity.Directory.
+func (panicDirectory) Loaded() bool { return true }
 
 // Mỗi trần một ca, ở đúng trần và quá trần (T-23). Lô bị từ chối thì không dòng nào vào Kafka, và
 // chỗ đã giữ được trả.

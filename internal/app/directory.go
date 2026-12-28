@@ -99,6 +99,12 @@ func sourceChannel(c identity.Channel) source.Channel {
 	}
 }
 
+// Loaded thực hiện identity.Directory: đã đọc được bản chụp nào chưa, từ PostgreSQL hay từ tệp trên đĩa.
+func (d *sourceDirectory) Loaded() bool {
+	_, _, ok := d.sources.Get()
+	return ok
+}
+
 // sourceKind đổi loại danh tính của cửa nhận sang loại trong kho. Loại không biết thành chuỗi rỗng, nên
 // không khớp dòng nào.
 func sourceKind(k identity.Kind) source.Kind {

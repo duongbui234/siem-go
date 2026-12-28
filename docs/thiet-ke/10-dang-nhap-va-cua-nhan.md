@@ -336,28 +336,45 @@ Bom gzip: DEFLATE nén tối đa khoảng 1.032 lần, nên 4 GB cần vài MB �
 
 ### 3.9 Splunk HEC (ticket 55)
 
-Đường: `/services/collector`, `/event`, `/event/1.0`, `/raw`, `/raw/1.0`, `/health`, `/health/1.0` (dưới `/services/collector`). Token nguồn `sgo_…` qua `Authorization: Splunk <token>` hoặc Basic với mật khẩu là token. Header kênh `X-Splunk-Request-Channel` bị bỏ qua; token không bao giờ lấy từ địa chỉ.
+Đường: `/services/collector`, `/event`, `/event/1.0`, `/raw`, `/raw/1.0`, `/health`, `/health/1.0` (dưới `/services/collector`). Đường lạ dưới đó, kể cả `/services/collector/1.0`, là 404 theo hình HEC. Token nguồn qua đúng một header `Authorization: Splunk <token>` hoặc Basic với mật khẩu là token; khác `/ingest`, không đòi đầu `sgo_`, để token của hệ khác nhận 403 "token lạ" như Splunk trả. Header kênh `X-Splunk-Request-Channel` và `?channel=` bị bỏ qua; token không bao giờ lấy từ địa chỉ.
 
-- `event`: các đối tượng JSON nối nhau hoặc một mảng, đọc bằng `json.Decoder`, giữ byte gốc của từng đối tượng. `event` là chuỗi thì payload là chuỗi đó, là giá trị khác thì là JSON của nó. `host`, `source`, `sourcetype`, `index`, `fields.*` vào `attributes`; `time` (giây, có phần lẻ, số hay chuỗi) vào `envelope_time`. Đối tượng không có `event` được giữ nguyên làm payload, `envelope_error` (INV-04).
-- `raw`: tách dòng như `/ingest`; `host`, `source`, `sourcetype`, `index` lấy từ tham số địa chỉ.
-- Băm cho `event_id`: byte của cả đối tượng (ADR-0036), mã lô từ `Idempotency-Key` hoặc cửa tự sinh, số thứ tự trong lô.
-- `envelope_time` chỉ dùng khi parser không tìm ra giờ trong log.
+- `event` (và `/services/collector`): các đối tượng JSON nối nhau hoặc một mảng, đọc bằng `json.Decoder`, cắt byte gốc của từng đối tượng từ thân. Đọc hết và kiểm phần đuôi trước khi nhận. `event` là chuỗi thì payload là chuỗi đó, là giá trị khác thì là JSON của nó.
+- Phần vỏ, theo thứ tự cố định: `host`, `source`, `sourcetype`, `index` (chuỗi giữ nguyên, kiểu khác viết thành JSON gọn, `null` bỏ), rồi `fields.<tên>` theo thứ tự trong thân. `fields` không phải đối tượng thì vào thuộc tính `fields` và `envelope_error`. Khoá khác ở ngoài cùng bị bỏ qua, như Splunk.
+- `time` (giây, có phần lẻ, số hay chuỗi) vào `envelope_time`, giữ tới micro giây. `null` hay rỗng là không ghi; không đọc được, không dương hay từ năm 10000 trở đi là `envelope_error`.
+- Đối tượng không có `event`, hoặc `event` là `null` hay `""`, được giữ nguyên làm payload, `envelope_error` (INV-04). Lý do đầu tiên được giữ.
+- `raw`: tách dòng như `/ingest`, không nhận mảng; `host`, `source`, `sourcetype`, `index` lấy từ tham số địa chỉ, dùng chung cho mọi dòng và chịu trần 32 MiB cả lô. Dòng vượt trần giữ payload, bỏ thuộc tính.
+- Băm cho `event_id` (ADR-0036): `event` lấy byte của cả đối tượng; `raw` lấy dòng, nếu có tham số thì thêm một byte 0 và SHA-256 của các tham số viết theo `url.Values.Encode`. Mã lô từ `Idempotency-Key` hoặc cửa tự sinh, số thứ tự trong lô.
+- Giữ chỗ: ngoài thân và phụ phí mỗi bản ghi, phần sao ra khỏi thân (chuỗi `event` đã giải, chữ của thuộc tính và 48 byte mỗi mục).
+
+`health` chỉ nhận `GET` và `HEAD`, không cần token, không đọc thân, không giữ chỗ. Khoẻ khi hàng đợi mở, đã có một bảng nguồn (dù cũ, INV-15) và cửa không đang tắt; lõi hỏi qua interface `healthProtocol` trước bước xác thực, và `identity.Directory` có thêm `Loaded`. Dòng log của nó ở DEBUG.
 
 | Tình huống | HTTP | `code` |
 |---|---|---|
 | Kafka xác nhận cả lô | 200 | 0 |
 | Thiếu token | 401 | 2 |
-| Header `Authorization` hỏng | 401 | 3 |
-| Token lạ, bản chụp nguồn còn mới | 403 | 4 |
-| Token lạ mà bản chụp quá 60 giây, Kafka nghẽn, không biết đã ghi chưa, nguồn quá nhanh | 503 + `Retry-After` | 9 |
-| Thân rỗng | 400 | 5 |
-| JSON hỏng | 400, kèm `invalid-event-number` | 6 |
+| Header `Authorization` hỏng, sai lược đồ, hai header | 401 | 3 |
+| Token lạ hay đã thu hồi, bản chụp nguồn còn mới | 403 | 4 |
+| Token lạ mà bản chụp quá 60 giây, Kafka nghẽn, không biết đã ghi chưa, nguồn quá nhanh, cửa đang tắt, thân tới quá chậm, panic | 503 + `Retry-After` | 9 |
+| Thân rỗng, mảng rỗng, `raw` toàn dòng trống | 400 | 5 |
+| JSON hỏng hay phần tử không phải đối tượng | 400, kèm `invalid-event-number` | 6 |
+| gzip hỏng, `Idempotency-Key` sai, không đọc được thân | 400 | 6 |
+| `Content-Encoding` khác gzip | 415 | 6 |
 | Quá 4 MiB hay 10.000 sự kiện | 413 | 6 |
 | Hỏi `/ack` | 400 | 14 |
+| Đường lạ | 404 | 404 |
+| Sai phương thức | 405 kèm `Allow` | 405 |
 | `/health`, khoẻ | 200 | 17 |
-| `/health`, hàng đợi đóng hay chưa có bản chụp | 503 | 18 |
+| `/health`, không khoẻ | 503 | 18 |
 
-Phía ta lỗi thì luôn là 503: bên gửi giữ lại thay vì bỏ (ca nano số 4). `/health` không cần token.
+Phía ta lỗi thì luôn là 503: bên gửi giữ lại thay vì bỏ (ca nano số 4). Đó là lý do thân tới quá chậm không trả 408 như `/ingest`. 401 và 403 đóng kết nối như mọi cửa.
+
+**Ở `normalizer`** (dùng chung với OTLP):
+
+- Vỏ JSON của bộ chuyển log (ADR-0040) được bóc cho cả ba kênh đi qua HTTP: HEC sink của Vector và Fluent Bit đặt dòng gốc vào `message` hay `log` của `event`.
+- `attributes` vào `unmapped["envelope.<tên>"]` ở mọi nhánh, kể cả nguồn lạ; khoá trùng với vỏ JSON của payload thì thuộc tính thắng.
+- `envelope_time` chỉ dùng khi parser không tìm ra giờ trong log, và chịu cùng khoảng tin được (LLD 03 mục 3.11).
+- `envelope_error` vào `unmapped["siem.envelope_error"]`. Parser đọc được thì sự kiện giữ phần đã đọc và `parse_error = envelope`; parser hỏng thì lý do của parser đứng trước.
+- Sự kiện dựng lại vì `too_big` vẫn giữ cả ba.
 
 ### 3.10 OTLP/HTTP (ticket 56)
 
@@ -599,6 +616,7 @@ GRANT SELECT ON siem.audit_export TO siem_api;
 | Thân HTTP, thân sau giải nén | 4 MiB mỗi cái, 10.000 bản ghi | 413 |
 | Giải nén cùng lúc | 16 (ngân sách 64 MiB) | 503 + `Retry-After` |
 | Thuộc tính vỏ của một bản ghi | 256 cái, 64 KiB | cắt, `envelope_error` |
+| Thuộc tính vỏ của cả lô | 32 MiB (phần vỏ dùng chung nhân theo số bản ghi) | bản ghi sau không còn thuộc tính, `envelope_error` |
 | Dải địa chỉ khai | 1.024; không rộng hơn `/8`, `/32` | từ chối lúc khai |
 | Địa chỉ lạ được nhớ | 100 | bỏ địa chỉ cũ nhất |
 | Gói UDP | 65.527 byte | — |

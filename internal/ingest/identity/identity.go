@@ -91,6 +91,9 @@ func (v Verdict) String() string {
 type Directory interface {
 	Lookup(k Kind, sum [32]byte) (sourceID string, v Verdict)
 	LookupAddr(c Channel, addr netip.Addr) (sourceID string, v Verdict)
+	// Loaded báo đã có một bảng nguồn nào chưa, dù cũ tới đâu. /health của cửa HTTP hỏi nó: chưa có bảng thì mọi
+	// token là Unsure nên chưa nên gửi tới đây, còn bảng cũ vì PostgreSQL chết thì vẫn nhận nguồn đã biết (INV-15).
+	Loaded() bool
 }
 
 // TokenPrefix mở đầu mọi token siemctl sinh ra. Cửa HTTP từ chối header không có nó trước khi tra.
