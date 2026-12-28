@@ -17,7 +17,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/detect"
 )
 
-// Seam: ba đường /v1/rules qua api.Handler, với kho luật giả. Phần ghi PostgreSQL và kiểm toán thật ở
+// Seam: các đường /v1/rules qua api.Handler, với kho luật giả. Phần ghi PostgreSQL và kiểm toán thật ở
 // rules_integration_test.go.
 
 // fakeRules là api.Rules giả.
@@ -51,6 +51,24 @@ func (f *fakeRules) Update(_ context.Context, by api.Caller, id string, data []b
 		return detect.Change{}, f.err
 	}
 	return detect.Change{From: 1, To: 2}, nil
+}
+
+// Create cài api.Rules.
+func (f *fakeRules) Create(_ context.Context, by api.Caller, data []byte) (string, error) {
+	f.calls = append(f.calls, fmt.Sprintf("create by %s: %d byte", by.Actor, len(data)))
+	if f.err != nil {
+		return "", f.err
+	}
+	return "moi", nil
+}
+
+// SetMode cài api.Rules.
+func (f *fakeRules) SetMode(_ context.Context, by api.Caller, id string, to detect.Mode) (detect.Switch, error) {
+	f.calls = append(f.calls, fmt.Sprintf("mode %s to %s by %s", id, to, by.Actor))
+	if f.err != nil {
+		return detect.Switch{}, f.err
+	}
+	return detect.Switch{Change: detect.Change{From: 1, To: 2}, From: detect.ModeAlert}, nil
 }
 
 // storedRule là một luật như bảng giữ nó.
@@ -210,6 +228,155 @@ func TestRules_PublishRequired_T56(t *testing.T) {
 			if diff := cmp.Diff([]string{"truc-1 rule.update a"}, got); diff != "" {
 				t.Errorf("dòng bị từ chối (-muốn +nhận):\n%s", diff)
 			}
+		})
+	}
+}
+
+// newRule là YAML của một luật mới ở chế độ mode.
+func newRule(mode string) string {
+	return "id: moi\nversion: 1\nname: Luật mới\nseverity: low\nmode: " + mode + "\nevery: 1m\nwindow: 5m\n" +
+		"entity: [src_endpoint.ip]\nquery: '* | stats count() as n by src_endpoint.ip | where n > 3'\n"
+}
+
+// TestRules_DraftWithoutPublish_T56: người chỉ xem vài nguồn vẫn viết nháp: tạo được và sửa được luật đang là nháp,
+// dù không bao giờ có rules.publish (G3A-5).
+func TestRules_DraftWithoutPublish_T56(t *testing.T) {
+	t.Parallel()
+	who := auth.UserPrincipal(auth.User{Login: "truc-1"}, auth.NewRole(auth.RoleAnalyst, nil, []string{"bastion"}, true))
+	draft := storedRule("a")
+	draft.Mode, draft.Source = "draft", strings.Replace(draft.Source, "mode: alert", "mode: draft", 1)
+	f, denials := &fakeRules{rules: []detect.Stored{draft}}, &fakeDenials{}
+	h := rulesHandler(t, f, who, denials)
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/v1/rules", newRule("draft")},
+		{http.MethodPut, "/v1/rules/a", "x"},
+	} {
+		if w := ruleRequest(t, h, tc.method, tc.path, tc.body); w.Code != http.StatusOK {
+			t.Errorf("%s %s = %d %s", tc.method, tc.path, w.Code, w.Body)
+		}
+	}
+	if len(f.calls) != 3 || len(denials.got) != 0 {
+		t.Errorf("kho %v, từ chối %+v", f.calls, denials.got)
+	}
+}
+
+// wantDenied đòi đúng một dòng "bị từ chối" nêu người, việc và luật.
+func wantDenied(t *testing.T, d *fakeDenials, want string) {
+	t.Helper()
+	var got []string
+	for _, e := range d.got {
+		got = append(got, e.Actor+" "+e.Action+" "+e.Object)
+	}
+	if diff := cmp.Diff([]string{want}, got); diff != "" {
+		t.Errorf("dòng bị từ chối (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// TestRules_Create_T56: analyst tạo được luật nháp; luật vào "chỉ ghi nhận" ngay đòi rules.publish, điều chỉ biết sau
+// khi đọc thân. Phản hồi của luật mới không có previous_version.
+func TestRules_Create_T56(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, role, mode string
+		status           int
+	}{
+		{"analyst tạo nháp", auth.RoleAnalyst, "draft", http.StatusOK},
+		{"analyst không ghi nhận được", auth.RoleAnalyst, "record", http.StatusForbidden},
+		{"admin ghi nhận được", auth.RoleAdmin, "record", http.StatusOK},
+		{"viewer không tạo được", auth.RoleViewer, "draft", http.StatusForbidden},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f, denials := &fakeRules{}, &fakeDenials{}
+			h := rulesHandler(t, f, builtin("u-1", tt.role), denials)
+			w := ruleRequest(t, h, http.MethodPost, "/v1/rules", newRule(tt.mode))
+			if tt.status != http.StatusOK {
+				wantProblem(t, w, tt.status, "forbidden")
+				if len(f.calls) != 0 || len(denials.got) != 1 || denials.got[0].Action != api.ActionRuleCreate {
+					t.Errorf("kho %v, từ chối %+v", f.calls, denials.got)
+				}
+				return
+			}
+			if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"rule_id":"moi","version":1}` {
+				t.Errorf("POST = %d %s", w.Code, w.Body)
+			}
+			if len(f.calls) != 1 || !strings.HasPrefix(f.calls[0], "create by u-1: ") {
+				t.Errorf("lời gọi = %v", f.calls)
+			}
+		})
+	}
+}
+
+// TestRules_CreateRefused: tệp quá trần, mã đã có hay bảng đầy không tạo được gì và nói vì sao.
+func TestRules_CreateRefused(t *testing.T) {
+	t.Parallel()
+	f := &fakeRules{}
+	h := rulesHandler(t, f, builtin("qt-1", auth.RoleAdmin), &fakeDenials{})
+	big := strings.Repeat("x", detect.MaxFileBytes+1)
+	wantProblem(t, ruleRequest(t, h, http.MethodPost, "/v1/rules", big), http.StatusBadRequest, "invalid-rule")
+	if len(f.calls) != 0 {
+		t.Errorf("tệp quá trần vẫn tới kho: %v", f.calls)
+	}
+	for _, tc := range []struct {
+		err    error
+		status int
+		kind   string
+	}{
+		{detect.ErrRuleExists, http.StatusConflict, "conflict"},
+		{detect.ErrTooManyRules, http.StatusConflict, "conflict"},
+		{&detect.InvalidError{Err: fmt.Errorf("rule.yaml: file is empty")}, http.StatusBadRequest, "invalid-rule"},
+	} {
+		f.err = tc.err
+		wantProblem(t, ruleRequest(t, h, http.MethodPost, "/v1/rules", "x"), tc.status, tc.kind)
+	}
+}
+
+// TestRules_Mode: đổi chế độ trả số bản và chế độ trước, sau; chuyển không có trong bảng là 409; thân sai là 400.
+func TestRules_Mode(t *testing.T) {
+	t.Parallel()
+	f := &fakeRules{}
+	h := rulesHandler(t, f, builtin("qt-1", auth.RoleAdmin), &fakeDenials{})
+	w := ruleRequest(t, h, http.MethodPost, "/v1/rules/a/mode", `{"mode":"paused"}`)
+	want := `{"rule_id":"a","version":2,"previous_version":1,"mode":"paused","previous_mode":"alert"}`
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want {
+		t.Errorf("đổi chế độ = %d %s", w.Code, w.Body)
+	}
+	if diff := cmp.Diff([]string{"mode a to paused by qt-1"}, f.calls); diff != "" {
+		t.Errorf("lời gọi (-muốn +nhận):\n%s", diff)
+	}
+
+	f.calls = nil
+	for _, body := range []string{``, `{"mode":"enabled"}`, `{"mode":"alert","x":1}`, `["alert"]`} {
+		wantProblem(t, ruleRequest(t, h, http.MethodPost, "/v1/rules/a/mode", body), http.StatusBadRequest, "invalid-parameter")
+	}
+	wantProblem(t, ruleRequest(t, h, http.MethodPost, "/v1/rules/KHONG-DUNG-DANG/mode", `{"mode":"alert"}`), http.StatusNotFound, "not-found")
+	if len(f.calls) != 0 {
+		t.Errorf("thân sai vẫn tới kho: %v", f.calls)
+	}
+
+	f.err = &detect.ModeError{From: detect.ModeAlert, To: detect.ModeDraft}
+	wantProblem(t, ruleRequest(t, h, http.MethodPost, "/v1/rules/a/mode", `{"mode":"draft"}`), http.StatusConflict, "conflict")
+	f.err = detect.ErrNoRule
+	wantProblem(t, ruleRequest(t, h, http.MethodPost, "/v1/rules/a/mode", `{"mode":"draft"}`), http.StatusNotFound, "not-found")
+}
+
+// TestRules_ModeNeedsPublish_T56: đổi chế độ đòi rules.publish, và vai trò chỉ xem vài nguồn không bao giờ có nó.
+func TestRules_ModeNeedsPublish_T56(t *testing.T) {
+	t.Parallel()
+	for name, who := range map[string]auth.Principal{
+		"analyst": builtin("truc-1", auth.RoleAnalyst),
+		"admin bị giới hạn nguồn": auth.UserPrincipal(auth.User{Login: "truc-1"},
+			auth.NewRole(auth.RoleAdmin, nil, []string{"bastion"}, true)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, denials := &fakeRules{}, &fakeDenials{}
+			h := rulesHandler(t, f, who, denials)
+			wantProblem(t, ruleRequest(t, h, http.MethodPost, "/v1/rules/a/mode", `{"mode":"paused"}`), http.StatusForbidden, "forbidden")
+			if len(f.calls) != 0 {
+				t.Errorf("kho bị gọi khi từ chối: %v", f.calls)
+			}
+			wantDenied(t, denials, "truc-1 rule.mode a")
 		})
 	}
 }

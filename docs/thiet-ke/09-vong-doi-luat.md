@@ -115,13 +115,19 @@ Vẫn từ chối: `eval`, `rex` và mọi lệnh trên từng dòng, hàm đọ
 | `alert` | 409 | được | — | được |
 | `paused` | 409 | được | được | — |
 
-Đổi sang chính chế độ đang có: 200, không thêm phiên bản. Luật tạo mới chỉ vào `draft` hoặc `record`.
+Đổi sang chính chế độ đang có: 200, không thêm phiên bản và không thêm dòng kiểm toán. Luật tạo mới chỉ vào `draft` hoặc `record`. Bảng này là `Mode.CanBecome` trong `internal/detect/mode.go`; chuyển không có trong bảng là 409.
 
 - `draft`, `paused`: không chạy.
 - `record`: tính và ghi tín hiệu, không cảnh báo, không tin.
-- `alert`: thêm cảnh báo, nhưng chỉ cho cửa sổ **kết thúc sau** `mode_since`.
+- `alert`: thêm cảnh báo, nhưng chỉ cho cửa sổ **kết thúc sau** `mode_since`. Lọc **sau** khi ghi tín hiệu: mọi lần khớp đều có tín hiệu, chế độ nào cũng vậy.
 - Từ `draft`/`paused` sang `record`/`alert` thì `rules.resumed_at = now()`. `jobs` thấy `resumed_at > covered_until` thì ghi khoảng hở `event_window` lý do `paused` từ mốc tới `resumed_at`, và đặt mốc bằng `resumed_at`: không chạy bù (INV-06). Dựa vào cột này chứ không vào việc `jobs` kịp thấy trạng thái tạm dừng, nên đúng cả khi `jobs` chết suốt lúc đó.
 - Luật mới chưa có dòng `rule_state`: mốc bắt đầu từ lúc chạy lần đầu (G1-9).
+- Khoảng hở `paused` ghi trong cùng giao dịch dời mốc. Lần chạy hỏng thì không có gì được ghi và lần sau tính lại đúng khoảng đó.
+- Tạm dừng rất ngắn cũng mất đoạn từ mốc tới lúc bật lại (thường khoảng một chu kỳ `every`), và đoạn đó hiện thành khoảng hở chứ không im lặng.
+
+**Sửa YAML khi đổi chế độ** (`internal/detect/rewrite.go`): chỉ hai giá trị `version` và `mode` bị thay, tại dòng và cột của `yaml.Node`; chú thích, thứ tự khoá và kiểu dấu nháy còn nguyên. Câu in ra được đọc lại để chắc hai giá trị đúng như đòi (không biên dịch lại câu tìm, nên luật đang hỏng vẫn tạm dừng được). Cách viết không sửa tại chỗ được (bí danh, thẻ kiểu, khối `>` hay `|`) là 400 `invalid-rule`, chế độ không đổi; người viết gửi lại tệp viết thẳng bằng `PUT` rồi đổi.
+
+**Phản hồi.** `POST /v1/rules` trả `{"rule_id", "version": 1}`. `POST /v1/rules/{id}/mode` nhận `{"mode": …}` và trả `{"rule_id", "version", "previous_version", "mode", "previous_mode"}`; đổi sang chế độ đang có thì hai số phiên bản bằng nhau.
 
 ### 3.3 Một lần chạy (ticket 29, 34, 35, 36)
 

@@ -60,7 +60,7 @@ type Rule struct {
 	Version  int32  // tăng khi sửa câu truy vấn
 	Name     string
 	Severity alert.Severity
-	Paused   bool          // mode: paused, có mặt trong tệp nhưng không chạy
+	Mode     Mode          // khoá mode, bắt buộc trong tệp; luật đọc từ bảng lấy cột siem.rules.mode
 	Every    time.Duration // cách bao lâu chạy một lần
 	Window   time.Duration // độ rộng cửa sổ đếm, số giây chẵn
 	Query    string        // nguyên văn trong tệp; đi vào cảnh báo
@@ -71,10 +71,15 @@ type Rule struct {
 	Technique []string // mã ATT&CK; nil khi không khai
 	Source    string   // nguyên văn YAML, thứ bảng luật giữ
 	File      string   // tên tệp đã đọc; rỗng với luật đọc từ bảng
-	// Broken khác nil là bản trong bảng không còn biên dịch được bằng phần mềm này: chỉ ID, Version, Paused và Every
-	// dùng được, lần chạy của nó báo lỗi thay vì tính.
+	// Broken khác nil là bản trong bảng không còn biên dịch được bằng phần mềm này: chỉ ID, Version, Mode, hai mốc và
+	// Every dùng được, lần chạy của nó báo lỗi thay vì tính.
 	Broken error
-	lines  map[string]int // khoá → dòng trong Source, cho chỗ sai phát hiện sau khi đọc
+
+	// ModeSince là lúc luật vào chế độ đang có, ResumedAt là lần gần nhất nó chạy lại sau nháp hay tạm dừng. Cả hai chỉ
+	// có ở luật đọc từ bảng; luật đọc từ tệp để zero.
+	ModeSince, ResumedAt time.Time
+
+	lines map[string]int // khoá → dòng trong Source, cho chỗ sai phát hiện sau khi đọc
 }
 
 // EntityNames trả tên các trường làm thực thể của cảnh báo, theo thứ tự khai; nil với luật hỏng.
@@ -400,15 +405,11 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 		}
 		return errors.New("must be info, low, medium, high or critical")
 	case "mode":
-		switch s {
-		case "alert":
-		case "paused":
-			r.Paused = true
-		case "draft", "record":
-			return fmt.Errorf("%q is not supported yet, use alert or paused", s)
-		default:
-			return errors.New("must be alert or paused")
+		mode, ok := ParseMode(s)
+		if !ok {
+			return errors.New("must be draft, record, alert or paused")
 		}
+		r.Mode = mode
 	case "every":
 		d, err := time.ParseDuration(s)
 		if err != nil || d < minEvery || d > maxEvery {

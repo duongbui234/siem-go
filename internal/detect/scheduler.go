@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/alert"
@@ -58,7 +59,7 @@ type Evaluator interface {
 
 // SchedulerConfig là những gì một vòng lập lịch cần. Load, Store, Evaluator, Owner và Log bắt buộc.
 type SchedulerConfig struct {
-	// Load trả bộ luật đang chạy, cả luật paused (chúng không được đăng ký hay chạy). Nó được gọi mỗi nhịp, trên
+	// Load trả bộ luật đang chạy, cả luật nháp và tạm dừng (chúng không được đăng ký hay chạy). Nó được gọi mỗi nhịp, trên
 	// goroutine của Run, nên sửa luật có hiệu lực mà không khởi động lại. jobs đưa Loader.Load.
 	Load      func(context.Context) ([]Rule, error)
 	Store     StateStore
@@ -141,7 +142,7 @@ func (s *Scheduler) load(ctx context.Context) error {
 	active := make(map[string]Rule, len(rules))
 	refs := make([]RuleRef, 0, len(rules))
 	for _, r := range rules {
-		if r.Paused {
+		if !r.Mode.Runs() {
 			continue
 		}
 		active[r.ID] = r
@@ -523,10 +524,16 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 	case rule.Broken != nil:
 		err = rule.Broken
 	default:
-		res, err = s.cfg.Evaluator.Evaluate(held, rule, l.Mark, now)
+		from, paused := resume(rule, l.Mark)
+		res, err = s.cfg.Evaluator.Evaluate(held, rule, from, now)
 		// Trong lúc quyền còn được gia hạn: chờ Kafka có thể lâu hơn một quyền.
 		if err == nil {
 			res.Signals, err = s.emit(held, res.Firings)
+			res.Gaps = append(paused, res.Gaps...)
+			res.Firings = alerting(rule, res.Firings) // sau emit: mọi lần khớp đều có tín hiệu
+			if res.CoveredUntil.Before(from) {
+				res.CoveredUntil = from
+			}
 		}
 	}
 	stop() // trước câu ghi, vì câu đó tự nhả quyền; từ đây thế hệ trong WHERE là thứ canh
@@ -554,6 +561,29 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 	}
 	s.announce(ctx, log, l.RuleID, written)
 	return res, nil
+}
+
+// resume trả chỗ lần chạy này bắt đầu xét từ, và khoảng hở cần ghi. Luật bật lại sau nháp hay tạm dừng thì không chạy
+// bù (INV-06): phần từ mốc tới lúc bật lại thành khoảng hở "paused". Dựa vào resumed_at của bảng luật chứ không vào việc
+// jobs kịp thấy trạng thái tạm dừng, nên đúng cả khi jobs chết suốt lúc đó.
+func resume(r Rule, mark time.Time) (time.Time, []Gap) {
+	if !r.ResumedAt.After(mark) {
+		return mark, nil
+	}
+	return r.ResumedAt, []Gap{{RuleID: r.ID, Kind: gapEventWindow, Reason: reasonPaused, From: mark, To: r.ResumedAt}}
+}
+
+// alerting giữ những lần khớp được thành cảnh báo: chỉ luật ở chế độ cảnh báo, và chỉ cửa sổ kết thúc sau lúc luật vào
+// chế độ đó (LLD 09 mục 3.2). Nhờ mốc này, bật một luật đang "chỉ ghi nhận" không bắn một loạt cảnh báo về quá khứ.
+// Sắp lại firings tại chỗ.
+func alerting(r Rule, firings []alert.Firing) []alert.Firing {
+	switch r.Mode {
+	case ModeAlert:
+		return slices.DeleteFunc(firings, func(f alert.Firing) bool { return !f.WindowEnd.After(r.ModeSince) })
+	case ModeRecord, ModeDraft, ModePaused:
+		return nil
+	}
+	return nil
 }
 
 // emit ghi ra Kafka những tín hiệu mới hay đã đổi của firings và trả chúng. Lỗi thì lần chạy dừng ở đây và mốc đứng

@@ -108,12 +108,14 @@ func TestAudit_EveryMutatingRoute(t *testing.T) {
 		cancelPattern = "DELETE /v1/searches/{id}"
 		savePattern   = "POST /v1/saved-searches"
 		unsavePattern = "DELETE /v1/saved-searches/{id}"
-		// Sửa luật cũng thử riêng: nó cần một người mang vai trò admin.
-		rulePattern = "PUT /v1/rules/{id}"
+		// Ba đường sửa luật cũng thử riêng: chúng cần một người mang vai trò admin.
+		rulePattern   = "PUT /v1/rules/{id}"
+		createPattern = "POST /v1/rules"
+		modePattern   = "POST /v1/rules/{id}/mode"
 	)
 	for _, route := range h.Routes() {
 		method, _, _ := strings.Cut(route.Pattern, " ")
-		separate := slices.Contains([]string{searchPattern, cancelPattern, savePattern, unsavePattern, rulePattern}, route.Pattern)
+		separate := slices.Contains([]string{searchPattern, cancelPattern, savePattern, unsavePattern, rulePattern, createPattern, modePattern}, route.Pattern)
 		if method != http.MethodGet && !separate && !containsPattern(steps, route.Pattern) {
 			t.Errorf("đường %q đổi trạng thái mà bài này chưa thử", route.Pattern)
 		}
@@ -330,6 +332,93 @@ func auditRuleEdit(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []a
 	}
 	if code, _ := put(); code != http.StatusConflict || version() != 2 || len(rows()) != before+1 {
 		t.Errorf("sửa đè bản cũ = %d, bản %d, thêm %d dòng; muốn 409 và không thêm", code, version(), len(rows())-before-1)
+	}
+	auditRuleModes(t, h, conn, rows, key)
+}
+
+// auditRuleModes thử tạo luật và đổi chế độ bằng khoá key của người có rules.publish: không ghi được kiểm toán thì
+// không tạo, không đổi; làm được thì đúng một dòng mang số phiên bản và chế độ; bị từ chối (mã đã có, chuyển không
+// hợp lệ) hay đổi sang chế độ đang có thì không thêm dòng.
+func auditRuleModes(t *testing.T, h http.Handler, conn *pgx.Conn, rows func() []audit.Row, key logging.Secret) {
+	t.Helper()
+	const newRule = "id: moi\nversion: 1\nname: Luật mới\nseverity: low\nmode: draft\nevery: 1m\nwindow: 5m\n" +
+		"entity: [src_endpoint.ip]\nquery: '* | stats count() as n by src_endpoint.ip | where n > 3'\n"
+	// post gửi body tới path, trả mã và mã yêu cầu.
+	post := func(path, body string) (int, string) {
+		t.Helper()
+		r := newRequest(t, http.MethodPost, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+key.Reveal())
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code, w.Header().Get("X-Request-Id")
+	}
+	// table đọc mọi luật thành "mã bản chế-độ", để so cả bảng trước và sau.
+	table := func() (out string) {
+		t.Helper()
+		err := conn.QueryRow(t.Context(),
+			`SELECT string_agg(rule_id || ' ' || version || ' ' || mode, ', ' ORDER BY rule_id) FROM siem.rules`).Scan(&out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, step := range []struct {
+		path, body, action, object, detail string
+	}{
+		{
+			path: "/v1/rules", body: newRule, action: api.ActionRuleCreate, object: "moi",
+			detail: `{"mode_to":"draft","to":1}`,
+		},
+		{
+			path: "/v1/rules/do-mat-khau/mode", body: `{"mode":"record"}`, action: api.ActionRuleMode, object: "do-mat-khau",
+			detail: `{"from":2,"mode_from":"alert","mode_to":"record","to":3}`,
+		},
+		{
+			path: "/v1/rules/moi/mode", body: `{"mode":"record"}`, action: api.ActionRuleMode, object: "moi",
+			detail: `{"from":1,"mode_from":"draft","mode_to":"record","to":2}`,
+		},
+	} {
+		before, state := len(rows()), table()
+		exec(t, conn, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (false) NOT VALID")
+		if code, _ := post(step.path, step.body); code < 500 {
+			t.Errorf("%s không ghi được kiểm toán mà trả %d", step.path, code)
+		}
+		if got := table(); got != state || len(rows()) != before {
+			t.Errorf("%s: bảng %s → %s, thêm %d dòng; muốn không đổi gì", step.path, state, got, len(rows())-before)
+		}
+		exec(t, conn, "ALTER TABLE siem.audit_log DROP CONSTRAINT chan")
+
+		code, requestID := post(step.path, step.body)
+		got := rows()
+		if code != http.StatusOK || len(got) != before+1 {
+			t.Fatalf("%s = %d, thêm %d dòng", step.path, code, len(got)-before)
+		}
+		last := got[len(got)-1]
+		if last.Actor != "key:quan-1/script-2" || last.Action != step.action || last.Object != step.object || last.Result != audit.OK ||
+			last.ClientIP != "192.0.2.1" || last.RequestID != requestID || last.Detail != step.detail {
+			t.Errorf("%s: dòng %+v", step.path, last)
+		}
+		switch step.action {
+		case api.ActionRuleMode:
+			// Đổi sang chế độ đang có: 200, không thêm phiên bản, không thêm dòng.
+			state = table()
+			if code, _ := post(step.path, step.body); code != http.StatusOK || table() != state || len(rows()) != before+1 {
+				t.Errorf("%s lần hai = %d, bảng %s", step.path, code, table())
+			}
+		default:
+			if code, _ := post(step.path, step.body); code != http.StatusConflict || len(rows()) != before+1 {
+				t.Errorf("%s với mã đã có = %d", step.path, code)
+			}
+		}
+	}
+
+	// record sang draft rồi draft sang alert: chuyển không hợp lệ là 409, không đổi gì, không thêm dòng.
+	if code, _ := post("/v1/rules/moi/mode", `{"mode":"draft"}`); code != http.StatusOK {
+		t.Fatalf("record sang draft = %d", code)
+	}
+	before, state := len(rows()), table()
+	if code, _ := post("/v1/rules/moi/mode", `{"mode":"alert"}`); code != http.StatusConflict || table() != state || len(rows()) != before {
+		t.Errorf("draft sang alert = %d, bảng %s", code, table())
 	}
 }
 

@@ -363,7 +363,7 @@ func (b *block) stopped(id string) (time.Duration, error) {
 func rules(ids ...string) []detect.Rule {
 	var out []detect.Rule
 	for _, id := range ids {
-		out = append(out, detect.Rule{ID: id, Version: 1, Every: time.Minute, Window: 5 * time.Minute})
+		out = append(out, detect.Rule{ID: id, Version: 1, Mode: detect.ModeAlert, Every: time.Minute, Window: 5 * time.Minute})
 	}
 	return out
 }
@@ -696,7 +696,7 @@ func TestLease_Synctest(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			store := newFakeState()
 			r := rules("a", "b")
-			r[0].Paused = true
+			r[0].Mode = detect.ModePaused
 			startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed(r), Store: store, Evaluator: advance})
 			synctest.Wait()
 			store.with(func(rows map[string]*fakeRow) {
@@ -1178,7 +1178,7 @@ func TestScheduler_ReloadsRules(t *testing.T) {
 			if _, ok := metricValues(t, reg, "siem_detect_mark_age_seconds")["a"]; !ok {
 				t.Fatal("bài sai: chưa có số đo của luật đang chạy")
 			}
-			set(tb, func(r []detect.Rule) { r[0].Paused = true })
+			set(tb, func(r []detect.Rule) { r[0].Mode = detect.ModePaused })
 			sleep(10 * time.Second)
 			before := store.row(t, "a").covered
 			sleep(5 * time.Minute)
@@ -1235,4 +1235,152 @@ func TestScheduler_ReloadsRules(t *testing.T) {
 			}
 		})
 	})
+}
+
+// recorder là fakeState nhớ thêm kết quả mỗi lần ghi, và coi mọi lần khớp là một tín hiệu còn phải ghi. Bài về chế độ
+// xét đúng hai thứ đó.
+type recorder struct {
+	*fakeState
+	committed []detect.Result
+}
+
+// PendingSignals trả một tín hiệu cho mỗi lần khớp.
+func (r *recorder) PendingSignals(_ context.Context, firings []alert.Firing) ([]detect.Signal, error) {
+	return make([]detect.Signal, len(firings)), nil
+}
+
+// Commit nhớ res rồi ghi như fakeState.
+func (r *recorder) Commit(ctx context.Context, l detect.Lease, res detect.Result, next time.Duration) (detect.Written, bool, error) {
+	r.mu.Lock()
+	r.committed = append(r.committed, res)
+	r.mu.Unlock()
+	return r.fakeState.Commit(ctx, l, res, next)
+}
+
+// first trả kết quả của lần ghi đầu.
+func (r *recorder) first(t *testing.T) detect.Result {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.committed) == 0 {
+		t.Fatal("chưa có lần ghi nào")
+	}
+	return r.committed[0]
+}
+
+// sinkFunc biến một hàm thành detect.SignalSink.
+type sinkFunc func(context.Context, []detect.Signal) error
+
+// WriteSignals gọi f.
+func (f sinkFunc) WriteSignals(ctx context.Context, signals []detect.Signal) error {
+	return f(ctx, signals)
+}
+
+// TestRuleMode_Alerting: chế độ quyết định một lần chạy ghi gì. Luật cảnh báo chỉ ra cảnh báo cho cửa sổ kết thúc SAU
+// lúc nó vào chế độ đó, còn tín hiệu thì mọi lần khớp đều có; chỉ ghi nhận thì không cảnh báo nào; nháp và tạm dừng
+// không chạy.
+func TestRuleMode_Alerting(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		mode    detect.Mode
+		runs    bool
+		alerted []time.Duration // cửa sổ nào ra cảnh báo, tính bằng khoảng cách giờ kết thúc tới giờ chạy
+		signals int
+	}{
+		{detect.ModeAlert, true, []time.Duration{-5 * time.Minute}, 3},
+		{detect.ModeRecord, true, nil, 3},
+		{detect.ModeDraft, false, nil, 0},
+		{detect.ModePaused, false, nil, 0},
+	} {
+		t.Run(string(tt.mode), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				begin, signals := time.Now(), 0
+				rule := rules("a")[0]
+				rule.Mode, rule.ModeSince = tt.mode, begin.Add(-10*time.Minute)
+				eval := evalFunc(func(_ context.Context, r detect.Rule, _, now time.Time) (detect.Result, error) {
+					var firings []alert.Firing
+					for _, age := range []time.Duration{15, 10, 5} {
+						firings = append(firings, alert.Firing{RuleID: r.ID, WindowEnd: begin.Add(-age * time.Minute)})
+					}
+					return detect.Result{CoveredUntil: now, Firings: firings}, nil
+				})
+				store := &recorder{fakeState: newFakeState()}
+				startScheduler(t, detect.SchedulerConfig{
+					Load: detect.Fixed([]detect.Rule{rule}), Store: store, Evaluator: eval,
+					Signals: sinkFunc(func(_ context.Context, s []detect.Signal) error { signals += len(s); return nil }),
+				})
+				synctest.Wait()
+				if !tt.runs {
+					store.with(func(rows map[string]*fakeRow) {
+						if len(rows) != 0 {
+							t.Errorf("luật %s vẫn được nhận chạy", tt.mode)
+						}
+					})
+					return
+				}
+				res := store.first(t)
+				var alerted []time.Duration
+				for _, f := range res.Firings {
+					alerted = append(alerted, f.WindowEnd.Sub(begin))
+				}
+				if diff := cmp.Diff(tt.alerted, alerted); diff != "" {
+					t.Errorf("cửa sổ ra cảnh báo (-muốn +nhận):\n%s", diff)
+				}
+				if signals != tt.signals || len(res.Signals) != tt.signals {
+					t.Errorf("ghi %d tín hiệu, kết quả mang %d; muốn %d", signals, len(res.Signals), tt.signals)
+				}
+			})
+		})
+	}
+}
+
+// TestRuleMode_PausedGap_INV06: luật bật lại sau mốc thì lần chạy bắt đầu từ lúc bật, không chạy bù, và đoạn bị bỏ
+// thành một khoảng hở lý do paused. Bật từ trước mốc thì không có gì xảy ra.
+func TestRuleMode_PausedGap_INV06(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		resumed time.Duration // lúc bật lại so với giờ chạy
+		from    time.Duration // mốc mà lần tính nhận
+		gap     bool
+	}{
+		{"bật lại sau mốc", -20 * time.Minute, -20 * time.Minute, true},
+		{"bật lại trước mốc", -2 * time.Hour, -time.Hour, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				begin := time.Now()
+				mark := begin.Add(-time.Hour)
+				rule := rules("a")[0]
+				rule.ResumedAt = begin.Add(tt.resumed)
+				var got time.Time
+				// Lần tính đứng yên ở mốc cũ hơn, như khi chưa đóng thêm được cửa sổ nào.
+				eval := evalFunc(func(_ context.Context, _ detect.Rule, from, _ time.Time) (detect.Result, error) {
+					got = from
+					return detect.Result{CoveredUntil: from.Add(-time.Minute)}, nil
+				})
+				store := &recorder{fakeState: newFakeState()}
+				store.with(func(rows map[string]*fakeRow) { rows["a"] = &fakeRow{version: 1, covered: mark, nextRun: begin} })
+				startScheduler(t, detect.SchedulerConfig{Load: detect.Fixed([]detect.Rule{rule}), Store: store, Evaluator: eval})
+				synctest.Wait()
+
+				if !got.Equal(begin.Add(tt.from)) {
+					t.Errorf("lần tính bắt đầu từ %v, muốn %v", got.Sub(begin), tt.from)
+				}
+				res := store.first(t)
+				var want []detect.Gap
+				if tt.gap {
+					want = []detect.Gap{{RuleID: "a", Kind: "event_window", Reason: "paused", From: mark, To: rule.ResumedAt}}
+				}
+				if diff := cmp.Diff(want, res.Gaps); diff != "" {
+					t.Errorf("khoảng hở (-muốn +nhận):\n%s", diff)
+				}
+				if res.CoveredUntil.Before(got) {
+					t.Errorf("mốc lùi về %v, trước chỗ bắt đầu", res.CoveredUntil.Sub(begin))
+				}
+			})
+		})
+	}
 }

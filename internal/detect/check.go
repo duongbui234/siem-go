@@ -39,7 +39,7 @@ func CheckJob(db DB) lease.Job {
 		}
 		active := map[string]Rule{}
 		for _, r := range rules {
-			if !r.Paused {
+			if r.Mode.Runs() {
 				active[r.ID] = r
 			}
 		}

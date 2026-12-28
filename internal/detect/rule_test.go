@@ -63,18 +63,20 @@ func TestRuleFile_Valid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	got := []any{r.ID, r.Version, r.Name, r.Severity, r.Paused, r.Every, r.Window, r.Query, r.Plan.String()}
+	got := []any{r.ID, r.Version, r.Name, r.Severity, r.Mode, r.Every, r.Window, r.Query, r.Plan.String()}
 	want := []any{
-		"do-mat-khau", int32(1), "Dò mật khẩu SSH", alert.SeverityHigh, false, time.Minute, 5 * time.Minute,
+		"do-mat-khau", int32(1), "Dò mật khẩu SSH", alert.SeverityHigh, detect.ModeAlert, time.Minute, 5 * time.Minute,
 		"class_uid=3002 status_id=2\n| stats count() as lan by src_endpoint.ip\n| where lan >= 10\n",
 		"class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip | where lan>=10",
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("Rule (-muốn +nhận):\n%s", diff)
 	}
-	paused, err := detect.Parse("x.yaml", []byte(with(t, "mode", "mode: paused")))
-	if err != nil || !paused.Paused {
-		t.Errorf("mode: paused = %v, %v; muốn Paused", paused.Paused, err)
+	for _, mode := range []detect.Mode{detect.ModeDraft, detect.ModeRecord, detect.ModePaused} {
+		got, err := detect.Parse("x.yaml", []byte(with(t, "mode", "mode: "+string(mode))))
+		if err != nil || got.Mode != mode {
+			t.Errorf("mode: %s = %q, %v", mode, got.Mode, err)
+		}
 	}
 }
 
@@ -192,12 +194,10 @@ func TestRuleFile_Unsupported(t *testing.T) {
 			rejects(t, validRule+key+": x\n", "x.yaml:13: "+key+": not supported yet")
 		})
 	}
-	for _, mode := range []string{"draft", "record"} {
-		t.Run("mode "+mode, func(t *testing.T) {
-			t.Parallel()
-			rejects(t, with(t, "mode", "mode: "+mode), "x.yaml:5: mode:", "not supported yet")
-		})
-	}
+	t.Run("mode lạ", func(t *testing.T) {
+		t.Parallel()
+		rejects(t, with(t, "mode", "mode: enabled"), "x.yaml:5: mode:", "must be draft, record, alert or paused")
+	})
 }
 
 // TestRuleFile_LessThanRejected: where sau stats chỉ được đòi số đếm đủ lớn. Số đếm của cửa sổ đang

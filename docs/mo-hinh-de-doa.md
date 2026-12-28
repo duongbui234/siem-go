@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 28/12/2026 (giai đoạn 3A, ticket 30):** bốn chế độ, `POST /v1/rules` và `POST /v1/rules/{id}/mode`. T-56 có phần chế độ: đổi chế độ và tạo luật vào `record` đòi `rules.publish`, mỗi lần đổi một dòng kiểm toán trong cùng giao dịch (`TestRules_ModeNeedsPublish_T56`, `TestRules_Create_T56`, `TestAudit_EveryMutatingRoute`, `TestRuleMode_Transitions`). Cái còn lại: `admin` tạm dừng được một luật; đoạn bị tạm dừng thành khoảng hở `paused` chỉ **khi bật lại**, còn trong lúc đang tạm dừng thì dấu vết là chế độ của luật và dòng kiểm toán, không có gì tự kêu.
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 29):** mỗi lần luật khớp thành một tín hiệu trong kho. T-55: tín hiệu nằm ở nguồn `findings`, nên phạm vi nguồn xét theo `origin_source_ids`, trong SQL và kiểm lại sau khi đọc; tín hiệu không có nguồn gốc bị ẩn với người bị giới hạn (`TestSignal_ScopeByOrigin_Nano16`). Bản ghi thô tự xưng `source_auth = internal` vào DLQ, nên cửa nhận không giả được tín hiệu (`TestProcess_InstallID`). T-29: `jobs` giờ là bên ghi thứ hai của `events.norm`, nên chiếm được `jobs` là ghi được sự kiện giả của bất kỳ nguồn nào; mTLS theo target ở giai đoạn 5 không chặn được việc này, chỉ giới hạn theo topic.
 
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 28):** luật nằm trong PostgreSQL và sửa được qua `PUT /v1/rules/{id}`. T-56 có phần sửa luật (`TestRules_PublishRequired_T56`, `TestRole_PublishNeedsAllSources_T56`); T-57 có phần luật: `jobs` chỉ đọc bảng luật, `api` không xoá được luật hay sửa bản đã lưu (`TestRoles_RulesTable_T57`), mỗi lần sửa một dòng kiểm toán trong cùng giao dịch.

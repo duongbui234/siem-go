@@ -19,16 +19,24 @@ import (
 // Đọc và sửa bộ luật qua REST (LLD 09 mục 3.1 và 3.9). Phép kiểm tệp và việc ghi bảng là của gói detect; ở đây chỉ có
 // quyền, kiểm toán và hình dạng phản hồi. Trang web sẽ đi cùng một đường này.
 
-// ActionRuleUpdate là tên trong kiểm toán của một lần sửa luật.
-const ActionRuleUpdate = "rule.update"
+// Tên trong kiểm toán của ba việc trên luật.
+const (
+	ActionRuleCreate = "rule.create"
+	ActionRuleUpdate = "rule.update"
+	ActionRuleMode   = "rule.mode"
+)
 
-// Rules là bộ luật mà cổng đọc và sửa. Update trả detect.ErrNoRule, *detect.InvalidError, *detect.VersionError,
-// pgdb.ErrCommitUnknown hay lỗi của PostgreSQL; người gọi đã kiểm quyền.
+// Rules là bộ luật mà cổng đọc và sửa. Các việc ghi trả detect.ErrNoRule, detect.ErrRuleExists, detect.ErrTooManyRules,
+// *detect.InvalidError, *detect.VersionError, *detect.ModeError, pgdb.ErrCommitUnknown hay lỗi của PostgreSQL; người gọi
+// đã kiểm quyền.
 type Rules interface {
 	List(ctx context.Context) ([]detect.Stored, error)
 	// Get trả luật id cùng mọi phiên bản của nó, mới nhất trước.
 	Get(ctx context.Context, id string) (detect.Stored, []detect.Revision, error)
 	Update(ctx context.Context, by Caller, id string, data []byte) (detect.Change, error)
+	// Create lưu data làm luật mới và trả mã của nó.
+	Create(ctx context.Context, by Caller, data []byte) (string, error)
+	SetMode(ctx context.Context, by Caller, id string, to detect.Mode) (detect.Switch, error)
 }
 
 // RulesDB là phần của pool siem_api mà kho luật dùng.
@@ -77,6 +85,44 @@ func (a auditedRules) Update(ctx context.Context, by Caller, id string, data []b
 	return change, nil
 }
 
+// Create cài Rules. Dòng kiểm toán mang mã, số bản và chế độ, không mang nội dung luật.
+func (a auditedRules) Create(ctx context.Context, by Caller, data []byte) (id string, err error) {
+	err = audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
+		var mode detect.Mode
+		if id, mode, err = detect.Create(ctx, tx, data, by.Actor); err != nil {
+			return audit.Entry{}, err
+		}
+		return audit.Entry{
+			Actor: by.Actor, Action: ActionRuleCreate, Object: id, Result: audit.OK, ClientIP: by.ClientIP,
+			RequestID: by.RequestID, Detail: map[string]any{"to": 1, "mode_to": mode},
+		}, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// SetMode cài Rules. Đổi sang chế độ đang có không ghi gì, kể cả kiểm toán: không có gì đổi.
+func (a auditedRules) SetMode(ctx context.Context, by Caller, id string, to detect.Mode) (sw detect.Switch, err error) {
+	err = audit.Do(ctx, a.db, func(tx pgx.Tx) (audit.Entry, error) {
+		if sw, err = detect.SetMode(ctx, tx, id, to, by.Actor); err != nil {
+			return audit.Entry{}, err
+		}
+		if sw.From == to {
+			return audit.Entry{}, audit.ErrNoChange
+		}
+		return audit.Entry{
+			Actor: by.Actor, Action: ActionRuleMode, Object: id, Result: audit.OK, ClientIP: by.ClientIP,
+			RequestID: by.RequestID, Detail: map[string]any{"from": sw.Change.From, "to": sw.Change.To, "mode_from": sw.From, "mode_to": to},
+		}, nil
+	})
+	if err != nil {
+		return detect.Switch{}, err
+	}
+	return sw, nil
+}
+
 // ruleRoutes là các đường của bộ luật.
 func (h *Handler) ruleRoutes() []Route {
 	return []Route{
@@ -84,6 +130,9 @@ func (h *Handler) ruleRoutes() []Route {
 		{Pattern: "GET /v1/rules/{id}", Perm: auth.RulesRead, Handler: h.adapt(h.getRule)},
 		// Sửa một luật đang canh còn đòi rules.publish; chế độ của luật chỉ biết được sau khi đọc nó (putRule).
 		{Pattern: "PUT /v1/rules/{id}", Perm: auth.RulesDraft, Action: ActionRuleUpdate, Handler: h.named(h.putRule)},
+		// Tạo luật ở chế độ "chỉ ghi nhận" còn đòi rules.publish; chế độ nằm trong thân (createRule).
+		{Pattern: "POST /v1/rules", Perm: auth.RulesDraft, Action: ActionRuleCreate, Handler: h.named(h.postRule)},
+		{Pattern: "POST /v1/rules/{id}/mode", Perm: auth.RulesPublish, Action: ActionRuleMode, Handler: h.adapt(h.setRuleMode)},
 	}
 }
 
@@ -119,11 +168,11 @@ type versionJSON struct {
 	Source    string    `json:"source"`
 }
 
-// ruleChangeJSON là thân của PUT thành công.
+// ruleChangeJSON là thân của một lần ghi luật thành công. Luật mới tạo không có bản trước nên vắng previous_version.
 type ruleChangeJSON struct {
 	RuleID          string `json:"rule_id"`
 	Version         int32  `json:"version"`
-	PreviousVersion int32  `json:"previous_version"`
+	PreviousVersion int32  `json:"previous_version,omitempty"`
 }
 
 // fieldProblem là một chỗ sai của tệp luật trong thân problem.
@@ -227,21 +276,12 @@ func (h *Handler) updateRule(w http.ResponseWriter, r *http.Request, by Caller) 
 	if err != nil {
 		return nil, h.ruleError(r.Context(), err)
 	}
-	if current.Mode != "draft" && !by.Allows(auth.RulesPublish) {
-		h.denials.Denied(r.Context(), by.Actor, audit.Entry{
-			Actor: by.Actor, Action: ActionRuleUpdate, Object: id, ClientIP: by.ClientIP, RequestID: by.RequestID,
-		})
-		return nil, &apiError{
-			status: http.StatusForbidden, kind: contract.ProblemForbidden, title: "Not allowed",
-			detail: "Editing a rule that is watching needs rules.publish",
-		}
+	if current.Mode != string(detect.ModeDraft) && !by.Allows(auth.RulesPublish) {
+		return nil, h.needsPublish(r.Context(), by, ActionRuleUpdate, id, "Editing a rule that is not a draft needs rules.publish")
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, detect.MaxFileBytes))
-	if err != nil {
-		return nil, &apiError{
-			status: http.StatusBadRequest, kind: contract.ProblemInvalidRule, title: "Invalid rule",
-			detail: "The body must be the rule as YAML, at most 64 KiB",
-		}
+	data, apiErr := ruleBody(w, r)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	change, err := h.rules.Update(ctx, by, id, data)
 	if err != nil {
@@ -251,11 +291,99 @@ func (h *Handler) updateRule(w http.ResponseWriter, r *http.Request, by Caller) 
 	return encode(ruleChangeJSON{RuleID: id, Version: change.To, PreviousVersion: change.From})
 }
 
+// needsPublish ghi một dòng "bị từ chối" và trả 403: người gọi qua được quyền của đường nhưng việc này đòi thêm
+// rules.publish, điều chỉ biết sau khi đọc luật hay đọc thân.
+func (h *Handler) needsPublish(ctx context.Context, by Caller, action, id, detail string) *apiError {
+	h.denials.Denied(ctx, by.Actor, audit.Entry{
+		Actor: by.Actor, Action: action, Object: id, ClientIP: by.ClientIP, RequestID: by.RequestID,
+	})
+	return &apiError{status: http.StatusForbidden, kind: contract.ProblemForbidden, title: "Not allowed", detail: detail}
+}
+
+// ruleBody đọc thân là YAML của một luật, không quá trần của tệp luật.
+func ruleBody(w http.ResponseWriter, r *http.Request) ([]byte, *apiError) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, detect.MaxFileBytes))
+	if err != nil {
+		return nil, &apiError{
+			status: http.StatusBadRequest, kind: contract.ProblemInvalidRule, title: "Invalid rule",
+			detail: "The body must be the rule as YAML, at most 64 KiB",
+		}
+	}
+	return data, nil
+}
+
+// postRule là POST /v1/rules: thân là YAML của luật mới, version 1, mode draft hay record.
+func (h *Handler) postRule(w http.ResponseWriter, r *http.Request, by Caller) {
+	body, apiErr := h.createRule(w, r, by)
+	h.reply(w.(*response), r, body, apiErr)
+}
+
+// createRule là thân của postRule. Đọc luật một lần ở đây để biết chế độ trước khi ghi: detect.Create đọc lại và kiểm
+// đủ, nên tệp sai thì để nó nói chỗ sai.
+func (h *Handler) createRule(w http.ResponseWriter, r *http.Request, by Caller) ([]byte, *apiError) {
+	if apiErr := h.checkReady(); apiErr != nil {
+		return nil, apiErr
+	}
+	data, apiErr := ruleBody(w, r)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if rule, err := detect.Parse("rule.yaml", data); err == nil && rule.Mode != detect.ModeDraft && !by.Allows(auth.RulesPublish) {
+		return nil, h.needsPublish(r.Context(), by, ActionRuleCreate, rule.ID, "A rule that starts by recording needs rules.publish")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	id, err := h.rules.Create(ctx, by, data)
+	if err != nil {
+		return nil, h.ruleError(r.Context(), err)
+	}
+	h.storeUp(true)
+	return encode(ruleChangeJSON{RuleID: id, Version: 1})
+}
+
+// ruleModeJSON là thân của POST /v1/rules/{id}/mode thành công.
+type ruleModeJSON struct {
+	ruleChangeJSON
+	Mode         detect.Mode `json:"mode"`
+	PreviousMode detect.Mode `json:"previous_mode"`
+}
+
+// setRuleMode là POST /v1/rules/{id}/mode, thân {"mode": …}. Đổi sang chế độ đang có trả 200 và không thêm phiên bản.
+func (h *Handler) setRuleMode(r *http.Request, by Caller) ([]byte, *apiError) {
+	id, apiErr := h.ruleID(r)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	const want = `The body must be JSON {"mode":"draft"|"record"|"alert"|"paused"}`
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	if apiErr := decodeObject(r.Body, &body, want); apiErr != nil {
+		return nil, apiErr
+	}
+	to, ok := detect.ParseMode(body.Mode)
+	if !ok {
+		return nil, badParameter(want)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	sw, err := h.rules.SetMode(ctx, by, id, to)
+	if err != nil {
+		return nil, h.ruleError(r.Context(), err)
+	}
+	h.storeUp(true)
+	return encode(ruleModeJSON{
+		RuleID: id, Version: sw.Change.To, PreviousVersion: sw.Change.From,
+		Mode: to, PreviousMode: sw.From,
+	})
+}
+
 // ruleError đổi lỗi của kho luật thành phản hồi.
 func (h *Handler) ruleError(requestCtx context.Context, err error) *apiError {
 	var (
 		invalid *detect.InvalidError
 		version *detect.VersionError
+		mode    *detect.ModeError
 	)
 	switch {
 	case errors.As(err, &invalid):
@@ -265,6 +393,10 @@ func (h *Handler) ruleError(requestCtx context.Context, err error) *apiError {
 		}
 	case errors.As(err, &version):
 		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The rule was not saved", detail: version.Error()}
+	case errors.As(err, &mode):
+		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The mode was not changed", detail: mode.Error()}
+	case errors.Is(err, detect.ErrRuleExists), errors.Is(err, detect.ErrTooManyRules):
+		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The rule was not created", detail: err.Error()}
 	case errors.Is(err, detect.ErrNoRule):
 		return noRule()
 	case errors.Is(err, pgdb.ErrCommitUnknown):

@@ -111,7 +111,7 @@ func bruteForce(t *testing.T) detect.Rule {
 		t.Fatal(err)
 	}
 	return detect.Rule{
-		ID: "do-mat-khau", Version: 1, Name: "Dò mật khẩu", Severity: alert.SeverityHigh,
+		ID: "do-mat-khau", Version: 1, Mode: detect.ModeAlert, Name: "Dò mật khẩu", Severity: alert.SeverityHigh,
 		Every: time.Minute, Window: 5 * time.Minute, Query: src, Plan: plan,
 	}
 }

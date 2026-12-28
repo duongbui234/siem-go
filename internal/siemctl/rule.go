@@ -47,11 +47,7 @@ func validateRules(args []string, out io.Writer) error {
 		return &UsageError{Err: err}
 	}
 	for _, r := range rules {
-		mode := "alert"
-		if r.Paused {
-			mode = "paused"
-		}
-		if _, err := fmt.Fprintf(out, "%s\tv%d\t%s\n", r.ID, r.Version, mode); err != nil {
+		if _, err := fmt.Fprintf(out, "%s\tv%d\t%s\n", r.ID, r.Version, r.Mode); err != nil {
 			return err
 		}
 	}

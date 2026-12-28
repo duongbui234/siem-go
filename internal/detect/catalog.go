@@ -35,6 +35,28 @@ func (e *VersionError) Error() string {
 	return fmt.Sprintf("the rule is at version %d: read it again and send version %d", e.Current, e.Current+1)
 }
 
+// ErrRuleExists là mã của luật mới đã có người dùng.
+var ErrRuleExists = errors.New("a rule with this id already exists")
+
+// ErrTooManyRules là bảng luật đã đầy trần.
+var ErrTooManyRules = fmt.Errorf("there are already %d rules", maxRules)
+
+// ModeError là lần đổi chế độ không có trong bảng chuyển (Mode.CanBecome).
+type ModeError struct{ From, To Mode }
+
+// Error nói chế độ đang có và chế độ không đổi sang được.
+func (e *ModeError) Error() string {
+	return fmt.Sprintf("a rule in %s mode cannot go to %s", e.From, e.To)
+}
+
+// Switch là một lần đổi chế độ đã ghi: từ chế độ From, ở phiên bản Change.From sang Change.To. Đổi sang chế độ đang có
+// thì hai số phiên bản bằng nhau và không gì được ghi. Change là trường có tên, không nhúng: nó cũng có From, mà là số
+// phiên bản.
+type Switch struct {
+	Change Change
+	From   Mode
+}
+
 // Stored là một luật như bảng giữ nó.
 type Stored struct {
 	ID        string
@@ -87,15 +109,14 @@ ON CONFLICT (rule_id) DO NOTHING`
 	// không còn đúng.
 	advanceRule    = `UPDATE siem.rules SET version = $2, updated_at = now() WHERE rule_id = $1 AND version = $2 - 1`
 	currentVersion = `SELECT version, mode FROM siem.rules WHERE rule_id = $1`
+	createRule     = `INSERT INTO siem.rules (rule_id, version, mode) VALUES ($1, 1, $2) ON CONFLICT (rule_id) DO NOTHING`
+	// Đổi chế độ khoá hàng rồi mới đọc nguyên văn bằng câu riêng: nội dung mới tính từ bản đang chạy, nên không được để
+	// ai đổi nó giữa chừng. Ghép hai bảng trong một câu FOR UPDATE thì người chờ khoá sẽ không thấy dòng phiên bản mới.
+	lockRule      = `SELECT version, mode FROM siem.rules WHERE rule_id = $1 FOR UPDATE`
+	versionSource = `SELECT source FROM siem.rule_versions WHERE rule_id = $1 AND version = $2`
+	switchMode    = `UPDATE siem.rules SET version = $2, mode = $3, mode_since = now(),
+    resumed_at = CASE WHEN $4 THEN now() ELSE resumed_at END, updated_at = now() WHERE rule_id = $1`
 )
-
-// mode trả tên chế độ của một luật đọc từ tệp.
-func (r Rule) mode() string {
-	if r.Paused {
-		return "paused"
-	}
-	return "alert"
-}
 
 // List trả mọi luật theo mã, mỗi luật ở phiên bản đang chạy. db đăng nhập bằng siem_app hay siem_api.
 func List(ctx context.Context, db DB) ([]Stored, error) {
@@ -156,7 +177,7 @@ func Revisions(ctx context.Context, db DB, id string) ([]Revision, error) {
 func Seed(ctx context.Context, tx pgx.Tx, rules []Rule) (Seeded, error) {
 	var out Seeded
 	for _, r := range rules {
-		tag, err := tx.Exec(ctx, seedRule, r.ID, r.Version, r.mode())
+		tag, err := tx.Exec(ctx, seedRule, r.ID, r.Version, r.Mode)
 		if err != nil {
 			return Seeded{}, fmt.Errorf("seed rule %s: %w", r.ID, err)
 		}
@@ -209,7 +230,7 @@ func Save(ctx context.Context, tx pgx.Tx, id string, data []byte, author string)
 	if r.ID != id {
 		errs = append(errs, r.fieldError(id+".yaml", "id", fmt.Errorf("must be %q, the rule being edited", id)))
 	}
-	if r.mode() != mode {
+	if string(r.Mode) != mode {
 		errs = append(errs, r.fieldError(id+".yaml", "mode", fmt.Errorf("must stay %q: an edit does not change the mode", mode)))
 	}
 	if len(errs) > 0 {
@@ -234,6 +255,90 @@ func Save(ctx context.Context, tx pgx.Tx, id string, data []byte, author string)
 	return Change{From: current, To: r.Version}, nil
 }
 
+// Create lưu data làm luật mới ở phiên bản 1 trong giao dịch tx, do author viết, và trả mã của nó. data qua đúng phép
+// kiểm của tệp luật; version phải là 1 và mode là draft hay record: không luật nào kêu trước khi có người thấy nó ghi
+// nhận được gì. Người gọi đã kiểm quyền và ghi kiểm toán trong cùng tx.
+//
+// Lỗi: *InvalidError, ErrRuleExists, ErrTooManyRules, hay lỗi của PostgreSQL. Có lỗi thì người gọi huỷ tx.
+func Create(ctx context.Context, tx pgx.Tx, data []byte, author string) (string, Mode, error) {
+	const file = "rule.yaml"
+	r, err := Parse(file, data)
+	if err != nil {
+		return "", "", &InvalidError{Err: err}
+	}
+	var errs []error
+	if r.Version != 1 {
+		errs = append(errs, r.fieldError(file, "version", errors.New("must be 1 for a new rule")))
+	}
+	if r.Mode != ModeDraft && r.Mode != ModeRecord {
+		errs = append(errs, r.fieldError(file, "mode", errors.New("a new rule starts as draft or record")))
+	}
+	if len(errs) > 0 {
+		return "", "", &InvalidError{Err: errors.Join(errs...)}
+	}
+	tag, err := tx.Exec(ctx, createRule, r.ID, r.Mode)
+	if err != nil {
+		return "", "", fmt.Errorf("create rule: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return "", "", ErrRuleExists
+	}
+	if _, err := tx.Exec(ctx, insertVersion, r.ID, 1, r.Source, author); err != nil {
+		return "", "", fmt.Errorf("create rule version: %w", err)
+	}
+	// Đếm sau khi chèn. Hai người tạo đúng lúc bảng gần đầy thì có thể lố một: trần này canh bộ nhớ của jobs, không
+	// phải một lời hứa với người dùng.
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM siem.rules`).Scan(&n); err != nil {
+		return "", "", fmt.Errorf("count rules: %w", err)
+	}
+	if n > maxRules {
+		return "", "", ErrTooManyRules
+	}
+	return r.ID, r.Mode, nil
+}
+
+// SetMode đổi chế độ của luật id sang to trong giao dịch tx. Đổi chế độ là một phiên bản mới, nguyên văn chỉ khác hai
+// giá trị version và mode (xem rewrite). Bật lại từ nháp hay tạm dừng thì ghi resumed_at, để jobs không chạy bù.
+// Người gọi đã kiểm quyền và ghi kiểm toán trong cùng tx.
+//
+// Lỗi: ErrNoRule, *ModeError, *InvalidError (tệp không sửa tại chỗ được), hay lỗi của PostgreSQL.
+func SetMode(ctx context.Context, tx pgx.Tx, id string, to Mode, author string) (Switch, error) {
+	var (
+		current int32
+		from    Mode
+		source  string
+	)
+	switch err := tx.QueryRow(ctx, lockRule, id).Scan(&current, &from); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Switch{}, ErrNoRule
+	case err != nil:
+		return Switch{}, fmt.Errorf("read rule: %w", err)
+	}
+	if from == to {
+		return Switch{Change: Change{From: current, To: current}, From: from}, nil
+	}
+	if !from.CanBecome(to) {
+		return Switch{}, &ModeError{From: from, To: to}
+	}
+	if err := tx.QueryRow(ctx, versionSource, id, current).Scan(&source); err != nil {
+		return Switch{}, fmt.Errorf("read rule version: %w", err)
+	}
+	next := current + 1
+	source, err := rewrite(source, next, to)
+	if err != nil {
+		return Switch{}, &InvalidError{Err: err}
+	}
+	resumed := !from.Runs() && to.Runs()
+	if _, err := tx.Exec(ctx, switchMode, id, next, to, resumed); err != nil {
+		return Switch{}, fmt.Errorf("change rule mode: %w", err)
+	}
+	if _, err := tx.Exec(ctx, insertVersion, id, next, source, author); err != nil {
+		return Switch{}, fmt.Errorf("save rule version: %w", err)
+	}
+	return Switch{Change: Change{From: current, To: next}, From: from}, nil
+}
+
 // Loader đọc bộ luật đang chạy cho jobs và biên dịch mỗi phiên bản một lần. Không dùng đồng thời được.
 type Loader struct {
 	db       DB
@@ -243,8 +348,8 @@ type Loader struct {
 // NewLoader đọc qua db, đăng nhập bằng siem_app.
 func NewLoader(db DB) *Loader { return &Loader{db: db} }
 
-// Load trả mọi luật theo mã. Luật ở chế độ nháp hay tạm dừng có Paused. Một phiên bản không biên dịch được thì riêng nó
-// mang Broken; các luật khác vẫn chạy. Lỗi trả về chỉ là lỗi đọc database.
+// Load trả mọi luật theo mã, chế độ và hai mốc lấy từ bảng. Một phiên bản không biên dịch được thì riêng nó mang
+// Broken; các luật khác vẫn chạy. Lỗi trả về chỉ là lỗi đọc database.
 func (l *Loader) Load(ctx context.Context) ([]Rule, error) {
 	stored, err := List(ctx, l.db)
 	if err != nil {
@@ -260,7 +365,11 @@ func (l *Loader) Load(ctx context.Context) ([]Rule, error) {
 			r = compile(s)
 		}
 		compiled[key] = r
-		r.Paused = s.Mode == "draft" || s.Mode == "paused"
+		// Bảng là sự thật, kể cả khi YAML của một phiên bản cũ ghi khác.
+		r.Mode, r.ModeSince = Mode(s.Mode), s.ModeSince
+		if s.ResumedAt != nil {
+			r.ResumedAt = *s.ResumedAt
+		}
 		out[i] = r
 	}
 	l.compiled = compiled

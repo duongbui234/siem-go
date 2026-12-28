@@ -64,6 +64,7 @@ const (
 	reasonLimit          = "limit"            // cửa sổ quá trần số dòng
 	reasonTooManyGroups  = "too_many_groups"  // cửa sổ quá 100.000 nhóm
 	reasonTooManyResults = "too_many_results" // lần chạy quá 2.000 cảnh báo
+	reasonPaused         = "paused"           // luật tạm dừng hay về nháp; bật lại không chạy bù
 )
 
 // ErrClockSkew là lỗi khi đồng hồ kho sự kiện lệch quá xa đồng hồ PostgreSQL. Người vận hành phải

@@ -466,7 +466,7 @@ query: |
 ```
 
 - Cả chín khoá đều bắt buộc. Mỗi tệp đúng một tài liệu YAML; kiểu giá trị phải đúng, không nhận bí danh. `.yml` và thư mục con là lỗi chứ không bị lờ đi (tên mở đầu bằng `.` thì bỏ qua). `name` không chứa ký tự điều khiển. Mọi chỗ sai của mọi tệp ra cùng một lần, mỗi chỗ một dòng `tệp:dòng: khoá: sai gì`.
-- Đọc nghiêm ngặt: khoá lạ là lỗi; khoá của ADR-0034 chưa chạy (`cooldown`, `technique`, `tests`…) là lỗi "chưa hỗ trợ". `mode: draft`, `record` cũng vậy.
+- Đọc nghiêm ngặt: khoá lạ là lỗi; khoá của ADR-0034 chưa chạy (`cooldown`, `technique`, `tests`…) là lỗi "chưa hỗ trợ". `mode: draft`, `record` cũng vậy (từ giai đoạn 3A cả bốn chế độ đều chạy, xem [LLD 09](09-vong-doi-luat.md) mục 3.2).
 - `id` khớp `^[a-z0-9][a-z0-9-]{0,63}$`, không trùng. `name` 1 tới 200 ký tự.
 - Câu phải có đúng một `stats`. `where` sau `stats` chỉ được dùng cột đếm với `>` hoặc `>=`, không đứng dưới `NOT`: số đếm của cửa sổ đang mở chỉ tăng, nên điều kiện đã đúng thì không thành sai (INV-05).
 - Một tệp sai thì `jobs` **không khởi động**, thoát mã 2, nêu tệp và khoá. Với `-target=all` thì cả tiến trình không khởi động. Kiểm trước bằng `siemctl rule validate [thư mục]`, dùng đúng hàm đọc này, không cần kho nào.
