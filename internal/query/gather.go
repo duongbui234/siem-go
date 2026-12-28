@@ -97,8 +97,8 @@ type Stats struct {
 	PercentOut Field // top, rare: ô của cột "percent"
 }
 
-// series trả trường làm đường của timechart hay chart; ok = false khi lệnh không chia đường.
-func (s *Stats) series() (Field, bool) {
+// SeriesField trả trường làm đường của timechart hay chart; ok = false khi lệnh không chia đường.
+func (s *Stats) SeriesField() (Field, bool) {
 	switch {
 	case s.Cmd == GatherTimechart && len(s.By) == 1:
 		return s.By[0], true
@@ -108,9 +108,9 @@ func (s *Stats) series() (Field, bool) {
 	return 0, false
 }
 
-// keys trả các trường gom thành dòng: By trừ trường làm đường.
-func (s *Stats) keys() []Field {
-	if _, ok := s.series(); ok {
+// Keys trả các trường gom thành dòng: By trừ trường làm đường.
+func (s *Stats) Keys() []Field {
+	if _, ok := s.SeriesField(); ok {
 		return s.By[:len(s.By)-1]
 	}
 	return s.By

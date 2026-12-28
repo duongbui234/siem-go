@@ -176,6 +176,9 @@ func arithmetic(op byte, left, right string) string {
 	return "" // không xảy ra: bộ phân tích chỉ tạo năm phép
 }
 
+// FormatNumber viết x đúng như mọi kết quả số của query, để kho gom hộ ra cùng chữ với đường Go.
+func FormatNumber(x float64) string { return formatNumber(x) }
+
 // formatNumber viết một kết quả số: làm tròn 15 chữ số có nghĩa và không dùng dạng mũ, nên 0.1+0.2 ra "0.3" và vẫn đọc
 // lại được thành số. Vô cùng hay không phải số thì ra thiếu.
 func formatNumber(x float64) string {

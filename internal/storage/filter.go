@@ -48,6 +48,8 @@ var columns = [query.NumFields]string{
 type translator struct {
 	params chquery.Params
 	n      int
+	// utf8 là các cột chữ mà một điều kiện exactUTF8 đọc: dòng có byte hỏng ở đó phải để Go xét.
+	utf8 []query.Field
 }
 
 // str thêm một tham số chuỗi và trả chỗ giữ của nó trong SQL. Mọi hằng của người dùng đi qua đây hay
@@ -65,6 +67,14 @@ func (t *translator) num(v float64) string {
 	t.n++
 	t.params.Float(name, v)
 	return "{" + name + ":Float64}"
+}
+
+// ints thêm một tham số mảng số nguyên.
+func (t *translator) ints(v []int64) string {
+	name := "p" + strconv.Itoa(t.n)
+	t.n++
+	t.params.Ints(name, v)
+	return "{" + name + ":Array(Int64)}"
 }
 
 // sources dịch tập nguồn được đọc thành điều kiện trên source_id, đúng hẳn; "" khi không giới hạn gì. IN và NOT IN so
@@ -266,6 +276,7 @@ func (t *translator) like(n *query.Like) (string, precision) {
 	if !ok {
 		return "", wider
 	}
+	t.utf8 = append(t.utf8, n.Field)
 	sql := "lower(" + col + ") LIKE lower(" + t.str(likeEscape.Replace(n.Pattern)) + ")"
 	return "(" + col + " != '' AND (" + sql + " OR NOT isValidUTF8(" + col + ")))", exactUTF8
 }
@@ -279,6 +290,7 @@ func (t *translator) regex(n *query.Regex, negated bool) (string, precision) {
 	if !ok || noWordBoundary(n.Folded) {
 		return "", wider
 	}
+	t.utf8 = append(t.utf8, n.Field)
 	match := "match(lower(" + col + "), " + t.str(`(?-s)(?:`+n.Folded+`)|[^\x00-\x{10FFFF}]`) + ")"
 	if negated {
 		return "(" + col + " = '' OR NOT " + match + " OR NOT isValidUTF8(" + col + "))", exactUTF8

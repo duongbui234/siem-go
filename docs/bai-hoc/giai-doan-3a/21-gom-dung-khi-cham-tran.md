@@ -1,5 +1,7 @@
 # Bài 21. Gom cho đúng khi chạm trần
 
+> **Đã đổi ở ticket 23:** mọi lệnh gom đọc giá trị ở **bản mới nhất** của mỗi sự kiện, nên bộ gom đếm một lần cho bản đến trước (mới nhất) và bản sau chỉ nới giờ đầu, giờ cuối; và phần lớn câu gom giờ chạy trong ClickHouse ([bài 23](23-test-sinh-cau.md)).
+
 ## 1. Ticket này làm gì
 
 Câu tìm có đủ 16 lệnh: thêm `dc`, `sum`, `avg`, `p95`, `values`… cho `stats`, và `top`, `rare`, `bin`, `timechart`, `chart` ([LLD 08](../../thiet-ke/08-tim-kiem.md) mục 3.7). Mã mới: `internal/query/gather.go` (đọc câu), `aggregate.go` (chia nhóm, cộng trạng thái), `pivot.go` (đổi nhóm thành bảng).

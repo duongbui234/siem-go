@@ -43,7 +43,7 @@ func TestAggregate_RefusesInexactFilter_INV08(t *testing.T) {
 		"class_uid=1 OR user.name=7 | stats count",
 	} {
 		p := compile(t, src)
-		_, ok, err := events.Aggregate(t.Context(), query.AggPlan{Filter: p.Filter, Range: window, Sources: query.AllSources(), By: p.Stats.By, MaxGroups: 10})
+		_, ok, err := events.Aggregate(t.Context(), query.AggPlan{Filter: p.Filter, Range: window, Sources: query.AllSources(), Stats: p.Stats, Zone: time.UTC, MaxGroups: 10})
 		if ok || err != nil {
 			t.Errorf("Aggregate(%q) = ok %v, %v; muốn từ chối êm để Go gom", src, ok, err)
 		}
@@ -100,5 +100,47 @@ func TestAggregate_ManyGroups_INV10(t *testing.T) {
 				t.Errorf("hai đường khác nhau (-go +clickhouse):\n%s", diff)
 			}
 		})
+	}
+}
+
+// Quá trần nhóm thì số của nhóm ĐƯỢC GIỮ vẫn phải đủ. Mỗi người dùng có sự kiện rải trên tám phần dữ liệu, để nhiều
+// luồng cùng gom một nhóm: cách chặn nhóm ngay lúc đọc (group_by_overflow_mode = "any") sẽ cho số thiếu ở đây. Câu của
+// kho gom hết rồi mới xếp và cắt.
+func TestAggregate_GroupCapKeepsWholeGroups_INV10(t *testing.T) {
+	t.Parallel()
+	const users, parts, perPart = 5_000, 8, 20_000
+	db, events := kho(t, nil)
+	at := base.Add(time.Second).Format("2006-01-02 15:04:05")
+	for part := range parts {
+		// Câu của test, mọi mảnh do test đặt: không có giá trị người dùng nào để tiêm.
+		testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, time, received_at, expires_at, user_name, src_port, source_id)"+
+			" SELECT reinterpretAsFixedString(toUInt128(number + 1)), toDateTime64('"+at+"', 3, 'UTC'), now64(3), now() + INTERVAL 3 DAY,"+
+			" leftPad(toString(number % "+strconv.Itoa(users)+"), 4, '0'), 1 + number % 7, 'bastion'"+
+			" FROM numbers("+strconv.Itoa(part*perPart)+", "+strconv.Itoa(perPart)+")")
+	}
+	each := strconv.Itoa(parts * perPart / users)
+	l := query.DefaultLimits()
+	l.Groups = 100
+	plan := compile(t, "* | stats count, dc(src_endpoint.port) by user.name")
+	got, err := query.Run(t.Context(), query.Store{Scanner: events, Aggregator: events}, plan, window, query.AllSources(), l)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got.Path != query.PathClickHouse || !got.Partial || len(got.Rows) != l.Groups {
+		t.Fatalf("đường %s, Partial=%v, %d nhóm; muốn clickhouse, true, %d", got.Path, got.Partial, len(got.Rows), l.Groups)
+	}
+	for _, row := range got.Rows {
+		// Khoá nhỏ nhất là 0000 tới 0099; mỗi người đủ số sự kiện và đủ 7 cổng.
+		if row[0] > "0099" || row[1] != each || row[2] != "7" {
+			t.Errorf("nhóm %v, muốn người 0000..0099 với %s sự kiện và 7 cổng", row, each)
+		}
+	}
+	viaGo, err := query.Run(t.Context(), query.Store{Scanner: events}, plan, window, query.AllSources(), l)
+	if err != nil {
+		t.Fatalf("Run bằng Go: %v", err)
+	}
+	viaGo.Path = got.Path
+	if diff := cmp.Diff(viaGo, got); diff != "" {
+		t.Errorf("hai đường khác nhau (-go +clickhouse):\n%s", diff)
 	}
 }

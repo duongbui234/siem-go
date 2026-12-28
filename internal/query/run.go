@@ -89,27 +89,57 @@ type ScanPlan struct {
 	Fields  []Field // trường Run sẽ đọc, xếp theo số, không trùng; Time luôn phải có
 	// Extra là tên các trường động của câu, để Run tách từ FieldUnmapped. Kho không cần đọc nó.
 	Extra []string
-	// NewestFirst: cho câu danh sách và câu có lệnh phụ thuộc thứ tự. Dòng mới hơn đến trước, cùng giờ thì event_id lớn
-	// trước. Kho được đưa cả bản trùng của một sự kiện; Run bỏ. false: cho phép gom, kho đưa MỌI dòng.
-	NewestFirst bool
-	// Order: xếp theo các khoá này trước, đúng như "sort" của Run, rồi mới theo thứ tự NewestFirst. Chỉ đặt khi kho cài
+	// Order: xếp theo các khoá này trước, đúng như "sort" của Run, rồi mới theo thứ tự mặc định. Chỉ đặt khi kho cài
 	// Sorter và nhận các khoá.
+	//
+	// Thứ tự mặc định, kho luôn phải giữ: dòng mới hơn đến trước, cùng giờ thì event_id lớn trước. Kho được đưa cả bản
+	// trùng của một sự kiện; Run tính mỗi sự kiện một lần, theo bản gặp đầu tiên.
 	Order []SortKey
-	// Max: kho đưa nhiều nhất Max dòng. NewestFirst thì được cắt cả khi lọc gần đúng: đưa đúng Max dòng nghĩa là có thể
-	// còn, và Run hỏi lại với Max lớn hơn. Còn lại chỉ được cắt khi lọc ĐÚNG HẲN Filter, vì cắt trước khi Go lọc là trả
-	// thiếu.
+	// Max: kho đưa nhiều nhất Max dòng, cả khi lọc gần đúng: đưa đúng Max dòng nghĩa là có thể còn, và người gọi hỏi
+	// lại với Max lớn hơn (câu danh sách) hay báo lỗi (câu gom). 0 là không trần.
 	Max int
 }
 
 // AggPlan là phép gom Run giao cho kho.
 type AggPlan struct {
-	Filter    Expr
-	Range     TimeRange
-	Sources   Sources // tập nguồn được đọc; kho phải lọc đúng hẳn theo nó
-	By        []Field
+	Filter  Expr
+	Range   TimeRange
+	Sources Sources // tập nguồn được đọc; kho phải lọc đúng hẳn theo nó
+	// Stats là lệnh gom. Bins là các lệnh bin đứng trước nó, theo thứ tự; trước stats không còn lệnh nào đổi dòng.
+	Stats *Stats
+	Bins  []*Bin
+	// Span là độ rộng ô của timechart, 0 với lệnh khác. Zone là múi giờ cắt ô từ một ngày, không bao giờ nil; kho đọc
+	// nó qua Edges.
+	Span      time.Duration
+	Zone      *time.Location
 	MaxGroups int // kho trả tối đa MaxGroups+1 nhóm; thêm một để Run biết là còn nữa
-	// Largest: xếp nhóm nhiều sự kiện trước khi cắt; false là xếp theo giá trị các trường By, nhỏ trước.
+	// Largest: xếp nhóm nhiều sự kiện trước khi cắt; false là xếp theo ô thời gian rồi giá trị khoá, nhỏ trước.
 	Largest bool
+	// MaxBytes là số byte khoá và giá trị tối đa của các nhóm trả về; quá thì kho trả *LimitError.
+	MaxBytes int
+}
+
+// Edges trả đầu các ô rộng span (từ một ngày) phủ Range, cắt đúng như đường Go. Kho xếp sự kiện vào các mốc này thay vì
+// tự cắt ngày: ClickHouse mang dữ liệu múi giờ riêng, có thể không phải bản mà Go đọc, và hai bản đổi giờ khác nhau là
+// hai bảng khác nhau. ok = false khi quá trần số ô.
+func (p AggPlan) Edges(span time.Duration) (edges []time.Time, ok bool) {
+	edges, _, err := timeBuckets(span, p.Range, p.Zone)
+	return edges, err == nil
+}
+
+// StoreGroup là một nhóm kho đã gom xong. Mỗi sự kiện được tính đúng một lần, theo giá trị của bản mới nhất khớp bộ lọc.
+type StoreGroup struct {
+	Bucket time.Time // đầu ô của timechart
+	By     []string  // giá trị các trường Stats.Keys(), dạng của Row.Values
+	// Series là giá trị đường của timechart, chart. Other: nhóm này gộp mọi đường ngoài Stats.Limit đường nhiều sự kiện
+	// nhất, và Series bỏ trống.
+	Series   string
+	Other    bool
+	Evidence Evidence // First, Last tính trên mọi bản của các sự kiện
+	// Values là kết quả từng phép theo thứ tự Stats.Aggs, đã viết thành chữ như đường Go viết; nil là thiếu. Ô của phép
+	// count để nil: số đó là Evidence.Events.
+	Values [][]string
+	Total  uint64 // top, rare: số sự kiện có trường chính trong nhóm "by"
 }
 
 // Scanner đọc sự kiện. Được trả THỪA dòng (Run lọc lại), không được trả THIẾU: đọc không xong vì bất
@@ -125,11 +155,10 @@ type Sorter interface {
 	CanSort(keys []SortKey) bool
 }
 
-// Aggregator gom ngay trong kho. ok = false khi không lọc được ĐÚNG HẲN Filter; khi đó Run tự gom.
-// Rows[i] là giá trị các trường By theo thứ tự (dạng như Row.Values), Evidence[i] là bằng chứng của
-// nhóm đó, Evidence[i].Events là số đếm.
+// Aggregator gom ngay trong kho. ok = false khi kho không tính được đúng như Go (điều kiện không dịch đúng hẳn, phép hay
+// trường chưa đẩy được); khi đó Run tự gom. Kho trả đúng hoặc không trả: một con số lệch Go là lỗi (INV-08).
 type Aggregator interface {
-	Aggregate(ctx context.Context, p AggPlan) (t Table, ok bool, err error)
+	Aggregate(ctx context.Context, p AggPlan) (groups []StoreGroup, ok bool, err error)
 }
 
 // Store là thứ query cần ở kho. Aggregator được để nil: khi đó mọi phép gom chạy bằng Go.
@@ -312,27 +341,25 @@ func stats(ctx context.Context, s Store, p *Plan, e *env, r TimeRange, src Sourc
 			return Table{}, err
 		}
 	}
-	// Kho mới gom được phép đếm trên cột của nó: một lệnh đứng trước stats hay một cột do câu tạo sau "by" thì phải gom
-	// ở Go.
-	pushable := len(p.Pre) == 0 && gather.PlainCount() && !slices.ContainsFunc(gather.By, func(f Field) bool { return f >= FieldExtra })
-	if s.Aggregator != nil && pushable {
-		t, ok, err := s.Aggregator.Aggregate(ctx, AggPlan{Filter: p.Filter, Range: r, Sources: src, By: gather.By, MaxGroups: l.Groups, Largest: l.LargestGroups})
+	if bins, ok := gatherBins(p.Pre); ok && s.Aggregator != nil {
+		zone := e.zone
+		if zone == nil {
+			zone = time.UTC
+		}
+		groups, ok, err := s.Aggregator.Aggregate(ctx, AggPlan{
+			Filter: p.Filter, Range: r, Sources: src, Stats: gather, Bins: bins, Span: span, Zone: zone,
+			MaxGroups: l.Groups, Largest: l.LargestGroups, MaxBytes: gatherFactor * l.ListBytes,
+		})
 		if err != nil {
 			return Table{}, err
 		}
 		if ok {
-			if len(t.Rows) != len(t.Evidence) || slices.ContainsFunc(t.Rows, func(by []string) bool { return len(by) != len(gather.By) }) {
-				return Table{}, errors.New("query: the aggregator returned a malformed table")
+			g, err := fromStore(gather, groups, src)
+			if err != nil {
+				return Table{}, err
 			}
-			groups := make([]*group, len(t.Rows))
-			for i := range t.Rows {
-				// Kho đã lọc theo src; nguồn lạ trong bằng chứng nghĩa là nó lọc sai, và bảng đó không được trả.
-				if slices.ContainsFunc(t.Evidence[i].Sources, func(id string) bool { return !src.Allows(id) }) {
-					return Table{}, errors.New("query: the aggregator returned a source outside the allowed set")
-				}
-				groups[i] = &group{by: t.Rows[i], evidence: t.Evidence[i], cells: make([]cell, 1)}
-			}
-			return finish(p, e, &gathered{groups: groups}, l, PathClickHouse)
+			g.buckets = buckets
+			return finish(p, e, g, l, PathClickHouse)
 		}
 	}
 	g, err := aggregate(ctx, s.Scanner, p, e, r, src, l, buckets, span)
@@ -340,6 +367,61 @@ func stats(ctx context.Context, s Store, p *Plan, e *env, r TimeRange, src Sourc
 		return Table{}, err
 	}
 	return finish(p, e, g, l, PathGo)
+}
+
+// gatherBins trả các lệnh bin đứng trước stats; ok = false khi có lệnh khác đổi dòng, và khi đó chỉ Go gom được. table,
+// fields, rename chỉ đổi cột của bảng nên không tính.
+func gatherBins(stages []Stage) (bins []*Bin, ok bool) {
+	for _, s := range stages {
+		switch s := s.(type) {
+		case *Bin:
+			bins = append(bins, s)
+		case *Project, *Rename:
+		default:
+			return nil, false
+		}
+	}
+	return bins, true
+}
+
+// fromStore đổi các nhóm kho trả thành nhóm của bộ gom, kiểm rằng chúng đúng hình: sai số khoá hay số phép, hoặc có
+// nguồn ngoài phạm vi, là kho sai và bảng đó không được trả.
+func fromStore(s *Stats, in []StoreGroup, src Sources) (*gathered, error) {
+	out := &gathered{groups: make([]*group, len(in))}
+	if s.Cmd == GatherTop || s.Cmd == GatherRare {
+		out.totals = make(map[string]uint64)
+	}
+	_, hasSeries := s.SeriesField()
+	for i, x := range in {
+		if len(x.By) != len(s.Keys()) || len(x.Values) != len(s.Aggs) {
+			return nil, errors.New("query: the aggregator returned a malformed group")
+		}
+		// Kho đã lọc theo src; nguồn lạ trong bằng chứng nghĩa là nó lọc sai.
+		if slices.ContainsFunc(x.Evidence.Sources, func(id string) bool { return !src.Allows(id) }) {
+			return nil, errors.New("query: the aggregator returned a source outside the allowed set")
+		}
+		g := &group{by: x.By, evidence: x.Evidence, other: x.Other, cells: make([]cell, len(s.Aggs))}
+		if s.Cmd == GatherTimechart {
+			g.bucket = x.Bucket.UnixNano()
+		}
+		if hasSeries && !x.Other {
+			g.series = []string{x.Series}
+		}
+		for j, a := range s.Aggs {
+			if a.Fn != AggCount {
+				g.cells[j] = cell{done: true, ready: x.Values[j]}
+			}
+		}
+		if out.totals != nil {
+			var by string
+			if len(s.By) == 2 {
+				by = x.By[0]
+			}
+			out.totals[by] = x.Total
+		}
+		out.groups[i] = g
+	}
+	return out, nil
 }
 
 // sortLimit là lý do của LimitError khi lệnh trước stats đã bỏ bớt dòng: đếm trên phần còn lại là đếm sai.
@@ -359,6 +441,9 @@ func defaultColumns() []column {
 
 // timeLayout là giờ có đúng mili giây, bằng độ chính xác của cột time trong kho.
 const timeLayout = "2006-01-02T15:04:05.000Z07:00"
+
+// FormatTime viết t đúng như cột giờ của một bảng kết quả.
+func FormatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 // ctxCheckEvery là số dòng giữa hai lần hỏi ctx trong vòng lọc.
 const ctxCheckEvery = 64 // một dòng 64 KiB qua một regex lớn có thể mất hàng chục ms
@@ -405,7 +490,8 @@ type listRead struct {
 
 // planRead chọn cách đọc. Lệnh chỉ cần phần đầu (không lệnh nào, head, sort mà kho xếp được) thì đọc từng đợt; tail, hay
 // sort kho không xếp được, phải thấy cả khoảng. dedup đứng trước sort thì không đẩy sort: "dòng đầu" của dedup là theo
-// thứ tự mặc định.
+// thứ tự mặc định. Còn một sort nữa phía sau cũng không đẩy: sort đó phân thắng bằng thứ tự dòng đến, mà kho xếp hộ thì
+// thứ tự đến không còn là thứ tự mặc định.
 func planRead(p *Plan, s Scanner, listRows int) listRead {
 	deduped := false
 	for i, stage := range p.Pre {
@@ -418,7 +504,8 @@ func planRead(p *Plan, s Scanner, listRows int) listRead {
 			deduped = true
 		case *Sort:
 			sorter, ok := s.(Sorter)
-			if deduped || !ok || !sorter.CanSort(stage.Keys) {
+			again := slices.ContainsFunc(p.Pre[i+1:], func(x Stage) bool { _, sorts := x.(*Sort); return sorts })
+			if deduped || again || !ok || !sorter.CanSort(stage.Keys) {
 				return listRead{perEvent: !deduped}
 			}
 			return listRead{need: min(stage.N, headAfter(p.Pre[i+1:], stage.N)), order: stage.Keys, perEvent: true}
@@ -451,7 +538,7 @@ func list(ctx context.Context, s Scanner, p *Plan, e *env, r TimeRange, src Sour
 		}
 	}
 	how := planRead(p, s, l.ListRows)
-	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, NewestFirst: true, Order: how.order}
+	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, Order: how.order}
 	all := l.ScanRows + 1 // thêm một để biết còn nữa
 	k := all
 	if how.need > 0 {

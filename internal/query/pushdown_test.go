@@ -22,11 +22,8 @@ func (s *sortingStore) CanSort(keys []query.SortKey) bool {
 
 // Scan cài query.Scanner. Plan có Order thì giữ nguyên thứ tự của rows thay vì xếp mới trước.
 func (s *sortingStore) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.Row, error] {
-	q := p
-	q.NewestFirst = p.NewestFirst && p.Order == nil
-	seq := s.memStore.Scan(ctx, q)
-	s.got = p
-	return seq
+	s.keepOrder = p.Order != nil
+	return s.memStore.Scan(ctx, p)
 }
 
 // numbered là n sự kiện, sự kiện i ở giây i và mang cổng i.
@@ -107,6 +104,9 @@ func TestRun_SortPushdown_INV08(t *testing.T) {
 		{"* | dedup source_id | sort time", false, l.ScanRows + 1},
 		{"* | tail 5 | sort time", false, l.ScanRows + 1},
 		{"* | sort raw_data", false, l.ScanRows + 1},
+		// Sort sau phân thắng bằng thứ tự mặc định; kho xếp hộ sort đầu thì mất thứ tự đó.
+		{"* | sort -src_endpoint.port | sort user.name", false, l.ScanRows + 1},
+		{"* | sort -src_endpoint.port | head 5 | eval a=1 | sort user.name", false, l.ScanRows + 1},
 	} {
 		t.Run(tc.src, func(t *testing.T) {
 			t.Parallel()

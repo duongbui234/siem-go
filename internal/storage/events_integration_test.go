@@ -197,7 +197,7 @@ func TestScan_RowValues(t *testing.T) {
 	}
 	fields := []query.Field{query.FieldClassUID, query.FieldStatusID, query.FieldSrcPort, query.FieldSrcIP, query.FieldUserName, query.FieldRawData, query.FieldEventID}
 	var got []query.Row
-	for r, err := range events.Scan(t.Context(), query.ScanPlan{Filter: p.Filter, Range: window, Sources: query.AllSources(), Fields: fields, NewestFirst: true}) {
+	for r, err := range events.Scan(t.Context(), query.ScanPlan{Filter: p.Filter, Range: window, Sources: query.AllSources(), Fields: fields}) {
 		if err != nil {
 			t.Fatalf("Scan: %v", err)
 		}

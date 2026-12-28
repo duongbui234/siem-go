@@ -152,18 +152,18 @@ func TestColumns_EveryField(t *testing.T) {
 	}
 }
 
-// Câu có thứ tự luôn LIMIT và không bỏ trùng trong kho: Run hỏi lại khi thiếu. Câu gom đọc mọi dòng, chỉ LIMIT khi lọc
-// đúng hẳn (INV-08).
+// Câu quét luôn xếp mới trước và LIMIT theo Max, cả khi lọc gần đúng: người gọi hỏi lại hay báo lỗi khi thiếu. Kho
+// không bỏ trùng (INV-08).
 func TestScanSQL_OrderAndLimit_INV08(t *testing.T) {
 	t.Parallel()
 	from := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
-	plan := func(src string, newest bool, order ...query.SortKey) query.ScanPlan {
+	plan := func(src string, order ...query.SortKey) query.ScanPlan {
 		return query.ScanPlan{
 			Filter: mustCompile(t, src).Filter, Range: query.TimeRange{From: from, To: from.Add(time.Hour)}, Sources: query.AllSources(),
-			Fields: []query.Field{query.FieldSrcPort, query.FieldSrcIP, query.FieldUserName, query.FieldEventID}, NewestFirst: newest, Order: order, Max: 101,
+			Fields: []query.Field{query.FieldSrcPort, query.FieldSrcIP, query.FieldUserName, query.FieldEventID}, Order: order, Max: 101,
 		}
 	}
-	sql, _ := scanSQL(plan("status_id=2", true))
+	sql, _ := scanSQL(plan("status_id=2"))
 	want := "SELECT time, toUInt64(src_port), src_ip, user_name, lower(hex(event_id)) FROM events" +
 		" WHERE time >= {from:DateTime64(3, 'UTC')} AND toStartOfHour(time) >= toStartOfHour({from:DateTime64(3, 'UTC')})" +
 		" AND time < {to:DateTime64(3, 'UTC')} AND toStartOfHour(time) <= toStartOfHour({to:DateTime64(3, 'UTC')})" +
@@ -172,17 +172,9 @@ func TestScanSQL_OrderAndLimit_INV08(t *testing.T) {
 	if diff := cmp.Diff(want, sql); diff != "" {
 		t.Errorf("SQL (-muốn +được):\n%s", diff)
 	}
-	sql, _ = scanSQL(plan("user.name=7", true, query.SortKey{Field: query.FieldSrcPort, Desc: true}))
+	sql, _ = scanSQL(plan("user.name=7", query.SortKey{Field: query.FieldSrcPort, Desc: true}))
 	if !strings.HasSuffix(sql, " ORDER BY src_port = 0, src_port DESC, time DESC, event_id DESC LIMIT {max:UInt64} SETTINGS max_result_rows = 0") {
 		t.Errorf("danh sách xếp theo cổng, lọc gần đúng: %s", sql)
-	}
-	sql, _ = scanSQL(plan("user.name=7", false))
-	if strings.Contains(sql, "LIMIT") || strings.Contains(sql, "ORDER BY") {
-		t.Errorf("câu gom với lọc gần đúng: đọc mọi dòng, mọi bản: %s", sql)
-	}
-	sql, _ = scanSQL(plan("status_id=2", false))
-	if !strings.HasSuffix(sql, " LIMIT {max:UInt64} SETTINGS max_result_rows = 0") {
-		t.Errorf("câu gom với lọc đúng hẳn: %s", sql)
 	}
 }
 
@@ -202,11 +194,13 @@ func TestSourcesCondition(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			scan, _ := scanSQL(query.ScanPlan{Sources: tc.sources, Fields: []query.Field{query.FieldSourceID}})
-			agg, _, ok := aggregateSQL(query.AggPlan{Sources: tc.sources, MaxGroups: 10})
+			plan := aggPlan(t, "* | stats count")
+			plan.Sources = tc.sources
+			agg, ok := newAggQuery(plan)
 			if !ok {
 				t.Fatal("câu gom không lọc bị từ chối")
 			}
-			for _, sql := range []string{scan, agg} {
+			for _, sql := range []string{scan, agg.sql} {
 				if got := strings.Contains(sql, "source_id NOT IN ") || strings.Contains(sql, "source_id IN "); got != (tc.want != "") {
 					t.Errorf("điều kiện nguồn trong SQL = %v: %s", got, sql)
 				}
@@ -216,6 +210,23 @@ func TestSourcesCondition(t *testing.T) {
 			}
 		})
 	}
+}
+
+// aggPlan dựng kế hoạch gom của câu src trên một giờ, mọi nguồn, trần 10 nhóm.
+func aggPlan(t *testing.T, src string) query.AggPlan {
+	t.Helper()
+	p := mustCompile(t, src)
+	from := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	out := query.AggPlan{
+		Filter: p.Filter, Range: query.TimeRange{From: from, To: from.Add(time.Hour)}, Sources: query.AllSources(),
+		Stats: p.Stats, Zone: time.UTC, Span: p.Stats.Span, MaxGroups: 10,
+	}
+	for _, stage := range p.Pre {
+		if bin, ok := stage.(*query.Bin); ok {
+			out.Bins = append(out.Bins, bin)
+		}
+	}
+	return out
 }
 
 // Thứ tự trước LIMIT quyết định nhóm nào được giữ khi quá trần: theo khoá cho câu tìm, theo số đếm cho luật.
@@ -230,9 +241,48 @@ func TestAggregateSQL_Order(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			sql, _, ok := aggregateSQL(query.AggPlan{Sources: query.AllSources(), By: []query.Field{query.FieldUserName, query.FieldSrcIP}, MaxGroups: 10, Largest: tc.largest})
-			if !ok || !strings.Contains(sql, tc.order) {
-				t.Errorf("SQL thiếu %q: %s", tc.order, sql)
+			plan := aggPlan(t, "* | stats count by user.name, src_endpoint.ip")
+			plan.Largest = tc.largest
+			q, ok := newAggQuery(plan)
+			if !ok || !strings.Contains(q.sql, tc.order) {
+				t.Errorf("SQL thiếu %q: %+v", tc.order, q)
+			}
+		})
+	}
+}
+
+// Câu gom nào đẩy được xuống kho và câu nào để Go. Đây là danh sách đóng đinh: thêm một phép vào kho mà quên ca so hai
+// đường, hay vô tình thôi đẩy một phép, đều lộ ở đây.
+func TestAggregateSQL_Pushed_INV08(t *testing.T) {
+	t.Parallel()
+	for src, pushed := range map[string]bool{
+		"* | stats count": true,
+		"* | stats count(user.name), dc(src_endpoint.ip) by class_uid":                true,
+		"* | stats count(eval(status_id=2 AND NOT user.name=\"root\"))":               true,
+		"* | stats sum(original_size), avg(dst_endpoint.port), p95(original_size)":    true,
+		"* | stats min(time), max(src_endpoint.ip), first(user.name), last(event_id)": true,
+		"* | top 3 user.name by device.hostname":                                      true,
+		"* | rare src_endpoint.port":                                                  true,
+		"* | timechart span=1d count by user.name":                                    true,
+		"* | chart p50(original_size) over user.name by class_uid":                    true,
+		"* | bin span=100 original_size | stats count by original_size":               true,
+		"* | bin span=5m time | stats count by time":                                  true,
+		"user.name=ad* | stats count":                                                 true,
+
+		"* | stats values(user.name)":                                   false,
+		"* | stats sum(user.name)":                                      false,
+		"* | stats max(type_uid)":                                       false,
+		"* | stats count(eval(len(user.name)>3))":                       false,
+		"* | stats count(eval(user.name=\"7\"))":                        false,
+		"* | stats count by unmapped.a":                                 false,
+		"* | bin span=0.5 original_size | stats count by original_size": false,
+		"* | bin span=10 original_size | bin span=100 original_size | stats count by original_size": false,
+		"user.name=7 | stats count": false,
+	} {
+		t.Run(src, func(t *testing.T) {
+			t.Parallel()
+			if _, ok := newAggQuery(aggPlan(t, src)); ok != pushed {
+				t.Errorf("đẩy xuống kho = %v, muốn %v", ok, pushed)
 			}
 		})
 	}

@@ -30,8 +30,8 @@ var spanLadder = []time.Duration{
 	3 * time.Hour, 6 * time.Hour, 12 * time.Hour, 24 * time.Hour, 7 * 24 * time.Hour,
 }
 
-// bucketStart trả đầu ô rộng span chứa t. Dưới một ngày cắt theo mốc Unix; từ một ngày cắt theo nửa đêm của zone (nil là
-// UTC), ô bảy ngày bắt đầu thứ Hai, nên ngày đổi giờ dài 23 hay 25 giờ (ADR-0048).
+// bucketStart trả đầu ô rộng span chứa t. Dưới một ngày cắt theo mốc Unix; từ một ngày cắt theo lịch của zone (nil là
+// UTC): ô bắt đầu ở giây đầu tiên của ngày, ô bảy ngày bắt đầu thứ Hai, nên ngày đổi giờ dài 23 hay 25 giờ (ADR-0048).
 func bucketStart(t time.Time, span time.Duration, zone *time.Location) time.Time {
 	if span < 24*time.Hour {
 		ns, step := t.UnixNano(), int64(span)
@@ -48,7 +48,27 @@ func bucketStart(t time.Time, span time.Duration, zone *time.Location) time.Time
 	if span == 7*24*time.Hour {
 		day -= (int(time.Date(y, month, day, 12, 0, 0, 0, zone).Weekday()) + 6) % 7
 	}
-	return time.Date(y, month, day, 0, 0, 0, 0, zone)
+	return dayStart(y, month, day, zone)
+}
+
+// dayStart trả giây đầu tiên của ngày y-month-day ở zone; day ngoài tháng được chuẩn hoá như time.Date. Thường đó là
+// 00:00. Ngày đổi giờ lúc nửa đêm thì khác, và time.Date không hứa chọn gì: 00:00 không tồn tại thì ngày bắt đầu ở lúc
+// đồng hồ nhảy; 00:00 có hai lần thì là lần đầu. Chọn sai là một ô nhận cả sự kiện của ngày trước.
+func dayStart(y int, month time.Month, day int, zone *time.Location) time.Time {
+	wall := time.Date(y, month, day, 0, 0, 0, 0, time.UTC) // 00:00 như ghi trên đồng hồ
+	t := time.Date(y, month, day, 0, 0, 0, 0, zone)
+	start, end := t.ZoneBounds()
+	if ty, tm, td := t.Date(); time.Date(ty, tm, td, 0, 0, 0, 0, time.UTC).Before(wall) {
+		return end // time.Date lùi về hôm trước: 00:00 rơi vào khoảng đồng hồ nhảy qua
+	}
+	if start.IsZero() {
+		return t
+	}
+	_, offset := start.Add(-time.Second).Zone()
+	if earlier := wall.Add(-time.Duration(offset) * time.Second).In(zone); earlier.Before(start) {
+		return earlier // 00:00 đã tới một lần trước khi đồng hồ lùi
+	}
+	return t
 }
 
 // nextBucket trả đầu ô kế sau đầu ô t. Theo lịch của zone khi ô từ một ngày.
@@ -60,11 +80,12 @@ func nextBucket(t time.Time, span time.Duration, zone *time.Location) time.Time 
 		zone = time.UTC
 	}
 	y, month, day := t.In(zone).Date()
-	next := time.Date(y, month, day+int(span/(24*time.Hour)), 0, 0, 0, 0, zone)
-	if !next.After(t) { // vùng mà nửa đêm không tồn tại đẩy lùi giờ: đừng đứng yên
-		return t.Add(span)
+	// Có nơi từng bỏ nguyên một ngày: ngày đó và ngày sau bắt đầu cùng một giây, nên đi tới khi vượt t.
+	for days := int(span / (24 * time.Hour)); ; days++ {
+		if next := dayStart(y, month, day+days, zone); next.After(t) {
+			return next
+		}
 	}
-	return next
 }
 
 // timeBuckets trả các ô của timechart trên khoảng r, cùng span đã dùng: span = 0 thì lấy bậc nhỏ nhất cho không quá
@@ -213,13 +234,13 @@ func (b *pivotBuilder) flat(g *gathered) []tableRow {
 		return out
 	}
 	// Không có by thì luôn ra một dòng, kể cả khi không đếm được gì.
-	if len(s.keys()) == 0 && len(groups) == 0 {
+	if len(s.Keys()) == 0 && len(groups) == 0 {
 		groups = []*group{{cells: make([]cell, len(s.Aggs))}}
 	}
 	out := make([]tableRow, len(groups))
 	for i, x := range groups {
 		row := b.newRow(x.evidence)
-		for j, f := range s.keys() {
+		for j, f := range s.Keys() {
 			row.put(f, x.by[j])
 		}
 		for j, a := range s.Aggs {
@@ -243,7 +264,7 @@ func (b *pivotBuilder) flat(g *gathered) []tableRow {
 // order xếp các dòng của bảng không pivot theo thứ tự mặc định của lệnh. top, rare còn cắt N dòng mỗi nhóm "by".
 func (b *pivotBuilder) order(rows []tableRow) []tableRow {
 	s := b.s
-	keys := s.keys()
+	keys := s.Keys()
 	byKeys := func(x, y tableRow, from, to int) int {
 		for _, f := range keys[from:to] {
 			if c := compareValues(f, x.row.text(f), y.row.text(f)); c != 0 {
@@ -320,12 +341,13 @@ func seriesColumns(taken []string, values []string) []string {
 }
 
 // pivot dựng bảng của timechart hay chart có đường: mỗi ô thời gian (hay giá trị của over) một dòng, mỗi đường một cột.
-// Giữ Limit đường nhiều sự kiện nhất, còn lại gộp vào "khác", tính cùng phép trên đúng những sự kiện của chúng.
+// Giữ Limit đường nhiều sự kiện nhất, còn lại gộp vào "khác", tính cùng phép trên đúng những sự kiện của chúng. Kho gom
+// hộ thì nó đã gộp "khác" sẵn.
 func (b *pivotBuilder) pivot(g *gathered, seriesField Field) ([]tableRow, []string) {
 	s, a := b.s, b.s.Aggs[0]
 	// Mỗi nhóm gồm những sự kiện có đúng một bộ phần tử, nên các nhóm không chung sự kiện nào.
 	total := make(map[string]uint64)
-	for _, x := range g.groups {
+	for _, x := range g.groups { // nhóm "khác" kho đã gộp không mang đường nào
 		for _, v := range x.series {
 			total[v] += x.evidence.Events
 		}
@@ -337,10 +359,8 @@ func (b *pivotBuilder) pivot(g *gathered, seriesField Field) ([]tableRow, []stri
 	slices.SortFunc(values, func(x, y string) int {
 		return cmp.Or(cmp.Compare(total[y], total[x]), compareValues(seriesField, x, y))
 	})
-	others := len(values) > s.Limit
-	if others {
-		values = values[:s.Limit]
-	}
+	others := len(values) > s.Limit || slices.ContainsFunc(g.groups, func(x *group) bool { return x.other })
+	values = values[:min(len(values), s.Limit)]
 	column := make(map[string]int, len(values))
 	labels := make([]string, len(values))
 	for i, v := range values {
@@ -379,7 +399,7 @@ func (b *pivotBuilder) pivot(g *gathered, seriesField Field) ([]tableRow, []stri
 		if l == nil {
 			l = newLine(x.bucket, over)
 		}
-		other := false
+		other := x.other
 		for _, v := range x.series {
 			if i, ok := column[v]; ok {
 				l.cells[i].add(s.Aggs, x)
@@ -443,7 +463,7 @@ func finish(p *Plan, e *env, g *gathered, l Limits, path string) (Table, error) 
 		})
 		g.groups, g.cut = g.groups[:l.Groups], true
 	}
-	series, hasSeries := s.series()
+	series, hasSeries := s.SeriesField()
 	// Xếp hạng và pivot trên tập nhóm bị cắt cho số sai, không chỉ thiếu.
 	if g.cut && (s.Cmd != GatherStats || ranking(p.Post)) {
 		return Table{}, &LimitError{Limit: LimitGroups}

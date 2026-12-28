@@ -23,16 +23,17 @@ const (
 
 // group là một nhóm đang gom: khoá, bằng chứng và trạng thái của từng phép.
 type group struct {
-	by     []string // giá trị các khoá dòng, theo Stats.keys()
+	by     []string // giá trị các khoá dòng, theo Stats.Keys()
 	series []string // các phần tử của đường, đã xếp và không trùng; chỉ khi chia đường
 	bucket int64    // đầu ô thời gian (UnixNano); chỉ timechart
+	other  bool     // nhóm kho đã gộp mọi đường ngoài những đường đầu
 
 	evidence Evidence
 	cells    []cell // một ô mỗi phép của Stats.Aggs
 	size     int    // byte khoá và trạng thái, trả lại khi nhóm bị loại
 }
 
-// see mở rộng giờ đầu, giờ cuối của nhóm để chứa dòng này. Gọi cho MỌI dòng, kể cả bản trùng: hai
+// see mở rộng giờ đầu, giờ cuối của nhóm để chứa dòng này. Gọi cho MỌI bản của sự kiện trong nhóm: hai
 // bản của một sự kiện có thể mang giờ khác nhau (dòng không có giờ lấy giờ nhận, mà lô gửi lại được
 // nhận lúc khác), và kho lấy min, max trên mọi bản.
 func (g *group) see(t time.Time) {
@@ -62,12 +63,12 @@ func (s *Stats) compareGroups(a, b *group) int {
 	if c := cmp.Compare(a.bucket, b.bucket); c != 0 {
 		return c
 	}
-	for i, f := range s.keys() {
+	for i, f := range s.Keys() {
 		if c := compareValues(f, a.by[i], b.by[i]); c != 0 {
 			return c
 		}
 	}
-	if f, ok := s.series(); ok {
+	if f, ok := s.SeriesField(); ok {
 		return slices.CompareFunc(a.series, b.series, func(x, y string) int { return compareValues(f, x, y) })
 	}
 	return 0
@@ -116,25 +117,20 @@ type groupKey struct {
 	series string // các phần tử của đường, mỗi phần tử có độ dài đứng trước
 }
 
-// member là một sự kiện đã tính vào một nhóm, để bản trùng không tính lần nữa.
-type member struct {
-	group *group
-	id    string
-}
-
 // collector chia các dòng vào nhóm. Dùng cho một lần chạy, một goroutine.
 type collector struct {
-	s       *Stats
-	e       *env
-	max     int  // trần số nhóm
-	all     bool // giữ mọi nhóm, cắt sau (luật, ADR-0036)
-	index   map[groupKey]*group
-	heap    largestFirst
-	seen    map[member]struct{}
+	s     *Stats
+	e     *env
+	max   int  // trần số nhóm
+	all   bool // giữ mọi nhóm, cắt sau (luật, ADR-0036)
+	index map[groupKey]*group
+	heap  largestFirst
+	// seen là mọi sự kiện đã gặp, kèm các nhóm nhận nó, để bản sau chỉ mở rộng giờ đầu, giờ cuối.
+	seen    map[string][]*group
+	id      string // event_id của dòng đang chia
 	cut     bool
 	held    int // byte đang giữ
 	budget  int
-	total   map[member]struct{} // top, rare: sự kiện đã tính vào tổng của một nhóm "by"
 	totals  map[string]uint64
 	zone    *time.Location
 	span    time.Duration
@@ -147,24 +143,34 @@ type collector struct {
 func newCollector(s *Stats, e *env, l Limits) *collector {
 	c := &collector{
 		s: s, e: e, max: l.Groups, all: l.LargestGroups, budget: gatherFactor * l.ListBytes,
-		index: make(map[groupKey]*group), seen: make(map[member]struct{}), keys: s.keys(),
+		index: make(map[groupKey]*group), seen: make(map[string][]*group), keys: s.Keys(),
 		heap: largestFirst{s: s},
 	}
 	if s.Cmd == GatherTop || s.Cmd == GatherRare {
-		c.total, c.totals = make(map[member]struct{}), make(map[string]uint64)
+		c.totals = make(map[string]uint64)
 	}
 	return c
 }
 
-// add chia một dòng vào các nhóm của nó. Trường danh sách làm khoá dòng thì sự kiện được tính vào từng phần tử
-// (ADR-0033). Lỗi là *LimitError khi trạng thái quá budget byte.
+// add chia một dòng vào các nhóm của nó. Mỗi sự kiện được tính một lần, theo bản đến đầu tiên, tức bản mới nhất khớp bộ
+// lọc; bản sau của nó chỉ mở rộng giờ đầu, giờ cuối. Trường danh sách làm khoá dòng thì sự kiện được tính vào từng phần
+// tử (ADR-0033). Lỗi là *LimitError khi trạng thái quá budget byte.
 func (c *collector) add(row *Row) error {
+	id := row.Values[FieldEventID]
+	if groups, dup := c.seen[id]; dup {
+		for _, g := range groups {
+			g.see(row.Time)
+		}
+		return nil
+	}
+	// Ghi nhận trước khi chia: sự kiện không vào nhóm nào (quá trần) thì bản sau cũng không được vào.
+	c.seen[id], c.id = nil, id
 	c.key = groupKey{}
 	if c.s.Cmd == GatherTimechart {
 		c.key.bucket = bucketStart(row.Time, c.span, c.zone).UnixNano()
 	}
 	c.seriesV = nil
-	if f, ok := c.s.series(); ok {
+	if f, ok := c.s.SeriesField(); ok {
 		c.seriesV = distinct(row, f)
 		slices.SortFunc(c.seriesV, func(x, y string) int { return compareValues(f, x, y) })
 		var b strings.Builder
@@ -195,7 +201,7 @@ func (c *collector) expand(row *Row, i int) error {
 		if len(values) == 1 && values[0] == "" {
 			return nil
 		}
-		c.countTotal(row)
+		c.countTotal()
 	}
 	for _, v := range values {
 		c.key.by[i] = v
@@ -206,18 +212,14 @@ func (c *collector) expand(row *Row, i int) error {
 	return nil
 }
 
-// countTotal tính sự kiện vào tổng của nhóm "by" đang dựng, mỗi sự kiện một lần.
-func (c *collector) countTotal(row *Row) {
+// countTotal tính sự kiện đang chia vào tổng của nhóm "by" đang dựng. Gọi một lần cho mỗi giá trị "by" khác nhau của sự
+// kiện, nên không sự kiện nào tính hai lần vào một tổng.
+func (c *collector) countTotal() {
 	var group string
 	if len(c.keys) == 2 {
 		group = c.key.by[0]
 	}
-	// Con trỏ nil làm khoá phụ: tổng không thuộc nhóm đang giữ nào.
-	m := member{id: strconv.Itoa(len(group)) + ":" + group + row.Values[FieldEventID]}
-	if _, dup := c.total[m]; !dup {
-		c.total[m] = struct{}{}
-		c.totals[group]++
-	}
+	c.totals[group]++
 }
 
 // elements trả mọi giá trị của f trên dòng, kể cả phần tử trùng của một trường danh sách; thiếu là một giá trị "". Kết
@@ -278,11 +280,7 @@ func (c *collector) put(row *Row) {
 		c.held += g.size
 	}
 	g.see(row.Time)
-	m := member{g, row.Values[FieldEventID]}
-	if _, dup := c.seen[m]; dup {
-		return
-	}
-	c.seen[m] = struct{}{}
+	c.seen[c.id] = append(c.seen[c.id], g)
 	g.count(row)
 	for i, a := range c.s.Aggs {
 		n := g.cells[i].add(a, row, c.e)
@@ -330,6 +328,11 @@ type cell struct {
 	at  time.Time
 	id  string
 	has bool
+
+	// done: kho đã tính xong phép này, ready là kết quả. Ô đó không cộng thêm được; mỗi ô của bảng chỉ nhận một nhóm kho
+	// (đường ngoài các đường đầu đã được kho gộp).
+	done  bool
+	ready []string
 }
 
 // add cộng một sự kiện vào ô của phép a, trả số byte ô giữ thêm.
@@ -433,6 +436,10 @@ func prefers(a Agg, o, c *cell) bool {
 // merge cộng trạng thái của o vào c. Hai bên phải gồm những sự kiện khác nhau, như hai nhóm khác khoá của một ô
 // thời gian; o không bị đổi.
 func (c *cell) merge(a Agg, o *cell) {
+	if o.done {
+		c.done, c.ready = true, o.ready
+		return
+	}
 	c.n += o.n
 	c.sum += o.sum
 	if len(o.set) > 0 && c.set == nil {
@@ -459,6 +466,9 @@ func (c *cell) result(a Agg, events uint64) []string {
 			return nil
 		}
 		return []string{v}
+	}
+	if c.done {
+		return c.ready
 	}
 	switch a.Fn {
 	case AggCount:
@@ -508,11 +518,11 @@ func aggregate(ctx context.Context, s Scanner, p *Plan, e *env, r TimeRange, src
 			base = append(base, a.Field)
 		}
 	}
-	// head, tail, sort, dedup chọn dòng theo thứ tự: khi đó đọc mới trước và bỏ bản trùng trước chuỗi lệnh, như câu
-	// danh sách, để "head 10" là mười sự kiện chứ không phải mười bản ghi.
-	ordered := reordering(p.Pre)
-	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Max: l.ScanRows + 1, Extra: p.Extra, Fields: fieldsOf(p, base), NewestFirst: ordered}
-	source := &feed{ctx: ctx, s: s, plan: plan, e: e, max: l.ScanRows, unique: ordered}
+	// head, tail, sort, dedup chọn dòng theo thứ tự: khi đó bỏ bản trùng trước chuỗi lệnh, như câu danh sách, để
+	// "head 10" là mười sự kiện chứ không phải mười bản ghi. Không có chúng thì bộ gom tự bỏ, sau các lệnh, và còn thấy
+	// giờ của mọi bản.
+	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Max: l.ScanRows + 1, Extra: p.Extra, Fields: fieldsOf(p, base)}
+	source := &feed{ctx: ctx, s: s, plan: plan, e: e, max: l.ScanRows, unique: reordering(p.Pre)}
 	held := &buffer{budget: bufferFactor * l.ListBytes}
 	c := newCollector(gather, e, l)
 	c.zone, c.span = e.zone, span

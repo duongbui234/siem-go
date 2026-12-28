@@ -1,5 +1,7 @@
 # Bài 20. `container/heap` giữ K dòng đầu, và chuỗi lệnh bằng `iter.Seq`
 
+> **Đã đổi ở ticket 23:** `stats` thường cũng đọc theo thứ tự mới trước, vì nó lấy giá trị ở bản mới nhất của mỗi sự kiện ([bài 23](23-test-sinh-cau.md)).
+>
 > **Đã đổi ở ticket 22:** `sort` trên cột của kho nay được ClickHouse xếp hộ rồi heap ở đây đọc từng đợt; heap có thêm bảng `at` theo `event_id` để giữ mỗi sự kiện một dòng ([bài 22](22-dich-cay-sang-sql.md)).
 
 ## 1. Ticket này làm gì

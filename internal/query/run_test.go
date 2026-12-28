@@ -46,17 +46,19 @@ type memStore struct {
 
 	got query.ScanPlan
 	// limit: kho dừng ở plan.Max dòng, như kho thật.
-	limit   bool
-	calls   int
-	yielded int
-	closed  bool
+	limit bool
+	// keepOrder: đưa rows đúng thứ tự đã đặt, cho test giả kho xếp theo plan.Order.
+	keepOrder bool
+	calls     int
+	yielded   int
+	closed    bool
 }
 
-// Scan trả các dòng, mới trước khi plan đòi NewestFirst, đúng thứ tự mà kho thật giữ.
+// Scan trả các dòng mới trước, đúng thứ tự mặc định mà kho thật giữ.
 func (m *memStore) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.Row, error] {
 	m.got, m.calls = p, m.calls+1
 	rows := slices.Clone(m.rows)
-	if p.NewestFirst {
+	if !m.keepOrder {
 		slices.SortStableFunc(rows, func(a, b query.Row) int {
 			return cmp2.Or(b.Time.Compare(a.Time), strings.Compare(b.Values[query.FieldEventID], a.Values[query.FieldEventID]))
 		})
@@ -226,7 +228,6 @@ func TestRun_ScanPlan(t *testing.T) {
 	for _, tc := range []struct {
 		src    string
 		fields []query.Field
-		newest bool
 		max    int
 	}{
 		{
@@ -235,7 +236,7 @@ func TestRun_ScanPlan(t *testing.T) {
 				query.FieldClassUID, query.FieldStatusID, query.FieldSrcIP, query.FieldUserName,
 				query.FieldDeviceHostname, query.FieldSourceID, query.FieldRawData, query.FieldEventID,
 			},
-			newest: true, max: 211,
+			max: 211,
 		},
 		{
 			src:    "status_id=2 OR status_id=1 | stats count by user.name",
@@ -247,7 +248,7 @@ func TestRun_ScanPlan(t *testing.T) {
 		if _, err := run(t, tc.src, query.Store{Scanner: store}); err != nil {
 			t.Fatal(err)
 		}
-		want := query.ScanPlan{Filter: compile(t, tc.src).Filter, Range: hour, Sources: query.AllSources(), Fields: tc.fields, NewestFirst: tc.newest, Max: tc.max}
+		want := query.ScanPlan{Filter: compile(t, tc.src).Filter, Range: hour, Sources: query.AllSources(), Fields: tc.fields, Max: tc.max}
 		if diff := cmp.Diff(want, store.got, cmp.AllowUnexported(query.Sources{})); diff != "" {
 			t.Errorf("ScanPlan của %q (-muốn +được):\n%s", tc.src, diff)
 		}
@@ -363,33 +364,35 @@ func TestRun_BadArguments(t *testing.T) {
 	}
 }
 
-// fakeAgg là Aggregator trả sẵn một kết quả.
+// fakeAgg là Aggregator trả sẵn các nhóm.
 type fakeAgg struct {
-	table query.Table
-	ok    bool
-	err   error
-	got   query.AggPlan
-	calls int
+	groups []query.StoreGroup
+	ok     bool
+	err    error
+	got    query.AggPlan
+	calls  int
 }
 
 // Aggregate ghi lại kế hoạch được giao và trả kết quả đã đặt.
-func (f *fakeAgg) Aggregate(_ context.Context, p query.AggPlan) (query.Table, bool, error) {
+func (f *fakeAgg) Aggregate(_ context.Context, p query.AggPlan) ([]query.StoreGroup, bool, error) {
 	f.got, f.calls = p, f.calls+1
-	return f.table, f.ok, f.err
+	return slices.Clone(f.groups), f.ok, f.err
+}
+
+// storeGroup dựng một nhóm "stats count by …" mà kho trả: khoá by, count sự kiện.
+func storeGroup(count uint64, by ...string) query.StoreGroup {
+	return query.StoreGroup{By: by, Evidence: query.Evidence{Events: count}, Values: [][]string{nil}}
 }
 
 // Kho gom hộ thì Run vẫn tự xếp thứ tự, chạy where và cắt trần, để hai đường ra cùng một bảng.
 func TestRun_Aggregator_INV08(t *testing.T) {
 	t.Parallel()
 	const src = "status_id=2 | stats count() as n by user.name | where n>=2"
-	groups := query.Table{
-		Rows:     [][]string{{"admin"}, {"guest"}, {"root"}},
-		Evidence: []query.Evidence{{Events: 2}, {Events: 1}, {Events: 3}},
-	}
+	groups := []query.StoreGroup{storeGroup(2, "admin"), storeGroup(1, "guest"), storeGroup(3, "root")}
 
 	t.Run("kho lọc đúng hẳn", func(t *testing.T) {
 		t.Parallel()
-		scanner, agg := &memStore{}, &fakeAgg{table: groups, ok: true}
+		scanner, agg := &memStore{}, &fakeAgg{groups: groups, ok: true}
 		got, err := run(t, src, query.Store{Scanner: scanner, Aggregator: agg})
 		if err != nil {
 			t.Fatal(err)
@@ -403,8 +406,12 @@ func TestRun_Aggregator_INV08(t *testing.T) {
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("Run (-muốn +được):\n%s", diff)
 		}
-		wantPlan := query.AggPlan{Filter: compile(t, src).Filter, Range: hour, Sources: query.AllSources(), By: []query.Field{query.FieldUserName}, MaxGroups: 100_000}
-		if diff := cmp.Diff(wantPlan, agg.got, cmp.AllowUnexported(query.Sources{})); diff != "" {
+		wantPlan := query.AggPlan{
+			Filter: compile(t, src).Filter, Range: hour, Sources: query.AllSources(), Stats: compile(t, src).Stats,
+			Zone: time.UTC, MaxGroups: 100_000, MaxBytes: 16 * 16 << 20,
+		}
+		sameZone := cmp.Comparer(func(a, b *time.Location) bool { return a.String() == b.String() })
+		if diff := cmp.Diff(wantPlan, agg.got, cmp.AllowUnexported(query.Sources{}), sameZone); diff != "" {
 			t.Errorf("AggPlan (-muốn +được):\n%s", diff)
 		}
 		if scanner.calls != 0 {
@@ -432,7 +439,7 @@ func TestRun_Aggregator_INV08(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			agg := &fakeAgg{table: groups, ok: true}
+			agg := &fakeAgg{groups: groups, ok: true}
 			got, err := run(t, "* | stats count() as n by user.name", query.Store{Scanner: &memStore{}, Aggregator: agg},
 				func(l *query.Limits) { l.Groups, l.LargestGroups = 2, tc.largest })
 			if err != nil {
@@ -528,8 +535,9 @@ func TestRun_Sources(t *testing.T) {
 			}
 		})
 	}
-	wrong := query.Table{Rows: [][]string{{}}, Evidence: []query.Evidence{{Events: 1, Sources: []string{"audit"}}}}
-	store := query.Store{Scanner: &memStore{}, Aggregator: &fakeAgg{table: wrong, ok: true}}
+	wrong := storeGroup(1)
+	wrong.Evidence.Sources = []string{"audit"}
+	store := query.Store{Scanner: &memStore{}, Aggregator: &fakeAgg{groups: []query.StoreGroup{wrong}, ok: true}}
 	if _, err := query.Run(t.Context(), store, compile(t, "* | stats count"), hour, query.AllSources("audit"), query.DefaultLimits()); err == nil {
 		t.Error("kho trả nguồn ngoài tập mà không bị từ chối")
 	}

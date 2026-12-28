@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 2: các lát 3A.1c, 3A.4, 3A.6b. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 12 tới 26 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 28/12/2026 (ticket 23):** mục 3.8 phần câu gom viết lại theo mã: mỗi sự kiện tính một lần theo bản mới nhất, kho gom `stats`, `top`, `rare`, `timechart`, `chart`, Go tính mốc ngày; `eval` chưa đẩy được (TD-52). Mục 3.7: ô từ một ngày bắt đầu ở giây đầu tiên của ngày. Câu có hai `sort` không còn được kho xếp hộ; mục 9 thêm tên test.
+
 **Thay đổi 28/12/2026 (ticket 22):** mục 3.8 viết lại theo mã: ba mức đúng, từng phép so được đẩy, câu danh sách đọc từng đợt, `sort` nào kho xếp hộ, `tail` vì sao không đẩy; mục 9 thêm tên test.
 
 **Thay đổi 28/12/2026 (ticket 21):** mục 3.7 thêm những chỗ chốt khi làm sáu lệnh gom (tên cột, chọn nhóm nào khi quá trần, trần bộ nhớ 256 MiB, đường của `timechart` và `chart`, `bin`, luật chỉ dùng `stats count()`); mục 3.2 thêm mã `limit-buckets`; mục 5 và 9 thêm trần và tên test.
@@ -427,7 +429,7 @@ Nhắc tới trường đã bị `fields`, `table`, `rename`, `stats` bỏ là l
 | `timechart [span=] phép [by f] [limit=12]` | `time`, mỗi đường một cột | `span` mặc định là bậc nhỏ nhất trong 1s, 10s, 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h, 1d, 7d cho tối đa 100 ô. Ô trống: `count` là 0, phép khác là thiếu. Quá 10.000 ô là lỗi |
 | `chart phép over f [by g]` | `f`, mỗi giá trị `g` một cột | |
 
-`span` dưới một ngày cắt theo mốc Unix; từ một ngày cắt theo nửa đêm của múi giờ bản cài (7d bắt đầu thứ Hai), nên ngày đổi giờ dài 23 hay 25 giờ. `by f` giữ 12 giá trị có nhiều **sự kiện** nhất trên cả khoảng (bằng nhau thì theo khoá), còn lại gộp vào cột `khác`, tính cùng phép trên đúng những sự kiện đó; vì vậy với `count`, tổng các cột bằng tổng không chia.
+`span` dưới một ngày cắt theo mốc Unix; từ một ngày cắt ở **giây đầu tiên của ngày** theo múi giờ bản cài (7d bắt đầu thứ Hai), nên ngày đổi giờ dài 23 hay 25 giờ. Thường đó là 00:00; nơi đổi giờ lúc nửa đêm thì 00:00 có thể không tồn tại (ngày bắt đầu lúc đồng hồ nhảy) hay có hai lần (lấy lần đầu). `by f` giữ 12 giá trị có nhiều **sự kiện** nhất trên cả khoảng (bằng nhau thì theo khoá), còn lại gộp vào cột `khác`, tính cùng phép trên đúng những sự kiện đó; vì vậy với `count`, tổng các cột bằng tổng không chia.
 
 **Chốt khi làm (ticket 21):**
 
@@ -484,7 +486,7 @@ SETTINGS max_result_rows = 0
 - Kho không bỏ trùng (`LIMIT 1 BY event_id` hết bộ nhớ, mục 3.0); Go lọc lại và bỏ trùng theo `event_id`. Vì thiếu thì hỏi lại được, `LIMIT` áp cả khi lọc gần đúng.
 - `k` đầu là số cần cộng 10% và 100. Số cần: 1.001 (trần dòng của kết quả cộng một), hay `N` của `head`, hay `N` của `sort` (của `head` đứng ngay sau nếu nhỏ hơn).
 - Kho trả đúng `k` dòng, Go lấy hết mà chưa đủ thì chạy lại với `k × 10`, chặn ở 1.000.001; tổng số dòng đọc thừa không quá một phần chín đợt cuối. Với `sort` kho xếp hộ, heap đã đủ số sự kiện khác nhau thì thôi. Tới trần mà còn thì cờ `scanned-rows`.
-- **`sort` kho xếp hộ** khi mọi khoá là `time`, `event_id`, cột số (trừ `type_uid`: số quá 15 chữ số được `query` coi là chữ), cột IP hay cột chữ của kho, và không có `dedup` đứng trước. Biểu thức cho đúng thứ tự ở mục 3.7: thiếu cuối ở cả hai chiều; cột chữ thì số trước chữ, số theo giá trị (`toDecimal128`, tối đa 15 chữ số), chữ theo `lower(cột)` rồi `cột`; IP theo 16 byte. Cột do `eval`, `rex`, `bin` tạo luôn nằm ở ô mới, không phải cột của kho, nên không bao giờ bị đẩy nhầm.
+- **`sort` kho xếp hộ** khi mọi khoá là `time`, `event_id`, cột số (trừ `type_uid`: số quá 15 chữ số được `query` coi là chữ), cột IP hay cột chữ của kho, không có `dedup` đứng trước và không có `sort` nào phía sau. `sort` sau phân thắng bằng thứ tự dòng đến, mà kho xếp hộ thì dòng đến theo khoá của `sort` đầu (bài so hai đường của ticket 23 tìm ra). Biểu thức cho đúng thứ tự ở mục 3.7: thiếu cuối ở cả hai chiều; cột chữ thì số trước chữ, số theo giá trị (`toDecimal128`, tối đa 15 chữ số), chữ theo `lower(cột)` rồi `cột`; IP theo 16 byte. Cột do `eval`, `rex`, `bin` tạo luôn nằm ở ô mới, không phải cột của kho, nên không bao giờ bị đẩy nhầm.
 - `sort` giữ mỗi `event_id` một dòng là **bản đứng đầu bảng theo khoá sort**, không phải bản mới nhất, ở cả hai đường: nhờ vậy không cần tìm bản mới nhất trước khi xếp. Hai bản chỉ khác nhau khi một sự kiện gửi lại mang giờ hay parser khác. `sort` đứng trước `stats` thì khác: như mọi lệnh trước `stats`, bản trùng bị bỏ trước và giữ bản mới nhất.
 - **`tail`**, `sort` kho không xếp được, và `sort` sau `dedup` đọc cả khoảng một lần. Kế hoạch 3A.4 ghi `tail` cũng là `ORDER BY … LIMIT`; làm vậy không rẻ mà đúng được, vì đọc xuôi thì gặp bản cũ trước và không biết còn bản mới hơn. Muốn sự kiện cũ nhất trên khoảng lớn thì `sort time | head N`, kho xếp hộ (TD-51).
 - Đường tính của kết quả là `clickhouse` khi kho xếp hộ `sort`; câu danh sách khác là `go`, kể cả khi kho đã lọc bớt.
@@ -497,11 +499,40 @@ SETTINGS max_result_rows = 0
 | `* \| sort user.name \| head 10` | 95.757 → 111 | 135 → 19 ms |
 | `class_uid>0 \| sort -src_endpoint.ip \| head 10` | 63.498 → 111 | 101 → 10 ms |
 
-**Câu gom** chạy ở kho khi mọi vế lọc **đúng hẳn** hoặc đúng trừ byte hỏng, mọi trường `by` là cột của kho hay mốc thời gian, mọi phép gộp và `eval` đứng trước nằm trong danh sách được đẩy. Vế đúng trừ byte hỏng: câu đếm thêm `sum(NOT isValidUTF8(cột))`; khác 0 thì bỏ kết quả và tính bằng Go. Còn lại Go gom, chạm trần 1.000.000 dòng thì **lỗi** `limit-rows`.
+**Mỗi sự kiện tính một lần, theo bản mới nhất.** Mọi lệnh gom, ở cả hai đường, lấy giá trị (khoá nhóm, đối số phép gộp, nguồn) ở **bản mới nhất khớp bộ lọc** của mỗi `event_id`, đúng bản mà danh sách hiện; giờ đầu, giờ cuối của bằng chứng vẫn tính trên mọi bản. Trước ticket 23 một sự kiện được gửi lại dưới parser khác có thể vào hai nhóm. Vì vậy Go luôn đọc mới trước, và `query.ScanPlan` bỏ trường chọn thứ tự: kho luôn xếp mới trước và luôn `LIMIT`.
 
-`eval` đẩy được: so, phép tính, `if`, `case`, `coalesce`, `isnull`, `round`, `floor`, khi toán hạng là cột số của kho hay hằng (cột 0 nghĩa là thiếu thì `nullIf`), hay `=`, `!=`, `isnull`, `coalesce` trên cột chữ. Kho trả số, Go viết thành chữ bằng cùng một hàm với đường Go. Mọi hàm khác và `rex` ở Go.
+**Câu gom** chạy ở kho khi cả bốn điều đúng; thiếu một thì Go gom, và quá 1.000.000 dòng đọc là lỗi `limit-rows`:
 
-Nguồn và `eval` đi bằng tham số `{tên:Kiểu}`; không giá trị người dùng nào nối vào chuỗi SQL.
+1. Trước lệnh gom chỉ có bộ lọc (gồm `where` đã nhập vào), `bin`, `table`, `fields`, `rename`.
+2. Bộ lọc đúng hẳn, hay đúng trừ byte hỏng và không sự kiện khớp nào có byte hỏng ở cột được so.
+3. Khoá `by`, đường và đối số phép gộp là cột của kho, `time`, `event_id`, hay đầu ô của **một** `bin` đọc thẳng cột (bin số còn đòi độ rộng nguyên). `unmapped.*` và hai `bin` chồng nhau ở Go.
+4. Phép gộp là `count` (mọi dạng), `dc`, `sum`, `avg`, `min`, `max`, `first`, `last`, `p50`, `p95`, `p99`. `values` ở Go. `count(eval(đk))` chỉ khi `đk` là so một cột với một hằng (cột số với số; cột chữ `=`, `!=` với chữ) nối bằng `AND`, `OR`, `NOT`: `query.FilterOf` đổi nó thành điều kiện lọc, và phải dịch ra đúng hẳn. `sum`, `avg`, phân vị chỉ trên cột số trừ `type_uid`.
+
+Câu SQL có ba tầng, ở `internal/storage/aggregate.go`:
+
+```sql
+SELECT <khoá>, count() AS n, groupUniqArray(source_id), min(t0), max(t1), <phép gộp>
+FROM (
+  SELECT event_id, t0, t1, t1 AS time, p.1 AS source_id, p.2 AS user_name        -- trả lại tên cột
+  FROM (
+    SELECT event_id, min(time) AS t0, max(time) AS t1,
+           argMax(tuple(source_id, user_name), time) AS p                        -- bản mới nhất
+    FROM events WHERE <khoảng> AND <nguồn> AND <lọc> GROUP BY event_id))
+GROUP BY <khoá> ORDER BY <khoá> LIMIT {max}                                      -- max = trần nhóm + 1
+```
+
+- **Quá trần nhóm:** kho gom trọn mọi nhóm rồi mới xếp và cắt, nên số của nhóm giữ được là số đúng; không dùng `group_by_overflow_mode`. Thứ tự trước `LIMIT` là thứ tự Go cắt (ô, khoá; hay `n DESC` cho luật).
+- **`top`, `rare`:** `sum(count()) OVER (PARTITION BY g)` cho tổng của nhóm, rồi `LIMIT N BY g`.
+- **Đường của `timechart … by`, `chart … by`:** gom theo `(ô, khoá, đường)` giữ trạng thái của phép (`-State`), xếp hạng đường bằng `dense_rank`, rồi gộp các đường ngoài `limit` bằng `-Merge`. Một lượt đọc bảng.
+- **Mốc ngày:** ô từ một ngày không do ClickHouse cắt. Go tính đầu từng ô (`AggPlan.Edges`, cùng hàm với đường Go) và kho xếp sự kiện vào mốc bằng `roundDown`. ClickHouse mang dữ liệu múi giờ riêng; lúc làm, nó và hệ điều hành đã khác nhau về Havana tháng 11/2026.
+- **Byte hỏng:** câu có `like`, `=~` thêm cột `max(NOT isValidUTF8(cột))`; khác 0 thì bỏ kết quả và Go tính.
+- **Trần bộ nhớ:** khoá và giá trị kho trả về không quá 16 lần trần byte của một kết quả; quá là `limit-memory`.
+
+**Kho trả lời được nhiều hơn Go, không bao giờ khác.** Đường Go giữ trạng thái của mọi nhóm, nên `top`, `rare`, `timechart`, `chart` trên quá 100.000 tổ hợp ra `limit-groups`, và quá 1.000.000 dòng ra `limit-rows`; kho gộp và cắt tại chỗ nên trả số đúng.
+
+**`eval` chưa đẩy được (TD-52).** Kế hoạch 3A.4 giao cho kho phép so, số học, `if`, `case`, `coalesce`, `isnull`, `round`, `floor` trong `eval`. Ticket 23 chưa làm: giá trị của `eval` là chữ (15 chữ số có nghĩa, thiếu khác rỗng, gập A–Z), mỗi phép cần một bản SQL cho đúng những luật đó. Cái mất: `eval … | stats …` trên quá 1.000.000 dòng là lỗi.
+
+Nguồn, hằng và mốc ngày đi bằng tham số `{tên:Kiểu}`; không giá trị người dùng nào nối vào chuỗi SQL.
 
 ### 3.9 Đếm nhanh
 
@@ -755,7 +786,7 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Lệnh dòng | `TestRun_Columns`, `TestRun_Sort`, `TestRun_HeadTailDedup`, `TestRun_CommandsThenStats_INV08`, `TestRun_SortCap_INV10`, `TestRun_BufferBytes_INV10`, `TestCompile_CommandErrors`, `TestSearch_SortHeadWholeRange_Nano10`, `BenchmarkPipeline_RexSortHead` | 20 |
 | Lệnh gom | `TestRun_StatsAggregations`, `TestRun_StatsPercentileIndex`, `TestRun_StatsByList`, `TestRun_TopRare`, `TestRun_Bin`, `TestRun_Timechart`, `TestRun_TimechartDays_ADR0048`, `TestRun_TimechartOthers`, `TestRun_Chart`, `TestCompile_GatherErrors`; trần: `TestRun_GroupCapKeepsSmallestKeys_INV10`, `TestRun_TruncatedThenRanked_INV10`, `TestRun_ValuesCap_INV10`, `TestRun_GatherLimits_INV10`, `TestSearch_StatsOverLimit_INV10`, `TestSearch_GatherLimitCodes_INV10`, `TestAggregate_ManyGroups_INV10` | 21 |
 | Đẩy xuống | `TestCondition_INV08`, `TestLikeEscape_INV08`, `TestOrderBy_INV08`, `TestScanSQL_OrderAndLimit_INV08`, `TestScan_TextUsesIndex` (đọc `EXPLAIN`), `TestRun_ListBatches_INV08`, `TestRun_SortPushdown_INV08`, `TestRun_SortPushdownBatches_INV08`, `TestRun_SortOneRowPerEvent_INV08` | 22 |
-| Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_FilterEdges_INV08` (22); `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08` (23) | 22, 23 |
+| Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_FilterEdges_INV08` (22); `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08`, `TestAggregate_GroupCapKeepsWholeGroups_INV10`, `TestAggregateSQL_Pushed_INV08`, `TestRun_StatsNewestCopy_INV08`, `TestRun_AggregatorPivot_INV08`, `TestRun_AggregatorStages` (23) | 22, 23 |
 | Đếm nhanh | `TestCount_FastEqualsExact_INV11`: trùng trong một giờ, vắt hai giờ, tới sau lúc xét, không ghi giờ | 24, 25 |
 | Đo NFR-21 | `make bench-search` | 25 |
 

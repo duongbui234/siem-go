@@ -54,6 +54,18 @@ func (p *Params) Uints(name string, vs []uint64) {
 	p.set(name, string(append(b, ']')))
 }
 
+// Ints đặt tham số kiểu Array(Int64). Như Uints, hàng chục nghìn phần tử vẫn được.
+func (p *Params) Ints(name string, vs []int64) {
+	b := []byte{'['}
+	for i, v := range vs {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = strconv.AppendInt(b, v, 10)
+	}
+	p.set(name, string(append(b, ']')))
+}
+
 // arrayEscaper thoát một phần tử chuỗi trong dấu nháy của một mảng: như stringEscaper, thêm dấu nháy đơn.
 var arrayEscaper = strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\t", `\t`, "\n", `\n`, "\r", `\r`, "\x00", `\0`)
 

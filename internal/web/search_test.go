@@ -294,6 +294,10 @@ func TestWeb_QueryHelp(t *testing.T) {
 			t.Errorf("trang thiếu lệnh %s", c.Name)
 		}
 	}
+	// Người đặt câu phải tra được phép nào chạy trong siem-go, vì đường đó có trần dòng quét.
+	if !strings.Contains(w.Body.String(), "Câu chạy ở đâu") || !strings.Contains(w.Body.String(), "<code>values</code>") {
+		t.Errorf("trang không nói câu nào chạy ở kho")
+	}
 	if out := serve(h, request(t, http.MethodGet, "/help/query", nil)); out.Code != http.StatusSeeOther {
 		t.Errorf("chưa đăng nhập = %d, muốn 303", out.Code)
 	}

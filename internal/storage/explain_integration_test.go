@@ -36,7 +36,7 @@ func TestScan_TextUsesIndex(t *testing.T) {
 		}
 		sql, params := scanSQL(query.ScanPlan{
 			Filter: p.Filter, Range: query.TimeRange{From: at, To: at.Add(time.Hour)}, Sources: query.AllSources(),
-			Fields: []query.Field{query.FieldEventID}, NewestFirst: true, Max: 101,
+			Fields: []query.Field{query.FieldEventID}, Max: 101,
 		})
 		rows, err := client.Query(t.Context(), "EXPLAIN indexes = 1 "+sql, params)
 		if err != nil {

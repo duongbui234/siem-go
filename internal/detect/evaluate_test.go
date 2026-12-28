@@ -34,7 +34,7 @@ type fakeEvents struct {
 	err    error // khác nil: mọi câu lỗi
 	// aggregate thay kho ở câu gom, để dựng trần dòng và trần nhóm mà không cần hàng triệu sự
 	// kiện. nil: query tự gom từ Scan.
-	aggregate func(p query.AggPlan) (query.Table, bool, error)
+	aggregate func(p query.AggPlan) ([]query.StoreGroup, bool, error)
 }
 
 var _ detect.EventStore = (*fakeEvents)(nil)
@@ -94,11 +94,11 @@ func (f *fakeEvents) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, 
 }
 
 // Aggregate không gom hộ, để query gom bằng Go, trừ khi bài dựng kết quả riêng.
-func (f *fakeEvents) Aggregate(_ context.Context, p query.AggPlan) (query.Table, bool, error) {
+func (f *fakeEvents) Aggregate(_ context.Context, p query.AggPlan) ([]query.StoreGroup, bool, error) {
 	if f.aggregate != nil {
 		return f.aggregate(p)
 	}
-	return query.Table{}, false, f.err
+	return nil, false, f.err
 }
 
 // bruteForce là luật dò mật khẩu rút gọn của các bài này: từ 2 lần hỏng của một địa chỉ trong 5
@@ -282,14 +282,17 @@ func TestRule_Evaluate_CatchUp_INV06(t *testing.T) {
 	}
 }
 
-// groups dựng kết quả gom của kho với n địa chỉ; địa chỉ thứ i (từ 0) đếm count(i) lần.
-func groups(p query.AggPlan, n int, count func(i int) uint64) query.Table {
-	t := query.Table{}
+// groups dựng các nhóm kho trả với n địa chỉ; địa chỉ thứ i (từ 0) đếm count(i) lần.
+func groups(p query.AggPlan, n int, count func(i int) uint64) []query.StoreGroup {
+	out := make([]query.StoreGroup, n)
 	for i := range n {
-		t.Rows = append(t.Rows, []string{netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}).String()})
-		t.Evidence = append(t.Evidence, query.Evidence{Events: count(i), Sources: []string{"bastion"}, First: p.Range.From, Last: p.Range.From})
+		out[i] = query.StoreGroup{
+			By:       []string{netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}).String()},
+			Evidence: query.Evidence{Events: count(i), Sources: []string{"bastion"}, First: p.Range.From, Last: p.Range.From},
+			Values:   make([][]string, len(p.Stats.Aggs)),
+		}
 	}
-	return t
+	return out
 }
 
 // Cửa sổ quá trần dòng thì bỏ riêng nó và ghi khoảng hở; cửa sổ quá trần nhóm thì vẫn ra cảnh báo
@@ -300,9 +303,9 @@ func TestRule_Evaluate_Limits_INV10(t *testing.T) {
 	events := &fakeEvents{clock: func() time.Time { return now }, events: []fakeEvent{
 		{at: at(8, 54, 0), ingest: at(9, 0, 0)}, {at: at(9, 1, 0), ingest: at(9, 1, 30)},
 	}}
-	events.aggregate = func(p query.AggPlan) (query.Table, bool, error) {
+	events.aggregate = func(p query.AggPlan) ([]query.StoreGroup, bool, error) {
 		if p.Range.From.Equal(at(8, 50, 0)) {
-			return query.Table{}, false, &query.LimitError{Limit: query.LimitRows}
+			return nil, false, &query.LimitError{Limit: query.LimitRows}
 		}
 		if !p.Largest {
 			t.Error("luật phải hỏi kho các nhóm lớn nhất")
@@ -341,7 +344,7 @@ func TestRule_TooManyResults_T43(t *testing.T) {
 		{at: at(8, 54, 0), ingest: at(9, 0, 0)}, {at: at(9, 1, 0), ingest: at(9, 1, 30)},
 	}}
 	// Cửa sổ 08:50 có 1.500 nhóm đếm 3; cửa sổ 09:00 có 1.000 nhóm, 10 nhóm đầu đếm 50, còn lại 2.
-	events.aggregate = func(p query.AggPlan) (query.Table, bool, error) {
+	events.aggregate = func(p query.AggPlan) ([]query.StoreGroup, bool, error) {
 		if p.Range.From.Equal(at(8, 50, 0)) {
 			return groups(p, 1500, func(int) uint64 { return 3 }), true, nil
 		}

@@ -52,19 +52,16 @@ func timeBefore(param string) string {
 // scanSQL dựng câu quét của một ScanPlan cùng tham số của nó. Cột đầu là time, sau đó đúng các
 // trường của plan.Fields theo thứ tự.
 //
-// Câu có thứ tự (NewestFirst) xếp theo plan.Order rồi mới nhất trước, và luôn LIMIT theo plan.Max, cả khi lọc gần đúng:
-// Run nhận đủ Max dòng mà còn thiếu thì hỏi lại với Max lớn hơn. Nhờ LIMIT, ClickHouse chỉ giữ Max dòng đầu thay vì
-// xếp cả khoảng (đo ngày 28/12/2026: cả ngày 86 triệu sự kiện, 300 dòng mới nhất dưới 0,2 giây). Không bỏ trùng ở đây:
-// "LIMIT 1 BY event_id" phải nhớ mọi event_id và hết bộ nhớ ở cỡ đó; Go bỏ trùng.
-//
-// Câu gom không xếp, và chỉ LIMIT khi lọc đúng hẳn; nó đọc mọi bản, vì giờ đầu, giờ cuối tính trên cả bản trùng (như
-// min, max của Aggregate).
+// Câu xếp theo plan.Order rồi mới nhất trước (thứ tự query.ScanPlan hứa), và luôn LIMIT theo plan.Max, cả khi lọc gần
+// đúng: Run nhận đủ Max dòng mà còn thiếu thì hỏi lại với Max lớn hơn, câu gom thì báo lỗi. Nhờ LIMIT, ClickHouse chỉ
+// giữ Max dòng đầu thay vì xếp cả khoảng (đo ngày 28/12/2026: cả ngày 86 triệu sự kiện, 300 dòng mới nhất dưới 0,2
+// giây). Không bỏ trùng ở đây: "LIMIT 1 BY event_id" phải nhớ mọi event_id và hết bộ nhớ ở cỡ đó; Go bỏ trùng.
 //
 // max_result_rows = 0 vì Go đếm dòng nó đọc và huỷ câu khi đủ (query.Limits.ScanRows); trần 200.000
 // của hồ sơ tài khoản sẽ chặn câu trước trần đó.
 func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 	var t translator
-	cond, level := t.condition(p.Filter)
+	cond, _ := t.condition(p.Filter)
 	var b strings.Builder
 	b.WriteString("SELECT time")
 	for _, f := range p.Fields {
@@ -74,7 +71,6 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 	b.WriteString(" FROM events WHERE " + timeFrom("from") + " AND " + timeBefore("to"))
 	t.params.Time("from", p.Range.From)
 	t.params.Time("to", p.Range.To)
-	// Điều kiện nguồn đúng hẳn, nên không đổi việc có được LIMIT hay không.
 	if s := t.sources(p.Sources); s != "" {
 		b.WriteString(" AND ")
 		b.WriteString(s)
@@ -83,16 +79,14 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 		b.WriteString(" AND ")
 		b.WriteString(cond)
 	}
-	if p.NewestFirst {
-		b.WriteString(" ORDER BY ")
-		for _, k := range p.Order {
-			if expr, ok := orderBy(k); ok {
-				b.WriteString(expr + ", ")
-			}
+	b.WriteString(" ORDER BY ")
+	for _, k := range p.Order {
+		if expr, ok := orderBy(k); ok {
+			b.WriteString(expr + ", ")
 		}
-		b.WriteString("time DESC, event_id DESC")
 	}
-	if p.Max > 0 && (p.NewestFirst || level == exact) {
+	b.WriteString("time DESC, event_id DESC")
+	if p.Max > 0 {
 		b.WriteString(" LIMIT {max:UInt64}")
 		t.params.Uint("max", uint64(p.Max)) //nolint:gosec // G115: Max dương vừa kiểm
 	}

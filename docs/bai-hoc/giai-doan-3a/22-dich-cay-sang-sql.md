@@ -1,5 +1,7 @@
 # Bài 22. Dịch cây cú pháp sang SQL
 
+> **Đã đổi ở ticket 23:** kho chỉ xếp hộ khi phía sau không còn `sort` nào nữa; `ScanPlan.NewestFirst` bỏ đi vì kho luôn xếp mới trước; kho gom cả `stats`, `top`, `timechart` ([bài 23](23-test-sinh-cau.md)).
+
 ## 1. Ticket này làm gì
 
 Trước đây kho chỉ lọc hộ vài phép so; câu `root`, `user.name=~"ad"` hay `sort -x | head 5` kéo cả khoảng về cho Go, chạm trần 1.000.000 dòng rất sớm. Nay gần hết phép so và phần lớn `sort` chạy trong ClickHouse ([LLD 08](../../thiet-ke/08-tim-kiem.md) mục 3.8). Mã mới: `internal/storage/filter.go` (dịch điều kiện), `events.go` (`scanSQL`, `orderBy`), `internal/query/run.go` (đọc từng đợt), `operators.go` (`sort` bỏ trùng).

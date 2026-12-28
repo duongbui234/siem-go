@@ -3,6 +3,20 @@
 hàm, chữ trần là tên trường hay cột, còn chuỗi phải để trong ngoặc kép. Giá trị thiếu khác số 0: phép tính trên nó ra
 thiếu.</p>
 <p><a href="/search">Về trang tìm kiếm</a></p>
+<h2>Câu chạy ở đâu</h2>
+<p>"Đường tính" ở trang kết quả cho biết phần gom hay xếp chạy ở kho (ClickHouse) hay trong siem-go (Go). Hai đường cho
+cùng một bảng; khác nhau ở tốc độ, và đường Go đọc nhiều nhất 1.000.000 dòng cho một câu gom.</p>
+<ul>
+<li>Kho gom <code>stats</code>, <code>top</code>, <code>rare</code>, <code>timechart</code>, <code>chart</code> khi đứng trước
+chúng chỉ có bộ lọc, <code>bin</code>, <code>table</code>, <code>fields</code> và <code>rename</code>.</li>
+<li>Luôn tính trong siem-go: <code>eval</code> cùng mọi hàm và phép tính, <code>where</code> có hàm, <code>rex</code>,
+phép <code>values</code>, trường <code>unmapped.*</code>, và <code>count(eval(…))</code> có điều kiện phức tạp hơn so
+một cột với một hằng. Trước khi gom mà có <code>sort</code>, <code>head</code>, <code>tail</code> hay <code>dedup</code>
+cũng vậy.</li>
+<li>Bộ lọc mà kho không lọc đúng hẳn được thì cả câu gom tính trong siem-go: so một trường chữ với một số
+(<code>user.name=7</code>), tìm một cụm nhiều từ trong log gốc (kể cả địa chỉ hay tên miền có dấu chấm), và
+<code>like</code>, <code>=~</code> khi dữ liệu khớp có byte không phải UTF-8.</li>
+</ul>
 <h2>Lệnh</h2>
 <table class="searches">
 <thead><tr><th>Cách viết</th><th>Làm gì</th></tr></thead>

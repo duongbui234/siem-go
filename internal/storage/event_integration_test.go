@@ -124,9 +124,10 @@ func TestRange_ReadsOnlyItsHours(t *testing.T) {
 	t.Run("gom", func(t *testing.T) {
 		t.Parallel()
 		ctx, read := countRows(t)
-		table, ok, err := events.Aggregate(ctx, query.AggPlan{Range: window, Sources: query.AllSources(), MaxGroups: 10})
-		if err != nil || !ok || len(table.Rows) != 1 || table.Evidence[0].Events != 900 {
-			t.Fatalf("Aggregate: %+v, ok=%v, err=%v", table.Evidence, ok, err)
+		p := compile(t, "* | stats count")
+		groups, ok, err := events.Aggregate(ctx, query.AggPlan{Range: window, Sources: query.AllSources(), Stats: p.Stats, Zone: time.UTC, MaxGroups: 10})
+		if err != nil || !ok || len(groups) != 1 || groups[0].Evidence.Events != 900 {
+			t.Fatalf("Aggregate: %+v, ok=%v, err=%v", groups, ok, err)
 		}
 		wantFewRows(t, read.Load())
 	})
