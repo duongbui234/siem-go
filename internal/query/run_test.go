@@ -1,11 +1,13 @@
 package query_test
 
 import (
+	cmp2 "cmp"
 	"context"
 	"errors"
 	"fmt"
 	"iter"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +55,9 @@ func (m *memStore) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.R
 	m.got, m.calls = p, m.calls+1
 	rows := slices.Clone(m.rows)
 	if p.NewestFirst {
-		slices.SortStableFunc(rows, func(a, b query.Row) int { return b.Time.Compare(a.Time) })
+		slices.SortStableFunc(rows, func(a, b query.Row) int {
+			return cmp2.Or(b.Time.Compare(a.Time), strings.Compare(b.Values[query.FieldEventID], a.Values[query.FieldEventID]))
+		})
 	}
 	return func(yield func(query.Row, error) bool) {
 		defer func() { m.closed = true }()

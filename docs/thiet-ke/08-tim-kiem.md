@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 2: các lát 3A.1c, 3A.4, 3A.6b. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 12 tới 26 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 28/12/2026 (ticket 20):** mục 3.7 thêm những chỗ chốt khi làm tám lệnh trên từng dòng (giới hạn đối số, cờ `sort` chỉ bật khi bước sau dùng hết, trần byte của `sort` và `tail`, `stats` sau một lệnh đã bỏ bớt dòng là lỗi).
+
 **Thay đổi 28/12/2026 (ticket 19):** mục 3.6 thêm những chỗ bảng không nói hết: đặt tên cột, `where` với hàm, `Plan` mang lệnh trước và sau `stats`, luật chưa dùng được `eval` và hàm đọc giờ.
 
 **Thay đổi 28/12/2026 (ticket 17):** mục 3.10 viết lại theo mã: nút chỉ gửi mã cảnh báo, ba chỗ câu ra dư, điều kiện giờ tròn phải viết rõ, trang sự kiện hiện gì.
@@ -387,7 +389,18 @@ Tối đa 25 lệnh; nhiều nhất **một** lệnh gom (`stats`, `top`, `rare`
 
 Nhắc tới trường đã bị `fields`, `table`, `rename`, `stats` bỏ là lỗi biên dịch. Thứ tự mặc định của sự kiện: `time` giảm, rồi `event_id` giảm. Cột mặc định: `time, event_id, source_id, class_uid, user.name, src_endpoint.ip, raw_data`; danh sách tối đa 10.000 dòng.
 
-**Thứ tự của `sort`:** giá trị thiếu luôn đứng cuối; số trước chữ, số so theo giá trị; chữ so theo bản đã hạ A–Z rồi theo byte; IP so theo 16 byte (IPv4 ở dạng bọc IPv6), đúng như cột của kho. Hết khoá mà còn bằng thì theo thứ tự mặc định, nên chạy lại ra cùng bảng.
+**Thứ tự của `sort`:** giá trị thiếu luôn đứng cuối; số trước chữ, số so theo giá trị; chữ so theo bản đã hạ A–Z rồi theo byte; IP so theo 16 byte (IPv4 ở dạng bọc IPv6), đúng như cột của kho. Hết khoá mà còn bằng thì theo thứ tự mặc định, nên chạy lại ra cùng bảng. Thứ tự ba loại (số, chữ, thiếu) giữ nguyên ở cả hai chiều; "-" chỉ đảo trong từng loại.
+
+**Chốt khi làm (ticket 20):**
+
+- Danh sách trường ngăn bằng dấu phẩy. `sort`, `dedup` tối đa 4 trường; `N` của `sort`, `head`, `tail` từ 1 tới 10.000.
+- `fields f, …` giữ đúng các cột theo thứ tự viết, như `table`. `fields - f, …` bỏ; bỏ hết cột là lỗi. `rename` một trường chưa có trong bảng thì cột mới đứng cuối.
+- `rex` gập A–Z như `=~` và lấy chỗ khớp đầu; chữ lấy ra cắt từ chuỗi gốc.
+- `head`, `tail`, `sort`, `dedup` đứng trước `stats` thì Go đọc mới trước và bỏ trùng theo `event_id` trước chuỗi lệnh, để `head 10` là mười sự kiện.
+- `sort` không nêu `N`: cờ `sort` chỉ bật khi bước sau dùng hết 10.000 dòng mà còn dòng bị bỏ. `sort -x | head 3` không có cờ, vì ba dòng đó đúng tuyệt đối.
+- `sort`, `tail` giữ dòng trong bộ nhớ nên còn bị chặn theo byte (4 lần trần byte của một kết quả, tức 64 MiB). Quá thì giữ ít dòng hơn, vẫn đúng đầu bảng (hay đúng đuôi), cờ `stored-bytes`.
+- `stats` đứng sau một `sort` hay `tail` đã phải bỏ bớt dòng là lỗi `limit-rows`, không ra số thiếu (ADR-0036 mục 3).
+- `stats by time` là lỗi (dùng `bin` hay `timechart`).
 
 **Lệnh gom.** `stats phép [as tên] {, phép [as tên]} [by f, …]`, tối đa 4 trường `by`. Phép: `count`, `count(f)`, `count(eval(đk))`, `dc`, `sum`, `avg`, `min`, `max`, `first`, `last`, `values`, `p50`, `p95`, `p99`. Tên mặc định: `count`, `count_f`, `dc_user_name`, `p95_x` (dấu `.` thành `_`). Trùng tên là lỗi.
 
@@ -696,7 +709,8 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Câu từ cảnh báo | `TestNarrow`, `TestEquals`, `TestWeb_AlertEvents` | 17 |
 | Trình duyệt thật đi hết đường | `TestE2E_BrowserPath` | 17 |
 | Mỗi phép so, mỗi hàm một bảng ca | `TestCompare_Semantics_INV08`, `TestCompile_Comparisons`, `TestScan_NewComparisons_INV08`; hàm: `TestEval_Functions`, `TestEval_Operators`, `TestCompile_EvalErrors`, `TestEval_ClockAndZone_ADR0048`, `TestEval_LongStrings_INV10`, `TestQueryDocs_MatchCode`; `FuzzCompile`, `FuzzRoundTrip`, `FuzzEval` | 18, 19 |
-| Lệnh dòng, lệnh gom | `TestSearch_SortHeadWholeRange_Nano10`, `TestSearch_StatsOverLimit_INV10`, benchmark `rex` 1 triệu dòng | 20, 21 |
+| Lệnh dòng | `TestRun_Columns`, `TestRun_Sort`, `TestRun_HeadTailDedup`, `TestRun_CommandsThenStats_INV08`, `TestRun_SortCap_INV10`, `TestRun_BufferBytes_INV10`, `TestCompile_CommandErrors`, `TestSearch_SortHeadWholeRange_Nano10`, `BenchmarkPipeline_RexSortHead` | 20 |
+| Lệnh gom | `TestSearch_StatsOverLimit_INV10` | 21 |
 | Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08` | 22, 23 |
 | Đếm nhanh | `TestCount_FastEqualsExact_INV11`: trùng trong một giờ, vắt hai giờ, tới sau lúc xét, không ghi giờ | 24, 25 |
 | Đo NFR-21 | `make bench-search` | 25 |

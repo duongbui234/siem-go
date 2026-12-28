@@ -1147,3 +1147,36 @@ func TestSearch_TimeInQuery(t *testing.T) {
 		t.Errorf("Warnings = %q, %v; muốn một câu nhắc", got.Warnings, err)
 	}
 }
+
+// TestSearch_SortHeadWholeRange_Nano10: sort xếp cả khoảng thời gian chứ không xếp từng phần đã đọc. Dòng lớn nhất là
+// dòng cũ nhất nên tới ở khối đọc cuối (100.000 dòng là hơn một khối của ClickHouse) mà vẫn ra đầu; không nêu N thì giữ
+// 10.000 dòng và gắn cờ, còn đếm trên phần bị cắt là lỗi.
+func TestSearch_SortHeadWholeRange_Nano10(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.seed(t, 100_000)
+	w.start(t)
+	boss := w.user(t, "sep-1", auth.RoleAdmin, nil)
+
+	s := w.done(t, boss, `* | rex "line (?P<so>\d+)" | sort -so | head 3 | table so`)
+	page, err := w.svc.Page(t.Context(), boss, s.ID, 0)
+	if err != nil {
+		t.Fatalf("Page: %v", err)
+	}
+	if diff := cmp.Diff([][]string{{"99999"}, {"99998"}, {"99997"}}, page.Rows); diff != "" || len(page.Partial) != 0 {
+		t.Errorf("ba dòng đầu, cờ %v (-muốn +nhận):\n%s", page.Partial, diff)
+	}
+
+	s = w.done(t, boss, `* | rex "line (?P<so>\d+)" | sort so | table so`)
+	if page, err = w.svc.Page(t.Context(), boss, s.ID, 0); err != nil {
+		t.Fatalf("Page: %v", err)
+	}
+	if len(page.Rows) == 0 || page.Rows[0][0] != "0" || !slices.Equal(page.Partial, []string{query.FlagSort}) {
+		t.Errorf("sort không nêu N: %d dòng ở trang đầu, cờ %v; muốn bắt đầu từ 0 và cờ sort", len(page.Rows), page.Partial)
+	}
+
+	failed := w.wait(t, boss, w.create(t, boss, "* | sort user.name | stats count()").ID)
+	if failed.State != search.Failed || failed.ErrorCode != search.CodeLimitRows {
+		t.Errorf("đếm sau sort bị cắt = %s %s, muốn failed %s", failed.State, failed.ErrorCode, search.CodeLimitRows)
+	}
+}

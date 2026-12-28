@@ -77,6 +77,7 @@ var flagTexts = map[string]string{
 	query.FlagStoredRows:  "đã giữ đủ số dòng cho phép, còn sự kiện khớp không hiện",
 	query.FlagStoredBytes: "đã giữ đủ số byte cho phép, còn sự kiện khớp không hiện",
 	query.FlagGroups:      "nhiều nhóm hơn trần, chỉ giữ các nhóm lớn nhất",
+	query.FlagSort:        "sort giữ 10.000 dòng đầu; nêu số dòng cần (sort 100 …) hay thêm điều kiện",
 
 	query.FlagStringLength: "chữ một hàm sinh ra dài quá 8 KiB, đã bị cắt",
 }

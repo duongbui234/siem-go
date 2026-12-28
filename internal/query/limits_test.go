@@ -66,6 +66,7 @@ func FuzzCompile(f *testing.F) {
 		`user.name IN (a, "b") unmapped.x.y=~"^[^A]\d+$" ioc=evil.example "a b" f CONTAINS`, `raw_data !~ "(?i)x" host=web?*`,
 		`* | eval a=hour(time)+1, b=if(len(user.name)>3, "x", -a % 2) | where b="x" | stats count() by a | eval c=count*2`,
 		`* | where is_private_ip(src_endpoint.ip) len(concat(user.name, "x"))>=3`, `* | eval x=((1 OR 2)`, `* | eval x="`,
+		`* | rex "(?P<p>\d+)" | dedup p | sort 5 -p | head | tail 3 | table p | rename p as q | fields - q`, "* | sort - | head -", "* | rex field=",
 	} {
 		f.Add(seed)
 	}
@@ -94,6 +95,11 @@ func FuzzRoundTrip(f *testing.F) {
 		`* | eval m=match(raw_data, "\d+ \" x"), n=substr(user.name, -2), o=cidr_match("10.0.0.0/8", src_endpoint.ip)`,
 		`unmapped.q=1 | where lower(unmapped.q)="a b" status_id=1 | eval z=unmapped.r | where z=1 OR z=2 | stats count() as n by z`,
 		`* | where isnull(user.name) OR len(user.name)!=3 | stats count() as n | eval n=n+1 | where n>1`,
+		`* | table time, unmapped.a | sort -time, +unmapped.a | head 5`,
+		`* | rename user.name as u | rex field=u "(?P<x>a \" b)" | where x="1" u=y | fields - u, x | fields time`,
+		`* | rex "port (?P<p>\d+)" | sort 3 -p, time | dedup p, source_id | tail | stats count() as n by p | sort n | rename n as m | table m`,
+		`* | eval x=1 | rename x as y | eval x=2 | stats count() by x, y | rename x as z | eval x=z+y | where x>0`,
+		`* | stats count() by user.name | rename count as n, user.name as u | where n>1 u=root`,
 	} {
 		f.Add(seed)
 	}
@@ -109,7 +115,7 @@ func FuzzRoundTrip(f *testing.F) {
 		}
 		// Phần không xuất là bản đã dựng sẵn từ các trường xuất (biểu thức đã biên dịch, tập giá trị): so phần xuất là đủ.
 		ignore := cmp.Options{
-			cmpopts.IgnoreUnexported(query.Plan{}, query.In{}, query.Like{}, query.Regex{}, query.Substr{}, query.Text{}, query.IOC{}),
+			cmpopts.IgnoreUnexported(query.Plan{}, query.In{}, query.Like{}, query.Regex{}, query.Substr{}, query.Text{}, query.IOC{}, query.Rex{}),
 			cmpopts.EquateComparable(netip.Prefix{}),
 			// Phần không xuất của một lời gọi là hàm đã tra và hằng đã dựng: tên và tham số nói đủ.
 			cmp.Transformer("call", func(c *query.Call) []any { return []any{c.Name(), c.Args} }),

@@ -1,14 +1,17 @@
 package query
 
 import (
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
-// Tệp này là các lệnh trên từng dòng đứng sau bộ lọc (LLD 08 mục 3.7): nút của chúng, cách chạy trên một dòng, cách in
-// lại, và hai bộ duyệt cây mà những chỗ cần "câu này đọc gì" dùng chung.
+// Tệp này là các lệnh trên từng dòng đứng sau bộ lọc (LLD 08 mục 3.7): nút của chúng, cách in lại, và những bộ duyệt
+// cây mà chỗ nào cần "câu này đọc gì" dùng chung. Cách chạy chúng ở operators.go, cách đọc ở commands.go.
 
-// Stage là một lệnh trên từng dòng: *Eval hay *Where. Interface đóng như Expr.
+// Stage là một lệnh trên từng dòng: *Eval, *Where, *Project, *Rename, *Rex, *Sort, *Head, *Tail hay *Dedup. Interface
+// đóng như Expr.
 type Stage interface{ stage() }
 
 // Eval đặt giá trị cho các cột do câu tạo, lần lượt từ trái sang phải, nên phép sau dùng được cột của phép trước.
@@ -25,31 +28,91 @@ type Assign struct {
 // bộ lọc được gộp vào bộ lọc, ngay sau stats được gộp vào Having.
 type Where struct{ Cond Expr }
 
-func (*Eval) stage()  {}
-func (*Where) stage() {}
+// Project là "table" hay "fields": chọn cột của bảng kết quả. Nó xong việc lúc biên dịch (cột nào còn, cột nào in ra),
+// lúc chạy không làm gì; giữ trong cây để in lại được và để luật biết câu có lệnh.
+type Project struct {
+	Table bool // true: "table"; false: "fields"
+	Drop  bool // "fields -": bỏ các tên thay vì giữ
+	Names []string
+}
 
-// column là một cột câu nhắc tới được bằng tên: do eval tạo, hay, sau stats, là một cột của bảng.
+// RenamePair là một "from as to" của rename. Field là ô của cột; đổi tên không đổi ô.
+type RenamePair struct {
+	From, To string
+	Field    Field
+}
+
+// Rename đổi tên cột. Như Project, nó chỉ có việc lúc biên dịch.
+type Rename struct{ Pairs []RenamePair }
+
+// RexColumn là một nhóm có tên của mẫu rex: nhóm số Group ghi vào ô Field.
+type RexColumn struct {
+	Name  string
+	Group int
+	Field Field
+}
+
+// Rex tách các nhóm có tên của Pattern khỏi Source thành cột; không khớp thì các cột đó thiếu. re gập A–Z như "=~" và
+// khớp trên chuỗi đã hạ, còn chữ lấy ra cắt từ chuỗi gốc.
+type Rex struct {
+	Source  Field
+	Pattern string
+	Columns []RexColumn
+	re      *regexp.Regexp
+}
+
+// SortKey là một khoá của sort.
+type SortKey struct {
+	Field Field
+	Desc  bool
+}
+
+// Sort xếp các dòng theo Keys và giữ N dòng đầu. Explicit = false: câu không nêu N, N là trần và chạm thì có cờ.
+type Sort struct {
+	N        int
+	Explicit bool
+	Keys     []SortKey
+}
+
+// Head giữ N dòng đầu theo thứ tự đang có.
+type Head struct{ N int }
+
+// Tail giữ N dòng cuối theo thứ tự đang có.
+type Tail struct{ N int }
+
+// Dedup giữ dòng đầu của mỗi bộ giá trị của By, theo thứ tự đang có; thiếu là một giá trị như mọi giá trị.
+type Dedup struct{ By []Field }
+
+func (*Eval) stage()    {}
+func (*Where) stage()   {}
+func (*Project) stage() {}
+func (*Rename) stage()  {}
+func (*Rex) stage()     {}
+func (*Sort) stage()    {}
+func (*Head) stage()    {}
+func (*Tail) stage()    {}
+func (*Dedup) stage()   {}
+
+// column là một cột của bảng: tên câu gọi nó và ô giá trị của nó.
 type column struct {
 	name string
 	f    Field
 }
 
-// apply chạy stages trên dòng r, ghi các cột mới vào r; false khi một where loại dòng đó. r.extra phải đủ ô cho mọi
-// trường động của câu.
-func apply(stages []Stage, r *Row) bool {
-	for _, s := range stages {
-		switch s := s.(type) {
-		case *Eval:
-			for _, a := range s.Assigns {
-				r.set(a.Field, r.environment().eval(a.Value, r))
-			}
-		case *Where:
-			if !match(s.Cond, r) {
-				return false
-			}
+// reads gọi mark cho mọi trường mà lệnh đọc thẳng (không qua biểu thức, vì biểu thức đi bằng walk).
+func reads(s Stage, mark func(Field)) {
+	switch s := s.(type) {
+	case *Rex:
+		mark(s.Source)
+	case *Sort:
+		for _, k := range s.Keys {
+			mark(k.Field)
+		}
+	case *Dedup:
+		for _, f := range s.By {
+			mark(f)
 		}
 	}
-	return true
 }
 
 // walkExpr gọi visit cho e và mọi điều kiện con của nó. Lời gọi hàm trong *Test là cây Node: người gọi tự đi tiếp bằng
@@ -132,25 +195,102 @@ func (p *Plan) UsesClock() bool {
 	return uses
 }
 
-// writeStages in các lệnh trên từng dòng, mỗi lệnh sau một "|".
-func writeStages(b *strings.Builder, stages []Stage, name func(Field) string) {
+// namer viết tên một trường như câu gọi nó ở đúng chỗ đang in: rename đổi tên giữa chừng, nên bảng tên đổi theo.
+type namer struct {
+	stats   *Stats
+	extra   []string
+	renamed map[Field]string
+}
+
+// name trả tên đang dùng của f.
+func (n *namer) name(f Field) string {
+	if to, ok := n.renamed[f]; ok {
+		return to
+	}
+	return fieldName(f, n.stats, n.extra)
+}
+
+// writeStages in các lệnh trên từng dòng, mỗi lệnh sau một "|", và cập nhật bảng tên sau mỗi rename.
+func writeStages(b *strings.Builder, stages []Stage, n *namer) {
 	for _, s := range stages {
+		b.WriteString(" | ")
 		switch s := s.(type) {
 		case *Eval:
-			b.WriteString(" | eval ")
+			b.WriteString("eval ")
 			for i, a := range s.Assigns {
 				if i > 0 {
 					b.WriteString(", ")
 				}
 				b.WriteString(a.Name)
 				b.WriteString("=")
-				writeNode(b, a.Value, precOr, name)
+				writeNode(b, a.Value, precOr, n.name)
 			}
 		case *Where:
-			b.WriteString(" | where ")
-			writeExpr(b, s.Cond, parentNone, name)
+			b.WriteString("where ")
+			writeExpr(b, s.Cond, parentNone, n.name)
+		case *Project:
+			switch {
+			case s.Table:
+				b.WriteString("table ")
+			case s.Drop:
+				b.WriteString("fields - ")
+			default:
+				b.WriteString("fields ")
+			}
+			b.WriteString(strings.Join(s.Names, ", "))
+		case *Rename:
+			b.WriteString("rename ")
+			for i, p := range s.Pairs {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(p.From + " as " + p.To)
+				if n.renamed == nil {
+					n.renamed = make(map[Field]string)
+				}
+				n.renamed[p.Field] = p.To
+			}
+		case *Rex:
+			b.WriteString("rex ")
+			if s.Source != FieldRawData {
+				b.WriteString("field=" + n.name(s.Source) + " ")
+			}
+			writePattern(b, s.Pattern)
+		case *Sort:
+			b.WriteString("sort ")
+			if s.Explicit {
+				b.WriteString(strconv.Itoa(s.N) + " ")
+			}
+			for i, k := range s.Keys {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				if k.Desc {
+					b.WriteByte('-')
+				}
+				b.WriteString(n.name(k.Field))
+			}
+		case *Head:
+			b.WriteString("head " + strconv.Itoa(s.N))
+		case *Tail:
+			b.WriteString("tail " + strconv.Itoa(s.N))
+		case *Dedup:
+			b.WriteString("dedup ")
+			for i, f := range s.By {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(n.name(f))
+			}
 		}
 	}
+}
+
+// writePattern in một mẫu regex theo cách đọc của "=~": chỉ \" được gỡ, nên chỉ thoát dấu ngoặc kép.
+func writePattern(b *strings.Builder, pattern string) {
+	b.WriteByte('"')
+	b.WriteString(strings.ReplaceAll(pattern, `"`, `\"`))
+	b.WriteByte('"')
 }
 
 // Độ buộc của các phép trong biểu thức, lỏng nhất trước. Khi in, nút buộc lỏng hơn mức cha đòi thì được bọc ngoặc.
@@ -242,11 +382,8 @@ func writeNode(b *strings.Builder, n Node, least int, name func(Field) string) {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			// Mẫu regex đọc theo cách của "=~": chỉ \" được gỡ, nên chỉ thoát dấu ngoặc kép.
 			if l, ok := a.(*Lit); ok && n.fn.isPattern(i) {
-				b.WriteByte('"')
-				b.WriteString(strings.ReplaceAll(l.Value, `"`, `\"`))
-				b.WriteByte('"')
+				writePattern(b, l.Value)
 				continue
 			}
 			writeNode(b, a, precOr, name)
@@ -266,6 +403,14 @@ var commandTable = []Command{
 	{"where", "where điều_kiện", "giữ những dòng thoả điều kiện; viết như bộ lọc, thêm lời gọi hàm"},
 	{"eval", "eval tên = biểu_thức, …", "tạo hay đặt lại cột; trong biểu thức chữ trần là tên trường, chuỗi để trong ngoặc kép"},
 	{"stats", "stats count() [as tên] [by trường, …]", "đếm sự kiện, gom theo tối đa 4 trường"},
+	{"table", "table trường, …", "chỉ giữ các cột này, đúng thứ tự viết"},
+	{"fields", "fields trường, …  |  fields - trường, …", "giữ, hay bỏ, các cột"},
+	{"rename", "rename cũ as mới, …", "đổi tên cột; tên cũ không còn"},
+	{"rex", `rex [field=trường] "mẫu (?P<tên>…)"`, "mỗi nhóm có tên thành một cột; không khớp thì thiếu; không phân biệt A–Z"},
+	{"sort", "sort [N] [-]trường, …", "xếp và giữ N dòng đầu (mặc định 10000); thiếu cuối, số trước chữ"},
+	{"head", "head [N]", "N dòng đầu theo thứ tự đang có (mặc định 10)"},
+	{"tail", "tail [N]", "N dòng cuối theo thứ tự đang có (mặc định 10)"},
+	{"dedup", "dedup trường, …", "giữ dòng đầu của mỗi giá trị theo thứ tự đang có"},
 }
 
 // Commands trả các lệnh đang chạy được, cho trang tra cứu.

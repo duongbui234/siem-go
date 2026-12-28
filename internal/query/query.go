@@ -123,7 +123,8 @@ func Compile(src string) (*Plan, error) {
 // trong AND, để người đọc không phải nhớ độ ưu tiên). Biên dịch lại chuỗi này ra đúng cây này.
 func (p *Plan) String() string {
 	var b strings.Builder
-	name := func(f Field) string { return fieldName(f, p.Stats, p.Extra) }
+	names := &namer{stats: p.Stats, extra: p.Extra}
+	name := names.name
 	for _, kv := range []struct {
 		name  string
 		bound *Bound
@@ -151,7 +152,7 @@ func (p *Plan) String() string {
 	default:
 		writeExpr(&b, p.Filter, parentNone, name)
 	}
-	writeStages(&b, p.Pre, name)
+	writeStages(&b, p.Pre, names)
 	if s := p.Stats; s != nil {
 		b.WriteString(" | stats count() as ")
 		b.WriteString(s.As)
@@ -168,7 +169,7 @@ func (p *Plan) String() string {
 		b.WriteString(" | where ")
 		writeExpr(&b, p.Having, parentNone, name)
 	}
-	writeStages(&b, p.Post, name)
+	writeStages(&b, p.Post, names)
 	return b.String()
 }
 

@@ -117,7 +117,7 @@ func TestCompile_Errors(t *testing.T) {
 		{"thiếu trường", "=1", 0, "expected a condition", ""},
 		{"NOT không có gì theo sau", "NOT", 3, "expected a condition", ""},
 		{"ống không có lệnh", "class_uid=1 |", 13, "expected a command", ""},
-		{"lệnh lạ", "* | sort user.name", 4, "unknown command \"sort\"", "stats"},
+		{"lệnh lạ", "* | order user.name", 4, "unknown command \"order\"", "use sort"},
 		{"dãy thoát lạ", `user.name="a\n"`, 12, `only \" and \\ can be escaped`, ""},
 		{"chuỗi không đóng", `user.name="abc`, 10, "unterminated string", ""},
 		{"ký tự lạ", "user.name={x}", 10, "unexpected character", ""},
