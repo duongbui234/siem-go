@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net/netip"
 	"runtime"
 	"slices"
@@ -547,6 +548,7 @@ func TestLogin_SameAnswer_T50(t *testing.T) {
 
 	const samples = 30
 	timed := func(login string, from auth.Origin) time.Duration {
+		runtime.GC() // lần nào cũng bắt đầu từ cùng một heap
 		start := time.Now()
 		_, err := w.authn.Login(ctx, login, "mot cau sai nhung du dai", from)
 		took := time.Since(start)
@@ -561,9 +563,15 @@ func TestLogin_SameAnswer_T50(t *testing.T) {
 		if _, err := w.admin.Exec(ctx, "UPDATE siem.users SET failed_logins = 0, retry_at = NULL"); err != nil {
 			t.Fatal(err)
 		}
-		// Xen kẽ, để máy chậm lên giữa chừng thì cả hai cùng chịu.
-		unknown = append(unknown, timed("khong-co-ai", originFrom(i)))
-		wrong = append(wrong, timed("truc-1", originFrom(1000+i)))
+		// Đo theo cặp, để máy chậm lên giữa chừng thì cả hai cùng chịu, và đổi ngẫu nhiên bên đi trước: mỗi lần băm cấp
+		// 19 MiB, nên một việc có chu kỳ (lượt dọn rác) dễ rơi đúng vào một phía nếu thứ tự cố định.
+		a := func() { unknown = append(unknown, timed("khong-co-ai", originFrom(i))) }
+		b := func() { wrong = append(wrong, timed("truc-1", originFrom(1000+i))) }
+		if rand.N(2) == 0 { //nolint:gosec // G404: chỉ đổi thứ tự đo, không sinh bí mật
+			a, b = b, a
+		}
+		a()
+		b()
 	}
 	slices.Sort(unknown)
 	slices.Sort(wrong)
