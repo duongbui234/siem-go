@@ -378,13 +378,19 @@ Phía ta lỗi thì luôn là 503: bên gửi giữ lại thay vì bỏ (ca nano
 
 ### 3.10 OTLP/HTTP (ticket 56)
 
-`POST /v1/logs` trên cổng HTTP của `ingest`, `application/x-protobuf` hoặc `application/json` (khác là 415), token `Bearer`. Kiểu lấy từ `go.opentelemetry.io/proto/slim/otlp` (bản không kéo gRPC; một bài đọc `go list -deps` giữ điều đó).
+`POST /v1/logs` trên cổng HTTP của `ingest`, `application/x-protobuf` hoặc `application/json` (khác là 415), token `Bearer` như `/ingest`. Kiểu lấy từ `go.opentelemetry.io/proto/slim/otlp` (bản không kéo gRPC; một bài đọc `go list -deps` giữ điều đó). Thân protobuf rỗng là một lô không bản ghi, trả 200 như đặc tả.
 
-**JSON tự giải:** `protojson` đọc `traceId` hex như base64 và không báo lỗi. Bộ giải riêng theo quy ước OTLP/JSON: tên lowerCamelCase, `traceId`/`spanId` hex, số 64 bit dạng số hay chuỗi, enum là số, `bytes` base64, trường lạ bỏ qua, lồng `AnyValue` tối đa 100 tầng. Ra cùng struct proto rồi đi một đường với protobuf.
+**Đếm trước khi giải** (T-23): một message rỗng tốn 2 byte trên dây mà gần 100 byte trong bộ nhớ, nên trần thân không đủ. Protobuf được đi qua theo lược đồ (`protowire` + `protoreflect`) không cấp phát; JSON đếm đối tượng và độ sâu ngoặc. Quá 1.000.000 giá trị hay 10.000 bản ghi là 413; quá 100 tầng `AnyValue` là 400. Sau đó giữ chỗ 96 byte mỗi giá trị (JSON gấp đôi) trước khi giải, trả lại khi đã dựng xong bản ghi.
 
-**Một bản ghi:** payload là `body` (chuỗi thì chính nó, khác thì JSON; không có `body` thì JSON của bản ghi). `attributes`: `resource.<tên>`, `scope.name`, `scope.version`, `attr.<tên>`, `severity_text`, `severity_number`, `trace_id`, `span_id`; `envelope_time` từ `time_unix_nano`, không có thì `observed_time_unix_nano`. `traceId` sai độ dài: giữ bản ghi, `envelope_error`. Băm cho `event_id`: bản ghi cùng resource và scope viết lại bằng protobuf tất định, nên hai cách mã hoá ra cùng mã.
+**JSON tự giải:** `protojson` đọc `traceId` hex như base64 và không báo lỗi. Bộ giải riêng theo quy ước OTLP/JSON: tên lowerCamelCase, `traceId`/`spanId` hex, số 64 bit dạng số hay chuỗi, enum là số, `bytes` base64, trường lạ bỏ qua, `null` trong mảng và hai giá trị trong một `AnyValue` là 400. Ra cùng struct proto rồi đi một đường với protobuf. Chuỗi protobuf không phải UTF-8 là 400, như đặc tả đòi.
 
-**Trả lời:** 200 với `ExportLogsServiceResponse` rỗng, không đặt `partial_success`. Lỗi: `google.rpc.Status` cùng kiểu nội dung với yêu cầu, viết bằng `protowire` (hai trường, không thêm thư viện). Lỗi phía ta là 503 + `Retry-After`; token sai là 401.
+**Một bản ghi:** payload là `body` (chuỗi thì chính nó, khác thì JSON giữ thứ tự khoá); không có `body` hay `body` là chuỗi rỗng thì JSON của bản ghi. `attributes`, theo thứ tự bị cắt: `severity_text`, `severity_number`, `trace_id`, `span_id`, `event_name`, `scope.name`, `scope.version`, `attr.<tên>`, `resource.<tên>`, `scope.attr.<tên>`. `envelope_time` từ `time_unix_nano`, không có thì `observed_time_unix_nano`; quá miền `int64` là `envelope_error`. Mã vết sai độ dài hay không phải hex: giữ bản ghi, giữ chữ đã gửi trong thuộc tính, `envelope_error`; toàn số 0 là không có. Thuộc tính của `resource` và `scope` được viết thành chữ một lần và cắt sẵn tới trần của một bản ghi.
+
+**Băm cho `event_id`:** SHA-256 của `resource` ‖ SHA-256 của `scope` ‖ bản ghi, cả ba viết lại bằng protobuf tất định sau khi bỏ trường lạ, nên hai cách mã hoá ra cùng mã. Băm `resource` riêng để không chép nó 10.000 lần. Mã vết không phải hex được nối thêm vào sau.
+
+**Trả lời:** 200 với `ExportLogsServiceResponse` rỗng (`{}` hay 0 byte), không đặt `partial_success`. Lỗi: `google.rpc.Status` cùng kiểu nội dung với yêu cầu (kiểu lạ thì JSON), viết bằng `protowire` (hai trường, không thêm thư viện). Lỗi phía ta, kể cả nguồn gửi quá nhanh, là 503 + `Retry-After`; thiếu hay sai token là 401; quá trần là 413. Thân tới quá chậm cũng là 503 như cửa HEC: đặc tả OTLP liệt 408 là gửi lại được, nhưng exporter `otlphttp` của Collector chỉ gửi lại 429, 502, 503, 504 và bỏ lô ở 408.
+
+**Cho ticket 59:** mẫu cấu hình Collector phải đặt `send_batch_max_size` sao cho một lô dưới 4 MiB, vì Collector bỏ lô bị 413.
 
 ### 3.11 Syslog TCP và UDP theo địa chỉ (ticket 57, 58)
 
@@ -617,6 +623,7 @@ GRANT SELECT ON siem.audit_export TO siem_api;
 | Giải nén cùng lúc | 16 (ngân sách 64 MiB) | 503 + `Retry-After` |
 | Thuộc tính vỏ của một bản ghi | 256 cái, 64 KiB | cắt, `envelope_error` |
 | Thuộc tính vỏ của cả lô | 32 MiB (phần vỏ dùng chung nhân theo số bản ghi) | bản ghi sau không còn thuộc tính, `envelope_error` |
+| Giá trị lồng của một thân OTLP | 1.000.000 (message protobuf hay đối tượng JSON); `AnyValue` 100 tầng | 413; 400 |
 | Dải địa chỉ khai | 1.024; không rộng hơn `/8`, `/32` | từ chối lúc khai |
 | Địa chỉ lạ được nhớ | 100 | bỏ địa chỉ cũ nhất |
 | Gói UDP | 65.527 byte | — |

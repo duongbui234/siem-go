@@ -120,8 +120,17 @@ func head(n string) string {
 	return "POST /ingest HTTP/1.1\r\nHost: siem\r\nAuthorization: Bearer " + bastionToken + "\r\nContent-Length: " + n + "\r\n\r\n"
 }
 
+// slowHEC và slowOTLP là yêu cầu khai 100 byte thân mà chỉ gửi 3, ở hai cửa còn lại.
+const (
+	slowHEC = "POST /services/collector/event HTTP/1.1\r\nHost: siem\r\nAuthorization: Splunk " + bastionToken +
+		"\r\nContent-Length: 100\r\n\r\nabc"
+	slowOTLP = "POST /v1/logs HTTP/1.1\r\nHost: siem\r\nAuthorization: Bearer " + bastionToken +
+		"\r\nContent-Type: application/x-protobuf\r\nContent-Length: 100\r\n\r\nabc"
+)
+
 // Client nhỏ giọt bị cắt: header sau 5 giây, không câu trả lời; thân sau 30 giây, 408 và chỗ đã
-// giữ được trả (T-22).
+// giữ được trả (T-22). Ở cửa HEC và OTLP cùng ca đó là 503, vì bên gửi bỏ lô khi gặp 408: exporter
+// otlphttp của Collector chỉ gửi lại 429, 502, 503, 504.
 func TestIngest_SlowBody_T22(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -132,6 +141,8 @@ func TestIngest_SlowBody_T22(t *testing.T) {
 	}{
 		{name: "header không bao giờ xong", sent: "POST /ingest HTTP/1.1\r\nHost: siem\r\n", code: 0, at: readHeaderTimeout},
 		{name: "thân không bao giờ xong", sent: head("100") + "abc", code: http.StatusRequestTimeout, at: readTimeout},
+		{name: "HEC: thân không bao giờ xong", sent: slowHEC, code: http.StatusServiceUnavailable, at: readTimeout},
+		{name: "OTLP: thân không bao giờ xong", sent: slowOTLP, code: http.StatusServiceUnavailable, at: readTimeout},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

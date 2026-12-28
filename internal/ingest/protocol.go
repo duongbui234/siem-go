@@ -52,10 +52,14 @@ type records struct {
 // protocolFor chọn giao thức theo đường dẫn. Mọi đường không thuộc giao thức khác rơi vào POST /ingest, nơi đường lạ
 // được trả 404 sau khi xác thực.
 func protocolFor(path string) protocol {
-	if path == hecRoot || strings.HasPrefix(path, hecRoot+"/") {
+	switch {
+	case path == hecRoot || strings.HasPrefix(path, hecRoot+"/"):
 		return hecProtocol{}
+	case path == otlpPath:
+		return otlpProtocol{}
+	default:
+		return linesProtocol{}
 	}
-	return linesProtocol{}
 }
 
 // refusalKind là loại của câu trả lời, chưa mang hình dạng của giao thức nào. Mỗi giao thức đổi nó ra mã HTTP và thân
@@ -90,6 +94,10 @@ const (
 	kindTimeout
 	// kindUnreadable: không đọc được hết thân.
 	kindUnreadable
+	// kindUnsupportedType: Content-Type mà giao thức không đọc được.
+	kindUnsupportedType
+	// kindTooManyValues: thân nở ra quá nhiều giá trị lồng nhau (OTLP).
+	kindTooManyValues
 	// kindBadFormat: một sự kiện của thân không đúng dạng của giao thức.
 	kindBadFormat
 	// kindNoAck: hỏi ack của HEC, thứ siem-go không làm vì 200 đã là bền.
@@ -155,7 +163,8 @@ func (out outcome) refused(ref *refusal) outcome {
 		out.retry = int(b[0])%5 + 1
 	case kindAccepted, kindNoToken, kindBadAuth, kindRejectedToken, kindNotFound, kindMethodNotAllowed,
 		kindUnsupportedEncoding, kindBadBatchID, kindBodyTooLarge, kindTooManyRecords, kindEmptyBody, kindBadArray,
-		kindCorruptGzip, kindTimeout, kindUnreadable, kindBadFormat, kindNoAck, kindHealthy, kindUnhealthy:
+		kindCorruptGzip, kindTimeout, kindUnreadable, kindUnsupportedType, kindTooManyValues, kindBadFormat, kindNoAck,
+		kindHealthy, kindUnhealthy:
 	}
 	return out
 }
