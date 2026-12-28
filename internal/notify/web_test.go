@@ -208,8 +208,9 @@ func TestWeb_Refusals(t *testing.T) {
 // TestNotify_ErrorsHideURL_T11: net/http chép cả URL vào lỗi, mà URL của cả ba loại là bí mật. Không kiểu hỏng nào để nó lọt vào câu lỗi hay vào loại lỗi lưu trong PostgreSQL.
 func TestNotify_ErrorsHideURL_T11(t *testing.T) {
 	t.Parallel()
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
+	// Cổng đặc quyền mà không dịch vụ nào dùng: kết nối bị từ chối ngay. Mở một máy chủ rồi đóng để "mượn" cổng trống thì
+	// một bài chạy song song có thể chiếm lại đúng cổng đó, và bài này đỏ tuỳ lượt.
+	const nobody = "http://127.0.0.1:1"
 	hanging := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body) // chưa đọc hết thân thì máy chủ không biết bên kia đã bỏ đi
 		<-r.Context().Done()
@@ -226,9 +227,9 @@ func TestNotify_ErrorsHideURL_T11(t *testing.T) {
 		channel          Channel
 		secret           logging.Secret
 	}{
-		{"không ai nghe", closed.URL, "network", loopback(), telegram, botToken},
+		{"không ai nghe", nobody, "network", loopback(), telegram, botToken},
 		{"nhận rồi im", hanging.URL, "timeout", loopback(), telegram, botToken},
-		{"địa chỉ nội bộ", closed.URL, "blocked", egress.New(egress.Config{}), telegram, botToken},
+		{"địa chỉ nội bộ", nobody, "blocked", egress.New(egress.Config{}), telegram, botToken},
 		{"tên máy không có", "https://khong-co.invalid", "dns", egress.New(egress.Config{Resolver: noDNS}), telegram, botToken},
 		{"webhook tới máy không có", "", "dns", egress.New(egress.Config{Resolver: noDNS}), hook, "https://khong-co.invalid/AAbot-gia khoa-ky-cho-bai-thu"},
 		{"webhook có địa chỉ ở máy khác", "", "bad-address", echo, hook, "https://ke-xau.test/AAbot-gia khoa-ky-cho-bai-thu"},
