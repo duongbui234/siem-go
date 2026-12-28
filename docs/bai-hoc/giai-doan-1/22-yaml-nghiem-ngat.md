@@ -24,10 +24,10 @@ go test -race ./internal/detect/... && make build && bin/siemctl rule validate c
 Đầu vào: bản sao của `do-mat-khau.yaml` sửa sai ba chỗ.
 
 ```yaml
-severity: urgent          # dòng 6: mức không có
+severity: urgent          # dòng 7: mức không có
 …
-  | where lan < 10        # trong khối query bắt đầu ở dòng 11
-cooldown: 1h              # dòng 15: khoá chưa chạy
+wait: 2h                  # dòng 17: quá 1 giờ
+dataset: auth             # dòng 18: khoá chưa chạy
 ```
 
 `detect.LoadDir` gọi `Load(os.DirFS(dir))`, rồi mỗi tệp `*.yaml` qua `Parse` (`internal/detect/rule.go`):
@@ -38,12 +38,12 @@ root, err := document(data)        // một tài liệu, là mapping: root.Conte
 for i := 0; i+1 < len(root.Content); i += 2 {
     k, v := root.Content[i], root.Content[i+1]   // k.Line là số dòng trong tệp
     switch {
-    case laterKeys[key]:           // "cooldown": fail(15, "cooldown", "not supported yet")
+    case laterKeys[key]:           // "dataset": fail(18, "dataset", "not supported yet")
     case !slices.Contains(ruleKeys, key):        // khoá lạ: không chạy với tệp này
     case key == "entity":          // ["src_endpoint.ip"]
     default:
-        if err := r.set(key, v); err != nil {    // "severity": fail(6, …)
-            fail(k.Line, key, err)               // "query": setQuery → onlyGrows trả false, fail(11, …)
+        if err := r.set(key, v); err != nil {    // "severity": fail(7, …)
+            fail(k.Line, key, err)               // "wait": fail(17, …)
         }
     }
 }
@@ -61,14 +61,14 @@ Kết quả thật:
 
 ```text
 siemctl: rules in …/badrules:
-do-mat-khau.yaml:6: severity: must be info, low, medium, high or critical
-do-mat-khau.yaml:11: query: after stats, "where" may only test the count column with > or >=, without NOT
-do-mat-khau.yaml:15: cooldown: not supported yet
+do-mat-khau.yaml:7: severity: must be info, low, medium, high or critical
+do-mat-khau.yaml:17: wait: must be 0 or a duration in whole seconds up to 1h, such as "5m"
+do-mat-khau.yaml:18: dataset: not supported yet
 ```
 
 `runRule` (`internal/siemctl/rule.go`) bọc nó trong `*UsageError`, nên mã thoát là 2.
 
-**Vì sao `lan < 10` bị cấm.** `jobs` đếm lại một cửa sổ còn mở nhiều lần, và số chỉ tăng. `lan >= 10` đã đúng thì mãi đúng. `lan < 10` đúng lúc 09:01 rồi sai lúc 09:03: cảnh báo đã tạo thành nói dối (INV-05). `onlyGrows` đi trên cây điều kiện và chỉ nhận `AND`, `OR` của "cột đếm `>` hay `>=`".
+Ở giai đoạn 1, `where lan < 10` cũng bị từ chối ngay tại đây, vì cửa sổ đang mở lúc nào cũng "ít". Giai đoạn 3 cho phép nó bằng cách chờ cửa sổ đóng: [bài 35](../giai-doan-3a/35-don-dieu.md).
 
 ## 3. Khái niệm Go mới
 
@@ -111,9 +111,8 @@ return errors.Join(errs...)    // Error() nối bằng xuống dòng
 Đều đã thử, rồi trả mã về (`go test ./internal/detect/`):
 
 1. Trong `document`, đổi `!errors.Is(err, io.EOF)` thành `err != nil && !errors.Is(err, io.EOF)`: tài liệu thứ hai lọt qua. `TestRuleFile_Shape/hai_tài_liệu` đỏ.
-2. Trong `onlyGrows`, đổi `(n.Op == query.OpGt || n.Op == query.OpGe)` thành `n.Op.Ordered()`. `TestRuleFile_LessThanRejected` đỏ ở `lan < 10`, `lan <= 10`.
-3. Trong `Parse`, trả `errs[0]` thay vì `errors.Join(errs...)`. `TestRuleFile_AllProblems` và `TestRuleFile_UnknownKey` đỏ.
-4. Trong `Load`, bỏ nhánh `.yml`. `TestLoad_Rejects/đuôi_yml` đỏ: luật `b.yml` biến mất trong im lặng.
+2. Trong `Parse`, trả `errs[0]` thay vì `errors.Join(errs...)`. `TestRuleFile_AllProblems` và `TestRuleFile_UnknownKey` đỏ.
+3. Trong `Load`, bỏ nhánh `.yml`. `TestLoad_Rejects/đuôi_yml` đỏ: luật `b.yml` biến mất trong im lặng.
 
 ## 6. Tự kiểm
 

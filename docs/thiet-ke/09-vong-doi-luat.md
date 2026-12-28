@@ -127,7 +127,7 @@ Vẫn từ chối: `eval`, `rex` và mọi lệnh trên từng dòng, hàm đọ
 
 **Sửa YAML khi đổi chế độ** (`internal/detect/rewrite.go`): chỉ hai giá trị `version` và `mode` bị thay, tại dòng và cột của `yaml.Node`; chú thích, thứ tự khoá và kiểu dấu nháy còn nguyên. Câu in ra được đọc lại để chắc hai giá trị đúng như đòi (không biên dịch lại câu tìm, nên luật đang hỏng vẫn tạm dừng được). Cách viết không sửa tại chỗ được (bí danh, thẻ kiểu, khối `>` hay `|`) là 400 `invalid-rule`, chế độ không đổi; người viết gửi lại tệp viết thẳng bằng `PUT` rồi đổi.
 
-**Phản hồi.** `POST /v1/rules` trả 201 `{"rule_id", "version": 1}` (201 từ ticket 31, cho giống các đường tạo khác; trước đó là 200). `POST /v1/rules/{id}/mode` nhận `{"mode": …}` và trả `{"rule_id", "version", "previous_version", "mode", "previous_mode"}`; đổi sang chế độ đang có thì hai số phiên bản bằng nhau.
+**Phản hồi.** `POST /v1/rules` trả 201 `{"rule_id", "version": 1}` (201 từ ticket 31, cho giống các đường tạo khác; trước đó là 200). `POST /v1/rules/{id}/mode` nhận `{"mode": …}` và trả `{"rule_id", "version", "previous_version", "mode", "previous_mode"}`; đổi sang chế độ đang có thì hai số phiên bản bằng nhau. Lưu (`POST` và `PUT`) một luật "ít hơn N" thì thân có thêm `"warnings": ["…"]`; không có gì để nhắc thì vắng khoá này (ticket 35).
 
 ### 3.3 Một lần chạy (ticket 29, 34, 35, 36)
 
@@ -173,11 +173,12 @@ Trang luật ghi "chắc chắn bắt đợt dài tới `window − step`". `ste
 
 `every` của luật là 1 phút, nên luật vẫn đúng hạn (NFR-17). Bù một quãng trễ dài với bước nhỏ và rất nhiều thực thể thì chạm trần một lần chạy, phần bỏ thành khoảng hở.
 
-**Luật "nhiều hơn N" và "ít hơn N".** Bộ biên dịch gọi một điều kiện là **chỉ lớn lên** khi nó gồm `AND`/`OR` của: `count`, `dc`, `max` với `>`, `>=`; `min` với `<`, `<=`; so sánh trên trường của `by`. Không có `where` cũng là chỉ lớn lên. Mọi thứ khác (`<`, `=`, `!=`, `NOT`, `sum`, `avg`, phân vị) là luật "ít hơn N":
+**Luật "nhiều hơn N" và "ít hơn N".** Bộ biên dịch gọi một điều kiện là **chỉ lớn lên** khi nó gồm `AND`/`OR` của: `count`, `dc` với `>`, `>=`; `max` với `>`, `>=` **trên trường kiểu số**; `min` với `<`, `<=`; phần chỉ đọc trường của `by` (kể cả `NOT`, `!=`: giá trị của nhóm không đổi). Không có `where` cũng là chỉ lớn lên. Mọi thứ khác (`<`, `=`, `!=`, `NOT` trên phép gộp, `sum`, `avg`, phân vị) là luật "ít hơn N". `max` trên trường chữ nằm ở nhóm này vì thứ tự so sánh đặt chữ sau mọi số, nên một giá trị chữ tới sau làm `max > 5` thôi đúng:
 
 - Chỉ tính cửa sổ đã đóng: `đầu + window + wait ≤ giờ kho`.
-- Cửa sổ cần tính gồm cửa sổ vừa đóng trong lần chạy này (hỏi kho các bước có sự kiện trong `window + wait` gần nhất) và cửa sổ đã đóng nhưng vừa có log tới muộn.
-- Log tới muộn làm thực thể hết thoả mà cảnh báo của cửa sổ đó đã có: ghi `alerts.recount`, trang hiện "tính lại ra 12". Cảnh báo giữ nguyên.
+- Cửa sổ cần tính gồm cửa sổ vừa tới lượt trong lần chạy này (`đầu + window + wait` rơi vào khoảng đang xét, tính bằng số học, không hỏi kho; cửa sổ rỗng chỉ ra một câu không dòng nào) và cửa sổ đã đóng nhưng vừa có log tới muộn.
+- Log tới muộn làm thực thể hết thoả mà cảnh báo của cửa sổ đó đã có: đếm lại cửa sổ (không `where`) và ghi `alerts.recount`, câu của cảnh báo nói "tính lại ra 12 sự kiện". Cảnh báo giữ nguyên; thực thể khớp trở lại thì xoá số đó. Chỉ xét cảnh báo sinh từ **đúng câu và đúng độ dài cửa sổ** đang chạy. Không ghi được gì cho: cửa sổ quá 100.000 nhóm hay quá trần số dòng, thực thể bị cắt vì dài quá 1.024 byte, và cửa sổ đã nhập vào cảnh báo của cửa sổ trước (thời gian nguội).
+- Log đến chậm hơn `wait` cả loạt (đường ống nghẽn) thì luật báo sai; cảnh báo được ghi thêm số tính lại khi log tới (TD-57).
 - Lưu loại luật này thì câu trả lời kèm lời nhắc: máy có 0 sự kiện không nhìn thấy được.
 
 **Luật khớp từng sự kiện.** Cửa sổ không gối nhau (bước = `window`). Quét đúng các cột `time`, `event_id`, `source_id`, trường thực thể và trường mà ngoại lệ nhắc, mới nhất trước, bỏ trùng theo `event_id`, và đếm theo thực thể. Mỗi sự kiện là một tín hiệu; cảnh báo gộp theo (luật, thực thể, cửa sổ) rồi theo thời gian nguội. Thực thể rỗng được thay bằng `event_id` (ADR-0036 mục 2).
@@ -422,12 +423,13 @@ ALTER TABLE siem.alerts
     ADD COLUMN IF NOT EXISTS entity_hash      bytea CHECK (octet_length(entity_hash) = 32),
     ADD COLUMN IF NOT EXISTS quiet_until      timestamptz,
     ADD COLUMN IF NOT EXISTS merged_windows   integer NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS recount          bigint,
+    ADD COLUMN IF NOT EXISTS recount          bigint CHECK (recount > 0),
     ADD COLUMN IF NOT EXISTS closed_sources   text[],
     ADD COLUMN IF NOT EXISTS acknowledged_by  text,
     ADD COLUMN IF NOT EXISTS returned_at      timestamptz,
     ADD COLUMN IF NOT EXISTS returned_sources text[];
 CREATE INDEX IF NOT EXISTS alerts_entity_idx ON siem.alerts (rule_id, entity_hash, window_start);
+CREATE INDEX IF NOT EXISTS alerts_window_idx ON siem.alerts (rule_id, window_start);   -- ticket 35: xét lại cửa sổ đã đóng
 CREATE INDEX IF NOT EXISTS alerts_legacy_entity_idx ON siem.alerts (rule_id, window_start) WHERE entity_hash IS NULL;
 GRANT UPDATE (merged_windows, recount, returned_at, returned_sources) ON siem.alerts TO siem_app;
 GRANT UPDATE (closed_sources, acknowledged_by) ON siem.alerts TO siem_api;

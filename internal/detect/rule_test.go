@@ -214,7 +214,7 @@ func TestRuleFile_SampleEvents(t *testing.T) {
 // không tưởng nó đang có tác dụng.
 func TestRuleFile_Unsupported(t *testing.T) {
 	t.Parallel()
-	for _, key := range []string{"dataset", "wait"} {
+	for _, key := range []string{"dataset"} {
 		t.Run(key, func(t *testing.T) {
 			t.Parallel()
 			rejects(t, validRule+key+": x\n", "x.yaml:13: "+key+": not supported yet")
@@ -226,28 +226,42 @@ func TestRuleFile_Unsupported(t *testing.T) {
 	})
 }
 
-// TestRuleFile_LessThanRejected: where sau stats chỉ được đòi số đếm đủ lớn. Số đếm của cửa sổ đang
-// mở chỉ tăng, nên điều kiện đã đúng thì không thành sai (INV-05).
-func TestRuleFile_LessThanRejected(t *testing.T) {
+// TestRuleFile_Wait_TD16: điều kiện có thể thôi đúng khi thêm sự kiện thì luật chờ cửa sổ đóng rồi chờ thêm wait (mặc
+// định 5m, người viết không phải khai gì); điều kiện chỉ lớn lên thì khai wait là lỗi, vì nó sẽ không làm gì.
+func TestRuleFile_Wait_TD16(t *testing.T) {
 	t.Parallel()
 	query := func(having string) string {
 		return with(t, "query", "query: '* | stats count() as lan by src_endpoint.ip | where "+having+"'")
 	}
 	for _, having := range []string{
 		"lan < 10", "lan <= 10", "lan = 10", "lan != 10", "NOT lan > 10", "NOT (lan >= 10 OR lan > 20)",
-		"lan > 5 lan < 10", `src_endpoint.ip = 45.9.1.2`,
+		"lan > 5 lan < 10",
 	} {
 		t.Run(having, func(t *testing.T) {
 			t.Parallel()
-			rejects(t, query(having), "x.yaml:9: query:", "after stats")
+			r, err := detect.Parse("x.yaml", []byte(query(having)))
+			if err != nil || !r.WaitsForClose() || r.Wait != 5*time.Minute {
+				t.Errorf("WaitsForClose = %v, Wait = %v, %v; muốn chờ 5m", r.WaitsForClose(), r.Wait, err)
+			}
 		})
 	}
-	for _, having := range []string{"lan > 10", "lan >= 10 lan > 3", "lan > 10 OR lan >= 3"} {
-		t.Run("nhận "+having, func(t *testing.T) {
+	for line, want := range map[string]time.Duration{"wait: 0": 0, "wait: 30s": 30 * time.Second, "wait: 1h": time.Hour} {
+		r, err := detect.Parse("x.yaml", []byte(query("lan < 10")+line+"\n"))
+		if err != nil || r.Wait != want {
+			t.Errorf("%s: Wait = %v, %v; muốn %v", line, r.Wait, err, want)
+		}
+	}
+	for _, line := range []string{"wait: 1h1s", "wait: -1s", "wait: 1500ms", "wait: 5", "wait: x"} {
+		rejects(t, query("lan < 10")+line+"\n", "x.yaml:10: wait:")
+	}
+	for _, having := range []string{"lan > 10", "lan >= 10 lan > 3", "lan > 10 OR lan >= 3", `lan > 10 NOT src_endpoint.ip = 45.9.1.2`} {
+		t.Run("không chờ: "+having, func(t *testing.T) {
 			t.Parallel()
-			if _, err := detect.Parse("x.yaml", []byte(query(having))); err != nil {
-				t.Errorf("Parse: %v", err)
+			r, err := detect.Parse("x.yaml", []byte(query(having)))
+			if err != nil || r.WaitsForClose() || r.Wait != 0 {
+				t.Errorf("WaitsForClose = %v, Wait = %v, %v; muốn không chờ", r.WaitsForClose(), r.Wait, err)
 			}
+			rejects(t, query(having)+"wait: 5m\n", "x.yaml:10: wait: only for a rule whose condition can stop being true")
 		})
 	}
 }
@@ -298,9 +312,9 @@ func TestRuleFile_BadValue(t *testing.T) {
 		{"query có eval", "query", "query: '* | eval a=1 | stats count() by src_endpoint.ip'", "other commands are not available in rules yet"},
 		{"query có eval sau stats", "query", "query: '* | stats count() as n by src_endpoint.ip | eval b=n'", "other commands are not available in rules yet"},
 		{"query có lệnh trên từng dòng", "query", "query: '* | head 100 | stats count() by src_endpoint.ip'", "other commands are not available in rules yet"},
-		{"query gộp khác count", "query", "query: '* | stats dc(user.name) by src_endpoint.ip'", "a rule supports only \"stats count()\""},
-		{"query hai phép gộp", "query", "query: '* | stats count(), dc(user.name) by src_endpoint.ip'", "a rule supports only \"stats count()\""},
-		{"query dùng top", "query", "query: '* | top src_endpoint.ip'", "a rule supports only \"stats count()\""},
+		{"query gộp khác count", "query", "query: '* | stats dc(user.name) by src_endpoint.ip'", ""},
+		{"query hai phép gộp", "query", "query: '* | stats count(), dc(user.name) by src_endpoint.ip'", ""},
+		{"query dùng top", "query", "query: '* | top src_endpoint.ip'", "a rule supports only \"stats\""},
 		{"query gom theo unmapped", "query", "query: '* | stats count() by unmapped.tag'", "cannot group by unmapped"},
 		{"query đọc giờ", "query", "query: '* | where hour(src_endpoint.port)=1 | stats count() by src_endpoint.ip'", "not available in a rule yet"},
 		{"stats không by", "query", "query: '* | stats count()'", "entity:"},
@@ -344,13 +358,13 @@ func TestRuleFile_Shape(t *testing.T) {
 // không phải sửa rồi chạy lại từng lỗi.
 func TestRuleFile_AllProblems(t *testing.T) {
 	t.Parallel()
-	data := "id: X\nversion: 0\nseverity: urgent\nwait: 1m\n"
+	data := "id: X\nversion: 0\nseverity: urgent\ndataset: a\n"
 	_, err := detect.Parse("x.yaml", []byte(data))
 	if err == nil {
 		t.Fatal("Parse = nil")
 	}
 	for _, want := range []string{
-		"x.yaml:1: id:", "x.yaml:2: version:", "x.yaml:3: severity:", "x.yaml:4: wait: not supported yet",
+		"x.yaml:1: id:", "x.yaml:2: version:", "x.yaml:3: severity:", "x.yaml:4: dataset: not supported yet",
 		"name: missing", "mode: missing", "every: missing", "window: missing", "entity: missing", "query: missing",
 	} {
 		if !strings.Contains(err.Error(), want) {

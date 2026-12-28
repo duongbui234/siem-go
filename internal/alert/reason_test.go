@@ -118,3 +118,20 @@ func TestReason_ShowsOffset(t *testing.T) {
 		t.Errorf("Reason = %s", got)
 	}
 }
+
+// Log tới muộn làm cửa sổ hết "ít": câu vẫn giữ số lúc kêu và nói thêm số tính lại.
+func TestReason_Recount_TD16(t *testing.T) {
+	t.Parallel()
+	a := alert.Alert{RuleName: "Ít đăng nhập", SourceIDs: []string{"bastion"}, EventCount: 2}
+	if got := a.Reason(); strings.Contains(got, "tính lại") {
+		t.Errorf("chưa có số tính lại mà câu đã nói: %s", got)
+	}
+	a.Recount = 12
+	got := a.Reason()
+	if want := "từ nguồn bastion. Log tới muộn: cửa sổ đầu tính lại ra 12 sự kiện, không còn khớp. Điều kiện"; !strings.Contains(got, want) {
+		t.Errorf("Reason = %s", got)
+	}
+	if !strings.Contains(got, "thấy 2 sự kiện") {
+		t.Errorf("số lúc kêu bị đổi: %s", got)
+	}
+}

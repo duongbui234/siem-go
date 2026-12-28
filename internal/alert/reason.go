@@ -46,6 +46,10 @@ func (a Alert) reason(at func(time.Time) string) string {
 	if a.Status == StatusNew && len(a.ReturnedSources) > 0 {
 		sources += ". Thêm nguồn " + strings.Join(a.ReturnedSources, ", ") + ", trước đó " + a.AcknowledgedBy + " đã nhận"
 	}
+	// Luật "ít hơn N": người đọc cần biết điều cảnh báo nói không còn đúng với dữ liệu đã có đủ.
+	if a.Recount > 0 {
+		sources += ". Log tới muộn: cửa sổ đầu tính lại ra " + strconv.FormatInt(a.Recount, 10) + " sự kiện, không còn khớp"
+	}
 	return fmt.Sprintf("Luật %s (bản %d) thấy %d sự kiện có %s, từ %s tới %s, %s, từ nguồn %s. Điều kiện của luật: %s",
 		strconv.Quote(a.RuleName), a.RuleVersion, a.EventCount, strings.Join(entity, " và "),
 		at(a.FirstEventTime), at(a.LastEventTime), window, sources, query)

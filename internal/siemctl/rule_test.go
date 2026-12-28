@@ -27,7 +27,7 @@ func TestRuleValidate(t *testing.T) {
 func TestRuleValidate_Rejects(t *testing.T) {
 	t.Parallel()
 	bad := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bad, "x.yaml"), []byte("wait: 1m\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(bad, "x.yaml"), []byte("dataset: a\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -35,7 +35,7 @@ func TestRuleValidate_Rejects(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"tệp sai", []string{"rule", "validate", bad}, []string{bad, "x.yaml:1: wait: not supported yet", "x.yaml:1: id: missing"}},
+		{"tệp sai", []string{"rule", "validate", bad}, []string{bad, "x.yaml:1: dataset: not supported yet", "x.yaml:1: id: missing"}},
 		{"thư mục không có", []string{"rule", "validate", "/khong/co"}, []string{"/khong/co"}},
 		{"thư mục rỗng", []string{"rule", "validate", t.TempDir()}, []string{"no rule files"}},
 		{"hai thư mục", []string{"rule", "validate", "a", "b"}, []string{`"b"`}},

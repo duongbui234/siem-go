@@ -49,8 +49,12 @@ type Result struct {
 	Gaps         []Gap          // những đoạn lần chạy này không xét được
 	// Signals là các tín hiệu đã vào Kafka trong lần chạy này; vòng lập lịch điền sau Evaluate, Commit nhớ chúng.
 	Signals []Signal
-	More    bool // còn phần trễ chưa bù: chạy tiếp ngay
-	Limited bool // có cửa sổ bị bỏ vì quá trần số dòng; ghi vào last_error
+	// Closed là đầu các cửa sổ mà luật "ít hơn N" đã xét đủ trong lần chạy này; luật khác để rỗng.
+	Closed []time.Time
+	// Rechecks là số tính lại cần ghi vào cảnh báo cũ; vòng lập lịch điền từ Closed, Commit ghi.
+	Rechecks []alert.Recheck
+	More     bool // còn phần trễ chưa bù: chạy tiếp ngay
+	Limited  bool // có cửa sổ bị bỏ vì quá trần số dòng; ghi vào last_error
 }
 
 // Evaluator làm phần việc của một lần chạy, giữa lúc đánh dấu và lúc ghi. Nó được gọi đồng thời cho
@@ -541,6 +545,9 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 		if err == nil {
 			res.Signals, err = s.emit(held, res.Firings)
 			res.Gaps = append(paused, res.Gaps...)
+			if err == nil {
+				err = s.recheck(held, rule, &res) // trước alerting: cần cả lần khớp bị chặn
+			}
 			res.Firings = alerting(rule, res.Firings) // sau emit: mọi lần khớp đều có tín hiệu
 			alert.SortByWindow(res.Firings)           // cửa sổ sớm tạo cảnh báo, cửa sổ sau gộp vào
 			if err == nil {
@@ -576,6 +583,38 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 	}
 	s.announce(ctx, log, l.RuleID, written)
 	return res, nil
+}
+
+// recheck xét lại cảnh báo cũ của những cửa sổ mà luật "ít hơn N" vừa tính đủ: cảnh báo không còn lần khớp nào thì đếm
+// lại cửa sổ của nó và ghi số đó vào res.Rechecks; cảnh báo nay khớp lại thì xoá số cũ. Luật khác không có Closed nên
+// không làm gì. Cửa sổ không đếm lại được (quá trần số dòng) thì bỏ qua. Đọc lỗi thì cả lần chạy dừng và thử lại, vì
+// mốc đã dời thì cửa sổ đó không được xét lần nữa.
+func (s *Scheduler) recheck(ctx context.Context, r Rule, res *Result) error {
+	if len(res.Closed) == 0 {
+		return nil
+	}
+	sctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	gone, back, err := s.cfg.Store.Standing(sctx, r, res.Closed, res.Firings)
+	if err != nil {
+		return err
+	}
+	for _, id := range back {
+		res.Rechecks = append(res.Rechecks, alert.Recheck{AlertID: id})
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	counts, err := s.cfg.Evaluator.Recount(ctx, r, gone)
+	if err != nil {
+		return err
+	}
+	for _, c := range counts {
+		if c != nil {
+			res.Rechecks = append(res.Rechecks, alert.Recheck{AlertID: c.AlertID, Events: c.Events})
+		}
+	}
+	return nil
 }
 
 // resume trả chỗ lần chạy này bắt đầu xét từ, và khoảng hở cần ghi. Luật bật lại sau nháp hay tạm dừng thì không chạy

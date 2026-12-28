@@ -6,6 +6,7 @@ import (
 	"iter"
 	"net/netip"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -222,6 +223,83 @@ func TestRule_Evaluate_BurstWithinWindow_TD15(t *testing.T) {
 			if !slices.ContainsFunc(res.Firings, func(f alert.Firing) bool { return f.EventCount == 2 }) {
 				t.Fatalf("step %s, đợt từ %s: không cửa sổ nào đủ hai sự kiện: %+v", step, first.Format(time.TimeOnly), res.Firings)
 			}
+		}
+	}
+}
+
+// TestRule_Evaluate_LessThan_ClosedOnly: luật "ít hơn N" chỉ tính cửa sổ đã đóng và đã chờ đủ wait, kể cả khi không có
+// log mới (cửa sổ vừa tới lượt); cửa sổ đang mở hay còn đang chờ thì không. Log tới muộn vào cửa sổ đã đóng làm nó được
+// tính lại, và địa chỉ không còn ít hơn N thì không còn lần khớp nào: Closed cho biết cửa sổ đó đã xét đủ.
+func TestRule_Evaluate_LessThan_ClosedOnly(t *testing.T) {
+	t.Parallel()
+	const src = "class_uid=3002 status_id=2 | stats count() as lan by src_endpoint.ip | where lan < 3"
+	plan, err := query.Compile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := bruteForce(t)
+	r.Query, r.Plan, r.Step, r.Wait = src, plan, 5*time.Minute, time.Minute
+	var clock time.Time
+	events := &fakeEvents{clock: func() time.Time { return clock }, events: []fakeEvent{
+		{at: at(9, 52, 0), ingest: at(9, 52, 0), src: "10.0.0.1"},
+		{at: at(9, 57, 0), ingest: at(9, 57, 0), src: "10.0.0.2"},
+	}}
+	// run tính một lần từ mốc mark tới now, trả "địa-chỉ số" của mọi lần khớp và đầu các cửa sổ đã xét đủ.
+	run := func(mark, now time.Time) (fired []string, closed []string) {
+		t.Helper()
+		clock = now
+		res, err := detect.NewEvaluator(events).Evaluate(t.Context(), r, mark, now)
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		for _, f := range res.Firings {
+			fired = append(fired, f.Entity[0].Value+" "+strconv.FormatInt(f.EventCount, 10))
+		}
+		for _, w := range res.Closed {
+			closed = append(closed, w.Format("15:04"))
+		}
+		return fired, closed
+	}
+	// 10:00: cửa sổ 09:50 đóng 09:55, chờ tới 09:56: vừa tới lượt. Cửa sổ 09:55 đóng 10:00, còn chờ tới 10:01.
+	fired, closed := run(at(9, 58, 0), at(10, 0, 0))
+	if diff := cmp.Diff([][]string{{"10.0.0.1 1"}, {"09:50"}}, [][]string{fired, closed}); diff != "" {
+		t.Errorf("lượt 10:00 (-muốn +nhận):\n%s", diff)
+	}
+	fired, closed = run(at(10, 0, 0), at(10, 2, 0))
+	if diff := cmp.Diff([][]string{{"10.0.0.2 1"}, {"09:55"}}, [][]string{fired, closed}); diff != "" {
+		t.Errorf("lượt 10:02 (-muốn +nhận):\n%s", diff)
+	}
+	for range 3 {
+		events.events = append(events.events, fakeEvent{at: at(9, 53, 0), ingest: at(10, 4, 0), src: "10.0.0.1"})
+	}
+	// 10:05: log muộn làm 10.0.0.1 thành 4 lần, nên cửa sổ 09:50 được xét lại và địa chỉ đó không còn khớp. Cửa sổ 09:55
+	// tính lại do phần lùi 2 phút, ra đúng kết quả cũ (INV-05).
+	fired, closed = run(at(10, 3, 0), at(10, 5, 0))
+	if diff := cmp.Diff([][]string{{"10.0.0.2 1"}, {"09:50", "09:55"}}, [][]string{fired, closed}); diff != "" {
+		t.Errorf("lượt 10:05 (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// TestRule_Evaluate_LessThan_EpochAligned: cửa sổ tới lượt phải bắt đầu đúng chỗ kho canh (bội của bước tính từ 1970),
+// không phải chỗ time.Truncate canh (tính từ năm 1). Với bước 7 phút hai cách lệch nhau 1 phút.
+func TestRule_Evaluate_LessThan_EpochAligned(t *testing.T) {
+	t.Parallel()
+	const src = "* | stats count() as lan by src_endpoint.ip | where lan < 3"
+	plan, err := query.Compile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := bruteForce(t)
+	r.Query, r.Plan, r.Window, r.Step = src, plan, 7*time.Minute, 7*time.Minute
+	now := at(10, 0, 0)
+	events := &fakeEvents{clock: func() time.Time { return now }}
+	res, err := detect.NewEvaluator(events).Evaluate(t.Context(), r, now.Add(-20*time.Minute), now)
+	if err != nil || len(res.Closed) == 0 {
+		t.Fatalf("Evaluate: %v, cửa sổ %v", err, res.Closed)
+	}
+	for _, w := range res.Closed {
+		if w.Unix()%(7*60) != 0 {
+			t.Errorf("cửa sổ %s không canh theo epoch", w.Format(time.TimeOnly))
 		}
 	}
 }

@@ -178,8 +178,11 @@ type Alert struct {
 	ReturnedSources []string
 	// MergedWindows là số cửa sổ khác, ngoài cửa sổ tạo cảnh báo, đã khớp và nhập vào nó.
 	MergedWindows int
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Recount khác 0 là log tới muộn làm cửa sổ của cảnh báo tính lại ra từng ấy sự kiện và không còn khớp (luật "ít
+	// hơn N"). Cảnh báo giữ nguyên, số này chỉ ghi thêm.
+	Recount   int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // DB là phần của pgx mà Store cần; *pgxpool.Pool và pgx.Tx đều thoả. Nhận giao dịch để bộ chạy
@@ -402,7 +405,7 @@ type Position struct {
 const columns = `alert_id, rule_id, rule_version, rule_name, severity, rule_query,
     entity_fields, entity_values, entity_truncated, window_start, window_end,
     event_count, first_event_time, last_event_time, source_ids,
-    status, verdict, note, acknowledged_at, closed_at, merged_windows, created_at, updated_at,
+    status, verdict, note, acknowledged_at, closed_at, merged_windows, coalesce(recount, 0), created_at, updated_at,
     coalesce(acknowledged_by, ''), returned_sources`
 
 // Điều kiện phạm vi nguồn (LLD 07 mục 3.3) đi cùng mọi câu đọc và đổi, với hai tham số "mọi nguồn" và "danh sách
@@ -483,7 +486,7 @@ func scanAlert(row pgx.CollectableRow) (Alert, error) {
 	err := row.Scan(&a.ID, &a.RuleID, &a.RuleVersion, &a.RuleName, &a.Severity, &a.RuleQuery,
 		&fields, &values, &a.EntityTruncated, &a.WindowStart, &a.WindowEnd,
 		&a.EventCount, &a.FirstEventTime, &a.LastEventTime, &a.SourceIDs,
-		&a.Status, &verdict, &a.Note, &acknowledged, &closedAt, &a.MergedWindows, &a.CreatedAt, &a.UpdatedAt,
+		&a.Status, &verdict, &a.Note, &acknowledged, &closedAt, &a.MergedWindows, &a.Recount, &a.CreatedAt, &a.UpdatedAt,
 		&a.AcknowledgedBy, &a.ReturnedSources)
 	if err != nil {
 		return Alert{}, err

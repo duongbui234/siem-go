@@ -173,6 +173,21 @@ type ruleChangeJSON struct {
 	RuleID          string `json:"rule_id"`
 	Version         int32  `json:"version"`
 	PreviousVersion int32  `json:"previous_version,omitempty"`
+	// Warnings là điều người lưu cần biết dù luật đúng; vắng khi không có gì.
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// warnAbsence là lời nhắc của luật "ít hơn N" (LLD 09 mục 3.3): "stats by" không có dòng nào cho thứ không gửi gì.
+const warnAbsence = "This rule waits for each window to close and only counts what sent at least one matching event in it: " +
+	"a machine or user that sends nothing is not noticed."
+
+// ruleWarnings trả lời nhắc cho tệp luật data đã được lưu. Tệp không đọc được thì không nhắc gì: lần lưu đã qua nên
+// không xảy ra.
+func ruleWarnings(data []byte) []string {
+	if rule, err := detect.Parse("rule.yaml", data); err == nil && rule.WaitsForClose() {
+		return []string{warnAbsence}
+	}
+	return nil
 }
 
 // fieldProblem là một chỗ sai của tệp luật trong thân problem.
@@ -288,7 +303,7 @@ func (h *Handler) updateRule(w http.ResponseWriter, r *http.Request, by Caller) 
 		return nil, h.ruleError(r.Context(), err)
 	}
 	h.storeUp(true)
-	return encode(ruleChangeJSON{RuleID: id, Version: change.To, PreviousVersion: change.From})
+	return encode(ruleChangeJSON{RuleID: id, Version: change.To, PreviousVersion: change.From, Warnings: ruleWarnings(data)})
 }
 
 // forbid ghi một dòng "bị từ chối" và trả 403: người gọi qua được quyền của đường nhưng việc này đòi thêm điều kiện,
@@ -338,7 +353,7 @@ func (h *Handler) createRule(w http.ResponseWriter, r *http.Request, by Caller) 
 		return nil, h.ruleError(r.Context(), err)
 	}
 	h.storeUp(true)
-	return encode(ruleChangeJSON{RuleID: id, Version: 1})
+	return encode(ruleChangeJSON{RuleID: id, Version: 1, Warnings: ruleWarnings(data)})
 }
 
 // ruleModeJSON là thân của POST /v1/rules/{id}/mode thành công.

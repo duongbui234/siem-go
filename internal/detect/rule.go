@@ -38,10 +38,13 @@ const (
 	maxCooldown  = 24 * time.Hour
 	// defaultCooldown là thời gian nguội khi tệp không khai cooldown (ADR-0034).
 	defaultCooldown = time.Hour
-	minEvery        = 10 * time.Second
-	maxEvery        = 24 * time.Hour
-	minWindow       = time.Minute
-	maxWindow       = 24 * time.Hour
+	// defaultWait là thời gian chờ sau khi cửa sổ đóng, cho luật "ít hơn N" không khai wait; maxWait là trần của nó.
+	defaultWait = 5 * time.Minute
+	maxWait     = time.Hour
+	minEvery    = 10 * time.Second
+	maxEvery    = 24 * time.Hour
+	minWindow   = time.Minute
+	maxWindow   = 24 * time.Hour
 )
 
 // idRe là dạng của id luật. id đi vào khoá cảnh báo và nhãn metric, nên chỉ có ký tự an toàn.
@@ -71,7 +74,9 @@ type Rule struct {
 	Plan   *query.Plan // Query đã biên dịch; luôn có Stats với một hay hai trường By, chính là thực thể
 	Author string      // khoá author; rỗng khi không khai. Người thật của mỗi phiên bản nằm trong bảng
 	// Cooldown là thời gian nguội sau một cảnh báo của cùng thực thể; 0 là tắt, mặc định 60 phút.
-	Cooldown  time.Duration
+	Cooldown time.Duration
+	// Wait chỉ có nghĩa khi WaitsForClose: cửa sổ đóng xong còn chờ chừng này rồi mới tính, để log tới muộn kịp vào kho.
+	Wait      time.Duration
 	Technique []string // mã ATT&CK; nil khi không khai
 	Source    string   // nguyên văn YAML, thứ bảng luật giữ
 	File      string   // tên tệp đã đọc; rỗng với luật đọc từ bảng
@@ -113,6 +118,10 @@ func (r Rule) step() time.Duration {
 	return r.Step
 }
 
+// WaitsForClose báo luật chỉ được tính trên cửa sổ đã đóng và đã chờ thêm Wait: điều kiện sau stats của nó có thể thôi
+// đúng khi có thêm sự kiện ("ít hơn N"), nên kêu trên cửa sổ đang mở là báo động giả (TD-16).
+func (r Rule) WaitsForClose() bool { return r.Plan != nil && !r.Plan.OnlyGrows() }
+
 // FieldError là một chỗ sai của tệp luật: khoá nào, ở dòng nào. REST và trang luật dùng nó để chỉ đúng dòng.
 type FieldError struct {
 	File string
@@ -134,11 +143,11 @@ func (e *FieldError) Unwrap() error { return e.Err }
 var ruleKeys = []string{"id", "version", "name", "severity", "mode", "every", "window", "entity", "query"}
 
 // optionalKeys là các khoá được bỏ.
-var optionalKeys = []string{"author", "cooldown", "step", "technique", "tests"}
+var optionalKeys = []string{"author", "cooldown", "step", "technique", "tests", "wait"}
 
 // laterKeys là khoá mà ADR-0034 có nói nhưng chưa chạy. Báo riêng để người viết biết nó chưa có tác
 // dụng, chứ không phải gõ sai tên.
-var laterKeys = map[string]bool{"wait": true, "dataset": true}
+var laterKeys = map[string]bool{"dataset": true}
 
 // LoadDir đọc mọi luật trong thư mục dir trên đĩa. Đây là hàm mà siemctl rule validate và target
 // jobs cùng dùng, nên tệp qua được lệnh kiểm thì jobs đọc được.
@@ -299,6 +308,17 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 	case r.Step != 0 && (r.Step < r.Window/10 || r.Step > r.Window || r.Window%r.Step != 0):
 		fail(seen["step"], "step", fmt.Errorf("must divide window (%s) evenly and be at least a tenth of it (%s)", r.Window, r.Window/10))
 	}
+	// wait so với câu truy vấn nên cũng kiểm sau khi đọc cả hai. Câu không biên dịch được thì đã báo.
+	switch {
+	case r.Plan == nil:
+	case r.WaitsForClose():
+		if seen["wait"] == 0 {
+			r.Wait = defaultWait
+		}
+	case seen["wait"] != 0:
+		fail(seen["wait"], "wait", errors.New(`only for a rule whose condition can stop being true as events arrive `+
+			`(<, <=, =, !=, NOT, sum, avg, percentiles): this one never stops matching, so it fires as soon as it matches`))
+	}
 	if tests != nil && samples {
 		runSamples(tests, r.Plan, func(line int, err error) { fail(line, "tests", err) })
 	}
@@ -398,9 +418,12 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 	if key == "technique" {
 		return r.setTechnique(v)
 	}
-	// "cooldown: 0" là số trong YAML; các giá trị khác của nó là chữ như "10m".
-	if key == "cooldown" && v.Kind == yaml.ScalarNode && v.ShortTag() == "!!int" && v.Value == "0" {
-		r.Cooldown = 0
+	// "cooldown: 0" và "wait: 0" là số trong YAML; các giá trị khác của chúng là chữ như "10m". 0 là giá trị zero của
+	// trường, nên không phải gán.
+	if (key == "cooldown" || key == "wait") && v.Kind == yaml.ScalarNode && v.ShortTag() == "!!int" && v.Value == "0" {
+		if key == "cooldown" {
+			r.Cooldown = 0
+		}
 		return nil
 	}
 	s, err := str(v)
@@ -450,6 +473,12 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 			return errors.New(`must be a duration in whole seconds that divides window, at least a tenth of it, such as "1m"`)
 		}
 		r.Step = d
+	case "wait":
+		d, err := time.ParseDuration(s)
+		if err != nil || d < 0 || d > maxWait || d%time.Second != 0 {
+			return errors.New(`must be 0 or a duration in whole seconds up to 1h, such as "5m"`)
+		}
+		r.Wait = d
 	case "cooldown":
 		d, err := time.ParseDuration(s)
 		if err != nil || d != 0 && (d < minCooldown || d > maxCooldown) {
@@ -504,35 +533,16 @@ func (r *Rule) setQuery(s string) error {
 	if plan.Stats == nil {
 		return errors.New(`must have a "stats" command, such as: stats count() as n by src_endpoint.ip`)
 	}
-	// Cảnh báo dựng từ số đếm và các trường by; phép gộp khác và cột unmapped chưa có chỗ trong cảnh báo.
-	if !plan.Stats.PlainCount() {
-		return errors.New(`a rule supports only "stats count()": other aggregations, top and timechart are not available in rules yet`)
+	// Cảnh báo dựng từ số sự kiện của nhóm và các trường by, nên phép gộp nào cũng được; top, rare, timechart và chart
+	// ra bảng khác hình. Cột unmapped chưa có chỗ trong cảnh báo.
+	if plan.Stats.Cmd != query.GatherStats {
+		return errors.New(`a rule supports only "stats": top, rare, timechart and chart are not available in rules`)
 	}
 	if slices.ContainsFunc(plan.Stats.By, func(f query.Field) bool { return f >= query.FieldExtra }) {
 		return errors.New("a rule cannot group by unmapped fields yet")
 	}
-	if plan.Having != nil && !onlyGrows(plan.Having) {
-		return errors.New(`after stats, "where" may only test the count column with > or >=, without NOT`)
-	}
 	r.Query, r.Plan = s, plan
 	return nil
-}
-
-// onlyGrows báo e, một khi đã đúng, thì vẫn đúng khi số đếm tăng. Cửa sổ còn mở được đếm lại nhiều
-// lần với số chỉ tăng, nên điều kiện như thế thì cảnh báo đã tạo không bao giờ thành sai (INV-05).
-func onlyGrows(e query.Expr) bool {
-	var args []query.Expr
-	switch n := e.(type) {
-	case *query.And:
-		args = n.Args
-	case *query.Or:
-		args = n.Args
-	case *query.Compare:
-		return n.Field == query.FieldCount && (n.Op == query.OpGt || n.Op == query.OpGe)
-	default: // Not
-		return false
-	}
-	return !slices.ContainsFunc(args, func(a query.Expr) bool { return !onlyGrows(a) })
 }
 
 // str trả chữ của một giá trị YAML kiểu chuỗi.

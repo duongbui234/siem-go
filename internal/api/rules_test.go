@@ -232,6 +232,27 @@ func TestRules_PublishRequired_T56(t *testing.T) {
 	}
 }
 
+// TestRules_AbsenceWarning_TD16: lưu luật "ít hơn N" thì câu trả lời kèm lời nhắc máy im hẳn không được thấy; lưu luật
+// "nhiều hơn N" (TestRules_Create_T56) thì không có khoá warnings.
+func TestRules_AbsenceWarning_TD16(t *testing.T) {
+	t.Parallel()
+	less := strings.Replace(newRule("draft"), "n > 3", "n < 3", 1)
+	f := &fakeRules{rules: []detect.Stored{storedRule("a")}}
+	h := rulesHandler(t, f, builtin("qt-1", auth.RoleAdmin), &fakeDenials{})
+	for _, tc := range []struct{ method, path string }{{http.MethodPost, "/v1/rules"}, {http.MethodPut, "/v1/rules/a"}} {
+		var out struct {
+			Warnings []string `json:"warnings"`
+		}
+		w := ruleRequest(t, h, tc.method, tc.path, less)
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%s: %d %s", tc.method, w.Code, w.Body)
+		}
+		if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "sends nothing is not noticed") {
+			t.Errorf("%s: warnings = %q", tc.method, out.Warnings)
+		}
+	}
+}
+
 // newRule là YAML của một luật mới ở chế độ mode.
 func newRule(mode string) string {
 	return "id: moi\nversion: 1\nname: Luật mới\nseverity: low\nmode: " + mode + "\nevery: 1m\nwindow: 5m\n" +

@@ -81,6 +81,10 @@ type StateStore interface {
 	// Spans trả những quãng phải đếm lại trước khi Commit ghi firings, đã xếp bằng alert.SortByWindow: cảnh báo nào sẽ
 	// phủ hơn một cửa sổ. Chỉ đọc.
 	Spans(ctx context.Context, firings []alert.Firing) ([]alert.Span, error)
+	// Standing xét cảnh báo đang có của các cửa sổ closed mà luật "ít hơn N" vừa tính đủ. gone là quãng phải đếm lại của
+	// những cảnh báo không còn lần khớp nào trong firings; back là mã của những cảnh báo đang mang số tính lại mà nay lại
+	// khớp. firings là mọi lần khớp của lần chạy, kể cả cái bị ngoại lệ chặn. Chỉ đọc.
+	Standing(ctx context.Context, r Rule, closed []time.Time, firings []alert.Firing) (gone []alert.Span, back []string, err error)
 	// Release nhả quyền và xoá dấu mà không dời mốc. disabled = true khi chính lần này làm luật bị
 	// ngắt. Quyền đã sang tay khác thì không làm gì.
 	Release(ctx context.Context, l Lease, f Failure) (disabled bool, err error)
@@ -394,6 +398,11 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 			return Written{}, err
 		}
 	}
+	for _, c := range res.Rechecks {
+		if err := alerts.SetRecount(ctx, c); err != nil {
+			return Written{}, err
+		}
+	}
 	for _, g := range res.Gaps {
 		var created bool
 		if err := tx.QueryRow(ctx, insertGap, rule, g.Kind, g.From, g.To, g.Reason).Scan(&created); err != nil {
@@ -504,6 +513,31 @@ func (s *PostgresState) Spans(ctx context.Context, firings []alert.Firing) ([]al
 		return nil, err
 	}
 	return alert.Spans(s.install, firings, open), nil
+}
+
+// Standing cài StateStore. Cảnh báo dài khác cửa sổ của luật bị bỏ qua: nó sinh từ một cách tính khác, nên "không còn
+// khớp" không nói được gì.
+func (s *PostgresState) Standing(ctx context.Context, r Rule, closed []time.Time, firings []alert.Firing) ([]alert.Span, []string, error) {
+	alerts, err := alert.NewStore(s.db).Standing(ctx, r.ID, r.Query, closed)
+	if err != nil || len(alerts) == 0 {
+		return nil, nil, err
+	}
+	matching := make(map[string]bool, len(firings))
+	for _, f := range firings {
+		matching[ids.NewAlertID(s.install, f.RuleID, f.Entity, f.WindowStart).String()] = true
+	}
+	var gone []alert.Span
+	var back []string
+	for _, a := range alerts {
+		switch {
+		case a.WindowEnd.Sub(a.WindowStart) != r.Window:
+		case !matching[a.AlertID]:
+			gone = append(gone, alert.Span{AlertID: a.AlertID, Entity: a.Entity, From: a.WindowStart, To: a.WindowEnd})
+		case a.Recount > 0:
+			back = append(back, a.AlertID)
+		}
+	}
+	return gone, back, nil
 }
 
 // Exceptions cài StateStore.

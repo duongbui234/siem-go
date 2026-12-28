@@ -1,6 +1,6 @@
 # 35: Luật "ít hơn N" chờ cửa sổ đóng
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** detect, query
 **Thiết kế:** mục 3A.5 (luật "ít hơn N") của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); TD-16. Chi tiết: [LLD 09](../../../docs/thiet-ke/09-vong-doi-luat.md) mục 3.3
@@ -12,9 +12,9 @@
 
 **Kiểm nhanh:** viết một luật `where lan < 5` với `wait: 5m`, dừng nguồn, chờ
 
-- [ ] `TestRule_LessThan_ClosedOnly`: cửa sổ đang mở không báo; đóng và chờ xong mới báo
-- [ ] Bộ biên dịch tự nhận ra `<`, `<=`, `=`, `!=`, so trên `avg` hay phân vị; người viết không phải khai
-- [ ] Log tới muộn hơn nữa: cảnh báo giữ nguyên và ghi thêm "tính lại ra 12"
-- [ ] Lưu luật loại này thì câu trả lời nói rõ: máy có 0 sự kiện không nhìn thấy được
-- [ ] Khai `wait` cho luật "nhiều hơn N" bị từ chối, kèm vì sao; TD-16 cập nhật
-- [ ] Điều kiện "chỉ lớn lên" đúng như LLD liệt kê; `sum` luôn là "ít hơn N" vì giá trị có thể âm
+- [x] `TestRule_LessThan_ClosedOnly`: cửa sổ đang mở không báo; đóng và chờ xong mới báo
+- [x] Bộ biên dịch tự nhận ra `<`, `<=`, `=`, `!=`, so trên `avg` hay phân vị; người viết không phải khai
+- [x] Log tới muộn hơn nữa: cảnh báo giữ nguyên và ghi thêm "tính lại ra 12"
+- [x] Lưu luật loại này thì câu trả lời nói rõ: máy có 0 sự kiện không nhìn thấy được
+- [x] Khai `wait` cho luật "nhiều hơn N" bị từ chối, kèm vì sao; TD-16 cập nhật
+- [x] Điều kiện "chỉ lớn lên" đúng như LLD liệt kê; `sum` luôn là "ít hơn N" vì giá trị có thể âm

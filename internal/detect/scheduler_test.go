@@ -249,6 +249,11 @@ func (s *fakeState) Renew(_ context.Context, l detect.Lease) (bool, error) {
 	return true, nil
 }
 
+// Standing không có cảnh báo cũ nào: kho giả không giữ cảnh báo.
+func (s *fakeState) Standing(context.Context, detect.Rule, []time.Time, []alert.Firing) ([]alert.Span, []string, error) {
+	return nil, nil, nil
+}
+
 // Spans không bao giờ đòi đếm lại: kho giả không giữ cảnh báo để gộp vào.
 func (s *fakeState) Spans(context.Context, []alert.Firing) ([]alert.Span, error) { return nil, nil }
 

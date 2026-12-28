@@ -84,6 +84,9 @@ func NewEvaluator(events EventStore) Evaluator { return windowEvaluator{events: 
 // đếm không phụ thuộc đã chạy mấy lần, nên chạy lại sau sập là vô hại (INV-05), và sự kiện tới muộn
 // vẫn được tính (INV-07).
 //
+// Luật "ít hơn N" (WaitsForClose) chỉ tính cửa sổ đã đóng và đã chờ đủ wait: cửa sổ đang mở lúc nào cũng "ít". Danh sách
+// cửa sổ đã xét đủ nằm trong Result.Closed, cho vòng lập lịch biết cảnh báo nào không còn lần khớp nào sau lưng.
+//
 // Trễ quá 1 giờ thì chỉ xét 2 phút gần nhất và một khúc 1 giờ kể từ mốc, đặt More để được chạy tiếp
 // ngay. Trễ quá 72 giờ thì phần cũ nhất thành khoảng hở.
 //
@@ -114,9 +117,13 @@ func (w windowEvaluator) Evaluate(ctx context.Context, r Rule, mark, now time.Ti
 		res.CoveredUntil, res.More = mark.Add(catchUpSlice), true
 		ranges = []query.TimeRange{{From: clock.Add(-lookback), To: clock}, {From: mark.Add(-lookback), To: res.CoveredUntil}}
 	}
-	windows, err := w.touched(ctx, r, ranges, clock.Add(-maxEventAge), &res)
+	oldest := clock.Add(-maxEventAge)
+	windows, err := w.touched(ctx, r, ranges, oldest, &res)
 	if err != nil {
 		return Result{}, err
+	}
+	if r.WaitsForClose() {
+		windows = closedOnly(r, windows, ranges, clock, oldest)
 	}
 	if err := w.windows(ctx, r, windows, &res); err != nil {
 		return Result{}, err
@@ -217,6 +224,35 @@ func (w windowEvaluator) touched(ctx context.Context, r Rule, ranges []query.Tim
 	return slices.CompactFunc(windows, time.Time.Equal), nil
 }
 
+// closedOnly đổi các cửa sổ bị chạm thành các cửa sổ một luật "ít hơn N" được tính lúc clock: cửa sổ bị chạm mà đã đóng
+// và chờ đủ (đầu + window + wait ≤ clock, tức vừa có log tới muộn), cộng mọi cửa sổ tới lượt trong lần chạy này, tức
+// đầu + window + wait rơi vào một khoảng của ranges. Các khoảng nối nhau từ lần chạy trước sang lần này, nên cửa sổ nào
+// cũng tới lượt. Cửa sổ tới lượt tính bằng số học thay vì hỏi kho bước nào có sự kiện: cửa sổ rỗng chỉ ra một câu không
+// dòng nào, còn hỏi kho theo giờ sự kiện cần thêm một câu nữa mà không bớt được gì khi log đến đều.
+//
+// Đầu cửa sổ canh theo epoch bằng mili giây, đúng như TouchedWindows. Cửa sổ bắt đầu trước oldest không tính. Kết quả
+// xếp tăng dần, không trùng.
+func closedOnly(r Rule, touched []time.Time, ranges []query.TimeRange, clock, oldest time.Time) []time.Time {
+	age := r.Window + r.Wait // từ đầu cửa sổ tới lúc được tính
+	out := slices.DeleteFunc(touched, func(s time.Time) bool { return s.Add(age).After(clock) })
+	step := r.step().Milliseconds()
+	for _, rng := range ranges {
+		from := rng.From.Add(-age)
+		if from.Before(oldest) {
+			from = oldest
+		}
+		first := from.UnixMilli() / step * step
+		if first < from.UnixMilli() {
+			first += step
+		}
+		for ms := first; ms <= rng.To.Add(-age).UnixMilli(); ms += step {
+			out = append(out, time.UnixMilli(ms).UTC())
+		}
+	}
+	slices.SortFunc(out, time.Time.Compare)
+	return slices.CompactFunc(out, time.Time.Equal)
+}
+
 // windows tính câu của luật trên từng cửa sổ và gom cảnh báo, khoảng hở vào res. Cửa sổ quá trần số
 // dòng thì tính lại cũng quá, nên bỏ riêng nó và đi tiếp: để một cửa sổ ngập log chặn mốc là đưa kẻ
 // tấn công công tắc tắt luật. Hết giờ hay hết bộ nhớ thì trả lỗi, vì lúc máy rảnh có thể được.
@@ -244,6 +280,8 @@ func (w windowEvaluator) windows(ctx context.Context, r Rule, starts []time.Time
 		}
 		if t.Partial {
 			gap(reasonTooManyGroups)
+		} else if r.WaitsForClose() {
+			res.Closed = append(res.Closed, start)
 		}
 		// Cắt sau từng cửa sổ, nên bộ nhớ giữ không quá trần cộng một cửa sổ.
 		res.Firings = append(res.Firings, firings(r, start, t)...)
@@ -255,6 +293,8 @@ func (w windowEvaluator) windows(ctx context.Context, r Rule, starts []time.Time
 			res.Firings = res.Firings[:maxAlertsPerRun]
 		}
 	}
+	// Cửa sổ mất lần khớp vì trần thì chưa xét đủ: không biết thực thể nào còn khớp.
+	res.Closed = slices.DeleteFunc(res.Closed, func(s time.Time) bool { return dropped[s] })
 	for _, start := range slices.SortedFunc(maps.Keys(dropped), time.Time.Compare) {
 		res.Gaps = append(res.Gaps, Gap{
 			RuleID: r.ID, Kind: gapEventWindow, Reason: reasonTooManyResults, From: start, To: start.Add(r.Window),

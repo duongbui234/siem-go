@@ -116,11 +116,6 @@ func (s *Stats) Keys() []Field {
 	return s.By
 }
 
-// PlainCount báo s đúng là "stats count() [as tên] [by …]": dạng duy nhất mà kho gom được và luật chạy được.
-func (s *Stats) PlainCount() bool {
-	return s.Cmd == GatherStats && len(s.Aggs) == 1 && s.Aggs[0].Fn == AggCount
-}
-
 // countName trả tên cột đếm mang ô FieldCount.
 func (s *Stats) countName() string {
 	for _, a := range s.Aggs {
