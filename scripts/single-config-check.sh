@@ -188,9 +188,19 @@ search=$(value "$work/cu" SIEM_PASSWORD_SIEM_SEARCH)
   && ok "missing-secrets.sh giữ nguyên các dòng cũ, tệp vẫn 0600" || bad "missing-secrets.sh" "đổi nội dung cũ hay quyền của secrets.env"
 
 # --- Chứng chỉ và web qua TLS ---
+# Mỗi bản Compose lược giá trị mặc định một kiểu: 2.38 không in create_host_path: false, 5.8 không in true. So với chữ
+# cố định thì đỏ ở máy này, xanh ở máy kia, còn coi "không thấy" là đạt thì bản mới cho lọt đúng lỗi cần bắt. Vì vậy hỏi
+# chính bản đang chạy xem nó in khối bind có create_host_path: false thế nào, và chắc nó khác với khi đặt true.
+bind_as() {
+  printf 'services:\n  x:\n    image: x\n    volumes: [{type: bind, source: /tmp, target: /x, bind: {create_host_path: %s}}]\n' "$1" \
+    | docker compose -f - config --format json | jq -r '.services.x.volumes[0].bind | tostring'
+}
+off=$(bind_as false)
+[ "$off" != "$(bind_as true)" ] || bad "gắn chứng chỉ" "bản Compose này in create_host_path true và false giống nhau"
 mounts=$(q '[.services[] | (.volumes // [])[] | select(.source | test("/certs"))
-  | [.type, (.source | sub(".*/certs"; "certs")), .target, (.read_only | tostring), (.bind.create_host_path | tostring)] | join(" ")] | unique | join(";")')
-[ "$mounts" = "bind certs/public /etc/siem-go/certs true false" ] && ok "container chỉ gắn thư mục certs/public, chỉ đọc, không tự tạo"   || bad "gắn chứng chỉ" "thấy '$mounts'"
+  | [.type, (.source | sub(".*/certs"; "certs")), .target, (.read_only | tostring), (.bind | tostring)] | join(" ")] | unique | join(";")')
+[ "$mounts" = "bind certs/public /etc/siem-go/certs true $off" ] && ok "container chỉ gắn thư mục certs/public, chỉ đọc, không tự tạo" \
+  || bad "gắn chứng chỉ" "thấy '$mounts', muốn bind '$off'"
 public=$(cd "$work/cai/certs/public" && printf '%s ' * )
 [ "$public" = "ca.crt ingest.crt " ] && ! grep -rq 'PRIVATE KEY' "$work/cai/certs/public" && ok "certs/public chỉ có chứng chỉ" || bad "certs/public" "$public"
 grep -qx '  listen_addr: 127.0.0.1:8087' "$work/cai/siem.yaml" && ! sed -n '/^api:/,/^[a-z]/p' "$work/cai/siem.yaml" | grep -q tls_ \
