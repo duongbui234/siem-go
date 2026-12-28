@@ -81,7 +81,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.integration == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Trần để treo thì bị cắt, không phải ngân sách thời gian: job đã mất 19 phút khi trần còn 20 (28/12/2026), và
+    # test còn tăng. Treo thật thì `go test -timeout 10m` bắt trước.
+    timeout-minutes: 30
     strategy:
       # Một lần hỏng không huỷ các lần khác: chạy 20 lần là để đếm có bao nhiêu lần hỏng.
       fail-fast: false
