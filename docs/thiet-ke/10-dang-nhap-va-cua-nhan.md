@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 4: 3A.2, 3A.3 (phần ra ngoài), 3A.6 (TLS), 3A.7. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 46 tới 60 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 29/12/2026 (ticket 59), khi viết mã:** mục 3.12 viết lại theo mẫu đã chạy thật. Khác bản đầu: rsyslog đọc token từ biến môi trường (tệp `rsyslog.env`), đặt `maxSubmitAtOnce="1"` và không `fsync` từng dòng, Fluent Bit có bộ lọc đổi byte không phải UTF-8, lô của OTel là 40 bản ghi, "loại nguồn" được hiểu là loại danh tính; mục 9 thêm ba dòng.
+
 **Thay đổi 29/12/2026 (ticket 48):** mục 3.2 thêm đoạn "Khi viết mã".
 
 **Thay đổi 29/12/2026 (ticket 47):** mục 3.1 thêm đoạn "Khi viết mã".
@@ -478,22 +480,50 @@ Dải rộng nhất cho khai: `/8` (IPv4), `/32` (IPv6). Khai rộng hơn là m�
 
 ### 3.12 Mẫu cấu hình bốn collector (ticket 59)
 
-Mẫu ở `deploy/collectors/{rsyslog,vector,fluent-bit,otelcol}`, ghi phiên bản đã thử ở mục 3.0; bản nháp đã chạy được ở `.scratch/giai-doan-3a/thu-collector/`. Trang nguồn hiện mẫu theo loại nguồn. `TestE2E_Collectors` chạy đúng tệp mẫu với collector thật, dừng Kafka 5 phút.
+Mẫu ở `deploy/collectors/` (`rsyslog.conf`, `vector.yaml`, `fluent-bit.yaml`, `otelcol.yaml`), cùng [hướng dẫn cài](../../deploy/collectors/README.md). Thư mục là một gói Go chỉ chứa dữ liệu (`go:embed`), nên trang nguồn hiện **đúng những byte** mà bài e2e chạy. Người dùng sửa hai chỗ giữ, `MAY-SIEM-GO` và `8444`; bài e2e chỉ đổi hai chỗ đó.
 
 | Bên | Đường gửi | Cấu hình không được thiếu |
 |---|---|---|
-| rsyslog | `omhttp` tới `/ingest` | `queue.type="Disk"`; `action.resumeRetryCount="-1"`; `httpretrycodes` có 401, 403, 404; `errorfile` |
+| rsyslog | `omhttp` tới `/ingest` | `queue.type="Disk"`; `action.resumeRetryCount="-1"`; `httpretrycodes` có 401, 403, 404; `errorfile`; `maxSubmitAtOnce="1"` ở mọi `input()`; `syncQueueFiles="off"` |
 | Vector | `http` tới `/ingest` | `buffer.type: disk`, `when_full: block`; `retry_strategy` có 401, 403, 404 |
-| Fluent Bit | đầu ra `opentelemetry` tới `/v1/logs`, **không dùng `http`** | `storage.type: filesystem`; `retry_limit: no_limits`; `storage.keep.rejected: on` |
-| OTel | `otlphttp` tới `/v1/logs` | `file_storage` có `fsync`; `max_elapsed_time: 0`; `block_on_overflow: true`; không dùng processor `batch` |
+| Fluent Bit | đầu ra `opentelemetry` tới `/v1/logs`, **không dùng `http`** | `storage.type: filesystem`; `retry_limit: no_limits`; `storage.keep.rejected: on`; bộ lọc `lua` đổi byte không phải UTF-8 |
+| OTel | `otlp_http` tới `/v1/logs` | `file_storage` có `fsync`; `max_elapsed_time: 0`; `block_on_overflow: true`; không dùng processor `batch`; 40 bản ghi một lô, 32 KiB một dòng |
 
-Mẫu nào cũng gửi tối đa 1.000 bản ghi một lô và để token ở tệp 0600 riêng. OTel chỉ đếm bản ghi nên một lô có thể quá 4 MiB và mất cả lô: ticket 59 đặt thêm trần theo byte, hoặc trần độ dài dòng đủ nhỏ, và bài dòng 5 MB không được làm mất dòng nào khác.
+Mẫu nào cũng gửi tối đa 1.000 bản ghi một lô và để token ở tệp 0600 riêng.
 
-Tài liệu của mẫu nói thẳng:
+**Trang nguồn theo loại nguồn.** Nguồn không có cột "loại": bảng `sources` chỉ có parser. Trang chọn theo danh tính nguồn đang dùng được: còn token thì bốn mẫu và `curl`, còn chứng chỉ thì syslog TLS, đã khai địa chỉ thì syslog không mã hoá; chưa có gì thì hiện cả ba. Trang token chỉ hiện phần token.
 
-- **Đổi token:** thêm token mới, đợi 10 giây (bản chụp nguồn đọc lại mỗi 5 giây), đổi tệp ở collector, thấy log vào rồi mới thu hồi token cũ. Fluent Bit và OTel bỏ lô khi gặp 401 hay 403. Bên nào phải khởi động lại mới đọc tệp mới thì ticket 59 thử rồi ghi.
-- Proxy đứng trước siem-go phải cho thân ít nhất 4 MiB; trần nhỏ hơn là 413 và mất lô.
-- rsyslog: khởi động lại lúc siem-go đang từ chối thì xem `errorfile`; bị `kill -9` lúc đó thì mất dòng. Cần không mất qua khởi động lại thì dùng một trong ba bên kia.
+**Khi viết mã, ba chỗ collector làm khác điều bản thiết kế tưởng:**
+
+- **rsyslog giữ ký tự xuống dòng của tệp token.** `httpheadervalue=`cat …`` làm header HTTP vỡ, siem-go nhận thân rỗng, trả 400, và cả 500 dòng vào `errorfile`. Mẫu đọc biến `SIEM_GO_AUTHORIZATION` (tệp `rsyslog.env`, nạp bằng `EnvironmentFile=`). Biến chưa đặt thì rsyslog không gửi `Authorization`, nhận 401 và thử lại: không mất.
+- **Fluent Bit gửi nguyên byte hỏng trong chuỗi protobuf.** Cửa OTLP trả 400 như mục 3.10, và Fluent Bit bỏ cả lô: trong bài thử, 13 dòng có byte hỏng làm mất cả 500 dòng. Mẫu đổi mỗi byte hỏng thành `?` bằng bộ lọc Lua viết ngay trong tệp. Cửa nhận không đổi (đổi là đổi hợp đồng; TD-69).
+- **OTel đổi byte hỏng thành ký tự dài 3 byte.** 100 dòng 32.000 byte hỏng thành một lô 9,6 MB, quá trần. Mẫu chặn 40 bản ghi một lô: xấu nhất 40 × 32 KiB × 3 = 3,75 MiB.
+
+**rsyslog: `kill -9` và `fsync`** (đo ngày 29/12/2026 khi viết mã; dòng 150 byte, máy chủ giả trên máy này).
+
+- **Gốc của số dòng mất ở phép thử 6** là imfile gom tới 1.024 dòng trong RAM và ghi chỗ đang đọc trước khi đẩy chúng vào hàng trên đĩa. Giết giữa lúc đọc thì mất khoảng 1.000 dòng, kể cả khi siem-go đang nhận bình thường. `maxSubmitAtOnce="1"` làm số mất thành 0 ở 10 lượt `kill -9`; giá là tốc độ đọc từ khoảng 34.000 xuống 9.000 dòng mỗi giây.
+- **Mẫu không `fsync` từng dòng**, khác bản nháp của phép thử 6. Bật thì chỉ còn 140 tới 650 dòng mỗi giây (hai lượt, mặc định của `maxSubmitAtOnce`) hay khoảng 280 (với 1): nguồn ghi nhanh hơn sẽ tụt lại mãi rồi mất dòng khi tệp log xoay. **Cái mất, yếu hơn về độ bền:** mất điện hay treo cả máy gửi thì mất được những dòng chưa gửi mà hệ điều hành chưa ghi xuống đĩa. Chưa thử cắt điện, kể cả việc hàng đĩa có nạp lại được không. Ba mẫu kia không đổi.
+
+**Đổi token:** thêm token mới, đợi 10 giây (bản chụp nguồn đọc lại mỗi 5 giây), đổi tệp ở collector, cho collector dùng nó, thấy log vào rồi mới thu hồi token cũ. Đã thử: OTel Collector tự đọc lại tệp; Vector đọc lại khi nhận SIGHUP, không tự đọc; Fluent Bit 5.2.2 không đọc lại dù `env` có `refresh_interval`, phải khởi động lại; rsyslog phải khởi động lại.
+
+Tài liệu của mẫu cũng nói: proxy đứng trước siem-go phải cho thân ít nhất 4 MiB; rsyslog khởi động lại lúc siem-go đang từ chối thì xem `errorfile` (còn vài dòng sang đó), mất điện thì mất được phần chưa ghi xuống đĩa.
+
+**Bài e2e** (`TestE2E_Collectors_INV01`, `make collectors-test`, job CI riêng): bốn collector thật chạy bằng image ghim digest, ở mạng của máy. "Kafka dừng" là cắt đường từ tiến trình siem-go tới broker (`testkit.Dialer`), không dừng container Kafka của lab. Trong lúc cắt: Fluent Bit dồn 100.000 dòng, mỗi bên nhận một dòng 5 MB và 20 dòng mỗi giây, cứ 37 dòng có một dòng byte hỏng. Sau đó đổi token theo thứ tự trên. Đạt khi mọi mã dòng có trong kho, dòng tiếng Việt nguyên vẹn, dòng byte hỏng tới đúng dạng, và cửa nhận không trả 4xx nào ngoài 429. Bài thứ hai cùng target, `TestE2E_Collectors_RsyslogKill_INV01`, ghi 100.000 dòng, giết rsyslog bằng SIGKILL ngay sau lô đầu được nhận, chạy lại và đòi đủ; bỏ `maxSubmitAtOnce="1"` khỏi mẫu thì nó đỏ (thiếu 912 dòng).
+
+Lượt ngày 29/12/2026 trên máy này (20 nhân), mẫu như trong repo, `-race`, Kafka bị cắt 5 phút; mọi dòng tới kho sau 2 phút 7 giây kể từ lúc bật lại:
+
+| Collector | Dòng ghi | Mất | Trùng | Dòng 5 MB để lại trong kho (kể cả bản gửi trùng) |
+|---|---|---|---|---|
+| rsyslog 8.2610.0 | 6.500 | 0 | 0 | 4 dòng 256 KiB |
+| Vector 0.64.0 | 6.500 | 0 | 120 | không (bị bỏ) |
+| Fluent Bit 5.2.2 | 106.500 | 0 | 14.069 | không (bị bỏ) |
+| OTel Collector contrib 0.167.0 | 6.500 | 0 | 0 | 407 mảnh 32 KiB |
+
+Cùng lượt, rsyslog bị `kill -9` giữa lúc đọc 100.000 dòng rồi chạy lại: ghi 100.500, mất 0, trùng 558.
+
+Số trùng đổi nhiều giữa các lượt: hai lượt 5 phút trước đó trên máy này được 0, 280, 41.900, 261 và 0, 200, 20.840, 0.
+
+Chưa thử: mạng thật và proxy, chạy nhiều giờ, mất điện, đĩa đệm đầy, chứng chỉ do CA công khai ký, `errorfile` của rsyslog khi gặp 413, HEC và syslog đi qua collector.
 
 ### 3.13 Bản sao kiểm toán rời PostgreSQL (ticket 60)
 
@@ -765,6 +795,10 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 | Không khai được dải quá rộng | `TestParseCIDR_T35`, `TestStore_Addresses_T35`, `FuzzParseCIDR` | 57 |
 | Nhãn danh tính yếu ở ba trang | `TestSource_WeakIdentityShown` | 57 |
 | Bản sao lệch sau khi khai khôi phục | `TestAudit_VerifyAfterRestore` | 60 |
+| Mẫu collector có đệm đĩa, thử lại mãi, lô dưới trần, không mang token (không cần Docker) | `TestSamples`, `TestRsyslog_INV01`, `TestVector_INV01`, `TestFluentBit_INV01`, `TestOTel_INV01` | 59 |
+| Trang nguồn hiện đúng mẫu theo loại nguồn | `TestWeb_Source_Samples` | 59 |
+| Bốn collector thật, Kafka cắt 5 phút, đổi token, 0 dòng mất | `TestE2E_Collectors_INV01` (`make collectors-test`) | 59 |
+| rsyslog bị `kill -9` giữa lúc đọc rồi chạy lại, 0 dòng mất | `TestE2E_Collectors_RsyslogKill_INV01` (`make collectors-test`) | 59 |
 
 ## 10. Phương án đã loại
 
@@ -802,4 +836,4 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 - Luật đi kèm mới `do-mat-khau-siem-go` (mục 3.13).
 - Khai khôi phục bằng `siemctl audit restored`; không khai thì `verify` báo đỏ (mục 3.13).
 - Hai thư viện mới ngoài thứ đã chốt: `rsc.io/qr` cho mã QR, kiểu OTLP bản `slim`.
-- rsyslog vẫn nằm trong bốn mẫu dù mất dòng khi bị `kill -9` lúc siem-go đang từ chối (mục 3.0); ba bên kia không mất.
+- rsyslog vẫn nằm trong bốn mẫu dù mất dòng khi bị `kill -9` lúc siem-go đang từ chối (mục 3.0); ba bên kia không mất. Ticket 59 tìm ra gốc và chặn được bằng `maxSubmitAtOnce="1"` (mục 3.12); thay vào đó mẫu rsyslog không `fsync`, nên nó yếu hơn khi máy gửi mất điện.

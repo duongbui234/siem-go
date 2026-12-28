@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 29/12/2026 (giai đoạn 3A, ticket 59):** thêm TD-69.
+
 **Thay đổi 29/12/2026 (giai đoạn 3A, ticket 51):** thêm TD-67 (kiểu một máy chưa bật được OIDC).
 
 **Thay đổi 29/12/2026 (giai đoạn 3A, ticket 53):** TD-63 và TD-64 có mã đi kèm; thêm TD-68 (thiếu claim nhóm lúc hỏi lại thì giữ vai trò).
@@ -174,3 +176,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-66 | Bộ đếm lần sai tính theo tài khoản, kể cả tài khoản khẩn cấp: người biết tên nó gõ sai liên tục thì nó luôn đang phải chờ (tới 60 giây mỗi lần), và người chủ thật phải tranh đúng khe giữa hai lần chờ. Đúng lúc nhà cung cấp danh tính chết thì đường dự phòng có thể không dùng được. Giảm bằng cách đặt tên khó đoán; `siemctl user unlock` xoá được số đếm trên máy chủ | Bỏ việc chờ cho một tài khoản quản trị là mở đường đoán mật khẩu của nó. Đếm theo địa chỉ đã có, nhưng nguồn tấn công đổi địa chỉ được | Khi mở web ra ngoài mạng nhà, cùng TD-61 | Vàng | Đang nợ |
 | TD-67 | Kiểu một máy (`deploy/single`) chưa bật được OIDC bằng cách sửa mỗi `siem.yaml`: Compose không gắn tệp client secret và CA của nhà cung cấp vào container `api` | Ticket 51 chỉ làm phần mã và lab. Gắn thêm tệp vào Compose của bản cài cần bước của `setup.sh`, bài `make single-check` và đường nâng bản, ngoài phạm vi ticket. Đường vòng: tự viết tệp Compose ghi đè | Khi nối bản cài hằng ngày vào một nhà cung cấp thật | Vàng | Đang nợ |
 | TD-68 | Lượt hỏi lại mà câu trả lời không có claim nhóm thì người đó giữ vai trò cũ. Nhà cung cấp nào bỏ hẳn claim khi người đó không còn nhóm nào thì việc gỡ khỏi mọi nhóm chỉ có hiệu lực khi phiên hết hạn (tối đa 12 giờ); lần đăng nhập mới bị từ chối ngay | Nhiều nhà cung cấp không gửi lại claim ở lượt làm mới; coi thiếu claim là hết nhóm thì đá mọi người ra mỗi 15 phút. Muốn đuổi ngay thì khoá người đó trong siem-go | Khi biết chắc nhà cung cấp đang dùng gửi claim ở mọi lượt, hoặc hỏi được userinfo | Vàng | Đang nợ |
+| TD-69 | Cửa OTLP từ chối cả lô khi một chuỗi không phải UTF-8 (400), và mọi cửa HTTP từ chối cả lô quá trần (413). Vector, Fluent Bit và OTel Collector coi đó là hỏng hẳn và bỏ lô, gồm dòng lành (rsyslog ghi ra errorfile). Mẫu của repo tránh được, cấu hình tự viết thì không; siem-go không nói nguồn nào vừa mất lô, chỉ có bộ đếm theo mã trả lời | Đặc tả OTLP đòi 400 cho chuỗi hỏng (LLD 10 mục 3.10); nhận rồi thay byte hỏng là đổi hợp đồng của cửa, cần quyết riêng | Khi có người dùng collector tự cấu hình, hay khi thêm báo động cho lô bị từ chối theo nguồn | Vàng | Đang nợ |

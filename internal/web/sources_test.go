@@ -17,7 +17,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/net/html"
 
+	"github.com/duongbui234/siem-go/deploy/collectors"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -592,5 +594,63 @@ func TestWeb_EvilStrings_T04_Sources(t *testing.T) {
 		if len(elements(doc, "script")) != 0 || len(elements(doc, "img")) != 0 {
 			t.Errorf("chuỗi %d sinh thẻ từ chữ gõ vào form", i)
 		}
+	}
+}
+
+// TestWeb_Source_Samples: trang nguồn hiện cách gửi theo loại nguồn (token, chứng chỉ, địa chỉ), và bốn tệp mẫu hiện
+// đúng từng chữ như tệp bài e2e chạy với collector thật (LLD 10 mục 3.12).
+func TestWeb_Source_Samples(t *testing.T) {
+	t.Parallel()
+	const headHTTP, headPlain, headTLS = "<h3>Bằng token, qua HTTPS</h3>", "<h3>syslog không mã hoá", "<h3>syslog TLS</h3>"
+	created := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	token := api.SourceIdentity{Kind: "token", ID: "abcdef012345", CreatedAt: created}
+	cert := api.SourceIdentity{Kind: "cert", ID: "0123456789ab", CreatedAt: created}
+	revoked := token
+	revoked.RevokedAt = new(created.Add(time.Hour))
+	address := []api.SourceAddress{{Channel: api.ChannelSyslogTCP, CIDR: "10.0.0.5/32", CreatedAt: created}}
+
+	for name, c := range map[string]struct {
+		identities []api.SourceIdentity
+		addresses  []api.SourceAddress
+		want       []string
+	}{
+		"chưa có gì":                 {want: []string{headHTTP, headPlain, headTLS}},
+		"token":                      {identities: []api.SourceIdentity{token}, want: []string{headHTTP}},
+		"chứng chỉ":                  {identities: []api.SourceIdentity{cert}, want: []string{headTLS}},
+		"địa chỉ":                    {addresses: address, want: []string{headPlain}},
+		"token thu hồi, còn địa chỉ": {identities: []api.SourceIdentity{revoked}, addresses: address, want: []string{headPlain}},
+		"token và chứng chỉ":         {identities: []api.SourceIdentity{token, cert}, want: []string{headHTTP, headTLS}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			record := sourceRecord("web-1", 0, -1)
+			record.Identities, record.Addresses = c.identities, c.addresses
+			f := newSources(t, admin(), &fakeSources{records: []api.SourceRecord{record}}, nil)
+			code, doc, body := page(t, f.h, "/sources/web-1")
+			if code != http.StatusOK {
+				t.Fatalf("trang nguồn = %d %s", code, body)
+			}
+			for _, heading := range []string{headHTTP, headPlain, headTLS} {
+				if got, want := strings.Contains(body, heading), slices.Contains(c.want, heading); got != want {
+					t.Errorf("mục %q hiện = %v, muốn %v", heading, got, want)
+				}
+			}
+			// Không dùng text(): nó gộp khoảng trắng, mà thụt dòng của một tệp YAML là nội dung.
+			var blocks []string
+			for _, pre := range elements(doc, "pre") {
+				var raw strings.Builder
+				for n := range pre.Descendants() {
+					if n.Type == html.TextNode {
+						raw.WriteString(n.Data)
+					}
+				}
+				blocks = append(blocks, raw.String())
+			}
+			for _, sample := range collectors.Samples() {
+				if got, want := slices.Contains(blocks, sample.Content), slices.Contains(c.want, headHTTP); got != want {
+					t.Errorf("mẫu %s hiện nguyên văn = %v, muốn %v", sample.File, got, want)
+				}
+			}
+		})
 	}
 }

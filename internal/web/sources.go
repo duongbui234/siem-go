@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/duongbui234/siem-go/deploy/collectors"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/localtime"
@@ -83,6 +84,14 @@ type sourcePageData struct {
 	Smoke        bool
 	Addresses    []addressRow
 	AddressForm  *addressForm // nil khi người xem không khai được
+	Samples      sourceSamples
+}
+
+// sourceSamples là dữ liệu của phần "Gửi log vào" (mẫu sourcesamples.html) ở trang nguồn và trang token.
+type sourceSamples struct {
+	ID                          string
+	Token, Certificate, Address bool                // cách gửi nào được hiện
+	Collectors                  []collectors.Sample // bốn tệp mẫu đã thử, nguyên văn
 }
 
 // sourceFact là một dòng "nhãn: giá trị" ở đầu trang nguồn.
@@ -100,6 +109,7 @@ type identityRow struct {
 // tokenData là dữ liệu của trang hiện token vừa cấp.
 type tokenData struct {
 	SourceID, Token, ShortID, Warning string
+	Samples                           sourceSamples // chỉ cách gửi bằng token
 }
 
 // sourceValues là chữ trên form nguồn, đúng như người dùng gửi.
@@ -439,6 +449,7 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 		})
 	}
 	data.Addresses = addressRows(info.Addresses, zone)
+	data.Samples = samplesFor(info.ID, info.Identities, len(info.Addresses))
 	for _, identity := range info.Identities {
 		row := identityRow{
 			Kind: identity.Kind, ID: identity.ID, Created: localtime.Format(identity.CreatedAt, zone), Status: "dùng được",
@@ -515,6 +526,26 @@ func (s *Site) sourceUpdate(w http.ResponseWriter, r *http.Request, who auth.Pri
 	http.Redirect(w, r, "/sources/"+url.PathEscape(id)+"?saved=1", http.StatusSeeOther)
 }
 
+// samplesFor chọn cách gửi theo loại nguồn, tức theo danh tính nguồn đang dùng được (LLD 10 mục 3.12): còn token thì
+// mẫu HTTPS, còn chứng chỉ thì syslog TLS, đã khai địa chỉ (addresses > 0) thì syslog không mã hoá. Nguồn chưa có gì
+// thì hiện cả ba, vì chưa biết người dùng định gửi bằng cách nào. Danh tính đã thu hồi không tính.
+func samplesFor(id string, identities []api.SourceIdentity, addresses int) sourceSamples {
+	out := sourceSamples{ID: id, Address: addresses > 0, Collectors: collectors.Samples()}
+	for _, identity := range identities {
+		switch {
+		case identity.RevokedAt != nil:
+		case identity.Kind == "token":
+			out.Token = true
+		case identity.Kind == "cert":
+			out.Certificate = true
+		}
+	}
+	if !out.Token && !out.Certificate && !out.Address {
+		out.Token, out.Certificate, out.Address = true, true, true
+	}
+	return out
+}
+
 // sourceToken là POST /sources/{id}/tokens: cấp một token và hiện nó trong chính phản hồi này.
 func (s *Site) sourceToken(w http.ResponseWriter, r *http.Request, who auth.Principal) {
 	if !s.readForm(w, r, maxForm, "Không cấp được token") {
@@ -540,7 +571,10 @@ func (s *Site) sourceToken(w http.ResponseWriter, r *http.Request, who auth.Prin
 		}
 		return
 	}
-	data, status := tokenData{SourceID: id, Token: token, ShortID: short}, http.StatusOK
+	data, status := tokenData{
+		SourceID: id, Token: token, ShortID: short,
+		Samples: sourceSamples{ID: id, Token: true, Collectors: collectors.Samples()},
+	}, http.StatusOK
 	if err != nil {
 		// Không biết đã ghi hay chưa: vẫn phải hiện, vì nếu đã ghi thì không ai lấy lại được token.
 		status = http.StatusServiceUnavailable

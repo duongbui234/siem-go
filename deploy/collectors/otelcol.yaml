@@ -1,0 +1,69 @@
+# siem-go: OpenTelemetry Collector đọc tệp log, gửi vào POST /v1/logs (OTLP) qua HTTPS.
+# Đã thử: OTel Collector contrib 0.167.0, image otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+#
+# Chạy bằng: otelcol-contrib --config=otelcol.yaml (bản contrib: cần filelog, file_storage, bearertokenauth).
+# Sửa: MAY-SIEM-GO (tên hay địa chỉ máy chạy siem-go; 8444 là cổng nhận mặc định) ở logs_endpoint, và include
+# (tệp log muốn gửi). Bỏ tls nếu chứng chỉ của cửa nhận do một CA công khai ký.
+# Cần hai tệp:
+#   - /etc/siem-go/token, quyền 0600, chỉ có token (sgo_...). Collector tự đọc lại khi tệp đổi.
+#   - /etc/siem-go/ca.crt, chứng chỉ CA đã ký cho cửa nhận.
+#
+# TRẦN CỦA MỘT LÔ: exporter chỉ đếm số bản ghi, không đếm byte, và lô bị 413 thì MẤT CẢ LÔ. Mẫu chặn bằng hai
+# số: 40 bản ghi một lô (max_size) và 32 KiB một dòng (max_log_size). Byte không phải UTF-8 được Collector đổi thành
+# ký tự thay thế dài 3 byte, nên lô xấu nhất là 40 × 32 KiB × 3 = 3,75 MiB, dưới trần 4 MiB (với 100 bản ghi một
+# lô, 100 dòng toàn byte hỏng làm lô nặng 9,6 MB; thử ngày 29/12/2026). Dòng dài hơn 32 KiB bị CẮT thành nhiều bản
+# ghi (không mất chữ nào). Tăng một trong hai số thì tính lại tích ấy.
+#
+# ĐIỀU PHẢI BIẾT:
+#   - 401, 403, 413 làm Collector BỎ lô, không thử lại. Đổi token theo đúng thứ tự trong README. Cần một bên tự gửi
+#     lại cả khi token sai (401, 403): dùng vector.yaml hay rsyslog.conf cạnh tệp này.
+#   - Đừng thêm processor batch: nó giữ dữ liệu chỉ trong RAM. Lô được gom ở exporter, trên đĩa.
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol/storage    # chỗ đọc dở và hàng gửi: phải còn sau khi khởi động lại
+    create_directory: true
+    fsync: true
+  bearertokenauth:
+    filename: /etc/siem-go/token
+
+receivers:
+  file_log:
+    include: [/var/log/auth.log]
+    start_at: beginning                    # mặc định "end" bỏ phần đã có trước khi Collector chạy
+    storage: file_storage                  # không có thì khởi động lại đọc lại từ đầu hoặc bỏ sót
+    max_log_size: 32KiB                    # dòng dài hơn bị cắt thành nhiều bản ghi
+    retry_on_failure: {enabled: true, max_elapsed_time: 0}
+
+exporters:
+  otlp_http:
+    logs_endpoint: https://MAY-SIEM-GO:8444/v1/logs
+    auth: {authenticator: bearertokenauth}
+    tls: {ca_file: /etc/siem-go/ca.crt}
+    compression: gzip
+    timeout: 30s
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 0                  # mặc định 5 phút rồi BỎ dữ liệu
+    sending_queue:
+      enabled: true
+      storage: file_storage                # mặc định hàng chỉ ở RAM
+      sizer: items
+      queue_size: 10000000
+      block_on_overflow: true              # mặc định false: đầy là bỏ
+      num_consumers: 4
+      batch:
+        flush_timeout: 1s
+        sizer: items
+        min_size: 40
+        max_size: 40                       # xem "TRẦN CỦA MỘT LÔ" ở đầu tệp
+
+service:
+  extensions: [file_storage, bearertokenauth]
+  telemetry:
+    metrics: {level: none}
+  pipelines:
+    logs:
+      receivers: [file_log]
+      exporters: [otlp_http]

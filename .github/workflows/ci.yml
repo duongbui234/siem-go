@@ -166,6 +166,46 @@ jobs:
           docker compose -f deploy/lab/compose.yaml ps --all
           docker compose -f deploy/lab/compose.yaml logs --tail 200
 
+  # Bốn collector thật gửi qua đúng tệp mẫu ở deploy/collectors, Kafka bị cắt 5 phút (LLD 10 mục 3.12). Job riêng:
+  # bài tốn khoảng 8 phút cộng lần kéo bốn image, quá phần còn lại của job e2e.
+  collectors:
+    needs: plan
+    if: needs.plan.outputs.integration == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Đọc toolchain từ go.mod
+        id: toolchain
+        run: echo "version=$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2 }' go.mod)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache-dependency-path: go.sum
+
+      - name: Dựng lab
+        id: lab
+        run: make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres seaweedfs"
+
+      - name: make collectors-test
+        run: make collectors-test
+
+      - name: Ghi "không chạy" khi không dựng được lab
+        if: failure() && steps.lab.outcome == 'failure'
+        run: echo '## collectors không chạy, vì không dựng được lab' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Trạng thái container và log khi hỏng
+        if: failure()
+        run: |
+          docker compose -f deploy/lab/compose.yaml ps --all
+          docker compose -f deploy/lab/compose.yaml logs --tail 200
+
   # Sao lưu và khôi phục PostgreSQL trên container thật (LLD 05 mục 3.14 tới 3.16). Mỗi bài tự dựng PostgreSQL và SeaweedFS của
   # nó, nên job này không cần lab.
   recovery:

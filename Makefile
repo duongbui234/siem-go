@@ -265,6 +265,12 @@ run: build lab-certs ## Chạy siem-go -target=all với lab (cần `make lab-up
 e2e: ## Bốn bài qua HTTP và REST, dừng từng kho, và quét đầu ra tìm bí mật (cần `make lab-up`)
 	$(GO) test -race -count=1 -tags integration,e2e -timeout 45m -run '^(TestE2E_(BruteForce|ClickHouseDown|PostgresDown|KafkaStartsLate)|TestOutputs_|TestScanner_)' ./internal/e2e/
 
+# Bốn collector thật gửi qua đúng tệp mẫu ở deploy/collectors, Kafka của bản cài bị cắt 5 phút (bài thoát 8, ticket
+# 59). Khoảng 8 phút, nên tách khỏi `make e2e` và có job CI riêng. E2E_COLLECTORS_DOWNTIME=30s cho vòng sửa mẫu.
+.PHONY: collectors-test
+collectors-test: ## Bốn collector thật, Kafka dừng 5 phút, không mất dòng nào (cần `make lab-up` và Docker)
+	$(GO) test -race -count=1 -tags integration,e2e -timeout 30m -v -run '^TestE2E_Collectors' ./internal/e2e/
+
 # Giết tiến trình ở POINTS điểm ngẫu nhiên, kịch bản theo SEED, bắt đầu từ điểm FROM (tag chaos). Hỏng
 # thì bài in dòng chạy lại đúng điểm đó. Lượt đêm chạy 1.000 điểm chia 4 phần (.github/workflows/nightly.yml).
 POINTS ?= 20

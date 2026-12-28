@@ -1,0 +1,120 @@
+# siem-go: Fluent Bit đọc tệp log, gửi vào POST /v1/logs (OTLP) qua HTTPS.
+# Đã thử: Fluent Bit 5.2.2, image fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
+#
+# Chạy bằng: fluent-bit -c fluent-bit.yaml
+# Sửa: MAY-SIEM-GO (tên hay địa chỉ máy chạy siem-go; 8444 là cổng nhận mặc định) ở host, và path (tệp log muốn
+# gửi). Bỏ tls.ca_file nếu chứng chỉ của cửa nhận do một CA công khai ký.
+# Cần hai tệp:
+#   - /etc/siem-go/token, quyền 0600, chỉ có token (sgo_...).
+#   - /etc/siem-go/ca.crt, chứng chỉ CA đã ký cho cửa nhận.
+#
+# DÙNG ĐẦU RA opentelemetry, ĐỪNG ĐỔI SANG http: đầu ra http không có trần số dòng mỗi lô, nên sau một quãng mất
+# kết nối nó gửi một lô hàng chục nghìn dòng, bị 413 và mất cả lô (phép thử ngày 29/12/2026: mất 100.000 dòng).
+#
+# ĐỪNG BỎ BỘ LỌC lua: OTLP đòi chuỗi phải là UTF-8. Fluent Bit gửi nguyên byte hỏng (một tên latin-1 trong log là
+# đủ), siem-go trả 400, và Fluent Bit bỏ CẢ LÔ, gồm những dòng lành đứng cạnh (thử ngày 29/12/2026). Bộ lọc đổi mỗi
+# byte hỏng thành "?"; dòng không có byte hỏng đi nguyên.
+#
+# ĐIỀU PHẢI BIẾT:
+#   - 400, 401, 403, 413 làm Fluent Bit BỎ lô (không thử lại). Với storage.keep.rejected bên dưới, lô đó nằm lại trên
+#     đĩa ở storage.path/rejected. Cần một bên tự gửi lại cả khi token sai (401, 403): dùng vector.yaml hay
+#     rsyslog.conf cạnh tệp này.
+#   - Fluent Bit chỉ đọc tệp token lúc khởi động. Đổi token thì theo đúng thứ tự trong README, và phải khởi động
+#     lại Fluent Bit TRƯỚC khi thu hồi token cũ.
+#   - Dòng dài hơn buffer_max_size bị bỏ và ghi vào log của Fluent Bit; dòng khác không mất.
+env:
+  - name: SIEM_TOKEN
+    uri: file:///etc/siem-go/token
+
+service:
+  flush: 1
+  log_level: info
+  storage.path: /var/lib/fluent-bit/storage     # phải còn sau khi khởi động lại
+  storage.sync: full
+  storage.checksum: on
+  storage.backlog.mem_limit: 16M
+  storage.max_chunks_up: 128
+  storage.keep.rejected: on                     # lô bị từ chối hẳn được giữ, không xoá
+  storage.rejected.path: rejected
+  scheduler.base: 2
+  scheduler.cap: 30                             # mặc định lùi tới 2000 giây
+  grace: 5
+
+pipeline:
+  inputs:
+    - name: tail
+      tag: siem
+      path: /var/log/auth.log
+      db: /var/lib/fluent-bit/tail.db           # không có thì khởi động lại đọc lại từ đầu hoặc bỏ sót
+      db.sync: full
+      read_from_head: true
+      storage.type: filesystem                  # bộ đệm trên đĩa
+      buffer_chunk_size: 64k
+      buffer_max_size: 1M
+      skip_long_lines: on                       # mặc định off là NGỪNG đọc cả tệp khi gặp một dòng quá dài
+  filters:
+    - name: lua
+      match: siem
+      call: siem_utf8
+      code: |
+        -- Trả số byte của ký tự UTF-8 hợp lệ bắt đầu ở vị trí i, hay 0 nếu byte ở đó hỏng. Các khoảng đúng như
+        -- Unicode: không mã dài thừa, không nửa đại diện, không quá U+10FFFF.
+        local function rune_len(s, i)
+          local b, c, d, e = string.byte(s, i, i + 3)
+          if b < 0x80 then return 1 end
+          local function cont(x, lo, hi) return x ~= nil and x >= (lo or 0x80) and x <= (hi or 0xBF) end
+          if b >= 0xC2 and b <= 0xDF then return cont(c) and 2 or 0 end
+          if b >= 0xE0 and b <= 0xEF then
+            local lo, hi = 0x80, 0xBF
+            if b == 0xE0 then lo = 0xA0 elseif b == 0xED then hi = 0x9F end
+            return (cont(c, lo, hi) and cont(d)) and 3 or 0
+          end
+          if b >= 0xF0 and b <= 0xF4 then
+            local lo, hi = 0x80, 0xBF
+            if b == 0xF0 then lo = 0x90 elseif b == 0xF4 then hi = 0x8F end
+            return (cont(c, lo, hi) and cont(d) and cont(e)) and 4 or 0
+          end
+          return 0
+        end
+        -- Đổi mỗi byte không phải UTF-8 trong trường log thành "?" (một byte, nên lô không phình ra).
+        function siem_utf8(tag, timestamp, record)
+          local s = record["log"]
+          if type(s) ~= "string" or not string.find(s, "[\128-\255]") then
+            return 0, timestamp, record
+          end
+          local parts, from, i = {}, 1, 1
+          while i <= #s do
+            local n = rune_len(s, i)
+            if n == 0 then
+              parts[#parts + 1] = string.sub(s, from, i - 1)
+              parts[#parts + 1] = "?"
+              i = i + 1
+              from = i
+            else
+              i = i + n
+            end
+          end
+          if from == 1 then
+            return 0, timestamp, record
+          end
+          parts[#parts + 1] = string.sub(s, from)
+          record["log"] = table.concat(parts)
+          return 2, timestamp, record
+        end
+  outputs:
+    - name: opentelemetry
+      match: siem
+      host: MAY-SIEM-GO
+      port: 8444
+      logs_uri: /v1/logs
+      tls: on
+      tls.verify: on
+      tls.verify_hostname: on
+      tls.ca_file: /etc/siem-go/ca.crt
+      header: Authorization Bearer ${SIEM_TOKEN}
+      logs_body_key: log                        # thân của bản ghi là đúng dòng log
+      batch_size: 1000                          # trần số dòng mỗi lô
+      compress: gzip
+      retry_limit: no_limits                    # mặc định chỉ thử lại MỘT lần rồi bỏ
+      storage.total_limit_size: 2G
+      workers: 1

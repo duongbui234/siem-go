@@ -1,0 +1,56 @@
+# siem-go: Vector đọc tệp log, gửi vào POST /ingest qua HTTPS.
+# Đã thử: Vector 0.64.0, image timberio/vector:0.64.0-debian@sha256:7082f74b3b403057f75fdde4233a61e91c665b3c94106cd1792b86c2a5042a63
+#
+# Sửa hai chỗ: MAY-SIEM-GO (tên hay địa chỉ máy chạy siem-go; 8444 là cổng nhận mặc định) ở uri, và include
+# (tệp log muốn gửi). Bỏ tls.ca_file nếu chứng chỉ của cửa nhận do một CA công khai ký.
+# Cần hai tệp:
+#   - /etc/siem-go/token, quyền 0600, chỉ có token (sgo_...).
+#   - /etc/siem-go/ca.crt, chứng chỉ CA đã ký cho cửa nhận.
+# Vector 0.64 không điền biến môi trường vào cấu hình (cần cờ --dangerously-allow-env-var-interpolation), nên mẫu
+# đọc token bằng secret backend kiểu directory.
+#
+# ĐIỀU PHẢI BIẾT:
+#   - Không có retry_strategy dưới đây thì 401, 403, 404 làm Vector BỎ lô. Lô gặp 413 (quá lớn) thì vẫn bỏ,
+#     vì gửi lại cũng vậy; batch dưới đây nhỏ hơn trần 4 MiB nhiều.
+#   - Dòng dài hơn 1 MiB bị Vector bỏ và ghi vào log của nó; dòng khác không mất. Cần giữ cả dòng dài hơn thế thì
+#     dùng otelcol.yaml cạnh tệp này (nó cắt dòng thành nhiều bản ghi).
+#   - Bộ đệm đĩa fsync mỗi nửa giây và Vector coi dòng đã vào bộ đệm là đã đọc: mất điện có thể mất tối đa
+#     chừng nửa giây dòng cuối.
+#   - Vector không tự đọc lại tệp token: đổi token thì khởi động lại Vector hoặc gửi SIGHUP, trước khi thu hồi
+#     token cũ.
+data_dir: /var/lib/vector      # chỗ đọc dở và bộ đệm đĩa: phải còn sau khi khởi động lại
+
+secret:
+  siem:
+    type: directory
+    path: /etc/siem-go
+    remove_trailing_whitespace: true
+
+sources:
+  siem_files:
+    type: file
+    include: [/var/log/auth.log]
+    read_from: beginning
+    max_line_bytes: 1048576    # mặc định 102400 và dòng dài hơn bị BỎ
+
+sinks:
+  siem:
+    type: http
+    inputs: [siem_files]
+    uri: https://MAY-SIEM-GO:8444/ingest
+    method: post
+    auth: {strategy: bearer, token: "SECRET[siem.token]"}
+    tls: {ca_file: /etc/siem-go/ca.crt}
+    encoding: {codec: text}
+    framing: {method: newline_delimited}
+    compression: gzip
+    # max_bytes là cỡ trong bộ nhớ trước khi mã hoá; để thấp xa dưới trần 4 MiB của cửa nhận
+    batch: {max_bytes: 1000000, max_events: 1000, timeout_secs: 1}
+    buffer: {type: disk, max_size: 1073741824, when_full: block}
+    acknowledgements: {enabled: true}
+    request:
+      timeout_secs: 30
+      retry_max_duration_secs: 30    # trần của một lần lùi, KHÔNG phải hạn bỏ cuộc; số lần thử không giới hạn
+    retry_strategy:
+      type: custom
+      status_codes: [401, 403, 404, 408, 429, 500, 502, 503, 504]

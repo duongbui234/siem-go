@@ -1,31 +1,38 @@
 {{define "samples" -}}
 <h2>Gửi log vào</h2>
 <p>Thay <code>MAY-SIEM-GO</code> bằng tên hay địa chỉ máy chạy siem-go; <code>ca.crt</code> là chứng chỉ CA đã ký cho cửa nhận. Cổng dưới đây là cổng mặc định.</p>
-<h3>curl</h3>
+{{- if .Token}}
+<h3>Bằng token, qua HTTPS</h3>
+<p>Bốn tệp cấu hình dưới đây đã chạy thử với đúng phiên bản ghi ở đầu tệp: đệm trên đĩa, gửi lại tới khi siem-go nhận, token ở tệp riêng quyền 0600. Đầu mỗi tệp nói cần sửa gì và lúc nào collector bỏ lô.</p>
+{{- range .Collectors}}
+<details>
+<summary>{{.Title}}: <code>{{.File}}</code></summary>
+<pre class="copy">{{.Content}}</pre>
+</details>
+{{- end}}
+<p>Đổi token theo thứ tự: cấp token mới, đợi 10 giây, ghi nó vào tệp ở máy gửi, cho collector dùng nó (OpenTelemetry Collector tự đọc lại; Vector: gửi SIGHUP hay khởi động lại; rsyslog và Fluent Bit: khởi động lại), thấy log vào rồi mới thu hồi token cũ. Thu hồi sớm thì Fluent Bit và OpenTelemetry Collector bỏ lô đang gửi.</p>
+<p>Proxy đứng trước siem-go phải cho thân yêu cầu ít nhất 4 MiB; trần nhỏ hơn là lô bị 413 và mất.</p>
+<p>Cả bốn không đặt được Idempotency-Key, nên lô của chúng tính là "không có mã lô": gửi lại sau khi câu trả lời lạc thì dòng vào kho hai lần. Đừng đặt một header cố định: mọi lô sẽ mang chung một mã.</p>
+<h4>Thử nhanh bằng curl</h4>
 <pre class="copy">read -rs SIEM_TOKEN   # dán token rồi bấm Enter, để nó không vào lịch sử shell
 printf '%s\n' 'một dòng log thử' | curl --cacert ca.crt \
   -H "Authorization: Bearer $SIEM_TOKEN" -H "Idempotency-Key: $(uuidgen)" \
   --data-binary @- https://MAY-SIEM-GO:8444/ingest</pre>
 <p>Gửi lại một lô bị lỗi thì giữ nguyên Idempotency-Key và nội dung.</p>
-<h3>Vector</h3>
-<pre class="copy">sinks:
-  siem:
-    type: http
-    inputs: [TEN-NGUON-DOC]
-    uri: https://MAY-SIEM-GO:8444/ingest
-    method: post
-    auth: {strategy: bearer, token: "${SIEM_TOKEN}"}
-    tls: {ca_file: /etc/vector/ca.crt}
-    encoding: {codec: json}
-    acknowledgements: {enabled: true}
-    batch: {max_bytes: 1000000, max_events: 1000}</pre>
-<p>Vector không đặt được Idempotency-Key riêng cho từng lô, nên lô của nó tính là "không có mã lô". Đừng đặt một header cố định: mọi lô sẽ mang chung một mã.</p>
+{{- end}}
+{{- if .Address}}
 <h3>syslog không mã hoá (thiết bị không biết TLS)</h3>
-<p>Khai địa chỉ máy gửi ở mục trên, bật <code>ingest.syslog_tcp_addr</code>, rồi gửi thử. Cổng này không mã hoá và danh tính là địa chỉ gửi.</p>
+<p>Khai địa chỉ máy gửi ở mục "Địa chỉ syslog không mã hoá", bật <code>ingest.syslog_tcp_addr</code>, rồi gửi thử. Cổng này không mã hoá và danh tính là địa chỉ gửi.</p>
 <pre class="copy">logger -T -n MAY-SIEM-GO -P 5514 'một dòng log thử'</pre>
 <p>Chỉ gửi được UDP thì bật <code>ingest.syslog_udp_addr</code> (khai địa chỉ cho cổng UDP riêng). UDP còn yếu hơn: địa chỉ gửi giả được, và gói mất được mà thiết bị không biết; siem-go đếm phần mất ở gói đã tới máy nó và mở sự cố <code>udp-loss:</code>. Địa chỉ gửi chỉ đúng khi ingest nghe thẳng trên mạng của máy chủ: ánh xạ cổng của Docker đổi địa chỉ gửi.</p>
 <pre class="copy">logger -d -n MAY-SIEM-GO -P 5514 'một dòng log thử'</pre>
+{{- end}}
+{{- if .Certificate}}
 <h3>syslog TLS</h3>
 <p>Cổng 6514 nhận ra nguồn bằng chứng chỉ của máy gửi, không bằng token. Thêm chứng chỉ bằng:</p>
-<pre class="copy">siemctl source cert add {{.}} -file may-gui.crt</pre>
+<pre class="copy">siemctl source cert add {{.ID}} -file may-gui.crt</pre>
+{{- end}}
+{{- if not (and .Token .Address .Certificate)}}
+<p class="asof">Chỉ hiện cách gửi hợp với token, chứng chỉ và địa chỉ mà nguồn đang dùng.</p>
+{{- end}}
 {{- end}}

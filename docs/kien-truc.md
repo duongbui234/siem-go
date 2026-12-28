@@ -183,6 +183,8 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |
 
+Ngoài `internal/` còn hai gói chỉ chứa tệp nhúng và không import gói nào của siem-go: `migrations` (lược đồ) và `deploy/collectors` (bốn tệp cấu hình mẫu của collector, `web` hiện chúng ở trang nguồn).
+
 ### 3.3 Chiều phụ thuộc
 
 Mũi tên nghĩa là "import". Mọi mũi tên đi xuống; không có vòng.
