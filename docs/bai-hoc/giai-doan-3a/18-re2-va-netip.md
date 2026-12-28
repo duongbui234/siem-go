@@ -62,8 +62,10 @@ p.andExpr()
 **Run** (`run.go`) hỏi kho những cột nào:
 
 ```go
-fieldsOf(p.Filter, listFields) // Text → raw_data; CIDR → src_ip; Field 64 → unmapped_json
+fieldsOf(p, listFields) // Text → raw_data; CIDR → src_ip; Field 64 → unmapped_json
 ```
+
+Từ [ticket 19](19-bang-ham.md), `fieldsOf` nhận cả `Plan` vì còn phải hỏi những cột mà `eval` và `where` đọc.
 
 Bộ dịch sang SQL (`storage/filter.go`) không biết `*Text`, `*CIDR`, `*Like`, nên `WHERE` chỉ còn khoảng thời gian và nguồn. Kho đưa **mọi** dòng trong giờ đó, và Go lọc lại. Một dòng đi qua:
 

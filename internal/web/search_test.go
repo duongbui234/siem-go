@@ -3,6 +3,7 @@ package web_test
 import (
 	"context"
 	"errors"
+	texthtml "html"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -268,6 +269,34 @@ func TestWeb_SearchForm(t *testing.T) {
 // searchFormValues là thân form tìm.
 func searchFormValues(q, span, from, to string) url.Values {
 	return url.Values{"q": {q}, "range": {span}, "from": {from}, "to": {to}}
+}
+
+// TestWeb_QueryHelp: trang tra cứu dựng từ đúng bảng bộ biên dịch dùng, có đường tới từ trang tìm kiếm, và đòi đăng
+// nhập.
+func TestWeb_QueryHelp(t *testing.T) {
+	t.Parallel()
+	h := newHandler(t, &fakeAuth{})
+	search := serve(h, request(t, http.MethodGet, "/search", nil, signedIn))
+	if !strings.Contains(search.Body.String(), `href="/help/query"`) {
+		t.Errorf("trang tìm kiếm không dẫn tới trang tra cứu: %s", search.Body)
+	}
+	w := serve(h, request(t, http.MethodGet, "/help/query", nil, signedIn))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /help/query = %d", w.Code)
+	}
+	for _, f := range query.Functions() {
+		if !strings.Contains(w.Body.String(), "<code>"+texthtml.EscapeString(f.Signature)+"</code>") {
+			t.Errorf("trang thiếu hàm %s", f.Name)
+		}
+	}
+	for _, c := range query.Commands() {
+		if !strings.Contains(w.Body.String(), "<code>"+texthtml.EscapeString(c.Signature)+"</code>") {
+			t.Errorf("trang thiếu lệnh %s", c.Name)
+		}
+	}
+	if out := serve(h, request(t, http.MethodGet, "/help/query", nil)); out.Code != http.StatusSeeOther {
+		t.Errorf("chưa đăng nhập = %d, muốn 303", out.Code)
+	}
 }
 
 // TestWeb_SearchSubmit: form đặt đúng câu và đúng khoảng rồi chuyển tới trang kết quả. Giờ tự chọn được đọc theo múi

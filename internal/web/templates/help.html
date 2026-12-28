@@ -1,0 +1,24 @@
+{{define "content" -}}
+<p>Câu tìm là một bộ lọc, rồi các lệnh nối bằng <code>|</code>. Trong biểu thức của <code>eval</code> và trong tham số
+hàm, chữ trần là tên trường hay cột, còn chuỗi phải để trong ngoặc kép. Giá trị thiếu khác số 0: phép tính trên nó ra
+thiếu.</p>
+<p><a href="/search">Về trang tìm kiếm</a></p>
+<h2>Lệnh</h2>
+<table class="searches">
+<thead><tr><th>Cách viết</th><th>Làm gì</th></tr></thead>
+<tbody>
+{{- range .Commands}}
+<tr><td><code>{{.Signature}}</code></td><td>{{.Meaning}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+<h2>Hàm</h2>
+<table class="searches">
+<thead><tr><th>Cách gọi</th><th>Kết quả</th></tr></thead>
+<tbody>
+{{- range .Functions}}
+<tr><td><code>{{.Signature}}</code></td><td>{{.Meaning}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}

@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 2: các lát 3A.1c, 3A.4, 3A.6b. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 12 tới 26 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 28/12/2026 (ticket 19):** mục 3.6 thêm những chỗ bảng không nói hết: đặt tên cột, `where` với hàm, `Plan` mang lệnh trước và sau `stats`, luật chưa dùng được `eval` và hàm đọc giờ.
+
 **Thay đổi 28/12/2026 (ticket 17):** mục 3.10 viết lại theo mã: nút chỉ gửi mã cảnh báo, ba chỗ câu ra dư, điều kiện giờ tròn phải viết rõ, trang sự kiện hiện gì.
 
 **Thay đổi 28/12/2026:** bản đầu.
@@ -356,6 +358,17 @@ Thời gian trong biểu thức là chuỗi RFC 3339 (mili giây, `Z`) hay số 
 
 `GET /help/query` là trang tra cứu lệnh và hàm, dựng từ **đúng bảng** bộ biên dịch dùng; `TestQueryDocs_MatchCode` so bảng đó với bảng ở tài liệu này.
 
+Những chỗ bảng không nói hết (ticket 19 làm):
+
+- **Độ buộc**, lỏng nhất trước: `OR`, `AND`, `NOT`, phép so (không nối đuôi `a=b=c`), `+ -`, `* / %`, dấu trừ đứng trước. Hằng chữ không phải số trong phép tính là lỗi biên dịch, kèm gợi ý `concat`. Điều kiện của `if`, `case` đúng khi giá trị là `"true"`.
+- **Tên cột** do `eval` đặt: `^[a-z_][a-z0-9_]*$`, không trùng từ khoá hay trường của sự kiện; tối đa 50 cột một câu. Đặt lại một cột đã có (kể cả cột đếm của `stats`) thì được, cột giữ chỗ đứng. Cột do câu tạo đứng cuối bảng theo thứ tự tạo, và đứng được sau `by`.
+- **Trường danh sách** (mảng trong `unmapped`): phép so đầu của biểu thức đúng khi một phần tử khớp như bộ lọc; chỗ khác giá trị là các phần tử nối bằng dấu phẩy. Khoá có ký tự ngoài chữ, số, `_`, `.` chưa gọi được trong biểu thức (dấu `-` là phép trừ); `rename` của ticket 20 là đường vòng.
+- **`time`** là giờ sự kiện dạng RFC 3339, chỉ có trước `stats`.
+- **Hàm trong `where`:** `tên(` phải viết liền. Vế phải của phép so là hằng, chỉ sáu phép `= != < <= > >=`; hàm trả đúng/sai đứng một mình được, hàm khác thì không. Ngoài `where` và `eval`, tên hàm viết liền `(` là lỗi chỉ cách đặt ngoặc kép, chứ không lặng lẽ thành hai từ tìm; chữ khác đứng liền `(` vẫn là từ tìm như trước. `where x` với `x` là cột do câu tạo là lỗi (`x="true"`).
+- **Cây câu:** `Plan` là `Filter`, `Pre` (lệnh trên từng dòng), `Stats`, `Having`, `Post`. `where` đứng ngay sau bộ lọc hay ngay sau `stats` gộp vào `Filter`, `Having` như giai đoạn 1; chỉ `where` đứng sau `eval` là một lệnh riêng. Câu có `Pre` thì gom ở Go.
+- **Đồng hồ:** `now()` là lúc đặt câu, giống nhau ở mọi lần chạy lại; múi giờ là của bản cài, cả khi đặt bằng khoá API. `Plan.At(now, zone)` gắn hai thứ đó vào một bản sao của câu.
+- **Luật** chưa nhận `eval` và `now`, `hour`, `weekday`, `strftime`: bộ chạy luật tính cửa sổ từ bộ lọc và số đếm (LLD 09 quyết định ở đợt luật). Hàm khác trong `where` thì luật dùng được.
+
 ### 3.7 Ngôn ngữ: lệnh
 
 Tối đa 25 lệnh; nhiều nhất **một** lệnh gom (`stats`, `top`, `rare`, `chart`, `timechart`). Lệnh lạ là lỗi kèm cách viết thay (`regex` → `where f =~ "…"`, `eventstats` → "có từ giai đoạn 6").
@@ -682,7 +695,7 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Trang sự kiện chỉ đọc giờ của nó | `TestEvent_ReadsOnlyItsHour` | 17 |
 | Câu từ cảnh báo | `TestNarrow`, `TestEquals`, `TestWeb_AlertEvents` | 17 |
 | Trình duyệt thật đi hết đường | `TestE2E_BrowserPath` | 17 |
-| Mỗi phép so, mỗi hàm một bảng ca | `TestCompare_Semantics_INV08`, `TestCompile_Comparisons`, `TestScan_NewComparisons_INV08`; hàm: bảng ca tên `_INV08`; `FuzzCompile`, `FuzzRoundTrip`, `FuzzEval` | 18, 19 |
+| Mỗi phép so, mỗi hàm một bảng ca | `TestCompare_Semantics_INV08`, `TestCompile_Comparisons`, `TestScan_NewComparisons_INV08`; hàm: `TestEval_Functions`, `TestEval_Operators`, `TestCompile_EvalErrors`, `TestEval_ClockAndZone_ADR0048`, `TestEval_LongStrings_INV10`, `TestQueryDocs_MatchCode`; `FuzzCompile`, `FuzzRoundTrip`, `FuzzEval` | 18, 19 |
 | Lệnh dòng, lệnh gom | `TestSearch_SortHeadWholeRange_Nano10`, `TestSearch_StatsOverLimit_INV10`, benchmark `rex` 1 triệu dòng | 20, 21 |
 | Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08` | 22, 23 |
 | Đếm nhanh | `TestCount_FastEqualsExact_INV11`: trùng trong một giờ, vắt hai giờ, tới sau lúc xét, không ghi giờ | 24, 25 |

@@ -40,8 +40,12 @@ const (
 	NumFields
 )
 
-// FieldExtra mở đầu các trường động: FieldExtra+i là Plan.Extra[i], đến từ unmapped (sau này cả từ
-// eval, rex, stats). Kho không có cột cho chúng.
+// FieldTime là giờ của sự kiện, đọc từ Row.Time: chỉ biểu thức của eval và của hàm gọi tên nó ("time"). Bộ lọc không
+// so được với nó; khoảng thời gian viết bằng earliest=, latest=. Không có ô trong Row.Values.
+const FieldTime Field = 63
+
+// FieldExtra mở đầu các trường động: FieldExtra+i là Plan.Extra[i], đến từ unmapped hay do câu tạo (eval, sau này cả
+// rex, stats). Kho không có cột cho chúng.
 const FieldExtra Field = 64
 
 // Kind là kiểu của một trường, quyết định hằng nào so được với nó.
@@ -94,6 +98,9 @@ var fields = [...]fieldInfo{
 // String trả tên trường như người viết câu gõ. FieldCount trả "count"; tên thật của cột đếm nằm ở
 // Stats.As.
 func (f Field) String() string {
+	if f == FieldTime {
+		return "time"
+	}
 	if int(f) >= len(fields) || f == 0 {
 		return "?"
 	}

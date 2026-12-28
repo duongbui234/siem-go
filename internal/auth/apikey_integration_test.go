@@ -334,6 +334,13 @@ func TestCurrent_Owner_INV09(t *testing.T) {
 	if p := current(key.UserID, uuid.Nil); p.Actor != "truc-1" || !p.Allows(auth.AlertsTriage) || !p.Allows(auth.EventsSearch) {
 		t.Errorf("qua phiên = %+v", p)
 	}
+	// Câu tìm chạy nền tính hour(), weekday() theo múi giờ của bản cài, dù đặt bằng phiên hay bằng khoá (ADR-0048).
+	f.sql(`INSERT INTO siem.install (install_id, profile, time_zone) VALUES (gen_random_uuid(), 'lab', 'Asia/Ho_Chi_Minh')`)
+	for _, keyID := range []uuid.UUID{uuid.Nil, key.KeyID} {
+		if p := current(key.UserID, keyID); p.TimeZone != "Asia/Ho_Chi_Minh" {
+			t.Errorf("múi giờ qua khoá %s = %q", keyID, p.TimeZone)
+		}
+	}
 	if p := current(key.UserID, key.KeyID); p.Actor != "key:truc-1/script-1" || !slices.Equal(allowed(p), []auth.Permission{auth.AlertsRead}) {
 		t.Errorf("qua khoá = %+v", p)
 	}

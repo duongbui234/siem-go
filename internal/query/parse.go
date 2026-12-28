@@ -13,29 +13,61 @@ import (
 	"unicode/utf8"
 )
 
-// parser đọc dãy mẩu theo kiểu đệ quy xuống: mỗi luật của văn phạm là một phương thức. Một parser
-// dùng cho một lần Compile.
+// parser đọc câu theo kiểu đệ quy xuống: mỗi luật của văn phạm là một phương thức. Một parser dùng cho một lần
+// Compile. Mẩu được tách khi cần tới, vì phần biểu thức của "eval" và của lời gọi hàm được tách theo luật khác.
 type parser struct {
-	toks  []token
-	i     int
-	depth int    // số "(" và NOT đang mở; chặn đệ quy của bộ phân tích (T-08)
-	stats *Stats // nil trước stats; sau stats chỉ thấy trường của by và cột đếm
+	src    string
+	pos    int     // byte đầu tiên chưa đọc
+	buf    []token // các mẩu đã nhìn trước mà chưa đọc
+	lexErr error   // lỗi tách từ đầu tiên; Compile trả nó thay cho lỗi phân tích mà nó gây ra
+	depth  int     // số "(", NOT và lời gọi đang mở; chặn đệ quy của bộ phân tích (T-08)
+	stats  *Stats  // nil trước stats; sau stats chỉ thấy trường của by và cột đếm
 	// extra là tên các trường động đã gặp, theo thứ tự; Field FieldExtra+i đọc extra[i].
-	extra    []string
+	extra             []string
+	unmapped, created int // số tên "unmapped.*" và số ô cột do câu tạo trong extra
+	// cols là các cột do câu tạo (trước stats), hay mọi cột của bảng (sau stats).
+	cols     []column
+	inWhere  bool // đang đọc sau "where": lời gọi hàm được phép đứng làm vế
 	warnings []string
 }
 
-// peek trả mẩu kế mà không đọc nó. Cuối dãy luôn là tokEOF nên không bao giờ ra ngoài mảng.
-func (p *parser) peek() token { return p.toks[p.i] }
+// at trả mẩu thứ k kể từ chỗ đang đọc mà không đọc nó. Cuối câu, hay byte không tách được, là tokEOF, nên bộ phân
+// tích luôn dừng.
+func (p *parser) at(k int) token {
+	for len(p.buf) <= k {
+		from := p.pos
+		if n := len(p.buf); n > 0 {
+			if p.buf[n-1].kind == tokEOF {
+				return p.buf[n-1]
+			}
+			from = p.buf[n-1].end
+		}
+		t, err := lexToken(p.src, from)
+		if err != nil {
+			if p.lexErr == nil {
+				p.lexErr = err
+			}
+			t = token{kind: tokEOF, pos: len(p.src), end: len(p.src)}
+		}
+		p.buf = append(p.buf, t)
+	}
+	return p.buf[k]
+}
+
+// peek trả mẩu kế mà không đọc nó.
+func (p *parser) peek() token { return p.at(0) }
 
 // next trả mẩu kế và đi tới. Không đi quá tokEOF.
 func (p *parser) next() token {
-	t := p.toks[p.i]
+	t := p.at(0)
 	if t.kind != tokEOF {
-		p.i++
+		p.pos, p.buf = t.end, p.buf[1:]
 	}
 	return t
 }
+
+// seek đặt chỗ đọc tới byte pos, sau khi bộ đọc biểu thức đã đọc tới đó. Mẩu nhìn trước theo luật bộ lọc bị bỏ.
+func (p *parser) seek(pos int) { p.pos, p.buf = pos, p.buf[:0] }
 
 // isWord báo t là chữ trần bằng kw, không phân biệt hoa thường. Dùng cho từ khoá.
 func isWord(t token, kw string) bool { return t.kind == tokWord && strings.EqualFold(t.text, kw) }
@@ -75,40 +107,167 @@ func (p *parser) query() (*Plan, error) {
 		if commands++; commands > maxCommands {
 			return nil, errorf(pipe.pos, "query has more than %d commands", maxCommands)
 		}
-		cmd := p.peek()
-		switch {
-		case isWord(cmd, "where"):
-			p.next()
-			cond, err := p.andExpr()
-			if err != nil {
-				return nil, err
-			}
-			if p.stats == nil {
-				plan.Filter = and(plan.Filter, cond)
-			} else {
-				plan.Having = and(plan.Having, cond)
-			}
-		case isWord(cmd, "stats"):
-			if p.stats != nil {
-				return nil, errorf(cmd.pos, "only one stats per query")
-			}
-			p.next()
-			s, err := p.statsCommand()
-			if err != nil {
-				return nil, err
-			}
-			p.stats, plan.Stats = s, s
-		case cmd.kind == tokWord:
-			return nil, errorf(cmd.pos, "unknown command %q", cmd.text).withHint("the commands are stats and where")
-		default:
-			return nil, errorf(cmd.pos, "expected a command after |").withHint("the commands are stats and where")
+		if err := p.command(plan); err != nil {
+			return nil, err
 		}
 	}
 	if t := p.peek(); t.kind != tokEOF {
 		return nil, errorf(t.pos, "expected | or end of query")
 	}
-	plan.Extra, plan.Warnings = p.extra, p.warnings
+	plan.Extra, plan.Warnings, plan.cols = p.extra, p.warnings, p.cols
 	return plan, nil
+}
+
+// command đọc một lệnh đứng sau "|" và thêm nó vào plan.
+func (p *parser) command(plan *Plan) error {
+	stages := &plan.Pre
+	if p.stats != nil {
+		stages = &plan.Post
+	}
+	cmd := p.peek()
+	switch {
+	case isWord(cmd, "where"):
+		p.next()
+		p.inWhere = true
+		cond, err := p.andExpr()
+		p.inWhere = false
+		if err != nil {
+			return err
+		}
+		p.where(plan, stages, cond)
+	case isWord(cmd, "eval"):
+		p.next()
+		s, err := p.evalCommand()
+		if err != nil {
+			return err
+		}
+		*stages = append(*stages, s)
+	case isWord(cmd, "stats"):
+		if p.stats != nil {
+			return errorf(cmd.pos, "only one stats per query")
+		}
+		p.next()
+		s, err := p.statsCommand()
+		if err != nil {
+			return err
+		}
+		p.stats, plan.Stats = s, s
+	case cmd.kind == tokWord:
+		return errorf(cmd.pos, "unknown command %q", cmd.text).withHint(commandNames())
+	default:
+		return errorf(cmd.pos, "expected a command after |").withHint(commandNames())
+	}
+	return nil
+}
+
+// where đặt điều kiện của một "where" vào chỗ của nó. Chưa có lệnh tạo cột nào chen giữa thì gộp vào bộ lọc (trước
+// stats) hay Having (sau stats), để một nghĩa chỉ có một cây và kho đẩy xuống được.
+func (p *parser) where(plan *Plan, stages *[]Stage, cond Expr) {
+	if n := len(*stages); n > 0 {
+		if w, ok := (*stages)[n-1].(*Where); ok {
+			w.Cond = and(w.Cond, cond)
+			return
+		}
+		*stages = append(*stages, &Where{Cond: cond})
+		return
+	}
+	if p.stats == nil {
+		plan.Filter = and(plan.Filter, cond)
+		return
+	}
+	plan.Having = and(plan.Having, cond)
+}
+
+// evalCommand đọc phần sau chữ "eval": "tên = biểu_thức {, tên = biểu_thức}".
+func (p *parser) evalCommand() (*Eval, error) {
+	e, err := newExprParser(p, p.pos)
+	if err != nil {
+		return nil, err
+	}
+	s := &Eval{}
+	for {
+		name := e.tok
+		if name.kind != exprIdent {
+			return nil, errorf(name.pos, "expected a column name").withHint("eval name = expression")
+		}
+		if err := assignable(name.text, name.pos); err != nil {
+			return nil, err
+		}
+		if err := e.advance(); err != nil {
+			return nil, err
+		}
+		if !e.isOp("=") {
+			return nil, errorf(e.tok.pos, "expected = after the column name").withHint("eval " + name.text + " = expression")
+		}
+		if err := e.advance(); err != nil {
+			return nil, err
+		}
+		x, err := e.expression()
+		if err != nil {
+			return nil, err
+		}
+		// Đặt cột sau khi đọc biểu thức, nên "eval x = x" khi chưa có x là lỗi trường lạ.
+		f, err := p.defineColumn(name.text, name.pos)
+		if err != nil {
+			return nil, err
+		}
+		s.Assigns = append(s.Assigns, Assign{Name: name.text, Field: f, Value: x})
+		if e.tok.kind != exprComma {
+			break
+		}
+		if err := e.advance(); err != nil {
+			return nil, err
+		}
+	}
+	if e.tok.kind != exprPipe && e.tok.kind != exprEOF {
+		return nil, errorf(e.tok.pos, "expected , or | or end of query")
+	}
+	p.seek(e.tok.pos)
+	return s, nil
+}
+
+// keywords là những chữ không đặt làm tên cột được.
+var keywords = []string{"and", "or", "not", "by", "as", "in", "where", "eval", "stats", "earliest", "latest"}
+
+// assignable báo name đặt được làm tên cột do câu tạo: chữ thường, không dấu chấm, không trùng từ khoá hay một trường
+// của sự kiện (đặt lại trường của sự kiện sẽ làm cùng một tên mang hai nghĩa trong một câu).
+func assignable(name string, pos int) error {
+	if _, field := fieldByName(name); field || name == "time" {
+		return errorf(pos, "%s is an event field and cannot be reassigned", name).withHint("use a new column name")
+	}
+	if !columnName.MatchString(name) || slices.ContainsFunc(keywords, func(k string) bool { return strings.EqualFold(k, name) }) {
+		return errorf(pos, "not a valid column name").withHint("use lowercase letters, digits and _")
+	}
+	return nil
+}
+
+// defineColumn trả ô của cột name, tạo cột khi chưa có. Cột đã có giữ ô của nó; tên trùng cột đếm của stats thì cột
+// đó chuyển sang một ô mới, giữ chỗ đứng trong bảng.
+func (p *parser) defineColumn(name string, pos int) (Field, error) {
+	i := p.columnIndex(name)
+	if i >= 0 && p.cols[i].f >= FieldExtra {
+		return p.cols[i].f, nil
+	}
+	j := slices.Index(p.extra, name) // tên đã có ô nhưng cột không còn thấy (stats đã bỏ): dùng lại ô
+	if j < 0 {
+		if p.created == maxColumns {
+			return 0, errorf(pos, "query creates more than %d columns", maxColumns)
+		}
+		p.created++
+		j, p.extra = len(p.extra), append(p.extra, name)
+	}
+	f := FieldExtra + Field(j) //nolint:gosec // G115: j < maxExtra+maxColumns, FieldExtra cộng thêm vẫn dưới 256
+	if i >= 0 {
+		p.cols[i].f = f
+	} else {
+		p.cols = append(p.cols, column{name: name, f: f})
+	}
+	return f, nil
+}
+
+// columnIndex trả vị trí của cột name trong cols, -1 khi không có.
+func (p *parser) columnIndex(name string) int {
+	return slices.IndexFunc(p.cols, func(c column) bool { return c.name == name })
 }
 
 // bounds đọc "earliest=t" và "latest=t" đứng đầu câu, mỗi cái nhiều nhất một lần, thứ tự tuỳ ý. Một
@@ -125,7 +284,7 @@ func (p *parser) bounds(plan *Plan) error {
 		default:
 			return nil
 		}
-		op := p.toks[p.i+1]
+		op := p.at(1)
 		if op.kind != tokOp && op.kind != tokMatch {
 			return nil
 		}
@@ -194,42 +353,53 @@ func (p *parser) statsCommand() (*Stats, error) {
 	if isWord(p.peek(), "as") {
 		p.next()
 		name := p.next()
-		keyword := slices.ContainsFunc([]string{"and", "or", "not", "by", "as", "where", "stats"}, func(k string) bool { return isWord(name, k) })
+		keyword := slices.ContainsFunc(keywords, func(k string) bool { return isWord(name, k) })
 		if name.kind != tokWord || keyword || !columnName.MatchString(name.text) {
 			return nil, errorf(name.pos, "not a valid column name").withHint("use lowercase letters, digits and _")
 		}
 		s.As, asPos = name.text, name.pos
 	}
-	if !isWord(p.peek(), "by") {
-		return s, nil
-	}
-	p.next()
-	for {
+	var by []column
+	for more := isWord(p.peek(), "by"); more; more = p.peek().kind == tokComma {
+		p.next() // "by" hay ","
 		t := p.next()
 		if t.kind != tokWord {
 			return nil, errorf(t.pos, "expected a field after by")
 		}
-		f, err := p.eventField(t)
+		f, err := p.groupField(t)
 		if err != nil {
 			return nil, err
 		}
-		if f >= FieldExtra {
-			return nil, errorf(t.pos, "unmapped fields cannot be grouped yet")
-		}
 		if slices.Contains(s.By, f) {
-			return nil, errorf(t.pos, "%s is listed twice after by", f)
+			return nil, errorf(t.pos, "%s is listed twice after by", t.text)
 		}
-		if f.String() == s.As {
+		if t.text == s.As {
 			return nil, errorf(asPos, "column %s clashes with a by field", s.As)
 		}
 		if s.By = append(s.By, f); len(s.By) > maxBy {
 			return nil, errorf(t.pos, "more than %d by fields", maxBy)
 		}
-		if p.peek().kind != tokComma {
-			return s, nil
-		}
-		p.next()
+		by = append(by, column{name: t.text, f: f})
 	}
+	// Sau stats chỉ còn các cột của bảng.
+	by = append(by, column{name: s.As, f: FieldCount})
+	p.cols = by
+	return s, nil
+}
+
+// groupField tra một trường sau "by": cột do câu tạo hay trường của sự kiện.
+func (p *parser) groupField(t token) (Field, error) {
+	if i := p.columnIndex(t.text); i >= 0 {
+		return p.cols[i].f, nil
+	}
+	f, err := p.eventField(t)
+	if err != nil {
+		return 0, err
+	}
+	if f >= FieldExtra {
+		return 0, errorf(t.pos, "unmapped fields cannot be grouped yet")
+	}
+	return f, nil
 }
 
 // connector là cách nối hai toán hạng cạnh nhau ở cùng một mức ngoặc.
@@ -421,7 +591,18 @@ func (p *parser) unary() (Expr, error) {
 // IN chỉ là phép so khi có "(" theo sau hay chữ đầu là tên trường, vì "in" hay đứng giữa câu tiếng
 // Anh ("error in module").
 func (p *parser) term() (Expr, error) {
-	t, next := p.peek(), p.toks[p.i+1] // t là tokWord nên còn ít nhất tokEOF phía sau
+	t, next := p.peek(), p.at(1)
+	// "(" viết liền sau một chữ là lời gọi hàm trong where. Ngoài where, chỉ tên hàm có thật mới bị nhắc: chữ khác đứng
+	// liền "(" vẫn là từ tìm như trước.
+	if next.kind == tokLParen && next.pos == t.end {
+		switch {
+		case p.inWhere:
+			return p.test()
+		case lookupFunction(t.text) != nil:
+			return nil, errorf(t.pos, "%s( looks like a function: functions work after | where and | eval", t.text).
+				withHint(`to search for the text itself, quote it: "` + t.text + `("`)
+		}
+	}
 	switch {
 	case next.kind == tokOp:
 		return p.compare()
@@ -429,12 +610,54 @@ func (p *parser) term() (Expr, error) {
 		return p.regex()
 	case isWord(next, "contains"), isWord(next, "startswith"), isWord(next, "endswith"):
 		return p.substr()
-	case isWord(next, "in") && (p.toks[p.i+2].kind == tokLParen || isFieldName(t.text)):
+	case isWord(next, "in") && (p.at(2).kind == tokLParen || isFieldName(t.text) || p.columnIndex(t.text) >= 0):
 		return p.in()
-	case isWord(t, "stats") || isWord(t, "where"):
+	case isWord(t, "stats") || isWord(t, "where") || isWord(t, "eval") && next.kind == tokWord && p.at(2).text == "=":
 		return nil, errorf(t.pos, "expected | before %s", strings.ToLower(t.text))
 	}
 	return p.searchText()
+}
+
+// test đọc một lời gọi hàm đứng làm vế trong where, cùng phép so theo sau nếu có. Vế phải của phép so là hằng, như mọi
+// phép so của bộ lọc.
+func (p *parser) test() (Expr, error) {
+	t := p.peek()
+	if lookupFunction(t.text) == nil {
+		return nil, errorf(t.pos, "unknown function %q", t.text).withHint("see the query help page for the functions")
+	}
+	e, err := newExprParser(p, t.pos)
+	if err != nil {
+		return nil, err
+	}
+	c, err := e.call()
+	if err != nil {
+		return nil, err
+	}
+	p.seek(e.tok.end) // sau ")"
+	x := &Test{Call: c}
+	op := p.peek()
+	switch {
+	case op.kind == tokOp:
+		p.next()
+		x.Op = Op(slices.Index(opText[:], op.text)) //nolint:gosec // G115: lexPunct chỉ tạo tokOp với ký hiệu có trong bảng
+		vt, err := p.operand(x.Op.String())
+		if err != nil {
+			return nil, err
+		}
+		if vt.kind == tokWord && strings.ContainsAny(vt.text, "*?") {
+			return nil, errorf(vt.pos, "wildcards cannot be compared with a function").withHint("use match()")
+		}
+		p.warnStar(vt)
+		// Kết quả của hàm là chữ, nên hằng được kiểm như hằng so với một trường chữ.
+		if x.Value, err = p.value(token{text: t.text + "()"}, FieldExtra, x.Op, op.pos, vt); err != nil {
+			return nil, err
+		}
+	case op.kind == tokMatch || isWord(op, "contains") || isWord(op, "startswith") || isWord(op, "endswith") || isWord(op, "in"):
+		return nil, errorf(op.pos, "compare a function with =, !=, >, >=, < or <=").withHint("to test a pattern, use match()")
+	case !c.fn.boolean:
+		return nil, errorf(t.pos, "%s() is not a condition: compare it with a value", c.fn.name).withHint(c.fn.sig + ` = "…"`)
+	}
+	return x, nil
 }
 
 // isFieldName báo s là tên một trường của sự kiện, kể cả trường động.
@@ -448,6 +671,10 @@ func (p *parser) searchText() (Expr, error) {
 	t := p.next()
 	if p.stats != nil {
 		return nil, errorf(t.pos, "search text is not available after stats").withHint("put it before the first |")
+	}
+	// "where ok" với ok là cột vừa tạo gần như chắc chắn muốn hỏi cột đó, không phải tìm chữ "ok" trong log gốc.
+	if p.inWhere && t.kind == tokWord && p.columnIndex(t.text) >= 0 {
+		return nil, errorf(t.pos, "%s is a column, not a condition", t.text).withHint(t.text + `="true"`)
 	}
 	if t.kind == tokWord {
 		if strings.ContainsAny(t.text, "*?") {
@@ -701,32 +928,37 @@ func (p *parser) eventField(t token) (Field, error) {
 func (p *parser) dynamic(t token) (Field, error) {
 	i := slices.Index(p.extra, t.text)
 	if i < 0 {
-		if len(p.extra) == maxExtra {
+		if p.unmapped == maxExtra {
 			return 0, errorf(t.pos, "query reads more than %d unmapped keys", maxExtra)
 		}
+		p.unmapped++
 		i, p.extra = len(p.extra), append(p.extra, t.text)
 	}
-	return FieldExtra + Field(i), nil //nolint:gosec // G115: i < maxExtra, FieldExtra+maxExtra < 256
+	return FieldExtra + Field(i), nil //nolint:gosec // G115: i < maxExtra+maxColumns, FieldExtra cộng thêm vẫn dưới 256
 }
 
-// visibleField tra trường ở vế trái: trước stats là trường của sự kiện; sau stats chỉ còn trường của
-// by và cột đếm.
+// lookup tra một tên đứng trong biểu thức: như vế trái của bộ lọc, thêm "time" (chỉ trước stats).
+func (p *parser) lookup(t token) (Field, error) {
+	if p.stats == nil && t.text == "time" {
+		return FieldTime, nil
+	}
+	return p.visibleField(t)
+}
+
+// visibleField tra trường ở vế trái: cột do câu tạo, rồi trước stats là trường của sự kiện; sau stats chỉ còn các cột
+// của bảng.
 func (p *parser) visibleField(t token) (Field, error) {
+	if i := p.columnIndex(t.text); i >= 0 {
+		return p.cols[i].f, nil
+	}
 	if p.stats == nil {
 		return p.eventField(t)
 	}
-	if t.text == p.stats.As {
-		return FieldCount, nil
+	names := make([]string, len(p.cols))
+	for i, c := range p.cols {
+		names[i] = c.name
 	}
-	var names []string
-	for _, f := range p.stats.By {
-		if f.String() == t.text {
-			return f, nil
-		}
-		names = append(names, f.String())
-	}
-	names = append(names, p.stats.As)
-	if isFieldName(t.text) {
+	if isFieldName(t.text) || t.text == "time" {
 		return 0, errorf(t.pos, "%s is not available after stats", t.text).withHint("available: " + strings.Join(names, ", "))
 	}
 	return 0, unknownField(t, names)

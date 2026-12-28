@@ -177,6 +177,7 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "GET /search/{id}", Perm: auth.EventsSearch, Handler: s.searchResult},
 		{Pattern: "POST /search/{id}/cancel", Perm: auth.EventsSearch, Action: search.CancelAction, Handler: s.searchCancel},
 		{Pattern: "GET /events/{id}", Perm: auth.EventsSearch, Handler: s.eventPage},
+		{Pattern: "GET /help/query", Perm: auth.EventsSearch, Handler: s.queryHelp},
 		{Pattern: "POST /saved-searches", Perm: auth.EventsSearch, Action: search.SaveAction, Handler: s.searchSave},
 		{Pattern: "POST /saved-searches/{id}/delete", Perm: auth.EventsSearch, Action: search.UnsaveAction, Handler: s.searchUnsave},
 		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},

@@ -35,8 +35,9 @@ type Principal struct {
 	KeyID  uuid.UUID      // khoá API đang dùng; zero khi là phiên đăng nhập
 	Role   string         // tên vai trò, để trang web hiện. Kiểm quyền thì dùng Allows
 	Scope  contract.Scope // nguồn được xem
-	// TimeZone là múi giờ của bản cài để in giờ cho người này (ADR-0048); rỗng là chưa khai, tức UTC. Nó đi cùng câu
-	// tra phiên nên đổi là trang kế đã đúng. Khoá API để rỗng: nó chỉ đi REST, nơi giờ luôn là UTC.
+	// TimeZone là múi giờ của bản cài (ADR-0048); rỗng là chưa khai, tức UTC. Nó đi cùng câu tra phiên nên đổi là trang
+	// kế đã đúng. Khoá API lúc vào REST để rỗng, vì REST luôn viết giờ UTC; Current điền cả cho khoá, vì câu tìm chạy
+	// nền tính hour(), weekday() theo múi giờ này.
 	TimeZone string
 	perms    []Permission // riêng: chỉ gói này điền được
 }

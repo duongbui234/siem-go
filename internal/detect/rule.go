@@ -304,6 +304,14 @@ func (r *Rule) setQuery(s string) error {
 	if plan.Earliest != nil || plan.Latest != nil {
 		return errors.New("earliest and latest are not allowed in a rule: the window comes from the rule")
 	}
+	// Bộ chạy luật tính cửa sổ từ bộ lọc và số đếm. Lệnh trên từng dòng và hàm đọc giờ chưa được nó hiểu (LLD 09 quyết
+	// định ở đợt luật), nên từ chối lúc nạp thay vì chạy ra kết quả lạ.
+	if len(plan.Pre) > 0 || len(plan.Post) > 0 {
+		return errors.New(`a rule supports only filters, "where" and "stats": "eval" is not available in rules yet`)
+	}
+	if plan.UsesClock() {
+		return errors.New("now, hour, weekday and strftime are not available in a rule yet")
+	}
 	if plan.Stats == nil {
 		return errors.New(`must have a "stats" command, such as: stats count() as n by src_endpoint.ip`)
 	}

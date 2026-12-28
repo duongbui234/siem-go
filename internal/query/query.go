@@ -6,6 +6,7 @@ package query
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,22 +20,43 @@ const (
 	maxCommands = 25      // số lệnh đứng sau "|"
 	maxBy       = 4       // số trường sau "by"
 	maxExtra    = 100     // số trường động (unmapped.<khoá>) khác nhau
+	maxColumns  = 50      // số cột câu tạo ra (eval)
 )
 
 // Plan là một câu đã kiểm. Bên ngoài chỉ đọc nó, không sửa: cùng một Plan được dùng lại cho nhiều
 // lần chạy của một luật, kể cả đồng thời.
 //
-// Mọi "where" đứng trước stats được gộp vào Filter, mọi "where" đứng sau stats gộp vào Having, vì
-// hai cách viết cùng nghĩa và một dạng duy nhất thì bộ tính lẫn bộ dịch sang kho chỉ có một ca.
+// Câu chạy theo thứ tự Filter, Pre, Stats, Having, Post. "where" đứng ngay sau bộ lọc được gộp vào Filter, ngay sau
+// stats được gộp vào Having, vì hai cách viết cùng nghĩa và một dạng duy nhất thì bộ tính lẫn bộ dịch sang kho chỉ có
+// một ca. Chỉ "where" đứng sau một lệnh tạo cột mới là một Stage riêng.
 type Plan struct {
-	Filter Expr   // nil: mọi sự kiện
-	Stats  *Stats // nil: câu trả danh sách sự kiện
-	Having Expr   // nil: không lọc sau stats. Chỉ có trường của Stats.By và cột đếm
-	// Extra là tên các trường động câu dùng; Field FieldExtra+i là Extra[i].
+	Filter Expr    // nil: mọi sự kiện
+	Pre    []Stage // lệnh trên từng dòng trước stats
+	Stats  *Stats  // nil: câu trả danh sách sự kiện
+	Having Expr    // nil: không lọc sau stats. Chỉ có trường của Stats.By và cột đếm
+	Post   []Stage // lệnh trên từng dòng sau stats và Having
+	// Extra là tên các trường động câu dùng ("unmapped.*" và cột do câu tạo); Field FieldExtra+i là Extra[i].
 	Extra []string
 	// Earliest, Latest là mốc viết trong câu; nil là câu không nêu, dùng khoảng của người gọi (Range).
 	Earliest, Latest *Bound
 	Warnings         []string // câu chạy được nhưng người viết nên biết, tiếng Anh
+	// cols là các cột do câu tạo (không có stats), hay mọi cột của bảng (có stats).
+	cols  []column
+	clock clock
+}
+
+// clock là giờ và múi giờ mà now(), hour(), weekday() và strftime() dùng. Zero: now() thiếu, múi giờ UTC.
+type clock struct {
+	now  time.Time
+	zone *time.Location
+}
+
+// At trả bản sao của p chạy với giờ now (cho now()) và múi giờ zone (ADR-0048); zone nil là UTC. Trả bản sao vì một
+// Plan được dùng chung giữa nhiều lần chạy, mỗi lần một giờ khác.
+func (p *Plan) At(now time.Time, zone *time.Location) *Plan {
+	out := *p
+	out.clock = clock{now: now, zone: zone}
+	return &out
 }
 
 // Range trả khoảng câu phải chạy: mốc trong câu đè lên mốc của r, tính từ now. Người gọi Run phải đưa
@@ -78,26 +100,18 @@ func Compile(src string) (*Plan, error) {
 	if len(src) > maxLength {
 		return nil, &SyntaxError{Pos: maxLength, Msg: fmt.Sprintf("query is longer than %d bytes", maxLength)}
 	}
-	toks, err := lex(src)
-	if err != nil {
-		return nil, err
-	}
-	p := &parser{toks: toks}
+	p := &parser{src: src}
 	plan, err := p.query()
-	if err != nil {
+	switch {
+	case p.lexErr != nil:
+		return nil, p.lexErr // bộ phân tích chỉ thấy câu kết thúc sớm ở chỗ đó
+	case err != nil:
 		return nil, err
 	}
 	// Đếm trên cây đã gộp, không đếm lúc đọc: cây in ra rồi đọc lại phải qua đúng những trần này.
-	nodes := 0
-	for _, e := range []Expr{plan.Filter, plan.Having} {
-		if e == nil {
-			continue
-		}
-		n, depth := measure(e)
-		nodes += n
-		if depth > maxDepth {
-			return nil, &SyntaxError{Msg: fmt.Sprintf("query nests deeper than %d levels", maxDepth)}
-		}
+	nodes, depth := plan.measure()
+	if depth > maxDepth {
+		return nil, &SyntaxError{Msg: fmt.Sprintf("query nests deeper than %d levels", maxDepth)}
 	}
 	if nodes > maxNodes {
 		return nil, &SyntaxError{Msg: fmt.Sprintf("query has more than %d nodes", maxNodes)}
@@ -121,11 +135,23 @@ func (p *Plan) String() string {
 			b.WriteByte(' ')
 		}
 	}
-	if p.Filter == nil {
+	// Lời gọi hàm chỉ đọc được sau "where", nên bộ lọc có nó được in thành "* | where …", đọc lại ra đúng bộ lọc đó.
+	hasTest := false
+	walkExpr(p.Filter, func(e Expr) {
+		if _, ok := e.(*Test); ok {
+			hasTest = true
+		}
+	})
+	switch {
+	case p.Filter == nil:
 		b.WriteByte('*')
-	} else {
+	case hasTest:
+		b.WriteString("* | where ")
+		writeExpr(&b, p.Filter, parentNone, name)
+	default:
 		writeExpr(&b, p.Filter, parentNone, name)
 	}
+	writeStages(&b, p.Pre, name)
 	if s := p.Stats; s != nil {
 		b.WriteString(" | stats count() as ")
 		b.WriteString(s.As)
@@ -135,19 +161,46 @@ func (p *Plan) String() string {
 			} else {
 				b.WriteString(", ")
 			}
-			b.WriteString(f.String())
+			b.WriteString(name(f))
 		}
 	}
 	if p.Having != nil {
 		b.WriteString(" | where ")
 		writeExpr(&b, p.Having, parentNone, name)
 	}
+	writeStages(&b, p.Post, name)
 	return b.String()
+}
+
+// measure trả số nút của mọi cây trong câu và độ sâu của cây sâu nhất.
+func (p *Plan) measure() (nodes, depth int) {
+	add := func(n, d int) {
+		nodes += n
+		depth = max(depth, d)
+	}
+	for _, e := range []Expr{p.Filter, p.Having} {
+		if e != nil {
+			add(measure(e))
+		}
+	}
+	for _, s := range slices.Concat(p.Pre, p.Post) {
+		switch s := s.(type) {
+		case *Eval:
+			for _, a := range s.Assigns {
+				add(measureNode(a.Value))
+			}
+		case *Where:
+			add(measure(s.Cond))
+		}
+	}
+	return nodes, depth
 }
 
 // fieldName là tên trường như viết trong câu: cột đếm mang tên câu đặt, trường động mang tên đã gặp.
 func fieldName(f Field, stats *Stats, extra []string) string {
 	switch {
+	case f == FieldTime:
+		return "time"
 	case f == FieldCount && stats != nil:
 		return stats.As
 	case f >= FieldExtra && int(f-FieldExtra) < len(extra):

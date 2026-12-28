@@ -21,7 +21,8 @@ const (
 	tokComma
 )
 
-// token là một mẩu của câu. pos là vị trí byte nơi nó bắt đầu, để lỗi chỉ đúng chỗ.
+// token là một mẩu của câu. pos là vị trí byte nơi nó bắt đầu, để lỗi chỉ đúng chỗ; end là byte ngay
+// sau nó, nơi mẩu kế được đọc.
 //
 // Chuỗi có hai cách đọc. Chữ thường dùng text, chỉ nhận \" và \\; escape là vị trí byte của dãy thoát
 // lạ đầu tiên, 0 khi không có (chuỗi không bắt đầu ở byte 0 của dãy thoát được). Regex dùng raw, chỉ
@@ -32,6 +33,7 @@ type token struct {
 	raw    string
 	escape int
 	pos    int
+	end    int
 }
 
 // isWordRune báo r đứng được trong một chữ trần. "*" và "?" là ký tự đại diện, "+" cần cho múi giờ
@@ -41,23 +43,23 @@ func isWordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || strings.ContainsRune("_.:/@-*?+", r)
 }
 
-// lex cắt cả câu thành mẩu, kết thúc bằng tokEOF. Cắt hết trước rồi mới phân tích để bộ phân tích
-// nhìn trước được một mẩu mà không cần quay lui. Lỗi là *SyntaxError.
-func lex(src string) ([]token, error) {
-	var toks []token
-	for i := 0; i < len(src); {
+// lexToken đọc mẩu đầu tiên từ byte i của src, bỏ khoảng trắng đứng trước. Hết câu thì trả tokEOF ở
+// len(src). Đọc từng mẩu chứ không cắt cả câu trước: phần sau "eval" và trong lời gọi hàm được tách từ
+// theo luật của biểu thức (lexExpr), nên bộ này không được đụng vào những byte đó. Lỗi là *SyntaxError.
+func lexToken(src string, i int) (token, error) {
+	for i < len(src) {
 		r, size := utf8.DecodeRuneInString(src[i:])
 		switch {
 		case unicode.IsSpace(r):
 			i += size
 			continue
 		case r == '"':
-			t, next, err := lexString(src, i)
+			t, end, err := lexString(src, i)
 			if err != nil {
-				return nil, err
+				return token{}, err
 			}
-			toks, i = append(toks, t), next
-			continue
+			t.end = end
+			return t, nil
 		case isWordRune(r):
 			start := i
 			for i < len(src) {
@@ -67,16 +69,11 @@ func lex(src string) ([]token, error) {
 				}
 				i += size
 			}
-			toks = append(toks, token{kind: tokWord, text: src[start:i], pos: start})
-			continue
+			return token{kind: tokWord, text: src[start:i], pos: start, end: i}, nil
 		}
-		op, err := lexPunct(src, i)
-		if err != nil {
-			return nil, err
-		}
-		toks, i = append(toks, op), i+len(op.text)
+		return lexPunct(src, i)
 	}
-	return append(toks, token{kind: tokEOF, pos: len(src)}), nil
+	return token{kind: tokEOF, pos: len(src), end: len(src)}, nil
 }
 
 // lexPunct đọc ngoặc, ống, phẩy hay phép so bắt đầu ở src[i]. Những cách viết của công cụ khác (==,
@@ -89,7 +86,9 @@ func lexPunct(src string, i int) (token, error) {
 	bad := func(pos int, msg, hint string) (token, error) {
 		return token{}, &SyntaxError{Pos: pos, Msg: msg, Hint: hint}
 	}
-	tok := func(kind tokenKind, n int) (token, error) { return token{kind: kind, text: src[i : i+n], pos: i}, nil }
+	tok := func(kind tokenKind, n int) (token, error) {
+		return token{kind: kind, text: src[i : i+n], pos: i, end: i + n}, nil
+	}
 	switch src[i] {
 	case '(':
 		return tok(tokLParen, 1)

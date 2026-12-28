@@ -365,6 +365,8 @@ var flagNotes = map[string]string{
 	query.FlagStoredRows:  "kết quả chạm trần số dòng được giữ; thu khoảng thời gian hay thêm điều kiện",
 	query.FlagStoredBytes: "kết quả chạm trần dung lượng được giữ; thu khoảng thời gian hay thêm điều kiện",
 	query.FlagGroups:      "quá nhiều nhóm, chỉ giữ một phần; thêm điều kiện để bớt",
+
+	query.FlagStringLength: "một hàm sinh ra chữ dài quá 8 KiB nên đã cắt; rút ngắn chữ đầu vào bằng substr()",
 }
 
 // printTable in tối đa maxPrinted dòng của trang đầu ra out, mọi ô đã thoát, và nói với errOut phép tính chạy ở đâu

@@ -7,10 +7,10 @@ import (
 	"unicode/utf8"
 )
 
-// Expr là một nút của bộ lọc: *And, *Or, *Not, *Compare, hay một phép so của compare.go (*Has, *In,
-// *Like, *CIDR, *Regex, *Substr, *Text, *IOC). Interface "đóng": phương thức expr không xuất, nên gói
-// ngoài không tạo được loại nút mới. Thêm loại nút thì sửa measure, writeExpr, match, fieldsOf; bộ dịch
-// sang kho coi nút lạ là "không đẩy được", nên quên nó thì chậm chứ không sai.
+// Expr là một nút của bộ lọc: *And, *Or, *Not, *Compare, *Test (lời gọi hàm trong where), hay một phép so của
+// compare.go (*Has, *In, *Like, *CIDR, *Regex, *Substr, *Text, *IOC). Interface "đóng": phương thức expr không xuất,
+// nên gói ngoài không tạo được loại nút mới. Thêm loại nút thì sửa measure, writeExpr, match, fieldsOf; bộ dịch sang
+// kho coi nút lạ là "không đẩy được", nên quên nó thì chậm chứ không sai.
 type Expr interface{ expr() }
 
 // And đúng khi mọi toán hạng đúng. Luôn có ít nhất hai toán hạng, và không toán hạng nào là And.
@@ -29,10 +29,18 @@ type Compare struct {
 	Value Value
 }
 
+// Test là một lời gọi hàm đứng làm vế trong where: "is_private_ip(ip)" khi Op = 0, hay "len(user.name) > 8".
+type Test struct {
+	Call  *Call
+	Op    Op
+	Value Value // chỉ khi Op khác 0
+}
+
 func (*And) expr()     {}
 func (*Or) expr()      {}
 func (*Not) expr()     {}
 func (*Compare) expr() {}
+func (*Test) expr()    {}
 
 // Op là phép so.
 type Op uint8
@@ -80,12 +88,42 @@ func measure(e Expr) (nodes, depth int) {
 		args = n.Args
 	case *Not:
 		args = []Expr{n.X}
+	case *Test:
+		count, deep := measureNode(n.Call)
+		return count + 1, deep + 1
 	case *Compare:
 	}
 	nodes, depth = 1, 0
 	for _, a := range args {
 		n, d := measure(a)
 		nodes += n
+		depth = max(depth, d)
+	}
+	return nodes, depth + 1
+}
+
+// measureNode là measure cho cây biểu thức. Độ sâu của nó bị bộ đọc chặn ở số ngoặc và số phép nối lồng nhau, nên đệ
+// quy được.
+func measureNode(n Node) (nodes, depth int) {
+	var args []Node
+	switch n := n.(type) {
+	case *Neg:
+		args = []Node{n.X}
+	case *Math:
+		args = []Node{n.L, n.R}
+	case *Cmp:
+		args = []Node{n.L, n.R}
+	case *Logic:
+		args = n.Args
+	case *Negation:
+		args = []Node{n.X}
+	case *Call:
+		args = n.Args
+	}
+	nodes, depth = 1, 0
+	for _, a := range args {
+		x, d := measureNode(a)
+		nodes += x
 		depth = max(depth, d)
 	}
 	return nodes, depth + 1
@@ -168,6 +206,12 @@ func writeExpr(b *strings.Builder, e Expr, parent int, name func(Field) string) 
 	case *IOC:
 		b.WriteString("ioc=")
 		writeValue(b, n.Value)
+	case *Test:
+		writeNode(b, n.Call, precOr, name)
+		if n.Op != 0 {
+			b.WriteString(n.Op.String())
+			writeValue(b, n.Value.Text)
+		}
 	}
 }
 

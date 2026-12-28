@@ -9,6 +9,9 @@ import (
 // kiểu JSON (LLD 08 mục 3.5): chuỗi là chữ; số và true, false là chữ viết ra của nó; mảng là danh sách
 // các phần tử đó; object, null, chuỗi rỗng hay không có khoá là thiếu (nil). JSON hỏng thì mọi khoá
 // thiếu: cột này do siem-go ghi, hỏng là lỗi ở nơi khác và không được làm cả câu lỗi.
+//
+// names còn chứa tên các cột do câu tạo (không mở đầu bằng "unmapped."); ô của chúng để trống cho eval ghi vào, không
+// bao giờ đọc từ JSON, kể cả khi JSON có khoá trùng tên.
 func unmappedValues(raw string, names []string) [][]string {
 	out := make([][]string, len(names))
 	if raw == "" {
@@ -19,8 +22,9 @@ func unmappedValues(raw string, names []string) [][]string {
 		return out
 	}
 	for i, name := range names {
-		v, ok := obj[strings.TrimPrefix(name, unmappedPrefix)]
-		if !ok {
+		key, mine := strings.CutPrefix(name, unmappedPrefix)
+		v, ok := obj[key]
+		if !mine || !ok {
 			continue
 		}
 		if len(v) > 0 && v[0] == '[' {

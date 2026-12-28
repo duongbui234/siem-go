@@ -77,6 +77,8 @@ var flagTexts = map[string]string{
 	query.FlagStoredRows:  "đã giữ đủ số dòng cho phép, còn sự kiện khớp không hiện",
 	query.FlagStoredBytes: "đã giữ đủ số byte cho phép, còn sự kiện khớp không hiện",
 	query.FlagGroups:      "nhiều nhóm hơn trần, chỉ giữ các nhóm lớn nhất",
+
+	query.FlagStringLength: "chữ một hàm sinh ra dài quá 8 KiB, đã bị cắt",
 }
 
 // pathNames là tên in ra của "đường tính".

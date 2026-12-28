@@ -54,6 +54,8 @@ func match(e Expr, r *Row) bool {
 		return anyValue(n.Field, r, func(v string) bool { return v != "" && substrHolds(n, lowerASCII(v)) })
 	case *Text:
 		return containsWord(r.rawLower(), n.folded)
+	case *Test:
+		return n.holds(r)
 	case *IOC:
 		if n.addr {
 			return r.Values[FieldSrcIP] == n.Value || r.Values[FieldDstIP] == n.Value
@@ -89,25 +91,41 @@ func substrHolds(n *Substr, v string) bool {
 	return false // không xảy ra: Compile chỉ tạo ba phép
 }
 
-// holds báo phép so c, trừ "!=" (match lo), đúng với một giá trị v; v rỗng nghĩa là sự kiện không có
-// trường đó. So thứ tự cần cả hai vế là số.
-func holds(c *Compare, v string) bool {
-	if c.Op == OpEq {
-		return equal(c.Value, v)
+// holds tính lời gọi hàm của where trên dòng r.
+func (t *Test) holds(r *Row) bool {
+	v := t.Call.fn.eval(r.environment(), r, t.Call)
+	switch t.Op {
+	case 0:
+		return v == trueText
+	case OpNe:
+		return !equal(t.Value, v)
+	case OpEq, OpGt, OpGe, OpLt, OpLe:
 	}
-	if !c.Value.IsNumber || !isNumber(v) {
+	return holdsValue(t.Op, t.Value, v)
+}
+
+// holds báo phép so c, trừ "!=" (match lo), đúng với một giá trị v; v rỗng nghĩa là sự kiện không có
+// trường đó.
+func holds(c *Compare, v string) bool { return holdsValue(c.Op, c.Value, v) }
+
+// holdsValue là "v op want", trừ "!=". So thứ tự cần cả hai vế là số.
+func holdsValue(op Op, want Value, v string) bool {
+	if op == OpEq {
+		return equal(want, v)
+	}
+	if !want.IsNumber || !isNumber(v) {
 		return false
 	}
-	n, want := number(v), c.Value.Number
-	switch c.Op {
+	n, limit := number(v), want.Number
+	switch op {
 	case OpGt:
-		return n > want
+		return n > limit
 	case OpGe:
-		return n >= want
+		return n >= limit
 	case OpLt:
-		return n < want
+		return n < limit
 	case OpLe:
-		return n <= want
+		return n <= limit
 	case OpEq, OpNe: // đã trả ở trên
 	}
 	return false // không xảy ra: Compile chỉ tạo sáu phép so
@@ -150,8 +168,8 @@ func lowerByte(c byte) byte {
 	return c
 }
 
-// compareValues xếp hai giá trị của cột by: số theo giá trị, địa chỉ theo địa chỉ, còn lại theo
-// byte; giá trị thiếu ("") đứng đầu. Chỉ dùng để thứ tự kết quả ổn định và giống nhau ở cả hai
+// compareValues xếp hai giá trị của cột by: số theo giá trị (cả cột do câu tạo khi hai giá trị đều là số), địa chỉ
+// theo địa chỉ, còn lại theo byte; giá trị thiếu ("") đứng đầu. Chỉ dùng để thứ tự kết quả ổn định và giống nhau ở cả hai
 // đường, không phải nghĩa của "<".
 func compareValues(f Field, a, b string) int {
 	switch f.Kind() {
@@ -170,6 +188,11 @@ func compareValues(f Field, a, b string) int {
 			}
 		}
 	case KindString, KindEventID:
+		if f >= FieldExtra && isNumber(a) && isNumber(b) {
+			if c := cmp.Compare(number(a), number(b)); c != 0 {
+				return c
+			}
+		}
 	}
 	return strings.Compare(a, b)
 }

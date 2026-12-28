@@ -64,6 +64,8 @@ func FuzzCompile(f *testing.F) {
 		"a=1 AND b=2 OR c=3", `user.name="\`, "((((", "NOT NOT", "|||", "user.name=\xff", `user.name="\xff\x00"`,
 		"earliest=-24h latest=now failed password src_endpoint.ip=45.0.0.0/8 | stats count() by src_endpoint.ip",
 		`user.name IN (a, "b") unmapped.x.y=~"^[^A]\d+$" ioc=evil.example "a b" f CONTAINS`, `raw_data !~ "(?i)x" host=web?*`,
+		`* | eval a=hour(time)+1, b=if(len(user.name)>3, "x", -a % 2) | where b="x" | stats count() by a | eval c=count*2`,
+		`* | where is_private_ip(src_endpoint.ip) len(concat(user.name, "x"))>=3`, `* | eval x=((1 OR 2)`, `* | eval x="`,
 	} {
 		f.Add(seed)
 	}
@@ -88,6 +90,10 @@ func FuzzRoundTrip(f *testing.F) {
 		"earliest=-7d latest=2026-12-28T00:00:00Z failed password", `user.name IN ("10.0.0.0/8", "a?b", "-1") process.name!=*`,
 		`src_endpoint.ip=10.1.2.3/8 unmapped.a=~"\\ \" x" unmapped.a STARTSWITH "a b" ioc=1.2.3.4 "or" ioc="a b"`,
 		"device.hostname=web-* device.hostname!=a?? parser=+1 | stats count by parser | where count IN (1, 2)",
+		`* | eval a=1-(2-3), b=-(5), c=- -5, d=1-2-3, e=2*(3+4), f=NOT (a=1 OR b=2), g=(a=1 AND b=2) AND c=3`,
+		`* | eval m=match(raw_data, "\d+ \" x"), n=substr(user.name, -2), o=cidr_match("10.0.0.0/8", src_endpoint.ip)`,
+		`unmapped.q=1 | where lower(unmapped.q)="a b" status_id=1 | eval z=unmapped.r | where z=1 OR z=2 | stats count() as n by z`,
+		`* | where isnull(user.name) OR len(user.name)!=3 | stats count() as n | eval n=n+1 | where n>1`,
 	} {
 		f.Add(seed)
 	}
@@ -103,11 +109,16 @@ func FuzzRoundTrip(f *testing.F) {
 		}
 		// Phần không xuất là bản đã dựng sẵn từ các trường xuất (biểu thức đã biên dịch, tập giá trị): so phần xuất là đủ.
 		ignore := cmp.Options{
-			cmpopts.IgnoreUnexported(query.In{}, query.Like{}, query.Regex{}, query.Substr{}, query.Text{}, query.IOC{}),
+			cmpopts.IgnoreUnexported(query.Plan{}, query.In{}, query.Like{}, query.Regex{}, query.Substr{}, query.Text{}, query.IOC{}),
 			cmpopts.EquateComparable(netip.Prefix{}),
+			// Phần không xuất của một lời gọi là hàm đã tra và hằng đã dựng: tên và tham số nói đủ.
+			cmp.Transformer("call", func(c *query.Call) []any { return []any{c.Name(), c.Args} }),
 		}
 		if diff := cmp.Diff(p, again, ignore); diff != "" {
 			t.Errorf("Compile(%q) in ra %q ra cây khác (-gốc +lại):\n%s", src, printed, diff)
+		}
+		if twice := again.String(); twice != printed {
+			t.Errorf("Compile(%q) in ra %q, đọc lại rồi in ra %q", src, printed, twice)
 		}
 	})
 }

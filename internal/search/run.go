@@ -15,6 +15,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/localtime"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/query"
@@ -49,7 +50,7 @@ WHERE search_id = (
     WHERE q.state = 'queued'
       AND (SELECT count(*) FROM siem.searches r WHERE r.state = 'running' AND r.user_id = q.user_id) < $2
     ORDER BY q.created_at, q.search_id FOR UPDATE SKIP LOCKED LIMIT 1)
-RETURNING search_id, user_id, key_id, query, earliest, latest`
+RETURNING search_id, user_id, key_id, query, earliest, latest, created_at`
 
 // running là một câu đang chạy mà tiến trình này giữ quyền. Đây là trạng thái "running" viết thành kiểu: chỉ claim
 // dựng ra nó, và chỉ nó có finish, fail, release, nên câu đang chờ hay đã xong không có đường nào để ghi kết cục. Kiểu
@@ -61,6 +62,7 @@ type running struct {
 	key              *uuid.UUID
 	query            string
 	earliest, latest time.Time
+	created          time.Time // lúc đặt: now() của câu, giống nhau ở mọi lần chạy lại
 	start            time.Time // ngay trước khi nhận: cho số đo thời gian chạy, và là mốc đầu của quyền chạy
 }
 
@@ -71,7 +73,7 @@ func (s *Service) claim(ctx context.Context) (r running, ok bool, err error) {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", claimLock); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, claimSQL, r.lease, s.cfg.Limits.PerUser, s.cfg.Limits.Lease).Scan(&r.id, &r.user, &r.key, &r.query, &r.earliest, &r.latest)
+		return tx.QueryRow(ctx, claimSQL, r.lease, s.cfg.Limits.PerUser, s.cfg.Limits.Lease).Scan(&r.id, &r.user, &r.key, &r.query, &r.earliest, &r.latest, &r.created)
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -216,6 +218,7 @@ func (s *Service) attempt(ctx context.Context, r running, read, total *atomic.Ui
 		// Đã biên dịch được lúc đặt; chỉ xảy ra khi bản api này cũ hơn bản đã nhận câu.
 		return outcome{code: CodeInternal, detail: "This version of siem-go cannot read the query"}
 	}
+	plan = plan.At(r.created, localtime.Zone(owner.TimeZone))
 	qctx, cancel := context.WithTimeout(ctx, s.cfg.Limits.Timeout)
 	defer cancel()
 	if s.cfg.Progress != nil {

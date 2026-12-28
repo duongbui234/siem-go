@@ -7,6 +7,7 @@ import (
 	"iter"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -52,8 +53,10 @@ func DefaultLimits() Limits {
 type Row struct {
 	Time   time.Time
 	Values [NumFields]string // ô FieldCount chỉ Run dùng, cho where sau stats
-	// extra[i] là các giá trị của trường động FieldExtra+i, Run điền từ Values[FieldUnmapped].
+	// extra[i] là các giá trị của trường động FieldExtra+i: Run điền "unmapped.*" từ Values[FieldUnmapped], eval điền
+	// cột của nó.
 	extra [][]string
+	env   *env // giờ, múi giờ và cờ của lần chạy, cho các hàm
 	// lower là raw_data đã hạ A–Z, tính một lần cho mọi phép tìm từ của câu.
 	lower   string
 	lowered bool
@@ -125,10 +128,11 @@ type Table struct {
 
 // Các giá trị của Table.Flags.
 const (
-	FlagScannedRows = "scanned-rows" // Go đọc đủ ScanRows dòng mà kho còn
-	FlagStoredRows  = "stored-rows"  // đã giữ đủ số dòng của một danh sách, còn sự kiện khớp
-	FlagStoredBytes = "stored-bytes" // đã giữ đủ số byte của một danh sách
-	FlagGroups      = "groups"       // nhiều nhóm hơn trần, chỉ giữ các nhóm lớn nhất
+	FlagScannedRows  = "scanned-rows"  // Go đọc đủ ScanRows dòng mà kho còn
+	FlagStoredRows   = "stored-rows"   // đã giữ đủ số dòng của một danh sách, còn sự kiện khớp
+	FlagStoredBytes  = "stored-bytes"  // đã giữ đủ số byte của một danh sách
+	FlagGroups       = "groups"        // nhiều nhóm hơn trần, chỉ giữ các nhóm lớn nhất
+	FlagStringLength = "string-length" // một hàm đã cắt bớt chữ nó sinh ra ở 8 KiB
 )
 
 // cut đánh dấu t "chưa đủ" vì trần flag.
@@ -180,8 +184,8 @@ func (e *LimitError) Error() string {
 func (e *LimitError) Unwrap() error { return e.Err }
 
 // Run chạy câu p trên s trong khoảng r, chỉ đọc sự kiện của các nguồn src. Mọi dòng kho đưa lên đều được lọc lại
-// bằng Go, cả theo src; kho chỉ được gom hộ khi lọc đúng hẳn (INV-08). Phần sau stats (xếp thứ tự, trần nhóm, where) luôn chạy ở đây để
-// hai đường ra cùng một bảng.
+// bằng Go, cả theo src; kho chỉ được gom hộ khi lọc đúng hẳn và không có lệnh nào đứng trước stats (INV-08). Phần sau
+// stats (xếp thứ tự, trần nhóm, where, eval) luôn chạy ở đây để hai đường ra cùng một bảng.
 //
 // Trả *LimitError khi stats đọc quá ScanRows dòng: một con số đếm trên nửa dữ liệu là con số sai.
 // Lỗi của kho được trả nguyên, không bao giờ kèm bảng dở. Chặn cho tới khi xong hay ctx bị huỷ; gọi
@@ -194,10 +198,28 @@ func Run(ctx context.Context, s Store, p *Plan, r TimeRange, src Sources, l Limi
 		return Table{}, errors.New("query: limits are not set; start from DefaultLimits")
 	}
 	r = r.millis()
+	e := &env{now: p.clock.now, zone: p.clock.zone}
+	var t Table
+	var err error
 	if p.Stats == nil {
-		return list(ctx, s.Scanner, p, r, src, l)
+		t, err = list(ctx, s.Scanner, p, e, r, src, l)
+	} else {
+		t, err = stats(ctx, s, p, e, r, src, l)
 	}
-	if s.Aggregator != nil {
+	if err != nil {
+		return Table{}, err
+	}
+	if e.cut {
+		t.cut(FlagStringLength)
+	}
+	return t, nil
+}
+
+// stats chạy câu có phép gom: ở kho khi được, không thì ở Go.
+func stats(ctx context.Context, s Store, p *Plan, e *env, r TimeRange, src Sources, l Limits) (Table, error) {
+	// Kho gom trên cột của nó: một lệnh đứng trước stats hay một cột do câu tạo sau "by" thì phải gom ở Go.
+	pushable := len(p.Pre) == 0 && !slices.ContainsFunc(p.Stats.By, func(f Field) bool { return f >= FieldExtra })
+	if s.Aggregator != nil && pushable {
 		t, ok, err := s.Aggregator.Aggregate(ctx, AggPlan{Filter: p.Filter, Range: r, Sources: src, By: p.Stats.By, MaxGroups: l.Groups})
 		if err != nil {
 			return Table{}, err
@@ -214,14 +236,14 @@ func Run(ctx context.Context, s Store, p *Plan, r TimeRange, src Sources, l Limi
 				}
 				groups[i] = group{by: t.Rows[i], evidence: t.Evidence[i]}
 			}
-			return finish(p, groups, l, PathClickHouse), nil
+			return finish(p, e, groups, l, PathClickHouse), nil
 		}
 	}
-	groups, err := aggregate(ctx, s.Scanner, p, r, src, l)
+	groups, err := aggregate(ctx, s.Scanner, p, e, r, src, l)
 	if err != nil {
 		return Table{}, err
 	}
-	return finish(p, groups, l, PathGo), nil
+	return finish(p, e, groups, l, PathGo), nil
 }
 
 // listFields là các cột của câu danh sách, đứng sau cột time.
@@ -235,7 +257,7 @@ const ctxCheckEvery = 64 // một dòng 64 KiB qua một regex lớn có thể m
 
 // scan đọc kho theo plan, lọc lại khoảng thời gian và điều kiện bằng Go, đưa dòng khớp cho keep.
 // keep trả false thì dừng. cut = true khi kho còn dòng sau khi đã đọc maxRows.
-func scan(ctx context.Context, s Scanner, plan ScanPlan, maxRows int, keep func(*Row) bool) (cut bool, err error) {
+func scan(ctx context.Context, s Scanner, plan ScanPlan, e *env, maxRows int, keep func(*Row) bool) (cut bool, err error) {
 	read := 0
 	for row, err := range s.Scan(ctx, plan) {
 		if err != nil {
@@ -247,6 +269,7 @@ func scan(ctx context.Context, s Scanner, plan ScanPlan, maxRows int, keep func(
 		if read++; read%ctxCheckEvery == 0 && ctx.Err() != nil {
 			return false, ctx.Err()
 		}
+		row.env = e
 		if len(plan.Extra) > 0 {
 			row.extra = unmappedValues(row.Values[FieldUnmapped], plan.Extra)
 		}
@@ -262,28 +285,43 @@ func scan(ctx context.Context, s Scanner, plan ScanPlan, maxRows int, keep func(
 	return false, ctx.Err()
 }
 
-// list chạy câu không có stats: sự kiện khớp, mới nhất trước, mỗi event_id một dòng.
-func list(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, l Limits) (Table, error) {
+// list chạy câu không có stats: sự kiện khớp, mới nhất trước, mỗi event_id một dòng, qua các lệnh trên từng dòng.
+func list(ctx context.Context, s Scanner, p *Plan, e *env, r TimeRange, src Sources, l Limits) (Table, error) {
 	t := Table{Columns: []string{"time"}, Path: PathGo}
 	for _, f := range listFields {
 		t.Columns = append(t.Columns, f.String())
 	}
-	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p.Filter, listFields), Extra: p.Extra, NewestFirst: true, Max: l.ListRows + 1}
+	for _, c := range p.cols {
+		t.Columns = append(t.Columns, c.name)
+	}
+	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p, listFields), Extra: p.Extra, NewestFirst: true, Max: l.ListRows + 1}
+	// Một where sau eval còn bỏ dòng, nên kho không được cắt ở số dòng của danh sách.
+	if slices.ContainsFunc(p.Pre, func(s Stage) bool { _, ok := s.(*Where); return ok }) {
+		plan.Max = l.ScanRows + 1
+	}
 	seen := make(map[string]struct{})
 	size := 0
-	cut, err := scan(ctx, s, plan, l.ScanRows, func(row *Row) bool {
+	cut, err := scan(ctx, s, plan, e, l.ScanRows, func(row *Row) bool {
 		id := row.Values[FieldEventID]
 		if _, dup := seen[id]; dup {
+			return true
+		}
+		// Ghi nhận trước khi chạy lệnh: bản mới nhất quyết định, bản cũ không được lọt vào khi bản mới bị where bỏ.
+		seen[id] = struct{}{}
+		if !apply(p.Pre, row) {
 			return true
 		}
 		if len(t.Rows) == l.ListRows {
 			t.cut(FlagStoredRows) // còn ít nhất một sự kiện nữa
 			return false
 		}
-		seen[id] = struct{}{}
-		out := []string{row.Time.UTC().Format(timeLayout)}
+		out := make([]string, 0, len(t.Columns))
+		out = append(out, row.Time.UTC().Format(timeLayout))
 		for _, f := range listFields {
 			out = append(out, row.Values[f])
+		}
+		for _, c := range p.cols {
+			out = append(out, row.text(c.f))
 		}
 		for _, v := range out {
 			size += len(v)
@@ -304,29 +342,18 @@ func list(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, l L
 	return t, nil
 }
 
-// fieldsOf gộp các cột mà điều kiện e đọc với extra, xếp theo số, không trùng. Cột không được liệt kê
-// thì kho không đọc và Go thấy rỗng, nên thiếu một nhánh ở đây là trả thiếu.
-func fieldsOf(e Expr, extra []Field) []Field {
+// fieldsOf gộp các cột của kho mà bộ lọc và các lệnh trước stats đọc với base, xếp theo số, không trùng. Cột không được
+// liệt kê thì kho không đọc và Go thấy rỗng, nên thiếu một nhánh ở đây là trả thiếu. Trường động và FieldTime không có
+// cột; "unmapped.*" đọc qua FieldUnmapped.
+func fieldsOf(p *Plan, base []Field) []Field {
 	var used [NumFields]bool
 	mark := func(f Field) {
-		if f >= FieldExtra {
-			f = FieldUnmapped
+		if f < NumFields {
+			used[f] = true
 		}
-		used[f] = true
 	}
-	var walk func(Expr)
-	walk = func(e Expr) {
+	p.walk(func(e Expr) {
 		switch n := e.(type) {
-		case *And:
-			for _, a := range n.Args {
-				walk(a)
-			}
-		case *Or:
-			for _, a := range n.Args {
-				walk(a)
-			}
-		case *Not:
-			walk(n.X)
 		case *Compare:
 			mark(n.Field)
 		case *Has:
@@ -352,11 +379,19 @@ func fieldsOf(e Expr, extra []Field) []Field {
 				mark(FieldRawData)
 			}
 		}
+	}, func(n Node) {
+		// Sau stats mọi tên trỏ vào cột của bảng; đánh dấu cả chúng thì chỉ đọc thừa, không sai.
+		if ref, ok := n.(*Ref); ok {
+			mark(ref.Field)
+		}
+	})
+	if slices.ContainsFunc(p.Extra, func(name string) bool { return strings.HasPrefix(name, unmappedPrefix) }) {
+		mark(FieldUnmapped)
 	}
-	walk(e)
-	for _, f := range extra {
+	for _, f := range base {
 		mark(f)
 	}
+	used[FieldCount] = false // không phải cột của kho
 	var out []Field
 	for f, ok := range used {
 		if ok {
@@ -399,11 +434,11 @@ func (g *group) count(row *Row) {
 // aggregate gom bằng Go: đếm event_id khác nhau theo giá trị nguyên văn của các trường by. Gom hết
 // mọi nhóm rồi mới cắt trần nhóm ở finish, nên số của nhóm được giữ luôn đúng; bộ nhớ bị chặn bởi
 // trần dòng quét.
-func aggregate(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, l Limits) ([]group, error) {
+func aggregate(ctx context.Context, s Scanner, p *Plan, e *env, r TimeRange, src Sources, l Limits) ([]group, error) {
 	by := p.Stats.By
 	plan := ScanPlan{
 		Filter: p.Filter, Range: r, Sources: src, Max: l.ScanRows + 1, Extra: p.Extra,
-		Fields: fieldsOf(p.Filter, append([]Field{FieldEventID, FieldSourceID}, by...)),
+		Fields: fieldsOf(p, append([]Field{FieldEventID, FieldSourceID}, by...)),
 	}
 	var groups []group
 	index := make(map[[maxBy]string]int) // giá trị by → vị trí trong groups
@@ -412,10 +447,13 @@ func aggregate(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources
 		id    string
 	}
 	seen := make(map[member]struct{}) // một map cho mọi nhóm, rẻ hơn mỗi nhóm một map
-	cut, err := scan(ctx, s, plan, l.ScanRows, func(row *Row) bool {
+	cut, err := scan(ctx, s, plan, e, l.ScanRows, func(row *Row) bool {
+		if !apply(p.Pre, row) {
+			return true
+		}
 		var key [maxBy]string
 		for i, f := range by {
-			key[i] = row.Values[f]
+			key[i] = row.text(f)
 		}
 		g, ok := index[key]
 		if !ok {
@@ -441,9 +479,9 @@ func aggregate(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources
 }
 
 // finish làm phần chung của hai đường: xếp theo số đếm rồi theo các cột by (ADR-0033), cắt còn
-// l.Groups nhóm, rồi chạy where sau stats. Cắt trước where để hai đường giữ cùng tập nhóm: kho cũng
+// l.Groups nhóm, rồi chạy where và eval sau stats. Cắt trước where để hai đường giữ cùng tập nhóm: kho cũng
 // chỉ trả các nhóm lớn nhất.
-func finish(p *Plan, groups []group, l Limits, path string) Table {
+func finish(p *Plan, e *env, groups []group, l Limits, path string) Table {
 	by := p.Stats.By
 	// Không có by thì luôn ra một dòng, kể cả khi không đếm được gì.
 	if len(by) == 0 && len(groups) == 0 {
@@ -461,34 +499,37 @@ func finish(p *Plan, groups []group, l Limits, path string) Table {
 		return 0
 	})
 	t := Table{Path: path}
-	for _, f := range by {
-		t.Columns = append(t.Columns, f.String())
+	for _, c := range p.cols {
+		t.Columns = append(t.Columns, c.name)
 	}
-	t.Columns = append(t.Columns, p.Stats.As)
 	if len(groups) > l.Groups {
 		groups = groups[:l.Groups]
 		t.cut(FlagGroups)
 	}
 	for _, g := range groups {
-		count := strconv.FormatUint(g.evidence.Events, 10)
-		if p.Having != nil {
-			var row Row
-			for i, f := range by {
-				row.Values[f] = g.by[i]
-			}
-			row.Values[FieldCount] = count
-			if !match(p.Having, &row) {
-				continue
-			}
+		row := Row{env: e}
+		if len(p.Extra) > 0 {
+			row.extra = make([][]string, len(p.Extra))
+		}
+		for i, f := range by {
+			row.put(f, g.by[i])
+		}
+		row.Values[FieldCount] = strconv.FormatUint(g.evidence.Events, 10)
+		if !match(p.Having, &row) || !apply(p.Post, &row) {
+			continue
 		}
 		// Kho được trả nguồn không theo thứ tự; nhóm rỗng không có giờ đầu, giờ cuối.
-		e := g.evidence
-		slices.Sort(e.Sources)
-		if e.Events == 0 {
-			e = Evidence{}
+		ev := g.evidence
+		slices.Sort(ev.Sources)
+		if ev.Events == 0 {
+			ev = Evidence{}
 		}
-		t.Rows = append(t.Rows, append(slices.Clip(g.by), count))
-		t.Evidence = append(t.Evidence, e)
+		out := make([]string, len(p.cols))
+		for i, c := range p.cols {
+			out[i] = row.text(c.f)
+		}
+		t.Rows = append(t.Rows, out)
+		t.Evidence = append(t.Evidence, ev)
 	}
 	return t
 }

@@ -192,7 +192,7 @@ func (s *Store) RevokeKey(ctx context.Context, owner, name string) (changed bool
 
 // KeyPrincipal là danh tính của một yêu cầu mang khoá keyName của user, người đang giữ role. granted là quyền ghi trên
 // khoá: quyền dùng được là phần giao của nó và quyền của role lúc này, còn phạm vi nguồn là của role. TimeZone để
-// rỗng: khoá chỉ đi REST, nơi giờ luôn là UTC.
+// rỗng: khoá đi REST, nơi giờ viết ra luôn là UTC; Current điền nó cho phần tính theo múi giờ.
 func KeyPrincipal(user User, role Role, keyID uuid.UUID, keyName string, granted []string) Principal {
 	p := Principal{Actor: "key:" + user.Login + "/" + keyName, UserID: user.ID, Role: role.ID, KeyID: keyID, Scope: role.Scope}
 	for _, perm := range role.Permissions() {

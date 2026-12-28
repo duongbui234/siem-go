@@ -185,6 +185,9 @@ func TestRuleFile_BadValue(t *testing.T) {
 		// Cửa sổ do luật khai; một mốc trong câu sẽ làm luật đọc một khoảng khác cửa sổ nó ghi trên cảnh báo.
 		{"query có earliest", "query", "query: 'earliest=-1h * | stats count() by src_endpoint.ip'", "earliest and latest are not allowed"},
 		{"query có latest", "query", "query: 'latest=now * | stats count() by src_endpoint.ip'", "earliest and latest are not allowed"},
+		{"query có eval", "query", "query: '* | eval a=1 | stats count() by src_endpoint.ip'", "\"eval\" is not available in rules yet"},
+		{"query có eval sau stats", "query", "query: '* | stats count() as n by src_endpoint.ip | eval b=n'", "\"eval\" is not available in rules yet"},
+		{"query đọc giờ", "query", "query: '* | where hour(src_endpoint.port)=1 | stats count() by src_endpoint.ip'", "not available in a rule yet"},
 		{"stats không by", "query", "query: '* | stats count()'", "entity:"},
 		{"by ba trường", "query", "query: '* | stats count() by src_endpoint.ip, user.name, source_id'", "entity:"},
 	}
