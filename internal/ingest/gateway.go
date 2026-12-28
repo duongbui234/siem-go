@@ -12,7 +12,6 @@ package ingest
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -73,6 +72,8 @@ type Gateway struct {
 	gatewayID string
 	// syslogTLS nil nghĩa là không mở cửa syslog; httpTLS nil nghĩa là cửa HTTP không có TLS.
 	syslogTLS, httpTLS *tls.Config
+	// certs giữ chứng chỉ mà hai cấu hình trên hỏi ở mỗi lần bắt tay; Run đọc lại tệp của nó. nil khi không có TLS.
+	certs *tlsconf.Watcher
 	// syslogLimit là maxSyslogConnections; chỉ test hạ nó xuống, trước khi gọi Run.
 	syslogLimit int
 	dir         identity.Directory
@@ -109,9 +110,16 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 	if err := errors.Join(missing...); err != nil {
 		return nil, err
 	}
-	syslogTLS, httpTLS, err := loadTLS(ic)
+	certs, err := loadTLS(ic)
 	if err != nil {
 		return nil, err
+	}
+	var syslogTLS, httpTLS *tls.Config
+	if certs != nil {
+		httpTLS = certs.HTTP() // cửa HTTP không đòi chứng chỉ client: danh tính là token
+		if ic.ClientCA != "" {
+			syslogTLS = certs.Server()
+		}
 	}
 	gatewayID := ic.GatewayID
 	if gatewayID == "" {
@@ -140,7 +148,8 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		producer.Close()
 		return nil, err
 	}
-	return &Gateway{
+	g := &Gateway{
+		certs:     certs,
 		log:       log,
 		install:   install,
 		addr:      ic.SyslogTLSAddr,
@@ -157,36 +166,48 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		m:         m,
 
 		syslogLimit: maxSyslogConnections,
-	}, nil
+	}
+	if certs == nil {
+		return g, nil
+	}
+	for _, port := range g.certPorts() {
+		if err := reg.Register(certs.NotAfterMetric(port)); err != nil {
+			producer.Close()
+			return nil, fmt.Errorf("register ingest metric: %w", err)
+		}
+	}
+	return g, nil
 }
 
-// loadTLS đọc cặp chứng chỉ, dùng chung cho hai cửa (LLD 03 mục 3.6, 3.8). Không khai chứng chỉ thì
-// cả hai cấu hình là nil: chỉ còn cửa HTTP thường, mà config đã buộc nghe trên loopback. Khai
-// client_ca thì có thêm cửa syslog, và khi đó thiếu chứng chỉ là lỗi.
-func loadTLS(ic config.Ingest) (syslog, httpDoorTLS *tls.Config, err error) {
+// loadTLS nạp cặp chứng chỉ dùng chung cho hai cửa, cùng CA của chứng chỉ client khi có (LLD 03 mục 3.6, 3.8; LLD 10
+// mục 3.4). Không khai gì thì nil: chỉ còn cửa HTTP thường, mà config đã buộc nghe trên loopback. Khai client_ca thì có
+// thêm cửa syslog, và khi đó thiếu chứng chỉ là lỗi.
+func loadTLS(ic config.Ingest) (*tlsconf.Watcher, error) {
 	if ic.TLSCert == "" && ic.TLSKey == "" && ic.ClientCA == "" {
-		return nil, nil, nil
+		return nil, nil
 	}
-	cert, err := tlsconf.LoadKeyPair(ic.TLSCert, ic.TLSKey)
+	certs, err := tlsconf.Load(tlsconf.Files{Cert: ic.TLSCert, Key: ic.TLSKey, ClientCA: ic.ClientCA})
 	if err != nil {
-		return nil, nil, fmt.Errorf("load ingest tls key pair: %w", err)
+		return nil, fmt.Errorf("load ingest tls files: %w", err)
 	}
-	httpDoorTLS = tlsconf.HTTP(cert) // cửa HTTP không đòi chứng chỉ client: danh tính là token
-	if ic.ClientCA == "" {
-		return nil, httpDoorTLS, nil
+	return certs, nil
+}
+
+// CertStatus trả tình trạng chứng chỉ của từng cửa đang chạy TLS, cho nơi ghi siem.cert_status; rỗng khi không cửa nào
+// có TLS. Gọi đồng thời được.
+func (g *Gateway) CertStatus() []tlsconf.PortStatus {
+	if g.certs == nil {
+		return nil
 	}
-	caPEM, err := os.ReadFile(ic.ClientCA)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read ingest client ca: %w", err)
+	return g.certs.Of(g.certPorts()...)
+}
+
+// certPorts là các cửa dùng chứng chỉ; chỉ gọi khi có chứng chỉ.
+func (g *Gateway) certPorts() []tlsconf.Port {
+	if g.syslogTLS == nil {
+		return []tlsconf.Port{tlsconf.PortIngestHTTP}
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(caPEM) {
-		return nil, nil, fmt.Errorf("ingest client ca %s: no PEM certificate", ic.ClientCA)
-	}
-	syslog = tlsconf.Server(cert)
-	syslog.ClientAuth = tls.RequireAndVerifyClientCert // chứng chỉ client do CA ingest ký và còn hạn
-	syslog.ClientCAs = pool
-	return syslog, httpDoorTLS, nil
+	return []tlsconf.Port{tlsconf.PortIngestHTTP, tlsconf.PortSyslogTLS}
 }
 
 // Counter trả bộ đếm đã nhận theo (nguồn, giờ), để test và đối soát đọc trực tiếp.
@@ -270,6 +291,9 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		stop: ctx, fail: fail,
 	}
 	var wg sync.WaitGroup
+	if g.certs != nil {
+		wg.Go(func() { g.certs.Run(ctx, g.log) })
+	}
 	wg.Go(func() { g.watchKafka(ctx, p) })
 	wg.Go(func() { g.watchQueue(ctx, p) })
 	var fillErr, httpErr error

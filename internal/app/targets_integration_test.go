@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
@@ -23,6 +26,9 @@ import (
 // Kafka trỏ vào cổng không ai nghe: client chưa kết nối khi tạo, nên mọi target vẫn khởi động, và test không
 // đụng topic dùng chung của lab. Chỉ ingest chưa sẵn sàng, vì nó chưa đo được hàng đợi. Đường Kafka có test
 // integration riêng.
+//
+// Cùng tiến trình đó giữ luôn đường của chứng chỉ (LLD 10 mục 3.4): ingest và api ghi ba cổng vào siem.cert_status, và
+// jobs chạy việc certs trên đó.
 func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	t.Parallel()
 	pki := testkit.NewPKI(t)
@@ -50,6 +56,8 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 		"SIEM_STATE_DIR=" + t.TempDir(),
 		"SIEM_POSTGRES_DSN=" + dsn.Reveal(),
 		"SIEM_API_LISTEN_ADDR=127.0.0.1:0",
+		"SIEM_API_TLS_CERT=" + server.CertFile,
+		"SIEM_API_TLS_KEY=" + server.KeyFile,
 		"SIEM_INSTALL_KEY=" + strings.Repeat("1ab0", 16),
 		"SIEM_API_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, admin, "siem_api", testkit.PostgresServicePassword).Reveal(),
 	}
@@ -76,8 +84,34 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 			t.Fatalf("/readyz = %d %q sau 10 s với -target=all, muốn chỉ còn ingest phải chờ", code, body)
 		}
 	}
+	awaitCertificates(t, admin)
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("Run(-target=all) = %v, muốn nil", err)
+	}
+}
+
+// awaitCertificates chờ tới khi ba cổng đã ghi chứng chỉ của mình và việc certs đã chạy xong một lượt; quá 30 giây thì
+// dừng bài. Đọc bằng tài khoản quản trị.
+func awaitCertificates(t *testing.T, admin logging.Secret) {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), admin.Reveal())
+	if err != nil {
+		t.Fatalf("nối PostgreSQL: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		var ports string
+		var ran bool
+		if err := conn.QueryRow(t.Context(), `SELECT coalesce((SELECT string_agg(port, ' ' ORDER BY port) FROM siem.cert_status), ''),
+			EXISTS (SELECT FROM siem.job_state WHERE job = 'certs' AND last_ok_at IS NOT NULL)`).Scan(&ports, &ran); err != nil {
+			t.Fatalf("đọc trạng thái chứng chỉ: %v", err)
+		}
+		if ports == "ingest_http syslog_tls web" && ran {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sau 30 giây: cổng đã ghi %q, việc certs đã chạy %v", ports, ran)
+		}
 	}
 }

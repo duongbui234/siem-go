@@ -1258,3 +1258,55 @@ func TestIngest_SyslogDoorClosedWithoutClientCA(t *testing.T) {
 		})
 	}
 }
+
+// TestIngest_ReloadsCertificate_T21: chép chứng chỉ mới vào lúc cổng đang chạy thì kết nối syslog đang mở gửi tiếp
+// được, kết nối mới thấy chứng chỉ mới, và CertStatus báo hạn của nó. Run đọc lại tệp mỗi 30 giây và bài chờ một nhịp
+// thật: đây là bài giữ việc Run của cổng nhận có bật vòng đọc lại. Hai tệp được ghi lần lượt nên một nhịp rơi vào giữa
+// sẽ thấy cặp lệch và giữ bản cũ; hạn chờ đủ cho thêm một nhịp nữa.
+func TestIngest_ReloadsCertificate_T21(t *testing.T) {
+	t.Parallel()
+	topic := testkit.Topic(t, 1)
+	pki := testkit.NewPKI(t)
+	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
+	gw := startGateway(t, pki, options{topic: topic}, source{"web-01", web})
+	conn, err := gw.dial(t, &web)
+	if err != nil {
+		t.Fatalf("dial web-01: %v", err)
+	}
+	if _, err := conn.Write(octet(syslog("web-01", 0, 0))); err != nil {
+		t.Fatalf("gửi: %v", err)
+	}
+	gw.waitAcked(t, "web-01", 1, 30*time.Second)
+	before := conn.ConnectionState().PeerCertificates[0]
+
+	// Cùng đường tệp, cặp mới hạn khác hẳn để CertStatus cho thấy đã đổi.
+	pki.ServerValid(t, time.Now().Add(-time.Hour), time.Now().Add(100*24*time.Hour))
+	var after *x509.Certificate
+	for deadline := time.Now().Add(75 * time.Second); after == nil; time.Sleep(time.Second) {
+		fresh, err := gw.dial(t, &web)
+		if err != nil {
+			t.Fatalf("nối trong lúc đổi chứng chỉ: %v", err)
+		}
+		if leaf := fresh.ConnectionState().PeerCertificates[0]; leaf.SerialNumber.Cmp(before.SerialNumber) != 0 {
+			after = leaf
+		}
+		_ = fresh.Close()
+		if after == nil && time.Now().After(deadline) {
+			t.Fatal("sau 75 giây kết nối mới vẫn thấy chứng chỉ cũ")
+		}
+	}
+
+	if _, err := conn.Write(octet(syslog("web-01", 1, 0))); err != nil {
+		t.Fatalf("gửi trên kết nối mở trước khi đổi: %v", err)
+	}
+	gw.waitAcked(t, "web-01", 2, 30*time.Second)
+	status := gw.CertStatus()
+	if len(status) != 2 {
+		t.Fatalf("CertStatus = %+v, muốn hai cửa", status)
+	}
+	for _, p := range status {
+		if !p.NotAfter.Equal(after.NotAfter) || p.Problem != "" {
+			t.Errorf("CertStatus của %s = %+v, muốn hạn %s và không có chỗ hỏng", p.Port, p.Status, after.NotAfter)
+		}
+	}
+}

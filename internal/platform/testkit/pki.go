@@ -63,16 +63,23 @@ func NewPKI(t testing.TB) *PKI {
 	return p
 }
 
-// Server cấp chứng chỉ máy chủ cho 127.0.0.1 và localhost.
+// Server cấp chứng chỉ máy chủ cho 127.0.0.1 và localhost, dùng được từ một giờ trước tới một ngày sau.
 func (p *PKI) Server(t testing.TB) Pair {
+	t.Helper()
+	return p.ServerValid(t, time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour))
+}
+
+// ServerValid như Server với hạn dùng cho trước, để thử chứng chỉ đã hết hạn hay sắp hết. Gọi lần nữa trên cùng PKI
+// là ghi đè hai tệp cũ, như người vận hành chép chứng chỉ mới vào đúng chỗ.
+func (p *PKI) ServerValid(t testing.TB, notBefore, notAfter time.Time) Pair {
 	t.Helper()
 	return p.issue(t, "server", &x509.Certificate{
 		Subject:     pkix.Name{CommonName: "ingest.test"},
 		DNSNames:    []string{"localhost"},
 		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		NotBefore:   time.Now().Add(-time.Hour),
-		NotAfter:    time.Now().Add(24 * time.Hour),
+		NotBefore:   notBefore,
+		NotAfter:    notAfter,
 	})
 }
 
@@ -88,6 +95,7 @@ func (p *PKI) Client(t testing.TB, name string, notAfter time.Time) Pair {
 	})
 }
 
+// issue ký tmpl bằng CA với khoá mới và ghi cặp <name>.crt, <name>.key vào thư mục của PKI.
 func (p *PKI) issue(t testing.TB, name string, tmpl *x509.Certificate) Pair {
 	t.Helper()
 	key := newKey(t)
@@ -109,6 +117,7 @@ func (p *PKI) issue(t testing.TB, name string, tmpl *x509.Certificate) Pair {
 	return pair
 }
 
+// newKey sinh khoá P-256.
 func newKey(t testing.TB) *ecdsa.PrivateKey {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -118,6 +127,7 @@ func newKey(t testing.TB) *ecdsa.PrivateKey {
 	return key
 }
 
+// serial sinh số serial ngẫu nhiên 64 bit cho một chứng chỉ.
 func serial(t testing.TB) *big.Int {
 	t.Helper()
 	n, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 64))
@@ -127,6 +137,7 @@ func serial(t testing.TB) *big.Int {
 	return n
 }
 
+// writePEM ghi một khối PEM vào tệp chỉ chủ sở hữu đọc được; tệp đã có thì giữ quyền của nó.
 func writePEM(t testing.TB, path, typ string, der []byte) {
 	t.Helper()
 	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der}), 0o600); err != nil {

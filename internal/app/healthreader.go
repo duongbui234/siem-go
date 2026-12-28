@@ -45,8 +45,13 @@ func (h healthReader) Health(ctx context.Context) (api.HealthSnapshot, error) {
 	if err != nil {
 		return none, err
 	}
+	certs, err := monitor.ReadCerts(ctx, h.db)
+	if err != nil {
+		return none, err
+	}
 	out := api.HealthSnapshot{
 		At:      time.Now(),
+		Certs:   healthCerts(certs),
 		Watch:   healthJob(monitor.JobName, jobs),
 		Store:   healthJob(monitor.DiskJobName, jobs),
 		Broker:  healthJob(monitor.StoreJobName, jobs),
@@ -131,6 +136,29 @@ func (h healthReader) sources(ctx context.Context) ([]api.HealthSource, error) {
 		}
 	}
 	return out, nil
+}
+
+// healthCerts gộp các dòng của cùng một cổng thành một ô: hạn sớm nhất, tuổi của lượt ghi mới nhất, và chỗ hỏng của
+// từng tiến trình. rows đã xếp theo cổng, như monitor.ReadCerts trả.
+func healthCerts(rows []monitor.CertState) []api.HealthCert {
+	var out []api.HealthCert
+	for _, r := range rows {
+		if len(out) == 0 || out[len(out)-1].Port != string(r.Port) {
+			out = append(out, api.HealthCert{Port: string(r.Port), NotAfter: r.NotAfter, Left: r.Left, Age: r.Age})
+		}
+		c := &out[len(out)-1]
+		if r.NotAfter.Before(c.NotAfter) {
+			c.NotAfter, c.Left = r.NotAfter, r.Left
+		}
+		c.Age = min(c.Age, r.Age)
+		if r.Problem != "" {
+			if c.Problem != "" {
+				c.Problem += "; "
+			}
+			c.Problem += r.Instance + ": " + r.Problem
+		}
+	}
+	return out
 }
 
 // healthJob đổi trạng thái việc name thành kiểu của api; việc chưa từng đăng ký thì mọi trường là zero, tức "chưa có".

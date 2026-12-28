@@ -93,6 +93,13 @@ func fullSnapshot() api.HealthSnapshot {
 				Gaps: []detect.HealthGap{{Cause: "broken", From: now.Add(-10 * time.Minute), To: now}},
 			},
 		},
+		Certs: []api.HealthCert{
+			{Port: "ingest_http", NotAfter: now.Add(300 * 24 * time.Hour), Left: 300 * 24 * time.Hour, Age: time.Minute},
+			{
+				Port: "syslog_tls", NotAfter: now.Add(10*24*time.Hour + time.Hour), Left: 10*24*time.Hour + time.Hour, Age: time.Hour,
+				Problem: "ingest-1: certificate x and private key y: tls: private key does not match public key",
+			},
+		},
 		Jobs: []api.HealthJob{
 			disk,
 			{Name: "retention-check", Period: 24 * time.Hour, Age: time.Hour, LastOK: now.Add(-time.Hour), Crashes: 2},
@@ -143,7 +150,8 @@ func TestWeb_Health_Full(t *testing.T) {
 	wantAll(t, sectionText(t, h, "rules"), "quet-cong", "đang hỏng", "cần quá nhiều bộ nhớ")
 	wantAll(t, sectionText(t, h, "jobs"), "disk-check", "retention-check", "sập 2 lần liền",
 		"archive chưa có dữ liệu chưa chạy xong lượt nào")
-	wantAll(t, sectionText(t, h, "certificates"), "chưa có dữ liệu")
+	wantAll(t, sectionText(t, h, "certificates"), "Cửa nhận HTTP", "còn 300 ngày", "Cửa syslog TLS", "còn 10 ngày",
+		"sắp hết hạn", "private key does not match", "không ai ghi", "Web và REST chưa có dữ liệu")
 	wantAll(t, sectionText(t, h, "audit-copy"), "chưa có dữ liệu")
 }
 
@@ -153,7 +161,7 @@ func TestWeb_Health_Empty(t *testing.T) {
 	h, _ := newHealth(t, admin(), fakeHealth{snapshot: api.HealthSnapshot{At: time.Now()}}, platforminstall.Single)
 
 	wantAll(t, sectionText(t, h, "issues"), "CHƯA BIẾT")
-	for _, id := range []string{"depends", "queues", "reconcile", "disk", "sources", "rules", "jobs"} {
+	for _, id := range []string{"depends", "queues", "reconcile", "disk", "sources", "rules", "jobs", "certificates"} {
 		wantAll(t, sectionText(t, h, id), "chưa có dữ liệu")
 	}
 	_, doc, _ := page(t, h, "/health")

@@ -65,3 +65,18 @@ Gỡ CA cũ khỏi thiết bị sau khi thay CA, hay khi thiết bị không cò
 ## 5. `siemctl query` qua TLS
 
 `siemctl query` tự dùng `https` khi cấu hình có `api.tls_cert`. CA của bản cài không nằm trong kho của hệ điều hành, nên nêu nó bằng `-ca <tệp>` hay biến `SIEM_API_CA_FILE`. Lệnh `siemctl` của bản cài một máy (`<thư mục cài>/siemctl`) đã đặt sẵn.
+
+## 6. Cấp lại chứng chỉ máy chủ
+
+Chứng chỉ máy chủ có hạn 397 ngày. Còn dưới 21 ngày thì siem-go mở sự cố `cert-expiry:`, và trang `/health` có hạn của cả ba cổng. Cấp lại không cần khởi động lại gì, và không phải đụng tới thiết bị nào vì CA không đổi:
+
+```bash
+rm <thư mục cài>/certs/ingest.crt          # chỉ xoá liên kết; bản đang dùng còn ở certs/public/
+deploy/single/setup.sh <thư mục cài>       # chạy từ cây mã; chỉ sinh cái đang thiếu, không ghi đè gì khác
+```
+
+Trong 30 giây `ingest` và `api` dùng chứng chỉ mới. Cần `certs/ca.key`: đã cất đi chỗ khác thì đặt lại trước.
+
+Chứng chỉ mới không bao giờ sống lâu hơn CA (CA có hạn 825 ngày). Cấp xong mà vẫn còn ít ngày, hay `setup.sh` báo CA đã hết hạn, thì làm CA mới bằng `renew-ca.sh` (mục 1) rồi cài lại trên các thiết bị.
+
+Thay tệp bằng chứng chỉ do nơi khác cấp cũng được đọc lại như vậy. Tệp hỏng hay không khớp khoá thì cổng giữ bản cũ, và quá 5 phút có sự cố `cert-file:`. Ở bản cài một máy, đổi **khoá** thì phải tạo lại container, vì khoá vào container bằng Compose secret.

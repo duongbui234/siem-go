@@ -155,16 +155,32 @@ certs_publish() {
   done
 }
 
+# certs_days <tệp ca.crt>: in số ngày cho một chứng chỉ do CA đó ký: 397, hay số ngày trọn CA còn lại nếu ít hơn.
+# Chứng chỉ sống lâu hơn CA của nó là một cái bẫy: siem-go canh hạn của chứng chỉ máy chủ, nên tới ngày CA hết hạn mọi
+# nguồn bị từ chối mà không gì báo trước. Trả 1 kèm lý do khi CA còn chưa đầy một ngày. Cần date của GNU.
+certs_days() {
+  local end left
+  end=$(openssl x509 -in "$1" -noout -enddate) || return 1
+  # Trừ một phút cho quãng từ đây tới lúc openssl ký: openssl tính hạn từ lúc ký, không từ lúc này.
+  left=$((($(date -d "${end#notAfter=}" +%s) - $(date +%s) - 60) / 86400))
+  if [ "$left" -lt 1 ]; then
+    echo "certs: CA $1 đã hết hạn hay còn chưa đầy một ngày; làm CA mới bằng deploy/single/renew-ca.sh" >&2
+    return 1
+  fi
+  echo $((left < 397 ? left : 397))
+}
+
 # certs_issue <thư mục CA> <đích, không đuôi> <subject> <extendedKeyUsage> [subjectAltName]: cấp một chứng
-# chỉ 397 ngày do CA ký, nếu chưa đủ cả khoá lẫn chứng chỉ. Mất khoá thì chứng chỉ cũ vô dụng nên cũng cấp
-# lại. Trả 1 kèm lý do khi thiếu khoá CA hay openssl không ký được.
+# chỉ do CA ký, hạn 397 ngày nhưng không quá hạn của CA, nếu chưa đủ cả khoá lẫn chứng chỉ. Mất khoá thì chứng chỉ
+# cũ vô dụng nên cũng cấp lại. Trả 1 kèm lý do khi thiếu khoá CA, CA hết hạn hay openssl không ký được.
 certs_issue() {
-  local ca=$1 base=$2 subj=$3 eku=$4 san=${5:-} err
+  local ca=$1 base=$2 subj=$3 eku=$4 san=${5:-} err days
   [ -f "$base.key" ] && [ -f "$base.crt" ] && return 0
   if [ ! -f "$ca/ca.key" ]; then
     echo "certs: phải cấp $base.crt mà không có $ca/ca.key; đặt lại khoá CA vào đó rồi chạy lại" >&2
     return 1
   fi
+  days=$(certs_days "$ca/ca.crt") || return 1 # trước khi xoá chứng chỉ cũ: không ký được thì đừng làm mất nó
   rm -f "$base.crt" # trước khi có khoá mới: bị ngắt ở giữa thì lượt sau vẫn thấy là chưa cấp
   certs_key "$base.key"
   openssl req -new -key "$base.key" -subj "$subj" -out "$base.csr"
@@ -176,7 +192,7 @@ certs_issue() {
   } >"$base.ext"
   # openssl nói cả lúc thành công, nên chỉ in lời của nó khi hỏng.
   err=$(openssl x509 -req -in "$base.csr" -CA "$ca/ca.crt" -CAkey "$ca/ca.key" -CAcreateserial \
-    -sha256 -days 397 -extfile "$base.ext" -out "$base.crt.tmp" 2>&1) || { echo "certs: $err" >&2; return 1; }
+    -sha256 -days "$days" -extfile "$base.ext" -out "$base.crt.tmp" 2>&1) || { echo "certs: $err" >&2; return 1; }
   mv "$base.crt.tmp" "$base.crt"
   rm -f "$base.csr" "$base.ext"
   echo "đã cấp: $base.crt"

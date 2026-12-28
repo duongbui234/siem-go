@@ -160,7 +160,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
 | `notify`    | Kênh gửi (email, Telegram, Slack, Teams, webhook), hộp thư chờ (outbox), dọn tin cũ và nhịp chuông canh. `monitor` và `detect` báo tin qua hàm mà `app` nối vào | có          |
 | `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập; vòng việc nền và bảng `job_state` | có    |
-| `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im              | có          |
+| `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im, hạn chứng chỉ              | có          |
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
 | `lookup` | Bảng tra: khoá chính xác hoặc dải CIDR, tải danh sách từ ngoài, dò lùi | mới (03) |
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`; bộ đọc tệp MMDB. Không gọi mạng | mới (03) |
@@ -176,9 +176,9 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `report` | Báo cáo PDF và CSV theo lịch | mới (06) |
 | `parsergen` | Sinh nháp parser YAML từ dòng chưa hiểu, không cần AI | mới (06) |
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
-| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô và địa chỉ lạ của `ingest` | có          |
+| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô và địa chỉ lạ của `ingest` và hạn chứng chỉ mà `ingest`, `api` đang dùng | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
-| `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, TLS và trần số kết nối của các cổng, trợ giúp test | có          |
+| `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, TLS (đọc lại chứng chỉ khi đang chạy) và trần số kết nối của các cổng, trợ giúp test | có          |
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |

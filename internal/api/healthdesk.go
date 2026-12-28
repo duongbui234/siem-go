@@ -90,6 +90,15 @@ type HealthSource struct {
 	SilentAfter time.Duration // 0 là không canh im lặng
 }
 
+// HealthCert là chứng chỉ mà một cổng đang đưa ra, theo lượt ghi gần nhất của các tiến trình.
+type HealthCert struct {
+	Port     string        // "web", "ingest_http" hay "syslog_tls"
+	NotAfter time.Time     // hạn sớm nhất trong các tiến trình
+	Left     time.Duration // còn lại lúc đọc; 0 hay âm là đã hết
+	Problem  string        // vì sao tệp trên đĩa không dùng được, kèm tên tiến trình; rỗng khi đang khớp
+	Age      time.Duration // từ lượt ghi mới nhất
+}
+
 // HealthSnapshot là những gì PostgreSQL đang ghi về sức khoẻ, đọc trong một lượt.
 type HealthSnapshot struct {
 	At time.Time // giờ đọc
@@ -102,7 +111,8 @@ type HealthSnapshot struct {
 	Reconciled                             *HealthReconcile // nil là chưa đối soát
 	Sources                                []HealthSource   // mọi nguồn, theo tên
 	Rules                                  map[string]detect.Health
-	Jobs                                   []HealthJob // mọi việc nền từng đăng ký, theo tên
+	Certs                                  []HealthCert // cổng chưa tiến trình nào ghi thì vắng
+	Jobs                                   []HealthJob  // mọi việc nền từng đăng ký, theo tên
 }
 
 // HealthStore đọc HealthSnapshot từ PostgreSQL. Chỉ đọc. Dùng đồng thời được.

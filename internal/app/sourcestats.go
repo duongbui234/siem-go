@@ -32,19 +32,25 @@ type senderSource interface {
 	ReturnUndeclared([]ingest.UndeclaredSender)
 }
 
-// countedIngest là target ingest kèm vòng ghi số lô và địa chỉ lạ (ingest không nói chuyện với PostgreSQL, F-20).
-// PostgreSQL chết thì cổng nhận vẫn chạy, số đếm nằm chờ trong bộ nhớ.
+// countedIngest là target ingest kèm phần ghi PostgreSQL thay cho nó (ingest không nói chuyện với PostgreSQL, F-20): số
+// lô theo nguồn, địa chỉ lạ, và chứng chỉ đang đưa. PostgreSQL chết thì cổng nhận vẫn chạy, số đếm nằm chờ trong bộ nhớ.
 type countedIngest struct {
 	*ingest.Gateway
-	db  *pgxpool.Pool // pool siem_app riêng, một kết nối
-	log *slog.Logger
+	db       *pgxpool.Pool // pool siem_app riêng, một kết nối
+	instance string        // tên tiến trình trong siem.cert_status
+	log      *slog.Logger
 }
 
-// Run cài Service: chạy cổng nhận, ghi số lô và địa chỉ lạ theo nhịp, và ghi nốt khi cổng đã tắt hẳn.
+// Run cài Service: chạy cổng nhận, ghi số lô, địa chỉ lạ và tình trạng chứng chỉ theo nhịp, và ghi nốt số lô và địa chỉ
+// lạ khi cổng đã tắt hẳn.
 func (c countedIngest) Run(ctx context.Context, p *health.Probe) error {
 	// Vòng ghi có vòng đời riêng: nó chỉ dừng sau khi cổng đã trả về, để lô cuối cùng cũng được đếm.
 	loop, stop := context.WithCancel(context.WithoutCancel(ctx))
-	done := make(chan struct{})
+	done, reported := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(reported)
+		reportCerts(loop, c.db, c.instance, c.CertStatus, c.log)
+	}()
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(statsEvery)
@@ -61,6 +67,7 @@ func (c countedIngest) Run(ctx context.Context, p *health.Probe) error {
 	err := c.Gateway.Run(ctx, p)
 	stop()
 	<-done
+	<-reported
 	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), statsDrain)
 	defer cancel()
 	c.flush(last)

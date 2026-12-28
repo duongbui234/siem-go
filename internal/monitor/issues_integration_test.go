@@ -27,6 +27,7 @@ import (
 // bench là một PostgreSQL trống cùng việc `issues` canh ba việc archive, reconcile và wal-check.
 type bench struct {
 	admin, app *pgxpool.Pool
+	api        *pgxpool.Pool // siem_api, cho bài cần ghi như target api
 	jobs       []string
 	onStore    []string // phần của jobs cần ClickHouse
 	reg        *prometheus.Registry
@@ -41,6 +42,7 @@ func newBench(t *testing.T) *bench {
 	for pool, from := range map[**pgxpool.Pool]string{
 		&b.admin: dsn.Reveal(),
 		&b.app:   testkit.PostgresDSNAs(t, dsn, "siem_app", testkit.PostgresServicePassword).Reveal(),
+		&b.api:   testkit.PostgresDSNAs(t, dsn, "siem_api", testkit.PostgresServicePassword).Reveal(),
 	} {
 		cfg, err := pgxpool.ParseConfig(from)
 		if err != nil {

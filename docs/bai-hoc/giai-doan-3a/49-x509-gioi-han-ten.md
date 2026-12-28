@@ -62,12 +62,12 @@ DNS:localhost,IP:127.0.0.1,IP:::1,DNS:may-nha,DNS:may-siem,IP:192.168.1.10
 
 ### Lúc `siem-go` khởi động
 
-`api.New` (`internal/api/service.go`) gọi `portTLS` trước khi mở gì:
+`api.New` (`internal/api/service.go`) nạp chứng chỉ trước khi mở gì:
 
 ```go
-cert, err := tlsconf.LoadKeyPair(certFile, keyFile)   // khoá 0644 → lỗi "… run chmod 600 on it", target không chạy
-return tlsconf.HTTP(cert),                            // TLS 1.2 trở lên, chỉ chào "http/1.1"
-    func(host string) bool { return cert.Leaf.VerifyHostname(host) == nil }, nil
+certs, err = tlsconf.Load(tlsconf.Files{Cert: cfg.TLSCert, Key: cfg.TLSKey}) // khoá 0644 → lỗi "… run chmod 600 on it", target không chạy
+tlsConfig = certs.HTTP()                                                      // TLS 1.2 trở lên, chỉ chào "http/1.1"
+covers = func(host string) bool { return certs.Leaf().VerifyHostname(host) == nil } // hỏi chứng chỉ đang dùng
 ```
 
 `Service.Run` bọc listener hai lớp:
@@ -139,7 +139,7 @@ Phần kiểm `Host` cần biết "chứng chỉ có mang tên này không". `Ha
 CertCovers func(host string) bool   // nil: cổng không có TLS
 ```
 
-`portTLS` tạo closure giữ `cert`. Handler không import gì của TLS, test đưa vào một hàm ba dòng, và ticket 50 đổi chứng chỉ lúc đang chạy chỉ cần đổi thân hàm. Ở NestJS bạn sẽ khai một interface và một provider; ở Go một kiểu hàm là đủ khi chỉ có một phương thức. Giá trị `nil` của kiểu hàm dùng được làm "không có", nhưng gọi nó thì panic, nên phải hỏi `!= nil` trước.
+`api.New` tạo closure giữ `certs`. Handler không import gì của TLS, test đưa vào một hàm ba dòng, và khi ticket 50 cho đổi chứng chỉ lúc đang chạy thì chỉ thân hàm đổi: nó hỏi `certs.Leaf()` mỗi lần thay vì giữ một chứng chỉ. Ở NestJS bạn sẽ khai một interface và một provider; ở Go một kiểu hàm là đủ khi chỉ có một phương thức. Giá trị `nil` của kiểu hàm dùng được làm "không có", nhưng gọi nó thì panic, nên phải hỏi `!= nil` trước.
 
 ### `ServeTLS` tự bật HTTP/2
 

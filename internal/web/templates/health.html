@@ -136,7 +136,20 @@
 </section>
 <section id="certificates">
 <h2>Hạn chứng chỉ</h2>
+{{- if .Certs}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Cổng</th><th>Hết hạn</th><th>Ghi chú</th></tr></thead>
+<tbody>
+{{- range .Certs}}
+<tr><td>{{.Name}}</td><td>{{.NotAfter}}</td><td>{{if .Bad}}<strong>{{.Note}}</strong>{{else}}{{.Note}}{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
 <p>chưa có dữ liệu</p>
+{{- end}}
 </section>
 <section id="audit-copy">
 <h2>Bản sao kiểm toán</h2>

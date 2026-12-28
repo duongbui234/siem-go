@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -155,5 +157,50 @@ func TestSetup_LeafRenewal(t *testing.T) {
 		if got, want := readCert(t, filepath.Join(certs, name)), readCert(t, filepath.Join(certs, "public", name)); !got.Equal(want) {
 			t.Errorf("certs/%s không trỏ vào bản trong public", name)
 		}
+	}
+}
+
+// TestCertsIssue_NeverOutlivesCA: chứng chỉ máy chủ không bao giờ hạn dài hơn CA ký nó. siem-go chỉ canh hạn của chứng
+// chỉ máy chủ, nên lá sống lâu hơn CA nghĩa là tới ngày CA hết hạn mọi nguồn bị từ chối mà không sự cố nào báo trước.
+// CA còn chưa đầy một ngày thì certs_issue dừng và chỉ sang renew-ca.sh. CA của bài làm thẳng bằng openssl, vì certs_ca
+// luôn cho 825 ngày.
+func TestCertsIssue_NeverOutlivesCA(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		caDays   int
+		wantDays int // hạn của lá, ngày; 0 là phải bị từ chối
+	}{
+		{name: "CA còn dài: lá 397 ngày", caDays: 825, wantDays: 397},
+		{name: "CA còn 30 ngày", caDays: 30, wantDays: 29},
+		{name: "CA còn chưa đầy một ngày", caDays: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			const script = `set -euo pipefail; umask 077; . "$2"; cd "$1"
+openssl ecparam -name prime256v1 -genkey -noout -out ca.key
+openssl req -x509 -new -key ca.key -sha256 -days "$3" -subj /CN=ca-thu -addext basicConstraints=critical,CA:TRUE -out ca.crt
+certs_issue . la /CN=la serverAuth DNS:localhost`
+			// Gọi thẳng bash chứ không qua shell: ca bị từ chối cần đọc lời lỗi thay vì dừng bài.
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", script, "bash", dir, certsLib(t), strconv.Itoa(tt.caDays)) //nolint:gosec // G204: đoạn bash viết trong bài
+			out, err := cmd.CombinedOutput()
+			if tt.wantDays == 0 {
+				if err == nil || !strings.Contains(string(out), "renew-ca.sh") {
+					t.Fatalf("muốn bị từ chối và được chỉ sang renew-ca.sh, được err=%v:\n%s", err, out)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("certs_issue: %v\n%s", err, out)
+			}
+			ca, leaf := readCert(t, filepath.Join(dir, "ca.crt")), readCert(t, filepath.Join(dir, "la.crt"))
+			if leaf.NotAfter.After(ca.NotAfter) {
+				t.Errorf("lá hết hạn %s, sau cả CA (%s)", leaf.NotAfter, ca.NotAfter)
+			}
+			if got := int(leaf.NotAfter.Sub(leaf.NotBefore).Hours() / 24); got != tt.wantDays {
+				t.Errorf("hạn của lá = %d ngày, muốn %d", got, tt.wantDays)
+			}
+		})
 	}
 }

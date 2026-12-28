@@ -46,6 +46,10 @@ func TestHealthReader_AsAPIRole(t *testing.T) {
 		`INSERT INTO siem.reconcile_state (topic_id, partition, first_offset, verified_to, verified_time) VALUES
 			('` + topic + `', 0, 0, 10, '2026-12-28 07:00:00+00'), ('` + topic + `', 1, 0, 10, '2026-12-28 06:00:00+00'),
 			('` + old + `', 0, 0, 10, '2026-12-01 00:00:00+00')`,
+		// Hai tiến trình cùng ghi một cổng: ô của cổng lấy hạn sớm nhất và giữ chỗ hỏng của từng tiến trình.
+		`INSERT INTO siem.cert_status (instance, port, not_after, problem, problem_since) VALUES
+			('ingest-1', 'ingest_http', '2027-06-01 00:00:00+00', '', NULL),
+			('ingest-2', 'ingest_http', '2027-05-01 00:00:00+00', 'no PEM block', now())`,
 	} {
 		if _, err := conn.Exec(ctx, stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
@@ -67,6 +71,7 @@ func TestHealthReader_AsAPIRole(t *testing.T) {
 			Missing: 1, Excused: 4,
 			CheckedTo: time.Date(2026, 12, 28, 7, 0, 0, 0, time.UTC), Verified: time.Date(2026, 12, 28, 6, 0, 0, 0, time.UTC),
 		},
+		Certs: []api.HealthCert{{Port: "ingest_http", NotAfter: time.Date(2027, 5, 1, 0, 0, 0, 0, time.UTC), Problem: "ingest-2: no PEM block"}},
 		Sources: []api.HealthSource{
 			{ID: "cu-1"},
 			{ID: "web-1", LastSeen: &seen, Longest: 2 * time.Hour, SilentAfter: time.Hour},
@@ -76,6 +81,7 @@ func TestHealthReader_AsAPIRole(t *testing.T) {
 	ignore := []cmp.Option{
 		cmpopts.IgnoreFields(api.HealthSnapshot{}, "At", "Watch", "Store", "Broker", "Queue", "Reconcile", "Jobs", "Rules"),
 		cmpopts.IgnoreFields(api.HealthIssue{}, "OpenedAt"),
+		cmpopts.IgnoreFields(api.HealthCert{}, "Left", "Age"),
 		cmpopts.EquateEmpty(),
 	}
 	if diff := cmp.Diff(want, got, ignore...); diff != "" {

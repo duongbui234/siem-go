@@ -194,29 +194,35 @@ CA mới và lá mới nằm ở `certs/renew/` tới khi xong, cùng bản ch�
 
 ### 3.4 Đổi chứng chỉ không khởi động lại (ticket 50, trả TD-28)
 
-Gói mới `internal/platform/tlsconf`:
+`internal/platform/tlsconf` có thêm `Watcher`:
 
 ```go
-type Watcher struct{ /* atomic.Pointer tới cặp đang dùng + client CA */ }
-func Load(Files) (*Watcher, error)          // lúc khởi động: tệp hỏng là không chạy
-func (w *Watcher) Server() *tls.Config      // GetConfigForClient trả cặp đang dùng lúc bắt tay
-func (w *Watcher) Run(ctx)                  // mỗi 30 giây đọc lại; đổi và hợp lệ thì thay
+type Files struct{ Cert, Key, ClientCA string }
+func Load(Files) (*Watcher, error)          // lúc khởi động: tệp hỏng, khoá không khớp hay tài khoản khác đọc được là không chạy
+func (w *Watcher) HTTP() *tls.Config        // 8086, 8444: GetConfigForClient trả bản đang dùng lúc bắt tay
+func (w *Watcher) Server() *tls.Config      // 6514: như trên, đòi chứng chỉ client khi có ClientCA
+func (w *Watcher) Run(ctx, log)             // mỗi 30 giây đọc lại; đổi và dùng được thì thay
 func (w *Watcher) Status() Status           // hạn của lá, chỗ hỏng và từ lúc nào
 ```
 
-- Đọc cả tệp và so nội dung, không so giờ sửa. Cặp không khớp, tệp ghi dở hay `client_ca` không đọc được thì **giữ cái đang dùng** và ghi lỗi.
-- `GetConfigForClient` chỉ chạy lúc bắt tay, nên kết nối đang mở không bị cắt.
+- Đọc cả tệp và so nội dung, không so giờ sửa.
+- **Giữ bản đang dùng** và ghi chỗ hỏng khi: cặp không khớp; tệp ghi dở (khối PEM cuối chưa đóng, vì bộ đọc PEM lặng lẽ bỏ phần dở); `client_ca` rỗng hay không đọc được; khoá bị mở quyền; bản mới ngoài hạn dùng trong khi bản đang dùng còn hạn. Lúc khởi động thì chứng chỉ đã hết hạn vẫn nạp: không chạy chẳng giúp gì, sự cố sẽ nói ra.
+- Chứng chỉ máy chủ và `client_ca` là một thế hệ: một trong hai hỏng thì cả hai đứng ở bản cũ.
+- `GetConfigForClient` chỉ chạy lúc bắt tay, nên kết nối đang mở không bị cắt. Khoá vé phiên là của cấu hình ngoài nên phiên cũ nối tiếp được qua một lần đổi, nhưng `crypto/tls` kiểm lại chứng chỉ client của phiên theo `client_ca` mới: CA đã bỏ không vào lại được (`TestWatcher_OpenConnSurvivesReload`).
 - Khoá của bản cài một máy đến qua Compose secret (chép lúc tạo container). Gia hạn bằng khoá cũ thì chỉ `.crt` đổi và nạp nóng được; đổi khoá thì phải tạo lại container.
+- Gia hạn: xoá `certs/ingest.crt` rồi chạy `setup.sh` ([cài CA](../van-hanh/cai-ca.md) mục 6). `certs.sh` không cấp lá sống lâu hơn CA của nó, và từ chối khi CA còn chưa đầy một ngày: siem-go chỉ canh hạn của lá, nên CA hết trước lá là hỏng mà không gì báo.
 
-**Báo:** mỗi tiến trình `ingest`, `api` ghi `siem.cert_status(instance, port, not_after, problem, problem_since)` mỗi phút. Việc nền `certs` trong `jobs` đọc các dòng thấy trong 10 phút gần nhất, nên ba máy thì thấy cả ba:
+**Báo:** mỗi tiến trình `ingest`, `api` ghi `siem.cert_status(instance, port, not_after, problem, problem_since)` lúc khởi động rồi mỗi phút (`api` qua `api.Config.Certs`, `ingest` qua `app`, vì F-20). Việc nền `certs` trong `jobs` đọc mỗi phút các dòng thấy trong 10 phút gần nhất, nên ba máy thì thấy cả ba; cổng không còn ai ghi thì đọc dòng mới nhất của nó, để một tiến trình chết không làm sự cố tự đóng (INV-06). Dòng không được ghi lại quá một ngày thì xoá.
 
 | Điều kiện | Sự cố |
 |---|---|
-| Tệp hỏng quá 5 phút | không gấp |
-| Còn dưới 21 ngày | không gấp; dưới 3 ngày thì gấp |
-| Đã hết hạn | gấp; kể tên các nguồn gửi qua cổng đó (nguồn có token cho 8444, có chứng chỉ cho 6514) |
+| Tệp hỏng quá 5 phút | `cert-file:<cổng>`, không gấp |
+| Còn dưới 21 ngày | `cert-expiry:<cổng>`, không gấp; dưới 3 ngày thì gấp |
+| Đã hết hạn | `cert-expiry:<cổng>`, gấp; kể tên các nguồn gửi qua cổng đó (có token cho cửa HTTP, có chứng chỉ cho syslog TLS) |
 
-Trang sức khoẻ có một ô cho ba cổng.
+Trang sức khoẻ có phần "Hạn chứng chỉ", mỗi cổng một dòng.
+
+Chưa canh: hạn của chứng chỉ client của nguồn (nguồn hết chứng chỉ thì sự cố `source-silent:` lo), và hạn của CA khi chứng chỉ máy chủ do nơi khác cấp.
 
 ### 3.5 OIDC (ticket 51)
 
@@ -572,7 +578,8 @@ CREATE TABLE IF NOT EXISTS siem.cert_status (
     seen_at       timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (instance, port)
 );
-GRANT SELECT, INSERT, DELETE ON siem.cert_status TO siem_app, siem_api;
+GRANT SELECT, INSERT ON siem.cert_status TO siem_app, siem_api;
+GRANT DELETE ON siem.cert_status TO siem_app;              -- chỉ jobs dọn dòng cũ
 GRANT UPDATE (not_after, problem, problem_since, seen_at) ON siem.cert_status TO siem_app, siem_api;
 
 -- 00040
@@ -692,6 +699,11 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 | Thay CA không lúc nào làm bên gửi mất tin | `TestRenewCA_SendersKeepTrust_T64` chạy `renew-ca.sh` thật với compose giả, hỏi `openssl verify` sau mỗi bước | 49 |
 | Gia hạn lá bằng cách xoá tệp vẫn chạy khi tệp là liên kết | `TestSetup_LeafRenewal` | 49 |
 | Cổng web không nhận quá trần kết nối | `TestAPI_ConnectionLimit_T22` | 49 |
+| Tệp mới hỏng, khoá không khớp, ghi dở | `TestTLS_BadNewFileKeepsOld` | 50 |
+| Đổi chứng chỉ lúc cổng đang chạy không cắt kết nối đang mở | `TestWatcher_OpenConnSurvivesReload`, `TestIngest_ReloadsCertificate_T21` | 50 |
+| Cấp lại bằng `setup.sh` trên container thật: cả ba cổng đổi, không container nào khởi động lại, `siem.cert_status` mang hạn mới | `make single-check` | 50 |
+| Ngưỡng của sự cố chứng chỉ | `TestCertsJob_Thresholds`, kịch bản `chung-chi` của bài diễn tập | 50 |
+| Lá không sống lâu hơn CA | `TestCertsIssue_NeverOutlivesCA` | 50 |
 | Hai yêu cầu cùng làm mới | `TestOIDC_ConcurrentRefreshKeepsSession` với nhà cung cấp giả xoay token | 53 |
 | Địa chỉ IPv4-mapped khớp dải IPv4, dải hẹp nhất thắng | `TestUDP_NarrowestWins`, `TestAddressIndex_NarrowestWins` | 57 |
 | Địa chỉ lạ bị đóng, đếm, nhớ có trần | `TestSyslogTCP_UndeclaredAddress_T35`, `TestUndeclared_Bounded_T35`, `TestStore_Undeclared_T35` | 57 |

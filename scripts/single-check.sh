@@ -246,6 +246,50 @@ done <"$work/topics"
 topic_id() { kafka kafka-topics.sh --describe --topic events.norm | sed -nE 's/.*TopicId: ([^[:space:]]+).*/\1/p'; }
 id_before=$(topic_id)
 
+# --- Đổi chứng chỉ khi đang chạy ------------------------------------------------
+# Đi đúng đường người vận hành gõ (docs/van-hanh/cai-ca.md mục 6): xoá chứng chỉ lá rồi chạy lại setup.sh, không
+# khởi động lại gì. Test của Go thử được việc đọc lại tệp; chỉ ở đây mới thấy tệp mới có vào tới trong container, và
+# vai thật của PostgreSQL có ghi được hạn mới.
+
+# sql <câu>: chạy một câu trên kho PostgreSQL của bản thử bằng tài khoản quản trị, in kết quả trần.
+sql() { compose exec -T postgres psql -U siem_admin -d siem -qtAc "$1"; }
+# served <cổng>: in số serial của chứng chỉ mà cổng đó chìa ra cho một kết nối mới, và không in gì khi bắt tay hỏng.
+# Luôn trả 0: cửa syslog đòi chứng chỉ client nên openssl thoát khác 0 sau khi đã nhận được chứng chỉ máy chủ.
+served() {
+  { openssl s_client -connect "127.0.0.1:$1" -CAfile "$dir/certs/ca.crt" -verify_return_error </dev/null 2>/dev/null || true; } \
+    | openssl x509 -noout -serial 2>/dev/null || true
+}
+# all_serve <serial>: cả ba cổng TLS (nhận HTTP, web và REST, syslog) đang chìa đúng chứng chỉ đó.
+all_serve() {
+  local port
+  for port in 18445 18087 16515; do [ "$(served "$port")" = "$1" ] || return 1; done
+}
+old=$(openssl x509 -in "$dir/certs/ingest.crt" -noout -serial)
+all_serve "$old" && ok "cả ba cổng TLS đang dùng chứng chỉ của bản cài" || die "chứng chỉ ban đầu" "có cổng chìa chứng chỉ khác"
+booted=$(docker inspect "$(compose ps --quiet siem-go)" --format '{{.State.StartedAt}}')
+rm "$dir/certs/ingest.crt"
+"$root/deploy/single/setup.sh" "$dir" >"$work/renew.log" 2>&1 || die "cấp lại chứng chỉ" "$(cat "$work/renew.log")"
+new=$(openssl x509 -in "$dir/certs/ingest.crt" -noout -serial)
+[ "$new" != "$old" ] || die "cấp lại chứng chỉ" "setup.sh không cấp chứng chỉ mới"
+start=$SECONDS
+for _ in $(seq 45); do
+  if all_serve "$new"; then break; fi
+  sleep 2
+done
+all_serve "$new" && ok "cấp lại chứng chỉ: cả ba cổng đổi sau $((SECONDS - start)) giây" || die "đổi chứng chỉ" "sau 90 giây vẫn có cổng dùng bản cũ"
+[ "$(docker inspect "$(compose ps --quiet siem-go)" --format '{{.State.StartedAt}}')" = "$booted" ] \
+  && ok "không container nào phải khởi động lại để đổi chứng chỉ" || bad "đổi chứng chỉ" "siem-go đã khởi động lại"
+# Mỗi phút tiến trình ghi hạn của chứng chỉ đang dùng một lần: chờ tới khi cả ba dòng mang hạn của bản mới.
+end=$(date -u -d "$(openssl x509 -in "$dir/certs/ingest.crt" -noout -enddate | cut -d= -f2)" '+%F %T')
+for _ in $(seq 50); do
+  got=$(sql "SELECT string_agg(port, ' ' ORDER BY port) FROM siem.cert_status WHERE not_after = '$end+00' AND problem = ''")
+  [ "$got" = "ingest_http syslog_tls web" ] && break
+  sleep 2
+done
+[ "$got" = "ingest_http syslog_tls web" ] && ok "siem.cert_status mang hạn mới của cả ba cổng" || bad "siem.cert_status" "thấy '$got' mang hạn $end"
+ran=$(sql "SELECT last_ok_at IS NOT NULL FROM siem.job_state WHERE job = 'certs'")
+[ "$ran" = t ] && ok "việc certs của jobs chạy được bằng vai thật" || bad "việc certs" "chưa lượt nào thành công"
+
 # --- Tắt êm ----------------------------------------------------------------------
 app=$(compose ps --quiet siem-go)
 start=$SECONDS
@@ -304,7 +348,6 @@ ok "khai chỗ lưu rồi lên lại được"
 said=$("$dir/siemctl" backup run 2>&1) && ok "backup run: $(grep '^Đã sao lưu' <<<"$said")" || die "backup run" "$said"
 grep -qE '^Dung lượng cả kho: [0-9.]+ trên 100 MB' <<<"$said" && ok "backup run đo được dung lượng cả kho PostgreSQL" || bad "dung lượng kho PostgreSQL" "$said"
 # job <tên>: cho một việc nền chạy ngay thay vì chờ tới lượt.
-sql() { compose exec -T postgres psql -U siem_admin -d siem -qtAc "$1"; }
 job() { sql "UPDATE siem.job_state SET next_run_at = now() WHERE job = '$1'"; }
 for _ in $(seq 40); do
   job reconcile; job archive

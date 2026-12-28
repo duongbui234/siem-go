@@ -66,6 +66,15 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 
 Mỗi lần **đăng nhập** bằng tài khoản khẩn cấp còn gửi một tin gấp, "tài khoản khẩn cấp … vừa đăng nhập từ …". Đó không phải sự cố: không có gì mở hay đóng, nên không có dòng trong bảng. Không ai trong nhóm vừa làm việc đó thì coi như tài khoản đã lộ: `siemctl user disable`, rồi `siemctl audit list`.
 
+## Chứng chỉ
+
+Chữ sau dấu `:` là cổng: `web` (web và REST), `ingest_http` (cửa nhận HTTP), `syslog_tls` (cửa syslog TLS). Trang `/health` có hạn của cả ba.
+
+| Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
+|---|---|---|---|---|
+| `cert-expiry:` | Nhẹ khi còn dưới 21 ngày; gấp khi còn dưới 3 ngày hay đã hết | Chứng chỉ máy chủ của một cổng sắp hết hạn. Hết rồi thì mọi kết nối mới bị từ chối, và câu sự cố nêu các nguồn đang gửi qua cổng đó | [Cấp lại chứng chỉ máy chủ](cai-ca.md#6-cấp-lại-chứng-chỉ-máy-chủ). Cấp xong mà vẫn còn ít ngày thì CA sắp hết hạn: `renew-ca.sh` | Chạy `ingest` bằng một chứng chỉ còn hai ngày |
+| `cert-file:` | Nhẹ | Tệp chứng chỉ mới trên đĩa không dùng được đã quá 5 phút; cổng vẫn đưa bản cũ | Câu sự cố nói tệp nào hỏng ra sao. Sửa tệp, trong 30 giây siem-go tự nhận, không cần khởi động lại | Ghi đè tệp chứng chỉ bằng một dòng rác |
+
 ## Chính việc canh
 
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
@@ -84,6 +93,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 `reconcile-late` thêm sau lượt đó và có thư thật riêng cùng đêm (7 phút 5 giây).
 
 `emergency-untried:` thêm ngày 29/12/2026: mới chạy kịch bản diễn tập với máy nhận giả, **chưa có thư thật**. Bài ghi thẳng một tài khoản tạo 100 ngày trước, vì chờ thật mất ba tháng.
+
+`cert-expiry:` và `cert-file:` thêm ngày 29/12/2026 (ticket 50) và **chưa có thư thật**: mới chạy với máy nhận giả (`TestDrill_EveryAlarmSendsAMessage_INV06/chung-chi`), `cert-expiry:` đi sau 35 giây, `cert-file:` sau 5 phút 30 giây. Chứng chỉ trong bài là loại còn hạn 48 giờ, và tệp hỏng được ghi thẳng vào chỗ của chứng chỉ.
 
 Điều các lượt đó **chưa** chứng minh:
 

@@ -78,6 +78,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"sao-luu-tre":         (*drill).backupsLate,
 			"kenh-hong":           (*drill).channelDown,
 			"khan-cap-chua-thu":   (*drill).emergencyUntried,
+			"chung-chi":           (*drill).certificates,
 		},
 		"disk": {"o-dia-sap-het": (*drill).diskLow},
 		"wal":  {"wal-va-phieu": (*drill).walLateAndKit},
@@ -864,4 +865,19 @@ func (d *drill) walLateAndKit() {
 	d.exec("SELECT pg_switch_wal()")
 	d.run("jobs", nil)
 	d.waitSent(30*time.Minute, "wal-late", "kit-unchecked")
+}
+
+// certificates: cửa nhận chạy bằng chứng chỉ chỉ còn hai ngày, rồi một tệp mới chép dở đè lên nó. Sự cố về hạn tới
+// ngay; sự cố về tệp tới sau năm phút, khi cổng vẫn đang đưa bản cũ.
+func (d *drill) certificates() {
+	d.t.Helper()
+	pair := d.pki.ServerValid(d.t, time.Now().Add(-time.Hour), time.Now().Add(48*time.Hour)) // cùng đường tệp mà cửa nhận đọc
+	d.run("ingest", nil)
+	d.noneYet("cert-expiry:", "cert-file:")
+	d.run("jobs", nil)
+	d.waitSent(10*time.Minute, "cert-expiry:")
+	if err := os.WriteFile(pair.CertFile, []byte("-----BEGIN CERTIFICATE-----\n"), 0o600); err != nil {
+		d.t.Fatal(err)
+	}
+	d.waitSent(15*time.Minute, "cert-file:")
 }

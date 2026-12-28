@@ -55,6 +55,14 @@ type healthData struct {
 	RuleRows    []healthRuleRow
 
 	Jobs []healthJobRow
+
+	Certs []healthCertRow // rỗng là chưa tiến trình nào ghi
+}
+
+// healthCertRow là chứng chỉ của một cổng.
+type healthCertRow struct {
+	Name, NotAfter, Note string
+	Bad                  bool
 }
 
 // healthIssueRow là một sự cố đang mở.
@@ -199,6 +207,7 @@ func healthPage(v api.HealthView, zone *time.Location) healthData {
 	}
 
 	data.rules(v, zone)
+	data.certificates(v.Certs, at)
 
 	for _, j := range v.Jobs {
 		row := healthJobRow{Name: j.Name, LastOK: at(j.LastOK)}
@@ -222,6 +231,58 @@ func healthPage(v api.HealthView, zone *time.Location) healthData {
 		data.Jobs = append(data.Jobs, row)
 	}
 	return data
+}
+
+// certPorts là ba cổng có chứng chỉ, theo thứ tự trên trang.
+var certPorts = []struct{ port, name string }{
+	{"web", "Web và REST"}, {"ingest_http", "Cửa nhận HTTP"}, {"syslog_tls", "Cửa syslog TLS"},
+}
+
+// Ngưỡng của ô chứng chỉ, cùng số với việc certs của jobs: còn dưới certSoon là sắp hết hạn, và quá certStale không ai
+// ghi thì số là số cũ.
+const (
+	certSoon  = 21 * 24 * time.Hour
+	certStale = 10 * time.Minute
+)
+
+// certificates đưa hạn chứng chỉ của ba cổng vào trang. Chưa cổng nào ghi thì để trống cả phần; một cổng chưa ghi thì
+// ghi noData ở dòng của nó, vì cổng không chạy TLS và cổng không ai canh trông giống nhau (INV-06).
+func (d *healthData) certificates(certs []api.HealthCert, at func(time.Time) string) {
+	if len(certs) == 0 {
+		return
+	}
+	for _, p := range certPorts {
+		i := slices.IndexFunc(certs, func(c api.HealthCert) bool { return c.Port == p.port })
+		if i < 0 {
+			d.Certs = append(d.Certs, healthCertRow{Name: p.name, NotAfter: noData})
+			continue
+		}
+		c := certs[i]
+		row := healthCertRow{Name: p.name}
+		var notes []string
+		switch {
+		case c.Left <= 0:
+			row.NotAfter, row.Bad = at(c.NotAfter), true
+			notes = append(notes, "ĐÃ HẾT HẠN, kết nối mới bị từ chối")
+		case c.Left < 24*time.Hour:
+			row.NotAfter, row.Bad = at(c.NotAfter)+", còn chưa đầy một ngày", true
+			notes = append(notes, "sắp hết hạn")
+		default:
+			row.NotAfter = fmt.Sprintf("%s, còn %d ngày", at(c.NotAfter), int(c.Left/(24*time.Hour)))
+			if c.Left < certSoon {
+				row.Bad = true
+				notes = append(notes, "sắp hết hạn")
+			}
+		}
+		if c.Problem != "" {
+			notes, row.Bad = append(notes, "tệp mới không dùng được, cổng vẫn đưa bản cũ ("+c.Problem+")"), true
+		}
+		if c.Age > certStale {
+			notes, row.Bad = append(notes, "số cũ: không ai ghi đã "+durationInput(c.Age.Truncate(time.Minute))), true
+		}
+		row.Note = strings.Join(notes, "; ")
+		d.Certs = append(d.Certs, row)
+	}
 }
 
 // installNames đổi kiểu cài thành chữ. Kiểu lab là ba bản trên một máy, nên cũng không chịu được mất máy.

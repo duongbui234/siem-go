@@ -11,36 +11,6 @@ import (
 	"os"
 )
 
-// LoadKeyPair đọc cặp chứng chỉ và khoá PEM của một cổng. Khoá mà nhóm hay người khác trên máy đọc được thì từ chối
-// (T-21): kẻ đọc được khoá giả làm siem-go với mọi máy đã tin CA, và không có gì trong log cho thấy. Quyền 0600 hay
-// 0400 đều được; 0400 là quyền của tệp bí mật Compose.
-//
-// Lỗi nêu đúng tệp hỏng và, với lỗi quyền, nói cách sửa, vì người đọc nó là người đang đứng trước một siem-go không
-// khởi động được. Kết quả có sẵn Leaf để đọc hạn và tên mà không phân tích lại. Chặn theo tốc độ đĩa.
-func LoadKeyPair(certFile, keyFile string) (tls.Certificate, error) {
-	info, err := os.Stat(keyFile)
-	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("private key: %w", explain(err))
-	}
-	if mode := info.Mode().Perm(); mode&0o077 != 0 {
-		return tls.Certificate{}, fmt.Errorf("private key %s has mode %#o, so other accounts can read it; run chmod 600 on it", keyFile, mode)
-	}
-	certPEM, err := os.ReadFile(certFile) //nolint:gosec // G304: đường dẫn do người vận hành khai trong cấu hình
-	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("certificate: %w", explain(err))
-	}
-	keyPEM, err := os.ReadFile(keyFile) //nolint:gosec // G304: như trên
-	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("private key: %w", explain(err))
-	}
-	// Lỗi của X509KeyPair không mang nội dung khoá, chỉ nói PEM hỏng hay khoá không khớp.
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("certificate %s and private key %s: %w", certFile, keyFile, err)
-	}
-	return cert, nil
-}
-
 // explain thêm vào lỗi quyền đọc tài khoản đang chạy: trong container uid không phải của người gõ lệnh, và thiếu chi
 // tiết đó thì người ta nhìn thấy tệp "đọc được" mà không hiểu vì sao bị từ chối. Lỗi khác giữ nguyên.
 func explain(err error) error {

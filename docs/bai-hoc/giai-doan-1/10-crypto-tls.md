@@ -33,13 +33,17 @@ httpTLS := cert && key                            // true
 `loadTLS` (tệp `internal/ingest/gateway.go`):
 
 ```go
-cert, err := tlsconf.LoadKeyPair(ic.TLSCert, ic.TLSKey) // lỗi nếu khoá không khớp chứng chỉ, hay tệp khoá cho tài khoản khác đọc
-httpDoorTLS = tlsconf.HTTP(cert)                        // TLS 1.2 trở lên, chỉ chào "http/1.1"
-// có client_ca:
-syslog = tlsconf.Server(cert)
-syslog.ClientAuth = tls.RequireAndVerifyClientCert      // cửa syslog đòi chứng chỉ client
-syslog.ClientCAs = pool                                 // do CA này ký
+// lỗi nếu khoá không khớp chứng chỉ, tệp khoá cho tài khoản khác đọc, hay client_ca hỏng
+certs, err := tlsconf.Load(tlsconf.Files{Cert: ic.TLSCert, Key: ic.TLSKey, ClientCA: ic.ClientCA})
+
+// trong ingest.New:
+httpTLS = certs.HTTP()          // TLS 1.2 trở lên, chỉ chào "http/1.1"
+if ic.ClientCA != "" {
+	syslogTLS = certs.Server()  // thêm: đòi chứng chỉ client do CA này ký
+}
 ```
+
+Từ ticket 50 hai cấu hình này hỏi `certs` ở mỗi lần bắt tay, nên đổi chứng chỉ không phải khởi động lại ([bài 3A-50](../giai-doan-3a/50-getconfigforclient.md)).
 
 Hai gói `platform/tlsconf` và `platform/connlimit` dùng chung với cổng web (giai đoạn 3A, ticket 49).
 

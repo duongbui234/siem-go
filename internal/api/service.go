@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -84,6 +85,9 @@ type Config struct {
 	Sources func(db *pgxpool.Pool) SourceStore
 	// Health dựng chỗ đọc số của trang sức khoẻ trên pool siem_api. Bắt buộc khi có Web.
 	Health func(db *pgxpool.Pool) HealthStore
+	// Certs ghi tình trạng chứng chỉ của cổng vào chỗ jobs đọc (LLD 10 mục 3.4), đọc nó qua status, tới khi ctx bị huỷ.
+	// Run gọi trong goroutine riêng và chỉ khi cổng có TLS; nil thì không ghi. db là pool siem_api của target.
+	Certs func(ctx context.Context, db *pgxpool.Pool, status func() []tlsconf.PortStatus)
 }
 
 // EventStore là kho sự kiện mà câu tìm đọc.
@@ -158,6 +162,10 @@ type Service struct {
 	events   func() error        // đóng kho sự kiện
 	// tls là cấu hình TLS của cổng; nil thì cổng chạy HTTP trên loopback.
 	tls *tls.Config
+	// certs giữ chứng chỉ mà tls hỏi ở mỗi lần bắt tay; Run đọc lại tệp của nó. nil khi tls nil.
+	certs *tlsconf.Watcher
+	// reportCerts là Config.Certs; nil thì không ghi tình trạng chứng chỉ.
+	reportCerts func(ctx context.Context, db *pgxpool.Pool, status func() []tlsconf.PortStatus)
 	// maxConns là trần số kết nối cùng lúc của cổng; New đặt maxConnections, chỉ test hạ nó trước khi gọi Run.
 	maxConns int
 	// verified bật khi verify đã thấy đúng bản cài và đủ bảng; REST trả 503 tới lúc đó.
@@ -184,10 +192,18 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if cfg.LegacyToken {
 		log.WarnContext(ctx, "api.token is no longer used; create a key with siemctl apikey create and remove it")
 	}
-	// Đọc chứng chỉ trước khi mở gì: khoá sai quyền hay không khớp thì dừng ngay, không để lại kết nối dở.
-	tlsConfig, covers, err := portTLS(cfg.TLSCert, cfg.TLSKey)
-	if err != nil {
-		return nil, fmt.Errorf("api tls: %w", err)
+	// Đọc chứng chỉ trước khi mở gì: khoá sai quyền hay không khớp thì dừng ngay, không để lại kết nối dở. Khai một nửa
+	// đã bị config từ chối; ở đây Load cũng hỏng.
+	var certs *tlsconf.Watcher
+	var tlsConfig *tls.Config
+	var covers func(string) bool
+	if cfg.TLSCert != "" || cfg.TLSKey != "" {
+		if certs, err = tlsconf.Load(tlsconf.Files{Cert: cfg.TLSCert, Key: cfg.TLSKey}); err != nil {
+			return nil, fmt.Errorf("api tls: %w", err)
+		}
+		tlsConfig = certs.HTTP()
+		// Hỏi chứng chỉ đang dùng ở mỗi yêu cầu: đổi sang chứng chỉ có thêm tên thì Host đó vào được ngay.
+		covers = func(host string) bool { return certs.Leaf().VerifyHostname(host) == nil }
 	}
 	pool, err := pgdb.NewPool(ctx, cfg.PostgresDSN, pgdb.Dialer(cfg.PostgresDial))
 	if err != nil {
@@ -199,8 +215,9 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		}
 	}()
 	s := &Service{
-		log: log, addr: cfg.ListenAddr, pool: pool, install: cfg.Install, tls: tlsConfig, maxConns: maxConnections,
-		denials: audit.NewFolder(audit.Writer(pool), log),
+		log: log, addr: cfg.ListenAddr, pool: pool, install: cfg.Install, tls: tlsConfig, certs: certs, reportCerts: cfg.Certs,
+		maxConns: maxConnections,
+		denials:  audit.NewFolder(audit.Writer(pool), log),
 	}
 	s.keys = auth.NewAuthenticator(pool, s.denials, installKey, nil) // REST không cho ai đăng nhập
 
@@ -210,7 +227,11 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		Buckets: prometheus.DefBuckets,
 	}, []string{"code", "route"})
 	streams := prometheus.NewGauge(prometheus.GaugeOpts{Name: "siem_sse_streams", Help: "Search progress streams this process holds open."})
-	for _, c := range []prometheus.Collector{seconds, streams, audit.Collector()} {
+	collectors := []prometheus.Collector{seconds, streams, audit.Collector()}
+	if certs != nil {
+		collectors = append(collectors, certs.NotAfterMetric(tlsconf.PortWeb))
+	}
+	for _, c := range collectors {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("register api metric: %w", err)
 		}
@@ -259,19 +280,6 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		return nil, err
 	}
 	return s, nil
-}
-
-// portTLS đọc cặp chứng chỉ của cổng và trả cấu hình TLS cùng phép hỏi "chứng chỉ có mang tên này không" cho phép kiểm
-// header Host. Không khai gì thì cả hai là nil. Khai một nửa đã bị config từ chối; ở đây LoadKeyPair cũng hỏng.
-func portTLS(certFile, keyFile string) (*tls.Config, func(string) bool, error) {
-	if certFile == "" && keyFile == "" {
-		return nil, nil, nil
-	}
-	cert, err := tlsconf.LoadKeyPair(certFile, keyFile)
-	if err != nil {
-		return nil, nil, err
-	}
-	return tlsconf.HTTP(cert), func(host string) bool { return cert.Leaf.VerifyHostname(host) == nil }, nil
 }
 
 // reportStore ghi vào /readyz và metric dependency kết quả lần đọc PostgreSQL gần nhất. /readyz vẫn
@@ -395,6 +403,20 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if s.certs != nil {
+		// Hai goroutine dừng theo runCtx và được chờ trước khi Run trả về, để Close không đóng pool dưới chân chúng.
+		var certLoops sync.WaitGroup
+		defer func() {
+			cancel()
+			certLoops.Wait()
+		}()
+		certLoops.Go(func() { s.certs.Run(runCtx, s.log) })
+		if s.reportCerts != nil {
+			certLoops.Go(func() {
+				s.reportCerts(runCtx, s.pool, func() []tlsconf.PortStatus { return s.certs.Of(tlsconf.PortWeb) })
+			})
+		}
+	}
 	served := make(chan error, 1)
 	go func() {
 		err := srv.Serve(l)

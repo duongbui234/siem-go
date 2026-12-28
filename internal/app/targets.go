@@ -14,11 +14,13 @@ import (
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/ingest"
+	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/secretbox"
+	"github.com/duongbui234/siem-go/internal/platform/tlsconf"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/reconcile"
 	"github.com/duongbui234/siem-go/internal/sink"
@@ -62,7 +64,7 @@ func newIngest(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("ingest: %w", err), gateway.Close(ctx))
 	}
-	return countedIngest{Gateway: gateway, db: db, log: d.Logger}, nil
+	return countedIngest{Gateway: gateway, db: db, instance: lease.Owner(d.Config.Instance), log: d.Logger}, nil
 }
 
 // defaultTargets là bảng target mặc định. Bảng khai báo tường minh thay vì init() tự đăng ký
@@ -151,6 +153,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 			}, nil
 		}
 	}
+	instance := lease.Owner(d.Config.Instance)
 	return api.New(ctx, api.Config{
 		Events:  events,
 		Install: install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
@@ -164,6 +167,9 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		LegacyToken:  c.Token != "",
 		Sources:      func(db *pgxpool.Pool) api.SourceStore { return sourceAdmin{db} },
 		Health:       func(db *pgxpool.Pool) api.HealthStore { return healthReader{db} },
+		Certs: func(ctx context.Context, db *pgxpool.Pool, status func() []tlsconf.PortStatus) {
+			reportCerts(ctx, db, instance, status, d.Logger)
+		},
 		// Trang web và REST là một target: cùng cổng, cùng pool, cùng một bảng đường (LLD 07 mục 3.2).
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			// Khoá bản cài khoá bí mật của kênh và khoá TOTP của người trước khi cất; api không đọc lại được bí mật của kênh

@@ -12,9 +12,9 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/tlsconf"
 )
 
-// TestLoadKeyPair_T21 giữ cửa đọc khoá: khoá mà tài khoản khác trên máy đọc được thì không dùng, và lỗi nói đúng tệp
+// TestLoad_KeyFile_T21 giữ cửa đọc khoá: khoá mà tài khoản khác trên máy đọc được thì không dùng, và lỗi nói đúng tệp
 // và cách sửa. Khoá lộ thì kẻ đọc được nó giả làm siem-go với mọi máy đã tin CA.
-func TestLoadKeyPair_T21(t *testing.T) {
+func TestLoad_KeyFile_T21(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name    string
@@ -48,16 +48,16 @@ func TestLoadKeyPair_T21(t *testing.T) {
 			if tt.edit != nil {
 				tt.edit(t, &pair, pki)
 			}
-			cert, err := tlsconf.LoadKeyPair(pair.CertFile, pair.KeyFile)
+			w, err := tlsconf.Load(tlsconf.Files{Cert: pair.CertFile, Key: pair.KeyFile})
 			if len(tt.wantErr) == 0 {
-				if err != nil || cert.Leaf == nil {
-					t.Fatalf("LoadKeyPair = leaf %v, %v", cert.Leaf, err)
+				if err != nil || w.Leaf() == nil {
+					t.Fatalf("Load = %v", err)
 				}
 				return
 			}
 			for _, want := range tt.wantErr {
 				if err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("LoadKeyPair = %v, muốn lỗi nêu %q", err, want)
+					t.Errorf("Load = %v, muốn lỗi nêu %q", err, want)
 				}
 			}
 		})
@@ -70,7 +70,7 @@ func TestServer_MinimumTLS12(t *testing.T) {
 	t.Parallel()
 	pki := testkit.NewPKI(t)
 	pair := pki.Server(t)
-	cert, err := tlsconf.LoadKeyPair(pair.CertFile, pair.KeyFile)
+	cert, err := tls.LoadX509KeyPair(pair.CertFile, pair.KeyFile)
 	if err != nil {
 		t.Fatal(err)
 	}
