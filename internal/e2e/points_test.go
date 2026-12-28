@@ -402,17 +402,22 @@ func (c *cluster) waitDrained(t *testing.T) {
 	})
 }
 
-// settle chờ đường dữ liệu đứng yên: hai nhóm đọc đã đọc hết, và mốc của luật đã vượt giờ nhận mới nhất
-// trong kho. Sau đó số cảnh báo và số đếm là số cuối, không phải số đang chạy dở.
+// settle chờ đường dữ liệu đứng yên: hai nhóm đọc đã đọc hết, rồi có một lượt luật bắt đầu sau lúc đó. Sau
+// đó số cảnh báo và số đếm là số cuối, không phải số đang chạy dở.
+//
+// Mốc so sánh là giờ của kho đọc SAU khi hai nhóm đã đọc hết: lúc ấy mọi câu INSERT đã xong và dòng đã hiện ra,
+// còn mốc của luật là giờ kho lúc lượt chạy bắt đầu. Không so với max(ingest_time): kho đóng giờ đó lúc INSERT
+// bắt đầu còn dòng hiện ra lúc xong, nên một lượt rơi vào giữa cũng vượt nó mà không thấy gì, và bài kiểm cảnh
+// báo sớm một nhịp (đỏ ngày 29/12/2026). Sản phẩm không sót vì lượt kế nhìn lùi thêm 2 phút.
 func (c *cluster) settle(t *testing.T) {
 	t.Helper()
 	c.waitDrained(t)
-	latest := c.reader.rows(t, "SELECT toString(toUnixTimestamp64Milli(max(ingest_time))) FROM events")
-	ms, err := strconv.ParseInt(latest[0], 10, 64)
+	now := c.reader.rows(t, "SELECT toString(toUnixTimestamp64Milli(now64(3)))")
+	ms, err := strconv.ParseInt(now[0], 10, 64)
 	if err != nil {
-		t.Fatalf("giờ nhận mới nhất %q: %v", latest, err)
+		t.Fatalf("giờ của kho %q: %v", now, err)
 	}
-	eventually(t, "mốc của luật vượt giờ nhận mới nhất", 2*time.Minute, func() bool {
+	eventually(t, "một lượt luật bắt đầu sau khi dòng đã vào kho", 2*time.Minute, func() bool {
 		mark, ok := c.ruleState(t)
 		if ok && mark.After(time.UnixMilli(ms)) {
 			return true
