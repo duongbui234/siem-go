@@ -118,7 +118,7 @@ func (e *Error) Error() string { return "clickhouse: " + e.text }
 // Unwrap trả lỗi mạng hoặc timeout gốc, nếu có.
 func (e *Error) Unwrap() error { return e.cause }
 
-// Class trả nhóm lỗi cho errclass.Of (bảng ở LLD 06-5 mục 3.2).
+// Class trả nhóm lỗi đã xếp lúc nhận lỗi từ ClickHouse, cho errclass.Of: người gọi nhờ đó biết nên thử lại hay dừng.
 func (e *Error) Class() errclass.Class { return e.class }
 
 // Limit là trần của máy chủ mà một câu đọc chạm phải.

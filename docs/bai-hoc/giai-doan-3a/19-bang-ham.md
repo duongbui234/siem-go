@@ -1,5 +1,7 @@
 # Bài 19. Bảng hàm: kiểm lúc biên dịch, giá trị thiếu lan ra, và test đọc tài liệu
 
+> **Đã đổi khi soát đợt 2 (28/12/2026):** vòng lặp ở mục 4 vẫn dựng trọn mẫu thay của **một** chỗ khớp trước khi kịp cắt, nên mẫu `$0$0$0…` cấp phát 880 MB cho một câu. Nay mẫu được cắt thành mảnh, mỗi mảnh nhắc một nhóm; và giá trị cắt ra từ chuỗi dài được chép riêng để không ghim cả dòng log.
+
 ## 1. Ticket này làm gì
 
 Câu tìm giờ có `eval` và 31 hàm, gọi được trong `eval` và trong `where` ([LLD 08](../../thiet-ke/08-tim-kiem.md) mục 3.6). Mã mới: `internal/query/{value,funcs,exprparse,pipeline}.go`, trang `/help/query`.

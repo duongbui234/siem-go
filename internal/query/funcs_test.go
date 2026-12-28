@@ -1,12 +1,15 @@
 package query_test
 
 import (
+	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata" // America/New_York cho ca đổi giờ mùa hè, kể cả trên máy không có bảng múi giờ
+	"unsafe"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -294,6 +297,77 @@ func TestEval_LongStrings_INV10(t *testing.T) {
 	}
 }
 
+// regex_replace dựng chuỗi thay theo từng mảnh của mẫu để có trần; kết quả phải đúng như Regexp.ReplaceAllString
+// dựng cả mẫu một lần, kể cả các mẫu viết dở. Chữ vào viết thường để việc gập A–Z không xen vào phép so.
+func TestEval_RegexReplaceTemplate_INV10(t *testing.T) {
+	t.Parallel()
+	const pattern, text = `(?P<name>[a-z]+)-(\d+)`, "ab-12, cd-3; ef"
+	row := sample()
+	row.Values[query.FieldRawData] = text
+	for _, with := range []string{
+		"", "x", "$1", "$2$1", "${1}x", "$1x", "${name}=$2", "$name!", "$$", "$$1", "$$$1", "a$", "$", "${", "${name", "${na$1}", "$-$1",
+		"$10", "$0$0",
+	} {
+		t.Run(with, func(t *testing.T) {
+			t.Parallel()
+			want := regexp.MustCompile(pattern).ReplaceAllString(text, with)
+			got, _ := evalAll(t, `regex_replace(raw_data, "`+pattern+`", "`+with+`")`, row, nil)
+			if got != want {
+				t.Errorf("regex_replace với mẫu thay %q = %q, muốn %q", with, got, want)
+			}
+		})
+	}
+}
+
+// Một mẫu thay nhắc nhóm cả nghìn lần không được dựng cả chuỗi khổng lồ rồi mới cắt: bất kỳ ai có quyền tìm đều gõ
+// được câu đó, và api hết bộ nhớ thì mọi người mất (INV-10). Không t.Parallel: đo số byte cấp phát của cả tiến trình.
+func TestEval_RegexReplaceBounded_INV10(t *testing.T) {
+	row := sample()
+	row.Values[query.FieldRawData] = strings.Repeat("a", 64<<10)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, flags := evalAll(t, `regex_replace(raw_data, ".*", "`+strings.Repeat("$0", 2000)+`")`, row, nil)
+	runtime.ReadMemStats(&after)
+	if len(got) != 8192 || !slices.Contains(flags, query.FlagStringLength) {
+		t.Errorf("kết quả dài %d, cờ %v, muốn 8192 và có string-length", len(got), flags)
+	}
+	// Không giới hạn thì một chỗ khớp này đã là 128 MB.
+	if spent := after.TotalAlloc - before.TotalAlloc; spent > 8<<20 {
+		t.Errorf("cấp phát %d byte, muốn dưới 8 MiB", spent)
+	}
+}
+
+// Giá trị mà câu giữ lại không được trỏ vào chuỗi lớn nó cắt ra: bảng kết quả và nhóm của stats tính trần theo độ dài
+// giá trị, nên một đoạn 3 byte mà ghim cả dòng log 64 KiB làm trần thành vô nghĩa (INV-10).
+func TestEval_ResultsOwnTheirBytes_INV10(t *testing.T) {
+	t.Parallel()
+	line := "  Failed password for root " + strings.Repeat("x", 9000) + "  "
+	row := sample()
+	row.Values[query.FieldRawData] = line
+	for _, q := range []string{
+		`* | eval out=substr(raw_data, 2, 6)`,
+		`* | eval out=split(raw_data, " ", 2)`,
+		`* | eval out=trim(raw_data)`,
+		`* | eval out=regex_extract(raw_data, "failed (\w+)")`,
+		`* | eval out=concat(raw_data)`,
+		`* | rex field=raw_data "failed (?P<out>\w+)" | table out`,
+	} {
+		t.Run(q, func(t *testing.T) {
+			t.Parallel()
+			got := table(t, q, []query.Row{row})
+			out := got.Rows[0][len(got.Rows[0])-1]
+			if out == "" {
+				t.Fatalf("%s ra rỗng", q)
+			}
+			start := uintptr(unsafe.Pointer(unsafe.StringData(line))) //nolint:gosec // chỉ so địa chỉ để biết hai chuỗi có dùng chung vùng nhớ
+			at := uintptr(unsafe.Pointer(unsafe.StringData(out)))     //nolint:gosec // như trên
+			if at >= start && at < start+uintptr(len(line)) {
+				t.Errorf("%s: giá trị dài %d byte vẫn trỏ vào dòng log %d byte", q, len(out), len(line))
+			}
+		})
+	}
+}
+
 // Sai tên hàm, số tham số, kiểu hằng, tên cột hay cú pháp đều là lỗi lúc biên dịch, đúng vị trí byte.
 func TestCompile_EvalErrors(t *testing.T) {
 	t.Parallel()
@@ -424,6 +498,34 @@ func TestRun_EvalList_NewestCopyDecides(t *testing.T) {
 	got := table(t, `* | eval u=user.name | where u="old"`, rows)
 	if len(got.Rows) != 0 {
 		t.Errorf("Rows = %q, muốn rỗng", got.Rows)
+	}
+}
+
+// Gom cũng để bản mới nhất quyết định, như câu danh sách: bản đó bị where bỏ thì bản cũ không được đếm thay. Không
+// thì "where … | stats count()" đếm một sự kiện mà chính câu đó không liệt kê ra.
+func TestRun_StatsNewestCopyDecides_INV08_INV11(t *testing.T) {
+	t.Parallel()
+	rows := []query.Row{
+		ev(1, 10, values{query.FieldUserName: "new"}), ev(1, 0, values{query.FieldUserName: "old"}),
+		ev(2, 5, values{query.FieldUserName: "other"}),
+	}
+	for _, tc := range []struct{ name, where, want string }{
+		{"bản mới khớp", `u="new"`, "1"},
+		{"chỉ bản cũ khớp", `u="old"`, "0"},
+		{"cả hai bản khớp", `u="new" OR u="old"`, "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			counted := table(t, `* | eval u=user.name | where `+tc.where+` | stats count()`, rows)
+			got := "0"
+			if len(counted.Rows) == 1 {
+				got = counted.Rows[0][0]
+			}
+			listed := table(t, `* | eval u=user.name | where `+tc.where, rows)
+			if got != tc.want || strconv.Itoa(len(listed.Rows)) != tc.want {
+				t.Errorf("where %s: đếm %s, liệt kê %d dòng, muốn cả hai là %s", tc.where, got, len(listed.Rows), tc.want)
+			}
+		})
 	}
 }
 

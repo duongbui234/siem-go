@@ -97,7 +97,7 @@ func (x *Rex) extract(r *Row) {
 	for _, c := range x.Columns {
 		value := ""
 		if v != "" && at != nil && at[2*c.Group] >= 0 {
-			value = v[at[2*c.Group]:at[2*c.Group+1]]
+			value = own(v, v[at[2*c.Group]:at[2*c.Group+1]])
 		}
 		r.set(c.Field, value)
 	}
@@ -349,15 +349,4 @@ func dedup(in iter.Seq[*Row], by []Field) iter.Seq[*Row] {
 			}
 		}
 	}
-}
-
-// reordering báo câu có lệnh phụ thuộc thứ tự dòng: khi đó phải đọc mới trước, mỗi sự kiện một lần, dù sau đó đem gom.
-func reordering(stages []Stage) bool {
-	return slices.ContainsFunc(stages, func(s Stage) bool {
-		switch s.(type) {
-		case *Sort, *Head, *Tail, *Dedup:
-			return true
-		}
-		return false
-	})
 }

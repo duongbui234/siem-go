@@ -219,7 +219,7 @@ func TestMarks_INV11(t *testing.T) {
 		t.Fatalf("pool: %v", err)
 	}
 	t.Cleanup(api.Close)
-	marks := reconcile.Marks{DB: api}
+	marks := reconcile.Marks{DB: api, Log: slog.New(slog.DiscardHandler)}
 	at := func(h int) time.Time { return time.Date(2026, 12, 28, h, 0, 0, 0, time.UTC) }
 	epoch := time.Unix(0, 0).UTC()
 

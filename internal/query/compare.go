@@ -107,14 +107,29 @@ type IOC struct {
 	folded string
 }
 
-func (*Has) expr()    {}
-func (*In) expr()     {}
-func (*Like) expr()   {}
-func (*CIDR) expr()   {}
-func (*Regex) expr()  {}
+// expr đánh dấu *Has là một Expr; không làm gì.
+func (*Has) expr() {}
+
+// expr đánh dấu *In là một Expr; không làm gì.
+func (*In) expr() {}
+
+// expr đánh dấu *Like là một Expr; không làm gì.
+func (*Like) expr() {}
+
+// expr đánh dấu *CIDR là một Expr; không làm gì.
+func (*CIDR) expr() {}
+
+// expr đánh dấu *Regex là một Expr; không làm gì.
+func (*Regex) expr() {}
+
+// expr đánh dấu *Substr là một Expr; không làm gì.
 func (*Substr) expr() {}
-func (*Text) expr()   {}
-func (*IOC) expr()    {}
+
+// expr đánh dấu *Text là một Expr; không làm gì.
+func (*Text) expr() {}
+
+// expr đánh dấu *IOC là một Expr; không làm gì.
+func (*IOC) expr() {}
 
 // IsIP báo v của ioc là một địa chỉ IP; kho dùng nó để biết cần cột nào.
 func (n *IOC) IsIP() bool { return n.addr }

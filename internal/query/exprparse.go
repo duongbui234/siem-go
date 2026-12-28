@@ -38,7 +38,8 @@ type exprToken struct {
 // isIdentStart và isIdentRune là chữ viết tên trường và tên hàm: chữ, số, "_" và ".", mở đầu bằng chữ hay "_".
 func isIdentStart(r rune) bool { return unicode.IsLetter(r) || r == '_' }
 
-// isIdentRune: xem isIdentStart.
+// isIdentRune báo r đứng được ở giữa hay cuối một tên: chữ đầu tên, chữ số, dấu thanh đi rời (tên tiếng Việt dạng tổ
+// hợp) hay ".", để unmapped.a.b là một tên.
 func isIdentRune(r rune) bool {
 	return isIdentStart(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '.'
 }

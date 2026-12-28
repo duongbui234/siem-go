@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"time"
 
@@ -23,7 +22,8 @@ const (
 // Marks là những gì việc nền duplicate-scan đã biết; reconcile.Marks hiện thực nó.
 type Marks interface {
 	// DuplicateMarks trả mốc đã xét, zero khi chưa lượt nào xong, và các giờ đã đánh dấu có trùng trong [from, to]. Hai
-	// thứ phải đọc từ cùng một ảnh: mốc mới hơn danh sách là sót giờ.
+	// thứ phải đọc từ cùng một ảnh: mốc mới hơn danh sách là sót giờ. Lỗi thì câu đi đường bỏ trùng cả khoảng và
+	// người gọi không thấy lỗi đó, nên chính nơi hiện thực phải ghi log.
 	DuplicateMarks(ctx context.Context, from, to time.Time) (scanned time.Time, hours []time.Time, err error)
 }
 
@@ -48,8 +48,9 @@ type direct struct {
 	fresh time.Time
 }
 
-// directPart tính phần đếm thẳng được của khoảng r; nil khi không có marks hay mốc đã cũ. Dòng nhận sau mốc của việc
-// nền được xét ngay tại đây, dưới trần của tài khoản tìm.
+// directPart tính phần đếm thẳng được của khoảng r; nil khi không có marks, không đọc được mốc, hay mốc đã cũ. Dòng
+// nhận sau mốc của việc nền được xét ngay tại đây, dưới trần của tài khoản tìm. Lỗi là của ClickHouse: câu bỏ trùng cả
+// khoảng hỏi cùng kho đó và nặng hơn, nên không đổi sang đường đó.
 func (e *Events) directPart(ctx context.Context, r query.TimeRange) (*direct, error) {
 	if e.marks == nil {
 		return nil, nil
@@ -58,7 +59,8 @@ func (e *Events) directPart(ctx context.Context, r query.TimeRange) (*direct, er
 	// do một lượt xét vừa xong.
 	scanned, hours, err := e.marks.DuplicateMarks(ctx, r.From, r.To)
 	if err != nil {
-		return nil, fmt.Errorf("read the duplicate marks: %w", err)
+		// Không có mốc thì không chứng minh được giờ nào sạch: đường chậm vẫn đúng (LLD 08 mục 3.9).
+		return nil, nil
 	}
 	now, err := e.Now(ctx)
 	if err != nil {

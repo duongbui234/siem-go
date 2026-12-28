@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // Đánh dấu giờ sự kiện có bản trùng (LLD 08 mục 3.9, INV-11). Đếm đúng phải bỏ trùng theo event_id, và ở cả một ngày thì
@@ -93,7 +96,8 @@ func DuplicateJob(store DuplicateStore, db lease.DB, reg prometheus.Registerer) 
 
 // Marks đọc những gì duplicate-scan đã ghi, cho đường đếm nhanh của câu tìm. Dùng đồng thời được.
 type Marks struct {
-	DB lease.DB // đăng nhập bằng siem_api hay siem_app
+	DB  lease.DB     // đăng nhập bằng siem_api hay siem_app
+	Log *slog.Logger // không nil: câu tìm không báo lỗi đọc mốc cho ai, nên chỗ này là dấu vết duy nhất
 }
 
 // readDuplicateMarks đọc mốc và các giờ trong MỘT câu, tức từ một ảnh: đọc hai câu thì việc nền có thể ghi xen giữa, và mốc mới
@@ -102,7 +106,9 @@ const readDuplicateMarks = `SELECT scanned_until,
        ARRAY(SELECT hour FROM siem.duplicate_hours WHERE hour >= $1 AND hour <= $2 ORDER BY hour)
 FROM siem.duplicate_scan`
 
-// DuplicateMarks trả mốc đã xét, zero khi chưa lượt nào xong, và các giờ đã đánh dấu trong [from, to].
+// DuplicateMarks trả mốc đã xét, zero khi chưa lượt nào xong, và các giờ đã đánh dấu trong [from, to]. Lỗi được ghi log
+// tại đây rồi trả về: câu tìm vẫn ra số đúng bằng đường chậm, nên không ai khác thấy đường nhanh đã tắt. PostgreSQL
+// tạm thời không trả lời là WARN; lỗi khác (thiếu quyền, lược đồ lệch) là ERROR vì nó không tự hết.
 func (m Marks) DuplicateMarks(ctx context.Context, from, to time.Time) (time.Time, []time.Time, error) {
 	// Kho chặn giờ trước 1970 về 1970 và đánh dấu giờ đã chặn, nên khoảng cũng chặn như vậy.
 	epoch := time.Unix(0, 0)
@@ -122,6 +128,13 @@ func (m Marks) DuplicateMarks(ctx context.Context, from, to time.Time) (time.Tim
 		return time.Time{}, nil, nil
 	}
 	if err != nil {
+		if ctx.Err() == nil { // câu bị huỷ thì không phải sự cố
+			level := slog.LevelError
+			if errclass.Of(err) == errclass.Transient {
+				level = slog.LevelWarn
+			}
+			m.Log.Log(ctx, level, "duplicate marks unavailable, searches count the slow way", logging.KeyError, err)
+		}
 		return time.Time{}, nil, fmt.Errorf("read the duplicate marks: %w", err)
 	}
 	return scanned, hours, nil

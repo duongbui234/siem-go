@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,8 @@ import (
 const claimLock int64 = 0x7369656d_73726368
 
 const (
+	// outageAfter là lúc PostgreSQL im quá lâu: từ đó là một dòng ERROR, một lần cho mỗi sự cố.
+	outageAfter = 5 * time.Minute
 	// claimEvery là nhịp vòng nhận tự hỏi kho, cho câu đặt ở bản api khác.
 	claimEvery = time.Second
 	// writeTimeout là hạn ghi kết quả. Ghi dùng context không bị huỷ theo lúc tắt, để kết quả đã tính không bị bỏ.
@@ -114,8 +117,37 @@ func (s *Service) Run(ctx context.Context) error {
 // tidy chạy một lượt dọn và chỉ ghi log khi hỏng.
 func (s *Service) tidy(ctx context.Context) {
 	if err := s.sweep(ctx); err != nil && ctx.Err() == nil {
-		s.cfg.Log.WarnContext(ctx, "tidying up searches failed", logging.KeyError, err)
+		s.tidyFailed(ctx, err)
 	}
+}
+
+// tidyFailed ghi log một lượt dọn hỏng. Lượt dọn chạy thưa, nên mỗi lần hỏng một dòng: WARN khi kho tạm không trả lời,
+// ERROR khi là lỗi không tự hết (thiếu quyền, lược đồ lệch) và cần người xử lý.
+func (s *Service) tidyFailed(ctx context.Context, err error) {
+	level := slog.LevelError
+	if errclass.Of(err) == errclass.Transient {
+		level = slog.LevelWarn
+	}
+	s.cfg.Log.Log(ctx, level, "tidying up searches failed", logging.KeyError, err)
+}
+
+// stored ghi log việc PostgreSQL có trả lời vòng nhận hay không, theo sự cố chứ không theo từng lần (quy-tac-code mục 4):
+// mỗi lần hỏng là WARN, sự cố dài quá outageAfter là đúng một ERROR, hết sự cố là một INFO. Gọi sau mỗi lần nhận câu,
+// err nil khi kho đã trả lời.
+func (s *Service) stored(ctx context.Context, err error) {
+	if err == nil {
+		if o, was := s.outage.Recovered(time.Now()); was {
+			s.cfg.Log.InfoContext(ctx, "search store is back", logging.KeyCount, o.Failures, logging.KeyDuration, o.Duration)
+		}
+		return
+	}
+	o := s.outage.Failed(time.Now())
+	log := s.cfg.Log.With(logging.KeyError, err, logging.KeyCount, o.Failures, logging.KeyDuration, o.Duration)
+	if o.Prolonged {
+		log.ErrorContext(ctx, "search store unavailable for too long, queued searches are not running")
+		return
+	}
+	log.WarnContext(ctx, "claiming a search failed, retrying")
 }
 
 // countQueue đặt số đo độ dài hàng chờ của cả bản cài. Không đếm được thì giữ số cũ: kho chết đã lộ ở log của vòng nhận.
@@ -135,8 +167,8 @@ func (s *Service) fill(ctx context.Context, wg *sync.WaitGroup, slots chan struc
 			return
 		}
 		r, ok, err := s.claim(ctx)
-		if err != nil && ctx.Err() == nil {
-			s.cfg.Log.WarnContext(ctx, "claiming a search failed", logging.KeyError, err)
+		if ctx.Err() == nil { // đang tắt thì lỗi không phải của kho
+			s.stored(ctx, err)
 		}
 		if !ok {
 			<-slots

@@ -576,7 +576,8 @@ func (b *aggBuilder) source(filter string, checkUTF8 bool) string {
 		plain.WriteString(", " + columns[f])
 		n++
 	}
-	group := "SELECT event_id, min(time) AS t0, max(time) AS t1, argMax(tuple(" + picked.String() + "), time) AS p"
+	// Bản được chọn là bản có giờ mới nhất, cùng giờ thì bản kho nhận sau: đúng bản câu danh sách giữ (newestFirst).
+	group := "SELECT event_id, min(time) AS t0, max(time) AS t1, argMax(tuple(" + picked.String() + "), (time, ingest_time)) AS p"
 	if checkUTF8 {
 		var valid []string
 		for _, f := range b.t.utf8 {

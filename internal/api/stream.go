@@ -96,7 +96,7 @@ func (h *Handler) streamSearch(w http.ResponseWriter, r *http.Request, by Caller
 		select {
 		case <-ctx.Done():
 			return
-		case <-h.closing.Done(): // cổng đang tắt: Shutdown chờ mọi handler về
+		case <-h.closing: // cổng đang tắt: Shutdown chờ mọi handler về
 			return
 		case <-tick.C:
 		}

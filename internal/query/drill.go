@@ -17,6 +17,11 @@ type Condition struct {
 	Prefix bool // giá trị đã bị cắt bớt đuôi nên chỉ so được phần đầu
 }
 
+// ComparesAsNumber báo phép "=" trên một trường chữ sẽ so value theo số, không theo byte: "007" khớp cả "7". Người dựng
+// câu từ một giá trị có sẵn (liên kết từ cảnh báo) dùng nó để nói trước rằng câu có thể ra nhiều hơn; đặt giá trị trong
+// ngoặc kép không đổi điều đó.
+func ComparesAsNumber(value string) bool { return isNumber(value) }
+
 // Narrow dựng câu tìm lại sự kiện của một lần luật kêu: bộ lọc của rule (bỏ stats và mọi thứ sau nó), thêm conds, và
 // hai mốc from, to viết ngay trong câu theo múi giờ mà hai giá trị đó mang, để câu chép đi đâu cũng tự đủ.
 //

@@ -510,10 +510,10 @@ func join(args []Expr, node func([]Expr) Expr) Expr {
 	return node(args)
 }
 
-// newAnd và newOr dựng nút từ toán hạng đã gỡ lồng.
+// newAnd dựng nút "và" từ toán hạng đã gỡ lồng.
 func newAnd(args []Expr) Expr { return &And{Args: args} }
 
-// newOr: xem newAnd.
+// newOr dựng nút "hoặc" từ toán hạng đã gỡ lồng.
 func newOr(args []Expr) Expr { return &Or{Args: args} }
 
 // appendAnd thêm x vào toán hạng của một And, gỡ And lồng trong And để mỗi nghĩa chỉ có một cây.

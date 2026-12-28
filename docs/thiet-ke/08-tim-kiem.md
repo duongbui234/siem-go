@@ -364,7 +364,7 @@ Mọi giá trị là chuỗi, thiếu là `""`. Phép tính cần cả hai là s
 | `date_diff(đơn_vị, từ, đến)` | `second`, `minute`, `hour`, `day`; phần nguyên của `(đến − từ) / đơn_vị` |
 | `round(x[, n])`, `floor(x)`, `abs(x)` | |
 
-Thời gian trong biểu thức là chuỗi RFC 3339 (mili giây, `Z`) hay số giây Unix. Hàm sinh chữ dài (`replace`, `concat`, `regex_replace`, `base64_decode`) cắt ở 8 KiB đúng ranh giới ký tự và gắn cờ `string-length`. Sai số tham số, sai kiểu hằng là lỗi biên dịch kèm vị trí.
+Thời gian trong biểu thức là chuỗi RFC 3339 (mili giây, `Z`) hay số giây Unix. Hàm sinh chữ dài (`replace`, `concat`, `regex_replace`, `base64_decode`) cắt ở 8 KiB đúng ranh giới ký tự và gắn cờ `string-length`. Trần áp **trong lúc dựng**, không chỉ lên kết quả: `regex_replace` nở mẫu thay từng mảnh, mỗi mảnh nhắc nhiều nhất một nhóm, vì dựng cả mẫu `$0$0$0…` một lần là hàng trăm MB. Giá trị cắt ra từ một chuỗi dài hơn (`substr`, `split`, `trim`, `regex_extract`, `rex`, chỗ cắt 8 KiB) được chép sang vùng nhớ riêng: trần của bảng kết quả đếm độ dài giá trị, nên giá trị ghim cả dòng log gốc làm trần thành vô nghĩa (INV-10). Sai số tham số, sai kiểu hằng là lỗi biên dịch kèm vị trí.
 
 `GET /help/query` là trang tra cứu lệnh và hàm, dựng từ **đúng bảng** bộ biên dịch dùng; `TestQueryDocs_MatchCode` so bảng đó với bảng ở tài liệu này.
 
@@ -479,7 +479,8 @@ Mỗi điều kiện dịch ra một trong ba mức: **đúng hẳn**; **đúng 
 ```sql
 SELECT time, <cột Go cần> FROM events
 WHERE time >= {from} AND time < {to} AND <nguồn> AND <lọc>
-ORDER BY toStartOfHour(time) DESC, time DESC, event_id DESC LIMIT {k}   -- có sort: <khoá sort>, time DESC, event_id DESC
+ORDER BY toStartOfHour(time) DESC, time DESC, event_id DESC, ingest_time DESC LIMIT {k}
+-- có sort: <khoá sort>, time DESC, event_id DESC, ingest_time DESC
 SETTINGS max_result_rows = 0, query_plan_max_limit_for_lazy_materialization = 0,
          max_block_size = 8192, max_bytes_before_remerge_sort = 100000000
 ```
@@ -511,7 +512,7 @@ Sau khi sửa, ở trần kiểu một máy: `*` 0,3 s, từ hiếm 2,6 s, `sort
 | `* \| sort user.name \| head 10` | 95.757 → 111 | 135 → 19 ms |
 | `class_uid>0 \| sort -src_endpoint.ip \| head 10` | 63.498 → 111 | 101 → 10 ms |
 
-**Mỗi sự kiện tính một lần, theo bản mới nhất.** Mọi lệnh gom, ở cả hai đường, lấy giá trị (khoá nhóm, đối số phép gộp, nguồn) ở **bản mới nhất khớp bộ lọc** của mỗi `event_id`, đúng bản mà danh sách hiện; giờ đầu, giờ cuối của bằng chứng vẫn tính trên mọi bản. Trước ticket 23 một sự kiện được gửi lại dưới parser khác có thể vào hai nhóm. Vì vậy Go luôn đọc mới trước, và `query.ScanPlan` bỏ trường chọn thứ tự: kho luôn xếp mới trước và luôn `LIMIT`.
+**Mỗi sự kiện tính một lần, theo bản mới nhất.** Mọi lệnh gom, ở cả hai đường, lấy giá trị (khoá nhóm, đối số phép gộp, nguồn) ở **bản mới nhất khớp bộ lọc** của mỗi `event_id`, đúng bản mà danh sách hiện; giờ đầu, giờ cuối của bằng chứng vẫn tính trên mọi bản. "Mới nhất" là giờ sự kiện mới nhất, cùng giờ thì bản kho nhận sau (`ingest_time`), như trang một sự kiện. Go bỏ bản cũ **trước cả chuỗi lệnh**, kể cả `where`: bản mới bị `where` bỏ thì sự kiện không được đếm, không lấy bản cũ thế vào (lỗi này tìm ra khi soát mã ngày 28/12/2026). Trước ticket 23 một sự kiện được gửi lại dưới parser khác có thể vào hai nhóm. Vì vậy Go luôn đọc mới trước, và `query.ScanPlan` bỏ trường chọn thứ tự: kho luôn xếp mới trước và luôn `LIMIT`.
 
 **Câu gom** chạy ở kho khi cả bốn điều đúng; thiếu một thì Go gom, và quá 1.000.000 dòng đọc là lỗi `limit-rows`:
 
@@ -528,7 +529,7 @@ FROM (
   SELECT event_id, t0, t1, t1 AS time, p.1 AS source_id, p.2 AS user_name        -- trả lại tên cột
   FROM (
     SELECT event_id, min(time) AS t0, max(time) AS t1,
-           argMax(tuple(source_id, user_name), time) AS p                        -- bản mới nhất
+           argMax(tuple(source_id, user_name), (time, ingest_time)) AS p         -- bản mới nhất
     FROM events WHERE <khoảng> AND <nguồn> AND <lọc> GROUP BY event_id))
 GROUP BY <khoá> ORDER BY <khoá> LIMIT {max}                                      -- max = trần nhóm + 1
 ```
@@ -598,7 +599,7 @@ gom trên hợp của hai phần (UNION ALL), enable_shared_storage_snapshot_in_
 
 Vế cuối của dòng đếm thẳng đóng khe hở giữa câu xét và câu gom: một bản gửi lại lọt vào đúng lúc đó làm giờ của nó đi phần bỏ trùng. Nó đọc bảng trong cùng câu và cùng một ảnh dữ liệu với hai phần kia. Câu con này đọc mọi nguồn, nhưng chỉ đổi giờ nào đi phần nào, không đưa dòng nào ra.
 
-Không đủ điều kiện thì bỏ trùng tất cả: vẫn đúng, chỉ chậm và có thể hết bộ nhớ (lỗi `limit-memory`). Mốc đọc bằng **một** câu PostgreSQL (mốc và giờ từ cùng một ảnh).
+Không đủ điều kiện thì bỏ trùng tất cả: vẫn đúng, chỉ chậm và có thể hết bộ nhớ (lỗi `limit-memory`). Mốc đọc bằng **một** câu PostgreSQL (mốc và giờ từ cùng một ảnh). Không đọc được mốc cũng là không đủ điều kiện: `reconcile.Marks` ghi log (WARN khi PostgreSQL tạm không trả lời, ERROR khi là lỗi khác) và câu đi đường bỏ trùng. Câu xét bản trùng ở ClickHouse lỗi thì câu tìm lỗi: đường bỏ trùng hỏi cùng kho đó và nặng hơn.
 
 **Đường tìm không thu bằng chứng.** `Events.ForSearch` chỉ giữ số sự kiện của mỗi nhóm; tập nguồn, giờ đầu, giờ cuối chỉ cảnh báo đọc. Đo ở 86,4 triệu: gom theo địa chỉ từ khoảng 5 s xuống 2,1 s khi bỏ tập nguồn, `top` theo người bớt khoảng 1 s khi bỏ hai giờ. **Cái mất:** `query.Run` không còn kiểm lại được rằng kho gom đúng phạm vi nguồn của người hỏi (đường luật vẫn kiểm); điều kiện nguồn trong câu SQL là chốt duy nhất của câu gom, giữ bằng `TestCount_FastEqualsExact_INV11`.
 
@@ -622,6 +623,7 @@ Ba chỗ câu có thể ra **nhiều** hơn số trên cảnh báo, không chỗ
 - Thực thể có thể đã bị cắt (`entity_truncated` và giá trị dài sát trần, `alert.MayBeCut`): dùng `STARTSWITH`.
 - Giá trị mang U+FFFD (byte hỏng đã thay): bỏ điều kiện đó.
 - Thực thể là chữ có ký tự A–Z: `=` gập hoa thường (ADR-0017) còn `stats by` gom theo từng byte, nên "Root" và "root" là hai cảnh báo nhưng một câu (TD-50).
+- Thực thể ở cột chữ mà là một số: `=` so theo số, nên "007" và "7" là hai cảnh báo nhưng một câu. Trang cảnh báo nói rõ (TD-50).
 
 Luật không còn biên dịch được thì không có nút, chỉ có câu nói chép truy vấn để tự tra.
 

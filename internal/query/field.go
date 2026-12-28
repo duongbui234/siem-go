@@ -44,8 +44,8 @@ const (
 // so được với nó; khoảng thời gian viết bằng earliest=, latest=. Không có ô trong Row.Values.
 const FieldTime Field = 63
 
-// FieldExtra mở đầu các trường động: FieldExtra+i là Plan.Extra[i], đến từ unmapped hay do câu tạo (eval, sau này cả
-// rex, stats). Kho không có cột cho chúng.
+// FieldExtra mở đầu các trường động: FieldExtra+i là Plan.Extra[i], đến từ unmapped hay do câu tạo (eval, rex, stats).
+// Kho không có cột cho chúng.
 const FieldExtra Field = 64
 
 // Kind là kiểu của một trường, quyết định hằng nào so được với nó.

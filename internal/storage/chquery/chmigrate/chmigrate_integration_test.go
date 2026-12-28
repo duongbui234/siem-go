@@ -20,7 +20,7 @@ import (
 	"github.com/duongbui234/siem-go/migrations"
 )
 
-// Seam: chmigrate trên ClickHouse lab (LLD 06-13 mục 8.1), database tên ngẫu nhiên.
+// Seam: chmigrate trên ClickHouse lab, database tên ngẫu nhiên.
 
 const labPassword = logging.Secret("lab-only-clickhouse")
 

@@ -53,6 +53,10 @@ func eventsQuery(a alert.Alert, zone *time.Location) (q string, notes []string, 
 		}
 		// Luật gom theo từng byte, còn phép "=" gập A–Z (ADR-0017): "Root" và "root" là hai cảnh báo nhưng một câu.
 		folded = folded || query.KindOf(e.Name) == query.KindString && strings.ContainsFunc(e.Value, isASCIILetter)
+		// Cũng vì vậy với giá trị trông như số trong một cột chữ.
+		if !c.Prefix && query.KindOf(e.Name) == query.KindString && query.ComparesAsNumber(e.Value) {
+			notes = append(notes, "Giá trị của "+e.Name+" là một số và câu tìm so theo số, nên cách viết khác của số đó (như thêm số 0 ở đầu) cũng hiện.")
+		}
 		conds = append(conds, c)
 	}
 	if folded {

@@ -93,16 +93,35 @@ type Bin struct {
 	Text   string // span như câu viết, để in lại
 }
 
-func (*Eval) stage()    {}
-func (*Where) stage()   {}
+// stage đánh dấu *Eval là một Stage; không làm gì.
+func (*Eval) stage() {}
+
+// stage đánh dấu *Where là một Stage; không làm gì.
+func (*Where) stage() {}
+
+// stage đánh dấu *Project là một Stage; không làm gì.
 func (*Project) stage() {}
-func (*Rename) stage()  {}
-func (*Rex) stage()     {}
-func (*Sort) stage()    {}
-func (*Head) stage()    {}
-func (*Tail) stage()    {}
-func (*Dedup) stage()   {}
-func (*Bin) stage()     {}
+
+// stage đánh dấu *Rename là một Stage; không làm gì.
+func (*Rename) stage() {}
+
+// stage đánh dấu *Rex là một Stage; không làm gì.
+func (*Rex) stage() {}
+
+// stage đánh dấu *Sort là một Stage; không làm gì.
+func (*Sort) stage() {}
+
+// stage đánh dấu *Head là một Stage; không làm gì.
+func (*Head) stage() {}
+
+// stage đánh dấu *Tail là một Stage; không làm gì.
+func (*Tail) stage() {}
+
+// stage đánh dấu *Dedup là một Stage; không làm gì.
+func (*Dedup) stage() {}
+
+// stage đánh dấu *Bin là một Stage; không làm gì.
+func (*Bin) stage() {}
 
 // column là một cột của bảng: tên câu gọi nó và ô giá trị của nó.
 type column struct {

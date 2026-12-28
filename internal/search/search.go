@@ -23,6 +23,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/query"
 )
@@ -149,6 +150,8 @@ type Service struct {
 	wake chan struct{} // đệm 1: có câu mới ở bản này, hay một chỗ chạy vừa trống
 	now  func() time.Time
 	m    metrics
+	// outage theo dõi PostgreSQL theo lời của vòng nhận.
+	outage *errclass.OutageTracker
 }
 
 // New kiểm cấu hình và đăng ký metric. Chưa hỏi kho nào.
@@ -162,7 +165,7 @@ func New(cfg Config) (*Service, error) {
 		l.Retain <= 0 || l.TotalBytes < 1 || l.RowsRetain <= 0 || l.Saved < 1:
 		return nil, errors.New("search: limits are not set; start from DefaultLimits")
 	}
-	s := &Service{cfg: cfg, wake: make(chan struct{}, 1), now: time.Now}
+	s := &Service{cfg: cfg, wake: make(chan struct{}, 1), now: time.Now, outage: errclass.NewOutageTracker(outageAfter)}
 	if err := s.m.register(cfg.Metrics); err != nil {
 		return nil, err
 	}

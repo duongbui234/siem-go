@@ -73,6 +73,15 @@ func TestWeb_AlertEvents(t *testing.T) {
 			notes: []string{"không phân biệt hoa thường"},
 		},
 		{
+			name: "tên trông như số: phép bằng so theo số",
+			edit: func(a *alert.Alert) {
+				a.RuleQuery = "status_id=2 | stats count() by user.name"
+				a.Entity = []ids.EntityField{{Name: "user.name", Value: "007"}}
+			},
+			query: window + "status_id=2 user.name=007",
+			notes: []string{"câu tìm so theo số"},
+		},
+		{
 			name: "giá trị bị cắt thì so phần đầu",
 			edit: func(a *alert.Alert) {
 				a.RuleQuery = "* | stats count() by user.name"

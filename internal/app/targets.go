@@ -112,7 +112,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 			// của bản này không nói gì về bản kia, nên ở đó luôn bỏ trùng cả khoảng.
 			var marks storage.Marks
 			if d.Config.Install.Profile != install.Cluster {
-				marks = reconcile.Marks{DB: db}
+				marks = reconcile.Marks{DB: db, Log: d.Logger}
 			}
 			return api.EventStore{
 				Store: query.Store{Scanner: kept, Aggregator: kept.ForSearch(marks)}, Lookup: kept,

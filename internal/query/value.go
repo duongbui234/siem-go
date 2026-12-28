@@ -47,14 +47,29 @@ type Logic struct {
 // Negation là "NOT x".
 type Negation struct{ X Node }
 
-func (*Lit) node()      {}
-func (*Ref) node()      {}
-func (*Neg) node()      {}
-func (*Math) node()     {}
-func (*Cmp) node()      {}
-func (*Logic) node()    {}
+// node đánh dấu *Lit là một Node; không làm gì.
+func (*Lit) node() {}
+
+// node đánh dấu *Ref là một Node; không làm gì.
+func (*Ref) node() {}
+
+// node đánh dấu *Neg là một Node; không làm gì.
+func (*Neg) node() {}
+
+// node đánh dấu *Math là một Node; không làm gì.
+func (*Math) node() {}
+
+// node đánh dấu *Cmp là một Node; không làm gì.
+func (*Cmp) node() {}
+
+// node đánh dấu *Logic là một Node; không làm gì.
+func (*Logic) node() {}
+
+// node đánh dấu *Negation là một Node; không làm gì.
 func (*Negation) node() {}
-func (*Call) node()     {}
+
+// node đánh dấu *Call là một Node; không làm gì.
+func (*Call) node() {}
 
 // env là thứ một lần chạy cần để tính biểu thức ngoài chính dòng sự kiện.
 type env struct {

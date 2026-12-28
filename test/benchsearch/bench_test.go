@@ -186,8 +186,21 @@ func migrate(t *testing.T, pg logging.Secret) {
 	}
 	drop()
 	t.Cleanup(drop)
-	// Xoá topic là việc nền của Kafka: tạo lại ngay có thể gặp topic đang xoá.
-	time.Sleep(3 * time.Second)
+	// Xoá topic là việc nền của Kafka: tạo lại ngay có thể gặp topic đang xoá, nên hỏi tới khi không còn thấy topic nào.
+	deadline := time.Now().Add(time.Minute)
+	for {
+		left, err := testkit.Admin(t).ListTopics(t.Context())
+		if err != nil {
+			t.Fatalf("liệt kê topic: %v", err)
+		}
+		if !slices.ContainsFunc(topics, left.Has) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Kafka không xoá xong topic cũ sau một phút")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 	defer testkit.LockPostgresRoles(t)()
 	cli(t, env, "", "migrate", "up")
 	for _, spec := range kafkax.Topics(names, install.Lab, kafkax.Load{EPS: 1000, LogBytes: 310}) {

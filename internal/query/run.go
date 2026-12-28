@@ -234,7 +234,7 @@ const (
 // LimitError là câu chạm một trần mà không trả được kết quả đúng: phải thu khoảng thời gian hay thêm
 // điều kiện. Kho cũng báo bằng kiểu này, nên người gọi chỉ phải biết một kiểu.
 type LimitError struct {
-	Limit string // LimitRows, LimitTime hay LimitMemory
+	Limit string // một hằng Limit…: rows, time, memory, groups, buckets
 	Err   error  // lỗi của kho, nil khi trần là của Go
 }
 
@@ -298,8 +298,11 @@ type feed struct {
 	max  int
 	// unique bỏ bản thứ hai của một event_id. Chỉ đúng khi kho đưa mới trước, lúc đó bản tới trước là bản mới nhất.
 	unique bool
-	cut    bool
-	err    error
+	// older, khi không nil, nhận event_id và giờ của mỗi bản thứ hai mà unique bỏ đi. Gọi trong lúc đọc, sau khi bản
+	// đầu đã đi hết chuỗi lệnh (khi chuỗi không có lệnh giữ dòng lại).
+	older func(id string, at time.Time)
+	cut   bool
+	err   error
 	// read là số dòng kho đã đưa; drained: người nhận lấy hết dãy mà không tự dừng.
 	read    int
 	drained bool
@@ -316,6 +319,9 @@ func (f *feed) rows(yield func(*Row) bool) {
 		if f.unique {
 			id := row.Values[FieldEventID]
 			if _, dup := seen[id]; dup {
+				if f.older != nil {
+					f.older(id, row.Time)
+				}
 				return true
 			}
 			// Ghi nhận trước khi chạy lệnh: bản mới nhất quyết định, bản cũ không được lọt vào khi bản mới bị where bỏ.
@@ -424,7 +430,7 @@ func fromStore(s *Stats, in []StoreGroup, src Sources) (*gathered, error) {
 	return out, nil
 }
 
-// sortLimit là lý do của LimitError khi lệnh trước stats đã bỏ bớt dòng: đếm trên phần còn lại là đếm sai.
+// errCutBeforeStats là lý do của LimitError khi lệnh trước stats đã bỏ bớt dòng: đếm trên phần còn lại là đếm sai.
 var errCutBeforeStats = errors.New("sort or tail kept only part of the events that stats would count")
 
 // listFields là các cột mặc định của câu danh sách, đứng sau cột time.

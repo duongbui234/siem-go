@@ -168,12 +168,12 @@ func TestScanSQL_OrderAndLimit_INV08(t *testing.T) {
 		" WHERE time >= {from:DateTime64(3, 'UTC')} AND toStartOfHour(time) >= toStartOfHour({from:DateTime64(3, 'UTC')})" +
 		" AND time < {to:DateTime64(3, 'UTC')} AND toStartOfHour(time) <= toStartOfHour({to:DateTime64(3, 'UTC')})" +
 		" AND status_id = {p0:Float64}" +
-		" ORDER BY toStartOfHour(time) DESC, time DESC, event_id DESC LIMIT {max:UInt64}" + listSettings
+		" ORDER BY toStartOfHour(time) DESC, time DESC, event_id DESC, ingest_time DESC LIMIT {max:UInt64}" + listSettings
 	if diff := cmp.Diff(want, sql); diff != "" {
 		t.Errorf("SQL (-muốn +được):\n%s", diff)
 	}
 	sql, _ = scanSQL(plan("user.name=7", query.SortKey{Field: query.FieldSrcPort, Desc: true}))
-	if !strings.HasSuffix(sql, " ORDER BY src_port = 0, src_port DESC, time DESC, event_id DESC LIMIT {max:UInt64}"+listSettings) {
+	if !strings.HasSuffix(sql, " ORDER BY src_port = 0, src_port DESC, time DESC, event_id DESC, ingest_time DESC LIMIT {max:UInt64}"+listSettings) {
 		t.Errorf("danh sách xếp theo cổng, lọc gần đúng: %s", sql)
 	}
 }

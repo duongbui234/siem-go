@@ -29,6 +29,7 @@ type Call struct {
 	re     *regexp.Regexp // match, regex_extract, regex_replace: mẫu đã hạ A–Z
 	prefix netip.Prefix   // cidr_match
 	group  int            // regex_extract
+	pieces []string       // regex_replace: mẫu thay đã cắt, mỗi mảnh nhắc nhiều nhất một nhóm
 }
 
 // Name trả tên hàm như viết trong câu.
@@ -139,6 +140,36 @@ func integer(v string) (int, bool) {
 	return int(max(-1<<30, min(n, 1<<30))), true
 }
 
+// own trả part, một đoạn cắt ra từ whole, dưới dạng chuỗi có vùng nhớ riêng. Chuỗi con của Go dùng chung vùng nhớ với
+// chuỗi gốc, mà bảng kết quả và nhóm của stats giữ giá trị rồi chỉ tính trần theo độ dài của nó: giữ sáu byte cắt từ
+// dòng log 64 KiB là giữ cả 64 KiB (INV-10). Đoạn dài bằng cả chuỗi thì không chép, vì không ghim thêm gì.
+func own(whole, part string) string {
+	if len(part) == len(whole) {
+		return part
+	}
+	return strings.Clone(part)
+}
+
+// splitReplacement cắt mẫu thay của regex_replace ngay trước mỗi "$" nhắc tới nhóm, để mỗi mảnh nở ra nhiều nhất một
+// lần chỗ khớp. Regexp.ExpandString dựng cả kết quả rồi mới trả, nên đưa nguyên mẫu "$0$0$0…" cho nó là dựng hàng trăm
+// MB trước khi kịp cắt. Đưa từng mảnh thì ra đúng chuỗi đó, vì ExpandString đọc mẫu từ trái sang phải và không tên
+// nhóm nào chứa "$"; riêng "$$" là một dấu đô-la nên không được cắt đôi.
+func splitReplacement(with string) []string {
+	var pieces []string
+	start := 0
+	for i := 0; i < len(with); i++ {
+		switch {
+		case with[i] != '$':
+		case i+1 < len(with) && with[i+1] == '$':
+			i++
+		case i > start:
+			pieces = append(pieces, with[start:i])
+			start = i
+		}
+	}
+	return append(pieces, with[start:])
+}
+
 // limit cắt s còn maxText byte ở ranh giới ký tự và đánh dấu lần chạy khi phải cắt.
 func (e *env) limit(s string) string {
 	if len(s) <= maxText {
@@ -149,7 +180,7 @@ func (e *env) limit(s string) string {
 	for end > 0 && !utf8.RuneStart(s[end]) {
 		end--
 	}
-	return s[:end]
+	return own(s, s[:end])
 }
 
 // parseTime đọc một giờ viết theo RFC 3339 hay số giây Unix.
@@ -354,7 +385,7 @@ var functions = []function{
 					return ""
 				}
 			}
-			return runeSlice(s, from, length)
+			return own(s, runeSlice(s, from, length))
 		},
 	},
 	{
@@ -383,7 +414,7 @@ var functions = []function{
 			if i < 0 || i >= len(parts) {
 				return ""
 			}
-			return parts[i]
+			return own(s, parts[i])
 		},
 	},
 	{
@@ -398,7 +429,10 @@ var functions = []function{
 	},
 	{
 		name: "trim", sig: "trim(s)", doc: "bỏ khoảng trắng hai đầu", min: 1, max: 1,
-		eval: func(e *env, r *Row, c *Call) string { return strings.TrimSpace(c.arg(e, r, 0)) },
+		eval: func(e *env, r *Row, c *Call) string {
+			v := c.arg(e, r, 0)
+			return own(v, strings.TrimSpace(v))
+		},
 	},
 	{
 		name: "match", patternArg: 1, sig: `match(s, "mẫu")`, doc: "đúng khi s khớp mẫu RE2, không phân biệt A–Z, như =~", min: 2, max: 2, boolean: true,
@@ -431,7 +465,7 @@ var functions = []function{
 			if v == "" || at == nil || at[2*c.group] < 0 {
 				return ""
 			}
-			return v[at[2*c.group]:at[2*c.group+1]]
+			return own(v, v[at[2*c.group]:at[2*c.group+1]])
 		},
 	},
 	{
@@ -440,19 +474,25 @@ var functions = []function{
 			if i, msg := c.compilePattern(1); msg != "" {
 				return i, msg
 			}
-			if _, ok := c.constant(2); !ok {
+			with, ok := c.constant(2)
+			if !ok {
 				return 2, "the replacement must be a constant string"
 			}
+			c.pieces = splitReplacement(with)
 			return -1, ""
 		},
 		eval: func(e *env, r *Row, c *Call) string {
 			v := c.arg(e, r, 0)
-			with, _ := c.constant(2)
 			var b strings.Builder
+			var expanded []byte
 			last := 0
 			for _, at := range c.re.FindAllStringSubmatchIndex(lowerASCII(v), -1) {
 				b.WriteString(v[last:at[0]])
-				b.Write(c.re.ExpandString(nil, with, v, at))
+				// Dừng ngay khi quá trần: bộ đệm không lớn hơn trần cộng một chỗ khớp và một mẫu thay.
+				for i := 0; i < len(c.pieces) && b.Len() <= maxText; i++ {
+					expanded = c.re.ExpandString(expanded[:0], c.pieces[i], v, at)
+					b.Write(expanded)
+				}
 				if last = at[1]; b.Len() > maxText {
 					break
 				}

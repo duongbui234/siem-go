@@ -36,11 +36,20 @@ type Test struct {
 	Value Value // chỉ khi Op khác 0
 }
 
-func (*And) expr()     {}
-func (*Or) expr()      {}
-func (*Not) expr()     {}
+// expr đánh dấu *And là một Expr; không làm gì.
+func (*And) expr() {}
+
+// expr đánh dấu *Or là một Expr; không làm gì.
+func (*Or) expr() {}
+
+// expr đánh dấu *Not là một Expr; không làm gì.
+func (*Not) expr() {}
+
+// expr đánh dấu *Compare là một Expr; không làm gì.
 func (*Compare) expr() {}
-func (*Test) expr()    {}
+
+// expr đánh dấu *Test là một Expr; không làm gì.
+func (*Test) expr() {}
 
 // Op là phép so.
 type Op uint8

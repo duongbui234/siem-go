@@ -1,6 +1,6 @@
-// Package chmigrate áp tệp migration ClickHouse (migrations/clickhouse) lên một database
-// (LLD 06-13 mục 2.1, 4.1). Nằm trong cây chquery vì chỉ cây đó được import clickhouse-go (F-02);
-// depguard chỉ cho internal/siemctl import gói này.
+// Package chmigrate áp tệp migration ClickHouse (migrations/clickhouse) lên một database.
+// Nằm trong cây chquery vì chỉ cây đó được import clickhouse-go (F-02); depguard chỉ cho
+// internal/siemctl và cây chquery (gói trợ giúp test) import gói này.
 //
 // Thứ tự của Up: accounts.sql (tài khoản của cả máy chủ, không phiên bản, chạy mỗi lần), tạo
 // database và bảng phiên bản, rồi từng NNNN_*.up.sql chưa áp. ClickHouse không có giao dịch DDL,
@@ -262,7 +262,7 @@ func (m *Migrator) scan() (fileSet, error) {
 }
 
 // accountVars trả giá trị các chỗ giữ của accounts.sql: trần của tài khoản tìm theo kiểu cài, và mật khẩu đổi thành
-// SHA-256 hex cho ${<tài khoản>_sha256}, nên mật khẩu rõ không nằm trong SQL gửi đi (LLD 06-13 mục 1.3). Kiểu cài lạ
+// SHA-256 hex cho ${<tài khoản>_sha256}, nên mật khẩu rõ không nằm trong SQL gửi đi. Kiểu cài lạ
 // thì thiếu trần, và substitute từ chối cả tệp thay vì tạo tài khoản không trần.
 func (m *Migrator) accountVars() map[string]string {
 	vars := maps.Clone(searchLimits[m.profile])

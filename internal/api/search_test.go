@@ -241,9 +241,11 @@ func TestSearchAPI_Results(t *testing.T) {
 		Path    string     `json:"path"`
 	}
 	decode(t, w, &first)
-	if w.Code != http.StatusOK || f.asked != 0 || first.Next == "" || first.Path != "go" || first.Partial == nil ||
-		!cmp.Equal(first.Rows, [][]string{{"root"}}) || !cmp.Equal(first.Columns, []string{"user.name"}) {
-		t.Fatalf("trang đầu = %d %s, hỏi trang %d", w.Code, w.Body, f.asked)
+	// So cả thân: tên trường, thứ tự và dạng "partial":[] là hợp đồng với client (F-08). Con trỏ đổi theo câu nên lấy từ
+	// chính phản hồi.
+	want := `{"columns":["user.name"],"rows":[["root"]],"next_cursor":"` + first.Next + `","partial":[],"path":"go"}`
+	if diff := cmp.Diff(want, strings.TrimSpace(w.Body.String())); w.Code != http.StatusOK || f.asked != 0 || first.Next == "" || diff != "" {
+		t.Fatalf("trang đầu = %d, hỏi trang %d, thân (-muốn +nhận):\n%s", w.Code, f.asked, diff)
 	}
 	if w := send(t, h, http.MethodGet, base+"?cursor="+first.Next, ""); w.Code != http.StatusOK || f.asked != 1 {
 		t.Errorf("trang sau = %d %s, hỏi trang %d", w.Code, w.Body, f.asked)

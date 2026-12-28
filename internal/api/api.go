@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -152,8 +153,8 @@ type Handler struct {
 
 	streams     chan struct{}    // mỗi luồng tiến độ đang mở giữ một chỗ
 	streamGauge prometheus.Gauge // không nil
-	closing     context.Context  // xong khi StopStreams đã được gọi
-	stopStreams context.CancelFunc
+	closing     chan struct{}    // đóng khi StopStreams đã được gọi
+	stopStreams func()           // đóng closing; gọi nhiều lần được
 }
 
 // errNotReady là nguyên nhân của 503 khi kho chưa được kiểm; chỉ đi vào log.
@@ -211,7 +212,8 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if h.streamGauge = cfg.Streams; h.streamGauge == nil {
 		h.streamGauge = prometheus.NewGauge(prometheus.GaugeOpts{Name: "unregistered"})
 	}
-	h.closing, h.stopStreams = context.WithCancel(context.Background())
+	h.closing = make(chan struct{})
+	h.stopStreams = sync.OnceFunc(func() { close(h.closing) })
 	switch {
 	case h.session != nil:
 		h.passive = h.session

@@ -4,6 +4,7 @@ package storage_test
 
 import (
 	"context"
+	"errors"
 	"hash/fnv"
 	"math/rand/v2"
 	"slices"
@@ -25,11 +26,12 @@ import (
 type marks struct {
 	scanned time.Time
 	hours   []time.Time
+	err     error // khác nil: không đọc được mốc
 }
 
 // DuplicateMarks trả đúng những gì test đặt.
 func (m marks) DuplicateMarks(context.Context, time.Time, time.Time) (time.Time, []time.Time, error) {
-	return m.scanned, m.hours, nil
+	return m.scanned, m.hours, m.err
 }
 
 // countedEvent là một dòng cho bài đếm: event là mã, at và ingest lệch so với base.
@@ -180,6 +182,8 @@ func TestCount_FastEqualsExact_INV11(t *testing.T) {
 		// Mốc cũ hơn một giờ thì không tin, kể cả khi nó nói dối.
 		"mốc đã cũ":        {marks: marks{scanned: now.Add(-2 * h)}},
 		"chưa xét lần nào": {},
+		// PostgreSQL không trả được mốc: câu vẫn phải ra số đúng, bằng đường bỏ trùng cả khoảng.
+		"mốc không đọc được": {marks: marks{scanned: scanned, err: errors.New("the alert store is down")}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			differ := compare(t, events, events.ForSearch(tc.marks), tr, query.AllSources())
@@ -275,5 +279,49 @@ func TestTwoPaths_FastCount_INV11(t *testing.T) {
 	t.Logf("%d giờ có trùng, %d câu gom đã so", len(hours), compared)
 	if compared < 300 {
 		t.Errorf("chỉ so được %d câu: bộ sinh không còn tới kho", compared)
+	}
+}
+
+// Hai bản cùng event_id và cùng giờ mà khác nội dung (gửi lại đúng lúc nâng parser): mọi nơi phải chọn bản kho nhận
+// sau, như trang một sự kiện, dù bản đó được chèn trước hay sau. Không có khoá phụ thì ClickHouse chọn bản bất kỳ, và
+// hai lần tìm liền nhau có thể trả hai tên người khác nhau (INV-08, INV-11).
+func TestSearch_SameTimeCopies_INV08_INV11(t *testing.T) {
+	t.Parallel()
+	db, events := kho(t, nil)
+	// Mỗi bản một lô, để mỗi bản nằm trong một mảnh riêng và thứ tự chèn khác thứ tự nhận.
+	for _, r := range []countedEvent{
+		{event: 1, ingest: 2 * time.Minute, user: "new"},
+		{event: 1, ingest: time.Minute, user: "old"},
+		{event: 2, ingest: time.Minute, user: "old"},
+		{event: 2, ingest: 2 * time.Minute, user: "new"},
+		{event: 3, ingest: 2 * time.Minute, user: "new"},
+		{event: 3, ingest: time.Minute, user: "old"},
+		{event: 4, ingest: time.Minute, user: "old"},
+		{event: 4, ingest: 2 * time.Minute, user: "new"},
+	} {
+		insertCounted(t, db, []countedEvent{r})
+	}
+	tr := query.TimeRange{From: base.Add(-time.Hour), To: base.Add(time.Hour)}
+	for _, tc := range []struct{ text, column, want string }{
+		{"* | table user.name", "user.name", "new new new new"},
+		{"* | sort event_id | table user.name", "user.name", "new new new new"},
+		{"* | stats count by user.name", "user.name", "new"},
+		{"* | where status_id=0 | stats count by user.name", "user.name", "new"},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			t.Parallel()
+			got, err := query.Run(t.Context(), query.Store{Scanner: events, Aggregator: events}, compile(t, tc.text), tr, query.AllSources(), query.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := slices.Index(got.Columns, tc.column)
+			var seen []string
+			for _, row := range got.Rows {
+				seen = append(seen, row[at])
+			}
+			if joined := strings.Join(seen, " "); joined != tc.want {
+				t.Errorf("%q ra %q, muốn %q", tc.text, joined, tc.want)
+			}
+		})
 	}
 }
