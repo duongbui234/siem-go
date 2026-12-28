@@ -427,6 +427,21 @@ ORDER BY created_at DESC, alert_id DESC
 LIMIT $3`
 )
 
+// ByRule trả tối đa limit cảnh báo của luật ruleID tạo từ since trở đi, mới nhất trước, cho bảng xem trước của một
+// ngoại lệ. KHÔNG lọc theo phạm vi nguồn: người gọi phải đã kiểm người xem được mọi nguồn.
+func (s *Store) ByRule(ctx context.Context, ruleID string, since time.Time, limit int) ([]Alert, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+columns+` FROM siem.alerts
+WHERE rule_id = $1 AND created_at >= $2 ORDER BY created_at DESC, alert_id DESC LIMIT $3`, ruleID, since, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list the alerts of a rule: %w", err)
+	}
+	alerts, err := pgx.CollectRows(rows, scanAlert)
+	if err != nil {
+		return nil, fmt.Errorf("list the alerts of a rule: %w", err)
+	}
+	return alerts, nil
+}
+
 // List trả tối đa limit cảnh báo mà scope được xem, đứng sau vị trí after, mới tạo trước. status rỗng là mọi trạng
 // thái.
 func (s *Store) List(ctx context.Context, scope contract.Scope, status Status, after Position, limit int) ([]Alert, error) {

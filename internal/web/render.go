@@ -27,6 +27,7 @@ var files embed.FS
 type pages struct {
 	alert, alerts, event, help, login, me, message, search, result *template.Template
 	rules, rule, newRule, ruleTest                                 *template.Template
+	exceptions, newException                                       *template.Template
 }
 
 // view là dữ liệu của khung chung.
@@ -46,6 +47,10 @@ func (v view) CanSearch() bool { return v.Who.Allows(auth.EventsSearch) }
 // CanRules cho biết thanh đầu có mục luật không, cùng lý do như CanSearch.
 func (v view) CanRules() bool { return v.Who.Allows(auth.RulesRead) }
 
+// CanExceptions cho biết thanh đầu có mục ngoại lệ không: đọc luật và xem được mọi nguồn, vì điều kiện có thể chứa giá
+// trị từ log.
+func (v view) CanExceptions() bool { return v.Who.Allows(auth.RulesRead) && v.Who.Scope.All() }
+
 // parsePages phân tích mọi mẫu lúc khởi động. missingkey=error để một tên viết sai thành lỗi thấy được thay vì một
 // chỗ trống trong trang.
 func parsePages() (pages, error) {
@@ -54,6 +59,7 @@ func parsePages() (pages, error) {
 		"alert": &p.alert, "alerts": &p.alerts, "event": &p.event, "login": &p.login, "me": &p.me,
 		"message": &p.message, "search": &p.search, "result": &p.result, "help": &p.help,
 		"rules": &p.rules, "rule": &p.rule, "newrule": &p.newRule, "ruletest": &p.ruleTest,
+		"exceptions": &p.exceptions, "newexception": &p.newException,
 	} {
 		parts := []string{"templates/layout.html", "templates/" + name + ".html"}
 		if name == "search" || name == "result" {

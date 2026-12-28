@@ -196,3 +196,144 @@ func TestUnmappedKeys(t *testing.T) {
 		})
 	}
 }
+
+// TestRowCondition: điều kiện ngoại lệ dựng từ thực thể của một cảnh báo so đúng từng giá trị, kể cả dấu nháy, dấu
+// cách, ký tự đảo chiều, dấu "*" và chuỗi trông như dải địa chỉ; và nó khớp đúng dòng mang các giá trị đó.
+func TestRowCondition(t *testing.T) {
+	t.Parallel()
+	const two = "* | stats count() by user.name, src_endpoint.ip"
+	for _, tc := range []struct {
+		name, rule string
+		conds      []query.Condition
+		want       string
+	}{
+		{
+			name: "dấu nháy, gạch chéo và dấu cách", rule: two,
+			conds: []query.Condition{{Field: "user.name", Value: `a "b" \c`}, {Field: "src_endpoint.ip", Value: "10.0.0.1"}},
+			want:  `user.name="a \"b\" \\c" src_endpoint.ip=10.0.0.1`,
+		},
+		{
+			name: "ký tự đảo chiều giữ nguyên byte", rule: two,
+			conds: []query.Condition{{Field: "user.name", Value: "a\u202Eb"}},
+			want:  "user.name=\"a\u202Eb\"",
+		},
+		{
+			name: "dấu sao và dải địa chỉ phải trong ngoặc", rule: two,
+			conds: []query.Condition{{Field: "user.name", Value: "10.0.0.0/8"}},
+			want:  `user.name="10.0.0.0/8"`,
+		},
+		{
+			name: "giá trị bị cắt thì so phần đầu", rule: two,
+			conds: []query.Condition{{Field: "user.name", Value: "a b*", Prefix: true}},
+			want:  `user.name STARTSWITH "a b*"`,
+		},
+		{
+			name: "giá trị rỗng", rule: two,
+			conds: []query.Condition{{Field: "user.name", Value: ""}},
+			want:  `user.name=""`,
+		},
+		{
+			name: "cột unmapped sau by", rule: "* | stats count() by unmapped.cmd",
+			conds: []query.Condition{{Field: "unmapped.cmd", Value: "rm -r x"}},
+			want:  `unmapped.cmd="rm -r x"`,
+		},
+		{
+			name: "luật khớp từng sự kiện", rule: "class_uid=3002",
+			conds: []query.Condition{{Field: "src_endpoint.ip", Value: "::1"}},
+			want:  "src_endpoint.ip=::1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			plan, err := query.Compile(tc.rule)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := query.RowCondition(plan, tc.conds)
+			if err != nil || got != tc.want {
+				t.Fatalf("RowCondition = %q, %v; muốn %q", got, err, tc.want)
+			}
+			filter, err := query.CompileRowFilter(plan, got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !filter.Match(rowOf(tc.conds)) {
+				t.Errorf("%q không khớp chính dòng nó được dựng ra", got)
+			}
+		})
+	}
+}
+
+// rowOf là một dòng kết quả mang đúng các giá trị của conds.
+func rowOf(conds []query.Condition) func(string) (string, bool) {
+	return func(name string) (string, bool) {
+		for _, c := range conds {
+			if c.Field == name {
+				return c.Value, true
+			}
+		}
+		return "", false
+	}
+}
+
+// TestRowCondition_Errors: không viết được đúng thì lỗi, không bao giờ viết một điều kiện rộng hơn.
+func TestRowCondition_Errors(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", 5<<10)
+	for name, tc := range map[string]struct {
+		rule  string
+		conds []query.Condition
+	}{
+		"không có điều kiện nào":       {rule: "* | stats count() by user.name"},
+		"trường lạ":                    {rule: "*", conds: []query.Condition{{Field: "no.such", Value: "x"}}},
+		"cột không có sau by":          {rule: "* | stats count() by src_endpoint.ip", conds: []query.Condition{{Field: "user.name", Value: "x"}}},
+		"unmapped ở luật từng sự kiện": {rule: "*", conds: []query.Condition{{Field: "unmapped.x", Value: "x"}}},
+		"tên trường chen câu":          {rule: "*", conds: []query.Condition{{Field: "user.name=a OR user.name", Value: "b"}}},
+		"tên trường thừa dấu cách":     {rule: "*", conds: []query.Condition{{Field: " user.name", Value: "b"}}},
+		"địa chỉ không đọc được":       {rule: "*", conds: []query.Condition{{Field: "src_endpoint.ip", Value: "khong phai"}}},
+		"câu dài quá trần": {rule: "*", conds: []query.Condition{
+			{Field: "user.name", Value: long}, {Field: "device.hostname", Value: long},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			plan, err := query.Compile(tc.rule)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := query.RowCondition(plan, tc.conds); err == nil {
+				t.Errorf("RowCondition ra %q, muốn lỗi", got)
+			}
+		})
+	}
+}
+
+// FuzzRowCondition: giá trị thực thể do người gửi log đặt. Với mọi chuỗi byte, hoặc RowCondition từ chối, hoặc câu nó
+// ra biên dịch được và khớp đúng dòng mang giá trị đó.
+func FuzzRowCondition(f *testing.F) {
+	for _, seed := range []string{"root", `a"b`, `a\`, "a b", "*", "a OR user.name=b", "\u202E", "\n", "\xff", "10.0.0.0/8", "007", ""} {
+		f.Add(seed, false)
+		f.Add(seed, true)
+	}
+	plan, err := query.Compile("* | stats count() by user.name")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Fuzz(func(t *testing.T, value string, prefix bool) {
+		conds := []query.Condition{{Field: "user.name", Value: value, Prefix: prefix}}
+		got, err := query.RowCondition(plan, conds)
+		if err != nil {
+			return
+		}
+		filter, err := query.CompileRowFilter(plan, got)
+		if err != nil {
+			t.Fatalf("RowCondition ra %q không biên dịch được: %v", got, err)
+		}
+		if !filter.Match(rowOf(conds)) {
+			t.Fatalf("%q không khớp giá trị %q", got, value)
+		}
+		if fields := filter.Fields(); len(fields) != 1 || fields[0] != "user.name" {
+			t.Fatalf("%q nhắc %q", got, fields)
+		}
+	})
+}

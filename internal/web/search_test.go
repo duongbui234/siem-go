@@ -177,8 +177,9 @@ func searchHandler(t *testing.T, f *fakeSearches, who auth.Principal) *api.Handl
 	t.Helper()
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
-		Auth:  sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: f,
+		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
+		Exceptions: noExceptions(),
+		Auth:       sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: f,
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {

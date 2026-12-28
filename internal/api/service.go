@@ -91,6 +91,8 @@ type WebDeps struct {
 	Log     *slog.Logger
 	// Rules là bàn làm việc với luật, trên cùng kho và cùng dịch vụ câu tìm với REST.
 	Rules *RuleDesk
+	// Exceptions là bàn làm việc với ngoại lệ; khác bản của REST ở chỗ đọc được cảnh báo để xem trước.
+	Exceptions *ExceptionDesk
 	// Searches là dịch vụ câu tìm mà target đang chạy, cùng một cái với REST.
 	Searches *search.Service
 }
@@ -194,7 +196,8 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if cfg.Web != nil {
 		deps := WebDeps{
 			DB: pool, Denials: s.denials, Metrics: reg, Log: log, Searches: s.searches,
-			Rules: NewRuleDesk(NewRules(pool), s.searches, s.denials),
+			Rules:      NewRuleDesk(NewRules(pool), s.searches, s.denials),
+			Exceptions: NewExceptionDesk(NewExceptions(pool), NewRules(pool), alert.NewStore(pool), s.denials),
 		}
 		if web, err = cfg.Web(deps); err != nil {
 			return nil, fmt.Errorf("build the web pages: %w", err)

@@ -154,7 +154,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
 | `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật làm hạt giống, cửa sổ bị chạm, quyền chạy, mốc, tín hiệu, sức khoẻ của luật | có          |
 | `alert`     | Cảnh báo: khoá, thời gian nguội, upsert, trạng thái (đã nhận mà thêm nguồn thì về "mới")                  | có          |
-| `api`       | REST: xác thực, định tuyến, con trỏ phân trang, và `RuleDesk`: mọi việc trên luật mà REST và trang cùng dùng                                                              | có          |
+| `api`       | REST: xác thực, định tuyến, con trỏ phân trang, và `RuleDesk`, `ExceptionDesk`: mọi việc trên luật và ngoại lệ mà REST và trang cùng dùng                                                              | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |
 | `archive`   | Xuất Parquet đã mã hoá, bản kê                                                                                 | có          |
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
@@ -170,7 +170,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |
 | `auth`      | Người dùng, vai trò, mật khẩu, phiên đăng nhập; OIDC, MFA thêm ở đợt 4                                  | có |
 | `audit`     | Bản ghi kiểm toán chỉ thêm, móc chuỗi băm; mọi thao tác đổi dữ liệu ghi một dòng cùng giao dịch; lần bị từ chối được ghi có trần | có |
-| `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST: trang cảnh báo, sự kiện, tìm kiếm và luật | có          |
+| `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST: trang cảnh báo, sự kiện, tìm kiếm, luật và ngoại lệ | có          |
 | `casework`  | Vụ việc                                                                                                          | mới (06)    |
 | `connector` | Kéo log từ dịch vụ đám mây, có mốc bền và quyền chạy | mới (06) |
 | `report` | Báo cáo PDF và CSV theo lịch | mới (06) |

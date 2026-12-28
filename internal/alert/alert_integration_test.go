@@ -4,6 +4,7 @@ package alert_test
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -612,5 +613,42 @@ func TestRoles_AppCannotCloseAlert_T05(t *testing.T) {
 	// Việc ghi thường ngày của jobs vẫn chạy.
 	if _, outcome := record(t, store, firing(12, "may-1")); outcome != alert.Updated {
 		t.Errorf("ghi lại cảnh báo = %v, muốn Updated", outcome)
+	}
+}
+
+// TestStore_ByRule: cảnh báo của một luật từ một mốc trở đi, mới nhất trước, có trần; không lọc theo nguồn vì người gọi
+// đã kiểm người xem được mọi nguồn. Bảng xem trước của ngoại lệ đọc bằng câu này, qua role siem_api.
+func TestStore_ByRule(t *testing.T) {
+	t.Parallel()
+	s, _, admin := openStore(t)
+	var made []string
+	for i, rule := range []string{"do-mat-khau", "luat-khac", "do-mat-khau", "do-mat-khau"} {
+		f := firing(12, "bastion")
+		f.RuleID = rule
+		f.Entity = []ids.EntityField{{Name: "src_endpoint.ip", Value: "45.9.1." + strconv.Itoa(i)}}
+		id, _ := record(t, s, f)
+		made = append(made, id.String())
+	}
+	api := triageStore(t, admin)
+	got := func(since time.Time, limit int) []string {
+		alerts, err := api.ByRule(t.Context(), "do-mat-khau", since, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, a := range alerts {
+			out = append(out, a.ID)
+		}
+		return out
+	}
+	hourAgo := time.Now().Add(-time.Hour)
+	if diff := cmp.Diff([]string{made[3], made[2], made[0]}, got(hourAgo, 10)); diff != "" {
+		t.Errorf("(-muốn +nhận):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{made[3], made[2]}, got(hourAgo, 2)); diff != "" {
+		t.Errorf("có trần (-muốn +nhận):\n%s", diff)
+	}
+	if out := got(time.Now().Add(time.Hour), 10); out != nil {
+		t.Errorf("sau mốc = %q", out)
 	}
 }

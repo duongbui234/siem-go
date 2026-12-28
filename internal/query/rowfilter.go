@@ -121,7 +121,14 @@ func (f *RowFilter) Match(value func(name string) (string, bool)) bool {
 		}
 		if field < NumFields {
 			row.Values[field] = v
+			continue
 		}
+		// Cột unmapped đứng sau "by": giá trị của nó nằm ở extra, và anyValue đọc theo số thứ tự nên chỗ phải có sẵn.
+		slot := int(field - FieldExtra)
+		for len(row.extra) <= slot {
+			row.extra = append(row.extra, nil)
+		}
+		row.extra[slot] = []string{v}
 	}
 	return match(f.cond, &row)
 }

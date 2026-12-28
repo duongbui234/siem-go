@@ -261,7 +261,7 @@ lần khớp (45.9.1.2,  lan=12) → không qua     → tín hiệu status_id=1;
 - **Đang bật:** `disabled_at IS NULL AND expires_at > lúc lần chạy bắt đầu`, theo giờ PostgreSQL, không theo giờ sự kiện. `jobs` đọc ngoại lệ một lần mỗi lần chạy có lần khớp, biên dịch mỗi điều kiện một lần. Đọc hỏng thì lần chạy hỏng: chạy tiếp như không có ngoại lệ là bắn đúng thứ người vận hành đã bảo im.
 - Nhiều ngoại lệ cùng khớp thì lấy cái tạo sớm nhất (`created_at`, rồi mã).
 - **Bị chặn:** tín hiệu ghi `status_id=3` và `unmapped.exception_id`; không cảnh báo, không gộp. `hits` cộng một khi câu ở mục 3.4 báo dòng mới bị chặn, hay dòng cũ chuyển từ không chặn sang chặn, trong cùng giao dịch dời mốc. Tính lại cửa sổ không đếm thêm.
-- **Điều kiện không còn hợp với luật** (sửa `by`, đổi tên cột đếm): nó không chặn gì, tức hỏng theo hướng kêu; `jobs` log `WARN` một lần cho mỗi (ngoại lệ, bản luật), không chép điều kiện. Chưa hiện ở REST; trang `/exceptions` (ticket 40) phải nói.
+- **Điều kiện không còn hợp với luật** (sửa `by`, đổi tên cột đếm): nó không chặn gì, tức hỏng theo hướng kêu; `jobs` log `WARN` một lần cho mỗi (ngoại lệ, bản luật), không chép điều kiện. `GET /v1/exceptions` trả `stale: true` và trang `/exceptions` ghi "không chặn gì" (`detect.Usable`); ngoại lệ của luật đang có tệp hỏng không bị gọi là hết hợp, vì luật đó không chạy và trang luật đã nói.
 - Ngoại lệ không xoá cảnh báo đã có. Hết hạn hay bị tắt thì cửa sổ nào được tính lại (có log mới) kêu bình thường.
 - **Trần lúc lưu:** lý do 3–500 ký tự, điều kiện ≤ 4 KiB, hạn ở tương lai và ≤ 366 ngày, ≤ 1.000 đang bật.
 - **REST:** `POST /v1/exceptions` trả 201 `{"exception_id"}`; `DELETE /v1/exceptions/{id}` trả 204, gửi lại cũng 204 và không thêm dòng kiểm toán; `GET` trả cái đang bật trước, tối đa 2.000 dòng. Tắt đặt `disabled_at`, `disabled_by`; không có đường xoá. Dòng kiểm toán `exception.create` mang `rule_id`, điều kiện và hạn, không mang lý do; `exception.disable` không có chi tiết.
@@ -371,7 +371,7 @@ Quyền mới, theo bảng ở kế hoạch 3A.1. Vai trò tự tạo giữ danh
 | khoá của chính mình | `apikeys.own`, chỉ bằng phiên trình duyệt | khoá API không tạo được khoá |
 | kênh, tin đã gửi | `notify.write` | |
 
-**Một bàn làm việc cho hai cửa.** REST và trang luật đều gọi `api.RuleDesk` (`internal/api/ruledesk.go`). Ở đó có phần quyền phụ thuộc nội dung (chế độ trong tệp mới, chế độ của luật đang sửa, `events.search` khi thử), dòng kiểm toán khi từ chối, trần 64 KiB và byte NUL, hai lời nhắc, và việc đổi lỗi của kho thành mã HTTP, nên hai cửa không lệch nhau được. Gói `web` không import `detect`, nên kiểu trả về là kiểu của `api`.
+**Một bàn làm việc cho hai cửa.** REST và trang đều gọi `api.RuleDesk` (`internal/api/ruledesk.go`) và `api.ExceptionDesk` (`internal/api/exceptiondesk.go`). Ở đó có phần quyền phụ thuộc nội dung (chế độ trong tệp mới, chế độ của luật đang sửa, `events.search` khi thử), dòng kiểm toán khi từ chối, trần 64 KiB và byte NUL, hai lời nhắc, và việc đổi lỗi của kho thành mã HTTP, nên hai cửa không lệch nhau được. Gói `web` không import `detect`, nên kiểu trả về là kiểu của `api`.
 
 `rules.publish` và `exceptions.write` chỉ có tác dụng khi vai trò xem được mọi nguồn (G3A-5). Người chỉ xem vài nguồn vẫn viết nháp và thử, trong phạm vi của họ. Thiếu quyền là 403 kèm dòng kiểm toán. Tên việc trong kiểm toán: `rule.create`, `rule.update`, `rule.mode`, `exception.create`, `exception.disable`, `source.create`, `source.update`, `token.create`, `token.revoke`, `user.create`, `user.update`, `role.create`, `role.update`, `apikey.create`, `apikey.revoke`, `channel.create`, `channel.update`, `channel.test`. Dòng của luật mang số phiên bản cũ và mới.
 
@@ -399,9 +399,31 @@ Theo 3A.6: máy chủ dựng, chạy được khi tắt JavaScript, đổi trạ
 - Ký tự giấu mặt trong tệp hiện thành `⟨U+…⟩` cả trong ô sửa (T-04), kèm lời báo rằng bấm Lưu sẽ ghi mấy chữ đó thay cho ký tự; muốn giữ ký tự gốc thì sửa qua API.
 - Trang bảng số tự cập nhật bằng `search.js`; tắt JavaScript thì `meta refresh` 2 giây.
 
+**Trang ngoại lệ (ticket 40).**
+
+| Đường | Quyền của đường | Ghi chú |
+|---|---|---|
+| `GET /exceptions` | `rules.read`, **mọi nguồn** | đang bật còn dưới 14 ngày đứng đầu, rồi đang bật, rồi đã hết |
+| `GET /new-exception?alert=…` | `exceptions.write`, mọi nguồn | cảnh báo đọc trong phạm vi người xem |
+| `POST /exceptions` | `exceptions.write`, mọi nguồn | nút "xem" không ghi gì; nút "tạo" lưu |
+| `POST /exceptions/{id}/disable` | `exceptions.write`, mọi nguồn | tắt sớm |
+
+```text
+cảnh báo do-mat-khau, thực thể src_endpoint.ip=45.9.1.2
+  → query.RowCondition viết "src_endpoint.ip=45.9.1.2", biên dịch lại, so từng lá với đầu vào
+  → detect.Blocked chạy điều kiện trên cảnh báo 7 ngày của luật: "luật có 3 cảnh báo; điều kiện này khớp 1 cái"
+  → gõ lý do, bấm Tạo → 303 /exceptions?created=1
+```
+
+- **Điều kiện điền sẵn không bao giờ bỏ bớt một trường:** bỏ là chặn rộng hơn điều người bấm thấy. Luật đã đổi cách gom, giá trị có byte hỏng (cảnh báo giữ `U+FFFD` thay cho byte gốc), cảnh báo không có thực thể, hay không viết được đúng thì ô để trống và trang nói vì sao.
+- **Chỗ chặn rộng hơn đúng thực thể thì nói trước:** giá trị bị cắt trên cảnh báo thành `STARTSWITH`; phép `=` không phân biệt hoa thường A–Z; chữ trông như số so theo số; giá trị rỗng chặn mọi lần khớp không rõ trường đó.
+- Điều kiện có ký tự giấu mặt thì chỉ đọc, hiện `⟨U+…⟩`; form mang cờ `built` và máy chủ dựng lại từ cảnh báo, nên byte lưu là byte gốc.
+- **Xem trước rồi mới tạo:** bảng mang băm của điều kiện (`previewed`). Sửa điều kiện rồi bấm Tạo ngay thì chưa lưu: trang tính lại bảng và đòi bấm lần nữa. Đây là lời nhắc cho người bấm, không phải kiểm quyền; REST không có bước này.
+- Xem trước chạy trên **cảnh báo** 7 ngày qua (tối đa 1.000, chạm trần thì nói "ít nhất"), không trên sự kiện. Điều kiện nhắc trường cảnh báo không giữ (luật khớp từng sự kiện) thì trang nói không xem trước được.
+- Hạn gõ bằng số ngày, 1–365, điền sẵn 30.
+
 **Các trang còn lại.**
 
-- **`/exceptions`:** từ cảnh báo, điều kiện dựng ở máy chủ bằng cùng cách của nút Xem sự kiện (biên dịch lại phải ra đúng nghĩa), người bấm chỉ gõ lý do và hạn. Trước khi lưu, trang chạy điều kiện trên **cảnh báo** 7 ngày qua để cho biết nó sẽ chặn cái nào. Còn dưới 14 ngày hạn thì đứng đầu.
 - **`/sources`:** tạo bằng đúng hàm của `siemctl`; token hiện một lần, `Cache-Control: no-store`, không vào log hay kiểm toán; mẫu cấu hình Vector, `curl`, syslog TLS. Lần gửi cuối đọc `source_seen`; tỉ lệ `parse_error` 24 giờ đọc kho bằng `siem_search` trong phạm vi của người xem. "Gửi không có mã lô": `ingest` đếm theo nguồn trong bộ nhớ, `app` cộng vào `siem.source_stats` mỗi 60 giây (`ingest` không import `pgx`); chết thì mất tối đa 60 giây số đếm hiển thị.
 - **`/health`:** chỉ đọc PostgreSQL: `health_issues`, `job_state.detail` (hàng đợi, đĩa, đối soát), `source_gaps`, `rule_state`, `rule_gaps`. Mục chưa có số ghi "chưa có dữ liệu". Kiểu một máy ghi "bản cài này không chịu được mất máy". Người bị giới hạn nguồn chỉ thấy dòng theo nguồn của mình.
 - **`/admin`, `/me`:** không cấp quyền hay phạm vi mình không có; chỉ `admin` gán `admin`; quản trị viên cuối không khoá, không hạ (409). **Mật khẩu đầu tiên:** máy chủ sinh 20 ký tự, hiện một lần, `must_change_password`, hết hạn sau 72 giờ; người còn cờ đó chỉ mở được trang đổi mật khẩu và đăng xuất. Đổi xong thì người tạo không còn biết mật khẩu. Người thường tạo khoá API cho mình ở `/me`, quyền không vượt quyền của mình. Trang kiểm toán cần `audit.read`, lọc theo người, việc, giờ; chuỗi gãy thì có dải đỏ.
@@ -599,6 +621,7 @@ Bản cài một máy nâng cả bốn tiến trình cùng lúc. Ai đặt `jobs
 Tên test theo ticket 28 tới 44 và ADR; thêm:
 
 - `TestRules_SeedThenEdit_INV05`: gieo, sửa, gieo lại không đè.
+- `TestE2E_ExceptionFromAlert`: đợt vắt ranh giới ra một cảnh báo; tạo ngoại lệ bằng Chrome từ cảnh báo đó; phát lại thì chỉ có tín hiệu bị chặn (3A.5).
 - `TestRules_OldVersionColumnUntouched`: nâng từ dòng trạng thái của bản cũ thì mốc giữ nguyên; sửa luật trên bản mới không đổi `rule_state.rule_version`. `alert_id` không mang số bản (`TestAlert_CountOnlyGrows_INV05`), nên tính lại cửa sổ cũ ra đúng mã cũ.
 - `TestRuleMode_ResumeAfterDowntime_INV06`: tạm dừng và bật lại khi `jobs` không chạy; vẫn có khoảng hở `paused`, không chạy bù.
 - `TestDecide_Table`: hàm quyết định với mọi trạng thái của ADR-0047, dùng chung cho chạy thật và thử.
@@ -642,3 +665,4 @@ Người viết tự chọn các chỗ sau; không chỗ nào yếu hơn điều
 4. Thu hồi một chiều chặn bằng trigger; T-54 đổi vì người thường tự tạo khoá trên web.
 5. Sau khi nâng bản cài hằng ngày phải gửi `do-mat-khau` bản 2 một lần (ticket 45).
 6. Danh sách ngoại lệ chỉ người xem được mọi nguồn mới thấy.
+7. Giá trị đã bị cắt trên cảnh báo thì điều kiện điền sẵn so phần đầu, rộng hơn đúng thực thể đó; trang nói trước khi lưu. Chọn khác là không điền sẵn.

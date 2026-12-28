@@ -97,3 +97,6 @@ mark { background: #c60; color: #fff; }
 .diff .add { background: color-mix(in srgb, #2a2 18%, Canvas); }
 .diff .del { background: color-mix(in srgb, #d33 18%, Canvas); }
 .versions { overflow-wrap: anywhere; }
+/* Trang ngoại lệ: dòng sắp hết hạn có vạch ở mép, điều kiện hết hợp nói bằng chữ. */
+.rules tr.soon td:first-child { border-left: 4px solid #c60; }
+.bad { font-weight: 700; }

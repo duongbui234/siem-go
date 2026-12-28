@@ -144,21 +144,21 @@ type Handler struct {
 	searches Searches
 	rules    Rules
 	desk     *RuleDesk // việc trên rules, chung với trang luật
-	// exceptions nil thì không có đường /v1/exceptions.
-	exceptions Exceptions
-	triage     Triage
-	denials    Denials
-	session    func(*http.Request) (auth.Principal, error) // không nil
-	passive    func(*http.Request) (auth.Principal, error) // như session nhưng không kéo dài phiên; không nil
-	web        Web                                         // nil: chỉ có REST
-	origins    *http.CrossOriginProtection
-	log        *slog.Logger
-	seconds    prometheus.ObserverVec
-	cursors    cursorCodec
-	ready      func() bool // nil: luôn sẵn
-	storeUp    func(bool)  // không nil
-	routes     []Route
-	mux        *http.ServeMux
+	// exceptionDesk làm việc trên ngoại lệ, chung với trang; nil thì không có đường /v1/exceptions.
+	exceptionDesk *ExceptionDesk
+	triage        Triage
+	denials       Denials
+	session       func(*http.Request) (auth.Principal, error) // không nil
+	passive       func(*http.Request) (auth.Principal, error) // như session nhưng không kéo dài phiên; không nil
+	web           Web                                         // nil: chỉ có REST
+	origins       *http.CrossOriginProtection
+	log           *slog.Logger
+	seconds       prometheus.ObserverVec
+	cursors       cursorCodec
+	ready         func() bool // nil: luôn sẵn
+	storeUp       func(bool)  // không nil
+	routes        []Route
+	mux           *http.ServeMux
 
 	streams     chan struct{}    // mỗi luồng tiến độ đang mở giữ một chỗ
 	streamGauge prometheus.Gauge // không nil
@@ -200,25 +200,27 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		return nil, errors.New("api: Denials is required")
 	}
 	h := &Handler{
-		key:        cfg.Key,
-		alerts:     cfg.Alerts,
-		searches:   cfg.Searches,
-		rules:      cfg.Rules,
-		desk:       NewRuleDesk(cfg.Rules, cfg.Searches, cfg.Denials),
-		exceptions: cfg.Exceptions,
-		triage:     cfg.Triage,
-		denials:    cfg.Denials,
-		session:    cfg.Session,
-		web:        cfg.Web,
-		origins:    http.NewCrossOriginProtection(),
-		log:        cfg.Log,
-		seconds:    cfg.Seconds,
-		cursors:    cursorCodec{key: cfg.CursorKey},
-		ready:      cfg.Ready,
-		storeUp:    cfg.StoreUp,
+		key:      cfg.Key,
+		alerts:   cfg.Alerts,
+		searches: cfg.Searches,
+		rules:    cfg.Rules,
+		desk:     NewRuleDesk(cfg.Rules, cfg.Searches, cfg.Denials),
+		triage:   cfg.Triage,
+		denials:  cfg.Denials,
+		session:  cfg.Session,
+		web:      cfg.Web,
+		origins:  http.NewCrossOriginProtection(),
+		log:      cfg.Log,
+		seconds:  cfg.Seconds,
+		cursors:  cursorCodec{key: cfg.CursorKey},
+		ready:    cfg.Ready,
+		storeUp:  cfg.StoreUp,
 	}
 	if h.storeUp == nil {
 		h.storeUp = func(bool) {}
+	}
+	if cfg.Exceptions != nil {
+		h.exceptionDesk = NewExceptionDesk(cfg.Exceptions, cfg.Rules, nil, cfg.Denials)
 	}
 	h.streams = make(chan struct{}, maxStreams)
 	if h.streamGauge = cfg.Streams; h.streamGauge == nil {
@@ -287,7 +289,7 @@ func (h *Handler) table() []Route {
 	if h.rules != nil {
 		routes = append(routes, h.ruleRoutes()...)
 	}
-	if h.exceptions != nil {
+	if h.exceptionDesk != nil {
 		routes = append(routes, h.exceptionRoutes()...)
 	}
 	if h.web != nil {

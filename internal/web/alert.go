@@ -74,6 +74,7 @@ type detailData struct {
 	FormVerdict              alert.Verdict
 	FormNote                 string   // chữ đã gõ, khi form bị từ chối
 	CanSearch                bool     // hiện nút "Xem sự kiện"
+	CanExcept                bool     // hiện liên kết tạo ngoại lệ
 	EventNotes               []string // vì sao câu của nút đó ra nhiều hơn cảnh báo, hay vì sao không có nút
 }
 
@@ -146,6 +147,7 @@ func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) d
 		Query: a.RuleQuery,
 		From:  from.In(zone).Format(copyLayout), To: to.In(zone).Format(copyLayout),
 		CanAck: triage && a.Status == alert.StatusNew, CanClose: triage, Verdicts: verdictNames, SeenSources: a.SourceIDs,
+		CanExcept: who.Allows(auth.ExceptionsWrite),
 	}
 	if who.Allows(auth.EventsSearch) {
 		if _, notes, err := eventsQuery(a, zone); err != nil {

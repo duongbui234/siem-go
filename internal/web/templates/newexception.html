@@ -1,0 +1,57 @@
+{{define "content" -}}
+{{- with .Notice}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+<p><a href="/alerts/{{.AlertID}}">← Cảnh báo</a></p>
+<p class="summary">Luật <a href="/rules/{{.RuleID}}">{{.RuleName}}</a>{{range .Entity}} · {{.}}{{end}}</p>
+{{- with .Problem}}
+<p class="notice">{{.}}</p>
+{{- end}}
+{{- range .Notes}}
+<p class="notice">{{.}}</p>
+{{- end}}
+<form class="editor" method="post" action="/exceptions">
+<input type="hidden" name="alert" value="{{.AlertID}}">
+<input type="hidden" name="previewed" value="{{.Previewed}}">
+{{- if .Built}}
+<input type="hidden" name="built" value="1">
+<p>Điều kiện (có ký tự giấu mặt, hiện thành ⟨U+…⟩, nên không sửa được ở đây):</p>
+<pre class="copy">{{.Condition}}</pre>
+{{- else}}
+<label for="condition">Điều kiện (một bộ lọc của ngôn ngữ truy vấn)</label>
+<textarea id="condition" name="condition" rows="3" spellcheck="false" required>
+{{.Condition}}</textarea>
+{{- end}}
+<label for="reason">Lý do (3 tới 500 ký tự)</label>
+<input id="reason" type="text" name="reason" value="{{.Reason}}" maxlength="500">
+<p class="actions"><label>Hết hạn sau <input type="number" name="days" value="{{.Days}}" min="1" max="{{.MaxDays}}"> ngày</label></p>
+<p class="actions">
+<button type="submit" name="do" value="preview">Xem nó chặn gì</button>
+<button type="submit" name="do" value="create">Tạo ngoại lệ</button>
+</p>
+</form>
+{{- with .Preview}}
+<h2>Ngoại lệ này sẽ chặn gì</h2>
+{{- with .Unseen}}
+<p class="notice">{{.}}</p>
+{{- end}}
+{{- with .Summary}}
+<p>{{.}} Cảnh báo đã có không đổi.</p>
+{{- end}}
+{{- with .Rows}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Tạo lúc</th><th>Ai / cái gì</th><th>Số sự kiện</th></tr></thead>
+<tbody>
+{{- range .}}
+<tr><td><a href="{{.Href}}">{{.Created}}</a></td><td>{{range .Entity}}<div>{{.}}</div>{{end}}</td><td>{{.Count}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- end}}
+{{- if .More}}
+<p>… và {{.More}} cảnh báo nữa.</p>
+{{- end}}
+{{- end}}
+{{- end}}

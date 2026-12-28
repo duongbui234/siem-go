@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
@@ -11,9 +10,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
-	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/detect"
-	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
 // Ngoại lệ qua REST (LLD 09 mục 3.5 và 3.9). Kiểm điều kiện và ghi bảng là của gói detect; ở đây chỉ có quyền, kiểm
@@ -95,50 +92,19 @@ func (h *Handler) exceptionRoutes() []Route {
 	}
 }
 
-// exceptionJSON là một ngoại lệ trong phản hồi. rule_id vắng là áp cho mọi luật.
-type exceptionJSON struct {
-	ExceptionID uuid.UUID  `json:"exception_id"`
-	RuleID      string     `json:"rule_id,omitempty"`
-	Condition   string     `json:"condition"`
-	Reason      string     `json:"reason"`
-	CreatedBy   string     `json:"created_by"`
-	CreatedAt   time.Time  `json:"created_at"`
-	ExpiresAt   time.Time  `json:"expires_at"`
-	Active      bool       `json:"active"`
-	DisabledAt  *time.Time `json:"disabled_at,omitempty"`
-	DisabledBy  string     `json:"disabled_by,omitempty"`
-	Hits        int64      `json:"hits"`
-	LastHitAt   *time.Time `json:"last_hit_at,omitempty"`
-}
-
 // listExceptions là GET /v1/exceptions: cái đang bật trước, mới nhất trước.
 func (h *Handler) listExceptions(r *http.Request, by Caller) ([]byte, *apiError) {
 	if apiErr := h.checkReady(); apiErr != nil {
 		return nil, apiErr
 	}
-	if !by.Scope.All() {
-		return nil, h.forbid(r.Context(), by, actionAccessDenied, "",
-			"Exceptions can quote values from logs: reading them needs access to every source")
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
-	defer cancel()
-	exceptions, err := h.exceptions.List(ctx)
+	exceptions, err := h.exceptionDesk.List(r.Context(), by)
 	if err != nil {
-		return nil, h.storeError(r.Context(), err)
+		return nil, h.deskError(r.Context(), err)
 	}
 	h.storeUp(true)
-	out := struct {
-		Exceptions []exceptionJSON `json:"exceptions"`
-	}{Exceptions: make([]exceptionJSON, len(exceptions))}
-	now := time.Now()
-	for i, e := range exceptions {
-		out.Exceptions[i] = exceptionJSON{
-			ExceptionID: e.ID, RuleID: e.RuleID, Condition: e.Condition, Reason: e.Reason, CreatedBy: e.Author,
-			CreatedAt: e.CreatedAt.UTC(), ExpiresAt: e.ExpiresAt.UTC(), Active: e.Active(now),
-			DisabledAt: e.DisabledAt, DisabledBy: e.DisabledBy, Hits: e.Hits, LastHitAt: e.LastHitAt,
-		}
-	}
-	return encode(out)
+	return encode(struct {
+		Exceptions []ExceptionInfo `json:"exceptions"`
+	}{Exceptions: exceptions})
 }
 
 // postException là POST /v1/exceptions.
@@ -165,13 +131,11 @@ func (h *Handler) createException(r *http.Request, by Caller) ([]byte, *apiError
 	if body.ExpiresAt == nil || body.RuleID != "" && !detect.ValidID(body.RuleID) {
 		return nil, badParameter(want)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
-	defer cancel()
-	id, err := h.exceptions.Create(ctx, by, detect.NewException{
+	id, err := h.exceptionDesk.Create(r.Context(), by, ExceptionInput{
 		RuleID: body.RuleID, Condition: body.Condition, Reason: body.Reason, ExpiresAt: *body.ExpiresAt,
 	})
 	if err != nil {
-		return nil, h.exceptionError(r.Context(), err)
+		return nil, h.deskError(r.Context(), err)
 	}
 	h.storeUp(true)
 	return encode(struct {
@@ -194,34 +158,9 @@ func (h *Handler) disableException(r *http.Request, by Caller) *apiError {
 	if err != nil || len(r.PathValue("id")) != 36 {
 		return noException()
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
-	defer cancel()
-	if err := h.exceptions.Disable(ctx, by, id); err != nil {
-		return h.exceptionError(r.Context(), err)
+	if err := h.exceptionDesk.Disable(r.Context(), by, id); err != nil {
+		return h.deskError(r.Context(), err)
 	}
 	h.storeUp(true)
 	return nil
-}
-
-// noException là 404 của một ngoại lệ không có.
-func noException() *apiError {
-	return &apiError{status: http.StatusNotFound, kind: contract.ProblemNotFound, title: "No such exception"}
-}
-
-// exceptionError đổi lỗi của kho ngoại lệ thành phản hồi.
-func (h *Handler) exceptionError(requestCtx context.Context, err error) *apiError {
-	var field *detect.ExceptionError
-	switch {
-	case errors.As(err, &field):
-		return badParameter(field.Error())
-	case errors.Is(err, detect.ErrNoRule):
-		return badParameter("rule_id: no such rule")
-	case errors.Is(err, detect.ErrNoException):
-		return noException()
-	case errors.Is(err, detect.ErrTooManyExceptions):
-		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The exception was not created", detail: err.Error()}
-	case errors.Is(err, pgdb.ErrCommitUnknown):
-		return unavailable(err)
-	}
-	return h.storeError(requestCtx, err)
 }

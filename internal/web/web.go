@@ -101,6 +101,17 @@ type Rules interface {
 	Test(ctx context.Context, by api.Caller, id string, days int, source string) (search.Search, error)
 }
 
+// Exceptions là việc trên ngoại lệ mà trang cần. *api.ExceptionDesk cài nó, cùng một bàn làm việc với REST. Mọi lỗi trả
+// về là *api.Refused.
+type Exceptions interface {
+	List(ctx context.Context, by api.Caller) ([]api.ExceptionInfo, error)
+	// Draft dựng điều kiện từ một cảnh báo người gọi đã đọc được.
+	Draft(ctx context.Context, by api.Caller, a alert.Alert) (api.ExceptionDraft, error)
+	Preview(ctx context.Context, by api.Caller, ruleID, condition string) (api.ExceptionPreview, error)
+	Create(ctx context.Context, by api.Caller, in api.ExceptionInput) (uuid.UUID, error)
+	Disable(ctx context.Context, by api.Caller, id uuid.UUID) error
+}
+
 // Config là phụ thuộc của Site. Mọi trường bắt buộc.
 type Config struct {
 	Auth Auth
@@ -114,6 +125,8 @@ type Config struct {
 	Searches Searches
 	// Rules là bộ luật của các trang /rules.
 	Rules Rules
+	// Exceptions là ngoại lệ của trang /exceptions và form tạo từ cảnh báo.
+	Exceptions Exceptions
 	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
 	InstallID uuid.UUID
 	// Metrics nhận siem_login_total.
@@ -123,34 +136,36 @@ type Config struct {
 
 // Site là phần trang của cổng api; nó cài api.Web. Dùng đồng thời được.
 type Site struct {
-	auth     Auth
-	alerts   Alerts
-	triage   api.Triage
-	history  History
-	searches Searches
-	rules    Rules
-	log      *slog.Logger
-	cookie   string // tên cookie phiên
-	logins   *prometheus.CounterVec
-	pages    pages
-	assets   map[string]asset // tên tệp dưới /static/
+	auth       Auth
+	alerts     Alerts
+	triage     api.Triage
+	history    History
+	searches   Searches
+	rules      Rules
+	exceptions Exceptions
+	log        *slog.Logger
+	cookie     string // tên cookie phiên
+	logins     *prometheus.CounterVec
+	pages      pages
+	assets     map[string]asset // tên tệp dưới /static/
 }
 
 var (
-	_ api.Web  = (*Site)(nil)
-	_ Auth     = (*auth.Authenticator)(nil)
-	_ Alerts   = (*alert.Store)(nil)
-	_ History  = audit.Reader{}
-	_ Searches = (*search.Service)(nil)
-	_ Rules    = (*api.RuleDesk)(nil)
+	_ api.Web    = (*Site)(nil)
+	_ Auth       = (*auth.Authenticator)(nil)
+	_ Alerts     = (*alert.Store)(nil)
+	_ History    = audit.Reader{}
+	_ Searches   = (*search.Service)(nil)
+	_ Rules      = (*api.RuleDesk)(nil)
+	_ Exceptions = (*api.ExceptionDesk)(nil)
 )
 
 // New đọc các mẫu và tệp tĩnh nhúng trong binary. Lỗi khi thiếu phụ thuộc hay mẫu viết sai, tức lúc khởi động chứ
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
 	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Triage == nil || cfg.History == nil || cfg.Searches == nil ||
-		cfg.Rules == nil || cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, Alerts, Triage, History, Searches, Rules, InstallID, Metrics and Log are required")
+		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
+		return nil, errors.New("web: Auth, Alerts, Triage, History, Searches, Rules, Exceptions, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -168,7 +183,7 @@ func New(cfg Config) (*Site, error) {
 		return nil, fmt.Errorf("register login metric: %w", err)
 	}
 	return &Site{
-		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, searches: cfg.Searches, rules: cfg.Rules, log: cfg.Log,
+		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, log: cfg.Log,
 		cookie: cookieName(cfg.InstallID), logins: logins, pages: p, assets: a,
 	}, nil
 }
@@ -206,6 +221,10 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /rules/{id}/mode", Perm: auth.RulesPublish, Action: api.ActionRuleMode, Handler: s.ruleMode},
 		{Pattern: "POST /rules/{id}/test", Perm: auth.RulesDraft, Action: search.Action, Handler: s.ruleTest},
 		{Pattern: "GET /rules/{id}/test/{search}", Perm: auth.RulesDraft, Handler: s.ruleTestPage},
+		{Pattern: "GET /exceptions", Perm: auth.RulesRead, Handler: s.exceptionList},
+		{Pattern: "GET /new-exception", Perm: auth.ExceptionsWrite, Handler: s.exceptionNew},
+		{Pattern: "POST /exceptions", Perm: auth.ExceptionsWrite, Action: api.ActionExceptionCreate, Handler: s.exceptionCreate},
+		{Pattern: "POST /exceptions/{id}/disable", Perm: auth.ExceptionsWrite, Action: api.ActionExceptionDisable, Handler: s.exceptionDisable},
 		{Pattern: "GET /me", Perm: auth.SignedIn, Handler: s.me},
 		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, Handler: s.changePassword},
 		{Pattern: "POST /me/sessions/close", Perm: auth.SignedIn, Action: auth.ActionCloseSessions, Handler: s.closeSessions},

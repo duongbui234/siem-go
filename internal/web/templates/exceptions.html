@@ -1,0 +1,31 @@
+{{define "content" -}}
+{{- with .Done}}
+<p class="notice" role="status">{{.}}</p>
+{{- end}}
+<p>Lần khớp qua điều kiện của một ngoại lệ vẫn thành tín hiệu, mang cờ "bị chặn", nhưng không thành cảnh báo. Tạo ngoại lệ từ trang của một cảnh báo.</p>
+{{- if not .Rows}}
+<p>Chưa có ngoại lệ nào.</p>
+{{- else}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Luật</th><th>Điều kiện</th><th>Lý do</th><th>Hạn</th><th>Trạng thái</th><th>Đã chặn</th>{{if .CanWrite}}<th></th>{{end}}</tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr{{if .Soon}} class="soon"{{end}}>
+<td>{{if .RuleID}}<a href="/rules/{{.RuleID}}">{{.RuleID}}</a>{{else}}mọi luật{{end}}</td>
+<td><code>{{.Condition}}</code>
+{{- if .Stale}}<div class="bad">Không còn hợp với bản luật đang chạy: nó không chặn gì.</div>{{end}}</td>
+<td>{{.Reason}}<div class="asof">{{.Author}}</div></td>
+<td>{{.Expires}}</td>
+<td>{{.Status}}</td>
+<td>{{.Hits}}{{with .LastHit}}<div class="asof">lần cuối {{.}}</div>{{end}}</td>
+{{- if $.CanWrite}}
+<td>{{if .Active}}<form method="post" action="/exceptions/{{.ID}}/disable"><button type="submit">Tắt</button></form>{{end}}</td>
+{{- end}}
+</tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- end}}
+{{- end}}

@@ -1,7 +1,9 @@
 package query
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -57,6 +59,75 @@ func Narrow(rule string, conds []Condition, from, to time.Time) (string, error) 
 	}
 	return s, nil
 }
+
+// RowCondition dựng điều kiện của một ngoại lệ từ thực thể của một cảnh báo (LLD 09 mục 3.10): mỗi điều kiện trong conds
+// một phép bằng, hay "bắt đầu bằng" khi Prefix, nối bằng khoảng trắng (AND). p là câu của luật mà ngoại lệ thuộc về, nên
+// tên nào được nhắc là do p: với luật có stats là các cột sau "by".
+//
+// Câu in ra được biên dịch lại và đòi đúng từng điều kiện, theo thứ tự, với đúng trường và đúng giá trị. Lỗi khi không
+// viết được như vậy. Không bao giờ bỏ bớt hay nới một điều kiện để viết được: ngoại lệ khi đó chặn nhiều hơn người tạo
+// tưởng, và thứ bị chặn thì không kêu.
+func RowCondition(p *Plan, conds []Condition) (string, error) {
+	if len(conds) == 0 {
+		return "", errors.New("query: there is nothing to write a condition on")
+	}
+	var b strings.Builder
+	for i, c := range conds {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(c.Field)
+		if c.Prefix {
+			b.WriteString(" " + OpStartsWith.String() + " ")
+		} else {
+			b.WriteByte('=')
+		}
+		writeValue(&b, c.Value)
+	}
+	s := b.String()
+	filter, err := CompileRowFilter(p, s)
+	if err != nil {
+		return "", fmt.Errorf("query: the condition does not compile: %w", err)
+	}
+	leaves := []Expr{filter.cond}
+	if all, ok := filter.cond.(*And); ok {
+		leaves = all.Args
+	}
+	// Tên trường cũng là chữ đi vào câu (khoá unmapped của luật), nên một tên như "a OR b" phải ra lỗi chứ không ra một
+	// điều kiện khác.
+	if len(leaves) != len(conds) {
+		return "", errNotExact
+	}
+	for i, leaf := range leaves {
+		var (
+			field  Field
+			value  string
+			prefix bool
+		)
+		switch n := leaf.(type) {
+		case *Compare:
+			if n.Op != OpEq {
+				return "", errNotExact
+			}
+			field, value = n.Field, n.Value.Text
+		case *Substr:
+			if n.Op != OpStartsWith {
+				return "", errNotExact
+			}
+			field, value, prefix = n.Field, n.Text, true
+		default:
+			return "", errNotExact
+		}
+		got := Condition{Field: filter.names[slices.Index(filter.fields, field)], Value: value, Prefix: prefix}
+		if got != conds[i] {
+			return "", errNotExact
+		}
+	}
+	return s, nil
+}
+
+// errNotExact là câu in ra mà đọc lại thành điều kiện khác.
+var errNotExact = errors.New("query: the values cannot be written as an exact condition")
 
 // Equals trả câu "field=value" khi câu đó đúng là một phép bằng của trường field với đúng giá trị value; ok = false
 // khi không viết được (khoá unmapped có dấu cách, giá trị rỗng, câu quá dài). field là tên như viết trong câu, gồm cả

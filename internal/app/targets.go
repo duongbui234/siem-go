@@ -140,7 +140,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 			return web.New(web.Config{
 				Auth: auth.NewAuthenticator(deps.DB, deps.Denials), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), Searches: deps.Searches,
-				Rules: deps.Rules, InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
+				Rules: deps.Rules, Exceptions: deps.Exceptions, InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
 			})
 		},
 	}, d.Logger, d.Metrics)

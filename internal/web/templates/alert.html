@@ -48,6 +48,9 @@
 {{- range .EventNotes}}
 <p class="asof">{{.}}</p>
 {{- end}}
+{{- if .CanExcept}}
+<p><a href="/new-exception?alert={{.ID}}">Tạo ngoại lệ từ cảnh báo này</a></p>
+{{- end}}
 {{- if .CanAck}}
 <form method="post" action="/alerts/{{.ID}}/ack"><button type="submit">Nhận cảnh báo</button></form>
 {{- end}}

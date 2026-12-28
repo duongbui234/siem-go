@@ -206,6 +206,60 @@ func compileExceptions(r Rule, exceptions []Exception) (filters []compiledExcept
 	return filters, stale
 }
 
+// Usable báo ngoại lệ e còn biên dịch được với bản luật r, tức còn chặn được gì đó (LLD 09 mục 3.5). r của ngoại lệ cho
+// mọi luật là luật nào cũng được: điều kiện của nó chỉ nhắc trường sự kiện.
+func Usable(r Rule, e Exception) bool {
+	_, stale := compileExceptions(r, []Exception{e})
+	return len(stale) == 0
+}
+
+// Blocked chạy condition, một ngoại lệ định đặt cho luật r, trên các cảnh báo alerts và trả những cái nó sẽ chặn, giữ
+// thứ tự. Dùng cho bảng xem trước khi tạo (LLD 09 mục 3.10): cùng cách tìm cột với suppress, nên trang không nói một
+// đằng mà jobs làm một nẻo.
+//
+// unseen khác rỗng là điều kiện nhắc trường mà thực thể của luật không có (luật khớp từng sự kiện được nhắc mọi trường),
+// nên cảnh báo không trả lời được và blocked rỗng. Số đếm xét ở đây là số trên cảnh báo, còn lúc chạy là số của từng cửa
+// sổ. Lỗi là *ExceptionError: luật không biên dịch được, hay điều kiện sai.
+func Blocked(r Rule, condition string, alerts []alert.Alert) (blocked []alert.Alert, unseen []string, err error) {
+	if r.Broken != nil {
+		return nil, nil, &ExceptionError{"rule_id", "the rule does not compile, fix it first"}
+	}
+	filter, err := query.CompileRowFilter(r.Plan, condition)
+	if err != nil {
+		return nil, nil, &ExceptionError{"condition", err.Error()}
+	}
+	countName, kept := r.Plan.CountName(), r.EntityNames()
+	for _, name := range filter.Fields() {
+		if name != countName && !slices.Contains(kept, name) {
+			unseen = append(unseen, name)
+		}
+	}
+	if len(unseen) > 0 {
+		return nil, unseen, nil
+	}
+	for _, a := range alerts {
+		if filter.Match(columns(countName, a.Entity, a.EventCount)) {
+			blocked = append(blocked, a)
+		}
+	}
+	return blocked, nil, nil
+}
+
+// columns đọc một lần khớp như một dòng kết quả: các trường thực thể cùng cột đếm mang tên countName (rỗng: luật không
+// đếm). Cột không có thì trả false.
+func columns(countName string, entity []ids.EntityField, count int64) func(name string) (string, bool) {
+	return func(name string) (string, bool) {
+		if countName != "" && name == countName {
+			return strconv.FormatInt(count, 10), true
+		}
+		i := slices.IndexFunc(entity, func(field ids.EntityField) bool { return field.Name == name })
+		if i < 0 {
+			return "", false
+		}
+		return entity[i].Value, true
+	}
+}
+
 // suppress đánh dấu trên firings của luật có stats những lần khớp bị chặn: Firing.Exception là mã của cái đầu tiên khớp
 // trong filters, mà người gọi đã xếp theo lúc tạo. Điều kiện xét trên cột mà câu trả ra: trường sau "by" và cột đếm. Luật
 // khớp từng sự kiện xét trên từng sự kiện, lúc đọc kho.
@@ -216,17 +270,7 @@ func suppress(r Rule, filters []compiledException, firings []alert.Firing) {
 	countName := r.Plan.CountName()
 	for i := range firings {
 		f := &firings[i]
-		count := strconv.FormatInt(f.EventCount, 10)
-		column := func(name string) (string, bool) {
-			if name == countName {
-				return count, true
-			}
-			j := slices.IndexFunc(f.Entity, func(field ids.EntityField) bool { return field.Name == name })
-			if j < 0 {
-				return "", false
-			}
-			return f.Entity[j].Value, true
-		}
+		column := columns(countName, f.Entity, f.EventCount)
 		if j := slices.IndexFunc(filters, func(c compiledException) bool { return c.filter.Match(column) }); j >= 0 {
 			f.Exception = filters[j].id
 		}

@@ -159,3 +159,70 @@ func TestException_Expires(t *testing.T) {
 		}
 	})
 }
+
+// TestException_Blocked: xem trước một ngoại lệ trên các cảnh báo đã có dùng đúng cách tìm cột của hàm chặn thật: cột
+// "by" và cột đếm mang tên luật đặt; thiếu cột thì không chặn, kể cả với NOT. Điều kiện nhắc thứ cảnh báo không giữ
+// (luật khớp từng sự kiện được mọi trường) thì nói là không xem trước được, chứ không trả "không chặn gì".
+func TestException_Blocked(t *testing.T) {
+	t.Parallel()
+	parse := func(source string) detect.Rule {
+		r, err := detect.Parse("rule.yaml", []byte(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	counting := parse("id: do\nversion: 1\nname: Dò\nseverity: high\nmode: alert\nevery: 1m\nwindow: 5m\nstep: 1m\n" +
+		"entity: [src_endpoint.ip]\nquery: |\n  class_uid=3002 | stats count() as lan by src_endpoint.ip | where lan>=10\n")
+	instant := parse("id: moi\nversion: 1\nname: Mỗi lần\nseverity: low\nmode: alert\nevery: 1m\nwindow: 5m\n" +
+		"entity: [src_endpoint.ip]\nquery: class_uid=3002\n")
+	at := func(ip string, count int64) alert.Alert {
+		return alert.Alert{ID: ip, Entity: []ids.EntityField{{Name: "src_endpoint.ip", Value: ip}}, EventCount: count}
+	}
+	// Cảnh báo của một bản luật cũ, gom theo người: bản đang chạy không có cột đó.
+	older := alert.Alert{ID: "cu", Entity: []ids.EntityField{{Name: "user.name", Value: "root"}}, EventCount: 50}
+	alerts := []alert.Alert{at("10.0.0.7", 12), at("45.9.1.2", 300), older}
+
+	for name, tc := range map[string]struct {
+		rule    detect.Rule
+		cond    string
+		blocked []string
+		unseen  []string
+		fails   bool
+	}{
+		"một địa chỉ":                           {rule: counting, cond: "src_endpoint.ip=10.0.0.7", blocked: []string{"10.0.0.7"}},
+		"cột đếm mang tên luật":                 {rule: counting, cond: "lan>100", blocked: []string{"45.9.1.2"}},
+		"NOT không chặn cảnh báo thiếu cột":     {rule: counting, cond: "NOT src_endpoint.ip=10.0.0.7", blocked: []string{"45.9.1.2"}},
+		"luật từng sự kiện, trường là thực thể": {rule: instant, cond: "src_endpoint.ip=10.0.0.0/8", blocked: []string{"10.0.0.7"}},
+		"trường cảnh báo không giữ":             {rule: instant, cond: "src_endpoint.ip=10.0.0.7 user.name=root", unseen: []string{"user.name"}},
+		"điều kiện sai":                         {rule: counting, cond: "count>1", fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			blocked, unseen, err := detect.Blocked(tc.rule, tc.cond, alerts)
+			if (err != nil) != tc.fails {
+				t.Fatalf("lỗi = %v", err)
+			}
+			var got []string
+			for _, a := range blocked {
+				got = append(got, a.ID)
+			}
+			if diff := cmp.Diff(tc.blocked, got); diff != "" {
+				t.Errorf("bị chặn (-muốn +nhận):\n%s", diff)
+			}
+			if diff := cmp.Diff(tc.unseen, unseen); diff != "" {
+				t.Errorf("không xem được (-muốn +nhận):\n%s", diff)
+			}
+		})
+	}
+
+	// Ngoại lệ còn hợp với luật đang chạy hay không.
+	for cond, want := range map[string]bool{"src_endpoint.ip=10.0.0.7": true, "count>1": false, "user.name=root": false} {
+		if got := detect.Usable(counting, detect.Exception{RuleID: "do", Condition: cond}); got != want {
+			t.Errorf("Usable(%q) = %t", cond, got)
+		}
+	}
+	if !detect.Usable(counting, detect.Exception{Condition: "user.name=root"}) {
+		t.Error("ngoại lệ cho mọi luật được nhắc mọi trường cơ bản")
+	}
+}
