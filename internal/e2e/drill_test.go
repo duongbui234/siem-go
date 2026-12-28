@@ -79,6 +79,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"kenh-hong":           (*drill).channelDown,
 			"khan-cap-chua-thu":   (*drill).emergencyUntried,
 			"chung-chi":           (*drill).certificates,
+			"mat-goi-udp":         (*drill).udpLost,
 		},
 		"disk": {"o-dia-sap-het": (*drill).diskLow},
 		"wal":  {"wal-va-phieu": (*drill).walLateAndKit},
@@ -845,6 +846,49 @@ func (d *drill) emergencyUntried() {
 		VALUES (gen_random_uuid(), 'khan-cap', 'admin', '\x00', true, now() - interval '100 days')`)
 	d.run("jobs", nil)
 	d.waitSent(15*time.Minute, "emergency-untried:")
+}
+
+// udpLost: thiết bị gửi syslog UDP nhanh hơn mức hàng đợi của nguồn giữ được. Hàng đợi bị hạ xuống 4 KiB để gói mất thật
+// ở tải vừa phải; phần còn lại của đường (đếm, ghi theo phút, việc nền, sự cố, tin) là thật.
+func (d *drill) udpLost() {
+	d.t.Helper()
+	logs, _ := d.run("ingest", []string{
+		"SIEM_INGEST_SYSLOG_UDP_ADDR=127.0.0.1:0", "SIEM_INGEST_QUEUE_BYTES=4096", "SIEM_INGEST_TOTAL_QUEUE_BYTES=8192",
+	})
+	d.siemctl(d.t, "source", "address", "add", "web-01", "-channel", "udp", "-cidr", "127.0.0.1")
+	d.run("jobs", nil)
+	d.noneYet("udp-loss:")
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(d.t.Context(), "udp", listenAddr(d.t, logs.String(), "syslog udp listening: not encrypted, the sender is "+
+		"identified only by its declared address, which can be spoofed, and datagrams can be lost"))
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	d.t.Cleanup(func() {
+		cancel()
+		<-done
+		_ = conn.Close()
+	})
+	go func() {
+		defer close(done)
+		// 20 gói mỗi 10 ms là 2.000 gói mỗi giây, gấp đôi ngưỡng tải của việc canh mất gói.
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		line := []byte("<86>1 2026-01-01T00:00:00Z bastion sshd 811 - - Failed password for root from 203.0.113.9 port 4022 ssh2")
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				for range 20 {
+					_, _ = conn.Write(line) // cổng đã đóng lúc tắt thì ghi hỏng; bài không cần biết
+				}
+			}
+		}
+	}()
+	d.waitSent(20*time.Minute, "udp-loss:")
 }
 
 // diskLow: ClickHouse của nhóm này có ổ nhỏ hơn 15 GB, nên lượt đo đầu tiên đã thấy.

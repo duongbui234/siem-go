@@ -144,8 +144,8 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | Gói          | Việc                                                                                                              | Trạng thái |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ | ------------ |
 | `ids`       | Định danh tất định: `event_id`, khoá cảnh báo, token khối ghi                                           | có          |
-| `ingest`    | Cửa nhận HTTP và syslog (TLS, và TCP thường theo địa chỉ đã khai), hạn mức, ghi Kafka; đếm lô theo nguồn và địa chỉ lạ trong bộ nhớ                                   | có          |
-| `source`    | Nguồn, token, chứng chỉ, địa chỉ syslog đã khai và địa chỉ lạ trong PostgreSQL; đọc cả bảng cho bản chụp; số lô theo ngày; tên việc và chi tiết kiểm toán của nguồn | có          |
+| `ingest`    | Cửa nhận HTTP và syslog (TLS, và TCP, UDP không mã hoá theo địa chỉ đã khai), hạn mức, ghi Kafka; đếm lô theo nguồn, địa chỉ lạ và gói UDP theo phút trong bộ nhớ     | có          |
+| `source`    | Nguồn, token, chứng chỉ, địa chỉ syslog đã khai và địa chỉ lạ trong PostgreSQL; đọc cả bảng cho bản chụp; số lô theo ngày; số gói UDP theo phút; tên việc và chi tiết kiểm toán của nguồn | có          |
 | `snapshot`  | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | có          |
 | `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O; dựng cả tín hiệu (Detection Finding)         | có          |
 | `retention` | Quy tắc hạn giữ log: sự kiện hết hạn lúc nào, kho có giữ đúng số ngày đã khai không. Không I/O | có          |
@@ -160,7 +160,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
 | `notify`    | Kênh gửi (email, Telegram, Slack, Teams, webhook), hộp thư chờ (outbox), dọn tin cũ và nhịp chuông canh. `monitor` và `detect` báo tin qua hàm mà `app` nối vào | có          |
 | `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập; vòng việc nền và bảng `job_state` | có    |
-| `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im, hạn chứng chỉ              | có          |
+| `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im, hạn chứng chỉ, syslog UDP mất gói              | có          |
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
 | `lookup` | Bảng tra: khoá chính xác hoặc dải CIDR, tải danh sách từ ngoài, dò lùi | mới (03) |
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`; bộ đọc tệp MMDB. Không gọi mạng | mới (03) |
@@ -176,7 +176,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `report` | Báo cáo PDF và CSV theo lịch | mới (06) |
 | `parsergen` | Sinh nháp parser YAML từ dòng chưa hiểu, không cần AI | mới (06) |
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
-| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô và địa chỉ lạ của `ingest` và hạn chứng chỉ mà `ingest`, `api` đang dùng | có          |
+| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô, địa chỉ lạ và số gói UDP của `ingest` và hạn chứng chỉ mà `ingest`, `api` đang dùng | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
 | `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, TLS (đọc lại chứng chỉ khi đang chạy) và trần số kết nối của các cổng, trợ giúp test | có          |
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |

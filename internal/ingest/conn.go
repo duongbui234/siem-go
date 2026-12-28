@@ -221,6 +221,9 @@ type metrics struct {
 	batches *batchCounter
 	// undeclared nhớ địa chỉ lạ của syslog không mã hoá; cũng không phải metric, app lấy ra theo nhịp.
 	undeclared *senderMemory
+	// udpPackets đếm gói của cửa syslog UDP theo kết cục; udp gom ba số của chúng theo phút cho app ghi vào PostgreSQL.
+	udpPackets *prometheus.CounterVec
+	udp        *udpCounter
 }
 
 // newMetrics tạo các số đo, chưa đăng ký.
@@ -228,6 +231,12 @@ func newMetrics() metrics {
 	return metrics{
 		batches:    &batchCounter{},
 		undeclared: &senderMemory{},
+		udp:        &udpCounter{},
+		udpPackets: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "siem_ingest_udp_packets_total",
+			Help: "Syslog UDP datagrams by result. taken, queue_full, undeclared and empty are what was read from the socket; " +
+				"kernel is what the kernel dropped before the program read it; failed is taken and then refused by Kafka for good.",
+		}, []string{"result"}),
 		plainConnections: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "siem_syslog_tcp_connections",
 			Help: "Open plain syslog TCP connections; undeclared addresses are closed at once.",
@@ -274,7 +283,7 @@ func newMetrics() metrics {
 
 // register đăng ký mọi số đo vào reg; trùng tên là lỗi.
 func (m metrics) register(reg prometheus.Registerer) error {
-	for _, c := range []prometheus.Collector{m.connections, m.plainConnections, m.rejected, m.authRejected, m.truncated, m.framingErrors, m.requests, m.seconds, m.withoutKey, m.clientGone} {
+	for _, c := range []prometheus.Collector{m.connections, m.plainConnections, m.rejected, m.authRejected, m.truncated, m.framingErrors, m.requests, m.seconds, m.withoutKey, m.clientGone, m.udpPackets} {
 		if err := reg.Register(c); err != nil {
 			return fmt.Errorf("register ingest metric: %w", err)
 		}

@@ -20,6 +20,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | `queue-filling:` | Nhẹ từ 50% hay đầy trong 6 giờ; gấp từ 80% hay đã phải ngừng | Kafka sắp hết chỗ cho phần chưa đọc; ở 90% siem-go ngừng nhận | Như `store-late`. Kho sống lại thì tự vơi | Không chạy `normalizer`; khi siem-go đã chạy, hạ `retention.bytes` của `ingest.raw` (hạ trước thì siem-go không chịu khởi động), rồi gửi log |
 | `queue-unmeasured` | Gấp | Năm phút không đo được hàng đợi | Kafka có trả lời không; tài khoản có quyền Describe không | Mới chỉ bài diễn tập làm được: cắt đường riêng từ `jobs` tới Kafka. Dừng cả ba broker thì tin là `ingest-failing` |
 | `source-silent:` | Nhẹ | Một nguồn ngừng gửi quá ngưỡng của nó | Máy đó có sống không; bộ chuyển log có chạy không. Nguồn vốn thưa log thì `siemctl source health` gợi ý ngưỡng. Cửa nhận vừa hỏng thì siem-go đợi nó thông lại 5 phút rồi mới đổ cho nguồn | Dừng `loggen`, chờ chín phút |
+| `udp-loss:` | Gấp | Một bản ingest mất từ 0,1% số gói syslog UDP đã tới socket trong 5 phút, ở tải từ 1.000 gói mỗi giây. Gói mất không gửi lại được | Câu báo tách hai số. "Nhân bỏ": bộ đệm nhận đầy, xem cảnh báo `udp receive buffer` lúc khởi động và nới `net.core.rmem_max`, hay máy quá bận. "Không vào được hàng đợi": Kafka chậm hay đầy, xem như `queue-filling:`. Gói mất trên mạng trước khi tới máy không đếm được. Cần không mất thì chuyển thiết bị sang syslog TCP hay TLS | Mở `ingest.syslog_udp_addr`, khai địa chỉ máy gửi, hạ `ingest.queue_bytes` còn 4096, rồi gửi khoảng 2.000 gói mỗi giây trong bảy phút (kịch bản `mat-goi-udp`) |
 
 ## Kho có đủ không
 
@@ -96,6 +97,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 
 `cert-expiry:` và `cert-file:` thêm ngày 29/12/2026 (ticket 50) và **chưa có thư thật**: mới chạy với máy nhận giả (`TestDrill_EveryAlarmSendsAMessage_INV06/chung-chi`), `cert-expiry:` đi sau 35 giây, `cert-file:` sau 5 phút 30 giây. Chứng chỉ trong bài là loại còn hạn 48 giờ, và tệp hỏng được ghi thẳng vào chỗ của chứng chỉ.
 
+`udp-loss:` thêm ngày 29/12/2026 (ticket 58) và **chưa có thư thật**: chỉ kịch bản `mat-goi-udp` chạy với máy nhận giả trong bài.
+
 Điều các lượt đó **chưa** chứng minh:
 
 | Khoá | Vì sao yếu hơn một lần hỏng thật |
@@ -103,6 +106,7 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 | `ingest-failing`, `store-late`, `queue-unmeasured`, `rule-late:`, `job-late:` | Chỉ đường nối của một tiến trình bị cắt, bằng bộ quay số của bài; không dịch vụ nào bị dừng. Dừng thật ClickHouse và Kafka đã thử riêng cho tin `store-late` và `ingest-failing` (đoạn cuối mục này) |
 | `search-late` | `event-sink` ghi sang một database khác, không phải một kho chậm thật |
 | `queue-filling:` | Trần của `ingest.raw` bị hạ còn 4 MB và `normalizer` không chạy |
+| `udp-loss:` | Hàng đợi của nguồn bị hạ còn 4 KiB để gói mất ở tải vừa phải; không có gói nào do nhân bỏ; máy nhận giả, chưa gửi thư thật |
 | `reconcile-stuck` | Kho bị che bằng một row policy |
 | `reconcile-late` | Mốc cũ được ghi thẳng cho một partition không có thật |
 | `retention-class-` | Số ngày giữ và giờ đổi hạn (lùi hai tiếng) được ghi thẳng vào PostgreSQL |

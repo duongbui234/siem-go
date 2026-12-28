@@ -84,12 +84,12 @@ func TestLoad(t *testing.T) {
 				"SIEM_INGEST_HTTP_ADDR=localhost:9444", "SIEM_INGEST_SYSLOG_TLS_ADDR=:6514", "SIEM_INGEST_TLS_CERT=/c/ingest.crt", "SIEM_INGEST_TLS_KEY=/c/ingest.key",
 				"SIEM_INGEST_CLIENT_CA=/c/ca.crt",
 				"SIEM_INGEST_QUEUE_BYTES=65536", "SIEM_INGEST_TOTAL_QUEUE_BYTES=131072", "SIEM_INGEST_GATEWAY_ID=gw-1",
-				"SIEM_INGEST_SYSLOG_TCP_ADDR=:5514",
+				"SIEM_INGEST_SYSLOG_TCP_ADDR=:5514", "SIEM_INGEST_SYSLOG_UDP_ADDR=:5515",
 			},
 			want: func(c *config.Config) {
 				c.Ingest = config.Ingest{
 					HTTPAddr: "localhost:9444", SyslogTLSAddr: ":6514", TLSCert: "/c/ingest.crt", TLSKey: "/c/ingest.key", ClientCA: "/c/ca.crt",
-					QueueBytes: 65536, TotalQueueBytes: 131072, GatewayID: "gw-1", SyslogTCPAddr: ":5514",
+					QueueBytes: 65536, TotalQueueBytes: 131072, GatewayID: "gw-1", SyslogTCPAddr: ":5514", SyslogUDPAddr: ":5515",
 				}
 			},
 		},
@@ -258,6 +258,7 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		},
 		{name: "trần chung âm", env: []string{"SIEM_INGEST_TOTAL_QUEUE_BYTES=-1"}, wantKeys: []string{"ingest.total_queue_bytes"}},
 		{name: "cửa syslog TCP thường sai dạng", env: []string{"SIEM_INGEST_SYSLOG_TCP_ADDR=5514"}, wantKeys: []string{"ingest.syslog_tcp_addr"}},
+		{name: "cửa syslog UDP sai dạng", env: []string{"SIEM_INGEST_SYSLOG_UDP_ADDR=5514"}, wantKeys: []string{"ingest.syslog_udp_addr"}},
 		{name: "HTTP nghe mọi địa chỉ khi chưa có TLS", env: []string{"SIEM_INGEST_HTTP_ADDR=0.0.0.0:8444"}, wantKeys: []string{"ingest.http_addr"}},
 		{name: "HTTP để trống địa chỉ", env: []string{"SIEM_INGEST_HTTP_ADDR=:8444"}, wantKeys: []string{"ingest.http_addr"}},
 		{name: "HTTP nghe địa chỉ mạng nội bộ", env: []string{"SIEM_INGEST_HTTP_ADDR=10.0.0.5:8444"}, wantKeys: []string{"ingest.http_addr"}},

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// statsEvery là nhịp ghi số lô và địa chỉ lạ của ingest vào PostgreSQL; tiến trình chết thì mất nhiều nhất chừng ấy số đếm.
+	// statsEvery là nhịp ghi số lô, địa chỉ lạ và số gói UDP của ingest vào PostgreSQL; tiến trình chết thì mất nhiều nhất chừng ấy số đếm.
 	statsEvery = time.Minute
 	// statsDrain là hạn ghi nốt lúc tắt. Ngắn: số để hiển thị không đáng giữ tiến trình lại.
 	statsDrain = 2 * time.Second
@@ -32,8 +32,16 @@ type senderSource interface {
 	ReturnUndeclared([]ingest.UndeclaredSender)
 }
 
+// udpSource là phần của ingest mà vòng ghi số gói UDP dùng.
+type udpSource interface {
+	GatewayID() string
+	TakeUDPCounts() []ingest.UDPMinute
+	ReturnUDPCounts([]ingest.UDPMinute)
+}
+
 // countedIngest là target ingest kèm phần ghi PostgreSQL thay cho nó (ingest không nói chuyện với PostgreSQL, F-20): số
-// lô theo nguồn, địa chỉ lạ, và chứng chỉ đang đưa. PostgreSQL chết thì cổng nhận vẫn chạy, số đếm nằm chờ trong bộ nhớ.
+// lô theo nguồn, địa chỉ lạ, số gói UDP và chứng chỉ đang đưa. PostgreSQL chết thì cổng nhận vẫn chạy, số đếm nằm chờ
+// trong bộ nhớ.
 type countedIngest struct {
 	*ingest.Gateway
 	db       *pgxpool.Pool // pool siem_app riêng, một kết nối
@@ -41,8 +49,8 @@ type countedIngest struct {
 	log      *slog.Logger
 }
 
-// Run cài Service: chạy cổng nhận, ghi số lô, địa chỉ lạ và tình trạng chứng chỉ theo nhịp, và ghi nốt số lô và địa chỉ
-// lạ khi cổng đã tắt hẳn.
+// Run cài Service: chạy cổng nhận, ghi số lô, địa chỉ lạ, số gói UDP và tình trạng chứng chỉ theo nhịp, và ghi nốt
+// các số đếm khi cổng đã tắt hẳn.
 func (c countedIngest) Run(ctx context.Context, p *health.Probe) error {
 	// Vòng ghi có vòng đời riêng: nó chỉ dừng sau khi cổng đã trả về, để lô cuối cùng cũng được đếm.
 	loop, stop := context.WithCancel(context.WithoutCancel(ctx))
@@ -74,11 +82,12 @@ func (c countedIngest) Run(ctx context.Context, p *health.Probe) error {
 	return err
 }
 
-// flush ghi mọi thứ cổng nhận đang đếm trong bộ nhớ. Hai việc ghi độc lập: cái này hỏng không giữ cái kia lại.
+// flush ghi mọi thứ cổng nhận đang đếm trong bộ nhớ. Các việc ghi độc lập: cái này hỏng không giữ cái kia lại.
 func (c countedIngest) flush(ctx context.Context) {
 	store := source.NewStore(c.db, nil)
 	flushBatches(ctx, c.Gateway, store, c.log)
 	flushUndeclared(ctx, c.Gateway, store, c.log)
+	flushUDP(ctx, c.Gateway, store, c.log)
 }
 
 // Close cài Service: đóng cổng nhận rồi đóng pool.
@@ -122,5 +131,19 @@ func flushUndeclared(ctx context.Context, from senderSource, store *source.Store
 	if err := store.AddUndeclared(ctx, senders); err != nil {
 		from.ReturnUndeclared(taken)
 		log.WarnContext(ctx, "undeclared sender addresses were not saved; they are kept for the next round", logging.KeyError, err)
+	}
+}
+
+// flushUDP lấy số gói UDP theo phút và cộng vào siem.udp_counts, nơi việc nền xét tỉ lệ mất. Không có phút nào thì không
+// chạm kho. Ghi hỏng thì trả lại cho from, để nhịp sau ghi.
+func flushUDP(ctx context.Context, from udpSource, store *source.Store, log *slog.Logger) {
+	taken := from.TakeUDPCounts()
+	counts := make([]source.UDPCount, len(taken))
+	for i, m := range taken {
+		counts[i] = source.UDPCount(m)
+	}
+	if err := store.AddUDPCounts(ctx, from.GatewayID(), counts); err != nil {
+		from.ReturnUDPCounts(taken)
+		log.WarnContext(ctx, "syslog udp datagram counts were not saved; they are kept for the next round", logging.KeyError, err)
 	}
 }

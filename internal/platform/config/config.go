@@ -236,6 +236,10 @@ type Ingest struct {
 	// định. Cửa này không mã hoá và danh tính là địa chỉ gửi, nên bật nó là ngoại lệ có khai của T-21. plan.md mục 7
 	// dùng cổng 5514.
 	SyslogTCPAddr string `koanf:"syslog_tcp_addr"`
+	// SyslogUDPAddr là host:port của cửa syslog UDP, cùng danh tính yếu (LLD 10 mục 3.11); trống là tắt, mặc định. Cổng
+	// dùng chung số được với cửa TCP thường. UDP chịu mất gói, và địa chỉ gửi chỉ đúng khi ingest nghe thẳng trên mạng
+	// của máy chủ (mạng container ánh xạ cổng thì đổi địa chỉ gửi).
+	SyslogUDPAddr string `koanf:"syslog_udp_addr"`
 }
 
 // API cấu hình target api. PostgresDSN và install.key bắt buộc khi chạy target này: thiếu thì target báo lỗi ở New,
@@ -461,6 +465,7 @@ var envKeys = map[string]string{
 	"SIEM_INGEST_TOTAL_QUEUE_BYTES": "ingest.total_queue_bytes",
 	"SIEM_INGEST_GATEWAY_ID":        "ingest.gateway_id",
 	"SIEM_INGEST_SYSLOG_TCP_ADDR":   "ingest.syslog_tcp_addr",
+	"SIEM_INGEST_SYSLOG_UDP_ADDR":   "ingest.syslog_udp_addr",
 
 	"SIEM_API_LISTEN_ADDR":  "api.listen_addr",
 	"SIEM_API_TLS_CERT":     "api.tls_cert",
@@ -653,6 +658,11 @@ func (c Config) validate() error {
 	if a := c.Ingest.SyslogTCPAddr; a != "" {
 		if _, _, err := net.SplitHostPort(a); err != nil {
 			errs = append(errs, fmt.Errorf("ingest.syslog_tcp_addr %q: want host:port, or empty to keep the door closed", a))
+		}
+	}
+	if a := c.Ingest.SyslogUDPAddr; a != "" {
+		if _, _, err := net.SplitHostPort(a); err != nil {
+			errs = append(errs, fmt.Errorf("ingest.syslog_udp_addr %q: want host:port, or empty to keep the door closed", a))
 		}
 	}
 	// Chứng chỉ và khoá đi cùng nhau, cho cả hai cửa. Khai thiếu một nửa mà bỏ qua im lặng thì người

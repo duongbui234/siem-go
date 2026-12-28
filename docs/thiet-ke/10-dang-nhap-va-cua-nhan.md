@@ -90,6 +90,7 @@ siemctl audit verify
   - Đóng cổng rồi mở lại ngay: mất khoảng 200 gói ở 1.000 gói mỗi giây.
   - Qua cổng ánh xạ của Docker (`-p …/udp`): địa chỉ gửi bị đổi thành `172.17.0.1` khi gửi từ chính máy hay từ container khác; gửi dồn qua `docker-proxy` mất 43–65% mà bộ đếm của chương trình vẫn bằng 0.
   - Chưa đo: card mạng thật, bên gửi ở máy khác, chạy lâu.
+  - **Đo lại trên mã thật** (ticket 58, 29/12/2026): `ingest`, `normalizer`, `event-sink` là ba tiến trình chạy mã của ticket, dựng không có `-race`, trên Kafka, ClickHouse, PostgreSQL của lab; một bên gửi cùng máy qua loopback, gói khoảng 310 byte, mỗi 5 ms một nhúm; bộ đệm nhận đủ 8 MiB (`rmem_max` 4194304). Mỗi mức 10 phút: 1.000 gói mỗi giây tới socket 599.995 gói, 3.000 gói mỗi giây tới socket 1.799.985 gói, **mất 0 ở cả hai** (`queue_full`, `kernel`, `failed` đều 0); kho có đủ 2.399.980 dòng, 2.399.980 `event_id`. Tải máy 1 phút lúc đo: trung bình 17,8 và 14,0, cao nhất 43,3 và 39,1 (máy đang chạy chung nhiều bài test). Đọc là "tỉ lệ mất trong số gói đã tới socket" trên loopback, không hơn.
 
 ### 3.1 Mã hai lớp (ticket 47)
 
@@ -410,21 +411,24 @@ Phía ta lỗi thì luôn là 503: bên gửi giữ lại thay vì bỏ (ca nano
 
 Dải rộng nhất cho khai: `/8` (IPv4), `/32` (IPv6). Khai rộng hơn là mở cửa cho cả mạng. Địa chỉ còn bit ngoài mặt nạ (`10.1.2.3/8`) bị từ chối kèm gợi ý, không tự cắt. Bảng quá 1.024 dải (ghi thẳng bằng SQL) thì bộ nạp lấy 1.024 dòng đầu và ghi ERROR.
 
-**Quản lý:** `siemctl source address add|remove <nguồn> -channel udp|tcp -cidr <địa-chỉ|dải>` và `siemctl source address list`; trên web là phần "Địa chỉ syslog không mã hoá" của trang nguồn (`POST /source-addresses`, `POST /source-addresses/remove`, quyền `sources.write` và phạm vi mọi nguồn). Kiểm toán ghi `address.add`, `address.remove`. `GET /v1/sources` thêm trường `addresses[]` (`channel`, `cidr`, `created_at`, `encrypted: false`) và `weak_identity`; thêm trường JSON nên không phá hợp đồng. Khai cổng `udp` trước ticket 58 được nhận nhưng chưa có tác dụng.
+**Quản lý:** `siemctl source address add|remove <nguồn> -channel udp|tcp -cidr <địa-chỉ|dải>` và `siemctl source address list`; trên web là phần "Địa chỉ syslog không mã hoá" của trang nguồn (`POST /source-addresses`, `POST /source-addresses/remove`, quyền `sources.write` và phạm vi mọi nguồn). Kiểm toán ghi `address.add`, `address.remove`. `GET /v1/sources` thêm trường `addresses[]` (`channel`, `cidr`, `created_at`, `encrypted: false`) và `weak_identity`; thêm trường JSON nên không phá hợp đồng.
 
 **Địa chỉ lạ:** bỏ, đếm, nhớ tối đa 100 (cũ nhất ra), ghi `siem.undeclared_senders` mỗi phút; bảng cũng giữ 100 địa chỉ gửi gần nhất. Trang nguồn hiện "Đang gửi mà chưa được khai" kèm form khai (T-35): địa chỉ gửi trong **7 ngày** gần nhất và đến giờ vẫn chưa khai (lọc lúc đọc), chỉ cho người có phạm vi mọi nguồn vì địa chỉ lạ không thuộc nguồn nào. Bản chụp cũ quá 60 giây thì địa chỉ không khớp là `Unsure`: đóng kết nối nhưng không nhớ.
 
 **TCP:** dùng lại bộ tách khung của syslog TLS (đếm byte hoặc LF) và vòng đọc của nó (`readStream`): `PublishWait` chặn khi Kafka nghẽn, tức ngừng đọc, TCP tự bóp bên gửi. Tra lại địa chỉ ở mỗi bản ghi; địa chỉ bị bỏ khai hay sang nguồn khác thì đóng kết nối. SIGTERM đóng êm. Trần kết nối 1.024 của cổng này đếm riêng với cổng TLS. Địa chỉ chưa khai bị đóng mà không đọc byte nào; syslog không có Ack, nên phần bên gửi đã ghi trước khi thấy lỗi thì mất (đã thử: `logger` thoát mã 0).
 
-**UDP:** một gói là một bản ghi (RFC 5426); bỏ `\n` cuối; gói rỗng đếm là hỏng. Cổng mở bằng `"udp"` nên IPv4 tới dưới dạng `::ffff:a.b.c.d`: tra địa chỉ bằng `src.Addr().Unmap().WithZone("")`.
+**UDP:** một gói là một bản ghi (RFC 5426); bỏ một `\n` cuối; gói rỗng (hay chỉ có `\n`) không thành bản ghi, đếm là `empty`. Cổng mở bằng `"udp"` nên IPv4 tới dưới dạng `::ffff:a.b.c.d`: tra địa chỉ bằng `src.Addr().Unmap().WithZone("")`.
 
-- Một goroutine đọc cho mỗi cổng, bộ đệm đọc 64 KiB (gói lớn nhất 65.527 byte nên không bao giờ bị cắt), `ReadFromUDPAddrPort` (không cấp phát), chép đúng n byte rồi `Publish` **không chặn**. Đo: một goroutine theo kịp khoảng 300 nghìn gói mỗi giây, nên chưa cần nhiều.
+- Một goroutine đọc cho mỗi cổng, bộ đệm đọc 64 KiB (gói lớn nhất 65.527 byte nên không bao giờ bị cắt), `ReadFromUDPAddrPort` (không cấp phát), chép đúng n byte rồi `Publish` **không chặn**. Đo phép thử: một goroutine theo kịp khoảng 300 nghìn gói mỗi giây; trên mã thật, phần sau lời đọc socket tốn 2,5–4 µs mỗi gói (`BenchmarkUDP`), nên chưa cần nhiều.
+- Topic chưa kiểm hay hàng đợi Kafka chưa đo lần đầu thì **chưa đọc**: gói nằm trong bộ đệm của nhân, đầy thì nhân bỏ và đếm. Tắt trong lúc đó thì đọc ra và đếm là bỏ.
 - Hàng đợi: trần 8 MiB mỗi nguồn sẵn có của `publish`. Đầy (Kafka nghẽn) hay hàng đợi Kafka đóng thì bỏ và đếm; chặn ở đây thì một nguồn ồn làm mất gói của mọi nguồn. Mỗi bản ghi tính thêm 512 byte, nên ở 1.000 gói mỗi giây hàng này đỡ được khoảng 10 giây với gói 200 byte và khoảng 3 giây với gói 2 KiB.
 - Bộ đệm của nhân: `SetReadBuffer(8<<20)`, đọc lại số thật bằng `getsockopt(SO_RCVBUF)`; dưới 8 MiB thì log cảnh báo kèm lệnh `sysctl -w net.core.rmem_max=4194304`. Linux mặc định (`rmem_max` 212992) chỉ cho 425.984 byte. Không dùng `SO_RCVBUFFORCE` vì nó cần `CAP_NET_ADMIN`. Khi có `siemctl doctor` (3B.10) thì nó kiểm mức này.
 - Số gói nhân bỏ: `getsockopt(SOL_SOCKET, SO_MEMINFO)`, phần tử thứ 8 (`SK_MEMINFO_DROPS`), đọc mỗi 10 giây và một lần trước khi đóng. Bộ đếm là `uint32` và quay vòng: cộng dồn `uint32(cur-prev)` vào `uint64`. Đặt ở tệp `//go:build linux`.
-- Đóng: đọc nốt hàng của nhân, tối đa 1 giây, đọc số gói nhân bỏ rồi đóng. Gói tới lúc cổng đóng thì mất và không đếm được.
+- Đóng: đọc nốt hàng của nhân (tới khi im 20 ms, tối đa 1 giây), đọc số gói nhân bỏ rồi đóng. Gói tới lúc cổng đóng thì mất và không đếm được.
 - Mã bản ghi: `SyslogEventID` với mã kết nối sinh một lần mỗi lần bật cổng và số thứ tự tăng dần.
-- Hai số riêng: bỏ vì đầy hàng đợi, và nhân bỏ. Ghi `siem.udp_counts` mỗi phút. Việc nền mở sự cố gấp khi 5 phút gần nhất có từ 1.000 gói mỗi giây và mất từ 0,1%.
+- Ba số theo phút, mỗi bản ingest (`gateway_id`) một dãy: `received` (mọi gói đã đọc, kể cả gói rỗng và gói từ địa chỉ chưa khai), `queue_dropped` (đọc được mà không vào được `ingest.raw`, gồm cả bản ghi Kafka từ chối hẳn) và `kernel_dropped`. Ghi `siem.udp_counts` mỗi phút, giữ 7 ngày; ghi hỏng thì giữ trong bộ nhớ tối đa một ngày.
+- Việc nền `udp-check` (target `jobs`, mỗi phút) xét **5 phút trọn đã chắc được ghi**: bỏ phút đang chạy và phút vừa hết. Số tới socket = `received + kernel_dropped`, số mất = `queue_dropped + kernel_dropped`. Trung bình cả cửa sổ từ 1.000 gói mỗi giây tới socket và mất từ 0,1% thì mở sự cố gấp `udp-loss:<gateway_id>`; hết thì tự đóng. Dưới 1.000 gói mỗi giây không báo dù mất nhiều: số vẫn đọc được ở metric.
+- Mỗi loại cảnh báo trong log của cổng này (địa chỉ chưa khai, hàng đợi không nhận, nhân bỏ, Kafka từ chối) tối đa một dòng mỗi 10 giây: địa chỉ gửi giả được (T-22).
 - Địa chỉ gói UDP giả được: ghi thẳng ở trang nguồn và tài liệu.
 - **Chỉ đúng ở mạng của máy** (`network_mode: host`, như `deploy/single` đang chạy). Qua cổng ánh xạ của Docker thì địa chỉ, tức danh tính, có thể sai, và mất gói trong `docker-proxy` không đếm được. Tài liệu phải nói rõ.
 - **Con số được phép nói:** tỉ lệ mất trong số gói đã tới socket, không tính lúc khởi động lại. Mất trên đường truyền, ở card mạng hay do vỡ mảnh IP thì bên nhận không biết. Trước khi nói phải đo trên mã thật ít nhất 10 phút.
@@ -667,7 +671,7 @@ GRANT SELECT ON siem.audit_export TO siem_api;
 | `siem_oidc_refresh_total{result}` | `ok`, `rejected`, `unavailable` |
 | `siem_tls_cert_not_after_seconds{port}` | hạn của lá đang dùng |
 | `siem_ingest_http_requests_total{code,protocol}` | thêm nhãn `protocol`: `lines`, `hec`, `otlp` |
-| `siem_ingest_udp_packets_total{result}` | `taken`, `queue_full`, `kernel`, `undeclared`, `empty` |
+| `siem_ingest_udp_packets_total{result}` | `taken`, `queue_full`, `kernel`, `undeclared`, `empty`; `failed` là gói đã đếm `taken` mà Kafka từ chối hẳn. `siem_ingest_auth_rejected_total{door="syslog_udp"}` đếm theo lý do |
 | `siem_syslog_tcp_connections` | kết nối đang mở của cổng syslog TCP thường; `door="syslog_tcp"` ở các số bị từ chối và bị cắt |
 | `siem_audit_export_lag_rows` | dòng chưa chép |
 

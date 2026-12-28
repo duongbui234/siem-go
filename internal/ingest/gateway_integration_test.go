@@ -63,6 +63,7 @@ type directory struct {
 	answers map[[32]byte]answer
 	tokens  map[[32]byte]answer
 	addrs   map[netip.Addr]answer // cổng syslog TCP thường
+	udp     map[netip.Addr]answer // cổng syslog UDP
 }
 
 // setAddr đổi câu trả lời về địa chỉ addr trên cổng syslog TCP thường.
@@ -75,12 +76,29 @@ func (d *directory) setAddr(addr string, a answer) {
 	d.addrs[netip.MustParseAddr(addr)] = a
 }
 
-// LookupAddr thực hiện identity.Directory: chỉ cổng TCP có địa chỉ khai.
+// setUDPAddr đổi câu trả lời về địa chỉ addr trên cổng syslog UDP.
+func (d *directory) setUDPAddr(addr string, a answer) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.udp == nil {
+		d.udp = map[netip.Addr]answer{}
+	}
+	d.udp[netip.MustParseAddr(addr)] = a
+}
+
+// LookupAddr thực hiện identity.Directory: mỗi cổng syslog không mã hoá có bảng địa chỉ riêng.
 func (d *directory) LookupAddr(c identity.Channel, addr netip.Addr) (string, identity.Verdict) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	a, ok := d.addrs[addr.Unmap()]
-	if !ok || c != identity.ChannelSyslogTCP {
+	var table map[netip.Addr]answer
+	switch c {
+	case identity.ChannelSyslogTCP:
+		table = d.addrs
+	case identity.ChannelSyslogUDP:
+		table = d.udp
+	}
+	a, ok := table[addr.Unmap()]
+	if !ok {
 		return "", identity.Unknown
 	}
 	return a.source, a.verdict
@@ -139,6 +157,8 @@ type gateway struct {
 	ca   string // CA của chứng chỉ máy chủ, cho client
 	// tcpAddr là địa chỉ cửa syslog TCP thường; rỗng khi không mở. stop yêu cầu gateway tắt.
 	tcpAddr string
+	// udpAddr là địa chỉ cửa syslog UDP; rỗng khi không mở.
+	udpAddr string
 	stop    context.CancelFunc
 	// finished đóng khi Run trả về; runErr đọc được sau đó.
 	finished chan struct{}
@@ -176,6 +196,9 @@ type options struct {
 	syslogTCP  bool // mở cửa syslog TCP thường ở 127.0.0.1:0
 	// syslogLimit hạ trần kết nối của cửa syslog; 0: giữ mặc định.
 	syslogLimit int
+	syslogUDP   bool // mở cửa syslog UDP ở 127.0.0.1:0
+	// udpBuffer đổi bộ đệm nhận xin cho cổng UDP; 0: giữ mặc định.
+	udpBuffer int
 	// reader là nhóm phải đọc xong ingest.raw; rỗng: "normalizer", chưa chốt gì ở topic của bài.
 	reader string
 }
@@ -204,6 +227,9 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	}
 	if o.syslogTCP {
 		cfg.SyslogTCPAddr = "127.0.0.1:0"
+	}
+	if o.syslogUDP {
+		cfg.SyslogUDPAddr = "127.0.0.1:0"
 	}
 	if o.noClientCA || o.noTLS {
 		cfg.ClientCA = ""
@@ -235,6 +261,9 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	if o.syslogLimit > 0 {
 		gw.SetSyslogLimit(o.syslogLimit)
 	}
+	if o.udpBuffer > 0 {
+		gw.SetUDPReceiveBuffer(o.udpBuffer)
+	}
 	ready := make(chan struct{})
 	probe := health.NewChecker(func() { close(ready) }).Probe("ingest")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -264,6 +293,9 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	}
 	if a := gw.TCPAddr(); a != nil {
 		g.tcpAddr = a.String()
+	}
+	if a := gw.UDPAddr(); a != nil {
+		g.udpAddr = a.String()
 	}
 	return g
 }

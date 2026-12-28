@@ -23,6 +23,8 @@ printf '%s\n' 'một dòng log thử' | curl --cacert ca.crt \
 <h3>syslog không mã hoá (thiết bị không biết TLS)</h3>
 <p>Khai địa chỉ máy gửi ở mục trên, bật <code>ingest.syslog_tcp_addr</code>, rồi gửi thử. Cổng này không mã hoá và danh tính là địa chỉ gửi.</p>
 <pre class="copy">logger -T -n MAY-SIEM-GO -P 5514 'một dòng log thử'</pre>
+<p>Chỉ gửi được UDP thì bật <code>ingest.syslog_udp_addr</code> (khai địa chỉ cho cổng UDP riêng). UDP còn yếu hơn: địa chỉ gửi giả được, và gói mất được mà thiết bị không biết; siem-go đếm phần mất ở gói đã tới máy nó và mở sự cố <code>udp-loss:</code>. Địa chỉ gửi chỉ đúng khi ingest nghe thẳng trên mạng của máy chủ: ánh xạ cổng của Docker đổi địa chỉ gửi.</p>
+<pre class="copy">logger -d -n MAY-SIEM-GO -P 5514 'một dòng log thử'</pre>
 <h3>syslog TLS</h3>
 <p>Cổng 6514 nhận ra nguồn bằng chứng chỉ của máy gửi, không bằng token. Thêm chứng chỉ bằng:</p>
 <pre class="copy">siemctl source cert add {{.}} -file may-gui.crt</pre>

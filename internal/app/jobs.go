@@ -159,7 +159,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return fail(err)
 	}
-	background = append(background, duplicates)
+	background = append(background, duplicates, monitor.UDPJob(udpTotals(classes)))
 	if archiving {
 		arc, err := s.newArchiver(d, events, pool)
 		if err != nil {
@@ -321,6 +321,22 @@ func newSender(d Deps, pool *pgxpool.Pool) (*notify.Service, *notify.Heartbeat, 
 		return nil, nil, &UsageError{Err: fmt.Errorf("notify.heartbeat_url (SIEM_NOTIFY_HEARTBEAT_URL): %w", err)}
 	}
 	return sender, bell, nil
+}
+
+// udpTotals đọc siem.udp_counts cho việc canh mất gói UDP. Đặt ở đây vì monitor không đọc bảng của source: một gói viết
+// SQL cho một bảng.
+func udpTotals(store *source.Store) func(context.Context, time.Time, time.Time) ([]monitor.UDPSeen, error) {
+	return func(ctx context.Context, since, until time.Time) ([]monitor.UDPSeen, error) {
+		totals, err := store.UDPTotals(ctx, since, until)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]monitor.UDPSeen, len(totals))
+		for i, t := range totals {
+			out[i] = monitor.UDPSeen(t)
+		}
+		return out, nil
+	}
 }
 
 // jobNames trả tên các việc nền, cho việc canh sự cố biết bản cài này đang chạy những gì.

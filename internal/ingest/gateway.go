@@ -1,4 +1,4 @@
-// Package ingest là target ingest (ADR-0005): nhận log qua hai cửa, gắn nguồn từ danh tính kết nối,
+// Package ingest là target ingest (ADR-0005): nhận log qua các cửa dưới đây, gắn nguồn từ danh tính kết nối,
 // ghi RawRecord vào ingest.raw và chỉ đếm là đã nhận sau khi Kafka xác nhận.
 //
 //   - POST /ingest với token (http.go): 200 nghĩa là cả lô đã bền; không được thì nguồn gửi lại. Chạy
@@ -7,6 +7,8 @@
 //     ngược là ngừng đọc socket.
 //   - syslog TCP thường (plain.go), chỉ mở khi khai syslog_tcp_addr: danh tính là địa chỉ đã khai,
 //     một danh tính yếu; cùng vòng đọc với cửa TLS.
+//   - syslog UDP (udp.go), chỉ mở khi khai syslog_udp_addr: cùng danh tính yếu, một gói một bản ghi, không có sức ép
+//     ngược nên không nhận kịp thì gói mất và được đếm.
 package ingest
 
 import (
@@ -64,10 +66,13 @@ const (
 
 // Gateway là target ingest.
 type Gateway struct {
-	log       *slog.Logger
-	install   uuid.UUID
-	addr      string // của syslog TLS
-	tcpAddr   string // của syslog TCP thường; rỗng nghĩa là không mở
+	log     *slog.Logger
+	install uuid.UUID
+	addr    string // của syslog TLS
+	tcpAddr string // của syslog TCP thường; rỗng nghĩa là không mở
+	udpAddr string // của syslog UDP; rỗng nghĩa là không mở
+	// udpBuffer là bộ đệm nhận xin cho cổng UDP, và là ngưỡng cảnh báo; udpWantBuffer, chỉ test đổi trước khi gọi Run.
+	udpBuffer int
 	httpAddr  string // của POST /ingest
 	gatewayID string
 	// syslogTLS nil nghĩa là không mở cửa syslog; httpTLS nil nghĩa là cửa HTTP không có TLS.
@@ -86,7 +91,7 @@ type Gateway struct {
 	pub   *publish.Publisher
 	m     metrics
 	// địa chỉ đang nghe của các cửa, đặt trong Run
-	bound, boundTCP, boundHTTP atomic.Pointer[net.Addr]
+	bound, boundTCP, boundUDP, boundHTTP atomic.Pointer[net.Addr]
 }
 
 // ErrNoFill là lỗi tạo target khi thiếu phép đo hàng đợi: lỗi ghép target, không phải cấu hình. Chạy
@@ -154,6 +159,8 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		install:   install,
 		addr:      ic.SyslogTLSAddr,
 		tcpAddr:   ic.SyslogTCPAddr,
+		udpAddr:   ic.SyslogUDPAddr,
+		udpBuffer: udpWantBuffer,
 		httpAddr:  ic.HTTPAddr,
 		gatewayID: gatewayID,
 		syslogTLS: syslogTLS,
@@ -229,6 +236,17 @@ func (g *Gateway) TCPAddr() net.Addr {
 	return nil
 }
 
+// UDPAddr trả địa chỉ cửa syslog UDP đang nghe; nil khi không mở hay trước khi Run báo sẵn sàng.
+func (g *Gateway) UDPAddr() net.Addr {
+	if a := g.boundUDP.Load(); a != nil {
+		return *a
+	}
+	return nil
+}
+
+// GatewayID trả tên của bản ingest này (ingest.gateway_id, mặc định là tên máy), để số gói UDP ghi theo đúng bản đã đếm.
+func (g *Gateway) GatewayID() string { return g.gatewayID }
+
 // HTTPAddr trả địa chỉ cửa HTTP đang nghe; nil trước khi Run báo sẵn sàng.
 func (g *Gateway) HTTPAddr() net.Addr {
 	if a := g.boundHTTP.Load(); a != nil {
@@ -238,7 +256,7 @@ func (g *Gateway) HTTPAddr() net.Addr {
 }
 
 // Run mở các cửa và phục vụ tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới; các cửa syslog ngừng
-// đọc mọi kết nối; cửa HTTP trả 503 cho thân đang đọc dở và chờ nốt lô đang chờ Kafka; cuối cùng
+// đọc mọi kết nối; cửa UDP đọc nốt phần nhân còn giữ; cửa HTTP trả 503 cho thân đang đọc dở và chờ nốt lô đang chờ Kafka; cuối cùng
 // producer xả hàng đợi, cả thảy trong drainTimeout. Phần nguồn syslog đã gửi mà gateway chưa đọc
 // khỏi socket thì mất (syslog không có Ack) và không được đếm. Phép đo hàng đợi chạy cạnh hai cửa;
 // target chỉ báo sẵn sàng sau lần đo đầu tiên (watchQueue).
@@ -266,6 +284,17 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		// Trần riêng của cửa này, như cửa TLS và cửa HTTP: cửa nọ đầy không lấy chỗ của cửa kia.
 		plain = connlimit.Listener(l, g.syslogLimit)
 		defer func() { _ = l.Close() }()
+	}
+	var udp *net.UDPConn // nil: cửa syslog UDP không mở
+	var udpID uuid.UUID
+	if g.udpAddr != "" {
+		var err error
+		if udp, udpID, err = listenUDP(ctx, &lc, g.udpAddr); err != nil {
+			return fmt.Errorf("listen syslog udp %s: %w", g.udpAddr, err)
+		}
+		addr := udp.LocalAddr()
+		g.boundUDP.Store(&addr)
+		defer func() { _ = udp.Close() }() // cửa đóng nó khi tắt; đường lỗi bên dưới cần dòng này
 	}
 	hl, err := lc.Listen(ctx, "tcp", g.httpAddr)
 	if err != nil {
@@ -323,6 +352,9 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		// WARN, không phải INFO: bật cửa này là bỏ mã hoá và nhận danh tính yếu, và người vận hành phải thấy (T-21).
 		g.log.WarnContext(ctx, "syslog tcp listening: not encrypted, and the sender is identified only by its declared address "+
 			"(weak identity)", logging.KeyAddr, g.TCPAddr().String())
+	}
+	if udp != nil {
+		g.startUDP(ctx, udp, udpID, &wg, fail)
 	}
 	g.log.InfoContext(ctx, "http ingest listening", logging.KeyAddr, httpAddr.String(), logging.KeyTLS, g.httpTLS != nil)
 
