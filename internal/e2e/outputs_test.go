@@ -396,6 +396,8 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 	// trước, kẻo nó nhận mất câu.
 	c.api.kill(t)
 	denied := in.startChild(t, "api", instanceEnv, "SIEM_API_CLICKHOUSE_PASSWORD="+canaryWrongCH)
+	c.api = denied
+	c.waitServing(t) // /readyz 200 chưa có nghĩa api đã kiểm xong kho: câu gửi ngay lúc đó nhận 503
 	seen["api câu tìm sai mật khẩu kho"] = c.search(t, denied, search, "failed")
 	_, seen["/metrics của api sai mật khẩu kho"] = httpGet(t, "http://"+denied.admin+"/metrics")
 	seen["đầu ra của api sai mật khẩu kho"] = denied.out.String()
