@@ -216,7 +216,9 @@ func (w *world) create(t *testing.T, by auth.Principal, q string) search.Search 
 // wait chờ câu id rời queued và running rồi trả nó.
 func (w *world) wait(t *testing.T, by auth.Principal, id uuid.UUID) search.Search {
 	t.Helper()
-	for deadline := time.Now().Add(waitLimit); ; time.Sleep(20 * time.Millisecond) {
+	// Không chờ ngắn hơn hạn chạy của chính câu: bài nới hạn đó vì -race trên máy CI chậm thì hàm đợi phải nới theo.
+	limit := max(waitLimit, w.cfg.Limits.Timeout+10*time.Second)
+	for deadline := time.Now().Add(limit); ; time.Sleep(20 * time.Millisecond) {
 		s, err := w.svc.Get(t.Context(), by, id)
 		if err != nil {
 			t.Fatalf("Get: %v", err)
@@ -225,7 +227,7 @@ func (w *world) wait(t *testing.T, by auth.Principal, id uuid.UUID) search.Searc
 			return s
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("câu vẫn %s sau %s", s.State, waitLimit)
+			t.Fatalf("câu vẫn %s sau %s", s.State, limit)
 		}
 	}
 }

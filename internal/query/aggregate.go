@@ -5,6 +5,7 @@ import (
 	"container/heap"
 	"context"
 	"crypto/sha256"
+	"iter"
 	"slices"
 	"strconv"
 	"strings"
@@ -152,20 +153,34 @@ func newCollector(s *Stats, e *env, l Limits) *collector {
 	return c
 }
 
-// older nhận giờ của một bản cũ hơn của sự kiện id. Bản đó không được đếm, chỉ mở rộng giờ đầu, giờ cuối của các
-// nhóm mà bản mới đã vào; bản mới không vào nhóm nào thì không làm gì.
-func (c *collector) older(id string, at time.Time) {
-	for _, g := range c.seen[id] {
-		g.see(at)
+// newest giữ của dãy in đúng bản đầu tiên của mỗi event_id, tức bản mới nhất khớp bộ lọc vì kho đưa mới trước. Đặt
+// TRƯỚC chuỗi lệnh, như câu danh sách: bản mới quyết định, nên "where" bỏ nó thì bản cũ không được đếm thay, và
+// "head 10" là mười sự kiện chứ không phải mười bản ghi. Bản cũ chỉ mở rộng giờ đầu, giờ cuối của các nhóm mà bản mới
+// đã vào, vì hai giờ đó tính trên mọi bản như ở đường kho; bản mới không vào nhóm nào thì không làm gì. Một bảng seen
+// dùng cho cả hai việc, vì ở triệu dòng mỗi bảng theo event_id là hàng chục MB.
+func (c *collector) newest(in iter.Seq[*Row]) iter.Seq[*Row] {
+	return func(yield func(*Row) bool) {
+		for row := range in {
+			id := row.Values[FieldEventID]
+			if groups, dup := c.seen[id]; dup {
+				for _, g := range groups {
+					g.see(row.Time)
+				}
+				continue
+			}
+			c.seen[id] = nil // ghi nhận trước khi chạy lệnh, cho cả bản bị lệnh bỏ
+			if !yield(row) {
+				return
+			}
+		}
 	}
 }
 
-// add chia một dòng vào các nhóm của nó. Người gọi bảo đảm mỗi sự kiện tới đây nhiều nhất một lần (feed bỏ bản cũ trước
-// chuỗi lệnh). Trường danh sách làm khoá dòng thì sự kiện được tính vào từng phần tử (ADR-0033). Lỗi là *LimitError khi
-// trạng thái quá budget byte.
+// add chia một dòng vào các nhóm của nó. Người gọi bảo đảm mỗi sự kiện tới đây nhiều nhất một lần (newest). Trường danh
+// sách làm khoá dòng thì sự kiện được tính vào từng phần tử (ADR-0033). Lỗi là *LimitError khi trạng thái quá budget
+// byte.
 func (c *collector) add(row *Row) error {
-	id := row.Values[FieldEventID]
-	c.seen[id], c.id = nil, id
+	c.id = row.Values[FieldEventID]
 	c.key = groupKey{}
 	if c.s.Cmd == GatherTimechart {
 		c.key.bucket = bucketStart(row.Time, c.span, c.zone).UnixNano()
@@ -523,12 +538,9 @@ func aggregate(ctx context.Context, s Scanner, p *Plan, e *env, r TimeRange, src
 	held := &buffer{budget: bufferFactor * l.ListBytes}
 	c := newCollector(gather, e, l)
 	c.zone, c.span = e.zone, span
-	// Bản trùng bị bỏ TRƯỚC chuỗi lệnh, như câu danh sách: bản mới nhất quyết định, nên "where" bỏ nó thì bản cũ không
-	// được đếm thay, và "head 10" là mười sự kiện chứ không phải mười bản ghi. Bộ gom vẫn nhận giờ của bản cũ, vì giờ
-	// đầu, giờ cuối tính trên mọi bản, như ở đường kho.
-	source := &feed{ctx: ctx, s: s, plan: plan, e: e, max: l.ScanRows, unique: true, older: c.older}
+	source := &feed{ctx: ctx, s: s, plan: plan, e: e, max: l.ScanRows} // c.newest bỏ bản trùng
 	var limit error
-	for row := range chain(source.rows, p.Pre, held) {
+	for row := range chain(c.newest(source.rows), p.Pre, held) {
 		if limit = c.add(row); limit != nil {
 			break
 		}

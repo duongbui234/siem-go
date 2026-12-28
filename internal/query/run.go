@@ -298,11 +298,8 @@ type feed struct {
 	max  int
 	// unique bỏ bản thứ hai của một event_id. Chỉ đúng khi kho đưa mới trước, lúc đó bản tới trước là bản mới nhất.
 	unique bool
-	// older, khi không nil, nhận event_id và giờ của mỗi bản thứ hai mà unique bỏ đi. Gọi trong lúc đọc, sau khi bản
-	// đầu đã đi hết chuỗi lệnh (khi chuỗi không có lệnh giữ dòng lại).
-	older func(id string, at time.Time)
-	cut   bool
-	err   error
+	cut    bool
+	err    error
 	// read là số dòng kho đã đưa; drained: người nhận lấy hết dãy mà không tự dừng.
 	read    int
 	drained bool
@@ -319,9 +316,6 @@ func (f *feed) rows(yield func(*Row) bool) {
 		if f.unique {
 			id := row.Values[FieldEventID]
 			if _, dup := seen[id]; dup {
-				if f.older != nil {
-					f.older(id, row.Time)
-				}
 				return true
 			}
 			// Ghi nhận trước khi chạy lệnh: bản mới nhất quyết định, bản cũ không được lọt vào khi bản mới bị where bỏ.
