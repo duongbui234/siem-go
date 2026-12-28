@@ -53,7 +53,13 @@ siemctl audit verify
 
 - **DDL của mục 4** chạy hai lần liền trên PostgreSQL 18.7, sau toàn bộ migration 00001 tới 00035, trong một database tạm: cả hai lượt xanh. `siem_app` bị từ chối đọc `siem.users`, `siem.sessions`, `siem.recovery_codes`, `siem.login_steps`, `siem.oidc_flows`. Dải `/7` và `0.0.0.0/0` bị ràng buộc chặn; dải có bit ngoài mặt nạ (`10.1.2.3/16`) PostgreSQL từ chối ngay ở kiểu `cidr`, nên trang phải nói rõ.
 - **`ingest.proto`** thêm `CHANNEL_SPLUNK_HEC = 9`, `attributes = 22`, `envelope_time = 23`, `envelope_error = 24`; `buf breaking` với `main` xanh. Kênh là enum mở của proto3, nên `normalizer` bản cũ đọc được, chỉ ghi `log_name` là `9`.
-- **Dex** (phép thử 5): ⏳ chờ số đo.
+- **Dex** (phép thử 5), chạy thật trên `ghcr.io/dexidp/dex:v2.45.1`:
+  - ID token **không có `amr` hay `acr`**, kể cả khi đã bật TOTP của Dex. Với Dex, quản trị luôn gõ mã của siem-go (G3A-12).
+  - `groups` chỉ có khi xin scope `groups` và người đó có nhóm; `sub` không đổi qua đăng nhập lại, khởi động lại hay đổi email.
+  - Refresh xoay vòng. **Đăng nhập lần hai của cùng một người làm hỏng refresh token của lần đầu.** Token cũ, lạ hay hết hạn: 400 `invalid_request` (v2.46.1: `invalid_grant`). Sai `client_secret`: 401 `invalid_client`.
+  - **Người bị gỡ (hay đổi email) rồi Dex khởi động lại: 500 `{"error":"invalid_request"}`, giống hệt lúc database của Dex chết.**
+  - Dex v2.46.1 treo cả nhà cung cấp ở lần refresh đầu (bộ nhớ, sqlite) hay khi 12 người refresh cùng lúc (postgres) mà `/healthz` vẫn 200. Lab và CI ghim v2.45.1 theo digest; v2.45.1 không bắt PKCE, nên bài PKCE dùng nhà cung cấp giả.
+  - Keycloak chưa thử (ticket 62).
 - **Bốn collector** (phép thử 6): ⏳ chờ số đo.
 - **Mất gói UDP** (phép thử 8): ⏳ chờ số đo.
 
@@ -214,28 +220,32 @@ tìm theo (iss, sub)
 
 Trang chỉ nói "Bạn không có quyền vào"; lý do và `subject` nằm ở dòng kiểm toán `auth.oidc` bị từ chối, để chép vào `siemctl user link <tên> -subject <mã>` (nhà cung cấp lấy từ cấu hình). Nối thì xoá phiên của người đó; có lệnh `user unlink`.
 
-**Lớp hai** (G3A-12): chỉ xét với người bắt buộc hoặc đã đăng ký TOTP. `amr` được tin khi có `mfa`, hoặc có `pwd` cùng một trong `otp hwk swk sms fpt face iris sc`. Không thì: có TOTP → trang mã (bước chờ mang theo refresh token đã niêm); chưa có TOTP → phiên `MustEnroll`, đăng ký không hỏi mật khẩu vì không có. Được tin `amr` thì phiên có `mfa_at`.
+**Lớp hai** (G3A-12; Dex không gửi `amr`, mục 3.0): chỉ xét với người bắt buộc hoặc đã đăng ký TOTP. `amr` được tin khi có `mfa`, hoặc có `pwd` cùng một trong `otp hwk swk sms fpt face iris sc`. Không thì: có TOTP → trang mã (bước chờ mang theo refresh token đã niêm); chưa có TOTP → phiên `MustEnroll`, đăng ký không hỏi mật khẩu vì không có. Được tin `amr` thì phiên có `mfa_at`.
 
 **Bật OIDC** (`oidc.issuer` có giá trị): đăng nhập mật khẩu chỉ nhận tài khoản khẩn cấp. Người khác gõ đúng mật khẩu vẫn nhận đúng câu "sai tên hoặc mật khẩu", và vẫn tốn một phép băm. Đổi mật khẩu vẫn mở cho tài khoản khẩn cấp. `api` ghi log cảnh báo lúc khởi động và trang sức khoẻ nhắc khi không có tài khoản khẩn cấp đang bật.
 
 ### 3.7 Hỏi lại nhà cung cấp và khoá API (ticket 53)
 
-Phiên OIDC giữ refresh token niêm bằng khoá bản cài và `refresh_at = now() + 15 phút`; không được cấp refresh token thì phiên sống **1 giờ**, `refresh_at` trống.
+Được cấp refresh token thì phiên sống tối đa 12 giờ; không thì **1 giờ**, và không đụng tới token đang giữ.
 
-Mọi lần tra phiên (cả đường thụ động, nếu không trang tự làm mới giữ được người đã bị khoá) mà `refresh_at` đã qua:
+**Refresh token là của người, không phải của phiên:** `users.oidc_refresh_token` (niêm bằng khoá bản cài) và `users.oidc_refresh_at`. Lần đăng nhập mới nhất, sau khi qua đủ hai lớp, ghi đè token. Giữ mỗi phiên một token thì với Dex, mở web bằng điện thoại là 15 phút sau laptop bị đá ra.
+
+Mọi lần tra phiên (cả đường thụ động, nếu không trang tự làm mới giữ được người đã bị khoá) mà `oidc_refresh_at` đã qua:
 
 ```sql
-UPDATE siem.sessions SET refresh_at = now() + interval '15 minutes'
-WHERE token_sha256 = $1 AND refresh_at <= now() RETURNING refresh_token   -- giành lượt: một yêu cầu thắng
+UPDATE siem.users SET oidc_refresh_at = now() + interval '15 minutes'
+WHERE user_id = $1 AND oidc_refresh_at <= now() RETURNING oidc_refresh_token   -- giành lượt: một người thắng, qua mọi phiên và mọi bản api
 ```
 
-Người thắng gọi nhà cung cấp (hạn 5 giây); người khác đi tiếp. Nhờ vậy hai yêu cầu cùng làm mới không dùng chung một token xoay vòng rồi tự đóng phiên của nhau.
+Người thắng gọi nhà cung cấp (hạn 5 giây); người khác đi tiếp. Mọi câu ghi kết quả đều kèm `AND oidc_refresh_token = $token_da_dung`: nếu trong lúc đó người ấy đăng nhập lại, token mới thắng và kết quả cũ bị bỏ, kể cả khi nó là "từ chối".
 
 | Kết quả | Làm gì |
 |---|---|
-| Thành công | Kiểm ID token mới (cùng `iss`, `sub`); `role_map` khai và có claim nhóm thì đổi vai trò, không khớp nhóm nào thì đóng phiên; lưu token xoay vòng; `last_login_at = now()` |
-| `invalid_grant` | Đóng phiên này |
-| Lỗi mạng, 5xx, hết hạn chờ, hay lỗi khác (`invalid_client`…) | Giữ phiên, `refresh_at = now() + 1 phút`, ghi log. Đóng ở đây thì nhà cung cấp chết hay sai `client_secret` đá mọi người ra |
+| Thành công | Kiểm ID token mới (cùng `iss`, `sub`); `role_map` khai và có claim nhóm thì đổi vai trò, không khớp nhóm nào thì đóng mọi phiên; lưu token xoay vòng (không có token mới thì giữ token cũ); `last_login_at = now()` |
+| Từ chối: HTTP 400 với `invalid_grant` hay `invalid_request` | Xoá token, đóng **mọi phiên** của người đó |
+| Lỗi mạng, 5xx, hết hạn chờ, hay lỗi khác (`invalid_client`…) | Giữ phiên, `oidc_refresh_at = now() + 1 phút`, ghi log. Đóng ở đây thì nhà cung cấp chết hay sai `client_secret` đá mọi người ra |
+
+**Chỗ lời hứa 15 phút không đúng (TD-64):** Dex trả 500 cho người đã bị gỡ, không phân biệt được với Dex đang hỏng, nên phiên chạy tới hạn 12 giờ. Kế hoạch đã chừa trường hợp này (mục 8, phép thử 5). Muốn đuổi ngay thì khoá người đó trong siem-go.
 
 **Khoá API** của người nối OIDC chỉ chạy khi `last_login_at` trong 30 ngày. Còn 7 ngày thì việc nền mở sự cố không gấp kể tên (đi ra kênh thông báo).
 
@@ -370,7 +380,7 @@ Mỗi ticket thêm migration của mình, số đã chia trước để làm son
 | `00036_dang_nhap_hai_lop` | 47 | `users.totp_secret`, `users.totp_last_step`, `sessions.mfa_at`, bảng `recovery_codes`, `login_steps` |
 | `00037_tai_khoan_khan_cap` | 48 | `users.emergency`, `users.last_login_at`, ràng buộc khẩn cấp là `admin` |
 | `00038_chung_chi` | 50 | bảng `cert_status` |
-| `00039_oidc` | 51–53 | `users.oidc_issuer`, `oidc_subject` (duy nhất theo cặp), `sessions.refresh_token`, `refresh_at`, bảng `oidc_flows` |
+| `00039_oidc` | 51–53 | `users.oidc_issuer`, `oidc_subject` (duy nhất theo cặp), `oidc_refresh_token`, `oidc_refresh_at`, `login_steps.refresh_token`, bảng `oidc_flows` |
 | `00040_dia_chi_syslog` | 57, 58 | bảng `source_addresses`, `undeclared_senders`, `udp_counts` |
 | `00041_ban_sao_kiem_toan` | 60 | bảng `audit_export` |
 
@@ -397,7 +407,6 @@ CREATE INDEX IF NOT EXISTS login_steps_user_idx ON siem.login_steps (user_id, cr
 GRANT UPDATE (totp_secret, totp_last_step) ON siem.users TO siem_api;
 GRANT SELECT, INSERT, DELETE ON siem.recovery_codes, siem.login_steps TO siem_api;
 GRANT UPDATE (used_at) ON siem.recovery_codes TO siem_api;
--- Ticket 52 thêm vào login_steps cột refresh_token bytea (trong 00039).
 
 -- 00037
 ALTER TABLE siem.users
@@ -427,10 +436,11 @@ ALTER TABLE siem.users
 ALTER TABLE siem.users DROP CONSTRAINT IF EXISTS users_oidc_pair;
 ALTER TABLE siem.users ADD CONSTRAINT users_oidc_pair CHECK ((oidc_issuer IS NULL) = (oidc_subject IS NULL));
 CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_idx ON siem.users (oidc_issuer, oidc_subject);
-ALTER TABLE siem.sessions
-    ADD COLUMN IF NOT EXISTS refresh_token bytea,       -- niêm bằng khoá bản cài
-    ADD COLUMN IF NOT EXISTS refresh_at    timestamptz; -- lúc phải hỏi lại; NULL là không hỏi
-GRANT UPDATE (refresh_token, refresh_at) ON siem.sessions TO siem_api;
+ALTER TABLE siem.users
+    ADD COLUMN IF NOT EXISTS oidc_refresh_token bytea,       -- niêm bằng khoá bản cài
+    ADD COLUMN IF NOT EXISTS oidc_refresh_at    timestamptz; -- lúc phải hỏi lại; NULL là không hỏi
+GRANT UPDATE (oidc_refresh_token, oidc_refresh_at) ON siem.users TO siem_api;
+ALTER TABLE siem.login_steps ADD COLUMN IF NOT EXISTS refresh_token bytea; -- giữ tới khi qua mã hai lớp
 CREATE TABLE IF NOT EXISTS siem.oidc_flows (
     state_sha256   bytea       PRIMARY KEY CHECK (octet_length(state_sha256) = 32),
     browser_sha256 bytea       NOT NULL CHECK (octet_length(browser_sha256) = 32),
@@ -497,6 +507,7 @@ GRANT SELECT ON siem.audit_export TO siem_api;
 | Lệch giờ TOTP nhận | ±1 bước (30 giây) | từ chối |
 | Lượt OIDC đang dở | 10 phút; 10.000 dòng; 20 mỗi địa chỉ trong 10 phút | trang "thử lại sau" |
 | Phiên không refresh token | 1 giờ | đăng nhập lại |
+| Gọi nhà cung cấp | 5 giây | coi như không tới được |
 | Đọc lại chứng chỉ | 30 giây | — |
 | Thân HTTP, thân sau giải nén | 4 MiB mỗi cái, 10.000 bản ghi | 413 |
 | Giải nén cùng lúc | 16 (ngân sách 64 MiB) | 503 + `Retry-After` |
@@ -568,6 +579,8 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 |---|---|
 | Phiên có cờ "chờ mã" thay cho bảng bước chờ | một câu quên xét cờ là vào được bằng mật khẩu không; phiên chờ đẩy phiên thật ra khỏi trần |
 | `state`, `nonce`, PKCE trong cookie mã hoá | không dùng một lần được nếu không có chỗ nhớ |
+| Mỗi phiên một refresh token | Dex huỷ token của lần đăng nhập trước, nên thiết bị thứ hai đá thiết bị thứ nhất |
+| Đóng phiên khi nhà cung cấp trả 500 | database của Dex chết thì mọi người bị đá ra, mà đăng nhập lại cũng cần Dex |
 | Làm mới trong một goroutine nền cho mọi phiên | gọi nhà cung cấp cho cả phiên không ai dùng; nhiều `api` phải giành việc |
 | Chỉ nhớ lần làm mới trong bộ nhớ tiến trình | hai `api` làm mới cùng token xoay vòng và đóng phiên của nhau |
 | Báo lệch giờ cho cả mã tương lai | lộ mã sẽ dùng được sau vài phút |
@@ -582,11 +595,13 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 - **TD-61:** mã hai lớp không chống được trang giả chuyển tiếp (G3A-2); trả khi làm WebAuthn.
 - **TD-62:** `siemctl audit verify` so với bản trong ClickHouse; bản trên kho đối tượng chỉ so được sau khi khôi phục. Kẻ có root sửa cả PostgreSQL lẫn ClickHouse thì chỉ bài khôi phục mới lộ.
 - **TD-63:** bật OIDC rồi, người chưa nối vẫn giữ khoá API cũ cho tới khi hết hạn. Trang sức khoẻ kể tên.
-- Entra, Google chưa thử.
+- **TD-64:** với Dex, người bị gỡ ở nhà cung cấp giữ phiên tới 12 giờ (mục 3.7).
+- Entra, Google, Keycloak chưa thử.
 
 ## 12. Cần ddevtk xem
 
 - **ADR-0049** (mục 3.13): quyết thì ticket 60 mới làm.
+- Với Dex, gỡ một người không đóng phiên của họ trong 15 phút như đã chốt ở G3A-13 (mục 3.7). Cách khác: đóng khi nhà cung cấp trả lỗi quá 1 giờ, đổi lại Dex hỏng lâu thì mọi người bị đá ra.
 - Tài khoản khẩn cấp đăng ký TOTP sẵn lúc tạo, và không có khoá API (mục 3.2).
 - Luật đi kèm mới `do-mat-khau-siem-go` (mục 3.13).
 - Khai khôi phục bằng `siemctl audit restored`; không khai thì `verify` báo đỏ (mục 3.13).

@@ -18,5 +18,6 @@
 - [ ] `TestOIDC_MissingGroupsRefused`: có `role_map` mà token thiếu nhóm, hay không nhóm nào khớp, thì từ chối; trang chỉ nói "không có quyền vào", lý do ở kiểm toán
 - [ ] `redirect_url` khai trong cấu hình; lượt đăng nhập ở bảng `oidc_flows` (migration `00039`), tối đa 20 mỗi địa chỉ trong 10 phút
 - [ ] Nhà cung cấp chết lúc `api` khởi động thì `api` vẫn chạy
+- [ ] Dex của lab và CI ghim `v2.45.1` theo digest (v2.46.1 treo ở lần refresh)
 - [ ] Cấu hình chỉ nằm trong tệp, không sửa được qua web; `client_secret` không ra log (F-11)
 - [ ] Không tải được khoá ký thì từ chối, không bỏ qua bước kiểm; `TestE2E_LoginThroughLabProvider` chạy với Dex thật trong CI

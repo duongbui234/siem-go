@@ -2,7 +2,7 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
-**Thay đổi 29/12/2026 (giai đoạn 3A, ticket 46):** thêm TD-61, TD-62, TD-63 theo [LLD 10](thiet-ke/10-dang-nhap-va-cua-nhan.md), ghi trước khi có mã.
+**Thay đổi 29/12/2026 (giai đoạn 3A, ticket 46):** thêm TD-61 tới TD-64 theo [LLD 10](thiet-ke/10-dang-nhap-va-cua-nhan.md), ghi trước khi có mã.
 
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 44):** trả TD-40; thêm TD-60.
 
@@ -155,3 +155,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-61 | Mã hai lớp kiểu TOTP không chống được trang đăng nhập giả: nó nhận mật khẩu và mã rồi dùng ngay trong 30 giây (G3A-2). Chưa có mã, ticket 47 | Chống hẳn cần khoá bảo mật (WebAuthn): nhiều mã trình duyệt, và cần tên miền cố định | Khi mở web ra ngoài mạng nhà | Xanh | Đang nợ |
 | TD-62 | `siemctl audit verify` so chuỗi với bản sao trong ClickHouse, cùng máy với PostgreSQL. Bản trên kho đối tượng ngoài máy chỉ so được sau khi khôi phục, nên kẻ có root sửa cả hai cơ sở dữ liệu thì lệnh không thấy. Chưa có mã, ticket 60 | Đọc bản ngoài cần khoá giải mã, khoá đó cố ý không nằm trên máy | Khi cần bằng chứng không sửa được mà không phải diễn tập khôi phục | Vàng | Đang nợ |
 | TD-63 | Bật OIDC rồi, người dùng nội bộ chưa nối vẫn giữ khoá API cũ tới khi khoá hết hạn (tối đa 365 ngày); quy tắc vắng 30 ngày chỉ áp cho người đã nối. Chưa có mã, ticket 53 | Tự cắt khoá lúc bật OIDC là làm ngừng script đang chạy mà không ai được báo. Trang sức khoẻ kể tên các khoá đó | Khi có người thứ hai dùng bản cài | Vàng | Đang nợ |
+| TD-64 | Với Dex, người bị gỡ hay đổi email ở nhà cung cấp trả 500 lúc hỏi lại, giống lúc Dex hỏng, nên phiên của họ sống tới hạn 12 giờ thay vì đóng trong 15 phút (G3A-13). Đo ngày 29/12/2026 trên Dex v2.45.1. Chưa có mã, ticket 53 | Đóng phiên khi nhận 500 thì database của Dex chết là đá mọi người ra. Khoá người trong siem-go đóng ngay được | Khi dùng Dex làm nhà cung cấp thật, hay khi Dex trả lỗi phân biệt được | Vàng | Đang nợ |

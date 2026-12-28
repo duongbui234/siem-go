@@ -14,6 +14,8 @@
 
 - [ ] `TestOIDC_RefreshRejectedClosesSession_INV09`; đổi nhóm thì vai trò đổi theo ở lần hỏi kế
 - [ ] Nhà cung cấp chết khác với từ chối: chết thì phiên chạy tiếp tới hạn 12 giờ; không cấp refresh token thì phiên dài 1 giờ
+- [ ] Refresh token giữ theo người, không theo phiên: đăng nhập thiết bị thứ hai không đá thiết bị thứ nhất (Dex huỷ token cũ)
+- [ ] Tài liệu ghi: với Dex, gỡ người ở nhà cung cấp không đóng phiên trong 15 phút (TD-64)
 - [ ] Refresh token mã hoá bằng khoá bản cài; hai yêu cầu cùng làm mới không tự đóng phiên của nhau
 - [ ] `TestAPIKey_OwnerNotSeen30Days_INV09` với đồng hồ giả; còn 7 ngày thì có tin nhắc
 - [ ] Tài liệu ghi: Entra, Google chưa thử
