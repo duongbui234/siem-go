@@ -1,0 +1,46 @@
+# Vector 0.64.0: tail files -> POST /ingest, disk buffer, retry forever.
+data_dir: /data            # holds file checkpoints AND the disk buffer: must survive restarts
+
+secret:
+  siem:
+    type: directory
+    path: /run/siem        # contains a file named "token" (mode 0600) with the bare token
+    remove_trailing_whitespace: true
+
+sources:
+  app_files:
+    type: file
+    include: [/in/*.log]
+    read_from: beginning
+    max_line_bytes: 1048576   # default is 102400 and longer lines are DISCARDED
+    # fingerprint: {strategy: device_and_inode}   # if files may start with identical first lines
+  # Syslog from devices: take the raw line, let the server parse it.
+  # syslog_tcp:
+  #   type: socket
+  #   mode: tcp
+  #   address: 0.0.0.0:5514
+  #   max_length: 1048576
+
+sinks:
+  siem:
+    type: http
+    inputs: [app_files]       # add syslog_tcp here (or give it its own sink + token)
+    uri: http://127.0.0.1:18210/ingest   # real: https://siem.example:8088/ingest
+    method: post
+    auth: {strategy: bearer, token: "SECRET[siem.token]"}
+    # tls: {ca_file: /etc/siem/ca.crt}
+    encoding: {codec: text}
+    framing: {method: newline_delimited}
+    compression: gzip                    # "none" for a server that rejects Content-Encoding
+    # batch.max_bytes is the in-memory size before encoding; stay far below the 4 MiB door.
+    batch: {max_bytes: 1000000, max_events: 1000, timeout_secs: 1}
+    buffer: {type: disk, max_size: 1073741824, when_full: block}
+    acknowledgements: {enabled: true}
+    request:
+      timeout_secs: 30
+      retry_max_duration_secs: 30     # cap of the backoff, NOT a give-up time
+      # retry_attempts: unlimited by default
+    # Without this, 401/403/404 make Vector DROP the batch.
+    retry_strategy:
+      type: custom
+      status_codes: [401, 403, 404, 408, 429, 500, 502, 503, 504]

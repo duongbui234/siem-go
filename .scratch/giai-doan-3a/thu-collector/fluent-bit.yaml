@@ -1,0 +1,53 @@
+# Fluent Bit 5.2.2: tail files -> opentelemetry output -> POST /v1/logs, filesystem storage.
+env:
+  - name: SIEM_TOKEN
+    uri: file:///run/siem/token      # 0600 file with the bare token
+    refresh_interval: 30
+service:
+  flush: 1
+  log_level: info
+  storage.path: /data/storage        # must survive restarts
+  storage.sync: full
+  storage.checksum: on
+  storage.backlog.mem_limit: 16M
+  storage.max_chunks_up: 128
+  storage.keep.rejected: on          # permanently refused chunks are kept on disk, not deleted
+  storage.rejected.path: rejected
+  scheduler.base: 2
+  scheduler.cap: 30                  # default 2000 s
+  grace: 5
+pipeline:
+  inputs:
+    - name: tail
+      tag: app
+      path: /in/*.log
+      db: /data/tail.db              # without it a restart re-reads or skips
+      db.sync: full
+      read_from_head: true
+      storage.type: filesystem
+      buffer_chunk_size: 64k
+      buffer_max_size: 1M            # longer lines: see skip_long_lines
+      skip_long_lines: on            # default off = STOPS watching the whole file
+    # Syslog from devices:
+    # - name: syslog
+    #   tag: sys
+    #   mode: tcp
+    #   listen: 0.0.0.0
+    #   port: 5514
+    #   parser: syslog-rfc5424
+    #   storage.type: filesystem
+  outputs:
+    - name: opentelemetry
+      match: '*'
+      host: 127.0.0.1
+      port: ${SIEM_PORT}
+      logs_uri: /v1/logs
+      # tls: on
+      # tls.ca_file: /etc/siem/ca.crt
+      header: Authorization Bearer ${SIEM_TOKEN}
+      logs_body_key: log             # body = the line itself
+      batch_size: 1000               # hard cap on records per request (the http output has none)
+      compress: gzip
+      retry_limit: no_limits         # default is 1 retry
+      storage.total_limit_size: 2G
+      workers: 1

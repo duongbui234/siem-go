@@ -1,0 +1,54 @@
+# OTel Collector contrib 0.167.0: filelog -> otlphttp -> POST /v1/logs, persistent queue.
+extensions:
+  file_storage:
+    directory: /data/storage         # offsets + queue: must survive restarts
+    create_directory: true
+    fsync: true
+  bearertokenauth:
+    filename: /run/siem/token        # 0600 file with the bare token; re-read on change
+
+receivers:
+  filelog:
+    include: [/in/*.log]
+    start_at: beginning              # default "end" skips what was there first
+    storage: file_storage            # without it offsets are lost on restart
+    max_log_size: 1MiB               # longer lines are split
+    retry_on_failure: {enabled: true, max_elapsed_time: 0}
+  # Syslog from devices:
+  # tcp_log:
+  #   listen_address: 0.0.0.0:5514
+  #   max_log_size: 1MiB
+
+exporters:
+  otlp_http:
+    logs_endpoint: ${env:SIEM_URL}   # e.g. https://siem.example:8088/v1/logs
+    auth: {authenticator: bearertokenauth}
+    # tls: {ca_file: /etc/siem/ca.crt}
+    compression: gzip
+    timeout: 30s
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 0            # default 5m, after which data is DROPPED
+    sending_queue:
+      enabled: true
+      storage: file_storage          # default is a memory queue
+      sizer: items
+      queue_size: 10000000
+      block_on_overflow: true        # default false = drop when full
+      num_consumers: 4
+      batch:
+        flush_timeout: 1s
+        sizer: items                 # caps the record count, not the bytes
+        min_size: 500
+        max_size: 1000
+
+service:
+  extensions: [file_storage, bearertokenauth]
+  telemetry:
+    metrics: {level: none}
+  pipelines:
+    logs:
+      receivers: [filelog]
+      exporters: [otlp_http]        # no "batch" processor: it holds data in memory only

@@ -17,3 +17,6 @@
 - [ ] Token nằm trong tệp riêng 0600, không nằm trong mẫu
 - [ ] Trang nguồn đưa đúng mẫu theo loại nguồn; phiên bản collector đã thử ghi trong mẫu
 - [ ] Bên nào phép thử 6 cho thấy bỏ lô thì mẫu ghi rõ và nêu cách khác
+- [ ] Fluent Bit gửi bằng đầu ra `opentelemetry`; một bài dồn 100.000 dòng tồn sẵn không có lô nào bị 413
+- [ ] Một dòng 5 MB qua OTel không làm mất dòng nào khác
+- [ ] Tài liệu có thứ tự đổi token, trần thân của proxy và giới hạn của rsyslog (LLD 10 mục 3.12)

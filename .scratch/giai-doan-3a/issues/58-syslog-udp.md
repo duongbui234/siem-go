@@ -17,3 +17,5 @@
 - [ ] Kafka nghẽn: đầy 8 MiB thì bỏ và đếm; gói nhân đã bỏ cũng được đếm, thành hai số riêng
 - [ ] Mất 0,1% ở 1.000 gói mỗi giây trở lên thì có báo động; số đo lại sau khi có mã, so với phép thử 8
 - [ ] `FuzzUDP`; địa chỉ gửi giả mạo được, và tài liệu nói thẳng điều đó
+- [ ] Bộ đệm nhận thật dưới 8 MiB thì có cảnh báo lúc khởi động, kèm lệnh `sysctl`
+- [ ] Tài liệu nói UDP chỉ đúng ở mạng của máy: qua cổng ánh xạ của Docker địa chỉ gửi bị đổi và mất gói không đếm được

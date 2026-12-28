@@ -60,8 +60,30 @@ siemctl audit verify
   - **Người bị gỡ (hay đổi email) rồi Dex khởi động lại: 500 `{"error":"invalid_request"}`, giống hệt lúc database của Dex chết.**
   - Dex v2.46.1 treo cả nhà cung cấp ở lần refresh đầu (bộ nhớ, sqlite) hay khi 12 người refresh cùng lúc (postgres) mà `/healthz` vẫn 200. Lab và CI ghim v2.45.1 theo digest; v2.45.1 không bắt PKCE, nên bài PKCE dùng nhà cung cấp giả.
   - Keycloak chưa thử (ticket 62).
-- **Bốn collector** (phép thử 6): ⏳ chờ số đo.
-- **Mất gói UDP** (phép thử 8): ⏳ chờ số đo.
+- **Bốn collector** (phép thử 6), bản thật gửi vào máy chủ giả trên máy này, đệm đĩa bật, gửi lại không giới hạn, cả bốn nén gzip: rsyslog 8.2610.0 và Vector 0.64.0 gửi `/ingest` (`text/plain`); Fluent Bit 5.2.2 và OpenTelemetry Collector contrib 0.167.0 gửi `/v1/logs` (protobuf). "Đủ" là mọi dòng tới máy chủ.
+
+  | Tình huống | rsyslog | Vector | Fluent Bit | OTel |
+  |---|---|---|---|---|
+  | Gửi đều; 100.000 dòng tồn sẵn; dòng 4 KiB | đủ | đủ | đủ | đủ |
+  | 503 + `Retry-After` suốt 75 tới 90 giây | đủ | đủ | đủ | đủ |
+  | Máy chủ không nghe khoảng một phút | chưa thử | đủ | đủ | đủ |
+  | Làm theo `Retry-After` | không, 5 giây cố định | không, tự lùi | không, tự lùi | có |
+  | Khởi động lại khi đang bị 503 | 27 và 101 dòng (hai lượt) sang `errorfile`, không tự gửi lại | đủ | đủ | đủ |
+  | `kill -9` khi đang bị 503 | mất hẳn 927 dòng (một lượt) | đủ | đủ | đủ |
+  | 413 cho một lô | chưa thử | mất cả lô | mất cả lô | mất cả lô |
+  | 401 hay 403 trong 30 giây | chưa thử | đủ, nhờ `retry_strategy` tự khai | mất lô | mất lô |
+  | Một dòng 1,5 MB | chưa thử | bỏ dòng đó | bỏ dòng đó | cắt thành nhiều dòng |
+  | Một dòng 5 MB | chưa thử | bỏ dòng đó | bỏ dòng đó | mất 20 trong 30 dòng (lô quá 4 MiB) |
+
+  - Đầu ra `http` của Fluent Bit không có trần số bản ghi: 100.000 dòng tồn trên đĩa thành ba lô 30 tới 40 nghìn, bị 413, mất cả 100.000.
+  - Vector gửi HEC (`splunk_hec_logs`) nhận 200 không có `ackId` bình thường, qua cả đợt 503: đủ 3.000 dòng. Bên gửi HEC khác chưa thử.
+  - Chưa thử: TLS, mạng thật, chạy lâu, syslog đi qua collector.
+- **Mất gói UDP** (phép thử 8), đo trên máy này (20 nhân), bên gửi và bên nhận cùng máy, mỗi ô một lượt 5 giây:
+  - Bộ đệm nhận mặc định (212.992 byte) không mất gói nào khi gửi đều tới 10.000 gói mỗi giây. Gửi dồn lượng của một giây thành một loạt, gói 2 KiB, thì mất tới 19%, lặp lại có lượt 57%. Xin 8 MiB thì 12 lượt lặp không mất gói nào.
+  - Tiến trình khựng 0,5 giây ở 1.000 gói mỗi giây: mất 281 gói với mặc định, 0 với 8 MiB.
+  - Đóng cổng rồi mở lại ngay: mất khoảng 200 gói ở 1.000 gói mỗi giây.
+  - Qua cổng ánh xạ của Docker (`-p …/udp`): địa chỉ gửi bị đổi thành `172.17.0.1` khi gửi từ chính máy hay từ container khác; gửi dồn qua `docker-proxy` mất 43–65% mà bộ đếm của chương trình vẫn bằng 0.
+  - Chưa đo: card mạng thật, bên gửi ở máy khác, chạy lâu.
 
 ### 3.1 Mã hai lớp (ticket 47)
 
@@ -325,18 +347,39 @@ Dải rộng nhất cho khai: `/8` (IPv4), `/32` (IPv6). Khai rộng hơn là m�
 
 **TCP:** dùng lại bộ tách khung của syslog TLS (đếm byte hoặc LF) và vòng đọc của nó: `PublishWait` chặn khi Kafka nghẽn, tức ngừng đọc, TCP tự bóp bên gửi. Tra lại địa chỉ ở mỗi bản ghi. SIGTERM đóng êm.
 
-**UDP:** một gói là một bản ghi (RFC 5426); bỏ `\n` cuối; gói rỗng đếm là hỏng. ⏳ Cỡ bộ đệm nhân, số goroutine và cách đọc số gói nhân bỏ chốt theo phép thử 8.
+**UDP:** một gói là một bản ghi (RFC 5426); bỏ `\n` cuối; gói rỗng đếm là hỏng. Cổng mở bằng `"udp"` nên IPv4 tới dưới dạng `::ffff:a.b.c.d`: tra địa chỉ bằng `src.Addr().Unmap().WithZone("")`.
 
-- Một goroutine đọc, chép byte ra, `Publish` **không chặn**: hàng 8 MiB của nguồn đầy (Kafka nghẽn) hay hàng đợi Kafka đóng thì bỏ và đếm. Chặn ở đây thì một nguồn ồn làm mất gói của mọi nguồn.
+- Một goroutine đọc cho mỗi cổng, bộ đệm đọc 64 KiB (gói lớn nhất 65.527 byte nên không bao giờ bị cắt), `ReadFromUDPAddrPort` (không cấp phát), chép đúng n byte rồi `Publish` **không chặn**. Đo: một goroutine theo kịp khoảng 300 nghìn gói mỗi giây, nên chưa cần nhiều.
+- Hàng đợi: trần 8 MiB mỗi nguồn sẵn có của `publish`. Đầy (Kafka nghẽn) hay hàng đợi Kafka đóng thì bỏ và đếm; chặn ở đây thì một nguồn ồn làm mất gói của mọi nguồn. Mỗi bản ghi tính thêm 512 byte, nên ở 1.000 gói mỗi giây hàng này đỡ được khoảng 10 giây với gói 200 byte và khoảng 3 giây với gói 2 KiB.
+- Bộ đệm của nhân: `SetReadBuffer(8<<20)`, đọc lại số thật bằng `getsockopt(SO_RCVBUF)`; dưới 8 MiB thì log cảnh báo kèm lệnh `sysctl -w net.core.rmem_max=4194304`. Linux mặc định (`rmem_max` 212992) chỉ cho 425.984 byte. Không dùng `SO_RCVBUFFORCE` vì nó cần `CAP_NET_ADMIN`. Khi có `siemctl doctor` (3B.10) thì nó kiểm mức này.
+- Số gói nhân bỏ: `getsockopt(SOL_SOCKET, SO_MEMINFO)`, phần tử thứ 8 (`SK_MEMINFO_DROPS`), đọc mỗi 10 giây và một lần trước khi đóng. Bộ đếm là `uint32` và quay vòng: cộng dồn `uint32(cur-prev)` vào `uint64`. Đặt ở tệp `//go:build linux`.
+- Đóng: đọc nốt hàng của nhân, tối đa 1 giây, đọc số gói nhân bỏ rồi đóng. Gói tới lúc cổng đóng thì mất và không đếm được.
 - Mã bản ghi: `SyslogEventID` với mã kết nối sinh một lần mỗi lần bật cổng và số thứ tự tăng dần.
 - Hai số riêng: bỏ vì đầy hàng đợi, và nhân bỏ. Ghi `siem.udp_counts` mỗi phút. Việc nền mở sự cố gấp khi 5 phút gần nhất có từ 1.000 gói mỗi giây và mất từ 0,1%.
 - Địa chỉ gói UDP giả được: ghi thẳng ở trang nguồn và tài liệu.
+- **Chỉ đúng ở mạng của máy** (`network_mode: host`, như `deploy/single` đang chạy). Qua cổng ánh xạ của Docker thì địa chỉ, tức danh tính, có thể sai, và mất gói trong `docker-proxy` không đếm được. Tài liệu phải nói rõ.
+- **Con số được phép nói:** tỉ lệ mất trong số gói đã tới socket, không tính lúc khởi động lại. Mất trên đường truyền, ở card mạng hay do vỡ mảnh IP thì bên nhận không biết. Trước khi nói phải đo trên mã thật ít nhất 10 phút.
 
 **Nhãn "danh tính yếu":** trang nguồn (nguồn có địa chỉ), trang sự kiện (`source_auth = address`), trang cảnh báo (nguồn của cảnh báo có địa chỉ).
 
 ### 3.12 Mẫu cấu hình bốn collector (ticket 59)
 
-⏳ Chốt đường gửi, phiên bản và điều phải cảnh báo theo phép thử 6. Khung đã chốt: `deploy/collectors/{rsyslog,vector,fluent-bit,otelcol}`; đệm đĩa, gửi lại không giới hạn, lô dưới 4 MiB, token ở tệp 0600 riêng; trang nguồn hiện mẫu theo loại nguồn; `TestE2E_Collectors` chạy đúng tệp mẫu với collector thật, dừng Kafka 5 phút.
+Mẫu ở `deploy/collectors/{rsyslog,vector,fluent-bit,otelcol}`, ghi phiên bản đã thử ở mục 3.0; bản nháp đã chạy được ở `.scratch/giai-doan-3a/thu-collector/`. Trang nguồn hiện mẫu theo loại nguồn. `TestE2E_Collectors` chạy đúng tệp mẫu với collector thật, dừng Kafka 5 phút.
+
+| Bên | Đường gửi | Cấu hình không được thiếu |
+|---|---|---|
+| rsyslog | `omhttp` tới `/ingest` | `queue.type="Disk"`; `action.resumeRetryCount="-1"`; `httpretrycodes` có 401, 403, 404; `errorfile` |
+| Vector | `http` tới `/ingest` | `buffer.type: disk`, `when_full: block`; `retry_strategy` có 401, 403, 404 |
+| Fluent Bit | đầu ra `opentelemetry` tới `/v1/logs`, **không dùng `http`** | `storage.type: filesystem`; `retry_limit: no_limits`; `storage.keep.rejected: on` |
+| OTel | `otlphttp` tới `/v1/logs` | `file_storage` có `fsync`; `max_elapsed_time: 0`; `block_on_overflow: true`; không dùng processor `batch` |
+
+Mẫu nào cũng gửi tối đa 1.000 bản ghi một lô và để token ở tệp 0600 riêng. OTel chỉ đếm bản ghi nên một lô có thể quá 4 MiB và mất cả lô: ticket 59 đặt thêm trần theo byte, hoặc trần độ dài dòng đủ nhỏ, và bài dòng 5 MB không được làm mất dòng nào khác.
+
+Tài liệu của mẫu nói thẳng:
+
+- **Đổi token:** thêm token mới, đợi 10 giây (bản chụp nguồn đọc lại mỗi 5 giây), đổi tệp ở collector, thấy log vào rồi mới thu hồi token cũ. Fluent Bit và OTel bỏ lô khi gặp 401 hay 403. Bên nào phải khởi động lại mới đọc tệp mới thì ticket 59 thử rồi ghi.
+- Proxy đứng trước siem-go phải cho thân ít nhất 4 MiB; trần nhỏ hơn là 413 và mất lô.
+- rsyslog: khởi động lại lúc siem-go đang từ chối thì xem `errorfile`; bị `kill -9` lúc đó thì mất dòng. Cần không mất qua khởi động lại thì dùng một trong ba bên kia.
 
 ### 3.13 Bản sao kiểm toán rời PostgreSQL (ticket 60)
 
@@ -514,7 +557,9 @@ GRANT SELECT ON siem.audit_export TO siem_api;
 | Thuộc tính vỏ của một bản ghi | 256 cái, 64 KiB | cắt, `envelope_error` |
 | Dải địa chỉ khai | 1.024; không rộng hơn `/8`, `/32` | từ chối lúc khai |
 | Địa chỉ lạ được nhớ | 100 | bỏ địa chỉ cũ nhất |
-| Gói UDP | 65.507 byte | — |
+| Gói UDP | 65.527 byte | — |
+| Bộ đệm nhận UDP của nhân | xin 8 MiB | nhân bỏ, có đếm |
+| Đọc nốt khi đóng cổng UDP | 1 giây | đóng, phần còn lại mất |
 | Một lượt chép kiểm toán | 500 dòng | chạy tiếp ngay |
 
 ## 6. Khi lỗi
@@ -581,6 +626,9 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 | `state`, `nonce`, PKCE trong cookie mã hoá | không dùng một lần được nếu không có chỗ nhớ |
 | Mỗi phiên một refresh token | Dex huỷ token của lần đăng nhập trước, nên thiết bị thứ hai đá thiết bị thứ nhất |
 | Đóng phiên khi nhà cung cấp trả 500 | database của Dex chết thì mọi người bị đá ra, mà đăng nhập lại cũng cần Dex |
+| Chuyển cổng UDP bằng `SO_REUSEPORT` để khởi động lại không mất gói | compose tạo lại container thì dừng bản cũ trước; nó còn cho tiến trình thứ hai cùng UID bám cổng mà không báo gì |
+| Hàng đợi UDP 32 MiB | trần 8 MiB đã chốt cho mọi nguồn; tăng khi số đo trên mã thật đòi |
+| Đếm gói nhân bỏ bằng `/proc/net/udp`, `RcvbufErrors` hay `SO_RXQ_OVFL` | lần lượt: phải phân tích chữ; tính cả không gian mạng; không thấy gói bỏ ở đuôi hàng |
 | Làm mới trong một goroutine nền cho mọi phiên | gọi nhà cung cấp cho cả phiên không ai dùng; nhiều `api` phải giành việc |
 | Chỉ nhớ lần làm mới trong bộ nhớ tiến trình | hai `api` làm mới cùng token xoay vòng và đóng phiên của nhau |
 | Báo lệch giờ cho cả mã tương lai | lộ mã sẽ dùng được sau vài phút |
@@ -606,3 +654,4 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 - Luật đi kèm mới `do-mat-khau-siem-go` (mục 3.13).
 - Khai khôi phục bằng `siemctl audit restored`; không khai thì `verify` báo đỏ (mục 3.13).
 - Hai thư viện mới ngoài thứ đã chốt: `rsc.io/qr` cho mã QR, kiểu OTLP bản `slim`.
+- rsyslog vẫn nằm trong bốn mẫu dù mất dòng khi bị `kill -9` lúc siem-go đang từ chối (mục 3.0); ba bên kia không mất.
