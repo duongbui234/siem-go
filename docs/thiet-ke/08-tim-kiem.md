@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 2: các lát 3A.1c, 3A.4, 3A.6b. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 12 tới 26 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
 
+**Thay đổi 28/12/2026 (ticket 24):** mục 3.9 viết điều kiện giờ của câu xét trên khoá sắp xếp, nói rõ bất biến trừ dòng không ghi giờ, và thêm số đo; mục 9 thêm tên test.
+
 **Thay đổi 28/12/2026 (ticket 23):** mục 3.8 phần câu gom viết lại theo mã: mỗi sự kiện tính một lần theo bản mới nhất, kho gom `stats`, `top`, `rare`, `timechart`, `chart`, Go tính mốc ngày; `eval` chưa đẩy được (TD-52). Mục 3.7: ô từ một ngày bắt đầu ở giây đầu tiên của ngày. Câu có hai `sort` không còn được kho xếp hộ; mục 9 thêm tên test.
 
 **Thay đổi 28/12/2026 (ticket 22):** mục 3.8 viết lại theo mã: ba mức đúng, từng phép so được đẩy, câu danh sách đọc từng đợt, `sort` nào kho xếp hộ, `tail` vì sao không đẩy; mục 9 thêm tên test.
@@ -547,7 +549,7 @@ P = now64(3) của ClickHouse;  W = siem.duplicate_scan.scanned_until (chưa có
 2. gộp các giờ thành cụm ≤ 4 triệu dòng; mỗi cụm:
      SELECT DISTINCT arrayJoin(h) FROM (
        SELECT groupUniqArray(toStartOfHour(time)) AS h FROM events
-       WHERE time >= đầu_cụm - 26h  [AND time < cuối_cụm + 27h]      -- bỏ cận trên khi cụm có dòng muộn
+       WHERE toStartOfHour(time) >= đầu_cụm - 26h  [AND toStartOfHour(time) <= cuối_cụm + 26h]   -- bỏ cận trên khi cụm có dòng muộn
          AND event_id IN (SELECT event_id FROM events
                           WHERE ingest_time >= W-60s AND ingest_time < P AND toStartOfHour(time) IN cụm)
        GROUP BY event_id HAVING count() > 1)
@@ -557,7 +559,18 @@ P = now64(3) của ClickHouse;  W = siem.duplicate_scan.scanned_until (chưa có
 
 Lùi 60 giây vì `ingest_time` đóng dấu lúc INSERT bắt đầu còn dòng hiện ra lúc xong (tối đa 30 giây). Kho chết giữa chừng: `scanned_until` đứng yên, lần sau làm lại; đánh dấu thừa không sai gì. Quá hạn thì có sự cố như mọi việc nền khác. Lần đầu mọi dòng đều mới, nên nó xét cả kho một lượt theo cụm.
 
-**Bất biến:** sau một lượt, mọi cặp dòng cùng `event_id` mà cả hai nhận trước `P − 60s` đều có **giờ của cả hai** trong `duplicate_hours`.
+Điều kiện giờ viết trên `toStartOfHour(time)` nên kho dùng được khoá sắp xếp, và dòng trước 1970 (ClickHouse chặn giờ của chúng về 1970) vẫn nằm trong cửa sổ cùng giờ được đánh dấu. Câu 2 và `W` mới ghi trong **một** giao dịch PostgreSQL: mốc không bao giờ tiến mà thiếu giờ. `siem_app` không xoá được giờ đã đánh dấu.
+
+**Bất biến:** sau một lượt, mọi cặp dòng cùng `event_id` mà một bên nhận trong quãng vừa xét đều có **giờ của cả hai** trong `duplicate_hours`, trừ cặp **cả hai không ghi giờ** và cách nhau quá 26 giờ. Cặp đó đường đếm nhanh không bao giờ đếm thẳng (xem dưới).
+
+**Đo ngày 28/12/2026** (lab, một máy, ClickHouse 26.8), 3,6 triệu dòng trong một giờ, 1% trùng:
+
+| Lượt | Thời gian | Bộ nhớ đỉnh |
+|---|---|---|
+| Cả 3,6 triệu dòng đều mới (bắt kịp một giờ ở 1.000 sự kiện/giây) | 1,0 đến 1,3 s | 492 MiB |
+| 300.000 dòng mới (năm phút) trên nền đó | 140 ms | |
+
+Câu kiểu luật (gom một cửa sổ 5 phút của cùng bảng) chạy một mình: p50 8 ms, cao nhất 13 ms; chạy trong khi câu xét lặp liên tục: p50 13 ms, cao nhất 17 ms.
 
 **Lúc tìm**, khi câu gom có phép đếm, `sum`, `avg` hay phân vị, khoảng có `scanned_until` trong vòng 1 giờ, và `install.profile` không phải `cluster`:
 
@@ -787,7 +800,8 @@ Thứ tự làm: 13, 14, 15, 16, 18, 17, 19, 20, 21, 22, 23, 24, 25, 26. Mỗi t
 | Lệnh gom | `TestRun_StatsAggregations`, `TestRun_StatsPercentileIndex`, `TestRun_StatsByList`, `TestRun_TopRare`, `TestRun_Bin`, `TestRun_Timechart`, `TestRun_TimechartDays_ADR0048`, `TestRun_TimechartOthers`, `TestRun_Chart`, `TestCompile_GatherErrors`; trần: `TestRun_GroupCapKeepsSmallestKeys_INV10`, `TestRun_TruncatedThenRanked_INV10`, `TestRun_ValuesCap_INV10`, `TestRun_GatherLimits_INV10`, `TestSearch_StatsOverLimit_INV10`, `TestSearch_GatherLimitCodes_INV10`, `TestAggregate_ManyGroups_INV10` | 21 |
 | Đẩy xuống | `TestCondition_INV08`, `TestLikeEscape_INV08`, `TestOrderBy_INV08`, `TestScanSQL_OrderAndLimit_INV08`, `TestScan_TextUsesIndex` (đọc `EXPLAIN`), `TestRun_ListBatches_INV08`, `TestRun_SortPushdown_INV08`, `TestRun_SortPushdownBatches_INV08`, `TestRun_SortOneRowPerEvent_INV08` | 22 |
 | Hai đường | `TestTwoPaths_Filter_INV08`, `TestTwoPaths_FilterEdges_INV08` (22); `TestTwoPaths_AllCommands_INV08` (10.000 câu, in hạt giống khi đỏ), `TestTwoPaths_TimeZone_INV08`, `TestAggregate_GroupCapKeepsWholeGroups_INV10`, `TestAggregateSQL_Pushed_INV08`, `TestRun_StatsNewestCopy_INV08`, `TestRun_AggregatorPivot_INV08`, `TestRun_AggregatorStages` (23) | 22, 23 |
-| Đếm nhanh | `TestCount_FastEqualsExact_INV11`: trùng trong một giờ, vắt hai giờ, tới sau lúc xét, không ghi giờ | 24, 25 |
+| Đánh dấu giờ trùng | `TestDuplicateHours_INV11`, `TestClusters`, `TestDuplicateJob_INV11`, `TestRoles_MarkedHoursStay_INV11`, `TestJobs_MarksDuplicateHours_INV11` | 24 |
+| Đếm nhanh | `TestCount_FastEqualsExact_INV11`: trùng trong một giờ, vắt hai giờ, tới sau lúc xét, không ghi giờ | 25 |
 | Đo NFR-21 | `make bench-search` | 25 |
 
 ## 10. Phương án đã loại

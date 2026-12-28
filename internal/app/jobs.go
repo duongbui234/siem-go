@@ -144,6 +144,11 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	background = append(background, early...)
+	duplicates, err := reconcile.DuplicateJob(events, pool, d.Metrics)
+	if err != nil {
+		return fail(err)
+	}
+	background = append(background, duplicates)
 	if archiving {
 		arc, err := s.newArchiver(d, events, pool)
 		if err != nil {
@@ -160,7 +165,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	}
 	issues, err := monitor.New(monitor.Config{
 		DB: pool, Jobs: jobNames(background), Log: d.Logger,
-		OnStore: []string{retention.CheckJob, reconcile.JobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName},
+		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName},
 		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName},
 		Tell:    TellIssues,
 		// Khai hay không khai bản lưu thì con số cũng vô hại: không có archive-late thì không có gì để che.

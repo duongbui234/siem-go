@@ -155,7 +155,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `detect`    | Luật theo lịch: đọc tệp luật, cửa sổ bị chạm, quyền chạy, mốc                      | có          |
 | `alert`     | Cảnh báo: khoá, upsert, trạng thái                                                                        | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang                                                              | có          |
-| `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng                                                    | có          |
+| `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |
 | `archive`   | Xuất Parquet đã mã hoá, bản kê                                                                                 | có          |
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
 | `notify`    | Kênh gửi (email, Telegram, Slack, webhook), hộp thư chờ (outbox) và nhịp chuông canh. `monitor` và `detect` báo tin qua hàm mà `app` nối vào | có          |

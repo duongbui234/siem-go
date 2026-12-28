@@ -64,6 +64,8 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | `job-late:` | Nhẹ sau 3 chu kỳ, gấp sau gấp đôi thế và ít nhất 1 giờ | Một việc nền không chạy tốt, nên những gì nó canh là "không biết" | Tin nói loại lỗi gần nhất; log của `jobs`. `job-late:wal-check` là nặng nhất: việc đó canh WAL, cả sao lưu, khôi phục thử và phiếu khôi phục | Dừng ClickHouse 15 phút: `disk-check` hỏng. Nó hiện ở `siemctl issues`, còn tin thì `store-late` đã mang |
 | `channel-down:` | Gấp | Một kênh gửi không gửi được; các kênh khác đang nhận thay | `siemctl notify list` nói loại lỗi; `siemctl notify update`, rồi `notify test` | Thêm kênh webhook trỏ vào cổng không ai nghe, gõ `notify test` ba lần. Đừng sai mật khẩu hộp thư thật: dễ bị khoá tài khoản |
 
+`job-late:duplicate-scan` là việc đánh dấu giờ có bản trùng. Nó đứng thì câu gom trên khoảng lớn đếm chậm hơn, không sai. Sau khi nạp dữ liệu vào ClickHouse mà **giữ `ingest_time` cũ** (khôi phục bản sao lưu của ClickHouse, nạp lại bản lưu), việc này không thấy các dòng đó là mới: xoá mốc của nó để xét lại cả kho, bằng tài khoản quản trị PostgreSQL: `DELETE FROM siem.duplicate_scan;`. Giờ đã đánh dấu thì giữ nguyên.
+
 Hai chuyện không nằm trong bảng, vì siem-go không báo được chúng: PostgreSQL chết, và cả máy chết. Chuông canh ở ngoài lo hai chuyện đó.
 
 ## Đã kêu thật chưa

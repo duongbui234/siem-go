@@ -1,6 +1,6 @@
 # 24: Biết giờ nào trong kho không có bản trùng
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** reconcile, storage, app
 **Thiết kế:** mục 3A.4 (đếm nhanh) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); INV-11, TD-30, ca nano số 7. [LLD 08](../../../docs/thiet-ke/08-tim-kiem.md) mục 3.9
@@ -12,7 +12,7 @@
 
 **Kiểm nhanh:** gửi một lô hai lần, chờ việc nền, xem giờ đó bị ghi là có trùng
 
-- [ ] Ca có trùng trong một giờ, trùng vắt hai giờ, dòng trùng tới sau lúc xét, dòng không ghi giờ: không ca nào ra "không trùng" sai
-- [ ] Việc nền ghi lần chạy gần nhất, quá hạn thì có báo động như mọi việc nền khác
-- [ ] Xét 3,6 triệu dòng mà không làm luật trễ; số đo ghi vào LLD 08
-- [ ] Kho chết giữa chừng thì giờ đó ở lại "chưa xét", tức là đếm theo cách chậm mà đúng
+- [x] Ca có trùng trong một giờ, trùng vắt hai giờ, dòng trùng tới sau lúc xét, dòng không ghi giờ: không ca nào ra "không trùng" sai
+- [x] Việc nền ghi lần chạy gần nhất, quá hạn thì có báo động như mọi việc nền khác
+- [x] Xét 3,6 triệu dòng mà không làm luật trễ; số đo ghi vào LLD 08
+- [x] Kho chết giữa chừng thì giờ đó ở lại "chưa xét", tức là đếm theo cách chậm mà đúng
