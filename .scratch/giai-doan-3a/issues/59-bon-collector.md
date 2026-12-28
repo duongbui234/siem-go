@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** ops, e2e, docs
-**Thiết kế:** mục 3A.7 (mẫu cấu hình) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); INV-01, bài thoát 8. Chi tiết nằm ở LLD 10, do ticket 46 viết
+**Thiết kế:** mục 3A.7 (mẫu cấu hình) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); INV-01, bài thoát 8. Chi tiết: [LLD 10](../../../docs/thiet-ke/10-dang-nhap-va-cua-nhan.md) mục 3.12
 **Bài học:** `docs/bai-hoc/giai-doan-3a/59-e2e-voi-container.md`, dựng container của người khác trong test; đếm mất và trùng theo mã dòng
 
 **What to build:** Chép một tệp vào rsyslog, Vector, Fluent Bit hay OpenTelemetry Collector là gửi được, và Kafka chết 5 phút cũng không mất dòng nào.

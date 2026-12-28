@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** ingest, siemctl
-**Thiết kế:** mục 3A.7 (syslog), 6 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); T-35. Chi tiết nằm ở LLD 10, do ticket 46 viết
+**Thiết kế:** mục 3A.7 (syslog), 6 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); T-35. Chi tiết: [LLD 10](../../../docs/thiet-ke/10-dang-nhap-va-cua-nhan.md) mục 3.11
 **Bài học:** `docs/bai-hoc/giai-doan-3a/58-packetconn.md`, `net.PacketConn` không có kết nối: một goroutine đọc, chép byte ra trước khi đọc gói kế; bộ đệm của nhân
 
 **What to build:** Tường lửa và bộ định tuyến chỉ biết UDP gửi được vào. Gói nào mất thì có số, vì UDP không nằm trong lời hứa "không mất".

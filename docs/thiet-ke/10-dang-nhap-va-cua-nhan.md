@@ -1,0 +1,593 @@
+# LLD 10. Đăng nhập, TLS, cửa nhận và bản sao kiểm toán (đợt 4)
+
+**Trạng thái:** Đã duyệt theo uỷ quyền ddevtk ngày 27/12/2026 ([quy trình](../quy-trinh-ky-thuat.md) mục 2.4), **trừ mục 3.13** (ticket 60) còn chờ [ADR-0049](../adr/0049-ma-su-kien-kiem-toan-gom-bam-cua-dong.md). Mục 12 ghi những chỗ người viết tự chọn.
+
+**Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 4: 3A.2, 3A.3 (phần ra ngoài), 3A.6 (TLS), 3A.7. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 46 tới 60 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
+
+**Thay đổi 29/12/2026:** bản đầu.
+
+Đọc [kế hoạch 3A](../ke-hoach/giai-doan-3a.md) mục 3A.2, 3A.3, 3A.6, 3A.7, [ADR-0023](../adr/0023-ban-chup-nguon-va-token.md), [ADR-0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) và [ADR-0046](../adr/0046-tai-khoan-rieng-cho-api.md) trước. Kế hoạch nói **làm gì và vì sao**; tài liệu này nói **làm thế nào**, và ghi số đã đo.
+
+## Tiêu chí đủ thiết kế
+
+- [x] 1. Mục tiêu, không phải mục tiêu, `INV-xx` và `NFR-xx` (mục 1)
+- [x] 2. Phương án đã loại (mục 10)
+- [x] 3. Hợp đồng đã chạy thử (mục 3.0)
+- [x] 4. Trình tự có nhánh lỗi; phụ thuộc chết hoặc chậm thì sao (mục 3, 6)
+- [x] 5. Danh tính lấy từ đâu; `T-xx` mới đã vào mô hình đe doạ (mục 3; T-61 tới T-66)
+- [x] 6. Mọi trần có số và hành vi khi chạm (mục 5)
+- [x] 7. Metric và log (mục 7)
+- [x] 8. Kế hoạch test (mục 9)
+- [x] 9. Chuyển từ mã hiện có (mục 8)
+- [x] 10. Việc còn mở không chặn mã (mục 11)
+- [ ] 11. Không còn chỗ nào phải hỏi riêng ddevtk: **còn một chỗ**, ADR-0049 cho ticket 60
+
+## 1. Phạm vi
+
+**Mục tiêu:**
+
+- Quản trị có mã hai lớp; tổ chức đăng nhập bằng nhà cung cấp danh tính của mình; có đường vào khi nhà cung cấp chết.
+- Web mở được từ máy khác qua TLS; đổi chứng chỉ không phải khởi động lại.
+- Gửi log vào được bằng Splunk HEC, OTLP/HTTP, syslog TCP và UDP, thân nén gzip; bốn collector có mẫu cấu hình chạy thật.
+- Dấu vết kiểm toán rời khỏi PostgreSQL.
+
+**Không phải mục tiêu:** mTLS cho web hay cho HEC; SAML, LDAP; syslog qua DTLS hay RELP; OTLP traces và metrics; OTLP qua gRPC; HEC `ack`; nhiều nhà cung cấp danh tính cùng lúc; mã hai lớp bằng khoá bảo mật (WebAuthn, TD-61).
+
+**Bất biến và yêu cầu:** INV-01 (200 là đã bền), INV-03 (nguồn từ danh tính), INV-04 (không bỏ bản ghi hỏng), INV-09 (mất quyền có hiệu lực), INV-10 (trần phải báo), INV-11, INV-15 (PostgreSQL chết vẫn nhận); NFR-17.
+
+## 2. Chạy thử khi xong
+
+```bash
+# Mã hai lớp: trang /me, quét mã QR, đăng xuất, đăng nhập lại.
+siemctl user create -emergency khan-cap                 # in mật khẩu, khoá TOTP, 10 mã khôi phục một lần
+curl --cacert ca.crt https://may-siem:8087/login        # từ máy khác
+curl -X POST -H "Authorization: Splunk $TOKEN" https://may-siem:8445/services/collector/event -d '{"event":"xin chao"}'
+gzip -c lo.log | curl --data-binary @- -H "Content-Encoding: gzip" -H "Authorization: Bearer $TOKEN" https://may-siem:8445/ingest
+siemctl source address add fw -channel udp -cidr 192.168.1.1/32   # rồi logger -d -n may-siem -P 5514 thu
+siemctl audit verify
+```
+
+## 3. Thiết kế
+
+### 3.0 Đã thử ngày 29/12/2026
+
+- **DDL của mục 4** chạy hai lần liền trên PostgreSQL 18.7, sau toàn bộ migration 00001 tới 00035, trong một database tạm: cả hai lượt xanh. `siem_app` bị từ chối đọc `siem.users`, `siem.sessions`, `siem.recovery_codes`, `siem.login_steps`, `siem.oidc_flows`. Dải `/7` và `0.0.0.0/0` bị ràng buộc chặn; dải có bit ngoài mặt nạ (`10.1.2.3/16`) PostgreSQL từ chối ngay ở kiểu `cidr`, nên trang phải nói rõ.
+- **`ingest.proto`** thêm `CHANNEL_SPLUNK_HEC = 9`, `attributes = 22`, `envelope_time = 23`, `envelope_error = 24`; `buf breaking` với `main` xanh. Kênh là enum mở của proto3, nên `normalizer` bản cũ đọc được, chỉ ghi `log_name` là `9`.
+- **Dex** (phép thử 5): ⏳ chờ số đo.
+- **Bốn collector** (phép thử 6): ⏳ chờ số đo.
+- **Mất gói UDP** (phép thử 8): ⏳ chờ số đo.
+
+### 3.1 Mã hai lớp (ticket 47)
+
+**TOTP** theo RFC 6238 viết trên `crypto/hmac`: SHA-1, 6 số, bước 30 giây (bộ mà mọi ứng dụng điện thoại hiểu). Bí mật 20 byte ngẫu nhiên, niêm bằng khoá bản cài (`secretbox`, ngữ cảnh gắn mã người, nên chép ô của người này sang người khác không mở được).
+
+**Nhận mã:** mã của bước `T-1`, `T`, `T+1`, và bước đó phải lớn hơn `totp_last_step`. Ghi bước bằng một câu có điều kiện, nên hai yêu cầu cùng mã tới cùng lúc thì một cái thua:
+
+```sql
+UPDATE siem.users SET totp_last_step = $step
+WHERE user_id = $1 AND (totp_last_step IS NULL OR totp_last_step < $step)   -- 0 dòng: mã đã dùng
+```
+
+**Lệch giờ:** mã không khớp cửa sổ trên mà khớp một bước trong `T-10` tới `T-2` thì trang nói "giờ của điện thoại và máy chủ lệch nhau". **Không** nói gì khi mã khớp một bước tương lai: nói ra là báo cho người đoán một mã sẽ dùng được sau vài phút. Mọi lần sai đều in giờ máy chủ.
+
+**Đăng nhập:**
+
+```text
+POST /login (mật khẩu đúng)
+  người không có TOTP, không phải quản trị → phiên như cũ
+  người không có TOTP, là quản trị         → phiên, nhưng chỉ mở được trang đăng ký (MustEnroll)
+  người có TOTP  → một dòng login_steps sống 5 phút, cookie riêng, chuyển tới /login/code.
+                   KHÔNG đặt lại failed_logins: nếu đặt, kẻ biết mật khẩu cứ xen một lần mật khẩu
+                   giữa hai lần đoán mã là đoán không giới hạn.
+POST /login/code
+  lấy login_steps theo cookie → tính một lần thử vào tài khoản và địa chỉ (cùng bộ đếm của mật khẩu, T-50)
+  mã đúng (TOTP hay mã khôi phục) → xoá bước chờ, đặt lại bộ đếm, tạo phiên có mfa_at
+  mã sai → dòng kiểm toán bị từ chối `auth.code` (gộp như đăng nhập sai)
+```
+
+Một người có tối đa 3 bước chờ; bước mới đẩy bước cũ nhất. Bước chờ nằm ở bảng riêng, không phải phiên có cờ: câu tra phiên nào quên xét cờ cũng không biến nó thành phiên được, và nó không đẩy được phiên thật ra khỏi trần 20 phiên.
+
+**Ai bắt buộc:** vai trò có `users.write` (hôm nay chỉ `admin`). Phiên hợp lệ khi người đó không có TOTP hoặc phiên có `mfa_at`. `MustEnroll` = bắt buộc **và** không có TOTP **và** phiên không có `mfa_at` (phiên OIDC đã qua hai lớp ở nhà cung cấp thì có, mục 3.6). `Principal` mang `MustEnroll`; như `MustChangePassword`, nó làm mọi quyền rỗng, và `Route.Setup` (đổi tên từ `FirstPassword`) đánh dấu các đường vẫn đi được: `/me`, đổi mật khẩu, đăng ký mã, đăng xuất. Đổi mật khẩu đầu tiên đứng trước đăng ký mã.
+
+**Khoá API** của quản trị không có TOTP và không nối OIDC thì bị từ chối như khoá lạ.
+
+**Đăng ký** (`/me`): máy chủ sinh bí mật, hiện mã QR dạng SVG trong trang (thư viện `rsc.io/qr`, BSD-3, viết QR không dạy gì của dự án) và chuỗi base32 để gõ tay. Bí mật đi theo form trong một ô niêm (gắn mã người, hạn 10 phút), không lưu trước. Gửi lại form cần **mật khẩu hiện tại** (người có mật khẩu) và mã đúng: phiên bị lấy cắp không cài được mã của kẻ cắp. Xong thì xoá mọi phiên, cấp phiên mới có `mfa_at`, hiện mười mã khôi phục một lần (mỗi mã 10 ký tự base32, chỉ giữ SHA-256, mỗi mã dùng một lần).
+
+**Gỡ:** `/me` cho gỡ bằng mật khẩu và một mã (cách đổi điện thoại; quản trị sẽ phải đăng ký lại ngay). Mất điện thoại: `siemctl user mfa-remove <tên>`, xoá bí mật, mã khôi phục, phiên, bước chờ; một dòng kiểm toán.
+
+**Chỗ yếu đã chốt (G3A-2):** trang đăng nhập giả chuyển tiếp được cả mật khẩu lẫn mã trong 30 giây. Chống hẳn cần WebAuthn (mục 11).
+
+### 3.2 Tài khoản khẩn cấp (ticket 48)
+
+`siemctl user create -emergency <tên>`: vai trò `admin`, mật khẩu ngẫu nhiên 24 ký tự, TOTP **đăng ký sẵn** (in khoá base32 và địa chỉ `otpauth://`), mười mã khôi phục. Tất cả in đúng một lần, để cất vào một chỗ. Đăng ký sẵn vì nếu để tới lần vào đầu, ai cầm mật khẩu trước thì gắn mã của mình.
+
+- Ràng buộc ở database: `emergency` thì `role_id = 'admin'`. Không đổi vai trò, không nối OIDC, **không tạo khoá API** (khoá là đường vào không ai được báo).
+- Không tính vào "quản trị viên cuối": phải còn một quản trị thường đang bật.
+- **Mỗi lần vào** (sau mã hai lớp): trong cùng giao dịch tạo phiên, ghi dòng kiểm toán `auth.login` và xếp một tin vào `siem.outbox` cho mọi kênh, mức gấp. Xếp tin nằm trong một savepoint: nó hỏng thì ghi log lỗi, người vẫn vào được.
+- Một việc nền trong `jobs` mở sự cố (không gấp) khi tài khoản khẩn cấp đang bật mà 90 ngày chưa ai vào. Bật OIDC mà không có tài khoản khẩn cấp đang bật thì sự cố gấp.
+
+### 3.3 TLS cho web và CA giới hạn tên (ticket 49)
+
+**Cấu hình:** `api.tls_cert`, `api.tls_key`, cùng nghĩa với `ingest.*`. Trống cả hai thì `api` chỉ nghe loopback (T-21). Có thì TLS 1.2 trở lên, cùng bộ mật mã với `ingest`.
+
+**`Host`:** có TLS thì hợp lệ là tên loopback **hoặc** một tên trong chứng chỉ (`leaf.VerifyHostname`, đúng cả IP). Không TLS thì như cũ.
+
+**Cookie:** có TLS thì tên `__Host-siem_session_<8 hex>`, `Secure`, `Path=/`, `HttpOnly`, `SameSite=Lax`; cookie bước chờ và cookie OIDC cũng vậy. Bật TLS lần đầu làm mọi phiên cũ hết dùng được (tên cookie đổi): đăng nhập lại một lần. **Không** đặt HSTS: nó áp cho cả tên máy, mọi cổng, nên ép HTTPS lên dịch vụ khác trên cùng máy.
+
+**CA:** `certs_ca <thư mục> <tổ chức> <tên…>` thêm `nameConstraints=critical` với **cả** DNS và IP (chỉ có DNS thì IP không bị giới hạn). CA cấp thêm chứng chỉ client cho syslog TLS; chúng chỉ có CN, mà Go không xét giới hạn tên trên CN.
+
+`setup.sh --name may-siem --ip 192.168.1.10` ghi các tên vào `certs/names` (luôn có `localhost`, `127.0.0.1`, `::1`, tên máy) và, khi có `--name` hoặc `--ip`, đặt `api.tls_cert`. Một chứng chỉ lá dùng cho cả ba cổng.
+
+**Thay CA ở bản cài cũ** (`renew-ca.sh`, một lệnh, không mất dòng):
+
+```text
+1. CA mới (khoá mới) và lá mới trong thư mục tạm; CA cũ để lại cạnh đó.
+2. ca.crt = CA mới + CA cũ; khởi động lại Vector (tin cả hai). Lúc này siem-go vẫn đưa lá cũ.
+3. Thay ingest.crt và khoá; tạo lại container siem-go. Vector gửi lại cho tới khi được 200:
+   sink bật acknowledgements nên con trỏ journald chỉ tiến sau 200.
+4. ca.crt = chỉ CA mới; khởi động lại Vector. Xoá khoá CA cũ.
+```
+
+Có chứng chỉ client do CA cũ cấp thì bước 4 giữ CA cũ trong `client_ca` riêng và in cảnh báo.
+
+`compose.yaml` hôm nay gắn **từng tệp** `ca.crt`, `ingest.crt` vào container. Đổi tệp bằng đổi tên thì container vẫn thấy tệp cũ (inode cũ), nên mục 3.4 không chạy được. Đổi sang gắn một thư mục `certs/public/` chỉ có chứng chỉ, không có khoá nào.
+
+`siemctl query` gọi REST: thêm `SIEM_API_CA_FILE` và `-ca`; tự dùng `https` khi cấu hình có `api.tls_cert`; `siemctl.sh` của bản cài đặt sẵn.
+
+### 3.4 Đổi chứng chỉ không khởi động lại (ticket 50, trả TD-28)
+
+Gói mới `internal/platform/tlsconf`:
+
+```go
+type Watcher struct{ /* atomic.Pointer tới cặp đang dùng + client CA */ }
+func Load(Files) (*Watcher, error)          // lúc khởi động: tệp hỏng là không chạy
+func (w *Watcher) Server() *tls.Config      // GetConfigForClient trả cặp đang dùng lúc bắt tay
+func (w *Watcher) Run(ctx)                  // mỗi 30 giây đọc lại; đổi và hợp lệ thì thay
+func (w *Watcher) Status() Status           // hạn của lá, chỗ hỏng và từ lúc nào
+```
+
+- Đọc cả tệp và so nội dung, không so giờ sửa. Cặp không khớp, tệp ghi dở hay `client_ca` không đọc được thì **giữ cái đang dùng** và ghi lỗi.
+- `GetConfigForClient` chỉ chạy lúc bắt tay, nên kết nối đang mở không bị cắt.
+- Khoá của bản cài một máy đến qua Compose secret (chép lúc tạo container). Gia hạn bằng khoá cũ thì chỉ `.crt` đổi và nạp nóng được; đổi khoá thì phải tạo lại container.
+
+**Báo:** mỗi tiến trình `ingest`, `api` ghi `siem.cert_status(instance, port, not_after, problem, problem_since)` mỗi phút. Việc nền `certs` trong `jobs` đọc các dòng thấy trong 10 phút gần nhất, nên ba máy thì thấy cả ba:
+
+| Điều kiện | Sự cố |
+|---|---|
+| Tệp hỏng quá 5 phút | không gấp |
+| Còn dưới 21 ngày | không gấp; dưới 3 ngày thì gấp |
+| Đã hết hạn | gấp; kể tên các nguồn gửi qua cổng đó (nguồn có token cho 8444, có chứng chỉ cho 6514) |
+
+Trang sức khoẻ có một ô cho ba cổng.
+
+### 3.5 OIDC (ticket 51)
+
+Chỉ cấu hình bằng tệp:
+
+```yaml
+oidc:
+  issuer: https://id.example.org        # https, trừ loopback
+  client_id: siem-go
+  client_secret_file: /run/secrets/oidc.secret
+  redirect_url: https://may-siem:8086/login/oidc/callback
+  scopes: [openid, profile, email, offline_access]
+  groups_claim: groups
+  ca_file: ""                           # CA riêng của nhà cung cấp (lab Dex)
+  role_map:
+    - {group: siem-admins, role: admin}
+    - {group: soc, role: analyst}
+```
+
+`redirect_url` khai tay: suy từ header `Host` là để người gọi chọn chỗ mã trả về.
+
+Gói mới `internal/auth/oidcclient` bọc `github.com/coreos/go-oidc/v3` (Apache-2.0) và `golang.org/x/oauth2` (BSD): discovery, địa chỉ đăng nhập, đổi mã, kiểm ID token, làm mới; trả một struct claim thuần. `auth` chỉ thấy interface, nên bài thử dùng nhà cung cấp giả. Discovery làm lười và nhớ lại: nhà cung cấp chết lúc khởi động thì `api` vẫn chạy.
+
+```text
+GET /login/oidc?next=…
+  sinh state, nonce, verifier PKCE (S256), bí mật trình duyệt; ghi siem.oidc_flows (sống 10 phút);
+  cookie trình duyệt giữ bí mật (SameSite=Lax: lượt quay về là GET cấp cao nhất nên được gửi)
+GET /login/oidc/callback?code&state
+  DELETE … RETURNING theo băm state      → dùng một lần
+  băm cookie trình duyệt phải khớp       → gắn với trình duyệt đã bắt đầu (chống CSRF đăng nhập)
+  đổi mã kèm verifier; kiểm iss, aud, chữ ký, exp, nonce. Khoá ký không tải được: từ chối
+  → mục 3.6
+```
+
+`next` đi qua `safeNext` như đăng nhập mật khẩu. Giờ lệch quá 30 giây làm `exp`/`iat` hỏng thì trang lỗi nói là lệch giờ. Mỗi địa chỉ tối đa 20 lượt bắt đầu trong 10 phút; bảng tối đa 10.000 dòng sống.
+
+`client_secret` đọc từ tệp, kiểu `logging.Secret`.
+
+### 3.6 Người cũ, lớp hai và bật OIDC (ticket 52)
+
+**Nhận ra người** theo (`oidc_issuer`, `oidc_subject`), không bao giờ theo tên hay email.
+
+```text
+tìm theo (iss, sub)
+  có, đang khoá                          → từ chối
+  có, role_map khai                      → claim nhóm thiếu: từ chối. Không nhóm nào khớp: từ chối.
+                                           Khớp: dòng đầu thắng; đổi vai trò thì ghi kiểm toán (người làm "oidc")
+  có, role_map trống                     → giữ vai trò đặt tay
+  chưa có, role_map khai và khớp         → tên từ preferred_username (không có thì phần trước @ của email),
+                                           chuẩn hoá theo mẫu tên; trùng tên đã có → từ chối, kiểm toán có sub
+  chưa có, role_map trống                → từ chối, kiểm toán có sub (quản trị tạo người rồi nối)
+```
+
+Trang chỉ nói "Bạn không có quyền vào"; lý do và `subject` nằm ở dòng kiểm toán `auth.oidc` bị từ chối, để chép vào `siemctl user link <tên> -subject <mã>` (nhà cung cấp lấy từ cấu hình). Nối thì xoá phiên của người đó; có lệnh `user unlink`.
+
+**Lớp hai** (G3A-12): chỉ xét với người bắt buộc hoặc đã đăng ký TOTP. `amr` được tin khi có `mfa`, hoặc có `pwd` cùng một trong `otp hwk swk sms fpt face iris sc`. Không thì: có TOTP → trang mã (bước chờ mang theo refresh token đã niêm); chưa có TOTP → phiên `MustEnroll`, đăng ký không hỏi mật khẩu vì không có. Được tin `amr` thì phiên có `mfa_at`.
+
+**Bật OIDC** (`oidc.issuer` có giá trị): đăng nhập mật khẩu chỉ nhận tài khoản khẩn cấp. Người khác gõ đúng mật khẩu vẫn nhận đúng câu "sai tên hoặc mật khẩu", và vẫn tốn một phép băm. Đổi mật khẩu vẫn mở cho tài khoản khẩn cấp. `api` ghi log cảnh báo lúc khởi động và trang sức khoẻ nhắc khi không có tài khoản khẩn cấp đang bật.
+
+### 3.7 Hỏi lại nhà cung cấp và khoá API (ticket 53)
+
+Phiên OIDC giữ refresh token niêm bằng khoá bản cài và `refresh_at = now() + 15 phút`; không được cấp refresh token thì phiên sống **1 giờ**, `refresh_at` trống.
+
+Mọi lần tra phiên (cả đường thụ động, nếu không trang tự làm mới giữ được người đã bị khoá) mà `refresh_at` đã qua:
+
+```sql
+UPDATE siem.sessions SET refresh_at = now() + interval '15 minutes'
+WHERE token_sha256 = $1 AND refresh_at <= now() RETURNING refresh_token   -- giành lượt: một yêu cầu thắng
+```
+
+Người thắng gọi nhà cung cấp (hạn 5 giây); người khác đi tiếp. Nhờ vậy hai yêu cầu cùng làm mới không dùng chung một token xoay vòng rồi tự đóng phiên của nhau.
+
+| Kết quả | Làm gì |
+|---|---|
+| Thành công | Kiểm ID token mới (cùng `iss`, `sub`); `role_map` khai và có claim nhóm thì đổi vai trò, không khớp nhóm nào thì đóng phiên; lưu token xoay vòng; `last_login_at = now()` |
+| `invalid_grant` | Đóng phiên này |
+| Lỗi mạng, 5xx, hết hạn chờ, hay lỗi khác (`invalid_client`…) | Giữ phiên, `refresh_at = now() + 1 phút`, ghi log. Đóng ở đây thì nhà cung cấp chết hay sai `client_secret` đá mọi người ra |
+
+**Khoá API** của người nối OIDC chỉ chạy khi `last_login_at` trong 30 ngày. Còn 7 ngày thì việc nền mở sự cố không gấp kể tên (đi ra kênh thông báo).
+
+### 3.8 Lõi chung của các cửa HTTP và gzip (ticket 54)
+
+`httpDoor` tách thành một lõi và ba "giao thức". Lõi giữ đúng thứ tự cũ; giao thức chỉ quyết: lấy token ở đâu, đọc thân thành bản ghi thế nào, trả lời bằng gì.
+
+```go
+type item struct {          // một bản ghi trong lô
+    data       []byte             // phần thành payload
+    id         []byte             // phần đem băm ra event_id
+    attrs      map[string]string  // vỏ, chỉ vào unmapped["envelope.*"]
+    at         time.Time          // giờ ghi ở vỏ, zero là không có
+    problem    string             // vỏ hỏng → parse_error (INV-04)
+}
+type protocol interface {
+    token(r *http.Request) ([32]byte, error)
+    split(r *http.Request, body []byte) ([]item, *refusal)
+    reply(w http.ResponseWriter, r *http.Request, out outcome)   // 200 chỉ sau khi Kafka xác nhận
+}
+```
+
+```text
+danh tính → đường, phương thức → Content-Encoding → Admit(cỡ thân) → hàng đợi mở? → đọc thân
+→ (gzip) Grow(4 MiB) → giải nén, đọc tối đa 4 MiB + 1 → trả phần thừa → tách → Grow(dòng × phụ phí)
+→ tra lại danh tính → dựng RawRecord → Send → chờ Kafka tối đa 10 giây
+```
+
+**gzip:** nhận `gzip` và `x-gzip`; kiểu khác, hay hai tầng, là 415. Giữ 4 MiB trong ngân sách **trước khi** giải nén; quá 4 MiB là 413; hỏng, cụt, sai CRC là 400 và không bản ghi nào vào Kafka. Thân nén cũng không quá 4 MiB. Trần 64 MiB của tiến trình cho tối đa 16 lô cùng giải nén; lô thứ 17 nhận 503 `Retry-After`; một nguồn còn bị trần 8 MiB của riêng nó (429), như lô không nén. `gzip.Reader` dùng lại qua `sync.Pool`. `publish.Batch` thêm `Shrink(n)` để trả phần thừa ngay.
+
+Bom gzip: DEFLATE nén tối đa khoảng 1.032 lần, nên 4 GB cần vài MB đầu vào, không phải vài KB. Bài thử dùng một thân nén bung ra 4 GB.
+
+### 3.9 Splunk HEC (ticket 55)
+
+Đường: `/services/collector`, `/event`, `/event/1.0`, `/raw`, `/raw/1.0`, `/health`, `/health/1.0` (dưới `/services/collector`). Token nguồn `sgo_…` qua `Authorization: Splunk <token>` hoặc Basic với mật khẩu là token. Header kênh `X-Splunk-Request-Channel` bị bỏ qua; token không bao giờ lấy từ địa chỉ.
+
+- `event`: các đối tượng JSON nối nhau hoặc một mảng, đọc bằng `json.Decoder`, giữ byte gốc của từng đối tượng. `event` là chuỗi thì payload là chuỗi đó, là giá trị khác thì là JSON của nó. `host`, `source`, `sourcetype`, `index`, `fields.*` vào `attributes`; `time` (giây, có phần lẻ, số hay chuỗi) vào `envelope_time`. Đối tượng không có `event` được giữ nguyên làm payload, `envelope_error` (INV-04).
+- `raw`: tách dòng như `/ingest`; `host`, `source`, `sourcetype`, `index` lấy từ tham số địa chỉ.
+- Băm cho `event_id`: byte của cả đối tượng (ADR-0036), mã lô từ `Idempotency-Key` hoặc cửa tự sinh, số thứ tự trong lô.
+- `envelope_time` chỉ dùng khi parser không tìm ra giờ trong log.
+
+| Tình huống | HTTP | `code` |
+|---|---|---|
+| Kafka xác nhận cả lô | 200 | 0 |
+| Thiếu token | 401 | 2 |
+| Header `Authorization` hỏng | 401 | 3 |
+| Token lạ, bản chụp nguồn còn mới | 403 | 4 |
+| Token lạ mà bản chụp quá 60 giây, Kafka nghẽn, không biết đã ghi chưa, nguồn quá nhanh | 503 + `Retry-After` | 9 |
+| Thân rỗng | 400 | 5 |
+| JSON hỏng | 400, kèm `invalid-event-number` | 6 |
+| Quá 4 MiB hay 10.000 sự kiện | 413 | 6 |
+| Hỏi `/ack` | 400 | 14 |
+| `/health`, khoẻ | 200 | 17 |
+| `/health`, hàng đợi đóng hay chưa có bản chụp | 503 | 18 |
+
+Phía ta lỗi thì luôn là 503: bên gửi giữ lại thay vì bỏ (ca nano số 4). `/health` không cần token.
+
+### 3.10 OTLP/HTTP (ticket 56)
+
+`POST /v1/logs` trên cổng HTTP của `ingest`, `application/x-protobuf` hoặc `application/json` (khác là 415), token `Bearer`. Kiểu lấy từ `go.opentelemetry.io/proto/slim/otlp` (bản không kéo gRPC; một bài đọc `go list -deps` giữ điều đó).
+
+**JSON tự giải:** `protojson` đọc `traceId` hex như base64 và không báo lỗi. Bộ giải riêng theo quy ước OTLP/JSON: tên lowerCamelCase, `traceId`/`spanId` hex, số 64 bit dạng số hay chuỗi, enum là số, `bytes` base64, trường lạ bỏ qua, lồng `AnyValue` tối đa 100 tầng. Ra cùng struct proto rồi đi một đường với protobuf.
+
+**Một bản ghi:** payload là `body` (chuỗi thì chính nó, khác thì JSON; không có `body` thì JSON của bản ghi). `attributes`: `resource.<tên>`, `scope.name`, `scope.version`, `attr.<tên>`, `severity_text`, `severity_number`, `trace_id`, `span_id`; `envelope_time` từ `time_unix_nano`, không có thì `observed_time_unix_nano`. `traceId` sai độ dài: giữ bản ghi, `envelope_error`. Băm cho `event_id`: bản ghi cùng resource và scope viết lại bằng protobuf tất định, nên hai cách mã hoá ra cùng mã.
+
+**Trả lời:** 200 với `ExportLogsServiceResponse` rỗng, không đặt `partial_success`. Lỗi: `google.rpc.Status` cùng kiểu nội dung với yêu cầu, viết bằng `protowire` (hai trường, không thêm thư viện). Lỗi phía ta là 503 + `Retry-After`; token sai là 401.
+
+### 3.11 Syslog TCP và UDP theo địa chỉ (ticket 57, 58)
+
+**Cấu hình:** `ingest.syslog_tcp_addr`, `ingest.syslog_udp_addr`, trống là tắt. Bật thì log cảnh báo "không mã hoá, danh tính yếu"; T-21 ghi ngoại lệ có khai.
+
+**Danh tính** là (cổng nghe, dải địa chỉ đã khai), `source_auth = address` (ADR-0023). `siem.source_addresses` đi vào cùng bản chụp nguồn (`Table.Addresses`), nên đổi có hiệu lực không cần khởi động lại và PostgreSQL chết vẫn nhận (INV-15). Đổi bảng này tăng phiên bản `sources`. Bảng địa chỉ **không** vào `Sizes`: bản chụp rỗng phần đó là bình thường. `identity.Directory` thêm `LookupAddr(channel, netip.Addr)`: bỏ dạng IPv4-mapped rồi lấy dải **hẹp nhất** chứa địa chỉ. Địa chỉ đã khai thì nhận kể cả khi bản chụp cũ.
+
+Dải rộng nhất cho khai: `/8` (IPv4), `/32` (IPv6). Khai rộng hơn là mở cửa cho cả mạng.
+
+**Địa chỉ lạ:** bỏ, đếm, nhớ tối đa 100 (cũ nhất ra), ghi `siem.undeclared_senders` mỗi phút; trang nguồn hiện "… đang gửi mà chưa được khai" kèm nút khai (T-35).
+
+**TCP:** dùng lại bộ tách khung của syslog TLS (đếm byte hoặc LF) và vòng đọc của nó: `PublishWait` chặn khi Kafka nghẽn, tức ngừng đọc, TCP tự bóp bên gửi. Tra lại địa chỉ ở mỗi bản ghi. SIGTERM đóng êm.
+
+**UDP:** một gói là một bản ghi (RFC 5426); bỏ `\n` cuối; gói rỗng đếm là hỏng. ⏳ Cỡ bộ đệm nhân, số goroutine và cách đọc số gói nhân bỏ chốt theo phép thử 8.
+
+- Một goroutine đọc, chép byte ra, `Publish` **không chặn**: hàng 8 MiB của nguồn đầy (Kafka nghẽn) hay hàng đợi Kafka đóng thì bỏ và đếm. Chặn ở đây thì một nguồn ồn làm mất gói của mọi nguồn.
+- Mã bản ghi: `SyslogEventID` với mã kết nối sinh một lần mỗi lần bật cổng và số thứ tự tăng dần.
+- Hai số riêng: bỏ vì đầy hàng đợi, và nhân bỏ. Ghi `siem.udp_counts` mỗi phút. Việc nền mở sự cố gấp khi 5 phút gần nhất có từ 1.000 gói mỗi giây và mất từ 0,1%.
+- Địa chỉ gói UDP giả được: ghi thẳng ở trang nguồn và tài liệu.
+
+**Nhãn "danh tính yếu":** trang nguồn (nguồn có địa chỉ), trang sự kiện (`source_auth = address`), trang cảnh báo (nguồn của cảnh báo có địa chỉ).
+
+### 3.12 Mẫu cấu hình bốn collector (ticket 59)
+
+⏳ Chốt đường gửi, phiên bản và điều phải cảnh báo theo phép thử 6. Khung đã chốt: `deploy/collectors/{rsyslog,vector,fluent-bit,otelcol}`; đệm đĩa, gửi lại không giới hạn, lô dưới 4 MiB, token ở tệp 0600 riêng; trang nguồn hiện mẫu theo loại nguồn; `TestE2E_Collectors` chạy đúng tệp mẫu với collector thật, dừng Kafka 5 phút.
+
+### 3.13 Bản sao kiểm toán rời PostgreSQL (ticket 60)
+
+*Chờ ADR-0049 cho công thức `event_id`; phần còn lại đã chốt.*
+
+**Việc nền `audit-export`** (15 giây, còn dòng thì chạy tiếp ngay):
+
+```text
+đọc mốc (seq, hash) ở siem.audit_export
+đầu bảng audit_log đã lùi, hay dòng ở mốc mang băm khác → sự cố gấp "nhật ký bị lùi hay viết lại", dừng
+đọc tối đa 500 dòng sau mốc; kiểm chuỗi từ hash của mốc; gãy → sự cố gấp ở đúng dòng, dừng
+dựng sự kiện, ProduceSync vào events.norm, chờ Kafka xác nhận → mới dời mốc
+```
+
+Chết giữa hai bước cuối thì chép lại cùng dòng, cùng mã (INV-11). Dòng cũ nhất chưa chép quá 5 phút thì sự cố "bản sao kiểm toán trễ".
+
+**Sự kiện:** `source_id = audit`, `source_auth = internal`, lớp lưu 0, `raw_data` là JSON của cả dòng gồm `prev_hash`, `hash`. `auth.*` là lớp OCSF 3002 (đăng nhập, đăng xuất; thành công hay thất bại theo `result`), còn lại 6003. `user.name` là người làm, `src_endpoint.ip` là địa chỉ. Dòng gộp mang `count`.
+
+**Luật đi kèm** `do-mat-khau-siem-go`: `source_id=audit class_uid=3002 status_id=2`, gom theo địa chỉ, ngưỡng 5 trong 15 phút. Luật SSH đòi 10 sự kiện, mà kiểm toán chỉ ghi riêng 5 lần sai cho một cặp (tên, địa chỉ) rồi gộp, nên nó không bao giờ kêu cho một tài khoản.
+
+**Ai thấy:** nguồn `audit` chỉ người có `audit.read`. Tìm kiếm đã làm vậy; cảnh báo có nguồn `audit` phải ẩn như thế: `contract.Scope` thêm cờ bỏ `audit`, và câu cảnh báo xét nó.
+
+**`siemctl audit verify`:** kiểm chuỗi trong PostgreSQL như cũ, rồi đọc mọi dòng của nguồn `audit` trong ClickHouse (đọc thẳng, không bỏ trùng) và so băm theo số thứ tự. Kho giữ 90 ngày, nên chỉ so từ dòng cũ nhất còn trong kho.
+
+```text
+1.204 dòng, chuỗi liền; bản sao ngoài khớp tới dòng 1.190, 14 dòng đang chờ xuất
+```
+
+Khác nội dung, hay bản sao có dòng mà database không còn: thoát mã 1 và in số dòng. **Trừ khi đã khai khôi phục:** `siemctl audit restored` tìm chỗ hai bên tách nhau, ghi dòng `audit.restored {after_seq}` và xếp một tin ra các kênh. `verify` thấy mọi dòng chỉ còn ở bản sao đều sau `after_seq` thì nói "đã khôi phục từ bản sao lưu (khai bởi …)" và liệt kê chúng, thoát mã 0.
+
+Kẻ có quyền quản trị cũng khai được. Họ không sửa được **lén**: lời khai nằm trong nhật ký, trong bản sao, và tới điện thoại của người trực.
+
+**Trang sức khoẻ:** kho đối tượng là địa chỉ của chính máy này thì "bản sao đang ở cùng máy"; chưa khai kho thì "chưa có bản sao ngoài máy". Bản cài hằng ngày: tới khi tệp lên kho, khoảng 2 giờ, kẻ có root sửa được cả hai.
+
+## 4. Dữ liệu
+
+Mỗi ticket thêm migration của mình, số đã chia trước để làm song song không đụng nhau. Đã chạy thử (mục 3.0). Mọi lệnh chạy lại được.
+
+| Migration | Ticket | Nội dung |
+|---|---|---|
+| `00036_dang_nhap_hai_lop` | 47 | `users.totp_secret`, `users.totp_last_step`, `sessions.mfa_at`, bảng `recovery_codes`, `login_steps` |
+| `00037_tai_khoan_khan_cap` | 48 | `users.emergency`, `users.last_login_at`, ràng buộc khẩn cấp là `admin` |
+| `00038_chung_chi` | 50 | bảng `cert_status` |
+| `00039_oidc` | 51–53 | `users.oidc_issuer`, `oidc_subject` (duy nhất theo cặp), `sessions.refresh_token`, `refresh_at`, bảng `oidc_flows` |
+| `00040_dia_chi_syslog` | 57, 58 | bảng `source_addresses`, `undeclared_senders`, `udp_counts` |
+| `00041_ban_sao_kiem_toan` | 60 | bảng `audit_export` |
+
+```sql
+-- 00036
+ALTER TABLE siem.users
+    ADD COLUMN IF NOT EXISTS totp_secret    bytea,  -- niêm bằng khoá bản cài; NULL là chưa đăng ký
+    ADD COLUMN IF NOT EXISTS totp_last_step bigint; -- bước 30 giây đã dùng gần nhất
+ALTER TABLE siem.sessions ADD COLUMN IF NOT EXISTS mfa_at timestamptz;
+CREATE TABLE IF NOT EXISTS siem.recovery_codes (
+    user_id     uuid        NOT NULL REFERENCES siem.users,
+    code_sha256 bytea       NOT NULL CHECK (octet_length(code_sha256) = 32),
+    used_at     timestamptz,
+    PRIMARY KEY (user_id, code_sha256)
+);
+CREATE TABLE IF NOT EXISTS siem.login_steps (
+    token_sha256 bytea       PRIMARY KEY CHECK (octet_length(token_sha256) = 32),
+    user_id      uuid        NOT NULL REFERENCES siem.users,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    expires_at   timestamptz NOT NULL,
+    next_path    text        NOT NULL DEFAULT '' CHECK (octet_length(next_path) <= 2048)
+);
+CREATE INDEX IF NOT EXISTS login_steps_user_idx ON siem.login_steps (user_id, created_at);
+GRANT UPDATE (totp_secret, totp_last_step) ON siem.users TO siem_api;
+GRANT SELECT, INSERT, DELETE ON siem.recovery_codes, siem.login_steps TO siem_api;
+GRANT UPDATE (used_at) ON siem.recovery_codes TO siem_api;
+-- Ticket 52 thêm vào login_steps cột refresh_token bytea (trong 00039).
+
+-- 00037
+ALTER TABLE siem.users
+    ADD COLUMN IF NOT EXISTS emergency     boolean     NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS last_login_at timestamptz;
+ALTER TABLE siem.users DROP CONSTRAINT IF EXISTS users_emergency_is_admin;
+ALTER TABLE siem.users ADD CONSTRAINT users_emergency_is_admin CHECK (NOT emergency OR role_id = 'admin');
+GRANT UPDATE (last_login_at) ON siem.users TO siem_api;
+
+-- 00038
+CREATE TABLE IF NOT EXISTS siem.cert_status (
+    instance      text        NOT NULL CHECK (instance <> ''),
+    port          text        NOT NULL CHECK (port IN ('web', 'ingest_http', 'syslog_tls')),
+    not_after     timestamptz NOT NULL,
+    problem       text        NOT NULL DEFAULT '' CHECK (octet_length(problem) <= 512),
+    problem_since timestamptz,
+    seen_at       timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (instance, port)
+);
+GRANT SELECT, INSERT, DELETE ON siem.cert_status TO siem_app, siem_api;
+GRANT UPDATE (not_after, problem, problem_since, seen_at) ON siem.cert_status TO siem_app, siem_api;
+
+-- 00039
+ALTER TABLE siem.users
+    ADD COLUMN IF NOT EXISTS oidc_issuer  text,
+    ADD COLUMN IF NOT EXISTS oidc_subject text;
+ALTER TABLE siem.users DROP CONSTRAINT IF EXISTS users_oidc_pair;
+ALTER TABLE siem.users ADD CONSTRAINT users_oidc_pair CHECK ((oidc_issuer IS NULL) = (oidc_subject IS NULL));
+CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_idx ON siem.users (oidc_issuer, oidc_subject);
+ALTER TABLE siem.sessions
+    ADD COLUMN IF NOT EXISTS refresh_token bytea,       -- niêm bằng khoá bản cài
+    ADD COLUMN IF NOT EXISTS refresh_at    timestamptz; -- lúc phải hỏi lại; NULL là không hỏi
+GRANT UPDATE (refresh_token, refresh_at) ON siem.sessions TO siem_api;
+CREATE TABLE IF NOT EXISTS siem.oidc_flows (
+    state_sha256   bytea       PRIMARY KEY CHECK (octet_length(state_sha256) = 32),
+    browser_sha256 bytea       NOT NULL CHECK (octet_length(browser_sha256) = 32),
+    nonce          text        NOT NULL,
+    verifier       text        NOT NULL,
+    next_path      text        NOT NULL DEFAULT '' CHECK (octet_length(next_path) <= 2048),
+    expires_at     timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oidc_flows_expires_idx ON siem.oidc_flows (expires_at);
+GRANT SELECT, INSERT, DELETE ON siem.oidc_flows TO siem_api;
+
+-- 00040
+CREATE TABLE IF NOT EXISTS siem.source_addresses (
+    channel    text        NOT NULL CHECK (channel IN ('syslog_udp', 'syslog_tcp')),
+    cidr       cidr        NOT NULL CHECK (masklen(cidr) >= CASE family(cidr) WHEN 4 THEN 8 ELSE 32 END),
+    source_id  text        NOT NULL REFERENCES siem.sources,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (channel, cidr)
+);
+GRANT SELECT ON siem.source_addresses TO siem_app;
+GRANT SELECT, INSERT, DELETE ON siem.source_addresses TO siem_api;
+CREATE TABLE IF NOT EXISTS siem.undeclared_senders (
+    channel   text        NOT NULL CHECK (channel IN ('syslog_udp', 'syslog_tcp')),
+    address   inet        NOT NULL,
+    last_seen timestamptz NOT NULL,
+    dropped   bigint      NOT NULL CHECK (dropped >= 0),
+    PRIMARY KEY (channel, address)
+);
+GRANT SELECT, INSERT, DELETE ON siem.undeclared_senders TO siem_app;
+GRANT UPDATE (last_seen, dropped) ON siem.undeclared_senders TO siem_app;
+GRANT SELECT ON siem.undeclared_senders TO siem_api;
+CREATE TABLE IF NOT EXISTS siem.udp_counts (
+    instance       text        NOT NULL,
+    minute         timestamptz NOT NULL,
+    received       bigint      NOT NULL CHECK (received >= 0),
+    queue_dropped  bigint      NOT NULL CHECK (queue_dropped >= 0),
+    kernel_dropped bigint      NOT NULL CHECK (kernel_dropped >= 0),
+    PRIMARY KEY (instance, minute)
+);
+GRANT SELECT, INSERT, DELETE ON siem.udp_counts TO siem_app;
+GRANT UPDATE (received, queue_dropped, kernel_dropped) ON siem.udp_counts TO siem_app;
+GRANT SELECT ON siem.udp_counts TO siem_api;
+
+-- 00041
+CREATE TABLE IF NOT EXISTS siem.audit_export (
+    only_row    boolean     PRIMARY KEY DEFAULT true CHECK (only_row),
+    seq         bigint      NOT NULL CHECK (seq >= 0),
+    hash        bytea       NOT NULL CHECK (octet_length(hash) = 32),
+    exported_at timestamptz NOT NULL DEFAULT now()
+);
+GRANT SELECT, INSERT ON siem.audit_export TO siem_app;
+GRANT UPDATE (seq, hash, exported_at) ON siem.audit_export TO siem_app;
+GRANT SELECT ON siem.audit_export TO siem_api;
+```
+
+`siem.outbox` không đổi: tin của lần vào khẩn cấp dùng loại `issue`.
+
+## 5. Trần
+
+| Trần | Giá trị | Chạm thì |
+|---|---|---|
+| Sai mật khẩu hay mã | như cũ: chờ tăng dần từ lần 5, tối đa 60 giây; địa chỉ 20 lần trong 10 phút | phải chờ |
+| Bước chờ mã | 5 phút; 3 mỗi người | bước cũ nhất bị bỏ |
+| Lệch giờ TOTP nhận | ±1 bước (30 giây) | từ chối |
+| Lượt OIDC đang dở | 10 phút; 10.000 dòng; 20 mỗi địa chỉ trong 10 phút | trang "thử lại sau" |
+| Phiên không refresh token | 1 giờ | đăng nhập lại |
+| Đọc lại chứng chỉ | 30 giây | — |
+| Thân HTTP, thân sau giải nén | 4 MiB mỗi cái, 10.000 bản ghi | 413 |
+| Giải nén cùng lúc | 16 (ngân sách 64 MiB) | 503 + `Retry-After` |
+| Thuộc tính vỏ của một bản ghi | 256 cái, 64 KiB | cắt, `envelope_error` |
+| Dải địa chỉ khai | 1.024; không rộng hơn `/8`, `/32` | từ chối lúc khai |
+| Địa chỉ lạ được nhớ | 100 | bỏ địa chỉ cũ nhất |
+| Gói UDP | 65.507 byte | — |
+| Một lượt chép kiểm toán | 500 dòng | chạy tiếp ngay |
+
+## 6. Khi lỗi
+
+| Tình huống | Người gọi thấy | Bên trong |
+|---|---|---|
+| Nhà cung cấp danh tính chết | Phiên đang mở chạy tiếp tới hạn; đăng nhập mới báo "không tới được"; tài khoản khẩn cấp vào được | refresh giữ phiên, thử lại mỗi phút |
+| Không tải được khoá ký | Từ chối đăng nhập | không bao giờ bỏ qua bước kiểm |
+| Sai `client_secret` | Đăng nhập lỗi; phiên cũ còn | log lỗi mỗi lần làm mới |
+| Chứng chỉ mới hỏng | Không thấy gì; bản cũ còn dùng | `cert_status.problem`, sự cố sau 5 phút |
+| Kênh thông báo hỏng khi vào khẩn cấp | Vẫn vào được | tin nằm ở outbox, gửi lại như mọi tin |
+| Kafka nghẽn, HEC/OTLP | 503 + `Retry-After` | không 500, 401, 403 |
+| Kafka nghẽn, syslog TCP | TCP chậm lại | không bỏ dòng |
+| Kafka nghẽn, syslog UDP | Gói bị bỏ, có đếm | sự cố khi quá ngưỡng |
+| PostgreSQL chết, cửa nhận | Nguồn đã khai vẫn gửi được | bản chụp trên đĩa (INV-15) |
+| PostgreSQL chết, đăng nhập | "Tạm thời không tới được" | phiên không đọc được nên không ai vào |
+| Chuỗi kiểm toán gãy | — | việc chép dừng ở dòng gãy, sự cố gấp |
+
+## 7. Quan sát
+
+| Metric | Nghĩa |
+|---|---|
+| `siem_login_total{result}` | thêm `result="code"`: sai mã hai lớp |
+| `siem_oidc_refresh_total{result}` | `ok`, `rejected`, `unavailable` |
+| `siem_tls_cert_not_after_seconds{port}` | hạn của lá đang dùng |
+| `siem_ingest_http_requests_total{code,protocol}` | thêm nhãn `protocol`: `lines`, `hec`, `otlp` |
+| `siem_ingest_udp_packets_total{result}` | `taken`, `queue_full`, `kernel`, `undeclared`, `empty` |
+| `siem_audit_export_lag_rows` | dòng chưa chép |
+
+Log: token, mật khẩu, mã TOTP, refresh token và `client_secret` không bao giờ vào log; nội dung bản ghi cũng không.
+
+## 8. Chuyển đổi từ mã hiện có
+
+| Mã | Việc | Ticket |
+|---|---|---|
+| `auth`: đăng nhập, phiên, khoá API | thêm bước mã, `MustEnroll`, khẩn cấp, OIDC, hỏi lại | 47, 48, 51–53 |
+| `api.Route.FirstPassword` | đổi tên `Setup` | 47 |
+| `ingest/gateway.go` `loadTLS` | chuyển sang `platform/tlsconf`, dùng chung với `api` | 49, 50 |
+| `ingest/http.go` | tách lõi và giao thức; hành vi `/ingest` giữ nguyên, bài cũ không sửa | 54 |
+| `scripts/certs.sh`, `deploy/single` | CA giới hạn tên; gắn thư mục `certs/public` | 49 |
+| `source.Table` | thêm `Addresses`; bản chụp cũ không có thì rỗng | 57 |
+| `contract.Scope` | cờ bỏ nguồn `audit` | 60 |
+
+Mỗi ticket tự xanh. Quay lui: migration có `Down`; TLS tắt bằng cách bỏ `api.tls_cert`; cổng syslog thường tắt khi bỏ địa chỉ.
+
+## 9. Test
+
+Tên test ở ticket là tên sẽ viết. Ngoài chúng:
+
+| Kiểm | Tên hoặc cách | Ticket |
+|---|---|---|
+| Đoán mã không giới hạn bằng cách xen mật khẩu | `TestTOTP_PasswordDoesNotResetCount_T61` | 47 |
+| Không báo lệch giờ cho mã tương lai | `TestTOTP_FutureCodeNotRevealed` | 47 |
+| CA không ký được tên lạ | `TestCA_CannotSignOtherNames` chạy `certs.sh` thật rồi kiểm bằng `crypto/x509` | 49 |
+| Hai yêu cầu cùng làm mới | `TestOIDC_ConcurrentRefreshKeepsSession` với nhà cung cấp giả xoay token | 53 |
+| Địa chỉ IPv4-mapped khớp dải IPv4 | `TestUDP_NarrowestWins` | 57 |
+| Bản sao lệch sau khi khai khôi phục | `TestAudit_VerifyAfterRestore` | 60 |
+
+## 10. Phương án đã loại
+
+| Phương án | Vì sao không |
+|---|---|
+| Phiên có cờ "chờ mã" thay cho bảng bước chờ | một câu quên xét cờ là vào được bằng mật khẩu không; phiên chờ đẩy phiên thật ra khỏi trần |
+| `state`, `nonce`, PKCE trong cookie mã hoá | không dùng một lần được nếu không có chỗ nhớ |
+| Làm mới trong một goroutine nền cho mọi phiên | gọi nhà cung cấp cho cả phiên không ai dùng; nhiều `api` phải giành việc |
+| Chỉ nhớ lần làm mới trong bộ nhớ tiến trình | hai `api` làm mới cùng token xoay vòng và đóng phiên của nhau |
+| Báo lệch giờ cho cả mã tương lai | lộ mã sẽ dùng được sau vài phút |
+| Chứng chỉ đọc lại bằng `inotify` | thư viện ngoài, và đổi tên qua thư mục gắn vào container không phải lúc nào cũng báo |
+| `protojson` cho OTLP JSON | đọc `traceId` hex như base64, không lỗi |
+| UDP chặn khi Kafka nghẽn | một nguồn ồn làm mất gói của mọi nguồn |
+| So bản sao bằng tệp Parquet trên kho đối tượng | cần khoá giải mã, khoá đó không nằm trên máy; đọc được qua khôi phục |
+| Lưu `subject` theo email | email đổi và cấp lại được |
+
+## 11. Nợ và việc còn mở
+
+- **TD-61:** mã hai lớp không chống được trang giả chuyển tiếp (G3A-2); trả khi làm WebAuthn.
+- **TD-62:** `siemctl audit verify` so với bản trong ClickHouse; bản trên kho đối tượng chỉ so được sau khi khôi phục. Kẻ có root sửa cả PostgreSQL lẫn ClickHouse thì chỉ bài khôi phục mới lộ.
+- **TD-63:** bật OIDC rồi, người chưa nối vẫn giữ khoá API cũ cho tới khi hết hạn. Trang sức khoẻ kể tên.
+- Entra, Google chưa thử.
+
+## 12. Cần ddevtk xem
+
+- **ADR-0049** (mục 3.13): quyết thì ticket 60 mới làm.
+- Tài khoản khẩn cấp đăng ký TOTP sẵn lúc tạo, và không có khoá API (mục 3.2).
+- Luật đi kèm mới `do-mat-khau-siem-go` (mục 3.13).
+- Khai khôi phục bằng `siemctl audit restored`; không khai thì `verify` báo đỏ (mục 3.13).
+- Hai thư viện mới ngoài thứ đã chốt: `rsc.io/qr` cho mã QR, kiểu OTLP bản `slim`.

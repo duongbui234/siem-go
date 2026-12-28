@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** auth, siemctl, web
-**Thiết kế:** mục 3A.2 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); G3A-3, G3A-12, G3A-21, T-53. Chi tiết nằm ở LLD 10, do ticket 46 viết
+**Thiết kế:** mục 3A.2 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); G3A-3, G3A-12, G3A-21, T-53. Chi tiết: [LLD 10](../../../docs/thiet-ke/10-dang-nhap-va-cua-nhan.md) mục 3.6
 **Bài học:** `docs/bai-hoc/giai-doan-3a/52-nhan-ra-nguoi-cu.md`, vì sao không tự nối theo tên hay email; `amr` nói gì và thiếu nó thì làm gì
 
 **What to build:** Người đang dùng mật khẩu chuyển sang OIDC mà giữ nguyên tên, vai trò, lịch sử. Bật OIDC rồi thì chỉ tài khoản khẩn cấp còn dùng mật khẩu.

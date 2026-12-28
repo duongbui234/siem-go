@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 29/12/2026 (giai đoạn 3A, ticket 46):** thêm TD-61, TD-62, TD-63 theo [LLD 10](thiet-ke/10-dang-nhap-va-cua-nhan.md), ghi trước khi có mã.
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 44):** trả TD-40; thêm TD-60.
 
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 43):** thêm TD-59.
@@ -150,3 +152,6 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-58 | Luật khớp từng sự kiện: một cửa sổ có hơn 1 triệu sự kiện khớp thì chỉ 1 triệu cái mới nhất được đọc. Máy im chỉ có sự kiện ở phần cũ không có tín hiệu lẫn cảnh báo, và số đếm của máy khác bị thiếu. Có khoảng hở `too_many_events` và sự cố gấp "luật không phủ hết", không biết máy nào bị sót | Cần hơn 3.300 sự kiện khớp mỗi giây, gấp hơn ba lần mức thiết kế cho MỌI sự kiện. Tìm đủ thực thể sau trần đòi một câu gom riêng ở ClickHouse, mà ngoại lệ lại xét trên từng sự kiện | Khi sự cố đó bật ở bản cài thật, hay khi thêm đường gom cho luật | Vàng | Đang nợ |
 | TD-59 | Trang kiểm toán kiểm chuỗi bằng cách đọc cả bảng khi kết quả cũ hơn 1 phút. Bảng không ai xoá được nên chỉ lớn lên: đo 62 ms cho 50.000 dòng, ngoại suy 1,2 giây cho 1 triệu, 12 giây cho 10 triệu; quá 30 giây thì trang nói chưa kiểm được | Kiểm cả bảng là cách duy nhất thấy dòng cũ bị sửa; kiểm dần phần mới thì không thấy. Bản cài một máy còn xa mức vài triệu dòng | Khi bảng quá 2 triệu dòng, hay khi có bản sao ngoài (3A.3b) để đối chiếu thay | Xanh | Đang nợ |
 | TD-60 | Kênh Teams: "đã gửi" chỉ nghĩa là Microsoft đã nhận. Luồng Workflows trả 2xx trước khi đăng tin, nên luồng bị tắt, bị xoá quyền hay đăng hỏng thì siem-go vẫn ghi kênh là tốt, không kênh nào nhận thay, và người trực không thấy gì. Kênh này cũng chưa thử với Teams thật | Workflows không trả kết quả đăng cho bên gọi; muốn biết phải đọc lại kênh Teams bằng quyền Graph, nhiều hơn hẳn một webhook. Người khai kênh Teams nên nhìn tin thử hiện trong Teams, và giữ thêm một kênh khác | Khi có người dùng Teams thật: thử, rồi quyết có cần đường đọc lại không | Vàng | Đang nợ |
+| TD-61 | Mã hai lớp kiểu TOTP không chống được trang đăng nhập giả: nó nhận mật khẩu và mã rồi dùng ngay trong 30 giây (G3A-2). Chưa có mã, ticket 47 | Chống hẳn cần khoá bảo mật (WebAuthn): nhiều mã trình duyệt, và cần tên miền cố định | Khi mở web ra ngoài mạng nhà | Xanh | Đang nợ |
+| TD-62 | `siemctl audit verify` so chuỗi với bản sao trong ClickHouse, cùng máy với PostgreSQL. Bản trên kho đối tượng ngoài máy chỉ so được sau khi khôi phục, nên kẻ có root sửa cả hai cơ sở dữ liệu thì lệnh không thấy. Chưa có mã, ticket 60 | Đọc bản ngoài cần khoá giải mã, khoá đó cố ý không nằm trên máy | Khi cần bằng chứng không sửa được mà không phải diễn tập khôi phục | Vàng | Đang nợ |
+| TD-63 | Bật OIDC rồi, người dùng nội bộ chưa nối vẫn giữ khoá API cũ tới khi khoá hết hạn (tối đa 365 ngày); quy tắc vắng 30 ngày chỉ áp cho người đã nối. Chưa có mã, ticket 53 | Tự cắt khoá lúc bật OIDC là làm ngừng script đang chạy mà không ai được báo. Trang sức khoẻ kể tên các khoá đó | Khi có người thứ hai dùng bản cài | Vàng | Đang nợ |

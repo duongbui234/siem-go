@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** auth, app
-**Thiết kế:** mục 3A.2 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); G3A-13, G3A-17, INV-09. Chi tiết nằm ở LLD 10, do ticket 46 viết
+**Thiết kế:** mục 3A.2 của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md); G3A-13, G3A-17, INV-09. Chi tiết: [LLD 10](../../../docs/thiet-ke/10-dang-nhap-va-cua-nhan.md) mục 3.7
 **Bài học:** `docs/bai-hoc/giai-doan-3a/53-refresh-token.md`, refresh token xoay vòng, và hai tab cùng làm mới một lúc
 
 **What to build:** Khoá một người ở nhà cung cấp thì trong 15 phút phiên của họ ở siem-go đóng. Khoá API của họ ngừng khi họ vắng 30 ngày.

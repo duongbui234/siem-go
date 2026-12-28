@@ -3,7 +3,7 @@
 **Status:** ready-for-agent
 **Loại:** feat
 **Khu vực:** ingest, normalize, source
-**Thiết kế:** mục 3A.7 (HEC) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0036](../../../docs/adr/0036-nam-cho-vo-truoc-khi-co-ma.md) mục 1; ca nano số 4. Chi tiết nằm ở LLD 10, do ticket 46 viết
+**Thiết kế:** mục 3A.7 (HEC) của [kế hoạch 3A](../../../docs/ke-hoach/giai-doan-3a.md), [ADR-0036](../../../docs/adr/0036-nam-cho-vo-truoc-khi-co-ma.md) mục 1; ca nano số 4. Chi tiết: [LLD 10](../../../docs/thiet-ke/10-dang-nhap-va-cua-nhan.md) mục 3.9
 **Bài học:** `docs/bai-hoc/giai-doan-3a/55-json-noi-nhau.md`, `json.Decoder` đọc nhiều đối tượng nối nhau; thêm trường vào protobuf mà không phá bản cũ
 
 **What to build:** Công cụ nào gửi được cho Splunk thì gửi được cho siem-go: đổi địa chỉ và token là xong.
