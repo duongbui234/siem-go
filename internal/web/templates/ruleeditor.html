@@ -17,7 +17,7 @@
 {{.Source}}</textarea>
 <p class="actions">
 {{- if .CanSave}}
-<button type="submit">Lưu</button>
+<button type="submit">{{if .Copy}}Lưu thành bản sao{{else}}Lưu{{end}}</button>
 {{- end}}
 {{- if .CanTest}}
 <label>Thử trên log của <input type="number" name="days" value="7" min="1" max="30"> ngày</label>

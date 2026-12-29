@@ -100,6 +100,7 @@ type ruleData struct {
 	ID, Name, Mode, Severity, Entity, Schedule, Updated string
 	Version                                             int32
 	Broken, Promise                                     string
+	Origin                                              string // luật đi kèm hay do Git quản: vì sao không sửa tại chỗ
 	Absence                                             string // lời nhắc của luật "ít hơn N"; rỗng ở luật khác
 	Done, Notice                                        string // việc vừa làm xong, và việc vừa không làm được
 	Problems                                            []problemRow
@@ -122,6 +123,7 @@ type editorData struct {
 	Action, TestAction string
 	Source             string // tệp điền sẵn, hay slot của chữ vừa gõ
 	CanSave, CanTest   bool
+	Copy               bool // nút lưu tạo bản sao (luật đi kèm) thay vì phiên bản mới
 }
 
 // problemRow là một chỗ sai của tệp vừa gửi, kèm đúng dòng đó.
@@ -159,9 +161,10 @@ type newRuleData struct {
 
 // ruleAttempt là một việc vừa gửi mà không làm được: những gì trang cần để nói lại với người bấm.
 type ruleAttempt struct {
-	source string // chữ đã gõ; rỗng khi không có gì phải giữ
-	notice string
-	err    error // để lấy chỗ sai của tệp
+	source  string // chữ đã gõ; rỗng khi không có gì phải giữ
+	notice  string
+	err     error // để lấy chỗ sai của tệp
+	compare bool  // lưu thua người khác: so bản đang lưu với chữ đã gõ
 }
 
 // lf đổi xuống dòng của trình duyệt (CRLF) về LF, để tệp được lưu, và chỗ sai được đếm, đúng như người viết thấy.
@@ -278,13 +281,15 @@ func (s *Site) showRule(w http.ResponseWriter, r *http.Request, who auth.Princip
 		data.Done = fmt.Sprintf("Đã lưu bản %d.", rule.Version)
 	case query.Has("switched"):
 		data.Done = fmt.Sprintf("Đã đổi chế độ: luật đang ở bản %d, %s.", rule.Version, named(modeNames, rule.Mode))
+	case query.Has("copied"):
+		data.Done = "Đã lưu bản sao. Luật gốc vẫn chạy: tạm dừng nó nếu không muốn hai cảnh báo cho cùng một việc."
 	}
 	if at.source != "" {
 		data.Problems = problemsOf(at.source, at.err)
 		if data.Editor != nil {
 			data.Editor.Source = echo.slot
 		}
-		if status == http.StatusConflict {
+		if at.compare {
 			data.CompareTitle = fmt.Sprintf("Bản %d đang lưu (−) khác chữ của bạn (+)", rule.Version)
 			data.Compare = diffLines(splitLines(rule.Source), splitLines(at.source))
 		}
@@ -323,18 +328,38 @@ func describeRule(rule api.RuleDetail, who auth.Principal) ruleData {
 		data.Promise = "Các cửa sổ không gối nhau: đợt vắt qua ranh giới hai cửa sổ có thể lọt."
 	}
 	canSave, canTest := api.CanEdit(rule.Mode, who), who.Allows(auth.RulesDraft) && who.Allows(auth.EventsSearch)
+	editor := editorData{
+		Action: "/rules/" + rule.RuleID, TestAction: "/rules/" + rule.RuleID + "/test", Source: lf(rule.NextSource),
+		CanTest: canTest,
+	}
+	switch {
+	case rule.Managed:
+		data.Origin, canSave = managedText(rule.RuleID), false
+	case rule.Shipped:
+		// Bản sao là một luật mới ở chế độ ghi nhận hay nháp, nên chỉ cần quyền viết nháp dù luật gốc đang canh.
+		data.Origin, canSave = shippedText, who.Allows(auth.RulesDraft)
+		editor.Action, editor.Copy, editor.Source = editor.Action+"/copy", true, lf(rule.Source)
+	}
+	editor.CanSave = canSave
 	if canSave || canTest {
-		data.Editor = &editorData{
-			Action: "/rules/" + rule.RuleID, TestAction: "/rules/" + rule.RuleID + "/test", Source: lf(rule.NextSource),
-			CanSave: canSave, CanTest: canTest,
-		}
+		data.Editor = &editor
 	} else {
 		data.Source = lf(rule.Source)
 	}
-	if who.Allows(auth.RulesPublish) {
+	if who.Allows(auth.RulesPublish) && !rule.Managed {
 		data.Buttons, data.EnableDays = modeButtons(rule.Mode, rule.Next, who.Allows(auth.EventsSearch)), enableDays
 	}
 	return data
+}
+
+// shippedText là lời của trang luật đi kèm.
+const shippedText = "Luật đi kèm siem-go, nên không sửa tại chỗ: sửa chữ trong ô rồi lưu thành bản sao. Luật này vẫn bật, tắt " +
+	"được, và vẫn chạy cho tới khi bạn tạm dừng nó."
+
+// managedText là lời của trang một luật do Git quản.
+func managedText(id string) string {
+	return "Luật này được giữ trong Git, nên ở đây chỉ xem được: sửa tệp của nó rồi chạy siemctl rule sync. Cần dừng ngay thì " +
+		"chạy siemctl rule release " + id + " trên máy chủ, rồi tạm dừng ở trang này."
 }
 
 // modeButtons đổi các chế độ luật sang được thành nút. Bật cảnh báo đòi xem bảng thử trước, nên người không được tìm sự
@@ -500,6 +525,34 @@ func (s *Site) ruleCreate(w http.ResponseWriter, r *http.Request, who auth.Princ
 	s.render(w, r, refused.Status(), s.pages.newRule, view{Title: "Viết luật mới", Who: who, Data: data}, echo)
 }
 
+// ruleCopy là POST /rules/{id}/copy: lưu chữ trong ô, sửa từ một luật đi kèm, thành luật mới rồi chuyển tới trang của nó.
+// Không được thì trả trang của luật gốc, giữ chữ đã gõ.
+func (s *Site) ruleCopy(w http.ResponseWriter, r *http.Request, who auth.Principal) {
+	if !s.readForm(w, r, maxRuleForm, "Không lưu được") {
+		return
+	}
+	id, source := r.PathValue("id"), lf(r.PostForm.Get("source"))
+	change, err := s.rules.Copy(r.Context(), actor(w, r, who), id, []byte(source))
+	if err == nil {
+		http.Redirect(w, r, "/rules/"+change.RuleID+"?copied=1", http.StatusSeeOther) //nolint:gosec // G710: mã luật đã qua phép kiểm của tệp luật
+		return
+	}
+	refused := refusal(err)
+	if refused == nil || refused.Status() == http.StatusForbidden || refused.Status() == http.StatusNotFound {
+		s.ruleFailed(w, r, who, err)
+		return
+	}
+	at := ruleAttempt{source: source, notice: "Chưa lưu bản sao: tệp có chỗ sai.", err: err}
+	switch {
+	case refused.Status() == http.StatusConflict:
+		at.notice = "Chưa lưu bản sao: mã đó đã có luật dùng, hay đã đủ số luật cho phép. Đổi dòng id trong ô rồi lưu lại."
+	case refused.Status() >= http.StatusInternalServerError:
+		w.Header().Set("Retry-After", retryAfter)
+		at.notice = unavailable(err)
+	}
+	s.showRule(w, r, who, id, refused.Status(), at)
+}
+
 // ruleSave là POST /rules/{id}: lưu chữ trong ô làm phiên bản kế.
 func (s *Site) ruleSave(w http.ResponseWriter, r *http.Request, who auth.Principal) {
 	if !s.readForm(w, r, maxRuleForm, "Không lưu được") {
@@ -519,7 +572,7 @@ func (s *Site) ruleSave(w http.ResponseWriter, r *http.Request, who auth.Princip
 	at := ruleAttempt{source: source, notice: "Chưa lưu: tệp có chỗ sai.", err: err}
 	switch {
 	case refused.Status() == http.StatusConflict:
-		at.notice = s.conflictNotice(r.Context(), who, id)
+		at.notice, at.compare = s.conflictNotice(r.Context(), who, id), true
 	case refused.Status() >= http.StatusInternalServerError:
 		w.Header().Set("Retry-After", retryAfter)
 		at.notice = unavailable(err)
@@ -531,8 +584,13 @@ func (s *Site) ruleSave(w http.ResponseWriter, r *http.Request, who auth.Princip
 // chắc chắn.
 func (s *Site) conflictNotice(ctx context.Context, who auth.Principal, id string) string {
 	rule, err := s.rules.Get(ctx, id)
-	if err != nil {
+	switch {
+	case err != nil:
 		return "Chưa lưu: luật đã sang bản khác. Tải lại trang để xem bản mới."
+	case rule.Managed:
+		return "Chưa lưu: luật vừa được giữ trong Git. Chép chữ của bạn vào tệp của nó."
+	case rule.Shipped:
+		return "Chưa lưu: luật đi kèm không sửa tại chỗ. Lưu chữ của bạn thành bản sao."
 	}
 	return fmt.Sprintf("Chưa lưu. Luật đang ở bản %d (%s lưu lúc %s). Phần dưới so bản đó với chữ của bạn; gộp lại rồi đặt version: %d.",
 		rule.Version, rule.UpdatedBy, localtime.Format(rule.UpdatedAt, localtime.Zone(who.TimeZone)), rule.Version+1)
@@ -556,7 +614,8 @@ func (s *Site) ruleMode(w http.ResponseWriter, r *http.Request, who auth.Princip
 	}
 	if refused := refusal(err); refused != nil && refused.Status() == http.StatusConflict {
 		s.showRule(w, r, who, id, http.StatusConflict, ruleAttempt{
-			notice: "Chưa đổi chế độ: luật đã sang bản khác, hay chế độ không đổi được như vậy. Xem lại rồi bấm lại.",
+			notice: "Chưa đổi chế độ: luật đã sang bản khác, chế độ không đổi được như vậy, hay luật đang được giữ trong Git. " +
+				"Xem lại rồi bấm lại.",
 		})
 		return
 	}
@@ -692,6 +751,8 @@ func (s *Site) ruleTestPage(w http.ResponseWriter, r *http.Request, who auth.Pri
 		switch seen, ok := parseVersion(query.Get("enable")); {
 		case !ok || seen != rule.Version:
 			data.EnableNote = "Luật đã đổi sau lần thử này, nên số ở đây không phải của bản đang chạy. Về trang của luật và thử lại."
+		case rule.Managed:
+			data.EnableNote = managedText(rule.RuleID)
 		case !slices.Contains(rule.Next, "alert"):
 			data.EnableNote = "Luật đang ở chế độ " + named(modeNames, rule.Mode) + ", không bật cảnh báo từ đây được."
 		default:

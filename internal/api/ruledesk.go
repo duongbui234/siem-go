@@ -45,11 +45,29 @@ type RuleDesk struct {
 	rules    Rules
 	searches Searches // nil: tiến trình này không thử luật được
 	denials  Denials
+	shipped  map[string]bool // mã luật đi kèm binary; chỉ đọc sau khi tạo
+}
+
+// RuleDeskOption chỉnh một RuleDesk lúc tạo.
+type RuleDeskOption func(*RuleDesk)
+
+// ShippedRules khai mã của các luật đi kèm: nội dung của chúng không sửa tại chỗ, người sửa lưu thành bản sao (ADR-0032).
+// api.New khai luật nhúng trong binary; bài thử dựng RuleDesk trực tiếp thì không có luật đi kèm nào.
+func ShippedRules(ids []string) RuleDeskOption {
+	return func(d *RuleDesk) {
+		for _, id := range ids {
+			d.shipped[id] = true
+		}
+	}
 }
 
 // NewRuleDesk trả bàn làm việc trên kho luật rules. searches nil thì Test trả lỗi.
-func NewRuleDesk(rules Rules, searches Searches, denials Denials) *RuleDesk {
-	return &RuleDesk{rules: rules, searches: searches, denials: denials}
+func NewRuleDesk(rules Rules, searches Searches, denials Denials, opts ...RuleDeskOption) *RuleDesk {
+	d := &RuleDesk{rules: rules, searches: searches, denials: denials, shipped: map[string]bool{}}
+	for _, opt := range opts {
+		opt(d)
+	}
+	return d
 }
 
 // Refused là lời từ chối của RuleDesk: mã HTTP, câu giải thích và chỗ sai của tệp luật. REST ghi nó thành problem, trang
@@ -101,6 +119,9 @@ type RuleInfo struct {
 	ModeSince time.Time `json:"mode_since"`
 	UpdatedAt time.Time `json:"updated_at"`
 	UpdatedBy string    `json:"updated_by"`
+	// Shipped: luật đi kèm siem-go, sửa thì thành bản sao. Managed: luật do Git quản, chỉ xem. Vắng khi không phải.
+	Shipped bool `json:"shipped,omitempty"`
+	Managed bool `json:"managed,omitempty"`
 	// Broken nói vì sao bản đang chạy không biên dịch được; vắng khi luật chạy được.
 	Broken string `json:"broken,omitempty"`
 	// Health nói luật có đang canh được không; vắng khi luật vừa được thêm giữa hai lần đọc.
@@ -214,7 +235,7 @@ func (d *RuleDesk) List(ctx context.Context) ([]RuleInfo, error) {
 	}
 	out := make([]RuleInfo, len(rules))
 	for i, s := range rules {
-		out[i] = describe(s, health)
+		out[i] = d.describe(s, health)
 	}
 	return out, nil
 }
@@ -235,7 +256,7 @@ func (d *RuleDesk) Get(ctx context.Context, id string) (RuleDetail, error) {
 		return RuleDetail{}, refused(storeFailure(err))
 	}
 	out := RuleDetail{
-		RuleInfo: describe(rule, health), Source: rule.Source, Versions: make([]VersionInfo, len(versions)),
+		RuleInfo: d.describe(rule, health), Source: rule.Source, Versions: make([]VersionInfo, len(versions)),
 		NextSource: detect.NextVersion(rule.Source, rule.Version+1),
 	}
 	for i, v := range versions {
@@ -262,6 +283,27 @@ func (d *RuleDesk) Create(ctx context.Context, by Caller, source []byte) (RuleCh
 	return RuleChange{RuleID: id, Version: 1, Warnings: ruleWarnings(source)}, nil
 }
 
+// Copy lưu source, bản người dùng sửa từ luật đi kèm id, thành một luật mới (ADR-0032): xem detect.CopyOf. Bản sao bắt
+// đầu ở chế độ ghi nhận, hay nháp với người chỉ có rules.draft, và đi qua đúng đường tạo luật. Luật gốc không đổi: tự tạm
+// dừng nó là mở một quãng không ai canh cho tới khi bản sao được bật.
+func (d *RuleDesk) Copy(ctx context.Context, by Caller, id string, source []byte) (RuleChange, error) {
+	if !detect.ValidID(id) {
+		return RuleChange{}, refused(noRule())
+	}
+	if apiErr := checkSource(source); apiErr != nil {
+		return RuleChange{}, refused(apiErr)
+	}
+	mode := detect.ModeDraft
+	if by.Allows(auth.RulesPublish) {
+		mode = detect.ModeRecord
+	}
+	copied, err := detect.CopyOf(string(source), id, mode)
+	if err != nil {
+		return RuleChange{}, refused(ruleProblem(err))
+	}
+	return d.Create(ctx, by, []byte(copied))
+}
+
 // Update lưu source làm phiên bản kế của luật id.
 //
 // Luật đang canh đòi rules.publish. Chế độ đọc trước khi ghi có thể đã đổi lúc ghi, nhưng đổi chế độ cũng là một phiên
@@ -278,6 +320,12 @@ func (d *RuleDesk) Update(ctx context.Context, by Caller, id string, source []by
 	}
 	if !CanEdit(current.Mode, by.Principal) {
 		return RuleChange{}, d.forbid(ctx, by, ActionRuleUpdate, id, "Editing a rule that is not a draft needs rules.publish")
+	}
+	if current.Managed {
+		return RuleChange{}, refused(ruleProblem(detect.ErrManaged))
+	}
+	if d.shipped[id] {
+		return RuleChange{}, refused(shippedRule())
 	}
 	if apiErr := checkSource(source); apiErr != nil {
 		return RuleChange{}, refused(apiErr)
@@ -415,6 +463,15 @@ func storeFailure(err error) *apiError {
 	return unavailable(err)
 }
 
+// shippedRule là 409 của một lần sửa tại chỗ luật đi kèm.
+func shippedRule() *apiError {
+	return &apiError{
+		status: http.StatusConflict, kind: contract.ProblemConflict, title: "The rule was not saved",
+		detail: "This rule ships with siem-go and is not edited in place: POST your version as a new rule with another id. " +
+			"Its mode can still be changed.",
+	}
+}
+
 // ruleProblem đổi lỗi của kho luật thành phản hồi.
 func ruleProblem(err error) *apiError {
 	var (
@@ -432,7 +489,9 @@ func ruleProblem(err error) *apiError {
 		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The rule was not saved", detail: version.Error()}
 	case errors.As(err, &mode):
 		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The mode was not changed", detail: mode.Error()}
-	case errors.Is(err, detect.ErrRuleExists), errors.Is(err, detect.ErrTooManyRules):
+	case errors.Is(err, detect.ErrManaged):
+		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The rule was not changed", detail: err.Error()}
+	case errors.Is(err, detect.ErrRuleExists), errors.Is(err, detect.ErrRuleRemoved), errors.Is(err, detect.ErrTooManyRules):
 		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The rule was not created", detail: err.Error()}
 	case errors.Is(err, detect.ErrNoRule):
 		return noRule()
@@ -469,10 +528,11 @@ func ruleWarnings(data []byte) []string {
 }
 
 // describe đổi một dòng của bảng luật thành RuleInfo, kèm sức khoẻ của nó nếu health có.
-func describe(s detect.Stored, health map[string]detect.Health) RuleInfo {
+func (d *RuleDesk) describe(s detect.Stored, health map[string]detect.Health) RuleInfo {
 	r := s.Rule()
 	out := RuleInfo{
 		RuleID: s.ID, Version: s.Version, Mode: s.Mode, Name: r.Name, Entity: []string{},
+		Shipped: d.shipped[s.ID], Managed: s.Managed,
 		ModeSince: s.ModeSince.UTC(), UpdatedAt: s.UpdatedAt.UTC(), UpdatedBy: s.Author,
 	}
 	for _, to := range []detect.Mode{detect.ModeDraft, detect.ModeRecord, detect.ModeAlert, detect.ModePaused} {

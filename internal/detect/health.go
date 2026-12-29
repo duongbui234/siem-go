@@ -116,7 +116,8 @@ const (
     s.covered_until, now()
 FROM siem.rules r
 JOIN (SELECT rule_id, min(created_at) AS first_saved FROM siem.rule_versions GROUP BY rule_id) v USING (rule_id)
-LEFT JOIN siem.rule_state s USING (rule_id)`
+LEFT JOIN siem.rule_state s USING (rule_id)
+WHERE r.removed_at IS NULL`
 	healthGaps = `SELECT rule_id, reason, from_time, to_time FROM (
     SELECT rule_id, reason, from_time, to_time, created_at,
         row_number() OVER (PARTITION BY rule_id ORDER BY created_at DESC, from_time DESC) AS n

@@ -14,8 +14,8 @@ import (
 // version và mode tại chỗ chúng đứng, thay vì đọc ra rồi in lại cả tài liệu: in lại mất chú thích và cách viết của
 // người soạn, và so hai phiên bản thì dòng nào cũng khác.
 
-// errRewrite là tệp viết hai giá trị theo cách không sửa tại chỗ được (bí danh, thẻ kiểu, chuỗi nhiều dòng).
-var errRewrite = errors.New("cannot change the mode of this file: write version and mode as plain values on one line each")
+// errRewrite là tệp viết giá trị cần thay theo cách không sửa tại chỗ được (bí danh, thẻ kiểu, chuỗi nhiều dòng).
+var errRewrite = errors.New("cannot rewrite this file in place: write id, name, version and mode as plain values on one line each")
 
 // scalar là một giá trị cần thay: node cho biết nó đứng đâu và viết kiểu gì, to là chữ mới.
 type scalar struct {
@@ -31,7 +31,19 @@ func rewrite(source string, version int32, mode Mode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	edits := []scalar{{nodes[0], strconv.Itoa(int(version))}, {nodes[1], string(mode)}}
+	out, err := replaceValues(source, []scalar{{nodes[0], strconv.Itoa(int(version))}, {nodes[1], string(mode)}})
+	if err != nil {
+		return "", err
+	}
+	got, err := modeNodes(out)
+	if err != nil || got[0].Value != strconv.Itoa(int(version)) || got[1].Value != string(mode) {
+		return "", errRewrite
+	}
+	return out, nil
+}
+
+// replaceValues thay từng giá trị của edits tại chỗ nó đứng trong source, mọi byte khác giữ nguyên.
+func replaceValues(source string, edits []scalar) (string, error) {
 	// Hai giá trị cùng dòng (tài liệu dạng {…}) thì thay cái đứng sau trước, để cột của cái đứng trước còn đúng.
 	slices.SortFunc(edits, func(a, b scalar) int { return b.node.Column - a.node.Column })
 	lines := strings.SplitAfter(source, "\n")
@@ -40,14 +52,60 @@ func rewrite(source string, version int32, mode Mode) (string, error) {
 			return "", errRewrite
 		}
 		line := &lines[e.node.Line-1]
+		var err error
 		if *line, err = replaceScalar(*line, e); err != nil {
 			return "", err
 		}
 	}
-	out := strings.Join(lines, "")
-	got, err := modeNodes(out)
-	if err != nil || got[0].Value != strconv.Itoa(int(version)) || got[1].Value != string(mode) {
-		return "", errRewrite
+	return strings.Join(lines, ""), nil
+}
+
+// copySuffix và copyName là phần thêm vào mã và tên của bản sao.
+const (
+	copySuffix = "-ban-sao"
+	copyName   = " (bản sao)"
+)
+
+// CopyOf đổi source, tệp người dùng vừa sửa từ luật original, thành tệp của một luật mới: version 1, chế độ mode, tên
+// thêm "(bản sao)", và mã thêm "-ban-sao" khi người viết còn để mã của luật gốc (mã họ tự đặt thì giữ). Mọi dòng khác,
+// kể cả chú thích, giữ nguyên, nên lỗi của tệp mới vẫn chỉ đúng dòng trên ô soạn. Trả *InvalidError khi tệp không sửa
+// tại chỗ được.
+func CopyOf(source, original string, mode Mode) (string, error) {
+	root, err := document([]byte(source))
+	if err != nil {
+		return "", &InvalidError{Err: errRewrite}
+	}
+	want := map[string]bool{"id": true, "name": true, "version": true, "mode": true}
+	edits := make([]scalar, 0, len(want))
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key, node := root.Content[i].Value, root.Content[i+1]
+		if !want[key] || node.Kind != yaml.ScalarNode {
+			continue
+		}
+		delete(want, key)
+		to := node.Value
+		switch key {
+		case "id":
+			if to == original {
+				to = to[:min(len(to), 64-len(copySuffix))] + copySuffix // mã dài tối đa 64 ký tự ASCII
+			}
+		case "name":
+			if !strings.HasSuffix(to, copyName) {
+				to += copyName
+			}
+		case "version":
+			to = "1"
+		case "mode":
+			to = string(mode)
+		}
+		edits = append(edits, scalar{node, to})
+	}
+	if len(want) > 0 {
+		return "", &InvalidError{Err: errRewrite}
+	}
+	out, err := replaceValues(source, edits)
+	if err != nil {
+		return "", &InvalidError{Err: err}
 	}
 	return out, nil
 }

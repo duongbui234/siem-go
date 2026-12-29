@@ -2,6 +2,7 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 18):** thêm TD-73.
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 17):** thêm TD-72.
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 06):** trả TD-34; TD-09 còn `syslog5424` và `syslog3164` viết bằng Go.
 **Thay đổi 29/12/2026 (giai đoạn 3A, ticket 60):** TD-62 đã có mã; thêm TD-71.
@@ -184,3 +185,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-70 | rsyslog bị `kill -9` (hay bị nhân giết vì hết RAM) giữa lúc đang đọc thì mất được vài dòng, siem-go không thấy gì: máy CI mất 3 trên 100.500 với mẫu của repo, rsyslog tự báo `lost 1 messages from diskqueue (invalid .qi file)`. Bài e2e chỉ đòi mất không quá 50 dòng | Chưa thấy khoá cấu hình nào chặn được: bật `queue.syncQueueFiles` vẫn mất 0 tới 2 và chậm hơn ba mươi lần. Ba collector kia chưa được thử bị giết giữa lúc đọc, nên chưa nói được bên nào hơn | Khi rsyslog sửa hàng đĩa, hay khi có bên cần không mất dòng nào ở phía gửi | Vàng | Đang nợ |
 | TD-71 | Trang sức khoẻ nói "bản sao kiểm toán đang ở cùng máy" chỉ khi địa chỉ kho đối tượng là của đúng máy này. Kho nằm trên máy ảo cùng máy thật, trên máy khác cùng phòng, hay sau một proxy ngược thì được nói là "ở nơi khác", dù mất cùng lúc với máy này | Từ một tên miền không biết được máy đứng sau nó ở đâu. Trang chỉ chặn nhầm lẫn hay gặp nhất: kho lab hay MinIO chạy cạnh siem-go | Khi có kiểu ba máy, lúc đó bản cài phải khai miền lỗi của từng máy | Xanh | Đang nợ |
 | TD-72 | `siemctl rule test` chỉ chạy mẫu viết trong tệp luật. Không có lệnh nào chạy một luật trên log đang nằm trong kho; việc đó chỉ có ở nút "Thử" trên web và `POST /api/v1/rules/test` | Lệnh kiểm phải chạy được trong CI và trên máy người viết, không có khoá nào của kho. Chạy trên kho từ dòng lệnh cần khoá API và địa chỉ máy chủ, là một mặt mới của CLI | Khi có người viết luật trong Git cần thấy số khớp trước khi đẩy | Xanh | Đang nợ |
+| TD-73 | Nâng bản không đổi nội dung luật đi kèm đã gieo: `migrate up` chỉ chèn mã chưa có và in mã nào khác tệp trong `jobs.rules_dir`; trang luật không nói bản trong binary đã khác bản đang chạy, kể cả với bản sao. Bản cài đã sửa tại chỗ một luật đi kèm trước đó giữ nguyên nội dung và không sửa tiếp được trên web. Muốn lấy bản mới phải đưa tệp đi kèm vào một thư mục, `rule sync`, rồi `rule release` | Đè khi nâng bản là đổi phát hiện mà không ai hỏi; hỏi thì cần một màn so bản gốc với bản đang chạy | Khi bộ luật đi kèm lớn lên (3B.8) hay một bản phát hành đổi một luật đã gieo | Vàng | Đang nợ |

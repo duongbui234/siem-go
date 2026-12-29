@@ -64,7 +64,7 @@ Golden 23 dòng của `sshd` ra không đổi một trường.
 | `internal/normalize/decl` | Biên dịch và chạy. Không I/O |
 | `internal/normalize` | `builtin()` biên dịch mọi tệp đi kèm một lần cho cả tiến trình (`sync.OnceValue`) |
 
-`internal/content` trong bảng gói (đọc, kiểm, nhập, không đè bản sao) đến ở ticket 17 và 18; gói `content` ở gốc không chứa logic.
+Tệp luật (ticket 17, 18) do `detect` đọc, kiểm và đưa vào bảng, không qua `internal/content`: phép kiểm cần trình biên dịch câu truy vấn mà gói đó không được import (F-01), và bảng luật vốn của `detect` ([LLD 11c](11c-tep-luat-va-git.md)). Gói `content` ở gốc vẫn không chứa logic.
 
 ### 3.2 Tệp parser
 

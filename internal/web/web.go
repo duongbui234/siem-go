@@ -113,6 +113,8 @@ type Rules interface {
 	Get(ctx context.Context, id string) (api.RuleDetail, error)
 	Create(ctx context.Context, by api.Caller, source []byte) (api.RuleChange, error)
 	Update(ctx context.Context, by api.Caller, id string, source []byte) (api.RuleChange, error)
+	// Copy lưu source, sửa từ luật đi kèm id, thành một luật mới.
+	Copy(ctx context.Context, by api.Caller, id string, source []byte) (api.RuleChange, error)
 	// SetMode đổi chế độ; expect là phiên bản người bấm đang nhìn.
 	SetMode(ctx context.Context, by api.Caller, id, to string, expect int32) (api.RuleModeChange, error)
 	// Test đặt một lần thử trên log cũ; source rỗng là bản đang lưu.
@@ -300,6 +302,7 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /rules", Perm: auth.RulesDraft, Action: api.ActionRuleCreate, Handler: s.ruleCreate},
 		{Pattern: "GET /rules/{id}", Perm: auth.RulesRead, Handler: s.rulePage},
 		{Pattern: "POST /rules/{id}", Perm: auth.RulesDraft, Action: api.ActionRuleUpdate, Handler: s.ruleSave},
+		{Pattern: "POST /rules/{id}/copy", Perm: auth.RulesDraft, Action: api.ActionRuleCreate, Handler: s.ruleCopy},
 		{Pattern: "POST /rules/{id}/mode", Perm: auth.RulesPublish, Action: api.ActionRuleMode, Handler: s.ruleMode},
 		{Pattern: "POST /rules/{id}/test", Perm: auth.RulesDraft, Action: search.Action, Handler: s.ruleTest},
 		{Pattern: "GET /rules/{id}/test/{search}", Perm: auth.RulesDraft, Handler: s.ruleTestPage},

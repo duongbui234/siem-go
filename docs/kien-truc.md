@@ -152,7 +152,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
-| `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật làm hạt giống, cửa sổ bị chạm, quyền chạy, mốc, tín hiệu, sức khoẻ của luật | có          |
+| `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật (kiểm, chạy mẫu, làm hạt giống, `rule diff` và `rule sync`), cửa sổ bị chạm, quyền chạy, mốc, tín hiệu, sức khoẻ của luật | có          |
 | `alert`     | Cảnh báo: khoá, thời gian nguội, upsert, trạng thái (đã nhận mà thêm nguồn thì về "mới")                  | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang, và `RuleDesk`, `ExceptionDesk`, `SourceDesk`: mọi việc trên luật, ngoại lệ và nguồn mà REST và trang cùng dùng; khai `SourceStore` để không import `source`; `HealthDesk` dựng trang sức khoẻ theo phạm vi người xem, khai `HealthStore` để không import `lease`, `monitor`, `reconcile` | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |
@@ -164,7 +164,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
 | `lookup` | Bảng tra: khoá chính xác hoặc dải CIDR, tải danh sách từ ngoài, dò lùi | mới (03) |
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`; bộ đọc tệp MMDB. Không gọi mạng | mới (03) |
-| `content` | Nội dung người vận hành thêm: hôm nay là parser (biên dịch thử, ghi PostgreSQL, bản chụp), sau này luật và dashboard. Nội dung đi kèm nằm trong binary ở gói gốc `content/`, nên nâng cấp không đè bản của người dùng | có          |
+| `content` | Nội dung người vận hành thêm: hôm nay là parser (biên dịch thử, ghi PostgreSQL, bản chụp), sau này dashboard; luật từ tệp do `detect` giữ. Nội dung đi kèm nằm trong binary ở gói gốc `content/`, nên nâng cấp không đè bản của người dùng | có          |
 | `sigma` | Dịch luật Sigma sang truy vấn, kèm lý do khi không dịch được | mới (03) |
 | `dashboard` | Ô, trang, hình SVG, độ phủ ATT&CK. Mỗi ô là một truy vấn, không có đường đọc riêng | mới (03) |
 | `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |

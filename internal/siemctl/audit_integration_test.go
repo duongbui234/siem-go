@@ -63,7 +63,8 @@ var commandKinds = map[string]string{
 	"apikey create": writes, "apikey revoke": writes, "apikey list": reads,
 	"audit list": reads, "audit verify": reads, "audit restored": writesIn, // cần kho sự kiện: internal/e2e/auditcopy_test.go
 	"install timezone": writes,
-	"query":            reads, "rule validate": reads, "rule test": reads, "rule status": reads,
+	"query":            reads, "rule validate": reads, "rule test": reads, "rule diff": reads, "rule sync": writes, "rule release": writes,
+	"rule status": reads,
 }
 
 // usageCommands tách tên mọi lệnh từ dòng hướng dẫn mà siemctl in ra: các chữ thường đứng đầu mỗi dòng, sau khi
@@ -362,6 +363,15 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	b.run(t, "apikey list", no, nil, 0, succeeds, cmd("apikey list"))
 	b.run(t, "apikey revoke", no, nil, 0, succeeds, cmd("apikey revoke script-1 -user sep"), "apikey.revoke sep/script-1")
 	b.run(t, "apikey revoke", no, nil, 0, succeeds, cmd("apikey revoke script-1 -user sep"))
+
+	// Luật giữ trong Git. TestRuleSync_* đi đủ các nhánh; ở đây chỉ cần mỗi lệnh ghi để lại đúng dòng của nó.
+	rulesDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(rulesDir, "tu-git.yaml"), []byte(gitRule("tu-git", "record", 10)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.run(t, "rule sync", no, nil, 0, succeeds, cmd("rule sync", rulesDir), "rule.create tu-git")
+	b.run(t, "rule diff", no, nil, 0, succeeds, cmd("rule diff", rulesDir))
+	b.run(t, "rule release", no, nil, 0, succeeds, cmd("rule release tu-git"), "rule.release tu-git")
 
 	// Ghi kiểm toán hỏng thì thay đổi cũng không còn: hai thứ cùng một giao dịch.
 	b.exec(t, "ALTER TABLE siem.audit_log ADD CONSTRAINT chan CHECK (actor <> 'cli:test-op') NOT VALID")

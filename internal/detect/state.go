@@ -485,9 +485,11 @@ type Gap struct {
 }
 
 const (
+	// Luật đã gỡ còn dòng trạng thái nhưng không còn chạy: in ra thì tuổi mốc của nó lớn mãi như một luật bị kẹt.
 	allStatus = `SELECT rule_id, coalesce(config_version, rule_version), covered_until, extract(epoch FROM now() - covered_until)::float8,
     last_ok_at, coalesce(last_error, ''), disabled_at, coalesce(lease_owner, '')
-FROM siem.rule_state ORDER BY rule_id`
+FROM siem.rule_state AS s
+WHERE NOT EXISTS (SELECT 1 FROM siem.rules r WHERE r.rule_id = s.rule_id AND r.removed_at IS NOT NULL) ORDER BY rule_id`
 	newestGaps = `SELECT rule_id, kind, reason, from_time, to_time FROM siem.rule_gaps ORDER BY created_at DESC, rule_id, from_time LIMIT $1`
 )
 

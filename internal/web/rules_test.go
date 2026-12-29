@@ -199,8 +199,8 @@ type rulesFixture struct {
 }
 
 // newRules dựng cổng có trang trên kho luật rules, với phiên "token-cu" của who. Trường rules của kết quả chỉ có khi
-// kho là kho giả ghi được.
-func newRules(t *testing.T, rules api.Rules, who auth.Principal) rulesFixture {
+// kho là kho giả ghi được. opts đi tiếp vào RuleDesk, ví dụ để khai luật đi kèm.
+func newRules(t *testing.T, rules api.Rules, who auth.Principal, opts ...api.RuleDeskOption) rulesFixture {
 	t.Helper()
 	f := rulesFixture{searches: &fakeSearches{}, denials: &fakeDenials{}}
 	f.rules, _ = rules.(*fakeRules)
@@ -208,7 +208,7 @@ func newRules(t *testing.T, rules api.Rules, who auth.Principal) rulesFixture {
 	site, err := web.New(web.Config{
 		Sources: noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
 		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: f.searches,
-		Rules:      api.NewRuleDesk(rules, f.searches, f.denials),
+		Rules:      api.NewRuleDesk(rules, f.searches, f.denials, opts...),
 		Exceptions: noExceptions(),
 		InstallID:  install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})

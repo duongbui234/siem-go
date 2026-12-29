@@ -234,8 +234,16 @@ Quản trị để dành, tạo bằng `siemctl user create -emergency`: loại 
 _Tránh_: break-glass, tài khoản quản trị (đó là tài khoản của `siemctl` ở kho)
 
 **Nội dung đi kèm**:
-Luật, parser, dashboard và khai báo bảng tra nằm sẵn trong binary. Người dùng sửa thì thành bản sao mang tên mới.
-_Tránh_: gói nội dung (đó là tệp rời có chữ ký)
+Luật, parser, dashboard và khai báo bảng tra nằm sẵn trong binary. Người dùng sửa thì thành bản sao mang tên mới. Đổi chế độ một luật đi kèm không phải là sửa.
+_Tránh_: gói nội dung (đó là tệp rời có chữ ký), luật mặc định, luật hệ thống
+
+**Luật do Git quản**:
+Luật mà `siemctl rule sync` đã nhận từ một thư mục tệp. Web và REST chỉ cho xem; muốn sửa thì sửa tệp rồi sync lại, hay trả nó về web bằng `siemctl rule release`.
+_Tránh_: luật khoá, luật chỉ đọc
+
+**Gỡ (luật)**:
+Luật không còn chạy và không còn hiện vì tệp của nó đã bỏ khỏi Git và người chạy `rule sync` thêm `-prune`. Phiên bản cũ vẫn còn, và tệp trở lại thì luật sống lại.
+_Tránh_: xoá (không có gì bị xoá khỏi bảng)
 
 **Bảng tra**:
 Bảng khoá và giá trị mà truy vấn hỏi tới lúc chạy, ví dụ danh sách IP xấu hay danh sách máy quan trọng. Khác với làm giàu: kết quả tra không ghi vào sự kiện.

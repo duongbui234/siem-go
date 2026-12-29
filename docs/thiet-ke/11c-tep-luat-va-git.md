@@ -4,6 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A, khối 3B.7. **Ticket:** 17, 18. Phần này là một mảnh của [LLD 11](11-noi-dung-va-cai-dat.md), để riêng vì nhiều khối đợt A đang viết song song.
 
+**Thay đổi 30/12/2026 (ticket 18, khớp mã):** `api` tự đọc danh sách luật đi kèm, không nhận từ `app`; `rule diff` chỉ in dòng khác nhau cho luật đang có; sửa tên test.
 **Thay đổi 30/12/2026:** bản đầu.
 
 Đọc [ADR-0034](../adr/0034-luat-che-do-tin-hieu-tran-tep-trong-git.md) mục "Tệp luật và Git", [ADR-0032](../adr/0032-cai-xong-la-dung-duoc.md) mục "Bốn loại nội dung" và [LLD 09](09-vong-doi-luat.md) mục 3.1 trước.
@@ -118,13 +119,13 @@ Lần chạy thứ hai không đổi gì: nội dung bằng nhau, `version` tron
 
 **Kiểm toán.** Mỗi luật đổi một dòng, cùng giao dịch: `rule.create`, `rule.update`, `rule.mode`, `rule.manage`, `rule.remove`, `rule.release`, kèm số bản, chế độ và SHA-256 của tệp. Người làm là `cli:<tên>` như mọi lệnh `siemctl`.
 
-**`rule diff <dir>`** tính đúng phép so đó trong giao dịch chỉ đọc rồi in: một dòng mỗi luật khác (`+` thêm, `~` sửa, `-` sẽ gỡ nếu `-prune`), kèm các dòng khác nhau của tệp. Có chỗ mà `sync` sẽ từ chối thì in ra và mã thoát 1.
+**`rule diff <dir>`** tính đúng phép so đó (một câu đọc, không khoá, không ghi) rồi in: một dòng mỗi luật khác (`+` thêm, `~` sửa, `-` sẽ gỡ nếu `-prune`); dưới mỗi luật **đang có** mà nội dung đổi là các dòng khác nhau của tệp. Luật thêm hay gỡ không in cả tệp: tệp đó nằm sẵn trong Git của người chạy. Có chỗ mà `sync` sẽ từ chối thì in ra và mã thoát 1.
 
 **`rule release <id>`** bỏ `managed`. Cần nó vì trang web chỉ cho xem: kho Git ở chỗ khác mà luật đang báo nhầm liên tục thì người trực phải tạm dừng được. Lần `sync` sau lại nhận nó, và đòi chế độ trong tệp bằng chế độ đang chạy, nên không âm thầm bật lại.
 
 ### 3.6 Luật đi kèm: sửa thì thành bản sao
 
-ADR-0032: sửa một mục đi kèm thì thành bản sao mang tên mới. Luật "đi kèm" là luật có `id` trong `content.Rules`; `app` đưa danh sách đó cho `api`.
+ADR-0032: sửa một mục đi kèm thì thành bản sao mang tên mới. Luật "đi kèm" là luật có `id` trong `content.Rules`. `api.New` đọc danh sách đó một lần lúc khởi động và đưa cho `RuleDesk` của cả REST lẫn web; không đi qua `app` hay cấu hình, vì nó là thuộc tính của binary.
 
 | Đường | Sửa nội dung luật đi kèm |
 |---|---|
@@ -184,14 +185,17 @@ Quay lui về bản trước: cột thừa bị bỏ qua, luật `managed` sửa
 | Test | Kiểm |
 |---|---|
 | `TestRuleValidate_UnknownField` | Trường lạ, thiếu lịch, sai mã ATT&CK, thiếu mẫu (ca nano 11) |
-| `TestRule_StoredOldSourceStillRuns` | Tệp đã lưu không có khoá mới vẫn biên dịch |
+| `TestRule_StoredSourceStillRuns` | Tệp đã lưu không có khoá mới vẫn biên dịch |
 | `TestRuleTest_Counts` | Số mẫu khớp và không khớp, mã thoát |
 | `TestContent_License_F22` | Mục 3.4 |
 | `TestRuleSync_Idempotent` | Lần hai không đổi bảng, không thêm dòng kiểm toán |
 | `TestRuleSync_Refusals` | Từng dòng từ chối của mục 3.5, và không gì được ghi |
 | `TestRuleSync_Prune` | Gỡ, trả luật đi kèm về web, sống lại, luật web không bị đụng |
+| `TestRuleSync_AuditFailure` | Không ghi được kiểm toán thì cả lần `sync` không xảy ra |
+| `TestRuleSync_WebSide_T13` | `Save`, `SetMode` từ chối luật `managed`; luật đã gỡ không còn ở đường đọc nào |
+| `TestPlanSync` | Bảng trường hợp của phép so, không cần database |
 | `TestRuleDesk_Shipped_T13` | `PUT` bị từ chối, bản sao được tạo và có dòng kiểm toán |
-| Test trang | Luật do Git quản không có nút ghi; `POST` cũ nhận 409 |
+| `TestWeb_Rule_Managed_T13`, `TestWeb_Rule_Shipped_T13` | Luật do Git quản không có nút ghi và `POST` nhận 409; luật đi kèm chỉ lưu được thành bản sao |
 
 ## 10. Phương án đã loại
 

@@ -10,8 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Bộ luật đang chạy nằm ở siem.rules cùng siem.rule_versions (LLD 09 mục 3.1). Tệp chỉ là hạt giống: siemctl migrate up
-// gieo những luật bảng chưa có, api sửa, jobs đọc mỗi nhịp. Mọi câu SQL lên hai bảng này nằm trong tệp này.
+// Bộ luật đang chạy nằm ở siem.rules cùng siem.rule_versions (LLD 09 mục 3.1). Bảng là sự thật: siemctl migrate up gieo
+// những luật bảng chưa có, api sửa, "siemctl rule sync" đưa thư mục trong Git vào (sync.go), jobs đọc mỗi nhịp. Mọi câu
+// SQL lên hai bảng này nằm trong tệp này và sync.go.
 
 // ErrNoRule là không có luật mang mã đó.
 var ErrNoRule = errors.New("no such rule")
@@ -37,6 +38,10 @@ func (e *VersionError) Error() string {
 
 // ErrRuleExists là mã của luật mới đã có người dùng.
 var ErrRuleExists = errors.New("a rule with this id already exists")
+
+// ErrRuleRemoved là mã của một luật đã bị "rule sync -prune" gỡ: dòng và lịch sử của nó còn đó, nên mã không dùng lại được
+// từ web.
+var ErrRuleRemoved = errors.New(`a rule with this id was removed by "siemctl rule sync -prune": add its file again, or pick another id`)
 
 // ErrTooManyRules là bảng luật đã đầy trần.
 var ErrTooManyRules = fmt.Errorf("there are already %d rules", maxRules)
@@ -67,6 +72,7 @@ type Stored struct {
 	UpdatedAt time.Time
 	Author    string // người lưu phiên bản đang chạy
 	Source    string // YAML nguyên văn của phiên bản đang chạy
+	Managed   bool   // do Git quản: web và REST chỉ cho xem
 }
 
 // Rule đọc phiên bản đang chạy thành luật, không chạy tests; bản không biên dịch được thì có Broken.
@@ -99,20 +105,24 @@ type Drift struct {
 const seedAuthor = "siemctl"
 
 const (
-	selectRules = `SELECT r.rule_id, r.version, r.mode, r.mode_since, r.resumed_at, r.updated_at, v.author, v.source
-FROM siem.rules r JOIN siem.rule_versions v ON v.rule_id = r.rule_id AND v.version = r.version`
+	// Luật đã gỡ không còn là luật đối với mọi người đọc: mọi câu đọc và sửa đều lọc removed_at.
+	selectRules = `SELECT r.rule_id, r.version, r.mode, r.mode_since, r.resumed_at, r.updated_at, v.author, v.source, r.managed
+FROM siem.rules r JOIN siem.rule_versions v ON v.rule_id = r.rule_id AND v.version = r.version WHERE r.removed_at IS NULL`
 	insertVersion = `INSERT INTO siem.rule_versions (rule_id, version, source, author) VALUES ($1, $2, $3, $4)`
 	// Luật gieo từ tệp đang chạy trước bản này, nên mọi cửa sổ vẫn được cảnh báo: mode_since là mốc 1970.
 	seedRule = `INSERT INTO siem.rules (rule_id, version, mode, mode_since) VALUES ($1, $2, $3, 'epoch')
 ON CONFLICT (rule_id) DO NOTHING`
 	// Điều kiện version = bản mới − 1 là khoá lạc quan: hai người cùng sửa thì người sau chờ khoá hàng, rồi thấy điều kiện
-	// không còn đúng.
-	advanceRule    = `UPDATE siem.rules SET version = $2, updated_at = now() WHERE rule_id = $1 AND version = $2 - 1`
-	currentVersion = `SELECT version, mode FROM siem.rules WHERE rule_id = $1`
+	// không còn đúng. NOT managed đứng ngay trong câu vì sync có thể nhận luật mà không tăng phiên bản.
+	advanceRule = `UPDATE siem.rules SET version = $2, updated_at = now()
+WHERE rule_id = $1 AND version = $2 - 1 AND NOT managed AND removed_at IS NULL`
+	currentVersion = `SELECT version, mode, managed FROM siem.rules WHERE rule_id = $1 AND removed_at IS NULL`
 	createRule     = `INSERT INTO siem.rules (rule_id, version, mode) VALUES ($1, 1, $2) ON CONFLICT (rule_id) DO NOTHING`
+	ruleRemoved    = `SELECT removed_at IS NOT NULL FROM siem.rules WHERE rule_id = $1`
+	countRules     = `SELECT count(*) FROM siem.rules WHERE removed_at IS NULL`
 	// Đổi chế độ khoá hàng rồi mới đọc nguyên văn bằng câu riêng: nội dung mới tính từ bản đang chạy, nên không được để
 	// ai đổi nó giữa chừng. Ghép hai bảng trong một câu FOR UPDATE thì người chờ khoá sẽ không thấy dòng phiên bản mới.
-	lockRule      = `SELECT version, mode FROM siem.rules WHERE rule_id = $1 FOR UPDATE`
+	lockRule      = `SELECT version, mode, managed FROM siem.rules WHERE rule_id = $1 AND removed_at IS NULL FOR UPDATE`
 	versionSource = `SELECT source FROM siem.rule_versions WHERE rule_id = $1 AND version = $2`
 	switchMode    = `UPDATE siem.rules SET version = $2, mode = $3, mode_since = now(),
     resumed_at = CASE WHEN $4 THEN now() ELSE resumed_at END, updated_at = now() WHERE rule_id = $1`
@@ -133,7 +143,7 @@ func List(ctx context.Context, db DB) ([]Stored, error) {
 
 // Get trả luật mã id, hay ErrNoRule.
 func Get(ctx context.Context, db DB, id string) (Stored, error) {
-	rows, err := db.Query(ctx, selectRules+" WHERE r.rule_id = $1", id)
+	rows, err := db.Query(ctx, selectRules+" AND r.rule_id = $1", id)
 	if err != nil {
 		return Stored{}, fmt.Errorf("read rule: %w", err)
 	}
@@ -150,7 +160,7 @@ func Get(ctx context.Context, db DB, id string) (Stored, error) {
 // scanStored đọc một dòng của selectRules.
 func scanStored(row pgx.CollectableRow) (Stored, error) {
 	var s Stored
-	err := row.Scan(&s.ID, &s.Version, &s.Mode, &s.ModeSince, &s.ResumedAt, &s.UpdatedAt, &s.Author, &s.Source)
+	err := row.Scan(&s.ID, &s.Version, &s.Mode, &s.ModeSince, &s.ResumedAt, &s.UpdatedAt, &s.Author, &s.Source, &s.Managed)
 	return s, err
 }
 
@@ -189,6 +199,9 @@ func Seed(ctx context.Context, tx pgx.Tx, rules []Rule) (Seeded, error) {
 			continue
 		}
 		stored, err := Get(ctx, tx, r.ID)
+		if errors.Is(err, ErrNoRule) {
+			continue // đã bị "rule sync -prune" gỡ: gieo lại là làm trái lệnh gỡ
+		}
 		if err != nil {
 			return Seeded{}, fmt.Errorf("seed rule %s: %w", r.ID, err)
 		}
@@ -197,7 +210,7 @@ func Seed(ctx context.Context, tx pgx.Tx, rules []Rule) (Seeded, error) {
 		}
 	}
 	var n int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM siem.rules`).Scan(&n); err != nil {
+	if err := tx.QueryRow(ctx, countRules).Scan(&n); err != nil {
 		return Seeded{}, fmt.Errorf("count rules: %w", err)
 	}
 	if n > maxRules {
@@ -210,21 +223,15 @@ func Seed(ctx context.Context, tx pgx.Tx, rules []Rule) (Seeded, error) {
 // kể cả tests; id trong tệp phải là id, mode phải giữ nguyên (đổi chế độ là việc khác), và version phải bằng bản đang
 // chạy cộng một. Người gọi đã kiểm quyền và ghi kiểm toán trong cùng tx.
 //
-// Lỗi: ErrNoRule, *InvalidError, *VersionError, hay lỗi của PostgreSQL. Có lỗi thì người gọi huỷ tx.
+// Lỗi: ErrNoRule, ErrManaged, *InvalidError, *VersionError, hay lỗi của PostgreSQL. Có lỗi thì người gọi huỷ tx.
 func Save(ctx context.Context, tx pgx.Tx, id string, data []byte, author string) (Change, error) {
 	r, err := Parse(id+".yaml", data)
 	if err != nil {
 		return Change{}, &InvalidError{Err: err}
 	}
-	var (
-		current int32
-		mode    string
-	)
-	switch err := tx.QueryRow(ctx, currentVersion, id).Scan(&current, &mode); {
-	case errors.Is(err, pgx.ErrNoRows):
-		return Change{}, ErrNoRule
-	case err != nil:
-		return Change{}, fmt.Errorf("read rule: %w", err)
+	current, mode, err := editable(ctx, tx, id)
+	if err != nil {
+		return Change{}, err
 	}
 	var errs []error
 	if r.ID != id {
@@ -244,8 +251,9 @@ func Save(ctx context.Context, tx pgx.Tx, id string, data []byte, author string)
 		return Change{}, fmt.Errorf("save rule: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		if err := tx.QueryRow(ctx, currentVersion, id).Scan(&current, &mode); err != nil {
-			return Change{}, fmt.Errorf("read rule: %w", err)
+		// Câu trên đã chờ khoá hàng: đọc lại để nói đúng vì sao nó không trúng.
+		if current, _, err = editable(ctx, tx, id); err != nil {
+			return Change{}, err
 		}
 		return Change{}, &VersionError{Current: current}
 	}
@@ -255,11 +263,26 @@ func Save(ctx context.Context, tx pgx.Tx, id string, data []byte, author string)
 	return Change{From: current, To: r.Version}, nil
 }
 
+// editable đọc bản đang chạy và chế độ của luật id cho một lần sửa từ web hay REST: ErrNoRule khi không có hay đã gỡ,
+// ErrManaged khi Git đang quản.
+func editable(ctx context.Context, tx pgx.Tx, id string) (version int32, mode string, err error) {
+	var managed bool
+	switch err := tx.QueryRow(ctx, currentVersion, id).Scan(&version, &mode, &managed); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return 0, "", ErrNoRule
+	case err != nil:
+		return 0, "", fmt.Errorf("read rule: %w", err)
+	case managed:
+		return 0, "", ErrManaged
+	}
+	return version, mode, nil
+}
+
 // Create lưu data làm luật mới ở phiên bản 1 trong giao dịch tx, do author viết, và trả mã của nó. data qua đúng phép
 // kiểm của tệp luật; version phải là 1 và mode là draft hay record: không luật nào kêu trước khi có người thấy nó ghi
 // nhận được gì. Người gọi đã kiểm quyền và ghi kiểm toán trong cùng tx.
 //
-// Lỗi: *InvalidError, ErrRuleExists, ErrTooManyRules, hay lỗi của PostgreSQL. Có lỗi thì người gọi huỷ tx.
+// Lỗi: *InvalidError, ErrRuleExists, ErrRuleRemoved, ErrTooManyRules, hay lỗi của PostgreSQL. Có lỗi thì người gọi huỷ tx.
 func Create(ctx context.Context, tx pgx.Tx, data []byte, author string) (string, Mode, error) {
 	const file = "rule.yaml"
 	r, err := Parse(file, data)
@@ -281,6 +304,13 @@ func Create(ctx context.Context, tx pgx.Tx, data []byte, author string) (string,
 		return "", "", fmt.Errorf("create rule: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
+		var removed bool
+		if err := tx.QueryRow(ctx, ruleRemoved, r.ID).Scan(&removed); err != nil {
+			return "", "", fmt.Errorf("read rule: %w", err)
+		}
+		if removed {
+			return "", "", ErrRuleRemoved
+		}
 		return "", "", ErrRuleExists
 	}
 	if _, err := tx.Exec(ctx, insertVersion, r.ID, 1, r.Source, author); err != nil {
@@ -289,7 +319,7 @@ func Create(ctx context.Context, tx pgx.Tx, data []byte, author string) (string,
 	// Đếm sau khi chèn. Hai người tạo đúng lúc bảng gần đầy thì có thể lố một: trần này canh bộ nhớ của jobs, không
 	// phải một lời hứa với người dùng.
 	var n int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM siem.rules`).Scan(&n); err != nil {
+	if err := tx.QueryRow(ctx, countRules).Scan(&n); err != nil {
 		return "", "", fmt.Errorf("count rules: %w", err)
 	}
 	if n > maxRules {
@@ -305,18 +335,22 @@ func Create(ctx context.Context, tx pgx.Tx, data []byte, author string) (string,
 // expect khác 0 là phiên bản người bấm đang nhìn: hàng đã khoá mà ở bản khác thì trả *VersionError, để nút "bật cảnh
 // báo" trên một trang cũ không bật một câu truy vấn mà người bấm chưa đọc. 0 là không hỏi (REST).
 //
-// Lỗi: ErrNoRule, *VersionError, *ModeError, *InvalidError (tệp không sửa tại chỗ được), hay lỗi của PostgreSQL.
+// Lỗi: ErrNoRule, ErrManaged, *VersionError, *ModeError, *InvalidError (tệp không sửa tại chỗ được), hay lỗi của
+// PostgreSQL.
 func SetMode(ctx context.Context, tx pgx.Tx, id string, to Mode, expect int32, author string) (Switch, error) {
 	var (
 		current int32
 		from    Mode
+		managed bool
 		source  string
 	)
-	switch err := tx.QueryRow(ctx, lockRule, id).Scan(&current, &from); {
+	switch err := tx.QueryRow(ctx, lockRule, id).Scan(&current, &from, &managed); {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Switch{}, ErrNoRule
 	case err != nil:
 		return Switch{}, fmt.Errorf("read rule: %w", err)
+	case managed:
+		return Switch{}, ErrManaged
 	}
 	if expect != 0 && expect != current {
 		return Switch{}, &VersionError{Current: current}

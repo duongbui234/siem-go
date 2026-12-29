@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,9 +18,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/connlimit"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/health"
@@ -236,6 +240,12 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			return nil, fmt.Errorf("register api metric: %w", err)
 		}
 	}
+	// Luật đi kèm đọc từ chính binary chứ không nhận qua cấu hình: không lắp thiếu được, mà thiếu thì web sửa luật đi kèm
+	// tại chỗ.
+	shippedRules, err := shippedRuleIDs()
+	if err != nil {
+		return nil, err
+	}
 	events, err := cfg.Events(s.reportEvents, pool)
 	if err != nil {
 		return nil, fmt.Errorf("api event store: %w", err)
@@ -261,7 +271,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if cfg.Web != nil {
 		deps := WebDeps{
 			DB: pool, Denials: s.denials, Metrics: reg, Log: log, Searches: s.searches,
-			Rules:      NewRuleDesk(NewRules(pool), s.searches, s.denials),
+			Rules:      NewRuleDesk(NewRules(pool), s.searches, s.denials, ShippedRules(shippedRules)),
 			Exceptions: NewExceptionDesk(NewExceptions(pool), NewRules(pool), alert.NewStore(pool), s.denials),
 			Sources:    sources,
 			Health:     NewHealthDesk(cfg.Health(pool), cfg.Install.Profile),
@@ -273,13 +283,22 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
-		Alerts: alert.NewStore(pool), Rules: NewRules(pool), Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
+		Alerts: alert.NewStore(pool), Rules: NewRules(pool), ShippedRules: shippedRules, Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
 		Sources: sources, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams, CertCovers: covers,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// shippedRuleIDs trả mã các luật nhúng trong binary (content.Rules). Lỗi nghĩa là bản build hỏng.
+func shippedRuleIDs() ([]string, error) {
+	rules, err := detect.Shipped(content.Rules, "rules")
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(rules)), nil
 }
 
 // reportStore ghi vào /readyz và metric dependency kết quả lần đọc PostgreSQL gần nhất. /readyz vẫn

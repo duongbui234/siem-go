@@ -17,13 +17,19 @@ const defaultRulesDir = "content/rules"
 // gapLimit là số khoảng hở mới nhất mà rule status in ra (LLD 04 mục 3.11).
 const gapLimit = 20
 
-// runRule chạy `siemctl rule validate|test|status`; args là phần đứng sau "rule".
+// runRule chạy `siemctl rule validate|test|diff|sync|release|status`; args là phần đứng sau "rule".
 func runRule(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 	switch {
 	case len(args) > 0 && args[0] == "validate":
 		return validateRules(args[1:], out)
 	case len(args) > 0 && args[0] == "test":
 		return testRules(args[1:], out)
+	case len(args) > 0 && args[0] == "diff":
+		return diffRules(ctx, args[1:], env, out, errOut)
+	case len(args) > 0 && args[0] == "sync":
+		return syncRules(ctx, args[1:], env, out, errOut)
+	case len(args) == 2 && args[0] == "release":
+		return releaseRule(ctx, args[1], env, out, errOut)
 	case len(args) == 1 && args[0] == "status":
 		return ruleStatus(ctx, env, out, errOut)
 	case len(args) > 1 && args[0] == "status":

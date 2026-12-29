@@ -12,6 +12,9 @@
 {{- end}}
 <p><a href="/rules">← Danh sách luật</a></p>
 <p class="summary"><code>{{.ID}}</code> · bản {{.Version}} · <strong>{{.Mode}}</strong>{{with .Severity}} · mức {{.}}{{end}} · sửa {{.Updated}}</p>
+{{- with .Origin}}
+<p class="notice">{{.}}</p>
+{{- end}}
 {{- with .Broken}}
 <p class="notice" role="alert">Bản đang lưu không còn đọc được, nên luật không chạy: {{.}}</p>
 {{- end}}
