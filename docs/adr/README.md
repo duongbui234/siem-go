@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 30/12/2026:** thêm ADR-0050 (Đề xuất), cho ticket 07 của giai đoạn 3B.
+
 **Thay đổi 29/12/2026 (2):** ADR-0049 chuyển sang Chấp nhận (ddevtk).
 
 **Thay đổi 29/12/2026:** thêm ADR-0049 (Đề xuất), khi viết LLD 10.
@@ -114,6 +116,7 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0047](0047-chuyen-moi-tren-canh-bao-da-xu-ly.md) | Chuyện mới trên một cảnh báo đã có người xử lý thì phải có người thấy lại | Chấp nhận (ddevtk, 27/12/2026) | INV-05, 06; bổ sung 0034 |
 | [0048](0048-mot-mui-gio-cho-ban-cai.md) | Giờ cho người đọc theo một múi giờ của cả bản cài; luật vẫn chia cửa sổ theo UTC | Chấp nhận (ddevtk, 27/12/2026) | INV-05, 08; bổ sung 0033 |
 | [0049](0049-ma-su-kien-kiem-toan-gom-bam-cua-dong.md) | Mã sự kiện của dòng kiểm toán gồm cả băm của dòng, để bản viết lại không che bản gốc | Chấp nhận (ddevtk, 29/12/2026) | T-07, INV-11; bổ sung 0036 |
+| [0050](0050-dong-doc-duoc-chua-co-lop-ocsf.md) | Dòng đọc được mà chưa có lớp OCSF là Base Event không có `parse_error`; tệp parser khai được ca lớp 0 | Đề xuất | INV-04; TD-39 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 
