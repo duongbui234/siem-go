@@ -45,18 +45,36 @@ var targets = map[string]target{
 	"user.name":       {kindText, func(ev *ocsf.Event, v value) { ev.User = &ocsf.User{Name: v.text} }},
 	"src_endpoint.ip": {kindIP, func(ev *ocsf.Event, v value) { srcEndpoint(ev).IP = v.text }},
 	"src_endpoint.port": {kindPort, func(ev *ocsf.Event, v value) {
-		srcEndpoint(ev).Port = uint32(v.num) //nolint:gosec // G115: Compile chặn mọi giá trị quá 16 bit
+		// Cổng 0 là "không có" (Windows ghi thế cho đăng nhập tại chỗ): bỏ qua, để không dựng một đối tượng rỗng.
+		if v.num != 0 {
+			srcEndpoint(ev).Port = uint32(v.num) //nolint:gosec // G115: Compile chặn mọi giá trị quá 16 bit
+		}
 	}},
 	"src_endpoint.hostname": {kindText, func(ev *ocsf.Event, v value) { srcEndpoint(ev).Hostname = v.text }},
 	"dst_endpoint.ip":       {kindIP, func(ev *ocsf.Event, v value) { dstEndpoint(ev).IP = v.text }},
 	"dst_endpoint.port": {kindPort, func(ev *ocsf.Event, v value) {
-		dstEndpoint(ev).Port = uint32(v.num) //nolint:gosec // G115: như src_endpoint.port
+		if v.num != 0 {
+			dstEndpoint(ev).Port = uint32(v.num) //nolint:gosec // G115: như src_endpoint.port
+		}
 	}},
 	"dst_endpoint.hostname": {kindText, func(ev *ocsf.Event, v value) { dstEndpoint(ev).Hostname = v.text }},
 	"device.hostname":       {kindText, func(ev *ocsf.Event, v value) { ev.Device = &ocsf.Device{Hostname: v.text} }},
 	"service.name":          {kindText, func(ev *ocsf.Event, v value) { ev.Service = &ocsf.Service{Name: v.text} }},
 	"metadata.product.name": {kindText, func(ev *ocsf.Event, v value) { ev.Metadata.Product = &ocsf.Product{Name: v.text} }},
-	"process.cmd_line":      {kindText, func(ev *ocsf.Event, v value) { ev.Process = &ocsf.Process{CmdLine: v.text} }},
+	"log_name":              {kindText, func(ev *ocsf.Event, v value) { ev.LogName = v.text }},
+	"process.cmd_line":      {kindText, func(ev *ocsf.Event, v value) { process(ev).CmdLine = v.text }},
+	"process.name":          {kindText, func(ev *ocsf.Event, v value) { process(ev).Name = v.text }},
+	"process.pid": {kindUint, func(ev *ocsf.Event, v value) {
+		process(ev).PID = uint32(v.num) //nolint:gosec // G115: Compile chặn số quá 32 bit
+	}},
+	"process.file.path":           {kindText, func(ev *ocsf.Event, v value) { process(ev).File = &ocsf.File{Path: v.text} }},
+	"process.parent_process.name": {kindText, func(ev *ocsf.Event, v value) { parentProcess(ev).Name = v.text }},
+	"process.parent_process.pid": {kindUint, func(ev *ocsf.Event, v value) {
+		parentProcess(ev).PID = uint32(v.num) //nolint:gosec // G115: như process.pid
+	}},
+	"process.parent_process.file.path": {kindText, func(ev *ocsf.Event, v value) {
+		parentProcess(ev).File = &ocsf.File{Path: v.text}
+	}},
 
 	"http_request.http_method": {kindText, func(ev *ocsf.Event, v value) { httpRequest(ev).Method = v.text }},
 	"http_request.url.url_string": {kindText, func(ev *ocsf.Event, v value) {
@@ -69,6 +87,23 @@ var targets = map[string]target{
 		httpResponse(ev).Code = uint32(v.num) //nolint:gosec // G115: Compile chặn mọi giá trị quá 16 bit
 	}},
 	"http_response.body_length": {kindLong, func(ev *ocsf.Event, v value) { httpResponse(ev).BodyLength = v.num }},
+}
+
+// process trả process của ev, tạo nó ở lần ghi đầu.
+func process(ev *ocsf.Event) *ocsf.Process {
+	if ev.Process == nil {
+		ev.Process = &ocsf.Process{}
+	}
+	return ev.Process
+}
+
+// parentProcess trả process.parent_process của ev, tạo cả hai tầng ở lần ghi đầu.
+func parentProcess(ev *ocsf.Event) *ocsf.Process {
+	p := process(ev)
+	if p.ParentProcess == nil {
+		p.ParentProcess = &ocsf.Process{}
+	}
+	return p.ParentProcess
 }
 
 // httpRequest trả http_request của ev, tạo nó ở lần ghi đầu.

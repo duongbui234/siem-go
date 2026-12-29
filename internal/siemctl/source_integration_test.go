@@ -177,7 +177,7 @@ func TestSourceCreate_RejectsBadInput(t *testing.T) {
 		args []string // phần đứng sau "source create web"
 		want string   // một đoạn của thông điệp lỗi
 	}{
-		{name: "parser lạ", args: []string{"-parser", "khong-co"}, want: `"khong-co": this binary has apache, linux-auth, nginx, sshd, syslog3164, syslog5424`},
+		{name: "parser lạ", args: []string{"-parser", "khong-co"}, want: `"khong-co": this binary has apache, linux-auth, nginx, sshd, syslog3164, syslog5424, windows-security`},
 		{name: "parser rỗng", args: []string{"-parser", ""}, want: "unknown parser"},
 		{name: "múi giờ lạ", args: []string{"-parser", "sshd", "-tz", "Asia/Hanoi"}, want: `unknown timezone "Asia/Hanoi"`},
 		{name: "múi giờ rỗng", args: []string{"-parser", "sshd", "-tz", ""}, want: "unknown timezone"},

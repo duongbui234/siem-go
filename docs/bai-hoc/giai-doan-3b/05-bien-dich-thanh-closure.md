@@ -1,5 +1,7 @@
 # Bài 05: Biên dịch một tệp cấu hình thành closure
 
+> Mã đã đổi ở ticket 12: tra ô nay là `c.slot(from)`, lấy và trả khung là `Program.frame` và `Program.release`, vòng thử ca là `Program.apply` ([bài 12](12-xml-theo-luong.md)).
+
 ## 1. Ticket này làm gì
 
 Trước đây thêm một loại log là viết Go rồi build lại. `decl.Compile` đọc một tệp YAML và trả ra một `*Program` thoả interface `parsers.Parser`, tức thứ `Normalizer` vốn đã biết chạy. Tệp được đọc **một lần**; lúc có log chỉ còn gọi hàm. Chưa parser nào đi đường này cho tới ticket 06.

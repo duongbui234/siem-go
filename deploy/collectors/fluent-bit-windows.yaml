@@ -1,0 +1,62 @@
+# siem-go: Fluent Bit trên Windows đọc kênh Security, gửi XML của từng sự kiện vào POST /v1/logs (OTLP) qua HTTPS.
+#
+# CHƯA THỬ TRÊN MÁY WINDOWS THẬT (phép thử 4 của kế hoạch 3B). Đã thử ngày 30/12/2026: phần đầu ra của tệp này với
+# Fluent Bit 5.2.2 trên Linux và một đầu vào giả cho ra đúng khoá System, thì thân OTLP là nguyên chuỗi XML. Chưa thử:
+# plugin winevtlog, đường dẫn kiểu Windows, đọc token bằng file://.
+#
+# Cài:
+#   - siemctl source create may-ke-toan -parser windows-security, rồi siemctl token create may-ke-toan.
+#   - Đặt C:\ProgramData\siem-go\token (chỉ có token sgo_...) và C:\ProgramData\siem-go\ca.crt (CA đã ký cho cửa
+#     nhận). Chỉ SYSTEM và quản trị được đọc tệp token (icacls).
+#   - Sửa MAY-SIEM-GO, rồi chạy: fluent-bit.exe -c fluent-bit-windows.yaml
+#
+# ĐIỀU PHẢI BIẾT:
+#   - Kênh Security chỉ quản trị đọc được: chạy Fluent Bit bằng LocalSystem hay một tài khoản quản trị.
+#   - 4688 chỉ có dòng lệnh khi bật "Include command line in process creation events" trong Group Policy, và bật
+#     "Audit Process Creation".
+#   - Theo mã nguồn Fluent Bit 5.2.2 (chưa thử): chuỗi UTF-16 hỏng làm khoá System rỗng, tức sự kiện mất nội dung.
+#   - 400, 401, 403, 413 làm Fluent Bit BỎ lô, như ở fluent-bit.yaml; lô bị bỏ nằm ở storage.path\rejected.
+env:
+  - name: SIEM_TOKEN
+    uri: file://C:/ProgramData/siem-go/token
+
+service:
+  flush: 1
+  log_level: info
+  storage.path: C:\ProgramData\siem-go\fluent-bit\storage
+  storage.sync: full
+  storage.checksum: on
+  storage.backlog.mem_limit: 16M
+  storage.max_chunks_up: 128
+  storage.keep.rejected: on
+  storage.rejected.path: rejected
+  scheduler.base: 2
+  scheduler.cap: 30
+  grace: 5
+
+pipeline:
+  inputs:
+    - name: winevtlog
+      tag: siem
+      channels: Security
+      db: C:\ProgramData\siem-go\fluent-bit\winevtlog.sqlite   # không có thì khởi động lại là bỏ sót
+      render_event_as_xml: true                 # XML của cả sự kiện nằm ở khoá "System"
+      string_inserts: false
+      storage.type: filesystem
+  outputs:
+    - name: opentelemetry
+      match: siem
+      host: MAY-SIEM-GO
+      port: 8444
+      logs_uri: /v1/logs
+      tls: on
+      tls.verify: on
+      tls.verify_hostname: on
+      tls.ca_file: C:\ProgramData\siem-go\ca.crt
+      header: Authorization Bearer ${SIEM_TOKEN}
+      logs_body_key: System                     # thân của bản ghi là chuỗi XML; khoá Message và phần còn lại không gửi
+      batch_size: 1000
+      compress: gzip
+      retry_limit: no_limits
+      storage.total_limit_size: 2G
+      workers: 1

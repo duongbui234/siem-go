@@ -168,6 +168,7 @@ func Run(ctx context.Context, source, samples, previous []byte) Report {
 	}
 
 	r.checkIPs(&g[3], results)
+	r.checkProcesses(&g[3], results)
 	checkTimes(&g[3], results)
 	for _, branch := range program.Branches() {
 		if !r.visited[branch] {
@@ -231,10 +232,12 @@ func (r *runner) parse(line string, received time.Time, visit func(string)) (ev 
 // required là trường mà OCSF đòi ở từng lớp ngoài các trường chung, trong những lớp parser ghi được hôm nay. Tên kết
 // thúc bằng dấu chấm nghĩa là cần ít nhất một trường của đối tượng đó.
 var required = map[uint32][]string{
-	ocsf.ClassAuthentication:  {"user.name"},
-	ocsf.ClassProcessActivity: {"process."},
-	4001:                      {"dst_endpoint."}, // Network Activity
-	ocsf.ClassHTTPActivity:    {"http_response."},
+	ocsf.ClassAuthentication:   {"user.name"},
+	ocsf.ClassProcessActivity:  {"process."},
+	4001:                       {"dst_endpoint."}, // Network Activity
+	ocsf.ClassHTTPActivity:     {"http_response."},
+	ocsf.ClassUserManagement:   {"user.name"},
+	ocsf.ClassEventLogActivity: {"log_name"},
 }
 
 // checkRequired kiểm các trường OCSF bắt buộc của sự kiện một mẫu. Kiểu thì trình biên dịch đã giữ.

@@ -99,6 +99,15 @@ Dòng khác không mất trong cả ba trường hợp.
 
 siem-go nhận ít nhất một lần. Không collector nào trong bốn đặt được `Idempotency-Key`, nên khi câu trả lời lạc và bên gửi gửi lại, dòng vào kho hai lần. Fluent Bit gửi lại cả chunk (nhiều lô) khi một lô hỏng, nên trùng nhiều hơn hẳn ba bên kia.
 
+## Windows (chưa thử trên máy thật)
+
+[`fluent-bit-windows.yaml`](fluent-bit-windows.yaml) đọc kênh `Security` và gửi XML của từng sự kiện tới parser `windows-security`. Nó **không** nằm trong trang nguồn vì chưa chạy trên Windows: ngày 30/12/2026 mới thử phần đầu ra với Fluent Bit 5.2.2 trên Linux và một đầu vào giả. Cách cài ghi ở đầu tệp.
+
+```sh
+siemctl source create may-ke-toan -parser windows-security
+siemctl token create may-ke-toan
+```
+
 ## Đã đo
 
 Lượt ngày 29/12/2026 trên máy này (20 nhân), mẫu như trong repo, `-race`, Kafka bị cắt 5 phút; mọi dòng tới kho sau 2 phút 7 giây kể từ lúc bật lại:

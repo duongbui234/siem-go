@@ -1,5 +1,7 @@
 # Bài 06: Thay một đoạn mã đang chạy mà biết chắc đầu ra không đổi
 
+> Mã đã đổi ở ticket 12: hai đoạn `pool.Get` và `pool.Put` dưới đây nay nằm trong `Program.frame` và `Program.release`; thứ tự `clear` rồi `Put` giữ nguyên ([bài 12](12-xml-theo-luong.md)).
+
 ## 1. Ticket này làm gì
 
 Parser `sshd` giờ là tệp `content/parsers/sshd.yaml` nhúng trong binary; gói Go `parsers/sshd` đã xoá. Người dùng không thấy gì khác: cùng tên, cùng phiên bản `1.1.0`, cùng từng trường. Kèm theo, dòng log gốc trong `parsers.Input`, `framing.Frame` và `syslog.Message` mang kiểu `logging.RawLine`.

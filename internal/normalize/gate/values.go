@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/syslog"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers/winevent"
 )
 
 // span là một địa chỉ IP viết trong dòng: vị trí và giá trị.
@@ -139,6 +140,84 @@ func (r *runner) changed(g *Result, p parsed, spans []span, change map[netip.Add
 	}
 }
 
+// processFields là tệp của tiến trình chạy và của tiến trình cha, hai trường mà cổng 4 thử đổi chỗ.
+var processFields = [2]string{"process.file.path", "process.parent_process.file.path"}
+
+// freshPath là đường dẫn mà không mẫu nào có, dùng khi sự kiện chỉ có một trong hai tiến trình.
+const freshPath = `C:\gate\fresh-process.exe`
+
+// checkProcesses đổi chỗ tiến trình cha và con trong dòng mẫu rồi chạy lại: hai trường phải đổi theo. Chỉ có một trong
+// hai, hay hai cái giống nhau, thì thay bằng một đường dẫn lạ. Parser lấy nhầm cha làm con thì mọi luật về tiến trình
+// sai mà sự kiện nhìn vẫn đúng.
+func (r *runner) checkProcesses(g *Result, results []parsed) {
+	for _, p := range results {
+		if !p.ok {
+			continue
+		}
+		var old [2]string
+		for i, field := range processFields {
+			old[i], _ = p.flat[field].(string)
+		}
+		if old[0] == "" && old[1] == "" {
+			continue
+		}
+		want := [2]string{old[1], old[0]}
+		if old[0] == "" || old[1] == "" || old[0] == old[1] {
+			want = old
+			for i := range want {
+				if want[i] != "" {
+					want[i] = freshPath
+				}
+			}
+		}
+		line, ok := rewrite(p.sample.Line, old, want)
+		if !ok {
+			g.fail("sample %d: a process path is not written in the line", p.number)
+			continue
+		}
+		ev, err := r.parse(line, p.sample.ReceivedAt, nil)
+		if err != nil {
+			g.fail("sample %d: not read after swapping the process and its parent: %v", p.number, err)
+			continue
+		}
+		got := flatten(ev)
+		for i, field := range processFields {
+			if text, _ := got[field].(string); text != want[i] {
+				g.fail("sample %d: after swapping the process and its parent in the line, %s = %q, want %q", p.number, field, text, want[i])
+			}
+		}
+	}
+}
+
+// xmlEscaper viết một giá trị như nó đứng trong XML của Windows.
+var xmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
+
+// rewrite thay cùng lúc mọi chỗ viết old[i] trong line bằng want[i]; giá trị đứng trong XML ở dạng thoát thì thay dạng
+// thoát. ok là false khi một giá trị không rỗng không có trong line: trường đó không lấy từ dòng.
+func rewrite(line string, old, want [2]string) (string, bool) {
+	var pairs [][2]string
+	for i := range old {
+		if old[i] == "" {
+			continue
+		}
+		from, to := old[i], want[i]
+		if !strings.Contains(line, from) {
+			from, to = xmlEscaper.Replace(from), xmlEscaper.Replace(to)
+			if !strings.Contains(line, from) {
+				return "", false
+			}
+		}
+		pairs = append(pairs, [2]string{from, to})
+	}
+	// Chuỗi dài đứng trước: đường dẫn này là đầu của đường dẫn kia thì chuỗi ngắn không được ăn mất chuỗi dài.
+	slices.SortStableFunc(pairs, func(a, b [2]string) int { return len(b[0]) - len(a[0]) })
+	var list []string
+	for _, p := range pairs {
+		list = append(list, p[0], p[1])
+	}
+	return strings.NewReplacer(list...).Replace(line), true
+}
+
 // Các khuôn nhận ra tên người dùng và tên máy viết trong một dòng. Cổng 5 chỉ đòi phần lớn, nên khuôn thiếu hay thừa một
 // vài trường hợp không làm một parser đúng bị từ chối.
 var (
@@ -149,15 +228,18 @@ var (
 		regexp.MustCompile(`\bsession (?:opened|closed) for user ([^\s()]+)`),
 	}
 	hostPattern = regexp.MustCompile(`(?i)\b(?:host|hostname|dhost|shost|computer)=\s*"?([^\s",;()]+)`)
+	// commandPattern là lệnh trong dòng của sudo.
+	commandPattern = regexp.MustCompile(`\bCOMMAND=(.+)$`)
 )
 
 // seenValue là một giá trị quan trọng đọc được trong dòng mẫu.
 type seenValue struct {
-	kind  string // "address", "user", "host"
+	kind  string // "address", "user", "host", "process"
 	value string
 }
 
-// valuesIn trả các địa chỉ, tên người dùng và tên máy viết trong dòng, mỗi giá trị một lần.
+// valuesIn trả các địa chỉ, tên người dùng, tên máy và tiến trình viết trong dòng, mỗi giá trị một lần. Sự kiện XML của
+// Windows được đọc theo tên trường, vì ở đó tên nằm trong thuộc tính chứ không viết thành khoá=giá trị.
 func valuesIn(line string, received time.Time) []seenValue {
 	var out []seenValue
 	add := func(kind, value string) {
@@ -176,6 +258,22 @@ func valuesIn(line string, received time.Time) []seenValue {
 	}
 	for _, m := range hostPattern.FindAllStringSubmatch(line, -1) {
 		add("host", m[1])
+	}
+	if m := commandPattern.FindStringSubmatch(line); m != nil {
+		add("process", m[1])
+	}
+	if w, err := winevent.Parse([]byte(line)); err == nil {
+		add("host", w.Computer)
+		for _, f := range w.Fields {
+			switch {
+			case strings.HasSuffix(f.Name, "UserName"):
+				add("user", f.Value)
+			case f.Name == "WorkstationName":
+				add("host", f.Value)
+			case strings.HasSuffix(f.Name, "ProcessName") || f.Name == "CommandLine":
+				add("process", f.Value)
+			}
+		}
 	}
 	if syslog.Detect([]byte(line)) != 0 {
 		if msg, err := syslog.Parse([]byte(line), time.UTC, received); err == nil {
@@ -215,7 +313,7 @@ func checkCoverage(g *Result, results []parsed) {
 	if mapped*5 >= total*4 {
 		return
 	}
-	g.fail("only %d of %d addresses, users and hosts are mapped; at least 80%% must be", mapped, total)
+	g.fail("only %d of %d addresses, users, hosts and processes are mapped; at least 80%% must be", mapped, total)
 	for _, m := range missing {
 		g.fail("%s", m)
 	}
@@ -225,13 +323,14 @@ func checkCoverage(g *Result, results []parsed) {
 const junkCount = 50
 
 // junk trả junkCount dòng vô nghĩa, giống nhau ở mọi lần chạy: chuỗi ngẫu nhiên, header syslog của một chương trình lạ,
-// JSON, khoá=giá trị và một dòng rất dài. Parser đọc được bất kỳ dòng nào trong đó là parser nhận bừa.
+// JSON, khoá=giá trị, một dòng rất dài, và một sự kiện Windows của kênh Application mang mã đăng nhập (ai trên máy cũng
+// ghi được sự kiện như vậy, nên parser đọc nó thành đăng nhập là parser bị giả). Parser đọc được bất kỳ dòng nào trong đó là parser nhận bừa.
 func junk() []string {
 	out := make([]string, junkCount)
 	for i := range out {
 		sum := sha256.Sum256([]byte{byte(i)})
 		blob := base64.StdEncoding.EncodeToString(sum[:])
-		switch i % 5 {
+		switch i % 6 {
 		case 0:
 			out[i] = blob
 		case 1:
@@ -240,8 +339,12 @@ func junk() []string {
 			out[i] = fmt.Sprintf(`{"msg":%q,"ip":"192.0.2.1","user":"zz"}`, blob)
 		case 3:
 			out[i] = "user=zz src=192.0.2.1 status=ok note=" + blob
-		default:
+		case 4:
 			out[i] = strings.Repeat(blob, 100)
+		default:
+			out[i] = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='zz-junk'/>" +
+				"<EventID>4624</EventID><Channel>Application</Channel></System><EventData><Data Name='IpAddress'>192.0.2.1</Data>" +
+				"<Data Name='TargetUserName'>" + blob + "</Data></EventData></Event>"
 		}
 	}
 	return out

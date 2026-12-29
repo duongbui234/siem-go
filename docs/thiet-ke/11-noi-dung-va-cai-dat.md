@@ -152,9 +152,10 @@ gate.Run(tệp, mẫu, mẫu bản trước) → sáu kết quả, mỗi cổng 
   1 biên dịch được                       decl.Compile; hỏng thì năm cổng sau tính là hỏng
   2 chạy mẫu và rác trong trần           không panic, cả sáu cổng trong 10 giây
   3 mỗi mẫu ra đúng và đủ trường OCSF    class_uid, activity_id, severity_id khác 0; 3002 cần user.name; 4001 cần dst_endpoint
-  4 giá trị lấy từ dòng                  đổi chỗ hay thay IP trong dòng thì src/dst đi theo; ít nhất hai giờ khác nhau;
-                                         mọi ca và mọi giá trị của map có mẫu; 50 dòng rác không dòng nào đọc được
-  5 không bỏ sót giá trị                 ít nhất 80% IP, người dùng, máy viết trong mẫu nằm ở một trường
+  4 giá trị lấy từ dòng                  đổi chỗ hay thay IP, tiến trình chạy và tiến trình cha trong dòng thì trường đi theo;
+                                         ít nhất hai giờ khác nhau; mọi ca và mọi giá trị của map có mẫu; 50 dòng rác
+                                         (có một sự kiện Windows giả ở kênh Application) không dòng nào đọc được
+  5 không bỏ sót giá trị                 ít nhất 80% IP, người dùng, máy, tiến trình viết trong mẫu nằm ở một trường
   6 mẫu cũ vẫn ra trường cũ              chỉ khi sửa một parser đã có
 ```
 
@@ -203,6 +204,8 @@ app: login user=an password=kho-BAU-42
 | Thuộc tính HEC, OTLP có tên khoá bí mật: che cả giá trị | `db_password` |
 
 **Cố ý không che**, vì đây là dòng hay gặp mà che là hỏng log: `Failed password for root` của sshd, `passwd: password updated` (tên chương trình), `pam_unix(password:auth)`, `PWD=/home/an` của sudo, giá trị rỗng, `null`, `true`, đã là `***`.
+
+**Sự kiện XML** (dòng mở bằng `<Event` hay `<?xml`) được che theo từng đoạn chữ giữa hai thẻ (mục 3.10).
 
 **Che theo mẫu, không phải che hết.** Bí mật viết dạng lạ, đã mã hoá, hay đứng một mình không có khoá thì lọt. Trang nguồn nói đúng như vậy. Ngược lại, khoá như `next_token` bị che dù giá trị không phải bí mật: parser đọc trường đó sẽ thấy `***`.
 
@@ -277,6 +280,40 @@ Chữ do người gửi đặt không được làm sự kiện nói sai (T-80):
 
 **Danh sách trường parser khai** (`Program.Fields`): suy từ các khoá của `set`, không viết tay, nên không lệch được với tệp. CI đòi mỗi trường có ít nhất một mẫu cho ra nó.
 
+### 3.10 Bộ đọc `windows_event` và `windows-security`
+
+`read: [windows_event]` đọc một phần tử `<Event>` XML (EvtRenderEventXml), thứ Fluent Bit gửi khi bật `render_event_as_xml`. Mỗi tệp đúng một bộ đọc; `include` chỉ lấy được parser cùng bộ đọc.
+
+```text
+<Event><System>…EventID 4625, Channel Security, Provider …-Security-Auditing, Computer WIN-01…</System>
+       <EventData><Data Name='TargetUserName'>administrator</Data> <Data Name='IpAddress'>192.0.2.44</Data> …
+  winevent.Parse → Key "Security/Microsoft-Windows-Security-Auditing/4625", Time, Computer,
+                   Fields [EventID, Channel, Provider_Name, Computer, TargetUserName, IpAddress, …]
+  ca "dang-nhap-hong" (when: event_key eq …/4625) → set chép vào chỗ OCSF
+  trường còn lại   → unmapped.<tên của Windows>
+```
+
+- **Đọc theo luồng** bằng `xml.Decoder.Token`, không `Unmarshal`: trần độ sâu và số trường xét trong lúc đọc. `EventData` là `Data@Name`; `UserData` (sự kiện 1102) là các phần tử con của phần tử bọc. `Data` không tên mang tên `Data`; tên lặp nối giá trị bằng xuống dòng.
+- **Trường parser đọc được** là mọi tên trong sự kiện, `EventID`, `Channel`, `Provider_Name`, `Computer` và `event_key`. Tên lạ không phải lỗi biên dịch (không biết trước sự kiện có gì); gõ nhầm thì cổng 3 bắt vì mẫu thiếu trường.
+- **`event_key` = `<kênh>/<bên phát>/<mã>`.** Ca chọn bằng một phép so, không cần thêm thao tác "và". Phải có kênh: tài khoản thường ghi được vào kênh `Application` với tên bên phát và mã bất kỳ (T-81).
+- **`-` là rỗng:** Windows ghi vậy cho "không có". Cổng 0 cũng bỏ, để không có `src_endpoint` rỗng.
+- **Không mất trường:** trường mà `set` của ca khớp không đọc thì vào `unmapped`. Loại sự kiện chưa có ca thành Base Event mà mọi trường vẫn ở `unmapped`, nên `unmapped.EventID=4672` tìm được.
+- **Ký tự XML cấm** (byte điều khiển, byte không phải UTF-8, `&#1;`) được thay bằng U+FFFD trước khi đọc: người chạy lệnh đặt được chúng vào dòng lệnh, và không thay thì cả sự kiện thành Base Event.
+- **Che bí mật** trong XML làm theo từng đoạn chữ giữa hai thẻ (mục 3.6): che cả dòng thì một dấu nháy không đóng nuốt tới hết dòng và làm hỏng XML. Đoạn có thực thể được giải rồi mới che, vì Windows viết dấu nháy thành `&quot;`. `<Data Name='…password'>` che cả giá trị.
+
+`windows-security` 1.0.0:
+
+| Sự kiện | Lớp | Chép vào |
+|---|---|---|
+| 4624, 4625 | 3002, thành công hay hỏng | `user.name` = `TargetUserName`, `src_endpoint` = `IpAddress`/`IpPort`/`WorkstationName`, `dst_endpoint.hostname` = `Computer`, `auth_protocol` |
+| 4688 | 1007 | `process.{pid,name,file.path,cmd_line}`, `process.parent_process.{pid,name,file.path}`, `user.name` = `SubjectUserName` |
+| 4720 | 3007 (User Management; Account Change đã bị OCSF bỏ) | `user.name` = tài khoản mới |
+| 1102 | 1008 (Event Log Activity) | `log_name` = `Security`, `user.name` = người xoá |
+
+Trường được chép vào chỗ OCSF mà câu tìm không đọc (`process.file.path`, `src_endpoint.hostname`, `auth_protocol`) còn được chép thêm vào `unmapped` với tên Windows. Cột `process_name` nay được điền từ `process.name`; trước đó chỉ tín hiệu của luật điền.
+
+**Chưa thử trên Windows thật** (phép thử 4, TD-79). `deploy/collectors/fluent-bit-windows.yaml` gửi khoá `System` (tên gây hiểu lầm: đó là XML của cả sự kiện) làm thân OTLP; đã thử ngày 30/12/2026 bằng Fluent Bit 5.2.2 trên Linux với đầu vào giả. Tệp này không nằm trong trang nguồn.
+
 ## 4. Dữ liệu
 
 Migration `00042_parser.sql`:
@@ -311,7 +348,8 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 |---|---|---|
 | Tệp parser | 64 KiB | Lỗi biên dịch |
 | Số ca một tệp | 200 | Lỗi biên dịch |
-| Bộ đọc nối nhau | 3 (hôm nay chỉ `syslog`) | Lỗi biên dịch |
+| Bộ đọc nối nhau | 3 (hôm nay một: `syslog` hay `windows_event`) | Lỗi biên dịch |
+| Sự kiện XML: độ sâu; số trường | 16; 256 | Base Event `syntax` |
 | Alias YAML | Không cho | Lỗi biên dịch |
 | Tổng cỡ mọi regex của một tệp | 5.000 lệnh sau biên dịch (`sshd` dùng 124) | Lỗi biên dịch |
 | Tệp mẫu | 256 KiB, 500 mẫu, mỗi dòng 16 KiB | Hỏng cổng 2 |
@@ -376,6 +414,9 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 | Không giả được người, địa chỉ hay lệnh bằng chữ người gửi đặt | `TestSshd_SpacedUser_T67`, `TestProgram_SudoSpoof_T80` | 11 |
 | Dòng thô tới cột `http_url`, `http_status`, `process_cmd_line` | `TestProcess_HTTPAndProcessColumns` | 11 |
 | Mỗi trường parser khai có mẫu cho ra | `TestContentParsers_F21` | 11 |
+| Đọc XML: trường, thực thể, ký tự cấm, trần; byte bất kỳ | `TestParse`, `TestParse_Rejects`, `FuzzWinEvent_T09` | 12 |
+| Năm sự kiện Windows, giả kênh, loại chưa có ca, tiến trình | `TestWinEvent_XML`, `TestWinEvent_ForgedAndUnknown`, `TestWinEvent_Process`, `TestCompile_Windows` | 12 |
+| Sự kiện XML tới cột kho; che bí mật không làm hỏng XML | `TestProcess_WindowsXML_T39_T81` | 12 |
 | Tệp mẫu: trần, khoá lạ; tệp bất kỳ không panic | `TestParseSamples_Limits`, `FuzzRun` | 09 |
 | Lệnh `parser test`, `add`, `update` với mẫu, và dòng kiểm toán | Bài tích hợp của `internal/siemctl` | 09 |
 
@@ -397,7 +438,7 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 - ADR cho giá trị "đọc được, chưa có lớp" (TD-39) viết ở ticket 07.
 - Không đếm số dòng bị che theo nguồn: `siem.masked` nằm trong từng sự kiện nên tìm được.
 - Trần 5.000 lệnh đo ngày 30/12/2026: một regex 1.000 lệnh mất 2,4 s trên dòng 256 KiB, 2.000 lệnh mất 4,4 s. Ở trần, một dòng 256 KiB được dựng riêng để hại vẫn tốn hàng chục giây. Người thêm được parser là người vận hành máy, nên trần nhằm chặn lỗi vô ý.
-- Cổng 4 và 5 chưa nói gì về tiến trình cha với con vì `ocsf` chưa có trường tiến trình. Ticket thêm trường đó (12, 13) thêm cả phép thử đổi chỗ và giá trị tiến trình vào cổng.
+- Phép thử 4 (máy Windows thật): byte mà Fluent Bit gửi, quyền kênh `Security`, chuỗi UTF-16 hỏng (TD-79).
 
 ## 12. Cần ddevtk xem
 

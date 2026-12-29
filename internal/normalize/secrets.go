@@ -38,7 +38,7 @@ func secretKey(name string) bool {
 // maskRecord che bí mật trong dòng gốc và trong thuộc tính của vỏ (HEC, OTLP) của env, sửa tại chỗ, và báo có che gì
 // không. env phải là bản riêng của người gọi.
 func maskRecord(env *ingestv1.RawRecord) bool {
-	payload, changed := maskSecrets(env.GetPayload())
+	payload, changed := maskPayload(env.GetPayload())
 	if changed {
 		env.Payload = payload
 	}
@@ -55,6 +55,96 @@ func maskRecord(env *ingestv1.RawRecord) bool {
 		}
 	}
 	return changed
+}
+
+// maskPayload che dòng gốc. Sự kiện XML (của Windows) được che theo từng đoạn chữ giữa hai thẻ, các dòng khác che cả
+// dòng như thường.
+func maskPayload(line []byte) ([]byte, bool) {
+	head := bytes.TrimLeft(line, " \t\r\n\ufeff")
+	if bytes.HasPrefix(head, []byte("<Event")) || bytes.HasPrefix(head, []byte("<?xml")) {
+		return maskXML(line)
+	}
+	return maskSecrets(line)
+}
+
+// Năm thực thể có sẵn của XML, để giải trước khi che và viết lại sau khi che.
+var (
+	xmlDecoder = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&apos;", "'", "&amp;", "&")
+	xmlEncoder = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
+)
+
+// maskXML che từng đoạn chữ giữa hai thẻ, nên một chỗ che không bao giờ ăn qua thẻ: che cả dòng thì "password=\"" không
+// đóng nháy trong một dòng lệnh nuốt mọi thứ tới hết dòng, XML hỏng, và người chạy lệnh giấu được tiến trình của mình
+// khỏi mọi luật. Đoạn có thực thể được giải rồi mới che, vì Windows viết dấu nháy thành &quot;; chỉ đoạn nào bị che mới
+// được viết lại. Phần tử <Data Name='…'> có tên là khoá bí mật thì che cả giá trị.
+func maskXML(line []byte) ([]byte, bool) {
+	var out []byte
+	last := 0 // byte đầu tiên của line chưa chép sang out
+	secret := false
+	for from := 0; from < len(line); {
+		lt := bytes.IndexByte(line[from:], '<')
+		if lt < 0 {
+			lt = len(line) - from
+		}
+		if text := line[from : from+lt]; len(text) > 0 {
+			if with, ok := maskText(text, secret); ok {
+				out = append(append(out, line[last:from]...), with...)
+				last = from + lt
+			}
+		}
+		from += lt
+		gt := bytes.IndexByte(line[from:], '>')
+		if gt < 0 {
+			if with, ok := maskText(line[from:], false); ok {
+				out = append(append(out, line[last:from]...), with...)
+				last = len(line)
+			}
+			break
+		}
+		secret = secretElement(line[from : from+gt+1])
+		from += gt + 1
+	}
+	if out == nil {
+		return line, false
+	}
+	return append(out, line[last:]...), true
+}
+
+// maskText che một đoạn chữ của XML. secret nghĩa là cả đoạn là giá trị của một khoá bí mật.
+func maskText(text []byte, secret bool) ([]byte, bool) {
+	if secret {
+		if !worthMasking(strings.TrimSpace(string(text))) {
+			return nil, false
+		}
+		return []byte(masked), true
+	}
+	if bytes.IndexByte(text, '&') < 0 {
+		out, ok := maskSecrets(text)
+		return out, ok
+	}
+	out, ok := maskSecrets([]byte(xmlDecoder.Replace(string(text))))
+	if !ok {
+		return nil, false
+	}
+	return []byte(xmlEncoder.Replace(string(out))), true
+}
+
+// secretElement báo thẻ mở tag đứng trước giá trị của một khoá bí mật: thuộc tính Name của Data, hay chính tên thẻ.
+func secretElement(tag []byte) bool {
+	if len(tag) < 2 || tag[1] == '/' || bytes.HasSuffix(tag, []byte("/>")) {
+		return false
+	}
+	name := string(bytes.TrimRight(tag[1:len(tag)-1], " \t\r\n"))
+	element, attributes, _ := strings.Cut(name, " ")
+	if element != "Data" {
+		return secretKey(element)
+	}
+	_, value, ok := strings.Cut(attributes, "Name=")
+	if !ok || len(value) < 2 {
+		return false
+	}
+	end := strings.IndexByte(value[1:], value[0])
+	return end >= 0 && secretKey(value[1:1+end])
 }
 
 // edit là một đoạn [from, to) của dòng được thay bằng with.

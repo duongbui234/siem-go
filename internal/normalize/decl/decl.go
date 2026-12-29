@@ -5,6 +5,7 @@ package decl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sync"
@@ -13,10 +14,11 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/syslog"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers/winevent"
 )
 
 // Các ô bộ đọc syslog điền, luôn đứng đầu bảng ô nên bộ đọc ghi thẳng theo chỉ số. Giờ không phải ô: nó đi riêng ở
-// frame.time để khỏi đổi qua chữ.
+// frame.time để khỏi đổi qua chữ. Bộ đọc windows_event có tên trường theo sự kiện nên tra ô theo tên (Program.slotOf).
 const (
 	slotHost = iota
 	slotApp
@@ -32,7 +34,9 @@ type Program struct {
 	core          []string
 	fields        []string
 	branches      []string
-	pool          sync.Pool // *frame cỡ đúng cho chương trình này
+	windows       bool           // đọc bằng windows_event thay vì syslog
+	slotOf        map[string]int // tên trường → ô, chỉ cho windows_event; chỉ đọc sau Compile
+	pool          sync.Pool      // *frame cỡ đúng cho chương trình này
 }
 
 var _ parsers.Parser = (*Program)(nil)
@@ -50,8 +54,9 @@ type caseProgram struct {
 	byMethod bool // activity lấy từ phương thức HTTP ở ô method
 	method   int
 	steps    []step
-	drop     bool   // bước drop: dòng khớp không ra sự kiện nào
-	oneIn    uint32 // bước sample: giữ một trong chừng này dòng; 0 là giữ hết
+	drop     bool            // bước drop: dòng khớp không ra sự kiện nào
+	oneIn    uint32          // bước sample: giữ một trong chừng này dòng; 0 là giữ hết
+	consumed map[string]bool // chỉ windows_event: trường mà set đã đọc, nên không chép thêm vào unmapped
 }
 
 // capture chép nhóm thứ group của regex vào ô slot.
@@ -106,6 +111,9 @@ func (p *Program) Parse(_ context.Context, in parsers.Input) (ocsf.Event, error)
 
 // parse là thân chung của Parse và Trace.
 func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error) {
+	if p.windows {
+		return p.parseWindows(in, visit)
+	}
 	m := syslog.Message{Msg: in.Payload}
 	if syslog.Detect(in.Payload) != 0 {
 		var err error
@@ -113,33 +121,125 @@ func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error
 			return ocsf.Event{}, err // có header mà hỏng: không đoán phần còn lại
 		}
 	}
-	f, ok := p.pool.Get().(*frame)
-	if !ok {
-		return ocsf.Event{}, fmt.Errorf("parser %s: not compiled with Compile", p.name)
+	f, err := p.frame(m.Time, visit)
+	if err != nil {
+		return ocsf.Event{}, err
 	}
-	// Xoá ô trước khi trả về pool: ô giữ chữ của dòng log, pool mà còn trỏ tới thì cả dòng không được thu hồi. Ca khớp
-	// luôn ghi đủ mọi ô nó đọc, nên đây không phải thứ giữ cho kết quả đúng.
-	defer func() {
-		clear(f.slots)
-		f.visit = nil
-		p.pool.Put(f)
-	}()
-	f.time, f.visit = m.Time, visit
+	defer p.release(f)
 	f.slots[slotHost], f.slots[slotApp], f.slots[slotMsg] = m.Hostname, m.AppName, string(m.Msg)
 
+	c, ev, err := p.apply(f, in)
+	switch {
+	case c == nil:
+		// Dựng phần header chỉ khi cần: đường khớp không phải trả giá cho nó.
+		return syslog.BaseEvent(m), fmt.Errorf("%w: no case of parser %s matches", parsers.ErrSyntax, p.name)
+	case errors.Is(err, parsers.ErrDropped), errors.Is(err, parsers.ErrSampled):
+		return ocsf.Event{}, err
+	case err != nil:
+		return syslog.BaseEvent(m), err
+	}
+	return ev, nil
+}
+
+// parseWindows đọc XML rồi thử các ca. Trường của sự kiện mà ca khớp không chép đi đâu thì vào unmapped với đúng tên của
+// Windows; không ca nào khớp thì mọi trường vào unmapped của Base Event, nên loại sự kiện chưa có ca vẫn tìm được theo
+// EventID hay theo trường (mục 3.10). "-" là cách Windows ghi "không có", nên được coi là rỗng.
+func (p *Program) parseWindows(in parsers.Input, visit func(string)) (ocsf.Event, error) {
+	w, err := winevent.Parse(in.Payload)
+	if err != nil {
+		return ocsf.Event{}, err
+	}
+	f, err := p.frame(w.Time, visit)
+	if err != nil {
+		return ocsf.Event{}, err
+	}
+	defer p.release(f)
+	if i, ok := p.slotOf[winevent.KeyField]; ok {
+		f.slots[i] = w.Key
+	}
+	for _, field := range w.Fields {
+		if i, ok := p.slotOf[field.Name]; ok && field.Value != "-" {
+			f.slots[i] = field.Value
+		}
+	}
+
+	c, ev, err := p.apply(f, in)
+	switch {
+	case c == nil:
+		return windowsBase(w), fmt.Errorf("%w: no case of parser %s matches", parsers.ErrSyntax, p.name)
+	case errors.Is(err, parsers.ErrDropped), errors.Is(err, parsers.ErrSampled):
+		return ocsf.Event{}, err
+	case err != nil:
+		return windowsBase(w), err
+	}
+	for _, field := range w.Fields {
+		if !c.consumed[field.Name] {
+			keep(&ev, field)
+		}
+	}
+	return ev, nil
+}
+
+// windowsBase là phần đọc được của một sự kiện không ca nào nhận: giờ, máy và mọi trường.
+func windowsBase(w winevent.Event) ocsf.Event {
+	ev := ocsf.Event{Time: parsers.UnixMilli(w.Time)}
+	if w.Computer != "" {
+		ev.Device = &ocsf.Device{Hostname: w.Computer}
+	}
+	for _, field := range w.Fields {
+		if field.Name != winevent.FieldComputer {
+			keep(&ev, field)
+		}
+	}
+	return ev
+}
+
+// keep chép một trường của sự kiện Windows vào unmapped, trừ trường rỗng hay "-".
+func keep(ev *ocsf.Event, field winevent.Field) {
+	if field.Value == "" || field.Value == "-" {
+		return
+	}
+	if ev.Unmapped == nil {
+		ev.Unmapped = map[string]string{}
+	}
+	ev.Unmapped[field.Name] = field.Value
+}
+
+// frame lấy một khung làm việc từ pool.
+func (p *Program) frame(at time.Time, visit func(string)) (*frame, error) {
+	f, ok := p.pool.Get().(*frame)
+	if !ok {
+		return nil, fmt.Errorf("parser %s: not compiled with Compile", p.name)
+	}
+	f.time, f.visit = at, visit
+	return f, nil
+}
+
+// release xoá ô rồi trả khung về pool: ô giữ chữ của dòng log, pool mà còn trỏ tới thì cả dòng không được thu hồi. Đây
+// cũng là thứ giữ cho bộ đọc windows_event đúng: trường mà sự kiện này không có phải đọc ra rỗng, không phải giá trị của
+// sự kiện trước.
+func (p *Program) release(f *frame) {
+	clear(f.slots)
+	f.visit = nil
+	p.pool.Put(f)
+}
+
+// apply thử các ca theo thứ tự trong tệp và dựng sự kiện của ca đầu khớp. c là nil khi không ca nào khớp. Lỗi là
+// ErrDropped, ErrSampled, hay một giá trị không đổi được sang kiểu của trường.
+func (p *Program) apply(f *frame, in parsers.Input) (c *caseProgram, ev ocsf.Event, err error) {
 	for i := range p.cases {
-		c := &p.cases[i]
+		c = &p.cases[i]
 		if !c.matches(f) {
 			continue
 		}
-		if visit != nil {
-			visit(c.branch)
+		if f.visit != nil {
+			f.visit(c.branch)
 		}
 		if c.drop {
-			return ocsf.Event{}, parsers.ErrDropped
+			return c, ev, parsers.ErrDropped
 		}
 		if c.oneIn > 0 && in.Sample%c.oneIn != 0 {
-			return ocsf.Event{}, parsers.ErrSampled
+			return c, ev, parsers.ErrSampled
 		}
 		activity := c.activity
 		if c.byMethod {
@@ -147,7 +247,7 @@ func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error
 				activity = ocsf.ActivityOther
 			}
 		}
-		ev := ocsf.Event{
+		ev = ocsf.Event{
 			ClassUID:    c.class,
 			CategoryUID: c.class / 1000,
 			ActivityID:  activity,
@@ -156,13 +256,12 @@ func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error
 		}
 		for _, s := range c.steps {
 			if err := s(f, &ev); err != nil {
-				return syslog.BaseEvent(m), err
+				return c, ev, err
 			}
 		}
-		return ev, nil
+		return c, ev, nil
 	}
-	// Dựng phần header chỉ khi cần: đường khớp không phải trả giá cho nó.
-	return syslog.BaseEvent(m), fmt.Errorf("%w: no case of parser %s matches", parsers.ErrSyntax, p.name)
+	return nil, ev, nil
 }
 
 // matches xét điều kiện của ca; regex khớp thì chép các nhóm có tên ra ô ngay, để mỗi dòng chỉ chạy regex một lần.

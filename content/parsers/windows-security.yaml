@@ -1,0 +1,87 @@
+# Kênh Security của Windows, gửi dạng XML (Fluent Bit: render_event_as_xml, xem deploy/collectors/fluent-bit-windows.yaml).
+# CHƯA THỬ trên máy Windows thật: tệp và mẫu viết theo tài liệu định dạng (LLD 11 mục 3.10, TD-79).
+#
+# Ca chọn theo event_key = "<kênh>/<bên phát>/<mã>". Phải có kênh: tài khoản thường ghi được vào kênh Application với tên
+# bên phát và mã bất kỳ, nên chỉ so mã hay bên phát thì ai trên máy cũng giả được một lần đăng nhập.
+#
+# Trường của EventData mà ca không chép đi đâu thì tự vào unmapped.<tên của Windows>. Trường nào được chép vào chỗ OCSF mà
+# ô tìm không đọc (như process.file.path) thì chép thêm vào unmapped, để còn tìm được theo tên Windows. Loại sự kiện
+# không có ca thì thành Base Event, mọi trường ở unmapped.
+id: windows-security
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [windows_event]
+cases:
+  - name: dang-nhap
+    when: {field: event_key, eq: Security/Microsoft-Windows-Security-Auditing/4624}
+    class: 3002
+    activity: 1
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      user.name: {from: TargetUserName, keep_empty: true}
+      src_endpoint.ip: {from: IpAddress, as: ip}
+      src_endpoint.port: {from: IpPort, as: port}
+      src_endpoint.hostname: {from: WorkstationName}
+      unmapped.WorkstationName: {from: WorkstationName}
+      dst_endpoint.hostname: {from: Computer}
+      auth_protocol: {from: AuthenticationPackageName}
+      unmapped.AuthenticationPackageName: {from: AuthenticationPackageName}
+      metadata.product.name: {const: Windows}
+  - name: dang-nhap-hong
+    when: {field: event_key, eq: Security/Microsoft-Windows-Security-Auditing/4625}
+    class: 3002
+    activity: 1
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      user.name: {from: TargetUserName, keep_empty: true}
+      src_endpoint.ip: {from: IpAddress, as: ip}
+      src_endpoint.port: {from: IpPort, as: port}
+      src_endpoint.hostname: {from: WorkstationName}
+      unmapped.WorkstationName: {from: WorkstationName}
+      dst_endpoint.hostname: {from: Computer}
+      auth_protocol: {from: AuthenticationPackageName}
+      unmapped.AuthenticationPackageName: {from: AuthenticationPackageName}
+      metadata.product.name: {const: Windows}
+  - name: tien-trinh-moi
+    # CommandLine chỉ có khi máy bật "Include command line in process creation events".
+    when: {field: event_key, eq: Security/Microsoft-Windows-Security-Auditing/4688}
+    class: 1007
+    activity: 1
+    set:
+      severity_id: {const: 1}
+      user.name: {from: SubjectUserName}
+      device.hostname: {from: Computer}
+      process.pid: {from: NewProcessId, as: int}
+      process.name: {from: NewProcessName, as: basename}
+      process.file.path: {from: NewProcessName}
+      unmapped.NewProcessName: {from: NewProcessName}
+      process.cmd_line: {from: CommandLine}
+      process.parent_process.pid: {from: ProcessId, as: int}
+      process.parent_process.name: {from: ParentProcessName, as: basename}
+      process.parent_process.file.path: {from: ParentProcessName}
+      unmapped.ParentProcessName: {from: ParentProcessName}
+      metadata.product.name: {const: Windows}
+  - name: tao-tai-khoan
+    when: {field: event_key, eq: Security/Microsoft-Windows-Security-Auditing/4720}
+    class: 3007
+    activity: 1
+    set:
+      severity_id: {const: 2}
+      user.name: {from: TargetUserName}
+      device.hostname: {from: Computer}
+      metadata.product.name: {const: Windows}
+  - name: xoa-nhat-ky
+    # Ai đó xoá nhật ký Security: gần như luôn đáng xem.
+    when: {field: event_key, eq: Security/Microsoft-Windows-Eventlog/1102}
+    class: 1008
+    activity: 1
+    set:
+      severity_id: {const: 3}
+      user.name: {from: SubjectUserName}
+      device.hostname: {from: Computer}
+      log_name: {from: Channel}
+      metadata.product.name: {const: Windows}
+core: [user.name]

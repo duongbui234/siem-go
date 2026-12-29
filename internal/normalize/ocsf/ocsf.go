@@ -12,8 +12,10 @@ const (
 	ClassAuthentication = 3002 // Authentication
 	CategoryIAM         = 3    // Identity & Access Management
 
-	ClassProcessActivity = 1007 // Process Activity: một lệnh được chạy
-	ClassHTTPActivity    = 4002 // HTTP Activity: một yêu cầu tới máy chủ web
+	ClassProcessActivity  = 1007 // Process Activity: một lệnh được chạy
+	ClassEventLogActivity = 1008 // Event Log Activity: nhật ký bị xoá
+	ClassUserManagement   = 3007 // User Management: tài khoản được tạo (thay Account Change đã bỏ từ 1.9)
+	ClassHTTPActivity     = 4002 // HTTP Activity: một yêu cầu tới máy chủ web
 
 	ActivityLogon  = 1 // Authentication: Logon
 	ActivityLogoff = 2 // Authentication: Logoff
@@ -65,6 +67,8 @@ type Event struct {
 	Device       *Device   `json:"device,omitempty"`
 	Service      *Service  `json:"service,omitempty"`
 	API          *API      `json:"api,omitempty"` // chỉ API Activity điền
+	// LogName là tên nhật ký của Event Log Activity, khác Metadata.LogName (kênh nhận của siem-go).
+	LogName string `json:"log_name,omitempty"`
 	// Process là tiến trình được chạy (Process Activity). HTTPRequest và HTTPResponse là của HTTP Activity.
 	Process      *Process      `json:"process,omitempty"`
 	HTTPRequest  *HTTPRequest  `json:"http_request,omitempty"`
@@ -114,7 +118,16 @@ type API struct {
 
 // Process là đối tượng process của OCSF.
 type Process struct {
-	CmdLine string `json:"cmd_line,omitempty"`
+	Name          string   `json:"name,omitempty"`
+	PID           uint32   `json:"pid,omitempty"`
+	File          *File    `json:"file,omitempty"` // tệp chạy
+	CmdLine       string   `json:"cmd_line,omitempty"`
+	ParentProcess *Process `json:"parent_process,omitempty"`
+}
+
+// File là đối tượng file của OCSF.
+type File struct {
+	Path string `json:"path,omitempty"`
 }
 
 // HTTPRequest là đối tượng http_request của OCSF: yêu cầu như máy chủ web ghi lại.

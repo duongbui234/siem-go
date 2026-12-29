@@ -5,6 +5,7 @@ package collectors_test
 // thật của từng collector do TestE2E_Collectors_INV01 kiểm (cần Docker và lab).
 
 import (
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -221,6 +222,50 @@ func TestFluentBit_INV01(t *testing.T) {
 	}
 	if in["db"] == "" || cfg.Service["storage.path"] == "" {
 		t.Error("thiếu db hay storage.path: khởi động lại thì đọc lại từ đầu hay mất bộ đệm")
+	}
+}
+
+// TestFluentBitWindows_INV01: mẫu cho Windows giữ cùng những điều về độ bền như mẫu Linux, và gửi đúng chuỗi XML mà
+// parser windows-security đọc. Mẫu này chưa chạy trên Windows nên không nằm trong Samples (trang nguồn chỉ hiện mẫu đã
+// thử); bài đọc thẳng tệp.
+func TestFluentBitWindows_INV01(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("fluent-bit-windows.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Service  map[string]string
+		Pipeline struct{ Inputs, Outputs []map[string]string }
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Pipeline.Inputs) != 1 || len(cfg.Pipeline.Outputs) != 1 {
+		t.Fatalf("muốn đúng một input, một output: %+v", cfg.Pipeline)
+	}
+	in, out := cfg.Pipeline.Inputs[0], cfg.Pipeline.Outputs[0]
+	for _, c := range []struct{ where, got, want string }{
+		{"input.name", in["name"], "winevtlog"},
+		{"input.channels", in["channels"], "Security"},
+		{"input.render_event_as_xml", in["render_event_as_xml"], "true"},
+		{"input.storage.type", in["storage.type"], "filesystem"},
+		{"output.name", out["name"], "opentelemetry"},
+		{"output.logs_body_key", out["logs_body_key"], "System"},
+		{"output.retry_limit", out["retry_limit"], "no_limits"},
+		{"output.tls.verify", out["tls.verify"], "on"},
+		{"service.storage.keep.rejected", cfg.Service["storage.keep.rejected"], "on"},
+		{"service.storage.sync", cfg.Service["storage.sync"], "full"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s = %q, muốn %q", c.where, c.got, c.want)
+		}
+	}
+	if n, err := strconv.Atoi(out["batch_size"]); err != nil || n <= 0 || n > wantRecords {
+		t.Errorf("batch_size = %q, muốn 1 tới %d", out["batch_size"], wantRecords)
+	}
+	if in["db"] == "" || !strings.Contains(string(raw), "CHƯA THỬ TRÊN MÁY WINDOWS THẬT") {
+		t.Error("thiếu db, hay tệp không còn nói nó chưa thử trên Windows")
 	}
 }
 
