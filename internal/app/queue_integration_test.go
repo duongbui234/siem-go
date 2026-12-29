@@ -53,7 +53,7 @@ func TestFill_PostgresDown_INV15(t *testing.T) {
 	dsn, postgres := behind(t, testkit.PostgresDSNAs(t, db, "siem_app", testkit.PostgresServicePassword).Reveal())
 	names := kafkax.NewNames(testkit.Name(t, "fill") + "-")
 	createTopics(t, identity.Profile, names, nil,
-		names.IngestRaw, names.EventsNorm, names.IngestRawDLQ, names.EventsNormDLQ)
+		names.IngestRaw, names.EventsNorm, names.Alert, names.IngestRawDLQ, names.EventsNormDLQ)
 	a := newAllTargets(t,
 		"SIEM_INSTALL_ID="+identity.ID.String(),
 		"SIEM_INSTALL_PROFILE="+string(identity.Profile),
@@ -264,7 +264,7 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 				limits[s.Name] = s.RetentionBytes
 			}
 		}
-	}, names.IngestRaw, names.EventsNorm, names.IngestRawDLQ, names.EventsNormDLQ)
+	}, names.IngestRaw, names.EventsNorm, names.Alert, names.IngestRawDLQ, names.EventsNormDLQ)
 	store := testkit.NewProxy(t, testkit.ClickHouseAddr()[0])
 	a := newAllTargets(t,
 		"SIEM_INSTALL_ID="+identity.ID.String(),

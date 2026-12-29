@@ -122,6 +122,8 @@ type RuleInfo struct {
 	// Shipped: luật đi kèm siem-go, sửa thì thành bản sao. Managed: luật do Git quản, chỉ xem. Vắng khi không phải.
 	Shipped bool `json:"shipped,omitempty"`
 	Managed bool `json:"managed,omitempty"`
+	// Realtime: luật tức thời (kind: realtime), every rỗng và window là khoảng gộp cảnh báo. Vắng khi luật chạy theo lịch.
+	Realtime bool `json:"realtime,omitempty"`
 	// Broken nói vì sao bản đang chạy không biên dịch được; vắng khi luật chạy được.
 	Broken string `json:"broken,omitempty"`
 	// Health nói luật có đang canh được không; vắng khi luật vừa được thêm giữa hai lần đọc.
@@ -548,6 +550,9 @@ func (d *RuleDesk) describe(s detect.Stored, health map[string]detect.Health) Ru
 		return out
 	}
 	out.Level, out.Severity, out.Every, out.Window, out.Entity = r.Severity, r.Severity.String(), r.Every.String(), r.Window.String(), r.EntityNames()
+	if r.Realtime {
+		out.Every, out.Realtime = "", true
+	}
 	out.Period, out.Span, out.Step, out.Wait = r.Every, r.Window, r.Step, r.Wait
 	out.Instant, out.Absence = r.Instant(), r.WaitsForClose()
 	if !out.Instant && !out.Absence {

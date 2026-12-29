@@ -50,15 +50,8 @@ type sourceSnapshot struct {
 func openSourceSnapshot(ctx context.Context, cfg config.Config, dial func(ctx context.Context, network, addr string) (net.Conn, error),
 	log *slog.Logger, reg prometheus.Registerer,
 ) (*sourceSnapshot, error) {
-	var missing []error
-	if cfg.StateDir == "" {
-		missing = append(missing, errors.New("state_dir (SIEM_STATE_DIR) is not set: a directory on this machine for the source snapshot"))
-	}
-	if cfg.Postgres.DSN == "" {
-		missing = append(missing, errors.New("postgres.dsn (SIEM_POSTGRES_DSN) is not set: the source table is read from it"))
-	}
-	if err := errors.Join(missing...); err != nil {
-		return nil, &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
+	if err := snapshotConfig(cfg, "the source snapshot", "the source table is read from it"); err != nil {
+		return nil, err
 	}
 	// Một kết nối là đủ: một Holder không bao giờ chạy hai lượt cùng lúc.
 	pool, err := pgdb.NewPool(ctx, cfg.Postgres.DSN, pgdb.MaxConns(1), pgdb.Dialer(dial))
@@ -75,6 +68,23 @@ func openSourceSnapshot(ctx context.Context, cfg config.Config, dial func(ctx co
 		return nil, err
 	}
 	return s, nil
+}
+
+// snapshotConfig kiểm hai khoá mà mọi bản chụp cần: state_dir để giữ tệp và postgres.dsn để đọc bảng. file nói bản
+// chụp nào cần thư mục, reads nói đọc gì từ PostgreSQL, để người vận hành biết vì sao. Thiếu là *UsageError nêu cả
+// hai khoá một lần.
+func snapshotConfig(cfg config.Config, file, reads string) error {
+	var missing []error
+	if cfg.StateDir == "" {
+		missing = append(missing, fmt.Errorf("state_dir (SIEM_STATE_DIR) is not set: a directory on this machine for %s", file))
+	}
+	if cfg.Postgres.DSN == "" {
+		missing = append(missing, fmt.Errorf("postgres.dsn (SIEM_POSTGRES_DSN) is not set: %s", reads))
+	}
+	if err := errors.Join(missing...); err != nil {
+		return &UsageError{Err: fmt.Errorf("invalid config: %w", err)}
+	}
+	return nil
 }
 
 // watch trả hàm chạy vòng làm mới bản chụp và vòng đọc lại tệp chặn khẩn, đưa Ready của bản chụp lên

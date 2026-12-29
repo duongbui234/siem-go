@@ -135,7 +135,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `ingest`              | Cửa nhận: HTTP, syslog; danh tính, hạn mức, ghi `ingest.raw`. Đổi tên từ `ingest-gateway`                              | Cân bằng tải chuyển sang bản khác | có          |
 | `normalizer`          | `ingest.raw` → parser → `events.norm`                                                                                         | Bản khác nhận partition              | có          |
 | `event-sink`          | `events.norm` → ClickHouse                                                                                                       | Như trên                              | có          |
-| `matcher`             | Luật tức thời: `events.norm` → topic `alert`                                                                                | Như trên                              | mới (03)    |
+| `matcher`             | Luật tức thời: `events.norm` → topic `alert`                                                                                | Như trên                              | có          |
 | `jobs`                | Việc nền có quyền chạy có hạn: luật theo lịch (ghi tín hiệu vào `events.norm`), ghi cảnh báo từ topic `alert`, đối soát, xuất Parquet, gửi outbox | Bản khác nhận quyền trong 35 giây  | có          |
 | `api`                 | REST và web cho người dùng                                                                                                      | Cân bằng tải chuyển sang bản khác | có          |
 
@@ -161,7 +161,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `notify`    | Kênh gửi (email, Telegram, Slack, Teams, webhook), hộp thư chờ (outbox), dọn tin cũ và nhịp chuông canh. `monitor` và `detect` báo tin qua hàm mà `app` nối vào | có          |
 | `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập; vòng việc nền và bảng `job_state` | có    |
 | `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im, hạn chứng chỉ, syslog UDP mất gói              | có          |
-| `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
+| `match`     | Khớp luật tức thời trên từng sự kiện của `events.norm` bằng bộ tính của `query`, ghi tín hiệu vào topic `alert`, chờ Kafka xác nhận rồi mới commit. Chưa ngắt riêng luật hỏng (ticket 28 của giai đoạn 3B) | có          |
 | `lookup` | Bảng tra: khoá chính xác hoặc dải CIDR, tải danh sách từ ngoài, dò lùi | mới (03) |
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`: nạp hai tệp MMDB, đọc bằng `enrich/mmdb`, nhớ đệm theo bản ghi ([LLD 11d](thiet-ke/11d-geoip.md)). Không gọi mạng | có |
 | `geoupdate` | Tải hai tệp GeoIP của DB-IP mỗi tháng qua `platform/egress`, kiểm rồi mới đổi tên đè; chạy trong `normalizer` khi `enrich.geoip.download` bật, và trong `siemctl content update geoip` ([LLD 11d](thiet-ke/11d-geoip.md) mục 6) | có |
@@ -180,7 +180,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `api.ParserStore` trên `content.ParserStore`, sáu cổng và đường chuẩn hoá, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô, địa chỉ lạ và số gói UDP của `ingest` và hạn chứng chỉ mà `ingest`, `api` đang dùng | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
 | `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, TLS (đọc lại chứng chỉ khi đang chạy) và trần số kết nối của các cổng, trợ giúp test | có          |
-| `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |
+| `contract`  | Mã lỗi công khai của API, `Scope` và hằng của topic `alert`| có          |
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |
 | `installer` | Thân của `siemctl install`: kiểm máy, dò dữ liệu cũ, rồi dựng bản cài kiểu một máy bằng Docker Compose. Docker và phép đo máy đi qua interface; không nối vào kho, việc cần kho thì chạy `siemctl` trong image | có          |
@@ -216,7 +216,7 @@ flowchart TB
     CTL --> RT
     SR --> RT
     ST --> RT
-    MA --> SN
+    MA --> ID
     MA --> Q[query]
     MA --> LK[lookup]
     DE --> Q
@@ -292,7 +292,7 @@ Bảy luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20):
 2. Chỉ `storage/chquery` import thư viện ClickHouse; chỉ `platform/kafkax` import `franz-go`, gói khác dùng `kafkax.Record`. Ngoại lệ là `platform/errclass`, vì nó đọc mã lỗi của Kafka, và mã test. Chỉ `platform/s3x` import `minio-go`, kể cả trong test, và gói đó không có hàm xoá (T-34).
 3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại.
 4. `detect`, `api`, `reconcile`, `archive`, `sink`, `monitor` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào. `detect` và `monitor` cũng không import `notify`, cùng cách đó.
-5. `match` không import `ingest` hay `storage`.
+5. `match` không import `ingest`, `storage`, `sink` hay `detect`: `app` đưa vào phép giải bản ghi và tập luật đã biên dịch.
 6. `enrich`, `sigma` và `parsergen` không gọi mạng. Việc tải tệp đi qua một bộ chặn địa chỉ nội bộ (`platform/egress`, T-37) và nằm ở nơi cần tệp: `geoupdate` chạy trong `normalizer`, vì tệp GeoIP phải ở trên máy tra nó ([ADR-0051](adr/0051-normalizer-tu-tai-tep-geoip.md), còn đề xuất); `lookup` tải danh sách ở `jobs`.
 7. Không gói nào import `hoc/` ([ADR-0031](adr/0031-kho-clickhouse-va-nhanh-hoc.md)).
 

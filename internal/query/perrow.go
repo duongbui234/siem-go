@@ -1,0 +1,109 @@
+package query
+
+import "slices"
+
+// Chạy một câu trên từng dòng một, cho luật tức thời (LLD 12 mục 3.5): matcher thử mỗi sự kiện qua mọi luật bằng chính
+// hàm match và eval mà câu tìm dùng, nên "khớp lúc tới" và "khớp trong kho" không lệch được (INV-08).
+
+// PerRow báo câu chỉ có bộ lọc, "where" và "eval": kết quả của một dòng chỉ phụ thuộc dòng đó, nên chạy được trên từng
+// sự kiện lúc nó tới. stats, sort, head, dedup… cần nhiều dòng nên không phải.
+func (p *Plan) PerRow() bool {
+	if p.Stats != nil || p.Having != nil || len(p.Post) > 0 {
+		return false
+	}
+	for _, s := range p.Pre {
+		switch s.(type) {
+		case *Eval, *Where:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// MatchRow báo dòng r có qua bộ lọc và các lệnh trên từng dòng của p không. p phải là PerRow. r do người gọi dựng đúng
+// như kho đưa lên (Time và Values, xem Row); gọi lần lượt cho nhiều câu trên cùng một dòng được, vì câu này chỉ ghi đè
+// các cột động của r, không sửa Values. Không dùng một r ở hai goroutine cùng lúc.
+//
+// Dòng nhớ bản hạ A–Z của các cột và đối tượng unmapped đã giải, nên nhiều câu trên một dòng chỉ trả hai việc đó một
+// lần; đổi lại, đổi r.Values giữa hai lần gọi là sai: dựng dòng mới. Câu có eval hay đọc unmapped cấp một mảng cột
+// động cho mỗi lần gọi.
+func (p *Plan) MatchRow(r *Row) bool {
+	r.extra = nil
+	if r.fold == nil {
+		r.fold = &foldCache{}
+	}
+	if len(p.Extra) > 0 {
+		if !r.objRead {
+			r.obj, r.objRead = unmappedObject(r.Values[FieldUnmapped]), true
+		}
+		r.extra = unmappedPick(r.obj, p.Extra)
+	}
+	return match(p.Filter, r) && keeps(p.Pre, r)
+}
+
+// keeps chạy các lệnh trên từng dòng stages lên r theo thứ tự viết: eval điền cột động, where loại dòng. false khi một
+// where loại r. Chỉ nhận stages của một câu PerRow.
+func keeps(stages []Stage, r *Row) bool {
+	for _, s := range stages {
+		switch s := s.(type) {
+		case *Eval:
+			for _, a := range s.Assigns {
+				r.set(a.Field, r.environment().eval(a.Value, r))
+			}
+		case *Where:
+			if !match(s.Cond, r) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Classes trả các lớp OCSF mà một sự kiện khớp p phải thuộc, đọc từ điều kiện class_uid=… hay class_uid IN (…) nối bằng
+// AND ở tầng ngoài cùng của bộ lọc. ok = false khi câu không giới hạn lớp như vậy, tức lớp nào cũng có thể khớp; khi đó
+// matcher thử luật trên mọi sự kiện. ok = true với danh sách rỗng là hai điều kiện lớp trái nhau: không gì khớp được.
+//
+// Chỉ đọc tầng ngoài cùng là cố ý: bỏ sót một cách giới hạn chỉ làm chậm, còn đoán sai thì mất phát hiện.
+func (p *Plan) Classes() (classes []uint32, ok bool) {
+	terms := []Expr{p.Filter}
+	if and, is := p.Filter.(*And); is {
+		terms = and.Args
+	}
+	for _, e := range terms {
+		var values []Value
+		switch n := e.(type) {
+		case *Compare:
+			if n.Field != FieldClassUID || n.Op != OpEq {
+				continue
+			}
+			values = []Value{n.Value}
+		case *In:
+			if n.Field != FieldClassUID {
+				continue
+			}
+			values = n.Values
+		default:
+			continue
+		}
+		var these []uint32
+		for _, v := range values {
+			// Hằng không phải số nguyên 32 bit không bằng class_uid nào.
+			if v.IsNumber && v.Number >= 0 && v.Number <= 1<<32-1 && v.Number == float64(uint32(v.Number)) {
+				these = append(these, uint32(v.Number))
+			}
+		}
+		if !ok {
+			classes, ok = these, true
+			continue
+		}
+		var both []uint32
+		for _, c := range classes {
+			if slices.Contains(these, c) {
+				both = append(both, c)
+			}
+		}
+		classes = both
+	}
+	return classes, ok
+}

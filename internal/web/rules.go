@@ -311,6 +311,8 @@ func describeRule(rule api.RuleDetail, who auth.Principal) ruleData {
 	switch {
 	case rule.Broken != "":
 		data.Severity = ""
+	case rule.Realtime:
+		data.Schedule = "Tức thời: thử trên từng sự kiện lúc nó tới, gộp cảnh báo theo khoảng " + spanText(rule.Span)
 	case rule.Instant:
 		data.Schedule = "Khớp từng sự kiện; chạy mỗi " + spanText(rule.Period)
 	default:

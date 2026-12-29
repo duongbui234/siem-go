@@ -16,9 +16,9 @@ import (
 // riêng ở đây chỉ là viết giá trị của người gõ thành đúng dạng kho đưa lên.
 
 // MatchEvent báo sự kiện có các trường trong event có qua bộ lọc của p không. Khoá là tên trường như trong câu (cả
-// "unmapped.<khoá>"), giá trị là chữ; trường không khai là thiếu. Chỉ bộ lọc (và "where" đứng trước lệnh khác) được
-// xét, không xét stats hay where sau stats. Lỗi khi tên trường lạ hay giá trị không đúng kiểu của trường; lỗi không chép
-// giá trị. Không I/O, gọi đồng thời được.
+// "unmapped.<khoá>"), giá trị là chữ; trường không khai là thiếu. Bộ lọc, rồi các "eval" và "where" đứng trước stats được
+// xét theo thứ tự viết; không xét stats hay where sau stats. Lỗi khi tên trường lạ hay giá trị không đúng kiểu của trường;
+// lỗi không chép giá trị. Không I/O, gọi đồng thời được.
 func (p *Plan) MatchEvent(event map[string]string) (bool, error) {
 	row := &Row{env: &env{}}
 	custom := map[string]string{}
@@ -44,7 +44,7 @@ func (p *Plan) MatchEvent(event map[string]string) (bool, error) {
 			row.extra[i] = []string{v}
 		}
 	}
-	return match(p.Filter, row), nil
+	return match(p.Filter, row) && keeps(p.Pre, row), nil
 }
 
 // stored viết chữ v của trường f đúng như kho đưa lên trong Row.Values (xem Row): số viết thập phân, địa chỉ theo

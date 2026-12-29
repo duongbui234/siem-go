@@ -31,15 +31,15 @@ const (
 	lockAllRules = `SELECT 1 FROM siem.rules ORDER BY rule_id FOR UPDATE`
 	syncRows     = `SELECT r.rule_id, r.version, r.mode, r.managed, r.removed_at IS NOT NULL, v.source
 FROM siem.rules r JOIN siem.rule_versions v ON v.rule_id = r.rule_id AND v.version = r.version ORDER BY r.rule_id`
-	syncInsert = `INSERT INTO siem.rules (rule_id, version, mode, managed) VALUES ($1, $2, $3, true)
+	syncInsert = `INSERT INTO siem.rules (rule_id, version, mode, managed, realtime) VALUES ($1, $2, $3, true, $4)
 ON CONFLICT (rule_id) DO NOTHING`
 	// Biểu thức bên phải của SET đọc giá trị cũ, nên mode_since và updated_at chỉ đổi khi chế độ hay phiên bản đổi.
-	syncUpdate = `UPDATE siem.rules SET version = $2, mode = $3, managed = true,
+	syncUpdate = `UPDATE siem.rules SET version = $2, mode = $3, managed = true, realtime = $5,
     mode_since = CASE WHEN mode = $3 THEN mode_since ELSE now() END,
     resumed_at = CASE WHEN $4 THEN now() ELSE resumed_at END,
     updated_at = CASE WHEN version = $2 THEN updated_at ELSE now() END WHERE rule_id = $1`
 	// Sống lại: mode_since và resumed_at là bây giờ, nên jobs không chạy bù quãng luật đã bị gỡ.
-	syncRevive = `UPDATE siem.rules SET version = $2, mode = $3, managed = true, removed_at = NULL, mode_since = now(),
+	syncRevive = `UPDATE siem.rules SET version = $2, mode = $3, managed = true, realtime = $4, removed_at = NULL, mode_since = now(),
     resumed_at = now(), updated_at = now() WHERE rule_id = $1`
 	syncRemove  = `UPDATE siem.rules SET removed_at = now(), updated_at = now() WHERE rule_id = $1`
 	syncRelease = `UPDATE siem.rules SET managed = false WHERE rule_id = $1 AND managed AND removed_at IS NULL`
@@ -70,7 +70,8 @@ type SyncChange struct {
 	Source, Previous         string // nguyên văn sau và trước; Previous rỗng khi luật chưa có
 	SHA256                   string // của tệp trên đĩa, cho kiểm toán; rỗng khi không có tệp
 
-	resumed bool // bật lại từ nháp hay tạm dừng: ghi resumed_at để jobs không chạy bù
+	resumed  bool // bật lại từ nháp hay tạm dừng: ghi resumed_at để jobs không chạy bù
+	realtime bool // kind của tệp, ghi vào cột realtime
 }
 
 // SyncPlan là việc rule sync sẽ làm (hay đã làm).
@@ -165,14 +166,14 @@ func applyChange(ctx context.Context, tx pgx.Tx, c SyncChange, author string) er
 	var err error
 	switch c.Kind {
 	case SyncAdd:
-		tag, insertErr := tx.Exec(ctx, syncInsert, c.ID, c.Version, c.Mode)
+		tag, insertErr := tx.Exec(ctx, syncInsert, c.ID, c.Version, c.Mode, c.realtime)
 		if err = insertErr; err == nil && tag.RowsAffected() != 1 {
 			err = errSyncRace
 		}
 	case SyncRevive:
-		_, err = tx.Exec(ctx, syncRevive, c.ID, c.Version, c.Mode)
+		_, err = tx.Exec(ctx, syncRevive, c.ID, c.Version, c.Mode, c.realtime)
 	case SyncManage, SyncUpdate, SyncMode:
-		_, err = tx.Exec(ctx, syncUpdate, c.ID, c.Version, c.Mode, c.resumed)
+		_, err = tx.Exec(ctx, syncUpdate, c.ID, c.Version, c.Mode, c.resumed, c.realtime)
 	case SyncRemove:
 		_, err = tx.Exec(ctx, syncRemove, c.ID)
 	case SyncRelease:
@@ -278,7 +279,7 @@ func planRule(r Rule, row syncRow, exists bool) (*SyncChange, error) {
 		return nil, r.fieldError(r.File, key, fmt.Errorf(format, args...))
 	}
 	sum := sha256.Sum256([]byte(r.Source))
-	c := &SyncChange{ID: r.ID, File: r.File, Mode: r.Mode, SHA256: hex.EncodeToString(sum[:])}
+	c := &SyncChange{ID: r.ID, File: r.File, Mode: r.Mode, SHA256: hex.EncodeToString(sum[:]), realtime: r.Realtime}
 	if exists {
 		c.PreviousVersion, c.PreviousMode, c.Previous = row.Version, row.Mode, row.Source
 	}

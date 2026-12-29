@@ -83,6 +83,11 @@ func defaultTargets() []Target {
 		{Name: "event-sink", New: newEventSink, Topics: func(n kafkax.Names) []string {
 			return []string{n.EventsNorm, n.EventsNormDLQ}
 		}},
+		// matcher đọc events.norm bằng nhóm riêng và ghi tín hiệu vào alert (LLD 12). Nó không nằm trong Readers của
+		// normalizerQueue: matcher chậm không được làm normalizer dừng ghi cho kho.
+		{Name: "matcher", New: newMatcher, Rules: true, Topics: func(n kafkax.Names) []string {
+			return []string{n.EventsNorm, n.Alert}
+		}},
 		// jobs đối soát events.norm, và đọc bù thì dòng kho từ chối đi vào topic lỗi. Đối soát một topic sai
 		// cấu hình là canh một thứ đang mất.
 		{Name: "jobs", New: newJobs, Topics: func(n kafkax.Names) []string {

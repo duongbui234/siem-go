@@ -12,6 +12,8 @@
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 15):** dữ liệu từ tệp GeoIP giờ đi vào sự kiện, cột và trang (B4): thêm T-73.
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 26):** có target `matcher`, thêm một tiến trình đọc chữ do người gửi viết, và nó ghi vào topic `alert`. Nó lấy luật bằng một kết nối PostgreSQL đặt phiên chỉ đọc: đó là rào chống lỗi lập trình, không phải quyền riêng, nên tiến trình bị chiếm vẫn có quyền của `siem_app`. **Còn thiếu tới ticket 28:** một luật panic làm cả `matcher` tắt rồi khởi động lại trên đúng lô đó, và một luật chậm làm mọi luật tức thời chậm theo. `event-sink` là nhóm đọc khác nên không bị kéo theo.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 21):** trang dashboard là tệp YAML, có API `/v1/dashboards`. Cái mới phải tính: kết quả của một ô được cất và trả cho người khác, nên khoá của nó gồm dấu quyền; người xem đưa được giá trị biến vào câu tìm (T-70). Mỗi lượt xem trả số là một dòng kiểm toán, kể cả lượt tự làm mới.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 18):** luật giữ được trong Git bằng `siemctl rule sync`. T-13 thêm đường ghi này, cột `managed` mà `siem_api` không sửa được, và việc nội dung luật đi kèm không sửa tại chỗ.

@@ -72,6 +72,11 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 		if !ok {
 			continue
 		}
+		// Luật tức thời không chạy theo lịch nên không trễ và không bị bộ lịch ngắt; mốc của nó là của lần còn chạy theo
+		// lịch, nếu nó từng là luật như vậy.
+		if r.Realtime && r.Broken == nil {
+			continue
+		}
 		if !s.Disabled.IsZero() {
 			disabled = append(disabled, lease.Problem{Key: "rule-disabled:" + s.ID, Urgent: true, Text: fmt.Sprintf(
 				"luật %s đã bị ngắt từ %s (%s) và không tự chạy lại; sửa nó rồi tăng version", s.ID, s.Disabled.UTC().Format(time.RFC3339), s.LastError)})

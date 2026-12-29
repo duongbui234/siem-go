@@ -557,7 +557,7 @@ func TestRun_ListTargets(t *testing.T) {
 	if err := app.Run(t.Context(), []string{"-list-targets"}, []string{"SIEM_LOG_LEVEL=loud"}, &out); err != nil {
 		t.Fatalf("Run(-list-targets) = %v", err)
 	}
-	want := "api\nevent-sink\ningest\njobs\nnormalizer\n"
+	want := "api\nevent-sink\ningest\njobs\nmatcher\nnormalizer\n"
 	if diff := cmp.Diff(want, out.String()); diff != "" {
 		t.Errorf("Run(-list-targets) (-muốn +nhận):\n%s", diff)
 	}

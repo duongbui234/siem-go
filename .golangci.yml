@@ -210,6 +210,23 @@ linters:
           allow:
             - github.com/duongbui234/siem-go/internal/snapshot
             - github.com/duongbui234/siem-go/internal/platform
+        # match đọc log do người ngoài viết và chạy luật trên đó: không biết kho nào. app đưa vào phép giải bản ghi và
+        # tập luật đã biên dịch (LLD 12 mục 4).
+        match:
+          files: ["**/internal/match/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "match chỉ biết ngôn ngữ truy vấn, định danh và platform; app đưa luật và phép giải vào (LLD 12)"
+            - pkg: github.com/jackc/pgx
+              desc: "matcher không nói chuyện với PostgreSQL, chỉ hỏi bản chụp qua interface của nó (ADR-0022)"
+          allow:
+            - github.com/duongbui234/siem-go/internal/match
+            - github.com/duongbui234/siem-go/internal/query
+            - github.com/duongbui234/siem-go/internal/ids
+            - github.com/duongbui234/siem-go/internal/contract
+            - github.com/duongbui234/siem-go/internal/platform
+            - github.com/duongbui234/siem-go/gen
         sink:
           files: ["**/internal/sink/**"]
           list-mode: lax

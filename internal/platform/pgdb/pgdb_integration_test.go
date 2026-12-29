@@ -82,3 +82,22 @@ func TestOpenWithoutDSN(t *testing.T) {
 		t.Errorf("Open(\"\") = %v, muốn ErrNoDSN", err)
 	}
 }
+
+// Pool mở bằng ReadOnly đọc được mà không ghi được, kể cả bằng tài khoản có quyền ghi (ADR-0022, matcher).
+func TestReadOnly_RefusesWrites(t *testing.T) {
+	t.Parallel()
+	dsn, _ := testkit.PostgresSchema(t)
+	pool, err := pgdb.NewPool(t.Context(), dsn, pgdb.ReadOnly())
+	if err != nil {
+		t.Fatalf("NewPool: %v", err)
+	}
+	defer pool.Close()
+	var one int
+	if err := pool.QueryRow(t.Context(), "SELECT 1").Scan(&one); err != nil {
+		t.Fatalf("đọc: %v", err)
+	}
+	// 25006 là read_only_sql_transaction.
+	if _, err := pool.Exec(t.Context(), "CREATE TABLE ghi_duoc (a int)"); err == nil || !strings.Contains(err.Error(), "25006") {
+		t.Errorf("ghi qua pool chỉ đọc = %v, muốn lỗi 25006", err)
+	}
+}

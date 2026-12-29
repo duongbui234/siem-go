@@ -45,6 +45,8 @@ const (
 	maxEvery    = 24 * time.Hour
 	minWindow   = time.Minute
 	maxWindow   = 24 * time.Hour
+	// defaultRealtimeWindow là khoảng gộp cảnh báo của luật tức thời không khai window (LLD 12 mục 3.2).
+	defaultRealtimeWindow = 5 * time.Minute
 )
 
 // idRe là dạng của id luật. id đi vào khoá cảnh báo và nhãn metric, nên chỉ có ký tự an toàn.
@@ -67,8 +69,11 @@ type Rule struct {
 	Version  int32  // tăng khi sửa câu truy vấn
 	Name     string
 	Severity alert.Severity
-	Mode     Mode          // khoá mode, bắt buộc trong tệp; luật đọc từ bảng lấy cột siem.rules.mode
-	Every    time.Duration // cách bao lâu chạy một lần
+	Mode     Mode // khoá mode, bắt buộc trong tệp; luật đọc từ bảng lấy cột siem.rules.mode
+	// Realtime là "kind: realtime": matcher thử luật trên từng sự kiện lúc nó tới, thay vì jobs chạy theo lịch trên kho.
+	// Luật như vậy không có Every, Step, Wait; Window là khoảng gộp cảnh báo, canh theo epoch.
+	Realtime bool
+	Every    time.Duration // cách bao lâu chạy một lần; 0 với luật tức thời
 	Window   time.Duration // độ rộng cửa sổ đếm, số giây chẵn
 	// Step là khoảng giữa đầu hai cửa sổ liền nhau, ước của Window và từ Window/10 tới Window; mặc định Window/2. Nhỏ hơn Window thì các cửa
 	// sổ gối nhau và mọi đợt dài không quá Window−Step nằm trọn trong một cửa sổ (TD-15), giá là mỗi sự kiện được tính
@@ -158,8 +163,11 @@ func (e *FieldError) Error() string {
 func (e *FieldError) Unwrap() error { return e.Err }
 
 // ruleKeys là các khoá của tệp luật, theo thứ tự báo thiếu. Mỗi khoá đều bắt buộc: không có giá trị
-// ngầm nào để người đọc tệp phải đoán.
+// ngầm nào để người đọc tệp phải đoán. Luật tức thời (kind: realtime) không có every, và window được bỏ.
 var ruleKeys = []string{"id", "version", "name", "severity", "mode", "every", "window", "entity", "query"}
+
+// scheduleKeys là các khoá chỉ có nghĩa với luật chạy theo lịch; luật tức thời khai chúng là lỗi.
+var scheduleKeys = []string{"every", "step", "wait"}
 
 // optionalKeys là các khoá được bỏ.
 var optionalKeys = []string{"author", "cooldown", "kind", "license", "step", "technique", "tests", "wait"}
@@ -323,11 +331,12 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 		return Rule{}, fmt.Errorf("%s: %w", file, err)
 	}
 	var (
-		r      = Rule{Cooldown: defaultCooldown, Source: string(data)}
-		entity []string
-		tests  *yaml.Node // chạy sau cùng, khi đã có bộ lọc
-		errs   []error
-		seen   = map[string]int{} // khoá → dòng
+		r       = Rule{Cooldown: defaultCooldown, Source: string(data)}
+		entity  []string
+		tests   *yaml.Node // chạy sau cùng, khi đã có bộ lọc
+		errs    []error
+		seen    = map[string]int{} // khoá → dòng
+		queryAt int                // chỗ trong errs dành cho lỗi của khoá query
 	)
 	// fail ghi một chỗ sai ở dòng line của khoá key.
 	fail := func(line int, key string, err error) {
@@ -341,6 +350,9 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 			continue
 		}
 		seen[key] = k.Line
+		if key == "query" {
+			queryAt = len(errs)
+		}
 		switch {
 		case laterKeys[key]:
 			fail(k.Line, key, errors.New("not supported yet"))
@@ -359,8 +371,31 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 		}
 	}
 	for _, key := range ruleKeys {
+		if r.Realtime && (key == "every" || key == "window") {
+			continue
+		}
 		if _, ok := seen[key]; !ok {
 			fail(root.Line, key, errors.New("missing"))
+		}
+	}
+	if r.Realtime {
+		for _, key := range scheduleKeys {
+			if seen[key] != 0 {
+				fail(seen[key], key, errors.New(`only for a scheduled rule: a "realtime" rule runs on each event as it arrives`))
+			}
+		}
+		// Chỉ đặt mặc định khi tệp không khai: window sai đã được báo ở trên và để nguyên 0.
+		if seen["window"] == 0 {
+			r.Window = defaultRealtimeWindow
+		}
+		r.Every, r.Step, r.Wait = 0, 0, 0
+	}
+	// Câu được dùng lệnh nào tuỳ loại luật, mà khoá kind có thể đứng sau khoá query, nên kiểm ở đây. Lỗi được chèn vào
+	// đúng chỗ của khoá query để người sửa tệp vẫn đọc các chỗ sai theo thứ tự dòng.
+	if r.Plan != nil {
+		if err := checkShape(r.Plan, r.Realtime); err != nil {
+			errs = slices.Insert(errs, queryAt, error(&FieldError{File: file, Line: seen["query"], Key: "query", Err: err}))
+			r.Plan, r.Query = nil, ""
 		}
 	}
 	// Luật có stats: thực thể phải đúng danh sách "by", mỗi nhóm đếm được là một thực thể của cảnh báo. Luật chỉ có bộ
@@ -379,6 +414,7 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 	// Bước so với cửa sổ nên chỉ kiểm được sau khi đọc cả hai, bất kể khoá nào đứng trước.
 	switch {
 	case r.Window == 0: // cửa sổ sai hay thiếu đã được báo
+	case r.Realtime: // step đã bị từ chối ở trên
 	case r.Instant():
 		// Không đếm ngưỡng thì không có đợt nào vắt ranh giới: cửa sổ nằm sát nhau.
 		if seen["step"] != 0 {
@@ -391,7 +427,7 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 	}
 	// wait so với câu truy vấn nên cũng kiểm sau khi đọc cả hai. Câu không biên dịch được thì đã báo.
 	switch {
-	case r.Plan == nil:
+	case r.Plan == nil || r.Realtime: // wait của luật tức thời đã bị từ chối ở trên
 	case r.WaitsForClose():
 		if seen["wait"] == 0 {
 			r.Wait = defaultWait
@@ -520,12 +556,10 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 		}
 		r.Cooldown = d
 	case "kind":
-		// Luật tức thời cần matcher, thứ chưa có (ticket 26). Nhận "realtime" hôm nay là một luật người viết tưởng đang
-		// chạy mà không ai tính, nên từ chối.
 		switch s {
 		case "scheduled":
 		case "realtime":
-			return errors.New(`"realtime" is not supported yet: leave kind out, or write "scheduled"`)
+			r.Realtime = true
 		default:
 			return errors.New("must be scheduled or realtime")
 		}
@@ -561,8 +595,8 @@ func (r *Rule) setTechnique(v *yaml.Node) error {
 	return nil
 }
 
-// setQuery biên dịch câu truy vấn. Câu hoặc chỉ có bộ lọc (khớp từng sự kiện), hoặc bộ lọc rồi stats theo nhóm, kèm
-// where nếu muốn.
+// setQuery biên dịch câu truy vấn và kiểm điều chung cho mọi loại luật. Lệnh nào được dùng thì checkShape kiểm sau,
+// khi đã biết loại luật.
 func (r *Rule) setQuery(s string) error {
 	plan, err := query.Compile(s)
 	if err != nil {
@@ -571,16 +605,31 @@ func (r *Rule) setQuery(s string) error {
 	if plan.Earliest != nil || plan.Latest != nil {
 		return errors.New("earliest and latest are not allowed in a rule: the window comes from the rule")
 	}
-	// Bộ chạy luật tính cửa sổ từ bộ lọc và số đếm. Lệnh trên từng dòng và hàm đọc giờ chưa được nó hiểu (LLD 09 quyết
-	// định ở đợt luật), nên từ chối lúc nạp thay vì chạy ra kết quả lạ.
-	if len(plan.Pre) > 0 || len(plan.Post) > 0 {
-		return errors.New(`a rule supports only filters, "where" and "stats": other commands are not available in rules yet`)
-	}
 	if plan.UsesClock() {
 		return errors.New("now, hour, weekday and strftime are not available in a rule yet")
 	}
+	r.Query, r.Plan = s, plan
+	return nil
+}
+
+// checkShape kiểm câu của một luật chỉ dùng lệnh mà loại luật đó chạy được.
+//
+// Luật tức thời chạy trên từng sự kiện một, nên chỉ có bộ lọc, "where" và "eval": lệnh cần nhiều dòng không có gì để
+// làm ở đó. Luật theo lịch hoặc chỉ có bộ lọc (khớp từng sự kiện), hoặc bộ lọc rồi stats theo nhóm, kèm where nếu muốn;
+// bộ chạy theo lịch tính cửa sổ từ bộ lọc và số đếm nên chưa hiểu lệnh trên từng dòng (LLD 09), và chạy ra kết quả lạ
+// thì tệ hơn là từ chối lúc nạp.
+func checkShape(plan *query.Plan, realtime bool) error {
+	if realtime {
+		if !plan.PerRow() {
+			return errors.New(`a "realtime" rule runs on each event: it supports only filters, "where" and "eval"; ` +
+				`write kind: scheduled to use "stats" or another command`)
+		}
+		return nil
+	}
+	if len(plan.Pre) > 0 || len(plan.Post) > 0 {
+		return errors.New(`a rule supports only filters, "where" and "stats": other commands are not available in rules yet`)
+	}
 	if plan.Stats == nil { // luật khớp từng sự kiện: thực thể lấy từ khoá entity
-		r.Query, r.Plan = s, plan
 		return nil
 	}
 	// Cảnh báo dựng từ số sự kiện của nhóm và các trường by, nên phép gộp nào cũng được; top, rare, timechart và chart
@@ -591,7 +640,6 @@ func (r *Rule) setQuery(s string) error {
 	if slices.ContainsFunc(plan.Stats.By, func(f query.Field) bool { return f >= query.FieldExtra }) {
 		return errors.New("a rule cannot group by unmapped fields yet")
 	}
-	r.Query, r.Plan = s, plan
 	return nil
 }
 

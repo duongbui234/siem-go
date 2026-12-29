@@ -94,14 +94,15 @@ func TestRunSamples(t *testing.T) {
 	}
 }
 
-// TestRuleFile_KindLicense: hai khoá mới của ticket 17. "realtime" bị từ chối tới khi có matcher.
+// TestRuleFile_KindLicense: hai khoá mới của ticket 17; "kind: realtime" chạy được từ ticket 26.
 func TestRuleFile_KindLicense(t *testing.T) {
 	t.Parallel()
 	r, err := detect.Parse("x.yaml", []byte(validRule+"kind: scheduled\nauthor: siem-go\nlicense: DRL-1.1\n"))
 	if err != nil || r.License != "DRL-1.1" || r.Author != "siem-go" {
 		t.Fatalf("Parse = license %q, author %q, %v", r.License, r.Author, err)
 	}
-	rejects(t, validRule+"kind: realtime\n", `kind: "realtime" is not supported yet`)
+	// validRule có every và stats, hai thứ luật tức thời không dùng được.
+	rejects(t, validRule+"kind: realtime\n", "x.yaml:6: every: only for a scheduled rule", `x.yaml:9: query: a "realtime" rule runs on each event`)
 	rejects(t, validRule+"kind: instant\n", "kind: must be scheduled or realtime")
 	rejects(t, validRule+"kind: 1\n", "kind: must be a string")
 	rejects(t, validRule+"license: \"\"\n", "license: must be an SPDX license identifier")

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -125,6 +126,10 @@ func passable(ready <-chan struct{}) bool {
 // không phải kiểu mới, nên gán qua lại không cần đổi và không chép. Nhờ nó, ngoài errclass không gói
 // nào của sản phẩm phải import franz-go (ADR-0021; luật depguard "kafka" canh).
 type Record = kgo.Record
+
+// Header là một header của bản ghi Kafka. Tên khác của kgo.RecordHeader, cùng lý do với Record: gói sản phẩm ghi
+// header mà không phải import franz-go.
+type Header = kgo.RecordHeader
 
 // Producer ghi bản ghi và chờ xác nhận.
 type Producer struct {
@@ -338,6 +343,29 @@ type Position struct {
 	Metadata  string
 }
 
+// Processed trả vị trí cần commit sau khi đã xử lý xong mọi bản ghi trong recs: mỗi partition một vị trí, là offset
+// sau bản ghi cao nhất, kèm metadata là giờ của bản ghi đó (mili giây Unix, dạng chữ thập phân). Đưa cho
+// CommitPositions thay vì Commit khi lần đọc sau cần biết phần chưa đọc bắt đầu từ lúc nào: Kafka xoá mất nó thì
+// giờ này là đầu của khoảng hở (LLD 12 mục 3.9). Thứ tự của kết quả theo lần đầu mỗi partition xuất hiện.
+func Processed(recs []*Record) []Position {
+	at := map[topicPartition]int{} // chỗ của partition trong out
+	var out []Position
+	for _, r := range recs {
+		key := topicPartition{r.Topic, r.Partition}
+		i, ok := at[key]
+		if !ok {
+			i = len(out)
+			at[key] = i
+			out = append(out, Position{Topic: r.Topic, Partition: r.Partition})
+		}
+		if r.Offset >= out[i].Offset {
+			out[i].Offset = r.Offset + 1
+			out[i].Metadata = strconv.FormatInt(r.Timestamp.UnixMilli(), 10)
+		}
+	}
+	return out
+}
+
 type topicPartition struct {
 	topic     string
 	partition int32
@@ -464,6 +492,22 @@ func (c *Consumer) Poll(ctx context.Context) ([]*Record, error) {
 		return nil, err
 	}
 	fetches := c.cl.PollFetches(ctx)
+	if err := ctx.Err(); err != nil {
+		c.cl.AllowRebalance()
+		return nil, err
+	}
+	return c.split(fetches)
+}
+
+// PollMax như Poll nhưng trả nhiều nhất n bản ghi; phần còn lại nằm trong bộ đệm của client cho lần sau. Cho người
+// gọi mà một bản ghi sinh ra nhiều việc (matcher thử mọi luật trên mọi bản ghi), để một lần đọc không giữ rebalance
+// quá lâu và bộ nhớ của một lô có trần. Phần còn trong bộ đệm chưa tới tay ai nên partition bị thu hồi thì franz-go
+// bỏ nó đi, không mất gì.
+func (c *Consumer) PollMax(ctx context.Context, n int) ([]*Record, error) {
+	if err := Await(ctx, c.ready); err != nil {
+		return nil, err
+	}
+	fetches := c.cl.PollRecords(ctx, n)
 	if err := ctx.Err(); err != nil {
 		c.cl.AllowRebalance()
 		return nil, err

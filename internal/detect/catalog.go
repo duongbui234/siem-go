@@ -73,6 +73,9 @@ type Stored struct {
 	Author    string // người lưu phiên bản đang chạy
 	Source    string // YAML nguyên văn của phiên bản đang chạy
 	Managed   bool   // do Git quản: web và REST chỉ cho xem
+	// Realtime là cột realtime của bảng: luật tức thời do matcher chạy. Đứng ở bảng để biết loại cả khi bản đang chạy
+	// không còn biên dịch được.
+	Realtime bool
 }
 
 // Rule đọc phiên bản đang chạy thành luật, không chạy tests; bản không biên dịch được thì có Broken.
@@ -106,18 +109,19 @@ const seedAuthor = "siemctl"
 
 const (
 	// Luật đã gỡ không còn là luật đối với mọi người đọc: mọi câu đọc và sửa đều lọc removed_at.
-	selectRules = `SELECT r.rule_id, r.version, r.mode, r.mode_since, r.resumed_at, r.updated_at, v.author, v.source, r.managed
+	selectRules = `SELECT r.rule_id, r.version, r.mode, r.mode_since, r.resumed_at, r.updated_at, v.author, v.source, r.managed,
+    r.realtime
 FROM siem.rules r JOIN siem.rule_versions v ON v.rule_id = r.rule_id AND v.version = r.version WHERE r.removed_at IS NULL`
 	insertVersion = `INSERT INTO siem.rule_versions (rule_id, version, source, author) VALUES ($1, $2, $3, $4)`
 	// Luật gieo từ tệp đang chạy trước bản này, nên mọi cửa sổ vẫn được cảnh báo: mode_since là mốc 1970.
-	seedRule = `INSERT INTO siem.rules (rule_id, version, mode, mode_since) VALUES ($1, $2, $3, 'epoch')
+	seedRule = `INSERT INTO siem.rules (rule_id, version, mode, mode_since, realtime) VALUES ($1, $2, $3, 'epoch', $4)
 ON CONFLICT (rule_id) DO NOTHING`
 	// Điều kiện version = bản mới − 1 là khoá lạc quan: hai người cùng sửa thì người sau chờ khoá hàng, rồi thấy điều kiện
 	// không còn đúng. NOT managed đứng ngay trong câu vì sync có thể nhận luật mà không tăng phiên bản.
-	advanceRule = `UPDATE siem.rules SET version = $2, updated_at = now()
+	advanceRule = `UPDATE siem.rules SET version = $2, realtime = $3, updated_at = now()
 WHERE rule_id = $1 AND version = $2 - 1 AND NOT managed AND removed_at IS NULL`
 	currentVersion = `SELECT version, mode, managed FROM siem.rules WHERE rule_id = $1 AND removed_at IS NULL`
-	createRule     = `INSERT INTO siem.rules (rule_id, version, mode) VALUES ($1, 1, $2) ON CONFLICT (rule_id) DO NOTHING`
+	createRule     = `INSERT INTO siem.rules (rule_id, version, mode, realtime) VALUES ($1, 1, $2, $3) ON CONFLICT (rule_id) DO NOTHING`
 	ruleRemoved    = `SELECT removed_at IS NOT NULL FROM siem.rules WHERE rule_id = $1`
 	countRules     = `SELECT count(*) FROM siem.rules WHERE removed_at IS NULL`
 	// Đổi chế độ khoá hàng rồi mới đọc nguyên văn bằng câu riêng: nội dung mới tính từ bản đang chạy, nên không được để
@@ -160,7 +164,7 @@ func Get(ctx context.Context, db DB, id string) (Stored, error) {
 // scanStored đọc một dòng của selectRules.
 func scanStored(row pgx.CollectableRow) (Stored, error) {
 	var s Stored
-	err := row.Scan(&s.ID, &s.Version, &s.Mode, &s.ModeSince, &s.ResumedAt, &s.UpdatedAt, &s.Author, &s.Source, &s.Managed)
+	err := row.Scan(&s.ID, &s.Version, &s.Mode, &s.ModeSince, &s.ResumedAt, &s.UpdatedAt, &s.Author, &s.Source, &s.Managed, &s.Realtime)
 	return s, err
 }
 
@@ -187,7 +191,7 @@ func Revisions(ctx context.Context, db DB, id string) ([]Revision, error) {
 func Seed(ctx context.Context, tx pgx.Tx, rules []Rule) (Seeded, error) {
 	var out Seeded
 	for _, r := range rules {
-		tag, err := tx.Exec(ctx, seedRule, r.ID, r.Version, r.Mode)
+		tag, err := tx.Exec(ctx, seedRule, r.ID, r.Version, r.Mode, r.Realtime)
 		if err != nil {
 			return Seeded{}, fmt.Errorf("seed rule %s: %w", r.ID, err)
 		}
@@ -246,7 +250,7 @@ func Save(ctx context.Context, tx pgx.Tx, id string, data []byte, author string)
 	if int64(r.Version) != int64(current)+1 {
 		return Change{}, &VersionError{Current: current}
 	}
-	tag, err := tx.Exec(ctx, advanceRule, id, r.Version)
+	tag, err := tx.Exec(ctx, advanceRule, id, r.Version, r.Realtime)
 	if err != nil {
 		return Change{}, fmt.Errorf("save rule: %w", err)
 	}
@@ -299,7 +303,7 @@ func Create(ctx context.Context, tx pgx.Tx, data []byte, author string) (string,
 	if len(errs) > 0 {
 		return "", "", &InvalidError{Err: errors.Join(errs...)}
 	}
-	tag, err := tx.Exec(ctx, createRule, r.ID, r.Mode)
+	tag, err := tx.Exec(ctx, createRule, r.ID, r.Mode, r.Realtime)
 	if err != nil {
 		return "", "", fmt.Errorf("create rule: %w", err)
 	}
@@ -406,7 +410,7 @@ func (l *Loader) Load(ctx context.Context) ([]Rule, error) {
 		}
 		compiled[key] = r
 		// Bảng là sự thật, kể cả khi YAML của một phiên bản cũ ghi khác.
-		r.Mode, r.ModeSince = Mode(s.Mode), s.ModeSince
+		r.Mode, r.ModeSince, r.Realtime = Mode(s.Mode), s.ModeSince, s.Realtime
 		if s.ResumedAt != nil {
 			r.ResumedAt = *s.ResumedAt
 		}

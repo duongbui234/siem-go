@@ -62,6 +62,13 @@ func Dialer(f func(ctx context.Context, network, addr string) (net.Conn, error))
 	}
 }
 
+// ReadOnly đặt mọi giao dịch của pool là chỉ đọc (default_transaction_read_only), cho bên không được ghi gì, như
+// matcher (ADR-0022): một câu ghi lọt vào mã sẽ lỗi ở PostgreSQL thay vì ghi. Đây là rào chống lỗi lập trình, không
+// phải quyền: một tiến trình bị chiếm đặt lại được tham số này.
+func ReadOnly() Option {
+	return func(c *pgxpool.Config) { c.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on" }
+}
+
 // NewPool tạo pool mà chưa kết nối: cho target phải khởi động được khi PostgreSQL đang chết và tự
 // chờ nó (LLD 02 mục 3.11). Lỗi chỉ khi DSN thiếu hay hỏng. Người gọi đóng pool bằng Close.
 func NewPool(ctx context.Context, dsn logging.Secret, opts ...Option) (*pgxpool.Pool, error) {

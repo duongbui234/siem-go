@@ -43,16 +43,16 @@ func match(e Expr, r *Row) bool {
 	case *In:
 		return anyValue(n.Field, r, n.has)
 	case *Like:
-		return anyValue(n.Field, r, func(v string) bool { return v != "" && n.re.MatchString(lowerASCII(v)) })
+		return anyFolded(n.Field, r, n.matches)
 	case *CIDR:
 		return anyValue(n.Field, r, func(v string) bool {
 			a, err := netip.ParseAddr(v) // "" là thiếu: ParseAddr từ chối
 			return err == nil && n.Prefix.Contains(a)
 		})
 	case *Regex:
-		return anyValue(n.Field, r, func(v string) bool { return v != "" && n.re.MatchString(lowerASCII(v)) })
+		return anyFolded(n.Field, r, n.re.MatchString)
 	case *Substr:
-		return anyValue(n.Field, r, func(v string) bool { return v != "" && substrHolds(n, lowerASCII(v)) })
+		return anyFolded(n.Field, r, func(v string) bool { return substrHolds(n, v) })
 	case *Text:
 		return containsWord(r.rawLower(), n.folded)
 	case *Test:
@@ -77,6 +77,33 @@ func anyValue(f Field, r *Row, pred func(string) bool) bool {
 		return pred("")
 	}
 	return slices.ContainsFunc(list, pred)
+}
+
+// anyFolded báo pred đúng với bản hạ A–Z của một giá trị khác rỗng của trường f. Dòng mà MatchRow chuẩn bị thì giữ
+// bản hạ của cột kho, nên nghìn luật hỏi cùng một dòng lệnh chỉ hạ chữ một lần.
+func anyFolded(f Field, r *Row, pred func(string) bool) bool {
+	if f < NumFields && r.fold != nil {
+		v := r.fold.of(f, r.Values[f])
+		return v != "" && pred(v)
+	}
+	return anyValue(f, r, func(v string) bool { return v != "" && pred(lowerASCII(v)) })
+}
+
+// foldCache giữ bản hạ A–Z của những cột đã được hỏi trên một dòng.
+type foldCache struct {
+	have uint64 // bit f bật khi text[f] đã tính
+	text [NumFields]string
+}
+
+// Mỗi cột một bit trong foldCache.have: thêm quá 64 cột thì dòng này không biên dịch.
+var _ [64 - NumFields]struct{}
+
+// of trả bản hạ A–Z của v, giá trị của cột f, tính ở lần hỏi đầu.
+func (c *foldCache) of(f Field, v string) string {
+	if c.have&(1<<f) == 0 {
+		c.text[f], c.have = lowerASCII(v), c.have|1<<f
+	}
+	return c.text[f]
 }
 
 // substrHolds làm phép so một phần chữ trên giá trị đã hạ A–Z.

@@ -61,6 +61,8 @@ type Target struct {
 	// Parsers: target cần bản chụp parser người dùng. Chỉ target cũng đặt Sources mới đặt cờ này: hai bản chụp cần cùng
 	// state_dir và postgres.dsn, mà Sources đã kiểm.
 	Parsers bool
+	// Rules: target cần bản chụp luật tức thời. Tiến trình có target như vậy đòi state_dir và postgres.dsn.
+	Rules bool
 	// StoreAccount trả tài khoản ClickHouse mà target đọc kho bằng nó, để app kiểm kho mang đúng mã bản cài
 	// (storecheck.go); nil: target không đọc kho, hay tự kiểm (event-sink). Mật khẩu rỗng nghĩa là lần chạy này
 	// không đụng tới kho.
@@ -91,6 +93,8 @@ type Deps struct {
 	sources *sourceSnapshot
 	// userParsers là bản chụp parser người dùng; nil khi không target nào cần.
 	userParsers *parserSnapshot
+	// rules là bản chụp luật tức thời; nil khi không target nào cần.
+	rules *ruleSnapshot
 }
 
 // Kafka trả cấu hình client Kafka của một target, clientID là tên target hiện ở log của broker.
@@ -304,6 +308,14 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		defer userParsers.close()
 		deps.userParsers = userParsers
 	}
+	var rules *ruleSnapshot
+	if slices.ContainsFunc(selected, func(t Target) bool { return t.Rules }) {
+		if rules, err = openRuleSnapshot(ctx, cfg, deps.PostgresDial, log, reg); err != nil {
+			return err
+		}
+		defer rules.close()
+		deps.rules = rules
+	}
 	if err := p.create(ctx, selected, deps); err != nil {
 		return err
 	}
@@ -313,6 +325,9 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	}
 	if userParsers != nil {
 		watchers = append(watchers, userParsers.watch(p.checker.Probe(parserProbe)))
+	}
+	if rules != nil {
+		watchers = append(watchers, rules.watch(p.checker.Probe(ruleProbe)))
 	}
 	watchers = append(watchers, storeChecks(selected, deps)...)
 	l, err := o.listen(cfg.Admin.Addr)

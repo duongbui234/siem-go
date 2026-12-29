@@ -3,6 +3,7 @@ package query
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"iter"
 	"slices"
@@ -66,6 +67,11 @@ type Row struct {
 	// lower là raw_data đã hạ A–Z, tính một lần cho mọi phép tìm từ của câu.
 	lower   string
 	lowered bool
+	// obj là Values[FieldUnmapped] đã giải, một lần cho mọi câu mà MatchRow thử trên dòng này.
+	obj     map[string]json.RawMessage
+	objRead bool
+	// fold nhớ bản hạ A–Z của các cột, cho MatchRow; nil ở đường khác, nơi mỗi dòng chỉ một câu hỏi tới.
+	fold *foldCache
 	// seq là chỗ của dòng theo thứ tự mặc định (thứ tự đến), để sort phân thắng; ev là bằng chứng của dòng sau stats;
 	// keys là khoá sắp xếp mà sort đang dùng.
 	seq  int

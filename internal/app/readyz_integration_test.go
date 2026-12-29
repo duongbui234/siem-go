@@ -155,7 +155,7 @@ func listAlerts(t *testing.T, addr string) int {
 }
 
 // PostgreSQL chết lúc khởi động: tiến trình không thoát, nói postgres "down", REST cảnh báo trả 503.
-// Máy này chưa có bản chụp nguồn hay parser nào trên đĩa, nên /readyz 503 chờ "parsers" và "snapshot", và cửa syslog đóng kết
+// Máy này chưa có bản chụp nguồn, parser hay luật nào trên đĩa, nên /readyz 503 chờ "parsers", "rules" và "snapshot", và cửa syslog đóng kết
 // nối với lý do "unsure" thay vì nhận bừa (LLD 03 mục 6). PostgreSQL sống lại thì api tự kiểm
 // kho rồi phục vụ, bản chụp đọc được và log được nhận, không cần khởi động lại (LLD 02 mục 3.11).
 func TestReadyz_PostgresDownAtStart(t *testing.T) {
@@ -168,7 +168,7 @@ func TestReadyz_PostgresDownAtStart(t *testing.T) {
 	postgres.Cut()
 	names := kafkax.NewNames(testkit.Name(t, "pgdown") + "-")
 	createTopics(t, identity.Profile, names, nil,
-		names.IngestRaw, names.EventsNorm, names.IngestRawDLQ, names.EventsNormDLQ)
+		names.IngestRaw, names.EventsNorm, names.Alert, names.IngestRawDLQ, names.EventsNormDLQ)
 	a := newAllTargets(t,
 		"SIEM_INSTALL_ID="+identity.ID.String(),
 		"SIEM_INSTALL_PROFILE="+string(identity.Profile),
@@ -179,9 +179,9 @@ func TestReadyz_PostgresDownAtStart(t *testing.T) {
 	seedCert(t, db, "web-01", a.web)
 	adm, logs, stop := a.run(t)
 
-	waitUntil(t, `/readyz 503 chờ hai bản chụp với postgres "down"`, func() bool {
+	waitUntil(t, `/readyz 503 chờ ba bản chụp với postgres "down"`, func() bool {
 		code, body := adm.get("/readyz")
-		return code == http.StatusServiceUnavailable && strings.Contains(body, `"waiting":["parsers","snapshot"]`) &&
+		return code == http.StatusServiceUnavailable && strings.Contains(body, `"waiting":["parsers","rules","snapshot"]`) &&
 			strings.Contains(body, `"postgres":"down"`)
 	})
 	if _, body := adm.get("/metrics"); !strings.Contains(body, `siem_dependency_up{dependency="postgres",target="api"} 0`) {
@@ -236,10 +236,10 @@ func TestHealthz_NeverAsksDependencies(t *testing.T) {
 	adm, _, _ := a.run(t, app.WithKafkaDial(kafka.Dial))
 	// Chạy trước khi tắt tiến trình (Cleanup gọi ngược): cắt để lời gọi đang treo trả về ngay.
 	t.Cleanup(func() { kafka.Cut(); clickhouse.Cut(); postgres.Cut() })
-	// Mọi target đã chạy khi chỉ còn ba thứ phải chờ: hai bản chụp, và lần đo hàng đợi đầu tiên của ingest.
-	waitUntil(t, `/readyz chỉ còn chờ "ingest" và hai bản chụp khi mọi hệ treo`, func() bool {
+	// Mọi target đã chạy khi chỉ còn bốn thứ phải chờ: ba bản chụp, và lần đo hàng đợi đầu tiên của ingest.
+	waitUntil(t, `/readyz chỉ còn chờ "ingest" và ba bản chụp khi mọi hệ treo`, func() bool {
 		_, body := adm.get("/readyz")
-		return strings.Contains(body, `"waiting":["ingest","parsers","snapshot"]`)
+		return strings.Contains(body, `"waiting":["ingest","parsers","rules","snapshot"]`)
 	})
 	time.Sleep(time.Second) // để các target thật sự đang kẹt trong lời gọi của chúng
 

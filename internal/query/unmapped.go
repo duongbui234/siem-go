@@ -13,14 +13,25 @@ import (
 // names còn chứa tên các cột do câu tạo (không mở đầu bằng "unmapped."); ô của chúng để trống cho eval ghi vào, không
 // bao giờ đọc từ JSON, kể cả khi JSON có khoá trùng tên.
 func unmappedValues(raw string, names []string) [][]string {
-	out := make([][]string, len(names))
+	return unmappedPick(unmappedObject(raw), names)
+}
+
+// unmappedObject giải đối tượng JSON raw; rỗng hay hỏng thì nil, tức mọi khoá thiếu. Tách khỏi unmappedPick để một dòng
+// thử qua nhiều câu (MatchRow) chỉ giải JSON một lần.
+func unmappedObject(raw string) map[string]json.RawMessage {
 	if raw == "" {
-		return out
+		return nil
 	}
 	var obj map[string]json.RawMessage
 	if json.Unmarshal([]byte(raw), &obj) != nil {
-		return out
+		return nil
 	}
+	return obj
+}
+
+// unmappedPick lấy từ obj các giá trị của names, theo luật của unmappedValues; obj nil thì mọi ô trống.
+func unmappedPick(obj map[string]json.RawMessage, names []string) [][]string {
+	out := make([][]string, len(names))
 	for i, name := range names {
 		key, mine := strings.CutPrefix(name, unmappedPrefix)
 		v, ok := obj[key]

@@ -163,7 +163,8 @@ func (s *Scheduler) load(ctx context.Context) error {
 	active := make(map[string]Rule, len(rules))
 	refs := make([]RuleRef, 0, len(rules))
 	for _, r := range rules {
-		if !r.Mode.Runs() {
+		// Luật tức thời do matcher chạy. Bản hỏng của chúng vẫn vào đây, để lỗi của nó hiện ở sức khoẻ như mọi luật hỏng.
+		if !r.Mode.Runs() || r.Realtime && r.Broken == nil {
 			continue
 		}
 		active[r.ID] = r

@@ -46,6 +46,9 @@ type Like struct {
 	Field   Field
 	Pattern string // như người viết câu gõ, chỉ có ở chữ không ngoặc
 	re      *regexp.Regexp
+	// shape và lit là đường tắt cho mẫu chỉ có "*" ở đầu hay cuối (xem likeShapeOf); likeRegexp thì chạy re.
+	shape likeShape
+	lit   string // phần chữ của mẫu, đã hạ A–Z
 }
 
 // CIDR đúng khi địa chỉ của trường nằm trong Prefix. Prefix đã cắt bit máy và đã gỡ IPv4-mapped, nên
@@ -181,7 +184,54 @@ func newLike(f Field, pattern string) (*Like, error) {
 	if err != nil {
 		return nil, fmt.Errorf("compile wildcard: %w", err)
 	}
-	return &Like{Field: f, Pattern: pattern, re: re}, nil
+	shape, lit := likeShapeOf(pattern)
+	return &Like{Field: f, Pattern: pattern, re: re, shape: shape, lit: lit}, nil
+}
+
+// likeShape là dạng của một mẫu đại diện.
+type likeShape uint8
+
+// Các dạng so được bằng hàm chuỗi; mẫu khác là likeRegexp.
+const (
+	likeRegexp   likeShape = iota
+	likePrefix             // abc*
+	likeSuffix             // *abc
+	likeContains           // *abc*
+)
+
+// likeShapeOf nhận ra mẫu chỉ có "*" ở đầu, ở cuối hay cả hai, là gần hết các mẫu của luật ("*.exe", "*-enc*"). So
+// chúng bằng HasPrefix, HasSuffix, Contains nhanh hơn regex hàng chục lần, mà matcher thử mỗi sự kiện qua hàng nghìn
+// luật. Kết quả phải giống hệt regex (TestLike_ShortcutSameAsRegexp): mẫu có "?", có "*" ở giữa, hay có U+FFFD (regex
+// đọc byte hỏng thành ký tự đó) thì vẫn đi regex.
+func likeShapeOf(pattern string) (likeShape, string) {
+	lit := strings.Trim(pattern, "*")
+	if strings.ContainsAny(lit, "*?") || strings.ContainsRune(lit, utf8.RuneError) || !utf8.ValidString(lit) {
+		return likeRegexp, ""
+	}
+	head, tail := strings.HasPrefix(pattern, "*"), strings.HasSuffix(pattern, "*")
+	switch {
+	case head && tail:
+		return likeContains, lowerASCII(lit)
+	case head:
+		return likeSuffix, lowerASCII(lit)
+	case tail:
+		return likePrefix, lowerASCII(lit)
+	}
+	return likeRegexp, "" // không có đại diện nào: để regex so trọn chuỗi
+}
+
+// matches báo giá trị v, đã hạ A–Z, khớp mẫu. Người gọi đã loại v rỗng.
+func (l *Like) matches(v string) bool {
+	switch l.shape {
+	case likePrefix:
+		return strings.HasPrefix(v, l.lit)
+	case likeSuffix:
+		return strings.HasSuffix(v, l.lit)
+	case likeContains:
+		return strings.Contains(v, l.lit)
+	case likeRegexp:
+	}
+	return l.re.MatchString(v)
 }
 
 // errTooLarge là mẫu regex mà chương trình đã biên dịch quá cỡ.

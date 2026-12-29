@@ -87,6 +87,10 @@ type Row struct {
 	severityID, statusID, storageCls uint8
 }
 
+// Event trả bản ghi đã giải mà Decode đã kiểm, cho người đọc events.norm khác event-sink (matcher) dùng đúng phép
+// kiểm đó thay vì tự giải. Người gọi không được sửa nó: Columns đọc từ cùng con trỏ.
+func (r Row) Event() *eventv1.NormalizedEvent { return r.ev }
+
 // Decode giải mã và kiểm một bản ghi events.norm nằm ở at trong Kafka. Lỗi *Reject nghĩa là bản ghi đó phải vào DLQ,
 // thử lại vô ích; *install.MismatchError nghĩa là bản ghi của bản cài khác, người gọi phải dừng và
 // không commit. source_id là của envelope, do cửa nhận đặt theo danh tính kết nối (INV-03);

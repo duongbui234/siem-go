@@ -237,6 +237,9 @@ func (r *Row) put(f Field, v string) {
 		return
 	}
 	r.Values[f] = v
+	if r.fold != nil {
+		r.fold.have &^= 1 << f
+	}
 }
 
 // set đặt giá trị của cột động f; "" là thiếu.

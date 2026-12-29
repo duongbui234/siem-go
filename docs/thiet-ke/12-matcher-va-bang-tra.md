@@ -57,6 +57,8 @@ SELECT dictGetOrDefault('db.d', 'v', tuple(ip_col), '-') FROM t;
 - Tài khoản đọc cần `dictGet`, kể cả khi đã có `SELECT ON db.*`. `GRANT dictGet ON db.*` cấp được trước khi dictionary tồn tại và áp cho chúng; chạy được với `readonly = 2`; lần `dictGet` đầu tự nạp; tài khoản đọc không đọc được bảng nguồn.
 - Tài khoản phát hành cần `SELECT, INSERT ON db.lookup_rows`; `CREATE DICTIONARY, DROP DICTIONARY, dictGet ON db.*`; `SELECT ON system.dictionaries`. `SYSTEM RELOAD DICTIONARY` chỉ cấp được ở `*.*` (cấp ở database làm hỏng cả câu `GRANT`) nên không dùng: nạp bằng một `dictGet`.
 
+**Đo lại trên mã thật (ticket 26).** Số "1.000 luật, 8 micro giây mỗi sự kiện" ở kế hoạch 3B là đo nháp, mã thật không đạt. `BenchmarkSet_Match` (1.000 luật "đuôi là, chứa" không giới hạn lớp, i7-12700H, một nhân): 554 µs và 1.008 lần cấp phát mỗi sự kiện khi dùng nguyên bộ tính của câu tìm, vì mẫu `*` đi qua regex và mỗi luật hạ chữ hoa lại từ đầu. Thêm đường tắt `HasPrefix`/`HasSuffix`/`Contains` cho mẫu chỉ có `*` ở đầu hay cuối (fuzz so với regex) và nhớ bản hạ chữ theo dòng: **59 µs, 10 lần cấp phát**. Tức khoảng 17.000 sự kiện mỗi giây một nhân với 1.000 luật, một nửa với 2.000 luật; luật có điều kiện `class_uid` rẻ hơn vì chỉ thử trên lớp đó.
+
 ## 3. Thiết kế
 
 ### 3.1 Đường đi
@@ -219,7 +221,7 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 
 | Gói | Thêm gì | Được import |
 |---|---|---|
-| `match` (mới) | `EventRow`, tập luật, ngắt riêng, trần, vòng đọc | `query`, `ids`, `platform`, `gen`. **Không** `ingest`, `storage`, `detect` |
+| `match` (mới) | `EventRow`, tập luật, ngắt riêng, trần, vòng đọc | `query`, `ids`, `contract` (hằng của topic `alert`), `platform`, `gen`. **Không** `ingest`, `storage`, `detect` |
 | `detect` | bản chụp luật, xử lý `alert`, việc `matcher-check` | như cũ |
 | `alert` | cộng dồn số sự kiện | như cũ |
 | `app` | target `matcher`, bộ đọc `alert` trong `jobs`, đổi luật của bảng thành luật của `match` | mọi gói |
@@ -265,7 +267,7 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 
 ## 8. Đo và log
 
-`matcher`: `siem_match_events_total`, `siem_match_signals_total{rule}`, `siem_match_dropped_total{rule}`, `siem_match_disabled{rule}`, `siem_match_rules`, `siem_match_batch_seconds`, `siem_record_panics_total{stage="match"}`, lag của group `matcher`. `jobs`: `siem_alert_records_total{kind,result}`, lag của group `alerts`, và các số `siem_detect_*` sẵn có theo luật. Log chỉ mã luật, phiên bản, lý do, giờ, offset; không giá trị thực thể, không nội dung sự kiện.
+`matcher`: `siem_match_events_total`, `siem_match_skipped_total`, `siem_match_signals_total{rule}`, `siem_match_dropped_total{rule}`, `siem_match_disabled{rule}`, `siem_match_rules`, `siem_match_batch_seconds`, `siem_record_panics_total{stage="match"}`, lag của group `matcher`. `jobs`: `siem_alert_records_total{kind,result}`, lag của group `alerts`, và các số `siem_detect_*` sẵn có theo luật. Log chỉ mã luật, phiên bản, lý do, giờ, offset; không giá trị thực thể, không nội dung sự kiện.
 
 ## 9. Chuyển đổi
 
