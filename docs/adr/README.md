@@ -1,6 +1,6 @@
 # ADR: bản ghi quyết định kiến trúc
 
-**Thay đổi 30/12/2026:** thêm ADR-0050 (Đề xuất), cho ticket 07 của giai đoạn 3B, và ADR-0051 (Đề xuất), cho ticket 16.
+**Thay đổi 30/12/2026:** thêm ADR-0050 (Đề xuất), cho ticket 07 của giai đoạn 3B, ADR-0051 (Đề xuất), cho ticket 16, và ADR-0052, 0053 (Đề xuất), cho ticket 25 tới 31.
 
 **Thay đổi 29/12/2026 (2):** ADR-0049 chuyển sang Chấp nhận (ddevtk).
 
@@ -118,6 +118,8 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0049](0049-ma-su-kien-kiem-toan-gom-bam-cua-dong.md) | Mã sự kiện của dòng kiểm toán gồm cả băm của dòng, để bản viết lại không che bản gốc | Chấp nhận (ddevtk, 29/12/2026) | T-07, INV-11; bổ sung 0036 |
 | [0050](0050-dong-doc-duoc-chua-co-lop-ocsf.md) | Dòng đọc được mà chưa có lớp OCSF là Base Event không có `parse_error`; tệp parser khai được ca lớp 0 | Đề xuất | INV-04; TD-39 |
 | [0051](0051-normalizer-tu-tai-tep-geoip.md) | Mỗi `normalizer` tự tải tệp GeoIP của mình | Đề xuất | INV-15, T-37; bổ sung 0032 |
+| [0052](0052-hai-tai-khoan-clickhouse-cho-bang-tra.md) | Hai tài khoản ClickHouse riêng cho bảng tra | Đề xuất | T-05; bổ sung 0046 |
+| [0053](0053-hop-dong-cua-luat-tuc-thoi.md) | Hợp đồng mới của luật tức thời: tệp luật, API, topic `alert`, hai cột | Đề xuất | INV-05, 10; bổ sung 0022, 0034 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 

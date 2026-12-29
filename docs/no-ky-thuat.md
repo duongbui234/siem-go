@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ghép matcher):** thêm TD-91.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 35):** thêm TD-90.
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 12):** thêm TD-79 (parser Windows chưa thử trên máy thật).
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 16):** thêm TD-80, TD-82 và TD-83.
@@ -209,3 +211,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-88 | Cảnh báo của luật tức thời: `merged_windows` chỉ đếm khoảng bắt đầu sau sự kiện cuối của cảnh báo, nên sự kiện tới muộn rơi vào một khoảng cũ chưa từng khớp không được đếm thành khoảng (số sự kiện vẫn đúng) | Muốn đếm đúng phải lưu tập khoảng đã nhập của mỗi cảnh báo; đếm thiếu một số phụ rẻ hơn đếm thừa | Khi có người cần con số này đúng cho sự kiện tới muộn | Xanh | Đang nợ |
 | TD-89 | Một luật tức thời làm `jobs` lỗi mãi (lỗi không do hạ tầng, ví dụ một ràng buộc database bị chạm) thì cả lô của topic `alert` không commit: tín hiệu của luật khác cùng partition cũng dừng ở đó | Bỏ qua lô là mất cảnh báo trong im lặng. Đẩy vào một topic lỗi riêng là thêm một topic và một đường xử lý cho một ca chưa thấy | Sự cố `alerts-stuck` nổ (ticket 28) hay thấy một lỗi như vậy ngoài thực tế | Vàng | Đang nợ |
 | TD-90 | Parser chỉ xem, thử và lưu được bằng trang web và `siemctl`; REST không có đường parser dù ticket 09 viết “qua web hay REST” | Người vận hành dùng trang hay `siemctl`; thêm REST là thêm hợp đồng API cùng khoá API có quyền đổi cách đọc log | Khi có người cần đẩy parser từ CI | Thấp | Mở |
+| TD-91 | Luật tức thời chạm trần tín hiệu thì cảnh báo **không** mang dấu "bị cắt" như ADR-0022 đòi: chỉ có khoảng hở của luật và sự cố `rule-uncovered:`. Người đang xử lý một cảnh báo không biết số sự kiện của nó thiếu | Đánh dấu đúng cảnh báo cần thêm cột, trường API và cách nối quãng theo giờ nhận với cửa sổ theo giờ sự kiện; chờ ddevtk chọn (làm, hay đổi ADR-0022) | Trước khi bật luật tức thời trên bản cài hằng ngày (ticket 37) | Vàng | Đang nợ |
