@@ -260,6 +260,29 @@ func request(t *testing.T, client *http.Client, method, url, token, contentType,
 	return string(raw)
 }
 
+// waitAnswers chờ api trả 200 cho GET url bằng khoá token, sau khi nối lại đường tới PostgreSQL. Request đầu tiên sau đó
+// có thể vớ phải một kết nối đã chết còn nằm trong pool (pgx chỉ ping kết nối đã nghỉ quá một giây) và nhận 503 "thử
+// lại". Đó là đúng hợp đồng, nên bài chờ thay vì đòi request đầu tiên phải được. Thân trả lời bị bỏ: nó chứa cảnh báo,
+// là dữ liệu người gọi được xem, không phải đầu ra cần quét mồi.
+func waitAnswers(t *testing.T, url, token string) {
+	t.Helper()
+	eventually(t, "api trả lời lại sau khi PostgreSQL về", time.Minute, func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode == http.StatusOK
+	})
+}
+
 // faultRules chép bộ luật đi kèm sang một thư mục tạm và thêm luật panicRule.
 func faultRules(t *testing.T) string {
 	t.Helper()
@@ -368,6 +391,7 @@ func TestOutputs_NoCanary_F11_T17(t *testing.T) {
 	c.api.tell(t, "cut postgres")
 	seen["api 503"] = request(t, http.DefaultClient, http.MethodGet, api, in.apiKey, "", "", http.StatusServiceUnavailable)
 	c.api.tell(t, "restore postgres")
+	waitAnswers(t, api, in.apiKey)
 	// Câu tìm mang mồi (LLD 08 mục 3.2): người trực tìm đúng tên, IP hay mật khẩu lộ trong log là chuyện thường.
 	const search = `user.name="` + canaryUser + `" OR process.cmd_line="` + canaryPassword + `"`
 	seen["api câu tìm"] = c.search(t, c.api, search, "done")
