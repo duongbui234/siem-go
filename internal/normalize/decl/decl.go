@@ -27,6 +27,7 @@ const (
 // Program là một parser đã biên dịch. Bất biến sau Compile nên nhiều goroutine dùng chung được.
 type Program struct {
 	name, version string
+	maskSteps     []maskStep
 	cases         []caseProgram
 	core          []string
 	branches      []string
@@ -78,7 +79,8 @@ func (p *Program) Format() parsers.Format { return parsers.Text }
 func (p *Program) Core() []string { return p.core }
 
 // Branches trả mọi nhánh của tệp theo thứ tự trong tệp: mỗi ca, và mỗi giá trị của mỗi bảng map. Cổng kiểm đòi mẫu đi
-// qua hết, vì nhánh không mẫu nào chạm là chỗ ánh xạ sai nằm yên. Người gọi không được sửa.
+// qua hết, vì nhánh không mẫu nào chạm là chỗ ánh xạ sai nằm yên. Mỗi regex của bước mask cũng là một nhánh, đứng
+// trước các ca: một regex che không bao giờ khớp mẫu là bí mật lọt mà không ai biết. Người gọi không được sửa.
 func (p *Program) Branches() []string { return p.branches }
 
 // Trace như Parse, thêm: gọi visit với từng nhánh (tên như Branches) mà dòng này đi qua. Dùng lúc kiểm parser, không

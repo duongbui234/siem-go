@@ -49,6 +49,11 @@ var dropping = strings.Replace(good, "cases:\n", `cases:
 const droppedSample = `{"line":"<86>Dec  3 12:00:00 web-01 app[1]: healthcheck ok","dropped":true}
 `
 
+// masking là good thêm bước mask che tên người, và maskedSamples là goodSamples với tên đã che.
+var masking = strings.Replace(good, "cases:\n", "mask: ['user=(\\S+) ']\ncases:\n", 1)
+
+var maskedSamples = strings.NewReplacer(`"user.name":"an"`, `"user.name":"***"`, `"user.name":"binh"`, `"user.name":"***"`).Replace(goodSamples)
+
 // failed trả số của các cổng hỏng.
 func failed(r Report) []int {
 	var out []int
@@ -152,6 +157,12 @@ core:`, 1), samples: goodSamples + `{"line":"<86>Dec  3 12:00:00 web-01 app[1]: 
 			name: "đổi nghĩa trường của bản trước", source: strings.Replace(good, "user.name: {from: user}", "user.name: {from: kq}", 1),
 			samples: strings.NewReplacer(`"user.name":"an"`, `"user.name":"ok"`, `"user.name":"binh"`, `"user.name":"bad"`).Replace(goodSamples),
 			old:     goodSamples, want: []int{5, 6}, message: `old sample 1: user.name = "ok", want "an"`,
+		},
+		{name: "mask: mẫu nêu giá trị đã che", source: masking, samples: maskedSamples},
+		{name: "mask thêm vào parser đang chạy, mẫu cũ còn ghi rõ", source: masking, samples: maskedSamples, old: goodSamples},
+		{
+			name: "mask không khớp mẫu nào", source: strings.Replace(good, "cases:\n", "mask: ['the=(\\d+)']\ncases:\n", 1),
+			samples: goodSamples, want: []int{4}, message: "no sample reaches mask 1",
 		},
 		{name: "bỏ dòng có mẫu", source: dropping, samples: goodSamples + droppedSample},
 		{name: "mẫu cũ có dòng bỏ, bản mới thôi bỏ", source: good, samples: goodSamples, old: goodSamples + droppedSample},

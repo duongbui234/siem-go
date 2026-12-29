@@ -203,7 +203,7 @@ func checkCoverage(g *Result, results []parsed) {
 				}
 			}
 		}
-		for _, v := range valuesIn(p.sample.Line, p.sample.ReceivedAt) {
+		for _, v := range valuesIn(p.visible, p.sample.ReceivedAt) {
 			total++
 			if produced[v.value] {
 				mapped++

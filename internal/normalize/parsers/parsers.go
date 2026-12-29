@@ -63,6 +63,12 @@ type Parser interface {
 	Parse(ctx context.Context, in Input) (ocsf.Event, error)
 }
 
+// Masker là parser có bước mask của riêng nó. Normalizer gọi Mask trên dòng thô trước khi đưa dòng cho Parse, để
+// raw_data và mọi trường đều là bản đã che.
+type Masker interface {
+	Mask(line []byte) ([]byte, bool)
+}
+
 // UnixMilli đổi thời điểm sang mili giây epoch của OCSF; thời điểm zero thành 0 để
 // Normalizer biết nguồn không ghi thời gian và dùng received_at.
 func UnixMilli(t time.Time) int64 {

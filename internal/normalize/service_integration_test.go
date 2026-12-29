@@ -361,7 +361,7 @@ func TestService_DroppedLines_INV11(t *testing.T) {
 		Parsers: newFakeParsers(),
 		Fill:    queueFill(t, out),
 		Group:   group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
-	}, slog.New(slog.DiscardHandler), nil, normalize.WithParser(renamed{Parser: program, name: "sshd"}))
+	}, slog.New(slog.DiscardHandler), nil, normalize.WithParser(renamed{Program: program, name: "sshd"}))
 	if err != nil {
 		t.Fatalf("normalize.New: %v", err)
 	}

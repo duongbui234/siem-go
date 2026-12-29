@@ -110,10 +110,11 @@ func Check(source, samples, previous []byte) (name, version string, err error) {
 
 // parsed là kết quả chạy parser trên một dòng mẫu.
 type parsed struct {
-	sample Sample
-	number int // thứ tự của mẫu, từ 1
-	flat   map[string]any
-	ok     bool // đọc được, không lỗi
+	sample  Sample
+	visible string // dòng của mẫu sau bước mask
+	number  int    // thứ tự của mẫu, từ 1
+	flat    map[string]any
+	ok      bool // đọc được, không lỗi
 }
 
 // Run chạy sáu cổng trên source với samples; previous là tệp mẫu của bản đang chạy, rỗng khi chưa có. Cổng 1 hỏng thì
@@ -182,6 +183,11 @@ func Run(ctx context.Context, source, samples, previous []byte) Report {
 			g[3].fail("junk line %d was dropped: the condition of a drop case is too wide", i+1)
 		}
 	}
+	// Giá trị đã che thì không đòi nằm ở trường nào.
+	for i := range results {
+		masked, _ := program.Mask([]byte(results[i].sample.Line))
+		results[i].visible = string(masked)
+	}
 	checkCoverage(&g[4], results)
 	r.checkPrevious(&g[5], previous)
 	switch {
@@ -213,7 +219,9 @@ func (r *runner) parse(line string, received time.Time, visit func(string)) (ev 
 			err = errors.New("the parser panicked")
 		}
 	}()
-	in := parsers.Input{Payload: []byte(line), Location: time.UTC, ReceivedAt: received}
+	// Che như Normalizer làm, để mẫu được so với đúng thứ sẽ vào kho.
+	payload, _ := r.program.TraceMask([]byte(line), visit)
+	in := parsers.Input{Payload: payload, Location: time.UTC, ReceivedAt: received}
 	if visit != nil {
 		return r.program.Trace(r.ctx, in, visit)
 	}
@@ -341,6 +349,16 @@ func (r *runner) checkPrevious(g *Result, previous []byte) {
 			g.fail("old sample %d: not read any more: %v", i+1, err)
 			continue
 		}
-		checkExpected(g, fmt.Sprintf("old sample %d", i+1), s.Event, flatten(ev))
+		want, got := s.Event, flatten(ev)
+		// Bản mới che thêm một giá trị mà mẫu cũ còn ghi rõ thì không phải đọc sai: không có ngoại lệ này thì không thêm
+		// được bước mask cho một parser đang chạy, vì mẫu cũ nằm trong kho và không sửa được.
+		if _, changed := r.program.Mask([]byte(s.Line)); changed {
+			want = maps.Clone(want)
+			maps.DeleteFunc(want, func(field string, _ any) bool {
+				v, ok := got[field].(string)
+				return ok && strings.Contains(v, "***")
+			})
+		}
+		checkExpected(g, fmt.Sprintf("old sample %d", i+1), want, got)
 	}
 }

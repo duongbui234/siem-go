@@ -98,6 +98,10 @@ func TestCompile_Rejects(t *testing.T) {
 		{"keep_empty on number", oneCase(msg, "      status_id: {from: a, as: int, keep_empty: true}\n"), "keep_empty"},
 		{"split without take", oneCase(msg, "      user.name: {from: a, split: {by: x}}\n"), `missing key "take"`},
 		{"core unknown", oneCase(msg, ok) + "core: [user.nmae]\n", `line 13: unknown field "user.nmae"`},
+		{"mask not a list", strings.Replace(oneCase(msg, ok), "cases:", "mask: a\ncases:", 1), "line 6: mask must be a non-empty list"},
+		{"mask without group", strings.Replace(oneCase(msg, ok), "cases:", "mask: ['card=\\d+']\ncases:", 1), "needs a group"},
+		{"mask bad regex", strings.Replace(oneCase(msg, ok), "cases:", "mask: ['(']\ncases:", 1), "line 6: bad regular expression"},
+		{"too many masks", strings.Replace(oneCase(msg, ok), "cases:", "mask: ["+strings.Repeat("'(a)', ", 21)+"]\ncases:", 1), "at most 20 mask"},
 		{"drop false", header + "cases:\n  - name: ca\n    when: " + msg + "\n    drop: false\n", "line 9: drop must be true"},
 		{"drop with class", oneCase(msg, ok) + "    drop: true\n", `cannot have "class"`},
 		{"drop with sample", header + "cases:\n  - name: ca\n    when: " + msg + "\n    drop: true\n    sample: {one_in: 2}\n", `cannot have "sample"`},
@@ -455,6 +459,39 @@ func TestProgram_DropAndSample(t *testing.T) {
 		}
 	}
 	if got := p.Branches(); !slices.Equal(got, []string{`case "health"`, `case "noisy"`, `case "rest"`}) {
+		t.Errorf("Branches = %q", got)
+	}
+}
+
+// TestProgram_Mask_T39: nhóm thứ nhất của mỗi chỗ khớp thành "***", regex sau thấy kết quả của regex trước, dòng đầu vào
+// không bị sửa, và quá nhiều chỗ khớp thì che hết phần còn lại chứ không để lọt.
+func TestProgram_Mask_T39(t *testing.T) {
+	p := compile(t, header+`mask:
+  - 'card=(\d+)'
+  - 'user=(\S+) (?:card|pin)='
+cases:
+  - name: ca
+    when: {field: msg, exists: true}
+    class: 3002
+    activity: 1
+    set: {}
+`)
+	for _, tc := range []struct{ line, want string }{
+		{line: "pay card=4111111111111111 ok", want: "pay card=*** ok"},
+		{line: "user=an card=42 then card=43", want: "user=*** card=*** then card=***"},
+		{line: "nothing here", want: "nothing here"},
+		{line: strings.Repeat("card=1 ", 66) + "tail", want: strings.Repeat("card=*** ", 64) + "***"},
+	} {
+		line := []byte(tc.line)
+		got, changed := p.Mask(line)
+		if string(got) != tc.want || changed != (tc.want != tc.line) {
+			t.Errorf("Mask(%.60q) = %.80q %v, muốn %.80q", tc.line, got, changed, tc.want)
+		}
+		if string(line) != tc.line {
+			t.Errorf("Mask sửa dòng đầu vào %.60q", tc.line)
+		}
+	}
+	if got := p.Branches(); !slices.Equal(got, []string{"mask 1", "mask 2", `case "ca"`}) {
 		t.Errorf("Branches = %q", got)
 	}
 }

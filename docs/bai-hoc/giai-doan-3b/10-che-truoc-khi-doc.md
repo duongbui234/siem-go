@@ -174,3 +174,23 @@ Số chia hết nên dòng được giữ và ra sự kiện như thường. N�
 **Nhúng kiểu để thêm việc.** `countedNormalizer` (`internal/app/sourcestats.go`) nhúng `*normalize.Service`, nên mọi phương thức của nó dùng được, rồi viết đè `Run` và `Close` để thêm vòng ghi số đếm. Gần với `extends` của TypeScript, nhưng không có đa hình: bên trong `Service`, lời gọi `s.Run` vẫn là `Run` cũ.
 
 **Thử phá:** đổi điều kiện đếm để cộng `skipped` ngay trong vòng lặp bản ghi (trước `produce`), rồi nghĩ: Kafka chết giữa chừng thì số sai thế nào?
+
+## 8. Che theo parser
+
+Che mật khẩu ở mục 2 là danh sách cố định. Người viết parser biết thêm chuyện riêng của log mình, ví dụ số thẻ:
+
+```yaml
+mask: ['card=(\d+)']
+```
+
+`pay card=4111111111111111` → `pay card=***`, rồi các ca mới được thử.
+
+**Kiểu cài thêm interface.** `Normalizer` chỉ biết `parsers.Parser`. Nó hỏi thêm lúc chạy:
+
+```go
+if m, ok := p.(parsers.Masker); ok { // *decl.Program có Mask; parser syslog viết bằng Go thì không
+```
+
+Ở TypeScript bạn kiểm bằng `'mask' in p`; Go kiểm theo tập phương thức, và có kiểu. Bẫy: bọc `p` trong một struct nhúng interface `parsers.Parser` thì `Mask` **mất**, vì chỉ phương thức của interface được nhúng mới đi theo. Test của ticket này vấp đúng chỗ đó, nên `renamed` nhúng `*decl.Program`.
+
+**Trần che cả phần còn lại.** `FindAllSubmatchIndex(line, 65)` trả nhiều nhất 65 chỗ. Tới chỗ thứ 65 thì không đoán nữa mà che hết: khi một trần liên quan tới bí mật, chạm trần phải ngả về phía an toàn.

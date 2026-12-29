@@ -16,3 +16,4 @@
 - [ ] `TestFormatDrift_NoFlap`: báo đúng một lần vào, một lần ra
 - [ ] Dưới 200 dòng ghi "chưa đủ mẫu"
 - [ ] Sự cố kèm danh sách luật và trang đang dùng trường vừa mất
+- [ ] (từ ticket 10) Giờ của nguồn lệch từ 30 phút so với giờ nhận thì báo (`TestDecl_NaiveTime`, ca nano 23)

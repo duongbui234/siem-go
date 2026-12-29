@@ -765,7 +765,7 @@ func TestProcess_DropAndSample_INV11(t *testing.T) {
 		t.Fatal(err)
 	}
 	// web01 khai parser sshd; thay parser cùng tên bằng bản khai báo trên.
-	n := newNormalizer(t, normalize.WithParser(renamed{Parser: p, name: "sshd"}))
+	n := newNormalizer(t, normalize.WithParser(renamed{Program: p, name: "sshd"}))
 
 	res := process(t, n, record(t, envelope(t, "web01", 1, []byte("health ok"))))
 	if res.Event != nil || res.DeadLetter != nil || res.Skipped != normalize.SkipDropped || res.Source != "web01" {
@@ -799,11 +799,59 @@ func TestProcess_DropAndSample_INV11(t *testing.T) {
 	}
 }
 
-// renamed là một parser mang tên khác, để thay parser mà nguồn giả đang khai.
+// renamed là một chương trình khai báo mang tên khác, để thay parser mà nguồn giả đang khai. Nhúng *decl.Program chứ không
+// nhúng interface parsers.Parser: chỉ vậy Mask mới đi theo.
 type renamed struct {
-	parsers.Parser
+	*decl.Program
 	name string
 }
 
 // Name trả tên thay.
 func (r renamed) Name() string { return r.name }
+
+// TestProcess_ParserMask_T39: bước mask của parser che trên dòng thô, nên raw_data, unmapped và Base Event đều là bản đã
+// che, kể cả ở nguồn đã tắt việc che mật khẩu.
+func TestProcess_ParserMask_T39(t *testing.T) {
+	t.Parallel()
+	p, err := decl.Compile([]byte(`id: cards
+version: 1.0.0
+author: test
+license: MIT
+read: [syslog]
+mask: ['card=(\d+)']
+cases:
+  - name: pay
+    when: {field: msg, regex: '^pay card=(?P<the>\S+)$'}
+    class: 3002
+    activity: 1
+    set:
+      unmapped.card: {from: the}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := newNormalizer(t, normalize.WithParser(renamed{Program: p, name: "sshd"}))
+	for i, tc := range []struct {
+		source, line string
+		class        uint32
+	}{
+		{"web01", "pay card=4111111111111111", 3002},
+		{"web01", "refund card=4111111111111111 failed", 0},
+		{"khong-che", "pay card=4111111111111111", 3002},
+	} {
+		res := process(t, n, record(t, envelope(t, tc.source, uint64(100+i), []byte(tc.line))))
+		if res.Event == nil {
+			t.Fatalf("%s: %+v", tc.line, res)
+		}
+		out, err := proto.Marshal(res.Event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(out, []byte("4111111111111111")) || res.Event.GetClassUid() != tc.class {
+			t.Errorf("%s ở %s: class %d, raw %s, ocsf %s", tc.line, tc.source, res.Event.GetClassUid(), res.Event.GetRawData(), res.Event.GetOcsfJson())
+		}
+		if !bytes.Contains(res.Event.GetOcsfJson(), []byte(`"masked":true`)) {
+			t.Errorf("thiếu cờ siem.masked: %s", res.Event.GetOcsfJson())
+		}
+	}
+}

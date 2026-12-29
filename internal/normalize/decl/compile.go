@@ -54,7 +54,7 @@ func Compile(src []byte) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	top, err := fields(root, "id", "version", "author", "license", "read", "cases", "core")
+	top, err := fields(root, "id", "version", "author", "license", "read", "mask", "cases", "core")
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +75,9 @@ func Compile(src []byte) (*Program, error) {
 		return nil, at(top["version"], "version must look like 1.2.0")
 	}
 	if err := checkReaders(root, top["read"]); err != nil {
+		return nil, err
+	}
+	if p.maskSteps, err = c.masks(top["mask"]); err != nil {
 		return nil, err
 	}
 	if p.cases, err = c.cases(root, top["cases"]); err != nil {

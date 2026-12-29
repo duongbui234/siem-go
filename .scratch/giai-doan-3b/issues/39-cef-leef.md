@@ -15,3 +15,5 @@
 - [ ] Fuzz cho từng bộ đọc
 - [ ] Sáu cổng cho hai parser
 - [ ] Trần của từng bộ đọc có test ở biên
+- [ ] (từ ticket 10) `split_array`: mỗi sự kiện con có `event_id` theo ADR-0036 mục 1 (`ids.SplitEventID`); quá 1.000 phần tử thì cả dòng là Base Event
+- [ ] (từ ticket 10) `TestDecl_DottedKeyConflict` (ca nano 3)

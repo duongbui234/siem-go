@@ -294,6 +294,12 @@ func (n *Normalizer) process(ctx context.Context, r Record, set *parserSet) (Res
 		n.m.unknownSource.Inc()
 	} else if p, ok := set.byName[src.Parser]; ok {
 		parserName, parserVersion = p.Name(), p.Version()
+		// Bước mask là của người viết parser, nên chạy cả khi nguồn tắt việc che mật khẩu.
+		if m, ok := p.(parsers.Masker); ok {
+			if line, changed := m.Mask(env.GetPayload()); changed {
+				env.Payload, hidden = line, true
+			}
+		}
 		var panicked bool
 		var err error
 		input := env.GetPayload()
