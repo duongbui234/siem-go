@@ -64,6 +64,21 @@ func TestAccount_ChangePassword(t *testing.T) {
 	}
 }
 
+// holdWait khẳng định tài khoản login đang mang một mốc phải chờ, rồi kéo mốc đó ra xa. Lần chờ đầu chỉ dài 1 giây,
+// ngắn hơn một lần băm mật khẩu trên máy chạy chậm, nên bài hỏi "đang phải chờ thì sao" mà không kéo ra là đang đo tốc
+// độ máy (CI đỏ ngày 30/12/2026). Điều kiện retry_at IS NOT NULL giữ cho bài vẫn đỏ khi sai nhiều mà không phải chờ.
+func (w *world) holdWait(t *testing.T, login string) {
+	t.Helper()
+	tag, err := w.admin.Exec(t.Context(),
+		"UPDATE siem.users SET retry_at = now() + interval '1 hour' WHERE login = $1 AND retry_at IS NOT NULL", login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("tài khoản %s chưa phải chờ", login)
+	}
+}
+
 // TestAccount_ChangePasswordRefused: mật khẩu mới không đạt luật thì không đụng gì; gõ sai mật khẩu cũ thì tính vào số
 // lần sai như đăng nhập sai, có dòng "denied", và sau 5 lần thì cả mật khẩu đúng cũng phải chờ (T-50).
 func TestAccount_ChangePasswordRefused(t *testing.T) {
@@ -84,6 +99,7 @@ func TestAccount_ChangePasswordRefused(t *testing.T) {
 			t.Fatalf("lần %d: %v", i+1, err)
 		}
 	}
+	w.holdWait(t, "truc-1")
 	if _, err := w.authn.ChangePassword(ctx, me, password, newPassword, origin()); !errors.Is(err, auth.ErrDenied) {
 		t.Errorf("đúng mật khẩu cũ lúc đang phải chờ: %v", err)
 	}

@@ -255,9 +255,7 @@ func TestTOTP_PasswordDoesNotResetCount_T61(t *testing.T) {
 	if n := w.failures(t, "truc-1"); n != 5 {
 		t.Errorf("số lần sai = %d, muốn 5", n)
 	}
-	if n := w.count(t, "SELECT count(*) FROM siem.users WHERE login = 'truc-1' AND retry_at > now()"); n != 1 {
-		t.Error("chưa phải chờ sau 5 lần")
-	}
+	w.holdWait(t, "truc-1")
 	// Đang phải chờ thì mật khẩu đúng cũng không cho bước chờ mới, và mã đúng cũng chưa được kiểm.
 	if _, err := w.authn.Login(t.Context(), "truc-1", password, "", origin()); !errors.Is(err, auth.ErrDenied) {
 		t.Errorf("mật khẩu trong lúc chờ: %v", err)
