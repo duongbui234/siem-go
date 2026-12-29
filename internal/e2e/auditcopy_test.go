@@ -168,7 +168,7 @@ func TestRule_GuessingSiemGoPasswords(t *testing.T) {
 		}
 	}
 	eventually(t, "cảnh báo dò mật khẩu siem-go", 3*time.Minute, func() bool {
-		in.sql(t, "UPDATE siem.rule_state SET next_run_at = now()")
+		in.sql(t, "UPDATE siem.rule_state SET next_run_at = now() WHERE next_run_at > now()") // không khoá dòng đã tới hạn
 		var n int
 		in.sql(t, "SELECT count(*) FROM siem.alerts WHERE rule_id = 'do-mat-khau-siem-go' AND entity_values = '{127.0.0.1}' AND source_ids = '{audit}'", &n)
 		return n == 1

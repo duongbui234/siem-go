@@ -362,11 +362,12 @@ func (c *cluster) ruleState(t *testing.T) (mark time.Time, ok bool) {
 
 // runDue kéo lần chạy kế của luật về bây giờ, để bài không phải chờ nhịp một phút; jobs thấy ở nhịp 5
 // giây kế. Chỉ đổi lúc luật tới hạn, còn nhận quyền, tính và ghi vẫn đi đường thật. Một lần chạy đang dở
-// sẽ ghi đè lại hạn khi nó xong, nên người gọi đang chờ kết quả phải gọi lại.
+// sẽ ghi đè lại hạn khi nó xong, nên người gọi đang chờ kết quả phải gọi lại. Luật đã tới hạn thì không ghi gì:
+// gọi lặp mà cứ khoá dòng thì Acquire của jobs, vốn bỏ qua dòng đang khoá, dễ trượt nhịp.
 func (c *cluster) runDue(t *testing.T) {
 	t.Helper()
 	c.database(t, func(ctx context.Context, conn *pgx.Conn) error {
-		_, err := conn.Exec(ctx, `UPDATE siem.rule_state SET next_run_at = now() WHERE rule_id = 'do-mat-khau'`)
+		_, err := conn.Exec(ctx, `UPDATE siem.rule_state SET next_run_at = now() WHERE rule_id = 'do-mat-khau' AND next_run_at > now()`)
 		return err
 	})
 }

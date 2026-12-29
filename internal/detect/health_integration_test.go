@@ -79,8 +79,10 @@ func TestRules_OnePoisonedRule_T16(t *testing.T) {
 
 	var h map[string]detect.Health
 	eventually(t, "luật quá nặng bị ngắt, luật panic hỏng, luật lành khoẻ", func() bool {
-		// Lần quá hạn sau cách một phút: kéo nó về ngay để bài không chờ.
-		exec(t, admin, "UPDATE siem.rule_state SET next_run_at = now() WHERE rule_id = 'qua-nang'")
+		// Lần quá hạn sau cách một phút: kéo nó về ngay để bài không chờ. Điều kiện next_run_at > now() là bắt buộc:
+		// thiếu nó thì mỗi 20 ms dòng này bị khoá một lần, Acquire bỏ qua dòng đang khoá (SKIP LOCKED), và máy có
+		// commit chậm thì luật gần như không bao giờ được nhận.
+		exec(t, admin, "UPDATE siem.rule_state SET next_run_at = now() WHERE rule_id = 'qua-nang' AND next_run_at > now()")
 		h = readHealth(t, api)
 		return h["qua-nang"].State == detect.HealthDisabled && h["nem-panic"].State == detect.HealthBroken &&
 			h["lanh"].State == detect.HealthOK
