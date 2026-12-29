@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -28,6 +29,10 @@ type Machine interface {
 	Clock() (maxError time.Duration, synced bool, err error)
 	// CanListen báo mở được cổng TCP ở địa chỉ host:port không; lỗi nói vì sao không.
 	CanListen(addr string) error
+	// Hostname trả tên máy, để chứng chỉ mang tên đó.
+	Hostname() (string, error)
+	// TimeZone trả tên IANA múi giờ của máy, rỗng khi không đọc được.
+	TimeZone() string
 }
 
 // Host đo trên chính máy đang chạy. Chỉ Linux, như mọi thứ còn lại của siem-go. Giá trị zero dùng được.
@@ -107,4 +112,28 @@ func (Host) CanListen(addr string) error {
 		return err
 	}
 	return l.Close()
+}
+
+// Hostname đọc tên máy từ nhân.
+func (Host) Hostname() (string, error) { return os.Hostname() }
+
+// TimeZone đọc nơi /etc/localtime trỏ tới.
+func (Host) TimeZone() string {
+	target, err := filepath.EvalSymlinks("/etc/localtime")
+	if err != nil {
+		return ""
+	}
+	return zoneName(target)
+}
+
+// zoneNamePattern là chữ được phép trong tên múi giờ; tên đi vào đối số lệnh.
+var zoneNamePattern = regexp.MustCompile(`^[A-Za-z0-9_+/-]+$`)
+
+// zoneName lấy phần sau "zoneinfo/" của đường dẫn, ví dụ "Asia/Ho_Chi_Minh"; rỗng khi đường dẫn không có dạng đó.
+func zoneName(path string) string {
+	_, name, ok := strings.Cut(path, "/zoneinfo/")
+	if !ok || !zoneNamePattern.MatchString(name) {
+		return ""
+	}
+	return name
 }

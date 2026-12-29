@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -21,11 +22,16 @@ type fakeMachine struct {
 	synced   bool
 	busy     map[string]bool // địa chỉ đang bị chương trình khác giữ
 	listened []string        // mọi địa chỉ đã bị hỏi, theo thứ tự
+	hostname string
+	zone     string
 }
 
 // goodMachine là máy đủ mọi điều kiện.
 func goodMachine() *fakeMachine {
-	return &fakeMachine{cpus: 8, memory: 16 * gib, free: 200 * gib, maxError: 500 * time.Millisecond, synced: true, busy: map[string]bool{}}
+	return &fakeMachine{
+		cpus: 8, memory: 16 * gib, free: 200 * gib, maxError: 500 * time.Millisecond, synced: true, busy: map[string]bool{},
+		hostname: "may-thu", zone: "Asia/Ho_Chi_Minh",
+	}
 }
 
 // CPUs trả số luồng đã đặt.
@@ -49,6 +55,12 @@ func (m *fakeMachine) CanListen(addr string) error {
 	return nil
 }
 
+// Hostname trả tên máy đã đặt.
+func (m *fakeMachine) Hostname() (string, error) { return m.hostname, nil }
+
+// TimeZone trả múi giờ đã đặt.
+func (m *fakeMachine) TimeZone() string { return m.zone }
+
 // fakeDocker là Docker giả giữ trạng thái trong bộ nhớ.
 type fakeDocker struct {
 	endpoint string
@@ -58,6 +70,50 @@ type fakeDocker struct {
 	volumes  []string
 	running  []string
 	down     error // khác nil: daemon không trả lời
+
+	calls []Call // mọi lần gọi compose, theo thứ tự
+	// fail, khi khác nil, quyết một lệnh compose có hỏng không; lệnh hỏng không có tác dụng gì.
+	fail func(command []string) error
+}
+
+// command trả phần của Args sau các cờ chung mà composeArgs đặt trước: -p, -f, --env-file.
+func command(c Call) []string { return c.Args[6:] }
+
+// commands trả mọi lệnh compose đã chạy, mỗi lệnh một chuỗi.
+func (d *fakeDocker) commands() []string {
+	out := make([]string, len(d.calls))
+	for i, c := range d.calls {
+		out[i] = strings.Join(command(c), " ")
+	}
+	return out
+}
+
+// Compose ghi lại lời gọi. "up" làm service chạy và sinh volume của nó, như Docker thật, để lần chạy lại thấy dữ liệu
+// của lần trước.
+func (d *fakeDocker) Compose(_ context.Context, call Call) error {
+	d.calls = append(d.calls, call)
+	args := command(call)
+	if d.fail != nil {
+		if err := d.fail(args); err != nil {
+			return err
+		}
+	}
+	if args[0] != "up" {
+		return nil
+	}
+	project := call.Args[1]
+	for _, service := range []string{serviceKafka, serviceClickHouse, servicePostgres, serviceSIEM} {
+		if !slices.Contains(args, service) {
+			continue
+		}
+		if !slices.Contains(d.running, service) {
+			d.running = append(d.running, service)
+		}
+		if volume := project + "_" + service; service != serviceSIEM && !slices.Contains(d.volumes, volume) {
+			d.volumes = append(d.volumes, volume)
+		}
+	}
+	return nil
 }
 
 // goodDocker là Docker đủ mới, có sẵn hai image đúng phiên bản và chưa có volume nào.
@@ -99,10 +155,11 @@ func (d *fakeDocker) RunningServices(context.Context, string) ([]string, error) 
 	return d.running, nil
 }
 
-// testOptions là lựa chọn mặc định của bài, với thư mục cài dir.
-func testOptions(dir string) Options {
-	return Options{Dir: dir, Project: "siem-go", Image: "siem-go:" + testVersion, PostgresImage: "siem-go-postgres:local", Version: testVersion}
-}
+// testOptions là một lần gõ `siemctl install -dir dir`, không cờ nào khác.
+func testOptions(dir string) Options { return Options{Dir: dir, Version: testVersion} }
+
+// testEnv là môi trường của người chạy trong mọi bài.
+func testEnv() []string { return []string{"PATH=/usr/bin", "USER=nguoi-cai"} }
 
 // run dựng Installer trên máy và Docker giả, chạy nó, và trả đầu ra cùng lỗi.
 func run(t *testing.T, opts Options, m *fakeMachine, d *fakeDocker) (string, error) {
@@ -111,6 +168,6 @@ func run(t *testing.T, opts Options, m *fakeMachine, d *fakeDocker) (string, err
 		t.Fatalf("Validate: %v", err)
 	}
 	var out bytes.Buffer
-	err := New(opts, m, d, &out).Run(t.Context())
+	err := New(opts, testEnv(), m, d, &out).Run(t.Context())
 	return out.String(), err
 }

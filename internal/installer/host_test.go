@@ -1,9 +1,14 @@
 package installer
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -54,6 +59,10 @@ func TestHost(t *testing.T) {
 	if maxError, _, err := h.Clock(); err != nil || maxError < 0 {
 		t.Errorf("Clock = %v, %v", maxError, err)
 	}
+	if name, err := h.Hostname(); err != nil || name == "" {
+		t.Errorf("Hostname = %q, %v", name, err)
+	}
+	t.Log("múi giờ của máy chạy test:", h.TimeZone())
 	var lc net.ListenConfig
 	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -142,5 +151,66 @@ esac
 	cancel()
 	if _, err := cli.ServerVersion(cancelled); err == nil {
 		t.Error("ctx đã huỷ mà vẫn chạy được lệnh")
+	}
+}
+
+// TestZoneName: chỉ lấy tên múi giờ khi đường dẫn có đúng dạng của tzdata, và chỉ những chữ được phép.
+func TestZoneName(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]string{
+		"/usr/share/zoneinfo/Asia/Ho_Chi_Minh": "Asia/Ho_Chi_Minh",
+		"/usr/share/zoneinfo/Etc/GMT+7":        "Etc/GMT+7",
+		"/etc/localtime":                       "",
+		"/usr/share/zoneinfo/a b":              "",
+		"/usr/share/zoneinfo/":                 "",
+	} {
+		if got := zoneName(path); got != want {
+			t.Errorf("zoneName(%q) = %q, muốn %q", path, got, want)
+		}
+	}
+}
+
+// TestCLI_Compose: lệnh Compose nhận đúng đối số, đúng môi trường được đưa (không phải của tiến trình test), đầu vào
+// và đầu ra; thoát khác 0 là lỗi; huỷ context thì tiến trình bị báo dừng.
+func TestCLI_Compose(t *testing.T) {
+	t.Parallel()
+	cli := fakeDockerCLI(t, `case "$*" in
+  "compose up") echo "$BI_MAT"; cat; echo loi >&2 ;;
+  "compose hong") exit 3 ;;
+  "compose cho") trap 'echo dung; exit 0' TERM; echo san; while :; do sleep 0.05; done ;;
+esac
+`)
+	env := []string{"PATH=/usr/bin:/bin", "BI_MAT=chi-trong-moi-truong"}
+	var out, errOut bytes.Buffer
+	call := Call{Args: []string{"up"}, Env: env, Stdin: strings.NewReader("tu-stdin\n"), Stdout: &out, Stderr: &errOut}
+	if err := cli.Compose(t.Context(), call); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "chi-trong-moi-truong\ntu-stdin\n" || errOut.String() != "loi\n" {
+		t.Errorf("stdout %q, stderr %q", out.String(), errOut.String())
+	}
+	err := cli.Compose(t.Context(), Call{Args: []string{"hong"}, Env: env})
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 3 {
+		t.Errorf("lỗi = %v, muốn mã thoát 3", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ready, w := io.Pipe()
+	var said bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		err := cli.Compose(ctx, Call{Args: []string{"cho"}, Env: env, Stdout: w})
+		_ = w.Close()
+		done <- err
+	}()
+	lines := bufio.NewScanner(ready)
+	for lines.Scan() {
+		said.WriteString(lines.Text() + " ")
+		cancel() // đã nghe "san": script đã đặt bẫy
+	}
+	// os/exec coi context đã huỷ là lỗi kể cả khi tiến trình con thoát 0.
+	if err := <-done; !errors.Is(err, context.Canceled) || said.String() != "san dung " {
+		t.Errorf("lỗi = %v, script nói %q; muốn nó được báo dừng", err, said.String())
 	}
 }

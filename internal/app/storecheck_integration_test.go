@@ -19,7 +19,7 @@ import (
 // (bản cài khác), kho chưa ghi mã (ổ mới đã tạo bảng) hay kho mất bảng. event-sink, jobs và api đều phải dừng và
 // nói mã nào đang được mong, thay vì chạy trên kho rỗng rồi báo khoẻ.
 //
-// Ổ dữ liệu trống hẳn thì không có cả tài khoản, nên tiến trình chỉ chờ (TD-75); bài không thử được điều đó trên kho
+// Ổ dữ liệu trống hẳn thì không có cả tài khoản, nên tiến trình chỉ chờ (TD-74); bài không thử được điều đó trên kho
 // dùng chung của lab.
 func TestStart_WrongDataVolume(t *testing.T) {
 	t.Parallel()

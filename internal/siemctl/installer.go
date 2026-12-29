@@ -3,6 +3,7 @@ package siemctl
 import (
 	"context"
 	"errors"
+	"flag"
 	"io"
 	"strings"
 
@@ -10,7 +11,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/buildinfo"
 )
 
-// `siemctl install`: cài một bản kiểu một máy. Thân nằm ở gói installer; tệp này chỉ đọc cờ và nối máy thật vào.
+// `siemctl install` và `siemctl compose`: cài một bản kiểu một máy rồi chạy lệnh quản trị trên nó. Thân nằm ở gói
+// installer; tệp này chỉ đọc cờ và nối máy thật vào.
 
 // runInstall chạy `siemctl install …`: từ đầu tiên là "timezone" thì khai múi giờ, không có từ con thì cài; args là
 // phần đứng sau "install". Tiến độ ra out, lời báo của timezone ra errOut.
@@ -27,28 +29,54 @@ func runInstall(ctx context.Context, args, env []string, out, errOut io.Writer) 
 	}
 	// Môi trường của người gọi đi vào lệnh docker nguyên vẹn (DOCKER_HOST, context, HOME); bộ cài tự từ chối daemon ở
 	// máy khác.
-	return installer.New(opts, installer.Host{}, installer.CLI{Env: env}, out).Run(ctx)
+	return installer.New(opts, env, installer.Host{}, installer.CLI{Env: env}, out).Run(ctx)
 }
 
-// parseInstaller đọc cờ của `siemctl install`, điền mặc định và kiểm chúng, chưa nhìn tới máy. version là phiên bản
-// của siemctl đang chạy: image mặc định mang đúng tên bản đó. Lỗi là *UsageError.
+// defaultInstallDir là thư mục cài khi không gõ -dir.
+const defaultInstallDir = "/etc/siem-go"
+
+// parseInstaller đọc cờ của `siemctl install` và kiểm chúng, chưa nhìn tới máy. Cờ không gõ để trống, để bộ cài lấy
+// từ bản ghi của lần trước rồi mới tới mặc định. version là phiên bản của siemctl đang chạy. Lỗi là *UsageError.
 func parseInstaller(args []string, version string) (installer.Options, error) {
 	o := installer.Options{Version: version}
 	var names, ips stringList
+	var offset int
 	flags := newFlags("siemctl install")
-	flags.StringVar(&o.Dir, "dir", "/etc/siem-go", "directory for the configuration and secrets")
-	flags.StringVar(&o.Project, "project", "siem-go", "name of the Docker Compose project")
-	flags.IntVar(&o.PortOffset, "port-offset", 0, "add this to every port")
-	flags.StringVar(&o.Image, "image", "siem-go:"+version, "siem-go image to run")
-	flags.StringVar(&o.PostgresImage, "postgres-image", "siem-go-postgres:local", "PostgreSQL image with pgBackRest")
+	flags.StringVar(&o.Dir, "dir", defaultInstallDir, "directory for the configuration and secrets")
+	flags.StringVar(&o.Project, "project", "", "name of the Docker Compose project (default siem-go)")
+	flags.StringVar(&o.Subnet, "subnet", "", "first three numbers of the Compose network's /24 (default 10.91.83)")
+	flags.IntVar(&offset, "port-offset", 0, "add this to every port")
+	flags.StringVar(&o.Image, "image", "", "siem-go image to run (default siem-go:<version of siemctl>)")
+	flags.StringVar(&o.PostgresImage, "postgres-image", "", "PostgreSQL image with pgBackRest (default siem-go-postgres:local)")
 	flags.Var(&names, "name", "host name other machines use for this one (repeatable)")
 	flags.Var(&ips, "ip", "IP address other machines use for this one (repeatable)")
 	if err := parseFlags(flags, args, 0); err != nil {
 		return installer.Options{}, err
 	}
+	// "-port-offset 0" gõ tường minh khác với không gõ: nó được so với bản ghi.
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "port-offset" {
+			o.PortOffset = &offset
+		}
+	})
 	o.Names, o.IPs = names, ips
 	if err := o.Validate(); err != nil {
 		return installer.Options{}, &UsageError{Err: err}
 	}
 	return o, nil
+}
+
+// runCompose chạy `siemctl compose [-dir d] <đối số của docker compose>…`. Cờ của siemctl đứng trước đối số đầu tiên
+// không phải cờ; từ đó trở đi là của Compose, nguyên vẹn.
+func runCompose(ctx context.Context, args, env []string, in Stdin, out, errOut io.Writer) error {
+	var dir string
+	flags := newFlags("siemctl compose")
+	flags.StringVar(&dir, "dir", defaultInstallDir, "directory of the installation")
+	if err := flags.Parse(args); err != nil {
+		return &UsageError{Err: err}
+	}
+	if flags.NArg() == 0 {
+		return &UsageError{Err: errors.New("siemctl compose: give a docker compose command, like ps or logs")}
+	}
+	return installer.Passthrough(ctx, dir, flags.Args(), env, installer.CLI{Env: env}, in.Reader, out, errOut)
 }

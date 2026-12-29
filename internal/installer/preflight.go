@@ -124,25 +124,25 @@ func version(v string) (major, minor int) {
 // checkImages đòi hai image đã có trên máy. Image siem-go phải cùng phiên bản với siemctl đang chạy: siemctl này sinh
 // cấu hình cho đúng bản đó.
 func (in *Installer) checkImages(ctx context.Context, c *checks) {
-	label, found, err := in.docker.ImageVersion(ctx, in.opts.Image)
+	label, found, err := in.docker.ImageVersion(ctx, in.set.image)
 	switch {
 	case err != nil:
-		c.fail("image %s: không đọc được (%v)", in.opts.Image, err)
+		c.fail("image %s: không đọc được (%v)", in.set.image, err)
 	case !found:
-		c.fail("image %s: chưa có trên máy; dựng bằng: make image IMAGE=%s", in.opts.Image, in.opts.Image)
+		c.fail("image %s: chưa có trên máy; dựng bằng: make image IMAGE=%s", in.set.image, in.set.image)
 	case label != in.opts.Version:
 		c.fail("image %s mang phiên bản %q, siemctl là %q; lấy siemctl ra từ chính image đó (docker cp)",
-			in.opts.Image, label, in.opts.Version)
+			in.set.image, label, in.opts.Version)
 	default:
-		c.pass("image %s, phiên bản %s", in.opts.Image, label)
+		c.pass("image %s, phiên bản %s", in.set.image, label)
 	}
-	switch _, found, err := in.docker.ImageVersion(ctx, in.opts.PostgresImage); {
+	switch _, found, err := in.docker.ImageVersion(ctx, in.set.postgresImage); {
 	case err != nil:
-		c.fail("image %s: không đọc được (%v)", in.opts.PostgresImage, err)
+		c.fail("image %s: không đọc được (%v)", in.set.postgresImage, err)
 	case !found:
-		c.fail("image %s: chưa có trên máy; dựng bằng: make image-postgres", in.opts.PostgresImage)
+		c.fail("image %s: chưa có trên máy; dựng bằng: make image-postgres", in.set.postgresImage)
 	default:
-		c.pass("image %s", in.opts.PostgresImage)
+		c.pass("image %s", in.set.postgresImage)
 	}
 }
 
@@ -212,18 +212,18 @@ func (in *Installer) checkPorts(ctx context.Context, c *checks, docker bool) {
 	var running []string
 	if docker {
 		var err error
-		if running, err = in.docker.RunningServices(ctx, in.opts.Project); err != nil {
-			c.fail("cổng: không hỏi được container đang chạy của dự án %s (%v)", in.opts.Project, err)
+		if running, err = in.docker.RunningServices(ctx, in.set.project); err != nil {
+			c.fail("cổng: không hỏi được container đang chạy của dự án %s (%v)", in.set.project, err)
 			return
 		}
 	}
 	busy := 0
-	for _, p := range in.opts.ports() {
+	for _, p := range in.set.ports() {
 		if slices.Contains(running, p.service) {
 			continue
 		}
 		host := "127.0.0.1"
-		if p.public && in.opts.exposed() {
+		if p.public && in.set.exposed() {
 			host = ""
 		}
 		addr := net.JoinHostPort(host, strconv.Itoa(p.number))

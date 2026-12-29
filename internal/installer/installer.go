@@ -11,36 +11,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/netip"
-	"regexp"
+	"path/filepath"
 	"slices"
+	"strings"
 )
 
-// Cổng mặc định của bản cài, trước khi cộng Options.PortOffset (LLD 11b mục 3.3). PostgreSQL và ClickHouse lệch khỏi
-// cổng quen dùng để không đụng bản đã cài sẵn trên máy.
-const (
-	portIngest         = 8444
-	portSyslog         = 6514
-	portWeb            = 8086
-	portAdmin          = 9464
-	portPostgres       = 5434
-	portClickHouseHTTP = 8125
-	portClickHouse     = 19002
-)
-
-// Tên ba service kho và service siem-go trong deploy/single/compose.yaml.
-const (
-	serviceKafka      = "kafka"
-	serviceClickHouse = "clickhouse"
-	servicePostgres   = "postgres"
-	serviceSIEM       = "siem-go"
-)
-
-// Options là những gì người chạy chọn được cho một lần cài.
+// Options là những gì người chạy gõ cho một lần cài. Trường để trống nghĩa là "không gõ": lấy từ bản ghi của lần
+// trước, không có thì mặc định.
 type Options struct {
 	Dir           string   // thư mục cài, giữ cấu hình và bí mật
 	Project       string   // tên dự án Compose; volume và container mang tiền tố này
-	PortOffset    int      // cộng vào mọi cổng, để dựng bản thứ hai trên cùng máy
+	Subnet        string   // ba số đầu của dải /24 cho mạng Compose
+	PortOffset    *int     // cộng vào mọi cổng, để dựng bản thứ hai trên cùng máy; nil: không gõ
 	Image         string   // image siem-go sẽ chạy
 	PostgresImage string   // image PostgreSQL có pgBackRest
 	Names         []string // tên mà máy khác gọi tới bản cài (-name)
@@ -48,100 +30,134 @@ type Options struct {
 	Version       string   // phiên bản của siemctl đang chạy; image phải cùng bản
 }
 
-var (
-	// projectName là luật tên dự án của Compose; tên đi vào tên volume, container và đối số lệnh docker.
-	projectName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
-	// hostName là tên máy viết đúng kiểu. Kiểm chặt vì tên đi vào chứng chỉ và giới hạn tên của CA.
-	hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
-)
-
-// Validate kiểm các lựa chọn trước khi nhìn tới máy. Trả mọi chỗ sai một lần, để người gõ sửa trong một lượt.
+// Validate kiểm các cờ đã gõ, trước khi nhìn tới máy hay thư mục cài.
 func (o Options) Validate() error {
-	var errs []error
+	_, err := resolve(o, nil, false)
 	if o.Dir == "" {
-		errs = append(errs, errors.New("-dir: empty"))
+		return errors.Join(errors.New("-dir: empty"), err)
 	}
-	if !projectName.MatchString(o.Project) {
-		errs = append(errs, fmt.Errorf("-project %q: want lower-case letters, digits, - and _, starting with a letter or digit", o.Project))
-	}
-	if o.PortOffset < 0 || o.PortOffset > 65535-portClickHouse {
-		errs = append(errs, fmt.Errorf("-port-offset %d: want 0 to %d", o.PortOffset, 65535-portClickHouse))
-	}
-	if o.Image == "" || o.PostgresImage == "" {
-		errs = append(errs, errors.New("-image and -postgres-image: empty"))
-	}
-	for _, name := range o.Names {
-		// Một địa chỉ gõ nhầm vào -name thì CA ghi nó thành tên máy, và không chứng chỉ nào khớp.
-		if _, err := netip.ParseAddr(name); err == nil || len(name) > 253 || !hostName.MatchString(name) {
-			errs = append(errs, fmt.Errorf("-name %q: not a host name; an address goes to -ip", name))
-		}
-	}
-	for _, ip := range o.IPs {
-		if a, err := netip.ParseAddr(ip); err != nil || a.Zone() != "" {
-			errs = append(errs, fmt.Errorf("-ip %q: not an IP address", ip))
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// exposed báo người chạy có khai tên hay địa chỉ cho máy khác không. Không khai thì mọi cổng chỉ nghe loopback
-// (T-21).
-func (o Options) exposed() bool { return len(o.Names) > 0 || len(o.IPs) > 0 }
-
-// port là một cổng bản cài sẽ mở trên máy.
-type port struct {
-	label   string // tên cho người đọc
-	service string // service Compose giữ cổng này
-	number  int
-	public  bool // nghe mọi địa chỉ khi bản cài mở cho máy khác; false: luôn chỉ loopback
-}
-
-// ports trả mọi cổng của bản cài, đã cộng PortOffset. Kafka không có mặt vì nó không mở cổng nào ra máy.
-func (o Options) ports() []port {
-	all := []port{
-		{"ingest", serviceSIEM, portIngest, true},
-		{"syslog TLS", serviceSIEM, portSyslog, true},
-		{"web", serviceSIEM, portWeb, true},
-		{"quản trị", serviceSIEM, portAdmin, false},
-		{"PostgreSQL", servicePostgres, portPostgres, false},
-		{"ClickHouse HTTP", serviceClickHouse, portClickHouseHTTP, false},
-		{"ClickHouse", serviceClickHouse, portClickHouse, false},
-	}
-	for i := range all {
-		all[i].number += o.PortOffset
-	}
-	return all
+	return err
 }
 
 // Installer cài một bản. Dùng một lần, trên một goroutine.
 type Installer struct {
 	opts    Options
+	env     []string // môi trường của người chạy, gốc để dựng môi trường cho compose
 	machine Machine
 	docker  Docker
 	out     io.Writer // tiến độ cho người đọc
+
+	dir string   // thư mục cài, đường tuyệt đối; có sau prepare
+	set settings // lựa chọn đã gộp; có sau prepare
+
+	// checkpoint chỉ test đặt: được gọi trước mỗi việc có tác dụng ra ngoài (ghi tệp, lệnh compose), và lỗi nó trả
+	// thay cho việc đó. Nhờ vậy bài thử "bị giết ở bước này rồi chạy lại" không phải giết tiến trình thật.
+	checkpoint func(step string) error
 }
 
-// New dựng Installer. opts phải đã qua Validate; out nhận tiến độ bằng tiếng Việt, không bao giờ nhận bí mật nào
-// ngoài mật khẩu quản trị đầu tiên.
-func New(opts Options, machine Machine, docker Docker, out io.Writer) *Installer {
+// New dựng Installer. env là môi trường của người chạy (os.Environ). out nhận tiến độ bằng tiếng Việt, không bao giờ
+// nhận bí mật nào ngoài mật khẩu quản trị đầu tiên.
+func New(opts Options, env []string, machine Machine, docker Docker, out io.Writer) *Installer {
 	opts.Names, opts.IPs = slices.Clone(opts.Names), slices.Clone(opts.IPs)
-	return &Installer{opts: opts, machine: machine, docker: docker, out: out}
+	return &Installer{opts: opts, env: slices.Clone(env), machine: machine, docker: docker, out: out}
 }
 
-// errRestNotBuilt là kết cục của một lần chạy đã qua mọi phép kiểm: các bước dựng chưa có trong bản này, và lệnh
-// không được thoát 0 khi chưa cài gì.
-var errRestNotBuilt = errors.New("the machine passed the checks; the remaining install steps are not built yet, nothing was changed")
+// errRestNotBuilt là kết cục của một lần chạy đã dựng xong ba kho và bảng: các bước sau chưa có trong bản này, và
+// lệnh không được thoát 0 khi siem-go chưa chạy.
+var errRestNotBuilt = errors.New("the stores are up and the tables exist; creating the administrator and starting siem-go are not built yet")
 
-// Run chạy các bước của `siemctl install` theo thứ tự: kiểm máy, rồi dò dữ liệu cũ. Không bước nào trong hai bước
-// này ghi gì. Chặn tới khi xong hay ctx huỷ.
+// Run chạy các bước của `siemctl install` theo thứ tự (LLD 11b mục 3.4). Chặn tới khi xong hay ctx huỷ. Chạy lại
+// được sau mọi lỗi: mỗi bước chỉ làm phần còn thiếu.
 func (in *Installer) Run(ctx context.Context) error {
+	if err := in.prepare(); err != nil {
+		return err
+	}
 	if err := in.preflight(ctx); err != nil {
 		return err
 	}
 	if err := in.checkExisting(ctx); err != nil {
 		return err
 	}
+	if err := in.writeConfig(); err != nil {
+		return err
+	}
+	if err := in.startStores(ctx); err != nil {
+		return err
+	}
+	if err := in.createTables(ctx); err != nil {
+		return err
+	}
 	return errRestNotBuilt
+}
+
+// prepare đọc thư mục cài và chốt lựa chọn, trước mọi phép đo. Không ghi gì. Thư mục của bản cài bằng script bị từ
+// chối ngay ở đây: đo tiếp thì người chạy chỉ thấy "cổng bận" vì chính bản đó đang giữ cổng.
+func (in *Installer) prepare() error {
+	dir, err := filepath.Abs(in.opts.Dir)
+	if err != nil {
+		return err
+	}
+	// compose.yaml ghép đường dẫn này vào cú pháp volume "nguồn:đích".
+	if strings.ContainsAny(dir, ":\n") {
+		return fmt.Errorf("-dir %q: must not contain ':' or a line break", dir)
+	}
+	if root := gitRoot(dir); root != "" {
+		return fmt.Errorf("%s is inside the git tree %s: secrets must never be committed, nothing was changed", dir, root)
+	}
+	script, err := scriptInstall(dir)
+	if err != nil {
+		return err
+	}
+	if script {
+		return fmt.Errorf("%s was set up by deploy/single/setup.sh; taking it over is not built yet (ticket 48), nothing was changed", dir)
+	}
+	rec, err := readRecord(dir)
+	if err != nil {
+		return err
+	}
+	done, err := readInstalled(dir)
+	if err != nil {
+		return err
+	}
+	if done != "" && done != in.opts.Version {
+		return fmt.Errorf("%s was installed with %s, this siemctl is %s: that is an upgrade, not an install, nothing was changed", dir, done, in.opts.Version)
+	}
+	set, err := resolve(in.opts, rec, done != "")
+	if err != nil {
+		return fmt.Errorf("%w; nothing was changed", err)
+	}
+	in.dir, in.set = dir, set
+	return nil
+}
+
+// startStores là bước 5: ba kho chạy và khoẻ. Compose tự bỏ qua cái đã chạy đúng cấu hình.
+func (in *Installer) startStores(ctx context.Context) error {
+	in.say("Ba kho: Kafka, ClickHouse, PostgreSQL (lần đầu phải tải image)")
+	if err := in.compose(ctx, in.out, "up", "-d", "--wait", "--wait-timeout", "300", serviceKafka, serviceClickHouse, servicePostgres); err != nil {
+		return fmt.Errorf("start the stores: %w; look at: siemctl compose -dir %s logs", err, in.dir)
+	}
+	return nil
+}
+
+// createTables là bước 6: bảng, topic và mã bản cài, rồi múi giờ của máy. Cả hai chạy bằng siemctl trong image sắp
+// chạy, và chạy lại được. `migrate up` từ chối khi mã bản cài ở cấu hình, PostgreSQL và ClickHouse lệch nhau.
+func (in *Installer) createTables(ctx context.Context) error {
+	in.say("Bảng, topic và mã bản cài")
+	if err := in.compose(ctx, in.out, "run", "--rm", "-T", "siemctl", "migrate", "up", "-config", "/etc/siem-go/siem.yaml"); err != nil {
+		return fmt.Errorf("create the tables: %w", err)
+	}
+	zone := in.machine.TimeZone()
+	if zone == "" {
+		return nil
+	}
+	// Chỉ là cách in giờ cho người đọc, nên hỏng thì đi tiếp.
+	if err := in.compose(ctx, in.out, "run", "--rm", "-T", "siemctl", "install", "timezone", zone, "-if-unset"); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		in.say("  chú ý  chưa khai được múi giờ " + zone + ", giờ in theo UTC; khai tay: siemctl install timezone <tên>")
+	}
+	return nil
 }
 
 // say in một dòng tiến độ. Lỗi ghi ra terminal không đổi được kết quả cài nên bị bỏ qua.

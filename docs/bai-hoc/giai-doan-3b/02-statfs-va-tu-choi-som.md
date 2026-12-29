@@ -1,5 +1,7 @@
 # Bài 02: Hỏi máy trước khi đụng vào nó
 
+> Ticket 03 đổi mã của bài này ở hai chỗ: thư mục của bản cài bằng script nay bị từ chối ngay đầu (`prepare`), trước cả kiểm máy, và lựa chọn đã gộp nằm ở `in.set` thay cho `in.opts`. Đoạn mã dưới là mã sau ticket 03.
+
 ## 1. Ticket này làm gì
 
 `siemctl install` bắt đầu bằng hai việc chỉ đọc: máy có đủ điều kiện không, và có dữ liệu cũ nào sắp bị đè không. Một trong hai sai thì dừng, chưa ghi một tệp nào. Ở ticket này lệnh dừng ngay sau hai bước đó; các bước dựng đến ở ticket 03 và 04.
@@ -25,6 +27,9 @@ Người vận hành xoá `/etc/siem-go` rồi chạy lại `siemctl install`, v
 
 ```go
 // internal/installer/installer.go, Run
+if err := in.prepare(); err != nil {            // thư mục đã xoá: không phải bản cài bằng script → nil
+	return err
+}
 if err := in.preflight(ctx); err != nil {       // máy đủ → nil, không vào nhánh này
 	return err
 }
@@ -35,22 +40,25 @@ if err := in.checkExisting(ctx); err != nil {   // tới đây là câu chuyện
 
 ```go
 // internal/installer/existing.go, checkExisting
-script, err := scriptInstall(in.opts.Dir)       // thư mục đã xoá: không có secrets.env, compose.env → false
+all, err := in.docker.Volumes(ctx)              // [siem-go_clickhouse siem-go_kafka siem-go_postgres]
 // …
-volumes, err := in.docker.Volumes(ctx)          // [siem-go_clickhouse siem-go_kafka siem-go_postgres]
-var found []string
-for _, kind := range dataVolumes {              // kafka, clickhouse, postgres
-	if name := in.opts.Project + "_" + kind; slices.Contains(volumes, name) {
-		found = append(found, name)             // cả ba
+var volumes []string
+for _, service := range []string{serviceKafka, serviceClickHouse, servicePostgres} {
+	if name := in.set.project + "_" + service; slices.Contains(all, name) {
+		volumes = append(volumes, name)         // cả ba
 	}
 }
-if len(found) == 0 {                            // len = 3 → không vào nhánh này
+if len(volumes) == 0 {                          // len = 3 → không vào nhánh này
 	return nil
 }
-missing, err := missingFiles(in.opts.Dir, keptFiles())
+missing, err := missingFiles(in.dir, keptFiles())
 // missing: siem.yaml, certs/public/ca.crt, secrets/SIEM_CLICKHOUSE_ADMIN_PASSWORD, … (10 tệp)
-if err != nil || len(missing) == 0 {            // thiếu 10 tệp → không vào nhánh này
+if err != nil {
 	return err
+}
+if len(missing) == 0 {                          // thiếu 10 tệp → không vào nhánh này
+	// …
+	return nil
 }
 ```
 

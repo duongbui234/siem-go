@@ -28,7 +28,7 @@ func TestPreflight_Refuses(t *testing.T) {
 			m.busy[":8086"] = true
 		}, []string{"cổng 8086"}},
 		{"cổng lệch đang bận", func(o *Options, m *fakeMachine, _ *fakeDocker) {
-			o.PortOffset = 10000
+			o.PortOffset = new(10000)
 			m.busy["127.0.0.1:15434"] = true
 		}, []string{"cổng 15434", "PostgreSQL"}},
 		{"Docker cũ", func(_ *Options, _ *fakeMachine, d *fakeDocker) { d.engine = "27.5.1" }, []string{"27.5.1", "cần 28"}},
@@ -166,39 +166,6 @@ func TestPreflight_ListenAddresses_T21(t *testing.T) {
 			}
 			if !slices.Equal(m.listened, tt.want) {
 				t.Errorf("thử các địa chỉ %v, muốn %v", m.listened, tt.want)
-			}
-		})
-	}
-}
-
-// TestOptions_Validate: lựa chọn sai bị chặn trước khi nhìn tới máy; một địa chỉ gõ vào -name không thành tên máy
-// trong chứng chỉ.
-func TestOptions_Validate(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		name string
-		edit func(*Options)
-		want string // rỗng: hợp lệ
-	}{
-		{name: "mặc định", edit: func(*Options) {}},
-		{name: "tên và địa chỉ đúng", edit: func(o *Options) { o.Names, o.IPs = []string{"siem.nha.lan"}, []string{"10.0.0.2", "fd00::2"} }},
-		{name: "thư mục rỗng", edit: func(o *Options) { o.Dir = "" }, want: "-dir"},
-		{name: "tên dự án có chữ hoa", edit: func(o *Options) { o.Project = "SIEM" }, want: "-project"},
-		{name: "tên dự án giống cờ", edit: func(o *Options) { o.Project = "-rm" }, want: "-project"},
-		{name: "cổng tràn", edit: func(o *Options) { o.PortOffset = 50000 }, want: "-port-offset"},
-		{name: "cổng âm", edit: func(o *Options) { o.PortOffset = -1 }, want: "-port-offset"},
-		{name: "địa chỉ làm tên", edit: func(o *Options) { o.Names = []string{"10.0.0.2"} }, want: "-name"},
-		{name: "tên có dấu phẩy", edit: func(o *Options) { o.Names = []string{"a,permitted;DNS:b"} }, want: "-name"},
-		{name: "tên làm địa chỉ", edit: func(o *Options) { o.IPs = []string{"may-siem"} }, want: "-ip"},
-		{name: "địa chỉ có vùng", edit: func(o *Options) { o.IPs = []string{"fe80::1%eth0"} }, want: "-ip"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			o := testOptions("/x")
-			tt.edit(&o)
-			err := o.Validate()
-			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
-				t.Errorf("Validate = %v, muốn chứa %q", err, tt.want)
 			}
 		})
 	}

@@ -42,13 +42,12 @@ func tree(t *testing.T, dir string) []string {
 	return out
 }
 
-// completeInstall là nội dung tối thiểu của một thư mục cài còn đủ khoá.
-func completeInstall() map[string]string {
-	files := map[string]string{}
-	for _, f := range keptFiles() {
-		files[f] = "x"
+// installOnce chạy lệnh cài một lần trên máy và Docker giả vào dir, để bài có một thư mục cài thật.
+func installOnce(t *testing.T, dir string) {
+	t.Helper()
+	if out, err := run(t, testOptions(dir), goodMachine(), goodDocker()); !errors.Is(err, errRestNotBuilt) {
+		t.Fatalf("lần cài đầu: %v\n%s", err, out)
 	}
-	return files
 }
 
 // TestInstall_RefuseLostKey (ca nano 21): còn volume dữ liệu mà thư mục cài mất khoá thì dừng, kể tên từng tệp thiếu
@@ -56,51 +55,60 @@ func completeInstall() map[string]string {
 func TestInstall_RefuseLostKey(t *testing.T) {
 	t.Parallel()
 	volumes := []string{"siem-go_kafka", "siem-go_clickhouse", "siem-go_postgres"}
+	// remove xoá các tệp khỏi thư mục cài.
+	remove := func(files ...string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			t.Helper()
+			for _, f := range files {
+				if err := os.RemoveAll(filepath.Join(dir, f)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
 	for _, tt := range []struct {
 		name    string
-		files   func() map[string]string
+		damage  func(*testing.T, string)
 		volumes []string
 		missing []string // rỗng: được đi tiếp
 	}{
-		{name: "xoá cả thư mục cài", files: func() map[string]string { return nil }, volumes: volumes, missing: keptFiles()},
-		{name: "mất khoá bản cài", volumes: volumes, files: func() map[string]string {
-			f := completeInstall()
-			delete(f, "secrets/SIEM_INSTALL_KEY")
-			return f
-		}, missing: []string{"secrets/SIEM_INSTALL_KEY"}},
-		{name: "tệp mật khẩu rỗng", volumes: volumes[2:], files: func() map[string]string {
-			f := completeInstall()
-			f["secrets/SINGLE_POSTGRES_PASSWORD"] = ""
-			return f
+		{name: "xoá cả thư mục cài", damage: remove("."), volumes: volumes, missing: keptFiles()},
+		{name: "mất khoá bản cài", damage: remove("secrets/SIEM_INSTALL_KEY"), volumes: volumes, missing: []string{"secrets/SIEM_INSTALL_KEY"}},
+		{name: "tệp mật khẩu rỗng", volumes: volumes[2:], damage: func(t *testing.T, dir string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(dir, "secrets/SINGLE_POSTGRES_PASSWORD"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}, missing: []string{"secrets/SINGLE_POSTGRES_PASSWORD"}},
-		{name: "mất CA", volumes: volumes[:1], files: func() map[string]string {
-			f := completeInstall()
-			delete(f, "certs/public/ca.crt")
-			return f
-		}, missing: []string{"certs/public/ca.crt"}},
-		{name: "đủ khoá", volumes: volumes, files: completeInstall},
-		{name: "volume của dự án khác", volumes: []string{"siem-go-single_postgres", "khac_kafka"}, files: func() map[string]string { return nil }},
-		{name: "chưa có gì", files: func() map[string]string { return nil }},
+		{name: "mất CA", damage: remove("certs/public/ca.crt"), volumes: volumes[:1], missing: []string{"certs/public/ca.crt"}},
+		{name: "đủ khoá", damage: remove(), volumes: volumes},
+		{name: "mất chứng chỉ lá, cấp lại được", damage: remove("certs/public/ingest.crt"), volumes: volumes},
+		{name: "volume của dự án khác", damage: remove("."), volumes: []string{"siem-go-single_postgres", "khac_kafka"}},
+		{name: "chưa có gì", damage: remove(".")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			dir := filepath.Join(t.TempDir(), "siem-go")
-			if err := os.Mkdir(dir, 0o700); err != nil {
+			installOnce(t, dir)
+			tt.damage(t, dir)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			writeFiles(t, dir, tt.files())
 			before := tree(t, dir)
 			d := goodDocker()
-			d.volumes = tt.volumes
+			d.volumes = slices.Clone(tt.volumes)
 			out, err := run(t, testOptions(dir), goodMachine(), d)
-			if after := tree(t, dir); !slices.Equal(before, after) {
-				t.Errorf("thư mục cài đổi: %v → %v", before, after)
-			}
 			if len(tt.missing) == 0 {
 				if !errors.Is(err, errRestNotBuilt) {
 					t.Fatalf("lỗi = %v, muốn được đi tiếp:\n%s", err, out)
 				}
 				return
+			}
+			if after := tree(t, dir); !slices.Equal(before, after) {
+				t.Errorf("thư mục cài đổi: %v → %v", before, after)
+			}
+			if len(d.calls) != 0 {
+				t.Errorf("đã chạy compose %v khi phải dừng", d.commands())
 			}
 			if err == nil || !strings.Contains(err.Error(), "data volumes exist") {
 				t.Fatalf("lỗi = %v, muốn từ chối vì mất khoá:\n%s", err, out)
@@ -119,6 +127,16 @@ func TestInstall_RefuseLostKey(t *testing.T) {
 	}
 }
 
+// defaultSettings là lựa chọn của một lần cài không cờ nào.
+func defaultSettings(t *testing.T) settings {
+	t.Helper()
+	s, err := resolve(testOptions("/x"), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 // TestInstall_RefuseScriptInstall: thư mục do deploy/single/setup.sh sinh giữ bí mật ở dạng khác; đè lên là khoá người
 // dùng ở ngoài, nên lệnh từ chối cho tới khi có đường tiếp quản (ticket 48).
 func TestInstall_RefuseScriptInstall(t *testing.T) {
@@ -131,7 +149,7 @@ func TestInstall_RefuseScriptInstall(t *testing.T) {
 		{name: "có secrets.env", files: map[string]string{"secrets.env": "A=1\n"}, refuse: true},
 		{name: "compose.env của setup.sh", files: map[string]string{"compose.env": "# Phần của deploy/single/compose.yaml\nSINGLE_PROJECT=siem-go-single\n"}, refuse: true},
 		{name: "compose.env rỗng", files: map[string]string{"compose.env": ""}, refuse: true},
-		{name: "compose.env của siemctl", files: map[string]string{"compose.env": composeEnvMark + ".\nSINGLE_PROJECT=siem-go\n"}},
+		{name: "compose.env của siemctl", files: map[string]string{"compose.env": string(defaultSettings(t).record())}},
 		{name: "thư mục trống"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -143,7 +161,7 @@ func TestInstall_RefuseScriptInstall(t *testing.T) {
 			if tt.refuse != (err != nil && strings.Contains(err.Error(), "set up by deploy/single/setup.sh")) {
 				t.Errorf("lỗi = %v, muốn từ chối = %v:\n%s", err, tt.refuse, out)
 			}
-			if !slices.Equal(before, tree(t, dir)) {
+			if tt.refuse && !slices.Equal(before, tree(t, dir)) {
 				t.Error("thư mục cài đã đổi")
 			}
 		})

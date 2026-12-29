@@ -7,6 +7,12 @@
 !config
 !content
 !deploy/collectors
+# Tệp mà siemctl install nhúng (deploy/embed.go). Chỉ đúng bốn tệp này: thư mục deploy còn giữ chứng chỉ và khoá của
+# lab.
+!deploy/embed.go
+!deploy/single/compose.yaml
+!deploy/kafka/log4j2.yaml
+!deploy/clickhouse/config.d/siem.xml
 !gen
 !internal
 !migrations

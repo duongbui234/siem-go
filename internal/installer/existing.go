@@ -18,53 +18,33 @@ import (
 // composeEnvMark là dòng đầu của compose.env do siemctl ghi, để phân biệt với compose.env của deploy/single/setup.sh.
 const composeEnvMark = "# Do siemctl install sinh"
 
-// secretNames là các bí mật sinh một lần cho cả đời bản cài, mỗi cái một tệp trong secrets/ mang tên biến của nó.
-// Token sự kiện thử không ở đây: tạo lại được bất cứ lúc nào.
-var secretNames = []string{
-	"SIEM_CLICKHOUSE_ADMIN_PASSWORD",
-	"SINGLE_POSTGRES_PASSWORD",
-	"SIEM_PASSWORD_SIEM_WRITER",
-	"SIEM_PASSWORD_SIEM_READER",
-	"SIEM_PASSWORD_SIEM_APP",
-	"SIEM_PASSWORD_SIEM_API",
-	"SIEM_PASSWORD_SIEM_SEARCH",
-	"SIEM_INSTALL_KEY",
-}
-
 // keptFiles là những tệp, tính từ thư mục cài, phải còn khi volume dữ liệu đã có: cấu hình mang mã bản cài, mọi bí
 // mật, và chứng chỉ CA mà các nguồn log đã tin.
 func keptFiles() []string {
 	files := []string{"siem.yaml", "certs/public/ca.crt"}
-	for _, name := range secretNames {
-		files = append(files, "secrets/"+name)
+	for _, spec := range secretSpecs {
+		files = append(files, "secrets/"+spec.name)
 	}
 	return files
 }
 
-// checkExisting từ chối hai tình huống mà đi tiếp sẽ làm hỏng thứ đang có: thư mục của bản cài bằng script, và volume
-// dữ liệu còn mà thư mục cài mất khoá. Không ghi gì, và không bao giờ xoá volume.
+// checkExisting từ chối đi tiếp khi volume dữ liệu còn mà thư mục cài mất khoá. Không ghi gì, và không bao giờ xoá
+// volume.
 func (in *Installer) checkExisting(ctx context.Context) error {
-	script, err := scriptInstall(in.opts.Dir)
-	if err != nil {
-		return err
-	}
-	if script {
-		return fmt.Errorf("%s was set up by deploy/single/setup.sh; taking it over is not built yet (ticket 48), nothing was changed", in.opts.Dir)
-	}
 	all, err := in.docker.Volumes(ctx)
 	if err != nil {
 		return err
 	}
 	var volumes []string
 	for _, service := range []string{serviceKafka, serviceClickHouse, servicePostgres} {
-		if name := in.opts.Project + "_" + service; slices.Contains(all, name) {
+		if name := in.set.project + "_" + service; slices.Contains(all, name) {
 			volumes = append(volumes, name)
 		}
 	}
 	if len(volumes) == 0 {
 		return nil
 	}
-	missing, err := missingFiles(in.opts.Dir, keptFiles())
+	missing, err := missingFiles(in.dir, keptFiles())
 	if err != nil {
 		return err
 	}
@@ -72,15 +52,15 @@ func (in *Installer) checkExisting(ctx context.Context) error {
 		in.say("Dữ liệu cũ: có volume " + strings.Join(volumes, ", ") + " và đủ khoá của chúng; dùng lại.")
 		return nil
 	}
-	in.say("DỪNG: Docker còn volume dữ liệu (" + strings.Join(volumes, ", ") + ") mà " + in.opts.Dir + " thiếu:")
+	in.say("DỪNG: Docker còn volume dữ liệu (" + strings.Join(volumes, ", ") + ") mà " + in.dir + " thiếu:")
 	for _, f := range missing {
-		in.say("  " + filepath.Join(in.opts.Dir, f))
+		in.say("  " + filepath.Join(in.dir, f))
 	}
 	in.say("Mật khẩu và khoá mới không mở được dữ liệu cũ, nên lệnh này không sinh gì cả. Hai đường:")
 	in.say("  1. Chép các tệp trên từ bản sao của bạn về đúng chỗ (tệp trong secrets/ để quyền 0600), rồi chạy lại lệnh này.")
 	in.say("     Phiếu khôi phục (siemctl backup kit) chỉ giữ SIEM_INSTALL_KEY, không giữ mật khẩu các kho.")
 	in.say("  2. Chắc chắn không cần dữ liệu cũ thì tự xoá volume: docker volume rm " + strings.Join(volumes, " "))
-	return fmt.Errorf("data volumes exist but %s lacks %d of their files, nothing was changed", in.opts.Dir, len(missing))
+	return fmt.Errorf("data volumes exist but %s lacks %d of their files, nothing was changed", in.dir, len(missing))
 }
 
 // missingFiles trả những tệp trong files (đường dẫn tính từ dir) không có hay rỗng. Lỗi khi không nhìn được, ví dụ

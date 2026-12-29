@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -28,6 +30,18 @@ type Docker interface {
 	Volumes(ctx context.Context) ([]string, error)
 	// RunningServices trả tên các service của dự án Compose project đang có container chạy.
 	RunningServices(ctx context.Context, project string) ([]string, error)
+	// Compose chạy `docker compose` với đúng đối số và môi trường của call, chặn tới khi nó thoát.
+	Compose(ctx context.Context, call Call) error
+}
+
+// Call là một lần chạy `docker compose`. Env là toàn bộ môi trường của tiến trình, và là đường duy nhất bí mật đi
+// vào; không đưa bí mật vào Args. Stdin nil là không có đầu vào.
+type Call struct {
+	Args   []string
+	Env    []string
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
 }
 
 // queryTimeout là hạn của một câu hỏi ngắn tới Docker, để một daemon treo không giữ lệnh cài đứng im.
@@ -156,4 +170,21 @@ func (c CLI) RunningServices(ctx context.Context, project string) ([]string, err
 		return nil, err
 	}
 	return strings.Fields(out), nil
+}
+
+// composeStopDelay là lúc chờ Compose tự dừng sau khi được báo, trước khi bị giết.
+const composeStopDelay = 30 * time.Second
+
+// Compose không có hạn riêng: tải image lần đầu và `up --wait` có hạn của chúng. ctx huỷ thì gửi SIGTERM để Compose
+// dừng container nó đang chạy, thay vì giết ngang và để lại chúng.
+func (c CLI) Compose(ctx context.Context, call Call) error {
+	cmd := exec.CommandContext(ctx, cmp.Or(c.Path, "docker"), append([]string{"compose"}, call.Args...)...) //nolint:gosec // G204: đối số do mã này soạn hay do chính người chạy gõ, không đi qua shell
+	cmd.Env = call.Env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = call.Stdin, call.Stdout, call.Stderr
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = composeStopDelay
+	if err := cmd.Run(); err != nil {
+		return &commandError{command: "compose", err: err}
+	}
+	return nil
 }

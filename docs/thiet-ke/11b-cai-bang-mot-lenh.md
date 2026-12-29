@@ -82,7 +82,8 @@ siemctl install [-dir /etc/siem-go] [-project siem-go] [-subnet 10.91.83] [-port
 siemctl compose [-dir /etc/siem-go] <đối số của docker compose>…
 ```
 
-- Lần đầu các cờ được ghi vào `compose.env`. Lần sau không cần gõ lại; gõ một giá trị khác giá trị đã ghi là lỗi, không phải đổi cấu hình.
+- Lần đầu các cờ được ghi vào `compose.env`, cùng cổng đã cộng độ lệch. Lần sau không cần gõ lại; gõ một giá trị khác giá trị đã ghi là lỗi, không phải đổi cấu hình, vì `siem.yaml`, CA và volume đã sinh theo giá trị cũ. Riêng hai cờ image đổi được tới khi có `installed`: lần cài hỏng vì image thì dựng image khác rồi chạy lại.
+- Môi trường của `compose` đặt **mọi** `SINGLE_*` mà `compose.yaml` có giá trị mặc định, và truyền `-p <dự án>`: giá trị mặc định trong tệp đó là của bản cài bằng script đang chạy hằng ngày, bỏ sót một biến là chạm vào bản ấy.
 - Cổng: `ingest` 8444, syslog TLS 6514, web 8086, quản trị 9464, PostgreSQL 5434, ClickHouse 8125 và 19002, cộng `-port-offset`. Dải mạng mặc định khác `10.91.84` của bản cài bằng script.
 - `-dir` nằm trong một cây git thì từ chối: bí mật không được lọt vào commit.
 - `compose` chạy `docker compose` với đúng tệp, biến và bí mật của bản cài. Đó là đường chạy lệnh quản trị: `siemctl compose run --rm siemctl user password admin`.
@@ -91,12 +92,13 @@ siemctl compose [-dir /etc/siem-go] <đối số của docker compose>…
 
 | Bước | Làm | Đã xong thì nhận ra bằng | Hỏng thì |
 |---|---|---|---|
+| 0 Đọc thư mục cài | từ chối cây git và bản cài bằng script; đọc `compose.env` và `installed` | luôn chạy | Dừng; chưa đo, chưa ghi gì |
 | 1 Kiểm máy | mục 3.5, chạy **mọi** phép kiểm rồi mới dừng | luôn chạy | In từng chỗ thiếu kèm số đo và số cần; chưa ghi gì |
 | 2 Dữ liệu cũ | mục 3.6 | luôn chạy | Dừng, in cách chép khoá về; chưa ghi gì |
 | 3 Bí mật | sinh tệp còn thiếu trong `secrets/` | tệp đã có thì giữ | Dừng |
 | 4 Mã bản cài, CA, chứng chỉ, `siem.yaml`, `stack/`, `compose.env` | mục 3.8 | tệp đã có và còn dùng được thì giữ | Dừng |
 | 5 Ba kho | `compose up -d --wait --wait-timeout 300 kafka clickhouse postgres` | Compose tự nhận ra | In lỗi của Docker, gợi ý `siemctl compose logs` |
-| 6 Bảng, topic, mã bản cài | `run siemctl migrate up`; rồi `install timezone <múi của máy> -if-unset` | `migrate` chạy lại được, và từ chối khi mã ở cấu hình, PostgreSQL, ClickHouse lệch nhau | Dừng |
+| 6 Bảng, topic, mã bản cài | `run siemctl migrate up`; rồi `install timezone <múi của máy> -if-unset` | `migrate` chạy lại được, và từ chối khi mã ở cấu hình, PostgreSQL, ClickHouse lệch nhau | `migrate` hỏng thì dừng. Múi giờ chỉ là cách in giờ: hỏng thì cảnh báo rồi đi tiếp |
 | 7 Quản trị | `run siemctl user first-admin admin` | đã có quản trị thì không làm gì (mục 3.11) | Dừng |
 | 8 Tiến trình Go | token sự kiện thử (`smoke setup`, một lần), `compose up -d siem-go`, chờ `/readyz` 200, so phiên bản (mục 3.10) | Compose tự nhận ra | Dừng, không ghi `installed` |
 | 9 Sự kiện thử | `run siemctl smoke -no-notify` | luôn chạy | Dừng, không ghi `installed` |
@@ -120,7 +122,7 @@ Mật khẩu quản trị in ở bước 10, hoặc ngay trước thông báo l�
 
 ### 3.6 Dữ liệu cũ
 
-- Thư mục có `secrets.env`, hay một `compose.env` mà dòng đầu không phải `# Do siemctl install sinh`: đây là bản cài bằng `setup.sh`. Từ chối; tiếp quản là ticket 48.
+- Thư mục có `secrets.env`, hay một `compose.env` mà dòng đầu không phải `# Do siemctl install sinh`: đây là bản cài bằng `setup.sh`. Từ chối **trước khi kiểm máy** (đo tiếp thì người chạy chỉ thấy "cổng bận" vì chính bản đó đang giữ cổng); tiếp quản là ticket 48.
 - Có volume `<dự án>_kafka`, `_clickhouse` hay `_postgres` mà thiếu (hay rỗng) `siem.yaml`, `certs/public/ca.crt` hay một tệp bí mật (trừ token sự kiện thử, sinh lại được): **dừng**, in tên từng tệp thiếu và hai đường đi: chép lại từ bản sao, hay tự xoá volume khi chắc chắn không cần dữ liệu. `siemctl` không bao giờ tự xoá volume.
 
 Sinh mật khẩu mới cho một kho cũ là tự khoá mình ở ngoài, và `SIEM_INSTALL_KEY` mới thì mọi bí mật trong PostgreSQL thành rác.
@@ -175,7 +177,16 @@ Quyền quản trị còn đòi mã hai lớp; web dẫn đi đăng ký sau khi 
 
 ### 3.13 Đã chạy thật
 
-Ghi sau khi chạy (ticket 04).
+Ngày 30/12/2026, sau ticket 03, trên máy làm việc (cạnh bản cài hằng ngày, không đụng tới nó): dự án `siemthu3b`, dải `10.91.97`, `-port-offset 20000`, thư mục tạm.
+
+- Kiểm máy đạt; bí mật, CA, chứng chỉ, `siem.yaml` sinh ra; ba kho khoẻ; bảng (cả `0008`), 5 topic, luật hạt giống và múi giờ xong. Lệnh thoát 1 với câu "chưa dựng phần còn lại", đúng như mã ticket 03.
+- Chạy lại hai lần: mọi tệp giữ nguyên nội dung, quyền và giờ sửa; container không tạo lại.
+- `openssl verify -verify_hostname localhost` đạt; giới hạn tên của CA là critical. `secrets/` 0700, tệp bí mật và khoá 0600.
+- `docker inspect` của mọi container: không thấy giá trị bí mật nào, không thấy dòng nào của khoá lá.
+- `siemctl compose ps`: chỉ có cổng ở `127.0.0.1`, Kafka không mở cổng. `compose run --rm siemctl user list` chạy được.
+- Dọn bằng `siemctl compose down --volumes`.
+
+Chưa thử: giết thật giữa chừng (mới giả lập trong `TestInstall_Rerun`), `-name`/`-ip` trên mạng thật, máy trống.
 
 ## 4. Danh tính
 
@@ -216,7 +227,7 @@ Bộ cài in tiến độ ra stdout, mỗi phép kiểm và mỗi bước một 
 | Mỗi điều kiện kiểm máy hỏng một cách, kèm số đo và số cần | `TestPreflight_Refuses` |
 | Còn volume mà mất khoá; bản cài bằng script | `TestInstall_RefuseLostKey` (ca nano 21), `TestInstall_RefuseScriptInstall` |
 | `api`, `jobs`, `event-sink` trên kho trống hay của bản cài khác | `TestStart_WrongDataVolume` (ca nano 5, integration) |
-| Giết ở từng lời gọi Docker rồi chạy lại; lần chạy thứ hai không đổi tệp nào | `TestInstall_Rerun` |
+| Giết ở từng lần ghi tệp và từng lệnh `compose` rồi chạy lại; lần chạy thứ hai không đổi tệp nào | `TestInstall_Rerun` |
 | Cổng chỉ ở loopback; có `-ip` thì đúng ba cổng mở | `TestInstall_OnlyLoopback` |
 | Không bí mật trong dòng lệnh, `compose.env`, `compose.yaml`, đầu ra | `TestInstall_NoSecretLeaks_T05` |
 | CA giới hạn tên; tên ngoài danh sách không kiểm được | `TestPKI_NameConstraints_T64` |
@@ -236,6 +247,7 @@ Bộ cài in tiến độ ra stdout, mỗi phép kiểm và mỗi bước một 
 ## 10. Nợ và việc còn mở
 
 - TD-75: chưa có image phát hành, nên người cài phải tự dựng (`make image`, `make image-postgres`). Tiêu chí "máy ảo trống trong 30 phút kể cả tải" chưa đạt được tới khi có.
+- TD-76: bản cài bằng `siemctl install` **chưa có lịch sao lưu** nào; `compose` được đặt `SINGLE_ARCHIVE_MODE=off`, `SINGLE_BACKUP_REV=off`. Kế hoạch mục 3B.10 đòi "lịch sao lưu bật sẵn", mà chưa ticket nào nhận việc đó.
 - TD-74: ổ ClickHouse trống thật làm target chờ thay vì thoát.
 - Việc thử 6 của kế hoạch (IP nguồn UDP và `ufw` ở mạng máy chủ) cần máy thứ hai.
 - G3B-6 đòi lệnh cài nói về việc tải GeoIP hằng tháng; câu đó thêm cùng ticket 15.
@@ -245,3 +257,4 @@ Bộ cài in tiến độ ra stdout, mỗi phép kiểm và mỗi bước một 
 - Không có `-name`, `-ip` thì cả ba cổng nhận chỉ nghe `127.0.0.1`, như `setup.sh`. Muốn mặc định mở cho mạng nhà thì đổi một dòng, nhưng đó là mở biên B2 cho mọi bản cài.
 - Ca nano 5 (mục 3.12): ổ trống thật không làm `api`, `jobs`, `event-sink` thoát. Muốn đúng chữ "không chạy" thì cần một tài khoản ClickHouse khai trong cấu hình máy chủ, tức thêm một bí mật và một ADR.
 - `siem_search` được thêm quyền đọc bảng `install`.
+- Sao lưu (TD-76): đề nghị thêm vào ticket 48, trước khi xoá `setup.sh` và các unit của systemd. Cái mất nếu để vậy: bản cài bằng `siemctl install` hỏng đĩa là mất cảnh báo, người dùng và token. Đừng cài bản giữ log thật bằng lệnh mới trước khi việc này xong.

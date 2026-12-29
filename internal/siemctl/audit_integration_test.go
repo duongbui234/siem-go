@@ -66,6 +66,8 @@ var commandKinds = map[string]string{
 	// Ghi tệp của bản cài và gọi Docker. Mọi thay đổi trong kho đi qua lệnh siemctl khác chạy trong image, và mỗi lệnh
 	// đó tự ghi kiểm toán.
 	"install": localOnly,
+	// Chạy docker compose của bản cài. Lệnh siemctl chạy trong đó tự ghi kiểm toán.
+	"compose": localOnly,
 	"query":            reads, "rule validate": reads, "rule test": reads, "rule diff": reads, "rule sync": writes, "rule release": writes,
 	"rule status": reads,
 }

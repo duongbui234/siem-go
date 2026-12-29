@@ -56,7 +56,8 @@ import (
 )
 
 const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
-       siemctl install [-dir path] [-project name] [-port-offset n] [-image ref] [-postgres-image ref] [-name host]... [-ip address]...
+       siemctl install [-dir path] [-project name] [-subnet a.b.c] [-port-offset n] [-image ref] [-postgres-image ref] [-name host]... [-ip address]...
+       siemctl compose [-dir path] <docker compose arguments>...
        siemctl install timezone <name> [-if-unset]
        siemctl source create <name> -parser <parser> [-tz <timezone>] [-class <class>] [-silent-after <duration>] [-mask=false]
        siemctl source update <name> [-parser <parser>] [-tz <timezone>] [-class <class>] [-silent-after <duration>] [-mask=true|false]
@@ -209,6 +210,8 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runAPIKey(ctx, args[1:], env, out, errOut)
 		case "install":
 			return runInstall(ctx, args[1:], env, out, errOut)
+		case "compose":
+			return runCompose(ctx, args[1:], env, in, out, errOut)
 		}
 	}
 	return &UsageError{Err: errors.New(usage)}

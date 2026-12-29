@@ -184,7 +184,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |
 | `installer` | Thân của `siemctl install`: kiểm máy, dò dữ liệu cũ, rồi dựng bản cài kiểu một máy bằng Docker Compose. Docker và phép đo máy đi qua interface; không nối vào kho, việc cần kho thì chạy `siemctl` trong image | có          |
 
-Ngoài `internal/` còn hai gói chỉ chứa tệp nhúng và không import gói nào của siem-go: `migrations` (lược đồ) và `deploy/collectors` (bốn tệp cấu hình mẫu của collector, `web` hiện chúng ở trang nguồn).
+Ngoài `internal/` còn ba gói chỉ chứa tệp nhúng và không import gói nào của siem-go: `migrations` (lược đồ), `deploy/collectors` (bốn tệp cấu hình mẫu của collector, `web` hiện chúng ở trang nguồn) và `deploy` (`compose.yaml` cùng hai tệp nó gắn, `installer` chép ra thư mục cài).
 
 ### 3.3 Chiều phụ thuộc
 
@@ -273,6 +273,7 @@ flowchart TB
     CTL --> DE
     CTL --> NO
     CTL --> LE
+    CTL --> IS[installer]
     CTL --> RE
     CTL --> AR
     CTL --> CO
