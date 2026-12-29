@@ -1,0 +1,307 @@
+# LLD 12: `matcher`, bảng tra và danh sách tải
+
+**Trạng thái:** Phần `matcher` (mục 3.1 tới 3.9) đã duyệt theo uỷ quyền (ddevtk, 27/12/2026): đủ mười câu đầu của tiêu chí. Phần bảng tra và danh sách tải (mục 3.10, 3.11) **chờ một ADR** trước ticket 29, vì nó thêm tài khoản ClickHouse (mục 12).
+**Thuộc giai đoạn:** 3B, đợt B ([kế hoạch](../ke-hoach/giai-doan-3b.md) mục 3B.4, 3B.5).
+**Ticket:** 25 (tài liệu này), 26 tới 28 (`matcher`), 29 tới 32 (bảng tra, danh sách tải).
+
+## Tiêu chí đủ thiết kế
+
+| # | Câu | Ở đâu |
+|---|---|---|
+| 1 | Mục tiêu, `INV`, `NFR` | Mục 1 |
+| 2 | Phương án đã loại | Mục 11 |
+| 3 | Hợp đồng đã thử trên đúng phiên bản | Mục 2 (ClickHouse 26.8.62.8); hợp đồng Kafka và PostgreSQL thử bằng test integration của ticket 26 tới 28 |
+| 4 | Sơ đồ tuần tự có nhánh lỗi | Mục 3.1, 7 |
+| 5 | Danh tính và mối đe doạ | Mục 5 |
+| 6 | Trần có số và điều xảy ra khi chạm | Mục 6 |
+| 7 | Số đo và log | Mục 8 |
+| 8 | Kế hoạch test gồm đường hỏng | Mục 10 |
+| 9 | Đường chuyển đổi giữ cây xanh | Mục 9 |
+| 10 | Câu còn mở không chặn | Mục 12 |
+| 11 | Không còn gì cần ddevtk | Chưa, cho phần bảng tra (mục 12) |
+
+## 1. Phạm vi
+
+`matcher` đọc `events.norm`, khớp luật không nhớ trạng thái, ghi tín hiệu vào `alert`; `jobs` đọc `alert` và đi chung đường cảnh báo với luật theo lịch (ADR-0022, ADR-0036 mục 5).
+
+Phải giữ: INV-02 (chỉ commit sau khi tín hiệu đã bền), INV-05 (đọc lại không sinh cảnh báo thứ hai), INV-06 (không bỏ sót im lặng: mọi chỗ không xét thành khoảng hở hay sự cố), INV-08 (`matcher` và kho cùng tập khớp), INV-10 (mọi thứ có trần), NFR-04 (cảnh báo trong 30 giây), NFR-17 (luật hỏng không làm chậm đường nhận).
+
+Ngoài phạm vi: lệnh `lookup` chạy trong luật (ticket 30), `dataset: signals`, "lần đầu thấy", luật có trạng thái.
+
+## 2. Đã chạy thử
+
+Chạy trên lab ngày 30/12/2026, ClickHouse 26.8.62.8, database tên ngẫu nhiên, đã xoá database và tài khoản tạo ra.
+
+**Phép thử 2: `ip_trie` với cột `IPv6` chứa IPv4, một triệu dòng.**
+
+- Tiền tố viết dạng IPv4 (`10.1.2.3/32`) khớp đúng cột `IPv6` đang giữ `::ffff:10.1.2.3`, khớp dải hẹp nhất qua các tầng /8, /16, /24, /32. Dạng `::ffff:172.16.0.0/108` cũng khớp. **Không cần** phương án "ghi tiền tố dạng `::ffff:`" của kế hoạch.
+- ClickHouse tính mọi thứ trong **một** không gian 128 bit: `::/0`, `::/64`, `::ffff:0:0/96` cũng khớp địa chỉ IPv4. Địa chỉ `::` (bảng `events` dùng cho "không có IP") khớp `::/0`. Hai hệ quả bắt buộc ở mục 3.10: cây Go tính trên cùng không gian đó, và câu SQL không tra địa chỉ `::`.
+- 1.000.000 tiền tố (IPv4 và IPv6 lồng nhau): `element_count` 1.000.000, `bytes_allocated` 63,5 MiB, nạp 3,2 giây. 200.000 địa chỉ hỏi so với phép tính tham chiếu bằng Go: **0 chỗ khác** (108.147 lần khớp); 200.000 `dictGet` trong một câu hết 36 ms.
+- RAM dưới 1 GB nên **giữ G3B-7** (mỗi bản của mỗi bảng một dictionary).
+
+```sql
+CREATE DICTIONARY db.d (prefix String, v String)
+PRIMARY KEY prefix
+SOURCE(CLICKHOUSE(QUERY 'SELECT key AS prefix, vals[1] AS v FROM db.lookup_rows WHERE name=\'x\' AND version=1'
+                  USER 'u' PASSWORD 'p'))
+LAYOUT(IP_TRIE) LIFETIME(0);
+SELECT dictGetOrDefault('db.d', 'v', tuple(ip_col), '-') FROM t;
+```
+
+**Phép thử 3: DDL có phải ghi mật khẩu không, tài khoản đọc cần quyền gì.**
+
+- **Phải ghi.** Không có `USER` thì nguồn đăng nhập bằng `default` (không có ở bản cài) và lỗi `AUTHENTICATION_FAILED`; có `USER` không mật khẩu cũng vậy. Chạy được với tài khoản `HOST LOCAL` chỉ có `SELECT ON db.lookup_rows`.
+- Mật khẩu hiện `[HIDDEN]` ở `SHOW CREATE` và `system.tables`, không vào `query_log` hay log máy chủ, nhưng **nằm rõ trong một tệp metadata trên đĩa**.
+- Đổi mật khẩu tài khoản nguồn: dictionary đã nạp vẫn trả lời; `SYSTEM RELOAD` lỗi; sau `DETACH`/`ATTACH` (giống khởi động lại) `dictGet` lỗi. **Đổi mật khẩu phải tạo lại mọi dictionary.**
+- Named collection không dùng được: tài khoản quản trị của lab không có quyền `CREATE NAMED COLLECTION`, muốn có phải sửa cấu hình máy chủ.
+- Tài khoản đọc cần `dictGet`, kể cả khi đã có `SELECT ON db.*`. `GRANT dictGet ON db.*` cấp được trước khi dictionary tồn tại và áp cho chúng; chạy được với `readonly = 2`; lần `dictGet` đầu tự nạp; tài khoản đọc không đọc được bảng nguồn.
+- Tài khoản phát hành cần `SELECT, INSERT ON db.lookup_rows`; `CREATE DICTIONARY, DROP DICTIONARY, dictGet ON db.*`; `SELECT ON system.dictionaries`. `SYSTEM RELOAD DICTIONARY` chỉ cấp được ở `*.*` (cấp ở database làm hỏng cả câu `GRANT`) nên không dùng: nạp bằng một `dictGet`.
+
+## 3. Thiết kế
+
+### 3.1 Đường đi
+
+```mermaid
+sequenceDiagram
+    participant EN as events.norm
+    participant M as matcher
+    participant A as alert
+    participant J as jobs
+    participant PG as PostgreSQL
+    PG-->>M: bản chụp luật (chỉ đọc, làm mới mỗi 5 giây)
+    loop mỗi lô tới 500 bản ghi
+        EN->>M: Poll
+        M->>M: khớp, ngắt luật hỏng, áp trần
+        M->>A: Signal và RuleHealth, chờ xác nhận
+        alt Kafka không nhận
+            M->>M: thử lại, không commit (đang tắt thì thoát, đọc lại sau)
+        else đã bền
+            M->>EN: commit offset (metadata: giờ bản ghi cuối)
+        end
+    end
+    A->>J: Poll
+    J->>PG: ngoại lệ, định nghĩa và chế độ của luật, tín hiệu đã ghi
+    J->>EN: tín hiệu thành sự kiện Detection Finding, chờ xác nhận
+    alt hàng đợi đầy 90% hay Kafka hỏng
+        J->>J: không commit, thử lại cả lô
+    end
+    J->>PG: một giao dịch: tín hiệu, cảnh báo, hộp thư chờ, khoảng hở
+    J->>A: commit offset
+```
+
+Chết ở bất cứ mũi tên nào thì lô được đọc lại: `signal_id` và mã cảnh báo tính từ dữ liệu nên ra như cũ (INV-05).
+
+### 3.2 Tệp luật `kind: realtime`
+
+```yaml
+id: log-cleared
+version: 1
+name: Nhật ký Security bị xoá
+severity: high
+mode: record
+kind: realtime          # mặc định scheduled
+window: 5m              # tuỳ chọn: khoảng gộp cảnh báo, mặc định 5m
+entity: [device.hostname]
+query: class_uid=1003 device.hostname=* | where process.name != "backup.exe"
+```
+
+- `every`, `step`, `wait` bị từ chối: luật chạy trên từng sự kiện nên không có chu kỳ.
+- `window` là khoảng gộp: sự kiện cùng thực thể trong cùng khoảng vào một cảnh báo, canh theo epoch như cửa sổ của luật theo lịch. Khoá cảnh báo dùng đầu khoảng (ADR-0036 mục 5).
+- `entity` như luật khớp từng sự kiện hôm nay: một hay hai trường, hoặc `[event_id]`.
+- Câu chỉ được có bộ lọc, `where`, `eval` (và `lookup` khi ticket 30 có). `stats`, `sort`, `rex`, `head`, `table`, "lần đầu thấy" bị từ chối lúc lưu, kèm câu bảo đổi sang `kind: scheduled`. Hàm đọc giờ (`now`, `hour`…) và `earliest`, `latest` bị từ chối như mọi luật.
+- Khoá `tests` chạy cả `where` và `eval`; "thử trên dữ liệu cũ" đọc kho bằng cùng bộ lọc rồi chạy `where`, `eval` bằng Go.
+- Nguồn `findings` không bao giờ được xét; nguồn `audit` chỉ khi câu nêu đích danh `source_id=audit` (T-68), như luật theo lịch.
+
+Luật theo lịch không đổi gì. Bộ chạy theo lịch bỏ qua luật `realtime` (trừ luật hỏng, để lỗi của nó vẫn hiện ở trang sức khoẻ).
+
+### 3.3 Bảng luật, trần và bản chụp
+
+- `siem.rules` thêm cột `realtime boolean NOT NULL DEFAULT false`, đặt ở mọi đường ghi. Luật cũ đều là theo lịch nên mặc định đúng.
+- Trần: luật theo lịch 200 (như cũ); luật tức thời **đang bật** (`record`, `alert`) 2.000; tổng luật tức thời kể cả nháp và tạm dừng 4.000. Bật, tạo, sửa hay `rule sync` vượt trần thì bị từ chối.
+- `siem.config_versions` thêm loại `rules`, tăng bằng trigger trên `siem.rules` (hoãn tới lúc commit, để hai giao dịch ghi không khoá chéo nhau). Trigger thay vì sửa từng đường ghi: đường ghi mới không quên được.
+- `matcher` giữ bản chụp (ADR-0023) gồm luật tức thời đang bật, lưu xuống `state_dir`, nên khởi động được khi PostgreSQL chết. Cỡ để kiểm "bảng teo" là **tổng số dòng của bảng luật** (không bao giờ giảm), không phải số luật tức thời: tắt nửa số luật là việc bình thường. Kết nối của `matcher` chỉ chạy giao dịch `READ ONLY` (ADR-0022).
+- Tập luật đổi **nguyên bản ở ranh giới lô**. Luật không biên dịch được thì bỏ qua riêng nó; bộ chạy theo lịch ghi lỗi của nó vào sức khoẻ.
+
+### 3.4 Hợp đồng topic `alert`
+
+Khoá, header và thân:
+
+| `kind` (header) | Khoá | Thân (protobuf, `siem.alert.v1`) |
+|---|---|---|
+| `signal` | `signal_id` (16 byte) | `Signal{install_id, rule_id, rule_version, event}`; `event` là nguyên văn bản ghi `events.norm` |
+| `rule_health` | `rule_id` | `RuleHealth{install_id, rule_id, rule_version, state, reason, from, to, dropped, retry_at}`; `state`: `disabled`, `resumed`, `truncated`, `lost` |
+
+Thân mang cả sự kiện thay vì chỉ thực thể để `jobs` xét ngoại lệ (đọc được mọi trường) và tính thực thể bằng đúng hàm của luật theo lịch. Sự kiện đã bị chặn 900 KB ở `normalizer` nên bản ghi dưới 1 MiB. Chỉ thêm trường, không đổi nghĩa.
+
+`jobs` không tin khoá hay thân hơn mức cần: tự tính lại `signal_id`; kiểm `install_id`; `(rule_id, rule_version)` phải có trong `rule_versions`; sự kiện qua cùng phép kiểm của `event-sink`. Bản ghi hỏng thì đếm, ghi log mã lỗi (không nội dung) và bỏ qua, để một bản ghi không chặn cả topic. Bản ghi của bản cài khác thì dừng tiến trình.
+
+### 3.5 `matcher`: vòng đọc và phép khớp
+
+- Target riêng `matcher` (có trong `-target=all`), consumer group `matcher`, đọc từ đầu khi chưa có offset. Nhiều bản chia partition: thêm bản là tăng được và một bản chết thì bản khác đọc tiếp.
+- Mỗi lô: lấy tập luật hiện tại; đọc tới 500 bản ghi (chờ tối đa 1 giây để còn gửi nhịp `rule_health`); giải bằng cùng phép kiểm của `event-sink` (bản ghi mà sink đẩy vào DLQ thì `matcher` bỏ qua); khớp; ghi `alert`; **chờ xác nhận của mọi bản ghi**; commit offset.
+- Một dòng cho mọi luật: `match.EventRow` viết sự kiện thành đúng dạng chữ mà kho đưa lên (cổng 0 và `::` là thiếu, IPv4 ánh xạ gỡ về IPv4, giờ cắt tới mili giây), rồi chính bộ tính của `query` chạy bộ lọc, `where`, `eval`. Một bài test đi qua mọi trường của bảng trường: thêm trường vào `query` mà quên `EventRow` thì đỏ (INV-08).
+- Luật xếp sẵn theo lớp OCSF: điều kiện `class_uid=…` hay `IN` nằm ở tầng `AND` ngoài cùng quyết định luật vào lớp nào; không có thì luật xét mọi lớp.
+
+### 3.6 Ngắt riêng một luật
+
+**Panic.** Mỗi lần khớp một luật nằm trong một hàm riêng có `recover` (chỗ `recover` thứ ba của dự án, quy-tac-code §3). Log ERROR gồm mã luật, phiên bản và stack, **không** giá trị panic (nó có thể mang nội dung log); đếm `siem_record_panics_total{stage="match"}`.
+
+**CPU.** Đo từng luật trên 1 trong 64 sự kiện. Lần đo quá 1 ms được đo lại ngay và lấy số nhỏ hơn: phép khớp không có tác dụng phụ, còn một lần GC hay mất CPU không rơi vào cả hai lần. Thời gian ước lượng (tổng đo × 64) cộng theo **phút của `received_at`**; quá 3 giây (5% một nhân) thì ngắt. Tính theo phút của log chứ không theo đồng hồ treo tường: khi đọc bù, một phút thật xử lý nhiều phút log, và đếm theo đồng hồ sẽ ngắt cả luật lành.
+
+**Thử lại** sau 5 phút, 30 phút, rồi 6 giờ một lần (như ADR-0034). Chạy yên một giờ thì đếm lại từ đầu; phiên bản mới của luật xoá bộ đếm. Trạng thái ngắt ở trong bộ nhớ của từng bản `matcher`: khởi động lại thì thử lại (và ngắt lại nếu vẫn hỏng).
+
+**Trần tín hiệu.** Mỗi luật mỗi phút `received_at`: 1.000 tín hiệu đầu đi hết, sau đó chỉ nhận thực thể chưa thấy trong phút đó, tới 2.000. Phần bỏ được đếm và báo bằng `rule_health{truncated}` mang khoảng `[sự kiện bỏ đầu tiên, sự kiện bỏ cuối]` và số đã bỏ cộng dồn. Trần tính trên mỗi bản `matcher` (TD-87).
+
+**Nhịp báo.** Luật đang bị ngắt gửi `disabled` mỗi phút, `to` là giờ hiện tại; bật lại thì gửi `resumed`. `jobs` không cần biết bản nào còn sống để khoảng hở đúng.
+
+### 3.7 `jobs` đọc `alert`
+
+Consumer group `alerts`; lô tới 500 bản ghi; nhiều bản `jobs` chia partition.
+
+1. Giải bản ghi (mục 3.4). Định nghĩa luật lấy từ `rule_versions` đúng phiên bản trong tín hiệu (tên, mức độ, câu, thực thể, khoảng gộp, thời gian nguội); **chế độ** lấy từ `siem.rules` lúc xử lý, nên đổi từ `alert` về `record` thì tín hiệu còn trong hàng không kêu nữa.
+2. Theo từng luật: đọc ngoại lệ đang bật; dựng tín hiệu bằng đúng hàm thực thể và chặn của luật theo lịch (thực thể rỗng thì thực thể là `event_id`, mỗi sự kiện một cảnh báo); bỏ cái đã ghi (`rule_signals`); ghi phần còn lại vào `events.norm` thành Detection Finding. Đường ghi này dừng ở 90% hàng đợi như `normalizer`; khi đó không commit, lùi rồi thử lại.
+3. Một giao dịch PostgreSQL cho mỗi luật: khoá dòng `rule_state` của luật (tạo nếu chưa có) để hai bản `jobs` không ghi chen nhau; ghi `rule_signals` (biết cái nào **mới**); với từng (thực thể, khoảng gộp) cộng **số tín hiệu mới** vào cảnh báo (khác luật theo lịch, vốn đếm lại cả cửa sổ trong kho: ở đây kho có thể chưa nhận sự kiện); thời gian nguội, ngoại lệ, chế độ như luật theo lịch; đưa tin vào hộp thư chờ cùng giao dịch.
+4. Commit offset. Chết giữa 2 và 4 thì đọc lại: tín hiệu ghi lại cùng mã, cùng phiên bản (kho giữ một), cảnh báo không cộng thêm vì tín hiệu không còn mới.
+
+`merged_windows` của luật tức thời đếm khoảng mới theo thứ tự đến; sự kiện tới muộn rơi vào khoảng cũ hơn không được đếm, tức đếm thiếu chứ không đếm thừa (TD-88).
+
+Bản tin `rule_health`: `disabled` ghi khoảng hở (`matcher_panic`, `matcher_cpu`) và đặt `last_error` của luật; `resumed` xoá `last_error` và đóng khoảng; `truncated` ghi khoảng hở `rate_limit` kèm cột `dropped`; `lost` ghi khoảng hở `events_lost`. Ghi lại cùng bản tin không đổi gì (khoá khoảng hở và `greatest`).
+
+### 3.8 Canh luật tức thời
+
+Việc nền `rule-check` (mỗi phút, có lease):
+
+- tạo dòng `rule_state` cho luật tức thời đang bật, và đặt `covered_until = now()`;
+- luật vừa bật lại sau tạm dừng hay nháp thì ghi khoảng hở `paused` từ mốc cũ tới `resumed_at` (INV-06);
+- không xét "chạy trễ" (không có chu kỳ); thay vào đó luật đang có `last_error` (bị ngắt) là sự cố gấp `rule-matcher:<mã>`;
+- `last_error` của luật tức thời không còn nhịp 5 phút thì xoá: bản `matcher` giữ nó đã chết;
+- khoảng hở `rate_limit` tính vào sự cố "không phủ hết" như `too_many_entities`.
+
+Việc nền `matcher-check`: offset đã commit của group `matcher` không tiến trong 5 phút trong khi `events.norm` còn bản ghi chưa đọc thì mở sự cố gấp `matcher-stuck`. Đây là chỗ bắt được "mọi `matcher` đã chết", thứ mà không việc nào khác thấy vì `event-sink` vẫn chạy. Chậm mà vẫn tiến thì chỉ thấy ở số đo lag.
+
+Trang sức khoẻ: luật tức thời không có trạng thái "chưa chạy lần nào".
+
+### 3.9 Phần chưa đọc bị xoá
+
+Cả hai consumer commit offset kèm metadata là giờ của bản ghi cuối đã xử lý. Bản ghi đầu của một lô có offset **lớn hơn** offset đã commit nghĩa là phần giữa đã bị Kafka xoá trước khi đọc. `matcher` gửi `rule_health{lost}` cho mọi luật tức thời đang bật; `jobs` tự ghi khoảng hở `alert_lost` cho chúng. Khoảng là từ giờ trong metadata tới giờ của bản ghi đầu còn lại.
+
+Không bắt được: nhóm nghỉ lâu tới mức Kafka xoá cả offset (mặc định 7 ngày) hoặc topic bị tạo lại (TD-85).
+
+### 3.10 Bảng tra (ticket 29 tới 31; chờ ADR)
+
+```sql
+-- PostgreSQL
+siem.lookups (name text PRIMARY KEY, kind text CHECK (kind IN ('ip','domain','hash','text')),
+              key_column text, columns text[], ...);
+siem.lookup_versions (name text, version bigint, state text CHECK (state IN ('loading','ready','rejected')),
+              rows int, sha256 bytea, body bytea, reject_reason text, created_at timestamptz,
+              PRIMARY KEY (name, version));         -- một bản là một dòng, không sửa
+-- ClickHouse
+CREATE TABLE siem.lookup_rows (name LowCardinality(String), version UInt64, key String, vals Array(String))
+ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
+```
+
+- **Thân một bản:** các dòng đã chuẩn hoá, xếp theo khoá, cột cách nhau bằng tab, thoát `\t \n \\`; nén gzip. `sha256` tính trên bản **chưa nén** nên không phụ thuộc thư viện nén.
+- **Chuẩn hoá khoá lúc nạp:** IP và CIDR qua `netip`, IPv4 ánh xạ gỡ về IPv4; từ chối tiền tố IPv6 trùm lên vùng IPv4 ánh xạ (`::/0` tới `::/80`, `::/96` chứa `::ffff:0:0`), vì nó khớp mọi IPv4 (phép thử 2); tên miền chữ thường, bỏ dấu chấm cuối; băm chữ thường; hai dòng cùng khoá là lỗi.
+- **Khớp IP bằng Go:** một không gian 128 bit (IPv4 là `::ffff:a.b.c.d/(96+n)`), dải hẹp nhất thắng; địa chỉ thiếu không tra. Cây tiền tố, có benchmark một triệu dòng (kế hoạch ước 91 MB, 50 ns).
+- **ClickHouse:** mỗi bản một dictionary `siem.lk_<tên>_v<bản>` (G3B-7): IP là `IP_TRIE`, còn lại `COMPLEX_KEY_HASHED`, `LIFETIME(0)`. Câu dịch ra `dictGetOrDefault(..., tuple(cột), '')`, có chặn `cột != toIPv6('::')`; khoá chữ được chuẩn hoá trong SQL giống lúc nạp. Câu SQL không bao giờ chứa dữ liệu của bảng.
+- **Phát hành một bản:** ghi `loading` → chép vào `lookup_rows` → tạo dictionary → `dictGet` một lần rồi đếm `element_count` bằng số dòng → `ready` và tăng `config_versions('lookups')`. Hỏng ở đâu thì bản ở `loading`/`rejected` và bản cũ dùng tiếp. Giữ bản trước ít nhất một giờ và tới khi dò lùi xong, rồi `DROP DICTIONARY` và xoá dòng.
+- Bản chụp bảng tra tới `matcher`, `jobs`, `api`; câu truy vấn ghi số bản; tín hiệu ghi bản đã dùng.
+- **Tài khoản (cần ADR):** `siem_lookup_source` (`HOST LOCAL`, chỉ `SELECT ON siem.lookup_rows`, mật khẩu nằm trong DDL); `siem_lookup_writer` cho `jobs` (quyền ở mục 2); `siem_reader`, `siem_search` thêm `dictGet ON siem.*`. `siemctl migrate up` đổi mật khẩu nguồn thì tạo lại dictionary của mọi bản `ready`.
+
+### 3.11 Danh sách tải (ticket 32)
+
+- Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi công. Chỉ `https`.
+- Đi qua `platform/egress` với một `Client` **riêng, `Allow` rỗng**: danh sách `egress.allow` dành cho webhook do người vận hành khai, không được mở đường cho địa chỉ tải người dùng web đặt. Tự theo tối đa 3 chuyển hướng, mỗi bước qua phép kiểm của `egress` (T-37). Thân tối đa 100 MB, 60 giây.
+- Từ chối bản mới (giữ bản cũ, báo động): lỗi, rỗng, mất quá nửa số dòng, dải IPv4 rộng hơn /8 hay IPv6 rộng hơn /32, dải nội bộ (T-36). Spamhaus tải nhiều nhất mỗi giờ một lần; khoá abuse.ch kiểu `Secret`.
+
+## 4. Gói và chiều phụ thuộc
+
+| Gói | Thêm gì | Được import |
+|---|---|---|
+| `match` (mới) | `EventRow`, tập luật, ngắt riêng, trần, vòng đọc | `query`, `ids`, `platform`, `gen`. **Không** `ingest`, `storage`, `detect` |
+| `detect` | bản chụp luật, xử lý `alert`, việc `matcher-check` | như cũ |
+| `alert` | cộng dồn số sự kiện | như cũ |
+| `app` | target `matcher`, bộ đọc `alert` trong `jobs`, đổi luật của bảng thành luật của `match` | mọi gói |
+
+`match` nhận phép giải bản ghi từ `app` (dùng `sink/row.Decode`) thay vì import `sink`, vì `sink` kéo theo `storage`.
+
+## 5. Danh tính và đe doạ
+
+`source_id` của tín hiệu lấy từ sự kiện, do cửa nhận đặt theo danh tính kết nối (INV-03). Topic `alert` cùng biên tin cậy với `events.norm`: ai ghi được Kafka thì đã bơm được sự kiện giả.
+
+| Mã | Đe doạ | Biện pháp | Còn lại |
+|---|---|---|---|
+| T-16 | Luật hỏng làm dừng luật khác | Mục 3.6; `event-sink` là nhóm đọc khác | Lỗi giết cả tiến trình (tràn stack, OOM) thì `matcher` khởi động lại và đọc lại lô |
+| T-75 | Người gửi log chế sự kiện làm một luật panic hay chậm để **tắt chính luật đó** | Chỉ tắt luật đó; sự cố gấp, khoảng hở, thử lại | Kẻ đó làm mù được một luật ít nhất 5 phút; sự kiện vẫn vào kho và thử lại được trên dữ liệu cũ |
+| T-76 | Dội thực thể để chạm trần tín hiệu rồi mới tấn công | Trần theo phút, khoảng hở có số đã bỏ, sự cố gấp "không phủ hết" | Tín hiệu vượt trần không thành cảnh báo |
+| T-77 | Bản ghi giả hay của bản cài khác trong `alert` | Kiểm mã bản cài, luật và phiên bản, phép kiểm sự kiện; `signal_id` tự tính | Như `events.norm`: biên là Kafka |
+| T-78 | `matcher` chết hết, luật tức thời im mà không ai biết | Sự cố `matcher-stuck` | Nhóm chưa từng commit thì chưa canh |
+| T-79 | Đọc đĩa ClickHouse lấy mật khẩu trong DDL của dictionary (ticket 31) | Tài khoản `HOST LOCAL` chỉ đọc `lookup_rows` | Người đọc được đĩa đã đọc được cả bảng |
+
+## 6. Trần
+
+| Trần | Giá trị | Chạm thì sao |
+|---|---|---|
+| Luật tức thời đang bật | 2.000 (tổng 4.000) | Từ chối bật thêm |
+| CPU một luật | 3 giây mỗi phút log | Ngắt, khoảng hở, sự cố |
+| Tín hiệu một luật | 1.000, sau đó chỉ thực thể mới, tới 2.000, mỗi phút mỗi bản | Khoảng hở kèm số bỏ |
+| Lô đọc | 500 bản ghi | Lô sau |
+| Bộ đếm trần giữ | 8 phút log gần nhất mỗi luật | Phút cũ nhất bị quên |
+| Bản ghi `alert` | 1 MiB (Kafka) | Không xảy ra: sự kiện đã chặn 900 KB |
+
+## 7. Hỏng thì sao
+
+| Hỏng | Hệ quả |
+|---|---|
+| PostgreSQL chết | `matcher` khớp tiếp bằng bản chụp (kể cả sau khi khởi động lại); tín hiệu chờ ở `alert`; `jobs` không commit, thử lại |
+| Kafka chết | `matcher` và `jobs` không commit; đọc lại khi sống |
+| Hàng đợi `events.norm` đầy 90% | `jobs` dừng ghi tín hiệu, không commit `alert` |
+| `matcher` chết giữa lô | Lô được đọc lại, cùng `signal_id` |
+| `jobs` chết giữa ghi tín hiệu và commit | Một tín hiệu, một cảnh báo (INV-05) |
+| `matcher` chậm hay chết hết | Cảnh báo trễ; `matcher-stuck`; `event-sink` không ảnh hưởng |
+| Kafka xoá phần chưa đọc | Khoảng hở `events_lost` hay `alert_lost` (mục 3.9) |
+| Bản chụp luật bị từ chối | Giữ bản cũ, báo động (ADR-0023) |
+
+## 8. Đo và log
+
+`matcher`: `siem_match_events_total`, `siem_match_signals_total{rule}`, `siem_match_dropped_total{rule}`, `siem_match_disabled{rule}`, `siem_match_rules`, `siem_match_batch_seconds`, `siem_record_panics_total{stage="match"}`, lag của group `matcher`. `jobs`: `siem_alert_records_total{kind,result}`, lag của group `alerts`, và các số `siem_detect_*` sẵn có theo luật. Log chỉ mã luật, phiên bản, lý do, giờ, offset; không giá trị thực thể, không nội dung sự kiện.
+
+## 9. Chuyển đổi
+
+- Migration PostgreSQL: cột `realtime`, loại `rules` trong `config_versions` và trigger, cột `rule_gaps.dropped`. Không sửa dữ liệu cũ.
+- Topic `alert` đã được khai từ giai đoạn 1 (`kafkax.Topics`), không thêm gì ở lab hay bộ cài.
+- Quay lui về bản cũ: luật `realtime` bị bản cũ coi là hỏng ("not supported yet") và hiện ở trang sức khoẻ; không mất dữ liệu.
+
+## 10. Test
+
+| Mã | Bài |
+|---|---|
+| INV-02 | `TestMatch_NotDurable_INV02`: ghi `alert` hỏng thì không commit |
+| INV-05 | `TestMatch_KillBeforeCommit_INV05`; `jobs` bị giết giữa ghi tín hiệu và commit: một cảnh báo |
+| INV-08 | `TestMatch_SameAsStore_INV08` (kho thật và `matcher` cùng tập); test đủ trường của `EventRow` |
+| INV-10 | `TestMatch_FlushLimit_INV10`; trần 2.000 luật |
+| T-16 | `TestMatch_PanicRule_T16`, `TestMatch_SlowRule_T16` (đồng hồ giả); luật khác vẫn khớp, `event-sink` không chậm |
+| NFR-04 | 100 dòng khớp, ít nhất 99 cảnh báo ở `GET /v1/alerts` trong 30 giây |
+| 3.9 | Xoá phần đầu topic bằng `kafka-delete-records` rồi đọc: có khoảng hở |
+
+## 11. Phương án đã loại
+
+- **Matcher ghi PostgreSQL thẳng** (bỏ `alert`): trái ADR-0022; PostgreSQL chậm làm chậm khớp.
+- **Chỉ gửi thực thể trong `Signal`:** ngoại lệ đọc được mọi trường của sự kiện, nên `jobs` cần cả sự kiện.
+- **Đếm lại trong kho cho cảnh báo gộp:** `jobs` đọc `alert` nhanh hơn `event-sink` ghi, nên đếm thiếu.
+- **Ngân sách CPU theo đồng hồ treo tường:** ngắt nhầm luật lành khi đọc bù.
+- **Ngắt theo một lần đo:** một lần GC 50 ms nhân 64 đã quá ngân sách.
+- **Đọc trạng thái luật hỏng từ đĩa để giữ qua khởi động lại:** thêm trạng thái bền cho một tiến trình không cần nó; khởi động lại thử lại một lần là đủ.
+- **Bảng ở PostgreSQL ghi vị trí đã đọc** (để phát hiện mất): metadata của commit Kafka làm được mà không thêm bảng.
+- **Gửi bảng tra kèm trong từng câu SQL**, **lọc bằng Go sau:** như G3B-7.
+
+## 12. Còn mở và chờ ddevtk
+
+Chờ ddevtk (chặn ticket 29 tới 31, **không** chặn 26 tới 28):
+
+1. **ADR cho hai tài khoản ClickHouse mới** (mục 3.10): thêm bí mật và đổi biên tin cậy. Mật khẩu tài khoản nguồn nằm rõ trong tệp metadata của ClickHouse (chỉ đọc được `lookup_rows`, chỉ từ máy đó). Đổi mật khẩu phải tạo lại dictionary. Kế hoạch mục 8 đã lường việc này và đề nghị đúng tài khoản riêng đó.
+
+Cách hiểu đã chọn, đổi được mà không đổi hợp đồng: ngân sách CPU tính theo phút của log (mục 3.6); `window` của luật tức thời mặc định 5 phút; trần tín hiệu tính trên mỗi bản `matcher`.
+
+Còn mở: phát hiện "mất phần chưa đọc" khi offset đã bị xoá (TD-85); CPU đo bằng thời gian treo tường của mẫu (TD-86).
