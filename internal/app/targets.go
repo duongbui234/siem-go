@@ -16,8 +16,10 @@ import (
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/platform/tlsconf"
@@ -84,8 +86,12 @@ func defaultTargets() []Target {
 		// cấu hình là canh một thứ đang mất.
 		{Name: "jobs", New: newJobs, Topics: func(n kafkax.Names) []string {
 			return []string{n.EventsNorm, n.EventsNormDLQ}
+		}, StoreAccount: func(c config.Config) (string, logging.Secret) {
+			return c.Jobs.ClickHouseUser, c.Jobs.ClickHousePassword
 		}},
-		{Name: "api", New: newAPI},
+		{Name: "api", New: newAPI, StoreAccount: func(c config.Config) (string, logging.Secret) {
+			return c.API.ClickHouseUser, c.API.ClickHousePassword
+		}},
 	}
 }
 

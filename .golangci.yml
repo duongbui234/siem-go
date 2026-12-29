@@ -154,6 +154,19 @@ linters:
               desc: "retention không làm I/O"
           allow:
             - github.com/duongbui234/siem-go/internal/retention
+        # Bộ cài điều khiển Docker và tệp trên máy người vận hành. Nó không tự nối vào kho: tạo bảng, tạo quản trị và gửi
+        # sự kiện thử chạy bằng siemctl bên trong image đang cài, đúng phiên bản và đúng mạng (LLD 11b).
+        installer:
+          files: ["**/internal/installer/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "bộ cài không import mã của container; nó gọi chúng qua image (F-01)"
+            - pkg: github.com/jackc/pgx
+              desc: "bộ cài không nối vào kho: chạy siemctl trong image (LLD 11b)"
+          allow:
+            - github.com/duongbui234/siem-go/internal/installer
+            - github.com/duongbui234/siem-go/internal/platform
         # Mỗi container chỉ import gói của chính nó và phần dùng chung; chỉ internal/app ghép
         # các container lại (F-01, ADR-0005). Thêm container mới thì thêm một luật cùng dạng.
         ingest:

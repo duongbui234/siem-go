@@ -1,7 +1,8 @@
 // Package siemctl là thân của CLI quản trị siemctl (quy-trinh-ky-thuat mục 3.1). Mọi lệnh đổi dữ liệu trong
 // PostgreSQL ghi một dòng kiểm toán trong cùng giao dịch (audited, LLD 07 mục 3.6). Mười tám nhóm lệnh:
 // `siemctl migrate up|down` áp lược đồ ClickHouse và PostgreSQL; `up` còn tạo và chỉnh topic Kafka
-// (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl install timezone` khai múi giờ để in giờ cho người (LLD 07
+// (LLD 02 mục 3.5) và ghi mã bản cài (mục 3.3). `siemctl install` cài một bản kiểu một máy (LLD 11b, gói installer);
+// `siemctl install timezone` khai múi giờ để in giờ cho người (LLD 07
 // mục 3.8). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl source address` khai địa chỉ của thiết bị chỉ biết syslog không mã hoá (LLD 10 mục 3.11), `siemctl source health` nói nguồn nào im hay gửi log hỏng (LLD 06 mục 3.6), `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
 // chặn khẩn trên máy (mục 3.6). `siemctl query` gọi REST bằng khoá API (LLD 08 mục 3.2).
@@ -55,6 +56,7 @@ import (
 )
 
 const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
+       siemctl install [-dir path] [-project name] [-port-offset n] [-image ref] [-postgres-image ref] [-name host]... [-ip address]...
        siemctl install timezone <name> [-if-unset]
        siemctl source create <name> -parser <parser> [-tz <timezone>] [-class <class>] [-silent-after <duration>] [-mask=false]
        siemctl source update <name> [-parser <parser>] [-tz <timezone>] [-class <class>] [-silent-after <duration>] [-mask=true|false]
@@ -206,7 +208,7 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 		case "apikey":
 			return runAPIKey(ctx, args[1:], env, out, errOut)
 		case "install":
-			return runInstall(ctx, args[1:], env, errOut)
+			return runInstall(ctx, args[1:], env, out, errOut)
 		}
 	}
 	return &UsageError{Err: errors.New(usage)}

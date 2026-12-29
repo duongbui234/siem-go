@@ -182,6 +182,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `contract`  | Mã sinh từ protobuf và mã lỗi công khai của API                                                             | có          |
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |
+| `installer` | Thân của `siemctl install`: kiểm máy, dò dữ liệu cũ, rồi dựng bản cài kiểu một máy bằng Docker Compose. Docker và phép đo máy đi qua interface; không nối vào kho, việc cần kho thì chạy `siemctl` trong image | có          |
 
 Ngoài `internal/` còn hai gói chỉ chứa tệp nhúng và không import gói nào của siem-go: `migrations` (lược đồ) và `deploy/collectors` (bốn tệp cấu hình mẫu của collector, `web` hiện chúng ở trang nguồn).
 

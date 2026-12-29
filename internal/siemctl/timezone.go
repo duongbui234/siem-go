@@ -42,10 +42,10 @@ func parseTimezone(args []string) (timezoneCmd, error) {
 	return cmd, nil
 }
 
-// runInstall chạy `siemctl install timezone <name> [-if-unset]` bằng tài khoản quản trị PostgreSQL. Đổi thật thì có
+// runTimezone chạy `siemctl install timezone <name> [-if-unset]` bằng tài khoản quản trị PostgreSQL. Đổi thật thì có
 // một dòng kiểm toán "install.timezone" trong cùng giao dịch; giá trị đã đúng, hay -if-unset gặp giá trị đã khai,
 // thì không ghi gì. Lời báo ra errOut.
-func runInstall(ctx context.Context, args, env []string, errOut io.Writer) error {
+func runTimezone(ctx context.Context, args, env []string, errOut io.Writer) error {
 	cmd, err := parseTimezone(args)
 	if err != nil {
 		return err

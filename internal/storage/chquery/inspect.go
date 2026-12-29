@@ -66,13 +66,23 @@ func (i *Inserter) strings(ctx context.Context, sql string) ([]string, error) {
 	return out, nil
 }
 
+// Missing báo err là câu trả lời "không có database" hay "không có bảng" của máy chủ: kho đang chạy và nói được,
+// nhưng thứ được hỏi không có ở đó. Bên kiểm kho cần tách nó khỏi mọi lỗi khác (mạng, sai mật khẩu, thiếu quyền),
+// vì chỉ câu này chứng tỏ đang nối vào kho sai hay trống. Đọc được từ nhiều goroutine; không chặn.
+func Missing(err error) bool {
+	e, ok := errors.AsType[*Error](err)
+	if !ok {
+		return false
+	}
+	c := proto.Error(e.Code)
+	return c == proto.ErrUnknownDatabase || c == proto.ErrUnknownTable
+}
+
 // ignoreMissing đổi lỗi "không có database" và "không có bảng" thành nil: với bên kiểm kho, đó là
 // kho trống chứ không phải một sự cố.
 func ignoreMissing(err error) error {
-	if e, ok := errors.AsType[*Error](err); ok {
-		if c := proto.Error(e.Code); c == proto.ErrUnknownDatabase || c == proto.ErrUnknownTable {
-			return nil
-		}
+	if Missing(err) {
+		return nil
 	}
 	return err
 }

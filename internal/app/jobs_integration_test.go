@@ -462,6 +462,8 @@ func TestJobs_WeakTopicExits(t *testing.T) {
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
 		"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, pg, "siem_app", testkit.PostgresServicePassword).Reveal(),
 		"SIEM_CLICKHOUSE_ADDR=" + testkit.ClickHouseAddr()[0],
+		// Kho của đúng bản cài này: trỏ vào database chung của lab thì jobs thoát vì mã bản cài trước khi xét topic.
+		"SIEM_CLICKHOUSE_DATABASE=" + chtest.Database(t),
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,

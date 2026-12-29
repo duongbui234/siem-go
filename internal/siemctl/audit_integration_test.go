@@ -63,6 +63,9 @@ var commandKinds = map[string]string{
 	"apikey create": writes, "apikey revoke": writes, "apikey list": reads,
 	"audit list": reads, "audit verify": reads, "audit restored": writesIn, // cần kho sự kiện: internal/e2e/auditcopy_test.go
 	"install timezone": writes,
+	// Ghi tệp của bản cài và gọi Docker. Mọi thay đổi trong kho đi qua lệnh siemctl khác chạy trong image, và mỗi lệnh
+	// đó tự ghi kiểm toán.
+	"install": localOnly,
 	"query":            reads, "rule validate": reads, "rule test": reads, "rule diff": reads, "rule sync": writes, "rule release": writes,
 	"rule status": reads,
 }

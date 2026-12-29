@@ -61,6 +61,10 @@ type Target struct {
 	// Parsers: target cần bản chụp parser người dùng. Chỉ target cũng đặt Sources mới đặt cờ này: hai bản chụp cần cùng
 	// state_dir và postgres.dsn, mà Sources đã kiểm.
 	Parsers bool
+	// StoreAccount trả tài khoản ClickHouse mà target đọc kho bằng nó, để app kiểm kho mang đúng mã bản cài
+	// (storecheck.go); nil: target không đọc kho, hay tự kiểm (event-sink). Mật khẩu rỗng nghĩa là lần chạy này
+	// không đụng tới kho.
+	StoreAccount func(config.Config) (user string, password logging.Secret)
 }
 
 // Deps là phần dùng chung mà app trao cho target.
@@ -310,6 +314,7 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 	if userParsers != nil {
 		watchers = append(watchers, userParsers.watch(p.checker.Probe(parserProbe)))
 	}
+	watchers = append(watchers, storeChecks(selected, deps)...)
 	l, err := o.listen(cfg.Admin.Addr)
 	if err != nil {
 		p.closeCreated(ctx)

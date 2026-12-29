@@ -52,7 +52,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up lần 1: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7, 8}, got); diff != "" {
 		t.Errorf("Up lần 1 áp (-muốn +nhận):\n%s", diff)
 	}
 	tables := testkit.ClickHouseExec(t, "SELECT name FROM system.tables WHERE database = '"+db+"' ORDER BY name")
@@ -68,7 +68,7 @@ func TestUpRerunDownUp(t *testing.T) {
 		t.Errorf("Up lần 2 áp %v, muốn không áp gì", got)
 	}
 
-	for _, want := range []int{7, 6, 5, 4, 3, 2, 1, 0} {
+	for _, want := range []int{8, 7, 6, 5, 4, 3, 2, 1, 0} {
 		v, err := m.Down(ctx)
 		if err != nil {
 			t.Fatalf("Down (muốn gỡ %d): %v", want, err)
@@ -85,7 +85,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up sau Down: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7, 8}, got); diff != "" {
 		t.Errorf("Up sau Down áp (-muốn +nhận):\n%s", diff)
 	}
 }
@@ -103,7 +103,7 @@ func TestUp_EventSizeOnInstallWithData(t *testing.T) {
 		t.Fatalf("Up: %v", err)
 	}
 	// Lùi về lược đồ của bản cài trước 0005.
-	for _, want := range []int{7, 6, 5} {
+	for _, want := range []int{8, 7, 6, 5} {
 		if v, err := m.Down(ctx); err != nil || v != want {
 			t.Fatalf("Down = %d, %v; muốn gỡ %d", v, err, want)
 		}
@@ -131,7 +131,7 @@ func TestUp_EventSizeOnInstallWithData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up trên bảng có dữ liệu: %v", err)
 	}
-	if diff := cmp.Diff([]int{5, 6, 7}, got); diff != "" {
+	if diff := cmp.Diff([]int{5, 6, 7, 8}, got); diff != "" {
 		t.Errorf("Up áp (-muốn +nhận):\n%s", diff)
 	}
 	old := testkit.ClickHouseExec(t, "SELECT truncated, original_size FROM "+db+".events")
@@ -217,7 +217,8 @@ func TestRejectsBadDatabaseName(t *testing.T) {
 	}
 }
 
-// TestSearchAccount_ReadOnlyWithLimits: siem_search chỉ đọc bảng events, và không tự nới được trần của mình. Câu người
+// TestSearchAccount_ReadOnlyWithLimits: siem_search chỉ đọc bảng events và bảng install (mã bản cài, cho api kiểm kho,
+// migration 0008), và không tự nới được trần của mình. Câu người
 // dùng tìm chạy bằng tài khoản này, nên nó là hàng rào cuối nếu bộ dịch câu sang SQL có lỗi.
 func TestSearchAccount_ReadOnlyWithLimits(t *testing.T) {
 	t.Parallel()
@@ -242,12 +243,15 @@ func TestSearchAccount_ReadOnlyWithLimits(t *testing.T) {
 		}
 		return errors.Join(rows.Err(), rows.Close())
 	}
-	if err := run("SELECT count() FROM events"); err != nil {
-		t.Errorf("đọc events: %v", err)
+	for _, sql := range []string{"SELECT count() FROM events", "SELECT install_id FROM install"} {
+		if err := run(sql); err != nil {
+			t.Errorf("%s: %v", sql, err)
+		}
 	}
 	for _, sql := range []string{
 		"INSERT INTO events (event_id) VALUES ('0123456789abcdef')",
-		"SELECT * FROM install",
+		"INSERT INTO install VALUES (generateUUIDv4())",
+		"SELECT * FROM schema_migrations",
 		"DROP TABLE events",
 		"SELECT 1 SETTINGS max_memory_usage = 100000000000",
 		"SELECT 1 SETTINGS max_memory_usage_for_user = 100000000000",

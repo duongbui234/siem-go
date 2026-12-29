@@ -27,8 +27,9 @@ func TestSchema_MatchesMigrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Migration 7 thêm cột origin_source_ids vào events, nên tệp lưu từ đây có thêm cột đó và archive.Schema là 7.
-	if latest != 7 || archive.Schema != 7 {
-		t.Errorf("migration mới nhất là %d, archive.Schema là %d; bài này biết tới 7 và 7", latest, archive.Schema)
+	// Migration 8 chỉ cấp quyền đọc bảng install, không đổi cột nào.
+	if latest != 8 || archive.Schema != 7 {
+		t.Errorf("migration mới nhất là %d, archive.Schema là %d; bài này biết tới 8 và 7", latest, archive.Schema)
 	}
 }
 

@@ -1,0 +1,159 @@
+package installer
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// Docker là những câu hỏi và việc mà bộ cài làm với Docker. CLI là bản thật; test đưa vào bản giả.
+type Docker interface {
+	// Endpoint trả địa chỉ của máy chủ Docker mà lệnh sẽ nói chuyện, ví dụ unix:///var/run/docker.sock.
+	Endpoint(ctx context.Context) (string, error)
+	// ServerVersion trả phiên bản Docker Engine.
+	ServerVersion(ctx context.Context) (string, error)
+	// ComposeVersion trả phiên bản plugin Compose.
+	ComposeVersion(ctx context.Context) (string, error)
+	// DataDir trả thư mục Docker để image và volume.
+	DataDir(ctx context.Context) (string, error)
+	// ImageVersion trả nhãn org.opencontainers.image.version của image; found = false khi máy không có image đó.
+	ImageVersion(ctx context.Context, image string) (version string, found bool, err error)
+	// Volumes trả tên mọi volume.
+	Volumes(ctx context.Context) ([]string, error)
+	// RunningServices trả tên các service của dự án Compose project đang có container chạy.
+	RunningServices(ctx context.Context, project string) ([]string, error)
+}
+
+// queryTimeout là hạn của một câu hỏi ngắn tới Docker, để một daemon treo không giữ lệnh cài đứng im.
+const queryTimeout = 30 * time.Second
+
+// CLI gọi chương trình docker. Dùng chương trình thay vì thư viện của Docker: người vận hành chạy lại được đúng lệnh
+// đó bằng tay khi có lỗi, và không kéo cây phụ thuộc lớn vào siemctl. Giá trị zero dùng được.
+type CLI struct {
+	Path string   // chương trình docker; rỗng là "docker" trong PATH
+	Env  []string // môi trường của tiến trình docker; nil là môi trường của tiến trình này
+}
+
+// output chạy `docker args…` và trả stdout đã cắt khoảng trắng hai đầu. Lỗi mang mã thoát và vài dòng cuối của
+// stderr, chỗ Docker nói vì sao; không mang đối số hay môi trường. ctx huỷ thì tiến trình bị giết.
+func (c CLI) output(ctx context.Context, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, cmp.Or(c.Path, "docker"), args...) //nolint:gosec // G204: đối số do mã này soạn, không đi qua shell
+	cmd.Env = c.Env
+	// Tiến trình con của docker còn giữ ống sau khi nó bị giết thì Wait không được treo theo.
+	cmd.WaitDelay = 5 * time.Second
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", &commandError{command: args[0], stderr: lastLines(stderr.String(), 5), err: err}
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+// commandError là một lệnh docker thất bại.
+type commandError struct {
+	command string // từ đầu tiên sau "docker"
+	stderr  string
+	err     error
+}
+
+// Error ghép tên lệnh, mã thoát và lời của Docker.
+func (e *commandError) Error() string {
+	if e.stderr == "" {
+		return fmt.Sprintf("docker %s: %v", e.command, e.err)
+	}
+	return fmt.Sprintf("docker %s: %v: %s", e.command, e.err, e.stderr)
+}
+
+// Unwrap cho errors.Is và errors.As nhìn tới lỗi của os/exec hay context.
+func (e *commandError) Unwrap() error { return e.err }
+
+// lastLines trả tối đa n dòng cuối, không rỗng, của s.
+func lastLines(s string, n int) string {
+	var lines []string
+	for l := range strings.SplitSeq(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return strings.Join(lines[max(0, len(lines)-n):], "; ")
+}
+
+// Endpoint đọc DOCKER_HOST trước, vì nó thắng context; không có thì hỏi context đang chọn.
+func (c CLI) Endpoint(ctx context.Context) (string, error) {
+	if host := c.getenv("DOCKER_HOST"); host != "" {
+		return host, nil
+	}
+	return c.output(ctx, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+}
+
+// getenv đọc một biến từ đúng môi trường sẽ đưa cho docker.
+func (c CLI) getenv(name string) string {
+	if c.Env == nil {
+		return os.Getenv(name)
+	}
+	value := ""
+	for _, kv := range c.Env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == name {
+			value = v // biến khai hai lần thì lần sau thắng, như os/exec
+		}
+	}
+	return value
+}
+
+// ServerVersion hỏi daemon, nên cũng là phép thử "nối được Docker không".
+func (c CLI) ServerVersion(ctx context.Context) (string, error) {
+	return c.output(ctx, "version", "--format", "{{.Server.Version}}")
+}
+
+// ComposeVersion hỏi plugin Compose; thiếu plugin là lỗi.
+func (c CLI) ComposeVersion(ctx context.Context) (string, error) {
+	return c.output(ctx, "compose", "version", "--short")
+}
+
+// DataDir trả DockerRootDir của daemon.
+func (c CLI) DataDir(ctx context.Context) (string, error) {
+	return c.output(ctx, "info", "--format", "{{.DockerRootDir}}")
+}
+
+// ImageVersion đọc nhãn phiên bản mà Dockerfile gắn. Image không có thì found = false, không phải lỗi.
+func (c CLI) ImageVersion(ctx context.Context, image string) (string, bool, error) {
+	// "--" để một tên image bắt đầu bằng "-" không bị đọc thành cờ.
+	out, err := c.output(ctx, "image", "inspect", "--format", `{{index .Config.Labels "org.opencontainers.image.version"}}`, "--", image)
+	if failed, ok := errors.AsType[*commandError](err); ok && strings.Contains(failed.stderr, "No such image") {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if out == "<no value>" {
+		out = ""
+	}
+	return out, true, nil
+}
+
+// Volumes liệt kê theo tên chứ không lọc nhãn của Compose: volume chép về từ bản sao không mang nhãn.
+func (c CLI) Volumes(ctx context.Context) ([]string, error) {
+	out, err := c.output(ctx, "volume", "ls", "--format", "{{.Name}}")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
+
+// RunningServices đọc nhãn mà Compose gắn lên container của nó.
+func (c CLI) RunningServices(ctx context.Context, project string) ([]string, error) {
+	out, err := c.output(ctx, "ps", "--filter", "label=com.docker.compose.project="+project,
+		"--format", `{{.Label "com.docker.compose.service"}}`)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
