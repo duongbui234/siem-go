@@ -384,7 +384,11 @@ for _ in $(seq 60); do
 done
 start=$SECONDS
 said=$("$dir/siemctl" restore verify 2>&1) || die "restore verify" "$said"
-grep -q "^ĐẠT .* $kept sự kiện" <<<"$said" && ok "khôi phục thử đạt sau $((SECONDS - start)) giây, đủ $kept sự kiện" || bad "restore verify" "$said"
+# So "không ít hơn", không so bằng: lượt `archive` ép chạy ở vòng chờ trên có thể chạy sau lúc đếm $kept và mang
+# thêm vài dòng kiểm toán vào bản lưu trước khi khôi phục. Bản lưu chỉ được thêm, nên ít hơn $kept mới là mất.
+restored=$(sed -n 's/^ĐẠT .* \([0-9]\{1,\}\) sự kiện.*/\1/p' <<<"$said")
+[ "${restored:-0}" -ge "$kept" ] && ok "khôi phục thử đạt sau $((SECONDS - start)) giây, khôi phục $restored sự kiện, đã đếm $kept" \
+  || bad "restore verify" "muốn ít nhất $kept sự kiện; $said"
 "$dir/siemctl" restore verify -last | grep -q '^ĐẠT' && ok "kết quả khôi phục thử được ghi lại" || bad "restore verify -last" "không thấy lần đạt"
 left=$(docker ps --all --quiet --filter name=siem-go-verify; docker volume ls --quiet --filter name=siem-go-verify)
 [ -z "$left" ] && ok "khôi phục thử không để lại gì" || bad "khôi phục thử" "còn sót: $(paste -sd' ' <<<"$left")"
