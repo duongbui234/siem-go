@@ -43,7 +43,15 @@
       "name": "dòng kiểm toán số 42",
       "func": "AuditEventID",
       "number": 42,
-      "want": "cce0ca9fc1f70b0db85028a24bb7579d"
+      "row_hash": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "want": "f74ed158f9dbd1aaa9475a943953841b"
+    },
+    {
+      "name": "dòng kiểm toán số 42 bị viết lại, băm khác",
+      "func": "AuditEventID",
+      "number": 42,
+      "row_hash": "ff0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "want": "1e1b190746274d2775649e328dc2ebd3"
     },
     {
       "name": "tín hiệu của luật tức thời",

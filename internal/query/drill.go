@@ -49,6 +49,10 @@ func Narrow(rule string, conds []Condition, from, to time.Time) (string, error) 
 	// Luật không đọc tín hiệu, nên câu của cảnh báo cũng không: thiếu điều kiện này thì một luật lọc rộng dẫn người xem
 	// tới cả tín hiệu của chính nó, và câu đếm nhiều hơn số trên cảnh báo.
 	filter = and(filter, &Compare{Field: FieldSourceID, Op: OpNe, Value: Value{Text: FindingsSource}})
+	// Cũng vậy với nhật ký kiểm toán, thứ luật chỉ đọc khi nêu đích danh (detect.readable).
+	if !plan.Names(FieldSourceID, AuditSource) {
+		filter = and(filter, &Compare{Field: FieldSourceID, Op: OpNe, Value: Value{Text: AuditSource}})
+	}
 	out := Plan{
 		Filter: filter, Extra: plan.Extra,
 		Earliest: &Bound{Text: from.Format(time.RFC3339Nano)}, Latest: &Bound{Text: to.Format(time.RFC3339Nano)},

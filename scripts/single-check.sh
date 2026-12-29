@@ -170,7 +170,17 @@ grep -q 'chưa bật sao lưu' <<<"$said" && ok "backup status nói chưa bật 
 who=${SUDO_USER:-$(id -un)}
 said=$("$dir/siemctl" audit list 2>/dev/null) || true
 grep -F "cli:$who " <<<"$said" | grep -q 'source.create' && ok "sổ kiểm toán ghi đúng người gõ lệnh" || bad "người trong sổ kiểm toán" "không thấy dòng source.create của cli:$who: $said"
-"$dir/siemctl" audit verify >"$work/verify.log" 2>&1 && ok "chuỗi kiểm toán còn nguyên" || bad "audit verify" "$(cat "$work/verify.log")"
+# verify so chuỗi trong PostgreSQL với bản sao mà jobs chép vào kho, nên bài chờ việc chép đuổi kịp: được vậy thì siemctl
+# của bản cài đọc được kho và đường jobs, Kafka, event-sink thông.
+copied=
+for _ in $(seq 30); do
+  if "$dir/siemctl" audit verify >"$work/verify.log" 2>&1 && grep -q 'bản sao ngoài khớp tới dòng [0-9.]*, 0 dòng đang chờ xuất' "$work/verify.log"; then
+    copied=1
+    break
+  fi
+  sleep 3
+done
+[ -n "$copied" ] && ok "chuỗi kiểm toán còn nguyên và khớp bản sao ngoài" || bad "audit verify" "$(cat "$work/verify.log")"
 said=$("$dir/siemctl" backup run 2>&1) && bad "backup run" "chạy khi chưa có chỗ sao lưu" || {
   grep -q 'archive_mode is off' <<<"$said" && ok "backup run từ chối khi chưa có chỗ sao lưu" || bad "backup run" "$said"; }
 for _ in $(seq 30); do
@@ -349,13 +359,21 @@ said=$("$dir/siemctl" backup run 2>&1) && ok "backup run: $(grep '^Đã sao lưu
 grep -qE '^Dung lượng cả kho: [0-9.]+ trên 100 MB' <<<"$said" && ok "backup run đo được dung lượng cả kho PostgreSQL" || bad "dung lượng kho PostgreSQL" "$said"
 # job <tên>: cho một việc nền chạy ngay thay vì chờ tới lượt.
 job() { sql "UPDATE siem.job_state SET next_run_at = now() WHERE job = '$1'"; }
+# in_store [điều kiện]: số sự kiện khác nhau kho đang giữ. Ngoài 6 sự kiện của bài, kho còn giữ bản sao nhật ký kiểm toán
+# (LLD 10 mục 3.13), và bản lưu phải giữ đủ cả hai.
+in_store() { compose exec -T clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$(cat /run/secrets/password)" -q "$1"' _ "SELECT uniqExact(event_id) FROM siem.events ${1:-}"; }
+kept=
 for _ in $(seq 40); do
   job reconcile; job archive
   "$dir/siemctl" archive status >"$work/archive" 2>&1 || true
-  if grep -q 'Trong bản lưu: [0-9]* tệp, 6 sự kiện.*còn 0 sự kiện' "$work/archive"; then break; fi
+  kept=$(in_store)
+  if grep -q "Trong bản lưu: [0-9]* tệp, $kept sự kiện.*còn 0 sự kiện" "$work/archive"; then break; fi
   sleep 3
 done
-grep -q '6 sự kiện' "$work/archive" && ok "cả 6 sự kiện đã có trong bản lưu" || die "xuất" "$(cat "$work/archive")"
+grep -q " $kept sự kiện" "$work/archive" && ok "cả $kept sự kiện của kho đã có trong bản lưu" || die "xuất" "kho có $kept; $(cat "$work/archive")"
+logs=$(in_store "WHERE source_id != 'audit'")
+[ "$logs" = 6 ] && [ "$kept" -gt "$logs" ] && ok "trong đó $logs sự kiện của bài, còn lại là nhật ký kiểm toán" \
+  || bad "sự kiện trong kho" "kho có $kept sự kiện, $logs không phải nhật ký kiểm toán; muốn 6 và phần kiểm toán"
 grep -qE '^Dung lượng: đã dùng [0-9.]+ trên 50 MB' "$work/archive" && ok "archive status nói đã dùng bao nhiêu trên trần" || bad "trần của bản lưu" "$(cat "$work/archive")"
 
 [ "$("$dir/siemctl" backup kit -force | grep -c 'AGE-SECRET-KEY')" = 1 ] && ok "in được phiếu khôi phục" || bad "backup kit" "không in ra phiếu"
@@ -366,7 +384,7 @@ for _ in $(seq 60); do
 done
 start=$SECONDS
 said=$("$dir/siemctl" restore verify 2>&1) || die "restore verify" "$said"
-grep -q '^ĐẠT .* 6 sự kiện' <<<"$said" && ok "khôi phục thử đạt sau $((SECONDS - start)) giây, đủ 6 sự kiện" || bad "restore verify" "$said"
+grep -q "^ĐẠT .* $kept sự kiện" <<<"$said" && ok "khôi phục thử đạt sau $((SECONDS - start)) giây, đủ $kept sự kiện" || bad "restore verify" "$said"
 "$dir/siemctl" restore verify -last | grep -q '^ĐẠT' && ok "kết quả khôi phục thử được ghi lại" || bad "restore verify -last" "không thấy lần đạt"
 left=$(docker ps --all --quiet --filter name=siem-go-verify; docker volume ls --quiet --filter name=siem-go-verify)
 [ -z "$left" ] && ok "khôi phục thử không để lại gì" || bad "khôi phục thử" "còn sót: $(paste -sd' ' <<<"$left")"

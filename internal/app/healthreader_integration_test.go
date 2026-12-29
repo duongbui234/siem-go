@@ -41,6 +41,7 @@ func TestHealthReader_AsAPIRole(t *testing.T) {
 			('issues', '30 seconds', now(), '{}'),
 			('store-check', '1 minute', now(), '{"report": {"through": "2026-12-28T08:00:00Z"}}'),
 			('queue-check', '1 minute', now(), '{"report": {"events.raw": {"measured": true, "ratio": 0.5, "stopped": true}, "events.norm": {"measured": false}}}'),
+			('audit-export', '15 seconds', now(), '{"report": {"seq": 7, "waiting": 2, "oldest": "2026-12-28T05:00:00Z", "stopped": true, "place": "none"}}'),
 			('disk-check', '5 minutes', now(), '{"report": {"size": 100, "free": 200, "days": 90, "per_day": 5, "kafka_free": 300}}'),
 			('reconcile', '5 minutes', now(), '{"report": {"topic_id": "` + topic + `", "excused": 4, "missing": 1, "checked_to": "2026-12-28T07:00:00Z"}}')`,
 		`INSERT INTO siem.reconcile_state (topic_id, partition, first_offset, verified_to, verified_time) VALUES
@@ -87,7 +88,8 @@ func TestHealthReader_AsAPIRole(t *testing.T) {
 			Missing: 1, Excused: 4,
 			CheckedTo: time.Date(2026, 12, 28, 7, 0, 0, 0, time.UTC), Verified: time.Date(2026, 12, 28, 6, 0, 0, 0, time.UTC),
 		},
-		Certs: []api.HealthCert{{Port: "ingest_http", NotAfter: time.Date(2027, 5, 1, 0, 0, 0, 0, time.UTC), Problem: "ingest-2: no PEM block"}},
+		Certs:     []api.HealthCert{{Port: "ingest_http", NotAfter: time.Date(2027, 5, 1, 0, 0, 0, 0, time.UTC), Problem: "ingest-2: no PEM block"}},
+		AuditCopy: &api.HealthAuditCopy{Seq: 7, Waiting: 2, Oldest: time.Date(2026, 12, 28, 5, 0, 0, 0, time.UTC), Stopped: true, Place: "none"},
 		Sources: []api.HealthSource{
 			{ID: "cu-1"},
 			{ID: "web-1", LastSeen: &seen, Longest: 2 * time.Hour, SilentAfter: time.Hour},
@@ -95,7 +97,7 @@ func TestHealthReader_AsAPIRole(t *testing.T) {
 	}
 	// Giờ do PostgreSQL đặt và các việc có bài riêng bên dưới.
 	ignore := []cmp.Option{
-		cmpopts.IgnoreFields(api.HealthSnapshot{}, "At", "Watch", "Store", "Broker", "Queue", "Reconcile", "Jobs", "Rules"),
+		cmpopts.IgnoreFields(api.HealthSnapshot{}, "At", "Watch", "Store", "Broker", "Queue", "Reconcile", "AuditExport", "Jobs", "Rules"),
 		cmpopts.IgnoreFields(api.HealthIssue{}, "OpenedAt"),
 		cmpopts.IgnoreFields(api.HealthCert{}, "Left", "Age"),
 		cmpopts.EquateEmpty(),
@@ -103,12 +105,12 @@ func TestHealthReader_AsAPIRole(t *testing.T) {
 	if diff := cmp.Diff(want, got, ignore...); diff != "" {
 		t.Errorf("Health (-muốn +có):\n%s", diff)
 	}
-	for name, j := range map[string]api.HealthJob{"issues": got.Watch, "disk-check": got.Store, "store-check": got.Broker, "queue-check": got.Queue, "reconcile": got.Reconcile} {
+	for name, j := range map[string]api.HealthJob{"issues": got.Watch, "disk-check": got.Store, "store-check": got.Broker, "queue-check": got.Queue, "reconcile": got.Reconcile, "audit-export": got.AuditExport} {
 		if j.Name != name || j.Stale() {
 			t.Errorf("việc %s = %+v, muốn vừa chạy tốt", name, j)
 		}
 	}
-	if len(got.Jobs) != 5 || got.Jobs[0].Name != "disk-check" || got.Jobs[4].Name != "store-check" {
+	if len(got.Jobs) != 6 || got.Jobs[1].Name != "disk-check" || got.Jobs[5].Name != "store-check" {
 		t.Errorf("Jobs = %+v", got.Jobs)
 	}
 }

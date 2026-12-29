@@ -46,6 +46,10 @@ func TestCompose(t *testing.T) {
 		!strings.Contains(event.Body, "2026-12-26T02:10:05Z") || strings.Contains(event.Body, "siemctl issues") {
 		t.Errorf("tin một lần: %q\n%s", event.Subject, event.Body)
 	}
+	// Mỗi chuyện có lời khuyên của nó: khoá tài khoản không giúp gì khi nhật ký bị che (T-66).
+	if m := issue(Issue{Key: KeyAuditRestored, Urgent: true, Text: "x", Opened: opened, Why: WhyEvent}); !strings.Contains(m.Body, "siemctl audit verify") || strings.Contains(m.Body, "user disable") {
+		t.Errorf("tin khai khôi phục:\n%s", m.Body)
+	}
 	long := issue(Issue{Key: "k", Text: strings.Repeat("ở", 20_000), Why: "open"})
 	if len(long.Body) > maxBody || !strings.HasSuffix(long.Body, cutMark) || !utf8.ValidString(long.Body) || utf8.RuneCountInString(long.Subject) != maxSubject {
 		t.Errorf("tin dài: thân %d byte, tiêu đề %d ký tự", len(long.Body), utf8.RuneCountInString(long.Subject))

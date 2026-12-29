@@ -69,6 +69,16 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 
 Mỗi lần **đăng nhập** bằng tài khoản khẩn cấp còn gửi một tin gấp, "tài khoản khẩn cấp … vừa đăng nhập từ …". Đó không phải sự cố: không có gì mở hay đóng, nên không có dòng trong bảng. Không ai trong nhóm vừa làm việc đó thì coi như tài khoản đã lộ: `siemctl user disable`, rồi `siemctl audit list`.
 
+## Nhật ký kiểm toán
+
+| Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
+|---|---|---|---|---|
+| `audit-rewritten` | Gấp | Dòng đã chép ra bản sao không còn như cũ trong PostgreSQL: bảng bị lùi (khôi phục từ bản sao lưu) hay bị viết lại. Việc chép đã dừng | `siemctl audit verify` nói dòng nào. Chính bạn vừa khôi phục thì khai `siemctl audit restored`. Không ai khôi phục thì coi như PostgreSQL đã bị chiếm: các dòng gốc còn ở bản sao | Trên lab: xoá dòng cuối đã chép, bằng tài khoản quản trị PostgreSQL |
+| `audit-chain-broken` | Gấp | Phần nhật ký chưa chép không nối tiếp: có người sửa hay xoá dòng trong PostgreSQL. Việc chép dừng ở dòng đứng trước đó | `siemctl audit verify`. Sự cố còn mở tới khi chuỗi liền lại, nên khôi phục từ bản sao lưu rồi khai | Trên lab: dừng `jobs`, sửa cột `actor` của một dòng chưa chép, rồi chạy lại |
+| `audit-copy-late` | Nhẹ | Dòng kiểm toán quá 5 phút chưa chép ra được vì Kafka không nhận, nên bản duy nhất của nó nằm trong PostgreSQL | Kafka có nhận bản ghi vào `events.norm` không; log của `jobs`. Cửa nhận cũng hỏng thì tin chính là `ingest-failing` | Trên lab: hạ `max.message.bytes` của `events.norm` còn 100, làm một thao tác quản trị, chờ mười một phút, rồi bỏ cấu hình đó. Nâng `min.insync.replicas` quá số bản sao thì không được: Kafka hạ nó về đúng số bản sao |
+
+Ai đó khai khôi phục bằng `siemctl audit restored` (hay viết thẳng lời khai vào bảng) thì mọi kênh nhận một tin gấp. Đó cũng không phải sự cố, nên không có dòng trong bảng. Không ai trong nhóm vừa khôi phục PostgreSQL thì coi như nó đã bị chiếm.
+
 ## Chứng chỉ
 
 Chữ sau dấu `:` là cổng: `web` (web và REST), `ingest_http` (cửa nhận HTTP), `syslog_tls` (cửa syslog TLS). Trang `/health` có hạn của cả ba.
@@ -105,6 +115,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 
 `udp-loss:` thêm ngày 29/12/2026 (ticket 58) và **chưa có thư thật**: chỉ kịch bản `mat-goi-udp` chạy với máy nhận giả trong bài.
 
+`audit-rewritten`, `audit-chain-broken` và `audit-copy-late` thêm ngày 29/12/2026 (ticket 60) và **chưa có thư thật**: chỉ ba kịch bản `kiem-toan-*` chạy với máy nhận giả. Tin tới sau lúc bài bắt đầu chờ lần lượt 30 giây, 35 giây và 11 phút 30 giây (sự cố trễ nằm chờ 6 phút cho nguyên nhân lộ ra).
+
 Điều các lượt đó **chưa** chứng minh:
 
 | Khoá | Vì sao yếu hơn một lần hỏng thật |
@@ -112,6 +124,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 | `ingest-failing`, `store-late`, `queue-unmeasured`, `rule-late:`, `job-late:` | Chỉ đường nối của một tiến trình bị cắt, bằng bộ quay số của bài; không dịch vụ nào bị dừng. Dừng thật ClickHouse và Kafka đã thử riêng cho tin `store-late` và `ingest-failing` (đoạn cuối mục này) |
 | `search-late` | `event-sink` ghi sang một database khác, không phải một kho chậm thật |
 | `queue-filling:` | Trần của `ingest.raw` bị hạ còn 4 MB và `normalizer` không chạy |
+| `audit-copy-late` | Kafka không nhận vì trần cỡ bản ghi của một topic bị hạ, không phải vì broker chết |
+| `audit-rewritten`, `audit-chain-broken` | Dòng bị xoá hay sửa bằng tài khoản quản trị của lab; chưa thử một lần khôi phục PostgreSQL thật |
 | `udp-loss:` | Hàng đợi của nguồn bị hạ còn 4 KiB để gói mất ở tải vừa phải; không có gói nào do nhân bỏ; máy nhận giả, chưa gửi thư thật |
 | `reconcile-stuck` | Kho bị che bằng một row policy |
 | `reconcile-late` | Mốc cũ được ghi thẳng cho một partition không có thật |

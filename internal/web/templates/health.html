@@ -169,6 +169,20 @@
 {{- end}}
 <section id="audit-copy">
 <h2>Bản sao kiểm toán</h2>
+{{- with .AuditCopyAt}}
+<p>{{.}}</p>
+{{- end}}
+{{- with .AuditCopyNote}}
+<p><strong>{{.}}</strong></p>
+{{- end}}
+{{- if .AuditCopy}}
+<dl class="facts">
+{{- range .AuditCopy}}
+<dt>{{.Name}}</dt><dd>{{.Value}}</dd>
+{{- end}}
+</dl>
+{{- else}}
 <p>chưa có dữ liệu</p>
+{{- end}}
 </section>
 {{- end}}

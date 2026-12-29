@@ -28,9 +28,9 @@ const (
 	previewLimit = 1000
 )
 
-// RuleAlerts đọc cảnh báo của một luật, mọi nguồn, mới nhất trước. *alert.Store cài nó.
+// RuleAlerts đọc cảnh báo của một luật mà scope được xem, mới nhất trước. *alert.Store cài nó.
 type RuleAlerts interface {
-	ByRule(ctx context.Context, ruleID string, since time.Time, limit int) ([]alert.Alert, error)
+	ByRule(ctx context.Context, scope contract.Scope, ruleID string, since time.Time, limit int) ([]alert.Alert, error)
 }
 
 var _ RuleAlerts = (*alert.Store)(nil)
@@ -258,7 +258,7 @@ func (d *ExceptionDesk) Draft(ctx context.Context, by Caller, a alert.Alert) (Ex
 func isASCIILetter(r rune) bool { return 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' }
 
 // Preview chạy condition trên các cảnh báo 7 ngày qua của luật ruleID, để người tạo thấy nó sẽ chặn cái nào trước khi
-// lưu. Không ghi gì.
+// lưu. Cảnh báo làm từ nhật ký kiểm toán không được đếm khi by không có audit.read. Không ghi gì.
 func (d *ExceptionDesk) Preview(ctx context.Context, by Caller, ruleID, condition string) (ExceptionPreview, error) {
 	out := ExceptionPreview{Days: previewDays}
 	rule, err := d.rule(ctx, by, ruleID)
@@ -270,7 +270,7 @@ func (d *ExceptionDesk) Preview(ctx context.Context, by Caller, ruleID, conditio
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	alerts, err := d.alerts.ByRule(ctx, ruleID, time.Now().Add(-previewDays*24*time.Hour), previewLimit)
+	alerts, err := d.alerts.ByRule(ctx, by.Scope, ruleID, time.Now().Add(-previewDays*24*time.Hour), previewLimit)
 	if err != nil {
 		return out, refused(storeFailure(err))
 	}

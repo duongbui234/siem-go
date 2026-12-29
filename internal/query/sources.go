@@ -39,6 +39,11 @@ func (s Sources) SkipsFindings() bool { return slices.Contains(s.except, Finding
 // đều đã dùng query.
 const FindingsSource = "findings"
 
+// AuditSource là nguồn của bản sao nhật ký kiểm toán trong kho sự kiện (LLD 10 mục 3.13). Người đọc nó cần audit.read, và
+// luật hay câu do máy viết chỉ đọc nó khi nêu đích danh. Cùng giá trị với contract.AuditSource: chép lại vì query không
+// import gói nào của repo (INV-08); TestScope_AuditSourceMatchesQuery giữ cho hai bên khớp.
+const AuditSource = "audit"
+
 // Allows cho biết sự kiện của nguồn id, làm nên từ các nguồn origin, có được đọc không. origin chỉ dùng cho tín hiệu.
 //
 // Tín hiệu kể lại chuyện của những nguồn đã làm nên nó, nên ngoài việc không bị loại đích danh, người bị giới hạn phải

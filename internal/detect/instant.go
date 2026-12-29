@@ -83,7 +83,7 @@ func (w windowEvaluator) window(ctx context.Context, r Rule, start time.Time, wa
 	index := map[[32]byte]int{} // hash thực thể → chỗ trong firings
 	var sources []map[string]bool
 	extra := 0 // số tín hiệu không phải cái đầu của thực thể nó
-	over.rows, err = query.Matches(ctx, w.events, r.Plan, query.TimeRange{From: start, To: end}, w.sources,
+	over.rows, err = query.Matches(ctx, w.events, r.Plan, query.TimeRange{From: start, To: end}, readable(r, w.sources),
 		want, query.DefaultLimits().ScanRows, func(row *query.Row) {
 			entity, empty := eventEntity(r.entity, row)
 			hash := ids.EntityHash(entity)
@@ -173,7 +173,7 @@ func (w windowEvaluator) recountMatched(ctx context.Context, r Rule, spans []ale
 		wanted := ids.EntityHash(s.Entity)
 		seen := map[string]bool{}
 		var events int64
-		cut, err := query.Matches(ctx, w.events, r.Plan, query.TimeRange{From: s.From, To: s.To}, countedSources(s.Only), r.entity,
+		cut, err := query.Matches(ctx, w.events, r.Plan, query.TimeRange{From: s.From, To: s.To}, countedSources(r, s.Only), r.entity,
 			query.DefaultLimits().ScanRows, func(row *query.Row) {
 				if entity, _ := eventEntity(r.entity, row); ids.EntityHash(entity) != wanted {
 					return

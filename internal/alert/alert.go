@@ -408,30 +408,39 @@ const columns = `alert_id, rule_id, rule_version, rule_name, severity, rule_quer
     status, verdict, note, acknowledged_at, closed_at, merged_windows, coalesce(recount, 0), created_at, updated_at,
     coalesce(acknowledged_by, ''), returned_sources`
 
-// Điều kiện phạm vi nguồn (LLD 07 mục 3.3) đi cùng mọi câu đọc và đổi, với hai tham số "mọi nguồn" và "danh sách
-// nguồn". Phải được xem TẤT CẢ nguồn góp vào cảnh báo (ca nano số 16). `source_ids <> '{}'` là bắt buộc: tập rỗng
-// nằm trong mọi tập. contract.Scope.Covers nói cùng điều này bằng Go.
+// inScope là điều kiện phạm vi nguồn (LLD 07 mục 3.3), đi cùng mọi câu đọc và đổi cảnh báo. Ba tham số của nó luôn là
+// $1, $2, $3 của câu và do scoped điền: được xem mọi nguồn, các nguồn bị loại khỏi "mọi nguồn", và danh sách nguồn. Đứng
+// đầu ở mọi câu để điều kiện chỉ viết một lần: mười bản chép với số tham số khác nhau thì sớm muộn có bản thiếu một vế.
+//
+// Phải được xem TẤT CẢ nguồn góp vào cảnh báo (ca nano số 16). source_ids <> '{}' là bắt buộc: tập rỗng nằm trong mọi
+// tập. contract.Scope.Covers nói cùng điều này bằng Go.
+const inScope = `($1::boolean AND NOT (source_ids && $2::text[])
+    OR NOT $1::boolean AND source_ids <> '{}' AND source_ids <@ $3::text[])`
+
+// scoped trả tham số của một câu có inScope: ba tham số của scope, rồi rest từ $4 trở đi.
+func scoped(scope contract.Scope, rest ...any) []any {
+	return append([]any{scope.All(), scope.Except(), scope.Sources()}, rest...)
+}
 
 // Hai câu chứ không một câu tự bỏ qua bộ lọc khi không có status (kiểu OR): mỗi câu đi đúng chỉ
 // mục của nó.
 const (
 	listAll = `SELECT ` + columns + ` FROM siem.alerts
-WHERE (created_at, alert_id) < ($1, $2)
-  AND ($4::boolean OR (source_ids <> '{}' AND source_ids <@ $5::text[]))
+WHERE (created_at, alert_id) < ($4, $5) AND ` + inScope + `
 ORDER BY created_at DESC, alert_id DESC
-LIMIT $3`
+LIMIT $6`
 	listByStatus = `SELECT ` + columns + ` FROM siem.alerts
-WHERE status = $6 AND (created_at, alert_id) < ($1, $2)
-  AND ($4::boolean OR (source_ids <> '{}' AND source_ids <@ $5::text[]))
+WHERE status = $7 AND (created_at, alert_id) < ($4, $5) AND ` + inScope + `
 ORDER BY created_at DESC, alert_id DESC
-LIMIT $3`
+LIMIT $6`
 )
 
-// ByRule trả tối đa limit cảnh báo của luật ruleID tạo từ since trở đi, mới nhất trước, cho bảng xem trước của một
-// ngoại lệ. KHÔNG lọc theo phạm vi nguồn: người gọi phải đã kiểm người xem được mọi nguồn.
-func (s *Store) ByRule(ctx context.Context, ruleID string, since time.Time, limit int) ([]Alert, error) {
+// ByRule trả tối đa limit cảnh báo của luật ruleID mà scope được xem, tạo từ since trở đi, mới nhất trước, cho bảng xem
+// trước của một ngoại lệ.
+func (s *Store) ByRule(ctx context.Context, scope contract.Scope, ruleID string, since time.Time, limit int) ([]Alert, error) {
 	rows, err := s.db.Query(ctx, `SELECT `+columns+` FROM siem.alerts
-WHERE rule_id = $1 AND created_at >= $2 ORDER BY created_at DESC, alert_id DESC LIMIT $3`, ruleID, since, limit)
+WHERE rule_id = $4 AND created_at >= $5 AND `+inScope+`
+ORDER BY created_at DESC, alert_id DESC LIMIT $6`, scoped(scope, ruleID, since, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("list the alerts of a rule: %w", err)
 	}
@@ -449,7 +458,7 @@ func (s *Store) List(ctx context.Context, scope contract.Scope, status Status, a
 	if after.CreatedAt.IsZero() {
 		from = pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}
 	}
-	query, args := listAll, []any{from, after.AlertID, limit, scope.All(), scope.Sources()}
+	query, args := listAll, scoped(scope, from, after.AlertID, limit)
 	if status != "" {
 		query, args = listByStatus, append(args, string(status))
 	}
@@ -468,22 +477,19 @@ func (s *Store) List(ctx context.Context, scope contract.Scope, status Status, a
 // là "ít nhất chừng đó".
 type Counts struct{ New, Acknowledged, Closed int }
 
-// countByStatus đếm ba trạng thái trong một lượt đi về. Mỗi câu con dừng ở $1 dòng khớp, nên tab "Đã đóng" không
+// countByStatus đếm ba trạng thái trong một lượt đi về. Mỗi câu con dừng ở $4 dòng khớp, nên tab "Đã đóng" không
 // bao giờ phải đếm cả bảng. Ba câu chứ không một GROUP BY, vì GROUP BY phải đọc hết mọi dòng mới dừng được. Trạng
 // thái viết thẳng trong câu để mỗi câu đi đúng chỉ mục (status, created_at).
 const countByStatus = `SELECT
-  (SELECT count(*) FROM (SELECT FROM siem.alerts WHERE status = 'new'
-      AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[])) LIMIT $1) AS n),
-  (SELECT count(*) FROM (SELECT FROM siem.alerts WHERE status = 'acknowledged'
-      AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[])) LIMIT $1) AS a),
-  (SELECT count(*) FROM (SELECT FROM siem.alerts WHERE status = 'closed'
-      AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[])) LIMIT $1) AS c)`
+  (SELECT count(*) FROM (SELECT FROM siem.alerts WHERE status = 'new' AND ` + inScope + ` LIMIT $4) AS n),
+  (SELECT count(*) FROM (SELECT FROM siem.alerts WHERE status = 'acknowledged' AND ` + inScope + ` LIMIT $4) AS a),
+  (SELECT count(*) FROM (SELECT FROM siem.alerts WHERE status = 'closed' AND ` + inScope + ` LIMIT $4) AS c)`
 
 // Counts trả số cảnh báo mỗi trạng thái mà scope được xem, mỗi số tối đa limit (LLD 07 mục 5). Cùng điều kiện phạm
 // vi với List, nên số trên thẻ không bao giờ lộ cảnh báo mà danh sách giấu (ca nano số 16).
 func (s *Store) Counts(ctx context.Context, scope contract.Scope, limit int) (Counts, error) {
 	var c Counts
-	err := s.db.QueryRow(ctx, countByStatus, limit, scope.All(), scope.Sources()).Scan(&c.New, &c.Acknowledged, &c.Closed)
+	err := s.db.QueryRow(ctx, countByStatus, scoped(scope, limit)...).Scan(&c.New, &c.Acknowledged, &c.Closed)
 	if err != nil {
 		return Counts{}, fmt.Errorf("count alerts: %w", err)
 	}
@@ -525,29 +531,29 @@ func scanAlert(row pgx.CollectableRow) (Alert, error) {
 
 const (
 	getByID = `SELECT ` + columns + ` FROM siem.alerts
-WHERE alert_id = $1 AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[]))`
+WHERE alert_id = $4 AND ` + inScope
 	getMany = `SELECT ` + columns + ` FROM siem.alerts
-WHERE alert_id = ANY ($1) AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[]))
+WHERE alert_id = ANY ($4) AND ` + inScope + `
 ORDER BY alert_id`
 	// Điều kiện trên trạng thái nằm trong chính câu UPDATE, nên hai người làm cùng lúc thì người sau
 	// chờ khoá dòng, xét lại điều kiện trên dòng mới và không chạm gì.
-	acknowledge = `UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $4, updated_at = now()
-WHERE alert_id = $1 AND status = 'new' AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[]))
+	acknowledge = `UPDATE siem.alerts SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $5, updated_at = now()
+WHERE alert_id = $4 AND status = 'new' AND ` + inScope + `
 RETURNING ` + columns
-	// closed_sources ghi ngay trong câu đóng, nên mọi đường đóng đều ghi. $6 NULL là người đóng không nói đã thấy gì; có
+	// closed_sources ghi ngay trong câu đóng, nên mọi đường đóng đều ghi. $7 NULL là người đóng không nói đã thấy gì; có
 	// thì cảnh báo không được mang nguồn nào ngoài đó. Vì điều kiện nằm trong câu, jobs thêm nguồn đúng lúc đó thì câu
 	// chờ khoá dòng rồi xét lại trên danh sách mới, chứ không đóng đè lên thứ chưa ai thấy.
-	closeAlert = `UPDATE siem.alerts SET status = 'closed', verdict = $2, note = $3, closed_at = now(), closed_sources = source_ids,
+	closeAlert = `UPDATE siem.alerts SET status = 'closed', verdict = $5, note = $6, closed_at = now(), closed_sources = source_ids,
     updated_at = now()
-WHERE alert_id = $1 AND status <> 'closed' AND ($4::boolean OR (source_ids <> '{}' AND source_ids <@ $5::text[]))
-  AND ($6::text[] IS NULL OR source_ids <@ $6::text[])
+WHERE alert_id = $4 AND status <> 'closed' AND ` + inScope + `
+  AND ($7::text[] IS NULL OR source_ids <@ $7::text[])
 RETURNING ` + columns
 )
 
 // ByID trả các cảnh báo mang mã trong list mà scope được xem, theo thứ tự mã; mã không có hay ngoài phạm vi thì vắng
 // trong kết quả.
 func (s *Store) ByID(ctx context.Context, scope contract.Scope, list []string) ([]Alert, error) {
-	rows, err := s.db.Query(ctx, getMany, list, scope.All(), scope.Sources())
+	rows, err := s.db.Query(ctx, getMany, scoped(scope, list)...)
 	if err != nil {
 		return nil, fmt.Errorf("read alerts: %w", err)
 	}
@@ -561,7 +567,7 @@ func (s *Store) ByID(ctx context.Context, scope contract.Scope, list []string) (
 // Get trả cảnh báo mã id, hay ErrNotFound khi không có hay scope không được xem nó: người gọi không phân biệt được,
 // đúng như người dùng không được phân biệt.
 func (s *Store) Get(ctx context.Context, scope contract.Scope, id string) (Alert, error) {
-	a, err := s.one(ctx, getByID, id, scope.All(), scope.Sources())
+	a, err := s.one(ctx, getByID, scoped(scope, id)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Alert{}, ErrNotFound
 	}
@@ -575,8 +581,8 @@ func (s *Store) Get(ctx context.Context, scope contract.Scope, id string) (Alert
 // cảnh báo.
 func (s *Store) OpenOf(ctx context.Context, scope contract.Scope, ruleID string) ([]string, error) {
 	rows, err := s.db.Query(ctx, `SELECT alert_id FROM siem.alerts
-WHERE rule_id = $1 AND status <> 'closed' AND ($2::boolean OR (source_ids <> '{}' AND source_ids <@ $3::text[]))
-ORDER BY created_at, alert_id`, ruleID, scope.All(), scope.Sources())
+WHERE rule_id = $4 AND status <> 'closed' AND `+inScope+`
+ORDER BY created_at, alert_id`, scoped(scope, ruleID)...)
 	if err != nil {
 		return nil, fmt.Errorf("list open alerts of rule %s: %w", ruleID, err)
 	}
@@ -594,7 +600,7 @@ func (s *Store) Acknowledge(ctx context.Context, scope contract.Scope, id, by st
 	// đổi" thì người bấm tưởng mình đã nhận một cảnh báo đang chờ. Mỗi lần quay về cần một nguồn chưa từng có, nên vài
 	// vòng là dư.
 	for range 3 {
-		a, err = s.one(ctx, acknowledge, id, scope.All(), scope.Sources(), by)
+		a, err = s.one(ctx, acknowledge, scoped(scope, id, by)...)
 		if !errors.Is(err, pgx.ErrNoRows) {
 			if err != nil {
 				return Alert{}, false, fmt.Errorf("acknowledge alert: %w", err)
@@ -622,7 +628,7 @@ func (s *Store) Acknowledge(ctx context.Context, scope contract.Scope, id, by st
 // không gì đổi. Đã đóng đúng kết luận và ghi chú đó thì trả nó nguyên như cũ với changed false, nên gửi lại sau lỗi mạng
 // an toàn; đã đóng khác đi là ErrClosed; không có hay ngoài scope là ErrNotFound.
 func (s *Store) CloseAlert(ctx context.Context, scope contract.Scope, id string, v Verdict, note string, seen []string) (a Alert, changed bool, err error) {
-	a, err = s.one(ctx, closeAlert, id, v, note, scope.All(), scope.Sources(), seen)
+	a, err = s.one(ctx, closeAlert, scoped(scope, id, v, note, seen)...)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		if err != nil {
 			return Alert{}, false, fmt.Errorf("close alert: %w", err)

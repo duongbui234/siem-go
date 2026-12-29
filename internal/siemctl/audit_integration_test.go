@@ -33,7 +33,7 @@ import (
 // Loại của một lệnh trong bảng của TestSiemctl_EveryMutationAudited.
 const (
 	writes    = "đổi dữ liệu"        // bài này chạy nó và đòi dòng kiểm toán
-	writesIn  = "đổi dữ liệu, riêng" // cần thứ lab không có; dòng kiểm toán được giữ ở audit_internal_integration_test.go
+	writesIn  = "đổi dữ liệu, riêng" // cần thứ bài này không dựng; dòng kiểm toán được giữ ở audit_internal_integration_test.go hay bài nêu cạnh lệnh
 	reads     = "chỉ đọc"
 	localOnly = "chỉ ghi tệp trên máy" // block --local, dùng khi PostgreSQL chết, nên không ghi được
 )
@@ -59,7 +59,7 @@ var commandKinds = map[string]string{
 	"user unlock": writes, "user mfa-remove": writes, "user list": reads,
 	"user link": writes, "user unlink": writes,
 	"apikey create": writes, "apikey revoke": writes, "apikey list": reads,
-	"audit list": reads, "audit verify": reads,
+	"audit list": reads, "audit verify": reads, "audit restored": writesIn, // cần kho sự kiện: internal/e2e/auditcopy_test.go
 	"install timezone": writes,
 	"query":            reads, "rule validate": reads, "rule status": reads,
 }
@@ -331,7 +331,7 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 			t.Errorf("kiểm toán mang %q:\n%s", secret, listed)
 		}
 	}
-	if out := b.run(t, "audit verify", no, nil, 0, succeeds, cmd("audit verify")); !strings.Contains(out, fmt.Sprintf("intact: %d rows", b.seen)) || !strings.Contains(out, "removed from the end") {
+	if out := b.run(t, "audit verify", no, nil, 0, succeeds, cmd("audit verify -chain-only")); !strings.Contains(out, fmt.Sprintf("%d dòng, chuỗi liền", b.seen)) || !strings.Contains(out, "CHƯA so") {
 		t.Errorf("audit verify:\n%s", out)
 	}
 

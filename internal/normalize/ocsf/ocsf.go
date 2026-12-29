@@ -12,7 +12,8 @@ const (
 	ClassAuthentication = 3002 // Authentication
 	CategoryIAM         = 3    // Identity & Access Management
 
-	ActivityLogon = 1 // Authentication: Logon
+	ActivityLogon  = 1 // Authentication: Logon
+	ActivityLogoff = 2 // Authentication: Logoff
 
 	StatusSuccess = 1
 	StatusFailure = 2
@@ -27,6 +28,11 @@ const (
 	ActivityUpdate        = 2
 	StatusNew             = 1
 	StatusSuppressed      = 3 // tín hiệu bị ngoại lệ chặn
+
+	// API Activity: lớp của mọi việc trong nhật ký kiểm toán không phải đăng nhập hay đăng xuất.
+	ClassAPIActivity    = 6003
+	CategoryApplication = 6
+	ActivityOther       = 99 // không phải tạo, đọc, sửa hay xoá; tên việc nằm ở api.operation
 )
 
 // TypeUID tính type_uid = class_uid × 100 + activity_id (06-1 mục 5.1).
@@ -55,7 +61,8 @@ type Event struct {
 	DstEndpoint  *Endpoint `json:"dst_endpoint,omitempty"`
 	Device       *Device   `json:"device,omitempty"`
 	Service      *Service  `json:"service,omitempty"`
-	// Bốn trường dưới chỉ Detection Finding điền.
+	API          *API      `json:"api,omitempty"` // chỉ API Activity điền
+	// Bốn trường dưới là của Detection Finding; dòng kiểm toán gộp cũng dùng Count.
 	FindingInfo *FindingInfo      `json:"finding_info,omitempty"`
 	Count       int64             `json:"count,omitempty"`
 	StartTime   int64             `json:"start_time,omitempty"` // mili giây epoch
@@ -91,6 +98,11 @@ type Device struct {
 // Service là dịch vụ ghi log (APP-NAME của syslog).
 type Service struct {
 	Name string `json:"name"`
+}
+
+// API là đối tượng api của OCSF: việc đã được gọi.
+type API struct {
+	Operation string `json:"operation"`
 }
 
 // Metadata là đối tượng metadata của OCSF.

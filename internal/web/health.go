@@ -58,6 +58,10 @@ type healthData struct {
 
 	Certs []healthCertRow // rỗng là chưa tiến trình nào ghi
 
+	AuditCopyAt   string
+	AuditCopy     []factRow // rỗng là chưa chép lượt nào
+	AuditCopyNote string    // vì sao bản sao đang không giữ được việc của nó; rỗng khi nó ổn
+
 	UnlinkedKeys []healthKeyRow // rỗng thì không có mục; api đã bỏ với người không được xem
 }
 
@@ -215,6 +219,7 @@ func healthPage(v api.HealthView, zone *time.Location) healthData {
 
 	data.rules(v, zone)
 	data.certificates(v.Certs, at)
+	data.auditCopy(v, asOf(v.AuditExport), at)
 	for _, k := range v.UnlinkedKeys {
 		data.UnlinkedKeys = append(data.UnlinkedKeys, healthKeyRow{Owner: k.Owner, Name: k.Name, Expires: at(k.Expires)})
 	}
@@ -292,6 +297,36 @@ func (d *healthData) certificates(certs []api.HealthCert, at func(time.Time) str
 		}
 		row.Note = strings.Join(notes, "; ")
 		d.Certs = append(d.Certs, row)
+	}
+}
+
+// auditPlaces đổi nơi bản sao kiểm toán nằm thành chữ.
+var auditPlaces = map[string]string{
+	"none":      "chưa có bản sao ngoài máy: chưa khai kho đối tượng (archive)",
+	"same-host": "bản sao đang ở cùng máy: ai có quyền root ở máy này sửa được cả hai",
+	"elsewhere": "kho đối tượng ngoài máy này; một dòng mới mất khoảng 2 giờ để tới đó",
+}
+
+// auditCopy đưa trạng thái của bản sao kiểm toán vào trang; when nói số của lúc nào. Chưa chép lượt nào thì để trống cả
+// phần, và nơi không nhận ra được thì ghi noData: "không biết ở đâu" không được đọc thành "ở ngoài" (INV-06).
+func (d *healthData) auditCopy(v api.HealthView, when string, at func(time.Time) string) {
+	c := v.AuditCopy
+	if c == nil {
+		return
+	}
+	d.AuditCopyAt = when
+	place := auditPlaces[c.Place]
+	if place == "" {
+		place = noData
+	}
+	d.AuditCopy = []factRow{
+		{"Đã chép tới dòng", fmt.Sprint(c.Seq)}, {"Đang chờ chép", fmt.Sprint(c.Waiting)}, {"Nơi giữ", place},
+	}
+	switch {
+	case c.Stopped:
+		d.AuditCopyNote = "ĐÃ DỪNG CHÉP: nhật ký trong PostgreSQL gãy, hay không còn như lúc đã chép. Chạy siemctl audit verify."
+	case !c.Oldest.IsZero():
+		d.AuditCopyNote = "Bản sao trễ: Kafka không nhận, dòng cũ nhất chưa chép là của lúc " + at(c.Oldest) + "."
 	}
 }
 

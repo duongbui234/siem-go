@@ -296,3 +296,23 @@ func many(n int, one func(i int) audit.Entry) []audit.Entry {
 	}
 	return out
 }
+
+// Chỉ dòng tổng của Folder mới đại diện nhiều lần: "count" trong chi tiết của một việc khác là chuyện của việc đó.
+func TestRow_Folded(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name   string
+		result audit.Result
+		detail string
+		want   int64
+	}{
+		{"dòng tổng", audit.Denied, `{"count":40,"since":"2026-12-29T08:50:00Z"}`, 40},
+		{"một lần", audit.Denied, `{}`, 0},
+		{"việc khác có count", audit.OK, `{"count":7,"since":"2026-12-29T08:50:00Z"}`, 0},
+		{"count không có đầu cửa sổ", audit.Denied, `{"count":7}`, 0},
+	} {
+		if got := (audit.Row{Result: tt.result, Detail: tt.detail}).Folded(); got != tt.want {
+			t.Errorf("%s: Folded = %d, muốn %d", tt.name, got, tt.want)
+		}
+	}
+}

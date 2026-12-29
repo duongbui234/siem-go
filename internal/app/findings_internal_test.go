@@ -55,10 +55,15 @@ func measured() chan struct{} {
 	return c
 }
 
-// newSink dựng findingSink trên hàng đợi q và producer p, lớp thời hạn 0 giữ 90 ngày.
-func newSink(q findingQueue, p findingProducer) *findingSink {
-	return &findingSink{
-		install: testkit.InstallID, topic: "p-events.norm", queue: q, producer: p,
+// newSink dựng findingSink trên hàng đợi q và producer p.
+func newSink(q normQueue, p normProducer) *findingSink {
+	return &findingSink{install: testkit.InstallID, norm: newNorm(q, p)}
+}
+
+// newNorm dựng normWriter trên hàng đợi q và producer p, lớp thời hạn 0 giữ 90 ngày.
+func newNorm(q normQueue, p normProducer) *normWriter {
+	return &normWriter{
+		topic: "p-events.norm", queue: q, producer: p,
 		retention: func(context.Context) (map[int]retention.Declared, error) {
 			return map[int]retention.Declared{0: {Days: 90}}, nil
 		},

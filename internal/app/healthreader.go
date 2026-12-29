@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/duongbui234/siem-go/internal/api"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
@@ -64,6 +65,10 @@ func (h healthReader) Health(ctx context.Context) (api.HealthSnapshot, error) {
 		Sources: sources, Rules: rules,
 	}
 	out.Reconcile = healthJob(reconcile.JobName, jobs)
+	out.AuditExport = healthJob(audit.ExportJobName, jobs)
+	if c, ok := lease.ReportOf[audit.ExportReport](jobs[audit.ExportJobName]); ok {
+		out.AuditCopy = &api.HealthAuditCopy{Seq: c.Seq, Waiting: c.Waiting, Oldest: c.Oldest, Stopped: c.Stopped, Place: string(c.Place)}
+	}
 	if h.oidc {
 		keys, err := auth.NewStore(h.db).UnlinkedKeys(ctx)
 		if err != nil {

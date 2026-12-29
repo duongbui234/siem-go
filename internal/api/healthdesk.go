@@ -99,20 +99,32 @@ type HealthCert struct {
 	Age      time.Duration // từ lượt ghi mới nhất
 }
 
+// HealthAuditCopy là bản sao của nhật ký kiểm toán ngoài PostgreSQL, theo lượt chép gần nhất.
+type HealthAuditCopy struct {
+	Seq     int64     // đã chép tới dòng này
+	Waiting int64     // số dòng chưa chép
+	Oldest  time.Time // khác zero: Kafka không nhận, và đây là giờ của dòng cũ nhất còn kẹt
+	Stopped bool      // dừng vì nhật ký gãy hay bị viết lại
+	Place   string    // "none", "same-host" hay "elsewhere"; rỗng là chưa biết
+}
+
 // HealthSnapshot là những gì PostgreSQL đang ghi về sức khoẻ, đọc trong một lượt.
 type HealthSnapshot struct {
 	At time.Time // giờ đọc
 	// Watch là việc canh sự cố, Store là việc hỏi kho sự kiện, Broker là việc hỏi Kafka, Queue là việc đo hàng đợi.
-	Watch, Store, Broker, Queue, Reconcile HealthJob
-	Issues                                 []HealthIssue // đang mở, gấp trước
-	Queues                                 []HealthQueue
-	Through                                time.Time        // log nhận trước giờ này đã vào kho; zero là chưa biết
-	Disk                                   *HealthDisk      // nil là chưa đo
-	Reconciled                             *HealthReconcile // nil là chưa đối soát
-	Sources                                []HealthSource   // mọi nguồn, theo tên
-	Rules                                  map[string]detect.Health
-	Certs                                  []HealthCert // cổng chưa tiến trình nào ghi thì vắng
-	Jobs                                   []HealthJob  // mọi việc nền từng đăng ký, theo tên
+	// AuditExport là việc chép nhật ký kiểm toán ra khỏi PostgreSQL.
+	Watch, Store, Broker, Queue, Reconcile, AuditExport HealthJob
+
+	Issues     []HealthIssue // đang mở, gấp trước
+	Queues     []HealthQueue
+	Through    time.Time        // log nhận trước giờ này đã vào kho; zero là chưa biết
+	Disk       *HealthDisk      // nil là chưa đo
+	Reconciled *HealthReconcile // nil là chưa đối soát
+	Sources    []HealthSource   // mọi nguồn, theo tên
+	Rules      map[string]detect.Health
+	Certs      []HealthCert     // cổng chưa tiến trình nào ghi thì vắng
+	AuditCopy  *HealthAuditCopy // nil là chưa chép lượt nào
+	Jobs       []HealthJob      // mọi việc nền từng đăng ký, theo tên
 	// UnlinkedKeys là khoá còn sống của người chưa nối với nhà cung cấp danh tính, khi bản cài đăng nhập qua nó: những
 	// khoá không tự chết khi người đó nghỉ (TD-63).
 	UnlinkedKeys []HealthKey

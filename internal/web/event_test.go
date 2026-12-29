@@ -142,7 +142,7 @@ func TestWeb_AlertEvents(t *testing.T) {
 				t.Fatalf("= %d %q %s", w.Code, w.Header().Get("Location"), w.Body)
 			}
 			// Câu nào cũng loại tín hiệu ra: luật không đọc chúng (query.Narrow).
-			if want := (search.Request{Query: tt.query + " source_id!=findings"}); len(f.created) != 1 || f.created[0] != want {
+			if want := (search.Request{Query: tt.query + " source_id!=findings source_id!=audit"}); len(f.created) != 1 || f.created[0] != want {
 				t.Errorf("Create(%+v)\nmuốn %+v", f.created, want)
 			}
 		})
@@ -160,7 +160,7 @@ func TestAlert_NarrowCoversMergedWindows(t *testing.T) {
 	f := &fakeSearches{}
 	h := eventsHandler(t, &fakeAlerts{rows: []alert.Alert{a}}, f, vnAnalyst())
 	w := serve(h, request(t, http.MethodPost, "/search", url.Values{"alert": {a.ID}}, signedIn))
-	const want = "earliest=2026-12-28T15:58:30+07:00 latest=2026-12-28T16:41:08+07:00 class_uid=3002 src_endpoint.ip=45.9.1.2 source_id!=findings"
+	const want = "earliest=2026-12-28T15:58:30+07:00 latest=2026-12-28T16:41:08+07:00 class_uid=3002 src_endpoint.ip=45.9.1.2 source_id!=findings source_id!=audit"
 	if w.Code != http.StatusSeeOther || len(f.created) != 1 || f.created[0] != (search.Request{Query: want}) {
 		t.Errorf("= %d, Create(%+v)\nmuốn %s", w.Code, f.created, want)
 	}

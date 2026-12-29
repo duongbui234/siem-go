@@ -147,7 +147,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `ingest`    | Cửa nhận HTTP và syslog (TLS, và TCP, UDP không mã hoá theo địa chỉ đã khai), hạn mức, ghi Kafka; đếm lô theo nguồn, địa chỉ lạ và gói UDP theo phút trong bộ nhớ     | có          |
 | `source`    | Nguồn, token, chứng chỉ, địa chỉ syslog đã khai và địa chỉ lạ trong PostgreSQL; đọc cả bảng cho bản chụp; số lô theo ngày; số gói UDP theo phút; tên việc và chi tiết kiểm toán của nguồn | có          |
 | `snapshot`  | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | có          |
-| `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O; dựng cả tín hiệu (Detection Finding)         | có          |
+| `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O; dựng cả tín hiệu (Detection Finding) và bản sao của dòng kiểm toán | có          |
 | `retention` | Quy tắc hạn giữ log: sự kiện hết hạn lúc nào, kho có giữ đúng số ngày đã khai không. Không I/O | có          |
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
@@ -169,7 +169,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `dashboard` | Ô, trang, hình SVG, độ phủ ATT&CK. Mỗi ô là một truy vấn, không có đường đọc riêng | mới (03) |
 | `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |
 | `auth`      | Người dùng, vai trò, mật khẩu, phiên đăng nhập, khoá API; `Directory` là việc quản trị của trang web, giữ luật "không cấp thứ mình không có"; mã hai lớp TOTP, bước chờ mã và mã khôi phục; tài khoản khẩn cấp (báo ra ngoài qua hàm mà `app` nối vào); đăng nhập qua nhà cung cấp OIDC (lượt, vai trò theo nhóm). Gói con `auth/oidcclient` nói chuyện với nhà cung cấp và kiểm ID token; `auth` chỉ thấy interface `Provider`, `app` nối hai bên | có |
-| `audit`     | Bản ghi kiểm toán chỉ thêm, móc chuỗi băm; mọi thao tác đổi dữ liệu ghi một dòng cùng giao dịch; lần bị từ chối được ghi có trần; đọc có lọc và kiểm chuỗi cho trang | có |
+| `audit`     | Bản ghi kiểm toán chỉ thêm, móc chuỗi băm; mọi thao tác đổi dữ liệu ghi một dòng cùng giao dịch; lần bị từ chối được ghi có trần; đọc có lọc và kiểm chuỗi cho trang; một bước chép từng dòng ra bản sao theo một mốc (`app` bọc nó thành việc nền), so bảng với bản sao, lời khai khôi phục. Nơi bản sao nằm do `app` nối vào | có |
 | `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST: trang cảnh báo, sự kiện, tìm kiếm, luật, ngoại lệ, nguồn, sức khoẻ, kênh thông báo, quản trị người và kiểm toán. Kênh thì khai interface riêng, không import `notify` | có          |
 | `casework`  | Vụ việc                                                                                                          | mới (06)    |
 | `connector` | Kéo log từ dịch vụ đám mây, có mốc bền và quyền chạy | mới (06) |
@@ -233,8 +233,10 @@ flowchart TB
     API --> SE[search]
     API --> AU[auth]
     API --> AD[audit]
+    APP --> AD
     API --> DE
     AU --> AD
+    AD --> LE
     APP --> WEB[web]
     WEB --> API
     WEB --> AU

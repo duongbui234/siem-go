@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"log/slog"
 	"net/netip"
 	"sync"
@@ -35,6 +36,15 @@ const (
 type foldDetail struct {
 	Count int       `json:"count"` // số lần dòng này đại diện
 	Since time.Time `json:"since"` // đầu cửa sổ
+}
+
+// Folded trả số lần bị từ chối mà r đại diện khi r là một dòng tổng, và 0 khi r là đúng một lần.
+func (r Row) Folded() int64 {
+	var d foldDetail
+	if r.Result != Denied || json.Unmarshal([]byte(r.Detail), &d) != nil || d.Since.IsZero() {
+		return 0 // detail của việc khác cũng có thể có khoá "count", mang nghĩa khác
+	}
+	return int64(d.Count)
 }
 
 // foldKey nhận ra một cặp. who là SHA-256 của chữ người gọi đưa: dài cố định, và chữ đó không nằm lại trong bộ nhớ.

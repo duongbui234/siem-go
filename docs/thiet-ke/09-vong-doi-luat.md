@@ -457,7 +457,7 @@ tải lại trang (trình duyệt gửi lại have=0)
   - Việc canh sự cố không chạy thì danh sách sự cố ghi "CHƯA BIẾT", không ghi "không có sự cố".
   - Người bị giới hạn nguồn: bảng nguồn chỉ có nguồn của mình; sự cố im lặng của riêng một nguồn khác thì bỏ; sự cố nào có khoá hay tóm tắt nhắc tên một nguồn khác thì chỉ còn loại, giờ mở và mức. So theo nội dung, không theo danh sách loại sự cố, nên loại mới cũng được che.
   - Người không có `rules.read` chỉ thấy số luật đang mù, không thấy tên luật trong bảng luật (tên vẫn có thể nằm trong sự cố `rule-*`).
-  - Hạn chứng chỉ và bản sao kiểm toán ghi "chưa có dữ liệu" tới ticket 60 và 50.
+  - Hạn chứng chỉ (ticket 50) và bản sao kiểm toán (ticket 60) ghi "chưa có dữ liệu" khi việc nền của chúng chưa chạy lần nào. Bản sao kiểm toán có thêm nơi nó nằm lại: ở cùng máy, chưa rời máy, hay ở nơi khác.
 - **`/admin`, `/me`, `/audit`** (ticket 43). Trang gọi `auth.Directory`, nơi giữ mọi luật; không có đường REST cho người, vai trò hay khoá.
 
   | Đường | Quyền của đường | Ghi chú |

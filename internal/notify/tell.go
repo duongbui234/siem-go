@@ -31,6 +31,9 @@ const (
 	WhyEvent = "event"
 )
 
+// KeyAuditRestored là khoá của tin "có người khai đã khôi phục PostgreSQL từ bản sao lưu" (T-66).
+const KeyAuditRestored = "audit-restored"
+
 // Alert là một tin về cảnh báo của luật; cả kiểu là payload. Fields và Values đi thành cặp: trường thực thể của luật và giá trị của nó, thứ do người gửi log đặt.
 type Alert struct {
 	ID       string    `json:"alert_id"`

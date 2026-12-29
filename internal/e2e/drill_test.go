@@ -84,6 +84,9 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"khoa-vang":           (*drill).apiKeyIdle,
 			"chung-chi":           (*drill).certificates,
 			"mat-goi-udp":         (*drill).udpLost,
+			"kiem-toan-gay":       (*drill).auditBroken,
+			"kiem-toan-viet-lai":  (*drill).auditRewritten,
+			"kiem-toan-tre":       (*drill).auditCopyLate,
 		},
 		"disk": {"o-dia-sap-het": (*drill).diskLow},
 		"wal":  {"wal-va-phieu": (*drill).walLateAndKit},
@@ -228,7 +231,7 @@ func (d *drill) runCuttable(target string, via func(func(context.Context, string
 func (d *drill) stored(n int) {
 	d.t.Helper()
 	d.waitFor(2*time.Minute, fmt.Sprintf("thấy %d sự kiện trong kho", n), func() bool {
-		got, err := strconv.Atoi(strings.TrimSpace(testkit.ClickHouseExec(d.t, "SELECT count() FROM "+d.chDB+".events")))
+		got, err := strconv.Atoi(strings.TrimSpace(testkit.ClickHouseExec(d.t, "SELECT count() FROM "+d.chDB+".events"+sentOnly)))
 		if err != nil {
 			d.t.Fatalf("đếm sự kiện: %v", err)
 		}
@@ -883,6 +886,48 @@ func (d *drill) apiKeyIdle() {
 	}
 	d.run("jobs", nil)
 	d.waitSent(15*time.Minute, "apikey-idle:")
+}
+
+// auditBroken: ai đó sửa một dòng kiểm toán chưa kịp chép ra ngoài.
+func (d *drill) auditBroken() {
+	d.t.Helper()
+	d.exec("UPDATE siem.audit_log SET actor = 'ke-sua' WHERE seq = 2")
+	d.run("jobs", nil)
+	d.waitSent(15*time.Minute, "audit-chain-broken")
+}
+
+// auditCopied chờ tới khi việc chép đã qua dòng cuối của nhật ký.
+func (d *drill) auditCopied() {
+	d.t.Helper()
+	d.waitFor(2*time.Minute, "chép hết nhật ký kiểm toán", func() bool {
+		return d.count("SELECT count(*) FROM siem.audit_export WHERE seq = (SELECT max(seq) FROM siem.audit_log)") == 1
+	})
+}
+
+// auditRewritten: ai đó cắt đuôi nhật ký sau khi nó đã ra bản sao ngoài. Các dòng còn lại vẫn liền nhau.
+func (d *drill) auditRewritten() {
+	d.t.Helper()
+	d.run("jobs", nil)
+	d.auditCopied()
+	d.noneYet("audit-rewritten", "audit-chain-broken")
+	d.exec("DELETE FROM siem.audit_log WHERE seq = (SELECT max(seq) FROM siem.audit_log)")
+	d.waitSent(15*time.Minute, "audit-rewritten")
+}
+
+// auditCopyLate: Kafka vẫn trả lời và vẫn đo được, mà không nhận bản ghi nào của events.norm: topic chỉ nhận lô tối đa
+// 100 byte. Kafka chết hẳn thì tin là ingest-failing hay queue-unmeasured, không phải khoá này. Nâng min.insync.replicas
+// quá số bản sao không làm được việc này: Kafka hạ nó về đúng số bản sao.
+func (d *drill) auditCopyLate() {
+	d.t.Helper()
+	d.run("jobs", nil)
+	d.auditCopied()
+	topic, tiny := kafkax.NewNames(d.prefix).EventsNorm, "100"
+	altered, err := testkit.Admin(d.t).AlterTopicConfigs(d.t.Context(), []kadm.AlterConfig{{Name: "max.message.bytes", Value: &tiny}}, topic)
+	if err != nil || len(altered) != 1 || altered[0].Err != nil {
+		d.t.Fatalf("hạ max.message.bytes của %s: %v %+v", topic, err, altered)
+	}
+	d.siemctl(d.t, "source", "create", "mot-dong-moi", "-parser", "sshd")
+	d.waitSent(20*time.Minute, "audit-copy-late")
 }
 
 // udpLost: thiết bị gửi syslog UDP nhanh hơn mức hàng đợi của nguồn giữ được. Hàng đợi bị hạ xuống 4 KiB để gói mất thật

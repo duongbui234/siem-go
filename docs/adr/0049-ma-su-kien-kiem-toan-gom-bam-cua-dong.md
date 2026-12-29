@@ -1,9 +1,9 @@
 # ADR-0049. Mã sự kiện của dòng kiểm toán gồm cả băm của dòng
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 29/12/2026)
 - **Ngày:** 29/12/2026
 - **Người quyết định:** ddevtk
-- **Thay thế:** không. Nếu chấp nhận thì bổ sung ADR-0036, hàng "Dòng kiểm toán" ở mục 1
+- **Thay thế:** không. Bổ sung ADR-0036, đổi hàng "Dòng kiểm toán" ở mục 1
 
 ## Bối cảnh và vấn đề
 
@@ -31,7 +31,7 @@ ADR-0036 đặt `event_id` của bản sao một dòng kiểm toán là `siem-v2
 
 ## Quyết định
 
-Đề xuất **phương án 1**: `siem-v2, audit, install_id, số thứ tự, băm của dòng` (32 byte, chính cột `hash` của `siem.audit_log`), ghép theo độ dài như ADR-0024.
+Chọn **phương án 1**: `siem-v2, audit, install_id, số thứ tự, băm của dòng` (32 byte, chính cột `hash` của `siem.audit_log`), ghép theo độ dài như ADR-0024.
 
 - Được: cùng một dòng chép lại vẫn một mã (băm không đổi), nên INV-11 giữ nguyên. Hai nội dung cùng số thứ tự là hai sự kiện, tìm kiếm hiện cả hai.
 - **Cái mất:** ai muốn tính mã của một dòng phải có băm của nó chứ không chỉ số thứ tự. Một vector test ở `internal/ids` đổi.

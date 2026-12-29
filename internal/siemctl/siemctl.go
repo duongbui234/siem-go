@@ -15,7 +15,8 @@
 // `siemctl issues` nói siem-go đang hỏng gì, từ bao giờ (LLD 06 mục 3.1). `siemctl smoke setup` tạo nguồn và token cho sự kiện thử,
 // `smoke status` nói bao nhiêu phần sự kiện thử được nhận và tìm thấy kịp (mục 3.3), còn `siemctl smoke` không thôi thì đi thử cả đường từ cửa nhận tới tin báo (mục 3.10).
 // `siemctl notify` khai kênh gửi tin ra ngoài và xem hộp thư chờ (mục 3.7).
-// `siemctl audit list` xem kiểm toán, `audit verify` kiểm chuỗi băm của nó (LLD 07 mục 3.6). `siemctl role` và
+// `siemctl audit list` xem kiểm toán, `audit verify` kiểm chuỗi băm của nó và so với bản sao ngoài PostgreSQL, `audit
+// restored` khai một lần khôi phục từ bản sao lưu (LLD 07 mục 3.6, LLD 10 mục 3.13). `siemctl role` và
 // `siemctl user` tạo vai trò, người và đặt mật khẩu (mục 3.3, 3.5). `siemctl apikey` tạo và thu hồi khoá API của
 // script (LLD 08 mục 3.1).
 // migrate đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
@@ -108,7 +109,8 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl apikey list [-user <login>]
        siemctl apikey revoke <name> -user <login>
        siemctl audit list [-last <n>]
-       siemctl audit verify
+       siemctl audit verify [-config path] [-chain-only]
+       siemctl audit restored [-config path]
        siemctl query [-url address] [-ca file] [-config path] [-from <time>] [-to <time>] '<query>'
        siemctl rule validate [dir]
        siemctl rule status`

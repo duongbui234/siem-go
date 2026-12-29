@@ -465,8 +465,12 @@ func TestShippedRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("content/rules: %v", err)
 	}
-	if len(rules) == 0 || rules[0].ID != "do-mat-khau" {
-		t.Errorf("content/rules = %v, muốn có do-mat-khau", rules)
+	var ids []string
+	for _, r := range rules {
+		ids = append(ids, r.ID)
+	}
+	if diff := cmp.Diff([]string{"do-mat-khau-siem-go", "do-mat-khau", "thu-duong-di"}, ids); diff != "" {
+		t.Errorf("content/rules (-muốn +có):\n%s", diff)
 	}
 }
 

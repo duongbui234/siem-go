@@ -96,7 +96,7 @@ func TestNormalizer_KilledBetweenProduceAndCommit_INV11(t *testing.T) {
 
 	// Mỗi event_id trùng nằm ở hai vị trí Kafka khác nhau: hai bản ghi, không phải một bản ghi vào kho hai lần.
 	res, err := after.search.Query(t.Context(),
-		"SELECT count(), uniqExact(partition, offset) FROM events GROUP BY event_id HAVING count() > 1", nil)
+		"SELECT count(), uniqExact(partition, offset) FROM events"+sentOnly+" GROUP BY event_id HAVING count() > 1", nil)
 	if err != nil {
 		t.Fatalf("đọc dòng trùng: %v", err)
 	}

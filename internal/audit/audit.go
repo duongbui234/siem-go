@@ -5,7 +5,9 @@
 //
 // Mỗi dòng mang mã băm của dòng trước, nên sửa, xoá hay đổi chỗ một dòng ở giữa thì Verify thấy. Nó KHÔNG thấy
 // được hai việc, vì phần còn lại vẫn liền: xoá vài dòng cuối cùng, và tính lại cả chuỗi. Cả hai cần tài khoản quản
-// trị PostgreSQL, và chỉ một bản sao ở ngoài (giai đoạn 3A.3b) mới bắt được.
+// trị PostgreSQL, và chỉ một bản sao ở ngoài mới bắt được. ExportJob chép từng dòng ra đó và nhớ mốc; Comparison so
+// hai bên; Restored ghi lời khai của người vừa khôi phục từ bản sao lưu, việc làm nhật ký lùi lại một cách ngay thẳng
+// (LLD 10 mục 3.13, ADR-0049).
 package audit
 
 import (

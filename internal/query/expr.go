@@ -2,6 +2,7 @@ package query
 
 import (
 	"net/netip"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -83,6 +84,29 @@ type Value struct {
 	Text     string
 	Number   float64 // giá trị số của Text khi IsNumber
 	IsNumber bool    // Text là số: -?[0-9]+(\.[0-9]+)?, tối đa 15 chữ số
+}
+
+// Names cho biết bộ lọc của p có nêu đích danh value cho trường f không: một phép "f=value" hay "f IN (…, value, …)" ở
+// bất cứ đâu, kể cả trong OR. Ký tự đại diện, biểu thức chính quy và điều kiện sau stats không tính. Nằm dưới NOT cũng
+// tính là nêu: câu hỏi ở đây là người viết có nghĩ tới giá trị đó không, còn chọn hay loại là việc của bộ lọc.
+func (p *Plan) Names(f Field, value string) bool { return mentions(p.Filter, f, value) }
+
+// mentions là thân đệ quy của Plan.Names; e nil là câu "*". So như phép "=": gập A–Z.
+func mentions(e Expr, f Field, value string) bool {
+	same := func(v Value) bool { return equalFoldASCII(v.Text, value) }
+	switch n := e.(type) {
+	case *And:
+		return slices.ContainsFunc(n.Args, func(a Expr) bool { return mentions(a, f, value) })
+	case *Or:
+		return slices.ContainsFunc(n.Args, func(a Expr) bool { return mentions(a, f, value) })
+	case *Not:
+		return mentions(n.X, f, value)
+	case *Compare:
+		return n.Field == f && n.Op == OpEq && same(n.Value)
+	case *In:
+		return n.Field == f && slices.ContainsFunc(n.Values, same)
+	}
+	return false
 }
 
 // measure trả số nút và độ sâu của cây e. Đệ quy được vì bộ phân tích đã chặn số "(" và NOT lồng

@@ -20,6 +20,7 @@ import (
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/archive"
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
@@ -131,7 +132,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	background = append(background, early...)
-	// Tín hiệu của luật đi vào events.norm như log. Phép đo hàng đợi của topic đó, vốn chỉ để xem, giờ còn đếm byte jobs
+	// Tín hiệu của luật và dòng kiểm toán đi vào events.norm như log. Phép đo hàng đợi của topic đó, vốn chỉ để xem, giờ còn đếm byte jobs
 	// tự ghi và chặn khi đầy.
 	producer, err := kafkax.NewProducer(d.Kafka("jobs"), s.norm.Hook())
 	if err != nil {
@@ -139,16 +140,15 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	}
 	s.closer.add(quiet(producer.Close))
 	identity := install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile}
+	norm := &normWriter{topic: d.Topics.EventsNorm, queue: s.norm, producer: producer, retention: classes.Retention}
 	s.rules, err = detect.New(ctx, detect.Config{
 		Install:      identity,
 		PostgresDSN:  d.Config.Postgres.DSN,
 		PostgresDial: d.PostgresDial,
 		Events:       events,
 		Tell:         TellAlerts,
-		Signals: &findingSink{
-			install: identity.ID, topic: d.Topics.EventsNorm, queue: s.norm, producer: producer, retention: classes.Retention,
-		},
-		Instance: d.Config.Instance,
+		Signals:      &findingSink{install: identity.ID, norm: norm},
+		Instance:     d.Config.Instance,
 
 		WrapEvaluator: d.WrapEvaluator,
 	}, d.Logger, d.Metrics)
@@ -160,7 +160,14 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return fail(err)
 	}
-	background = append(background, duplicates, monitor.UDPJob(udpTotals(classes)))
+	export, err := auditExportJob(audit.NewExporter(audit.ExportConfig{
+		DB: pool, Write: (&auditCopier{install: identity.ID, norm: norm}).write, Restored: tellRestored,
+		Place: newCopyPlace(d.Config.Archive.Endpoint).at, Log: d.Logger,
+	}), d.Metrics)
+	if err != nil {
+		return fail(err)
+	}
+	background = append(background, duplicates, export, monitor.UDPJob(udpTotals(classes)))
 	if archiving {
 		arc, err := s.newArchiver(d, events, pool)
 		if err != nil {

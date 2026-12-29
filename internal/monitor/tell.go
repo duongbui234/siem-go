@@ -120,8 +120,8 @@ func linksOf(cfg Config) links {
 	l.add(storeLateKey, afterCauseBurn, searchLate)
 	l.add(storeLateKey, afterCause, append(late(cfg.OnStore), "rule-late:")...)
 	l.add(searchLate, afterCause, "rule-late:")
-	l.add(ingestFailing, afterCause, append(late(cfg.OnKafka), queueUnmeasured)...)
-	l.add(queueUnmeasured, afterCause, late(cfg.OnKafka)...)
+	l.add(ingestFailing, afterCause, append(late(cfg.OnKafka), queueUnmeasured, auditLate)...)
+	l.add(queueUnmeasured, afterCause, append(late(cfg.OnKafka), auditLate)...)
 	// Mốc đối soát đứng vì kho thiếu, hay vì việc đối soát không chạy, thì nguyên nhân đã nói. Còn bản lưu chỉ đi theo mốc, nên mốc đứng thì nó trễ.
 	l.add(reconcileStuck, afterCause, reconcileLate)
 	l.add(jobLate+reconcileJob, afterCause, reconcileLate)
@@ -140,6 +140,7 @@ const (
 	reconcileStuck  = "reconcile-stuck"
 	reconcileLate   = "reconcile-late"
 	archiveLate     = "archive-late"
+	auditLate       = "audit-copy-late" // của gói audit
 	// reconcileJob là reconcile.JobName; chép lại thay vì import, vì monitor không đứng trên reconcile. TestIssues_StalledWatermarkIsOneMessage giữ cho hai bên khớp.
 	reconcileJob = "reconcile"
 )

@@ -63,7 +63,7 @@ type testedDay struct {
 	signals, suppressed int
 }
 
-// Run thử luật trong job trên các cửa sổ bắt đầu trong r, đọc đúng những nguồn sources cho đọc (trừ tín hiệu, như jobs),
+// Run thử luật trong job trên các cửa sổ bắt đầu trong r, đọc đúng những nguồn sources cho đọc (qua readable, như jobs),
 // và trả một dòng cho mỗi ngày theo loc: số tín hiệu, số thực thể, số tín hiệu bị ngoại lệ đang bật lúc r.To chặn, và số
 // cảnh báo sẽ được tạo. r.To là lúc bấm.
 //
@@ -109,7 +109,7 @@ func (b Backtester) Run(ctx context.Context, job []byte, r query.TimeRange, sour
 		return query.Table{}, err
 	}
 
-	w := windowEvaluator{events: b.Events, sources: sources.Without(query.FindingsSource)}
+	w := windowEvaluator{events: b.Events, sources: sources}
 	first := midnight(r.From, loc)
 days:
 	for day := midnight(r.To.Add(-time.Millisecond), loc); !day.Before(first); day = day.AddDate(0, 0, -1) {

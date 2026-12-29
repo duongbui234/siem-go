@@ -100,6 +100,8 @@ func fullSnapshot() api.HealthSnapshot {
 				Problem: "ingest-1: certificate x and private key y: tls: private key does not match public key",
 			},
 		},
+		AuditExport: api.HealthJob{Name: "audit-export", Period: 15 * time.Second, LastOK: now},
+		AuditCopy:   &api.HealthAuditCopy{Seq: 1190, Waiting: 14, Place: "same-host"},
 		Jobs: []api.HealthJob{
 			disk,
 			{Name: "retention-check", Period: 24 * time.Hour, Age: time.Hour, LastOK: now.Add(-time.Hour), Crashes: 2},
@@ -152,7 +154,38 @@ func TestWeb_Health_Full(t *testing.T) {
 		"archive chưa có dữ liệu chưa chạy xong lượt nào")
 	wantAll(t, sectionText(t, h, "certificates"), "Cửa nhận HTTP", "còn 300 ngày", "Cửa syslog TLS", "còn 10 ngày",
 		"sắp hết hạn", "private key does not match", "không ai ghi", "Web và REST chưa có dữ liệu")
-	wantAll(t, sectionText(t, h, "audit-copy"), "chưa có dữ liệu")
+	wantAll(t, sectionText(t, h, "audit-copy"), "Đã chép tới dòng 1190", "Đang chờ chép 14", "bản sao đang ở cùng máy")
+}
+
+// TestWeb_Health_AuditCopy_T07: trang nói bản sao kiểm toán có giữ được việc của nó không. Kafka chết, nhật ký bị đụng,
+// chưa có chỗ ngoài máy và không biết chỗ đó ở đâu là bốn câu khác nhau, và không câu nào đọc thành "ổn".
+func TestWeb_Health_AuditCopy_T07(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	for _, tt := range []struct {
+		name   string
+		copied api.HealthAuditCopy
+		want   []string
+		not    string
+	}{
+		{"ổn", api.HealthAuditCopy{Seq: 9, Place: "elsewhere"}, []string{"Đã chép tới dòng 9", "khoảng 2 giờ"}, "trễ"},
+		{"Kafka không nhận", api.HealthAuditCopy{Waiting: 3, Oldest: now, Place: "elsewhere"}, []string{"Bản sao trễ", "Đang chờ chép 3"}, "DỪNG"},
+		{"nhật ký bị đụng", api.HealthAuditCopy{Seq: 9, Stopped: true, Place: "elsewhere"}, []string{"ĐÃ DỪNG CHÉP", "siemctl audit verify"}, "trễ"},
+		{"chưa khai kho", api.HealthAuditCopy{Seq: 9, Place: "none"}, []string{"chưa có bản sao ngoài máy"}, "2 giờ"},
+		{"không phân giải được", api.HealthAuditCopy{Seq: 9}, []string{"Nơi giữ chưa có dữ liệu"}, "2 giờ"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			snapshot := fullSnapshot()
+			snapshot.AuditCopy = &tt.copied
+			h, _ := newHealth(t, admin(), fakeHealth{snapshot: snapshot}, platforminstall.Single)
+			got := sectionText(t, h, "audit-copy")
+			wantAll(t, got, tt.want...)
+			if strings.Contains(got, tt.not) {
+				t.Errorf("không được nói %q: %s", tt.not, got)
+			}
+		})
+	}
 }
 
 // TestWeb_Health_Empty: bản cài chưa có số nào thì không phần nào được nói là khoẻ (INV-06).
@@ -161,7 +194,7 @@ func TestWeb_Health_Empty(t *testing.T) {
 	h, _ := newHealth(t, admin(), fakeHealth{snapshot: api.HealthSnapshot{At: time.Now()}}, platforminstall.Single)
 
 	wantAll(t, sectionText(t, h, "issues"), "CHƯA BIẾT")
-	for _, id := range []string{"depends", "queues", "reconcile", "disk", "sources", "rules", "jobs", "certificates"} {
+	for _, id := range []string{"depends", "queues", "reconcile", "disk", "sources", "rules", "jobs", "certificates", "audit-copy"} {
 		wantAll(t, sectionText(t, h, id), "chưa có dữ liệu")
 	}
 	_, doc, _ := page(t, h, "/health")

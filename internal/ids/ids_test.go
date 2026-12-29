@@ -2,6 +2,7 @@ package ids_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -37,8 +38,9 @@ type goldenCase struct {
 	ConnID   string  `json:"conn_id"`
 	BatchID  string  `json:"batch_id"`
 	RecordID string  `json:"record_id"`
-	Parent   string  `json:"parent"` // mã sự kiện cha, hex
-	Number   uint64  `json:"number"` // số bản ghi, số dòng, số phần tử hay số kiểm toán
+	Parent   string  `json:"parent"`   // mã sự kiện cha, hex
+	Number   uint64  `json:"number"`   // số bản ghi, số dòng, số phần tử hay số kiểm toán
+	RowHash  string  `json:"row_hash"` // băm của dòng kiểm toán, 64 ký tự hex
 
 	RuleID string        `json:"rule_id"`
 	Entity []entityField `json:"entity"`
@@ -107,7 +109,7 @@ func (c goldenCase) compute(t *testing.T, g golden) string {
 	case "SplitEventID":
 		return ids.SplitEventID(parseEventID(t, c.Parent), c.Number).String()
 	case "AuditEventID":
-		return ids.AuditEventID(g.InstallID, c.Number).String()
+		return ids.AuditEventID(g.InstallID, c.Number, parseRowHash(t, c.RowHash)).String()
 	case "InstantSignalID":
 		return ids.InstantSignalID(g.InstallID, c.RuleID, parseEventID(t, c.Parent)).String()
 	case "ScheduledSignalID":
@@ -130,6 +132,16 @@ func parseEventID(t *testing.T, s string) ids.EventID {
 		t.Fatalf("mã sự kiện %q không phải 32 ký tự hex", s)
 	}
 	return ids.EventID(b)
+}
+
+// parseRowHash đổi 64 ký tự hex thành băm của một dòng kiểm toán.
+func parseRowHash(t *testing.T, s string) [sha256.Size]byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != sha256.Size {
+		t.Fatalf("băm %q không phải 64 ký tự hex", s)
+	}
+	return [sha256.Size]byte(b)
 }
 
 // TestIDs_Golden_INV11_T27 ghim đúng byte của từng công thức. Bài này đỏ nghĩa là công thức đã đổi,
@@ -183,6 +195,17 @@ func TestHTTPEventID_SameBatchOtherContent_T32(t *testing.T) {
 	}
 }
 
+// TestAuditEventID_RewrittenRow_T07: viết lại một dòng kiểm toán mà giữ số thứ tự thì ra sự kiện khác, nên ô tìm kiếm
+// hiện cả bản gốc lẫn bản viết lại thay vì để bản sau che bản trước (ADR-0049).
+func TestAuditEventID_RewrittenRow_T07(t *testing.T) {
+	t.Parallel()
+	original := ids.AuditEventID(install, 1191, sha256.Sum256([]byte("alert.close by truc-1")))
+	rewritten := ids.AuditEventID(install, 1191, sha256.Sum256([]byte("alert.close by truc-2")))
+	if original == rewritten {
+		t.Errorf("hai nội dung cùng số 1191 ra cùng mã %s", original)
+	}
+}
+
 // TestEventID_RetrySameBatch_INV11: gửi lại (hay đọc lại) ba lần thì số mã khác nhau vẫn đúng bằng
 // số bản ghi, kể cả khi trong lô có hai dòng giống hệt nhau, là hai sự kiện thật.
 func TestEventID_RetrySameBatch_INV11(t *testing.T) {
@@ -198,7 +221,9 @@ func TestEventID_RetrySameBatch_INV11(t *testing.T) {
 		},
 		"syslog producer thử lại":  func(i uint64) ids.EventID { return ids.SyslogEventID(install, "web-01", "c-1", i) },
 		"parser tách lại một dòng": func(i uint64) ids.EventID { return ids.SplitEventID(parent, i) },
-		"ghi lại dòng kiểm toán":   func(i uint64) ids.EventID { return ids.AuditEventID(install, i) },
+		"ghi lại dòng kiểm toán": func(i uint64) ids.EventID {
+			return ids.AuditEventID(install, i, sha256.Sum256([]byte(lines[i])))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

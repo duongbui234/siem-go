@@ -16,6 +16,7 @@ import (
 	gocmp "github.com/google/go-cmp/cmp"
 
 	"github.com/duongbui234/siem-go/internal/alert"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/query"
@@ -25,7 +26,8 @@ import (
 type fakeEvent struct {
 	at, ingest time.Time
 	src        string
-	ok         bool // đăng nhập thành công; false là thất bại (status_id = 2)
+	ok         bool   // đăng nhập thành công; false là thất bại (status_id = 2)
+	source     string // rỗng là bastion
 }
 
 // fakeEvents là kho sự kiện trong bộ nhớ. Nó chỉ làm việc của kho: đưa dòng lên và nói cửa sổ nào
@@ -89,7 +91,7 @@ func (f *fakeEvents) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, 
 			e := f.events[i]
 			row := query.Row{Time: e.at}
 			row.Values[query.FieldEventID] = fmt.Sprintf("%032x", i+1) // đúng dạng kho viết
-			row.Values[query.FieldSourceID] = "bastion"
+			row.Values[query.FieldSourceID] = cmp.Or(e.source, "bastion")
 			row.Values[query.FieldClassUID] = "3002"
 			row.Values[query.FieldStatusID] = "2"
 			if e.ok {
@@ -484,6 +486,50 @@ func TestRule_TooManyResults_T43(t *testing.T) {
 	}}
 	if diff := gocmp.Diff(want, got.Gaps); diff != "" {
 		t.Errorf("khoảng hở (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// TestRule_AuditOnlyWhenNamed_T68: kẻ dò SSH đăng nhập sai vào siem-go một lần từ cùng địa chỉ. Luật SSH không đếm lần đó,
+// nên cảnh báo của nó không mang nguồn "audit" và người trực không có audit.read vẫn thấy. Luật nêu đích danh nguồn đó thì
+// chỉ đếm nhật ký kiểm toán. Phá: bỏ vế contract.AuditSource trong readable.
+func TestRule_AuditOnlyWhenNamed_T68(t *testing.T) {
+	t.Parallel()
+	const attacker = "203.0.113.9"
+	events := []fakeEvent{
+		{at: at(9, 0, 10), ingest: at(9, 0, 11), src: attacker},
+		{at: at(9, 0, 20), ingest: at(9, 0, 21), src: attacker},
+		{at: at(9, 0, 30), ingest: at(9, 0, 31), src: attacker, source: contract.AuditSource},
+		{at: at(9, 0, 40), ingest: at(9, 0, 41), src: attacker, source: contract.AuditSource},
+		{at: at(9, 0, 50), ingest: at(9, 0, 51), src: attacker, source: contract.AuditSource},
+	}
+	for _, tt := range []struct {
+		name, filter string
+		sources      []string
+		count        int64
+	}{
+		{"luật SSH", "class_uid=3002 status_id=2", []string{"bastion"}, 2},
+		{"nêu đích danh", "source_id=audit class_uid=3002 status_id=2", []string{"audit"}, 3},
+		{"nêu trong danh sách", "source_id IN (audit, bastion) status_id=2", []string{"audit", "bastion"}, 5},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := bruteForce(t)
+			r.Query = tt.filter + " | stats count() as lan by src_endpoint.ip | where lan >= 2"
+			plan, err := query.Compile(r.Query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Plan = plan
+			now := at(9, 5, 0)
+			store := &fakeEvents{clock: func() time.Time { return now }, events: events}
+			got, err := detect.NewEvaluator(store).Evaluate(t.Context(), r, at(8, 59, 0), now)
+			if err != nil || len(got.Firings) != 1 {
+				t.Fatalf("Evaluate = %d lần khớp, %v; muốn 1", len(got.Firings), err)
+			}
+			if f := got.Firings[0]; f.EventCount != tt.count || !slices.Equal(f.SourceIDs, tt.sources) {
+				t.Errorf("lần khớp đếm %d từ %q, muốn %d từ %q", f.EventCount, f.SourceIDs, tt.count, tt.sources)
+			}
+		})
 	}
 }
 

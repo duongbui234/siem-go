@@ -246,6 +246,9 @@ func KeyPrincipal(user User, role Role, keyID uuid.UUID, keyName string, granted
 			p.perms = append(p.perms, perm)
 		}
 	}
+	if !slices.Contains(p.perms, AuditRead) { // khoá hẹp hơn chủ của nó: phạm vi cũng phải hẹp theo
+		p.Scope = p.Scope.WithoutAudit()
+	}
 	return p
 }
 

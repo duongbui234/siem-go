@@ -344,24 +344,22 @@ func (s *Service) query(ctx context.Context, plan *query.Plan, r query.TimeRange
 }
 
 // scopeOf đổi quyền của người đặt thành tập nguồn được đọc, và thành thứ ghi lại trên câu: ids nil là mọi nguồn.
-// Nguồn "audit" chỉ đọc được khi có audit.read.
+// Nguồn nhật ký kiểm toán chỉ đọc được khi có audit.read; p.Scope đã bỏ nó với người không có, còn ở đây quyền được
+// hỏi lại lần nữa vì câu tìm là đường đọc rộng nhất.
 func scopeOf(p auth.Principal) (sources query.Sources, ids []string, readsAudit bool) {
 	readsAudit = p.Allows(auth.AuditRead)
 	if p.Scope.All() {
 		if readsAudit {
 			return query.AllSources(), nil, true
 		}
-		return query.AllSources(auditSource), nil, false
+		return query.AllSources(query.AuditSource), nil, false
 	}
 	ids = p.Scope.Sources()
 	if !readsAudit {
-		ids = slices.DeleteFunc(ids, func(id string) bool { return id == auditSource })
+		ids = slices.DeleteFunc(ids, func(id string) bool { return id == query.AuditSource })
 	}
-	return query.OnlySources(ids), ids, readsAudit && slices.Contains(ids, auditSource)
+	return query.OnlySources(ids), ids, readsAudit && slices.Contains(ids, query.AuditSource)
 }
-
-// auditSource là mã nguồn của bản sao nhật ký kiểm toán trong kho sự kiện.
-const auditSource = "audit"
 
 // classify đổi lỗi của một lần chạy thành mã lỗi và câu nói với người đặt. Câu nói không mang dữ liệu nào của kho.
 func classify(ctx context.Context, err error) (code, detail string) {

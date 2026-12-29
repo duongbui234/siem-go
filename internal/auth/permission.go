@@ -55,11 +55,6 @@ var permissions = []Permission{
 	SourcesRead, SourcesWrite, HealthRead, APIKeysOwn, UsersWrite, NotifyWrite,
 }
 
-// auditSource là mã nguồn của bản sao nhật ký kiểm toán trong kho sự kiện. audit.read chỉ có tác dụng khi vai trò xem
-// được nguồn này: trang kiểm toán hiện mọi dòng, nên mở nó cho người không được xem nguồn "audit" là đưa họ tên mọi
-// nguồn, câu tìm của người khác và điều kiện ngoại lệ (T-56).
-const auditSource = "audit"
-
 // needAllSources là quyền đổi thứ tác động lên mọi nguồn: người chỉ xem vài nguồn mà có chúng thì tắt được việc phát
 // hiện trên nguồn họ không được thấy (T-56).
 var needAllSources = []Permission{RulesPublish, ExceptionsWrite, SourcesWrite, NotifyWrite}
@@ -90,6 +85,10 @@ type Role struct {
 // newRole dựng Role từ một dòng của siem.roles. stored là cột permissions, sources là cột source_ids (nil là mọi
 // nguồn, như NULL trong bảng). Vai trò dựng sẵn lấy quyền từ mã và bỏ qua stored; dòng ghi builtin mà bản này không
 // biết tên thì không có quyền nào, tức hỏng theo hướng từ chối.
+//
+// audit.read và nguồn nhật ký kiểm toán đi cùng nhau, theo cả hai chiều. Vai trò không xem được nguồn đó thì không có
+// audit.read: trang kiểm toán hiện mọi dòng, nên mở nó là đưa họ tên mọi nguồn, câu tìm của người khác và điều kiện
+// ngoại lệ (T-56). Vai trò không có audit.read thì nguồn đó biến khỏi Scope, nên cảnh báo làm từ nó cũng khuất.
 func newRole(id string, stored, sources []string, builtin bool) Role {
 	r := Role{ID: id, Builtin: builtin, Scope: contract.OnlySources(sources)}
 	if sources == nil {
@@ -107,10 +106,13 @@ func newRole(id string, stored, sources []string, builtin bool) Role {
 	for _, p := range granted {
 		switch {
 		case !r.Scope.All() && slices.Contains(needAllSources, p):
-		case p == AuditRead && !r.Scope.Covers([]string{auditSource}):
+		case p == AuditRead && !r.Scope.Covers([]string{contract.AuditSource}):
 		default:
 			r.perms = append(r.perms, p)
 		}
+	}
+	if !r.Allows(AuditRead) {
+		r.Scope = r.Scope.WithoutAudit()
 	}
 	return r
 }

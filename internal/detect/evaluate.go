@@ -79,14 +79,28 @@ var ErrClockSkew = errors.New("event store clock is more than 5s away from the P
 // windowEvaluator tính luật trên một kho sự kiện. Không giữ trạng thái nên dùng đồng thời được.
 type windowEvaluator struct {
 	events EventStore
-	// sources là các nguồn mà câu của luật đọc. jobs đọc mọi nguồn trừ tín hiệu: đọc chúng thì một luật lọc rộng đếm
-	// chính những lần khớp của nó. Thử luật bớt thêm những nguồn người bấm không được xem.
+	// sources là các nguồn mà bên chạy luật được đọc: mọi nguồn với jobs, phạm vi của người bấm khi thử luật. Mỗi luật đọc
+	// phần readable của nó.
 	sources query.Sources
+}
+
+// readable trả phần của sources mà luật r được đọc. Hai nguồn do chính siem-go ghi được đối xử riêng:
+//
+// Tín hiệu thì không luật nào đọc: một luật lọc rộng sẽ đếm chính những lần khớp của nó.
+//
+// Nhật ký kiểm toán thì chỉ luật nêu đích danh source_id=audit mới đọc (LLD 10 mục 3.13, T-68). Luật dò mật khẩu SSH lọc
+// theo lớp đăng nhập, nên không có quy tắc này thì kẻ đang dò SSH chỉ cần đăng nhập sai vào siem-go một lần là cảnh báo
+// của họ mang thêm nguồn "audit", và biến khỏi màn hình của mọi người trực không có audit.read.
+func readable(r Rule, sources query.Sources) query.Sources {
+	if r.Plan.Names(query.FieldSourceID, query.AuditSource) {
+		return sources.Without(query.FindingsSource)
+	}
+	return sources.Without(query.FindingsSource, query.AuditSource)
 }
 
 // NewEvaluator trả bộ tính cửa sổ đọc từ events.
 func NewEvaluator(events EventStore) Evaluator {
-	return windowEvaluator{events: events, sources: query.AllSources(query.FindingsSource)}
+	return windowEvaluator{events: events, sources: query.AllSources()}
 }
 
 // Evaluate xét các sự kiện kho nhận trong [mark − 2 phút, giờ kho), tìm những cửa sổ theo giờ sự
@@ -175,7 +189,7 @@ func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span
 	out := make([]*alert.Recount, len(spans))
 	for _, k := range order {
 		first := spans[same[k][0]]
-		sources := countedSources(first.Only)
+		sources := countedSources(r, first.Only)
 		t, err := query.Run(ctx, store, &plan, query.TimeRange{From: first.From, To: first.To}, sources, limits)
 		if limit, ok := errors.AsType[*query.LimitError](err); ok && limit.Limit == query.LimitRows {
 			continue
@@ -206,13 +220,13 @@ func (w windowEvaluator) Recount(ctx context.Context, r Rule, spans []alert.Span
 	return out, nil
 }
 
-// countedSources là các nguồn mà một lần đếm lại được đọc: mọi nguồn, hay chỉ only khi cảnh báo đã đóng; cả hai đều bỏ
-// tín hiệu, như lần tính cửa sổ.
-func countedSources(only []string) query.Sources {
+// countedSources là các nguồn mà một lần đếm lại cho luật r được đọc: mọi nguồn, hay chỉ only khi cảnh báo đã đóng; cả
+// hai đều qua readable, như lần tính cửa sổ.
+func countedSources(r Rule, only []string) query.Sources {
 	if only == nil {
-		return query.AllSources(query.FindingsSource)
+		return readable(r, query.AllSources())
 	}
-	return query.OnlySources(only).Without(query.FindingsSource)
+	return readable(r, query.OnlySources(only))
 }
 
 // covering trả mọi cửa sổ của r chứa sự kiện của các bước steps, mỗi cửa sổ một lần, xếp tăng dần: sự kiện của bước b
@@ -297,7 +311,7 @@ func (w windowEvaluator) windows(ctx context.Context, r Rule, starts []time.Time
 		gap := func(reason string) {
 			res.Gaps = append(res.Gaps, Gap{RuleID: r.ID, Kind: gapEventWindow, Reason: reason, From: start, To: start.Add(r.Window)})
 		}
-		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)}, w.sources, limits)
+		t, err := query.Run(ctx, store, r.Plan, query.TimeRange{From: start, To: start.Add(r.Window)}, readable(r, w.sources), limits)
 		if limit, ok := errors.AsType[*query.LimitError](err); ok && limit.Limit == query.LimitRows {
 			gap(reasonLimit)
 			res.Limited = true

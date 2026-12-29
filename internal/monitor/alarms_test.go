@@ -130,11 +130,17 @@ var indirect = map[string][]string{
 	"internal/detect/check.go":    {"rule-late:", "rule-disabled:", "rule-uncovered:", "rule-gap:"}, // group ghép thêm "many"
 }
 
-// alarmKeys trả khoá của mọi lease.Problem mà mã có thể tạo, cùng tệp tạo nó. Khoá có phần thay đổi thì dừng ở dấu hai chấm hay gạch nối đứng trước phần đó.
+// alarmKeys trả khoá của mọi sự cố mà mã có thể tạo, cùng tệp tạo nó. Khoá có phần thay đổi thì dừng ở dấu hai chấm hay gạch nối
+// đứng trước phần đó. Sự cố được viết ở dạng lease.Problem, hay audit.ExportProblem: gói audit không import được lease nên nó
+// có kiểu riêng cùng ba trường, và app đổi kiểu. Thêm một kiểu như thế ở gói khác thì phải thêm vào isProblem, nếu không báo
+// động của gói đó không được canh.
 func alarmKeys(t *testing.T, files []sourceFile) map[string]string {
 	t.Helper()
 	names, out := constants(files), map[string]string{}
 	isProblem := func(e ast.Expr) bool {
+		if id, ok := e.(*ast.Ident); ok {
+			return id.Name == "ExportProblem" // viết ngay trong gói audit
+		}
 		s, ok := e.(*ast.SelectorExpr)
 		if !ok || s.Sel.Name != "Problem" {
 			return false

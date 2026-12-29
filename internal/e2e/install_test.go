@@ -84,6 +84,7 @@ func ends(t *testing.T, adm *kadm.Client, topic string) int64 {
 func TestNormalize_InstallMismatchStops_INV01(t *testing.T) {
 	t.Parallel()
 	in := newInstall(t)
+	in.stopAuditCopy(t) // bài đòi events.norm trống; jobs chạy cùng tiến trình thì chép nhật ký vào đó
 	names := kafkax.NewNames(in.prefix)
 	recs := []*kgo.Record{
 		rawRecord(t, names.IngestRaw, installID, 0, time.Now()),

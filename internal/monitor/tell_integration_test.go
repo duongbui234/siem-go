@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/reconcile"
 )
@@ -149,6 +150,36 @@ func TestIssues_OneCauseOneMessage(t *testing.T) {
 	b.open(t)
 	if got := b.told(t); !slices.Contains(got, "mail job-late:reconcile:remind!") {
 		t.Errorf("hệ quả mở quá 24 giờ thì phải nhắc, dù nguyên nhân còn mở: %v", got)
+	}
+}
+
+// TestIssues_AuditCopyWaitsForKafka: Kafka chết thì cửa nhận đã nói, nên "bản sao kiểm toán trễ" không thành tin thứ hai;
+// không gì khác giải thích thì chính nó là tin. TestAudit_ExportStuck_INV06 giữ cho gói audit dùng đúng khoá này.
+func TestIssues_AuditCopyWaitsForKafka(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		cause []lease.Problem
+		want  []string
+	}{
+		{"không ai giải thích", nil, []string{"mail audit-copy-late:open"}},
+		{"cửa nhận đang hỏng", []lease.Problem{{Key: "ingest-failing", Urgent: true, Text: "x"}}, []string{"mail ingest-failing:open!"}},
+		{"không đo được hàng đợi", []lease.Problem{{Key: "queue-unmeasured", Urgent: true, Text: "x"}}, []string{"mail queue-unmeasured:open!"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			b.exec(t, "INSERT INTO siem.notify_channels (name, kind, target) VALUES ('mail', 'email', 'x')")
+			b.jobs = append(b.jobs, audit.ExportJobName)
+			b.ran(t, "wal-check", nil, tt.cause...)
+			b.ran(t, audit.ExportJobName, nil, lease.Problem{Key: "audit-copy-late", Text: "bản sao trễ"})
+			b.open(t)
+			b.exec(t, "UPDATE siem.health_issues SET opened_at = opened_at - interval '7 minutes', urgent_at = urgent_at - interval '7 minutes'")
+			b.open(t)
+			if diff := cmp.Diff(tt.want, b.told(t)); diff != "" {
+				t.Errorf("tin (-muốn +được):\n%s", diff)
+			}
+		})
 	}
 }
 

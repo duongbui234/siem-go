@@ -36,19 +36,20 @@ func realBacktest(t *testing.T) func(*search.Config) {
 	}
 }
 
-// triedRule là phần việc thử một luật khớp từng sự kiện của người dùng u1.
-func triedRule(t *testing.T) json.RawMessage {
+// triedRule là phần việc thử một luật khớp từng sự kiện mà câu q chọn, với thực thể là user.name.
+func triedRule(t *testing.T, q string) json.RawMessage {
 	t.Helper()
 	job, err := json.Marshal(detect.BacktestJob{RuleID: "moi-lan", Source: "id: moi-lan\nversion: 1\nname: Mỗi lần\n" +
-		"severity: low\nmode: record\nevery: 1m\nwindow: 5m\nentity: [user.name]\nquery: 'user.name=u1'\n"})
+		"severity: low\nmode: record\nevery: 1m\nwindow: 5m\nentity: [user.name]\nquery: '" + q + "'\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return job
 }
 
-// TestSearch_Backtest: lần thử chạy nền như một câu tìm và đọc đúng những nguồn người đặt được xem, trừ tín hiệu; câu
-// nhắc đi cùng kết quả; nó có dòng kiểm toán, không hiện trong danh sách câu gần đây, và không ghi cảnh báo nào.
+// TestSearch_Backtest: lần thử chạy nền như một câu tìm và đọc đúng những nguồn người đặt được xem, trừ tín hiệu. Nhật ký
+// kiểm toán thì như lượt chạy theo lịch: chỉ luật nêu đích danh source_id=audit mới đọc, kể cả khi người đặt có audit.read,
+// và nêu đích danh cũng không mở được nó cho người thiếu quyền (T-68). Câu nhắc đi cùng kết quả; nó có dòng kiểm toán, không hiện trong danh sách câu gần đây, và không ghi cảnh báo nào.
 func TestSearch_Backtest(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, realBacktest(t))
@@ -59,23 +60,29 @@ func TestSearch_Backtest(t *testing.T) {
 		"'u1', ['web-01'])")
 	w.start(t)
 
-	for name, tc := range map[string]struct {
-		by      auth.Principal
-		signals int
+	const anySource, auditOnly = "user.name=u1", "user.name=u1 source_id=audit"
+	analyst, admin := w.user(t, "truc-2", auth.RoleAnalyst, nil), w.user(t, "sep-1", auth.RoleAdmin, nil)
+	tests := map[string]struct {
+		by              auth.Principal
+		query           string
+		signals, alerts int
 	}{
-		"chỉ xem web-01":                 {w.user(t, "truc-1", auth.RoleAnalyst, []string{"web-01"}), 1},
-		"mọi nguồn, không xem kiểm toán": {w.user(t, "truc-2", auth.RoleAnalyst, nil), 2},
-		"quản trị viên":                  {w.user(t, "sep-1", auth.RoleAdmin, nil), 3},
-	} {
+		"chỉ xem web-01":                      {w.user(t, "truc-1", auth.RoleAnalyst, []string{"web-01"}), anySource, 1, 1},
+		"mọi nguồn, không xem kiểm toán":      {analyst, anySource, 2, 1},
+		"quản trị viên":                       {admin, anySource, 2, 1},
+		"quản trị viên, luật nêu audit":       {admin, auditOnly, 1, 1},
+		"không xem kiểm toán, luật nêu audit": {analyst, auditOnly, 0, 0},
+	}
+	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			asked, err := w.svc.CreateBacktest(t.Context(), tc.by, search.Backtest{
-				Query: "user.name=u1", Rule: "moi-lan", Days: 2, Job: triedRule(t), Warnings: []string{"câu nhắc của bài"},
+				Query: tc.query, Rule: "moi-lan", Days: 2, Job: triedRule(t, tc.query), Warnings: []string{"câu nhắc của bài"},
 			}, from)
 			if err != nil {
 				t.Fatalf("CreateBacktest: %v", err)
 			}
 			got := w.wait(t, tc.by, asked.ID)
-			if got.State != search.Done || got.Kind != search.KindBacktest || got.Query != "user.name=u1" || len(got.Partial) != 0 {
+			if got.State != search.Done || got.Kind != search.KindBacktest || got.Query != tc.query || len(got.Partial) != 0 {
 				t.Fatalf("câu %s %s %q %q, cờ %v", got.State, got.Kind, got.ErrorCode, got.ErrorText, got.Partial)
 			}
 			if diff := gocmp.Diff([]string{"câu nhắc của bài"}, got.Warnings); diff != "" {
@@ -97,8 +104,9 @@ func TestSearch_Backtest(t *testing.T) {
 				a, _ := strconv.Atoi(row[4])
 				signals, alerts = signals+s, alerts+a
 			}
-			if len(page.Rows) != 2 || signals != tc.signals || alerts != 1 {
-				t.Errorf("%d ngày, %d tín hiệu, %d cảnh báo; muốn 2, %d, 1: %v", len(page.Rows), signals, alerts, tc.signals, page.Rows)
+			if len(page.Rows) != 2 || signals != tc.signals || alerts != tc.alerts {
+				t.Errorf("%d ngày, %d tín hiệu, %d cảnh báo; muốn 2, %d, %d: %v",
+					len(page.Rows), signals, alerts, tc.signals, tc.alerts, page.Rows)
 			}
 			recent, err := w.svc.Recent(t.Context(), tc.by, 10)
 			if err != nil || len(recent) != 0 {
@@ -106,13 +114,13 @@ func TestSearch_Backtest(t *testing.T) {
 			}
 		})
 	}
-	// Các bài con chạy tuần tự, nên đây là trạng thái sau cả ba lần thử.
+	// Các bài con chạy tuần tự, nên đây là trạng thái sau mọi lần thử.
 	if n := w.count(t, "SELECT (SELECT count(*) FROM siem.alerts) + (SELECT count(*) FROM siem.outbox) + (SELECT count(*) FROM siem.rule_signals)"); n != 0 {
 		t.Errorf("lần thử đã ghi %d dòng", n)
 	}
 	if n := w.count(t, `SELECT count(*) FROM siem.audit_log WHERE action = 'events.search'
-AND detail::jsonb->>'kind' = 'backtest' AND detail::jsonb->>'rule' = 'moi-lan' AND detail::jsonb->>'days' = '2'`); n != 3 {
-		t.Errorf("%d dòng kiểm toán của lần thử, muốn 3", n)
+AND detail::jsonb->>'kind' = 'backtest' AND detail::jsonb->>'rule' = 'moi-lan' AND detail::jsonb->>'days' = '2'`); n != len(tests) {
+		t.Errorf("%d dòng kiểm toán của lần thử, muốn %d", n, len(tests))
 	}
 }
 

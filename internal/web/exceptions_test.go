@@ -21,6 +21,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -77,10 +78,10 @@ func (f *fakeExceptions) Disable(_ context.Context, by api.Caller, id uuid.UUID)
 type fakeRuleAlerts []alert.Alert
 
 // ByRule cài api.RuleAlerts.
-func (f fakeRuleAlerts) ByRule(_ context.Context, ruleID string, since time.Time, limit int) ([]alert.Alert, error) {
+func (f fakeRuleAlerts) ByRule(_ context.Context, scope contract.Scope, ruleID string, since time.Time, limit int) ([]alert.Alert, error) {
 	var out []alert.Alert
 	for _, a := range f {
-		if a.RuleID == ruleID && !a.CreatedAt.Before(since) && len(out) < limit {
+		if a.RuleID == ruleID && scope.Covers(a.SourceIDs) && !a.CreatedAt.Before(since) && len(out) < limit {
 			out = append(out, a)
 		}
 	}

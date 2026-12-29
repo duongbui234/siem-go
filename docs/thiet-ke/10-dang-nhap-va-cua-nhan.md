@@ -1,8 +1,10 @@
 # LLD 10. Đăng nhập, TLS, cửa nhận và bản sao kiểm toán (đợt 4)
 
-**Trạng thái:** Đã duyệt theo uỷ quyền ddevtk ngày 27/12/2026 ([quy trình](../quy-trinh-ky-thuat.md) mục 2.4), **trừ mục 3.13** (ticket 60) còn chờ [ADR-0049](../adr/0049-ma-su-kien-kiem-toan-gom-bam-cua-dong.md). Mục 12 ghi những chỗ người viết tự chọn.
+**Trạng thái:** Đã duyệt theo uỷ quyền ddevtk ngày 27/12/2026 ([quy trình](../quy-trinh-ky-thuat.md) mục 2.4). [ADR-0049](../adr/0049-ma-su-kien-kiem-toan-gom-bam-cua-dong.md), điều kiện của mục 3.13, duyệt ngày 29/12/2026. Mục 12 ghi những chỗ người viết tự chọn.
 
 **Thuộc giai đoạn:** [giai đoạn 3A](../ke-hoach/giai-doan-3a.md), đợt 4: 3A.2, 3A.3 (phần ra ngoài), 3A.6 (TLS), 3A.7. **Spec:** [.scratch/giai-doan-3a/spec.md](../../.scratch/giai-doan-3a/spec.md). **Ticket:** 46 tới 60 trong [.scratch/giai-doan-3a/issues/](../../.scratch/giai-doan-3a/issues/).
+
+**Thay đổi 29/12/2026 (ticket 60), khi viết mã:** mục 3.13 viết lại. Khác bản đầu: lời khai khôi phục mang băm của từng nhánh đã mất chứ không chỉ một số thứ tự; tin "đã khôi phục" do việc chép gửi, không do `siemctl`; luật chỉ đọc nguồn `audit` khi nêu đích danh (T-68); Kafka từ chối vẫn là một lượt tốt của việc nền; `verify` có thêm ba phép kiểm và cờ `-chain-only`; luật đi kèm có bước 3 phút.
 
 **Thay đổi 29/12/2026 (ticket 59), khi viết mã:** mục 3.12 viết lại theo mẫu đã chạy thật. Khác bản đầu: rsyslog đọc token từ biến môi trường (tệp `rsyslog.env`), đặt `maxSubmitAtOnce="1"` và không `fsync` từng dòng, Fluent Bit có bộ lọc đổi byte không phải UTF-8, lô của OTel là 40 bản ghi, "loại nguồn" được hiểu là loại danh tính; mục 9 thêm ba dòng.
 
@@ -28,7 +30,7 @@
 - [x] 8. Kế hoạch test (mục 9)
 - [x] 9. Chuyển từ mã hiện có (mục 8)
 - [x] 10. Việc còn mở không chặn mã (mục 11)
-- [ ] 11. Không còn chỗ nào phải hỏi riêng ddevtk: **còn một chỗ**, ADR-0049 cho ticket 60
+- [x] 11. Không còn chỗ nào phải hỏi riêng ddevtk (ADR-0049 duyệt ngày 29/12/2026)
 
 ## 1. Phạm vi
 
@@ -528,36 +530,51 @@ Chưa thử: mạng thật và proxy, chạy nhiều giờ, mất điện, đĩa
 
 ### 3.13 Bản sao kiểm toán rời PostgreSQL (ticket 60)
 
-*Chờ ADR-0049 cho công thức `event_id`; phần còn lại đã chốt.*
+Công thức `event_id` theo [ADR-0049](../adr/0049-ma-su-kien-kiem-toan-gom-bam-cua-dong.md). Mã: `internal/audit/{export,copy}.go`, `internal/app/{auditcopy,normwriter}.go`, `internal/normalize/audit.go`, `internal/storage/audit.go`, `internal/siemctl/audit.go`.
 
-**Việc nền `audit-export`** (15 giây, còn dòng thì chạy tiếp ngay):
+**Việc nền `audit-export`** (15 giây, còn dòng thì chạy tiếp ngay). Gói `audit` chỉ làm một bước (`audit.Exporter.Step`); `app` bọc bước đó thành `lease.Job`, đưa `Held.Tx` vào để dời mốc, và giữ số đo `siem_audit_export_lag_rows`, vì `audit` chỉ được biết `platform`:
 
 ```text
 đọc mốc (seq, hash) ở siem.audit_export
-đầu bảng audit_log đã lùi, hay dòng ở mốc mang băm khác → sự cố gấp "nhật ký bị lùi hay viết lại", dừng
-đọc tối đa 500 dòng sau mốc; kiểm chuỗi từ hash của mốc; gãy → sự cố gấp ở đúng dòng, dừng
-dựng sự kiện, ProduceSync vào events.norm, chờ Kafka xác nhận → mới dời mốc
+dòng ở mốc không còn, hay mang băm khác → audit-rewritten, gấp, dừng
+đọc tối đa 500 dòng hay 4 MiB sau mốc; kiểm chuỗi từ hash của mốc
+dựng sự kiện, ProduceSync vào events.norm, chờ Kafka xác nhận (hạn 20 giây) → mới dời mốc
+gặp dòng gãy → chép phần liền đứng trước nó, rồi audit-chain-broken, gấp, dừng
 ```
 
-Chết giữa hai bước cuối thì chép lại cùng dòng, cùng mã (INV-11). Dòng cũ nhất chưa chép quá 5 phút thì sự cố "bản sao kiểm toán trễ".
+Chết giữa hai bước cuối thì chép lại cùng dòng, cùng mã (INV-11). Kafka không nhận thì mốc đứng yên, và lượt đó **vẫn là một lượt tốt** với báo cáo "còn bao nhiêu dòng": trả lỗi thì trang sức khoẻ và sự cố đứng ở lượt tốt cuối, tức nói "không trễ" đúng lúc đang trễ (INV-06). Lỗi chỉ dành cho PostgreSQL. Dòng cũ nhất chưa chép quá 5 phút thì `audit-copy-late`, nhẹ; `ingest-failing` hay `queue-unmeasured` đang mở thì nó đợi 6 phút như mọi sự cố đi sau một nguyên nhân.
 
-**Sự kiện:** `source_id = audit`, `source_auth = internal`, lớp lưu 0, `raw_data` là JSON của cả dòng gồm `prev_hash`, `hash`. `auth.*` là lớp OCSF 3002 (đăng nhập, đăng xuất; thành công hay thất bại theo `result`), còn lại 6003. `user.name` là người làm, `src_endpoint.ip` là địa chỉ. Dòng gộp mang `count`.
+**Sự kiện:** `source_id = audit`, `source_auth = internal`, lớp lưu 0, `raw_data` là JSON của cả dòng gồm `prev_hash`, `hash`, đủ để tính lại băm mà không cần PostgreSQL. `auth.*` là lớp OCSF 3002 (`auth.logout`, `auth.close_sessions` là đăng xuất, còn lại là đăng nhập; thành công hay thất bại theo `result`), mọi việc khác là 6003 với `api.operation`. `user.name` là người làm, `src_endpoint.ip` là địa chỉ. `unmapped` có `action`, `object`, `result`, `request_id`, `seq`, và `count` ở dòng gộp. `detail` chỉ nằm trong `raw_data`: nó mang được nguyên một câu tìm dài, chép hai lần là gấp đôi cỡ sự kiện.
 
-**Luật đi kèm** `do-mat-khau-siem-go`: `source_id=audit class_uid=3002 status_id=2`, gom theo địa chỉ, ngưỡng 5 trong 15 phút. Luật SSH đòi 10 sự kiện, mà kiểm toán chỉ ghi riêng 5 lần sai cho một cặp (tên, địa chỉ) rồi gộp, nên nó không bao giờ kêu cho một tài khoản.
+**Luật đi kèm** `do-mat-khau-siem-go`: `source_id=audit class_uid=3002 status_id=2`, gom theo địa chỉ, ngưỡng 5 trong 15 phút, bước 3 phút. Luật SSH đòi 10 sự kiện, mà kiểm toán chỉ ghi riêng 5 lần sai cho một cặp (tên, địa chỉ) rồi gộp, nên nó không bao giờ kêu cho một tài khoản.
 
-**Ai thấy:** nguồn `audit` chỉ người có `audit.read`. Tìm kiếm đã làm vậy; cảnh báo có nguồn `audit` phải ẩn như thế: `contract.Scope` thêm cờ bỏ `audit`, và câu cảnh báo xét nó.
+**Luật nào đọc nguồn `audit`:** chỉ luật nêu đích danh `source_id=audit`. Mọi luật khác bỏ nguồn đó ở cả lượt chạy theo lịch, lượt thử và khoá tức thời. Không bỏ thì có một đường giấu (T-68): cảnh báo mang nguồn `audit` chỉ người có `audit.read` thấy, nên kẻ dò SSH chỉ cần gõ sai trang đăng nhập siem-go một lần từ cùng địa chỉ là cảnh báo SSH của họ biến mất khỏi màn hình của người trực ca.
 
-**`siemctl audit verify`:** kiểm chuỗi trong PostgreSQL như cũ, rồi đọc mọi dòng của nguồn `audit` trong ClickHouse (đọc thẳng, không bỏ trùng) và so băm theo số thứ tự. Kho giữ 90 ngày, nên chỉ so từ dòng cũ nhất còn trong kho.
+**Ai thấy:** nguồn `audit` chỉ người có `audit.read`: tìm kiếm, cảnh báo có nguồn đó (`contract.Scope` mang cờ `WithoutAudit`), câu mở từ cảnh báo, và ngoại lệ sinh từ cảnh báo.
+
+**`siemctl audit verify`:** kiểm chuỗi trong PostgreSQL như cũ, rồi đọc mọi dòng của nguồn `audit` trong ClickHouse (đọc thẳng, không bỏ trùng) và so theo cặp (số thứ tự, băm). Bản sao được đọc **trước** bảng: đọc ngược lại thì dòng vừa ghi vừa chép trong lúc so bị báo là mất.
 
 ```text
 1.204 dòng, chuỗi liền; bản sao ngoài khớp tới dòng 1.190, 14 dòng đang chờ xuất
 ```
 
-Khác nội dung, hay bản sao có dòng mà database không còn: thoát mã 1 và in số dòng. **Trừ khi đã khai khôi phục:** `siemctl audit restored` tìm chỗ hai bên tách nhau, ghi dòng `audit.restored {after_seq}` và xếp một tin ra các kênh. `verify` thấy mọi dòng chỉ còn ở bản sao đều sau `after_seq` thì nói "đã khôi phục từ bản sao lưu (khai bởi …)" và liệt kê chúng, thoát mã 0.
+Thoát khác 0, kèm số dòng, khi: bản sao giữ dòng mà bảng không còn hay đã đổi; dòng đã chép quá một giờ mà kho không có (trong hạn giữ); một dòng của bản sao không khớp băm của chính nó; mốc trỏ vào dòng không còn. ClickHouse không đọc được cũng thoát khác 0: "chưa so được" không phải là "khớp". `-chain-only` bỏ phần so, và nói rõ là chưa so.
+
+**Khôi phục từ bản sao lưu** làm nhật ký lùi lại một cách ngay thẳng, và `verify` không phân biệt được với cắt đuôi. `siemctl audit restored` ghi một dòng:
+
+```text
+audit.restored {"after_seq": 1190, "lost": [{"seq": 1204, "hash": "9f3c…"}]}
+```
+
+`lost` là **đầu của từng nhánh đã mất, kèm băm**. Băm của dòng cuối một nhánh gói cả nhánh, nên lời khai chỉ tha đúng những dòng mất lúc khai. Chỉ ghi "sau dòng 1.190" như bản đầu của LLD này thì mọi lần viết lại về sau ở các dòng lớn hơn 1.190 cũng được tha theo. `verify` thấy mọi dòng chỉ còn ở bản sao đều thuộc một nhánh đã khai thì nói "đã khôi phục từ bản sao lưu (khai bởi …)", liệt kê chúng, thoát mã 0. Cùng giao dịch đó, mốc trỏ vào dòng không còn được kéo về chỗ hai bên tách nhau (`audit.Rejoin`), để việc chép đi tiếp.
+
+Lời khai ra các kênh do **việc chép** gửi, trong giao dịch dời mốc, không do `siemctl`: nhờ vậy lời khai ai đó viết thẳng vào bảng cũng được kể, và chép lại dòng đó không thành tin thứ hai (`Restoration.ID`). Đổi lại Kafka chết thì tin đợi tới khi dòng được chép.
 
 Kẻ có quyền quản trị cũng khai được. Họ không sửa được **lén**: lời khai nằm trong nhật ký, trong bản sao, và tới điện thoại của người trực.
 
-**Trang sức khoẻ:** kho đối tượng là địa chỉ của chính máy này thì "bản sao đang ở cùng máy"; chưa khai kho thì "chưa có bản sao ngoài máy". Bản cài hằng ngày: tới khi tệp lên kho, khoảng 2 giờ, kẻ có root sửa được cả hai.
+**Trang sức khoẻ:** mốc, số dòng đang chờ, và nơi bản sao nằm lại. Kho đối tượng là địa chỉ của chính máy này thì "bản sao đang ở cùng máy"; chưa khai kho thì "chưa có bản sao ngoài máy"; tên không phân giải được thì "chưa biết". Chỉ nhận ra **đúng máy này**: một máy khác cùng phòng, hay ổ của máy khác gắn vào, vẫn được nói là ở nơi khác (TD-71).
+
+Bản cài hằng ngày: tới khi tệp lên kho, khoảng 2 giờ, kẻ có root sửa được cả PostgreSQL lẫn ClickHouse mà `verify` không thấy.
 
 ## 4. Dữ liệu
 
@@ -825,13 +842,13 @@ Tên test ở ticket là tên sẽ viết. Ngoài chúng:
 
 - **TD-61:** mã hai lớp không chống được trang giả chuyển tiếp (G3A-2); trả khi làm WebAuthn.
 - **TD-62:** `siemctl audit verify` so với bản trong ClickHouse; bản trên kho đối tượng chỉ so được sau khi khôi phục. Kẻ có root sửa cả PostgreSQL lẫn ClickHouse thì chỉ bài khôi phục mới lộ.
+- **TD-71:** trang sức khoẻ chỉ nhận ra kho đối tượng nằm ở đúng máy này (mục 3.13).
 - **TD-63:** bật OIDC rồi, người chưa nối vẫn giữ khoá API cũ cho tới khi hết hạn. Trang sức khoẻ kể tên.
 - **TD-64:** với Dex, người bị gỡ ở nhà cung cấp giữ phiên tới 12 giờ (mục 3.7).
 - Entra, Google, Keycloak chưa thử.
 
 ## 12. Cần ddevtk xem
 
-- **ADR-0049** (mục 3.13): quyết thì ticket 60 mới làm.
 - Với Dex, gỡ một người không đóng phiên của họ trong 15 phút như đã chốt ở G3A-13 (mục 3.7). Cách khác: đóng khi nhà cung cấp trả lỗi quá 1 giờ, đổi lại Dex hỏng lâu thì mọi người bị đá ra.
 - Tài khoản khẩn cấp đăng ký TOTP sẵn lúc tạo, và không có khoá API (mục 3.2).
 - Luật đi kèm mới `do-mat-khau-siem-go` (mục 3.13).

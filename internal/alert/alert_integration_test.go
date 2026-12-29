@@ -4,6 +4,8 @@ package alert_test
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -425,7 +427,8 @@ func TestAlert_CloseConcurrent(t *testing.T) {
 }
 
 // TestAlerts_AllSourcesRequired_Nano16: ai chỉ được xem một phần nguồn của một cảnh báo thì không thấy nó ở đâu cả:
-// danh sách, chi tiết, theo mã, cảnh báo còn mở, nhận, đóng. Câu SQL phải nói đúng điều contract.Scope.Covers nói.
+// danh sách, chi tiết, theo mã, theo luật, cảnh báo còn mở, nhận, đóng. Người xem mọi nguồn mà không có audit.read thì
+// không thấy cảnh báo góp từ nhật ký kiểm toán. Câu SQL phải nói đúng điều contract.Scope.Covers nói.
 func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 	t.Parallel()
 	s, _, admin := openStore(t)
@@ -434,9 +437,20 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 	one := firing(12, "bastion")
 	one.WindowStart, one.WindowEnd = window.Add(time.Hour), window.Add(time.Hour+time.Minute)
 	only, _ := record(t, s, one)
+	own := firing(12, contract.AuditSource)
+	own.WindowStart, own.WindowEnd = window.Add(2*time.Hour), window.Add(2*time.Hour+time.Minute)
+	guessed, _ := record(t, s, own)
+	mixed := firing(12, "bastion", contract.AuditSource)
+	mixed.WindowStart, mixed.WindowEnd = window.Add(3*time.Hour), window.Add(3*time.Hour+time.Minute)
+	tainted, _ := record(t, s, mixed)
+	sources := map[string][]string{
+		both.String(): {"bastion", "web"}, only.String(): {"bastion"},
+		guessed.String(): {contract.AuditSource}, tainted.String(): {"bastion", contract.AuditSource},
+	}
 
 	for name, scope := range map[string]contract.Scope{
 		"tất cả":        contract.AllSources(),
+		"trừ kiểm toán": contract.AllSources().WithoutAudit(),
 		"cả hai nguồn":  contract.OnlySources([]string{"web", "bastion", "khac"}),
 		"chỉ bastion":   contract.OnlySources([]string{"bastion"}),
 		"chỉ web":       contract.OnlySources([]string{"web"}),
@@ -444,7 +458,10 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 		"giá trị trống": {},
 	} {
 		t.Run(name, func(t *testing.T) {
-			want := map[string]bool{both.String(): scope.Covers([]string{"bastion", "web"}), only.String(): scope.Covers([]string{"bastion"})}
+			want := map[string]bool{}
+			for id, from := range sources {
+				want[id] = scope.Covers(from)
+			}
 			listed := map[string]bool{}
 			for _, status := range []alert.Status{"", alert.StatusNew} {
 				alerts, err := s.List(t.Context(), scope, status, alert.Position{}, 10)
@@ -465,11 +482,15 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			byID, err := s.ByID(t.Context(), scope, []string{both.String(), only.String()})
+			byID, err := s.ByID(t.Context(), scope, slices.Collect(maps.Keys(sources)))
 			if err != nil {
 				t.Fatal(err)
 			}
 			open, err := s.OpenOf(t.Context(), scope, one.RuleID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			byRule, err := s.ByRule(t.Context(), scope, one.RuleID, time.Now().Add(-time.Hour), 10)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -497,8 +518,8 @@ func TestAlerts_AllSourcesRequired_Nano16(t *testing.T) {
 					t.Errorf("cảnh báo ngoài phạm vi bị đổi: %+v, %v", got, err)
 				}
 			}
-			if len(byID) != visible || len(open) != visible {
-				t.Errorf("ByID trả %d, OpenOf trả %d, muốn %d", len(byID), len(open), visible)
+			if len(byID) != visible || len(open) != visible || len(byRule) != visible {
+				t.Errorf("ByID trả %d, OpenOf trả %d, ByRule trả %d, muốn %d", len(byID), len(open), len(byRule), visible)
 			}
 			if counts != (alert.Counts{New: visible}) {
 				t.Errorf("số đếm = %+v, muốn %d cảnh báo mới và không gì khác", counts, visible)
@@ -616,8 +637,8 @@ func TestRoles_AppCannotCloseAlert_T05(t *testing.T) {
 	}
 }
 
-// TestStore_ByRule: cảnh báo của một luật từ một mốc trở đi, mới nhất trước, có trần; không lọc theo nguồn vì người gọi
-// đã kiểm người xem được mọi nguồn. Bảng xem trước của ngoại lệ đọc bằng câu này, qua role siem_api.
+// TestStore_ByRule: cảnh báo của một luật từ một mốc trở đi, mới nhất trước, có trần. Phạm vi nguồn do
+// TestAlerts_AllSourcesRequired_Nano16 giữ. Bảng xem trước của ngoại lệ đọc bằng câu này, qua role siem_api.
 func TestStore_ByRule(t *testing.T) {
 	t.Parallel()
 	s, _, admin := openStore(t)
@@ -631,7 +652,7 @@ func TestStore_ByRule(t *testing.T) {
 	}
 	api := triageStore(t, admin)
 	got := func(since time.Time, limit int) []string {
-		alerts, err := api.ByRule(t.Context(), "do-mat-khau", since, limit)
+		alerts, err := api.ByRule(t.Context(), all, "do-mat-khau", since, limit)
 		if err != nil {
 			t.Fatal(err)
 		}

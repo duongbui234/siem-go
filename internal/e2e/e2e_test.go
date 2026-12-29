@@ -30,6 +30,7 @@ import (
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	pinstall "github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -145,7 +146,7 @@ func TestIngest_LongLineFlagReachesStore_INV10(t *testing.T) {
 	run.waitStored(t, 4)
 
 	got := run.rows(t, "SELECT concat(JSONExtractString(ocsf_json, 'metadata', 'log_name'), ' truncated=', toString(truncated), "+
-		"' original_size=', toString(original_size), ' raw_data=', toString(length(raw_data))) FROM events ORDER BY 1")
+		"' original_size=', toString(original_size), ' raw_data=', toString(length(raw_data))) FROM events"+sentOnly+" ORDER BY 1")
 	want := []string{
 		fmt.Sprintf("http truncated=0 original_size=%d raw_data=%d", len(short), len(short)),
 		fmt.Sprintf("http truncated=1 original_size=%d raw_data=%d", size, kept),
@@ -567,11 +568,14 @@ func (r *running) rows(t *testing.T, sql string) []string {
 	return out
 }
 
+// sentOnly bỏ khỏi một câu đọc kho những gì jobs tự ghi vào cùng đường với log: tín hiệu của luật và nhật ký kiểm toán.
+const sentOnly = " WHERE source_id NOT IN ('" + query.FindingsSource + "', '" + contract.AuditSource + "')"
+
 // stored đếm dòng log và số event_id khác nhau của chúng trong kho của bản cài, đọc bằng đường tìm kiếm của sản phẩm
-// (tài khoản siem_reader). Không tính tín hiệu của luật: jobs ghi chúng lúc nào tuỳ nhịp chạy, còn bài đếm thứ đã gửi.
+// (tài khoản siem_reader). Không tính thứ jobs tự ghi: nó tới lúc nào tuỳ nhịp chạy, còn bài đếm thứ đã gửi.
 func (r *running) stored(t *testing.T) (rows, unique uint64) {
 	t.Helper()
-	res, err := r.search.Query(t.Context(), "SELECT count(), uniqExact(event_id) FROM events WHERE source_id != 'findings'", nil)
+	res, err := r.search.Query(t.Context(), "SELECT count(), uniqExact(event_id) FROM events"+sentOnly, nil)
 	if err != nil {
 		t.Fatalf("đếm trong kho: %v", err)
 	}
@@ -618,7 +622,7 @@ func (r *running) waitStored(t *testing.T, want int) {
 			n += p.Offset
 		}
 		if topic == names.EventsNorm {
-			n -= findingRecords(t, topic, ends[topic]) // jobs ghi tín hiệu vào cùng topic với log
+			n -= ownRecords(t, topic, ends[topic]) // jobs ghi tín hiệu và nhật ký kiểm toán vào cùng topic với log
 		}
 		if n != int64(want) {
 			t.Errorf("topic %s có %d bản ghi, muốn %d", topic, n, want)
@@ -629,9 +633,9 @@ func (r *running) waitStored(t *testing.T, want int) {
 	}
 }
 
-// findingRecords đếm tín hiệu trong topic sự kiện, tính tới offset cuối end của từng partition. Offset của topic mới
+// ownRecords đếm những gì jobs tự ghi trong topic sự kiện, tính tới offset cuối end của từng partition. Offset của topic mới
 // tạo bắt đầu từ 0 và không có giao dịch Kafka, nên tổng các offset cuối là đúng số bản ghi phải đọc.
-func findingRecords(t *testing.T, topic string, end map[int32]kadm.ListedOffset) int64 {
+func ownRecords(t *testing.T, topic string, end map[int32]kadm.ListedOffset) int64 {
 	t.Helper()
 	cl := testkit.Consumer(t, topic)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -654,7 +658,7 @@ func findingRecords(t *testing.T, topic string, end map[int32]kadm.ListedOffset)
 			if err := proto.Unmarshal(r.Value, &event); err != nil {
 				t.Fatalf("giải bản ghi của %s: %v", topic, err)
 			}
-			if event.GetSourceId() == query.FindingsSource {
+			if id := event.GetSourceId(); id == query.FindingsSource || id == contract.AuditSource {
 				found++
 			}
 		}

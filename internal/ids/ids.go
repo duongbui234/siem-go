@@ -120,11 +120,14 @@ func SplitEventID(parent EventID, index uint64) EventID {
 	return eventID(appendNumber(b, index))
 }
 
-// AuditEventID là mã sự kiện của dòng số seq trong bảng kiểm toán (ADR-0020), để ghi lại dòng đó
-// sau khi tiến trình ghi chết không thành hai sự kiện.
-func AuditEventID(install uuid.UUID, seq uint64) EventID {
+// AuditEventID là mã sự kiện của dòng số seq trong bảng kiểm toán, hash là băm của chính dòng đó trong chuỗi (cột
+// siem.audit_log.hash). Chép lại cùng một dòng sau khi việc xuất chết thì ra đúng mã cũ (INV-11). Hai nội dung khác nhau
+// mang cùng số, vì database được khôi phục hay vì có người viết lại đuôi bảng, thì ra hai mã, nên đường tìm bỏ trùng
+// theo mã không để bản này che bản kia (ADR-0049, T-07).
+func AuditEventID(install uuid.UUID, seq uint64, hash [sha256.Size]byte) EventID {
 	var buf [idBufSize]byte
-	return eventID(appendNumber(appendHead(buf[:0], eventScheme, "audit", install), seq))
+	b := appendNumber(appendHead(buf[:0], eventScheme, "audit", install), seq)
+	return eventID(appendPart(b, hash[:]))
 }
 
 // InstantSignalID là mã tín hiệu của luật tức thời: luật ruleID khớp sự kiện event. Chạy lại cùng

@@ -93,6 +93,7 @@ func TestReconcile_DropPart_INV12(t *testing.T) {
 	t.Parallel()
 	const n = 200
 	in := newInstall(t, quietRules(t))
+	in.stopAuditCopy(t)
 	run := in.start(t)
 	run.send(t, 0, n)
 	run.waitStored(t, n)
@@ -182,6 +183,7 @@ func wantLines(t *testing.T, what, out string, want ...string) {
 func TestReconcile_DLQIsReason(t *testing.T) {
 	t.Parallel()
 	in := newInstall(t)
+	in.stopAuditCopy(t)
 	in.start(t)
 	in.normalized(t, 5, time.Now(), time.Now().Add(time.Hour))
 	for range 3 {
@@ -201,6 +203,7 @@ func TestReconcile_ExpiredIsNotMissing(t *testing.T) {
 	t.Parallel()
 	const n = 30
 	in := newInstall(t)
+	in.stopAuditCopy(t)
 	run := in.start(t)
 	in.normalized(t, n, time.Now().Add(-156*time.Hour), time.Now().Add(10*time.Second)) // 6 ngày rưỡi trước
 	in.waitRead(t)
@@ -222,6 +225,7 @@ func TestReconcile_ExpiredIsNotMissing(t *testing.T) {
 func TestReconcile_LateNormalizedAlreadyExpired(t *testing.T) {
 	t.Parallel()
 	in := newInstall(t)
+	in.stopAuditCopy(t)
 	in.siemctl(t, "retention", "set", "1", "7")
 	in.siemctl(t, "source", "update", "web-01", "-class", "1")
 	run := in.start(t)
@@ -266,6 +270,7 @@ func (r *running) waitAllRead(t *testing.T) {
 func TestReconcile_KafkaAlreadyDeleted_INV06(t *testing.T) {
 	t.Parallel()
 	in := newInstall(t)
+	in.stopAuditCopy(t)
 	run := in.start(t)
 	later := time.Now().Add(24 * time.Hour)
 	in.normalized(t, 20, time.Now(), later)
@@ -324,7 +329,7 @@ func (c *cluster) refilled(t *testing.T, n int) {
 	t.Helper()
 	eventually(t, fmt.Sprintf("kho đủ %d sự kiện sau khi đọc bù", n), 2*time.Minute, func() bool {
 		c.reconcileDue(t)
-		return c.reader.rows(t, "SELECT toString(uniqExact(event_id)) FROM events WHERE source_id != 'findings'")[0] == strconv.Itoa(n)
+		return c.reader.rows(t, "SELECT toString(uniqExact(event_id)) FROM events"+sentOnly)[0] == strconv.Itoa(n)
 	})
 }
 
