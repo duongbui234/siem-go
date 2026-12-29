@@ -13,11 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/normalize/decl"
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
-	"github.com/duongbui234/siem-go/internal/normalize/parsers/sshd"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -37,9 +38,23 @@ const (
 )
 
 // panicParser là parser sshd thật, trừ dòng mang panicTrigger: khi đó nó panic với cả dòng trong giá
-// trị panic, đúng kiểu một lỗi lập trình làm lộ nội dung log. Nhúng sshd.Parser nên tên, bản và dạng
+// trị panic, đúng kiểu một lỗi lập trình làm lộ nội dung log. Nhúng parsers.Parser nên tên, bản và dạng
 // đầu vào giữ nguyên.
-type panicParser struct{ sshd.Parser }
+type panicParser struct{ parsers.Parser }
+
+// shippedSSHD biên dịch parser sshd đi kèm binary, để bản panic bọc đúng thứ sản phẩm chạy. Panic khi tệp hỏng: hàm
+// chạy trong tiến trình con lúc khởi động, không có testing.T để báo.
+func shippedSSHD() parsers.Parser {
+	src, err := content.Parsers.ReadFile("parsers/sshd.yaml")
+	if err != nil {
+		panic(err)
+	}
+	p, err := decl.Compile(src)
+	if err != nil {
+		panic(err)
+	}
+	return p
+}
 
 // Parse thoả parsers.Parser.
 func (p panicParser) Parse(ctx context.Context, in parsers.Input) (ocsf.Event, error) {
@@ -66,7 +81,7 @@ func faultOptions() []app.Option {
 	for fault := range strings.SplitSeq(os.Getenv(faultEnv), ",") {
 		switch fault {
 		case faultParser:
-			opts = append(opts, app.WithParser(panicParser{}))
+			opts = append(opts, app.WithParser(panicParser{Parser: shippedSSHD()}))
 		case faultRule:
 			opts = append(opts, app.WithRuleEvaluator(func(e detect.Evaluator) detect.Evaluator { return panicEvaluator{e} }))
 		}

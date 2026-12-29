@@ -20,18 +20,20 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/duongbui234/siem-go/content"
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/normalize/decl"
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
-	"github.com/duongbui234/siem-go/internal/normalize/parsers/sshd"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/syslog"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -113,9 +115,32 @@ type Normalizer struct {
 	dlqTopic string
 }
 
-// builtin trả mọi parser có sẵn trong binary; New đăng ký đúng danh sách này.
+// shipped là các parser khai báo đi kèm binary, biên dịch một lần cho cả tiến trình. Tệp hỏng là lỗi của bản phát
+// hành, không phải của người vận hành, nên panic ngay lần gọi đầu; bài thử của gói này gọi nó.
+var shipped = sync.OnceValue(func() []parsers.Parser {
+	entries, err := content.Parsers.ReadDir("parsers")
+	if err != nil {
+		panic(fmt.Sprintf("read shipped parsers: %v", err))
+	}
+	out := make([]parsers.Parser, 0, len(entries))
+	for _, e := range entries {
+		src, err := content.Parsers.ReadFile("parsers/" + e.Name())
+		if err != nil {
+			panic(fmt.Sprintf("read shipped parser %s: %v", e.Name(), err))
+		}
+		p, err := decl.Compile(src)
+		if err != nil {
+			panic(fmt.Sprintf("compile shipped parser %s: %v", e.Name(), err))
+		}
+		out = append(out, p)
+	}
+	return out
+})
+
+// builtin trả mọi parser có sẵn trong binary: hai parser header syslog viết bằng Go và các parser khai báo đi kèm.
+// New đăng ký đúng danh sách này. Chương trình khai báo bất biến nên nhiều Normalizer dùng chung được.
 func builtin() []parsers.Parser {
-	return []parsers.Parser{syslog.New5424(), syslog.New3164(), sshd.Parser{}}
+	return append([]parsers.Parser{syslog.New5424(), syslog.New3164()}, shipped()...)
 }
 
 // ParserNames trả tên các parser có sẵn, xếp theo chữ cái. siemctl dùng nó để từ chối nguồn khai
@@ -149,8 +174,7 @@ func WithDLQTopic(topic string) Option { return func(n *Normalizer) { n.dlqTopic
 // WithMetrics đặt metric đã đăng ký bằng NewMetrics; mặc định là metric không đăng ký.
 func WithMetrics(m *Metrics) Option { return func(n *Normalizer) { n.m = m } }
 
-// NewNormalizer tạo Normalizer của bản cài mà gate kiểm, với bảng parser viết bằng Go: syslog5424,
-// syslog3164, sshd (TD-09).
+// NewNormalizer tạo Normalizer của bản cài mà gate kiểm, với các parser của builtin.
 func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer {
 	n := &Normalizer{
 		gate:     gate,

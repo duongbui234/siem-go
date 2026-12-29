@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 const (
@@ -43,7 +45,8 @@ var (
 type Frame struct {
 	// Data là nội dung bản ghi, không gồm MSG-LEN hay ký tự LF kết thúc. Chỉ hợp lệ tới lần
 	// gọi Next kế tiếp: Reader dùng lại bộ đệm để đường nóng không cấp phát mỗi bản ghi.
-	Data []byte
+	// Kiểu RawLine để một lệnh log hay fmt nhận cả Frame cũng không in ra nội dung (T-17).
+	Data logging.RawLine
 	// Truncated là true khi bản ghi dài hơn giới hạn và Data chỉ giữ phần đầu.
 	Truncated bool
 	// OriginalSize là độ dài bản ghi trước khi cắt, tính bằng byte.

@@ -53,7 +53,7 @@ func process(t *testing.T, n *normalize.Normalizer, r normalize.Record) normaliz
 }
 
 // envelope dựng RawRecord như cửa nhận ghi cho kênh syslog TLS.
-func envelope(t *testing.T, sourceID string, idx uint64, payload []byte) *ingestv1.RawRecord {
+func envelope(t testing.TB, sourceID string, idx uint64, payload []byte) *ingestv1.RawRecord {
 	t.Helper()
 	const conn = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
 	id := ids.SyslogEventID(testkit.InstallID, sourceID, conn, idx)
@@ -72,7 +72,7 @@ func envelope(t *testing.T, sourceID string, idx uint64, payload []byte) *ingest
 }
 
 // record gói env thành một bản ghi ingest.raw không khoá, như cửa nhận ghi.
-func record(t *testing.T, env *ingestv1.RawRecord) normalize.Record {
+func record(t testing.TB, env *ingestv1.RawRecord) normalize.Record {
 	t.Helper()
 	b, err := proto.Marshal(env)
 	if err != nil {
@@ -120,12 +120,12 @@ func viewOf(t *testing.T, ev *eventv1.NormalizedEvent) view {
 	return v
 }
 
-// 23 dòng sshd mẫu (RFC 5424 và 3164 có và không có PRI, giờ RFC 3339 của rsyslog, MSG trần, đủ dạng
+// TestDecl_SshdGolden: 23 dòng sshd mẫu (RFC 5424 và 3164 có và không có PRI, giờ RFC 3339 của rsyslog, MSG trần, đủ dạng
 // Accepted, Failed, Invalid user, IPv6, NILVALUE, năm của RFC 3164, lệch thời gian, dòng không phải
 // xác thực, dòng hỏng) thành OCSF đúng golden.
 // Golden đã được đối chiếu tay với mapping OCSF của parser; đổi mapping thì tăng phiên bản parser
 // và chạy lại với -update trong cùng commit.
-func TestProcess_SSHDGolden(t *testing.T) {
+func TestDecl_SshdGolden(t *testing.T) {
 	t.Parallel()
 	in, err := os.ReadFile(filepath.Join("testdata", "sshd.in"))
 	if err != nil {
@@ -350,6 +350,65 @@ func FuzzProcess_AlwaysEncodes_T40(f *testing.F) {
 			t.Errorf("user_name = %q, ocsf_json user.name = %q", got, o.User.Name)
 		}
 	})
+}
+
+// TestDecl_SshdEmptyUser: kẻ dò gửi tên rỗng, OpenSSH ghi hai dấu cách liền. Sự kiện vẫn phải có đối tượng user (tên
+// rỗng) như bản viết bằng Go đã xoá; golden 23 dòng không có dòng nào như vậy.
+func TestDecl_SshdEmptyUser(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{
+		"Failed password for invalid user  from 45.9.1.2 port 51234 ssh2",
+		"Invalid user  from 45.9.1.2 port 51234",
+	} {
+		res := process(t, newNormalizer(t), record(t, envelope(t, "web01", 0, []byte(line))))
+		if got := string(res.Event.GetOcsfJson()); !strings.Contains(got, `"user":{"name":""}`) || res.Event.GetClassUid() != 3002 {
+			t.Errorf("Process(%q) = %s", line, got)
+		}
+	}
+}
+
+// FuzzDeclRun_T09: dòng bất kỳ đi qua parser khai báo không làm nó panic (panic thì ra DeadLetter) và không ra sự kiện
+// quá trần một bản ghi Kafka. Chạy qua Process để cả phần header, ca, và đổi kiểu cùng được thử.
+func FuzzDeclRun_T09(f *testing.F) {
+	in, err := os.ReadFile(filepath.Join("testdata", "sshd.in"))
+	if err != nil {
+		f.Fatalf("đọc testdata: %v", err)
+	}
+	for line := range bytes.SplitSeq(in, []byte("\n")) {
+		f.Add(line)
+	}
+	f.Add([]byte("Failed password for " + strings.Repeat("a", 256<<10) + " from 1.2.3.4 port 22 ssh2"))
+	n := newNormalizer(f)
+	f.Fuzz(func(t *testing.T, payload []byte) {
+		res := process(t, n, record(t, envelope(t, "web01", 0, payload)))
+		if res.Event == nil {
+			t.Fatalf("Process(%q) = DLQ %v", payload, res.DeadLetter)
+		}
+		if size := proto.Size(res.Event); size > 900_000 { // maxEventBytes của gói
+			t.Fatalf("event is %d bytes", size)
+		}
+	})
+}
+
+// BenchmarkProcess_Sshd đo cả Normalizer.Process của một dòng sshd khớp và một dòng không khớp: số mà F-05 so khi bộ
+// chạy parser đổi (LLD 11 mục 3.0).
+func BenchmarkProcess_Sshd(b *testing.B) {
+	lines := map[string]string{
+		"failed": "<86>1 2026-11-25T09:15:02.123456+07:00 acme-bastion-01 sshd 2211 sshd - Failed password for invalid user admin from 45.9.1.2 port 51234 ssh2",
+		"other":  "<86>1 2026-11-25T02:15:15Z acme-bastion-01 sshd 2217 - - pam_unix(sshd:session): session opened for user deploy(uid=1001) by (uid=0)",
+	}
+	n := newNormalizer(b)
+	for name, line := range lines {
+		b.Run(name, func(b *testing.B) {
+			r := record(b, envelope(b, "web01", 0, []byte(line)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := n.Process(b.Context(), r); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 // Bản ghi không tin được envelope vào DLQ stage "normalize", giữ nguyên khoá và giá trị để

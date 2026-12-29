@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // Format là định dạng header đã nhận ra.
@@ -30,8 +31,8 @@ type Message struct {
 	Hostname string    // rỗng khi NILVALUE
 	AppName  string
 	ProcID   string
-	MsgID    string // chỉ RFC 5424
-	Msg      []byte // trỏ vào bản ghi gốc, không sao chép
+	MsgID    string          // chỉ RFC 5424
+	Msg      logging.RawLine // trỏ vào bản ghi gốc, không sao chép; tự che khi vào slog hay fmt (T-17)
 }
 
 // Detect nhận ra định dạng theo phần đầu bản ghi: "<PRI>1 " là RFC 5424; còn lại là họ RFC 3164 khi

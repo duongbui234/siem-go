@@ -155,9 +155,11 @@ Không thêm metric. `siem_parse_errors_total{parser="sshd"}` và cột `parser_
 | Từng thao tác và nhánh lỗi | `TestProgram_Operations` | 05 |
 | Dùng chung giữa goroutine, khung không rò giữa các dòng | `TestProgram_Concurrent` (`-race`) | 05 |
 | YAML bất kỳ không panic | `FuzzDeclCompile` | 05 |
-| `sshd` ra đúng golden cũ | `TestDecl_SshdGolden` qua `Normalizer.Process` | 06 |
+| `sshd` ra đúng golden cũ | `TestDecl_SshdGolden` qua `Normalizer.Process`; `TestDecl_SshdEmptyUser` cho chỗ golden sót | 06 |
+| Bản YAML giống bản Go trên byte bất kỳ | Bài fuzz tạm, chạy 120 giây (1,04 triệu lượt, không lệch) rồi xoá cùng gói Go | 06 |
+| Dòng gốc không lọt ra qua log hay `fmt` | `TestInput_HidesLine_T17` | 06 |
 | Dòng bất kỳ không panic | `FuzzDeclRun_T09` | 06 |
-| Không chậm quá 10% | Mục 3.0; `BenchmarkParser` còn lại làm số nền | 06 |
+| Không chậm quá 10% | Mục 3.0; `BenchmarkParser` và `BenchmarkProcess_Sshd` còn lại làm số nền | 06 |
 
 ## 10. Phương án đã loại
 

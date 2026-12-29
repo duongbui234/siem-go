@@ -5,7 +5,7 @@
 !go.sum
 !cmd
 !config
-!content/rules
+!content
 !deploy/collectors
 !gen
 !internal

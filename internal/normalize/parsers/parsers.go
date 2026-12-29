@@ -1,6 +1,6 @@
-// Package parsers là hợp đồng giữa Normalizer và từng parser. Mỗi parser một
-// gói con; Normalizer giữ bảng parser theo tên. Phase 1 có syslog5424, syslog3164, sshd viết
-// bằng Go (TD-09); Phase 3 thay bằng parser khai báo trong gói nội dung.
+// Package parsers là hợp đồng giữa Normalizer và từng parser; Normalizer giữ bảng parser theo tên. syslog5424 và
+// syslog3164 viết bằng Go ở gói con syslog; các loại log còn lại là tệp YAML trong content/parsers, do gói decl chạy
+// (LLD 11).
 package parsers
 
 import (
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // ErrSyntax báo bản ghi không theo định dạng parser chờ. Normalizer biến nó thành Base Event
@@ -29,9 +30,9 @@ const (
 // Input là thứ parser được đọc. Không có nguồn hay định danh: parser không có chỗ
 // nào để ghi vào trường hệ thống (T-19).
 type Input struct {
-	Payload    []byte         // bản ghi gốc; parser chỉ đọc, không giữ lại sau Parse
-	Location   *time.Location // múi giờ cấu hình của nguồn, cho định dạng không có múi giờ
-	ReceivedAt time.Time      // lúc gateway nhận, để suy năm của RFC 3164
+	Payload    logging.RawLine // bản ghi gốc, tự che khi vào slog hay fmt (T-17); parser chỉ đọc, không giữ lại sau Parse
+	Location   *time.Location  // múi giờ cấu hình của nguồn, cho định dạng không có múi giờ
+	ReceivedAt time.Time       // lúc gateway nhận, để suy năm của RFC 3164
 }
 
 // Parser biến một bản ghi thành sự kiện OCSF. Parse không giữ trạng thái giữa các lần gọi.

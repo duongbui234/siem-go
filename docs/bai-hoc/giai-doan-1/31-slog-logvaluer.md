@@ -65,7 +65,7 @@ Handler gặp giá trị thoả nó thì ghi kết quả của `LogValue()` thay
 **Thay một phần của chương trình bằng cách nhúng.** Bài cần một parser panic mà vẫn là parser `sshd`:
 
 ```go
-type panicParser struct{ sshd.Parser } // có sẵn Name, Version, Format
+type panicParser struct{ parsers.Parser } // nhúng parser sshd đi kèm: có sẵn Name, Version, Format
 
 func (p panicParser) Parse(ctx context.Context, in parsers.Input) (ocsf.Event, error) {
 	if bytes.Contains(in.Payload, []byte(panicTrigger)) {
@@ -85,7 +85,7 @@ Tiến trình con đưa nó vào bằng `app.WithParser`, một tuỳ chọn ch�
 
 **Tin rằng xanh là sạch.** Bài có thể xanh vì không đường lỗi nào chạy, vì mức log không phải `debug`, hay vì bộ quét mù. Mỗi điều đó có một phép kiểm riêng: mỗi đường lỗi phải để lại metric hay câu lỗi; `ingest` và `jobs` phải có dòng `DEBUG`; và cuối bài cố ý ghi mồi ra để bộ quét bắt.
 
-**Một giới hạn còn lại.** Bài chỉ canh những đường nó đi qua. `RawLine`, kiểu lẽ ra chặn từ lúc biên dịch, chưa được đường ống dùng (TD-34).
+**Một giới hạn còn lại.** Bài chỉ canh những đường nó đi qua. Từ giai đoạn 3B ([bài 06](../giai-doan-3b/06-do-de-doi.md)), dòng gốc còn mang kiểu `RawLine` nên một lệnh log nhận cả nó cũng chỉ in độ dài; đổi tường minh sang `string` thì lớp đó mất, và khi ấy lại chỉ còn bài này.
 
 ## 5. Thử làm hỏng
 
@@ -127,6 +127,6 @@ Nó chép đường dẫn mà chính người gọi vừa gửi; bài cố ý đ
 
 <details><summary>Một người thêm lệnh <code>log.Debug("frame", "data", f.Data)</code> ở cửa syslog. Bài này có đỏ không?</summary>
 
-Không chắc: bài gửi log qua cửa HTTP, không qua syslog. Đường nào bài không đi thì nó không canh. Đó là phần còn lại của TD-34.
+Bài này không đi cửa syslog nên không thấy. Nhưng cũng không lộ: từ giai đoạn 3B `f.Data` là `logging.RawLine`, `slog` gọi `LogValue` và chỉ in độ dài. Viết `string(f.Data)` thì lộ, và không bài nào đỏ.
 
 </details>
