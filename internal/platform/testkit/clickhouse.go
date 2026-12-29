@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
@@ -53,15 +54,22 @@ func ClickHouseTry(sql string) error {
 // ClickHouseDatabase trả tên database ngẫu nhiên cho một test; database chưa được tạo, để test
 // migration thấy đúng một database rỗng. Khi test xong, testkit gỡ quyền trên database đó rồi xoá
 // nó bằng DROP … SYNC, để nhánh trong Keeper cũng mất: ClickHouse không tự gỡ quyền khi DROP
-// DATABASE (thử trên 26.8, 13/12/2026), nên bỏ qua thì tài khoản dùng chung của lab tích quyền rác.
+// DATABASE (thử trên 26.8, 13/12/2026), nên bỏ qua thì tài khoản dùng chung của lab tích quyền rác. Xoá không được thì
+// bài đỏ. Database của lượt bị giết được lượt sau dọn (sweepStale).
 func ClickHouseDatabase(t testing.TB) string {
 	t.Helper()
 	name := Name(t, "test")
-	t.Cleanup(func() { dropClickHouseDatabase(t, name) })
+	t.Cleanup(func() {
+		if err := dropClickHouseDatabase(t, name); err != nil {
+			t.Errorf("testkit.ClickHouseDatabase: xoá %s: %v", name, err)
+		}
+	})
 	return name
 }
 
-func dropClickHouseDatabase(t testing.TB, name string) {
+// dropClickHouseDatabase gỡ quyền đã cấp trên database name rồi xoá nó, cho cả lúc dọn sau bài lẫn lúc dọn rác. Gỡ
+// quyền không được chỉ ghi log; không xoá được database thì trả lỗi, để người gọi quyết là hỏng hay bỏ qua.
+func dropClickHouseDatabase(t testing.TB, name string) error {
 	t.Helper()
 	q := "SELECT user_name, access_type, table FROM system.grants WHERE database = '" + name +
 		"' AND user_name IS NOT NULL FORMAT TabSeparatedRaw"
@@ -79,17 +87,19 @@ func dropClickHouseDatabase(t testing.TB, name string) {
 			t.Logf("testkit.ClickHouseDatabase: gỡ quyền %s của %s: %v", f[1], f[0], err)
 		}
 	}
-	if _, err := clickHouseHTTP("DROP DATABASE IF EXISTS " + name + " SYNC"); err != nil {
-		t.Logf("testkit.ClickHouseDatabase: xoá %s: %v", name, err)
-	}
+	_, err = clickHouseQuery(dropTimeout, "DROP DATABASE IF EXISTS "+name+" SYNC")
+	return err
 }
 
 // ClickHouseHTTP trả địa chỉ cổng HTTP của ClickHouse lab, http://host:port.
 func ClickHouseHTTP() string { return envOr("SIEM_TEST_CLICKHOUSE_HTTP", defaultClickHouseHTTP) }
 
-// clickHouseHTTP chạy một câu bằng tài khoản quản trị qua cổng HTTP và trả thân câu trả lời.
-func clickHouseHTTP(sql string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+// clickHouseHTTP chạy một câu bằng tài khoản quản trị qua cổng HTTP và trả thân câu trả lời, trong setupTimeout.
+func clickHouseHTTP(sql string) (string, error) { return clickHouseQuery(setupTimeout, sql) }
+
+// clickHouseQuery là clickHouseHTTP với hạn timeout riêng, cho câu chậm hơn một bước dựng thường như DROP DATABASE.
+func clickHouseQuery(timeout time.Duration, sql string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ClickHouseHTTP(), bytes.NewBufferString(sql))
 	if err != nil {

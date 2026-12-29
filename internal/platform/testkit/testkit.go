@@ -11,7 +11,7 @@ package testkit
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/url"
@@ -35,16 +35,25 @@ const (
 	defaultPostgresDSN = "postgres://siem_lab:lab-only-postgres@localhost:5433/siem?sslmode=disable" //nolint:gosec // G101: mật khẩu lab công khai, không phải bí mật
 	labHint            = "lab chưa chạy hoặc sai địa chỉ: chạy `make lab-up`"
 	setupTimeout       = 30 * time.Second
+	// dropTimeout là hạn xoá một database lúc dọn. Dài hơn setupTimeout nhiều vì DROP DATABASE của PostgreSQL ép một
+	// checkpoint, mà lúc hàng chục bài chạy song song đã đo checkpoint tới 134 giây: hạn 30 giây từng cắt ngang 596 lệnh
+	// xoá, để lại database hỏng chiếm đĩa lab.
+	dropTimeout = 5 * time.Minute
+	// staleAfter là tuổi mà một database test còn lại được coi là rác của một lượt bị giết (Ctrl-C, go test quá hạn),
+	// là lúc Cleanup không chạy: không lượt test nào chạy lâu thế.
+	staleAfter = 6 * time.Hour
 )
 
-// Name trả tên ngẫu nhiên "<prefix>_<16 hex>" cho topic, schema của một test.
+// Name trả tên "<prefix>_<16 hex>" cho topic, database, schema của một test. Bảy chữ số hex đầu là số phút kể từ
+// 1970, chín chữ sau ngẫu nhiên. Giờ tạo nằm ngay trong tên để lượt sau biết cái nào là rác (sweep.go): PostgreSQL,
+// ClickHouse và Kafka không có chung một cách nào để hỏi giờ tạo, Kafka còn không ghi nó.
 func Name(t testing.TB, prefix string) string {
 	t.Helper()
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
 		t.Fatalf("testkit.Name: %v", err)
 	}
-	return prefix + "_" + hex.EncodeToString(b)
+	return nameAt(prefix, time.Now(), binary.BigEndian.Uint64(b))
 }
 
 // KafkaBrokers trả danh sách broker của lab.
@@ -311,7 +320,8 @@ func PostgresSchema(t testing.TB) (logging.Secret, string) {
 // PostgresDatabase tạo database tên ngẫu nhiên, trả DSN quản trị trỏ vào nó, và xoá database
 // (WITH FORCE, cắt kết nối còn mở) khi test xong. Dùng cho test cần schema siem mà không đụng
 // database siem dùng chung của lab. Role là của
-// cả cụm nên không dọn: bootstrap.sql tạo chúng lặp lại được.
+// cả cụm nên không dọn: bootstrap.sql tạo chúng lặp lại được. Xoá không được thì bài đỏ: database sót lại không ai thấy
+// cho tới khi đầy đĩa. Lần gọi đầu của mỗi tiến trình test còn dọn rác của những lượt trước (sweepStale).
 func PostgresDatabase(t testing.TB) (logging.Secret, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
@@ -321,21 +331,22 @@ func PostgresDatabase(t testing.TB) (logging.Secret, string) {
 		t.Fatalf("testkit.PostgresDatabase: kết nối: %v (%s)", err, labHint)
 	}
 	defer func() { _ = conn.Close(ctx) }()
+	sweepOnce.Do(func() { sweepStale(t) })
 	name := Name(t, "test")
 	if _, err := conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 		t.Fatalf("testkit.PostgresDatabase: tạo %s: %v", name, err)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), dropTimeout)
 		defer cancel()
 		conn, err := pgx.Connect(ctx, PostgresDSN().Reveal())
 		if err != nil {
-			t.Logf("testkit.PostgresDatabase: kết nối để xoá %s: %v", name, err)
+			t.Errorf("testkit.PostgresDatabase: kết nối để xoá %s: %v", name, err)
 			return
 		}
 		defer func() { _ = conn.Close(ctx) }()
 		if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
-			t.Logf("testkit.PostgresDatabase: xoá %s: %v", name, err)
+			t.Errorf("testkit.PostgresDatabase: xoá %s: %v", name, err)
 		}
 	})
 	return withDatabase(t, PostgresDSN(), name), name

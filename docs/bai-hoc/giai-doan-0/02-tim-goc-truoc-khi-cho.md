@@ -19,7 +19,7 @@ go test -race -count=1 -tags integration ./internal/platform/testkit/
 ```go
 func Topic(t testing.TB, partitions int32) string {
 	t.Helper()
-	name := Name(t, "test")            // "test_647aac3a8f2f510f"
+	name := Name(t, "test")            // "test_1c96548a3f2f510f": 7 chữ đầu là giờ tạo
 	CreateTopic(t, name, partitions)   // 3 partition
 	return name
 }
@@ -35,6 +35,16 @@ resp, err := adm.CreateTopic(ctx, partitions, -1, nil, name) // -1: số bản s
 // … đăng ký t.Cleanup xoá topic
 waitTopic(ctx, cl, name, 3, 3)
 ```
+
+**Vì sao tên mang giờ tạo** (thêm ngày 29/12/2026). `t.Cleanup` chỉ chạy khi tiến trình test còn sống. Ctrl-C hay `go test` quá hạn thì topic và database nằm lại trên lab. Lượt sau dọn hộ (`sweep.go`), và để biết cái nào là rác, nó đọc giờ ngay trong tên, vì ba kho không có chung cách hỏi giờ tạo:
+
+```go
+v, _ := strconv.ParseUint("1c96548a3f2f510f", 16, 64)
+at := time.Unix(int64(v>>36)*60, 0)          // v>>36 = 0x1c96548: số phút kể từ 1970 → 14:00 UTC ngày 29/12/2026
+at.Before(now.Add(-staleAfter))              // quá 6 giờ → rác; bài đang chạy thì không bao giờ
+```
+
+Cũng ngày đó sửa lỗi thứ hai: `DROP DATABASE` từng dùng chung hạn 30 giây với các bước dựng. PostgreSQL ép một checkpoint trước khi xoá, mà lúc nhiều bài chạy song song đã đo checkpoint tới 134 giây, nên 596 lệnh xoá bị huỷ giữa chừng và chỉ để lại một dòng `t.Logf` không ai đọc. Giờ hạn xoá là 5 phút (`dropTimeout`) và xoá không được thì bài đỏ. So với NestJS: giống đặt `hookTimeout` của `afterAll` dài hơn timeout của bài, và để lỗi trong `afterAll` làm đỏ lượt chạy thay vì `console.log`.
 
 `CreateTopic` của Kafka trả thành công khi **bộ điều khiển** đã nhận. Từng broker biết muộn hơn. `waitTopic` hỏi thẳng từng broker:
 
