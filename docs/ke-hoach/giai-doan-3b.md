@@ -1,6 +1,6 @@
 # Giai đoạn 3B: Nội dung đi kèm, cài bằng một lệnh
 
-**Trạng thái:** Nháp để grill. Ngày 27/12/2026 đã soát mục 2 theo mã giai đoạn 2; soát lại lần nữa ngay trước khi grill. Chưa có mã.
+**Trạng thái:** Nháp để grill. Ngày 30/12/2026 đã soát mục 2 theo mã của 3A và thêm câu G3B-12. Chưa có mã.
 
 **Cần xong trước:** 3A (web, người dùng, tìm kiếm, vòng đời luật). **ADR:** [0008](../adr/0008-goi-noi-dung-co-chu-ky.md), [0019](../adr/0019-web-html-template.md), [0022](../adr/0022-luat-tuc-thoi-doc-kafka.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0032](../adr/0032-cai-xong-la-dung-duoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md). **Tag khi xong:** không có tag riêng; `v0.3.0` gắn sau 3C.
 
@@ -38,17 +38,21 @@ siemctl parser test hang-la.yaml                  # sáu cổng: đạt 5, hỏn
 |---|---|
 | `internal/normalize/parsers`: interface `Parser`, ba parser viết bằng Go (`syslog5424`, `syslog3164`, `sshd`) | Parser khai báo. Thêm loại log là phải build lại (TD-09) |
 | `internal/normalize/normalize.go`: `Process` là hàm thuần, `recover` từng dòng, trường hệ thống ghi sau parser (T-19), parser lỗi thành Base Event | Không che bí mật; không làm giàu. Nguồn chọn parser trong PostgreSQL (từ 1.1), nhưng tên parser chỉ nhận ba cái đã viết |
-| `internal/normalize/ocsf`: struct cố định, hai lớp (0 và 3002) | Tiến trình, HTTP, DNS, tệp, vị trí, nhà mạng |
-| `internal/normalize/testdata/sshd.in` và `sshd.golden.json`: 20 dòng, kết quả đúng | Mẫu cho mọi loại log khác |
-| Bảng `siem.events` có sẵn cột `src_country`, `dst_ip`, `process_cmd_line`, `http_url`, `dns_query`… | Chưa ai điền các cột đó |
-| `api/proto/siem/alert/v1`: `Alert` có `signal_id`, `signal_ids`; topic `alert` đã tạo | Chưa ai ghi vào topic đó |
+| `internal/normalize/ocsf`: struct cố định, bốn lớp (0, 3002, 2004 cho tín hiệu của luật, 6003 cho kiểm toán) | Tiến trình, HTTP, DNS, tệp, vị trí, nhà mạng |
+| `internal/normalize/testdata/sshd.in` và `sshd.golden.json`: 23 dòng, kết quả đúng | Mẫu cho mọi loại log khác |
+| Bảng `siem.events` có sẵn cột `src_country`, `dst_ip`, `process_cmd_line`, `http_url`, `dns_query`… | Chưa parser nào điền các cột đó |
+| `api/proto/siem/alert/v1`: `Alert` có `signal_id`, `signal_ids`; topic `alert` đã tạo. Tín hiệu đã được ghi thành sự kiện vào `events.norm` | Chưa ai ghi vào topic `alert` |
+| Nhận qua HTTP (`/ingest`, có gzip), HEC, OTLP, syslog TCP (mTLS hay không mã hoá) và UDP; `deploy/collectors/` có mẫu cho rsyslog, Vector, Fluent Bit, OpenTelemetry Collector | Mẫu cho Windows |
+| Web: cảnh báo, tìm kiếm, sự kiện, luật, ngoại lệ, nguồn, sức khoẻ, người, kiểm toán, kênh; người và vai trò, mã hai lớp, OIDC (chưa bật được ở kiểu một máy, TD-67), khoá API | Dashboard, độ phủ, hồ sơ, trang việc cần làm |
+| Ngôn ngữ truy vấn 16 lệnh, câu tìm chạy nền. 95% số câu của bộ thử xong trong 3,30 giây trên 86 triệu sự kiện, mục tiêu dưới 3 giây ([số đo](../nghien-cuu/2026-12-28-do-tim-kiem.md)) | Bảng tra trong truy vấn |
+| Luật nằm trong PostgreSQL, có phiên bản, bốn chế độ, ngoại lệ, sức khoẻ, thử trên dữ liệu cũ | Luật tức thời đọc Kafka; dò lùi theo danh sách mới |
 | `internal/loggen`: `sshd`, nginx, Sysmon dạng JSON, tường lửa CEF; bốn kịch bản tấn công có đáp án | Windows Security, DNS; kịch bản khớp với kho luật |
-| `Dockerfile` và image `scratch`; `deploy/single/`: `setup.sh` sinh bí mật, CA, chứng chỉ; `up.sh` bật theo thứ tự và chờ khoẻ; `storage.sh`, `verify.compose.yaml` cho sao lưu và khôi phục thử | Tất cả là bash, chạy từ bản chép của repo; chưa kiểm máy trước khi cài, chưa có một lệnh cho máy trống |
+| `Dockerfile` và image `scratch`; `deploy/single/`: `setup.sh` sinh bí mật, CA, chứng chỉ; `up.sh` bật theo thứ tự và chờ khoẻ; `renew-ca.sh` thay CA; unit của systemd cho sao lưu, khôi phục thử, chuông canh | Tất cả là bash, chạy từ bản chép của repo; chưa kiểm máy trước khi cài, chưa có một lệnh cho máy trống |
 | `scripts/single-upgrade.sh`: dựng image, chép bản mới, `migrate up`, đổi con trỏ `current`, chờ sẵn sàng; giữ ba bản để quay lui bằng tay | Tự quay lui khi hỏng; sao lưu trước khi nâng |
-| `siemctl`: `migrate`, `source`, `token`, `retention`, `reconcile`, `archive`, `backup`, `restore`, `query`, `rule validate`, `rule status`, `issues`, `notify`, `smoke` | `install`, `doctor`, `upgrade`, `parser`, `lookup`, `rule test`, `rule diff`, `rule sync` |
-| `content/rules/`: hai luật; image mang theo thư mục này | Parser, bảng tra, dashboard, giấy phép và tác giả từng tệp |
+| `siemctl`: `migrate`, `install timezone`, `source`, `token`, `apikey`, `role`, `user`, `audit`, `retention`, `reconcile`, `archive`, `backup`, `restore`, `query`, `rule validate`, `rule status`, `issues`, `notify`, `smoke` | `install` cho máy trống, `doctor`, `upgrade`, `parser`, `lookup`, `rule test`, `rule diff`, `rule sync` |
+| `content/rules/`: ba luật; image mang theo thư mục này | Parser, bảng tra, dashboard, giấy phép và tác giả từng tệp |
 
-Chưa có gói `match`, `lookup`, `enrich`, `content`, `sigma`, `dashboard`. 3A sẽ đổi vài dòng của bảng này; lúc grill thì đọc lại.
+Chưa có gói `match`, `lookup`, `enrich`, `content`, `sigma`, `dashboard`.
 
 ## 3. Làm và không làm
 
@@ -628,7 +632,7 @@ Năm dòng đầu là "Thoát khi" của kế hoạch chung. Bài 1 cần một 
 | 7 | GeoIP thêm bao nhiêu thời gian mỗi sự kiện? | Benchmark tra hai IP, có và không nhớ kết quả gần nhất | Trên 5% của `Process`: thêm bộ nhớ đệm theo vị trí bản ghi |
 | 8 | Gom "lần đầu thấy" mỗi phút tốn bao nhiêu khi có 100 triệu khoá? | Sinh khoá giả trong ClickHouse | Quá 5 giây: gom mỗi 5 phút |
 
-Việc 2 và 3 cần ClickHouse đang chạy. Việc 2 cần khoảng 2 GB RAM; các việc còn lại vừa máy hiện có. Đĩa thì chật: ba image của Kafka, ClickHouse, PostgreSQL khoảng 2,2 GB, bộ GeoIP 130 MB.
+Việc 2 và 3 cần ClickHouse đang chạy. Việc 2 cần khoảng 2 GB RAM; các việc còn lại vừa máy hiện có. Đĩa đủ: còn 126 GB ngày 29/12/2026; ba image của Kafka, ClickHouse, PostgreSQL khoảng 2,2 GB, bộ GeoIP 130 MB.
 
 ## 9. Câu cần chốt khi grill
 
@@ -654,7 +658,7 @@ Việc 2 và 3 cần ClickHouse đang chạy. Việc 2 cần khoảng 2 GB RAM; 
 
 - **A.** Một máy Windows bạn đang có, cài [Sysmon](https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon) (cần Windows 11 hoặc Server 2019 trở lên). Được: log thật hằng ngày, không tốn đĩa. Mất: phải đồng ý cài driver theo dõi lên máy đó.
 - **B.** Máy ảo thuê theo giờ. Được: sạch, xoá được. Mất: tốn tiền, và phải mở đường an toàn từ ngoài vào 8444.
-- **C.** Máy ảo ngay trên máy này, dùng [bản dùng thử 180 ngày](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025). Được: không cần gì thêm. Mất: chiếm phần lớn 30 GB đĩa còn trống, phải dọn đĩa trước.
+- **C.** Máy ảo ngay trên máy này, dùng [bản dùng thử 180 ngày](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025). Được: không cần gì thêm. Mất: tốn vài chục GB trong 126 GB đĩa còn trống, và máy sạch thì không cho biết luật kêu nhầm bao nhiêu.
 
 ➡️ **Đề nghị: A**, vì chỉ máy dùng thật mới cho biết luật kêu nhầm bao nhiêu. Không có máy thì B. **Cái mất:** log của máy đó nằm trong kho siem-go của bạn.
 
@@ -719,6 +723,12 @@ Việc 2 và 3 cần ClickHouse đang chạy. Việc 2 cần khoảng 2 GB RAM; 
 - **C.** Không đặt số, xem từng luật. Được: linh hoạt. Mất: không có tiêu chí để dừng chỉnh.
 
 ➡️ **Đề nghị: A**. **Cái mất:** con số chỉ đúng cho một môi trường, và phải nói rõ như vậy.
+**G3B-12. Trang dashboard lấy số bằng cách nào.** Thêm ngày 30/12/2026: đo ở 3A cho thấy câu gom cả ngày trên 86 triệu sự kiện mất 3 tới 5 giây, mà một trang có nhiều ô như vậy.
+
+- **A.** Mỗi ô chạy câu tìm thật, kết quả dùng chung và làm mới nhanh nhất 60 giây, như 3B.8. Được: một đường tính duy nhất, số trên ô luôn khớp ô tìm kiếm. Mất: ngày rất bận thì trang hiện số cũ trong lúc tính lại, và các ô tranh RAM của ClickHouse với luật.
+- **B.** Sáu trang có sẵn đọc bảng gom sẵn mỗi phút. Được: mở là có số. Mất: thêm bảng, thêm mã, và đường tính thứ hai phải chứng minh là không lệch (INV-08).
+
+➡️ **Đề nghị: A**, đo lại bằng dữ liệu của `loggen` khi làm 3B.8; trang nào quá 5 giây thì mới làm bảng gom. **Cái mất:** ở máy rất nhiều log, trang đầu tiên mở trong ngày chậm.
 
 ## 10. Được phép nói
 
