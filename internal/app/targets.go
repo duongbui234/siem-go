@@ -88,10 +88,10 @@ func defaultTargets() []Target {
 		{Name: "matcher", New: newMatcher, Rules: true, Topics: func(n kafkax.Names) []string {
 			return []string{n.EventsNorm, n.Alert}
 		}},
-		// jobs đối soát events.norm, và đọc bù thì dòng kho từ chối đi vào topic lỗi. Đối soát một topic sai
-		// cấu hình là canh một thứ đang mất.
+		// jobs đọc tín hiệu của matcher ở alert, đối soát events.norm, và đọc bù thì dòng kho từ chối đi vào topic lỗi.
+		// Đối soát một topic sai cấu hình là canh một thứ đang mất.
 		{Name: "jobs", New: newJobs, Topics: func(n kafkax.Names) []string {
-			return []string{n.EventsNorm, n.EventsNormDLQ}
+			return []string{n.EventsNorm, n.EventsNormDLQ, n.Alert}
 		}, StoreAccount: func(c config.Config) (string, logging.Secret) {
 			return c.Jobs.ClickHouseUser, c.Jobs.ClickHousePassword
 		}},

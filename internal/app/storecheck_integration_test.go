@@ -52,7 +52,7 @@ func TestStart_WrongDataVolume(t *testing.T) {
 			db := testkit.MigratedPostgres(t)
 			identity := testkit.InstallPostgres(t, db)
 			names := kafkax.NewNames(testkit.Name(t, "volume") + "-")
-			createTopics(t, identity.Profile, names, nil, names.EventsNorm, names.EventsNormDLQ)
+			createTopics(t, identity.Profile, names, nil, names.EventsNorm, names.EventsNormDLQ, names.Alert)
 			common := []string{
 				"SIEM_INSTALL_ID=" + identity.ID.String(),
 				"SIEM_INSTALL_PROFILE=" + string(identity.Profile),

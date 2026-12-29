@@ -1,0 +1,233 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/protobuf/proto"
+
+	alertv1 "github.com/duongbui234/siem-go/gen/siem/alert/v1"
+	"github.com/duongbui234/siem-go/internal/contract"
+	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/match"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/kafkax"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/query"
+)
+
+// Tệp này là phần Kafka của đường luật tức thời trong jobs (LLD 12 mục 3.4 và 3.7): đọc topic alert, kiểm từng bản
+// ghi, đưa cho detect, rồi mới commit offset. Nó nằm ở app vì chỉ app biết cả hợp đồng của topic, phép giải sự kiện
+// của event-sink, cách đổi sự kiện thành dòng của matcher và detect.
+
+// alertGroup là tên gốc của nhóm đọc topic alert. Nhiều bản jobs cùng nhóm chia nhau partition.
+const alertGroup = "alerts"
+
+const (
+	// alertBatch là số bản ghi nhiều nhất của một lô (LLD 12 mục 6): rebalance bị giữ trong lúc xử lý lô.
+	alertBatch = 500
+	// alertCommitTimeout là hạn của một lần commit, kể cả khi đang tắt.
+	alertCommitTimeout = 10 * time.Second
+	alertMaxBackoff    = 10 * time.Second
+)
+
+// Lỗi của một bản ghi không dùng được. Chữ cố định, không mang gì của bản ghi (T-17).
+var (
+	errAlertKind   = errors.New("unknown record kind")
+	errAlertDecode = errors.New("record body does not decode")
+	errAlertRule   = errors.New("record names no rule version")
+)
+
+// matchApplier đưa các lần khớp tới cảnh báo; *detect.Realtime thoả nó.
+type matchApplier interface {
+	Apply(ctx context.Context, matches []detect.Match) (detect.Applied, error)
+}
+
+// alertReader đọc topic alert cho jobs. Run chạy trên đúng một goroutine; close gọi sau khi Run đã trả về.
+type alertReader struct {
+	cons    *kafkax.Consumer
+	stopLag func()
+	apply   matchApplier
+	// commit là cons.CommitPositions; test thay nó để dựng cảnh tiến trình chết đúng trước lúc commit.
+	commit  match.CommitFunc
+	gate    *install.Gate
+	records *prometheus.CounterVec // siem_alert_records_total{kind,result}
+	log     *slog.Logger
+}
+
+// alertReaderConfig là những gì bộ đọc topic alert cần. Mọi trường bắt buộc.
+type alertReaderConfig struct {
+	Kafka kafkax.Config
+	// Group và Topic là tên thật, đã ghép tiền tố của bản cài.
+	Group, Topic string
+	Gate         *install.Gate
+	Apply        matchApplier
+	// Inspector đo tồn đọng của nhóm; người gọi đóng nó sau close.
+	Inspector *kafkax.Inspector
+	Metrics   prometheus.Registerer
+	Log       *slog.Logger
+}
+
+// newAlertReader tạo bộ đọc và đăng ký số đo, gồm tồn đọng của nhóm. Chưa đọc gì: việc bắt đầu ở Run. Lỗi thì không để
+// lại client nào mở.
+func newAlertReader(cfg alertReaderConfig) (*alertReader, error) {
+	records := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "siem_alert_records_total",
+		Help: "Records read from the alert topic by jobs, by kind and result.",
+	}, []string{"kind", "result"})
+	if err := cfg.Metrics.Register(records); err != nil {
+		return nil, fmt.Errorf("register alert metrics: %w", err)
+	}
+	stopLag, err := kafkax.RegisterLag(cfg.Metrics, cfg.Inspector, cfg.Group, cfg.Topic)
+	if err != nil {
+		return nil, err
+	}
+	cons, err := kafkax.NewConsumer(cfg.Kafka, cfg.Group, cfg.Topic)
+	if err != nil {
+		stopLag()
+		return nil, err
+	}
+	return &alertReader{
+		cons: cons, stopLag: stopLag, apply: cfg.Apply, commit: cons.CommitPositions,
+		gate: cfg.Gate, records: records, log: cfg.Log,
+	}, nil
+}
+
+// close rời nhóm đọc trong hạn của ctx và gỡ số đo tồn đọng. Gọi sau khi Run đã trả về.
+func (r *alertReader) close(ctx context.Context) {
+	r.cons.Close(ctx)
+	r.stopLag()
+}
+
+// Run đọc topic alert tới khi ctx huỷ (trả nil). Mỗi lô: kiểm, đưa cho detect cho tới khi nó nhận hết, rồi commit
+// offset. Chết giữa chừng thì lô được đọc lại, và detect không cộng lại tín hiệu đã ghi (INV-05).
+//
+// Trả lỗi khi đọc tiếp là sai: topic bị tạo lại, tiến trình khác cùng instance, hay bản ghi của bản cài khác; lô đó
+// không được commit.
+func (r *alertReader) Run(ctx context.Context) error {
+	for {
+		recs, err := r.cons.PollMax(ctx, alertBatch)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if kafkax.Unusable(err) {
+			return fmt.Errorf("poll alert: %w", err)
+		}
+		if err != nil {
+			// Lỗi fetch của một partition: franz-go tự thử lại; bản ghi của partition khác vẫn phải xử lý.
+			r.log.WarnContext(ctx, "poll alert", logging.KeyError, err)
+		}
+		if len(recs) == 0 {
+			r.cons.AllowRebalance()
+			continue
+		}
+		if err := r.handle(ctx, recs); err != nil {
+			return err
+		}
+	}
+}
+
+// handle xử lý một lô rồi commit. Trả nil kể cả khi bỏ lô lúc tắt: lô chưa commit sẽ được đọc lại. Bản ghi hỏng thì
+// đếm, log và bỏ qua, để một bản ghi không chặn cả topic.
+func (r *alertReader) handle(ctx context.Context, recs []*kafkax.Record) error {
+	defer r.cons.AllowRebalance()
+	matches := make([]detect.Match, 0, len(recs))
+	for _, rec := range recs {
+		m, kind, err := r.decode(rec)
+		if _, foreign := errors.AsType[*install.MismatchError](err); foreign {
+			return fmt.Errorf("read %s partition %d offset %d: %w", rec.Topic, rec.Partition, rec.Offset, err)
+		}
+		if err != nil {
+			r.records.WithLabelValues(kind, "invalid").Inc()
+			r.log.WarnContext(ctx, "skipping an alert record that cannot be used", logging.KeyError, err,
+				logging.KeyPartition, rec.Partition, logging.KeyOffset, rec.Offset)
+			continue
+		}
+		matches = append(matches, m)
+	}
+
+	backoff := 100 * time.Millisecond
+	for {
+		applied, err := r.apply.Apply(ctx, matches)
+		if err == nil {
+			r.count(contract.AlertKindSignal, "unknown_rule", applied.Unknown)
+			r.count(contract.AlertKindSignal, "removed_rule", applied.Removed)
+			r.count(contract.AlertKindSignal, "ok", len(matches)-applied.Unknown-applied.Removed)
+			break
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		// Thử lại mãi: bỏ qua là mất cảnh báo trong im lặng. Đứng lâu thì thấy ở tồn đọng của nhóm (TD-89).
+		r.log.ErrorContext(ctx, "apply realtime matches, retrying", logging.KeyError, err,
+			logging.KeyCount, len(matches), logging.KeyRetryIn, backoff)
+		t := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil
+		case <-t.C:
+		}
+		backoff = min(backoff*2, alertMaxBackoff)
+	}
+
+	// Mọi thứ đã bền nên commit được cả khi đang tắt. Commit hỏng tạm thời không mất gì: lô sau commit luôn phần này,
+	// còn tiến trình khác đọc lại thì detect thấy tín hiệu đã ghi.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertCommitTimeout)
+	defer cancel()
+	switch err := r.commit(cctx, kafkax.Processed(recs)); {
+	case kafkax.Unusable(err):
+		return err
+	case err != nil:
+		r.log.WarnContext(ctx, "commit alert offsets", logging.KeyError, err, logging.KeyCount, len(recs))
+	}
+	return nil
+}
+
+// count cộng n bản ghi loại kind có kết quả result; n bằng 0 thì không tạo chuỗi số đo.
+func (r *alertReader) count(kind, result string, n int) {
+	if n > 0 {
+		r.records.WithLabelValues(kind, result).Add(float64(n))
+	}
+}
+
+// decode kiểm một bản ghi của alert và đổi nó thành một lần khớp. kind là nhãn số đo, lấy từ một tập đóng chứ không
+// chép header, vì header là byte của bên ghi. Bên đọc không tin khoá hay thân hơn mức cần (LLD 12 mục 3.4): signal_id
+// được detect tự tính lại từ mã luật và mã sự kiện, mã bản cài phải đúng, và sự kiện qua cùng phép kiểm của
+// event-sink. *install.MismatchError là bản ghi của bản cài khác: người gọi phải dừng.
+func (r *alertReader) decode(rec *kafkax.Record) (m detect.Match, kind string, err error) {
+	for _, h := range rec.Headers {
+		if h.Key == contract.AlertKindHeader {
+			kind = string(h.Value)
+		}
+	}
+	if kind != contract.AlertKindSignal {
+		return detect.Match{}, "other", errAlertKind
+	}
+	var msg alertv1.Signal
+	if err := proto.Unmarshal(rec.Value, &msg); err != nil {
+		return detect.Match{}, kind, errAlertDecode
+	}
+	if err := r.gate.Check(msg.GetInstallId()); err != nil {
+		return detect.Match{}, kind, err
+	}
+	version := msg.GetRuleVersion()
+	if msg.GetRuleId() == "" || version == 0 || version > math.MaxInt32 {
+		return detect.Match{}, kind, errAlertRule
+	}
+	ev, err := eventDecoder(r.gate)(&kafkax.Record{Value: msg.GetEvent(), Partition: rec.Partition, Offset: rec.Offset})
+	if err != nil {
+		return detect.Match{}, kind, err
+	}
+	row := &query.Row{}
+	match.EventRow(row, ev)
+	return detect.Match{
+		RuleID: msg.GetRuleId(), Version: int32(version), Event: ids.EventID(ev.GetEventId()), Row: row,
+	}, kind, nil
+}

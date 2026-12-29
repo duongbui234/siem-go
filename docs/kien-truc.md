@@ -152,7 +152,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
-| `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật (kiểm, chạy mẫu, làm hạt giống, `rule diff` và `rule sync`), cửa sổ bị chạm, quyền chạy, mốc, tín hiệu, sức khoẻ của luật | có          |
+| `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật (kiểm, chạy mẫu, làm hạt giống, `rule diff` và `rule sync`), cửa sổ bị chạm, quyền chạy, mốc, tín hiệu, sức khoẻ của luật; đường của luật tức thời từ lần khớp tới cảnh báo (ngoại lệ, tín hiệu, cộng dồn) | có          |
 | `alert`     | Cảnh báo: khoá, thời gian nguội, upsert, trạng thái (đã nhận mà thêm nguồn thì về "mới")                  | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang, và `RuleDesk`, `ExceptionDesk`, `SourceDesk`: mọi việc trên luật, ngoại lệ và nguồn mà REST và trang cùng dùng; khai `SourceStore` để không import `source`; `HealthDesk` dựng trang sức khoẻ theo phạm vi người xem, khai `HealthStore` để không import `lease`, `monitor`, `reconcile` | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |
@@ -177,7 +177,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `report` | Báo cáo PDF và CSV theo lịch | mới (06) |
 | `parsergen` | Sinh nháp parser YAML từ dòng chưa hiểu, không cần AI | mới (06) |
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
-| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `api.ParserStore` trên `content.ParserStore`, sáu cổng và đường chuẩn hoá, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô, địa chỉ lạ và số gói UDP của `ingest` và hạn chứng chỉ mà `ingest`, `api` đang dùng | có          |
+| `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `api.ParserStore` trên `content.ParserStore`, sáu cổng và đường chuẩn hoá, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô, địa chỉ lạ và số gói UDP của `ingest` và hạn chứng chỉ mà `ingest`, `api` đang dùng; bộ đọc topic `alert` của `jobs` (giải bản ghi, giao cho `detect`, commit) | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
 | `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, TLS (đọc lại chứng chỉ khi đang chạy) và trần số kết nối của các cổng, trợ giúp test | có          |
 | `contract`  | Mã lỗi công khai của API, `Scope` và hằng của topic `alert`| có          |

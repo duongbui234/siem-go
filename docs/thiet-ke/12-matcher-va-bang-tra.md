@@ -158,14 +158,19 @@ Thân mang cả sự kiện thay vì chỉ thực thể để `jobs` xét ngoạ
 
 ### 3.7 `jobs` đọc `alert`
 
-Consumer group `alerts`; lô tới 500 bản ghi; nhiều bản `jobs` chia partition.
+Consumer group `alerts`; lô tới 500 bản ghi; nhiều bản `jobs` chia partition. `jobs` cần topic `alert` lúc khởi động như ba topic kia.
 
-1. Giải bản ghi (mục 3.4). Định nghĩa luật lấy từ `rule_versions` đúng phiên bản trong tín hiệu (tên, mức độ, câu, thực thể, khoảng gộp, thời gian nguội); **chế độ** lấy từ `siem.rules` lúc xử lý, nên đổi từ `alert` về `record` thì tín hiệu còn trong hàng không kêu nữa.
-2. Theo từng luật: đọc ngoại lệ đang bật; dựng tín hiệu bằng đúng hàm thực thể và chặn của luật theo lịch (thực thể rỗng thì thực thể là `event_id`, mỗi sự kiện một cảnh báo); bỏ cái đã ghi (`rule_signals`); ghi phần còn lại vào `events.norm` thành Detection Finding. Đường ghi này dừng ở 90% hàng đợi như `normalizer`; khi đó không commit, lùi rồi thử lại.
-3. Một giao dịch PostgreSQL cho mỗi luật: khoá dòng `rule_state` của luật (tạo nếu chưa có) để hai bản `jobs` không ghi chen nhau; ghi `rule_signals` (biết cái nào **mới**); với từng (thực thể, khoảng gộp) cộng **số tín hiệu mới** vào cảnh báo (khác luật theo lịch, vốn đếm lại cả cửa sổ trong kho: ở đây kho có thể chưa nhận sự kiện); thời gian nguội, ngoại lệ, chế độ như luật theo lịch; đưa tin vào hộp thư chờ cùng giao dịch.
-4. Commit offset. Chết giữa 2 và 4 thì đọc lại: tín hiệu ghi lại cùng mã, cùng phiên bản (kho giữ một), cảnh báo không cộng thêm vì tín hiệu không còn mới.
+1. Giải bản ghi (mục 3.4). Bản ghi loại lạ hay hỏng thì đếm (`siem_alert_records_total`) và bỏ qua; của bản cài khác thì dừng tiến trình, không commit.
+2. Gom theo (luật, bản), bỏ lần khớp lặp của cùng một sự kiện. Định nghĩa lấy từ `rule_versions` đúng bản trong tín hiệu (tên, mức độ, câu, thực thể, khoảng gộp, thời gian nguội); **chế độ** và `mode_since` lấy từ `siem.rules` lúc xử lý, nên đổi từ `alert` về `record`, tạm dừng hay nháp thì tín hiệu còn trong hàng vẫn được ghi mà không kêu. Luật đã gỡ thì đếm `removed_rule` và bỏ; bản không có hay không đọc được thì đếm `unknown_rule` và log một lần.
+3. Theo từng luật: đọc ngoại lệ đang bật; dựng tín hiệu bằng đúng hàm thực thể và chặn của luật theo lịch (thực thể rỗng thì thực thể là `event_id`, mỗi sự kiện một cảnh báo); khoảng gộp canh theo epoch bằng mili giây; bỏ cái đã ghi (`rule_signals`); ghi phần còn lại vào `events.norm` thành Detection Finding. Đường ghi này là đúng đường của luật theo lịch nên dừng ở 90% hàng đợi; khi đó không commit, lùi rồi thử lại.
+4. Một giao dịch PostgreSQL cho mỗi luật: khoá dòng `rule_state` của luật (tạo nếu chưa có) để hai bản `jobs` không ghi chen nhau; ghi `rule_signals` (biết cái nào **mới**); với từng (thực thể, khoảng gộp) cộng **số tín hiệu mới** vào cảnh báo (khác luật theo lịch, vốn đếm lại cả cửa sổ trong kho: ở đây kho có thể chưa nhận sự kiện); thời gian nguội và chế độ như luật theo lịch (khoảng kết thúc trước `mode_since` không kêu); đưa tin vào hộp thư chờ cùng giao dịch. Lần khớp chỉ bị coi là chặn khi mọi tín hiệu **mới trong lô** của nó bị chặn; luật theo lịch xét cả cửa sổ.
+5. Commit offset, chỉ khi mọi luật trong lô đã ghi xong. Chết giữa 3 và 5 thì đọc lại: tín hiệu ghi lại cùng mã, cùng phiên bản (kho giữ một), cảnh báo không cộng thêm vì tín hiệu không còn mới.
 
-`merged_windows` của luật tức thời đếm khoảng mới theo thứ tự đến; sự kiện tới muộn rơi vào khoảng cũ hơn không được đếm, tức đếm thiếu chứ không đếm thừa (TD-88).
+Vì dấu trong `rule_signals` là thứ chặn đếm đôi, việc dọn chỉ xoá dòng mà **cả** `window_end` lẫn `created_at` đã cũ hơn 8 ngày: sự kiện của luật tức thời có thể mang giờ rất cũ, xoá theo `window_end` thôi thì đọc lại sẽ cộng thêm lần nữa.
+
+Một lỗi lặp lại mãi của một luật (không phải hạ tầng) giữ cả lô không commit: không mất gì, nhưng tín hiệu của luật khác ở cùng partition cũng chờ (TD-89). Sự cố `alerts-stuck` (mục 3.8) là chỗ thấy việc đó.
+
+`merged_windows` của luật tức thời chỉ đếm khoảng bắt đầu sau sự kiện cuối của cảnh báo; sự kiện tới muộn rơi vào khoảng cũ hơn không được đếm, tức đếm thiếu chứ không đếm thừa (TD-88).
 
 Bản tin `rule_health`: `disabled` ghi khoảng hở (`matcher_panic`, `matcher_cpu`) và đặt `last_error` của luật; `resumed` xoá `last_error` và đóng khoảng; `truncated` ghi khoảng hở `rate_limit` kèm cột `dropped`; `lost` ghi khoảng hở `events_lost`. Ghi lại cùng bản tin không đổi gì (khoá khoảng hở và `greatest`).
 
@@ -179,7 +184,7 @@ Việc nền `rule-check` (mỗi phút, có lease):
 - `last_error` của luật tức thời không còn nhịp 5 phút thì xoá: bản `matcher` giữ nó đã chết;
 - khoảng hở `rate_limit` tính vào sự cố "không phủ hết" như `too_many_entities`.
 
-Việc nền `matcher-check`: offset đã commit của group `matcher` không tiến trong 5 phút trong khi `events.norm` còn bản ghi chưa đọc thì mở sự cố gấp `matcher-stuck`. Đây là chỗ bắt được "mọi `matcher` đã chết", thứ mà không việc nào khác thấy vì `event-sink` vẫn chạy. Chậm mà vẫn tiến thì chỉ thấy ở số đo lag.
+Việc nền `matcher-check`: offset đã commit của group `matcher` không tiến trong 5 phút trong khi `events.norm` còn bản ghi chưa đọc thì mở sự cố gấp `matcher-stuck`; cùng phép kiểm cho group `alerts` trên topic `alert` mở `alerts-stuck`. Đây là chỗ bắt được "mọi `matcher` đã chết", thứ mà không việc nào khác thấy vì `event-sink` vẫn chạy, và "`jobs` kẹt ở một lô". Chậm mà vẫn tiến thì chỉ thấy ở số đo lag.
 
 Trang sức khoẻ: luật tức thời không có trạng thái "chưa chạy lần nào".
 
@@ -280,11 +285,12 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | Mã | Bài |
 |---|---|
 | INV-02 | `TestMatch_NotDurable_INV02`: ghi `alert` hỏng thì không commit |
-| INV-05 | `TestMatch_KillBeforeCommit_INV05`; `jobs` bị giết giữa ghi tín hiệu và commit: một cảnh báo |
+| INV-05 | `TestMatch_KillBeforeCommit_INV05`; `TestAlerts_KilledBeforeCommit_INV05` và `TestRealtime_DiesAfterSignals_INV05` (`jobs` chết giữa ghi tín hiệu và commit: một cảnh báo); `TestRealtime_ReplayCountsOnce_INV05`, `TestRealtime_TwoInstances_INV05` |
+| T-77 | `TestAlerts_BadRecords`: bản ghi lạ, hỏng, của bản cài khác |
 | INV-08 | `TestMatch_SameAsStore_INV08` (kho thật và `matcher` cùng tập); test đủ trường của `EventRow` |
 | INV-10 | `TestMatch_FlushLimit_INV10`; trần 2.000 luật |
 | T-16 | `TestMatch_PanicRule_T16`, `TestMatch_SlowRule_T16` (đồng hồ giả); luật khác vẫn khớp, `event-sink` không chậm |
-| NFR-04 | 100 dòng khớp, ít nhất 99 cảnh báo ở `GET /v1/alerts` trong 30 giây |
+| NFR-04 | `TestE2E_RealtimeAlert_NFR04`: 100 dòng khớp, ít nhất 99 cảnh báo ở `GET /v1/alerts` trong 30 giây (đo 30/12/2026: 100/100, trung vị 0,5 giây, chậm nhất 2,6 giây, một máy, gần như không tải) |
 | 3.9 | Xoá phần đầu topic bằng `kafka-delete-records` rồi đọc: có khoảng hở |
 
 ## 11. Phương án đã loại

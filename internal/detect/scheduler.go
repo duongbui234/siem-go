@@ -597,7 +597,7 @@ func (s *Scheduler) attempt(ctx context.Context, log *slog.Logger, rule Rule, l 
 	case !ours:
 		return Result{}, lease.ErrLost
 	}
-	s.announce(ctx, log, l.RuleID, written)
+	announce(ctx, log, s.cfg.Metrics, l.RuleID, written)
 	return res, nil
 }
 
@@ -658,19 +658,27 @@ func (s *Scheduler) suppress(ctx context.Context, r Rule, firings []alert.Firing
 	return nil
 }
 
-// exceptions đọc và biên dịch ngoại lệ đang bật lúc now cho luật r. Cái không còn hợp với bản luật đang chạy thì log một
-// lần và bỏ.
+// exceptions đọc và biên dịch ngoại lệ đang bật lúc now cho luật r.
 func (s *Scheduler) exceptions(ctx context.Context, r Rule, now time.Time) ([]compiledException, error) {
+	return activeFilters(ctx, s.cfg.Store, &s.stale, s.cfg.Log, r, now)
+}
+
+// activeFilters đọc và biên dịch ngoại lệ đang bật lúc now cho luật r, cho cả bộ lịch lẫn đường của luật tức thời. Cái
+// không còn hợp với bản luật đang chạy thì log một lần cho mỗi (ngoại lệ, bản) nhớ ở told, rồi bỏ.
+func activeFilters(ctx context.Context, store interface {
+	Exceptions(ctx context.Context, rule string, now time.Time) ([]Exception, error)
+}, told *sync.Map, log *slog.Logger, r Rule, now time.Time,
+) ([]compiledException, error) {
 	rctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	exceptions, err := s.cfg.Store.Exceptions(rctx, r.ID, now)
+	exceptions, err := store.Exceptions(rctx, r.ID, now)
 	if err != nil {
 		return nil, err
 	}
 	filters, stale := compileExceptions(r, exceptions)
 	for _, id := range stale {
-		if _, told := s.stale.LoadOrStore(staleException{id, r.Version}, true); !told {
-			s.cfg.Log.WarnContext(ctx, "an exception no longer fits the rule and suppresses nothing",
+		if _, done := told.LoadOrStore(staleException{id, r.Version}, true); !done {
+			log.WarnContext(ctx, "an exception no longer fits the rule and suppresses nothing",
 				logging.KeyRule, r.ID, logging.KeyExceptionID, id.String())
 		}
 	}
@@ -752,30 +760,31 @@ func (s *Scheduler) emit(ctx context.Context, r Rule, res Result) ([]Signal, err
 	return pending, nil
 }
 
-// announce đếm và log những gì một lần ghi đã đổi: cảnh báo mới ở INFO, khoảng hở mới ở WARN, tín hiệu chỉ đếm. Chỉ
-// log mã, loại và giờ, không bao giờ giá trị thực thể: nó lấy từ nội dung log (T-17).
-func (s *Scheduler) announce(ctx context.Context, log *slog.Logger, rule string, w Written) {
+// announce đếm và log những gì một lần ghi của luật rule đã đổi: cảnh báo mới ở INFO, khoảng hở mới ở WARN, tín hiệu
+// chỉ đếm. Dùng cho cả bộ lịch lẫn đường của luật tức thời; log nên mang sẵn mã luật. Chỉ log mã, loại và giờ, không
+// bao giờ giá trị thực thể: nó lấy từ nội dung log (T-17).
+func announce(ctx context.Context, log *slog.Logger, m *Metrics, rule string, w Written) {
 	if n := w.Signals - w.Suppressed; n > 0 {
-		s.cfg.Metrics.signals.WithLabelValues(rule, "false").Add(float64(n))
+		m.signals.WithLabelValues(rule, "false").Add(float64(n))
 	}
 	if w.Suppressed > 0 {
-		s.cfg.Metrics.signals.WithLabelValues(rule, "true").Add(float64(w.Suppressed))
+		m.signals.WithLabelValues(rule, "true").Add(float64(w.Suppressed))
 	}
 	for _, a := range w.Alerts {
 		switch a.Outcome {
 		case alert.Updated:
-			s.cfg.Metrics.alerts.WithLabelValues(rule, "updated").Inc()
+			m.alerts.WithLabelValues(rule, "updated").Inc()
 		case alert.Returned:
-			s.cfg.Metrics.alerts.WithLabelValues(rule, "returned").Inc()
+			m.alerts.WithLabelValues(rule, "returned").Inc()
 			log.InfoContext(ctx, "alert returned to new", logging.KeyAlertID, a.ID.String())
 		case alert.Created:
-			s.cfg.Metrics.alerts.WithLabelValues(rule, "created").Inc()
+			m.alerts.WithLabelValues(rule, "created").Inc()
 			log.InfoContext(ctx, "alert created", logging.KeyAlertID, a.ID.String())
 		case alert.Unchanged: // Written không mang lần không đổi gì
 		}
 	}
 	for _, g := range w.Gaps {
-		s.cfg.Metrics.gaps.WithLabelValues(rule, g.Reason).Inc()
+		m.gaps.WithLabelValues(rule, g.Reason).Inc()
 		log.WarnContext(ctx, "rule left a gap", logging.KeyReason, g.Reason,
 			logging.KeyFrom, g.From, logging.KeyTo, g.To)
 	}

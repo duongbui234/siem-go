@@ -63,7 +63,7 @@ func seedRules(t *testing.T, conn *pgx.Conn) {
 	}
 }
 
-// startJobs dựng hai kho và ba topic riêng, ingest.raw, events.norm và topic lỗi của nó, rồi chạy -target=jobs trên chúng. before (nếu có) sửa PostgreSQL trước khi
+// startJobs dựng hai kho và bốn topic riêng (ingest.raw, events.norm, topic lỗi của nó, alert), rồi chạy -target=jobs trên chúng. before (nếu có) sửa PostgreSQL trước khi
 // tiến trình khởi động. Tắt êm ở Cleanup, và đòi Run không lỗi.
 func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
 	t.Helper()
@@ -76,7 +76,7 @@ func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
 	if err != nil {
 		t.Fatal(err)
 	}
-	createTopics(t, identity.Profile, names, nil, names.EventsNorm, names.EventsNormDLQ, names.IngestRaw)
+	createTopics(t, identity.Profile, names, nil, names.EventsNorm, names.EventsNormDLQ, names.IngestRaw, names.Alert)
 	if p.conn, err = pgx.Connect(t.Context(), p.admin.Reveal()); err != nil {
 		t.Fatalf("nối PostgreSQL: %v", err)
 	}

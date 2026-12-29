@@ -103,8 +103,11 @@ ON CONFLICT (signal_id) DO UPDATE SET written = EXCLUDED.written, revision = EXC
 WHERE s.revision < EXCLUDED.revision
 RETURNING old.signal_id IS NULL, old.exception_id IS NULL AND new.exception_id IS NOT NULL`
 	countHit = `UPDATE siem.exceptions SET hits = hits + $2, last_hit_at = now() WHERE exception_id = $1`
-	// Cửa sổ cũ hơn maxEventAge (96 giờ) không được tính lại, nên dòng của nó không còn ai hỏi.
-	oldSignals = `DELETE FROM siem.rule_signals WHERE window_end < now() - interval '8 days'`
+	// Cửa sổ cũ hơn maxEventAge (96 giờ) không được tính lại, nên dòng của nó không còn ai hỏi. Điều kiện created_at là
+	// cho luật tức thời: sự kiện tới muộn cả tuần vẫn được xét, và dòng của nó phải còn đó khi Kafka đưa lại đúng lô ấy,
+	// nếu không thì số sự kiện của cảnh báo được cộng hai lần.
+	oldSignals = `DELETE FROM siem.rule_signals
+WHERE window_end < now() - interval '8 days' AND created_at < now() - interval '8 days'`
 )
 
 // PendingSignals trả những tín hiệu cần ghi trong số: một tín hiệu cho mỗi lần khớp ở firings (luật có stats), và

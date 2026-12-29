@@ -254,12 +254,25 @@ func TestSignals_RewriteWhenDoubled(t *testing.T) {
 		}
 	}
 
-	exec(t, admin, `UPDATE siem.rule_signals SET window_end = now() - interval '9 days'`)
-	if _, err := detect.CheckJob(connect(t, cfg.PostgresDSN), slog.New(slog.DiscardHandler)).Run(t.Context(), nil); err != nil {
-		t.Fatalf("CheckJob: %v", err)
+	// clean chạy việc dọn rồi đếm dấu còn lại.
+	clean := func() (rows int) {
+		t.Helper()
+		if _, err := detect.CheckJob(connect(t, cfg.PostgresDSN), slog.New(slog.DiscardHandler)).Run(t.Context(), nil); err != nil {
+			t.Fatalf("CheckJob: %v", err)
+		}
+		if err := admin.QueryRow(t.Context(), `SELECT count(*) FROM siem.rule_signals`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
 	}
-	var rows int
-	if err := admin.QueryRow(t.Context(), `SELECT count(*) FROM siem.rule_signals`).Scan(&rows); err != nil || rows != 0 {
-		t.Errorf("còn %d dòng rule_signals quá hạn (%v)", rows, err)
+	// Khoảng đã cũ mà dấu mới ghi là sự kiện tới muộn của luật tức thời: dấu còn phải giữ, để đọc lại lô đó không cộng
+	// thêm vào cảnh báo (INV-05).
+	exec(t, admin, `UPDATE siem.rule_signals SET window_end = now() - interval '9 days'`)
+	if rows := clean(); rows == 0 {
+		t.Error("dấu vừa ghi bị dọn chỉ vì khoảng của nó đã cũ")
+	}
+	exec(t, admin, `UPDATE siem.rule_signals SET created_at = now() - interval '9 days'`)
+	if rows := clean(); rows != 0 {
+		t.Errorf("còn %d dòng rule_signals quá hạn", rows)
 	}
 }

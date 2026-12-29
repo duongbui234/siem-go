@@ -382,7 +382,6 @@ func (s *PostgresState) Commit(ctx context.Context, l Lease, res Result, next ti
 func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res Result) (Written, error) {
 	var w Written
 	alerts := alert.NewStore(tx)
-	var told []string // cảnh báo cần báo tin
 	fresh, suppressed, err := saveSignals(ctx, tx, res.Signals)
 	if err != nil {
 		return Written{}, err
@@ -403,28 +402,11 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 			return Written{}, fmt.Errorf("count rule matches: %w", err)
 		}
 	}
-	for _, f := range res.Firings {
-		f.Fresh = opened[slotOf(f.Entity, f.WindowStart)]
-		id, outcome, err := alerts.Record(ctx, s.install, f)
-		if err != nil {
-			return Written{}, err
-		}
-		if outcome != alert.Unchanged {
-			w.Alerts = append(w.Alerts, Recorded{ID: id, Outcome: outcome})
-		}
-		if outcome == alert.Created || outcome == alert.Returned {
-			told = append(told, id.String())
-		}
+	for i := range res.Firings {
+		res.Firings[i].Fresh = opened[slotOf(res.Firings[i].Entity, res.Firings[i].WindowStart)]
 	}
-	if len(told) > 0 && s.tell != nil {
-		// Luật chạy trên mọi nguồn, nên đọc lại cũng vậy. Đọc lại từ bảng thay vì dùng Firing: giá trị ở đó đã được làm sạch và cắt, nên một byte NUL trong tên đăng nhập không làm hộp thư chờ từ chối chính cảnh báo về nó.
-		fresh, err := alerts.ByID(ctx, contract.AllSources(), told)
-		if err != nil {
-			return Written{}, err
-		}
-		if err := s.tell(ctx, tx, fresh); err != nil {
-			return Written{}, err
-		}
+	if err := s.record(ctx, tx, res.Firings, &w); err != nil {
+		return Written{}, err
 	}
 	for _, c := range res.Rechecks {
 		if err := alerts.SetRecount(ctx, c); err != nil {
@@ -441,6 +423,35 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 		}
 	}
 	return w, nil
+}
+
+// record ghi firings thành cảnh báo trong giao dịch tx theo đúng thứ tự đưa vào (người gọi xếp bằng alert.SortByWindow),
+// thêm vào w.Alerts những cái thật sự đổi, và đưa tin về cái mới hay vừa quay về "mới" vào hộp thư chờ. Dùng chung cho
+// luật theo lịch và luật tức thời, để hai đường không báo tin khác nhau. Người gọi phải giữ khoá dòng rule_state của luật.
+func (s *PostgresState) record(ctx context.Context, tx pgx.Tx, firings []alert.Firing, w *Written) error {
+	alerts := alert.NewStore(tx)
+	var told []string // cảnh báo cần báo tin
+	for _, f := range firings {
+		id, outcome, err := alerts.Record(ctx, s.install, f)
+		if err != nil {
+			return err
+		}
+		if outcome != alert.Unchanged {
+			w.Alerts = append(w.Alerts, Recorded{ID: id, Outcome: outcome})
+		}
+		if outcome == alert.Created || outcome == alert.Returned {
+			told = append(told, id.String())
+		}
+	}
+	if len(told) == 0 || s.tell == nil {
+		return nil
+	}
+	// Luật chạy trên mọi nguồn, nên đọc lại cũng vậy. Đọc lại từ bảng thay vì dùng Firing: giá trị ở đó đã được làm sạch và cắt, nên một byte NUL trong tên đăng nhập không làm hộp thư chờ từ chối chính cảnh báo về nó.
+	changed, err := alerts.ByID(ctx, contract.AllSources(), told)
+	if err != nil {
+		return err
+	}
+	return s.tell(ctx, tx, changed)
 }
 
 // committed đọc lại xem giao dịch của quyền l đã vào database chưa, bằng context riêng vì ctx của lần

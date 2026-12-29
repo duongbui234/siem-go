@@ -124,6 +124,11 @@ type Firing struct {
 	// Fresh: tín hiệu của lần khớp này vừa được ghi lần đầu. Chỉ cửa sổ khác mang tín hiệu mới mới làm merged_windows
 	// tăng, nên tính lại không đếm thêm.
 	Fresh bool
+	// Additive: EventCount là số sự kiện của riêng phần mới, được cộng vào cảnh báo thay vì so với số đang có. Đường của
+	// luật tức thời dùng nó, vì lúc cảnh báo được ghi kho có thể chưa nhận sự kiện nên không đếm lại được (LLD 12 mục
+	// 3.7). Người gọi phải chắc mỗi sự kiện chỉ được đưa vào một lần, trong cùng giao dịch ghi dấu đã xử lý của nó:
+	// Record không tự biết, và đưa lại là đếm hai lần. Fresh không có nghĩa khi Additive.
+	Additive bool
 }
 
 // Recount là số đếm trên cả quãng của một cảnh báo, đo ở kho sự kiện trước khi vào giao dịch ghi.
@@ -200,7 +205,8 @@ type Store struct{ db DB }
 func NewStore(db DB) *Store { return &Store{db: db} }
 
 // Số đếm chỉ tăng và khoảng thời gian chỉ rộng ra, nên lần chạy cũ hơn hay chạy bù không kéo cảnh
-// báo lùi lại (INV-05). WHERE bỏ qua lần ghi không có gì mới để updated_at không đổi vô cớ; dòng
+// báo lùi lại (INV-05). $19 là đường cộng dồn (Firing.Additive): số đưa vào là của phần mới nên được cộng, và lần ghi
+// nào cũng có điều mới. INV-05 ở đường đó do người gọi giữ. WHERE bỏ qua lần ghi không có gì mới để updated_at không đổi vô cớ; dòng
 // bị bỏ qua thì câu không trả dòng nào. RETURNING old.* (PostgreSQL 18) phân biệt chèn mới với
 // cập nhật mà không cần câu đọc trước. Gộp một cửa sổ khác cũng đi qua đây, với mã của cảnh báo
 // đích: cửa sổ, hash và quiet_until của nó chỉ được đặt lúc chèn.
@@ -214,7 +220,8 @@ INSERT INTO siem.alerts AS a (alert_id, rule_id, rule_version, rule_name, severi
     event_count, first_event_time, last_event_time, source_ids, entity_hash, quiet_until)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 ON CONFLICT (alert_id) DO UPDATE SET
-    event_count      = greatest(a.event_count, excluded.event_count),
+    event_count      = CASE WHEN $19::boolean THEN a.event_count + excluded.event_count
+                            ELSE greatest(a.event_count, excluded.event_count) END,
     first_event_time = least(a.first_event_time, excluded.first_event_time),
     last_event_time  = greatest(a.last_event_time, excluded.last_event_time),
     source_ids       = (SELECT array_agg(DISTINCT s ORDER BY s) FROM unnest(a.source_ids || excluded.source_ids) AS s),
@@ -229,7 +236,7 @@ ON CONFLICT (alert_id) DO UPDATE SET
                             THEN ARRAY(SELECT s FROM unnest(excluded.source_ids) AS s WHERE s <> ALL (a.source_ids) ORDER BY s)
                             ELSE a.returned_sources END,
     updated_at       = now()
-WHERE excluded.event_count > a.event_count OR NOT excluded.source_ids <@ a.source_ids
+WHERE $19::boolean OR excluded.event_count > a.event_count OR NOT excluded.source_ids <@ a.source_ids
     OR excluded.first_event_time < a.first_event_time OR excluded.last_event_time > a.last_event_time OR $18 > 0
 RETURNING old.alert_id IS NULL AS created, coalesce(old.status = 'acknowledged' AND new.status = 'new', false) AS returned`
 
@@ -311,7 +318,14 @@ func (s *Store) Record(ctx context.Context, install uuid.UUID, f Firing) (ids.Al
 	target, merged, closed := id.String(), 0, false
 	if i := Decide(f, target, open); i >= 0 {
 		target, closed = open[i].ID, !open[i].ClosedAt.IsZero()
-		if f.Fresh && !open[i].WindowStart.Equal(f.WindowStart) {
+		// merged_windows đếm khoảng khác được nhập lần đầu. Đường theo lịch biết "lần đầu" nhờ tín hiệu mới. Đường cộng
+		// dồn nhận nhiều lần cho cùng một khoảng, và cảnh báo chỉ nhớ sự kiện cuối: khoảng bắt đầu sau nó thì chắc là
+		// mới. Sự kiện tới muộn rơi vào khoảng cũ hơn không được đếm, tức đếm thiếu chứ không đếm thừa (TD-88).
+		first := f.Fresh
+		if f.Additive {
+			first = f.WindowStart.After(open[i].LastEventTime)
+		}
+		if first && !open[i].WindowStart.Equal(f.WindowStart) {
 			merged = 1
 		}
 		if _, err := hex.Decode(id[:], []byte(target)); err != nil {
@@ -330,7 +344,7 @@ func (s *Store) Record(ctx context.Context, install uuid.UUID, f Firing) (ids.Al
 		target, f.RuleID, f.RuleVersion, f.RuleName, f.Severity, f.RuleQuery,
 		fields, values, truncated, f.WindowStart, f.WindowEnd,
 		count, f.FirstEventTime, f.LastEventTime, slices.Compact(slices.Sorted(slices.Values(sources))),
-		hash[:], f.WindowEnd.Add(f.cooldown()), merged,
+		hash[:], f.WindowEnd.Add(f.cooldown()), merged, f.Additive,
 	).Scan(&created, &returned)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):

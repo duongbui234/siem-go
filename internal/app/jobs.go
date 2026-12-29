@@ -45,12 +45,13 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
 )
 
-// Target jobs gồm hai phần chạy cạnh nhau: bộ chạy luật (detect) và vòng việc nền (lease.Runner). app là
-// nơi duy nhất biết cả hai cùng những kho mà việc nền cần, nên chúng được ghép ở đây.
+// Target jobs gồm các phần chạy cạnh nhau: bộ chạy luật theo lịch (detect), bộ đọc topic alert của luật tức thời, và
+// vòng việc nền (lease.Runner). app là nơi duy nhất biết chúng cùng những kho mà việc nền cần, nên chúng được ghép ở đây.
 
 // jobsService là target jobs đã ghép.
 type jobsService struct {
 	rules  *detect.Service
+	alerts *alertReader // đường của luật tức thời: topic alert tới cảnh báo
 	runner *lease.Runner
 	queues []*kafkax.Fill               // phép đo của hai hàng đợi; Run chạy chúng
 	norm   *kafkax.Fill                 // phép đo của events.norm, nơi jobs ghi tín hiệu
@@ -158,6 +159,18 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	s.closer.add(func() error { return s.rules.Close(context.WithoutCancel(ctx)) })
+	s.alerts, err = newAlertReader(alertReaderConfig{
+		Kafka: d.Kafka("jobs"), Group: d.Group(alertGroup), Topic: d.Topics.Alert, Gate: d.Gate("jobs"),
+		Apply: s.rules.Realtime(), Inspector: insp, Metrics: d.Metrics, Log: d.Logger,
+	})
+	if err != nil {
+		return fail(fmt.Errorf("jobs: %w", err))
+	}
+	s.closer.add(quiet(func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertCommitTimeout)
+		defer cancel()
+		s.alerts.close(cctx)
+	}))
 	duplicates, err := reconcile.DuplicateJob(events, pool, d.Metrics)
 	if err != nil {
 		return fail(err)
@@ -501,6 +514,7 @@ func (s *jobsService) Run(ctx context.Context, p *health.Probe) error {
 		return nil
 	})
 	g.Go(func() error { return s.sender.Run(ctx) })
+	g.Go(func() error { return s.alerts.Run(ctx) })
 	if s.bell != nil {
 		g.Go(func() error { return s.bell.Run(ctx) })
 	}

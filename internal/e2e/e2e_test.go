@@ -31,6 +31,7 @@ import (
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/contract"
+	"github.com/duongbui234/siem-go/internal/match"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	pinstall "github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
@@ -331,6 +332,7 @@ func newInstall(t *testing.T, rules ...string) *install {
 	t.Cleanup(func() {
 		groups := []string{
 			kafkax.Group(in.prefix, normalize.Group), kafkax.Group(in.prefix, sink.Group),
+			kafkax.Group(in.prefix, match.Group), kafkax.Group(in.prefix, "alerts"),
 		}
 		if _, err := testkit.Admin(t).DeleteGroups(context.Background(), groups...); err != nil {
 			t.Logf("xoá nhóm đọc: %v", err)
