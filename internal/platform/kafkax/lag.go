@@ -9,9 +9,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// lagTimeout là hạn đọc lag trong một lần scrape; nhỏ hơn scrape_timeout mặc định 10 s của
-// Prometheus để Kafka chết không làm hỏng cả lần scrape.
-const lagTimeout = 5 * time.Second
+// lagTimeout là hạn đọc lag trong một lần scrape. Broker khoẻ trả lời trong vài mili giây. Kafka chết thì một client chưa
+// có sẵn metadata thử lại tới hết hạn, và cả trang /metrics chờ theo, nên hạn phải thấp hơn hẳn scrape_timeout mặc định
+// 10 s của Prometheus và hạn 5 s của nhiều công cụ kiểm: hạn 5 s đã làm bài collector đỏ ngay khi có nhóm đọc topic alert.
+const lagTimeout = 2 * time.Second
 
 // lagCollector hỏi broker lag của một group trên một topic mỗi lần scrape.
 type lagCollector struct {
