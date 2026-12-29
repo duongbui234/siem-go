@@ -12,6 +12,8 @@ Vì sao cần. Mẫu kiểu cũ là sự kiện đã chuẩn hoá viết tay:
 
 Sửa parser `sshd` cho nó không đọc ra địa chỉ nữa thì mẫu này vẫn xanh: nó không hề đi qua parser. Luật câm, CI xanh.
 
+Đầu ra dưới đây là lúc ticket 19, khi kho có ba luật; [bài 20](20-viet-luat-it-keu-nham.md) thêm 12 luật.
+
 ```bash
 make rules-check
 # RULE                 MATCH  NO_MATCH
@@ -49,7 +51,6 @@ match.EventRow(row, ev)   // thành dòng như kho đưa lên: row.Values[FieldS
 Về lại `detect`:
 
 ```go
-s.Class = row.Value("class_uid")          // "3002"
 verdict(r.Plan.MatchRow(row), true, …)    // bộ lọc class_uid=3002 status_id=2 → true, mục nói match → đạt
 for _, name := range r.Carried() {        // ["src_endpoint.ip"]: khoá gom, thực thể, requires
 	if row.Value(name) == "" { … }         // có địa chỉ → đạt
@@ -94,7 +95,7 @@ out.Values[f] = ""
 - **Cho `detect` import thẳng `normalize`.** Đổi chiều phụ thuộc đã chốt, và tệ hơn: `jobs` đọc luật qua `Parse`, nên một bản parser mới làm mẫu cũ trượt sẽ làm tắt một luật đang canh. Nên `Parse` chỉ kiểm **dạng** của dòng thô; chạy nó là việc của `rule validate`, lúc lưu trên web, và CI.
 - **Phá bằng cách sửa tệp parser.** Phải giữ một bản hỏng cho từng trường của từng parser. Bỏ trường ở dòng kết quả cho cùng tín hiệu (parser không đọc ra nó) mà không tệp nào phải giữ.
 - **Chỉ kiểm "bộ lọc khớp".** Trường nằm ở `stats … by` không có trong bộ lọc, nên mất nó không mẫu nào đỏ. Vì vậy mẫu `match` còn đòi đủ `Carried`.
-- **Cho mẫu `no_match` không đọc được thì vẫn đạt.** Dòng rác không bao giờ khớp `class_uid=3002`, nên mẫu như vậy đạt mãi mà không chứng minh gì. Vì vậy `parse_error` khác rỗng là trượt.
+- **Cho mẫu `no_match` không đọc được thì vẫn đạt.** Dòng rác không bao giờ khớp `class_uid=3002`, nên mẫu như vậy đạt mãi mà không chứng minh gì. Vì vậy dòng parser không đọc ra gì (`parse_error` khác rỗng và không trường nào) là trượt.
 
 ## 5. Thử làm hỏng
 
@@ -102,11 +103,11 @@ Cả ba đã chạy thật trên `content/parsers/sshd.yaml` rồi trả tệp v
 
 | Sửa parser | `make rules-check` | Vì sao |
 |---|---|---|
-| Xoá dòng `src_endpoint.ip` | Đỏ cả ba mẫu `match`: `the event that parser "sshd" makes from this line has no src_endpoint.ip` | Trường luật cần |
-| Đổi `Accepted\|Failed` thành `Accepted\|Failed_` | Đỏ một mẫu: `cannot read this line (parse_error syntax)` | Chỉ mẫu `publickey`. Mẫu `password` vẫn xanh vì còn ca `hong-ten-co-dau-cach` đọc được nó |
-| Xoá dòng `user.name` | **Xanh** | Không luật nào cần tên tài khoản. Bài golden của parser (`go test ./internal/normalize/`) mới là chỗ đỏ |
+| Xoá mọi dòng `src_endpoint.ip` | Đỏ 7 mẫu ở ba luật, như `the event that parser "sshd" makes from this line has no src_endpoint.ip` | Trường luật cần |
+| Đổi `Accepted\|Failed` thành `Accepted\|Failed_` | Đỏ đúng một mẫu của `do-mat-khau` (dòng đăng nhập bằng `publickey`) | Các mẫu `password` khác vẫn xanh vì còn ca `hong-ten-co-dau-cach` đọc được chúng |
+| Xoá mọi dòng `user.name` | Đỏ 4 mẫu của `do-nhieu-tai-khoan` và `dang-nhap-duoc-sau-nhieu-lan-hong` | Hai luật này cần tên tài khoản. Trước ticket 20 phép phá này **xanh** vì chưa luật nào cần nó |
 
-Dòng cuối là giới hạn cần nhớ: `rules-check` canh những gì **luật** cần, không canh cả parser. Dòng giữa nói vì sao một luật nên có mẫu của nhiều dạng dòng.
+Bài học của dòng cuối: `rules-check` canh những gì **luật** cần, không canh cả parser. Trường chưa luật nào dùng thì chỉ bài golden của parser (`go test ./internal/normalize/`) canh. Dòng giữa nói vì sao một luật nên có mẫu của nhiều dạng dòng.
 
 Tự thử: thêm `NOT user.name=root` vào câu của `do-mat-khau` (tăng `version`), chạy `make rules-check`. Trường nào chưa được canh, và phải thêm mẫu gì?
 

@@ -13,6 +13,9 @@ window: 5m
 step: 1m
 entity: [src_endpoint.ip]
 requires: [src_endpoint.ip]
+technique: [T1110.001]
+ignore_when: 'Địa chỉ là cổng ra chung của nhiều người, hay một công cụ tự động cầm mật khẩu cũ.'
+suspicious_when: 'Địa chỉ ở ngoài tổ chức, hay sau loạt hỏng có lần đăng nhập được.'
 query: |
   class_uid=3002 status_id=2
   | stats count() as lan by src_endpoint.ip

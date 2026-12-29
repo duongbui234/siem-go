@@ -1,0 +1,27 @@
+# Dấu hiệu dò mật khẩu đã thành công. Không xét thứ tự: một lần đăng nhập được trước loạt hỏng cũng tính, miễn cùng
+# cửa sổ.
+id: dang-nhap-duoc-sau-nhieu-lan-hong
+version: 1
+name: Đăng nhập được sau nhiều lần hỏng từ cùng địa chỉ
+author: siem-go
+license: MIT
+severity: high
+mode: record
+every: 1m
+window: 10m
+entity: [src_endpoint.ip]
+requires: [user.name]
+technique: [T1110, T1078]
+ignore_when: 'Người dùng gõ sai mật khẩu nhiều lần rồi nhớ ra, từ địa chỉ quen của họ.'
+suspicious_when: 'Địa chỉ ở ngoài tổ chức, tài khoản đăng nhập được khác tài khoản bị thử, hay ngay sau đó có lệnh sudo.'
+query: |
+  class_uid=3002 src_endpoint.ip=*
+  | stats count(eval(status_id=2)) as hong, count(eval(status_id=1)) as duoc by src_endpoint.ip
+  | where hong >= 5 AND duoc >= 1
+tests:
+  - match: {parser: linux-auth, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Failed password for root from 45.9.1.2 port 51234 ssh2'}
+  - match: {parser: linux-auth, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Accepted password for root from 45.9.1.2 port 51234 ssh2'}
+  # Gần giống: đăng nhập hỏng nhưng không có địa chỉ nguồn.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:       an : 3 incorrect password attempts ; TTY=pts/0 ; PWD=/home/an ; USER=root ; COMMAND=/bin/su'}
+  # Lệnh sudo không phải đăng nhập.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/apt update'}

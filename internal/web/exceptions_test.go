@@ -109,8 +109,13 @@ func userRule() string {
 // newExceptionSite dựng cổng có trang cho who, với hai luật (theo địa chỉ và theo người) và các cảnh báo alerts.
 func newExceptionSite(t *testing.T, who auth.Principal, alerts ...alert.Alert) exceptionFixture {
 	t.Helper()
+	return newRuleSite(t, who, newFakeRules(t, ruleFile("do-mat-khau", 1, "alert", 10), userRule()), alerts...)
+}
+
+// newRuleSite như newExceptionSite, với kho luật rules do bài chọn: cho bài mà trang cảnh báo đọc chính luật.
+func newRuleSite(t *testing.T, who auth.Principal, rules *fakeRules, alerts ...alert.Alert) exceptionFixture {
+	t.Helper()
 	f := exceptionFixture{store: &fakeExceptions{}, denials: &fakeDenials{}}
-	rules := newFakeRules(t, ruleFile("do-mat-khau", 1, "alert", 10), userRule())
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
 		Dashboards: &fakeDashboards{},

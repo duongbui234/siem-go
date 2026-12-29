@@ -14,6 +14,9 @@ every: 1m
 window: 15m
 step: 3m
 entity: [src_endpoint.ip]
+technique: [T1110]
+ignore_when: 'Một người quản trị quên mật khẩu, từ máy quen của họ.'
+suspicious_when: 'Địa chỉ lạ, hay tên đăng nhập không phải người nào trong đội.'
 query: |
   source_id=audit class_uid=3002 status_id=2
   | stats count() as lan by src_endpoint.ip

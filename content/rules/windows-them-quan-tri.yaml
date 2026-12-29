@@ -1,0 +1,28 @@
+# Nhóm nhận ra bằng SID chứ không bằng tên: tên nhóm đổi theo ngôn ngữ của Windows. Sự kiện 4728, 4732, 4756 chưa có
+# lớp OCSF nên luật đọc trường của Windows. Chưa thử trên máy Windows thật (TD-79).
+id: windows-them-quan-tri
+version: 1
+name: Tài khoản được thêm vào nhóm quản trị Windows
+author: siem-go
+license: MIT
+severity: high
+mode: record
+every: 1m
+window: 5m
+entity: [device.hostname]
+requires: [unmapped.MemberSid]
+technique: [T1098]
+ignore_when: 'Người quản trị cấp quyền theo yêu cầu có ghi lại.'
+suspicious_when: 'Tài khoản được thêm vừa mới tạo, hay người thêm không phải quản trị quen.'
+query: |
+  unmapped.Channel=Security unmapped.EventID IN (4728, 4732, 4756)
+  (unmapped.TargetSid="S-1-5-32-544" OR unmapped.TargetSid ENDSWITH "-512" OR unmapped.TargetSid ENDSWITH "-519")
+tests:
+  - match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4732</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="MemberSid">S-1-5-21-1-2-3-1108</Data><Data Name="TargetUserName">Administrators</Data><Data Name="TargetSid">S-1-5-32-544</Data><Data Name="SubjectUserName">an</Data></EventData></Event>'}
+  - match: {parser: windows, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4728</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>DC-01</Computer></System><EventData><Data Name="MemberSid">S-1-5-21-1-2-3-1109</Data><Data Name="TargetUserName">Domain Admins</Data><Data Name="TargetSid">S-1-5-21-1-2-3-512</Data><Data Name="SubjectUserName">an</Data></EventData></Event>'}
+  # Gần giống: thêm vào nhóm Users.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4732</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="MemberSid">S-1-5-21-1-2-3-1108</Data><Data Name="TargetUserName">Users</Data><Data Name="TargetSid">S-1-5-32-545</Data></EventData></Event>'}
+  # Cùng nhóm nhưng là gỡ ra.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4733</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="MemberSid">S-1-5-21-1-2-3-1108</Data><Data Name="TargetSid">S-1-5-32-544</Data></EventData></Event>'}
+  # Gỡ khỏi Domain Admins.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4729</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="MemberSid">S-1-5-21-1-2-3-1108</Data><Data Name="TargetSid">S-1-5-21-1-2-3-512</Data></EventData></Event>'}

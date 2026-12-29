@@ -465,18 +465,33 @@ func FuzzParse(f *testing.F) {
 	})
 }
 
-// TestShippedRules: luật đi kèm repo đọc được. Sai thì jobs của một bản cài mới không khởi động.
+// TestShippedRules: luật đi kèm repo đọc được (sai thì jobs của một bản cài mới không khởi động), và giữ lời của
+// ADR-0032: chỉ ba luật có từ trước được cảnh báo ngay, mọi luật thêm sau chỉ ghi nhận. Luật phát hiện nào cũng có mã
+// ATT&CK (F-21) và hai câu cho người trực; luật thử của "siemctl smoke" không phát hiện gì nên được miễn.
 func TestShippedRules(t *testing.T) {
 	t.Parallel()
 	rules, err := detect.LoadDir("../../content/rules")
 	if err != nil {
 		t.Fatalf("content/rules: %v", err)
 	}
+	alerting := map[string]bool{"do-mat-khau": true, "do-mat-khau-siem-go": true, "thu-duong-di": true}
 	var ids []string
 	for _, r := range rules {
 		ids = append(ids, r.ID)
+		if want := alerting[r.ID]; (r.Mode == detect.ModeAlert) != want || !want && r.Mode != detect.ModeRecord {
+			t.Errorf("%s: mode %s; luật mới đi kèm phải là record", r.ID, r.Mode)
+		}
+		if r.ID != "thu-duong-di" && (len(r.Technique) == 0 || r.IgnoreWhen == "" || r.SuspiciousWhen == "") {
+			t.Errorf("%s: thiếu technique, ignore_when hay suspicious_when", r.ID)
+		}
 	}
-	if diff := cmp.Diff([]string{"do-mat-khau-siem-go", "do-mat-khau", "thu-duong-di"}, ids); diff != "" {
+	want := []string{
+		"dang-nhap-duoc-sau-nhieu-lan-hong", "do-mat-khau-siem-go", "do-mat-khau", "do-nhieu-tai-khoan",
+		"linux-them-tai-khoan", "sudo-khong-duoc-phep", "thu-duong-di", "web-chen-ma", "web-do-mat-khau",
+		"web-lo-tep-bi-mat", "web-quet-duong-dan", "windows-powershell-ma-hoa", "windows-tao-tai-khoan",
+		"windows-them-quan-tri", "windows-xoa-nhat-ky",
+	}
+	if diff := cmp.Diff(want, ids); diff != "" {
 		t.Errorf("content/rules (-muốn +có):\n%s", diff)
 	}
 }

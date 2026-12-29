@@ -27,6 +27,11 @@ func TestPlan_ReadsAndGrouped(t *testing.T) {
 			[]string{"dst_endpoint.port", "unmapped.event_code", "unmapped.logon_type", "user.name"},
 			[]string{"dst_endpoint.port", "unmapped.logon_type", "user.name"},
 		},
+		{
+			"src_endpoint.ip=* | stats count(eval(status_id=2)) as hong by src_endpoint.ip",
+			[]string{"src_endpoint.ip", "status_id"},
+			[]string{"src_endpoint.ip", "status_id"},
+		},
 	} {
 		t.Run(tt.query, func(t *testing.T) {
 			t.Parallel()

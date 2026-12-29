@@ -29,7 +29,8 @@ func (p *Plan) Reads() []string {
 	return slices.Compact(out)
 }
 
-// Grouped trả tên các trường stats gom theo hay đọc để tính, xếp theo tên; câu không có stats thì rỗng. Sự kiện thiếu
+// Grouped trả tên các trường stats gom theo hay đọc để tính (kể cả trong count(eval(…))), xếp theo tên; câu không có
+// stats thì rỗng. Sự kiện thiếu
 // một trường như vậy vẫn qua bộ lọc nhưng không được đếm đúng chỗ, nên mẫu "match" phải mang đủ. Hàm thuần.
 func (p *Plan) Grouped() []string {
 	var out []string
@@ -47,8 +48,8 @@ func (p *Plan) Grouped() []string {
 	return slices.Compact(out)
 }
 
-// statsFields trả các trường lệnh stats của p đọc: khoá gom và trường của từng phép đếm, có thể lặp. Phép count không
-// đọc trường nào mang Field 0.
+// statsFields trả các trường lệnh stats của p đọc: khoá gom, trường của từng phép đếm và trường trong điều kiện của
+// count(eval(…)), có thể lặp. Phép count không đọc trường nào mang Field 0.
 func (p *Plan) statsFields() []Field {
 	if p.Stats == nil {
 		return nil
@@ -57,6 +58,13 @@ func (p *Plan) statsFields() []Field {
 	for _, a := range p.Stats.Aggs {
 		if a.Field != 0 {
 			out = append(out, a.Field)
+		}
+		if a.Cond != nil {
+			walkNode(a.Cond, func(n Node) {
+				if ref, ok := n.(*Ref); ok {
+					out = append(out, ref.Field)
+				}
+			})
 		}
 	}
 	return out

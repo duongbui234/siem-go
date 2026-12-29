@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 20):** thêm TD-93.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 19):** thêm TD-92.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ghép matcher):** thêm TD-91.
@@ -215,3 +217,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-90 | Parser chỉ xem, thử và lưu được bằng trang web và `siemctl`; REST không có đường parser dù ticket 09 viết “qua web hay REST” | Người vận hành dùng trang hay `siemctl`; thêm REST là thêm hợp đồng API cùng khoá API có quyền đổi cách đọc log | Khi có người cần đẩy parser từ CI | Thấp | Mở |
 | TD-91 | Luật tức thời chạm trần tín hiệu thì cảnh báo **không** mang dấu "bị cắt" như ADR-0022 đòi: chỉ có khoảng hở của luật và sự cố `rule-uncovered:`. Người đang xử lý một cảnh báo không biết số sự kiện của nó thiếu | Đánh dấu đúng cảnh báo cần thêm cột, trường API và cách nối quãng theo giờ nhận với cửa sổ theo giờ sự kiện; chờ ddevtk chọn (làm, hay đổi ADR-0022) | Trước khi bật luật tức thời trên bản cài hằng ngày (ticket 37) | Vàng | Đang nợ |
 | TD-92 | Mẫu dòng thô của luật chỉ gọi được parser đi kèm và `siem-go-audit`; luật trên log của parser người dùng thêm phải viết mẫu bảng trường | `rule validate` chạy trên máy không có siem-go nên không đọc được parser nằm trong PostgreSQL; chưa ai viết parser riêng | Khi có luật trên một parser người dùng: cho mẫu trỏ tới tệp parser đặt cạnh tệp luật | Thấp | Mở |
+| TD-93 | Mẫu của luật chỉ thử **bộ lọc**: ngưỡng (`where`), cửa sổ, khoá gom của luật đếm không mẫu nào kiểm. Đổi `>= 6` thành `>= 600` mà `rule test` vẫn xanh. 12 luật đi kèm mới cũng chưa đo mức kêu nhầm trên log thật | Mẫu là từng dòng một; thử ngưỡng cần một dãy dòng có giờ và chạy câu trong ClickHouse, không còn là phép kiểm chạy không cần máy chủ. Vì vậy 12 luật mới để `record` (ADR-0032) | Khi đo chúng trên log thật (nút "Thử"), trước khi bật `alert`; hay khi một lần sửa ngưỡng làm hỏng một luật | Thấp | Mở |

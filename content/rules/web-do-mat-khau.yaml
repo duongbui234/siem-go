@@ -1,0 +1,25 @@
+# Đếm cả 401 lẫn 403 vì nhiều ứng dụng trả 403 cho mật khẩu sai.
+id: web-do-mat-khau
+version: 1
+name: Một địa chỉ bị từ chối đăng nhập web nhiều lần
+author: siem-go
+license: MIT
+severity: medium
+mode: record
+every: 1m
+window: 5m
+entity: [src_endpoint.ip]
+technique: [T1110]
+ignore_when: 'Một ứng dụng nội bộ cầm token đã hết hạn và cứ thử lại.'
+suspicious_when: 'Đường dẫn là trang đăng nhập và sau loạt bị từ chối có yêu cầu trả 200.'
+query: |
+  class_uid=4002 http_response.code IN (401, 403)
+  | stats count() as lan by src_endpoint.ip
+  | where lan >= 20
+tests:
+  - match: {parser: nginx, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "POST /login HTTP/1.1" 401 153 "-" "curl/8.0"'}
+  - match: {parser: apache, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /admin/ HTTP/1.1" 403 153 "-" "curl/8.0"'}
+  # Gần giống: cùng trang, đăng nhập được.
+  - no_match: {parser: nginx, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "POST /login HTTP/1.1" 200 153 "-" "curl/8.0"'}
+  # Không tìm thấy, luật quét đường dẫn lo.
+  - no_match: {parser: nginx, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /admin/ HTTP/1.1" 404 153 "-" "curl/8.0"'}

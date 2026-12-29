@@ -1,0 +1,28 @@
+# Dò rải: mỗi tài khoản thử một hai mật khẩu nên không tài khoản nào đạt ngưỡng của luật dò mật khẩu. Luật đếm số tên
+# khác nhau thay vì số lần. Áp cho mọi đăng nhập (SSH, Windows).
+id: do-nhieu-tai-khoan
+version: 1
+name: Một địa chỉ thử nhiều tài khoản
+author: siem-go
+license: MIT
+severity: medium
+mode: record
+every: 1m
+window: 10m
+entity: [src_endpoint.ip]
+requires: [user.name]
+technique: [T1110.003]
+ignore_when: 'Địa chỉ là cổng ra chung của nhiều người (VPN, NAT) và ai cũng gõ sai lúc đổi mật khẩu.'
+suspicious_when: 'Sau đó địa chỉ này đăng nhập được, hay danh sách tên toàn là tên mặc định (admin, test, oracle).'
+query: |
+  class_uid=3002 status_id=2 src_endpoint.ip=*
+  | stats dc(user.name) as tai_khoan by src_endpoint.ip
+  | where tai_khoan >= 6
+tests:
+  - match: {parser: sshd, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Failed password for admin from 45.9.1.2 port 51234 ssh2'}
+  - match: {parser: linux-auth, raw: '<86>Dec  3 10:30:00 web-01 sshd[1050]: Invalid user oracle from 45.9.1.2 port 60000'}
+  - match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4625</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="TargetUserName">sa</Data><Data Name="IpAddress">45.9.1.2</Data><Data Name="IpPort">51000</Data></EventData></Event>'}
+  # Gần giống: cùng địa chỉ nhưng đăng nhập được.
+  - no_match: {parser: sshd, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Accepted password for an from 45.9.1.2 port 51234 ssh2'}
+  # Sudo sai mật khẩu không có địa chỉ nguồn.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:       an : 3 incorrect password attempts ; TTY=pts/0 ; PWD=/home/an ; USER=root ; COMMAND=/bin/su'}

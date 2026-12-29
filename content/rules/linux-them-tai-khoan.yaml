@@ -1,0 +1,26 @@
+# Chỉ thấy lệnh đi qua sudo: lệnh gõ thẳng bằng root không vào auth.log dưới dạng này. Nhóm docker tính vì vào được
+# nó là thành root.
+id: linux-them-tai-khoan
+version: 1
+name: Tạo tài khoản hay cấp quyền quản trị trên Linux
+author: siem-go
+license: MIT
+severity: medium
+mode: record
+every: 1m
+window: 5m
+entity: [source_id, user.name]
+requires: [process.cmd_line, user.name]
+technique: [T1136.001, T1098]
+ignore_when: 'Công cụ quản cấu hình (Ansible) hay người quản trị tạo tài khoản theo yêu cầu có ghi lại.'
+suspicious_when: 'Người chạy lệnh vừa đăng nhập từ địa chỉ lạ, hay tên tài khoản mới giả tên dịch vụ.'
+query: |
+  class_uid=1007
+  process.cmd_line =~ "(^|/)(useradd|adduser)\s|(usermod|gpasswd)\s.*\s(sudo|wheel|docker)(\s|,|$)"
+tests:
+  - match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/sbin/useradd -m -s /bin/bash support'}
+  - match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/sbin/usermod -aG sudo support'}
+  # Gần giống: cài gói tên adduser.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/apt install adduser'}
+  # Thêm vào nhóm không cho quyền quản trị.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/sbin/usermod -aG video an'}

@@ -20,7 +20,7 @@ Bản cài mới: `migrate up` đã gieo `do-mat-khau` bản 2, chế độ `ale
 
 ```go
 rules, err := checkedRules(args[0])                            // tệp đúng mọi phép kiểm của "rule validate" → 1 Rule
-opts.Shipped, err = detect.Shipped(shipped.Rules, "rules")     // map 3 luật: mã → nguyên văn, đọc từ binary
+opts.Shipped, err = detect.Shipped(shipped.Rules, "rules")     // map mã → nguyên văn của mọi luật đi kèm, đọc từ binary
 ```
 
 `Shipped` (`internal/detect/shipped.go`):

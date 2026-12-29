@@ -218,6 +218,58 @@ func TestWeb_AlertPage(t *testing.T) {
 	})
 }
 
+// TestWeb_AlertGuide: trang cảnh báo nói lại hai câu "bỏ qua khi" và "đáng ngờ khi" của luật cho người được xem luật,
+// kèm số bản khi luật đã đổi sau lúc cảnh báo được dựng. Người chỉ xem không được gì, luật không khai thì trang không có
+// mục đó, và chữ của luật được escape.
+func TestWeb_AlertGuide(t *testing.T) {
+	t.Parallel()
+	a := bruteForce()
+	const ignore, suspicious = "Máy quét nội bộ <script>x</script>.", "Có đăng nhập được sau đó."
+	guided := func(version int) string {
+		return ruleFile("do-mat-khau", version, "alert", 10) +
+			"ignore_when: '" + ignore + "'\nsuspicious_when: '" + suspicious + "'\n"
+	}
+	stale := "Hai câu trên lấy từ bản 2 đang lưu của luật."
+
+	for name, tt := range map[string]struct {
+		rule        string
+		who         auth.Principal
+		want, never []string
+	}{
+		"cùng bản":    {guided(1), analyst(), []string{"Bỏ qua khi", ignore, "Đáng ngờ khi", suspicious}, []string{stale}},
+		"luật đã đổi": {guided(2), analyst(), []string{ignore, suspicious, stale}, nil},
+		"chỉ xem":     {guided(1), principal("xem-1", auth.RoleViewer), []string{"Vì sao"}, []string{"Bỏ qua khi", suspicious}},
+		"không khai": {
+			ruleFile("do-mat-khau", 2, "alert", 10), analyst(),
+			[]string{"Vì sao"},
+			[]string{"Bỏ qua khi", "Đáng ngờ khi", stale},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRuleSite(t, tt.who, newFakeRules(t, tt.rule), a)
+			code, doc, body := page(t, f.h, "/alerts/"+a.ID)
+			if code != http.StatusOK {
+				t.Fatalf("= %d %s", code, body)
+			}
+			shown := mainText(doc)
+			for _, part := range tt.want {
+				if !strings.Contains(shown, part) {
+					t.Errorf("thiếu %q trong %s", part, shown)
+				}
+			}
+			for _, part := range tt.never {
+				if strings.Contains(shown, part) {
+					t.Errorf("không được có %q trong %s", part, shown)
+				}
+			}
+			if strings.Contains(body, "<script>x") {
+				t.Error("chữ của luật vào trang như HTML")
+			}
+		})
+	}
+}
+
 // TestWeb_AlertNotFound: mã sai dạng, không có, hay ngoài phạm vi nguồn đều là cùng một trang 404, ở cả xem, nhận và
 // đóng.
 func TestWeb_AlertNotFound(t *testing.T) {

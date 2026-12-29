@@ -35,6 +35,7 @@ const (
 	maxTechnique = 10
 	maxSamples   = 20
 	maxRequires  = 10
+	maxNoteRunes = 500
 	minCooldown  = time.Minute
 	maxCooldown  = 24 * time.Hour
 	// defaultCooldown là thời gian nguội khi tệp không khai cooldown (ADR-0034).
@@ -96,8 +97,11 @@ type Rule struct {
 	// Requires là khoá requires: các trường luật cần mà câu truy vấn không tự nói ra, như địa chỉ để người trực chặn.
 	// Mẫu "match" dạng dòng thô phải cho ra chúng.
 	Requires []string
-	Source   string // nguyên văn YAML, thứ bảng luật giữ
-	File     string // tên tệp đã đọc; rỗng với luật đọc từ bảng
+	// IgnoreWhen và SuspiciousWhen là khoá ignore_when, suspicious_when: một câu cho người đang xem cảnh báo, khi nào bỏ qua
+	// được và khi nào càng đáng ngờ (ADR-0034). Rỗng khi không khai; không ảnh hưởng gì tới việc khớp.
+	IgnoreWhen, SuspiciousWhen string
+	Source                     string // nguyên văn YAML, thứ bảng luật giữ
+	File                       string // tên tệp đã đọc; rỗng với luật đọc từ bảng
 	// Broken khác nil là bản trong bảng không còn biên dịch được bằng phần mềm này: chỉ ID, Version, Mode, hai mốc và
 	// Every dùng được, lần chạy của nó báo lỗi thay vì tính.
 	Broken error
@@ -174,7 +178,9 @@ var ruleKeys = []string{"id", "version", "name", "severity", "mode", "every", "w
 var scheduleKeys = []string{"every", "step", "wait"}
 
 // optionalKeys là các khoá được bỏ.
-var optionalKeys = []string{"author", "cooldown", "kind", "license", "requires", "step", "technique", "tests", "wait"}
+var optionalKeys = []string{
+	"author", "cooldown", "ignore_when", "kind", "license", "requires", "step", "suspicious_when", "technique", "tests", "wait",
+}
 
 // laterKeys là khoá mà ADR-0034 có nói nhưng chưa chạy. Báo riêng để người viết biết nó chưa có tác
 // dụng, chứ không phải gõ sai tên.
@@ -583,6 +589,15 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 			return errors.New("must be an SPDX license identifier, such as MIT")
 		}
 		r.License = s
+	case "ignore_when", "suspicious_when":
+		if utf8.RuneCountInString(s) > maxNoteRunes || strings.ContainsFunc(s, unicode.IsControl) {
+			return fmt.Errorf("must be one line of at most %d characters", maxNoteRunes)
+		}
+		if key == "ignore_when" {
+			r.IgnoreWhen = s
+		} else {
+			r.SuspiciousWhen = s
+		}
 	case "author":
 		if utf8.RuneCountInString(s) > maxNameRunes || strings.ContainsFunc(s, unicode.IsControl) {
 			return fmt.Errorf("must be at most %d characters without control characters", maxNameRunes)

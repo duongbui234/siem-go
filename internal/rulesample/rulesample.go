@@ -51,6 +51,10 @@ func Run(s detect.RawSample) (*query.Row, error) {
 
 // parsedEvent chạy dòng của s qua parser đi kèm s.Parser. Dòng parser không đọc được vẫn thành Base Event trong kho,
 // nhưng ở đây là lỗi: một mẫu "no_match" không đọc được thì đạt dù bộ lọc thế nào, nên không chứng minh gì.
+//
+// "Không đọc được" là có parse_error VÀ không ra trường nào. Một dòng Windows đọc đủ trường mà chưa có lớp OCSF (như
+// 4732) hôm nay cũng mang parse_error (TD-39, ADR-0050), và luật theo trường unmapped của nó chạy được trên kho, nên
+// mẫu như vậy được nhận.
 func parsedEvent(s detect.RawSample) (*eventv1.NormalizedEvent, error) {
 	source := s.SourceID
 	if source == "" {
@@ -64,7 +68,7 @@ func parsedEvent(s detect.RawSample) (*eventv1.NormalizedEvent, error) {
 	switch ev := tried[0].Event; {
 	case ev == nil:
 		return nil, fmt.Errorf("parser %q keeps no event for this line", s.Parser)
-	case ev.GetParseError() != "":
+	case ev.GetParseError() != "" && ev.GetUnmappedJson() == "":
 		return nil, fmt.Errorf("parser %q cannot read this line (parse_error %s)", s.Parser, ev.GetParseError())
 	default:
 		return ev, nil

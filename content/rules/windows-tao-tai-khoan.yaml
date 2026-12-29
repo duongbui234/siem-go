@@ -1,0 +1,23 @@
+# Sự kiện 4720. Chưa thử trên máy Windows thật (TD-79).
+id: windows-tao-tai-khoan
+version: 1
+name: Tài khoản Windows mới được tạo
+author: siem-go
+license: MIT
+severity: low
+mode: record
+every: 1m
+window: 5m
+entity: [device.hostname, user.name]
+technique: [T1136]
+ignore_when: 'Quy trình tuyển người hay công cụ cấp tài khoản tự động.'
+suspicious_when: 'Tạo ngoài giờ, tên giả tên hệ thống, hay ngay sau đó được thêm vào nhóm quản trị.'
+query: |
+  class_uid=3007 activity_id=1
+tests:
+  - match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4720</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="TargetUserName">support</Data><Data Name="SubjectUserName">an</Data></EventData></Event>'}
+  - match: {parser: windows, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4720</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>DC-01</Computer></System><EventData><Data Name="TargetUserName">svc-backup</Data><Data Name="SubjectUserName">an</Data></EventData></Event>'}
+  # Gần giống: cùng mã nhưng ở kênh Application.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4720</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Application</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="TargetUserName">support</Data></EventData></Event>'}
+  # Đăng nhập thường.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4624</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="TargetUserName">an</Data><Data Name="IpAddress">10.0.1.5</Data></EventData></Event>'}

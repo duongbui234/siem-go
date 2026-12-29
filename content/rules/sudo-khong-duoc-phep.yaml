@@ -1,0 +1,25 @@
+# sudo tự ghi lý do từ chối. Gõ sai mật khẩu không tính: nó quá thường.
+id: sudo-khong-duoc-phep
+version: 1
+name: Người dùng gọi sudo mà không được phép
+author: siem-go
+license: MIT
+severity: medium
+mode: record
+every: 1m
+window: 5m
+entity: [source_id, user.name]
+requires: [unmapped.sudo_command]
+technique: [T1548.003]
+ignore_when: 'Người mới chưa được thêm vào nhóm sudo đang làm việc được giao.'
+suspicious_when: 'Tài khoản dịch vụ (www-data, postgres) gọi sudo, hay lệnh là một shell.'
+query: |
+  class_uid=3002 status_id=2
+  unmapped.sudo_reason IN ("user NOT in sudoers", "user NOT authorized on host", "command not allowed")
+tests:
+  - match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]: www-data : user NOT in sudoers ; TTY=pts/0 ; PWD=/var/www ; USER=root ; COMMAND=/bin/bash'}
+  - match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:       an : command not allowed ; TTY=pts/1 ; PWD=/home/an ; USER=root ; COMMAND=/usr/bin/cat /etc/shadow'}
+  # Gần giống: được phép sudo nhưng gõ sai mật khẩu.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:       an : 3 incorrect password attempts ; TTY=pts/0 ; PWD=/home/an ; USER=root ; COMMAND=/bin/su'}
+  # Lệnh sudo chạy được.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/apt update'}

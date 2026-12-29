@@ -13,6 +13,26 @@
 <p class="summary">{{.Severity}} · <strong>{{.Status}}</strong></p>
 <h2>Vì sao</h2>
 <p class="reason">{{.Reason}}</p>
+{{- with .Guide}}
+{{- if or .IgnoreWhen .SuspiciousWhen}}
+<dl>
+{{- with .IgnoreWhen}}
+<dt>Bỏ qua khi</dt>
+<dd>{{.}}</dd>
+{{- end}}
+{{- with .SuspiciousWhen}}
+<dt>Đáng ngờ khi</dt>
+<dd>{{.}}</dd>
+{{- end}}
+</dl>
+{{- with .Version}}
+<p class="asof">Hai câu trên lấy từ bản {{.}} đang lưu của luật.</p>
+{{- end}}
+{{- end}}
+{{- with .Unknown}}
+<p class="asof">{{.}}</p>
+{{- end}}
+{{- end}}
 <dl>
 <dt>Luật</dt>
 <dd>{{.Rule}} (bản {{.Version}})</dd>

@@ -35,12 +35,10 @@ type RunRaw func(RawSample) (*query.Row, error)
 
 // Sample là kết quả chạy một mục của khoá tests.
 type Sample struct {
-	Line   int    // dòng của mục trong tệp
-	Match  bool   // mục viết "match" (true) hay "no_match"
-	Raw    bool   // mục là dòng log thô
-	Class  string // class_uid của sự kiện mà dòng thô sinh ra; rỗng với bảng trường và khi không chạy được
-	Parser string // parser của dòng thô; rỗng với bảng trường
-	Err    error  // nil: bộ lọc trả lời đúng như mục nói
+	Line  int   // dòng của mục trong tệp
+	Match bool  // mục viết "match" (true) hay "no_match"
+	Raw   bool  // mục là dòng log thô
+	Err   error // nil: bộ lọc trả lời đúng như mục nói
 }
 
 // RunSamples chạy lại khoá tests của luật r, đọc từ r.Source, và trả kết quả từng mục theo thứ tự trong tệp; luật không
@@ -179,9 +177,7 @@ func samplesOf(node *yaml.Node, r Rule, run RunRaw) ([]Sample, error) {
 		s.Line = item.Line
 		want, event, raw, err := sample(item)
 		s.Match = want
-		if raw != nil {
-			s.Raw, s.Parser = true, raw.Parser
-		}
+		s.Raw = raw != nil
 		switch {
 		case err != nil || r.Plan == nil:
 		case raw == nil:
@@ -190,7 +186,7 @@ func samplesOf(node *yaml.Node, r Rule, run RunRaw) ([]Sample, error) {
 				err = verdict(got, want, "event")
 			}
 		case run != nil:
-			err = r.runRaw(s, *raw, run)
+			err = r.runRaw(want, *raw, run)
 		}
 		if err != nil {
 			s.Err = fmt.Errorf("item %d: %w", i+1, err)
@@ -199,18 +195,17 @@ func samplesOf(node *yaml.Node, r Rule, run RunRaw) ([]Sample, error) {
 	return out, nil
 }
 
-// runRaw chạy một mẫu dòng thô: đưa dòng qua parser, xét bộ lọc, và với mẫu "match" đòi sự kiện mang đủ Carried. Nó ghi
-// lớp của sự kiện vào s và trả lý do trượt.
-func (r Rule) runRaw(s *Sample, raw RawSample, run RunRaw) error {
+// runRaw chạy một mẫu dòng thô: đưa dòng qua parser, xét bộ lọc, và với mẫu "match" (want) đòi sự kiện mang đủ Carried.
+// Trả lý do trượt.
+func (r Rule) runRaw(want bool, raw RawSample, run RunRaw) error {
 	row, err := run(raw)
 	if err != nil {
 		return err
 	}
-	s.Class = row.Value("class_uid")
-	if err := verdict(r.Plan.MatchRow(row), s.Match, "line"); err != nil {
+	if err := verdict(r.Plan.MatchRow(row), want, "line"); err != nil {
 		return err
 	}
-	if !s.Match {
+	if !want {
 		return nil
 	}
 	for _, name := range r.Carried() {

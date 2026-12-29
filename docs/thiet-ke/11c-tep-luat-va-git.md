@@ -1,9 +1,10 @@
-# LLD 11c. Tệp luật kiểm trên máy và luật giữ trong Git (ticket 17, 18)
+# LLD 11c. Tệp luật kiểm trên máy, luật giữ trong Git và luật đi kèm (ticket 17–20)
 
 **Trạng thái:** Đã duyệt theo uỷ quyền 27/12/2026 (đủ mười câu đầu của tiêu chí).
 
-**Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A, khối 3B.7. **Ticket:** 17, 18. Phần này là một mảnh của [LLD 11](11-noi-dung-va-cai-dat.md), để riêng vì nhiều khối đợt A đang viết song song.
+**Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A, khối 3B.7. **Ticket:** 17–20. Phần này là một mảnh của [LLD 11](11-noi-dung-va-cai-dat.md), để riêng vì nhiều khối đợt A đang viết song song.
 
+**Thay đổi 30/12/2026 (ticket 20):** khoá `ignore_when`, `suspicious_when` (mục 3.1) hiện trên trang cảnh báo, 12 luật đi kèm mới (mục 3.8); parser ghi `parse_error` mà vẫn đọc ra trường thì mẫu không tính là trượt, và đổi định nghĩa mẫu gần giống (mục 3.7).
 **Thay đổi 30/12/2026 (ticket 18, khớp mã):** `api` tự đọc danh sách luật đi kèm, không nhận từ `app`; `rule diff` chỉ in dòng khác nhau cho luật đang có; sửa tên test.
 **Thay đổi 30/12/2026:** bản đầu.
 
@@ -26,7 +27,7 @@
 
 **Mục tiêu.** Luật xem lại được trong Git như mã: kiểm được trên máy không cần siem-go, đẩy lên không nhân đôi việc, và không lệnh nào lặng lẽ làm mất độ phủ. Giữ `INV-10` (không gì phình mà không có trần), `INV-06` (mất độ phủ thì phải thấy), `T-13` (nội dung bị sửa: mỗi lần ghi một dòng kiểm toán).
 
-**Không làm ở đây:** khoá `ignore_when`, `suspicious_when` (ticket 20, cùng lúc có chỗ dùng chúng), `kind: realtime` chạy được (ticket 26, 27), `siemctl content import` (ticket 45), bản nâng cấp cập nhật luật đi kèm (TD-73).
+**Không làm ở đây:** `kind: realtime` chạy được (ticket 26, 27), `siemctl content import` (ticket 45), bản nâng cấp cập nhật luật đi kèm (TD-73).
 
 ## 2. Chạy thử khi xong
 
@@ -49,6 +50,7 @@ siemctl rule release <id>              # trả một luật về cho trang web
 | `author` | Đã có từ trước | |
 | `tests` | Theo mức kiểm ở mục 3.2 | Danh sách `{match: …}` hay `{no_match: …}`; trong ngoặc là bảng trường hoặc dòng thô (mục 3.7) |
 | `requires` | Không | Tối đa 10 tên trường (cả `unmapped.<khoá>`), không lặp: trường luật cần mà câu truy vấn không tự nói ra |
+| `ignore_when`, `suspicious_when` | Không; bắt buộc ở luật đi kèm có phát hiện | Một dòng, tối đa 500 ký tự, không có ký tự điều khiển. Lời dặn người trực: khi nào đóng được, khi nào phải lo. Không ảnh hưởng gì tới việc khớp |
 
 Ví dụ:
 
@@ -163,18 +165,40 @@ Có khoá `raw` là dòng thô; `raw` không phải tên trường nào nên hai
 
 Ba gói đầu nối với nhau ở `internal/rulesample`; `siemctl` và `app` đưa `rulesample.Run` vào chỗ `detect` khai `RunRaw`.
 
-Một mẫu dòng thô trượt khi: không có parser đó, parser bỏ dòng hay ghi `parse_error` (mẫu `no_match` không đọc được thì đạt dù bộ lọc thế nào, nên không chứng minh gì), bộ lọc trả lời ngược với mẫu, hoặc mẫu `match` cho ra sự kiện thiếu khoá gom, trường được đếm, thực thể hay trường của `requires`.
+Một mẫu dòng thô trượt khi: không có parser đó, parser bỏ dòng, parser ghi `parse_error` mà không đọc ra trường nào (mẫu `no_match` không đọc được thì đạt dù bộ lọc thế nào, nên không chứng minh gì), bộ lọc trả lời ngược với mẫu, hoặc mẫu `match` cho ra sự kiện thiếu khoá gom, trường được đếm, thực thể hay trường của `requires`.
+
+Vì sao không trượt mọi dòng có `parse_error`: tới khi có ADR-0050, dòng đọc được mà chưa có lớp OCSF (sự kiện Windows 4732 chẳng hạn) vẫn mang `parse_error=syntax` kèm `unmapped` đầy đủ (TD-39), và luật đọc đúng những trường đó.
 
 **Ai chạy dòng thô.** `rule validate`, `test`, `diff`, `sync` và lúc lưu luật qua REST hay trang (`api.RuleDesk`). `detect.Parse` chỉ kiểm dạng, nên `migrate up` và `jobs` không phụ thuộc parser: một bản parser mới làm mẫu cũ trượt không được làm tắt một luật đang canh.
 
 **Phá parser trong CI.** `make rules-check` in bảng số mẫu rồi chạy hai bài trong `internal/rulesample`:
 
-- `TestRules_RawSamples_F21`: mỗi luật đi kèm có ít nhất hai mẫu `match` và hai `no_match`, đều là dòng thô, trong đó một `no_match` cùng parser và cùng `class_uid` với một mẫu `match` (mẫu gần giống).
-- `TestRules_BrokenParserMustFail`: với mỗi trường luật cần (`Rule.ParserFields`: câu đọc gì, thực thể, `requires`; trừ trường do đường ống ghi), bỏ trường đó khỏi dòng của mọi mẫu rồi đòi ít nhất một mẫu đỏ. Trường mà bỏ đi vẫn xanh là trường không mẫu nào kiểm.
+- `TestRules_RawSamples_F21`: mỗi luật đi kèm có ít nhất hai mẫu `match` và hai `no_match`, đều là dòng thô, trong đó một `no_match` cùng parser và cùng `class_uid` (khác 0) hay cùng mã sự kiện Windows `unmapped.EventID` với một mẫu `match` (mẫu gần giống; dòng không có cả hai thì cùng là "base").
+- `TestRules_BrokenParserMustFail`: với mỗi trường luật cần (`Rule.ParserFields`: câu đọc gì kể cả điều kiện trong `count(eval(…))`, thực thể, `requires`; trừ trường do đường ống ghi), bỏ trường đó khỏi dòng của mọi mẫu rồi đòi ít nhất một mẫu đỏ. Trường mà bỏ đi vẫn xanh là trường không mẫu nào kiểm.
 
 Phép phá làm ở dòng của kho chứ không sửa mã parser: kết quả như nhau (parser không đọc ra trường đó) mà không phải giữ một bản parser hỏng.
 
 Vì sao giữ danh sách `{match: …}` thay vì dạng `match: […]` trong ví dụ của kế hoạch 3B.7: danh sách đã chạy từ ticket 17 và nằm trong tệp của người dùng; thêm một cách viết mục thì không tệp nào phải sửa.
+
+### 3.8 Luật đi kèm và lời dặn người trực
+
+15 luật trong `content/rules`. Ba luật có từ trước ở chế độ `alert` (`do-mat-khau`, `do-mat-khau-siem-go`, `thu-duong-di`); 12 luật thêm ở ticket 20 đều `record`, vì chưa luật nào được đo trên log thật của người cài (ADR-0032). `TestShippedRules` giữ hai điều đó, và đòi `technique`, `ignore_when`, `suspicious_when` ở mọi luật trừ luật thử của `siemctl smoke`.
+
+| Nhóm | `id` | Kêu khi (theo `entity`) |
+|---|---|---|
+| Đăng nhập | `do-nhieu-tai-khoan` | Một địa chỉ hỏng với từ 6 tên khác nhau trong 10 phút |
+| | `dang-nhap-duoc-sau-nhieu-lan-hong` | Một địa chỉ hỏng từ 5 lần và được ít nhất 1 lần trong 10 phút |
+| Linux | `sudo-khong-duoc-phep` | `sudo` ghi người gọi không được phép |
+| | `linux-them-tai-khoan` | Lệnh tạo tài khoản hay thêm vào nhóm `sudo`, `wheel`, `docker` |
+| Web | `web-quet-duong-dan` | Một địa chỉ nhận 404 ở từ 30 đường dẫn khác nhau trong 5 phút |
+| | `web-do-mat-khau` | Một địa chỉ nhận 401 hay 403 từ 20 lần trong 5 phút |
+| | `web-lo-tep-bi-mat` | Tệp bí mật hay bản sao lưu được trả 200 |
+| | `web-chen-ma` | Một địa chỉ gửi từ 3 URL mang mẫu chèn mã trong 5 phút |
+| Windows | `windows-xoa-nhat-ky`, `windows-tao-tai-khoan` | Sự kiện 1102, 4720 |
+| | `windows-them-quan-tri` | Thêm vào nhóm quản trị, nhận theo SID |
+| | `windows-powershell-ma-hoa` | PowerShell chạy lệnh mã hoá hay tải mã về |
+
+**Trang cảnh báo** hiện hai câu `ignore_when`, `suspicious_when` dưới "Vì sao", cho người có quyền `rules.read`; vai trò chỉ xem không có quyền đó nên không thấy. Hai câu đọc từ bản luật **đang lưu**, không phải bản đã dựng cảnh báo: sửa lời dặn là để mọi cảnh báo đang mở được hưởng. Hai số bản khác nhau thì trang nói ra. Không đọc được luật thì trang vẫn mở, kèm một câu. Hai câu không nằm trong JSON của REST (`json:"-"`): ai cần thì đọc trong `source` của luật, nên hợp đồng API không đổi.
 
 ## 4. Gói
 
@@ -195,6 +219,7 @@ Vì sao giữ danh sách `{match: …}` thay vì dạng `match: […]` trong ví
 | Tệp trong một thư mục | 200 | Lỗi, không đọc tiếp |
 | Một tệp | 64 KiB | Lỗi của riêng tệp đó |
 | Mẫu trong một tệp | 20 | Lỗi của tệp |
+| `ignore_when`, `suspicious_when` | 500 ký tự mỗi khoá | Lỗi của tệp |
 
 ## 6. Hỏng thì sao
 
@@ -215,7 +240,8 @@ Không thêm metric. Dấu vết là nhật ký kiểm toán và đầu ra của
 Cột mới có mặc định, nên bản cũ đọc bảng vẫn chạy, và không luật nào thành `managed` hay `shipped` chỉ vì nâng cấp. Hai điều đổi với bản cài đang có:
 
 - Luật đi kèm không sửa nội dung tại chỗ được nữa, kể cả luật đã từng sửa.
-- `migrate up` in "differs from version N in the database" cho ba luật đi kèm, vì tệp nay có thêm khoá và mẫu. Bảng vẫn là sự thật, không gì đổi.
+- `migrate up` in "differs from version N in the database" cho ba luật đi kèm, vì tệp nay có thêm khoá và mẫu. Bảng vẫn là sự thật, không gì đổi. Hệ quả ở ticket 20: bản cài cũ **không** thấy hai câu lời dặn ở `do-mat-khau` và `do-mat-khau-siem-go` (TD-73).
+- `migrate up` thêm 12 luật mới ở chế độ `record`. Người dùng đã có luật riêng trùng một trong các `id` đó thì luật của họ giữ nguyên nội dung, nhưng từ nay bị coi là luật đi kèm: sửa trên web thành bản sao.
 
 Quay lui về bản trước: cột thừa bị bỏ qua, luật `managed` sửa được trên web, và **luật đã gỡ chạy lại**, vì bản cũ không biết `removed_at`.
 
@@ -230,6 +256,8 @@ Quay lui về bản trước: cột thừa bị bỏ qua, luật `managed` sửa
 | `TestCheck_RawSamples`, `TestRule_ParserFields`, `TestParse_Requires` | dạng và phép chạy của mẫu dòng thô, mục 3.7 |
 | `TestRun`, `TestRules_RawSamples_F21`, `TestRules_BrokenParserMustFail`, `TestUnnoticed_FindsAWeakSample` | Mục 3.7 |
 | `TestRules_RawSampleRefused` | REST từ chối lưu luật có mẫu dòng thô trượt |
+| `TestShippedRules` | Mục 3.8: chế độ, mã ATT&CK, hai câu lời dặn |
+| `TestWeb_AlertGuide` | Trang cảnh báo: cùng bản, luật đã đổi, người chỉ xem, luật không khai, chữ được escape |
 | `TestRuleSync_Idempotent` | Lần hai không đổi bảng, không thêm dòng kiểm toán |
 | `TestRuleSync_Refusals` | Từng dòng từ chối của mục 3.5, và không gì được ghi |
 | `TestRuleSync_Prune` | Gỡ, trả luật đi kèm về web, sống lại, luật web không bị đụng |
@@ -256,4 +284,5 @@ Quay lui về bản trước: cột thừa bị bỏ qua, luật `managed` sửa
 
 - Trang luật chưa hiện "bản gốc đã đổi" cho bản sao (TD-73).
 - Mẫu dòng thô chỉ gọi được parser đi kèm; parser người dùng thêm thì chưa (TD-92).
+- Mẫu chỉ thử bộ lọc; ngưỡng và cửa sổ không được mẫu nào kiểm (TD-93).
 - Mẫu chưa có khoá `lookup` cho bảng tra (ticket 31).

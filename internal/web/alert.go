@@ -77,7 +77,18 @@ type detailData struct {
 	CanSearch                bool     // hiện nút "Xem sự kiện"
 	CanExcept                bool     // hiện liên kết tạo ngoại lệ
 	EventNotes               []string // vì sao câu của nút đó ra nhiều hơn cảnh báo, hay vì sao không có nút
+	Guide                    ruleGuide
 }
+
+// ruleGuide là lời dặn của luật cho người đang xem một cảnh báo. Giá trị zero là không có gì để hiện.
+type ruleGuide struct {
+	IgnoreWhen, SuspiciousWhen string
+	Version                    int32  // phiên bản hai câu được đọc ra, khi nó khác phiên bản đã dựng cảnh báo; 0 là trùng
+	Unknown                    string // vì sao không đọc được luật
+}
+
+// guideNotRead là câu hiện khi không đọc được luật để lấy lời dặn.
+const guideNotRead = "Không đọc được luật để hiện lời dặn."
 
 // attempt là một thao tác vừa gửi mà không được ghi: những gì trang cần để nói lại với người gõ.
 type attempt struct {
@@ -123,6 +134,7 @@ func (s *Site) showAlert(w http.ResponseWriter, r *http.Request, who auth.Princi
 	note := newTyped(tried.note) // chỉ ô chữ để sửa rồi gửi lại; ghi chú chỉ để xem (lostNote) vẫn qua bộ lọc
 	tried.note = note.slot
 	data := detail(a, closedBy, who, tried)
+	data.Guide = s.guide(ctx, who, a)
 	// Hỏi nguồn nào nhận danh tính yếu theo cấu hình hiện tại. Không hỏi được thì trang vẫn mở, và nói ra.
 	if weak, err := s.sources.Weak(ctx, actor(w, r, who), a.SourceIDs); err != nil {
 		data.WeakUnknown = weakNotKnown
@@ -130,6 +142,30 @@ func (s *Site) showAlert(w http.ResponseWriter, r *http.Request, who auth.Princi
 		data.Weak = strings.Join(weak, ", ")
 	}
 	s.render(w, r, status, s.pages.alert, view{Title: a.RuleName, Who: who, Data: data}, note)
+}
+
+// guide đọc lời dặn "bỏ qua khi" và "đáng ngờ khi" của luật đã dựng cảnh báo a, cho showAlert.
+//
+// Đọc bản luật đang lưu chứ không đọc bản đã dựng cảnh báo: người viết sửa lời dặn là để mọi cảnh báo đang mở cũng được
+// hưởng. Hai phiên bản khác nhau thì Version nói ra, vì ngưỡng hay điều kiện có thể đã đổi. Người không có quyền xem luật
+// (vai trò chỉ xem) không được gì. Lời dặn chỉ để giúp đọc, nên lỗi đọc không làm hỏng trang cảnh báo; nó thành một câu
+// trong Unknown.
+func (s *Site) guide(ctx context.Context, who auth.Principal, a alert.Alert) ruleGuide {
+	if !who.Allows(auth.RulesRead) {
+		return ruleGuide{}
+	}
+	rule, err := s.rules.Get(ctx, a.RuleID)
+	if err != nil {
+		if r := refusal(err); r != nil && r.Status() == http.StatusNotFound {
+			return ruleGuide{}
+		}
+		return ruleGuide{Unknown: guideNotRead}
+	}
+	g := ruleGuide{IgnoreWhen: rule.IgnoreWhen, SuspiciousWhen: rule.SuspiciousWhen}
+	if rule.Version != a.RuleVersion && (g.IgnoreWhen != "" || g.SuspiciousWhen != "") {
+		g.Version = rule.Version
+	}
+	return g
 }
 
 // detail đổi một cảnh báo thành dữ liệu của trang, với những nút mà vai trò của who và trạng thái cho phép. Mọi giờ

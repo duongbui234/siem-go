@@ -1,0 +1,26 @@
+# Chỉ kêu khi máy chủ trả 200, tức tệp đã ra ngoài. Lượt hỏi trả 404 là tiếng ồn thường ngày của internet.
+id: web-lo-tep-bi-mat
+version: 1
+name: Tệp bí mật hay bản sao lưu được tải về qua web
+author: siem-go
+license: MIT
+severity: high
+mode: record
+every: 1m
+window: 5m
+entity: [source_id, src_endpoint.ip]
+requires: [http_request.url.url_string]
+technique: [T1190, T1552.001]
+ignore_when: 'Máy chủ cố ý phục vụ tệp tên như vậy, ví dụ một bản mẫu .env không có bí mật.'
+suspicious_when: 'Gần như luôn đáng ngờ: đổi mọi bí mật trong tệp đó, rồi chặn đường dẫn.'
+query: |
+  class_uid=4002 http_response.code=200
+  http_request.url.url_string =~ "/(\.env|\.git/(config|HEAD)|\.aws/credentials|\.ssh/id_[a-z0-9]+|wp-config\.php\.(bak|old|save)|(backup|dump|database)\.(sql|zip|tar\.gz))(\?|$)"
+tests:
+  - match: {parser: nginx, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /.env HTTP/1.1" 200 153 "-" "curl/8.0"'}
+  - match: {parser: apache, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /app/.git/config?x=1 HTTP/1.1" 200 153 "-" "curl/8.0"'}
+  # Gần giống: máy quét hỏi nhưng không có tệp.
+  - no_match: {parser: nginx, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /.env HTTP/1.1" 404 153 "-" "curl/8.0"'}
+  # Tên gần giống nhưng là trang thường.
+  - no_match: {parser: nginx, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /docs/environment HTTP/1.1" 200 153 "-" "curl/8.0"'}
+  - match: {parser: nginx, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /old/backup.tar.gz HTTP/1.1" 200 153 "-" "curl/8.0"'}

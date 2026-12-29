@@ -1,0 +1,25 @@
+# Đếm số đường dẫn khác nhau trả 404, nên một trang thiếu ảnh bị tải đi tải lại không kêu.
+id: web-quet-duong-dan
+version: 1
+name: Một địa chỉ quét đường dẫn web
+author: siem-go
+license: MIT
+severity: low
+mode: record
+every: 1m
+window: 5m
+entity: [src_endpoint.ip]
+technique: [T1595.003]
+ignore_when: 'Bộ thu thập của máy tìm kiếm đi theo liên kết hỏng, hay một trang vừa đổi cấu trúc.'
+suspicious_when: 'Các đường dẫn là tên tệp quản trị, sao lưu hay mã nguồn, và có đường dẫn trả 200.'
+query: |
+  class_uid=4002 http_response.code=404
+  | stats dc(http_request.url.url_string) as duong_dan by src_endpoint.ip
+  | where duong_dan >= 30
+tests:
+  - match: {parser: nginx, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /admin.php HTTP/1.1" 404 153 "-" "curl/8.0"'}
+  - match: {parser: apache, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /backup.zip HTTP/1.1" 404 153 "-" "curl/8.0"'}
+  # Gần giống: cùng địa chỉ, trang có thật.
+  - no_match: {parser: nginx, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /index.html HTTP/1.1" 200 153 "-" "curl/8.0"'}
+  # Lỗi của máy chủ, không phải đường dẫn sai.
+  - no_match: {parser: nginx, raw: '45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /admin.php HTTP/1.1" 500 153 "-" "curl/8.0"'}

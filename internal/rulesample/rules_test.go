@@ -46,17 +46,53 @@ func samplesOf(t *testing.T, r detect.Rule, run detect.RunRaw) []detect.Sample {
 	return samples
 }
 
+// kind là thứ một mẫu dòng thô thật sự là: parser đọc nó, và lớp OCSF hay mã sự kiện Windows của nó.
+type kind struct{ parser, key string }
+
+// kindsOf chạy mẫu của r và trả, cho từng dòng thô, các kind của sự kiện nó sinh ra.
+func kindsOf(t *testing.T, r detect.Rule) (samples []detect.Sample, byLine map[int][]kind) {
+	t.Helper()
+	var seen [][]kind
+	samples = samplesOf(t, r, func(s detect.RawSample) (*query.Row, error) {
+		row, err := rulesample.Run(s)
+		if err != nil {
+			seen = append(seen, nil)
+			return nil, err
+		}
+		var kinds []kind
+		if class := row.Value("class_uid"); class != "0" {
+			kinds = append(kinds, kind{s.Parser, "class " + class})
+		}
+		if id := row.Value("unmapped.EventID"); id != "" {
+			kinds = append(kinds, kind{s.Parser, "event " + id})
+		}
+		if len(kinds) == 0 {
+			kinds = []kind{{s.Parser, "base"}}
+		}
+		seen = append(seen, kinds)
+		return row, nil
+	})
+	byLine = map[int][]kind{}
+	n := 0
+	for _, s := range samples {
+		if s.Raw && n < len(seen) {
+			byLine[s.Line], n = seen[n], n+1
+		}
+	}
+	return samples, byLine
+}
+
 // TestRules_RawSamples_F21: mỗi luật đi kèm có ít nhất hai mẫu match và hai mẫu no_match, đều là dòng thô và đều đúng;
-// ít nhất một mẫu no_match "gần giống", tức cùng parser và cùng lớp sự kiện với một mẫu match, nên bộ lọc thật sự phải
-// phân biệt chứ không chỉ loại một loại log khác.
+// ít nhất một mẫu no_match "gần giống", tức cùng parser và cùng lớp sự kiện (hay cùng mã sự kiện Windows) với một mẫu
+// match, nên bộ lọc thật sự phải phân biệt chứ không chỉ loại một loại log khác.
 func TestRules_RawSamples_F21(t *testing.T) {
 	t.Parallel()
 	for _, r := range shippedRules(t) {
 		t.Run(r.ID, func(t *testing.T) {
 			t.Parallel()
-			samples := samplesOf(t, r, rulesample.Run)
+			samples, kinds := kindsOf(t, r)
 			var match, noMatch int
-			kinds := map[[2]string]bool{}
+			matched := map[kind]bool{}
 			for _, s := range samples {
 				if s.Err != nil {
 					t.Errorf("dòng %d: %v", s.Line, s.Err)
@@ -64,21 +100,23 @@ func TestRules_RawSamples_F21(t *testing.T) {
 				if !s.Raw {
 					t.Errorf("dòng %d: mẫu của luật đi kèm phải là dòng thô {parser, raw}", s.Line)
 				}
-				if s.Match {
-					match++
-					kinds[[2]string{s.Parser, s.Class}] = true
-				} else {
+				if !s.Match {
 					noMatch++
+					continue
+				}
+				match++
+				for _, k := range kinds[s.Line] {
+					matched[k] = true
 				}
 			}
 			if match < 2 || noMatch < 2 {
 				t.Errorf("có %d match và %d no_match, muốn ít nhất 2 mỗi bên", match, noMatch)
 			}
 			near := slices.ContainsFunc(samples, func(s detect.Sample) bool {
-				return !s.Match && kinds[[2]string{s.Parser, s.Class}]
+				return !s.Match && slices.ContainsFunc(kinds[s.Line], func(k kind) bool { return matched[k] })
 			})
 			if !near {
-				t.Error("không mẫu no_match nào cùng parser và cùng class_uid với một mẫu match")
+				t.Error("không mẫu no_match nào cùng parser và cùng lớp hay mã sự kiện với một mẫu match")
 			}
 		})
 	}

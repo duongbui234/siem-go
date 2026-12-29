@@ -149,6 +149,9 @@ type RuleInfo struct {
 
 	// Phần dưới chỉ trang dùng.
 
+	// IgnoreWhen và SuspiciousWhen là hai câu người viết luật dặn người trực: khi nào đóng được, khi nào phải lo. Rỗng khi
+	// luật không khai hay hỏng. Không nằm trong JSON của REST: ai cần thì đọc trong Source.
+	IgnoreWhen, SuspiciousWhen string `json:"-"`
 	// Level là mức độ dạng số; zero với luật hỏng.
 	Level alert.Severity `json:"-"`
 	// Period, Span, Step, Wait là chu kỳ chạy, độ rộng cửa sổ, bước giữa hai cửa sổ và thời gian chờ sau khi đóng.
@@ -586,6 +589,7 @@ func (d *RuleDesk) describe(s detect.Stored, health map[string]detect.Health) Ru
 		out.Every, out.Realtime = "", true
 	}
 	out.Period, out.Span, out.Step, out.Wait = r.Every, r.Window, r.Step, r.Wait
+	out.IgnoreWhen, out.SuspiciousWhen = r.IgnoreWhen, r.SuspiciousWhen
 	out.Instant, out.Absence = r.Instant(), r.WaitsForClose()
 	if !out.Instant && !out.Absence {
 		out.Guarantee = r.Window - r.Step
