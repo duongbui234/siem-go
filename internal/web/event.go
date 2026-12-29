@@ -132,6 +132,7 @@ type eventData struct {
 	Time     string
 	Fields   []eventField // trường đã chuẩn hoá có giá trị
 	Others   []eventField // cột chỉ để xem
+	Geo      bool         // sự kiện mang dữ liệu GeoIP, nên trang ghi công nguồn của nó
 	Raw      *eventValue  // log gốc; nil khi rỗng
 	Unmapped []eventField
 	BadJSON  string // unmapped_json khi không đọc được thành đối tượng
@@ -206,6 +207,7 @@ func eventDetail(rec query.Record, zone *time.Location) eventData {
 	}
 	for _, c := range rec.Others {
 		d.Weak = d.Weak || c.Name == "source_auth" && c.Value == sourceAuthAddress
+		d.Geo = d.Geo || c.Name == "geo_version" && c.Value != ""
 		if c.Value != "" {
 			d.Others = append(d.Others, oneValue(c.Name, eventValue{Text: printable(c.Value)}))
 		}

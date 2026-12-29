@@ -44,6 +44,9 @@ var pools = func() map[query.Field][]string {
 	}
 	ips := []string{"", "45.9.1.2", "10.0.0.7", "2001:db8::1", "::1", "255.255.255.255", "0.0.0.0", "fe80::1"}
 	ports := []string{"", "22", "80", "1024", "65535"}
+	countries := []string{"", "VN", "US", "SE"}
+	cities := []string{"", "Hanoi", "hanoi", "Đà Nẵng", "Linköping", "007"}
+	asns := []string{"", "7", "209", "45899", "4294967295"}
 	return map[query.Field][]string{
 		query.FieldClassUID:       {"0", "1007", "3002"},
 		query.FieldCategoryUID:    {"0", "1", "3"},
@@ -69,6 +72,14 @@ var pools = func() map[query.Field][]string {
 		// Hai trường của access log: đường dẫn do người ngoài gửi nên lấy cả ký tự phải thoát, mã trả lời là cột UInt16.
 		query.FieldHTTPURL:    {"", "/", "/admin", "/ADMIN", "/?q=%27+OR+1=1", `/a\b`, "/đặng", "/{p0:String}"},
 		query.FieldHTTPStatus: {"", "200", "404", "500", "65535"},
+		query.FieldSrcCountry: countries,
+		query.FieldSrcCity:    cities,
+		query.FieldSrcASN:     asns,
+		query.FieldSrcASName:  text,
+		query.FieldDstCountry: countries,
+		query.FieldDstCity:    cities,
+		query.FieldDstASN:     asns,
+		query.FieldDstASName:  text,
 	}
 }()
 
@@ -164,8 +175,8 @@ func insertReceived(t *testing.T, db string, rows []query.Row, delay func(i int)
 		srcIP, dstIP   = strs(query.FieldSrcIP), strs(query.FieldDstIP)
 		u8Fields       = []query.Field{query.FieldSeverityID, query.FieldStatusID, query.FieldTruncated, query.FieldTimeSuspect}
 		u16Fields      = []query.Field{query.FieldCategoryUID, query.FieldActivityID, query.FieldSrcPort, query.FieldDstPort, query.FieldHTTPStatus}
-		u32Fields      = []query.Field{query.FieldClassUID, query.FieldOriginalSize}
-		columnNames    = map[query.Field]string{query.FieldSeverityID: "severity_id", query.FieldStatusID: "status_id", query.FieldTruncated: "truncated", query.FieldTimeSuspect: "time_suspect", query.FieldCategoryUID: "category_uid", query.FieldActivityID: "activity_id", query.FieldSrcPort: "src_port", query.FieldDstPort: "dst_port", query.FieldClassUID: "class_uid", query.FieldOriginalSize: "original_size", query.FieldHTTPStatus: "http_status"}
+		u32Fields      = []query.Field{query.FieldClassUID, query.FieldOriginalSize, query.FieldSrcASN, query.FieldDstASN}
+		columnNames    = map[query.Field]string{query.FieldSeverityID: "severity_id", query.FieldStatusID: "status_id", query.FieldTruncated: "truncated", query.FieldTimeSuspect: "time_suspect", query.FieldCategoryUID: "category_uid", query.FieldActivityID: "activity_id", query.FieldSrcPort: "src_port", query.FieldDstPort: "dst_port", query.FieldClassUID: "class_uid", query.FieldOriginalSize: "original_size", query.FieldHTTPStatus: "http_status", query.FieldSrcASN: "src_asn", query.FieldDstASN: "dst_asn"}
 	)
 	for i := range rows {
 		b, err := hex.DecodeString(rows[i].Values[query.FieldEventID])
@@ -211,6 +222,12 @@ func insertReceived(t *testing.T, db string, rows []query.Row, delay func(i int)
 		{Name: "raw_data", Values: strs(query.FieldRawData)},
 		{Name: "dns_query", Values: strs(query.FieldDNSQuery)},
 		{Name: "unmapped_json", Values: strs(query.FieldUnmapped)},
+		{Name: "src_country", Values: strs(query.FieldSrcCountry)},
+		{Name: "src_city", Values: strs(query.FieldSrcCity)},
+		{Name: "src_as_org", Values: strs(query.FieldSrcASName)},
+		{Name: "dst_country", Values: strs(query.FieldDstCountry)},
+		{Name: "dst_city", Values: strs(query.FieldDstCity)},
+		{Name: "dst_as_org", Values: strs(query.FieldDstASName)},
 	}
 	for f, v := range u8 {
 		columns = append(columns, chquery.Column{Name: columnNames[f], Values: v})

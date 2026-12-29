@@ -311,6 +311,7 @@ func (s *Site) refusedSearch(w http.ResponseWriter, r *http.Request, who auth.Pr
 
 // resultData là dữ liệu của trang một câu tìm.
 type resultData struct {
+	Geo               bool // câu đọc trường GeoIP, nên trang ghi công nguồn của nó
 	ID, State, Window string
 	Notice            string // vì sao việc vừa làm không được
 	Warnings          []string
@@ -430,6 +431,7 @@ func (s *Site) showResult(w http.ResponseWriter, r *http.Request, who auth.Princ
 			return
 		default:
 			data.fill(p, page, zone, linksEvents(job.Query))
+			data.Geo = readsGeo(job.Query)
 		}
 	}
 	s.render(w, r, status, s.pages.result, view{Title: "Kết quả tìm", Who: who, Data: data}, echoes...)
@@ -452,6 +454,12 @@ func (d *resultData) fill(p search.Page, page int, zone *time.Location, linkEven
 	if p.Next > 0 {
 		d.Next = at(p.Next)
 	}
+}
+
+// readsGeo báo câu q đọc dữ liệu GeoIP, để trang kết quả ghi công nguồn của nó. Câu không đọc được thì không.
+func readsGeo(q string) bool {
+	plan, err := query.Compile(q)
+	return err == nil && plan.ReadsGeo()
 }
 
 // linksEvents báo bảng của câu q là danh sách sự kiện với giờ thật (query.Plan.ListsEvents). Câu không đọc được thì

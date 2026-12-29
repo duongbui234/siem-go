@@ -181,6 +181,10 @@ func Columns(rows []Row) []chquery.Column {
 		severityID, statusID, storageClass, suspect = make([]uint8, n), make([]uint8, n), make([]uint8, n), make([]uint8, n)
 		truncated                                   = make([]uint8, n)
 		originSources                               = make([][]string, n)
+		srcCity, srcASOrg, dstCountry, dstCity      = make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+		dstASOrg, geoVersion                        = make([]string, n), make([]string, n)
+		srcASN, dstASN                              = make([]uint32, n), make([]uint32, n)
+		srcLat, srcLon, dstLat, dstLon              = make([]*float32, n), make([]*float32, n), make([]*float32, n), make([]*float32, n)
 		originalSize                                = make([]uint32, n)
 		srcIP, dstIP                                = make([][16]byte, n), make([][16]byte, n)
 		topicID                                     = make([]uuid.UUID, n)
@@ -200,6 +204,13 @@ func Columns(rows []Row) []chquery.Column {
 		processName[i], processCmd[i] = r.cols.GetProcessName(), r.cols.GetProcessCmdLine()
 		httpURL[i], httpStatus[i], dnsQuery[i] = r.cols.GetHttpUrl(), r.httpStatus, r.cols.GetDnsQuery()
 		srcCountry[i] = r.cols.GetSrcCountry()
+		// Trường GeoIP (LLD 11d). Toạ độ là con trỏ: vắng thì ghi NULL, không ghi 0.
+		srcCity[i], srcASN[i], srcASOrg[i] = r.cols.GetSrcCity(), r.cols.GetSrcAsn(), r.cols.GetSrcAsOrg()
+		dstCountry[i], dstCity[i], dstASN[i], dstASOrg[i] = r.cols.GetDstCountry(), r.cols.GetDstCity(), r.cols.GetDstAsn(), r.cols.GetDstAsOrg()
+		if c := r.cols; c != nil {
+			srcLat[i], srcLon[i], dstLat[i], dstLon[i] = c.SrcLat, c.SrcLon, c.DstLat, c.DstLon
+		}
+		geoVersion[i] = r.cols.GetGeoVersion()
 		if r.ev.GetTimeSuspect() {
 			suspect[i] = 1
 		}
@@ -242,6 +253,18 @@ func Columns(rows []Row) []chquery.Column {
 		{Name: "http_status", Values: httpStatus},
 		{Name: "dns_query", Values: dnsQuery},
 		{Name: "src_country", Values: srcCountry},
+		{Name: "src_city", Values: srcCity},
+		{Name: "src_asn", Values: srcASN},
+		{Name: "src_as_org", Values: srcASOrg},
+		{Name: "src_lat", Values: srcLat},
+		{Name: "src_lon", Values: srcLon},
+		{Name: "dst_country", Values: dstCountry},
+		{Name: "dst_city", Values: dstCity},
+		{Name: "dst_asn", Values: dstASN},
+		{Name: "dst_as_org", Values: dstASOrg},
+		{Name: "dst_lat", Values: dstLat},
+		{Name: "dst_lon", Values: dstLon},
+		{Name: "geo_version", Values: geoVersion},
 		{Name: "time_suspect", Values: suspect},
 		{Name: "parse_error", Values: parseError},
 		{Name: "raw_data", Values: rawData},

@@ -52,7 +52,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up lần 1: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7, 8}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7, 8, 9}, got); diff != "" {
 		t.Errorf("Up lần 1 áp (-muốn +nhận):\n%s", diff)
 	}
 	tables := testkit.ClickHouseExec(t, "SELECT name FROM system.tables WHERE database = '"+db+"' ORDER BY name")
@@ -68,7 +68,7 @@ func TestUpRerunDownUp(t *testing.T) {
 		t.Errorf("Up lần 2 áp %v, muốn không áp gì", got)
 	}
 
-	for _, want := range []int{8, 7, 6, 5, 4, 3, 2, 1, 0} {
+	for _, want := range []int{9, 8, 7, 6, 5, 4, 3, 2, 1, 0} {
 		v, err := m.Down(ctx)
 		if err != nil {
 			t.Fatalf("Down (muốn gỡ %d): %v", want, err)
@@ -85,7 +85,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up sau Down: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7, 8}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7, 8, 9}, got); diff != "" {
 		t.Errorf("Up sau Down áp (-muốn +nhận):\n%s", diff)
 	}
 }
@@ -103,7 +103,7 @@ func TestUp_EventSizeOnInstallWithData(t *testing.T) {
 		t.Fatalf("Up: %v", err)
 	}
 	// Lùi về lược đồ của bản cài trước 0005.
-	for _, want := range []int{8, 7, 6, 5} {
+	for _, want := range []int{9, 8, 7, 6, 5} {
 		if v, err := m.Down(ctx); err != nil || v != want {
 			t.Fatalf("Down = %d, %v; muốn gỡ %d", v, err, want)
 		}
@@ -131,7 +131,7 @@ func TestUp_EventSizeOnInstallWithData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up trên bảng có dữ liệu: %v", err)
 	}
-	if diff := cmp.Diff([]int{5, 6, 7, 8}, got); diff != "" {
+	if diff := cmp.Diff([]int{5, 6, 7, 8, 9}, got); diff != "" {
 		t.Errorf("Up áp (-muốn +nhận):\n%s", diff)
 	}
 	old := testkit.ClickHouseExec(t, "SELECT truncated, original_size FROM "+db+".events")

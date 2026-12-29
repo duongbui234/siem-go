@@ -24,6 +24,9 @@
 <div id="rows"{{with .Refresh}} data-refresh="{{.}}"{{end}}>
 {{template "panels" .Panels}}
 </div>
+{{- if .Geo}}
+{{template "geocredit"}}
+{{- end}}
 {{- if .Refresh}}
 <script src="/static/app.js" defer></script>
 {{- end}}

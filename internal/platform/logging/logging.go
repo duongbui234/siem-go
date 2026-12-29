@@ -76,6 +76,8 @@ const (
 	KeyProtocol    = "protocol"  // giao thức của cổng HTTP nhận log: lines, hec, otlp
 	KeyDashboard   = "dashboard" // mã trang dashboard, từ tệp trang
 	KeyPanel       = "panel"     // số thứ tự ô trong trang, đếm từ 1; không bao giờ câu của ô
+	KeyPath        = "path"      // đường dẫn một tệp trên máy, do người vận hành đặt
+	KeyGeoIP       = "geoip_db"  // loại tệp GeoIP: city hay asn
 )
 
 const redacted = "[redacted]"

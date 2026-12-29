@@ -284,3 +284,28 @@ func TestFields_EveryFieldUsable(t *testing.T) {
 		}
 	}
 }
+
+// TestPlan_ReadsGeo: kế hoạch nói đúng câu có đọc dữ liệu GeoIP hay không, ở điều kiện, sau dấu | hay ở lệnh sau stats.
+// Trang kết quả dựa vào đó để ghi công DB-IP.
+func TestPlan_ReadsGeo(t *testing.T) {
+	t.Parallel()
+	for src, want := range map[string]bool{
+		"src_endpoint.location.country=VN":                               true,
+		"dst_endpoint.location.city=London":                              true,
+		"src_endpoint.autonomous_system.number>0":                        true,
+		"* | top dst_endpoint.autonomous_system.name":                    true,
+		"* | stats count() by src_endpoint.location.country":             true,
+		"* | where src_endpoint.location.city=\"Hanoi\"":                 true,
+		"* | table user.name, src_endpoint.location.country":             true,
+		"* | stats dc(src_endpoint.location.country)":                    true,
+		"* | timechart span=1h count() by dst_endpoint.location.country": true,
+		"* | eval c=src_endpoint.location.country | table c":             true,
+		"user.name=root":                                 false,
+		"* | top src_endpoint.ip":                        false,
+		"* | stats count() by user.name | where count>1": false,
+	} {
+		if got := compile(t, src).ReadsGeo(); got != want {
+			t.Errorf("ReadsGeo(%q) = %v, muốn %v", src, got, want)
+		}
+	}
+}

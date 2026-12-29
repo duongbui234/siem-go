@@ -118,6 +118,7 @@ type Normalizer struct {
 	m       *Metrics
 	// dlqTopic là nhãn topic của siem_dlq_records_total: tên thật, để người vận hành tìm đúng topic.
 	dlqTopic string
+	geo      GeoIP // nil khi không nối GeoIP
 
 	base      map[string]parsers.Parser // parser của binary
 	overrides map[string]parsers.Parser // WithParser, chỉ test đặt; thắng mọi thứ cùng tên
@@ -192,6 +193,9 @@ func WithParser(p parsers.Parser) Option {
 
 // WithUserParsers nối bảng parser của người vận hành; không đặt thì chỉ có parser của binary.
 func WithUserParsers(u UserParsers) Option { return func(n *Normalizer) { n.user = u } }
+
+// WithGeoIP nối nguồn vị trí và nhà mạng của địa chỉ IP (LLD 11d); không đặt thì sự kiện không có các trường đó.
+func WithGeoIP(g GeoIP) Option { return func(n *Normalizer) { n.geo = g } }
 
 // WithClock thay đồng hồ ghi DeadLetter.failed_at.
 func WithClock(now func() time.Time) Option { return func(n *Normalizer) { n.now = now } }
@@ -475,6 +479,10 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 		Masked:        hidden,
 	}
 
+	cols := columns(&ev)
+	// Sau columns vì dùng địa chỉ đã phân tích, trước marshal vì ghi cả vào ocsf_json.
+	n.locate(&ev, cols)
+
 	return &eventv1.NormalizedEvent{
 		SchemaVersion: schemaVersion,
 		EventId:       env.GetEventId(),
@@ -492,7 +500,7 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 		ParserVersion: parserVersion,
 		StorageClass:  policy.StorageClass,
 		ExpiresAt:     timestamppb.New(policy.ExpiresAt(receivedAt)),
-		Columns:       columns(&ev),
+		Columns:       cols,
 		OcsfJson:      marshal(ev),
 		RawData:       env.GetPayload(),
 		UnmappedJson:  unmapped,
@@ -532,12 +540,9 @@ func columns(ev *ocsf.Event) *eventv1.Columns {
 	if ev.User != nil {
 		c.UserName = validUTF8(ev.User.Name)
 	}
-	if ev.SrcEndpoint != nil {
-		c.SrcIp, c.SrcPort = address(ev.SrcEndpoint.IP), ev.SrcEndpoint.Port
-	}
-	if ev.DstEndpoint != nil {
-		c.DstIp, c.DstPort = address(ev.DstEndpoint.IP), ev.DstEndpoint.Port
-	}
+	// Một đầu của kết nối thành hai cột: địa chỉ và cổng.
+	c.SrcIp, c.SrcPort = endpointColumns(ev.SrcEndpoint)
+	c.DstIp, c.DstPort = endpointColumns(ev.DstEndpoint)
 	switch {
 	case ev.Device != nil:
 		c.DeviceHostname = validUTF8(ev.Device.Hostname)
@@ -563,15 +568,17 @@ func columns(ev *ocsf.Event) *eventv1.Columns {
 	return c
 }
 
-// address đổi địa chỉ viết thành 16 byte của cột kho; IPv4 thành dạng IPv4-mapped, khớp cột IPv6 của ClickHouse. Chữ
-// không phải địa chỉ thì nil, tức cột không có giá trị.
-func address(text string) []byte {
-	a, err := netip.ParseAddr(text)
-	if err != nil {
-		return nil
+// endpointColumns trả cột địa chỉ (16 byte, nil khi không đọc được) và cổng của một đầu kết nối; e được nil.
+func endpointColumns(e *ocsf.Endpoint) ([]byte, uint32) {
+	if e == nil {
+		return nil, 0
 	}
-	ip := a.As16()
-	return ip[:]
+	a, err := netip.ParseAddr(e.IP)
+	if err != nil {
+		return nil, e.Port
+	}
+	ip := a.As16() // IPv4 thành dạng IPv4-mapped, khớp cột IPv6 của ClickHouse
+	return ip[:], e.Port
 }
 
 // validUTF8 thay mỗi byte hỏng bằng một U+FFFD, đúng như encoding/json làm khi ghi ocsf_json, để

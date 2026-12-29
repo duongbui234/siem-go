@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,17 +24,19 @@ func (e *Events) Event(ctx context.Context, at time.Time, id string, sources que
 
 	fields := append(query.Fields(), query.FieldDNSQuery, query.FieldUnmapped)
 	var (
-		t       translator
-		b       strings.Builder
-		when    time.Time
-		auth    string
-		parser  string
-		ocsf    string
-		country string
-		origin  []string
+		t      translator
+		b      strings.Builder
+		when   time.Time
+		auth   string
+		parser string
+		ocsf   string
+		geo    string
+		origin []string
+		// Toạ độ của hai đầu, NULL khi không có: không phải trường của câu nên đọc riêng cho trang sự kiện.
+		position [4]*float32
 	)
-	b.WriteString("SELECT time, received_at, ingest_time, source_auth, parser_version, ocsf_version, src_country, " +
-		"origin_source_ids")
+	b.WriteString("SELECT time, received_at, ingest_time, source_auth, parser_version, ocsf_version, " +
+		"geo_version, src_lat, src_lon, dst_lat, dst_lon, origin_source_ids")
 	for _, f := range fields {
 		b.WriteString(", ")
 		b.WriteString(selectExpr(f))
@@ -54,7 +57,10 @@ func (e *Events) Event(ctx context.Context, at time.Time, id string, sources que
 	}
 	defer func() { _ = rows.Close() }()
 	reader := newRowReader(fields)
-	dest := append([]any{&when, &out.ReceivedAt, &out.IngestedAt, &auth, &parser, &ocsf, &country, &origin}, reader.cells...)
+	dest := append([]any{
+		&when, &out.ReceivedAt, &out.IngestedAt, &auth, &parser, &ocsf, &geo,
+		&position[0], &position[1], &position[2], &position[3], &origin,
+	}, reader.cells...)
 	if rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			return query.Record{}, false, readError(err)
@@ -74,7 +80,19 @@ func (e *Events) Event(ctx context.Context, at time.Time, id string, sources que
 		{Name: "source_auth", Value: auth},
 		{Name: "parser_version", Value: parser},
 		{Name: "ocsf_version", Value: ocsf},
-		{Name: "src_country", Value: country},
+		{Name: "src_endpoint.location.lat", Value: coordinate(position[0])},
+		{Name: "src_endpoint.location.long", Value: coordinate(position[1])},
+		{Name: "dst_endpoint.location.lat", Value: coordinate(position[2])},
+		{Name: "dst_endpoint.location.long", Value: coordinate(position[3])},
+		{Name: "geo_version", Value: geo},
 	}
 	return out, true, nil
+}
+
+// coordinate viết một toạ độ Float32 ngắn nhất mà vẫn đúng từng bit, cho trang sự kiện; NULL thành "".
+func coordinate(v *float32) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatFloat(float64(*v), 'f', -1, 32)
 }

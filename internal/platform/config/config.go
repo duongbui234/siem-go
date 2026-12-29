@@ -74,6 +74,8 @@ type Config struct {
 	Recovery Recovery `koanf:"recovery"`
 	// Egress là ngoại lệ của cửa ra Internet.
 	Egress Egress `koanf:"egress"`
+	// Enrich là dữ liệu làm giàu sự kiện lúc chuẩn hoá.
+	Enrich Enrich `koanf:"enrich"`
 	// Probe là sự kiện thử mà target jobs tự gửi; không có token thì không gửi.
 	Probe Probe `koanf:"probe"`
 	// Notify là phần gửi ra ngoài mà không nằm trong PostgreSQL. Các kênh thì khai bằng siemctl notify.
@@ -574,6 +576,9 @@ var envKeys = map[string]string{
 
 	"SIEM_INSTALL_KEY":  "install.key",
 	"SIEM_EGRESS_ALLOW": "egress.allow",
+
+	"SIEM_ENRICH_GEOIP_CITY_FILE": "enrich.geoip.city_file",
+	"SIEM_ENRICH_GEOIP_ASN_FILE":  "enrich.geoip.asn_file",
 
 	"SIEM_NOTIFY_HEARTBEAT_URL": "notify.heartbeat_url",
 

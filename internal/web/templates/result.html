@@ -57,6 +57,9 @@
 {{- else}}
 <p>Không có dòng nào khớp.</p>
 {{- end}}
+{{- if .Geo}}
+{{template "geocredit"}}
+{{- end}}
 {{- if or .Prev .Next}}
 <p class="pager">{{with .First}}<a href="{{.}}">← Trang đầu</a>{{end}}{{with .Prev}} <a href="{{.}}">← Trang trước</a>{{end}}{{with .Next}} <a href="{{.}}">Trang sau →</a>{{end}}</p>
 {{- end}}

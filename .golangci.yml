@@ -194,6 +194,7 @@ linters:
           allow:
             - github.com/duongbui234/siem-go/internal/normalize
             - github.com/duongbui234/siem-go/internal/retention
+            - github.com/duongbui234/siem-go/internal/enrich # tra GeoIP trong bộ nhớ (kien-truc 3.2, LLD 11d)
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform

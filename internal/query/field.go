@@ -1,5 +1,7 @@
 package query
 
+import "slices"
+
 // Field là một trường của sự kiện mà câu truy vấn nói tới được, hoặc cột đếm của stats. Là số chứ
 // không phải chuỗi để kho và bộ tính tra bằng switch hay mảng, và không có cách nào tạo ra một trường
 // không tồn tại từ chữ người dùng gõ mà không qua bảng này.
@@ -21,6 +23,15 @@ const (
 	FieldDstPort
 	FieldSrcIP
 	FieldDstIP
+	// Tám trường GeoIP (LLD 11d mục 3.4): normalizer tra lúc chuẩn hoá. Toạ độ không phải trường của câu.
+	FieldSrcCountry
+	FieldSrcCity
+	FieldSrcASN
+	FieldSrcASName
+	FieldDstCountry
+	FieldDstCity
+	FieldDstASN
+	FieldDstASName
 	FieldUserName
 	FieldDeviceHostname
 	FieldProcessName
@@ -83,6 +94,14 @@ var fields = [...]fieldInfo{
 	FieldDstPort:        {"dst_endpoint.port", KindNumber, true},
 	FieldSrcIP:          {"src_endpoint.ip", KindIP, false},
 	FieldDstIP:          {"dst_endpoint.ip", KindIP, false},
+	FieldSrcCountry:     {"src_endpoint.location.country", KindString, false},
+	FieldSrcCity:        {"src_endpoint.location.city", KindString, false},
+	FieldSrcASN:         {"src_endpoint.autonomous_system.number", KindNumber, true},
+	FieldSrcASName:      {"src_endpoint.autonomous_system.name", KindString, false},
+	FieldDstCountry:     {"dst_endpoint.location.country", KindString, false},
+	FieldDstCity:        {"dst_endpoint.location.city", KindString, false},
+	FieldDstASN:         {"dst_endpoint.autonomous_system.number", KindNumber, true},
+	FieldDstASName:      {"dst_endpoint.autonomous_system.name", KindString, false},
 	FieldUserName:       {"user.name", KindString, false},
 	FieldDeviceHostname: {"device.hostname", KindString, false},
 	FieldProcessName:    {"process.name", KindString, false},
@@ -120,6 +139,28 @@ func (f Field) Kind() Kind {
 		return 0
 	}
 	return fields[f].kind
+}
+
+// IsGeo báo trường lấy từ GeoIP: nước, thành phố, nhà mạng của hai đầu (LLD 11d mục 3.4).
+func (f Field) IsGeo() bool { return f >= FieldSrcCountry && f <= FieldDstASName }
+
+// ReadsGeo báo câu đọc một trường GeoIP: ở điều kiện, ở một lệnh, ở khoá gom hay phép đếm của stats, hay ở cột in ra.
+// Trang web dùng nó để ghi công nguồn dữ liệu vị trí cạnh kết quả. Hàm thuần.
+//
+// fieldsOf chỉ biết điều kiện và các lệnh; cột in ra, khoá gom và trường của phép đếm do từng bộ chạy tự thêm, nên ở đây
+// cũng phải thêm chúng.
+func (p *Plan) ReadsGeo() bool {
+	var base []Field
+	for _, c := range p.cols {
+		base = append(base, c.f)
+	}
+	if p.Stats != nil {
+		base = append(base, p.Stats.By...)
+		for _, a := range p.Stats.Aggs {
+			base = append(base, a.Field)
+		}
+	}
+	return slices.ContainsFunc(fieldsOf(p, base), Field.IsGeo)
 }
 
 // ZeroIsMissing báo trường mà 0 nghĩa là sự kiện không có giá trị: cổng, mã trả lời HTTP và original_size.

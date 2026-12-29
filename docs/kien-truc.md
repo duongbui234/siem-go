@@ -163,7 +163,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im, hạn chứng chỉ, syslog UDP mất gói              | có          |
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
 | `lookup` | Bảng tra: khoá chính xác hoặc dải CIDR, tải danh sách từ ngoài, dò lùi | mới (03) |
-| `enrich` | Tra GeoIP và nhà mạng cho `normalize`. Hôm nay mới có bộ đọc tệp MMDB (`enrich/mmdb`). Không gọi mạng | có |
+| `enrich` | Tra GeoIP và nhà mạng cho `normalize`: nạp hai tệp MMDB, đọc bằng `enrich/mmdb`, nhớ đệm theo bản ghi ([LLD 11d](thiet-ke/11d-geoip.md)). Không gọi mạng | có |
 | `content` | Nội dung người vận hành thêm: hôm nay là parser (biên dịch thử, ghi PostgreSQL, bản chụp), sau này dashboard; luật từ tệp do `detect` giữ. Nội dung đi kèm nằm trong binary ở gói gốc `content/`, nên nâng cấp không đè bản của người dùng | có          |
 | `sigma` | Dịch luật Sigma sang truy vấn, kèm lý do khi không dịch được | mới (03) |
 | `dashboard` | Trang từ tệp YAML, ô, biến, kết quả dùng chung theo quyền và làn chạy riêng. Mỗi ô là một truy vấn đi qua `search.Reader`, không có đường đọc riêng. Bảng kết quả do `web` vẽ thành SVG; độ phủ ATT&CK (ticket 46) chưa có | có |
@@ -206,6 +206,7 @@ flowchart TB
     APP --> SR[source]
     SR --> SN
     NO --> EN[enrich]
+    APP --> EN
     NO --> RT[retention]
     APP --> RT
     CTL --> RT

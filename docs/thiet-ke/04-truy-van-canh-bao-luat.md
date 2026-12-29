@@ -151,8 +151,12 @@ where    = "where" and_expr
 | `http_request.url.url_string` (giai đoạn 3B) | chữ | rỗng |
 | `http_response.code` (giai đoạn 3B) | số | 0 là thiếu |
 | `event_id` | 32 ký tự hex | luôn có |
+| `src_endpoint.location.country`, `.location.city`, `.autonomous_system.name`, và của `dst_endpoint` | chữ | rỗng |
+| `src_endpoint.autonomous_system.number`, `dst_endpoint.autonomous_system.number` | số | 0 là thiếu |
 
-`time` không dùng được trong bộ lọc: khoảng thời gian là tham số riêng, để không câu nào quét cả kho vì quên nó. Hai trường HTTP được thêm khi có parser ghi chúng ([LLD 11](11-noi-dung-va-cai-dat.md) mục 3.9). Trường DNS và quốc gia đã có cột nhưng chưa parser nào ghi; thêm sau là thêm trường, không đổi nghĩa câu nào.
+Tám trường GeoIP thêm ở giai đoạn 3B ([LLD 11d](11d-geoip.md) mục 3.4), do normalizer điền lúc nhận. Sự kiện nhận trước đó không có.
+
+`time` không dùng được trong bộ lọc: khoảng thời gian là tham số riêng, để không câu nào quét cả kho vì quên nó. Hai trường HTTP được thêm khi có parser ghi chúng ([LLD 11](11-noi-dung-va-cai-dat.md) mục 3.9). Trường DNS đã có cột (parser Sysmon ghi nó) nhưng câu chưa gọi tên được; thêm sau là thêm trường, không đổi nghĩa câu nào.
 
 **Ngữ nghĩa.** Mọi giá trị là chuỗi; thiếu là chuỗi rỗng. **Số** là chuỗi khớp `-?[0-9]+(\.[0-9]+)?` có tối đa 15 chữ số.
 

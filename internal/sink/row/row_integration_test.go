@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
@@ -38,7 +39,10 @@ func TestColumns_RoundTrip(t *testing.T) {
 	ev.Columns = &eventv1.Columns{
 		UserName: "root", SrcIp: ev.GetColumns().GetSrcIp(), SrcPort: 52144, DstIp: dst[:], DstPort: 22,
 		DeviceHostname: "web-01", ProcessName: "sshd", ProcessCmdLine: "sshd -D", HttpUrl: "http://x/", HttpStatus: 404,
-		DnsQuery: "example.org", SrcCountry: "VN",
+		DnsQuery:   "example.org",
+		SrcCountry: "VN", SrcCity: "Quy Nhon", SrcAsn: 45899, SrcAsOrg: "VNPT Corp", SrcLat: proto.Float32(13.5), SrcLon: proto.Float32(0),
+		DstCountry: "US", DstCity: "Mountain View", DstAsn: 15169, DstAsOrg: "Google LLC", DstLat: proto.Float32(-37.25), DstLon: proto.Float32(122.5),
+		GeoVersion: "dbip-2026-12",
 	}
 	bare := event() // Base Event: không cột trích
 	bare.EventId = []byte("fedcba9876543210")
@@ -78,6 +82,10 @@ func TestColumns_RoundTrip(t *testing.T) {
 		"device_hostname": {"web-01", ""}, "process_name": {"sshd", ""}, "process_cmd_line": {"sshd -D", ""},
 		"http_url": {"http://x/", ""}, "http_status": {"404", "0"}, "dns_query": {"example.org", ""},
 		"src_country": {"VN", ""}, "time_suspect": {"1", "0"},
+		"src_city": {"Quy Nhon", ""}, "src_asn": {"45899", "0"}, "src_as_org": {"VNPT Corp", ""},
+		"src_lat": {"13.5", `\N`}, "src_lon": {"0", `\N`}, // toạ độ thiếu là NULL, khác điểm 0
+		"dst_country": {"US", ""}, "dst_city": {"Mountain View", ""}, "dst_asn": {"15169", "0"}, "dst_as_org": {"Google LLC", ""},
+		"dst_lat": {"-37.25", `\N`}, "dst_lon": {"122.5", `\N`}, "geo_version": {"dbip-2026-12", ""},
 		"parse_error": {"syntax", ""}, "raw_data": {"Failed password for root", "Failed password for root"},
 		"ocsf_json": {`{"class_uid":3002}`, `{"class_uid":3002}`}, "unmapped_json": {`{"a":1}`, ""},
 		"truncated": {"1", "0"}, "original_size": {"400000", "0"},
@@ -103,7 +111,7 @@ func TestColumns_RoundTrip(t *testing.T) {
 	for i, id := range []string{"0123456789abcdef", "fedcba9876543210"} {
 		exprs := make([]string, len(names))
 		for n, name := range names {
-			exprs[n] = "toString(" + name + ")"
+			exprs[n] = "ifNull(toString(" + name + "), '\\\\N')" // NULL đọc ra là \N
 		}
 		sql := "SELECT [" + strings.Join(exprs, ", ") + "] FROM events WHERE event_id = {id:String}"
 		got := map[string]string{}

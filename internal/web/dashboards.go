@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -41,6 +42,7 @@ type dashboardData struct {
 	// Refresh là địa chỉ lấy lại phần các ô; rỗng khi trang không có gì để chờ.
 	Refresh string
 	Panels  panelsData
+	Geo     bool // có ô đọc trường GeoIP, nên trang ghi công nguồn của nó
 }
 
 // varInput là ô nhập của một biến. Value mang slot của chữ vừa gõ (xem typed), Seen là chữ nói trang đang xem gì.
@@ -82,6 +84,9 @@ func (s *Site) dashboardPage(w http.ResponseWriter, r *http.Request, who auth.Pr
 	}
 	zone := localtime.Zone(who.TimeZone)
 	data := dashboardData{ID: res.Page.ID, Panels: panelsOf(res, zone)}
+	// Kế hoạch của ô là câu đã thế biến, nên biến lọc theo nước chỉ tính khi người xem điền nó. Ô không có kế hoạch là ô
+	// hỏng vì giá trị biến, không hiện số nào.
+	data.Geo = slices.ContainsFunc(res.Panels, func(p api.DashboardPanel) bool { return p.Plan != nil && p.Plan.ReadsGeo() })
 	found := false
 	for _, span := range dashboardSpans {
 		data.Ranges = append(data.Ranges, rangeOption{Value: span.value, Name: span.name, Selected: span.value == res.Earliest})

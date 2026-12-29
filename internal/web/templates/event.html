@@ -37,4 +37,7 @@
 <h2>Khác</h2>
 {{template "fields" .}}
 {{- end}}
+{{- if .Geo}}
+{{template "geocredit"}}
+{{- end}}
 {{- end}}

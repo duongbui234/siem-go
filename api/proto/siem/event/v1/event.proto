@@ -63,4 +63,17 @@ message Columns {
   uint32 http_status = 10;
   string dns_query = 11;
   string src_country = 12;               // ISO 3166-1 alpha-2
+  // GeoIP do normalizer tra lúc chuẩn hoá (LLD 11d), không bao giờ lấy từ dòng log. Số 13 tới 19 chừa cho cột khác.
+  string src_city = 20;
+  uint32 src_asn = 21;                   // số hiệu nhà mạng; 0 là không có
+  string src_as_org = 22;
+  optional float src_lat = 23;           // vắng là không có: 0,0 là một điểm có thật
+  optional float src_lon = 24;
+  string dst_country = 25;
+  string dst_city = 26;
+  uint32 dst_asn = 27;
+  string dst_as_org = 28;
+  optional float dst_lat = 29;
+  optional float dst_lon = 30;
+  string geo_version = 31;               // bản dữ liệu GeoIP đã dùng, ví dụ "dbip-2026-12"
 }

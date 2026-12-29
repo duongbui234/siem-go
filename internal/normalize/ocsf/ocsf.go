@@ -111,6 +111,23 @@ type Endpoint struct {
 	IP       string `json:"ip,omitempty"`
 	Port     uint32 `json:"port,omitempty"`
 	Hostname string `json:"hostname,omitempty"`
+	// Location và AutonomousSystem chỉ Normalizer ghi, từ GeoIP theo IP (LLD 11d mục 3.3); parser không ghi được.
+	Location         *Location         `json:"location,omitempty"`
+	AutonomousSystem *AutonomousSystem `json:"autonomous_system,omitempty"`
+}
+
+// Location là đối tượng location của OCSF, phần GeoIP cho được. Lat và Long là con trỏ vì 0 là giá trị thật.
+type Location struct {
+	City    string   `json:"city,omitempty"`
+	Country string   `json:"country,omitempty"` // ISO 3166-1 alpha-2
+	Lat     *float32 `json:"lat,omitempty"`
+	Long    *float32 `json:"long,omitempty"`
+}
+
+// AutonomousSystem là đối tượng autonomous_system của OCSF: mạng (nhà mạng) sở hữu địa chỉ.
+type AutonomousSystem struct {
+	Number uint32 `json:"number,omitempty"`
+	Name   string `json:"name,omitempty"`
 }
 
 // Device là máy sinh ra bản ghi, dùng cho Base Event khi chỉ đọc được header syslog.

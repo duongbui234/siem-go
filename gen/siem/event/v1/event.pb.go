@@ -306,8 +306,21 @@ type Columns struct {
 	HttpStatus     uint32                 `protobuf:"varint,10,opt,name=http_status,json=httpStatus,proto3" json:"http_status,omitempty"`
 	DnsQuery       string                 `protobuf:"bytes,11,opt,name=dns_query,json=dnsQuery,proto3" json:"dns_query,omitempty"`
 	SrcCountry     string                 `protobuf:"bytes,12,opt,name=src_country,json=srcCountry,proto3" json:"src_country,omitempty"` // ISO 3166-1 alpha-2
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// GeoIP do normalizer tra lúc chuẩn hoá (LLD 11d), không bao giờ lấy từ dòng log. Số 13 tới 19 chừa cho cột khác.
+	SrcCity       string   `protobuf:"bytes,20,opt,name=src_city,json=srcCity,proto3" json:"src_city,omitempty"`
+	SrcAsn        uint32   `protobuf:"varint,21,opt,name=src_asn,json=srcAsn,proto3" json:"src_asn,omitempty"` // số hiệu nhà mạng; 0 là không có
+	SrcAsOrg      string   `protobuf:"bytes,22,opt,name=src_as_org,json=srcAsOrg,proto3" json:"src_as_org,omitempty"`
+	SrcLat        *float32 `protobuf:"fixed32,23,opt,name=src_lat,json=srcLat,proto3,oneof" json:"src_lat,omitempty"` // vắng là không có: 0,0 là một điểm có thật
+	SrcLon        *float32 `protobuf:"fixed32,24,opt,name=src_lon,json=srcLon,proto3,oneof" json:"src_lon,omitempty"`
+	DstCountry    string   `protobuf:"bytes,25,opt,name=dst_country,json=dstCountry,proto3" json:"dst_country,omitempty"`
+	DstCity       string   `protobuf:"bytes,26,opt,name=dst_city,json=dstCity,proto3" json:"dst_city,omitempty"`
+	DstAsn        uint32   `protobuf:"varint,27,opt,name=dst_asn,json=dstAsn,proto3" json:"dst_asn,omitempty"`
+	DstAsOrg      string   `protobuf:"bytes,28,opt,name=dst_as_org,json=dstAsOrg,proto3" json:"dst_as_org,omitempty"`
+	DstLat        *float32 `protobuf:"fixed32,29,opt,name=dst_lat,json=dstLat,proto3,oneof" json:"dst_lat,omitempty"`
+	DstLon        *float32 `protobuf:"fixed32,30,opt,name=dst_lon,json=dstLon,proto3,oneof" json:"dst_lon,omitempty"`
+	GeoVersion    string   `protobuf:"bytes,31,opt,name=geo_version,json=geoVersion,proto3" json:"geo_version,omitempty"` // bản dữ liệu GeoIP đã dùng, ví dụ "dbip-2026-12"
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Columns) Reset() {
@@ -424,6 +437,90 @@ func (x *Columns) GetSrcCountry() string {
 	return ""
 }
 
+func (x *Columns) GetSrcCity() string {
+	if x != nil {
+		return x.SrcCity
+	}
+	return ""
+}
+
+func (x *Columns) GetSrcAsn() uint32 {
+	if x != nil {
+		return x.SrcAsn
+	}
+	return 0
+}
+
+func (x *Columns) GetSrcAsOrg() string {
+	if x != nil {
+		return x.SrcAsOrg
+	}
+	return ""
+}
+
+func (x *Columns) GetSrcLat() float32 {
+	if x != nil && x.SrcLat != nil {
+		return *x.SrcLat
+	}
+	return 0
+}
+
+func (x *Columns) GetSrcLon() float32 {
+	if x != nil && x.SrcLon != nil {
+		return *x.SrcLon
+	}
+	return 0
+}
+
+func (x *Columns) GetDstCountry() string {
+	if x != nil {
+		return x.DstCountry
+	}
+	return ""
+}
+
+func (x *Columns) GetDstCity() string {
+	if x != nil {
+		return x.DstCity
+	}
+	return ""
+}
+
+func (x *Columns) GetDstAsn() uint32 {
+	if x != nil {
+		return x.DstAsn
+	}
+	return 0
+}
+
+func (x *Columns) GetDstAsOrg() string {
+	if x != nil {
+		return x.DstAsOrg
+	}
+	return ""
+}
+
+func (x *Columns) GetDstLat() float32 {
+	if x != nil && x.DstLat != nil {
+		return *x.DstLat
+	}
+	return 0
+}
+
+func (x *Columns) GetDstLon() float32 {
+	if x != nil && x.DstLon != nil {
+		return *x.DstLon
+	}
+	return 0
+}
+
+func (x *Columns) GetGeoVersion() string {
+	if x != nil {
+		return x.GeoVersion
+	}
+	return ""
+}
+
 var File_siem_event_v1_event_proto protoreflect.FileDescriptor
 
 const file_siem_event_v1_event_proto_rawDesc = "" +
@@ -466,7 +563,7 @@ const file_siem_event_v1_event_proto_rawDesc = "" +
 	"\ttruncated\x18\x1e \x01(\bR\ttruncated\x12#\n" +
 	"\roriginal_size\x18\x1f \x01(\rR\foriginalSize\x12*\n" +
 	"\x11origin_source_ids\x18  \x03(\tR\x0foriginSourceIdsJ\x04\b\x03\x10\x04J\x04\b\x05\x10\x06J\x04\b\x12\x10\x13J\x04\b\x19\x10\x1aR\ttenant_idR\x11ingest_attempt_idR\acold_atR\n" +
-	"ioc_labels\"\xfa\x02\n" +
+	"ioc_labels\"\x88\x06\n" +
 	"\aColumns\x12\x1b\n" +
 	"\tuser_name\x18\x01 \x01(\tR\buserName\x12\x15\n" +
 	"\x06src_ip\x18\x02 \x01(\fR\x05srcIp\x12\x19\n" +
@@ -482,7 +579,31 @@ const file_siem_event_v1_event_proto_rawDesc = "" +
 	"httpStatus\x12\x1b\n" +
 	"\tdns_query\x18\v \x01(\tR\bdnsQuery\x12\x1f\n" +
 	"\vsrc_country\x18\f \x01(\tR\n" +
-	"srcCountryB:Z8github.com/duongbui234/siem-go/gen/siem/event/v1;eventv1b\x06proto3"
+	"srcCountry\x12\x19\n" +
+	"\bsrc_city\x18\x14 \x01(\tR\asrcCity\x12\x17\n" +
+	"\asrc_asn\x18\x15 \x01(\rR\x06srcAsn\x12\x1c\n" +
+	"\n" +
+	"src_as_org\x18\x16 \x01(\tR\bsrcAsOrg\x12\x1c\n" +
+	"\asrc_lat\x18\x17 \x01(\x02H\x00R\x06srcLat\x88\x01\x01\x12\x1c\n" +
+	"\asrc_lon\x18\x18 \x01(\x02H\x01R\x06srcLon\x88\x01\x01\x12\x1f\n" +
+	"\vdst_country\x18\x19 \x01(\tR\n" +
+	"dstCountry\x12\x19\n" +
+	"\bdst_city\x18\x1a \x01(\tR\adstCity\x12\x17\n" +
+	"\adst_asn\x18\x1b \x01(\rR\x06dstAsn\x12\x1c\n" +
+	"\n" +
+	"dst_as_org\x18\x1c \x01(\tR\bdstAsOrg\x12\x1c\n" +
+	"\adst_lat\x18\x1d \x01(\x02H\x02R\x06dstLat\x88\x01\x01\x12\x1c\n" +
+	"\adst_lon\x18\x1e \x01(\x02H\x03R\x06dstLon\x88\x01\x01\x12\x1f\n" +
+	"\vgeo_version\x18\x1f \x01(\tR\n" +
+	"geoVersionB\n" +
+	"\n" +
+	"\b_src_latB\n" +
+	"\n" +
+	"\b_src_lonB\n" +
+	"\n" +
+	"\b_dst_latB\n" +
+	"\n" +
+	"\b_dst_lonB:Z8github.com/duongbui234/siem-go/gen/siem/event/v1;eventv1b\x06proto3"
 
 var (
 	file_siem_event_v1_event_proto_rawDescOnce sync.Once
@@ -521,6 +642,7 @@ func file_siem_event_v1_event_proto_init() {
 	if File_siem_event_v1_event_proto != nil {
 		return
 	}
+	file_siem_event_v1_event_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

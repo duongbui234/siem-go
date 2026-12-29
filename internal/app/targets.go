@@ -14,6 +14,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/enrich"
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/normalize"
@@ -105,6 +106,13 @@ func newNormalizer(ctx context.Context, d Deps) (Service, error) {
 	for _, p := range d.Parsers {
 		opts = append(opts, normalize.WithParser(p))
 	}
+	geoMetrics, err := enrich.NewMetrics(d.Metrics)
+	if err != nil {
+		return nil, fmt.Errorf("normalizer: %w", err)
+	}
+	// Tệp GeoIP thiếu hay hỏng chỉ được ghi log: chuẩn hoá vẫn chạy, sự kiện thiếu vị trí (INV-15).
+	city, asn := d.Config.GeoIPFiles()
+	opts = append(opts, normalize.WithGeoIP(enrich.Load(enrich.Files{City: city, ASN: asn}, d.Logger, geoMetrics)))
 	fill, err := kafkax.NewFill(normalizerQueue(d), d.Logger, d.Metrics)
 	if err != nil {
 		return nil, fmt.Errorf("normalizer: %w", err)
