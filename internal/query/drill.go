@@ -130,6 +130,57 @@ func RowCondition(p *Plan, conds []Condition) (string, error) {
 	return s, nil
 }
 
+// Drill dựng câu liệt kê các sự kiện của một nhóm trong kết quả của p, cho liên kết "bấm vào một cột" của dashboard:
+// bộ lọc của p, thêm column = value, và hai mốc from, to là đúng khoảng p đã đếm. column là tên cột khoá như bảng kết
+// quả in ra. Khác Narrow, câu không thêm điều kiện nguồn nào: ô dashboard đếm đúng những nguồn người xem được đọc, câu
+// tìm mở ra cũng vậy.
+//
+// ok = false, tức không có liên kết, khi không chắc câu mới ra đúng sự kiện của nhóm: p không gom bằng stats, top hay
+// rare; column không phải khoá gom; có lệnh trước stats (nó lọc hay sửa dòng mà bộ lọc không nói được); sau stats có
+// lệnh đổi giá trị (eval, rex, rename); value rỗng (nhóm của sự kiện thiếu trường); hay câu in ra đọc lại khác đi.
+// Giá trị do người gửi log đặt, nên câu được dựng bằng cây rồi biên dịch lại như Narrow.
+func Drill(p *Plan, column, value string, from, to time.Time) (string, bool) {
+	if p == nil || p.Stats == nil || value == "" || len(p.Pre) > 0 {
+		return "", false
+	}
+	switch p.Stats.Cmd {
+	case GatherStats, GatherTop, GatherRare:
+	case GatherTimechart, GatherChart:
+		return "", false
+	}
+	for _, s := range p.Post {
+		switch s.(type) {
+		case *Sort, *Head, *Tail, *Where, *Project, *Dedup:
+		default:
+			return "", false
+		}
+	}
+	i := slices.IndexFunc(p.Stats.By, func(f Field) bool { return fieldName(f, p.Stats, p.Extra) == column })
+	if i < 0 {
+		return "", false
+	}
+	cond := &Compare{Field: p.Stats.By[i], Op: OpEq, Value: Value{Text: value}}
+	out := Plan{
+		Filter: and(p.Filter, cond), Extra: p.Extra,
+		Earliest: &Bound{Text: from.Format(time.RFC3339Nano)}, Latest: &Bound{Text: to.Format(time.RFC3339Nano)},
+	}
+	q := out.String()
+	again, err := Compile(q)
+	if err != nil || again.String() != q {
+		return "", false
+	}
+	// Điều kiện vừa thêm phải đứng cuối, đúng trường và đúng giá trị: một giá trị mà đọc lại thành thứ khác là câu khác.
+	last := again.Filter
+	if all, ok := again.Filter.(*And); ok {
+		last = all.Args[len(all.Args)-1]
+	}
+	c, ok := last.(*Compare)
+	if !ok || c.Op != OpEq || c.Value.Text != value || fieldName(c.Field, nil, again.Extra) != column {
+		return "", false
+	}
+	return q, true
+}
+
 // errNotExact là câu in ra mà đọc lại thành điều kiện khác.
 var errNotExact = errors.New("query: the values cannot be written as an exact condition")
 

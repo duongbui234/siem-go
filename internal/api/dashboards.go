@@ -35,6 +35,41 @@ type (
 	DashboardResult = dashboard.Result
 	// DashboardPage là một trang như tệp khai.
 	DashboardPage = dashboard.Page
+	// DashboardPanelSpec là một ô như tệp khai.
+	DashboardPanelSpec = dashboard.PanelSpec
+	// DashboardPanel là một ô kèm số của nó.
+	DashboardPanel = dashboard.Panel
+	// DashboardOrigin là nơi yêu cầu tới, đi vào dòng kiểm toán.
+	DashboardOrigin = dashboard.Origin
+	// DashboardInputError là tham số người xem đưa sai.
+	DashboardInputError = dashboard.InputError
+	// DashboardViz là kiểu vẽ của một ô.
+	DashboardViz = dashboard.Viz
+)
+
+// Hằng và lỗi của trang dashboard mà phần web cần.
+const (
+	ActionDashboardView = dashboard.ViewAction
+
+	DashboardCodeBusy        = dashboard.CodeBusy
+	DashboardCodeBadVariable = dashboard.CodeBadVariable
+
+	DashboardDone    = dashboard.StateDone
+	DashboardStale   = dashboard.StateStale
+	DashboardPending = dashboard.StatePending
+	DashboardFailed  = dashboard.StateFailed
+
+	DashboardNumber = dashboard.VizNumber
+	DashboardLine   = dashboard.VizLine
+	DashboardBar    = dashboard.VizBar
+	DashboardTable  = dashboard.VizTable
+	DashboardMap    = dashboard.VizMap
+)
+
+// Lỗi của Dashboards.View mà phần web phân biệt.
+var (
+	ErrNoDashboard        = dashboard.ErrNoPage
+	ErrDashboardForbidden = dashboard.ErrForbidden
 )
 
 // auditRecorder ghi dòng kiểm toán của một lượt xem, không kèm thay đổi dữ liệu nào.
@@ -87,7 +122,9 @@ type dashboardView struct {
 type dashboardPanel struct {
 	Title string `json:"title"`
 	Viz   string `json:"viz"`
-	Size  struct {
+	// Of là cột tổng của một ô tỉ lệ; vắng ở ô thường.
+	Of   string `json:"of,omitempty"`
+	Size struct {
 		W int `json:"w"`
 		H int `json:"h"`
 	} `json:"size"`
@@ -159,7 +196,7 @@ func (h *Handler) viewDashboard(r *http.Request, by Caller) ([]byte, *apiError) 
 // panelJSON đổi một ô sang JSON; giờ viết UTC như mọi giờ của REST.
 func panelJSON(p dashboard.Panel) dashboardPanel {
 	out := dashboardPanel{
-		Title: p.Spec.Title, Viz: string(p.Spec.Viz), Query: p.Query, State: string(p.State),
+		Title: p.Spec.Title, Viz: string(p.Spec.Viz), Of: p.Spec.Of, Query: p.Query, State: string(p.State),
 		Columns: p.Columns, Rows: p.Rows, Partial: p.Partial,
 	}
 	out.Size.W, out.Size.H = p.Spec.Width, p.Spec.Height
@@ -175,18 +212,29 @@ func panelJSON(p dashboard.Panel) dashboardPanel {
 // utc viết một mốc theo timeFormat của REST.
 func utc(t time.Time) string { return t.UTC().Format(timeFormat) }
 
-// parseViewParams đọc tham số của một lượt xem: earliest, latest, var.<tên>, mỗi cái nhiều nhất một lần. Tham số lạ hay
-// lặp là 400, để người gọi gõ sai không nhận một trang khác điều họ hỏi.
+// parseViewParams đọc tham số của một lượt xem REST; lỗi là 400.
 func parseViewParams(r *http.Request) (dashboard.Request, *apiError) {
-	const want = "Allowed parameters are earliest, latest and var.<name>, each at most once"
 	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return dashboard.Request{}, badParameter(want)
+	if err == nil {
+		var req dashboard.Request
+		if req, err = ParseDashboardQuery(r.PathValue("id"), values); err == nil {
+			return req, nil
+		}
 	}
-	req := dashboard.Request{Page: r.PathValue("id"), Vars: map[string]string{}}
+	return dashboard.Request{}, badParameter("Allowed parameters are earliest, latest and var.<name>, each at most once")
+}
+
+// errDashboardParams là tham số lạ hay lặp.
+var errDashboardParams = errors.New("unknown or repeated dashboard parameter")
+
+// ParseDashboardQuery đọc tham số của một lượt xem trang id: earliest, latest, var.<tên>, mỗi cái nhiều nhất một lần.
+// Dùng chung cho REST và trang web, để hai cửa nhận đúng cùng thứ. Tham số lạ hay lặp là lỗi, để người gọi gõ sai không
+// nhận một trang khác điều họ hỏi. Giá trị chưa được kiểm ở đây: Dashboards.View kiểm và trả *DashboardInputError.
+func ParseDashboardQuery(id string, values url.Values) (DashboardRequest, error) {
+	req := dashboard.Request{Page: id, Vars: map[string]string{}}
 	for key, v := range values {
 		if len(v) != 1 {
-			return dashboard.Request{}, badParameter(want)
+			return dashboard.Request{}, errDashboardParams
 		}
 		name, isVar := strings.CutPrefix(key, "var.")
 		switch {
@@ -197,7 +245,7 @@ func parseViewParams(r *http.Request) (dashboard.Request, *apiError) {
 		case isVar && name != "":
 			req.Vars[name] = v[0]
 		default:
-			return dashboard.Request{}, badParameter(want)
+			return dashboard.Request{}, errDashboardParams
 		}
 	}
 	return req, nil

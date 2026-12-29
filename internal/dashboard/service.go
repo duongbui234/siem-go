@@ -526,7 +526,7 @@ func (s *Service) run(ctx context.Context, c computation) (res *result) {
 		return failed(re.Code, re.Detail)
 	}
 	if len(table.Rows) > maxRows {
-		table.Rows = slices.Clip(table.Rows[:maxRows])
+		table.Rows = keep(table.Rows, plan)
 		table.Partial = true
 		if !slices.Contains(table.Flags, query.FlagStoredRows) {
 			table.Flags = append(slices.Clip(table.Flags), query.FlagStoredRows)
@@ -535,6 +535,15 @@ func (s *Service) run(ctx context.Context, c computation) (res *result) {
 	s.m.runs.WithLabelValues("done").Inc()
 	table.Evidence = nil // trang chưa dùng, và nó giữ mã sự kiện của từng nhóm trong RAM
 	return &result{at: start, done: time.Now(), from: r.From, to: r.To, table: table, size: sizeOf(table)}
+}
+
+// keep cắt một bảng còn maxRows dòng. timechart không lệnh sau xếp theo giờ tăng dần, nên giữ đuôi: cắt đầu danh sách
+// là mất những ô gần hiện tại nhất, đúng phần người trực cần. Bảng khác giữ đầu, theo thứ tự câu đã xếp.
+func keep(rows [][]string, plan *query.Plan) [][]string {
+	if plan.Stats != nil && plan.Stats.Cmd == query.GatherTimechart && len(plan.Post) == 0 {
+		return slices.Clone(rows[len(rows)-maxRows:])
+	}
+	return slices.Clone(rows[:maxRows])
 }
 
 // sizeOf ước lượng số byte một bảng giữ trong RAM: byte của chữ cộng phần đầu của mỗi chuỗi và mỗi dòng.

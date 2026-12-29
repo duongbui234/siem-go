@@ -92,7 +92,8 @@ func newStack(t *testing.T) stack {
 		t.Fatal(err)
 	}
 	site, err := web.New(web.Config{
-		Auth: keys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), History: audit.NewReader(pool),
+		Dashboards: &fakeDashboards{},
+		Auth:       keys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), History: audit.NewReader(pool),
 		Searches: searches, Rules: api.NewRuleDesk(api.NewRules(pool), searches, noDenials{}),
 		Exceptions: api.NewExceptionDesk(api.NewExceptions(pool), api.NewRules(pool), alert.NewStore(pool), noDenials{}),
 		Sources:    noSources(), Health: noHealth(), People: auth.NewDirectory(pool, folder), Chain: audit.NewChecker(pool, 0), Channels: noChannels(),
@@ -286,7 +287,8 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 		Health:  func(*pgxpool.Pool) api.HealthStore { return fakeHealth{} },
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
-				Auth: auth.NewAuthenticator(deps.DB, deps.Denials, installKey(t), nil), Alerts: alert.NewStore(deps.DB),
+				Dashboards: &fakeDashboards{},
+				Auth:       auth.NewAuthenticator(deps.DB, deps.Denials, installKey(t), nil), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), InstallID: identity.ID,
 				Searches: deps.Searches, Metrics: deps.Metrics, Log: deps.Log, Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health,
 				Chain: audit.NewChecker(deps.DB, time.Minute), People: auth.NewDirectory(deps.DB, deps.Denials), Channels: noChannels(),

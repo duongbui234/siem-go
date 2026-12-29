@@ -1,0 +1,115 @@
+{{define "chart" -}}
+{{- with .Problem}}
+<p class="bad">{{.}}</p>
+{{- end}}
+{{- with .Number}}
+<svg class="chart number" viewBox="0 0 230 64" preserveAspectRatio="xMinYMid meet" role="img" aria-label="{{.Value}} {{.Sample}}">
+<text class="big" x="0" y="40">{{.Value}}</text>
+{{- with .Sample}}
+<text class="sample" x="0" y="60">{{.}}</text>
+{{- end}}
+</svg>
+{{- end}}
+{{- with .Bars}}
+<div class="scroll"><svg class="chart wide" viewBox="0 0 {{.Width}} {{.Height}}">
+{{- range .Bars}}
+{{- if .Href}}
+<a href="{{.Href}}">
+{{- end}}
+<g>
+<title>{{.Full}}: {{.Value}}</title>
+<text x="0" y="{{.TextY}}">{{.Label}}</text>
+{{- with .Path}}
+<path class="bar" d="{{.}}"></path>
+{{- end}}
+<text x="{{.ValueX}}" y="{{.TextY}}">{{.Value}}</text>
+</g>
+{{- if .Href}}
+</a>
+{{- end}}
+{{- end}}
+</svg></div>
+{{- with .More}}
+<p class="asof">Còn {{.}} dòng nữa không vẽ.</p>
+{{- end}}
+{{- end}}
+{{- with .Line}}
+<div class="scroll"><svg class="chart wide" viewBox="0 0 {{.Width}} {{.Height}}">
+<line class="axis" x1="{{.Left}}" y1="{{.Bottom}}" x2="{{.Right}}" y2="{{.Bottom}}"></line>
+<line class="axis" x1="{{.Left}}" y1="{{.Top}}" x2="{{.Right}}" y2="{{.Top}}"></line>
+<text class="sample" x="0" y="{{.Top}}" dy="4">{{.Max}}</text>
+<text class="sample" x="0" y="{{.Bottom}}">0</text>
+<text class="sample" x="{{.Left}}" y="{{.Height}}" dy="-4">{{.First}}</text>
+<text class="sample end" x="{{.Right}}" y="{{.Height}}" dy="-4">{{.Last}}</text>
+{{- range .Series}}
+<g class="{{.Class}}">
+{{- range .Lines}}
+<polyline points="{{.}}"></polyline>
+{{- end}}
+{{- range .Dots}}
+<circle{{if .Lone}} class="lone"{{end}} cx="{{.X}}" cy="{{.Y}}" r="4"><title>{{.Title}}</title></circle>
+{{- end}}
+</g>
+{{- end}}
+</svg></div>
+{{- if .Legend}}
+<ul class="legend">
+{{- range .Series}}
+<li><span class="key {{.Class}}"></span>{{.Name}}</li>
+{{- end}}
+</ul>
+{{- end}}
+<details><summary>Bảng số</summary>
+{{template "twin" .Twin}}
+</details>
+{{- end}}
+{{- with .Table}}
+<div class="scroll"><table class="results">
+<thead><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr>{{range .}}<td>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</td>{{end}}</tr>
+{{- end}}
+</tbody>
+</table></div>
+{{- if not .Rows}}
+<p>Không có dòng nào.</p>
+{{- end}}
+{{- with .More}}
+<p class="asof">Còn {{.}} dòng nữa không hiện.</p>
+{{- end}}
+{{- end}}
+{{- with .Map}}
+<svg class="chart map" viewBox="-180 -84 360 142">
+{{- range .Shapes}}
+{{- if .Href}}
+<a href="{{.Href}}">
+{{- end}}
+<path class="{{.Class}}" d="{{.D}}"><title>{{.Title}}</title></path>
+{{- if .Href}}
+</a>
+{{- end}}
+{{- end}}
+</svg>
+<p class="asof scale">1 <span class="key l1"></span><span class="key l2"></span><span class="key l3"></span><span class="key l4"></span> {{.Max}} (thang log)</p>
+{{- with .Other}}
+<p>Không có trên bản đồ: {{range $i, $o := .}}{{if $i}}, {{end}}{{$o}}{{end}}.</p>
+{{- end}}
+<details><summary>Bảng số</summary>
+{{template "twin" .Twin}}
+</details>
+{{- end}}
+{{- end}}
+{{define "twin" -}}
+<div class="scroll"><table class="results">
+<thead><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr>{{range .}}<td>{{.Text}}</td>{{end}}</tr>
+{{- end}}
+</tbody>
+</table></div>
+{{- with .More}}
+<p class="asof">Còn {{.}} dòng nữa không hiện.</p>
+{{- end}}
+{{- end}}

@@ -1,0 +1,11 @@
+{{define "content" -}}
+{{- if .}}
+<ul>
+{{- range .}}
+<li><a href="{{.Href}}">{{.Name}}</a> <span class="count">{{.Panels}} ô</span></li>
+{{- end}}
+</ul>
+{{- else}}
+<p>Bản cài này chưa có trang nào.</p>
+{{- end}}
+{{- end}}

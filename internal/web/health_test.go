@@ -39,7 +39,8 @@ func newHealth(t *testing.T, who auth.Principal, store api.HealthStore, profile 
 	log := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
+		Dashboards: &fakeDashboards{},
+		Auth:       sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, denials), Exceptions: noExceptions(), Sources: noSources(),
 		Health: api.NewHealthDesk(store, profile), People: noPeople(), Channels: noChannels(), Chain: noChain{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,

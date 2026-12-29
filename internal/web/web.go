@@ -178,6 +178,8 @@ type Config struct {
 	Sources Sources
 	// Health là số của trang /health.
 	Health Health
+	// Dashboards là các trang bảng số: cùng một dịch vụ với REST.
+	Dashboards api.Dashboards
 	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
 	InstallID uuid.UUID
 	// Secure là true khi cổng chạy TLS: cookie mang tiền tố __Host- và cờ Secure (LLD 10 mục 3.3).
@@ -202,6 +204,7 @@ type Site struct {
 	exceptions Exceptions
 	sources    Sources
 	healthDesk Health
+	dashboards api.Dashboards
 	log        *slog.Logger
 	cookie     string // tên cookie phiên
 	step       string // tên cookie của bước chờ mã hai lớp
@@ -230,9 +233,9 @@ var (
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
 	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Triage == nil || cfg.History == nil || cfg.Searches == nil ||
-		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Sources == nil || cfg.Health == nil || cfg.Chain == nil || cfg.People == nil || cfg.Channels == nil ||
+		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Sources == nil || cfg.Health == nil || cfg.Dashboards == nil || cfg.Chain == nil || cfg.People == nil || cfg.Channels == nil ||
 		cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, Alerts, Triage, History, Chain, People, Channels, Searches, Rules, Exceptions, Sources, Health, InstallID, Metrics and Log are required")
+		return nil, errors.New("web: Auth, Alerts, Triage, History, Chain, People, Channels, Searches, Rules, Exceptions, Sources, Health, Dashboards, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -252,7 +255,8 @@ func New(cfg Config) (*Site, error) {
 	return &Site{
 		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, audits: cfg.History, chain: cfg.Chain, people: cfg.People, channels: cfg.Channels,
 		searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, healthDesk: cfg.Health, log: cfg.Log,
-		cookie: cookieName("siem_session", cfg.InstallID, cfg.Secure), step: cookieName("siem_step", cfg.InstallID, cfg.Secure),
+		dashboards: cfg.Dashboards,
+		cookie:     cookieName("siem_session", cfg.InstallID, cfg.Secure), step: cookieName("siem_step", cfg.InstallID, cfg.Secure),
 		flow:   cookieName("siem_oidc", cfg.InstallID, cfg.Secure),
 		secure: cfg.Secure, logins: logins, pages: p, assets: a,
 	}, nil
@@ -318,6 +322,9 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /sources/{id}/tokens/{token}/revoke", Perm: auth.SourcesWrite, Action: api.ActionTokenRevoke, Handler: s.sourceRevoke},
 		{Pattern: "POST /source-addresses", Perm: auth.SourcesWrite, Action: api.ActionAddressAdd, Handler: s.sourceAddressAdd},
 		{Pattern: "POST /source-addresses/remove", Perm: auth.SourcesWrite, Action: api.ActionAddressRemove, Handler: s.sourceAddressRemove},
+		{Pattern: "GET /dashboards", Perm: auth.EventsSearch, Handler: s.dashboardList},
+		{Pattern: "GET /dashboards/{id}", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Handler: s.dashboardPage},
+		{Pattern: "GET /dashboards/{id}/panels", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Passive: true, Handler: s.dashboardPanels},
 		{Pattern: "GET /health", Perm: auth.HealthRead, Handler: s.health},
 		{Pattern: "GET /admin", Perm: auth.UsersWrite, Handler: s.admin},
 		{Pattern: "POST /admin/users", Perm: auth.UsersWrite, Action: auth.ActionUserCreate, Handler: s.createUser},

@@ -289,6 +289,34 @@ func TestDashboard_LeaverDoesNotCancel(t *testing.T) {
 	})
 }
 
+// TestDashboard_TimechartKeepsNewest: đường thời gian quá 1.000 ô thì giữ những ô mới nhất, không phải cũ nhất.
+func TestDashboard_TimechartKeepsNewest(t *testing.T) {
+	const src = `id: thu
+name: Đường
+panels:
+  - {title: Theo phút, viz: line, query: '* | timechart span=1m count()', size: {w: 12, h: 3}}
+`
+	synctest.Test(t, func(t *testing.T) {
+		store := &eventStore{}
+		store.add(3, "a", "web1", "an")
+		p := view(t, newService(t, store, &book{}, 1, mustPage(t, src)), analyst(), nil).Panels[0]
+		if p.State != dashboard.StateDone || len(p.Rows) != 1000 || !slices.Contains(p.Partial, query.FlagStoredRows) {
+			t.Fatalf("%s: %d dòng, cờ %v", p.State, len(p.Rows), p.Partial)
+		}
+		total := 0
+		for _, row := range p.Rows {
+			n, err := strconv.Atoi(row[1])
+			if err != nil {
+				t.Fatalf("ô %v: %v", row, err)
+			}
+			total += n
+		}
+		if total != 3 {
+			t.Errorf("1.000 ô giữ lại đếm %d sự kiện, muốn 3 sự kiện của phút vừa qua", total)
+		}
+	})
+}
+
 // TestDashboard_Stale: kho chậm thì ô hiện số cũ kèm giờ của số đó, không lỗi; kho chết thì số cũ kèm mã lỗi; câu chạm
 // trần thì chỉ lỗi. Ô chưa từng có số thì "đang tính" rồi "hỏng".
 func TestDashboard_Stale(t *testing.T) {

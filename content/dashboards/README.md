@@ -16,3 +16,18 @@ panels:
 ```
 
 `$tên` chỉ được đứng một mình ở vế phải của `=`, là một điều kiện AND của bộ lọc. Biến để trống thì điều kiện đó bỏ.
+
+## Năm kiểu vẽ
+
+| `viz` | Câu cần trả | Ví dụ |
+|---|---|---|
+| `number` | đúng một dòng; ô đầu là con số | `... \| stats count()` |
+| `number` có `of: <cột>` | một dòng: cột đầu là phần, cột `of` là tổng; hiện phần trăm kèm `phần / tổng` | `... \| stats count(eval(status_id=2)) as hong, count() as tong` với `of: tong` |
+| `line` | `timechart`, nhiều nhất 8 đường: có `by` thì thêm `limit=7` | `... \| timechart span=1h count() by device.hostname limit=7` |
+| `bar` | cột nhãn rồi cột số, 20 dòng đầu | `... \| stats count() by src_endpoint.ip \| sort -count` |
+| `table` | bất kỳ, 50 dòng đầu; cột `percent` của `top`, `rare` không hiện | `... \| top 10 src_endpoint.ip` |
+| `map` | mã nước ISO 3166 hai chữ rồi cột số | chờ trường quốc gia (ticket 15) |
+
+Tỉ lệ nào cũng phải kèm cỡ mẫu: dùng `of`, đừng chia sẵn trong `eval`.
+
+Bấm vào một cột, một nước hay một ô nhóm của bảng mở ô tìm kiếm với đúng câu đã lọc, khi câu gom theo trường (`stats ... by`, `top`, `rare`) và không có lệnh nào đứng trước lệnh gom. Với `bar` và `map`, còn phải gom theo đúng một trường và con số là `count()` thường.

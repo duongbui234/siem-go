@@ -1,6 +1,6 @@
 # LLD 11b. Bộ đọc MMDB và trang dashboard (đợt A)
 
-**Trạng thái:** Đang viết theo từng khối, theo uỷ quyền ngày 27/12/2026. Mục 1 (bộ đọc MMDB, ticket 14) và mục 2 (trang dashboard, ticket 21) đủ tiêu chí.
+**Trạng thái:** Đang viết theo từng khối, theo uỷ quyền ngày 27/12/2026. Mục 1 (bộ đọc MMDB, ticket 14), mục 2 (trang dashboard, ticket 21) và mục 3 (trang web và hình SVG, ticket 22) đủ tiêu chí.
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A, mục 3B.3 và 3B.8. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md).
 
@@ -312,3 +312,111 @@ Còn lại:
 
 - Nhiều bản `api` thì mỗi bản cất riêng, nên kho chạy tối đa một câu mỗi ô **mỗi bản**. Dùng chung giữa các bản là việc của lúc đo thấy cần.
 - Đổi vai trò của người đang xem có hiệu lực ngay (dấu quyền đổi); xoá nguồn thì kết quả cũ sống tối đa 30 s.
+
+## 3. Trang web và hình SVG (ticket 22)
+
+### 3.0 Tiêu chí đủ thiết kế
+
+- [x] 1. Mục tiêu, không phải mục tiêu, `INV-xx` và `NFR-xx` (mục 3.1)
+- [x] 2. Phương án đã loại (mục 3.9)
+- [x] 3. Hợp đồng đã chạy thử: hình và trang đi qua `html/template` và CSP đang chạy của web; đường biên là tệp Natural Earth v5.1.2 đã đổi và đọc lại (mục 3.6)
+- [x] 4. Trình tự có nhánh lỗi (mục 3.3)
+- [x] 5. Danh tính lấy từ đâu: cookie phiên, đúng như mọi trang; lượt tự làm mới không tính là người đang dùng (mục 3.3)
+- [x] 6. Mọi trần có số và hành vi khi chạm (mục 3.7)
+- [x] 7. Metric và log: không có metric mới; lượt xem đã đếm ở mục 2.9
+- [x] 8. Kế hoạch test (mục 3.8)
+- [x] 9. Chuyển đổi từ mã hiện có (mục 3.10)
+- [x] 10. Việc còn mở không chặn mã (mục 3.11)
+
+### 3.1 Phạm vi
+
+**Mục tiêu:** trang danh sách và trang của một dashboard; năm kiểu vẽ (`number`, `line`, `bar`, `table`, `map`) dựng ở máy chủ, đọc được khi tắt JavaScript; bấm vào một nhóm mở ô tìm kiếm với đúng câu đã lọc. Giữ T-04 (chữ trong log chỉ ra trang qua `html/template`), CSP không `unsafe`, ADR-0019.
+
+**Không làm ở đây:** các trang có sẵn (ticket 23), lưới ATT&CK (ticket 46), trang người dùng tự tạo (ticket 58, 59), phóng to, kéo thả hay chọn khoảng bằng chuột.
+
+### 3.2 Ai vẽ
+
+`internal/web` vẽ: nó nhận bảng của mỗi ô (`api.DashboardResult`), tính toạ độ bằng Go, và một mẫu `html/template` viết các thẻ SVG (ô `table` là bảng HTML thường). `dashboard` không sinh HTML: muốn đưa một chuỗi SVG sang web thì phải ép sang `template.HTML`, thứ `golangci-lint` cấm, và chữ trong log sẽ tự thoát bằng tay ở hai nơi. `web` vẫn không import `dashboard`; kiểu đi qua bí danh trong `api` (kien-truc 3.3 không đổi).
+
+### 3.3 Đường và trình tự
+
+```text
+GET /dashboards              events.search   danh sách trang
+GET /dashboards/{id}         events.search   trang: form khoảng giờ và biến, rồi các ô
+GET /dashboards/{id}/panels  events.search   riêng phần các ô, cho lượt tự làm mới (Passive)
+```
+
+1. Đọc tham số bằng cùng hàm với REST (`earliest`, `latest`, `var.<tên>`); lạ hay lặp thì 400.
+2. `View` kiểm toán rồi trả số (mục 2.5). `/panels` đặt `Auto`, nên dòng kiểm toán ghi `auto: true`, và nó không kéo dài phiên.
+3. Lỗi: không có trang 404; tham số sai 400 kèm câu nói sai gì; không ghi được kiểm toán 503; lỗi của một ô nằm trong ô đó.
+4. JavaScript (`app.js`) hỏi lại `/panels` sau `refresh` của trang, hay sau 5 giây khi còn ô đang tính; không còn gì để chờ thì thôi. Khoảng chờ đi trong `data-next` của phần vừa nhận. Tab bị che thì không hỏi; "Bảng số" đang mở vẫn mở sau khi thay. Không có JavaScript thì tải lại trang.
+
+### 3.4 Năm kiểu vẽ
+
+| `viz` | Bảng cần có | Vẽ |
+|---|---|---|
+| `number` | đúng một dòng | Ô đầu tiên, chữ lớn, hình rộng cố định. Trống thì **"chưa đo"**, không phải 0 |
+| `number` có `of: <cột>` | một dòng, cột đầu là phần, cột `of` là tổng | `12,5%` kèm `5 / 40`. Tổng bằng 0 hay trống thì "chưa đo" |
+| `line` | cột `time` rồi 1 tới 8 cột số | Mỗi cột một đường 2px; ô trống là chỗ đứt, không vẽ xuống 0. Chấm kèm `<title>` hiện khi rê chuột; điểm đơn độc thì luôn hiện. Chú giải khi từ hai đường. Kèm "Bảng số" mở được |
+| `bar` | cột nhãn rồi cột số | Cột ngang, gốc vuông đầu tròn, theo thứ tự của câu, 20 dòng đầu; số đứng cạnh cột; số dòng còn lại ghi bên dưới |
+| `table` | bất kỳ | Bảng HTML, 50 dòng đầu. Cột `percent` của `top`, `rare` bị bỏ: bảng không mang tổng, mà tỉ lệ nào cũng phải kèm cỡ mẫu |
+| `map` | cột mã nước ISO 3166 hai chữ rồi cột số | Bản đồ tô 4 bậc của một màu theo thang log, có thang màu ghi 1 tới số lớn nhất; nước không có trên bản đồ và nhóm không rõ nước ghi bên dưới. Kèm "Bảng số" |
+
+Bảng không hợp kiểu vẽ (thiếu cột, ô không phải số) thì ô đó nói vậy, không đoán.
+
+**Màu.** Tám màu phân loại cố định, gán theo tên đường đã xếp, nên hai đường đổi hạng giữa hai lượt không đổi màu cho nhau; cột "khác" của `timechart` màu xám. Dãy màu, và thang một màu của bản đồ, đã qua bộ kiểm độ tách cho người mù màu ở cả nền sáng lẫn tối. Chữ luôn mang màu chữ của trang. Vì vài màu tương phản thấp trên nền sáng, hình đường và bản đồ luôn có chú giải bằng chữ và bảng số.
+
+**Cỡ.** Một cột lưới là 85 đơn vị `viewBox`, xấp xỉ bề rộng thật trên trang 70rem, nên chữ trong mọi ô hiện gần cùng cỡ. Màn hình dưới 40rem: hình `bar`, `line` giữ ít nhất bốn phần năm cỡ vẽ và cuộn ngang trong khung của nó.
+
+`of` là khoá mới của tệp trang: chỉ đi với `viz: number`, và lúc nạp trang câu được chạy trên kho rỗng để chắc cột đó có. Đây là cách duy nhất dashboard biết một số là tỉ lệ: nó không đoán từ tên cột hay từ phép chia trong `eval`. Một cột tỉ lệ người viết tự tính trong bảng thì người viết tự để cỡ mẫu cạnh nó.
+
+### 3.5 Bấm vào một nhóm
+
+`query.Drill(plan, cột, giá trị, từ, tới)` dựng cây (bộ lọc của ô, thêm `cột = giá trị`, hai mốc đúng khoảng đã đếm), in ra rồi biên dịch lại và đòi đúng điều kiện đó; giá trị do người gửi log đặt không đổi được nghĩa câu. Liên kết là `/search?q=…`: ô tìm kiếm mở với câu điền sẵn, người xem bấm "Tìm", và câu chạy theo quyền của chính họ.
+
+Chỉ có liên kết khi câu ra đúng sự kiện của nhóm: `stats ... by`, `top` hay `rare`, không có lệnh nào trước đó, sau đó chỉ `sort`, `head`, `tail`, `where`, `table`, `fields`, `dedup`, và giá trị khác rỗng. Ở `bar` và `map`, câu còn phải gom theo đúng một trường và con số là phép đếm sự kiện thường (`count()`), để số trên hình khớp số sự kiện mở ra. Giá trị trông như số ở trường chữ được so theo số (`007` khớp `7`), nên câu mở ra có thể nhiều hơn nhóm.
+
+### 3.6 Đường biên
+
+`internal/web/world110.txt`, sinh bằng `go run internal/web/genworld.go <geojson>` từ `ne_110m_admin_0_countries.geojson` của Natural Earth v5.1.2 (phạm vi công cộng). Mỗi dòng: mã ISO, tên tiếng Việt, đường vẽ theo phép chiếu phẳng kinh vĩ độ, làm tròn 0,1 độ, bỏ Nam Cực. Tỉ lệ 1:110 triệu không có nước rất nhỏ (Singapore, Hồng Kông): số của chúng hiện ở danh sách dưới bản đồ, không mất.
+
+### 3.7 Trần
+
+| Thứ | Trần | Khi chạm |
+|---|---|---|
+| Đường trong một ô `line` | 8 | Ô nói câu có quá nhiều đường và bảo thêm `limit` (`limit=7` cho 7 đường và "khác") |
+| Ô thời gian có chấm rê được | 100 | Chỉ còn đường và những điểm đơn độc |
+| Cột của `bar` | 20 | Ghi số dòng còn lại |
+| Dòng của `table` | 50 | Ghi số dòng còn lại |
+| Dòng của "Bảng số" kèm `line`, `map` | 200 (`line` giữ ô mới nhất) | Ghi số dòng còn lại |
+| Nhãn cột trong hình | theo chỗ trống, nhiều nhất 33 chữ | Cắt bằng "…", đủ chữ ở `<title>` |
+
+Một bảng quá 1.000 dòng đã bị cắt ở `dashboard` (mục 2.8). Với `timechart`, từ ticket này giữ 1.000 ô **mới nhất**: cắt đuôi là mất đúng phần gần hiện tại.
+
+### 3.8 Kế hoạch test
+
+| Test | Giữ điều gì |
+|---|---|
+| `TestSVG_Escape_T04` | Tên máy `<script>` ra chữ ở nhãn, `<title>`, ô bảng, ô nhập; liên kết được mã hoá URL; ký tự đảo chiều hiện thành mã |
+| `TestPanel_SampleSize` | Tỉ lệ kèm `phần / tổng`; tổng 0 và ô trống ghi "chưa đo" |
+| `TestDashboard_FiveViz` | Một trang thử đủ năm kiểu vẽ, chạy qua `dashboard` thật |
+| `TestDrawPanel_Geometry`, `TestDrawPanel_Problems`, `TestDrawPanel_DrillOnlyCounts`, `TestDrawLine_Colors`, `TestNiceCeil`, `TestWorld` | Toạ độ, chỗ đứt, câu báo khi bảng không vẽ được, màu theo tên, tệp đường biên |
+| `TestDrill`, `FuzzDrill_T70` | Câu khi bấm ra đúng một điều kiện thêm, với mọi giá trị; không viết được thì không có liên kết |
+| `TestWeb_CSPOnEveryRoute_T04` | Ba đường mới qua cùng phép kiểm CSP, không `style=` hay `<script>` viết trong trang |
+
+### 3.9 Phương án đã loại
+
+- **Thư viện vẽ bằng JavaScript.** Cần script lớn từ ngoài hay nhúng, trang trắng khi tắt script, và giá trị từ log đi vào DOM qua mã không kiểm được bằng `html/template`.
+- **`<img>` trỏ tới một đường trả tệp SVG.** Mỗi ô thêm một yêu cầu và một lần kiểm toán, liên kết trong hình không bấm được.
+- **Ảnh PNG.** Mất `<title>`, liên kết và chế độ tối.
+
+### 3.10 Chuyển đổi
+
+Thêm trang, không đổi trang cũ; `app.js` nhận thêm khoảng chờ do trang khai, trang cảnh báo vẫn 15 giây như cũ.
+
+### 3.11 Việc còn mở
+
+- Chưa thử trên điện thoại thật và trình đọc màn hình; mới chụp bằng Chrome không giao diện ở bề rộng 1280 và 500, sáng và tối.
+- Trên màn hẹp, hình đường cuộn ngang và mở ra ở đầu cũ nhất: muốn thấy phần mới nhất phải cuộn.
+- Trang tự làm mới không giữ phiên sống: màn hình treo sẽ về trang đăng nhập khi phiên hết hạn, như trang cảnh báo.
+- Ô `map` chờ trường quốc gia của ticket 15.

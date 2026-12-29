@@ -42,6 +42,7 @@ dd { margin: 0; }
 /* Màn hình hẹp: mỗi cảnh báo thành một khối, tên cột đứng trước giá trị. */
 @media (max-width: 40rem) {
   .top { flex-wrap: wrap; }
+  nav { flex-wrap: wrap; }
   .alerts thead { position: absolute; left: -9999px; }
   .alerts, .alerts tbody, .alerts tr, .alerts td { display: block; }
   .alerts tr { border: 1px solid var(--line); border-radius: .4rem; margin-bottom: .6rem; padding: .3rem 0; }
@@ -106,3 +107,68 @@ dl.facts dd { margin: 0; }
 
 /* Dải đỏ: chuỗi kiểm toán gãy. */
 .alarm { border: 2px solid #c22; background: color-mix(in srgb, #d33 18%, Canvas); padding: .6rem .8rem; font-weight: 700; }
+
+/* Trang bảng số (LLD 11b mục 3). Màu của hình đã qua bộ kiểm cho người mù màu ở cả nền sáng lẫn nền tối; đổi một màu
+   thì kiểm lại cả dãy. Chữ luôn mang màu chữ, chỉ nét và mảng mang màu của đường. */
+:root {
+  --s0: #257de0; --s1: #f47230; --s2: #00b894; --s3: #f2a600; --s4: #ee7fac; --s5: #008a17; --s6: #6a4ce2; --s7: #ec4647;
+  --l1: #84b9f3; --l2: #338ced; --l3: #1b64be; --l4: #0e3d7e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --s0: #338ced; --s1: #e76624; --s2: #00a888; --s3: #d28e05; --s4: #e24d8b; --s5: #0aac23; --s6: #9887ef; --s7: #eb6263;
+    --l1: #1757ac; --l2: #257de0; --l3: #6aabf1; --l4: #b6d5f8;
+  }
+}
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem 1rem; }
+.filters label { display: grid; gap: .15rem; font-size: .85rem; color: var(--muted); }
+.filters select, .filters input { color: CanvasText; font-size: 15px; }
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: .8rem; margin-top: .8rem; }
+.panel { grid-column: span 12; min-width: 0; border: 1px solid var(--line); border-radius: .4rem; padding: .6rem .8rem; overflow-wrap: anywhere; }
+.panel h2 { margin: 0 0 .4rem; }
+@media (min-width: 40.01rem) {
+  .w1 { grid-column: span 1; } .w2 { grid-column: span 2; } .w3 { grid-column: span 3; } .w4 { grid-column: span 4; }
+  .w5 { grid-column: span 5; } .w6 { grid-column: span 6; } .w7 { grid-column: span 7; } .w8 { grid-column: span 8; }
+  .w9 { grid-column: span 9; } .w10 { grid-column: span 10; } .w11 { grid-column: span 11; }
+  /* Chiều cao trong tệp là chiều cao tối thiểu: ô không bao giờ cắt mất chữ của nó. */
+  .h1 { min-height: 7rem; } .h2 { min-height: 10rem; } .h3 { min-height: 14rem; } .h4 { min-height: 18rem; }
+  .h5 { min-height: 22rem; } .h6 { min-height: 26rem; } .h7 { min-height: 30rem; } .h8 { min-height: 34rem; }
+}
+/* Hình co theo ô nhưng không phóng quá cỡ vẽ: chữ trong hình giữ cỡ đọc được. */
+.chart { display: block; width: 100%; height: auto; max-height: 24rem; overflow: visible; }
+.chart.number { max-width: 230px; }
+/* Màn hình hẹp: mọi ô rộng bằng nhau, nên hình vẽ cho ô rộng sẽ co chữ tới mức không đọc được. Giữ cho nó ít nhất bốn
+   phần năm cỡ vẽ và cuộn ngang trong khung của nó, như bảng kết quả. */
+@media (max-width: 40rem) {
+  .w5 .chart.wide { min-width: 340px; } .w6 .chart.wide { min-width: 408px; } .w7 .chart.wide { min-width: 476px; }
+  .w8 .chart.wide { min-width: 544px; } .w9 .chart.wide { min-width: 612px; } .w10 .chart.wide { min-width: 680px; }
+  .w11 .chart.wide { min-width: 748px; } .w12 .chart.wide { min-width: 816px; }
+}
+.chart text { fill: CanvasText; font-size: 12px; }
+.chart text.big { font-size: 30px; font-weight: 600; }
+.chart text.sample { fill: var(--muted); }
+.chart text.end { text-anchor: end; }
+.chart a:hover text, .chart a:focus text { text-decoration: underline; }
+.chart .bar { fill: var(--s0); }
+.chart a:hover .bar, .chart a:focus .bar { fill: color-mix(in srgb, var(--s0) 75%, CanvasText); }
+.chart .axis { stroke: var(--line); stroke-width: 1; }
+.chart polyline { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart circle { fill: var(--series); stroke: Canvas; stroke-width: 2; opacity: 0; }
+.chart circle.lone, .chart circle:hover { opacity: 1; }
+.s0 { --series: var(--s0); } .s1 { --series: var(--s1); } .s2 { --series: var(--s2); } .s3 { --series: var(--s3); }
+.s4 { --series: var(--s4); } .s5 { --series: var(--s5); } .s6 { --series: var(--s6); } .s7 { --series: var(--s7); }
+.other { --series: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin: .4rem 0 0; padding: 0; list-style: none; font-size: .85rem; }
+.key { display: inline-block; width: .7rem; height: .7rem; margin-right: .35rem; border-radius: 2px; background: var(--series); }
+/* Bản đồ: một màu, đậm dần theo số (nền tối thì sáng dần). Viền cùng màu nền tách hai nước kề nhau. */
+.chart .l0 { fill: color-mix(in srgb, CanvasText 8%, Canvas); }
+.chart .l1 { fill: var(--l1); }
+.chart .l2 { fill: var(--l2); }
+.chart .l3 { fill: var(--l3); }
+.chart .l4 { fill: var(--l4); }
+.chart path.l0, .chart path.l1, .chart path.l2, .chart path.l3, .chart path.l4 { stroke: Canvas; stroke-width: .4; }
+.scale .key { margin: 0 1px; }
+.key.l1 { background: var(--l1); } .key.l2 { background: var(--l2); } .key.l3 { background: var(--l3); } .key.l4 { background: var(--l4); }
+.panel .results { font-variant-numeric: tabular-nums; }
+.panel .results td { min-width: 4rem; }
+.panel details { margin-top: .4rem; font-size: .85rem; }

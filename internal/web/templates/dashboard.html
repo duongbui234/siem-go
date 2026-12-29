@@ -1,0 +1,54 @@
+{{define "content" -}}
+<form class="filters" method="get" action="/dashboards/{{.ID}}">
+<label>Khoảng giờ
+<select name="earliest">
+{{- range .Ranges}}
+<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
+{{- end}}
+</select></label>
+{{- with .Latest}}
+<input type="hidden" name="latest" value="{{.}}">
+{{- end}}
+{{- range .Vars}}
+<label>{{.Label}}
+<input type="text" name="var.{{.Name}}" value="{{.Value}}" placeholder="mọi {{.Label}}"></label>
+{{- end}}
+<button type="submit">Xem</button>
+</form>
+{{- if .Vars}}
+<p class="asof">{{range $i, $v := .Vars}}{{if $i}}; {{end}}{{$v.Label}}: {{$v.Seen}}{{end}}</p>
+{{- end}}
+{{- if .Refresh}}
+<p id="stale" class="notice" role="status" hidden>Không cập nhật được. Số có thể đã cũ; thử tải lại trang.</p>
+{{- end}}
+<div id="rows"{{with .Refresh}} data-refresh="{{.}}"{{end}}>
+{{template "panels" .Panels}}
+</div>
+{{- if .Refresh}}
+<script src="/static/app.js" defer></script>
+{{- end}}
+{{- end}}
+{{define "panels" -}}
+<div class="grid" data-next="{{.Next}}">
+{{- range .Panels}}
+<section class="panel w{{.Width}} h{{.Height}}">
+<h2>{{.Title}}</h2>
+{{- with .Error}}
+<p class="bad">{{.}}</p>
+{{- end}}
+{{- if .Pending}}
+<p>Đang tính…</p>
+{{- end}}
+{{- with .Chart}}
+{{template "chart" .}}
+{{- end}}
+{{- range .Partial}}
+<p class="notice">Chưa đủ ({{.Name}}): {{.Why}}.</p>
+{{- end}}
+{{- with .Note}}
+<p class="asof">{{.}}</p>
+{{- end}}
+</section>
+{{- end}}
+</div>
+{{- end}}

@@ -4,10 +4,12 @@ package dashboard
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"path"
 	"regexp"
 	"slices"
@@ -63,9 +65,11 @@ type Var struct {
 
 // PanelSpec là một ô như tệp khai: câu, cách vẽ, và chỗ nó chiếm trên lưới 12 cột.
 type PanelSpec struct {
-	Title  string
-	Viz    Viz
-	Query  string
+	Title string
+	Viz   Viz
+	Query string
+	// Of, khi khác rỗng, làm ô số thành ô tỉ lệ: cột đầu chia cho cột tên Of, và trang ghi cả hai số (cỡ mẫu).
+	Of     string
 	Width  int
 	Height int
 }
@@ -91,6 +95,7 @@ type panelFile struct {
 	Title string `yaml:"title"`
 	Viz   string `yaml:"viz"`
 	Query string `yaml:"query"`
+	Of    string `yaml:"of"`
 	Size  struct {
 		W int `yaml:"w"`
 		H int `yaml:"h"`
@@ -255,10 +260,45 @@ func buildPanel(f panelFile, vars map[string]string) (PanelSpec, error) {
 		return PanelSpec{}, fmt.Errorf("size needs w from 1 to %d and h from 1 to %d", gridWidth, maxHeight)
 	}
 	q := strings.TrimSpace(f.Query)
-	if _, err := query.CompileWith(q, vars); err != nil {
+	plan, err := query.CompileWith(q, vars)
+	if err != nil {
 		return PanelSpec{}, fmt.Errorf("query: %w", err)
 	}
-	return PanelSpec{Title: f.Title, Viz: viz, Query: q, Width: f.Size.W, Height: f.Size.H}, nil
+	if f.Of != "" {
+		if err := checkRatio(viz, plan, f.Of); err != nil {
+			return PanelSpec{}, fmt.Errorf("of: %w", err)
+		}
+	}
+	return PanelSpec{Title: f.Title, Viz: viz, Query: q, Of: f.Of, Width: f.Size.W, Height: f.Size.H}, nil
+}
+
+// checkRatio kiểm một ô tỉ lệ: là ô số, câu ra một dòng (stats không "by"), và có cột of khác cột đầu. Câu được chạy
+// trên kho rỗng để hỏi tên cột, vì tên đó do cả lệnh sau stats quyết; chạy vậy rẻ và không đụng kho thật.
+func checkRatio(viz Viz, plan *query.Plan, of string) error {
+	if viz != VizNumber {
+		return errors.New("only a number panel takes a whole to divide by")
+	}
+	if plan.Stats == nil || plan.Stats.Cmd != query.GatherStats || len(plan.Stats.By) > 0 {
+		return errors.New(`the query must be one "stats" without "by", so that it returns one row`)
+	}
+	now := time.Unix(0, 0).UTC().Add(48 * time.Hour)
+	r := plan.Range(query.TimeRange{From: now.Add(-24 * time.Hour), To: now}, now)
+	t, err := query.Run(context.Background(), query.Store{Scanner: noEvents{}}, plan, r, query.AllSources(), query.DefaultLimits())
+	if err != nil {
+		return fmt.Errorf("the query does not run: %w", err)
+	}
+	if i := slices.Index(t.Columns, of); i < 1 {
+		return fmt.Errorf("the query must return %q after the part it is the whole of; it returns %s", of, strings.Join(t.Columns, ", "))
+	}
+	return nil
+}
+
+// noEvents là kho không có sự kiện nào, chỉ để hỏi một câu trả những cột gì.
+type noEvents struct{}
+
+// Scan không trả dòng nào.
+func (noEvents) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, error] {
+	return func(func(query.Row, error) bool) {}
 }
 
 // label kiểm một chữ hiện trên trang: có, ngắn, không ký tự điều khiển. what là tên khoá cho câu lỗi.

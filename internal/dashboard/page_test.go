@@ -23,6 +23,9 @@ func TestParse(t *testing.T) {
 		manyVars += "  - {name: v" + string(rune('a'+i)) + ", field: user.name}\n"
 	}
 	manyVars += "panels:\n  - {title: P, viz: number, query: '*', size: {w: 3, h: 2}}\n"
+	ratio := func(viz, q, of string) string {
+		return "id: a\nname: A\npanels:\n  - {title: P, viz: " + viz + ", query: '" + q + "', of: " + of + ", size: {w: 3, h: 2}}\n"
+	}
 	cases := []struct{ name, src, want string }{
 		{"rỗng", "", "empty"},
 		{"không phải YAML", "id: [", "parse YAML"},
@@ -50,6 +53,11 @@ func TestParse(t *testing.T) {
 		{"thiếu cỡ", replace(", size: {w: 3, h: 2}", ""), "size"},
 		{"rộng quá lưới", replace("w: 3", "w: 13"), "size"},
 		{"thiếu tên ô", replace("title: P, ", ""), "title"},
+		{"of ở ô không phải số", ratio("bar", "* | stats count() as a, count() as b", "b"), "only a number panel"},
+		{"of khi câu có by", ratio("number", "* | stats count() as a, count() as b by user.name", "b"), "one \"stats\" without"},
+		{"of khi câu không gom", ratio("number", "*", "b"), "one \"stats\" without"},
+		{"of không phải cột của câu", ratio("number", "* | stats count() as a, count() as b", "c"), "must return \"c\""},
+		{"of là chính cột phần", ratio("number", "* | stats count() as a, count() as b", "a"), "must return \"a\""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -58,6 +66,9 @@ func TestParse(t *testing.T) {
 				t.Errorf("Parse = %v, muốn lỗi chứa %q", err, c.want)
 			}
 		})
+	}
+	if p, err := dashboard.Parse([]byte(ratio("number", "class_uid=3002 | stats count(eval(status_id=2)) as hong, count() as tong", "tong"))); err != nil || p.Panels[0].Of != "tong" {
+		t.Errorf("ô tỉ lệ đúng: %v, %+v", err, p.Panels)
 	}
 	p, err := dashboard.Parse([]byte(withVar("{name: m, field: user.name}", "user.name=$m") + "refresh: 5m\n"))
 	if err != nil {

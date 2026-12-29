@@ -119,7 +119,8 @@ func webHandlerSources(t *testing.T, store *fakeAlerts, triage *fakeTriage, hist
 	t.Helper()
 	f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Sources: sources, Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+		Dashboards: &fakeDashboards{},
+		Sources:    sources, Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: store, Triage: triage, History: history, Searches: &fakeSearches{}, InstallID: install, Metrics: prometheus.NewRegistry(),
